@@ -31,13 +31,12 @@
 ## 实现入口（M1）
 
 ```text
-src/code888.protocol*.pas   # 按 CONTRACT §7
-tests/protocol/             # nextpas.core.test
-make test-protocol          # ROADMAP 规划
+src/code888.protocol.pas    # CONTRACT §2–§3 真源实现
+tests/protocol/             # nextpas.core.test：P0/P1 + mock 全回合
+make test-protocol          # 模块门（必绿）
 ```
 
-**M1 已实现：** `src/code888.protocol.pas` + `make test-protocol`（P0 门测）。  
-JSON 载荷为 `TOwnedJson`（owned 文本）；Role 为闭枚举。
+**M1 DONE：** 类型 + Make/Validate/Codec/派生；`TOwnedJson`；Role 闭枚举；禁 `tools[]`；mock 全回合（StreamDelta→Message→Event）代替真 e2e。
 
 ## 相关
 

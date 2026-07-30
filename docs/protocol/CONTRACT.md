@@ -184,7 +184,7 @@ type TToolSpec = record
   Name        : string
   Description : string       // 给人/模型看的短描述；可空但不推荐
   Input       : TOwnedJson   // JSON Schema 对象（形状存储；执行期校验在 tools）
-  Class       : TPermissionClass
+  Class_      : TPermissionClass  // Pascal 保留字 → Class_
   SideEffect  : TSideEffect
 end;
 ```

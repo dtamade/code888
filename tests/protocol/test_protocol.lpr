@@ -401,6 +401,404 @@ begin
   AssertOk(ValidatePart(P, Err), Err, 'empty text ok');
 end;
 
+procedure TestEdgeEmptyToolInput;
+var
+  C: TToolCall;
+  Err: string;
+begin
+  C := MakeToolCall('c', 'N', '', tsPending);
+  CheckEqual('{}', string(C.Input), 'empty input becomes object');
+  AssertOk(ValidateToolCall(C, Err), Err, 'empty input valid shape');
+end;
+
+procedure TestEdgeLongImageRef;
+var
+  LongRef: string;
+  P: TPart;
+  Err: string;
+  I: Integer;
+begin
+  LongRef := 'data:image/png;base64,';
+  for I := 1 to 4000 do
+    LongRef := LongRef + 'A';
+  P := MakeImagePart(LongRef);
+  AssertOk(ValidatePart(P, Err), Err, 'long image held');
+  CheckEqual(Int64(Length(LongRef)), Int64(Length(P.ImageRef)), 'no truncate');
+end;
+
+procedure TestEdgeMessageEndNoUsage;
+var
+  D: TStreamDelta;
+  Err: string;
+begin
+  D.Kind := sdkMessageEnd;
+  D.BlockId := '';
+  D.Text := '';
+  D.ToolId := '';
+  D.ToolName := '';
+  D.ToolIndex := -1;
+  D.ToolArgsFrag := '';
+  D.ToolInput := '';
+  D.FinishReason := frStop;
+  D.Usage := EmptyUsage;
+  D.HasUsage := False;
+  D.ErrorCode := '';
+  D.ErrorMessage := '';
+  D.Done := True;
+  AssertOk(ValidateStreamDelta(D, Err), Err, 'no usage ok');
+  CheckFalse(D.HasUsage, 'has_usage false is not zero bill');
+  CheckEqual(Int64(0), D.Usage.InputTokens, 'zeros allowed when unreported');
+end;
+
+procedure TestEdgeIncompleteToolStream;
+var
+  D: TStreamDelta;
+  Err: string;
+begin
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 't1';
+  D.ToolName := 'Read';
+  D.ToolIndex := 0;
+  D.BlockId := '';
+  D.Text := '';
+  D.ToolArgsFrag := '';
+  D.ToolInput := '';
+  D.FinishReason := frUnknown;
+  D.Usage := EmptyUsage;
+  D.HasUsage := False;
+  D.ErrorCode := '';
+  D.ErrorMessage := '';
+  D.Done := False;
+  AssertOk(ValidateStreamDelta(D, Err), Err, 'start alone ok');
+  D.Kind := sdkToolUseDelta;
+  D.ToolArgsFrag := '{"x';
+  AssertOk(ValidateStreamDelta(D, Err), Err, 'delta alone ok');
+  { no global state machine in protocol — incomplete stream is representable }
+end;
+
+procedure TestErrNoStagePrefix;
+var
+  R: TToolResult;
+  Err: string;
+begin
+  R.Id := 'c1';
+  R.Ok := False;
+  R.BodyKind := trbError;
+  R.Output := '';
+  R.Text := '';
+  R.Error := 'something broke';
+  CheckFalse(ValidateToolResult(R, Err), 'ERR-002 no stage');
+  CheckContains(Err, 'stage', 'mentions stage');
+end;
+
+procedure TestInvDecideByClassNotName;
+var
+  SpecA, SpecB: TToolSpec;
+begin
+  { same name, different class → parallel hint follows class only }
+  SpecA := MakeToolSpec('Shell', 'a', '{}', pcRead, seNone);
+  SpecB := MakeToolSpec('Shell', 'b', '{}', pcExec, seProcess);
+  CheckTrue(PermissionClassAllowsParallel(SpecA.Class_), 'read parallel');
+  CheckFalse(PermissionClassAllowsParallel(SpecB.Class_), 'exec serial');
+  CheckEqual(SpecA.Name, SpecB.Name, 'same name different class');
+  { same class, different name → same parallel answer }
+  SpecB := MakeToolSpec('Other', 'c', '{}', pcRead, seNone);
+  CheckEqual(
+    PermissionClassAllowsParallel(SpecA.Class_),
+    PermissionClassAllowsParallel(SpecB.Class_),
+    'class drives parallel not name');
+end;
+
+procedure TestUsageSoft;
+var
+  U: TTokenUsage;
+  Warn: string;
+begin
+  U := EmptyUsage;
+  U.OutputTokens := 5;
+  U.ReasoningTokens := 10;
+  CheckFalse(ValidateUsageSoft(U, Warn), 'reasoning > output soft fail');
+  CheckTrue(Length(Warn) > 0, 'warn set');
+  U.ReasoningTokens := 2;
+  U.InputTokens := 10;
+  U.NonCachedInputTokens := 4;
+  U.CacheReadInputTokens := 3;
+  U.CacheWriteInputTokens := 3;
+  CheckTrue(ValidateUsageSoft(U, Warn), 'balanced ok');
+end;
+
+procedure TestPartCodecRoundTrip;
+var
+  P, P2: TPart;
+  Json, Err: string;
+begin
+  P := MakeThinkingPart('r');
+  Json := PartToJSON(P);
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'part from');
+  CheckEqual(Ord(pkThinking), Ord(P2.Kind), 'kind');
+  CheckEqual('r', P2.Text, 'text');
+end;
+
+{ ── MOCK full turn (e2e-equivalent data path, pure protocol) ─────────── }
+
+function InitDelta: TStreamDelta;
+begin
+  Result.Kind := sdkTextDelta;
+  Result.BlockId := '';
+  Result.Text := '';
+  Result.ToolId := '';
+  Result.ToolName := '';
+  Result.ToolIndex := -1;
+  Result.ToolArgsFrag := '';
+  Result.ToolInput := '';
+  Result.FinishReason := frUnknown;
+  Result.Usage := EmptyUsage;
+  Result.HasUsage := False;
+  Result.ErrorCode := '';
+  Result.ErrorMessage := '';
+  Result.Done := False;
+end;
+
+{ Assemble assistant Message from StreamDelta sequence — mirrors ARCH §5
+  runtime consumption, implemented only with protocol types in the test. }
+function AssembleFromDeltas(const Deltas: array of TStreamDelta;
+  out Asst: TMessage; out Err: string): Boolean;
+var
+  I, Pi: Integer;
+  D: TStreamDelta;
+  TextAcc, ThinkAcc: string;
+  Call: TToolCall;
+  Parts: array of TPart;
+  N: Integer;
+begin
+  TextAcc := '';
+  ThinkAcc := '';
+  SetLength(Parts, 0);
+  N := 0;
+  Call.Id := '';
+  Call.Name := '';
+  Call.Input := '';
+  Call.Status := tsPending;
+
+  for I := 0 to High(Deltas) do
+  begin
+    D := Deltas[I];
+    if not ValidateStreamDelta(D, Err) then
+      Exit(False);
+    case D.Kind of
+      sdkTextDelta:
+        TextAcc := TextAcc + D.Text;
+      sdkThinkingDelta:
+        ThinkAcc := ThinkAcc + D.Text;
+      sdkToolUseStart:
+        begin
+          Call.Id := D.ToolId;
+          Call.Name := D.ToolName;
+          Call.Input := '{}';
+          Call.Status := tsPending;
+        end;
+      sdkToolUseDelta:
+        ; { provider would accumulate; we trust end.ToolInput }
+      sdkToolUseEnd:
+        begin
+          Call.Id := D.ToolId;
+          if D.ToolName <> '' then
+            Call.Name := D.ToolName;
+          Call.Input := D.ToolInput;
+          if Call.Input = '' then
+            Call.Input := '{}';
+          Call.Status := tsPending;
+          SetLength(Parts, N + 1);
+          Parts[N] := MakeToolUsePart(Call);
+          Inc(N);
+        end;
+      sdkMessageEnd:
+        begin
+          if ThinkAcc <> '' then
+          begin
+            SetLength(Parts, N + 1);
+            Parts[N] := MakeThinkingPart(ThinkAcc);
+            Inc(N);
+          end;
+          if TextAcc <> '' then
+          begin
+            SetLength(Parts, N + 1);
+            Parts[N] := MakeTextPart(TextAcc);
+            Inc(N);
+          end;
+          Asst := MakeMessage('asst-1', mrAssistant, Parts);
+          Asst.Phase := mpFinalAnswer;
+          if D.HasUsage then
+          begin
+            Asst.Budget.TokensUsed := D.Usage.InputTokens + D.Usage.OutputTokens;
+            Asst.Budget.TokensLimit := 0;
+          end;
+        end;
+      sdkError:
+        begin
+          Err := D.ErrorMessage;
+          Exit(False);
+        end;
+    end;
+  end;
+  if not ValidateMessage(Asst, Err) then
+    Exit(False);
+  { silence unused }
+  Pi := N;
+  if Pi < 0 then
+    ;
+  Result := True;
+end;
+
+procedure TestMockFullTurn;
+var
+  User, Asst, ToolMsg, Asst2: TMessage;
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  ToolUses: TToolCallArray;
+  Res: TToolResult;
+  EvUser, EvAsst, EvTool, Ev2: TEvent;
+  Events: array of TEvent;
+  Json, Err: string;
+  I: Integer;
+  Spec: TToolSpec;
+begin
+  { 1) user message }
+  User := MakeTextMessage('u1', mrUser, 'read README and summarize');
+  AssertOk(ValidateMessage(User, Err), Err, 'user ok');
+
+  EvUser := MakeEvent('e1', '2026-07-31T00:00:00Z', 'runtime',
+    EK_MESSAGE_APPENDED, MessageToJSON(User));
+  AssertOk(ValidateEvent(EvUser, Err), Err, 'ev user');
+
+  { 2) mock provider StreamDelta sequence (text + thinking + tool + end) }
+  SetLength(Deltas, 7);
+  D := InitDelta;
+  D.Kind := sdkThinkingDelta;
+  D.Text := 'need to read file';
+  Deltas[0] := D;
+
+  D := InitDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'I will read README. ';
+  Deltas[1] := D;
+
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_1';
+  D.ToolName := 'ReadFile';
+  D.ToolIndex := 0;
+  Deltas[2] := D;
+
+  D := InitDelta;
+  D.Kind := sdkToolUseDelta;
+  D.ToolId := 'call_1';
+  D.ToolArgsFrag := '{"path":"READ';
+  Deltas[3] := D;
+
+  D := InitDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_1';
+  D.ToolName := 'ReadFile';
+  D.ToolInput := '{"path":"README.md"}';
+  Deltas[4] := D;
+
+  D := InitDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'Then summarize.';
+  Deltas[5] := D;
+
+  D := InitDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.HasUsage := True;
+  D.Usage.InputTokens := 100;
+  D.Usage.OutputTokens := 40;
+  D.Usage.ReasoningTokens := 10;
+  D.Usage.TotalTokens := 140;
+  D.Done := True;
+  Deltas[6] := D;
+
+  for I := 0 to High(Deltas) do
+  begin
+    Json := StreamDeltaToJSON(Deltas[I]);
+    AssertOk(TryStreamDeltaFromJSON(Json, D, Err), Err, 'delta rt ' + StreamDeltaKindToStr(Deltas[I].Kind));
+    Deltas[I] := D; { rehydrate from codec — proves wire shape }
+  end;
+
+  AssertOk(AssembleFromDeltas(Deltas, Asst, Err), Err, 'assemble');
+  CheckEqual(Ord(mrAssistant), Ord(Asst.Role), 'asst role');
+  CheckTrue(Length(Asst.Parts) >= 2, 'has parts');
+  { Output=40, Reasoning=10 → visible 30 after codec rehydrate }
+  CheckEqual(Int64(30), VisibleOutputTokens(Deltas[6].Usage), 'visible out');
+  CheckTrue(Deltas[6].HasUsage, 'usage reported on message_end');
+  CheckEqual(Int64(10), Deltas[6].Usage.ReasoningTokens, 'reasoning preserved');
+
+  ToolUses := CollectToolUses(Asst);
+  CheckEqual(Int64(1), Int64(Length(ToolUses)), 'one tool use');
+  CheckEqual('call_1', ToolUses[0].Id, 'tool id');
+  CheckEqual('ReadFile', ToolUses[0].Name, 'tool name');
+  CheckTrue(Pos('README', string(ToolUses[0].Input)) > 0, 'tool input path');
+
+  EvAsst := MakeEvent('e2', '2026-07-31T00:00:01Z', 'runtime',
+    EK_MESSAGE_APPENDED, MessageToJSON(Asst));
+  AssertOk(ValidateEvent(EvAsst, Err), Err, 'ev asst');
+
+  { 3) tool result (mock tools module) → tool role message }
+  Spec := MakeToolSpec('ReadFile', 'read file',
+    '{"type":"object"}', pcRead, seFilesystem);
+  AssertOk(ValidateToolSpec(Spec, Err), Err, 'spec');
+  CheckTrue(PermissionClassAllowsParallel(Spec.Class_), 'read parallel');
+
+  Res := MakeToolResultOkText('call_1', '# code888'#10'flagship agent');
+  AssertOk(ValidateToolResult(Res, Err), Err, 'result');
+  ToolMsg := MakeMessage('t1', mrTool, [MakeToolResultPart(Res)]);
+  AssertOk(ValidateMessage(ToolMsg, Err), Err, 'tool msg');
+  CheckEqual(Int64(1), Int64(Length(CollectToolResults(ToolMsg))), 'collect result');
+
+  EvTool := MakeEvent('e3', '2026-07-31T00:00:02Z', 'tools',
+    EK_TOOL_RESULT_APPENDED, ToolResultToJSON(Res));
+  AssertOk(ValidateEvent(EvTool, Err), Err, 'ev tool');
+
+  { 4) Event track round-trip (mock session events.jsonl lines) }
+  SetLength(Events, 3);
+  Events[0] := EvUser;
+  Events[1] := EvAsst;
+  Events[2] := EvTool;
+  for I := 0 to High(Events) do
+  begin
+    Json := EventToJSON(Events[I]);
+    AssertOk(TryEventFromJSON(Json, Ev2, Err), Err, 'event line ' + Events[I].Id);
+    CheckEqual(Events[I].Kind, Ev2.Kind, 'kind preserved');
+    CheckTrue(IsStableEventKind(Ev2.Kind), 'stable kind');
+  end;
+
+  { 5) assistant Message JSON round-trip after full path }
+  Json := MessageToJSON(Asst);
+  AssertOk(TryMessageFromJSON(Json, Asst2, Err), Err, 'asst message rt');
+  CheckEqual(Asst.Id, Asst2.Id, 'id');
+  CheckEqual(Int64(Length(CollectToolUses(Asst2))), Int64(1), 'tools still in parts');
+  CheckFalse(Pos('"tools"', Json) > 0, 'still no tools[] key');
+
+  { 6) second completion mock: final answer only }
+  SetLength(Deltas, 2);
+  D := InitDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'README is the project entry.';
+  Deltas[0] := D;
+  D := InitDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.HasUsage := True;
+  D.Usage.InputTokens := 200;
+  D.Usage.OutputTokens := 20;
+  D.Done := True;
+  Deltas[1] := D;
+  AssertOk(AssembleFromDeltas(Deltas, Asst, Err), Err, 'final assemble');
+  CheckEqual(Int64(0), Int64(Length(CollectToolUses(Asst))), 'no tools in final');
+  CheckTrue(Pos('README', Asst.Parts[0].Text) > 0, 'final text');
+end;
+
 procedure TestToolSpecRoundTrip;
 var
   S, S2: TToolSpec;
@@ -467,10 +865,19 @@ begin
   T.Test('CODEC tool spec', @TestToolSpecRoundTrip);
   T.Test('CODEC stream delta', @TestStreamDeltaCodec);
   T.Test('ERR stage prefixes', @TestErrStages);
+  T.Test('ERR-002 no stage prefix', @TestErrNoStagePrefix);
   T.Test('INV part matrix', @TestInvPartMatrix);
   T.Test('INV no business symbols', @TestInvNoBusinessSymbols);
+  T.Test('INV decide by class not name', @TestInvDecideByClassNotName);
   T.Test('EDGE empty parts', @TestEdgeEmptyParts);
   T.Test('EDGE empty text', @TestEdgeEmptyText);
+  T.Test('EDGE empty tool input', @TestEdgeEmptyToolInput);
+  T.Test('EDGE long image ref', @TestEdgeLongImageRef);
+  T.Test('EDGE message_end no usage', @TestEdgeMessageEndNoUsage);
+  T.Test('EDGE incomplete tool stream', @TestEdgeIncompleteToolStream);
+  T.Test('FUNC usage soft validate', @TestUsageSoft);
+  T.Test('CODEC part round-trip', @TestPartCodecRoundTrip);
+  T.Test('MOCK full turn e2e-equivalent', @TestMockFullTurn);
   if not T.Run then
     Halt(1);
 end.

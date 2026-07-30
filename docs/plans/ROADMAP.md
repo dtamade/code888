@@ -130,7 +130,7 @@ M1 protocol DONE  →  M2 session 落盘（NOW）  →  M3 provider mock 双协�
 
 | 步 | 模块 | 做什么 | 成功标准 |
 |----|------|--------|----------|
-| **1** | **protocol** | ✅ 类型+Make/Validate/Codec/派生；`make test-protocol` | 27 P0 绿；无 IO；无 Message.tools；Role 闭集 |
+| **1** | **protocol** | ✅ 类型+Make/Validate/Codec/派生；`make test-protocol` | 36 测绿（P0/P1+mock 全回合）；无 IO；无 Message.tools；Role 闭集 |
 | **2** | **session** | Append/Load `events.jsonl`；与 protocol Event 一致 | [phase1x](./phase1x.md) 核心 + `test-session` |
 | **3** | **cli**（薄） | `-r` 接到 session.Load | 退出码 D23 |
 | **4** | **provider** | mock openai + anthropic | [phase2](./phase2.md) |
@@ -155,7 +155,7 @@ M1 protocol DONE  →  M2 session 落盘（NOW）  →  M3 provider mock 双协�
 ```text
 make code888
 make test-phase1              # 集成回归（P1 子集）
-make test-protocol            # 规划：按模块增加
+make test-protocol            # M1 DONE：focused-gate + mock 全回合
 make test-session
 …
 ```
@@ -184,4 +184,4 @@ make test-session
 - 2026-07-30：初版 Phase 叙事。  
 - 2026-07-30：改为 **module-first**；Phase 降为验收打包；下一刀 M1 protocol。  
 - 2026-07-31：protocol 文档旗舰收口（CONTRACT 公开 API/校验/编解码/稳定 Event kind；gate 与契约对齐）。  
-- 2026-07-31：M1 protocol **实现 DONE**（`make test-protocol` 27 绿；TOwnedJson + core.json；Role 闭枚举）。  
+- 2026-07-31：M1 protocol **实现 DONE**（`make test-protocol` 全绿含 P0/P1 EDGE + mock 全回合；TOwnedJson + core.json；Role 闭枚举）。  
