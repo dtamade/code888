@@ -684,6 +684,183 @@ begin
   CheckTrue(Length(B) > 10, 'len b');
 end;
 
+procedure TestRejectDangerousSessionId;
+var
+  Raised: Boolean;
+begin
+  CheckFalse(IsValidSessionId(''), 'empty');
+  CheckFalse(IsValidSessionId('a/b'), 'slash');
+  CheckFalse(IsValidSessionId('a\b'), 'backslash');
+  CheckFalse(IsValidSessionId('..'), 'dotdot');
+  CheckFalse(IsValidSessionId('x..y'), 'dotdot mid');
+  CheckTrue(IsValidSessionId('s-ok-1'), 'good');
+  Raised := False;
+  try
+    TSession.Create('evil/id', '/r').Free;
+  except
+    on E: EInvalidArgument do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'create rejects slash id');
+end;
+
+procedure TestRecordMessageAtomic;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-rec-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/rec');
+  S := CreatePersistedSession(Home, '/ws/rec', 'rec1');
+  try
+    S.RecordMessage(MakeTextMessage('m1', mrUser, 'atomic-hi'), 'test');
+    CheckEqual(Int64(1), Int64(S.MessageCount), 'msg');
+    CheckEqual(Int64(1), Int64(S.EventCount), 'ev');
+    CheckEqual(EK_MESSAGE_APPENDED, S.GetEvent(0).Kind, 'kind');
+  finally
+    S.Free;
+  end;
+  Loaded := LoadSession(Home, WKey, 'rec1');
+  try
+    CheckEqual(Int64(1), Int64(Loaded.MessageCount), 'load msg');
+    CheckEqual('atomic-hi', Loaded.GetMessage(0).Parts[0].Text, 'text');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestListSessionsRecentLimit;
+var
+  Home, WKey: string;
+  S: TSession;
+  All, Top: TSessionMetaArray;
+  I: Integer;
+  M: TSessionMeta;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-lim-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/lim');
+  for I := 1 to 3 do
+  begin
+    S := CreatePersistedSession(Home, '/ws/lim', 'lim-' + IntToStr(I));
+    S.Free;
+  end;
+  { force order via meta stamps }
+  M.WorkspaceKey := WKey;
+  M.Root := '/ws/lim';
+  M.Title := '';
+  M.EventCount := 0;
+  M.MessageCount := 0;
+  M.Id := 'lim-1';
+  M.UpdatedAt := '2026-01-01T00:00:01';
+  WriteFileText(PathJoin2(SessionPersistPath(Home, WKey, 'lim-1'), 'meta.json'),
+    MetaToJSON(M));
+  M.Id := 'lim-2';
+  M.UpdatedAt := '2026-01-01T00:00:02';
+  WriteFileText(PathJoin2(SessionPersistPath(Home, WKey, 'lim-2'), 'meta.json'),
+    MetaToJSON(M));
+  M.Id := 'lim-3';
+  M.UpdatedAt := '2026-01-01T00:00:03';
+  WriteFileText(PathJoin2(SessionPersistPath(Home, WKey, 'lim-3'), 'meta.json'),
+    MetaToJSON(M));
+  All := ListSessions(Home, WKey);
+  CheckEqual(Int64(3), Int64(Length(All)), 'all 3');
+  Top := ListSessionsRecent(Home, WKey, 2);
+  CheckEqual(Int64(2), Int64(Length(Top)), 'limit 2');
+  CheckEqual('lim-3', Top[0].Id, 'newest');
+  CheckEqual('lim-2', Top[1].Id, 'second');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestFindRecentFlipsOnAppend;
+{ 耐久 append 刷新 meta 后，FindRecent 应跟活动走 }
+var
+  Home, WKey: string;
+  A, B: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-flip-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/flip');
+  B := CreatePersistedSession(Home, '/ws/flip', 'flip-b'); { B 先创建 }
+  { force A later }
+  M := TSessionMeta.CreatePersistedSession(Home, '/ws/flip', 'flip-a'); wait, no, use meta
+  { better: set stamps }
+  { actually the CreatePersistedSession uses NowTs which may be same second }
+  { to force, create B, append to A }
+  A := CreatePersistedSession(Home, '/ws/flip', 'flip-a');
+  CheckEqual('flip-b', FindRecentSessionId(Home, WKey), 'b newer create');
+  { 再给 A 写活动 }
+  A.RecordMessage(MakeTextMessage('m', mrUser, 'bump-a'), 'test');
+  CheckEqual('flip-a', FindRecentSessionId(Home, WKey), 'a after activity');
+  A.Free;
+  B.Free;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestTerminateEventSurvivesLoad;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  Found: Boolean;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-term-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/term');
+  S := CreatePersistedSession(Home, '/ws/term', 'term1');
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'bye'), 'test');
+  S.Terminate;
+  CheckEqual(Ord(slTerminated), Ord(S.Life), 'life term');
+  Found := False;
+  for I := 0 to S.EventCount - 1 do
+    if S.GetEvent(I).Kind = EK_SESSION_STATE then
+      if Pos('Terminated', string(S.GetEvent(I).Payload)) > 0 then
+        Found := True;
+  CheckTrue(Found, 'term event');
+  S.Free;
+  Loaded := LoadSession(Home, WKey, 'term1');
+  try
+    CheckEqual(Ord(slTerminated), Ord(Loaded.Life), 'load life term');
+    CheckEqual(Int64(1), Int64(Loaded.MessageCount), 'msgs kept');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestSetTitleFlushesMeta;
+var
+  Home, WKey: string;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-title-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/title');
+  S := CreatePersistedSession(Home, '/ws/title', 't1');
+  S.Title := 'explicit-title';
+  CheckTrue(TryMetaFromJSON(ReadFileText(PathJoin2(S.PersistDir, 'meta.json')),
+    M, Err), 'meta');
+  CheckEqual('explicit-title', M.Title, 'title flushed');
+  S.Free;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -710,6 +887,12 @@ begin
   T.Test('D19 multi compact chain + post append', @TestMultiCompactThenAppendSurvivesLoad);
   T.Test('D23 open or create + title seed', @TestOpenOrCreateAndTitleSeed);
   T.Test('FUNC NewSessionId shape', @TestNewSessionIdShape);
+  T.Test('EDGE reject dangerous session id', @TestRejectDangerousSessionId);
+  T.Test('FUNC RecordMessage atomic', @TestRecordMessageAtomic);
+  T.Test('FUNC ListSessionsRecent limit', @TestListSessionsRecentLimit);
+  T.Test('FUNC FindRecent flips on append', @TestFindRecentFlipsOnAppend);
+  T.Test('FUNC Terminate event survives load', @TestTerminateEventSurvivesLoad);
+  T.Test('FUNC SetTitle flushes meta', @TestSetTitleFlushesMeta);
   if not T.Run then
     Halt(1);
 end.

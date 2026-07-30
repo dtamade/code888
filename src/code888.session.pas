@@ -112,6 +112,7 @@ type
     procedure RequireWritable(const Op: string);
     function NowTs: string;
     function CloneMessage(const M: TMessage): TMessage;
+    procedure SetTitleValue(const ATitle: string);
   public
     constructor Create(const AId: string; const ARoot: string = '');
     destructor Destroy; override;
@@ -119,7 +120,7 @@ type
     property Id: string read FId;
     property Root: string read FRoot write FRoot;
     property WorkspaceKey: string read FWorkspaceKey write FWorkspaceKey;
-    property Title: string read FTitle write FTitle;
+    property Title: string read FTitle write SetTitleValue;
     property PersistDir: string read FPersistDir;
     property PersistEnabled: Boolean read FPersist;
     property Life: TSessionLife read FLife;
@@ -131,6 +132,8 @@ type
 
     procedure AppendMessage(const Msg: TMessage);
     procedure AppendEvent(const Ev: TEvent);
+    { 原子：消息轨 + message_appended Event（防只写一侧） }
+    procedure RecordMessage(const Msg: TMessage; const ASource: string = 'session');
     function MessageCount: Integer;
     function EventCount: Integer;
     function GetMessage(Index: Integer): TMessage;
@@ -158,6 +161,7 @@ type
     procedure Terminate;
     function LoadEventsFromDisk: Integer;
     procedure RebuildMessagesFromEvents;
+    procedure ApplyLifeFromEvents;
     procedure SaveMeta;
   end;
 
@@ -165,12 +169,18 @@ function Code888Home: string;
 function EncodeWorkspaceKey(const LogicalRoot: string): string;
 function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;
 function SessionLifeToStr(L: TSessionLife): string;
+{ id 路径安全：拒空、/ \ .. 与控制字符 }
+function IsValidSessionId(const AId: string): Boolean;
+procedure RequireValidSessionId(const AId, ACtx: string);
 
 { 工厂 / 列表（D19） }
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
-{ 跨 workspace-key 扫描 sessions/*/id —— CLI -r 不依赖 cwd 猜对分桶 }
+{ 跨 workspace-key 扫描；同 id 多桶时取 updated_at 最新 }
 function LoadSessionById(const AHome, ASessionId: string): TSession;
 function ListSessions(const AHome, AWorkspaceKey: string): TSessionMetaArray;
+{ 对标 grok list_sessions_recent：排序后截断前 ALimit 条；ALimit<=0 等同全量 }
+function ListSessionsRecent(const AHome, AWorkspaceKey: string;
+  ALimit: Integer): TSessionMetaArray;
 function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
 { D23 -s：workspace-key 下有则 Load，无则 Create（不跨桶瞎扫） }
@@ -285,11 +295,37 @@ begin
     Result.Parts[I] := M.Parts[I];
 end;
 
+function IsValidSessionId(const AId: string): Boolean;
+var
+  I: Integer;
+  C: Char;
+begin
+  if AId = '' then
+    Exit(False);
+  if (AId = '.') or (AId = '..') then
+    Exit(False);
+  { 路径穿越：任意 ".." 片段 }
+  if Pos('..', AId) > 0 then
+    Exit(False);
+  for I := 1 to Length(AId) do
+  begin
+    C := AId[I];
+    if C in ['/', '\', #0..#31] then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+procedure RequireValidSessionId(const AId, ACtx: string);
+begin
+  if not IsValidSessionId(AId) then
+    raise EInvalidArgument.Create(ACtx + ': invalid session id');
+end;
+
 constructor TSession.Create(const AId: string; const ARoot: string);
 begin
   inherited Create;
-  if AId = '' then
-    raise EInvalidArgument.Create('Session.Create: empty id');
+  RequireValidSessionId(AId, 'Session.Create');
   FId := AId;
   FRoot := ARoot;
   FWorkspaceKey := EncodeWorkspaceKey(ARoot);
@@ -432,6 +468,30 @@ begin
     SaveMeta;
   if FLife = slIdle then
     FLife := slActive;
+end;
+
+procedure TSession.RecordMessage(const Msg: TMessage; const ASource: string);
+var
+  Src: string;
+  Ev: TEvent;
+begin
+  RequireWritable('RecordMessage');
+  if ASource = '' then
+    Src := 'session'
+  else
+    Src := ASource;
+  AppendMessage(Msg);
+  Ev := MakeMessageAppendedEvent(NextId('ev'), NowTs, Src, Msg);
+  AppendEvent(Ev);
+end;
+
+procedure TSession.SetTitleValue(const ATitle: string);
+begin
+  if FTitle = ATitle then
+    Exit;
+  FTitle := ATitle;
+  if FPersist then
+    SaveMeta;
 end;
 
 function TSession.MessageCount: Integer;
@@ -626,8 +686,50 @@ begin
 end;
 
 procedure TSession.Terminate;
+var
+  Ev: TEvent;
+  Pay: string;
+  Prev: TSessionLife;
 begin
+  if FLife = slTerminated then
+    Exit;
+  { 先写审计 Event（仍可写），再锁 Terminated }
+  Prev := FLife;
+  if Prev = slCompacting then
+    FLife := slActive;
+  Pay := '{"state":"Terminated","reason":"session_terminate"}';
+  Ev := MakeSessionStateEvent(NextId('ev'), NowTs, 'session', Pay);
+  try
+    AppendEvent(Ev);
+  except
+    on E: ESessionOpFailed do
+      ;
+  end;
   FLife := slTerminated;
+  if FPersist then
+    SaveMeta;
+end;
+
+procedure TSession.ApplyLifeFromEvents;
+var
+  I: Integer;
+  Ev: TEvent;
+  Pay: string;
+begin
+  { 默认：有消息 Active，无 Idle；被 Terminated 标记覆盖 }
+  if Length(FMessages) = 0 then
+    FLife := slIdle
+  else
+    FLife := slActive;
+  for I := 0 to High(FEvents) do
+  begin
+    Ev := FEvents[I];
+    if Ev.Kind <> EK_SESSION_STATE then
+      Continue;
+    Pay := string(Ev.Payload);
+    if Pos('Terminated', Pay) > 0 then
+      FLife := slTerminated;
+  end;
 end;
 
 function TSession.LoadEventsFromDisk: Integer;
@@ -828,8 +930,7 @@ var
   Loaded: TSession;
   Meta: TSessionMeta;
 begin
-  if ASessionId = '' then
-    raise EInvalidArgument.Create('LoadSession: empty id');
+  RequireValidSessionId(ASessionId, 'LoadSession');
   Dir := SessionPersistPath(AHome, AWorkspaceKey, ASessionId);
   MetaP := PathJoin2(Dir, 'meta.json');
   EventsP := PathJoin2(Dir, 'events.jsonl');
@@ -856,10 +957,7 @@ begin
     SetLength(Loaded.FEvents, 0);
     Loaded.LoadEventsFromDisk;
     Loaded.RebuildMessagesFromEvents;
-    if Loaded.MessageCount = 0 then
-      Loaded.FLife := slIdle
-    else
-      Loaded.FLife := slActive;
+    Loaded.ApplyLifeFromEvents;
   except
     Loaded.Free;
     raise;
@@ -917,11 +1015,26 @@ begin
     SortSessionsByUpdatedDesc(Result);
 end;
 
+function ListSessionsRecent(const AHome, AWorkspaceKey: string;
+  ALimit: Integer): TSessionMetaArray;
+var
+  All: TSessionMetaArray;
+  N, I: Integer;
+begin
+  All := ListSessions(AHome, AWorkspaceKey);
+  if (ALimit <= 0) or (ALimit >= Length(All)) then
+    Exit(All);
+  N := ALimit;
+  SetLength(Result, N);
+  for I := 0 to N - 1 do
+    Result[I] := All[I];
+end;
+
 function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
 var
   List: TSessionMetaArray;
 begin
-  List := ListSessions(AHome, AWorkspaceKey);
+  List := ListSessionsRecent(AHome, AWorkspaceKey, 1);
   if Length(List) = 0 then
     Result := ''
   else
@@ -933,13 +1046,18 @@ var
   Root: string;
   Entries: TDirEntryArray;
   I: Integer;
-  Candidate: string;
+  Candidate, MetaP, MetaText, Err: string;
+  BestWKey, BestUpdated: string;
+  M: TSessionMeta;
+  Found: Boolean;
 begin
-  if ASessionId = '' then
-    raise EInvalidArgument.Create('LoadSessionById: empty id');
+  RequireValidSessionId(ASessionId, 'LoadSessionById');
   Root := PathJoin2(AHome, 'sessions');
   if not IsDir(Root) then
     raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
+  BestWKey := '';
+  BestUpdated := '';
+  Found := False;
   Entries := ReadDir(Root);
   for I := 0 to High(Entries) do
   begin
@@ -948,14 +1066,32 @@ begin
     if (Entries[I].Name = '.') or (Entries[I].Name = '..') then
       Continue;
     Candidate := PathJoin([AHome, 'sessions', Entries[I].Name, ASessionId]);
-    if IsDir(Candidate) then
-      Exit(LoadSession(AHome, Entries[I].Name, ASessionId));
+    if not IsDir(Candidate) then
+      Continue;
+    Found := True;
+    MetaP := PathJoin2(Candidate, 'meta.json');
+    M.UpdatedAt := '';
+    if Exists(MetaP) then
+    begin
+      MetaText := ReadFileText(MetaP);
+      if not TryMetaFromJSON(MetaText, M, Err) then
+        M.UpdatedAt := '';
+    end;
+    { 同 id 多桶：取 updated_at 最大 }
+    if (BestWKey = '') or (M.UpdatedAt >= BestUpdated) then
+    begin
+      BestWKey := Entries[I].Name;
+      BestUpdated := M.UpdatedAt;
+    end;
   end;
-  raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
+  if not Found then
+    raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
+  Result := LoadSession(AHome, BestWKey, ASessionId);
 end;
 
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
 begin
+  RequireValidSessionId(AId, 'CreatePersistedSession');
   Result := TSession.Create(AId, ARoot);
   Result.EnablePersist(AHome, EncodeWorkspaceKey(ARoot));
   Result.SaveMeta;
@@ -982,7 +1118,9 @@ var
 begin
   Id := ASessionId;
   if Id = '' then
-    Id := NewSessionId;
+    Id := NewSessionId
+  else
+    RequireValidSessionId(Id, 'OpenOrCreateSession');
   WKey := EncodeWorkspaceKey(ARoot);
   if SessionExists(AHome, WKey, Id) then
     Result := LoadSession(AHome, WKey, Id)
