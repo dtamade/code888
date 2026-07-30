@@ -263,7 +263,8 @@ end;
 
 function TSession.NowTs: string;
 begin
-  Result := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', DateTimeNow);
+  { nextpas.core.time uses strftime-like % tokens, NOT SysUtils yyyy-mm-dd }
+  Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
 end;
 
 function TSession.CloneMessage(const M: TMessage): TMessage;

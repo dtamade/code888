@@ -107,8 +107,8 @@ end;
 
 function TRuntime.NowTs: string;
 begin
-  { ISO-ish local wall clock via core.time }
-  Result := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', DateTimeNow);
+  { nextpas.core.time uses %Y/%m/%d/%H/%M/%S — not SysUtils patterns }
+  Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
 end;
 
 procedure TRuntime.SetState(const NewState: TAgentState);

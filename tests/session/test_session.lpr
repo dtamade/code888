@@ -9,6 +9,7 @@ uses
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.test,
+  nextpas.core.time,
   code888.protocol,
   code888.session;
 
@@ -317,26 +318,78 @@ end;
 
 procedure TestListRecentOrder;
 var
-  Home, WKey: string;
+  Home, WKey, DirOld, DirNew: string;
   S1, S2: TSession;
   List: TSessionMetaArray;
   Recent: string;
+  M: TSessionMeta;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-list-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-list-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
   WKey := EncodeWorkspaceKey('/ws/list');
+  { create dirs via real CreatePersistedSession }
   S1 := CreatePersistedSession(Home, '/ws/list', 'old-sess');
-  S1.SaveMeta;
+  DirOld := S1.PersistDir;
   S1.Free;
-  { newer updated_at via second session save after first }
   S2 := CreatePersistedSession(Home, '/ws/list', 'new-sess');
-  S2.SaveMeta;
+  DirNew := S2.PersistDir;
   S2.Free;
+  { force unequal real ISO timestamps (not rely on wall clock race) }
+  M.Id := 'old-sess';
+  M.WorkspaceKey := WKey;
+  M.Root := '/ws/list';
+  M.Title := '';
+  M.EventCount := 0;
+  M.MessageCount := 0;
+  M.UpdatedAt := '2026-01-01T10:00:00';
+  WriteFileText(PathJoin2(DirOld, 'meta.json'), MetaToJSON(M));
+  M.Id := 'new-sess';
+  M.UpdatedAt := '2026-06-15T18:30:45';
+  WriteFileText(PathJoin2(DirNew, 'meta.json'), MetaToJSON(M));
   List := ListSessions(Home, WKey);
-  CheckTrue(Length(List) >= 2, 'two sessions');
-  { both have updated_at from SaveMeta; new-sess should sort first if later ts }
+  CheckEqual(Int64(2), Int64(Length(List)), 'two sessions');
+  CheckEqual('new-sess', List[0].Id, 'newer first by updated_at');
+  CheckEqual('old-sess', List[1].Id, 'older second');
+  CheckEqual('2026-06-15T18:30:45', List[0].UpdatedAt, 'newer ts preserved');
   Recent := FindRecentSessionId(Home, WKey);
-  CheckTrue(Recent <> '', 'recent non-empty');
-  CheckTrue((Recent = List[0].Id), 'recent is list head');
+  CheckEqual('new-sess', Recent, 'FindRecent is list head');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestNowTsRealIsoOnDisk;
+var
+  Home, WKey, MetaPath, MetaText, Ts: string;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+  I: Integer;
+  C: Char;
+  OkShape: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ts-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ts');
+  S := CreatePersistedSession(Home, '/ws/ts', 'ts1');
+  S.SaveMeta;
+  MetaPath := PathJoin2(S.PersistDir, 'meta.json');
+  MetaText := ReadFileText(MetaPath);
+  S.Free;
+  CheckFalse(Pos('yyyy-mm-dd', MetaText) > 0, 'not SysUtils literal pattern');
+  CheckFalse(Pos('%Y', MetaText) > 0, 'not unexpanded percent tokens');
+  CheckTrue(TryMetaFromJSON(MetaText, M, Err), 'meta parse: ' + Err);
+  Ts := M.UpdatedAt;
+  CheckEqual(Int64(19), Int64(Length(Ts)), 'ISO local len YYYY-MM-DDTHH:MM:SS');
+  { shape: 20xx-xx-xxTxx:xx:xx }
+  OkShape := (Length(Ts) = 19) and (Ts[5] = '-') and (Ts[8] = '-') and
+    (Ts[11] = 'T') and (Ts[14] = ':') and (Ts[17] = ':');
+  CheckTrue(OkShape, 'ISO separators');
+  for I := 1 to 4 do
+  begin
+    C := Ts[I];
+    CheckTrue(C in ['0'..'9'], 'year digit');
+  end;
+  CheckTrue(Ts[1] = '2', 'year 2xxx');
   try
     RemoveAll(Home);
   except
@@ -438,6 +491,7 @@ begin
   T.Test('DEP Code888Home no SysUtils path', @TestNoSysUtils);
   T.Test('CODEC meta json', @TestMetaCodecRoundTrip);
   T.Test('FUNC list recent order', @TestListRecentOrder);
+  T.Test('FUNC NowTs real ISO on disk', @TestNowTsRealIsoOnDisk);
   T.Test('ERR corrupt line number', @TestCorruptLineNumber);
   T.Test('ERR append readonly fails', @TestAppendReadonlyFails);
   if not T.Run then
