@@ -36,7 +36,7 @@ var
 begin
   for I := 1 to 100 do
   begin
-    M := MakeTextMessage('id', 'user', 'hello world from phase1 bench');
+    M := MakeTextMessage('id', mrUser, 'hello world from phase1 bench');
     BenchBlackBoxInt64(Length(M.Parts[0].Text));
   end;
   ACtx.SetBytes(100 * 32);
