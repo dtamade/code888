@@ -291,9 +291,133 @@ procedure TestNoSysUtils;
 var
   S: string;
 begin
-  { structural: session unit comment + Code888Home works without SysUtils }
   S := Code888Home;
   CheckTrue(Length(S) > 0, 'home non-empty');
+end;
+
+procedure TestMetaCodecRoundTrip;
+var
+  M, M2: TSessionMeta;
+  Json, Err: string;
+begin
+  M.Id := 'id1';
+  M.WorkspaceKey := 'wk';
+  M.Root := '/root';
+  M.Title := 't';
+  M.EventCount := 3;
+  M.MessageCount := 2;
+  M.UpdatedAt := '2026-07-31T10:00:00';
+  Json := MetaToJSON(M);
+  CheckTrue(TryMetaFromJSON(Json, M2, Err), 'from json: ' + Err);
+  CheckEqual(M.Id, M2.Id, 'id');
+  CheckEqual(M.Root, M2.Root, 'root');
+  CheckEqual(M.UpdatedAt, M2.UpdatedAt, 'updated');
+  CheckEqual(Int64(3), Int64(M2.EventCount), 'events');
+end;
+
+procedure TestListRecentOrder;
+var
+  Home, WKey: string;
+  S1, S2: TSession;
+  List: TSessionMetaArray;
+  Recent: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-list-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/list');
+  S1 := CreatePersistedSession(Home, '/ws/list', 'old-sess');
+  S1.SaveMeta;
+  S1.Free;
+  { newer updated_at via second session save after first }
+  S2 := CreatePersistedSession(Home, '/ws/list', 'new-sess');
+  S2.SaveMeta;
+  S2.Free;
+  List := ListSessions(Home, WKey);
+  CheckTrue(Length(List) >= 2, 'two sessions');
+  { both have updated_at from SaveMeta; new-sess should sort first if later ts }
+  Recent := FindRecentSessionId(Home, WKey);
+  CheckTrue(Recent <> '', 'recent non-empty');
+  CheckTrue((Recent = List[0].Id), 'recent is list head');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestCorruptLineNumber;
+var
+  Home, WKey, Dir, EvPath: string;
+  S: TSession;
+  Raised: Boolean;
+  LineNo: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-corr-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/c');
+  S := CreatePersistedSession(Home, '/ws/c', 'bad');
+  Dir := S.PersistDir;
+  S.Free;
+  EvPath := PathJoin2(Dir, 'events.jsonl');
+  { line1 ok empty skip; line2 good; line3 bad }
+  WriteFileText(EvPath,
+    #10 +
+    '{"id":"e1","ts":"t","source":"s","kind":"session_state","payload":{}}' + #10 +
+    '{not-json' + #10);
+  Raised := False;
+  LineNo := 0;
+  try
+    LoadSession(Home, WKey, 'bad').Free;
+  except
+    on E: ESessionCorrupt do
+    begin
+      Raised := True;
+      LineNo := E.LineNo;
+      CheckTrue(Pos('line', E.Message) > 0, 'msg has line');
+    end;
+  end;
+  CheckTrue(Raised, 'corrupt raised');
+  CheckEqual(Int64(3), Int64(LineNo), 'line 3 bad');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestAppendReadonlyFails;
+var
+  Home, WKey, Dir: string;
+  S: TSession;
+  Raised: Boolean;
+  Ev: TEvent;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ro-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ro');
+  S := CreatePersistedSession(Home, '/ws/ro', 'ro1');
+  Dir := S.PersistDir;
+  { make dir read-only so append fails }
+  try
+    Chmod(Dir, TFilePermission(PermOwnerRead or PermOwnerExec));
+  except
+  end;
+  Raised := False;
+  Ev := MakeEvent('e', 't', 'test', EK_SESSION_STATE, '{}');
+  try
+    S.AppendEvent(Ev);
+  except
+    on E: ESessionOpFailed do
+    begin
+      Raised := True;
+      CheckTrue(Length(E.RecoveryHint) > 0, 'recovery');
+    end;
+  end;
+  try
+    Chmod(Dir, PermDirDefault);
+  except
+  end;
+  S.Free;
+  CheckTrue(Raised, 'readonly append fails');
+  try
+    RemoveAll(Home);
+  except
+  end;
 end;
 
 begin
@@ -312,6 +436,10 @@ begin
   T.Test('ERR session not found', @TestLoadNotFound);
   T.Test('FUNC encode workspace key', @TestEncodeWorkspaceKey);
   T.Test('DEP Code888Home no SysUtils path', @TestNoSysUtils);
+  T.Test('CODEC meta json', @TestMetaCodecRoundTrip);
+  T.Test('FUNC list recent order', @TestListRecentOrder);
+  T.Test('ERR corrupt line number', @TestCorruptLineNumber);
+  T.Test('ERR append readonly fails', @TestAppendReadonlyFails);
   if not T.Run then
     Halt(1);
 end.

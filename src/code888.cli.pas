@@ -1,15 +1,19 @@
 unit code888.cli;
 {**
- * CLI 入口（Phase 1 / D22）：version / help / 未知命令 / analyze 桩。
- * 不直连 fs/git/http；不跑真 Turn（analyze 退出 2）。
+ * CLI（D22 / D23）：version/help + 会话旗标 -r/--resume。
+ * 落盘只经 session.LoadSession；不手写 jsonl。
+ * 禁止 uses FPC SysUtils。
  *}
 
-{$mode objfpc}{$H+}
+{$I nextpas.core.settings.inc}
 
 interface
 
 uses
-  code888.version;
+  nextpas.core.fs,
+  code888.version,
+  code888.session,
+  code888.protocol;
 
 type
   TCliCommand = (
@@ -18,49 +22,133 @@ type
     ccHelp,
     ccAnalyze,
     ccServerLsp,
+    ccResume,
     ccUnknown
   );
 
   TCliStringArray = array of string;
 
+  TCliSessionMode = (
+    csmNone,
+    csmContinue,   { -c 桩：本轮解析互斥即可 }
+    csmResume,     { -r id }
+    csmSessionId   { -s id 桩 }
+  );
+
 function RunCli(const Args: array of string): Integer;
 procedure PrintHelp;
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
-  out Rest: TCliStringArray): Integer;
+  out Rest: TCliStringArray; out SessMode: TCliSessionMode;
+  out SessId: string): Integer;
 
 implementation
 
 procedure PrintHelp;
 begin
-  WriteLn('Usage: code888 <command> [options]');
+  WriteLn('Usage: code888 [session-flags] <command> [options]');
+  WriteLn;
+  WriteLn('Session flags (D23, mutually exclusive):');
+  WriteLn('  -r, --resume <id>   Load existing session; missing → exit 1; corrupt → 2');
+  WriteLn('  -c, --continue      Resume most recent (stub until wired)');
+  WriteLn('  -s, --session-id <id>  Load or create id (stub until wired)');
   WriteLn;
   WriteLn('Commands:');
   WriteLn('  version          Print version and exit');
   WriteLn('  help, --help     Show this help');
-  WriteLn('  analyze …        (Phase 1 stub) parse ok, exit 2 not implemented');
-  WriteLn('  server lsp …     (Phase 1 stub) parse ok, exit 2 not implemented');
+  WriteLn('  analyze …        (stub) exit 2');
+  WriteLn('  server lsp …     (stub) exit 2');
   WriteLn;
-  WriteLn('Exit codes: 0 ok | 1 usage | 2 runtime/unimplemented');
-  WriteLn('Phase 1: FakeProvider empty-turn is via make test-phase1, not analyze yet.');
+  WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented');
 end;
 
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
-  out Rest: TCliStringArray): Integer;
+  out Rest: TCliStringArray; out SessMode: TCliSessionMode;
+  out SessId: string): Integer;
 var
   I, N: Integer;
   A: string;
+  Positional: TCliStringArray;
+  PCount: Integer;
 begin
   Cmd := ccNone;
   SetLength(Rest, 0);
+  SessMode := csmNone;
+  SessId := '';
   Result := 0;
+  SetLength(Positional, 0);
+  PCount := 0;
 
-  if Length(Args) = 0 then
+  I := 0;
+  while I <= High(Args) do
   begin
+    A := Args[I];
+    if (A = '-r') or (A = '--resume') then
+    begin
+      if SessMode <> csmNone then
+      begin
+        Result := 1;
+        Exit;
+      end;
+      if I >= High(Args) then
+      begin
+        Result := 1;
+        Exit;
+      end;
+      Inc(I);
+      SessMode := csmResume;
+      SessId := Args[I];
+      if SessId = '' then
+      begin
+        Result := 1;
+        Exit;
+      end;
+    end
+    else if (A = '-c') or (A = '--continue') then
+    begin
+      if SessMode <> csmNone then
+      begin
+        Result := 1;
+        Exit;
+      end;
+      SessMode := csmContinue;
+    end
+    else if (A = '-s') or (A = '--session-id') then
+    begin
+      if SessMode <> csmNone then
+      begin
+        Result := 1;
+        Exit;
+      end;
+      if I >= High(Args) then
+      begin
+        Result := 1;
+        Exit;
+      end;
+      Inc(I);
+      SessMode := csmSessionId;
+      SessId := Args[I];
+    end
+    else
+    begin
+      SetLength(Positional, PCount + 1);
+      Positional[PCount] := A;
+      Inc(PCount);
+    end;
+    Inc(I);
+  end;
+
+  if PCount = 0 then
+  begin
+    if SessMode = csmResume then
+    begin
+      Cmd := ccResume;
+      Exit;
+    end;
     Cmd := ccHelp;
     Exit;
   end;
 
-  A := Args[0];
+  A := Positional[0];
   if (A = 'version') or (A = '--version') or (A = '-V') then
   begin
     Cmd := ccVersion;
@@ -74,24 +162,32 @@ begin
   if A = 'analyze' then
   begin
     Cmd := ccAnalyze;
-    N := Length(Args) - 1;
+    N := PCount - 1;
     SetLength(Rest, N);
-    for I := 1 to High(Args) do
-      Rest[I - 1] := Args[I];
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
     Exit;
   end;
   if A = 'server' then
   begin
-    { server lsp … — P1 可解析 }
-    if (Length(Args) >= 2) and (Args[1] = 'lsp') then
+    if (PCount >= 2) and (Positional[1] = 'lsp') then
     begin
       Cmd := ccServerLsp;
-      N := Length(Args) - 2;
+      N := PCount - 2;
       SetLength(Rest, N);
-      for I := 2 to High(Args) do
-        Rest[I - 2] := Args[I];
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
       Exit;
     end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
+
+  { bare -r already handled; unknown positional }
+  if SessMode = csmResume then
+  begin
+    { allow: code888 -r id version  → version wins as command, session flag kept for future }
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -106,11 +202,15 @@ var
   Cmd: TCliCommand;
   Rest: TCliStringArray;
   ParseRc: Integer;
+  SessMode: TCliSessionMode;
+  SessId: string;
+  Home, WKey: string;
+  Sess: TSession;
 begin
-  ParseRc := ParseCliCommand(Args, Cmd, Rest);
+  ParseRc := ParseCliCommand(Args, Cmd, Rest, SessMode, SessId);
   if ParseRc <> 0 then
   begin
-    WriteLn(StdErr, 'error: unknown or invalid command');
+    WriteLn(StdErr, 'error: unknown or invalid command / session flags');
     PrintHelp;
     Exit(1);
   end;
@@ -126,14 +226,40 @@ begin
         WriteLn(Code888VersionLine);
         Exit(0);
       end;
+    ccResume:
+      begin
+        Home := Code888Home;
+        WKey := EncodeWorkspaceKey(GetCurrentDir);
+        try
+          Sess := LoadSession(Home, WKey, SessId);
+        except
+          on E: ESessionNotFound do
+          begin
+            WriteLn(StdErr, 'error: session not found: ', SessId);
+            Exit(1);
+          end;
+          on E: ESessionCorrupt do
+          begin
+            WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+            Exit(2);
+          end;
+        end;
+        try
+          WriteLn('resumed ', Sess.Id, ' messages=', Sess.MessageCount,
+            ' events=', Sess.EventCount);
+          Exit(0);
+        finally
+          Sess.Free;
+        end;
+      end;
     ccAnalyze:
       begin
-        WriteLn(StdErr, 'error: analyze is not implemented in Phase 1 (stub)');
+        WriteLn(StdErr, 'error: analyze is not implemented (stub)');
         Exit(2);
       end;
     ccServerLsp:
       begin
-        WriteLn(StdErr, 'error: server lsp is not implemented in Phase 1 (stub)');
+        WriteLn(StdErr, 'error: server lsp is not implemented (stub)');
         Exit(2);
       end;
     ccUnknown:

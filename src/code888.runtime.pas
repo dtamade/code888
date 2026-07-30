@@ -51,6 +51,8 @@ type
     procedure BindSession(ASession: TSession; AOwnsSession: Boolean = False);
     function CurrentSessionId: string;
     procedure SetProvider(const AProvider: TLLMProvider);
+    { D19：Turn 中 AppendEvent 真写盘；Home 临时目录可测 }
+    procedure EnableSessionPersist(const AHome, AWorkspaceKey: string);
 
     procedure RunTurnText(const UserText: string);
     procedure RunTurnMessage(const UserMessage: TMessage);
@@ -161,6 +163,13 @@ begin
   FProvider := AProvider;
 end;
 
+procedure TRuntime.EnableSessionPersist(const AHome, AWorkspaceKey: string);
+begin
+  RequireBound;
+  FSession.EnablePersist(AHome, AWorkspaceKey);
+  FSession.SaveMeta;
+end;
+
 procedure TRuntime.RunTurnText(const UserText: string);
 var
   Msg: TMessage;
@@ -235,6 +244,9 @@ begin
     Exit;
   end;
   SetState(asCancelled);
+  { Cancel ≠ 删目录；仅刷新 meta }
+  if FSession.PersistEnabled then
+    FSession.SaveMeta;
 end;
 
 function TRuntime.GetState: TSessionSnapshot;

@@ -12,8 +12,12 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.json,
+  nextpas.core.json.builder,
+  nextpas.core.json.value,
   nextpas.core.platform.env,
   nextpas.core.text.conv,
+  nextpas.core.text.view,
   nextpas.core.time,
   code888.protocol;
 
@@ -45,7 +49,13 @@ type
     property RecoveryHint: string read FRecovery;
   end;
   ESessionNotFound = class(ESessionError);
-  ESessionCorrupt = class(ESessionError);
+  ESessionCorrupt = class(ESessionError)
+  private
+    FLineNo: Integer;
+  public
+    constructor CreateAtLine(const AMsg: string; ALineNo: Integer);
+    property LineNo: Integer read FLineNo;
+  end;
 
   { session 内 Budget（与 protocol.TBudget 字段对齐，加预留） }
   TSessionBudget = record
@@ -159,7 +169,11 @@ function SessionLifeToStr(L: TSessionLife): string;
 { 工厂 / 列表（D19） }
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
 function ListSessions(const AHome, AWorkspaceKey: string): TSessionMetaArray;
+function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
+function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
 function EmptySessionBudget: TSessionBudget;
+function MetaToJSON(const M: TSessionMeta): string;
+function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
 
 implementation
 
@@ -174,6 +188,12 @@ constructor ESessionOpFailed.CreateEx(const AMsg, ARecovery: string);
 begin
   inherited Create(AMsg);
   FRecovery := ARecovery;
+end;
+
+constructor ESessionCorrupt.CreateAtLine(const AMsg: string; ALineNo: Integer);
+begin
+  inherited Create(AMsg + ' (line ' + IntToStr(ALineNo) + ')');
+  FLineNo := ALineNo;
 end;
 
 function EmptySessionBudget: TSessionBudget;
@@ -331,12 +351,31 @@ end;
 procedure TSession.PersistEventLine(const Ev: TEvent);
 var
   Line: string;
+  F: IFile;
+  Bytes: TBytes;
+  L: Integer;
 begin
   if not FPersist then
     Exit;
   EnsurePersistDir;
-  Line := EventToJSON(Ev);
-  AppendFileLine(EventsPath, Line);
+  Line := EventToJSON(Ev) + #10;
+  try
+    { Open append + Sync：对标 grok durable append（尽力 fsync） }
+    F := Open(EventsPath, [fmWrite, fmAppend, fmCreate]);
+    L := Length(Line);
+    SetLength(Bytes, L);
+    if L > 0 then
+      Move(Line[1], Bytes[0], L);
+    if L > 0 then
+      F.Write(Bytes[0], SizeUInt(L));
+    F.Sync;
+    F.Close;
+  except
+    on E: ECore do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: append events.jsonl: ' + E.Message,
+        'Check disk space, permissions, and CODE888_HOME path');
+  end;
 end;
 
 procedure TSession.AppendMessage(const Msg: TMessage);
@@ -563,7 +602,7 @@ end;
 function TSession.LoadEventsFromDisk: Integer;
 var
   Lines: TStringArray;
-  I, N: Integer;
+  I, N, LineNo: Integer;
   Ev: TEvent;
   Err: string;
 begin
@@ -576,10 +615,12 @@ begin
   N := Length(FEvents);
   for I := 0 to High(Lines) do
   begin
+    LineNo := I + 1; { 1-based }
     if Trim(Lines[I]) = '' then
       Continue;
     if not TryEventFromJSON(Lines[I], Ev, Err) then
-      raise ESessionCorrupt.Create('SessionCorrupt: bad event line: ' + Err);
+      raise ESessionCorrupt.CreateAtLine(
+        'SessionCorrupt: bad event JSON: ' + Err, LineNo);
     SetLength(FEvents, N + 1);
     FEvents[N] := Ev;
     Inc(N);
@@ -611,46 +652,110 @@ end;
 
 procedure TSession.SaveMeta;
 var
-  Body: string;
+  M: TSessionMeta;
 begin
   if not FPersist then
     Exit;
   EnsurePersistDir;
-  Body :=
-    '{"id":"' + FId +
-    '","workspace_key":"' + FWorkspaceKey +
-    '","root":"' + FRoot +
-    '","title":"' + FTitle +
-    '","event_count":' + IntToStr(Length(FEvents)) +
-    ',"message_count":' + IntToStr(Length(FMessages)) +
-    ',"updated_at":"' + NowTs +
-    '","life":"' + SessionLifeToStr(FLife) +
-    '"}';
-  WriteFileText(MetaPath, Body);
+  M.Id := FId;
+  M.WorkspaceKey := FWorkspaceKey;
+  M.Root := FRoot;
+  M.Title := FTitle;
+  M.EventCount := Length(FEvents);
+  M.MessageCount := Length(FMessages);
+  M.UpdatedAt := NowTs;
+  try
+    WriteFileText(MetaPath, MetaToJSON(M));
+  except
+    on E: ECore do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: save meta.json: ' + E.Message,
+        'Check disk permissions under session directory');
+  end;
 end;
 
-function ExtractJsonStringField(const Json, Key: string): string;
-var
-  Needle: string;
-  P, Q: Integer;
+function ViewToStr(const V: TStringView): string;
 begin
-  Result := '';
-  Needle := '"' + Key + '":"';
-  P := Pos(Needle, Json);
-  if P <= 0 then
-    Exit;
-  P := P + Length(Needle);
-  Q := P;
-  while (Q <= Length(Json)) and (Json[Q] <> '"') do
-    Inc(Q);
-  if Q > P then
-    Result := Copy(Json, P, Q - P);
+  Result := V.ToString;
+end;
+
+function MetaToJSON(const M: TSessionMeta): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('id'); B.Str(M.Id);
+  B.Key('workspace_key'); B.Str(M.WorkspaceKey);
+  B.Key('root'); B.Str(M.Root);
+  B.Key('title'); B.Str(M.Title);
+  B.Key('event_count'); B.Int(M.EventCount);
+  B.Key('message_count'); B.Int(M.MessageCount);
+  B.Key('updated_at'); B.Str(M.UpdatedAt);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function TryMetaFromJSON(const Json: string; out M: TSessionMeta;
+  out Err: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+begin
+  M.Id := '';
+  M.WorkspaceKey := '';
+  M.Root := '';
+  M.Title := '';
+  M.EventCount := 0;
+  M.MessageCount := 0;
+  M.UpdatedAt := '';
+  Doc := JsonParse(Json);
+  if Doc.HasError then
+  begin
+    Err := 'meta json parse error';
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    Err := 'meta root not object';
+    Exit(False);
+  end;
+  M.Id := ViewToStr(Root.ObjectGet('id').AsStr);
+  M.WorkspaceKey := ViewToStr(Root.ObjectGet('workspace_key').AsStr);
+  M.Root := ViewToStr(Root.ObjectGet('root').AsStr);
+  M.Title := ViewToStr(Root.ObjectGet('title').AsStr);
+  M.EventCount := Integer(Root.ObjectGet('event_count').AsInt);
+  M.MessageCount := Integer(Root.ObjectGet('message_count').AsInt);
+  M.UpdatedAt := ViewToStr(Root.ObjectGet('updated_at').AsStr);
+  Err := '';
+  Result := True;
+end;
+
+procedure SortSessionsByUpdatedDesc(var Arr: TSessionMetaArray);
+var
+  I, J: Integer;
+  Tmp: TSessionMeta;
+begin
+  { simple insertion sort — session counts are small }
+  for I := 1 to High(Arr) do
+  begin
+    Tmp := Arr[I];
+    J := I - 1;
+    while (J >= 0) and (Arr[J].UpdatedAt < Tmp.UpdatedAt) do
+    begin
+      Arr[J + 1] := Arr[J];
+      Dec(J);
+    end;
+    Arr[J + 1] := Tmp;
+  end;
 end;
 
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
 var
-  Dir, MetaP, EventsP, MetaText: string;
+  Dir, MetaP, EventsP, MetaText, Err: string;
   Loaded: TSession;
+  Meta: TSessionMeta;
 begin
   if ASessionId = '' then
     raise EInvalidArgument.Create('LoadSession: empty id');
@@ -669,8 +774,13 @@ begin
     if Exists(MetaP) then
     begin
       MetaText := ReadFileText(MetaP);
-      Loaded.FRoot := ExtractJsonStringField(MetaText, 'root');
-      Loaded.FTitle := ExtractJsonStringField(MetaText, 'title');
+      if TryMetaFromJSON(MetaText, Meta, Err) then
+      begin
+        Loaded.FRoot := Meta.Root;
+        Loaded.FTitle := Meta.Title;
+        if Meta.WorkspaceKey <> '' then
+          Loaded.FWorkspaceKey := Meta.WorkspaceKey;
+      end;
     end;
     SetLength(Loaded.FEvents, 0);
     Loaded.LoadEventsFromDisk;
@@ -691,7 +801,7 @@ var
   Base: string;
   Entries: TDirEntryArray;
   I, N: Integer;
-  Child, MetaP, MetaText: string;
+  Child, MetaP, MetaText, Err: string;
   M: TSessionMeta;
 begin
   Result := nil;
@@ -718,14 +828,40 @@ begin
     if Exists(MetaP) then
     begin
       MetaText := ReadFileText(MetaP);
-      M.Root := ExtractJsonStringField(MetaText, 'root');
-      M.Title := ExtractJsonStringField(MetaText, 'title');
-      M.UpdatedAt := ExtractJsonStringField(MetaText, 'updated_at');
+      if TryMetaFromJSON(MetaText, M, Err) then
+      begin
+        if M.Id = '' then
+          M.Id := Entries[I].Name;
+        if M.WorkspaceKey = '' then
+          M.WorkspaceKey := AWorkspaceKey;
+      end
+      else
+        M.Id := Entries[I].Name;
     end;
     SetLength(Result, N + 1);
     Result[N] := M;
     Inc(N);
   end;
+  if N > 1 then
+    SortSessionsByUpdatedDesc(Result);
+end;
+
+function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
+var
+  List: TSessionMetaArray;
+begin
+  List := ListSessions(AHome, AWorkspaceKey);
+  if Length(List) = 0 then
+    Result := ''
+  else
+    Result := List[0].Id;
+end;
+
+function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
+begin
+  Result := TSession.Create(AId, ARoot);
+  Result.EnablePersist(AHome, EncodeWorkspaceKey(ARoot));
+  Result.SaveMeta;
 end;
 
 end.
