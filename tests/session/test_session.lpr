@@ -308,12 +308,14 @@ begin
   M.EventCount := 3;
   M.MessageCount := 2;
   M.UpdatedAt := '2026-07-31T10:00:00';
+  M.Hidden := True;
   Json := MetaToJSON(M);
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'from json: ' + Err);
   CheckEqual(M.Id, M2.Id, 'id');
   CheckEqual(M.Root, M2.Root, 'root');
   CheckEqual(M.UpdatedAt, M2.UpdatedAt, 'updated');
   CheckEqual(Int64(3), Int64(M2.EventCount), 'events');
+  CheckTrue(M2.Hidden, 'hidden round-trip');
 end;
 
 procedure TestListRecentOrder;
@@ -341,6 +343,7 @@ begin
   M.EventCount := 0;
   M.MessageCount := 0;
   M.UpdatedAt := '2026-01-01T10:00:00';
+  M.Hidden := False;
   WriteFileText(PathJoin2(DirOld, 'meta.json'), MetaToJSON(M));
   M.Id := 'new-sess';
   M.UpdatedAt := '2026-06-15T18:30:45';
@@ -754,6 +757,7 @@ begin
   M.Title := '';
   M.EventCount := 0;
   M.MessageCount := 0;
+  M.Hidden := False;
   M.Id := 'lim-1';
   M.UpdatedAt := '2026-01-01T00:00:01';
   WriteFileText(PathJoin2(SessionPersistPath(Home, WKey, 'lim-1'), 'meta.json'),
@@ -799,6 +803,7 @@ begin
   M.Title := '';
   M.EventCount := 0;
   M.MessageCount := 0;
+  M.Hidden := False;
   M.UpdatedAt := '2026-01-01T10:00:00';
   WriteFileText(PathJoin2(DirA, 'meta.json'), MetaToJSON(M));
   M.Id := 'flip-b';
@@ -926,6 +931,7 @@ begin
   M.Title := '';
   M.EventCount := 1;
   M.MessageCount := 1;
+  M.Hidden := False;
   M.UpdatedAt := '2025-01-01T00:00:00';
   WriteFileText(PathJoin2(SessionPersistPath(Home, WKeyOld, 'same-id'), 'meta.json'),
     MetaToJSON(M));
@@ -993,6 +999,125 @@ begin
   end;
 end;
 
+procedure TestBindUnbindSurvivesLoad;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  Found: Boolean;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-bind-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/bind');
+  S := CreatePersistedSession(Home, '/ws/bind', 'bind1');
+  S.BindWorktree('wt-main');
+  CheckEqual('wt-main', S.BoundWorktreeId, 'bound');
+  Found := False;
+  for I := 0 to S.EventCount - 1 do
+    if S.GetEvent(I).Kind = EK_WORKSPACE_CHANGED then
+      Found := True;
+  CheckTrue(Found, 'workspace_changed on bind');
+  S.Free;
+  Loaded := LoadSession(Home, WKey, 'bind1');
+  try
+    CheckEqual('wt-main', Loaded.BoundWorktreeId, 'bind restored');
+    Loaded.UnbindWorktree;
+    CheckEqual('', Loaded.BoundWorktreeId, 'unbound');
+    CheckEqual(Ord(slSuspended), Ord(Loaded.Life), 'suspended');
+  finally
+    Loaded.Free;
+  end;
+  Loaded := LoadSession(Home, WKey, 'bind1');
+  try
+    CheckEqual('', Loaded.BoundWorktreeId, 'unbind survived load');
+    CheckEqual(Ord(slSuspended), Ord(Loaded.Life), 'life suspended after unbind');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestHiddenFilteredFromList;
+var
+  Home, WKey: string;
+  S: TSession;
+  Vis, All: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-hid-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/hid');
+  S := CreatePersistedSession(Home, '/ws/hid', 'vis1');
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/hid', 'hid1');
+  S.Hidden := True;
+  S.Free;
+  Vis := ListSessions(Home, WKey, False);
+  CheckEqual(Int64(1), Int64(Length(Vis)), 'hidden filtered');
+  CheckEqual('vis1', Vis[0].Id, 'only visible');
+  All := ListSessions(Home, WKey, True);
+  CheckEqual(Int64(2), Int64(Length(All)), 'include hidden');
+  { FindRecent 跳过 hidden }
+  CheckEqual('vis1', FindRecentSessionId(Home, WKey), 'recent visible');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestDeleteSessionRemovesDir;
+var
+  Home, WKey, Dir: string;
+  S: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-del-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/del');
+  S := CreatePersistedSession(Home, '/ws/del', 'del1');
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+  Dir := S.PersistDir;
+  S.Free;
+  CheckTrue(IsDir(Dir), 'dir exists');
+  CheckEqual(Int64(1), Int64(CountEventLinesOnDisk(Home, WKey, 'del1')), '1 line');
+  CheckTrue(DeleteSession(Home, WKey, 'del1'), 'deleted');
+  CheckFalse(IsDir(Dir), 'dir gone');
+  CheckFalse(SessionExists(Home, WKey, 'del1'), 'not exists');
+  CheckFalse(DeleteSession(Home, WKey, 'del1'), 'second delete false');
+  CheckEqual(Int64(0), Int64(CountEventLinesOnDisk(Home, WKey, 'del1')), '0 lines');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestBlankLinesInEventsSkipped;
+var
+  Home, WKey, EvPath: string;
+  S, Loaded: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-blank-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/blank');
+  S := CreatePersistedSession(Home, '/ws/blank', 'blank1');
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hi'), 'test');
+  EvPath := PathJoin2(S.PersistDir, 'events.jsonl');
+  S.Free;
+  { 夹空白行仍可 Load }
+  WriteFileText(EvPath,
+    #10 +
+    ReadFileText(EvPath) +
+    #10#10);
+  Loaded := LoadSession(Home, WKey, 'blank1');
+  try
+    CheckEqual(Int64(1), Int64(Loaded.MessageCount), 'msg ok');
+    CheckEqual(Int64(1), Int64(Loaded.EventCount), '1 event');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -1029,6 +1154,10 @@ begin
   T.Test('FUNC LoadSessionById newest bucket', @TestLoadSessionByIdPicksNewestBucket);
   T.Test('FUNC budget commit emits event', @TestBudgetCommitEmitsEvent);
   T.Test('FUNC peek session meta', @TestPeekSessionMeta);
+  T.Test('FUNC bind/unbind survives load', @TestBindUnbindSurvivesLoad);
+  T.Test('FUNC hidden filtered from list', @TestHiddenFilteredFromList);
+  T.Test('FUNC DeleteSession removes dir', @TestDeleteSessionRemovesDir);
+  T.Test('EDGE blank lines in events skipped', @TestBlankLinesInEventsSkipped);
   if not T.Run then
     Halt(1);
 end.

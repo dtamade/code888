@@ -1,10 +1,10 @@
 # code888 Phase 1.x — 会话落盘（窄 DoD）
 
-> **状态：计划冻结 · 产品里程碑 1.x**  
-> **主模块：`session`（ROADMAP M2）**；cli `-r` 为薄增量。  
-> 工程上先完成 **M1 protocol** 再攻 M2。  
+> **状态：DONE（2026-07-31）· 产品里程碑 1.x**  
+> **主模块：`session`（ROADMAP M2）**；cli `-r`/`-c`/`-s` 已接线。  
 > 上游：[`ROADMAP.md`](./ROADMAP.md) §1 · D19 / D23  
-> 契约：[`../session/CONTRACT.md`](../session/CONTRACT.md) §6 · [`../cli/CONTRACT.md`](../cli/CONTRACT.md) §6
+> 契约：[`../session/CONTRACT.md`](../session/CONTRACT.md) §6 · [`../cli/CONTRACT.md`](../cli/CONTRACT.md) §6  
+> 门测：`make test-session`（36）+ `make test-phase1`（含 resume/continue/session-id）
 
 ---
 
@@ -84,11 +84,11 @@ make test-phase1x
 
 ## 7. 关闭检查单
 
-- [ ] S4a 追加写绿  
-- [ ] S4b Load 重放绿  
-- [ ] S4c `-r` 退出码符合 D23  
-- [ ] §3 非目标未被误交付  
-- [ ] [`ROADMAP.md`](./ROADMAP.md) 1.x → **DONE**；下一刀改为 Phase 2  
+- [x] S4a 追加写绿（Sync append + meta on append）  
+- [x] S4b Load 重放绿（compact fold / bind / life）  
+- [x] S4c `-r` 退出码符合 D23（missing→1 corrupt→2）；另 `-c`/`-s` 已超交付  
+- [x] §3 非目标未被误交付（无 TUI/真网/模糊标题；无 SQLite）  
+- [x] [`ROADMAP.md`](./ROADMAP.md) 1.x → **DONE**；下一刀 **M3 provider / Phase 2**  
 
 ---
 

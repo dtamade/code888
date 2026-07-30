@@ -75,6 +75,7 @@ type
     EventCount: Integer;
     MessageCount: Integer;
     UpdatedAt: string;
+    Hidden: Boolean; { 对标 grok is_hidden：列表默认过滤 }
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -105,6 +106,7 @@ type
     FLife: TSessionLife;
     FBoundWorktreeId: string;
     FSeq: Integer;
+    FHidden: Boolean;
     function EventsPath: string;
     function MetaPath: string;
     procedure EnsurePersistDir;
@@ -113,6 +115,8 @@ type
     function NowTs: string;
     function CloneMessage(const M: TMessage): TMessage;
     procedure SetTitleValue(const ATitle: string);
+    procedure SetHiddenValue(AHidden: Boolean);
+    procedure EmitWorkspaceChanged(const AOp, AWorktreeId: string);
   public
     constructor Create(const AId: string; const ARoot: string = '');
     destructor Destroy; override;
@@ -121,6 +125,7 @@ type
     property Root: string read FRoot write FRoot;
     property WorkspaceKey: string read FWorkspaceKey write FWorkspaceKey;
     property Title: string read FTitle write SetTitleValue;
+    property Hidden: Boolean read FHidden write SetHiddenValue;
     property PersistDir: string read FPersistDir;
     property PersistEnabled: Boolean read FPersist;
     property Life: TSessionLife read FLife;
@@ -162,6 +167,7 @@ type
     function LoadEventsFromDisk: Integer;
     procedure RebuildMessagesFromEvents;
     procedure ApplyLifeFromEvents;
+    procedure ApplyBindFromEvents;
     procedure SaveMeta;
   end;
 
@@ -177,10 +183,12 @@ procedure RequireValidSessionId(const AId, ACtx: string);
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
 { 跨 workspace-key 扫描；同 id 多桶时取 updated_at 最新 }
 function LoadSessionById(const AHome, ASessionId: string): TSession;
-function ListSessions(const AHome, AWorkspaceKey: string): TSessionMetaArray;
+{ AIncludeHidden=False 时过滤 meta.hidden（对标 grok list 跳过 hidden） }
+function ListSessions(const AHome, AWorkspaceKey: string;
+  AIncludeHidden: Boolean = False): TSessionMetaArray;
 { 对标 grok list_sessions_recent：排序后截断前 ALimit 条；ALimit<=0 等同全量 }
 function ListSessionsRecent(const AHome, AWorkspaceKey: string;
-  ALimit: Integer): TSessionMetaArray;
+  ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray;
 function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
 { D23 -s：workspace-key 下有则 Load，无则 Create（不跨桶瞎扫） }
@@ -188,12 +196,16 @@ function SessionExists(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
 function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession;
 { 可排序新 id：s- + ISO 紧凑时 + tick 后缀（非 UUIDv7，够 Phase 唯一） }
 function NewSessionId: string;
+{ 硬删会话目录（不删 worktree 物理树）；不存在 → False }
+function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
 function EmptySessionBudget: TSessionBudget;
 function MetaToJSON(const M: TSessionMeta): string;
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
 { 只读 meta，不重放 events（列表/探针） }
 function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string;
   out M: TSessionMeta; out Err: string): Boolean;
+{ 磁盘 events.jsonl 非空行数（不解析；探针） }
+function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
 
 implementation
 
@@ -339,6 +351,7 @@ begin
   FLife := slIdle;
   FBoundWorktreeId := '';
   FSeq := 0;
+  FHidden := False;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
 end;
@@ -497,6 +510,30 @@ begin
     SaveMeta;
 end;
 
+procedure TSession.SetHiddenValue(AHidden: Boolean);
+begin
+  if FHidden = AHidden then
+    Exit;
+  FHidden := AHidden;
+  if FPersist then
+    SaveMeta;
+end;
+
+procedure TSession.EmitWorkspaceChanged(const AOp, AWorktreeId: string);
+var
+  Ev: TEvent;
+  Pay: string;
+begin
+  Pay := '{"op":"' + AOp + '","worktree_id":"' + AWorktreeId + '"}';
+  Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_WORKSPACE_CHANGED, Pay);
+  try
+    AppendEvent(Ev);
+  except
+    on E: ESessionOpFailed do
+      ;
+  end;
+end;
+
 function TSession.MessageCount: Integer;
 begin
   Result := Length(FMessages);
@@ -647,6 +684,8 @@ begin
   RequireWritable('BindWorktree');
   if AWorktreeId = '' then
     raise EInvalidArgument.Create('BindWorktree: empty id');
+  if Pos('"', AWorktreeId) > 0 then
+    raise EInvalidArgument.Create('BindWorktree: id must not contain quote');
   if (FBoundWorktreeId <> '') and (FBoundWorktreeId <> AWorktreeId) then
     raise ESessionOpFailed.CreateEx(
       'SessionOpFailed: already bound to ' + FBoundWorktreeId,
@@ -656,13 +695,20 @@ begin
     FLife := slActive
   else if FLife = slIdle then
     FLife := slActive;
+  EmitWorkspaceChanged('bind', AWorktreeId);
 end;
 
 procedure TSession.UnbindWorktree;
 begin
+  if FBoundWorktreeId = '' then
+    Exit;
+  if FLife = slTerminated then
+    Exit;
   FBoundWorktreeId := '';
   if FLife = slActive then
     FLife := slSuspended;
+  if FLife <> slCompacting then
+    EmitWorkspaceChanged('unbind', '');
 end;
 
 procedure TSession.Compact(AKeepLast: Integer);
@@ -752,6 +798,44 @@ begin
     Pay := string(Ev.Payload);
     if Pos('Terminated', Pay) > 0 then
       FLife := slTerminated;
+  end;
+end;
+
+procedure TSession.ApplyBindFromEvents;
+var
+  I: Integer;
+  Ev: TEvent;
+  Doc: IJsonDocument;
+  PayRoot: TJsonValue;
+  Op, Wid: string;
+begin
+  FBoundWorktreeId := '';
+  for I := 0 to High(FEvents) do
+  begin
+    Ev := FEvents[I];
+    if Ev.Kind <> EK_WORKSPACE_CHANGED then
+      Continue;
+    Doc := JsonParse(string(Ev.Payload));
+    if Doc.HasError then
+      Continue;
+    PayRoot := Doc.Root;
+    if not PayRoot.IsObject then
+      Continue;
+    Op := string(PayRoot.ObjectGet('op').AsStr.ToString);
+    Wid := string(PayRoot.ObjectGet('worktree_id').AsStr.ToString);
+    if Op = 'bind' then
+    begin
+      FBoundWorktreeId := Wid;
+      if (FLife <> slTerminated) and (FLife <> slCompacting) then
+        FLife := slActive;
+    end
+    else if Op = 'unbind' then
+    begin
+      FBoundWorktreeId := '';
+      { Unbind → Suspended（即使无消息；Terminated 不动） }
+      if FLife <> slTerminated then
+        FLife := slSuspended;
+    end;
   end;
 end;
 
@@ -860,6 +944,7 @@ begin
   M.EventCount := Length(FEvents);
   M.MessageCount := Length(FMessages);
   M.UpdatedAt := NowTs;
+  M.Hidden := FHidden;
   try
     WriteFileText(MetaPath, MetaToJSON(M));
   except
@@ -888,6 +973,7 @@ begin
   B.Key('event_count'); B.Int(M.EventCount);
   B.Key('message_count'); B.Int(M.MessageCount);
   B.Key('updated_at'); B.Str(M.UpdatedAt);
+  B.Key('hidden'); B.Bool(M.Hidden);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -905,6 +991,7 @@ begin
   M.EventCount := 0;
   M.MessageCount := 0;
   M.UpdatedAt := '';
+  M.Hidden := False;
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -924,6 +1011,10 @@ begin
   M.EventCount := Integer(Root.ObjectGet('event_count').AsInt);
   M.MessageCount := Integer(Root.ObjectGet('message_count').AsInt);
   M.UpdatedAt := ViewToStr(Root.ObjectGet('updated_at').AsStr);
+  if Root.ObjectHas('hidden') then
+    M.Hidden := Root.ObjectGet('hidden').AsBool
+  else
+    M.Hidden := False;
   Err := '';
   Result := True;
 end;
@@ -973,6 +1064,7 @@ begin
       begin
         Loaded.FRoot := Meta.Root;
         Loaded.FTitle := Meta.Title;
+        Loaded.FHidden := Meta.Hidden;
         if Meta.WorkspaceKey <> '' then
           Loaded.FWorkspaceKey := Meta.WorkspaceKey;
       end;
@@ -983,6 +1075,7 @@ begin
     Loaded.FSeq := Length(Loaded.FEvents);
     Loaded.RebuildMessagesFromEvents;
     Loaded.ApplyLifeFromEvents;
+    Loaded.ApplyBindFromEvents;
   except
     Loaded.Free;
     raise;
@@ -990,7 +1083,8 @@ begin
   Result := Loaded;
 end;
 
-function ListSessions(const AHome, AWorkspaceKey: string): TSessionMetaArray;
+function ListSessions(const AHome, AWorkspaceKey: string;
+  AIncludeHidden: Boolean): TSessionMetaArray;
 var
   Base: string;
   Entries: TDirEntryArray;
@@ -1019,6 +1113,7 @@ begin
     M.EventCount := 0;
     M.MessageCount := 0;
     M.UpdatedAt := '';
+    M.Hidden := False;
     if Exists(MetaP) then
     begin
       MetaText := ReadFileText(MetaP);
@@ -1032,6 +1127,8 @@ begin
       else
         M.Id := Entries[I].Name;
     end;
+    if (not AIncludeHidden) and M.Hidden then
+      Continue;
     SetLength(Result, N + 1);
     Result[N] := M;
     Inc(N);
@@ -1041,12 +1138,12 @@ begin
 end;
 
 function ListSessionsRecent(const AHome, AWorkspaceKey: string;
-  ALimit: Integer): TSessionMetaArray;
+  ALimit: Integer; AIncludeHidden: Boolean): TSessionMetaArray;
 var
   All: TSessionMetaArray;
   N, I: Integer;
 begin
-  All := ListSessions(AHome, AWorkspaceKey);
+  All := ListSessions(AHome, AWorkspaceKey, AIncludeHidden);
   if (ALimit <= 0) or (ALimit >= Length(All)) then
     Exit(All);
   N := ALimit;
@@ -1176,6 +1273,7 @@ begin
   M.EventCount := 0;
   M.MessageCount := 0;
   M.UpdatedAt := '';
+  M.Hidden := False;
   Err := '';
   if not IsValidSessionId(ASessionId) then
   begin
@@ -1196,6 +1294,45 @@ begin
   if M.WorkspaceKey = '' then
     M.WorkspaceKey := AWorkspaceKey;
   Result := True;
+end;
+
+function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
+var
+  Dir: string;
+begin
+  Result := False;
+  if not IsValidSessionId(ASessionId) then
+    Exit;
+  if AWorkspaceKey = '' then
+    Exit;
+  Dir := SessionPersistPath(AHome, AWorkspaceKey, ASessionId);
+  if not IsDir(Dir) then
+    Exit;
+  try
+    RemoveAll(Dir);
+  except
+    on E: ECore do
+      Exit(False);
+  end;
+  Result := not IsDir(Dir);
+end;
+
+function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
+var
+  Path: string;
+  Lines: TStringArray;
+  I: Integer;
+begin
+  Result := 0;
+  if not IsValidSessionId(ASessionId) then
+    Exit;
+  Path := PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'events.jsonl');
+  if not Exists(Path) then
+    Exit;
+  Lines := ReadFileLines(Path);
+  for I := 0 to High(Lines) do
+    if Trim(Lines[I]) <> '' then
+      Inc(Result);
 end;
 
 end.

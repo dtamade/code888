@@ -126,6 +126,10 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  
 - **BudgetCommitReserved** → 可选 `budget_updated` Event（用量可观测）  
 - **Terminate** → `session_state` Terminated + Load 恢复 life  
+- **Bind/UnbindWorktree** → `workspace_changed` Event；Load `ApplyBindFromEvents` 恢复绑定  
+- **Hidden**：meta.`hidden`；`ListSessions`/`FindRecent` 默认过滤（对标 grok `is_hidden`）  
+- **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
+- **CountEventLinesOnDisk**：磁盘非空行探针  
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
 - `ListSessions` / `ListSessionsRecent`：扫 `meta.json`，按 `updated_at` **降序**；limit 截断（对标 grok recent）  
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
