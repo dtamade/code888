@@ -131,7 +131,7 @@ M1 protocol DONE  →  M2 session 落盘（NOW）  →  M3 provider mock 双协�
 | 步 | 模块 | 做什么 | 成功标准 |
 |----|------|--------|----------|
 | **1** | **protocol** | ✅ 类型+Make/Validate/Codec/派生；`make test-protocol` | 36 测绿（P0/P1+mock 全回合）；无 IO；无 Message.tools；Role 闭集 |
-| **2** | **session** | ✅ Append/Load/List/Budget/Compact 链、OpenOrCreate、title seed；`make test-session` | 22+ 测绿；无 SysUtils |
+| **2** | **session** | ✅ RecordMessage/Load/ListRecent/Budget event/OpenOrCreate/seq；`make test-session` | 32 测绿；无 SysUtils |
 | **3** | **cli**（薄） | `-r`/`-c`/`-s` 接到 session | 退出码 D23 0/1/2 |
 | **4** | **provider** | mock openai + anthropic | [phase2](./phase2.md) |
 

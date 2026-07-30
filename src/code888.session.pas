@@ -191,6 +191,9 @@ function NewSessionId: string;
 function EmptySessionBudget: TSessionBudget;
 function MetaToJSON(const M: TSessionMeta): string;
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
+{ 只读 meta，不重放 events（列表/探针） }
+function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string;
+  out M: TSessionMeta; out Err: string): Boolean;
 
 implementation
 
@@ -590,11 +593,31 @@ begin
 end;
 
 procedure TSession.BudgetCommitReserved;
+var
+  Ev: TEvent;
+  Pay: string;
+  Had: Boolean;
 begin
+  Had := (FBudget.TokensReserved > 0) or (FBudget.ToolsReserved > 0);
   Inc(FBudget.TokensUsed, FBudget.TokensReserved);
   Inc(FBudget.ToolsUsed, FBudget.ToolsReserved);
   FBudget.TokensReserved := 0;
   FBudget.ToolsReserved := 0;
+  { 提交边界写 budget_updated（对标用量可观测；非每次 Deduct 刷屏） }
+  if Had and (FLife <> slTerminated) and (FLife <> slCompacting) then
+  begin
+    Pay := '{"tokens_used":' + IntToStr(FBudget.TokensUsed) +
+      ',"tools_used":' + IntToStr(FBudget.ToolsUsed) +
+      ',"tokens_remaining":' + IntToStr(BudgetRemainingTokens) +
+      ',"tools_remaining":' + IntToStr(BudgetRemainingTools) + '}';
+    Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_BUDGET_UPDATED, Pay);
+    try
+      AppendEvent(Ev);
+    except
+      on E: ESessionOpFailed do
+        ;
+    end;
+  end;
 end;
 
 procedure TSession.BudgetAtomicRelease;
@@ -956,6 +979,8 @@ begin
     end;
     SetLength(Loaded.FEvents, 0);
     Loaded.LoadEventsFromDisk;
+    { 避免 Load 后 NextId 与历史 id 冲突 }
+    Loaded.FSeq := Length(Loaded.FEvents);
     Loaded.RebuildMessagesFromEvents;
     Loaded.ApplyLifeFromEvents;
   except
@@ -1137,6 +1162,40 @@ begin
   Ts := FormatDateTime('%Y%m%dT%H%M%S', DateTimeNow);
   Tick := GetTickCount64 mod 1000000;
   Result := 's-' + Ts + '-' + IntToStr(Tick);
+end;
+
+function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string;
+  out M: TSessionMeta; out Err: string): Boolean;
+var
+  MetaP, MetaText: string;
+begin
+  M.Id := '';
+  M.WorkspaceKey := '';
+  M.Root := '';
+  M.Title := '';
+  M.EventCount := 0;
+  M.MessageCount := 0;
+  M.UpdatedAt := '';
+  Err := '';
+  if not IsValidSessionId(ASessionId) then
+  begin
+    Err := 'invalid session id';
+    Exit(False);
+  end;
+  MetaP := PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'meta.json');
+  if not Exists(MetaP) then
+  begin
+    Err := 'meta.json missing';
+    Exit(False);
+  end;
+  MetaText := ReadFileText(MetaP);
+  if not TryMetaFromJSON(MetaText, M, Err) then
+    Exit(False);
+  if M.Id = '' then
+    M.Id := ASessionId;
+  if M.WorkspaceKey = '' then
+    M.WorkspaceKey := AWorkspaceKey;
+  Result := True;
 end;
 
 end.

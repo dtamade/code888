@@ -779,25 +779,37 @@ begin
 end;
 
 procedure TestFindRecentFlipsOnAppend;
-{ 耐久 append 刷新 meta 后，FindRecent 应跟活动走 }
+{ 耐久 append 刷新 meta 后，FindRecent 应跟活动走（强制不等 stamps 避免同秒） }
 var
-  Home, WKey: string;
+  Home, WKey, DirA, DirB: string;
   A, B: TSession;
   M: TSessionMeta;
   Err: string;
 begin
   Home := PathJoin2(GetTempDir, 'code888-flip-' + IntToStr(Random(1000000)));
   WKey := EncodeWorkspaceKey('/ws/flip');
-  B := CreatePersistedSession(Home, '/ws/flip', 'flip-b'); { B 先创建 }
-  { force A later }
-  M := TSessionMeta.CreatePersistedSession(Home, '/ws/flip', 'flip-a'); wait, no, use meta
-  { better: set stamps }
-  { actually the CreatePersistedSession uses NowTs which may be same second }
-  { to force, create B, append to A }
   A := CreatePersistedSession(Home, '/ws/flip', 'flip-a');
-  CheckEqual('flip-b', FindRecentSessionId(Home, WKey), 'b newer create');
-  { 再给 A 写活动 }
+  DirA := A.PersistDir;
+  B := CreatePersistedSession(Home, '/ws/flip', 'flip-b');
+  DirB := B.PersistDir;
+  { 强制 B 更新时间更旧、A 更新时间更旧后再 bump A }
+  M.Id := 'flip-a';
+  M.WorkspaceKey := WKey;
+  M.Root := '/ws/flip';
+  M.Title := '';
+  M.EventCount := 0;
+  M.MessageCount := 0;
+  M.UpdatedAt := '2026-01-01T10:00:00';
+  WriteFileText(PathJoin2(DirA, 'meta.json'), MetaToJSON(M));
+  M.Id := 'flip-b';
+  M.UpdatedAt := '2026-06-01T12:00:00';
+  WriteFileText(PathJoin2(DirB, 'meta.json'), MetaToJSON(M));
+  CheckEqual('flip-b', FindRecentSessionId(Home, WKey), 'b newer by stamp');
+  { RecordMessage → SaveMeta 用真实 NowTs（2026-07 之后）→ A 变最近 }
   A.RecordMessage(MakeTextMessage('m', mrUser, 'bump-a'), 'test');
+  CheckTrue(TryMetaFromJSON(ReadFileText(PathJoin2(DirA, 'meta.json')), M, Err),
+    'meta a after bump');
+  CheckTrue(M.UpdatedAt > '2026-06-01T12:00:00', 'a stamp advanced');
   CheckEqual('flip-a', FindRecentSessionId(Home, WKey), 'a after activity');
   A.Free;
   B.Free;
@@ -861,6 +873,126 @@ begin
   end;
 end;
 
+procedure TestLoadRestoresSeqNoCollision;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  Id1, Id2: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-seq-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/seq');
+  S := CreatePersistedSession(Home, '/ws/seq', 'seq1');
+  S.RecordMessage(MakeTextMessage('m1', mrUser, 'one'), 'test');
+  S.RecordMessage(MakeTextMessage('m2', mrUser, 'two'), 'test');
+  Id1 := S.GetEvent(0).Id;
+  Id2 := S.GetEvent(1).Id;
+  CheckFalse(Id1 = Id2, 'distinct ids pre-load');
+  S.Free;
+  Loaded := LoadSession(Home, WKey, 'seq1');
+  try
+    Loaded.RecordMessage(MakeTextMessage('m3', mrUser, 'three'), 'test');
+    CheckEqual(Int64(3), Int64(Loaded.EventCount), '3 events');
+    CheckFalse(Loaded.GetEvent(2).Id = Id1, 'no collide id1');
+    CheckFalse(Loaded.GetEvent(2).Id = Id2, 'no collide id2');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestLoadSessionByIdPicksNewestBucket;
+var
+  Home, WKeyOld, WKeyNew: string;
+  SOld, SNew, L: TSession;
+  M: TSessionMeta;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-byid2-' + IntToStr(Random(1000000)));
+  { 同 id 出现在两个 workspace-key 下 }
+  SOld := CreatePersistedSession(Home, '/ws/old', 'same-id');
+  WKeyOld := SOld.WorkspaceKey;
+  SOld.RecordMessage(MakeTextMessage('m', mrUser, 'from-old'), 'test');
+  SOld.Free;
+  SNew := CreatePersistedSession(Home, '/ws/new', 'same-id');
+  WKeyNew := SNew.WorkspaceKey;
+  SNew.RecordMessage(MakeTextMessage('m', mrUser, 'from-new'), 'test');
+  SNew.Free;
+  { 强制 old 更旧、new 更新 }
+  M.Id := 'same-id';
+  M.WorkspaceKey := WKeyOld;
+  M.Root := '/ws/old';
+  M.Title := '';
+  M.EventCount := 1;
+  M.MessageCount := 1;
+  M.UpdatedAt := '2025-01-01T00:00:00';
+  WriteFileText(PathJoin2(SessionPersistPath(Home, WKeyOld, 'same-id'), 'meta.json'),
+    MetaToJSON(M));
+  M.WorkspaceKey := WKeyNew;
+  M.Root := '/ws/new';
+  M.UpdatedAt := '2026-06-01T00:00:00';
+  WriteFileText(PathJoin2(SessionPersistPath(Home, WKeyNew, 'same-id'), 'meta.json'),
+    MetaToJSON(M));
+  L := LoadSessionById(Home, 'same-id');
+  try
+    CheckEqual('/ws/new', L.Root, 'picked newer bucket root');
+    CheckEqual('from-new', L.GetMessage(0).Parts[0].Text, 'newer content');
+  finally
+    L.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestBudgetCommitEmitsEvent;
+var
+  S: TSession;
+  Found: Boolean;
+  I: Integer;
+begin
+  S := TSession.Create('bud-ev', '/r');
+  try
+    S.InitBudget(100, 10);
+    S.BudgetReserve(10, 1);
+    S.BudgetCommitReserved;
+    Found := False;
+    for I := 0 to S.EventCount - 1 do
+      if S.GetEvent(I).Kind = EK_BUDGET_UPDATED then
+        Found := True;
+    CheckTrue(Found, 'budget_updated after commit');
+    CheckTrue(Pos('tokens_used', string(S.GetEvent(0).Payload)) > 0, 'payload');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestPeekSessionMeta;
+var
+  Home, WKey: string;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-peek-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/peek');
+  S := CreatePersistedSession(Home, '/ws/peek', 'peek1');
+  S.Title := 'peek-title';
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+  S.Free;
+  CheckTrue(TryPeekSessionMeta(Home, WKey, 'peek1', M, Err), 'peek ok: ' + Err);
+  CheckEqual('peek1', M.Id, 'id');
+  CheckEqual('peek-title', M.Title, 'title');
+  CheckEqual(Int64(1), Int64(M.EventCount), 'events without full load');
+  CheckFalse(TryPeekSessionMeta(Home, WKey, 'nope', M, Err), 'missing');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -893,6 +1025,10 @@ begin
   T.Test('FUNC FindRecent flips on append', @TestFindRecentFlipsOnAppend);
   T.Test('FUNC Terminate event survives load', @TestTerminateEventSurvivesLoad);
   T.Test('FUNC SetTitle flushes meta', @TestSetTitleFlushesMeta);
+  T.Test('FUNC load restores seq', @TestLoadRestoresSeqNoCollision);
+  T.Test('FUNC LoadSessionById newest bucket', @TestLoadSessionByIdPicksNewestBucket);
+  T.Test('FUNC budget commit emits event', @TestBudgetCommitEmitsEvent);
+  T.Test('FUNC peek session meta', @TestPeekSessionMeta);
   if not T.Run then
     Halt(1);
 end.

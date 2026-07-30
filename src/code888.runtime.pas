@@ -186,10 +186,8 @@ var
   Comp: ILLMCompletion;
   Deltas: specialize TArray<TStreamDelta>;
   Asst: TMessage;
-  Ev: TEvent;
   I: Integer;
   Err: string;
-  Ts: string;
 begin
   RequireBound;
   if FProvider = nil then
@@ -203,10 +201,7 @@ begin
 
   SetState(asPreparing);
 
-  Ts := NowTs;
-  FSession.AppendMessage(UserMessage);
-  Ev := MakeMessageAppendedEvent(FSession.NextId('ev'), Ts, 'runtime', UserMessage);
-  FSession.AppendEvent(Ev);
+  FSession.RecordMessage(UserMessage, 'runtime');
 
   SetState(asInferring);
 
@@ -227,12 +222,9 @@ begin
     raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
   end;
 
-  Ts := NowTs;
-  FSession.AppendMessage(Asst);
-  Ev := MakeMessageAppendedEvent(FSession.NextId('ev'), Ts, 'runtime', Asst);
-  FSession.AppendEvent(Ev);
+  FSession.RecordMessage(Asst, 'runtime');
 
-  { Turn 成功后刷 meta（AppendEvent 已刷；显式保证 counts/updated_at 对齐） }
+  { Turn 成功后刷 meta（RecordMessage 已刷；显式保证 counts/updated_at 对齐） }
   if FSession.PersistEnabled then
     FSession.SaveMeta;
 
