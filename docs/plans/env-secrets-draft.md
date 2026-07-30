@@ -1,6 +1,7 @@
 # 密钥与环境变量草案（config 仍可薄）
 
-> phase1.md §7 · **非实现** · 仅约定名，避免写码时扯皮。  
+> **非实现** · 仅约定名，避免写码时扯皮。  
+> 挂靠：Phase 1+（`CODE888_HOME`）· Phase 2（供应商 key）见 [`ROADMAP.md`](./ROADMAP.md)。  
 > 正式 schema 仍以未来 `config/CONTRACT` 为准；provider **只** `SetAPIKey` 内存注入（不落盘）。
 
 ## 建议环境变量

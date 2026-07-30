@@ -5,24 +5,31 @@
 ```text
 code888.*  = agent 语义 + 自写 LLM 协议适配
      ↓
-nextpas.core.* = 唯一底层能力（http / git / tui / toml / fs / …）
+nextpas.core.* = 唯一底层能力（http / git / tui / toml / fs / json / …）
 ```
 
-- **Phase 0**：文档与契约 — DONE  
-- **Phase 1**：窄空壳 — **DONE**（见 [`docs/plans/phase1.md`](docs/plans/phase1.md)）
+## 当前站位
+
+| | |
+|--|--|
+| **现在** | Phase **1** DONE（空壳：version / Fake 空转 / `make test-phase1`） |
+| **下一刀** | Phase **1.x** 会话落盘（`events.jsonl` + CLI `-r`） |
+| **再往后** | Phase **2** mock 双协议流式 → 3 tools → … |
+| **权威路线图** | [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) |
 
 ## 先读
 
 | 文档 | 用途 |
 |------|------|
-| [`docs/design-conventions.md`](docs/design-conventions.md) | **§0 公理** + 决策 D1–D28 |
+| [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) | **开发路线图（下一刀）** |
+| [`docs/design-conventions.md`](docs/design-conventions.md) | §0 公理 + 决策 D1–D28 |
 | [`docs/nextpas-core-bridge.md`](docs/nextpas-core-bridge.md) | 如何 uses core、反哺 |
 | [`docs/module-registry.md`](docs/module-registry.md) | 模块 × core facade |
-| [`docs/plans/phase0.md`](docs/plans/phase0.md) / [`phase1.md`](docs/plans/phase1.md) | 阶段清单 |
-| [`docs/plans/vendor-protocols.md`](docs/plans/vendor-protocols.md) | LLM 协议适配器（无 SDK） |
-| [`docs/README.md`](docs/README.md) | 文档地图 |
+| [`docs/plans/phase1x.md`](docs/plans/phase1x.md) | 当前 NEXT 详文 |
+| [`docs/plans/phase2.md`](docs/plans/phase2.md) | 其后 Provider 计划 |
+| [`docs/README.md`](docs/README.md) | 文档全图 |
 
-`grok-build` / `codex` 仅可选产品灵感，**不是依赖**（[`docs/reference-codebases.md`](docs/reference-codebases.md)）。
+`grok-build` / `codex` 仅可选产品灵感，**不是依赖**。
 
 ## 构建 / 测试 / 基准
 

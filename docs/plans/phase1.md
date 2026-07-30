@@ -137,18 +137,16 @@ Phase 1 关闭：`make test-phase1` 必须可重复通过；`make bench-phase1` 
 
 ---
 
-## 6. 可选紧随切片（不进 P1 DoD）
+## 6. 已升格的后续（不进 P1 DoD）
 
-若 Milestone C 已完成且有余力，**单独**开小 PR，勿混进 P1 关闭提交：
+下列原「可选紧随」已升格为正式里程碑，**勿再当 P1 尾巴 mixed commit**：
 
-| 切片 | 内容 | 决策 |
-|------|------|------|
-| S4a | `AppendEvent` → `events.jsonl` 最小写 | D19 |
-| S4b | `LoadSession` 重放 | D19 |
-| S4c | `-r` 解析 + 不存在退出 1 | D23 |
-| S5 | OpenAI **mock** SSE 一条路径 | D28 预研 |
+| 原切片 | 现归属 | 详文 |
+|--------|--------|------|
+| S4a–S4c 落盘 / `-r` | **Phase 1.x** | [`phase1x.md`](./phase1x.md) |
+| S5 OpenAI mock SSE | **Phase 2** | [`phase2.md`](./phase2.md) |
 
-每项自己的 DoD；失败不回溯否定 Phase 1。
+总进度：[`ROADMAP.md`](./ROADMAP.md)。
 
 ---
 
@@ -217,5 +215,5 @@ Phase 1 关闭：`make test-phase1` 必须可重复通过；`make bench-phase1` 
 
 ---
 
-**下一跳：** 可选 S4a/b/c 落盘/resume；或 Phase 2 mock OpenAI/Claude（仍 mock HTTP，无公网 CI）。  
+**下一跳：** 见 [`ROADMAP.md`](./ROADMAP.md)（默认 **Phase 1.x**）。  
 **不要：** 并行开工 TUI 全产品面、双 vendor 真网、worktree apply；**不要**手写第二套 test/bench 框架。

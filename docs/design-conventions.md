@@ -238,23 +238,31 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 2. **桥接与参考**：`nextpas-core-bridge` + `reference-codebases`  
 3. **决策表 D1–D28 冻结**（§7）  
 4. **14 模块四件套**：README + CONTRACT + ARCHITECTURE + `tests/focused-gate`（非占位）  
-5. **最小可编译空壳**：可选，属 Phase 1 编码（`code888 version` + FakeProvider）
+5. **最小可编译空壳**：属 Phase 1（**已 DONE**；见 [`plans/phase1.md`](./plans/phase1.md)）
 
-**Phase 0 完成定义**：边界清晰、契约可读、依赖可编译指向 core——**不要求**能 chat。
+**Phase 0 完成定义**：边界清晰、契约可读、依赖可编译指向 core——**不要求**能 chat。实现进度见 [`plans/ROADMAP.md`](./plans/ROADMAP.md)。
 
 ---
 
-## 9. 后续 Phase（仅索引，对齐 D25–D28）
+## 9. 实现 Phase 索引
 
-| Phase | 焦点 |
-| ----- | ---- |
-| 1 | **窄 DoD** 见 [`plans/phase1.md`](./plans/phase1.md)：protocol 最小 + FakeProvider + runtime 空转 + cli version/help（**不含** TUI/真网/daemon 池） |
-| 2 | **D28**：OpenAI 兼容 + Claude **真流式** + 无工具 chat |
-| 3 | tools **D25** 最小集（ReadFile / GitStatus / GitDiff / WriteFile；Exec 可桩；ListDir 建议） |
-| 4 | worktree create/bind/remove + **Apply L1+L2（D26）** |
-| 5 | 权限强化 + hooks 最小集（L3 dirty 仍默认关） |
-| 6 | **D27**：TUI（slash + picker + 高性能代码渲染 / core.tui 反哺） |
-| 7 | 反哺 core 的 git/worktree/tui 缺口收口 |
+> **进度与下一刀的权威：** [`plans/ROADMAP.md`](./plans/ROADMAP.md)。  
+> 本表仅摘要；DoD / 非目标 / 关闭单以 ROADMAP + `phaseN.md` 为准。
+
+| Phase | 状态（见 ROADMAP） | 焦点 |
+| ----- | ------------------ | ---- |
+| 0 | DONE | 文档契约 + D1–D28 |
+| 1 | DONE | 空壳：protocol + Fake + runtime 空转 + cli version/help |
+| **1.x** | **NEXT** | 会话落盘 `events.jsonl` + CLI `-r`（[`phase1x.md`](./plans/phase1x.md)） |
+| 2 | QUEUED | **D28** mock：OpenAI 兼容 + Claude 流式；无工具闭环（[`phase2.md`](./plans/phase2.md)） |
+| 3 | QUEUED | tools **D25** 最小集 |
+| 4 | QUEUED | worktree + **Apply L1+L2（D26）** |
+| 5 | QUEUED | 权限强化 + hooks 最小集 |
+| 6 | QUEUED | **D27** TUI（core.tui） |
+| 7 | LATER | 反哺 core 缺口收口 |
+
+定型史档案：[`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md)。
+
 ---
 
-**本文件作为 Phase 0 设计大纲目录的核心。** 改决策或 Phase 边界时同步 §7 / §9 与 `plans/phase0.md`。
+**本文件是设计基准（公理 + Dn）。** 改决策同步 §7 + CONTRACT；改实现排期只改 **ROADMAP**。

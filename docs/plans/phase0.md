@@ -87,23 +87,25 @@
 
 ---
 
-## 5. Phase 1
+## 5. 后续实现（已不在 Phase 0）
 
-**权威计划（窄 DoD / 非目标 / 竖切）：** [`phase1.md`](./phase1.md)
+| 阶段 | 状态 | 详文 |
+|------|------|------|
+| Phase 1 空壳 | **DONE** | [`phase1.md`](./phase1.md) |
+| Phase 1.x 落盘 | NEXT | [`phase1x.md`](./phase1x.md) |
+| Phase 2+ | 见总表 | **[`ROADMAP.md`](./ROADMAP.md)** |
 
-摘要：S0 工具链 → S1 protocol 最小 → S2 FakeProvider + runtime 空转 → S3 cli version/help。  
-**不含** D27 TUI 产品面、D28 真网、D24 daemon 池、D25/D26 全量。
-
-总 Phase 索引见 design-conventions §9。
+总 Phase 索引：ROADMAP + design-conventions §9。
 
 ---
 
 ## 6. 修订规则
 
 - Phase 0 范围变更：改本文件 + design-conventions §8  
-- 新决策 Dn：写入 design-conventions §7 + 对应 CONTRACT + discussion-roadmap  
+- 新决策 Dn：写入 design-conventions §7 + 对应 CONTRACT + discussion-roadmap（档案）  
+- **实现排期 / 下一刀：** 只改 [`ROADMAP.md`](./ROADMAP.md)  
 - 本清单与磁盘不一致时，以 **CONTRACT + §7 决策表** 为准，并回写本文件  
 
 ---
 
-**Phase 0 文档阶段关闭。** 下一跳：按 [`phase1.md`](./phase1.md) 执行（建议先 §7 core 对照，再 S0）。
+**Phase 0 文档阶段关闭。** 实现进度见 [`ROADMAP.md`](./ROADMAP.md)。

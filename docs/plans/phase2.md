@@ -1,0 +1,120 @@
+# code888 Phase 2 — 真 Provider（mock 流式 · 窄 DoD）
+
+> **状态：计划冻结（实现未开始）· ROADMAP 标 QUEUED**  
+> 建议在 **Phase 1.x 关闭后**开工；若强行并行，须接受无 resume 的 chat 调试体验。  
+> 上游：[`ROADMAP.md`](./ROADMAP.md) · D18 / D22 / D28 · [`vendor-protocols.md`](./vendor-protocols.md)  
+> 契约：[`../provider/CONTRACT.md`](../provider/CONTRACT.md) · [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md)
+
+---
+
+## 1. 一句话目标
+
+> **OpenAI 兼容 + Anthropic Messages 两条自写适配器，在 mock HTTP 下完成流式/非流式；runtime 只见 TLLMProvider 与 Part——无工具执行闭环，无公网 CI 默认门测。**
+
+---
+
+## 2. 完成定义（DoD）
+
+| # | 条件 | 说明 |
+|---|------|------|
+| P2-1 | **双适配器** | 注册 `openai_compat`（或 `openai`）与 `anthropic_messages`（或 `claude`），均实现完整 `TLLMProvider` 四方法 |
+| P2-2 | **传输** | 实现内 **只** `uses nextpas.core.http` + `core.json`；无厂商 SDK；无 code888 公开 HttpClient |
+| P2-3 | **流式** | mock 响应下 `ChatCompletion` 流可读至 EOF；映射为 text（及约定 thinking/tool_use **不执行**） |
+| P2-4 | **非流式** | 同一适配器支持一次完整 body 路径（或等价） |
+| P2-5 | **边界** | **runtime / cli / session / tui 零** `uses core.http`；vendor **内**解析 SSE/帧 |
+| P2-6 | **密钥** | 仅 `SetAPIKey` 内存；来源 env/config 草案（[`env-secrets-draft.md`](./env-secrets-draft.md)）；不落盘 provider |
+| P2-7 | **门测** | `make test-phase2`（名可调）**nextpas.core.test**；覆盖 TC-D28 子集（见 §5）；**默认无公网** |
+| P2-8 | **Fake 仍在** | D22 桩继续绿；默认空转可仍 fake |
+
+**成功叙事：** 「可切换 mock 真协议形状的 chat 路径」——不是生产级多模供应商矩阵。
+
+---
+
+## 3. 非目标
+
+| 排除 | 归入 |
+|------|------|
+| CI 默认打真实 OpenAI/Anthropic API | 可选手工；永不默认门测 |
+| 工具调用执行闭环（Write/Exec…） | Phase 3 |
+| Gemini / Grok 专用适配器 | 后移；Grok 优先 openai_compat+BaseURL |
+| OpenAI Responses API 全量 | 2.x 登记，不挡 P2 最小 |
+| transport 工厂模块 | D18 YAGNI |
+| TUI 流式渲染产品面 | Phase 6（可消费 Snapshot） |
+| 完整 client SSE 进 core（若未反哺） | 可临时在 provider 解析并记 [core-http-gap](./core-http-gap.md) H1 |
+
+---
+
+## 4. 竖切切片
+
+| 切片 | 内容 |
+|------|------|
+| **S0** | mock `IHttpClient`（或 core 测试替身）可注入适配器 |
+| **S1** | `openai_compat`：非流式 POST + 解析 choices → text Part |
+| **S2** | `openai_compat`：SSE/chunk 流式 → 增量或最终 text |
+| **S3** | `anthropic_messages`：非流式 + 流式事件 |
+| **S4** | runtime `RunTurn*` 接真适配器（仍 mock 传输）一轮 Idle→…→Idle |
+| **S5** | 注册表 Resolve；错误 401/429 分层为 LLM 错误（测 mock） |
+| **S6** | 文档：vendor-protocols 勾选 P2 最小；ROADMAP Phase 2 DONE |
+
+建议顺序 S0→S1→S2→S3→S4；S5 可与 S2/S3 交错。
+
+---
+
+## 5. 门测子集（对齐 focused-gate TC-D28）
+
+| 意向 | 锚点（名称以 gate 为准） |
+|------|--------------------------|
+| 两实现可注册 | TC-D28-001/002 |
+| mock 流式可读 | TC-D28-003/004 |
+| vendor 内解析，runtime 不见 raw SSE | TC-D28-005 |
+| tool_use 可出现在流中但不执行 | TC-D28-007 |
+| 取消可中断 mock 流（若易做） | TC-D28-008 |
+| 401/429 分层 | TC-D28-009 |
+| 双 vendor 均走 core.http（mock） | TC-D28-010 |
+| SetBaseURL 兼容网关 | TC-D28-011 |
+| 密钥不落盘 | TC-D28-012 |
+
+未列 TC-D28 不挡关闭；公网集成测试默认 skip。
+
+---
+
+## 6. 依赖与前置
+
+| 项 | 说明 |
+|----|------|
+| Phase 1 | **必须**（Fake + runtime 形状） |
+| Phase 1.x | **强烈建议**（否则 chat 无法落盘调试） |
+| core.http | 请求/响应/body 流；SSE **客户端读**见 gap |
+| env-secrets-draft | 变量名约定 |
+
+---
+
+## 7. 工程
+
+```text
+make test-phase2          # 规划名
+# 可选：make bench-phase2 测 mock 解析吞吐（core.bench）
+```
+
+---
+
+## 8. 关闭检查单
+
+- [ ] openai_compat 流式+非流式 mock 绿  
+- [ ] anthropic_messages 流式+非流式 mock 绿  
+- [ ] runtime 零 core.http；无公网默认 CI  
+- [ ] vendor-protocols §4 勾选  
+- [ ] §3 非目标未被误交付  
+- [ ] [`ROADMAP.md`](./ROADMAP.md) Phase 2 → **DONE**；下一刀 Phase 3  
+
+---
+
+## 9. 相关
+
+| 文档 | 用途 |
+|------|------|
+| [ROADMAP.md](./ROADMAP.md) | 总进度 |
+| [vendor-protocols.md](./vendor-protocols.md) | 适配器表 |
+| [core-http-gap.md](./core-http-gap.md) | SSE 读缺口 |
+| [phase1x.md](./phase1x.md) | 建议前置落盘 |
+| [../provider/tests/focused-gate.md](../provider/tests/focused-gate.md) | TC-D28 全文 |

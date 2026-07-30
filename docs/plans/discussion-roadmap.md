@@ -1,21 +1,20 @@
-# code888 定型讨论路线图（引导用）
+# code888 定型讨论档案（历史 · 非开发进度）
 
-> 由对话推进；每轮结束把结论写入 CONTRACT / 决策表 D*，并更新本文件状态。  
-> 外部对照：[`../reference-codebases.md`](../reference-codebases.md)。  
-> Phase 0 收口：[`phase0.md`](./phase0.md)。决策权威：[`../design-conventions.md`](../design-conventions.md) §7（**D1–D28**）。
+> **档案。** 记录 Phase 0 期间如何谈出 **D18–D28** 与模块契约。  
+> **开发下一步、Phase 状态 → 只看 [`ROADMAP.md`](./ROADMAP.md)。**  
+> 决策权威：[`../design-conventions.md`](../design-conventions.md) §7。  
+> 可选灵感：[`../reference-codebases.md`](../reference-codebases.md)（非依赖）。
 
-## 状态图例
+## 状态图例（本档案）
 
 | 标记 | 含义 |
 |------|------|
 | DONE | 已写入契约 / D* |
-| NEXT | 下一轮引导 |
-| QUEUED | 已排期 |
-| LATER | 有意后移 |
+| LATER | 有意后移（非当前实现优先级） |
 
 ---
 
-## 轮次
+## 定型轮次（0–10 已闭合）
 
 | 轮 | 主题 | 状态 | 产物 |
 |----|------|------|------|
@@ -25,18 +24,20 @@
 | **3** | Runtime ↔ Session | DONE | **D21** |
 | **4** | FakeProvider + Phase1 CLI 空壳 | DONE | **D22** |
 | **5** | CLI resume / continue / session-id | DONE | **D23** |
-| **6** | Server / LSP 方法表 | DONE | **D24**、server CONTRACT、registry 升 source-contract |
+| **6** | Server / LSP 方法表 | DONE | **D24** |
 | **7** | Tools 最小目录 + Permission 矩阵 | DONE | **D25** |
-| **8** | worktree 策略（apply L1+L2 + isolation + 托管） | DONE | **D26** |
-| **9** | TUI 高性能 + slash/picker + core.tui 反哺 | DONE | **D27** |
-| **10** | 真 Provider：OpenAI+Claude 流式 | DONE | **D28** |
+| **8** | worktree 策略 | DONE | **D26** |
+| **9** | TUI + core.tui 反哺 | DONE | **D27** |
+| **10** | 真 Provider：OpenAI+Claude 流式 | DONE | **D28**（契约；实现属 Phase 2） |
 | — | transport 工厂 | LATER | D18 YAGNI |
-| — | Phase 1 窄 DoD 计划 | DONE | [`phase1.md`](./phase1.md) |
-| — | Phase 1 实现（S0–S3） | **DONE** | `make test-phase1` / `bench-phase1`（core.test / core.bench） |
+| — | Phase 0 文档收口 | DONE | [`phase0.md`](./phase0.md) |
+| — | Phase 1 窄 DoD + 实现 S0–S3 | DONE | [`phase1.md`](./phase1.md) |
+
+**定型主路径已闭合。** 实现进度不在此表更新。
 
 ---
 
-## 结论摘要
+## 结论摘要（D19–D28）
 
 ### D19 会话落盘
 
@@ -44,6 +45,8 @@
 $CODE888_HOME/sessions/<workspace-key>/<session-id>/
   meta.json · events.jsonl★ · messages.jsonl? · bindings.json · subagents/
 ```
+
+实现属 **Phase 1.x** → [`phase1x.md`](./phase1x.md)。
 
 ### D20 Protocol
 
@@ -55,51 +58,44 @@ Runtime 持有 Session；RunTurnText/Message；GetState 深快照；Cancel 不�
 
 ### D22 空转与桩
 
-FakeProvider + ReplayProvider；CLI version/help 必达；analyze/lsp 可桩退出 2。
+FakeProvider + ReplayProvider；CLI version/help 必达；analyze/lsp 可桩退出 2。  
+**Phase 1 已实现** Fake + version/help。
 
 ### D23 CLI 会话旗标
 
-- `-c` 最近；`-r id` 仅已存在（否则 1）；`-s id` 载或建；互斥；全局可组合  
+- `-c` 最近；`-r id` 仅已存在（否则 1）；`-s id` 载或建；互斥  
 - 损坏 → 2；按标题后移  
+- **`-r` 语义落地**属 Phase 1.x。
 
 ### D24 Server / LSP
 
-- **stdio + daemon** 都进 Phase1 **契约**  
-- **多 Session 池 + sessionId 路由**  
-- method 前缀 `code888/*`；VSCode CLI+LSP 双路径可分期实现  
+stdio + daemon 入契约；多 Session 池 + sessionId；`code888/*` method。实现后移。
 
-### D25 Tools 目录
+### D25 Tools
 
-Phase3 必达：ReadFile、GitStatus、GitDiff、WriteFile、**Exec（可桩）**；ListDir 建议；FetchUrl 名占位 Net。  
-裁决只看 class；Exec 白名单。
+Phase **3** 必达：ReadFile、GitStatus、GitDiff、WriteFile、Exec（可桩）等。
 
-### D26 worktree 策略
+### D26 worktree
 
-- **Apply L1+L2 同为 Phase4 必达**；L3 dirty 默认关  
-- isolation 默认 **none**；Subagent 默认 none；create 时可选 worktree 隔离  
-- 托管 **`.code888/worktrees/<id>/`**；materializer 默认 **auto**（linked 优先）  
+Apply L1+L2 同为 Phase **4** 必达；isolation 默认 none；`.code888/worktrees/`。
 
 ### D27 TUI
 
-- Agent 只经 runtime；呈现走 **nextpas.core.tui**，通用缺口 **强制反哺**  
-- Phase6 必达：三区 + Dispatch/Effect + scrollback 块 + slash/picker（**CONTRACT 自有**；附录灵感可选）  
-- 可选 UX：[`../tui/DESIGN-FROM-GROK.md`](../tui/DESIGN-FROM-GROK.md) 
+Agent 只经 runtime；呈现 **core.tui**；Phase **6** 三区+slash+picker。
 
 ### D28 真 Provider
 
-- Phase2 必达：**OpenAI 兼容 + Claude** 真流式  
-- vendor 内解析 SSE → Part/delta；runtime 拼 Message + Event；无工具执行闭环  
+Phase **2** 必达：OpenAI 兼容 + Claude；vendor 内解析流；无工具执行闭环。  
+详文 [`phase2.md`](./phase2.md)。
 
 ---
 
-## 引导节奏说明
+## 与开发路线图的关系
 
-**定型主路径 0–10 已闭合**（**D1–D28** 全表；其中 D18–D28 为对话轮次主产物）。  
-**Phase 0 文档收口**见 [`phase0.md`](./phase0.md)（**D1–D28**）。
+| 文档 | 角色 |
+|------|------|
+| [`ROADMAP.md`](./ROADMAP.md) | **现在做什么** |
+| 本文 | **当初为什么这样定** |
+| 各 CONTRACT | **API 与不变量** |
 
-建议下一步：
-
-1. core 对照已完成：[`core-http-gap.md`](./core-http-gap.md)、[`core-tui-gap.md`](./core-tui-gap.md)  
-2. **core-first + 一致性扫描** — DONE（§0、去 grok 门槛、bridge/session/runtime/git TC-DEP、truth 漂移、vendor 矩阵）  
-3. 按 [`phase1.md`](./phase1.md) 开 **S0–S3**；**勿**把 D27/D28 全表当 P1  
-4. 其它专题仅在 P1 关闭后或显式改 DoD 后
+新 Dn 若产生：写入 design-conventions §7 + CONTRACT，并在本档案追加一行；**实现排期只改 ROADMAP**。
