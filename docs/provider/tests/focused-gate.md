@@ -26,6 +26,20 @@
 
 > **实现债：** P1 代码若仍返回 `TStream` 字符串，须在 M1/M3 对齐本文档；门测以**文档契约**为准。
 
+**TC-DOC-MAP-001**：映射附录
+
+| 输入 | 预期 |
+|------|------|
+| `docs/provider/mappings/openai-compat.md` | 存在；含请求映射、SSE、tool index 拼装、finish/usage |
+| `docs/provider/mappings/anthropic-messages.md` | 存在；含 system 抽离、tool_result 轮次、content_block 流 |
+| CONTRACT 链接 | 指向上述附录 |
+
+**TC-DOC-MAP-002**：StreamDelta 义务
+
+| 输入 | 预期 |
+|------|------|
+| 文档 | 适配器必须发 tool_use_start/delta/end 生命周期；message_end 带 FinishReason；Usage 尽力 |
+
 ---
 
 ## 1. 编译测试

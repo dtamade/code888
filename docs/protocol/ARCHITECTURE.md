@@ -1,122 +1,85 @@
 # protocol ARCHITECTURE.md
 
-> code888/protocol — 域模型架构（旗舰）  
 > 契约真源：[CONTRACT.md](CONTRACT.md)
 
-## 1. 模块位置
+## 1. 位置
 
 ```text
-Surfaces (cli / tui / server)
+Runtime / Session / Tools / Provider / TUI / …
+    ↓ 只使用域类型
+Protocol（本模块）
     ↓
-Runtime
-    ↓
-Session · Tools · Provider · Workspace · …
-    ↓  全部说「protocol 话」
-Protocol   ← 本模块：Message / Part / Event / StreamDelta / ToolSpec
-    ↓  可选
-nextpas.core.json（TJSONValue）等基础类型
+nextpas.core.json（TJSONValue）
 ```
 
-- **上**：几乎所有 agent 模块  
-- **下**：仅 core 基础类型；**禁止** agent 模块反向 depends  
-- **旁路禁止**：HTTP wire、厂商 SDK 类型  
+## 2. 职责
 
-## 2. 核心职责
+域模型、StreamDelta 流式面、Tool/Permission 形状、Event 落盘行型、序列化纪律。  
+**不做** IO、执行、裁决、厂商解析。
 
-| 职责 | 说明 |
-|------|------|
-| 域模型 | 统一用户/助手/工具/事件的内容形状 |
-| 流式面 | StreamDelta 供 provider→runtime |
-| 工具声明形状 | ToolSpec + PermissionClass（裁决在 permission） |
-| 落盘行型 | Event 五字段；支撑 D19 |
-| 序列化纪律 | Part `kind` 标签；Role 闭枚举 |
+## 3. 业界对照与取舍
 
-**不负责：** 状态机、HTTP、执行工具、权限策略引擎、UI。
+### 3.1 总表
 
-## 3. 业界对照（强制 · §0.3）
+| 主题 | codex | opencode | grok-build | code888 |
+|------|-------|----------|------------|---------|
+| 域/传输分离 | protocol crate | llm schema ≠ HTTP protocol 包 | wire 与产品近 | **独立 protocol** |
+| 内容模型 | ContentItem / TurnItem / Reasoning | tagged Part + reasoning | ChatContentBlock + reasoning_content | **五 Part + kind** |
+| 流 | 丰富 | **Event 全谱 + Usage + Finish** | Chunk + ToolCallDelta | **StreamDelta 完备最小集** |
+| 工具流 | call/output 分轨 | tool-input-* 状态 | **index 分片注释** | **start/delta/end + 适配器拼装** |
+| 日志 | 多类型 rollout | session | updates.jsonl | **Event 一行（D19）** |
 
-| 主题 | codex (`codex-rs/protocol`) | opencode (`packages/llm` schema) | grok-build (sampling-types / shell) | **code888 选择** |
-|------|------------------------------|----------------------------------|--------------------------------------|------------------|
-| 域模型独立 | 独立 protocol crate，与 API client 分离 | llm **数据 schema** 与 HTTP `packages/protocol` 分离 | ChatContentBlock 偏 **OpenAI wire** | **独立 protocol 模块** = 域模型；wire 只在 provider |
-| 内容切片 | ContentItem / TurnItem / Reasoning | tagged `type`：text/media/tool-call/tool-result/**reasoning** | text + image_url；reasoning 常挂 message 字段 | **五 Part + kind 标签**；thinking≡reasoning |
-| 工具位置 | FunctionCall 与 Message 分轨 | tool 亦为 ContentPart | `tool_calls[]` 挂在 message | **仅 parts 内 tool_***；废止 Message.tools 双真源 |
-| 角色 | 强类型 | MessageRole | Role enum | **mrUser\|Assistant\|System\|Tool** |
-| 流式 | 丰富事件模型 | stream / streamTurn | SSE 在 shell collect | **StreamDelta 最小五 kind** |
-| 日志权威 | rollout JSONL 多类型 | session 侧 | updates.jsonl 等 | **Event 一行一对象（D19）**；拒多 envelope 主路径 |
+### 3.2 codex 取舍全表
 
-### 3.1 拒绝
+见 CONTRACT **§8**（ResponseItem/TurnItem/ContentItem/Phase/Reasoning/Encrypted…）。
 
-- 把 grok/OpenAI **wire Message** 当 session 真源  
-- Part 无 discriminator 的「裸字段大记录」JSON  
-- 同时维护 `Message.tools` 与 `parts.tool_use` 两套权威  
-- 在 protocol 实现 provider 行为  
+### 3.3 opencode 事件折叠
 
-### 3.2 借鉴
+见 CONTRACT **§2.8.1**。  
+**后移：** step-start/finish、text-start/end 成对强制、providerMetadata 全量、cache hint 上 Part。
 
-- **codex**：域模型与传输分离、工具调用生命周期清晰  
-- **opencode**：portable 数据 schema、tagged union Part、reasoning 一等、LLM 不做 session  
-- **grok**：流式收集与产品壳分离的工程直觉（实现落在 provider/runtime）  
+### 3.4 grok 吸收
 
-## 4. 类型角色
+- `FinishReason` 枚举  
+- `Usage` 字段与 details  
+- **ToolCallDelta** 跨 chunk 无 id 的拼装纪律 → 写入 mappings + §2.8.3  
+- **拒绝** wire message 当内部真源  
 
-| 类型 | 角色 | 主消费者 |
-|------|------|----------|
-| TMessage / TPart | 历史与 Turn 载体 | session, runtime, tui, provider 入站 |
-| TStreamDelta | 模型输出增量 | provider→runtime |
-| TToolCall / TToolResult | 工具实例与结果 | runtime, tools, hooks |
-| TToolSpec | 注册与给模型看的 schema | tools, provider 出站声明 |
-| TPermissionClass | 裁决键 | permission, runtime |
-| TEvent | 可观测与 resume 真源行 | session, hooks, tui, server |
-| TBudget | 计数形状 | session, runtime |
-
-## 5. 数据流
+## 4. 流式组装（runtime 视角）
 
 ```text
-用户输入
-  → runtime 构造 TMessage(role=user, parts=[text])
-  → session.AppendEvent(message_appended)
-  → provider.ChatCompletion(messages, toolSpecs, options)
-  → ILLMCompletion 多次 NextDelta
-        text_delta / thinking_delta / tool_use_delta / …
-  → runtime 组装 assistant TMessage
-  → session.AppendEvent(message_appended)
-  → （工具环 Phase3+）tool_result parts …
+state = empty assistant parts
+on text_delta     → append/extend pkText
+on thinking_delta → append/extend pkThinking
+on tool_use_start → begin pending tool
+on tool_use_delta → (provider 已拼；runtime 可忽略 frag 若只信 end)
+on tool_use_end   → append pkToolUse(Status=pending)
+on message_end    → 设 Phase/Budget from Usage；AppendEvent
+on error          → Failed 路径
 ```
+
+**推荐：** runtime 以 `tool_use_end.ToolInput` 为准，不重复解析 frag。
 
 ```mermaid
-flowchart LR
-  subgraph protocol_types [protocol 形状]
-    M[TMessage]
-    D[TStreamDelta]
-    E[TEvent]
-  end
-  U[User] --> RT[runtime]
-  RT --> M
-  RT --> PV[provider]
-  PV --> D
-  D --> RT
-  RT --> M
-  RT --> E
-  E --> SS[session 落盘]
+stateDiagram-v2
+  [*] --> Streaming
+  Streaming --> Streaming: text/thinking/tool deltas
+  Streaming --> Ended: message_end
+  Streaming --> Failed: error
+  Ended --> [*]
+  Failed --> [*]
 ```
 
-## 6. 序列化
+## 5. 数据流（Turn）
 
-- Event / Message / Part：**UTF-8 JSON**  
-- Part：**必有** `"kind"`  
-- Role：四字面量  
-- `TJSONValue`：core.json  
+```text
+user Message → Event
+→ ChatCompletion
+→ deltas…
+→ assistant Message → Event
+→ (P3+) tool results → Event → 再 completion …
+```
 
-## 7. 不变量（架构）
+## 6. 相关
 
-1. 无 IO、无上层 uses  
-2. 工具真源只在 Parts  
-3. StreamDelta 不替代 Event 权威日志  
-4. 稳定 Event kind 扩展须改 CONTRACT  
-5. 改形状同步 provider / session / gate  
-
-## 8. 相关
-
-- [CONTRACT.md](CONTRACT.md) · [README.md](README.md) · [tests/focused-gate.md](tests/focused-gate.md)  
-- [../provider/ARCHITECTURE.md](../provider/ARCHITECTURE.md)  
-- [../reference-codebases.md](../reference-codebases.md)  
+CONTRACT · README · focused-gate · [provider/mappings/](../provider/mappings/) · reference-codebases  

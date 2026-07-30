@@ -111,19 +111,19 @@
 
 **code888：** TOML（D9）+ env 草案；**不**写 `~/.grok` / `~/.codex` / opencode 家目录。
 
-### 3.7 域模型（code888 `protocol`）与供应商（`provider`）
+### 3.7 域模型（`protocol`）与供应商（`provider`）
 
 | | codex | opencode | grok-build |
 |--|-------|----------|------------|
-| 域模型 | `codex-rs/protocol`（ResponseItem / ContentItem / items） | `packages/llm` schema（Text/Reasoning/Tool* Part）；HTTP API 在 `packages/protocol` | `xai-grok-sampling-types`（偏 wire ChatContentBlock） |
-| 供应商/流 | `codex-api`、stream 事件 | llm generate/stream/turn；config provider | shell 内 responses/SSE collect |
-| 宜看 | 域与传输分离、工具分轨 | portable vs local、tagged Part、不做 session | 勿把 wire 当内部真源 |
+| 域模型 | `codex-rs/protocol/src/models.rs`（ResponseItem、ContentItem）、`items.rs`（TurnItem、Reasoning、Phase） | `packages/llm/src/schema/messages.ts`、`events.ts`（**Usage/Finish/全谱 Event**）、`protocols/*.ts` | `xai-grok-sampling-types`：`ChatContentBlock`、`ToolCallDelta`、`FinishReason`、`Usage` |
+| 供应商/流 | `codex-api` | `protocols/openai-*.ts`、`anthropic-messages.ts`、`utils/tool-stream.ts` | shell stream + sampling-types chunk |
+| 宜看 | 域/传输分离；**大类型取舍** | Event 谱、Usage 不变量、分文件映射 | ToolCallDelta **跨 chunk 拼装**注释 |
 
-**code888 择优（已写入模块 CONTRACT/ARCH）：**
+**code888 已充分吸收并文档化：**
 
-- **protocol** = 独立域模型（Message/Part/Event/**StreamDelta**）；工具只在 parts；Role 枚举  
-- **provider** = TLLMProvider + **ILLMCompletion(StreamDelta)**；显式 Registry；core.http；无 SDK  
-- 详表：[`protocol/ARCHITECTURE.md`](./protocol/ARCHITECTURE.md) §3 · [`provider/ARCHITECTURE.md`](./provider/ARCHITECTURE.md) §3
+- protocol CONTRACT：StreamDelta 完备集、Usage、FinishReason、ToolResult 多形态、**codex §8 取舍表**、opencode 折叠表  
+- provider：**mappings/openai-compat.md**、**mappings/anthropic-messages.md**  
+- 总览：[`protocol/ARCHITECTURE.md`](./protocol/ARCHITECTURE.md) · [`provider/ARCHITECTURE.md`](./provider/ARCHITECTURE.md)
 
 ---
 

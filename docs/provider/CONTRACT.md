@@ -1,138 +1,99 @@
 # provider CONTRACT.md
 
-> code888/provider — 大模型**语义出站门面**（旗舰）  
-> 决策 **D18 / D22 / D28**；传输唯一 **nextpas.core.http**  
-> 域模型唯一 **protocol**（Message / ToolSpec / StreamDelta）；**禁止**平行 TLLMMessage 长期双轨。
+> code888/provider — 大模型**语义出站门面**  
+> **D18 / D22 / D28**；传输 **nextpas.core.http**  
+> 域类型 **只**来自 protocol；映射附录：[`mappings/`](./mappings/)
 
-## 1. 模块职责
+---
+
+## 1. 职责
 
 ### 1.1 定位
 
-`TLLMProvider` 是 code888 对大模型的**唯一语义通讯门面**（agent 出站通道之一，D18）。  
+`TLLMProvider` = 对大模型的唯一语义通讯门面。  
 
-- **是**：厂商线协议适配、SSE/帧解析、映射为 **protocol.StreamDelta**、模型列表、密钥内存注入  
-- **不是**：通用 HttpClient、session 存储、工具执行、权限裁决、UI  
+**是：** 线协议适配、SSE 解析、**StreamDelta** 上送、Registry、模型列表、密钥内存注入。  
+**不是：** HttpClient 产品、session、工具执行、权限、UI。
 
 ### 1.2 与 protocol
 
-```text
-runtime ──TLLMProvider──► provider 适配器 ──core.http──► vendor API
-                              │
-                              └── 解析后只上送 protocol.StreamDelta
-                                    runtime 组装 protocol.Message
-```
+| 方向 | 类型 |
+|------|------|
+| 入站 | `array of TMessage`、`array of TToolSpec`、`TCompletionOptions` |
+| 出站 | `ILLMCompletion` → 多次 `TStreamDelta` |
+| 禁止 | 公开未解析 HTTP `TStream`；平行 TLLMMessage 权威 |
 
-| 规则 | |
-|------|--|
-| 入站消息 | **`array of protocol.TMessage`** |
-| 工具声明 | **`array of protocol.TToolSpec`**（供模型看 schema；不执行） |
-| 出站流 | **`ILLMCompletion` → protocol.TStreamDelta** |
-| 原始 HTTP body | **仅适配器私有**；禁止作为对上 API |
+### 1.3 适配器义务（充分）
 
-### 1.3 实现形态
-
-```text
-TLLMProvider
-  └── 自写适配器（openai_compat / anthropic_messages / fake / replay / …）
-        └── nextpas.core.http + nextpas.core.json
-```
-
-无 Pascal 厂商 SDK；登记见 [`../plans/vendor-protocols.md`](../plans/vendor-protocols.md)。
+1. 遵守对应 **mappings/** 附录（openai_compat / anthropic_messages）。  
+2. **工具流拼装**在适配器内完成（index 桶 → start/delta/end）；runtime 不拼 JSON。  
+3. `message_end` 尽量携带 **FinishReason**；有 usage 则 **HasUsage=true** 并填 `TTokenUsage`。  
+4. Fake/Replay 与真适配器 **同一** ILLMCompletion 形状。  
+5. 仅 `uses` core.http + core.json；无 SDK。
 
 ---
 
 ## 2. 公开 API
 
-### 2.1 完成选项
+### 2.1 Options
 
 ```pascal
 type TCompletionOptions = record
-  Model       : string      // 必填（或 Resolve 时绑定的默认模型，须文档化）
-  Temperature : Double      // 可选；NaN/哨兵 = 默认
-  MaxTokens   : Integer     // 0 = 默认
-  // 可扩展字段须保持后向兼容；vendor 私有项不进此公开 record（后相 providerOptions 映射表）
+  Model       : string
+  Temperature : Double    // 哨兵=默认
+  MaxTokens   : Integer   // 0=默认；Anthropic 路径适配器可强制默认值
 end;
 ```
 
-### 2.2 完成流
+### 2.2 ILLMCompletion
 
 ```pascal
 type ILLMCompletion = interface
-  ['{…}']  // 实现期分配稳定 GUID
   function  NextDelta(out Delta: TStreamDelta): Boolean;
-    // True=得到一条；False=正常结束（已发 message_end 或等价）
   procedure Cancel;
-    // 协作取消；随后 NextDelta 以 error 或 False 结束
-  function  LastError: ELLMError; // 无错可为 nil
+  function  LastError: ELLMError;
 end;
 ```
 
-**禁止**将未解析的 `Classes.TStream`（HTTP body）作为 `TLLMProvider` 的公开返回类型。  
-适配器 **内部**可读 `IHttpResponse.Body` 流。
+- `NextDelta=False`：正常耗尽（已发 message_end 或等价）。  
+- Cancel：协作取消；随后 error 或 message_end(frCancelled)。  
+- **禁止**把 raw body stream 当作本接口。
 
-### 2.3 门面
+### 2.3 TLLMProvider
 
 ```pascal
 type TLLMProvider = interface
   procedure SetAPIKey(const Key: string);
   procedure SetBaseURL(const URL: string);
-  function  ChatCompletion(
-    const Messages: array of TMessage;      // protocol
-    const Tools: array of TToolSpec;        // protocol
+  function ChatCompletion(
+    const Messages: array of TMessage;
+    const Tools: array of TToolSpec;
     const Options: TCompletionOptions
   ): ILLMCompletion;
   function GetModels: specialize TArray<TLLMModel>;
 end;
 
 type TLLMModel = record
-  Id          : string
-  DisplayName : string
+  Id, DisplayName: string
 end;
 ```
 
-| 方法 | 契约 |
-|------|------|
-| SetAPIKey | 仅内存；**不**落盘 |
-| SetBaseURL | 覆盖端点（兼容网关） |
-| ChatCompletion | 返回 **ILLMCompletion**；内容为 **StreamDelta** |
-| GetModels | 可见模型列表（可固定/可拉取；CI 默认不公网） |
-
-### 2.4 注册表（正式契约）
+### 2.4 Registry
 
 ```pascal
 procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
-function  ResolveProvider(const Name: string): TLLMProvider;
-  // 未注册 → 明确异常/错误，禁止静默 nil
+function  ResolveProvider(const Name: string): TLLMProvider;  // 未注册→明确失败
 function  ProviderRegistered(const Name: string): Boolean;
-procedure ClearProviderRegistry; // 测试用
+procedure ClearProviderRegistry;
 ```
-
-启动路径：config/env 给出名 → `ResolveProvider` → `SetAPIKey` / `SetBaseURL` → 交给 runtime。  
-**拒绝**隐式全局「当前 provider」无 Resolve（与 opencode「值优于隐式全局」一致的是：**显式解析**；我们保留具名 Registry 以适配 Pascal 进程模型）。
 
 ---
 
-## 3. 通信层（D18）
+## 3. 通信（D18）
 
-### 3.1 唯一管道
-
-- 适配器内部 `uses nextpas.core.http` + `json`  
-- SSE/事件：**读 body**，自写解析 → StreamDelta（core `StartSSE` 为服务端写，见 core-http-gap）  
-- 缺口优先 **反哺 core.http**，禁止 fphttpclient/Indy/SDK 正式路径  
-
-### 3.2 谁可碰 HTTP
-
-| 模块 | core.http |
-|------|-----------|
-| provider 实现 | **允许**（私有） |
-| runtime / session / cli / tui | **禁止**；只认 TLLMProvider |
-| tools | 仅 Tool 语义需要时实现内允许 |
-
-### 3.3 可序列化 vs 执行（学 opencode）
-
-| 可序列化（portable） | 进程内执行（非序列化） |
-|----------------------|------------------------|
-| TMessage / TToolSpec / TCompletionOptions / TStreamDelta / TLLMModel | IHttpClient、活连接、ILLMCompletion 实例 |
+- 唯一管道 core.http；SSE **读** body，自写解析  
+- runtime/session/cli/tui **禁止** uses core.http  
+- portable：Message/Delta/Options；local：IHttpClient、ILLMCompletion  
 
 ---
 
@@ -140,97 +101,67 @@ procedure ClearProviderRegistry; // 测试用
 
 ```pascal
 type TLLMErrorCode = (
-  lecUnauthorized,      // 401
-  lecRateLimited,       // 429
-  lecContextOverflow,
-  lecProtocolMalformed, // 厂商 JSON/SSE 无法映射
-  lecCancelled,
-  lecTransport,         // 已从 EHttp 包装或并列
-  lecOther
+  lecUnauthorized, lecRateLimited, lecContextOverflow,
+  lecProtocolMalformed, lecCancelled, lecTransport, lecOther
 );
-
-// ELLMError：公开；携带 Code + Message；可链式保留 EHttpError
+// ELLMError: Code + Message；可包装 EHttpError
 ```
 
-| 层 | 例 |
-|----|-----|
-| core.http | 超时、连接、TLS → 可包装为 lecTransport |
-| provider | 401/429/溢出/畸形 → ELLMError |
-| runtime | 未 Bind、状态机拒绝（非本模块） |
+映射细则见各 mappings 附录。
 
 ---
 
-## 5. 测试桩（D22）
+## 5. 桩与真供应商
 
-| 名 | 行为 |
+| 名 | 说明 |
 |----|------|
-| **fake** | 无网络；按脚本产出 StreamDelta |
-| **replay** | 无网络；从夹具重放 delta/帧 |
+| fake / replay | D22；产出完备 StreamDelta |
+| openai_compat | D28；附录 [mappings/openai-compat.md](./mappings/openai-compat.md) |
+| anthropic_messages | D28；附录 [mappings/anthropic-messages.md](./mappings/anthropic-messages.md) |
 
-不变量：完整四方法；CI **默认无公网**；与真适配器 **同一** ILLMCompletion 形状。
-
----
-
-## 6. 真供应商（D28）
-
-| 注册名 | 协议 | Phase |
-|--------|------|-------|
-| `openai_compat` | Chat Completions + SSE | **2 必达** |
-| `anthropic_messages` | Messages + 官方流 | **2 必达** |
-| 其它 | 见 vendor-protocols | 后移 / BaseURL 兼容 |
-
-冻结：
-
-1. vendor **内**解析；runtime **不**见 raw SSE  
-2. 映射 protocol：text 必达；thinking 若有则 thinking_delta；tool_use 可出现在流中 **不执行**  
-3. Phase 2：**无工具执行闭环** chat  
-4. Cancel 与 runtime.Cancel 协作  
+Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默认 CI。
 
 ---
 
-## 7. 不变量
+## 6. 不变量
 
-1. 单一 TLLMProvider 门面  
-2. 域类型只来自 protocol  
-3. 对外流只 StreamDelta  
+1. 对外只 Delta  
+2. 拼装在适配器  
+3. message_end 带 reason（usage 尽力）  
 4. 密钥不落盘  
-5. 唯一传输 core.http  
-6. 无 code888 公开 HttpClient  
-7. 通用 HTTP 能力反哺 core  
+5. 无第二 HttpClient / SDK  
 
 ---
 
-## 8. 开发契约
+## 7. 开发
 
-- 改前读本文 + protocol CONTRACT + bridge §4.1  
-- 新增供应商：适配器 + Register + vendor-protocols 行 + gate  
-- 实现可分期：文档领先；代码 M3 对齐（P1 Fake 须迁到 StreamDelta）  
-- 测试：`nextpas.core.test`；`make test-provider`（规划名）  
-
----
-
-## 9. 相关
-
-| 文档 | |
-|------|--|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 对照与分层 |
-| [README.md](README.md) | 导航 |
-| [tests/focused-gate.md](tests/focused-gate.md) | 门测 |
-| [../protocol/CONTRACT.md](../protocol/CONTRACT.md) | Message / StreamDelta |
-| [../plans/vendor-protocols.md](../plans/vendor-protocols.md) | 适配器表 |
-| [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | D18 |
-| [../reference-codebases.md](../reference-codebases.md) | 三仓 |
+- 新厂商：mappings 新文 + Register + vendor-protocols + gate  
+- 实现可落后文档（M3 对齐）  
+- 测试 nextpas.core.test  
 
 ---
 
-## 10. 业界对照摘要（择优）
+## 8. 相关
 
-| 主题 | codex | opencode | grok-build | **code888** |
-|------|-------|----------|------------|-------------|
-| 门面 | API client 多形态 | LLM generate/stream/turn；portable vs local | 产品内 HTTP+collect | **TLLMProvider + ILLMCompletion** |
-| 注册 | 配置驱动 | 值导入、弱全局 | 产品配置 | **显式 Registry** |
-| 流 | 类型事件 | stream 原语 | SSE 字节收集 | **StreamDelta 上送** |
-| 多厂商 | OpenAI 重 | 多 provider | 兼容网关 | **自写适配 + BaseURL** |
-| 非目标 | — | 不做 session/权限 | — | **同：不做 session/tools 执行** |
+| | |
+|--|--|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 状态机与对照 |
+| [mappings/openai-compat.md](./mappings/openai-compat.md) | OpenAI 字段级 |
+| [mappings/anthropic-messages.md](./mappings/anthropic-messages.md) | Anthropic 字段级 |
+| [../protocol/CONTRACT.md](../protocol/CONTRACT.md) | StreamDelta / Usage |
+| [../plans/vendor-protocols.md](../plans/vendor-protocols.md) | 登记表 |
+| [../plans/core-http-gap.md](../plans/core-http-gap.md) | SSE 读缺口 |
 
-**拒绝：** 公开 raw `TStream`；runtime 解析 SSE；平行 TLLMMessage 双域模型；厂商 SDK。
+---
+
+## 9. 三仓对照（加深）
+
+| 主题 | codex | opencode | grok | **code888** |
+|------|-------|----------|------|-------------|
+| 门面 | 多 client | generate/stream/turn + portable/local | 产品内 collect | **TLLMProvider + ILLMCompletion** |
+| 流事件 | 类型事件 | **完整 Event + Usage** | Chunk/ToolCallDelta/FinishReason | **采纳折叠为 StreamDelta 完备集** |
+| 协议实现 | api 层 | **protocols/* 分文件映射** | sampling-types wire | **mappings/ 附录** |
+| 注册 | 配置 | 值、弱全局 | 配置 | **显式 Registry** |
+| 非目标 | — | 不做 session | — | **同** |
+
+**拒绝：** 公开 TStream body；runtime 拼 tool args；无附录的「感觉映射」。

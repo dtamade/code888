@@ -1,0 +1,153 @@
+# 映射附录：OpenAI 兼容 Chat Completions → protocol
+
+> 适配器 id：`openai_compat`（D28）  
+> 域模型：[../../protocol/CONTRACT.md](../../protocol/CONTRACT.md)  
+> 门面：[../CONTRACT.md](../CONTRACT.md)  
+> 对照：opencode `packages/llm/src/protocols/openai-chat.ts` / `openai-compatible-chat.ts`；  
+> grok-build `xai-grok-sampling-types`（`ChatCompletionChunk` / `ToolCallDelta`）。
+
+**范围：** `/v1/chat/completions`（`stream:true|false`）。Responses API 另文，不挡 P2。
+
+---
+
+## 1. 请求：protocol → wire
+
+### 1.1 顶层
+
+| wire 字段 | 来源 |
+|-----------|------|
+| `model` | `TCompletionOptions.Model` |
+| `stream` | 实现选择；流式路径 true |
+| `temperature` | Options；缺省则省略 |
+| `max_tokens` | Options.MaxTokens；0 则省略 |
+| `tools` | 由 `TToolSpec[]` 映射（见下） |
+| `messages` | 由 `TMessage[]` 映射 |
+
+### 1.2 messages[]
+
+| protocol | wire |
+|----------|------|
+| `Role=user` + parts text/image | `role:user`，`content` 为 string 或 content parts 数组 |
+| `Role=assistant` + text/thinking/tool_use | `role:assistant`；text→content；thinking→`reasoning_content`（若网关支持）或并入 content 前缀策略（**适配器须文档化所选**）；tool_use→`tool_calls[]` |
+| `Role=tool` + tool_result | `role:tool`，`tool_call_id`=Result.Id，`content`=结果文本/JSON 串 |
+| `Role=system` + text | `role:system`，`content` 文本 |
+
+**多 part 文本：** 按 parts 顺序拼接，中间 `\n`（与常见 chat 习惯一致）。
+
+**image：** `image_url` content part（URL 或 data URI）；不支持的网关 → 适配器错误 `lecProtocolMalformed` 或降级策略须显式。
+
+### 1.3 tools[]（声明）
+
+| TToolSpec | wire function tool |
+|-----------|-------------------|
+| Name | `function.name` |
+| Input（JSON Schema 对象） | `function.parameters` |
+| — | `type: "function"` |
+
+`PermissionClass` / `SideEffect` **不**上送模型（仅 code888 内裁决）。
+
+---
+
+## 2. 非流式响应 → StreamDelta 序列
+
+`choices[0].message`：
+
+1. 若有 `reasoning_content` → 一条或多条 `thinking_delta`（可整段一次）  
+2. 若有 `content` → `text_delta`（可整段一次）  
+3. 每个 `tool_calls[i]` → `tool_use_start` +（args 可一次）`tool_use_delta` + `tool_use_end`  
+4. 最后 `message_end`：  
+   - `FinishReason` ← `choices[0].finish_reason`（map 见 §4）  
+   - `Usage` ← 根级 `usage`（map 见 §5）  
+
+---
+
+## 3. 流式 SSE → StreamDelta
+
+### 3.1 帧
+
+- 行：`data: {json}`；`data: [DONE]` 结束  
+- 忽略空行与注释行  
+
+### 3.2 choice.delta
+
+| delta 字段 | StreamDelta |
+|------------|-------------|
+| `content` 非空 | `text_delta`（Text=片段；BlockId 可固定 `"0"` 或空） |
+| `reasoning_content` 非空 | `thinking_delta` |
+| `tool_calls[]` | 见 §3.3 |
+| `role` | 忽略（已由 Turn 约定 assistant） |
+
+### 3.3 tool_calls 拼装（学 grok ToolCallDelta）
+
+**Wire 事实：**
+
+- 首包常带：`index`, `id?`, `type?`, `function.name?`, `function.arguments?`  
+- 后续包常仅：`index`, `function.arguments` 碎片  
+
+**适配器状态：** `Map[index] → { id, name, args: string builder, started: bool }`
+
+| 事件 | 动作 |
+|------|------|
+| 见 index 且未 started | 发 `tool_use_start`（Id、Name；Id 可暂空待补）；started=true |
+| 收到 id/name | 填桶；若 start 已发可再补（实现：start 尽量等有 id+name，或 start 后允许空 id 仅测试） |
+| arguments 碎片 | 追加；发 `tool_use_delta`（ToolArgsFrag） |
+| 流结束或 finish_reason=tool_calls 且桶未 end | 对每桶发 `tool_use_end`（完整 args 字符串可解析则填 Input JSON） |
+
+**不变量：** 同一 index 只对应一次 start/end；delta 可多次。
+
+### 3.4 结束
+
+- 任一 chunk 带 `finish_reason` → 记到 pending  
+- `[DONE]` 或连接结束 → 冲刷未 end 的 tool 桶 → `message_end(FinishReason, Usage?)`  
+- 若只有 error 帧 → `error` delta，可不再 message_end（或 message_end reason=error）
+
+---
+
+## 4. finish_reason 映射
+
+| wire | TFinishReason |
+|------|---------------|
+| `stop` | `frStop` |
+| `length` | `frLength` |
+| `tool_calls` | `frToolCalls` |
+| `content_filter` | `frContentFilter` |
+| `function_call`（旧） | `frToolCalls` |
+| 其它/缺省 | `frUnknown` |
+| 本地 Cancel | `frCancelled`（不依赖 wire） |
+
+---
+
+## 5. usage 映射
+
+| wire（根 usage） | TTokenUsage |
+|------------------|-------------|
+| `prompt_tokens` | InputTokens（inclusive） |
+| `completion_tokens` | OutputTokens（inclusive） |
+| `total_tokens` | TotalTokens |
+| `prompt_tokens_details.cached_tokens` | CacheReadInputTokens |
+| `completion_tokens_details.reasoning_tokens` | ReasoningTokens |
+| 无 breakdown | 可选字段留 0/未设；**勿臆造** |
+
+不变量说明见 protocol CONTRACT §2.5（Usage）。
+
+---
+
+## 6. HTTP 错误 → ELLMError
+
+| HTTP | Code |
+|------|------|
+| 401 | lecUnauthorized |
+| 429 | lecRateLimited |
+| 400 且 body 含 context 类 | lecContextOverflow（尽力解析） |
+| 其它 4xx/5xx | lecOther 或 lecTransport |
+| JSON/SSE 无法解析 | lecProtocolMalformed |
+| Cancel | lecCancelled |
+
+---
+
+## 7. 测试要点（gate）
+
+- 非流式：单 text → text_delta + message_end(stop)  
+- 流式：多 content 碎片顺序拼接  
+- tool_calls 跨 chunk 无 id 的后续包仍归同一 index  
+- usage 在 message_end 可见（mock fixture）  

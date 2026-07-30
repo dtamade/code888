@@ -27,10 +27,10 @@ runtime → TLLMProvider
 | 适配器 id | 协议 | 默认路径（可 SetBaseURL） | 流式 | 非流式 | Phase | 门测锚点 |
 |-----------|------|---------------------------|------|--------|-------|----------|
 | `fake` / `replay` | （无网） | — | 是 | 是 | **1 必达** | TC-D22-* |
-| `openai_compat` | OpenAI **Chat Completions** | `/v1/chat/completions` | SSE | 一次 POST | **2 必达** | TC-D28-001/003/009–011 |
-| `openai_compat` + BaseURL | 任意 **OpenAI 兼容**网关 | 同上（相对 BaseURL） | 同上 | 同上 | 2（同一实现） | TC-D28-011 |
-| `openai_responses` | OpenAI **Responses** | `/v1/responses`（以官方为准） | 事件流 | 是 | 2.x 登记，**不挡** P2 最小 | 后补 TC |
-| `anthropic_messages` | Anthropic **Messages** | `/v1/messages` | 官方 stream | 是 | **2 必达** | TC-D28-002/004/009–010 |
+| `openai_compat` | OpenAI **Chat Completions** | `/v1/chat/completions` | SSE | 一次 POST | **2 必达** | [mappings/openai-compat.md](../provider/mappings/openai-compat.md) · TC-D28 |
+| `openai_compat` + BaseURL | 任意 **OpenAI 兼容**网关 | 同上（相对 BaseURL） | 同上 | 同上 | 2（同一实现） | 同上 · TC-D28-011 |
+| `openai_responses` | OpenAI **Responses** | `/v1/responses` | 事件流 | 是 | 2.x，**不挡** P2 | 后补映射文 |
+| `anthropic_messages` | Anthropic **Messages** | `/v1/messages` | 官方 stream | 是 | **2 必达** | [mappings/anthropic-messages.md](../provider/mappings/anthropic-messages.md) · TC-D28 |
 | `gemini` | generateContent 等 | 后登记 | 是 | 是 | 后移 | — |
 | `grok` / xAI | 专用或 **走 openai_compat** | 优先兼容端点 | 是 | 是 | 后移 | — |
 | DeepSeek / Moonshot / … | 多走 **openai_compat** | 其 OpenAI 兼容 BaseURL | — | — | 不新开实现 | — |
@@ -39,15 +39,17 @@ runtime → TLLMProvider
 
 | 协议侧 | → StreamDelta | → 最终 Part（runtime 组装） |
 |--------|---------------|------------------------------|
-| assistant text / delta | `text_delta` | `pkText` |
+| assistant text | `text_delta` | `pkText` |
 | thinking / reasoning | `thinking_delta` | `pkThinking` |
-| tool_calls / tool_use | `tool_use_delta` | `pkToolUse`（**不执行**，D28） |
-| 流结束 | `message_end` | — |
+| tool 开始 | `tool_use_start` | — |
+| tool args 碎片 | `tool_use_delta` | — |
+| tool 参数完成 | `tool_use_end` | `pkToolUse`（**不执行**） |
+| 流结束 | `message_end` + FinishReason + Usage? | — |
 | 错误 | `error` | — |
-| tool result（**入站**历史） | — | `pkToolResult` |
-| image | — | `pkImage`（后相可先拒） |
+| tool result（入站历史） | — | `pkToolResult` |
+| image | — | `pkImage` |
 
-对上 API：**ILLMCompletion.NextDelta**，不是 raw HTTP `TStream`。
+对上 API：**ILLMCompletion.NextDelta**。字段级映射见 **mappings/**。
 
 ---
 

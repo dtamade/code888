@@ -1,40 +1,29 @@
 # protocol CONTRACT.md
 
-> code888/protocol — **agent 域模型**契约（旗舰真源）  
-> 决策 **D5 / D6 / D7 / D19 / D20**（含流式面 **StreamDelta**）  
-> 设计方法：对照 codex / opencode / grok-build 择优（§8）；**不是** HTTP/OpenAI wire。
+> code888/protocol — **agent 域模型**（旗舰真源）  
+> 决策 **D5 / D6 / D7 / D19 / D20**（含流式完备面）  
+> 对照 codex / opencode / grok-build **择优**（§9）；**不是** HTTP wire。
 
-## 1. 模块职责与边界
+---
+
+## 1. 职责与边界
 
 ### 1.1 是什么
 
-协议层是 code888 **最稳定的纯数据契约**：定义全系统共用的 **Message / Part / Event / Tool\*** 等形状。  
-**零业务逻辑、零 IO**（无 HTTP、无 git、无 chdir、无落盘实现）。
+全系统共用的 **纯数据契约**：Message / Part / Event / StreamDelta / Tool\* / Usage / FinishReason。  
+**零业务逻辑、零 IO。**
 
-### 1.2 与 provider 的关系（钉死）
+### 1.2 与 provider
 
 | | protocol | provider |
 |--|----------|----------|
-| 角色 | **域模型**（我们内部说什么） | **供应商适配**（外面模型怎么说） |
+| 角色 | 域模型 | 供应商线协议适配 |
 | 依赖 | 禁止 depends provider | **必须** depends protocol |
-| 知 vendor？ | **否** | **是**（仅适配器内） |
-| 流式 | 定义 **StreamDelta** 形状 | 产出 StreamDelta（解析 SSE **在 provider 内**） |
-
-```text
-vendor wire (OpenAI/Anthropic/…)
-        │  仅 provider 适配器可见
-        ▼
-   StreamDelta / Message / Part     ← protocol 形状
-        │
-   runtime / session / tools / tui  ← 只认 protocol + TLLMProvider 门面
-```
+| 流 | 定义 **StreamDelta** 形状 | 产出 delta（SSE 解析在适配器内） |
 
 ### 1.3 禁止
 
-- Runtime 推进、工具执行、权限裁决、HTTP、git、chdir  
-- `uses` 任何上层 code888 模块  
-- 把厂商 wire JSON 当作 session 权威模型  
-- 静默扩展 Part 种类（须改本 CONTRACT + D20）
+Runtime/工具执行/权限/HTTP/git/chdir；uses 上层模块；厂商 wire 当 session 真源；静默扩 Part 种类。
 
 ---
 
@@ -44,234 +33,283 @@ vendor wire (OpenAI/Anthropic/…)
 
 ```pascal
 type TMessageRole = (mrUser, mrAssistant, mrSystem, mrTool);
-// 序列化：user | assistant | system | tool
+// user | assistant | system | tool
 ```
 
-**禁止**自由字符串当正式 role（实现可在边界把未知 role 映射为错误）。
+### 2.2 MessagePhase（可选 · 学 codex）
 
-### 2.2 Part（D5 / D20 · tagged union）
+```pascal
+type TMessagePhase = (mpNone, mpCommentary, mpFinalAnswer);
+// 序列化可省略 / commentary / final_answer
+```
+
+用于 TUI 区分「中途叙述 vs 终答」；**缺省 mpNone** = 未知，消费者须兼容（与 codex「phase 可选」一致）。
+
+### 2.3 Part（D20 · tagged union）
 
 ```pascal
 type TPartKind = (pkText, pkThinking, pkToolUse, pkToolResult, pkImage);
-// 序列化 kind：text | thinking | tool_use | tool_result | image
-// thinking ≡ 业界 reasoning（opencode ReasoningPart / codex Reasoning item）
+// text | thinking | tool_use | tool_result | image
+// thinking ≡ 业界 reasoning（opencode）/ Reasoning item（codex 简化）
 
 type TPart = record
-  Kind : TPartKind
-  // 按 Kind 有效（其它字段忽略或空）：
-  Text       : string      // pkText / pkThinking
-  ToolUse    : TToolCall   // pkToolUse
-  ToolResult : TToolResult // pkToolResult
-  ImageRef   : string      // pkImage：URL 或 data URI
+  Kind       : TPartKind
+  Text       : string       // text / thinking
+  ToolUse    : TToolCall    // tool_use
+  ToolResult : TToolResult  // tool_result
+  ImageRef   : string       // image
 end;
 ```
 
-**JSON 序列化（钉死）：** 每个 Part 为对象，**必含** `"kind"` 字段（tagged union，学 opencode `type` 标签）。  
-无效 / 缺失 kind → 加载方报错（session：`SessionCorrupt` 或拒载该行）。
+**JSON：** 每 Part 对象 **必有** `"kind"`。  
+**范围：** 仅五类；`file_ref` / 通用 media / audio **后移**。
 
-**Part 范围（D20）：** 仅上表五类。`file_ref` / 通用 `media` / `audio` **后移**。
-
-### 2.3 Message
+### 2.4 Message
 
 ```pascal
 type TMessage = record
   Id     : string
   Role   : TMessageRole
-  Parts  : array of TPart   // 有序；可空
-  Budget : TBudget          // 可选语义；默认零值表示未挂载
+  Parts  : array of TPart
+  Budget : TBudget
+  Phase  : TMessagePhase    // 可选语义；默认 mpNone
 end;
 ```
 
-**工具调用唯一真源：** 仅 `Parts` 中的 `pkToolUse` / `pkToolResult`。  
+**工具唯一真源：** `Parts` 内 `pkToolUse` / `pkToolResult`。  
+**禁止** Message 级 `tools[]` 第二权威（派生 Collect API 可以，不入 jsonl）。
 
-```text
-禁止：Message 级并行 tools[] 作为第二真源（旧稿已废止）
-允许：派生视图 API（如 CollectToolUses(Msg)）由实现提供，不入权威 jsonl
-```
-
-学 **opencode**（tool 亦为 ContentPart）+ **codex**（调用与输出分轨清晰），拒绝 **grok wire** 上 `tool_calls` 挂 message 当内部权威。
-
-### 2.4 工具三段式
+### 2.5 Tool 三段式
 
 ```pascal
 type TToolStatus = (tsPending, tsExecuting, tsCompleted);
-// pending | executing | completed
-// 失败：status=completed 且 ToolResult.Ok=false
 
 type TToolCall = record
   Id     : string
   Name   : string
-  Input  : TJSONValue      // = nextpas.core.json 公开值类型（见 §2.8）
+  Input  : TJSONValue
   Status : TToolStatus
 end;
 
+type TToolResultBodyKind = (trbJson, trbText, trbError);
+// 学 opencode ToolResultValue：json | text | error（content 多块后移）
+
 type TToolResult = record
-  Id     : string
-  Ok     : boolean
-  Output : TJSONValue      // 成功
-  Error  : string          // 失败；须含阶段 Inferring|Authorizing|Executing
+  Id       : string
+  Ok       : boolean
+  BodyKind : TToolResultBodyKind
+  Output   : TJSONValue   // trbJson
+  Text     : string       // trbText
+  Error    : string       // trbError 或 Ok=false；须含阶段 Inferring|Authorizing|Executing
 end;
 
 type TSideEffect = (seNone, seFilesystem, seProcess, seNetwork, seSessionMeta);
-
 type TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
 
 type TToolSpec = record
   Name       : string
-  Input      : TJSONValue  // JSON Schema 对象（或项目约定 schema 文档）
+  Input      : TJSONValue    // JSON Schema 对象
   Class      : TPermissionClass
   SideEffect : TSideEffect
 end;
 ```
 
-裁决 **只看 `PermissionClass`，不看工具名**（D6）。
+裁决 **只看 Class，不看名**（D6）。
 
-### 2.5 StreamDelta（D20 流式面 · 最小集）
-
-完整 assistant `TMessage` 由 **runtime** 组装；流式路径上 provider 产出增量：
+### 2.6 FinishReason（学 grok + opencode）
 
 ```pascal
-type TStreamDeltaKind = (
-  sdkTextDelta,       // text_delta
-  sdkThinkingDelta,   // thinking_delta
-  sdkToolUseDelta,    // tool_use_delta（id/name/args 片可分多次）
-  sdkMessageEnd,      // message_end（本轮模型输出结束）
-  sdkError            // error（可携带码与消息）
+type TFinishReason = (
+  frStop,
+  frLength,
+  frToolCalls,
+  frContentFilter,
+  frError,
+  frCancelled,
+  frUnknown
 );
+// stop | length | tool_calls | content_filter | error | cancelled | unknown
+```
 
-type TStreamDelta = record
-  Kind        : TStreamDeltaKind
-  Text        : string      // text/thinking 增量
-  ToolId      : string      // tool_use
-  ToolName    : string
-  ToolArgsFrag: string      // 参数 JSON 碎片（可拼接）
-  ErrorCode   : string      // sdkError
-  ErrorMessage: string
-  Done        : boolean     // message_end 时 True；或错误终态
+### 2.7 TokenUsage（学 opencode Usage 精神 + grok 字段）
+
+```pascal
+type TTokenUsage = record
+  InputTokens           : Int64   // inclusive 惯例：含 cache
+  OutputTokens          : Int64   // inclusive：含 reasoning（若厂商拆不出则整段在此）
+  TotalTokens           : Int64   // 有则填；否则可 Input+Output
+  NonCachedInputTokens  : Int64   // 可选 breakdown；0=未报
+  CacheReadInputTokens  : Int64
+  CacheWriteInputTokens : Int64
+  ReasoningTokens       : Int64   // ≤ OutputTokens；未报则 0
 end;
 ```
 
-**不变量：**
+**不变量（文档级，对齐 opencode）：**
 
-1. delta **不**替代权威 `events.jsonl` 行类型（落盘仍以 Event 为主；delta 落盘后相）。  
-2. provider **必须**能把厂商流映射为 delta；**禁止**把未解析 HTTP body 当作对上协议。  
-3. Fake/Replay 与真适配器 **同一** delta 形状。
+1. **Inclusive：** `InputTokens` / `OutputTokens` 按「读者期望的总数」填。  
+2. **Breakdown 可选：** cache / reasoning 能填则填，**禁止臆造**。  
+3. 推荐关系（能算则算，不能则留 0）：  
+   `NonCached + CacheRead + CacheWrite ≈ Input`（缺项当 0）；`Reasoning ≤ Output`。  
+4. Anthropic 等厂商 input 语义不同 → **适配器**负责归一（见 mappings）。  
+5. raw 厂商 usage 可进 Event payload 审计，**不**替代本结构。
 
-### 2.6 Event（D7 / D19 / D20）
+### 2.8 StreamDelta（完备最小集 · 主学 opencode Event 折叠）
+
+```pascal
+type TStreamDeltaKind = (
+  sdkTextDelta,        // text_delta
+  sdkThinkingDelta,    // thinking_delta
+  sdkToolUseStart,     // tool_use_start  id+name
+  sdkToolUseDelta,     // tool_use_delta  args 碎片
+  sdkToolUseEnd,       // tool_use_end    参数拼完
+  sdkMessageEnd,       // message_end     + FinishReason + Usage?
+  sdkError             // error
+);
+
+type TStreamDelta = record
+  Kind         : TStreamDeltaKind
+  BlockId      : string      // 可选；多 text/thinking 块
+  Text         : string      // text/thinking 增量
+  ToolId       : string
+  ToolName     : string
+  ToolIndex    : Integer     // wire index（OpenAI）；无则 -1
+  ToolArgsFrag : string      // 参数碎片
+  ToolInput    : TJSONValue  // tool_use_end 时完整 input（可空若解析失败）
+  FinishReason : TFinishReason  // message_end
+  Usage        : TTokenUsage    // message_end；全 0 表示未报
+  HasUsage     : boolean
+  ErrorCode    : string
+  ErrorMessage : string
+  Done         : boolean     // message_end 或致命 error
+end;
+```
+
+#### 2.8.1 与 opencode 事件谱的折叠
+
+| opencode LLM.Event | code888 |
+|--------------------|---------|
+| text-start/delta/end | 仅 **text_delta**（块边界用 BlockId；end 可省略） |
+| reasoning-start/delta/end | 仅 **thinking_delta** |
+| tool-input-start/delta/end + tool-call | **tool_use_start / delta / end** |
+| tool-result / tool-error | **不**经模型出站流；入站历史用 Part tool_result |
+| step-start / step-finish | **后移**（多 step 再开） |
+| finish | **message_end** + FinishReason + Usage |
+| provider-error | **error** |
+
+#### 2.8.2 生命周期不变量
+
+1. 同一 `ToolId`（或同一 ToolIndex 映射到的 id）：至多一次 start、一次 end；delta ≥0。  
+2. `tool_use_end` 后 runtime 才应把完整 `TToolCall` 写入 assistant Message parts。  
+3. 正常流以 **message_end** 结束；Cancel → error 或 message_end(frCancelled)。  
+4. delta **不**替代 `events.jsonl` 权威行（落盘仍以 Event 为主）。  
+5. Fake/Replay 必须能发出同形状 delta。
+
+#### 2.8.3 工具流拼装（协议层要求 · 实现在 provider）
+
+学 **grok** `ToolCallDelta` 注释与 **opencode** tool-stream：
+
+```text
+厂商按 index 分片到达 → 适配器维护桶 → 对外只暴露 start/delta/end
+runtime 不看 index 拼 JSON（拼装是 provider 义务）
+```
+
+细则见 [provider/mappings/](../provider/mappings/)。
+
+### 2.9 Event
 
 ```pascal
 type TEvent = record
-  Id      : string      // 唯一
-  Ts      : string      // RFC3339 推荐；实现期固定一种
-  Source  : string      // runtime|session|workspace|hooks|provider|…
-  Kind    : string      // 见稳定表
+  Id, Ts, Source, Kind : string
   Payload : TJSONValue
 end;
 ```
 
-**P0 稳定 kind（扩展须改本文）：**
+**P0 稳定 kind：**  
+`message_appended` · `tool_call_updated` · `tool_result_appended` · `meta_compacted` · `budget_updated` · `session_state` · `workspace_*`  
+扩展须改本文。
 
-| kind | payload 要点 |
-|------|----------------|
-| `message_appended` | `message` : TMessage |
-| `tool_call_updated` | `tool_call` : TToolCall |
-| `tool_result_appended` | `tool_result` : TToolResult |
-| `meta_compacted` | 压缩范围与摘要（**不**改写旧行） |
-| `budget_updated` | TBudget 快照 |
-| `session_state` | 状态名字符串 |
-| `workspace_*` | 与 workspace 文档对齐的前缀族 |
+### 2.10 Budget / JSON / Workspace
 
-### 2.7 Budget
-
-```pascal
-type TBudget = record
-  TokensUsed  : integer
-  TokensLimit : integer
-  ToolsUsed   : integer
-  ToolsLimit  : integer
-end;
-```
-
-protocol **不**实现扣减；只定义形状。
-
-### 2.8 JSON 类型
-
-```text
-TJSONValue  →  nextpas.core.json 的公开值/DOM 类型（实现 uses 以 core 文档为准）
-```
-
-禁止在 protocol 再发明第二套 JSON AST。
-
-### 2.9 Workspace 交界
-
-`WorkspaceCommand` 形状属 **workspace** CONTRACT；protocol 只要求：逻辑根变更经命令、结果可进 Event。Agent **禁止** chdir（D15）。
+- `TBudget`：tokens/tools used/limit（扣减在 session/runtime）  
+- `TJSONValue` = **nextpas.core.json** 公开类型  
+- `WorkspaceCommand` 形状在 workspace CONTRACT  
 
 ---
 
-## 3. 序列化与 `events.jsonl`（D19 / D20）
+## 3. 序列化与 events.jsonl
 
-1. **一行 = 一个完整 Event 对象**（UTF-8 JSON + `\n`）。  
-2. **权威 resume 只重放 Event**；Message **不是**权威行类型。  
-3. Message 入史：`kind=message_appended`。  
-4. **禁止**就地改写历史行；压缩 = 追加 `meta_compacted`。  
-5. **禁止**多 envelope 混挂无 Event 头的主日志（可导出转换，不作主路径）。
-
----
-
-## 4. 不变量
-
-1. 历史追加为主；压缩是显式 Meta Event  
-2. 跨层交互：Message / StreamDelta / Event / ToolSpec /（WorkspaceCommand 在 workspace）  
-3. Part 仅五类；Role 仅四枚举  
-4. 工具真源只在 Parts  
-5. Event 必含 id、ts、source、kind、payload  
-6. 本模块无业务过程、无 IO  
-7. 依赖只朝内  
+1. 一行一 Event（UTF-8 JSON + `\n`）  
+2. resume 只重放 Event；Message 非权威行  
+3. Message 经 `message_appended`  
+4. 禁止就地改写；压缩 = `meta_compacted`  
+5. 禁止多 envelope 无 Event 头主日志  
 
 ---
 
-## 5. 错误契约
+## 4. 不变量（总表）
 
-- `ToolResult.Error` 含阶段：`Inferring` / `Authorizing` / `Executing`  
-- 坏 jsonl：session `SessionCorrupt`；protocol 只保证形状  
-- 未知 Part kind / Role：拒载或显式错误，禁止静默丢弃当成功  
-
----
-
-## 6. 开发契约
-
-- 改前读本文 + bridge；关键改动做三仓对照短表（§8 / ARCH）  
-- 补丁不跨模块塞逻辑  
-- 改 Part/Event/Delta：同步 D20、session D19、provider、focused-gate  
-- 实现：`code888.protocol*`；测试 `tests/protocol` + focused-gate  
+1. 无 IO、无上层 uses  
+2. Role/Part 闭集；工具只在 parts  
+3. StreamDelta 完备最小集见 §2.8  
+4. Usage/Finish 语义见 §2.6–2.7  
+5. Event 五字段 + 稳定 kind  
 
 ---
 
-## 7. 相关文档
+## 5. 错误
 
-| 文档 | 说明 |
-|------|------|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 对照表、数据流 |
-| [README.md](README.md) | 导航 |
-| [tests/focused-gate.md](tests/focused-gate.md) | 门测 |
-| [../provider/CONTRACT.md](../provider/CONTRACT.md) | 消费 StreamDelta / Message |
-| [../session/CONTRACT.md](../session/CONTRACT.md) | 落盘 |
-| [../reference-codebases.md](../reference-codebases.md) | 对照索引 |
-| [../design-conventions.md](../design-conventions.md) | §0 / D5–D7 / D20 |
+- ToolResult.Error 含阶段  
+- 坏 kind/role → 拒载  
+- SessionCorrupt 在 session  
 
 ---
 
-## 8. 业界对照摘要（择优）
+## 6. 开发
+
+- 改前读本文 + 三仓对照（§9 / ARCH）  
+- 改形状同步 provider、session、gate、mappings  
+- 实现 `code888.protocol*`；测试 `nextpas.core.test`  
+
+---
+
+## 7. 相关
+
+| | |
+|--|--|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 对照加深、状态机 |
+| [../provider/CONTRACT.md](../provider/CONTRACT.md) | 消费 delta |
+| [../provider/mappings/](../provider/mappings/) | 厂商字段映射 |
+| [../reference-codebases.md](../reference-codebases.md) | 三仓索引 |
+
+---
+
+## 8. codex 显式取舍（充分对照）
+
+| codex（`codex-rs/protocol`） | code888 | 理由 |
+|------------------------------|---------|------|
+| 独立 protocol crate | **采纳** → 本模块 | 域/传输分离 |
+| `ResponseItem` 大族（WebSearch、ImageGen、MCP、Collab…） | **拒绝入 protocol** | 保持最小域模型；能力用 tools + Event 扩展 |
+| `TurnItem` 展示项（CommandExecution、FileChange…） | **拒绝** | 属 runtime/tui 投影，不是 LLM 域核心 |
+| `ContentItem` InputText/OutputText 分枚举 | **拒绝** | 用 **Role + Part** 表达方向，降类型爆炸 |
+| `MessagePhase` commentary/final | **有限采纳** → 可选 `TMessage.Phase` | TUI 防抖动；缺省兼容 |
+| `ReasoningItem` summary + raw | **简化** → 单 `pkThinking` 文本 | summary 后移 |
+| `EncryptedContent` | **后移** | 无当前产品需求 |
+| FunctionCall / Output 分轨 | **采纳精神** → parts 内 tool_use/result + Status | 生命周期清晰 |
+| rollout 多类型行 | **拒绝作主日志** | D19 仅 Event 行 |
+
+## 9. 三仓对照摘要
 
 | 主题 | codex | opencode | grok-build | **code888** |
 |------|-------|----------|------------|-------------|
-| 域模型独立 | protocol crate | llm schema ≠ HTTP API 包 | wire 与产品缠绕偏多 | **独立 protocol 模块** |
-| Part/工具 | item 分轨清晰 | tagged ContentPart 含 tool/reasoning | tool_calls 挂 message | **Parts 唯一真源 + kind 标签** |
-| 流式 | 类型化事件 | stream/turn 原语 | SSE 收集在壳层 | **StreamDelta 进 protocol** |
-| 权威日志 | rollout 丰富 | session 侧 | updates.jsonl 等 | **Event 一行一对象（D19）** |
+| 域模型 | protocol crate | llm schema ≠ HTTP 包 | wire ChatMessage | **独立 protocol** |
+| Part | 多 Content/Turn | tagged + reasoning | text/image + 挂件 tool_calls | **五 Part + kind**；工具只在 parts |
+| 流 | 丰富 | **完整 Event 谱 + Usage** | Chunk + ToolCallDelta + FinishReason | **折叠 Event→StreamDelta 完备最小集** |
+| Usage | 有 | **inclusive+breakdown 不变量** | prompt/completion/details | **TTokenUsage** |
+| 日志 | 多 envelope | session | updates.jsonl | **Event 一行** |
 
-**拒绝：** wire ChatMessage 当内部真源；Message.tools 双轨；无标签 Part JSON。
+**拒绝：** wire 真源；Message.tools 双轨；公开 raw body 流；把 TurnItem 塞进 protocol。
 
 ---
 
-本文件为 protocol **实现与评审真源**。旧「Phase 0 示意」稿中与本文冲突处以本文为准。
+本文件为 protocol **实现与评审真源**。

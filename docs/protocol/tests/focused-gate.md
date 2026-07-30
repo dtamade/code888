@@ -41,13 +41,21 @@
 
 **TC-COMPILE-003**：核心类型符号存在
 
-**TC-COMPILE-004**：Role / StreamDelta / 无双轨 tools
+**TC-COMPILE-004**：Role / StreamDelta 完备 / 无双轨 tools
 
 | 输入 | 预期 |
 |------|------|
-| 符号表 / 公开 API | 存在 `TMessageRole` 四值、`TStreamDelta` / `TStreamDeltaKind` |
-| `TMessage` 字段 | **无**权威 `Tools: array of TToolCall` 第二真源（派生 helper 若有须文档标明非 jsonl） |
-| Part 序列化约定 | 文档/夹具 JSON 含 `"kind"` |
+| 符号表 | `TMessageRole` 四值；`TStreamDeltaKind` 含 text/thinking/tool_use_start/delta/end/message_end/error |
+| 符号表 | `TFinishReason`、`TTokenUsage`、`TToolResultBodyKind` 存在 |
+| `TMessage` | **无**权威 tools[] 第二真源；可选 `Phase` |
+| Part JSON | 必有 `"kind"` |
+
+**TC-DOC-001**：对照与映射文档存在
+
+| 输入 | 预期 |
+|------|------|
+| CONTRACT §8–§9 / ARCH §3 | codex 取舍表与三仓对照可读 |
+| provider mappings | openai-compat + anthropic-messages 文存在（跨模块文档门） |
 
 | 输入 | 预期 |
 |------|------|
