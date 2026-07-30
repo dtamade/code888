@@ -1,79 +1,446 @@
 unit code888.protocol;
 {**
- * protocol 最小类型（Phase 1 / D20 子集）。
- * 纯数据，无业务 IO。
+ * protocol — agent 域模型（D20 旗舰真源）。
+ * 纯数据 + 纯函数：构造 / 校验 / 编解码 / 派生。零 IO、零业务过程。
+ *
+ * JSON 宿主：nextpas.core.json（Parse + Builder）。
+ * 域内「JSON 值」用 TOwnedJson（owned 文本）持有——core 的 TJsonValue 是
+ * 借用视图，不能安全长期存在 record 里（比误存指针更正确）。
  *}
 
-{$mode objfpc}{$H+}
+{$I nextpas.core.settings.inc}
 
 interface
 
+uses
+  nextpas.core.json,
+  nextpas.core.json.builder,
+  nextpas.core.json.value,
+  nextpas.core.text.view;
+
+const
+  { P0 稳定 Event kind }
+  EK_MESSAGE_APPENDED     = 'message_appended';
+  EK_TOOL_CALL_UPDATED    = 'tool_call_updated';
+  EK_TOOL_RESULT_APPENDED = 'tool_result_appended';
+  EK_META_COMPACTED       = 'meta_compacted';
+  EK_BUDGET_UPDATED       = 'budget_updated';
+  EK_SESSION_STATE        = 'session_state';
+  EK_WORKSPACE_CHANGED    = 'workspace_changed';
+  EK_WORKSPACE_OP_FAILED  = 'workspace_op_failed';
+
+  JSON_EMPTY_OBJECT = '{}';
+
 type
-  { Part 五件套（D20）；P1 主路径用 text }
-  TPartKind = (
-    pkText,
-    pkThinking,
-    pkToolUse,
-    pkToolResult,
-    pkImage
+  { Owned JSON 文本（对象/数组/标量均可）。空串 = 未设置。 }
+  TOwnedJson = type string;
+
+  TMessageRole = (mrUser, mrAssistant, mrSystem, mrTool);
+  TMessagePhase = (mpNone, mpCommentary, mpFinalAnswer);
+  TPartKind = (pkText, pkThinking, pkToolUse, pkToolResult, pkImage);
+  TToolStatus = (tsPending, tsExecuting, tsCompleted);
+  TToolResultBodyKind = (trbJson, trbText, trbError);
+  TErrorStage = (esInferring, esAuthorizing, esExecuting);
+  TSideEffect = (seNone, seFilesystem, seProcess, seNetwork, seSessionMeta);
+  TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
+  TFinishReason = (
+    frStop, frLength, frToolCalls, frContentFilter,
+    frError, frCancelled, frUnknown
   );
+  TStreamDeltaKind = (
+    sdkTextDelta, sdkThinkingDelta,
+    sdkToolUseStart, sdkToolUseDelta, sdkToolUseEnd,
+    sdkMessageEnd, sdkError
+  );
+
+  TToolCall = record
+    Id: string;
+    Name: string;
+    Input: TOwnedJson;   { JSON object text; default empty object }
+    Status: TToolStatus;
+  end;
+
+  TToolResult = record
+    Id: string;
+    Ok: Boolean;
+    BodyKind: TToolResultBodyKind;
+    Output: TOwnedJson;  { trbJson }
+    Text: string;        { trbText }
+    Error: string;       { Ok=false / trbError；须含阶段前缀 }
+  end;
+
+  TToolSpec = record
+    Name: string;
+    Description: string;
+    Input: TOwnedJson;   { JSON Schema 对象 }
+    Class_: TPermissionClass;
+    SideEffect: TSideEffect;
+  end;
 
   TPart = record
     Kind: TPartKind;
-    Text: string;       { pkText / pkThinking }
-    ImageRef: string;   { pkImage }
-    { tool_use / tool_result 字段 Phase 3+ 再填满；P1 保留槽位 }
-    ToolName: string;
-    ToolId: string;
-    ToolOk: Boolean;
-    ToolError: string;
+    Text: string;
+    ToolUse: TToolCall;
+    ToolResult: TToolResult;
+    ImageRef: string;
   end;
 
   TBudget = record
-    TokensUsed: Integer;
-    TokensLimit: Integer;
-    ToolsUsed: Integer;
-    ToolsLimit: Integer;
+    TokensUsed: Int64;
+    TokensLimit: Int64;
+    ToolsUsed: Int64;
+    ToolsLimit: Int64;
   end;
 
   TMessage = record
     Id: string;
-    Role: string;           { user | assistant | system | tool }
+    Role: TMessageRole;
     Parts: array of TPart;
+    Budget: TBudget;
+    Phase: TMessagePhase;
   end;
 
-  { Event 五字段必选（D20） }
+  TTokenUsage = record
+    InputTokens: Int64;
+    OutputTokens: Int64;
+    TotalTokens: Int64;
+    NonCachedInputTokens: Int64;
+    CacheReadInputTokens: Int64;
+    CacheWriteInputTokens: Int64;
+    ReasoningTokens: Int64;
+  end;
+
+  TStreamDelta = record
+    Kind: TStreamDeltaKind;
+    BlockId: string;
+    Text: string;
+    ToolId: string;
+    ToolName: string;
+    ToolIndex: Integer;
+    ToolArgsFrag: string;
+    ToolInput: TOwnedJson;
+    FinishReason: TFinishReason;
+    Usage: TTokenUsage;
+    HasUsage: Boolean;
+    ErrorCode: string;
+    ErrorMessage: string;
+    Done: Boolean;
+  end;
+
   TEvent = record
     Id: string;
-    Ts: string;             { RFC3339 推荐；P1 可用简易时间串 }
-    Source: string;         { runtime | session | … }
-    Kind: string;           { message_appended | session_state | … }
-    Payload: string;        { P1：JSON 字符串占位，非完整 JSON 引擎 }
+    Ts: string;
+    Source: string;
+    Kind: string;
+    Payload: TOwnedJson;
   end;
 
+  TToolCallArray = array of TToolCall;
+  TToolResultArray = array of TToolResult;
+
+{ ── 构造 ─────────────────────────────────────────────────────────────── }
+
 function MakeTextPart(const AText: string): TPart;
-function MakeTextMessage(const AId, ARole, AText: string): TMessage;
-function MakeEvent(const AId, ATs, ASource, AKind, APayload: string): TEvent;
-function PartKindName(const K: TPartKind): string;
+function MakeThinkingPart(const AText: string): TPart;
+function MakeImagePart(const AImageRef: string): TPart;
+function MakeToolUsePart(const ACall: TToolCall): TPart;
+function MakeToolResultPart(const ARes: TToolResult): TPart;
+
+function MakeTextMessage(const AId: string; ARole: TMessageRole;
+  const AText: string): TMessage; overload;
+{ 兼容 P1 字符串 role；非法 role → mrUser 仅作过渡，Validate 仍会按枚举 }
+function MakeTextMessage(const AId, ARole, AText: string): TMessage; overload;
+function MakeMessage(const AId: string; ARole: TMessageRole;
+  const AParts: array of TPart): TMessage;
+
+function MakeEvent(const AId, ATs, ASource, AKind: string;
+  const APayload: TOwnedJson): TEvent;
+
+function MakeToolCall(const AId, AName: string; const AInput: TOwnedJson;
+  AStatus: TToolStatus): TToolCall;
+function MakeToolResultOkJson(const AId: string;
+  const AOutput: TOwnedJson): TToolResult;
+function MakeToolResultOkText(const AId, AText: string): TToolResult;
+function MakeToolResultError(const AId: string; AStage: TErrorStage;
+  const AMsg: string): TToolResult;
+function MakeToolSpec(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect): TToolSpec;
+
+function EmptyUsage: TTokenUsage;
+function EmptyBudget: TBudget;
+function EmptyOwnedJsonObject: TOwnedJson;
+
+{ ── 名称 / 枚举 ──────────────────────────────────────────────────────── }
+
+function PartKindToStr(K: TPartKind): string;
+function TryStrToPartKind(const S: string; out K: TPartKind): Boolean;
+function PartKindName(const K: TPartKind): string; { 别名 }
+
+function RoleToStr(R: TMessageRole): string;
+function TryStrToRole(const S: string; out R: TMessageRole): Boolean;
+
+function PhaseToStr(P: TMessagePhase): string;
+function TryStrToPhase(const S: string; out P: TMessagePhase): Boolean;
+
+function StreamDeltaKindToStr(K: TStreamDeltaKind): string;
+function TryStrToStreamDeltaKind(const S: string;
+  out K: TStreamDeltaKind): Boolean;
+
+function FinishReasonToStr(R: TFinishReason): string;
+function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;
+
+function ToolStatusToStr(S: TToolStatus): string;
+function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean;
+
+function PermissionClassToStr(C: TPermissionClass): string;
+function TryStrToPermissionClass(const S: string;
+  out C: TPermissionClass): Boolean;
+
+function ToolResultBodyKindToStr(K: TToolResultBodyKind): string;
+function TryStrToToolResultBodyKind(const S: string;
+  out K: TToolResultBodyKind): Boolean;
+
+function SideEffectToStr(S: TSideEffect): string;
+function TryStrToSideEffect(const S: string; out Se: TSideEffect): Boolean;
+
+function ErrorStagePrefix(Stage: TErrorStage): string;
+function ErrorHasStagePrefix(const Err: string): Boolean;
+
+{ ── 校验 ─────────────────────────────────────────────────────────────── }
+
+function ValidatePart(const P: TPart; out Err: string): Boolean;
+function ValidateMessage(const M: TMessage; out Err: string): Boolean;
+function ValidateEvent(const E: TEvent; out Err: string): Boolean;
+function ValidateToolCall(const C: TToolCall; out Err: string): Boolean;
+function ValidateToolResult(const R: TToolResult; out Err: string): Boolean;
+function ValidateToolSpec(const S: TToolSpec; out Err: string): Boolean;
+function ValidateStreamDelta(const D: TStreamDelta; out Err: string): Boolean;
+function ValidateUsageSoft(const U: TTokenUsage; out Warn: string): Boolean;
+
+{ ── 派生 ─────────────────────────────────────────────────────────────── }
+
+function CollectToolUses(const M: TMessage): TToolCallArray;
+function CollectToolResults(const M: TMessage): TToolResultArray;
+function PermissionClassAllowsParallel(C: TPermissionClass): Boolean;
+function VisibleOutputTokens(const U: TTokenUsage): Int64;
+function IsStableEventKind(const Kind: string): Boolean;
+
+{ ── 编解码（经 core.json） ───────────────────────────────────────────── }
+
+function MessageToJSON(const M: TMessage): string;
+function TryMessageFromJSON(const Json: string; out M: TMessage;
+  out Err: string): Boolean;
+
+function PartToJSON(const P: TPart): string;
+function TryPartFromJSON(const Json: string; out P: TPart;
+  out Err: string): Boolean;
+
+function EventToJSON(const E: TEvent): string;
+function TryEventFromJSON(const Json: string; out E: TEvent;
+  out Err: string): Boolean;
+
+function StreamDeltaToJSON(const D: TStreamDelta): string;
+function TryStreamDeltaFromJSON(const Json: string; out D: TStreamDelta;
+  out Err: string): Boolean;
+
+function ToolSpecToJSON(const S: TToolSpec): string;
+function TryToolSpecFromJSON(const Json: string; out S: TToolSpec;
+  out Err: string): Boolean;
+
+function ToolCallToJSON(const C: TToolCall): string;
+function ToolResultToJSON(const R: TToolResult): string;
 
 implementation
 
+{ ── helpers ──────────────────────────────────────────────────────────── }
+
+function IntToStr(Value: Integer): string;
+var
+  Neg: Boolean;
+  N, I, L: Integer;
+  Digits: array[0..11] of Char;
+begin
+  if Value = 0 then
+    Exit('0');
+  Neg := Value < 0;
+  if Neg then
+    N := -Value
+  else
+    N := Value;
+  L := 0;
+  while N > 0 do
+  begin
+    Digits[L] := Char(Ord('0') + (N mod 10));
+    N := N div 10;
+    Inc(L);
+  end;
+  if Neg then
+  begin
+    SetLength(Result, L + 1);
+    Result[1] := '-';
+    for I := 0 to L - 1 do
+      Result[2 + I] := Digits[L - 1 - I];
+  end
+  else
+  begin
+    SetLength(Result, L);
+    for I := 0 to L - 1 do
+      Result[1 + I] := Digits[L - 1 - I];
+  end;
+end;
+
+function EmptyOwnedJsonObject: TOwnedJson;
+begin
+  Result := JSON_EMPTY_OBJECT;
+end;
+
+function EmptyUsage: TTokenUsage;
+begin
+  Result.InputTokens := 0;
+  Result.OutputTokens := 0;
+  Result.TotalTokens := 0;
+  Result.NonCachedInputTokens := 0;
+  Result.CacheReadInputTokens := 0;
+  Result.CacheWriteInputTokens := 0;
+  Result.ReasoningTokens := 0;
+end;
+
+function EmptyBudget: TBudget;
+begin
+  Result.TokensUsed := 0;
+  Result.TokensLimit := 0;
+  Result.ToolsUsed := 0;
+  Result.ToolsLimit := 0;
+end;
+
+procedure ClearToolCall(var C: TToolCall);
+begin
+  C.Id := '';
+  C.Name := '';
+  C.Input := '';
+  C.Status := tsPending;
+end;
+
+procedure ClearToolResult(var R: TToolResult);
+begin
+  R.Id := '';
+  R.Ok := False;
+  R.BodyKind := trbJson;
+  R.Output := '';
+  R.Text := '';
+  R.Error := '';
+end;
+
+procedure ClearPartPayload(var P: TPart);
+begin
+  P.Text := '';
+  ClearToolCall(P.ToolUse);
+  ClearToolResult(P.ToolResult);
+  P.ImageRef := '';
+end;
+
+function JsonObjOrEmpty(const S: TOwnedJson): TOwnedJson;
+begin
+  if S = '' then
+    Result := JSON_EMPTY_OBJECT
+  else
+    Result := S;
+end;
+
+function ViewToStr(const V: TStringView): string;
+begin
+  Result := V.ToString;
+end;
+
+function RawOrEmptyObject(const Raw: TOwnedJson): string;
+begin
+  if Raw = '' then
+    Result := JSON_EMPTY_OBJECT
+  else
+    Result := string(Raw);
+end;
+
+{ ── 构造 ─────────────────────────────────────────────────────────────── }
+
 function MakeTextPart(const AText: string): TPart;
 begin
-  FillChar(Result, SizeOf(Result), 0);
+  Result.Kind := pkText;
+  ClearPartPayload(Result);
   Result.Kind := pkText;
   Result.Text := AText;
 end;
 
-function MakeTextMessage(const AId, ARole, AText: string): TMessage;
+function MakeThinkingPart(const AText: string): TPart;
+begin
+  Result.Kind := pkThinking;
+  ClearPartPayload(Result);
+  Result.Kind := pkThinking;
+  Result.Text := AText;
+end;
+
+function MakeImagePart(const AImageRef: string): TPart;
+begin
+  Result.Kind := pkImage;
+  ClearPartPayload(Result);
+  Result.Kind := pkImage;
+  Result.ImageRef := AImageRef;
+end;
+
+function MakeToolUsePart(const ACall: TToolCall): TPart;
+begin
+  Result.Kind := pkToolUse;
+  ClearPartPayload(Result);
+  Result.Kind := pkToolUse;
+  Result.ToolUse := ACall;
+  if Result.ToolUse.Input = '' then
+    Result.ToolUse.Input := JSON_EMPTY_OBJECT;
+end;
+
+function MakeToolResultPart(const ARes: TToolResult): TPart;
+begin
+  Result.Kind := pkToolResult;
+  ClearPartPayload(Result);
+  Result.Kind := pkToolResult;
+  Result.ToolResult := ARes;
+end;
+
+function MakeTextMessage(const AId: string; ARole: TMessageRole;
+  const AText: string): TMessage;
 begin
   Result.Id := AId;
   Result.Role := ARole;
+  Result.Phase := mpNone;
+  Result.Budget := EmptyBudget;
   SetLength(Result.Parts, 1);
   Result.Parts[0] := MakeTextPart(AText);
 end;
 
-function MakeEvent(const AId, ATs, ASource, AKind, APayload: string): TEvent;
+function MakeTextMessage(const AId, ARole, AText: string): TMessage;
+var
+  R: TMessageRole;
+begin
+  if not TryStrToRole(ARole, R) then
+    R := mrUser;
+  Result := MakeTextMessage(AId, R, AText);
+end;
+
+function MakeMessage(const AId: string; ARole: TMessageRole;
+  const AParts: array of TPart): TMessage;
+var
+  I: Integer;
+begin
+  Result.Id := AId;
+  Result.Role := ARole;
+  Result.Phase := mpNone;
+  Result.Budget := EmptyBudget;
+  SetLength(Result.Parts, Length(AParts));
+  for I := 0 to High(AParts) do
+    Result.Parts[I] := AParts[I];
+end;
+
+function MakeEvent(const AId, ATs, ASource, AKind: string;
+  const APayload: TOwnedJson): TEvent;
 begin
   Result.Id := AId;
   Result.Ts := ATs;
@@ -82,7 +449,61 @@ begin
   Result.Payload := APayload;
 end;
 
-function PartKindName(const K: TPartKind): string;
+function MakeToolCall(const AId, AName: string; const AInput: TOwnedJson;
+  AStatus: TToolStatus): TToolCall;
+begin
+  Result.Id := AId;
+  Result.Name := AName;
+  Result.Input := JsonObjOrEmpty(AInput);
+  Result.Status := AStatus;
+end;
+
+function MakeToolResultOkJson(const AId: string;
+  const AOutput: TOwnedJson): TToolResult;
+begin
+  Result.Id := AId;
+  Result.Ok := True;
+  Result.BodyKind := trbJson;
+  Result.Output := JsonObjOrEmpty(AOutput);
+  Result.Text := '';
+  Result.Error := '';
+end;
+
+function MakeToolResultOkText(const AId, AText: string): TToolResult;
+begin
+  Result.Id := AId;
+  Result.Ok := True;
+  Result.BodyKind := trbText;
+  Result.Output := '';
+  Result.Text := AText;
+  Result.Error := '';
+end;
+
+function MakeToolResultError(const AId: string; AStage: TErrorStage;
+  const AMsg: string): TToolResult;
+begin
+  Result.Id := AId;
+  Result.Ok := False;
+  Result.BodyKind := trbError;
+  Result.Output := '';
+  Result.Text := '';
+  Result.Error := ErrorStagePrefix(AStage) + ' ' + AMsg;
+end;
+
+function MakeToolSpec(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect): TToolSpec;
+begin
+  Result.Name := AName;
+  Result.Description := ADescription;
+  Result.Input := JsonObjOrEmpty(AInputSchema);
+  Result.Class_ := AClass;
+  Result.SideEffect := ASide;
+end;
+
+{ ── 枚举编解码 ───────────────────────────────────────────────────────── }
+
+function PartKindToStr(K: TPartKind): string;
 begin
   case K of
     pkText: Result := 'text';
@@ -90,9 +511,1170 @@ begin
     pkToolUse: Result := 'tool_use';
     pkToolResult: Result := 'tool_result';
     pkImage: Result := 'image';
-  else
-    Result := 'unknown';
   end;
+end;
+
+function PartKindName(const K: TPartKind): string;
+begin
+  Result := PartKindToStr(K);
+end;
+
+function TryStrToPartKind(const S: string; out K: TPartKind): Boolean;
+begin
+  Result := True;
+  if S = 'text' then K := pkText
+  else if S = 'thinking' then K := pkThinking
+  else if S = 'tool_use' then K := pkToolUse
+  else if S = 'tool_result' then K := pkToolResult
+  else if S = 'image' then K := pkImage
+  else
+  begin
+    K := pkText;
+    Result := False;
+  end;
+end;
+
+function RoleToStr(R: TMessageRole): string;
+begin
+  case R of
+    mrUser: Result := 'user';
+    mrAssistant: Result := 'assistant';
+    mrSystem: Result := 'system';
+    mrTool: Result := 'tool';
+  end;
+end;
+
+function TryStrToRole(const S: string; out R: TMessageRole): Boolean;
+begin
+  Result := True;
+  if S = 'user' then R := mrUser
+  else if S = 'assistant' then R := mrAssistant
+  else if S = 'system' then R := mrSystem
+  else if S = 'tool' then R := mrTool
+  else
+  begin
+    R := mrUser;
+    Result := False;
+  end;
+end;
+
+function PhaseToStr(P: TMessagePhase): string;
+begin
+  case P of
+    mpCommentary: Result := 'commentary';
+    mpFinalAnswer: Result := 'final_answer';
+  else
+    Result := '';
+  end;
+end;
+
+function TryStrToPhase(const S: string; out P: TMessagePhase): Boolean;
+begin
+  Result := True;
+  if (S = '') or (S = 'none') then P := mpNone
+  else if S = 'commentary' then P := mpCommentary
+  else if S = 'final_answer' then P := mpFinalAnswer
+  else
+  begin
+    P := mpNone;
+    Result := False;
+  end;
+end;
+
+function StreamDeltaKindToStr(K: TStreamDeltaKind): string;
+begin
+  case K of
+    sdkTextDelta: Result := 'text_delta';
+    sdkThinkingDelta: Result := 'thinking_delta';
+    sdkToolUseStart: Result := 'tool_use_start';
+    sdkToolUseDelta: Result := 'tool_use_delta';
+    sdkToolUseEnd: Result := 'tool_use_end';
+    sdkMessageEnd: Result := 'message_end';
+    sdkError: Result := 'error';
+  end;
+end;
+
+function TryStrToStreamDeltaKind(const S: string;
+  out K: TStreamDeltaKind): Boolean;
+begin
+  Result := True;
+  if S = 'text_delta' then K := sdkTextDelta
+  else if S = 'thinking_delta' then K := sdkThinkingDelta
+  else if S = 'tool_use_start' then K := sdkToolUseStart
+  else if S = 'tool_use_delta' then K := sdkToolUseDelta
+  else if S = 'tool_use_end' then K := sdkToolUseEnd
+  else if S = 'message_end' then K := sdkMessageEnd
+  else if S = 'error' then K := sdkError
+  else
+  begin
+    K := sdkTextDelta;
+    Result := False;
+  end;
+end;
+
+function FinishReasonToStr(R: TFinishReason): string;
+begin
+  case R of
+    frStop: Result := 'stop';
+    frLength: Result := 'length';
+    frToolCalls: Result := 'tool_calls';
+    frContentFilter: Result := 'content_filter';
+    frError: Result := 'error';
+    frCancelled: Result := 'cancelled';
+    frUnknown: Result := 'unknown';
+  end;
+end;
+
+function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;
+begin
+  Result := True;
+  if S = 'stop' then R := frStop
+  else if S = 'length' then R := frLength
+  else if S = 'tool_calls' then R := frToolCalls
+  else if S = 'content_filter' then R := frContentFilter
+  else if S = 'error' then R := frError
+  else if S = 'cancelled' then R := frCancelled
+  else if S = 'unknown' then R := frUnknown
+  else
+  begin
+    R := frUnknown;
+    Result := False;
+  end;
+end;
+
+function ToolStatusToStr(S: TToolStatus): string;
+begin
+  case S of
+    tsPending: Result := 'pending';
+    tsExecuting: Result := 'executing';
+    tsCompleted: Result := 'completed';
+  end;
+end;
+
+function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean;
+begin
+  Result := True;
+  if S = 'pending' then St := tsPending
+  else if S = 'executing' then St := tsExecuting
+  else if S = 'completed' then St := tsCompleted
+  else
+  begin
+    St := tsPending;
+    Result := False;
+  end;
+end;
+
+function PermissionClassToStr(C: TPermissionClass): string;
+begin
+  case C of
+    pcPure: Result := 'pure';
+    pcRead: Result := 'read';
+    pcWrite: Result := 'write';
+    pcExec: Result := 'exec';
+    pcNet: Result := 'net';
+    pcMeta: Result := 'meta';
+  end;
+end;
+
+function TryStrToPermissionClass(const S: string;
+  out C: TPermissionClass): Boolean;
+begin
+  Result := True;
+  if S = 'pure' then C := pcPure
+  else if S = 'read' then C := pcRead
+  else if S = 'write' then C := pcWrite
+  else if S = 'exec' then C := pcExec
+  else if S = 'net' then C := pcNet
+  else if S = 'meta' then C := pcMeta
+  else
+  begin
+    C := pcPure;
+    Result := False;
+  end;
+end;
+
+function ToolResultBodyKindToStr(K: TToolResultBodyKind): string;
+begin
+  case K of
+    trbJson: Result := 'json';
+    trbText: Result := 'text';
+    trbError: Result := 'error';
+  end;
+end;
+
+function TryStrToToolResultBodyKind(const S: string;
+  out K: TToolResultBodyKind): Boolean;
+begin
+  Result := True;
+  if S = 'json' then K := trbJson
+  else if S = 'text' then K := trbText
+  else if S = 'error' then K := trbError
+  else
+  begin
+    K := trbJson;
+    Result := False;
+  end;
+end;
+
+function SideEffectToStr(S: TSideEffect): string;
+begin
+  case S of
+    seNone: Result := 'none';
+    seFilesystem: Result := 'filesystem';
+    seProcess: Result := 'process';
+    seNetwork: Result := 'network';
+    seSessionMeta: Result := 'session_meta';
+  end;
+end;
+
+function TryStrToSideEffect(const S: string; out Se: TSideEffect): Boolean;
+begin
+  Result := True;
+  if S = 'none' then Se := seNone
+  else if S = 'filesystem' then Se := seFilesystem
+  else if S = 'process' then Se := seProcess
+  else if S = 'network' then Se := seNetwork
+  else if S = 'session_meta' then Se := seSessionMeta
+  else
+  begin
+    Se := seNone;
+    Result := False;
+  end;
+end;
+
+function ErrorStagePrefix(Stage: TErrorStage): string;
+begin
+  case Stage of
+    esInferring: Result := '[Inferring]';
+    esAuthorizing: Result := '[Authorizing]';
+    esExecuting: Result := '[Executing]';
+  end;
+end;
+
+function ErrorHasStagePrefix(const Err: string): Boolean;
+begin
+  Result :=
+    (Pos('[Inferring]', Err) = 1) or
+    (Pos('[Authorizing]', Err) = 1) or
+    (Pos('[Executing]', Err) = 1);
+end;
+
+{ ── 校验 ─────────────────────────────────────────────────────────────── }
+
+function ValidateToolCall(const C: TToolCall; out Err: string): Boolean;
+begin
+  if C.Id = '' then
+  begin
+    Err := 'ToolCall.Id empty';
+    Exit(False);
+  end;
+  if C.Name = '' then
+  begin
+    Err := 'ToolCall.Name empty';
+    Exit(False);
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function ValidateToolResult(const R: TToolResult; out Err: string): Boolean;
+begin
+  if R.Id = '' then
+  begin
+    Err := 'ToolResult.Id empty';
+    Exit(False);
+  end;
+  if not R.Ok then
+  begin
+    if R.Error = '' then
+    begin
+      Err := 'ToolResult.Error empty when Ok=false';
+      Exit(False);
+    end;
+    if not ErrorHasStagePrefix(R.Error) then
+    begin
+      Err := 'ToolResult.Error missing stage prefix';
+      Exit(False);
+    end;
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function ValidateToolSpec(const S: TToolSpec; out Err: string): Boolean;
+begin
+  if S.Name = '' then
+  begin
+    Err := 'ToolSpec.Name empty';
+    Exit(False);
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function ValidatePart(const P: TPart; out Err: string): Boolean;
+begin
+  case P.Kind of
+    pkText, pkThinking:
+      begin
+        if P.ImageRef <> '' then
+        begin
+          Err := 'text/thinking Part must not carry ImageRef';
+          Exit(False);
+        end;
+        if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') then
+        begin
+          Err := 'text/thinking Part must not carry ToolUse';
+          Exit(False);
+        end;
+        if P.ToolResult.Id <> '' then
+        begin
+          Err := 'text/thinking Part must not carry ToolResult';
+          Exit(False);
+        end;
+      end;
+    pkImage:
+      begin
+        if P.ImageRef = '' then
+        begin
+          Err := 'image Part requires ImageRef';
+          Exit(False);
+        end;
+      end;
+    pkToolUse:
+      begin
+        if not ValidateToolCall(P.ToolUse, Err) then
+          Exit(False);
+      end;
+    pkToolResult:
+      begin
+        if not ValidateToolResult(P.ToolResult, Err) then
+          Exit(False);
+      end;
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function ValidateMessage(const M: TMessage; out Err: string): Boolean;
+var
+  I: Integer;
+begin
+  if M.Id = '' then
+  begin
+    Err := 'Message.Id empty';
+    Exit(False);
+  end;
+  for I := 0 to High(M.Parts) do
+    if not ValidatePart(M.Parts[I], Err) then
+    begin
+      Err := 'Part[' + IntToStr(I) + ']: ' + Err;
+      Exit(False);
+    end;
+  Err := '';
+  Result := True;
+end;
+
+function ValidateEvent(const E: TEvent; out Err: string): Boolean;
+begin
+  if E.Id = '' then
+  begin
+    Err := 'Event.Id empty';
+    Exit(False);
+  end;
+  if E.Ts = '' then
+  begin
+    Err := 'Event.Ts empty';
+    Exit(False);
+  end;
+  if E.Source = '' then
+  begin
+    Err := 'Event.Source empty';
+    Exit(False);
+  end;
+  if E.Kind = '' then
+  begin
+    Err := 'Event.Kind empty';
+    Exit(False);
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function ValidateStreamDelta(const D: TStreamDelta; out Err: string): Boolean;
+begin
+  Err := '';
+  Result := True;
+  case D.Kind of
+    sdkToolUseStart:
+      if (D.ToolId = '') and (D.ToolName = '') then
+      begin
+        Err := 'tool_use_start needs ToolId or ToolName';
+        Exit(False);
+      end;
+    sdkToolUseEnd:
+      if D.ToolId = '' then
+      begin
+        Err := 'tool_use_end needs ToolId';
+        Exit(False);
+      end;
+    sdkError:
+      if (D.ErrorMessage = '') and (D.ErrorCode = '') then
+      begin
+        Err := 'error delta needs ErrorCode or ErrorMessage';
+        Exit(False);
+      end;
+    sdkTextDelta, sdkThinkingDelta, sdkToolUseDelta, sdkMessageEnd:
+      ; { no extra required fields }
+  end;
+end;
+
+function ValidateUsageSoft(const U: TTokenUsage; out Warn: string): Boolean;
+var
+  Sum: Int64;
+begin
+  Warn := '';
+  Result := True;
+  if U.ReasoningTokens > U.OutputTokens then
+  begin
+    Warn := 'ReasoningTokens > OutputTokens';
+    Result := False;
+  end;
+  if (U.NonCachedInputTokens <> 0) or (U.CacheReadInputTokens <> 0) or
+     (U.CacheWriteInputTokens <> 0) then
+  begin
+    Sum := U.NonCachedInputTokens + U.CacheReadInputTokens +
+      U.CacheWriteInputTokens;
+    if (U.InputTokens <> 0) and (Sum <> U.InputTokens) then
+    begin
+      if Warn <> '' then
+        Warn := Warn + '; ';
+      Warn := Warn + 'input breakdown sum != InputTokens';
+      Result := False;
+    end;
+  end;
+end;
+
+{ ── 派生 ─────────────────────────────────────────────────────────────── }
+
+function CollectToolUses(const M: TMessage): TToolCallArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(M.Parts) do
+    if M.Parts[I].Kind = pkToolUse then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := M.Parts[I].ToolUse;
+      Inc(N);
+    end;
+end;
+
+function CollectToolResults(const M: TMessage): TToolResultArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(M.Parts) do
+    if M.Parts[I].Kind = pkToolResult then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := M.Parts[I].ToolResult;
+      Inc(N);
+    end;
+end;
+
+function PermissionClassAllowsParallel(C: TPermissionClass): Boolean;
+begin
+  Result := C in [pcPure, pcRead];
+end;
+
+function VisibleOutputTokens(const U: TTokenUsage): Int64;
+begin
+  Result := U.OutputTokens - U.ReasoningTokens;
+  if Result < 0 then
+    Result := 0;
+end;
+
+function IsStableEventKind(const Kind: string): Boolean;
+begin
+  Result :=
+    (Kind = EK_MESSAGE_APPENDED) or
+    (Kind = EK_TOOL_CALL_UPDATED) or
+    (Kind = EK_TOOL_RESULT_APPENDED) or
+    (Kind = EK_META_COMPACTED) or
+    (Kind = EK_BUDGET_UPDATED) or
+    (Kind = EK_SESSION_STATE) or
+    (Kind = EK_WORKSPACE_CHANGED) or
+    (Kind = EK_WORKSPACE_OP_FAILED);
+end;
+
+{ ── 编解码内部 ───────────────────────────────────────────────────────── }
+
+function BudgetToBuilder(B: IJsonBuilder; const Bud: TBudget): Boolean;
+begin
+  B.BeginObject;
+  B.Key('tokens_used'); B.Int(Bud.TokensUsed);
+  B.Key('tokens_limit'); B.Int(Bud.TokensLimit);
+  B.Key('tools_used'); B.Int(Bud.ToolsUsed);
+  B.Key('tools_limit'); B.Int(Bud.ToolsLimit);
+  B.EndObject;
+  Result := True;
+end;
+
+function UsageToBuilder(B: IJsonBuilder; const U: TTokenUsage): Boolean;
+begin
+  B.BeginObject;
+  B.Key('input_tokens'); B.Int(U.InputTokens);
+  B.Key('output_tokens'); B.Int(U.OutputTokens);
+  B.Key('total_tokens'); B.Int(U.TotalTokens);
+  B.Key('non_cached_input_tokens'); B.Int(U.NonCachedInputTokens);
+  B.Key('cache_read_input_tokens'); B.Int(U.CacheReadInputTokens);
+  B.Key('cache_write_input_tokens'); B.Int(U.CacheWriteInputTokens);
+  B.Key('reasoning_tokens'); B.Int(U.ReasoningTokens);
+  B.EndObject;
+  Result := True;
+end;
+
+function ToolCallToBuilder(B: IJsonBuilder; const C: TToolCall): Boolean;
+begin
+  B.BeginObject;
+  B.Key('id'); B.Str(C.Id);
+  B.Key('name'); B.Str(C.Name);
+  B.Key('input'); B.RawJson(RawOrEmptyObject(C.Input));
+  B.Key('status'); B.Str(ToolStatusToStr(C.Status));
+  B.EndObject;
+  Result := True;
+end;
+
+function ToolResultToBuilder(B: IJsonBuilder; const R: TToolResult): Boolean;
+begin
+  B.BeginObject;
+  B.Key('id'); B.Str(R.Id);
+  B.Key('ok'); B.Bool(R.Ok);
+  B.Key('body_kind'); B.Str(ToolResultBodyKindToStr(R.BodyKind));
+  case R.BodyKind of
+    trbJson:
+      begin
+        B.Key('output');
+        B.RawJson(RawOrEmptyObject(R.Output));
+      end;
+    trbText:
+      begin
+        B.Key('text');
+        B.Str(R.Text);
+      end;
+    trbError:
+      begin
+        B.Key('error');
+        B.Str(R.Error);
+      end;
+  end;
+  if (not R.Ok) and (R.BodyKind <> trbError) and (R.Error <> '') then
+  begin
+    B.Key('error');
+    B.Str(R.Error);
+  end;
+  B.EndObject;
+  Result := True;
+end;
+
+function PartToBuilder(B: IJsonBuilder; const P: TPart): Boolean;
+begin
+  B.BeginObject;
+  B.Key('kind'); B.Str(PartKindToStr(P.Kind));
+  case P.Kind of
+    pkText, pkThinking:
+      begin
+        B.Key('text');
+        B.Str(P.Text);
+      end;
+    pkImage:
+      begin
+        B.Key('image_ref');
+        B.Str(P.ImageRef);
+      end;
+    pkToolUse:
+      begin
+        B.Key('id'); B.Str(P.ToolUse.Id);
+        B.Key('name'); B.Str(P.ToolUse.Name);
+        B.Key('input'); B.RawJson(RawOrEmptyObject(P.ToolUse.Input));
+        B.Key('status'); B.Str(ToolStatusToStr(P.ToolUse.Status));
+      end;
+    pkToolResult:
+      begin
+        B.Key('id'); B.Str(P.ToolResult.Id);
+        B.Key('ok'); B.Bool(P.ToolResult.Ok);
+        B.Key('body_kind');
+        B.Str(ToolResultBodyKindToStr(P.ToolResult.BodyKind));
+        if P.ToolResult.BodyKind = trbJson then
+        begin
+          B.Key('output');
+          B.RawJson(RawOrEmptyObject(P.ToolResult.Output));
+        end;
+        if P.ToolResult.BodyKind = trbText then
+        begin
+          B.Key('text');
+          B.Str(P.ToolResult.Text);
+        end;
+        if (P.ToolResult.Error <> '') or (P.ToolResult.BodyKind = trbError) then
+        begin
+          B.Key('error');
+          B.Str(P.ToolResult.Error);
+        end;
+      end;
+  end;
+  B.EndObject;
+  Result := True;
+end;
+
+function ToolCallToJSON(const C: TToolCall): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  ToolCallToBuilder(B, C);
+  Result := B.ToString;
+end;
+
+function ToolResultToJSON(const R: TToolResult): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  ToolResultToBuilder(B, R);
+  Result := B.ToString;
+end;
+
+function PartToJSON(const P: TPart): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  PartToBuilder(B, P);
+  Result := B.ToString;
+end;
+
+function MessageToJSON(const M: TMessage): string;
+var
+  B: IJsonBuilder;
+  I: Integer;
+  Ph: string;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('id'); B.Str(M.Id);
+  B.Key('role'); B.Str(RoleToStr(M.Role));
+  Ph := PhaseToStr(M.Phase);
+  if Ph <> '' then
+  begin
+    B.Key('phase');
+    B.Str(Ph);
+  end;
+  B.Key('budget');
+  BudgetToBuilder(B, M.Budget);
+  B.Key('parts');
+  B.BeginArray;
+  for I := 0 to High(M.Parts) do
+    PartToBuilder(B, M.Parts[I]);
+  B.EndArray;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function EventToJSON(const E: TEvent): string;
+var
+  B: IJsonBuilder;
+  Pay: string;
+begin
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('id'); B.Str(E.Id);
+  B.Key('ts'); B.Str(E.Ts);
+  B.Key('source'); B.Str(E.Source);
+  B.Key('kind'); B.Str(E.Kind);
+  B.Key('payload');
+  Pay := string(E.Payload);
+  if Pay = '' then
+    B.RawJson(JSON_EMPTY_OBJECT)
+  else
+    B.RawJson(Pay);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function StreamDeltaToJSON(const D: TStreamDelta): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('kind'); B.Str(StreamDeltaKindToStr(D.Kind));
+  if D.BlockId <> '' then
+  begin
+    B.Key('block_id'); B.Str(D.BlockId);
+  end;
+  if D.Text <> '' then
+  begin
+    B.Key('text'); B.Str(D.Text);
+  end;
+  if D.ToolId <> '' then
+  begin
+    B.Key('tool_id'); B.Str(D.ToolId);
+  end;
+  if D.ToolName <> '' then
+  begin
+    B.Key('tool_name'); B.Str(D.ToolName);
+  end;
+  B.Key('tool_index'); B.Int(D.ToolIndex);
+  if D.ToolArgsFrag <> '' then
+  begin
+    B.Key('tool_args_frag'); B.Str(D.ToolArgsFrag);
+  end;
+  if D.Kind = sdkToolUseEnd then
+  begin
+    B.Key('tool_input');
+    B.RawJson(RawOrEmptyObject(D.ToolInput));
+  end;
+  if D.Kind = sdkMessageEnd then
+  begin
+    B.Key('finish_reason'); B.Str(FinishReasonToStr(D.FinishReason));
+    B.Key('has_usage'); B.Bool(D.HasUsage);
+    if D.HasUsage then
+    begin
+      B.Key('usage');
+      UsageToBuilder(B, D.Usage);
+    end;
+  end;
+  if D.Kind = sdkError then
+  begin
+    B.Key('error_code'); B.Str(D.ErrorCode);
+    B.Key('error_message'); B.Str(D.ErrorMessage);
+  end;
+  B.Key('done'); B.Bool(D.Done);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function ToolSpecToJSON(const S: TToolSpec): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('name'); B.Str(S.Name);
+  B.Key('description'); B.Str(S.Description);
+  B.Key('input'); B.RawJson(RawOrEmptyObject(S.Input));
+  B.Key('class'); B.Str(PermissionClassToStr(S.Class_));
+  B.Key('side_effect'); B.Str(SideEffectToStr(S.SideEffect));
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+{ ── FromJSON helpers ─────────────────────────────────────────────────── }
+
+function ReadOwnedJsonSubtree(const V: TJsonValue): TOwnedJson;
+begin
+  if not V.IsValid then
+    Exit(TOwnedJson(JSON_EMPTY_OBJECT));
+  Result := TOwnedJson(JsonStringify(V));
+end;
+
+function ParseBudget(const V: TJsonValue; out Bud: TBudget): Boolean;
+begin
+  Bud := EmptyBudget;
+  if not V.IsObject then
+    Exit(True);
+  Bud.TokensUsed := V.ObjectGet('tokens_used').AsInt;
+  Bud.TokensLimit := V.ObjectGet('tokens_limit').AsInt;
+  Bud.ToolsUsed := V.ObjectGet('tools_used').AsInt;
+  Bud.ToolsLimit := V.ObjectGet('tools_limit').AsInt;
+  Result := True;
+end;
+
+function ParseUsage(const V: TJsonValue; out U: TTokenUsage): Boolean;
+begin
+  U := EmptyUsage;
+  if not V.IsObject then
+    Exit(True);
+  U.InputTokens := V.ObjectGet('input_tokens').AsInt;
+  U.OutputTokens := V.ObjectGet('output_tokens').AsInt;
+  U.TotalTokens := V.ObjectGet('total_tokens').AsInt;
+  U.NonCachedInputTokens := V.ObjectGet('non_cached_input_tokens').AsInt;
+  U.CacheReadInputTokens := V.ObjectGet('cache_read_input_tokens').AsInt;
+  U.CacheWriteInputTokens := V.ObjectGet('cache_write_input_tokens').AsInt;
+  U.ReasoningTokens := V.ObjectGet('reasoning_tokens').AsInt;
+  Result := True;
+end;
+
+function ParseToolCallFields(const V: TJsonValue; out C: TToolCall;
+  out Err: string): Boolean;
+var
+  St: string;
+begin
+  ClearToolCall(C);
+  if not V.IsObject then
+  begin
+    Err := 'tool_use not object';
+    Exit(False);
+  end;
+  C.Id := ViewToStr(V.ObjectGet('id').AsStr);
+  C.Name := ViewToStr(V.ObjectGet('name').AsStr);
+  if V.ObjectHas('input') then
+    C.Input := ReadOwnedJsonSubtree(V.ObjectGet('input'))
+  else
+    C.Input := JSON_EMPTY_OBJECT;
+  St := ViewToStr(V.ObjectGet('status').AsStr);
+  if St = '' then
+    C.Status := tsPending
+  else if not TryStrToToolStatus(St, C.Status) then
+  begin
+    Err := 'bad tool status';
+    Exit(False);
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function ParseToolResultFields(const V: TJsonValue; out R: TToolResult;
+  out Err: string): Boolean;
+var
+  Bk: string;
+begin
+  ClearToolResult(R);
+  if not V.IsObject then
+  begin
+    Err := 'tool_result not object';
+    Exit(False);
+  end;
+  R.Id := ViewToStr(V.ObjectGet('id').AsStr);
+  R.Ok := V.ObjectGet('ok').AsBool;
+  { AsBool defaults False if missing — also accept explicit }
+  if V.ObjectHas('ok') and V.ObjectGet('ok').IsBool then
+    R.Ok := V.ObjectGet('ok').AsBool;
+  Bk := ViewToStr(V.ObjectGet('body_kind').AsStr);
+  if Bk = '' then
+  begin
+    if V.ObjectHas('error') and (not R.Ok) then
+      R.BodyKind := trbError
+    else if V.ObjectHas('text') then
+      R.BodyKind := trbText
+    else
+      R.BodyKind := trbJson;
+  end
+  else if not TryStrToToolResultBodyKind(Bk, R.BodyKind) then
+  begin
+    Err := 'bad body_kind';
+    Exit(False);
+  end;
+  if V.ObjectHas('output') then
+    R.Output := ReadOwnedJsonSubtree(V.ObjectGet('output'));
+  R.Text := ViewToStr(V.ObjectGet('text').AsStr);
+  R.Error := ViewToStr(V.ObjectGet('error').AsStr);
+  Err := '';
+  Result := True;
+end;
+
+function ParsePartValue(const V: TJsonValue; out P: TPart;
+  out Err: string): Boolean;
+var
+  KindStr: string;
+  K: TPartKind;
+  Call: TToolCall;
+  Res: TToolResult;
+begin
+  ClearPartPayload(P);
+  if not V.IsObject then
+  begin
+    Err := 'part not object';
+    Exit(False);
+  end;
+  if not V.ObjectHas('kind') then
+  begin
+    Err := 'part missing kind';
+    Exit(False);
+  end;
+  KindStr := ViewToStr(V.ObjectGet('kind').AsStr);
+  if not TryStrToPartKind(KindStr, K) then
+  begin
+    Err := 'unknown part kind: ' + KindStr;
+    Exit(False);
+  end;
+  P.Kind := K;
+  case K of
+    pkText, pkThinking:
+      P.Text := ViewToStr(V.ObjectGet('text').AsStr);
+    pkImage:
+      begin
+        if V.ObjectHas('image_ref') then
+          P.ImageRef := ViewToStr(V.ObjectGet('image_ref').AsStr)
+        else
+          P.ImageRef := ViewToStr(V.ObjectGet('image').AsStr);
+      end;
+    pkToolUse:
+      begin
+        if not ParseToolCallFields(V, Call, Err) then
+          Exit(False);
+        P.ToolUse := Call;
+      end;
+    pkToolResult:
+      begin
+        if not ParseToolResultFields(V, Res, Err) then
+          Exit(False);
+        P.ToolResult := Res;
+      end;
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function TryPartFromJSON(const Json: string; out P: TPart;
+  out Err: string): Boolean;
+var
+  Doc: IJsonDocument;
+begin
+  ClearPartPayload(P);
+  Doc := JsonParse(Json);
+  if Doc.HasError then
+  begin
+    Err := 'json parse error';
+    Exit(False);
+  end;
+  Result := ParsePartValue(Doc.Root, P, Err);
+end;
+
+function TryMessageFromJSON(const Json: string; out M: TMessage;
+  out Err: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, Parts, One: TJsonValue;
+  RoleStr, PhaseStr: string;
+  R: TMessageRole;
+  Ph: TMessagePhase;
+  I, N: UInt32;
+  Part: TPart;
+begin
+  M.Id := '';
+  M.Role := mrUser;
+  SetLength(M.Parts, 0);
+  M.Budget := EmptyBudget;
+  M.Phase := mpNone;
+
+  Doc := JsonParse(Json);
+  if Doc.HasError then
+  begin
+    Err := 'json parse error';
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    Err := 'message root not object';
+    Exit(False);
+  end;
+  { 禁止 Message 级 tools[] 第二真源 }
+  if Root.ObjectHas('tools') then
+  begin
+    Err := 'forbidden Message.tools second source';
+    Exit(False);
+  end;
+  M.Id := ViewToStr(Root.ObjectGet('id').AsStr);
+  RoleStr := ViewToStr(Root.ObjectGet('role').AsStr);
+  if not TryStrToRole(RoleStr, R) then
+  begin
+    Err := 'unknown role: ' + RoleStr;
+    Exit(False);
+  end;
+  M.Role := R;
+  if Root.ObjectHas('phase') then
+  begin
+    PhaseStr := ViewToStr(Root.ObjectGet('phase').AsStr);
+    if not TryStrToPhase(PhaseStr, Ph) then
+    begin
+      Err := 'unknown phase';
+      Exit(False);
+    end;
+    M.Phase := Ph;
+  end;
+  if Root.ObjectHas('budget') then
+    ParseBudget(Root.ObjectGet('budget'), M.Budget);
+  if Root.ObjectHas('parts') then
+  begin
+    Parts := Root.ObjectGet('parts');
+    if not Parts.IsArray then
+    begin
+      Err := 'parts not array';
+      Exit(False);
+    end;
+    N := Parts.ArrayLen;
+    SetLength(M.Parts, Integer(N));
+    if N > 0 then
+      for I := 0 to N - 1 do
+      begin
+        One := Parts.ArrayGet(I);
+        if not ParsePartValue(One, Part, Err) then
+          Exit(False);
+        M.Parts[Integer(I)] := Part;
+      end;
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function TryEventFromJSON(const Json: string; out E: TEvent;
+  out Err: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+begin
+  E.Id := '';
+  E.Ts := '';
+  E.Source := '';
+  E.Kind := '';
+  E.Payload := '';
+  Doc := JsonParse(Json);
+  if Doc.HasError then
+  begin
+    Err := 'json parse error';
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    Err := 'event root not object';
+    Exit(False);
+  end;
+  E.Id := ViewToStr(Root.ObjectGet('id').AsStr);
+  E.Ts := ViewToStr(Root.ObjectGet('ts').AsStr);
+  E.Source := ViewToStr(Root.ObjectGet('source').AsStr);
+  E.Kind := ViewToStr(Root.ObjectGet('kind').AsStr);
+  if Root.ObjectHas('payload') then
+    E.Payload := ReadOwnedJsonSubtree(Root.ObjectGet('payload'))
+  else
+    E.Payload := JSON_EMPTY_OBJECT;
+  Err := '';
+  Result := True;
+end;
+
+function TryStreamDeltaFromJSON(const Json: string; out D: TStreamDelta;
+  out Err: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+  KindStr, Fr: string;
+  K: TStreamDeltaKind;
+begin
+  D.Kind := sdkTextDelta;
+  D.BlockId := '';
+  D.Text := '';
+  D.ToolId := '';
+  D.ToolName := '';
+  D.ToolIndex := -1;
+  D.ToolArgsFrag := '';
+  D.ToolInput := '';
+  D.FinishReason := frUnknown;
+  D.Usage := EmptyUsage;
+  D.HasUsage := False;
+  D.ErrorCode := '';
+  D.ErrorMessage := '';
+  D.Done := False;
+  Doc := JsonParse(Json);
+  if Doc.HasError then
+  begin
+    Err := 'json parse error';
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    Err := 'delta root not object';
+    Exit(False);
+  end;
+  KindStr := ViewToStr(Root.ObjectGet('kind').AsStr);
+  if not TryStrToStreamDeltaKind(KindStr, K) then
+  begin
+    Err := 'unknown delta kind';
+    Exit(False);
+  end;
+  D.Kind := K;
+  D.BlockId := ViewToStr(Root.ObjectGet('block_id').AsStr);
+  D.Text := ViewToStr(Root.ObjectGet('text').AsStr);
+  D.ToolId := ViewToStr(Root.ObjectGet('tool_id').AsStr);
+  D.ToolName := ViewToStr(Root.ObjectGet('tool_name').AsStr);
+  if Root.ObjectHas('tool_index') then
+    D.ToolIndex := Integer(Root.ObjectGet('tool_index').AsInt)
+  else
+    D.ToolIndex := -1;
+  D.ToolArgsFrag := ViewToStr(Root.ObjectGet('tool_args_frag').AsStr);
+  if Root.ObjectHas('tool_input') then
+    D.ToolInput := ReadOwnedJsonSubtree(Root.ObjectGet('tool_input'));
+  Fr := ViewToStr(Root.ObjectGet('finish_reason').AsStr);
+  if Fr <> '' then
+  begin
+    if not TryStrToFinishReason(Fr, D.FinishReason) then
+      D.FinishReason := frUnknown;
+  end;
+  D.HasUsage := Root.ObjectGet('has_usage').AsBool;
+  if Root.ObjectHas('usage') then
+    ParseUsage(Root.ObjectGet('usage'), D.Usage);
+  D.ErrorCode := ViewToStr(Root.ObjectGet('error_code').AsStr);
+  D.ErrorMessage := ViewToStr(Root.ObjectGet('error_message').AsStr);
+  D.Done := Root.ObjectGet('done').AsBool;
+  Err := '';
+  Result := True;
+end;
+
+function TryToolSpecFromJSON(const Json: string; out S: TToolSpec;
+  out Err: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+  Cl, Se: string;
+begin
+  S.Name := '';
+  S.Description := '';
+  S.Input := '';
+  S.Class_ := pcPure;
+  S.SideEffect := seNone;
+  Doc := JsonParse(Json);
+  if Doc.HasError then
+  begin
+    Err := 'json parse error';
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    Err := 'toolspec root not object';
+    Exit(False);
+  end;
+  S.Name := ViewToStr(Root.ObjectGet('name').AsStr);
+  S.Description := ViewToStr(Root.ObjectGet('description').AsStr);
+  if Root.ObjectHas('input') then
+    S.Input := ReadOwnedJsonSubtree(Root.ObjectGet('input'))
+  else
+    S.Input := JSON_EMPTY_OBJECT;
+  Cl := ViewToStr(Root.ObjectGet('class').AsStr);
+  if Cl = '' then
+    S.Class_ := pcPure
+  else if not TryStrToPermissionClass(Cl, S.Class_) then
+  begin
+    Err := 'bad permission class';
+    Exit(False);
+  end;
+  Se := ViewToStr(Root.ObjectGet('side_effect').AsStr);
+  if Se = '' then
+    S.SideEffect := seNone
+  else if not TryStrToSideEffect(Se, S.SideEffect) then
+  begin
+    Err := 'bad side_effect';
+    Exit(False);
+  end;
+  Err := '';
+  Result := True;
 end;
 
 end.

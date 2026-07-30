@@ -158,7 +158,7 @@ var
   Msg: TMessage;
 begin
   RequireBound;
-  Msg := MakeTextMessage(FSession.NextId('msg'), 'user', UserText);
+  Msg := MakeTextMessage(FSession.NextId('msg'), mrUser, UserText);
   RunTurnMessage(Msg);
 end;
 
@@ -214,7 +214,7 @@ begin
   if FState = asCancelled then
     Exit;
 
-  Asst := MakeTextMessage(FSession.NextId('msg'), 'assistant', Reply);
+  Asst := MakeTextMessage(FSession.NextId('msg'), mrAssistant, Reply);
   FSession.AppendMessage(Asst);
   Ev := MakeEvent(
     FSession.NextId('ev'),

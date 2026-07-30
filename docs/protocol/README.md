@@ -36,7 +36,8 @@ tests/protocol/             # nextpas.core.test
 make test-protocol          # ROADMAP 规划
 ```
 
-当前仓库若仍是 Phase1 **子集**骨架：以 CONTRACT 为准收口，而不是以旧 `Role: string` 实现为准。
+**M1 已实现：** `src/code888.protocol.pas` + `make test-protocol`（P0 门测）。  
+JSON 载荷为 `TOwnedJson`（owned 文本）；Role 为闭枚举。
 
 ## 相关
 

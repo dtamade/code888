@@ -56,7 +56,7 @@ protocol 是全系统最稳的一层：session 落盘、provider 适配、runtim
 
 ### 1.4 允许依赖
 
-- **仅** `nextpas.core` 基础类型：至少 `nextpas.core.json`（`TJSONValue` 及编解码）  
+- **仅** `nextpas.core` 基础类型：至少 `nextpas.core.json`（Parse/Builder/Stringify；域内载荷见 `TOwnedJson`）  
 - 可选：`nextpas.core.base` 等无 IO 基础  
 - 见 [`../module-registry.md`](../module-registry.md)
 
@@ -65,6 +65,11 @@ protocol 是全系统最稳的一层：session 落盘、provider 适配、runtim
 ## 2. 公开类型
 
 > Pascal 实现可用 `record` + 判别字段模拟 tagged union；**语义上**仍是 kind 决定有效载荷（§2.3.1）。
+
+```pascal
+{ 域内 JSON 载荷：owned 紧凑 JSON 文本。不长期持有 core 借用 TJsonValue。 }
+type TOwnedJson = type string;  // 空 = 未设置；对象默认 "{}"
+```
 
 ### 2.1 Role（闭枚举）
 
@@ -147,10 +152,12 @@ end;
 type TToolStatus = (tsPending, tsExecuting, tsCompleted);
 // JSON: "pending" | "executing" | "completed"
 
+{ TOwnedJson = owned compact JSON text（见 §2.11）。默认对象 "{}"。 }
+
 type TToolCall = record
   Id     : string
   Name   : string
-  Input  : TJSONValue      // 对象；未解析完前可为空对象
+  Input  : TOwnedJson      // 对象；未解析完前可为空对象
   Status : TToolStatus
 end;
 
@@ -164,7 +171,7 @@ type TToolResult = record
   Id       : string           // 对齐 ToolCall.Id
   Ok       : Boolean
   BodyKind : TToolResultBodyKind
-  Output   : TJSONValue       // trbJson
+  Output   : TOwnedJson       // trbJson
   Text     : string           // trbText
   Error    : string           // Ok=false 或 trbError；须含阶段前缀（§5）
 end;
@@ -176,7 +183,7 @@ type TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
 type TToolSpec = record
   Name        : string
   Description : string       // 给人/模型看的短描述；可空但不推荐
-  Input       : TJSONValue   // JSON Schema 对象（形状存储；执行期校验在 tools）
+  Input       : TOwnedJson   // JSON Schema 对象（形状存储；执行期校验在 tools）
   Class       : TPermissionClass
   SideEffect  : TSideEffect
 end;
@@ -253,7 +260,7 @@ type TStreamDelta = record
   ToolName     : string
   ToolIndex    : Integer      // wire index；无则 -1；**仅适配器内部拼装用线索，runtime 主路径不依赖**
   ToolArgsFrag : string       // 参数碎片（可空）
-  ToolInput    : TJSONValue   // tool_use_end 完整 input；解析失败可空对象
+  ToolInput    : TOwnedJson   // tool_use_end 完整 input；解析失败可空对象
   FinishReason : TFinishReason
   Usage        : TTokenUsage
   HasUsage     : Boolean
@@ -303,7 +310,7 @@ type TEvent = record
   Ts      : string          // 推荐 RFC3339；非空
   Source  : string          // runtime | session | tools | …；非空
   Kind    : string          // 见稳定 kind 表
-  Payload : TJSONValue      // 对象或约定形状；禁止「无 Event 头的裸 Message 当主日志」
+  Payload : TOwnedJson      // 对象或约定形状；禁止「无 Event 头的裸 Message 当主日志」
 end;
 ```
 
@@ -338,8 +345,9 @@ end;
 
 ### 2.11 JSON 宿主
 
-- `TJSONValue` = **`nextpas.core.json`** 公开类型  
-- **禁止**自研第二套 JSON DOM  
+- 编解码宿主 = **`nextpas.core.json`**（`JsonParse` / `JsonBuilder` / `JsonStringify`）  
+- 域 record 内嵌 JSON 载荷用 **`TOwnedJson`（owned 文本）**，不长期持有 core 的借用 `TJsonValue` 视图（视图生命周期绑在 document 上，不能安全进 Message/Part）  
+- **禁止**自研第二套 JSON DOM
 
 ---
 
@@ -359,14 +367,14 @@ function MakeToolResultPart(const Res: TToolResult): TPart;
 function MakeTextMessage(const Id: string; Role: TMessageRole; const Text: string): TMessage;
 function MakeMessage(const Id: string; Role: TMessageRole; const Parts: array of TPart): TMessage;
 
-function MakeEvent(const Id, Ts, Source, Kind: string; const Payload: TJSONValue): TEvent;
+function MakeEvent(const Id, Ts, Source, Kind: string; const Payload: TOwnedJson): TEvent;
 
-function MakeToolCall(const Id, Name: string; const Input: TJSONValue; Status: TToolStatus): TToolCall;
-function MakeToolResultOkJson(const Id: string; const Output: TJSONValue): TToolResult;
+function MakeToolCall(const Id, Name: string; const Input: TOwnedJson; Status: TToolStatus): TToolCall;
+function MakeToolResultOkJson(const Id: string; const Output: TOwnedJson): TToolResult;
 function MakeToolResultOkText(const Id, Text: string): TToolResult;
 function MakeToolResultError(const Id: string; Stage: TErrorStage; const Msg: string): TToolResult;
 
-function MakeToolSpec(const Name, Description: string; const InputSchema: TJSONValue;
+function MakeToolSpec(const Name, Description: string; const InputSchema: TOwnedJson;
   Class_: TPermissionClass; Side: TSideEffect): TToolSpec;
 
 function EmptyUsage: TTokenUsage;

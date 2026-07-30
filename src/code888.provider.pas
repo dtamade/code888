@@ -111,7 +111,7 @@ var
   I: Integer;
   Acc: string;
 begin
-  Result.Role := Msg.Role;
+  Result.Role := RoleToStr(Msg.Role);
   Acc := '';
   for I := 0 to High(Msg.Parts) do
     if Msg.Parts[I].Kind = pkText then

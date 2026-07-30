@@ -11,6 +11,7 @@ ROOT     := $(abspath .)
 SRC_DIR  := $(ROOT)/src
 PROG_DIR := $(ROOT)/programs
 TEST_DIR := $(ROOT)/tests/phase1
+PROTO_TEST_DIR := $(ROOT)/tests/protocol
 BENCH_DIR:= $(ROOT)/benchmarks/phase1
 BUILD    := $(ROOT)/build
 LIB_DIR  := $(BUILD)/lib
@@ -23,7 +24,7 @@ CORE_SRC     := $(NEXTPAS_CORE)/src
 FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
-.PHONY: all dirs code888 test-phase1 test bench-phase1 bench \
+.PHONY: all dirs code888 test-phase1 test-protocol test bench-phase1 bench \
 	version help clean check-core
 
 all: code888
@@ -45,7 +46,12 @@ test-phase1: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_phase1 $(TEST_DIR)/test_phase1.lpr
 	$(BIN_DIR)/test_phase1
 
-test: test-phase1
+# M1 protocol 模块门测 — nextpas.core.test
+test-protocol: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_protocol $(PROTO_TEST_DIR)/test_protocol.lpr
+	$(BIN_DIR)/test_protocol
+
+test: test-protocol test-phase1
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000

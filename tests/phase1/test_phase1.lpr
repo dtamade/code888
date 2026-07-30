@@ -30,15 +30,16 @@ begin
   P := MakeTextPart('hi');
   CheckEqual(Ord(pkText), Ord(P.Kind), 'Part kind text');
   CheckEqual('text', PartKindName(pkText), 'PartKindName text');
-  M := MakeTextMessage('m1', 'user', 'hello');
-  CheckEqual('user', M.Role, 'Message role');
+  M := MakeTextMessage('m1', mrUser, 'hello');
+  CheckEqual(Ord(mrUser), Ord(M.Role), 'Message role');
+  CheckEqual('user', RoleToStr(M.Role), 'Message role str');
   CheckEqual(Int64(1), Int64(Length(M.Parts)), 'Message parts len');
   CheckEqual('hello', M.Parts[0].Text, 'Message text');
   E := MakeEvent('e1', 't', 'runtime', 'message_appended', '{}');
   CheckEqual('e1', E.Id, 'Event id');
   CheckEqual('runtime', E.Source, 'Event source');
   CheckEqual('message_appended', E.Kind, 'Event kind');
-  CheckEqual('{}', E.Payload, 'Event payload');
+  CheckEqual('{}', string(E.Payload), 'Event payload');
 end;
 
 procedure TestCoreFacadeLinked;
@@ -103,7 +104,7 @@ begin
     Snap := Rt.GetState;
     CheckEqual(Int64(2), Int64(Snap.MessageCount), 'user+assistant messages');
     Last := Sess.GetMessage(1);
-    CheckEqual('assistant', Last.Role, 'assistant role');
+    CheckEqual(Ord(mrAssistant), Ord(Last.Role), 'assistant role');
     CheckEqual('hello-from-fake', Last.Parts[0].Text, 'assistant text from fake');
     Check(Sess.EventCount >= 2, 'events appended');
     Rt.Cancel;
