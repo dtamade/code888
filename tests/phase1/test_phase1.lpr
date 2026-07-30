@@ -210,17 +210,31 @@ var
   Cmd: TCliCommand;
   Rest: TCliStringArray;
   Rc: Integer;
+  Mode: TCliSessionMode;
+  Sid: string;
 begin
-  Rc := ParseCliCommand(['version'], Cmd, Rest);
+  Rc := ParseCliCommand(['version'], Cmd, Rest, Mode, Sid);
   CheckEqual(Int64(0), Int64(Rc), 'parse version rc');
   CheckEqual(Ord(ccVersion), Ord(Cmd), 'parse version cmd');
-  Rc := ParseCliCommand(['analyze', 'x'], Cmd, Rest);
+  Rc := ParseCliCommand(['analyze', 'x'], Cmd, Rest, Mode, Sid);
   CheckEqual(Int64(0), Int64(Rc), 'parse analyze rc');
   CheckEqual(Ord(ccAnalyze), Ord(Cmd), 'parse analyze cmd');
   CheckEqual(Int64(1), Int64(Length(Rest)), 'analyze rest len');
-  Rc := ParseCliCommand(['bogus'], Cmd, Rest);
+  Rc := ParseCliCommand(['bogus'], Cmd, Rest, Mode, Sid);
   CheckEqual(Int64(1), Int64(Rc), 'parse unknown rc');
   CheckEqual(Ord(ccUnknown), Ord(Cmd), 'parse unknown cmd');
+  Rc := ParseCliCommand(['-r', 'abc'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(0), Int64(Rc), 'parse resume rc');
+  CheckEqual(Ord(ccResume), Ord(Cmd), 'parse resume cmd');
+  CheckEqual('abc', Sid, 'resume id');
+  Rc := ParseCliCommand(['-c', '-r', 'x'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(1), Int64(Rc), 'mutex flags fail');
+end;
+
+procedure TestCliResumeMissing;
+begin
+  CheckEqual(Int64(1), Int64(RunCli(['-r', 'definitely-missing-id-xyz'])),
+    'resume missing → 1');
 end;
 
 begin
@@ -233,6 +247,7 @@ begin
   T.Test('runtime requires bind', @TestRuntimeRequiresBind);
   T.Test('session events.jsonl persist D19', @TestSessionPersistEvents);
   T.Test('cli parse', @TestCliParse);
+  T.Test('cli resume missing exit 1', @TestCliResumeMissing);
   T.Test('cli exit codes D22', @TestCliExits);
   if not T.Run then
     Halt(1);
