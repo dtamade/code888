@@ -12,15 +12,16 @@ nextpas.core.* = 唯一底层能力
 
 1. 旗舰标准，不做玩具壳  
 2. 实现只认 **nextpas.core**  
-3. 关键设计必须对照 **codex · opencode · grok-build** 并择优（非编译依赖）
+3. 关键设计对照 **codex · opencode · grok-build** 择优  
+4. **按模块开发**（一模块一边界一门测；Phase 只是验收打包）
 
 ## 当前站位
 
 | | |
 |--|--|
-| **现在** | Phase **1** DONE（空壳：version / Fake 空转 / `make test-phase1`） |
-| **下一刀** | Phase **1.x** 会话落盘（`events.jsonl` + CLI `-r`） |
-| **再往后** | Phase **2** mock 双协议 → 3 tools → … |
+| **工程节奏** | **按模块**（ROADMAP §1） |
+| **现在** | P1 空壳已通；主攻队列 **M1 protocol → M2 session → M3 provider** |
+| **下一刀** | **`protocol` 模块收口**（纯数据 + 模块门测） |
 | **权威路线图** | [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) |
 
 ## 先读

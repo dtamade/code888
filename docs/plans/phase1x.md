@@ -1,8 +1,9 @@
 # code888 Phase 1.x — 会话落盘（窄 DoD）
 
-> **状态：计划冻结（实现未开始）· ROADMAP 标 NEXT**  
-> 从 Phase 1 可选 S4 升格；**不**重开 P1，单独关闭。  
-> 上游：[`ROADMAP.md`](./ROADMAP.md) · [`phase1.md`](./phase1.md) · D19 / D23  
+> **状态：计划冻结 · 产品里程碑 1.x**  
+> **主模块：`session`（ROADMAP M2）**；cli `-r` 为薄增量。  
+> 工程上先完成 **M1 protocol** 再攻 M2。  
+> 上游：[`ROADMAP.md`](./ROADMAP.md) §1 · D19 / D23  
 > 契约：[`../session/CONTRACT.md`](../session/CONTRACT.md) §6 · [`../cli/CONTRACT.md`](../cli/CONTRACT.md) §6
 
 ---

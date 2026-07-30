@@ -37,9 +37,11 @@
 
 ## 3. 开发契约
 
+- **按模块开发**：一次主攻本表一行；实现序见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §1.3  
 - 改模块前读 CONTRACT + 本表 + bridge  
 - 新增对 core 的 `uses`：先改本表与 bridge §4  
 - Provider 协议适配器登记见 [`plans/vendor-protocols.md`](./plans/vendor-protocols.md)  
+- 模块门测：`tests/<module>/` + focused-gate 子集；通过后再升 truth / 接下一部  
 
 ---
 

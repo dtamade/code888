@@ -58,12 +58,13 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 1. **旗舰标准**：关键路径按一流 agent 产品做设计，不降级成脚本壳。  
 2. **底座唯一**：IO/网络/终端/git/配置解析 → 只 `uses nextpas.core.<facade>`。  
 3. **多仓对照择优**：关键设计执行 §0.3（codex / opencode / grok-build）。  
-4. **模块划分合理**：每层只暴露契约；补丁不跨模块塞逻辑。  
-5. **文档先行**：`README` + `CONTRACT` + `ARCHITECTURE`（体例可参考 core）。  
-6. **契约优先**：改前读本模块 CONTRACT + bridge +（若关键设计）对照结论。  
-7. **反哺**：通用能力进 core，不在 code888 长第二套。  
-8. **测试/基准**：只认 `nextpas.core.test` / `nextpas.core.bench`。  
-9. **松弛落地**：1–8 做好即可；不搞无意义仪式，**不**省略对照与契约。
+4. **按模块开发（强制）**：一次主攻 **一个** registry 模块；CONTRACT → 实现 → 模块门测 → 再动下一模块。产品 Phase 只是多模块增量的**验收打包**，不是跨目录撒代码的借口。节奏见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §1。  
+5. **模块划分合理**：每层只暴露契约；补丁不跨模块塞逻辑；依赖只朝内。  
+6. **文档先行**：`README` + `CONTRACT` + `ARCHITECTURE`（体例可参考 core）。  
+7. **契约优先**：改前读本模块 CONTRACT + bridge +（若关键设计）对照结论。  
+8. **反哺**：通用能力进 core，不在 code888 长第二套。  
+9. **测试/基准**：只认 `nextpas.core.test` / `nextpas.core.bench`；优先 `tests/<module>/`。  
+10. **松弛落地**：1–9 做好即可；不搞无意义仪式，**不**省略模块边界与对照。
 
 ---
 

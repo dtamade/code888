@@ -20,13 +20,18 @@
    写清借鉴/拒绝/理由；**实现不 `uses` 这些仓**。  
    → [`docs/reference-codebases.md`](docs/reference-codebases.md) · design-conventions **§0.3**
 
-4. **契约与进度**  
+4. **按模块开发（强制）**  
+   一次主攻 **一个** 模块（见 registry + ROADMAP §1）：读 CONTRACT → 实现本模块 → `tests/<module>` 门测绿 → 再下一模块。  
+   **Phase** = 产品验收打包，**不是**同时在多个模块里摊半成品。  
+   → [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) §1
+
+5. **契约与进度**  
    - API/不变量：模块 **CONTRACT** + design-conventions §7  
-   - 下一刀：只认 **ROADMAP**  
+   - 下一刀：只认 **ROADMAP**（模块序优先）  
    - 测试：`nextpas.core.test` · 基准：`nextpas.core.bench`
 
-5. **重要变更要提交**  
-   路线图、契约、Phase 竖切等落盘后，作者应 **自行 git commit** 并写清说明（conventional commits）。
+6. **重要变更要提交**  
+   路线图、契约、模块增量等落盘后，作者应 **自行 git commit** 并写清说明（`feat(<module>): …`）。
 
 ## 建议阅读顺序
 
@@ -44,3 +49,4 @@
 - 绕过 core 旁路 IO/网络/git/终端  
 - 默认公网 LLM 当 CI 门测  
 - 手写第二套 test/bench 框架  
+- **为赶 Phase 同时在多个模块摊半成品**（破坏可扩展/可重构）  

@@ -9,113 +9,177 @@
 ## 0. 当前站位
 
 ```text
-现在：Phase 1 DONE
-      · make code888 / version / --help
-      · FakeProvider + runtime 内存空转
-      · make test-phase1（nextpas.core.test）
-      · make bench-phase1（nextpas.core.bench）
+开发方式：★ 按模块（module-first）— 一模块一边界、一门测、可独立演进
+产品里程碑：Phase 表（§2）= 若干「模块增量」的验收打包，不是跨模块撒代码
 
-下一刀：Phase 1.x（会话落盘 S4）
-      详见 → phase1x.md
+现在（代码骨架）：
+  protocol / session / provider.fake / runtime / cli — P1 竖切已通
+  其余模块 — 仅文档 CONTRACT
 
-再往后：Phase 2（OpenAI 兼容 + Anthropic，mock HTTP 流式）
-      详见 → phase2.md
+下一刀（模块）：
+  ① protocol 收口（纯数据 + 模块门测）
+  ② session 落盘（D19，原 phase1x 主体）
+  ③ 再 provider 真适配（原 phase2）…
 ```
 
 | 原则 | 落地 |
 |------|------|
-| **旗舰产品** | Pascal 界一流 agent 标准（[`../design-conventions.md`](../design-conventions.md) §0.1 · [`../../AGENTS.md`](../../AGENTS.md)） |
-| **实现底座** | **只** `nextpas.core.*`（[`../nextpas-core-bridge.md`](../nextpas-core-bridge.md)） |
-| **设计方法** | 关键决策对照 **codex · opencode · grok-build** 择优（[`../reference-codebases.md`](../reference-codebases.md)） |
-| 测试 | **只** `nextpas.core.test` |
-| 基准 | **只** `nextpas.core.bench` |
-| 协议 | **自写**适配器，无厂商 SDK（[`vendor-protocols.md`](./vendor-protocols.md)） |
+| **旗舰产品** | Pascal 界一流 agent（[`../design-conventions.md`](../design-conventions.md) §0.1 · [`../../AGENTS.md`](../../AGENTS.md)） |
+| **按模块开发** | 一次主攻 **一个** registry 模块；先 CONTRACT 再实现再 `tests/<module>`（§1） |
+| **实现底座** | **只** `nextpas.core.*` |
+| **设计方法** | 关键决策对照 **codex · opencode · grok-build** 择优 |
+| 测试 / 基准 | **只** `nextpas.core.test` / `nextpas.core.bench` |
+| 协议 | **自写**适配器，无厂商 SDK |
 
 ---
 
-## 1. 实现 Phase 总表
+## 1. 按模块开发（主节奏 · 强制）
 
-| Phase | 状态 | 一句话 DoD | 关键 D* | 详文 |
-|-------|------|------------|---------|------|
-| **0** 文档契约 | **DONE** | 14 模块四件套 + D1–D28 + bridge | 全表 | [phase0.md](./phase0.md) |
-| **1** 空壳 | **DONE** | 可编译；version/help；Fake Turn（内存） | D20–D23 | [phase1.md](./phase1.md) |
-| **1.x** 落盘 | **NEXT** | `events.jsonl` 写+Load；`-r` 不存在→1 | D19, D23 | [phase1x.md](./phase1x.md) |
-| **2** Provider | QUEUED | openai_compat + anthropic **mock** 流式；无工具闭环 | D18, D28 | [phase2.md](./phase2.md) |
-| **3** Tools | QUEUED | ReadFile / GitStatus / GitDiff / WriteFile；Exec 可桩 | D25, D6 | 开干时写 phase3.md |
-| **4** Worktree | QUEUED | create/bind/remove + Apply **L1+L2** | D26 | 开干时写 phase4.md |
-| **5** 权限+hooks | QUEUED | Exec 白名单强化 + hooks 最小集 | D6 | 开干时写 phase5.md |
-| **6** TUI | QUEUED | 三区 + slash + picker；只 **core.tui** | D27 | 开干时写 phase6.md |
-| **7** 反哺收口 | LATER | 关闭 core gap（http SSE 读 / tui 等） | D3 | 穿插；见 gap 文 |
+### 1.1 为什么
 
-**状态图例：** DONE · NEXT（当前开工）· QUEUED · LATER
+- **边界清晰**：依赖只朝内（registry），方便扩展与重构  
+- **可测**：每模块自己的 focused-gate / `make test-<module>`  
+- **可替换**：Fake → 真 Provider 只动 `provider`，不拆 runtime  
+- **避免**：为赶 Phase 在 14 个目录同时铺半成品  
 
----
+### 1.2 单模块闭环（Definition of Done）
 
-## 2. 顺序纪律
+对每个主攻模块：
 
-1. **默认串行：** `1 → 1.x → 2 → 3 → 4 → 5 → 6`（7 可穿插反哺）。  
-2. **禁止**未改本文件 DoD 就开：TUI 全产品面、真公网 CI 当默认门测、14 模块空 shell。  
-3. 每个 Phase **竖切**交付；关闭时：可重复测试 + 本表状态改 DONE + 详文检查单勾满。  
-4. 产品加码（「先做 TUI」）：**先改本文件**与对应 `phaseN.md`，再写代码。  
-5. API 形状冲突：先改 **CONTRACT / §7**，再改本路线图 DoD，再实现。
+1. 读 **CONTRACT** + registry 允许依赖 +（若关键设计）三仓对照短表  
+2. 实现 **只**落在该模块 unit（及已批准的 core facade）  
+3. **`tests/<module>/`** 用 `nextpas.core.test`；对应该模块 focused-gate **子集**绿  
+4. 不偷偷改邻模块业务；交界只经已文档化 API  
+5. 需要邻模块时：先完成/稳定其公开面，或显式用接口/桩  
+6. 提交：`feat(<module>): …`；更新本文件 §1.3 状态  
 
----
+### 1.3 模块实现顺序（依赖朝内）
 
-## 3. 推荐下一刀（默认）
+| 序 | 模块 | 状态 | 本模块目标（一句话） | 产品里程碑 |
+|----|------|------|----------------------|------------|
+| **M1** | `protocol` | **NEXT** | D20 类型齐全、可测、零 IO；其它模块只 depends 此形状 | 地基 |
+| **M2** | `session` | QUEUED | 内存轨 + **D19 落盘** Load/Append（core.fs+json） | ≈ phase1x |
+| **M3** | `provider` | QUEUED | Fake/Replay 稳 + **openai_compat / anthropic mock** | ≈ phase2 |
+| **M4** | `workspace/permission` | QUEUED | Decide 只看 class；无 IO | tools 前置 |
+| **M5** | `workspace/git` | QUEUED | Status/Diff/Log 经 core.git | tools 前置 |
+| **M6** | `tools` | QUEUED | D25 最小目录语义实现 | ≈ phase3 |
+| **M7** | `workspace` + `worktree` | QUEUED | 逻辑根 + lifecycle + Apply L1+L2 | ≈ phase4 |
+| **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
+| **M9** | `config` | QUEUED | TOML 加载/热更新约定 | 贯穿 |
+| **M10** | `hooks` | QUEUED | 最小事件扩展点 | ≈ phase5 |
+| **M11** | `cli` | 增量 | 旗标/子命令变「真分发」 | 随 session/runtime |
+| **M12** | `server` | QUEUED | LSP/JSON-RPC 池 | D24 |
+| **M13** | `tui` | QUEUED | 三区+slash；只 core.tui | ≈ phase6 |
+
+**状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
+
+**runtime / cli** 标「增量」：P1 已有空壳；**禁止**在未完成 M2/M3 前把 runtime 写成大泥球。每次只加「调用已稳定模块 API」的薄编排。
+
+### 1.4 与 Phase 的关系
 
 ```text
-Phase 1.x（落盘）  →  Phase 2（mock 双协议）  →  Phase 3（tools）
+Phase  = 产品验收打包（用户能感到的能力）
+模块序 = 工程主节奏（怎么写代码才可维护）
+
+Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ```
 
-| 步 | 做什么 | 成功标准（摘要） |
-|----|--------|------------------|
-| **1.x** | session 经 core.fs+json 写 `events.jsonl`；Load 重放；CLI `-r` | [phase1x.md](./phase1x.md) 关闭单 |
-| **2** | 自写 OpenAI 兼容 + Anthropic；mock HTTP；runtime 仍不碰 http | [phase2.md](./phase2.md) 关闭单 |
-| **3** | 最小工具集经 permission class 裁决 | ROADMAP 本表 + 届时 phase3 |
+| Phase（产品） | 主要模块增量 |
+|---------------|--------------|
+| 0 文档 | 全模块 CONTRACT（已 DONE） |
+| 1 空壳 | protocol 最小 + session 内存 + provider.fake + runtime/cli 薄壳（已 DONE） |
+| 1.x 落盘 | **M2 session** 为主；cli `-r` 薄增量 |
+| 2 Provider | **M3 provider** 为主；runtime 只换 Provider |
+| 3 Tools | M4 permission + M5 git + **M6 tools**；runtime 接工具环 |
+| 4 Worktree | **M7** |
+| 5 hooks | **M10**（+ permission 加固） |
+| 6 TUI | **M13** |
+| 7 反哺 | core gap，穿插 |
+
+详文 `phase1x.md` / `phase2.md` 仍然有效 = **该里程碑的验收清单**；日常开工按 **§1.3 当前 NEXT 模块**。
 
 ---
 
-## 4. 专题索引（非 Phase 本体）
+## 2. 产品 Phase 总表（验收视角）
+
+| Phase | 状态 | 一句话 DoD | 详文 |
+|-------|------|------------|------|
+| **0** 文档契约 | **DONE** | 四件套 + D1–D28 | [phase0.md](./phase0.md) |
+| **1** 空壳 | **DONE** | version/help + Fake Turn | [phase1.md](./phase1.md) |
+| **1.x** 落盘 | QUEUED | events.jsonl + `-r` | [phase1x.md](./phase1x.md)（主模块 **M2**） |
+| **2** Provider | QUEUED | mock 双协议流式 | [phase2.md](./phase2.md)（主模块 **M3**） |
+| **3–7** | QUEUED | 见 §1.4 | 开干时写 phaseN |
+
+---
+
+## 3. 顺序纪律
+
+1. **主节奏 = 模块序 §1.3**（M1 → M2 → …）；不跳过未稳定的底层去堆 Surface。  
+2. **一次一个主模块**；邻模块只读其公开 API 或测试桩。  
+3. Phase 用于验收与对外叙事；**不**用 Phase 当借口跨 5 个目录同时半成品。  
+4. 禁止未改本文件就开 TUI 全产品 / 真公网默认 CI / 14 模块空 shell。  
+5. API 冲突：先 CONTRACT / §7，再改本路线图，再实现。
+
+---
+
+## 4. 推荐下一刀（现在）
+
+```text
+M1 protocol 收口  →  M2 session 落盘  →  M3 provider mock 双协议
+```
+
+| 步 | 模块 | 做什么 | 成功标准 |
+|----|------|--------|----------|
+| **1** | **protocol** | 补齐 D20 对外类型/构造/不变量；`make test-protocol` | 模块门测绿；无 IO |
+| **2** | **session** | Append/Load `events.jsonl`；与 protocol Event 一致 | [phase1x](./phase1x.md) 核心 + `test-session` |
+| **3** | **cli**（薄） | `-r` 接到 session.Load | 退出码 D23 |
+| **4** | **provider** | mock openai + anthropic | [phase2](./phase2.md) |
+
+---
+
+## 5. 专题索引
 
 | 文档 | 挂靠 | 用途 |
 |------|------|------|
-| [vendor-protocols.md](./vendor-protocols.md) | Phase 2 | 适配器登记 / 流→Part |
-| [core-http-gap.md](./core-http-gap.md) | Phase 2 / 7 | HTTP/SSE 客户端缺口 |
-| [core-tui-gap.md](./core-tui-gap.md) | Phase 6 / 7 | TUI 控件与反哺 |
-| [env-secrets-draft.md](./env-secrets-draft.md) | Phase 2 前置 | 环境变量名草案 |
-| [discussion-roadmap.md](./discussion-roadmap.md) | 档案 | 定型轮次 0–10 与 D* 摘要 |
+| [vendor-protocols.md](./vendor-protocols.md) | M3 / Phase 2 | 适配器登记 |
+| [core-http-gap.md](./core-http-gap.md) | M3 / 7 | SSE 客户端 |
+| [core-tui-gap.md](./core-tui-gap.md) | M13 / 7 | TUI |
+| [env-secrets-draft.md](./env-secrets-draft.md) | M3/M9 | 密钥 |
+| [../module-registry.md](../module-registry.md) | 全程 | 允许依赖 |
+| [discussion-roadmap.md](./discussion-roadmap.md) | 档案 | 定型史 |
 
 ---
 
-## 5. 工程公约（全 Phase）
+## 6. 工程公约
 
 ```text
 make code888
-make test-phase1          # 随 Phase 增加 test-phase1x / test-phase2 …
-make bench-phase1         # 可选
+make test-phase1              # 集成回归（P1 子集）
+make test-protocol            # 规划：按模块增加
+make test-session
+…
 ```
 
-- Unit path：sibling `../nextPas/core`，覆盖变量 **`NEXTPAS_CORE`**（不写死家目录）。  
-- **禁止** code888 直链 libgit2 / 平台 HTTP / 厂商 SDK / 第二套 test·bench。  
-- 通用缺口 → **反哺 nextpas.core**（bridge 流程），不在 code888 长期分叉。
+- 每模块测试目录：`tests/<module>/`（与 `docs/<module>/tests/focused-gate.md` 对齐）。  
+- `NEXTPAS_CORE` 覆盖 sibling core。  
+- 通用缺口 → **反哺 core**。
 
 ---
 
-## 6. 文档维护规则
+## 7. 文档维护
 
 | 变更 | 改哪里 |
 |------|--------|
-| 「下一刀」/ Phase 状态 | **只改本文件** §0 + §1 |
-| 新决策 Dn | design-conventions §7 + 模块 CONTRACT + discussion-roadmap 档案一行 |
-| 开新 Phase 实现 | 新建/写满 `phaseN.md`，本表「详文」列链过去 |
-| 关闭 Phase | `phaseN` 检查单 + 本表 DONE + 根 README 站位一行 |
-| 模块 API | **CONTRACT**（本文件不写字段表） |
+| 当前主攻模块 / 模块状态 | **本文件 §0 + §1.3** |
+| 产品 Phase 验收状态 | §2 + phaseN.md |
+| 新 Dn | design-conventions §7 + CONTRACT |
+| 模块允许依赖 | module-registry + bridge |
 
-**权威优先级（进度相关）：**  
-`ROADMAP`（本文件） > `phaseN.md` > 模块 README 中的「Phase」口头描述。
+**权威：** 工程节奏 **§1 模块** ＞ 产品 **§2 Phase** 叙事；API 仍以 CONTRACT 为准。
 
 ---
 
-## 7. 修订
+## 8. 修订
 
-- 2026-07-30：初版。P0/P1 DONE；下一刀 1.x；建立 phase1x / phase2 详文。  
+- 2026-07-30：初版 Phase 叙事。  
+- 2026-07-30：改为 **module-first**；Phase 降为验收打包；下一刀 M1 protocol。  
