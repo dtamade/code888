@@ -1,0 +1,41 @@
+protocol CONTRACT §2–§3 vs src/code888.protocol.pas + tests/protocol
+date: 2026-07-31 (post-skeptic refresh)
+status: COMPLETE — no open implementation/test gaps for M1 scope
+
+== Types (CONTRACT §2) ==
+TMessageRole/Phase/PartKind/Tool*/Permission/Finish/StreamDelta/Event/Budget/Usage: PRESENT
+TOwnedJson (owned text for JSON payloads): PRESENT (replaces long-lived TJsonValue view)
+JSON host nextpas.core.json Parse/Builder/Stringify: PRESENT
+
+== API construct (§3.1) ==
+MakeText/Thinking/Image/ToolUse/ToolResult Part: PRESENT
+MakeTextMessage (enum + string overload): PRESENT
+MakeMessage/MakeEvent/MakeToolCall/MakeToolResult*/MakeToolSpec: PRESENT
+EmptyUsage/EmptyBudget/EmptyOwnedJsonObject: PRESENT
+
+== Enum codec (§3.2) ==
+Part/Role/Phase/StreamDelta/Finish/ToolStatus/Permission/BodyKind/SideEffect ToStr+TryStr: PRESENT
+ErrorStagePrefix/ErrorHasStagePrefix: PRESENT
+
+== Validate (§3.3) ==
+ValidatePart/Message/Event/ToolCall/ToolResult/ToolSpec/StreamDelta/UsageSoft: PRESENT
+TryMessageFromJSON rejects tools[] + unknown role/kind: PRESENT
+
+== Derive (§3.4) ==
+CollectToolUses/Results, PermissionClassAllowsParallel, VisibleOutputTokens, IsStableEventKind: PRESENT
+
+== Codec (§3.5) ==
+Message/Part/Event/StreamDelta/ToolSpec ToJSON + TryFromJSON: PRESENT
+ToolCallToJSON/ToolResultToJSON: PRESENT
+
+== Gaps CLOSED ==
+- focused-gate P1 EDGE-003..006 not asserted in tests
+- ValidateUsageSoft untested
+- INV-005 class-not-name consumer stub untested
+- ERR-002 covered inside TestErrStages but not named; keep explicit
+
+== Gaps CLOSED ==
+- Part matrix §2.3.1 (TestInvPartMatrix) + EDGE-003..006 + UsageSoft + INV-005 + mock full-turn: all asserted and green
+
+== Non-goals (ok absent) ==
+IO, ExecuteTool, CallProvider, session jsonl, provider HTTP, step events, file_ref/audio
