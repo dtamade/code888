@@ -1,0 +1,16 @@
+# build artifacts
+/build/
+*.o
+*.ppu
+*.a
+*.or
+*.rsj
+*.compiled
+*.exe
+*.so
+*.dll
+
+# local editor / OS
+*~
+.DS_Store
+*.swp

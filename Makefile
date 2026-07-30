@@ -1,0 +1,68 @@
+# code888 Phase 1 build
+# FPC 3.3.1+ ; unit path → sibling nextPas/core/src（可用 NEXTPAS_CORE 覆盖）
+#
+# 测试：nextpas.core.test
+# 基准：nextpas.core.bench
+
+FPC      ?= fpc
+FPC_MODE := -MObjFPC -Sh -O1 -gl -Sg
+
+ROOT     := $(abspath .)
+SRC_DIR  := $(ROOT)/src
+PROG_DIR := $(ROOT)/programs
+TEST_DIR := $(ROOT)/tests/phase1
+BENCH_DIR:= $(ROOT)/benchmarks/phase1
+BUILD    := $(ROOT)/build
+LIB_DIR  := $(BUILD)/lib
+BIN_DIR  := $(BUILD)/bin
+
+# sibling: <parent>/code888 + <parent>/nextPas/core
+NEXTPAS_CORE ?= $(abspath $(ROOT)/../nextPas/core)
+CORE_SRC     := $(NEXTPAS_CORE)/src
+
+FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
+	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
+
+.PHONY: all dirs code888 test-phase1 test bench-phase1 bench \
+	version help clean check-core
+
+all: code888
+
+dirs:
+	@mkdir -p $(LIB_DIR) $(BIN_DIR)
+
+check-core:
+	@test -d "$(CORE_SRC)" || (echo "NEXTPAS_CORE src missing: $(CORE_SRC)"; echo "Set NEXTPAS_CORE to nextPas/core root"; exit 1)
+	@test -f "$(CORE_SRC)/nextpas.core.base.pas" || (echo "nextpas.core.base.pas not found under $(CORE_SRC)"; exit 1)
+	@test -f "$(CORE_SRC)/nextpas.core.test.pas" || (echo "nextpas.core.test.pas missing"; exit 1)
+	@test -f "$(CORE_SRC)/nextpas.core.bench.pas" || (echo "nextpas.core.bench.pas missing"; exit 1)
+
+code888: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr
+
+# Phase 1 门测子集 — nextpas.core.test (TTestSuite + Check*)
+test-phase1: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_phase1 $(TEST_DIR)/test_phase1.lpr
+	$(BIN_DIR)/test_phase1
+
+test: test-phase1
+
+# Phase 1 微基准 — nextpas.core.bench
+# 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000
+bench-phase1: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_phase1 $(BENCH_DIR)/bench_phase1.lpr
+	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_phase1
+
+bench: bench-phase1
+
+version: code888
+	$(BIN_DIR)/code888 version
+
+help: code888
+	$(BIN_DIR)/code888 --help
+
+clean:
+	rm -rf $(BUILD)
+
+# 路径约定（S0）：不写死家目录；默认 ../nextPas/core，可用:
+#   make NEXTPAS_CORE=/path/to/nextPas/core code888

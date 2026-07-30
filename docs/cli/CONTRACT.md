@@ -1,0 +1,101 @@
+# cli CONTRACT.md
+
+> code888/cli — CLI 入口契约（Phase 0）  
+> 决策 **D18 / D19 / D21 / D22 / D23**；只解析与分发，无业务逻辑。
+
+## 1. 模块职责
+
+将 `argv` 解析为 `CliCommand`（及参数），分发到 runtime / server 或直接输出（version/help）。  
+**禁止**：直接 git、业务 fs、持有 Session 写消息轨、直连 HTTP/LLM。
+
+## 2. 公开类型
+
+```pascal
+type CliCommand = (
+  Analyze,      // code888 analyze …
+  ServerLsp,    // code888 server lsp …
+  Version       // code888 version
+);
+```
+
+会话旗标是 **全局选项**（D23），**不**各占一个 `CliCommand` 枚举值；解析后注入启动路径。
+
+## 3. 核心函数
+
+```pascal
+function RunCli(args: array of string): Integer;
+  // 返回进程退出码：0 成功；1 用法错误；2 运行时/未实现/执行失败
+procedure PrintHelp;
+```
+
+## 4. Phase 1 最小可运行集（D22）
+
+| 能力 | Phase 1 要求 |
+|------|----------------|
+| `code888 version` | **必达**：打印版本，退出 0 |
+| `code888 --help` / 无参 | **必达**：帮助文本，退出 0（或无参打印帮助，与实现一致但须文档化） |
+| `code888 analyze …` | **可解析**；执行体可为桩 → 退出 **2**，stderr 说明未实现（禁止假装成功） |
+| `code888 server lsp …` | **可解析**（含 `--stdio` 透传意图）；执行体可为桩 → 退出 **2**，除非已接 server |
+| 未知子命令 | 退出 **1** |
+| 会话旗标 `-c/-r/-s` | **可解析**（D23）；无持久化实现时与 analyze 一样可桩退出 2，但**不得**解析失败装成功 |
+
+空壳编译须能链接到约定 unit path（`nextPas/core` 经 Makefile/配置，**不写死**家目录绝对路径）。
+
+## 5. 退出码
+
+| 码 | 含义 |
+|----|------|
+| 0 | 成功（version/help/已实现命令成功） |
+| 1 | 用法/解析错误；**含 `--resume` 指定 id 不存在**（D23） |
+| 2 | 运行时错误、桩未实现、执行失败、**会话文件损坏（SessionCorrupt）** |
+
+## 6. 会话旗标（D23）
+
+全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
+
+| 旗标 | 长形 | 语义 |
+|------|------|------|
+| `-c` | `--continue` | 在当前 **workspace-key**（逻辑根）下打开 **最近** 一次会话；若无任何会话 → 退出 **1** |
+| `-r` | `--resume <id>` | **仅**加载已存在 `session-id`；不存在 → 退出 **1**；损坏 → 退出 **2**；**不**自动新建 |
+| `-s` | `--session-id <id>` | 若 id 已存在则加载；**否则创建**该 id 的新会话目录（D19 布局） |
+
+互斥与优先级（冻结）：
+
+1. **禁止**同时给出超过一种「会话选择」主模式：`-c` / `-r` / `-s` 两两组合 → 用法错误，退出 **1**。  
+2. 均未给出：对需要会话的子命令 → **新建**随机（或 UUIDv7）`session-id`。  
+3. 分桶始终用当前 Workspace **逻辑根** 的 `workspace-key`（D19），不用易变进程 cwd。  
+4. 按标题模糊匹配等 **后移**（非 D23）。
+
+路径解析委托 `session.LoadSession` / 新建 + `SaveMeta`；cli **不**手写 jsonl。
+
+## 7. 与 runtime / session（D21 / D19）
+
+当 analyze（或将来 chat）真正执行时：
+
+1. 解析 workspace 逻辑根 → `workspace-key`  
+2. 按 D23 选择 Load / 新建 / continue  
+3. `runtime.BindSession` → `RunTurnText` / `RunTurnMessage`  
+4. 不在 cli 内改 `Session.messages`  
+
+## 8. 开发契约
+
+- 改前读本 CONTRACT  
+- 仅 `nextpas.core.process` 级参数读取（及帮助输出）；禁止 cli 直连 fs/git/http/tui 作为业务路径  
+- 子命令扩展：先改枚举与帮助，再分发  
+- 会话旗标变更：同步 D23 与 session 列表/最近序定义（`meta.json` 的 updated 时间）  
+
+## 9. 相关文档
+
+| 文档 | 说明 |
+|------|------|
+| [README.md](README.md) / [ARCHITECTURE.md](ARCHITECTURE.md) | 导航与数据流 |
+| [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | D21 |
+| [../session/CONTRACT.md](../session/CONTRACT.md) | D19 |
+| [../provider/CONTRACT.md](../provider/CONTRACT.md) | D22 Fake/Replay |
+| [../design-conventions.md](../design-conventions.md) | 决策表 |
+| [../reference-codebases.md](../reference-codebases.md) | grok/codex 对照 |
+| [../plans/discussion-roadmap.md](../plans/discussion-roadmap.md) | 定型轮次 |
+
+---
+
+本文件作为 cli 层稳定契约。

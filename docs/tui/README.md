@@ -1,0 +1,268 @@
+# tui/README.md
+
+> code888/tui — TUI 界面导航（Phase 0 / Phase 6 目标面）  
+> 决策 **D10 / D21 / D27**；契约 [CONTRACT.md](CONTRACT.md)；呈现只认 **`nextpas.core.tui`**。  
+> 可选 UX 附录：[DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md)（非依赖、非开工门槛）。
+## 1. 模块职责
+
+tui 提供**终端用户界面**，位于五平面第 1 层（Surfaces）。**D27 双路径**：
+
+| 路径 | 做什么 | 禁止 |
+|------|--------|------|
+| **Agent** | 经 **runtime**：`GetState` / `RunTurn*` / `Cancel` / 会话命令 | 写 `Session.messages`；直连 workspace/http |
+| **呈现** | 经 **`nextpas.core.tui`**：布局、代码高亮、编辑缓冲、重绘 | 自造第二套 TUI 内核；散落 raw CSI 主路径 |
+
+```
+用户 (键盘 / 终端)
+    ↓
+tui ──TuiCommand──► Runtime ──► Session / Tools / …
+    └──RenderSnapshot──► nextpas.core.tui（高性能呈现；缺口反哺 core）
+```
+
+**核心职责**：
+
+- **高性能会话渲染**（含代码块）：只读 `SessionSnapshot`
+- **输入 / 编辑器向能力**：多行、光标/选区尽量落在 core.tui
+- **完整 slash + 会话 picker**（Phase 6 必达，D27）
+- **状态栏**：AgentState、budget、session id、逻辑根摘要
+- **流式刷新**：Inferring 期间按需 `GetState`；**不**解析 provider SSE
+
+**明确不负责**：workspace/git、provider HTTP、工具执行、可写 Session 所有权。
+## 2. 核心概念
+
+### 2.1 TuiEvent
+
+驱动界面循环的事件枚举（CONTRACT）：
+
+```pascal
+type TuiEvent = (
+  teKeyPress,
+  teCommandInput,   // 含 slash 原始行
+  teRenderState,
+  teSessionPick,    // 会话列表选择（D27）
+  teCancelRequest
+);
+```
+
+| 事件 | 典型来源 | 典型处理 |
+|------|----------|----------|
+| `KeyPress` | 终端输入 | 编辑缓冲区、快捷键 |
+| `CommandInput` | 行确认 / 斜杠命令 | 解析为 `TuiCommand` |
+| `RenderState` | runtime/session 变化 | `RenderSnapshot` |
+
+### 2.2 TuiCommand
+
+用户意图的结构化出口，**唯一**向 runtime 表达操作的形状之一：
+
+```pascal
+type TuiCommand = record
+  op   : string       // 如 "send" / "cancel" / "quit" / "compact"
+  args : JSONValue    // 灵活扩展参数
+end;
+```
+
+tui 解析输入 → 填充 `TuiCommand` → 分发给 runtime（或 cli 装配的会话控制器）。tui **不**在本地解释 git/worktree 语义。
+
+### 2.3 SessionSnapshot（只读）
+
+渲染数据来自 session 的 **immutable** 快照（经 runtime `GetState` 或 session `GetState`）：
+
+- 含 id、messages、budget、state、逻辑根 `root`
+- 调用方不得通过快照写回 session
+- 快照不含物理 worktree 路径
+
+### 2.4 nextpas.core.tui 门面
+
+所有光标、颜色、布局、备用屏等能力必须走 core tui 门面：
+
+- 便于反哺与多项目复用（设计信条 4、D10）
+- 禁止在 `code888.tui` 内直接写 escape 序列散落逻辑（除非薄封装并计划反哺）
+
+## 3. 公开入口（+ 类型速查）
+
+### 3.1 核心函数
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| 主循环 | `RunTui(session: Session): void` | 阻塞直至用户退出 |
+| 渲染 | `RenderSnapshot(snapshot: SessionSnapshot): void` | 将只读快照绘到终端 |
+
+```pascal
+function RunTui(session: Session): void
+function RenderSnapshot(snapshot: SessionSnapshot): void
+```
+
+### 3.2 公开类型速查
+
+```pascal
+type TuiEvent = enum {
+  KeyPress
+  CommandInput
+  RenderState
+}
+
+type TuiCommand = record
+  op   : string
+  args : JSONValue
+end;
+```
+
+完整不变量见 **[CONTRACT.md](CONTRACT.md)**（必须使用 core.tui；不得直访 workspace）。架构见 **[ARCHITECTURE.md](ARCHITECTURE.md)**。
+
+### 3.3 建议 unit 布局
+
+```
+src/
+├── code888.tui.main.pas      # RunTui 主循环
+├── code888.tui.render.pas    # RenderSnapshot
+├── code888.tui.input.pas     # KeyPress 处理
+├── code888.tui.command.pas   # 解析 TuiCommand
+└── code888.tui.state.pas     # AgentState 展示
+```
+
+## 4. 典型用法
+
+### 4.1 启动 TUI
+
+```pascal
+uses
+  code888.tui.main,
+  code888.session;
+
+var
+  sess: Session;
+begin
+  sess := CreateSession(config);  // 由上层装配
+  RunTui(sess);                   // 阻塞至退出
+end;
+```
+
+### 4.2 渲染快照
+
+```pascal
+uses
+  code888.tui.render,
+  code888.session;
+
+var
+  snapshot: SessionSnapshot;
+begin
+  snapshot := sess.GetState();  // 或 runtime.GetState()
+  RenderSnapshot(snapshot);
+end;
+```
+
+### 4.3 事件主循环（伪代码）
+
+```pascal
+while not ShouldQuit do
+begin
+  event := PollTuiEvent();
+  case event of
+    KeyPress:
+      HandleKey(event.key);
+    CommandInput:
+      begin
+        cmd := ParseCommand(event.text);
+        DispatchToRuntime(cmd);  // 上送 TuiCommand
+      end;
+    RenderState:
+      RenderSnapshot(session.GetState());
+  end;
+end;
+```
+
+### 4.4 斜杠命令示意
+
+```pascal
+// 用户输入 "/cancel" →
+cmd.op   := 'cancel';
+cmd.args := [];
+// runtime.Cancel()；tui 只发命令，不直接清 Budget
+```
+
+### 4.5 与 cli 的装配
+
+```pascal
+// cli 或程序入口选择交互模式时：
+// code888 tui  （未来子命令）或默认交互
+RunTui(CreateSession(...));
+```
+
+## 5. 依赖与边界
+
+### 5.1 允许依赖
+
+| 邻模块 | 方向 | 说明 |
+|--------|------|------|
+| `session` | → 只读 | `Session` / `SessionSnapshot`；`GetState` |
+| `runtime` | → 命令 | 上送 `TuiCommand` 映射的 `RunTurn` / `Cancel` 等 |
+| `protocol` | → 类型 | 渲染 `Message` / `Part` 时只读理解结构 |
+| `nextpas.core.tui` | → **必须** | 终端原语唯一门面 |
+| `cli` | ← 可选启动 | 解析后进入 TUI 模式 |
+
+### 5.2 禁止
+
+| 禁止项 | 原因 |
+|--------|------|
+| 直接访问 workspace | CONTRACT 不变量 3；逻辑根只来自快照 |
+| 直接 provider / tools | 经 runtime |
+| 修改 snapshot 写回 | 快照 immutable |
+| 绕过 core.tui 画屏 | D10 / CONTRACT 不变量 1 |
+
+### 5.3 依赖方向图
+
+```
+cli ──► tui ──TuiCommand──► runtime ──► session
+         │                     │
+         │◄── SessionSnapshot ─┘
+         │
+         └──► nextpas.core.tui
+         └── (只读类型) protocol
+```
+
+module-registry：`tui` 允许依赖 `nextpas.core.tui`；实现阶段可只读 session/runtime 类型，**禁止** workspace。
+
+## 6. 相关文档
+
+| 文档 | 用途 |
+|------|------|
+| [CONTRACT.md](CONTRACT.md) | **D27** 双路径、Phase6 面、反哺 |
+| [DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md) | 可选 UX 附录（三区/slash 灵感；非依赖） |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 位置、数据流、应用内子系统 |
+| [tests/focused-gate.md](tests/focused-gate.md) | 含 **TC-D27-*** |
+| [../session/CONTRACT.md](../session/CONTRACT.md) | Snapshot / ListSessions（picker） |
+| [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | D21 GetState / RunTurn* / Cancel |
+| [../cli/README.md](../cli/README.md) | Surface 入口 |
+| [../design-conventions.md](../design-conventions.md) | **D10 / D27**、五平面 |
+| [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | core.tui 反哺 |
+| [../module-registry.md](../module-registry.md) | tui → core.tui + runtime |
+| [../architecture/overview.md](../architecture/overview.md) | 总图 |
+
+### 6.1 开发指南
+
+1. 改前读 `CONTRACT.md`（D27）  
+2. 补丁只在 tui 内；agent 写路径只上送 runtime  
+3. **通用**终端/编辑/代码视图能力 → **先反哺** `nextpas.core.tui`  
+4. 按需重绘，避免忙等；尺寸变化走 core  
+5. 新增 slash：先改 CONTRACT 表再实现  
+
+### 6.2 设计决策索引
+
+| ID | 决策 |
+|----|------|
+| D10 | TUI 底座 = nextpas.core.tui |
+| D21 | Agent 写路径经 runtime；深快照 |
+| **D27** | 双路径 + 强制反哺 + Phase6 slash/picker/代码渲染 |
+| D7 | Event 为主；UI 按需 GetState |
+
+### 6.3 Phase 索引
+
+| Phase | 内容 |
+|-------|------|
+| 0 | 契约 + 文档 + gate（当前） |
+| 6 | **D27** 完整 TUI 产品面落地 |
+
+---
+
+本文件作为 tui 层导航。公开 API 以 [CONTRACT.md](CONTRACT.md) 为准。

@@ -1,0 +1,131 @@
+# server CONTRACT.md
+
+> code888/server — LSP / JSON-RPC 服务器契约（Phase 0）  
+> 决策 **D21 / D23 / D24**；实现语言 Pascal/FPC + nextpas.core（VSCode 等为集成目标，非依赖）。
+
+## 1. 模块职责
+
+将编辑器（VSCode 等）经 **LSP / JSON-RPC** 接入 agent：翻译为对 **runtime** 的调用（BindSession / RunTurn* / Cancel / GetState），推送进度与诊断类通知。
+
+**不做**：直接 git/workspace 语义、不执行工具、不持有第二套 HttpClient、不替代 cli 解析 argv。
+
+## 2. 公开类型
+
+```pascal
+type ServerCommand = record
+  method : string       // LSP/JSON-RPC method
+  params : JSONValue
+end;
+
+type ServerEvent = record
+  notification : string // 通知方法名
+  params : JSONValue
+end;
+```
+
+## 3. 传输与进程（D24）
+
+### 3.1 必选传输（均进入 Phase 1 **契约**；实现可分期但 API 须预留）
+
+| 模式 | 启动示意 | 要求 |
+|------|----------|------|
+| **stdio** | `code888 server lsp --stdio` | **必达实现路径**；单客户端常见 |
+| **daemon** | `code888 server lsp --daemon`（及文档化的 socket/地址选项） | **契约必选**；允许多客户端连同一进程 |
+
+- cli 负责解析并调用 `StartLspServer`（或等价）；server 不解析业务子命令。  
+- 正式帧编解码若通用可反哺 core；agent method 语义留 server。
+
+### 3.2 进程与 Session 池（D24）
+
+**一进程多 Session 池 + 显式 `sessionId` 路由**：
+
+```text
+LSP/JSON-RPC 请求
+  → 从 params / 连接上下文取出 sessionId
+  → SessionPool.Get(sessionId) 或 Create
+  → 对应 runtime 视图：BindSession 该 Session → RunTurn*/Cancel/GetState
+  → 响应/notification 带回同一 sessionId
+```
+
+| 规则 | 说明 |
+|------|------|
+| 路由键 | **sessionId**（与 D19 目录 id 一致或可映射） |
+| 无 sessionId | 可创建新 id 并在响应中返回；或返回错误——**实现须选一种并在帮助/初始化结果中固定**（推荐：initialize/自定义 create 时分配） |
+| 隔离 | 不同 sessionId **禁止**共享可变 Session 状态 |
+| 与 D21 | 每个逻辑「agent 视图」仍是 runtime 持有**当前** Session；池负责切换/多实例（多 runtime 实例或单 runtime 切 Bind——实现二选一须在 ARCH 写死） |
+| Cancel | 按 sessionId 取消；不删 worktree、默认不删会话目录（D16/D19/D21） |
+
+## 4. 方法面（最小集，可扩展）
+
+### 4.1 标准 LSP（按需实现）
+
+- `initialize` / `initialized` / `shutdown` / `exit`  
+- 其余 textDocument/* 按产品需要增量；**不**要求 Phase 1 实现完整语言服务器  
+
+### 4.2 code888 扩展（前缀冻结）
+
+自定义 method / notification 使用前缀 **`code888/`**（或 `code888/*` 文档表）：
+
+| 方向 | 示意 method | 作用 |
+|------|-------------|------|
+| 请求 | `code888/session/create` | 创建会话，返回 sessionId；可选 workspace 根 |
+| 请求 | `code888/session/load` | 按 id load（对齐 D23 `-r` 语义：不存在则错） |
+| 请求 | `code888/turn/run` | 等价 RunTurnText/Message；params 含 sessionId + 文本或 Message |
+| 请求 | `code888/turn/cancel` | 等价 Cancel(sessionId) |
+| 请求 | `code888/state/get` | 等价 GetState → 可序列化快照 |
+| 通知 | `code888/event` | 推送 protocol Event 或精简进度（含 sessionId） |
+| 通知 | `code888/progress` | 可选：阶段/百分比 |
+
+具体 JSON schema 实现期可细表；**不得**去掉 sessionId 路由键（池模式）。
+
+## 5. VSCode 集成（D24）
+
+- **文档要求**：插件应支持 **CLI** 与 **LSP** 双路径（与 design-conventions 一致）。  
+- **实现可分期**：先 LSP 或先 CLI 均可，但契约与设置项须预留两者。  
+- CLI：`code888 analyze …`、会话旗标 D23。  
+- LSP：`code888 server lsp --stdio` 与 daemon 配置。  
+
+## 6. 核心函数
+
+```pascal
+procedure StartLspServer(stdio: Boolean);
+  // stdio=true：标准输入输出
+  // stdio=false：daemon/socket 路径（选项由实现配置，须文档化）
+// SessionPool 为模块内架构组件；对外经 JSON-RPC 暴露，不强制 Pascal 导出
+```
+
+## 7. 不变量
+
+1. server **只翻译**，不执行 tools/git  
+2. 不 `uses` 业务 fs/git 替代 workspace  
+3. 出站 LLM 不经 server 直连；经 runtime → TLLMProvider（D18）  
+4. 多 Session 必须按 sessionId 隔离  
+5. stdio 与 daemon **均在契约内**（D24）  
+6. 改前读本 CONTRACT  
+
+## 8. 错误契约
+
+- 未知 sessionId → 可映射 JSON-RPC 错误（如 InvalidParams）  
+- load 不存在 → 与 D23 一致的「不存在」语义  
+- 会话损坏 → 运行时错误语义  
+
+## 9. 开发契约
+
+- 补丁不跨模块塞 agent 逻辑  
+- 通用 JSON-RPC/传输反哺 core  
+- truth level：本契约升格后 registry 可标 `source-contract` / `focused-runtime`  
+
+## 10. 相关文档
+
+| 文档 | 说明 |
+|------|------|
+| [README.md](README.md) / [ARCHITECTURE.md](ARCHITECTURE.md) | 导航 |
+| [../cli/CONTRACT.md](../cli/CONTRACT.md) | 启动与 D23 |
+| [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | D21 |
+| [../session/CONTRACT.md](../session/CONTRACT.md) | D19 |
+| [../design-conventions.md](../design-conventions.md) | VSCode 节、D24 |
+| [../reference-codebases.md](../reference-codebases.md) | 编辑器集成对照 |
+
+---
+
+本文件作为 server 层稳定契约。

@@ -1,0 +1,112 @@
+# runtime CONTRACT.md
+
+> code888/runtime — Agent 状态机契约（Phase 0）  
+> 决策 **D1 / D15 / D16 / D19 / D21**；交界 session 见 [`../session/CONTRACT.md`](../session/CONTRACT.md)。
+
+## 1. 模块职责
+
+状态机是整个 agent 的「心脏」：推进 `AgentState`、调 Provider / Tools / Permission、发 `WorkspaceCommand`、通过 **其持有的 Session** 追加 Event / 提供快照。
+
+**不做**：文件 IO 细节（经 session 持久化 API）、chdir、git、密钥存储、LSP 帧解析。
+
+## 2. 公开状态
+
+```pascal
+type AgentState = (
+  Idle,
+  Preparing,
+  Inferring,
+  ToolPending,
+  Authorizing,
+  Executing,
+  Observing,
+  Completing,
+  Cancelled,
+  Failed,
+  PausedWorkspace     // 因 Workspace 突变而暂停
+);
+```
+
+## 3. 核心函数契约（D21）
+
+```pascal
+// —— 会话绑定（D21：Runtime 持有当前 Session）——
+procedure BindSession(session: Session);
+  // Surface / 启动路径在 Create 或 LoadSession 之后调用一次（或切换会话时）
+  // 之后 RunTurn/Cancel/GetState 均作用于该 Session
+function CurrentSessionId: string;
+
+// —— Turn 入口（二者等价：内部都归一成 user Message）——
+procedure RunTurnText(const userText: string);
+procedure RunTurnMessage(const userMessage: Message);
+  // 1) 构造/校验 user Message（role=user）
+  // 2) session.AppendEvent(message_appended)（及内存轨更新）
+  // 3) Idle→Preparing→… 推进状态机
+  // 4) 调 Provider/Tools/Permission；只发 WorkspaceCommand
+  // 不做：直接 fs/git/chdir；不删会话目录
+
+procedure Cancel;
+  // 1) 标记 AgentState=Cancelled（或经合法转移进入）
+  // 2) 协作停止 in-flight Provider/Tools
+  // 3) session.AppendEvent（如 session_state / turn_cancelled）
+  // 4) SaveMeta（或等价刷盘）
+  // 不做：RemoveWorktree；不做删除 $CODE888_HOME/sessions/... 目录
+  // 不做：自动 Apply
+
+function GetState: SessionSnapshot;
+  // 返回 **不可变深快照**（与活 Session 隔离）
+  // 供 TUI/UI；禁止调用方通过快照写回 Session
+```
+
+`RunTurn` 无参形式若保留，等价于「对已入队的用户输入跑一轮」；**推荐**显式 `RunTurnText` / `RunTurnMessage`。
+
+## 4. 与 Session 交界（D21）
+
+| 职责 | runtime | session |
+|------|---------|---------|
+| 持有当前 Session | **是**（Bind 后） | 类型与持久化拥有者 |
+| AppendEvent / 落盘 | 调用 session API | 实现 append-only jsonl |
+| messages 内存轨 | 经 session 更新 | 可与 Event 重建一致 |
+| Create/Load 目录 | 不直接扫盘 | `LoadSession` / 新建 |
+| GetState 快照 | 调用并返回 | 提供不可变拷贝语义 |
+| Cancel 删树/删盘 | **禁止** | 归档/删除另 API |
+
+**Surface（cli/tui/server）**：只 `BindSession` + `RunTurn*` + `Cancel` + `GetState`；**禁止** Turn 中途直接改 `Session.messages`。
+
+## 5. 不变量
+
+1. 主路径状态推进不能非法跳跃（如 Idle 直接 Executing）；合法表见 ARCHITECTURE  
+2. Agent 只看逻辑根；Workspace 拥有 cwd（D15）  
+3. Cancel Agent ≠ 丢树；Cancel Workspace ≠ 丢 Agent（D16）  
+4. Cancel Agent ≠ 删除会话目录（D19/D21）  
+5. PausedWorkspace 可恢复到 Idle 或 Inferring  
+6. Runtime **不** `uses nextpas.core.http`（D18）；只经 `TLLMProvider`  
+7. GetState 快照不可变；与后续 Session 变更隔离  
+8. 改前读本 CONTRACT  
+
+## 6. 错误契约
+
+- `ToolResult.error` 必须包含阶段（Inferring / Authorizing / Executing）  
+- `WorkspaceOpFailed` 必须包含恢复建议  
+- 未 `BindSession` 就 `RunTurn*` → 明确失败（不可静默 nil）  
+- Provider/工具不可恢复错误 → `Failed` + Event，可携带恢复建议  
+
+## 7. 开发契约
+
+- 补丁只在 runtime 内加字段/方法  
+- 通用能力反哺 nextpas.core  
+- 交界变更同步 session CONTRACT 与 D21  
+
+## 8. 相关文档
+
+| 文档 | 说明 |
+|------|------|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | FSM 与时序 |
+| [../session/CONTRACT.md](../session/CONTRACT.md) | Session / D19 |
+| [../protocol/CONTRACT.md](../protocol/CONTRACT.md) | Message / Event / D20 |
+| [../provider/CONTRACT.md](../provider/CONTRACT.md) | TLLMProvider / D18 |
+| [../design-conventions.md](../design-conventions.md) | D1、D21 |
+
+---
+
+本文件作为 runtime 层稳定契约。

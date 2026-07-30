@@ -1,0 +1,55 @@
+# workspace/git CONTRACT.md
+
+> code888/workspace/git — **nextpas.core.git 之上的**结构化 Git 语义（Phase 0）  
+> **D11**：不直链 libgit2；句柄与绑定在 **core.git** 内。
+
+## 1. 模块职责
+
+向 agent 域暴露 **结构化** Status / Diff / Commit 等只读语义。  
+实现 **只** `uses nextpas.core.git`（及其公开 facade），把 core 能力收成 code888 约定类型与错误。
+
+**不负责**：libgit2 FFI、进程 `git` CLI 主路径（若 core 提供 CLI fallback，仍经 core，不经本模块再开旁路）。
+
+## 2. 公开接口
+
+```pascal
+type GitStatusEntry = record
+  path     : string
+  index    : GitStatusKind
+  workdir  : GitStatusKind
+end;
+
+type GitDiff = record
+  hunks : array of Hunk
+end;
+
+type GitCommit = record
+  id      : string
+  message : string
+  author  : string
+  date    : string
+end;
+
+// IGitRepository：本模块对外仓库句柄（内部委托 core.git，不暴露 libgit2 指针）
+```
+
+## 3. 不变量
+
+1. **只通过 nextpas.core.git** 访问仓库；禁止本模块 `uses` libgit2 / 直接 spawn git 当正式路径  
+2. 对外句柄关闭后不可再用  
+3. Commit id 为约定十六进制字符串（与 core 对齐）  
+4. 改前读本 CONTRACT + bridge  
+
+## 4. 错误契约
+
+- 仓库不存在等 → `EGitError`（或 core 错误上的 agent 包装）  
+- 通用 git 能力缺口 → **反哺 nextpas.core.git**，不在本模块重写绑定  
+
+## 5. 开发契约
+
+- 补丁不跨模块  
+- 不把 libgit2 类型泄漏进 code888 公开 API  
+
+---
+
+本文件作为 workspace/git 稳定契约。

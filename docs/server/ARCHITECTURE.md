@@ -1,0 +1,270 @@
+# server ARCHITECTURE.md
+
+> code888/server — LSP / JSON-RPC 服务器架构总览（Phase 0）
+
+## 1. 模块位置
+
+```
+用户 (VSCode 插件 / IDE 扩展 / 脚本)
+    ↓ argv（经 cli）或已有进程
+Surfaces
+    ├─ cli   ──DispatchServerLsp──┐
+    ├─ tui                        │
+    └─ server (LSP / JSON-RPC) ←──┘  本模块
+           ↓ ServerCommand
+Runtime  (agent 状态机)
+           ↓
+Session · Hooks · Tools · Workspace · Provider · Config
+           ↓
+Protocol (Message / Part / Event / …)
+           ↓
+nextpas.core.* (json, process, http, …)
+```
+
+server 位于五平面**第 1 层（Surfaces）**，是编辑器集成的专用表面：
+
+- **上层**：cli 解析 `server lsp [--stdio|--port|--daemon]` 后调用 `StartLspServer`
+- **下层**：只通过 runtime 消费 agent 能力；类型语义对齐 protocol
+- **横向**：与 tui 并列，不互相依赖；不直达 workspace/git
+
+**核心原则**：只翻译请求为 runtime 可消费的命令与回推事件，**不执行** agent 语义、不操作 git、不持有会话真相源。
+
+## 2. 核心职责
+
+| 职责 | 说明 |
+|------|------|
+| 生命周期 | 启动传输、握手、请求循环、`shutdown`/`exit` 有序关闭 |
+| 协议编解码 | JSON-RPC 2.0 帧读写；LSP method 路由 |
+| 命令翻译 | 外部请求 → `ServerCommand{method, params}` → runtime |
+| 事件推送 | runtime/session 事实 → `ServerEvent` → 客户端 notification |
+| 传输选择 | stdio（单连接）与 socket/daemon（可多客户端） |
+| 错误映射 | 内部失败 → JSON-RPC error code / message，不泄漏内部堆栈为契约 |
+
+**禁止**：
+
+- 在 server 内推进 agent 业务状态机细节（由 runtime 独占）
+- 直接 chdir、libgit2、工具执行、Budget 扣减
+- 把 session 可变状态缓存在 server 作为真相源
+- 跳过 runtime 向 workspace 发 `WorkspaceCommand`
+
+## 3. 核心类型
+
+与 [CONTRACT.md](CONTRACT.md) 一致；此处说明架构角色。
+
+```pascal
+type ServerCommand = record
+  method : string      // LSP / 扩展 method 名
+  params : JSONValue   // 原始参数；handler 再解析
+end;
+
+type ServerEvent = record
+  notification : string  // 推送方法名
+  params       : JSONValue
+end;
+
+// 唯一公开过程入口
+function StartLspServer(stdio: boolean): void;
+```
+
+### 3.1 类型角色
+
+| 类型 / 入口 | 架构角色 | 主要交互方 |
+|-------------|----------|------------|
+| `ServerCommand` | 入站请求的统一包装 | server → runtime |
+| `ServerEvent` | 出站通知的统一包装 | runtime/session → server → 客户端 |
+| `StartLspServer` | 阻塞服务主循环 | cli / 进程入口 |
+| `JSONValue` | 与具体 agent 类型解耦的载荷容器 | protocol JSON 表示 / core |
+
+### 3.2 传输相关（实现侧，非 CONTRACT 强制字段）
+
+| 概念 | 说明 |
+|------|------|
+| stdio 传输 | 读写 stdin/stdout；与扩展宿主进程同生共死 |
+| socket 传输 | 绑定端口接受连接；daemon 可 fork/detach（Phase 3） |
+| 会话映射 | 可选：connection id → runtime 句柄；**不得**复制 session 消息轨为第二真相 |
+
+## 4. 数据流
+
+```mermaid
+flowchart TD
+    EXT[VSCode / LSP 客户端] -->|JSON-RPC Request| TR[Transport stdio/socket]
+    TR --> RPC[JSON-RPC 编解码]
+    RPC --> RTG[Method 路由]
+    RTG --> CMD[ServerCommand]
+    CMD --> RUN[runtime]
+    RUN --> SES[session / tools / workspace]
+    SES --> EV[事实 Event / Snapshot]
+    EV --> SEV[ServerEvent]
+    SEV --> RPC
+    RPC --> TR
+    TR -->|Notification / Response| EXT
+
+    subgraph server 模块边界
+        TR
+        RPC
+        RTG
+        CMD
+        SEV
+    end
+```
+
+### 4.1 启动与握手时序
+
+```mermaid
+sequenceDiagram
+    participant CLI as cli
+    participant SRV as server
+    participant TR as Transport
+    participant CLI2 as LSP 客户端
+    participant RT as runtime
+
+    CLI->>SRV: StartLspServer(stdio)
+    SRV->>TR: OpenStdio 或 Listen(port)
+    CLI2->>TR: initialize(params)
+    TR->>SRV: ServerCommand{initialize}
+    SRV-->>CLI2: InitializeResult（能力）
+    CLI2->>TR: initialized
+    Note over SRV: 进入就绪请求循环
+
+    CLI2->>TR: 业务 method
+    TR->>SRV: ServerCommand
+    SRV->>RT: Submit / 映射调用
+    RT-->>SRV: 结果或异步 Event
+    SRV-->>CLI2: Response 或 ServerEvent 通知
+
+    CLI2->>TR: shutdown
+    SRV-->>CLI2: 确认
+    CLI2->>TR: exit
+    SRV->>TR: Close
+```
+
+### 4.2 一次业务请求的翻译路径
+
+```mermaid
+sequenceDiagram
+    participant C as 客户端
+    participant S as server
+    participant R as runtime
+    participant Sess as session
+
+    C->>S: textDocument/* 或 code888/*
+    S->>S: 校验 JSON-RPC 形状
+    S->>S: method → ServerCommand
+    S->>R: 投递命令（不本地执行 agent）
+    R->>Sess: AppendMessage / GetState / …
+    R-->>S: 完成或失败
+    alt 同步响应
+        S-->>C: JSON-RPC result / error
+    else 异步进度
+        S-->>C: ServerEvent notification
+    end
+```
+
+### 4.3 stdio vs daemon 数据面差异
+
+| 维度 | stdio | daemon / socket |
+|------|-------|-----------------|
+| 连接数 | 通常 1 | N |
+| 生命周期 | 随扩展宿主 | 独立进程 |
+| 多窗口 | 每窗口一进程 | 可共享 |
+| 安全面 | 管道、本机 | 端口绑定、需鉴权规划（后续 Phase） |
+
+## 5. 邻模块交界
+
+### 5.1 交界表
+
+| 邻模块 | 方向 | 协议 / 交互 | 说明 |
+|--------|------|-------------|------|
+| `cli` | ← 被调用 | `StartLspServer(stdio)` | cli 解析后委托；不实现 LSP |
+| `runtime` | → 调用 | `ServerCommand` 投递；`GetState`/`Cancel` 等映射 | **唯一** agent 语义入口 |
+| `runtime` | ← 事件 | 进度 / 完成 / 失败 | 包装为 `ServerEvent` |
+| `protocol` | → 类型对齐 | Message / Part / Event 语义 | server 不实现协议行为 |
+| `session` | 无直接依赖（推荐） | 经 runtime `GetState` | 禁止 server 直写消息轨 |
+| `workspace` / `tools` / `hooks` | 禁止直达 | — | 一律经 runtime |
+| `tui` | 无依赖 | — | 同为 Surface，互不调用 |
+| `nextpas.core` | → 使用 | json / process / socket | 通用能力可反哺 |
+
+### 5.2 依赖方向约束
+
+```
+cli / 进程入口
+      ↓
+   server (Surface)
+      ↓ ServerCommand
+   runtime
+      ↓
+ session · tools · workspace · …
+      ↓
+   protocol
+      ↓
+ nextpas.core
+```
+
+- server **允许**依赖：protocol + runtime（见 module-registry）
+- server **禁止**依赖：workspace、tools、hooks 业务 API
+- server **禁止**被 protocol 反向依赖
+
+### 5.3 与 design-conventions VSCode 节对齐
+
+- CLI 模式与 LSP 模式并存；推荐 `code888 server lsp --stdio`
+- 插件应可配置 path/args，不硬编码内部 unit
+- 插件契约文档化路径：workspace 侧可另文；**server 只保证 LSP 通道稳定**
+
+## 6. 状态机 / 生命周期
+
+server **不拥有 agent 状态机**；仅拥有**传输与连接生命周期**：
+
+```mermaid
+stateDiagram-v2
+    [*] --> Starting : StartLspServer
+    Starting --> Handshaking : 传输已打开
+    Handshaking --> Ready : initialize + initialized
+    Handshaking --> Failed : 握手失败
+    Ready --> Ready : 处理 Request / 推送 Event
+    Ready --> ShuttingDown : shutdown
+    ShuttingDown --> Exited : exit / 连接关闭
+    Failed --> Exited
+    Exited --> [*]
+```
+
+| 状态 | 含义 |
+|------|------|
+| Starting | 打开 stdio 或绑定端口 |
+| Handshaking | 等待/完成 LSP 初始化 |
+| Ready | 接受业务 method，推送通知 |
+| ShuttingDown | 拒绝新业务，冲刷队列 |
+| Failed / Exited | 错误或正常退出 |
+
+**无状态点**：单次请求处理不应在 server 堆积可变 agent 历史；连接级缓冲仅用于 I/O。
+
+daemon 模式下进程可长期停留在 Ready；stdio 模式通常随宿主退出进入 Exited。
+
+## 7. 不变量
+
+### 7.1 翻译边界
+
+1. **只翻译不执行** — server 将请求变为 `ServerCommand`，不实现 `RunTurn` 业务、不执行工具、不操作 git
+2. **单一下行入口** — 所有 agent 意图经 runtime；禁止 server → workspace 直连
+3. **事件只含事实** — `ServerEvent` 不携带可执行闭包或策略逻辑
+
+### 7.2 传输与生命周期
+
+4. **两种调用方式** — 至少支持 stdio 与非 stdio（socket/daemon 路径）语义分支（`StartLspServer(stdio)`）
+5. **握手后再业务** — Ready 之前不处理业务 method（可返回合法 LSP 错误）
+6. **有序关闭** — `shutdown` 后不再接受新业务；`exit` 结束进程/连接
+
+### 7.3 状态与缓存
+
+7. **不持有会话真相** — 消息轨 / Budget / 绑定以 session 为准；server 缓存若存在仅作展示优化且可丢弃
+8. **无跨请求隐式 agent 副作用** — 除显式 method 外，不静默改 session
+
+### 7.4 依赖与开发
+
+9. **改动前读 CONTRACT** — 任何补丁前读 [CONTRACT.md](CONTRACT.md)
+10. **补丁不跨模块** — 只在 server 加字段/方法
+11. **反哺** — 通用 JSON-RPC/传输能力优先评估 `nextpas.core`
+12. **错误可映射** — 内部失败必须能变成 JSON-RPC error，且不把密钥等敏感信息写入 params
+
+---
+
+本文件作为 server 层架构文档。后续所有模块契约都必须与此对齐。

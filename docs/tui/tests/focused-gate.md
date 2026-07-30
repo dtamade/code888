@@ -1,0 +1,352 @@
+# focused-gate.md
+
+> code888/tui — 单元门测试（Phase 0）
+
+## 目标
+
+验证 [CONTRACT.md](../CONTRACT.md) 与 [ARCHITECTURE.md](../ARCHITECTURE.md)，以及决策 **D10 / D21 / D27**：
+
+- `RunTui` / `RenderSnapshot` / `TuiEvent` / `TuiCommand` 表面完整
+- 渲染只消费 **只读** `SessionSnapshot`（经 runtime.GetState）
+- **Agent 路径**只上送 runtime；**呈现路径**只经 `nextpas.core.tui`
+- **禁止**直访 workspace / provider HTTP；**禁止**自造第二套 TUI 内核
+- Phase6 面：代码高性能渲染、**完整 slash**、**会话 picker**；通用缺口 **反哺** core.tui
+
+## 前置条件
+
+- 编译工具链可用
+- `nextpas.core.tui` 桩（或假终端后端）可用
+- `session` / `runtime` 桩：`GetState`、`RunTurn*` / `Cancel`、`ListSessions`（picker）
+- 无真实 PTY 依赖亦可：用虚拟帧缓冲后端
+- 已读 CONTRACT（含 D27）与 ARCH §5–§7
+
+---
+
+## 1. 编译测试
+
+**TC-COMPILE-001**：tui 模块编译
+
+| 输入 | 预期 |
+|------|------|
+| 编译 `code888.tui.*` | 成功 |
+
+**TC-COMPILE-002**：公开符号
+
+| 输入 | 预期 |
+|------|------|
+| `TuiEvent`、`TuiCommand`、`RunTui`、`RenderSnapshot` | 可解析；与 CONTRACT 一致 |
+
+**TC-COMPILE-003**：`TuiEvent` 枚举成员（D27）
+
+| 输入 | 预期 |
+|------|------|
+| 枚举集合 | 含 KeyPress、CommandInput、RenderState；**以及** SessionPick、CancelRequest（或 CONTRACT 等价名） |
+
+**TC-COMPILE-004**：强制依赖 core.tui
+
+| 输入 | 预期 |
+|------|------|
+| `uses` / 链接 | 存在 `nextpas.core.tui`（或项目等价门面）；缺则编译/门测失败 |
+
+**TC-COMPILE-005**：无 workspace uses
+
+| 输入 | 预期 |
+|------|------|
+| 静态检查 | 无 `code888.workspace` 业务依赖 |
+
+---
+
+## 2. 核心功能测试
+
+**TC-FUNC-001**：`RenderSnapshot` 基本绘制
+
+| 输入 | 预期 |
+|------|------|
+| 含 1 条 user 文本消息的快照 | 帧缓冲/桩输出含该文本；调用 core.tui 绘制 API |
+
+**TC-FUNC-002**：渲染 Assistant + thinking Part
+
+| 输入 | 预期 |
+|------|------|
+| parts 含 thinking | 可区分展示或折叠策略稳定；不崩溃 |
+
+**TC-FUNC-003**：状态栏反映 `AgentState`
+
+| 输入 | 预期 |
+|------|------|
+| `state=Inferring` 的快照 | UI 状态区显示 Inferring（或约定文案） |
+
+**TC-FUNC-004**：Budget 摘要展示
+
+| 输入 | 预期 |
+|------|------|
+| snapshot.budget 有剩余量 | 状态区可见 token/工具剩余（格式自定） |
+
+**TC-FUNC-005**：解析 `TuiCommand` send
+
+| 输入 | 预期 |
+|------|------|
+| 输入行 `"hello"` 发送 | `op` 表示 send（或约定名），args 含文本 |
+
+**TC-FUNC-006**：解析 cancel 命令
+
+| 输入 | 预期 |
+|------|------|
+| `"/cancel"` | `TuiCommand.op` 映射 cancel；runtime 桩 `Cancel` 被调 |
+
+**TC-FUNC-007**：`RunTui` 收到 quit 退出
+
+| 输入 | 预期 |
+|------|------|
+| 注入 quit 命令事件 | `RunTui` 返回；终端恢复桩被调用 |
+
+**TC-FUNC-008**：`RenderState` 触发重绘
+
+| 输入 | 预期 |
+|------|------|
+| 推送 `RenderState` | 再次 `GetState` + `RenderSnapshot`；绘制次数 +1 |
+
+**TC-FUNC-009**：逻辑根只读展示
+
+| 输入 | 预期 |
+|------|------|
+| `snapshot.root` 有值 | 展示；无 chdir 调用 |
+
+**TC-FUNC-010**：KeyPress 进入编辑缓冲
+
+| 输入 | 预期 |
+|------|------|
+| 可打印字符序列 | 输入区反映内容；未发送前 runtime 不 RunTurn |
+
+---
+
+## 3. 边界测试
+
+**TC-EDGE-001**：空消息轨快照
+
+| 输入 | 预期 |
+|------|------|
+| `messages=[]` | 稳定空态 UI；不崩溃 |
+
+**TC-EDGE-002**：超长单行消息
+
+| 输入 | 预期 |
+|------|------|
+| 极长 text | 折行或截断策略明确；不撑爆布局不变式 |
+
+**TC-EDGE-003**：未知斜杠命令
+
+| 输入 | 预期 |
+|------|------|
+| `"/not-a-cmd"` | 友好错误提示；不上送危险 op；不崩溃 |
+
+**TC-EDGE-004**：空 CommandInput
+
+| 输入 | 预期 |
+|------|------|
+| 空字符串确认 | 忽略或提示；不调用 RunTurn |
+
+**TC-EDGE-005**：快速连续 RenderState
+
+| 输入 | 预期 |
+|------|------|
+| 连续 N 次 | 可合并绘制但最终与最新快照一致；无数据竞争写 session |
+
+**TC-EDGE-006**：终端尺寸为 0/极小（桩）
+
+| 输入 | 预期 |
+|------|------|
+| rows/cols 极小 | 降级布局或最小安全绘制；不 AV |
+
+**TC-EDGE-007**：快照 state=Failed
+
+| 输入 | 预期 |
+|------|------|
+| Failed 快照 | 错误态可见；仍可 quit |
+
+---
+
+## 4. 错误 / 不变量 / 依赖
+
+### 4.1 错误
+
+**TC-ERR-001**：runtime 上送失败
+
+| 输入 | 预期 |
+|------|------|
+| runtime 桩返回错误 | UI 显示错误；会话不经 tui 直接改 messages |
+
+**TC-ERR-002**：core.tui 绘制失败
+
+| 输入 | 预期 |
+|------|------|
+| 绘制 API 返回错误 | 可降级/退出码路径明确；不吞掉导致静默死循环无说明 |
+
+**TC-ERR-003**：GetState 失败
+
+| 输入 | 预期 |
+|------|------|
+| 快照桩失败 | 错误提示；不渲染陈旧可变引用当真理 |
+
+### 4.2 不变量
+
+**TC-INV-001**：必须使用 core.tui
+
+| 验证方式 | 预期 |
+|----------|------|
+| 调用计数 / 源审 | 所有绘制经门面；无散落 raw CSI 主路径 |
+
+**TC-INV-002**：禁止直访 workspace
+
+| 验证方式 | 预期 |
+|----------|------|
+| uses + 符号 | 无 git/worktree/permission 业务调用 |
+
+**TC-INV-003**：快照不可变消费
+
+| 输入 | 预期 |
+|------|------|
+| Render 后修改 session 桩 | 已取快照内容不受影响；无写回 API |
+
+**TC-INV-004**：不执行 agent 语义
+
+| 验证方式 | 预期 |
+|----------|------|
+| 符号表 | 无 ExecuteTool、无 provider HTTP、无 Budget 扣减函数 |
+
+**TC-INV-005**：Cancel 不上送删树
+
+| 输入 | 预期 |
+|------|------|
+| `/cancel` | 仅 Cancel 语义；无 RemoveWorktree 直达 |
+
+**TC-INV-006**：Agent 路径不持有可写 Session（D21/D27）
+
+| 验证方式 | 预期 |
+|----------|------|
+| API / 源审 | Turn 中无 `Session.messages` 写回；发令经 runtime |
+
+**TC-INV-007**：无第二套 TUI 内核（D27）
+
+| 验证方式 | 预期 |
+|----------|------|
+| 源树审查 | 无平行 term/widget 框架作为正式绘制主路径；正式绘制经 core.tui |
+
+### 4.3 依赖
+
+**TC-DEP-001**：core.tui 依赖存在
+
+| 验证方式 | 预期 |
+|----------|------|
+| 模块图 | 与 D10 / D27 / registry 一致 |
+
+**TC-DEP-002**：无 provider/tools 直接依赖
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | 命令只到 runtime |
+
+**TC-DEP-003**：与 server 无编译期环依赖
+
+| 验证方式 | 预期 |
+|----------|------|
+| uses 图 | tui 不 uses server；server 不 uses tui |
+
+**TC-DEP-004**：反哺边界（D27 强制）
+
+| 验证方式 | 预期 |
+|----------|------|
+| 设计审查 | 通用输入/代码视图/虚拟列表缺口记入 core.tui 反哺候选，而非仅 code888 私货长期分叉 |
+
+**TC-DEP-005**：无 nextpas.core.http 在 tui
+
+| 验证方式 | 预期 |
+|----------|------|
+| uses | tui 不直连 HTTP/LLM |
+
+---
+
+## 5. D27 产品面与性能门
+
+**TC-D27-001**：完整 slash 最小集可解析
+
+| 输入 | 预期 |
+|------|------|
+| `/help` `/cancel` `/new` 及 load/resume/continue/compact/退出（CONTRACT 表） | 均映射为 `TuiCommand` 且上送 runtime/session 语义；未知 slash 有帮助/错误，不崩溃 |
+
+**TC-D27-002**：会话列表 picker
+
+| 输入 | 预期 |
+|------|------|
+| `ListSessions` 返回 ≥2 条 meta | picker 展示；选择触发 load/bind 命令；**不**手写扫盘绕过 session API |
+
+**TC-D27-003**：picker 空列表
+
+| 输入 | 预期 |
+|------|------|
+| 无会话 | 明确空态 UI；不假装选中 |
+
+**TC-D27-004**：代码 Part 高性能渲染路径
+
+| 输入 | 预期 |
+|------|------|
+| Snapshot 含大段 `text` 代码围栏或 code 语义 Part | 经 **core.tui** 代码/视图 API（或文档化的 code view）；主路径无逐字符慢路径作为唯一实现 |
+
+**TC-D27-005**：长会话滚动压力（文档/桩级）
+
+| 输入 | 预期 |
+|------|------|
+| N≥500 条消息假快照 | Render 可完成或可虚拟化；不 OOM 门测阈值内；失败则记 core.tui 反哺项 |
+
+**TC-D27-006**：编辑器向输入（多行/光标）
+
+| 输入 | 预期 |
+|------|------|
+| 多行编辑、光标移动（桩） | 能力落在 core.tui 输入/editor 抽象；code888 只做提交为 `RunTurnText/Message` |
+
+**TC-D27-007**：流式刷新不解析 provider SSE
+
+| 输入 | 预期 |
+|------|------|
+| Inferring 期间多次 GetState | UI 更新；tui **无** SSE/HTTP 解析代码 |
+
+**TC-D27-008**：slash 不执行工具/git
+
+| 输入 | 预期 |
+|------|------|
+| `/` 任意已实现 slash | 无 ExecuteTool、无 git 直调 |
+
+---
+
+## 测试矩阵
+
+| 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
+|----------|--------------|--------|--------|
+| 编译测试 | TC-COMPILE | 5 | P0 |
+| 核心功能 | TC-FUNC | 10 | P0 |
+| 边界测试 | TC-EDGE | 7 | P1 |
+| 错误契约 | TC-ERR | 3 | P0 |
+| 不变量 | TC-INV | 7 | P0 |
+| 依赖约束 | TC-DEP | 5 | P1 |
+| D27 产品/性能 | TC-D27 | 8 | P0/P1 |
+| **合计** | — | **45** | — |
+
+### 覆盖对照（CONTRACT / ARCHITECTURE / D27）
+
+| 来源条款 | 覆盖用例 |
+|----------|----------|
+| CONTRACT §2 `TuiEvent` / `TuiCommand` | TC-COMPILE-002/003, TC-FUNC-005/006/010, TC-D27-001 |
+| CONTRACT §3 `RunTui` / `RenderSnapshot` | TC-FUNC-001..004/007/008, TC-EDGE-001 |
+| CONTRACT §4 Phase6 slash/picker | TC-D27-001..003 |
+| CONTRACT §5 性能与反哺 | TC-D27-004..006, TC-DEP-004, TC-INV-007 |
+| CONTRACT 不变量 core.tui / 禁 workspace | TC-COMPILE-004/005, TC-INV-001/002, TC-DEP-001/005 |
+| CONTRACT Agent 只经 runtime | TC-INV-006, TC-DEP-002, TC-D27-007/008 |
+| ARCH §4 数据流 / 时序 | TC-FUNC-008/010, TC-EDGE-005 |
+| ARCH §5 邻模块 | TC-DEP-002/003, TC-FUNC-006 |
+| ARCH §7 快照只读 / Cancel | TC-INV-003/005, TC-ERR-001 |
+| **D10 / D16 / D21 / D27** | TC-INV-001/005/006/007, TC-D27-*, TC-DEP-004/005 |
+| **DESIGN-FROM-GROK** 三区 / Dispatch 无 IO / slash 表 / picker | TC-D27-001..003, TC-INV-006, 架构审查 |
+
+---
+
+本文件作为 tui 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段；D27 产品面可与 Phase 6 实现同步达标（建议 P6a→P6b，见 DESIGN-FROM-GROK §5）。

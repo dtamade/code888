@@ -1,0 +1,294 @@
+# focused-gate.md
+
+> code888/runtime — 单元门测试（Phase 0）
+
+## 目标
+
+验证 Agent 状态机（`AgentState`）的合法转移、非法跳跃拒绝、Cancel 语义、`PausedWorkspace` 恢复、`GetState` 只读性，以及 `RunTurn` 不做 IO 的边界。确保 runtime 正确实现「显式 FSM + 只发命令」核心原则（D1 / D15 / D16）。
+
+参考契约：
+
+- [CONTRACT.md](../CONTRACT.md)
+- [ARCHITECTURE.md](../ARCHITECTURE.md)
+- [../design-conventions.md](../../design-conventions.md)（D1 / D15 / D16）
+
+本门确保：
+
+- `AgentState` 全变体可编译；正向路径不可跳跃
+- `RunTurn` / `Cancel` / `GetState` 语义与 CONTRACT §3 一致
+- Cancel Agent ≠ 丢树；Cancel Workspace ≠ 丢 Agent
+- runtime **只发** `WorkspaceCommand`，不 chdir / 不直接 git / 不做文件 IO
+
+## 前置条件
+
+- 编译工具链可用（FPC / 项目约定编译器）
+- 依赖模块（session / protocol / workspace / provider / tools / permission）桩函数可用
+- 测试环境隔离：不依赖真实文件系统或 git 仓库
+- 已阅读 `CONTRACT.md` §2–§5 与 `ARCHITECTURE.md` §6–§7
+
+---
+
+## 1. 编译测试
+
+**TC-COMPILE-001**：runtime 模块独立编译
+
+| 输入 | 预期 |
+|------|------|
+| 编译 `code888.runtime.*`（或等价 unit） | 编译成功，无错误 |
+
+**TC-COMPILE-002**：依赖检查
+
+| 输入 | 预期 |
+|------|------|
+| 移除 `uses code888.protocol`（或实现所依赖的 session/workspace 契约 unit） | 编译失败，报未定义符号 |
+
+**TC-COMPILE-003**：`AgentState` 枚举完整性
+
+| 输入 | 预期 |
+|------|------|
+| 检查 `AgentState` / `TAgentState` 枚举 | 包含 Idle、Preparing、Inferring、ToolPending、Authorizing、Executing、Observing、Completing、Cancelled、Failed、PausedWorkspace 全部变体（CONTRACT §2） |
+
+---
+
+## 2. 核心功能测试
+
+### 2.1 状态机合法转移
+
+**TC-FUNC-001**：正常 Turn 主路径
+
+| 输入 | 预期 |
+|------|------|
+| 从 Idle 调用 `RunTurn()`，无工具调用 | Idle → Preparing → Inferring → Completing → Idle（或经 Observing 后 Completing，以实现为准的无工具捷径须仍禁止跳过 Preparing） |
+
+**TC-FUNC-002**：含工具调用的完整正向路径
+
+| 输入 | 预期 |
+|------|------|
+| Provider 返回 tool_use | 出现 Inferring → ToolPending → Authorizing → Executing → Observing；顺序不可乱 |
+
+**TC-FUNC-003**：Observing 回环 Inferring（多轮工具）
+
+| 输入 | 预期 |
+|------|------|
+| Observing 后仍有待处理 tool_use / 需继续推理 | state 回到 Inferring，再进入下一轮工具路径 |
+
+**TC-FUNC-004**：Completing 转 Idle
+
+| 输入 | 预期 |
+|------|------|
+| Turn 正常完成 | Completing 之后 state = Idle |
+
+### 2.2 Cancel 语义
+
+**TC-FUNC-005**：Cancel 标记 Cancelled
+
+| 输入 | 预期 |
+|------|------|
+| 任意 in-flight 状态调用 `Cancel()` | state = Cancelled；释放 in-flight 资源（Provider 流 / 工具执行句柄等桩被取消） |
+
+**TC-FUNC-006**：Cancel 后可再开 Turn
+
+| 输入 | 预期 |
+|------|------|
+| `Cancel()` 后再次 `RunTurn()` | 状态机可从合法入口继续（经 Idle 或等价恢复），不残留半开执行上下文 |
+
+### 2.3 PausedWorkspace
+
+**TC-FUNC-007**：Workspace 突变进入 PausedWorkspace
+
+| 输入 | 预期 |
+|------|------|
+| 推理中收到 worktree 切换 / `WorktreeOpFailed` 等突变事件 | state = PausedWorkspace |
+
+**TC-FUNC-008**：PausedWorkspace 恢复
+
+| 输入 | 预期 |
+|------|------|
+| 突变消除后恢复 | state 回到 Idle 或 Inferring（CONTRACT §4.5） |
+
+### 2.4 GetState
+
+**TC-FUNC-009**：GetState 返回只读快照
+
+| 输入 | 预期 |
+|------|------|
+| `snapshot := GetState()` | 返回 `SessionSnapshot`；对 snapshot.messages（或等价字段）的写操作不可回写 runtime 内部状态 |
+
+**TC-FUNC-010**：GetState 不暴露物理 worktree 路径
+
+| 输入 | 预期 |
+|------|------|
+| 检查 snapshot 根路径字段 | 仅逻辑根语义；不持有 worktree 物理路径作为可写 cwd |
+
+---
+
+## 3. 边界测试
+
+**TC-EDGE-001**：禁止跳过 Preparing 直接 Inferring
+
+| 输入 | 预期 |
+|------|------|
+| 测试夹具尝试 Idle → Inferring（绕过 Preparing） | 状态机拒绝或报非法转移 |
+
+**TC-EDGE-002**：禁止 Inferring 直接 Executing（跳过 ToolPending/Authorizing）
+
+| 输入 | 预期 |
+|------|------|
+| 夹具强制 Inferring → Executing | 拒绝；必须经 ToolPending → Authorizing（CONTRACT §4.1） |
+
+**TC-EDGE-003**：禁止 ToolPending 直接 Executing
+
+| 输入 | 预期 |
+|------|------|
+| 夹具 ToolPending → Executing | 拒绝；必须经 Authorizing |
+
+**TC-EDGE-004**：无工具时 Inferring → Completing 合法
+
+| 输入 | 预期 |
+|------|------|
+| Provider 仅返回 text，无 tool_use | 允许进入 Completing，不强制走工具路径 |
+
+**TC-EDGE-005**：Authorizing 拒绝后的回落
+
+| 输入 | 预期 |
+|------|------|
+| Permission 裁决 deny | 不进入 Executing；记录拒绝结果（tool_result / 错误）并经 Observing 或等价路径继续，不崩溃 |
+
+**TC-EDGE-006**：Failed 可回到 Idle
+
+| 输入 | 预期 |
+|------|------|
+| 不可恢复错误进入 Failed 后复位 | 允许回到 Idle，供下一 Turn |
+
+---
+
+## 4. 错误处理测试
+
+**TC-ERR-001**：ToolResult.error 含阶段 Executing
+
+| 输入 | 预期 |
+|------|------|
+| 工具执行失败 | `ToolResult.error` 含 `Executing`（或 `[Executing]` 前缀），满足 CONTRACT §5 |
+
+**TC-ERR-002**：阶段 Authorizing / Inferring 可表达
+
+| 输入 | 预期 |
+|------|------|
+| 授权失败 / 推理失败 | error 可含 `Authorizing` 或 `Inferring`；规范样例不得为无阶段纯自然语言 |
+
+**TC-ERR-003**：WorkspaceOpFailed 含恢复建议
+
+| 输入 | 预期 |
+|------|------|
+| Workspace 操作失败导致暂停 | 错误/事件携带操作名与恢复建议（CONTRACT §5） |
+
+**TC-ERR-004**：Cancel 不做自动 Apply/Remove
+
+| 输入 | 预期 |
+|------|------|
+| `Cancel()` | 不自动发出 Apply / RemoveWorktree；仅标记 Cancelled 与释放 in-flight |
+
+---
+
+## 5. 不变量测试
+
+**TC-INV-001**：正向工具路径不可跳跃
+
+| 验证方式 | 预期 |
+|----------|------|
+| 枚举合法邻接表 + 夹具 | Inferring → ToolPending → Authorizing → Executing 只能顺序推进（CONTRACT §4.1） |
+
+**TC-INV-002**：Cancel Agent ≠ 丢树
+
+| 输入 | 预期 |
+|------|------|
+| `Cancel()` 后查询 workspace / session 桩 | worktree 绑定与 session 仍在（D16 / CONTRACT §4.4） |
+
+**TC-INV-003**：Cancel Workspace ≠ 丢 Agent
+
+| 输入 | 预期 |
+|------|------|
+| 仅取消 workspace 操作 | Agent 状态机不被强制销毁；可进入 PausedWorkspace 或保持可恢复 |
+
+**TC-INV-004**：Agent 只看逻辑根
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码/行为审查 | runtime 不 chdir；路径语义经逻辑根 + WorkspaceCommand（CONTRACT §4.3） |
+
+**TC-INV-005**：只发 WorkspaceCommand
+
+| 验证方式 | 预期 |
+|----------|------|
+| 交互记录 | 与 workspace 的变更路径仅 `WorkspaceCommand`，无直接 libgit2 / 文件系统 API |
+
+**TC-INV-006**：GetState 只读
+
+| 输入 | 预期 |
+|------|------|
+| 修改 GetState 返回值 | 不影响后续 `GetState()` 与内部 FSM（ARCHITECTURE §7.3） |
+
+---
+
+## 6. 依赖约束测试
+
+**TC-DEP-001**：无直接文件系统 IO
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | runtime 单元无业务文件读写 / AssignFile 作为 RunTurn 职责 |
+
+**TC-DEP-002**：无直接 git / chdir
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | 无 libgit2、无 chdir；worktree 变更只发命令 |
+
+**TC-DEP-003**：允许依赖方向（含禁 core.http）
+
+| 验证方式 | 预期 |
+|----------|------|
+| module-registry + uses | 允许 protocol + workspace（及经其的 permission/tools/provider **接口**）；**禁止** runtime 直接 `uses` nextpas.core.**fs / git / http / tui**；LLM 只经 `TLLMProvider`（D18） |
+
+**TC-DEP-004**：状态机逻辑不散落
+
+| 验证方式 | 预期 |
+|----------|------|
+| 设计/符号审查 | AgentState 推进逻辑集中在 runtime；tools/workspace 不私自改 AgentState |
+
+---
+
+## 测试矩阵
+
+| 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
+|----------|--------------|--------|--------|
+| 编译测试 | TC-COMPILE | 3 | P0 |
+| 核心功能 | TC-FUNC | 10 | P0 |
+| 边界测试 | TC-EDGE | 6 | P1 |
+| 错误处理 | TC-ERR | 4 | P0 |
+| 不变量 | TC-INV | 6 | P0 |
+| 依赖约束 | TC-DEP | 4 | P1 |
+| **合计** | — | **33** | — |
+
+### 覆盖对照（CONTRACT / ARCHITECTURE）
+
+| 来源条款 | 覆盖用例 |
+|----------|----------|
+| CONTRACT §2 `AgentState` 全变体 | TC-COMPILE-003, TC-FUNC-001..008, TC-EDGE-006 |
+| CONTRACT §3 `RunTurn` / `Cancel` / `GetState` | TC-FUNC-001..010, TC-ERR-004 |
+| CONTRACT §4.1 不可跳跃 | TC-FUNC-002, TC-EDGE-001..003, TC-INV-001 |
+| CONTRACT §4.3 逻辑根 / 不 chdir | TC-INV-004, TC-DEP-002, TC-FUNC-010 |
+| CONTRACT §4.4 Cancel ≠ 丢树 | TC-FUNC-005/006, TC-INV-002/003, TC-ERR-004 |
+| CONTRACT §4.5 PausedWorkspace 可恢复 | TC-FUNC-007/008 |
+| CONTRACT §5 错误含阶段 / 恢复建议 | TC-ERR-001..003 |
+| ARCHITECTURE §4 Turn 数据流 | TC-FUNC-001..004, TC-EDGE-004/005 |
+| ARCHITECTURE §6 状态图 | TC-FUNC-*, TC-EDGE-*, TC-INV-001 |
+| ARCHITECTURE §7.2 只发命令 / 不做 IO | TC-INV-005, TC-DEP-001..003 |
+| ARCHITECTURE §7.3 GetState 只读 | TC-FUNC-009/010, TC-INV-006 |
+| D1 显式 FSM / D15 / D16 | TC-INV-001..005, TC-DEP-004 |
+| **D21** BindSession / RunTurnText·Message / 深快照 / Cancel 不删盘 | TC-FUNC-001..010, TC-INV-002/003/006 |
+| **D18** 不直连 http；只经 TLLMProvider | **TC-DEP-003**（禁 core.http） |
+
+---
+
+本文件作为 runtime 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。

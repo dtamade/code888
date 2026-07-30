@@ -1,0 +1,131 @@
+# tui CONTRACT.md
+
+> code888/tui — TUI 界面契约（Phase 0 / Phase 6 目标面）  
+> 决策 **D10 / D21 / D27**；实现只认 **`nextpas.core.tui` + runtime**。  
+> 三区/slash 等产品骨架以本 CONTRACT 为准；[`DESIGN-FROM-GROK.md`](./DESIGN-FROM-GROK.md) 仅为可选 UX 附录（非依赖）。
+## 1. 模块职责
+
+提供终端用户界面：**高性能**会话渲染（含代码高亮/大缓冲）、输入与编辑器向能力、slash 命令、会话列表 picker、状态显示。
+
+双路径（D27）：
+
+| 路径 | 职责 | 禁止 |
+|------|------|------|
+| **Agent 路径** | 只经 **runtime**：`GetState` 渲染、`RunTurn*` / `Cancel` / 会话旗标语义 | 直接改 `Session.messages`；直连 workspace/git/http |
+| **呈现路径** | 只经 **`nextpas.core.tui`** 门面做布局、控件、代码视图、编辑缓冲、重绘 | 自造第二套 TUI 框架；绕过 core 直操 termios 作为正式路径 |
+
+**性能目标（产品意图，D27）**：代码块渲染、长会话滚动、编辑器向交互（光标/选区/多行编辑）须可接受；缺口优先 **增强 nextpas.core.tui 并反哺**，再在 code888.tui 做薄适配。
+
+## 2. 公开类型
+
+```pascal
+type TuiEvent = (
+  teKeyPress,
+  teCommandInput,   // 含 slash 解析前的原始行
+  teRenderState,
+  teSessionPick,    // 会话列表选择
+  teCancelRequest
+);
+
+type TuiCommand = record
+  op   : string      // 如 turn.run | turn.cancel | session.new | session.load | slash.*
+  args : JSONValue
+end;
+```
+
+Slash 与 picker 的具体 op 名可在实现期表化；**必须**最终落到 runtime/session API，不在 TUI 内执行工具或 git。
+
+## 3. 核心函数契约
+
+```pascal
+// 推荐：绑定 runtime，而非可变 Session
+procedure RunTui(rt: /* Runtime 句柄或接口 */);
+  // 事件循环：读输入 → TuiCommand → runtime
+  // 渲染：GetState 深快照 + 可选流式局部刷新策略（见 §5）
+
+procedure RenderSnapshot(const snapshot: SessionSnapshot);
+  // 纯呈现；可调用 core.tui 的 code view / markdown / list
+  // 不得写 Session / 不得发 HTTP
+```
+
+遗留签名 `RunTui(session: Session)` 若保留，语义为 **只读展示 + 外部已 Bind 的 runtime**；**禁止** TUI 在 Turn 中持有可写 Session 所有权（D21）。
+
+## 4. Phase 6 产品面（D27 冻结 · code888 自有）
+
+**信息架构**必须具备三带（产品决策，不依赖任何外部仓）：
+
+1. **Scrollback** — 对话块流（User / Assistant / Thinking / Tool / System），可滚动  
+2. **Status** — state / budget / session / 逻辑根  
+3. **Composer** — 多行输入 + `/` slash 菜单  
+
+可选 UX 展开（块类型、键位、parity 灵感）：[`DESIGN-FROM-GROK.md`](./DESIGN-FROM-GROK.md) — **非必读、非开工门槛**。
+
+### 4.1 必达
+
+| 能力 | 说明 | 实现落点 |
+|------|------|----------|
+| 三区布局 | Scrollback + Status + Composer | code888.tui 布局 + **core.tui** |
+| 消息/块投影 | Snapshot → ScrollbackEntry；代码 **高性能** | core.tui 代码/列表视图 |
+| 输入 / 编辑 | 多行；光标/选区尽量 **core.tui** | core.tui Input/Editor |
+| 流式刷新 | 按需 GetState；**不**解析 SSE | runtime 快照 |
+| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/…（表可实现期扩展） | → `TuiCommand` → runtime/session |
+| **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API |
+| Dispatch 模型 | Action → 同步 UI 状态 + Effects；Effect 才调 runtime | 可单测、无 IO |
+
+实现可分 **P6a→P6b→P6c**；**目标面以本表 + 本 CONTRACT 为准**。
+
+### 4.2 明确后移（非 Phase 6 阻塞）
+
+- Vim mode 全套（可配置预留）  
+- `@` 文件引用、外部编辑器  
+- 完整 IDE 级 LSP 内嵌编辑器  
+- 图形 diff（可先纯文本 / core DiffView）  
+- 插件/skills 动态 slash、计费等专有能力  
+- 可选附录 DESIGN 中的「超越」项  
+
+## 5. 性能与反哺（D27 核心）
+
+1. **唯一 UI 工具包**：正式路径 `uses nextpas.core.tui`（及文档化的子 unit）。  
+2. **发现通用缺口**（虚拟列表、syntax highlight、editor buffer、增量重绘、IME…）：  
+   - 先在 **nextPas/core** 设计/实现（读 core AGENTS + design-conventions）  
+   - code888.tui **只保留 agent 语义粘合**（Snapshot → 视图模型、slash → TuiCommand）  
+3. **禁止**在 code888 内复制一套通用 TUI/编辑器内核「以后再反哺」。  
+4. 大代码块：优先 core 侧可测的渲染路径；门测可用假 Snapshot 压测行数（实现期）。
+
+## 6. 不变量
+
+1. TUI 必须使用 `nextpas.core.tui` 门面（D10 / D27）  
+2. TUI **不得**直接访问 workspace / git / provider HTTP  
+3. Agent 写路径只经 runtime（D21）  
+4. 通用呈现/编辑能力缺口 **必须反哺** core.tui（D3 / D27）  
+5. 改前读本 CONTRACT  
+
+## 7. 错误与取消
+
+- UI 取消 → `runtime.Cancel`（不删会话目录）  
+- 渲染失败不得腐蚀 Session；可降级纯文本  
+- picker load 失败：展示错误，退出码由 cli 包装时遵循 D23  
+
+## 8. 开发契约
+
+- 补丁不跨模块塞 agent 逻辑  
+- 新增 slash：先改本 CONTRACT 或附属 slash 表，再实现  
+- 反哺 PR 与 code888 粘合 PR **分开**（见 nextpas-core-bridge）  
+
+## 9. 相关文档
+
+| 文档 | 说明 |
+|------|------|
+| [README.md](README.md) / [ARCHITECTURE.md](ARCHITECTURE.md) | 导航与数据流 |
+| [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | D21 |
+| [../session/CONTRACT.md](../session/CONTRACT.md) | D19 列表/快照 |
+| [../cli/CONTRACT.md](../cli/CONTRACT.md) | 启动 tui 子命令（实现期） |
+| [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | 反哺 |
+| [../reference-codebases.md](../reference-codebases.md) | 可选灵感附录（非依赖） |
+| [../design-conventions.md](../design-conventions.md) | **§0 公理 + D27** |
+| [DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md) | 可选 UX 附录（非依赖） |
+| [../plans/core-tui-gap.md](../plans/core-tui-gap.md) | core.tui 缺口与反哺 |
+
+---
+
+本文件作为 tui 层稳定契约。

@@ -1,0 +1,267 @@
+# focused-gate.md
+
+> code888/server — 单元门测试（Phase 0）
+
+## 目标
+
+验证 [CONTRACT.md](../CONTRACT.md) 公开表面与 [ARCHITECTURE.md](../ARCHITECTURE.md) 边界：
+
+- `StartLspServer` / `ServerCommand` / `ServerEvent` 可编译、可路由
+- stdio 与非 stdio 路径可区分
+- **只翻译请求为 runtime 命令**，不执行 agent 语义、不直访 git/workspace
+- 握手、关闭、错误映射与依赖方向可测
+
+## 前置条件
+
+- 编译工具链可用（FPC / 项目约定）
+- `runtime` / `protocol` 桩可用（Submit 命令、假 Event）
+- 测试隔离：不启真实 VSCode、不绑特权端口、不访问真实 git
+- 已读 CONTRACT 全文与 ARCHITECTURE §5–§7
+
+---
+
+## 1. 编译测试
+
+**TC-COMPILE-001**：server 模块独立编译
+
+| 输入 | 预期 |
+|------|------|
+| 编译 `code888.server.*` | 成功；无强制链接 workspace/git 实现 |
+
+**TC-COMPILE-002**：公开类型符号
+
+| 输入 | 预期 |
+|------|------|
+| 引用 `ServerCommand`、`ServerEvent`、`StartLspServer` | 均可解析；字段与 CONTRACT 一致 |
+
+**TC-COMPILE-003**：无上层业务 uses 泄漏
+
+| 输入 | 预期 |
+|------|------|
+| 静态检查 `uses` | 无 `code888.workspace` / `tools` / `hooks` 业务 unit 作为必选依赖 |
+
+**TC-COMPILE-004**：允许依赖存在
+
+| 输入 | 预期 |
+|------|------|
+| 依赖图 | 允许 `protocol`、`runtime`（及 core json/process）；与 module-registry 一致 |
+
+---
+
+## 2. 核心功能测试
+
+**TC-FUNC-001**：`StartLspServer(True)` 进入 stdio 路径
+
+| 输入 | 预期 |
+|------|------|
+| `StartLspServer(True)` + 桩传输 | 打开 stdin/stdout 路径；不监听 TCP |
+
+**TC-FUNC-002**：`StartLspServer(False)` 进入非 stdio 路径
+
+| 输入 | 预期 |
+|------|------|
+| `StartLspServer(False)` + 桩 | 走 socket/listen 分支（端口由配置/参数桩提供） |
+
+**TC-FUNC-003**：构造 `ServerCommand`
+
+| 输入 | 预期 |
+|------|------|
+| `method='initialize'`, `params={}` | 记录合法；可交给路由 |
+
+**TC-FUNC-004**：构造 `ServerEvent`
+
+| 输入 | 预期 |
+|------|------|
+| `notification='code888/progress'`, `params` 含百分比 | 可序列化为 JSON-RPC notification 形状 |
+
+**TC-FUNC-005**：method 路由到 runtime 桩
+
+| 输入 | 预期 |
+|------|------|
+| 入站业务 method | 产生恰好一次 `ServerCommand` 投递；runtime 桩被调用 |
+
+**TC-FUNC-006**：runtime 事件包装为 `ServerEvent`
+
+| 输入 | 预期 |
+|------|------|
+| 桩推送进度事实 | server 发出对应 notification；不改写事实语义 |
+
+**TC-FUNC-007**：initialize → initialized 握手
+
+| 输入 | 预期 |
+|------|------|
+| 标准握手序列 | 进入 Ready；此前业务 method 被拒绝或排队策略符合 ARCH |
+
+**TC-FUNC-008**：shutdown + exit 有序关闭
+
+| 输入 | 预期 |
+|------|------|
+| `shutdown` 后 `exit` | 停止接受新业务；传输关闭；无悬挂桩调用 |
+
+**TC-FUNC-009**：cli 委托入口兼容
+
+| 输入 | 预期 |
+|------|------|
+| 模拟 `DispatchServerLsp(--stdio)` | 最终调用 `StartLspServer(True)` |
+
+---
+
+## 3. 边界测试
+
+**TC-EDGE-001**：未知 method
+
+| 输入 | 预期 |
+|------|------|
+| `method='code888/noSuchMethod'` | JSON-RPC method not found（或项目约定错误码）；不崩溃；不调用 agent 业务桩 |
+
+**TC-EDGE-002**：非法 JSON 帧
+
+| 输入 | 预期 |
+|------|------|
+| 截断/非 JSON 输入 | 错误响应或断开；进程不未定义行为 |
+
+**TC-EDGE-003**：`params` 为 null / 缺省
+
+| 输入 | 预期 |
+|------|------|
+| `params=null` | 可表示；handler 返回合法错误或默认，不 AV |
+
+**TC-EDGE-004**：超大 params（模拟）
+
+| 输入 | 预期 |
+|------|------|
+| 很大的 JSONValue | 可拒绝或流式限制；server 不在本地执行 agent |
+
+**TC-EDGE-005**：Ready 前业务请求
+
+| 输入 | 预期 |
+|------|------|
+| 未 initialized 即发业务 method | 按 LSP 约定拒绝；不投递 RunTurn 语义 |
+
+**TC-EDGE-006**：重复 `shutdown`
+
+| 输入 | 预期 |
+|------|------|
+| 连续两次 shutdown | 幂等或第二次合法错误；不崩溃 |
+
+**TC-EDGE-007**：多通知连发
+
+| 输入 | 预期 |
+|------|------|
+| 连续 N 个 `ServerEvent` | 顺序保留（FIFO）；不丢不重排（与会话事件有序对齐） |
+
+---
+
+## 4. 错误 / 不变量 / 依赖
+
+### 4.1 错误契约
+
+**TC-ERR-001**：runtime 失败映射为 JSON-RPC error
+
+| 输入 | 预期 |
+|------|------|
+| runtime 桩返回失败 | 客户端收到 error；message 可读；无密钥明文 |
+
+**TC-ERR-002**：传输层读写失败
+
+| 输入 | 预期 |
+|------|------|
+| 桩模拟 broken pipe | 进入 Failed/Exited；资源释放 |
+
+**TC-ERR-003**：握手参数非法
+
+| 输入 | 预期 |
+|------|------|
+| `initialize` 缺必需字段 | 错误响应；不进入 Ready |
+
+### 4.2 不变量
+
+**TC-INV-001**：不执行 agent 语义
+
+| 验证方式 | 预期 |
+|----------|------|
+| 符号/源审 + 桩计数 | server 无 `ExecuteTool`、无直接 `AppendMessage`、无 git API |
+
+**TC-INV-002**：不直访 workspace
+
+| 验证方式 | 预期 |
+|----------|------|
+| uses / 调用图 | 无 workspace command 直发；仅经 runtime |
+
+**TC-INV-003**：不持有会话真相源
+
+| 输入 | 预期 |
+|------|------|
+| 投递命令后改 session 桩 | server 无第二份 messages 权威拷贝被当作写路径 |
+
+**TC-INV-004**：事件只含事实
+
+| 输入 | 预期 |
+|------|------|
+| `ServerEvent.params` | 无可调用句柄；纯 JSON 数据 |
+
+**TC-INV-005**：stdio 标志语义
+
+| 输入 | 预期 |
+|------|------|
+| `stdio` True/False | 传输分支正确；与 cli 透传一致 |
+
+### 4.3 依赖约束
+
+**TC-DEP-001**：允许 protocol + runtime
+
+| 验证方式 | 预期 |
+|----------|------|
+| module-registry + uses | 与注册表一致 |
+
+**TC-DEP-002**：禁止 tools/hooks 业务依赖
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | 无直接工具执行/钩子引擎 |
+
+**TC-DEP-003**：core 仅通用 I/O
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | 可用 json/process/socket；不引入 agent 概念下沉 |
+
+**TC-DEP-004**：反哺边界抽检
+
+| 验证方式 | 预期 |
+|----------|------|
+| 设计审查 | 纯帧编解码若通用应候选 nextpas.core，而非扩张 server 业务 |
+
+---
+
+## 测试矩阵
+
+| 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
+|----------|--------------|--------|--------|
+| 编译测试 | TC-COMPILE | 4 | P0 |
+| 核心功能 | TC-FUNC | 9 | P0 |
+| 边界测试 | TC-EDGE | 7 | P1 |
+| 错误契约 | TC-ERR | 3 | P0 |
+| 不变量 | TC-INV | 5 | P0 |
+| 依赖约束 | TC-DEP | 4 | P1 |
+| **合计** | — | **32** | — |
+
+### 覆盖对照（CONTRACT / ARCHITECTURE）
+
+| 来源条款 | 覆盖用例 |
+|----------|----------|
+| CONTRACT §2 `ServerCommand` / `ServerEvent` | TC-COMPILE-002, TC-FUNC-003/004 |
+| CONTRACT §3 `StartLspServer` | TC-FUNC-001/002/007/008, TC-INV-005 |
+| CONTRACT §4 开发契约 / 不跨模块 | TC-COMPILE-003, TC-DEP-*, TC-INV-001/002 |
+| ARCH §2 只翻译不执行 | TC-FUNC-005, TC-INV-001, TC-ERR-001 |
+| ARCH §4 数据流 / 握手时序 | TC-FUNC-007/008, TC-EDGE-005 |
+| ARCH §5 邻模块交界 | TC-FUNC-009, TC-DEP-001..003 |
+| ARCH §6 生命周期状态 | TC-FUNC-007/008, TC-EDGE-006, TC-ERR-002 |
+| ARCH §7 不变量 | TC-INV-001..005, TC-EDGE-007 |
+| design-conventions VSCode/LSP | TC-FUNC-001/009, TC-INV-005 |
+| **D24** stdio+daemon 契约；多 Session 池+sessionId；code888/* | TC-FUNC-001/002/007..009, TC-INV-*, TC-EDGE 多会话 |
+| **D21/D23** load 不存在 / Cancel 不删树 | TC-ERR / TC-INV 相关 |
+
+---
+
+本文件作为 server 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。

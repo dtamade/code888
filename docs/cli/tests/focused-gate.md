@@ -1,0 +1,326 @@
+# focused-gate.md
+
+> code888/cli — 单元门测试（Phase 0）
+
+## 目标
+
+验证 CLI 命令解析、分发、退出码及错误处理，确保 cli 正确实现「只解析、只分发、不执行」原则（见 [CONTRACT.md](../CONTRACT.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)）。
+
+本门确保：
+
+- `RunCli` / `PrintHelp` / `TCliCommand` 可编译且语义与契约一致
+- 空参、`--help`、`version`、`analyze`、`server lsp` 路径正确
+- 用法错误返回 1、成功返回 0、下层退出码透传
+- cli **不**直接访问 fs / git / 业务状态
+
+## 前置条件
+
+- 编译工具链可用（FPC / 项目约定编译器）
+- 依赖模块（runtime、server）桩函数可用
+- 测试环境隔离：不依赖真实文件系统、git 仓库或网络
+- 已阅读 `CONTRACT.md` 与 `ARCHITECTURE.md` §7 不变量
+
+---
+
+## 1. 编译测试
+
+### 1.1 模块编译
+
+**TC-COMPILE-001**：cli 模块独立编译
+
+| 输入 | 预期 |
+|------|------|
+| 编译 `code888.cli.*`（或等价 unit） | 编译成功，无错误 |
+
+**TC-COMPILE-002**：依赖检查
+
+| 输入 | 预期 |
+|------|------|
+| 移除 `uses nextpas.core.process`（若实现依赖之） | 编译失败，报未定义符号；或静态审查确认仅允许 process |
+
+**TC-COMPILE-003**：`TCliCommand` 枚举完整性
+
+| 输入 | 预期 |
+|------|------|
+| 检查 `TCliCommand` / `CliCommand` 枚举 | 恰好包含 `Analyze`、`ServerLsp`、`Version` 三个变体（与 CONTRACT §2 一致） |
+
+---
+
+## 2. 核心功能测试
+
+### 2.1 RunCli 入口
+
+**TC-FUNC-001**：空参数输出帮助
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli([])` | 输出帮助文本，返回 0 |
+
+**TC-FUNC-002**：`--help` 标志
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['--help'])` | 输出帮助文本，返回 0 |
+
+**TC-FUNC-003**：`version` 子命令
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['version'])` | 输出版本号字符串，返回 0 |
+
+**TC-FUNC-004**：`analyze` 子命令分发
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze', 'src/main.pas'])` | 返回 0（桩成功时）；桩收到 `TCliCommand.Analyze` 与文件参数 |
+
+**TC-FUNC-005**：`server lsp` 子命令分发
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['server', 'lsp'])` | 返回 0（桩成功时）；桩收到 `TCliCommand.ServerLsp` |
+
+**TC-FUNC-006**：`server lsp --stdio` 标志透传
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['server', 'lsp', '--stdio'])` | 返回 0；桩收到 `--stdio`（cli 不解读其语义） |
+
+### 2.2 ParseCommand 解析
+
+**TC-FUNC-007**：解析 `analyze`
+
+| 输入 | 预期 |
+|------|------|
+| `ParseCommand(['analyze', 'test.pas'])` | 返回 `TCliCommand.Analyze` |
+
+**TC-FUNC-008**：解析 `server lsp`
+
+| 输入 | 预期 |
+|------|------|
+| `ParseCommand(['server', 'lsp'])` | 返回 `TCliCommand.ServerLsp` |
+
+**TC-FUNC-009**：解析 `version`
+
+| 输入 | 预期 |
+|------|------|
+| `ParseCommand(['version'])` | 返回 `TCliCommand.Version` |
+
+### 2.3 PrintHelp 输出
+
+**TC-FUNC-010**：帮助含用法行
+
+| 输入 | 预期 |
+|------|------|
+| `PrintHelp()` | 输出包含 `Usage:` 或 `用法:` |
+
+**TC-FUNC-011**：帮助含子命令列表
+
+| 输入 | 预期 |
+|------|------|
+| `PrintHelp()` | 输出包含 `analyze`、`server lsp`、`version` |
+
+---
+
+## 3. 边界测试
+
+### 3.1 参数边界
+
+**TC-EDGE-001**：`analyze` 无路径参数
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze'])` | 返回 1（用法错误），输出缺少参数提示，不崩溃 |
+
+**TC-EDGE-002**：`analyze` 多余参数
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze', 'a.pas', 'b.pas'])` | 返回 0 或 1（以实现是否支持多文件为准），不崩溃、不执行业务 IO |
+
+**TC-EDGE-003**：空字符串路径
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze', ''])` | 返回 1（用法错误），不崩溃 |
+
+**TC-EDGE-004**：超长路径参数
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze', <长度≥1000 的路径字符串>])` | 不崩溃；正常分发或返回用法/运行时错误码 |
+
+**TC-EDGE-005**：`server` 无 `lsp` 子命令
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['server'])` | 返回 1，提示需要 `lsp` 子命令 |
+
+**TC-EDGE-006**：`server` 未知子命令
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['server', 'unknown'])` | 返回 1，输出未知子命令 |
+
+### 3.2 标志边界
+
+**TC-EDGE-007**：子命令级 `--help`（analyze）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze', '--help'])` | 输出 analyze 用法，返回 0 |
+
+**TC-EDGE-008**：子命令级 `--help`（server lsp）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['server', 'lsp', '--help'])` | 输出 server lsp 用法，返回 0 |
+
+**TC-EDGE-009**：未知标志
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze', '--unknown'])` | 返回 1，输出未知标志 |
+
+---
+
+## 4. 错误处理测试
+
+**TC-ERR-001**：未知子命令
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['foobar'])` | 返回 1，输出未知命令错误，附带帮助提示 |
+
+**TC-ERR-002**：拼写错误子命令
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['anaylze'])` | 返回 1，输出未知命令错误 |
+
+**TC-ERR-003**：大小写敏感
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['Analyze'])` | 返回 1（子命令大小写敏感），输出未知命令 |
+
+**TC-ERR-004**：`server` 拼写错误
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['servr', 'lsp'])` | 返回 1，输出未知命令错误 |
+
+**TC-ERR-005**：成功退出码
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['version'])` | 返回 0 |
+
+**TC-ERR-006**：用法错误退出码
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['unknown'])` | 返回 1 |
+
+**TC-ERR-007**：运行时错误透传
+
+| 输入 | 预期 |
+|------|------|
+| Analyze 桩返回 2 | `RunCli` 返回 2（不修改退出码语义） |
+
+---
+
+## 5. 不变量测试
+
+**TC-INV-001**：唯一公开入口
+
+| 验证方式 | 预期 |
+|----------|------|
+| API / 文档审查 | 用户主路径入口为 `RunCli(args)`；无平行「第二主入口」绕过解析 |
+
+**TC-INV-002**：`TCliCommand` 为与下层唯一契约
+
+| 输入 | 预期 |
+|------|------|
+| 分发 Analyze / ServerLsp | 下层桩只收到枚举（及约定透传参数），不感知原始 argv 全量语义 |
+
+**TC-INV-003**：只分发不执行
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 + 桩 | cli 路径内无 agent 状态推进、无工具 Invoke、无 worktree 生命周期调用 |
+
+**TC-INV-004**：退出码规范
+
+| 输入 | 预期 |
+|------|------|
+| 成功 / 用法错误 / 下层失败 | 0 / 1 / 透传（含 2） 与 ARCHITECTURE §7.2 一致 |
+
+**TC-INV-005**：LSP 控制权交接
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['server', 'lsp', '--stdio'])` | 解析后委托 server；cli 不实现 LSP 帧读写 |
+
+---
+
+## 6. 依赖约束测试
+
+**TC-DEP-001**：无直接文件系统业务访问
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | cli 单元无 `TFileStream` / `FileExists` / 业务路径读写作为职责 |
+
+**TC-DEP-002**：无直接 git 调用
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | cli 单元无 libgit2 / `git` 命令封装调用 |
+
+**TC-DEP-003**：core 能力限制
+
+| 验证方式 | 预期 |
+|----------|------|
+| `uses` 审查 | 仅允许 `nextpas.core.process`（ParamStr 等）；禁止 fs / git / http / tui 作为 cli 直接依赖 |
+
+**TC-DEP-004**：不反向依赖 protocol / session / workspace 实现
+
+| 验证方式 | 预期 |
+|----------|------|
+| module-registry + uses 图 | cli 分发目标为 runtime / server；不 uses tools 实现体做业务（registry 允许的编译依赖若存在，不得在 cli 内执行工具逻辑） |
+
+---
+
+## 测试矩阵
+
+| 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
+|----------|--------------|--------|--------|
+| 编译测试 | TC-COMPILE | 3 | P0 |
+| 核心功能 | TC-FUNC | 11 | P0 |
+| 边界测试 | TC-EDGE | 9 | P1 |
+| 错误处理 | TC-ERR | 7 | P0 |
+| 不变量 | TC-INV | 5 | P0 |
+| 依赖约束 | TC-DEP | 4 | P1 |
+| **合计** | — | **39** | — |
+
+### 覆盖对照（CONTRACT / ARCHITECTURE）
+
+| 来源条款 | 覆盖用例 |
+|----------|----------|
+| CONTRACT §2 `CliCommand` 三变体 | TC-COMPILE-003, TC-FUNC-003..009 |
+| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-ERR-005..007 |
+| ARCHITECTURE §4 解析与分发数据流 | TC-FUNC-001..009, TC-EDGE-001..009 |
+| ARCHITECTURE §7.1 唯一入口 / 只分发 | TC-INV-001..003 |
+| ARCHITECTURE §7.2 退出码 0/1/透传 | TC-ERR-005..007, TC-INV-004 |
+| ARCHITECTURE §7.3 无 fs/git、core 限制 | TC-DEP-001..003 |
+| ARCHITECTURE §7.4 LSP 交接与 `--stdio` | TC-FUNC-005/006, TC-INV-005, TC-EDGE-008 |
+| ARCHITECTURE §5 邻模块（runtime/server） | TC-FUNC-004..006, TC-DEP-004 |
+| design-conventions VSCode CLI/LSP 入口 | TC-FUNC-004..006, TC-INV-005 |
+| **D22** version/help 必达；analyze/lsp 可桩退出 2 | TC-FUNC-001..006, TC-ERR 退出码 |
+| **D23** -c/-r/-s 互斥与语义 | 会话旗标相关 TC-FUNC/TC-EDGE/TC-ERR（解析层） |
+| **D21** 真执行时只 Bind+RunTurn* | 分发到 runtime 的用例 |
+
+---
+
+本文件作为 cli 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。

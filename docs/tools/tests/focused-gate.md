@@ -1,0 +1,349 @@
+# focused-gate.md
+
+> code888/tools — 单元门测试（Phase 0）
+
+## 目标
+
+验证工具能力封装、`ToolSpec` 声明、注册/查找、`Invoke` 绑定、`PermissionClass` 裁决协作、以及 `WorkspaceCommand` 委托等语义。确保 tools 正确实现「能力优先、Exec 为 fallback」（见 [CONTRACT.md](../CONTRACT.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)）。
+
+本门确保：
+
+- `Tool` / `ToolContext` / `ToolSpec` 可编译且字段与契约一致
+- 每个工具必须声明 `PermissionClass`；裁决**不看工具名**
+- Invoke 经 `ToolContext.logical_root` 隔离物理路径
+- tools **不**直接 chdir / 不直接管理 worktree 生命周期
+
+## 前置条件
+
+- 编译工具链可用（FPC / 项目约定编译器）
+- 依赖模块（protocol、workspace、workspace/permission）桩可用；runtime 以调用方桩出现
+- 测试环境隔离：不依赖真实 git 仓库；文件桩可注入
+- 已阅读 `CONTRACT.md` §2–§4 与 `ARCHITECTURE.md` §7
+
+---
+
+## 1. 编译测试
+
+**TC-COMPILE-001**：tools 模块独立编译
+
+| 输入 | 预期 |
+|------|------|
+| 编译 `code888.tools.*`（或等价 unit） | 编译成功，无错误 |
+
+**TC-COMPILE-002**：`Tool` / `ToolSpec` 类型完整性
+
+| 输入 | 预期 |
+|------|------|
+| 检查 `Tool` 记录 | 含 `name`、`spec: ToolSpec`、`Invoke` 字段（CONTRACT §2） |
+
+**TC-COMPILE-003**：`ToolContext` 类型完整性
+
+| 输入 | 预期 |
+|------|------|
+| 检查 `ToolContext` 记录 | 含 `logical_root`、`permission`（CONTRACT §2） |
+
+**TC-COMPILE-004**：`ToolSpec` 四字段
+
+| 输入 | 预期 |
+|------|------|
+| 检查 `ToolSpec` | 含 `name`、`input`（JSONSchema）、`class`（PermissionClass）、`sideeffect` |
+
+**TC-COMPILE-005**：无上层反向 uses
+
+| 输入 | 预期 |
+|------|------|
+| 静态检查 `uses` | 不出现 `code888.cli` / `code888.tui` / `code888.server` 作为 tools 实现依赖 |
+
+---
+
+## 2. 核心功能测试
+
+### 2.1 ToolSpec 声明
+
+**TC-FUNC-001**：ReadFile ToolSpec
+
+| 输入 | 预期 |
+|------|------|
+| `ToolSpec{name: "ReadFile", input: path schema, class: Read, sideeffect: None}` | 合法声明；`class = Read` |
+
+**TC-FUNC-002**：GitStatus ToolSpec
+
+| 输入 | 预期 |
+|------|------|
+| `ToolSpec{name: "GitStatus", class: Read, …}` | 合法声明；语义只读 |
+
+**TC-FUNC-003**：Workspace 类命令工具声明
+
+| 输入 | 预期 |
+|------|------|
+| `ToolSpec{name: "WorktreeCreate" 或 "WorkspaceCommand", class: Meta 或约定 class}` | 合法；执行路径须委托 WorkspaceCommand（见 INV） |
+
+**TC-DOMAIN-001**：缺 `PermissionClass` 的 Spec 非法
+
+| 输入 | 预期 |
+|------|------|
+| 构造未声明 `class` 的 ToolSpec | 注册/校验失败或编译期不可表示；门测判非法 |
+
+**TC-DOMAIN-002**：PermissionClass 全集可绑定
+
+| 输入 | 预期 |
+|------|------|
+| 分别为 Pure / Read / Write / Exec / Net / Meta 声明工具 | 六类均可出现在 ToolSpec.class |
+
+### 2.2 注册与查找
+
+**TC-FUNC-004**：注册 ReadFile
+
+| 输入 | 预期 |
+|------|------|
+| `RegisterTool("ReadFile", spec, Invoke)` | 成功（true / 无错误） |
+
+**TC-FUNC-005**：按名查找
+
+| 输入 | 预期 |
+|------|------|
+| `FindTool("ReadFile")` | 返回已注册 Tool 实例 |
+
+**TC-FUNC-006**：未知工具
+
+| 输入 | 预期 |
+|------|------|
+| `FindTool("Unknown")` | 返回 nil / 未找到语义 |
+
+### 2.3 Invoke
+
+**TC-FUNC-007**：ReadFile Invoke
+
+| 输入 | 预期 |
+|------|------|
+| `tool.Invoke(ctx, {path: "src/main.pas"})`，ctx.logical_root 有效 | 返回 `ToolResult`；成功时 `ok=True` 且 output 有内容（桩） |
+
+**TC-FUNC-008**：GitStatus Invoke
+
+| 输入 | 预期 |
+|------|------|
+| `tool.Invoke(ctx, {})` | 返回结构化状态结果（非原始 shell 文本作为唯一形态） |
+
+**TC-FUNC-009**：Workspace 命令工具 Invoke
+
+| 输入 | 预期 |
+|------|------|
+| `tool.Invoke(ctx, {op: CreateWorktree, …})` | 发出/委托 `WorkspaceCommand`；返回结果或可观测事件语义，不直接 libgit2 |
+
+### 2.4 与 Permission 协作
+
+**TC-FUNC-010**：Read 类可自动放行路径
+
+| 输入 | 预期 |
+|------|------|
+| 对 `class=Read` 的工具请求裁决（桩） | 默认允许 Invoke 进入执行（策略可配置，门测记录「可放行」语义） |
+
+**TC-FUNC-011**：Write 类需更严策略
+
+| 输入 | 预期 |
+|------|------|
+| 对 `class=Write` 请求裁决 | 默认更严（需确认 / deny），不得无条件等同 Pure |
+
+**TC-DOMAIN-003**：裁决键仅为 PermissionClass
+
+| 输入 | 预期 |
+|------|------|
+| 两工具不同 name、相同 class | 裁决结果一致（不因 name 字符串分支主路径） |
+
+---
+
+## 3. 边界测试
+
+**TC-EDGE-001**：空 name 的 ToolSpec
+
+| 输入 | 预期 |
+|------|------|
+| `ToolSpec{name: ""}` | 注册/校验失败；不进入可调用表 |
+
+**TC-EDGE-002**：缺失 required 输入字段
+
+| 输入 | 预期 |
+|------|------|
+| ReadFile Invoke 缺少 `path` | 返回失败 `ToolResult`（ok=False）或校验错误，不崩溃 |
+
+**TC-EDGE-003**：非法 / 未知 PermissionClass 值
+
+| 输入 | 预期 |
+|------|------|
+| 注入未定义 class | 拒绝注册或类型不可表示 |
+
+**TC-EDGE-004**：同名工具重复注册
+
+| 输入 | 预期 |
+|------|------|
+| 连续 `RegisterTool("ReadFile", …)` 两次 | 覆盖或显式错误（实现选定一种）；表中至多一条有效；不产生双重 Invoke |
+
+**TC-EDGE-005**：logical_root 必须非空语义
+
+| 输入 | 预期 |
+|------|------|
+| `ctx.logical_root` 为空调用需路径的工具 | 失败或拒绝；不得静默落到进程 cwd 作为业务根 |
+
+**TC-EDGE-006**：Pure 类可并行提示
+
+| 输入 | 预期 |
+|------|------|
+| `class=Pure` | 调度元数据允许并行（与 D6 / protocol 一致）；门测校验 class→并行映射表 |
+
+**TC-EDGE-007**：Meta 类串行
+
+| 输入 | 预期 |
+|------|------|
+| `class=Meta` | 映射为串行策略，不可与 Write 混为「自由并行」 |
+
+**TC-EDGE-008**：Exec 为受控例外
+
+| 输入 | 预期 |
+|------|------|
+| `class=Exec` 的 Shell 类工具 | 默认不自动放行；须白名单/显式策略（CONTRACT §3.3） |
+
+---
+
+## 4. 错误处理测试
+
+**TC-ERR-001**：权限拒绝 → PermissionDenied 形态
+
+| 输入 | 预期 |
+|------|------|
+| 裁决 deny 后仍尝试 Invoke 或由 runtime 短路 | 返回 PermissionDenied / `ToolResult.ok=False`，可回传 LLM 为 tool_result |
+
+**TC-ERR-002**：Exec 工具被拒绝
+
+| 输入 | 预期 |
+|------|------|
+| 未白名单的 ShellCommand Invoke | 拒绝执行；不产生真实进程副作用 |
+
+**TC-ERR-003**：Invoke 失败含阶段信息
+
+| 输入 | 预期 |
+|------|------|
+| 执行中抛错 / 返回错误 | `ToolResult.error` 含阶段（如 `Executing`），与 protocol 错误契约对齐 |
+
+**TC-ERR-004**：缺少 logical_root 的明确失败
+
+| 输入 | 预期 |
+|------|------|
+| ctx 无有效逻辑根 | 明确失败（错误码/异常/ok=False），不读写任意物理路径 |
+
+**TC-ERR-005**：未知工具调用
+
+| 输入 | 预期 |
+|------|------|
+| runtime 桩对未注册名 Invoke | 查找失败；不执行默认 Exec fallback 作为静默主路径 |
+
+---
+
+## 5. 不变量测试
+
+**TC-INV-001**：工具必须声明 PermissionClass
+
+| 验证方式 | 预期 |
+|----------|------|
+| 注册表抽检 | 表中每一 Tool 的 `spec.class` 已定义（CONTRACT §3.1） |
+
+**TC-INV-002**：裁决不看工具名
+
+| 输入 | 预期 |
+|------|------|
+| 同 class 不同 name / 同 name 不同 class（若允许覆盖） | 主路径分支键为 class；禁止 `if name = 'ReadFile'` 式权限特例作为唯一策略 |
+
+**TC-INV-003**：Exec = 受控例外，非主模型
+
+| 验证方式 | 预期 |
+|----------|------|
+| 工具目录审查 | 语义工具（GitStatus / ReadFile / Worktree*）为主；Exec/Shell 为 fallback 且受控 |
+
+**TC-INV-004**：逻辑根隔离
+
+| 验证方式 | 预期 |
+|----------|------|
+| Invoke 路径解析 | 业务路径相对 `ToolContext.logical_root`；不 chdir 到物理树 |
+
+**TC-INV-005**：Workspace 变更经命令
+
+| 验证方式 | 预期 |
+|----------|------|
+| WorktreeCreate/Apply 类工具 | 只发 `WorkspaceCommand`；不直接管理 worktree 生命周期 API |
+
+**TC-INV-006**：tools 不感知 hooks 编排
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码/架构审查 | PreToolUse/PostToolUse 由 runtime/hooks 编排；tools 单元无强制 hooks 回调依赖 |
+
+---
+
+## 6. 依赖约束测试
+
+**TC-DEP-001**：禁止直接 chdir
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | tools 实现无 chdir 作为工具副作用主路径 |
+
+**TC-DEP-002**：禁止直接管理 worktree 生命周期
+
+| 验证方式 | 预期 |
+|----------|------|
+| 代码审查 | 无绕过 workspace 的 create/remove worktree 调用 |
+
+**TC-DEP-003**：类型依赖 protocol
+
+| 验证方式 | 预期 |
+|----------|------|
+| uses / 类型来源 | `ToolSpec` / `ToolResult` / `PermissionClass` 与 protocol 一致，不平行定义第二套 |
+
+**TC-DEP-004**：允许依赖方向
+
+| 验证方式 | 预期 |
+|----------|------|
+| module-registry | 允许 protocol + workspace；Fetch 等 **实现内** `core.http`；禁止反向依赖 runtime/session/cli 实现业务；**禁止**直链 libgit2 / chdir |
+
+**TC-DEP-005**：通用能力反哺边界
+
+| 验证方式 | 预期 |
+|----------|------|
+| 设计抽检 | 纯 fs/git 查询若无 agent 语义，应落在 `nextpas.core`；tools 只保留语义封装 |
+
+---
+
+## 测试矩阵
+
+| 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
+|----------|--------------|--------|--------|
+| 编译测试 | TC-COMPILE | 5 | P0 |
+| 核心功能 / 领域 | TC-FUNC / TC-DOMAIN | 14 | P0 |
+| 边界测试 | TC-EDGE | 8 | P1 |
+| 错误处理 | TC-ERR | 5 | P0 |
+| 不变量 | TC-INV | 6 | P0 |
+| 依赖约束 | TC-DEP | 5 | P1 |
+| **合计** | — | **43** | — |
+
+### 覆盖对照（CONTRACT / ARCHITECTURE）
+
+| 来源条款 | 覆盖用例 |
+|----------|----------|
+| CONTRACT §2 `Tool` / `ToolContext` | TC-COMPILE-002..004, TC-FUNC-007, TC-EDGE-005 |
+| CONTRACT §2 开发示例 ReadFile | TC-FUNC-001/004/007 |
+| CONTRACT §3.1 必须声明 PermissionClass | TC-DOMAIN-001, TC-INV-001, TC-COMPILE-004 |
+| CONTRACT §3.2 裁决不看工具名 | TC-DOMAIN-003, TC-INV-002, TC-FUNC-010/011 |
+| CONTRACT §3.3 Exec 受控例外 | TC-EDGE-008, TC-ERR-002, TC-INV-003 |
+| ARCHITECTURE §2 语义封装 / 注册表 | TC-FUNC-001..006, TC-FUNC-008/009 |
+| ARCHITECTURE §4 Invoke 数据流 | TC-FUNC-007..011, TC-ERR-001..005 |
+| ARCHITECTURE §5 邻模块 / 禁止直接 workspace 操作 | TC-INV-005, TC-DEP-001..004 |
+| ARCHITECTURE §7.2 权限与 D6 并行 | TC-EDGE-006/007, TC-DOMAIN-002 |
+| ARCHITECTURE §7.3 逻辑根隔离 | TC-INV-004, TC-EDGE-005, TC-ERR-004 |
+| protocol ToolResult 阶段错误 | TC-ERR-003 |
+| design-conventions 能力优先 | TC-INV-003, TC-DEP-005 |
+| **D25** 目录名与 class；Phase3 必达集 | TC-FUNC/DOMAIN 与 ReadFile/Git*/Write/Exec |
+| **D6** Read 并行；Write/Exec/Net/Meta 串行 | TC-EDGE-006/007, TC-DOMAIN-002 |
+| **D2** Exec 受控例外 | TC-INV-003, TC-EDGE-008 |
+
+---
+
+本文件作为 tools 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。

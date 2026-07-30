@@ -1,0 +1,349 @@
+# code888 ↔ nextpas.core 桥接与反哺规则
+
+> **★ 实现依赖的唯一权威。**  
+> 公理：code888 在 **nextpas.core** 上生长；底层能力不旁路。  
+> 各模块只引用本文，不重复展开。  
+> 对齐：design-conventions **§0**、module-registry、overview。
+---
+
+## 1. 为什么需要本文
+
+code888 是 **agent 语义域**；`nextpas.core` 是 **无 agent 概念的通用能力库**。
+
+文档与实现里会大量出现 `nextpas.core.git` / `.http` / `.tui` 等逻辑名。若不写清：
+
+- 源码与文档在**哪棵仓库、哪个目录**
+- **什么必须留下 code888、什么必须下沉 core**
+- **反哺的具体步骤**
+
+则「必须反哺」会变成无法执行的口号，并导致第二套 HTTP / TOML / git 绑定在 code888 内增生。
+
+---
+
+## 2. 仓库与物理路径
+
+### 2.1 Sibling 约定（本机开发）
+
+默认把两个仓库放在**同一父目录**下（名称可随本机调整，**逻辑关系固定**）：
+
+```text
+<workspace>/
+├── code888/                 ← 本仓库（agent 域）
+│   ├── docs/                ← 本文所在 docs/
+│   └── src/                 ← code888.<area>*.pas（Phase 1+）
+└── nextPas/                 ← nextPas  monorepo
+    └── core/                ← nextpas.core 包根
+        ├── AGENTS.md
+        ├── docs/            ← core 模块文档与 design-conventions
+        ├── src/             ← nextpas.core.*.pas
+        ├── tests/
+        └── examples/
+```
+
+本机常见父目录示例（**仅示意，勿写进构建脚本当死路径**）：
+
+```text
+/home/<user>/projects/code888
+/home/<user>/projects/nextPas/core
+```
+
+构建时通过 Makefile / unit path / package 配置指向 `nextPas/core/src`，而不是硬编码家目录。
+
+### 2.2 Unit 命名与文件落点
+
+| 侧 | 命名 | 物理文件 |
+|----|------|----------|
+| core | `nextpas.core.<area>[.<sub>…]` | `nextPas/core/src/nextpas.core.<area>[.<sub>…].pas` |
+| code888 | `code888.<area>[.<sub>…]` | `code888/src/code888.<area>[.<sub>…].pas` |
+
+**入口 unit 示例**（以 core 树中实际存在的 facade 为准）：
+
+| 逻辑名 | 入口文件（相对 `nextPas/core/src/`） |
+|--------|--------------------------------------|
+| `nextpas.core.git` | `nextpas.core.git.pas` |
+| `nextpas.core.http` | `nextpas.core.http.pas` |
+| `nextpas.core.tui` | `nextpas.core.tui.pas` |
+| `nextpas.core.toml` | `nextpas.core.toml.pas` |
+| `nextpas.core.process` | `nextpas.core.process.pas` |
+| `nextpas.core.json` | `nextpas.core.json.pas` |
+| `nextpas.core.fs` | `nextpas.core.fs.pas` |
+| `nextpas.core.async` | `nextpas.core.async.pas` |
+| `nextpas.core.event` | `nextpas.core.event.pas` |
+| `nextpas.core.test` | `nextpas.core.test.pas`（**code888 测试唯一框架**） |
+| `nextpas.core.bench` | `nextpas.core.bench.pas`（**code888 基准唯一框架**） |
+
+子实现（如 `nextpas.core.git.libgit2.*`、`nextpas.core.http.client.*`）由 core 内部组织；**code888 只 `uses` 公开 facade**，不直链 libgit2 / 平台 HTTP 库。
+
+### 2.3 core 文档入口（改 core 前必读）
+
+| 文档 | 路径（相对 `nextPas/`） | 用途 |
+|------|-------------------------|------|
+| 仓库 AI 入口 | `AGENTS.md` | worktree / lane / 汇报纪律 |
+| core AI 入口 | `core/AGENTS.md` | 在 core 内开工 |
+| core 设计规范 | `core/docs/design-conventions.md` | 模块范式、分层、测试布局 |
+| core 模块注册 | `core/docs/core-module-registry.md` | core 内部模块表 |
+| 分域文档 | `core/docs/<area>/` | 如 `git/`、`http/`、`tui/`、`fs/`、`json/` |
+| 反哺先例 | `core/docs/plans/2026-05-30-fafafa-backport.md` | 从业务域下沉通用模块的计划样例 |
+
+**改 `nextpas.core` 代码时**：权威在 nextPas 侧文档，不在 code888。code888 只声明「我们依赖哪条 facade、反哺候选是什么」。
+
+---
+
+## 3. 依赖方向（只朝内）
+
+```text
+code888 Surfaces / Runtime / Session / Tools / …
+        ↓  只依赖契约与 facade
+code888 protocol（域内最稳，纯数据）
+        ↓  可选基础类型
+nextpas.core.*（无 agent 语义）
+        ↓
+平台 / libgit2 / OS / …
+```
+
+**禁止**：
+
+- `nextpas.core` 依赖任何 `code888.*`
+- code888 某模块绕过已登记的 core facade 再绑一套同等能力
+- Surface（cli/tui）为图省事直接 `uses` 本不该碰的 core 子系统（见下表「限制」列）
+
+---
+
+## 4. code888 模块 → core 对照表
+
+与 `module-registry.md` 对齐；表中「正式依赖」是**允许且推荐的出站能力**。未列出的 core 子系统默认**不要**从该模块直接 `uses`。
+
+| code888 模块 | 正式依赖的 nextpas.core | 限制 / 说明 |
+|--------------|-------------------------|-------------|
+| `protocol` | 可选基础类型（如 json 表示） | **禁止** fs/git/http 业务调用；纯数据 |
+| `runtime` | （经 workspace/provider/tools，不直连） | **禁止** 直接 `fs` / `git` / `http` / `tui`；只发命令 / 调 `TLLMProvider` |
+| `session` | **`fs` + `json`**（D19 落盘） | 不持有物理树；不 chdir；**禁止** `git` / `http` / 业务 chdir |
+| `workspace` | `git` | 编排 Command/Event；cwd 所有权在此域 |
+| `workspace/git` | `git` | 结构化 Status/Diff/Commit；错误门面；不直链 libgit2 |
+| `workspace/worktree` | `git`（worktree 原语） | lifecycle + isolation/apply_mode 策略在 code888 |
+| `workspace/permission` | 无（协议侧 `PermissionClass`） | 只看 class，不看工具名 |
+| `tools` | 经 workspace；必要时 `http` 等 | 语义能力；不直接 git/chdir |
+| `hooks` | 可选 `async` / 调度 | 不可阻塞主流程；经 protocol Event |
+| `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |
+| `provider` | `http`（含 HTTP/2） | **唯一**正式出站；密钥不由 provider 持久化 |
+| `tui` | `tui` | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；通用能力强制反哺 core.tui |
+| `cli` | `process`（argv 等） | **禁止** 直接 fs/git/http/tui |
+| `server` | `json` / `process` / 必要 net | 只翻译 LSP/RPC；不执行 agent 语义 |
+
+**登记新增依赖**：先改 `module-registry.md` 与本文对照表，再改代码。
+
+### 4.1 出站通讯通道（冻结）
+
+> **HTTP 管道归 `nextpas.core.http`；「跟谁说话、说什么语义」归 code888。**  
+> 对齐决策 **D18**（`design-conventions.md`）与 `provider/CONTRACT.md`。
+
+#### 分层
+
+```text
+runtime / tools / server …
+  → code888 语义出站接口（按通道，不是按 socket）
+      → （可选，偏后期）transport 策略装配：超时/代理/默认头/脱敏/Cancel 绑定
+          → nextpas.core.http.IHttpClient   ← 唯一通用 HTTP 客户端
+              → 传输 / HTTP/2 / 流式 / SSE …
+```
+
+#### 通道表（code888「通讯接口」= 语义通道，≠ HttpClient）
+
+| 通道 | code888 对外契约 | 落点模块 | 底层 |
+|------|------------------|----------|------|
+| 大模型对话 / 流式 / 工具**声明** | **`TLLMProvider`** | `provider` | `nextpas.core.http` |
+| 工具侧拉网页 / 外部 API | **Tool 语义**（如 Fetch），非裸客户端 | `tools` | 实现内 `uses` core.http |
+| IDE / LSP | `ServerCommand` / `ServerEvent` | `server` | stdio / JSON-RPC（非 LLM HTTP） |
+| Workspace / git | `WorkspaceCommand` / Event | `workspace*` | `nextpas.core.git` |
+| 进程内扩展 | `HookType` + protocol `Event` | `hooks` | 非网络；可选 core async |
+
+**runtime / session / cli / tui：禁止 `uses nextpas.core.http`。**  
+出站只通过上表契约（或经 provider/tools 的正式 API）。
+
+#### 禁止：code888 第二套 HttpClient
+
+| 禁止 | 说明 |
+|------|------|
+| 公开 `code888.*.HttpClient` / `ICode888HttpClient` 等 | 与 `IHttpClient` 双源，违反 D3 |
+| 在 protocol / runtime 暴露 Get/Post 通用 HTTP API | 把传输泄漏成 agent 契约 |
+| 用 fphttpclient / Indy 等绕过 `nextpas.core.http` | 已禁；正式路径唯一 |
+| 把裸 `IHttpClient` 当作 runtime 的依赖注入主接口 | runtime 只认 `TLLMProvider` 等语义门面 |
+
+HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义客户端接口。
+
+#### 允许
+
+| 允许 | 说明 |
+|------|------|
+| `provider` **实现内部** `uses nextpas.core.http` | 私有细节，不导出为 code888 公开 HTTP API |
+| 个别 `tools` 实现内部 `uses` core.http | 经 Tool + `PermissionClass` 暴露能力，不暴露全局客户端 |
+| Phase 1–2：各实现直接 `NewHttpClient` + options | 无独立 transport 模块亦可 |
+| **可选后期** `code888.transport`（或等价） | **仅**策略/工厂：装配 `THttpClientOptions`、持有/产出 **core 的 `IHttpClient`**；**零**新 Get/Post 协议接口 |
+
+#### 何时抽 `transport`
+
+当 **≥2 处**（多 provider 实现、或 provider+tools）重复「代理 / 超时 / 默认头 / 审计脱敏 / Cancel↔Turn」装配时，再抽工厂；在此之前 **YAGNI**，禁止提前建空模块。
+
+---
+
+## 5. 反哺规则（可判定）
+
+### 5.1 一句话
+
+> **无 agent 概念、换一个非 agent 项目仍成立的能力 → `nextpas.core`。**  
+> **Agent / Session / Tool / Turn / Permission / WorkspaceCommand 等语义 → 留在 `code888`。**
+
+对应冻结决策 **D3**。
+
+### 5.2 归属测试（按序问）
+
+1. **是否出现 agent 专有类型或生命周期？**  
+   （`Message` 业务过程、`AgentState`、`ToolSpec` 裁决、`Budget` 会话语义、`WorkspaceCommand` 编排……）  
+   → **是** → 留 code888（至多把底层 IO 换成 core 调用）。
+
+2. **是否可在无 agent 的 CLI/库/服务中单独复用？**  
+   （HTTP/2 客户端、TOML 解析、libgit2 绑定、TUI 控件、fs.watch……）  
+   → **是** → 应在 **nextpas.core**；code888 只做薄封装。
+
+3. **是否在 code888 里复制了 core 已有能力？**  
+   → **是** → 删除复制，改为 `uses` core；缺口则走反哺流程，而不是本地再写一套。
+
+4. **是否只是「agent 配置形状 / 默认值 / 命名空间」？**  
+   → 留 code888 `config`；**不要**把 `provider.openai.model` 这类 schema 塞进 `nextpas.core.toml`。
+
+### 5.3 留 code888 的典型内容
+
+- Runtime 状态机、Turn 调度  
+- Session / Budget / 绑定关系  
+- Tool 语义注册与执行编排  
+- PermissionClass **裁决策略**（class 枚举可与 protocol 共享，裁决逻辑在 permission）  
+- WorkspaceCommand / WorkspaceEvent 总线与逻辑根  
+- Provider 供应商差异（在统一 `TLLMProvider` 后仍属 agent 集成）  
+- LSP method ↔ agent 命令的翻译  
+
+### 5.4 进 nextpas.core 的典型内容
+
+- `git`：libgit2 绑定、仓库/worktree **原语**、与 agent 无关的 status/diff API  
+- `http`：HTTP/1·2 客户端、连接复用、流式读  
+- `toml` / `json`：解析与值模型  
+- `tui`：终端绘制、控件、事件循环原语  
+- `fs` / `fs.watch`：路径、目录、文件监听  
+- `process`：子进程、argv  
+- `async` / `event`：通用调度（若 hooks 需要的是通用能力而非 agent 钩子语义）  
+
+### 5.5 明确禁止
+
+| 禁止 | 原因 |
+|------|------|
+| 把 `Message` / `AgentState` / `PermissionClass` 业务过程下沉到 core | 污染无 agent 层（D3） |
+| code888 内再实现第二套 TOML / HTTP / git 绑定 | 双源真理、无法反哺 |
+| **公开** code888 版 `HttpClient` / 通用 Get·Post 接口 | 与 core `IHttpClient` 重复（D18 / §4.1） |
+| provider 使用 fphttpclient / Indy 等绕过 `nextpas.core.http` | 破坏统一通信层 |
+| runtime/session/cli/tui 直接 `uses nextpas.core.http` | 绕过语义通道（§4.1） |
+| workspace/git 直链 libgit2，绕过 `nextpas.core.git` | 破坏门面与 D11 |
+| cli/tui 为方便直接操作 git/fs 完成「本该 workspace 做的事」 | 破坏五平面 |
+| 反哺 PR 把 agent 配置 schema 或 Tool 名写进 core | 方向错误 |
+| 在高层堆 workaround 掩盖 core 缺陷而不修 core | 与 nextPas 自身「高层反哺低层」纪律冲突 |
+
+---
+
+## 6. 反哺流程（怎么做）
+
+### 6.1 发现缺口时
+
+1. 在 **code888 当前模块** 文档记一条「反哺候选」（README 开发指南或 issue），写清：  
+   - 缺什么能力  
+   - 为何判定为通用（过 §5.2）  
+   - 临时是否允许 code888 内 **最小 stub**（仅 Phase 早期；不得变成长期实现）
+2. **不要**在 code888 扩张成完整第二实现。
+
+### 6.2 在 nextPas/core 落地
+
+1. 读 `nextPas/core/AGENTS.md` + `core/docs/design-conventions.md`。  
+2. 按 core 规范新增/扩展 unit（含 core 侧 CONTRACT / focused 测试，若该 area 已有文档则更新 `core/docs/<area>/`）。  
+3. 参考流程与清单风格：`core/docs/plans/2026-05-30-fafafa-backport.md`。  
+4. 在 core 的模块 lane / worktree 纪律下开发（见 nextPas `AGENTS.md`），**不要**把 core 大改混进 code888 业务 PR。
+
+### 6.3 回到 code888 收口
+
+1. 将 `uses` 切到新 facade；删除 code888 内临时重复代码。  
+2. 仅保留：**类型映射、agent 错误包装、策略/默认值**。  
+3. 更新：  
+   - 本文 §4 对照表（若依赖变化）  
+   - `module-registry.md`  
+   - 相关模块 CONTRACT / focused-gate（依赖约束 TC-DEP）  
+4. 设计决策 **Phase 7** 专门收口：git / worktree / tui 等反哺缺口（见 `design-conventions.md` §9）。
+
+### 6.4 优先级建议
+
+| 优先级 | 能力 | 主要消费方 |
+|--------|------|------------|
+| P0 | `http`（HTTP/2 + 流式） | provider、部分 tools |
+| P0 | `git` facade 稳定 | workspace/git、worktree |
+| P1 | `toml` + 可靠 watch | config |
+| P1 | `tui` | tui Surface |
+| P2 | 通用 JSON-RPC/帧编解码 | server（若证明与 LSP 无关） |
+| P2 | 通用调度/钩子总线 | hooks（仅通用部分） |
+
+---
+
+## 7. 双仓协作检查清单
+
+改动涉及 core 边界时，提交前自问：
+
+- [ ] 新代码含 agent 语义吗？有 → 应在 code888  
+- [ ] 通用 IO/协议/绑定是否已有 `nextpas.core.*`？有 → 只 `uses`，不复制  
+- [ ] 若 core 缺口：是否已记反哺候选，且未在 code888 做完整第二实现？  
+- [ ] `module-registry` 与本文 §4 是否仍一致？  
+- [ ] focused-gate 的 TC-DEP 是否覆盖「禁止绕过 core」？  
+- [ ] 若改了 core：是否在 **nextPas** 侧按 core 规范验证，而不是只在 code888 里「能编过」？  
+- [ ] 出站是否走 §4.1 语义通道（`TLLMProvider` / Tool / …），而非新建 code888 HttpClient？  
+- [ ] runtime/cli/tui **禁止** `uses nextpas.core.http`；session 落盘 **只** `fs+json`（无 http/git）？
+
+### 7.1 TC-DEP「禁止绕过 core」交叉表（文档层）
+
+| 模块 | 禁止旁路（gate 锚点） |
+|------|------------------------|
+| protocol | 无 fs/git/http 业务（TC-DEP-001..002） |
+| runtime | 无 fs/git/**http**/tui 直连（TC-DEP-001..003；D18） |
+| session | 无 git/chdir；落盘 **只** core.fs+json（TC-DEP-001） |
+| workspace 父 | 无 libgit2 直链（TC-DEP-001） |
+| workspace/git | **只** core.git（TC-DEP-001） |
+| workspace/worktree | 不直链 libgit2（TC-DEP-001） |
+| workspace/permission | 无 libgit2 / 无 IO（TC-DEP-002） |
+| tools | 无 chdir；Fetch 实现内 core.http（TC-DEP-001/004） |
+| hooks | 无 chdir/git（TC-DEP-001..002） |
+| config | 无 LLM HTTP；只 core.toml（TC-DEP-002） |
+| provider | 禁平台 HTTP 库；只 core.http（TC-DEP-005）；无公开 HttpClient |
+| tui | 强制 core.tui；无 core.http（TC-DEP-001/005） |
+| cli | 只 core.process；无 fs/git/http/tui（TC-DEP-003） |
+| server | core 仅通用 I/O；无 tools 业务（TC-DEP-002..003） |
+
+实现期：上述用例在对应 `tests/focused-gate.md` 中为 **P1 依赖门**；与 registry / 本表冲突时以上游为准并回写 gate。
+---
+
+## 8. 相关文档
+
+| 文档 | 说明 |
+|------|------|
+| [design-conventions.md](./design-conventions.md) | D3 反哺、**D18 出站通道**、D10 TUI、D11 git、五平面、Phase 7 |
+| [module-registry.md](./module-registry.md) | 模块允许依赖、truth level |
+| [architecture/overview.md](./architecture/overview.md) | 第 5 平面总图 |
+| [provider/CONTRACT.md](./provider/CONTRACT.md) | `TLLMProvider` = LLM 通讯门面 |
+| 各模块 `CONTRACT.md` | 该模块公开 API 与不变量 |
+| `nextPas/core/docs/design-conventions.md` | core 内设计权威 |
+| `nextPas/core/AGENTS.md` | core 开工入口 |
+| `nextPas/core/docs/http/` | core HTTP 公开面（含 `IHttpClient`） |
+
+---
+
+## 9. 修订规则
+
+- **路径与对照表**变更：改本文 + `module-registry.md`，同一变更集提交。  
+- **反哺判定**变更：改本文 + `design-conventions.md` 决策表（若影响 D3 表述），并广播到活跃模块 gate 的 TC-DEP 描述。  
+- **出站通道 / D18**变更：改本文 §4.1 + `design-conventions` D18 + `provider/CONTRACT` 通信节，保持三者一致。  
+- 模块文档只链到本文；禁止在 14 个模块里维护第二份「core 路径长文」。
+
+---
+
+本文是 code888 与 nextpas.core 之间的**稳定桥接契约**。实现与补丁在触达通用能力时，以本文 + core 侧规范为准。

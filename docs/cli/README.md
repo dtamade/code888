@@ -1,0 +1,236 @@
+# cli/README.md
+
+> code888/cli — 用户入口层（Phase 0）
+
+## 1. 模块职责
+
+cli 是 code888 的**用户入口层**，位于五平面架构的最顶层（Surface 层）。它负责将用户的命令行意图解析为结构化的 `CliCommand`，然后委托给 runtime、server 等下层模块执行。
+
+核心原则：**只做命令分发，不包含业务逻辑**。
+
+具体职责：
+
+- **命令解析**：将 `argv` 解析为结构化的 `CliCommand` 枚举，区分 analyze、server lsp、version 等子命令
+- **帮助输出**：响应 `--help`，输出用法说明
+- **模式切换**：根据子命令选择运行模式（直接执行 / LSP 服务 / 守护进程）
+- **错误处理**：捕获解析错误，输出友好提示并返回正确的退出码
+- **退出码规范**：统一管理进程退出码（0 = 成功，1 = 用法错误，2 = 运行时错误）
+
+**禁止**：cli 直接调用 git、直接读写文件、直接管理 agent 状态、直接操作 worktree。
+
+## 2. 核心概念
+
+### 2.1 CliCommand 枚举
+
+cli 的核心类型，表示解析后的用户意图：
+
+```pascal
+type
+  CliCommand = (
+    Analyze,      // code888 analyze <file>
+    ServerLsp,    // code888 server lsp [--stdio]
+    Version       // code888 version
+  );
+```
+
+`CliCommand` 是 cli 与 runtime/server 之间的**唯一契约**——cli 解析完成后，下层模块只接收此枚举，不感知原始 argv。
+
+### 2.2 RunCli 入口函数
+
+cli 的主入口，接收命令行参数，返回进程退出码：
+
+```pascal
+function RunCli(args: array of string): int;
+```
+
+执行流程：
+
+1. 参数为空或含 `--help` → 调用 `PrintHelp()`，返回 0
+2. 匹配 `analyze` → 返回 `Analyze` 命令
+3. 匹配 `server lsp` → 返回 `ServerLsp` 命令
+4. 匹配 `version` → 返回 `Version` 命令
+5. 无法匹配 → 输出错误信息，返回 1
+
+### 2.3 命令分发模型
+
+cli 本身不执行任何命令，它将解析结果分发给对应模块：
+
+```
+用户输入 argv
+    ↓
+RunCli 解析
+    ↓
+CliCommand 枚举
+    ↓ 分发
+┌───────────────┬──────────────┬─────────────┐
+│ Analyze       │ ServerLsp    │ Version     │
+│ → runtime     │ → server     │ → 直接输出  │
+└───────────────┴──────────────┴─────────────┘
+```
+
+### 2.4 与 LSP 模式的集成
+
+`server lsp --stdio` 子命令启动 LSP 服务模式。此模式下 cli 将控制权完全交给 server 模块，cli 本身退出（或变为透明管道）：
+
+```pascal
+// 伪代码示意
+case ServerLsp:
+  Server.StartLspServer(stdio := HasFlag('--stdio'));
+  // cli 的职责到此结束，后续由 server 接管
+```
+
+## 3. 公开入口
+
+| 入口 | 签名 / 形态 | 说明 | 文档 |
+|------|-------------|------|------|
+| `RunCli` | `function RunCli(args: array of string): int` | 唯一用户主入口；解析并分发，返回退出码 | [CONTRACT.md](CONTRACT.md) §3 |
+| `PrintHelp` | `function PrintHelp(): void` | 输出全局用法 | [CONTRACT.md](CONTRACT.md) §3 |
+| `TCliCommand` | `Analyze \| ServerLsp \| Version` | 与 runtime/server 的唯一命令契约 | [CONTRACT.md](CONTRACT.md) §2 |
+| `ParseCommand` | （实现内部 / 可测 facade） | argv → `TCliCommand` | [ARCHITECTURE.md](ARCHITECTURE.md) §4.2 |
+
+完整不变量与退出码见 **[CONTRACT.md](CONTRACT.md)**、**[ARCHITECTURE.md](ARCHITECTURE.md)** §7。门测与覆盖对照见 **[tests/focused-gate.md](tests/focused-gate.md)**。
+
+## 4. 典型用法
+
+### 4.1 基本命令行用法
+
+```bash
+# 查看版本
+code888 version
+
+# 分析文件
+code888 analyze src/main.pas
+
+# 启动 LSP 服务（VSCode 插件调用）
+code888 server lsp --stdio
+
+# 查看帮助
+code888 --help
+code888 analyze --help
+```
+
+### 4.2 在代码中调用 cli
+
+```pascal
+// 作为程序入口
+program code888;
+uses code888.cli;
+
+begin
+  ExitCode := RunCli(ParamStrArray);
+end.
+```
+
+### 4.3 解析并分发的完整流程
+
+```pascal
+function RunCli(args: array of string): int;
+var
+  cmd: TCliCommand;
+begin
+  // 1. 解析
+  cmd := ParseCommand(args);
+
+  // 2. 分发
+  case cmd of
+    CliCommand.Version:
+      begin
+        WriteLn('code888 v0.1.0');
+        Result := 0;
+      end;
+    CliCommand.Analyze:
+      Result := DispatchAnalyze(args);
+    CliCommand.ServerLsp:
+      Result := DispatchServerLsp(args);
+  else
+    PrintHelp;
+    Result := 1;
+  end;
+end;
+```
+
+## 5. 依赖与边界
+
+```
+用户 (终端 / VSCode 插件 / 脚本)
+    ↓ argv
+CLI (命令解析 + 分发)
+    ↓ CliCommand
+┌──────────────┬──────────────┬─────────────┐
+│ runtime      │ server       │ (直接输出)  │
+│ (agent 状态机)│ (LSP/RPC)   │ version     │
+└──────────────┴──────────────┴─────────────┘
+    ↓                    ↓
+  tools            VSCode 插件
+  workspace        LSP 客户端
+  session
+```
+
+| 邻模块 | 关系 | 约束 |
+|--------|------|------|
+| **runtime** | cli 将 `Analyze` 命令委托给 runtime 执行 | cli 不直接操作 agent 状态，只传递命令 |
+| **server** | cli 将 `ServerLsp` 命令委托给 server 启动 | cli 不直接实现 LSP 协议 |
+| **tools** | 间接：通过 runtime 调用 | cli 绝不直接调用 tools |
+| **config** | 间接：runtime/server 启动时加载配置 | cli 不直接读取配置文件 |
+| **nextpas.core** | 仅使用 `nextpas.core.process`（ParamStr 等） | cli 不直接使用 fs、git、http 等 |
+
+**禁止**：cli 直接调用 git、直接读写文件系统、直接管理 agent 状态、直接操作 worktree、直接暴露 LSP/RPC 接口。
+
+## 6. 开发指南
+
+### 6.1 新增子命令的步骤
+
+1. **读 CONTRACT.md** — 确认当前契约和不变量
+2. **扩展 CliCommand 枚举** — 添加新的命令变体
+3. **更新 ParseCommand** — 添加新命令的解析逻辑
+4. **实现分发函数** — 创建 `Dispatch<CommandName>` 函数，委托给目标模块
+5. **更新 PrintHelp** — 添加新命令的帮助文本
+6. **补充测试** — 在 `docs/cli/tests/` 下添加 focused gate
+
+### 6.2 子命令设计原则
+
+- **单一职责**：每个子命令只做一件事，不组合多个操作
+- **委托优先**：cli 只做解析和分发，业务逻辑放在 runtime/server/tools
+- **退出码一致**：成功返回 0，用法错误返回 1，运行时错误返回 2
+- **帮助友好**：每个子命令都应有 `--help` 支持
+
+### 6.3 参数解析规范
+
+- 使用标准 `ParamStr` / `ParamCount` 获取参数
+- 位置参数（如文件路径）按顺序解析
+- 选项参数（如 `--stdio`）使用前缀匹配
+- 不引入外部参数解析库，保持轻量
+
+### 6.4 测试要求
+
+- 每个子命令至少一个 focused gate（解析正确性 + 退出码）
+- 边界情况：空参数、未知子命令、缺失必需参数
+- 测试与覆盖对照见 [tests/focused-gate.md](tests/focused-gate.md)
+
+### 6.5 通用开发约定
+
+- 任何改动前必须先读 `CONTRACT.md`
+- 补丁只能在现有模块里加字段/方法，绝不跨模块塞逻辑
+- 核心能力若在 `nextpas.core` 更合适，必须反哺
+- cli 层不缓存状态，每次调用都是无状态的
+
+### 6.6 反馈循环
+
+如果 cli 实现中发现通用能力缺失（如新的参数解析模式、终端输出格式化），应评估是否该能力适合放在 `nextpas.core`，并按反哺机制提交。
+
+## 7. 相关文档
+
+| 文档 | 用途 |
+|------|------|
+| [CONTRACT.md](CONTRACT.md) | 公开类型、核心函数、开发契约（改代码前必读） |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 模块位置、数据流、邻层交界、无状态说明、不变量 |
+| [tests/focused-gate.md](tests/focused-gate.md) | 编译 / 功能 / 边界 / 错误 / 不变量 / 依赖门测试与覆盖对照 |
+| [../design-conventions.md](../design-conventions.md) | 五平面、**D1–D28**（含 D22/D23 CLI）、文档契约 |
+| [../module-registry.md](../module-registry.md) | 模块 owner、允许依赖、truth level |
+| [../architecture/overview.md](../architecture/overview.md) | 系统总图 |
+| [../runtime/README.md](../runtime/README.md) | Analyze 分发目标 |
+| [../server/README.md](../server/README.md) | ServerLsp 分发目标 |
+
+---
+
+本文件作为 cli 层导航。后续所有模块契约都必须与此对齐。
