@@ -365,9 +365,13 @@ function MakeToolUsePart(const Call: TToolCall): TPart;
 function MakeToolResultPart(const Res: TToolResult): TPart;
 
 function MakeTextMessage(const Id: string; Role: TMessageRole; const Text: string): TMessage;
+function TryMakeTextMessage(...): Boolean;  // 非法 role → False，不猜测
 function MakeMessage(const Id: string; Role: TMessageRole; const Parts: array of TPart): TMessage;
+function AppendPart(var M: TMessage; const P: TPart): Integer;
 
 function MakeEvent(const Id, Ts, Source, Kind: string; const Payload: TOwnedJson): TEvent;
+function MakeMessageAppendedEvent(...): TEvent;
+function MakeSessionStateEvent(...): TEvent;
 
 function MakeToolCall(const Id, Name: string; const Input: TOwnedJson; Status: TToolStatus): TToolCall;
 function MakeToolResultOkJson(const Id: string; const Output: TOwnedJson): TToolResult;
@@ -417,7 +421,20 @@ function CollectToolResults(const M: TMessage): specialize TArray<TToolResult>;
 function PermissionClassAllowsParallel(C: TPermissionClass): Boolean;
 function VisibleOutputTokens(const U: TTokenUsage): Int64;
 function IsStableEventKind(const Kind: string): Boolean;
+function IsValidOwnedJson / ValidateOwnedJson
 ```
+
+### 3.4.1 流式折叠（ARCH §5 · 正式 API）
+
+```pascal
+type TAssistantBuild = record ... end;  // 累加器，非 runtime 状态机
+function InitAssistantBuild: TAssistantBuild;
+function ApplyStreamDelta(var B; const D: TStreamDelta; out Err): Boolean;
+function FinishAssistantMessage(const B; const Id; out M; out Err): Boolean;
+function FoldStreamDeltas(const Deltas; const Id; out M; out Err): Boolean;
+```
+
+**纪律：** Fake / 门测 / runtime **共用**此路径；禁止在测试里重实现折叠。
 
 ### 3.5 序列化（经 core.json）
 

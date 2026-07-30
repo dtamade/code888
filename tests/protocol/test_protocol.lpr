@@ -391,9 +391,18 @@ begin
 end;
 
 procedure TestInvNoBusinessSymbols;
+var
+  M: TMessage;
+  Err: string;
 begin
-  { 链接本 unit 即无 ExecuteTool 等 — 静态保证；运行时占位 }
-  CheckTrue(True, 'no business procs in protocol API surface');
+  { 行为证明：protocol 只提供纯数据路径，不能「执行」工具 }
+  M := MakeTextMessage('x', mrUser, 'hi');
+  AssertOk(ValidateMessage(M, Err), Err, 'validate only');
+  CheckEqual(Int64(0), Int64(Length(CollectToolUses(M))), 'no side exec');
+  { 公开面有 Fold/Validate/Codec；无 Execute* 入口 — 用符号不存在靠编译期；
+    运行时证明：Fold 不碰 IO，空 delta 失败而非抛系统异常 }
+  CheckFalse(FoldStreamDeltas([], 'a', M, Err), 'empty fold fails cleanly');
+  CheckContains(Err, 'message_end', 'fold error is domain');
 end;
 
 procedure TestEdgeEmptyParts;
@@ -553,7 +562,7 @@ begin
   CheckEqual('r', P2.Text, 'text');
 end;
 
-{ ── MOCK full turn (e2e-equivalent data path, pure protocol) ─────────── }
+{ ── MOCK full turn — drives SHIPPED FoldStreamDeltas, not a test reimpl ─ }
 
 function InitDelta: TStreamDelta;
 begin
@@ -573,103 +582,50 @@ begin
   Result.Done := False;
 end;
 
-{ Assemble assistant Message from StreamDelta sequence — mirrors ARCH §5
-  runtime consumption, implemented only with protocol types in the test. }
-function AssembleFromDeltas(const Deltas: array of TStreamDelta;
-  out Asst: TMessage; out Err: string): Boolean;
+procedure TestTryMakeTextMessageStrict;
 var
-  I, N: Integer;
-  D: TStreamDelta;
-  TextAcc, ThinkAcc: string;
-  Call: TToolCall;
-  Parts: array of TPart;
-  SawMessageEnd: Boolean;
+  M: TMessage;
+  Err: string;
 begin
-  TextAcc := '';
-  ThinkAcc := '';
-  SetLength(Parts, 0);
-  N := 0;
-  SawMessageEnd := False;
-  Call.Id := '';
-  Call.Name := '';
-  Call.Input := '';
-  Call.Status := tsPending;
-  Asst.Id := '';
-  Asst.Role := mrAssistant;
-  SetLength(Asst.Parts, 0);
-  Asst.Budget := EmptyBudget;
-  Asst.Phase := mpNone;
+  CheckFalse(TryMakeTextMessage('x', 'narrator', 'hi', M, Err), 'reject bad role');
+  CheckContains(Err, 'role', 'err');
+  AssertOk(TryMakeTextMessage('x', 'user', 'hi', M, Err), Err, 'ok role');
+  CheckEqual(Ord(mrUser), Ord(M.Role), 'role');
+end;
 
-  for I := 0 to High(Deltas) do
-  begin
-    D := Deltas[I];
-    if not ValidateStreamDelta(D, Err) then
-      Exit(False);
-    case D.Kind of
-      sdkTextDelta:
-        TextAcc := TextAcc + D.Text;
-      sdkThinkingDelta:
-        ThinkAcc := ThinkAcc + D.Text;
-      sdkToolUseStart:
-        begin
-          Call.Id := D.ToolId;
-          Call.Name := D.ToolName;
-          Call.Input := '{}';
-          Call.Status := tsPending;
-        end;
-      sdkToolUseDelta:
-        ; { provider accumulates; runtime trusts end.ToolInput }
-      sdkToolUseEnd:
-        begin
-          Call.Id := D.ToolId;
-          if D.ToolName <> '' then
-            Call.Name := D.ToolName;
-          Call.Input := D.ToolInput;
-          if Call.Input = '' then
-            Call.Input := '{}';
-          Call.Status := tsPending;
-          SetLength(Parts, N + 1);
-          Parts[N] := MakeToolUsePart(Call);
-          Inc(N);
-        end;
-      sdkMessageEnd:
-        begin
-          if ThinkAcc <> '' then
-          begin
-            SetLength(Parts, N + 1);
-            Parts[N] := MakeThinkingPart(ThinkAcc);
-            Inc(N);
-          end;
-          if TextAcc <> '' then
-          begin
-            SetLength(Parts, N + 1);
-            Parts[N] := MakeTextPart(TextAcc);
-            Inc(N);
-          end;
-          Asst := MakeMessage('asst-1', mrAssistant, Parts);
-          Asst.Phase := mpFinalAnswer;
-          if D.HasUsage then
-          begin
-            Asst.Budget.TokensUsed := D.Usage.InputTokens + D.Usage.OutputTokens;
-            Asst.Budget.TokensLimit := 0;
-          end;
-          SawMessageEnd := True;
-        end;
-      sdkError:
-        begin
-          Err := D.ErrorMessage;
-          Exit(False);
-        end;
-    end;
-  end;
-  if not SawMessageEnd then
-  begin
-    Err := 'AssembleFromDeltas: no message_end in delta stream';
-    Exit(False);
-  end;
-  if not ValidateMessage(Asst, Err) then
-    Exit(False);
-  Result := True;
+procedure TestOwnedJsonValidate;
+var
+  Err: string;
+  C: TToolCall;
+begin
+  CheckTrue(IsValidOwnedJson(''), 'empty unset ok');
+  CheckTrue(IsValidOwnedJson('{"a":1}'), 'object ok');
+  CheckFalse(IsValidOwnedJson('{not-json'), 'broken');
+  CheckFalse(ValidateOwnedJson('{broken', Err), 'validate fails');
+  C := MakeToolCall('c', 'N', '{bad', tsPending);
+  CheckFalse(ValidateToolCall(C, Err), 'tool input bad json');
+end;
+
+procedure TestFoldRejectsOpenTool;
+var
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  M: TMessage;
+  Err: string;
+begin
+  SetLength(Deltas, 2);
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 't';
+  D.ToolName := 'X';
+  Deltas[0] := D;
+  D := InitDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  Deltas[1] := D;
+  CheckFalse(FoldStreamDeltas(Deltas, 'a1', M, Err), 'open tool at end');
+  CheckContains(Err, 'open tool', 'err');
 end;
 
 procedure TestMockFullTurn;
@@ -684,16 +640,16 @@ var
   Json, Err: string;
   I: Integer;
   Spec: TToolSpec;
+  Build: TAssistantBuild;
 begin
-  { 1) user message }
+  { 1) user message + typed event helper }
   User := MakeTextMessage('u1', mrUser, 'read README and summarize');
   AssertOk(ValidateMessage(User, Err), Err, 'user ok');
-
-  EvUser := MakeEvent('e1', '2026-07-31T00:00:00Z', 'runtime',
-    EK_MESSAGE_APPENDED, MessageToJSON(User));
+  EvUser := MakeMessageAppendedEvent('e1', '2026-07-31T00:00:00Z', 'runtime', User);
   AssertOk(ValidateEvent(EvUser, Err), Err, 'ev user');
+  CheckEqual(EK_MESSAGE_APPENDED, EvUser.Kind, 'kind');
 
-  { 2) mock provider StreamDelta sequence (text + thinking + tool + end) }
+  { 2) mock provider StreamDelta sequence }
   SetLength(Deltas, 7);
   D := InitDelta;
   D.Kind := sdkThinkingDelta;
@@ -741,20 +697,23 @@ begin
   D.Done := True;
   Deltas[6] := D;
 
+  { codec rehydrate each delta — wire shape round-trip on real codec }
   for I := 0 to High(Deltas) do
   begin
     Json := StreamDeltaToJSON(Deltas[I]);
-    AssertOk(TryStreamDeltaFromJSON(Json, D, Err), Err, 'delta rt ' + StreamDeltaKindToStr(Deltas[I].Kind));
-    Deltas[I] := D; { rehydrate from codec — proves wire shape }
+    AssertOk(TryStreamDeltaFromJSON(Json, D, Err), Err,
+      'delta rt ' + StreamDeltaKindToStr(Deltas[I].Kind));
+    Deltas[I] := D;
   end;
 
-  AssertOk(AssembleFromDeltas(Deltas, Asst, Err), Err, 'assemble');
+  { SHIPPED fold — not a test-local reimplementation }
+  AssertOk(FoldStreamDeltas(Deltas, 'asst-1', Asst, Err), Err, 'FoldStreamDeltas');
   CheckEqual(Ord(mrAssistant), Ord(Asst.Role), 'asst role');
+  CheckEqual('asst-1', Asst.Id, 'id from fold');
   CheckTrue(Length(Asst.Parts) >= 2, 'has parts');
-  { Output=40, Reasoning=10 → visible 30 after codec rehydrate }
+  CheckEqual(Ord(mpCommentary), Ord(Asst.Phase), 'tool_calls → commentary');
   CheckEqual(Int64(30), VisibleOutputTokens(Deltas[6].Usage), 'visible out');
-  CheckTrue(Deltas[6].HasUsage, 'usage reported on message_end');
-  CheckEqual(Int64(10), Deltas[6].Usage.ReasoningTokens, 'reasoning preserved');
+  CheckEqual(Int64(140), Asst.Budget.TokensUsed, 'budget from usage');
 
   ToolUses := CollectToolUses(Asst);
   CheckEqual(Int64(1), Int64(Length(ToolUses)), 'one tool use');
@@ -762,11 +721,10 @@ begin
   CheckEqual('ReadFile', ToolUses[0].Name, 'tool name');
   CheckTrue(Pos('README', string(ToolUses[0].Input)) > 0, 'tool input path');
 
-  EvAsst := MakeEvent('e2', '2026-07-31T00:00:01Z', 'runtime',
-    EK_MESSAGE_APPENDED, MessageToJSON(Asst));
+  EvAsst := MakeMessageAppendedEvent('e2', '2026-07-31T00:00:01Z', 'runtime', Asst);
   AssertOk(ValidateEvent(EvAsst, Err), Err, 'ev asst');
 
-  { 3) tool result (mock tools module) → tool role message }
+  { 3) tool result mock }
   Spec := MakeToolSpec('ReadFile', 'read file',
     '{"type":"object"}', pcRead, seFilesystem);
   AssertOk(ValidateToolSpec(Spec, Err), Err, 'spec');
@@ -782,7 +740,7 @@ begin
     EK_TOOL_RESULT_APPENDED, ToolResultToJSON(Res));
   AssertOk(ValidateEvent(EvTool, Err), Err, 'ev tool');
 
-  { 4) Event track round-trip (mock session events.jsonl lines) }
+  { 4) Event track round-trip }
   SetLength(Events, 3);
   Events[0] := EvUser;
   Events[1] := EvAsst;
@@ -795,19 +753,19 @@ begin
     CheckTrue(IsStableEventKind(Ev2.Kind), 'stable kind');
   end;
 
-  { 5) assistant Message JSON round-trip after full path }
+  { 5) Message JSON round-trip }
   Json := MessageToJSON(Asst);
   AssertOk(TryMessageFromJSON(Json, Asst2, Err), Err, 'asst message rt');
   CheckEqual(Asst.Id, Asst2.Id, 'id');
   CheckEqual(Int64(Length(CollectToolUses(Asst2))), Int64(1), 'tools still in parts');
   CheckFalse(Pos('"tools"', Json) > 0, 'still no tools[] key');
 
-  { 6) second completion mock: final answer only }
-  SetLength(Deltas, 2);
+  { 6) second completion via ApplyStreamDelta step-by-step (same shipped API) }
+  Build := InitAssistantBuild;
   D := InitDelta;
   D.Kind := sdkTextDelta;
   D.Text := 'README is the project entry.';
-  Deltas[0] := D;
+  AssertOk(ApplyStreamDelta(Build, D, Err), Err, 'apply text');
   D := InitDelta;
   D.Kind := sdkMessageEnd;
   D.FinishReason := frStop;
@@ -815,9 +773,11 @@ begin
   D.Usage.InputTokens := 200;
   D.Usage.OutputTokens := 20;
   D.Done := True;
-  Deltas[1] := D;
-  AssertOk(AssembleFromDeltas(Deltas, Asst, Err), Err, 'final assemble');
+  AssertOk(ApplyStreamDelta(Build, D, Err), Err, 'apply end');
+  AssertOk(FinishAssistantMessage(Build, 'asst-2', Asst, Err), Err, 'finish');
+  CheckEqual(Ord(mpFinalAnswer), Ord(Asst.Phase), 'stop → final_answer');
   CheckEqual(Int64(0), Int64(Length(CollectToolUses(Asst))), 'no tools in final');
+  CheckEqual(Ord(pkText), Ord(Asst.Parts[0].Kind), 'final is text part');
   CheckTrue(Pos('README', Asst.Parts[0].Text) > 0, 'final text');
 end;
 
@@ -899,6 +859,9 @@ begin
   T.Test('EDGE incomplete tool stream', @TestEdgeIncompleteToolStream);
   T.Test('FUNC usage soft validate', @TestUsageSoft);
   T.Test('CODEC part round-trip', @TestPartCodecRoundTrip);
+  T.Test('FUNC TryMakeTextMessage strict role', @TestTryMakeTextMessageStrict);
+  T.Test('FUNC OwnedJson validate', @TestOwnedJsonValidate);
+  T.Test('FUNC fold rejects open tool', @TestFoldRejectsOpenTool);
   T.Test('MOCK full turn e2e-equivalent', @TestMockFullTurn);
   if not T.Run then
     Halt(1);
