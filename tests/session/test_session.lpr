@@ -571,6 +571,119 @@ begin
   end;
 end;
 
+procedure TestMultiCompactThenAppendSurvivesLoad;
+{ 两轮 compact + 压缩后新消息：Load 折叠链正确 }
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  I, CompactN: Integer;
+  M: TMessage;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-mc-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/mc');
+  S := TSession.Create('mc1', '/ws/mc');
+  try
+    S.EnablePersist(Home, WKey);
+    for I := 1 to 6 do
+    begin
+      M := MakeTextMessage('m' + IntToStr(I), mrUser, 'v' + IntToStr(I));
+      S.AppendMessage(M);
+      S.AppendEvent(MakeMessageAppendedEvent(S.NextId('ev'),
+        '2026-07-31T10:00:0' + IntToStr(I) + 'Z', 'test', M));
+    end;
+    S.Compact(3); { keep v4 v5 v6 }
+    CheckEqual(Int64(3), Int64(S.MessageCount), 'after c1');
+    S.Compact(1); { keep only v6 }
+    CheckEqual(Int64(1), Int64(S.MessageCount), 'after c2');
+    CheckEqual('v6', S.GetMessage(0).Parts[0].Text, 'only v6');
+    M := MakeTextMessage('m7', mrUser, 'v7-new');
+    S.AppendMessage(M);
+    S.AppendEvent(MakeMessageAppendedEvent(S.NextId('ev'),
+      '2026-07-31T10:01:00Z', 'test', M));
+    CheckEqual(Int64(2), Int64(S.MessageCount), 'post-compact append');
+  finally
+    S.Free;
+  end;
+  Loaded := LoadSession(Home, WKey, 'mc1');
+  try
+    CheckEqual(Int64(2), Int64(Loaded.MessageCount), 'load fold chain');
+    CheckEqual('v6', Loaded.GetMessage(0).Parts[0].Text, 'kept before new');
+    CheckEqual('v7-new', Loaded.GetMessage(1).Parts[0].Text, 'post compact msg');
+    CompactN := 0;
+    for I := 0 to Loaded.EventCount - 1 do
+      if Loaded.GetEvent(I).Kind = EK_META_COMPACTED then
+        Inc(CompactN);
+    CheckEqual(Int64(2), Int64(CompactN), 'two compact markers');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestOpenOrCreateAndTitleSeed;
+var
+  Home, WKey, Id: string;
+  S, S2: TSession;
+  Meta: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ooc-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ooc');
+  Id := 'fixed-id-ooc';
+  CheckFalse(SessionExists(Home, WKey, Id), 'not exists yet');
+  S := OpenOrCreateSession(Home, '/ws/ooc', Id);
+  try
+    CheckTrue(SessionExists(Home, WKey, Id), 'created on disk');
+    CheckEqual(Id, S.Id, 'id');
+    S.AppendMessage(MakeTextMessage('u', mrUser, 'hello title seed from user'));
+    CheckEqual('hello title seed from user', S.Title, 'title seeded');
+    S.Title := 'manual-title';
+    S.AppendMessage(MakeTextMessage('u2', mrUser, 'should not override'));
+    CheckEqual('manual-title', S.Title, 'manual title sticky');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  { second open loads, does not wipe }
+  S2 := OpenOrCreateSession(Home, '/ws/ooc', Id);
+  try
+    CheckEqual('manual-title', S2.Title, 'title from meta on load');
+    CheckTrue(TryMetaFromJSON(ReadFileText(PathJoin2(S2.PersistDir, 'meta.json')),
+      Meta, Err), 'meta ok');
+    CheckEqual('manual-title', Meta.Title, 'meta title');
+  finally
+    S2.Free;
+  end;
+  { empty id → NewSessionId factory }
+  S := OpenOrCreateSession(Home, '/ws/ooc', '');
+  try
+    CheckTrue(Length(S.Id) > 3, 'generated id');
+    CheckEqual('s-', Copy(S.Id, 1, 2), 's- prefix');
+  finally
+    S.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestNewSessionIdShape;
+var
+  A, B: string;
+begin
+  A := NewSessionId;
+  B := NewSessionId;
+  CheckTrue(Length(A) > 10, 'len a');
+  CheckEqual('s-', Copy(A, 1, 2), 'prefix');
+  CheckTrue(Pos('T', A) > 0, 'has T from ISO compact');
+  { 两次调用通常不同；若同 tick 仍可同，不强制不等 }
+  CheckTrue(Length(B) > 10, 'len b');
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -594,6 +707,9 @@ begin
   T.Test('ERR append readonly fails', @TestAppendReadonlyFails);
   T.Test('D19 compact survives load fold', @TestCompactSurvivesLoad);
   T.Test('D19 meta updates on durable append', @TestMetaUpdatesOnAppend);
+  T.Test('D19 multi compact chain + post append', @TestMultiCompactThenAppendSurvivesLoad);
+  T.Test('D23 open or create + title seed', @TestOpenOrCreateAndTitleSeed);
+  T.Test('FUNC NewSessionId shape', @TestNewSessionIdShape);
   if not T.Run then
     Halt(1);
 end.

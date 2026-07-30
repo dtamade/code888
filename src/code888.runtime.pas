@@ -241,14 +241,31 @@ begin
 end;
 
 procedure TRuntime.Cancel;
+var
+  Ev: TEvent;
+  Pay: string;
 begin
   if FSession = nil then
   begin
     FState := asCancelled;
     Exit;
   end;
-  SetState(asCancelled);
-  { Cancel ≠ 删目录；仅刷新 meta }
+  { 不经 SetState，避免无 reason 的重复行；一条带 reason 的 session_state }
+  FState := asCancelled;
+  Pay := '{"state":"Cancelled","reason":"user_cancel"}';
+  Ev := MakeSessionStateEvent(
+    FSession.NextId('ev'),
+    NowTs,
+    'runtime',
+    Pay
+  );
+  try
+    FSession.AppendEvent(Ev);
+  except
+    on E: ESessionOpFailed do
+      { 落盘失败不吞状态；目录仍保留（D21） }
+      ;
+  end;
   if FSession.PersistEnabled then
     FSession.SaveMeta;
 end;

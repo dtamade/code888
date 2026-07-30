@@ -57,7 +57,7 @@ procedure PrintHelp;
 |------|------|------|
 | `-c` | `--continue` | 在当前 **workspace-key**（逻辑根；Phase1=`GetCwd`）下 `FindRecent`→`LoadSession`；无会话 → **1**；损坏 → **2** |
 | `-r` | `--resume <id>` | **仅**加载已存在 `session-id`；不存在 → 退出 **1**；损坏 → 退出 **2**；**不**自动新建 |
-| `-s` | `--session-id <id>` | 若 id 已存在则加载；**否则创建**该 id 的新会话目录（D19 布局） |
+| `-s` | `--session-id <id>` | `OpenOrCreateSession`：workspace-key 下有则 Load，无则 Create；损坏 → **2** |
 
 互斥与优先级（冻结）：
 

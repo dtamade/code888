@@ -24,6 +24,7 @@ type
     ccServerLsp,
     ccResume,
     ccContinue,
+    ccSessionId,   { -s id：有则载，无则建 }
     ccUnknown
   );
 
@@ -31,9 +32,9 @@ type
 
   TCliSessionMode = (
     csmNone,
-    csmContinue,   { -c 桩：本轮解析互斥即可 }
-    csmResume,     { -r id }
-    csmSessionId   { -s id 桩 }
+    csmContinue,   { -c：FindRecent + Load }
+    csmResume,     { -r id：仅已存在 }
+    csmSessionId   { -s id：有则载无则建 }
   );
 
 function RunCli(const Args: array of string): Integer;
@@ -51,7 +52,7 @@ begin
   WriteLn('Session flags (D23, mutually exclusive):');
   WriteLn('  -r, --resume <id>   Load existing session; missing → exit 1; corrupt → 2');
   WriteLn('  -c, --continue      Resume most recent under workspace-key; empty → 1; corrupt → 2');
-  WriteLn('  -s, --session-id <id>  Load or create id (stub until wired)');
+  WriteLn('  -s, --session-id <id>  Load existing or create id under workspace-key');
   WriteLn;
   WriteLn('Commands:');
   WriteLn('  version          Print version and exit');
@@ -128,6 +129,11 @@ begin
       Inc(I);
       SessMode := csmSessionId;
       SessId := Args[I];
+      if SessId = '' then
+      begin
+        Result := 1;
+        Exit;
+      end;
     end
     else
     begin
@@ -148,6 +154,11 @@ begin
     if SessMode = csmContinue then
     begin
       Cmd := ccContinue;
+      Exit;
+    end;
+    if SessMode = csmSessionId then
+    begin
+      Cmd := ccSessionId;
       Exit;
     end;
     Cmd := ccHelp;
@@ -190,8 +201,9 @@ begin
     Exit;
   end;
 
-  { bare -r/-c already handled; unknown positional with session flag → usage }
-  if (SessMode = csmResume) or (SessMode = csmContinue) then
+  { bare -r/-c/-s already handled; unknown positional with session flag → usage }
+  if (SessMode = csmResume) or (SessMode = csmContinue) or
+    (SessMode = csmSessionId) then
   begin
     Cmd := ccUnknown;
     Result := 1;
@@ -285,6 +297,33 @@ begin
         try
           WriteLn('continued ', Sess.Id, ' messages=', Sess.MessageCount,
             ' events=', Sess.EventCount);
+          Exit(0);
+        finally
+          Sess.Free;
+        end;
+      end;
+    ccSessionId:
+      begin
+        { D23 -s：workspace-key 下有则 Load，无则 Create；坏 → 2 }
+        Home := Code888Home;
+        WKey := EncodeWorkspaceKey(GetCwd);
+        try
+          Sess := OpenOrCreateSession(Home, GetCwd, SessId);
+        except
+          on E: ESessionCorrupt do
+          begin
+            WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+            Exit(2);
+          end;
+          on E: ESessionError do
+          begin
+            WriteLn(StdErr, 'error: session: ', E.Message);
+            Exit(1);
+          end;
+        end;
+        try
+          WriteLn('session ', Sess.Id, ' messages=', Sess.MessageCount,
+            ' events=', Sess.EventCount, ' dir=', Sess.PersistDir);
           Exit(0);
         finally
           Sess.Free;

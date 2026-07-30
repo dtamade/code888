@@ -173,6 +173,11 @@ function LoadSessionById(const AHome, ASessionId: string): TSession;
 function ListSessions(const AHome, AWorkspaceKey: string): TSessionMetaArray;
 function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
+{ D23 -s：workspace-key 下有则 Load，无则 Create（不跨桶瞎扫） }
+function SessionExists(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
+function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession;
+{ 可排序新 id：s- + ISO 紧凑时 + tick 后缀（非 UUIDv7，够 Phase 唯一） }
+function NewSessionId: string;
 function EmptySessionBudget: TSessionBudget;
 function MetaToJSON(const M: TSessionMeta): string;
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
@@ -384,11 +389,31 @@ end;
 procedure TSession.AppendMessage(const Msg: TMessage);
 var
   N: Integer;
+  T: string;
+  I, L: Integer;
 begin
   RequireWritable('AppendMessage');
   N := Length(FMessages);
   SetLength(FMessages, N + 1);
   FMessages[N] := CloneMessage(Msg);
+  { 对标 grok generated_title_if_absent：首条 user 文本 seed title（不覆盖人工） }
+  if (FTitle = '') and (Msg.Role = mrUser) and (Length(Msg.Parts) > 0) then
+  begin
+    T := '';
+    for I := 0 to High(Msg.Parts) do
+      if Msg.Parts[I].Kind = pkText then
+      begin
+        T := Msg.Parts[I].Text;
+        Break;
+      end;
+    if T <> '' then
+    begin
+      L := Length(T);
+      if L > 72 then
+        T := Copy(T, 1, 72);
+      FTitle := T;
+    end;
+  end;
   if FLife = slIdle then
     FLife := slActive;
 end;
@@ -934,6 +959,46 @@ begin
   Result := TSession.Create(AId, ARoot);
   Result.EnablePersist(AHome, EncodeWorkspaceKey(ARoot));
   Result.SaveMeta;
+end;
+
+function SessionExists(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
+var
+  Dir, MetaP, EventsP: string;
+begin
+  if (ASessionId = '') or (AWorkspaceKey = '') then
+    Exit(False);
+  Dir := SessionPersistPath(AHome, AWorkspaceKey, ASessionId);
+  if not IsDir(Dir) then
+    Exit(False);
+  MetaP := PathJoin2(Dir, 'meta.json');
+  EventsP := PathJoin2(Dir, 'events.jsonl');
+  Result := Exists(MetaP) or Exists(EventsP) or IsDir(Dir);
+end;
+
+function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession;
+var
+  WKey: string;
+  Id: string;
+begin
+  Id := ASessionId;
+  if Id = '' then
+    Id := NewSessionId;
+  WKey := EncodeWorkspaceKey(ARoot);
+  if SessionExists(AHome, WKey, Id) then
+    Result := LoadSession(AHome, WKey, Id)
+  else
+    Result := CreatePersistedSession(AHome, ARoot, Id);
+end;
+
+function NewSessionId: string;
+var
+  Ts: string;
+  Tick: UInt64;
+begin
+  { 可排序前缀：时间紧凑 + tick，避免依赖 SysUtils GUID }
+  Ts := FormatDateTime('%Y%m%dT%H%M%S', DateTimeNow);
+  Tick := GetTickCount64 mod 1000000;
+  Result := 's-' + Ts + '-' + IntToStr(Tick);
 end;
 
 end.

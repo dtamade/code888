@@ -420,6 +420,121 @@ begin
   end;
 end;
 
+procedure TestCliSessionIdCreateAndLoad;
+var
+  Home, Root, Dir: string;
+  HomeAnsi, NameAnsi: AnsiString;
+  Rc: Integer;
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Sid: string;
+  S: TSession;
+begin
+  Rc := ParseCliCommand(['-s', 'sid-new'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(0), Int64(Rc), 'parse -s');
+  CheckEqual(Ord(ccSessionId), Ord(Cmd), 'ccSessionId');
+  CheckEqual('sid-new', Sid, 'sid');
+
+  Home := PathJoin2(GetTempDir, 'code888-cli-s-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Root := GetCwd;
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    Rc := RunCli(['-s', 'sid-new']);
+    CheckEqual(Int64(0), Int64(Rc), 'create via -s → 0');
+    CheckTrue(SessionExists(Home, EncodeWorkspaceKey(Root), 'sid-new'), 'dir exists');
+    { second -s loads same id }
+    Rc := RunCli(['-s', 'sid-new']);
+    CheckEqual(Int64(0), Int64(Rc), 'load via -s → 0');
+    S := LoadSession(Home, EncodeWorkspaceKey(Root), 'sid-new');
+    try
+      CheckEqual('sid-new', S.Id, 'loaded id');
+      Dir := S.PersistDir;
+      CheckTrue(Exists(PathJoin2(Dir, 'meta.json')), 'meta after -s');
+    finally
+      S.Free;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestCliSessionIdCorruptExit2;
+var
+  Home, Root, Dir, EvPath: string;
+  S: TSession;
+  HomeAnsi, NameAnsi: AnsiString;
+  Rc: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-cli-s-corr-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Root := GetCwd;
+  S := CreatePersistedSession(Home, Root, 'sid-bad');
+  Dir := S.PersistDir;
+  S.Free;
+  EvPath := PathJoin2(Dir, 'events.jsonl');
+  WriteFileText(EvPath, '{bad' + #10);
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    Rc := RunCli(['-s', 'sid-bad']);
+    CheckEqual(Int64(2), Int64(Rc), '-s corrupt → 2');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestRuntimeCancelWritesEvent;
+var
+  Home, WKey, EvPath, Body: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Found: Boolean;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-cancel-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  WKey := EncodeWorkspaceKey('/ws/cancel');
+  Sess := TSession.Create('cancel-1', '/ws/cancel');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Cancel;
+    CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'state cancelled');
+    EvPath := PathJoin2(Sess.PersistDir, 'events.jsonl');
+    CheckTrue(Exists(EvPath), 'cancel wrote events');
+    Body := ReadFileText(EvPath);
+    CheckTrue(Pos('Cancelled', Body) > 0, 'Cancelled in jsonl');
+    CheckTrue(Pos('user_cancel', Body) > 0, 'reason in payload');
+    Found := False;
+    for I := 0 to Sess.EventCount - 1 do
+      if Sess.GetEvent(I).Kind = EK_SESSION_STATE then
+        Found := True;
+    CheckTrue(Found, 'session_state event in memory');
+    CheckTrue(Exists(Sess.PersistDir), 'dir kept after cancel');
+  finally
+    Rt.Free;
+    Sess.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 begin
   { seed via tick }
   T := TTestSuite.Create('code888.phase1');
@@ -429,6 +544,7 @@ begin
   T.Test('runtime fold main path D21', @TestRuntimeEmptyTurn);
   T.Test('runtime requires bind', @TestRuntimeRequiresBind);
   T.Test('runtime persist turn writes jsonl', @TestRuntimePersistTurn);
+  T.Test('runtime cancel writes session_state', @TestRuntimeCancelWritesEvent);
   T.Test('session events.jsonl persist D19', @TestSessionPersistEvents);
   T.Test('session LoadSessionById scan', @TestLoadSessionByIdScan);
   T.Test('cli parse', @TestCliParse);
@@ -437,6 +553,8 @@ begin
   T.Test('cli continue empty exit 1', @TestCliContinueEmptyExit1);
   T.Test('cli continue ok exit 0', @TestCliContinueOk);
   T.Test('cli continue corrupt exit 2', @TestCliContinueCorruptExit2);
+  T.Test('cli -s create and load', @TestCliSessionIdCreateAndLoad);
+  T.Test('cli -s corrupt exit 2', @TestCliSessionIdCorruptExit2);
   T.Test('cli exit codes D22', @TestCliExits);
   if not T.Run then
     Halt(1);
