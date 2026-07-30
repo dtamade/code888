@@ -121,7 +121,7 @@
 
 **code888 已充分吸收并文档化：**
 
-- protocol CONTRACT：StreamDelta 完备集、Usage、FinishReason、ToolResult 多形态、**codex §8 取舍表**、opencode 折叠表  
+- protocol CONTRACT：StreamDelta 完备最小集、Usage、FinishReason、ToolResult 分 kind、公开 **Make/Validate/Codec** API、**§10 三仓取舍**、opencode 事件折叠表  
 - provider：**mappings/openai-compat.md**、**mappings/anthropic-messages.md**  
 - 总览：[`protocol/ARCHITECTURE.md`](./protocol/ARCHITECTURE.md) · [`provider/ARCHITECTURE.md`](./provider/ARCHITECTURE.md)
 

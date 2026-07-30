@@ -1,293 +1,334 @@
 # focused-gate.md
 
-> code888/protocol — 单元门测试（Phase 0）
+> code888/protocol — 模块门测（M1 / D20）  
+> 真源：[../CONTRACT.md](../CONTRACT.md) · [../ARCHITECTURE.md](../ARCHITECTURE.md)
 
 ## 目标
 
-验证 [CONTRACT.md](../CONTRACT.md) 公开类型、不变量与错误契约，以及 [ARCHITECTURE.md](../ARCHITECTURE.md) 中「纯数据 / 零业务逻辑 / 依赖朝内」的边界。
+证明 protocol **公开类型、纯函数 API、不变量、错误契约、依赖边界** 与 CONTRACT 一致。
 
 本门确保：
 
-- `TMessage` / `TPart` / `TStreamDelta` / `TTool*` / `TPermissionClass` / `TEvent` 可编译
-- **Role 闭枚举**；Part **kind 标签**序列化纪律可测
-- **无** Message.tools 第二真源（工具只在 parts）
-- 历史追加、Meta 压缩、权限只看 class、Event 稳定 kind 可测
-- protocol **不**实现 Runtime/Tools/HTTP，**不**依赖上层模块
+- `TMessage` / `TPart` / `TStreamDelta` / `TTool*` / `TPermissionClass` / `TEvent` / `TTokenUsage` / `TFinishReason` 可编译  
+- Role / Part kind / StreamDelta kind **闭枚举**；JSON 必有 Part `"kind"`  
+- **无** Message 权威 `tools[]`；工具只在 parts  
+- 构造 / 校验 / 编解码 / 派生查询可测  
+- protocol **不**实现 Runtime/Tools/HTTP；**不**依赖上层模块  
 
-## 前置条件
+## 前置
 
-- 编译工具链可用（FPC / 项目约定编译器）
-- protocol 单元可独立编译（无 runtime/session/tools 真实实现依赖）
-- 测试环境隔离：不依赖真实文件系统、git 仓库、网络或大模型
-- 已阅读 `CONTRACT.md`（含 StreamDelta、Role）与 `ARCHITECTURE.md` §3 对照
-
----
-
-## 1. 编译测试
-
-### 1.1 模块编译
-
-**TC-COMPILE-001**：protocol 模块独立编译
-
-| 输入 | 预期 |
-|------|------|
-| 编译 `code888.protocol.*`（或等价 unit） | 编译成功，无错误；无强制链接 runtime/tools |
-
-**TC-COMPILE-002**：无上层 uses
-
-| 输入 | 预期 |
-|------|------|
-| 静态检查 `uses` 子句 | 不出现 `code888.runtime` / `session` / `tools` / `hooks` / `provider` / `workspace` / `cli` / `tui` / `server` |
-
-**TC-COMPILE-003**：核心类型符号存在
-
-**TC-COMPILE-004**：Role / StreamDelta 完备 / 无双轨 tools
-
-| 输入 | 预期 |
-|------|------|
-| 符号表 | `TMessageRole` 四值；`TStreamDeltaKind` 含 text/thinking/tool_use_start/delta/end/message_end/error |
-| 符号表 | `TFinishReason`、`TTokenUsage`、`TToolResultBodyKind` 存在 |
-| `TMessage` | **无**权威 tools[] 第二真源；可选 `Phase` |
-| Part JSON | 必有 `"kind"` |
-
-**TC-DOC-001**：对照与映射文档存在
-
-| 输入 | 预期 |
-|------|------|
-| CONTRACT §8–§9 / ARCH §3 | codex 取舍表与三仓对照可读 |
-| provider mappings | openai-compat + anthropic-messages 文存在（跨模块文档门） |
-
-| 输入 | 预期 |
-|------|------|
-| 引用 `Message`, `Part`, `ToolCall`, `ToolResult`, `ToolSpec`, `PermissionClass` | 均可解析；字段与 CONTRACT §2 一致 |
-
-**TC-COMPILE-004**：`PermissionClass` 枚举完整性
-
-| 输入 | 预期 |
-|------|------|
-| 枚举成员列表 | 恰好包含 `Pure`, `Read`, `Write`, `Exec`, `Net`, `Meta`（顺序以实现为准，成员集合必须齐全） |
-
-**TC-COMPILE-005**：`ToolCall.status` 合法值
-
-| 输入 | 预期 |
-|------|------|
-| `ToolStatus` 定义 | 包含 `pending` / `executing` / `completed`（或等价标识符） |
+- 编译工具链可用；`nextpas.core.test` 可用  
+- protocol 可独立编译  
+- 隔离：无真实 fs / git / 网络 / 大模型  
+- 已读 CONTRACT（含 §2.8 StreamDelta、§3 API、§10 对照）
 
 ---
 
-## 2. 核心功能测试
+## 1. 编译与符号
 
-### 2.1 Message / Part 领域
-
-**TC-FUNC-001**：构造 user `Message`
+### TC-COMPILE-001：独立编译
 
 | 输入 | 预期 |
 |------|------|
-| `role='user'`, 单一 `text` Part | 记录合法；`parts` 长度 1；`id` 非空 |
+| 编译 `code888.protocol*` | 成功；无强制链接 runtime/session/tools/provider |
 
-**TC-FUNC-002**：`Part` 变体 round-trip（语义）
-
-| 输入 | 预期 |
-|------|------|
-| 分别构造 text / thinking / tool_use / tool_result / image | 各 `kind` 可区分；payload 与 kind 匹配（D5） |
-
-**TC-FUNC-003**：assistant 消息可挂 `tools`
+### TC-COMPILE-002：无上层 uses
 
 | 输入 | 预期 |
 |------|------|
-| `Message.tools` 含一个 `ToolCall` | 可选字段可为空数组或省略语义；有值时 id/name 有效 |
+| 静态检查 uses | 不出现 `code888.runtime` / `session` / `tools` / `hooks` / `provider` / `workspace` / `cli` / `tui` / `server` |
 
-**TC-DOMAIN-001**：历史追加语义
-
-| 输入 | 预期 |
-|------|------|
-| 对历史轨连续 Append 两条 `Message` | 长度 +2；既有条目内容不变（追加为主） |
-
-**TC-DOMAIN-002**：`ToolSpec` 声明三段式之「声明」
+### TC-COMPILE-003：核心类型符号
 
 | 输入 | 预期 |
 |------|------|
-| `name`, `input` JSONSchema, `class=Read`, `sideeffect` | 四字段齐全；缺 `class` 的构造在门测中判为非法 |
+| 符号表 | 存在 `TMessage`, `TPart`, `TPartKind`, `TMessageRole`, `TMessagePhase`, `TToolCall`, `TToolResult`, `TToolSpec`, `TToolStatus`, `TPermissionClass`, `TSideEffect`, `TStreamDelta`, `TStreamDeltaKind`, `TFinishReason`, `TTokenUsage`, `TEvent`, `TBudget`, `TErrorStage`, `TToolResultBodyKind` |
 
-**TC-DOMAIN-003**：`ToolCall` 状态推进字段
-
-| 输入 | 预期 |
-|------|------|
-| 初始 `pending`，写入 `executing`，再 `completed` | 字段可表示三态；门测记录合法迁移序列 |
-
-**TC-DOMAIN-004**：`ToolResult` 成功回填
+### TC-COMPILE-004：闭集与无双轨
 
 | 输入 | 预期 |
 |------|------|
-| `ok=True`, `output` 有值, `id` 与 call 一致 | 成功形状满足 CONTRACT；`error` 可空 |
+| `TMessageRole` | 恰好四值 user/assistant/system/tool |
+| `TPartKind` | 恰好五值 text/thinking/tool_use/tool_result/image |
+| `TStreamDeltaKind` | 含 text/thinking/tool_use_start/delta/end/message_end/error |
+| `TMessage` | **无** `tools` 字段；有可选 `Phase`、`Budget`、`Parts` |
+| Part JSON | 必有 `"kind"`（编解码测） |
 
-**TC-DOMAIN-005**：`Budget` 挂载于 `Message`
-
-| 输入 | 预期 |
-|------|------|
-| 构造带 `budget` 的 `Message` | 字段可读写；protocol 不自动扣减（无业务逻辑） |
-
-**TC-FUNC-004**：`PermissionClass` 驱动并行提示（文档级断言）
+### TC-COMPILE-005：PermissionClass 全集
 
 | 输入 | 预期 |
 |------|------|
-| 映射表 Pure/Read → 可并行；Write/Exec/Net/Meta → 串行 | 与 D6 / ARCHITECTURE §4.3 一致（门测可用表驱动常量校验） |
+| 枚举 | 恰好 `Pure, Read, Write, Exec, Net, Meta`（标识符以实现为准，集合齐全） |
+
+### TC-COMPILE-006：ToolStatus
+
+| 输入 | 预期 |
+|------|------|
+| 枚举 | `pending` / `executing` / `completed` |
+
+### TC-DOC-001：对照与映射文档
+
+| 输入 | 预期 |
+|------|------|
+| CONTRACT §10 / ARCH §4 | 三仓对照与 codex 取舍表可读 |
+| `docs/provider/mappings/` | 存在 `openai-compat.md` 与 `anthropic-messages.md` |
 
 ---
 
-## 3. 边界测试
+## 2. 构造与领域行为
 
-### 3.1 空与极端载荷
-
-**TC-EDGE-001**：空 `parts`
+### TC-FUNC-001：user 文本 Message
 
 | 输入 | 预期 |
 |------|------|
-| `Message.parts = []` | 类型可表示；语义上由上层决定是否拒绝，protocol 不崩溃 |
+| `MakeTextMessage(id, mrUser, "hi")` | Role=user；Parts 长 1；kind=text；Id 非空；Validate 通过 |
 
-**TC-EDGE-002**：空字符串 `text`
-
-| 输入 | 预期 |
-|------|------|
-| `Part.kind=text`, `text=''` | 可表示；不隐式删除 Part |
-
-**TC-EDGE-003**：未知/扩展 `role` 字符串
+### TC-FUNC-002：五类 Part
 
 | 输入 | 预期 |
 |------|------|
-| `role='tool'` 或自定义 | 作为纯数据可承载；上层策略另测，protocol 不抛业务异常 |
+| 分别 Make text/thinking/tool_use/tool_result/image | kind 可区分；ValidatePart 在合法载荷下通过 |
 
-**TC-EDGE-004**：超大 `image` data URI（模拟）
-
-| 输入 | 预期 |
-|------|------|
-| 很长的 `image` 字符串 | 纯数据可持有；无 protocol 侧截断逻辑（截断属上层） |
-
-**TC-EDGE-005**：`ToolCall.input` 空对象
+### TC-FUNC-003：工具只在 Parts
 
 | 输入 | 预期 |
 |------|------|
-| `input={}` | 合法 JSONValue；schema 校验属 tools/runtime，不在 protocol 执行 |
+| Message 含 pkToolUse / pkToolResult | CollectToolUses/Results 能投影；类型/JSON **无**权威 tools 数组 |
 
-**TC-EDGE-006**：`tools` 与 `parts` 同时含 tool 信息
+### TC-FUNC-004：PermissionClass 并行提示
 
 | 输入 | 预期 |
 |------|------|
-| `parts` 有 `tool_use` 且 `tools` 数组非空 | 类型允许；一致性由 runtime 保证，protocol 不强制归一 |
+| `PermissionClassAllowsParallel` | Pure/Read → True；Write/Exec/Net/Meta → False |
+
+### TC-FUNC-005：ToolSpec 声明
+
+| 输入 | 预期 |
+|------|------|
+| Name+Description+Input schema+Class+SideEffect | ValidateToolSpec 通过；缺 Name 失败 |
+
+### TC-FUNC-006：ToolCall 状态可表示
+
+| 输入 | 预期 |
+|------|------|
+| pending → executing → completed | 三态字段可写；Validate 在 Id/Name 非空时通过 |
+
+### TC-FUNC-007：ToolResult 成功 / 失败
+
+| 输入 | 预期 |
+|------|------|
+| Ok 文本/JSON | body_kind 匹配；Id 与 call 一致语义可表达 |
+| `MakeToolResultError(..., esExecuting, ...)` | Error 含 `[Executing]` 前缀 |
+
+### TC-FUNC-008：Budget 挂载
+
+| 输入 | 预期 |
+|------|------|
+| Message.Budget 可读写 | protocol **不**自动扣减 |
+
+### TC-FUNC-009：StreamDelta 最小生命周期
+
+| 输入 | 预期 |
+|------|------|
+| 构造 start → delta → end → message_end | kind 正确；end 可带 ToolInput；message_end 可 HasUsage+FinishReason；Done 在 end/error 语义正确 |
+
+### TC-FUNC-010：Usage 派生
+
+| 输入 | 预期 |
+|------|------|
+| Output=10, Reasoning=3 | `VisibleOutputTokens` = 7；Reasoning>Output 时夹到 0 |
+
+### TC-FUNC-011：Event 最小字段
+
+| 输入 | 预期 |
+|------|------|
+| MakeEvent 五字段 | ValidateEvent：Id/Ts/Source/Kind 非空则通过；缺一失败 |
+| `IsStableEventKind` | P0 表内 kind → True；随意串 → False |
+
+### TC-FUNC-012：Phase 缺省
+
+| 输入 | 预期 |
+|------|------|
+| 未设 Phase | mpNone；序列化可省略 phase 键 |
 
 ---
 
-## 4. 错误 / 不变量 / 依赖
+## 3. 编解码
 
-### 4.1 错误契约
-
-**TC-ERR-001**：`ToolResult.error` 含阶段 `Executing`
+### TC-CODEC-001：Message round-trip
 
 | 输入 | 预期 |
 |------|------|
-| `ok=False`, `error='[Executing] …'` | 满足 CONTRACT §4 阶段要求 |
+| 含多 Part 的 Message → JSON → 回读 | 字段语义一致；kind 标签保留 |
 
-**TC-ERR-002**：阶段 `Authorizing` / `Inferring`
-
-| 输入 | 预期 |
-|------|------|
-| 分别构造含 `[Authorizing]`、`[Inferring]` 前缀的 error | 三阶段均可表达；门测拒绝「无阶段纯自然语言」作为规范样例 |
-
-**TC-ERR-003**：`WorkspaceOpFailed` 形状（跨文档对齐）
+### TC-CODEC-002：禁止 tools 第二真源
 
 | 输入 | 预期 |
 |------|------|
-| 失败事件/结果含操作名 + 恢复建议字段语义 | 与 CONTRACT §4 一致；protocol/workspace 文档可引用同一形状 |
+| JSON 顶层含 `"tools": [...]` | `TryMessageFromJSON` **失败**（不默默采用） |
 
-### 4.2 不变量
-
-**TC-INV-001**：交互通道不变量
-
-| 验证方式 | 预期 |
-|----------|------|
-| 架构/代码审查 + 文档断言 | 层间主路径仅 `Message` / `Event` / `WorkspaceCommand` |
-
-**TC-INV-002**：压缩是 Meta
+### TC-CODEC-003：未知 role 拒载
 
 | 输入 | 预期 |
 |------|------|
-| 标记「压缩历史」的操作 class | 必须为 `Meta`；不得伪装为普通 Write 无审计路径 |
+| `"role": "narrator"` 或其它非四值 | **失败**；不猜测为 user |
 
-**TC-INV-003**：Event 时间戳与来源
-
-| 输入 | 预期 |
-|------|------|
-| 构造/描述 Event 最小字段 | 必须含时间戳与来源；缺一则门测失败 |
-
-**TC-INV-004**：裁决不看工具名
+### TC-CODEC-004：未知 Part kind 拒载
 
 | 输入 | 预期 |
 |------|------|
-| 两工具同名不同 class / 同 class 不同名 | 门测夹具只比较 `PermissionClass`；禁止以 name 字符串做主路径分支（协议消费方桩） |
+| `"kind": "audio"` | **失败** |
 
-**TC-INV-005**：逻辑根不经 chdir
+### TC-CODEC-005：Event 一行形状
 
-| 验证方式 | 预期 |
-|----------|------|
-| 代码审查 protocol + 消费方桩 | protocol 无 chdir API；切换经 `WorkspaceCommand` 文档约束 |
+| 输入 | 预期 |
+|------|------|
+| EventToJSON | 含 id/ts/source/kind/payload；可再 FromJSON |
 
-**TC-INV-006**：无业务逻辑符号
+### TC-CODEC-006：枚举字符串稳定
 
-| 验证方式 | 预期 |
-|----------|------|
-| 符号表 / 源审 | protocol 单元无 `ExecuteTool`、`AdvanceState`、`CallProvider` 等业务过程 |
-
-### 4.3 依赖约束
-
-**TC-DEP-001**：无直接文件系统业务 API
-
-| 验证方式 | 预期 |
-|----------|------|
-| 代码审查 | 无 `AssignFile` / 业务路径读写作为协议职责 |
-
-**TC-DEP-002**：无 git / http 业务调用
-
-| 验证方式 | 预期 |
-|----------|------|
-| 代码审查 | 无 libgit2、无 provider HTTP；仅允许 core 基础类型若已引入 |
-
-**TC-DEP-003**：依赖方向只朝内
-
-| 验证方式 | 预期 |
-|----------|------|
-| module-registry + uses 图 | protocol 允许 L0–L1；禁止依赖 L2 agent 模块 |
-
-**TC-DEP-004**：反哺边界抽检
-
-| 验证方式 | 预期 |
-|----------|------|
-| 设计审查 | 若仅通用 JSON 容器，应落在 core 而非扩张 protocol 业务过程 |
+| 输入 | 预期 |
+|------|------|
+| Role/Part/Delta/Finish/Status 与 CONTRACT JSON 名 | ToStr/TryStr 双向一致 |
 
 ---
 
-## 测试矩阵
+## 4. 边界
 
-| 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
-|----------|--------------|--------|--------|
-| 编译测试 | TC-COMPILE | 5 | P0 |
-| 核心功能 / 领域 | TC-FUNC / TC-DOMAIN | 9 | P0 |
-| 边界测试 | TC-EDGE | 6 | P1 |
-| 错误契约 | TC-ERR | 3 | P0 |
+### TC-EDGE-001：空 Parts
+
+| 输入 | 预期 |
+|------|------|
+| `Parts=[]` | 类型可表示；ValidateMessage 对 Id/Role 仍可过（空 parts 不强制失败，除非实现选择更严并文档化） |
+
+### TC-EDGE-002：空文本 Part
+
+| 输入 | 预期 |
+|------|------|
+| text="" | 可表示；不隐式删 Part |
+
+### TC-EDGE-003：空 ToolCall.input 对象
+
+| 输入 | 预期 |
+|------|------|
+| Input=空 JSON 对象 | 合法形状；schema 符合性不在 protocol 执行 |
+
+### TC-EDGE-004：超长 ImageRef（模拟）
+
+| 输入 | 预期 |
+|------|------|
+| 很长 data URI 字符串 | 可持有；protocol **无**截断逻辑 |
+
+### TC-EDGE-005：message_end 无 Usage
+
+| 输入 | 预期 |
+|------|------|
+| HasUsage=False，Usage 全 0 | 合法；不得被测试当成「真实零 token 账单」断言强加 |
+
+### TC-EDGE-006：tool_use 无 end（不完整流）
+
+| 输入 | 预期 |
+|------|------|
+| 仅 start+delta | 单条 Delta 仍可 Validate 按 kind；**会话完整性**由 runtime 测，不在本模块强制全局状态机 |
+
+---
+
+## 5. 错误契约
+
+### TC-ERR-001：三阶段 Error 前缀
+
+| 输入 | 预期 |
+|------|------|
+| Inferring / Authorizing / Executing | `ErrorStagePrefix` 与 MakeToolResultError 产出含对应 `[…]` |
+
+### TC-ERR-002：失败结果无阶段前缀
+
+| 输入 | 预期 |
+|------|------|
+| Ok=false 且 Error 无阶段前缀 | ValidateToolResult **失败**（规范样例） |
+
+### TC-ERR-003：workspace_op_failed 文档对齐
+
+| 输入 | 预期 |
+|------|------|
+| 稳定 kind 常量/表 | 含 `workspace_op_failed`；Payload「操作名+恢复建议」在 CONTRACT/workspace 可引用同一语义 |
+
+---
+
+## 6. 不变量（审查 + 可自动化部分）
+
+### TC-INV-001：无业务过程符号
+
+| 方式 | 预期 |
+|------|------|
+| 符号/源审 | 无 `ExecuteTool`、`AdvanceTurn`、`CallProvider`、`Chdir` 等 |
+
+### TC-INV-002：依赖只朝内
+
+| 方式 | 预期 |
+|------|------|
+| module-registry + uses | 仅 core 基础；禁止 L2 agent 模块 |
+
+### TC-INV-003：无 fs/http/git 业务 API
+
+| 方式 | 预期 |
+|------|------|
+| 源审 | 无业务路径读写、无 libgit2、无 provider HTTP |
+
+### TC-INV-004：压缩是 Meta 语义
+
+| 方式 | 预期 |
+|------|------|
+| 文档 + kind | `meta_compacted` 在稳定表；不与普通 Write 混淆 |
+
+### TC-INV-005：裁决不看工具名（消费方桩）
+
+| 方式 | 预期 |
+|------|------|
+| 门测夹具 | 只比较 PermissionClass；同名不同 class / 同 class 不同名 |
+
+### TC-INV-006：Part 载荷矩阵
+
+| 输入 | 预期 |
+|------|------|
+| pkText 却填满 ToolUse | ValidatePart 失败（或 Construct 后 Clear 再 Validate 通过——实现二选一，须与 CONTRACT §2.3.1 一致并测） |
+
+---
+
+## 7. 测试矩阵
+
+| 类别 | 前缀 | 约数 | 优先级 |
+|------|------|------|--------|
+| 编译/文档 | TC-COMPILE / TC-DOC | 7 | P0 |
+| 功能 | TC-FUNC | 12 | P0 |
+| 编解码 | TC-CODEC | 6 | P0 |
+| 边界 | TC-EDGE | 6 | P1 |
+| 错误 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
-| 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **33** | — |
+| **合计** | — | **~40** | — |
 
-### 覆盖对照（CONTRACT / ARCHITECTURE）
+### 覆盖对照
 
-| 来源条款 | 覆盖用例 |
-|----------|----------|
-| CONTRACT §2 公开类型 | TC-COMPILE-003/004/005, TC-FUNC-*, TC-DOMAIN-002..005 |
-| CONTRACT §3 不变量 1–5 | TC-DOMAIN-001, TC-INV-001..005, TC-FUNC-004 |
-| CONTRACT §4 错误契约 | TC-ERR-001..003 |
-| ARCHITECTURE 纯数据 / 无状态 | TC-INV-006, TC-DOMAIN-005, TC-COMPILE-001 |
-| ARCHITECTURE 依赖朝内 | TC-COMPILE-002, TC-DEP-001..004 |
-| D5 Parts / D6 并行 / D7 Event | TC-FUNC-002, TC-FUNC-004, TC-INV-003 |
+| CONTRACT | 用例 |
+|----------|------|
+| §2 类型 | COMPILE-003..006, FUNC-001..012 |
+| §3 API | FUNC + CODEC |
+| §4 序列化 / 禁 tools | CODEC-001..002, FUNC-003 |
+| §5 错误 | ERR-*, CODEC-003..004 |
+| §6 不变量 | INV-* |
+| §2.8 StreamDelta | FUNC-009, EDGE-005..006 |
+| §10 对照 | DOC-001 |
+| D6 并行 | FUNC-004, INV-005 |
 
 ---
 
-本文件作为 protocol 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。
+## 8. DoD（本模块可标 DONE）
+
+1. P0 用例全绿（`make test-protocol`）  
+2. 实现符号与 CONTRACT §2–§3 对齐（允许 unit 拆分）  
+3. 无 IO；uses 图干净  
+4. 邻模块若仍依赖 P1 子集字段：允许暂时适配层，但 **不得**把双轨 tools / 开放 role 写回 protocol  
+
+---
+
+本文件与 CONTRACT 冲突时 **以 CONTRACT 为准** 并回写本文件。

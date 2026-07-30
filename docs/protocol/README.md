@@ -1,22 +1,43 @@
 # protocol — agent 域模型
 
-> **内部语言**（Message / Part / Event / StreamDelta / Usage）  
-> 真源：[CONTRACT.md](CONTRACT.md) · 对照与流图：[ARCHITECTURE.md](ARCHITECTURE.md)
+> **内部语言**（Message / Part / Event / StreamDelta / Usage / Tool\*）  
+> 真源：[CONTRACT.md](CONTRACT.md) · 流图与取舍：[ARCHITECTURE.md](ARCHITECTURE.md)  
+> 门测：[tests/focused-gate.md](tests/focused-gate.md)
 
-## 要点
+## 一句话
 
-- 与 **provider** 分离：本模块无 HTTP、无厂商  
-- Part **kind** 标签；工具 **只在 parts**  
-- 流式：**StreamDelta 完备最小集**（含 tool_use 生命周期、message_end、Usage、FinishReason）  
-- 三仓择优与 **codex 取舍表**见 CONTRACT §8–§9  
+全系统最稳的一层：**纯数据 + 纯函数**；零 IO、零业务；其它模块只 depends 此形状。
 
-## 先读
+## 旗舰要点
 
-1. CONTRACT（尤其 §2.6–2.8）  
-2. ARCH §3 对照  
-3. [../provider/mappings/](../provider/mappings/)（看 delta 如何从 wire 来）  
-4. focused-gate  
+| 点 | 选择 |
+|----|------|
+| 内容 | 五 Part + **kind**；**工具只在 parts**（禁 Message.tools 双轨） |
+| 角色 | **闭枚举** user/assistant/system/tool |
+| 流式 | **StreamDelta 完备最小集**（text/thinking/tool 生命周期/message_end/error） |
+| 用量 | **TTokenUsage** inclusive + 可选 breakdown；禁止臆造 |
+| 落盘 | **Event 五字段**；`events.jsonl` 一行一 Event |
+| 权限形状 | **PermissionClass** 在此；裁决在 permission |
+| 传输 | **无** HTTP；厂商映射在 provider |
+
+## 先读顺序
+
+1. CONTRACT §0–§3（立意、类型、公开 API）  
+2. CONTRACT §2.8 + ARCH §5（流式）  
+3. CONTRACT §10（三仓取舍）  
+4. [../provider/mappings/](../provider/mappings/)（delta 从哪来）  
+5. focused-gate（如何证明做对）
+
+## 实现入口（M1）
+
+```text
+src/code888.protocol*.pas   # 按 CONTRACT §7
+tests/protocol/             # nextpas.core.test
+make test-protocol          # ROADMAP 规划
+```
+
+当前仓库若仍是 Phase1 **子集**骨架：以 CONTRACT 为准收口，而不是以旧 `Role: string` 实现为准。
 
 ## 相关
 
-provider · session · ROADMAP M1 · reference-codebases  
+provider · session · tools · permission · [ROADMAP M1](../plans/ROADMAP.md) · [reference-codebases](../reference-codebases.md)

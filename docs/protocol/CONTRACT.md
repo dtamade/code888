@@ -1,8 +1,27 @@
 # protocol CONTRACT.md
 
-> code888/protocol — **agent 域模型**（旗舰真源）  
-> 决策 **D5 / D6 / D7 / D19 / D20**（含流式完备面）  
-> 对照 codex / opencode / grok-build **择优**（§9）；**不是** HTTP wire。
+> code888/protocol — **agent 域模型真源**（旗舰 · 纯数据）  
+> 决策 **D5 / D6 / D7 / D19 / D20**  
+> 对照 **codex · opencode · grok-build** 择优（§10）；**不是** HTTP wire，**不是** runtime。
+
+---
+
+## 0. 设计立意（为何一上来就要优秀）
+
+protocol 是全系统最稳的一层：session 落盘、provider 适配、runtime 编排、TUI 投影、tools 声明 **全部只认这里的形状**。
+
+因此本模块必须：
+
+| 原则 | 落地 |
+|------|------|
+| **最小完备** | 能支撑 Turn 全生命周期（文本/思考/工具流/结束/用量/错误），多一字不写 |
+| **单真源** | 工具只在 Parts；Role/Part/Delta kind **闭集**；坏数据 **可拒** |
+| **零 IO · 零业务** | 无 HTTP/fs/git/chdir；无执行/裁决/拼厂商 index |
+| **可测** | 构造、校验、序列化、派生查询全是纯函数 |
+| **可扩展** | Event kind / Part 种类有显式扩展流程；禁止静默扩 |
+| **可映射** | 每个域字段在 openai_compat / anthropic_messages 有去向（见 provider/mappings） |
+
+**旗舰标准：** 读完本文即可实现 `code888.protocol*` 与 `tests/protocol`，无需猜。
 
 ---
 
@@ -10,59 +29,97 @@
 
 ### 1.1 是什么
 
-全系统共用的 **纯数据契约**：Message / Part / Event / StreamDelta / Tool\* / Usage / FinishReason。  
-**零业务逻辑、零 IO。**
+全系统共用的 **纯数据契约 + 纯函数工具箱**：
 
-### 1.2 与 provider
+- 类型：Message / Part / Event / StreamDelta / Tool\* / Usage / FinishReason / Budget / PermissionClass  
+- 纯函数：构造、校验、kind 名、派生收集、并行提示、Usage 派生量、JSON 编解码（经 `nextpas.core.json`）
 
-| | protocol | provider |
-|--|----------|----------|
-| 角色 | 域模型 | 供应商线协议适配 |
-| 依赖 | 禁止 depends provider | **必须** depends protocol |
-| 流 | 定义 **StreamDelta** 形状 | 产出 delta（SSE 解析在适配器内） |
+### 1.2 与邻模块
 
-### 1.3 禁止
+| 模块 | 关系 |
+|------|------|
+| **provider** | **必须** depends protocol；产出 `TStreamDelta`；**禁止**平行消息类型当权威 |
+| **session** | depends protocol；`events.jsonl` 一行 = 一个 `TEvent`；Message 经 Event 派生 |
+| **runtime** | 消费 Message / Delta / Event；**不**在 protocol 推进状态机 |
+| **tools / permission** | 声明与裁决用 `TToolSpec` / `TPermissionClass`；裁决逻辑不在本模块 |
+| **workspace** | `WorkspaceCommand` 形状在 workspace CONTRACT；本模块只提供可挂 Event 的 kind 名 |
 
-Runtime/工具执行/权限/HTTP/git/chdir；uses 上层模块；厂商 wire 当 session 真源；静默扩 Part 种类。
+### 1.3 禁止（硬）
+
+1. Runtime / 工具执行 / 权限裁决 / HTTP / git / chdir / 厂商 SDK  
+2. `uses` 任何上层 code888 模块（runtime/session/tools/provider/…）  
+3. 厂商 wire 结构（`tool_calls[]`、SSE 帧）作为 session 或公开 API 真源  
+4. Message 级权威 `tools[]` 第二轨  
+5. 静默扩展 Part kind / Role / StreamDelta kind / 稳定 Event kind  
+6. 在 protocol 内扣减 Budget、拼 tool args JSON、做 schema 业务校验（schema **形状**可存，**校验执行**在 tools/runtime）  
+7. 公开 API 暴露 FPC RTL（`Classes` / `TStream` / `SysUtils` 业务路径）；JSON 只用 **`nextpas.core.json`**
+
+### 1.4 允许依赖
+
+- **仅** `nextpas.core` 基础类型：至少 `nextpas.core.json`（`TJSONValue` 及编解码）  
+- 可选：`nextpas.core.base` 等无 IO 基础  
+- 见 [`../module-registry.md`](../module-registry.md)
 
 ---
 
 ## 2. 公开类型
 
+> Pascal 实现可用 `record` + 判别字段模拟 tagged union；**语义上**仍是 kind 决定有效载荷（§2.3.1）。
+
 ### 2.1 Role（闭枚举）
 
 ```pascal
 type TMessageRole = (mrUser, mrAssistant, mrSystem, mrTool);
-// user | assistant | system | tool
+// JSON: "user" | "assistant" | "system" | "tool"
 ```
+
+| 规则 | |
+|------|--|
+| 闭集 | 仅四值 |
+| 反序列化 | 未知字符串 → **校验失败**（不静默当 user） |
+| `mrTool` | 历史中承载 `pkToolResult` 的常规 role（与 OpenAI `role:tool` 对齐）；结果也可出现在其它 role 的 parts 中，但 **推荐** tool 消息专用 |
 
 ### 2.2 MessagePhase（可选 · 学 codex）
 
 ```pascal
 type TMessagePhase = (mpNone, mpCommentary, mpFinalAnswer);
-// 序列化可省略 / commentary / final_answer
+// JSON: 省略 / "commentary" / "final_answer"
 ```
 
-用于 TUI 区分「中途叙述 vs 终答」；**缺省 mpNone** = 未知，消费者须兼容（与 codex「phase 可选」一致）。
+| 规则 | |
+|------|--|
+| 缺省 | `mpNone` = 未知；**消费者必须兼容** |
+| 用途 | TUI 区分中途叙述 vs 终答，防抖动 |
+| 来源 | 厂商常不提供 → 可由 runtime 启发式填写，**不是** provider 强制 |
 
-### 2.3 Part（D20 · tagged union）
+### 2.3 Part（D20 · tagged · 五类）
 
 ```pascal
 type TPartKind = (pkText, pkThinking, pkToolUse, pkToolResult, pkImage);
-// text | thinking | tool_use | tool_result | image
+// JSON "kind": "text" | "thinking" | "tool_use" | "tool_result" | "image"
 // thinking ≡ 业界 reasoning（opencode）/ Reasoning item（codex 简化）
 
 type TPart = record
   Kind       : TPartKind
-  Text       : string       // text / thinking
-  ToolUse    : TToolCall    // tool_use
-  ToolResult : TToolResult  // tool_result
-  ImageRef   : string       // image
+  Text       : string        // pkText / pkThinking
+  ToolUse    : TToolCall     // pkToolUse
+  ToolResult : TToolResult   // pkToolResult
+  ImageRef   : string        // pkImage：URL 或 data URI
 end;
 ```
 
-**JSON：** 每 Part 对象 **必有** `"kind"`。  
-**范围：** 仅五类；`file_ref` / 通用 media / audio **后移**。
+#### 2.3.1 载荷有效性矩阵（实现不变量）
+
+| Kind | 有效字段 | 其它字段 |
+|------|----------|----------|
+| `pkText` | `Text` | 须空/默认；`ValidatePart` 可强制清零 |
+| `pkThinking` | `Text` | 同上 |
+| `pkToolUse` | `ToolUse`（Id/Name/Input/Status） | `Text`/`ImageRef` 空 |
+| `pkToolResult` | `ToolResult` | 同上 |
+| `pkImage` | `ImageRef` 非空（校验策略见 §5） | `Text` 空 |
+
+**JSON：** 每个 Part 对象 **必须** 有 `"kind"`。  
+**范围：** 仅五类。`file_ref` / 通用 media / audio / encrypted **后移**（扩展须改本文 + Dn）。
 
 ### 2.4 Message
 
@@ -71,50 +128,66 @@ type TMessage = record
   Id     : string
   Role   : TMessageRole
   Parts  : array of TPart
-  Budget : TBudget
-  Phase  : TMessagePhase    // 可选语义；默认 mpNone
+  Budget : TBudget           // 可全 0 = 未挂载用量视图
+  Phase  : TMessagePhase     // 默认 mpNone
 end;
 ```
 
-**工具唯一真源：** `Parts` 内 `pkToolUse` / `pkToolResult`。  
-**禁止** Message 级 `tools[]` 第二权威（派生 Collect API 可以，不入 jsonl）。
+| 规则 | |
+|------|--|
+| **工具唯一真源** | 仅 `Parts` 内 `pkToolUse` / `pkToolResult` |
+| **禁止** | 类型与 JSON **均不得**出现权威 `tools` 数组字段 |
+| 派生 API | `CollectToolUses` / `CollectToolResults` 可从 Parts 投影；**不入** jsonl 行体 |
+| `Id` | 非空（ValidateMessage）；生成策略属 session/runtime，protocol 只校验非空 |
+| 空 `Parts` | 类型可表示；是否业务合法由上层决定 |
 
 ### 2.5 Tool 三段式
 
 ```pascal
 type TToolStatus = (tsPending, tsExecuting, tsCompleted);
+// JSON: "pending" | "executing" | "completed"
 
 type TToolCall = record
   Id     : string
   Name   : string
-  Input  : TJSONValue
+  Input  : TJSONValue      // 对象；未解析完前可为空对象
   Status : TToolStatus
 end;
 
 type TToolResultBodyKind = (trbJson, trbText, trbError);
-// 学 opencode ToolResultValue：json | text | error（content 多块后移）
+// 学 opencode ToolResultValue：json | text | error（多块 content 后移）
+
+type TErrorStage = (esInferring, esAuthorizing, esExecuting);
+// 错误串约定前缀：[Inferring] | [Authorizing] | [Executing]
 
 type TToolResult = record
-  Id       : string
-  Ok       : boolean
+  Id       : string           // 对齐 ToolCall.Id
+  Ok       : Boolean
   BodyKind : TToolResultBodyKind
-  Output   : TJSONValue   // trbJson
-  Text     : string       // trbText
-  Error    : string       // trbError 或 Ok=false；须含阶段 Inferring|Authorizing|Executing
+  Output   : TJSONValue       // trbJson
+  Text     : string           // trbText
+  Error    : string           // Ok=false 或 trbError；须含阶段前缀（§5）
 end;
 
 type TSideEffect = (seNone, seFilesystem, seProcess, seNetwork, seSessionMeta);
+
 type TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
 
 type TToolSpec = record
-  Name       : string
-  Input      : TJSONValue    // JSON Schema 对象
-  Class      : TPermissionClass
-  SideEffect : TSideEffect
+  Name        : string
+  Description : string       // 给人/模型看的短描述；可空但不推荐
+  Input       : TJSONValue   // JSON Schema 对象（形状存储；执行期校验在 tools）
+  Class       : TPermissionClass
+  SideEffect  : TSideEffect
 end;
 ```
 
-裁决 **只看 Class，不看名**（D6）。
+| 规则 | |
+|------|--|
+| 裁决 | **只看** `PermissionClass`，**不看**工具名（D6） |
+| 并行提示 | `PermissionClassAllowsParallel`：`pcPure`/`pcRead` → True；其余 → False |
+| `TToolSpec` | 声明侧；与历史中的 Call/Result 分离 |
+| Call↔Result | 同一 `Id` 配对；protocol 提供校验辅助，不强制全局会话唯一（session 保证） |
 
 ### 2.6 FinishReason（学 grok + opencode）
 
@@ -128,188 +201,385 @@ type TFinishReason = (
   frCancelled,
   frUnknown
 );
-// stop | length | tool_calls | content_filter | error | cancelled | unknown
+// JSON: stop | length | tool_calls | content_filter | error | cancelled | unknown
 ```
 
-### 2.7 TokenUsage（学 opencode Usage 精神 + grok 字段）
+厂商专有值（如 `function_call`）由 **适配器**归一到本枚举；无法映射 → `frUnknown`。
+
+### 2.7 TokenUsage（学 opencode Usage 精神）
 
 ```pascal
 type TTokenUsage = record
-  InputTokens           : Int64   // inclusive 惯例：含 cache
-  OutputTokens          : Int64   // inclusive：含 reasoning（若厂商拆不出则整段在此）
-  TotalTokens           : Int64   // 有则填；否则可 Input+Output
-  NonCachedInputTokens  : Int64   // 可选 breakdown；0=未报
+  InputTokens           : Int64   // inclusive：含 cache
+  OutputTokens          : Int64   // inclusive：含 reasoning（拆不出则整段落此）
+  TotalTokens           : Int64   // 有则填；否则实现可填 Input+Output
+  NonCachedInputTokens  : Int64   // breakdown；0 = 未报或确为 0（见 Has* 策略）
   CacheReadInputTokens  : Int64
   CacheWriteInputTokens : Int64
   ReasoningTokens       : Int64   // ≤ OutputTokens；未报则 0
 end;
 ```
 
-**不变量（文档级，对齐 opencode）：**
+**不变量（文档 + `ValidateUsage` 可软检）：**
 
-1. **Inclusive：** `InputTokens` / `OutputTokens` 按「读者期望的总数」填。  
-2. **Breakdown 可选：** cache / reasoning 能填则填，**禁止臆造**。  
-3. 推荐关系（能算则算，不能则留 0）：  
+1. **Inclusive：** Input/Output 按「读者期望的总数」填。  
+2. **Breakdown 可选；禁止臆造** 厂商未给的 cache/reasoning。  
+3. 推荐关系（能算则算）：  
    `NonCached + CacheRead + CacheWrite ≈ Input`（缺项当 0）；`Reasoning ≤ Output`。  
-4. Anthropic 等厂商 input 语义不同 → **适配器**负责归一（见 mappings）。  
-5. raw 厂商 usage 可进 Event payload 审计，**不**替代本结构。
+4. Anthropic 等 input 语义不同 → **适配器归一**（mappings）。  
+5. raw 厂商 usage 可进 **Event.Payload** 审计，**不**替代本结构。  
+6. 派生只读量：`VisibleOutputTokens = max(0, OutputTokens - ReasoningTokens)`（纯函数，不存字段）。
 
-### 2.8 StreamDelta（完备最小集 · 主学 opencode Event 折叠）
+**未报约定：** `message_end` 上 `HasUsage=False` 时，Usage 全 0 且不得被当成真实零消耗账单。
+
+### 2.8 StreamDelta（完备最小集 · 折叠 opencode Event）
 
 ```pascal
 type TStreamDeltaKind = (
   sdkTextDelta,        // text_delta
   sdkThinkingDelta,    // thinking_delta
-  sdkToolUseStart,     // tool_use_start  id+name
-  sdkToolUseDelta,     // tool_use_delta  args 碎片
-  sdkToolUseEnd,       // tool_use_end    参数拼完
-  sdkMessageEnd,       // message_end     + FinishReason + Usage?
+  sdkToolUseStart,     // tool_use_start
+  sdkToolUseDelta,     // tool_use_delta
+  sdkToolUseEnd,       // tool_use_end
+  sdkMessageEnd,       // message_end
   sdkError             // error
 );
 
 type TStreamDelta = record
   Kind         : TStreamDeltaKind
-  BlockId      : string      // 可选；多 text/thinking 块
-  Text         : string      // text/thinking 增量
+  BlockId      : string       // 可选；多 text/thinking 块
+  Text         : string       // text/thinking 增量
   ToolId       : string
   ToolName     : string
-  ToolIndex    : Integer     // wire index（OpenAI）；无则 -1
-  ToolArgsFrag : string      // 参数碎片
-  ToolInput    : TJSONValue  // tool_use_end 时完整 input（可空若解析失败）
-  FinishReason : TFinishReason  // message_end
-  Usage        : TTokenUsage    // message_end；全 0 表示未报
-  HasUsage     : boolean
+  ToolIndex    : Integer      // wire index；无则 -1；**仅适配器内部拼装用线索，runtime 主路径不依赖**
+  ToolArgsFrag : string       // 参数碎片（可空）
+  ToolInput    : TJSONValue   // tool_use_end 完整 input；解析失败可空对象
+  FinishReason : TFinishReason
+  Usage        : TTokenUsage
+  HasUsage     : Boolean
   ErrorCode    : string
   ErrorMessage : string
-  Done         : boolean     // message_end 或致命 error
+  Done         : Boolean      // message_end 或致命 error
 end;
 ```
 
 #### 2.8.1 与 opencode 事件谱的折叠
 
-| opencode LLM.Event | code888 |
-|--------------------|---------|
-| text-start/delta/end | 仅 **text_delta**（块边界用 BlockId；end 可省略） |
-| reasoning-start/delta/end | 仅 **thinking_delta** |
-| tool-input-start/delta/end + tool-call | **tool_use_start / delta / end** |
-| tool-result / tool-error | **不**经模型出站流；入站历史用 Part tool_result |
-| step-start / step-finish | **后移**（多 step 再开） |
-| finish | **message_end** + FinishReason + Usage |
+| opencode `LLM.Event` | code888 `TStreamDeltaKind` |
+|----------------------|----------------------------|
+| text-start / delta / end | 仅 **text_delta**（块边界 → `BlockId`；end 可省略） |
+| reasoning-start / delta / end | 仅 **thinking_delta** |
+| tool-input-start / delta / end + tool-call | **tool_use_start / delta / end**（end 时带齐 Input） |
+| tool-result / tool-error | **不**经模型出站流；入站历史用 Part `tool_result` |
+| step-start / step-finish | **后移** |
+| finish | **message_end** + FinishReason + Usage? |
 | provider-error | **error** |
 
 #### 2.8.2 生命周期不变量
 
-1. 同一 `ToolId`（或同一 ToolIndex 映射到的 id）：至多一次 start、一次 end；delta ≥0。  
-2. `tool_use_end` 后 runtime 才应把完整 `TToolCall` 写入 assistant Message parts。  
-3. 正常流以 **message_end** 结束；Cancel → error 或 message_end(frCancelled)。  
-4. delta **不**替代 `events.jsonl` 权威行（落盘仍以 Event 为主）。  
-5. Fake/Replay 必须能发出同形状 delta。
+1. 同一逻辑工具（优先 `ToolId`，适配器内可用 index 映射到 id）：至多一次 start、一次 end；delta ≥ 0。  
+2. **仅**在 `tool_use_end` 之后，runtime 才应把完整 `TToolCall`（`Status=tsPending`）写入 assistant Message parts。  
+3. 正常流以 **message_end** 结束（`Done=True`）。Cancel → `error` 或 `message_end(frCancelled)`。  
+4. Delta **不是** `events.jsonl` 权威行；落盘仍以 Event 为主（D7/D19）。  
+5. Fake / Replay **必须**能发出同形状 delta（D22）。  
+6. kind 决定有效字段；实现可用 `ClearDeltaUnused` 对称 Part 矩阵。
 
 #### 2.8.3 工具流拼装（协议层要求 · 实现在 provider）
 
-学 **grok** `ToolCallDelta` 注释与 **opencode** tool-stream：
-
 ```text
-厂商按 index 分片到达 → 适配器维护桶 → 对外只暴露 start/delta/end
+厂商按 index 分片到达
+  → 适配器维护桶（学 grok ToolCallDelta 注释）
+  → 对外只暴露 tool_use_start / delta / end
 runtime 不看 index 拼 JSON（拼装是 provider 义务）
 ```
 
-细则见 [provider/mappings/](../provider/mappings/)。
+细则：[`../provider/mappings/`](../provider/mappings/)。
 
-### 2.9 Event
+### 2.9 Event（落盘行型 · D7/D19）
 
 ```pascal
 type TEvent = record
-  Id, Ts, Source, Kind : string
-  Payload : TJSONValue
+  Id      : string
+  Ts      : string          // 推荐 RFC3339；非空
+  Source  : string          // runtime | session | tools | …；非空
+  Kind    : string          // 见稳定 kind 表
+  Payload : TJSONValue      // 对象或约定形状；禁止「无 Event 头的裸 Message 当主日志」
 end;
 ```
 
-**P0 稳定 kind：**  
-`message_appended` · `tool_call_updated` · `tool_result_appended` · `meta_compacted` · `budget_updated` · `session_state` · `workspace_*`  
-扩展须改本文。
+#### 2.9.1 P0 稳定 Kind（字符串常量）
 
-### 2.10 Budget / JSON / Workspace
+| Kind | 含义 | Payload 要点（约定） |
+|------|------|----------------------|
+| `message_appended` | 历史追加一条 Message | Message JSON（§4） |
+| `tool_call_updated` | 工具调用状态变化 | ToolCall 投影 |
+| `tool_result_appended` | 工具结果入轨 | ToolResult 投影 |
+| `meta_compacted` | 压缩/折叠历史 | 范围与摘要；**class 语义 = Meta** |
+| `budget_updated` | 预算视图更新 | Budget |
+| `session_state` | 会话状态快照/标记 | 状态枚举/对象 |
+| `workspace_changed` | 工作区逻辑根等 | workspace 约定字段 |
+| `workspace_op_failed` | 工作区操作失败 | 操作名 + 恢复建议（§5） |
 
-- `TBudget`：tokens/tools used/limit（扣减在 session/runtime）  
-- `TJSONValue` = **nextpas.core.json** 公开类型  
-- `WorkspaceCommand` 形状在 workspace CONTRACT  
+**扩展：** 新 kind 必须改本文 + focused-gate + 消费方；**禁止**实现私自发明主路径 kind。  
+**未知 kind（读侧）：** session 可保留原始行（前向兼容）或按策略跳过并记警告——**写入侧** P0 只许上表。
 
----
+### 2.10 Budget
 
-## 3. 序列化与 events.jsonl
+```pascal
+type TBudget = record
+  TokensUsed  : Int64
+  TokensLimit : Int64    // 0 = 未设置上限（非「零额度」业务语义由上层解释）
+  ToolsUsed   : Int64
+  ToolsLimit  : Int64    // 0 = 未设置
+end;
+```
 
-1. 一行一 Event（UTF-8 JSON + `\n`）  
-2. resume 只重放 Event；Message 非权威行  
-3. Message 经 `message_appended`  
-4. 禁止就地改写；压缩 = `meta_compacted`  
-5. 禁止多 envelope 无 Event 头主日志  
+**扣减**在 session/runtime；protocol 只存形状。
 
----
+### 2.11 JSON 宿主
 
-## 4. 不变量（总表）
-
-1. 无 IO、无上层 uses  
-2. Role/Part 闭集；工具只在 parts  
-3. StreamDelta 完备最小集见 §2.8  
-4. Usage/Finish 语义见 §2.6–2.7  
-5. Event 五字段 + 稳定 kind  
-
----
-
-## 5. 错误
-
-- ToolResult.Error 含阶段  
-- 坏 kind/role → 拒载  
-- SessionCorrupt 在 session  
+- `TJSONValue` = **`nextpas.core.json`** 公开类型  
+- **禁止**自研第二套 JSON DOM  
 
 ---
 
-## 6. 开发
+## 3. 公开 API（纯函数面）
 
-- 改前读本文 + 三仓对照（§9 / ARCH）  
-- 改形状同步 provider、session、gate、mappings  
-- 实现 `code888.protocol*`；测试 `nextpas.core.test`  
+> 实现可拆 unit（§7）；对外逻辑面如下。**全部无 IO。**
+
+### 3.1 构造
+
+```pascal
+function MakeTextPart(const Text: string): TPart;
+function MakeThinkingPart(const Text: string): TPart;
+function MakeImagePart(const ImageRef: string): TPart;
+function MakeToolUsePart(const Call: TToolCall): TPart;
+function MakeToolResultPart(const Res: TToolResult): TPart;
+
+function MakeTextMessage(const Id: string; Role: TMessageRole; const Text: string): TMessage;
+function MakeMessage(const Id: string; Role: TMessageRole; const Parts: array of TPart): TMessage;
+
+function MakeEvent(const Id, Ts, Source, Kind: string; const Payload: TJSONValue): TEvent;
+
+function MakeToolCall(const Id, Name: string; const Input: TJSONValue; Status: TToolStatus): TToolCall;
+function MakeToolResultOkJson(const Id: string; const Output: TJSONValue): TToolResult;
+function MakeToolResultOkText(const Id, Text: string): TToolResult;
+function MakeToolResultError(const Id: string; Stage: TErrorStage; const Msg: string): TToolResult;
+
+function MakeToolSpec(const Name, Description: string; const InputSchema: TJSONValue;
+  Class_: TPermissionClass; Side: TSideEffect): TToolSpec;
+
+function EmptyUsage: TTokenUsage;
+function EmptyBudget: TBudget;
+```
+
+### 3.2 名称与枚举编解码
+
+```pascal
+function PartKindToStr / TryStrToPartKind
+function RoleToStr / TryStrToRole          // 失败 → False，不猜测
+function StreamDeltaKindToStr / TryStrToStreamDeltaKind
+function FinishReasonToStr / TryStrToFinishReason
+function ToolStatusToStr / TryStrToToolStatus
+function PermissionClassToStr / TryStrToPermissionClass
+function ErrorStagePrefix(Stage: TErrorStage): string  // '[Inferring]' 等
+```
+
+### 3.3 校验
+
+```pascal
+function ValidatePart(const P: TPart; out Err: string): Boolean;
+function ValidateMessage(const M: TMessage; out Err: string): Boolean;
+function ValidateEvent(const E: TEvent; out Err: string): Boolean;      // Id/Ts/Source/Kind 非空
+function ValidateToolCall(const C: TToolCall; out Err: string): Boolean;
+function ValidateToolResult(const R: TToolResult; out Err: string): Boolean;
+function ValidateToolSpec(const S: TToolSpec; out Err: string): Boolean; // Name 非空；Class 合法
+function ValidateStreamDelta(const D: TStreamDelta; out Err: string): Boolean;
+function ValidateUsageSoft(const U: TTokenUsage; out Warn: string): Boolean; // 软：breakdown 关系
+```
+
+**严：** 未知 Role/Part kind 字符串 → 失败。  
+**Message JSON 若含 `tools` 键：** 反序列化 **失败**（或实现选择：失败并指明「禁止第二真源」）——不得默默采用。
+
+### 3.4 派生查询
+
+```pascal
+function CollectToolUses(const M: TMessage): specialize TArray<TToolCall>;
+function CollectToolResults(const M: TMessage): specialize TArray<TToolResult>;
+function PermissionClassAllowsParallel(C: TPermissionClass): Boolean;
+function VisibleOutputTokens(const U: TTokenUsage): Int64;
+function IsStableEventKind(const Kind: string): Boolean;
+```
+
+### 3.5 序列化（经 core.json）
+
+```pascal
+function MessageToJSON / TryMessageFromJSON
+function PartToJSON / TryPartFromJSON
+function EventToJSON / TryEventFromJSON          // 一行 events.jsonl 的对象体
+function StreamDeltaToJSON / TryStreamDeltaFromJSON  // 测试/回放友好；非落盘权威
+function ToolSpecToJSON / TryToolSpecFromJSON
+```
+
+失败路径返回 False + 错误串；**不**抛业务异常作为主 API（实现若用异常须可映射到 False）。
 
 ---
 
-## 7. 相关
+## 4. 序列化形状与 events.jsonl
 
-| | |
-|--|--|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 对照加深、状态机 |
-| [../provider/CONTRACT.md](../provider/CONTRACT.md) | 消费 delta |
-| [../provider/mappings/](../provider/mappings/) | 厂商字段映射 |
-| [../reference-codebases.md](../reference-codebases.md) | 三仓索引 |
+### 4.1 events.jsonl（D19）
+
+1. UTF-8；**一行一个** Event JSON 对象 + `\n`  
+2. resume **只**重放 Event；Message 轨由 `message_appended` 等派生  
+3. **禁止**就地改写历史行；压缩 = `meta_compacted`  
+4. **禁止**多 envelope、无 Event 头的「裸 Message 主日志」（拒绝 codex 多类型 rollout 作主日志）
+
+### 4.2 Message JSON（示意）
+
+```json
+{
+  "id": "msg_…",
+  "role": "assistant",
+  "phase": "final_answer",
+  "budget": { "tokens_used": 0, "tokens_limit": 0, "tools_used": 0, "tools_limit": 0 },
+  "parts": [
+    { "kind": "text", "text": "…" },
+    { "kind": "thinking", "text": "…" },
+    { "kind": "tool_use", "id": "call_1", "name": "ReadFile", "input": {}, "status": "pending" },
+    { "kind": "tool_result", "id": "call_1", "ok": true, "body_kind": "text", "text": "…" },
+    { "kind": "image", "image_ref": "https://…" }
+  ]
+}
+```
+
+**禁止**顶层 `"tools": [...]`。
+
+### 4.3 Event JSON（示意）
+
+```json
+{
+  "id": "evt_…",
+  "ts": "2026-07-31T00:00:00Z",
+  "source": "runtime",
+  "kind": "message_appended",
+  "payload": { /* Message 或其它约定对象 */ }
+}
+```
 
 ---
 
-## 8. codex 显式取舍（充分对照）
+## 5. 错误与拒载
 
-| codex（`codex-rs/protocol`） | code888 | 理由 |
-|------------------------------|---------|------|
-| 独立 protocol crate | **采纳** → 本模块 | 域/传输分离 |
-| `ResponseItem` 大族（WebSearch、ImageGen、MCP、Collab…） | **拒绝入 protocol** | 保持最小域模型；能力用 tools + Event 扩展 |
-| `TurnItem` 展示项（CommandExecution、FileChange…） | **拒绝** | 属 runtime/tui 投影，不是 LLM 域核心 |
-| `ContentItem` InputText/OutputText 分枚举 | **拒绝** | 用 **Role + Part** 表达方向，降类型爆炸 |
-| `MessagePhase` commentary/final | **有限采纳** → 可选 `TMessage.Phase` | TUI 防抖动；缺省兼容 |
-| `ReasoningItem` summary + raw | **简化** → 单 `pkThinking` 文本 | summary 后移 |
-| `EncryptedContent` | **后移** | 无当前产品需求 |
-| FunctionCall / Output 分轨 | **采纳精神** → parts 内 tool_use/result + Status | 生命周期清晰 |
-| rollout 多类型行 | **拒绝作主日志** | D19 仅 Event 行 |
+| 场景 | 行为 |
+|------|------|
+| 未知 `role` / Part `kind` / 非法枚举串 | `Try*FromJSON` / Validate → **失败** |
+| Message 含权威 `tools` | **失败** |
+| Part 载荷与 kind 不匹配 | ValidatePart 失败 |
+| `ToolResult.Ok=false` | `Error` 须含阶段前缀 `[Inferring]`/`[Authorizing]`/`[Executing]` |
+| `workspace_op_failed` | Payload 含操作名 + 恢复建议字段（与 workspace 文档对齐） |
+| Session 文件损坏 | **session** 报 `SessionCorrupt`；非 protocol 异常类型 |
 
-## 9. 三仓对照摘要
+---
+
+## 6. 不变量总表
+
+1. 无 IO、无上层 `uses`、无业务过程符号（`ExecuteTool` / `CallProvider` / …）  
+2. Role / Part kind / StreamDelta kind **闭集**；工具 **只在** parts  
+3. StreamDelta 完备最小集见 §2.8；拼装在 provider  
+4. Usage / Finish 语义见 §2.6–2.7  
+5. Event 五字段 + P0 稳定 kind；一行一 Event  
+6. 裁决只看 `PermissionClass`  
+7. 压缩是 Meta 语义（`meta_compacted`）  
+8. 逻辑根切换不经 protocol chdir API（无此 API）
+
+---
+
+## 7. 实现单元建议（M1）
+
+```text
+code888.protocol.types      // 全部 type
+code888.protocol.construct  // Make*
+code888.protocol.validate   // Validate* / TryStr*
+code888.protocol.codec      // JSON 编解码
+code888.protocol            // facade：re-export 或 uses 聚合
+```
+
+允许 M1 先单文件，但 **公开符号与本文 §2–§3 对齐**；拆分不改语义。
+
+测试：`tests/protocol/` + `make test-protocol`；框架 **仅** `nextpas.core.test`。
+
+---
+
+## 8. 后移（明确不进 M1 域模型）
+
+| 项 | 理由 |
+|----|------|
+| text-start/end 强制成对 | 最小集用 BlockId 足够 |
+| step-start/finish | 多 step agent 再开 |
+| Part: file_ref / audio / generic media | 产品未到 |
+| ToolResult 多块 content | opencode 有；我们先 json\|text\|error |
+| Reasoning summary + raw 双轨 | 单 thinking 文本 |
+| EncryptedContent | 无需求 |
+| codex TurnItem / ResponseItem 大族 | 属投影/能力扩展，不进域核心 |
+| providerMetadata 全量上 Part | 需要时进 Event.Payload |
+| ToolChoice | 属 provider `TCompletionOptions` 侧，不进 Message |
+
+---
+
+## 9. 开发纪律
+
+1. 改形状前读本文 + §10 对照 + ARCHITECTURE  
+2. 同步：provider CONTRACT/mappings、session、runtime、focused-gate、D20  
+3. 新稳定 Event kind / Part kind → 先文档后代码  
+4. 提交：`feat(protocol): …` 或 `docs(protocol): …`
+
+---
+
+## 10. 三仓对照与取舍
+
+### 10.1 codex 显式取舍（`codex-rs/protocol`）
+
+| codex | code888 | 理由 |
+|-------|---------|------|
+| 独立 protocol crate | **采纳** | 域/传输/运行时分离 |
+| `ResponseItem` 大族（WebSearch、MCP、Collab…） | **拒绝入 protocol** | 最小域模型；能力走 tools + Event |
+| `TurnItem` 展示项 | **拒绝** | runtime/tui 投影 |
+| `ContentItem` Input/Output 分枚举 | **拒绝** | Role + Part 表达方向，降爆炸 |
+| `MessagePhase` | **有限采纳** | 可选 Phase；缺省兼容 |
+| `ReasoningItem` summary+raw | **简化** | 单 `pkThinking` |
+| `EncryptedContent` | **后移** | 无需求 |
+| FunctionCall / Output 分轨 | **采纳精神** | parts 内 tool_use/result + Status |
+| rollout 多类型行 | **拒绝作主日志** | 仅 Event 行（D19） |
+
+### 10.2 总表
 
 | 主题 | codex | opencode | grok-build | **code888** |
 |------|-------|----------|------------|-------------|
-| 域模型 | protocol crate | llm schema ≠ HTTP 包 | wire ChatMessage | **独立 protocol** |
-| Part | 多 Content/Turn | tagged + reasoning | text/image + 挂件 tool_calls | **五 Part + kind**；工具只在 parts |
-| 流 | 丰富 | **完整 Event 谱 + Usage** | Chunk + ToolCallDelta + FinishReason | **折叠 Event→StreamDelta 完备最小集** |
-| Usage | 有 | **inclusive+breakdown 不变量** | prompt/completion/details | **TTokenUsage** |
-| 日志 | 多 envelope | session | updates.jsonl | **Event 一行** |
+| 域模型位置 | protocol crate | `packages/llm` schema ≠ HTTP 包 | wire `ChatMessage` 近产品 | **独立 protocol** |
+| 内容 | 多 Content/Turn/Response | tagged Part + reasoning | text/image + 挂件 `tool_calls` | **五 Part + kind**；工具只在 parts |
+| 流 | 丰富 | **完整 Event 谱 + Usage** | Chunk + ToolCallDelta + FinishReason | **折叠 → StreamDelta 完备最小集** |
+| Usage | 有 | **inclusive + breakdown 不变量** | prompt/completion/details | **TTokenUsage** + VisibleOutput |
+| 日志 | 多 envelope rollout | session 模型 | updates.jsonl | **Event 一行** |
+| 工具声明 | 动态 tools 等 | ToolDefinition + description | FunctionTool | **TToolSpec**（含 Description） |
+| 权限 | 另一子系统 | — | 能力档 | **PermissionClass 在 protocol 形状**；裁决在 permission |
 
-**拒绝：** wire 真源；Message.tools 双轨；公开 raw body 流；把 TurnItem 塞进 protocol。
+**拒绝：** wire 真源；Message.tools 双轨；公开 raw body 流；TurnItem 进 protocol；臆造 Usage breakdown。
 
 ---
 
-本文件为 protocol **实现与评审真源**。
+## 11. 相关
+
+| 文档 | 用途 |
+|------|------|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 流图、组装、单元关系 |
+| [README.md](README.md) | 入口 |
+| [tests/focused-gate.md](tests/focused-gate.md) | 模块门测 |
+| [../provider/CONTRACT.md](../provider/CONTRACT.md) | 消费 Delta |
+| [../provider/mappings/](../provider/mappings/) | 厂商字段 |
+| [../session/CONTRACT.md](../session/CONTRACT.md) | events.jsonl |
+| [../reference-codebases.md](../reference-codebases.md) | 三仓索引 |
+| [../module-registry.md](../module-registry.md) | 依赖 |
+
+---
+
+本文件为 protocol **实现、评审与门测的唯一真源**。与实现冲突时先改本文（或显式修订 Dn），再改代码。

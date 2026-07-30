@@ -264,7 +264,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D17 | 文档契约先行 → 开发松弛                           |
 | D18 | 出站=语义通道（`TLLMProvider`/Tool/…）；**禁止** code888 第二套 HttpClient；传输唯一 `nextpas.core.http`（见 [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) §4.1） |
 | D19 | 会话落盘：`$CODE888_HOME`（默认 `~/.code888`）/ `sessions/<workspace-key>/<session-id>/`；权威 **`events.jsonl`**；分桶=**Workspace 逻辑根**（见 [`session/CONTRACT.md`](./session/CONTRACT.md) §6；可选灵感 [`reference-codebases.md`](./reference-codebases.md)） |
-| D20 | Protocol 域模型：Part 五类 + **kind** 标签；Role 闭枚举；工具只在 **parts**；**StreamDelta 完备集**（text/thinking/tool_use_start\|delta\|end/message_end/error）+ **FinishReason** + **TTokenUsage**；Event 五字段；`events.jsonl` 一行一 Event（见 [`protocol/CONTRACT.md`](./protocol/CONTRACT.md)） |
+| D20 | Protocol 域模型（旗舰真源）：Part 五类 + **kind**；Role **闭**枚举；工具 **只在 parts**（禁 Message.`tools[]`）；**StreamDelta 完备最小集** + **FinishReason** + **TTokenUsage**（inclusive/breakdown）；Event 五字段 + P0 稳定 kind；纯函数 **构造/校验/编解码/派生**；`events.jsonl` 一行一 Event（见 [`protocol/CONTRACT.md`](./protocol/CONTRACT.md)） |
 | D21 | Runtime **持有**当前 Session；`RunTurnText`/`RunTurnMessage`；`GetState`=不可变深快照；`Cancel`=停 in-flight+Event+SaveMeta，**不**删树/不删会话目录（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
 | D22 | **FakeProvider** + **ReplayProvider** 为正式 `TLLMProvider` 测试桩（禁默认真网）；Phase1 CLI：**version/help 必达**，analyze/lsp **可解析、执行可桩退出 2**（见 provider/cli CONTRACT） |
 | D23 | CLI 会话旗标（全局，可与子命令组合）：**`-c/--continue`** 最近会话；**`-r/--resume id`** 仅已存在否则退出 1；**`-s/--session-id id`** 有则载无则建；三者互斥；version/help 忽略（见 [`cli/CONTRACT.md`](./cli/CONTRACT.md) §6） |

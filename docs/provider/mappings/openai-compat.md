@@ -41,6 +41,7 @@
 | TToolSpec | wire function tool |
 |-----------|-------------------|
 | Name | `function.name` |
+| Description | `function.description`（可空则省略） |
 | Input（JSON Schema 对象） | `function.parameters` |
 | — | `type: "function"` |
 

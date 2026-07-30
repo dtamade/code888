@@ -57,7 +57,7 @@
 
 | 序 | 模块 | 状态 | 本模块目标（一句话） | 产品里程碑 |
 |----|------|------|----------------------|------------|
-| **M1** | `protocol` | **NEXT** | D20 类型齐全、可测、零 IO；其它模块只 depends 此形状 | 地基 |
+| **M1** | `protocol` | **NEXT** | D20 旗舰收口：类型+纯函数 API+编解码+门测绿；零 IO；禁双轨 tools | 地基 |
 | **M2** | `session` | QUEUED | 内存轨 + **D19 落盘** Load/Append（core.fs+json） | ≈ phase1x |
 | **M3** | `provider` | QUEUED | Fake/Replay 稳 + **openai_compat / anthropic mock** | ≈ phase2 |
 | **M4** | `workspace/permission` | QUEUED | Decide 只看 class；无 IO | tools 前置 |
@@ -130,7 +130,7 @@ M1 protocol 收口  →  M2 session 落盘  →  M3 provider mock 双协议
 
 | 步 | 模块 | 做什么 | 成功标准 |
 |----|------|--------|----------|
-| **1** | **protocol** | 补齐 D20 对外类型/构造/不变量；`make test-protocol` | 模块门测绿；无 IO |
+| **1** | **protocol** | 按 CONTRACT §2–§3 实现类型+Make/Validate/Codec/派生；`make test-protocol` 对 focused-gate **P0** | 门测绿；无 IO；无 Message.tools；Role 闭集 |
 | **2** | **session** | Append/Load `events.jsonl`；与 protocol Event 一致 | [phase1x](./phase1x.md) 核心 + `test-session` |
 | **3** | **cli**（薄） | `-r` 接到 session.Load | 退出码 D23 |
 | **4** | **provider** | mock openai + anthropic | [phase2](./phase2.md) |
@@ -183,3 +183,4 @@ make test-session
 
 - 2026-07-30：初版 Phase 叙事。  
 - 2026-07-30：改为 **module-first**；Phase 降为验收打包；下一刀 M1 protocol。  
+- 2026-07-31：protocol 文档旗舰收口（CONTRACT 公开 API/校验/编解码/稳定 Event kind；gate 与契约对齐）。  

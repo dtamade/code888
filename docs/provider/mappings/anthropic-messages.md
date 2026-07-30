@@ -53,8 +53,9 @@ Anthropic **不**在 messages 里放 system（已抽到顶层）。
 | TToolSpec | wire |
 |-----------|------|
 | Name | `name` |
+| Description | `description`（可空则省略） |
 | Input schema | `input_schema` |
-| — | 无 permission 上送 |
+| — | 无 permission / SideEffect 上送 |
 
 ---
 
