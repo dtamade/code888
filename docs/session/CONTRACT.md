@@ -119,14 +119,19 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
 - **D21**：runtime `EnableSessionPersist`；Turn 成功 / Cancel → SaveMeta，**不**删目录  
 
-### 6.3.1 三仓对照（实现结论）
+### 6.3.1 三仓对照（实现结论 · 含 borrow/refuse）
 
-| | codex | opencode | grok | **code888** |
-|--|-------|----------|------|-------------|
-| 真源 | 多类型 rollout | SQLite messages | updates.jsonl | **仅 Event 行** |
-| 分桶 | 日期 | 项目库 | cwd | **workspace-key** |
-| 耐久 | recorder | DB tx | durable append+ack | **Sync 尽力 + 可失败** |
-| 列表 | list+cursor+db | SQL | 目录 | **meta 排序（量小）** |
+| 轴 | codex | opencode | grok-build | **code888 选择** | 借鉴 / 拒绝 |
+|----|-------|----------|------------|------------------|-------------|
+| **真源** | 多类型 `RolloutItem` jsonl（含 `CompactedItem`） | **SQLite** `session`/`message` 表为权威 | 每会话目录 + `updates.jsonl` | **仅 `events.jsonl` Event 行** | 借 grok「一行一更新」；**拒** opencode SQLite 作真源（D19 纯 Event、无第二存储） |
+| **Compact 存活 resume** | `CompactedItem` + `replacement_history`；`reconstruct_history_from_rollout` 反向扫到 checkpoint 后只重放后缀 | compaction 消息类型写回 DB | `updates.jsonl` **永不改写**；compact 叠层/摘要 | `meta_compacted` + Load 时 **fold `kept` 后缀**；jsonl **不删行** | 借 codex「marker + 重建」精神与 grok「永不改写」；**拒** codex 整段 `replacement_history` 嵌入（Phase 先 keep-suffix，摘要压缩后移） |
+| **耐久写** | rollout recorder 落盘 | DB 事务 | `AppendDurability::Durable` + `sync_all`/`fullfsync` + commit-aware | Open(append)+Write+**IFile.Sync**；失败 → `ESessionOpFailed` | 借 grok durable append；**拒** 假装 fsync 永不失败 |
+| **列表 / 最近** | `list_threads` + state_db 索引 + cursor | SQL `ORDER BY` + project 过滤 | `list_sessions` 读 summary；`list_sessions_recent` mtime 截断 | 扫 `meta.json`，`updated_at` 降序；`FindRecent` = 头 | 借 grok「摘要/meta 列表不扫整段 jsonl」；**拒** 现上 state_db/FTS（§6.5 后移） |
+| **索引诚实** | thread meta 与 rollout 双轨 | DB 行即索引 | append 后更新 summary | **每次耐久 AppendEvent 刷 meta** + Turn 成功 SaveMeta | 借 grok「写更新后刷 summary」；**拒** 只 Cancel 才刷 meta（会让 `-c` 序撒谎） |
+| **分桶** | 日期路径 + cwd 过滤 | project/workspace id | cwd-encoded 目录 | **workspace-key** 分桶 | 借「按工作区隔离」；**拒** 纯日期分桶（跨 cwd 难 resume） |
+| **CLI continue** | resume by id / picker | session.list API | 最近会话 + 标题模糊 | D23 `-c` = FindRecent+Load；空→1 坏→2 | 借「最近一条」；**拒** 标题模糊（后移） |
+
+**超越点（D19 轴，非整产品）**：单一 Event 真源 + workspace-key + Sync 可失败语义 + Compact fold 存活 Load + meta 与 append 同路径刷新 + `-c/-r` 诚实退出码；不背 SQLite/state_db 复杂度。
 
 ### 6.4 与 runtime 交界（D21）
 

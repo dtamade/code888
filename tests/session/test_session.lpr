@@ -476,11 +476,12 @@ end;
 procedure TestCompactSurvivesLoad;
 { Compact → disk → Load 只保留 kept 后缀消息；events 仍 append-only 全量 }
 var
-  Home, WKey: string;
+  Home, WKey, EvPath: string;
   S, Loaded: TSession;
-  I: Integer;
+  I, LinesBefore, LinesAfter, MsgAppended: Integer;
   M: TMessage;
   FoundCompact: Boolean;
+  Lines: TStringArray;
 begin
   Home := PathJoin2(GetTempDir, 'code888-compact-load-' + IntToStr(Random(1000000)));
   WKey := EncodeWorkspaceKey('/ws/compact');
@@ -494,11 +495,17 @@ begin
       S.AppendEvent(MakeMessageAppendedEvent(S.NextId('ev'), '2026-07-31T12:00:0' +
         IntToStr(I) + 'Z', 'test', M));
     end;
+    EvPath := PathJoin2(S.PersistDir, 'events.jsonl');
+    LinesBefore := Length(ReadFileLines(EvPath));
     CheckEqual(Int64(5), Int64(S.MessageCount), 'pre-compact msgs');
+    CheckEqual(Int64(5), Int64(LinesBefore), '5 event lines pre-compact');
     S.Compact(2);
     CheckEqual(Int64(2), Int64(S.MessageCount), 'in-mem kept 2');
     CheckEqual('t4', S.GetMessage(0).Parts[0].Text, 'in-mem first kept');
     CheckEqual('t5', S.GetMessage(1).Parts[0].Text, 'in-mem second kept');
+    LinesAfter := Length(ReadFileLines(EvPath));
+    { append-only：compact 只追加 marker，不删旧行 }
+    CheckEqual(Int64(LinesBefore + 1), Int64(LinesAfter), 'jsonl grew by compact marker');
   finally
     S.Free;
   end;
@@ -510,11 +517,19 @@ begin
     CheckEqual('t5', Loaded.GetMessage(1).Parts[0].Text, 'load second kept');
     { events.jsonl 仍含全部 message_appended + meta_compacted }
     CheckTrue(Loaded.EventCount >= 6, 'events still full history');
+    MsgAppended := 0;
     FoundCompact := False;
     for I := 0 to Loaded.EventCount - 1 do
+    begin
+      if Loaded.GetEvent(I).Kind = EK_MESSAGE_APPENDED then
+        Inc(MsgAppended);
       if Loaded.GetEvent(I).Kind = EK_META_COMPACTED then
         FoundCompact := True;
+    end;
+    CheckEqual(Int64(5), Int64(MsgAppended), 'pre-compact MESSAGE_APPENDED still on log');
     CheckTrue(FoundCompact, 'meta_compacted on disk');
+    Lines := ReadFileLines(PathJoin2(Loaded.PersistDir, 'events.jsonl'));
+    CheckEqual(Int64(6), Int64(Length(Lines)), 'disk lines not rewritten down');
   finally
     Loaded.Free;
     try
