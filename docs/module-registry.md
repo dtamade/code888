@@ -26,7 +26,7 @@
 
 - 凡 **IO / 网络 / 终端 / git / 配置解析**：一律 `nextpas.core.*`，禁止旁路。  
 - **libgit2 / 平台 HTTP / raw termios 主路径**：只存在于 core 内部，code888 不直链。  
-- grok-build / codex：**不**出现在本表。
+- codex / opencode / grok-build：**不**出现在本表（设计对照见 [`reference-codebases.md`](./reference-codebases.md)，非依赖）。
 
 ## 2. 核心不变量
 

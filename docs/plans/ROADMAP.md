@@ -22,13 +22,14 @@
       详见 → phase2.md
 ```
 
-| 公理 | 落地 |
+| 原则 | 落地 |
 |------|------|
-| 底层能力 | **只** `nextpas.core.*`（[`nextpas-core-bridge.md`](../nextpas-core-bridge.md)） |
+| **旗舰产品** | Pascal 界一流 agent 标准（[`../design-conventions.md`](../design-conventions.md) §0.1 · [`../../AGENTS.md`](../../AGENTS.md)） |
+| **实现底座** | **只** `nextpas.core.*`（[`../nextpas-core-bridge.md`](../nextpas-core-bridge.md)） |
+| **设计方法** | 关键决策对照 **codex · opencode · grok-build** 择优（[`../reference-codebases.md`](../reference-codebases.md)） |
 | 测试 | **只** `nextpas.core.test` |
 | 基准 | **只** `nextpas.core.bench` |
 | 协议 | **自写**适配器，无厂商 SDK（[`vendor-protocols.md`](./vendor-protocols.md)） |
-| 灵感 | grok/codex **可选**，非依赖 |
 
 ---
 

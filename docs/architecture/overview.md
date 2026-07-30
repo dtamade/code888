@@ -1,7 +1,8 @@
 # code888 架构总览
 
-> **第一公理**：在 **nextpas.core** 上生长 agent 语义。  
-> 路径与反哺：[`../nextpas-core-bridge.md`](../nextpas-core-bridge.md)。
+> **双公理**：① **Pascal 旗舰** agent；② 在 **nextpas.core** 上生长语义。  
+> **设计**：关键决策对照 codex / opencode / grok-build 择优（非依赖）。  
+> 路径与反哺：[`../nextpas-core-bridge.md`](../nextpas-core-bridge.md) · 对照：[`../reference-codebases.md`](../reference-codebases.md)。
 
 ## 1. 两层 + 五平面
 
@@ -43,7 +44,8 @@ nextpas.core.*
 2. **无**厂商 SDK；LLM 协议适配自写  
 3. Agent 不 chdir；Git 只经 **core.git**  
 4. 通用缺口 **反哺 core**  
-5. grok/codex **不是**依赖  
+5. 对照仓（codex/opencode/grok-build）**不是**依赖；**是**关键设计必对照对象  
+
 
 ## 4. 相关
 

@@ -1,142 +1,160 @@
-# 参考代码库（可选附录：grok-build / codex）
+# 设计对照库（方法论强制）
 
-> **不是依赖。** 写代码的底座只有 **nextpas.core**（见 [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) 与 design-conventions **§0**）。  
-> 本文仅在需要「产品/交互灵感」时查阅；**禁止**写成开工门槛或 `uses` 目标。
+> **产品目标：** code888 = **Pascal 界旗舰** AI coding agent。  
+> **实现依赖：** 只有 **nextpas.core**（[`nextpas-core-bridge.md`](./nextpas-core-bridge.md)）。  
+> **设计方法：** 关键决策必须 **多仓对照 → 比较 → 择优**（[`design-conventions.md`](./design-conventions.md) **§0.3**）。  
+> 对照仓 **不是** `uses` 目标，**不是**构建依赖，**禁止**混用其家目录写 code888 数据。
 
 ---
 
 ## 1. 仓库角色
 
-| 角色 | 路径 | 是否依赖 |
-|------|------|----------|
-| **实现底座** | `~/projects/nextPas/core` | **是** |
-| 本仓库 | `~/projects/code888` | — |
-| 灵感 A | `~/projects/grok-build` | **否** |
-| 灵感 B | `~/projects/codex` | **否** |
+| 角色 | 路径 | 编译依赖？ | 设计对照？ |
+|------|------|------------|------------|
+| **实现底座** | `~/projects/nextPas/core` | **是** | — |
+| **本仓库** | `~/projects/code888` | — | — |
+| **对照 A** | `~/projects/codex` | **否** | **是** |
+| **对照 B** | `~/projects/opencode` | **否** | **是** |
+| **对照 C** | `~/projects/grok-build` | **否** | **是** |
 
-## 2. 使用原则（弱）
+三家对照默认**都要看**；若某主题一家明显无材料，文档写明「该仓 N/A + 理由」，不得默不作声只抄一家。
 
-1. 实现与契约以 **CONTRACT + core** 为准；灵感冲突时 **扔掉灵感**。  
-2. 只借 UX/布局/流程思路；不抄 Rust API、不引入编译依赖。  
-3. 家目录灵感 ≠ 混用 `~/.grok` / `~/.codex` 写 code888 数据（D19 = `~/.code888`）。  
+---
+
+## 2. 方法论（强制步骤）
+
+对每个**关键设计**（见下节触发条件）：
+
+```text
+1. 界定问题（code888 要解决什么 / 不变量）
+2. 在 codex · opencode · grok-build 定位对应子系统（先 README/docs，再 rg）
+3. 列表比较：真源、生命周期、UX、错误/取消、可测性、与 core 可落地性
+4. 择优（或折中/自创更优）→ 写入 CONTRACT / Dn / ARCH「对照结论」
+5. 实现只走 nextpas.core + code888 语义
+```
+
+### 2.1 何时必须对照（触发）
+
+- 新模块公开面或新 Phase 主路径定型  
+- 修订已冻结 **Dn** / CONTRACT 主不变量  
+- 会话落盘 / resume、TUI 信息架构、工具与权限、CLI 旗标、LSP/server、Provider 协议、worktree/isolation、配置与密钥  
+- 用户或 ROADMAP 标明的「产品级」交互  
+
+### 2.2 何时可弱化
+
+- 纯拼写/注释、已对齐 CONTRACT 的机械实现  
+- 严格内部重构且不改对外语义（仍建议扫一眼相关对照防漂移）  
+
+### 2.3 输出物（最低）
+
+在 **CONTRACT 或 ARCHITECTURE** 中具备其一：
+
+- 短表：三列「codex / opencode / grok-build」+ 一列「code888 选择」  
+- 或 3–8 句：借鉴点 · 拒绝点 · 旗舰理由 · 与 core 边界  
+
+**禁止**把 Rust/TS 类型名、路径、包名原样当成 code888 公开 API。
 
 ---
 
 ## 3. 按主题：优先打开哪里
 
-### 3.1 会话文件 / 持久化 / resume（优先示例）
+> 路径随上游演进；**打开前 `rg` / 读各仓 README**。下表为索引，不是永恒精确路径。
 
-| 主题 | grok-build | codex |
-|------|------------|-------|
-| 布局与 resume UX | `crates/codegen/xai-grok-shell/README.md` → **Session Persistence** | `codex-rs/rollout/`（`RolloutRecorder`、`SESSIONS_SUBDIR`） |
-| 用户向说明 | `crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md` | `docs/tui-chat-composer.md`（history）；core session 相关 |
-| 磁盘布局（摘要） | 见下 §3.1.1 | 见下 §3.1.2 |
-| 运行时 session | shell / pager 内 `session::persistence` | `codex-rs/core/src/session/` |
-| 列表/索引 | session list benches / summary.json | `rollout/src/list.rs`、`session_index.rs`、可选 state_db |
+### 3.1 会话 / 持久化 / resume
 
-#### 3.1.1 grok-build 会话目录（对照用）
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | `codex-rs/rollout/`、`docs/` session | `packages/core`、session/storage 相关 | `xai-grok-shell` Session Persistence；pager user-guide 17-sessions |
+| 宜看 | JSONL rollout、resume、归档 | 会话模型、多会话、项目绑定 | 按 cwd 分桶、updates.jsonl、summary |
 
-```text
-~/.grok/sessions/<encoded-cwd>/<session-id>/
-  summary.json            # 索引：标题、时间、模型、计数、parent
-  updates.jsonl           # 权威会话更新流（对话 + 工具）；resume 主源
-  chat_history.jsonl      # 发给模型的原始消息
-  plan.json               # 任务/TODO
-  rewind_points.jsonl     # /rewind 文件快照
-  signals.json            # turn/token 等信号
-  feedback.jsonl
-  compaction_checkpoints/
-  subagents/              # 子会话目录
-```
+**code888（D19 已冻）：** `~/.code888/sessions/<workspace-key>/<id>/` + 权威 `events.jsonl`。改 D19 须再走 §2 全流程。
 
-要点可借鉴：
+### 3.2 TUI / composer / slash
 
-- **按 cwd 分桶** + **session-id 子目录**  
-- **JSONL 追加** 为权威日志；`summary.json` 为列表索引  
-- 模型原始轨（chat_history）与 UI/ACP 更新轨（updates）可分离  
-- subagent 目录隔离  
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | `codex-rs/tui`、`docs/tui-*.md` | TUI/CLI 包与 docs | `xai-grok-pager`（dispatch/scrollback/slash） |
+| 宜看 | 流式、composer、审批 UX | 命令面、会话切换 | 三区、Action/Effect、slash 表 |
 
-#### 3.1.2 codex 会话 / rollout（对照用）
+**code888：** CONTRACT 自有三区；呈现只 **core.tui**；附录 [`tui/DESIGN-FROM-GROK.md`](./tui/DESIGN-FROM-GROK.md) 不替代三家对照。
 
-```text
-~/.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<uuid>.jsonl
-~/.codex/archived_sessions/   # 归档
-# 另有 history.jsonl 等（composer 跨会话历史）
-```
+### 3.3 工具 / 权限 / sandbox
 
-要点可借鉴：
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | `docs/sandbox.md`、`execpolicy` | tools/permission 相关包 | `xai-grok-tools*`、sandbox 档位 |
+| 宜看 | 策略分层、审批 | 工具注册与权限 | 能力与隔离 |
 
-- **单文件 JSONL rollout**（按日期分目录）  
-- 行类型：`SessionMeta` / `ResponseItem` / `EventMsg` / `Compacted` / `TurnContext`…  
-- **Create / Resume** 录制器；归档子目录  
-- 可选 **state_db** 加速按 id 查找  
+**code888：** 裁决只看 `PermissionClass`（D6/D25）。
 
-#### 3.1.3 code888 定型结论（**D19 已冻结**）
+### 3.4 Worktree / 多工作区
 
-| 问题 | 参考倾向 | **code888（D19）** |
-|------|----------|---------------------|
-| 分桶 | grok=cwd；codex=日期 | **Workspace 逻辑根 → `workspace-key`**（非易变进程 cwd） |
-| 形态 | grok=目录；codex=单文件 | **每会话一目录** |
-| 权威日志 | grok=updates；codex=混合 | **`events.jsonl`（protocol Event）** |
-| 家目录 | `~/.grok` / `~/.codex` | **`~/.code888` + `CODE888_HOME`** |
-| worktree 绑定 | 各有惯例 | **`bindings.json` + D14–D16**；Cancel ≠ 删树/删会话目录 |
-| resume CLI 旗标 | 两边都有 | **未冻结** → 后续 cli 定型轮 |
-| rewind/feedback/… | grok 多文件 | **后移**，非 D19 必选 |
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | git/worktree utils | 项目/workspace 模型 | `xai-fast-worktree`、`.grok/worktrees` |
 
-权威条文：[`session/CONTRACT.md`](./session/CONTRACT.md) §6、[`design-conventions.md`](./design-conventions.md) D19。
+**code888：** D26 托管 `.code888/worktrees/`。
 
-相关模块：[`session/`](./session/)、[`protocol/`](./protocol/)、[`cli/`](./cli/)、[`tui/`](./tui/)。
+### 3.5 Headless / LSP / RPC
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | app-server、exec-server | server/httpapi 等 | agent stdio、ACP |
+
+**code888：** D24 `code888/*`；实现后移按 ROADMAP。
+
+### 3.6 配置 / 密钥
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | `docs/config.md`、`~/.codex` | 配置与 provider 包 | `~/.grok/config.toml`、auth |
+
+**code888：** TOML（D9）+ env 草案；**不**写 `~/.grok` / `~/.codex` / opencode 家目录。
+
+### 3.7 Provider / 协议
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | model/client 层 | provider 多厂商 | 模型/流式 |
+
+**code888：** 自写协议 + core.http（D18/D28）；无 SDK。
 
 ---
 
-### 3.2 其它高频对照主题
+## 4. 关键设计检查清单（提交/定型前）
 
-| 主题 | grok-build 入口（示意） | codex 入口（示意） | code888 模块 |
-|------|-------------------------|--------------------|--------------|
-| 配置 | `~/.grok/config.toml`、shell README Configuration | `docs/config.md`、`codex-rs/config` | `config` |
-| 工具 / 权限 | `xai-grok-tools*`、sandbox 档位 | `docs/sandbox.md`、`docs/execpolicy.md` | `tools`、`permission` |
-| Hooks | `xai-grok-hooks` examples | （能力较弱/不同） | `hooks` |
-| TUI 流式 / composer | 可选灵感 `xai-grok-pager` + user-guide；落点仍以 tui CONTRACT + core.tui 为准（[`tui/DESIGN-FROM-GROK.md`](./tui/DESIGN-FROM-GROK.md) 附录） | `docs/tui-*.md`、`codex-rs/tui` | `tui` |
-| Worktree | `xai-fast-worktree`、`.grok/worktrees` | git 相关 utils | `workspace/worktree` |
-| MCP / 插件 | shell README MCP、plugins | codex MCP 相关 | 后相；hooks/server |
-| Headless / ACP·RPC | agent stdio、ACP session API | exec-server、app-server | `cli`、`server` |
-| 认证 | `~/.grok/auth.json`、OIDC | login / device-key | **不**照搬；密钥归 config + 环境 |
+改或新写关键主题的 CONTRACT / ARCH / Phase 计划时：
 
-具体文件随上游演进；以各仓 **README / docs/** 与上表 crate 名为索引，**打开前先 `rg` 最新路径**。
+- [ ] 是否打开过 **codex** 对应区域？  
+- [ ] 是否打开过 **opencode** 对应区域？  
+- [ ] 是否打开过 **grok-build** 对应区域？  
+- [ ] 是否有**短对照**（表或段落）说明三家差异与 code888 选择？  
+- [ ] 是否写清**拒绝**项（避免暗中抄错）？  
+- [ ] 是否避免异语言 API 泄漏进公开 CONTRACT？  
+- [ ] 实现路径是否仍只经 **nextpas.core**？  
+- [ ] 若改 Dn：是否同步 design-conventions §7 + ROADMAP（若影响排期）？  
 
 ---
 
-## 4. 可选灵感查阅（非强制）
-
-改或新写下列主题的 CONTRACT / ARCHITECTURE / focused-gate 时：
-
-- [ ] 是否打开过 **grok-build** 对应区域（至少 README 或 user-guide）？  
-- [ ] 是否打开过 **codex** 对应区域（`docs/` 或 `codex-rs/<crate>`）？  
-- [ ] 是否在文档中用 **短对照**（各 1–3 句或表）说明借鉴点？  
-- [ ] 是否写清 **code888 差异**（D* 决策或五平面原因）？  
-- [ ] 是否避免把 Rust 类型/路径原样当成 code888 公开 API？  
-- [ ] 会话类改动是否回答了 §3.1.3 表格中的待决项（或显式标「Phase N 再定」）？
-
-仅在主动借鉴 UX 时建议扫一眼；**实现以 core + CONTRACT 为准**。
-
----
-
-## 5. 与其它权威文档的关系
+## 5. 与其它权威的关系
 
 | 文档 | 关系 |
 |------|------|
-| [design-conventions.md](./design-conventions.md) | 总规范；本节规则挂在「文档契约」下 |
-| [nextpas-core-bridge.md](./nextpas-core-bridge.md) | **实现依赖** nextpas.core；本文件是 **产品/行为参考**，不是依赖 |
-| [module-registry.md](./module-registry.md) | 模块依赖表；不把 grok/codex 登记为依赖 |
-| 各模块 CONTRACT | 公开 API 只以 code888 为准；参考结论可写在 ARCH「业界对照」小节 |
+| [design-conventions.md](./design-conventions.md) **§0** | 旗舰定位 + core 底座 + **本方法论** |
+| [nextpas-core-bridge.md](./nextpas-core-bridge.md) | **唯一实现依赖** |
+| [plans/ROADMAP.md](./plans/ROADMAP.md) | 实现排期 |
+| [AGENTS.md](../AGENTS.md) | AI/人开工纪律 |
+| 各 CONTRACT | 公开 API 只认 code888；对照结论可附 ARCH |
 
 ---
 
 ## 6. 修订
 
-- 参考仓搬迁或会话布局大变：更新本文 §3，并检查 `session` 文档是否仍成立。  
-- 新增「必须对照」主题：扩 §3.2 表，不在 14 个模块里复制长文。
+- 对照仓搬迁：更新 §1 路径与 §3 索引。  
+- 新增强制对照主题：扩 §3，不在 14 模块复制长文。  
+- opencode 目录随 monorepo 变化：以该仓 README / `packages/*` 为准重扫。  
 
 ---
 
-**一句话**：写 code888 时底座只有 **nextpas.core**；grok/codex 是**可选**灵感。需要 UX 对照时再打开本文；实现与契约冲突时扔掉灵感。
+**一句话：**  
+**旗舰产品**靠 **对照三家择优** 做设计；**Pascal 实现**只长在 **nextpas.core** 上。

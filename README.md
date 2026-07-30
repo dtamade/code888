@@ -1,12 +1,18 @@
 # code888
 
-**在 [nextpas.core](../nextPas/core) 之上的 agent 运行时**（Pascal / nextpas 范式）。
+**Pascal 界旗舰级 AI coding agent 运行时** — 长在 [nextpas.core](../nextPas/core) 上。
 
 ```text
-code888.*  = agent 语义 + 自写 LLM 协议适配
-     ↓
-nextpas.core.* = 唯一底层能力（http / git / tui / toml / fs / json / …）
+code888.*     = agent 语义 + 自写 LLM 协议（旗舰产品）
+     ↓ 只 uses facade
+nextpas.core.* = 唯一底层能力
 ```
+
+**原则（详见 [`AGENTS.md`](AGENTS.md) / design-conventions §0）：**
+
+1. 旗舰标准，不做玩具壳  
+2. 实现只认 **nextpas.core**  
+3. 关键设计必须对照 **codex · opencode · grok-build** 并择优（非编译依赖）
 
 ## 当前站位
 
@@ -14,22 +20,21 @@ nextpas.core.* = 唯一底层能力（http / git / tui / toml / fs / json / …�
 |--|--|
 | **现在** | Phase **1** DONE（空壳：version / Fake 空转 / `make test-phase1`） |
 | **下一刀** | Phase **1.x** 会话落盘（`events.jsonl` + CLI `-r`） |
-| **再往后** | Phase **2** mock 双协议流式 → 3 tools → … |
+| **再往后** | Phase **2** mock 双协议 → 3 tools → … |
 | **权威路线图** | [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) |
 
 ## 先读
 
 | 文档 | 用途 |
 |------|------|
-| [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) | **开发路线图（下一刀）** |
-| [`docs/design-conventions.md`](docs/design-conventions.md) | §0 公理 + 决策 D1–D28 |
+| [`AGENTS.md`](AGENTS.md) | **开工纪律 / 旗舰 + 对照方法论** |
+| [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) | 开发路线图（下一刀） |
+| [`docs/design-conventions.md`](docs/design-conventions.md) | §0 双公理 + D1–D28 |
+| [`docs/reference-codebases.md`](docs/reference-codebases.md) | codex / opencode / grok-build 对照 |
 | [`docs/nextpas-core-bridge.md`](docs/nextpas-core-bridge.md) | 如何 uses core、反哺 |
 | [`docs/module-registry.md`](docs/module-registry.md) | 模块 × core facade |
 | [`docs/plans/phase1x.md`](docs/plans/phase1x.md) | 当前 NEXT 详文 |
-| [`docs/plans/phase2.md`](docs/plans/phase2.md) | 其后 Provider 计划 |
 | [`docs/README.md`](docs/README.md) | 文档全图 |
-
-`grok-build` / `codex` 仅可选产品灵感，**不是依赖**。
 
 ## 构建 / 测试 / 基准
 

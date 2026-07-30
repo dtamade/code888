@@ -1,0 +1,46 @@
+# code888 — AI / 人开工入口
+
+> 完整规范：[`docs/design-conventions.md`](docs/design-conventions.md)。  
+> 进度：[`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md)。
+
+## 产品与原则（必须遵守）
+
+1. **旗舰定位**  
+   code888 要做 **Pascal 界的旗舰级** AI coding agent 运行时（模块化、性能、可扩展、优雅），不是玩具壳。
+
+2. **实现底座唯一**  
+   底层能力 100% 来自 **`nextpas.core.*`**。禁止第二套 http/git/tui、厂商 SDK、直链 libgit2/平台 HTTP。  
+   → [`docs/nextpas-core-bridge.md`](docs/nextpas-core-bridge.md)
+
+3. **设计方法论：多仓对照 · 择优（强制）**  
+   每个**关键设计**必须打开、比较、选择最好的方案，对照对象固定为：  
+   - `~/projects/codex`  
+   - `~/projects/opencode`  
+   - `~/projects/grok-build`  
+   写清借鉴/拒绝/理由；**实现不 `uses` 这些仓**。  
+   → [`docs/reference-codebases.md`](docs/reference-codebases.md) · design-conventions **§0.3**
+
+4. **契约与进度**  
+   - API/不变量：模块 **CONTRACT** + design-conventions §7  
+   - 下一刀：只认 **ROADMAP**  
+   - 测试：`nextpas.core.test` · 基准：`nextpas.core.bench`
+
+5. **重要变更要提交**  
+   路线图、契约、Phase 竖切等落盘后，作者应 **自行 git commit** 并写清说明（conventional commits）。
+
+## 建议阅读顺序
+
+1. 本文件  
+2. `docs/plans/ROADMAP.md`  
+3. `docs/design-conventions.md` §0–§1  
+4. `docs/nextpas-core-bridge.md`  
+5. 当前 Phase 详文（见 ROADMAP）  
+6. 相关模块 CONTRACT  
+
+## 禁止
+
+- 无三家对照就定关键产品设计  
+- 把对照仓当编译依赖或抄异语言公开 API  
+- 绕过 core 旁路 IO/网络/git/终端  
+- 默认公网 LLM 当 CI 门测  
+- 手写第二套 test/bench 框架  

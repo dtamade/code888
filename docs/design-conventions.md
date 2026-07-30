@@ -1,8 +1,20 @@
-# code888 设计风格与规范（Phase 0）
+# code888 设计风格与规范
 
-> 本文档是 code888 的稳定设计基准，**所有代码必须先读**。
+> 本文档是 code888 的稳定设计基准，**所有代码与关键设计必须先读**。  
+> 进度权威：[`plans/ROADMAP.md`](./plans/ROADMAP.md)。
 
-## 0. 第一公理（不可协商）
+## 0. 双公理（不可协商）
+
+### 0.1 产品定位
+
+```text
+code888 = Pascal 界的旗舰级 AI coding agent 运行时
+目标：模块化、性能、可扩展、优雅 — 对标业界一流 agent 产品体验
+```
+
+不是玩具 demo，不是「能跑就行」。契约、交互、性能、工程纪律均按**旗舰**标准。
+
+### 0.2 实现底座
 
 ```text
 code888 = 在 nextpas.core 之上长出的 agent 语义
@@ -12,19 +24,47 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 | 层 | 放什么 | 不放什么 |
 |----|--------|----------|
 | **nextpas.core.*** | http / git / tui / toml / fs / json / process / async… | 任何 agent 概念 |
-| **code888.*** | Message/Turn/Tool/Session/Permission；**自写**协议适配（OpenAI/Anthropic…） | 第二套 http/git/tui；厂商 SDK；直链 libgit2/平台 HTTP |
-| **grok-build / codex** | **可选**产品/交互灵感 | **不是依赖**；不是开工门槛；写代码不 `uses` |
+| **code888.*** | Message/Turn/Tool/Session/Permission；**自写**协议适配 | 第二套 http/git/tui；厂商 SDK；直链 libgit2/平台 HTTP |
+| **对照仓**（§0.3） | 产品/交互/架构**设计参照** | **不是**编译依赖；写代码不 `uses`；不抄语言 API |
 
-路径与反哺细则：[`nextpas-core-bridge.md`](./nextpas-core-bridge.md)。
+路径与反哺：[`nextpas-core-bridge.md`](./nextpas-core-bridge.md)。
+
+### 0.3 设计方法论：多仓对照 · 择优（强制）
+
+**每一个关键设计决策**（会话落盘、TUI 信息架构、工具/权限、CLI/LSP、Provider 协议面、worktree、配置 schema…）必须：
+
+1. **打开并对照**下列参考实现（路径为本机 sibling，构建**不**写死）：  
+   - `~/projects/codex`  
+   - `~/projects/opencode`  
+   - `~/projects/grok-build`  
+2. **比较**至少：问题切分、数据真源、UX 流程、失败/取消语义、可测性。  
+3. **选择最好的设计**写入 code888 CONTRACT / Dn——可以是一家为主、多家折中、或自创更优；**禁止**无对照就拍脑袋定型。  
+4. 在 ARCHITECTURE 或 CONTRACT 用**短表/短段**写清：借鉴了什么、拒绝了什么、为何更适合 Pascal + nextpas.core。  
+5. **实现**仍只落在 `nextpas.core` + code888 语义；不引入对照仓运行时。
+
+细则与主题索引：[`reference-codebases.md`](./reference-codebases.md)。  
+开工入口：根目录 [`AGENTS.md`](../AGENTS.md)。
+
+**冲突裁决：**
+
+| 冲突 | 谁赢 |
+|------|------|
+| 对照仓 UX vs **core 能力边界** | **core + 反哺**；不在 code888 第二套引擎 |
+| 对照仓 API 形状 vs **已冻结 CONTRACT/Dn** | **CONTRACT/Dn**（改决策须显式修订） |
+| 三家互斥 | **择优**并文档化理由；默认不「三家平均糊弄」 |
 
 ## 1. 开发信条（已锁定）
 
-1. **底座唯一**：IO/网络/终端/git/配置解析 → 只 `uses nextpas.core.<facade>`。  
-2. **模块划分合理**：每层只暴露契约；补丁不跨模块塞逻辑。  
-3. **文档先行**：`README` + `CONTRACT` + `ARCHITECTURE`（体例可参考 core，**实现依赖只认 core**）。  
-4. **契约优先**：改前读本模块 CONTRACT + bridge。  
-5. **反哺**：通用能力进 core，不在 code888 长第二套（见 bridge）。  
-6. **松弛开发**：1–5 做好即可，不搞额外仪式。
+1. **旗舰标准**：关键路径按一流 agent 产品做设计，不降级成脚本壳。  
+2. **底座唯一**：IO/网络/终端/git/配置解析 → 只 `uses nextpas.core.<facade>`。  
+3. **多仓对照择优**：关键设计执行 §0.3（codex / opencode / grok-build）。  
+4. **模块划分合理**：每层只暴露契约；补丁不跨模块塞逻辑。  
+5. **文档先行**：`README` + `CONTRACT` + `ARCHITECTURE`（体例可参考 core）。  
+6. **契约优先**：改前读本模块 CONTRACT + bridge +（若关键设计）对照结论。  
+7. **反哺**：通用能力进 core，不在 code888 长第二套。  
+8. **测试/基准**：只认 `nextpas.core.test` / `nextpas.core.bench`。  
+9. **松弛落地**：1–8 做好即可；不搞无意义仪式，**不**省略对照与契约。
+
 ---
 
 ## 2. 仓库物理布局（建议）
@@ -38,7 +78,7 @@ code888/
 │   ├── design-conventions.md  # 本文件
 │   ├── module-registry.md     # 模块 owner、依赖、truth level
 │   ├── nextpas-core-bridge.md # ★ 唯一底座：core 路径与反哺
-│   ├── reference-codebases.md # 可选：grok/codex 灵感附录（非依赖）
+│   ├── reference-codebases.md # ★ 设计对照：codex / opencode / grok-build
 │   ├── architecture/
 │   │   └── overview.md        # 五平面总图
 │   ├── protocol/
@@ -77,15 +117,17 @@ code888/
 **Sibling 仓库**：
 
 ```
-~/projects/code888/           ← agent 语义（本仓库）
+~/projects/code888/           ← 本仓库：Pascal 旗舰 agent
 ~/projects/nextPas/core/      ← ★ 唯一实现底座 nextpas.core
-~/projects/grok-build/        ← 可选灵感（非依赖）
-~/projects/codex/             ← 可选灵感（非依赖）
+~/projects/codex/             ← ★ 设计对照（非依赖）
+~/projects/opencode/          ← ★ 设计对照（非依赖）
+~/projects/grok-build/        ← ★ 设计对照（非依赖）
 ```
 
 - **写代码只认** [`nextpas-core-bridge.md`](./nextpas-core-bridge.md)  
-- grok/codex 灵感 → 可选 [`reference-codebases.md`](./reference-codebases.md)  
+- **定设计必对照** [`reference-codebases.md`](./reference-codebases.md)（§0.3）  
 - 绝对路径勿写死进构建（可用 `NEXTPAS_CORE`）。
+
 ---
 
 ## 3. 逻辑平面（依赖只朝内）
@@ -176,22 +218,24 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 **改代码前**：必须先读对应模块的 CONTRACT。
 
-### 6.1 实现依赖（强制）vs 产品灵感（可选）
+### 6.1 实现依赖 vs 设计对照（两套强制，不同职责）
 
-| 类型 | 权威 | 写代码时 |
-|------|------|----------|
-| **底层能力** | [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) + nextPas/core | **必须** `uses nextpas.core.*` |
-| **agent 契约** | 本仓 CONTRACT + §0 / §7 | 必须遵守 |
-| **产品灵感** | 可选 [`reference-codebases.md`](./reference-codebases.md) | **禁止**当依赖或开工门槛 |
+| 类型 | 权威 | 何时强制 | 禁止 |
+|------|------|----------|------|
+| **底层能力** | bridge + nextPas/core | **写每一行 IO/网络/…** | 旁路 core |
+| **agent 契约** | CONTRACT + §0 / §7 | **改 API / 不变量前** | 静默扩契约 |
+| **设计对照** | [`reference-codebases.md`](./reference-codebases.md) + §0.3 | **关键设计**（新模块面、改 Dn、改会话/TUI/工具/权限/CLI 主路径） | 无对照定型；`uses` 对照仓；照搬异语言 API |
+| **进度** | [`plans/ROADMAP.md`](./plans/ROADMAP.md) | 选下一刀 | 与 ROADMAP 矛盾的私下加戏 |
 
-会话落盘已 **D19** 冻结（session CONTRACT）——不必先读 grok。
+已冻结项（如 D19）**实现**按 CONTRACT；若要**改冻结设计**，仍须 §0.3 对照 + 显式修订 Dn。
 
 ### 6.2 文档权威优先级
 
 1. 本模块 **CONTRACT**  
-2. **§0 公理** + **§7 决策** + **nextpas-core-bridge**  
-3. ARCHITECTURE → README → focused-gate  
-4. reference-codebases / DESIGN-FROM-GROK = **附录 only**  
+2. **§0 双公理**（旗舰 + core 底座 + 多仓对照）+ **§7 决策** + **bridge**  
+3. **ROADMAP**（进度）  
+4. ARCHITECTURE → README → focused-gate  
+5. reference-codebases / 各 DESIGN 附录 = **对照过程与结论**，不替代 CONTRACT  
 
 ---
 

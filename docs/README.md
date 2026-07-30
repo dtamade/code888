@@ -1,20 +1,21 @@
 # code888 文档地图
 
-> **公理**：code888 长在 **nextpas.core** 上。决策：**D1–D28**（[`design-conventions.md`](./design-conventions.md) §0 / §7）。  
-> **开发进度 / 下一刀：** [`plans/ROADMAP.md`](./plans/ROADMAP.md)。
+> **双公理**：① **Pascal 旗舰** agent；② 长在 **nextpas.core** 上。  
+> **设计方法**：关键决策对照 **codex · opencode · grok-build** 择优（[`design-conventions.md`](./design-conventions.md) §0）。  
+> **进度 / 下一刀：** [`plans/ROADMAP.md`](./plans/ROADMAP.md)。
 
 ## 先读顺序
 
-1. [`plans/ROADMAP.md`](./plans/ROADMAP.md) — **现在做到哪、下一刀**  
-2. [`design-conventions.md`](./design-conventions.md) — **§0 公理** + D1–D28  
-3. [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) — 如何 uses core / 反哺  
-4. [`module-registry.md`](./module-registry.md) — 模块 × core facade  
-5. [`architecture/overview.md`](./architecture/overview.md) — 两层 + 五平面  
-6. 当前 Phase 详文：[`plans/phase1x.md`](./plans/phase1x.md)（NEXT）· [`plans/phase2.md`](./plans/phase2.md)  
-7. 已完成：[`plans/phase0.md`](./plans/phase0.md) · [`plans/phase1.md`](./plans/phase1.md)  
-8. 专题：[`plans/vendor-protocols.md`](./plans/vendor-protocols.md) · [`core-http-gap.md`](./plans/core-http-gap.md) · [`core-tui-gap.md`](./plans/core-tui-gap.md) · [`env-secrets-draft.md`](./plans/env-secrets-draft.md)  
-9. [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md) — **定型档案**（非进度）  
-10. [`reference-codebases.md`](./reference-codebases.md) — 可选灵感（非依赖）  
+1. [`../AGENTS.md`](../AGENTS.md) — 开工纪律  
+2. [`plans/ROADMAP.md`](./plans/ROADMAP.md) — 现在做到哪、下一刀  
+3. [`design-conventions.md`](./design-conventions.md) — **§0 双公理 + 对照方法论** + D1–D28  
+4. [`reference-codebases.md`](./reference-codebases.md) — **三仓对照索引（设计强制）**  
+5. [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) — 如何 uses core / 反哺  
+6. [`module-registry.md`](./module-registry.md) — 模块 × core facade  
+7. [`architecture/overview.md`](./architecture/overview.md) — 两层 + 五平面  
+8. 当前 Phase：[`plans/phase1x.md`](./plans/phase1x.md) · [`plans/phase2.md`](./plans/phase2.md)  
+9. 专题：vendor-protocols / core-*-gap / env-secrets  
+10. [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md) — 定型档案（非进度）  
 
 仓库根：[`../README.md`](../README.md)。
 
