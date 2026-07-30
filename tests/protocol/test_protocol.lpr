@@ -366,14 +366,28 @@ end;
 { ── INV ──────────────────────────────────────────────────────────────── }
 
 procedure TestInvPartMatrix;
+{ CONTRACT §2.3.1：kind 决定有效载荷；越界字段 ValidatePart 失败 }
 var
   P: TPart;
   Err: string;
 begin
+  { pkText must not carry ToolUse }
   P := MakeTextPart('ok');
   P.ToolUse.Id := 'leak';
   P.ToolUse.Name := 'X';
-  CheckFalse(ValidatePart(P, Err), 'text+tooluse invalid');
+  CheckFalse(ValidatePart(P, Err), '§2.3.1 text+ToolUse invalid');
+  CheckContains(Err, 'ToolUse', 'err names ToolUse');
+
+  { pkThinking must not carry ImageRef }
+  P := MakeThinkingPart('t');
+  P.ImageRef := 'http://x';
+  CheckFalse(ValidatePart(P, Err), '§2.3.1 thinking+ImageRef invalid');
+
+  { pkImage requires ImageRef }
+  P := MakeImagePart('ok-ref');
+  AssertOk(ValidatePart(P, Err), Err, '§2.3.1 image ok');
+  P.ImageRef := '';
+  CheckFalse(ValidatePart(P, Err), '§2.3.1 image empty ref invalid');
 end;
 
 procedure TestInvNoBusinessSymbols;
@@ -564,21 +578,27 @@ end;
 function AssembleFromDeltas(const Deltas: array of TStreamDelta;
   out Asst: TMessage; out Err: string): Boolean;
 var
-  I, Pi: Integer;
+  I, N: Integer;
   D: TStreamDelta;
   TextAcc, ThinkAcc: string;
   Call: TToolCall;
   Parts: array of TPart;
-  N: Integer;
+  SawMessageEnd: Boolean;
 begin
   TextAcc := '';
   ThinkAcc := '';
   SetLength(Parts, 0);
   N := 0;
+  SawMessageEnd := False;
   Call.Id := '';
   Call.Name := '';
   Call.Input := '';
   Call.Status := tsPending;
+  Asst.Id := '';
+  Asst.Role := mrAssistant;
+  SetLength(Asst.Parts, 0);
+  Asst.Budget := EmptyBudget;
+  Asst.Phase := mpNone;
 
   for I := 0 to High(Deltas) do
   begin
@@ -598,7 +618,7 @@ begin
           Call.Status := tsPending;
         end;
       sdkToolUseDelta:
-        ; { provider would accumulate; we trust end.ToolInput }
+        ; { provider accumulates; runtime trusts end.ToolInput }
       sdkToolUseEnd:
         begin
           Call.Id := D.ToolId;
@@ -633,6 +653,7 @@ begin
             Asst.Budget.TokensUsed := D.Usage.InputTokens + D.Usage.OutputTokens;
             Asst.Budget.TokensLimit := 0;
           end;
+          SawMessageEnd := True;
         end;
       sdkError:
         begin
@@ -641,12 +662,13 @@ begin
         end;
     end;
   end;
+  if not SawMessageEnd then
+  begin
+    Err := 'AssembleFromDeltas: no message_end in delta stream';
+    Exit(False);
+  end;
   if not ValidateMessage(Asst, Err) then
     Exit(False);
-  { silence unused }
-  Pi := N;
-  if Pi < 0 then
-    ;
   Result := True;
 end;
 
