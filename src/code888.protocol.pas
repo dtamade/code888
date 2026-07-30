@@ -147,14 +147,19 @@ function MakeToolUsePart(const ACall: TToolCall): TPart;
 function MakeToolResultPart(const ARes: TToolResult): TPart;
 
 function MakeTextMessage(const AId: string; ARole: TMessageRole;
-  const AText: string): TMessage; overload;
-{ 兼容 P1 字符串 role；非法 role → mrUser 仅作过渡，Validate 仍会按枚举 }
-function MakeTextMessage(const AId, ARole, AText: string): TMessage; overload;
+  const AText: string): TMessage;
+{ 字符串 role：非法则 False（不猜测为 user） }
+function TryMakeTextMessage(const AId, ARole, AText: string;
+  out M: TMessage; out Err: string): Boolean;
 function MakeMessage(const AId: string; ARole: TMessageRole;
   const AParts: array of TPart): TMessage;
+function AppendPart(var M: TMessage; const P: TPart): Integer;
 
 function MakeEvent(const AId, ATs, ASource, AKind: string;
   const APayload: TOwnedJson): TEvent;
+function MakeMessageAppendedEvent(const AId, ATs, ASource: string;
+  const M: TMessage): TEvent;
+function MakeSessionStateEvent(const AId, ATs, ASource, AStateJson: string): TEvent;
 
 function MakeToolCall(const AId, AName: string; const AInput: TOwnedJson;
   AStatus: TToolStatus): TToolCall;
@@ -170,6 +175,8 @@ function MakeToolSpec(const AName, ADescription: string;
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;
 function EmptyOwnedJsonObject: TOwnedJson;
+function IsValidOwnedJson(const S: TOwnedJson): Boolean;
+function ValidateOwnedJson(const S: TOwnedJson; out Err: string): Boolean;
 
 { ── 名称 / 枚举 ──────────────────────────────────────────────────────── }
 
@@ -225,6 +232,36 @@ function CollectToolResults(const M: TMessage): TToolResultArray;
 function PermissionClassAllowsParallel(C: TPermissionClass): Boolean;
 function VisibleOutputTokens(const U: TTokenUsage): Int64;
 function IsStableEventKind(const Kind: string): Boolean;
+
+{ ── 流式折叠（ARCH §5 · 正式 API，runtime/mock 共用） ───────────────── }
+{
+  消费 StreamDelta 序列，组装 assistant Message。
+  这是域层纯函数，不是 runtime 状态机；无 IO。
+  Fake provider / 门测 / runtime 必须走同一条路径（禁止测试内重实现）。
+}
+type
+  TAssistantBuild = record
+    TextAcc: string;
+    ThinkAcc: string;
+    ToolParts: array of TPart;
+    OpenTool: TToolCall;
+    HasOpenTool: Boolean;
+    FinishReason: TFinishReason;
+    Usage: TTokenUsage;
+    HasUsage: Boolean;
+    Done: Boolean;
+    Failed: Boolean;
+    ErrorCode: string;
+    ErrorMessage: string;
+  end;
+
+function InitAssistantBuild: TAssistantBuild;
+function ApplyStreamDelta(var B: TAssistantBuild; const D: TStreamDelta;
+  out Err: string): Boolean;
+function FinishAssistantMessage(const B: TAssistantBuild; const AId: string;
+  out M: TMessage; out Err: string): Boolean;
+function FoldStreamDeltas(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string): Boolean;
 
 { ── 编解码（经 core.json） ───────────────────────────────────────────── }
 
@@ -416,13 +453,24 @@ begin
   Result.Parts[0] := MakeTextPart(AText);
 end;
 
-function MakeTextMessage(const AId, ARole, AText: string): TMessage;
+function TryMakeTextMessage(const AId, ARole, AText: string;
+  out M: TMessage; out Err: string): Boolean;
 var
   R: TMessageRole;
 begin
   if not TryStrToRole(ARole, R) then
-    R := mrUser;
-  Result := MakeTextMessage(AId, R, AText);
+  begin
+    M.Id := '';
+    M.Role := mrUser;
+    SetLength(M.Parts, 0);
+    M.Budget := EmptyBudget;
+    M.Phase := mpNone;
+    Err := 'unknown role: ' + ARole;
+    Exit(False);
+  end;
+  M := MakeTextMessage(AId, R, AText);
+  Err := '';
+  Result := True;
 end;
 
 function MakeMessage(const AId: string; ARole: TMessageRole;
@@ -439,6 +487,16 @@ begin
     Result.Parts[I] := AParts[I];
 end;
 
+function AppendPart(var M: TMessage; const P: TPart): Integer;
+var
+  N: Integer;
+begin
+  N := Length(M.Parts);
+  SetLength(M.Parts, N + 1);
+  M.Parts[N] := P;
+  Result := N;
+end;
+
 function MakeEvent(const AId, ATs, ASource, AKind: string;
   const APayload: TOwnedJson): TEvent;
 begin
@@ -447,6 +505,27 @@ begin
   Result.Source := ASource;
   Result.Kind := AKind;
   Result.Payload := APayload;
+end;
+
+function IsValidOwnedJson(const S: TOwnedJson): Boolean;
+var
+  Doc: IJsonDocument;
+begin
+  if string(S) = '' then
+    Exit(True); { empty = unset }
+  Doc := JsonParse(string(S));
+  Result := not Doc.HasError;
+end;
+
+function ValidateOwnedJson(const S: TOwnedJson; out Err: string): Boolean;
+begin
+  if IsValidOwnedJson(S) then
+  begin
+    Err := '';
+    Exit(True);
+  end;
+  Err := 'invalid owned JSON text';
+  Result := False;
 end;
 
 function MakeToolCall(const AId, AName: string; const AInput: TOwnedJson;
@@ -773,6 +852,11 @@ begin
     Err := 'ToolCall.Name empty';
     Exit(False);
   end;
+  if (C.Input <> '') and (not IsValidOwnedJson(C.Input)) then
+  begin
+    Err := 'ToolCall.Input invalid JSON';
+    Exit(False);
+  end;
   Err := '';
   Result := True;
 end;
@@ -806,6 +890,11 @@ begin
   if S.Name = '' then
   begin
     Err := 'ToolSpec.Name empty';
+    Exit(False);
+  end;
+  if (S.Input <> '') and (not IsValidOwnedJson(S.Input)) then
+  begin
+    Err := 'ToolSpec.Input invalid JSON schema text';
     Exit(False);
   end;
   Err := '';
@@ -1012,6 +1101,237 @@ begin
     (Kind = EK_WORKSPACE_OP_FAILED);
 end;
 
+{ ── 流式折叠 ─────────────────────────────────────────────────────────── }
+
+function InitAssistantBuild: TAssistantBuild;
+begin
+  Result.TextAcc := '';
+  Result.ThinkAcc := '';
+  SetLength(Result.ToolParts, 0);
+  Result.OpenTool.Id := '';
+  Result.OpenTool.Name := '';
+  Result.OpenTool.Input := '';
+  Result.OpenTool.Status := tsPending;
+  Result.HasOpenTool := False;
+  Result.FinishReason := frUnknown;
+  Result.Usage := EmptyUsage;
+  Result.HasUsage := False;
+  Result.Done := False;
+  Result.Failed := False;
+  Result.ErrorCode := '';
+  Result.ErrorMessage := '';
+end;
+
+procedure FlushAccums(var B: TAssistantBuild);
+var
+  N: Integer;
+begin
+  if B.ThinkAcc <> '' then
+  begin
+    N := Length(B.ToolParts);
+    SetLength(B.ToolParts, N + 1);
+    B.ToolParts[N] := MakeThinkingPart(B.ThinkAcc);
+    B.ThinkAcc := '';
+  end;
+  if B.TextAcc <> '' then
+  begin
+    N := Length(B.ToolParts);
+    SetLength(B.ToolParts, N + 1);
+    B.ToolParts[N] := MakeTextPart(B.TextAcc);
+    B.TextAcc := '';
+  end;
+end;
+
+function ApplyStreamDelta(var B: TAssistantBuild; const D: TStreamDelta;
+  out Err: string): Boolean;
+var
+  N: Integer;
+  Call: TToolCall;
+begin
+  if B.Done or B.Failed then
+  begin
+    Err := 'ApplyStreamDelta: build already terminal';
+    Exit(False);
+  end;
+  if not ValidateStreamDelta(D, Err) then
+    Exit(False);
+
+  case D.Kind of
+    sdkTextDelta:
+      B.TextAcc := B.TextAcc + D.Text;
+    sdkThinkingDelta:
+      B.ThinkAcc := B.ThinkAcc + D.Text;
+    sdkToolUseStart:
+      begin
+        if B.HasOpenTool then
+        begin
+          Err := 'ApplyStreamDelta: nested tool_use_start without end';
+          Exit(False);
+        end;
+        FlushAccums(B); { preserve stream order: prior text/thinking before tool }
+        B.OpenTool.Id := D.ToolId;
+        B.OpenTool.Name := D.ToolName;
+        B.OpenTool.Input := JSON_EMPTY_OBJECT;
+        B.OpenTool.Status := tsPending;
+        B.HasOpenTool := True;
+      end;
+    sdkToolUseDelta:
+      begin
+        if not B.HasOpenTool then
+        begin
+          { tolerate orphan delta if ToolId present — still not complete }
+          if D.ToolId = '' then
+          begin
+            Err := 'ApplyStreamDelta: tool_use_delta without open tool';
+            Exit(False);
+          end;
+        end;
+        { fragments are provider-private; domain trusts tool_use_end.ToolInput }
+      end;
+    sdkToolUseEnd:
+      begin
+        Call.Id := D.ToolId;
+        if D.ToolName <> '' then
+          Call.Name := D.ToolName
+        else if B.HasOpenTool then
+          Call.Name := B.OpenTool.Name
+        else
+          Call.Name := '';
+        if Call.Name = '' then
+        begin
+          Err := 'ApplyStreamDelta: tool_use_end missing name';
+          Exit(False);
+        end;
+        if D.ToolInput <> '' then
+          Call.Input := D.ToolInput
+        else
+          Call.Input := JSON_EMPTY_OBJECT;
+        Call.Status := tsPending;
+        if not ValidateToolCall(Call, Err) then
+          Exit(False);
+        N := Length(B.ToolParts);
+        SetLength(B.ToolParts, N + 1);
+        B.ToolParts[N] := MakeToolUsePart(Call);
+        B.HasOpenTool := False;
+        B.OpenTool.Id := '';
+        B.OpenTool.Name := '';
+        B.OpenTool.Input := '';
+      end;
+    sdkMessageEnd:
+      begin
+        if B.HasOpenTool then
+        begin
+          Err := 'ApplyStreamDelta: message_end with open tool_use';
+          Exit(False);
+        end;
+        FlushAccums(B);
+        B.FinishReason := D.FinishReason;
+        B.HasUsage := D.HasUsage;
+        if D.HasUsage then
+          B.Usage := D.Usage
+        else
+          B.Usage := EmptyUsage;
+        B.Done := True;
+      end;
+    sdkError:
+      begin
+        B.Failed := True;
+        B.Done := True;
+        B.ErrorCode := D.ErrorCode;
+        B.ErrorMessage := D.ErrorMessage;
+        if B.ErrorMessage = '' then
+          B.ErrorMessage := D.ErrorCode;
+        Err := B.ErrorMessage;
+        Exit(False);
+      end;
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function FinishAssistantMessage(const B: TAssistantBuild; const AId: string;
+  out M: TMessage; out Err: string): Boolean;
+var
+  Parts: array of TPart;
+  N, I: Integer;
+begin
+  M.Id := '';
+  M.Role := mrAssistant;
+  SetLength(M.Parts, 0);
+  M.Budget := EmptyBudget;
+  M.Phase := mpNone;
+
+  if B.Failed then
+  begin
+    Err := 'FinishAssistantMessage: build failed: ' + B.ErrorMessage;
+    Exit(False);
+  end;
+  if not B.Done then
+  begin
+    Err := 'FinishAssistantMessage: missing message_end';
+    Exit(False);
+  end;
+  if B.HasOpenTool then
+  begin
+    Err := 'FinishAssistantMessage: open tool_use';
+    Exit(False);
+  end;
+  if AId = '' then
+  begin
+    Err := 'FinishAssistantMessage: empty id';
+    Exit(False);
+  end;
+
+  { ToolParts already holds stream-ordered parts (text/thinking/tool) }
+  SetLength(Parts, Length(B.ToolParts));
+  for I := 0 to High(B.ToolParts) do
+    Parts[I] := B.ToolParts[I];
+  { residual accums should be empty after message_end FlushAccums }
+  if B.ThinkAcc <> '' then
+  begin
+    N := Length(Parts);
+    SetLength(Parts, N + 1);
+    Parts[N] := MakeThinkingPart(B.ThinkAcc);
+  end;
+  if B.TextAcc <> '' then
+  begin
+    N := Length(Parts);
+    SetLength(Parts, N + 1);
+    Parts[N] := MakeTextPart(B.TextAcc);
+  end;
+
+  M := MakeMessage(AId, mrAssistant, Parts);
+  if B.FinishReason = frStop then
+    M.Phase := mpFinalAnswer
+  else if B.FinishReason = frToolCalls then
+    M.Phase := mpCommentary
+  else
+    M.Phase := mpNone;
+  if B.HasUsage then
+  begin
+    M.Budget.TokensUsed := B.Usage.InputTokens + B.Usage.OutputTokens;
+    M.Budget.TokensLimit := 0;
+    M.Budget.ToolsUsed := Length(B.ToolParts);
+    M.Budget.ToolsLimit := 0;
+  end;
+  if not ValidateMessage(M, Err) then
+    Exit(False);
+  Result := True;
+end;
+
+function FoldStreamDeltas(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string): Boolean;
+var
+  B: TAssistantBuild;
+  I: Integer;
+begin
+  B := InitAssistantBuild;
+  for I := 0 to High(Deltas) do
+    if not ApplyStreamDelta(B, Deltas[I], Err) then
+      Exit(False);
+  Result := FinishAssistantMessage(B, AId, M, Err);
+end;
+
 { ── 编解码内部 ───────────────────────────────────────────────────────── }
 
 function BudgetToBuilder(B: IJsonBuilder; const Bud: TBudget): Boolean;
@@ -1183,6 +1503,24 @@ begin
   B.EndArray;
   B.EndObject;
   Result := B.ToString;
+end;
+
+function MakeMessageAppendedEvent(const AId, ATs, ASource: string;
+  const M: TMessage): TEvent;
+begin
+  Result := MakeEvent(AId, ATs, ASource, EK_MESSAGE_APPENDED,
+    TOwnedJson(MessageToJSON(M)));
+end;
+
+function MakeSessionStateEvent(const AId, ATs, ASource, AStateJson: string): TEvent;
+var
+  Pay: TOwnedJson;
+begin
+  if AStateJson = '' then
+    Pay := JSON_EMPTY_OBJECT
+  else
+    Pay := TOwnedJson(AStateJson);
+  Result := MakeEvent(AId, ATs, ASource, EK_SESSION_STATE, Pay);
 end;
 
 function EventToJSON(const E: TEvent): string;
