@@ -58,7 +58,7 @@
 | 序 | 模块 | 状态 | 本模块目标（一句话） | 产品里程碑 |
 |----|------|------|----------------------|------------|
 | **M1** | `protocol` | **DONE** | D20 旗舰收口：类型+纯函数 API+编解码+门测绿；零 IO；禁双轨 tools | 地基 |
-| **M2** | `session` | **DONE** | D19 旗舰：Sync 追加、meta codec、recent 列表、corrupt 行号、CLI `-r`、runtime persist | ≈ phase1x |
+| **M2** | `session` | **DONE** | D19 旗舰：Sync 追加、Compact→Load fold、meta on append、recent、CLI `-r`/`-c`、runtime persist | ≈ phase1x |
 | **M3** | `provider` | **NEXT** | Fake/Replay 稳 + **openai_compat / anthropic mock** | ≈ phase2 |
 | **M4** | `workspace/permission` | QUEUED | Decide 只看 class；无 IO | tools 前置 |
 | **M5** | `workspace/git` | QUEUED | Status/Diff/Log 经 core.git | tools 前置 |
@@ -131,8 +131,8 @@ M1 protocol DONE  →  M2 session 落盘（NOW）  →  M3 provider mock 双协�
 | 步 | 模块 | 做什么 | 成功标准 |
 |----|------|--------|----------|
 | **1** | **protocol** | ✅ 类型+Make/Validate/Codec/派生；`make test-protocol` | 36 测绿（P0/P1+mock 全回合）；无 IO；无 Message.tools；Role 闭集 |
-| **2** | **session** | ✅ Append/Load/List/Budget/Compact；`make test-session` | 12 测绿；无 SysUtils |
-| **3** | **cli**（薄） | `-r` 接到 session.Load | 退出码 D23 |
+| **2** | **session** | ✅ Append/Load/List/Budget/Compact fold；`make test-session` | 19 测绿；无 SysUtils |
+| **3** | **cli**（薄） | `-r`/`-c` 接到 session Load/FindRecent | 退出码 D23 0/1/2 |
 | **4** | **provider** | mock openai + anthropic | [phase2](./phase2.md) |
 
 ---

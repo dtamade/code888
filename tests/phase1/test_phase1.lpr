@@ -329,6 +329,97 @@ begin
   end;
 end;
 
+procedure TestCliContinueEmptyExit1;
+var
+  Home: string;
+  HomeAnsi, NameAnsi: AnsiString;
+begin
+  { 空 home：-c 在当前 workspace 下无会话 → exit 1 }
+  Home := PathJoin2(GetTempDir, 'code888-cli-c-empty-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  MkdirAll(Home);
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    CheckEqual(Int64(1), Int64(RunCli(['-c'])), 'continue empty → 1');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestCliContinueOk;
+var
+  Home, Root: string;
+  S: TSession;
+  HomeAnsi, NameAnsi: AnsiString;
+  Rc: Integer;
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Sid: string;
+begin
+  Rc := ParseCliCommand(['-c'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(0), Int64(Rc), 'parse -c rc');
+  CheckEqual(Ord(ccContinue), Ord(Cmd), 'parse -c → ccContinue');
+
+  Home := PathJoin2(GetTempDir, 'code888-cli-c-ok-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Root := GetCwd; { -c 用 GetCwd 作逻辑根 }
+  S := CreatePersistedSession(Home, Root, 'cont-ok');
+  S.AppendMessage(MakeTextMessage('m1', mrUser, 'hello-c'));
+  S.AppendEvent(MakeMessageAppendedEvent(S.NextId('ev'), '2026-07-31T14:00:00Z',
+    'test', S.GetMessage(0)));
+  S.Free;
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    Rc := RunCli(['-c']);
+    CheckEqual(Int64(0), Int64(Rc), 'continue ok → 0');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestCliContinueCorruptExit2;
+var
+  Home, Root, Dir, EvPath: string;
+  S: TSession;
+  HomeAnsi, NameAnsi: AnsiString;
+  Rc: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-cli-c-corr-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Root := GetCwd;
+  S := CreatePersistedSession(Home, Root, 'cont-bad');
+  Dir := S.PersistDir;
+  S.Free;
+  EvPath := PathJoin2(Dir, 'events.jsonl');
+  WriteFileText(EvPath, '{not-valid-json' + #10);
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    Rc := RunCli(['-c']);
+    CheckEqual(Int64(2), Int64(Rc), 'continue corrupt → 2');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 begin
   { seed via tick }
   T := TTestSuite.Create('code888.phase1');
@@ -343,6 +434,9 @@ begin
   T.Test('cli parse', @TestCliParse);
   T.Test('cli resume missing exit 1', @TestCliResumeMissing);
   T.Test('cli resume corrupt exit 2', @TestCliResumeCorruptExit2);
+  T.Test('cli continue empty exit 1', @TestCliContinueEmptyExit1);
+  T.Test('cli continue ok exit 0', @TestCliContinueOk);
+  T.Test('cli continue corrupt exit 2', @TestCliContinueCorruptExit2);
   T.Test('cli exit codes D22', @TestCliExits);
   if not T.Run then
     Halt(1);

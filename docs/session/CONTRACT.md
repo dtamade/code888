@@ -112,10 +112,12 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 
 - **Append-only** 写 `events.jsonl`；Open(append)+Write+**IFile.Sync**（尽力耐久，对标 grok）；写失败 → `ESessionOpFailed` + recovery  
 - **禁止**就地改写历史行；压缩 = `meta_compacted` Event（D7）  
+- **Compact 存活 Load**：`RebuildMessagesFromEvents` 遇 `meta_compacted` 按 payload `kept` **截断消息轨后缀**；jsonl 全量保留（审计）  
+- **AppendEvent 耐久后刷 meta**：`event_count` / `message_count` / `updated_at` 与 List/FindRecent/`-c` 一致  
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
 - `ListSessions`：扫各会话 `meta.json`，按 `updated_at` **降序**；不把整段 jsonl 当列表主路径  
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
-- **D21**：runtime `EnableSessionPersist`；Cancel → SaveMeta，**不**删目录  
+- **D21**：runtime `EnableSessionPersist`；Turn 成功 / Cancel → SaveMeta，**不**删目录  
 
 ### 6.3.1 三仓对照（实现结论）
 

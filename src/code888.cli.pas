@@ -1,7 +1,7 @@
 unit code888.cli;
 {**
- * CLI（D22 / D23）：version/help + 会话旗标 -r/--resume。
- * 落盘只经 session.LoadSession；不手写 jsonl。
+ * CLI（D22 / D23）：version/help + 会话旗标 -r/--resume、-c/--continue。
+ * 落盘只经 session.LoadSession / FindRecent；不手写 jsonl。
  * 禁止 uses FPC SysUtils。
  *}
 
@@ -10,6 +10,7 @@ unit code888.cli;
 interface
 
 uses
+  nextpas.core.fs,
   code888.version,
   code888.session,
   code888.protocol;
@@ -22,6 +23,7 @@ type
     ccAnalyze,
     ccServerLsp,
     ccResume,
+    ccContinue,
     ccUnknown
   );
 
@@ -48,7 +50,7 @@ begin
   WriteLn;
   WriteLn('Session flags (D23, mutually exclusive):');
   WriteLn('  -r, --resume <id>   Load existing session; missing → exit 1; corrupt → 2');
-  WriteLn('  -c, --continue      Resume most recent (stub until wired)');
+  WriteLn('  -c, --continue      Resume most recent under workspace-key; empty → 1; corrupt → 2');
   WriteLn('  -s, --session-id <id>  Load or create id (stub until wired)');
   WriteLn;
   WriteLn('Commands:');
@@ -143,6 +145,11 @@ begin
       Cmd := ccResume;
       Exit;
     end;
+    if SessMode = csmContinue then
+    begin
+      Cmd := ccContinue;
+      Exit;
+    end;
     Cmd := ccHelp;
     Exit;
   end;
@@ -183,10 +190,9 @@ begin
     Exit;
   end;
 
-  { bare -r already handled; unknown positional }
-  if SessMode = csmResume then
+  { bare -r/-c already handled; unknown positional with session flag → usage }
+  if (SessMode = csmResume) or (SessMode = csmContinue) then
   begin
-    { allow: code888 -r id version  → version wins as command, session flag kept for future }
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -203,7 +209,7 @@ var
   ParseRc: Integer;
   SessMode: TCliSessionMode;
   SessId: string;
-  Home: string;
+  Home, WKey, Recent: string;
   Sess: TSession;
 begin
   ParseRc := ParseCliCommand(Args, Cmd, Rest, SessMode, SessId);
@@ -251,6 +257,39 @@ begin
           Sess.Free;
         end;
       end;
+    ccContinue:
+      begin
+        { D23 -c：当前逻辑根（Phase1 用 GetCwd）下 FindRecent → Load }
+        Home := Code888Home;
+        WKey := EncodeWorkspaceKey(GetCwd);
+        Recent := FindRecentSessionId(Home, WKey);
+        if Recent = '' then
+        begin
+          WriteLn(StdErr, 'error: no recent session under workspace');
+          Exit(1);
+        end;
+        try
+          Sess := LoadSession(Home, WKey, Recent);
+        except
+          on E: ESessionNotFound do
+          begin
+            WriteLn(StdErr, 'error: session not found: ', Recent);
+            Exit(1);
+          end;
+          on E: ESessionCorrupt do
+          begin
+            WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+            Exit(2);
+          end;
+        end;
+        try
+          WriteLn('continued ', Sess.Id, ' messages=', Sess.MessageCount,
+            ' events=', Sess.EventCount);
+          Exit(0);
+        finally
+          Sess.Free;
+        end;
+      end;
     ccAnalyze:
       begin
         WriteLn(StdErr, 'error: analyze is not implemented (stub)');
@@ -266,9 +305,8 @@ begin
         WriteLn(StdErr, 'error: unknown command');
         Exit(1);
       end;
-  else
-    Exit(1);
   end;
+  Result := 1;
 end;
 
 end.

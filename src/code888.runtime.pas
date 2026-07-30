@@ -232,6 +232,10 @@ begin
   Ev := MakeMessageAppendedEvent(FSession.NextId('ev'), Ts, 'runtime', Asst);
   FSession.AppendEvent(Ev);
 
+  { Turn 成功后刷 meta（AppendEvent 已刷；显式保证 counts/updated_at 对齐） }
+  if FSession.PersistEnabled then
+    FSession.SaveMeta;
+
   SetState(asCompleting);
   SetState(asIdle);
 end;

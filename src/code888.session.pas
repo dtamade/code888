@@ -402,6 +402,9 @@ begin
   SetLength(FEvents, N + 1);
   FEvents[N] := Ev;
   PersistEventLine(Ev);
+  { durable append 后刷 meta：List/FindRecent/-c 依赖 updated_at + counts }
+  if FPersist then
+    SaveMeta;
   if FLife = slIdle then
     FLife := slActive;
 end;
@@ -633,23 +636,63 @@ end;
 
 procedure TSession.RebuildMessagesFromEvents;
 var
-  I, N: Integer;
+  I, N, Keep, Start, J, K: Integer;
   Ev: TEvent;
   M: TMessage;
   Err: string;
+  Doc: IJsonDocument;
+  PayRoot: TJsonValue;
+  KeptMsgs: array of TMessage;
 begin
+  { append-only 重放：message_appended 入轨；meta_compacted 按 kept 截断后缀 }
   SetLength(FMessages, 0);
   N := 0;
   for I := 0 to High(FEvents) do
   begin
     Ev := FEvents[I];
-    if Ev.Kind <> EK_MESSAGE_APPENDED then
-      Continue;
-    if not TryMessageFromJSON(string(Ev.Payload), M, Err) then
-      raise ESessionCorrupt.Create('SessionCorrupt: message payload: ' + Err);
-    SetLength(FMessages, N + 1);
-    FMessages[N] := CloneMessage(M);
-    Inc(N);
+    if Ev.Kind = EK_MESSAGE_APPENDED then
+    begin
+      if not TryMessageFromJSON(string(Ev.Payload), M, Err) then
+        raise ESessionCorrupt.Create('SessionCorrupt: message payload: ' + Err);
+      SetLength(FMessages, N + 1);
+      FMessages[N] := CloneMessage(M);
+      Inc(N);
+    end
+    else if Ev.Kind = EK_META_COMPACTED then
+    begin
+      { payload kept/dropped_hint — Compact 写入的 keep 后缀长度 }
+      Keep := 0;
+      Doc := JsonParse(string(Ev.Payload));
+      if not Doc.HasError then
+      begin
+        PayRoot := Doc.Root;
+        if PayRoot.IsObject and PayRoot.ObjectHas('kept') then
+          Keep := Integer(PayRoot.ObjectGet('kept').AsInt);
+      end;
+      if Keep < 0 then
+        Keep := 0;
+      if Keep >= N then
+        Continue; { kept 覆盖全部，无需截断 }
+      if Keep = 0 then
+      begin
+        SetLength(FMessages, 0);
+        N := 0;
+      end
+      else
+      begin
+        Start := N - Keep;
+        SetLength(KeptMsgs, Keep);
+        K := 0;
+        for J := Start to N - 1 do
+        begin
+          KeptMsgs[K] := CloneMessage(FMessages[J]);
+          Inc(K);
+        end;
+        SetLength(FMessages, 0);
+        FMessages := KeptMsgs;
+        N := Keep;
+      end;
+    end;
   end;
 end;
 

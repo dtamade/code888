@@ -473,6 +473,89 @@ begin
   end;
 end;
 
+procedure TestCompactSurvivesLoad;
+{ Compact → disk → Load 只保留 kept 后缀消息；events 仍 append-only 全量 }
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  I: Integer;
+  M: TMessage;
+  FoundCompact: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-compact-load-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/compact');
+  S := TSession.Create('cfold', '/ws/compact');
+  try
+    S.EnablePersist(Home, WKey);
+    for I := 1 to 5 do
+    begin
+      M := MakeTextMessage('m' + IntToStr(I), mrUser, 't' + IntToStr(I));
+      S.AppendMessage(M);
+      S.AppendEvent(MakeMessageAppendedEvent(S.NextId('ev'), '2026-07-31T12:00:0' +
+        IntToStr(I) + 'Z', 'test', M));
+    end;
+    CheckEqual(Int64(5), Int64(S.MessageCount), 'pre-compact msgs');
+    S.Compact(2);
+    CheckEqual(Int64(2), Int64(S.MessageCount), 'in-mem kept 2');
+    CheckEqual('t4', S.GetMessage(0).Parts[0].Text, 'in-mem first kept');
+    CheckEqual('t5', S.GetMessage(1).Parts[0].Text, 'in-mem second kept');
+  finally
+    S.Free;
+  end;
+
+  Loaded := LoadSession(Home, WKey, 'cfold');
+  try
+    CheckEqual(Int64(2), Int64(Loaded.MessageCount), 'load kept 2 after compact');
+    CheckEqual('t4', Loaded.GetMessage(0).Parts[0].Text, 'load first kept');
+    CheckEqual('t5', Loaded.GetMessage(1).Parts[0].Text, 'load second kept');
+    { events.jsonl 仍含全部 message_appended + meta_compacted }
+    CheckTrue(Loaded.EventCount >= 6, 'events still full history');
+    FoundCompact := False;
+    for I := 0 to Loaded.EventCount - 1 do
+      if Loaded.GetEvent(I).Kind = EK_META_COMPACTED then
+        FoundCompact := True;
+    CheckTrue(FoundCompact, 'meta_compacted on disk');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestMetaUpdatesOnAppend;
+{ durable AppendEvent 必须刷新 meta.json 的 event_count / updated_at }
+var
+  Home, WKey, MetaPath, Meta1, Meta2: string;
+  S: TSession;
+  M1, M2: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-meta-app-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/meta-app');
+  S := CreatePersistedSession(Home, '/ws/meta-app', 'meta-app-1');
+  MetaPath := PathJoin2(S.PersistDir, 'meta.json');
+  Meta1 := ReadFileText(MetaPath);
+  CheckTrue(TryMetaFromJSON(Meta1, M1, Err), 'meta1: ' + Err);
+  CheckEqual(Int64(0), Int64(M1.EventCount), 'start events 0');
+  S.AppendMessage(MakeTextMessage('u', mrUser, 'ping'));
+  S.AppendEvent(MakeMessageAppendedEvent(S.NextId('ev'), '2026-07-31T13:00:00Z',
+    'test', S.GetMessage(0)));
+  Meta2 := ReadFileText(MetaPath);
+  CheckTrue(TryMetaFromJSON(Meta2, M2, Err), 'meta2: ' + Err);
+  CheckEqual(Int64(1), Int64(M2.EventCount), 'event_count after append');
+  CheckEqual(Int64(1), Int64(M2.MessageCount), 'message_count after append');
+  CheckTrue(M2.UpdatedAt <> '', 'updated_at set');
+  { 若只 Enable 时写过 meta 且 Append 不刷，event_count 会仍是 0 }
+  CheckFalse(M2.EventCount = M1.EventCount, 'meta actually changed');
+  S.Free;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -494,6 +577,8 @@ begin
   T.Test('FUNC NowTs real ISO on disk', @TestNowTsRealIsoOnDisk);
   T.Test('ERR corrupt line number', @TestCorruptLineNumber);
   T.Test('ERR append readonly fails', @TestAppendReadonlyFails);
+  T.Test('D19 compact survives load fold', @TestCompactSurvivesLoad);
+  T.Test('D19 meta updates on durable append', @TestMetaUpdatesOnAppend);
   if not T.Run then
     Halt(1);
 end.
