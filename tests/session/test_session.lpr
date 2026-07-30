@@ -1,0 +1,317 @@
+program test_session;
+{**
+ * session 模块门测 — D19 落盘 + Budget + 快照 + Compact + Load/List。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.test,
+  code888.protocol,
+  code888.session;
+
+var
+  T: TTestSuite;
+  GHome: string;
+
+procedure CleanHome;
+begin
+  if (GHome <> '') and IsDir(GHome) then
+  try
+    RemoveAll(GHome);
+  except
+  end;
+end;
+
+procedure TestCreateAndAppend;
+var
+  S: TSession;
+  Snap: TSessionSnapshot;
+  M0: TMessage;
+begin
+  S := TSession.Create('s1', '/proj/a');
+  try
+    CheckEqual('s1', S.Id, 'id');
+    CheckEqual(Ord(slIdle), Ord(S.Life), 'idle');
+    CheckEqual(Int64(0), Int64(S.MessageCount), 'empty msgs');
+    S.AppendMessage(MakeTextMessage('m1', mrUser, 'hi'));
+    CheckEqual(Int64(1), Int64(S.MessageCount), 'one msg');
+    CheckEqual(Ord(slActive), Ord(S.Life), 'active');
+    S.AppendMessage(MakeTextMessage('m2', mrAssistant, 'yo'));
+    CheckEqual(Int64(2), Int64(S.MessageCount), 'two');
+    M0 := S.GetMessage(0);
+    CheckEqual('hi', M0.Parts[0].Text, 'order');
+    Snap := S.SnapshotOf('Idle');
+    S.AppendMessage(MakeTextMessage('m3', mrUser, 'more'));
+    CheckEqual(Int64(2), Int64(Snap.MessageCount), 'snapshot isolated count');
+    CheckEqual(Int64(2), Int64(Length(Snap.Messages)), 'snapshot msgs len');
+    CheckEqual('hi', Snap.Messages[0].Parts[0].Text, 'snapshot content');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestSnapshotImmutableDeep;
+var
+  S: TSession;
+  Snap: TSessionSnapshot;
+begin
+  S := TSession.Create('snap', '/r');
+  try
+    S.AppendMessage(MakeTextMessage('a', mrUser, 'orig'));
+    Snap := S.SnapshotOf('X');
+    { mutate live session message via re-append path only; snapshot stays }
+    S.AppendMessage(MakeTextMessage('b', mrUser, 'new'));
+    CheckEqual(Int64(1), Int64(Snap.MessageCount), 'snap fixed');
+    CheckEqual('orig', Snap.Messages[0].Parts[0].Text, 'snap text');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestBudgetReserveCommitRelease;
+var
+  S: TSession;
+  Raised: Boolean;
+  E: EBudgetExhausted;
+begin
+  S := TSession.Create('b1', '/r');
+  try
+    S.InitBudget(100, 5);
+    CheckEqual(Int64(100), S.BudgetRemainingTokens, 'rem tokens');
+    CheckEqual(Int64(5), S.BudgetRemainingTools, 'rem tools');
+    S.BudgetReserve(30, 1);
+    CheckEqual(Int64(70), S.BudgetRemainingTokens, 'after reserve');
+    S.BudgetAtomicRelease;
+    CheckEqual(Int64(100), S.BudgetRemainingTokens, 'released');
+    S.BudgetReserve(40, 2);
+    S.BudgetCommitReserved;
+    CheckEqual(Int64(60), S.BudgetRemainingTokens, 'committed');
+    CheckEqual(Int64(3), S.BudgetRemainingTools, 'tools committed');
+    Raised := False;
+    try
+      S.BudgetDeduct(1000, 0);
+    except
+      on Ex: EBudgetExhausted do
+      begin
+        Raised := True;
+        E := Ex;
+        CheckTrue(E.RemainingTokens >= 0, 'tokens in err');
+        CheckTrue(E.RemainingTools >= 0, 'tools in err');
+      end;
+    end;
+    CheckTrue(Raised, 'exhausted raised');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestBudgetRejectNegative;
+var
+  S: TSession;
+  Raised: Boolean;
+begin
+  S := TSession.Create('bn', '/r');
+  try
+    Raised := False;
+    try
+      S.InitBudget(-1, 10);
+    except
+      on E: EInvalidArgument do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'neg limit rejected');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestBindOneActive;
+var
+  S: TSession;
+  Raised: Boolean;
+begin
+  S := TSession.Create('bind', '/r');
+  try
+    S.BindWorktree('wt-1');
+    CheckEqual('wt-1', S.BoundWorktreeId, 'bound');
+    Raised := False;
+    try
+      S.BindWorktree('wt-2');
+    except
+      on E: ESessionOpFailed do
+      begin
+        Raised := True;
+        CheckTrue(Length(E.RecoveryHint) > 0, 'recovery hint');
+      end;
+    end;
+    CheckTrue(Raised, 'second bind rejected');
+    S.UnbindWorktree;
+    CheckEqual('', S.BoundWorktreeId, 'unbound');
+    CheckEqual(Ord(slSuspended), Ord(S.Life), 'suspended');
+    S.BindWorktree('wt-2');
+    CheckEqual('wt-2', S.BoundWorktreeId, 'rebind');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCompactMeta;
+var
+  S: TSession;
+  I: Integer;
+  Found: Boolean;
+begin
+  S := TSession.Create('c1', '/r');
+  try
+    for I := 1 to 5 do
+      S.AppendMessage(MakeTextMessage('m' + IntToStr(I), mrUser, 'x' + IntToStr(I)));
+    S.Compact(2);
+    CheckEqual(Int64(2), Int64(S.MessageCount), 'kept 2');
+    CheckEqual('x4', S.GetMessage(0).Parts[0].Text, 'first kept');
+    CheckEqual('x5', S.GetMessage(1).Parts[0].Text, 'second kept');
+    Found := False;
+    for I := 0 to S.EventCount - 1 do
+      if S.GetEvent(I).Kind = EK_META_COMPACTED then
+        Found := True;
+    CheckTrue(Found, 'meta_compacted event');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestTerminatedRejectsWrite;
+var
+  S: TSession;
+  Raised: Boolean;
+begin
+  S := TSession.Create('t1', '/r');
+  try
+    S.Terminate;
+    Raised := False;
+    try
+      S.AppendMessage(MakeTextMessage('m', mrUser, 'nope'));
+    except
+      on E: ESessionOpFailed do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'terminated write rejected');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestEmptyIdRejected;
+var
+  Raised: Boolean;
+begin
+  Raised := False;
+  try
+    TSession.Create('', '/r').Free;
+  except
+    on E: EInvalidArgument do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'empty id');
+end;
+
+procedure TestPersistLoadList;
+var
+  S, Loaded: TSession;
+  WKey: string;
+  List: TSessionMetaArray;
+  Ev: TEvent;
+  Home: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-sess-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/demo');
+  S := TSession.Create('persist-1', '/ws/demo');
+  try
+    S.Title := 'demo';
+    S.EnablePersist(Home, WKey);
+    S.AppendMessage(MakeTextMessage('u1', mrUser, 'hello-disk'));
+    Ev := MakeMessageAppendedEvent(S.NextId('ev'), '2026-07-31T12:00:00Z', 'test',
+      S.GetMessage(0));
+    S.AppendEvent(Ev);
+    S.AppendMessage(MakeTextMessage('a1', mrAssistant, 'hi-back'));
+    Ev := MakeMessageAppendedEvent(S.NextId('ev'), '2026-07-31T12:00:01Z', 'test',
+      S.GetMessage(1));
+    S.AppendEvent(Ev);
+    S.SaveMeta;
+    CheckTrue(Exists(PathJoin2(S.PersistDir, 'events.jsonl')), 'jsonl');
+    CheckTrue(Exists(PathJoin2(S.PersistDir, 'meta.json')), 'meta');
+  finally
+    S.Free;
+  end;
+
+  Loaded := LoadSession(Home, WKey, 'persist-1');
+  try
+    CheckEqual(Int64(2), Int64(Loaded.MessageCount), 'rebuilt msgs');
+    CheckEqual('hello-disk', Loaded.GetMessage(0).Parts[0].Text, 'user text');
+    CheckEqual('hi-back', Loaded.GetMessage(1).Parts[0].Text, 'asst text');
+    CheckEqual('/ws/demo', Loaded.Root, 'root from meta');
+  finally
+    Loaded.Free;
+  end;
+
+  List := ListSessions(Home, WKey);
+  CheckTrue(Length(List) >= 1, 'list has session');
+  CheckEqual('persist-1', List[0].Id, 'list id');
+
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestLoadNotFound;
+var
+  Raised: Boolean;
+begin
+  Raised := False;
+  try
+    LoadSession('/tmp/code888-no-such-home-xyz', 'k', 'missing').Free;
+  except
+    on E: ESessionNotFound do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'not found');
+end;
+
+procedure TestEncodeWorkspaceKey;
+begin
+  CheckEqual('_default', EncodeWorkspaceKey(''), 'empty');
+  CheckTrue(Pos('%2F', EncodeWorkspaceKey('/a/b')) > 0, 'slash encoded');
+  CheckEqual(EncodeWorkspaceKey('/x'), EncodeWorkspaceKey('/x'), 'stable');
+end;
+
+procedure TestNoSysUtils;
+var
+  S: string;
+begin
+  { structural: session unit comment + Code888Home works without SysUtils }
+  S := Code888Home;
+  CheckTrue(Length(S) > 0, 'home non-empty');
+end;
+
+begin
+  Randomize;
+  GHome := '';
+  T := TTestSuite.Create('code888.session');
+  T.Test('FUNC create append order', @TestCreateAndAppend);
+  T.Test('INV snapshot immutable', @TestSnapshotImmutableDeep);
+  T.Test('FUNC budget reserve/commit/release', @TestBudgetReserveCommitRelease);
+  T.Test('EDGE budget negative rejected', @TestBudgetRejectNegative);
+  T.Test('FUNC bind one active', @TestBindOneActive);
+  T.Test('FUNC compact meta event', @TestCompactMeta);
+  T.Test('EDGE terminated write', @TestTerminatedRejectsWrite);
+  T.Test('EDGE empty id', @TestEmptyIdRejected);
+  T.Test('D19 persist load list rebuild', @TestPersistLoadList);
+  T.Test('ERR session not found', @TestLoadNotFound);
+  T.Test('FUNC encode workspace key', @TestEncodeWorkspaceKey);
+  T.Test('DEP Code888Home no SysUtils path', @TestNoSysUtils);
+  if not T.Run then
+    Halt(1);
+end.

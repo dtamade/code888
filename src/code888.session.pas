@@ -1,8 +1,8 @@
 unit code888.session;
 {**
- * session：内存轨 + D19 落盘（events.jsonl append/load）。
- * IO 只经 nextpas.core.fs；字符串/环境只经 nextpas.core.*。
- * 禁止 uses FPC SysUtils。
+ * session — 消息轨 / Budget / 快照 / Event 落盘（D19 / D21）。
+ * IO 只经 nextpas.core.fs；字符串/环境经 nextpas.core.*。
+ * 禁止 uses FPC SysUtils / Classes。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -14,18 +14,71 @@ uses
   nextpas.core.fs,
   nextpas.core.platform.env,
   nextpas.core.text.conv,
+  nextpas.core.time,
   code888.protocol;
 
 type
-  TSessionAgentStateName = string;
+  { 会话生命周期（session 视角；runtime AgentState 另算） }
+  TSessionLife = (
+    slIdle,
+    slActive,
+    slSuspended,
+    slCompacting,
+    slTerminated
+  );
+
+  ESessionError = class(ECore);
+  EBudgetExhausted = class(ESessionError)
+  private
+    FRemainingTokens: Int64;
+    FRemainingTools: Int64;
+  public
+    constructor CreateEx(const AMsg: string; ATokens, ATools: Int64);
+    property RemainingTokens: Int64 read FRemainingTokens;
+    property RemainingTools: Int64 read FRemainingTools;
+  end;
+  ESessionOpFailed = class(ESessionError)
+  private
+    FRecovery: string;
+  public
+    constructor CreateEx(const AMsg, ARecovery: string);
+    property RecoveryHint: string read FRecovery;
+  end;
+  ESessionNotFound = class(ESessionError);
+  ESessionCorrupt = class(ESessionError);
+
+  { session 内 Budget（与 protocol.TBudget 字段对齐，加预留） }
+  TSessionBudget = record
+    TokensLimit: Int64;
+    ToolsLimit: Int64;
+    TokensUsed: Int64;
+    ToolsUsed: Int64;
+    TokensReserved: Int64;
+    ToolsReserved: Int64;
+  end;
+
+  TSessionMeta = record
+    Id: string;
+    WorkspaceKey: string;
+    Root: string;
+    Title: string;
+    EventCount: Integer;
+    MessageCount: Integer;
+    UpdatedAt: string;
+  end;
+
+  TSessionMetaArray = array of TSessionMeta;
 
   TSessionSnapshot = record
     Id: string;
     Messages: array of TMessage;
-    State: TSessionAgentStateName;
+    Budget: TSessionBudget;
+    State: string;
     Root: string;
     MessageCount: Integer;
     EventCount: Integer;
+    Life: TSessionLife;
+    BoundWorktreeId: string;
   end;
 
   TSession = class
@@ -33,15 +86,22 @@ type
     FId: string;
     FRoot: string;
     FWorkspaceKey: string;
+    FTitle: string;
     FPersistDir: string;
     FPersist: Boolean;
     FMessages: array of TMessage;
     FEvents: array of TEvent;
+    FBudget: TSessionBudget;
+    FLife: TSessionLife;
+    FBoundWorktreeId: string;
     FSeq: Integer;
     function EventsPath: string;
     function MetaPath: string;
     procedure EnsurePersistDir;
     procedure PersistEventLine(const Ev: TEvent);
+    procedure RequireWritable(const Op: string);
+    function NowTs: string;
+    function CloneMessage(const M: TMessage): TMessage;
   public
     constructor Create(const AId: string; const ARoot: string = '');
     destructor Destroy; override;
@@ -49,8 +109,12 @@ type
     property Id: string read FId;
     property Root: string read FRoot write FRoot;
     property WorkspaceKey: string read FWorkspaceKey write FWorkspaceKey;
+    property Title: string read FTitle write FTitle;
     property PersistDir: string read FPersistDir;
     property PersistEnabled: Boolean read FPersist;
+    property Life: TSessionLife read FLife;
+    property BoundWorktreeId: string read FBoundWorktreeId;
+    property Budget: TSessionBudget read FBudget;
 
     procedure EnablePersist(const AHome, AWorkspaceKey: string);
     procedure DisablePersist;
@@ -64,15 +128,74 @@ type
     function SnapshotOf(const StateName: string): TSessionSnapshot;
     function NextId(const Prefix: string): string;
 
+    { Budget }
+    procedure InitBudget(ATokensLimit, AToolsLimit: Int64);
+    function BudgetRemainingTokens: Int64;
+    function BudgetRemainingTools: Int64;
+    function BudgetIsExhausted: Boolean;
+    procedure BudgetReserve(ATokens, ATools: Int64);
+    procedure BudgetCommitReserved;
+    procedure BudgetAtomicRelease;
+    procedure BudgetDeduct(ATokens, ATools: Int64);
+
+    { 绑定（逻辑 id；不持有物理树） }
+    procedure BindWorktree(const AWorktreeId: string);
+    procedure UnbindWorktree;
+
+    { 显式 Meta 压缩：截断消息轨并写 meta_compacted Event }
+    procedure Compact(AKeepLast: Integer);
+
+    procedure Terminate;
     function LoadEventsFromDisk: Integer;
+    procedure RebuildMessagesFromEvents;
     procedure SaveMeta;
   end;
 
 function Code888Home: string;
 function EncodeWorkspaceKey(const LogicalRoot: string): string;
 function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;
+function SessionLifeToStr(L: TSessionLife): string;
+
+{ 工厂 / 列表（D19） }
+function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
+function ListSessions(const AHome, AWorkspaceKey: string): TSessionMetaArray;
+function EmptySessionBudget: TSessionBudget;
 
 implementation
+
+constructor EBudgetExhausted.CreateEx(const AMsg: string; ATokens, ATools: Int64);
+begin
+  inherited Create(AMsg);
+  FRemainingTokens := ATokens;
+  FRemainingTools := ATools;
+end;
+
+constructor ESessionOpFailed.CreateEx(const AMsg, ARecovery: string);
+begin
+  inherited Create(AMsg);
+  FRecovery := ARecovery;
+end;
+
+function EmptySessionBudget: TSessionBudget;
+begin
+  Result.TokensLimit := 0;
+  Result.ToolsLimit := 0;
+  Result.TokensUsed := 0;
+  Result.ToolsUsed := 0;
+  Result.TokensReserved := 0;
+  Result.ToolsReserved := 0;
+end;
+
+function SessionLifeToStr(L: TSessionLife): string;
+begin
+  case L of
+    slIdle: Result := 'Idle';
+    slActive: Result := 'Active';
+    slSuspended: Result := 'Suspended';
+    slCompacting: Result := 'Compacting';
+    slTerminated: Result := 'Terminated';
+  end;
+end;
 
 function Code888Home: string;
 var
@@ -116,14 +239,38 @@ begin
   Result := PathJoin([AHome, 'sessions', AWorkspaceKey, ASessionId]);
 end;
 
+function TSession.NowTs: string;
+begin
+  Result := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', DateTimeNow);
+end;
+
+function TSession.CloneMessage(const M: TMessage): TMessage;
+var
+  I: Integer;
+begin
+  Result.Id := M.Id;
+  Result.Role := M.Role;
+  Result.Phase := M.Phase;
+  Result.Budget := M.Budget;
+  SetLength(Result.Parts, Length(M.Parts));
+  for I := 0 to High(M.Parts) do
+    Result.Parts[I] := M.Parts[I];
+end;
+
 constructor TSession.Create(const AId: string; const ARoot: string);
 begin
   inherited Create;
+  if AId = '' then
+    raise EInvalidArgument.Create('Session.Create: empty id');
   FId := AId;
   FRoot := ARoot;
   FWorkspaceKey := EncodeWorkspaceKey(ARoot);
+  FTitle := '';
   FPersistDir := '';
   FPersist := False;
+  FBudget := EmptySessionBudget;
+  FLife := slIdle;
+  FBoundWorktreeId := '';
   FSeq := 0;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
@@ -169,6 +316,18 @@ begin
   FPersist := False;
 end;
 
+procedure TSession.RequireWritable(const Op: string);
+begin
+  if FLife = slTerminated then
+    raise ESessionOpFailed.CreateEx(
+      'SessionOpFailed: ' + Op + ' on terminated session',
+      'Create a new session or LoadSession resume; do not write terminated id');
+  if FLife = slCompacting then
+    raise ESessionOpFailed.CreateEx(
+      'SessionOpFailed: ' + Op + ' during compact',
+      'Wait for Compact to finish');
+end;
+
 procedure TSession.PersistEventLine(const Ev: TEvent);
 var
   Line: string;
@@ -184,19 +343,25 @@ procedure TSession.AppendMessage(const Msg: TMessage);
 var
   N: Integer;
 begin
+  RequireWritable('AppendMessage');
   N := Length(FMessages);
   SetLength(FMessages, N + 1);
-  FMessages[N] := Msg;
+  FMessages[N] := CloneMessage(Msg);
+  if FLife = slIdle then
+    FLife := slActive;
 end;
 
 procedure TSession.AppendEvent(const Ev: TEvent);
 var
   N: Integer;
 begin
+  RequireWritable('AppendEvent');
   N := Length(FEvents);
   SetLength(FEvents, N + 1);
   FEvents[N] := Ev;
   PersistEventLine(Ev);
+  if FLife = slIdle then
+    FLife := slActive;
 end;
 
 function TSession.MessageCount: Integer;
@@ -211,7 +376,7 @@ end;
 
 function TSession.GetMessage(Index: Integer): TMessage;
 begin
-  Result := FMessages[Index];
+  Result := CloneMessage(FMessages[Index]);
 end;
 
 function TSession.GetEvent(Index: Integer): TEvent;
@@ -226,17 +391,173 @@ begin
   Result.Id := FId;
   Result.Root := FRoot;
   Result.State := StateName;
+  Result.Life := FLife;
+  Result.BoundWorktreeId := FBoundWorktreeId;
+  Result.Budget := FBudget;
   Result.MessageCount := Length(FMessages);
   Result.EventCount := Length(FEvents);
   SetLength(Result.Messages, Length(FMessages));
   for I := 0 to High(FMessages) do
-    Result.Messages[I] := FMessages[I];
+    Result.Messages[I] := CloneMessage(FMessages[I]);
 end;
 
 function TSession.NextId(const Prefix: string): string;
 begin
   Inc(FSeq);
   Result := Prefix + '-' + FId + '-' + IntToStr(FSeq);
+end;
+
+procedure TSession.InitBudget(ATokensLimit, AToolsLimit: Int64);
+begin
+  if (ATokensLimit < 0) or (AToolsLimit < 0) then
+    raise EInvalidArgument.Create('InitBudget: negative limits rejected');
+  FBudget := EmptySessionBudget;
+  FBudget.TokensLimit := ATokensLimit;
+  FBudget.ToolsLimit := AToolsLimit;
+end;
+
+function TSession.BudgetRemainingTokens: Int64;
+begin
+  if FBudget.TokensLimit <= 0 then
+    Exit(High(Int64) div 4); { 0 limit = unlimited for remaining view }
+  Result := FBudget.TokensLimit - FBudget.TokensUsed - FBudget.TokensReserved;
+  if Result < 0 then
+    Result := 0;
+end;
+
+function TSession.BudgetRemainingTools: Int64;
+begin
+  if FBudget.ToolsLimit <= 0 then
+    Exit(High(Int64) div 4);
+  Result := FBudget.ToolsLimit - FBudget.ToolsUsed - FBudget.ToolsReserved;
+  if Result < 0 then
+    Result := 0;
+end;
+
+function TSession.BudgetIsExhausted: Boolean;
+begin
+  if (FBudget.TokensLimit > 0) and (BudgetRemainingTokens <= 0) then
+    Exit(True);
+  if (FBudget.ToolsLimit > 0) and (BudgetRemainingTools <= 0) then
+    Exit(True);
+  Result := False;
+end;
+
+procedure TSession.BudgetReserve(ATokens, ATools: Int64);
+var
+  RT, RL: Int64;
+begin
+  if (ATokens < 0) or (ATools < 0) then
+    raise EInvalidArgument.Create('BudgetReserve: negative');
+  RT := BudgetRemainingTokens;
+  RL := BudgetRemainingTools;
+  if (FBudget.TokensLimit > 0) and (ATokens > RT) then
+    raise EBudgetExhausted.CreateEx('BudgetExhausted: tokens', RT, RL);
+  if (FBudget.ToolsLimit > 0) and (ATools > RL) then
+    raise EBudgetExhausted.CreateEx('BudgetExhausted: tools', RT, RL);
+  Inc(FBudget.TokensReserved, ATokens);
+  Inc(FBudget.ToolsReserved, ATools);
+end;
+
+procedure TSession.BudgetCommitReserved;
+begin
+  Inc(FBudget.TokensUsed, FBudget.TokensReserved);
+  Inc(FBudget.ToolsUsed, FBudget.ToolsReserved);
+  FBudget.TokensReserved := 0;
+  FBudget.ToolsReserved := 0;
+end;
+
+procedure TSession.BudgetAtomicRelease;
+begin
+  FBudget.TokensReserved := 0;
+  FBudget.ToolsReserved := 0;
+end;
+
+procedure TSession.BudgetDeduct(ATokens, ATools: Int64);
+var
+  RT, RL: Int64;
+begin
+  if (ATokens < 0) or (ATools < 0) then
+    raise EInvalidArgument.Create('BudgetDeduct: negative');
+  RT := BudgetRemainingTokens;
+  RL := BudgetRemainingTools;
+  if (FBudget.TokensLimit > 0) and (ATokens > RT) then
+    raise EBudgetExhausted.CreateEx('BudgetExhausted: tokens', RT, RL);
+  if (FBudget.ToolsLimit > 0) and (ATools > RL) then
+    raise EBudgetExhausted.CreateEx('BudgetExhausted: tools', RT, RL);
+  Inc(FBudget.TokensUsed, ATokens);
+  Inc(FBudget.ToolsUsed, ATools);
+end;
+
+procedure TSession.BindWorktree(const AWorktreeId: string);
+begin
+  RequireWritable('BindWorktree');
+  if AWorktreeId = '' then
+    raise EInvalidArgument.Create('BindWorktree: empty id');
+  if (FBoundWorktreeId <> '') and (FBoundWorktreeId <> AWorktreeId) then
+    raise ESessionOpFailed.CreateEx(
+      'SessionOpFailed: already bound to ' + FBoundWorktreeId,
+      'UnbindWorktree first, then BindWorktree');
+  FBoundWorktreeId := AWorktreeId;
+  if FLife = slSuspended then
+    FLife := slActive
+  else if FLife = slIdle then
+    FLife := slActive;
+end;
+
+procedure TSession.UnbindWorktree;
+begin
+  FBoundWorktreeId := '';
+  if FLife = slActive then
+    FLife := slSuspended;
+end;
+
+procedure TSession.Compact(AKeepLast: Integer);
+var
+  N, Start, I, K: Integer;
+  Ev: TEvent;
+  Pay: string;
+  NewMsgs: array of TMessage;
+begin
+  RequireWritable('Compact');
+  if AKeepLast < 0 then
+    raise EInvalidArgument.Create('Compact: negative keep');
+  FLife := slCompacting;
+  try
+    N := Length(FMessages);
+    if (AKeepLast = 0) or (N = 0) then
+      SetLength(NewMsgs, 0)
+    else
+    begin
+      if AKeepLast >= N then
+        Start := 0
+      else
+        Start := N - AKeepLast;
+      SetLength(NewMsgs, N - Start);
+      K := 0;
+      for I := Start to N - 1 do
+      begin
+        NewMsgs[K] := CloneMessage(FMessages[I]);
+        Inc(K);
+      end;
+    end;
+    SetLength(FMessages, 0);
+    FMessages := NewMsgs;
+    Pay := '{"kept":' + IntToStr(Length(FMessages)) +
+      ',"dropped_hint":' + IntToStr(N - Length(FMessages)) + '}';
+    Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_META_COMPACTED, Pay);
+    { AppendEvent would RequireWritable — temporarily Active after compact body }
+    FLife := slActive;
+    AppendEvent(Ev);
+  except
+    FLife := slActive;
+    raise;
+  end;
+end;
+
+procedure TSession.Terminate;
+begin
+  FLife := slTerminated;
 end;
 
 function TSession.LoadEventsFromDisk: Integer;
@@ -258,11 +579,33 @@ begin
     if Trim(Lines[I]) = '' then
       Continue;
     if not TryEventFromJSON(Lines[I], Ev, Err) then
-      raise EInvalidArgument.Create('SessionCorrupt: bad event line: ' + Err);
+      raise ESessionCorrupt.Create('SessionCorrupt: bad event line: ' + Err);
     SetLength(FEvents, N + 1);
     FEvents[N] := Ev;
     Inc(N);
     Inc(Result);
+  end;
+end;
+
+procedure TSession.RebuildMessagesFromEvents;
+var
+  I, N: Integer;
+  Ev: TEvent;
+  M: TMessage;
+  Err: string;
+begin
+  SetLength(FMessages, 0);
+  N := 0;
+  for I := 0 to High(FEvents) do
+  begin
+    Ev := FEvents[I];
+    if Ev.Kind <> EK_MESSAGE_APPENDED then
+      Continue;
+    if not TryMessageFromJSON(string(Ev.Payload), M, Err) then
+      raise ESessionCorrupt.Create('SessionCorrupt: message payload: ' + Err);
+    SetLength(FMessages, N + 1);
+    FMessages[N] := CloneMessage(M);
+    Inc(N);
   end;
 end;
 
@@ -277,10 +620,112 @@ begin
     '{"id":"' + FId +
     '","workspace_key":"' + FWorkspaceKey +
     '","root":"' + FRoot +
+    '","title":"' + FTitle +
     '","event_count":' + IntToStr(Length(FEvents)) +
     ',"message_count":' + IntToStr(Length(FMessages)) +
-    '}';
+    ',"updated_at":"' + NowTs +
+    '","life":"' + SessionLifeToStr(FLife) +
+    '"}';
   WriteFileText(MetaPath, Body);
+end;
+
+function ExtractJsonStringField(const Json, Key: string): string;
+var
+  Needle: string;
+  P, Q: Integer;
+begin
+  Result := '';
+  Needle := '"' + Key + '":"';
+  P := Pos(Needle, Json);
+  if P <= 0 then
+    Exit;
+  P := P + Length(Needle);
+  Q := P;
+  while (Q <= Length(Json)) and (Json[Q] <> '"') do
+    Inc(Q);
+  if Q > P then
+    Result := Copy(Json, P, Q - P);
+end;
+
+function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
+var
+  Dir, MetaP, EventsP, MetaText: string;
+  Loaded: TSession;
+begin
+  if ASessionId = '' then
+    raise EInvalidArgument.Create('LoadSession: empty id');
+  Dir := SessionPersistPath(AHome, AWorkspaceKey, ASessionId);
+  MetaP := PathJoin2(Dir, 'meta.json');
+  EventsP := PathJoin2(Dir, 'events.jsonl');
+  if not Exists(Dir) then
+    raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
+  if (not Exists(MetaP)) and (not Exists(EventsP)) then
+    raise ESessionNotFound.Create('SessionNotFound: no meta/events for ' + ASessionId);
+
+  Loaded := TSession.Create(ASessionId, '');
+  try
+    Loaded.FWorkspaceKey := AWorkspaceKey;
+    Loaded.EnablePersist(AHome, AWorkspaceKey);
+    if Exists(MetaP) then
+    begin
+      MetaText := ReadFileText(MetaP);
+      Loaded.FRoot := ExtractJsonStringField(MetaText, 'root');
+      Loaded.FTitle := ExtractJsonStringField(MetaText, 'title');
+    end;
+    SetLength(Loaded.FEvents, 0);
+    Loaded.LoadEventsFromDisk;
+    Loaded.RebuildMessagesFromEvents;
+    if Loaded.MessageCount = 0 then
+      Loaded.FLife := slIdle
+    else
+      Loaded.FLife := slActive;
+  except
+    Loaded.Free;
+    raise;
+  end;
+  Result := Loaded;
+end;
+
+function ListSessions(const AHome, AWorkspaceKey: string): TSessionMetaArray;
+var
+  Base: string;
+  Entries: TDirEntryArray;
+  I, N: Integer;
+  Child, MetaP, MetaText: string;
+  M: TSessionMeta;
+begin
+  Result := nil;
+  Base := PathJoin([AHome, 'sessions', AWorkspaceKey]);
+  if not IsDir(Base) then
+    Exit;
+  Entries := ReadDir(Base);
+  N := 0;
+  for I := 0 to High(Entries) do
+  begin
+    if not Entries[I].IsDir then
+      Continue;
+    if (Entries[I].Name = '.') or (Entries[I].Name = '..') then
+      Continue;
+    Child := PathJoin2(Base, Entries[I].Name);
+    MetaP := PathJoin2(Child, 'meta.json');
+    M.Id := Entries[I].Name;
+    M.WorkspaceKey := AWorkspaceKey;
+    M.Root := '';
+    M.Title := '';
+    M.EventCount := 0;
+    M.MessageCount := 0;
+    M.UpdatedAt := '';
+    if Exists(MetaP) then
+    begin
+      MetaText := ReadFileText(MetaP);
+      M.Root := ExtractJsonStringField(MetaText, 'root');
+      M.Title := ExtractJsonStringField(MetaText, 'title');
+      M.UpdatedAt := ExtractJsonStringField(MetaText, 'updated_at');
+    end;
+    SetLength(Result, N + 1);
+    Result[N] := M;
+    Inc(N);
+  end;
 end;
 
 end.
