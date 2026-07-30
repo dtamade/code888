@@ -46,24 +46,6 @@ procedure EnsureFakeRegistered(const ReplyText: string = 'fake-reply');
 
 implementation
 
-function EmptyDelta: TStreamDelta;
-begin
-  Result.Kind := sdkTextDelta;
-  Result.BlockId := '';
-  Result.Text := '';
-  Result.ToolId := '';
-  Result.ToolName := '';
-  Result.ToolIndex := -1;
-  Result.ToolArgsFrag := '';
-  Result.ToolInput := '';
-  Result.FinishReason := frUnknown;
-  Result.Usage := EmptyUsage;
-  Result.HasUsage := False;
-  Result.ErrorCode := '';
-  Result.ErrorMessage := '';
-  Result.Done := False;
-end;
-
 constructor TFakeCompletion.Create(const AReplyText: string);
 var
   D: TStreamDelta;
@@ -72,11 +54,11 @@ begin
   FIndex := 0;
   FCancelled := False;
   SetLength(FDeltas, 2);
-  D := EmptyDelta;
+  D := EmptyStreamDelta;
   D.Kind := sdkTextDelta;
   D.Text := AReplyText;
   FDeltas[0] := D;
-  D := EmptyDelta;
+  D := EmptyStreamDelta;
   D.Kind := sdkMessageEnd;
   D.FinishReason := frStop;
   D.HasUsage := True;
@@ -93,7 +75,7 @@ function TFakeCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
 begin
   if FCancelled or (FIndex > High(FDeltas)) then
   begin
-    Delta := EmptyDelta;
+    Delta := EmptyStreamDelta;
     Exit(False);
   end;
   Delta := FDeltas[FIndex];

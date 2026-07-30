@@ -1,9 +1,9 @@
 # code888 Phase 2 — 真 Provider（mock 流式 · 窄 DoD）
 
-> **状态：计划冻结（实现未开始）· ROADMAP 标 QUEUED**  
-> 建议在 **Phase 1.x 关闭后**开工；若强行并行，须接受无 resume 的 chat 调试体验。  
+> **状态：增量实现中（2026-07-31）** — mock 双协议 **解析 + 注册 + runtime 一轮** 已绿；**core.http 真出站** 未接线。  
 > 上游：[`ROADMAP.md`](./ROADMAP.md) · D18 / D22 / D28 · [`vendor-protocols.md`](./vendor-protocols.md)  
-> 契约：[`../provider/CONTRACT.md`](../provider/CONTRACT.md) · [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md)
+> 契约：[`../provider/CONTRACT.md`](../provider/CONTRACT.md) · [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md)  
+> 门测：`make test-provider` / `make test-phase2`
 
 ---
 
@@ -100,12 +100,22 @@ make test-phase2          # 规划名
 
 ## 8. 关闭检查单
 
-- [ ] openai_compat 流式+非流式 mock 绿  
-- [ ] anthropic_messages 流式+非流式 mock 绿  
-- [ ] runtime 零 core.http；无公网默认 CI  
+- [x] openai_compat 流式+非流式 **脚本 mock** 绿（`SetScriptedResponse`）  
+- [x] anthropic_messages 流式+非流式 **脚本 mock** 绿  
+- [x] runtime 零 core.http；无公网默认 CI（`make test-provider`）  
+- [ ] **core.http 真出站** 接线（IHttpClient / mock transport）  
 - [ ] vendor-protocols §4 勾选  
-- [ ] §3 非目标未被误交付  
-- [ ] [`ROADMAP.md`](./ROADMAP.md) Phase 2 → **DONE**；下一刀 Phase 3  
+- [x] §3 非目标未被误交付（无工具闭环/无公网门测）  
+- [ ] [`ROADMAP.md`](./ROADMAP.md) Phase 2 → **DONE**（待 HTTP 出站）  
+
+### 已落地文件
+
+| 单元 | 职责 |
+|------|------|
+| `code888.provider.sse` | SSE `data:` 帧解析 |
+| `code888.provider.openai` | Chat Completions 请求构建 + 非流/SSE → StreamDelta |
+| `code888.provider.anthropic` | Messages 请求构建 + 非流/SSE → StreamDelta |
+| `code888.provider` | `ELLMError` / `TBufferedCompletion` / 401·429 映射 |
 
 ---
 

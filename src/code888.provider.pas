@@ -20,6 +20,25 @@ type
     DisplayName: string;
   end;
 
+  { LLM 语义错误（映射 401/429/协议坏帧等；非传输层） }
+  TLLMErrorCode = (
+    lecUnauthorized,
+    lecRateLimited,
+    lecContextOverflow,
+    lecProtocolMalformed,
+    lecCancelled,
+    lecTransport,
+    lecOther
+  );
+
+  ELLMError = class(ECore)
+  private
+    FCode: TLLMErrorCode;
+  public
+    constructor CreateEx(ACode: TLLMErrorCode; const AMsg: string);
+    property Code: TLLMErrorCode read FCode;
+  end;
+
   ILLMCompletion = interface
     ['{A7C88801-0D22-4F18-9B01-C0DE888F0002}']
     function NextDelta(out Delta: TStreamDelta): Boolean;
@@ -34,6 +53,24 @@ type
       const Tools: array of TToolSpec): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
   end;
+
+  { 预置 delta 序列的 completion（Fake / 适配器解析结果共用） }
+  TStreamDeltaArray = array of TStreamDelta;
+
+  TBufferedCompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FDeltas: TStreamDeltaArray;
+    FIndex: Integer;
+    FCancelled: Boolean;
+  public
+    constructor Create(const ADeltas: array of TStreamDelta);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
+
+function EmptyStreamDelta: TStreamDelta;
+function LLMErrorCodeToStr(C: TLLMErrorCode): string;
+function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError;
 
 procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
 function ResolveProvider(const Name: string): TLLMProvider;
@@ -51,6 +88,91 @@ type
 
 var
   GRegistry: array of TProviderEntry;
+
+constructor ELLMError.CreateEx(ACode: TLLMErrorCode; const AMsg: string);
+begin
+  inherited Create(AMsg);
+  FCode := ACode;
+end;
+
+function EmptyStreamDelta: TStreamDelta;
+begin
+  Result.Kind := sdkTextDelta;
+  Result.BlockId := '';
+  Result.Text := '';
+  Result.ToolId := '';
+  Result.ToolName := '';
+  Result.ToolIndex := -1;
+  Result.ToolArgsFrag := '';
+  Result.ToolInput := '';
+  Result.FinishReason := frUnknown;
+  Result.Usage := EmptyUsage;
+  Result.HasUsage := False;
+  Result.ErrorCode := '';
+  Result.ErrorMessage := '';
+  Result.Done := False;
+end;
+
+function LLMErrorCodeToStr(C: TLLMErrorCode): string;
+begin
+  case C of
+    lecUnauthorized: Result := 'unauthorized';
+    lecRateLimited: Result := 'rate_limited';
+    lecContextOverflow: Result := 'context_overflow';
+    lecProtocolMalformed: Result := 'protocol_malformed';
+    lecCancelled: Result := 'cancelled';
+    lecTransport: Result := 'transport';
+    lecOther: Result := 'other';
+  end;
+end;
+
+function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError;
+var
+  Msg: string;
+begin
+  Msg := 'HTTP ' + IntToStr(AStatus);
+  if ABody <> '' then
+    Msg := Msg + ': ' + ABody;
+  if AStatus = 401 then
+    Result := ELLMError.CreateEx(lecUnauthorized, Msg)
+  else if AStatus = 429 then
+    Result := ELLMError.CreateEx(lecRateLimited, Msg)
+  else if (AStatus = 400) and (Pos('context', LowerCase(ABody)) > 0) then
+    Result := ELLMError.CreateEx(lecContextOverflow, Msg)
+  else if AStatus >= 500 then
+    Result := ELLMError.CreateEx(lecTransport, Msg)
+  else
+    Result := ELLMError.CreateEx(lecOther, Msg);
+end;
+
+constructor TBufferedCompletion.Create(const ADeltas: array of TStreamDelta);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FIndex := 0;
+  FCancelled := False;
+  SetLength(FDeltas, Length(ADeltas));
+  for I := 0 to High(ADeltas) do
+    FDeltas[I] := ADeltas[I];
+end;
+
+function TBufferedCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  if FCancelled or (FIndex > High(FDeltas)) then
+  begin
+    Delta := EmptyStreamDelta;
+    Exit(False);
+  end;
+  Delta := FDeltas[FIndex];
+  Inc(FIndex);
+  Result := True;
+end;
+
+procedure TBufferedCompletion.Cancel;
+begin
+  FCancelled := True;
+end;
 
 procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
 var
