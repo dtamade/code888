@@ -1,14 +1,14 @@
 program test_phase1;
 {**
- * Phase 1 必绿子集 — 使用 nextpas.core.test（TTestSuite + Check*）。
+ * Phase 1 必绿子集 + protocol 主路径 + session 落盘烟测。
  *}
 
 {$I nextpas.core.settings.inc}
 
 uses
-  Classes,
   SysUtils,
   nextpas.core.base,
+  nextpas.core.fs,
   nextpas.core.test,
   code888.protocol,
   code888.session,
@@ -32,7 +32,6 @@ begin
   CheckEqual('text', PartKindName(pkText), 'PartKindName text');
   M := MakeTextMessage('m1', mrUser, 'hello');
   CheckEqual(Ord(mrUser), Ord(M.Role), 'Message role');
-  CheckEqual('user', RoleToStr(M.Role), 'Message role str');
   CheckEqual(Int64(1), Int64(Length(M.Parts)), 'Message parts len');
   CheckEqual('hello', M.Parts[0].Text, 'Message text');
   E := MakeEvent('e1', 't', 'runtime', 'message_appended', '{}');
@@ -48,15 +47,17 @@ begin
   CheckEqual('0.1.0', CODE888_VERSION, 'code888 version const');
 end;
 
-procedure TestFakeProvider;
+procedure TestFakeProviderDeltas;
 var
   Fake: TFakeProvider;
   Prov: TLLMProvider;
-  Stream: TStream;
+  Comp: ILLMCompletion;
   Models: specialize TArray<TLLMModel>;
-  Msgs: array of TLLMMessage;
-  Tools: array of TLLMToolSpec;
-  Body: string;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Deltas: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
 begin
   ClearProviderRegistry;
   Fake := TFakeProvider.Create('fake-reply');
@@ -68,17 +69,16 @@ begin
   CheckEqual(Int64(1), Int64(Length(Models)), 'GetModels fixed list');
   CheckEqual('fake-model', Models[0].Id, 'model id');
   SetLength(Msgs, 1);
-  Msgs[0].Role := 'user';
-  Msgs[0].Content := 'ping';
+  Msgs[0] := MakeTextMessage('u', mrUser, 'ping');
   SetLength(Tools, 0);
-  Stream := Prov.ChatCompletion(Msgs, Tools);
-  try
-    Body := ReadStreamToString(Stream);
-    CheckEqual('fake-reply', Body, 'ChatCompletion stream body');
-    Check(Stream.Size > 0, 'stream non-empty');
-  finally
-    Stream.Free;
-  end;
+  Comp := Prov.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(Length(Deltas) >= 2, 'at least text + message_end');
+  CheckEqual(Ord(sdkTextDelta), Ord(Deltas[0].Kind), 'first text_delta');
+  CheckEqual('fake-reply', Deltas[0].Text, 'reply text in delta');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Deltas[High(Deltas)].Kind), 'ends message_end');
+  CheckTrue(FoldStreamDeltas(Deltas, 'a1', Asst, Err), 'fold fake deltas: ' + Err);
+  CheckEqual('fake-reply', Asst.Parts[0].Text, 'folded text');
   RegisterProvider('fake', Prov);
   CheckTrue(ProviderRegistered('fake'), 'Register fake');
   Check(ResolveProvider('fake') <> nil, 'Resolve fake');
@@ -90,6 +90,8 @@ var
   Rt: TRuntime;
   Snap: TSessionSnapshot;
   Last: TMessage;
+  FoundAsst: Boolean;
+  Ei: Integer;
 begin
   ClearProviderRegistry;
   EnsureFakeRegistered('hello-from-fake');
@@ -105,8 +107,18 @@ begin
     CheckEqual(Int64(2), Int64(Snap.MessageCount), 'user+assistant messages');
     Last := Sess.GetMessage(1);
     CheckEqual(Ord(mrAssistant), Ord(Last.Role), 'assistant role');
-    CheckEqual('hello-from-fake', Last.Parts[0].Text, 'assistant text from fake');
+    CheckEqual(Ord(pkText), Ord(Last.Parts[0].Kind), 'assistant text part');
+    CheckEqual('hello-from-fake', Last.Parts[0].Text, 'assistant text from fold');
     Check(Sess.EventCount >= 2, 'events appended');
+    { scan events for assistant message_appended carrying folded text }
+    begin
+      FoundAsst := False;
+      for Ei := 0 to Sess.EventCount - 1 do
+        if (Sess.GetEvent(Ei).Kind = EK_MESSAGE_APPENDED) and
+           (Pos('hello-from-fake', string(Sess.GetEvent(Ei).Payload)) > 0) then
+          FoundAsst := True;
+      CheckTrue(FoundAsst, 'assistant message_appended payload via Fold');
+    end;
     Rt.Cancel;
     CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'Cancel -> Cancelled');
     CheckEqual('sess-p1', Sess.Id, 'Cancel does not drop session id');
@@ -136,6 +148,53 @@ begin
   end;
 end;
 
+procedure TestSessionPersistEvents;
+var
+  Home, WKey: string;
+  Sess, Sess2: TSession;
+  Ev: TEvent;
+  N: Integer;
+  Path: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-test-home-' + IntToStr(Random(100000)));
+  WKey := EncodeWorkspaceKey('/tmp/ws-demo');
+  Sess := TSession.Create('s-persist', '/tmp/ws-demo');
+  try
+    Sess.EnablePersist(Home, WKey);
+    Path := Sess.PersistDir;
+    CheckTrue(Pos('sessions', Path) > 0, 'persist under sessions');
+    Ev := MakeEvent('e1', '2026-07-31T01:00:00Z', 'test', EK_SESSION_STATE, '{"state":"Idle"}');
+    Sess.AppendEvent(Ev);
+    Ev := MakeMessageAppendedEvent('e2', '2026-07-31T01:00:01Z', 'test',
+      MakeTextMessage('m1', mrUser, 'persist-me'));
+    Sess.AppendEvent(Ev);
+    Sess.SaveMeta;
+    CheckTrue(Exists(PathJoin2(Path, 'events.jsonl')), 'events.jsonl exists');
+    CheckTrue(Exists(PathJoin2(Path, 'meta.json')), 'meta.json exists');
+  finally
+    Sess.Free;
+  end;
+
+  { 新 session 同目录 Load }
+  Sess2 := TSession.Create('s-persist', '/tmp/ws-demo');
+  try
+    Sess2.EnablePersist(Home, WKey);
+    { 清空内存轨后从盘加载 }
+    N := Sess2.LoadEventsFromDisk;
+    { EnablePersist 后 Append 会再写；Load 在空 FEvents 上应读到 2 行
+      但 Enable 不清空。新建对象 EventCount=0 再 Load。 }
+    CheckTrue(N >= 2, 'loaded events count');
+    CheckTrue(Sess2.EventCount >= 2, 'memory events');
+    CheckEqual(EK_SESSION_STATE, Sess2.GetEvent(0).Kind, 'first kind');
+  finally
+    Sess2.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestCliExits;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['version'])), 'version -> 0');
@@ -149,7 +208,7 @@ end;
 procedure TestCliParse;
 var
   Cmd: TCliCommand;
-  Rest: TStringArray;
+  Rest: TCliStringArray;
   Rc: Integer;
 begin
   Rc := ParseCliCommand(['version'], Cmd, Rest);
@@ -165,12 +224,14 @@ begin
 end;
 
 begin
+  Randomize;
   T := TTestSuite.Create('code888.phase1');
   T.Test('core facade linked', @TestCoreFacadeLinked);
   T.Test('protocol types', @TestProtocolTypes);
-  T.Test('fake provider D22', @TestFakeProvider);
-  T.Test('runtime empty turn D21', @TestRuntimeEmptyTurn);
+  T.Test('fake provider deltas + fold', @TestFakeProviderDeltas);
+  T.Test('runtime fold main path D21', @TestRuntimeEmptyTurn);
   T.Test('runtime requires bind', @TestRuntimeRequiresBind);
+  T.Test('session events.jsonl persist D19', @TestSessionPersistEvents);
   T.Test('cli parse', @TestCliParse);
   T.Test('cli exit codes D22', @TestCliExits);
   if not T.Run then

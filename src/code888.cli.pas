@@ -9,7 +9,6 @@ unit code888.cli;
 interface
 
 uses
-  SysUtils,
   code888.version;
 
 type
@@ -22,10 +21,12 @@ type
     ccUnknown
   );
 
+  TCliStringArray = array of string;
+
 function RunCli(const Args: array of string): Integer;
 procedure PrintHelp;
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
-  out Rest: TStringArray): Integer;
+  out Rest: TCliStringArray): Integer;
 
 implementation
 
@@ -44,7 +45,7 @@ begin
 end;
 
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
-  out Rest: TStringArray): Integer;
+  out Rest: TCliStringArray): Integer;
 var
   I, N: Integer;
   A: string;
@@ -103,7 +104,7 @@ end;
 function RunCli(const Args: array of string): Integer;
 var
   Cmd: TCliCommand;
-  Rest: TStringArray;
+  Rest: TCliStringArray;
   ParseRc: Integer;
 begin
   ParseRc := ParseCliCommand(Args, Cmd, Rest);

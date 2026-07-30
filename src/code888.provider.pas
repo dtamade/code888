@@ -1,39 +1,37 @@
 unit code888.provider;
 {**
- * TLLMProvider 门面 + 注册表（Phase 1 / D18 / D22）。
- * 无公开 HttpClient；真 HTTP 适配 Phase 2。
+ * TLLMProvider 门面 + 注册表（D18 / D22）。
+ * 出站：ILLMCompletion → 多次 TStreamDelta。
+ * 禁止 uses FPC SysUtils。
  *}
 
-{$mode objfpc}{$H+}
+{$I nextpas.core.settings.inc}
 
 interface
 
 uses
-  Classes, SysUtils,
+  nextpas.core.base,
+  nextpas.core.text.conv,
   code888.protocol;
 
 type
-  { P1 简化：文本角色消息；与 protocol Message 可互转 }
-  TLLMMessage = record
-    Role: string;
-    Content: string;
-  end;
-
-  TLLMToolSpec = record
-    Name: string;
-  end;
-
   TLLMModel = record
     Id: string;
     DisplayName: string;
+  end;
+
+  ILLMCompletion = interface
+    ['{A7C88801-0D22-4F18-9B01-C0DE888F0002}']
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
   end;
 
   TLLMProvider = interface
     ['{A7C88801-0D22-4F18-9B01-C0DE888F0001}']
     procedure SetAPIKey(const Key: string);
     procedure SetBaseURL(const URL: string);
-    function ChatCompletion(const Messages: array of TLLMMessage;
-      const Tools: array of TLLMToolSpec): TStream;
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
   end;
 
@@ -41,8 +39,7 @@ procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
 function ResolveProvider(const Name: string): TLLMProvider;
 function ProviderRegistered(const Name: string): Boolean;
 procedure ClearProviderRegistry;
-function MessageToLLM(const Msg: TMessage): TLLMMessage;
-function ReadStreamToString(Stream: TStream): string;
+function DrainCompletion(const Comp: ILLMCompletion): specialize TArray<TStreamDelta>;
 
 implementation
 
@@ -61,7 +58,7 @@ var
   Key: string;
 begin
   if Provider = nil then
-    raise Exception.Create('RegisterProvider: provider is nil');
+    raise EInvalidArgument.Create('RegisterProvider: provider is nil');
   Key := LowerCase(Name);
   for I := 0 to High(GRegistry) do
   begin
@@ -86,7 +83,7 @@ begin
   for I := 0 to High(GRegistry) do
     if GRegistry[I].Name = Key then
       Exit(GRegistry[I].Provider);
-  raise Exception.CreateFmt('ResolveProvider: unknown provider "%s"', [Name]);
+  raise EInvalidArgument.Create('ResolveProvider: unknown provider "' + Name + '"');
 end;
 
 function ProviderRegistered(const Name: string): Boolean;
@@ -106,36 +103,20 @@ begin
   SetLength(GRegistry, 0);
 end;
 
-function MessageToLLM(const Msg: TMessage): TLLMMessage;
+function DrainCompletion(const Comp: ILLMCompletion): specialize TArray<TStreamDelta>;
 var
-  I: Integer;
-  Acc: string;
+  D: TStreamDelta;
+  N: Integer;
 begin
-  Result.Role := RoleToStr(Msg.Role);
-  Acc := '';
-  for I := 0 to High(Msg.Parts) do
-    if Msg.Parts[I].Kind = pkText then
-    begin
-      if Acc <> '' then
-        Acc := Acc + #10;
-      Acc := Acc + Msg.Parts[I].Text;
-    end;
-  Result.Content := Acc;
-end;
-
-function ReadStreamToString(Stream: TStream): string;
-var
-  SS: TStringStream;
-begin
-  if Stream = nil then
-    Exit('');
-  SS := TStringStream.Create('', TEncoding.UTF8);
-  try
-    Stream.Position := 0;
-    SS.CopyFrom(Stream, Stream.Size);
-    Result := SS.DataString;
-  finally
-    SS.Free;
+  Result := nil;
+  if Comp = nil then
+    Exit;
+  N := 0;
+  while Comp.NextDelta(D) do
+  begin
+    SetLength(Result, N + 1);
+    Result[N] := D;
+    Inc(N);
   end;
 end;
 

@@ -391,9 +391,35 @@ begin
 end;
 
 procedure TestInvNoBusinessSymbols;
+var
+  M: TMessage;
+  Err: string;
+  D: TStreamDelta;
+  B: TAssistantBuild;
 begin
-  { 行为证明：protocol 只提供纯数据路径，不能「执行」工具 }
-  CheckTrue(True, 'no business procs in protocol API surface');
+  { 行为：空 fold 失败是域错误，不是 IO 异常 }
+  CheckFalse(FoldStreamDeltas([], 'x', M, Err), 'empty fold fails');
+  CheckContains(Err, 'message_end', 'domain err');
+  { Apply 拒绝缺字段的 tool start }
+  B := InitAssistantBuild;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := '';
+  D.ToolName := '';
+  D.BlockId := '';
+  D.Text := '';
+  D.ToolIndex := -1;
+  D.ToolArgsFrag := '';
+  D.ToolInput := '';
+  D.FinishReason := frUnknown;
+  D.Usage := EmptyUsage;
+  D.HasUsage := False;
+  D.ErrorCode := '';
+  D.ErrorMessage := '';
+  D.Done := False;
+  CheckFalse(ApplyStreamDelta(B, D, Err), 'invalid start rejected');
+  { Collect 不执行工具 }
+  M := MakeTextMessage('m', mrUser, 'hi');
+  CheckEqual(Int64(0), Int64(Length(CollectToolUses(M))), 'no phantom tools');
 end;
 
 procedure TestEdgeEmptyParts;

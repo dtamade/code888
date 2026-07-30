@@ -1,15 +1,17 @@
 unit code888.runtime;
 {**
- * runtime 最小 FSM + BindSession + RunTurnText（Phase 1 / D21）。
- * 不 uses core.http / git / fs；只经 TLLMProvider。
+ * runtime FSM + BindSession + RunTurn（D21）。
+ * 主路径：Provider → StreamDelta → protocol.FoldStreamDeltas → Session。
+ * 禁止 uses FPC SysUtils。
  *}
 
-{$mode objfpc}{$H+}
+{$I nextpas.core.settings.inc}
 
 interface
 
 uses
-  Classes, SysUtils,
+  nextpas.core.base,
+  nextpas.core.time,
   code888.protocol,
   code888.session,
   code888.provider;
@@ -29,7 +31,7 @@ type
     asPausedWorkspace
   );
 
-  ERuntimeError = class(Exception);
+  ERuntimeError = class(ECore);
 
   TRuntime = class
   private
@@ -39,8 +41,9 @@ type
     FOwnsSession: Boolean;
     procedure SetState(const NewState: TAgentState);
     procedure RequireBound;
-    procedure AppendStateEvent(const Kind: string);
+    procedure AppendStateEvent;
     function StateName(const S: TAgentState): string;
+    function NowTs: string;
   public
     constructor Create;
     destructor Destroy; override;
@@ -74,8 +77,6 @@ begin
     asCancelled: Result := 'Cancelled';
     asFailed: Result := 'Failed';
     asPausedWorkspace: Result := 'PausedWorkspace';
-  else
-    Result := 'Unknown';
   end;
 end;
 
@@ -102,11 +103,17 @@ begin
   Result := AgentStateToStr(S);
 end;
 
+function TRuntime.NowTs: string;
+begin
+  { ISO-ish local wall clock via core.time }
+  Result := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', DateTimeNow);
+end;
+
 procedure TRuntime.SetState(const NewState: TAgentState);
 begin
   FState := NewState;
   if FSession <> nil then
-    AppendStateEvent('session_state');
+    AppendStateEvent;
 end;
 
 procedure TRuntime.RequireBound;
@@ -115,18 +122,19 @@ begin
     raise ERuntimeError.Create('RunTurn*/GetState requires BindSession first');
 end;
 
-procedure TRuntime.AppendStateEvent(const Kind: string);
+procedure TRuntime.AppendStateEvent;
 var
   Ev: TEvent;
+  Pay: string;
 begin
   if FSession = nil then
     Exit;
-  Ev := MakeEvent(
+  Pay := '{"state":"' + StateName(FState) + '"}';
+  Ev := MakeSessionStateEvent(
     FSession.NextId('ev'),
-    FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now),
+    NowTs,
     'runtime',
-    Kind,
-    '{"state":"' + StateName(FState) + '"}'
+    Pay
   );
   FSession.AppendEvent(Ev);
 end;
@@ -164,65 +172,55 @@ end;
 
 procedure TRuntime.RunTurnMessage(const UserMessage: TMessage);
 var
-  LLMMsgs: array of TLLMMessage;
-  Tools: array of TLLMToolSpec;
-  Stream: TStream;
-  Reply: string;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
   Asst: TMessage;
   Ev: TEvent;
   I: Integer;
+  Err: string;
+  Ts: string;
 begin
   RequireBound;
   if FProvider = nil then
     raise ERuntimeError.Create('RunTurn requires SetProvider');
 
-  { 合法路径：Idle → Preparing → Inferring → Completing → Idle
-    禁止 Idle 直接 Executing 当成功 }
   if not (FState in [asIdle, asCancelled, asFailed, asCompleting]) then
-    raise ERuntimeError.CreateFmt('illegal turn from state %s', [StateName(FState)]);
+    raise ERuntimeError.Create('illegal turn from state ' + StateName(FState));
 
   if FState = asCompleting then
     SetState(asIdle);
 
   SetState(asPreparing);
 
+  Ts := NowTs;
   FSession.AppendMessage(UserMessage);
-  Ev := MakeEvent(
-    FSession.NextId('ev'),
-    FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now),
-    'runtime',
-    'message_appended',
-    '{"role":"user"}'
-  );
+  Ev := MakeMessageAppendedEvent(FSession.NextId('ev'), Ts, 'runtime', UserMessage);
   FSession.AppendEvent(Ev);
 
   SetState(asInferring);
 
-  SetLength(LLMMsgs, FSession.MessageCount);
+  SetLength(Msgs, FSession.MessageCount);
   for I := 0 to FSession.MessageCount - 1 do
-    LLMMsgs[I] := MessageToLLM(FSession.GetMessage(I));
+    Msgs[I] := FSession.GetMessage(I);
   SetLength(Tools, 0);
 
-  Stream := nil;
-  try
-    Stream := FProvider.ChatCompletion(LLMMsgs, Tools);
-    Reply := ReadStreamToString(Stream);
-  finally
-    Stream.Free;
-  end;
+  Comp := FProvider.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
 
   if FState = asCancelled then
     Exit;
 
-  Asst := MakeTextMessage(FSession.NextId('msg'), mrAssistant, Reply);
+  if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
+  begin
+    SetState(asFailed);
+    raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
+  end;
+
+  Ts := NowTs;
   FSession.AppendMessage(Asst);
-  Ev := MakeEvent(
-    FSession.NextId('ev'),
-    FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now),
-    'runtime',
-    'message_appended',
-    '{"role":"assistant"}'
-  );
+  Ev := MakeMessageAppendedEvent(FSession.NextId('ev'), Ts, 'runtime', Asst);
   FSession.AppendEvent(Ev);
 
   SetState(asCompleting);
@@ -231,7 +229,6 @@ end;
 
 procedure TRuntime.Cancel;
 begin
-  { Cancel ≠ 删会话目录 / 丢树（P1 无树）；只改状态 + Event }
   if FSession = nil then
   begin
     FState := asCancelled;
