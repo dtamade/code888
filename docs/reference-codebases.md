@@ -111,13 +111,19 @@
 
 **code888：** TOML（D9）+ env 草案；**不**写 `~/.grok` / `~/.codex` / opencode 家目录。
 
-### 3.7 Provider / 协议
+### 3.7 域模型（code888 `protocol`）与供应商（`provider`）
 
 | | codex | opencode | grok-build |
 |--|-------|----------|------------|
-| 入口 | model/client 层 | provider 多厂商 | 模型/流式 |
+| 域模型 | `codex-rs/protocol`（ResponseItem / ContentItem / items） | `packages/llm` schema（Text/Reasoning/Tool* Part）；HTTP API 在 `packages/protocol` | `xai-grok-sampling-types`（偏 wire ChatContentBlock） |
+| 供应商/流 | `codex-api`、stream 事件 | llm generate/stream/turn；config provider | shell 内 responses/SSE collect |
+| 宜看 | 域与传输分离、工具分轨 | portable vs local、tagged Part、不做 session | 勿把 wire 当内部真源 |
 
-**code888：** 自写协议 + core.http（D18/D28）；无 SDK。
+**code888 择优（已写入模块 CONTRACT/ARCH）：**
+
+- **protocol** = 独立域模型（Message/Part/Event/**StreamDelta**）；工具只在 parts；Role 枚举  
+- **provider** = TLLMProvider + **ILLMCompletion(StreamDelta)**；显式 Registry；core.http；无 SDK  
+- 详表：[`protocol/ARCHITECTURE.md`](./protocol/ARCHITECTURE.md) §3 · [`provider/ARCHITECTURE.md`](./provider/ARCHITECTURE.md) §3
 
 ---
 

@@ -35,15 +35,19 @@ runtime → TLLMProvider
 | `grok` / xAI | 专用或 **走 openai_compat** | 优先兼容端点 | 是 | 是 | 后移 | — |
 | DeepSeek / Moonshot / … | 多走 **openai_compat** | 其 OpenAI 兼容 BaseURL | — | — | 不新开实现 | — |
 
-**流 → Part 映射（P2 最小，两边共用抽象）**：
+**流 → protocol 映射（P2 最小；权威见 protocol/provider CONTRACT）**：
 
-| 协议侧 | → protocol Part / 流增量 |
-|--------|---------------------------|
-| assistant text / delta | `text` |
-| thinking / reasoning（若有） | `thinking` |
-| tool_calls / tool_use | `tool_use`（**不执行**，D28） |
-| tool result（入站消息） | `tool_result` |
-| image（若协议携带） | `image`（后相可先拒） |
+| 协议侧 | → StreamDelta | → 最终 Part（runtime 组装） |
+|--------|---------------|------------------------------|
+| assistant text / delta | `text_delta` | `pkText` |
+| thinking / reasoning | `thinking_delta` | `pkThinking` |
+| tool_calls / tool_use | `tool_use_delta` | `pkToolUse`（**不执行**，D28） |
+| 流结束 | `message_end` | — |
+| 错误 | `error` | — |
+| tool result（**入站**历史） | — | `pkToolResult` |
+| image | — | `pkImage`（后相可先拒） |
+
+对上 API：**ILLMCompletion.NextDelta**，不是 raw HTTP `TStream`。
 
 ---
 

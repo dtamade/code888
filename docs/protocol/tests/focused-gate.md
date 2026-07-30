@@ -8,16 +8,18 @@
 
 本门确保：
 
-- `Message` / `Part` / `ToolCall` / `ToolResult` / `ToolSpec` / `PermissionClass` 定义完整且可编译
-- 历史追加、Meta 压缩、权限只看 class、Event 可回放等不变量可测
-- protocol **不**实现 Runtime/Tools 行为，**不**依赖上层模块
+- `TMessage` / `TPart` / `TStreamDelta` / `TTool*` / `TPermissionClass` / `TEvent` 可编译
+- **Role 闭枚举**；Part **kind 标签**序列化纪律可测
+- **无** Message.tools 第二真源（工具只在 parts）
+- 历史追加、Meta 压缩、权限只看 class、Event 稳定 kind 可测
+- protocol **不**实现 Runtime/Tools/HTTP，**不**依赖上层模块
 
 ## 前置条件
 
 - 编译工具链可用（FPC / 项目约定编译器）
 - protocol 单元可独立编译（无 runtime/session/tools 真实实现依赖）
 - 测试环境隔离：不依赖真实文件系统、git 仓库、网络或大模型
-- 已阅读 `CONTRACT.md` §2–§4 与 `ARCHITECTURE.md` §7 不变量
+- 已阅读 `CONTRACT.md`（含 StreamDelta、Role）与 `ARCHITECTURE.md` §3 对照
 
 ---
 
@@ -38,6 +40,14 @@
 | 静态检查 `uses` 子句 | 不出现 `code888.runtime` / `session` / `tools` / `hooks` / `provider` / `workspace` / `cli` / `tui` / `server` |
 
 **TC-COMPILE-003**：核心类型符号存在
+
+**TC-COMPILE-004**：Role / StreamDelta / 无双轨 tools
+
+| 输入 | 预期 |
+|------|------|
+| 符号表 / 公开 API | 存在 `TMessageRole` 四值、`TStreamDelta` / `TStreamDeltaKind` |
+| `TMessage` 字段 | **无**权威 `Tools: array of TToolCall` 第二真源（派生 helper 若有须文档标明非 jsonl） |
+| Part 序列化约定 | 文档/夹具 JSON 含 `"kind"` |
 
 | 输入 | 预期 |
 |------|------|

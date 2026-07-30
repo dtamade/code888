@@ -8,22 +8,23 @@
 
 本门确保：
 
-- 接口四方法可编译、可 mock 调用
-- Registry Register/Resolve 行为明确
-- `ChatCompletion` 流式可读；`GetModels` 返回合法列表
-- Fake/Replay 桩正式可用（D22）
-- **Phase2**：OpenAI 兼容 + Claude 双实现在 **mock HTTP** 下可流式（D28）
+- `TLLMProvider` / `ILLMCompletion` / Registry 可编译、可 mock
+- **入站** `protocol.TMessage` / `TToolSpec`；**出站** `TStreamDelta`（**禁止**公开 raw HTTP `TStream` 当协议）
+- Fake/Replay 与真适配器同一 completion 形状（D22）
+- **Phase2**：OpenAI 兼容 + Claude 在 **mock HTTP** 下可流式（D28）
 - vendor **内**解析 SSE；runtime **不**见 raw SSE
-- 错误可区分；**默认不依赖**公网 LLM
+- `ELLMError` 分层；**默认不依赖**公网 LLM
 
 ## 前置条件
 
 - 编译工具链可用
-- `code888.provider*` 可编译；protocol 相关类型可用
-- **默认全部用例走 mock HTTP**（`nextpas.core.http` 测试替身或本地 mock server）
+- `code888.provider*` 可编译；**protocol CONTRACT 流式面**可用
+- **默认全部用例走 mock HTTP**
 - 不读写真实用户密钥文件；CI 默认不访问公网 LLM
-- 已阅读 CONTRACT §2–§6（含 D28）与 ARCHITECTURE §6–§7
-- 建议入口：`make test-provider`（若 Makefile 已挂载）
+- 已阅读 provider CONTRACT（ILLMCompletion）+ protocol StreamDelta + ARCH §3 对照
+- 建议入口：`make test-provider`（规划名）
+
+> **实现债：** P1 代码若仍返回 `TStream` 字符串，须在 M1/M3 对齐本文档；门测以**文档契约**为准。
 
 ---
 
@@ -35,7 +36,15 @@
 |------|------|
 | 编译 `code888.provider` 及相关 unit | 成功，无错误 |
 
-**TC-COMPILE-002**：`TLLMProvider` 四方法符号
+**TC-COMPILE-002**：`TLLMProvider` 四方法 + ILLMCompletion 符号
+
+| 输入 | 预期 |
+|------|------|
+| 公开接口 | `ChatCompletion` 返回 **ILLMCompletion**（或文档等价名），**非**公开 raw body `TStream` |
+| 方法 | `NextDelta` / `Cancel` 存在 |
+| 消息类型 | 参数为 protocol `TMessage` / `TToolSpec`（无平行 TLLMMessage 权威） |
+
+**TC-COMPILE-002b**（历史占位）：四方法符号
 
 | 输入 | 预期 |
 |------|------|
