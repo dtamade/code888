@@ -58,7 +58,7 @@
 | 序 | 模块 | 状态 | 本模块目标（一句话） | 产品里程碑 |
 |----|------|------|----------------------|------------|
 | **M1** | `protocol` | **DONE** | D20 旗舰收口：类型+纯函数 API+编解码+门测绿；零 IO；禁双轨 tools | 地基 |
-| **M2** | `session` | **DONE** | 内存轨 + **D19 落盘** Load/List/Compact/Budget；`make test-session` | ≈ phase1x |
+| **M2** | `session` | **DONE** | D19 旗舰：Sync 追加、meta codec、recent 列表、corrupt 行号、CLI `-r`、runtime persist | ≈ phase1x |
 | **M3** | `provider` | **NEXT** | Fake/Replay 稳 + **openai_compat / anthropic mock** | ≈ phase2 |
 | **M4** | `workspace/permission` | QUEUED | Decide 只看 class；无 IO | tools 前置 |
 | **M5** | `workspace/git` | QUEUED | Status/Diff/Log 经 core.git | tools 前置 |

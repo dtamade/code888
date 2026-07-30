@@ -168,6 +168,8 @@ function SessionLifeToStr(L: TSessionLife): string;
 
 { 工厂 / 列表（D19） }
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
+{ 跨 workspace-key 扫描 sessions/*/id —— CLI -r 不依赖 cwd 猜对分桶 }
+function LoadSessionById(const AHome, ASessionId: string): TSession;
 function ListSessions(const AHome, AWorkspaceKey: string): TSessionMetaArray;
 function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
@@ -855,6 +857,32 @@ begin
     Result := ''
   else
     Result := List[0].Id;
+end;
+
+function LoadSessionById(const AHome, ASessionId: string): TSession;
+var
+  Root: string;
+  Entries: TDirEntryArray;
+  I: Integer;
+  Candidate: string;
+begin
+  if ASessionId = '' then
+    raise EInvalidArgument.Create('LoadSessionById: empty id');
+  Root := PathJoin2(AHome, 'sessions');
+  if not IsDir(Root) then
+    raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
+  Entries := ReadDir(Root);
+  for I := 0 to High(Entries) do
+  begin
+    if not Entries[I].IsDir then
+      Continue;
+    if (Entries[I].Name = '.') or (Entries[I].Name = '..') then
+      Continue;
+    Candidate := PathJoin([AHome, 'sessions', Entries[I].Name, ASessionId]);
+    if IsDir(Candidate) then
+      Exit(LoadSession(AHome, Entries[I].Name, ASessionId));
+  end;
+  raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
 end;
 
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;

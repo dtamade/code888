@@ -10,7 +10,6 @@ unit code888.cli;
 interface
 
 uses
-  nextpas.core.fs,
   code888.version,
   code888.session,
   code888.protocol;
@@ -204,7 +203,7 @@ var
   ParseRc: Integer;
   SessMode: TCliSessionMode;
   SessId: string;
-  Home, WKey: string;
+  Home: string;
   Sess: TSession;
 begin
   ParseRc := ParseCliCommand(Args, Cmd, Rest, SessMode, SessId);
@@ -229,9 +228,9 @@ begin
     ccResume:
       begin
         Home := Code888Home;
-        WKey := EncodeWorkspaceKey(GetCurrentDir);
+        { 跨 workspace 扫描 id，不依赖 cwd 猜对分桶 }
         try
-          Sess := LoadSession(Home, WKey, SessId);
+          Sess := LoadSessionById(Home, SessId);
         except
           on E: ESessionNotFound do
           begin

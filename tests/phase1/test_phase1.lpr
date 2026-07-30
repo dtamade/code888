@@ -6,10 +6,12 @@ program test_phase1;
 {$I nextpas.core.settings.inc}
 
 uses
-  SysUtils,
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.platform.env,
   nextpas.core.test,
+  nextpas.core.text.conv,
+  nextpas.core.time,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -156,7 +158,7 @@ var
   N: Integer;
   Path: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-test-home-' + IntToStr(Random(100000)));
+  Home := PathJoin2(GetTempDir, 'code888-test-home-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
   WKey := EncodeWorkspaceKey('/tmp/ws-demo');
   Sess := TSession.Create('s-persist', '/tmp/ws-demo');
   try
@@ -237,17 +239,110 @@ begin
     'resume missing → 1');
 end;
 
+procedure TestRuntimePersistTurn;
+var
+  Home, WKey, EvPath: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Lines: TStringArray;
 begin
-  Randomize;
+  Home := PathJoin2(GetTempDir, 'code888-rt-persist-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  WKey := EncodeWorkspaceKey('/ws/rt');
+  ClearProviderRegistry;
+  EnsureFakeRegistered('persist-fold-reply');
+  Sess := TSession.Create('rt-sess', '/ws/rt');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(ResolveProvider('fake'));
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('hello persist');
+    EvPath := PathJoin2(Sess.PersistDir, 'events.jsonl');
+    CheckTrue(Exists(EvPath), 'events on disk after turn');
+    Lines := ReadFileLines(EvPath);
+    CheckTrue(Length(Lines) >= 2, 'multiple event lines');
+    CheckTrue(Exists(PathJoin2(Sess.PersistDir, 'meta.json')), 'meta exists');
+    Rt.Cancel;
+    CheckTrue(Exists(Sess.PersistDir), 'cancel keeps dir');
+    CheckTrue(Pos('persist-fold-reply', ReadFileText(EvPath)) > 0,
+      'folded reply in jsonl');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearProviderRegistry;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestCliResumeCorruptExit2;
+var
+  Home, Dir, EvPath: string;
+  S: TSession;
+  Rc: Integer;
+  HomeAnsi, NameAnsi: AnsiString;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-cli-corr-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  S := CreatePersistedSession(Home, '/ws/cli', 'corr-cli');
+  Dir := S.PersistDir;
+  S.Free;
+  EvPath := PathJoin2(Dir, 'events.jsonl');
+  WriteFileText(EvPath, '{bad-json-line' + #10);
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    Rc := RunCli(['-r', 'corr-cli']);
+    CheckEqual(Int64(2), Int64(Rc), 'corrupt → exit 2');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestLoadSessionByIdScan;
+var
+  Home: string;
+  S, L: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-byid-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  S := CreatePersistedSession(Home, '/other/root', 'scan-me');
+  S.AppendEvent(MakeMessageAppendedEvent('e1', 't', 'test',
+    MakeTextMessage('m', mrUser, 'by-id')));
+  S.SaveMeta;
+  S.Free;
+  L := LoadSessionById(Home, 'scan-me');
+  try
+    CheckEqual('scan-me', L.Id, 'id');
+    CheckEqual(Int64(1), Int64(L.MessageCount), 'msg rebuilt');
+  finally
+    L.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+begin
+  { seed via tick }
   T := TTestSuite.Create('code888.phase1');
   T.Test('core facade linked', @TestCoreFacadeLinked);
   T.Test('protocol types', @TestProtocolTypes);
   T.Test('fake provider deltas + fold', @TestFakeProviderDeltas);
   T.Test('runtime fold main path D21', @TestRuntimeEmptyTurn);
   T.Test('runtime requires bind', @TestRuntimeRequiresBind);
+  T.Test('runtime persist turn writes jsonl', @TestRuntimePersistTurn);
   T.Test('session events.jsonl persist D19', @TestSessionPersistEvents);
+  T.Test('session LoadSessionById scan', @TestLoadSessionByIdScan);
   T.Test('cli parse', @TestCliParse);
   T.Test('cli resume missing exit 1', @TestCliResumeMissing);
+  T.Test('cli resume corrupt exit 2', @TestCliResumeCorruptExit2);
   T.Test('cli exit codes D22', @TestCliExits);
   if not T.Run then
     Halt(1);

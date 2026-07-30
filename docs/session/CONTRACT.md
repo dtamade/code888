@@ -98,22 +98,33 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
 | 形态 | 每会话一目录、多文件 | 单文件 rollout | **每会话一目录** |
 | 权威日志 | `updates.jsonl` | 混合 RolloutItem | **`events.jsonl`（Event）** |
 
-### 6.3 持久化 API 边界（语义，Phase 实现再落签名）
+### 6.3 持久化 API 边界（已实现）
 
 ```pascal
-// 语义契约（名称可在实现期微调，职责不可改）
-procedure AppendEvent(session: Session; ev: Event);
-function  LoadSession(workspaceKey, sessionId: string): Session;
-function  ListSessions(workspaceKey: string): array of SessionMeta;
-procedure SaveMeta(session: Session);
-function  SnapshotOf(session: Session): SessionSnapshot;  // 不可变深快照，供 runtime.GetState
+procedure AppendEvent(...);           // 内存 + 可选落盘
+function  LoadSession(home, workspaceKey, sessionId): TSession;
+function  LoadSessionById(home, sessionId): TSession;  // 跨 workspace 扫描（CLI -r）
+function  ListSessions(home, workspaceKey): TSessionMetaArray; // updated_at 降序
+function  FindRecentSessionId(home, workspaceKey): string;
+procedure SaveMeta(...);              // meta.json 经 core.json 编解码
+function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 ```
 
-- **Append-only** 写 `events.jsonl`；禁止就地改写历史行（压缩以 Meta Event 表达，D7）  
-- `LoadSession` / resume：读 `meta.json` + 重放 `events.jsonl`  
-- 列表：扫 `meta.json`（或将来索引）；**不**把整段 jsonl 当列表主路径  
-- 物理 IO **只**经 `nextpas.core.fs` + `nextpas.core.json`；**会话语义**留在 session 模块 
-- **D21**：Surface 经 runtime 间接写 Session；禁止 Turn 中途旁路改 `messages`  
+- **Append-only** 写 `events.jsonl`；Open(append)+Write+**IFile.Sync**（尽力耐久，对标 grok）；写失败 → `ESessionOpFailed` + recovery  
+- **禁止**就地改写历史行；压缩 = `meta_compacted` Event（D7）  
+- `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
+- `ListSessions`：扫各会话 `meta.json`，按 `updated_at` **降序**；不把整段 jsonl 当列表主路径  
+- 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
+- **D21**：runtime `EnableSessionPersist`；Cancel → SaveMeta，**不**删目录  
+
+### 6.3.1 三仓对照（实现结论）
+
+| | codex | opencode | grok | **code888** |
+|--|-------|----------|------|-------------|
+| 真源 | 多类型 rollout | SQLite messages | updates.jsonl | **仅 Event 行** |
+| 分桶 | 日期 | 项目库 | cwd | **workspace-key** |
+| 耐久 | recorder | DB tx | durable append+ack | **Sync 尽力 + 可失败** |
+| 列表 | list+cursor+db | SQL | 目录 | **meta 排序（量小）** |
 
 ### 6.4 与 runtime 交界（D21）
 
