@@ -69,10 +69,28 @@ code888 是 **agent 语义域**；`nextpas.core` 是 **无 agent 概念的通用
 | `nextpas.core.fs` | `nextpas.core.fs.pas` |
 | `nextpas.core.async` | `nextpas.core.async.pas` |
 | `nextpas.core.event` | `nextpas.core.event.pas` |
+| `nextpas.core.io` | `nextpas.core.io.pas`（**IStream / IReader / BytesStream**；禁 Classes.TStream） |
+| `nextpas.core.system` / `.sysutils` | core 系统门面（**禁** RTL `SysUtils`） |
 | `nextpas.core.test` | `nextpas.core.test.pas`（**code888 测试唯一框架**） |
 | `nextpas.core.bench` | `nextpas.core.bench.pas`（**code888 基准唯一框架**） |
 
 子实现（如 `nextpas.core.git.libgit2.*`、`nextpas.core.http.client.*`）由 core 内部组织；**code888 只 `uses` 公开 facade**，不直链 libgit2 / 平台 HTTP 库。
+
+### 2.2.1 禁止 FPC RTL（全项目强制）
+
+code888 **app 代码**（`src/`、`programs/`、`tests/`、`benchmarks/`）**不得**依赖 FPC RTL 作为正式能力路径，包括但不限于：
+
+| 禁止 | 改用 |
+|------|------|
+| `Classes.TStream` / `TStringStream` / `TMemoryStream` | **`nextpas.core.io.IStream`**；内存：`BytesStream` / `BytesStreamFrom`（`nextpas.core.io`） |
+| `SysUtils`（Format、IntToStr、异常…） | **`nextpas.core.system.sysutils`** 或对应 core.text / exception |
+| 其它 RTL 容器/文件/网络直用 | 对应 **nextpas.core.*** facade |
+
+说明：
+
+- `nextpas.core.io.stream_adapter` 把 RTL `TStream` 包进 `IStream`——**仅 core 内部/互操作**；code888 **禁止**在公开 API 或业务路径暴露 RTL `TStream`。  
+- HTTP 响应体：经 **`nextpas.core.http`** 的 body/`IReader` 面，再进 `IStream` 或直接读，**不**经 `Classes`。  
+- 编译器固有 `System` 单元若无法完全剥离，仍以 **不主动 uses RTL 业务 unit** 为纪律；能力一律走 core。
 
 ### 2.3 core 文档入口（改 core 前必读）
 

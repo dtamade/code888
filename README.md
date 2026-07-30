@@ -11,7 +11,7 @@ nextpas.core.* = 唯一底层能力
 **原则（详见 [`AGENTS.md`](AGENTS.md) / design-conventions §0）：**
 
 1. 旗舰标准，不做玩具壳  
-2. 实现只认 **nextpas.core**  
+2. 实现只认 **nextpas.core**（**禁止 FPC RTL**；流用 **`IStream`**，不用 `Classes.TStream`）  
 3. 关键设计对照 **codex · opencode · grok-build** 择优  
 4. **按模块开发**（一模块一边界一门测；Phase 只是验收打包）
 

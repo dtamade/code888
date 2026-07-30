@@ -21,7 +21,8 @@
 |------|------|
 | 入站 | `array of TMessage`、`array of TToolSpec`、`TCompletionOptions` |
 | 出站 | `ILLMCompletion` → 多次 `TStreamDelta` |
-| 禁止 | 公开未解析 HTTP `TStream`；平行 TLLMMessage 权威 |
+| 传输字节（适配器私有） | **`nextpas.core.io.IStream`** / `IReader`（如 `BytesStream`）；**禁止** `Classes.TStream` |
+| 禁止 | 公开未解析 body 当协议；平行 TLLMMessage 权威；**任何 FPC RTL 流类型** |
 
 ### 1.3 适配器义务（充分）
 
@@ -57,7 +58,8 @@ end;
 
 - `NextDelta=False`：正常耗尽（已发 message_end 或等价）。  
 - Cancel：协作取消；随后 error 或 message_end(frCancelled)。  
-- **禁止**把 raw body stream 当作本接口。
+- **禁止**把 raw body 当作本接口。  
+- 适配器内部若需缓冲 HTTP body：用 **`nextpas.core.io.IStream`**（`BytesStream` / `ReadAll` 等），**禁止** `Classes.TStream` / `TStringStream`。
 
 ### 2.3 TLLMProvider
 

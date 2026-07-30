@@ -9,7 +9,9 @@
    code888 要做 **Pascal 界的旗舰级** AI coding agent 运行时（模块化、性能、可扩展、优雅），不是玩具壳。
 
 2. **实现底座唯一**  
-   底层能力 100% 来自 **`nextpas.core.*`**。禁止第二套 http/git/tui、厂商 SDK、直链 libgit2/平台 HTTP。  
+   底层能力 100% 来自 **nextpas.core.**（http / io / json / fs 等 facade）  
+   **禁止**引用 FPC RTL（Classes.TStream、SysUtils、System. 等）作为 app 代码路径；**只** `uses nextpas.core.io.*`、`nextpas.core.json.*` 等 facade。  
+   stream_adapter 存在于 core 内；code888 不得作为公开依赖使用。  
    → [`docs/nextpas-core-bridge.md`](docs/nextpas-core-bridge.md)
 
 3. **设计方法论：多仓对照 · 择优（强制）**  
@@ -47,6 +49,8 @@
 - 无三家对照就定关键产品设计  
 - 把对照仓当编译依赖或抄异语言公开 API  
 - 绕过 core 旁路 IO/网络/git/终端  
+- **uses FPC RTL**（`Classes`/`SysUtils`/`TStream`…）代替 nextpas.core  
+- 公开 API 暴露 RTL `TStream`（应用 **`nextpas.core.io.IStream`** / BytesStream）  
 - 默认公网 LLM 当 CI 门测  
 - 手写第二套 test/bench 框架  
 - **为赶 Phase 同时在多个模块摊半成品**（破坏可扩展/可重构）  

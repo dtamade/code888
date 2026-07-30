@@ -26,7 +26,7 @@
 |------|------|
 | **旗舰产品** | Pascal 界一流 agent（[`../design-conventions.md`](../design-conventions.md) §0.1 · [`../../AGENTS.md`](../../AGENTS.md)） |
 | **按模块开发** | 一次主攻 **一个** registry 模块；先 CONTRACT 再实现再 `tests/<module>`（§1） |
-| **实现底座** | **只** `nextpas.core.*` |
+| **实现底座** | **只** `nextpas.core.*`；**禁止 FPC RTL**（无 `Classes.TStream`/`SysUtils`…；流用 **`nextpas.core.io.IStream`**） |
 | **设计方法** | 关键决策对照 **codex · opencode · grok-build** 择优 |
 | 测试 / 基准 | **只** `nextpas.core.test` / `nextpas.core.bench` |
 | 协议 | **自写**适配器，无厂商 SDK |

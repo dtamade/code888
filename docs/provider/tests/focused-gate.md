@@ -9,7 +9,8 @@
 本门确保：
 
 - `TLLMProvider` / `ILLMCompletion` / Registry 可编译、可 mock
-- **入站** `protocol.TMessage` / `TToolSpec`；**出站** `TStreamDelta`（**禁止**公开 raw HTTP `TStream` 当协议）
+- **入站** `protocol.TMessage` / `TToolSpec`；**出站** `TStreamDelta`（**禁止**公开 raw body 当协议）  
+- **禁止** `uses Classes` / `SysUtils` / RTL `TStream`；字节流仅 **`nextpas.core.io.IStream`**
 - Fake/Replay 与真适配器同一 completion 形状（D22）
 - **Phase2**：OpenAI 兼容 + Claude 在 **mock HTTP** 下可流式（D28）
 - vendor **内**解析 SSE；runtime **不**见 raw SSE
@@ -54,7 +55,8 @@
 
 | 输入 | 预期 |
 |------|------|
-| 公开接口 | `ChatCompletion` 返回 **ILLMCompletion**（或文档等价名），**非**公开 raw body `TStream` |
+| 公开接口 | `ChatCompletion` 返回 **ILLMCompletion**，**非**公开 raw body 流 |
+| uses 审查 | 无 `Classes`/`SysUtils`；无 RTL `TStream`；缓冲用 `nextpas.core.io` |
 | 方法 | `NextDelta` / `Cancel` 存在 |
 | 消息类型 | 参数为 protocol `TMessage` / `TToolSpec`（无平行 TLLMMessage 权威） |
 
