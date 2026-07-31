@@ -62,7 +62,14 @@ begin
   CheckEqual(Ord(sdkMessageEnd), Ord(Acc[1].Kind), 'end');
   CheckEqual(Ord(frStop), Ord(Acc[1].FinishReason), 'stop');
   CheckTrue(Acc[1].HasUsage, 'usage');
+  CheckEqual(Int64(2), Acc[1].Usage.InputTokens, 'prompt');
+  CheckEqual(Int64(3), Acc[1].Usage.OutputTokens, 'completion');
   CheckEqual(Int64(5), Acc[1].Usage.TotalTokens, 'total');
+  { 无 breakdown → 可选字段必须为 0，禁止臆造 }
+  CheckEqual(Int64(0), Acc[1].Usage.CacheReadInputTokens, 'no invent cache');
+  CheckEqual(Int64(0), Acc[1].Usage.CacheWriteInputTokens, 'no invent cache write');
+  CheckEqual(Int64(0), Acc[1].Usage.NonCachedInputTokens, 'no invent noncached');
+  CheckEqual(Int64(0), Acc[1].Usage.ReasoningTokens, 'no invent reasoning');
 end;
 
 procedure TestOpenAISSEParse;
@@ -144,6 +151,7 @@ var
   Body: string;
   Acc: TStreamDeltaArray;
   Err: string;
+  EndD: TStreamDelta;
 begin
   Body :=
     '{"content":[{"type":"text","text":"hello-claude"}],"stop_reason":"end_turn",' +
@@ -152,6 +160,14 @@ begin
   CheckEqual('hello-claude', Acc[0].Text, 'text');
   CheckEqual(Ord(sdkMessageEnd), Ord(Acc[High(Acc)].Kind), 'end');
   CheckEqual(Ord(frStop), Ord(Acc[High(Acc)].FinishReason), 'end_turn→stop');
+  EndD := Acc[High(Acc)];
+  CheckTrue(EndD.HasUsage, 'usage present');
+  CheckEqual(Int64(1), EndD.Usage.NonCachedInputTokens, 'non-cached');
+  CheckEqual(Int64(1), EndD.Usage.InputTokens, 'inclusive=noncached alone');
+  CheckEqual(Int64(2), EndD.Usage.OutputTokens, 'out');
+  CheckEqual(Int64(0), EndD.Usage.CacheReadInputTokens, 'no invent cache read');
+  CheckEqual(Int64(0), EndD.Usage.CacheWriteInputTokens, 'no invent cache write');
+  CheckEqual(Int64(0), EndD.Usage.ReasoningTokens, 'no invent reasoning');
 end;
 
 procedure TestAnthropicSSE;
@@ -945,11 +961,15 @@ begin
 end;
 
 procedure TestOpenAIUsageStreamPending;
-{ usage 可在 finish 后的独立 chunk（include_usage） }
+{ usage 可在 finish 后的独立 chunk（include_usage）；经 ChatCompletion 全路径 }
 var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Acc: specialize TArray<TStreamDelta>;
   Body: string;
-  Acc: TStreamDeltaArray;
-  Err: string;
   EndD: TStreamDelta;
 begin
   Body :=
@@ -958,15 +978,25 @@ begin
     'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":2,' +
     '"total_tokens":13,"prompt_tokens_details":{"cached_tokens":4}}}' + #10#10 +
     'data: [DONE]' + #10#10;
-  CheckTrue(ParseOpenAISSE(Body, Acc, Err), 'sse: ' + Err);
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200, Body, 'text/event-stream');
+  P := TOpenAICompatProvider.Create('gpt-stream-usage');
+  P.SetStream(True);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Acc := DrainCompletion(Comp);
   EndD := Acc[High(Acc)];
   CheckEqual(Ord(sdkMessageEnd), Ord(EndD.Kind), 'end');
-  CheckTrue(EndD.HasUsage, 'usage from trailing chunk');
+  CheckTrue(EndD.HasUsage, 'usage from trailing chunk via ChatCompletion');
   CheckEqual(Int64(11), EndD.Usage.InputTokens, 'in');
   CheckEqual(Int64(2), EndD.Usage.OutputTokens, 'out');
   CheckEqual(Int64(13), EndD.Usage.TotalTokens, 'tot');
   CheckEqual(Int64(4), EndD.Usage.CacheReadInputTokens, 'cached');
   CheckEqual(Int64(7), EndD.Usage.NonCachedInputTokens, 'noncached');
+  CheckTrue(Pos('"stream":true', Mock.LastRequest.Body) > 0, 'outbound stream true');
 end;
 
 procedure TestAnthropicUsageCacheFields;
@@ -1005,11 +1035,15 @@ begin
 end;
 
 procedure TestAnthropicUsageStreamMerge;
-{ message_start usage + message_delta usage 右偏合并 }
+{ message_start + message_delta 右偏合并；经 ChatCompletion(stream) 全路径 }
 var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Acc: specialize TArray<TStreamDelta>;
   Body: string;
-  Acc: TStreamDeltaArray;
-  Err: string;
   EndD: TStreamDelta;
 begin
   Body :=
@@ -1019,21 +1053,37 @@ begin
     'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},' +
     '"usage":{"output_tokens":3}}' + #10#10 +
     'data: {"type":"message_stop"}' + #10#10;
-  CheckTrue(ParseAnthropicSSE(Body, Acc, Err), 'sse: ' + Err);
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200, Body, 'text/event-stream');
+  P := TAnthropicMessagesProvider.Create('claude-stream-usage');
+  P.SetStream(True);
+  P.SetMaxTokens(256);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Acc := DrainCompletion(Comp);
   EndD := Acc[High(Acc)];
-  CheckTrue(EndD.HasUsage, 'merged usage');
+  CheckTrue(EndD.HasUsage, 'merged usage via ChatCompletion');
   CheckEqual(Int64(40), EndD.Usage.NonCachedInputTokens, 'input from start');
   CheckEqual(Int64(10), EndD.Usage.CacheReadInputTokens, 'cache from start');
   CheckEqual(Int64(50), EndD.Usage.InputTokens, 'inclusive');
   CheckEqual(Int64(3), EndD.Usage.OutputTokens, 'output from delta');
+  CheckEqual(Int64(0), EndD.Usage.ReasoningTokens, 'no invent reasoning');
+  CheckTrue(Pos('"stream":true', Mock.LastRequest.Body) > 0, 'outbound stream');
 end;
 
 procedure TestOpenAIMultiIndexToolStream;
-{ 两 index 并行 tool_calls；args 跨 chunk；Fold 得两 tool parts }
+{ 两 index 并行 tool_calls；args 跨 chunk；ChatCompletion+Fold 得两 tool parts }
 var
-  Body: string;
-  Acc: TStreamDeltaArray;
-  Err: string;
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Acc: specialize TArray<TStreamDelta>;
+  Body, Err: string;
   Asst: TMessage;
   Ends, I: Integer;
   IdA, IdB, InA, InB: string;
@@ -1051,7 +1101,16 @@ begin
     '"function":{"arguments":"2}"}}]}}]}' + #10#10 +
     'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}' + #10#10 +
     'data: [DONE]' + #10#10;
-  CheckTrue(ParseOpenAISSE(Body, Acc, Err), 'sse: ' + Err);
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200, Body, 'text/event-stream');
+  P := TOpenAICompatProvider.Create('gpt-multi-idx');
+  P.SetStream(True);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'do both');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Acc := DrainCompletion(Comp);
   Ends := 0;
   IdA := '';
   IdB := '';
