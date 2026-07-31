@@ -92,21 +92,38 @@ begin
     end;
 end;
 
+function ToolResultBodyText(const R: TToolResult): string;
+begin
+  if not R.Ok then
+    Result := R.Error
+  else if R.BodyKind = trbText then
+    Result := R.Text
+  else if R.BodyKind = trbJson then
+  begin
+    Result := string(R.Output);
+    if Result = '' then
+      Result := '{}';
+  end
+  else
+    Result := R.Text;
+end;
+
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AMaxTokens: Integer; AStream: Boolean): string;
 var
   B: IJsonBuilder;
-  I: Integer;
-  SysAcc, Role: string;
+  I, J: Integer;
+  SysAcc, Role, Args, Txt: string;
   MaxT: Integer;
+  WroteBlock: Boolean;
 begin
   if AMaxTokens <= 0 then
     MaxT := CDefaultMaxTokens
   else
     MaxT := AMaxTokens;
   SysAcc := '';
-  B := JsonBuilder(512);
+  B := JsonBuilder(1024);
   B.BeginObject;
   B.Key('model'); B.Str(AModel);
   B.Key('max_tokens'); B.Int(MaxT);
@@ -122,10 +139,11 @@ begin
       SysAcc := SysAcc + MessageTextContent(Messages[I]);
       Continue;
     end;
+    { Anthropic：tool_result 必须在 user content 块；mrTool → role=user }
     case Messages[I].Role of
       mrUser: Role := 'user';
       mrAssistant: Role := 'assistant';
-      mrTool: Role := 'user'; { tool_result 在 user 轮；最小路径当 text }
+      mrTool: Role := 'user';
     else
       Role := 'user';
     end;
@@ -133,10 +151,75 @@ begin
     B.Key('role'); B.Str(Role);
     B.Key('content');
     B.BeginArray;
-    B.BeginObject;
-    B.Key('type'); B.Str('text');
-    B.Key('text'); B.Str(MessageTextContent(Messages[I]));
-    B.EndObject;
+    WroteBlock := False;
+    for J := 0 to High(Messages[I].Parts) do
+    begin
+      case Messages[I].Parts[J].Kind of
+        pkText:
+          begin
+            Txt := Messages[I].Parts[J].Text;
+            if Txt <> '' then
+            begin
+              B.BeginObject;
+              B.Key('type'); B.Str('text');
+              B.Key('text'); B.Str(Txt);
+              B.EndObject;
+              WroteBlock := True;
+            end;
+          end;
+        pkThinking:
+          begin
+            Txt := Messages[I].Parts[J].Text;
+            if Txt <> '' then
+            begin
+              B.BeginObject;
+              B.Key('type'); B.Str('text');
+              B.Key('text'); B.Str(Txt); { thinking 降级为 text 块；完整 thinking 后移 }
+              B.EndObject;
+              WroteBlock := True;
+            end;
+          end;
+        pkToolUse:
+          begin
+            { assistant tool_use content block }
+            B.BeginObject;
+            B.Key('type'); B.Str('tool_use');
+            B.Key('id'); B.Str(Messages[I].Parts[J].ToolUse.Id);
+            B.Key('name'); B.Str(Messages[I].Parts[J].ToolUse.Name);
+            Args := string(Messages[I].Parts[J].ToolUse.Input);
+            if Args = '' then
+              Args := '{}';
+            B.Key('input'); B.RawJson(Args);
+            B.EndObject;
+            WroteBlock := True;
+          end;
+        pkToolResult:
+          begin
+            { user tool_result content block（Messages 原生） }
+            B.BeginObject;
+            B.Key('type'); B.Str('tool_result');
+            B.Key('tool_use_id'); B.Str(Messages[I].Parts[J].ToolResult.Id);
+            B.Key('content'); B.Str(ToolResultBodyText(Messages[I].Parts[J].ToolResult));
+            if not Messages[I].Parts[J].ToolResult.Ok then
+            begin
+              B.Key('is_error'); B.Bool(True);
+            end;
+            B.EndObject;
+            WroteBlock := True;
+          end;
+        pkImage:
+          begin
+            { image 后移；跳过 }
+          end;
+      end;
+    end;
+    if not WroteBlock then
+    begin
+      B.BeginObject;
+      B.Key('type'); B.Str('text');
+      B.Key('text'); B.Str('');
+      B.EndObject;
+    end;
     B.EndArray;
     B.EndObject;
   end;

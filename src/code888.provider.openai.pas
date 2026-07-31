@@ -97,15 +97,45 @@ begin
     end;
 end;
 
+function MessageHasToolUse(const M: TMessage): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(M.Parts) do
+    if M.Parts[I].Kind = pkToolUse then
+      Exit(True);
+end;
+
+function ToolResultContentText(const R: TToolResult): string;
+begin
+  if not R.Ok then
+    Result := R.Error
+  else if R.BodyKind = trbText then
+    Result := R.Text
+  else if R.BodyKind = trbJson then
+  begin
+    Result := string(R.Output);
+    if Result = '' then
+      Result := '{}';
+  end
+  else
+    Result := R.Text;
+end;
+
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean): string;
+{ 对照 opencode openai-chat lowerMessage/lowerToolMessages：
+  - assistant tool-call → tool_calls[]（arguments 为 JSON 字符串）
+  - tool-result → **每条**独立 role=tool + tool_call_id（禁止合并糊成一条） }
 var
   B: IJsonBuilder;
-  I: Integer;
-  Role: string;
+  I, J: Integer;
+  Role, Text, Args: string;
+  EmittedTool: Boolean;
 begin
-  B := JsonBuilder(512);
+  B := JsonBuilder(1024);
   B.BeginObject;
   B.Key('model'); B.Str(AModel);
   B.Key('stream'); B.Bool(AStream);
@@ -119,10 +149,74 @@ begin
       mrSystem: Role := 'system';
       mrTool: Role := 'tool';
     end;
-    B.BeginObject;
-    B.Key('role'); B.Str(Role);
-    B.Key('content'); B.Str(MessageTextContent(Messages[I]));
-    B.EndObject;
+
+    if Messages[I].Role = mrTool then
+    begin
+      { 一条 protocol tool 消息可含多个 result → 拆成多条 wire tool 消息 }
+      EmittedTool := False;
+      for J := 0 to High(Messages[I].Parts) do
+        if Messages[I].Parts[J].Kind = pkToolResult then
+        begin
+          B.BeginObject;
+          B.Key('role'); B.Str('tool');
+          B.Key('tool_call_id'); B.Str(Messages[I].Parts[J].ToolResult.Id);
+          B.Key('content');
+          B.Str(ToolResultContentText(Messages[I].Parts[J].ToolResult));
+          B.EndObject;
+          EmittedTool := True;
+        end;
+      if not EmittedTool then
+      begin
+        { 无 tool_result part 时仍发 role=tool，避免静默丢轮次 }
+        B.BeginObject;
+        B.Key('role'); B.Str('tool');
+        B.Key('tool_call_id'); B.Str('');
+        B.Key('content'); B.Str(MessageTextContent(Messages[I]));
+        B.EndObject;
+      end;
+    end
+    else if MessageHasToolUse(Messages[I]) and (Messages[I].Role = mrAssistant) then
+    begin
+      { assistant：text content + tool_calls[]（原生 wire，非纯文本糊弄） }
+      B.BeginObject;
+      B.Key('role'); B.Str('assistant');
+      Text := MessageTextContent(Messages[I]);
+      if Text <> '' then
+      begin
+        B.Key('content'); B.Str(Text);
+      end
+      else
+      begin
+        B.Key('content'); B.Null;
+      end;
+      B.Key('tool_calls');
+      B.BeginArray;
+      for J := 0 to High(Messages[I].Parts) do
+        if Messages[I].Parts[J].Kind = pkToolUse then
+        begin
+          B.BeginObject;
+          B.Key('id'); B.Str(Messages[I].Parts[J].ToolUse.Id);
+          B.Key('type'); B.Str('function');
+          B.Key('function');
+          B.BeginObject;
+          B.Key('name'); B.Str(Messages[I].Parts[J].ToolUse.Name);
+          Args := string(Messages[I].Parts[J].ToolUse.Input);
+          if Args = '' then
+            Args := '{}';
+          B.Key('arguments'); B.Str(Args); { OpenAI 要求 arguments 为 JSON 字符串 }
+          B.EndObject;
+          B.EndObject;
+        end;
+      B.EndArray;
+      B.EndObject;
+    end
+    else
+    begin
+      B.BeginObject;
+      B.Key('role'); B.Str(Role);
+      B.Key('content'); B.Str(MessageTextContent(Messages[I]));
+      B.EndObject;
+    end;
   end;
   B.EndArray;
   if Length(Tools) > 0 then

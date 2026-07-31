@@ -685,6 +685,228 @@ begin
   ClearProviderRegistry;
 end;
 
+procedure TestOpenAIOutboundMultiTurnTools;
+{ 真实 protocol parts → 原生 tool_calls / tool_call_id，经 mock 记录 body }
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Call: TToolCall;
+  Res: TToolResult;
+  Parts: array of TPart;
+  Comp: ILLMCompletion;
+  Body, Built: string;
+  NToolRoles: Integer;
+  Pos0: Integer;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-tools');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+
+  SetLength(Msgs, 3);
+  Msgs[0] := MakeTextMessage('u1', mrUser, 'what is weather');
+  Call := MakeToolCall('call_w1', 'get_weather', TOwnedJson('{"city":"SF"}'), tsPending);
+  SetLength(Parts, 1);
+  Parts[0] := MakeToolUsePart(Call);
+  Msgs[1] := MakeMessage('a1', mrAssistant, Parts);
+  Res := MakeToolResultOkText('call_w1', 'sunny 72F');
+  SetLength(Parts, 1);
+  Parts[0] := MakeToolResultPart(Res);
+  Msgs[2] := MakeMessage('t1', mrTool, Parts);
+
+  SetLength(Tools, 1);
+  Tools[0] := MakeToolSpec('get_weather', 'weather',
+    TOwnedJson('{"type":"object"}'), pcRead, seNone);
+
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  { 纯 builder 与 RoundTrip 录到的 body 必须同源 }
+  Built := BuildOpenAIChatRequestJSON(Msgs, Tools, 'gpt-tools', False);
+  CheckEqual(Built, Body, 'builder == mock body');
+  CheckTrue(Pos('"tool_calls"', Body) > 0, 'tool_calls field');
+  CheckTrue(Pos('"call_w1"', Body) > 0, 'call id');
+  CheckTrue(Pos('"get_weather"', Body) > 0, 'fn name');
+  CheckTrue(Pos('"tool_call_id"', Body) > 0, 'tool_call_id');
+  CheckTrue(Pos('"role":"tool"', Body) > 0, 'role tool');
+  CheckTrue(Pos('sunny 72F', Body) > 0, 'result content');
+  CheckTrue(Pos('"type":"function"', Body) > 0, 'function type');
+  { arguments 经 B.Str 转义后形如 {\"city\":\"SF\"} }
+  CheckTrue(Pos('city', Body) > 0, 'args city key present');
+  CheckTrue(Pos('SF', Body) > 0, 'args city value');
+  CheckTrue(Pos('"arguments"', Body) > 0, 'arguments string field');
+  CheckTrue(Pos('/chat/completions', Mock.LastRequest.URL) > 0, 'url');
+  { tools 声明上送，PermissionClass 不上送 }
+  CheckTrue(Pos('"tools"', Body) > 0, 'tools array');
+  CheckTrue(Pos('"read"', Body) = 0, 'no permission class on wire');
+  NToolRoles := 0;
+  Pos0 := 1;
+  while Pos0 <= Length(Body) do
+  begin
+    if Copy(Body, Pos0, 13) = '"role":"tool"' then
+    begin
+      Inc(NToolRoles);
+      Inc(Pos0, 13);
+    end
+    else
+      Inc(Pos0);
+  end;
+  CheckEqual(Int64(1), Int64(NToolRoles), 'one tool role message');
+end;
+
+procedure TestOpenAIOutboundParallelToolResults;
+{ 对标 opencode lowerToolMessages：多 tool_result → 多条 role=tool }
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Parts: array of TPart;
+  Comp: ILLMCompletion;
+  Body: string;
+  NToolRoles, Pos0: Integer;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-parallel');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+
+  SetLength(Msgs, 3);
+  Msgs[0] := MakeTextMessage('u1', mrUser, 'two tools');
+  SetLength(Parts, 2);
+  Parts[0] := MakeToolUsePart(
+    MakeToolCall('call_a', 'read_a', TOwnedJson('{"p":"a"}'), tsPending));
+  Parts[1] := MakeToolUsePart(
+    MakeToolCall('call_b', 'read_b', TOwnedJson('{"p":"b"}'), tsPending));
+  Msgs[1] := MakeMessage('a1', mrAssistant, Parts);
+  SetLength(Parts, 2);
+  Parts[0] := MakeToolResultPart(MakeToolResultOkText('call_a', 'A-ok'));
+  Parts[1] := MakeToolResultPart(MakeToolResultOkText('call_b', 'B-ok'));
+  Msgs[2] := MakeMessage('t1', mrTool, Parts);
+
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"call_a"', Body) > 0, 'id a');
+  CheckTrue(Pos('"call_b"', Body) > 0, 'id b');
+  CheckTrue(Pos('A-ok', Body) > 0, 'result a');
+  CheckTrue(Pos('B-ok', Body) > 0, 'result b');
+  NToolRoles := 0;
+  Pos0 := 1;
+  while Pos0 <= Length(Body) do
+  begin
+    if Copy(Body, Pos0, 13) = '"role":"tool"' then
+    begin
+      Inc(NToolRoles);
+      Inc(Pos0, 13);
+    end
+    else
+      Inc(Pos0);
+  end;
+  CheckEqual(Int64(2), Int64(NToolRoles), 'two separate tool messages');
+  CheckTrue(Pos('"tool_call_id":"call_a"', Body) > 0, 'tool_call_id a');
+  CheckTrue(Pos('"tool_call_id":"call_b"', Body) > 0, 'tool_call_id b');
+end;
+
+procedure TestAnthropicOutboundMultiTurnTools;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Call: TToolCall;
+  Res: TToolResult;
+  Parts: array of TPart;
+  Comp: ILLMCompletion;
+  Body, Built: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-tools');
+  P.SetStream(False);
+  P.SetMaxTokens(1024);
+  P.SetTransport(Mock);
+
+  SetLength(Msgs, 3);
+  Msgs[0] := MakeTextMessage('u1', mrUser, 'weather please');
+  Call := MakeToolCall('toolu_99', 'get_weather', TOwnedJson('{"city":"NYC"}'), tsPending);
+  SetLength(Parts, 1);
+  Parts[0] := MakeToolUsePart(Call);
+  Msgs[1] := MakeMessage('a1', mrAssistant, Parts);
+  Res := MakeToolResultOkText('toolu_99', 'rain 55F');
+  SetLength(Parts, 1);
+  Parts[0] := MakeToolResultPart(Res);
+  Msgs[2] := MakeMessage('t1', mrTool, Parts);
+
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  Built := BuildAnthropicMessagesRequestJSON(Msgs, Tools, 'claude-tools', 1024, False);
+  CheckEqual(Built, Body, 'builder == mock body');
+  CheckTrue(Pos('"type":"tool_use"', Body) > 0, 'tool_use block');
+  CheckTrue(Pos('"toolu_99"', Body) > 0, 'tool use id');
+  CheckTrue(Pos('"get_weather"', Body) > 0, 'name');
+  CheckTrue(Pos('"type":"tool_result"', Body) > 0, 'tool_result block');
+  CheckTrue(Pos('"tool_use_id"', Body) > 0, 'tool_use_id field');
+  CheckTrue(Pos('"tool_use_id":"toolu_99"', Body) > 0, 'tool_use_id value');
+  CheckTrue(Pos('rain 55F', Body) > 0, 'result text');
+  CheckTrue(Pos('"max_tokens":1024', Body) > 0, 'max_tokens');
+  CheckTrue(Pos('/v1/messages', Mock.LastRequest.URL) > 0, 'url');
+  { mrTool 映射为 user + tool_result，不是纯文本糊弄 }
+  CheckTrue(Pos('"role":"user"', Body) > 0, 'user roles present');
+  CheckTrue(Pos('"role":"tool"', Body) = 0, 'no openai-style tool role');
+  CheckTrue(Pos('"city"', Body) > 0, 'input city');
+  CheckTrue(Pos('NYC', Body) > 0, 'input NYC');
+end;
+
+procedure TestAnthropicOutboundToolResultError;
+{ is_error=true 上送失败 tool_result（对标 opencode lower tool result） }
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Parts: array of TPart;
+  Comp: ILLMCompletion;
+  Body: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"sorry"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-err');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+
+  SetLength(Msgs, 3);
+  Msgs[0] := MakeTextMessage('u1', mrUser, 'run');
+  SetLength(Parts, 1);
+  Parts[0] := MakeToolUsePart(
+    MakeToolCall('toolu_e', 'boom', TOwnedJson('{}'), tsPending));
+  Msgs[1] := MakeMessage('a1', mrAssistant, Parts);
+  SetLength(Parts, 1);
+  Parts[0] := MakeToolResultPart(
+    MakeToolResultError('toolu_e', esExecuting, 'disk full'));
+  Msgs[2] := MakeMessage('t1', mrTool, Parts);
+
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"type":"tool_result"', Body) > 0, 'tool_result');
+  CheckTrue(Pos('"is_error":true', Body) > 0, 'is_error true');
+  CheckTrue(Pos('"tool_use_id":"toolu_e"', Body) > 0, 'id');
+  CheckTrue(Pos('disk full', Body) > 0, 'error text');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -710,6 +932,10 @@ begin
   T.Test('Anthropic tool_use stream no exec', @TestAnthropicToolUseStreamNoExec);
   T.Test('OpenAI non-stream tool_use', @TestOpenAINonStreamToolUse);
   T.Test('Replay provider zero-net', @TestReplayProvider);
+  T.Test('OpenAI outbound multi-turn tools', @TestOpenAIOutboundMultiTurnTools);
+  T.Test('OpenAI outbound parallel tool results', @TestOpenAIOutboundParallelToolResults);
+  T.Test('Anthropic outbound multi-turn tools', @TestAnthropicOutboundMultiTurnTools);
+  T.Test('Anthropic outbound tool_result is_error', @TestAnthropicOutboundToolResultError);
   if not T.Run then
     Halt(1);
 end.

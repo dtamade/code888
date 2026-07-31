@@ -1,6 +1,6 @@
 # code888 Phase 2 — 真 Provider（mock 流式 · 窄 DoD）
 
-> **状态：增量实现中（2026-07-31）** — mock 双协议 **解析 + 注册 + runtime 一轮** 已绿；**core.http 真出站** 未接线。  
+> **状态：DONE（D28 · 2026-07-31）** — 双协议 mock + `ILLMTransport` + `IHttpTransport` 包装 + idle/Cancel + **多轮 tool 出站原生 wire**；真公网 socket 仍非默认 CI。  
 > 上游：[`ROADMAP.md`](./ROADMAP.md) · D18 / D22 / D28 · [`vendor-protocols.md`](./vendor-protocols.md)  
 > 契约：[`../provider/CONTRACT.md`](../provider/CONTRACT.md) · [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md)  
 > 门测：`make test-provider` / `make test-phase2`
@@ -102,9 +102,10 @@ make test-phase2          # 规划名
 
 - [x] openai_compat 流式+非流式 **经 ILLMTransport** 绿  
 - [x] anthropic_messages 流式+非流式 **经 ILLMTransport** 绿  
-- [x] runtime 零 core.http；无公网默认 CI（`make test-provider` 23）  
+- [x] runtime 零 core.http；无公网默认 CI（`make test-provider` **27**）  
 - [x] Mock transport 记录 outbound；401/429；Cancel；**stream idle**  
-- [x] 双厂商 tool_use 流 + OpenAI 非流 tool_calls（不执行）  
+- [x] 双厂商 tool_use 入站流 + OpenAI 非流 tool_calls（不执行）  
+- [x] **多轮 tool 出站原生 wire**（OpenAI `tool_calls`+`tool_call_id`；Anthropic `tool_use`+`tool_result`/`tool_use_id`/`is_error`；并行 result 拆条）  
 - [x] **THttpLLMTransport** 包装 core `IHttpTransport`（canned 门测无公网）  
 - [x] Replay 零网注册  
 - [ ] vendor-protocols §4 勾选（文档登记可选）  
@@ -118,8 +119,8 @@ make test-phase2          # 规划名
 | `code888.provider.transport` | `ILLMTransport` / Mock / Scripted / IdleGuard |
 | `code888.provider.http` | `THttpLLMTransport` + `TCannedCoreHttpTransport` |
 | `code888.provider.sse` | SSE `data:` 帧解析 |
-| `code888.provider.openai` | Chat Completions build→transport→parse（tool_calls 桶） |
-| `code888.provider.anthropic` | Messages build→transport→parse（tool_use 流） |
+| `code888.provider.openai` | Chat Completions build→transport→parse（入站 tool 桶 + **出站 multi-turn tool wire**） |
+| `code888.provider.anthropic` | Messages build→transport→parse（tool_use 流 + **出站 tool_use/tool_result**） |
 | `code888.provider.replay` | 预录 StreamDelta 重放 |
 | `code888.provider` | `ELLMError` / `TBufferedCompletion`+Cancel / 401·429 |
 

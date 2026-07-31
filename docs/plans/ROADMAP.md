@@ -13,13 +13,14 @@
 产品里程碑：Phase 表（§2）= 若干「模块增量」的验收打包，不是跨模块撒代码
 
 现在（代码骨架）：
-  protocol / session / provider.fake / runtime / cli — P1 竖切已通
-  其余模块 — 仅文档 CONTRACT
+  protocol / session / provider（D28 双协议+多轮 tool wire）/ runtime / cli — P1+P2 竖切已通
+  其余模块 — 仅文档 CONTRACT 或 QUEUED
 
 下一刀（模块）：
-  ① protocol — DONE（D20 + FoldStreamDeltas 主路径）
-  ② session — DONE（D19 events.jsonl + Budget/Load/List + make test-session）
-  ③ provider mock 双协议（原 phase2）← **NOW**
+  ① protocol — DONE
+  ② session — DONE
+  ③ provider — DONE（D28；含多轮 tool 出站原生 wire）
+  ④ workspace/permission ← **NOW**
 ```
 
 | 原则 | 落地 |
@@ -59,7 +60,7 @@
 |----|------|------|----------------------|------------|
 | **M1** | `protocol` | **DONE** | D20 旗舰收口：类型+纯函数 API+编解码+门测绿；零 IO；禁双轨 tools | 地基 |
 | **M2** | `session` | **DONE** | D19 旗舰：Sync、Compact 链 fold、meta/title、OpenOrCreate、CLI `-r/-c/-s`、Cancel Event | ≈ phase1x |
-| **M3** | `provider` | **DONE（D28）** | Fake/Replay + 双协议 + **IHttpTransport 包装** + idle/Cancel + tool_use；无公网默认 CI | ≈ phase2 |
+| **M3** | `provider` | **DONE（D28）** | Fake/Replay + 双协议 + HTTP 包装 + idle/Cancel + 入站 tool_use + **多轮 tool 出站原生 wire**；无公网默认 CI | ≈ phase2 |
 | **M4** | `workspace/permission` | QUEUED | Decide 只看 class；无 IO | tools 前置 |
 | **M5** | `workspace/git` | QUEUED | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `tools` | QUEUED | D25 最小目录语义实现 | ≈ phase3 |
@@ -125,7 +126,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ## 4. 推荐下一刀（现在）
 
 ```text
-M1 DONE → M2 DONE → M3 provider mock 双协议（进行中：解析+注册绿；HTTP 出站下一步）
+M1 DONE → M2 DONE → M3 provider DONE（D28）→ **下一刀 M4** workspace/permission
 ```
 
 | 步 | 模块 | 做什么 | 成功标准 |
@@ -133,7 +134,7 @@ M1 DONE → M2 DONE → M3 provider mock 双协议（进行中：解析+注册�
 | **1** | **protocol** | ✅ 类型+Make/Validate/Codec/派生；`make test-protocol` | 36 测绿（P0/P1+mock 全回合）；无 IO；无 Message.tools；Role 闭集 |
 | **2** | **session** | ✅ RecordMessage/bind/hidden/delete/ListRecent/fold；`make test-session` | 36 测绿；无 SysUtils |
 | **3** | **cli**（薄） | `-r`/`-c`/`-s` 接到 session | 退出码 D23 0/1/2 |
-| **4** | **provider** | ✅ HTTP 包装 + idle + dual tool_use + Replay；`make test-provider` | 23 测绿；无公网 |
+| **4** | **provider** | ✅ HTTP 包装 + idle + dual tool_use + **多轮 tool 出站** + Replay；`make test-provider` | **27** 测绿；无公网 |
 
 ---
 
