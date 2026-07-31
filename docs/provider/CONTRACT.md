@@ -168,6 +168,8 @@ Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默�
 | **多轮 tool 出站** | Responses `function_call`/`output` | **openai-chat lowerToolMessages**（每 result 一条 `role=tool`）；**anthropic** `tool_use`/`tool_result`+`tool_use_id` | ConversationItem tool_calls | **protocol parts → 原生 wire**（OpenAI `tool_calls[]`+`tool_call_id` 拆条；Anthropic content 块 + `is_error`） | 借 opencode 拆条/块形状；**拒**把 tool 糊成纯 text；**拒**执行工具 |
 | **Usage 保真** | 流末 usage | **mapUsage**（OA cached/reasoning；Anthropic non-cached+cache_*+merge） | sampling usage | **MapOpenAIUsage / MapAnthropicUsage** 填 `message_end`；缺 breakdown **不臆造** | 借 opencode 字段语义；拒假总数 |
 | **多 index tool 流** | — | tool-stream index 桶 | ToolCallDelta index | **OpenAI buckets 多 index** + Fold **OpenTools[] 并行** | 借 index 键；拒单 index 演戏 |
+| **生成 Options** | 请求字段 | generation maxTokens/temperature | sampling params | **`TCompletionOptions` + ChatCompletionOpts**；哨兵 `CTempUnset` 不上送 temperature；Anthropic 必填 max_tokens | 借 opencode generation；拒臆造温度 |
+| **thinking/reasoning** | — | reasoning_content / thinking 块 | — | OA **reasoning_content→thinking_delta**；Anthropic 出站 **type:thinking** | 借 opencode 块形状；拒 text 糊弄 thinking |
 | 注册 | 配置 | 弱全局 | 配置 | **显式 Registry** | — |
 | 错误 | status 映射 | provider error | — | **401→unauthorized / 429→rate_limited** | 借分层 |
 | 非目标 | — | 不做 session | — | **同；无公网默认 CI** | — |

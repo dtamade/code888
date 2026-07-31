@@ -43,7 +43,7 @@ Anthropic **不**在 messages 里放 system（已抽到顶层）。
 | Part | Anthropic block |
 |------|-----------------|
 | pkText | `{ "type":"text", "text":"..." }` |
-| pkThinking | `{ "type":"thinking", "thinking":"..." }`（若 API 版本支持；否则策略：降级为 text 前缀或错误——**实现须选一并测**） |
+| pkThinking | `{ "type":"thinking", "thinking":"..." }`（**已实现原生块**；signature / budget 产品面后移） |
 | pkImage | image source base64/url 块 |
 | pkToolUse | `{ "type":"tool_use", "id", "name", "input":{} }` |
 | pkToolResult | `{ "type":"tool_result", "tool_use_id", "content":... }` |

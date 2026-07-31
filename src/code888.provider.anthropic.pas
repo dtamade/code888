@@ -29,12 +29,14 @@ type
     FModel: string;
     FStream: Boolean;
     FMaxTokens: Integer;
+    FTemperature: Double;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
     function MessagesURL: string;
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
+    function EffectiveOptions(const Options: TCompletionOptions): TCompletionOptions;
   public
     constructor Create(const AModel: string = 'claude-sonnet-4-20250514');
     procedure SetAPIKey(const Key: string);
@@ -42,11 +44,16 @@ type
     procedure SetModel(const AModel: string);
     procedure SetStream(AStream: Boolean);
     procedure SetMaxTokens(AMax: Integer);
+    procedure SetTemperature(ATemp: Double);
+    procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
     procedure ClearScriptedResponse;
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
+    function ChatCompletionOpts(const Messages: array of TMessage;
+      const Tools: array of TToolSpec;
+      const Options: TCompletionOptions): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
     property LastRequestJSON: string read FLastRequestJSON;
     property LastRequest: TLLMHttpRequest read FLastRequest;
@@ -54,12 +61,15 @@ type
     property BaseURL: string read FBaseURL;
     property Model: string read FModel;
     property Stream: Boolean read FStream;
+    property MaxTokens: Integer read FMaxTokens;
+    property Temperature: Double read FTemperature;
     property Transport: ILLMTransport read FTransport;
   end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
-  AMaxTokens: Integer; AStream: Boolean): string;
+  AMaxTokens: Integer; AStream: Boolean;
+  ATemperature: Double = CTempUnset): string;
 function ParseAnthropicNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseAnthropicSSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -110,7 +120,7 @@ end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
-  AMaxTokens: Integer; AStream: Boolean): string;
+  AMaxTokens: Integer; AStream: Boolean; ATemperature: Double): string;
 var
   B: IJsonBuilder;
   I, J: Integer;
@@ -126,8 +136,12 @@ begin
   B := JsonBuilder(1024);
   B.BeginObject;
   B.Key('model'); B.Str(AModel);
-  B.Key('max_tokens'); B.Int(MaxT);
+  B.Key('max_tokens'); B.Int(MaxT); { Anthropic 必填 }
   B.Key('stream'); B.Bool(AStream);
+  if TemperatureIsSet(ATemperature) then
+  begin
+    B.Key('temperature'); B.Float(ATemperature);
+  end;
   B.Key('messages');
   B.BeginArray;
   for I := 0 to High(Messages) do
@@ -169,12 +183,13 @@ begin
           end;
         pkThinking:
           begin
+            { 原生 thinking 块（对标 opencode anthropic-messages）；签名/budget 产品面后移 }
             Txt := Messages[I].Parts[J].Text;
             if Txt <> '' then
             begin
               B.BeginObject;
-              B.Key('type'); B.Str('text');
-              B.Key('text'); B.Str(Txt); { thinking 降级为 text 块；完整 thinking 后移 }
+              B.Key('type'); B.Str('thinking');
+              B.Key('thinking'); B.Str(Txt);
               B.EndObject;
               WroteBlock := True;
             end;
@@ -657,6 +672,7 @@ begin
   FBaseURL := 'https://api.anthropic.com';
   FStream := False;
   FMaxTokens := CDefaultMaxTokens;
+  FTemperature := CTempUnset;
   FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
@@ -685,7 +701,39 @@ end;
 
 procedure TAnthropicMessagesProvider.SetMaxTokens(AMax: Integer);
 begin
-  FMaxTokens := AMax;
+  if AMax <= 0 then
+    FMaxTokens := CDefaultMaxTokens
+  else
+    FMaxTokens := AMax;
+end;
+
+procedure TAnthropicMessagesProvider.SetTemperature(ATemp: Double);
+begin
+  FTemperature := ATemp;
+end;
+
+procedure TAnthropicMessagesProvider.SetCompletionOptions(
+  const Options: TCompletionOptions);
+begin
+  if Options.Model <> '' then
+    FModel := Options.Model;
+  FTemperature := Options.Temperature;
+  if Options.MaxTokens > 0 then
+    FMaxTokens := Options.MaxTokens;
+end;
+
+function TAnthropicMessagesProvider.EffectiveOptions(
+  const Options: TCompletionOptions): TCompletionOptions;
+begin
+  Result := Options;
+  if Result.Model = '' then
+    Result.Model := FModel;
+  if not TemperatureIsSet(Result.Temperature) then
+    Result.Temperature := FTemperature;
+  if Result.MaxTokens <= 0 then
+    Result.MaxTokens := FMaxTokens;
+  if Result.MaxTokens <= 0 then
+    Result.MaxTokens := CDefaultMaxTokens;
 end;
 
 procedure TAnthropicMessagesProvider.SetTransport(const ATransport: ILLMTransport);
@@ -731,7 +779,7 @@ begin
   Result.URL := MessagesURL;
   Result.ContentType := 'application/json';
   Result.Body := BuildAnthropicMessagesRequestJSON(Messages, Tools, FModel,
-    FMaxTokens, FStream);
+    FMaxTokens, FStream, FTemperature);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'x-api-key', FAPIKey);
@@ -742,28 +790,53 @@ end;
 function TAnthropicMessagesProvider.ChatCompletion(
   const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
+end;
+
+function TAnthropicMessagesProvider.ChatCompletionOpts(
+  const Messages: array of TMessage;
+  const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion;
 var
   Acc: TStreamDeltaArray;
   Err: string;
   Ok: Boolean;
   Req: TLLMHttpRequest;
   Resp: TLLMHttpResponse;
+  Eff: TCompletionOptions;
+  SavedModel: string;
+  SavedTemp: Double;
+  SavedMax: Integer;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
       'anthropic_messages: no transport; SetTransport or SetScriptedResponse');
-  Req := BuildOutbound(Messages, Tools);
-  FLastRequest := Req;
-  Resp := FTransport.RoundTrip(Req);
-  if Resp.Status <> 200 then
-    raise MapHttpStatusToLLMError(Resp.Status, Resp.Body);
-  if FStream then
-    Ok := ParseAnthropicSSE(Resp.Body, Acc, Err)
-  else
-    Ok := ParseAnthropicNonStream(Resp.Body, Acc, Err);
-  if not Ok then
-    raise ELLMError.CreateEx(lecProtocolMalformed, Err);
-  Result := TBufferedCompletion.Create(Acc);
+  Eff := EffectiveOptions(Options);
+  SavedModel := FModel;
+  SavedTemp := FTemperature;
+  SavedMax := FMaxTokens;
+  FModel := Eff.Model;
+  FTemperature := Eff.Temperature;
+  FMaxTokens := Eff.MaxTokens;
+  try
+    Req := BuildOutbound(Messages, Tools);
+    FLastRequest := Req;
+    Resp := FTransport.RoundTrip(Req);
+    if Resp.Status <> 200 then
+      raise MapHttpStatusToLLMError(Resp.Status, Resp.Body);
+    if FStream then
+      Ok := ParseAnthropicSSE(Resp.Body, Acc, Err)
+    else
+      Ok := ParseAnthropicNonStream(Resp.Body, Acc, Err);
+    if not Ok then
+      raise ELLMError.CreateEx(lecProtocolMalformed, Err);
+    Result := TBufferedCompletion.Create(Acc);
+  finally
+    FModel := SavedModel;
+    FTemperature := SavedTemp;
+    FMaxTokens := SavedMax;
+  end;
 end;
 
 function TAnthropicMessagesProvider.GetModels: specialize TArray<TLLMModel>;

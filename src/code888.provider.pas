@@ -20,6 +20,13 @@ type
     DisplayName: string;
   end;
 
+  { 单次生成控制（CONTRACT §2.1）。Temperature 哨兵 = CTempUnset 表示不上送。 }
+  TCompletionOptions = record
+    Model: string;
+    Temperature: Double;
+    MaxTokens: Integer; { 0 = 默认；Anthropic 适配器可强制默认 max_tokens }
+  end;
+
   { LLM 语义错误（映射 401/429/协议坏帧等；非传输层） }
   TLLMErrorCode = (
     lecUnauthorized,
@@ -49,6 +56,7 @@ type
     ['{A7C88801-0D22-4F18-9B01-C0DE888F0001}']
     procedure SetAPIKey(const Key: string);
     procedure SetBaseURL(const URL: string);
+    { 两参保持兼容；实现侧可用实例默认 Options（SetModel/SetTemperature…） }
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
@@ -69,6 +77,14 @@ type
     procedure Cancel;
   end;
 
+const
+  { Temperature 未设置哨兵：不上送 temperature 字段（勿臆造 0/1） }
+  CTempUnset = -1.0;
+
+function DefaultCompletionOptions: TCompletionOptions;
+function CompletionOptions(const AModel: string; ATemperature: Double;
+  AMaxTokens: Integer): TCompletionOptions;
+function TemperatureIsSet(ATemperature: Double): Boolean;
 function EmptyStreamDelta: TStreamDelta;
 function LLMErrorCodeToStr(C: TLLMErrorCode): string;
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError;
@@ -94,6 +110,27 @@ constructor ELLMError.CreateEx(ACode: TLLMErrorCode; const AMsg: string);
 begin
   inherited Create(AMsg);
   FCode := ACode;
+end;
+
+function DefaultCompletionOptions: TCompletionOptions;
+begin
+  Result.Model := '';
+  Result.Temperature := CTempUnset;
+  Result.MaxTokens := 0;
+end;
+
+function CompletionOptions(const AModel: string; ATemperature: Double;
+  AMaxTokens: Integer): TCompletionOptions;
+begin
+  Result.Model := AModel;
+  Result.Temperature := ATemperature;
+  Result.MaxTokens := AMaxTokens;
+end;
+
+function TemperatureIsSet(ATemperature: Double): Boolean;
+begin
+  { 哨兵或 NaN 视为未设置；合法温度通常 ≥ 0 }
+  Result := ATemperature >= 0.0;
 end;
 
 function EmptyStreamDelta: TStreamDelta;

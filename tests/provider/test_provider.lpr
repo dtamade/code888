@@ -1255,6 +1255,224 @@ begin
   CheckTrue(Ver <> '', 'anthropic-version present');
 end;
 
+procedure TestOpenAIGenerationOptionsWire;
+{ model + temperature + max_tokens 上送；经 ChatCompletionOpts }
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+  Opts: TCompletionOptions;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-default');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Opts := CompletionOptions('gpt-opts', 0.7, 128);
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"model":"gpt-opts"', Body) > 0, 'model');
+  CheckTrue(Pos('"temperature"', Body) > 0, 'temperature key');
+  CheckTrue(Pos('0.7', Body) > 0, 'temperature value');
+  CheckTrue(Pos('"max_tokens":128', Body) > 0, 'max_tokens');
+end;
+
+procedure TestOpenAIOptionsUnsetOmitsTemp;
+{ 哨兵 Temperature 不上送 temperature 字段 }
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-bare');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  { 不 SetTemperature → CTempUnset }
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"model":"gpt-bare"', Body) > 0, 'model');
+  CheckTrue(Pos('"temperature"', Body) = 0, 'no invent temperature');
+  CheckTrue(Pos('"max_tokens"', Body) = 0, 'no invent max_tokens');
+end;
+
+procedure TestAnthropicGenerationOptionsWire;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+  Opts: TCompletionOptions;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-default');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Opts := CompletionOptions('claude-opts', 0.5, 256);
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"model":"claude-opts"', Body) > 0, 'model');
+  CheckTrue(Pos('"max_tokens":256', Body) > 0, 'max_tokens required');
+  CheckTrue(Pos('"temperature"', Body) > 0, 'temperature');
+  CheckTrue(Pos('0.5', Body) > 0, 'temp val');
+  { 默认路径仍有 max_tokens }
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-def');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"max_tokens":', Body) > 0, 'default max_tokens always present');
+  CheckTrue(Pos('"temperature"', Body) = 0, 'no invent temp on default');
+end;
+
+procedure TestOpenAIReasoningContentNonStream;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Acc: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
+  I: Integer;
+  ThinkN, TextN: Integer;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant",' +
+    '"reasoning_content":"let me think","content":"answer"},' +
+    '"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-reason');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'q');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Acc := DrainCompletion(Comp);
+  ThinkN := 0;
+  TextN := 0;
+  for I := 0 to High(Acc) do
+  begin
+    if Acc[I].Kind = sdkThinkingDelta then
+    begin
+      Inc(ThinkN);
+      CheckEqual('let me think', Acc[I].Text, 'thinking text');
+    end;
+    if Acc[I].Kind = sdkTextDelta then
+    begin
+      Inc(TextN);
+      CheckEqual('answer', Acc[I].Text, 'text');
+    end;
+  end;
+  CheckEqual(Int64(1), Int64(ThinkN), 'one thinking');
+  CheckEqual(Int64(1), Int64(TextN), 'one text');
+  { thinking 先于 text }
+  CheckTrue(Acc[0].Kind = sdkThinkingDelta, 'thinking first');
+  CheckTrue(FoldStreamDeltas(Acc, 'r', Asst, Err), 'fold: ' + Err);
+  CheckTrue(Length(Asst.Parts) >= 2, 'parts');
+  CheckEqual(Ord(pkThinking), Ord(Asst.Parts[0].Kind), 'fold thinking part');
+  CheckEqual('let me think', Asst.Parts[0].Text, 'fold think text');
+end;
+
+procedure TestOpenAIReasoningContentStream;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Acc: specialize TArray<TStreamDelta>;
+  Body: string;
+  ThinkAcc: string;
+  I: Integer;
+begin
+  Body :=
+    'data: {"choices":[{"delta":{"reasoning_content":"step-"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"reasoning_content":"one"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}' + #10#10 +
+    'data: [DONE]' + #10#10;
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200, Body, 'text/event-stream');
+  P := TOpenAICompatProvider.Create('gpt-rs');
+  P.SetStream(True);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'q');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Acc := DrainCompletion(Comp);
+  ThinkAcc := '';
+  for I := 0 to High(Acc) do
+    if Acc[I].Kind = sdkThinkingDelta then
+      ThinkAcc := ThinkAcc + Acc[I].Text;
+  CheckEqual('step-one', ThinkAcc, 'stream reasoning joined');
+end;
+
+procedure TestAnthropicOutboundThinkingBlock;
+{ pkThinking → type:thinking 原生块，非 text 糊弄 }
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Parts: array of TPart;
+  Comp: ILLMCompletion;
+  Body: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-think');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Parts, 2);
+  Parts[0] := MakeThinkingPart('internal plan');
+  Parts[1] := MakeTextPart('visible');
+  SetLength(Msgs, 2);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'q');
+  Msgs[1] := MakeMessage('a', mrAssistant, Parts);
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"type":"thinking"', Body) > 0, 'thinking block type');
+  CheckTrue(Pos('"thinking":"internal plan"', Body) > 0, 'thinking text');
+  CheckTrue(Pos('"type":"text"', Body) > 0, 'text still present');
+  CheckTrue(Pos('visible', Body) > 0, 'visible text');
+  { 不得把 thinking 仅糊成 text 而无 thinking 类型 }
+  CheckTrue(Pos('"thinking"', Body) > 0, 'thinking key');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -1292,6 +1510,12 @@ begin
   T.Test('400 context overflow', @TestContextOverflow400);
   T.Test('Protocol malformed body', @TestProtocolMalformedBody);
   T.Test('Auth headers recorded', @TestAuthHeadersRecorded);
+  T.Test('OpenAI generation options wire', @TestOpenAIGenerationOptionsWire);
+  T.Test('OpenAI options unset omits temperature', @TestOpenAIOptionsUnsetOmitsTemp);
+  T.Test('Anthropic generation options wire', @TestAnthropicGenerationOptionsWire);
+  T.Test('OpenAI reasoning_content non-stream', @TestOpenAIReasoningContentNonStream);
+  T.Test('OpenAI reasoning_content stream', @TestOpenAIReasoningContentStream);
+  T.Test('Anthropic outbound thinking block', @TestAnthropicOutboundThinkingBlock);
   if not T.Run then
     Halt(1);
 end.

@@ -16,10 +16,10 @@
 
 | wire 字段 | 来源 |
 |-----------|------|
-| `model` | `TCompletionOptions.Model` |
+| `model` | `TCompletionOptions.Model`（或实例 SetModel） |
 | `stream` | 实现选择；流式路径 true |
-| `temperature` | Options；缺省则省略 |
-| `max_tokens` | Options.MaxTokens；0 则省略 |
+| `temperature` | Options.Temperature；**`CTempUnset`（&lt;0）则省略**，勿臆造 |
+| `max_tokens` | Options.MaxTokens；**0 则省略** |
 | `tools` | 由 `TToolSpec[]` 映射（见下） |
 | `messages` | 由 `TMessage[]` 映射 |
 
@@ -28,7 +28,7 @@
 | protocol | wire |
 |----------|------|
 | `Role=user` + parts text/image | `role:user`，`content` 为 string 或 content parts 数组 |
-| `Role=assistant` + text/thinking/tool_use | `role:assistant`；text→content；thinking→`reasoning_content`（若网关支持）或并入 content 前缀策略（**适配器须文档化所选**）；tool_use→`tool_calls[]` |
+| `Role=assistant` + text/thinking/tool_use | `role:assistant`；text→content；**thinking→`reasoning_content`**（已实现）；tool_use→`tool_calls[]` |
 | `Role=tool` + tool_result | `role:tool`，`tool_call_id`=Result.Id，`content`=结果文本/JSON 串 |
 | `Role=system` + text | `role:system`，`content` 文本 |
 
@@ -74,7 +74,7 @@
 | delta 字段 | StreamDelta |
 |------------|-------------|
 | `content` 非空 | `text_delta`（Text=片段；BlockId 可固定 `"0"` 或空） |
-| `reasoning_content` 非空 | `thinking_delta` |
+| `reasoning_content` 非空 | **`thinking_delta`**（先于 content；非流式 message 同） |
 | `tool_calls[]` | 见 §3.3 |
 | `role` | 忽略（已由 Turn 约定 assistant） |
 

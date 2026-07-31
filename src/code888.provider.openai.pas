@@ -28,24 +28,33 @@ type
     FBaseURL: string;
     FModel: string;
     FStream: Boolean;
+    FTemperature: Double;
+    FMaxTokens: Integer;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
     function ChatURL: string;
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
+    function EffectiveOptions(const Options: TCompletionOptions): TCompletionOptions;
   public
     constructor Create(const AModel: string = 'gpt-4o-mini');
     procedure SetAPIKey(const Key: string);
     procedure SetBaseURL(const URL: string);
     procedure SetModel(const AModel: string);
     procedure SetStream(AStream: Boolean);
+    procedure SetTemperature(ATemp: Double);
+    procedure SetMaxTokens(AMax: Integer);
+    procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
     { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
     procedure ClearScriptedResponse;
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
+    function ChatCompletionOpts(const Messages: array of TMessage;
+      const Tools: array of TToolSpec;
+      const Options: TCompletionOptions): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
     property LastRequestJSON: string read FLastRequestJSON;
     property LastRequest: TLLMHttpRequest read FLastRequest;
@@ -53,12 +62,15 @@ type
     property BaseURL: string read FBaseURL;
     property Model: string read FModel;
     property Stream: Boolean read FStream;
+    property Temperature: Double read FTemperature;
+    property MaxTokens: Integer read FMaxTokens;
     property Transport: ILLMTransport read FTransport;
   end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
-  AStream: Boolean): string;
+  AStream: Boolean; ATemperature: Double = CTempUnset;
+  AMaxTokens: Integer = 0): string;
 function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -125,20 +137,29 @@ end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
-  AStream: Boolean): string;
-{ 对照 opencode openai-chat lowerMessage/lowerToolMessages：
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer): string;
+{ 对照 opencode openai-chat lowerMessage/lowerToolMessages + generation：
   - assistant tool-call → tool_calls[]（arguments 为 JSON 字符串）
-  - tool-result → **每条**独立 role=tool + tool_call_id（禁止合并糊成一条） }
+  - tool-result → **每条**独立 role=tool + tool_call_id（禁止合并糊成一条）
+  - temperature / max_tokens 仅在设置时上送（哨兵不上送） }
 var
   B: IJsonBuilder;
   I, J: Integer;
-  Role, Text, Args: string;
+  Role, Text, Args, Think: string;
   EmittedTool: Boolean;
 begin
   B := JsonBuilder(1024);
   B.BeginObject;
   B.Key('model'); B.Str(AModel);
   B.Key('stream'); B.Bool(AStream);
+  if TemperatureIsSet(ATemperature) then
+  begin
+    B.Key('temperature'); B.Float(ATemperature);
+  end;
+  if AMaxTokens > 0 then
+  begin
+    B.Key('max_tokens'); B.Int(AMaxTokens);
+  end;
   B.Key('messages');
   B.BeginArray;
   for I := 0 to High(Messages) do
@@ -189,6 +210,19 @@ begin
       begin
         B.Key('content'); B.Null;
       end;
+      { pkThinking → reasoning_content（兼容网关；无则省略） }
+      Think := '';
+      for J := 0 to High(Messages[I].Parts) do
+        if Messages[I].Parts[J].Kind = pkThinking then
+        begin
+          if Think <> '' then
+            Think := Think + #10;
+          Think := Think + Messages[I].Parts[J].Text;
+        end;
+      if Think <> '' then
+      begin
+        B.Key('reasoning_content'); B.Str(Think);
+      end;
       B.Key('tool_calls');
       B.BeginArray;
       for J := 0 to High(Messages[I].Parts) do
@@ -208,6 +242,26 @@ begin
           B.EndObject;
         end;
       B.EndArray;
+      B.EndObject;
+    end
+    else if (Messages[I].Role = mrAssistant) then
+    begin
+      B.BeginObject;
+      B.Key('role'); B.Str('assistant');
+      Text := MessageTextContent(Messages[I]);
+      B.Key('content'); B.Str(Text);
+      Think := '';
+      for J := 0 to High(Messages[I].Parts) do
+        if Messages[I].Parts[J].Kind = pkThinking then
+        begin
+          if Think <> '' then
+            Think := Think + #10;
+          Think := Think + Messages[I].Parts[J].Text;
+        end;
+      if Think <> '' then
+      begin
+        B.Key('reasoning_content'); B.Str(Think);
+      end;
       B.EndObject;
     end
     else
@@ -342,15 +396,26 @@ begin
   end;
   Choice := Choices.ArrayGet(0);
   Msg := Choice.ObjectGet('message');
+  { reasoning_content → thinking_delta（先于 text；对标 opencode / mappings） }
+  Content := ViewToStr(Msg.ObjectGet('reasoning_content').AsStr);
+  if Content <> '' then
+  begin
+    D := EmptyStreamDelta;
+    D.Kind := sdkThinkingDelta;
+    D.Text := Content;
+    SetLength(Acc, N + 1);
+    Acc[N] := D;
+    Inc(N);
+  end;
   Content := ViewToStr(Msg.ObjectGet('content').AsStr);
   if Content <> '' then
   begin
     D := EmptyStreamDelta;
     D.Kind := sdkTextDelta;
     D.Text := Content;
-    SetLength(Acc, 1);
-    Acc[0] := D;
-    N := 1;
+    SetLength(Acc, N + 1);
+    Acc[N] := D;
+    Inc(N);
   end;
   { non-stream tool_calls → start + delta + end（不执行） }
   if Msg.ObjectGet('tool_calls').IsArray then
@@ -497,6 +562,16 @@ begin
     begin
       Choice := Choices.ArrayGet(0);
       Delta := Choice.ObjectGet('delta');
+      Frag := ViewToStr(Delta.ObjectGet('reasoning_content').AsStr);
+      if Frag <> '' then
+      begin
+        D := EmptyStreamDelta;
+        D.Kind := sdkThinkingDelta;
+        D.Text := Frag;
+        SetLength(Acc, N + 1);
+        Acc[N] := D;
+        Inc(N);
+      end;
       Frag := ViewToStr(Delta.ObjectGet('content').AsStr);
       if Frag <> '' then
       begin
@@ -624,6 +699,8 @@ begin
   FModel := AModel;
   FBaseURL := 'https://api.openai.com/v1';
   FStream := False;
+  FTemperature := CTempUnset;
+  FMaxTokens := 0;
   FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
@@ -648,6 +725,36 @@ end;
 procedure TOpenAICompatProvider.SetStream(AStream: Boolean);
 begin
   FStream := AStream;
+end;
+
+procedure TOpenAICompatProvider.SetTemperature(ATemp: Double);
+begin
+  FTemperature := ATemp;
+end;
+
+procedure TOpenAICompatProvider.SetMaxTokens(AMax: Integer);
+begin
+  FMaxTokens := AMax;
+end;
+
+procedure TOpenAICompatProvider.SetCompletionOptions(const Options: TCompletionOptions);
+begin
+  if Options.Model <> '' then
+    FModel := Options.Model;
+  FTemperature := Options.Temperature;
+  FMaxTokens := Options.MaxTokens;
+end;
+
+function TOpenAICompatProvider.EffectiveOptions(
+  const Options: TCompletionOptions): TCompletionOptions;
+begin
+  Result := Options;
+  if Result.Model = '' then
+    Result.Model := FModel;
+  if not TemperatureIsSet(Result.Temperature) then
+    Result.Temperature := FTemperature;
+  if Result.MaxTokens <= 0 then
+    Result.MaxTokens := FMaxTokens;
 end;
 
 procedure TOpenAICompatProvider.SetTransport(const ATransport: ILLMTransport);
@@ -691,7 +798,8 @@ begin
   Result.Method := 'POST';
   Result.URL := ChatURL;
   Result.ContentType := 'application/json';
-  Result.Body := BuildOpenAIChatRequestJSON(Messages, Tools, FModel, FStream);
+  Result.Body := BuildOpenAIChatRequestJSON(Messages, Tools, FModel, FStream,
+    FTemperature, FMaxTokens);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
@@ -700,28 +808,52 @@ end;
 
 function TOpenAICompatProvider.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
+end;
+
+function TOpenAICompatProvider.ChatCompletionOpts(const Messages: array of TMessage;
+  const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion;
 var
   Acc: TStreamDeltaArray;
   Err: string;
   Ok: Boolean;
   Req: TLLMHttpRequest;
   Resp: TLLMHttpResponse;
+  Eff: TCompletionOptions;
+  SavedModel: string;
+  SavedTemp: Double;
+  SavedMax: Integer;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
       'openai_compat: no transport; SetTransport or SetScriptedResponse');
-  Req := BuildOutbound(Messages, Tools);
-  FLastRequest := Req;
-  Resp := FTransport.RoundTrip(Req);
-  if Resp.Status <> 200 then
-    raise MapHttpStatusToLLMError(Resp.Status, Resp.Body);
-  if FStream then
-    Ok := ParseOpenAISSE(Resp.Body, Acc, Err)
-  else
-    Ok := ParseOpenAINonStream(Resp.Body, Acc, Err);
-  if not Ok then
-    raise ELLMError.CreateEx(lecProtocolMalformed, Err);
-  Result := TBufferedCompletion.Create(Acc);
+  Eff := EffectiveOptions(Options);
+  SavedModel := FModel;
+  SavedTemp := FTemperature;
+  SavedMax := FMaxTokens;
+  FModel := Eff.Model;
+  FTemperature := Eff.Temperature;
+  FMaxTokens := Eff.MaxTokens;
+  try
+    Req := BuildOutbound(Messages, Tools);
+    FLastRequest := Req;
+    Resp := FTransport.RoundTrip(Req);
+    if Resp.Status <> 200 then
+      raise MapHttpStatusToLLMError(Resp.Status, Resp.Body);
+    if FStream then
+      Ok := ParseOpenAISSE(Resp.Body, Acc, Err)
+    else
+      Ok := ParseOpenAINonStream(Resp.Body, Acc, Err);
+    if not Ok then
+      raise ELLMError.CreateEx(lecProtocolMalformed, Err);
+    Result := TBufferedCompletion.Create(Acc);
+  finally
+    FModel := SavedModel;
+    FTemperature := SavedTemp;
+    FMaxTokens := SavedMax;
+  end;
 end;
 
 function TOpenAICompatProvider.GetModels: specialize TArray<TLLMModel>;
