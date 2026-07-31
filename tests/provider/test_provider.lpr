@@ -14,10 +14,14 @@ uses
   code888.provider.fake,
   code888.provider.sse,
   code888.provider.transport,
+  code888.provider.http,
   code888.provider.openai,
   code888.provider.anthropic,
+  code888.provider.replay,
   code888.runtime,
-  code888.session;
+  code888.session,
+  nextpas.core.http.base,
+  nextpas.core.http.intf;
 
 var
   T: TTestSuite;
@@ -497,6 +501,166 @@ begin
   CheckTrue(Pos('q', P.LastRequest.Body) > 0, 'body built');
 end;
 
+procedure TestHttpBackedTransportViaCannedCore;
+{ 生产 THttpLLMTransport ← core IHttpTransport（无公网、无 full client/TLS） }
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK,
+    '{"choices":[{"message":{"role":"assistant","content":"via-core-http"},' +
+    '"finish_reason":"stop"}]}');
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  P := TOpenAICompatProvider.Create('gpt-http');
+  P.SetAPIKey('sk-http');
+  P.SetStream(False);
+  P.SetTransport(HttpT);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'core-path');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'h', Asst, Err), 'fold: ' + Err);
+  CheckEqual('via-core-http', Asst.Parts[0].Text, 'text via http wrapper');
+  CheckTrue(Pos('/chat/completions', CoreT.LastUrl) > 0, 'core saw url');
+  CheckEqual('POST', CoreT.LastMethod, 'core saw POST');
+  CheckTrue(CoreT.LastBodyLen > 0, 'core saw body len');
+  CheckTrue(Pos('Bearer sk-http', CoreT.LastAuth) > 0, 'auth reached core');
+  CheckTrue(Pos('core-path', P.LastRequest.Body) > 0, 'llm req body');
+end;
+
+procedure TestStreamIdleTimeoutObservable;
+var
+  Inner: TMockLLMTransport;
+  Guard: TIdleGuardLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  Inner := TMockLLMTransport.Create;
+  { 即使 enqueue 了，ForceIdle 也先失败 }
+  Inner.EnqueueResponse(200, '{"choices":[{"message":{"content":"nope"},"finish_reason":"stop"}]}');
+  Guard := TIdleGuardLLMTransport.Create(Inner, 50);
+  Guard.SetForceIdleFail(True);
+  P := TOpenAICompatProvider.Create;
+  P.SetTransport(Guard);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckTrue(Pos('stream_idle', E.Message) > 0, 'idle msg: ' + E.Message);
+    end;
+  end;
+  CheckTrue(Raised, 'idle raised');
+end;
+
+procedure TestAnthropicToolUseStreamNoExec;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  I, Starts, Deltas, Ends: Integer;
+begin
+  Body :=
+    'data: {"type":"content_block_start","content_block":{"type":"tool_use",' +
+    '"id":"toolu_1","name":"get_weather"}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"input_json_delta",' +
+    '"partial_json":"cityA"}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"input_json_delta",' +
+    '"partial_json":"cityB"}}' + #10#10 +
+    'data: {"type":"content_block_stop"}' + #10#10 +
+    'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}' + #10#10 +
+    'data: {"type":"message_stop"}' + #10#10;
+  CheckTrue(ParseAnthropicSSE(Body, Acc, Err), 'parse: ' + Err);
+  Starts := 0;
+  Deltas := 0;
+  Ends := 0;
+  for I := 0 to High(Acc) do
+  begin
+    if Acc[I].Kind = sdkToolUseStart then
+    begin
+      Inc(Starts);
+      CheckEqual('toolu_1', Acc[I].ToolId, 'id');
+      CheckEqual('get_weather', Acc[I].ToolName, 'name');
+    end;
+    if Acc[I].Kind = sdkToolUseDelta then
+      Inc(Deltas);
+    if Acc[I].Kind = sdkToolUseEnd then
+      Inc(Ends);
+  end;
+  CheckEqual(Int64(1), Int64(Starts), 'start');
+  CheckTrue(Deltas >= 1, 'deltas');
+  CheckEqual(Int64(1), Int64(Ends), 'end');
+  CheckEqual(Ord(frToolCalls), Ord(Acc[High(Acc)].FinishReason), 'tool_use fr');
+end;
+
+procedure TestOpenAINonStreamToolUse;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  I, Starts, Ends: Integer;
+begin
+  Body :=
+    '{"choices":[{"message":{"role":"assistant","content":null,' +
+    '"tool_calls":[{"id":"call_ns","type":"function",' +
+    '"function":{"name":"echo","arguments":"z=1"}}]},' +
+    '"finish_reason":"tool_calls"}]}';
+  CheckTrue(ParseOpenAINonStream(Body, Acc, Err), 'parse: ' + Err);
+  Starts := 0;
+  Ends := 0;
+  for I := 0 to High(Acc) do
+  begin
+    if Acc[I].Kind = sdkToolUseStart then
+    begin
+      Inc(Starts);
+      CheckEqual('echo', Acc[I].ToolName, 'name');
+    end;
+    if Acc[I].Kind = sdkToolUseEnd then
+      Inc(Ends);
+  end;
+  CheckEqual(Int64(1), Int64(Starts), 'start');
+  CheckEqual(Int64(1), Int64(Ends), 'end');
+end;
+
+procedure TestReplayProvider;
+var
+  P: TReplayProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  ClearProviderRegistry;
+  EnsureReplayRegistered('replay-hi');
+  CheckTrue(ProviderRegistered('replay'), 'reg');
+  P := TReplayProvider.FromAssistantText('replay-hi');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'r', Asst, Err), 'fold');
+  CheckEqual('replay-hi', Asst.Parts[0].Text, 'text');
+  ClearProviderRegistry;
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -517,6 +681,11 @@ begin
   T.Test('Completion Cancel stops content', @TestCompletionCancelStopsContent);
   T.Test('OpenAI tool_use stream no exec', @TestOpenAIToolUseStreamNoExec);
   T.Test('Scripted still via transport hop', @TestScriptedStillGoesThroughTransport);
+  T.Test('HTTP-backed transport via canned core', @TestHttpBackedTransportViaCannedCore);
+  T.Test('Stream idle timeout observable', @TestStreamIdleTimeoutObservable);
+  T.Test('Anthropic tool_use stream no exec', @TestAnthropicToolUseStreamNoExec);
+  T.Test('OpenAI non-stream tool_use', @TestOpenAINonStreamToolUse);
+  T.Test('Replay provider zero-net', @TestReplayProvider);
   if not T.Run then
     Halt(1);
 end.

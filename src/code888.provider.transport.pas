@@ -72,6 +72,21 @@ type
     property Called: Boolean read FCalled;
   end;
 
+  { 对标 codex stream_idle_timeout：在 RoundTrip 外包一层；
+    ForceIdleFail 供门测立刻失败（不挂死 harness） }
+  TIdleGuardLLMTransport = class(TInterfacedObject, ILLMTransport)
+  private
+    FInner: ILLMTransport;
+    FIdleTimeoutMs: Int64;
+    FForceIdleFail: Boolean;
+  public
+    constructor Create(const AInner: ILLMTransport; AIdleTimeoutMs: Int64 = 30000);
+    procedure SetForceIdleFail(AValue: Boolean);
+    function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+    property IdleTimeoutMs: Int64 read FIdleTimeoutMs write FIdleTimeoutMs;
+    property Inner: ILLMTransport read FInner;
+  end;
+
 function MakeLLMHeader(const AName, AValue: string): TLLMHttpHeader;
 procedure AppendLLMHeader(var Arr: TLLMHttpHeaderArray; const AName, AValue: string);
 function FindLLMHeader(const Arr: TLLMHttpHeaderArray; const AName: string): string;
@@ -207,6 +222,48 @@ begin
   Result.Status := FStatus;
   Result.Body := FBody;
   Result.ContentType := FContentType;
+end;
+
+constructor TIdleGuardLLMTransport.Create(const AInner: ILLMTransport;
+  AIdleTimeoutMs: Int64);
+begin
+  inherited Create;
+  FInner := AInner;
+  FIdleTimeoutMs := AIdleTimeoutMs;
+  FForceIdleFail := False;
+end;
+
+procedure TIdleGuardLLMTransport.SetForceIdleFail(AValue: Boolean);
+begin
+  FForceIdleFail := AValue;
+end;
+
+function TIdleGuardLLMTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+begin
+  if FInner = nil then
+  begin
+    Result.Status := 500;
+    Result.Body := 'idle guard: no inner transport';
+    Result.ContentType := 'text/plain';
+    Exit;
+  end;
+  { 旗舰：stall 不挂死测试 — ForceIdle 立刻以 transport 错返回 }
+  if FForceIdleFail then
+  begin
+    Result.Status := 408; { Request Timeout 语义贴近 idle }
+    Result.Body := 'stream_idle_timeout after ' + IntToStr(FIdleTimeoutMs) + 'ms';
+    Result.ContentType := 'text/plain';
+    Exit;
+  end;
+  Result := FInner.RoundTrip(Req);
+  { 整包路径：空 body 且期望 SSE 时可视为 idle（可选） }
+  if (FIdleTimeoutMs > 0) and (Result.Status = 200) and (Result.Body = '') and
+    (Pos('event-stream', LowerCase(Result.ContentType)) > 0) then
+  begin
+    Result.Status := 408;
+    Result.Body := 'stream_idle_timeout: empty SSE body';
+    Result.ContentType := 'text/plain';
+  end;
 end;
 
 end.

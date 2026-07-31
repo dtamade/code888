@@ -178,10 +178,10 @@ function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 var
   Doc: IJsonDocument;
-  Root, Choices, Choice, Msg, Usage: TJsonValue;
-  Content, Reason: string;
+  Root, Choices, Choice, Msg, Usage, TC, Fn: TJsonValue;
+  Content, Reason, TArgs: string;
   D: TStreamDelta;
-  N: Integer;
+  N, J: Integer;
 begin
   Result := False;
   Err := '';
@@ -217,11 +217,44 @@ begin
     Acc[0] := D;
     N := 1;
   end;
-  { non-stream tool_calls → start + end（args 一次） }
+  { non-stream tool_calls → start + delta + end（不执行） }
   if Msg.ObjectGet('tool_calls').IsArray then
   begin
-    { handled lightly: each call → start/delta/end }
-    { full index logic reserved for SSE path }
+    for J := 0 to Integer(Msg.ObjectGet('tool_calls').ArrayLen) - 1 do
+    begin
+      TC := Msg.ObjectGet('tool_calls').ArrayGet(UInt32(J));
+      Fn := TC.ObjectGet('function');
+      D := EmptyStreamDelta;
+      D.Kind := sdkToolUseStart;
+      D.ToolId := ViewToStr(TC.ObjectGet('id').AsStr);
+      D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
+      D.ToolIndex := J;
+      SetLength(Acc, N + 1);
+      Acc[N] := D;
+      Inc(N);
+      TArgs := ViewToStr(Fn.ObjectGet('arguments').AsStr);
+      if TArgs <> '' then
+      begin
+        D := EmptyStreamDelta;
+        D.Kind := sdkToolUseDelta;
+        D.ToolId := ViewToStr(TC.ObjectGet('id').AsStr);
+        D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
+        D.ToolIndex := J;
+        D.ToolArgsFrag := TArgs;
+        SetLength(Acc, N + 1);
+        Acc[N] := D;
+        Inc(N);
+      end;
+      D := EmptyStreamDelta;
+      D.Kind := sdkToolUseEnd;
+      D.ToolId := ViewToStr(TC.ObjectGet('id').AsStr);
+      D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
+      D.ToolIndex := J;
+      D.ToolInput := TOwnedJson(TArgs);
+      SetLength(Acc, N + 1);
+      Acc[N] := D;
+      Inc(N);
+    end;
   end;
   Reason := ViewToStr(Choice.ObjectGet('finish_reason').AsStr);
   D := EmptyStreamDelta;

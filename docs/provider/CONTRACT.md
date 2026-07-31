@@ -179,7 +179,9 @@ end;
 
 - **所有** openai_compat / anthropic_messages 的 `ChatCompletion`：`BuildOutbound` → `Transport.RoundTrip` → Parse  
 - `SetScriptedResponse` = 安装 `TScriptedLLMTransport`（仍 RoundTrip，**非旁路**）  
-- 真 `IHttpClient` 可后包一层实现 `ILLMTransport`（不挡本 DoD）  
-- runtime / session / cli **禁止** `uses` core.http  
+- **`THttpLLMTransport`**：`TLLMHttpRequest` → core `IHttpRequest`（`THttpRequestBuilder`）→ **`IHttpTransport.RoundTrip`**（生产可注入真 H1；门测 `TCannedCoreHttpTransport`）  
+- **`TIdleGuardLLMTransport`**：对标 codex `stream_idle_timeout`；`ForceIdleFail` 门测可观测、不挂死  
+- **Replay** 注册名 `replay`：零网重放预录 StreamDelta  
+- runtime / session / cli **禁止** `uses` core.http（http 仅 `provider.http`）  
 
-**拒绝：** 公开 raw body 当协议；runtime 拼 tool args；无附录的「感觉映射」；仅 `SetScripted` 跳过请求构建。
+**拒绝：** 公开 raw body 当协议；runtime 拼 tool args；无附录的「感觉映射」；仅 `SetScripted` 跳过请求构建；拉 full `nextpas.core.http` 进 surface。
