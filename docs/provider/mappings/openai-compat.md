@@ -20,6 +20,8 @@
 | `stream` | 实现选择；流式路径 true |
 | `temperature` | Options.Temperature；**`CTempUnset`（&lt;0）则省略**，勿臆造 |
 | `max_tokens` | Options.MaxTokens；**0 则省略** |
+| `top_p` | Options.TopP；**`CTopPUnset` 则省略** |
+| `stop` | Options.Stop；**非空则 string 数组**（单/多统一数组形） |
 | `tools` | 由 `TToolSpec[]` 映射（见下） |
 | `tool_choice` | `TToolChoice`：`auto`/`none`/`required` 字符串；named→`{type:function,function:{name}}`；**unset 省略** |
 | `stream_options` | 仅 `stream:true` 时：`{"include_usage":true}`（保证尾包 usage） |

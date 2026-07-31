@@ -31,6 +31,8 @@ type
     FTemperature: Double;
     FMaxTokens: Integer;
     FToolChoice: TToolChoice;
+    FTopP: Double;
+    FStop: TStopSequences;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
@@ -47,6 +49,8 @@ type
     procedure SetTemperature(ATemp: Double);
     procedure SetMaxTokens(AMax: Integer);
     procedure SetToolChoice(const AChoice: TToolChoice);
+    procedure SetTopP(ATopP: Double);
+    procedure SetStop(const AStop: TStopSequences);
     procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
     { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
@@ -67,6 +71,8 @@ type
     property Temperature: Double read FTemperature;
     property MaxTokens: Integer read FMaxTokens;
     property ToolChoice: TToolChoice read FToolChoice;
+    property TopP: Double read FTopP;
+    property Stop: TStopSequences read FStop;
     property Transport: ILLMTransport read FTransport;
   end;
 
@@ -78,6 +84,11 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice): string; overload;
+function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences): string; overload;
 function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -147,18 +158,28 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer): string;
 begin
   Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
-    ATemperature, AMaxTokens, UnsetToolChoice);
+    ATemperature, AMaxTokens, UnsetToolChoice, CTopPUnset, nil);
 end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice): string;
+begin
+  Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
+    ATemperature, AMaxTokens, AToolChoice, CTopPUnset, nil);
+end;
+
+function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences): string;
 { 对照 opencode openai-chat：
   - tool_calls / tool_call_id 原生 wire
-  - temperature / max_tokens 仅在设置时上送
-  - stream 时 stream_options.include_usage=true（保证尾包 usage）
-  - tool_choice：auto|none|required|named function；unset 省略 }
+  - temperature / max_tokens / top_p / stop 仅在设置时上送
+  - stream 时 stream_options.include_usage=true
+  - tool_choice：auto|none|required|named；unset 省略 }
 var
   B: IJsonBuilder;
   I, J: Integer;
@@ -183,6 +204,18 @@ begin
   if AMaxTokens > 0 then
   begin
     B.Key('max_tokens'); B.Int(AMaxTokens);
+  end;
+  if TopPIsSet(ATopP) then
+  begin
+    B.Key('top_p'); B.Float(ATopP);
+  end;
+  if Length(AStop) > 0 then
+  begin
+    B.Key('stop');
+    B.BeginArray;
+    for I := 0 to High(AStop) do
+      B.Str(AStop[I]);
+    B.EndArray;
   end;
   if ToolChoiceIsSet(AToolChoice) then
   begin
@@ -814,6 +847,8 @@ begin
   FTemperature := CTempUnset;
   FMaxTokens := 0;
   FToolChoice := UnsetToolChoice;
+  FTopP := CTopPUnset;
+  FStop := nil;
   FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
@@ -855,6 +890,16 @@ begin
   FToolChoice := AChoice;
 end;
 
+procedure TOpenAICompatProvider.SetTopP(ATopP: Double);
+begin
+  FTopP := ATopP;
+end;
+
+procedure TOpenAICompatProvider.SetStop(const AStop: TStopSequences);
+begin
+  FStop := AStop;
+end;
+
 procedure TOpenAICompatProvider.SetCompletionOptions(const Options: TCompletionOptions);
 begin
   if Options.Model <> '' then
@@ -863,6 +908,9 @@ begin
   FMaxTokens := Options.MaxTokens;
   if ToolChoiceIsSet(Options.ToolChoice) then
     FToolChoice := Options.ToolChoice;
+  FTopP := Options.TopP;
+  if Length(Options.Stop) > 0 then
+    FStop := Options.Stop;
 end;
 
 function TOpenAICompatProvider.EffectiveOptions(
@@ -877,6 +925,10 @@ begin
     Result.MaxTokens := FMaxTokens;
   if not ToolChoiceIsSet(Result.ToolChoice) then
     Result.ToolChoice := FToolChoice;
+  if not TopPIsSet(Result.TopP) then
+    Result.TopP := FTopP;
+  if Length(Result.Stop) = 0 then
+    Result.Stop := FStop;
 end;
 
 procedure TOpenAICompatProvider.SetTransport(const ATransport: ILLMTransport);
@@ -902,15 +954,9 @@ begin
 end;
 
 function TOpenAICompatProvider.ChatURL: string;
-var
-  Base: string;
 begin
-  Base := FBaseURL;
-  if Base = '' then
-    Base := 'https://api.openai.com/v1';
-  if (Length(Base) > 0) and (Base[Length(Base)] = '/') then
-    SetLength(Base, Length(Base) - 1);
-  Result := Base + '/chat/completions';
+  Result := JoinProviderBaseURL(FBaseURL, 'https://api.openai.com/v1',
+    '/chat/completions');
 end;
 
 function TOpenAICompatProvider.BuildOutbound(const Messages: array of TMessage;
@@ -921,7 +967,7 @@ begin
   Result.URL := ChatURL;
   Result.ContentType := 'application/json';
   Result.Body := BuildOpenAIChatRequestJSON(Messages, Tools, FModel, FStream,
-    FTemperature, FMaxTokens, FToolChoice);
+    FTemperature, FMaxTokens, FToolChoice, FTopP, FStop);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
@@ -966,6 +1012,8 @@ var
   SavedTemp: Double;
   SavedMax: Integer;
   SavedChoice: TToolChoice;
+  SavedTopP: Double;
+  SavedStop: TStopSequences;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -975,10 +1023,14 @@ begin
   SavedTemp := FTemperature;
   SavedMax := FMaxTokens;
   SavedChoice := FToolChoice;
+  SavedTopP := FTopP;
+  SavedStop := FStop;
   FModel := Eff.Model;
   FTemperature := Eff.Temperature;
   FMaxTokens := Eff.MaxTokens;
   FToolChoice := Eff.ToolChoice;
+  FTopP := Eff.TopP;
+  FStop := Eff.Stop;
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
@@ -999,6 +1051,8 @@ begin
     FTemperature := SavedTemp;
     FMaxTokens := SavedMax;
     FToolChoice := SavedChoice;
+    FTopP := SavedTopP;
+    FStop := SavedStop;
   end;
 end;
 

@@ -1713,6 +1713,252 @@ begin
   CheckTrue(Pos('Anthropic overloaded', Msg) > 0, 'wire msg: ' + Msg);
 end;
 
+procedure TestOpenAIStopAndTopPWire;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+  Opts: TCompletionOptions;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-stop');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Opts := CompletionOptions('gpt-stop', CTempUnset, 0);
+  Opts.TopP := 0.9;
+  Opts.Stop := MakeStopSequences('END', 'STOP');
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"top_p"', Body) > 0, 'top_p key');
+  CheckTrue(Pos('0.9', Body) > 0, 'top_p val');
+  CheckTrue(Pos('"stop"', Body) > 0, 'stop key');
+  CheckTrue(Pos('"END"', Body) > 0, 'stop END');
+  CheckTrue(Pos('"STOP"', Body) > 0, 'stop STOP');
+
+  { unset → omit }
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-nostop');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"top_p"', Body) = 0, 'no invent top_p');
+  CheckTrue(Pos('"stop"', Body) = 0, 'no invent stop');
+end;
+
+procedure TestAnthropicStopAndTopPWire;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+  Opts: TCompletionOptions;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-stop');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Opts := CompletionOptions('claude-stop', CTempUnset, 256);
+  Opts.TopP := 0.8;
+  Opts.Stop := MakeStopSequences('\n\nHuman:');
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"top_p"', Body) > 0, 'top_p');
+  CheckTrue(Pos('0.8', Body) > 0, 'top_p val');
+  CheckTrue(Pos('"stop_sequences"', Body) > 0, 'stop_sequences');
+  CheckTrue(Pos('Human:', Body) > 0, 'seq content');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-ns');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"top_p"', Body) = 0, 'no invent top_p');
+  CheckTrue(Pos('"stop_sequences"', Body) = 0, 'no invent stop_sequences');
+end;
+
+procedure TestOpenAIBaseURLGateway;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  URL: string;
+begin
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('m1');
+  P.SetStream(False);
+  P.SetBaseURL('https://gateway.example.com/v1');
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  URL := Mock.LastRequest.URL;
+  CheckEqual('https://gateway.example.com/v1/chat/completions', URL, 'no trailing slash');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P.SetBaseURL('https://gateway.example.com/v1/');
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  URL := Mock.LastRequest.URL;
+  CheckEqual('https://gateway.example.com/v1/chat/completions', URL, 'with trailing slash');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P.SetBaseURL('');
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  URL := Mock.LastRequest.URL;
+  CheckTrue(Pos('/chat/completions', URL) > 0, 'default path');
+  CheckTrue(Pos('api.openai.com', URL) > 0, 'default host');
+end;
+
+procedure TestAnthropicBaseURLGateway;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  URL: string;
+begin
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('c1');
+  P.SetStream(False);
+  P.SetBaseURL('https://proxy.example.com');
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  URL := Mock.LastRequest.URL;
+  CheckEqual('https://proxy.example.com/v1/messages', URL, 'custom base');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P.SetBaseURL('https://proxy.example.com/');
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  URL := Mock.LastRequest.URL;
+  CheckEqual('https://proxy.example.com/v1/messages', URL, 'trailing slash');
+end;
+
+procedure TestGetModelsDualAdapters;
+var
+  PO: TOpenAICompatProvider;
+  PA: TAnthropicMessagesProvider;
+  MO: specialize TArray<TLLMModel>;
+  MA: specialize TArray<TLLMModel>;
+begin
+  PO := TOpenAICompatProvider.Create('gpt-models');
+  MO := PO.GetModels;
+  CheckTrue(Length(MO) >= 1, 'openai models len');
+  CheckEqual('gpt-models', MO[0].Id, 'openai model id');
+
+  PA := TAnthropicMessagesProvider.Create('claude-models');
+  MA := PA.GetModels;
+  CheckTrue(Length(MA) >= 1, 'anthropic models len');
+  CheckEqual('claude-models', MA[0].Id, 'anthropic model id');
+end;
+
+procedure TestRegistryResolveUnknown;
+var
+  Raised: Boolean;
+  Msg: string;
+begin
+  ClearProviderRegistry;
+  Raised := False;
+  Msg := '';
+  try
+    ResolveProvider('definitely-not-registered-xyz');
+  except
+    on E: EInvalidArgument do
+    begin
+      Raised := True;
+      Msg := E.Message;
+    end;
+  end;
+  CheckTrue(Raised, 'unknown resolve raises');
+  CheckTrue(Pos('unknown provider', LowerCase(Msg)) > 0, 'msg: ' + Msg);
+end;
+
+procedure TestRegistryReregisterOverwrites;
+var
+  P1, P2, Got: TLLMProvider;
+  M: specialize TArray<TLLMModel>;
+begin
+  ClearProviderRegistry;
+  P1 := TOpenAICompatProvider.Create('model-first');
+  P2 := TOpenAICompatProvider.Create('model-second');
+  RegisterProvider('rereg-test', P1);
+  RegisterProvider('rereg-test', P2); { overwrite documented }
+  Got := ResolveProvider('rereg-test');
+  CheckTrue(Got <> nil, 'resolved');
+  M := Got.GetModels;
+  CheckTrue(Length(M) >= 1, 'models');
+  CheckEqual('model-second', M[0].Id, 'overwrite wins');
+  ClearProviderRegistry;
+end;
+
+procedure TestEmptyToolsOmitsToolsArray;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-notools');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"tools"', Body) = 0, 'empty tools omits tools array');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -1762,6 +2008,14 @@ begin
   T.Test('OpenAI stream include_usage', @TestOpenAIStreamIncludeUsage);
   T.Test('OpenAI mid-stream error frame', @TestOpenAIMidStreamError);
   T.Test('Anthropic mid-stream error frame', @TestAnthropicMidStreamError);
+  T.Test('OpenAI stop and top_p wire', @TestOpenAIStopAndTopPWire);
+  T.Test('Anthropic stop and top_p wire', @TestAnthropicStopAndTopPWire);
+  T.Test('OpenAI BaseURL gateway', @TestOpenAIBaseURLGateway);
+  T.Test('Anthropic BaseURL gateway', @TestAnthropicBaseURLGateway);
+  T.Test('GetModels dual adapters', @TestGetModelsDualAdapters);
+  T.Test('Registry resolve unknown', @TestRegistryResolveUnknown);
+  T.Test('Registry reregister overwrites', @TestRegistryReregisterOverwrites);
+  T.Test('Empty tools omits tools array', @TestEmptyToolsOmitsToolsArray);
   if not T.Run then
     Halt(1);
 end.

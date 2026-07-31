@@ -27,12 +27,16 @@ type
     Name: string; { tckNamed 时的工具名 }
   end;
 
-  { 单次生成控制（CONTRACT §2.1）。Temperature 哨兵 = CTempUnset 表示不上送。 }
+  TStopSequences = array of string;
+
+  { 单次生成控制（CONTRACT §2.1）。Temperature/TopP 哨兵 = CTempUnset 表示不上送。 }
   TCompletionOptions = record
     Model: string;
     Temperature: Double;
     MaxTokens: Integer; { 0 = 默认；Anthropic 适配器可强制默认 max_tokens }
     ToolChoice: TToolChoice;
+    TopP: Double; { CTempUnset = 不上送 }
+    Stop: TStopSequences; { 空 = 不上送；OA→stop[]；Anthropic→stop_sequences[] }
   end;
 
   { LLM 语义错误（映射 401/429/协议坏帧等；非传输层） }
@@ -86,19 +90,25 @@ type
   end;
 
 const
-  { Temperature 未设置哨兵：不上送 temperature 字段（勿臆造 0/1） }
+  { Temperature/TopP 未设置哨兵：不上送字段（勿臆造 0/1） }
   CTempUnset = -1.0;
+  CTopPUnset = -1.0;
 
 function DefaultCompletionOptions: TCompletionOptions;
 function CompletionOptions(const AModel: string; ATemperature: Double;
   AMaxTokens: Integer): TCompletionOptions;
 function TemperatureIsSet(ATemperature: Double): Boolean;
+function TopPIsSet(ATopP: Double): Boolean;
 function UnsetToolChoice: TToolChoice;
 function ToolChoiceAuto: TToolChoice;
 function ToolChoiceNone: TToolChoice;
 function ToolChoiceRequired: TToolChoice;
 function ToolChoiceNamed(const AName: string): TToolChoice;
 function ToolChoiceIsSet(const C: TToolChoice): Boolean;
+function MakeStopSequences(const A0: string): TStopSequences; overload;
+function MakeStopSequences(const A0, A1: string): TStopSequences; overload;
+{ 斜杠安全：Base（可空→DefaultBase）+ PathSuffix（以 / 开头） }
+function JoinProviderBaseURL(const ABase, ADefaultBase, APathSuffix: string): string;
 function EmptyStreamDelta: TStreamDelta;
 function LLMErrorCodeToStr(C: TLLMErrorCode): string;
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError;
@@ -132,6 +142,8 @@ begin
   Result.Temperature := CTempUnset;
   Result.MaxTokens := 0;
   Result.ToolChoice := UnsetToolChoice;
+  Result.TopP := CTopPUnset;
+  Result.Stop := nil;
 end;
 
 function CompletionOptions(const AModel: string; ATemperature: Double;
@@ -141,12 +153,50 @@ begin
   Result.Temperature := ATemperature;
   Result.MaxTokens := AMaxTokens;
   Result.ToolChoice := UnsetToolChoice;
+  Result.TopP := CTopPUnset;
+  Result.Stop := nil;
 end;
 
 function TemperatureIsSet(ATemperature: Double): Boolean;
 begin
-  { 哨兵或 NaN 视为未设置；合法温度通常 ≥ 0 }
+  { 哨兵视为未设置；合法温度通常 ≥ 0 }
   Result := ATemperature >= 0.0;
+end;
+
+function TopPIsSet(ATopP: Double): Boolean;
+begin
+  Result := ATopP >= 0.0;
+end;
+
+function MakeStopSequences(const A0: string): TStopSequences;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := A0;
+end;
+
+function MakeStopSequences(const A0, A1: string): TStopSequences;
+begin
+  Result := nil;
+  SetLength(Result, 2);
+  Result[0] := A0;
+  Result[1] := A1;
+end;
+
+function JoinProviderBaseURL(const ABase, ADefaultBase, APathSuffix: string): string;
+var
+  Base, Suffix: string;
+begin
+  if ABase <> '' then
+    Base := ABase
+  else
+    Base := ADefaultBase;
+  while (Length(Base) > 0) and (Base[Length(Base)] = '/') do
+    SetLength(Base, Length(Base) - 1);
+  Suffix := APathSuffix;
+  if (Length(Suffix) = 0) or (Suffix[1] <> '/') then
+    Suffix := '/' + Suffix;
+  Result := Base + Suffix;
 end;
 
 function UnsetToolChoice: TToolChoice;

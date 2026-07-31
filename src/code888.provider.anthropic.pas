@@ -31,6 +31,8 @@ type
     FMaxTokens: Integer;
     FTemperature: Double;
     FToolChoice: TToolChoice;
+    FTopP: Double;
+    FStop: TStopSequences;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
@@ -47,6 +49,8 @@ type
     procedure SetMaxTokens(AMax: Integer);
     procedure SetTemperature(ATemp: Double);
     procedure SetToolChoice(const AChoice: TToolChoice);
+    procedure SetTopP(ATopP: Double);
+    procedure SetStop(const AStop: TStopSequences);
     procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
@@ -66,6 +70,8 @@ type
     property MaxTokens: Integer read FMaxTokens;
     property Temperature: Double read FTemperature;
     property ToolChoice: TToolChoice read FToolChoice;
+    property TopP: Double read FTopP;
+    property Stop: TStopSequences read FStop;
     property Transport: ILLMTransport read FTransport;
   end;
 
@@ -77,6 +83,11 @@ function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
   const AToolChoice: TToolChoice): string; overload;
+function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences): string; overload;
 function ParseAnthropicNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseAnthropicSSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -130,13 +141,23 @@ function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   AMaxTokens: Integer; AStream: Boolean; ATemperature: Double): string;
 begin
   Result := BuildAnthropicMessagesRequestJSON(Messages, Tools, AModel,
-    AMaxTokens, AStream, ATemperature, UnsetToolChoice);
+    AMaxTokens, AStream, ATemperature, UnsetToolChoice, CTopPUnset, nil);
 end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
   const AToolChoice: TToolChoice): string;
+begin
+  Result := BuildAnthropicMessagesRequestJSON(Messages, Tools, AModel,
+    AMaxTokens, AStream, ATemperature, AToolChoice, CTopPUnset, nil);
+end;
+
+function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences): string;
 var
   B: IJsonBuilder;
   I, J: Integer;
@@ -157,6 +178,18 @@ begin
   if TemperatureIsSet(ATemperature) then
   begin
     B.Key('temperature'); B.Float(ATemperature);
+  end;
+  if TopPIsSet(ATopP) then
+  begin
+    B.Key('top_p'); B.Float(ATopP);
+  end;
+  if Length(AStop) > 0 then
+  begin
+    B.Key('stop_sequences');
+    B.BeginArray;
+    for I := 0 to High(AStop) do
+      B.Str(AStop[I]);
+    B.EndArray;
   end;
   { tool_choice：auto→{type:auto}；required→any；none→{type:none}；named→tool }
   if ToolChoiceIsSet(AToolChoice) then
@@ -748,6 +781,8 @@ begin
   FMaxTokens := CDefaultMaxTokens;
   FTemperature := CTempUnset;
   FToolChoice := UnsetToolChoice;
+  FTopP := CTopPUnset;
+  FStop := nil;
   FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
@@ -792,6 +827,16 @@ begin
   FToolChoice := AChoice;
 end;
 
+procedure TAnthropicMessagesProvider.SetTopP(ATopP: Double);
+begin
+  FTopP := ATopP;
+end;
+
+procedure TAnthropicMessagesProvider.SetStop(const AStop: TStopSequences);
+begin
+  FStop := AStop;
+end;
+
 procedure TAnthropicMessagesProvider.SetCompletionOptions(
   const Options: TCompletionOptions);
 begin
@@ -802,6 +847,9 @@ begin
     FMaxTokens := Options.MaxTokens;
   if ToolChoiceIsSet(Options.ToolChoice) then
     FToolChoice := Options.ToolChoice;
+  FTopP := Options.TopP;
+  if Length(Options.Stop) > 0 then
+    FStop := Options.Stop;
 end;
 
 function TAnthropicMessagesProvider.EffectiveOptions(
@@ -818,6 +866,10 @@ begin
     Result.MaxTokens := CDefaultMaxTokens;
   if not ToolChoiceIsSet(Result.ToolChoice) then
     Result.ToolChoice := FToolChoice;
+  if not TopPIsSet(Result.TopP) then
+    Result.TopP := FTopP;
+  if Length(Result.Stop) = 0 then
+    Result.Stop := FStop;
 end;
 
 procedure TAnthropicMessagesProvider.SetTransport(const ATransport: ILLMTransport);
@@ -843,15 +895,9 @@ begin
 end;
 
 function TAnthropicMessagesProvider.MessagesURL: string;
-var
-  Base: string;
 begin
-  Base := FBaseURL;
-  if Base = '' then
-    Base := 'https://api.anthropic.com';
-  if (Length(Base) > 0) and (Base[Length(Base)] = '/') then
-    SetLength(Base, Length(Base) - 1);
-  Result := Base + '/v1/messages';
+  Result := JoinProviderBaseURL(FBaseURL, 'https://api.anthropic.com',
+    '/v1/messages');
 end;
 
 function TAnthropicMessagesProvider.BuildOutbound(
@@ -863,7 +909,7 @@ begin
   Result.URL := MessagesURL;
   Result.ContentType := 'application/json';
   Result.Body := BuildAnthropicMessagesRequestJSON(Messages, Tools, FModel,
-    FMaxTokens, FStream, FTemperature, FToolChoice);
+    FMaxTokens, FStream, FTemperature, FToolChoice, FTopP, FStop);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'x-api-key', FAPIKey);
@@ -912,6 +958,8 @@ var
   SavedTemp: Double;
   SavedMax: Integer;
   SavedChoice: TToolChoice;
+  SavedTopP: Double;
+  SavedStop: TStopSequences;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -921,10 +969,14 @@ begin
   SavedTemp := FTemperature;
   SavedMax := FMaxTokens;
   SavedChoice := FToolChoice;
+  SavedTopP := FTopP;
+  SavedStop := FStop;
   FModel := Eff.Model;
   FTemperature := Eff.Temperature;
   FMaxTokens := Eff.MaxTokens;
   FToolChoice := Eff.ToolChoice;
+  FTopP := Eff.TopP;
+  FStop := Eff.Stop;
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
@@ -945,6 +997,8 @@ begin
     FTemperature := SavedTemp;
     FMaxTokens := SavedMax;
     FToolChoice := SavedChoice;
+    FTopP := SavedTopP;
+    FStop := SavedStop;
   end;
 end;
 
