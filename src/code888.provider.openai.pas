@@ -268,6 +268,47 @@ begin
     Result := frUnknown;
 end;
 
+{ 对标 opencode openai-chat mapUsage：inclusive totals + optional breakdown；不臆造 }
+function MapOpenAIUsage(const Usage: TJsonValue; out U: TTokenUsage): Boolean;
+var
+  Details: TJsonValue;
+  Cached, Reasoning: Int64;
+begin
+  Result := False;
+  U := EmptyUsage;
+  if not Usage.IsObject then
+    Exit;
+  U.InputTokens := Usage.ObjectGet('prompt_tokens').AsInt;
+  U.OutputTokens := Usage.ObjectGet('completion_tokens').AsInt;
+  U.TotalTokens := Usage.ObjectGet('total_tokens').AsInt;
+  if U.TotalTokens = 0 then
+    U.TotalTokens := U.InputTokens + U.OutputTokens;
+  { prompt_tokens_details.cached_tokens → CacheRead；NonCached = Input - cached（仅当有 breakdown） }
+  if Usage.ObjectHas('prompt_tokens_details') then
+  begin
+    Details := Usage.ObjectGet('prompt_tokens_details');
+    if Details.IsObject and Details.ObjectHas('cached_tokens') then
+    begin
+      Cached := Details.ObjectGet('cached_tokens').AsInt;
+      U.CacheReadInputTokens := Cached;
+      if U.InputTokens >= Cached then
+        U.NonCachedInputTokens := U.InputTokens - Cached
+      else
+        U.NonCachedInputTokens := 0;
+    end;
+  end;
+  if Usage.ObjectHas('completion_tokens_details') then
+  begin
+    Details := Usage.ObjectGet('completion_tokens_details');
+    if Details.IsObject and Details.ObjectHas('reasoning_tokens') then
+    begin
+      Reasoning := Details.ObjectGet('reasoning_tokens').AsInt;
+      U.ReasoningTokens := Reasoning;
+    end;
+  end;
+  Result := True;
+end;
+
 function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 var
@@ -356,13 +397,8 @@ begin
   D.FinishReason := MapOpenAIFinish(Reason);
   D.Done := True;
   Usage := Root.ObjectGet('usage');
-  if Usage.IsObject then
-  begin
+  if MapOpenAIUsage(Usage, D.Usage) then
     D.HasUsage := True;
-    D.Usage.InputTokens := Usage.ObjectGet('prompt_tokens').AsInt;
-    D.Usage.OutputTokens := Usage.ObjectGet('completion_tokens').AsInt;
-    D.Usage.TotalTokens := Usage.ObjectGet('total_tokens').AsInt;
-  end;
   SetLength(Acc, N + 1);
   Acc[N] := D;
   Result := True;
@@ -421,6 +457,11 @@ var
   D: TStreamDelta;
   SawEnd: Boolean;
   Buckets: TToolBucketArray;
+  PendingUsage: TTokenUsage;
+  HasPendingUsage: Boolean;
+  PendingFinish: TFinishReason;
+  HasPendingFinish: Boolean;
+  ChunkUsage: TTokenUsage;
 begin
   Result := False;
   Err := '';
@@ -428,6 +469,10 @@ begin
   N := 0;
   SawEnd := False;
   Buckets := nil;
+  HasPendingUsage := False;
+  PendingUsage := EmptyUsage;
+  HasPendingFinish := False;
+  PendingFinish := frStop;
   Payloads := ParseSSEDataPayloads(Body);
   for I := 0 to High(Payloads) do
   begin
@@ -440,6 +485,13 @@ begin
     Root := Doc.Root;
     if not Root.IsObject then
       Continue;
+    { usage 可出现在任意 chunk（含 include_usage 尾包）；后写覆盖 }
+    Usage := Root.ObjectGet('usage');
+    if MapOpenAIUsage(Usage, ChunkUsage) then
+    begin
+      PendingUsage := ChunkUsage;
+      HasPendingUsage := True;
+    end;
     Choices := Root.ObjectGet('choices');
     if Choices.IsArray and (Choices.ArrayLen > 0) then
     begin
@@ -455,7 +507,7 @@ begin
         Acc[N] := D;
         Inc(N);
       end;
-      { tool_calls[] index buckets — 拼装在适配器内，不执行 }
+      { tool_calls[] index buckets — 多 index 并行；拼装在适配器内，不执行 }
       TCalls := Delta.ObjectGet('tool_calls');
       if TCalls.IsArray then
       begin
@@ -513,24 +565,30 @@ begin
       Reason := ViewToStr(Choice.ObjectGet('finish_reason').AsStr);
       if Reason <> '' then
       begin
+        PendingFinish := MapOpenAIFinish(Reason);
+        HasPendingFinish := True;
         FlushOpenToolBuckets(Acc, N, Buckets);
         D := EmptyStreamDelta;
         D.Kind := sdkMessageEnd;
-        D.FinishReason := MapOpenAIFinish(Reason);
+        D.FinishReason := PendingFinish;
         D.Done := True;
-        Usage := Root.ObjectGet('usage');
-        if Usage.IsObject then
+        if HasPendingUsage then
         begin
           D.HasUsage := True;
-          D.Usage.InputTokens := Usage.ObjectGet('prompt_tokens').AsInt;
-          D.Usage.OutputTokens := Usage.ObjectGet('completion_tokens').AsInt;
-          D.Usage.TotalTokens := Usage.ObjectGet('total_tokens').AsInt;
+          D.Usage := PendingUsage;
         end;
         SetLength(Acc, N + 1);
         Acc[N] := D;
         Inc(N);
         SawEnd := True;
       end;
+    end
+    else if HasPendingUsage and SawEnd and (N > 0) and
+      (Acc[N - 1].Kind = sdkMessageEnd) then
+    begin
+      { 尾包只有 usage（stream_options.include_usage）：回填 message_end }
+      Acc[N - 1].HasUsage := True;
+      Acc[N - 1].Usage := PendingUsage;
     end;
   end;
   if not SawEnd then
@@ -538,10 +596,24 @@ begin
     FlushOpenToolBuckets(Acc, N, Buckets);
     D := EmptyStreamDelta;
     D.Kind := sdkMessageEnd;
-    D.FinishReason := frStop;
+    if HasPendingFinish then
+      D.FinishReason := PendingFinish
+    else
+      D.FinishReason := frStop;
     D.Done := True;
+    if HasPendingUsage then
+    begin
+      D.HasUsage := True;
+      D.Usage := PendingUsage;
+    end;
     SetLength(Acc, N + 1);
     Acc[N] := D;
+  end
+  else if HasPendingUsage and (N > 0) and (Acc[N - 1].Kind = sdkMessageEnd) and
+    (not Acc[N - 1].HasUsage) then
+  begin
+    Acc[N - 1].HasUsage := True;
+    Acc[N - 1].Usage := PendingUsage;
   end;
   Result := True;
 end;

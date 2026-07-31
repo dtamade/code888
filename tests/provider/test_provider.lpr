@@ -907,6 +907,295 @@ begin
   CheckTrue(Pos('disk full', Body) > 0, 'error text');
 end;
 
+procedure TestOpenAIUsageNonStreamDetails;
+{ prompt/completion + cached/reasoning breakdown；无 breakdown 不臆造 }
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Acc: specialize TArray<TStreamDelta>;
+  EndD: TStreamDelta;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"u"},"finish_reason":"stop"}],' +
+    '"usage":{"prompt_tokens":100,"completion_tokens":40,"total_tokens":140,' +
+    '"prompt_tokens_details":{"cached_tokens":30},' +
+    '"completion_tokens_details":{"reasoning_tokens":8}}}');
+  P := TOpenAICompatProvider.Create('gpt-usage');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Acc := DrainCompletion(Comp);
+  EndD := Acc[High(Acc)];
+  CheckEqual(Ord(sdkMessageEnd), Ord(EndD.Kind), 'end');
+  CheckTrue(EndD.HasUsage, 'has usage');
+  CheckEqual(Int64(100), EndD.Usage.InputTokens, 'input');
+  CheckEqual(Int64(40), EndD.Usage.OutputTokens, 'output');
+  CheckEqual(Int64(140), EndD.Usage.TotalTokens, 'total');
+  CheckEqual(Int64(30), EndD.Usage.CacheReadInputTokens, 'cache read');
+  CheckEqual(Int64(70), EndD.Usage.NonCachedInputTokens, 'non-cached');
+  CheckEqual(Int64(8), EndD.Usage.ReasoningTokens, 'reasoning');
+  CheckEqual(Int64(0), EndD.Usage.CacheWriteInputTokens, 'no invent cache write');
+end;
+
+procedure TestOpenAIUsageStreamPending;
+{ usage 可在 finish 后的独立 chunk（include_usage） }
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  EndD: TStreamDelta;
+begin
+  Body :=
+    'data: {"choices":[{"delta":{"content":"hi"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' + #10#10 +
+    'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":2,' +
+    '"total_tokens":13,"prompt_tokens_details":{"cached_tokens":4}}}' + #10#10 +
+    'data: [DONE]' + #10#10;
+  CheckTrue(ParseOpenAISSE(Body, Acc, Err), 'sse: ' + Err);
+  EndD := Acc[High(Acc)];
+  CheckEqual(Ord(sdkMessageEnd), Ord(EndD.Kind), 'end');
+  CheckTrue(EndD.HasUsage, 'usage from trailing chunk');
+  CheckEqual(Int64(11), EndD.Usage.InputTokens, 'in');
+  CheckEqual(Int64(2), EndD.Usage.OutputTokens, 'out');
+  CheckEqual(Int64(13), EndD.Usage.TotalTokens, 'tot');
+  CheckEqual(Int64(4), EndD.Usage.CacheReadInputTokens, 'cached');
+  CheckEqual(Int64(7), EndD.Usage.NonCachedInputTokens, 'noncached');
+end;
+
+procedure TestAnthropicUsageCacheFields;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Acc: specialize TArray<TStreamDelta>;
+  EndD: TStreamDelta;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn",' +
+    '"usage":{"input_tokens":50,"output_tokens":10,' +
+    '"cache_read_input_tokens":20,"cache_creation_input_tokens":5}}');
+  P := TAnthropicMessagesProvider.Create('claude-usage');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Acc := DrainCompletion(Comp);
+  EndD := Acc[High(Acc)];
+  CheckTrue(EndD.HasUsage, 'has');
+  CheckEqual(Int64(50), EndD.Usage.NonCachedInputTokens, 'non-cached wire');
+  CheckEqual(Int64(20), EndD.Usage.CacheReadInputTokens, 'cache read');
+  CheckEqual(Int64(5), EndD.Usage.CacheWriteInputTokens, 'cache write');
+  { inclusive InputTokens = non-cached + read + write }
+  CheckEqual(Int64(75), EndD.Usage.InputTokens, 'inclusive input');
+  CheckEqual(Int64(10), EndD.Usage.OutputTokens, 'out');
+  CheckEqual(Int64(85), EndD.Usage.TotalTokens, 'total');
+  CheckEqual(Int64(0), EndD.Usage.ReasoningTokens, 'no invent reasoning');
+end;
+
+procedure TestAnthropicUsageStreamMerge;
+{ message_start usage + message_delta usage 右偏合并 }
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  EndD: TStreamDelta;
+begin
+  Body :=
+    'data: {"type":"message_start","message":{"usage":{"input_tokens":40,' +
+    '"cache_read_input_tokens":10,"output_tokens":0}}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"z"}}' + #10#10 +
+    'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},' +
+    '"usage":{"output_tokens":3}}' + #10#10 +
+    'data: {"type":"message_stop"}' + #10#10;
+  CheckTrue(ParseAnthropicSSE(Body, Acc, Err), 'sse: ' + Err);
+  EndD := Acc[High(Acc)];
+  CheckTrue(EndD.HasUsage, 'merged usage');
+  CheckEqual(Int64(40), EndD.Usage.NonCachedInputTokens, 'input from start');
+  CheckEqual(Int64(10), EndD.Usage.CacheReadInputTokens, 'cache from start');
+  CheckEqual(Int64(50), EndD.Usage.InputTokens, 'inclusive');
+  CheckEqual(Int64(3), EndD.Usage.OutputTokens, 'output from delta');
+end;
+
+procedure TestOpenAIMultiIndexToolStream;
+{ 两 index 并行 tool_calls；args 跨 chunk；Fold 得两 tool parts }
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  Asst: TMessage;
+  Ends, I: Integer;
+  IdA, IdB, InA, InB: string;
+  FoundA, FoundB: Boolean;
+begin
+  { arguments 碎片拼接成合法 JSON：{"n":1} / {"n":2} }
+  Body :=
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a",' +
+    '"type":"function","function":{"name":"read_a","arguments":"{\"n\":"}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_b",' +
+    '"type":"function","function":{"name":"read_b","arguments":"{\"n\":"}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,' +
+    '"function":{"arguments":"1}"}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":1,' +
+    '"function":{"arguments":"2}"}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}' + #10#10 +
+    'data: [DONE]' + #10#10;
+  CheckTrue(ParseOpenAISSE(Body, Acc, Err), 'sse: ' + Err);
+  Ends := 0;
+  IdA := '';
+  IdB := '';
+  InA := '';
+  InB := '';
+  for I := 0 to High(Acc) do
+  begin
+    if Acc[I].Kind = sdkToolUseEnd then
+    begin
+      Inc(Ends);
+      if Acc[I].ToolId = 'call_a' then
+      begin
+        IdA := Acc[I].ToolId;
+        InA := string(Acc[I].ToolInput);
+      end
+      else if Acc[I].ToolId = 'call_b' then
+      begin
+        IdB := Acc[I].ToolId;
+        InB := string(Acc[I].ToolInput);
+      end;
+    end;
+  end;
+  CheckEqual(Int64(2), Int64(Ends), 'two tool ends');
+  CheckEqual('call_a', IdA, 'id a');
+  CheckEqual('call_b', IdB, 'id b');
+  CheckTrue(Pos('1', InA) > 0, 'input a');
+  CheckTrue(Pos('2', InB) > 0, 'input b');
+  CheckTrue(FoldStreamDeltas(Acc, 'multi', Asst, Err), 'fold: ' + Err);
+  FoundA := False;
+  FoundB := False;
+  for I := 0 to High(Asst.Parts) do
+    if Asst.Parts[I].Kind = pkToolUse then
+    begin
+      if Asst.Parts[I].ToolUse.Id = 'call_a' then
+      begin
+        FoundA := True;
+        CheckEqual('read_a', Asst.Parts[I].ToolUse.Name, 'name a');
+        CheckTrue(string(Asst.Parts[I].ToolUse.Input) <> '', 'fold input a');
+        CheckTrue(string(Asst.Parts[I].ToolUse.Input) <> '{}', 'fold input a non-empty obj');
+      end
+      else if Asst.Parts[I].ToolUse.Id = 'call_b' then
+      begin
+        FoundB := True;
+        CheckEqual('read_b', Asst.Parts[I].ToolUse.Name, 'name b');
+        CheckTrue(string(Asst.Parts[I].ToolUse.Input) <> '', 'fold input b');
+      end;
+    end;
+  CheckTrue(FoundA and FoundB, 'both tool parts after fold');
+end;
+
+procedure TestContextOverflow400;
+var
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TOpenAICompatProvider.Create;
+  P.SetScriptedResponse(400,
+    '{"error":{"message":"This model''s maximum context length was exceeded",' +
+    '"type":"invalid_request_error","code":"context_length_exceeded"}}');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'huge');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecContextOverflow), Ord(E.Code), 'overflow code');
+    end;
+  end;
+  CheckTrue(Raised, '400 context raised');
+end;
+
+procedure TestProtocolMalformedBody;
+var
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TOpenAICompatProvider.Create;
+  P.SetStream(False);
+  P.SetScriptedResponse(200, 'NOT-JSON-AT-ALL{{{');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecProtocolMalformed), Ord(E.Code), 'malformed');
+    end;
+  end;
+  CheckTrue(Raised, 'malformed raised (not silent empty)');
+end;
+
+procedure TestAuthHeadersRecorded;
+var
+  Mock: TMockLLMTransport;
+  PO: TOpenAICompatProvider;
+  PA: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Auth, Key, Ver: string;
+begin
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'ping');
+  SetLength(Tools, 0);
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"o"},"finish_reason":"stop"}]}');
+  PO := TOpenAICompatProvider.Create('gpt-auth');
+  PO.SetStream(False);
+  PO.SetAPIKey('sk-secret-oa');
+  PO.SetTransport(Mock);
+  Comp := PO.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'oa comp');
+  Auth := FindLLMHeader(Mock.LastRequest.Headers, 'Authorization');
+  CheckEqual('Bearer sk-secret-oa', Auth, 'openai bearer');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"a"}],"stop_reason":"end_turn"}');
+  PA := TAnthropicMessagesProvider.Create('claude-auth');
+  PA.SetStream(False);
+  PA.SetAPIKey('sk-ant-secret');
+  PA.SetTransport(Mock);
+  Comp := PA.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'an comp');
+  Key := FindLLMHeader(Mock.LastRequest.Headers, 'x-api-key');
+  Ver := FindLLMHeader(Mock.LastRequest.Headers, 'anthropic-version');
+  CheckEqual('sk-ant-secret', Key, 'anthropic key');
+  CheckTrue(Ver <> '', 'anthropic-version present');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -936,6 +1225,14 @@ begin
   T.Test('OpenAI outbound parallel tool results', @TestOpenAIOutboundParallelToolResults);
   T.Test('Anthropic outbound multi-turn tools', @TestAnthropicOutboundMultiTurnTools);
   T.Test('Anthropic outbound tool_result is_error', @TestAnthropicOutboundToolResultError);
+  T.Test('OpenAI usage non-stream details', @TestOpenAIUsageNonStreamDetails);
+  T.Test('OpenAI usage stream trailing chunk', @TestOpenAIUsageStreamPending);
+  T.Test('Anthropic usage cache fields', @TestAnthropicUsageCacheFields);
+  T.Test('Anthropic usage stream merge', @TestAnthropicUsageStreamMerge);
+  T.Test('OpenAI multi-index tool stream', @TestOpenAIMultiIndexToolStream);
+  T.Test('400 context overflow', @TestContextOverflow400);
+  T.Test('Protocol malformed body', @TestProtocolMalformedBody);
+  T.Test('Auth headers recorded', @TestAuthHeadersRecorded);
   if not T.Run then
     Halt(1);
 end.

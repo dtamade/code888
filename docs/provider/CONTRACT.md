@@ -166,6 +166,8 @@ Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默�
 | 协议实现 | api 层 | **protocols/* 分文件** | sampling-types | **openai / anthropic 分 unit + mappings/** | 借分文件；**拒** Claude 装 OpenAI |
 | tool 流 | tool call 事件 | 协议内拼装 | ToolCallDelta index | **适配器内 index 桶 → start/delta/end** | 借 grok index 桶；**拒** runtime 拼 args / 执行工具 |
 | **多轮 tool 出站** | Responses `function_call`/`output` | **openai-chat lowerToolMessages**（每 result 一条 `role=tool`）；**anthropic** `tool_use`/`tool_result`+`tool_use_id` | ConversationItem tool_calls | **protocol parts → 原生 wire**（OpenAI `tool_calls[]`+`tool_call_id` 拆条；Anthropic content 块 + `is_error`） | 借 opencode 拆条/块形状；**拒**把 tool 糊成纯 text；**拒**执行工具 |
+| **Usage 保真** | 流末 usage | **mapUsage**（OA cached/reasoning；Anthropic non-cached+cache_*+merge） | sampling usage | **MapOpenAIUsage / MapAnthropicUsage** 填 `message_end`；缺 breakdown **不臆造** | 借 opencode 字段语义；拒假总数 |
+| **多 index tool 流** | — | tool-stream index 桶 | ToolCallDelta index | **OpenAI buckets 多 index** + Fold **OpenTools[] 并行** | 借 index 键；拒单 index 演戏 |
 | 注册 | 配置 | 弱全局 | 配置 | **显式 Registry** | — |
 | 错误 | status 映射 | provider error | — | **401→unauthorized / 429→rate_limited** | 借分层 |
 | 非目标 | — | 不做 session | — | **同；无公网默认 CI** | — |

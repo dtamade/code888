@@ -244,8 +244,11 @@ type
     TextAcc: string;
     ThinkAcc: string;
     ToolParts: array of TPart;
+    { 单 open 镜像（兼容旧读法）；并行 tool 以 OpenTools[] 为准 }
     OpenTool: TToolCall;
     HasOpenTool: Boolean;
+    { 多 index 并行 tool_use（OpenAI tool_calls[] 交错 start） }
+    OpenTools: array of TToolCall;
     FinishReason: TFinishReason;
     Usage: TTokenUsage;
     HasUsage: Boolean;
@@ -1113,6 +1116,7 @@ begin
   Result.OpenTool.Input := '';
   Result.OpenTool.Status := tsPending;
   Result.HasOpenTool := False;
+  SetLength(Result.OpenTools, 0);
   Result.FinishReason := frUnknown;
   Result.Usage := EmptyUsage;
   Result.HasUsage := False;
@@ -1120,6 +1124,52 @@ begin
   Result.Failed := False;
   Result.ErrorCode := '';
   Result.ErrorMessage := '';
+end;
+
+function FindOpenToolIndex(const B: TAssistantBuild; const AId: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if AId <> '' then
+  begin
+    for I := 0 to High(B.OpenTools) do
+      if B.OpenTools[I].Id = AId then
+        Exit(I);
+  end;
+  { 无 id 时：仅当恰好一个 open 可消歧 }
+  if (AId = '') and (Length(B.OpenTools) = 1) then
+    Result := 0;
+end;
+
+procedure SyncOpenToolMirror(var B: TAssistantBuild);
+var
+  N: Integer;
+begin
+  N := Length(B.OpenTools);
+  B.HasOpenTool := N > 0;
+  if N > 0 then
+    B.OpenTool := B.OpenTools[N - 1]
+  else
+  begin
+    B.OpenTool.Id := '';
+    B.OpenTool.Name := '';
+    B.OpenTool.Input := '';
+    B.OpenTool.Status := tsPending;
+  end;
+end;
+
+procedure RemoveOpenToolAt(var B: TAssistantBuild; AIndex: Integer);
+var
+  I, N: Integer;
+begin
+  N := Length(B.OpenTools);
+  if (AIndex < 0) or (AIndex >= N) then
+    Exit;
+  for I := AIndex to N - 2 do
+    B.OpenTools[I] := B.OpenTools[I + 1];
+  SetLength(B.OpenTools, N - 1);
+  SyncOpenToolMirror(B);
 end;
 
 procedure FlushAccums(var B: TAssistantBuild);
@@ -1145,7 +1195,7 @@ end;
 function ApplyStreamDelta(var B: TAssistantBuild; const D: TStreamDelta;
   out Err: string): Boolean;
 var
-  N: Integer;
+  N, Oi: Integer;
   Call: TToolCall;
 begin
   if B.Done or B.Failed then
@@ -1163,36 +1213,44 @@ begin
       B.ThinkAcc := B.ThinkAcc + D.Text;
     sdkToolUseStart:
       begin
-        if B.HasOpenTool then
+        { 允许多 index 并行 open（同 id 重复 start 仍拒绝） }
+        if (D.ToolId <> '') and (FindOpenToolIndex(B, D.ToolId) >= 0) then
         begin
-          Err := 'ApplyStreamDelta: nested tool_use_start without end';
+          Err := 'ApplyStreamDelta: duplicate tool_use_start id';
           Exit(False);
         end;
-        FlushAccums(B); { preserve stream order: prior text/thinking before tool }
-        B.OpenTool.Id := D.ToolId;
-        B.OpenTool.Name := D.ToolName;
-        B.OpenTool.Input := JSON_EMPTY_OBJECT;
-        B.OpenTool.Status := tsPending;
-        B.HasOpenTool := True;
+        if Length(B.OpenTools) = 0 then
+          FlushAccums(B); { 首个 tool 前冲刷 text/thinking }
+        N := Length(B.OpenTools);
+        SetLength(B.OpenTools, N + 1);
+        B.OpenTools[N].Id := D.ToolId;
+        B.OpenTools[N].Name := D.ToolName;
+        B.OpenTools[N].Input := JSON_EMPTY_OBJECT;
+        B.OpenTools[N].Status := tsPending;
+        SyncOpenToolMirror(B);
       end;
     sdkToolUseDelta:
       begin
-        if not B.HasOpenTool then
+        Oi := FindOpenToolIndex(B, D.ToolId);
+        if Oi < 0 then
         begin
-          { tolerate orphan delta if ToolId present — still not complete }
           if D.ToolId = '' then
           begin
             Err := 'ApplyStreamDelta: tool_use_delta without open tool';
             Exit(False);
           end;
+          { orphan with ToolId：容忍，域信任 end.ToolInput }
         end;
         { fragments are provider-private; domain trusts tool_use_end.ToolInput }
       end;
     sdkToolUseEnd:
       begin
+        Oi := FindOpenToolIndex(B, D.ToolId);
         Call.Id := D.ToolId;
         if D.ToolName <> '' then
           Call.Name := D.ToolName
+        else if Oi >= 0 then
+          Call.Name := B.OpenTools[Oi].Name
         else if B.HasOpenTool then
           Call.Name := B.OpenTool.Name
         else
@@ -1212,14 +1270,17 @@ begin
         N := Length(B.ToolParts);
         SetLength(B.ToolParts, N + 1);
         B.ToolParts[N] := MakeToolUsePart(Call);
-        B.HasOpenTool := False;
-        B.OpenTool.Id := '';
-        B.OpenTool.Name := '';
-        B.OpenTool.Input := '';
+        if Oi >= 0 then
+          RemoveOpenToolAt(B, Oi)
+        else
+        begin
+          { end 无匹配 open：仍接受 part（容错）；清空镜像若已空 }
+          SyncOpenToolMirror(B);
+        end;
       end;
     sdkMessageEnd:
       begin
-        if B.HasOpenTool then
+        if Length(B.OpenTools) > 0 then
         begin
           Err := 'ApplyStreamDelta: message_end with open tool_use';
           Exit(False);

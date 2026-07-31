@@ -138,7 +138,11 @@ begin
     Result := ELLMError.CreateEx(lecUnauthorized, Msg)
   else if AStatus = 429 then
     Result := ELLMError.CreateEx(lecRateLimited, Msg)
-  else if (AStatus = 400) and (Pos('context', LowerCase(ABody)) > 0) then
+  else if (AStatus = 400) and (
+    (Pos('context', LowerCase(ABody)) > 0) or
+    (Pos('context_length', LowerCase(ABody)) > 0) or
+    (Pos('token limit', LowerCase(ABody)) > 0) or
+    (Pos('too many tokens', LowerCase(ABody)) > 0)) then
     Result := ELLMError.CreateEx(lecContextOverflow, Msg)
   else if AStatus >= 500 then
     Result := ELLMError.CreateEx(lecTransport, Msg)

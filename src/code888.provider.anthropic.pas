@@ -271,6 +271,82 @@ begin
     Result := frUnknown;
 end;
 
+{ 对标 opencode anthropic-messages mapUsage：
+  input_tokens = non-cached；cache_* 另计；InputTokens = 三者之和；不臆造 }
+function MapAnthropicUsage(const Usage: TJsonValue; out U: TTokenUsage): Boolean;
+var
+  NonCached, CacheRead, CacheWrite, OutTok: Int64;
+begin
+  Result := False;
+  U := EmptyUsage;
+  if not Usage.IsObject then
+    Exit;
+  NonCached := 0;
+  CacheRead := 0;
+  CacheWrite := 0;
+  OutTok := 0;
+  if Usage.ObjectHas('input_tokens') then
+    NonCached := Usage.ObjectGet('input_tokens').AsInt;
+  if Usage.ObjectHas('cache_read_input_tokens') then
+    CacheRead := Usage.ObjectGet('cache_read_input_tokens').AsInt;
+  if Usage.ObjectHas('cache_creation_input_tokens') then
+    CacheWrite := Usage.ObjectGet('cache_creation_input_tokens').AsInt;
+  if Usage.ObjectHas('output_tokens') then
+    OutTok := Usage.ObjectGet('output_tokens').AsInt;
+  U.NonCachedInputTokens := NonCached;
+  U.CacheReadInputTokens := CacheRead;
+  U.CacheWriteInputTokens := CacheWrite;
+  U.InputTokens := NonCached + CacheRead + CacheWrite;
+  U.OutputTokens := OutTok;
+  U.TotalTokens := U.InputTokens + U.OutputTokens;
+  { Anthropic 不拆 reasoning；ReasoningTokens 保持 0 }
+  Result := True;
+end;
+
+{ message_start + message_delta 右偏合并（opencode mergeUsage）。
+  注意：调用方可能把同一变量既作 Left 又作 out — 必须先拷贝 Left。 }
+function MergeAnthropicUsage(const Left: TTokenUsage; LeftOk: Boolean;
+  const Right: TTokenUsage; RightOk: Boolean; out U: TTokenUsage): Boolean;
+var
+  L: TTokenUsage;
+begin
+  Result := LeftOk or RightOk;
+  L := Left; { 防 alias：U:=Empty 会清掉与 Left 同址的 PendingUsage }
+  U := EmptyUsage;
+  if not Result then
+    Exit;
+  if not LeftOk then
+  begin
+    U := Right;
+    Exit;
+  end;
+  if not RightOk then
+  begin
+    U := L;
+    Exit;
+  end;
+  { 右偏：right 非零字段优先；input 分解重算 inclusive }
+  if Right.NonCachedInputTokens <> 0 then
+    U.NonCachedInputTokens := Right.NonCachedInputTokens
+  else
+    U.NonCachedInputTokens := L.NonCachedInputTokens;
+  if Right.CacheReadInputTokens <> 0 then
+    U.CacheReadInputTokens := Right.CacheReadInputTokens
+  else
+    U.CacheReadInputTokens := L.CacheReadInputTokens;
+  if Right.CacheWriteInputTokens <> 0 then
+    U.CacheWriteInputTokens := Right.CacheWriteInputTokens
+  else
+    U.CacheWriteInputTokens := L.CacheWriteInputTokens;
+  U.InputTokens := U.NonCachedInputTokens + U.CacheReadInputTokens +
+    U.CacheWriteInputTokens;
+  if Right.OutputTokens <> 0 then
+    U.OutputTokens := Right.OutputTokens
+  else
+    U.OutputTokens := L.OutputTokens;
+  U.TotalTokens := U.InputTokens + U.OutputTokens;
+end;
+
 function ParseAnthropicNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 var
@@ -339,14 +415,14 @@ begin
         SetLength(Acc, N + 1);
         Acc[N] := D;
         Inc(N);
-        { input：对象则尽力序列化为 frag；Fold 只认 tool_use_end.ToolInput }
+        { input：对象 JsonStringify；Fold 只认 tool_use_end.ToolInput }
         Text := '';
         if Block.ObjectHas('input') then
         begin
           if Block.ObjectGet('input').IsStr then
             Text := ViewToStr(Block.ObjectGet('input').AsStr)
           else if Block.ObjectGet('input').IsObject or Block.ObjectGet('input').IsArray then
-            Text := '{}' { 最小占位；完整 subtree 序列化后移 }
+            Text := JsonStringify(Block.ObjectGet('input'))
           else
             Text := ViewToStr(Block.ObjectGet('input').AsStr);
           if Text = '' then
@@ -380,13 +456,8 @@ begin
   D.FinishReason := MapAnthropicStop(Stop);
   D.Done := True;
   Usage := Root.ObjectGet('usage');
-  if Usage.IsObject then
-  begin
+  if MapAnthropicUsage(Usage, D.Usage) then
     D.HasUsage := True;
-    D.Usage.InputTokens := Usage.ObjectGet('input_tokens').AsInt;
-    D.Usage.OutputTokens := Usage.ObjectGet('output_tokens').AsInt;
-    D.Usage.TotalTokens := D.Usage.InputTokens + D.Usage.OutputTokens;
-  end;
   SetLength(Acc, N + 1);
   Acc[N] := D;
   Result := True;
@@ -398,12 +469,13 @@ var
   Payloads: TSSEDataArray;
   I, N: Integer;
   Doc: IJsonDocument;
-  Root, Delta, Usage, Block: TJsonValue;
+  Root, Delta, Usage, Block, Msg: TJsonValue;
   Typ, DTyp, Frag, Stop, CurToolId, CurToolName, CurToolArgs: string;
   D: TStreamDelta;
   PendingStop: TFinishReason;
-  PendingUsage: TTokenUsage;
+  PendingUsage, ChunkUsage: TTokenUsage;
   HasPendingUsage: Boolean;
+  ChunkOk: Boolean;
 begin
   Result := False;
   Err := '';
@@ -428,7 +500,22 @@ begin
     if not Root.IsObject then
       Continue;
     Typ := ViewToStr(Root.ObjectGet('type').AsStr);
-    if Typ = 'content_block_start' then
+    if Typ = 'message_start' then
+    begin
+      { message.usage 常带 input/cache；与 message_delta 右偏合并 }
+      Msg := Root.ObjectGet('message');
+      if Msg.IsObject then
+      begin
+        Usage := Msg.ObjectGet('usage');
+        ChunkOk := MapAnthropicUsage(Usage, ChunkUsage);
+        if ChunkOk then
+        begin
+          HasPendingUsage := MergeAnthropicUsage(PendingUsage, HasPendingUsage,
+            ChunkUsage, True, PendingUsage);
+        end;
+      end;
+    end
+    else if Typ = 'content_block_start' then
     begin
       Block := Root.ObjectGet('content_block');
       if ViewToStr(Block.ObjectGet('type').AsStr) = 'tool_use' then
@@ -520,14 +607,10 @@ begin
       if Stop <> '' then
         PendingStop := MapAnthropicStop(Stop);
       Usage := Root.ObjectGet('usage');
-      if Usage.IsObject then
-      begin
-        HasPendingUsage := True;
-        PendingUsage.OutputTokens := Usage.ObjectGet('output_tokens').AsInt;
-        PendingUsage.InputTokens := Usage.ObjectGet('input_tokens').AsInt;
-        PendingUsage.TotalTokens := PendingUsage.InputTokens +
-          PendingUsage.OutputTokens;
-      end;
+      ChunkOk := MapAnthropicUsage(Usage, ChunkUsage);
+      if ChunkOk then
+        HasPendingUsage := MergeAnthropicUsage(PendingUsage, HasPendingUsage,
+          ChunkUsage, True, PendingUsage);
     end
     else if Typ = 'message_stop' then
     begin

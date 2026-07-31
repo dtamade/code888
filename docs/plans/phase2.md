@@ -102,10 +102,13 @@ make test-phase2          # 规划名
 
 - [x] openai_compat 流式+非流式 **经 ILLMTransport** 绿  
 - [x] anthropic_messages 流式+非流式 **经 ILLMTransport** 绿  
-- [x] runtime 零 core.http；无公网默认 CI（`make test-provider` **27**）  
+- [x] runtime 零 core.http；无公网默认 CI（`make test-provider` **35**）  
 - [x] Mock transport 记录 outbound；401/429；Cancel；**stream idle**  
 - [x] 双厂商 tool_use 入站流 + OpenAI 非流 tool_calls（不执行）  
 - [x] **多轮 tool 出站原生 wire**（OpenAI `tool_calls`+`tool_call_id`；Anthropic `tool_use`+`tool_result`/`tool_use_id`/`is_error`；并行 result 拆条）  
+- [x] **Usage 保真**（OA cached/reasoning；Anthropic cache_* + stream merge；trailing usage chunk）  
+- [x] **多 index tool SSE** + Fold 并行 OpenTools  
+- [x] **400 context overflow / protocol malformed / auth headers**  
 - [x] **THttpLLMTransport** 包装 core `IHttpTransport`（canned 门测无公网）  
 - [x] Replay 零网注册  
 - [ ] vendor-protocols §4 勾选（文档登记可选）  

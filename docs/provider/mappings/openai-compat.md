@@ -125,11 +125,12 @@
 | `prompt_tokens` | InputTokens（inclusive） |
 | `completion_tokens` | OutputTokens（inclusive） |
 | `total_tokens` | TotalTokens |
-| `prompt_tokens_details.cached_tokens` | CacheReadInputTokens |
+| `prompt_tokens_details.cached_tokens` | CacheReadInputTokens；并推 NonCachedInputTokens = prompt − cached（仅当有 breakdown） |
 | `completion_tokens_details.reasoning_tokens` | ReasoningTokens |
-| 无 breakdown | 可选字段留 0/未设；**勿臆造** |
+| 无 breakdown | 可选字段留 0；**勿臆造** |
+| 流式 usage | 任意 chunk 根 `usage`（含 finish 后的 include_usage 尾包）→ 写入最终 `message_end` |
 
-不变量说明见 protocol CONTRACT §2.5（Usage）。
+实现：`MapOpenAIUsage`（非流/流共用）。不变量见 protocol CONTRACT §2.5（Usage）。
 
 ---
 

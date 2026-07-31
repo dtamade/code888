@@ -117,20 +117,14 @@ Anthropic 常为 **非 inclusive 的 input 分解**（与 opencode 文档一致�
 
 | wire | TTokenUsage |
 |------|-------------|
-| `input_tokens` | 常为 **non-cached**；写入时：若只有此字段，可同时填 InputTokens≈input_tokens（并文档：Anthropic 下 Cache* 另计） |
+| `input_tokens` | **NonCachedInputTokens**（Messages 文档：非缓存计数） |
 | `cache_read_input_tokens` | CacheReadInputTokens |
 | `cache_creation_input_tokens` | CacheWriteInputTokens |
-| `output_tokens` | OutputTokens（**含** thinking 时可能不拆；ReasoningTokens 可空） |
+| `output_tokens` | OutputTokens（含 thinking 时不拆；ReasoningTokens 恒 0，不臆造） |
+| Inclusive `InputTokens` | `input_tokens + cache_read + cache_write`（缺省当 0） |
+| 流式 | `message_start.message.usage` 与 `message_delta.usage` **右偏合并**（opencode mergeUsage） |
 
-**不变量：** 适配器 **不得**为凑等式伪造 cache 字段；能填则填。  
-Inclusive `InputTokens` 推荐：
-
-```text
-InputTokens = input_tokens + cache_read + cache_write
-（缺省项当 0）
-```
-
-与 opencode Usage 叙述对齐，便于跨厂商读数。
+实现：`MapAnthropicUsage` + `MergeAnthropicUsage`。**不得**为凑等式伪造 cache 字段。
 
 ---
 
