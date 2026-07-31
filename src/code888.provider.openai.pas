@@ -30,6 +30,7 @@ type
     FStream: Boolean;
     FTemperature: Double;
     FMaxTokens: Integer;
+    FToolChoice: TToolChoice;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
@@ -45,6 +46,7 @@ type
     procedure SetStream(AStream: Boolean);
     procedure SetTemperature(ATemp: Double);
     procedure SetMaxTokens(AMax: Integer);
+    procedure SetToolChoice(const AChoice: TToolChoice);
     procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
     { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
@@ -64,13 +66,18 @@ type
     property Stream: Boolean read FStream;
     property Temperature: Double read FTemperature;
     property MaxTokens: Integer read FMaxTokens;
+    property ToolChoice: TToolChoice read FToolChoice;
     property Transport: ILLMTransport read FTransport;
   end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double = CTempUnset;
-  AMaxTokens: Integer = 0): string;
+  AMaxTokens: Integer = 0): string; overload;
+function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
+  const AToolChoice: TToolChoice): string; overload;
 function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -138,10 +145,20 @@ end;
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer): string;
-{ 对照 opencode openai-chat lowerMessage/lowerToolMessages + generation：
-  - assistant tool-call → tool_calls[]（arguments 为 JSON 字符串）
-  - tool-result → **每条**独立 role=tool + tool_call_id（禁止合并糊成一条）
-  - temperature / max_tokens 仅在设置时上送（哨兵不上送） }
+begin
+  Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
+    ATemperature, AMaxTokens, UnsetToolChoice);
+end;
+
+function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
+  const AToolChoice: TToolChoice): string;
+{ 对照 opencode openai-chat：
+  - tool_calls / tool_call_id 原生 wire
+  - temperature / max_tokens 仅在设置时上送
+  - stream 时 stream_options.include_usage=true（保证尾包 usage）
+  - tool_choice：auto|none|required|named function；unset 省略 }
 var
   B: IJsonBuilder;
   I, J: Integer;
@@ -152,6 +169,13 @@ begin
   B.BeginObject;
   B.Key('model'); B.Str(AModel);
   B.Key('stream'); B.Bool(AStream);
+  if AStream then
+  begin
+    B.Key('stream_options');
+    B.BeginObject;
+    B.Key('include_usage'); B.Bool(True);
+    B.EndObject;
+  end;
   if TemperatureIsSet(ATemperature) then
   begin
     B.Key('temperature'); B.Float(ATemperature);
@@ -159,6 +183,27 @@ begin
   if AMaxTokens > 0 then
   begin
     B.Key('max_tokens'); B.Int(AMaxTokens);
+  end;
+  if ToolChoiceIsSet(AToolChoice) then
+  begin
+    B.Key('tool_choice');
+    case AToolChoice.Kind of
+      tckAuto: B.Str('auto');
+      tckNone: B.Str('none');
+      tckRequired: B.Str('required');
+      tckNamed:
+        begin
+          B.BeginObject;
+          B.Key('type'); B.Str('function');
+          B.Key('function');
+          B.BeginObject;
+          B.Key('name'); B.Str(AToolChoice.Name);
+          B.EndObject;
+          B.EndObject;
+        end;
+    else
+      { tckUnset 已排除 }
+    end;
   end;
   B.Key('messages');
   B.BeginArray;
@@ -322,6 +367,36 @@ begin
     Result := frUnknown;
 end;
 
+function ExtractOpenAIErrorFields(const Root: TJsonValue;
+  out Code, Msg: string): Boolean;
+var
+  E: TJsonValue;
+begin
+  Result := False;
+  Code := '';
+  Msg := '';
+  if not Root.IsObject then
+    Exit;
+  if not Root.ObjectHas('error') then
+    Exit;
+  E := Root.ObjectGet('error');
+  if E.IsStr then
+  begin
+    Msg := ViewToStr(E.AsStr);
+    Result := Msg <> '';
+    Exit;
+  end;
+  if not E.IsObject then
+    Exit;
+  Msg := ViewToStr(E.ObjectGet('message').AsStr);
+  Code := ViewToStr(E.ObjectGet('type').AsStr);
+  if Code = '' then
+    Code := ViewToStr(E.ObjectGet('code').AsStr);
+  if (Msg = '') and (Code = '') then
+    Msg := 'openai stream error';
+  Result := True;
+end;
+
 { 对标 opencode openai-chat mapUsage：inclusive totals + optional breakdown；不臆造 }
 function MapOpenAIUsage(const Usage: TJsonValue; out U: TTokenUsage): Boolean;
 var
@@ -368,7 +443,7 @@ function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
 var
   Doc: IJsonDocument;
   Root, Choices, Choice, Msg, Usage, TC, Fn: TJsonValue;
-  Content, Reason, TArgs: string;
+  Content, Reason, TArgs, ErrCode, ErrMsg: string;
   D: TStreamDelta;
   N, J: Integer;
 begin
@@ -386,6 +461,24 @@ begin
   if not Root.IsObject then
   begin
     Err := 'openai root not object';
+    Exit;
+  end;
+  if ExtractOpenAIErrorFields(Root, ErrCode, ErrMsg) then
+  begin
+    { 非流 200 + error 对象：仍产出 sdkError }
+    D := EmptyStreamDelta;
+    D.Kind := sdkError;
+    D.ErrorCode := ErrCode;
+    if D.ErrorCode = '' then
+      D.ErrorCode := 'openai_error';
+    D.ErrorMessage := ErrMsg;
+    if D.ErrorMessage = '' then
+      D.ErrorMessage := ErrCode;
+    D.Done := True;
+    SetLength(Acc, 1);
+    Acc[0] := D;
+    Err := D.ErrorMessage;
+    Result := True;
     Exit;
   end;
   Choices := Root.ObjectGet('choices');
@@ -518,7 +611,7 @@ var
   I, J, N, Bi, TIdx: Integer;
   Doc: IJsonDocument;
   Root, Choices, Choice, Delta, Usage, TCalls, TC, Fn: TJsonValue;
-  Frag, Reason, Tid, TName, TArgs: string;
+  Frag, Reason, Tid, TName, TArgs, ErrCode, ErrMsg: string;
   D: TStreamDelta;
   SawEnd: Boolean;
   Buckets: TToolBucketArray;
@@ -550,6 +643,25 @@ begin
     Root := Doc.Root;
     if not Root.IsObject then
       Continue;
+    { mid-stream error 帧 → sdkError（对标 opencode / 官方 error object） }
+    if ExtractOpenAIErrorFields(Root, ErrCode, ErrMsg) then
+    begin
+      D := EmptyStreamDelta;
+      D.Kind := sdkError;
+      D.ErrorCode := ErrCode;
+      if D.ErrorCode = '' then
+        D.ErrorCode := 'openai_error';
+      D.ErrorMessage := ErrMsg;
+      D.Done := True;
+      SetLength(Acc, N + 1);
+      Acc[N] := D;
+      Inc(N);
+      Err := ErrMsg;
+      if Err = '' then
+        Err := ErrCode;
+      Result := True; { Acc 已含 error；调用方据此 raise / 展示 }
+      Exit;
+    end;
     { usage 可出现在任意 chunk（含 include_usage 尾包）；后写覆盖 }
     Usage := Root.ObjectGet('usage');
     if MapOpenAIUsage(Usage, ChunkUsage) then
@@ -701,6 +813,7 @@ begin
   FStream := False;
   FTemperature := CTempUnset;
   FMaxTokens := 0;
+  FToolChoice := UnsetToolChoice;
   FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
@@ -737,12 +850,19 @@ begin
   FMaxTokens := AMax;
 end;
 
+procedure TOpenAICompatProvider.SetToolChoice(const AChoice: TToolChoice);
+begin
+  FToolChoice := AChoice;
+end;
+
 procedure TOpenAICompatProvider.SetCompletionOptions(const Options: TCompletionOptions);
 begin
   if Options.Model <> '' then
     FModel := Options.Model;
   FTemperature := Options.Temperature;
   FMaxTokens := Options.MaxTokens;
+  if ToolChoiceIsSet(Options.ToolChoice) then
+    FToolChoice := Options.ToolChoice;
 end;
 
 function TOpenAICompatProvider.EffectiveOptions(
@@ -755,6 +875,8 @@ begin
     Result.Temperature := FTemperature;
   if Result.MaxTokens <= 0 then
     Result.MaxTokens := FMaxTokens;
+  if not ToolChoiceIsSet(Result.ToolChoice) then
+    Result.ToolChoice := FToolChoice;
 end;
 
 procedure TOpenAICompatProvider.SetTransport(const ATransport: ILLMTransport);
@@ -799,7 +921,7 @@ begin
   Result.URL := ChatURL;
   Result.ContentType := 'application/json';
   Result.Body := BuildOpenAIChatRequestJSON(Messages, Tools, FModel, FStream,
-    FTemperature, FMaxTokens);
+    FTemperature, FMaxTokens, FToolChoice);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
@@ -812,12 +934,30 @@ begin
   Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
 end;
 
+function AccHasSdkError(const Acc: TStreamDeltaArray; out Code, Msg: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  Code := '';
+  Msg := '';
+  for I := 0 to High(Acc) do
+    if Acc[I].Kind = sdkError then
+    begin
+      Code := Acc[I].ErrorCode;
+      Msg := Acc[I].ErrorMessage;
+      if Msg = '' then
+        Msg := Code;
+      Exit(True);
+    end;
+end;
+
 function TOpenAICompatProvider.ChatCompletionOpts(const Messages: array of TMessage;
   const Tools: array of TToolSpec;
   const Options: TCompletionOptions): ILLMCompletion;
 var
   Acc: TStreamDeltaArray;
-  Err: string;
+  Err, ECode, EMsg: string;
   Ok: Boolean;
   Req: TLLMHttpRequest;
   Resp: TLLMHttpResponse;
@@ -825,6 +965,7 @@ var
   SavedModel: string;
   SavedTemp: Double;
   SavedMax: Integer;
+  SavedChoice: TToolChoice;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -833,9 +974,11 @@ begin
   SavedModel := FModel;
   SavedTemp := FTemperature;
   SavedMax := FMaxTokens;
+  SavedChoice := FToolChoice;
   FModel := Eff.Model;
   FTemperature := Eff.Temperature;
   FMaxTokens := Eff.MaxTokens;
+  FToolChoice := Eff.ToolChoice;
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
@@ -848,11 +991,14 @@ begin
       Ok := ParseOpenAINonStream(Resp.Body, Acc, Err);
     if not Ok then
       raise ELLMError.CreateEx(lecProtocolMalformed, Err);
+    if AccHasSdkError(Acc, ECode, EMsg) then
+      raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
     Result := TBufferedCompletion.Create(Acc);
   finally
     FModel := SavedModel;
     FTemperature := SavedTemp;
     FMaxTokens := SavedMax;
+    FToolChoice := SavedChoice;
   end;
 end;
 

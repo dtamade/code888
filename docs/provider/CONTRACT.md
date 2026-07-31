@@ -170,6 +170,8 @@ Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默�
 | **多 index tool 流** | — | tool-stream index 桶 | ToolCallDelta index | **OpenAI buckets 多 index** + Fold **OpenTools[] 并行** | 借 index 键；拒单 index 演戏 |
 | **生成 Options** | 请求字段 | generation maxTokens/temperature | sampling params | **`TCompletionOptions` + ChatCompletionOpts**；哨兵 `CTempUnset` 不上送 temperature；Anthropic 必填 max_tokens | 借 opencode generation；拒臆造温度 |
 | **thinking/reasoning** | — | reasoning_content / thinking 块 | — | OA **reasoning_content→thinking_delta**；Anthropic 出站 **type:thinking** | 借 opencode 块形状；拒 text 糊弄 thinking |
+| **tool_choice** | — | lowerToolChoice auto/none/required/named | — | **`TToolChoice`** → OA string/`function`；Anthropic `{type:auto|any|none|tool}`；unset **省略** | 借 opencode；拒臆造 auto |
+| **流 usage/error** | — | stream_options.include_usage；error 事件 | — | 流式 **include_usage:true**；mid-stream error → **sdkError** + raise | 借 opencode；拒静默成功 |
 | 注册 | 配置 | 弱全局 | 配置 | **显式 Registry** | — |
 | 错误 | status 映射 | provider error | — | **401→unauthorized / 429→rate_limited** | 借分层 |
 | 非目标 | — | 不做 session | — | **同；无公网默认 CI** | — |

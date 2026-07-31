@@ -1473,6 +1473,246 @@ begin
   CheckTrue(Pos('"thinking"', Body) > 0, 'thinking key');
 end;
 
+procedure TestOpenAIToolChoiceWire;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+  Opts: TCompletionOptions;
+begin
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'use tool');
+  SetLength(Tools, 1);
+  Tools[0] := MakeToolSpec('get_weather', 'w',
+    TOwnedJson('{"type":"object"}'), pcRead, seNone);
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-tc');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  Opts := CompletionOptions('gpt-tc', CTempUnset, 0);
+  Opts.ToolChoice := ToolChoiceRequired;
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'comp required');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"tool_choice":"required"', Body) > 0, 'required');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P.SetTransport(Mock);
+  Opts.ToolChoice := ToolChoiceNone;
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"tool_choice":"none"', Body) > 0, 'none');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P.SetTransport(Mock);
+  Opts.ToolChoice := ToolChoiceAuto;
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"tool_choice":"auto"', Body) > 0, 'auto');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P.SetTransport(Mock);
+  Opts.ToolChoice := ToolChoiceNamed('get_weather');
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"tool_choice"', Body) > 0, 'named key');
+  CheckTrue(Pos('"type":"function"', Body) > 0, 'function type in choice');
+  CheckTrue(Pos('"name":"get_weather"', Body) > 0, 'named tool');
+end;
+
+procedure TestOpenAIToolChoiceUnsetOmits;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-nou');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"tool_choice"', Body) = 0, 'unset omits tool_choice');
+end;
+
+procedure TestAnthropicToolChoiceWire;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+  Opts: TCompletionOptions;
+begin
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 1);
+  Tools[0] := MakeToolSpec('search', 's',
+    TOwnedJson('{"type":"object"}'), pcRead, seNone);
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-tc');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  Opts := CompletionOptions('claude-tc', CTempUnset, 512);
+  Opts.ToolChoice := ToolChoiceRequired; { → type:any }
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"tool_choice"', Body) > 0, 'tool_choice present');
+  CheckTrue(Pos('"type":"any"', Body) > 0, 'required→any');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P.SetTransport(Mock);
+  Opts.ToolChoice := ToolChoiceAuto;
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"type":"auto"', Body) > 0, 'auto');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P.SetTransport(Mock);
+  Opts.ToolChoice := ToolChoiceNone;
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"type":"none"', Body) > 0, 'none');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P.SetTransport(Mock);
+  Opts.ToolChoice := ToolChoiceNamed('search');
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"type":"tool"', Body) > 0, 'named type tool');
+  CheckTrue(Pos('"name":"search"', Body) > 0, 'named name');
+end;
+
+procedure TestOpenAIStreamIncludeUsage;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    'data: {"choices":[{"delta":{"content":"x"},"finish_reason":"stop"}]}' + #10#10 +
+    'data: [DONE]' + #10#10, 'text/event-stream');
+  P := TOpenAICompatProvider.Create('gpt-inc');
+  P.SetStream(True);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"stream":true', Body) > 0, 'stream');
+  CheckTrue(Pos('"stream_options"', Body) > 0, 'stream_options');
+  CheckTrue(Pos('"include_usage":true', Body) > 0, 'include_usage');
+end;
+
+procedure TestOpenAIMidStreamError;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+  Msg: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    'data: {"choices":[{"delta":{"content":"partial"}}]}' + #10#10 +
+    'data: {"error":{"message":"server overloaded","type":"server_error"}}' + #10#10 +
+    'data: [DONE]' + #10#10, 'text/event-stream');
+  P := TOpenAICompatProvider.Create('gpt-err');
+  P.SetStream(True);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  Msg := '';
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      Msg := E.Message;
+      CheckEqual(Ord(lecProtocolMalformed), Ord(E.Code), 'error code');
+    end;
+  end;
+  CheckTrue(Raised, 'raised on mid-stream error');
+  CheckTrue(Pos('server overloaded', Msg) > 0, 'wire message: ' + Msg);
+end;
+
+procedure TestAnthropicMidStreamError;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+  Msg: string;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"p"}}' + #10#10 +
+    'data: {"type":"error","error":{"type":"overloaded_error","message":"Anthropic overloaded"}}' + #10#10,
+    'text/event-stream');
+  P := TAnthropicMessagesProvider.Create('claude-err-s');
+  P.SetStream(True);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  Msg := '';
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      Msg := E.Message;
+      CheckEqual(Ord(lecProtocolMalformed), Ord(E.Code), 'code');
+    end;
+  end;
+  CheckTrue(Raised, 'raised');
+  CheckTrue(Pos('Anthropic overloaded', Msg) > 0, 'wire msg: ' + Msg);
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -1516,6 +1756,12 @@ begin
   T.Test('OpenAI reasoning_content non-stream', @TestOpenAIReasoningContentNonStream);
   T.Test('OpenAI reasoning_content stream', @TestOpenAIReasoningContentStream);
   T.Test('Anthropic outbound thinking block', @TestAnthropicOutboundThinkingBlock);
+  T.Test('OpenAI tool_choice wire', @TestOpenAIToolChoiceWire);
+  T.Test('OpenAI tool_choice unset omits', @TestOpenAIToolChoiceUnsetOmits);
+  T.Test('Anthropic tool_choice wire', @TestAnthropicToolChoiceWire);
+  T.Test('OpenAI stream include_usage', @TestOpenAIStreamIncludeUsage);
+  T.Test('OpenAI mid-stream error frame', @TestOpenAIMidStreamError);
+  T.Test('Anthropic mid-stream error frame', @TestAnthropicMidStreamError);
   if not T.Run then
     Halt(1);
 end.

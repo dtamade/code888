@@ -102,9 +102,11 @@ make test-phase2          # 规划名
 
 - [x] openai_compat 流式+非流式 **经 ILLMTransport** 绿  
 - [x] anthropic_messages 流式+非流式 **经 ILLMTransport** 绿  
-- [x] runtime 零 core.http；无公网默认 CI（`make test-provider` **41**）  
+- [x] runtime 零 core.http；无公网默认 CI（`make test-provider` **47**）  
 - [x] **TCompletionOptions** 上 wire（temperature 哨兵省略；Anthropic max_tokens 必填）  
 - [x] **reasoning_content→thinking_delta**；Anthropic 出站 **type:thinking**  
+- [x] **tool_choice** 双厂商原生 wire；unset 省略  
+- [x] OpenAI **stream_options.include_usage**；双厂商 **mid-stream error → sdkError/raise**  
 - [x] Mock transport 记录 outbound；401/429；Cancel；**stream idle**  
 - [x] 双厂商 tool_use 入站流 + OpenAI 非流 tool_calls（不执行）  
 - [x] **多轮 tool 出站原生 wire**（OpenAI `tool_calls`+`tool_call_id`；Anthropic `tool_use`+`tool_result`/`tool_use_id`/`is_error`；并行 result 拆条）  

@@ -23,6 +23,7 @@
 | `system` | 所有 `Role=system` 的 text parts 拼接；或单条 system |
 | `messages` | 仅 user/assistant/tool 轮次（见下） |
 | `tools` | TToolSpec → Anthropic tools 格式 |
+| `tool_choice` | `TToolChoice`：auto→`{type:auto}`；required→`{type:any}`；none→`{type:none}`；named→`{type:tool,name}`；**unset 省略** |
 
 **Header（适配器私有）：** `x-api-key`、`anthropic-version`（实现钉版本号）。
 
@@ -92,7 +93,7 @@ Anthropic **不**在 messages 里放 system（已抽到顶层）。
 | `content_block_stop` (tool_use) | `tool_use_end` |
 | `message_delta` (stop_reason, usage) | 记 pending finish/usage |
 | `message_stop` | 冲刷 → `message_end` |
-| error 事件 | `error` |
+| error 事件 | **`sdkError`**（ErrorCode←error.type，ErrorMessage←error.message）→ ChatCompletion raise |
 
 **拼装：** tool 的 input 以字符串拼接 partial_json，end 时再 `json.Parse` → ToolCall.Input；失败 → `tool_use_end` 仍发，Input 空，并 `error` 或 message_end reason=error。
 

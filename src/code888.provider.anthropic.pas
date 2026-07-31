@@ -30,6 +30,7 @@ type
     FStream: Boolean;
     FMaxTokens: Integer;
     FTemperature: Double;
+    FToolChoice: TToolChoice;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
@@ -45,6 +46,7 @@ type
     procedure SetStream(AStream: Boolean);
     procedure SetMaxTokens(AMax: Integer);
     procedure SetTemperature(ATemp: Double);
+    procedure SetToolChoice(const AChoice: TToolChoice);
     procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
@@ -63,13 +65,18 @@ type
     property Stream: Boolean read FStream;
     property MaxTokens: Integer read FMaxTokens;
     property Temperature: Double read FTemperature;
+    property ToolChoice: TToolChoice read FToolChoice;
     property Transport: ILLMTransport read FTransport;
   end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AMaxTokens: Integer; AStream: Boolean;
-  ATemperature: Double = CTempUnset): string;
+  ATemperature: Double = CTempUnset): string; overload;
+function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
+  const AToolChoice: TToolChoice): string; overload;
 function ParseAnthropicNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseAnthropicSSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -121,6 +128,15 @@ end;
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AMaxTokens: Integer; AStream: Boolean; ATemperature: Double): string;
+begin
+  Result := BuildAnthropicMessagesRequestJSON(Messages, Tools, AModel,
+    AMaxTokens, AStream, ATemperature, UnsetToolChoice);
+end;
+
+function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
+  const AToolChoice: TToolChoice): string;
 var
   B: IJsonBuilder;
   I, J: Integer;
@@ -141,6 +157,34 @@ begin
   if TemperatureIsSet(ATemperature) then
   begin
     B.Key('temperature'); B.Float(ATemperature);
+  end;
+  { tool_choice：auto→{type:auto}；required→any；none→{type:none}；named→tool }
+  if ToolChoiceIsSet(AToolChoice) then
+  begin
+    B.Key('tool_choice');
+    B.BeginObject;
+    case AToolChoice.Kind of
+      tckAuto:
+        begin
+          B.Key('type'); B.Str('auto');
+        end;
+      tckNone:
+        begin
+          B.Key('type'); B.Str('none');
+        end;
+      tckRequired:
+        begin
+          B.Key('type'); B.Str('any');
+        end;
+      tckNamed:
+        begin
+          B.Key('type'); B.Str('tool');
+          B.Key('name'); B.Str(AToolChoice.Name);
+        end;
+    else
+      B.Key('type'); B.Str('auto');
+    end;
+    B.EndObject;
   end;
   B.Key('messages');
   B.BeginArray;
@@ -641,6 +685,36 @@ begin
       SetLength(Acc, N + 1);
       Acc[N] := D;
       Inc(N);
+    end
+    else if Typ = 'error' then
+    begin
+      { Anthropic stream error event → sdkError }
+      D := EmptyStreamDelta;
+      D.Kind := sdkError;
+      D.Done := True;
+      if Root.ObjectHas('error') then
+      begin
+        Block := Root.ObjectGet('error');
+        if Block.IsObject then
+        begin
+          D.ErrorCode := ViewToStr(Block.ObjectGet('type').AsStr);
+          D.ErrorMessage := ViewToStr(Block.ObjectGet('message').AsStr);
+        end
+        else if Block.IsStr then
+          D.ErrorMessage := ViewToStr(Block.AsStr);
+      end;
+      if D.ErrorMessage = '' then
+        D.ErrorMessage := ViewToStr(Root.ObjectGet('message').AsStr);
+      if D.ErrorCode = '' then
+        D.ErrorCode := 'anthropic_error';
+      if D.ErrorMessage = '' then
+        D.ErrorMessage := D.ErrorCode;
+      SetLength(Acc, N + 1);
+      Acc[N] := D;
+      Inc(N);
+      Err := D.ErrorMessage;
+      Result := True;
+      Exit;
     end;
   end;
   if N = 0 then
@@ -673,6 +747,7 @@ begin
   FStream := False;
   FMaxTokens := CDefaultMaxTokens;
   FTemperature := CTempUnset;
+  FToolChoice := UnsetToolChoice;
   FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
@@ -712,6 +787,11 @@ begin
   FTemperature := ATemp;
 end;
 
+procedure TAnthropicMessagesProvider.SetToolChoice(const AChoice: TToolChoice);
+begin
+  FToolChoice := AChoice;
+end;
+
 procedure TAnthropicMessagesProvider.SetCompletionOptions(
   const Options: TCompletionOptions);
 begin
@@ -720,6 +800,8 @@ begin
   FTemperature := Options.Temperature;
   if Options.MaxTokens > 0 then
     FMaxTokens := Options.MaxTokens;
+  if ToolChoiceIsSet(Options.ToolChoice) then
+    FToolChoice := Options.ToolChoice;
 end;
 
 function TAnthropicMessagesProvider.EffectiveOptions(
@@ -734,6 +816,8 @@ begin
     Result.MaxTokens := FMaxTokens;
   if Result.MaxTokens <= 0 then
     Result.MaxTokens := CDefaultMaxTokens;
+  if not ToolChoiceIsSet(Result.ToolChoice) then
+    Result.ToolChoice := FToolChoice;
 end;
 
 procedure TAnthropicMessagesProvider.SetTransport(const ATransport: ILLMTransport);
@@ -779,7 +863,7 @@ begin
   Result.URL := MessagesURL;
   Result.ContentType := 'application/json';
   Result.Body := BuildAnthropicMessagesRequestJSON(Messages, Tools, FModel,
-    FMaxTokens, FStream, FTemperature);
+    FMaxTokens, FStream, FTemperature, FToolChoice);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'x-api-key', FAPIKey);
@@ -794,13 +878,32 @@ begin
   Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
 end;
 
+function AnthropicAccHasSdkError(const Acc: TStreamDeltaArray;
+  out Code, Msg: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  Code := '';
+  Msg := '';
+  for I := 0 to High(Acc) do
+    if Acc[I].Kind = sdkError then
+    begin
+      Code := Acc[I].ErrorCode;
+      Msg := Acc[I].ErrorMessage;
+      if Msg = '' then
+        Msg := Code;
+      Exit(True);
+    end;
+end;
+
 function TAnthropicMessagesProvider.ChatCompletionOpts(
   const Messages: array of TMessage;
   const Tools: array of TToolSpec;
   const Options: TCompletionOptions): ILLMCompletion;
 var
   Acc: TStreamDeltaArray;
-  Err: string;
+  Err, ECode, EMsg: string;
   Ok: Boolean;
   Req: TLLMHttpRequest;
   Resp: TLLMHttpResponse;
@@ -808,6 +911,7 @@ var
   SavedModel: string;
   SavedTemp: Double;
   SavedMax: Integer;
+  SavedChoice: TToolChoice;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -816,9 +920,11 @@ begin
   SavedModel := FModel;
   SavedTemp := FTemperature;
   SavedMax := FMaxTokens;
+  SavedChoice := FToolChoice;
   FModel := Eff.Model;
   FTemperature := Eff.Temperature;
   FMaxTokens := Eff.MaxTokens;
+  FToolChoice := Eff.ToolChoice;
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
@@ -831,11 +937,14 @@ begin
       Ok := ParseAnthropicNonStream(Resp.Body, Acc, Err);
     if not Ok then
       raise ELLMError.CreateEx(lecProtocolMalformed, Err);
+    if AnthropicAccHasSdkError(Acc, ECode, EMsg) then
+      raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
     Result := TBufferedCompletion.Create(Acc);
   finally
     FModel := SavedModel;
     FTemperature := SavedTemp;
     FMaxTokens := SavedMax;
+    FToolChoice := SavedChoice;
   end;
 end;
 

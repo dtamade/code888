@@ -20,11 +20,19 @@ type
     DisplayName: string;
   end;
 
+  { tool_choice：tckUnset 不上送字段（勿臆造 auto） }
+  TToolChoiceKind = (tckUnset, tckAuto, tckNone, tckRequired, tckNamed);
+  TToolChoice = record
+    Kind: TToolChoiceKind;
+    Name: string; { tckNamed 时的工具名 }
+  end;
+
   { 单次生成控制（CONTRACT §2.1）。Temperature 哨兵 = CTempUnset 表示不上送。 }
   TCompletionOptions = record
     Model: string;
     Temperature: Double;
     MaxTokens: Integer; { 0 = 默认；Anthropic 适配器可强制默认 max_tokens }
+    ToolChoice: TToolChoice;
   end;
 
   { LLM 语义错误（映射 401/429/协议坏帧等；非传输层） }
@@ -85,6 +93,12 @@ function DefaultCompletionOptions: TCompletionOptions;
 function CompletionOptions(const AModel: string; ATemperature: Double;
   AMaxTokens: Integer): TCompletionOptions;
 function TemperatureIsSet(ATemperature: Double): Boolean;
+function UnsetToolChoice: TToolChoice;
+function ToolChoiceAuto: TToolChoice;
+function ToolChoiceNone: TToolChoice;
+function ToolChoiceRequired: TToolChoice;
+function ToolChoiceNamed(const AName: string): TToolChoice;
+function ToolChoiceIsSet(const C: TToolChoice): Boolean;
 function EmptyStreamDelta: TStreamDelta;
 function LLMErrorCodeToStr(C: TLLMErrorCode): string;
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError;
@@ -117,6 +131,7 @@ begin
   Result.Model := '';
   Result.Temperature := CTempUnset;
   Result.MaxTokens := 0;
+  Result.ToolChoice := UnsetToolChoice;
 end;
 
 function CompletionOptions(const AModel: string; ATemperature: Double;
@@ -125,12 +140,48 @@ begin
   Result.Model := AModel;
   Result.Temperature := ATemperature;
   Result.MaxTokens := AMaxTokens;
+  Result.ToolChoice := UnsetToolChoice;
 end;
 
 function TemperatureIsSet(ATemperature: Double): Boolean;
 begin
   { 哨兵或 NaN 视为未设置；合法温度通常 ≥ 0 }
   Result := ATemperature >= 0.0;
+end;
+
+function UnsetToolChoice: TToolChoice;
+begin
+  Result.Kind := tckUnset;
+  Result.Name := '';
+end;
+
+function ToolChoiceAuto: TToolChoice;
+begin
+  Result.Kind := tckAuto;
+  Result.Name := '';
+end;
+
+function ToolChoiceNone: TToolChoice;
+begin
+  Result.Kind := tckNone;
+  Result.Name := '';
+end;
+
+function ToolChoiceRequired: TToolChoice;
+begin
+  Result.Kind := tckRequired;
+  Result.Name := '';
+end;
+
+function ToolChoiceNamed(const AName: string): TToolChoice;
+begin
+  Result.Kind := tckNamed;
+  Result.Name := AName;
+end;
+
+function ToolChoiceIsSet(const C: TToolChoice): Boolean;
+begin
+  Result := C.Kind <> tckUnset;
 end;
 
 function EmptyStreamDelta: TStreamDelta;

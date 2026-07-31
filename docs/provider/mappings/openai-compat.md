@@ -21,6 +21,8 @@
 | `temperature` | Options.Temperature；**`CTempUnset`（&lt;0）则省略**，勿臆造 |
 | `max_tokens` | Options.MaxTokens；**0 则省略** |
 | `tools` | 由 `TToolSpec[]` 映射（见下） |
+| `tool_choice` | `TToolChoice`：`auto`/`none`/`required` 字符串；named→`{type:function,function:{name}}`；**unset 省略** |
+| `stream_options` | 仅 `stream:true` 时：`{"include_usage":true}`（保证尾包 usage） |
 | `messages` | 由 `TMessage[]` 映射 |
 
 ### 1.2 messages[]
@@ -143,6 +145,7 @@
 | 400 且 body 含 context 类 | lecContextOverflow（尽力解析） |
 | 其它 4xx/5xx | lecOther 或 lecTransport |
 | JSON/SSE 无法解析 | lecProtocolMalformed |
+| 流/体中 `error` 对象 | sdkError → ChatCompletion **raise** lecProtocolMalformed（message 取自 wire） |
 | Cancel | lecCancelled |
 
 ---

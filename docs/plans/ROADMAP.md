@@ -134,7 +134,7 @@ M1 DONE → M2 DONE → M3 provider DONE（D28）→ **下一刀 M4** workspace/
 | **1** | **protocol** | ✅ 类型+Make/Validate/Codec/派生；`make test-protocol` | 36 测绿（P0/P1+mock 全回合）；无 IO；无 Message.tools；Role 闭集 |
 | **2** | **session** | ✅ RecordMessage/bind/hidden/delete/ListRecent/fold；`make test-session` | 36 测绿；无 SysUtils |
 | **3** | **cli**（薄） | `-r`/`-c`/`-s` 接到 session | 退出码 D23 0/1/2 |
-| **4** | **provider** | ✅ tool 入/出站 + usage + multi-index + **Options/thinking wire** + 错误/鉴权；`make test-provider` | **41** 测绿；无公网 |
+| **4** | **provider** | ✅ tool 入/出站 + usage + multi-index + Options/thinking + **tool_choice/stream error**；`make test-provider` | **47** 测绿；无公网 |
 
 ---
 
