@@ -537,19 +537,24 @@ begin
 end;
 
 procedure TestStreamIdleTimeoutObservable;
+{ 真实 idle 预算：Delayed 推进 FakeClock ≥ budget → 408，无 ForceIdle 旁路 }
 var
   Inner: TMockLLMTransport;
+  Delayed: TDelayedLLMTransport;
   Guard: TIdleGuardLLMTransport;
+  Clock: TFakeLLMClock;
   P: TOpenAICompatProvider;
   Msgs: array of TMessage;
   Tools: array of TToolSpec;
   Raised: Boolean;
 begin
+  Clock := TFakeLLMClock.Create(1000);
   Inner := TMockLLMTransport.Create;
-  { 即使 enqueue 了，ForceIdle 也先失败 }
-  Inner.EnqueueResponse(200, '{"choices":[{"message":{"content":"nope"},"finish_reason":"stop"}]}');
-  Guard := TIdleGuardLLMTransport.Create(Inner, 50);
-  Guard.SetForceIdleFail(True);
+  Inner.EnqueueResponse(200,
+    '{"choices":[{"message":{"content":"too-late"},"finish_reason":"stop"}]}');
+  { RoundTrip 内 Advance(80) ≥ IdleTimeout(50) }
+  Delayed := TDelayedLLMTransport.Create(Inner, Clock, 80);
+  Guard := TIdleGuardLLMTransport.Create(Delayed, 50, Clock);
   P := TOpenAICompatProvider.Create;
   P.SetTransport(Guard);
   SetLength(Msgs, 1);
@@ -563,9 +568,10 @@ begin
     begin
       Raised := True;
       CheckTrue(Pos('stream_idle', E.Message) > 0, 'idle msg: ' + E.Message);
+      CheckTrue(Pos('budget 50', E.Message) > 0, 'budget in msg');
     end;
   end;
-  CheckTrue(Raised, 'idle raised');
+  CheckTrue(Raised, 'idle raised after real elapsed budget');
 end;
 
 procedure TestAnthropicToolUseStreamNoExec;
@@ -574,14 +580,16 @@ var
   Acc: TStreamDeltaArray;
   Err: string;
   I, Starts, Deltas, Ends: Integer;
+  EndInput: string;
+  Asst: TMessage;
+  FoldErr: string;
+  FoundTool: Boolean;
 begin
+  { partial_json 拼接 {"a": + 9} → {"a":9}（Fold 校验合法 JSON） }
   Body :=
-    'data: {"type":"content_block_start","content_block":{"type":"tool_use",' +
-    '"id":"toolu_1","name":"get_weather"}}' + #10#10 +
-    'data: {"type":"content_block_delta","delta":{"type":"input_json_delta",' +
-    '"partial_json":"cityA"}}' + #10#10 +
-    'data: {"type":"content_block_delta","delta":{"type":"input_json_delta",' +
-    '"partial_json":"cityB"}}' + #10#10 +
+    'data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather"}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"a\":"}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"9}"}}' + #10#10 +
     'data: {"type":"content_block_stop"}' + #10#10 +
     'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}' + #10#10 +
     'data: {"type":"message_stop"}' + #10#10;
@@ -589,6 +597,7 @@ begin
   Starts := 0;
   Deltas := 0;
   Ends := 0;
+  EndInput := '';
   for I := 0 to High(Acc) do
   begin
     if Acc[I].Kind = sdkToolUseStart then
@@ -600,12 +609,27 @@ begin
     if Acc[I].Kind = sdkToolUseDelta then
       Inc(Deltas);
     if Acc[I].Kind = sdkToolUseEnd then
+    begin
       Inc(Ends);
+      EndInput := string(Acc[I].ToolInput);
+    end;
   end;
   CheckEqual(Int64(1), Int64(Starts), 'start');
-  CheckTrue(Deltas >= 1, 'deltas');
+  CheckTrue(Deltas >= 2, 'deltas');
   CheckEqual(Int64(1), Int64(Ends), 'end');
+  CheckEqual('{"a":9}', EndInput, 'joined ToolInput on end');
   CheckEqual(Ord(frToolCalls), Ord(Acc[High(Acc)].FinishReason), 'tool_use fr');
+  { Fold 门：ToolInput 进入 message，非 {} }
+  CheckTrue(FoldStreamDeltas(Acc, 'fold-an', Asst, FoldErr), 'fold: ' + FoldErr);
+  FoundTool := False;
+  for I := 0 to High(Asst.Parts) do
+    if Asst.Parts[I].Kind = pkToolUse then
+    begin
+      FoundTool := True;
+      CheckEqual('get_weather', Asst.Parts[I].ToolUse.Name, 'fold name');
+      CheckEqual('{"a":9}', string(Asst.Parts[I].ToolUse.Input), 'fold input joined');
+    end;
+  CheckTrue(FoundTool, 'fold has tool_use part');
 end;
 
 procedure TestOpenAINonStreamToolUse;

@@ -11,7 +11,8 @@ interface
 
 uses
   nextpas.core.base,
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  nextpas.core.time;
 
 type
   TLLMHttpHeader = record
@@ -72,19 +73,52 @@ type
     property Called: Boolean read FCalled;
   end;
 
-  { 对标 codex stream_idle_timeout：在 RoundTrip 外包一层；
-    ForceIdleFail 供门测立刻失败（不挂死 harness） }
+  { 可注入时钟：门测用 TFakeLLMClock 推进时间，不 Sleep 挂死 }
+  ILLMClock = interface
+    ['{A7C88802-0D02-4F18-9B01-C0DE888F0102}']
+    function NowMs: Int64;
+  end;
+
+  TSystemLLMClock = class(TInterfacedObject, ILLMClock)
+  public
+    function NowMs: Int64;
+  end;
+
+  TFakeLLMClock = class(TInterfacedObject, ILLMClock)
+  private
+    FNow: Int64;
+  public
+    constructor Create(AStartMs: Int64 = 0);
+    procedure Advance(ADeltaMs: Int64);
+    function NowMs: Int64;
+    property Now: Int64 read FNow write FNow;
+  end;
+
+  { 延迟响应：用 FakeClock.Advance 模拟 stall（不真实 Sleep） }
+  TDelayedLLMTransport = class(TInterfacedObject, ILLMTransport)
+  private
+    FInner: ILLMTransport;
+    FFakeClock: TFakeLLMClock;
+    FDelayMs: Int64;
+  public
+    constructor Create(const AInner: ILLMTransport; AFakeClock: TFakeLLMClock;
+      ADelayMs: Int64);
+    function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+  end;
+
+  { 对标 codex stream_idle_timeout：RoundTrip 耗时 ≥ IdleTimeoutMs → 408 idle }
   TIdleGuardLLMTransport = class(TInterfacedObject, ILLMTransport)
   private
     FInner: ILLMTransport;
+    FClock: ILLMClock;
     FIdleTimeoutMs: Int64;
-    FForceIdleFail: Boolean;
   public
-    constructor Create(const AInner: ILLMTransport; AIdleTimeoutMs: Int64 = 30000);
-    procedure SetForceIdleFail(AValue: Boolean);
+    constructor Create(const AInner: ILLMTransport; AIdleTimeoutMs: Int64 = 30000;
+      const AClock: ILLMClock = nil);
     function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
     property IdleTimeoutMs: Int64 read FIdleTimeoutMs write FIdleTimeoutMs;
     property Inner: ILLMTransport read FInner;
+    property Clock: ILLMClock read FClock;
   end;
 
 function MakeLLMHeader(const AName, AValue: string): TLLMHttpHeader;
@@ -224,21 +258,66 @@ begin
   Result.ContentType := FContentType;
 end;
 
+function TSystemLLMClock.NowMs: Int64;
+begin
+  Result := Int64(GetTickCount64);
+end;
+
+constructor TFakeLLMClock.Create(AStartMs: Int64);
+begin
+  inherited Create;
+  FNow := AStartMs;
+end;
+
+procedure TFakeLLMClock.Advance(ADeltaMs: Int64);
+begin
+  Inc(FNow, ADeltaMs);
+end;
+
+function TFakeLLMClock.NowMs: Int64;
+begin
+  Result := FNow;
+end;
+
+constructor TDelayedLLMTransport.Create(const AInner: ILLMTransport;
+  AFakeClock: TFakeLLMClock; ADelayMs: Int64);
+begin
+  inherited Create;
+  FInner := AInner;
+  FFakeClock := AFakeClock;
+  FDelayMs := ADelayMs;
+end;
+
+function TDelayedLLMTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+begin
+  { 模拟 stall：推进可注入时钟，不真实 Sleep }
+  if (FFakeClock <> nil) and (FDelayMs > 0) then
+    FFakeClock.Advance(FDelayMs);
+  if FInner = nil then
+  begin
+    Result.Status := 500;
+    Result.Body := 'delayed transport: no inner';
+    Result.ContentType := 'text/plain';
+    Exit;
+  end;
+  Result := FInner.RoundTrip(Req);
+end;
+
 constructor TIdleGuardLLMTransport.Create(const AInner: ILLMTransport;
-  AIdleTimeoutMs: Int64);
+  AIdleTimeoutMs: Int64; const AClock: ILLMClock);
 begin
   inherited Create;
   FInner := AInner;
   FIdleTimeoutMs := AIdleTimeoutMs;
-  FForceIdleFail := False;
-end;
-
-procedure TIdleGuardLLMTransport.SetForceIdleFail(AValue: Boolean);
-begin
-  FForceIdleFail := AValue;
+  if AClock <> nil then
+    FClock := AClock
+  else
+    FClock := TSystemLLMClock.Create;
 end;
 
 function TIdleGuardLLMTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+var
+  T0, Elapsed: Int64;
 begin
   if FInner = nil then
   begin
@@ -247,21 +326,26 @@ begin
     Result.ContentType := 'text/plain';
     Exit;
   end;
-  { 旗舰：stall 不挂死测试 — ForceIdle 立刻以 transport 错返回 }
-  if FForceIdleFail then
+  T0 := FClock.NowMs;
+  Result := FInner.RoundTrip(Req);
+  Elapsed := FClock.NowMs - T0;
+  if Elapsed < 0 then
+    Elapsed := 0;
+  { 对标 codex stream_idle_timeout：整包等待无进展超过预算 → 408 }
+  if (FIdleTimeoutMs > 0) and (Elapsed >= FIdleTimeoutMs) then
   begin
-    Result.Status := 408; { Request Timeout 语义贴近 idle }
-    Result.Body := 'stream_idle_timeout after ' + IntToStr(FIdleTimeoutMs) + 'ms';
+    Result.Status := 408;
+    Result.Body := 'stream_idle_timeout after ' + IntToStr(Elapsed) +
+      'ms (budget ' + IntToStr(FIdleTimeoutMs) + 'ms)';
     Result.ContentType := 'text/plain';
     Exit;
   end;
-  Result := FInner.RoundTrip(Req);
-  { 整包路径：空 body 且期望 SSE 时可视为 idle（可选） }
+  { 空 SSE 体亦视为无帧进展 }
   if (FIdleTimeoutMs > 0) and (Result.Status = 200) and (Result.Body = '') and
     (Pos('event-stream', LowerCase(Result.ContentType)) > 0) then
   begin
     Result.Status := 408;
-    Result.Body := 'stream_idle_timeout: empty SSE body';
+    Result.Body := 'stream_idle_timeout: empty SSE body (no frames)';
     Result.ContentType := 'text/plain';
   end;
 end;

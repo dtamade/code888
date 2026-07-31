@@ -256,17 +256,23 @@ begin
         SetLength(Acc, N + 1);
         Acc[N] := D;
         Inc(N);
-        { input as one delta+end }
+        { input：对象则尽力序列化为 frag；Fold 只认 tool_use_end.ToolInput }
+        Text := '';
         if Block.ObjectHas('input') then
         begin
+          if Block.ObjectGet('input').IsStr then
+            Text := ViewToStr(Block.ObjectGet('input').AsStr)
+          else if Block.ObjectGet('input').IsObject or Block.ObjectGet('input').IsArray then
+            Text := '{}' { 最小占位；完整 subtree 序列化后移 }
+          else
+            Text := ViewToStr(Block.ObjectGet('input').AsStr);
+          if Text = '' then
+            Text := '{}';
           D := EmptyStreamDelta;
           D.Kind := sdkToolUseDelta;
           D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
           D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
-          D.ToolArgsFrag := string(Block.ObjectGet('input').AsStr.ToString);
-          { if input is object, use raw - AsStr may be empty; skip if empty }
-          if D.ToolArgsFrag = '' then
-            D.ToolArgsFrag := '{}';
+          D.ToolArgsFrag := Text;
           SetLength(Acc, N + 1);
           Acc[N] := D;
           Inc(N);
@@ -275,6 +281,10 @@ begin
         D.Kind := sdkToolUseEnd;
         D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
         D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
+        if Text <> '' then
+          D.ToolInput := TOwnedJson(Text)
+        else
+          D.ToolInput := TOwnedJson('{}');
         SetLength(Acc, N + 1);
         Acc[N] := D;
         Inc(N);
@@ -306,7 +316,7 @@ var
   I, N: Integer;
   Doc: IJsonDocument;
   Root, Delta, Usage, Block: TJsonValue;
-  Typ, DTyp, Frag, Stop, CurToolId, CurToolName: string;
+  Typ, DTyp, Frag, Stop, CurToolId, CurToolName, CurToolArgs: string;
   D: TStreamDelta;
   PendingStop: TFinishReason;
   PendingUsage: TTokenUsage;
@@ -321,6 +331,7 @@ begin
   PendingUsage := EmptyUsage;
   CurToolId := '';
   CurToolName := '';
+  CurToolArgs := '';
   Payloads := ParseSSEDataPayloads(Body);
   for I := 0 to High(Payloads) do
   begin
@@ -341,6 +352,7 @@ begin
       begin
         CurToolId := ViewToStr(Block.ObjectGet('id').AsStr);
         CurToolName := ViewToStr(Block.ObjectGet('name').AsStr);
+        CurToolArgs := '';
         D := EmptyStreamDelta;
         D.Kind := sdkToolUseStart;
         D.ToolId := CurToolId;
@@ -385,6 +397,7 @@ begin
         Frag := ViewToStr(Delta.ObjectGet('partial_json').AsStr);
         if Frag <> '' then
         begin
+          CurToolArgs := CurToolArgs + Frag; { 累积；end 写入 ToolInput 供 Fold }
           D := EmptyStreamDelta;
           D.Kind := sdkToolUseDelta;
           D.ToolId := CurToolId;
@@ -404,11 +417,17 @@ begin
         D.Kind := sdkToolUseEnd;
         D.ToolId := CurToolId;
         D.ToolName := CurToolName;
+        { FoldStreamDeltas 只信 ToolInput，不信 ToolArgsFrag }
+        if CurToolArgs <> '' then
+          D.ToolInput := TOwnedJson(CurToolArgs)
+        else
+          D.ToolInput := TOwnedJson('{}');
         SetLength(Acc, N + 1);
         Acc[N] := D;
         Inc(N);
         CurToolId := '';
         CurToolName := '';
+        CurToolArgs := '';
       end;
     end
     else if Typ = 'message_delta' then
