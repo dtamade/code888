@@ -35,8 +35,14 @@ type
     Temperature: Double;
     MaxTokens: Integer; { 0 = 默认；Anthropic 适配器可强制默认 max_tokens }
     ToolChoice: TToolChoice;
-    TopP: Double; { CTempUnset = 不上送 }
+    TopP: Double; { CTopPUnset = 不上送 }
     Stop: TStopSequences; { 空 = 不上送；OA→stop[]；Anthropic→stop_sequences[] }
+    { OpenAI sampling extras；哨兵不上送 }
+    Seed: Int64;
+    FrequencyPenalty: Double;
+    PresencePenalty: Double;
+    { Anthropic top_k；0 = 不上送 }
+    TopK: Integer;
   end;
 
   { LLM 语义错误（映射 401/429/协议坏帧等；非传输层） }
@@ -53,9 +59,13 @@ type
   ELLMError = class(ECore)
   private
     FCode: TLLMErrorCode;
+    FRetryAfterMs: Int64; { <0 = 无；429 Retry-After 解析结果，不自动 sleep }
   public
     constructor CreateEx(ACode: TLLMErrorCode; const AMsg: string);
+    constructor CreateExRetry(ACode: TLLMErrorCode; const AMsg: string;
+      ARetryAfterMs: Int64);
     property Code: TLLMErrorCode read FCode;
+    property RetryAfterMs: Int64 read FRetryAfterMs;
   end;
 
   ILLMCompletion = interface
@@ -93,12 +103,18 @@ const
   { Temperature/TopP 未设置哨兵：不上送字段（勿臆造 0/1） }
   CTempUnset = -1.0;
   CTopPUnset = -1.0;
+  { frequency/presence penalty 合法约 [-2,2]；哨兵远在区间外 }
+  CPenaltyUnset = -999.0;
+  { seed 哨兵：极大负数，避免与常见非负 seed 冲突 }
+  CSeedUnset = Low(Int64);
 
 function DefaultCompletionOptions: TCompletionOptions;
 function CompletionOptions(const AModel: string; ATemperature: Double;
   AMaxTokens: Integer): TCompletionOptions;
 function TemperatureIsSet(ATemperature: Double): Boolean;
 function TopPIsSet(ATopP: Double): Boolean;
+function PenaltyIsSet(APenalty: Double): Boolean;
+function SeedIsSet(ASeed: Int64): Boolean;
 function UnsetToolChoice: TToolChoice;
 function ToolChoiceAuto: TToolChoice;
 function ToolChoiceNone: TToolChoice;
@@ -111,7 +127,10 @@ function MakeStopSequences(const A0, A1: string): TStopSequences; overload;
 function JoinProviderBaseURL(const ABase, ADefaultBase, APathSuffix: string): string;
 function EmptyStreamDelta: TStreamDelta;
 function LLMErrorCodeToStr(C: TLLMErrorCode): string;
-function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError;
+function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError; overload;
+{ ARetryAfterMs < 0 = 无；≥0 写入 ELLMError.RetryAfterMs 并拼进 Message }
+function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
+  ARetryAfterMs: Int64): ELLMError; overload;
 
 procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
 function ResolveProvider(const Name: string): TLLMProvider;
@@ -134,6 +153,15 @@ constructor ELLMError.CreateEx(ACode: TLLMErrorCode; const AMsg: string);
 begin
   inherited Create(AMsg);
   FCode := ACode;
+  FRetryAfterMs := -1;
+end;
+
+constructor ELLMError.CreateExRetry(ACode: TLLMErrorCode; const AMsg: string;
+  ARetryAfterMs: Int64);
+begin
+  inherited Create(AMsg);
+  FCode := ACode;
+  FRetryAfterMs := ARetryAfterMs;
 end;
 
 function DefaultCompletionOptions: TCompletionOptions;
@@ -144,23 +172,35 @@ begin
   Result.ToolChoice := UnsetToolChoice;
   Result.TopP := CTopPUnset;
   Result.Stop := nil;
+  Result.Seed := CSeedUnset;
+  Result.FrequencyPenalty := CPenaltyUnset;
+  Result.PresencePenalty := CPenaltyUnset;
+  Result.TopK := 0;
 end;
 
 function CompletionOptions(const AModel: string; ATemperature: Double;
   AMaxTokens: Integer): TCompletionOptions;
 begin
+  Result := DefaultCompletionOptions;
   Result.Model := AModel;
   Result.Temperature := ATemperature;
   Result.MaxTokens := AMaxTokens;
-  Result.ToolChoice := UnsetToolChoice;
-  Result.TopP := CTopPUnset;
-  Result.Stop := nil;
 end;
 
 function TemperatureIsSet(ATemperature: Double): Boolean;
 begin
   { 哨兵视为未设置；合法温度通常 ≥ 0 }
   Result := ATemperature >= 0.0;
+end;
+
+function PenaltyIsSet(APenalty: Double): Boolean;
+begin
+  Result := APenalty > (CPenaltyUnset + 1.0);
+end;
+
+function SeedIsSet(ASeed: Int64): Boolean;
+begin
+  Result := ASeed <> CSeedUnset;
 end;
 
 function TopPIsSet(ATopP: Double): Boolean;
@@ -266,16 +306,29 @@ begin
 end;
 
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError;
+begin
+  Result := MapHttpStatusToLLMError(AStatus, ABody, -1);
+end;
+
+function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
+  ARetryAfterMs: Int64): ELLMError;
 var
   Msg: string;
 begin
   Msg := 'HTTP ' + IntToStr(AStatus);
   if ABody <> '' then
     Msg := Msg + ': ' + ABody;
+  if (AStatus = 429) and (ARetryAfterMs >= 0) then
+    Msg := Msg + ' [retry_after_ms=' + IntToStr(ARetryAfterMs) + ']';
   if AStatus = 401 then
     Result := ELLMError.CreateEx(lecUnauthorized, Msg)
   else if AStatus = 429 then
-    Result := ELLMError.CreateEx(lecRateLimited, Msg)
+  begin
+    if ARetryAfterMs >= 0 then
+      Result := ELLMError.CreateExRetry(lecRateLimited, Msg, ARetryAfterMs)
+    else
+      Result := ELLMError.CreateEx(lecRateLimited, Msg);
+  end
   else if (AStatus = 400) and (
     (Pos('context', LowerCase(ABody)) > 0) or
     (Pos('context_length', LowerCase(ABody)) > 0) or

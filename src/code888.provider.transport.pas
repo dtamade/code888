@@ -33,6 +33,7 @@ type
     Status: Integer;
     Body: string;
     ContentType: string;
+    Headers: TLLMHttpHeaderArray; { 响应头；含 Retry-After 等 }
   end;
 
   ILLMTransport = interface
@@ -51,6 +52,8 @@ type
     procedure Clear;
     procedure EnqueueResponse(AStatus: Integer; const ABody: string;
       const AContentType: string = 'application/json');
+    procedure EnqueueResponseEx(AStatus: Integer; const ABody: string;
+      const AContentType: string; const AHeaders: TLLMHttpHeaderArray);
     function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
     function RequestCount: Integer;
     function GetRequest(Index: Integer): TLLMHttpRequest;
@@ -126,6 +129,8 @@ procedure AppendLLMHeader(var Arr: TLLMHttpHeaderArray; const AName, AValue: str
 function FindLLMHeader(const Arr: TLLMHttpHeaderArray; const AName: string): string;
 function EmptyLLMRequest: TLLMHttpRequest;
 function EmptyLLMResponse: TLLMHttpResponse;
+{ 解析 Retry-After / retry-after-ms → 毫秒；失败返回 -1（对标 opencode retryAfterMs） }
+function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64;
 
 implementation
 
@@ -171,6 +176,40 @@ begin
   Result.Status := 0;
   Result.Body := '';
   Result.ContentType := '';
+  Result.Headers := nil;
+end;
+
+function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64;
+var
+  V: string;
+  Sec: Int64;
+  Code: Integer;
+begin
+  Result := -1;
+  { 优先 retry-after-ms（毫秒） }
+  V := FindLLMHeader(Headers, 'retry-after-ms');
+  if V <> '' then
+  begin
+    Val(V, Sec, Code);
+    if Code = 0 then
+    begin
+      if Sec < 0 then
+        Sec := 0;
+      Exit(Sec);
+    end;
+  end;
+  V := FindLLMHeader(Headers, 'retry-after');
+  if V = '' then
+    Exit;
+  Val(V, Sec, Code);
+  if Code = 0 then
+  begin
+    if Sec < 0 then
+      Sec := 0;
+    { HTTP Retry-After 秒 → 毫秒 }
+    Exit(Sec * 1000);
+  end;
+  { HTTP-date 形式：本模块不解析（无 SysUtils）；返回 -1 不臆造 }
 end;
 
 constructor TMockLLMTransport.Create;
@@ -190,6 +229,12 @@ end;
 
 procedure TMockLLMTransport.EnqueueResponse(AStatus: Integer; const ABody: string;
   const AContentType: string);
+begin
+  EnqueueResponseEx(AStatus, ABody, AContentType, nil);
+end;
+
+procedure TMockLLMTransport.EnqueueResponseEx(AStatus: Integer; const ABody: string;
+  const AContentType: string; const AHeaders: TLLMHttpHeaderArray);
 var
   N: Integer;
   R: TLLMHttpResponse;
@@ -197,6 +242,7 @@ begin
   R.Status := AStatus;
   R.Body := ABody;
   R.ContentType := AContentType;
+  R.Headers := AHeaders;
   N := Length(FResponses);
   SetLength(FResponses, N + 1);
   FResponses[N] := R;
@@ -211,6 +257,7 @@ begin
   FRequests[N] := Req;
   if FRespIndex > High(FResponses) then
   begin
+    Result := EmptyLLMResponse;
     Result.Status := 500;
     Result.Body := 'mock transport: no enqueued response';
     Result.ContentType := 'text/plain';
@@ -253,6 +300,7 @@ function TScriptedLLMTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpRe
 begin
   FLastReq := Req;
   FCalled := True;
+  Result := EmptyLLMResponse;
   Result.Status := FStatus;
   Result.Body := FBody;
   Result.ContentType := FContentType;
@@ -295,6 +343,7 @@ begin
     FFakeClock.Advance(FDelayMs);
   if FInner = nil then
   begin
+    Result := EmptyLLMResponse;
     Result.Status := 500;
     Result.Body := 'delayed transport: no inner';
     Result.ContentType := 'text/plain';
@@ -321,6 +370,7 @@ var
 begin
   if FInner = nil then
   begin
+    Result := EmptyLLMResponse;
     Result.Status := 500;
     Result.Body := 'idle guard: no inner transport';
     Result.ContentType := 'text/plain';

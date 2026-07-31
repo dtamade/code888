@@ -33,6 +33,7 @@ type
     FToolChoice: TToolChoice;
     FTopP: Double;
     FStop: TStopSequences;
+    FTopK: Integer;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
@@ -51,6 +52,7 @@ type
     procedure SetToolChoice(const AChoice: TToolChoice);
     procedure SetTopP(ATopP: Double);
     procedure SetStop(const AStop: TStopSequences);
+    procedure SetTopK(ATopK: Integer);
     procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
@@ -88,6 +90,11 @@ function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences): string; overload;
+function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences; ATopK: Integer): string; overload;
 function ParseAnthropicNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseAnthropicSSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -141,7 +148,7 @@ function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   AMaxTokens: Integer; AStream: Boolean; ATemperature: Double): string;
 begin
   Result := BuildAnthropicMessagesRequestJSON(Messages, Tools, AModel,
-    AMaxTokens, AStream, ATemperature, UnsetToolChoice, CTopPUnset, nil);
+    AMaxTokens, AStream, ATemperature, UnsetToolChoice, CTopPUnset, nil, 0);
 end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
@@ -150,7 +157,7 @@ function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const AToolChoice: TToolChoice): string;
 begin
   Result := BuildAnthropicMessagesRequestJSON(Messages, Tools, AModel,
-    AMaxTokens, AStream, ATemperature, AToolChoice, CTopPUnset, nil);
+    AMaxTokens, AStream, ATemperature, AToolChoice, CTopPUnset, nil, 0);
 end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
@@ -158,6 +165,16 @@ function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences): string;
+begin
+  Result := BuildAnthropicMessagesRequestJSON(Messages, Tools, AModel,
+    AMaxTokens, AStream, ATemperature, AToolChoice, ATopP, AStop, 0);
+end;
+
+function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences; ATopK: Integer): string;
 var
   B: IJsonBuilder;
   I, J: Integer;
@@ -182,6 +199,10 @@ begin
   if TopPIsSet(ATopP) then
   begin
     B.Key('top_p'); B.Float(ATopP);
+  end;
+  if ATopK > 0 then
+  begin
+    B.Key('top_k'); B.Int(ATopK);
   end;
   if Length(AStop) > 0 then
   begin
@@ -783,6 +804,7 @@ begin
   FToolChoice := UnsetToolChoice;
   FTopP := CTopPUnset;
   FStop := nil;
+  FTopK := 0;
   FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
@@ -837,6 +859,11 @@ begin
   FStop := AStop;
 end;
 
+procedure TAnthropicMessagesProvider.SetTopK(ATopK: Integer);
+begin
+  FTopK := ATopK;
+end;
+
 procedure TAnthropicMessagesProvider.SetCompletionOptions(
   const Options: TCompletionOptions);
 begin
@@ -850,6 +877,8 @@ begin
   FTopP := Options.TopP;
   if Length(Options.Stop) > 0 then
     FStop := Options.Stop;
+  if Options.TopK > 0 then
+    FTopK := Options.TopK;
 end;
 
 function TAnthropicMessagesProvider.EffectiveOptions(
@@ -870,6 +899,8 @@ begin
     Result.TopP := FTopP;
   if Length(Result.Stop) = 0 then
     Result.Stop := FStop;
+  if Result.TopK <= 0 then
+    Result.TopK := FTopK;
 end;
 
 procedure TAnthropicMessagesProvider.SetTransport(const ATransport: ILLMTransport);
@@ -909,7 +940,7 @@ begin
   Result.URL := MessagesURL;
   Result.ContentType := 'application/json';
   Result.Body := BuildAnthropicMessagesRequestJSON(Messages, Tools, FModel,
-    FMaxTokens, FStream, FTemperature, FToolChoice, FTopP, FStop);
+    FMaxTokens, FStream, FTemperature, FToolChoice, FTopP, FStop, FTopK);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'x-api-key', FAPIKey);
@@ -960,6 +991,8 @@ var
   SavedChoice: TToolChoice;
   SavedTopP: Double;
   SavedStop: TStopSequences;
+  SavedTopK: Integer;
+  RetryMs: Int64;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -971,18 +1004,23 @@ begin
   SavedChoice := FToolChoice;
   SavedTopP := FTopP;
   SavedStop := FStop;
+  SavedTopK := FTopK;
   FModel := Eff.Model;
   FTemperature := Eff.Temperature;
   FMaxTokens := Eff.MaxTokens;
   FToolChoice := Eff.ToolChoice;
   FTopP := Eff.TopP;
   FStop := Eff.Stop;
+  FTopK := Eff.TopK;
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status <> 200 then
-      raise MapHttpStatusToLLMError(Resp.Status, Resp.Body);
+    begin
+      RetryMs := ParseRetryAfterMs(Resp.Headers);
+      raise MapHttpStatusToLLMError(Resp.Status, Resp.Body, RetryMs);
+    end;
     if FStream then
       Ok := ParseAnthropicSSE(Resp.Body, Acc, Err)
     else
@@ -999,6 +1037,7 @@ begin
     FToolChoice := SavedChoice;
     FTopP := SavedTopP;
     FStop := SavedStop;
+    FTopK := SavedTopK;
   end;
 end;
 

@@ -143,7 +143,16 @@ begin
     Result.Body := '';
   end;
   if HttpResp.Headers <> nil then
+  begin
     Result.ContentType := HttpResp.Headers.Get('content-type');
+    { 转发 rate-limit / retry 相关头，供 429 Retry-After 诚实上送 }
+    if HttpResp.Headers.Get('retry-after') <> '' then
+      AppendLLMHeader(Result.Headers, 'Retry-After',
+        HttpResp.Headers.Get('retry-after'));
+    if HttpResp.Headers.Get('retry-after-ms') <> '' then
+      AppendLLMHeader(Result.Headers, 'retry-after-ms',
+        HttpResp.Headers.Get('retry-after-ms'));
+  end;
 end;
 
 constructor TCannedCoreHttpTransport.Create(AStatus: THttpStatus; const ABody: string);

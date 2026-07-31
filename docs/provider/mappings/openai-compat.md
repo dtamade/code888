@@ -22,6 +22,8 @@
 | `max_tokens` | Options.MaxTokens；**0 则省略** |
 | `top_p` | Options.TopP；**`CTopPUnset` 则省略** |
 | `stop` | Options.Stop；**非空则 string 数组**（单/多统一数组形） |
+| `seed` | Options.Seed；**`CSeedUnset` 则省略** |
+| `frequency_penalty` / `presence_penalty` | Options；**`CPenaltyUnset` 则省略** |
 | `tools` | 由 `TToolSpec[]` 映射（见下） |
 | `tool_choice` | `TToolChoice`：`auto`/`none`/`required` 字符串；named→`{type:function,function:{name}}`；**unset 省略** |
 | `stream_options` | 仅 `stream:true` 时：`{"include_usage":true}`（保证尾包 usage） |
@@ -143,7 +145,7 @@
 | HTTP | Code |
 |------|------|
 | 401 | lecUnauthorized |
-| 429 | lecRateLimited |
+| 429 | lecRateLimited；若响应含 `Retry-After`/`retry-after-ms` → **`RetryAfterMs`** 可观测（秒×1000 或直读 ms）；**不自动 sleep** |
 | 400 且 body 含 context 类 | lecContextOverflow（尽力解析） |
 | 其它 4xx/5xx | lecOther 或 lecTransport |
 | JSON/SSE 无法解析 | lecProtocolMalformed |

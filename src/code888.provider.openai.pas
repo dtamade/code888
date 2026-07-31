@@ -33,6 +33,9 @@ type
     FToolChoice: TToolChoice;
     FTopP: Double;
     FStop: TStopSequences;
+    FSeed: Int64;
+    FFrequencyPenalty: Double;
+    FPresencePenalty: Double;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
@@ -51,6 +54,9 @@ type
     procedure SetToolChoice(const AChoice: TToolChoice);
     procedure SetTopP(ATopP: Double);
     procedure SetStop(const AStop: TStopSequences);
+    procedure SetSeed(ASeed: Int64);
+    procedure SetFrequencyPenalty(AVal: Double);
+    procedure SetPresencePenalty(AVal: Double);
     procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
     { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
@@ -89,6 +95,12 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences): string; overload;
+function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences; ASeed: Int64;
+  AFrequencyPenalty, APresencePenalty: Double): string; overload;
 function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -158,7 +170,8 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer): string;
 begin
   Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
-    ATemperature, AMaxTokens, UnsetToolChoice, CTopPUnset, nil);
+    ATemperature, AMaxTokens, UnsetToolChoice, CTopPUnset, nil,
+    CSeedUnset, CPenaltyUnset, CPenaltyUnset);
 end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
@@ -167,7 +180,8 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const AToolChoice: TToolChoice): string;
 begin
   Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
-    ATemperature, AMaxTokens, AToolChoice, CTopPUnset, nil);
+    ATemperature, AMaxTokens, AToolChoice, CTopPUnset, nil,
+    CSeedUnset, CPenaltyUnset, CPenaltyUnset);
 end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
@@ -175,9 +189,21 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences): string;
+begin
+  Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
+    ATemperature, AMaxTokens, AToolChoice, ATopP, AStop,
+    CSeedUnset, CPenaltyUnset, CPenaltyUnset);
+end;
+
+function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences; ASeed: Int64;
+  AFrequencyPenalty, APresencePenalty: Double): string;
 { 对照 opencode openai-chat：
   - tool_calls / tool_call_id 原生 wire
-  - temperature / max_tokens / top_p / stop 仅在设置时上送
+  - temperature / max_tokens / top_p / stop / seed / penalties 仅在设置时上送
   - stream 时 stream_options.include_usage=true
   - tool_choice：auto|none|required|named；unset 省略 }
 var
@@ -216,6 +242,18 @@ begin
     for I := 0 to High(AStop) do
       B.Str(AStop[I]);
     B.EndArray;
+  end;
+  if SeedIsSet(ASeed) then
+  begin
+    B.Key('seed'); B.Int(ASeed);
+  end;
+  if PenaltyIsSet(AFrequencyPenalty) then
+  begin
+    B.Key('frequency_penalty'); B.Float(AFrequencyPenalty);
+  end;
+  if PenaltyIsSet(APresencePenalty) then
+  begin
+    B.Key('presence_penalty'); B.Float(APresencePenalty);
   end;
   if ToolChoiceIsSet(AToolChoice) then
   begin
@@ -849,6 +887,9 @@ begin
   FToolChoice := UnsetToolChoice;
   FTopP := CTopPUnset;
   FStop := nil;
+  FSeed := CSeedUnset;
+  FFrequencyPenalty := CPenaltyUnset;
+  FPresencePenalty := CPenaltyUnset;
   FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
@@ -900,6 +941,21 @@ begin
   FStop := AStop;
 end;
 
+procedure TOpenAICompatProvider.SetSeed(ASeed: Int64);
+begin
+  FSeed := ASeed;
+end;
+
+procedure TOpenAICompatProvider.SetFrequencyPenalty(AVal: Double);
+begin
+  FFrequencyPenalty := AVal;
+end;
+
+procedure TOpenAICompatProvider.SetPresencePenalty(AVal: Double);
+begin
+  FPresencePenalty := AVal;
+end;
+
 procedure TOpenAICompatProvider.SetCompletionOptions(const Options: TCompletionOptions);
 begin
   if Options.Model <> '' then
@@ -911,6 +967,9 @@ begin
   FTopP := Options.TopP;
   if Length(Options.Stop) > 0 then
     FStop := Options.Stop;
+  FSeed := Options.Seed;
+  FFrequencyPenalty := Options.FrequencyPenalty;
+  FPresencePenalty := Options.PresencePenalty;
 end;
 
 function TOpenAICompatProvider.EffectiveOptions(
@@ -929,6 +988,12 @@ begin
     Result.TopP := FTopP;
   if Length(Result.Stop) = 0 then
     Result.Stop := FStop;
+  if not SeedIsSet(Result.Seed) then
+    Result.Seed := FSeed;
+  if not PenaltyIsSet(Result.FrequencyPenalty) then
+    Result.FrequencyPenalty := FFrequencyPenalty;
+  if not PenaltyIsSet(Result.PresencePenalty) then
+    Result.PresencePenalty := FPresencePenalty;
 end;
 
 procedure TOpenAICompatProvider.SetTransport(const ATransport: ILLMTransport);
@@ -967,7 +1032,8 @@ begin
   Result.URL := ChatURL;
   Result.ContentType := 'application/json';
   Result.Body := BuildOpenAIChatRequestJSON(Messages, Tools, FModel, FStream,
-    FTemperature, FMaxTokens, FToolChoice, FTopP, FStop);
+    FTemperature, FMaxTokens, FToolChoice, FTopP, FStop,
+    FSeed, FFrequencyPenalty, FPresencePenalty);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
@@ -1014,6 +1080,9 @@ var
   SavedChoice: TToolChoice;
   SavedTopP: Double;
   SavedStop: TStopSequences;
+  SavedSeed: Int64;
+  SavedFreq, SavedPres: Double;
+  RetryMs: Int64;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -1025,18 +1094,27 @@ begin
   SavedChoice := FToolChoice;
   SavedTopP := FTopP;
   SavedStop := FStop;
+  SavedSeed := FSeed;
+  SavedFreq := FFrequencyPenalty;
+  SavedPres := FPresencePenalty;
   FModel := Eff.Model;
   FTemperature := Eff.Temperature;
   FMaxTokens := Eff.MaxTokens;
   FToolChoice := Eff.ToolChoice;
   FTopP := Eff.TopP;
   FStop := Eff.Stop;
+  FSeed := Eff.Seed;
+  FFrequencyPenalty := Eff.FrequencyPenalty;
+  FPresencePenalty := Eff.PresencePenalty;
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status <> 200 then
-      raise MapHttpStatusToLLMError(Resp.Status, Resp.Body);
+    begin
+      RetryMs := ParseRetryAfterMs(Resp.Headers);
+      raise MapHttpStatusToLLMError(Resp.Status, Resp.Body, RetryMs);
+    end;
     if FStream then
       Ok := ParseOpenAISSE(Resp.Body, Acc, Err)
     else
@@ -1053,6 +1131,9 @@ begin
     FToolChoice := SavedChoice;
     FTopP := SavedTopP;
     FStop := SavedStop;
+    FSeed := SavedSeed;
+    FFrequencyPenalty := SavedFreq;
+    FPresencePenalty := SavedPres;
   end;
 end;
 

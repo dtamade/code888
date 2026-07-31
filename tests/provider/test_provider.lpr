@@ -1959,6 +1959,169 @@ begin
   CheckTrue(Pos('"tools"', Body) = 0, 'empty tools omits tools array');
 end;
 
+procedure TestOpenAISamplingExtrasWire;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+  Opts: TCompletionOptions;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-samp');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Opts := CompletionOptions('gpt-samp', CTempUnset, 0);
+  Opts.Seed := 42;
+  Opts.FrequencyPenalty := 0.5;
+  Opts.PresencePenalty := 0.25;
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"seed":42', Body) > 0, 'seed');
+  CheckTrue(Pos('"frequency_penalty"', Body) > 0, 'freq key');
+  CheckTrue(Pos('0.5', Body) > 0, 'freq val');
+  CheckTrue(Pos('"presence_penalty"', Body) > 0, 'pres key');
+  CheckTrue(Pos('0.25', Body) > 0, 'pres val');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P := TOpenAICompatProvider.Create('gpt-nosamp');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"seed"', Body) = 0, 'no invent seed');
+  CheckTrue(Pos('"frequency_penalty"', Body) = 0, 'no invent freq');
+  CheckTrue(Pos('"presence_penalty"', Body) = 0, 'no invent pres');
+end;
+
+procedure TestAnthropicTopKWire;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Body: string;
+  Opts: TCompletionOptions;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-topk');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Opts := CompletionOptions('claude-topk', CTempUnset, 256);
+  Opts.TopK := 40;
+  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'comp');
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"top_k":40', Body) > 0, 'top_k');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P := TAnthropicMessagesProvider.Create('claude-notopk');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Body := Mock.LastRequest.Body;
+  CheckTrue(Pos('"top_k"', Body) = 0, 'no invent top_k');
+end;
+
+procedure Test429RetryAfterHeader;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Hdrs: TLLMHttpHeaderArray;
+  Raised: Boolean;
+  E: ELLMError;
+begin
+  Hdrs := nil;
+  AppendLLMHeader(Hdrs, 'Retry-After', '5');
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponseEx(429, '{"error":"rate"}', 'application/json', Hdrs);
+  P := TOpenAICompatProvider.Create('gpt-ra');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  E := nil;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on Ex: ELLMError do
+    begin
+      Raised := True;
+      E := Ex;
+      CheckEqual(Ord(lecRateLimited), Ord(Ex.Code), '429 code');
+      CheckEqual(Int64(5000), Ex.RetryAfterMs, 'retry 5s → 5000ms');
+      CheckTrue(Pos('retry_after_ms=5000', Ex.Message) > 0, 'msg hint: ' + Ex.Message);
+    end;
+  end;
+  CheckTrue(Raised, 'raised 429 with retry');
+  { also retry-after-ms }
+  Hdrs := nil;
+  AppendLLMHeader(Hdrs, 'retry-after-ms', '1500');
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponseEx(429, 'slow', 'text/plain', Hdrs);
+  P.SetTransport(Mock);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on Ex: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Int64(1500), Ex.RetryAfterMs, 'retry-after-ms direct');
+    end;
+  end;
+  CheckTrue(Raised, 'raised ms form');
+end;
+
+procedure Test429WithoutRetryAfter;
+var
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TOpenAICompatProvider.Create;
+  P.SetScriptedResponse(429, '{"error":"slow down"}');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecRateLimited), Ord(E.Code), '429');
+      CheckEqual(Int64(-1), E.RetryAfterMs, 'no invent retry');
+      CheckTrue(Pos('retry_after_ms', E.Message) = 0, 'no invent in msg');
+    end;
+  end;
+  CheckTrue(Raised, 'raised bare 429');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -2016,6 +2179,10 @@ begin
   T.Test('Registry resolve unknown', @TestRegistryResolveUnknown);
   T.Test('Registry reregister overwrites', @TestRegistryReregisterOverwrites);
   T.Test('Empty tools omits tools array', @TestEmptyToolsOmitsToolsArray);
+  T.Test('OpenAI sampling extras wire', @TestOpenAISamplingExtrasWire);
+  T.Test('Anthropic top_k wire', @TestAnthropicTopKWire);
+  T.Test('429 Retry-After header', @Test429RetryAfterHeader);
+  T.Test('429 without Retry-After', @Test429WithoutRetryAfter);
   if not T.Run then
     Halt(1);
 end.

@@ -173,6 +173,8 @@ Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默�
 | **tool_choice** | — | lowerToolChoice auto/none/required/named | — | **`TToolChoice`** → OA string/`function`；Anthropic `{type:auto|any|none|tool}`；unset **省略** | 借 opencode；拒臆造 auto |
 | **流 usage/error** | — | stream_options.include_usage；error 事件 | — | 流式 **include_usage:true**；mid-stream error → **sdkError** + raise | 借 opencode；拒静默成功 |
 | **stop / top_p** | generation stop/topP | stop / top_p；stop_sequences | — | **OA `stop[]`+`top_p`**；**Anthropic `stop_sequences`+`top_p`**；unset 省略 | 借 opencode；拒空数组臆造 |
+| **sampling extras** | seed/freq/presence | openai-chat generation | — | **OA seed/frequency_penalty/presence_penalty**；**Anthropic top_k**；哨兵省略 | 借 opencode；拒臆造 0 |
+| **429 Retry-After** | rate limit | executor retryAfterMs | — | 响应头进 `TLLMHttpResponse.Headers`；**`ELLMError.RetryAfterMs`** + message 提示；**不 sleep** | 借诚实上送；拒自动重试 |
 | **BaseURL 网关** | base URL | baseURL + path | — | **`JoinProviderBaseURL`** 斜杠安全；OA `/chat/completions`；Anthropic `/v1/messages` | 借网关可替 base |
 | **Registry** | — | 弱全局 | — | Resolve 未知 **raise**；同名 **overwrite** | 明确失败，非 nil 崩 |
 | 注册 | 配置 | 弱全局 | 配置 | **显式 Registry** | — |

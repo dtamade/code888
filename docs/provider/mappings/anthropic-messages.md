@@ -21,6 +21,7 @@
 | `stream` | 流式路径 true |
 | `temperature` | Options；可省略 |
 | `top_p` | Options.TopP；unset 省略 |
+| `top_k` | Options.TopK；**≤0 省略** |
 | `stop_sequences` | Options.Stop；非空 string 数组 |
 | `system` | 所有 `Role=system` 的 text parts 拼接；或单条 system |
 | `messages` | 仅 user/assistant/tool 轮次（见下） |
