@@ -13,6 +13,7 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.provider.sse,
+  code888.provider.transport,
   code888.provider.openai,
   code888.provider.anthropic,
   code888.runtime,
@@ -273,6 +274,229 @@ begin
   CheckTrue(Raised, '429 raised');
 end;
 
+procedure TestMockTransportRecordsOpenAIOutbound;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+  Req: TLLMHttpRequest;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"via-transport"},' +
+    '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,' +
+    '"total_tokens":2}}');
+  P := TOpenAICompatProvider.Create('gpt-mock');
+  P.SetAPIKey('sk-secret');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'ping-oa');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'x', Asst, Err), 'fold');
+  CheckEqual('via-transport', Asst.Parts[0].Text, 'text');
+  CheckEqual(Int64(1), Int64(Mock.RequestCount), 'one hop');
+  Req := Mock.LastRequest;
+  CheckEqual('POST', Req.Method, 'method');
+  CheckTrue(Pos('/chat/completions', Req.URL) > 0, 'url path');
+  CheckTrue(Pos('"stream":false', Req.Body) > 0, 'stream false');
+  CheckTrue(Pos('ping-oa', Req.Body) > 0, 'user in body');
+  CheckTrue(Pos('gpt-mock', Req.Body) > 0, 'model in body');
+  CheckEqual('Bearer sk-secret', FindLLMHeader(Req.Headers, 'Authorization'),
+    'auth header');
+end;
+
+procedure TestMockTransportRecordsAnthropicOutbound;
+var
+  Mock: TMockLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+  Req: TLLMHttpRequest;
+begin
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"content":[{"type":"text","text":"via-anthro"}],"stop_reason":"end_turn",' +
+    '"usage":{"input_tokens":1,"output_tokens":1}}');
+  P := TAnthropicMessagesProvider.Create('claude-mock');
+  P.SetAPIKey('ak-secret');
+  P.SetStream(False);
+  P.SetMaxTokens(2048);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 2);
+  Msgs[0] := MakeTextMessage('s', mrSystem, 'sys-line');
+  Msgs[1] := MakeTextMessage('u', mrUser, 'ping-an');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'y', Asst, Err), 'fold');
+  CheckEqual('via-anthro', Asst.Parts[0].Text, 'text');
+  Req := Mock.LastRequest;
+  CheckTrue(Pos('/v1/messages', Req.URL) > 0, 'messages path');
+  CheckTrue(Pos('"max_tokens":2048', Req.Body) > 0, 'max_tokens');
+  CheckTrue(Pos('sys-line', Req.Body) > 0, 'system lifted');
+  CheckTrue(Pos('"stream":false', Req.Body) > 0, 'stream false');
+  CheckEqual('ak-secret', FindLLMHeader(Req.Headers, 'x-api-key'), 'x-api-key');
+  CheckTrue(FindLLMHeader(Req.Headers, 'anthropic-version') <> '', 'version hdr');
+end;
+
+procedure TestMockTransportSSEBothVendors;
+var
+  Mock: TMockLLMTransport;
+  PO: TOpenAICompatProvider;
+  PA: TAnthropicMessagesProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 's');
+  SetLength(Tools, 0);
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    'data: {"choices":[{"delta":{"content":"oa-s"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' + #10#10 +
+    'data: [DONE]' + #10#10, 'text/event-stream');
+  PO := TOpenAICompatProvider.Create;
+  PO.SetStream(True);
+  PO.SetTransport(Mock);
+  Comp := PO.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'a', Asst, Err), 'oa fold');
+  CheckEqual('oa-s', Asst.Parts[0].Text, 'oa sse text');
+  CheckTrue(Pos('"stream":true', Mock.LastRequest.Body) > 0, 'oa stream true');
+
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"an-s"}}' + #10#10 +
+    'data: {"type":"message_stop"}' + #10#10, 'text/event-stream');
+  PA := TAnthropicMessagesProvider.Create;
+  PA.SetStream(True);
+  PA.SetTransport(Mock);
+  Comp := PA.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'b', Asst, Err), 'an fold');
+  CheckEqual('an-s', Asst.Parts[0].Text, 'an sse text');
+  CheckTrue(Pos('"stream":true', Mock.LastRequest.Body) > 0, 'an stream true');
+end;
+
+procedure TestCompletionCancelStopsContent;
+var
+  Ds: array of TStreamDelta;
+  Comp: ILLMCompletion;
+  D: TStreamDelta;
+  N: Integer;
+  SawCancel: Boolean;
+begin
+  SetLength(Ds, 4);
+  Ds[0] := EmptyStreamDelta;
+  Ds[0].Kind := sdkTextDelta;
+  Ds[0].Text := 'a';
+  Ds[1] := EmptyStreamDelta;
+  Ds[1].Kind := sdkTextDelta;
+  Ds[1].Text := 'b';
+  Ds[2] := EmptyStreamDelta;
+  Ds[2].Kind := sdkTextDelta;
+  Ds[2].Text := 'c';
+  Ds[3] := EmptyStreamDelta;
+  Ds[3].Kind := sdkMessageEnd;
+  Ds[3].FinishReason := frStop;
+  Ds[3].Done := True;
+  Comp := TBufferedCompletion.Create(Ds);
+  CheckTrue(Comp.NextDelta(D), 'first');
+  CheckEqual('a', D.Text, 'got a');
+  Comp.Cancel;
+  N := 0;
+  SawCancel := False;
+  while Comp.NextDelta(D) do
+  begin
+    Inc(N);
+    if (D.Kind = sdkMessageEnd) and (D.FinishReason = frCancelled) then
+      SawCancel := True;
+    CheckFalse(D.Kind = sdkTextDelta, 'no more text after cancel');
+  end;
+  CheckTrue(SawCancel, 'cancelled end');
+  CheckEqual(Int64(1), Int64(N), 'only cancel end');
+end;
+
+procedure TestOpenAIToolUseStreamNoExec;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  I, Starts, Deltas, Ends: Integer;
+begin
+  Body :=
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",' +
+    '"type":"function","function":{"name":"bash","arguments":"partA"}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,' +
+    '"function":{"arguments":"partB"}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}' + #10#10 +
+    'data: [DONE]' + #10#10;
+  CheckTrue(ParseOpenAISSE(Body, Acc, Err), 'parse tool sse: ' + Err);
+  Starts := 0;
+  Deltas := 0;
+  Ends := 0;
+  for I := 0 to High(Acc) do
+  begin
+    if Acc[I].Kind = sdkToolUseStart then
+    begin
+      Inc(Starts);
+      CheckEqual('call_1', Acc[I].ToolId, 'tool id');
+      CheckEqual('bash', Acc[I].ToolName, 'tool name');
+    end;
+    if Acc[I].Kind = sdkToolUseDelta then
+      Inc(Deltas);
+    if Acc[I].Kind = sdkToolUseEnd then
+      Inc(Ends);
+  end;
+  CheckEqual(Int64(1), Int64(Starts), 'one start');
+  CheckTrue(Deltas >= 1, 'args deltas');
+  CheckEqual(Int64(1), Int64(Ends), 'one end');
+  CheckEqual(Ord(frToolCalls), Ord(Acc[High(Acc)].FinishReason), 'tool_calls fr');
+  { 无工具执行：本测仅解析，无 side effect }
+end;
+
+procedure TestScriptedStillGoesThroughTransport;
+var
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+begin
+  P := TOpenAICompatProvider.Create;
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"scripted-hop"},' +
+    '"finish_reason":"stop"}]}');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'q');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(Length(Deltas) >= 1, 'deltas');
+  CheckEqual('scripted-hop', Deltas[0].Text, 'text');
+  CheckTrue(P.LastRequest.URL <> '', 'request built before hop');
+  CheckTrue(Pos('/chat/completions', P.LastRequest.URL) > 0, 'url set');
+  CheckTrue(Pos('q', P.LastRequest.Body) > 0, 'body built');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -287,6 +511,12 @@ begin
   T.Test('Runtime + OpenAI mock stream', @TestRuntimeWithOpenAIMock);
   T.Test('Fake still registered', @TestFakeStillWorks);
   T.Test('429 rate limited', @TestRateLimited429);
+  T.Test('Mock transport records OpenAI outbound', @TestMockTransportRecordsOpenAIOutbound);
+  T.Test('Mock transport records Anthropic outbound', @TestMockTransportRecordsAnthropicOutbound);
+  T.Test('Mock transport SSE both vendors', @TestMockTransportSSEBothVendors);
+  T.Test('Completion Cancel stops content', @TestCompletionCancelStopsContent);
+  T.Test('OpenAI tool_use stream no exec', @TestOpenAIToolUseStreamNoExec);
+  T.Test('Scripted still via transport hop', @TestScriptedStillGoesThroughTransport);
   if not T.Run then
     Halt(1);
 end.

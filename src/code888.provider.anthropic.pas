@@ -18,7 +18,8 @@ uses
   nextpas.core.text.view,
   code888.protocol,
   code888.provider,
-  code888.provider.sse;
+  code888.provider.sse,
+  code888.provider.transport;
 
 type
   TAnthropicMessagesProvider = class(TInterfacedObject, TLLMProvider)
@@ -28,10 +29,12 @@ type
     FModel: string;
     FStream: Boolean;
     FMaxTokens: Integer;
-    FScriptedStatus: Integer;
-    FScriptedBody: string;
-    FScripted: Boolean;
+    FTransport: ILLMTransport;
     FLastRequestJSON: string;
+    FLastRequest: TLLMHttpRequest;
+    function MessagesURL: string;
+    function BuildOutbound(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): TLLMHttpRequest;
   public
     constructor Create(const AModel: string = 'claude-sonnet-4-20250514');
     procedure SetAPIKey(const Key: string);
@@ -39,16 +42,19 @@ type
     procedure SetModel(const AModel: string);
     procedure SetStream(AStream: Boolean);
     procedure SetMaxTokens(AMax: Integer);
+    procedure SetTransport(const ATransport: ILLMTransport);
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
     procedure ClearScriptedResponse;
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
     property LastRequestJSON: string read FLastRequestJSON;
+    property LastRequest: TLLMHttpRequest read FLastRequest;
     property APIKey: string read FAPIKey;
     property BaseURL: string read FBaseURL;
     property Model: string read FModel;
     property Stream: Boolean read FStream;
+    property Transport: ILLMTransport read FTransport;
   end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
@@ -240,6 +246,38 @@ begin
           Acc[N] := D;
           Inc(N);
         end;
+      end
+      else if Typ = 'tool_use' then
+      begin
+        D := EmptyStreamDelta;
+        D.Kind := sdkToolUseStart;
+        D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
+        D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
+        SetLength(Acc, N + 1);
+        Acc[N] := D;
+        Inc(N);
+        { input as one delta+end }
+        if Block.ObjectHas('input') then
+        begin
+          D := EmptyStreamDelta;
+          D.Kind := sdkToolUseDelta;
+          D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
+          D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
+          D.ToolArgsFrag := string(Block.ObjectGet('input').AsStr.ToString);
+          { if input is object, use raw - AsStr may be empty; skip if empty }
+          if D.ToolArgsFrag = '' then
+            D.ToolArgsFrag := '{}';
+          SetLength(Acc, N + 1);
+          Acc[N] := D;
+          Inc(N);
+        end;
+        D := EmptyStreamDelta;
+        D.Kind := sdkToolUseEnd;
+        D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
+        D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
+        SetLength(Acc, N + 1);
+        Acc[N] := D;
+        Inc(N);
       end;
     end;
   end;
@@ -267,8 +305,8 @@ var
   Payloads: TSSEDataArray;
   I, N: Integer;
   Doc: IJsonDocument;
-  Root, Delta, Usage: TJsonValue;
-  Typ, DTyp, Frag, Stop: string;
+  Root, Delta, Usage, Block: TJsonValue;
+  Typ, DTyp, Frag, Stop, CurToolId, CurToolName: string;
   D: TStreamDelta;
   PendingStop: TFinishReason;
   PendingUsage: TTokenUsage;
@@ -281,6 +319,8 @@ begin
   PendingStop := frStop;
   HasPendingUsage := False;
   PendingUsage := EmptyUsage;
+  CurToolId := '';
+  CurToolName := '';
   Payloads := ParseSSEDataPayloads(Body);
   for I := 0 to High(Payloads) do
   begin
@@ -294,7 +334,23 @@ begin
     if not Root.IsObject then
       Continue;
     Typ := ViewToStr(Root.ObjectGet('type').AsStr);
-    if Typ = 'content_block_delta' then
+    if Typ = 'content_block_start' then
+    begin
+      Block := Root.ObjectGet('content_block');
+      if ViewToStr(Block.ObjectGet('type').AsStr) = 'tool_use' then
+      begin
+        CurToolId := ViewToStr(Block.ObjectGet('id').AsStr);
+        CurToolName := ViewToStr(Block.ObjectGet('name').AsStr);
+        D := EmptyStreamDelta;
+        D.Kind := sdkToolUseStart;
+        D.ToolId := CurToolId;
+        D.ToolName := CurToolName;
+        SetLength(Acc, N + 1);
+        Acc[N] := D;
+        Inc(N);
+      end;
+    end
+    else if Typ = 'content_block_delta' then
     begin
       Delta := Root.ObjectGet('delta');
       DTyp := ViewToStr(Delta.ObjectGet('type').AsStr);
@@ -323,6 +379,36 @@ begin
           Acc[N] := D;
           Inc(N);
         end;
+      end
+      else if DTyp = 'input_json_delta' then
+      begin
+        Frag := ViewToStr(Delta.ObjectGet('partial_json').AsStr);
+        if Frag <> '' then
+        begin
+          D := EmptyStreamDelta;
+          D.Kind := sdkToolUseDelta;
+          D.ToolId := CurToolId;
+          D.ToolName := CurToolName;
+          D.ToolArgsFrag := Frag;
+          SetLength(Acc, N + 1);
+          Acc[N] := D;
+          Inc(N);
+        end;
+      end;
+    end
+    else if Typ = 'content_block_stop' then
+    begin
+      if CurToolId <> '' then
+      begin
+        D := EmptyStreamDelta;
+        D.Kind := sdkToolUseEnd;
+        D.ToolId := CurToolId;
+        D.ToolName := CurToolName;
+        SetLength(Acc, N + 1);
+        Acc[N] := D;
+        Inc(N);
+        CurToolId := '';
+        CurToolName := '';
       end;
     end
     else if Typ = 'message_delta' then
@@ -386,11 +472,10 @@ begin
   FBaseURL := 'https://api.anthropic.com';
   FStream := False;
   FMaxTokens := CDefaultMaxTokens;
-  FScripted := False;
-  FScriptedStatus := 200;
-  FScriptedBody := '';
+  FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
+  FLastRequest := EmptyLLMRequest;
 end;
 
 procedure TAnthropicMessagesProvider.SetAPIKey(const Key: string);
@@ -418,19 +503,55 @@ begin
   FMaxTokens := AMax;
 end;
 
+procedure TAnthropicMessagesProvider.SetTransport(const ATransport: ILLMTransport);
+begin
+  FTransport := ATransport;
+end;
+
 procedure TAnthropicMessagesProvider.SetScriptedResponse(AStatus: Integer;
   const ABody: string);
+var
+  CT: string;
 begin
-  FScripted := True;
-  FScriptedStatus := AStatus;
-  FScriptedBody := ABody;
+  if FStream then
+    CT := 'text/event-stream'
+  else
+    CT := 'application/json';
+  FTransport := TScriptedLLMTransport.Create(AStatus, ABody, CT);
 end;
 
 procedure TAnthropicMessagesProvider.ClearScriptedResponse;
 begin
-  FScripted := False;
-  FScriptedBody := '';
-  FScriptedStatus := 200;
+  FTransport := nil;
+end;
+
+function TAnthropicMessagesProvider.MessagesURL: string;
+var
+  Base: string;
+begin
+  Base := FBaseURL;
+  if Base = '' then
+    Base := 'https://api.anthropic.com';
+  if (Length(Base) > 0) and (Base[Length(Base)] = '/') then
+    SetLength(Base, Length(Base) - 1);
+  Result := Base + '/v1/messages';
+end;
+
+function TAnthropicMessagesProvider.BuildOutbound(
+  const Messages: array of TMessage;
+  const Tools: array of TToolSpec): TLLMHttpRequest;
+begin
+  Result := EmptyLLMRequest;
+  Result.Method := 'POST';
+  Result.URL := MessagesURL;
+  Result.ContentType := 'application/json';
+  Result.Body := BuildAnthropicMessagesRequestJSON(Messages, Tools, FModel,
+    FMaxTokens, FStream);
+  FLastRequestJSON := Result.Body;
+  if FAPIKey <> '' then
+    AppendLLMHeader(Result.Headers, 'x-api-key', FAPIKey);
+  AppendLLMHeader(Result.Headers, 'anthropic-version', CAnthropicVersion);
+  AppendLLMHeader(Result.Headers, 'Content-Type', 'application/json');
 end;
 
 function TAnthropicMessagesProvider.ChatCompletion(
@@ -440,18 +561,21 @@ var
   Acc: TStreamDeltaArray;
   Err: string;
   Ok: Boolean;
+  Req: TLLMHttpRequest;
+  Resp: TLLMHttpResponse;
 begin
-  FLastRequestJSON := BuildAnthropicMessagesRequestJSON(Messages, Tools, FModel,
-    FMaxTokens, FStream);
-  if not FScripted then
+  if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
-      'anthropic_messages: no transport; SetScriptedResponse for mock');
-  if FScriptedStatus <> 200 then
-    raise MapHttpStatusToLLMError(FScriptedStatus, FScriptedBody);
+      'anthropic_messages: no transport; SetTransport or SetScriptedResponse');
+  Req := BuildOutbound(Messages, Tools);
+  FLastRequest := Req;
+  Resp := FTransport.RoundTrip(Req);
+  if Resp.Status <> 200 then
+    raise MapHttpStatusToLLMError(Resp.Status, Resp.Body);
   if FStream then
-    Ok := ParseAnthropicSSE(FScriptedBody, Acc, Err)
+    Ok := ParseAnthropicSSE(Resp.Body, Acc, Err)
   else
-    Ok := ParseAnthropicNonStream(FScriptedBody, Acc, Err);
+    Ok := ParseAnthropicNonStream(Resp.Body, Acc, Err);
   if not Ok then
     raise ELLMError.CreateEx(lecProtocolMalformed, Err);
   Result := TBufferedCompletion.Create(Acc);

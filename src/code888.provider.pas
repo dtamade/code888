@@ -62,6 +62,7 @@ type
     FDeltas: TStreamDeltaArray;
     FIndex: Integer;
     FCancelled: Boolean;
+    FCancelEmitted: Boolean;
   public
     constructor Create(const ADeltas: array of TStreamDelta);
     function NextDelta(out Delta: TStreamDelta): Boolean;
@@ -152,6 +153,7 @@ begin
   inherited Create;
   FIndex := 0;
   FCancelled := False;
+  FCancelEmitted := False;
   SetLength(FDeltas, Length(ADeltas));
   for I := 0 to High(ADeltas) do
     FDeltas[I] := ADeltas[I];
@@ -159,7 +161,21 @@ end;
 
 function TBufferedCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
 begin
-  if FCancelled or (FIndex > High(FDeltas)) then
+  if FCancelled then
+  begin
+    if FCancelEmitted then
+    begin
+      Delta := EmptyStreamDelta;
+      Exit(False);
+    end;
+    FCancelEmitted := True;
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frCancelled;
+    Delta.Done := True;
+    Exit(True);
+  end;
+  if FIndex > High(FDeltas) then
   begin
     Delta := EmptyStreamDelta;
     Exit(False);

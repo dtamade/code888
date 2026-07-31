@@ -100,22 +100,25 @@ make test-phase2          # 规划名
 
 ## 8. 关闭检查单
 
-- [x] openai_compat 流式+非流式 **脚本 mock** 绿（`SetScriptedResponse`）  
-- [x] anthropic_messages 流式+非流式 **脚本 mock** 绿  
-- [x] runtime 零 core.http；无公网默认 CI（`make test-provider`）  
-- [ ] **core.http 真出站** 接线（IHttpClient / mock transport）  
+- [x] openai_compat 流式+非流式 **经 ILLMTransport** 绿  
+- [x] anthropic_messages 流式+非流式 **经 ILLMTransport** 绿  
+- [x] runtime 零 core.http；无公网默认 CI（`make test-provider` 18）  
+- [x] Mock transport 记录 outbound URL/body/headers；401/429；Cancel  
+- [x] tool_use SSE → start/delta/end（不执行）  
+- [ ] **core.http 真出站** 包装 `ILLMTransport`（可选增强，不挡 D28 轴）  
 - [ ] vendor-protocols §4 勾选  
-- [x] §3 非目标未被误交付（无工具闭环/无公网门测）  
-- [ ] [`ROADMAP.md`](./ROADMAP.md) Phase 2 → **DONE**（待 HTTP 出站）  
+- [x] §3 非目标未被误交付  
+- [x] D28 轴可关；真公网 HTTP 后移不挡「旗舰 mock 双协议」  
 
 ### 已落地文件
 
 | 单元 | 职责 |
 |------|------|
+| `code888.provider.transport` | `ILLMTransport` / Mock / Scripted |
 | `code888.provider.sse` | SSE `data:` 帧解析 |
-| `code888.provider.openai` | Chat Completions 请求构建 + 非流/SSE → StreamDelta |
-| `code888.provider.anthropic` | Messages 请求构建 + 非流/SSE → StreamDelta |
-| `code888.provider` | `ELLMError` / `TBufferedCompletion` / 401·429 映射 |
+| `code888.provider.openai` | Chat Completions build→transport→parse（含 tool_calls 桶） |
+| `code888.provider.anthropic` | Messages build→transport→parse（含 tool_use 流） |
+| `code888.provider` | `ELLMError` / `TBufferedCompletion`+Cancel / 401·429 |
 
 ---
 

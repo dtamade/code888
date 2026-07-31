@@ -156,14 +156,30 @@ Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默�
 
 ---
 
-## 9. 三仓对照（加深）
+## 9. 三仓对照（加深 · 含 transport borrow/refuse）
 
-| 主题 | codex | opencode | grok | **code888** |
-|------|-------|----------|------|-------------|
-| 门面 | 多 client | generate/stream/turn + portable/local | 产品内 collect | **TLLMProvider + ILLMCompletion** |
-| 流事件 | 类型事件 | **完整 Event + Usage** | Chunk/ToolCallDelta/FinishReason | **采纳折叠为 StreamDelta 完备集** |
-| 协议实现 | api 层 | **protocols/* 分文件映射** | sampling-types wire | **mappings/ 附录** |
-| 注册 | 配置 | 值、弱全局 | 配置 | **显式 Registry** |
-| 非目标 | — | 不做 session | — | **同** |
+| 主题 | codex | opencode | grok | **code888** | 借鉴 / 拒绝 |
+|------|-------|----------|------|-------------|-------------|
+| 门面 | ModelClient / multi | generate/stream + portable | 产品内 collect | **TLLMProvider + ILLMCompletion** | 借统一门面；拒 SDK |
+| 出站可测 | ResponsesClient + mock transport | protocol adapter + fetch mock | wiremock MockServer SSE | **`ILLMTransport.RoundTrip`** + `TMockLLMTransport` | 借「注入 mock 记请求」；拒整栈 wiremock 运行时依赖 |
+| 流事件 | 类型事件 | 完整 Event+Usage | Chunk/ToolCallDelta | **StreamDelta 完备集** | 借 grok finish/usage 形状 |
+| 协议实现 | api 层 | **protocols/* 分文件** | sampling-types | **openai / anthropic 分 unit + mappings/** | 借分文件；**拒** Claude 装 OpenAI |
+| tool 流 | tool call 事件 | 协议内拼装 | ToolCallDelta index | **适配器内 index 桶 → start/delta/end** | 借 grok index 桶；**拒** runtime 拼 args / 执行工具 |
+| 注册 | 配置 | 弱全局 | 配置 | **显式 Registry** | — |
+| 错误 | status 映射 | provider error | — | **401→unauthorized / 429→rate_limited** | 借分层 |
+| 非目标 | — | 不做 session | — | **同；无公网默认 CI** | — |
 
-**拒绝：** 公开 TStream body；runtime 拼 tool args；无附录的「感觉映射」。
+### 9.1 传输缝（D18 实现）
+
+```pascal
+ILLMTransport = interface
+  function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+end;
+```
+
+- **所有** openai_compat / anthropic_messages 的 `ChatCompletion`：`BuildOutbound` → `Transport.RoundTrip` → Parse  
+- `SetScriptedResponse` = 安装 `TScriptedLLMTransport`（仍 RoundTrip，**非旁路**）  
+- 真 `IHttpClient` 可后包一层实现 `ILLMTransport`（不挡本 DoD）  
+- runtime / session / cli **禁止** `uses` core.http  
+
+**拒绝：** 公开 raw body 当协议；runtime 拼 tool args；无附录的「感觉映射」；仅 `SetScripted` 跳过请求构建。

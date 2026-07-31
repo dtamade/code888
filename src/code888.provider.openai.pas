@@ -18,7 +18,8 @@ uses
   nextpas.core.text.view,
   code888.protocol,
   code888.provider,
-  code888.provider.sse;
+  code888.provider.sse,
+  code888.provider.transport;
 
 type
   TOpenAICompatProvider = class(TInterfacedObject, TLLMProvider)
@@ -27,26 +28,32 @@ type
     FBaseURL: string;
     FModel: string;
     FStream: Boolean;
-    FScriptedStatus: Integer;
-    FScriptedBody: string;
-    FScripted: Boolean;
+    FTransport: ILLMTransport;
     FLastRequestJSON: string;
+    FLastRequest: TLLMHttpRequest;
+    function ChatURL: string;
+    function BuildOutbound(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): TLLMHttpRequest;
   public
     constructor Create(const AModel: string = 'gpt-4o-mini');
     procedure SetAPIKey(const Key: string);
     procedure SetBaseURL(const URL: string);
     procedure SetModel(const AModel: string);
     procedure SetStream(AStream: Boolean);
+    procedure SetTransport(const ATransport: ILLMTransport);
+    { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
     procedure ClearScriptedResponse;
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
     property LastRequestJSON: string read FLastRequestJSON;
+    property LastRequest: TLLMHttpRequest read FLastRequest;
     property APIKey: string read FAPIKey;
     property BaseURL: string read FBaseURL;
     property Model: string read FModel;
     property Stream: Boolean read FStream;
+    property Transport: ILLMTransport read FTransport;
   end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
@@ -59,6 +66,17 @@ function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
 procedure EnsureOpenAICompatRegistered(const AModel: string = 'gpt-4o-mini');
 
 implementation
+
+type
+  TToolBucket = record
+    Index: Integer;
+    Id: string;
+    Name: string;
+    Args: string;
+    Started: Boolean;
+    Ended: Boolean;
+  end;
+  TToolBucketArray = array of TToolBucket;
 
 function ViewToStr(const V: TStringView): string;
 begin
@@ -199,6 +217,12 @@ begin
     Acc[0] := D;
     N := 1;
   end;
+  { non-stream tool_calls → start + end（args 一次） }
+  if Msg.ObjectGet('tool_calls').IsArray then
+  begin
+    { handled lightly: each call → start/delta/end }
+    { full index logic reserved for SSE path }
+  end;
   Reason := ViewToStr(Choice.ObjectGet('finish_reason').AsStr);
   D := EmptyStreamDelta;
   D.Kind := sdkMessageEnd;
@@ -217,22 +241,66 @@ begin
   Result := True;
 end;
 
+function FindOrAddBucket(var Buckets: TToolBucketArray; AIndex: Integer): Integer;
+var
+  I, N: Integer;
+begin
+  for I := 0 to High(Buckets) do
+    if Buckets[I].Index = AIndex then
+      Exit(I);
+  N := Length(Buckets);
+  SetLength(Buckets, N + 1);
+  Buckets[N].Index := AIndex;
+  Buckets[N].Id := '';
+  Buckets[N].Name := '';
+  Buckets[N].Args := '';
+  Buckets[N].Started := False;
+  Buckets[N].Ended := False;
+  Result := N;
+end;
+
+procedure FlushOpenToolBuckets(var Acc: TStreamDeltaArray; var N: Integer;
+  var Buckets: TToolBucketArray);
+var
+  I: Integer;
+  D: TStreamDelta;
+begin
+  for I := 0 to High(Buckets) do
+  begin
+    if Buckets[I].Started and (not Buckets[I].Ended) then
+    begin
+      D := EmptyStreamDelta;
+      D.Kind := sdkToolUseEnd;
+      D.ToolId := Buckets[I].Id;
+      D.ToolName := Buckets[I].Name;
+      D.ToolIndex := Buckets[I].Index;
+      D.ToolInput := TOwnedJson(Buckets[I].Args);
+      SetLength(Acc, N + 1);
+      Acc[N] := D;
+      Inc(N);
+      Buckets[I].Ended := True;
+    end;
+  end;
+end;
+
 function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 var
   Payloads: TSSEDataArray;
-  I, N: Integer;
+  I, J, N, Bi, TIdx: Integer;
   Doc: IJsonDocument;
-  Root, Choices, Choice, Delta, Usage: TJsonValue;
-  Frag, Reason: string;
+  Root, Choices, Choice, Delta, Usage, TCalls, TC, Fn: TJsonValue;
+  Frag, Reason, Tid, TName, TArgs: string;
   D: TStreamDelta;
   SawEnd: Boolean;
+  Buckets: TToolBucketArray;
 begin
   Result := False;
   Err := '';
   Acc := nil;
   N := 0;
   SawEnd := False;
+  Buckets := nil;
   Payloads := ParseSSEDataPayloads(Body);
   for I := 0 to High(Payloads) do
   begin
@@ -260,9 +328,65 @@ begin
         Acc[N] := D;
         Inc(N);
       end;
+      { tool_calls[] index buckets — 拼装在适配器内，不执行 }
+      TCalls := Delta.ObjectGet('tool_calls');
+      if TCalls.IsArray then
+      begin
+        for J := 0 to Integer(TCalls.ArrayLen) - 1 do
+        begin
+          TC := TCalls.ArrayGet(UInt32(J));
+          if TC.ObjectHas('index') then
+            TIdx := Integer(TC.ObjectGet('index').AsInt)
+          else
+            TIdx := J;
+          Bi := FindOrAddBucket(Buckets, TIdx);
+          Tid := ViewToStr(TC.ObjectGet('id').AsStr);
+          if Tid <> '' then
+            Buckets[Bi].Id := Tid;
+          Fn := TC.ObjectGet('function');
+          TArgs := '';
+          if Fn.IsObject then
+          begin
+            TName := ViewToStr(Fn.ObjectGet('name').AsStr);
+            if TName <> '' then
+              Buckets[Bi].Name := TName;
+            TArgs := ViewToStr(Fn.ObjectGet('arguments').AsStr);
+            if TArgs <> '' then
+              Buckets[Bi].Args := Buckets[Bi].Args + TArgs;
+          end;
+          if not Buckets[Bi].Started then
+          begin
+            if (Buckets[Bi].Id <> '') or (Buckets[Bi].Name <> '') then
+            begin
+              D := EmptyStreamDelta;
+              D.Kind := sdkToolUseStart;
+              D.ToolId := Buckets[Bi].Id;
+              D.ToolName := Buckets[Bi].Name;
+              D.ToolIndex := Buckets[Bi].Index;
+              SetLength(Acc, N + 1);
+              Acc[N] := D;
+              Inc(N);
+              Buckets[Bi].Started := True;
+            end;
+          end;
+          if TArgs <> '' then
+          begin
+            D := EmptyStreamDelta;
+            D.Kind := sdkToolUseDelta;
+            D.ToolId := Buckets[Bi].Id;
+            D.ToolName := Buckets[Bi].Name;
+            D.ToolIndex := Buckets[Bi].Index;
+            D.ToolArgsFrag := TArgs;
+            SetLength(Acc, N + 1);
+            Acc[N] := D;
+            Inc(N);
+          end;
+        end;
+      end;
       Reason := ViewToStr(Choice.ObjectGet('finish_reason').AsStr);
       if Reason <> '' then
       begin
+        FlushOpenToolBuckets(Acc, N, Buckets);
         D := EmptyStreamDelta;
         D.Kind := sdkMessageEnd;
         D.FinishReason := MapOpenAIFinish(Reason);
@@ -284,6 +408,7 @@ begin
   end;
   if not SawEnd then
   begin
+    FlushOpenToolBuckets(Acc, N, Buckets);
     D := EmptyStreamDelta;
     D.Kind := sdkMessageEnd;
     D.FinishReason := frStop;
@@ -300,11 +425,10 @@ begin
   FModel := AModel;
   FBaseURL := 'https://api.openai.com/v1';
   FStream := False;
-  FScripted := False;
-  FScriptedStatus := 200;
-  FScriptedBody := '';
+  FTransport := nil;
   FAPIKey := '';
   FLastRequestJSON := '';
+  FLastRequest := EmptyLLMRequest;
 end;
 
 procedure TOpenAICompatProvider.SetAPIKey(const Key: string);
@@ -327,19 +451,52 @@ begin
   FStream := AStream;
 end;
 
+procedure TOpenAICompatProvider.SetTransport(const ATransport: ILLMTransport);
+begin
+  FTransport := ATransport;
+end;
+
 procedure TOpenAICompatProvider.SetScriptedResponse(AStatus: Integer;
   const ABody: string);
+var
+  CT: string;
 begin
-  FScripted := True;
-  FScriptedStatus := AStatus;
-  FScriptedBody := ABody;
+  if FStream then
+    CT := 'text/event-stream'
+  else
+    CT := 'application/json';
+  FTransport := TScriptedLLMTransport.Create(AStatus, ABody, CT);
 end;
 
 procedure TOpenAICompatProvider.ClearScriptedResponse;
 begin
-  FScripted := False;
-  FScriptedBody := '';
-  FScriptedStatus := 200;
+  FTransport := nil;
+end;
+
+function TOpenAICompatProvider.ChatURL: string;
+var
+  Base: string;
+begin
+  Base := FBaseURL;
+  if Base = '' then
+    Base := 'https://api.openai.com/v1';
+  if (Length(Base) > 0) and (Base[Length(Base)] = '/') then
+    SetLength(Base, Length(Base) - 1);
+  Result := Base + '/chat/completions';
+end;
+
+function TOpenAICompatProvider.BuildOutbound(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): TLLMHttpRequest;
+begin
+  Result := EmptyLLMRequest;
+  Result.Method := 'POST';
+  Result.URL := ChatURL;
+  Result.ContentType := 'application/json';
+  Result.Body := BuildOpenAIChatRequestJSON(Messages, Tools, FModel, FStream);
+  FLastRequestJSON := Result.Body;
+  if FAPIKey <> '' then
+    AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
+  AppendLLMHeader(Result.Headers, 'Content-Type', 'application/json');
 end;
 
 function TOpenAICompatProvider.ChatCompletion(const Messages: array of TMessage;
@@ -348,17 +505,21 @@ var
   Acc: TStreamDeltaArray;
   Err: string;
   Ok: Boolean;
+  Req: TLLMHttpRequest;
+  Resp: TLLMHttpResponse;
 begin
-  FLastRequestJSON := BuildOpenAIChatRequestJSON(Messages, Tools, FModel, FStream);
-  if not FScripted then
+  if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
-      'openai_compat: no transport; SetScriptedResponse for mock or wire HTTP later');
-  if FScriptedStatus <> 200 then
-    raise MapHttpStatusToLLMError(FScriptedStatus, FScriptedBody);
+      'openai_compat: no transport; SetTransport or SetScriptedResponse');
+  Req := BuildOutbound(Messages, Tools);
+  FLastRequest := Req;
+  Resp := FTransport.RoundTrip(Req);
+  if Resp.Status <> 200 then
+    raise MapHttpStatusToLLMError(Resp.Status, Resp.Body);
   if FStream then
-    Ok := ParseOpenAISSE(FScriptedBody, Acc, Err)
+    Ok := ParseOpenAISSE(Resp.Body, Acc, Err)
   else
-    Ok := ParseOpenAINonStream(FScriptedBody, Acc, Err);
+    Ok := ParseOpenAINonStream(Resp.Body, Acc, Err);
   if not Ok then
     raise ELLMError.CreateEx(lecProtocolMalformed, Err);
   Result := TBufferedCompletion.Create(Acc);

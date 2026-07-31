@@ -59,7 +59,7 @@
 |----|------|------|----------------------|------------|
 | **M1** | `protocol` | **DONE** | D20 旗舰收口：类型+纯函数 API+编解码+门测绿；零 IO；禁双轨 tools | 地基 |
 | **M2** | `session` | **DONE** | D19 旗舰：Sync、Compact 链 fold、meta/title、OpenOrCreate、CLI `-r/-c/-s`、Cancel Event | ≈ phase1x |
-| **M3** | `provider` | **增量** | Fake 稳 + **openai_compat / anthropic_messages** mock 解析（脚本体；真 HTTP 后续） | ≈ phase2 |
+| **M3** | `provider` | **DONE（D28 轴）** | Fake + 双协议 **ILLMTransport** mock 出站 + tool_use 流 + Cancel；真 core.http 包装后移 | ≈ phase2 |
 | **M4** | `workspace/permission` | QUEUED | Decide 只看 class；无 IO | tools 前置 |
 | **M5** | `workspace/git` | QUEUED | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `tools` | QUEUED | D25 最小目录语义实现 | ≈ phase3 |
@@ -107,7 +107,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | **0** 文档契约 | **DONE** | 四件套 + D1–D28 | [phase0.md](./phase0.md) |
 | **1** 空壳 | **DONE** | version/help + Fake Turn | [phase1.md](./phase1.md) |
 | **1.x** 落盘 | **DONE** | events.jsonl + `-r/-c/-s` + compact fold | [phase1x.md](./phase1x.md)（主模块 **M2**） |
-| **2** Provider | **增量** | mock 双协议解析绿；真 core.http 出站待接线 | [phase2.md](./phase2.md)（主模块 **M3**） |
+| **2** Provider | **DONE（D28）** | mock 双协议经 transport；18 门测；真 HTTP 包装可选 | [phase2.md](./phase2.md)（主模块 **M3**） |
 | **3–7** | QUEUED | 见 §1.4 | 开干时写 phaseN |
 
 ---
@@ -133,7 +133,7 @@ M1 DONE → M2 DONE → M3 provider mock 双协议（进行中：解析+注册�
 | **1** | **protocol** | ✅ 类型+Make/Validate/Codec/派生；`make test-protocol` | 36 测绿（P0/P1+mock 全回合）；无 IO；无 Message.tools；Role 闭集 |
 | **2** | **session** | ✅ RecordMessage/bind/hidden/delete/ListRecent/fold；`make test-session` | 36 测绿；无 SysUtils |
 | **3** | **cli**（薄） | `-r`/`-c`/`-s` 接到 session | 退出码 D23 0/1/2 |
-| **4** | **provider** | ✅ SSE 解析 + openai/anthropic mock；`make test-provider` | 12 测绿；无公网；真 HTTP 待接线 |
+| **4** | **provider** | ✅ ILLMTransport + 双协议 + tool_use + Cancel；`make test-provider` | 18 测绿；无公网 |
 
 ---
 
