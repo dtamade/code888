@@ -10,19 +10,29 @@
 
 ## 2. 公开类型
 
-类型权威在 **protocol**（`PermissionClass` / `ToolSpec`）。本模块消费之：
+类型权威在 **protocol**（`PermissionClass` / `ToolSpec`）。本模块消费之并定义裁决输出/上下文：
 
 ```pascal
 // 与 protocol 一致
 type PermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
 
 type PermissionDecision = record
-  allowed : boolean
-  reason  : string
-  // 可选：要求用户确认等
+  allowed      : boolean;  // 是否放行
+  reason       : string;   // 拒绝时必含 工具名 + class（§5）
+  need_confirm : boolean;  // 放行但要求用户确认（Meta 默认；trusted 可免）
 end;
 
-function Decide(const spec: ToolSpec): PermissionDecision;
+{ 环境只读输入：由父 workspace / config 填充 }
+type PermissionContext = record
+  logical_root   : string;        // 当前逻辑根；空 = 无根（仅允许相对路径）
+  exec_allowlist : TStringArray;  // Exec 命令主名白名单；空 = 全 deny
+  net_allowlist  : TStringArray;  // Net 域名白名单；空 = 全 deny
+  trusted        : boolean;       // 信任门闩：Write 放行 / Meta 免确认
+  call_input     : string;        // 工具调用参数（JSON 文本，仅供 reason/审计）
+end;
+
+function Decide(const spec: ToolSpec; const ctx: PermissionContext): PermissionDecision;
+function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPermissionContext
 ```
 
 ## 3. 目录映射（D25，供人读；裁决仍只看 class）
@@ -39,15 +49,19 @@ function Decide(const spec: ToolSpec): PermissionDecision;
 
 ## 4. 不变量
 
-1. Runtime / 本模块裁决 **只认 `PermissionClass`**，不看工具名  
+1. Runtime / 本模块裁决 **只认 `PermissionClass`**，不看工具名（Exec/Net 白名单内容匹配除外）  
 2. Write / Net / Exec / Meta 默认严于 Read / Pure  
 3. **Exec 必须白名单**（配置或硬表）；非白名单 → denied  
 4. 未知 class → denied  
-5. 改前读本 CONTRACT  
+5. `Decide` 为纯函数：无 IO、无会话状态（默认每次独立裁决）  
+6. Read/Write 路径检查相对 `logical_root`；绝对路径逃逸 / `..` 出根 → denied  
+7. 改前读本 CONTRACT  
 
 ## 5. 错误契约
 
-- `PermissionDenied` 必须包含 **工具名** 与 **class**（审计需要名；裁决逻辑仍不靠名）  
+- `PermissionDenied` / `decision.reason` 必须包含 **工具名** 与 **class**（审计需要名；裁决逻辑仍不靠名）
+- 形状建议：`PermissionDenied tool=<name> class=<class>: <detail>`
+- 映射到 ToolResult 时阶段为 **Authorizing**  
 
 ## 6. 开发契约
 

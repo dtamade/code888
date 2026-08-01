@@ -14,13 +14,15 @@
 
 现在（代码骨架）：
   protocol / session / provider（D28 双协议+多轮 tool wire）/ runtime / cli — P1+P2 竖切已通
+  workspace/permission — DONE（D25 前置裁决）
   其余模块 — 仅文档 CONTRACT 或 QUEUED
 
 下一刀（模块）：
   ① protocol — DONE
   ② session — DONE
   ③ provider — DONE（D28；含多轮 tool 出站原生 wire）
-  ④ workspace/permission ← **NOW**
+  ④ workspace/permission — DONE
+  ⑤ workspace/git ← **NOW**
 ```
 
 | 原则 | 落地 |
@@ -61,7 +63,7 @@
 | **M1** | `protocol` | **DONE** | D20 旗舰收口：类型+纯函数 API+编解码+门测绿；零 IO；禁双轨 tools | 地基 |
 | **M2** | `session` | **DONE** | D19 旗舰：Sync、Compact 链 fold、meta/title、OpenOrCreate、CLI `-r/-c/-s`、Cancel Event | ≈ phase1x |
 | **M3** | `provider` | **DONE（D28）** | Fake/Replay + 双协议 + HTTP 包装 + idle/Cancel + 入站 tool_use + **多轮 tool 出站原生 wire**；无公网默认 CI | ≈ phase2 |
-| **M4** | `workspace/permission` | QUEUED | Decide 只看 class；无 IO | tools 前置 |
+| **M4** | `workspace/permission` | **DONE** | Decide 只看 class；无 IO；策略表 + Exec/Net 白名单 + 路径根内检查；20 门测 | tools 前置 |
 | **M5** | `workspace/git` | QUEUED | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `tools` | QUEUED | D25 最小目录语义实现 | ≈ phase3 |
 | **M7** | `workspace` + `worktree` | QUEUED | 逻辑根 + lifecycle + Apply L1+L2 | ≈ phase4 |
@@ -126,7 +128,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ## 4. 推荐下一刀（现在）
 
 ```text
-M1 DONE → M2 DONE → M3 provider DONE（D28）→ **下一刀 M4** workspace/permission
+M1 DONE → M2 DONE → M3 provider DONE（D28）→ M4 permission DONE → **下一刀 M5** workspace/git
 ```
 
 | 步 | 模块 | 做什么 | 成功标准 |
@@ -135,6 +137,7 @@ M1 DONE → M2 DONE → M3 provider DONE（D28）→ **下一刀 M4** workspace/
 | **2** | **session** | ✅ RecordMessage/bind/hidden/delete/ListRecent/fold；`make test-session` | 36 测绿；无 SysUtils |
 | **3** | **cli**（薄） | `-r`/`-c`/`-s` 接到 session | 退出码 D23 0/1/2 |
 | **4** | **provider** | ✅ tool/usage/Options + tool_choice + stop/BaseURL + **sampling extras + Retry-After**；`make test-provider` | **59** 测绿；无公网 |
+| **5** | **permission** | ✅ 策略表 Decide（只认 class）+ Exec/Net 白名单 + 路径根内检查；`make test-permission` | **20** 测绿；无 IO |
 
 ---
 
@@ -186,3 +189,4 @@ make test-session
 - 2026-07-30：改为 **module-first**；Phase 降为验收打包；下一刀 M1 protocol。  
 - 2026-07-31：protocol 文档旗舰收口（CONTRACT 公开 API/校验/编解码/稳定 Event kind；gate 与契约对齐）。  
 - 2026-07-31：M1 protocol **实现 DONE**（`make test-protocol` 全绿含 P0/P1 EDGE + mock 全回合；TOwnedJson + core.json；Role 闭枚举）。  
+- 2026-08-01：M4 workspace/permission **实现 DONE**（CONTRACT 吸收 `PermissionContext`/`need_confirm`；unit `code888.workspace.permission`；策略表 + Exec/Net 白名单 + 路径根内检查；`make test-permission` 20 测绿；全量 172 测绿）。  

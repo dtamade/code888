@@ -14,6 +14,7 @@ TEST_DIR := $(ROOT)/tests/phase1
 PROTO_TEST_DIR := $(ROOT)/tests/protocol
 SESS_TEST_DIR := $(ROOT)/tests/session
 PROV_TEST_DIR := $(ROOT)/tests/provider
+PERM_TEST_DIR := $(ROOT)/tests/workspace/permission
 BENCH_DIR:= $(ROOT)/benchmarks/phase1
 BUILD    := $(ROOT)/build
 LIB_DIR  := $(BUILD)/lib
@@ -27,7 +28,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test test-phase2 bench-phase1 bench version help clean check-core
+	test-permission test test-phase2 bench-phase1 bench version help clean check-core
 
 all: code888
 
@@ -63,10 +64,15 @@ test-provider: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_provider $(PROV_TEST_DIR)/test_provider.lpr
 	$(BIN_DIR)/test_provider
 
+# M4 workspace/permission 模块门测（无 IO 裁决）
+test-permission: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_permission $(PERM_TEST_DIR)/test_permission.lpr
+	$(BIN_DIR)/test_permission
+
 # Phase 2 门测别名
 test-phase2: test-provider
 
-test: test-protocol test-session test-provider test-phase1
+test: test-protocol test-session test-provider test-permission test-phase1
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000
