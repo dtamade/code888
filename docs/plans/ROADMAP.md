@@ -26,7 +26,7 @@
   ④ workspace/permission — DONE
   ⑤ workspace/git — DONE
   ⑥ workspace 父 — DONE（编排层）
-  ⑦ worktree ← **NOW**（lifecycle 实际 IO，需 core.git 反哺写能力）
+  ⑦ worktree ← **NOW**（lifecycle 实际 IO；core.git 写能力已反哺 `IGitWorktreeExt`）
 ```
 
 | 原则 | 落地 |
@@ -201,3 +201,4 @@ make test-session
 - 2026-08-01：M4 permission **五次深化** — 符号链接双拼写防护（D-Deep6）：`CanonicalRoot` 字段 + `CheckPath` 三参数重载（lexical+canonical 双前缀检查）；permission 不自调 IO（canonical 由上层 workspace 填充）；对照 codex `normalized_and_canonical_candidates`（比 codex 更分层干净）；门测 **60** 绿；全量 **212** 绿。
 - 2026-08-02：M5 workspace/git **实现 DONE** - unit `code888.workspace.git`；OpenRepository/Status(index+workdir 双视角)/Log(HEAD)/Diff(空，core gap)/Close/Closed EGitError；只 uses nextpas.core.git；反哺候选记录（core.git 缺 diff facade + revwalk）；门测 **19** 绿；全量 **231** 绿。
 - 2026-08-02：M6 workspace 父编排层 **实现 DONE** - unit `code888.workspace`；TWorktreeState 状态机（9 态）+ TWorkspaceOp（9 op）×CanDispatch 转换表（fail-closed）；Command/Event 总线（FIFO 可回放，失败含 op+error+recovery）；TWorkspace 编排器（Attach/Trust/CreateWorktree/BindWorktree/Apply/RemoveWorktree/RefreshStatus/CancelOp/SyncDirty）；逻辑根唯一所有权（Agent 不 chdir）；CancelOp 双向分离（D16：不杀 Agent / 不丢树）；IWorktreeLifecycle 接口注入（nil=stub OpFailed）；TAttachFunc 回调注入（nil=stub）；L3 dirty 默认关（D26）；三仓对照超越点：codex/grok/opencode 均无显式状态机+事件总线+CancelOp 双向分离；门测 **45** 绿；全量 **276** 绿。
+- 2026-08-02：**反哺 core.git DONE** - nextPas core 仓库 commit `f563f1a`：`IGitWorktree` + `IGitWorktreeExt` facade（AddWorktree/LookupWorktree/ListWorktrees/PruneWorktree/CommitOnHead）；binding 补 git_worktree_* 全套 + git_repository_head_unborn + git_commit_free/git_tree_free；backend 加 RawHandle 访问器；门测 14 绿（含 AddWorktree 实际创建 linked worktree + CommitOnHead 实际提交）；worktree lifecycle IO 阻塞解除。
