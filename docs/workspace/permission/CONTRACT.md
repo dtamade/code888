@@ -76,7 +76,11 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 
 `call_input` 为工具调用实参的权威来源；`Spec.Input`（JSON Schema）仅作 fallback 兼容简化输入。JSON 字段提取经 `nextpas.core.json`（`TryJsonParse` + `ObjectGet`），非法 JSON 安全降级为空。
 
-公开 helpers：`CheckPath` / `CheckExecAllowlist` / `CheckExecDenylist` / `CheckNetAllowlist` / `CheckNetDenylist` / `ExecCommandPrincipal` / `NetHostFromInput` / `PathCandidate` / `HasCommandChain`。
+公开 helpers：`CheckPath` / `CheckExecAllowlist` / `CheckExecDenylist` / `CheckNetAllowlist` / `CheckNetDenylist` / `ExecCommandPrincipal` / `NetHostFromInput` / `PathCandidate` / `HasCommandChain` / `IsProtectedMetadataPath`。
+
+### 4.4 受保护元数据路径（D-Deep4）
+
+`PermissionContext` 含可选 `protected_metadata_names`（默认 `['.git', '.code888']`）。**Write** 裁决时，路径任一段命中保护名 -> deny（防 agent 篡改仓库元数据 / 自身状态）。**Read** 不受限（读 `.git/config` 合法）。嵌套路径如 `sub/.git/hooks` 同样拒（分段检查）。对照 codex `forbidden_agent_metadata_write`。
 
 ## 5. 错误契约
 

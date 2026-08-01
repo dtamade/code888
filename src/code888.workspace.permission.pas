@@ -29,6 +29,7 @@ type
     NetAllowlist: TStringArray;
     ExecDenylist: TStringArray;
     NetDenylist: TStringArray;
+    ProtectedMetadataNames: TStringArray;
     Trusted: Boolean;
     CallInput: string;
   end;
@@ -60,6 +61,8 @@ function CheckNetAllowlist(const CallInput: string;
 function CheckNetDenylist(const CallInput: string;
   const Denylist: TStringArray): Boolean;
 function HasCommandChain(const Input: string): Boolean;
+function IsProtectedMetadataPath(const APath: string;
+  const ProtectedNames: TStringArray): Boolean;
 
 { 从 Exec 输入提取命令主名：首 token；含路径时取 base。空输入 → '' }
 function ExecCommandPrincipal(const Input: string): string;
@@ -227,6 +230,40 @@ begin
   P := PathToSlash(P);
   { 前缀攻击防护：要求 root 后接 '/' 或全等 }
   Result := (P = R) or (Pos(R + '/', P) = 1);
+end;
+
+{ 检查路径任一段是否命中受保护元数据名（.git/.code888 等）。
+  用 '/' 分段逐段比较；纯字符串无 IO。
+  示例：.git/config → .git 命中 → True
+        sub/.git/hooks → .git 命中（嵌套也拒）→ True
+        normal.txt → 不命中 → False }
+function IsProtectedMetadataPath(const APath: string;
+  const ProtectedNames: TStringArray): Boolean;
+var
+  SlashPath, Seg: string;
+  I, J, Start, Stop: Integer;
+begin
+  Result := False;
+  if (APath = '') or (Length(ProtectedNames) = 0) then
+    Exit;
+  SlashPath := PathToSlash(APath);
+  Start := 1;
+  while Start <= Length(SlashPath) do
+  begin
+    { 跳过连续 '/' }
+    while (Start <= Length(SlashPath)) and (SlashPath[Start] = '/') do
+      Inc(Start);
+    if Start > Length(SlashPath) then
+      Break;
+    Stop := Start;
+    while (Stop <= Length(SlashPath)) and (SlashPath[Stop] <> '/') do
+      Inc(Stop);
+    Seg := Copy(SlashPath, Start, Stop - Start);
+    for J := 0 to High(ProtectedNames) do
+      if Seg = ProtectedNames[J] then
+        Exit(True);
+    Start := Stop + 1;
+  end;
 end;
 
 { ---- Exec ---- }
@@ -418,6 +455,8 @@ begin
     Result := Denied(Spec, 'Write', 'empty path')
   else if not CheckPath(Ctx.LogicalRoot, P) then
     Result := Denied(Spec, 'Write', 'path outside logical_root: ' + P)
+  else if IsProtectedMetadataPath(P, Ctx.ProtectedMetadataNames) then
+    Result := Denied(Spec, 'Write', 'protected metadata path: ' + P)
   else
     Result := AllowedOk;
 end;
@@ -554,6 +593,9 @@ begin
   Result.NetAllowlist := nil;
   Result.ExecDenylist := nil;
   Result.NetDenylist := nil;
+  SetLength(Result.ProtectedMetadataNames, 2);
+  Result.ProtectedMetadataNames[0] := '.git';
+  Result.ProtectedMetadataNames[1] := '.code888';
   Result.Trusted := False;
   Result.CallInput := '';
 end;

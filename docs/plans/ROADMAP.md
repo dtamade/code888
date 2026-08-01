@@ -192,3 +192,4 @@ make test-session
 - 2026-08-01：M4 workspace/permission **实现 DONE**（CONTRACT 吸收 `PermissionContext`/`need_confirm`；unit `code888.workspace.permission`；策略表 + Exec/Net 白名单 + 路径根内检查；`make test-permission` 20 测绿；全量 172 测绿）。  
 - 2026-08-01：M4 permission **深化** — Exec 白名单改匹配命令主名（不看 Spec.Name）；Net 改 host 精确/子域（拒查询串子串）；空 path deny；CallInput JSON 字段提取；公开 CheckPath/Exec/Net helpers；RegisterStrategy 同 class 覆盖；门测 **35** 绿。  
 - 2026-08-01：M4 permission **二次深化** — 移除冗余有 bug 的 `PathTraversalProtected`（编译错误+逻辑无效；`CheckPath` 前缀检查已覆盖 `..` 逃逸）；JSON 提取改用 `nextpas.core.json`（删手写 `ExtractJsonStringField`）；Exec 命令链 fail-closed（`&&`/`||`/`;`/`|`/`$()`/反引号/`>` → deny）；deny 规则优先于 allow（`ExecDenylist`/`NetDenylist`）；门测 **44** 绿；全量 **196** 绿。
+- 2026-08-01：M4 permission **三次深化** — 受保护元数据路径（D-Deep4）：Write 拒 `.git`/`.code888`（含嵌套），Read 不受限；对照 codex `forbidden_agent_metadata_write`；门测 **50** 绿；全量 **202** 绿。

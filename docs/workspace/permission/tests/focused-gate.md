@@ -247,7 +247,7 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **32**（实现门测现 **44**，含深化 + 二次深化用例） | — |
+| **合计** | — | **32**（实现门测现 **50**，含深化 + 二次深化 + 三次深化用例） | — |
 
 ### 覆盖对照
 
@@ -283,5 +283,11 @@
 | 命令链 fail-closed（D-Deep1） | `&&`/`\|\|`/`;`/`\|`/`>`/`$()`/反引号 → deny，即使首段在 allowlist |
 | deny 优先于 allow（D-Deep2） | `exec_denylist`/`net_denylist` 命中即拒，与 allowlist 无关 |
 | JSON 经 core.json（D-Deep3） | 转义引号正确提取；非字符串 path → deny；`call_input` 优先于 `Spec.Input` |
+
+### 三次深化覆盖（D-Deep4）
+
+| 主题 | 门测要点 |
+|------|----------|
+| 受保护元数据（D-Deep4） | `.git/config` Write → deny；`.code888/state` Write → deny；嵌套 `sub/.git/hooks` Write → deny；Read 不受限；前缀名 `gitignore` 不误判 |
 
 本文件作为 workspace/permission focused gate。P0 通过前不得引入按工具名 ACL 主路径。

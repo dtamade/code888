@@ -630,6 +630,92 @@ begin
   CheckTrue(Dec.Allowed, 'CallInput path takes precedence');
 end;
 
+{ ==== 受保护元数据路径（D-Deep4） ==== }
+
+procedure TestWriteGitConfigDenied;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('WriteFile', pcWrite, '.git/config');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Trusted := True;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, '.git write denied');
+  CheckTrue(Pos('protected', Dec.Reason) > 0, 'reason mentions protected');
+end;
+
+procedure TestReadGitConfigAllowed;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('ReadFile', pcRead, '.git/config');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, '.git read allowed');
+end;
+
+procedure TestWriteNestedGitDenied;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('WriteFile', pcWrite, 'sub/.git/hooks/post-commit');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Trusted := True;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'nested .git write denied');
+end;
+
+procedure TestWriteCode888Denied;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('WriteFile', pcWrite, '.code888/state.json');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Trusted := True;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, '.code888 write denied');
+end;
+
+procedure TestWriteNormalPathAllowed;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('WriteFile', pcWrite, 'src/main.pas');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Trusted := True;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'normal write allowed');
+end;
+
+procedure TestProtectedMetadataHelper;
+begin
+  CheckTrue(IsProtectedMetadataPath('.git/config',
+    TStringArray.Create('.git', '.code888')), '.git hit');
+  CheckTrue(IsProtectedMetadataPath('sub/.git/hooks',
+    TStringArray.Create('.git')), 'nested .git hit');
+  CheckFalse(IsProtectedMetadataPath('normal.txt',
+    TStringArray.Create('.git')), 'normal miss');
+  CheckFalse(IsProtectedMetadataPath('gitignore',
+    TStringArray.Create('.git')), 'prefix-basename miss');
+  CheckFalse(IsProtectedMetadataPath('',
+    TStringArray.Create('.git')), 'empty miss');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -676,6 +762,12 @@ begin
   T.Test('JSON escaped path', @TestJsonEscapedPath);
   T.Test('JSON non-string path denied', @TestJsonNonStringPathDenied);
   T.Test('CallInput overrides Spec.Input', @TestCallInputOverridesSpecInput);
+  T.Test('Write .git/config denied', @TestWriteGitConfigDenied);
+  T.Test('Read .git/config allowed', @TestReadGitConfigAllowed);
+  T.Test('Write nested .git denied', @TestWriteNestedGitDenied);
+  T.Test('Write .code888 denied', @TestWriteCode888Denied);
+  T.Test('Write normal path allowed', @TestWriteNormalPathAllowed);
+  T.Test('Protected metadata helper', @TestProtectedMetadataHelper);
   if not T.Run then
     Halt(1);
 end.
