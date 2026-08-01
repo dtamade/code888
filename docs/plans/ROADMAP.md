@@ -22,7 +22,8 @@
   ② session — DONE
   ③ provider — DONE（D28；含多轮 tool 出站原生 wire）
   ④ workspace/permission — DONE
-  ⑤ workspace/git ← **NOW**
+  ⑤ workspace/git — DONE
+  ⑥ tools ← **NOW**
 ```
 
 | 原则 | 落地 |
@@ -64,7 +65,7 @@
 | **M2** | `session` | **DONE** | D19 旗舰：Sync、Compact 链 fold、meta/title、OpenOrCreate、CLI `-r/-c/-s`、Cancel Event | ≈ phase1x |
 | **M3** | `provider` | **DONE（D28）** | Fake/Replay + 双协议 + HTTP 包装 + idle/Cancel + 入站 tool_use + **多轮 tool 出站原生 wire**；无公网默认 CI | ≈ phase2 |
 | **M4** | `workspace/permission` | **DONE**（深化） | Decide 只看 class；Exec 命令主名 / Net host / 空 path deny；公开 helpers；**35** 门测 | tools 前置 |
-| **M5** | `workspace/git` | QUEUED | Status/Diff/Log 经 core.git | tools 前置 |
+| **M5** | `workspace/git` | **DONE** | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `tools` | QUEUED | D25 最小目录语义实现 | ≈ phase3 |
 | **M7** | `workspace` + `worktree` | QUEUED | 逻辑根 + lifecycle + Apply L1+L2 | ≈ phase4 |
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
@@ -195,3 +196,4 @@ make test-session
 - 2026-08-01：M4 permission **三次深化** — 受保护元数据路径（D-Deep4）：Write 拒 `.git`/`.code888`（含嵌套），Read 不受限；对照 codex `forbidden_agent_metadata_write`；门测 **50** 绿；全量 **202** 绿。
 - 2026-08-01：M4 permission **四次深化** — Net endpoint scheme/host/port 三元组（D-Deep5，对照 codex HostApprovalKey）；deny 条目支持 host/host:port/scheme://host[:port] 精确匹配（对照 grok allow/deny 异构匹配）；NetHostFromInput 委托 endpoint（向后兼容）；门测 **56** 绿；全量 **208** 绿。
 - 2026-08-01：M4 permission **五次深化** — 符号链接双拼写防护（D-Deep6）：`CanonicalRoot` 字段 + `CheckPath` 三参数重载（lexical+canonical 双前缀检查）；permission 不自调 IO（canonical 由上层 workspace 填充）；对照 codex `normalized_and_canonical_candidates`（比 codex 更分层干净）；门测 **60** 绿；全量 **212** 绿。
+- 2026-08-02：M5 workspace/git **实现 DONE** - unit `code888.workspace.git`；OpenRepository/Status(index+workdir 双视角)/Log(HEAD)/Diff(空，core gap)/Close/Closed EGitError；只 uses nextpas.core.git；反哺候选记录（core.git 缺 diff facade + revwalk）；门测 **19** 绿；全量 **231** 绿。

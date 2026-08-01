@@ -235,6 +235,14 @@ workspace 父 / tools / worktree（只读查询）
 3. 新错误类型应落在 `EGitError` 族
 4. 若能力与 agent 无关 → 反哺 `nextpas.core.git`
 
+### 5.2 反哺候选（core.git 缺口）
+
+| 缺口 | 影响 | 临时处理 |
+|------|------|----------|
+| `git_diff_*` 未绑定到 facade | `Diff(ref)` 无法返回 hunks | 返回空 `GitDiff`（不崩溃）；core 补 diff facade 后填充 |
+| `IGitCommit` 无 `ParentOID(idx)` / revwalk | `Log(count)` 无法遍历历史 | 仅返回 HEAD commit（1 条）；core 补 revwalk 后扩展 |
+| `DateTimeToStr` 未登记为本模块依赖 | `GitCommit.Date` 无法格式化 | 留空；时间信息由 `AuthorString` 携带 |
+
 ---
 
 ## 6. 相关文档
