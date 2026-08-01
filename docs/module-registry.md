@@ -10,7 +10,7 @@
 | `protocol` | L2 | **nextpas.core** 基础类型 only（如 json 表示）；**禁止**依赖其它 code888 agent 模块 | source-contract | 纯数据 |
 | `runtime` | L2 | protocol, workspace（及经其的 tools/permission/provider **接口**）；**禁止** core.http/git/fs/tui | focused-runtime | 持有 Session（D21） |
 | `session` | L2 | protocol；落盘 **core.fs + core.json**；**编译上不 depends runtime 实现**（由 runtime 持有/调用） | source-contract | D19 |
-| `workspace` | L2 | protocol, **core.git**, workspace/git\|worktree\|permission | source-contract | |
+| `workspace` | L2 | protocol, **core.path**; workspace/git\|worktree\|permission | source-contract | 编排层纯逻辑；IO 经 IWorktreeLifecycle/TAttachFunc 注入 |
 | `workspace/git` | L3 | **core.git only**（不直链 libgit2） | focused-runtime | D11 |
 | `workspace/worktree` | L3 | **core.git**, workspace 门面 | source-contract | D26 |
 | `workspace/permission` | L3 | protocol（PermissionClass）, **core.json**（纯解析，无 IO） | focused-runtime | 无 IO |

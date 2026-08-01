@@ -60,6 +60,31 @@ command := WorkspaceCommand{
 - 补丁只能在现有模块里加字段/方法，绝不跨模块塞逻辑
 - 核心能力若在 nextpas.core 更合适，必须反哺
 
+## 5. 实现记录
+
+### M6 编排层（2026-08-02）
+
+unit `code888.workspace`（~500 行）实现纯逻辑编排层：
+
+- **状态机**：`TWorktreeState`（9 态）× `TWorkspaceOp`（9 op）`CanDispatch` 转换表（fail-closed：非法 op×state -> OpFailed）
+- **Command/Event 总线**：FIFO 队列，可回放；失败事件含 `op+error+recovery`（D7.6）
+- **TWorkspace 编排器**：`Dispatch(Cmd)` 校验→分派→产生 Event；`PopEvent`/`ClearEvents`
+- **逻辑根**：Attach/Bind/Unbind/Remove 后自动更新；Agent 不 chdir（D7.1-3）
+- **CancelOp 双向分离**（D16）：CreatingWT→中止+清理半成品（不杀 Agent）；Applying→留 bound（不自动 Remove）；Removing→留 bound_wt（不推进 Agent）；无在途→幂等 no-op
+- **IWorktreeLifecycle 接口注入**：nil=stub（所有 worktree op 返回 OpFailed "lifecycle not available"）；实现由 worktree 子模块提供（core.git 写能力反哺后填充）
+- **TAttachFunc 回调注入**：nil=stub（Attach 返回 OpFailed "attach handler not registered"）；实现由上层调用 `code888.workspace.git.OpenRepository`
+- **L3 dirty 默认关**（D26）：SyncDirty -> OpFailed "L3 dirty mode disabled by default"
+- **Apply 冲突检测**：lifecycle.Apply 返回 False 且 Error 含 "conflict" -> NeedsResolve；否则 -> OpFailed
+
+三仓对照超越点：
+- codex/grok/opencode **均无**显式状态机 + 事件总线 + CancelOp 双向分离
+- codex 让 agent 自己 chdir；code888 禁止（逻辑根唯一所有权）
+- grok 有 worktree+apply 但命令式调用，无 FIFO 事件可回放
+
+门测 **45** 绿（枚举编解码往返 + CanDispatch 全组合 + Command/Event 构造 + stub/mock 路径 + 状态机转换 + CancelOp 语义 + 非法 op×state + FIFO + 完整生命周期）。
+
+core.git 阻塞：worktree lifecycle 实际 IO（create/remove/apply）需 core.git 补 worktree/commit-create/branch-create/diff facade（反哺候选）。
+
 ---
 
 本文件作为 workspace 域稳定契约。后续所有模块契约都必须与此对齐。

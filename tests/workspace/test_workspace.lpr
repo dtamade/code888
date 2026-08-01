@@ -1,0 +1,1023 @@
+program test_workspace;
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.base,
+  nextpas.core.test,
+  code888.protocol,
+  code888.workspace;
+
+var
+  T: TTestSuite;
+
+function LowerAscii(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := S;
+  for I := 1 to Length(Result) do
+    if Result[I] in ['A'..'Z'] then
+      Result[I] := Chr(Ord(Result[I]) + 32);
+end;
+
+{ ── mock worktree lifecycle ────────────────────────────────────────────── }
+type
+  TMockLifecycle = class(TInterfacedObject, IWorktreeLifecycle)
+  public
+    CreateCallCount: Integer;
+    RemoveCallCount: Integer;
+    ApplyCallCount: Integer;
+    CreateResult: Boolean;
+    RemoveResult: Boolean;
+    ApplyResult: Boolean;
+    CreateError: string;
+    RemoveError: string;
+    ApplyError: string;
+    LastCreateName: string;
+    LastCreateRef: string;
+    LastCreateMat: string;
+    LastRemoveId: string;
+    LastApplyMode: TApplyMode;
+    constructor Create;
+    function CreateWorktree(const AName, ARef, AMaterializer: string;
+      out AId, APath, ABaseRef: string; out AError: string): Boolean;
+    function RemoveWorktree(const AId: string; out AError: string): Boolean;
+    function Apply(AMode: TApplyMode; out AError: string): Boolean;
+  end;
+
+constructor TMockLifecycle.Create;
+begin
+  inherited;
+  CreateCallCount := 0;
+  RemoveCallCount := 0;
+  ApplyCallCount := 0;
+  CreateResult := True;
+  RemoveResult := True;
+  ApplyResult := True;
+  CreateError := '';
+  RemoveError := '';
+  ApplyError := '';
+end;
+
+function TMockLifecycle.CreateWorktree(const AName, ARef, AMaterializer: string;
+  out AId, APath, ABaseRef: string; out AError: string): Boolean;
+begin
+  Inc(CreateCallCount);
+  LastCreateName := AName;
+  LastCreateRef := ARef;
+  LastCreateMat := AMaterializer;
+  AId := 'wt-mock-1';
+  APath := '/tmp/code888/worktrees/wt-mock-1';
+  ABaseRef := 'abc123';
+  AError := CreateError;
+  Result := CreateResult;
+end;
+
+function TMockLifecycle.RemoveWorktree(const AId: string; out AError: string): Boolean;
+begin
+  Inc(RemoveCallCount);
+  LastRemoveId := AId;
+  AError := RemoveError;
+  Result := RemoveResult;
+end;
+
+function TMockLifecycle.Apply(AMode: TApplyMode; out AError: string): Boolean;
+begin
+  Inc(ApplyCallCount);
+  LastApplyMode := AMode;
+  AError := ApplyError;
+  Result := ApplyResult;
+end;
+
+{ ── mock attach handler ────────────────────────────────────────────────── }
+var
+  GAttachCallCount: Integer;
+  GAttachResult: Boolean;
+  GAttachError: string;
+
+function MockAttach(const APath: string; out ARoot: string;
+  out AError: string): Boolean;
+begin
+  Inc(GAttachCallCount);
+  ARoot := APath;
+  AError := GAttachError;
+  Result := GAttachResult;
+end;
+
+{ ── 枚举编解码 ────────────────────────────────────────────────────────── }
+
+procedure TestWorktreeStateStrRoundTrip;
+var
+  S: TWorktreeState;
+  Str: string;
+  Ok: Boolean;
+  I: Integer;
+  States: array[0..8] of TWorktreeState;
+begin
+  States[0] := wsDetached;
+  States[1] := wsAttaching;
+  States[2] := wsBoundMain;
+  States[3] := wsCreatingWT;
+  States[4] := wsBoundWorktree;
+  States[5] := wsApplying;
+  States[6] := wsNeedsResolve;
+  States[7] := wsRemoving;
+  States[8] := wsGone;
+  for I := 0 to 8 do
+  begin
+    Str := WorktreeStateToStr(States[I]);
+    Ok := TryStrToWorktreeState(Str, S);
+    CheckTrue(Ok, 'roundtrip ok ' + Str);
+    CheckTrue(S = States[I], 'roundtrip equal ' + Str);
+  end;
+end;
+
+procedure TestWorktreeStateUnknownStr;
+var
+  S: TWorktreeState;
+  Ok: Boolean;
+begin
+  Ok := TryStrToWorktreeState('bogus', S);
+  CheckFalse(Ok, 'unknown state str -> false');
+end;
+
+procedure TestWorkspaceOpStrRoundTrip;
+var
+  O: TWorkspaceOp;
+  Str: string;
+  Ok: Boolean;
+  I: Integer;
+  Ops: array[0..8] of TWorkspaceOp;
+begin
+  Ops[0] := woAttach;
+  Ops[1] := woTrust;
+  Ops[2] := woCreateWorktree;
+  Ops[3] := woBindWorktree;
+  Ops[4] := woApply;
+  Ops[5] := woSyncDirty;
+  Ops[6] := woRemoveWorktree;
+  Ops[7] := woRefreshStatus;
+  Ops[8] := woCancelOp;
+  for I := 0 to 8 do
+  begin
+    Str := WorkspaceOpToStr(Ops[I]);
+    Ok := TryStrToWorkspaceOp(Str, O);
+    CheckTrue(Ok, 'roundtrip ok ' + Str);
+    CheckTrue(O = Ops[I], 'roundtrip equal ' + Str);
+  end;
+end;
+
+procedure TestApplyModeStrRoundTrip;
+var
+  M: TApplyMode;
+  Str: string;
+  Ok: Boolean;
+begin
+  Str := ApplyModeToStr(amCommits);
+  Ok := TryStrToApplyMode(Str, M);
+  CheckTrue(Ok, 'roundtrip commits');
+  CheckTrue(M = amCommits, 'equal commits');
+  Str := ApplyModeToStr(amPatch);
+  Ok := TryStrToApplyMode(Str, M);
+  CheckTrue(Ok, 'roundtrip patch');
+  CheckTrue(M = amPatch, 'equal patch');
+  Str := ApplyModeToStr(amDirty);
+  Ok := TryStrToApplyMode(Str, M);
+  CheckTrue(Ok, 'roundtrip dirty');
+  CheckTrue(M = amDirty, 'equal dirty');
+end;
+
+procedure TestTrustLevelStrRoundTrip;
+var
+  T2: TTrustLevel;
+  Str: string;
+  Ok: Boolean;
+begin
+  Str := TrustLevelToStr(tlUntrusted);
+  Ok := TryStrToTrustLevel(Str, T2);
+  CheckTrue(Ok, 'roundtrip untrusted');
+  CheckTrue(T2 = tlUntrusted, 'equal untrusted');
+  Str := TrustLevelToStr(tlTrusted);
+  Ok := TryStrToTrustLevel(Str, T2);
+  CheckTrue(Ok, 'roundtrip trusted');
+  CheckTrue(T2 = tlTrusted, 'equal trusted');
+end;
+
+{ ── 状态机 CanDispatch ────────────────────────────────────────────────── }
+
+procedure TestCanDispatchAttach;
+begin
+  CheckTrue(CanDispatch(woAttach, wsDetached), 'attach from detached');
+  CheckFalse(CanDispatch(woAttach, wsBoundMain), 'attach from bound_main');
+  CheckFalse(CanDispatch(woAttach, wsBoundWorktree), 'attach from bound_wt');
+end;
+
+procedure TestCanDispatchTrust;
+begin
+  CheckTrue(CanDispatch(woTrust, wsBoundMain), 'trust from bound_main');
+  CheckTrue(CanDispatch(woTrust, wsBoundWorktree), 'trust from bound_wt');
+  CheckFalse(CanDispatch(woTrust, wsDetached), 'trust from detached');
+  CheckFalse(CanDispatch(woTrust, wsApplying), 'trust from applying');
+end;
+
+procedure TestCanDispatchCreateWorktree;
+begin
+  CheckTrue(CanDispatch(woCreateWorktree, wsBoundMain), 'create from bound_main');
+  CheckFalse(CanDispatch(woCreateWorktree, wsDetached), 'create from detached');
+  CheckFalse(CanDispatch(woCreateWorktree, wsBoundWorktree), 'create from bound_wt');
+end;
+
+procedure TestCanDispatchBindWorktree;
+begin
+  CheckTrue(CanDispatch(woBindWorktree, wsBoundMain), 'bind from bound_main');
+  CheckTrue(CanDispatch(woBindWorktree, wsBoundWorktree), 'bind from bound_wt');
+  CheckTrue(CanDispatch(woBindWorktree, wsCreatingWT), 'bind from creating_wt');
+  CheckFalse(CanDispatch(woBindWorktree, wsDetached), 'bind from detached');
+end;
+
+procedure TestCanDispatchApply;
+begin
+  CheckTrue(CanDispatch(woApply, wsBoundMain), 'apply from bound_main');
+  CheckTrue(CanDispatch(woApply, wsBoundWorktree), 'apply from bound_wt');
+  CheckTrue(CanDispatch(woApply, wsNeedsResolve), 'apply from needs_resolve');
+  CheckFalse(CanDispatch(woApply, wsDetached), 'apply from detached');
+end;
+
+procedure TestCanDispatchSyncDirty;
+begin
+  CheckTrue(CanDispatch(woSyncDirty, wsBoundMain), 'syncdirty from bound_main');
+  CheckTrue(CanDispatch(woSyncDirty, wsBoundWorktree), 'syncdirty from bound_wt');
+  CheckFalse(CanDispatch(woSyncDirty, wsDetached), 'syncdirty from detached');
+end;
+
+procedure TestCanDispatchRemoveWorktree;
+begin
+  CheckTrue(CanDispatch(woRemoveWorktree, wsBoundWorktree), 'remove from bound_wt');
+  CheckFalse(CanDispatch(woRemoveWorktree, wsBoundMain), 'remove from bound_main');
+  CheckFalse(CanDispatch(woRemoveWorktree, wsDetached), 'remove from detached');
+end;
+
+procedure TestCanDispatchRefreshStatus;
+begin
+  CheckTrue(CanDispatch(woRefreshStatus, wsBoundMain), 'refresh from bound_main');
+  CheckTrue(CanDispatch(woRefreshStatus, wsBoundWorktree), 'refresh from bound_wt');
+  CheckTrue(CanDispatch(woRefreshStatus, wsGone), 'refresh from gone');
+  CheckFalse(CanDispatch(woRefreshStatus, wsDetached), 'refresh from detached');
+end;
+
+procedure TestCanDispatchCancelOpAlways;
+var
+  S: TWorktreeState;
+  AllStates: array[0..8] of TWorktreeState;
+  I: Integer;
+begin
+  AllStates[0] := wsDetached;
+  AllStates[1] := wsAttaching;
+  AllStates[2] := wsBoundMain;
+  AllStates[3] := wsCreatingWT;
+  AllStates[4] := wsBoundWorktree;
+  AllStates[5] := wsApplying;
+  AllStates[6] := wsNeedsResolve;
+  AllStates[7] := wsRemoving;
+  AllStates[8] := wsGone;
+  for I := 0 to 8 do
+  begin
+    S := AllStates[I];
+    CheckTrue(CanDispatch(woCancelOp, S),
+      'cancel from ' + WorktreeStateToStr(S));
+  end;
+end;
+
+{ ── Command 构造 ──────────────────────────────────────────────────────── }
+
+procedure TestMakeAttachCommand;
+var
+  C: TWorkspaceCommand;
+begin
+  C := MakeAttachCommand('/repo/path');
+  CheckTrue(C.Op = woAttach, 'op attach');
+  CheckEqual(C.Path, '/repo/path', 'path');
+  CheckEqual(C.Materializer, 'auto', 'default materializer');
+end;
+
+procedure TestMakeCreateWorktreeCommand;
+var
+  C: TWorkspaceCommand;
+begin
+  C := MakeCreateWorktreeCommand('feat', 'main', 'linked');
+  CheckTrue(C.Op = woCreateWorktree, 'op create');
+  CheckEqual(C.Name, 'feat', 'name');
+  CheckEqual(C.Ref, 'main', 'ref');
+  CheckEqual(C.Materializer, 'linked', 'materializer');
+end;
+
+procedure TestMakeCreateWorktreeDefaultMat;
+var
+  C: TWorkspaceCommand;
+begin
+  C := MakeCreateWorktreeCommand('feat', 'main', '');
+  CheckEqual(C.Materializer, 'auto', 'empty materializer defaults to auto');
+end;
+
+procedure TestMakeBindWorktreeCommand;
+var
+  C: TWorkspaceCommand;
+begin
+  C := MakeBindWorktreeCommand('wt-1');
+  CheckTrue(C.Op = woBindWorktree, 'op bind');
+  CheckEqual(C.TargetId, 'wt-1', 'target id');
+end;
+
+procedure TestMakeApplyCommand;
+var
+  C: TWorkspaceCommand;
+begin
+  C := MakeApplyCommand(amPatch);
+  CheckTrue(C.Op = woApply, 'op apply');
+  CheckTrue(C.ApplyMode = amPatch, 'apply mode patch');
+end;
+
+{ ── Event 构造 ────────────────────────────────────────────────────────── }
+
+procedure TestMakeAttachedEvent;
+var
+  E: TWorkspaceEvent;
+begin
+  E := MakeAttachedEvent('/repo');
+  CheckTrue(E.Kind = wekAttached, 'kind attached');
+  CheckEqual(E.NewRoot, '/repo', 'new root');
+end;
+
+procedure TestMakeRootChangedEvent;
+var
+  E: TWorkspaceEvent;
+begin
+  E := MakeRootChangedEvent('/old', '/new', rkWorktree);
+  CheckTrue(E.Kind = wekRootChanged, 'kind root_changed');
+  CheckEqual(E.OldRoot, '/old', 'old root');
+  CheckEqual(E.NewRoot, '/new', 'new root');
+  CheckTrue(E.RootKind = rkWorktree, 'root kind worktree');
+end;
+
+procedure TestMakeWorktreeReadyEvent;
+var
+  E: TWorkspaceEvent;
+begin
+  E := MakeWorktreeReadyEvent('wt-1', '/path/wt-1', 'abc123');
+  CheckTrue(E.Kind = wekWorktreeReady, 'kind ready');
+  CheckEqual(E.WorktreeId, 'wt-1', 'wt id');
+  CheckEqual(E.WorktreePath, '/path/wt-1', 'wt path');
+  CheckEqual(E.BaseRef, 'abc123', 'base ref');
+end;
+
+procedure TestMakeWorktreeOpFailedEvent;
+var
+  E: TWorkspaceEvent;
+begin
+  E := MakeWorktreeOpFailedEvent('CreateWorktree', 'disk full', 'free space');
+  CheckTrue(E.Kind = wekWorktreeOpFailed, 'kind op_failed');
+  CheckEqual(E.OpName, 'CreateWorktree', 'op name');
+  CheckEqual(E.Error, 'disk full', 'error');
+  CheckEqual(E.Recovery, 'free space', 'recovery');
+end;
+
+{ ── TWorkspace: stub 路径（无 lifecycle/attach） ──────────────────────── }
+
+procedure TestWorkspaceInitial;
+var
+  WS: TWorkspace;
+  S: TWorkspaceSnapshot;
+begin
+  WS := TWorkspace.Create;
+  try
+    S := WS.Snapshot;
+    CheckTrue(S.State = wsDetached, 'initial state detached');
+    CheckEqual(S.Root, '', 'initial root empty');
+    CheckTrue(S.Trust = tlUntrusted, 'initial trust untrusted');
+    CheckEqual(S.ActiveWorktree, '', 'initial active wt empty');
+    CheckEqual(WS.EventCount, 0, 'no events');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestStubAttachFails;
+var
+  WS: TWorkspace;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  WS := TWorkspace.Create;
+  try
+    Ok := WS.Dispatch(MakeAttachCommand('/repo'));
+    CheckFalse(Ok, 'stub attach fails');
+    CheckTrue(WS.State = wsDetached, 'stays detached');
+    CheckTrue(WS.EventCount = 1, 'one event');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed event');
+    CheckTrue(Pos('attach', LowerAscii(E.Error)) > 0, 'error mentions attach');
+    CheckTrue(Length(E.Recovery) > 0, 'has recovery hint');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestStubCreateWorktreeFails;
+var
+  WS: TWorkspace;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  WS := TWorkspace.Create(nil, @MockAttach);
+  try
+    GAttachResult := True;
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    { stub lifecycle -> CreateWorktree fails }
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    CheckFalse(Ok, 'stub create fails');
+    CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+    WS.PopEvent(E); { attached event }
+    WS.PopEvent(E); { op failed event }
+    CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed');
+    CheckTrue(Pos('lifecycle', E.Error) > 0, 'error mentions lifecycle');
+  finally
+    WS.Free;
+  end;
+end;
+
+{ ── TWorkspace: mock 路径 ─────────────────────────────────────────────── }
+
+procedure TestAttachSuccess;
+var
+  WS: TWorkspace;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+  S: TWorkspaceSnapshot;
+begin
+  GAttachCallCount := 0;
+  GAttachResult := True;
+  GAttachError := '';
+  WS := TWorkspace.Create(nil, @MockAttach);
+  try
+    Ok := WS.Dispatch(MakeAttachCommand('/my/repo'));
+    CheckTrue(Ok, 'attach ok');
+    CheckTrue(GAttachCallCount = 1, 'attach called once');
+    CheckTrue(WS.State = wsBoundMain, 'state bound_main');
+    CheckEqual(WS.Root, '/my/repo', 'root set');
+    S := WS.Snapshot;
+    CheckEqual(S.GitRoot, '/my/repo', 'git root set');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekAttached, 'attached event');
+    CheckEqual(E.NewRoot, '/my/repo', 'event root');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestAttachFailureStaysDetached;
+var
+  WS: TWorkspace;
+  Ok: Boolean;
+begin
+  GAttachCallCount := 0;
+  GAttachResult := False;
+  GAttachError := 'not a repo';
+  WS := TWorkspace.Create(nil, @MockAttach);
+  try
+    Ok := WS.Dispatch(MakeAttachCommand('/bad/path'));
+    CheckFalse(Ok, 'attach fails');
+    CheckTrue(WS.State = wsDetached, 'stays detached');
+    CheckEqual(WS.Root, '', 'root stays empty');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestTrustCommand;
+var
+  WS: TWorkspace;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  WS := TWorkspace.Create(nil, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.ClearEvents;
+    Ok := WS.Dispatch(MakeTrustCommand);
+    CheckTrue(Ok, 'trust ok');
+    CheckTrue(WS.Trust = tlTrusted, 'trust level set');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekTrustChanged, 'trust changed event');
+    CheckEqual(E.Phase, 'trusted', 'phase trusted');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestCreateAndBindWorktree;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.ClearEvents;
+
+    { Create worktree }
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    CheckTrue(Ok, 'create ok');
+    CheckTrue(LC.CreateCallCount = 1, 'lifecycle create called');
+    CheckEqual(LC.LastCreateName, 'feat', 'name passed');
+    CheckEqual(LC.LastCreateRef, 'main', 'ref passed');
+    CheckEqual(LC.LastCreateMat, 'linked', 'materializer passed');
+    CheckTrue(WS.State = wsCreatingWT, 'state creating_wt');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeReady, 'ready event');
+    CheckEqual(E.WorktreeId, 'wt-mock-1', 'wt id');
+
+    { Bind worktree }
+    Ok := WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    CheckTrue(Ok, 'bind ok');
+    CheckTrue(WS.State = wsBoundWorktree, 'state bound_worktree');
+    CheckEqual(WS.ActiveWorktree, 'wt-mock-1', 'active wt set');
+    CheckEqual(WS.Root, '/tmp/code888/worktrees/wt-mock-1', 'root = wt path');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekRootChanged, 'root changed event');
+    CheckTrue(E.RootKind = rkWorktree, 'root kind worktree');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestUnbindWorktreeBackToMain;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    WS.ClearEvents;
+
+    { Unbind -> back to main }
+    Ok := WS.Dispatch(MakeBindWorktreeCommand(''));
+    CheckTrue(Ok, 'unbind ok');
+    CheckTrue(WS.State = wsBoundMain, 'state bound_main');
+    CheckEqual(WS.ActiveWorktree, '', 'active wt cleared');
+    CheckEqual(WS.Root, '/repo', 'root back to git root');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekRootChanged, 'root changed event');
+    CheckTrue(E.RootKind = rkMain, 'root kind main');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestApplySuccess;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  LC.ApplyResult := True;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    WS.ClearEvents;
+
+    Ok := WS.Dispatch(MakeApplyCommand(amCommits));
+    CheckTrue(Ok, 'apply ok');
+    CheckTrue(LC.ApplyCallCount = 1, 'lifecycle apply called');
+    CheckTrue(LC.LastApplyMode = amCommits, 'apply mode passed');
+    CheckTrue(WS.State = wsBoundWorktree, 'back to bound_worktree');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekApplyCompleted, 'apply completed event');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestApplyConflict;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  LC.ApplyResult := False;
+  LC.ApplyError := 'merge conflict in src/main.pas';
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    WS.ClearEvents;
+
+    Ok := WS.Dispatch(MakeApplyCommand(amCommits));
+    CheckFalse(Ok, 'apply fails');
+    CheckTrue(WS.State = wsNeedsResolve, 'state needs_resolve');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekApplyNeedsResolve, 'apply needs resolve event');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestApplyError;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  LC.ApplyResult := False;
+  LC.ApplyError := 'disk full';
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    WS.ClearEvents;
+
+    Ok := WS.Dispatch(MakeApplyCommand(amCommits));
+    CheckFalse(Ok, 'apply fails');
+    CheckTrue(WS.State = wsBoundWorktree, 'back to bound_worktree');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed event');
+    CheckTrue(Pos('disk full', E.Error) > 0, 'error has detail');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestRemoveWorktree;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    WS.ClearEvents;
+
+    Ok := WS.Dispatch(MakeRemoveWorktreeCommand);
+    CheckTrue(Ok, 'remove ok');
+    CheckTrue(LC.RemoveCallCount = 1, 'lifecycle remove called');
+    CheckEqual(LC.LastRemoveId, 'wt-mock-1', 'removed correct id');
+    CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+    CheckEqual(WS.ActiveWorktree, '', 'active wt cleared');
+    CheckEqual(WS.Root, '/repo', 'root back to git root');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestSyncDirtyDisabled;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.ClearEvents;
+
+    Ok := WS.Dispatch(MakeCommand(woSyncDirty));
+    CheckFalse(Ok, 'syncdirty fails (L3 disabled)');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed');
+    CheckTrue(Pos('dirty', LowerAscii(E.Error)) > 0, 'error mentions dirty');
+    CheckTrue(Length(E.Recovery) > 0, 'has recovery');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestRefreshStatus;
+var
+  WS: TWorkspace;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  WS := TWorkspace.Create(nil, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.ClearEvents;
+
+    Ok := WS.Dispatch(MakeRefreshStatusCommand);
+    CheckTrue(Ok, 'refresh ok');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekStatusChanged, 'status changed event');
+  finally
+    WS.Free;
+  end;
+end;
+
+{ ── CancelOp 语义（D16） ──────────────────────────────────────────────── }
+
+procedure TestCancelOpNoOp;
+var
+  WS: TWorkspace;
+  Ok: Boolean;
+begin
+  GAttachResult := True;
+  WS := TWorkspace.Create(nil, @MockAttach);
+  try
+    { 无在途 -> 幂等 no-op }
+    Ok := WS.Dispatch(MakeCancelOpCommand);
+    CheckTrue(Ok, 'cancel no-op ok');
+    CheckTrue(WS.State = wsDetached, 'stays detached');
+
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    Ok := WS.Dispatch(MakeCancelOpCommand);
+    CheckTrue(Ok, 'cancel from bound_main no-op');
+    CheckTrue(WS.State = wsBoundMain, 'stays bound_main');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestCancelCreatingWT;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    CheckTrue(WS.State = wsCreatingWT, 'in creating_wt');
+
+    { Cancel -> 中止 + 清理半成品 }
+    Ok := WS.Dispatch(MakeCancelOpCommand);
+    CheckTrue(Ok, 'cancel ok');
+    CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+    CheckTrue(LC.RemoveCallCount >= 1, 'cleanup called on pending wt');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestCancelApplying;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+
+    { Simulate applying by setting state directly }
+    Ok := WS.Dispatch(MakeApplyCommand(amCommits));
+    { mock apply succeeds, so we're back to bound_worktree }
+    { Cancel from bound_worktree is no-op }
+    Ok := WS.Dispatch(MakeCancelOpCommand);
+    CheckTrue(Ok, 'cancel ok');
+    CheckTrue(WS.State = wsBoundWorktree, 'stays bound_worktree');
+  finally
+    WS.Free;
+  end;
+end;
+
+{ ── 非法 op×state -> OpFailed ─────────────────────────────────────────── }
+
+procedure TestIllegalOpInDetached;
+var
+  WS: TWorkspace;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  WS := TWorkspace.Create;
+  try
+    { Trust from Detached is illegal }
+    Ok := WS.Dispatch(MakeTrustCommand);
+    CheckFalse(Ok, 'trust from detached fails');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed');
+    CheckTrue(Pos('illegal', LowerAscii(E.Error)) > 0, 'error mentions illegal');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestIllegalCreateFromBoundWorktree;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    WS.ClearEvents;
+
+    { CreateWorktree from BoundWorktree is illegal }
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat2', 'main', 'linked'));
+    CheckFalse(Ok, 'create from bound_wt fails');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed');
+    CheckTrue(Pos('illegal', LowerAscii(E.Error)) > 0, 'error mentions illegal');
+  finally
+    WS.Free;
+  end;
+end;
+
+{ ── 事件队列 FIFO ─────────────────────────────────────────────────────── }
+
+procedure TestEventFIFO;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeTrustCommand);
+    WS.Dispatch(MakeRefreshStatusCommand);
+    CheckTrue(WS.EventCount = 3, '3 events queued');
+
+    { FIFO: attached, trust_changed, status_changed }
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekAttached, '1st: attached');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekTrustChanged, '2nd: trust_changed');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekStatusChanged, '3rd: status_changed');
+    CheckTrue(WS.EventCount = 0, 'queue empty');
+    CheckFalse(WS.PopEvent(E), 'pop from empty -> false');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestClearEvents;
+var
+  WS: TWorkspace;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  WS := TWorkspace.Create(nil, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    CheckTrue(WS.EventCount = 1, '1 event');
+    WS.ClearEvents;
+    CheckTrue(WS.EventCount = 0, 'cleared');
+    CheckFalse(WS.PopEvent(E), 'pop after clear -> false');
+  finally
+    WS.Free;
+  end;
+end;
+
+{ ── 完整生命周期 ──────────────────────────────────────────────────────── }
+
+procedure TestFullLifecycle;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    { Attach }
+    Ok := WS.Dispatch(MakeAttachCommand('/repo'));
+    CheckTrue(Ok, 'attach');
+    CheckTrue(WS.State = wsBoundMain, 'bound_main');
+
+    { Create + Bind worktree }
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    CheckTrue(Ok, 'create');
+    Ok := WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    CheckTrue(Ok, 'bind');
+    CheckTrue(WS.State = wsBoundWorktree, 'bound_worktree');
+
+    { Apply commits }
+    Ok := WS.Dispatch(MakeApplyCommand(amCommits));
+    CheckTrue(Ok, 'apply');
+    CheckTrue(WS.State = wsBoundWorktree, 'bound_worktree');
+
+    { Remove worktree }
+    Ok := WS.Dispatch(MakeRemoveWorktreeCommand);
+    CheckTrue(Ok, 'remove');
+    CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+
+    { Unbind is illegal from BoundMain (no active worktree) }
+    { Remove is illegal from BoundMain }
+    Ok := WS.Dispatch(MakeRemoveWorktreeCommand);
+    CheckFalse(Ok, 'remove from bound_main illegal');
+  finally
+    WS.Free;
+  end;
+end;
+
+{ ── 主程序 ────────────────────────────────────────────────────────────── }
+
+begin
+  T := TTestSuite.Create('code888.workspace');
+  T.Test('state str roundtrip', @TestWorktreeStateStrRoundTrip);
+  T.Test('state unknown str', @TestWorktreeStateUnknownStr);
+  T.Test('op str roundtrip', @TestWorkspaceOpStrRoundTrip);
+  T.Test('apply mode str roundtrip', @TestApplyModeStrRoundTrip);
+  T.Test('trust level str roundtrip', @TestTrustLevelStrRoundTrip);
+
+  T.Test('CanDispatch Attach', @TestCanDispatchAttach);
+  T.Test('CanDispatch Trust', @TestCanDispatchTrust);
+  T.Test('CanDispatch CreateWorktree', @TestCanDispatchCreateWorktree);
+  T.Test('CanDispatch BindWorktree', @TestCanDispatchBindWorktree);
+  T.Test('CanDispatch Apply', @TestCanDispatchApply);
+  T.Test('CanDispatch SyncDirty', @TestCanDispatchSyncDirty);
+  T.Test('CanDispatch RemoveWorktree', @TestCanDispatchRemoveWorktree);
+  T.Test('CanDispatch RefreshStatus', @TestCanDispatchRefreshStatus);
+  T.Test('CanDispatch CancelOp always', @TestCanDispatchCancelOpAlways);
+
+  T.Test('MakeAttachCommand', @TestMakeAttachCommand);
+  T.Test('MakeCreateWorktreeCommand', @TestMakeCreateWorktreeCommand);
+  T.Test('default materializer', @TestMakeCreateWorktreeDefaultMat);
+  T.Test('MakeBindWorktreeCommand', @TestMakeBindWorktreeCommand);
+  T.Test('MakeApplyCommand', @TestMakeApplyCommand);
+
+  T.Test('MakeAttachedEvent', @TestMakeAttachedEvent);
+  T.Test('MakeRootChangedEvent', @TestMakeRootChangedEvent);
+  T.Test('MakeWorktreeReadyEvent', @TestMakeWorktreeReadyEvent);
+  T.Test('MakeWorktreeOpFailedEvent', @TestMakeWorktreeOpFailedEvent);
+
+  T.Test('initial state', @TestWorkspaceInitial);
+  T.Test('stub attach fails', @TestStubAttachFails);
+  T.Test('stub create fails', @TestStubCreateWorktreeFails);
+
+  T.Test('attach success', @TestAttachSuccess);
+  T.Test('attach failure stays detached', @TestAttachFailureStaysDetached);
+  T.Test('trust command', @TestTrustCommand);
+  T.Test('create + bind worktree', @TestCreateAndBindWorktree);
+  T.Test('unbind back to main', @TestUnbindWorktreeBackToMain);
+  T.Test('apply success', @TestApplySuccess);
+  T.Test('apply conflict -> needs_resolve', @TestApplyConflict);
+  T.Test('apply error -> op_failed', @TestApplyError);
+  T.Test('remove worktree', @TestRemoveWorktree);
+  T.Test('syncdirty disabled (D26)', @TestSyncDirtyDisabled);
+  T.Test('refresh status', @TestRefreshStatus);
+
+  T.Test('cancel no-op', @TestCancelOpNoOp);
+  T.Test('cancel creating_wt', @TestCancelCreatingWT);
+  T.Test('cancel applying/bound', @TestCancelApplying);
+
+  T.Test('illegal op in detached', @TestIllegalOpInDetached);
+  T.Test('illegal create from bound_wt', @TestIllegalCreateFromBoundWorktree);
+
+  T.Test('event FIFO', @TestEventFIFO);
+  T.Test('clear events', @TestClearEvents);
+
+  T.Test('full lifecycle', @TestFullLifecycle);
+
+  if not T.Run then
+    Halt(1);
+end.

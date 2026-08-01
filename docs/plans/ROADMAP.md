@@ -14,7 +14,9 @@
 
 现在（代码骨架）：
   protocol / session / provider（D28 双协议+多轮 tool wire）/ runtime / cli — P1+P2 竖切已通
-  workspace/permission — DONE（D25 前置裁决）
+  workspace/permission — DONE（D25 前置裁决；六次深化）
+  workspace/git — DONE（core.git 只读门面）
+  workspace 父 — DONE（编排层：Command/Event 总线 + 状态机 + 逻辑根）
   其余模块 — 仅文档 CONTRACT 或 QUEUED
 
 下一刀（模块）：
@@ -23,7 +25,8 @@
   ③ provider — DONE（D28；含多轮 tool 出站原生 wire）
   ④ workspace/permission — DONE
   ⑤ workspace/git — DONE
-  ⑥ tools ← **NOW**
+  ⑥ workspace 父 — DONE（编排层）
+  ⑦ worktree ← **NOW**（lifecycle 实际 IO，需 core.git 反哺写能力）
 ```
 
 | 原则 | 落地 |
@@ -66,8 +69,8 @@
 | **M3** | `provider` | **DONE（D28）** | Fake/Replay + 双协议 + HTTP 包装 + idle/Cancel + 入站 tool_use + **多轮 tool 出站原生 wire**；无公网默认 CI | ≈ phase2 |
 | **M4** | `workspace/permission` | **DONE**（深化） | Decide 只看 class；Exec 命令主名 / Net host / 空 path deny；公开 helpers；**35** 门测 | tools 前置 |
 | **M5** | `workspace/git` | **DONE** | Status/Diff/Log 经 core.git | tools 前置 |
-| **M6** | `tools` | QUEUED | D25 最小目录语义实现 | ≈ phase3 |
-| **M7** | `workspace` + `worktree` | QUEUED | 逻辑根 + lifecycle + Apply L1+L2 | ≈ phase4 |
+| **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
+| **M7** | `workspace/worktree` + `tools` | **NEXT** | worktree lifecycle 实际 IO（需 core.git 反哺写能力）+ tools 最小目录语义 | ≈ phase3+4 |
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | QUEUED | TOML 加载/热更新约定 | 贯穿 |
 | **M10** | `hooks` | QUEUED | 最小事件扩展点 | ≈ phase5 |
@@ -129,7 +132,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ## 4. 推荐下一刀（现在）
 
 ```text
-M1 DONE → M2 DONE → M3 provider DONE（D28）→ M4 permission DONE → **下一刀 M5** workspace/git
+M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> **下一刀 M7** worktree lifecycle（需 core.git 反哺写能力）
 ```
 
 | 步 | 模块 | 做什么 | 成功标准 |
@@ -197,3 +200,4 @@ make test-session
 - 2026-08-01：M4 permission **四次深化** — Net endpoint scheme/host/port 三元组（D-Deep5，对照 codex HostApprovalKey）；deny 条目支持 host/host:port/scheme://host[:port] 精确匹配（对照 grok allow/deny 异构匹配）；NetHostFromInput 委托 endpoint（向后兼容）；门测 **56** 绿；全量 **208** 绿。
 - 2026-08-01：M4 permission **五次深化** — 符号链接双拼写防护（D-Deep6）：`CanonicalRoot` 字段 + `CheckPath` 三参数重载（lexical+canonical 双前缀检查）；permission 不自调 IO（canonical 由上层 workspace 填充）；对照 codex `normalized_and_canonical_candidates`（比 codex 更分层干净）；门测 **60** 绿；全量 **212** 绿。
 - 2026-08-02：M5 workspace/git **实现 DONE** - unit `code888.workspace.git`；OpenRepository/Status(index+workdir 双视角)/Log(HEAD)/Diff(空，core gap)/Close/Closed EGitError；只 uses nextpas.core.git；反哺候选记录（core.git 缺 diff facade + revwalk）；门测 **19** 绿；全量 **231** 绿。
+- 2026-08-02：M6 workspace 父编排层 **实现 DONE** - unit `code888.workspace`；TWorktreeState 状态机（9 态）+ TWorkspaceOp（9 op）×CanDispatch 转换表（fail-closed）；Command/Event 总线（FIFO 可回放，失败含 op+error+recovery）；TWorkspace 编排器（Attach/Trust/CreateWorktree/BindWorktree/Apply/RemoveWorktree/RefreshStatus/CancelOp/SyncDirty）；逻辑根唯一所有权（Agent 不 chdir）；CancelOp 双向分离（D16：不杀 Agent / 不丢树）；IWorktreeLifecycle 接口注入（nil=stub OpFailed）；TAttachFunc 回调注入（nil=stub）；L3 dirty 默认关（D26）；三仓对照超越点：codex/grok/opencode 均无显式状态机+事件总线+CancelOp 双向分离；门测 **45** 绿；全量 **276** 绿。
