@@ -161,10 +161,25 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    CMD[解析 command 主名] --> WL{在 exec_allowlist?}
-    WL -->|否| DENY[deny + reason]
-    WL -->|是| OK[allow 或再限 args 策略]
+    IN[Spec.Input / call_input] --> P[ExecCommandPrincipal 首 token + base]
+    P --> WL{在 exec_allowlist?}
+    WL -->|否| DENY[deny + reason 含 command]
+    WL -->|是| OK[allow]
+    NOTE[Spec.Name 仅进 reason 绝不进白名单键]
 ```
+
+### 4.4 Net host 白名单
+
+```mermaid
+flowchart TD
+    IN[call_input / Spec.Input] --> U[可选提取 url 字段]
+    U --> H[NetHostFromInput]
+    H --> M{精确或 .suffix 子域?}
+    M -->|否| DENY[deny]
+    M -->|是| OK[allow]
+```
+
+查询串 / 路径中偶然出现 allowlist 字符串 **不得** 放行。
 
 ---
 

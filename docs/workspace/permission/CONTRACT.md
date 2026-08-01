@@ -49,13 +49,25 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 
 ## 4. 不变量
 
-1. Runtime / 本模块裁决 **只认 `PermissionClass`**，不看工具名（Exec/Net 白名单内容匹配除外）  
+1. Runtime / 本模块裁决 **只认 `PermissionClass`**，不看工具名（Exec/Net 白名单**内容**匹配除外）  
 2. Write / Net / Exec / Meta 默认严于 Read / Pure  
 3. **Exec 必须白名单**（配置或硬表）；非白名单 → denied  
 4. 未知 class → denied  
 5. `Decide` 为纯函数：无 IO、无会话状态（默认每次独立裁决）  
 6. Read/Write 路径检查相对 `logical_root`；绝对路径逃逸 / `..` 出根 → denied  
 7. 改前读本 CONTRACT  
+
+### 4.1 内容匹配细则（深化）
+
+| class | 白名单 / 路径键 | 来源 | 规则 |
+|-------|-----------------|------|------|
+| **Exec** | 命令**主名** | `Spec.Input` 优先，空则 `call_input`；支持 JSON `command`/`cmd` | 首 token；含路径取 base（`/usr/bin/git` → `git`）。**禁止**用 `Spec.Name` 作白名单键（D25 工具名恒为 `Exec`） |
+| **Net** | **host** | `call_input` 优先，空则 `Spec.Input`；支持 JSON `url` | 解析 host（非查询串子串）；精确匹配或子域后缀（`api.example.com` ⊨ `example.com`） |
+| **Read/Write** | path | `call_input.path` 优先，否则非空 `Spec.Input` | 空 path / 空 schema → **deny**；根内检查防前缀攻击（`/work/proj-evil` ⊈ `/work/proj`） |
+| **Write** | — | — | 另需 `trusted=true`（严于 Read） |
+| **Meta** | — | — | 允许；`need_confirm = not trusted` |
+
+公开 helpers：`CheckPath` / `CheckExecAllowlist` / `CheckNetAllowlist` / `ExecCommandPrincipal` / `NetHostFromInput` / `PathCandidate`。
 
 ## 5. 错误契约
 

@@ -247,7 +247,7 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **32** | — |
+| **合计** | — | **32**（实现门测现 **35**，含深化用例） | — |
 
 ### 覆盖对照
 
@@ -264,5 +264,16 @@
 | D6 并行提示（只读映射可选） | 可由 TC-FUNC-001/002 vs Write/Exec 文档断言扩展 |
 
 ---
+
+### 深化覆盖（实现已加）
+
+| 主题 | 门测要点 |
+|------|----------|
+| Exec 命令主名 | 白名单匹配 Input 首 token/base，**不**匹配 Spec.Name；JSON `command` |
+| Net host | 精确/子域；查询串子串不放行；`notexample.com` 拒 |
+| 空 path | schema 空对象 / `path:""` → deny |
+| CallInput path | JSON `path` 优先于 Spec.Input |
+| Helpers | `CheckPath` / `CheckExecAllowlist` / `CheckNetAllowlist` |
+| D6 | `PermissionClassAllowsParallel` Pure/Read 可并行 |
 
 本文件作为 workspace/permission focused gate。P0 通过前不得引入按工具名 ACL 主路径。

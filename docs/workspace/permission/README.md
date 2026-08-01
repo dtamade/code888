@@ -148,9 +148,10 @@ Tools.Execute(call);  // 路径相对 logical_root，不 chdir
 
 ```pascal
 ctx.exec_allowlist := ['git', 'fpc'];
-spec.class := Exec;
-// command=rm → denied
-// command=git → 按白名单允许（仍可再限子命令，属策略细化）
+spec.name := 'Exec';           // D25 目录名；不进白名单键
+spec.input := 'git status';    // 或 {"command":"git status"}
+// 主名 git → allow；rm → denied
+// 禁止：靠改 name='git' 绕过
 ```
 
 ### 4.4 Write 严于 Read

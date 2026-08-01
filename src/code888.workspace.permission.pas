@@ -3,7 +3,7 @@ unit code888.workspace.permission;
 {**
  * workspace/permission — 权限裁决（D6/D25）
  * Decide 只看 PermissionClass；无 IO；无会话状态（纯函数倾向）。
- * 白名单内容匹配（Exec 命令名 / Net 域名）是 class 策略内部规则，
+ * 白名单内容匹配（Exec 命令主名 / Net 主机）是 class 策略内部规则，
  * 不作为裁决主分支；工具名仅出现在 reason 与审计。
  *}
 {$I nextpas.core.settings.inc}
@@ -41,38 +41,144 @@ function Decide(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissi
 function Decide(const Spec: TToolSpec): TPermissionDecision;
 function DefaultPermissionContext: TPermissionContext;
 
-{ 策略表驱动；默认六类已注册（Pure…Meta + 未知 deny） }
+{ 策略表驱动；默认六类已注册（Pure…Meta + 未知 deny）。
+  同 class 再次 Register 覆盖，不重复追加。 }
 procedure RegisterStrategy(const AClass: TPermissionClass;
   const AFunc: TStrategyFunc);
+
+{ 可测 helpers（README 公开入口；Decide 内部复用） }
+function CheckPath(const LogicalRoot, APath: string): Boolean;
+function CheckExecAllowlist(const Command: string;
+  const Allowlist: TStringArray): Boolean;
+function CheckNetAllowlist(const CallInput: string;
+  const Allowlist: TStringArray): Boolean;
+
+{ 从 Exec 输入提取命令主名：首 token；含路径时取 base。空输入 → '' }
+function ExecCommandPrincipal(const Input: string): string;
+{ 从 CallInput（URL 或 JSON 文本）提取 host；失败 → '' }
+function NetHostFromInput(const CallInput: string): string;
+{ 合并 CallInput / Spec.Input 得到 path 候选；空 schema 对象视为空 }
+function PathCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
+{ 合并得到 Exec 命令行候选 }
+function ExecInputCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
 
 implementation
 
 var
   GStrategyTable: array of TStrategy;
 
-function StrategyPure(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+function TrimSpaces(const S: string): string;
+var
+  L, R: Integer;
 begin
-  Result.Allowed := True;
+  L := 1;
+  R := Length(S);
+  while (L <= R) and (S[L] in [' ', #9, #10, #13]) do
+    Inc(L);
+  while (R >= L) and (S[R] in [' ', #9, #10, #13]) do
+    Dec(R);
+  if L > R then
+    Result := ''
+  else
+    Result := Copy(S, L, R - L + 1);
 end;
 
-function PathWithinRoot(const Root, APath: string): Boolean;
+{ MakeToolSpec 空串会归一成空 JSON 对象；裁决侧视为无有效输入 }
+function IsBlankPayload(const S: string): Boolean;
 var
-  R, P: string;
+  T: string;
 begin
-  R := PathNormalize(Root);
-  if R = '' then
-  begin
-    { 无根上下文：仅接受相对路径（纯字符串检查，无 IO） }
-    Result := not PathIsAbsolute(APath);
+  T := TrimSpaces(S);
+  Result := (T = '') or (T = '{}') or (T = JSON_EMPTY_OBJECT);
+end;
+
+{ 从 JSON 文本粗提 "field":"value"（无完整 JSON 解析；无 IO） }
+function ExtractJsonStringField(const Json, Field: string): string;
+var
+  Key: string;
+  I, Start, J: Integer;
+  Quote: Char;
+begin
+  Result := '';
+  if (Json = '') or (Field = '') then
     Exit;
+  Key := '"' + Field + '"';
+  I := Pos(Key, Json);
+  if I = 0 then
+    Exit;
+  I := I + Length(Key);
+  while (I <= Length(Json)) and (Json[I] in [' ', #9, ':']) do
+    Inc(I);
+  if I > Length(Json) then
+    Exit;
+  if not (Json[I] in ['"', '''']) then
+    Exit;
+  Quote := Json[I];
+  Start := I + 1;
+  J := Start;
+  while J <= Length(Json) do
+  begin
+    if Json[J] = '\' then
+    begin
+      Inc(J, 2);
+      Continue;
+    end;
+    if Json[J] = Quote then
+    begin
+      Result := Copy(Json, Start, J - Start);
+      Exit;
+    end;
+    Inc(J);
   end;
-  if PathIsAbsolute(APath) then
-    P := PathNormalize(APath)
+end;
+
+function EffectivePayload(const Preferred, Fallback: string): string;
+begin
+  if not IsBlankPayload(Preferred) then
+    Result := TrimSpaces(Preferred)
+  else if not IsBlankPayload(Fallback) then
+    Result := TrimSpaces(Fallback)
   else
-    P := PathNormalize(PathJoin(R, APath));
-  R := ExcludeTrailingPathDelimiter(PathToSlash(R));
-  P := PathToSlash(P);
-  Result := (P = R) or (Pos(R + '/', P) = 1);
+    Result := '';
+end;
+
+function PathCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
+var
+  Raw, Extracted: string;
+begin
+  Raw := EffectivePayload(Ctx.CallInput, string(Spec.Input));
+  if Raw = '' then
+    Exit('');
+  { JSON 调用参数优先取 path 字段 }
+  if (Pos('{', Raw) = 1) then
+  begin
+    Extracted := ExtractJsonStringField(Raw, 'path');
+    if Extracted <> '' then
+      Exit(Extracted);
+    { path 字段存在但值为空 → 空 path }
+    if Pos('"path"', Raw) > 0 then
+      Exit('');
+  end;
+  Result := Raw;
+end;
+
+function ExecInputCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
+var
+  Raw, Extracted: string;
+begin
+  { Spec.Input 优先（命令行/JSON）；空 schema 则回落 CallInput }
+  Raw := EffectivePayload(string(Spec.Input), Ctx.CallInput);
+  if Raw = '' then
+    Exit('');
+  if Pos('{', Raw) = 1 then
+  begin
+    Extracted := ExtractJsonStringField(Raw, 'command');
+    if Extracted = '' then
+      Extracted := ExtractJsonStringField(Raw, 'cmd');
+    if Extracted <> '' then
+      Exit(Extracted);
+  end;
+  Result := Raw;
 end;
 
 function Denied(const Spec: TToolSpec; const ClassStr, Detail: string): TPermissionDecision;
@@ -83,60 +189,235 @@ begin
     ' class=' + ClassStr + ': ' + Detail;
 end;
 
-function StrategyRead(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+function AllowedOk: TPermissionDecision;
 begin
-  if not PathWithinRoot(Ctx.LogicalRoot, Spec.Input) then
-    Result := Denied(Spec, 'Read', 'path outside logical_root: ' + Spec.Input)
-  else
-    Result.Allowed := True;
+  Result.Allowed := True;
+  Result.NeedConfirm := False;
+  Result.Reason := '';
 end;
 
-function StrategyWrite(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
-begin
-  if not Ctx.Trusted then
-    Result := Denied(Spec, 'Write', 'not trusted')
-  else if not PathWithinRoot(Ctx.LogicalRoot, Spec.Input) then
-    Result := Denied(Spec, 'Write', 'path outside logical_root: ' + Spec.Input)
-  else
-    Result.Allowed := True;
-end;
+{ ---- path ---- }
 
-function IsInAllowlist(const Value: string; const Allowlist: TStringArray): Boolean;
+function CheckPath(const LogicalRoot, APath: string): Boolean;
 var
+  R, P, Raw: string;
+begin
+  Raw := TrimSpaces(APath);
+  if Raw = '' then
+  begin
+    { 空 path：安全默认 deny（TC-EDGE-007） }
+    Result := False;
+    Exit;
+  end;
+  R := PathNormalize(LogicalRoot);
+  if R = '' then
+  begin
+    { 无根上下文：仅接受相对路径（纯字符串检查，无 IO） }
+    Result := not PathIsAbsolute(Raw);
+    Exit;
+  end;
+  if PathIsAbsolute(Raw) then
+    P := PathNormalize(Raw)
+  else
+    P := PathNormalize(PathJoin(R, Raw));
+  R := ExcludeTrailingPathDelimiter(PathToSlash(R));
+  P := PathToSlash(P);
+  { 前缀攻击防护：要求 root 后接 '/' 或全等 }
+  Result := (P = R) or (Pos(R + '/', P) = 1);
+end;
+
+{ ---- Exec ---- }
+
+function ExecCommandPrincipal(const Input: string): string;
+var
+  S: string;
   I: Integer;
 begin
+  S := TrimSpaces(Input);
+  if S = '' then
+    Exit('');
+  { 首 token：空白分隔 }
+  I := 1;
+  while (I <= Length(S)) and not (S[I] in [' ', #9, #10, #13]) do
+    Inc(I);
+  S := Copy(S, 1, I - 1);
+  { 含路径时取 base（/usr/bin/ls → ls） }
+  if (Pos('/', S) > 0) or (Pos('\', S) > 0) then
+    Result := PathBase(S)
+  else
+    Result := S;
+end;
+
+function CheckExecAllowlist(const Command: string;
+  const Allowlist: TStringArray): Boolean;
+var
+  Cmd: string;
+  I: Integer;
+begin
+  Cmd := TrimSpaces(Command);
+  if Cmd = '' then
+    Exit(False);
   for I := 0 to High(Allowlist) do
-    if Value = Allowlist[I] then
+    if Cmd = Allowlist[I] then
       Exit(True);
   Result := False;
 end;
 
-function StrategyExec(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+{ ---- Net ---- }
+
+function NetHostFromInput(const CallInput: string): string;
+var
+  S, H: string;
+  I, Start, Stop: Integer;
 begin
-  if not IsInAllowlist(Spec.Name, Ctx.ExecAllowlist) then
-    Result := Denied(Spec, 'Exec', 'command not in allowlist')
+  S := TrimSpaces(CallInput);
+  if S = '' then
+    Exit('');
+  { 优先找 scheme://host }
+  I := Pos('://', S);
+  if I > 0 then
+    Start := I + 3
   else
-    Result.Allowed := True;
+  begin
+    { 无 scheme：尝试 JSON "url":"..." 里已含 :// 失败则找首个像 host 的段 }
+    Start := 1;
+    { 跳过常见 JSON 前缀到第一个字母/数字 }
+    while (Start <= Length(S)) and not (S[Start] in ['A'..'Z', 'a'..'z', '0'..'9']) do
+      Inc(Start);
+  end;
+  if Start > Length(S) then
+    Exit('');
+  Stop := Start;
+  while Stop <= Length(S) do
+  begin
+    if S[Stop] in ['/', ':', '?', '#', '"', '''', ' ', #9, #10, #13, '}', ','] then
+      Break;
+    Inc(Stop);
+  end;
+  H := Copy(S, Start, Stop - Start);
+  { 去掉 userinfo user@host }
+  I := Pos('@', H);
+  if I > 0 then
+    H := Copy(H, I + 1, MaxInt);
+  { 小写归一（ASCII） }
+  for I := 1 to Length(H) do
+    if H[I] in ['A'..'Z'] then
+      H[I] := Chr(Ord(H[I]) + 32);
+  Result := H;
+end;
+
+function HostMatchesAllowEntry(const Host, Entry: string): Boolean;
+var
+  E: string;
+  I: Integer;
+begin
+  if (Host = '') or (Entry = '') then
+    Exit(False);
+  E := Entry;
+  for I := 1 to Length(E) do
+    if E[I] in ['A'..'Z'] then
+      E[I] := Chr(Ord(E[I]) + 32);
+  { 精确 或 子域后缀（api.example.com 对 example.com） }
+  Result := (Host = E) or
+    ((Length(Host) > Length(E) + 1) and
+     (Copy(Host, Length(Host) - Length(E), Length(E) + 1) = '.' + E));
+end;
+
+function CheckNetAllowlist(const CallInput: string;
+  const Allowlist: TStringArray): Boolean;
+var
+  Host: string;
+  I: Integer;
+begin
+  Host := NetHostFromInput(CallInput);
+  if Host = '' then
+    Exit(False);
+  for I := 0 to High(Allowlist) do
+    if HostMatchesAllowEntry(Host, Allowlist[I]) then
+      Exit(True);
+  Result := False;
+end;
+
+{ ---- strategies ---- }
+
+function StrategyPure(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+begin
+  Result := AllowedOk;
+end;
+
+function StrategyRead(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+var
+  P: string;
+begin
+  P := PathCandidate(Spec, Ctx);
+  if P = '' then
+    Result := Denied(Spec, 'Read', 'empty path')
+  else if not CheckPath(Ctx.LogicalRoot, P) then
+    Result := Denied(Spec, 'Read', 'path outside logical_root: ' + P)
+  else
+    Result := AllowedOk;
+end;
+
+function StrategyWrite(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+var
+  P: string;
+begin
+  if not Ctx.Trusted then
+  begin
+    Result := Denied(Spec, 'Write', 'not trusted');
+    Exit;
+  end;
+  P := PathCandidate(Spec, Ctx);
+  if P = '' then
+    Result := Denied(Spec, 'Write', 'empty path')
+  else if not CheckPath(Ctx.LogicalRoot, P) then
+    Result := Denied(Spec, 'Write', 'path outside logical_root: ' + P)
+  else
+    Result := AllowedOk;
+end;
+
+function StrategyExec(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+var
+  Cmd, Source: string;
+begin
+  { 命令主名来自 Input/CallInput（D25 工具名恒为 Exec）。
+    绝不把 Spec.Name 当白名单键——裁决不看工具名。 }
+  Source := ExecInputCandidate(Spec, Ctx);
+  Cmd := ExecCommandPrincipal(Source);
+  if Cmd = '' then
+    Result := Denied(Spec, 'Exec', 'empty command')
+  else if not CheckExecAllowlist(Cmd, Ctx.ExecAllowlist) then
+    Result := Denied(Spec, 'Exec', 'command not in allowlist: ' + Cmd)
+  else
+    Result := AllowedOk;
 end;
 
 function StrategyNet(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 var
-  I: Integer;
+  Host, Source: string;
 begin
-  { 白名单子串匹配 call_input（含 URL）；空输入或未命中 → deny }
-  for I := 0 to High(Ctx.NetAllowlist) do
-    if (Ctx.CallInput <> '') and (Pos(Ctx.NetAllowlist[I], Ctx.CallInput) > 0) then
-    begin
-      Result.Allowed := True;
-      Exit;
-    end;
-  Result := Denied(Spec, 'Net', 'domain not in allowlist');
+  Source := EffectivePayload(Ctx.CallInput, string(Spec.Input));
+  { URL 可能在 url 字段 }
+  if (Source <> '') and (Pos('{', Source) = 1) then
+  begin
+    Host := ExtractJsonStringField(Source, 'url');
+    if Host <> '' then
+      Source := Host;
+  end;
+  Host := NetHostFromInput(Source);
+  if Host = '' then
+    Result := Denied(Spec, 'Net', 'empty or unparseable host')
+  else if not CheckNetAllowlist(Source, Ctx.NetAllowlist) then
+    Result := Denied(Spec, 'Net', 'domain not in allowlist: ' + Host)
+  else
+    Result := AllowedOk;
 end;
 
 function StrategyMeta(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 begin
   Result.Allowed := True;
   Result.NeedConfirm := not Ctx.Trusted;
+  Result.Reason := '';
 end;
 
 procedure InitDefaultStrategies;
@@ -151,7 +432,15 @@ end;
 
 procedure RegisterStrategy(const AClass: TPermissionClass;
   const AFunc: TStrategyFunc);
+var
+  I: Integer;
 begin
+  for I := 0 to High(GStrategyTable) do
+    if GStrategyTable[I].Class_ = AClass then
+    begin
+      GStrategyTable[I].Func := AFunc;
+      Exit;
+    end;
   SetLength(GStrategyTable, Length(GStrategyTable) + 1);
   GStrategyTable[High(GStrategyTable)].Class_ := AClass;
   GStrategyTable[High(GStrategyTable)].Func := AFunc;
@@ -211,6 +500,7 @@ begin
   Result.Trusted := False;
   Result.CallInput := '';
 end;
+
 initialization
   InitDefaultStrategies;
 
