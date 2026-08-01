@@ -716,6 +716,121 @@ begin
     TStringArray.Create('.git')), 'empty miss');
 end;
 
+{ ==== Net endpoint port/scheme 区分（D-Deep5） ==== }
+
+procedure TestNetEndpointExtraction;
+var
+  Ep: TNetEndpoint;
+begin
+  Ep := NetEndpointFromInput('https://example.com:8443/path');
+  CheckEqual(Ep.Scheme, 'https', 'scheme https');
+  CheckEqual(Ep.Host, 'example.com', 'host');
+  CheckEqual(Ep.Port, '8443', 'port 8443');
+  Ep := NetEndpointFromInput('http://api.example.com/x');
+  CheckEqual(Ep.Scheme, 'http', 'scheme http');
+  CheckEqual(Ep.Host, 'api.example.com', 'subdomain host');
+  CheckEqual(Ep.Port, '', 'no port');
+  Ep := NetEndpointFromInput('https://API.Example.COM:443');
+  CheckEqual(Ep.Host, 'api.example.com', 'host lowercased');
+  CheckEqual(Ep.Port, '443', 'port 443');
+end;
+
+procedure TestNetDenyPortSpecific;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { deny example.com:8080 -- 只拒 8080，不拒 443 }
+  Spec := MakeSpec('FetchUrl', pcNet, '');
+  Ctx := DefaultPermissionContext;
+  Ctx.CallInput := 'https://example.com:8080/x';
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  SetLength(Ctx.NetDenylist, 1);
+  Ctx.NetDenylist[0] := 'example.com:8080';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'port-specific deny 8080');
+  { 同 host 不同 port 不被 deny }
+  Ctx.CallInput := 'https://example.com:443/x';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'different port not denied');
+end;
+
+procedure TestNetDenySchemeSpecific;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { deny http://evil.com -- 只拒 http，不拒 https }
+  Spec := MakeSpec('FetchUrl', pcNet, '');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'evil.com';
+  SetLength(Ctx.NetDenylist, 1);
+  Ctx.NetDenylist[0] := 'http://evil.com';
+  Ctx.CallInput := 'http://evil.com/x';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'scheme-specific deny http');
+  Ctx.CallInput := 'https://evil.com/x';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'https not denied by http deny');
+end;
+
+procedure TestNetAllowHostOnlyBackwardCompat;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { allow 条目仅 host -- 任何 port/scheme 都放行（向后兼容） }
+  Spec := MakeSpec('FetchUrl', pcNet, '');
+  Ctx := DefaultPermissionContext;
+  Ctx.CallInput := 'https://example.com:9999/x';
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'host-only allow any port/scheme');
+end;
+
+procedure TestNetDenyHostOnlyCatchesAllPorts;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { deny 条目仅 host -- 所有 port/scheme 都拒（宽松 deny） }
+  Spec := MakeSpec('FetchUrl', pcNet, '');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'evil.com';
+  SetLength(Ctx.NetDenylist, 1);
+  Ctx.NetDenylist[0] := 'evil.com';
+  Ctx.CallInput := 'https://evil.com:443/x';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'host-only deny catches 443');
+  Ctx.CallInput := 'http://evil.com:8080/y';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'host-only deny catches 8080');
+end;
+
+procedure TestNetReasonHasEndpoint;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('FetchUrl', pcNet, '');
+  Ctx := DefaultPermissionContext;
+  Ctx.CallInput := 'https://evil.com:8443/z';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'not allowed');
+  CheckTrue(Pos('evil.com', Dec.Reason) > 0, 'reason has host');
+  CheckTrue(Pos('8443', Dec.Reason) > 0, 'reason has port');
+  CheckTrue(Pos('https', Dec.Reason) > 0, 'reason has scheme');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -768,6 +883,12 @@ begin
   T.Test('Write .code888 denied', @TestWriteCode888Denied);
   T.Test('Write normal path allowed', @TestWriteNormalPathAllowed);
   T.Test('Protected metadata helper', @TestProtectedMetadataHelper);
+  T.Test('Net endpoint extraction', @TestNetEndpointExtraction);
+  T.Test('Net deny port-specific', @TestNetDenyPortSpecific);
+  T.Test('Net deny scheme-specific', @TestNetDenySchemeSpecific);
+  T.Test('Net allow host-only backward compat', @TestNetAllowHostOnlyBackwardCompat);
+  T.Test('Net deny host-only catches all ports', @TestNetDenyHostOnlyCatchesAllPorts);
+  T.Test('Net reason has endpoint', @TestNetReasonHasEndpoint);
   if not T.Run then
     Halt(1);
 end.

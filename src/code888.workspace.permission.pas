@@ -68,6 +68,16 @@ function IsProtectedMetadataPath(const APath: string;
 function ExecCommandPrincipal(const Input: string): string;
 { 从 CallInput（URL 或 JSON 文本）提取 host；失败 → '' }
 function NetHostFromInput(const CallInput: string): string;
+{ 从 CallInput 提取 scheme/host/port 三元组；失败 → Host='' }
+type
+  TNetEndpoint = record
+    Scheme: string;
+    Host: string;
+    Port: string;
+  end;
+function NetEndpointFromInput(const CallInput: string): TNetEndpoint;
+{ deny 条目匹配：支持 host / host:port / scheme://host[:port] }
+function NetEndpointMatchesEntry(const Ep: TNetEndpoint; const Entry: string): Boolean;
 { 合并 CallInput / Spec.Input 得到 path 候选；空 schema 对象视为空 }
 function PathCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
 { 合并得到 Exec 命令行候选 }
@@ -332,28 +342,49 @@ end;
 
 { ---- Net ---- }
 
-function NetHostFromInput(const CallInput: string): string;
+{ 小写归一（ASCII in-place） }
+function LowerAscii(const S: string): string;
 var
-  S, H: string;
-  I, Start, Stop: Integer;
+  I: Integer;
 begin
+  Result := S;
+  for I := 1 to Length(Result) do
+    if Result[I] in ['A'..'Z'] then
+      Result[I] := Chr(Ord(Result[I]) + 32);
+end;
+
+{ 从 CallInput 提取 scheme/host/port 三元组。
+  支持格式：scheme://host:port/path、host:port、JSON {"url":"..."}。
+  解析失败 -> Host=''。
+  对照 codex HostApprovalKey{host,protocol,port}。 }
+function NetEndpointFromInput(const CallInput: string): TNetEndpoint;
+var
+  S, H, Sch: string;
+  I, Start, Stop, Colon: Integer;
+begin
+  Result.Scheme := '';
+  Result.Host := '';
+  Result.Port := '';
   S := TrimSpaces(CallInput);
   if S = '' then
-    Exit('');
+    Exit;
   { 优先找 scheme://host }
   I := Pos('://', S);
   if I > 0 then
-    Start := I + 3
+  begin
+    Sch := Copy(S, 1, I - 1);
+    Result.Scheme := LowerAscii(Sch);
+    Start := I + 3;
+  end
   else
   begin
-    { 无 scheme：尝试 JSON "url":"..." 里已含 :// 失败则找首个像 host 的段 }
+    { 无 scheme：跳过常见 JSON 前缀到第一个字母/数字 }
     Start := 1;
-    { 跳过常见 JSON 前缀到第一个字母/数字 }
     while (Start <= Length(S)) and not (S[Start] in ['A'..'Z', 'a'..'z', '0'..'9']) do
       Inc(Start);
   end;
   if Start > Length(S) then
-    Exit('');
+    Exit;
   Stop := Start;
   while Stop <= Length(S) do
   begin
@@ -366,57 +397,107 @@ begin
   I := Pos('@', H);
   if I > 0 then
     H := Copy(H, I + 1, MaxInt);
-  { 小写归一（ASCII） }
-  for I := 1 to Length(H) do
-    if H[I] in ['A'..'Z'] then
-      H[I] := Chr(Ord(H[I]) + 32);
-  Result := H;
+  { 提取 port：host 后紧跟 :port }
+  if (Stop <= Length(S)) and (S[Stop] = ':') then
+  begin
+    I := Stop + 1;
+    Stop := I;
+    while (Stop <= Length(S)) and (S[Stop] in ['0'..'9']) do
+      Inc(Stop);
+    if Stop > I then
+      Result.Port := Copy(S, I, Stop - I);
+  end;
+  Result.Host := LowerAscii(H);
+end;
+
+function NetHostFromInput(const CallInput: string): string;
+begin
+  Result := NetEndpointFromInput(CallInput).Host;
 end;
 
 function HostMatchesAllowEntry(const Host, Entry: string): Boolean;
 var
   E: string;
-  I: Integer;
 begin
   if (Host = '') or (Entry = '') then
     Exit(False);
-  E := Entry;
-  for I := 1 to Length(E) do
-    if E[I] in ['A'..'Z'] then
-      E[I] := Chr(Ord(E[I]) + 32);
+  E := LowerAscii(Entry);
   { 精确 或 子域后缀（api.example.com 对 example.com） }
   Result := (Host = E) or
     ((Length(Host) > Length(E) + 1) and
-     (Copy(Host, Length(Host) - Length(E), Length(E) + 1) = '.' + E));
+      (Copy(Host, Length(Host) - Length(E), Length(E) + 1) = '.' + E));
+end;
+
+{ deny 条目匹配：支持 host / host:port / scheme://host[:port]。
+  - 条目含 scheme://：要求 scheme+host 都匹配
+  - 条目含 :port（无 scheme）：要求 host+port 都匹配
+  - 条目仅 host：host 精确或子域（宽松，与 allow 同语义）
+  对照 grok allow/deny 异构匹配：deny 精确防 fail-open。 }
+function NetEndpointMatchesEntry(const Ep: TNetEndpoint; const Entry: string): Boolean;
+var
+  E, EHost, EPort, EScheme: string;
+  Colon, Slashes: Integer;
+begin
+  Result := False;
+  if (Ep.Host = '') or (Entry = '') then
+    Exit;
+  E := TrimSpaces(Entry);
+  { 解析条目 }
+  EScheme := '';
+  EHost := E;
+  EPort := '';
+  Slashes := Pos('://', E);
+  if Slashes > 0 then
+  begin
+    EScheme := LowerAscii(Copy(E, 1, Slashes - 1));
+    EHost := Copy(E, Slashes + 3, MaxInt);
+  end;
+  Colon := Pos(':', EHost);
+  if Colon > 0 then
+  begin
+    EPort := Copy(EHost, Colon + 1, MaxInt);
+    EHost := Copy(EHost, 1, Colon - 1);
+  end;
+  EHost := LowerAscii(EHost);
+  { host 匹配（精确或子域） }
+  if not HostMatchesAllowEntry(Ep.Host, EHost) then
+    Exit;
+  { scheme 匹配（条目有 scheme 则要求精确；条目无 scheme 则不限制） }
+  if (EScheme <> '') and (Ep.Scheme <> EScheme) then
+    Exit;
+  { port 匹配（条目有 port 则要求精确；条目无 port 则不限制） }
+  if (EPort <> '') and (Ep.Port <> EPort) then
+    Exit;
+  Result := True;
 end;
 
 function CheckNetAllowlist(const CallInput: string;
   const Allowlist: TStringArray): Boolean;
 var
-  Host: string;
+  Ep: TNetEndpoint;
   I: Integer;
 begin
-  Host := NetHostFromInput(CallInput);
-  if Host = '' then
+  Ep := NetEndpointFromInput(CallInput);
+  if Ep.Host = '' then
     Exit(False);
   for I := 0 to High(Allowlist) do
-    if HostMatchesAllowEntry(Host, Allowlist[I]) then
+    if NetEndpointMatchesEntry(Ep, Allowlist[I]) then
       Exit(True);
   Result := False;
 end;
 
-{ deny 优先：host 在 denylist → True（拒绝）。nil/空数组 → False。 }
+{ deny 优先：endpoint 在 denylist -> True（拒绝）。nil/空数组 -> False。 }
 function CheckNetDenylist(const CallInput: string;
   const Denylist: TStringArray): Boolean;
 var
-  Host: string;
+  Ep: TNetEndpoint;
   I: Integer;
 begin
-  Host := NetHostFromInput(CallInput);
-  if Host = '' then
+  Ep := NetEndpointFromInput(CallInput);
+  if Ep.Host = '' then
     Exit(False);
   for I := 0 to High(Denylist) do
-    if HostMatchesAllowEntry(Host, Denylist[I]) then
+    if NetEndpointMatchesEntry(Ep, Denylist[I]) then
       Exit(True);
   Result := False;
 end;
@@ -487,24 +568,32 @@ end;
 
 function StrategyNet(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 var
-  Host, Source, UrlField: string;
+  Source, UrlField, EpStr: string;
+  Ep: TNetEndpoint;
 begin
   Source := EffectivePayload(Ctx.CallInput, string(Spec.Input));
-  { URL 可能在 JSON url 字段（经 core.json 解析） }
   if (Source <> '') and (Pos('{', Source) = 1) then
   begin
     if TryJsonStrField(Source, 'url', UrlField) and (UrlField <> '') then
       Source := UrlField;
   end;
-  Host := NetHostFromInput(Source);
-  if Host = '' then
+  Ep := NetEndpointFromInput(Source);
+  if Ep.Host = '' then
     Result := Denied(Spec, 'Net', 'empty or unparseable host')
-  else if CheckNetDenylist(Source, Ctx.NetDenylist) then
-    Result := Denied(Spec, 'Net', 'domain in denylist: ' + Host)
-  else if not CheckNetAllowlist(Source, Ctx.NetAllowlist) then
-    Result := Denied(Spec, 'Net', 'domain not in allowlist: ' + Host)
   else
-    Result := AllowedOk;
+  begin
+    EpStr := Ep.Host;
+    if Ep.Port <> '' then
+      EpStr := EpStr + ':' + Ep.Port;
+    if Ep.Scheme <> '' then
+      EpStr := Ep.Scheme + '://' + EpStr;
+    if CheckNetDenylist(Source, Ctx.NetDenylist) then
+      Result := Denied(Spec, 'Net', 'endpoint in denylist: ' + EpStr)
+    else if not CheckNetAllowlist(Source, Ctx.NetAllowlist) then
+      Result := Denied(Spec, 'Net', 'endpoint not in allowlist: ' + EpStr)
+    else
+      Result := AllowedOk;
+  end;
 end;
 
 function StrategyMeta(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;

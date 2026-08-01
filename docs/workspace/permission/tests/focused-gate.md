@@ -247,7 +247,7 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **32**（实现门测现 **50**，含深化 + 二次深化 + 三次深化用例） | — |
+| **合计** | — | **32**（实现门测现 **56**，含深化+二次深化+三次深化+四次深化用例） | — |
 
 ### 覆盖对照
 
@@ -289,5 +289,16 @@
 | 主题 | 门测要点 |
 |------|----------|
 | 受保护元数据（D-Deep4） | `.git/config` Write → deny；`.code888/state` Write → deny；嵌套 `sub/.git/hooks` Write → deny；Read 不受限；前缀名 `gitignore` 不误判 |
+
+### 四次深化覆盖（D-Deep5）
+
+| 主题 | 门测要点 |
+|------|----------|
+| Net endpoint 三元组 | `scheme://host:port` 正确提取；host 小写归一；缺 port/scheme 回退空 |
+| deny port 精确 | `deny example.com:8080` 只拒 8080，不拒 443 |
+| deny scheme 精确 | `deny http://evil.com` 只拒 http，不拒 https |
+| allow host-only 兼容 | `allow example.com` 放行任意 port/scheme（向后兼容） |
+| deny host-only 全拒 | `deny evil.com` 拒所有 port/scheme（宽松 deny） |
+| reason 含三元组 | deny reason 含 scheme+host+port |
 
 本文件作为 workspace/permission focused gate。P0 通过前不得引入按工具名 ACL 主路径。

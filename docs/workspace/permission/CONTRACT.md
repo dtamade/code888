@@ -63,7 +63,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 | class | 白名单 / 路径键 | 来源 | 规则 |
 |-------|-----------------|------|------|
 | **Exec** | 命令**主名** | `Spec.Input` 优先，空则 `call_input`；支持 JSON `command`/`cmd` | 首 token；含路径取 base（`/usr/bin/git` → `git`）。**禁止**用 `Spec.Name` 作白名单键（D25 工具名恒为 `Exec`）。**命令链 fail-closed**：含 `&&`/`\|\|`/`;`/`\|`/`$()`/反引号/`>` → deny（不拆解每段） |
-| **Net** | **host** | `call_input` 优先，空则 `Spec.Input`；支持 JSON `url` | 解析 host（非查询串子串）；精确匹配或子域后缀（`api.example.com` ⊨ `example.com`） |
+| **Net** | **endpoint** | `call_input` 优先，空则 `Spec.Input`；支持 JSON `url` | 解析 scheme/host/port（非查询串子串）；allow 条目 host 精确或子域后缀（宽松）；deny 条目支持 `host`/`host:port`/`scheme://host[:port]` 精确匹配（对照 grok allow/deny 异构匹配） |
 | **Read/Write** | path | `call_input.path` 优先，否则非空 `Spec.Input` | 空 path / 空 schema → **deny**；根内检查防前缀攻击（`/work/proj-evil` ⊈ `/work/proj`） |
 | **Write** | — | — | 另需 `trusted=true`（严于 Read） |
 | **Meta** | — | — | 允许；`need_confirm = not trusted` |
@@ -81,6 +81,12 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 ### 4.4 受保护元数据路径（D-Deep4）
 
 `PermissionContext` 含可选 `protected_metadata_names`（默认 `['.git', '.code888']`）。**Write** 裁决时，路径任一段命中保护名 -> deny（防 agent 篡改仓库元数据 / 自身状态）。**Read** 不受限（读 `.git/config` 合法）。嵌套路径如 `sub/.git/hooks` 同样拒（分段检查）。对照 codex `forbidden_agent_metadata_write`。
+
+### 4.5 Net endpoint port/scheme 区分（D-Deep5）
+
+`NetEndpointFromInput` 提取 `scheme`/`host`/`port` 三元组（对照 codex `HostApprovalKey`）。条目匹配规则：
+- **allow 条目**：host 精确或子域后缀（宽松，over-block 安全）；条目无 port/scheme 则不限制。
+- **deny 条目**：支持 `host` / `host:port` / `scheme://host[:port]`；条目含 port 则要求 port 精确匹配；条目含 scheme 则要求 scheme 精确匹配（对照 grok allow/deny 异构匹配：deny 精确防 fail-open）。
 
 ## 5. 错误契约
 
