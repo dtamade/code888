@@ -25,6 +25,7 @@ type
 
   TPermissionContext = record
     LogicalRoot: string;
+    CanonicalRoot: string;
     ExecAllowlist: TStringArray;
     NetAllowlist: TStringArray;
     ExecDenylist: TStringArray;
@@ -52,6 +53,7 @@ procedure RegisterStrategy(const AClass: TPermissionClass;
 
 { 可测 helpers（README 公开入口；Decide 内部复用） }
 function CheckPath(const LogicalRoot, APath: string): Boolean;
+function CheckPath(const LogicalRoot, CanonicalRoot, APath: string): Boolean;
 function CheckExecAllowlist(const Command: string;
   const Allowlist: TStringArray): Boolean;
 function CheckExecDenylist(const Command: string;
@@ -214,17 +216,28 @@ end;
 
 { ---- path ---- }
 
-function CheckPath(const LogicalRoot, APath: string): Boolean;
+{ 内部：单次前缀检查（normalized 或 canonical 拼写） }
+function PathStartsWithRoot(const ARoot, APath: string): Boolean;
+var
+  R, P: string;
+begin
+  R := ExcludeTrailingPathDelimiter(PathToSlash(ARoot));
+  P := PathToSlash(APath);
+  Result := (P = R) or (Pos(R + '/', P) = 1);
+end;
+
+{ 双拼写检查：lexical(normalized) + canonical（若提供）。
+  符号链接绕过防护（对照 codex normalized_and_canonical_candidates）：
+  - CanonicalRoot 为空时退化为纯 lexical（permission 无 IO 不变量不变）
+  - CanonicalRoot 由上层 workspace（有 IO）填充，permission 不自己调 realpath
+  - 任一拼写出根 → deny（fail-closed） }
+function CheckPath(const LogicalRoot, CanonicalRoot, APath: string): Boolean;
 var
   R, P, Raw: string;
 begin
   Raw := TrimSpaces(APath);
   if Raw = '' then
-  begin
-    { 空 path：安全默认 deny（TC-EDGE-007） }
-    Result := False;
-    Exit;
-  end;
+    Exit(False);
   R := PathNormalize(LogicalRoot);
   if R = '' then
   begin
@@ -232,14 +245,29 @@ begin
     Result := not PathIsAbsolute(Raw);
     Exit;
   end;
+  { lexical 拼写 }
   if PathIsAbsolute(Raw) then
     P := PathNormalize(Raw)
   else
     P := PathNormalize(PathJoin(R, Raw));
-  R := ExcludeTrailingPathDelimiter(PathToSlash(R));
-  P := PathToSlash(P);
-  { 前缀攻击防护：要求 root 后接 '/' 或全等 }
-  Result := (P = R) or (Pos(R + '/', P) = 1);
+  Result := PathStartsWithRoot(R, P);
+  if not Result then
+    Exit;
+  { canonical 拼写（若上层提供 CanonicalRoot） }
+  if CanonicalRoot <> '' then
+  begin
+    if PathIsAbsolute(Raw) then
+      P := PathNormalize(Raw)
+    else
+      P := PathNormalize(PathJoin(PathNormalize(CanonicalRoot), Raw));
+    Result := PathStartsWithRoot(PathNormalize(CanonicalRoot), P);
+  end;
+end;
+
+{ 向后兼容重载：无 CanonicalRoot（纯 lexical） }
+function CheckPath(const LogicalRoot, APath: string): Boolean;
+begin
+  Result := CheckPath(LogicalRoot, '', APath);
 end;
 
 { 检查路径任一段是否命中受保护元数据名（.git/.code888 等）。
@@ -516,7 +544,7 @@ begin
   P := PathCandidate(Spec, Ctx);
   if P = '' then
     Result := Denied(Spec, 'Read', 'empty path')
-  else if not CheckPath(Ctx.LogicalRoot, P) then
+  else if not CheckPath(Ctx.LogicalRoot, Ctx.CanonicalRoot, P) then
     Result := Denied(Spec, 'Read', 'path outside logical_root: ' + P)
   else
     Result := AllowedOk;
@@ -534,7 +562,7 @@ begin
   P := PathCandidate(Spec, Ctx);
   if P = '' then
     Result := Denied(Spec, 'Write', 'empty path')
-  else if not CheckPath(Ctx.LogicalRoot, P) then
+  else if not CheckPath(Ctx.LogicalRoot, Ctx.CanonicalRoot, P) then
     Result := Denied(Spec, 'Write', 'path outside logical_root: ' + P)
   else if IsProtectedMetadataPath(P, Ctx.ProtectedMetadataNames) then
     Result := Denied(Spec, 'Write', 'protected metadata path: ' + P)
@@ -678,6 +706,7 @@ end;
 function DefaultPermissionContext: TPermissionContext;
 begin
   Result.LogicalRoot := '';
+  Result.CanonicalRoot := '';
   Result.ExecAllowlist := nil;
   Result.NetAllowlist := nil;
   Result.ExecDenylist := nil;

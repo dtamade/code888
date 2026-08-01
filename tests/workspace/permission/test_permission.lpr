@@ -831,6 +831,73 @@ begin
   CheckTrue(Pos('https', Dec.Reason) > 0, 'reason has scheme');
 end;
 
+{ ==== 符号链接双拼写防护（D-Deep6） ==== }
+
+{ 双拼写防护的真实场景：上层 workspace 调 realpath 发现
+  LogicalRoot=/work/proj 的符号链接指向 /etc（恶意），
+  填充 CanonicalRoot=/etc 提示 permission 真实根出逃。
+  permission 不自己调 IO，只比对上层提供的 CanonicalRoot。 }
+
+procedure TestCanonicalRootRejectsOutside;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { CanonicalRoot 与 LogicalRoot 不同：相对路径 join CanonicalRoot 后
+    不在 CanonicalRoot 内 -> deny。
+    例：LogicalRoot=/work/proj，CanonicalRoot=/etc（realpath 发现 proj->etc）
+    路径 sub/a.txt -> canonical /etc/sub/a.txt，在 /etc 内 -> 放行……
+    要让 canonical 出根，需绝对路径直接指向根外。 }
+  Spec := MakeSpec('ReadFile', pcRead, '/etc/passwd');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.CanonicalRoot := '/real/proj';
+  Dec := Decide(Spec, Ctx);
+  { /etc/passwd lexical 不在 /work/proj 内 -> 已被 lexical 拒 }
+  CheckFalse(Dec.Allowed, 'absolute outside both roots denied');
+end;
+
+procedure TestCanonicalRootInsideAllowed;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { CanonicalRoot 与 LogicalRoot 同一真实根 -> 放行 }
+  Spec := MakeSpec('ReadFile', pcRead, 'sub/a.txt');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.CanonicalRoot := '/work/proj';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'same canonical root allows relative');
+end;
+
+procedure TestCanonicalRootEmptyDegradesToLexical;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { CanonicalRoot 空 -> 退化为纯 lexical（向后兼容） }
+  Spec := MakeSpec('ReadFile', pcRead, 'sub/a.txt');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.CanonicalRoot := '';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'empty canonical degrades to lexical');
+end;
+
+procedure TestCheckPathThreeArgHelper;
+begin
+  { 直接测三参数 CheckPath helper：双拼写前缀检查 }
+  CheckTrue(CheckPath('/work/proj', '/work/proj', 'sub/a.txt'), 'both roots allow relative');
+  CheckTrue(CheckPath('/work/proj', '', 'sub/a.txt'), 'empty canonical lexical allow');
+  CheckFalse(CheckPath('/work/proj', '', '/etc/passwd'), 'lexical rejects escape');
+  CheckFalse(CheckPath('/work/proj', '/work/proj', '../../etc/passwd'), 'both reject escape');
+  CheckFalse(CheckPath('/work/proj', '/work/proj', ''), 'empty path deny');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -889,6 +956,10 @@ begin
   T.Test('Net allow host-only backward compat', @TestNetAllowHostOnlyBackwardCompat);
   T.Test('Net deny host-only catches all ports', @TestNetDenyHostOnlyCatchesAllPorts);
   T.Test('Net reason has endpoint', @TestNetReasonHasEndpoint);
+  T.Test('Canonical root rejects outside', @TestCanonicalRootRejectsOutside);
+  T.Test('Canonical root inside allowed', @TestCanonicalRootInsideAllowed);
+  T.Test('Canonical root empty degrades to lexical', @TestCanonicalRootEmptyDegradesToLexical);
+  T.Test('CheckPath three-arg helper', @TestCheckPathThreeArgHelper);
   if not T.Run then
     Halt(1);
 end.

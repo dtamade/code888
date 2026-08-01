@@ -247,7 +247,7 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **32**（实现门测现 **56**，含深化+二次深化+三次深化+四次深化用例） | — |
+| **合计** | — | **32**（实现门测现 **60**，含深化+二次深化+三次深化+四次深化+五次深化用例） | — |
 
 ### 覆盖对照
 
@@ -300,5 +300,11 @@
 | allow host-only 兼容 | `allow example.com` 放行任意 port/scheme（向后兼容） |
 | deny host-only 全拒 | `deny evil.com` 拒所有 port/scheme（宽松 deny） |
 | reason 含三元组 | deny reason 含 scheme+host+port |
+
+### 五次深化覆盖（D-Deep6）
+
+| 主题 | 门测要点 |
+|------|----------|
+| 符号链接双拼写 | `canonical_root` 提供时双前缀检查；空时退化为 lexical；`CheckPath` 三参数 helper |
 
 本文件作为 workspace/permission focused gate。P0 通过前不得引入按工具名 ACL 主路径。

@@ -54,7 +54,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 3. **Exec 必须白名单**（配置或硬表）；非白名单 → denied  
 4. 未知 class → denied  
 5. `Decide` 为纯函数：无 IO、无会话状态（默认每次独立裁决）  
-6. Read/Write 路径检查相对 `logical_root`；绝对路径逃逸 / `..` 出根 → denied（`PathNormalize` 折叠后前缀比较）  
+6. Read/Write 路径检查相对 `logical_root`；绝对路径逃逸 / `..` 出根 → denied（`PathNormalize` 折叠后前缀比较）；若上层提供 `canonical_root` 则双拼写检查（符号链接防护，D-Deep6）  
 7. JSON 字段提取经 `nextpas.core.json`（纯内存解析，无 IO）；手写字符串扫描不得出现在裁决路径  
 8. 改前读本 CONTRACT  
 
@@ -87,6 +87,15 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 `NetEndpointFromInput` 提取 `scheme`/`host`/`port` 三元组（对照 codex `HostApprovalKey`）。条目匹配规则：
 - **allow 条目**：host 精确或子域后缀（宽松，over-block 安全）；条目无 port/scheme 则不限制。
 - **deny 条目**：支持 `host` / `host:port` / `scheme://host[:port]`；条目含 port 则要求 port 精确匹配；条目含 scheme 则要求 scheme 精确匹配（对照 grok allow/deny 异构匹配：deny 精确防 fail-open）。
+
+### 4.6 符号链接双拼写防护（D-Deep6）
+
+`PermissionContext` 含可选 `canonical_root`（由上层 workspace 在有 IO 的上下文调 `nextpas.core.fs.PathAbs`/realpath 后填充）。permission **不自己调 IO**（不变量 §5 不变）。`CheckPath` 三参数重载做双拼写前缀检查：
+- **lexical 拼写**：`PathNormalize`（纯字符串，折叠 `..`）相对 `logical_root`
+- **canonical 拼写**：相对 `canonical_root`（解析符号链接后的真实根）
+- 任一拼写出根 → deny（fail-closed）；`canonical_root` 为空时退化为纯 lexical（向后兼容）
+
+对照 codex `normalized_and_canonical_candidates`（`permissions.rs:1460-1479`）：codex 在 permission 内直接调 `canonicalize`（IO），code888 改为上层提供 canonical——比 codex 更分层干净（permission 仍纯函数）。
 
 ## 5. 错误契约
 
