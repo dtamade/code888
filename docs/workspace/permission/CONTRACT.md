@@ -54,20 +54,29 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 3. **Exec 必须白名单**（配置或硬表）；非白名单 → denied  
 4. 未知 class → denied  
 5. `Decide` 为纯函数：无 IO、无会话状态（默认每次独立裁决）  
-6. Read/Write 路径检查相对 `logical_root`；绝对路径逃逸 / `..` 出根 → denied  
-7. 改前读本 CONTRACT  
+6. Read/Write 路径检查相对 `logical_root`；绝对路径逃逸 / `..` 出根 → denied（`PathNormalize` 折叠后前缀比较）  
+7. JSON 字段提取经 `nextpas.core.json`（纯内存解析，无 IO）；手写字符串扫描不得出现在裁决路径  
+8. 改前读本 CONTRACT  
 
 ### 4.1 内容匹配细则（深化）
 
 | class | 白名单 / 路径键 | 来源 | 规则 |
 |-------|-----------------|------|------|
-| **Exec** | 命令**主名** | `Spec.Input` 优先，空则 `call_input`；支持 JSON `command`/`cmd` | 首 token；含路径取 base（`/usr/bin/git` → `git`）。**禁止**用 `Spec.Name` 作白名单键（D25 工具名恒为 `Exec`） |
+| **Exec** | 命令**主名** | `Spec.Input` 优先，空则 `call_input`；支持 JSON `command`/`cmd` | 首 token；含路径取 base（`/usr/bin/git` → `git`）。**禁止**用 `Spec.Name` 作白名单键（D25 工具名恒为 `Exec`）。**命令链 fail-closed**：含 `&&`/`\|\|`/`;`/`\|`/`$()`/反引号/`>` → deny（不拆解每段） |
 | **Net** | **host** | `call_input` 优先，空则 `Spec.Input`；支持 JSON `url` | 解析 host（非查询串子串）；精确匹配或子域后缀（`api.example.com` ⊨ `example.com`） |
 | **Read/Write** | path | `call_input.path` 优先，否则非空 `Spec.Input` | 空 path / 空 schema → **deny**；根内检查防前缀攻击（`/work/proj-evil` ⊈ `/work/proj`） |
 | **Write** | — | — | 另需 `trusted=true`（严于 Read） |
 | **Meta** | — | — | 允许；`need_confirm = not trusted` |
 
-公开 helpers：`CheckPath` / `CheckExecAllowlist` / `CheckNetAllowlist` / `ExecCommandPrincipal` / `NetHostFromInput` / `PathCandidate`。
+### 4.2 deny 优先（D-Deep1）
+
+`PermissionContext` 含可选 `exec_denylist` / `net_denylist`。裁决顺序：**deny 命中 → 直接拒**，否则走 allowlist。deny 优先于 allow，与 allowlist 是否为空无关。
+
+### 4.3 实参来源优先级（D-Deep2）
+
+`call_input` 为工具调用实参的权威来源；`Spec.Input`（JSON Schema）仅作 fallback 兼容简化输入。JSON 字段提取经 `nextpas.core.json`（`TryJsonParse` + `ObjectGet`），非法 JSON 安全降级为空。
+
+公开 helpers：`CheckPath` / `CheckExecAllowlist` / `CheckExecDenylist` / `CheckNetAllowlist` / `CheckNetDenylist` / `ExecCommandPrincipal` / `NetHostFromInput` / `PathCandidate` / `HasCommandChain`。
 
 ## 5. 错误契约
 

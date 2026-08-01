@@ -139,7 +139,7 @@ nextpas.core.*（无 agent 语义）
 | `workspace` | `git` | 编排 Command/Event；cwd 所有权在此域 |
 | `workspace/git` | `git` | 结构化 Status/Diff/Commit；错误门面；不直链 libgit2 |
 | `workspace/worktree` | `git`（worktree 原语） | lifecycle + isolation/apply_mode 策略在 code888 |
-| `workspace/permission` | 无（协议侧 `PermissionClass`） | 只看 class，不看工具名 |
+| `workspace/permission` | `core.json`（纯解析；无 IO） | 只看 class，不看工具名 |
 | `tools` | 经 workspace；必要时 `http` 等 | 语义能力；不直接 git/chdir |
 | `hooks` | 可选 `async` / 调度 | 不可阻塞主流程；经 protocol Event |
 | `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |

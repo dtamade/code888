@@ -485,6 +485,151 @@ begin
   CheckFalse(Dec.Allowed, 'Decide(spec) uses default ctx');
 end;
 
+{ ==== 命令链 fail-closed（D-Deep1） ==== }
+
+procedure TestExecChainAndDenied;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, 'ls && rm -rf /');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, '&& chain denied even if first cmd in allowlist');
+  CheckTrue(Pos('chain', Dec.Reason) > 0, 'reason mentions chain');
+end;
+
+procedure TestExecChainPipeDenied;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, 'ls | grep x');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 2);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Ctx.ExecAllowlist[1] := 'grep';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'pipe chain denied even if both in allowlist');
+end;
+
+procedure TestExecChainSemicolonDenied;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, 'ls;rm');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'semicolon chain denied');
+end;
+
+procedure TestExecRedirectDenied;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, 'echo x > /etc/passwd');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'echo';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'redirect denied even if cmd in allowlist');
+end;
+
+{ ==== deny 优先于 allow（D-Deep2） ==== }
+
+procedure TestExecDenyOverridesAllow;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, 'ls');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  SetLength(Ctx.ExecDenylist, 1);
+  Ctx.ExecDenylist[0] := 'ls';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'deny overrides allow');
+  CheckTrue(Pos('denylist', Dec.Reason) > 0, 'reason mentions denylist');
+end;
+
+procedure TestNetDenyOverridesAllow;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('FetchUrl', pcNet, '');
+  Ctx := DefaultPermissionContext;
+  Ctx.CallInput := 'https://example.com/x';
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  SetLength(Ctx.NetDenylist, 1);
+  Ctx.NetDenylist[0] := 'example.com';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'net deny overrides allow');
+end;
+
+{ ==== JSON 健壮性（core.json） ==== }
+
+procedure TestJsonEscapedPath;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { 转义引号 path 值应正确提取 }
+  Spec := MakeSpec('ReadFile', pcRead, '{"type":"object"}');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.CallInput := '{"path":"sub/a\\"b.txt"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'escaped quote path parsed via core.json');
+end;
+
+procedure TestJsonNonStringPathDenied;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { path 字段为对象（非字符串）→ 提取失败 → 回落裸 JSON → 非合法 path → deny }
+  Spec := MakeSpec('ReadFile', pcRead, '{"type":"object"}');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.CallInput := '{"path":{"nested":1}}';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'non-string path denied');
+end;
+
+{ ==== CallInput 优先于 Spec.Input（D-Deep3） ==== }
+
+procedure TestCallInputOverridesSpecInput;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { Spec.Input 是旧 path；CallInput 是新 path；应取 CallInput }
+  Spec := MakeSpec('ReadFile', pcRead, '{"path":"old.txt"}');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.CallInput := '{"path":"sub/new.txt"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'CallInput path takes precedence');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -522,6 +667,15 @@ begin
   T.Test('Helpers CheckPath/Exec/Net', @TestHelpers);
   T.Test('D6 parallel hint', @TestD6ParallelHint);
   T.Test('Decide(spec) default overload', @TestDefaultDecideOverload);
+  T.Test('Exec && chain denied', @TestExecChainAndDenied);
+  T.Test('Exec pipe chain denied', @TestExecChainPipeDenied);
+  T.Test('Exec semicolon chain denied', @TestExecChainSemicolonDenied);
+  T.Test('Exec redirect denied', @TestExecRedirectDenied);
+  T.Test('Exec deny overrides allow', @TestExecDenyOverridesAllow);
+  T.Test('Net deny overrides allow', @TestNetDenyOverridesAllow);
+  T.Test('JSON escaped path', @TestJsonEscapedPath);
+  T.Test('JSON non-string path denied', @TestJsonNonStringPathDenied);
+  T.Test('CallInput overrides Spec.Input', @TestCallInputOverridesSpecInput);
   if not T.Run then
     Halt(1);
 end.

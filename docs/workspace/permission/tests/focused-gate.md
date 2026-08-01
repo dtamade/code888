@@ -247,7 +247,7 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **32**（实现门测现 **35**，含深化用例） | — |
+| **合计** | — | **32**（实现门测现 **44**，含深化 + 二次深化用例） | — |
 
 ### 覆盖对照
 
@@ -275,5 +275,13 @@
 | CallInput path | JSON `path` 优先于 Spec.Input |
 | Helpers | `CheckPath` / `CheckExecAllowlist` / `CheckNetAllowlist` |
 | D6 | `PermissionClassAllowsParallel` Pure/Read 可并行 |
+
+### 二次深化覆盖（D-Deep1..3）
+
+| 主题 | 门测要点 |
+|------|----------|
+| 命令链 fail-closed（D-Deep1） | `&&`/`\|\|`/`;`/`\|`/`>`/`$()`/反引号 → deny，即使首段在 allowlist |
+| deny 优先于 allow（D-Deep2） | `exec_denylist`/`net_denylist` 命中即拒，与 allowlist 无关 |
+| JSON 经 core.json（D-Deep3） | 转义引号正确提取；非字符串 path → deny；`call_input` 优先于 `Spec.Input` |
 
 本文件作为 workspace/permission focused gate。P0 通过前不得引入按工具名 ACL 主路径。

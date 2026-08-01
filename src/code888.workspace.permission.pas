@@ -13,6 +13,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.path,
+  nextpas.core.json,
   code888.protocol;
 
 type
@@ -26,6 +27,8 @@ type
     LogicalRoot: string;
     ExecAllowlist: TStringArray;
     NetAllowlist: TStringArray;
+    ExecDenylist: TStringArray;
+    NetDenylist: TStringArray;
     Trusted: Boolean;
     CallInput: string;
   end;
@@ -50,8 +53,13 @@ procedure RegisterStrategy(const AClass: TPermissionClass;
 function CheckPath(const LogicalRoot, APath: string): Boolean;
 function CheckExecAllowlist(const Command: string;
   const Allowlist: TStringArray): Boolean;
+function CheckExecDenylist(const Command: string;
+  const Denylist: TStringArray): Boolean;
 function CheckNetAllowlist(const CallInput: string;
   const Allowlist: TStringArray): Boolean;
+function CheckNetDenylist(const CallInput: string;
+  const Denylist: TStringArray): Boolean;
+function HasCommandChain(const Input: string): Boolean;
 
 { 从 Exec 输入提取命令主名：首 token；含路径时取 base。空输入 → '' }
 function ExecCommandPrincipal(const Input: string): string;
@@ -92,44 +100,41 @@ begin
   Result := (T = '') or (T = '{}') or (T = JSON_EMPTY_OBJECT);
 end;
 
-{ 从 JSON 文本粗提 "field":"value"（无完整 JSON 解析；无 IO） }
-function ExtractJsonStringField(const Json, Field: string): string;
+{ 从 JSON 文本安全提取字符串字段（经 nextpas.core.json；纯内存无 IO）。
+  非 JSON / 字段缺失 / 值非字符串 → 返回 False。 }
+function TryJsonStrField(const Json, Field: string; out Value: string): Boolean;
 var
-  Key: string;
-  I, Start, J: Integer;
-  Quote: Char;
+  Doc: IJsonDocument;
+  V: TJsonValue;
 begin
-  Result := '';
+  Result := False;
+  Value := '';
   if (Json = '') or (Field = '') then
     Exit;
-  Key := '"' + Field + '"';
-  I := Pos(Key, Json);
-  if I = 0 then
+  if not TryJsonParse(Json, Doc) then
     Exit;
-  I := I + Length(Key);
-  while (I <= Length(Json)) and (Json[I] in [' ', #9, ':']) do
-    Inc(I);
-  if I > Length(Json) then
+  if Doc.HasError then
     Exit;
-  if not (Json[I] in ['"', '''']) then
+  V := Doc.Root.ObjectGet(Field);
+  if not V.IsValid or not V.IsStr then
     Exit;
-  Quote := Json[I];
-  Start := I + 1;
-  J := Start;
-  while J <= Length(Json) do
-  begin
-    if Json[J] = '\' then
-    begin
-      Inc(J, 2);
-      Continue;
-    end;
-    if Json[J] = Quote then
-    begin
-      Result := Copy(Json, Start, J - Start);
-      Exit;
-    end;
-    Inc(J);
-  end;
+  Value := string(V.AsStr.ToString);
+  Result := True;
+end;
+
+{ JSON 对象是否含某字段（区分"字段为空"与"字段不存在"） }
+function JsonHasField(const Json, Field: string): Boolean;
+var
+  Doc: IJsonDocument;
+begin
+  Result := False;
+  if (Json = '') or (Field = '') then
+    Exit;
+  if not TryJsonParse(Json, Doc) then
+    Exit;
+  if Doc.HasError then
+    Exit;
+  Result := Doc.Root.ObjectHas(Field);
 end;
 
 function EffectivePayload(const Preferred, Fallback: string): string;
@@ -149,14 +154,13 @@ begin
   Raw := EffectivePayload(Ctx.CallInput, string(Spec.Input));
   if Raw = '' then
     Exit('');
-  { JSON 调用参数优先取 path 字段 }
+  { JSON 调用参数优先取 path 字段（经 core.json 解析） }
   if (Pos('{', Raw) = 1) then
   begin
-    Extracted := ExtractJsonStringField(Raw, 'path');
-    if Extracted <> '' then
+    if TryJsonStrField(Raw, 'path', Extracted) and (Extracted <> '') then
       Exit(Extracted);
     { path 字段存在但值为空 → 空 path }
-    if Pos('"path"', Raw) > 0 then
+    if JsonHasField(Raw, 'path') then
       Exit('');
   end;
   Result := Raw;
@@ -172,10 +176,9 @@ begin
     Exit('');
   if Pos('{', Raw) = 1 then
   begin
-    Extracted := ExtractJsonStringField(Raw, 'command');
-    if Extracted = '' then
-      Extracted := ExtractJsonStringField(Raw, 'cmd');
-    if Extracted <> '' then
+    if TryJsonStrField(Raw, 'command', Extracted) and (Extracted <> '') then
+      Exit(Extracted);
+    if TryJsonStrField(Raw, 'cmd', Extracted) and (Extracted <> '') then
       Exit(Extracted);
   end;
   Result := Raw;
@@ -228,6 +231,17 @@ end;
 
 { ---- Exec ---- }
 
+{ 检测 shell 元字符链；fail-closed：有链即 deny（不拆解每段）。
+  覆盖 &&、||、;、|、$()、反引号、重定向 > ——
+  复杂命令统一拒，用户需拆成多次调用或显式批准。 }
+function HasCommandChain(const Input: string): Boolean;
+begin
+  Result := (Pos('&&', Input) > 0) or (Pos('||', Input) > 0) or
+    (Pos(';', Input) > 0) or (Pos('|', Input) > 0) or
+    (Pos('$(', Input) > 0) or (Pos('`', Input) > 0) or
+    (Pos('>', Input) > 0);
+end;
+
 function ExecCommandPrincipal(const Input: string): string;
 var
   S: string;
@@ -259,6 +273,22 @@ begin
     Exit(False);
   for I := 0 to High(Allowlist) do
     if Cmd = Allowlist[I] then
+      Exit(True);
+  Result := False;
+end;
+
+{ deny 优先：命令主名在 denylist → True（拒绝）。nil/空数组 → False。 }
+function CheckExecDenylist(const Command: string;
+  const Denylist: TStringArray): Boolean;
+var
+  Cmd: string;
+  I: Integer;
+begin
+  Cmd := TrimSpaces(Command);
+  if Cmd = '' then
+    Exit(False);
+  for I := 0 to High(Denylist) do
+    if Cmd = Denylist[I] then
       Exit(True);
   Result := False;
 end;
@@ -338,6 +368,22 @@ begin
   Result := False;
 end;
 
+{ deny 优先：host 在 denylist → True（拒绝）。nil/空数组 → False。 }
+function CheckNetDenylist(const CallInput: string;
+  const Denylist: TStringArray): Boolean;
+var
+  Host: string;
+  I: Integer;
+begin
+  Host := NetHostFromInput(CallInput);
+  if Host = '' then
+    Exit(False);
+  for I := 0 to High(Denylist) do
+    if HostMatchesAllowEntry(Host, Denylist[I]) then
+      Exit(True);
+  Result := False;
+end;
+
 { ---- strategies ---- }
 
 function StrategyPure(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
@@ -383,30 +429,39 @@ begin
   { 命令主名来自 Input/CallInput（D25 工具名恒为 Exec）。
     绝不把 Spec.Name 当白名单键——裁决不看工具名。 }
   Source := ExecInputCandidate(Spec, Ctx);
-  Cmd := ExecCommandPrincipal(Source);
-  if Cmd = '' then
-    Result := Denied(Spec, 'Exec', 'empty command')
-  else if not CheckExecAllowlist(Cmd, Ctx.ExecAllowlist) then
-    Result := Denied(Spec, 'Exec', 'command not in allowlist: ' + Cmd)
+  { 命令链 fail-closed：含 &&/||/;/|/$()/`/ > → 拒（不拆解每段） }
+  if HasCommandChain(Source) then
+    Result := Denied(Spec, 'Exec', 'command chain not allowed: ' + Source)
   else
-    Result := AllowedOk;
+  begin
+    Cmd := ExecCommandPrincipal(Source);
+    if Cmd = '' then
+      Result := Denied(Spec, 'Exec', 'empty command')
+    else if CheckExecDenylist(Cmd, Ctx.ExecDenylist) then
+      Result := Denied(Spec, 'Exec', 'command in denylist: ' + Cmd)
+    else if not CheckExecAllowlist(Cmd, Ctx.ExecAllowlist) then
+      Result := Denied(Spec, 'Exec', 'command not in allowlist: ' + Cmd)
+    else
+      Result := AllowedOk;
+  end;
 end;
 
 function StrategyNet(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 var
-  Host, Source: string;
+  Host, Source, UrlField: string;
 begin
   Source := EffectivePayload(Ctx.CallInput, string(Spec.Input));
-  { URL 可能在 url 字段 }
+  { URL 可能在 JSON url 字段（经 core.json 解析） }
   if (Source <> '') and (Pos('{', Source) = 1) then
   begin
-    Host := ExtractJsonStringField(Source, 'url');
-    if Host <> '' then
-      Source := Host;
+    if TryJsonStrField(Source, 'url', UrlField) and (UrlField <> '') then
+      Source := UrlField;
   end;
   Host := NetHostFromInput(Source);
   if Host = '' then
     Result := Denied(Spec, 'Net', 'empty or unparseable host')
+  else if CheckNetDenylist(Source, Ctx.NetDenylist) then
+    Result := Denied(Spec, 'Net', 'domain in denylist: ' + Host)
   else if not CheckNetAllowlist(Source, Ctx.NetAllowlist) then
     Result := Denied(Spec, 'Net', 'domain not in allowlist: ' + Host)
   else
@@ -497,6 +552,8 @@ begin
   Result.LogicalRoot := '';
   Result.ExecAllowlist := nil;
   Result.NetAllowlist := nil;
+  Result.ExecDenylist := nil;
+  Result.NetDenylist := nil;
   Result.Trusted := False;
   Result.CallInput := '';
 end;

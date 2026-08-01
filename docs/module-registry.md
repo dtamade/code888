@@ -13,7 +13,7 @@
 | `workspace` | L2 | protocol, **core.git**, workspace/git\|worktree\|permission | source-contract | |
 | `workspace/git` | L3 | **core.git only**（不直链 libgit2） | focused-runtime | D11 |
 | `workspace/worktree` | L3 | **core.git**, workspace 门面 | source-contract | D26 |
-| `workspace/permission` | L3 | protocol（PermissionClass） | focused-runtime | 无 IO |
+| `workspace/permission` | L3 | protocol（PermissionClass）, **core.json**（纯解析，无 IO） | focused-runtime | 无 IO |
 | `tools` | L2 | protocol, workspace；Fetch 等 **实现内 core.http** | focused-runtime | D25 |
 | `hooks` | L2 | protocol；可选 **core.async / core.event** | focused-runtime | 不可阻塞 |
 | `config` | L2 | protocol 约定；**core.toml**（+ core.fs.watch） | focused-runtime | D9 |
