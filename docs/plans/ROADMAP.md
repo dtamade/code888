@@ -26,7 +26,7 @@
   ④ workspace/permission — DONE
   ⑤ workspace/git — DONE
   ⑥ workspace 父 — DONE（编排层）
-  ⑦ worktree ← **NOW**（lifecycle 实际 IO；core.git 写能力已反哺 `IGitWorktreeExt`）
+  ⑦ worktree ← **DONE**（lifecycle 实际 IO；core.git `IGitWorktreeExt` 对接；`git_worktree_is_locked` binding 签名修复已反哺 core）
 ```
 
 | 原则 | 落地 |
@@ -70,7 +70,7 @@
 | **M4** | `workspace/permission` | **DONE**（深化） | Decide 只看 class；Exec 命令主名 / Net host / 空 path deny；公开 helpers；**35** 门测 | tools 前置 |
 | **M5** | `workspace/git` | **DONE** | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
-| **M7** | `workspace/worktree` + `tools` | **NEXT** | worktree lifecycle 实际 IO（需 core.git 反哺写能力）+ tools 最小目录语义 | ≈ phase3+4 |
+| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree）/ **NEXT**（tools） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch 待 diff / L3 dirty 关）+ tools 最小目录语义 | ≈ phase3+4 |
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | QUEUED | TOML 加载/热更新约定 | 贯穿 |
 | **M10** | `hooks` | QUEUED | 最小事件扩展点 | ≈ phase5 |
@@ -132,7 +132,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ## 4. 推荐下一刀（现在）
 
 ```text
-M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> **下一刀 M7** worktree lifecycle（需 core.git 反哺写能力）
+M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> M7 worktree lifecycle DONE -> **下一刀 M7 tools**（或 M8 runtime 增量）
 ```
 
 | 步 | 模块 | 做什么 | 成功标准 |
@@ -201,4 +201,5 @@ make test-session
 - 2026-08-01：M4 permission **五次深化** — 符号链接双拼写防护（D-Deep6）：`CanonicalRoot` 字段 + `CheckPath` 三参数重载（lexical+canonical 双前缀检查）；permission 不自调 IO（canonical 由上层 workspace 填充）；对照 codex `normalized_and_canonical_candidates`（比 codex 更分层干净）；门测 **60** 绿；全量 **212** 绿。
 - 2026-08-02：M5 workspace/git **实现 DONE** - unit `code888.workspace.git`；OpenRepository/Status(index+workdir 双视角)/Log(HEAD)/Diff(空，core gap)/Close/Closed EGitError；只 uses nextpas.core.git；反哺候选记录（core.git 缺 diff facade + revwalk）；门测 **19** 绿；全量 **231** 绿。
 - 2026-08-02：M6 workspace 父编排层 **实现 DONE** - unit `code888.workspace`；TWorktreeState 状态机（9 态）+ TWorkspaceOp（9 op）×CanDispatch 转换表（fail-closed）；Command/Event 总线（FIFO 可回放，失败含 op+error+recovery）；TWorkspace 编排器（Attach/Trust/CreateWorktree/BindWorktree/Apply/RemoveWorktree/RefreshStatus/CancelOp/SyncDirty）；逻辑根唯一所有权（Agent 不 chdir）；CancelOp 双向分离（D16：不杀 Agent / 不丢树）；IWorktreeLifecycle 接口注入（nil=stub OpFailed）；TAttachFunc 回调注入（nil=stub）；L3 dirty 默认关（D26）；三仓对照超越点：codex/grok/opencode 均无显式状态机+事件总线+CancelOp 双向分离；门测 **45** 绿；全量 **276** 绿。
+- 2026-08-02：M7 worktree lifecycle **实现 DONE** - unit `code888.workspace.worktree`；`TWorktreeLifecycle` 实现 `IWorktreeLifecycle`，对接 core `IGitWorktreeExt`；托管目录 `.code888/worktrees/<id>/`（D14，仓库内非家目录）；materializer 策略（linked 优先，copy/cow 降级 linked，auto=linked）；碰撞解析（name→name-2→name-3，对照 grok label 碰撞）；CreateWorktree/RemoveWorktree/Apply（L1 commits via `CommitOnHead` / L2 patch 诚实未实现 / L3 dirty 关 D26）；fail-closed 清理半成品（capture-first）；**反哺 core.git**：修复 `git_worktree_is_locked` binding 签名（libgit2 1.9 双参数 `git_buf* reason`，原 binding 单参数导致连续 `AddWorktree` AV）；门测 **14** 绿（含实际 git worktree create/remove/L1 commit + 父编排层集成）；全量 **290** 绿。
 - 2026-08-02：**反哺 core.git DONE** - nextPas core 仓库 commit `f563f1a`：`IGitWorktree` + `IGitWorktreeExt` facade（AddWorktree/LookupWorktree/ListWorktrees/PruneWorktree/CommitOnHead）；binding 补 git_worktree_* 全套 + git_repository_head_unborn + git_commit_free/git_tree_free；backend 加 RawHandle 访问器；门测 14 绿（含 AddWorktree 实际创建 linked worktree + CommitOnHead 实际提交）；worktree lifecycle IO 阻塞解除。
