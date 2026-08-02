@@ -35,6 +35,39 @@ type
   { ── Apply 模式（D26：L1 commits 主，L2 patch 次，L3 dirty 默认关） ────── }
   TApplyMode = (amCommits, amPatch, amDirty);
 
+  { ── 结构化错误恢复建议（S3：三仓对照超越点）
+       codex/opencode 仅字符串错误；grok 用 forceRequired 标志 + 日志。
+       code888 用枚举 + conflict[]，父编排层可直接驱动交互工作流。 ──────── }
+  TWorktreeRecovery = (
+    recNone,                { 无恢复建议 }
+    recRetryWithForce,      { 重试并加 force（Remove 失败时） }
+    recResolveConflicts,    { 解决冲突后重试 Apply }
+    recEnableDirty,         { L3 dirty 关闭时，提示启用 }
+    recCheckPermissions,    { 检查 .code888 目录权限 }
+    recAttachFirst,         { 未 Attach 就 worktree op }
+    recRegisterLifecycle,   { IWorktreeLifecycle 未注入 }
+    recVerifyRef            { 检查 ref 是否存在 }
+  );
+
+  { ── 文件冲突（L2 patch / 三方合并；对标 grok FileConflict） ────────────── }
+  TFileConflict = record
+    Path: string;           { 冲突文件相对路径 }
+    BaseRef: string;        { base 版本 OID（'' = 文件不存在） }
+    OursRef: string;        { ours 版本 OID }
+    TheirsRef: string;      { theirs 版本 OID }
+    ConflictType: string;   { modify/modify, delete/modify, add/add 等 }
+  end;
+  TFileConflictArray = array of TFileConflict;
+
+  { ── 结构化 worktree op 失败（CONTRACT §5；S3 强化） ────────────────────── }
+  TWorktreeOpFailed = record
+    Op: string;             { 操作名：CreateWorktree/RemoveWorktree/Apply }
+    Error: string;          { 人话错误描述 }
+    Recovery: TWorktreeRecovery;  { 恢复建议枚举 }
+    Conflicts: TFileConflictArray; { 冲突文件列表（Apply 冲突时填充） }
+    function Format: string;      { 格式化为用户可见字符串 }
+  end;
+
   { ── 信任等级 ─────────────────────────────────────────────────────────── }
   TTrustLevel = (tlUntrusted, tlTrusted);
 
@@ -90,9 +123,12 @@ type
   IWorktreeLifecycle = interface
     ['{E7A1F3B2-9C4D-4E8A-B5F6-1D2E3A4B5C6D}']
     function CreateWorktree(const AName, ARef, AMaterializer: string;
-      out AId, APath, ABaseRef: string; out AError: string): Boolean;
-    function RemoveWorktree(const AId: string; out AError: string): Boolean;
-    function Apply(AMode: TApplyMode; out AError: string): Boolean;
+      out AId, APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function RemoveWorktree(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function Apply(AMode: TApplyMode;
+      out AFailed: TWorktreeOpFailed): Boolean;
   end;
 
   { ── Attach 回调：上层注入实际 git 打开逻辑（code888.workspace.git.OpenRepository）
@@ -109,6 +145,8 @@ function ApplyModeToStr(M: TApplyMode): string;
 function TryStrToApplyMode(const S: string; out M: TApplyMode): Boolean;
 function TrustLevelToStr(T: TTrustLevel): string;
 function TryStrToTrustLevel(const S: string; out T: TTrustLevel): Boolean;
+function WorktreeRecoveryToStr(R: TWorktreeRecovery): string;
+function TryStrToWorktreeRecovery(const S: string; out R: TWorktreeRecovery): Boolean;
 
 { ── 状态机（ARCHITECTURE §6） ──────────────────────────────────────────── }
 { op×state 合法性校验。非法 -> Dispatch 产生 OpFailed。
@@ -162,7 +200,8 @@ type
     FEvents: TWorkspaceEventArray;
     FEventRead: Integer;
     procedure Emit(const AEvent: TWorkspaceEvent);
-    procedure Fail(const AOp, AError, ARecovery: string);
+    procedure Fail(const AOp, AError, ARecovery: string); overload;
+    procedure Fail(const AFailed: TWorktreeOpFailed); overload;
     function RootKind: TRootKind;
   public
     constructor Create(ALifecycle: IWorktreeLifecycle = nil;
@@ -309,6 +348,38 @@ begin
   else
   begin
     T := tlUntrusted;
+    Result := False;
+  end;
+end;
+
+function WorktreeRecoveryToStr(R: TWorktreeRecovery): string;
+begin
+  case R of
+    recNone: Result := 'none';
+    recRetryWithForce: Result := 'retry_with_force';
+    recResolveConflicts: Result := 'resolve_conflicts';
+    recEnableDirty: Result := 'enable_dirty';
+    recCheckPermissions: Result := 'check_permissions';
+    recAttachFirst: Result := 'attach_first';
+    recRegisterLifecycle: Result := 'register_lifecycle';
+    recVerifyRef: Result := 'verify_ref';
+  end;
+end;
+
+function TryStrToWorktreeRecovery(const S: string; out R: TWorktreeRecovery): Boolean;
+begin
+  Result := True;
+  if S = 'none' then R := recNone
+  else if S = 'retry_with_force' then R := recRetryWithForce
+  else if S = 'resolve_conflicts' then R := recResolveConflicts
+  else if S = 'enable_dirty' then R := recEnableDirty
+  else if S = 'check_permissions' then R := recCheckPermissions
+  else if S = 'attach_first' then R := recAttachFirst
+  else if S = 'register_lifecycle' then R := recRegisterLifecycle
+  else if S = 'verify_ref' then R := recVerifyRef
+  else
+  begin
+    R := recNone;
     Result := False;
   end;
 end;
@@ -537,9 +608,37 @@ begin
   FEvents[N] := AEvent;
 end;
 
+{ TWorktreeOpFailed }
+
+function TWorktreeOpFailed.Format: string;
+var
+  I: Integer;
+begin
+  Result := Op + ' failed: ' + Error;
+  if Recovery <> recNone then
+    Result := Result + ' (recovery: ' + WorktreeRecoveryToStr(Recovery) + ')';
+  if Length(Conflicts) > 0 then
+  begin
+    Result := Result + ' [conflicts:';
+    for I := 0 to High(Conflicts) do
+      Result := Result + ' ' + Conflicts[I].Path + '(' + Conflicts[I].ConflictType + ')';
+    Result := Result + ']';
+  end;
+end;
+
 procedure TWorkspace.Fail(const AOp, AError, ARecovery: string);
 begin
   Emit(MakeWorktreeOpFailedEvent(AOp, AError, ARecovery));
+end;
+
+procedure TWorkspace.Fail(const AFailed: TWorktreeOpFailed);
+var
+  RecStr: string;
+begin
+  RecStr := '';
+  if AFailed.Recovery <> recNone then
+    RecStr := WorktreeRecoveryToStr(AFailed.Recovery);
+  Emit(MakeWorktreeOpFailedEvent(AFailed.Op, AFailed.Error, RecStr));
 end;
 
 function TWorkspace.RootKind: TRootKind;
@@ -554,6 +653,7 @@ function TWorkspace.Dispatch(const ACmd: TWorkspaceCommand): Boolean;
 var
   Ok: Boolean;
   Id, WtPath, BaseRef, Err, OldRoot: string;
+  Failed: TWorktreeOpFailed;
 begin
   Result := False;
 
@@ -611,7 +711,7 @@ begin
         if FLifecycle <> nil then
         begin
           Ok := FLifecycle.CreateWorktree(ACmd.Name, ACmd.Ref,
-            ACmd.Materializer, Id, WtPath, BaseRef, Err);
+            ACmd.Materializer, Id, WtPath, BaseRef, Failed);
           if Ok then
           begin
             FPendingWtId := Id;
@@ -624,7 +724,7 @@ begin
           else
           begin
             FState := wsBoundMain;
-            Fail('CreateWorktree', Err, 'check ref and materializer');
+            Fail(Failed);
             Exit;
           end;
         end
@@ -668,7 +768,7 @@ begin
         FState := wsApplying;
         if FLifecycle <> nil then
         begin
-          Ok := FLifecycle.Apply(ACmd.ApplyMode, Err);
+          Ok := FLifecycle.Apply(ACmd.ApplyMode, Failed);
           if Ok then
           begin
             { apply completed -> back to bound state }
@@ -679,11 +779,12 @@ begin
             Emit(MakeApplyCompletedEvent);
             Result := True;
           end
-          else if ContainsNoCase(Err, 'conflict') then
+          else if Failed.Recovery = recResolveConflicts then
           begin
             { 冲突 -> NeedsResolve }
             FState := wsNeedsResolve;
             Emit(MakeApplyNeedsResolveEvent);
+            Fail(Failed);
             Exit;
           end
           else
@@ -692,7 +793,7 @@ begin
               FState := wsBoundWorktree
             else
               FState := wsBoundMain;
-            Fail('Apply', Err, 'resolve errors or check worktree state');
+            Fail(Failed);
             Exit;
           end;
         end
@@ -721,7 +822,7 @@ begin
         FState := wsRemoving;
         if FLifecycle <> nil then
         begin
-          Ok := FLifecycle.RemoveWorktree(FActiveWorktree, Err);
+          Ok := FLifecycle.RemoveWorktree(FActiveWorktree, Failed);
           if Ok then
           begin
             FState := wsGone;
@@ -735,7 +836,7 @@ begin
           else
           begin
             FState := wsBoundWorktree;
-            Fail('RemoveWorktree', Err, 'check worktree is not locked');
+            Fail(Failed);
             Exit;
           end;
         end
@@ -761,7 +862,7 @@ begin
             begin
               { 中止 + 清理半成品（D16：不杀 Agent） }
               if (FLifecycle <> nil) and (FPendingWtId <> '') then
-                FLifecycle.RemoveWorktree(FPendingWtId, Err);
+                FLifecycle.RemoveWorktree(FPendingWtId, Failed);
               FPendingWtId := '';
               FPendingWtPath := '';
               FPendingWtBaseRef := '';

@@ -56,12 +56,36 @@ end;
 6. **L1+L2 同为 Phase4 必达**（D26）
 7. isolation 默认 none；create 时可选 worktree 隔离；Subagent 默认 none
 8. 托管 `.code888/worktrees/<id>/`（D14）；materializer 默认 auto，linked 优先
-9. 任何改动前必须先读此 CONTRACT
+9. **路径遍历/symlink 逃逸防护（S1）**：所有路径必须校验在托管目录内
+10. **跨进程 advisory lock（S2）**：Create/Remove 操作前获取 `.code888/worktrees/.lock`
+11. **结构化错误（S3）**：lifecycle 方法返回 TWorktreeOpFailed（含 recovery 枚举 + conflict[]）
+12. **Remove 三级降级（S5）**：libgit2 prune → 强制删 → git CLI --force
+13. **碰撞解析（S6）**：超阈值用 name-<uuid8>；lock 内 double-check
+14. 任何改动前必须先读此 CONTRACT
 
 ## 5. 错误契约
 
-- `WorktreeOpFailed` 必须包含操作名和恢复建议
-- 冲突时进入 `NeedsResolve` 状态
+- `WorktreeOpFailed` 必须包含操作名、错误描述、恢复建议枚举（S3 强化）
+- 冲突时填充 `Conflicts[]`（TFileConflict[]）并进入 `NeedsResolve` 状态
+- 恢复建议枚举 `TWorktreeRecovery`：recNone/recRetryWithForce/recResolveConflicts/
+  recEnableDirty/recCheckPermissions/recAttachFirst/recRegisterLifecycle/recVerifyRef
+- 父编排层可直接根据 recovery 枚举驱动交互工作流（三仓对照超越点）
+
+## 5a. 安全与并发契约（S1/S2 强化）
+
+- **路径遍历防护（S1）**：所有 worktree 路径必须通过 `IsPathInManagedBase` 校验，
+  解析后路径仍须位于 `.code888/worktrees/` 内。对照 opencode FSUtil.contains / grok dunce::canonicalize
+- **symlink 逃逸防护（S1）**：托管目录内 symlink 指向外部 = 拒绝
+- **跨进程 advisory lock（S2）**：CreateWorktree/RemoveWorktree 在操作前获取
+  `.code888/worktrees/.lock` 独占锁（flock LOCK_EX）。
+  三仓全缺：codex 无 worktree；opencode 仅进程内 KeyedMutex；grok 明确注释 NOT cross-process
+
+## 5b. Remove 降级与碰撞解析（S5/S6 强化）
+
+- **Remove 三级降级（S5）**：libgit2 prune → 强制删目录（RemoveAll）→ git CLI --force 兜底
+  capture-first 顺序：先删文件再 prune 元数据。对照 opencode git worktree remove --force / grok btrfs delete + fallback
+- **碰撞解析（S6）**：name→name-2→...→name-20→name-<uuid8>（超阈值随机后缀）
+  在 lock 内 double-check。对照 grok resolve_label_collision + auto_label fallback
 
 ## 6. 开发契约
 

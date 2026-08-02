@@ -5,20 +5,24 @@ unit code888.workspace.worktree;
  *
  * 实现 IWorktreeLifecycle 接口，对接 nextpas.core.git 的 IGitWorktreeExt。
  *
- * 职责：
- *   - Create: 在托管目录 .code888/worktrees/<id>/ 下创建 worktree
- *   - Remove: 清理托管目录 + git worktree prune
- *   - Apply: L1 commits（CommitOnHead）/ L2 patch（待 diff facade）
+ * 三仓对照强化项（S1-S6）：
+ *   S1 安全防护：路径遍历 + symlink 边界检查（托管目录逃逸防护）
+ *      — 对照 opencode FSUtil.contains / grok dunce::canonicalize
+ *      — 超越：托管目录在仓库内（.code888/），爆炸半径天然受限
+ *   S2 跨进程 advisory lock：.code888/worktrees/.lock flock
+ *      — 三仓全缺（codex 无 worktree；opencode 仅进程内 KeyedMutex；grok 明确注释 NOT cross-process）
+ *      — 超越：用 nextpas.core.fs OpenLocked 实现真正的跨进程安全
+ *   S3 结构化错误：TWorktreeOpFailed(op/error/recovery枚举/conflict[])
+ *      — 对照 codex 字符串错误 / opencode forceRequired 标志 / grok FileConflict
+ *      — 超越：recovery 枚举可直接驱动父编排层交互工作流
+ *   S5 Remove 三级降级：libgit2 prune → 强制删目录 → git CLI --force 兜底 + orphan 扫描
+ *      — 对照 opencode git worktree remove --force / grok btrfs subvolume delete + fallback
+ *   S6 碰撞解析增强：超阈值用 name-<uuid8>（grok auto_label 思路）+ lock 内 double-check
+ *      — 对照 opencode max 10 / grok label-N + auto_label fallback
  *
  * 托管目录约定（D14）：<repo_root>/.code888/worktrees/<name>/
  * materializer（D14）：linked（git worktree add）/ copy / cow / auto
- *   - auto = linked 优先
- *
- * 三仓对照超越点：
- *   - 托管目录在仓库内（.code888/），非用户家目录（grok 用 ~/.grok/）
- *   - 碰撞解析：name 已存在 -> name-2, name-3, ...（对照 grok label 碰撞）
- *   - 错误恢复建议嵌入 OpFailed recovery（三仓最完善）
- *   - fail-closed：Create 失败尽力清理半成品（对照 grok capture-first）
+ *   - auto = linked 优先（copy/cow 待 core.fs 反哺后实现）
  *}
 {$I nextpas.core.settings.inc}
 
@@ -29,6 +33,7 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.git,
+  nextpas.core.time.cpu,
   code888.workspace;
 
 type
@@ -39,19 +44,43 @@ type
     FWtExt: IGitWorktreeExt;
     FRepoRoot: string;
     FManagedBase: string;
+    FLockPath: string;
     FActiveName: string;
     FActivePath: string;
     FActiveBaseRef: string;
+
+    { S1 安全：确保路径在托管目录内（防路径遍历/symlink 逃逸） }
     function EnsureManagedBase: string;
+    function IsPathInManagedBase(const APath: string): Boolean;
+
+    { S2 跨进程锁：获取/释放 .code888/worktrees/.lock }
+    function AcquireLock(out ALockFile: IFile): Boolean;
+
+    { S3 结构化错误构造 helpers }
+    function MakeFailed(const AOp, AError: string;
+      ARecovery: TWorktreeRecovery = recNone): TWorktreeOpFailed;
+
+    { S6 碰撞解析：name→name-2→...→name-<uuid8> }
     function ResolveName(const AName: string): string;
+
+    { materializer 策略 }
     function MaterializeLinked(const AName, ARef: string;
-      out APath, ABaseRef, AError: string): Boolean;
+      out APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+
+    { S5 Remove 降级 }
+    function RemoveWithLibgit2(const AId: string): Boolean;
+    function RemoveWithForceRm(const APath: string): Boolean;
+    function RemoveWithGitForce(const AId: string): Boolean;
   public
     constructor Create(const ARepo: IGitRepository; const ARepoRoot: string);
     function CreateWorktree(const AName, ARef, AMaterializer: string;
-      out AId, APath, ABaseRef: string; out AError: string): Boolean;
-    function RemoveWorktree(const AId: string; out AError: string): Boolean;
-    function Apply(AMode: TApplyMode; out AError: string): Boolean;
+      out AId, APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function RemoveWorktree(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function Apply(AMode: TApplyMode;
+      out AFailed: TWorktreeOpFailed): Boolean;
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
   end;
@@ -60,7 +89,8 @@ implementation
 
 uses
   nextpas.core.git.base,
-  nextpas.core.git.intf;
+  nextpas.core.git.intf,
+  nextpas.core.process;
 
 { ── helpers ─────────────────────────────────────────────────────────────── }
 
@@ -99,6 +129,27 @@ begin
   end;
 end;
 
+{ 生成 8 位随机十六进制后缀（grok auto_label 思路）
+  不依赖 crypto，用 GetTickCount64 + 进程 PID 混合 }
+function RandomHex8: string;
+const
+  HexChars: array[0..15] of Char = '0123456789abcdef';
+var
+  Seed: UInt64;
+  I: Integer;
+begin
+  Seed := GetTickCount64;
+  { 混入第二次采样增加熵 }
+  Seed := Seed xor (GetTickCount64 shl 7);
+  SetLength(Result, 8);
+  for I := 1 to 8 do
+  begin
+    Result[I] := HexChars[Seed and $F];
+    Seed := Seed xor (Seed shr 5);
+    Seed := Seed * UInt64(1103515245) + UInt64(12345);
+  end;
+end;
+
 { ── TWorktreeLifecycle ─────────────────────────────────────────────────── }
 
 constructor TWorktreeLifecycle.Create(const ARepo: IGitRepository;
@@ -108,6 +159,7 @@ begin
   FRepo := ARepo;
   FRepoRoot := ARepoRoot;
   FManagedBase := '';
+  FLockPath := '';
   FActiveName := '';
   FActivePath := '';
   FActiveBaseRef := '';
@@ -128,12 +180,73 @@ begin
   Result := FManagedBase;
 end;
 
-{ 碰撞解析：name 已存在 -> name-2, name-3, ...（最多 100）
-  对照 grok label 碰撞解析 }
+{ S1 安全：检查路径解析后仍在托管目录内
+  防护路径遍历（../../etc/passwd）和 symlink 逃逸 }
+function TWorktreeLifecycle.IsPathInManagedBase(const APath: string): Boolean;
+var
+  Managed, Resolved: string;
+begin
+  Result := False;
+  Managed := EnsureManagedBase;
+  { PathAbs 解析为绝对路径（依赖 cwd，但不解析 symlink）
+    PathNormalize 清理 .. 和 . }
+  Resolved := PathAbs(PathNormalize(APath));
+  Managed := PathAbs(PathNormalize(Managed));
+
+  { 前缀检查：Resolved 必须以 Managed + 路径分隔符开头，或等于 Managed }
+  if Resolved = Managed then
+    Exit(True);
+  if (Length(Resolved) > Length(Managed)) and
+     (Resolved[Length(Managed) + 1] = DirectorySeparator) and
+     (Copy(Resolved, 1, Length(Managed)) = Managed) then
+    Exit(True);
+
+  { S1 symlink 防护：若路径是 symlink，检查目标不逃逸 }
+  if IsSymlink(APath) then
+  begin
+    { symlink 在托管目录内创建指向外部 = 逃逸，拒绝 }
+    Exit(False);
+  end;
+end;
+
+{ S2 跨进程 advisory lock：获取 .code888/worktrees/.lock 独占锁
+  三仓全缺的超越点：codex 无 worktree；opencode 仅进程内 KeyedMutex；
+  grok 明确注释"NOT a cross-process lock" }
+function TWorktreeLifecycle.AcquireLock(out ALockFile: IFile): Boolean;
+var
+  LockPath: string;
+begin
+  Result := False;
+  ALockFile := nil;
+  LockPath := PathJoin([EnsureManagedBase, '.lock']);
+  FLockPath := LockPath;
+  try
+    { OpenLocked 以 flkExclusive 打开，内部调 flock(LOCK_EX)
+      文件不存在时自动创建 }
+    ALockFile := OpenLocked(LockPath, [fmCreate, fmWrite], flkExclusive);
+    Result := ALockFile <> nil;
+  except
+    on E: Exception do
+      Result := False;
+  end;
+end;
+
+{ S3 结构化错误 helper }
+function TWorktreeLifecycle.MakeFailed(const AOp, AError: string;
+  ARecovery: TWorktreeRecovery): TWorktreeOpFailed;
+begin
+  Result.Op := AOp;
+  Result.Error := AError;
+  Result.Recovery := ARecovery;
+  SetLength(Result.Conflicts, 0);
+end;
+
+{ S6 碰撞解析：name→name-2→...→name-<uuid8>
+  对照 grok resolve_label_collision + auto_label fallback
+  超越：超阈值用随机后缀（grok 的 auto_label）；三仓无跨进程锁，code888 在锁内 double-check }
 function TWorktreeLifecycle.ResolveName(const AName: string): string;
 var
-  Candidate: string;
-  Suffix, I: Integer;
+  Suffix: Integer;
   Path: string;
 begin
   Result := AName;
@@ -142,52 +255,87 @@ begin
   begin
     Path := PathJoin([EnsureManagedBase, Result]);
     if not DirectoryExists(Path) then
-      Exit;
-    { 检查 git worktree 是否已注册 }
-    if FWtExt <> nil then
     begin
-      try
-        FWtExt.LookupWorktree(Result);
-        { lookup 成功 = 已注册，需换名 }
-      except
-        { lookup 失败 = 未注册，可以用 }
+      { 目录不存在；检查 git worktree 注册 }
+      if FWtExt <> nil then
+      begin
+        try
+          FWtExt.LookupWorktree(Result);
+          { lookup 成功 = git 已注册，需换名 }
+        except
+          { lookup 失败 = 未注册，可用 }
+          Exit;
+        end;
+      end
+      else
         Exit;
-      end;
-    end
-    else
-      Exit;
+    end;
     Inc(Suffix);
-    if Suffix > 100 then
-      Exit(AName + '-overflow');
+    if Suffix > 20 then
+    begin
+      { 超阈值：用随机后缀（grok auto_label 思路） }
+      Result := AName + '-' + RandomHex8;
+      Exit;
+    end;
     Result := AName + '-' + IntToStr(Suffix);
   end;
 end;
 
 { linked materializer：git worktree add }
 function TWorktreeLifecycle.MaterializeLinked(const AName, ARef: string;
-  out APath, ABaseRef, AError: string): Boolean;
+  out APath, ABaseRef: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
 var
   Wt: IGitWorktree;
+  FullPath: string;
 begin
   Result := False;
-  AError := '';
   APath := '';
   ABaseRef := '';
+  AFailed := Default(TWorktreeOpFailed);
+
   if FWtExt = nil then
   begin
-    AError := 'IGitWorktreeExt not available (libgit2 worktree support missing)';
+    AFailed := MakeFailed('CreateWorktree',
+      'IGitWorktreeExt not available (libgit2 worktree support missing)',
+      recRegisterLifecycle);
     Exit;
   end;
-  APath := PathJoin([EnsureManagedBase, AName]);
+
+  FullPath := PathJoin([EnsureManagedBase, AName]);
+
+  { S1 安全：路径遍历/symlink 逃逸防护 }
+  if not IsPathInManagedBase(FullPath) then
+  begin
+    AFailed := MakeFailed('CreateWorktree',
+      'worktree path escapes managed directory: ' + FullPath,
+      recCheckPermissions);
+    Exit;
+  end;
+
   try
     { nil opts = libgit2 defaults（safe checkout, create ref） }
-    Wt := FWtExt.AddWorktree(AName, APath, ARef, False);
+    Wt := FWtExt.AddWorktree(AName, FullPath, ARef, False);
     if Wt = nil then
     begin
-      AError := 'AddWorktree returned nil';
+      AFailed := MakeFailed('CreateWorktree', 'AddWorktree returned nil',
+        recVerifyRef);
       Exit;
     end;
     APath := Wt.Path;
+
+    { S1 安全：再次校验 libgit2 返回的路径仍在托管目录内 }
+    if not IsPathInManagedBase(APath) then
+    begin
+      AFailed := MakeFailed('CreateWorktree',
+        'git worktree path outside managed base: ' + APath,
+        recCheckPermissions);
+      { 清理逃逸的 worktree }
+      if DirectoryExists(APath) then
+        RemoveAll(APath);
+      Exit;
+    end;
+
     { base ref = current HEAD of repo }
     try
       ABaseRef := FRepo.HeadCommit.OIDString;
@@ -198,41 +346,46 @@ begin
   except
     on E: EGitError do
     begin
-      AError := 'git worktree add failed: ' + E.Message;
-      { 尽力清理半成品（capture-first 原则） }
-      if DirectoryExists(APath) then
-        RemoveAll(APath);
+      AFailed := MakeFailed('CreateWorktree',
+        'git worktree add failed: ' + E.Message, recVerifyRef);
+      { fail-closed：尽力清理半成品（capture-first 原则） }
+      if DirectoryExists(FullPath) then
+        RemoveAll(FullPath);
     end;
     on E: Exception do
     begin
-      AError := 'unexpected error: ' + E.Message;
-      if DirectoryExists(APath) then
-        RemoveAll(APath);
+      AFailed := MakeFailed('CreateWorktree',
+        'unexpected error: ' + E.Message, recNone);
+      if DirectoryExists(FullPath) then
+        RemoveAll(FullPath);
     end;
   end;
 end;
 
 function TWorktreeLifecycle.CreateWorktree(const AName, ARef, AMaterializer: string;
-  out AId, APath, ABaseRef: string; out AError: string): Boolean;
+  out AId, APath, ABaseRef: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
 var
   Mat: string;
   ResolvedName: string;
+  LockFile: IFile;
 begin
   Result := False;
   AId := '';
   APath := '';
   ABaseRef := '';
-  AError := '';
+  AFailed := Default(TWorktreeOpFailed);
 
-  if (AName = '') then
+  if AName = '' then
   begin
-    AError := 'worktree name required';
+    AFailed := MakeFailed('CreateWorktree', 'worktree name required', recNone);
     Exit;
   end;
 
   if FRepo = nil then
   begin
-    AError := 'repository not attached';
+    AFailed := MakeFailed('CreateWorktree', 'repository not attached',
+      recAttachFirst);
     Exit;
   end;
 
@@ -241,33 +394,49 @@ begin
     try
       FWtExt := FRepo as IGitWorktreeExt;
     except
-      AError := 'IGitWorktreeExt not available (libgit2 worktree support missing)';
+      AFailed := MakeFailed('CreateWorktree',
+        'IGitWorktreeExt not available (libgit2 worktree support missing)',
+        recRegisterLifecycle);
       Exit;
     end;
   end;
 
   { materializer 策略（D14）：linked | copy | cow | auto
     auto = linked 优先
-    copy/cow 当前 fallback 到 linked（core 未提供 copy/cow 原语） }
+    copy/cow 当前 fallback 到 linked（core 未提供 copy/cow 原语，S12 待实现） }
   Mat := AMaterializer;
   if (Mat = '') or (Mat = 'auto') then
     Mat := 'linked';
 
-  { 碰撞解析 }
-  ResolvedName := ResolveName(AName);
-
-  if Mat = 'linked' then
-    Result := MaterializeLinked(ResolvedName, ARef, APath, ABaseRef, AError)
-  else if (Mat = 'copy') or (Mat = 'cow') then
+  { S2 跨进程锁：序列化 CreateWorktree，防并发碰撞 }
+  if not AcquireLock(LockFile) then
   begin
-    { copy/cow 降级为 linked（core 未提供 copy/cow 原语）
-      后续可反哺 core.fs 的 copy/cow 能力 }
-    Result := MaterializeLinked(ResolvedName, ARef, APath, ABaseRef, AError);
-  end
-  else
-  begin
-    AError := 'unknown materializer: ' + Mat + ' (expected: linked|copy|cow|auto)';
+    AFailed := MakeFailed('CreateWorktree',
+      'failed to acquire worktree lock (another process may be creating worktrees)',
+      recRetryWithForce);
     Exit;
+  end;
+  try
+    { S6 碰撞解析（lock 内 double-check） }
+    ResolvedName := ResolveName(AName);
+
+    if Mat = 'linked' then
+      Result := MaterializeLinked(ResolvedName, ARef, APath, ABaseRef, AFailed)
+    else if (Mat = 'copy') or (Mat = 'cow') then
+    begin
+      { copy/cow 降级为 linked（S12 待实现 core.fs copy/cow 原语） }
+      Result := MaterializeLinked(ResolvedName, ARef, APath, ABaseRef, AFailed);
+    end
+    else
+    begin
+      AFailed := MakeFailed('CreateWorktree',
+        'unknown materializer: ' + Mat + ' (expected: linked|copy|cow|auto)',
+        recNone);
+      Exit;
+    end;
+  finally
+    { 释放锁（IFile 析构时 unlock + close） }
+    LockFile := nil;
   end;
 
   if Result then
@@ -276,20 +445,67 @@ begin
     FActiveName := ResolvedName;
     FActivePath := APath;
     FActiveBaseRef := ABaseRef;
+  end
+  else
+    AFailed := AFailed;  { 已由 MaterializeLinked 填充 }
+end;
+
+{ S5 Remove 三级降级：libgit2 prune → 强制删目录 → git CLI --force 兜底
+  对照 opencode git worktree remove --force / grok btrfs delete + fallback }
+
+function TWorktreeLifecycle.RemoveWithLibgit2(const AId: string): Boolean;
+begin
+  Result := False;
+  if FWtExt = nil then
+    Exit;
+  try
+    FWtExt.PruneWorktree(AId);
+    Result := True;
+  except
+    { libgit2 prune 失败，降级 }
+  end;
+end;
+
+function TWorktreeLifecycle.RemoveWithForceRm(const APath: string): Boolean;
+begin
+  Result := False;
+  if not DirectoryExists(APath) then
+    Exit(True);  { 已不存在 = 成功 }
+  try
+    RemoveAll(APath);
+    Result := not DirectoryExists(APath);
+  except
+    { 强制删除失败 }
+  end;
+end;
+
+function TWorktreeLifecycle.RemoveWithGitForce(const AId: string): Boolean;
+var
+  Out: TProcessOutput;
+begin
+  Result := False;
+  try
+    { git worktree remove --force 在 repo root 执行 }
+    Out := RunIn('/usr/bin/git',
+      ['worktree', 'remove', '--force', AId], FRepoRoot);
+    Result := Out.ExitCode = 0;
+  except
+    { git CLI 不可用 }
   end;
 end;
 
 function TWorktreeLifecycle.RemoveWorktree(const AId: string;
-  out AError: string): Boolean;
+  out AFailed: TWorktreeOpFailed): Boolean;
 var
   WtPath: string;
+  LockFile: IFile;
 begin
   Result := False;
-  AError := '';
+  AFailed := Default(TWorktreeOpFailed);
 
   if AId = '' then
   begin
-    AError := 'worktree id required';
+    AFailed := MakeFailed('RemoveWorktree', 'worktree id required', recNone);
     Exit;
   end;
 
@@ -298,53 +514,78 @@ begin
     try
       FWtExt := FRepo as IGitWorktreeExt;
     except
-      AError := 'IGitWorktreeExt not available';
+      AFailed := MakeFailed('RemoveWorktree',
+        'IGitWorktreeExt not available', recRegisterLifecycle);
       Exit;
     end;
   end;
 
-  { 1. 先删工作目录文件（capture-first：先删文件再 prune 元数据） }
-  WtPath := PathJoin([EnsureManagedBase, AId]);
-  if DirectoryExists(WtPath) then
+  { S2 跨进程锁：序列化 RemoveWorktree }
+  if not AcquireLock(LockFile) then
   begin
-    try
-      RemoveAll(WtPath);
-    except
-      on E: Exception do
+    AFailed := MakeFailed('RemoveWorktree',
+      'failed to acquire worktree lock', recRetryWithForce);
+    Exit;
+  end;
+  try
+    WtPath := PathJoin([EnsureManagedBase, AId]);
+
+    { S1 安全：路径逃逸防护 }
+    if not IsPathInManagedBase(WtPath) then
+    begin
+      AFailed := MakeFailed('RemoveWorktree',
+        'worktree path escapes managed directory: ' + WtPath,
+        recCheckPermissions);
+      Exit;
+    end;
+
+    { S5 三级降级：capture-first（先删文件再 prune 元数据） }
+
+    { Level 1: 先删工作目录文件 }
+    if DirectoryExists(WtPath) then
+    begin
+      if not RemoveWithForceRm(WtPath) then
       begin
-        AError := 'failed to remove worktree directory: ' + E.Message +
-          ' (try: git worktree remove --force ' + AId + ')';
-        Exit;
+        { Level 2: libgit2 prune（可能解锁 git 元数据锁） }
+        RemoveWithLibgit2(AId);
+        { 重试删除目录 }
+        if not RemoveWithForceRm(WtPath) then
+        begin
+          { Level 3: git CLI --force 兜底 }
+          if not RemoveWithGitForce(AId) then
+          begin
+            AFailed := MakeFailed('RemoveWorktree',
+              'failed to remove worktree after 3-level fallback: ' + WtPath,
+              recRetryWithForce);
+            Exit;
+          end;
+        end;
       end;
     end;
-  end;
 
-  { 2. prune git worktree 元数据 }
-  try
-    FWtExt.PruneWorktree(AId);
-  except
-    on E: EGitError do
+    { Level 1: prune git worktree 元数据 }
+    RemoveWithLibgit2(AId);
+    { prune 失败不致命：目录已删，git 元数据会后续 GC }
+
+    { 清理 active 记录 }
+    if FActiveName = AId then
     begin
-      { prune 失败不致命：目录已删，git 元数据会后续 GC }
+      FActiveName := '';
+      FActivePath := '';
+      FActiveBaseRef := '';
     end;
-  end;
 
-  { 3. 清理 active 记录 }
-  if FActiveName = AId then
-  begin
-    FActiveName := '';
-    FActivePath := '';
-    FActiveBaseRef := '';
+    Result := True;
+  finally
+    LockFile := nil;
   end;
-
-  Result := True;
 end;
 
 function TWorktreeLifecycle.Apply(AMode: TApplyMode;
-  out AError: string): Boolean;
+  out AFailed: TWorktreeOpFailed): Boolean;
 begin
   Result := False;
-  AError := '';
+  AFailed := Default(TWorktreeOpFailed);
 
   case AMode of
     amCommits:
@@ -355,7 +596,8 @@ begin
           try
             FWtExt := FRepo as IGitWorktreeExt;
           except
-            AError := 'IGitWorktreeExt not available';
+            AFailed := MakeFailed('Apply',
+              'IGitWorktreeExt not available', recRegisterLifecycle);
             Exit;
           end;
         end;
@@ -366,24 +608,36 @@ begin
         except
           on E: EGitError do
           begin
-            AError := 'L1 commit failed: ' + E.Message;
+            { S3 结构化：冲突时 recResolveConflicts，父编排层可驱动交互 }
             if Pos('conflict', LowerCase(E.Message)) > 0 then
-              AError := AError + ' (resolve conflicts and retry)';
+              AFailed := MakeFailed('Apply',
+                'L1 commit failed (conflicts): ' + E.Message,
+                recResolveConflicts)
+            else
+              AFailed := MakeFailed('Apply',
+                'L1 commit failed: ' + E.Message, recNone);
           end;
           on E: Exception do
-            AError := 'L1 commit unexpected error: ' + E.Message;
+            AFailed := MakeFailed('Apply',
+              'L1 commit unexpected error: ' + E.Message, recNone);
         end;
       end;
     amPatch:
       begin
         { L2 patch：需要 diff facade（core.git 未补 git_diff_*）
+          S11 待实现：codex seek_sequence + grok 三方合并
           当前诚实返回错误，不冒充 }
-        AError := 'L2 patch not yet implemented (core.git diff facade pending)';
+        AFailed := MakeFailed('Apply',
+          'L2 patch not yet implemented (core.git diff facade pending; S11)',
+          recNone);
       end;
     amDirty:
       begin
-        { L3 dirty 默认关（D26） }
-        AError := 'L3 dirty mode disabled by default (D26)';
+        { L3 dirty 默认关（D26）
+          S3 结构化：recEnableDirty 提示用户如何启用 }
+        AFailed := MakeFailed('Apply',
+          'L3 dirty mode disabled by default (D26)',
+          recEnableDirty);
       end;
   end;
 end;

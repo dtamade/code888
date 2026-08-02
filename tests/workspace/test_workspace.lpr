@@ -34,6 +34,9 @@ type
     CreateError: string;
     RemoveError: string;
     ApplyError: string;
+    CreateRecovery: TWorktreeRecovery;
+    RemoveRecovery: TWorktreeRecovery;
+    ApplyRecovery: TWorktreeRecovery;
     LastCreateName: string;
     LastCreateRef: string;
     LastCreateMat: string;
@@ -41,9 +44,12 @@ type
     LastApplyMode: TApplyMode;
     constructor Create;
     function CreateWorktree(const AName, ARef, AMaterializer: string;
-      out AId, APath, ABaseRef: string; out AError: string): Boolean;
-    function RemoveWorktree(const AId: string; out AError: string): Boolean;
-    function Apply(AMode: TApplyMode; out AError: string): Boolean;
+      out AId, APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function RemoveWorktree(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function Apply(AMode: TApplyMode;
+      out AFailed: TWorktreeOpFailed): Boolean;
   end;
 
 constructor TMockLifecycle.Create;
@@ -58,10 +64,14 @@ begin
   CreateError := '';
   RemoveError := '';
   ApplyError := '';
+  CreateRecovery := recNone;
+  RemoveRecovery := recNone;
+  ApplyRecovery := recNone;
 end;
 
 function TMockLifecycle.CreateWorktree(const AName, ARef, AMaterializer: string;
-  out AId, APath, ABaseRef: string; out AError: string): Boolean;
+  out AId, APath, ABaseRef: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
 begin
   Inc(CreateCallCount);
   LastCreateName := AName;
@@ -70,23 +80,34 @@ begin
   AId := 'wt-mock-1';
   APath := '/tmp/code888/worktrees/wt-mock-1';
   ABaseRef := 'abc123';
-  AError := CreateError;
+  AFailed.Op := 'CreateWorktree';
+  AFailed.Error := CreateError;
+  AFailed.Recovery := CreateRecovery;
+  SetLength(AFailed.Conflicts, 0);
   Result := CreateResult;
 end;
 
-function TMockLifecycle.RemoveWorktree(const AId: string; out AError: string): Boolean;
+function TMockLifecycle.RemoveWorktree(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
 begin
   Inc(RemoveCallCount);
   LastRemoveId := AId;
-  AError := RemoveError;
+  AFailed.Op := 'RemoveWorktree';
+  AFailed.Error := RemoveError;
+  AFailed.Recovery := RemoveRecovery;
+  SetLength(AFailed.Conflicts, 0);
   Result := RemoveResult;
 end;
 
-function TMockLifecycle.Apply(AMode: TApplyMode; out AError: string): Boolean;
+function TMockLifecycle.Apply(AMode: TApplyMode;
+  out AFailed: TWorktreeOpFailed): Boolean;
 begin
   Inc(ApplyCallCount);
   LastApplyMode := AMode;
-  AError := ApplyError;
+  AFailed.Op := 'Apply';
+  AFailed.Error := ApplyError;
+  AFailed.Recovery := ApplyRecovery;
+  SetLength(AFailed.Conflicts, 0);
   Result := ApplyResult;
 end;
 
@@ -626,6 +647,7 @@ begin
   LC := TMockLifecycle.Create;
   LC.ApplyResult := False;
   LC.ApplyError := 'merge conflict in src/main.pas';
+  LC.ApplyRecovery := recResolveConflicts;
   WS := TWorkspace.Create(LC, @MockAttach);
   try
     WS.Dispatch(MakeAttachCommand('/repo'));

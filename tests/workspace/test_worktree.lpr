@@ -62,12 +62,10 @@ begin
   B[0] := Ord('s'); B[1] := Ord('e'); B[2] := Ord('d'); B[3] := Ord('!');
   WriteFile(PathJoin([Result, 'seed.txt']), B);
 
-  { config + stage via CLI git (core index API not exposed) }
   O := RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], Result);
   O := RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], Result);
   O := RunIn('/usr/bin/git', ['add', 'seed.txt'], Result);
 
-  { commit via core API (handles unborn HEAD, uses configured signature) }
   Ext := Repo as IGitWorktreeExt;
   Ext.CommitOnHead('seed', 'code888 Tester', 'code888@example.invalid');
 
@@ -85,11 +83,25 @@ end;
 procedure TestCompileTypes;
 var
   LC: TWorktreeLifecycle;
+  F: TWorktreeOpFailed;
+  C: TFileConflict;
+  R: TWorktreeRecovery;
 begin
-  { 只测类型可编译（传 nil repo，不调用任何方法） }
   LC := TWorktreeLifecycle.Create(nil, '/tmp');
   CheckTrue(LC <> nil, 'lifecycle created');
   LC := nil;
+
+  { S3 结构化错误类型可编译 }
+  F.Op := 'test'; F.Error := 'err'; F.Recovery := recRetryWithForce;
+  SetLength(F.Conflicts, 1);
+  C.Path := 'a.txt'; C.ConflictType := 'modify/modify';
+  F.Conflicts[0] := C;
+  CheckTrue(Length(F.Format) > 0, 'failed format non-empty');
+
+  { recovery 枚举编解码 }
+  CheckEqual('retry_with_force', WorktreeRecoveryToStr(recRetryWithForce), 'recovery str');
+  CheckTrue(TryStrToWorktreeRecovery('resolve_conflicts', R), 'recovery parse');
+  CheckTrue(R = recResolveConflicts, 'recovery value');
 end;
 
 { ── Create + Remove ─────────────────────────────────────────────────────── }
@@ -100,7 +112,8 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
@@ -109,14 +122,12 @@ begin
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
 
-    CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Err),
-      'CreateWorktree succeeds: ' + Err);
+    CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed),
+      'CreateWorktree succeeds: ' + Failed.Error);
     CheckEqual('feat', Id, 'worktree id = name');
     CheckTrue(Length(Path) > 0, 'path non-empty');
     CheckTrue(DirectoryExists(Path), 'worktree dir exists');
     CheckTrue(Length(BaseRef) = 40, 'base ref is 40-char OID');
-
-    { 托管目录约定 }
     CheckTrue(Pos('.code888/worktrees', Path) > 0, 'managed dir path');
   finally
     CleanupRepo(RepoDir);
@@ -129,18 +140,16 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
-
-    { auto materializer -> linked }
-    CheckTrue(LC.CreateWorktree('feat', '', 'auto', Id, Path, BaseRef, Err),
-      'auto materializer works: ' + Err);
+    CheckTrue(LC.CreateWorktree('feat', '', 'auto', Id, Path, BaseRef, Failed),
+      'auto materializer works: ' + Failed.Error);
     CheckEqual('feat', Id, 'id');
   finally
     CleanupRepo(RepoDir);
@@ -153,18 +162,16 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
-
-    { empty materializer -> auto -> linked }
-    CheckTrue(LC.CreateWorktree('feat', '', '', Id, Path, BaseRef, Err),
-      'empty materializer defaults to linked: ' + Err);
+    CheckTrue(LC.CreateWorktree('feat', '', '', Id, Path, BaseRef, Failed),
+      'empty materializer defaults to linked: ' + Failed.Error);
   finally
     CleanupRepo(RepoDir);
   end;
@@ -176,18 +183,16 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
-
-    { copy -> fallback to linked }
-    CheckTrue(LC.CreateWorktree('feat', '', 'copy', Id, Path, BaseRef, Err),
-      'copy materializer falls back to linked: ' + Err);
+    CheckTrue(LC.CreateWorktree('feat', '', 'copy', Id, Path, BaseRef, Failed),
+      'copy materializer falls back to linked: ' + Failed.Error);
   finally
     CleanupRepo(RepoDir);
   end;
@@ -199,18 +204,17 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
-
-    CheckFalse(LC.CreateWorktree('feat', '', 'bogus', Id, Path, BaseRef, Err),
+    CheckFalse(LC.CreateWorktree('feat', '', 'bogus', Id, Path, BaseRef, Failed),
       'unknown materializer fails');
-    CheckTrue(Pos('unknown materializer', Err) > 0, 'error mentions unknown');
+    CheckTrue(Pos('unknown materializer', Failed.Error) > 0, 'error mentions unknown');
   finally
     CleanupRepo(RepoDir);
   end;
@@ -222,18 +226,17 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
-
-    CheckFalse(LC.CreateWorktree('', '', 'linked', Id, Path, BaseRef, Err),
+    CheckFalse(LC.CreateWorktree('', '', 'linked', Id, Path, BaseRef, Failed),
       'empty name fails');
-    CheckTrue(Pos('name required', Err) > 0, 'error mentions name');
+    CheckTrue(Pos('name required', Failed.Error) > 0, 'error mentions name');
   finally
     CleanupRepo(RepoDir);
   end;
@@ -245,24 +248,63 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id1, Id2, Path1, Path2, BaseRef, Err: string;
+  Id1, Id2, Path1, Path2, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
 
-    CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id1, Path1, BaseRef, Err),
-      'first create: ' + Err);
+    CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id1, Path1, BaseRef, Failed),
+      'first create: ' + Failed.Error);
     CheckEqual('feat', Id1, 'first id');
 
-    { 第二次同名 -> 碰撞解析 -> feat-2 }
-    CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id2, Path2, BaseRef, Err),
-      'second create with collision: ' + Err);
+    { S6 碰撞解析 -> feat-2 }
+    CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id2, Path2, BaseRef, Failed),
+      'second create with collision: ' + Failed.Error);
     CheckTrue(Pos('feat-2', Id2) > 0, 'collision resolved to feat-2');
     CheckTrue(Path1 <> Path2, 'paths differ');
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+{ S6 碰撞解析超阈值 -> name-<uuid8> }
+procedure TestCreateCollisionOverflow;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  I: Integer;
+  HasDash: Boolean;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+
+    { 创建 21 个同名 worktree，第 22 个应走 uuid fallback }
+    for I := 1 to 21 do
+    begin
+      if not LC.CreateWorktree('over', '', 'linked', Id, Path, BaseRef, Failed) then
+      begin
+        CheckTrue(False, 'create #' + IntToStr(I) + ' failed: ' + Failed.Error);
+        Exit;
+      end;
+    end;
+    { 第 22 个 -> over-<uuid8> }
+    CheckTrue(LC.CreateWorktree('over', '', 'linked', Id, Path, BaseRef, Failed),
+      'overflow create: ' + Failed.Error);
+    { Id 应为 over-XXXXXXXX 格式（8 hex chars） }
+    HasDash := Pos('over-', Id) > 0;
+    CheckTrue(HasDash, 'overflow id has dash');
+    CheckTrue(Length(Id) >= 13, 'overflow id has uuid suffix (over-XXXXXXXX)');
   finally
     CleanupRepo(RepoDir);
   end;
@@ -274,19 +316,19 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
 
-    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Err);
+    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed);
     CheckTrue(DirectoryExists(Path), 'worktree exists before remove');
 
-    CheckTrue(LC.RemoveWorktree(Id, Err), 'remove succeeds: ' + Err);
+    CheckTrue(LC.RemoveWorktree(Id, Failed), 'remove succeeds: ' + Failed.Error);
     CheckFalse(DirectoryExists(Path), 'worktree dir gone after remove');
     CheckEqual('', LC.ActiveName, 'active cleared');
   finally
@@ -300,17 +342,42 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Err: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
 
-    CheckFalse(LC.RemoveWorktree('', Err), 'empty id fails');
-    CheckTrue(Pos('id required', Err) > 0, 'error mentions id');
+    CheckFalse(LC.RemoveWorktree('', Failed), 'empty id fails');
+    CheckTrue(Pos('id required', Failed.Error) > 0, 'error mentions id');
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+{ S1 安全防护：路径遍历拒绝 }
+procedure TestCreatePathTraversalRejected;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+
+    { 名称含路径遍历组件 }
+    CheckFalse(LC.CreateWorktree('../../etc', '', 'linked', Id, Path, BaseRef, Failed),
+      'path traversal rejected');
+    CheckTrue(Pos('escapes', Failed.Error) > 0, 'error mentions escapes');
+    CheckTrue(Failed.Recovery = recCheckPermissions, 'recovery = check_permissions');
   finally
     CleanupRepo(RepoDir);
   end;
@@ -324,27 +391,24 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
   B: TBytes;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
 
-    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Err);
+    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed);
 
-    { Write a file in worktree + stage it }
     SetLength(B, 5);
     B[0] := Ord('h'); B[1] := Ord('e'); B[2] := Ord('l'); B[3] := Ord('l'); B[4] := Ord('o');
     WriteFile(PathJoin([Path, 'new.txt']), B);
     RunGit(Path, ['add', 'new.txt']);
 
-    CheckTrue(LC.Apply(amCommits, Err), 'L1 apply succeeds: ' + Err);
-
-    { Verify HEAD has a new commit }
+    CheckTrue(LC.Apply(amCommits, Failed), 'L1 apply succeeds: ' + Failed.Error);
     CheckEqual(2, Length(Repo.HeadCommit.OIDString) div 20, 'OID 40 chars');
     CheckEqual('code888 apply (L1 commits)', Repo.HeadCommit.ShortMessage,
       'commit message');
@@ -359,41 +423,43 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
-    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Err);
+    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed);
 
-    CheckFalse(LC.Apply(amPatch, Err), 'L2 patch not implemented');
-    CheckTrue(Pos('not yet implemented', Err) > 0, 'error mentions not implemented');
+    CheckFalse(LC.Apply(amPatch, Failed), 'L2 patch not implemented');
+    CheckTrue(Pos('not yet implemented', Failed.Error) > 0, 'error mentions not implemented');
   finally
     CleanupRepo(RepoDir);
   end;
 end;
 
+{ S3 L3 dirty recovery = recEnableDirty }
 procedure TestApplyL3DirtyDisabled;
 var
   RepoDir: string;
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path, BaseRef, Err: string;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
-    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Err);
+    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed);
 
-    CheckFalse(LC.Apply(amDirty, Err), 'L3 dirty disabled');
-    CheckTrue(Pos('disabled', Err) > 0, 'error mentions disabled');
+    CheckFalse(LC.Apply(amDirty, Failed), 'L3 dirty disabled');
+    CheckTrue(Pos('disabled', Failed.Error) > 0, 'error mentions disabled');
+    CheckTrue(Failed.Recovery = recEnableDirty, 'S3 recovery = enable_dirty');
   finally
     CleanupRepo(RepoDir);
   end;
@@ -413,12 +479,10 @@ var
 begin
   RepoDir := MakeFixtureRepo;
   try
-    Mgr := NewGitManager;
-    Mgr.Initialize;
+    Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
 
-    { Attach: 用 attach handler 打开仓库 }
     WS := TWorkspace.Create(LC, @MockAttach);
     try
       GAttachResult := True;
@@ -426,20 +490,17 @@ begin
       CheckTrue(Ok, 'attach');
       CheckTrue(WS.State = wsBoundMain, 'bound_main');
 
-      { CreateWorktree }
       Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', '', 'linked'));
       CheckTrue(Ok, 'create worktree');
       CheckTrue(WS.State = wsCreatingWT, 'creating_wt');
 
-      { pop Attached event first, then WorktreeReady }
-      WS.PopEvent(E); { attached }
-      WS.PopEvent(E); { worktree ready }
+      WS.PopEvent(E);
+      WS.PopEvent(E);
       Ok := WS.Dispatch(MakeBindWorktreeCommand(E.WorktreeId));
       CheckTrue(Ok, 'bind');
       CheckTrue(WS.State = wsBoundWorktree, 'bound_worktree');
       CheckTrue(Pos('.code888', WS.Root) > 0, 'root in managed dir');
 
-      { Remove }
       Ok := WS.Dispatch(MakeRemoveWorktreeCommand);
       CheckTrue(Ok, 'remove');
       CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
@@ -467,11 +528,13 @@ begin
   T.Test('create unknown materializer', @TestCreateUnknownMaterializer);
   T.Test('create empty name', @TestCreateEmptyName);
   T.Test('create collision resolve', @TestCreateCollisionResolve);
+  T.Test('create collision overflow (S6 uuid)', @TestCreateCollisionOverflow);
   T.Test('remove worktree', @TestRemoveWorktree);
   T.Test('remove empty id', @TestRemoveEmptyId);
+  T.Test('create path traversal rejected (S1)', @TestCreatePathTraversalRejected);
   T.Test('apply L1 commits', @TestApplyL1Commits);
   T.Test('apply L2 patch not impl', @TestApplyL2PatchNotImpl);
-  T.Test('apply L3 dirty disabled', @TestApplyL3DirtyDisabled);
+  T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('workspace integration', @TestWorkspaceIntegration);
   if not T.Run then
     Halt(1);
