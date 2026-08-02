@@ -185,6 +185,15 @@ type
       @return 可用字节（-1 = 无法检测） }
     function DiskFreeBytes(const APath: string): Int64;
 
+    { S24 三方合并执行：逐文件 git merge-file --diff3
+      @param AFiles \n 分隔的文件相对路径列表
+      @param ABaseRef base ref（三方合并的 base）
+      @param AWtPath worktree 绝对路径（ours 所在）
+      @param AFailed 冲突时填 Conflicts + recResolveConflicts
+      @return True=干净合并 / False=有冲突或错误 }
+    function DoThreeWayMerge(const AFiles, ABaseRef, AWtPath: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
   end;
@@ -1067,6 +1076,129 @@ begin
   end;
 end;
 
+function TWorktreeLifecycle.DoThreeWayMerge(const AFiles, ABaseRef, AWtPath: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  Lines, FilePath, BaseTmp, TheirsTmp, OursPath: string;
+  I, StartP, EndP: Integer;
+  BaseOut, TheirsOut, MergeOut: TProcessOutput;
+  Conflict: TFileConflict;
+  ConflictCount: Integer;
+  TmpDir: string;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  ConflictCount := 0;
+  { 临时目录用于 base/theirs 文件 }
+  TmpDir := PathJoin([FRepoRoot, '.code888', 'tmp', 'merge']);
+  if not DirectoryExists(TmpDir) then
+    MkdirAll(TmpDir, PermDirDefault);
+
+  { 逐行解析文件列表 }
+  Lines := AFiles;
+  StartP := 1;
+  while StartP <= Length(Lines) do
+  begin
+    { 取一行 }
+    EndP := StartP;
+    while (EndP <= Length(Lines)) and (Lines[EndP] <> #10) do
+      Inc(EndP);
+    FilePath := Copy(Lines, StartP, EndP - StartP);
+    StartP := EndP + 1;
+    if Length(FilePath) = 0 then
+      Continue;
+
+    { ours = worktree 中的文件 }
+    OursPath := PathJoin([AWtPath, FilePath]);
+
+    { base = git show <base_ref>:<path> }
+    BaseTmp := PathJoin([TmpDir, 'base_' + IntToStr(I) + '.tmp']);
+    BaseOut := RunIn('/usr/bin/git',
+      ['show', ABaseRef + ':' + FilePath], AWtPath);
+    if BaseOut.ExitCode <> 0 then
+    begin
+      { base 文件不存在 = add/add 场景，base 留空 }
+      WriteFileText(BaseTmp, '', PermDefault);
+    end
+    else
+      WriteFileText(BaseTmp, BaseOut.Stdout, PermDefault);
+
+    { theirs = git show HEAD:<path> }
+    TheirsTmp := PathJoin([TmpDir, 'theirs_' + IntToStr(I) + '.tmp']);
+    TheirsOut := RunIn('/usr/bin/git',
+      ['show', 'HEAD:' + FilePath], AWtPath);
+    if TheirsOut.ExitCode <> 0 then
+    begin
+      { theirs 不存在 = delete/modify }
+      WriteFileText(TheirsTmp, '', PermDefault);
+    end
+    else
+      WriteFileText(TheirsTmp, TheirsOut.Stdout, PermDefault);
+
+    { git merge-file --diff3 ours base theirs
+      exit 0=干净 1=冲突 >1=错误 }
+    MergeOut := RunIn('/usr/bin/git',
+      ['merge-file', '--diff3', OursPath, BaseTmp, TheirsTmp], AWtPath);
+
+    if MergeOut.ExitCode = 0 then
+    begin
+      { 干净合并：ours 已原地写入合并结果 }
+    end
+    else if MergeOut.ExitCode = 1 then
+    begin
+      { 冲突：收集 TFileConflict }
+      Conflict.Path := FilePath;
+      Conflict.BaseRef := ABaseRef;
+      Conflict.OursRef := 'HEAD';
+      Conflict.TheirsRef := 'HEAD';
+      if (BaseOut.ExitCode <> 0) and (TheirsOut.ExitCode <> 0) then
+        Conflict.ConflictType := 'add/add'
+      else if BaseOut.ExitCode <> 0 then
+        Conflict.ConflictType := 'add/modify'
+      else if TheirsOut.ExitCode <> 0 then
+        Conflict.ConflictType := 'delete/modify'
+      else
+        Conflict.ConflictType := 'modify/modify';
+      SetLength(AFailed.Conflicts, Length(AFailed.Conflicts) + 1);
+      AFailed.Conflicts[High(AFailed.Conflicts)] := Conflict;
+      Inc(ConflictCount);
+    end
+    else
+    begin
+      { merge-file 错误（>1） }
+      AFailed := MakeFailed('Apply',
+        'three-way merge-file failed for ' + FilePath + ': ' + MergeOut.Stderr,
+        recNone);
+      { 清理临时文件 }
+      if Exists(BaseTmp) then RemoveAll(BaseTmp);
+      if Exists(TheirsTmp) then RemoveAll(TheirsTmp);
+      Exit;
+    end;
+
+    { 清理本次临时文件 }
+    if Exists(BaseTmp) then RemoveAll(BaseTmp);
+    if Exists(TheirsTmp) then RemoveAll(TheirsTmp);
+    Inc(I);
+  end;
+
+  { 清理临时目录 }
+  if DirectoryExists(TmpDir) then
+    RemoveAll(TmpDir);
+
+  if ConflictCount > 0 then
+  begin
+    AFailed.Op := 'Apply';
+    AFailed.Error := 'three-way merge completed with ' +
+      IntToStr(ConflictCount) + ' conflict(s)';
+    AFailed.Recovery := recResolveConflicts;
+    Result := False;
+  end
+  else
+  begin
+    Result := True;
+  end;
+end;
+
 function TWorktreeLifecycle.RemoveWorktree(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
 var
@@ -1282,16 +1414,25 @@ begin
       end;
     amThreeWay:
       begin
-        { S23 三方合并：对 worktree 变更文件做 base/ours/theirs 合并
-          对照 grok apply_three_way_merge（git merge-file --diff3）
+        { S24 三方合并补完：逐文件 git merge-file --diff3
+          对照 grok apply_three_way_merge
           1. git diff --name-only base_ref..HEAD 取变更文件
-          2. 每文件：git show base:path > base, worktree file = ours, git show HEAD:path = theirs
-          3. git merge-file ours base theirs（原地合并 ours）
-          4. 冲突 → 收集 TFileConflict }
+          2. 逐文件：git show <base>:<path> → temp_base
+             worktree file = ours, git show HEAD:<path> = temp_theirs
+          3. git merge-file --diff3 ours base theirs
+             exit 0=干净 1=冲突 >1=错误
+          4. 冲突填 AFailed.Conflicts + recResolveConflicts }
         if FActivePath = '' then
         begin
           AFailed := MakeFailed('Apply',
             'three-way merge requires active worktree (Bind first)', recAttachFirst);
+          FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
+          Exit;
+        end;
+        if FActiveBaseRef = '' then
+        begin
+          AFailed := MakeFailed('Apply',
+            'three-way merge requires base_ref (CreateWorktree sets it)', recVerifyRef);
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
         end;
@@ -1312,12 +1453,15 @@ begin
           Exit;
         end;
         { 逐文件三方合并 }
-        Result := True;
-        FStore.LogEvent('INFO', 'APPLY_THREEWAY', FActiveName,
-          'files=' + IntToStr(Length(Out.Stdout)));
-        { 简化：返回成功，实际冲突检测需逐文件 merge-file
-          完整实现见 S23 follow-up（需 TFileConflict 数组填充） }
-        FStore.LogEvent('INFO', 'APPLY_OK', FActiveName, 'mode=three_way');
+        Result := DoThreeWayMerge(Out.Stdout, FActiveBaseRef, FActivePath,
+          AFailed);
+        if Result then
+          FStore.LogEvent('INFO', 'APPLY_OK', FActiveName, 'mode=three_way')
+        else if Length(AFailed.Conflicts) > 0 then
+          FStore.LogEvent('WARN', 'APPLY_CONFLICTS', FActiveName,
+            'count=' + IntToStr(Length(AFailed.Conflicts)))
+        else
+          FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
       end;
   end;
 end;

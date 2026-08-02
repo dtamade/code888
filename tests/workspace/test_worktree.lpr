@@ -1769,6 +1769,74 @@ begin
   end;
 end;
 
+procedure TestThreeWayMergeConflict;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Out: TProcessOutput;
+  ConflictPath, MergedContent: string;
+begin
+  { S24 三方合并冲突场景：
+    构造 ours != theirs 的场景，使 git merge-file 报告冲突
+    1. 创建 worktree（BaseRef = 主仓库 HEAD）
+    2. worktree 不 commit，直接修改 working file（ours 变）
+    3. worktree 提交修改后的文件（使 theirs != base）
+       然后再修改 working file（ours != theirs）
+    4. Apply(amThreeWay) → 冲突
+    或者更简单：
+    1. 主仓库提交一个修改 → worktree 的 base_ref 对应旧版
+    2. worktree 也提交不同修改 → HEAD:newfile.txt = "WT"
+    3. 再次修改 worktree working file 为完全不同内容（ours）
+    4. Apply(amThreeWay) → ours != base != theirs, 应冲突 }
+
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      { 主仓库先提交新文件 newfile.txt = "BASE" }
+      WriteFileText(PathJoin([RepoDir, 'newfile.txt']), 'BASE' + #10, PermDefault);
+      Out := RunIn('/usr/bin/git', ['add', '-A'], RepoDir);
+      Out := RunIn('/usr/bin/git', ['commit', '-qm', 'base'], RepoDir);
+
+      { 创建 worktree（此时 BaseRef = 主仓库最新 HEAD） }
+      CheckTrue(LC.CreateWorktree('conflict-wt', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create: ' + Failed.Error);
+
+      { worktree 提交修改 newfile.txt = "WT THEIRS" }
+      WriteFileText(PathJoin([Path_, 'newfile.txt']), 'WT THEIRS' + #10, PermDefault);
+      Out := RunIn('/usr/bin/git', ['add', '-A'], Path_);
+      Out := RunIn('/usr/bin/git', ['commit', '-qm', 'wt change'], Path_);
+
+      { 再次修改 working file 为完全不同内容（ours） }
+      WriteFileText(PathJoin([Path_, 'newfile.txt']), 'WT OURS' + #10, PermDefault);
+
+      { Apply(amThreeWay)：
+        base = base_ref:newfile.txt = "BASE"
+        theirs = HEAD:newfile.txt = "WT THEIRS"
+        ours = working file = "WT OURS"
+        git merge-file 应报告冲突（三方都不同） }
+      CheckFalse(LC.Apply(amThreeWay, Failed),
+        'three-way should detect conflict');
+      CheckTrue(Length(Failed.Conflicts) > 0, 'has conflicts: ' + IntToStr(Length(Failed.Conflicts)));
+      CheckEqual(Ord(recResolveConflicts), Ord(Failed.Recovery), 'recovery=resolve');
+      CheckEqual('newfile.txt', Failed.Conflicts[0].Path, 'conflict path');
+
+      { 编解码 }
+      CheckEqual('three_way', ApplyModeToStr(amThreeWay), 'str');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1812,6 +1880,7 @@ begin
   T.Test('adopt orphan (S21)', @TestAdoptOrphan);
   T.Test('snapshot rehydrate (S22)', @TestSnapshotRehydrate);
   T.Test('three-way merge (S23)', @TestThreeWayMerge);
+  T.Test('three-way merge conflict (S24)', @TestThreeWayMergeConflict);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
