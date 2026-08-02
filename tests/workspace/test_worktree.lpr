@@ -1587,6 +1587,39 @@ begin
   end;
 end;
 
+procedure TestEnospcDetection;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  FreeBytes: Int64;
+begin
+  { S20 ENOSPC：IsEnospcError 检测 + DiskFreeBytes 可用 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      { IsEnospcError：匹配常见磁盘满错误 }
+      CheckTrue(LC.IsEnospcError('No space left on device'), 'detect enospc');
+      CheckTrue(LC.IsEnospcError('write failed: ENOSPC'), 'detect enospc lower');
+      CheckTrue(LC.IsEnospcError('Disk full'), 'detect disk full');
+      CheckFalse(LC.IsEnospcError('permission denied'), 'not enospc');
+      CheckFalse(LC.IsEnospcError(''), 'empty not enospc');
+
+      { DiskFreeBytes：应返回正数（测试环境磁盘有空间） }
+      FreeBytes := LC.DiskFreeBytes(RepoDir);
+      CheckTrue(FreeBytes > 0, 'disk has space: ' + IntToStr(FreeBytes));
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1626,6 +1659,7 @@ begin
   T.Test('log symmetry (S17)', @TestLogSymmetry);
   T.Test('refresh on boot (S18)', @TestRefreshOnBoot);
   T.Test('prune stale git (S19)', @TestPruneStaleGit);
+  T.Test('enospc detection (S20)', @TestEnospcDetection);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);

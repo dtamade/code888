@@ -91,9 +91,7 @@ type
     function RemoveWithGitForce(const AId: string): Boolean;
 
     { S19 stale git worktree prune：清理 .git/worktrees/ 悬空元数据
-      对照 grok prune_stale_git_worktrees
-      git worktree prune 扫描并删除指向不存在目录的 worktree 元数据
-      @return 清理的元数据数（-1 = 失败） }
+      对照 grok prune_stale_git_worktrees }
     function PruneStaleGitWorktrees: Integer;
   public
     constructor Create(const ARepo: IGitRepository; const ARepoRoot: string);
@@ -161,6 +159,13 @@ type
       3. git worktree prune 清理悬空元数据（S19 增强）
       @param AResult 对账报告 }
     function RefreshOnBoot(out AResult: TRefreshResult): Boolean;
+
+    { S20 ENOSPC：检测磁盘空间不足错误
+      对照 grok ENOSPC 处理（GC 后重试） }
+    function IsEnospcError(const AMsg: string): Boolean;
+    { S20 ENOSPC：检查目标目录所在磁盘可用空间（字节）
+      @return 可用字节（-1 = 无法检测） }
+    function DiskFreeBytes(const APath: string): Int64;
 
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
@@ -533,16 +538,25 @@ begin
   except
     on E: EGitError do
     begin
-      AFailed := MakeFailed('CreateWorktree',
-        'git worktree add failed: ' + E.Message, recVerifyRef);
+      { S20 ENOSPC：磁盘空间不足 → recNoSpace（GC 后重试） }
+      if IsEnospcError(E.Message) then
+        AFailed := MakeFailed('CreateWorktree',
+          'git worktree add failed (no space): ' + E.Message, recNoSpace)
+      else
+        AFailed := MakeFailed('CreateWorktree',
+          'git worktree add failed: ' + E.Message, recVerifyRef);
       { fail-closed：尽力清理半成品（capture-first 原则） }
       if DirectoryExists(FullPath) then
         RemoveAll(FullPath);
     end;
     on E: Exception do
     begin
-      AFailed := MakeFailed('CreateWorktree',
-        'unexpected error: ' + E.Message, recNone);
+      if IsEnospcError(E.Message) then
+        AFailed := MakeFailed('CreateWorktree',
+          'unexpected error (no space): ' + E.Message, recNoSpace)
+      else
+        AFailed := MakeFailed('CreateWorktree',
+          'unexpected error: ' + E.Message, recNone);
       if DirectoryExists(FullPath) then
         RemoveAll(FullPath);
     end;
@@ -974,6 +988,62 @@ begin
     Result := Count;
   except
     { git CLI 不可用 }
+  end;
+end;
+
+function TWorktreeLifecycle.IsEnospcError(const AMsg: string): Boolean;
+var
+  Lower: string;
+begin
+  { S20 ENOSPC 检测：匹配常见磁盘空间不足错误消息
+    对照 grok ENOSPC 处理 }
+  Lower := LowerCase(AMsg);
+  Result := (Pos('no space left on device', Lower) > 0) or
+            (Pos('enospc', Lower) > 0) or
+            (Pos('disk full', Lower) > 0);
+end;
+
+function TWorktreeLifecycle.DiskFreeBytes(const APath: string): Int64;
+var
+  Out: TProcessOutput;
+  Lines: string;
+  P, StartP, Col, FieldStart: Integer;
+  NumStr: string;
+begin
+  Result := -1;
+  try
+    { df -B1 <path> 输出：Filesystem 1B-blocks Used Available Use% Mounted_on
+      第二行第 4 列 = Available }
+    Out := RunIn('/bin/df', ['-B1', APath], FRepoRoot);
+    if Out.ExitCode <> 0 then
+      Exit;
+    Lines := Out.Stdout;
+    { 找第二行 }
+    P := Pos(#10, Lines);
+    if P = 0 then
+      Exit;
+    StartP := P + 1;
+    P := StartP;
+    { 跳过前导空格 }
+    while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
+    Col := 0;
+    while P <= Length(Lines) do
+    begin
+      Inc(Col);
+      FieldStart := P;
+      while (P <= Length(Lines)) and (Lines[P] <> ' ') and (Lines[P] <> #10) do Inc(P);
+      if Col = 4 then
+      begin
+        NumStr := Copy(Lines, FieldStart, P - FieldStart);
+        Result := StrToInt64Def(NumStr, -1);
+        Exit;
+      end;
+      while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
+      if (P > Length(Lines)) or (Lines[P] = #10) then
+        Exit;
+    end;
+  except
+    { df 不可用 }
   end;
 end;
 

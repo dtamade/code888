@@ -46,7 +46,8 @@ type
     recCheckPermissions,    { 检查 .code888 目录权限 }
     recAttachFirst,         { 未 Attach 就 worktree op }
     recRegisterLifecycle,   { IWorktreeLifecycle 未注入 }
-    recVerifyRef            { 检查 ref 是否存在 }
+    recVerifyRef,           { 检查 ref 是否存在 }
+    recNoSpace              { S20 磁盘空间不足：GC 后重试 }
   );
 
   { ── 文件冲突（L2 patch / 三方合并；对标 grok FileConflict） ────────────── }
@@ -376,6 +377,7 @@ begin
     recAttachFirst: Result := 'attach_first';
     recRegisterLifecycle: Result := 'register_lifecycle';
     recVerifyRef: Result := 'verify_ref';
+    recNoSpace: Result := 'no_space';
   end;
 end;
 
@@ -390,6 +392,7 @@ begin
   else if S = 'attach_first' then R := recAttachFirst
   else if S = 'register_lifecycle' then R := recRegisterLifecycle
   else if S = 'verify_ref' then R := recVerifyRef
+  else if S = 'no_space' then R := recNoSpace
   else
   begin
     R := recNone;
