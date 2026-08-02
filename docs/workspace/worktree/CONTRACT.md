@@ -109,13 +109,19 @@ end;
   对照 grok structured logging (level/event/payload)
   超越：日志在仓库内，自包含
 
-## 5e. 待实现（S11/S12cow/S13 诚实占位）
+## 5e. S11/S12/S13 实现状态
 
-- **L2 patch（S11）**：未实现 — 需反哺 core.git diff facade（codex seek_sequence + grok 三方合并）
+- **L2 patch（S11）**：**已实现** — `git diff <base_ref> HEAD` 生成 patch，存 `.code888/patches/<name>.patch`
+  对照 codex apply_patch（文本 patch 提取/应用）。超越：patch 在仓库内自包含，不依赖家目录
+  用 git CLI（git diff），与 copy/cow/remove 兜底的 git CLI 路径一致
 - **copy materializer（S12）**：**已实现** — `git clone --local`（独立 .git，hardlink 优化）
   对照 grok CreationMode::Standalone。超越：用 git 自带 --local hardlink，无需 core.fs CoW syscall
-- **cow materializer（S12cow）**：未实现 — 需反哺 core.fs btrfs/APFS CoW syscall 原语
-- **subagent worktree 池（S13）**：未实现 — 需改"至多一 active"不变量为池化模型
+- **cow materializer（S12cow）**：**已实现** — core.fs `CloneFile`/`CopyTree`（CoW 优先回退）
+  反哺 nextPas: `platform_fs_clone_file`（Linux FICLONE / macOS clonefile / 回退 copy）
+  对照 btrfs/APFS CoW。超越：跨平台 CoW 抽象，无平台分支
+- **subagent worktree 池（S13）**：**已实现** — `CreateSubagentWorktree` + `ListWorktrees` + `FindWorktree`
+  主 active 机制保留，子代理 worktree 并行存在（WtKind=wkSubagent），GC 按 kind 过期
+  对照 grok WorktreeKind::Subagent。超越：主/子代理分离，主 active 不被子代理抢占
 
 ## 6. 开发契约
 
