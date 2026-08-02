@@ -1261,6 +1261,47 @@ begin
   end;
 end;
 
+procedure TestAutoGcThrottle;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Collected: TWorktreeEntryArray;
+  Store: TWorktreeStore;
+  Stamp: string;
+begin
+  { S15 auto_gc + throttle：第一次触发执行 GC + stamp；未到期第二次跳过
+    对照 grok maybe_auto_gc + META_LAST_AUTO_GC_AT }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 无 worktree，第一次 auto_gc：执行（返回 True），stamp 写入 }
+      CheckTrue(LC.MaybeAutoGc(1, 60000, [], Collected), 'first auto_gc runs');
+      CheckEqual(0, Length(Collected), 'nothing to collect');
+      Stamp := Store.GetMeta('last_auto_gc_at');
+      CheckTrue(Length(Stamp) > 0, 'stamp written');
+
+      { 第二次：throttle 未到期 → 跳过（返回 False） }
+      CheckFalse(LC.MaybeAutoGc(1, 60000, [], Collected), 'second auto_gc throttled');
+
+      { throttle=0 → 总是触发 }
+      CheckTrue(LC.MaybeAutoGc(1, 0, [], Collected), 'throttle=0 always runs');
+    finally
+      Store.Free;
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1293,6 +1334,7 @@ begin
   T.Test('subagent GC by kind (S13)', @TestSubagentGCKind);
   T.Test('GC liveness guard (S14)', @TestGCLivenessGuard);
   T.Test('GC dead pid reclaim (S14)', @TestGCDeadPidReclaim);
+  T.Test('auto_gc throttle (S15)', @TestAutoGcThrottle);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);

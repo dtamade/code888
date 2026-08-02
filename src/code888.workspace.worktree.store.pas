@@ -114,6 +114,12 @@ type
       超越：文件在仓库内，自包含 }
     procedure LogEvent(const ALevel, AEvent, AId, ADetail: string);
 
+    { S15 meta KV：轻量键值持久化（.code888/worktrees.meta.json）
+      用于 auto_gc throttle stamp 等
+      对照 grok WorktreeDb meta 表（schema_version/last_auto_gc_at/last_auto_rebuild_at） }
+    function GetMeta(const AKey: string): string;
+    procedure SetMeta(const AKey: string; const AValue: string);
+
     property StorePath: string read FStorePath;
   end;
 
@@ -601,6 +607,81 @@ begin
   except
     { 日志失败不阻塞主流程 }
   end;
+end;
+
+{ S15 meta KV：轻量键值持久化到 .code888/worktrees.meta.json }
+function TWorktreeStore.GetMeta(const AKey: string): string;
+var
+  MetaPath, Json: string;
+  Doc: IJsonDocument;
+  Root, V: TJsonValue;
+begin
+  Result := '';
+  MetaPath := PathJoin([FRepoRoot, '.code888', 'worktrees.meta.json']);
+  if not Exists(MetaPath) then
+    Exit;
+  try
+    Json := ReadFileText(MetaPath);
+    if not TryJsonParse(Json, Doc) then
+      Exit;
+    Root := Doc.Root;
+    if not Root.IsValid then
+      Exit;
+    V := Root.ObjectGet(AKey);
+    if V.IsValid then
+      Result := V.AsStr.ToString;
+  except
+    { meta 读取失败返回空 }
+  end;
+end;
+
+procedure TWorktreeStore.SetMeta(const AKey: string; const AValue: string);
+var
+  MetaPath, Dir, Json: string;
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+  Bldr: IJsonBuilder;
+  N, I: UInt32;
+  ExistingKey: string;
+  Sv: TStringView;
+begin
+  MetaPath := PathJoin([FRepoRoot, '.code888', 'worktrees.meta.json']);
+  Dir := PathJoin([FRepoRoot, '.code888']);
+  if not DirectoryExists(Dir) then
+    MkdirAll(Dir, PermDirDefault);
+  { 读现有 meta，保留其他 key }
+  Bldr := JsonBuilder(256);
+  Bldr.BeginObject;
+  if Exists(MetaPath) then
+  begin
+    try
+      Json := ReadFileText(MetaPath);
+      if TryJsonParse(Json, Doc) then
+      begin
+        Root := Doc.Root;
+        if Root.IsValid and Root.IsObject then
+        begin
+          N := Root.ObjectLen;
+          for I := 0 to N - 1 do
+          begin
+            Sv := Root.ObjectKeyAt(I);
+            ExistingKey := Sv.ToString;
+            if ExistingKey <> AKey then
+            begin
+              Bldr.Key(ExistingKey);
+              Bldr.Str(Root.ObjectGet(ExistingKey).AsStr.ToString);
+            end;
+          end;
+        end;
+      end;
+    except
+      { 损坏的 meta 文件忽略，重建 }
+    end;
+  end;
+  Bldr.Key(AKey);
+  Bldr.Str(AValue);
+  Bldr.EndObject;
+  WriteFileText(MetaPath, Bldr.ToString, PermDefault);
 end;
 
 end.

@@ -122,6 +122,18 @@ type
       AKinds: array of TWorktreeKind;
       out ACollected: TWorktreeEntryArray): Boolean;
 
+    { S15 auto_gc + 双 throttle：检查 stamp，到期跑 GC + stamp
+      对照 grok maybe_auto_gc + META_LAST_AUTO_GC_AT
+      超越：GC/rebuild 独立 stamp；GC Err 不 stamp；Ok 即使 remove_failed>0 也 stamp
+      @param AMaxAgeMs worktree 过期年龄
+      @param AThrottleMs GC 节流间隔（0 = 总是触发）
+      @param AKinds 过滤 kind（空 = 所有）
+      @param ACollected 返回回收的条目
+      @return True = 执行了 GC（无论是否回收）；False = 未到期或锁失败 }
+    function MaybeAutoGc(AMaxAgeMs: UInt64; AThrottleMs: UInt64;
+      AKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
   end;
@@ -132,7 +144,8 @@ uses
   nextpas.core.git.base,
   nextpas.core.git.intf,
   nextpas.core.process,
-  nextpas.core.text;
+  nextpas.core.text,
+  nextpas.core.text.conv;
 
 { ── helpers ─────────────────────────────────────────────────────────────── }
 
@@ -1223,6 +1236,41 @@ begin
   finally
     LockFile := nil;
   end;
+end;
+
+function TWorktreeLifecycle.MaybeAutoGc(AMaxAgeMs: UInt64; AThrottleMs: UInt64;
+  AKinds: array of TWorktreeKind;
+  out ACollected: TWorktreeEntryArray): Boolean;
+var
+  LastStr: string;
+  Last64, Now64: UInt64;
+begin
+  Result := False;
+  SetLength(ACollected, 0);
+  if FStore = nil then
+    Exit;
+  Now64 := GetTickCount64;
+  { 1. 检查 throttle stamp }
+  if AThrottleMs > 0 then
+  begin
+    LastStr := FStore.GetMeta('last_auto_gc_at');
+    if Length(LastStr) > 0 then
+    begin
+      Last64 := UInt64(StrToInt64Def(LastStr, -1));
+      { 未来 stamp 视为 due（防时钟 skew 永久黑屏，对照 grok is_throttled） }
+      if (Last64 <> UInt64(-1)) and (Last64 <= Now64) and
+         ((Now64 - Last64) < AThrottleMs) then
+        Exit;  { 未到期 }
+    end;
+  end;
+  { 2. 执行 GC }
+  if not CollectGarbage(AMaxAgeMs, AKinds, ACollected) then
+    Exit;  { 锁失败或错误，不 stamp }
+  { 3. stamp（GC Ok 即使 remove_failed>0 也 stamp，对照 grok 部分进度） }
+  FStore.SetMeta('last_auto_gc_at', nextpas.core.text.IntToStr(Int64(Now64)));
+  FStore.LogEvent('INFO', 'AUTO_GC', '',
+    'collected=' + IntToStr(Length(ACollected)) + ' throttle_ms=' + nextpas.core.text.IntToStr(Int64(AThrottleMs)));
+  Result := True;
 end;
 
 end.
