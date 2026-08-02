@@ -109,10 +109,12 @@ end;
   对照 grok structured logging (level/event/payload)
   超越：日志在仓库内，自包含
 
-## 5e. 待实现（S11/S12/S13 诚实占位）
+## 5e. 待实现（S11/S12cow/S13 诚实占位）
 
 - **L2 patch（S11）**：未实现 — 需反哺 core.git diff facade（codex seek_sequence + grok 三方合并）
-- **materializer copy/cow（S12）**：未实现 — 需反哺 core.fs btrfs/APFS CoW 原语
+- **copy materializer（S12）**：**已实现** — `git clone --local`（独立 .git，hardlink 优化）
+  对照 grok CreationMode::Standalone。超越：用 git 自带 --local hardlink，无需 core.fs CoW syscall
+- **cow materializer（S12cow）**：未实现 — 需反哺 core.fs btrfs/APFS CoW syscall 原语
 - **subagent worktree 池（S13）**：未实现 — 需改"至多一 active"不变量为池化模型
 
 ## 6. 开发契约

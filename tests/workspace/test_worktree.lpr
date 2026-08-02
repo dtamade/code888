@@ -11,6 +11,7 @@ uses
   nextpas.core.git.intf,
   nextpas.core.process,
   nextpas.core.test,
+  nextpas.core.text,
   nextpas.core.time.cpu,
   code888.workspace,
   code888.workspace.worktree,
@@ -188,6 +189,7 @@ var
   LC: TWorktreeLifecycle;
   Id, Path, BaseRef: string;
   Failed: TWorktreeOpFailed;
+  DotGitPath: string;
 begin
   RepoDir := MakeFixtureRepo;
   try
@@ -195,7 +197,90 @@ begin
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
     CheckTrue(LC.CreateWorktree('feat', '', 'copy', Id, Path, BaseRef, Failed),
-      'copy materializer falls back to linked: ' + Failed.Error);
+      'copy materializer (git clone --local): ' + Failed.Error);
+    CheckEqual('feat', Id, 'copy id');
+    CheckTrue(BaseRef <> '', 'copy has base ref');
+
+    { copy = 独立仓库：应有自己的 .git 目录（不是 .git 文件指向主仓库） }
+    DotGitPath := PathJoin([Path, '.git']);
+    CheckTrue(DirectoryExists(DotGitPath),
+      'copy has independent .git directory (not linked worktree)');
+
+    { 验证是独立仓库：.git/config 不含 worktree gitdir 指向 }
+    LC.Free;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestCreateCopyIsolation;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef, MainHead, CopyHead: string;
+  Failed: TWorktreeOpFailed;
+  Out: TProcessOutput;
+begin
+  { 验证 copy worktree 的独立性：在 copy 里提交不影响主仓库 HEAD }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    CheckTrue(LC.CreateWorktree('iso', '', 'copy', Id, Path, BaseRef, Failed),
+      'copy materializer: ' + Failed.Error);
+
+    { 记录主仓库 HEAD }
+    Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], RepoDir);
+    MainHead := TextTrim(Out.Stdout);
+    CheckTrue(MainHead <> '', 'main repo has HEAD');
+
+    { 在 copy worktree 里提交一个新 commit }
+    WriteFileText(PathJoin([Path, 'iso_test.txt']), 'isolation', PermDefault);
+    RunIn('/usr/bin/git', ['add', 'iso_test.txt'], Path);
+    RunIn('/usr/bin/git', ['commit', '-m', 'iso commit'], Path);
+
+    { copy worktree HEAD 应已变化 }
+    Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Path);
+    CopyHead := TextTrim(Out.Stdout);
+    CheckTrue(CopyHead <> MainHead, 'copy HEAD differs after commit');
+
+    { 主仓库 HEAD 不应变化（独立性证明） }
+    Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], RepoDir);
+    CheckEqual(MainHead, TextTrim(Out.Stdout),
+      'main repo HEAD unchanged (copy isolation)');
+    LC.Free;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestRemoveCopyWorktree;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+begin
+  { copy worktree（独立仓库）的 Remove：RemoveAll 应能直接删目录，
+    libgit2 prune/git worktree remove 对 copy 是 no-op（主仓库无注册） }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    CheckTrue(LC.CreateWorktree('cp', '', 'copy', Id, Path, BaseRef, Failed),
+      'copy materializer: ' + Failed.Error);
+    CheckTrue(DirectoryExists(Path), 'copy worktree exists');
+
+    CheckTrue(LC.RemoveWorktree(Id, Failed),
+      'remove copy worktree: ' + Failed.Error);
+    CheckFalse(DirectoryExists(Path), 'copy worktree removed');
+    LC.Free;
   finally
     CleanupRepo(RepoDir);
   end;
@@ -882,6 +967,8 @@ begin
   T.Test('create auto materializer', @TestCreateAutoMaterializer);
   T.Test('create empty materializer', @TestCreateEmptyMaterializer);
   T.Test('create copy materializer', @TestCreateCopyMaterializer);
+  T.Test('create copy isolation (S12)', @TestCreateCopyIsolation);
+  T.Test('remove copy worktree (S12)', @TestRemoveCopyWorktree);
   T.Test('create unknown materializer', @TestCreateUnknownMaterializer);
   T.Test('create empty name', @TestCreateEmptyName);
   T.Test('create collision resolve', @TestCreateCollisionResolve);

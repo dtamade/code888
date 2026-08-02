@@ -77,6 +77,9 @@ type
     function MaterializeLinked(const AName, ARef: string;
       out APath, ABaseRef: string;
       out AFailed: TWorktreeOpFailed): Boolean;
+    function MaterializeCopy(const AName, ARef: string;
+      out APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
 
     { S5 Remove 降级 }
     function RemoveWithLibgit2(const AId: string): Boolean;
@@ -112,7 +115,8 @@ implementation
 uses
   nextpas.core.git.base,
   nextpas.core.git.intf,
-  nextpas.core.process;
+  nextpas.core.process,
+  nextpas.core.text;
 
 { ── helpers ─────────────────────────────────────────────────────────────── }
 
@@ -448,6 +452,109 @@ begin
   end;
 end;
 
+{ copy materializer：git clone --local（独立 .git，hardlink 优化）
+  对照 grok CreationMode::Standalone（独立 .git/ 副本，可 rename 提升）
+  超越点：用 git 自带 --local hardlink，无需 core.fs CoW syscall }
+function TWorktreeLifecycle.MaterializeCopy(const AName, ARef: string;
+  out APath, ABaseRef: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  FullPath: string;
+  Out: TProcessOutput;
+begin
+  Result := False;
+  APath := '';
+  ABaseRef := '';
+  AFailed := Default(TWorktreeOpFailed);
+
+  FullPath := PathJoin([EnsureManagedBase, AName]);
+
+  { S1 安全：路径遍历/symlink 逃逸防护 }
+  if not IsPathInManagedBase(FullPath) then
+  begin
+    AFailed := MakeFailed('CreateWorktree',
+      'worktree path escapes managed directory: ' + FullPath,
+      recCheckPermissions);
+    Exit;
+  end;
+
+  { 目标目录不应已存在（git clone 会拒绝） }
+  if DirectoryExists(FullPath) then
+  begin
+    AFailed := MakeFailed('CreateWorktree',
+      'worktree path already exists: ' + FullPath,
+      recRetryWithForce);
+    Exit;
+  end;
+
+  try
+    { git clone --local：同文件系统用 hardlink（零拷贝 loose objects）
+      --no-hardlinks 可强制全复制，但默认 hardlink 已是优化
+      --shared 会用 alternates（共享 object store），不是独立副本，禁用 }
+    Out := RunIn('/usr/bin/git',
+      ['clone', '--local', FRepoRoot, FullPath], FRepoRoot);
+    if Out.ExitCode <> 0 then
+    begin
+      AFailed := MakeFailed('CreateWorktree',
+        'git clone --local failed: ' + Out.Stderr, recVerifyRef);
+      { fail-closed：清理半成品 }
+      if DirectoryExists(FullPath) then
+        RemoveAll(FullPath);
+      Exit;
+    end;
+
+    APath := FullPath;
+
+    { S1 安全：校验路径仍在托管目录内 }
+    if not IsPathInManagedBase(APath) then
+    begin
+      AFailed := MakeFailed('CreateWorktree',
+        'cloned path outside managed base: ' + APath,
+        recCheckPermissions);
+      if DirectoryExists(APath) then
+        RemoveAll(APath);
+      Exit;
+    end;
+
+    { checkout 到指定 ref（如果非空）
+      --local 默认 checkout HEAD，若 ARef 指定则 reset --hard }
+    if (ARef <> '') and (ARef <> 'HEAD') then
+    begin
+      Out := RunIn('/usr/bin/git',
+        ['checkout', ARef], APath);
+      if Out.ExitCode <> 0 then
+      begin
+        AFailed := MakeFailed('CreateWorktree',
+          'git checkout ' + ARef + ' failed: ' + Out.Stderr, recVerifyRef);
+        if DirectoryExists(APath) then
+          RemoveAll(APath);
+        Exit;
+      end;
+    end;
+
+    { base ref = clone 后的 HEAD（用 git CLI 获取，避免重新打开仓库） }
+    try
+      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], APath);
+      if Out.ExitCode = 0 then
+        ABaseRef := TextTrim(Out.Stdout)
+      else
+        ABaseRef := '';
+    except
+      ABaseRef := '';
+    end;
+
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AFailed := MakeFailed('CreateWorktree',
+        'unexpected error: ' + E.Message, recNone);
+      if DirectoryExists(FullPath) then
+        RemoveAll(FullPath);
+    end;
+  end;
+end;
+
 function TWorktreeLifecycle.CreateWorktree(const AName, ARef, AMaterializer: string;
   out AId, APath, ABaseRef: string;
   out AFailed: TWorktreeOpFailed): Boolean;
@@ -493,7 +600,8 @@ begin
 
   { materializer 策略（D14）：linked | copy | cow | auto
     auto = linked 优先
-    copy/cow 当前 fallback 到 linked（core 未提供 copy/cow 原语，S12 待实现） }
+    copy = git clone --local（独立 .git，hardlink 优化）S12 已实现
+    cow  = 降级 linked（需 core.fs btrfs/APFS CoW syscall，S12 占位） }
   Mat := AMaterializer;
   if (Mat = '') or (Mat = 'auto') then
     Mat := 'linked';
@@ -523,9 +631,11 @@ begin
 
     if Mat = 'linked' then
       Result := MaterializeLinked(ResolvedName, ARef, APath, ABaseRef, AFailed)
-    else if (Mat = 'copy') or (Mat = 'cow') then
+    else if Mat = 'copy' then
+      Result := MaterializeCopy(ResolvedName, ARef, APath, ABaseRef, AFailed)
+    else if Mat = 'cow' then
     begin
-      { copy/cow 降级为 linked（S12 待实现 core.fs copy/cow 原语） }
+      { cow 降级为 linked（S12 cow 需 core.fs btrfs/APFS CoW syscall，未实现） }
       Result := MaterializeLinked(ResolvedName, ARef, APath, ABaseRef, AFailed);
     end
     else
