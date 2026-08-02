@@ -44,7 +44,7 @@ uses
 
 type
   { worktree 种类（对标 grok WorktreeKind） }
-  TWorktreeKind = (wkUnknown, wkMain, wkSubagent, wkFork);
+  TWorktreeKind = (wkUnknown, wkMain, wkSubagent, wkFork, wkManual);
 
   { worktree 注册表条目 }
   TWorktreeEntry = record
@@ -58,6 +58,16 @@ type
     CreatorPid: Int32;  { S14 liveness guard：创建进程 PID（0=未知） }
   end;
   TWorktreeEntryArray = array of TWorktreeEntry;
+
+  { S16 per-kind TTL：每个 kind 独立 max age
+    对照 grok max_age_by_kind: BTreeMap<WorktreeKind, Option<i64>>
+    NeverExpire=True 对应 grok None（永不过期，如 Manual） }
+  TKindMaxAge = record
+    Kind: TWorktreeKind;
+    MaxAgeMs: UInt64;
+    NeverExpire: Boolean;
+  end;
+  TKindMaxAgeArray = array of TKindMaxAge;
 
   { worktree 注册表持久化（S4）
     对照 grok worktrees.db / opencode project-directories }
@@ -141,6 +151,7 @@ begin
     wkMain: Result := 'main';
     wkSubagent: Result := 'subagent';
     wkFork: Result := 'fork';
+    wkManual: Result := 'manual';
   end;
 end;
 
@@ -151,6 +162,7 @@ begin
   else if S = 'main' then K := wkMain
   else if S = 'subagent' then K := wkSubagent
   else if S = 'fork' then K := wkFork
+  else if S = 'manual' then K := wkManual
   else
   begin
     K := wkUnknown;

@@ -122,6 +122,19 @@ type
       AKinds: array of TWorktreeKind;
       out ACollected: TWorktreeEntryArray): Boolean;
 
+    { S16 per-kind TTL：按 kind 独立 max age 过期
+      对照 grok gc_worktrees + max_age_by_kind + skip_kinds
+      effective_max_age：skipKinds > maxAgeByKind[kind] > ADefaultMaxAgeMs
+      NeverExpire=True 的 kind 永不回收（如 wkManual）
+      @param ADefaultMaxAgeMs 默认 max age（kind 未在 maxAgeByKind 中）
+      @param AMaxAgeByKind 每 kind 独立 max age
+      @param ASkipKinds 跳过的 kind（优先级最高）
+      @param ACollected 返回回收的条目 }
+    function CollectGarbageEx(ADefaultMaxAgeMs: UInt64;
+      const AMaxAgeByKind: TKindMaxAgeArray;
+      ASkipKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+
     { S15 auto_gc + 双 throttle：检查 stamp，到期跑 GC + stamp
       对照 grok maybe_auto_gc + META_LAST_AUTO_GC_AT
       超越：GC/rebuild 独立 stamp；GC Err 不 stamp；Ok 即使 remove_failed>0 也 stamp
@@ -1231,6 +1244,95 @@ begin
         ACollected[High(ACollected)] := Expired[I];
       end;
       { 删除失败的不阻塞后续，也不回滚已删的 }
+    end;
+    Result := True;
+  finally
+    LockFile := nil;
+  end;
+end;
+
+function TWorktreeLifecycle.CollectGarbageEx(ADefaultMaxAgeMs: UInt64;
+  const AMaxAgeByKind: TKindMaxAgeArray;
+  ASkipKinds: array of TWorktreeKind;
+  out ACollected: TWorktreeEntryArray): Boolean;
+var
+  All, Expired: TWorktreeEntryArray;
+  Failed: TWorktreeOpFailed;
+  I, K: Integer;
+  LockFile: IFile;
+  Now64: UInt64;
+  EffectiveAge: UInt64;
+  NeverExpire, Skip, Guarded: Boolean;
+begin
+  Result := False;
+  SetLength(ACollected, 0);
+  if not AcquireLock(LockFile) then
+    Exit;
+  try
+    All := FStore.List;
+    Now64 := GetTickCount64;
+    SetLength(Expired, 0);
+    for I := 0 to High(All) do
+    begin
+      { 1. skip_kinds 检查（最高优先级） }
+      Skip := False;
+      for K := 0 to High(ASkipKinds) do
+        if All[I].WtKind = ASkipKinds[K] then
+        begin
+          Skip := True;
+          Break;
+        end;
+      if Skip then
+        Continue;
+      { 2. effective_max_age：maxAgeByKind[kind] > default }
+      NeverExpire := False;
+      EffectiveAge := ADefaultMaxAgeMs;
+      for K := 0 to High(AMaxAgeByKind) do
+        if AMaxAgeByKind[K].Kind = All[I].WtKind then
+        begin
+          if AMaxAgeByKind[K].NeverExpire then
+            NeverExpire := True
+          else
+            EffectiveAge := AMaxAgeByKind[K].MaxAgeMs;
+          Break;
+        end;
+      if NeverExpire then
+        Continue;  { 永不过期（如 wkManual） }
+      { 3. 过期判断 }
+      if (Now64 - All[I].LastAccessedAt) > EffectiveAge then
+      begin
+        SetLength(Expired, Length(Expired) + 1);
+        Expired[High(Expired)] := All[I];
+      end;
+    end;
+    { 4. liveness guard（复用 S14 逻辑） }
+    I := 0;
+    while I <= High(Expired) do
+    begin
+      Guarded := False;
+      if Expired[I].CreatorPid > 0 then
+        if IsProcessAlive(Expired[I].CreatorPid) then
+          Guarded := True;
+      if not Guarded then
+        if IsWorktreeInUse(Expired[I].Path) then
+          Guarded := True;
+      if Guarded then
+      begin
+        if I < High(Expired) then
+          Move(Expired[I + 1], Expired[I], (Length(Expired) - I - 1) * SizeOf(TWorktreeEntry));
+        SetLength(Expired, Length(Expired) - 1);
+      end
+      else
+        Inc(I);
+    end;
+    { 5. 逐个 RemoveWorktree }
+    for I := 0 to High(Expired) do
+    begin
+      if RemoveWorktree(Expired[I].Id, Failed) then
+      begin
+        SetLength(ACollected, Length(ACollected) + 1);
+        ACollected[High(ACollected)] := Expired[I];
+      end;
     end;
     Result := True;
   finally

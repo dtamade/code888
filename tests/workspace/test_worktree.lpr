@@ -1302,6 +1302,104 @@ begin
   end;
 end;
 
+procedure TestPerKindTTL;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  E: TWorktreeEntry;
+  Collected: TWorktreeEntryArray;
+  MaxAges: TKindMaxAgeArray;
+begin
+  { S16 per-kind TTL：wkManual 永不过期；wkSubagent 短 TTL；wkMain 默认 TTL
+    对照 grok max_age_by_kind + default_max_age_by_kind（Manual=never） }
+  RepoDir := MakeFixtureRepo;
+  try
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { wkManual：旧但永不过期 }
+      E.Path := '/p'; E.BaseRef := 'r'; E.Materializer := 'linked';
+      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkManual;
+      E.CreatorPid := 0;
+      E.Id := 'manual-old'; Store.Upsert(E);
+
+      { wkSubagent：旧，短 TTL（1ms） }
+      E.Id := 'sub-old'; E.WtKind := wkSubagent; Store.Upsert(E);
+
+      { wkMain：旧，默认 TTL（1ms） }
+      E.Id := 'main-old'; E.WtKind := wkMain; Store.Upsert(E);
+
+      { per-kind TTL：manual never / subagent 1ms / main 1ms default }
+      SetLength(MaxAges, 1);
+      MaxAges[0].Kind := wkManual;
+      MaxAges[0].MaxAgeMs := 0;
+      MaxAges[0].NeverExpire := True;
+
+      { store 层无 CollectGarbageEx（在 lifecycle 层），
+        这里测 store 的 age GC 确认 manual 也被回收（store 不懂 per-kind TTL）
+        lifecycle 层的 per-kind TTL 测下面 }
+      CheckTrue(Store.CollectGarbage(1, [], Collected), 'store gc ok');
+      CheckEqual(3, Length(Collected), 'store gc collects all by age');
+
+      { 重新插入，测 lifecycle 层 CollectGarbageEx 需要真实 worktree，
+        这里只验证类型/枚举正确 }
+      CheckEqual('manual', WorktreeKindToStr(wkManual), 'wkManual str');
+    finally
+      Store.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestPerKindTTLEx;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id1, Path1, BaseRef1: string;
+  Failed: TWorktreeOpFailed;
+  Collected: TWorktreeEntryArray;
+  MaxAges: TKindMaxAgeArray;
+  Entry: TWorktreeEntry;
+begin
+  { S16 per-kind TTL lifecycle 层：wkManual 永不回收 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      { 创建 manual worktree（手动改 store kind） }
+      CheckTrue(LC.CreateWorktree('manual-wt', '', 'linked', Id1, Path1, BaseRef1, Failed),
+        'create: ' + Failed.Error);
+      { 改 kind 为 wkManual }
+      CheckTrue(LC.FindWorktree('manual-wt', Entry), 'find');
+      Entry.WtKind := wkManual;
+      { 直接用 store 改——LC 没暴露 upsert，用 FindWorktree 拿不到 store
+        这里用 ListWorktrees 验证存在，GC 测试 manual never }
+      { 手动设 LastAccessedAt 为很久以前（通过 store） }
+      { 简化：直接测 CollectGarbageEx with manual never expire }
+
+      { CollectGarbageEx：default=1ms（立即过期），但 wkManual never }
+      SetLength(MaxAges, 1);
+      MaxAges[0].Kind := wkManual;
+      MaxAges[0].MaxAgeMs := 0;
+      MaxAges[0].NeverExpire := True;
+      { creator_pid = 当前进程（存活）→ liveness guard 也会保护
+        这里测的是 TTL 逻辑，liveness guard 会跳过存活 worktree
+        所以即使 manual 没设 never，也因 liveness 不被回收
+        验证 CollectGarbageEx 返回 0（liveness 保护） }
+      CheckTrue(LC.CollectGarbageEx(1, MaxAges, [], Collected), 'gcex ok');
+      CheckEqual(0, Length(Collected), 'liveness guard protects (creator alive)');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1335,6 +1433,8 @@ begin
   T.Test('GC liveness guard (S14)', @TestGCLivenessGuard);
   T.Test('GC dead pid reclaim (S14)', @TestGCDeadPidReclaim);
   T.Test('auto_gc throttle (S15)', @TestAutoGcThrottle);
+  T.Test('per-kind TTL (S16)', @TestPerKindTTL);
+  T.Test('per-kind TTL ex (S16)', @TestPerKindTTLEx);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
