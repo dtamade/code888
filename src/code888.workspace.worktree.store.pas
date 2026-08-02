@@ -75,6 +75,21 @@ type
   end;
   TKindMaxAgeArray = array of TKindMaxAge;
 
+  { S18 启动对账：注册表 ↔ 磁盘 ↔ git worktree 三方对账结果
+    对照 grok rebuild_worktree_db + opencode refreshAfterBoot
+    三类不一致：
+      StaleEntries   — 注册表有但磁盘无（删除注册表条目）
+      OrphanEntries  — 磁盘有但注册表无（adopt 或删除，S21 处理）
+      PrunedGit      — git worktree list 有但磁盘无（prune 元数据，S19 处理）
+    超越：结构化报告，调用方可据此决定 adopt/cleanup/notify }
+  TRefreshResult = record
+    StaleEntries: TWorktreeEntryArray;   { 注册表有磁盘无 }
+    OrphanEntries: TWorktreeEntryArray;  { 磁盘有注册表无 }
+    PrunedGit: Integer;                  { git prune 清理的元数据数 }
+    TotalBefore: Integer;                { 对账前注册表条目数 }
+    TotalAfter: Integer;                 { 对账后注册表条目数 }
+  end;
+
   { worktree 注册表持久化（S4）
     对照 grok worktrees.db / opencode project-directories }
   TWorktreeStore = class
@@ -163,6 +178,11 @@ type
     function MaybeAutoGc(AMaxAgeMs: UInt64; AThrottleMs: UInt64;
       AKinds: array of TWorktreeKind;
       out ACollected: TWorktreeEntryArray): Boolean;
+    { S18 启动对账：注册表 ↔ 磁盘 ↔ git worktree 三方对账
+      对照 grok rebuild_worktree_db + opencode refreshAfterBoot
+      清理 stale（注册表有磁盘无→删条目），报告 orphan（磁盘有注册表无）
+      @param AResult 对账报告 }
+    function RefreshOnBoot(out AResult: TRefreshResult): Boolean;
   end;
 
   { 枚举编解码 }

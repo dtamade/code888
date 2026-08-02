@@ -148,6 +148,14 @@ type
       AKinds: array of TWorktreeKind;
       out ACollected: TWorktreeEntryArray): Boolean;
 
+    { S18 启动对账：注册表 ↔ 磁盘 ↔ git worktree 三方对账
+      对照 grok rebuild_worktree_db + opencode refreshAfterBoot
+      1. 扫注册表，删 stale（磁盘无的条目）
+      2. 扫磁盘 orphan（注册表无的目录），报告但不删（S21 adopt）
+      3. git worktree prune 清理悬空元数据（S19 增强）
+      @param AResult 对账报告 }
+    function RefreshOnBoot(out AResult: TRefreshResult): Boolean;
+
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
   end;
@@ -1407,6 +1415,63 @@ begin
   FStore.LogEvent('INFO', 'AUTO_GC', '',
     'collected=' + IntToStr(Length(ACollected)) + ' throttle_ms=' + nextpas.core.text.IntToStr(Int64(AThrottleMs)));
   Result := True;
+end;
+
+function TWorktreeLifecycle.RefreshOnBoot(out AResult: TRefreshResult): Boolean;
+var
+  Registered, Kept: TWorktreeEntryArray;
+  Orphans: TWorktreeEntryArray;
+  I, J: Integer;
+  LockFile: IFile;
+  WtPath: string;
+begin
+  Result := False;
+  AResult := Default(TRefreshResult);
+  if FStore = nil then
+    Exit;
+  FStore.LogEvent('INFO', 'REFRESH_START', '', '');
+  if not AcquireLock(LockFile) then
+  begin
+    FStore.LogEvent('ERROR', 'REFRESH_ERROR', '', 'failed to acquire lock');
+    Exit;
+  end;
+  try
+    Registered := FStore.List;
+    AResult.TotalBefore := Length(Registered);
+    SetLength(Kept, Length(Registered));
+    J := 0;
+    { 1. 清理 stale：注册表有但磁盘无 → 删条目 }
+    for I := 0 to High(Registered) do
+    begin
+      WtPath := Registered[I].Path;
+      if (WtPath <> '') and DirectoryExists(WtPath) then
+      begin
+        Kept[J] := Registered[I];
+        Inc(J);
+      end
+      else
+      begin
+        SetLength(AResult.StaleEntries, Length(AResult.StaleEntries) + 1);
+        AResult.StaleEntries[High(AResult.StaleEntries)] := Registered[I];
+      end;
+    end;
+    SetLength(Kept, J);
+    FStore.Save(Kept);
+    { 2. 扫 orphan：磁盘有但注册表无（报告，S21 adopt） }
+    FStore.ScanOrphans(Orphans);
+    AResult.OrphanEntries := Orphans;
+    { 3. git worktree prune 清理悬空元数据（S19 增强，这里先记 0） }
+    AResult.PrunedGit := 0;
+    AResult.TotalAfter := J;
+    FStore.LogEvent('INFO', 'REFRESH_OK', '',
+      'before=' + IntToStr(AResult.TotalBefore) +
+      ' stale=' + IntToStr(Length(AResult.StaleEntries)) +
+      ' orphan=' + IntToStr(Length(AResult.OrphanEntries)) +
+      ' after=' + IntToStr(AResult.TotalAfter));
+    Result := True;
+  finally
+    LockFile := nil;
+  end;
 end;
 
 end.

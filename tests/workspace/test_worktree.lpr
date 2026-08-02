@@ -1485,6 +1485,60 @@ begin
   end;
 end;
 
+procedure TestRefreshOnBoot;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Store: TWorktreeStore;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Res: TRefreshResult;
+  E: TWorktreeEntry;
+begin
+  { S18 启动对账：注册表 ↔ 磁盘对账
+    1. 创建 worktree → 注册表+磁盘一致
+    2. 手动删磁盘目录 → stale
+    3. RefreshOnBoot 清理 stale }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 创建 worktree }
+      CheckTrue(LC.CreateWorktree('boot-wt', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create: ' + Failed.Error);
+      CheckEqual(1, Length(Store.List), '1 registered');
+
+      { 注册一个假条目（磁盘无）→ stale }
+      E.Id := 'ghost'; E.Path := '/nonexistent/path/ghost';
+      E.BaseRef := 'r'; E.Materializer := 'linked';
+      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain;
+      E.CreatorPid := 0;
+      Store.Upsert(E);
+      CheckEqual(2, Length(Store.List), '2 registered (1 real + 1 ghost)');
+
+      { RefreshOnBoot }
+      CheckTrue(LC.RefreshOnBoot(Res), 'refresh ok');
+      CheckEqual(2, Res.TotalBefore, 'before=2');
+      CheckEqual(1, Length(Res.StaleEntries), '1 stale');
+      CheckEqual('ghost', Res.StaleEntries[0].Id, 'stale=ghost');
+      CheckEqual(1, Res.TotalAfter, 'after=1');
+      CheckEqual(1, Length(Store.List), '1 registered after refresh');
+      { 真 worktree 还在 }
+      CheckEqual('boot-wt', Store.List[0].Id, 'real survives');
+    finally
+      Store.Free;
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1522,6 +1576,7 @@ begin
   T.Test('per-kind TTL ex (S16)', @TestPerKindTTLEx);
   T.Test('version validation (S17)', @TestVersionValidation);
   T.Test('log symmetry (S17)', @TestLogSymmetry);
+  T.Test('refresh on boot (S18)', @TestRefreshOnBoot);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
