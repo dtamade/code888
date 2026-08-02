@@ -938,6 +938,50 @@ begin
   end;
 end;
 
+{ ── S8 事件流序列化 ───────────────────────────────────────────────────── }
+
+procedure TestEventSerializeDeserialize;
+var
+  E1, E2: TWorkspaceEvent;
+  S: string;
+begin
+  E1 := Default(TWorkspaceEvent);
+  E1.Kind := wekWorktreeReady;
+  E1.WorktreeId := 'feat';
+  E1.WorktreePath := '/repo/.code888/worktrees/feat';
+  E1.BaseRef := 'abc123';
+  E1.NewRoot := '/repo/.code888/worktrees/feat';
+  E1.RootKind := rkWorktree;
+
+  S := SerializeEvent(E1);
+  CheckTrue(Length(S) > 0, 'serialized non-empty');
+  CheckTrue(Pos('worktree_ready', S) > 0, 'has kind');
+
+  CheckTrue(DeserializeEvent(S, E2), 'deserialized');
+  CheckTrue(E2.Kind = wekWorktreeReady, 'kind roundtrip');
+  CheckEqual('feat', E2.WorktreeId, 'wt_id roundtrip');
+  CheckEqual('abc123', E2.BaseRef, 'base_ref roundtrip');
+  CheckTrue(E2.RootKind = rkWorktree, 'root_kind roundtrip');
+end;
+
+procedure TestEventSerializeOpFailed;
+var
+  E1, E2: TWorkspaceEvent;
+  S: string;
+begin
+  E1 := Default(TWorkspaceEvent);
+  E1.Kind := wekWorktreeOpFailed;
+  E1.OpName := 'CreateWorktree';
+  E1.Error := 'git worktree add failed';
+  E1.Recovery := 'retry_with_force';
+
+  S := SerializeEvent(E1);
+  CheckTrue(DeserializeEvent(S, E2), 'deserialized');
+  CheckTrue(E2.Kind = wekWorktreeOpFailed, 'kind');
+  CheckEqual('CreateWorktree', E2.OpName, 'op_name roundtrip');
+  CheckEqual('retry_with_force', E2.Recovery, 'recovery roundtrip');
+end;
+
 { ── 完整生命周期 ──────────────────────────────────────────────────────── }
 
 procedure TestFullLifecycle;
@@ -1037,6 +1081,9 @@ begin
 
   T.Test('event FIFO', @TestEventFIFO);
   T.Test('clear events', @TestClearEvents);
+
+  T.Test('event serialize/deserialize (S8)', @TestEventSerializeDeserialize);
+  T.Test('event serialize op_failed (S8)', @TestEventSerializeOpFailed);
 
   T.Test('full lifecycle', @TestFullLifecycle);
 

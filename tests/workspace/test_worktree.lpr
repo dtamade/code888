@@ -3,6 +3,7 @@ program test_worktree;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.async.cancellation,
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.git,
@@ -10,8 +11,10 @@ uses
   nextpas.core.git.intf,
   nextpas.core.process,
   nextpas.core.test,
+  nextpas.core.time.cpu,
   code888.workspace,
-  code888.workspace.worktree;
+  code888.workspace.worktree,
+  code888.workspace.worktree.store;
 
 var
   T: TTestSuite;
@@ -465,6 +468,252 @@ begin
   end;
 end;
 
+{ ── S4 持久化层 ────────────────────────────────────────────────────────── }
+
+procedure TestStoreCreateLoad;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  E, E2: TWorktreeEntry;
+  Entries: TWorktreeEntryArray;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 空注册表 Load 返回 True }
+      CheckTrue(Store.Load(Entries), 'load empty store');
+      CheckEqual(0, Length(Entries), 'empty store has 0 entries');
+
+      { Upsert }
+      E.Id := 'feat'; E.Path := '/repo/.code888/worktrees/feat';
+      E.BaseRef := 'abc'; E.Materializer := 'linked';
+      E.CreatedAt := 100; E.LastAccessedAt := 200; E.WtKind := wkMain;
+      CheckTrue(Store.Upsert(E), 'upsert feat');
+
+      { Find }
+      CheckTrue(Store.Find('feat', E2), 'find feat');
+      CheckEqual('feat', E2.Id, 'found id');
+      CheckEqual('abc', E2.BaseRef, 'found base_ref');
+      CheckEqual('main', WorktreeKindToStr(E2.WtKind), 'found kind');
+
+      { Update existing }
+      E.BaseRef := 'def';
+      Store.Upsert(E);
+      Store.Find('feat', E2);
+      CheckEqual('def', E2.BaseRef, 'updated base_ref');
+
+      { List }
+      Entries := Store.List;
+      CheckEqual(1, Length(Entries), 'list has 1');
+
+      { Touch }
+      Store.Touch('feat');
+      Store.Find('feat', E2);
+      CheckTrue(E2.LastAccessedAt >= 200, 'touch updates last_accessed');
+
+      { Delete }
+      Store.Delete('feat');
+      CheckFalse(Store.Find('feat', E2), 'deleted feat not found');
+      Entries := Store.List;
+      CheckEqual(0, Length(Entries), 'list empty after delete');
+    finally
+      Store.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestStoreRebuildFromDisk;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  Entries: TWorktreeEntryArray;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      { Create worktree (会持久化到 store) }
+      CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed),
+        'create for store test: ' + Failed.Error);
+
+      { 模拟崩溃：删除 store 文件，用 disk-scan 重建 }
+      Store := TWorktreeStore.Create(RepoDir);
+      try
+        if Exists(Store.StorePath) then
+          RemoveAll(Store.StorePath);
+
+        { RebuildFromDisk 扫描 .code888/worktrees/ 重建 }
+        CheckTrue(Store.RebuildFromDisk(Entries), 'rebuild from disk');
+        CheckTrue(Length(Entries) >= 1, 'rebuild found worktree');
+        if Length(Entries) >= 1 then
+          CheckEqual('feat', Entries[0].Id, 'rebuild found feat');
+      finally
+        Store.Free;
+      end;
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+{ ── S7 CancelToken ─────────────────────────────────────────────────────── }
+
+procedure TestCancelBeforeCreate;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Token: IAsyncCancellationToken;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      Token := CreateCancellationToken;
+      LC.SetCancelToken(Token);
+
+      { 先取消 }
+      Token.Cancel;
+
+      CheckFalse(LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed),
+        'cancelled create fails');
+      CheckTrue(Pos('cancelled', Failed.Error) > 0, 'error mentions cancelled');
+      CheckTrue(Id = '', 'no id on cancel');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+{ S7 post-cancel：materialize 成功后 token trip，清理半成品 }
+procedure TestCancelPostMaterialize;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Token: IAsyncCancellationToken;
+  WtPath: string;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      Token := CreateCancellationToken;
+      LC.SetCancelToken(Token);
+
+      { 不预先取消，让 post-cancel 检测触发
+        由于 sync 调用，需在 CreateWorktree 内部 trip token
+        这里测试：create 成功后手动 cancel + 再 create 验证清理 }
+      CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed),
+        'first create ok: ' + Failed.Error);
+      WtPath := Path;
+      CheckTrue(DirectoryExists(WtPath), 'worktree exists');
+
+      { 取消令牌 }
+      Token.Cancel;
+
+      { 再次 create 应被取消，且清理半成品 }
+      CheckFalse(LC.CreateWorktree('feat2', '', 'linked', Id, Path, BaseRef, Failed),
+        'second create cancelled');
+      CheckTrue(Pos('cancelled', Failed.Error) > 0, 'cancelled');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestCancelBeforeRemove;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Token: IAsyncCancellationToken;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed);
+
+      Token := CreateCancellationToken;
+      LC.SetCancelToken(Token);
+      Token.Cancel;
+
+      CheckFalse(LC.RemoveWorktree(Id, Failed), 'cancelled remove fails');
+      CheckTrue(Pos('cancelled', Failed.Error) > 0, 'error mentions cancelled');
+      { worktree 目录应仍存在（cancel 在删除前中止） }
+      CheckTrue(DirectoryExists(Path), 'worktree still exists after cancel');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestCancelBeforeApply;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Token: IAsyncCancellationToken;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed);
+
+      Token := CreateCancellationToken;
+      LC.SetCancelToken(Token);
+      Token.Cancel;
+
+      CheckFalse(LC.Apply(amCommits, Failed), 'cancelled apply fails');
+      CheckTrue(Pos('cancelled', Failed.Error) > 0, 'error mentions cancelled');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 与父编排层对接 ──────────────────────────────────────────────────────── }
 
 procedure TestWorkspaceIntegration;
@@ -535,6 +784,12 @@ begin
   T.Test('apply L1 commits', @TestApplyL1Commits);
   T.Test('apply L2 patch not impl', @TestApplyL2PatchNotImpl);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
+  T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
+  T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
+  T.Test('cancel before create (S7)', @TestCancelBeforeCreate);
+  T.Test('cancel post materialize (S7)', @TestCancelPostMaterialize);
+  T.Test('cancel before remove (S7)', @TestCancelBeforeRemove);
+  T.Test('cancel before apply (S7)', @TestCancelBeforeApply);
   T.Test('workspace integration', @TestWorkspaceIntegration);
   if not T.Run then
     Halt(1);

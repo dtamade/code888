@@ -147,6 +147,19 @@ function TrustLevelToStr(T: TTrustLevel): string;
 function TryStrToTrustLevel(const S: string; out T: TTrustLevel): Boolean;
 function WorktreeRecoveryToStr(R: TWorktreeRecovery): string;
 function TryStrToWorktreeRecovery(const S: string; out R: TWorktreeRecovery): Boolean;
+function WorkspaceEventKindToStr(K: TWorkspaceEventKind): string;
+function TryStrToWorkspaceEventKind(const S: string; out K: TWorkspaceEventKind): Boolean;
+function RootKindToStr(R: TRootKind): string;
+function TryStrToRootKind(const S: string; out R: TRootKind): Boolean;
+function IntToStr(Value: Int64): string;
+function StrToIntDef(const S: string; ADefault: Int64): Int64;
+function BoolToStr(B: Boolean): string;
+
+{ ── S8 事件流序列化（崩溃恢复回放）
+     对照 grok WorktreeStatus serde + opencode WorktreeEvent
+     超越：JSONL 逐行序列化，崩溃后 LoadEvents 回放重建状态 ────────────── }
+function SerializeEvent(const AEvent: TWorkspaceEvent): string;
+function DeserializeEvent(const ALine: string; out AEvent: TWorkspaceEvent): Boolean;
 
 { ── 状态机（ARCHITECTURE §6） ──────────────────────────────────────────── }
 { op×state 合法性校验。非法 -> Dispatch 产生 OpFailed。
@@ -384,7 +397,222 @@ begin
   end;
 end;
 
-{ ── 状态机（ARCHITECTURE §6 转换表） ───────────────────────────────────── }
+function WorkspaceEventKindToStr(K: TWorkspaceEventKind): string;
+begin
+  case K of
+    wekAttached: Result := 'attached';
+    wekTrustChanged: Result := 'trust_changed';
+    wekStatusChanged: Result := 'status_changed';
+    wekRootChanged: Result := 'root_changed';
+    wekWorktreeProgress: Result := 'worktree_progress';
+    wekWorktreeReady: Result := 'worktree_ready';
+    wekWorktreeOpFailed: Result := 'worktree_op_failed';
+    wekApplyPreview: Result := 'apply_preview';
+    wekApplyCompleted: Result := 'apply_completed';
+    wekApplyNeedsResolve: Result := 'apply_needs_resolve';
+  end;
+end;
+
+function TryStrToWorkspaceEventKind(const S: string;
+  out K: TWorkspaceEventKind): Boolean;
+begin
+  Result := True;
+  if S = 'attached' then K := wekAttached
+  else if S = 'trust_changed' then K := wekTrustChanged
+  else if S = 'status_changed' then K := wekStatusChanged
+  else if S = 'root_changed' then K := wekRootChanged
+  else if S = 'worktree_progress' then K := wekWorktreeProgress
+  else if S = 'worktree_ready' then K := wekWorktreeReady
+  else if S = 'worktree_op_failed' then K := wekWorktreeOpFailed
+  else if S = 'apply_preview' then K := wekApplyPreview
+  else if S = 'apply_completed' then K := wekApplyCompleted
+  else if S = 'apply_needs_resolve' then K := wekApplyNeedsResolve
+  else
+  begin
+    K := wekAttached;
+    Result := False;
+  end;
+end;
+
+function RootKindToStr(R: TRootKind): string;
+begin
+  case R of
+    rkMain: Result := 'main';
+    rkWorktree: Result := 'worktree';
+  end;
+end;
+
+function TryStrToRootKind(const S: string; out R: TRootKind): Boolean;
+begin
+  Result := True;
+  if S = 'main' then R := rkMain
+  else if S = 'worktree' then R := rkWorktree
+  else
+  begin
+    R := rkMain;
+    Result := False;
+  end;
+end;
+
+function IntToStr(Value: Int64): string;
+var
+  Neg: Boolean;
+  N: UInt64;
+  I, L: Integer;
+  Digits: array[0..19] of Char;
+begin
+  if Value = 0 then
+    Exit('0');
+  Neg := Value < 0;
+  if Neg then
+    N := UInt64(-Value)
+  else
+    N := UInt64(Value);
+  L := 0;
+  while N > 0 do
+  begin
+    Digits[L] := Char(Ord('0') + (N mod 10));
+    N := N div 10;
+    Inc(L);
+  end;
+  if Neg then
+  begin
+    SetLength(Result, L + 1);
+    Result[1] := '-';
+    for I := 0 to L - 1 do
+      Result[2 + I] := Digits[L - 1 - I];
+  end
+  else
+  begin
+    SetLength(Result, L);
+    for I := 0 to L - 1 do
+      Result[1 + I] := Digits[L - 1 - I];
+  end;
+end;
+
+function StrToIntDef(const S: string; ADefault: Int64): Int64;
+var
+  I, L: Integer;
+  N: Int64;
+  Neg: Boolean;
+begin
+  Result := ADefault;
+  if S = '' then
+    Exit;
+  L := Length(S);
+  I := 1;
+  Neg := False;
+  if (L >= 1) and (S[1] = '-') then
+  begin
+    Neg := True;
+    I := 2;
+  end;
+  N := 0;
+  while I <= L do
+  begin
+    if (S[I] < '0') or (S[I] > '9') then
+      Exit;
+    N := N * 10 + (Ord(S[I]) - Ord('0'));
+    Inc(I);
+  end;
+  if Neg then
+    Result := -N
+  else
+    Result := N;
+end;
+
+function BoolToStr(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+{ ── S8 事件流序列化（崩溃恢复回放）
+     对照 grok WorktreeStatus serde + opencode WorktreeEvent
+     超越：JSONL 逐行序列化，崩溃后 LoadEvents 回放重建状态 ────────────── }
+
+function SerializeEvent(const AEvent: TWorkspaceEvent): string;
+begin
+  { 紧凑 key=value 格式，单行，崩溃恢复按行回放 }
+  Result := 'kind=' + WorkspaceEventKindToStr(AEvent.Kind) +
+    ';old_root=' + AEvent.OldRoot +
+    ';new_root=' + AEvent.NewRoot +
+    ';root_kind=' + RootKindToStr(AEvent.RootKind) +
+    ';phase=' + AEvent.Phase +
+    ';percent=' + IntToStr(AEvent.Percent) +
+    ';has_percent=' + BoolToStr(AEvent.HasPercent) +
+    ';wt_id=' + AEvent.WorktreeId +
+    ';wt_path=' + AEvent.WorktreePath +
+    ';base_ref=' + AEvent.BaseRef +
+    ';op_name=' + AEvent.OpName +
+    ';error=' + AEvent.Error +
+    ';recovery=' + AEvent.Recovery;
+end;
+
+function ExtractField(const ALine, AKey: string; out AValue: string): Boolean;
+var
+  Prefix, Rest: string;
+  P, EndP: Integer;
+begin
+  Result := False;
+  AValue := '';
+  Prefix := AKey + '=';
+  P := Pos(Prefix, ALine);
+  if P = 0 then
+    Exit;
+  P := P + Length(Prefix);
+  Rest := Copy(ALine, P, MaxInt);
+  { 值到下一个分号或行尾 }
+  EndP := Pos(';', Rest);
+  if EndP = 0 then
+    AValue := Rest
+  else
+    AValue := Copy(Rest, 1, EndP - 1);
+  Result := True;
+end;
+
+function DeserializeEvent(const ALine: string; out AEvent: TWorkspaceEvent): Boolean;
+var
+  S: string;
+  Kind: TWorkspaceEventKind;
+  RK: TRootKind;
+  I: Int64;
+begin
+  Result := False;
+  AEvent := Default(TWorkspaceEvent);
+
+  if not ExtractField(ALine, 'kind', S) then
+    Exit;
+  if not TryStrToWorkspaceEventKind(S, Kind) then
+    Exit;
+  AEvent.Kind := Kind;
+
+  ExtractField(ALine, 'old_root', AEvent.OldRoot);
+  ExtractField(ALine, 'new_root', AEvent.NewRoot);
+
+  if ExtractField(ALine, 'root_kind', S) then
+    if TryStrToRootKind(S, RK) then
+      AEvent.RootKind := RK;
+
+  ExtractField(ALine, 'phase', AEvent.Phase);
+
+  if ExtractField(ALine, 'percent', S) then
+    AEvent.Percent := StrToIntDef(S, 0);
+
+  if ExtractField(ALine, 'has_percent', S) then
+    AEvent.HasPercent := (S = 'True') or (S = 'true');
+
+  ExtractField(ALine, 'wt_id', AEvent.WorktreeId);
+  ExtractField(ALine, 'wt_path', AEvent.WorktreePath);
+  ExtractField(ALine, 'base_ref', AEvent.BaseRef);
+  ExtractField(ALine, 'op_name', AEvent.OpName);
+  ExtractField(ALine, 'error', AEvent.Error);
+  ExtractField(ALine, 'recovery', AEvent.Recovery);
+
+  Result := True;
+end;
 { 三仓对照超越点：codex/grok/opencode 均无显式 op×state 转换表。
   非法 op×state fail-closed -> OpFailed，而非静默执行或崩溃。 }
 function CanDispatch(Op: TWorkspaceOp; State: TWorktreeState): Boolean;

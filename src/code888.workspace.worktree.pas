@@ -29,12 +29,14 @@ unit code888.workspace.worktree;
 interface
 
 uses
+  nextpas.core.async.cancellation,
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.git,
   nextpas.core.time.cpu,
-  code888.workspace;
+  code888.workspace,
+  code888.workspace.worktree.store;
 
 type
   { worktree lifecycle 实现：对接 IGitWorktreeExt }
@@ -48,6 +50,8 @@ type
     FActiveName: string;
     FActivePath: string;
     FActiveBaseRef: string;
+    FStore: TWorktreeStore;
+    FCancelToken: IAsyncCancellationToken;
 
     { S1 安全：确保路径在托管目录内（防路径遍历/symlink 逃逸） }
     function EnsureManagedBase: string;
@@ -55,6 +59,12 @@ type
 
     { S2 跨进程锁：获取/释放 .code888/worktrees/.lock }
     function AcquireLock(out ALockFile: IFile): Boolean;
+
+    { S7 CancelToken：检查取消并返回失败 }
+    function CheckCancelled(const AOp: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    { S7 post-cancel：清理半成品并校验状态一致性 }
+    procedure CleanupAfterCancel(const AId, APath: string);
 
     { S3 结构化错误构造 helpers }
     function MakeFailed(const AOp, AError: string;
@@ -74,6 +84,7 @@ type
     function RemoveWithGitForce(const AId: string): Boolean;
   public
     constructor Create(const ARepo: IGitRepository; const ARepoRoot: string);
+    destructor Destroy; override;
     function CreateWorktree(const AName, ARef, AMaterializer: string;
       out AId, APath, ABaseRef: string;
       out AFailed: TWorktreeOpFailed): Boolean;
@@ -81,6 +92,10 @@ type
       out AFailed: TWorktreeOpFailed): Boolean;
     function Apply(AMode: TApplyMode;
       out AFailed: TWorktreeOpFailed): Boolean;
+
+    { S7 CancelToken：注入取消令牌（nil = 不可取消） }
+    procedure SetCancelToken(const AToken: IAsyncCancellationToken);
+
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
   end;
@@ -163,10 +178,74 @@ begin
   FActiveName := '';
   FActivePath := '';
   FActiveBaseRef := '';
+  FStore := TWorktreeStore.Create(ARepoRoot);
   try
     FWtExt := FRepo as IGitWorktreeExt;
   except
     FWtExt := nil;
+  end;
+end;
+
+destructor TWorktreeLifecycle.Destroy;
+begin
+  FStore.Free;
+  inherited Destroy;
+end;
+
+{ S7 CancelToken：注入取消令牌 }
+procedure TWorktreeLifecycle.SetCancelToken(const AToken: IAsyncCancellationToken);
+begin
+  FCancelToken := AToken;
+end;
+
+{ S7 CancelToken：检查取消信号
+  对照 grok post-builder cancel 检测：builder 返回 Ok 但 token 已 trip 仍清理 }
+function TWorktreeLifecycle.CheckCancelled(const AOp: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if (FCancelToken <> nil) and FCancelToken.IsCancelled then
+  begin
+    AFailed := MakeFailed(AOp, 'operation cancelled', recNone);
+    Result := True;
+  end;
+end;
+
+{ S7 post-cancel：清理半成品并校验状态一致性
+  对照 grok cleanup_cancelled_worktree + post-builder cancel 检测 }
+procedure TWorktreeLifecycle.CleanupAfterCancel(const AId, APath: string);
+begin
+  { 清理半成品目录 }
+  if (APath <> '') and DirectoryExists(APath) then
+  begin
+    try
+      RemoveAll(APath);
+    except
+      { 尽力清理，失败不阻塞 }
+    end;
+  end;
+
+  { prune git worktree 元数据 }
+  if (AId <> '') and (FWtExt <> nil) then
+  begin
+    try
+      FWtExt.PruneWorktree(AId);
+    except
+      { 静默忽略 }
+    end;
+  end;
+
+  { S4 持久化：删除注册表条目 }
+  if (AId <> '') and (FStore <> nil) then
+    FStore.Delete(AId);
+
+  { 清理 active 记录 }
+  if FActiveName = AId then
+  begin
+    FActiveName := '';
+    FActivePath := '';
+    FActiveBaseRef := '';
   end;
 end;
 
@@ -369,6 +448,7 @@ var
   Mat: string;
   ResolvedName: string;
   LockFile: IFile;
+  Entry: TWorktreeEntry;
 begin
   Result := False;
   AId := '';
@@ -417,8 +497,19 @@ begin
     Exit;
   end;
   try
+    { S7 CancelToken：碰撞解析前检查 }
+    if CheckCancelled('CreateWorktree', AFailed) then
+      Exit;
+
     { S6 碰撞解析（lock 内 double-check） }
     ResolvedName := ResolveName(AName);
+
+    { S7 CancelToken：materialize 前检查 }
+    if CheckCancelled('CreateWorktree', AFailed) then
+    begin
+      CleanupAfterCancel(ResolvedName, '');
+      Exit;
+    end;
 
     if Mat = 'linked' then
       Result := MaterializeLinked(ResolvedName, ARef, APath, ABaseRef, AFailed)
@@ -445,6 +536,28 @@ begin
     FActiveName := ResolvedName;
     FActivePath := APath;
     FActiveBaseRef := ABaseRef;
+
+    { S4 持久化：upsert 注册表条目 }
+    if FStore <> nil then
+    begin
+      Entry.Id := ResolvedName;
+      Entry.Path := APath;
+      Entry.BaseRef := ABaseRef;
+      Entry.Materializer := Mat;
+      Entry.CreatedAt := GetTickCount64;
+      Entry.LastAccessedAt := GetTickCount64;
+      Entry.WtKind := wkMain;
+      FStore.Upsert(Entry);
+    end;
+
+    { S7 post-cancel 检测：materialize 成功但 token 已 trip
+      对照 grok post-builder cancel 检测：builder 返回 Ok 但 token 已 trip 仍清理 }
+    if CheckCancelled('CreateWorktree', AFailed) then
+    begin
+      CleanupAfterCancel(ResolvedName, APath);
+      Result := False;
+      Exit;
+    end;
   end
   else
     AFailed := AFailed;  { 已由 MaterializeLinked 填充 }
@@ -528,6 +641,10 @@ begin
     Exit;
   end;
   try
+    { S7 CancelToken：删除前检查 }
+    if CheckCancelled('RemoveWorktree', AFailed) then
+      Exit;
+
     WtPath := PathJoin([EnsureManagedBase, AId]);
 
     { S1 安全：路径逃逸防护 }
@@ -575,6 +692,10 @@ begin
       FActiveBaseRef := '';
     end;
 
+    { S4 持久化：删除注册表条目 }
+    if FStore <> nil then
+      FStore.Delete(AId);
+
     Result := True;
   finally
     LockFile := nil;
@@ -586,6 +707,10 @@ function TWorktreeLifecycle.Apply(AMode: TApplyMode;
 begin
   Result := False;
   AFailed := Default(TWorktreeOpFailed);
+
+  { S7 CancelToken：Apply 前检查 }
+  if CheckCancelled('Apply', AFailed) then
+    Exit;
 
   case AMode of
     amCommits:
