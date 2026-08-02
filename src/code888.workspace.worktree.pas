@@ -39,8 +39,9 @@ uses
   code888.workspace.worktree.store;
 
 type
-  { worktree lifecycle 实现：对接 IGitWorktreeExt }
-  TWorktreeLifecycle = class(TInterfacedObject, IWorktreeLifecycle)
+  { worktree lifecycle 实现：对接 IGitWorktreeExt
+    S17：实现 IWorktreeLifecycle（核心三件套）+ IWorktreeRegistry（管理面） }
+  TWorktreeLifecycle = class(TInterfacedObject, IWorktreeLifecycle, IWorktreeRegistry)
   private
     FRepo: IGitRepository;
     FWtExt: IGitWorktreeExt;
@@ -947,6 +948,7 @@ begin
     except
       AFailed := MakeFailed('RemoveWorktree',
         'IGitWorktreeExt not available', recRegisterLifecycle);
+      FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
       Exit;
     end;
   end;
@@ -956,12 +958,16 @@ begin
   begin
     AFailed := MakeFailed('RemoveWorktree',
       'failed to acquire worktree lock', recRetryWithForce);
+    FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
     Exit;
   end;
   try
     { S7 CancelToken：删除前检查 }
     if CheckCancelled('RemoveWorktree', AFailed) then
+    begin
+      FStore.LogEvent('WARN', 'REMOVE_CANCELLED', AId, AFailed.Error);
       Exit;
+    end;
 
     WtPath := PathJoin([EnsureManagedBase, AId]);
 
@@ -971,6 +977,7 @@ begin
       AFailed := MakeFailed('RemoveWorktree',
         'worktree path escapes managed directory: ' + WtPath,
         recCheckPermissions);
+      FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
       Exit;
     end;
 
@@ -992,6 +999,7 @@ begin
             AFailed := MakeFailed('RemoveWorktree',
               'failed to remove worktree after 3-level fallback: ' + WtPath,
               recRetryWithForce);
+            FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
             Exit;
           end;
         end;
@@ -1030,9 +1038,15 @@ begin
   Result := False;
   AFailed := Default(TWorktreeOpFailed);
 
+  FStore.LogEvent('INFO', 'APPLY_START', FActiveName,
+    'mode=' + ApplyModeToStr(AMode));
+
   { S7 CancelToken：Apply 前检查 }
   if CheckCancelled('Apply', AFailed) then
+  begin
+    FStore.LogEvent('WARN', 'APPLY_CANCELLED', FActiveName, AFailed.Error);
     Exit;
+  end;
 
   case AMode of
     amCommits:
@@ -1045,6 +1059,7 @@ begin
           except
             AFailed := MakeFailed('Apply',
               'IGitWorktreeExt not available', recRegisterLifecycle);
+            FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
             Exit;
           end;
         end;
@@ -1052,6 +1067,7 @@ begin
           { CommitOnHead 提交 index 中的 staged 变更 }
           FWtExt.CommitOnHead('code888 apply (L1 commits)', 'code888', 'code888@local');
           Result := True;
+          FStore.LogEvent('INFO', 'APPLY_OK', FActiveName, 'mode=commits');
         except
           on E: EGitError do
           begin
@@ -1063,10 +1079,14 @@ begin
             else
               AFailed := MakeFailed('Apply',
                 'L1 commit failed: ' + E.Message, recNone);
+            FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           end;
           on E: Exception do
+          begin
             AFailed := MakeFailed('Apply',
               'L1 commit unexpected error: ' + E.Message, recNone);
+            FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
+          end;
         end;
       end;
     amPatch:
@@ -1079,6 +1099,7 @@ begin
         begin
           AFailed := MakeFailed('Apply',
             'L2 patch requires active worktree (Bind first)', recAttachFirst);
+          FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
         end;
         Out := RunIn('/usr/bin/git',
@@ -1087,12 +1108,14 @@ begin
         begin
           AFailed := MakeFailed('Apply',
             'L2 git diff failed: ' + Out.Stderr, recVerifyRef);
+          FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
         end;
         if Out.Stdout = '' then
         begin
           AFailed := MakeFailed('Apply',
             'L2 patch empty (no changes since base_ref)', recNone);
+          FStore.LogEvent('WARN', 'APPLY_EMPTY', FActiveName, '');
           Exit;
         end;
         { 存储 patch 到 .code888/patches/<active_name>.patch }
@@ -1104,6 +1127,7 @@ begin
         FStore.LogEvent('INFO', 'APPLY_L2_PATCH', FActiveName,
           'patch=' + PatchPath + ' bytes=' + IntToStr(Length(Out.Stdout)));
         Result := True;
+        FStore.LogEvent('INFO', 'APPLY_OK', FActiveName, 'mode=patch');
       end;
     amDirty:
       begin
@@ -1112,6 +1136,7 @@ begin
         AFailed := MakeFailed('Apply',
           'L3 dirty mode disabled by default (D26)',
           recEnableDirty);
+        FStore.LogEvent('WARN', 'APPLY_DIRTY_DISABLED', FActiveName, '');
       end;
   end;
 end;
@@ -1185,9 +1210,15 @@ var
 begin
   Result := False;
   SetLength(ACollected, 0);
+  FStore.LogEvent('INFO', 'GC_START', '',
+    'maxAge=' + nextpas.core.text.IntToStr(Int64(AMaxAgeMs)) +
+    ' kinds=' + IntToStr(Length(AKinds)));
   { GC 需要跨进程锁，防止并发删除 }
   if not AcquireLock(LockFile) then
+  begin
+    FStore.LogEvent('ERROR', 'GC_ERROR', '', 'failed to acquire lock');
     Exit;
+  end;
   try
     All := FStore.List;
     Now64 := GetTickCount64;
@@ -1246,6 +1277,9 @@ begin
       { 删除失败的不阻塞后续，也不回滚已删的 }
     end;
     Result := True;
+    FStore.LogEvent('INFO', 'GC_OK', '',
+      'expired=' + IntToStr(Length(Expired)) +
+      ' collected=' + IntToStr(Length(ACollected)));
   finally
     LockFile := nil;
   end;

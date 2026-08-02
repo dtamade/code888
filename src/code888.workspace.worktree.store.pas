@@ -42,6 +42,12 @@ uses
   nextpas.core.json.builder,
   nextpas.core.time.cpu;
 
+const
+  { S17 schema version：注册表 JSON 格式版本
+    对照 grok schema_version（meta 表，迁移时 ALTER TABLE）
+    code888 用 JSON version 字段，ParseJson 校验，不匹配则 Load 失败 }
+  WORKTREE_STORE_SCHEMA_VERSION = 1;
+
 type
   { worktree 种类（对标 grok WorktreeKind） }
   TWorktreeKind = (wkUnknown, wkMain, wkSubagent, wkFork, wkManual);
@@ -131,6 +137,32 @@ type
     procedure SetMeta(const AKey: string; const AValue: string);
 
     property StorePath: string read FStorePath;
+  end;
+
+  { S17 接口面扩展：worktree 管理面接口（GC + 查询 + 池化）
+    对照 grok WorktreeRegistry trait（gc/list/find/touch）
+    对照 opencode v2 Strategy（list/remove/cleanup）
+    IWorktreeLifecycle（核心三件套：create/remove/apply）保持精简，
+    IWorktreeRegistry（管理面）独立——上层调度 GC/查询时按需注入 }
+  IWorktreeRegistry = interface
+    ['{F8B2C4D6-1E5F-4A9B-8C7D-2E3F4A5B6C7D}']
+    { 查询：列出所有已注册 worktree }
+    function ListWorktrees: TWorktreeEntryArray;
+    { 查询：按 Id 查找 }
+    function FindWorktree(const AId: string; out AEntry: TWorktreeEntry): Boolean;
+    { GC：按 max_age + kind 过滤回收 }
+    function CollectGarbage(AMaxAgeMs: UInt64;
+      AKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+    { GC：per-kind TTL 回收 }
+    function CollectGarbageEx(ADefaultMaxAgeMs: UInt64;
+      const AMaxAgeByKind: TKindMaxAgeArray;
+      ASkipKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+    { auto_gc：throttle + stamp 控制 }
+    function MaybeAutoGc(AMaxAgeMs: UInt64; AThrottleMs: UInt64;
+      AKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
   end;
 
   { 枚举编解码 }
@@ -248,18 +280,18 @@ begin
   FStorePath := PathJoin([ARepoRoot, '.code888', 'worktrees.json']);
 end;
 
-{ 构造 JSON（使用 core.json JsonBuilder） }
-function TWorktreeStore.BuildJson(const AEntries: TWorktreeEntryArray): string;
-var
-  B: IJsonBuilder;
-  I: Integer;
-  E: TWorktreeEntry;
-begin
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('version');
-  B.Int(1);
-  B.Key('worktrees');
+  { 构造 JSON（使用 core.json JsonBuilder） }
+  function TWorktreeStore.BuildJson(const AEntries: TWorktreeEntryArray): string;
+  var
+    B: IJsonBuilder;
+    I: Integer;
+    E: TWorktreeEntry;
+  begin
+    B := JsonBuilder(256);
+    B.BeginObject;
+    B.Key('version');
+    B.Int(WORKTREE_STORE_SCHEMA_VERSION);
+    B.Key('worktrees');
   B.BeginArray;
   for I := 0 to High(AEntries) do
   begin
@@ -288,15 +320,17 @@ begin
   Result := B.ToString;
 end;
 
-{ 解析 JSON（使用 core.json JsonParse + TJsonValue） }
+{ 解析 JSON（使用 core.json JsonParse + TJsonValue）
+  S17 version 校验：version 字段必须 == WORKTREE_STORE_SCHEMA_VERSION }
 function TWorktreeStore.ParseJson(const AJson: string;
   out AEntries: TWorktreeEntryArray): Boolean;
 var
   Doc: IJsonDocument;
-  Root, Wts, Wt: TJsonValue;
+  Root, Wts, Wt, VerVal: TJsonValue;
   I, N: UInt32;
   Entry: TWorktreeEntry;
   K: TWorktreeKind;
+  SchemaVer: Int64;
 begin
   Result := False;
   SetLength(AEntries, 0);
@@ -304,6 +338,14 @@ begin
     Exit;
   Root := Doc.Root;
   if not Root.IsValid then
+    Exit;
+  { S17 version 校验：version 必须存在且 == 当前 schema version
+    缺失或不匹配 → 拒绝加载（防止旧/未来格式损坏注册表） }
+  VerVal := Root.ObjectGet('version');
+  if not VerVal.IsValid then
+    Exit;
+  SchemaVer := VerVal.AsInt;
+  if SchemaVer <> WORKTREE_STORE_SCHEMA_VERSION then
     Exit;
   Wts := Root.ObjectGet('worktrees');
   if not Wts.IsValid then

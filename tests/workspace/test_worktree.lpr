@@ -1400,6 +1400,91 @@ begin
   end;
 end;
 
+procedure TestVersionValidation;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  Entries: TWorktreeEntryArray;
+  MetaPath: string;
+begin
+  { S17 version 校验：version 字段缺失/不匹配 → Load 失败
+    对照 grok schema_version 迁移检查 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 正常保存+加载 }
+      CheckTrue(Store.Load(Entries), 'load empty ok');
+      CheckEqual(0, Length(Entries), 'empty');
+
+      { 确保 .code888 目录存在 }
+      MetaPath := PathJoin([RepoDir, '.code888']);
+      if not DirectoryExists(MetaPath) then MkdirAll(MetaPath, PermDirDefault);
+
+      { 写入损坏 JSON（无 version 字段） }
+      MetaPath := PathJoin([RepoDir, '.code888', 'worktrees.json']);
+      WriteFileText(MetaPath, '{"worktrees":[]}', PermDefault);
+      CheckFalse(Store.Load(Entries), 'reject missing version');
+
+      { 写入未来 version }
+      WriteFileText(MetaPath, '{"version":99,"worktrees":[]}', PermDefault);
+      CheckFalse(Store.Load(Entries), 'reject future version');
+
+      { 写入当前 version（空数组） }
+      WriteFileText(MetaPath, '{"version":1,"worktrees":[]}', PermDefault);
+      CheckTrue(Store.Load(Entries), 'accept current version');
+    finally
+      Store.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestLogSymmetry;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Collected: TWorktreeEntryArray;
+  LogPath, LogContent: string;
+begin
+  { S17 日志对称：每个 op 有 START + (OK|ERROR|CANCELLED) 配对
+    对照 grok structured logging（每操作 enter/exit 配对） }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      { CREATE：START + OK }
+      CheckTrue(LC.CreateWorktree('log-test', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create');
+      { REMOVE：START + OK }
+      CheckTrue(LC.RemoveWorktree(Id, Failed), 'remove');
+      { GC：START + OK（无 worktree 可回收） }
+      CheckTrue(LC.CollectGarbage(1, [], Collected), 'gc');
+      { 检查日志文件含配对事件 }
+      LogPath := PathJoin([RepoDir, '.code888', 'worktrees.log']);
+      CheckTrue(Exists(LogPath), 'log exists');
+      LogContent := ReadFileText(LogPath);
+      CheckTrue(Pos('CREATE_START', LogContent) > 0, 'has CREATE_START');
+      CheckTrue(Pos('CREATE_OK', LogContent) > 0, 'has CREATE_OK');
+      CheckTrue(Pos('REMOVE_START', LogContent) > 0, 'has REMOVE_START');
+      CheckTrue(Pos('REMOVE_OK', LogContent) > 0, 'has REMOVE_OK');
+      CheckTrue(Pos('GC_START', LogContent) > 0, 'has GC_START');
+      CheckTrue(Pos('GC_OK', LogContent) > 0, 'has GC_OK');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1435,6 +1520,8 @@ begin
   T.Test('auto_gc throttle (S15)', @TestAutoGcThrottle);
   T.Test('per-kind TTL (S16)', @TestPerKindTTL);
   T.Test('per-kind TTL ex (S16)', @TestPerKindTTLEx);
+  T.Test('version validation (S17)', @TestVersionValidation);
+  T.Test('log symmetry (S17)', @TestLogSymmetry);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
