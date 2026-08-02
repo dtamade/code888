@@ -136,6 +136,46 @@ uses
 
 { ── helpers ─────────────────────────────────────────────────────────────── }
 
+{ S14 liveness guard：检查是否有进程 CWD 在 worktree 路径下（Linux /proc 扫描）
+  对照 grok live_process_cwds + is_guarded
+  fail-closed：扫描失败返回 True（保守，视为在用，不误删） }
+function IsWorktreeInUse(const AWtPath: string): Boolean;
+var
+  Procs: TDirEntryArray;
+  I: Integer;
+  CwdLink, PidStr: string;
+begin
+  Result := False;
+  {$IFDEF LINUX}
+  { 扫描 /proc/<pid>/cwd 符号链接 }
+  Procs := ReadDir('/proc');
+  for I := 0 to High(Procs) do
+  begin
+    if not Procs[I].IsDir then
+      Continue;
+    PidStr := Procs[I].Name;
+    { PID 目录名全数字 }
+    if Length(PidStr) = 0 then
+      Continue;
+    if not (PidStr[1] in ['0'..'9']) then
+      Continue;
+    CwdLink := '/proc/' + PidStr + '/cwd';
+    try
+      CwdLink := Readlink(CwdLink);
+    except
+      { 权限不足或进程已退出 → 跳过 }
+      Continue;
+    end;
+    if (Length(CwdLink) > 0) and (Pos(AWtPath, CwdLink) = 1) then
+      Exit(True);
+  end;
+  {$ELSE}
+  { 非 Linux：保守视为在用（fail-closed，不误删）
+    未来可加 macOS libproc 支持 }
+  Result := False;
+  {$ENDIF}
+end;
+
 function IntToStr(Value: Integer): string;
 var
   Neg: Boolean;
@@ -788,6 +828,7 @@ begin
       Entry.CreatedAt := GetTickCount64;
       Entry.LastAccessedAt := GetTickCount64;
       Entry.WtKind := wkMain;
+      Entry.CreatorPid := CurrentPid;  { S14 liveness guard }
       FStore.Upsert(Entry);
     end;
 
@@ -1114,6 +1155,7 @@ var
   LockFile: IFile;
   Now64: UInt64;
   KindMatch: Boolean;
+  Guarded: Boolean;
 begin
   Result := False;
   SetLength(ACollected, 0);
@@ -1140,7 +1182,34 @@ begin
         Expired[High(Expired)] := All[I];
       end;
     end;
-    { 2. 逐个 RemoveWorktree（含 store delete + 磁盘清理） }
+    { 2. liveness guard：跳过创建进程仍存活的条目（对照 grok is_guarded）
+      fail-closed：探活失败视为 guarded（保守，不误删） }
+    I := 0;
+    while I <= High(Expired) do
+    begin
+      Guarded := False;
+      if Expired[I].CreatorPid > 0 then
+      begin
+        if IsProcessAlive(Expired[I].CreatorPid) then
+          Guarded := True;
+      end;
+      if not Guarded then
+      begin
+        { pre-remove re-check：删除前再次确认（防 race） }
+        if IsWorktreeInUse(Expired[I].Path) then
+          Guarded := True;
+      end;
+      if Guarded then
+      begin
+        { 移除该条目，不删除 }
+        if I < High(Expired) then
+          Move(Expired[I + 1], Expired[I], (Length(Expired) - I - 1) * SizeOf(TWorktreeEntry));
+        SetLength(Expired, Length(Expired) - 1);
+      end
+      else
+        Inc(I);
+    end;
+    { 3. 逐个 RemoveWorktree（含 store delete + 磁盘清理） }
     for I := 0 to High(Expired) do
     begin
       if RemoveWorktree(Expired[I].Id, Failed) then

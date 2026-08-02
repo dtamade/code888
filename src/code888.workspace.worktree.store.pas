@@ -55,6 +55,7 @@ type
     CreatedAt: UInt64;
     LastAccessedAt: UInt64;
     WtKind: TWorktreeKind;
+    CreatorPid: Int32;  { S14 liveness guard：创建进程 PID（0=未知） }
   end;
   TWorktreeEntryArray = array of TWorktreeEntry;
 
@@ -260,6 +261,8 @@ begin
     B.UInt(E.LastAccessedAt);
     B.Key('kind');
     B.Str(WorktreeKindToStr(E.WtKind));
+    B.Key('creator_pid');
+    B.Int(E.CreatorPid);
     B.EndObject;
   end;
   B.EndArray;
@@ -306,6 +309,7 @@ begin
       Entry.WtKind := K
     else
       Entry.WtKind := wkMain;
+    Entry.CreatorPid := Int32(Wt.ObjectGet('creator_pid').AsInt);
     AEntries[I] := Entry;
   end;
   Result := True;
