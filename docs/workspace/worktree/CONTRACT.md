@@ -87,6 +87,34 @@ end;
 - **碰撞解析（S6）**：name→name-2→...→name-20→name-<uuid8>（超阈值随机后缀）
   在 lock 内 double-check。对照 grok resolve_label_collision + auto_label fallback
 
+## 5c. 持久化与取消（S4/S7 强化）
+
+- **注册表持久化（S4）**：`.code888/worktrees.json` JSON 存储（TWorktreeStore）
+  Load/Save/Upsert/Delete/Find/List/Touch + RebuildFromDisk 兜底恢复。
+  CreateWorktree 成功 → Upsert；RemoveWorktree 成功 → Delete。
+  对照 opencode SQLite ~/.project-directories / grok SQLite ~/.grok/worktrees.db。
+  超越：托管在仓库内（.code888/），自包含不依赖家目录；disk-scan 兜底
+- **CancelToken（S7）**：`SetCancelToken(IAsyncCancellationToken)` 注入；
+  CreateWorktree/RemoveWorktree/Apply 关键阶段 `CheckCancelled`；
+  post-materialize cancel 检测（grok 亮点：builder Ok 但 token trip 仍清理）；
+  `CleanupAfterCancel` 清理半成品 + prune + store delete
+
+## 5d. GC 与日志（S9/S10 强化）
+
+- **GC（S9）**：`CollectGarbage(maxAgeMs, kinds[], out collected[])` 按 last_accessed + kind 过期清理；
+  `ScanOrphans(out orphans[])` 扫描磁盘有但注册表无的 worktree（带 .git 文件）。
+  对照 grok gc_worktrees_mgmt + auto_gc + cleanup_orphaned_overlay_snapshots
+- **结构化日志（S10）**：`LogEvent(level, event, id, detail)` JSONL 追加到
+  `.code888/worktrees.log`。非关键路径，失败不阻塞。
+  对照 grok structured logging (level/event/payload)
+  超越：日志在仓库内，自包含
+
+## 5e. 待实现（S11/S12/S13 诚实占位）
+
+- **L2 patch（S11）**：未实现 — 需反哺 core.git diff facade（codex seek_sequence + grok 三方合并）
+- **materializer copy/cow（S12）**：未实现 — 需反哺 core.fs btrfs/APFS CoW 原语
+- **subagent worktree 池（S13）**：未实现 — 需改"至多一 active"不变量为池化模型
+
 ## 6. 开发契约
 
 - 改前读本 CONTRACT

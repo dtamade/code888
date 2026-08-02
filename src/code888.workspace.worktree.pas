@@ -96,6 +96,13 @@ type
     { S7 CancelToken：注入取消令牌（nil = 不可取消） }
     procedure SetCancelToken(const AToken: IAsyncCancellationToken);
 
+    { S9 GC：回收过期 worktree（按 last_accessed + kind 过滤）
+      返回被回收的条目列表；ACollected paths 可用于后续清理
+      对照 grok gc_worktrees_mgmt + auto_gc }
+    function CollectGarbage(AMaxAgeMs: UInt64;
+      AKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
   end;
@@ -456,6 +463,9 @@ begin
   ABaseRef := '';
   AFailed := Default(TWorktreeOpFailed);
 
+  FStore.LogEvent('INFO', 'CREATE_START', AName,
+    'ref=' + ARef + ' mat=' + AMaterializer);
+
   if AName = '' then
   begin
     AFailed := MakeFailed('CreateWorktree', 'worktree name required', recNone);
@@ -554,13 +564,22 @@ begin
       对照 grok post-builder cancel 检测：builder 返回 Ok 但 token 已 trip 仍清理 }
     if CheckCancelled('CreateWorktree', AFailed) then
     begin
+      FStore.LogEvent('WARN', 'CREATE_CANCELLED', ResolvedName,
+        'post-materialize cancel; cleaned up');
       CleanupAfterCancel(ResolvedName, APath);
       Result := False;
       Exit;
     end;
+
+    FStore.LogEvent('INFO', 'CREATE_OK', ResolvedName,
+      'path=' + APath + ' base=' + ABaseRef);
   end
   else
+  begin
     AFailed := AFailed;  { 已由 MaterializeLinked 填充 }
+    FStore.LogEvent('ERROR', 'CREATE_ERROR', AName,
+      AFailed.Op + ': ' + AFailed.Error);
+  end;
 end;
 
 { S5 Remove 三级降级：libgit2 prune → 强制删目录 → git CLI --force 兜底
@@ -622,6 +641,7 @@ begin
     Exit;
   end;
 
+  FStore.LogEvent('INFO', 'REMOVE_START', AId, '');
   if FWtExt = nil then
   begin
     try
@@ -697,6 +717,7 @@ begin
       FStore.Delete(AId);
 
     Result := True;
+    FStore.LogEvent('INFO', 'REMOVE_OK', AId, '');
   finally
     LockFile := nil;
   end;
@@ -764,6 +785,58 @@ begin
           'L3 dirty mode disabled by default (D26)',
           recEnableDirty);
       end;
+  end;
+end;
+
+function TWorktreeLifecycle.CollectGarbage(AMaxAgeMs: UInt64;
+  AKinds: array of TWorktreeKind;
+  out ACollected: TWorktreeEntryArray): Boolean;
+var
+  All, Expired: TWorktreeEntryArray;
+  Failed: TWorktreeOpFailed;
+  I, K: Integer;
+  LockFile: IFile;
+  Now64: UInt64;
+  KindMatch: Boolean;
+begin
+  Result := False;
+  SetLength(ACollected, 0);
+  { GC 需要跨进程锁，防止并发删除 }
+  if not AcquireLock(LockFile) then
+    Exit;
+  try
+    All := FStore.List;
+    Now64 := GetTickCount64;
+    SetLength(Expired, 0);
+    { 1. 筛选过期条目 }
+    for I := 0 to High(All) do
+    begin
+      KindMatch := Length(AKinds) = 0;
+      for K := 0 to High(AKinds) do
+        if All[I].WtKind = AKinds[K] then
+        begin
+          KindMatch := True;
+          Break;
+        end;
+      if KindMatch and ((Now64 - All[I].LastAccessedAt) > AMaxAgeMs) then
+      begin
+        SetLength(Expired, Length(Expired) + 1);
+        Expired[High(Expired)] := All[I];
+      end;
+    end;
+    { 2. 逐个 RemoveWorktree（含 store delete + 磁盘清理） }
+    for I := 0 to High(Expired) do
+    begin
+      if RemoveWorktree(Expired[I].Id, Failed) then
+      begin
+        SetLength(ACollected, Length(ACollected) + 1);
+        ACollected[High(ACollected)] := Expired[I];
+      end;
+      { 删除失败的不阻塞后续，也不回滚已删的 }
+    end;
+    Result := True;
+  finally
+    LockFile := nil;
   end;
 end;
 

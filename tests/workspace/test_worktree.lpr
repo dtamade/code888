@@ -761,6 +761,114 @@ begin
   end;
 end;
 
+{ ── S9 GC + orphan 扫描 ─────────────────────────────────────────────────── }
+
+procedure TestStoreCollectGarbage;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  E: TWorktreeEntry;
+  Collected: TWorktreeEntryArray;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 两个条目：一个"新"，一个"旧" }
+      E.Path := '/p'; E.BaseRef := 'r'; E.Materializer := 'linked';
+      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain;
+      E.Id := 'old'; Store.Upsert(E);
+      E.Id := 'new'; E.LastAccessedAt := GetTickCount64; Store.Upsert(E);
+
+      { GC：回收 maxAge=1ms 以上的（"old" 过期，"new" 不过期） }
+      CheckTrue(Store.CollectGarbage(1, [], Collected), 'gc ok');
+      CheckEqual(1, Length(Collected), 'gc collected 1');
+      CheckEqual('old', Collected[0].Id, 'gc collected old');
+      { "new" 仍在 }
+      CheckTrue(Store.Find('new', E), 'new still in store');
+      CheckFalse(Store.Find('old', E), 'old removed from store');
+
+      { GC with kind filter：wkSubagent 不匹配 wkMain }
+      E.Id := 'old2'; E.LastAccessedAt := 1; E.WtKind := wkMain; Store.Upsert(E);
+      CheckTrue(Store.CollectGarbage(1, [wkSubagent], Collected), 'gc kind ok');
+      CheckEqual(0, Length(Collected), 'gc kind collected 0');
+      CheckTrue(Store.Find('old2', E), 'old2 still (kind mismatch)');
+    finally
+      Store.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestStoreScanOrphans;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  E: TWorktreeEntry;
+  Orphans: TWorktreeEntryArray;
+  WtDir, OrphanDir: string;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 注册一个正常 worktree }
+      E.Id := 'registered'; E.Path := PathJoin([RepoDir, '.code888', 'worktrees', 'registered']);
+      E.BaseRef := 'r'; E.Materializer := 'linked';
+      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain;
+      Store.Upsert(E);
+
+      { 在磁盘上创建一个 orphan worktree 目录（带 .git 文件） }
+      WtDir := PathJoin([RepoDir, '.code888', 'worktrees']);
+      OrphanDir := PathJoin([WtDir, 'orphan']);
+      MkdirAll(OrphanDir, PermDirDefault);
+      WriteFileText(PathJoin([OrphanDir, '.git']), 'gitdir: /fake', PermDefault);
+
+      { 扫描 orphan }
+      CheckTrue(Store.ScanOrphans(Orphans), 'scan ok');
+      CheckEqual(1, Length(Orphans), 'found 1 orphan');
+      CheckEqual('orphan', Orphans[0].Id, 'orphan id');
+
+      { registered 不在 orphan 列表 }
+      { （已验证：Length=1 且 id=orphan） }
+    finally
+      Store.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestStoreLogEvent;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  LogPath, Content: string;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      Store.LogEvent('INFO', 'CREATE_START', 'feat-x', 'ref=main mat=linked');
+      Store.LogEvent('INFO', 'CREATE_OK', 'feat-x', 'path=/p');
+
+      LogPath := PathJoin([RepoDir, '.code888', 'worktrees.log']);
+      CheckTrue(Exists(LogPath), 'log file created');
+      Content := ReadFileText(LogPath);
+      { 两行 JSONL }
+      CheckTrue(Pos('CREATE_START', Content) > 0, 'has CREATE_START');
+      CheckTrue(Pos('CREATE_OK', Content) > 0, 'has CREATE_OK');
+      CheckTrue(Pos('feat-x', Content) > 0, 'has worktree id');
+      CheckTrue(Pos(#10, Content) > 0, 'has newline (JSONL)');
+    finally
+      Store.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -790,6 +898,9 @@ begin
   T.Test('cancel post materialize (S7)', @TestCancelPostMaterialize);
   T.Test('cancel before remove (S7)', @TestCancelBeforeRemove);
   T.Test('cancel before apply (S7)', @TestCancelBeforeApply);
+  T.Test('store collect garbage (S9)', @TestStoreCollectGarbage);
+  T.Test('store scan orphans (S9)', @TestStoreScanOrphans);
+  T.Test('store log event (S10)', @TestStoreLogEvent);
   T.Test('workspace integration', @TestWorkspaceIntegration);
   if not T.Run then
     Halt(1);

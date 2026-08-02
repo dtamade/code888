@@ -44,7 +44,7 @@ uses
 
 type
   { worktree 种类（对标 grok WorktreeKind） }
-  TWorktreeKind = (wkMain, wkSubagent, wkFork);
+  TWorktreeKind = (wkUnknown, wkMain, wkSubagent, wkFork);
 
   { worktree 注册表条目 }
   TWorktreeEntry = record
@@ -97,6 +97,22 @@ type
       对照 grok scan_worktree_dirs_on_disk + rebuild_worktree_db }
     function RebuildFromDisk(out AEntries: TWorktreeEntryArray): Boolean;
 
+    { S9 GC：按 last_accessed_at + kind 过期清理
+      对照 grok gc_worktrees_mgmt + auto_gc + default_max_age_by_kind
+      超越：返回被回收的条目列表，调用方可做额外清理 }
+    function CollectGarbage(AMaxAgeMs: UInt64;
+      AKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+
+    { S9 orphan 扫描：找出磁盘有但注册表无的 worktree
+      对照 grok cleanup_orphaned_overlay_snapshots }
+    function ScanOrphans(out AOrphans: TWorktreeEntryArray): Boolean;
+
+    { S10 结构化日志：JSONL 追加到 .code888/worktrees.log
+      对照 grok structured logging (level/event/payload)
+      超越：文件在仓库内，自包含 }
+    procedure LogEvent(const ALevel, AEvent, AId, ADetail: string);
+
     property StorePath: string read FStorePath;
   end;
 
@@ -114,6 +130,7 @@ uses
 function WorktreeKindToStr(K: TWorktreeKind): string;
 begin
   case K of
+    wkUnknown: Result := 'unknown';
     wkMain: Result := 'main';
     wkSubagent: Result := 'subagent';
     wkFork: Result := 'fork';
@@ -123,12 +140,13 @@ end;
 function TryStrToWorktreeKind(const S: string; out K: TWorktreeKind): Boolean;
 begin
   Result := True;
-  if S = 'main' then K := wkMain
+  if S = 'unknown' then K := wkUnknown
+  else if S = 'main' then K := wkMain
   else if S = 'subagent' then K := wkSubagent
   else if S = 'fork' then K := wkFork
   else
   begin
-    K := wkMain;
+    K := wkUnknown;
     Result := False;
   end;
 end;
@@ -444,7 +462,7 @@ begin
       Entry.Materializer := 'linked';
       Entry.CreatedAt := GetTickCount64;
       Entry.LastAccessedAt := GetTickCount64;
-      Entry.WtKind := wkMain;
+      Entry.WtKind := wkUnknown;
 
       SetLength(AEntries, Length(AEntries) + 1);
       AEntries[High(AEntries)] := Entry;
@@ -454,6 +472,130 @@ begin
     Result := Save(AEntries);
   except
     Result := False;
+  end;
+end;
+
+function TWorktreeStore.CollectGarbage(AMaxAgeMs: UInt64;
+  AKinds: array of TWorktreeKind;
+  out ACollected: TWorktreeEntryArray): Boolean;
+var
+  Entries: TWorktreeEntryArray;
+  Kept: TWorktreeEntryArray;
+  I, J, K: Integer;
+  Now64: UInt64;
+  KindMatch: Boolean;
+begin
+  Result := False;
+  SetLength(ACollected, 0);
+  Now64 := GetTickCount64;
+  if not Load(Entries) then
+    Exit(True);
+  SetLength(Kept, Length(Entries));
+  J := 0;
+  for I := 0 to High(Entries) do
+  begin
+    { kind 过滤：空数组 = 所有 kind }
+    KindMatch := Length(AKinds) = 0;
+    for K := 0 to High(AKinds) do
+      if Entries[I].WtKind = AKinds[K] then
+      begin
+        KindMatch := True;
+        Break;
+      end;
+    { 过期判断：last_accessed_at + maxAge < now }
+    if KindMatch and ((Now64 - Entries[I].LastAccessedAt) > AMaxAgeMs) then
+    begin
+      SetLength(ACollected, Length(ACollected) + 1);
+      ACollected[High(ACollected)] := Entries[I];
+    end
+    else
+    begin
+      Kept[J] := Entries[I];
+      Inc(J);
+    end;
+  end;
+  SetLength(Kept, J);
+  Result := Save(Kept);
+end;
+
+function TWorktreeStore.ScanOrphans(out AOrphans: TWorktreeEntryArray): Boolean;var
+  Entries: TWorktreeEntryArray;
+  I, J: Integer;
+  Found: Boolean;
+  SubDirs: TDirEntryArray;
+  WtDir, MetaPath: string;
+  Entry: TWorktreeEntry;
+begin
+  Result := False;
+  SetLength(AOrphans, 0);
+  if not Load(Entries) then
+    Exit(True);
+  WtDir := PathJoin([FRepoRoot, '.code888', 'worktrees']);
+  if not DirectoryExists(WtDir) then
+    Exit(True);
+  SubDirs := ReadDir(WtDir);
+  for I := 0 to High(SubDirs) do
+  begin
+    { 只看目录 }
+    if not SubDirs[I].IsDir then
+      Continue;
+    { 跳过已在注册表的 }
+    Found := False;
+    for J := 0 to High(Entries) do
+    begin
+      if PathBase(Entries[J].Path) = SubDirs[I].Name then
+      begin
+        Found := True;
+        Break;
+      end;
+    end;
+    if Found then
+      Continue;
+    { 检查是否有 .git 文件（git worktree 标志） }
+    MetaPath := PathJoin([WtDir, SubDirs[I].Name, '.git']);
+    if not Exists(MetaPath) then
+      Continue;
+    { 构造 orphan 条目 }
+    Entry.Id := SubDirs[I].Name;
+    Entry.Path := PathJoin([WtDir, SubDirs[I].Name]);
+    Entry.BaseRef := '';
+    Entry.Materializer := 'unknown';
+    Entry.CreatedAt := 0;
+    Entry.LastAccessedAt := 0;
+    Entry.WtKind := wkUnknown;
+    SetLength(AOrphans, Length(AOrphans) + 1);
+    AOrphans[High(AOrphans)] := Entry;
+  end;
+  Result := True;
+end;
+
+procedure TWorktreeStore.LogEvent(const ALevel, AEvent, AId, ADetail: string);
+var
+  LogPath, Line, Dir: string;
+  Bldr: IJsonBuilder;
+begin
+  LogPath := PathJoin([FRepoRoot, '.code888', 'worktrees.log']);
+  Bldr := JsonBuilder;
+  Bldr.BeginObject;
+  Bldr.Key('ts'); Bldr.UInt(GetTickCount64);
+  Bldr.Key('level'); Bldr.Str(ALevel);
+  Bldr.Key('event'); Bldr.Str(AEvent);
+  Bldr.Key('id'); Bldr.Str(AId);
+  Bldr.Key('detail'); Bldr.Str(ADetail);
+  Bldr.EndObject;
+  Line := Bldr.ToString + #10;
+  { 追加写：读全文 + 追加 + 写回（简化；core.fs 无 Append 原语）
+    注：日志非关键路径，竞态可容忍；GC 等关键路径走 store atomic write }
+  try
+    Dir := PathJoin([FRepoRoot, '.code888']);
+    if not DirectoryExists(Dir) then
+      MkdirAll(Dir, PermDirDefault);
+    if not Exists(LogPath) then
+      WriteFileText(LogPath, Line, PermDefault)
+    else
+      WriteFileText(LogPath, ReadFileText(LogPath) + Line, PermDefault);
+  except
+    { 日志失败不阻塞主流程 }
   end;
 end;
 
