@@ -1539,6 +1539,54 @@ begin
   end;
 end;
 
+procedure TestPruneStaleGit;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Store: TWorktreeStore;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Res: TRefreshResult;
+  GitWtDir: string;
+begin
+  { S19 stale git worktree prune：
+    创建 worktree → 手动删磁盘目录（留 git 元数据）→ RefreshOnBoot 清理 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 创建 worktree }
+      CheckTrue(LC.CreateWorktree('prune-wt', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create: ' + Failed.Error);
+      CheckTrue(DirectoryExists(Path_), 'wt dir exists');
+
+      { 手动删磁盘目录（模拟崩溃/外部删除），留 .git/worktrees/ 元数据 }
+      RemoveAll(Path_);
+      CheckFalse(DirectoryExists(Path_), 'wt dir gone');
+
+      { .git/worktrees/prune-wt 元数据应还在 }
+      GitWtDir := PathJoin([RepoDir, '.git', 'worktrees', 'prune-wt']);
+      CheckTrue(DirectoryExists(GitWtDir), 'git metadata still there');
+
+      { RefreshOnBoot：清理 stale + git prune }
+      CheckTrue(LC.RefreshOnBoot(Res), 'refresh ok');
+      CheckEqual(1, Length(Res.StaleEntries), '1 stale');
+      CheckTrue(Res.PrunedGit >= 1, 'pruned >= 1 git metadata');
+      CheckEqual(0, Length(Store.List), '0 registered after refresh');
+    finally
+      Store.Free;
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1577,6 +1625,7 @@ begin
   T.Test('version validation (S17)', @TestVersionValidation);
   T.Test('log symmetry (S17)', @TestLogSymmetry);
   T.Test('refresh on boot (S18)', @TestRefreshOnBoot);
+  T.Test('prune stale git (S19)', @TestPruneStaleGit);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);

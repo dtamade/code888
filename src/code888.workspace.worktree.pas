@@ -89,6 +89,12 @@ type
     function RemoveWithLibgit2(const AId: string): Boolean;
     function RemoveWithForceRm(const APath: string): Boolean;
     function RemoveWithGitForce(const AId: string): Boolean;
+
+    { S19 stale git worktree prune：清理 .git/worktrees/ 悬空元数据
+      对照 grok prune_stale_git_worktrees
+      git worktree prune 扫描并删除指向不存在目录的 worktree 元数据
+      @return 清理的元数据数（-1 = 失败） }
+    function PruneStaleGitWorktrees: Integer;
   public
     constructor Create(const ARepo: IGitRepository; const ARepoRoot: string);
     destructor Destroy; override;
@@ -933,6 +939,44 @@ begin
   end;
 end;
 
+function TWorktreeLifecycle.PruneStaleGitWorktrees: Integer;
+var
+  DryOut, PruneOut: TProcessOutput;
+  S: string;
+  I, Count: Integer;
+begin
+  Result := -1;
+  try
+    { 1. dry-run 列出将被 prune 的 worktree（计数用）
+      git worktree prune --dry-run -v 输出在 stderr（git 习惯）
+      不带 -v 时 git 可能无输出 }
+    DryOut := RunIn('/usr/bin/git',
+      ['worktree', 'prune', '--dry-run', '-v'], FRepoRoot);
+    if DryOut.ExitCode <> 0 then
+      Exit;
+    Count := 0;
+    { git prune -v 输出在 stderr，格式 "删除 worktrees/<name>: ..." }
+    S := DryOut.Stderr;
+    for I := 1 to Length(S) do
+      if S[I] = #10 then
+        Inc(Count);
+    { 末尾无换行但有内容 → +1 }
+    if (Length(S) > 0) and (S[Length(S)] <> #10) then
+      Inc(Count);
+    { 2. 实际 prune }
+    if Count > 0 then
+    begin
+      PruneOut := RunIn('/usr/bin/git',
+        ['worktree', 'prune'], FRepoRoot);
+      if PruneOut.ExitCode <> 0 then
+        Exit;
+    end;
+    Result := Count;
+  except
+    { git CLI 不可用 }
+  end;
+end;
+
 function TWorktreeLifecycle.RemoveWorktree(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
 var
@@ -1460,13 +1504,16 @@ begin
     { 2. 扫 orphan：磁盘有但注册表无（报告，S21 adopt） }
     FStore.ScanOrphans(Orphans);
     AResult.OrphanEntries := Orphans;
-    { 3. git worktree prune 清理悬空元数据（S19 增强，这里先记 0） }
-    AResult.PrunedGit := 0;
+    { 3. git worktree prune 清理悬空元数据（S19） }
+    AResult.PrunedGit := PruneStaleGitWorktrees;
+    if AResult.PrunedGit < 0 then
+      AResult.PrunedGit := 0;  { prune 失败不阻塞对账 }
     AResult.TotalAfter := J;
     FStore.LogEvent('INFO', 'REFRESH_OK', '',
       'before=' + IntToStr(AResult.TotalBefore) +
       ' stale=' + IntToStr(Length(AResult.StaleEntries)) +
       ' orphan=' + IntToStr(Length(AResult.OrphanEntries)) +
+      ' pruned_git=' + IntToStr(AResult.PrunedGit) +
       ' after=' + IntToStr(AResult.TotalAfter));
     Result := True;
   finally
