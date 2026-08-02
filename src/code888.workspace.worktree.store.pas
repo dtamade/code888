@@ -420,10 +420,21 @@ begin
   end;
 end;
 
+function StringToBytes(const S: string): TBytes;
+var
+  L: Integer;
+begin
+  L := Length(S);
+  SetLength(Result, L);
+  if L > 0 then
+    Move(S[1], Result[0], L);
+end;
+
 function TWorktreeStore.Save(const AEntries: TWorktreeEntryArray): Boolean;
 var
   Json: string;
   Dir: string;
+  Data: TBytes;
 begin
   try
     { 确保父目录 .code888/ 存在 }
@@ -431,7 +442,9 @@ begin
     if not DirectoryExists(Dir) then
       MkdirAll(Dir, PermDirDefault);
     Json := BuildJson(AEntries);
-    WriteFileText(FStorePath, Json, PermDefault);
+    { S25 原子化：WriteAtomic 写临时文件 + rename，防半写 }
+    Data := StringToBytes(Json);
+    WriteAtomic(FStorePath, Data, PermDefault);
     Result := True;
   except
     Result := False;
@@ -665,8 +678,10 @@ end;
 
 procedure TWorktreeStore.LogEvent(const ALevel, AEvent, AId, ADetail: string);
 var
-  LogPath, Line, Dir: string;
+  LogPath, Line, Dir, LockPath: string;
   Bldr: IJsonBuilder;
+  LockFile: IFile;
+  Existing: string;
 begin
   LogPath := PathJoin([FRepoRoot, '.code888', 'worktrees.log']);
   Bldr := JsonBuilder;
@@ -678,16 +693,33 @@ begin
   Bldr.Key('detail'); Bldr.Str(ADetail);
   Bldr.EndObject;
   Line := Bldr.ToString + #10;
-  { 追加写：读全文 + 追加 + 写回（简化；core.fs 无 Append 原语）
-    注：日志非关键路径，竞态可容忍；GC 等关键路径走 store atomic write }
+  { S25 原子化：用独立 log lock 序列化 append，WriteAtomic 写回
+    对照 grok structured logging（非关键路径但避免丢行）
+    lock 文件名 ≠ worktree 主 lock，不阻塞主操作 }
   try
     Dir := PathJoin([FRepoRoot, '.code888']);
     if not DirectoryExists(Dir) then
       MkdirAll(Dir, PermDirDefault);
-    if not Exists(LogPath) then
-      WriteFileText(LogPath, Line, PermDefault)
-    else
-      WriteFileText(LogPath, ReadFileText(LogPath) + Line, PermDefault);
+    LockPath := PathJoin([Dir, 'worktrees.log.lock']);
+    if not Exists(LockPath) then
+      WriteFileText(LockPath, '', PermDefault);
+    LockFile := OpenLocked(LockPath);
+    if LockFile = nil then
+      Exit;  { 获取 log lock 失败 → 丢弃本日志行（非关键路径） }
+    try
+      Existing := '';
+      if Exists(LogPath) then
+      begin
+        try
+          Existing := ReadFileText(LogPath);
+        except
+          Existing := '';
+        end;
+      end;
+      WriteAtomic(LogPath, StringToBytes(Existing + Line), PermDefault);
+    finally
+      LockFile := nil;
+    end;
   except
     { 日志失败不阻塞主流程 }
   end;
@@ -765,7 +797,8 @@ begin
   Bldr.Key(AKey);
   Bldr.Str(AValue);
   Bldr.EndObject;
-  WriteFileText(MetaPath, Bldr.ToString, PermDefault);
+  { S25 原子化：meta 也用 WriteAtomic }
+  WriteAtomic(MetaPath, StringToBytes(Bldr.ToString), PermDefault);
 end;
 
 end.
