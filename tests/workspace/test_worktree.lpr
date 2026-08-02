@@ -1620,6 +1620,64 @@ begin
   end;
 end;
 
+procedure TestAdoptOrphan;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Store: TWorktreeStore;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Res: TRefreshResult;
+  Entry: TWorktreeEntry;
+  WtPath: string;
+begin
+  { S21 池化 adopt：
+    1. 创建 worktree → 从注册表删除（模拟 orphan：磁盘有注册表无）
+    2. RefreshOnBoot 报告 orphan
+    3. AdoptOrphan 重新注册 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 创建 worktree }
+      CheckTrue(LC.CreateWorktree('adopt-wt', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create: ' + Failed.Error);
+      CheckEqual(1, Length(Store.List), '1 registered');
+
+      { 从注册表删除（模拟 orphan：磁盘有但注册表无） }
+      Store.Delete('adopt-wt');
+      CheckEqual(0, Length(Store.List), '0 registered (orphan)');
+
+      { RefreshOnBoot 报告 orphan }
+      CheckTrue(LC.RefreshOnBoot(Res), 'refresh ok');
+      CheckEqual(1, Length(Res.OrphanEntries), '1 orphan');
+      CheckEqual('adopt-wt', Res.OrphanEntries[0].Id, 'orphan=adopt-wt');
+
+      { AdoptOrphan 重新注册 }
+      CheckTrue(LC.AdoptOrphan('adopt-wt', Failed), 'adopt: ' + Failed.Error);
+      CheckEqual(1, Length(Store.List), '1 registered after adopt');
+      CheckTrue(Store.Find('adopt-wt', Entry), 'find adopted');
+      CheckEqual(Ord(wkUnknown), Ord(Entry.WtKind), 'kind=unknown');
+
+      { 幂等：再次 adopt → skip }
+      CheckTrue(LC.AdoptOrphan('adopt-wt', Failed), 'adopt idempotent');
+
+      { adopt 不存在的 → 失败 }
+      CheckFalse(LC.AdoptOrphan('nonexistent', Failed), 'adopt missing fails');
+    finally
+      Store.Free;
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1660,6 +1718,7 @@ begin
   T.Test('refresh on boot (S18)', @TestRefreshOnBoot);
   T.Test('prune stale git (S19)', @TestPruneStaleGit);
   T.Test('enospc detection (S20)', @TestEnospcDetection);
+  T.Test('adopt orphan (S21)', @TestAdoptOrphan);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);

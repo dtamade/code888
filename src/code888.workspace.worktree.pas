@@ -160,6 +160,13 @@ type
       @param AResult 对账报告 }
     function RefreshOnBoot(out AResult: TRefreshResult): Boolean;
 
+    { S21 池化 adopt：把 orphan worktree 注册到 store
+      对照 grok adopt_orphaned_worktree
+      orphan = 磁盘有但注册表无（RefreshOnBoot 报告的 OrphanEntries）
+      adopt 后 WtKind=wkUnknown，CreatorPid=0 }
+    function AdoptOrphan(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+
     { S20 ENOSPC：检测磁盘空间不足错误
       对照 grok ENOSPC 处理（GC 后重试） }
     function IsEnospcError(const AMsg: string): Boolean;
@@ -1586,6 +1593,83 @@ begin
       ' pruned_git=' + IntToStr(AResult.PrunedGit) +
       ' after=' + IntToStr(AResult.TotalAfter));
     Result := True;
+  finally
+    LockFile := nil;
+  end;
+end;
+
+function TWorktreeLifecycle.AdoptOrphan(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  WtPath: string;
+  Entry: TWorktreeEntry;
+  Existing: TWorktreeEntry;
+  LockFile: IFile;
+  BaseRef: string;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if FStore = nil then
+  begin
+    AFailed := MakeFailed('AdoptOrphan', 'store not available', recNone);
+    Exit;
+  end;
+  if AId = '' then
+  begin
+    AFailed := MakeFailed('AdoptOrphan', 'orphan id required', recNone);
+    Exit;
+  end;
+  FStore.LogEvent('INFO', 'ADOPT_START', AId, '');
+  { 路径安全：在托管目录内 }
+  WtPath := PathJoin([EnsureManagedBase, AId]);
+  if not IsPathInManagedBase(WtPath) then
+  begin
+    AFailed := MakeFailed('AdoptOrphan',
+      'orphan path escapes managed directory: ' + WtPath, recCheckPermissions);
+    FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
+    Exit;
+  end;
+  { 磁盘必须存在 }
+  if not DirectoryExists(WtPath) then
+  begin
+    AFailed := MakeFailed('AdoptOrphan',
+      'orphan directory not found: ' + WtPath, recNone);
+    FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
+    Exit;
+  end;
+  { 已注册 → 幂等成功 }
+  if FStore.Find(AId, Existing) then
+  begin
+    Result := True;
+    FStore.LogEvent('INFO', 'ADOPT_SKIP', AId, 'already registered');
+    Exit;
+  end;
+  if not AcquireLock(LockFile) then
+  begin
+    AFailed := MakeFailed('AdoptOrphan',
+      'failed to acquire lock', recRetryWithForce);
+    FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
+    Exit;
+  end;
+  try
+    { 获取 base_ref（worktree HEAD） }
+    BaseRef := '';
+    try
+      BaseRef := FRepo.HeadCommit.OIDString;
+    except
+      BaseRef := '';
+    end;
+    Entry.Id := AId;
+    Entry.Path := WtPath;
+    Entry.BaseRef := BaseRef;
+    Entry.Materializer := 'linked';
+    Entry.CreatedAt := GetTickCount64;
+    Entry.LastAccessedAt := GetTickCount64;
+    Entry.WtKind := wkUnknown;  { orphan 无法追溯原 kind }
+    Entry.CreatorPid := 0;      { 无法追溯原创建者 }
+    FStore.Upsert(Entry);
+    Result := True;
+    FStore.LogEvent('INFO', 'ADOPT_OK', AId, '');
   finally
     LockFile := nil;
   end;
