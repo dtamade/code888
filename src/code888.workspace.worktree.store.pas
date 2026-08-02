@@ -90,6 +90,16 @@ type
     TotalAfter: Integer;                 { 对账后注册表条目数 }
   end;
 
+  { S22 Snapshot/Rehydrate：worktree 状态快照
+    对照 grok snapshot_worktree / rehydrate_from_snapshot
+    序列化 TWorktreeEntry + worktree HEAD ref 到 .code888/snapshots/<id>.json
+    崩溃后 rehydrate 恢复注册（含 HEAD ref 校验） }
+  TWorktreeSnapshot = record
+    Entry: TWorktreeEntry;   { 注册表条目 }
+    HeadRef: string;         { worktree 当前 HEAD ref（rehydrate 校验用） }
+    SnapshotAt: UInt64;      { 快照时间戳 }
+  end;
+
   { worktree 注册表持久化（S4）
     对照 grok worktrees.db / opencode project-directories }
   TWorktreeStore = class

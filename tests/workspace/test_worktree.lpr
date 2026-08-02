@@ -1678,6 +1678,58 @@ begin
   end;
 end;
 
+procedure TestSnapshotRehydrate;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Store: TWorktreeStore;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Entry: TWorktreeEntry;
+  SnapPath: string;
+begin
+  { S22 Snapshot/Rehydrate：
+    1. 创建 worktree → Snapshot → 删注册表 → Rehydrate 恢复 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 创建 worktree }
+      CheckTrue(LC.CreateWorktree('snap-wt', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create: ' + Failed.Error);
+      CheckEqual(1, Length(Store.List), '1 registered');
+
+      { Snapshot }
+      CheckTrue(LC.SnapshotWorktree('snap-wt', Failed), 'snapshot: ' + Failed.Error);
+      SnapPath := PathJoin([RepoDir, '.code888', 'snapshots', 'snap-wt.json']);
+      CheckTrue(Exists(SnapPath), 'snapshot file exists');
+
+      { 删注册表（模拟崩溃丢失） }
+      Store.Delete('snap-wt');
+      CheckEqual(0, Length(Store.List), '0 registered (lost)');
+
+      { Rehydrate }
+      CheckTrue(LC.RehydrateFromSnapshot('snap-wt', Failed), 'rehydrate: ' + Failed.Error);
+      CheckEqual(1, Length(Store.List), '1 registered after rehydrate');
+      CheckTrue(Store.Find('snap-wt', Entry), 'find rehydrated');
+      CheckEqual('snap-wt', Entry.Id, 'id matches');
+
+      { rehydrate 不存在的 snapshot → 失败 }
+      CheckFalse(LC.RehydrateFromSnapshot('nonexistent', Failed), 'rehydrate missing fails');
+    finally
+      Store.Free;
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1719,6 +1771,7 @@ begin
   T.Test('prune stale git (S19)', @TestPruneStaleGit);
   T.Test('enospc detection (S20)', @TestEnospcDetection);
   T.Test('adopt orphan (S21)', @TestAdoptOrphan);
+  T.Test('snapshot rehydrate (S22)', @TestSnapshotRehydrate);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);

@@ -167,6 +167,17 @@ type
     function AdoptOrphan(const AId: string;
       out AFailed: TWorktreeOpFailed): Boolean;
 
+    { S22 Snapshot：序列化 worktree 状态到 .code888/snapshots/<id>.json
+      对照 grok snapshot_worktree
+      含 TWorktreeEntry + worktree HEAD ref + 时间戳 }
+    function SnapshotWorktree(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    { S22 Rehydrate：从 snapshot 恢复 worktree 注册
+      对照 grok rehydrate_from_snapshot
+      校验 HEAD ref 一致后 Upsert 到 store }
+    function RehydrateFromSnapshot(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+
     { S20 ENOSPC：检测磁盘空间不足错误
       对照 grok ENOSPC 处理（GC 后重试） }
     function IsEnospcError(const AMsg: string): Boolean;
@@ -183,6 +194,8 @@ implementation
 uses
   nextpas.core.git.base,
   nextpas.core.git.intf,
+  nextpas.core.json,
+  nextpas.core.json.builder,
   nextpas.core.process,
   nextpas.core.text,
   nextpas.core.text.conv;
@@ -1672,6 +1685,183 @@ begin
     FStore.LogEvent('INFO', 'ADOPT_OK', AId, '');
   finally
     LockFile := nil;
+  end;
+end;
+
+function TWorktreeLifecycle.SnapshotWorktree(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  Entry: TWorktreeEntry;
+  SnapDir, SnapPath, HeadRef: string;
+  B: IJsonBuilder;
+  Out: TProcessOutput;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if FStore = nil then
+  begin
+    AFailed := MakeFailed('SnapshotWorktree', 'store not available', recNone);
+    Exit;
+  end;
+  if AId = '' then
+  begin
+    AFailed := MakeFailed('SnapshotWorktree', 'worktree id required', recNone);
+    Exit;
+  end;
+  { 查找注册表条目 }
+  if not FStore.Find(AId, Entry) then
+  begin
+    AFailed := MakeFailed('SnapshotWorktree',
+      'worktree not registered: ' + AId, recNone);
+    Exit;
+  end;
+  FStore.LogEvent('INFO', 'SNAPSHOT_START', AId, '');
+  { 获取 worktree 当前 HEAD ref }
+  HeadRef := '';
+  try
+    Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Entry.Path);
+    if Out.ExitCode = 0 then
+      HeadRef := TextTrim(Out.Stdout);
+  except
+    { git 不可用，HeadRef 留空 }
+  end;
+  { 序列化到 .code888/snapshots/<id>.json }
+  SnapDir := PathJoin([FRepoRoot, '.code888', 'snapshots']);
+  if not DirectoryExists(SnapDir) then
+    MkdirAll(SnapDir, PermDirDefault);
+  SnapPath := PathJoin([SnapDir, AId + '.json']);
+  try
+    B := JsonBuilder(256);
+    B.BeginObject;
+    B.Key('id'); B.Str(Entry.Id);
+    B.Key('path'); B.Str(Entry.Path);
+    B.Key('base_ref'); B.Str(Entry.BaseRef);
+    B.Key('materializer'); B.Str(Entry.Materializer);
+    B.Key('created_at'); B.UInt(Entry.CreatedAt);
+    B.Key('last_accessed_at'); B.UInt(Entry.LastAccessedAt);
+    B.Key('kind'); B.Str(WorktreeKindToStr(Entry.WtKind));
+    B.Key('creator_pid'); B.Int(Entry.CreatorPid);
+    B.Key('head_ref'); B.Str(HeadRef);
+    B.Key('snapshot_at'); B.UInt(GetTickCount64);
+    B.EndObject;
+    WriteFileText(SnapPath, B.ToString, PermDefault);
+    Result := True;
+    FStore.LogEvent('INFO', 'SNAPSHOT_OK', AId,
+      'head=' + HeadRef + ' path=' + SnapPath);
+  except
+    on E: Exception do
+    begin
+      AFailed := MakeFailed('SnapshotWorktree',
+        'snapshot write failed: ' + E.Message, recNone);
+      FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
+    end;
+  end;
+end;
+
+function TWorktreeLifecycle.RehydrateFromSnapshot(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  SnapPath, Json, HeadRef, CurrentHead: string;
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+  Entry: TWorktreeEntry;
+  K: TWorktreeKind;
+  Out: TProcessOutput;
+  LockFile: IFile;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if FStore = nil then
+  begin
+    AFailed := MakeFailed('RehydrateFromSnapshot', 'store not available', recNone);
+    Exit;
+  end;
+  if AId = '' then
+  begin
+    AFailed := MakeFailed('RehydrateFromSnapshot', 'worktree id required', recNone);
+    Exit;
+  end;
+  SnapPath := PathJoin([FRepoRoot, '.code888', 'snapshots', AId + '.json']);
+  if not Exists(SnapPath) then
+  begin
+    AFailed := MakeFailed('RehydrateFromSnapshot',
+      'snapshot not found: ' + SnapPath, recNone);
+    Exit;
+  end;
+  FStore.LogEvent('INFO', 'REHYDRATE_START', AId, '');
+  try
+    Json := ReadFileText(SnapPath);
+    if not TryJsonParse(Json, Doc) then
+    begin
+      AFailed := MakeFailed('RehydrateFromSnapshot',
+        'snapshot parse failed', recNone);
+      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
+    Root := Doc.Root;
+    if not Root.IsValid then
+      Exit;
+    Entry.Id := Root.ObjectGet('id').AsStr.ToString;
+    Entry.Path := Root.ObjectGet('path').AsStr.ToString;
+    Entry.BaseRef := Root.ObjectGet('base_ref').AsStr.ToString;
+    Entry.Materializer := Root.ObjectGet('materializer').AsStr.ToString;
+    Entry.CreatedAt := UInt64(Root.ObjectGet('created_at').AsInt);
+    Entry.LastAccessedAt := UInt64(Root.ObjectGet('last_accessed_at').AsInt);
+    if TryStrToWorktreeKind(Root.ObjectGet('kind').AsStr.ToString, K) then
+      Entry.WtKind := K
+    else
+      Entry.WtKind := wkMain;
+    Entry.CreatorPid := Int32(Root.ObjectGet('creator_pid').AsInt);
+    HeadRef := Root.ObjectGet('head_ref').AsStr.ToString;
+    { 校验 worktree 磁盘存在 }
+    if not DirectoryExists(Entry.Path) then
+    begin
+      AFailed := MakeFailed('RehydrateFromSnapshot',
+        'worktree dir not found: ' + Entry.Path, recNone);
+      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
+    { 校验 HEAD ref 一致（如果 snapshot 有 head_ref） }
+    if HeadRef <> '' then
+    begin
+      CurrentHead := '';
+      try
+        Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Entry.Path);
+        if Out.ExitCode = 0 then
+          CurrentHead := TextTrim(Out.Stdout);
+      except
+      end;
+      if (CurrentHead <> '') and (CurrentHead <> HeadRef) then
+      begin
+        AFailed := MakeFailed('RehydrateFromSnapshot',
+          'HEAD mismatch: snapshot=' + HeadRef + ' current=' + CurrentHead,
+          recResolveConflicts);
+        FStore.LogEvent('WARN', 'REHYDRATE_HEAD_MISMATCH', AId, AFailed.Error);
+        Exit;
+      end;
+    end;
+    { Upsert 到 store }
+    if not AcquireLock(LockFile) then
+    begin
+      AFailed := MakeFailed('RehydrateFromSnapshot',
+        'failed to acquire lock', recRetryWithForce);
+      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
+    try
+      FStore.Upsert(Entry);
+      Result := True;
+      FStore.LogEvent('INFO', 'REHYDRATE_OK', AId, '');
+    finally
+      LockFile := nil;
+    end;
+  except
+    on E: Exception do
+    begin
+      AFailed := MakeFailed('RehydrateFromSnapshot',
+        'rehydrate failed: ' + E.Message, recNone);
+      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+    end;
   end;
 end;
 
