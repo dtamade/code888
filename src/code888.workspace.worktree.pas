@@ -378,9 +378,11 @@ begin
     end;
   end;
 
-  { S4 持久化：删除注册表条目 }
+  { S4 持久化：删除注册表条目
+    S26 检查返回值：失败记日志（cleanup 路径容忍残留） }
   if (AId <> '') and (FStore <> nil) then
-    FStore.Delete(AId);
+    if not FStore.Delete(AId) then
+      FStore.LogEvent('WARN', 'STORE_DELETE_FAILED', AId, 'cleanup after cancel');
 
   { 清理 active 记录 }
   if FActiveName = AId then
@@ -913,7 +915,9 @@ begin
       Entry.LastAccessedAt := GetTickCount64;
       Entry.WtKind := wkMain;
       Entry.CreatorPid := CurrentPid;  { S14 liveness guard }
-      FStore.Upsert(Entry);
+      { S26 检查返回值：持久化失败记 WARN 不阻塞（worktree 已创建，元数据入盘失败可 RefreshOnBoot 恢复） }
+      if not FStore.Upsert(Entry) then
+        FStore.LogEvent('WARN', 'STORE_UPSERT_FAILED', Entry.Id, 'post create');
     end;
 
     { S7 post-cancel 检测：materialize 成功但 token 已 trip
@@ -1292,9 +1296,11 @@ begin
       FActiveBaseRef := '';
     end;
 
-    { S4 持久化：删除注册表条目 }
+    { S4 持久化：删除注册表条目
+      S26 检查返回值：失败记 WARN 不阻塞（文件已删，元数据残留 gc/prune 兜底） }
     if FStore <> nil then
-      FStore.Delete(AId);
+      if not FStore.Delete(AId) then
+        FStore.LogEvent('WARN', 'STORE_DELETE_FAILED', AId, 'post remove');
 
     Result := True;
     FStore.LogEvent('INFO', 'REMOVE_OK', AId, '');
@@ -1494,7 +1500,9 @@ begin
     if FStore.Find(AId, Entry) then
     begin
       Entry.WtKind := wkSubagent;
-      FStore.Upsert(Entry);
+      { S26 检查返回值 }
+      if not FStore.Upsert(Entry) then
+        FStore.LogEvent('WARN', 'STORE_UPSERT_FAILED', AId, 'subagent kind update');
     end;
   end;
 end;
@@ -1863,7 +1871,14 @@ begin
     Entry.LastAccessedAt := GetTickCount64;
     Entry.WtKind := wkUnknown;  { orphan 无法追溯原 kind }
     Entry.CreatorPid := 0;      { 无法追溯原创建者 }
-    FStore.Upsert(Entry);
+    { S26 检查返回值：adopt 核心功能，失败需返回 }
+    if not FStore.Upsert(Entry) then
+    begin
+      AFailed := MakeFailed('AdoptOrphan',
+        'store upsert failed for ' + AId, recRetryWithForce);
+      FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
     Result := True;
     FStore.LogEvent('INFO', 'ADOPT_OK', AId, '');
   finally
@@ -2032,7 +2047,14 @@ begin
       Exit;
     end;
     try
-      FStore.Upsert(Entry);
+      { S26 检查返回值：rehydrate 核心功能，失败需返回 }
+      if not FStore.Upsert(Entry) then
+      begin
+        AFailed := MakeFailed('RehydrateFromSnapshot',
+          'store upsert failed for ' + AId, recRetryWithForce);
+        FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+        Exit;
+      end;
       Result := True;
       FStore.LogEvent('INFO', 'REHYDRATE_OK', AId, '');
     finally
