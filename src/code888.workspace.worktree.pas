@@ -471,6 +471,7 @@ function TWorktreeLifecycle.ResolveName(const AName: string): string;
 var
   Suffix: Integer;
   Path: string;
+  E: EGitError;
 begin
   Result := AName;
   Suffix := 1;
@@ -486,8 +487,17 @@ begin
           FWtExt.LookupWorktree(Result);
           { lookup 成功 = git 已注册，需换名 }
         except
-          { lookup 失败 = 未注册，可用 }
-          Exit;
+          on E: EGitError do
+          begin
+            { S27 修复异常反逻辑：只在 GIT_ENOTFOUND (-3) 时视为"可用"
+              其他错误（IO/权限/仓库损坏）必须传播，否则会在已注册名上覆盖创建 }
+            if E.ErrorCode <> -3 then  { GIT_ENOTFOUND }
+              raise;
+            Exit;  { 未注册 = 可用 }
+          end;
+          on E: Exception do
+            { 非 EGitError 异常：保守 raise（不猜测语义） }
+            raise;
         end;
       end
       else
