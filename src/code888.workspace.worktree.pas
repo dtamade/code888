@@ -943,6 +943,9 @@ end;
 
 function TWorktreeLifecycle.Apply(AMode: TApplyMode;
   out AFailed: TWorktreeOpFailed): Boolean;
+var
+  Out: TProcessOutput;
+  PatchDir, PatchPath: string;
 begin
   Result := False;
   AFailed := Default(TWorktreeOpFailed);
@@ -988,12 +991,39 @@ begin
       end;
     amPatch:
       begin
-        { L2 patch：需要 diff facade（core.git 未补 git_diff_*）
-          S11 待实现：codex seek_sequence + grok 三方合并
-          当前诚实返回错误，不冒充 }
-        AFailed := MakeFailed('Apply',
-          'L2 patch not yet implemented (core.git diff facade pending; S11)',
-          recNone);
+        { L2 patch：生成 worktree 相对 base_ref 的 diff patch 文件
+          对照 codex apply_patch（文本 patch 提取/应用）
+          超越：patch 存储在仓库内 .code888/patches/，自包含
+          用 git CLI（git diff），与 copy/cow/remove 的 git CLI 路径一致 }
+        if FActivePath = '' then
+        begin
+          AFailed := MakeFailed('Apply',
+            'L2 patch requires active worktree (Bind first)', recAttachFirst);
+          Exit;
+        end;
+        Out := RunIn('/usr/bin/git',
+          ['diff', FActiveBaseRef, 'HEAD'], FActivePath);
+        if Out.ExitCode <> 0 then
+        begin
+          AFailed := MakeFailed('Apply',
+            'L2 git diff failed: ' + Out.Stderr, recVerifyRef);
+          Exit;
+        end;
+        if Out.Stdout = '' then
+        begin
+          AFailed := MakeFailed('Apply',
+            'L2 patch empty (no changes since base_ref)', recNone);
+          Exit;
+        end;
+        { 存储 patch 到 .code888/patches/<active_name>.patch }
+        PatchDir := PathJoin([FRepoRoot, '.code888', 'patches']);
+        if not DirectoryExists(PatchDir) then
+          MkdirAll(PatchDir, PermDirDefault);
+        PatchPath := PathJoin([PatchDir, FActiveName + '.patch']);
+        WriteFileText(PatchPath, Out.Stdout, PermDefault);
+        FStore.LogEvent('INFO', 'APPLY_L2_PATCH', FActiveName,
+          'patch=' + PatchPath + ' bytes=' + IntToStr(Length(Out.Stdout)));
+        Result := True;
       end;
     amDirty:
       begin

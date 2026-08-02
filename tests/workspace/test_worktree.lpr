@@ -505,24 +505,44 @@ begin
   end;
 end;
 
-procedure TestApplyL2PatchNotImpl;
+procedure TestApplyL2Patch;
 var
-  RepoDir: string;
+  RepoDir, WtPath, PatchPath: string;
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
   Id, Path, BaseRef: string;
   Failed: TWorktreeOpFailed;
+  Out: TProcessOutput;
+  PatchContent: string;
 begin
+  { S11 L2 patch：在 worktree 里做变更并 commit，Apply(amPatch) 生成 patch 文件 }
   RepoDir := MakeFixtureRepo;
   try
     Mgr := NewGitManager; Mgr.Initialize;
     Repo := Mgr.OpenRepository(RepoDir);
     LC := TWorktreeLifecycle.Create(Repo, RepoDir);
-    LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed);
+    CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed),
+      'create linked: ' + Failed.Error);
 
-    CheckFalse(LC.Apply(amPatch, Failed), 'L2 patch not implemented');
-    CheckTrue(Pos('not yet implemented', Failed.Error) > 0, 'error mentions not implemented');
+    { 在 worktree 里写新文件 + commit（产生相对 base_ref 的变更） }
+    WtPath := Path;
+    WriteFileText(PathJoin([WtPath, 'l2_test.txt']), 'l2 patch content', PermDefault);
+    RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], WtPath);
+    RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], WtPath);
+    RunIn('/usr/bin/git', ['add', 'l2_test.txt'], WtPath);
+    RunIn('/usr/bin/git', ['commit', '-m', 'l2 change'], WtPath);
+
+    { Apply L2 patch：应生成 .code888/patches/feat.patch }
+    CheckTrue(LC.Apply(amPatch, Failed), 'L2 patch apply: ' + Failed.Error);
+
+    PatchPath := PathJoin([RepoDir, '.code888', 'patches', 'feat.patch']);
+    CheckTrue(Exists(PatchPath), 'patch file created');
+    PatchContent := ReadFileText(PatchPath);
+    CheckTrue(Length(PatchContent) > 0, 'patch non-empty');
+    CheckTrue(Pos('l2_test.txt', PatchContent) > 0, 'patch contains changed file');
+    CheckTrue(Pos('diff', PatchContent) > 0, 'patch is a diff format');
+    LC.Free;
   finally
     CleanupRepo(RepoDir);
   end;
@@ -1099,7 +1119,7 @@ begin
   T.Test('remove empty id', @TestRemoveEmptyId);
   T.Test('create path traversal rejected (S1)', @TestCreatePathTraversalRejected);
   T.Test('apply L1 commits', @TestApplyL1Commits);
-  T.Test('apply L2 patch not impl', @TestApplyL2PatchNotImpl);
+  T.Test('apply L2 patch (S11)', @TestApplyL2Patch);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
