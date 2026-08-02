@@ -33,7 +33,7 @@ type
     woApply, woSyncDirty, woRemoveWorktree, woRefreshStatus, woCancelOp);
 
   { ── Apply 模式（D26：L1 commits 主，L2 patch 次，L3 dirty 默认关） ────── }
-  TApplyMode = (amCommits, amPatch, amDirty);
+  TApplyMode = (amCommits, amPatch, amDirty, amThreeWay);
 
   { ── 结构化错误恢复建议（S3：三仓对照超越点）
        codex/opencode 仅字符串错误；grok 用 forceRequired 标志 + 日志。
@@ -330,6 +330,7 @@ begin
     amCommits: Result := 'commits';
     amPatch: Result := 'patch';
     amDirty: Result := 'dirty';
+    amThreeWay: Result := 'three_way';
   end;
 end;
 
@@ -339,6 +340,7 @@ begin
   if S = 'commits' then M := amCommits
   else if S = 'patch' then M := amPatch
   else if S = 'dirty' then M := amDirty
+  else if S = 'three_way' then M := amThreeWay
   else
   begin
     M := amCommits;

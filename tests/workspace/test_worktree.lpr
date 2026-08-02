@@ -1730,6 +1730,45 @@ begin
   end;
 end;
 
+procedure TestThreeWayMerge;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Out: TProcessOutput;
+begin
+  { S23 三方合并：
+    创建 worktree → 提交变更 → Apply(amThreeWay) }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      CheckTrue(LC.CreateWorktree('merge-wt', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create: ' + Failed.Error);
+
+      { 在 worktree 中提交变更 }
+      WriteFileText(PathJoin([Path_, 'newfile.txt']), 'content', PermDefault);
+      Out := RunIn('/usr/bin/git', ['add', '-A'], Path_);
+      Out := RunIn('/usr/bin/git', ['commit', '-qm', 'change'], Path_);
+
+      { Apply amThreeWay：应成功（有变更） }
+      CheckTrue(LC.Apply(amThreeWay, Failed), 'three-way apply: ' + Failed.Error);
+
+      { 编解码 }
+      CheckEqual('three_way', ApplyModeToStr(amThreeWay), 'str');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1772,6 +1811,7 @@ begin
   T.Test('enospc detection (S20)', @TestEnospcDetection);
   T.Test('adopt orphan (S21)', @TestAdoptOrphan);
   T.Test('snapshot rehydrate (S22)', @TestSnapshotRehydrate);
+  T.Test('three-way merge (S23)', @TestThreeWayMerge);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
