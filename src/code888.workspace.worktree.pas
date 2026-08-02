@@ -22,7 +22,7 @@ unit code888.workspace.worktree;
  *
  * 托管目录约定（D14）：<repo_root>/.code888/worktrees/<name>/
  * materializer（D14）：linked（git worktree add）/ copy / cow / auto
- *   - auto = linked 优先（copy/cow 待 core.fs 反哺后实现）
+ *   - auto = linked 优先；copy/cow 已实现（S12）
  *}
 {$I nextpas.core.settings.inc}
 
@@ -78,6 +78,9 @@ type
       out APath, ABaseRef: string;
       out AFailed: TWorktreeOpFailed): Boolean;
     function MaterializeCopy(const AName, ARef: string;
+      out APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function MaterializeCow(const AName, ARef: string;
       out APath, ABaseRef: string;
       out AFailed: TWorktreeOpFailed): Boolean;
 
@@ -555,6 +558,114 @@ begin
   end;
 end;
 
+{ cow materializer：CopyTree（CoW 优先，回退普通复制）递归复制主仓库
+  对照 grok CreationMode::Standalone + reflink_copy
+  超越：用 core.fs CopyTree（CoW 优先回退），btrfs/APFS 时数据块共享，
+        不支持时回退普通复制（比 git clone --local 的 hardlink 更优：
+        hardlink 共享 inode 但写入全复制；CoW 只复制修改块） }
+function TWorktreeLifecycle.MaterializeCow(const AName, ARef: string;
+  out APath, ABaseRef: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  FullPath: string;
+  Out: TProcessOutput;
+  Entries: TDirEntryArray;
+  I: Integer;
+  SrcChild, DstChild: string;
+begin
+  Result := False;
+  APath := '';
+  ABaseRef := '';
+  AFailed := Default(TWorktreeOpFailed);
+
+  FullPath := PathJoin([EnsureManagedBase, AName]);
+
+  { S1 安全：路径遍历/symlink 逃逸防护 }
+  if not IsPathInManagedBase(FullPath) then
+  begin
+    AFailed := MakeFailed('CreateWorktree',
+      'worktree path escapes managed directory: ' + FullPath,
+      recCheckPermissions);
+    Exit;
+  end;
+
+  if DirectoryExists(FullPath) then
+  begin
+    AFailed := MakeFailed('CreateWorktree',
+      'worktree path already exists: ' + FullPath,
+      recRetryWithForce);
+    Exit;
+  end;
+
+  try
+    { 递归复制主仓库（含 .git）到目标目录，排除 .code888 托管目录
+      CoW 优先（btrfs reflink / APFS clonefile），回退普通复制 }
+    MkdirAll(FullPath, PermDirDefault);
+    Entries := ReadDir(FRepoRoot);
+    for I := 0 to High(Entries) do
+    begin
+      { 跳过 .code888（托管目录，避免递归自我复制） }
+      if Entries[I].Name = '.code888' then
+        Continue;
+      SrcChild := PathJoin([FRepoRoot, Entries[I].Name]);
+      DstChild := PathJoin([FullPath, Entries[I].Name]);
+      if Entries[I].IsDir then
+        CopyTree(SrcChild, DstChild, PermDirDefault)
+      else
+        CloneFile(SrcChild, DstChild);
+    end;
+
+    APath := FullPath;
+
+    { S1 安全：校验路径仍在托管目录内 }
+    if not IsPathInManagedBase(APath) then
+    begin
+      AFailed := MakeFailed('CreateWorktree',
+        'cow path outside managed base: ' + APath,
+        recCheckPermissions);
+      if DirectoryExists(APath) then
+        RemoveAll(APath);
+      Exit;
+    end;
+
+    { checkout 到指定 ref（CopyTree 复制的是当前 checkout 状态）
+      若 ARef 指定且非 HEAD，则 checkout }
+    if (ARef <> '') and (ARef <> 'HEAD') then
+    begin
+      Out := RunIn('/usr/bin/git', ['checkout', ARef], APath);
+      if Out.ExitCode <> 0 then
+      begin
+        AFailed := MakeFailed('CreateWorktree',
+          'git checkout ' + ARef + ' failed: ' + Out.Stderr, recVerifyRef);
+        if DirectoryExists(APath) then
+          RemoveAll(APath);
+        Exit;
+      end;
+    end;
+
+    { base ref = clone 后的 HEAD }
+    try
+      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], APath);
+      if Out.ExitCode = 0 then
+        ABaseRef := TextTrim(Out.Stdout)
+      else
+        ABaseRef := '';
+    except
+      ABaseRef := '';
+    end;
+
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AFailed := MakeFailed('CreateWorktree',
+        'cow unexpected error: ' + E.Message, recNone);
+      if DirectoryExists(FullPath) then
+        RemoveAll(FullPath);
+    end;
+  end;
+end;
+
 function TWorktreeLifecycle.CreateWorktree(const AName, ARef, AMaterializer: string;
   out AId, APath, ABaseRef: string;
   out AFailed: TWorktreeOpFailed): Boolean;
@@ -601,7 +712,7 @@ begin
   { materializer 策略（D14）：linked | copy | cow | auto
     auto = linked 优先
     copy = git clone --local（独立 .git，hardlink 优化）S12 已实现
-    cow  = 降级 linked（需 core.fs btrfs/APFS CoW syscall，S12 占位） }
+    cow  = CopyTree（CoW 优先回退普通复制）递归复制主仓库 S12 已实现 }
   Mat := AMaterializer;
   if (Mat = '') or (Mat = 'auto') then
     Mat := 'linked';
@@ -634,10 +745,7 @@ begin
     else if Mat = 'copy' then
       Result := MaterializeCopy(ResolvedName, ARef, APath, ABaseRef, AFailed)
     else if Mat = 'cow' then
-    begin
-      { cow 降级为 linked（S12 cow 需 core.fs btrfs/APFS CoW syscall，未实现） }
-      Result := MaterializeLinked(ResolvedName, ARef, APath, ABaseRef, AFailed);
-    end
+      Result := MaterializeCow(ResolvedName, ARef, APath, ABaseRef, AFailed)
     else
     begin
       AFailed := MakeFailed('CreateWorktree',

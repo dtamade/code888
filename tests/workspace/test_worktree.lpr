@@ -846,6 +846,124 @@ begin
   end;
 end;
 
+
+procedure TestCoreCloneFile;
+var
+  TmpDir, SrcFile, DstFile: string;
+begin
+  { 验证 core.fs.CloneFile facade 可用（CoW 优先回退普通复制） }
+  TmpDir := PathJoin([GetTempDir, 'code888_clone_test']);
+  if DirectoryExists(TmpDir) then RemoveAll(TmpDir);
+  try
+    MkdirAll(TmpDir, PermDirDefault);
+    SrcFile := PathJoin([TmpDir, 'src.txt']);
+    WriteFileText(SrcFile, 'clonecontent', PermDefault);
+    DstFile := PathJoin([TmpDir, 'dst.txt']);
+    CloneFile(SrcFile, DstFile);
+    CheckTrue(Exists(DstFile), 'CloneFile creates dst');
+    CheckEqual('clonecontent', ReadFileText(DstFile), 'CloneFile content matches');
+  finally
+    if DirectoryExists(TmpDir) then RemoveAll(TmpDir);
+  end;
+end;
+
+procedure TestCoreCopyTree;
+var
+  TmpDir, SrcTree, DstTree: string;
+begin
+  { 验证 core.fs.CopyTree facade 递归复制（CoW 优先回退普通复制） }
+  TmpDir := PathJoin([GetTempDir, 'code888_copytree_test']);
+  if DirectoryExists(TmpDir) then RemoveAll(TmpDir);
+  try
+    SrcTree := PathJoin([TmpDir, 'src']);
+    MkdirAll(PathJoin([SrcTree, 'sub']), PermDirDefault);
+    WriteFileText(PathJoin([SrcTree, 'a.txt']), 'aaa', PermDefault);
+    WriteFileText(PathJoin([SrcTree, 'sub', 'b.txt']), 'bbb', PermDefault);
+    DstTree := PathJoin([TmpDir, 'dst']);
+    CopyTree(SrcTree, DstTree, PermDirDefault);
+    CheckTrue(DirectoryExists(DstTree), 'CopyTree creates dir');
+    CheckTrue(Exists(PathJoin([DstTree, 'a.txt'])), 'CopyTree root file');
+    CheckTrue(Exists(PathJoin([DstTree, 'sub', 'b.txt'])), 'CopyTree nested file');
+    CheckEqual('aaa', ReadFileText(PathJoin([DstTree, 'a.txt'])), 'CopyTree root content');
+    CheckEqual('bbb', ReadFileText(PathJoin([DstTree, 'sub', 'b.txt'])), 'CopyTree nested content');
+  finally
+    if DirectoryExists(TmpDir) then RemoveAll(TmpDir);
+  end;
+end;
+
+procedure TestCreateCowMaterializer;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  DotGitPath: string;
+begin
+  { cow = CopyTree（CoW 优先回退）递归复制主仓库，独立 .git 目录 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    CheckTrue(LC.CreateWorktree('cowfeat', '', 'cow', Id, Path, BaseRef, Failed),
+      'cow materializer (CopyTree CoW): ' + Failed.Error);
+    CheckEqual('cowfeat', Id, 'cow id');
+    CheckTrue(BaseRef <> '', 'cow has base ref');
+
+    { cow = 独立仓库：应有自己的 .git 目录 }
+    DotGitPath := PathJoin([Path, '.git']);
+    CheckTrue(DirectoryExists(DotGitPath),
+      'cow has independent .git directory');
+    LC.Free;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestCreateCowIsolation;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef, MainHead, CowHead: string;
+  Failed: TWorktreeOpFailed;
+  Out: TProcessOutput;
+begin
+  { 验证 cow worktree 的独立性：在 cow 里提交不影响主仓库 HEAD }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    CheckTrue(LC.CreateWorktree('cowiso', '', 'cow', Id, Path, BaseRef, Failed),
+      'cow materializer: ' + Failed.Error);
+
+    Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], RepoDir);
+    MainHead := TextTrim(Out.Stdout);
+    CheckTrue(MainHead <> '', 'main repo has HEAD');
+
+    { 在 cow worktree 里提交 }
+    WriteFileText(PathJoin([Path, 'cow_test.txt']), 'cowiso', PermDefault);
+    RunIn('/usr/bin/git', ['add', 'cow_test.txt'], Path);
+    RunIn('/usr/bin/git', ['commit', '-m', 'cow iso'], Path);
+
+    Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Path);
+    CowHead := TextTrim(Out.Stdout);
+    CheckTrue(CowHead <> MainHead, 'cow HEAD differs after commit');
+
+    { 主仓库 HEAD 不应变 }
+    Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], RepoDir);
+    CheckEqual(MainHead, TextTrim(Out.Stdout),
+      'main repo HEAD unchanged (cow isolation)');
+    LC.Free;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── S9 GC + orphan 扫描 ─────────────────────────────────────────────────── }
 
 procedure TestStoreCollectGarbage;
@@ -969,6 +1087,10 @@ begin
   T.Test('create copy materializer', @TestCreateCopyMaterializer);
   T.Test('create copy isolation (S12)', @TestCreateCopyIsolation);
   T.Test('remove copy worktree (S12)', @TestRemoveCopyWorktree);
+  T.Test('core CloneFile facade (S12 cow)', @TestCoreCloneFile);
+  T.Test('core CopyTree facade (S12 cow)', @TestCoreCopyTree);
+  T.Test('create cow materializer (S12)', @TestCreateCowMaterializer);
+  T.Test('create cow isolation (S12)', @TestCreateCowIsolation);
   T.Test('create unknown materializer', @TestCreateUnknownMaterializer);
   T.Test('create empty name', @TestCreateEmptyName);
   T.Test('create collision resolve', @TestCreateCollisionResolve);
