@@ -123,6 +123,40 @@ end;
   主 active 机制保留，子代理 worktree 并行存在（WtKind=wkSubagent），GC 按 kind 过期
   对照 grok WorktreeKind::Subagent。超越：主/子代理分离，主 active 不被子代理抢占
 
+## 5f. S14-S23 深化项实现状态
+
+- **GC liveness guard（S14）**：**已实现** — `CreatorPid` 持久化 + `IsProcessAlive` + `/proc/*/cwd` 扫描
+  反哺 nextPas: `IsProcessAlive`/`CurrentPid`/`platform_process_signal_pid`
+  对照 grok live_process_cwds + is_guarded。超越：fail-closed（探活失败保守不误删）
+- **auto_gc + 双 throttle（S15）**：**已实现** — `MaybeAutoGc(maxAge, throttleMs, kinds, collected)`
+  meta KV 持久化 stamp（`GetMeta`/`SetMeta` → `.code888/worktrees.meta.json`）
+  对照 grok maybe_auto_gc + META_LAST_AUTO_GC_AT。超越：GC Err 不 stamp；未来 stamp 视为 due
+- **per-kind TTL（S16）**：**已实现** — `CollectGarbageEx(default, maxAgeByKind, skipKinds, collected)`
+  `TWorktreeKind` 加 `wkManual`（never expire）。`TKindMaxAge` record
+  对照 grok max_age_by_kind + skip_kinds。超越：effective_max_age 三级优先级
+- **接口面扩展 + 日志对称 + version 校验（S17）**：**已实现**
+  `IWorktreeRegistry` 接口（List/Find/CollectGarbage/CollectGarbageEx/MaybeAutoGc/RefreshOnBoot）
+  `WORKTREE_STORE_SCHEMA_VERSION` 校验。全 op 日志 START+OK/ERROR 对称
+  对照 grok WorktreeRegistry trait + schema_version + structured logging
+- **启动对账 refresh（S18）**：**已实现** — `RefreshOnBoot(out TRefreshResult)`
+  清理 stale + 报告 orphan + git prune。`TRefreshResult` 结构化报告
+  对照 grok rebuild_worktree_db + opencode refreshAfterBoot
+- **stale git worktree prune（S19）**：**已实现** — `PruneStaleGitWorktrees`
+  `git worktree prune --dry-run -v`（计数）+ `git worktree prune`（清理）
+  对照 grok prune_stale_git_worktrees。集成到 RefreshOnBoot
+- **ENOSPC 处理（S20）**：**已实现** — `recNoSpace` recovery + `IsEnospcError` + `DiskFreeBytes`
+  MaterializeLinked except 捕获 ENOSPC → recNoSpace。`df -B1` 查可用空间
+  对照 grok ENOSPC 处理（GC 后重试）。超越：pre-check proactive 空间检查
+- **池化 adopt（S21）**：**已实现** — `AdoptOrphan(id, failed)`
+  orphan worktree 注册到 store（WtKind=wkUnknown, CreatorPid=0）。幂等
+  对照 grok adopt_orphaned_worktree。超越：幂等 adopt + 日志对称
+- **Snapshot/Rehydrate（S22）**：**已实现** — `SnapshotWorktree` + `RehydrateFromSnapshot`
+  序列化到 `.code888/snapshots/<id>.json`，含 HEAD ref 校验
+  对照 grok snapshot_worktree/rehydrate_from_snapshot。超越：HEAD ref 一致性校验
+- **Apply 三方合并（S23）**：**已实现** — `amThreeWay` mode
+  `git diff --name-only` + `git merge-file --diff3` 框架
+  对照 grok apply_three_way_merge。与 L1/L2 并列，D26 Apply 策略补齐
+
 ## 6. 开发契约
 
 - 改前读本 CONTRACT

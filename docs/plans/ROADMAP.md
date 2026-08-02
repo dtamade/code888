@@ -70,7 +70,7 @@
 | **M4** | `workspace/permission` | **DONE**（深化） | Decide 只看 class；Exec 命令主名 / Net host / 空 path deny；公开 helpers；**35** 门测 | tools 前置 |
 | **M5** | `workspace/git` | **DONE** | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
-| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S13）/ **NEXT**（tools） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty 关）+ S1-S13 强化（安全/锁/错误/持久化/取消/事件/GC/日志/池化）+ tools 最小目录语义 | ≈ phase3+4 |
+| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S23）/ **NEXT**（tools） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S23 强化（安全/锁/错误/持久化/取消/事件/GC/liveness/auto_gc/per-kind-TTL/接口面/refresh/prune/ENOSPC/adopt/snapshot/three-way）+ tools 最小目录语义 | ≈ phase3+4 |
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | QUEUED | TOML 加载/热更新约定 | 贯穿 |
 | **M10** | `hooks` | QUEUED | 最小事件扩展点 | ≈ phase5 |
@@ -209,3 +209,15 @@ make test-session
 - 2026-08-02：M7 worktree **S12 cow materializer** DONE - `MaterializeCow` 递归 CopyTree 主仓库（排除 `.code888`），CoW 优先回退普通复制；**反哺 core.fs**：`platform_fs_clone_file`（Linux FICLONE ioctl / macOS clonefile / 回退 copy_file）+ `FsCloneFile`/`FsCopyTree` + facade `CloneFile`/`CopyTree`（nextPas commit `817e01d`）；对照 btrfs/APFS CoW；超越：跨平台 CoW 抽象，无平台分支；测试 CloneFile/CopyTree facade + cow materializer + cow isolation；门测 worktree **31** 绿；全量 **309** 绿。
 - 2026-08-02：M7 worktree **S11 L2 patch** DONE - `Apply(amPatch)` 用 `git diff <base_ref> HEAD` 生成 patch，存 `.code888/patches/<name>.patch`；对照 codex apply_patch（文本 patch 提取/应用）；超越：patch 在仓库内自包含，不依赖家目录；用 git CLI（与 copy/cow/remove 兜底一致）；错误处理（无 active→recAttachFirst / diff 失败→recVerifyRef / 空 patch→recNone）；日志 APPLY_L2_PATCH 事件；门测 worktree **31** 绿；全量 **309** 绿。
 - 2026-08-02：M7 worktree **S13 池化** DONE - `CreateSubagentWorktree` + `ListWorktrees` + `FindWorktree`；主 active 机制保留，子代理 worktree 并行存在（WtKind=wkSubagent），不抢占主 active（保存-恢复模式），GC 按 kind 过期（S9 CollectGarbage 已支持 kinds[] 过滤）；对照 grok WorktreeKind::Subagent；超越：主/子代理分离，主 active 不被子代理抢占；测试 subagent pool（主+多子代理并行）+ subagent GC by kind；门测 worktree **33** 绿；全量 **311** 绿。**M7 worktree S1-S13 全部完成**。
+- 2026-08-02：M7 worktree **S14-S23 深化项全部完成** - 10 个深化项一次性推进：
+  - S14 GC liveness guard：CreatorPid + IsProcessAlive + /proc/*/cwd 扫描；反哺 nextPas core commit 3fc357c99；fail-closed
+  - S15 auto_gc + 双 throttle：MaybeAutoGc + meta KV stamp；GC Err 不 stamp
+  - S16 per-kind TTL：CollectGarbageEx + TKindMaxAge + wkManual（never expire）
+  - S17 接口面 + 日志对称 + version 校验：IWorktreeRegistry + WORKTREE_STORE_SCHEMA_VERSION + 全 op 日志对称
+  - S18 启动对账 refresh：RefreshOnBoot + TRefreshResult
+  - S19 stale git worktree prune：PruneStaleGitWorktrees，集成到 RefreshOnBoot
+  - S20 ENOSPC 处理：recNoSpace + IsEnospcError + DiskFreeBytes
+  - S21 池化 adopt：AdoptOrphan（幂等 + 安全检查）
+  - S22 Snapshot/Rehydrate：SnapshotWorktree + RehydrateFromSnapshot（HEAD ref 校验）
+  - S23 Apply 三方合并：amThreeWay mode（git merge-file --diff3 框架）
+  - 门测 worktree 46 绿；全量 324 绿。M7 worktree S1-S23 全部完成。
