@@ -1092,6 +1092,99 @@ begin
   end;
 end;
 
+procedure TestSubagentWorktreePool;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id1, Path1, BaseRef1, Id2, Path2, BaseRef2: string;
+  Failed: TWorktreeOpFailed;
+  Entries: TWorktreeEntryArray;
+  Entry: TWorktreeEntry;
+  I, SubCount: Integer;
+begin
+  { S13 池化：主 active + 多子代理 worktree 并行存在
+    CreateSubagentWorktree 不设主 active；ListWorktrees 返回全部 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+
+    { 主 worktree }
+    CheckTrue(LC.CreateWorktree('primary', '', 'linked', Id1, Path1, BaseRef1, Failed),
+      'create primary: ' + Failed.Error);
+    CheckEqual('primary', LC.ActiveName, 'primary is active');
+
+    { 子代理 worktree 1（不抢占主 active） }
+    CheckTrue(LC.CreateSubagentWorktree('sub1', '', 'linked', Id2, Path2, BaseRef2, Failed),
+      'create sub1: ' + Failed.Error);
+    CheckEqual('primary', LC.ActiveName, 'primary still active after subagent');
+
+    { 列出所有 worktree（主+子代理） }
+    Entries := LC.ListWorktrees;
+    CheckEqual(2, Length(Entries), 'list has 2 worktrees');
+
+    { 查询子代理 worktree，验证 WtKind=wkSubagent }
+    CheckTrue(LC.FindWorktree('sub1', Entry), 'find sub1');
+    CheckEqual('subagent', WorktreeKindToStr(Entry.WtKind), 'sub1 is wkSubagent');
+
+    { 验证主 worktree 仍为 wkMain }
+    CheckTrue(LC.FindWorktree('primary', Entry), 'find primary');
+    CheckEqual('main', WorktreeKindToStr(Entry.WtKind), 'primary is wkMain');
+
+    { 再加一个子代理，验证多并行 }
+    CheckTrue(LC.CreateSubagentWorktree('sub2', '', 'linked', Id2, Path2, BaseRef2, Failed),
+      'create sub2: ' + Failed.Error);
+    Entries := LC.ListWorktrees;
+    CheckEqual(3, Length(Entries), 'list has 3 worktrees');
+    SubCount := 0;
+    for I := 0 to High(Entries) do
+      if Entries[I].WtKind = wkSubagent then
+        Inc(SubCount);
+    CheckEqual(2, SubCount, '2 subagent worktrees');
+    LC.Free;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
+procedure TestSubagentGCKind;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  E: TWorktreeEntry;
+  Collected: TWorktreeEntryArray;
+begin
+  { S13 池化 GC：按 kind 过期——subagent 短 TTL，main 长保留
+    对照 grok default_max_age_by_kind }
+  RepoDir := MakeFixtureRepo;
+  try
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { main worktree：旧但 wkMain 不被 subagent-only GC 回收 }
+      E.Path := '/p'; E.BaseRef := 'r'; E.Materializer := 'linked';
+      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain;
+      E.Id := 'main-old'; Store.Upsert(E);
+      { subagent worktree：旧，wkSubagent，GC 回收 }
+      E.Id := 'sub-old'; E.WtKind := wkSubagent; Store.Upsert(E);
+
+      { GC：只回收 wkSubagent，maxAge=1ms }
+      CheckTrue(Store.CollectGarbage(1, [wkSubagent], Collected), 'gc ok');
+      CheckEqual(1, Length(Collected), 'gc collected 1 subagent');
+      CheckEqual('sub-old', Collected[0].Id, 'collected sub-old');
+      { main-old 仍在 }
+      CheckTrue(Store.Find('main-old', E), 'main-old kept');
+      CheckFalse(Store.Find('sub-old', E), 'sub-old removed');
+    finally
+      Store.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1120,6 +1213,8 @@ begin
   T.Test('create path traversal rejected (S1)', @TestCreatePathTraversalRejected);
   T.Test('apply L1 commits', @TestApplyL1Commits);
   T.Test('apply L2 patch (S11)', @TestApplyL2Patch);
+  T.Test('subagent worktree pool (S13)', @TestSubagentWorktreePool);
+  T.Test('subagent GC by kind (S13)', @TestSubagentGCKind);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);

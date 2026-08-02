@@ -102,6 +102,19 @@ type
     { S7 CancelToken：注入取消令牌（nil = 不可取消） }
     procedure SetCancelToken(const AToken: IAsyncCancellationToken);
 
+    { S13 池化：子代理 worktree（不设为主 active，独立隔离）
+      对照 grok WorktreeKind::Subagent（带 TTL，独立隔离）
+      超越：主 active 机制保留，子代理 worktree 并行存在，GC 按 kind 过期 }
+    function CreateSubagentWorktree(const AName, ARef, AMaterializer: string;
+      out AId, APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+
+    { S13 池化：列出所有已注册 worktree（含主+子代理） }
+    function ListWorktrees: TWorktreeEntryArray;
+
+    { S13 池化：查询 worktree 是否已注册 }
+    function FindWorktree(const AId: string; out AEntry: TWorktreeEntry): Boolean;
+
     { S9 GC：回收过期 worktree（按 last_accessed + kind 过滤）
       返回被回收的条目列表；ACollected paths 可用于后续清理
       对照 grok gc_worktrees_mgmt + auto_gc }
@@ -1033,6 +1046,61 @@ begin
           'L3 dirty mode disabled by default (D26)',
           recEnableDirty);
       end;
+  end;
+end;
+
+function TWorktreeLifecycle.CreateSubagentWorktree(const AName, ARef,
+  AMaterializer: string; out AId, APath, ABaseRef: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  SavedName, SavedPath, SavedBaseRef: string;
+  Entry: TWorktreeEntry;
+begin
+  { S13 池化：子代理 worktree = CreateWorktree 但不抢占主 active + WtKind=wkSubagent
+    对照 grok WorktreeKind::Subagent（独立隔离，带 TTL）
+    超越：主 active 机制保留，子代理 worktree 并行存在，GC 按 kind 过期 }
+  SavedName := FActiveName;
+  SavedPath := FActivePath;
+  SavedBaseRef := FActiveBaseRef;
+  Result := CreateWorktree(AName, ARef, AMaterializer,
+    AId, APath, ABaseRef, AFailed);
+  if not Result then
+    Exit;
+  { 恢复主 active（CreateWorktree 会设主 active，子代理不应抢占） }
+  FActiveName := SavedName;
+  FActivePath := SavedPath;
+  FActiveBaseRef := SavedBaseRef;
+  { 更新 store 条目 WtKind=wkSubagent }
+  if FStore <> nil then
+  begin
+    Entry.Id := AId;
+    if FStore.Find(AId, Entry) then
+    begin
+      Entry.WtKind := wkSubagent;
+      FStore.Upsert(Entry);
+    end;
+  end;
+end;
+
+function TWorktreeLifecycle.ListWorktrees: TWorktreeEntryArray;
+begin
+  { S13 池化：列出所有已注册 worktree（主+子代理） }
+  if FStore <> nil then
+    Result := FStore.List
+  else
+    SetLength(Result, 0);
+end;
+
+function TWorktreeLifecycle.FindWorktree(const AId: string;
+  out AEntry: TWorktreeEntry): Boolean;
+begin
+  { S13 池化：查询 worktree 是否已注册 }
+  if FStore <> nil then
+    Result := FStore.Find(AId, AEntry)
+  else
+  begin
+    AEntry := Default(TWorktreeEntry);
+    Result := False;
   end;
 end;
 
