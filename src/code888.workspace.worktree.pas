@@ -39,9 +39,45 @@ uses
   code888.workspace.worktree.store;
 
 type
+  { S30 接口面扩展 II：lifecycle 扩展接口（cancel/subagent/adopt/snapshot）
+    对照 grok WorktreeLifecycle trait 全方法集
+    IWorktreeLifecycle（核心 3 件套）保持精简
+    IWorktreeRegistry（GC/查询/refresh）独立管理面
+    IWorktreeLifecycleExt（cancel/subagent/adopt/snapshot）能力扩展
+    上层按需 Supports() 检测注入 }
+  IWorktreeLifecycleExt = interface
+    ['{A3C5E7F9-2B4D-4F8A-9C6E-1D2E3A4B5C7E}']
+    { S7 注入取消令牌（nil = 不可取消） }
+    procedure SetCancelToken(const AToken: IAsyncCancellationToken);
+    { S13 池化：子代理 worktree（不抢占主 active） }
+    function CreateSubagentWorktree(const AName, ARef, AMaterializer: string;
+      out AId, APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    { S21 池化 adopt：orphan → 注册到 store }
+    function AdoptOrphan(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    { S22 快照 }
+    function SnapshotWorktree(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    { S22 复原 }
+    function RehydrateFromSnapshot(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    { S20 ENOSPC 检测 }
+    function IsEnospcError(const AMsg: string): Boolean;
+    { S20 磁盘空间检查 }
+    function DiskFreeBytes(const APath: string): Int64;
+    { S19 stale git worktree prune }
+    function PruneStaleGitWorktrees: Integer;
+    { 状态查询 }
+    function GetActiveName: string;
+    function GetActivePath: string;
+  end;
+
   { worktree lifecycle 实现：对接 IGitWorktreeExt
-    S17：实现 IWorktreeLifecycle（核心三件套）+ IWorktreeRegistry（管理面） }
-  TWorktreeLifecycle = class(TInterfacedObject, IWorktreeLifecycle, IWorktreeRegistry)
+    S17：实现 IWorktreeLifecycle（核心三件套）+ IWorktreeRegistry（管理面）
+    S30：+ IWorktreeLifecycleExt（能力扩展） }
+  TWorktreeLifecycle = class(TInterfacedObject,
+    IWorktreeLifecycle, IWorktreeRegistry, IWorktreeLifecycleExt)
   private
     FRepo: IGitRepository;
     FWtExt: IGitWorktreeExt;
@@ -89,10 +125,6 @@ type
     function RemoveWithLibgit2(const AId: string): Boolean;
     function RemoveWithForceRm(const APath: string): Boolean;
     function RemoveWithGitForce(const AId: string): Boolean;
-
-    { S19 stale git worktree prune：清理 .git/worktrees/ 悬空元数据
-      对照 grok prune_stale_git_worktrees }
-    function PruneStaleGitWorktrees: Integer;
   public
     constructor Create(const ARepo: IGitRepository; const ARepoRoot: string);
     destructor Destroy; override;
@@ -194,6 +226,11 @@ type
     function DoThreeWayMerge(const AFiles, ABaseRef, AWtPath: string;
       out AFailed: TWorktreeOpFailed): Boolean;
 
+    { S30 接口面：property 通过 GetXxx 暴露给 IWorktreeLifecycleExt }
+    function GetActiveName: string;
+    function GetActivePath: string;
+    { S19 接口面扩展：PruneStaleGitWorktrees 升 public }
+    function PruneStaleGitWorktrees: Integer;
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
   end;
@@ -1532,6 +1569,16 @@ begin
   finally
     LockFile := nil;
   end;
+end;
+
+function TWorktreeLifecycle.GetActiveName: string;
+begin
+  Result := FActiveName;
+end;
+
+function TWorktreeLifecycle.GetActivePath: string;
+begin
+  Result := FActivePath;
 end;
 
 function TWorktreeLifecycle.CreateSubagentWorktree(const AName, ARef,

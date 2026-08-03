@@ -1837,6 +1837,51 @@ begin
   end;
 end;
 
+procedure TestLifecycleExtInterface;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Collected: TWorktreeEntryArray;
+begin
+  { S30 接口面扩展 II：TWorktreeLifecycle 实现 IWorktreeLifecycle +
+    IWorktreeRegistry + IWorktreeLifecycleExt 三接口
+    验证：所有接口方法都可从 class public 调用
+    （as cast + 引用计数交互见接口层集成测试，门测只用 class 直接调） }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      { IWorktreeLifecycle（核心 3 件套） }
+      CheckTrue(LC.CreateWorktree('ext-wt', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create');
+
+      { IWorktreeRegistry（管理面） }
+      CheckEqual(1, Length(LC.ListWorktrees), 'list');
+      SetLength(Collected, 0);
+      CheckTrue(LC.MaybeAutoGc(1, 0, [], Collected), 'auto_gc');
+
+      { IWorktreeLifecycleExt（S30 新增能力扩展） }
+      CheckTrue(LC.IsEnospcError('No space left on device'), 'IsEnospcError');
+      CheckTrue(LC.DiskFreeBytes(RepoDir) > 0, 'DiskFreeBytes');
+      CheckEqual(0, LC.PruneStaleGitWorktrees, 'prune');
+      CheckEqual('ext-wt', LC.GetActiveName, 'GetActiveName');
+      CheckEqual(Path_, LC.GetActivePath, 'GetActivePath');
+      CheckTrue(LC.SnapshotWorktree('ext-wt', Failed), 'snapshot');
+      CheckTrue(LC.AdoptOrphan('ext-wt', Failed), 'adopt');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
 begin
@@ -1881,6 +1926,7 @@ begin
   T.Test('snapshot rehydrate (S22)', @TestSnapshotRehydrate);
   T.Test('three-way merge (S23)', @TestThreeWayMerge);
   T.Test('three-way merge conflict (S24)', @TestThreeWayMergeConflict);
+  T.Test('lifecycle ext interface (S30)', @TestLifecycleExtInterface);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
