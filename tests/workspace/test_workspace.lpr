@@ -4,6 +4,7 @@ program test_workspace;
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.test,
   code888.protocol,
   code888.workspace;
@@ -42,6 +43,10 @@ type
     LastCreateMat: string;
     LastRemoveId: string;
     LastApplyMode: TApplyMode;
+    { S37 Dispatch 状态回滚测试：模拟 lifecycle 抛非预期异常 }
+    CreateRaises: Boolean;
+    ApplyRaises: Boolean;
+    RemoveRaises: Boolean;
     constructor Create;
     function CreateWorktree(const AName, ARef, AMaterializer: string;
       out AId, APath, ABaseRef: string;
@@ -67,12 +72,17 @@ begin
   CreateRecovery := recNone;
   RemoveRecovery := recNone;
   ApplyRecovery := recNone;
+  CreateRaises := False;
+  ApplyRaises := False;
+  RemoveRaises := False;
 end;
 
 function TMockLifecycle.CreateWorktree(const AName, ARef, AMaterializer: string;
   out AId, APath, ABaseRef: string;
   out AFailed: TWorktreeOpFailed): Boolean;
 begin
+  if CreateRaises then
+    raise Exception.Create('mock create error');
   Inc(CreateCallCount);
   LastCreateName := AName;
   LastCreateRef := ARef;
@@ -1025,6 +1035,41 @@ begin
   end;
 end;
 
+{ S37 Dispatch 状态回滚：lifecycle 抛异常 → 状态回滚到 OldState + Fail }
+procedure TestDispatchStateRollback;
+var
+  LC: TMockLifecycle;
+  WS: TWorkspace;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  LC := TMockLifecycle.Create;
+  LC.CreateRaises := True;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    GAttachResult := True;
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    CheckFalse(Ok, 'create raises->dispatch fails');
+    CheckTrue(WS.State = wsBoundMain, 'state rolled back to bound_main');
+CheckTrue(WS.EventCount > 0, 'has event');
+  { 跳过 attach 成功事件（wekAttached），取 op failed }
+  if WS.EventCount > 1 then
+    WS.PopEvent(E);
+  WS.PopEvent(E);
+  CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed event');
+    CheckTrue(Pos('CreateWorktree', E.OpName) > 0,
+      'opname mentions op: ' + E.OpName);
+    CheckTrue(Pos('mock create error', E.Error) > 0,
+      'error mentions exception: ' + E.Error);
+    LC.CreateRaises := False;
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat2', 'main', 'linked'));
+    CheckTrue(Ok, 'create works after rollback');
+  finally
+    WS.Free;
+  end;
+end;
+
 { ── 主程序 ────────────────────────────────────────────────────────────── }
 
 begin
@@ -1086,6 +1131,8 @@ begin
   T.Test('event serialize op_failed (S8)', @TestEventSerializeOpFailed);
 
   T.Test('full lifecycle', @TestFullLifecycle);
+
+  T.Test('dispatch state rollback on raise (S37)', @TestDispatchStateRollback);
 
   if not T.Run then
     Halt(1);

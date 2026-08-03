@@ -20,6 +20,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.path,
   code888.protocol;
 
@@ -887,6 +888,8 @@ var
   Ok: Boolean;
   Id, WtPath, BaseRef, Err, OldRoot: string;
   Failed: TWorktreeOpFailed;
+  OldState: TWorktreeState;
+  OpName: string;
 begin
   Result := False;
 
@@ -899,6 +902,15 @@ begin
     Exit;
   end;
 
+  { S37 状态机回滚防护：dispatch 中 lifecycle 调用若抛非预期异常
+    （EOutOfMemory/EAbort/未来未覆盖的 IO 异常等），状态机停留在
+    wsCreatingWT/wsApplying/wsRemoving 等 transient 状态，
+    下次 CanDispatch 几乎全部拒绝，状态机被卡死。
+    修复：保存 OldState，try-except 回滚 + Fail 记录（不 re-raise），
+    让 caller 看 Result=False 而非异常穿透 }
+  OldState := FState;
+  OpName := WorkspaceOpToStr(ACmd.Op);
+  try
   { 2. 分派 }
   case ACmd.Op of
     woAttach:
@@ -1117,13 +1129,24 @@ begin
               FState := wsBoundWorktree;
               Result := True;
             end;
-        else
-          begin
-            { 无在途 -> 幂等 no-op }
-            Result := True;
-          end;
-        end;
-      end;
+         else
+           begin
+             { 无在途 -> 幂等 no-op }
+             Result := True;
+           end;
+         end;
+       end;
+  end;
+  except
+    on E: Exception do
+    begin
+      { S37 异常穿透：回滚 FState 防 dispatch 后状态机卡死
+        说明：Result 自动为 False（未设 True）；Fail 记事件给 caller 看 }
+      FState := OldState;
+      Fail(OpName,
+        'dispatch raised exception: ' + E.Message,
+        'check lifecycle implementation for unhandled exceptions');
+    end;
   end;
 end;
 
