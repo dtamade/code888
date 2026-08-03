@@ -1,0 +1,621 @@
+unit code888.tools;
+
+{**
+ * tools — 语义工具注册表 + Phase 3 必达集实现
+ *
+ * 三仓对照：
+ *   codex：工具用 interface + class 注册（ICodexTool）
+ *   opencode：工具用 record + function pointer 注册
+ *   grok-build：工具用 trait + async fn 注册
+ *
+ * code888 选择：opencode 式 record + function pointer（简洁，无 class 框架）
+ * 注册表用 TStringList 存 ToolRecord（O(1) 查找）
+ *
+ * Phase 3 必达工具：
+ *   ReadFile  — 读逻辑根下文件
+ *   ListDir   — 列目录
+ *   GitStatus — 经 workspace/git 的只读语义
+ *   GitDiff   — 经 workspace/git 的只读语义
+ *   WriteFile — 写逻辑根下文件（策略串行 D6）
+ *   Exec      — 受控例外桩（固定拒绝，走完整 Invoke 裁决路径）
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.exception,
+  nextpas.core.fs,
+  nextpas.core.git,
+  nextpas.core.json,
+  nextpas.core.json.builder,
+  nextpas.core.json.types,
+  nextpas.core.path,
+  code888.protocol,
+  code888.workspace.git;
+
+type
+  { 工具调用上下文（CONTRACT §2） }
+  TToolContext = record
+    LogicalRoot: string;          { 逻辑根；工具内路径相对此 }
+    GitRepo: IGitRepository;      { 已打开的仓库句柄；nil=未附着 }
+  end;
+
+  { 工具执行函数 }
+  TToolInvoke = function(const ACtx: TToolContext;
+    const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+  { 注册工具记录 }
+  TToolEntry = record
+    Name: string;
+    Spec: TToolSpec;
+    Invoke: TToolInvoke;
+  end;
+
+{ ── 注册表 ──────────────────────────────────────────────────────────────── }
+
+{ 注册工具（覆盖同 name；返回 False 表示 spec 校验失败） }
+function RegisterTool(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AInvoke: TToolInvoke): Boolean;
+
+{ 查找工具；未注册返回 nil }
+function FindTool(const AName: string): TToolInvoke;
+
+{ 列出所有已注册工具名 }
+function ListTools: TStringArray;
+
+{ 清空注册表（测试用） }
+procedure ClearTools;
+
+{ ── Phase 3 工具实现 ────────────────────────────────────────────────────── }
+
+{ ReadFile: 读逻辑根下文件 }
+function ToolReadFile(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+{ ListDir: 列目录 }
+function ToolListDir(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+{ GitStatus: 经 workspace/git 的只读状态 }
+function ToolGitStatus(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+{ GitDiff: 经 workspace/git 的 diff }
+function ToolGitDiff(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+{ WriteFile: 写逻辑根下文件 }
+function ToolWriteFile(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+{ Exec: 受控例外桩（固定拒绝，走完整 Invoke 裁决路径） }
+function ToolExec(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+{ 注册所有 Phase 3 必达工具 }
+function RegisterPhase3Tools: Boolean;
+
+{ 工具名常量 }
+const
+  TOOL_READFILE   = 'ReadFile';
+  TOOL_LISTDIR    = 'ListDir';
+  TOOL_GITSTATUS  = 'GitStatus';
+  TOOL_GITDIFF    = 'GitDiff';
+  TOOL_WRITEFILE  = 'WriteFile';
+  TOOL_EXEC       = 'Exec';
+
+implementation
+
+uses
+  nextpas.core.text.utils;
+
+var
+  GRegistry: array of TToolEntry;
+
+{ ── 注册表 ──────────────────────────────────────────────────────────────── }
+
+function RegisterTool(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AInvoke: TToolInvoke): Boolean;
+var
+  I: Integer;
+  Spec: TToolSpec;
+  Err: string;
+begin
+  if AName = '' then
+    Exit(False);
+  if not Assigned(AInvoke) then
+    Exit(False);
+
+  Spec := MakeToolSpec(AName, ADescription, AInputSchema, AClass, ASide);
+  if not ValidateToolSpec(Spec, Err) then
+    Exit(False);
+
+  { 覆盖已有 }
+  for I := 0 to High(GRegistry) do
+    if GRegistry[I].Name = AName then
+    begin
+      GRegistry[I].Spec := Spec;
+      GRegistry[I].Invoke := AInvoke;
+      Exit(True);
+    end;
+
+  SetLength(GRegistry, Length(GRegistry) + 1);
+  GRegistry[High(GRegistry)].Name := AName;
+  GRegistry[High(GRegistry)].Spec := Spec;
+  GRegistry[High(GRegistry)].Invoke := AInvoke;
+  Result := True;
+end;
+
+function FindTool(const AName: string): TToolInvoke;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GRegistry) do
+    if GRegistry[I].Name = AName then
+      Exit(GRegistry[I].Invoke);
+  Result := nil;
+end;
+
+function ListTools: TStringArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, Length(GRegistry));
+  for I := 0 to High(GRegistry) do
+    Result[I] := GRegistry[I].Name;
+end;
+
+procedure ClearTools;
+begin
+  SetLength(GRegistry, 0);
+end;
+
+{ ── 工具辅助 ────────────────────────────────────────────────────────────── }
+
+function MakeErrResult(const AId: string; const AMsg: string): TToolResult;
+begin
+  Result := MakeToolResultError(AId, esExecuting, AMsg);
+end;
+
+function MakeOkTextResult(const AId, AText: string): TToolResult;
+begin
+  Result := MakeToolResultOkText(AId, AText);
+end;
+
+{ 检查路径是否在逻辑根下（安全隔离） }
+function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
+var
+  Normalized: string;
+begin
+  if (ALogicalRoot = '') or (APath = '') then
+    Exit(False);
+  if APath[1] = '/' then
+  begin
+    { 绝对路径：必须是逻辑根下 }
+    Normalized := PathNormalize(APath);
+    Result := (Length(Normalized) >= Length(ALogicalRoot)) and
+      (Copy(Normalized, 1, Length(ALogicalRoot)) = ALogicalRoot);
+  end
+  else
+  begin
+    { 相对路径：拼上逻辑根 }
+    Normalized := PathNormalize(PathJoinN([ALogicalRoot, APath]));
+    Result := (Length(Normalized) >= Length(ALogicalRoot)) and
+      (Copy(Normalized, 1, Length(ALogicalRoot)) = ALogicalRoot);
+  end;
+end;
+
+{ ── ReadFile ────────────────────────────────────────────────────────────── }
+
+function ToolReadFile(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  PathVal: TJsonValue;
+  RelPath, FullPath, Content: string;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResult('', 'input must be an object');
+    Exit(False);
+  end;
+
+  PathVal := AInput.ObjectGet('path');
+  if (not PathVal.IsValid) or (PathVal.Kind <> jnkString) then
+  begin
+    AResult := MakeErrResult('', 'missing required field: path');
+    Exit(False);
+  end;
+
+  RelPath := PathVal.AsStr.ToString;
+  if RelPath = '' then
+  begin
+    AResult := MakeErrResult('', 'path must not be empty');
+    Exit(False);
+  end;
+
+  if not IsPathSafe(ACtx.LogicalRoot, RelPath) then
+  begin
+    AResult := MakeErrResult('', 'path outside logical root');
+    Exit(False);
+  end;
+
+  FullPath := PathNormalize(PathJoinN([ACtx.LogicalRoot, RelPath]));
+  if not Exists(FullPath) then
+  begin
+    AResult := MakeErrResult('', 'file not found: ' + RelPath);
+    Exit(False);
+  end;
+
+  try
+    Content := ReadFileText(FullPath);
+    AResult := MakeOkTextResult('', Content);
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResult('', 'read failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+end;
+
+{ ── ListDir ─────────────────────────────────────────────────────────────── }
+
+function ToolListDir(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  PathVal: TJsonValue;
+  RelPath, FullPath: string;
+  Entries: TDirEntryArray;
+  I: Integer;
+  B: IJsonBuilder;
+  Item: string;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResult('', 'input must be an object');
+    Exit(False);
+  end;
+
+  PathVal := AInput.ObjectGet('path');
+  if (PathVal.IsValid) and (PathVal.Kind = jnkString) then
+    RelPath := PathVal.AsStr.ToString
+  else
+    RelPath := '';
+
+  if RelPath = '' then
+    FullPath := ACtx.LogicalRoot
+  else
+  begin
+    if not IsPathSafe(ACtx.LogicalRoot, RelPath) then
+    begin
+      AResult := MakeErrResult('', 'path outside logical root');
+      Exit(False);
+    end;
+    FullPath := PathNormalize(PathJoinN([ACtx.LogicalRoot, RelPath]));
+  end;
+
+  if not DirectoryExists(FullPath) then
+  begin
+    AResult := MakeErrResult('', 'directory not found: ' + RelPath);
+    Exit(False);
+  end;
+
+  try
+    Entries := ReadDir(FullPath);
+    B := JsonBuilder(256);
+    B.BeginArray;
+    for I := 0 to High(Entries) do
+    begin
+      if Entries[I].IsDir then
+        Item := Entries[I].Name + '/'
+      else
+        Item := Entries[I].Name;
+      B.Str(Item);
+    end;
+    B.EndArray;
+    AResult := MakeToolResultOkJson('', TOwnedJson(B.ToString));
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResult('', 'listdir failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+end;
+
+{ ── GitStatus ───────────────────────────────────────────────────────────── }
+
+function ToolGitStatus(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  Entries: TGitStatusEntryArray;
+  I: Integer;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if ACtx.GitRepo = nil then
+  begin
+    AResult := MakeErrResult('', 'no git repository attached');
+    Exit(False);
+  end;
+
+  try
+    Entries := ACtx.GitRepo.Status;
+    B := JsonBuilder(256);
+    B.BeginArray;
+    for I := 0 to High(Entries) do
+    begin
+      B.BeginObject;
+      B.Key('path'); B.Str(Entries[I].Path);
+      B.Key('index'); B.Str(GitStatusKindToStr(Entries[I].Index));
+      B.Key('workdir'); B.Str(GitStatusKindToStr(Entries[I].Workdir));
+      B.EndObject;
+    end;
+    B.EndArray;
+    AResult := MakeToolResultOkJson('', TOwnedJson(B.ToString));
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResult('', 'git status failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+end;
+
+{ ── GitDiff ─────────────────────────────────────────────────────────────── }
+
+function ToolGitDiff(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  RefVal: TJsonValue;
+  Ref: string;
+  Diff: TGitDiff;
+  I, J: Integer;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if ACtx.GitRepo = nil then
+  begin
+    AResult := MakeErrResult('', 'no git repository attached');
+    Exit(False);
+  end;
+
+  if AInput.IsObject then
+  begin
+    RefVal := AInput.ObjectGet('ref');
+    if (RefVal.IsValid) and (RefVal.Kind = jnkString) then
+      Ref := RefVal.AsStr.ToString;
+  end;
+
+  try
+    Diff := ACtx.GitRepo.Diff(Ref);
+    B := JsonBuilder(256);
+    B.BeginArray;
+    for I := 0 to High(Diff.Hunks) do
+    begin
+      B.BeginObject;
+      B.Key('old_start'); B.Int(Diff.Hunks[I].OldStart);
+      B.Key('old_count'); B.Int(Diff.Hunks[I].OldCount);
+      B.Key('new_start'); B.Int(Diff.Hunks[I].NewStart);
+      B.Key('new_count'); B.Int(Diff.Hunks[I].NewCount);
+      B.Key('header'); B.Str(Diff.Hunks[I].Header);
+      B.Key('lines');
+      B.BeginArray;
+      for J := 0 to High(Diff.Hunks[I].Lines) do
+        B.Str(Diff.Hunks[I].Lines[J]);
+      B.EndArray;
+      B.EndObject;
+    end;
+    B.EndArray;
+    AResult := MakeToolResultOkJson('', TOwnedJson(B.ToString));
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResult('', 'git diff failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+end;
+
+{ ── WriteFile ───────────────────────────────────────────────────────────── }
+
+function ToolWriteFile(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  PathVal, ContentVal: TJsonValue;
+  RelPath, FullPath, Content: string;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResult('', 'input must be an object');
+    Exit(False);
+  end;
+
+  PathVal := AInput.ObjectGet('path');
+  if (not PathVal.IsValid) or (PathVal.Kind <> jnkString) then
+  begin
+    AResult := MakeErrResult('', 'missing required field: path');
+    Exit(False);
+  end;
+
+  ContentVal := AInput.ObjectGet('content');
+  if (not ContentVal.IsValid) or (ContentVal.Kind <> jnkString) then
+  begin
+    AResult := MakeErrResult('', 'missing required field: content');
+    Exit(False);
+  end;
+
+  RelPath := PathVal.AsStr.ToString;
+  Content := ContentVal.AsStr.ToString;
+
+  if (RelPath = '') or (Content = '') then
+  begin
+    AResult := MakeErrResult('', 'path and content must not be empty');
+    Exit(False);
+  end;
+
+  if not IsPathSafe(ACtx.LogicalRoot, RelPath) then
+  begin
+    AResult := MakeErrResult('', 'path outside logical root');
+    Exit(False);
+  end;
+
+  FullPath := PathNormalize(PathJoinN([ACtx.LogicalRoot, RelPath]));
+
+  try
+    { 确保父目录存在 }
+    MkdirAll(PathDir(FullPath), PermDirDefault);
+    WriteFileText(FullPath, Content, PermDefault);
+    AResult := MakeOkTextResult('', 'written ' + IntToStr(Length(Content)) + ' bytes');
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResult('', 'write failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+end;
+
+{ ── Exec ────────────────────────────────────────────────────────────────── }
+
+function ToolExec(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  CmdVal: TJsonValue;
+  Cmd: string;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResult('', 'input must be an object');
+    Exit(False);
+  end;
+
+  CmdVal := AInput.ObjectGet('command');
+  if CmdVal.IsValid and (CmdVal.Kind = jnkString) then
+    Cmd := CmdVal.AsStr.ToString;
+
+  if Cmd = '' then
+    CmdVal := AInput.ObjectGet('cmd');
+  if CmdVal.IsValid and (CmdVal.Kind = jnkString) then
+    Cmd := CmdVal.AsStr.ToString;
+
+  { Phase 3：Exec 桩——固定拒绝，走完整路径 }
+  AResult := MakeErrResult('',
+    'exec denied: command execution disabled by default (Phase 3 stub)');
+  Result := False;
+end;
+
+{ ── 注册 Phase 3 工具 ──────────────────────────────────────────────────── }
+
+function RegisterPhase3Tools: Boolean;
+var
+  ReadFileSchema, ListDirSchema, GitStatusSchema,
+  GitDiffSchema, WriteFileSchema, ExecSchema: TOwnedJson;
+  B: IJsonBuilder;
+begin
+  Result := True;
+
+  { ReadFile schema: {path: string} }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.EndObject;
+  B.Key('required');
+  B.BeginArray; B.Str('path'); B.EndArray;
+  B.EndObject;
+  ReadFileSchema := TOwnedJson(B.ToString);
+  if not RegisterTool(TOOL_READFILE, 'Read a file from the logical root',
+    ReadFileSchema, pcRead, seFilesystem, @ToolReadFile) then
+    Result := False;
+
+  { ListDir schema: {path?: string} }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.EndObject;
+  B.EndObject;
+  ListDirSchema := TOwnedJson(B.ToString);
+  if not RegisterTool(TOOL_LISTDIR, 'List directory contents',
+    ListDirSchema, pcRead, seFilesystem, @ToolListDir) then
+    Result := False;
+
+  { GitStatus schema: {} }
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject; B.EndObject;
+  B.EndObject;
+  GitStatusSchema := TOwnedJson(B.ToString);
+  if not RegisterTool(TOOL_GITSTATUS, 'Show git repository status',
+    GitStatusSchema, pcRead, seFilesystem, @ToolGitStatus) then
+    Result := False;
+
+  { GitDiff schema: {ref?: string} }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('ref'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.EndObject;
+  B.EndObject;
+  GitDiffSchema := TOwnedJson(B.ToString);
+  if not RegisterTool(TOOL_GITDIFF, 'Show git diff',
+    GitDiffSchema, pcRead, seFilesystem, @ToolGitDiff) then
+    Result := False;
+
+  { WriteFile schema: {path: string, content: string} }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('content'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.EndObject;
+  B.Key('required');
+  B.BeginArray; B.Str('path'); B.Str('content'); B.EndArray;
+  B.EndObject;
+  WriteFileSchema := TOwnedJson(B.ToString);
+  if not RegisterTool(TOOL_WRITEFILE, 'Write a file to the logical root',
+    WriteFileSchema, pcWrite, seFilesystem, @ToolWriteFile) then
+    Result := False;
+
+  { Exec schema: {command: string} / {cmd: string} }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('command'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('cmd'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.EndObject;
+  B.EndObject;
+  ExecSchema := TOwnedJson(B.ToString);
+  if not RegisterTool(TOOL_EXEC, 'Execute a shell command (stub)',
+    ExecSchema, pcExec, seProcess, @ToolExec) then
+    Result := False;
+end;
+
+end.

@@ -17,6 +17,7 @@ PROV_TEST_DIR := $(ROOT)/tests/provider
 PERM_TEST_DIR := $(ROOT)/tests/workspace/permission
 GIT_TEST_DIR := $(ROOT)/tests/workspace/git
 WS_TEST_DIR := $(ROOT)/tests/workspace
+TOOLS_TEST_DIR := $(ROOT)/tests/tools
 BENCH_DIR:= $(ROOT)/benchmarks/phase1
 BUILD    := $(ROOT)/build
 LIB_DIR  := $(BUILD)/lib
@@ -30,7 +31,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test test-phase2 bench-phase1 bench version help clean check-core
+	test-permission test-git test-workspace test-worktree test-tools test test-phase2 bench-phase1 bench version help clean check-core
 
 all: code888
 
@@ -89,7 +90,12 @@ test-worktree: dirs check-core
 # Phase 2 门测别名
 test-phase2: test-provider
 
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-phase1
+# M7 tools Phase 3 门测（语义工具注册表 + 工具实现）
+test-tools: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tools $(TOOLS_TEST_DIR)/test_tools.lpr
+	$(BIN_DIR)/test_tools
+
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-phase1
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000
