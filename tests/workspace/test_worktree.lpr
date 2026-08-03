@@ -1730,6 +1730,65 @@ begin
   end;
 end;
 
+procedure TestSnapshotRehydrateHeadFailClosed;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Store: TWorktreeStore;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  SnapPath: string;
+  LegacyJSON: string;
+begin
+  { S34 fail-closed：snapshot 携带空 HeadRef 时 rehydrate 应失败。
+    背景：S34 前 SnapshotWorktree git 失败写空 HeadRef，Rehydrate 看到空
+    HeadRef 静默跳过校验——链式 fail-open。
+    S34 修复：空 HeadRef snapshot 视为非法，rehydrate 不放行 }
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      { 创建 worktree，让 store 有 Path 信息可用于伪造 snapshot }
+      CheckTrue(LC.CreateWorktree('snap-fc-wt', '', 'linked',
+        Id, Path_, BaseRef, Failed), 'create: ' + Failed.Error);
+
+      { 伪造一个 legacy 空 head_ref snapshot 文件（模拟 S34 前 bug 写出的快照） }
+      SnapPath := PathJoin([RepoDir, '.code888', 'snapshots', 'snap-fc-wt.json']);
+      if not DirectoryExists(PathJoin([RepoDir, '.code888', 'snapshots'])) then
+        MkdirAll(PathJoin([RepoDir, '.code888', 'snapshots']), PermDirDefault);
+      LegacyJSON :=
+        '{"id":"snap-fc-wt","path":"' + Path_ + '","base_ref":"' + BaseRef + '",' +
+        '"materializer":"linked","created_at":0,"last_accessed_at":0,' +
+        '"kind":"main","creator_pid":0,"head_ref":"",' +
+        '"snapshot_at":0}';
+      WriteFileText(SnapPath, LegacyJSON, PermDefault);
+      CheckTrue(Exists(SnapPath), 'legacy snapshot placed');
+
+      { 删 store 注册表，模拟崩溃 }
+      Store.Delete('snap-fc-wt');
+      CheckEqual(0, Length(Store.List), '0 registered');
+
+      { Rehydrate 应失败（fail-closed：空 head_ref 不放行） }
+      CheckFalse(LC.RehydrateFromSnapshot('snap-fc-wt', Failed),
+        'rehydrate empty-head snapshot must fail');
+      CheckEqual('none', WorktreeRecoveryToStr(Failed.Recovery),
+        'recovery is none (not verify_ref because no HEAD to verify)');
+      CheckTrue(Pos('head_ref', Failed.Error) > 0,
+        'error mentions head_ref: ' + Failed.Error);
+    finally
+      Store.Free;
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 procedure TestThreeWayMerge;
 var
   RepoDir: string;
@@ -1924,6 +1983,7 @@ begin
   T.Test('enospc detection (S20)', @TestEnospcDetection);
   T.Test('adopt orphan (S21)', @TestAdoptOrphan);
   T.Test('snapshot rehydrate (S22)', @TestSnapshotRehydrate);
+  T.Test('snapshot rehydrate empty head fail-closed (S34)', @TestSnapshotRehydrateHeadFailClosed);
   T.Test('three-way merge (S23)', @TestThreeWayMerge);
   T.Test('three-way merge conflict (S24)', @TestThreeWayMergeConflict);
   T.Test('lifecycle ext interface (S30)', @TestLifecycleExtInterface);

@@ -2036,14 +2036,26 @@ begin
     Exit;
   end;
   try
-    { 获取 worktree 当前 HEAD ref }
+    { 获取 worktree 当前 HEAD ref
+      S34 fail-closed：git rev-parse 失败时不应写入空 HeadRef 的 snapshot
+      否则下游 Rehydrate 看到 HeadRef='' 会跳过 HEAD 校验，链式 fail-open }
     HeadRef := '';
     try
       Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Entry.Path);
       if Out.ExitCode = 0 then
         HeadRef := TextTrim(Out.Stdout);
     except
-      { git 不可用，HeadRef 留空 }
+      on E: Exception do
+        FStore.LogEvent('WARN', 'SNAPSHOT_HEAD_REV_PARSE_EX',
+          AId, 'git rev-parse raised: ' + E.Message);
+    end;
+    if HeadRef = '' then
+    begin
+      AFailed := MakeFailed('SnapshotWorktree',
+        'cannot resolve worktree HEAD (git rev-parse failed; fail-closed)',
+        recVerifyRef);
+      FStore.LogEvent('ERROR', 'SNAPSHOT_NO_HEAD', AId, AFailed.Error);
+      Exit;
     end;
     { 序列化到 .code888/snapshots/<id>.json }
     SnapDir := PathJoin([FRepoRoot, '.code888', 'snapshots']);
@@ -2144,7 +2156,10 @@ begin
       FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
       Exit;
     end;
-    { 校验 HEAD ref 一致（如果 snapshot 有 head_ref） }
+    { 校验 HEAD ref 一致（如果 snapshot 有 head_ref）
+      S34 fail-closed：snapshot 携带 HeadRef 但当前 git rev-parse 失败时
+      不能放行（CurrentHead='' 会让 L2157 if 第一项为 False 静默跳过校验）
+      此时 rehydrate 到一个无法验证 HEAD 的 worktree 危险，应失败 }
     if HeadRef <> '' then
     begin
       CurrentHead := '';
@@ -2153,8 +2168,20 @@ begin
         if Out.ExitCode = 0 then
           CurrentHead := TextTrim(Out.Stdout);
       except
+        on E: Exception do
+          FStore.LogEvent('WARN', 'REHYDRATE_HEAD_REV_PARSE_EX',
+            AId, 'git rev-parse raised: ' + E.Message);
       end;
-      if (CurrentHead <> '') and (CurrentHead <> HeadRef) then
+      if CurrentHead = '' then
+      begin
+        AFailed := MakeFailed('RehydrateFromSnapshot',
+          'cannot resolve current HEAD for verification (snapshot head=' +
+          HeadRef + '; fail-closed)', recVerifyRef);
+        FStore.LogEvent('ERROR', 'REHYDRATE_NO_CURRENT_HEAD', AId,
+          AFailed.Error);
+        Exit;
+      end;
+      if CurrentHead <> HeadRef then
       begin
         AFailed := MakeFailed('RehydrateFromSnapshot',
           'HEAD mismatch: snapshot=' + HeadRef + ' current=' + CurrentHead,
@@ -2162,6 +2189,17 @@ begin
         FStore.LogEvent('WARN', 'REHYDRATE_HEAD_MISMATCH', AId, AFailed.Error);
         Exit;
       end;
+    end
+    else
+    begin
+      { snapshot 没带 HeadRef —— S34 之后写的 snapshot 必带 HeadRef，
+        旧版兼容路径：仅记 WARN 不放行（fail-closed），引导重新 snapshot }
+      AFailed := MakeFailed('RehydrateFromSnapshot',
+        'snapshot missing head_ref field (legacy or corrupted; fail-closed)',
+        recNone);
+      FStore.LogEvent('ERROR', 'REHYDRATE_NO_SNAPSHOT_HEAD', AId,
+        AFailed.Error);
+      Exit;
     end;
     { Upsert 到 store }
     if not AcquireLock(LockFile) then
