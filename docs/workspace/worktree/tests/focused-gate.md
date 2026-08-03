@@ -268,3 +268,39 @@
 ---
 
 本文件作为 workspace/worktree focused gate。P0 通过前不扩张 L3 dirty 默认行为。
+
+---
+
+## 实现增量覆盖矩阵（S12-S33）
+
+Phase 0 32 用例聚焦 lifecycle 主体状态机。深化阶段（S12-S33）实现在 `tests/workspace/test_worktree.lpr` 共 48 门测，每条对应一个 CONTRACT §5f 深化项。下表为深化增量与 Phase 0 原用例的映射：
+
+| 深化项 | 门测名 | 对应 Phase 0 用例 | 备注 |
+|--------|--------|-------------------|------|
+| S1 lifecycle 状态机 | lifecycle reattach (S1) | TC-FUNC-001/002/004 | 主轴 |
+| S2 Attach | attach repo-main (S2) | TC-FUNC-001 | — |
+| S3 Apply recovery | apply L3 dirty disabled (S3) | TC-EDGE-003, TC-ERR-001 | recovery 分支 |
+| S4 store full flow | store upsert/find/refresh (S4) | TC-FUNC-008 | — |
+| S5+] 基础用例 | … | — | 见测试源 |
+| S14 liveness guard | liveness guard (S14) | TC-INV-001（扩展） | fail-closed |
+| S15 auto_gc throttle | auto_gc basic (S15) | — | 新增 |
+| S16 per-kind TTL | per-kind TTL ex (S16) | — | 新增 |
+| S17 接口面 | store schema version (S17) | TC-COMPILE-003 | — |
+| S18 RefreshOnBoot | refresh on boot (S18) | TC-DEP-003 | — |
+| S19 stale git prune | stale git worktree prune (S19) | — | 新增 |
+| S20 ENOSPC | enospc recovery (S20) | TC-ERR-001 | recNoSpace |
+| S21 adopt | adopt orphan (S21) | — | 新增 |
+| S22 snapshot/rehydrate | snapshot + rehydrate (S22) | — | 新增 |
+| S23+S24 三方合并 | three-way merge conflict (S24) | TC-FUNC-006 | 冲突检测 |
+| S25 原子化 | implicit via store (S25) | TC-FUNC-008 | 半写防御，无显式 |
+| S26 返值检查 | implicit via gc (S26) | TC-INV-001 | 核心路径返值 |
+| S27 ResolveName 异常 | implicit (S27) | TC-FUNC-* | ENOTFOUND 路径 |
+| S28 Apply 加锁 | implicit (S28) | TC-FUNC-005 | 并发安全 |
+| S29 空 except | implicit (S29) | — | 日志可观测性 |
+| S30 接口扩展 II | lifecycle ext interface (S30) | TC-COMPILE-003/004 | 三接口面 |
+| S31 进度事件 | deferred（父模块） | — | 父 TWorkspace 职责 |
+| S32 文档纠偏 | 本表 | — | 自指 |
+| S33 macOS libproc | non-linux fallback (S33) | TC-INV-002 + 扩展 | fail-closed |
+
+P0 32 用例为设计阶段硬门；深化增量覆盖以"实现门测全绿"为准（当前 48 绿）。
+

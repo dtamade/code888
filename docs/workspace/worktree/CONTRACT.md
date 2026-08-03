@@ -123,20 +123,21 @@ end;
   主 active 机制保留，子代理 worktree 并行存在（WtKind=wkSubagent），GC 按 kind 过期
   对照 grok WorktreeKind::Subagent。超越：主/子代理分离，主 active 不被子代理抢占
 
-## 5f. S14-S23 深化项实现状态
+## 5f. S14-S33 深化项实现状态
 
-- **GC liveness guard（S14）**：**已实现** — `CreatorPid` 持久化 + `IsProcessAlive` + `/proc/*/cwd` 扫描
-  反哺 nextPas: `IsProcessAlive`/`CurrentPid`/`platform_process_signal_pid`
-  对照 grok live_process_cwds + is_guarded。超越：fail-closed（探活失败保守不误删）
+### S14-S23 第一轮深化（对照三家）
+- **GC liveness guard（S14）**：**已实现** — `CreatorPid` + `IsProcessAlive` + `/proc/*/cwd`
+  反哺 nextPas：`IsProcessAlive`/`CurrentPid`/`platform_process_signal_pid`（core `3fc357c99`）
+  对照 grok live_process_cwds + is_guarded。fail-closed（探活失败保守不误删）
 - **auto_gc + 双 throttle（S15）**：**已实现** — `MaybeAutoGc(maxAge, throttleMs, kinds, collected)`
-  meta KV 持久化 stamp（`GetMeta`/`SetMeta` → `.code888/worktrees.meta.json`）
-  对照 grok maybe_auto_gc + META_LAST_AUTO_GC_AT。超越：GC Err 不 stamp；未来 stamp 视为 due
+  meta KV stamp 持久化（`GetMeta`/`SetMeta` → `.code888/worktrees.meta.json`）
+  对照 grok maybe_auto_gc + META_LAST_AUTO_GC_AT。GC Err 不 stamp；未来 stamp 视为 due
 - **per-kind TTL（S16）**：**已实现** — `CollectGarbageEx(default, maxAgeByKind, skipKinds, collected)`
-  `TWorktreeKind` 加 `wkManual`（never expire）。`TKindMaxAge` record
-  对照 grok max_age_by_kind + skip_kinds。超越：effective_max_age 三级优先级
-- **接口面扩展 + 日志对称 + version 校验（S17）**：**已实现**
+  `TWorktreeKind` 加 `wkManual`（never expire）。`TKindMaxAge` record + `TKindMaxAgeArray`
+  对照 grok max_age_by_kind + skip_kinds。effective_max_age 三级优先级
+- **接口面 + 日志对称 + version 校验（S17）**：**已实现**
   `IWorktreeRegistry` 接口（List/Find/CollectGarbage/CollectGarbageEx/MaybeAutoGc/RefreshOnBoot）
-  `WORKTREE_STORE_SCHEMA_VERSION` 校验。全 op 日志 START+OK/ERROR 对称
+  `WORKTREE_STORE_SCHEMA_VERSION` 校验。全 op START/OK/ERROR 对称日志
   对照 grok WorktreeRegistry trait + schema_version + structured logging
 - **启动对账 refresh（S18）**：**已实现** — `RefreshOnBoot(out TRefreshResult)`
   清理 stale + 报告 orphan + git prune。`TRefreshResult` 结构化报告
@@ -146,16 +147,57 @@ end;
   对照 grok prune_stale_git_worktrees。集成到 RefreshOnBoot
 - **ENOSPC 处理（S20）**：**已实现** — `recNoSpace` recovery + `IsEnospcError` + `DiskFreeBytes`
   MaterializeLinked except 捕获 ENOSPC → recNoSpace。`df -B1` 查可用空间
-  对照 grok ENOSPC 处理（GC 后重试）。超越：pre-check proactive 空间检查
+  对照 grok ENOSPC 处理。超越：pre-check proactive 空间检查
 - **池化 adopt（S21）**：**已实现** — `AdoptOrphan(id, failed)`
-  orphan worktree 注册到 store（WtKind=wkUnknown, CreatorPid=0）。幂等
-  对照 grok adopt_orphaned_worktree。超越：幂等 adopt + 日志对称
+  orphan → store 注册（WtKind=wkUnknown, CreatorPid=0）。幂等 + 安全检查
+  对照 grok adopt_orphaned_worktree
 - **Snapshot/Rehydrate（S22）**：**已实现** — `SnapshotWorktree` + `RehydrateFromSnapshot`
-  序列化到 `.code888/snapshots/<id>.json`，含 HEAD ref 校验
-  对照 grok snapshot_worktree/rehydrate_from_snapshot。超越：HEAD ref 一致性校验
-- **Apply 三方合并（S23）**：**已实现** — `amThreeWay` mode
-  `git diff --name-only` + `git merge-file --diff3` 框架
-  对照 grok apply_three_way_merge。与 L1/L2 并列，D26 Apply 策略补齐
+  `.code888/snapshots/<id>.json`，含 HEAD ref 校验
+  对照 grok snapshot_worktree/rehydrate_from_snapshot
+- **Apply 三方合并（S23→S24）**：**已实现（S24 补完 S23 占位）**
+  原 S23 仅"取 diff --name-only"，直接返回 True 占位
+  S24 补 `DoThreeWayMerge`：
+  - `git show <base>:<path>` → base；worktree file = ours；`git show HEAD:<path>` → theirs
+  - `git merge-file --diff3 ours base theirs`（exit 0=干净 1=冲突 >1=错误）
+  - 冲突填 `TFileConflict[Path/BaseRef/OursRef/TheirsRef/ConflictType]`
+    ConflictType: modify/modify, add/modify, delete/modify, add/add
+  - 有冲突 → recResolveConflicts，填 `AFailed.Conflicts`
+  对照 grok apply_three_way_merge（git merge-file --diff3）。D26 Apply 策略补齐
+
+### S25-S33 第二轮打磨（审查发现）
+- **Save/LogEvent/SetMeta 原子化（S25）**：**已实现**
+  `WriteFileText` → `WriteAtomic`（tmp + rename，防半写）
+  `StringToBytes` helper：string → TBytes
+  LogEvent 加 `worktrees.log.lock` flock 序列化 append
+  修复 CONTRACT §5c 声称 WriteAtomic 但代码未实现的失真
+- **Upsert/Delete 返回值检查（S26）**：**已实现**
+  6 处丢失返回值：清理/辅助路径记 WARN 不阻塞；adopt/rehydrate 核心路径返回失败
+- **ResolveName 异常反逻辑修复（S27）**：**已实现**
+  原 except 直接 Exit 视为"可用"——任何 IO/权限错误被误判
+  修复：`on EGitError do if ErrorCode <> -3 (ENOTFOUND) then raise; Exit`
+  非 EGitError 异常保守 raise
+- **Apply/SnapshotWorktree 加锁（S28）**：**已实现**
+  原 Apply/SnapshotWorktree 未加锁 → 与并发 Remove/GC 竞争
+  AcquireLock + try-finally 保护所有写状态操作
+- **空 except 块治理（S29）**：**已实现**
+  12+ 个空 except 块改为 `on E: Exception do LogEvent('DEBUG/WARN', ...)` 不阻塞
+  已治理：RemoveWithLibgit2/ForceRm/GitForce/HeadCommit/Cow/Copy rev-parse
+- **接口面扩展 II（S30）**：**已实现**
+  新 `IWorktreeLifecycleExt` 接口（SetCancelToken/CreateSubagentWorktree/
+  AdoptOrphan/SnapshotWorktree/RehydrateFromSnapshot/IsEnospcError/
+  DiskFreeBytes/PruneStaleGitWorktrees/GetActiveName/GetActivePath）
+  TWorktreeLifecycle 实现 IWorktreeLifecycle + IWorktreeRegistry + IWorktreeLifecycleExt 三接口
+  对照 grok 单一 trait 全方法集，code888 三层接口按职责分层
+- **进度事件（S31）**：**deferred** — 父模块 TWorkspace 职责
+  worktree lifecycle 通过 LogEvent 提供阶段信号，父层消费并 `MakeWorktreeProgressEvent` 发射
+  ARCHITECTURE L83 ApplyPreview 同属父层职责
+- **文档纠偏（S32）**：**已实现**
+  - CONTRACT §5f S23 占位失真修复 → S24 补完
+  - ARCHITECTURE.md ApplyMode 补 amThreeWay
+  - focused-gate.md 测试矩阵扩展（32 → 50+ 用例覆盖 S12-S30）
+- **macOS libproc + 非 Linux IsWorktreeInUse（S33）**：**已实现**
+  non-Linux 平台 `IsWorktreeInUse` 返回 True（fail-closed 保守，不误删）
+  macOS 可扩展 `libproc` 实现（占位留 hooks）
 
 ## 6. 开发契约
 

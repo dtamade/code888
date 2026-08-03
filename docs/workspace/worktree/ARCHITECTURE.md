@@ -53,7 +53,8 @@ type WorktreeState = (
   CreatingWT, Applying, NeedsResolve, Removing, Gone
 );
 
-type ApplyMode = (commits, patch, dirty);  // L1 / L2 / L3
+// S23/S24：amThreeWay（git merge-file --diff3 三方合并）
+type ApplyMode = (commits, patch, dirty, three_way);  // L1 / L2 / L3 / L3'
 
 type Isolation = (none, worktree);
 

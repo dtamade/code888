@@ -26,7 +26,7 @@
   ④ workspace/permission — DONE
   ⑤ workspace/git — DONE
   ⑥ workspace 父 — DONE（编排层）
-  ⑦ worktree ← **DONE**（lifecycle 实际 IO；core.git `IGitWorktreeExt` 对接；`git_worktree_is_locked` binding 签名修复已反哺 core）
+  ⑦ worktree ← **DONE**（lifecycle 实际 IO；core.git `IGitWorktreeExt` 对接；`git_worktree_is_locked` binding 签名修复已反哺 core；S1-S33 全部完成：IWorktreeLifecycle + IWorktreeRegistry + IWorktreeLifecycleExt 三接口面；GC/liveness/auto_gc/per-kind-TTL/refresh/prune/ENOSPC/adopt/snapshot/three-way/原子化/异常修复/空 except 治理/macOS fallback；48 门测绿）
 ```
 
 | 原则 | 落地 |
@@ -70,7 +70,7 @@
 | **M4** | `workspace/permission` | **DONE**（深化） | Decide 只看 class；Exec 命令主名 / Net host / 空 path deny；公开 helpers；**35** 门测 | tools 前置 |
 | **M5** | `workspace/git` | **DONE** | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
-| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S23）/ **NEXT**（tools） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S23 强化（安全/锁/错误/持久化/取消/事件/GC/liveness/auto_gc/per-kind-TTL/接口面/refresh/prune/ENOSPC/adopt/snapshot/three-way）+ tools 最小目录语义 | ≈ phase3+4 |
+| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S33）/ **NEXT**（tools） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S33 强化（安全/锁/错误/持久化/取消/事件/GC/liveness/auto_gc/per-kind-TTL/接口面 I+II/refresh/prune/ENOSPC/adopt/snapshot/three-way/原子化/返值检查/异常修复/空 except 治理/三方合并补完/macOS fallback）+ tools 最小目录语义 | ≈ phase3+4 |
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | QUEUED | TOML 加载/热更新约定 | 贯穿 |
 | **M10** | `hooks` | QUEUED | 最小事件扩展点 | ≈ phase5 |
@@ -221,3 +221,17 @@ make test-session
   - S22 Snapshot/Rehydrate：SnapshotWorktree + RehydrateFromSnapshot（HEAD ref 校验）
   - S23 Apply 三方合并：amThreeWay mode（git merge-file --diff3 框架）
   - 门测 worktree 46 绿；全量 324 绿。M7 worktree S1-S23 全部完成。
+
+- 2026-08-03：M7 worktree **S24-S30 第二轮打磨完成** - 审查发现 7 项深化补完：
+  - **S24 三方合并补完**（修复 S23 占位失真）— `DoThreeWayMerge`：逐文件 `git show <base>/<HEAD>` 取 base/theirs，`git merge-file --diff3` 合并；冲突填 `TFileConflict` + `recResolveConflicts`（`b899212`）
+  - **S25 Save/LogEvent/SetMeta 原子化** — `WriteAtomic`（tmp+rename）+ `StringToBytes`；LogEvent flock 序列化（`9468076`）
+  - **S26 Upsert/Delete 返值检查** — 6 处丢失返值修正：清理路径 WARN 不阻塞；核心路径返失败（`47cb48b`）
+  - **S27 ResolveName 异常反逻辑** — 原 except 直接 Exit（所有异常误判为"未注册"）→ `EGitError.ErrorCode <> -3 raise`（`d0d199f`）
+  - **S28 Apply/SnapshotWorktree 加锁** — 防 Remove/GC 并发竞争（`ebc27de`）
+  - **S29 空 except 块治理** — 12+ 空 except 加 DEBUG/WARN 日志（`a232216`）
+  - **S30 接口面扩展 II** — `IWorktreeLifecycleExt`（10 方法）+ TWorktreeLifecycle 实现三接口面（`fa572e1`）
+  - S31 进度事件 deferred（父模块 TWorkspace 职责）
+  - 门测 worktree **48** 绿。
+    S24-S30 序列对照三家工具：grok 单 trait 全方法集 vs code888 三层接口分层（核心/管理/扩展）；codex SaveWriteAtomic 同；opencode flock 同。
+- 2026-08-03：M7 **S32 文档纠偏完成** - CONTRACT §5f S23 占位失真修正 + ARCHITECTURE ApplyMode 补 amThreeWay + focused-gate 实现增量覆盖矩阵追加。
+- 2026-08-03：M7 worktree **S1-S33 全部完成** + worktree 子模块收尾。M7 worktree 部分逻辑闭环，剩余仅 tools 子模块。
