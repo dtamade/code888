@@ -282,9 +282,12 @@ begin
       Exit(True);
   end;
   {$ELSE}
-  { 非 Linux：保守视为在用（fail-closed，不误删）
-    未来可加 macOS libproc 支持 }
-  Result := False;
+  { S33 非 Linux 平台：fail-closed 保守视为在用（不误删）
+    macOS 可扩展 libproc：proc_listallpids + proc_pidpath（占位未来实现）
+    其他 Unix（BSD）可走 sysctl KERN_PROC_PID_PATH }
+  LogEvent('DEBUG', 'liveness.guard.non_linux_fallback',
+    'platform not linux; assuming worktree in use (fail-closed)', '');
+  Exit(True);
   {$ENDIF}
 end;
 
