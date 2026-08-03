@@ -37,6 +37,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.builder,
@@ -416,7 +417,14 @@ begin
     Json := ReadFileText(FStorePath);
     Result := ParseJson(Json, AEntries);
   except
-    Result := False;
+    on E: Exception do
+    begin
+      { S35 静默吞异常 → 记 WARN 不阻塞（caller 看 Result=False）
+        区分"文件不存在"和"JSON 损坏"，便于调试 }
+      LogEvent('WARN', 'STORE_LOAD_EX', '',
+        'store load failed: ' + E.Message);
+      Result := False;
+    end;
   end;
 end;
 
@@ -447,7 +455,13 @@ begin
     WriteAtomic(FStorePath, Data, PermDefault);
     Result := True;
   except
-    Result := False;
+    on E: Exception do
+    begin
+      { S35 静默吞异常 → 记 WARN，caller 看 Result=False }
+      LogEvent('WARN', 'STORE_SAVE_EX', '',
+        'store save failed: ' + E.Message);
+      Result := False;
+    end;
   end;
 end;
 
@@ -578,7 +592,13 @@ begin
     { 保存重建结果 }
     Result := Save(AEntries);
   except
-    Result := False;
+    on E: Exception do
+    begin
+      { S35 静默吞异常 → 记 WARN（重建失败但部分结果在 AEntries 中） }
+      LogEvent('WARN', 'STORE_REBUILD_EX', '',
+        'rebuild from disk failed: ' + E.Message);
+      Result := False;
+    end;
   end;
 end;
 
@@ -791,7 +811,10 @@ begin
         end;
       end;
     except
-      { 损坏的 meta 文件忽略，重建 }
+      on E: Exception do
+        { S35 损坏的 meta 文件忽略（重建），但记 DEBUG 便于排查 }
+        LogEvent('DEBUG', 'META_PARSE_EX', '',
+          'meta parse failed (will be rebuilt): ' + E.Message);
     end;
   end;
   Bldr.Key(AKey);

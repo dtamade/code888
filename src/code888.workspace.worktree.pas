@@ -490,7 +490,13 @@ begin
     Result := ALockFile <> nil;
   except
     on E: Exception do
+    begin
+      { S35 静默吞异常 → 记 DEBUG（锁竞争正常但需可观测）
+        caller 看 Result=False，对失败已有处理路径 }
+      FStore.LogEvent('DEBUG', 'ACQUIRE_LOCK_EX',
+        '', 'acquire lock failed: ' + E.Message);
       Result := False;
+    end;
   end;
 end;
 
