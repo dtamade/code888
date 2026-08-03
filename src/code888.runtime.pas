@@ -79,7 +79,39 @@ implementation
 
 uses
   nextpas.core.json,
-  nextpas.core.json.types;
+  nextpas.core.json.types,
+  nextpas.core.thread;
+
+type
+  { S5: 并行工具执行 task 数据 }
+  PToolExecTask = ^TToolExecTask;
+  TToolExecTask = record
+    Invoke: TToolInvoke;
+    Ctx: TToolContext;
+    InputJson: string;
+    Result: TToolResult;
+    Ok: Boolean;
+    CallIndex: Integer;
+    CallId: string;
+  end;
+
+{ S5: 线程池 task 过程——只做 Invoke（纯执行），不做裁决/状态切换 }
+procedure ToolExecTaskProc(AData: Pointer);
+var
+  Task: PToolExecTask;
+  Doc: IJsonDocument;
+  InputVal: TJsonValue;
+begin
+  Task := PToolExecTask(AData);
+  if TryJsonParse(Task^.InputJson, Doc) and Assigned(Doc) then
+    InputVal := Doc.Root
+  else
+  begin
+    TryJsonParse('{}', Doc);
+    InputVal := Doc.Root;
+  end;
+  Task^.Ok := Task^.Invoke(Task^.Ctx, InputVal, Task^.Result);
+end;
 
 function AgentStateToStr(const S: TAgentState): string;
 begin
@@ -108,6 +140,7 @@ begin
   FPermCtx := DefaultPermissionContext;
   FToolCtx.LogicalRoot := '';
   FToolCtx.GitRepo := nil;
+  FToolCtx.OnProgress := nil;
   FMaxToolRounds := 10;
 end;
 
@@ -246,6 +279,12 @@ var
   Doc: IJsonDocument;
   InputVal: TJsonValue;
   FoundSpec: Boolean;
+  { S5: 并行执行 }
+  CanParallel: Boolean;
+  ExecTasks: array of TToolExecTask;
+  ExecIndices: array of Integer;
+  Pool: IThreadPool;
+  TaskIdx: Integer;
 begin
   RequireBound;
   if FProvider = nil then
@@ -266,9 +305,14 @@ begin
   SetLength(Msgs, FSession.MessageCount);
   for I := 0 to FSession.MessageCount - 1 do
     Msgs[I] := FSession.GetMessage(I);
-  SetLength(Tools, Length(FTools));
+  { S6: 过滤 teHidden 工具——不对 LLM 暴露隐藏工具 }
+  SetLength(Tools, 0);
   for I := 0 to High(FTools) do
-    Tools[I] := FTools[I];
+    if FTools[I].Exposure <> teHidden then
+    begin
+      SetLength(Tools, Length(Tools) + 1);
+      Tools[High(Tools)] := FTools[I];
+    end;
 
   Comp := FProvider.ChatCompletion(Msgs, Tools);
   Deltas := DrainCompletion(Comp);
@@ -294,7 +338,39 @@ begin
 
     SetState(asToolPending);
 
+    { S5: 检测可并行性——所有 tool_calls 都 allows parallel 且无 git 工具 }
+    CanParallel := Length(ToolCalls) > 1;
+    if CanParallel then
+    begin
+      for I := 0 to High(ToolCalls) do
+      begin
+        if FindToolSpec(ToolCalls[I].Name, Spec) then
+        begin
+          if not PermissionClassAllowsParallel(Spec.Class_) then
+          begin
+            CanParallel := False;
+            Break;
+          end;
+          { libgit2 非线程安全：GitStatus/GitDiff 不并行 }
+          if (ToolCalls[I].Name = TOOL_GITSTATUS) or
+             (ToolCalls[I].Name = TOOL_GITDIFF) then
+          begin
+            CanParallel := False;
+            Break;
+          end;
+        end
+        else
+        begin
+          CanParallel := False;
+          Break;
+        end;
+      end;
+    end;
+
     SetLength(Parts, Length(ToolCalls));
+    SetLength(ExecTasks, 0);
+    SetLength(ExecIndices, 0);
+
     for I := 0 to High(ToolCalls) do
     begin
       { 裁决 }
@@ -330,30 +406,83 @@ begin
         Continue;
       end;
 
-      { 解析输入 JSON }
-      if TryJsonParse(string(ToolCalls[I].Input), Doc) and Assigned(Doc) then
-        InputVal := Doc.Root
-      else
+      if CanParallel then
       begin
-        TryJsonParse('{}', Doc);
-        InputVal := Doc.Root;
-      end;
-
-      ToolRes := Default(TToolResult);
-      if Invoke(FToolCtx, InputVal, ToolRes) then
-      begin
-        ToolRes.Id := ToolCalls[I].Id;
-        if not ToolRes.Ok then
-          ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, ToolRes.Error);
+        { S5: 收集到并行 task 列表 }
+        SetLength(ExecTasks, Length(ExecTasks) + 1);
+        TaskIdx := High(ExecTasks);
+        ExecTasks[TaskIdx].Invoke := Invoke;
+        ExecTasks[TaskIdx].Ctx := FToolCtx;
+        ExecTasks[TaskIdx].InputJson := string(ToolCalls[I].Input);
+        ExecTasks[TaskIdx].Result := Default(TToolResult);
+        ExecTasks[TaskIdx].Ok := False;
+        ExecTasks[TaskIdx].CallIndex := I;
+        ExecTasks[TaskIdx].CallId := ToolCalls[I].Id;
+        SetLength(ExecIndices, Length(ExecIndices) + 1);
+        ExecIndices[High(ExecIndices)] := TaskIdx;
       end
       else
       begin
-        if ToolRes.Error <> '' then
-          ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, ToolRes.Error)
+        { 串行执行 }
+        if TryJsonParse(string(ToolCalls[I].Input), Doc) and Assigned(Doc) then
+          InputVal := Doc.Root
         else
-          ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, 'tool returned false');
+        begin
+          TryJsonParse('{}', Doc);
+          InputVal := Doc.Root;
+        end;
+
+        ToolRes := Default(TToolResult);
+        if Invoke(FToolCtx, InputVal, ToolRes) then
+        begin
+          ToolRes.Id := ToolCalls[I].Id;
+          if not ToolRes.Ok then
+            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, ToolRes.Error);
+        end
+        else
+        begin
+          if ToolRes.Error <> '' then
+            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, ToolRes.Error)
+          else
+            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, 'tool returned false');
+        end;
+        TruncateToolResult(ToolRes);
+        Parts[I] := MakeToolResultPart(ToolRes);
       end;
-      Parts[I] := MakeToolResultPart(ToolRes);
+    end;
+
+    { S5: 并行执行收集的 tasks }
+    if CanParallel and (Length(ExecTasks) > 0) then
+    begin
+      Pool := ThreadPool(Length(ExecTasks));
+      try
+        for I := 0 to High(ExecTasks) do
+          Pool.SubmitDirect(@ExecTasks[I], @ToolExecTaskProc);
+        Pool.WaitAll;
+      finally
+        Pool.Shutdown;
+      end;
+
+      { 收集并行结果 }
+      for I := 0 to High(ExecTasks) do
+      begin
+        ToolRes := ExecTasks[I].Result;
+        if ExecTasks[I].Ok then
+        begin
+          ToolRes.Id := ExecTasks[I].CallId;
+          if not ToolRes.Ok then
+            ToolRes := MakeToolResultError(ExecTasks[I].CallId, esExecuting, ToolRes.Error);
+        end
+        else
+        begin
+          if ToolRes.Error <> '' then
+            ToolRes := MakeToolResultError(ExecTasks[I].CallId, esExecuting, ToolRes.Error)
+          else
+            ToolRes := MakeToolResultError(ExecTasks[I].CallId, esExecuting, 'tool returned false');
+        end;
+        TruncateToolResult(ToolRes);
+        Parts[ExecTasks[I].CallIndex] := MakeToolResultPart(ToolRes);
+      end;
     end;
 
     { 构建 tool_result 消息回填 session }

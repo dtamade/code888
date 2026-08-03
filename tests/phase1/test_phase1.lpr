@@ -6,6 +6,7 @@ program test_phase1;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.path,
@@ -829,6 +830,227 @@ begin
   end;
 end;
 
+{ ── S5: 并行工具执行 ─────────────────────────────────────────────────────── }
+
+procedure TestRuntimeToolParallelExec;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s5-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'content_a', PermDefault);
+  WriteFileText(PathJoinN([TmpDir, 'b.txt']), 'content_b', PermDefault);
+
+  Home := PathJoinN([GetTempDir, 'code888-s5-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s5');
+  Sess := TSession.Create('s5-sess', '/ws/s5');
+  Rt := TRuntime.Create;
+  try
+    { 第一次返 2 个 ReadFile tool_use（可并行），第二次返 text }
+    SetLength(D1, 5);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 1;
+    D1[2] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"path":"b.txt"}');
+    D1[3] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[4] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'both files read';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('read a.txt and b.txt');
+
+    { provider 被调用 2 次 }
+    CheckEqual(2, Prov.CallCount, 'provider called twice');
+
+    { session 有 4 条消息 }
+    CheckEqual(4, Sess.MessageCount, '4 messages');
+
+    { 第 3 条是 tool_result（2 个结果） }
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(2, Length(ToolResults), '2 tool results');
+
+    { 验证两个结果都正确 }
+    CheckTrue(ToolResults[0].Ok, 'result 1 ok');
+    CheckTrue(Pos('content_a', ToolResults[0].Text) > 0, 'result 1 content');
+    CheckTrue(ToolResults[1].Ok, 'result 2 ok');
+    CheckTrue(Pos('content_b', ToolResults[1].Text) > 0, 'result 2 content');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeToolWriteNotParallel;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s5wp-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+
+  Home := PathJoinN([GetTempDir, 'code888-s5wp-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s5wp');
+  Sess := TSession.Create('s5wp-sess', '/ws/s5wp');
+  Rt := TRuntime.Create;
+  try
+    { 2 个 WriteFile tool_use（pcWrite 不可并行 → 串行执行） }
+    SetLength(D1, 5);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_WRITEFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"w1.txt","content":"hello1"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_WRITEFILE;
+    D.ToolIndex := 1;
+    D1[2] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"path":"w2.txt","content":"hello2"}');
+    D1[3] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[4] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'files written';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('write two files');
+
+    CheckEqual(2, Prov.CallCount, 'provider called twice');
+
+    { 2 个 tool_result 都 ok }
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(2, Length(ToolResults), '2 tool results');
+    CheckTrue(ToolResults[0].Ok, 'result 1 ok');
+    CheckTrue(ToolResults[1].Ok, 'result 2 ok');
+
+    { 文件确实写入 }
+    CheckTrue(Exists(PathJoinN([TmpDir, 'w1.txt'])), 'w1.txt exists');
+    CheckTrue(Exists(PathJoinN([TmpDir, 'w2.txt'])), 'w2.txt exists');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
 begin
   { seed via tick }
   T := TTestSuite.Create('code888.phase1');
@@ -854,6 +1076,8 @@ begin
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
+  T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
+  T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);
 
   if not T.Run then
   if not T.Run then

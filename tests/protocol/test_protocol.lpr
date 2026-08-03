@@ -810,6 +810,34 @@ begin
   CheckEqual(Ord(S.Class_), Ord(S2.Class_), 'class');
 end;
 
+procedure TestToolExposureCodec;
+var
+  S, S2: TToolSpec;
+  Json, Err: string;
+begin
+  { S6: MakeToolSpec 默认 teDirect }
+  S := MakeToolSpec('ToolA', 'a', '{}', pcRead, seNone);
+  CheckEqual(Ord(teDirect), Ord(S.Exposure), 'default exposure');
+
+  { MakeToolSpecEx teHidden round-trip }
+  S := MakeToolSpecEx('ToolB', 'b', '{}', pcWrite, seFilesystem, teHidden);
+  CheckEqual(Ord(teHidden), Ord(S.Exposure), 'hidden exposure');
+  Json := ToolSpecToJSON(S);
+  AssertOk(TryToolSpecFromJSON(Json, S2, Err), Err, 'hidden spec codec');
+  CheckEqual(Ord(teHidden), Ord(S2.Exposure), 'hidden after round-trip');
+
+  { teDeferred round-trip }
+  S := MakeToolSpecEx('ToolC', 'c', '{}', pcMeta, seSessionMeta, teDeferred);
+  Json := ToolSpecToJSON(S);
+  AssertOk(TryToolSpecFromJSON(Json, S2, Err), Err, 'deferred spec codec');
+  CheckEqual(Ord(teDeferred), Ord(S2.Exposure), 'deferred after round-trip');
+
+  { 缺失 exposure 字段 → 默认 teDirect }
+  Json := '{"name":"ToolD","description":"d","input":{},"class":"pure","side_effect":"none"}';
+  AssertOk(TryToolSpecFromJSON(Json, S2, Err), Err, 'missing exposure codec');
+  CheckEqual(Ord(teDirect), Ord(S2.Exposure), 'missing exposure defaults direct');
+end;
+
 procedure TestStreamDeltaCodec;
 var
   D, D2: TStreamDelta;
@@ -862,6 +890,7 @@ begin
   T.Test('CODEC event round-trip', @TestCodecEventRoundTrip);
   T.Test('CODEC enum strings', @TestCodecEnumStrings);
   T.Test('CODEC tool spec', @TestToolSpecRoundTrip);
+  T.Test('CODEC tool exposure (S6)', @TestToolExposureCodec);
   T.Test('CODEC stream delta', @TestStreamDeltaCodec);
   T.Test('ERR stage prefixes', @TestErrStages);
   T.Test('ERR-002 no stage prefix', @TestErrNoStagePrefix);

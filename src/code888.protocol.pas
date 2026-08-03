@@ -43,6 +43,8 @@ type
   TErrorStage = (esInferring, esAuthorizing, esExecuting);
   TSideEffect = (seNone, seFilesystem, seProcess, seNetwork, seSessionMeta);
   TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
+  { S6: 工具暴露度（对照 codex ToolExposure） }
+  TToolExposure = (teDirect, teDeferred, teHidden);
   TFinishReason = (
     frStop, frLength, frToolCalls, frContentFilter,
     frError, frCancelled, frUnknown
@@ -75,6 +77,7 @@ type
     Input: TOwnedJson;   { JSON Schema 对象 }
     Class_: TPermissionClass;
     SideEffect: TSideEffect;
+    Exposure: TToolExposure;  { S6: 默认 teDirect }
   end;
 
   TToolSpecArray = array of TToolSpec;
@@ -173,6 +176,10 @@ function MakeToolResultError(const AId: string; AStage: TErrorStage;
 function MakeToolSpec(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect): TToolSpec;
+{ S6: 带 Exposure 的 MakeToolSpec 重载 }
+function MakeToolSpecEx(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AExposure: TToolExposure): TToolSpec;
 
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;
@@ -212,6 +219,10 @@ function TryStrToToolResultBodyKind(const S: string;
 
 function SideEffectToStr(S: TSideEffect): string;
 function TryStrToSideEffect(const S: string; out Se: TSideEffect): Boolean;
+
+{ S6: ToolExposure 编解码 }
+function ToolExposureToStr(E: TToolExposure): string;
+function TryStrToToolExposure(const S: string; out E: TToolExposure): Boolean;
 
 function ErrorStagePrefix(Stage: TErrorStage): string;
 function ErrorHasStagePrefix(const Err: string): Boolean;
@@ -583,6 +594,15 @@ begin
   Result.Input := JsonObjOrEmpty(AInputSchema);
   Result.Class_ := AClass;
   Result.SideEffect := ASide;
+  Result.Exposure := teDirect;  { S6: 默认直接暴露 }
+end;
+
+function MakeToolSpecEx(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AExposure: TToolExposure): TToolSpec;
+begin
+  Result := MakeToolSpec(AName, ADescription, AInputSchema, AClass, ASide);
+  Result.Exposure := AExposure;
 end;
 
 { ── 枚举编解码 ───────────────────────────────────────────────────────── }
@@ -822,6 +842,28 @@ begin
   else
   begin
     Se := seNone;
+    Result := False;
+  end;
+end;
+
+function ToolExposureToStr(E: TToolExposure): string;
+begin
+  case E of
+    teDirect: Result := 'direct';
+    teDeferred: Result := 'deferred';
+    teHidden: Result := 'hidden';
+  end;
+end;
+
+function TryStrToToolExposure(const S: string; out E: TToolExposure): Boolean;
+begin
+  Result := True;
+  if S = 'direct' then E := teDirect
+  else if S = 'deferred' then E := teDeferred
+  else if S = 'hidden' then E := teHidden
+  else
+  begin
+    E := teDirect;
     Result := False;
   end;
 end;
@@ -1671,6 +1713,7 @@ begin
   B.Key('input'); B.RawJson(RawOrEmptyObject(S.Input));
   B.Key('class'); B.Str(PermissionClassToStr(S.Class_));
   B.Key('side_effect'); B.Str(SideEffectToStr(S.SideEffect));
+  B.Key('exposure'); B.Str(ToolExposureToStr(S.Exposure));
   B.EndObject;
   Result := B.ToString;
 end;
@@ -2040,6 +2083,7 @@ begin
   S.Input := '';
   S.Class_ := pcPure;
   S.SideEffect := seNone;
+  S.Exposure := teDirect;
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -2073,6 +2117,16 @@ begin
   begin
     Err := 'bad side_effect';
     Exit(False);
+  end;
+  { S6: exposure（可选字段，缺失默认 teDirect） }
+  if Root.ObjectHas('exposure') then
+  begin
+    if not TryStrToToolExposure(ViewToStr(Root.ObjectGet('exposure').AsStr),
+      S.Exposure) then
+    begin
+      Err := 'bad exposure';
+      Exit(False);
+    end;
   end;
   Err := '';
   Result := True;

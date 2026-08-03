@@ -422,7 +422,160 @@ begin
   CheckTrue(Pos('denied', Result.Error) > 0, 'error mentions denied');
 end;
 
+{ ── S7: 工具进度流式测试 ──────────────────────────────────────────────────── }
+
+var
+  S7ProgressCount: Integer;
+  S7LastProgress: TToolProgress;
+
+procedure S7ProgressHandler(const AProgress: TToolProgress);
+begin
+  Inc(S7ProgressCount);
+  S7LastProgress := AProgress;
+end;
+
+procedure TestToolProgressNil;
+var
+  Ctx: TToolContext;
+begin
+  { OnProgress=nil 时 EmitToolProgress 不崩溃 }
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.GitRepo := nil;
+  Ctx.OnProgress := nil;
+  EmitToolProgress(Ctx, tpStarted, 'TestTool', 'starting');
+  CheckTrue(True, 'nil callback no crash');
+end;
+
+procedure TestToolProgressCallback;
+var
+  Ctx: TToolContext;
+begin
+  S7ProgressCount := 0;
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.GitRepo := nil;
+  Ctx.OnProgress := @S7ProgressHandler;
+
+  EmitToolProgress(Ctx, tpStarted, 'ReadFile', 'reading file', -1);
+  CheckEqual(1, S7ProgressCount, '1 event');
+  CheckEqual(Ord(tpStarted), Ord(S7LastProgress.Kind), 'kind started');
+  CheckEqual('ReadFile', S7LastProgress.ToolName, 'tool name');
+  CheckEqual('reading file', S7LastProgress.Message, 'message');
+
+  EmitToolProgress(Ctx, tpProgress, 'ReadFile', '50% done', 50);
+  CheckEqual(2, S7ProgressCount, '2 events');
+  CheckEqual(Ord(tpProgress), Ord(S7LastProgress.Kind), 'kind progress');
+  CheckEqual(50, S7LastProgress.Percent, 'percent 50');
+
+  EmitToolProgress(Ctx, tpCompleted, 'ReadFile', 'done', 100);
+  CheckEqual(3, S7ProgressCount, '3 events');
+  CheckEqual(Ord(tpCompleted), Ord(S7LastProgress.Kind), 'kind completed');
+  CheckEqual(100, S7LastProgress.Percent, 'percent 100');
+end;
+
+procedure TestToolProgressInInvoke;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  TmpDir, FilePath: string;
+  Ok: Boolean;
+begin
+  S7ProgressCount := 0;
+  TmpDir := MakeTmpDir;
+  try
+    FilePath := PathJoinN([TmpDir, 'progress.txt']);
+    WriteFileText(FilePath, 'content', PermDefault);
+    Ctx.LogicalRoot := TmpDir;
+    Ctx.GitRepo := nil;
+    Ctx.OnProgress := @S7ProgressHandler;
+
+    { ReadFile 不直接调用 EmitToolProgress，但验证回调可通过 context 传递 }
+    TryJsonParse('{"path":"progress.txt"}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Result);
+    CheckTrue(Ok, 'read ok');
+    { ReadFile 当前不 emit 进度——这是预期行为（快速工具无需进度） }
+    CheckEqual(0, S7ProgressCount, 'no progress from fast tool');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ ── 输出截断测试（S4） ──────────────────────────────────────────────────── }
+procedure TestTruncateShortText;
+var
+  R: TToolResult;
+begin
+  R := MakeToolResultOkText('', 'short text');
+  TruncateToolResult(R);
+  CheckEqual('short text', R.Text, 'short text unchanged');
+  CheckEqual(Ord(trbText), Ord(R.BodyKind), 'still trbText');
+end;
+
+procedure TestTruncateLongLines;
+var
+  R: TToolResult;
+  Big: string;
+  I: Integer;
+begin
+  { 生成 2500 行文本 }
+  Big := '';
+  for I := 1 to 2500 do
+    Big := Big + 'line ' + IntToStr(I) + #10;
+  R := MakeToolResultOkText('', Big);
+  TruncateToolResult(R);
+  CheckTrue(Pos('truncated', R.Text) > 0, 'has truncation marker');
+  CheckTrue(Pos('more lines', R.Text) > 0, 'mentions lines');
+  { 截断后应 <= MAX_TOOL_OUTPUT_LINES + marker }
+  CheckTrue(Length(R.Text) < Length(Big), 'smaller than original');
+end;
+
+procedure TestTruncateLargeBytes;
+var
+  R: TToolResult;
+  Big: string;
+begin
+  { 生成 60KB 文本 }
+  Big := StringOfChar('x', 60000);
+  R := MakeToolResultOkText('', Big);
+  TruncateToolResult(R);
+  CheckTrue(Pos('truncated', R.Text) > 0, 'has truncation marker');
+  CheckTrue(Pos('more bytes', R.Text) > 0, 'mentions bytes');
+  CheckTrue(Length(R.Text) < 60000, 'smaller than original');
+end;
+
+procedure TestTruncateJsonDegrades;
+var
+  R: TToolResult;
+  Big: string;
+begin
+  { 生成 60KB JSON }
+  Big := '{"data":"' + StringOfChar('x', 60000) + '"}';
+  R := MakeToolResultOkJson('', TOwnedJson(Big));
+  TruncateToolResult(R);
+  CheckEqual(Ord(trbText), Ord(R.BodyKind), 'degraded to trbText');
+  CheckTrue(R.Text <> '', 'has text');
+  CheckTrue(Pos('truncated', R.Text) > 0, 'has marker');
+  CheckEqual('', string(R.Output), 'output cleared');
+end;
+
+procedure TestTruncateErrorNotTruncated;
+var
+  R: TToolResult;
+  Big: string;
+begin
+  Big := StringOfChar('e', 60000);
+  R := MakeToolResultError('', esExecuting, Big);
+  TruncateToolResult(R);
+  CheckEqual(Ord(trbError), Ord(R.BodyKind), 'still trbError');
+  { error 含 stage prefix + 原始 60KB；不被截断 }
+  CheckTrue(Length(R.Error) > 60000, 'error not truncated');
+  CheckTrue(Pos(Big, R.Error) > 0, 'original error preserved');
+end;
+
 { ── RegisterPhase3Tools 测试 ────────────────────────────────────────────── }
+
 
 procedure TestRegisterPhase3Tools;
 var
@@ -507,6 +660,18 @@ begin
 
   { Exec }
   T.Test('exec stub denied', @TestExecStubDenied);
+
+  { 输出截断 S4 }
+  T.Test('truncate short text', @TestTruncateShortText);
+  T.Test('truncate long lines', @TestTruncateLongLines);
+  T.Test('truncate large bytes', @TestTruncateLargeBytes);
+  T.Test('truncate json degrades', @TestTruncateJsonDegrades);
+  T.Test('truncate error not truncated', @TestTruncateErrorNotTruncated);
+
+  { 工具进度流式 S7 }
+  T.Test('progress nil callback', @TestToolProgressNil);
+  T.Test('progress callback', @TestToolProgressCallback);
+  T.Test('progress in invoke', @TestToolProgressInInvoke);
 
   { RegisterPhase3Tools }
   T.Test('register phase 3 tools', @TestRegisterPhase3Tools);

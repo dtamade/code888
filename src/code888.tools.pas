@@ -37,10 +37,21 @@ uses
   code888.workspace.git;
 
 type
+  { S7: 工具进度事件（对照 grok ToolStream Progress） }
+  TToolProgressKind = (tpStarted, tpProgress, tpCompleted);
+  TToolProgress = record
+    Kind: TToolProgressKind;
+    ToolName: string;
+    Message: string;
+    Percent: Integer;  { 0..100；-1 = unknown }
+  end;
+  TToolProgressCallback = procedure(const AProgress: TToolProgress);
+
   { 工具调用上下文（CONTRACT §2） }
   TToolContext = record
     LogicalRoot: string;          { 逻辑根；工具内路径相对此 }
     GitRepo: IGitRepository;      { 已打开的仓库句柄；nil=未附着 }
+    OnProgress: TToolProgressCallback;  { S7: 进度回调；nil=无进度 }
   end;
 
   { 工具执行函数 }
@@ -105,6 +116,16 @@ function ToolExec(const ACtx: TToolContext;
 { 注册所有 Phase 3 必达工具 }
 function RegisterPhase3Tools: Boolean;
 
+{ ── 输出截断（S4，对照 opencode ToolOutputStore MAX_LINES/MAX_BYTES） ────── }
+{ 截断工具输出：trbText 行数+字节双重截断；trbJson 字节截断降级为 trbText；
+  trbError 不截断。截断时追加 marker 说明省略量。 }
+procedure TruncateToolResult(var AResult: TToolResult);
+
+{ S7: 发出工具进度事件；OnProgress=nil 时静默 no-op }
+procedure EmitToolProgress(const ACtx: TToolContext;
+  AKind: TToolProgressKind; const AToolName, AMsg: string;
+  APercent: Integer = -1);
+
 { 工具名常量 }
 const
   TOOL_READFILE   = 'ReadFile';
@@ -114,11 +135,14 @@ const
   TOOL_WRITEFILE  = 'WriteFile';
   TOOL_EXEC       = 'Exec';
 
+  { 输出截断阈值（对照 opencode ToolOutputStore） }
+  MAX_TOOL_OUTPUT_LINES = 2000;
+  MAX_TOOL_OUTPUT_BYTES = 51200;  { 50 KB }
+
 implementation
 
 uses
   nextpas.core.text.utils;
-
 var
   GRegistry: array of TToolEntry;
 
@@ -640,6 +664,105 @@ begin
   if not RegisterTool(TOOL_EXEC, 'Execute a shell command (stub)',
     ExecSchema, pcExec, seProcess, @ToolExec) then
     Result := False;
+end;
+
+{ ── 输出截断（S4） ───────────────────────────────────────────────────────── }
+
+{ 计算行数（按 #10 分割；无 #10 则 1 行） }
+function CountLines(const S: string): Integer;
+var
+  I: Integer;
+begin
+  if S = '' then
+    Exit(0);
+  Result := 1;
+  for I := 1 to Length(S) do
+    if S[I] = #10 then
+      Inc(Result);
+end;
+
+{ 找到第 AMaxLines 行末尾的位置（含 #10）；不够则返回 Length(S) }
+function FindLineEnd(const S: string; AMaxLines: Integer): Integer;
+var
+  I, Lines: Integer;
+begin
+  if AMaxLines <= 0 then
+    Exit(0);
+  Lines := 1;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] = #10 then
+    begin
+      if Lines >= AMaxLines then
+        Exit(I);  { 含 #10 }
+      Inc(Lines);
+    end;
+    Inc(I);
+  end;
+  Result := Length(S);
+end;
+
+procedure TruncateToolResult(var AResult: TToolResult);
+var
+  Text, Marker: string;
+  TotalLines, CutPos, OmittedLines, OmittedBytes: Integer;
+begin
+  case AResult.BodyKind of
+    trbText:
+      begin
+        Text := AResult.Text;
+        { 行数截断 }
+        TotalLines := CountLines(Text);
+        if TotalLines > MAX_TOOL_OUTPUT_LINES then
+        begin
+          CutPos := FindLineEnd(Text, MAX_TOOL_OUTPUT_LINES);
+          OmittedLines := TotalLines - MAX_TOOL_OUTPUT_LINES;
+          Text := Copy(Text, 1, CutPos);
+          Text := Text + '...[truncated: ' + IntToStr(OmittedLines) + ' more lines]' + #10;
+        end;
+        { 字节截断 }
+        if Length(Text) > MAX_TOOL_OUTPUT_BYTES then
+        begin
+          OmittedBytes := Length(Text) - MAX_TOOL_OUTPUT_BYTES;
+          Text := Copy(Text, 1, MAX_TOOL_OUTPUT_BYTES);
+          Text := Text + #10 + '...[truncated: ' + IntToStr(OmittedBytes) + ' more bytes]';
+        end;
+        AResult.Text := Text;
+      end;
+    trbJson:
+      begin
+        Text := string(AResult.Output);
+        if Length(Text) > MAX_TOOL_OUTPUT_BYTES then
+        begin
+          OmittedBytes := Length(Text) - MAX_TOOL_OUTPUT_BYTES;
+          { JSON 截断后不合法；降级为 trbText }
+          AResult.BodyKind := trbText;
+          AResult.Text := Copy(Text, 1, MAX_TOOL_OUTPUT_BYTES) +
+            #10 + '...[truncated: ' + IntToStr(OmittedBytes) + ' more bytes]';
+          AResult.Output := '';
+        end;
+      end;
+    trbError:
+      ;  { 错误信息不截断 }
+  end;
+end;
+
+{ ── S7: 工具进度流式 ──────────────────────────────────────────────────────── }
+
+procedure EmitToolProgress(const ACtx: TToolContext;
+  AKind: TToolProgressKind; const AToolName, AMsg: string;
+  APercent: Integer);
+var
+  P: TToolProgress;
+begin
+  if not Assigned(ACtx.OnProgress) then
+    Exit;
+  P.Kind := AKind;
+  P.ToolName := AToolName;
+  P.Message := AMsg;
+  P.Percent := APercent;
+  ACtx.OnProgress(P);
 end;
 
 end.
