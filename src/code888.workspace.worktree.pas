@@ -1324,6 +1324,7 @@ function TWorktreeLifecycle.Apply(AMode: TApplyMode;
 var
   Out: TProcessOutput;
   PatchDir, PatchPath: string;
+  LockFile: IFile;
 begin
   Result := False;
   AFailed := Default(TWorktreeOpFailed);
@@ -1331,14 +1332,23 @@ begin
   FStore.LogEvent('INFO', 'APPLY_START', FActiveName,
     'mode=' + ApplyModeToStr(AMode));
 
-  { S7 CancelToken：Apply 前检查 }
-  if CheckCancelled('Apply', AFailed) then
+  { S28 进程内线程安全：Apply 与并发 Remove/GC 竞争需加锁 }
+  if not AcquireLock(LockFile) then
   begin
-    FStore.LogEvent('WARN', 'APPLY_CANCELLED', FActiveName, AFailed.Error);
+    AFailed := MakeFailed('Apply',
+      'failed to acquire worktree lock', recRetryWithForce);
+    FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
     Exit;
   end;
+  try
+    { S7 CancelToken：Apply 前检查 }
+    if CheckCancelled('Apply', AFailed) then
+    begin
+      FStore.LogEvent('WARN', 'APPLY_CANCELLED', FActiveName, AFailed.Error);
+      Exit;
+    end;
 
-  case AMode of
+    case AMode of
     amCommits:
       begin
         { L1 commits：在 worktree 中提交当前 staged 变更 }
@@ -1479,6 +1489,9 @@ begin
         else
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
       end;
+    end;
+  finally
+    LockFile := nil;
   end;
 end;
 
@@ -1903,6 +1916,7 @@ var
   SnapDir, SnapPath, HeadRef: string;
   B: IJsonBuilder;
   Out: TProcessOutput;
+  LockFile: IFile;
 begin
   Result := False;
   AFailed := Default(TWorktreeOpFailed);
@@ -1924,18 +1938,27 @@ begin
     Exit;
   end;
   FStore.LogEvent('INFO', 'SNAPSHOT_START', AId, '');
-  { 获取 worktree 当前 HEAD ref }
-  HeadRef := '';
-  try
-    Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Entry.Path);
-    if Out.ExitCode = 0 then
-      HeadRef := TextTrim(Out.Stdout);
-  except
-    { git 不可用，HeadRef 留空 }
+  { S28 进程内线程安全：snapshot 与并发 Remove/GC 竞争需加锁 }
+  if not AcquireLock(LockFile) then
+  begin
+    AFailed := MakeFailed('SnapshotWorktree',
+      'failed to acquire lock', recRetryWithForce);
+    FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
+    Exit;
   end;
-  { 序列化到 .code888/snapshots/<id>.json }
-  SnapDir := PathJoin([FRepoRoot, '.code888', 'snapshots']);
-  if not DirectoryExists(SnapDir) then
+  try
+    { 获取 worktree 当前 HEAD ref }
+    HeadRef := '';
+    try
+      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Entry.Path);
+      if Out.ExitCode = 0 then
+        HeadRef := TextTrim(Out.Stdout);
+    except
+      { git 不可用，HeadRef 留空 }
+    end;
+    { 序列化到 .code888/snapshots/<id>.json }
+    SnapDir := PathJoin([FRepoRoot, '.code888', 'snapshots']);
+    if not DirectoryExists(SnapDir) then
     MkdirAll(SnapDir, PermDirDefault);
   SnapPath := PathJoin([SnapDir, AId + '.json']);
   try
@@ -1963,6 +1986,9 @@ begin
         'snapshot write failed: ' + E.Message, recNone);
       FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
     end;
+  end;
+  finally
+    LockFile := nil;
   end;
 end;
 
