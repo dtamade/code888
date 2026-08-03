@@ -39,6 +39,7 @@ type
     FProvider: TLLMProvider;
     FState: TAgentState;
     FOwnsSession: Boolean;
+    FTools: array of TToolSpec;
     procedure SetState(const NewState: TAgentState);
     procedure RequireBound;
     procedure AppendStateEvent;
@@ -51,6 +52,8 @@ type
     procedure BindSession(ASession: TSession; AOwnsSession: Boolean = False);
     function CurrentSessionId: string;
     procedure SetProvider(const AProvider: TLLMProvider);
+    { S tools 注入：M7 tools Phase 3 注册表注入 runtime }
+    procedure SetTools(const ATools: array of TToolSpec);
     { D19：Turn 中 AppendEvent 真写盘；Home 临时目录可测 }
     procedure EnableSessionPersist(const AHome, AWorkspaceKey: string);
 
@@ -163,6 +166,15 @@ begin
   FProvider := AProvider;
 end;
 
+procedure TRuntime.SetTools(const ATools: array of TToolSpec);
+var
+  I: Integer;
+begin
+  SetLength(FTools, Length(ATools));
+  for I := 0 to High(ATools) do
+    FTools[I] := ATools[I];
+end;
+
 procedure TRuntime.EnableSessionPersist(const AHome, AWorkspaceKey: string);
 begin
   RequireBound;
@@ -208,7 +220,9 @@ begin
   SetLength(Msgs, FSession.MessageCount);
   for I := 0 to FSession.MessageCount - 1 do
     Msgs[I] := FSession.GetMessage(I);
-  SetLength(Tools, 0);
+  SetLength(Tools, Length(FTools));
+  for I := 0 to High(FTools) do
+    Tools[I] := FTools[I];
 
   Comp := FProvider.ChatCompletion(Msgs, Tools);
   Deltas := DrainCompletion(Comp);
