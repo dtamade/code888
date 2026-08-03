@@ -210,6 +210,20 @@ end;
   异常 message 落到 `.code888/worktrees.log` 可观测；
   补 store.pas uses nextpas.core.exception（原缺）
 
+### S37-S38 第四轮审查（状态机安全 + 可观测性）
+- **Dispatch 状态回滚防状态机卡死（S37）**：**已实现（审查发现真 bug）**
+  case 块无 try-except 保护，lifecycle 抛非预期异常时 FState 卡在
+  wsCreatingWT/wsApplying/wsRemoving 等 transient 状态，CanDispatch 拒绝
+  后续 op，状态机不可恢复。
+  修复：try-except 包裹 case 块，保存 OldState，异常时 FState := OldState
+  + Fail 记录事件（不 re-raise，返回 False 转为 op 失败）
+  补 workspace.pas uses nextpas.core.exception
+- **TWorkspaceSnapshot 加 PendingWt 字段（S38）**：**已实现**
+  Snapshot 原不含 PendingWtId/Path/BaseRef，caller 看到 wsCreatingWT
+  但无法知道哪个 worktree 在创建中。
+  修复：TWorkspaceSnapshot 加三个 pending 字段 + Snapshot 填充 +
+  BindWorktree 路径补清空 pending（原 unbind 清、bind 不清）
+
 ## 6. 开发契约
 
 - 改前读本 CONTRACT

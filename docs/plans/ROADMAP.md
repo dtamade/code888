@@ -70,7 +70,7 @@
 | **M4** | `workspace/permission` | **DONE**（深化） | Decide 只看 class；Exec 命令主名 / Net host / 空 path deny；公开 helpers；**35** 门测 | tools 前置 |
 | **M5** | `workspace/git` | **DONE** | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
-| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S35）/ **NEXT**（tools） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S35 强化（安全/锁/错误/持久化/取消/事件/GC/liveness/auto_gc/per-kind-TTL/接口面 I+II/refresh/prune/ENOSPC/adopt/snapshot/three-way/原子化/返值检查/异常修复/空 except 治理/三方合并补完/macOS fallback/fail-closed HEAD/silent except 补日志）+ tools 最小目录语义 | ≈ phase3+4 |
+| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **NEXT**（tools） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化（安全/锁/错误/持久化/取消/事件/GC/liveness/auto_gc/per-kind-TTL/接口面 I+II/refresh/prune/ENOSPC/adopt/snapshot/three-way/原子化/返值检查/异常修复/空 except 治理/三方合并补完/macOS fallback/fail-closed HEAD/silent except 补日志/Dispatch 状态回滚/Snapshot pending 字段） | ≈ phase3+4 |
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | QUEUED | TOML 加载/热更新约定 | 贯穿 |
 | **M10** | `hooks` | QUEUED | 最小事件扩展点 | ≈ phase5 |
@@ -239,3 +239,7 @@ make test-session
   - **S34 HEAD ref 校验 fail-closed 链式修复** — 审查发现 SnapshotWorktree + RehydrateFromSnapshot 链式 fail-open bug：snapshot git 失败写空 HeadRef → rehydrate 看到空 HeadRef 静默跳过校验（`311b50b`）。修复：三处 fail-closed（snapshot 取不到 HEAD 失败；snapshot 空 head_ref 失败；rehydrate git 取不到 HEAD 失败）。新增门测 `snapshot rehydrate empty head fail-closed (S34)`：构造 legacy 空 head_ref snapshot 验证 rehydrate fail-closed。
   - **S35 silent except 补 LogEvent** — store.pas 4 处 + worktree.pas AcquireLock 处 silent except 加 LogEvent 记 message（WARN/DEBUG 不阻塞主流程，便于调试）（`05e7356`）。补 store.pas uses nextpas.core.exception。
   - 门测 worktree 49 绿。**S1-S35 全部完成**：worktree 子模块彻底闭环，三处真 bug 已修复（S27/S33/S34），silent except 治理完成。
+- 2026-08-03：M7 worktree **S37-S38 第四轮审查** 完成：
+  - **S37 Dispatch 状态回滚防状态机卡死** — 审查发现 lifecycle 异常穿透时 FState 卡在 transient 状态（`f9f992f`）。修复：try-except 包裹 case 块，OldState 回滚 + Fail 记录。新增 workspace 门测 `dispatch state rollback on raise (S37)`。
+  - **S38 TWorkspaceSnapshot 加 PendingWt 字段** — 可观测性增强：Snapshot 原不含 pending 字段，caller 看到 wsCreatingWT 但无知创建中 worktree（`84a2f23`）。补 BindWorktree 路径清空 pending。新增门测 `snapshot pending wt (S38)`。
+  - 门测 workspace 49 + worktree 49 = 98 绿。**S1-S38 全部完成**：4 处真 bug 已修复（S27/S33/S34/S37），silent except 治理完成，可观测性增强，全量 328 绿。
