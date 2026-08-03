@@ -117,6 +117,10 @@ type
     State: TWorktreeState;
     Trust: TTrustLevel;
     ActiveWorktree: string;
+    { S38 创建中 worktree 可见性：FState=wsCreatingWT 时以下字段非空 }
+    PendingWtId: string;
+    PendingWtPath: string;
+    PendingWtBaseRef: string;
   end;
 
   { ── worktree lifecycle 适配器（D12/D13/D14/D26）
@@ -811,6 +815,9 @@ begin
   Result.State := wsDetached;
   Result.Trust := tlUntrusted;
   Result.ActiveWorktree := '';
+  Result.PendingWtId := '';
+  Result.PendingWtPath := '';
+  Result.PendingWtBaseRef := '';
 end;
 
 { ── TWorkspace ─────────────────────────────────────────────────────────── }
@@ -1003,6 +1010,10 @@ begin
           FActiveWorktree := ACmd.TargetId;
           if FPendingWtPath <> '' then
             FRoot := FPendingWtPath;
+          { S38 创建中 worktree 已绑定，清空 pending 字段 }
+          FPendingWtId := '';
+          FPendingWtPath := '';
+          FPendingWtBaseRef := '';
           Emit(MakeRootChangedEvent(OldRoot, FRoot, rkWorktree));
         end;
         Result := True;
@@ -1157,6 +1168,10 @@ begin
   Result.State := FState;
   Result.Trust := FTrust;
   Result.ActiveWorktree := FActiveWorktree;
+  { S38 创建中 worktree 可见性 }
+  Result.PendingWtId := FPendingWtId;
+  Result.PendingWtPath := FPendingWtPath;
+  Result.PendingWtBaseRef := FPendingWtBaseRef;
 end;
 
 function TWorkspace.EventCount: Integer;

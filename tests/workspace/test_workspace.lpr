@@ -1070,6 +1070,46 @@ CheckTrue(WS.EventCount > 0, 'has event');
   end;
 end;
 
+{ S38 Snapshot 含 pending 字段：创建后 snapshot 可见 pendingWt，bind 后清空 }
+procedure TestSnapshotPendingWt;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  Snap: TWorkspaceSnapshot;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+
+    { 创建前 snapshot pending 为空 }
+    Snap := WS.Snapshot;
+    CheckEqual('', Snap.PendingWtId, 'no pending before create');
+    CheckEqual('', Snap.PendingWtPath, 'no pending path');
+    CheckEqual('', Snap.PendingWtBaseRef, 'no pending base_ref');
+
+    { 创建后 snapshot 含 pending 字段 }
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    CheckTrue(Ok, 'create');
+    Snap := WS.Snapshot;
+    CheckEqual('wt-mock-1', Snap.PendingWtId, 'pending id after create');
+    CheckTrue(Snap.PendingWtPath <> '', 'pending path non-empty');
+    CheckTrue(Snap.PendingWtBaseRef <> '', 'pending base_ref non-empty');
+
+    { bind 后 pending 清空 }
+    Ok := WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    CheckTrue(Ok, 'bind');
+    Snap := WS.Snapshot;
+    CheckEqual('', Snap.PendingWtId, 'pending cleared after bind');
+    CheckEqual('', Snap.PendingWtPath, 'pending path cleared');
+    CheckEqual('', Snap.PendingWtBaseRef, 'pending base_ref cleared');
+  finally
+    WS.Free;
+  end;
+end;
+
 { ── 主程序 ────────────────────────────────────────────────────────────── }
 
 begin
@@ -1133,6 +1173,8 @@ begin
   T.Test('full lifecycle', @TestFullLifecycle);
 
   T.Test('dispatch state rollback on raise (S37)', @TestDispatchStateRollback);
+
+  T.Test('snapshot pending wt (S38)', @TestSnapshotPendingWt);
 
   if not T.Run then
     Halt(1);
