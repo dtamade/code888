@@ -573,7 +573,12 @@ begin
     try
       ABaseRef := FRepo.HeadCommit.OIDString;
     except
-      ABaseRef := '';
+      on E: Exception do
+      begin
+        ABaseRef := '';
+        if FStore <> nil then
+          FStore.LogEvent('WARN', 'HEADCOMMIT_FAILED', '', E.Message);
+      end;
     end;
     Result := True;
   except
@@ -690,9 +695,18 @@ begin
       if Out.ExitCode = 0 then
         ABaseRef := TextTrim(Out.Stdout)
       else
+      begin
         ABaseRef := '';
+        if FStore <> nil then
+          FStore.LogEvent('WARN', 'REVPARSE_FAILED', '', 'clone exit=' + IntToStr(Out.ExitCode));
+      end;
     except
-      ABaseRef := '';
+      on E: Exception do
+      begin
+        ABaseRef := '';
+        if FStore <> nil then
+          FStore.LogEvent('WARN', 'REVPARSE_EXC', '', 'clone: ' + E.Message);
+      end;
     end;
 
     Result := True;
@@ -798,9 +812,18 @@ begin
       if Out.ExitCode = 0 then
         ABaseRef := TextTrim(Out.Stdout)
       else
+      begin
         ABaseRef := '';
+        if FStore <> nil then
+          FStore.LogEvent('WARN', 'REVPARSE_FAILED', '', 'cow exit=' + IntToStr(Out.ExitCode));
+      end;
     except
-      ABaseRef := '';
+      on E: Exception do
+      begin
+        ABaseRef := '';
+        if FStore <> nil then
+          FStore.LogEvent('WARN', 'REVPARSE_EXC', '', 'cow: ' + E.Message);
+      end;
     end;
 
     Result := True;
@@ -964,7 +987,12 @@ begin
     FWtExt.PruneWorktree(AId);
     Result := True;
   except
-    { libgit2 prune 失败，降级 }
+    on E: Exception do
+    begin
+      { S29 降级记日志：libgit2 prune 失败，外层走 git CLI }
+      if FStore <> nil then
+        FStore.LogEvent('DEBUG', 'PRUNE_LIBGIT2_FAILED', AId, E.Message);
+    end;
   end;
 end;
 
@@ -977,7 +1005,12 @@ begin
     RemoveAll(APath);
     Result := not DirectoryExists(APath);
   except
-    { 强制删除失败 }
+    on E: Exception do
+    begin
+      { S29 强制删除失败记日志：权限/只读文件，外层走 git CLI --force }
+      if FStore <> nil then
+        FStore.LogEvent('DEBUG', 'REMOVE_FORCE_RM_FAILED', APath, E.Message);
+    end;
   end;
 end;
 
@@ -991,8 +1024,14 @@ begin
     Out := RunIn('/usr/bin/git',
       ['worktree', 'remove', '--force', AId], FRepoRoot);
     Result := Out.ExitCode = 0;
+    if not Result and (FStore <> nil) then
+      FStore.LogEvent('DEBUG', 'REMOVE_GIT_FORCE_FAILED', AId, Out.Stderr);
   except
-    { git CLI 不可用 }
+    on E: Exception do
+    begin
+      if FStore <> nil then
+        FStore.LogEvent('DEBUG', 'REMOVE_GIT_FORCE_EXC', AId, E.Message);
+    end;
   end;
 end;
 
