@@ -199,6 +199,17 @@ end;
   non-Linux 平台 `IsWorktreeInUse` 返回 True（fail-closed 保守，不误删）
   macOS 可扩展 `libproc` 实现（占位留 hooks）
 
+### S34-S35 第三轮审查（fail-closed + silent except）
+- **HEAD ref 校验 fail-closed 链式（S34）**：**已实现（审查发现真 bug）**
+  SnapshotWorktree git rev-parse 失败时不再写空 HeadRef snapshot（→ 失败 recVerifyRef）
+  RehydrateFromSnapshot 看到 snapshot 空 head_ref 失败（legacy/corrupted）
+  RehydrateFromSnapshot 当前 git rev-parse 失败时不再放行（→ 失败 recVerifyRef）
+  修复链式 fail-open：snapshot git 失败 → 空 head_ref → rehydrate 静默跳过校验
+- **silent except 补 LogEvent（S35）**：**已实现**
+  Load/Save/ScanOrphans/GetMeta/AcquireLock silent except 加 LogEvent（WARN/DEBUG）
+  异常 message 落到 `.code888/worktrees.log` 可观测；
+  补 store.pas uses nextpas.core.exception（原缺）
+
 ## 6. 开发契约
 
 - 改前读本 CONTRACT
