@@ -77,6 +77,8 @@ type
     SideEffect: TSideEffect;
   end;
 
+  TToolSpecArray = array of TToolSpec;
+
   TPart = record
     Kind: TPartKind;
     Text: string;

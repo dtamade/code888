@@ -8,16 +8,19 @@ program test_phase1;
 uses
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.path,
   nextpas.core.platform.env,
   nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.time,
+  nextpas.core.time.cpu,
   code888.protocol,
   code888.session,
   code888.provider,
   code888.provider.fake,
   code888.runtime,
   code888.tools,
+  code888.workspace.permission,
   code888.cli,
   code888.version;
 
@@ -570,6 +573,262 @@ begin
   end;
 end;
 
+{ ── S3: tool 执行闭环 ────────────────────────────────────────────────────── }
+
+type
+  { 多轮 provider：第一次返 tool_use delta，第二次返 text }
+  TMultiTurnProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+    FDeltas1: TStreamDeltaArray;
+    FDeltas2: TStreamDeltaArray;
+  public
+    constructor Create(AD1, AD2: array of TStreamDelta);
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
+constructor TMultiTurnProvider.Create(AD1, AD2: array of TStreamDelta);
+var
+  I: Integer;
+begin
+  inherited Create;
+  SetLength(FDeltas1, Length(AD1));
+  for I := 0 to High(AD1) do
+    FDeltas1[I] := AD1[I];
+  SetLength(FDeltas2, Length(AD2));
+  for I := 0 to High(AD2) do
+    FDeltas2[I] := AD2[I];
+  FCallCount := 0;
+end;
+
+procedure TMultiTurnProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TMultiTurnProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TMultiTurnProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Inc(FCallCount);
+  if FCallCount = 1 then
+    Result := TBufferedCompletion.Create(FDeltas1)
+  else
+    Result := TBufferedCompletion.Create(FDeltas2);
+end;
+
+function TMultiTurnProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+procedure TestRuntimeToolExecLoop;
+var
+  Home, WKey, TmpDir, FilePath: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  I: Integer;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s3-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  FilePath := PathJoinN([TmpDir, 'hello.txt']);
+  WriteFileText(FilePath, 'hello from tool', PermDefault);
+
+  Home := PathJoinN([GetTempDir, 'code888-s3-home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s3');
+  Sess := TSession.Create('s3-sess', '/ws/s3');
+  Rt := TRuntime.Create;
+  try
+    { 构建多轮 delta：第一次返 ReadFile tool_use，第二次返 text }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"hello.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'file read ok';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    { 权限上下文：允许读 }
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+
+    { 工具上下文 }
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.EnableSessionPersist(Home, WKey);
+
+    Rt.RunTurnText('read hello.txt');
+
+    { 验证：provider 被调用 2 次 }
+    CheckEqual(2, Prov.CallCount, 'provider called twice');
+
+    { 验证：session 有 4 条消息
+      1=用户, 2=assistant(tool_use), 3=tool_result, 4=assistant(text) }
+    CheckEqual(4, Sess.MessageCount, '4 messages');
+
+    { 第 3 条是 tool_result }
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckTrue(ToolResults[0].Ok, 'tool result ok');
+    CheckTrue(Pos('hello from tool', ToolResults[0].Text) > 0, 'tool result content');
+
+    { 第 4 条是最终 assistant text }
+    Msg := Sess.GetMessage(3);
+    CheckEqual(Ord(mrAssistant), Ord(Msg.Role), 'msg 4 is assistant');
+    CheckTrue(Length(Msg.Parts) > 0, 'msg 4 has parts');
+    CheckTrue(Pos('file read ok', Msg.Parts[0].Text) > 0, 'final text');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeToolPermissionDenied;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s3-deny-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+
+  Home := PathJoinN([GetTempDir, 'code888-s3-deny-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s3d');
+  Sess := TSession.Create('s3-deny', '/ws/s3d');
+  Rt := TRuntime.Create;
+  try
+    { 第一次返 WriteFile tool_use（需要 trusted），第二次返 text }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_WRITEFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"evil.txt","content":"x"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'denied';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    { 权限：NOT trusted → Write 被 deny }
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('write evil.txt');
+
+    { tool_result 应为 error（权限拒绝） }
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'tool result denied');
+    CheckTrue(Pos('not trusted', ToolResults[0].Error) > 0, 'deny reason');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
 begin
   { seed via tick }
   T := TTestSuite.Create('code888.phase1');
@@ -593,6 +852,8 @@ begin
   T.Test('cli exit codes D22', @TestCliExits);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
+  T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
+  T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
 
   if not T.Run then
   if not T.Run then

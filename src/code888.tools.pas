@@ -64,8 +64,14 @@ function RegisterTool(const AName, ADescription: string;
 { 查找工具；未注册返回 nil }
 function FindTool(const AName: string): TToolInvoke;
 
+{ 查找工具 spec；未注册返回 False }
+function FindToolSpec(const AName: string; out ASpec: TToolSpec): Boolean;
+
 { 列出所有已注册工具名 }
 function ListTools: TStringArray;
+
+{ 列出所有已注册工具 spec（供 runtime.SetTools 注入） }
+function ListToolSpecs: TToolSpecArray;
 
 { 清空注册表（测试用） }
 procedure ClearTools;
@@ -161,6 +167,19 @@ begin
   Result := nil;
 end;
 
+function FindToolSpec(const AName: string; out ASpec: TToolSpec): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GRegistry) do
+    if GRegistry[I].Name = AName then
+    begin
+      ASpec := GRegistry[I].Spec;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
 function ListTools: TStringArray;
 var
   I: Integer;
@@ -168,6 +187,15 @@ begin
   SetLength(Result, Length(GRegistry));
   for I := 0 to High(GRegistry) do
     Result[I] := GRegistry[I].Name;
+end;
+
+function ListToolSpecs: TToolSpecArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, Length(GRegistry));
+  for I := 0 to High(GRegistry) do
+    Result[I] := GRegistry[I].Spec;
 end;
 
 procedure ClearTools;
@@ -187,27 +215,23 @@ begin
   Result := MakeToolResultOkText(AId, AText);
 end;
 
-{ 检查路径是否在逻辑根下（安全隔离） }
+{ 检查路径是否在逻辑根下（安全隔离）。
+  边界检查防前缀误匹配：/repo-evil 不得匹配 /repo。
+  对照 permission.PathStartsWithRoot：精确匹配 或 带分隔符前缀。 }
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
 var
-  Normalized: string;
+  Root, P: string;
 begin
   if (ALogicalRoot = '') or (APath = '') then
     Exit(False);
-  if APath[1] = '/' then
-  begin
-    { 绝对路径：必须是逻辑根下 }
-    Normalized := PathNormalize(APath);
-    Result := (Length(Normalized) >= Length(ALogicalRoot)) and
-      (Copy(Normalized, 1, Length(ALogicalRoot)) = ALogicalRoot);
-  end
+  Root := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ALogicalRoot)));
+  if Root = '' then
+    Exit(False);
+  if PathIsAbsolute(APath) then
+    P := PathToSlash(PathNormalize(APath))
   else
-  begin
-    { 相对路径：拼上逻辑根 }
-    Normalized := PathNormalize(PathJoinN([ALogicalRoot, APath]));
-    Result := (Length(Normalized) >= Length(ALogicalRoot)) and
-      (Copy(Normalized, 1, Length(ALogicalRoot)) = ALogicalRoot);
-  end;
+    P := PathToSlash(PathNormalize(PathJoinN([ALogicalRoot, APath])));
+  Result := (P = Root) or (Pos(Root + '/', P) = 1);
 end;
 
 { ── ReadFile ────────────────────────────────────────────────────────────── }

@@ -14,7 +14,9 @@ uses
   nextpas.core.time,
   code888.protocol,
   code888.session,
-  code888.provider;
+  code888.provider,
+  code888.tools,
+  code888.workspace.permission;
 
 type
   TAgentState = (
@@ -40,6 +42,9 @@ type
     FState: TAgentState;
     FOwnsSession: Boolean;
     FTools: array of TToolSpec;
+    FPermCtx: TPermissionContext;
+    FToolCtx: TToolContext;
+    FMaxToolRounds: Integer;
     procedure SetState(const NewState: TAgentState);
     procedure RequireBound;
     procedure AppendStateEvent;
@@ -54,6 +59,10 @@ type
     procedure SetProvider(const AProvider: TLLMProvider);
     { S tools 注入：M7 tools Phase 3 注册表注入 runtime }
     procedure SetTools(const ATools: array of TToolSpec);
+    { S3 工具执行闭环：权限裁决上下文 + 工具执行上下文 }
+    procedure SetPermissionContext(const ACtx: TPermissionContext);
+    procedure SetToolContext(const ACtx: TToolContext);
+    procedure SetMaxToolRounds(AMax: Integer);
     { D19：Turn 中 AppendEvent 真写盘；Home 临时目录可测 }
     procedure EnableSessionPersist(const AHome, AWorkspaceKey: string);
 
@@ -67,6 +76,10 @@ type
 function AgentStateToStr(const S: TAgentState): string;
 
 implementation
+
+uses
+  nextpas.core.json,
+  nextpas.core.json.types;
 
 function AgentStateToStr(const S: TAgentState): string;
 begin
@@ -92,6 +105,10 @@ begin
   FProvider := nil;
   FState := asIdle;
   FOwnsSession := False;
+  FPermCtx := DefaultPermissionContext;
+  FToolCtx.LogicalRoot := '';
+  FToolCtx.GitRepo := nil;
+  FMaxToolRounds := 10;
 end;
 
 destructor TRuntime.Destroy;
@@ -175,6 +192,23 @@ begin
     FTools[I] := ATools[I];
 end;
 
+procedure TRuntime.SetPermissionContext(const ACtx: TPermissionContext);
+begin
+  FPermCtx := ACtx;
+end;
+
+procedure TRuntime.SetToolContext(const ACtx: TToolContext);
+begin
+  FToolCtx := ACtx;
+end;
+
+procedure TRuntime.SetMaxToolRounds(AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  FMaxToolRounds := AMax;
+end;
+
 procedure TRuntime.EnableSessionPersist(const AHome, AWorkspaceKey: string);
 begin
   RequireBound;
@@ -200,6 +234,18 @@ var
   Asst: TMessage;
   I: Integer;
   Err: string;
+  ToolCalls: TToolCallArray;
+  Round: Integer;
+  ToolMsg: TMessage;
+  Parts: array of TPart;
+  Spec: TToolSpec;
+  Invoke: TToolInvoke;
+  PermCtx: TPermissionContext;
+  Decision: TPermissionDecision;
+  ToolRes: TToolResult;
+  Doc: IJsonDocument;
+  InputVal: TJsonValue;
+  FoundSpec: Boolean;
 begin
   RequireBound;
   if FProvider = nil then
@@ -237,6 +283,110 @@ begin
   end;
 
   FSession.RecordMessage(Asst, 'runtime');
+
+  { S3: tool 执行闭环——assistant 有 tool_use 则执行并回填 tool_result }
+  ToolCalls := CollectToolUses(Asst);
+  Round := 0;
+  while (Length(ToolCalls) > 0) and (Round < FMaxToolRounds) do
+  begin
+    if FState = asCancelled then
+      Exit;
+
+    SetState(asToolPending);
+
+    SetLength(Parts, Length(ToolCalls));
+    for I := 0 to High(ToolCalls) do
+    begin
+      { 裁决 }
+      SetState(asAuthorizing);
+      FoundSpec := FindToolSpec(ToolCalls[I].Name, Spec);
+      if FoundSpec then
+      begin
+        PermCtx := FPermCtx;
+        PermCtx.CallInput := string(ToolCalls[I].Input);
+        Decision := Decide(Spec, PermCtx);
+      end
+      else
+      begin
+        Decision.Allowed := False;
+        Decision.Reason := 'unknown tool: ' + ToolCalls[I].Name;
+        Decision.NeedConfirm := False;
+      end;
+
+      if not Decision.Allowed then
+      begin
+        Parts[I] := MakeToolResultPart(
+          MakeToolResultError(ToolCalls[I].Id, esAuthorizing, Decision.Reason));
+        Continue;
+      end;
+
+      { 执行 }
+      SetState(asExecuting);
+      Invoke := FindTool(ToolCalls[I].Name);
+      if not Assigned(Invoke) then
+      begin
+        Parts[I] := MakeToolResultPart(
+          MakeToolResultError(ToolCalls[I].Id, esExecuting, 'tool invoke not found'));
+        Continue;
+      end;
+
+      { 解析输入 JSON }
+      if TryJsonParse(string(ToolCalls[I].Input), Doc) and Assigned(Doc) then
+        InputVal := Doc.Root
+      else
+      begin
+        TryJsonParse('{}', Doc);
+        InputVal := Doc.Root;
+      end;
+
+      ToolRes := Default(TToolResult);
+      if Invoke(FToolCtx, InputVal, ToolRes) then
+      begin
+        ToolRes.Id := ToolCalls[I].Id;
+        if not ToolRes.Ok then
+          ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, ToolRes.Error);
+      end
+      else
+      begin
+        if ToolRes.Error <> '' then
+          ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, ToolRes.Error)
+        else
+          ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, 'tool returned false');
+      end;
+      Parts[I] := MakeToolResultPart(ToolRes);
+    end;
+
+    { 构建 tool_result 消息回填 session }
+    SetState(asObserving);
+    ToolMsg := Default(TMessage);
+    ToolMsg.Id := FSession.NextId('msg');
+    ToolMsg.Role := mrTool;
+    ToolMsg.Parts := Parts;
+    FSession.RecordMessage(ToolMsg, 'runtime');
+
+    { 重新推理 }
+    Inc(Round);
+    SetState(asInferring);
+
+    SetLength(Msgs, FSession.MessageCount);
+    for I := 0 to FSession.MessageCount - 1 do
+      Msgs[I] := FSession.GetMessage(I);
+
+    Comp := FProvider.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+
+    if FState = asCancelled then
+      Exit;
+
+    if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
+    begin
+      SetState(asFailed);
+      raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
+    end;
+
+    FSession.RecordMessage(Asst, 'runtime');
+    ToolCalls := CollectToolUses(Asst);
+  end;
 
   { Turn 成功后刷 meta（RecordMessage 已刷；显式保证 counts/updated_at 对齐） }
   if FSession.PersistEnabled then

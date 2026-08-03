@@ -181,6 +181,94 @@ begin
   CheckTrue(Pos('path', Result.Error) > 0, 'error mentions path');
 end;
 
+{ ── IsPathSafe 回归测试（前缀边界 bug） ─────────────────────────────────── }
+
+procedure TestReadFilePrefixBoundary;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  TmpDir, SiblingDir, EvilPath: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    { 创建同前缀兄弟目录：/tmp/code888-test-tools-XXX-evil }
+    SiblingDir := TmpDir + '-evil';
+    MkdirAll(SiblingDir, PermDirDefault);
+    EvilPath := PathJoinN([SiblingDir, 'secret.txt']);
+    WriteFileText(EvilPath, 'stolen', PermDefault);
+
+    Ctx.LogicalRoot := TmpDir;
+    { 尝试用绝对路径读兄弟目录下文件——不得因前缀匹配通过 }
+    TryJsonParse('{"path":"' + EvilPath + '"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Result);
+    CheckFalse(Ok, 'prefix boundary: sibling rejected');
+    CheckFalse(Result.Ok, 'result not ok');
+    CheckTrue(Pos('outside', Result.Error) > 0, 'error mentions outside');
+  finally
+    CleanupTmpDir(TmpDir);
+    CleanupTmpDir(TmpDir + '-evil');
+  end;
+end;
+
+procedure TestReadFileTraversalEscape;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  TmpDir: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    Ctx.LogicalRoot := TmpDir;
+    { .. 遍历逃逸 }
+    TryJsonParse('{"path":"../../../etc/passwd"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Result);
+    CheckFalse(Ok, 'traversal rejected');
+    CheckFalse(Result.Ok, 'result not ok');
+    CheckTrue(Pos('outside', Result.Error) > 0, 'error mentions outside');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+procedure TestWriteFilePrefixBoundary;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  TmpDir, SiblingDir, EvilPath: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    SiblingDir := TmpDir + '-evil';
+    MkdirAll(SiblingDir, PermDirDefault);
+    EvilPath := PathJoinN([SiblingDir, 'evil.txt']);
+
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"' + EvilPath + '","content":"pwned"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolWriteFile(Ctx, Input, Result);
+    CheckFalse(Ok, 'write prefix boundary: sibling rejected');
+    CheckFalse(Result.Ok, 'result not ok');
+    CheckFalse(Exists(EvilPath), 'evil file not created');
+  finally
+    CleanupTmpDir(TmpDir);
+    CleanupTmpDir(TmpDir + '-evil');
+  end;
+end;
+
 { ── ListDir 测试 ────────────────────────────────────────────────────────── }
 
 procedure TestListDirOk;
@@ -339,7 +427,9 @@ end;
 procedure TestRegisterPhase3Tools;
 var
   Names: TStringArray;
+  Specs: TToolSpecArray;
   Invoke: TToolInvoke;
+  Spec: TToolSpec;
   I: Integer;
   Expected: TStringArray;
 begin
@@ -358,6 +448,26 @@ begin
     Invoke := FindTool(Expected[I]);
     CheckTrue(Assigned(Invoke), Expected[I] + ' found');
   end;
+
+  { ListToolSpecs 返回真实 spec }
+  Specs := ListToolSpecs;
+  CheckEqual(Length(Expected), Length(Specs), '6 specs');
+
+  { 验证 ReadFile spec 有正确权限类 }
+  CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
+  CheckEqual(TOOL_READFILE, Spec.Name, 'spec name');
+  CheckEqual(Ord(pcRead), Ord(Spec.Class_), 'spec class pcRead');
+
+  { 验证 WriteFile spec 有写权限 }
+  CheckTrue(FindToolSpec(TOOL_WRITEFILE, Spec), 'find WriteFile spec');
+  CheckEqual(Ord(pcWrite), Ord(Spec.Class_), 'spec class pcWrite');
+
+  { 验证 Exec spec 有执行权限 }
+  CheckTrue(FindToolSpec(TOOL_EXEC, Spec), 'find Exec spec');
+  CheckEqual(Ord(pcExec), Ord(Spec.Class_), 'spec class pcExec');
+
+  { 未注册工具 }
+  CheckFalse(FindToolSpec('NoSuchTool', Spec), 'unknown spec not found');
 
   ClearTools;
 end;
@@ -378,6 +488,8 @@ begin
   T.Test('readfile ok', @TestReadFileOk);
   T.Test('readfile outside root', @TestReadFileOutsideRoot);
   T.Test('readfile missing path', @TestReadFileMissingPath);
+  T.Test('readfile prefix boundary', @TestReadFilePrefixBoundary);
+  T.Test('readfile traversal escape', @TestReadFileTraversalEscape);
 
   { ListDir }
   T.Test('listdir ok', @TestListDirOk);
@@ -391,6 +503,7 @@ begin
   { WriteFile }
   T.Test('writefile ok', @TestWriteFileOk);
   T.Test('writefile outside root', @TestWriteFileOutsideRoot);
+  T.Test('writefile prefix boundary', @TestWriteFilePrefixBoundary);
 
   { Exec }
   T.Test('exec stub denied', @TestExecStubDenied);
