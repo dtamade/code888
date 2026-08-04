@@ -1247,6 +1247,355 @@ begin
   end;
 end;
 
+{ M8: Turn 预算执行（S11） }
+
+type
+  { 每轮都返回同一批 deltas 的 provider（预算耗尽测试用） }
+  TRepeatProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+    FDeltas: TStreamDeltaArray;
+  public
+    constructor Create(AD: array of TStreamDelta);
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
+constructor TRepeatProvider.Create(AD: array of TStreamDelta);
+var
+  I: Integer;
+begin
+  inherited Create;
+  SetLength(FDeltas, Length(AD));
+  for I := 0 to High(AD) do
+    FDeltas[I] := AD[I];
+  FCallCount := 0;
+end;
+
+procedure TRepeatProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TRepeatProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TRepeatProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Inc(FCallCount);
+  Result := TBufferedCompletion.Create(FDeltas);
+end;
+
+function TRepeatProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+{ 每次调用都抛 provider 错误的 provider（S12 异常转 Failed 测试用） }
+type
+  TErrorProvider = class(TInterfacedObject, TLLMProvider)
+  public
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+procedure TErrorProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TErrorProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TErrorProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  raise ELLMError.CreateEx(lecOther, 'provider boom');
+end;
+
+function TErrorProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+procedure TestRuntimeBudgetTokensExhausted;
+var
+  TmpDir: string;
+  PermCtx: TPermissionContext;
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TRepeatProvider;
+  ToolCtx: TToolContext;
+  D1: TStreamDeltaArray;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  TmpDir := '/tmp/code888-m8-bt-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
+
+  Sess := TSession.Create('m8-budget-tokens');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    { 每轮都返回 ReadFile tool_use；usage 每轮 10 tokens }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.HasUsage := True;
+    D.Usage.InputTokens := 5;
+    D.Usage.OutputTokens := 5;
+    D.Usage.TotalTokens := 10;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TRepeatProvider.Create(D1);
+    Rt.SetProvider(Prov);
+    Rt.SetMaxToolRounds(5);
+
+    { 预算：15 tokens——第一轮 10 剩 5，工具执行；第二轮 re-infer 扣 10 超限停止 }
+    Sess.InitBudget(15, 0);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    { 第一轮 infer + 工具执行后 re-infer，第二轮超限后不再继续 }
+    CheckEqual(2, Prov.CallCount, 'budget stop after 2nd infer');
+    CheckEqual(Int64(5), Sess.BudgetRemainingTokens, 'remaining 5 tokens');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+
+    { 第一轮工具仍执行了 }
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckTrue(ToolResults[0].Ok, 'tool result ok: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeBudgetToolsExhausted;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TRepeatProvider;
+  ToolCtx: TToolContext;
+  D1: TStreamDeltaArray;
+  D: TStreamDelta;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  Sess := TSession.Create('m8-budget-tools');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.HasUsage := True;
+    D.Usage.InputTokens := 1;
+    D.Usage.OutputTokens := 1;
+    D.Usage.TotalTokens := 2;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TRepeatProvider.Create(D1);
+    Rt.SetProvider(Prov);
+    Rt.SetMaxToolRounds(5);
+
+    { 工具预算：1 次调用，第一轮后耗尽 }
+    Sess.InitBudget(0, 1);
+    Rt.SetPermissionContext(DefaultPermissionContext);
+    ToolCtx := Default(TToolContext);
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    { 第一轮工具扣掉 1 后工具预算耗尽 → 不再 re-infer }
+    CheckEqual(1, Prov.CallCount, 'budget stop after 1 infer');
+    CheckTrue(Sess.BudgetIsExhausted, 'tools budget exhausted');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestRuntimeProviderErrorToFailed;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TErrorProvider;
+  Raised: Boolean;
+  Ei: Integer;
+  FoundFailed: Boolean;
+begin
+  Sess := TSession.Create('m8-provider-error');
+  Rt := TRuntime.Create;
+  Raised := False;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TErrorProvider.Create;
+    Rt.SetProvider(Prov);
+
+    try
+      Rt.RunTurnText('ping');
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+
+    CheckTrue(Raised, 'provider error propagates');
+    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+
+    { 事件流里有 session_state Failed }
+    FoundFailed := False;
+    for Ei := 0 to Sess.EventCount - 1 do
+      if (Sess.GetEvent(Ei).Kind = EK_SESSION_STATE) and
+         (Pos('Failed', string(Sess.GetEvent(Ei).Payload)) > 0) then
+        FoundFailed := True;
+    CheckTrue(FoundFailed, 'session_state Failed event');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeStepLimit;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  ToolCtx: TToolContext;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  Sess := TSession.Create('m8-step-limit');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    { 第一轮 ReadFile，第二轮仍 ReadFile（触发步数上限） }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"path":"b.txt"}');
+    D2[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D2[2] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+    Rt.SetProvider(Prov);
+    Rt.SetMaxToolRounds(1);
+
+    Rt.SetPermissionContext(DefaultPermissionContext);
+    ToolCtx := Default(TToolContext);
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read twice');
+
+    { 第二轮 tool_calls 因步数上限未执行，回填错误 }
+    CheckEqual(2, Prov.CallCount, 'provider called twice');
+    Msg := Sess.GetMessage(4);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 5 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'step limit error');
+    CheckTrue(Pos('limit', ToolResults[0].Error) > 0, 'limit reason');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
 { ── S5: 并行工具执行 ─────────────────────────────────────────────────────── }
 
 procedure TestRuntimeToolParallelExec;
@@ -1499,6 +1848,10 @@ begin
   T.Test('runtime tool confirm denied (S10)', @TestRuntimeToolConfirmDenied);
   T.Test('runtime tool confirm cached (S10)', @TestRuntimeToolConfirmCached);
   T.Test('runtime tool confirm callback fail (S10)', @TestRuntimeToolConfirmCallbackFail);
+  T.Test('runtime budget tokens (M8 S11)', @TestRuntimeBudgetTokensExhausted);
+  T.Test('runtime budget tools (M8 S11)', @TestRuntimeBudgetToolsExhausted);
+  T.Test('runtime provider error to failed (M8 S12)', @TestRuntimeProviderErrorToFailed);
+  T.Test('runtime step limit (M8 S13)', @TestRuntimeStepLimit);
 
   if not T.Run then
     Halt(1);

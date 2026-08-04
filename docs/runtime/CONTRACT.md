@@ -45,6 +45,13 @@ procedure RunTurnMessage(const userMessage: Message);
   // 4) 调 Provider/Tools/Permission；只发 WorkspaceCommand
   // 不做：直接 fs/git/chdir；不删会话目录
 
+// —— M8 S11：Turn 级预算（转发 session.InitBudget）——
+procedure SetBudgetLimits(tokensLimit, toolsLimit: Int64);
+  // 语义：每轮推理后扣 tokensUsed（HasUsage 才有）；
+  //       每轮工具执行后扣工具调用数。
+  // 预算耗尽（不足扣减被拒 / 已用尽）→ 停止本轮后续推理与工具执行。
+  // 不限=0。
+
 procedure Cancel;
   // 1) 标记 AgentState=Cancelled（或经合法转移进入）
   // 2) 协作停止 in-flight Provider/Tools
@@ -90,6 +97,8 @@ function GetState: SessionSnapshot;
 - `WorkspaceOpFailed` 必须包含恢复建议  
 - 未 `BindSession` 就 `RunTurn*` → 明确失败（不可静默 nil）  
 - Provider/工具不可恢复错误 → `Failed` + Event，可携带恢复建议  
+- **M8 S12**：Provider 异常（`ECore` 子类）→ 状态转 `Failed` + 追加 `session_state(failed)` Event，随后原样抛出  
+- **M8 S13**：`MaxToolRounds` 步数上限耗尽时，剩余 tool_calls 以 `step limit reached` 错误回填，不再 re-infer
 
 ## 7. 开发契约
 

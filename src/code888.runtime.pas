@@ -47,9 +47,14 @@ type
     FMaxToolRounds: Integer;
     FApprovalStore: TApprovalStore;
     FConfirmCallback: TConfirmCallback;
+    FBudgetHit: Boolean;
     procedure SetState(const NewState: TAgentState);
     procedure RequireBound;
     procedure AppendStateEvent;
+    { M8 S11: 扣减预算；EBudgetExhausted 视为预算耗尽不抛（由 BudgetIsExhausted 检） }
+    procedure DeductBudget(ATokens, ATools: Int64);
+    { M8 S12: 写一条带 reason 的 session_state Failed Event }
+    procedure AppendFailEvent(const AReason: string);
     function StateName(const S: TAgentState): string;
     function NowTs: string;
   public
@@ -65,6 +70,8 @@ type
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
     procedure SetMaxToolRounds(AMax: Integer);
+    { M8 S11: Turn 预算限额（转发 session；0=无限） }
+    procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
     { S10: 审批存储 + 确认回调 }
     procedure SetApprovalStore(const AStore: TApprovalStore);
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
@@ -203,6 +210,35 @@ begin
   FSession.AppendEvent(Ev);
 end;
 
+procedure TRuntime.DeductBudget(ATokens, ATools: Int64);
+begin
+  if FSession = nil then
+    Exit;
+  try
+    FSession.BudgetDeduct(ATokens, ATools);
+  except
+    on E: EBudgetExhausted do
+      FBudgetHit := True;
+  end;
+end;
+
+procedure TRuntime.AppendFailEvent(const AReason: string);
+var
+  Ev: TEvent;
+  Pay: string;
+begin
+  if FSession = nil then
+    Exit;
+  Pay := '{"state":"Failed","reason":"' + AReason + '"}';
+  Ev := MakeSessionStateEvent(
+    FSession.NextId('ev'),
+    NowTs,
+    'runtime',
+    Pay
+  );
+  FSession.AppendEvent(Ev);
+end;
+
 procedure TRuntime.BindSession(ASession: TSession; AOwnsSession: Boolean);
 begin
   if FOwnsSession and (FSession <> nil) and (FSession <> ASession) then
@@ -249,6 +285,12 @@ begin
   if AMax < 0 then
     AMax := 0;
   FMaxToolRounds := AMax;
+end;
+
+procedure TRuntime.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
+begin
+  RequireBound;
+  FSession.InitBudget(ATokensLimit, AToolsLimit);
 end;
 
 procedure TRuntime.SetApprovalStore(const AStore: TApprovalStore);
@@ -326,6 +368,8 @@ begin
 
   SetState(asPreparing);
 
+  FBudgetHit := False;
+
   FSession.RecordMessage(UserMessage, 'runtime');
 
   SetState(asInferring);
@@ -342,8 +386,20 @@ begin
       Tools[High(Tools)] := FTools[I];
     end;
 
-  Comp := FProvider.ChatCompletion(Msgs, Tools);
-  Deltas := DrainCompletion(Comp);
+  { M8 S12: provider 异常 → Failed + Event，再抛出 }
+  try
+    Comp := FProvider.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+  except
+    on E: EBudgetExhausted do
+      raise;
+    on E: ECore do
+    begin
+      SetState(asFailed);
+      AppendFailEvent(E.Message);
+      raise;
+    end;
+  end;
 
   if FState = asCancelled then
     Exit;
@@ -356,13 +412,20 @@ begin
 
   FSession.RecordMessage(Asst, 'runtime');
 
+  { M8 S11: 扣减本轮推理 token（HasUsage 才有；Asst.Budget 由 Fold 填充） }
+  DeductBudget(Asst.Budget.TokensUsed, 0);
+  if FState = asCancelled then
+    Exit;
+
   { S3: tool 执行闭环——assistant 有 tool_use 则执行并回填 tool_result }
   ToolCalls := CollectToolUses(Asst);
   Round := 0;
-  while (Length(ToolCalls) > 0) and (Round < FMaxToolRounds) do
+  while (Length(ToolCalls) > 0) and (Round < FMaxToolRounds) and (not FBudgetHit) do
   begin
     if FState = asCancelled then
       Exit;
+    if FSession.BudgetIsExhausted or FBudgetHit then
+      Break;
 
     SetState(asToolPending);
 
@@ -559,6 +622,11 @@ begin
     ToolMsg.Parts := Parts;
     FSession.RecordMessage(ToolMsg, 'runtime');
 
+    { M8 S11: 扣减本轮工具调用数 }
+    DeductBudget(0, Length(ToolCalls));
+    if FBudgetHit or FSession.BudgetIsExhausted then
+      Break;
+
     { 重新推理 }
     Inc(Round);
     SetState(asInferring);
@@ -567,8 +635,20 @@ begin
     for I := 0 to FSession.MessageCount - 1 do
       Msgs[I] := FSession.GetMessage(I);
 
-    Comp := FProvider.ChatCompletion(Msgs, Tools);
-    Deltas := DrainCompletion(Comp);
+    { M8 S12: provider 异常 → Failed + Event，再抛出 }
+    try
+      Comp := FProvider.ChatCompletion(Msgs, Tools);
+      Deltas := DrainCompletion(Comp);
+    except
+      on E: EBudgetExhausted do
+        raise;
+      on E: ECore do
+      begin
+        SetState(asFailed);
+        AppendFailEvent(E.Message);
+        raise;
+      end;
+    end;
 
     if FState = asCancelled then
       Exit;
@@ -581,6 +661,27 @@ begin
 
     FSession.RecordMessage(Asst, 'runtime');
     ToolCalls := CollectToolUses(Asst);
+
+    { M8 S11: 扣减本轮推理 token（与主 infer 一致） }
+    DeductBudget(Asst.Budget.TokensUsed, 0);
+    if FBudgetHit then
+      Break;
+
+    { M8 S13: 达到步数上限——剩余 tool_calls 回填错误，不再 re-infer }
+    if (Round >= FMaxToolRounds) and (Length(ToolCalls) > 0) then
+    begin
+      SetLength(Parts, Length(ToolCalls));
+      for I := 0 to High(ToolCalls) do
+        Parts[I] := MakeToolResultPart(
+          MakeToolResultError(ToolCalls[I].Id, esExecuting,
+            'step limit reached: ' + IntToStr(FMaxToolRounds) + ' rounds'));
+      ToolMsg := Default(TMessage);
+      ToolMsg.Id := FSession.NextId('msg');
+      ToolMsg.Role := mrTool;
+      ToolMsg.Parts := Parts;
+      FSession.RecordMessage(ToolMsg, 'runtime');
+      SetLength(ToolCalls, 0);
+    end;
   end;
 
   { Turn 成功后刷 meta（RecordMessage 已刷；显式保证 counts/updated_at 对齐） }
