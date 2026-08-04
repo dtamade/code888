@@ -1,6 +1,6 @@
 # tools CONTRACT.md
 
-> code888/tools — 语义能力契约（Phase 0）  
+> code888/tools — 语义能力契约（Phase 0，S8 深化后）
 > 决策 **D2 / D6 / D25**；权限只认 class 见 [`../workspace/permission/CONTRACT.md`](../workspace/permission/CONTRACT.md)。
 
 ## 1. 模块职责
@@ -11,69 +11,163 @@
 ## 2. 公开类型
 
 ```pascal
-type Tool = record
-  name   : string
-  spec   : ToolSpec          // 见 protocol：name, input schema, class, sideeffect
-  Invoke : function(ctx: ToolContext; input: JSONValue): ToolResult
+type ToolEntry = record
+  Name: string
+  Spec: TToolSpec          // 见 protocol：name, input schema, class, sideeffect, exposure, capabilities
+  Invoke: TToolInvoke      // function(ctx: TToolContext; input: TJsonValue): TToolResult
 end;
 
-type ToolContext = record
-  logical_root : Path        // 仅逻辑根；禁止假设进程 cwd
-  // permission 已在进入 Invoke 前裁决通过；ctx 可带 session 只读引用（实现定）
+type TToolContext = record
+  LogicalRoot: string       // 逻辑根；工具内路径相对此
+  GitRepo: IGitRepository   // 已打开的仓库句柄；nil=未附着
+  OnProgress: TToolProgressCallback  // S7: 进度回调；nil=无进度
+end;
+
+type TToolProgress = record
+  Kind: TToolProgressKind   // tpStarted / tpProgress / tpCompleted
+  ToolName: string
+  Message: string
+  Percent: Integer          // 0..100；-1=unknown
+end;
+
+type TToolExposure = enum { teDirect, teDeferred, teHidden }
+  // S6: 工具暴露度（对照 codex ToolExposure）
+  // Direct: 初始工具列表可见
+  // Deferred: 注册但不初始暴露，可搜索发现
+  // Hidden: 不暴露给 LLM，仅内部调度
+
+type TToolCapabilities = record
+  Parallel: Boolean         // 可并行执行
+  Idempotent: Boolean       // 幂等，安全重试
+  NeedsConfirm: Boolean     // 执行前需用户确认
+  Timeout: Integer          // 超时毫秒；0=默认
+  Streamable: Boolean       // 支持进度流式
+  IsReadOnly: Boolean       // 只读，不改变外部状态
 end;
 ```
 
-`ToolSpec` / `ToolResult` / `PermissionClass` 以 **protocol** 为类型权威；permission 模块只做 `Decide(spec)`。
+`TToolSpec` / `TToolResult` / `TPermissionClass` 以 **protocol** 为类型权威；permission 模块只做 `Decide(spec)`。
 
-## 3. 工具目录（D25 冻结）
+## 3. 注册表 API
 
-### 3.1 总表
+```pascal
+// 注册工具（覆盖同 name；返回 False 表示 spec 校验失败）
+function RegisterTool(Name, Description, InputSchema, Class, SideEffect, Invoke): Boolean;
+// S8: 注册工具带 Capabilities
+function RegisterToolCap(Name, Description, InputSchema, Class, SideEffect, Invoke, Capabilities): Boolean;
 
-| name | PermissionClass | Phase | 说明 |
-|------|-----------------|-------|------|
-| **ReadFile** | Read | **3 必达** | 读逻辑根下文件；input: path 等 |
-| **ListDir** | Read | **3 建议** | 列目录；可与 ReadFile 同批 |
-| **GitStatus** | Read | **3 必达** | 经 workspace/git 语义，不直链 git2 |
-| **GitDiff** | Read | **3 必达** | 同上 |
-| **WriteFile** | Write | **3 必达** | 写逻辑根下文件；策略串行（D6） |
-| **Exec** | Exec | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单（permission 不变量） |
-| **FetchUrl** | Net | **名已冻结 / 实现后移** | 经 core.http 实现内使用；非 Phase3 必达 |
-| WorktreeCreate / Apply 等 | Meta 或专用 | **后移** | 优先走 WorkspaceCommand，不一定暴露为 LLM Tool |
+// 查找工具；未注册返回 nil
+function FindTool(Name): TToolInvoke;
 
-### 3.2 不变量（目录级）
+// 查找工具 spec；未注册返回 False
+function FindToolSpec(Name; out Spec): Boolean;
+// S8: 查找工具 Capabilities；未注册返回 False
+function FindToolCapabilities(Name; out Cap): Boolean;
 
-1. 每个工具 **必须** 声明 `PermissionClass`；注册表拒绝缺 class 的 spec。  
-2. Runtime **Decide 只看 class，不看 name**（D6 / permission）。  
-3. **Exec = 受控例外**，不是默认能力模型；Phase 3 允许 **桩**（固定拒绝或回显），但须走完整 Invoke + 裁决路径。  
-4. Read 类可并行；Write / Exec / Net / Meta **策略串行**（D6）。  
-5. Git* **只**调 workspace 门面，不 `uses` libgit2。  
-6. FetchUrl **不**经 code888 公开 HttpClient；实现内 `nextpas.core.http`（D18）。  
-7. 逻辑根外路径 → 拒绝（PermissionDenied 或 ToolResult.ok=false，须可测）。  
+// 列出所有已注册工具名
+function ListTools: TStringArray;
+// S2: 列出所有已注册工具 spec（供 runtime.SetTools 注入）
+function ListToolSpecs: TToolSpecArray;
 
-### 3.3 与 WorkspaceCommand
+// 清空注册表（测试用）
+procedure ClearTools;
+```
+
+## 4. 工具目录（S8 深化后）
+
+### 4.1 总表
+
+| name | PermissionClass | Capabilities | Phase | 说明 |
+|------|-----------------|-------------|-------|------|
+| **ReadFile** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 读逻辑根下文件；input: path |
+| **ListDir** | Read | Parallel+Idempotent+ReadOnly | **3 建议** | 列目录；可与 ReadFile 同批 |
+| **GitStatus** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 经 workspace/git 语义，不直链 git2 |
+| **GitDiff** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 同上 |
+| **WriteFile** | Write | 全部 false | **3 必达** | 写逻辑根下文件；策略串行（D6） |
+| **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单 |
+| **FetchUrl** | Net | 待定 | **名已冻结 / 实现后移** | 经 core.http 实现内使用；非 Phase3 必达 |
+| WorktreeCreate / Apply 等 | Meta 或专用 | 待定 | **后移** | 优先走 WorkspaceCommand，不一定暴露为 LLM Tool |
+
+### 4.2 不变量（目录级）
+
+1. 每个工具 **必须** 声明 `PermissionClass`；注册表拒绝缺 class 的 spec。
+2. Runtime **Decide 只看 class，不看 name**（D6 / permission）。
+3. **Exec = 受控例外**，不是默认能力模型；Phase 3 允许 **桩**（固定拒绝或回显），但须走完整 Invoke + 裁决路径。
+4. 并行调度基于 `Capabilities.Parallel`（S8），而非 `PermissionClass`（S8 替代了旧 PermissionClassAllowsParallel + 硬编码 git 黑名单）。
+5. Git* **只**调 workspace 门面，不 `uses` libgit2。
+6. FetchUrl **不**经 code888 公开 HttpClient；实现内 `nextpas.core.http`（D18）。
+7. 逻辑根外路径 → 拒绝（S1 前缀边界修复：`IsPathSafe` 用 `PathStartsWithRoot` 式检查，防 `/repo-evil` 匹配 `/repo`）。
+
+### 4.3 与 WorkspaceCommand
 
 创建/绑定/apply worktree 等 **生命周期** 以 `WorkspaceCommand` 为主路径；是否再包一层 Tool 给模型，**后移**决策。D25 最小集 **不含** Worktree* Tool 必达项。
 
-## 4. 不变量（模块）
+## 5. 输出截断（S4，对照 opencode ToolOutputStore）
 
-1. 工具必须声明 `PermissionClass`  
-2. Runtime 裁决时不看工具名  
-3. Exec = 受控例外，不是主模型  
-4. 改前读本 CONTRACT  
+```pascal
+const
+  MAX_TOOL_OUTPUT_LINES = 2000;
+  MAX_TOOL_OUTPUT_BYTES = 51200;  // 50 KB
 
-## 5. 错误契约
+procedure TruncateToolResult(var AResult: TToolResult);
+```
 
-- `ToolResult.error` 含阶段（与 protocol 一致）  
-- 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke  
-- Exec 非白名单：拒绝且可测  
+- `trbText`：行数 + 字节双重截断。先截行，再截字节，各加 marker。
+- `trbJson`：字节截断后降级为 `trbText`（JSON 截断后不合法）。
+- `trbError`：不截断（错误信息完整保留）。
 
-## 6. 开发契约
+## 6. 并行调度（S5）
 
-- 新增工具：先改本目录表（D25），再实现  
-- 补丁不跨模块塞 git/http 第二栈  
-- 通用能力反哺 core  
+基于 `Capabilities.Parallel`：
+- 默认 `False`（串行）
+- 只读工具（ReadFile/ListDir/GitStatus/GitDiff）= `True`
+- 写工具（WriteFile/Exec）= `False`
 
-## 7. 相关文档
+当前实现：`ThreadPool(N)` + `SubmitDirect(@ExecTasks[I], @ToolExecTaskProc)` + `WaitAll` + `Shutdown`。
+
+libgit2 非线程安全——通过 `Capabilities.Parallel=False` 自然禁止 GitStatus/GitDiff 并行（S8 替代了旧的硬编码黑名单）。
+
+## 7. 进度流式（S7，对照 grok ToolStream）
+
+```pascal
+type TToolProgressKind = (tpStarted, tpProgress, tpCompleted);
+type TToolProgress = record
+  Kind: TToolProgressKind;
+  ToolName: string;
+  Message: string;
+  Percent: Integer;  // 0..100；-1 = unknown
+end;
+type TToolProgressCallback = procedure(const AProgress: TToolProgress);
+```
+
+`TToolContext.OnProgress` 字段（nil=无进度）。`EmitToolProgress` 辅助函数（nil 安全 no-op）。
+
+当前工具不主动 emit 进度（快速工具无需进度），但基础设施已就绪，供 Exec 流式输出使用。
+
+## 8. 不变量（模块）
+
+1. 工具必须声明 `PermissionClass`
+2. Runtime 裁决时不看工具名（S8 后并行调度改看 `Capabilities.Parallel`，但 Decide 仍只看 class）
+3. Exec = 受控例外，不是主模型
+4. 改前读本 CONTRACT
+5. 路径安全：`IsPathSafe` 用归一化 + 精确前缀边界（S1 修复前缀匹配 bug）
+6. 每个工具可在 `RegisterToolCap` 指定能力声明（S8）
+
+## 9. 错误契约
+
+- `ToolResult.error` 含阶段（与 protocol 一致）
+- 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke
+- Exec 非白名单：拒绝且可测
+- 输出超过 50KB / 2000 行：截断带 marker（S4）
+
+## 10. 开发契约
+
+- 新增工具：先改本目录表（D25），再实现
+- 补丁不跨模块塞 git/http 第二栈
+- 通用能力反哺 core
+- 关键设计须三仓对照（codex / opencode / grok-build）择优
+
+## 11. 相关文档
 
 | 文档 | 说明 |
 |------|------|
@@ -86,4 +180,4 @@ end;
 
 ---
 
-本文件作为 tools 层稳定契约。
+本文件作为 tools 层稳定契约。S1-S8 深化结论已纳入。
