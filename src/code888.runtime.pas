@@ -45,6 +45,8 @@ type
     FPermCtx: TPermissionContext;
     FToolCtx: TToolContext;
     FMaxToolRounds: Integer;
+    FApprovalStore: TApprovalStore;
+    FConfirmCallback: TConfirmCallback;
     procedure SetState(const NewState: TAgentState);
     procedure RequireBound;
     procedure AppendStateEvent;
@@ -63,6 +65,10 @@ type
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
     procedure SetMaxToolRounds(AMax: Integer);
+    { S10: 审批存储 + 确认回调 }
+    procedure SetApprovalStore(const AStore: TApprovalStore);
+    procedure SetConfirmCallback(ACallback: TConfirmCallback);
+    function GetApprovalStore: TApprovalStore;
     { D19：Turn 中 AppendEvent 真写盘；Home 临时目录可测 }
     procedure EnableSessionPersist(const AHome, AWorkspaceKey: string);
 
@@ -143,6 +149,8 @@ begin
   FToolCtx.OnProgress := nil;
   FToolCtx.OnStream := nil;
   FMaxToolRounds := 10;
+  FApprovalStore := EmptyApprovalStore;
+  FConfirmCallback := nil;
 end;
 
 destructor TRuntime.Destroy;
@@ -243,6 +251,21 @@ begin
   FMaxToolRounds := AMax;
 end;
 
+procedure TRuntime.SetApprovalStore(const AStore: TApprovalStore);
+begin
+  FApprovalStore := AStore;
+end;
+
+procedure TRuntime.SetConfirmCallback(ACallback: TConfirmCallback);
+begin
+  FConfirmCallback := ACallback;
+end;
+
+function TRuntime.GetApprovalStore: TApprovalStore;
+begin
+  Result := FApprovalStore;
+end;
+
 procedure TRuntime.EnableSessionPersist(const AHome, AWorkspaceKey: string);
 begin
   RequireBound;
@@ -286,6 +309,10 @@ var
   ExecIndices: array of Integer;
   Pool: IThreadPool;
   TaskIdx: Integer;
+  { S10: 审批流程 }
+  ApproveKey: string;
+  ApproveOk: Boolean;
+  ConfirmReason: string;
 begin
   RequireBound;
   if FProvider = nil then
@@ -388,6 +415,51 @@ begin
         Parts[I] := MakeToolResultPart(
           MakeToolResultError(ToolCalls[I].Id, esAuthorizing, Decision.Reason));
         Continue;
+      end;
+
+      { S10: 审批流程——NeedConfirm 检查 + 缓存 + 回调 }
+      if Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm then
+      begin
+        if Decision.NeedConfirm then
+          ConfirmReason := 'permission policy requires confirmation'
+        else
+          ConfirmReason := 'tool capability requires confirmation';
+        ApproveKey := MakeApprovalKey(ToolCalls[I].Name, string(ToolCalls[I].Input));
+        if ApprovalStoreHas(FApprovalStore, ApproveKey, ApproveOk) then
+        begin
+          if not ApproveOk then
+          begin
+            Parts[I] := MakeToolResultPart(
+              MakeToolResultError(ToolCalls[I].Id, esAuthorizing,
+                'user denied: ' + ToolCalls[I].Name));
+            Continue;
+          end;
+        end
+        else if Assigned(FConfirmCallback) then
+        begin
+          if not FConfirmCallback(ToolCalls[I].Name, ConfirmReason, ApproveOk) then
+          begin
+            Parts[I] := MakeToolResultPart(
+              MakeToolResultError(ToolCalls[I].Id, esAuthorizing,
+                'confirm callback failed'));
+            Continue;
+          end;
+          ApprovalStorePut(FApprovalStore, ApproveKey, ApproveOk);
+          if not ApproveOk then
+          begin
+            Parts[I] := MakeToolResultPart(
+              MakeToolResultError(ToolCalls[I].Id, esAuthorizing,
+                'user denied: ' + ToolCalls[I].Name));
+            Continue;
+          end;
+        end
+        else
+        begin
+          Parts[I] := MakeToolResultPart(
+            MakeToolResultError(ToolCalls[I].Id, esAuthorizing,
+              'needs confirm: ' + ToolCalls[I].Name));
+          Continue;
+        end;
       end;
 
       { 执行 }

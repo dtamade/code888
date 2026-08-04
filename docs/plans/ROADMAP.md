@@ -27,6 +27,7 @@
   ⑤ workspace/git — DONE
   ⑥ workspace 父 — DONE（编排层）
   ⑦ worktree ← **DONE**（lifecycle 实际 IO；core.git `IGitWorktreeExt` 对接；`git_worktree_is_locked` binding 签名修复已反哺 core；S1-S35 全部完成：IWorktreeLifecycle + IWorktreeRegistry + IWorktreeLifecycleExt 三接口面；GC/liveness/auto_gc/per-kind-TTL/refresh/prune/ENOSPC/adopt/snapshot/three-way/原子化/异常修复/空 except 治理/macOS fallback/fail-closed HEAD 校验/silent except 补日志；49 门测绿）
+  ⑧ tools ← **DONE**（S1-S10：IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道 / 审批流程）
 ```
 
 | 原则 | 落地 |
@@ -70,7 +71,7 @@
 | **M4** | `workspace/permission` | **DONE**（深化） | Decide 只看 class；Exec 命令主名 / Net host / 空 path deny；公开 helpers；**35** 门测 | tools 前置 |
 | **M5** | `workspace/git` | **DONE** | Status/Diff/Log 经 core.git | tools 前置 |
 | **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
-| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **DONE**（tools S1-S9） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化 + tools 深化 S1-S9（IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道） | ≈ phase3+4 |
+| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **DONE**（tools S1-S10） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化 + tools 深化 S1-S10（IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道 / 审批流程） | ≈ phase3+4 |
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | QUEUED | TOML 加载/热更新约定 | 贯穿 |
 | **M10** | `hooks` | QUEUED | 最小事件扩展点 | ≈ phase5 |
@@ -132,7 +133,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ## 4. 推荐下一刀（现在）
 
 ```text
-M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> M7 worktree lifecycle DONE -> M7 tools S1-S9 DONE -> **下一刀 M8 runtime 增量**（或 M10 hooks）
+M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> M7 worktree lifecycle DONE -> M7 tools S1-S10 DONE -> **下一刀 M8 runtime 增量**（或 M10 hooks）
 ```
 
 | 步 | 模块 | 做什么 | 成功标准 |
@@ -243,3 +244,4 @@ make test-session
   - **S37 Dispatch 状态回滚防状态机卡死** — 审查发现 lifecycle 异常穿透时 FState 卡在 transient 状态（`f9f992f`）。修复：try-except 包裹 case 块，OldState 回滚 + Fail 记录。新增 workspace 门测 `dispatch state rollback on raise (S37)`。
   - **S38 TWorkspaceSnapshot 加 PendingWt 字段** — 可观测性增强：Snapshot 原不含 pending 字段，caller 看到 wsCreatingWT 但无知创建中 worktree（`84a2f23`）。补 BindWorktree 路径清空 pending。新增门测 `snapshot pending wt (S38)`。
   - 门测 workspace 49 + worktree 49 = 98 绿。**S1-S38 全部完成**：4 处真 bug 已修复（S27/S33/S34/S37），silent except 治理完成，可观测性增强，全量 328 绿。
+- 2026-08-04：M7 tools **S10 审批流程 DONE** — `TApprovalStore` + `TConfirmCallback`（protocol 层）+ `MakeApprovalKey`/`ApprovalStoreHas`/`ApprovalStorePut`/`EmptyApprovalStore`；runtime 加 `FApprovalStore`/`FConfirmCallback` 字段 + `SetApprovalStore`/`SetConfirmCallback`/`GetApprovalStore`；工具循环 `Decide` 后插审批门（四分支：缓存 approved/denied + 回调 + 无回调）；permission `StrategyRead` 对未信任设 `NeedConfirm = not Ctx.Trusted`；确认原因由运行时生成（permission policy / tool capability）；protocol 门测 48 绿（+4 S10 store/key）+ permission 门测 60 绿（+NeedConfirm 断言）+ phase1 门测 27 绿（+4 runtime 集成：approved/denied/cached/callback-fail）；对照 codex ApprovalStore（code888 用运行时内存+完整输入键，不哈希不跨会话——更保守）。

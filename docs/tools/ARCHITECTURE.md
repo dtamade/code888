@@ -1,6 +1,6 @@
 # tools ARCHITECTURE.md
 
-> code888/tools — 工具能力架构总览（S9 深化后）
+> code888/tools — 工具能力架构总览（S10 深化后）
 
 ## 1. 模块位置
 
@@ -152,7 +152,32 @@ LLM 可见的工具集 = FTools 中过滤 Exposure ≠ teHidden 的条目
 
 对照 grok `ToolStream`：code888 用同步回调（`TToolStreamCallback`），grok 用 `Pin<Box<dyn Stream>>` 异步流。同步回调更轻量、无异步框架依赖。
 
-## 5. 深化记录（S1-S8）
+### 4.5 审批流程（S10，对照 codex ApprovalStore）
+
+Runtime 在 `Decide` 放行后、`Invoke` 前插入审批门：
+
+```
+Decide(spec, ctx) → Decision
+  └─ Decision.Allowed = False → 返回 PermissionDenied 错误
+  └─ Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm:
+       Key := <tool_name>:<raw_input_json>
+       ├─ ApprovalStore 命中 approved → 跳过确认，继续执行
+       ├─ ApprovalStore 命中 denied → 返回 "user denied" 错误
+       ├─ 缓存未命中 + ConfirmCallback:
+       │    ├─ 回调返 True → 写回缓存，按结果分支
+       │    │    ├─ approved → 继续执行
+       │    │    └─ denied  → 返回 "user denied" 错误
+       │    └─ 回调返 False → 返回 "confirm callback failed" 错误（不写缓存）
+       └─ 缓存未命中 + 无回调 → 返回 "needs confirm" 错误
+```
+
+确认原因由运行时生成（不透传 `Decision.Reason`）：
+- 权限策略触发：`'permission policy requires confirmation'`
+- 工具能力触发：`'tool capability requires confirmation'`
+
+对照 codex `ApprovalStore`：codex 跨会话 JSON 持久化、键含命令主名；code888 运行时内存、键含工具名+完整输入 JSON，不哈希不归一化——更保守、语义安全。
+
+## 5. 深化记录（S1-S10）
 
 | 轮次 | 特性 | 对照源 | 要点 |
 |------|------|--------|------|
@@ -165,6 +190,7 @@ LLM 可见的工具集 = FTools 中过滤 Exposure ≠ teHidden 的条目
 | S7 | 进度流式 | grok ToolStream | TToolProgress + 回调 + nil 安全 |
 | S8 | ToolCapabilities | grok ToolCapabilities | Parallel/Idempotent/NeedsConfirm/Timeout/Streamable/IsReadOnly 六字段；超越 grok（无 Idempotent/NeedsConfirm） |
 | S9 | 流式输出通道 | grok ToolStreamItem | TToolStreamItem（tskText/tskFile/tskProgress/tskTerminal）+ TToolStreamCallback + EmitStreamChunk；同步回调替代异步流 |
+| S10 | 审批流程 | codex ApprovalStore | TApprovalStore + TConfirmCallback + MakeApprovalKey；运行时内存缓存（不跨会话）；键=<tool>:<raw_json>；四分支编排（approved/denied/callback-fail/no-callback） |
 
 ## 6. 邻模块交界
 
@@ -238,4 +264,4 @@ tools 本身**没有状态机**——它是无状态的工具注册器和执行�
 
 ---
 
-本文件作为 tools 层架构文档。S1-S8 深化结论已纳入。
+本文件作为 tools 层架构文档。S1-S10 深化结论已纳入。

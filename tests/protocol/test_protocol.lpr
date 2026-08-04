@@ -945,6 +945,61 @@ begin
   CheckFalse(S.Capabilities.IsReadOnly, 'missing readonly');
 end;
 
+{ S10: 审批存储测试 }
+procedure TestApprovalStoreEmpty;
+var
+  Store: TApprovalStore;
+  Approved: Boolean;
+begin
+  Store := EmptyApprovalStore;
+  CheckEqual(0, Length(Store.Entries), 'empty store');
+  CheckFalse(ApprovalStoreHas(Store, 'any', Approved), 'not found in empty');
+end;
+
+procedure TestApprovalStorePutHas;
+var
+  Store: TApprovalStore;
+  Approved: Boolean;
+begin
+  Store := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePut(Store, 'tool:input', True), 'put ok');
+  CheckEqual(1, Length(Store.Entries), '1 entry');
+  CheckTrue(ApprovalStoreHas(Store, 'tool:input', Approved), 'found');
+  CheckTrue(Approved, 'approved');
+
+  CheckTrue(ApprovalStorePut(Store, 'tool2:input2', False), 'put denied');
+  CheckEqual(2, Length(Store.Entries), '2 entries');
+  CheckTrue(ApprovalStoreHas(Store, 'tool2:input2', Approved), 'found denied');
+  CheckFalse(Approved, 'denied');
+
+  CheckFalse(ApprovalStoreHas(Store, 'unknown:key', Approved), 'unknown not found');
+end;
+
+procedure TestApprovalStoreOverwrite;
+var
+  Store: TApprovalStore;
+  Approved: Boolean;
+begin
+  Store := EmptyApprovalStore;
+  ApprovalStorePut(Store, 'tool:x', False);
+  CheckTrue(ApprovalStoreHas(Store, 'tool:x', Approved), 'found');
+  CheckFalse(Approved, 'originally denied');
+
+  ApprovalStorePut(Store, 'tool:x', True);
+  CheckEqual(1, Length(Store.Entries), 'still 1 entry');
+  CheckTrue(ApprovalStoreHas(Store, 'tool:x', Approved), 'found after overwrite');
+  CheckTrue(Approved, 'now approved');
+end;
+
+procedure TestApprovalKey;
+var
+  K: string;
+begin
+  K := MakeApprovalKey('ReadFile', '{"path":"a.txt"}');
+  CheckTrue(Pos('ReadFile', K) > 0, 'contains tool name');
+  CheckTrue(Pos('a.txt', K) > 0, 'contains input');
+end;
+
 begin
   T := TTestSuite.Create('code888.protocol');
   T.Test('COMPILE symbols', @TestCompileSymbols);
@@ -991,6 +1046,10 @@ begin
   T.Test('S8 cap codec round-trip', @TestToolCapabilitiesCodecRoundTrip);
   T.Test('S8 cap spec round-trip', @TestToolCapabilitiesSpecRoundTrip);
   T.Test('S8 cap spec defaults', @TestToolCapabilitiesSpecDefaults);
+  T.Test('S10 approval store empty', @TestApprovalStoreEmpty);
+  T.Test('S10 approval store put and has', @TestApprovalStorePutHas);
+  T.Test('S10 approval store overwrite', @TestApprovalStoreOverwrite);
+  T.Test('S10 approval key', @TestApprovalKey);
   if not T.Run then
     Halt(1);
 end.

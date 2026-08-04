@@ -830,6 +830,423 @@ begin
   end;
 end;
 
+{ S10: 审批确认测试 }
+var
+  S10ConfirmCount: Integer;
+  S10LastToolName: string;
+  S10LastReason: string;
+  S10ConfirmResult: Boolean;
+
+function S10ConfirmHandler(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+begin
+  Inc(S10ConfirmCount);
+  S10LastToolName := AToolName;
+  S10LastReason := AReason;
+  AApproved := S10ConfirmResult;
+  Result := True;
+end;
+
+function S10ConfirmFailHandler(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TestRuntimeToolConfirmApproved;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+  Dummy: Boolean;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s10-apr-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-apr-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10');
+  Sess := TSession.Create('s10-apr', '/ws/s10');
+  Rt := TRuntime.Create;
+  try
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"test.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'done';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    WriteFileText(PathJoinN([TmpDir, 'test.txt']), 'hello', PermDefault);
+
+    Store := EmptyApprovalStore;
+    Rt.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    S10ConfirmResult := True;
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('read test.txt');
+
+    CheckEqual(1, S10ConfirmCount, 'confirm called once');
+    CheckEqual(TOOL_READFILE, S10LastToolName, 'tool name');
+    CheckEqual('permission policy requires confirmation', S10LastReason,
+      'permission confirmation reason');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckTrue(ToolResults[0].Ok, 'tool result ok');
+
+    Dummy := False;
+    CheckTrue(ApprovalStoreHas(Rt.GetApprovalStore,
+      MakeApprovalKey(TOOL_READFILE, '{"path":"test.txt"}'), Dummy),
+      'approval cached');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeToolConfirmDenied;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s10-den-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-den-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10d');
+  Sess := TSession.Create('s10-den', '/ws/s10d');
+  Rt := TRuntime.Create;
+  try
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"secret.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'denied';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    WriteFileText(PathJoinN([TmpDir, 'secret.txt']), 'secret', PermDefault);
+
+    Store := EmptyApprovalStore;
+    Rt.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    S10ConfirmResult := False;
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('read secret.txt');
+
+    CheckEqual(1, S10ConfirmCount, 'confirm called once');
+    CheckEqual(TOOL_READFILE, S10LastToolName, 'tool name');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'tool result denied');
+    CheckTrue(Pos('denied', ToolResults[0].Error) > 0, 'deny reason');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeToolConfirmCached;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s10-cache-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-cache-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10c');
+  Sess := TSession.Create('s10-cache', '/ws/s10c');
+  Rt := TRuntime.Create;
+  try
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"cached.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'cached ok';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    WriteFileText(PathJoinN([TmpDir, 'cached.txt']), 'cached', PermDefault);
+
+    Store := EmptyApprovalStore;
+    ApprovalStorePut(Store, MakeApprovalKey(TOOL_READFILE, '{"path":"cached.txt"}'), True);
+    Rt.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('read cached.txt');
+
+    CheckEqual(0, S10ConfirmCount, 'confirm not called (cached)');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckTrue(ToolResults[0].Ok, 'tool result ok');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeToolConfirmCallbackFail;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s10-fail-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-fail-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10f');
+  Sess := TSession.Create('s10-fail', '/ws/s10f');
+  Rt := TRuntime.Create;
+  try
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"x.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'callback failed';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    Store := EmptyApprovalStore;
+    Rt.SetApprovalStore(Store);
+    Rt.SetConfirmCallback(@S10ConfirmFailHandler);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('read x.txt');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'tool result denied');
+    CheckTrue(Pos('callback failed', ToolResults[0].Error) > 0, 'callback error');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
 { ── S5: 并行工具执行 ─────────────────────────────────────────────────────── }
 
 procedure TestRuntimeToolParallelExec;
@@ -1078,8 +1495,11 @@ begin
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);
+  T.Test('runtime tool confirm approved (S10)', @TestRuntimeToolConfirmApproved);
+  T.Test('runtime tool confirm denied (S10)', @TestRuntimeToolConfirmDenied);
+  T.Test('runtime tool confirm cached (S10)', @TestRuntimeToolConfirmCached);
+  T.Test('runtime tool confirm callback fail (S10)', @TestRuntimeToolConfirmCallbackFail);
 
-  if not T.Run then
   if not T.Run then
     Halt(1);
 end.

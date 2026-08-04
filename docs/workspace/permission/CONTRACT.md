@@ -67,6 +67,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 | **Read/Write** | path | `call_input.path` 优先，否则非空 `Spec.Input` | 空 path / 空 schema → **deny**；根内检查防前缀攻击（`/work/proj-evil` ⊈ `/work/proj`） |
 | **Write** | — | — | 另需 `trusted=true`（严于 Read） |
 | **Meta** | — | — | 允许；`need_confirm = not trusted` |
+| **Read** | path | — | 放行（根内）；`need_confirm = not trusted`（S10：未信任需确认） |
 
 ### 4.2 deny 优先（D-Deep1）
 

@@ -199,6 +199,28 @@ function MakeToolSpecCap(const AName, ADescription: string;
   ASide: TSideEffect; AExposure: TToolExposure;
   const ACapabilities: TToolCapabilities): TToolSpec;
 
+{ S10: 审批存储——session 级缓存已批准的决策（对照 codex ApprovalStore） }
+type
+  TApprovalEntry = record
+    Key: string;         { <tool_name>:<raw_input_json> }
+    Approved: Boolean;
+  end;
+  TApprovalStore = record
+    Entries: array of TApprovalEntry;
+  end;
+
+function MakeApprovalKey(const AToolName, AInputJson: string): string;
+function ApprovalStoreHas(const Store: TApprovalStore;
+  const AKey: string; out AApproved: Boolean): Boolean;
+function ApprovalStorePut(var Store: TApprovalStore;
+  const AKey: string; AApproved: Boolean): Boolean;
+function EmptyApprovalStore: TApprovalStore;
+
+{ S10: 审批回调——由上层提供，返回用户决策 }
+type
+  TConfirmCallback = function(const AToolName, AReason: string;
+    out AApproved: Boolean): Boolean;
+
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;
 function EmptyOwnedJsonObject: TOwnedJson;
@@ -399,6 +421,50 @@ begin
   Result.Timeout := 0;
   Result.Streamable := False;
   Result.IsReadOnly := False;
+end;
+
+{ S10: 审批存储 }
+
+function MakeApprovalKey(const AToolName, AInputJson: string): string;
+begin
+  Result := AToolName + ':' + AInputJson;
+end;
+
+function EmptyApprovalStore: TApprovalStore;
+begin
+  Result := Default(TApprovalStore);
+end;
+
+function ApprovalStoreHas(const Store: TApprovalStore;
+  const AKey: string; out AApproved: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Store.Entries) do
+    if Store.Entries[I].Key = AKey then
+    begin
+      AApproved := Store.Entries[I].Approved;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function ApprovalStorePut(var Store: TApprovalStore;
+  const AKey: string; AApproved: Boolean): Boolean;
+var
+  I, N: Integer;
+begin
+  for I := 0 to High(Store.Entries) do
+    if Store.Entries[I].Key = AKey then
+    begin
+      Store.Entries[I].Approved := AApproved;
+      Exit(True);
+    end;
+  N := Length(Store.Entries);
+  SetLength(Store.Entries, N + 1);
+  Store.Entries[N].Key := AKey;
+  Store.Entries[N].Approved := AApproved;
+  Result := True;
 end;
 
 procedure ClearToolCall(var C: TToolCall);

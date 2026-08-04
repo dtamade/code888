@@ -547,7 +547,10 @@ begin
   else if not CheckPath(Ctx.LogicalRoot, Ctx.CanonicalRoot, P) then
     Result := Denied(Spec, 'Read', 'path outside logical_root: ' + P)
   else
+  begin
     Result := AllowedOk;
+    Result.NeedConfirm := not Ctx.Trusted;
+  end;
 end;
 
 function StrategyWrite(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;

@@ -403,7 +403,7 @@ var
   Ctx: TPermissionContext;
   DecR, DecW: TPermissionDecision;
 begin
-  { 同一路径、未信任：Read 可 allow，Write 必 deny }
+  { 同一路径、未信任：Read 放行但需确认，Write 必 deny }
   SpecR := MakeSpec('ReadFile', pcRead, 'a.txt');
   SpecW := MakeSpec('WriteFile', pcWrite, 'a.txt');
   Ctx := DefaultPermissionContext;
@@ -412,6 +412,7 @@ begin
   DecR := Decide(SpecR, Ctx);
   DecW := Decide(SpecW, Ctx);
   CheckTrue(DecR.Allowed, 'Read ok untrusted');
+  CheckTrue(DecR.NeedConfirm, 'Read needs confirm untrusted');
   CheckFalse(DecW.Allowed, 'Write denied untrusted — stricter');
 end;
 

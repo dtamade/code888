@@ -186,7 +186,46 @@ type TToolStreamCallback = procedure(const AItem: TToolStreamItem);
 - 对照 grok `ToolStreamItem`：grok 用 `Pin<Box<dyn Stream>>` 异步流，code888 用同步回调——更轻量、无异步框架依赖
 - `tskFile` 变体直接支持 base64 文件输出（等价于 grok `ContentBlock::Image`）
 
-## 9. 不变量（模块）
+## 9. 审批流程（S10，对照 codex ApprovalStore）
+
+```pascal
+type TApprovalEntry = record
+  Key: string;         { <tool_name>:<raw_input_json> }
+  Approved: Boolean;
+end;
+type TApprovalStore = record
+  Entries: array of TApprovalEntry;
+end;
+type TConfirmCallback = function(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+
+function MakeApprovalKey(const AToolName, AInputJson: string): string;
+function ApprovalStoreHas(const Store; const AKey; out AApproved): Boolean;
+function ApprovalStorePut(var Store; const AKey; AApproved): Boolean;
+function EmptyApprovalStore: TApprovalStore;
+```
+
+Runtime 编排（`code888.runtime`）：
+- `Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm` → 查缓存
+- 缓存命中 approved → 跳过确认直接执行
+- 缓存命中 denied → 返回 `user denied: <tool>` 错误（不执行）
+- 缓存未命中 + 回调存在 → 调回调，结果写回缓存
+- 缓存未命中 + 无回调 → 返回 `needs confirm: <tool>` 错误
+- 回调返 False（自身失败）→ 返回 `confirm callback failed` 错误（不写缓存）
+
+确认原因（`AReason` 实参）：
+- 权限策略触发：`'permission policy requires confirmation'`
+- 工具能力触发：`'tool capability requires confirmation'`
+
+键语义：`<tool_name>:<raw_input_json>` 精确匹配（不哈希、不归一化）。调用方需用同一 JSON 文本两次才能命中缓存。
+
+生命周期：`TApprovalStore` 绑定单个 `TRuntime` 实例，**不跨会话持久化**。上层可通过 `SetApprovalStore` 注入预填缓存（如加载历史决策）。
+
+对照：
+- codex `ApprovalStore`：跨会话 JSON 持久化，键含命令主名
+- code888：运行时内存，键含工具名 + 完整输入，更保守（未归一化 → 语义安全）
+
+## 10. 不变量（模块）
 
 1. 工具必须声明 `PermissionClass`
 2. Runtime 裁决时不看工具名（S8 后并行调度改看 `Capabilities.Parallel`，但 Decide 仍只看 class）
@@ -194,22 +233,23 @@ type TToolStreamCallback = procedure(const AItem: TToolStreamItem);
 4. 改前读本 CONTRACT
 5. 路径安全：`IsPathSafe` 用归一化 + 精确前缀边界（S1 修复前缀匹配 bug）
 6. 每个工具可在 `RegisterToolCap` 指定能力声明（S8）
+7. 审批缓存键 = `<tool_name>:<raw_input_json>`（S10）；不哈希、不归一化
 
-## 10. 错误契约
+## 11. 错误契约
 
 - `ToolResult.error` 含阶段（与 protocol 一致）
 - 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke
 - Exec 非白名单：拒绝且可测
 - 输出超过 50KB / 2000 行：截断带 marker（S4）
 
-## 11. 开发契约
+## 12. 开发契约
 
 - 新增工具：先改本目录表（D25），再实现
 - 补丁不跨模块塞 git/http 第二栈
 - 通用能力反哺 core
 - 关键设计须三仓对照（codex / opencode / grok-build）择优
 
-## 12. 相关文档
+## 13. 相关文档
 
 | 文档 | 说明 |
 |------|------|
@@ -222,4 +262,4 @@ type TToolStreamCallback = procedure(const AItem: TToolStreamItem);
 
 ---
 
-本文件作为 tools 层稳定契约。S1-S8 深化结论已纳入。
+本文件作为 tools 层稳定契约。S1-S10 深化结论已纳入。
