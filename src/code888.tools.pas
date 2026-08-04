@@ -47,11 +47,27 @@ type
   end;
   TToolProgressCallback = procedure(const AProgress: TToolProgress);
 
+  { S9: 流式输出通道（对照 grok ToolStreamItem） }
+  TToolStreamKind = (tskText, tskFile, tskProgress, tskTerminal);
+  TToolStreamItem = record
+    Kind: TToolStreamKind;
+    Text: string;         { tskText }
+    FileData: string;     { tskFile: base64 数据 }
+    FileMime: string;     { tskFile: MIME 类型 }
+    FileName: string;     { tskFile: 可选文件名 }
+    ProgressMsg: string;  { tskProgress }
+    ProgressPct: Integer; { tskProgress: 0..100；-1=unknown }
+    TerminalOk: Boolean;  { tskTerminal: 最终是否成功 }
+    TerminalError: string;{ tskTerminal: 失败原因 }
+  end;
+  TToolStreamCallback = procedure(const AItem: TToolStreamItem);
+
   { 工具调用上下文（CONTRACT §2） }
   TToolContext = record
     LogicalRoot: string;          { 逻辑根；工具内路径相对此 }
     GitRepo: IGitRepository;      { 已打开的仓库句柄；nil=未附着 }
     OnProgress: TToolProgressCallback;  { S7: 进度回调；nil=无进度 }
+    OnStream: TToolStreamCallback;      { S9: 流式输出回调；nil=无流式 }
   end;
 
   { 工具执行函数 }
@@ -135,6 +151,10 @@ procedure TruncateToolResult(var AResult: TToolResult);
 procedure EmitToolProgress(const ACtx: TToolContext;
   AKind: TToolProgressKind; const AToolName, AMsg: string;
   APercent: Integer = -1);
+
+{ S9: 发出流式输出块；OnStream=nil 时静默 no-op }
+procedure EmitStreamChunk(const ACtx: TToolContext;
+  const AItem: TToolStreamItem);
 
 { 工具名常量 }
 const
@@ -823,6 +843,16 @@ begin
   P.Message := AMsg;
   P.Percent := APercent;
   ACtx.OnProgress(P);
+end;
+
+{ ── S9: 流式输出通道 ────────────────────────────────────────────────────── }
+
+procedure EmitStreamChunk(const ACtx: TToolContext;
+  const AItem: TToolStreamItem);
+begin
+  if not Assigned(ACtx.OnStream) then
+    Exit;
+  ACtx.OnStream(AItem);
 end;
 
 end.

@@ -141,6 +141,7 @@ begin
   FToolCtx.LogicalRoot := '';
   FToolCtx.GitRepo := nil;
   FToolCtx.OnProgress := nil;
+  FToolCtx.OnStream := nil;
   FMaxToolRounds := 10;
 end;
 

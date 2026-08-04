@@ -496,13 +496,140 @@ begin
     Ok := ToolReadFile(Ctx, Input, Result);
     CheckTrue(Ok, 'read ok');
     { ReadFile 当前不 emit 进度——这是预期行为（快速工具无需进度） }
-    CheckEqual(0, S7ProgressCount, 'no progress from fast tool');
+CheckEqual(0, S7ProgressCount, 'no progress from fast tool');
   finally
     CleanupTmpDir(TmpDir);
   end;
 end;
 
-{ ── 输出截断测试（S4） ──────────────────────────────────────────────────── }
+{ S9: 流式输出通道测试 }
+var
+  S9StreamCount: Integer;
+  S9LastStream: TToolStreamItem;
+  S9StreamItems: array of TToolStreamItem;
+
+procedure S9StreamHandler(const AItem: TToolStreamItem);
+begin
+  Inc(S9StreamCount);
+  S9LastStream := AItem;
+  SetLength(S9StreamItems, Length(S9StreamItems) + 1);
+  S9StreamItems[High(S9StreamItems)] := AItem;
+end;
+
+procedure TestStreamNil;
+var
+  Ctx: TToolContext;
+begin
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.GitRepo := nil;
+  Ctx.OnStream := nil;
+  EmitStreamChunk(Ctx, Default(TToolStreamItem));
+  CheckTrue(True, 'nil stream no crash');
+end;
+
+procedure TestStreamTextChunk;
+var
+  Ctx: TToolContext;
+  Item: TToolStreamItem;
+begin
+  S9StreamCount := 0;
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.GitRepo := nil;
+  Ctx.OnStream := @S9StreamHandler;
+
+  Item.Kind := tskText;
+  Item.Text := 'hello from stream';
+  EmitStreamChunk(Ctx, Item);
+  CheckEqual(1, S9StreamCount, '1 chunk');
+  CheckEqual(Ord(tskText), Ord(S9LastStream.Kind), 'kind text');
+  CheckEqual('hello from stream', S9LastStream.Text, 'text');
+end;
+
+procedure TestStreamFileChunk;
+var
+  Ctx: TToolContext;
+  Item: TToolStreamItem;
+begin
+  S9StreamCount := 0;
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.GitRepo := nil;
+  Ctx.OnStream := @S9StreamHandler;
+
+  Item.Kind := tskFile;
+  Item.FileData := 'base64data';
+  Item.FileMime := 'image/png';
+  Item.FileName := 'screenshot.png';
+  EmitStreamChunk(Ctx, Item);
+  CheckEqual(1, S9StreamCount, '1 file chunk');
+  CheckEqual(Ord(tskFile), Ord(S9LastStream.Kind), 'kind file');
+  CheckEqual('base64data', S9LastStream.FileData, 'data');
+  CheckEqual('image/png', S9LastStream.FileMime, 'mime');
+  CheckEqual('screenshot.png', S9LastStream.FileName, 'name');
+end;
+
+procedure TestStreamTerminalChunk;
+var
+  Ctx: TToolContext;
+  Item: TToolStreamItem;
+begin
+  S9StreamCount := 0;
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.GitRepo := nil;
+  Ctx.OnStream := @S9StreamHandler;
+
+  Item.Kind := tskTerminal;
+  Item.TerminalOk := True;
+  EmitStreamChunk(Ctx, Item);
+  CheckEqual(1, S9StreamCount, '1 terminal');
+  CheckEqual(Ord(tskTerminal), Ord(S9LastStream.Kind), 'kind terminal');
+  CheckTrue(S9LastStream.TerminalOk, 'terminal ok');
+
+  Item.Kind := tskTerminal;
+  Item.TerminalOk := False;
+  Item.TerminalError := 'something broke';
+  EmitStreamChunk(Ctx, Item);
+  CheckEqual(2, S9StreamCount, '2 terminal');
+  CheckFalse(S9LastStream.TerminalOk, 'terminal fail');
+  CheckEqual('something broke', S9LastStream.TerminalError, 'error');
+end;
+
+procedure TestStreamMultipleChunks;
+var
+  Ctx: TToolContext;
+  Item: TToolStreamItem;
+begin
+  S9StreamCount := 0;
+  SetLength(S9StreamItems, 0);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.GitRepo := nil;
+  Ctx.OnStream := @S9StreamHandler;
+
+  Item.Kind := tskProgress;
+  Item.ProgressMsg := 'starting';
+  Item.ProgressPct := 0;
+  EmitStreamChunk(Ctx, Item);
+
+  Item.Kind := tskText;
+  Item.Text := 'partial output';
+  EmitStreamChunk(Ctx, Item);
+
+  Item.Kind := tskProgress;
+  Item.ProgressMsg := '50%';
+  Item.ProgressPct := 50;
+  EmitStreamChunk(Ctx, Item);
+
+  Item.Kind := tskTerminal;
+  Item.TerminalOk := True;
+  EmitStreamChunk(Ctx, Item);
+
+  CheckEqual(4, S9StreamCount, '4 total chunks');
+  CheckEqual(Ord(tskProgress), Ord(S9StreamItems[0].Kind), 'item0 progress');
+  CheckEqual(Ord(tskText), Ord(S9StreamItems[1].Kind), 'item1 text');
+  CheckEqual(Ord(tskProgress), Ord(S9StreamItems[2].Kind), 'item2 progress');
+  CheckEqual(Ord(tskTerminal), Ord(S9StreamItems[3].Kind), 'item3 terminal');
+  CheckEqual(50, S9StreamItems[2].ProgressPct, 'progress pct');
+end;
+
 procedure TestTruncateShortText;
 var
   R: TToolResult;
@@ -759,6 +886,13 @@ begin
   { S8: ToolCapabilities }
   T.Test('register tool cap', @TestRegisterToolCap);
   T.Test('find tool capabilities', @TestFindToolCapabilities);
+
+  { S9: 流式输出通道 }
+  T.Test('stream nil callback', @TestStreamNil);
+  T.Test('stream text chunk', @TestStreamTextChunk);
+  T.Test('stream file chunk', @TestStreamFileChunk);
+  T.Test('stream terminal chunk', @TestStreamTerminalChunk);
+  T.Test('stream multiple chunks', @TestStreamMultipleChunks);
 
   if not T.Run then
     Halt(1);
