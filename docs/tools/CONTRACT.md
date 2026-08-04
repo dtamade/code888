@@ -1,6 +1,6 @@
 # tools CONTRACT.md
 
-> code888/tools — 语义能力契约（Phase 0，S8 深化后）
+> code888/tools — 语义能力契约（Phase 0，S9 深化后）
 > 决策 **D2 / D6 / D25**；权限只认 class 见 [`../workspace/permission/CONTRACT.md`](../workspace/permission/CONTRACT.md)。
 
 ## 1. 模块职责
@@ -21,6 +21,7 @@ type TToolContext = record
   LogicalRoot: string       // 逻辑根；工具内路径相对此
   GitRepo: IGitRepository   // 已打开的仓库句柄；nil=未附着
   OnProgress: TToolProgressCallback  // S7: 进度回调；nil=无进度
+  OnStream: TToolStreamCallback      // S9: 流式输出回调；nil=无流式
 end;
 
 type TToolProgress = record
@@ -28,6 +29,19 @@ type TToolProgress = record
   ToolName: string
   Message: string
   Percent: Integer          // 0..100；-1=unknown
+end;
+
+type TToolStreamItem = record
+  // S9: 流式输出块（对照 grok ToolStreamItem）
+  Kind: TToolStreamKind     // tskText / tskFile / tskProgress / tskTerminal
+  Text: string              // tskText
+  FileData: string          // tskFile: base64
+  FileMime: string          // tskFile: MIME
+  FileName: string          // tskFile: 可选文件名
+  ProgressMsg: string       // tskProgress
+  ProgressPct: Integer      // tskProgress: 0..100；-1=unknown
+  TerminalOk: Boolean       // tskTerminal
+  TerminalError: string     // tskTerminal
 end;
 
 type TToolExposure = enum { teDirect, teDeferred, teHidden }
@@ -71,6 +85,9 @@ function ListToolSpecs: TToolSpecArray;
 
 // 清空注册表（测试用）
 procedure ClearTools;
+
+// S9: 发出流式输出块；OnStream=nil 时静默 no-op
+procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 ```
 
 ## 4. 工具目录（S8 深化后）
@@ -144,7 +161,32 @@ type TToolProgressCallback = procedure(const AProgress: TToolProgress);
 
 当前工具不主动 emit 进度（快速工具无需进度），但基础设施已就绪，供 Exec 流式输出使用。
 
-## 8. 不变量（模块）
+## 8. 流式输出通道（S9，对照 grok ToolStreamItem）
+
+```pascal
+type TToolStreamKind = (tskText, tskFile, tskProgress, tskTerminal);
+type TToolStreamItem = record
+  Kind: TToolStreamKind
+  Text: string
+  FileData: string        // base64
+  FileMime: string
+  FileName: string
+  ProgressMsg: string
+  ProgressPct: Integer    // 0..100；-1=unknown
+  TerminalOk: Boolean
+  TerminalError: string
+end;
+type TToolStreamCallback = procedure(const AItem: TToolStreamItem);
+```
+
+- `TToolContext.OnStream` 字段（nil=无流式）
+- `EmitStreamChunk` 辅助函数（nil 安全 no-op）
+- 流式工具在 Invoke 执行期间通过 `OnStream` 回调发出中间块
+- 最终 `TToolResult` 作为 terminal 结果返回
+- 对照 grok `ToolStreamItem`：grok 用 `Pin<Box<dyn Stream>>` 异步流，code888 用同步回调——更轻量、无异步框架依赖
+- `tskFile` 变体直接支持 base64 文件输出（等价于 grok `ContentBlock::Image`）
+
+## 9. 不变量（模块）
 
 1. 工具必须声明 `PermissionClass`
 2. Runtime 裁决时不看工具名（S8 后并行调度改看 `Capabilities.Parallel`，但 Decide 仍只看 class）
@@ -153,21 +195,21 @@ type TToolProgressCallback = procedure(const AProgress: TToolProgress);
 5. 路径安全：`IsPathSafe` 用归一化 + 精确前缀边界（S1 修复前缀匹配 bug）
 6. 每个工具可在 `RegisterToolCap` 指定能力声明（S8）
 
-## 9. 错误契约
+## 10. 错误契约
 
 - `ToolResult.error` 含阶段（与 protocol 一致）
 - 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke
 - Exec 非白名单：拒绝且可测
 - 输出超过 50KB / 2000 行：截断带 marker（S4）
 
-## 10. 开发契约
+## 11. 开发契约
 
 - 新增工具：先改本目录表（D25），再实现
 - 补丁不跨模块塞 git/http 第二栈
 - 通用能力反哺 core
 - 关键设计须三仓对照（codex / opencode / grok-build）择优
 
-## 11. 相关文档
+## 12. 相关文档
 
 | 文档 | 说明 |
 |------|------|

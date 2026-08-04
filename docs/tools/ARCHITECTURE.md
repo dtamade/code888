@@ -1,6 +1,6 @@
 # tools ARCHITECTURE.md
 
-> code888/tools — 工具能力架构总览（S8 深化后）
+> code888/tools — 工具能力架构总览（S9 深化后）
 
 ## 1. 模块位置
 
@@ -28,6 +28,7 @@ tools 位于五平面中的第3层（Session / Hooks / Tools / Workspace / Provi
 | 权限声明 | 每个工具必须声明 PermissionClass，由 workspace/permission 裁决 |
 | 能力声明 | 每个工具声明 Capabilities（Parallel/Idempotent/NeedsConfirm/Timeout/Streamable/IsReadOnly），runtime 据此调度 |
 | 暴露控制 | 每个工具声明 Exposure（Direct/Deferred/Hidden），控制 LLM 可见性 |
+| 流式输出 | 工具通过 TToolStreamCallback 发出中间块（Text/File/Progress），runtime 消费（S9） |
 | 语义优先 | Exec 为 fallback，不直接暴露 shell 执行 |
 | 隔离 | 通过 ToolContext.logical_root 隔离物理路径细节 |
 | 注册表 | Runtime 按 name 查找 Tool |
@@ -47,6 +48,7 @@ type TToolContext = record
   LogicalRoot: string
   GitRepo: IGitRepository
   OnProgress: TToolProgressCallback  // S7
+  OnStream: TToolStreamCallback      // S9
 end;
 
 type TToolSpec = record
@@ -69,6 +71,20 @@ type TToolCapabilities = record
 end;
 
 type TToolExposure = enum { teDirect, teDeferred, teHidden }
+
+type TToolStreamKind = enum { tskText, tskFile, tskProgress, tskTerminal }
+type TToolStreamItem = record
+  Kind: TToolStreamKind
+  Text: string
+  FileData: string        // base64
+  FileMime: string
+  FileName: string
+  ProgressMsg: string
+  ProgressPct: Integer    // 0..100；-1=unknown
+  TerminalOk: Boolean
+  TerminalError: string
+end;
+type TToolStreamCallback = procedure(const AItem: TToolStreamItem);
 ```
 
 `TToolSpec` 是工具的元数据，由 protocol 层定义；`TToolContext` 隔离物理路径；`TPermissionClass` 由 workspace/permission 裁决。
@@ -99,6 +115,9 @@ sequenceDiagram
     end
     Runtime->>Runtime: 检查 Exposure 过滤 teHidden 工具 (S6)
     Runtime->>Runtime: EmitToolProgress (S7)
+    opt 流式工具
+        Tools->>Runtime: EmitStreamChunk (S9)
+    end
 ```
 
 ### 4.2 并行调度决策
@@ -118,6 +137,21 @@ sequenceDiagram
 LLM 可见的工具集 = FTools 中过滤 Exposure ≠ teHidden 的条目
 ```
 
+### 4.4 流式输出（S9）
+
+流式工具在 Invoke 执行期间通过 `TToolContext.OnStream` 回调发出中间块：
+
+```
+工具执行中：
+  EmitStreamChunk(Ctx, tskText, "partial output")
+  EmitStreamChunk(Ctx, tskProgress, "50%", 50)
+  EmitStreamChunk(Ctx, tskFile, "base64data", "image/png")
+  ...
+  return TToolResult (terminal)
+```
+
+对照 grok `ToolStream`：code888 用同步回调（`TToolStreamCallback`），grok 用 `Pin<Box<dyn Stream>>` 异步流。同步回调更轻量、无异步框架依赖。
+
 ## 5. 深化记录（S1-S8）
 
 | 轮次 | 特性 | 对照源 | 要点 |
@@ -130,6 +164,7 @@ LLM 可见的工具集 = FTools 中过滤 Exposure ≠ teHidden 的条目
 | S6 | ToolExposure | codex ToolExposure | Direct/Deferred/Hidden 三级暴露 |
 | S7 | 进度流式 | grok ToolStream | TToolProgress + 回调 + nil 安全 |
 | S8 | ToolCapabilities | grok ToolCapabilities | Parallel/Idempotent/NeedsConfirm/Timeout/Streamable/IsReadOnly 六字段；超越 grok（无 Idempotent/NeedsConfirm） |
+| S9 | 流式输出通道 | grok ToolStreamItem | TToolStreamItem（tskText/tskFile/tskProgress/tskTerminal）+ TToolStreamCallback + EmitStreamChunk；同步回调替代异步流 |
 
 ## 6. 邻模块交界
 
