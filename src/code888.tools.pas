@@ -72,11 +72,21 @@ function RegisterTool(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke): Boolean;
 
+{ S8: 注册工具带 Capabilities }
+function RegisterToolCap(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AInvoke: TToolInvoke;
+  const ACapabilities: TToolCapabilities): Boolean;
+
 { 查找工具；未注册返回 nil }
 function FindTool(const AName: string): TToolInvoke;
 
 { 查找工具 spec；未注册返回 False }
 function FindToolSpec(const AName: string; out ASpec: TToolSpec): Boolean;
+
+{ S8: 查找工具 Capabilities；未注册返回 False }
+function FindToolCapabilities(const AName: string;
+  out ACap: TToolCapabilities): Boolean;
 
 { 列出所有已注册工具名 }
 function ListTools: TStringArray;
@@ -151,6 +161,15 @@ var
 function RegisterTool(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke): Boolean;
+begin
+  Result := RegisterToolCap(AName, ADescription, AInputSchema, AClass, ASide,
+    AInvoke, DefaultToolCapabilities);
+end;
+
+function RegisterToolCap(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AInvoke: TToolInvoke;
+  const ACapabilities: TToolCapabilities): Boolean;
 var
   I: Integer;
   Spec: TToolSpec;
@@ -161,7 +180,8 @@ begin
   if not Assigned(AInvoke) then
     Exit(False);
 
-  Spec := MakeToolSpec(AName, ADescription, AInputSchema, AClass, ASide);
+  Spec := MakeToolSpecCap(AName, ADescription, AInputSchema, AClass, ASide,
+    teDirect, ACapabilities);
   if not ValidateToolSpec(Spec, Err) then
     Exit(False);
 
@@ -201,6 +221,19 @@ begin
       ASpec := GRegistry[I].Spec;
       Exit(True);
     end;
+  Result := False;
+end;
+
+function FindToolCapabilities(const AName: string;
+  out ACap: TToolCapabilities): Boolean;
+var
+  Spec: TToolSpec;
+begin
+  if FindToolSpec(AName, Spec) then
+  begin
+    ACap := Spec.Capabilities;
+    Exit(True);
+  end;
   Result := False;
 end;
 
@@ -574,8 +607,35 @@ var
   ReadFileSchema, ListDirSchema, GitStatusSchema,
   GitDiffSchema, WriteFileSchema, ExecSchema: TOwnedJson;
   B: IJsonBuilder;
+  ReadCap, ListCap, GitStatusCap, GitDiffCap: TToolCapabilities;
+  WriteCap, ExecCap: TToolCapabilities;
 begin
   Result := True;
+
+  { S8: 只读工具 = parallel + read-only }
+  ReadCap := DefaultToolCapabilities;
+  ReadCap.Parallel := True;
+  ReadCap.IsReadOnly := True;
+  ReadCap.Streamable := False;
+  ReadCap.Idempotent := True;
+
+  ListCap := ReadCap;
+  GitStatusCap := ReadCap;
+  GitDiffCap := ReadCap;
+
+  { WriteFile = serial（非幂等），非只读 }
+  WriteCap := DefaultToolCapabilities;
+  WriteCap.Parallel := False;
+  WriteCap.IsReadOnly := False;
+  WriteCap.Idempotent := False;
+
+  { Exec = serial，非只读，需确认 }
+  ExecCap := DefaultToolCapabilities;
+  ExecCap.Parallel := False;
+  ExecCap.IsReadOnly := False;
+  ExecCap.Idempotent := False;
+  ExecCap.NeedsConfirm := True;
+  ExecCap.Streamable := True;
 
   { ReadFile schema: {path: string} }
   B := JsonBuilder(128);
@@ -589,8 +649,8 @@ begin
   B.BeginArray; B.Str('path'); B.EndArray;
   B.EndObject;
   ReadFileSchema := TOwnedJson(B.ToString);
-  if not RegisterTool(TOOL_READFILE, 'Read a file from the logical root',
-    ReadFileSchema, pcRead, seFilesystem, @ToolReadFile) then
+  if not RegisterToolCap(TOOL_READFILE, 'Read a file from the logical root',
+    ReadFileSchema, pcRead, seFilesystem, @ToolReadFile, ReadCap) then
     Result := False;
 
   { ListDir schema: {path?: string} }
@@ -603,8 +663,8 @@ begin
   B.EndObject;
   B.EndObject;
   ListDirSchema := TOwnedJson(B.ToString);
-  if not RegisterTool(TOOL_LISTDIR, 'List directory contents',
-    ListDirSchema, pcRead, seFilesystem, @ToolListDir) then
+  if not RegisterToolCap(TOOL_LISTDIR, 'List directory contents',
+    ListDirSchema, pcRead, seFilesystem, @ToolListDir, ListCap) then
     Result := False;
 
   { GitStatus schema: {} }
@@ -615,8 +675,8 @@ begin
   B.BeginObject; B.EndObject;
   B.EndObject;
   GitStatusSchema := TOwnedJson(B.ToString);
-  if not RegisterTool(TOOL_GITSTATUS, 'Show git repository status',
-    GitStatusSchema, pcRead, seFilesystem, @ToolGitStatus) then
+  if not RegisterToolCap(TOOL_GITSTATUS, 'Show git repository status',
+    GitStatusSchema, pcRead, seFilesystem, @ToolGitStatus, GitStatusCap) then
     Result := False;
 
   { GitDiff schema: {ref?: string} }
@@ -629,8 +689,8 @@ begin
   B.EndObject;
   B.EndObject;
   GitDiffSchema := TOwnedJson(B.ToString);
-  if not RegisterTool(TOOL_GITDIFF, 'Show git diff',
-    GitDiffSchema, pcRead, seFilesystem, @ToolGitDiff) then
+  if not RegisterToolCap(TOOL_GITDIFF, 'Show git diff',
+    GitDiffSchema, pcRead, seFilesystem, @ToolGitDiff, GitDiffCap) then
     Result := False;
 
   { WriteFile schema: {path: string, content: string} }
@@ -646,8 +706,8 @@ begin
   B.BeginArray; B.Str('path'); B.Str('content'); B.EndArray;
   B.EndObject;
   WriteFileSchema := TOwnedJson(B.ToString);
-  if not RegisterTool(TOOL_WRITEFILE, 'Write a file to the logical root',
-    WriteFileSchema, pcWrite, seFilesystem, @ToolWriteFile) then
+  if not RegisterToolCap(TOOL_WRITEFILE, 'Write a file to the logical root',
+    WriteFileSchema, pcWrite, seFilesystem, @ToolWriteFile, WriteCap) then
     Result := False;
 
   { Exec schema: {command: string} / {cmd: string} }
@@ -661,8 +721,8 @@ begin
   B.EndObject;
   B.EndObject;
   ExecSchema := TOwnedJson(B.ToString);
-  if not RegisterTool(TOOL_EXEC, 'Execute a shell command (stub)',
-    ExecSchema, pcExec, seProcess, @ToolExec) then
+  if not RegisterToolCap(TOOL_EXEC, 'Execute a shell command (stub)',
+    ExecSchema, pcExec, seProcess, @ToolExec, ExecCap) then
     Result := False;
 end;
 

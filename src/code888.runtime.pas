@@ -338,7 +338,7 @@ begin
 
     SetState(asToolPending);
 
-    { S5: 检测可并行性——所有 tool_calls 都 allows parallel 且无 git 工具 }
+    { S5: 检测可并行性——所有 tool_calls 都声明 Parallel 能力 }
     CanParallel := Length(ToolCalls) > 1;
     if CanParallel then
     begin
@@ -346,14 +346,7 @@ begin
       begin
         if FindToolSpec(ToolCalls[I].Name, Spec) then
         begin
-          if not PermissionClassAllowsParallel(Spec.Class_) then
-          begin
-            CanParallel := False;
-            Break;
-          end;
-          { libgit2 非线程安全：GitStatus/GitDiff 不并行 }
-          if (ToolCalls[I].Name = TOOL_GITSTATUS) or
-             (ToolCalls[I].Name = TOOL_GITDIFF) then
+          if not Spec.Capabilities.Parallel then
           begin
             CanParallel := False;
             Break;

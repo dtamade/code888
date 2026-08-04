@@ -610,17 +610,97 @@ begin
   CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
   CheckEqual(TOOL_READFILE, Spec.Name, 'spec name');
   CheckEqual(Ord(pcRead), Ord(Spec.Class_), 'spec class pcRead');
+  CheckTrue(Spec.Capabilities.Parallel, 'ReadFile parallel');
+  CheckTrue(Spec.Capabilities.IsReadOnly, 'ReadFile readonly');
+  CheckTrue(Spec.Capabilities.Idempotent, 'ReadFile idempotent');
+
+  { 验证 GitStatus spec 有只读并行能力 }
+  CheckTrue(FindToolSpec(TOOL_GITSTATUS, Spec), 'find GitStatus spec');
+  CheckTrue(Spec.Capabilities.Parallel, 'GitStatus parallel');
+  CheckTrue(Spec.Capabilities.IsReadOnly, 'GitStatus readonly');
 
   { 验证 WriteFile spec 有写权限 }
   CheckTrue(FindToolSpec(TOOL_WRITEFILE, Spec), 'find WriteFile spec');
   CheckEqual(Ord(pcWrite), Ord(Spec.Class_), 'spec class pcWrite');
+  CheckFalse(Spec.Capabilities.Parallel, 'WriteFile not parallel');
+  CheckFalse(Spec.Capabilities.IsReadOnly, 'WriteFile not readonly');
 
   { 验证 Exec spec 有执行权限 }
   CheckTrue(FindToolSpec(TOOL_EXEC, Spec), 'find Exec spec');
   CheckEqual(Ord(pcExec), Ord(Spec.Class_), 'spec class pcExec');
+  CheckFalse(Spec.Capabilities.Parallel, 'Exec not parallel');
+  CheckFalse(Spec.Capabilities.IsReadOnly, 'Exec not readonly');
+  CheckTrue(Spec.Capabilities.NeedsConfirm, 'Exec needs confirm');
+  CheckTrue(Spec.Capabilities.Streamable, 'Exec streamable');
 
   { 未注册工具 }
   CheckFalse(FindToolSpec('NoSuchTool', Spec), 'unknown spec not found');
+
+  ClearTools;
+end;
+
+{ ── S8: ToolCapabilities 测试 ──────────────────────────────────────────── }
+
+procedure TestRegisterToolCap;
+var
+  Cap: TToolCapabilities;
+  B: IJsonBuilder;
+  Invoke: TToolInvoke;
+begin
+  ClearTools;
+  B := JsonBuilder(32);
+  B.BeginObject; B.EndObject;
+
+  Cap.Parallel := True;
+  Cap.Idempotent := True;
+  Cap.IsReadOnly := True;
+  Cap.Streamable := False;
+
+  CheckTrue(RegisterToolCap('CapTool', 'with caps', TOwnedJson(B.ToString),
+    pcRead, seNone, @ToolReadFile, Cap), 'register cap ok');
+  Invoke := FindTool('CapTool');
+  CheckTrue(Assigned(Invoke), 'found cap tool');
+  ClearTools;
+end;
+
+procedure TestFindToolCapabilities;
+var
+  Cap: TToolCapabilities;
+  B: IJsonBuilder;
+begin
+  ClearTools;
+  B := JsonBuilder(32);
+  B.BeginObject; B.EndObject;
+
+  Cap.Parallel := True;
+  Cap.Idempotent := True;
+  Cap.NeedsConfirm := False;
+  Cap.Timeout := 15000;
+  Cap.Streamable := True;
+  Cap.IsReadOnly := True;
+
+  RegisterToolCap('StreamReader', 'streaming reader', TOwnedJson(B.ToString),
+    pcRead, seNone, @ToolReadFile, Cap);
+
+  CheckTrue(FindToolCapabilities('StreamReader', Cap), 'found caps');
+  CheckTrue(Cap.Parallel, 'parallel');
+  CheckTrue(Cap.Idempotent, 'idempotent');
+  CheckFalse(Cap.NeedsConfirm, 'needs_confirm');
+  CheckEqual(15000, Cap.Timeout, 'timeout');
+  CheckTrue(Cap.Streamable, 'streamable');
+  CheckTrue(Cap.IsReadOnly, 'is_readonly');
+
+  { 未注册工具 }
+  CheckFalse(FindToolCapabilities('NoSuchTool', Cap), 'unknown caps false');
+
+  { 默认 RegisterTool 的 cap 全 false }
+  B := JsonBuilder(32);
+  B.BeginObject; B.EndObject;
+  RegisterTool('DefaultCap', 'default', TOwnedJson(B.ToString), pcRead, seNone, @ToolReadFile);
+  CheckTrue(FindToolCapabilities('DefaultCap', Cap), 'default found');
+  CheckFalse(Cap.Parallel, 'default parallel false');
+  CheckFalse(Cap.Idempotent, 'default idempotent false');
+  CheckFalse(Cap.IsReadOnly, 'default readonly false');
 
   ClearTools;
 end;
@@ -675,6 +755,10 @@ begin
 
   { RegisterPhase3Tools }
   T.Test('register phase 3 tools', @TestRegisterPhase3Tools);
+
+  { S8: ToolCapabilities }
+  T.Test('register tool cap', @TestRegisterToolCap);
+  T.Test('find tool capabilities', @TestFindToolCapabilities);
 
   if not T.Run then
     Halt(1);

@@ -15,6 +15,7 @@ interface
 uses
   nextpas.core.json,
   nextpas.core.json.builder,
+  nextpas.core.json.types,
   nextpas.core.json.value,
   nextpas.core.text.view;
 
@@ -45,6 +46,17 @@ type
   TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
   { S6: 工具暴露度（对照 codex ToolExposure） }
   TToolExposure = (teDirect, teDeferred, teHidden);
+
+  { S8: 工具能力声明（超越 grok ToolCapabilities） }
+  TToolCapabilities = record
+    Parallel: Boolean;      { 可并行执行 }
+    Idempotent: Boolean;    { 幂等，安全重试 }
+    NeedsConfirm: Boolean;  { 执行前需用户确认 }
+    Timeout: Integer;       { 超时毫秒；0=默认 }
+    Streamable: Boolean;    { 支持进度流式 }
+    IsReadOnly: Boolean;    { 只读，不改变外部状态 }
+  end;
+
   TFinishReason = (
     frStop, frLength, frToolCalls, frContentFilter,
     frError, frCancelled, frUnknown
@@ -78,6 +90,7 @@ type
     Class_: TPermissionClass;
     SideEffect: TSideEffect;
     Exposure: TToolExposure;  { S6: 默认 teDirect }
+    Capabilities: TToolCapabilities;  { S8: 默认 DefaultToolCapabilities }
   end;
 
   TToolSpecArray = array of TToolSpec;
@@ -180,6 +193,11 @@ function MakeToolSpec(const AName, ADescription: string;
 function MakeToolSpecEx(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AExposure: TToolExposure): TToolSpec;
+{ S8: 带 ToolCapabilities 的 MakeToolSpec 重载 }
+function MakeToolSpecCap(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AExposure: TToolExposure;
+  const ACapabilities: TToolCapabilities): TToolSpec;
 
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;
@@ -223,6 +241,12 @@ function TryStrToSideEffect(const S: string; out Se: TSideEffect): Boolean;
 { S6: ToolExposure 编解码 }
 function ToolExposureToStr(E: TToolExposure): string;
 function TryStrToToolExposure(const S: string; out E: TToolExposure): Boolean;
+
+{ S8: ToolCapabilities 编解码（JSON 对象） }
+function ToolCapabilitiesToJSON(const C: TToolCapabilities): string;
+function TryToolCapabilitiesFromJSON(const Json: string;
+  out C: TToolCapabilities): Boolean;
+function DefaultToolCapabilities: TToolCapabilities;
 
 function ErrorStagePrefix(Stage: TErrorStage): string;
 function ErrorHasStagePrefix(const Err: string): Boolean;
@@ -365,6 +389,16 @@ begin
   Result.TokensLimit := 0;
   Result.ToolsUsed := 0;
   Result.ToolsLimit := 0;
+end;
+
+function DefaultToolCapabilities: TToolCapabilities;
+begin
+  Result.Parallel := False;
+  Result.Idempotent := False;
+  Result.NeedsConfirm := False;
+  Result.Timeout := 0;
+  Result.Streamable := False;
+  Result.IsReadOnly := False;
 end;
 
 procedure ClearToolCall(var C: TToolCall);
@@ -595,6 +629,7 @@ begin
   Result.Class_ := AClass;
   Result.SideEffect := ASide;
   Result.Exposure := teDirect;  { S6: 默认直接暴露 }
+  Result.Capabilities := DefaultToolCapabilities;  { S8: 默认能力 }
 end;
 
 function MakeToolSpecEx(const AName, ADescription: string;
@@ -603,6 +638,15 @@ function MakeToolSpecEx(const AName, ADescription: string;
 begin
   Result := MakeToolSpec(AName, ADescription, AInputSchema, AClass, ASide);
   Result.Exposure := AExposure;
+end;
+
+function MakeToolSpecCap(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AExposure: TToolExposure;
+  const ACapabilities: TToolCapabilities): TToolSpec;
+begin
+  Result := MakeToolSpecEx(AName, ADescription, AInputSchema, AClass, ASide, AExposure);
+  Result.Capabilities := ACapabilities;
 end;
 
 { ── 枚举编解码 ───────────────────────────────────────────────────────── }
@@ -883,6 +927,52 @@ begin
     (Pos('[Inferring]', Err) = 1) or
     (Pos('[Authorizing]', Err) = 1) or
     (Pos('[Executing]', Err) = 1);
+end;
+
+{ ── S8: ToolCapabilities 编解码 ────────────────────────────────────────── }
+
+function ToolCapabilitiesToJSON(const C: TToolCapabilities): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('parallel'); B.Bool(C.Parallel);
+  B.Key('idempotent'); B.Bool(C.Idempotent);
+  B.Key('needs_confirm'); B.Bool(C.NeedsConfirm);
+  B.Key('timeout'); B.Int(C.Timeout);
+  B.Key('streamable'); B.Bool(C.Streamable);
+  B.Key('is_read_only'); B.Bool(C.IsReadOnly);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function TryToolCapabilitiesFromJSON(const Json: string;
+  out C: TToolCapabilities): Boolean;
+var
+  Doc: IJsonDocument;
+  V, F: TJsonValue;
+begin
+  C := DefaultToolCapabilities;
+  Doc := JsonParse(Json);
+  if Doc.HasError or not Doc.Root.IsObject then
+    Exit(False);
+  V := Doc.Root;
+
+  F := V.ObjectGet('parallel');
+  if F.IsValid and F.IsBool then C.Parallel := F.AsBool;
+  F := V.ObjectGet('idempotent');
+  if F.IsValid and F.IsBool then C.Idempotent := F.AsBool;
+  F := V.ObjectGet('needs_confirm');
+  if F.IsValid and F.IsBool then C.NeedsConfirm := F.AsBool;
+  F := V.ObjectGet('timeout');
+  if F.IsValid and (F.Kind in [jnkInt]) then C.Timeout := F.AsInt;
+  F := V.ObjectGet('streamable');
+  if F.IsValid and F.IsBool then C.Streamable := F.AsBool;
+  F := V.ObjectGet('is_read_only');
+  if F.IsValid and F.IsBool then C.IsReadOnly := F.AsBool;
+
+  Result := True;
 end;
 
 { ── 校验 ─────────────────────────────────────────────────────────────── }
@@ -1714,6 +1804,7 @@ begin
   B.Key('class'); B.Str(PermissionClassToStr(S.Class_));
   B.Key('side_effect'); B.Str(SideEffectToStr(S.SideEffect));
   B.Key('exposure'); B.Str(ToolExposureToStr(S.Exposure));
+  B.Key('capabilities'); B.RawJson(ToolCapabilitiesToJSON(S.Capabilities));
   B.EndObject;
   Result := B.ToString;
 end;
@@ -2125,6 +2216,20 @@ begin
       S.Exposure) then
     begin
       Err := 'bad exposure';
+      Exit(False);
+    end;
+  end;
+  { S8: capabilities（可选字段，缺失默认 DefaultToolCapabilities） }
+  if Root.ObjectHas('capabilities') then
+    S.Capabilities := DefaultToolCapabilities
+  else
+    S.Capabilities := DefaultToolCapabilities;
+  if Root.ObjectHas('capabilities') then
+  begin
+    if not TryToolCapabilitiesFromJSON(
+      JsonStringify(Root.ObjectGet('capabilities')), S.Capabilities) then
+    begin
+      Err := 'bad capabilities';
       Exit(False);
     end;
   end;

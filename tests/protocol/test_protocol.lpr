@@ -867,6 +867,84 @@ begin
   CheckTrue(D2.Done, 'done');
 end;
 
+{ ── S8: ToolCapabilities 测试 ──────────────────────────────────────────── }
+
+procedure TestToolCapabilitiesDefault;
+var
+  C: TToolCapabilities;
+begin
+  C := DefaultToolCapabilities;
+  CheckFalse(C.Parallel, 'default parallel false');
+  CheckFalse(C.Idempotent, 'default idempotent false');
+  CheckFalse(C.NeedsConfirm, 'default needs_confirm false');
+  CheckEqual(0, C.Timeout, 'default timeout 0');
+  CheckFalse(C.Streamable, 'default streamable false');
+  CheckFalse(C.IsReadOnly, 'default is_readonly false');
+end;
+
+procedure TestToolCapabilitiesCodecRoundTrip;
+var
+  C, C2: TToolCapabilities;
+  Json: string;
+begin
+  C.Parallel := True;
+  C.Idempotent := True;
+  C.NeedsConfirm := False;
+  C.Timeout := 30000;
+  C.Streamable := True;
+  C.IsReadOnly := True;
+  Json := ToolCapabilitiesToJSON(C);
+  CheckTrue(TryToolCapabilitiesFromJSON(Json, C2), 'parse ok');
+  CheckTrue(C2.Parallel, 'parallel');
+  CheckTrue(C2.Idempotent, 'idempotent');
+  CheckFalse(C2.NeedsConfirm, 'needs_confirm');
+  CheckEqual(30000, C2.Timeout, 'timeout');
+  CheckTrue(C2.Streamable, 'streamable');
+  CheckTrue(C2.IsReadOnly, 'is_readonly');
+end;
+
+procedure TestToolCapabilitiesSpecRoundTrip;
+var
+  S, S2: TToolSpec;
+  Json, Err: string;
+  Cap: TToolCapabilities;
+begin
+  Cap.Parallel := True;
+  Cap.Idempotent := False;
+  Cap.NeedsConfirm := False;
+  Cap.Timeout := 0;
+  Cap.Streamable := False;
+  Cap.IsReadOnly := True;
+
+  S := MakeToolSpecCap('Reader', 'read', '{}', pcRead, seFilesystem, teDirect, Cap);
+  CheckTrue(S.Capabilities.Parallel, 'spec parallel');
+  CheckTrue(S.Capabilities.IsReadOnly, 'spec readonly');
+
+  Json := ToolSpecToJSON(S);
+  AssertOk(TryToolSpecFromJSON(Json, S2, Err), Err, 'spec codec');
+  CheckTrue(S2.Capabilities.Parallel, 'rt parallel');
+  CheckTrue(S2.Capabilities.IsReadOnly, 'rt readonly');
+  CheckFalse(S2.Capabilities.Idempotent, 'rt idempotent');
+end;
+
+procedure TestToolCapabilitiesSpecDefaults;
+var
+  S: TToolSpec;
+  Json, Err: string;
+begin
+  { MakeToolSpec 默认 Capabilities 全 false }
+  S := MakeToolSpec('Def', 'default', '{}', pcRead, seNone);
+  CheckFalse(S.Capabilities.Parallel, 'default spec parallel');
+  CheckFalse(S.Capabilities.IsReadOnly, 'default spec readonly');
+  CheckFalse(S.Capabilities.Streamable, 'default spec streamable');
+
+  { JSON 缺失 capabilities 字段 → 默认全 false }
+  Json := '{"name":"NoCap","description":"x","input":{},"class":"pure","side_effect":"none","exposure":"direct"}';
+  AssertOk(TryToolSpecFromJSON(Json, S, Err), Err, 'missing cap');
+  CheckFalse(S.Capabilities.Parallel, 'missing parallel');
+  CheckFalse(S.Capabilities.IsReadOnly, 'missing readonly');
+end;
+
 begin
   T := TTestSuite.Create('code888.protocol');
   T.Test('COMPILE symbols', @TestCompileSymbols);
@@ -909,6 +987,10 @@ begin
   T.Test('FUNC OwnedJson validate', @TestOwnedJsonValidate);
   T.Test('FUNC fold rejects open tool', @TestFoldRejectsOpenTool);
   T.Test('MOCK full turn e2e-equivalent', @TestMockFullTurn);
+  T.Test('S8 cap default', @TestToolCapabilitiesDefault);
+  T.Test('S8 cap codec round-trip', @TestToolCapabilitiesCodecRoundTrip);
+  T.Test('S8 cap spec round-trip', @TestToolCapabilitiesSpecRoundTrip);
+  T.Test('S8 cap spec defaults', @TestToolCapabilitiesSpecDefaults);
   if not T.Run then
     Halt(1);
 end.
