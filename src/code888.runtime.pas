@@ -18,6 +18,7 @@ uses
   code888.provider,
   code888.tools,
   code888.hooks,
+  code888.config,
   code888.workspace.permission;
 
 type
@@ -133,6 +134,8 @@ type
     procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
     { M10 S2: 注入 hooks 注册表（不 owns；nil=关闭全部触发点） }
     procedure SetHookRegistry(AHooks: THookRegistry);
+    { M8/M9: 从 TOML 配置应用编排 setter；缺失键不改（保持 setter 默认） }
+    procedure ApplyConfig(const ACfg: TConfig);
     { S10: 审批存储 + 确认回调 }
     procedure SetApprovalStore(const AStore: TApprovalStore);
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
@@ -452,6 +455,50 @@ begin
   B.Key('error'); B.Str(ARes.Error);
   B.EndObject;
   Result := B.ToString;
+end;
+
+procedure TRuntime.ApplyConfig(const ACfg: TConfig);
+var
+  MaxRounds: Int64;
+  TokBudget, ToolBudget: Int64;
+  CompMax: Int64;
+  RetryMax: Int64;
+  RetryInit, RetryMaxD: Int64;
+  RetrySet: Boolean;
+begin
+  if ACfg = nil then
+    Exit;
+  { agent.max_rounds → SetMaxToolRounds }
+  MaxRounds := ACfg.GetInt('agent.max_rounds', -1);
+  if MaxRounds >= 0 then
+    SetMaxToolRounds(Integer(MaxRounds));
+
+  { agent.token_budget / tool_budget → SetBudgetLimits（0=未配置不改） }
+  TokBudget := ACfg.GetInt('agent.token_budget', 0);
+  ToolBudget := ACfg.GetInt('agent.tool_budget', 0);
+  if (TokBudget > 0) or (ToolBudget > 0) then
+    SetBudgetLimits(TokBudget, ToolBudget);
+
+  { agent.compaction_budget → SetCompactionBudget }
+  CompMax := ACfg.GetInt('agent.compaction_budget', -1);
+  if CompMax >= 0 then
+    SetCompactionBudget(Integer(CompMax));
+
+  { provider.retry_* → SetProviderRetryPolicy（整组存在才应用） }
+  RetryMax := ACfg.GetInt('provider.retry_max', -1);
+  RetryInit := ACfg.GetInt('provider.retry_initial_delay_ms', -1);
+  RetryMaxD := ACfg.GetInt('provider.retry_max_delay_ms', -1);
+  RetrySet := (RetryMax >= 0) or (RetryInit >= 0) or (RetryMaxD >= 0);
+  if RetrySet then
+  begin
+    if RetryMax < 0 then
+      RetryMax := 0;
+    if RetryInit < 0 then
+      RetryInit := 0;
+    if RetryMaxD < 0 then
+      RetryMaxD := 0;
+    SetProviderRetryPolicy(Integer(RetryMax), RetryInit, RetryMaxD);
+  end;
 end;
 
 procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);

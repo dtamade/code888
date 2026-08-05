@@ -25,6 +25,7 @@ uses
   code888.runtime,
   code888.hooks,
   code888.tools,
+  code888.config,
   code888.workspace.permission,
   code888.cli,
   code888.version;
@@ -2532,6 +2533,175 @@ begin
   end;
 end;
 
+{ M8/M9: ApplyConfig——TOML 驱动编排 setter }
+function ExecCount: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to Length(GHookLog) - 1 do
+    if GHookLog[I] = 'exec:hooks_probe' then
+      Inc(Result);
+end;
+
+procedure TestRuntimeApplyConfig;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TRepeatProvider;
+  Cfg: TConfig;
+  Specs: array of TToolSpec;
+  D1: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  CfgPath: string;
+begin
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
+    pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
+
+  { config：max_rounds=1 }
+  CfgPath := PathJoinN(['/tmp/code888-cfg', 'rt.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[agent]' + #10 +
+    'max_rounds = 1' + #10, PermDefault);
+
+  Sess := TSession.Create('m89-cfg');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    SetLength(Specs, 1);
+    Specs[0] := MakeToolSpecCap('hooks_probe', 'probe', TOwnedJson('{}'),
+      pcRead, seNone, teDirect, DefaultToolCapabilities);
+    Rt.SetTools(Specs);
+    Cfg := TConfig.Create(CfgPath);
+    try
+      Rt.ApplyConfig(Cfg);
+    finally
+      Cfg.Free;
+    end;
+
+    { 每轮都返回 hooks_probe tool_use（永远不结束） }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := 'hooks_probe';
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"x":1}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TRepeatProvider.Create(D1);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('probe');
+    { max_rounds=1：仅第 1 轮工具执行；re-infer 后不再执行 }
+    CheckTrue(Length(GHookLog) > 0, 'log: ' + HookLogJoined);
+    CheckEqual(1, ExecCount, 'tool executed once');
+    CheckEqual(2, Prov.CallCount, 'infer + one re-infer');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ 缺省 config：setter 默认保持（默认 10 轮工具上限） }
+procedure TestRuntimeApplyConfigDefaults;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TRepeatProvider;
+  Cfg: TConfig;
+  Specs: array of TToolSpec;
+  D1: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  CfgPath: string;
+begin
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
+    pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
+
+  CfgPath := PathJoinN(['/tmp/code888-cfg', 'rt_empty.toml']);
+  WriteFileText(CfgPath,
+    '[agent]' + #10 +
+    'verbose = true' + #10, PermDefault);
+
+  Sess := TSession.Create('m89-cfg2');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    SetLength(Specs, 1);
+    Specs[0] := MakeToolSpecCap('hooks_probe', 'probe', TOwnedJson('{}'),
+      pcRead, seNone, teDirect, DefaultToolCapabilities);
+    Rt.SetTools(Specs);
+    Cfg := TConfig.Create(CfgPath);
+    try
+      Rt.ApplyConfig(Cfg);
+    finally
+      Cfg.Free;
+    end;
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := 'hooks_probe';
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"x":1}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TRepeatProvider.Create(D1);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('probe');
+    { 默认 max_rounds=10：工具执行 10 轮 }
+    CheckEqual(10, ExecCount, 'default 10 tool rounds');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestRuntimeBudgetTokensExhausted;
 var
   TmpDir: string;
@@ -3045,6 +3215,8 @@ begin
   T.Test('cli -s corrupt exit 2', @TestCliSessionIdCorruptExit2);
   T.Test('cli exit codes D22', @TestCliExits);
   T.Test('cli --config flag (M11)', @TestCliConfigFlag);
+  T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
+  T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
