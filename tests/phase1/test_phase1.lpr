@@ -238,6 +238,36 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['--config', Good, '-r', 'no-such-sess'])), 'coexist resume -> 1');
 end;
 
+{ M9 S3: 无 --config 旗标时自动发现用户级配置 }
+procedure TestCliAutoDiscoverConfig;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  WriteFileText(PathJoinN([Home, 'config.toml']),
+    '[agent]' + #10 +
+    'max_rounds = 1' + #10, PermDefault);
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'auto-discovered good config -> 0');
+
+    { 用户级坏配置 → 3 }
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'key = [unclosed' + #10, PermDefault);
+    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'auto-discovered bad config -> 3');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestCliParse;
 var
   Cmd: TCliCommand;
@@ -3215,6 +3245,7 @@ begin
   T.Test('cli -s corrupt exit 2', @TestCliSessionIdCorruptExit2);
   T.Test('cli exit codes D22', @TestCliExits);
   T.Test('cli --config flag (M11)', @TestCliConfigFlag);
+  T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
 

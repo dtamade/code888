@@ -267,6 +267,33 @@ begin
   end;
 end;
 
+
+{ M9 S3: 自动发现——存在/缺失/顺序/坏文件仍列出 }
+procedure TestDiscoverLayers;
+var
+  A, B: string;
+  Found: TStringArray;
+begin
+  A := PathJoinN(['/tmp/code888-cfg', 'disc_a.toml']);
+  B := PathJoinN(['/tmp/code888-cfg', 'disc_b.toml']);
+  MkdirAll(PathDir(A), PermDirDefault);
+  WriteFileText(A, 'a = 1' + #10, PermDefault);
+  WriteFileText(B, 'b = 2' + #10, PermDefault);
+
+  Found := DiscoverConfigLayers([A, '/tmp/code888-cfg/no-such.toml', B]);
+  CheckEqual(2, Length(Found), 'missing skipped');
+  CheckEqual(A, Found[0], 'order preserved');
+  CheckEqual(B, Found[1], 'later candidate kept');
+
+  Found := DiscoverConfigLayers(['/tmp/code888-cfg/none-1.toml', '/tmp/code888-cfg/none-2.toml']);
+  CheckEqual(0, Length(Found), 'none found');
+
+  { 坏文件仍列出（加载时失败，不在发现层拒绝） }
+  WriteFileText(PathJoinN(['/tmp/code888-cfg', 'disc_bad.toml']), 'k = [unclosed' + #10, PermDefault);
+  Found := DiscoverConfigLayers([PathJoinN(['/tmp/code888-cfg', 'disc_bad.toml'])]);
+  CheckEqual(1, Length(Found), 'bad file still listed');
+end;
+
 begin
   T := TTestSuite.Create('code888.config');
   T.Test('config load + getters (M9 S1)', @TestLoadAndGetters);
@@ -277,6 +304,7 @@ begin
   T.Test('config layers three (M9 S2)', @TestLayersThree);
   T.Test('config layers missing (M9 S2)', @TestLayersMissing);
   T.Test('config layers watch keeps base (M9 S2)', @TestLayersWatchKeepsBase);
+  T.Test('config discover layers (M9 S3)', @TestDiscoverLayers);
 
   if not T.Run then
     Halt(1);

@@ -104,5 +104,6 @@ procedure PrintHelp;
 
 - `--config <path>` 任意位置可解析（重复/缺值 → usage 退出码 1）
 - TOML 加载失败（文件缺失/坏 TOML）→ stderr `error: config: …` + **退出码 3**
-- 成功静默（配置值消费留后续刀；本刀职责=加载校验）
+- 成功静默（配置值消费见 runtime ApplyConfig）
+- **M9 S3**：无 `--config` 时自动发现并加载 用户级 `<Code888Home>/config.toml` + 项目级 `<cwd>/.code888/config.toml`（缺失跳过）；发现层坏 → 同样退出码 3
 - 退出码约定：0=ok · 1=usage/not found · 2=corrupt · **3=config error**

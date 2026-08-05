@@ -27,6 +27,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - CONTRACT 草案 `record + Get: JSONValue?` 精化为 `class + 强类型 Getter`（code888 全仓风格）；通用 JSON 出口为 `ToJson`。
 - 嵌套 key 用点路径：`agent.max_rounds`。
 - **M9 S2**：分层加载 `TConfig.Create(const ALayers: array of string)`（≥1 层；后层覆盖前层，core `MergeFrom`；任一层缺失/坏 → `EConfigError`）；热重载监听最高层，重载后重建全层 merge（底层值保留）。
+- **M9 S3**：自动发现 `DiscoverConfigLayers(candidates)` 纯函数（按序返回存在的文件，缺失静默跳过）；cli 组合 用户级 `<Code888Home>/config.toml` → 项目级 `<cwd>/.code888/config.toml` → 显式 `--config`（最高优先）；无 `--config` 时自动加载发现的层，坏层 → 退出码 3。
 
 ## 4. 不变量
 

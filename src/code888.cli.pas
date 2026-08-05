@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.fs,
+  nextpas.core.path,
   code888.version,
   code888.session,
   code888.protocol,
@@ -228,6 +229,8 @@ var
   CfgArgs: array of string;
   I, J: Integer;
   A: string;
+  UserCfg, ProjCfg: string;
+  Discovered: TCliStringArray;
 begin
   { M11: --config <path> 任意位置提取；重复/缺值 → usage 1 }
   Cfg := nil;
@@ -266,6 +269,26 @@ begin
       CfgArgs[J] := A;
     end;
     Inc(I);
+  end;
+
+  { M9 S3: 无 --config 时自动发现 用户级 + 项目级；显式 --config 仍最高优先 }
+  if Cfg = nil then
+  begin
+    UserCfg := PathJoinN([Code888Home, 'config.toml']);
+    ProjCfg := PathJoinN([GetCwd, '.code888', 'config.toml']);
+    Discovered := DiscoverConfigLayers([UserCfg, ProjCfg]);
+    if Length(Discovered) > 0 then
+    begin
+      try
+        Cfg := TConfig.Create(Discovered);
+      except
+        on E: EConfigError do
+        begin
+          WriteLn(StdErr, 'error: config: ', E.Message);
+          Exit(3);
+        end;
+      end;
+    end;
   end;
 
   ParseRc := ParseCliCommand(CfgArgs, Cmd, Rest, SessMode, SessId);

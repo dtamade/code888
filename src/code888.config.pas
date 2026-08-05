@@ -53,11 +53,32 @@ type
     property Path: string read TopLayer;
   end;
 
+{ M9 S3: 自动发现——按序返回存在的候选文件；缺失静默跳过（纯函数） }
+function DiscoverConfigLayers(const ACandidates: array of string): TStringArray;
+
 implementation
 
 uses
   nextpas.core.fs,
   nextpas.core.path;
+
+function DiscoverConfigLayers(const ACandidates: array of string): TStringArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(ACandidates) do
+  begin
+    if ACandidates[I] = '' then
+      Continue;
+    if not Exists(ACandidates[I]) then
+      Continue;
+    SetLength(Result, N + 1);
+    Result[N] := ACandidates[I];
+    Inc(N);
+  end;
+end;
 
 constructor TConfig.Create(const APath: string);
 begin
