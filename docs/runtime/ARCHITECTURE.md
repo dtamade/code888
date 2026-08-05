@@ -232,6 +232,17 @@ stateDiagram-v2
 - **Failed**：不可恢复错误
 - **PausedWorkspace**：因 Workspace 突变而暂停（可恢复）
 
+## 6.1 Provider 有界重试（M8 S14）
+
+首次推理与工具后 re-infer 共用 `RequestCompletion`：
+
+1. 调 `ChatCompletion` 并 drain
+2. `lecRateLimited` / `lecTransport` 且 `Attempt < maxRetries` → 追加 `session_state` 重试 Event → 按 `RetryAfterMs` 或指数退避（封顶）等待 → 重试
+3. `lecContextOverflow` 等非瞬态错误 → 转 `Failed` + Event + 原样抛出
+4. 等待经 `nextpas.core.thread` 取消令牌；`Cancel` 打断等待并停止（状态 `Cancelled`）
+
+对照：codex `responses_retry.rs`（借：有界重试 + 服务端延迟优先 + 可观测 + context overflow 排除；拒 transport fallback 下放 runtime）；opencode `session/retry.ts`（借：Retry-After 优先 + 指数退避封顶 + context overflow 排除；拒无限调度与产品化 upsell 动作）；grok `xai-grok-sampler/src/retry.rs`（借：显式重试分类 + 429 低预算；拒 15 次默认与 client rebuild）。
+
 ## 7. 不变量
 
 ### 7.1 状态机

@@ -12,6 +12,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.time,
+  nextpas.core.thread,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -48,6 +49,12 @@ type
     FApprovalStore: TApprovalStore;
     FConfirmCallback: TConfirmCallback;
     FBudgetHit: Boolean;
+    { M8 S14: Provider 有界重试策略 }
+    FProviderMaxRetries: Integer;
+    FProviderRetryInitialDelayMs: Int64;
+    FProviderRetryMaxDelayMs: Int64;
+    { M8 S14: 本 turn 取消源——重试退避等待可被 Cancel 打断 }
+    FTurnCancel: ICancellationSource;
     procedure SetState(const NewState: TAgentState);
     procedure RequireBound;
     procedure AppendStateEvent;
@@ -55,6 +62,17 @@ type
     procedure DeductBudget(ATokens, ATools: Int64);
     { M8 S12: 写一条带 reason 的 session_state Failed Event }
     procedure AppendFailEvent(const AReason: string);
+    { M8 S14: 只重试瞬态错误（rate_limited / transport） }
+    function ProviderErrorRetryable(const E: ELLMError): Boolean;
+    { M8 S14: 延迟 = RetryAfterMs（≥0 时）或 initial*2^(attempt-1)，cap max }
+    function ProviderRetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
+    { M8 S14: 写一条带重试元数据的 session_state Inferring Event（JsonBuilder，不拼串） }
+    procedure AppendRetryEvent(const E: ELLMError; AAttempt, AMax: Integer;
+      ADelayMs: Int64);
+    { M8 S14: 统一推理请求：有界重试 + 失败转 Failed；False=取消停止 }
+    function RequestCompletion(const AMessages: array of TMessage;
+      const ATools: array of TToolSpec;
+      out ADeltas: specialize TArray<TStreamDelta>): Boolean;
     function StateName(const S: TAgentState): string;
     function NowTs: string;
   public
@@ -72,6 +90,9 @@ type
     procedure SetMaxToolRounds(AMax: Integer);
     { M8 S11: Turn 预算限额（转发 session；0=无限） }
     procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
+    { M8 S14: Provider 有界重试策略；0=不重试（默认 2 次 / 2s 起 / 30s 顶） }
+    procedure SetProviderRetryPolicy(AMaxRetries: Integer;
+      AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000);
     { S10: 审批存储 + 确认回调 }
     procedure SetApprovalStore(const AStore: TApprovalStore);
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
@@ -92,8 +113,8 @@ implementation
 
 uses
   nextpas.core.json,
-  nextpas.core.json.types,
-  nextpas.core.thread;
+  nextpas.core.json.builder,
+  nextpas.core.json.types;
 
 type
   { S5: 并行工具执行 task 数据 }
@@ -158,10 +179,16 @@ begin
   FMaxToolRounds := 10;
   FApprovalStore := EmptyApprovalStore;
   FConfirmCallback := nil;
+  FProviderMaxRetries := 2;
+  FProviderRetryInitialDelayMs := 2000;
+  FProviderRetryMaxDelayMs := 30000;
+  FTurnCancel := nil;
 end;
 
 destructor TRuntime.Destroy;
 begin
+  if FTurnCancel <> nil then
+    FTurnCancel.Cancel;
   if FOwnsSession and (FSession <> nil) then
     FSession.Free;
   FSession := nil;
@@ -324,11 +351,136 @@ begin
   RunTurnMessage(Msg);
 end;
 
+procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;
+  AInitialDelayMs: Int64; AMaxDelayMs: Int64);
+begin
+  if AMaxRetries < 0 then
+    AMaxRetries := 0;
+  if AInitialDelayMs < 0 then
+    AInitialDelayMs := 0;
+  if AMaxDelayMs < 0 then
+    AMaxDelayMs := 0;
+  if AMaxDelayMs < AInitialDelayMs then
+    AMaxDelayMs := AInitialDelayMs;
+  FProviderMaxRetries := AMaxRetries;
+  FProviderRetryInitialDelayMs := AInitialDelayMs;
+  FProviderRetryMaxDelayMs := AMaxDelayMs;
+end;
+
+function TRuntime.ProviderErrorRetryable(const E: ELLMError): Boolean;
+begin
+  Result := (E.Code = lecRateLimited) or (E.Code = lecTransport);
+end;
+
+function TRuntime.ProviderRetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
+var
+  Delay: Int64;
+  I: Integer;
+begin
+  if E.RetryAfterMs >= 0 then
+    Exit(E.RetryAfterMs);
+  Delay := FProviderRetryInitialDelayMs;
+  for I := 1 to AAttempt - 1 do
+  begin
+    if Delay > FProviderRetryMaxDelayMs div 2 then
+    begin
+      Delay := FProviderRetryMaxDelayMs;
+      Break;
+    end;
+    Delay := Delay * 2;
+    if Delay > FProviderRetryMaxDelayMs then
+      Delay := FProviderRetryMaxDelayMs;
+  end;
+  Result := Delay;
+end;
+
+procedure TRuntime.AppendRetryEvent(const E: ELLMError; AAttempt, AMax: Integer;
+  ADelayMs: Int64);
+var
+  B: IJsonBuilder;
+  Ev: TEvent;
+begin
+  if FSession = nil then
+    Exit;
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('state'); B.Str('Inferring');
+  B.Key('retry_attempt'); B.Int(AAttempt);
+  B.Key('retry_max'); B.Int(AMax);
+  B.Key('error_code'); B.Str(LLMErrorCodeToStr(E.Code));
+  B.Key('delay_ms'); B.Int(ADelayMs);
+  B.Key('reason'); B.Str(E.Message);
+  B.EndObject;
+  Ev := MakeSessionStateEvent(
+    FSession.NextId('ev'),
+    NowTs,
+    'runtime',
+    B.ToString
+  );
+  FSession.AppendEvent(Ev);
+end;
+
+function TRuntime.RequestCompletion(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec;
+  out ADeltas: specialize TArray<TStreamDelta>): Boolean;
+var
+  Comp: ILLMCompletion;
+  Attempt: Integer;
+  E2: ELLMError;
+  DelayMs: Int64;
+begin
+  Attempt := 0;
+  while True do
+  begin
+    try
+      Comp := FProvider.ChatCompletion(AMessages, ATools);
+      ADeltas := DrainCompletion(Comp);
+      Exit(True);
+    except
+      on E: EBudgetExhausted do
+        raise;
+      on E: ELLMError do
+      begin
+        if (not ProviderErrorRetryable(E)) or (Attempt >= FProviderMaxRetries) then
+        begin
+          SetState(asFailed);
+          AppendFailEvent(E.Message);
+          raise;
+        end;
+        E2 := E;
+        AppendRetryEvent(E, Attempt + 1, FProviderMaxRetries,
+          ProviderRetryDelayMs(E, Attempt + 1));
+      end;
+      on E: ECore do
+      begin
+        SetState(asFailed);
+        AppendFailEvent(E.Message);
+        raise;
+      end;
+    end;
+    Inc(Attempt);
+    { M8 S14: 取消优先——已取消则不再调用 provider }
+    if (FTurnCancel <> nil) and FTurnCancel.Token.IsCancelled then
+      Exit(False);
+    { 等待退避（ms → ns，防溢出）；等待中被取消 → 返回 False 停止 }
+    if FTurnCancel <> nil then
+    begin
+      DelayMs := ProviderRetryDelayMs(E2, Attempt);
+      if DelayMs > 0 then
+      begin
+        if DelayMs > High(Int64) div 1000000 then
+          Exit(False);
+        if FTurnCancel.Token.WaitCancellation(DelayMs * 1000000) then
+          Exit(False);
+      end;
+    end;
+  end;
+end;
+
 procedure TRuntime.RunTurnMessage(const UserMessage: TMessage);
 var
   Msgs: array of TMessage;
   Tools: array of TToolSpec;
-  Comp: ILLMCompletion;
   Deltas: specialize TArray<TStreamDelta>;
   Asst: TMessage;
   I: Integer;
@@ -366,6 +518,9 @@ begin
   if FState = asCompleting then
     SetState(asIdle);
 
+  { M8 S14: 每 turn 新建取消源；Cancel 可打断退避等待 }
+  FTurnCancel := CancellationSource;
+
   SetState(asPreparing);
 
   FBudgetHit := False;
@@ -386,20 +541,9 @@ begin
       Tools[High(Tools)] := FTools[I];
     end;
 
-  { M8 S12: provider 异常 → Failed + Event，再抛出 }
-  try
-    Comp := FProvider.ChatCompletion(Msgs, Tools);
-    Deltas := DrainCompletion(Comp);
-  except
-    on E: EBudgetExhausted do
-      raise;
-    on E: ECore do
-    begin
-      SetState(asFailed);
-      AppendFailEvent(E.Message);
-      raise;
-    end;
-  end;
+  { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
+  if not RequestCompletion(Msgs, Tools, Deltas) then
+    Exit;
 
   if FState = asCancelled then
     Exit;
@@ -635,20 +779,9 @@ begin
     for I := 0 to FSession.MessageCount - 1 do
       Msgs[I] := FSession.GetMessage(I);
 
-    { M8 S12: provider 异常 → Failed + Event，再抛出 }
-    try
-      Comp := FProvider.ChatCompletion(Msgs, Tools);
-      Deltas := DrainCompletion(Comp);
-    except
-      on E: EBudgetExhausted do
-        raise;
-      on E: ECore do
-      begin
-        SetState(asFailed);
-        AppendFailEvent(E.Message);
-        raise;
-      end;
-    end;
+    { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
+    if not RequestCompletion(Msgs, Tools, Deltas) then
+      Exit;
 
     if FState = asCancelled then
       Exit;
@@ -702,6 +835,9 @@ begin
     FState := asCancelled;
     Exit;
   end;
+  { M8 S14: 打断进行中的重试退避等待 }
+  if FTurnCancel <> nil then
+    FTurnCancel.Cancel;
   { 不经 SetState，避免无 reason 的重复行；一条带 reason 的 session_state }
   FState := asCancelled;
   Pay := '{"state":"Cancelled","reason":"user_cancel"}';

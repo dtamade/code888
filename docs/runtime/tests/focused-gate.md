@@ -288,6 +288,20 @@
 | D1 显式 FSM / D15 / D16 | TC-INV-001..005, TC-DEP-004 |
 | **D21** BindSession / RunTurnText·Message / 深快照 / Cancel 不删盘 | TC-FUNC-001..010, TC-INV-002/003/006 |
 | **D18** 不直连 http；只经 TLLMProvider | **TC-DEP-003**（禁 core.http） |
+| CONTRACT §6 M8 S14 有界重试 | TC-ERR-005..010（phase1） |
+
+### M8 S14 重试门测（tests/phase1，独立注册）
+
+| 用例 | 断言 |
+|------|------|
+| runtime retry rate limited (S14) | 429 重试 1 次后成功；CallCount=2；end Idle |
+| runtime retry transport (S14) | transport 重试 1 次后成功；CallCount=2；end Idle |
+| runtime retry context overflow no (S14) | context overflow 不重试；CallCount=1；Failed + 抛出 |
+| runtime retry event retry-after (S14) | 事件含 state/attempt/max/error_code/delay_ms=RetryAfter/reason（JsonBuilder 转义） |
+| runtime retry backoff cap event (S14) | 指数退避 + 封顶：attempt1 delay=initial、attempt2 delay=capped |
+| runtime retry cancel during backoff (S14) | 等待中 Cancel → 不再调用 provider；状态 Cancelled（不落 Failed） |
+| runtime retry re-infer (S14) | 工具后 re-infer 走同一重试路径：tool round + 重试 + 成功 = 3 次调用 |
+| runtime retry exhausted (S14) | 1 初始 + maxRetries 次重试后 Failed + Event + 原错误抛出 |
 
 ---
 

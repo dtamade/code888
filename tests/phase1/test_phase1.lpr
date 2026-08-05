@@ -7,6 +7,8 @@ program test_phase1;
 
 uses
   nextpas.core.thread.init,
+  nextpas.core.thread,
+  nextpas.core.sync,
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.path,
@@ -1326,6 +1328,475 @@ begin
   Result := nil;
 end;
 
+{ M8 S14: 脚本化 provider——每步返回 deltas 或抛指定错误（重试测试用） }
+type
+  TScriptedStep = record
+    HasError: Boolean;
+    Code: TLLMErrorCode;
+    RetryMs: Int64;
+    Deltas: TStreamDeltaArray;
+  end;
+
+  TScriptedProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FSteps: array of TScriptedStep;
+    FCallCount: Integer;
+    FIndex: Integer;
+    FSignal: IEvent;
+  public
+    property SignalOnError: IEvent read FSignal write FSignal;
+    procedure AddDeltas(const ADeltas: array of TStreamDelta);
+    procedure AddError(ACode: TLLMErrorCode; ARetryMs: Int64 = -1);
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
+procedure TScriptedProvider.AddDeltas(const ADeltas: array of TStreamDelta);
+var
+  I: Integer;
+begin
+  SetLength(FSteps, Length(FSteps) + 1);
+  FSteps[High(FSteps)].HasError := False;
+  SetLength(FSteps[High(FSteps)].Deltas, Length(ADeltas));
+  for I := 0 to High(ADeltas) do
+    FSteps[High(FSteps)].Deltas[I] := ADeltas[I];
+end;
+
+procedure TScriptedProvider.AddError(ACode: TLLMErrorCode; ARetryMs: Int64);
+begin
+  SetLength(FSteps, Length(FSteps) + 1);
+  FSteps[High(FSteps)].HasError := True;
+  FSteps[High(FSteps)].Code := ACode;
+  FSteps[High(FSteps)].RetryMs := ARetryMs;
+end;
+
+procedure TScriptedProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TScriptedProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TScriptedProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  S: TScriptedStep;
+begin
+  Inc(FCallCount);
+  if FIndex > High(FSteps) then
+    raise ELLMError.CreateEx(lecOther, 'script exhausted');
+  S := FSteps[FIndex];
+  Inc(FIndex);
+  if S.HasError then
+  begin
+    if Assigned(FSignal) then
+      FSignal.SetEvent;
+    raise ELLMError.CreateExRetry(S.Code, 'scripted provider error', S.RetryMs);
+  end;
+  Result := TBufferedCompletion.Create(S.Deltas);
+end;
+
+function TScriptedProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+{ 一次成功推理的 deltas：文本 + message_end }
+function RetryOkDeltas: TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  SetLength(Result, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'retry ok';
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  Result[1] := D;
+end;
+
+procedure TestRuntimeRetryRateLimitedSucceeds;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+begin
+  Sess := TSession.Create('m8-retry-429');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecRateLimited);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    Rt.RunTurnText('ping');
+
+    CheckEqual(2, Prov.CallCount, '429 retried once then ok');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeRetryTransportSucceeds;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+begin
+  Sess := TSession.Create('m8-retry-transport');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecTransport);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    Rt.RunTurnText('ping');
+
+    CheckEqual(2, Prov.CallCount, 'transport retried once then ok');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeRetryContextOverflowFails;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Raised: Boolean;
+begin
+  Sess := TSession.Create('m8-retry-overflow');
+  Rt := TRuntime.Create;
+  Raised := False;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecContextOverflow);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    try
+      Rt.RunTurnText('ping');
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+
+    CheckTrue(Raised, 'context overflow propagates');
+    CheckEqual(1, Prov.CallCount, 'no retry for context overflow');
+    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ 找第一条含指定文本的 session_state Event payload }
+function FindStatePayload(Sess: TSession; const ANeedle: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to Sess.EventCount - 1 do
+    if (Sess.GetEvent(I).Kind = EK_SESSION_STATE) and
+       (Pos(ANeedle, string(Sess.GetEvent(I).Payload)) > 0) then
+    begin
+      Result := string(Sess.GetEvent(I).Payload);
+      Exit;
+    end;
+end;
+
+procedure TestRuntimeRetryRetryAfterEvent;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Pay: string;
+begin
+  Sess := TSession.Create('m8-retry-retryafter');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecRateLimited, 0);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    Rt.RunTurnText('ping');
+
+    CheckEqual(2, Prov.CallCount, 'retried');
+    Pay := FindStatePayload(Sess, 'retry_attempt');
+    CheckTrue(Pay <> '', 'retry event exists');
+    CheckTrue(Pos('"state":"Inferring"', Pay) > 0, 'state Inferring: ' + Pay);
+    CheckTrue(Pos('"retry_attempt":1', Pay) > 0, 'attempt 1: ' + Pay);
+    CheckTrue(Pos('"retry_max":2', Pay) > 0, 'max 2: ' + Pay);
+    CheckTrue(Pos('"error_code":"rate_limited"', Pay) > 0, 'code: ' + Pay);
+    CheckTrue(Pos('"delay_ms":0', Pay) > 0, 'delay 0 from retry-after: ' + Pay);
+    CheckTrue(Pos('"reason":"scripted provider error"', Pay) > 0, 'reason escaped: ' + Pay);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeRetryBackoffCapEvent;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  P1, P2: string;
+  I: Integer;
+begin
+  Sess := TSession.Create('m8-retry-backoff');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecTransport);
+    Prov.AddError(lecTransport);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    { initial=2ms, max=3ms：attempt1=2ms，attempt2=2*2>3 → cap 3ms }
+    Rt.SetProviderRetryPolicy(2, 2, 3);
+
+    Rt.RunTurnText('ping');
+
+    CheckEqual(3, Prov.CallCount, 'two retries then ok');
+    P1 := '';
+    P2 := '';
+    for I := 0 to Sess.EventCount - 1 do
+      if (Sess.GetEvent(I).Kind = EK_SESSION_STATE) and
+         (Pos('retry_attempt', string(Sess.GetEvent(I).Payload)) > 0) then
+      begin
+        if P1 = '' then
+          P1 := string(Sess.GetEvent(I).Payload)
+        else if P2 = '' then
+          P2 := string(Sess.GetEvent(I).Payload);
+      end;
+    CheckTrue(P1 <> '', 'first retry event');
+    CheckTrue(P2 <> '', 'second retry event');
+    CheckTrue(Pos('"retry_attempt":1', P1) > 0, 'attempt 1: ' + P1);
+    CheckTrue(Pos('"delay_ms":2', P1) > 0, 'attempt 1 delay 2ms: ' + P1);
+    CheckTrue(Pos('"retry_attempt":2', P2) > 0, 'attempt 2: ' + P2);
+    CheckTrue(Pos('"delay_ms":3', P2) > 0, 'attempt 2 delay capped 3ms: ' + P2);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ M8 S14: 退避等待期间取消——不再调用 provider、状态 Cancelled }
+type
+  PRetryCancelTask = ^TRetryCancelTask;
+  TRetryCancelTask = record
+    Rt: TRuntime;
+    Prov: TScriptedProvider;
+    Done: IEvent;
+  end;
+
+procedure RetryCancelTaskProc(AData: Pointer);
+var
+  Task: PRetryCancelTask;
+begin
+  Task := PRetryCancelTask(AData);
+  try
+    Task^.Rt.RunTurnText('ping');
+  except
+    on E: ECore do
+      { 取消路径不抛；若抛则 Done 仍置位避免测试挂死 }
+      ;
+  end;
+  Task^.Done.SetEvent;
+end;
+
+procedure TestRuntimeRetryCancelledDuringBackoff;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Sig: IEvent;
+  Task: TRetryCancelTask;
+  Pool: IThreadPool;
+begin
+  Sess := TSession.Create('m8-retry-cancel');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Sig := Event(False);
+    Prov.SignalOnError := Sig;
+    Prov.AddError(lecRateLimited, 60000);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(1, 0, 0);
+
+    Pool := ThreadPool(1);
+    Task.Rt := Rt;
+    Task.Prov := Prov;
+    Task.Done := Event(True);
+    Pool.SubmitDirect(@Task, @RetryCancelTaskProc);
+
+    { 等 provider 首次错误发生（5s 超时兜底） }
+    CheckTrue(Sig.WaitTimeout(5 * Int64(1000000000)), 'error signaled');
+
+    Rt.Cancel;
+
+    { 等 turn 在取消后结束 }
+    CheckTrue(Task.Done.WaitTimeout(5 * Int64(1000000000)), 'turn finished after cancel');
+
+    CheckEqual(1, Prov.CallCount, 'no retry after cancel');
+    CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'state Cancelled');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeRetryReInfer;
+var
+  TmpDir: string;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  D1, D2: TStreamDeltaArray;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  TmpDir := '/tmp/code888-m8-retry-reinf-' + IntToStr(GetTickCount64 mod 1000000);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'retry', PermDefault);
+
+  Sess := TSession.Create('m8-retry-reinfer');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    { 1. 第一轮 tool_use；2. re-infer 时 transport 错误；3. re-infer 成功 }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    D2 := RetryOkDeltas;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddError(lecTransport);
+    Prov.AddDeltas(D2);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    CheckEqual(3, Prov.CallCount, '3 calls: tool round + retry + ok');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+
+    { 工具结果在 msg index 2 }
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckTrue(ToolResults[0].Ok, 'tool result ok: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeRetryExhausted;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Raised: Boolean;
+  FoundFailed: Boolean;
+  I: Integer;
+begin
+  Sess := TSession.Create('m8-retry-exhausted');
+  Rt := TRuntime.Create;
+  Raised := False;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecRateLimited);
+    Prov.AddError(lecRateLimited);
+    Prov.AddError(lecRateLimited);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    { 1 初始 + 2 重试 = 3 次调用后耗尽 }
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    try
+      Rt.RunTurnText('ping');
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+
+    CheckTrue(Raised, 'error propagates after exhaustion');
+    CheckEqual(3, Prov.CallCount, 'initial + 2 retries');
+    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+
+    FoundFailed := False;
+    for I := 0 to Sess.EventCount - 1 do
+      if (Sess.GetEvent(I).Kind = EK_SESSION_STATE) and
+         (Pos('Failed', string(Sess.GetEvent(I).Payload)) > 0) then
+        FoundFailed := True;
+    CheckTrue(FoundFailed, 'session_state Failed event');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestRuntimeBudgetTokensExhausted;
 var
   TmpDir: string;
@@ -1852,6 +2323,14 @@ begin
   T.Test('runtime budget tools (M8 S11)', @TestRuntimeBudgetToolsExhausted);
   T.Test('runtime provider error to failed (M8 S12)', @TestRuntimeProviderErrorToFailed);
   T.Test('runtime step limit (M8 S13)', @TestRuntimeStepLimit);
+  T.Test('runtime retry rate limited (M8 S14)', @TestRuntimeRetryRateLimitedSucceeds);
+  T.Test('runtime retry transport (M8 S14)', @TestRuntimeRetryTransportSucceeds);
+  T.Test('runtime retry context overflow no (M8 S14)', @TestRuntimeRetryContextOverflowFails);
+  T.Test('runtime retry event retry-after (M8 S14)', @TestRuntimeRetryRetryAfterEvent);
+  T.Test('runtime retry backoff cap event (M8 S14)', @TestRuntimeRetryBackoffCapEvent);
+  T.Test('runtime retry cancel during backoff (M8 S14)', @TestRuntimeRetryCancelledDuringBackoff);
+  T.Test('runtime retry re-infer (M8 S14)', @TestRuntimeRetryReInfer);
+  T.Test('runtime retry exhausted (M8 S14)', @TestRuntimeRetryExhausted);
 
   if not T.Run then
     Halt(1);

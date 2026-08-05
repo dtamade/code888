@@ -52,6 +52,13 @@ procedure SetBudgetLimits(tokensLimit, toolsLimit: Int64);
   // 预算耗尽（不足扣减被拒 / 已用尽）→ 停止本轮后续推理与工具执行。
   // 不限=0。
 
+// —— M8 S14：Provider 有界重试——
+procedure SetProviderRetryPolicy(maxRetries: Integer;
+  initialDelayMs: Int64 = 2000; maxDelayMs: Int64 = 30000);
+  // 只重试 lecRateLimited / lecTransport；其余错误直接 Failed+抛出。
+  // 延迟 RetryAfterMs 优先；否则指数退避封顶。等待可被 Cancel 打断。
+  // maxRetries=0 禁用重试。
+
 procedure Cancel;
   // 1) 标记 AgentState=Cancelled（或经合法转移进入）
   // 2) 协作停止 in-flight Provider/Tools
@@ -93,12 +100,18 @@ function GetState: SessionSnapshot;
 
 ## 6. 错误契约
 
-- `ToolResult.error` 必须包含阶段（Inferring / Authorizing / Executing）  
-- `WorkspaceOpFailed` 必须包含恢复建议  
-- 未 `BindSession` 就 `RunTurn*` → 明确失败（不可静默 nil）  
-- Provider/工具不可恢复错误 → `Failed` + Event，可携带恢复建议  
-- **M8 S12**：Provider 异常（`ECore` 子类）→ 状态转 `Failed` + 追加 `session_state(failed)` Event，随后原样抛出  
+- `ToolResult.error` 必须包含阶段（Inferring / Authorizing / Executing）
+- `WorkspaceOpFailed` 必须包含恢复建议
+- 未 `BindSession` 就 `RunTurn*` → 明确失败（不可静默 nil）
+- Provider/工具不可恢复错误 → `Failed` + Event，可携带恢复建议
+- **M8 S12**：Provider 异常（`ECore` 子类）→ 状态转 `Failed` + 追加 `session_state(failed)` Event，随后原样抛出
 - **M8 S13**：`MaxToolRounds` 步数上限耗尽时，剩余 tool_calls 以 `step limit reached` 错误回填，不再 re-infer
+- **M8 S14**：`SetProviderRetryPolicy(maxRetries, initialDelayMs, maxDelayMs)`（默认 2 / 2000 / 30000；0=不重试）
+  - 只重试瞬态错误：`lecRateLimited` / `lecTransport`；`lecContextOverflow`、认证、协议坏帧、取消一律不重试（原样走 Failed + 抛出）
+  - 延迟：`ELLMError.RetryAfterMs ≥ 0` 优先；否则 `initialDelay * 2^(attempt-1)`，上限 `maxDelayMs`
+  - 每次重试追加 `session_state` Event（payload：`state=Inferring, retry_attempt, retry_max, error_code, delay_ms, reason`；经 JsonBuilder 构造，不拼串）
+  - 退避等待经 `nextpas.core.thread` 取消令牌；`Cancel` 立即打断等待、不再调用 Provider、状态 `Cancelled`（不落 Failed）
+  - 首次推理与工具后 re-infer 共用同一重试路径（`RequestCompletion`），不重复错误处理
 
 ## 7. 开发契约
 
