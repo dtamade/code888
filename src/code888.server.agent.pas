@@ -263,6 +263,7 @@ var
   P: TJsonValue;
   IdV, RootV, TextV, Idx: TJsonValue;
   SessId, Root, Text, SessionId: string;
+  Injected, DocIdx: Integer;
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
   I, Ent: Integer;
@@ -431,6 +432,26 @@ begin
       TextV := P.ObjectGet('text');
       if TextV.IsValid and (TextV.Kind = jnkString) then
         Text := TextV.AsStr.ToString;
+      { M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过 }
+      Injected := 0;
+      IdV := P.ObjectGet('files');
+      if IdV.IsValid and (IdV.Kind = jnkArray) then
+      begin
+        for I := 0 to IdV.ArrayLen - 1 do
+        begin
+          Idx := IdV.ArrayGet(I);
+          if not (Idx.IsValid and (Idx.Kind = jnkString)) then
+            Continue;
+          Root := Idx.AsStr.ToString;
+          DocIdx := FindDoc(Root);
+          if DocIdx < 0 then
+            Continue;
+          if Injected > 0 then
+            Text := Text + #13#10;
+          Text := Text + '<file uri="' + Root + '">' + FOpenDocs[DocIdx].Text + '</file>';
+          Inc(Injected);
+        end;
+      end;
       try
         FEntries[Ent].Rt.SetProvider(EnsureProvider);
         FEntries[Ent].Rt.RunTurnText(Text);
@@ -457,6 +478,8 @@ begin
           Break;
         end;
       B.Str(Text);
+      B.Key('injected');
+      B.Int(Injected);
       B.EndObject;
       AResponse := MakeJsonRpcResult(AMsg.IdStr, B.ToString);
       CopyJsonRpcId(AMsg, AResponse);

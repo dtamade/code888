@@ -198,6 +198,58 @@ begin
   SetLength(Result, 0);
 end;
 
+type
+  { 记录 provider：捕获最后一次 ChatCompletion 的全部 user 文本（注入验证） }
+  TRecordingProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FLastUserText: string;
+    FCallCount: Integer;
+  public
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property LastUserText: string read FLastUserText;
+    property CallCount: Integer read FCallCount;
+  end;
+
+procedure TRecordingProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TRecordingProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TRecordingProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  I: Integer;
+  S: string;
+begin
+  Inc(FCallCount);
+  S := '';
+  for I := 0 to High(Messages) do
+    if (Messages[I].Role = mrUser) and (Length(Messages[I].Parts) > 0) then
+      S := S + Messages[I].Parts[0].Text;
+  FLastUserText := S;
+  SetLength(D, 2);
+  D[0] := EmptyStreamDelta;
+  D[0].Kind := sdkTextDelta;
+  D[0].Text := 'ok';
+  D[1] := EmptyStreamDelta;
+  D[1].Kind := sdkMessageEnd;
+  D[1].FinishReason := frStop;
+  Result := TTwoStepCompletion.Create(D);
+end;
+
+function TRecordingProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  SetLength(Result, 0);
+end;
+
 { 请求 → 响应记录 }
 function RunOne(const AJson: string): TJsonRpcDecodeResult;
 begin
@@ -370,6 +422,94 @@ begin
   CheckTrue(Pos('file:///z.pas', D.Msg.Result) > 0, 'baseline document intact');
 end;
 
+procedure TestTurnInjectsOpenDocuments;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"inj-1","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///src.pas","text":"unit Src;"}}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"inj-1","text":"review","files":["file:///src.pas"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while (D.ErrorCode <> -1) and (D.Msg.Kind <> rkResult) do
+    D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(1, Integer(V.AsInt), 'one doc injected');
+  CheckTrue(Pos('unit Src;', Rec.LastUserText) > 0, 'doc content reaches provider');
+  CheckTrue(Pos('file:///src.pas', Rec.LastUserText) > 0, 'doc uri visible in prompt');
+  LocalServer.Free;
+end;
+
+procedure TestTurnSkipsUnopenedDocs;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"inj-2","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"inj-2","text":"hi","files":["file:///ghost.pas"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(0, Integer(V.AsInt), 'unopened doc skipped');
+  LocalServer.Free;
+end;
+
+procedure TestTurnEmptyFilesList;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"inj-3","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"inj-3","text":"hi","files":[]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  CheckTrue(Rec.CallCount >= 1, 'turn ran');
+  LocalServer.Free;
+end;
+
 procedure TestTurnCancelUnknownSession;
 var
   D: TJsonRpcDecodeResult;
@@ -416,7 +556,7 @@ var
   Root, V: TJsonValue;
   SawToolUse, SawToolResult: Boolean;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test', @MemWrite);
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
   TwoStep := TTwoStepToolProvider.Create;
   LocalServer.SetToolsEnabled(True);
   LocalServer.SetProviderOverride(TwoStep);
@@ -457,7 +597,7 @@ var
   LocalServer: TAgentServer;
 begin
   { 事件服务器独立实例（带写端；测试内自建，排除全局串扰）}
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test', @MemWrite);
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
   ResetMemIo(FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"evt-1","root":"/tmp"}}'));
   RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
   { 首帧应为 code888/event 通知（session_start），在 create 响应之前 }
@@ -486,7 +626,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test', @MemWrite);
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
   LocalServer.SetToolsEnabled(True);
   ResetMemIo(
     FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"chat-1","root":"/tmp"}}') +
@@ -541,6 +681,9 @@ begin
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
+  T.Test('turn injects open docs (M12 S8)', @TestTurnInjectsOpenDocuments);
+  T.Test('turn skips unopened docs (M12 S8)', @TestTurnSkipsUnopenedDocs);
+  T.Test('turn empty files list (M12 S8)', @TestTurnEmptyFilesList);
   T.Test('initialize declares text sync (M12 S7)', @TestInitializeDeclaresTextSync);
   T.Test('didOpen registers document (M12 S7)', @TestDidOpenRegistersDocument);
   T.Test('didChange/didClose update+remove (M12 S7)', @TestDidChangeAndDidClose);
