@@ -19,9 +19,8 @@ type HookType = enum {
 }
 
 type HookContext = record
-  event : string
-  data  : JSONValue
-  session : Session
+  event   : Event   // protocol TEvent 完整事件：Kind≡事件名，Payload≡data
+  session : Session // 只读会话引用；可为 nil
 end;
 ```
 
@@ -36,7 +35,7 @@ function DeregisterHook(id: HookId): void
 
 1. 钩子必须在特定阶段前执行（PreToolUse 在执行前）
 2. 任何层改动必须先读此 CONTRACT
-3. 钩子调用不可阻塞主流程
+3. 钩子调用不可阻塞主流程：调度器（Fire）只做纯内存注册表遍历（无 IO/网络/LLM/工具执行/等待）；回调须快速返回，阻塞由回调注册方负责（与 runtime 观察者同一契约模型）
 4. 核心能力若在 nextpas.core 更合适，必须反哺
 
 ## 5. 开发契约

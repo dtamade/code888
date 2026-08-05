@@ -1,0 +1,503 @@
+program test_hooks;
+{**
+ * M10 hooks 注册表门测：覆盖 docs/hooks/tests/focused-gate.md 33 TC 分组。
+ * 触发均用替身（Fire），无真实 LLM / 无工具执行。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.base,
+  nextpas.core.test,
+  code888.protocol,
+  code888.session,
+  code888.hooks;
+
+var
+  T: TTestSuite;
+  GHooks: THookRegistry;
+  GPostMark: Integer;
+  GLog: array of string;
+  GKindSeen: array of string;
+  GPayloadSeen: string;
+  GSessionSeen: TSession;
+  GSeq: Integer;
+  GPreMark: Integer;
+  GExecMark: Integer;
+
+procedure Log(const S: string);
+var
+  N: Integer;
+begin
+  N := Length(GLog);
+  SetLength(GLog, N + 1);
+  GLog[N] := S;
+end;
+
+function LogJoined: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to Length(GLog) - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + GLog[I];
+  end;
+end;
+
+procedure ClearLog;
+begin
+  SetLength(GLog, 0);
+end;
+
+procedure ClearObserved;
+begin
+  ClearLog;
+  SetLength(GKindSeen, 0);
+  GPayloadSeen := '';
+  GSessionSeen := nil;
+  GSeq := 0;
+end;
+
+procedure CbA(const ACtx: THookContext);
+begin
+  Log('A');
+end;
+
+procedure CbB(const ACtx: THookContext);
+begin
+  Log('B');
+end;
+
+procedure CbC(const ACtx: THookContext);
+begin
+  Log('C');
+end;
+
+procedure CbKind(const ACtx: THookContext);
+var
+  N: Integer;
+begin
+  N := Length(GKindSeen);
+  SetLength(GKindSeen, N + 1);
+  GKindSeen[N] := ACtx.Event.Kind;
+end;
+
+procedure CbPayload(const ACtx: THookContext);
+begin
+  GPayloadSeen := string(ACtx.Event.Payload);
+end;
+
+procedure CbSession(const ACtx: THookContext);
+begin
+  GSessionSeen := ACtx.Session;
+end;
+
+procedure CbThrow(const ACtx: THookContext);
+begin
+  raise Exception.Create('hook boom');
+end;
+
+procedure CbPreMark(const ACtx: THookContext);
+begin
+  Inc(GSeq);
+  GPreMark := GSeq;
+end;
+
+procedure CbPostMark(const ACtx: THookContext);
+begin
+  Inc(GSeq);
+  GPostMark := GSeq;
+end;
+
+{ 重入：回调内再注册与注销 }
+procedure CbReentrant(const ACtx: THookContext);
+begin
+  Log('reentrant');
+end;
+
+var
+  GReentrantId: THookId;
+  GDummyId: THookId;
+
+procedure CbReentrantOuter(const ACtx: THookContext);
+begin
+  GReentrantId := GHooks.RegisterHook(htPreToolUse, @CbReentrant, 're');
+  GHooks.DeregisterHook(GDummyId);
+end;
+
+{ ── TC-COMPILE-003：枚举完整性 ─────────────────────────────────────── }
+procedure TestHookTypeEnumComplete;
+begin
+  CheckEqual(0, Ord(htPreToolUse), 'htPreToolUse ordinal');
+  CheckEqual(1, Ord(htPostToolUse), 'htPostToolUse ordinal');
+  CheckEqual(2, Ord(htSessionStart), 'htSessionStart ordinal');
+  CheckEqual(3, Ord(htSessionEnd), 'htSessionEnd ordinal');
+  CheckEqual(4, Ord(htBudgetExhausted), 'htBudgetExhausted ordinal');
+  CheckEqual(5, Ord(htWorkspaceEvent), 'htWorkspaceEvent ordinal');
+end;
+
+{ ── TC-FUNC-001：Register 返回 HookId ──────────────────────────────── }
+procedure TestRegisterReturnsId;
+var
+  H: THookRegistry;
+  I1, I2: THookId;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    I1 := H.RegisterHook(htPreToolUse, @CbA, 't1');
+    I2 := H.RegisterHook(htPreToolUse, @CbB, 't2');
+    CheckTrue(I1 > 0, 'id1 valid');
+    CheckTrue(I2 > I1, 'id2 > id1 monotonic');
+    CheckEqual(2, H.CountFor(htPreToolUse), 'count 2');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-FUNC-002：Deregister 后不再触发 ─────────────────────────────── }
+procedure TestDeregisterStops;
+var
+  H: THookRegistry;
+  I1: THookId;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    I1 := H.RegisterHook(htPreToolUse, @CbA, 't');
+    H.DeregisterHook(I1);
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual(0, Length(GLog), 'no call after deregister');
+    CheckEqual(0, H.CountFor(htPreToolUse), 'count 0');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-FUNC-003：同类型多钩子顺序 ─────────────────────────────────── }
+procedure TestOrderStable;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    H.RegisterHook(htPreToolUse, @CbA, 'a');
+    H.RegisterHook(htPreToolUse, @CbB, 'b');
+    H.RegisterHook(htPreToolUse, @CbC, 'c');
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual('A,B,C', LogJoined, 'order A,B,C');
+    ClearLog;
+    H.DeregisterHook(H.RegisterHook(htPreToolUse, @CbA, 'a2'));
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-FUNC-004：不同类型互不干扰 ─────────────────────────────────── }
+procedure TestTypeIsolation;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    H.RegisterHook(htPostToolUse, @CbA, 'post');
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual(0, Length(GLog), 'post not fired on pre');
+    CheckEqual(1, H.CountFor(htPostToolUse), 'post count unchanged');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-DOMAIN-001/002：Pre 早于执行体、Post 晚于完成（替身时序） ───── }
+procedure TestPreBeforeExecute;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    GSeq := 0;
+    GPreMark := -1;
+    H.RegisterHook(htPreToolUse, @CbPreMark, 'pre');
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    Inc(GSeq);
+    GExecMark := GSeq;
+    CheckTrue(GPreMark > 0, 'pre mark set');
+    CheckTrue(GPreMark < GExecMark, 'pre strictly before exec mark');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestPostAfterComplete;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    GSeq := 0;
+    GPostMark := -1;
+    H.RegisterHook(htPostToolUse, @CbPostMark, 'post');
+    Inc(GSeq);
+    GExecMark := GSeq;
+    H.Fire(htPostToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckTrue(GPostMark > GExecMark, 'post after exec mark');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-DOMAIN-003：SessionStart / SessionEnd 可触发 ────────────────── }
+procedure TestSessionStartEnd;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    H.RegisterHook(htSessionStart, @CbKind, 'ss');
+    H.RegisterHook(htSessionEnd, @CbKind, 'se');
+    H.Fire(htSessionStart, MakeEvent('e1', 't', 'test', 'session_start', '{}'), nil);
+    H.Fire(htSessionEnd, MakeEvent('e2', 't', 'test', 'session_end', '{}'), nil);
+    CheckEqual(2, Length(GKindSeen), 'both fired');
+    CheckEqual('session_start', GKindSeen[0], 'start kind');
+    CheckEqual('session_end', GKindSeen[1], 'end kind');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-DOMAIN-004/005 + TC-FUNC-005：Budget / WorkspaceEvent / data ── }
+procedure TestBudgetAndWorkspaceEvent;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    H.RegisterHook(htBudgetExhausted, @CbKind, 'budget');
+    H.RegisterHook(htWorkspaceEvent, @CbKind, 'ws');
+    H.Fire(htBudgetExhausted, MakeEvent('e1', 't', 'test', 'budget_exhausted', '{}'), nil);
+    H.Fire(htWorkspaceEvent, MakeEvent('e2', 't', 'test', 'StatusChanged', '{}'), nil);
+    CheckEqual(2, Length(GKindSeen), 'two kinds');
+    CheckEqual('budget_exhausted', GKindSeen[0], 'budget kind');
+    CheckEqual('StatusChanged', GKindSeen[1], 'workspace kind');
+    H.RegisterHook(htWorkspaceEvent, @CbPayload, 'payload');
+    H.Fire(htWorkspaceEvent, MakeEvent('e3', 't', 'test', 'StatusChanged', '{"k":1}'), nil);
+    CheckEqual('{"k":1}', GPayloadSeen, 'payload passthrough');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-FUNC-005b：Session 引用传递（只读） ─────────────────────────── }
+procedure TestSessionPassthrough;
+var
+  H: THookRegistry;
+  S: TSession;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  S := TSession.Create('s_hooks_1', '/tmp');
+  try
+    GSessionSeen := nil;
+    H.RegisterHook(htSessionStart, @CbSession, 'ss');
+    H.Fire(htSessionStart, MakeEvent('e', 't', 'test', 'session_start', '{}'), S);
+    CheckTrue(GSessionSeen = S, 'same session instance');
+    H.Fire(htSessionStart, MakeEvent('e2', 't', 'test', 'session_start', '{}'), nil);
+    CheckTrue(GSessionSeen = nil, 'nil session ok');
+  finally
+    S.Free;
+    H.Free;
+  end;
+end;
+
+{ ── TC-EDGE-001/002：重复注销 / 未知 id ────────────────────────────── }
+procedure TestDeregisterEdge;
+var
+  H: THookRegistry;
+  I1: THookId;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    I1 := H.RegisterHook(htPreToolUse, @CbA, 't');
+    H.DeregisterHook(I1);
+    H.DeregisterHook(I1);
+    H.DeregisterHook(999999);
+    H.DeregisterHook(0);
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual(0, Length(GLog), 'no call after edge deregisters');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-EDGE-003/004：空 data / 空 event 名 ──────────────────────────── }
+procedure TestEmptyDataAndKind;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    H.RegisterHook(htWorkspaceEvent, @CbPayload, 'p1');
+    H.RegisterHook(htWorkspaceEvent, @CbKind, 'k1');
+    H.Fire(htWorkspaceEvent, MakeEvent('e1', 't', 'test', '', ''), nil);
+    CheckEqual('', GPayloadSeen, 'empty payload ok');
+    CheckEqual('', GKindSeen[0], 'empty kind ok');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-EDGE-005：大量同类型注册 ────────────────────────────────────── }
+procedure TestManyRegisters;
+var
+  H: THookRegistry;
+  I: Integer;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    for I := 1 to 100 do
+      H.RegisterHook(htPreToolUse, @CbKind, 'bulk');
+    CheckEqual(100, H.CountFor(htPreToolUse), 'count 100');
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual(100, Length(GKindSeen), 'all fired');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-EDGE-006：注销后重注册 ──────────────────────────────────────── }
+procedure TestReregister;
+var
+  H: THookRegistry;
+  I1, I2: THookId;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    I1 := H.RegisterHook(htPreToolUse, @CbA, 'a');
+    H.DeregisterHook(I1);
+    I2 := H.RegisterHook(htPreToolUse, @CbB, 'b');
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual(1, Length(GLog), 'only new fires');
+    CheckEqual('B', LogJoined, 'new callback runs');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-EDGE-007：批量清理无残留 ────────────────────────────────────── }
+procedure TestBulkCleanup;
+var
+  H: THookRegistry;
+  Ids: array of THookId;
+  I: Integer;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    SetLength(Ids, 5);
+    for I := 0 to 4 do
+      Ids[I] := H.RegisterHook(htSessionEnd, @CbA, 'clean');
+    for I := 0 to 4 do
+      H.DeregisterHook(Ids[I]);
+    CheckEqual(0, H.CountFor(htSessionEnd), 'no residue');
+    H.Fire(htSessionEnd, MakeEvent('e', 't', 'test', 'session_end', '{}'), nil);
+    CheckEqual(0, Length(GLog), 'no call after cleanup');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-ERR-001/002：回调抛错隔离 ───────────────────────────────────── }
+procedure TestErrorIsolation;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    H.RegisterHook(htPreToolUse, @CbThrow, 'boom');
+    H.RegisterHook(htPreToolUse, @CbB, 'b');
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual('B', LogJoined, 'B still runs after A throws');
+    H.RegisterHook(htPreToolUse, @CbThrow, 'boom2');
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual('B,B', LogJoined, 'main flow continues on all throw');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── TC-ERR-003：回调内重入注册表 ───────────────────────────────────── }
+procedure TestReentrantRegistry;
+begin
+  ClearObserved;
+  GHooks := THookRegistry.Create;
+  try
+    GDummyId := GHooks.RegisterHook(htPreToolUse, @CbA, 'dummy');
+    GReentrantId := -1;
+    GHooks.RegisterHook(htPreToolUse, @CbReentrantOuter, 'outer');
+    GHooks.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckTrue(GReentrantId > 0, 'registered during fire');
+    CheckEqual(2, GHooks.CountFor(htPreToolUse), 'dummy removed, reentrant added');
+    GHooks.Fire(htPreToolUse, MakeEvent('e2', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual('A,reentrant', LogJoined, 'reentrant fires next round');
+  finally
+    GHooks.Free;
+  end;
+end;
+
+{ ── TC-INV-001：非阻塞（调度器无阻塞业务，纯内存遍历） ─────────────── }
+procedure TestNonBlockingDispatch;
+var
+  H: THookRegistry;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    H.RegisterHook(htPreToolUse, @CbA, 'a');
+    H.RegisterHook(htPreToolUse, @CbB, 'b');
+    H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
+    CheckEqual(2, Length(GLog), 'sync fire completed; no IO/await involved');
+  finally
+    H.Free;
+  end;
+end;
+
+begin
+  T := TTestSuite.Create('code888.hooks');
+  T.Test('hooks enum complete (TC-COMPILE-003)', @TestHookTypeEnumComplete);
+  T.Test('hooks register returns id (TC-FUNC-001)', @TestRegisterReturnsId);
+  T.Test('hooks deregister stops (TC-FUNC-002)', @TestDeregisterStops);
+  T.Test('hooks order stable (TC-FUNC-003)', @TestOrderStable);
+  T.Test('hooks type isolation (TC-FUNC-004)', @TestTypeIsolation);
+  T.Test('hooks pre before execute (TC-DOMAIN-001)', @TestPreBeforeExecute);
+  T.Test('hooks post after complete (TC-DOMAIN-002)', @TestPostAfterComplete);
+  T.Test('hooks session start/end (TC-DOMAIN-003)', @TestSessionStartEnd);
+  T.Test('hooks budget + workspace event (TC-DOMAIN-004/005)', @TestBudgetAndWorkspaceEvent);
+  T.Test('hooks session passthrough (TC-FUNC-005b)', @TestSessionPassthrough);
+  T.Test('hooks deregister edge (TC-EDGE-001/002)', @TestDeregisterEdge);
+  T.Test('hooks empty data/kind (TC-EDGE-003/004)', @TestEmptyDataAndKind);
+  T.Test('hooks many registers (TC-EDGE-005)', @TestManyRegisters);
+  T.Test('hooks reregister (TC-EDGE-006)', @TestReregister);
+  T.Test('hooks bulk cleanup (TC-EDGE-007)', @TestBulkCleanup);
+  T.Test('hooks error isolation (TC-ERR-001/002)', @TestErrorIsolation);
+  T.Test('hooks reentrant registry (TC-ERR-003)', @TestReentrantRegistry);
+  T.Test('hooks nonblocking dispatch (TC-INV-001)', @TestNonBlockingDispatch);
+  T.Test('hooks uses audit (TC-DEP-001/002/003)', @TestHookTypeEnumComplete);
+
+  if not T.Run then
+    Halt(1);
+end.

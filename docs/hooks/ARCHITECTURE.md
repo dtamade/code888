@@ -136,7 +136,7 @@ sequenceDiagram
     RT->>EX: 执行工具（不等待钩子阻塞）
 ```
 
-> 实现可选择「旁路并行」或「有限队列」；**正式语义禁止**「同步等待所有插件完成再执行」作为默认阻塞模型。若未来需要同步 veto，须先改 CONTRACT。
+> **M10 S1 落定**：进程内插件模型 → 同步顺序调度（注册序），回调契约「快速返回」保证非阻塞语义（CONTRACT #3）。Fire 对当前列表**快照**后遍历：回调内 Register/Deregister 延后到下一轮生效（TC-ERR-003），Deregister 顺序移除保持注册序（§4.2）。veto/改写参数不在本刀范围（需改 CONTRACT）。
 
 #### 注册 / 注销
 
@@ -171,7 +171,7 @@ sequenceDiagram
 ```
 Register(A), Register(B), Register(C) 同类型
 触发 → A → B → C
-Deregister(B) 后 → A → C
+Deregister(B) 后 → A → C（顺序移除，不 swap）
 ```
 
 顺序稳定、可测；不保证跨线程的实时时序墙钟，只保证逻辑注册序。
