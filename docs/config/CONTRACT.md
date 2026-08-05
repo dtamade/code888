@@ -6,32 +6,35 @@
 
 管理 TOML 配置加载、热重载、模块级配置隔离。
 
-## 2. 公开类型
+## 2. 公开类型（M9 S1 落地）
 
 ```pascal
-type Config = record
-  toml   : TomlValue
-  watch  : boolean
-  onChange : ConfigCallback
+type TConfig = class
+  constructor Create(const Path: string);   // TOML；失败抛 EConfigError
+  function GetStr(const Key: string; const Default: string = ''): string;
+  function GetInt(const Key: string; Default: Int64 = 0): Int64;
+  function GetBool(const Key: string; Default: Boolean = False): Boolean;
+  function GetStrArray(const Key: string): TStringArray;
+  function ToJson: string;
+  procedure Watch(const OnChange: TConfigChangeEvent);  // 热重载回调
+  function CheckReload: Boolean;                        // 手动轮询一次
+  property Path: string;
 end;
 
-type ConfigCallback = (newConfig: Config) -> void
+type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 ```
 
-## 3. 核心函数契约
-
-```pascal
-function LoadConfig(path: string): Config
-function Get(key: string): JSONValue?
-function Watch(): void
-```
+- CONTRACT 草案 `record + Get: JSONValue?` 精化为 `class + 强类型 Getter`（code888 全仓风格）；通用 JSON 出口为 `ToJson`。
+- 嵌套 key 用点路径：`agent.max_rounds`。
 
 ## 4. 不变量
 
-1. 配置必须从 TOML 解析
-2. 热重载必须触发 ConfigCallback
+1. 配置必须从 TOML 解析（core `cfToml`）
+2. 热重载必须触发 ConfigCallback（成功重载才触发；坏 TOML 保持旧配置不回调）
+3. 缺失 key 返回缺省值，不抛错
+4. 文件缺失/坏 TOML 加载 → `EConfigError`
 3. 任何层改动必须先读此 CONTRACT
-4. 配置加载不可阻塞 Agent
+5. 配置加载不可阻塞 Agent
 
 ## 5. 开发契约
 

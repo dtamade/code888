@@ -100,7 +100,12 @@ test-hooks: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_hooks $(TEST_DIR)/test_hooks.lpr
 	$(BIN_DIR)/test_hooks
 
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-phase1
+# M9 config 门测
+test-config: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_config $(TEST_DIR)/../config/test_config.lpr
+	$(BIN_DIR)/test_config
+
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-phase1
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000
