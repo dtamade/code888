@@ -183,7 +183,7 @@ Deregister(B) 后 → A → C（顺序移除，不 swap）
 | `runtime` | ← 触发 | Pre/Post/Session/Budget 等 | **M10 S2 已接线**：BindSession→session_start、Destroy→session_end、DeductBudget 捕获→budget_exhausted、工具执行前后→tool_use/tool_result（`SetHookRegistry` 注入，nil=关闭） |
 | `tools` | ← 触发 | PreToolUse / PostToolUse | 执行前后（当前触发点在 runtime 工具闭环，工具本体不感知 hooks） |
 | `session` | 间接 | `HookContext.session`、Budget | 只读会话；预算事件 |
-| `workspace` | 间接 | WorkspaceEvent → Event | 不直接 git |
+| `workspace` | ← 触发 | WorkspaceEvent → Event | **M10 S3 已接线**：`Emit` 单点触发（kind=事件名，payload=序列化事件）；不直接 git |
 | `protocol` | → 使用 | `Event` | 必须通过 protocol 传递 |
 | `config` | ← 可读 | hooks 开关等 | 不实现调度 |
 | `provider` | 无直接 | — | 不在 hooks 内调 LLM |

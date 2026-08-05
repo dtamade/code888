@@ -7,10 +7,40 @@ uses
   nextpas.core.exception,
   nextpas.core.test,
   code888.protocol,
+  code888.hooks,
   code888.workspace;
 
 var
   T: TTestSuite;
+  GHookKinds: array of string;
+  GHookPayloads: array of string;
+
+procedure WsHookClear;
+begin
+  SetLength(GHookKinds, 0);
+  SetLength(GHookPayloads, 0);
+end;
+
+procedure WsHookCb(const ACtx: THookContext);
+var
+  N: Integer;
+begin
+  N := Length(GHookKinds);
+  SetLength(GHookKinds, N + 1);
+  GHookKinds[N] := ACtx.Event.Kind;
+  SetLength(GHookPayloads, N + 1);
+  GHookPayloads[N] := string(ACtx.Event.Payload);
+end;
+
+function WsHookHasKind(const K: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to Length(GHookKinds) - 1 do
+    if GHookKinds[I] = K then
+      Exit(True);
+end;
 
 function LowerAscii(const S: string): string;
 var
@@ -994,6 +1024,53 @@ end;
 
 { ── 完整生命周期 ──────────────────────────────────────────────────────── }
 
+{ M10 S3: WorkspaceEvent 经 Emit 触发 hooks }
+procedure TestHooksWorkspaceEvent;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  H: THookRegistry;
+  Ok: Boolean;
+begin
+  WsHookClear;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  H := THookRegistry.Create;
+  try
+    WS.SetHookRegistry(H);
+    H.RegisterHook(htWorkspaceEvent, @WsHookCb, 'ws');
+
+    GAttachResult := True;
+    Ok := WS.Dispatch(MakeAttachCommand('/repo'));
+    CheckTrue(Ok, 'attach ok');
+    CheckTrue(WsHookHasKind('attached'), 'attached fired');
+    CheckTrue(Pos('/repo', GHookPayloads[Length(GHookPayloads) - 1]) > 0,
+      'payload has root');
+
+    Ok := WS.Dispatch(MakeTrustCommand);
+    CheckTrue(Ok, 'trust ok');
+    CheckTrue(WsHookHasKind('trust_changed'), 'trust_changed fired');
+    Ok := WS.Dispatch(MakeTrustCommand);
+    CheckTrue(Ok, 'trust ok');
+    CheckTrue(WsHookHasKind('trust_changed'), 'trust_changed fired');
+    WS.Free;
+
+    { 未注入注册表（默认 nil）：不触发 }
+    WsHookClear;
+    WS := TWorkspace.Create(LC, @MockAttach);
+    try
+      GAttachResult := True;
+      Ok := WS.Dispatch(MakeAttachCommand('/repo2'));
+      CheckTrue(Ok, 'attach ok 2');
+      CheckEqual(0, Length(GHookKinds), 'no fire without registry');
+    finally
+      WS.Free;
+    end;
+  finally
+    H.Free;
+  end;
+end;
+
 procedure TestFullLifecycle;
 var
   WS: TWorkspace;
@@ -1170,6 +1247,7 @@ begin
   T.Test('event serialize/deserialize (S8)', @TestEventSerializeDeserialize);
   T.Test('event serialize op_failed (S8)', @TestEventSerializeOpFailed);
 
+  T.Test('hooks workspace event (M10 S3)', @TestHooksWorkspaceEvent);
   T.Test('full lifecycle', @TestFullLifecycle);
 
   T.Test('dispatch state rollback on raise (S37)', @TestDispatchStateRollback);

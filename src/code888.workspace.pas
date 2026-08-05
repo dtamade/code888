@@ -22,7 +22,9 @@ uses
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.path,
-  code888.protocol;
+  nextpas.core.time,
+  code888.protocol,
+  code888.hooks;
 
 type
   { ── 状态机（ARCHITECTURE §6；父投影 worktree 的 WorktreeState） ──────── }
@@ -218,6 +220,9 @@ type
     FAttachFunc: TAttachFunc;
     FEvents: TWorkspaceEventArray;
     FEventRead: Integer;
+    { M10 S3: hooks 注册表；nil=不触发（默认） }
+    FHookRegistry: THookRegistry;
+    FHookSeq: Integer;
     procedure Emit(const AEvent: TWorkspaceEvent);
     procedure Fail(const AOp, AError, ARecovery: string); overload;
     procedure Fail(const AFailed: TWorktreeOpFailed); overload;
@@ -230,6 +235,8 @@ type
       IO 失败 -> OpFailed + return False。
       成功 -> return True。 }
     function Dispatch(const ACmd: TWorkspaceCommand): Boolean; reintroduce;
+    { M10 S3: 注入 hooks 注册表（不 owns；nil=关闭全部事件触发） }
+    procedure SetHookRegistry(AHooks: THookRegistry);
     function Snapshot: TWorkspaceSnapshot;
     function EventCount: Integer;
     function PopEvent(out AEvent: TWorkspaceEvent): Boolean;
@@ -838,6 +845,13 @@ begin
   FAttachFunc := AAttachFunc;
   SetLength(FEvents, 0);
   FEventRead := 0;
+  FHookRegistry := nil;
+  FHookSeq := 0;
+end;
+
+procedure TWorkspace.SetHookRegistry(AHooks: THookRegistry);
+begin
+  FHookRegistry := AHooks;
 end;
 
 procedure TWorkspace.Emit(const AEvent: TWorkspaceEvent);
@@ -847,6 +861,19 @@ begin
   N := Length(FEvents);
   SetLength(FEvents, N + 1);
   FEvents[N] := AEvent;
+
+  { M10 S3: 全部 workspace 事件经 Emit 单点触发 hooks（kind=事件名，payload=序列化事件） }
+  if FHookRegistry <> nil then
+  begin
+    Inc(FHookSeq);
+    FHookRegistry.Fire(htWorkspaceEvent,
+      MakeEvent('w' + IntToStr(FHookSeq),
+        FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow),
+        'workspace',
+        WorkspaceEventKindToStr(AEvent.Kind),
+        SerializeEvent(AEvent)),
+      nil);
+  end;
 end;
 
 { TWorktreeOpFailed }
@@ -1195,6 +1222,8 @@ procedure TWorkspace.ClearEvents;
 begin
   SetLength(FEvents, 0);
   FEventRead := 0;
+  FHookRegistry := nil;
+  FHookSeq := 0;
 end;
 
 end.

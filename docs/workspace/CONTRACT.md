@@ -88,3 +88,7 @@ core.git 阻塞：worktree lifecycle 实际 IO（create/remove/apply）需 core.
 ---
 
 本文件作为 workspace 域稳定契约。后续所有模块契约都必须与此对齐。
+## hooks 接线（M10 S3）
+
+- `SetHookRegistry(hooks)`：注入 hooks 注册表（不 owns；nil=关闭，默认零行为变化）
+- `Emit` 是全部 workspace 事件的唯一入口；触发 `htWorkspaceEvent`，kind = 事件名（`attached`/`trust_changed`/`status_changed`/…），payload = 序列化事件；Session=nil（workspace 无会话引用）
