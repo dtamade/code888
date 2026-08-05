@@ -313,6 +313,44 @@ begin
   CheckTrue(V.AsInt >= 4, 'messages accumulate over turns');
 end;
 
+procedure TestTurnCancelUnknownSession;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/turn/cancel","params":{"sessionId":"nope"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'cancel unknown session errors');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'cancel unknown session code');
+end;
+
+procedure TestTurnCancelSetsState;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-cancel","root":"/tmp"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/cancel","params":{"sessionId":"srv-cancel"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'cancel ok');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/state/get","params":{"sessionId":"srv-cancel"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'state ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('state');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'state field present');
+  CheckEqual('Cancelled', V.AsStr.ToString, 'state is Cancelled');
+end;
+
+procedure TestTurnCancelIdempotent;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-cx2","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/cancel","params":{"sessionId":"srv-cx2"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first cancel ok');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/turn/cancel","params":{"sessionId":"srv-cx2"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'second cancel ok (idempotent)');
+end;
+
 procedure TestToolEventsPushed;
 var
   LocalServer: TAgentServer;
@@ -448,6 +486,9 @@ begin
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
+  T.Test('turn/cancel unknown session (M12 S6)', @TestTurnCancelUnknownSession);
+  T.Test('turn/cancel sets state (M12 S6)', @TestTurnCancelSetsState);
+  T.Test('turn/cancel idempotent (M12 S6)', @TestTurnCancelIdempotent);
   T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
   if not T.Run then

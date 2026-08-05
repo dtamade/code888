@@ -264,7 +264,8 @@ begin
     Exit;
   end;
 
-  if (AMsg.Method = 'code888/turn/run') or (AMsg.Method = 'code888/state/get') then
+  if (AMsg.Method = 'code888/turn/run') or (AMsg.Method = 'code888/turn/cancel') or
+     (AMsg.Method = 'code888/state/get') then
   begin
     SessId := '';
     IdV := P.ObjectGet('sessionId');
@@ -285,6 +286,17 @@ begin
         'unknown session: ' + SessId, '');
       CopyJsonRpcId(AMsg, AResponse);
       AHasResponse := True;
+      Exit;
+    end;
+
+    if AMsg.Method = 'code888/turn/cancel' then
+    begin
+      { M12 S6: 幂等取消——标记 + 写 session_state 事件（M8 S14 语义） }
+      FEntries[Ent].Rt.Cancel;
+      AResponse := MakeJsonRpcResult(AMsg.IdStr, 'null');
+      CopyJsonRpcId(AMsg, AResponse);
+      AHasResponse := True;
+      GAgentNotifier := PrevNotifier;
       Exit;
     end;
 
@@ -337,6 +349,8 @@ begin
     B.Int(Snapshot.MessageCount);
     B.Key('events');
     B.Int(Snapshot.EventCount);
+    B.Key('state');
+    B.Str(Snapshot.State);
     B.EndObject;
     AResponse := MakeJsonRpcResult(AMsg.IdStr, B.ToString);
     CopyJsonRpcId(AMsg, AResponse);

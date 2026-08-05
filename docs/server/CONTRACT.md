@@ -11,12 +11,13 @@
 
 ## 1.5 实现状态
 
+- **S6 DONE（2026-08-05）**：`code888/turn/cancel` + state 字段 — 共享校验区并入 cancel（缺/未知 sessionId → -32602）；`Rt.Cancel`（M8 S14：写 session_state 事件 + asCancelled）→ 响应 null，幂等；`state/get` 增补 `state` 字段（Snapshot.State，VSCode/D24 回显）；单线程模型下取消 = 标记+事件（并发打断 runtime 已支持，server 层不引入线程）；mutation（去 cancel 调用 → state 门测红）；门测 +3 → **15** 绿；全量 **468**。
 - **S5 DONE（2026-08-05）**：工具装配 + 工具事件 — `SetToolsEnabled`（默认关；开 → `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `DefaultPermissionContext`）+ `SetProviderOverride`（测试注入；nil=fake 兜底）+ 默认审批回调 `DefaultServerConfirm`（只读自动放行，非交互 server 语义；S10 后非 Trusted 的 read 需确认）。tool_use/tool_result 经 S4 hooks 自动推送（零新代码）。mutation（禁用装配 → 门测红）；门测 +2 → **12** 绿；全量 **465**。e2e 边界：cli 无 provider 注入点，事件链路由 test_agent 全帧验证。
 - **S4 DONE（2026-08-05）**：事件推送 — `TAgentServer` 构造加 `AWriteFn`（nil=不推送）+ `EmitEvent(sessionId, kind, payload)`；每 entry 一个 `THookRegistry`（6 类型全注册），回调经全局 `GAgentNotifier`（Handle 入口接管/退出恢复 = 处理中实例即通知器，多实例不串扰）；`session_start` 于 create 的 BindSession 同步触发，通知帧先于响应（同写顺序）；`session_end` 随服务器退出推送；cli `--stdio` 传 `@CliStdoutWrite`。mutation（禁用写 → 门测红）；门测 +2 → **10** 绿；端到端 session_start→create→session_end 三帧。
 - **S3 DONE（2026-08-05）**：`code888.server.agent` session 池 + 方法翻译 — `TAgentServer`（每 session 独立 TRuntime，隔离优先；`CreateOrGet` 对齐 D23 -s 有则载无则建）；`code888/session/create`（缺 id 自动 `srv-<tick>`）· `code888/turn/run`（缺/未知 sessionId → -32602；`ERuntimeError` → -32603；响应 `{assistant}`）· `code888/state/get`（messages/events 计数）；transport handler 加 `AUserData` 透传（Pascal 无闭包）；cli `--stdio` 用 AgentServer（LspMinHandler 退役，initialize/shutdown/exit 内建）。mutation（去未知 session 检查 → 红）；门测 **8** 绿；端到端一连接 create→turn→state 全通。
 - **S2 DONE（2026-08-05）**：`code888.server.transport` stdio 传输 + 消息循环 — `TJsonRpcIo`（ReadFn/WriteFn 注入，产品 `platform_console_*`）+ `RunJsonRpcLoop`（零 LSP 语义：decode 失败回 -32700、handler 无响应 request 兜底 -32601、坏帧/EOF/AStop 终止；跨帧缓冲不丢多帧输入）；cli `server lsp --stdio` 真接线（最小 handler：initialize→空 capabilities、shutdown→null+停、exit 通知→停），无传输旗标 → 退出码 1；daemon/socket 留后续。mutation 双点验证；门测 `tests/server/test_transport.lpr` **7** 绿。
 - **S1 DONE（2026-08-05）**：`code888.server.rpc` JSON-RPC 2.0 消息层 — 编解码（request/notification/result/error；id string/int；params/result/data 原始 JSON 承载）+ LSP Content-Length 帧（增量 buffer feed、多余头忽略、非数字/缺失/超长 → fatal、8 MiB 防御）；严格校验拒绝 → -32600（缺 jsonrpc、非对象、error 缺 code/message、result+error 并存、非法 id 类型）；无 id method 消息按规范判为 notification。
-- **未实现**：daemon/socket 传输、`code888/turn/cancel`、LSP textDocument/*（S6+）。
+- **未实现**：daemon/socket 传输、LSP textDocument/*（S7+）。
 
 ## 2. 公开类型
 
