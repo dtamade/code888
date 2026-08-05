@@ -1,11 +1,11 @@
 # cli CONTRACT.md
 
-> code888/cli — CLI 入口契约（Phase 0）  
+> code888/cli — CLI 入口契约（Phase 0）
 > 决策 **D18 / D19 / D21 / D22 / D23**；只解析与分发，无业务逻辑。
 
 ## 1. 模块职责
 
-将 `argv` 解析为 `CliCommand`（及参数），分发到 runtime / server 或直接输出（version/help）。  
+将 `argv` 解析为 `CliCommand`（及参数），分发到 runtime / server 或直接输出（version/help）。
 **禁止**：直接 git、业务 fs、持有 Session 写消息轨、直连 HTTP/LLM。
 
 ## 2. 公开类型
@@ -34,7 +34,7 @@ procedure PrintHelp;
 |------|----------------|
 | `code888 version` | **必达**：打印版本，退出 0 |
 | `code888 --help` / 无参 | **必达**：帮助文本，退出 0（或无参打印帮助，与实现一致但须文档化） |
-| `code888 analyze …` | **可解析**；执行体可为桩 → 退出 **2**，stderr 说明未实现（禁止假装成功） |
+| `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → 打印末条 assistant 文本 → **0**；`ERuntimeError` → **1**；session corrupt → **2** |
 | `code888 server lsp …` | **可解析**（含 `--stdio` 透传意图）；执行体可为桩 → 退出 **2**，除非已接 server |
 | 未知子命令 | 退出 **1** |
 | 会话旗标 `-c/-r/-s` | **可解析**（D23）；无持久化实现时与 analyze 一样可桩退出 2，但**不得**解析失败装成功 |
@@ -61,28 +61,29 @@ procedure PrintHelp;
 
 互斥与优先级（冻结）：
 
-1. **禁止**同时给出超过一种「会话选择」主模式：`-c` / `-r` / `-s` 两两组合 → 用法错误，退出 **1**。  
-2. 均未给出：对需要会话的子命令 → **新建**随机（或 UUIDv7）`session-id`。  
-3. 分桶始终用当前 Workspace **逻辑根** 的 `workspace-key`（D19），不用易变进程 cwd。  
+1. **禁止**同时给出超过一种「会话选择」主模式：`-c` / `-r` / `-s` 两两组合 → 用法错误，退出 **1**。
+2. 均未给出：对需要会话的子命令 → **新建**随机（或 UUIDv7）`session-id`。
+3. 分桶始终用当前 Workspace **逻辑根** 的 `workspace-key`（D19），不用易变进程 cwd。
 4. 按标题模糊匹配等 **后移**（非 D23）。
 
 路径解析委托 `session.LoadSession` / 新建 + `SaveMeta`；cli **不**手写 jsonl。
 
 ## 7. 与 runtime / session（D21 / D19）
 
-当 analyze（或将来 chat）真正执行时：
+analyze 执行时：
 
-1. 解析 workspace 逻辑根 → `workspace-key`  
-2. 按 D23 选择 Load / 新建 / continue  
-3. `runtime.BindSession` → `RunTurnText` / `RunTurnMessage`  
-4. 不在 cli 内改 `Session.messages`  
+1. 解析 workspace 逻辑根 → `workspace-key`（当前实现：`cli-analyze` 固定 id 复用）
+2. 按 D23 选择 Load / 新建 / continue（当前实现：`OpenOrCreateSession`）
+3. `runtime.BindSession` → `RunTurnText`（当前实现：`SetTools([])` 纯对话，工具注入留后续刀）
+4. 不在 cli 内改 `Session.messages`
+5. provider：`ResolveProvider('fake')` 失败 → `EnsureFakeRegistered`（零网络兜底；`--provider` 旗标留后续刀）
 
 ## 8. 开发契约
 
-- 改前读本 CONTRACT  
-- 仅 `nextpas.core.process` 级参数读取（及帮助输出）；禁止 cli 直连 fs/git/http/tui 作为业务路径  
-- 子命令扩展：先改枚举与帮助，再分发  
-- 会话旗标变更：同步 D23 与 session 列表/最近序定义（`meta.json` 的 updated 时间）  
+- 改前读本 CONTRACT
+- 仅 `nextpas.core.process` 级参数读取（及帮助输出）；禁止 cli 直连 fs/git/http/tui 作为业务路径
+- 子命令扩展：先改枚举与帮助，再分发
+- 会话旗标变更：同步 D23 与 session 列表/最近序定义（`meta.json` 的 updated 时间）
 
 ## 9. 相关文档
 

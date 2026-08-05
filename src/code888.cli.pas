@@ -10,12 +10,16 @@ unit code888.cli;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.path,
   code888.version,
   code888.session,
   code888.protocol,
-  code888.config;
+  code888.config,
+  code888.provider,
+  code888.provider.fake,
+  code888.runtime;
 
 type
   TCliCommand = (
@@ -231,6 +235,12 @@ var
   A: string;
   UserCfg, ProjCfg: string;
   Discovered: TCliStringArray;
+  { M11: analyze 真跑 }
+  Prompt: string;
+  Prov: TLLMProvider;
+  Rt: TRuntime;
+  Msg: TMessage;
+  K: Integer;
 begin
   { M11: --config <path> 任意位置提取；重复/缺值 → usage 1 }
   Cfg := nil;
@@ -400,8 +410,73 @@ begin
       end;
     ccAnalyze:
       begin
-        WriteLn(StdErr, 'error: analyze is not implemented (stub)');
-        Exit(2);
+        { M11: analyze <prompt...> 一次性非交互执行（codex exec / opencode run 模式） }
+        if Length(Rest) = 0 then
+        begin
+          WriteLn(StdErr, 'error: analyze requires a prompt');
+          Exit(1);
+        end;
+        Prompt := '';
+        for K := 0 to High(Rest) do
+        begin
+          if K > 0 then
+            Prompt := Prompt + ' ';
+          Prompt := Prompt + Rest[K];
+        end;
+        Home := Code888Home;
+        WKey := EncodeWorkspaceKey(GetCwd);
+        try
+          Sess := OpenOrCreateSession(Home, GetCwd, 'cli-analyze');
+        except
+          on E: ESessionCorrupt do
+          begin
+            WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+            Exit(2);
+          end;
+          on E: ESessionError do
+          begin
+            WriteLn(StdErr, 'error: session: ', E.Message);
+            Exit(1);
+          end;
+        end;
+        { provider：注册表有则用；空表 fake 兜底（零网络默认） }
+        Prov := nil;
+        try
+          Prov := ResolveProvider('fake');
+        except
+          on E: EInvalidArgument do
+          begin
+            EnsureFakeRegistered('fake-reply');
+            Prov := ResolveProvider('fake');
+          end;
+        end;
+        Rt := TRuntime.Create;
+        try
+          Rt.BindSession(Sess, False);
+          Rt.SetProvider(Prov);
+          Rt.SetTools([]);
+          try
+            Rt.RunTurnText(Prompt);
+            { 打印最后一条 assistant 消息文本 }
+            if Sess.MessageCount > 0 then
+            begin
+              Msg := Sess.GetMessage(Sess.MessageCount - 1);
+              for K := 0 to High(Msg.Parts) do
+                if (Msg.Parts[K].Kind = pkText) then
+                  WriteLn(Msg.Parts[K].Text);
+            end;
+            Exit(0);
+          except
+            on E: ERuntimeError do
+            begin
+              WriteLn(StdErr, 'error: turn failed: ', E.Message);
+              Exit(1);
+            end;
+          end;
+        finally
+          Rt.Free;
+          Sess.Free;
+        end;
       end;
     ccServerLsp:
       begin

@@ -75,7 +75,7 @@
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | **增量（S1-S3 DONE）** | TOML 加载/分层 merge/热重载/自动发现（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 七触发点 | ≈ phase5 |
-| **M11** | `cli` | 增量（M11 --config DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
+| **M11** | `cli` | 增量（--config + analyze 真跑 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
 | **M12** | `server` | QUEUED | LSP/JSON-RPC 池 | D24 |
 | **M13** | `tui` | QUEUED | 三区+slash；只 core.tui | ≈ phase6 |
 
@@ -245,6 +245,7 @@ make test-session
   - **S38 TWorkspaceSnapshot 加 PendingWt 字段** — 可观测性增强：Snapshot 原不含 pending 字段，caller 看到 wsCreatingWT 但无知创建中 worktree（`84a2f23`）。补 BindWorktree 路径清空 pending。新增门测 `snapshot pending wt (S38)`。
   - 门测 workspace 49 + worktree 49 = 98 绿。**S1-S38 全部完成**：4 处真 bug 已修复（S27/S33/S34/S37），silent except 治理完成，可观测性增强，全量 328 绿。
 - 2026-08-04：M7 tools **S10 审批流程 DONE** — `TApprovalStore` + `TConfirmCallback`（protocol 层）+ `MakeApprovalKey`/`ApprovalStoreHas`/`ApprovalStorePut`/`EmptyApprovalStore`；runtime 加 `FApprovalStore`/`FConfirmCallback` 字段 + `SetApprovalStore`/`SetConfirmCallback`/`GetApprovalStore`；工具循环 `Decide` 后插审批门（四分支：缓存 approved/denied + 回调 + 无回调）；permission `StrategyRead` 对未信任设 `NeedConfirm = not Ctx.Trusted`；确认原因由运行时生成（permission policy / tool capability）；protocol 门测 48 绿（+4 S10 store/key）+ permission 门测 60 绿（+NeedConfirm 断言）+ phase1 门测 27 绿（+4 runtime 集成：approved/denied/cached/callback-fail）；对照 codex ApprovalStore（code888 用运行时内存+完整输入键，不哈希不跨会话——更保守）。
+- 2026-08-05：M11 cli **analyze 真跑 DONE（M1-M11 首次产品闭环）** — `code888 analyze <prompt…>`：Rest 拼接 prompt（空 → 1）→ `OpenOrCreateSession(Home, cwd, 'cli-analyze')` 复用 → provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络、无公网 CI）→ `RunTurnText`（`SetTools([])` 纯对话，工具注入留后续）→ 打印末条 assistant 文本 → 0；`ERuntimeError` → 1；对照 codex `exec` / opencode `run` 一次性非交互执行（借）；mutation（禁用 RunTurnText → 消息落盘测试红）；phase1 +2、改 1（analyze stub 2 → 真跑 0）→ **55** 绿。
 - 2026-08-05：M9 config **S3 自动发现 DONE** — `DiscoverConfigLayers` 纯函数（存在/缺失/顺序/坏文件仍列出）+ cli 自动组合 用户级 `<Code888Home>/config.toml` → 项目级 `<cwd>/.code888/config.toml` → 显式 `--config`（最高优先），坏层 → 退出码 3；对照 codex `~/.codex/config.toml` + 仓库级自动合并（借）/ opencode 全局+项目发现（借）；mutation（删 Exists 过滤 → 门测红）；config 门测 +1 → **9**、phase1 +1 → **54** 绿。
 - 2026-08-05：runtime **ApplyConfig DONE（M8/M9 集成）** — `TRuntime.ApplyConfig(cfg)`：TOML 键 → 编排 setter（max_rounds/token·tool_budget/compaction_budget/retry_*，缺失键不改）；对照 codex config→agent 参数映射（借）；mutation（删 max_rounds 映射 → 门测红）；phase1 +2 → **53** 绿；config 从「校验壳」升级为「行为驱动」。
 - 2026-08-05：M11 cli **--config 接线 DONE** — `--config <path>` 任意位置提取（重复/缺值 → 1）+ TOML 加载校验（失败 → `error: config: …` + **退出码 3**，成功静默）；config 第一个产品消费者；对照 opencode 显式 --config 旗标（借）/ codex 自动发现（拒，留 M9 S3）；mutation（去捕获 → 异常逃逸测试红）；phase1 +1 → **51** 绿。

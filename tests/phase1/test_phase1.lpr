@@ -213,7 +213,7 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['--help'])), 'help -> 0');
   CheckEqual(Int64(0), Int64(RunCli([])), 'no args help -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['no-such-cmd'])), 'unknown -> 1');
-  CheckEqual(Int64(2), Int64(RunCli(['analyze', 'foo'])), 'analyze stub -> 2');
+  CheckEqual(Int64(0), Int64(RunCli(['analyze', 'foo'])), 'analyze -> 0');
   CheckEqual(Int64(2), Int64(RunCli(['server', 'lsp'])), 'server lsp stub -> 2');
 end;
 
@@ -259,6 +259,36 @@ begin
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'key = [unclosed' + #10, PermDefault);
     CheckEqual(Int64(3), Int64(RunCli(['version'])), 'auto-discovered bad config -> 3');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ M11: analyze 真跑——消息落盘 + 退出码 }
+procedure TestCliAnalyzeRuns;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'anl-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'hello'])), 'analyze runs -> 0');
+    { 会话落盘：用户 + assistant 至少 2 条消息 }
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckTrue(Sess.MessageCount >= 2, 'messages persisted');
+    finally
+      Sess.Free;
+    end;
   finally
     platform_env_unset(PAnsiChar(NameAnsi));
     try
@@ -3246,6 +3276,7 @@ begin
   T.Test('cli exit codes D22', @TestCliExits);
   T.Test('cli --config flag (M11)', @TestCliConfigFlag);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
+  T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
 
