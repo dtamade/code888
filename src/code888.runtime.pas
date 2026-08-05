@@ -17,6 +17,7 @@ uses
   code888.session,
   code888.provider,
   code888.tools,
+  code888.hooks,
   code888.workspace.permission;
 
 type
@@ -73,6 +74,14 @@ type
     FCompactionBudget: Integer;
     { M8 S16: assistant 流观察者；nil=不观察 }
     FStreamObserver: TAssistantStreamCallback;
+    { M10 S2: hooks 注册表；nil=不触发（默认） }
+    FHookRegistry: THookRegistry;
+    FHookSeq: Integer;
+    { M10 S2: 触发点统一入口；nil 注册表时 no-op }
+    procedure FireHook(AType: THookType; const AKind, APayload: string);
+    function MakeToolUseHookPayload(const AName, AInput: string): string;
+    function MakeToolResultHookPayload(const AName: string;
+      const ARes: TToolResult): string;
     { M8 S16: 拉取 + 实时回调 + 收集；Fold 语义不变 }
     procedure DrainCompletionObserved(const Comp: ILLMCompletion;
       out ADeltas: specialize TArray<TStreamDelta>);
@@ -122,6 +131,8 @@ type
     procedure SetCompactionBudget(AMax: Integer);
     { M8 S16: 设置 assistant 流观察者（nil=关闭） }
     procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
+    { M10 S2: 注入 hooks 注册表（不 owns；nil=关闭全部触发点） }
+    procedure SetHookRegistry(AHooks: THookRegistry);
     { S10: 审批存储 + 确认回调 }
     procedure SetApprovalStore(const AStore: TApprovalStore);
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
@@ -220,6 +231,9 @@ destructor TRuntime.Destroy;
 begin
   if FTurnCancel <> nil then
     FTurnCancel.Cancel;
+  if FSession <> nil then
+    FireHook(htSessionEnd, 'session_end',
+      '{"session_id":"' + FSession.Id + '"}');
   if FOwnsSession and (FSession <> nil) then
     FSession.Free;
   FSession := nil;
@@ -276,7 +290,11 @@ begin
     FSession.BudgetDeduct(ATokens, ATools);
   except
     on E: EBudgetExhausted do
+    begin
       FBudgetHit := True;
+      FireHook(htBudgetExhausted, 'budget_exhausted',
+        '{"reason":"' + E.Message + '"}');
+    end;
   end;
 end;
 
@@ -304,6 +322,9 @@ begin
   FSession := ASession;
   FOwnsSession := AOwnsSession;
   FState := asIdle;
+  if ASession <> nil then
+    FireHook(htSessionStart, 'session_start',
+      '{"session_id":"' + ASession.Id + '"}');
 end;
 
 function TRuntime.CurrentSessionId: string;
@@ -405,6 +426,48 @@ begin
     ADeltas[N] := D;
     Inc(N);
   end;
+end;
+
+function TRuntime.MakeToolUseHookPayload(const AName, AInput: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('tool'); B.Str(AName);
+  B.Key('input'); B.Str(AInput);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function TRuntime.MakeToolResultHookPayload(const AName: string;
+  const ARes: TToolResult): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('tool'); B.Str(AName);
+  B.Key('ok'); B.Bool(ARes.Ok);
+  B.Key('error'); B.Str(ARes.Error);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);
+begin
+  FHookRegistry := AHooks;
+end;
+
+procedure TRuntime.FireHook(AType: THookType; const AKind, APayload: string);
+var
+  Ev: TEvent;
+begin
+  if FHookRegistry = nil then
+    Exit;
+  Inc(FHookSeq);
+  Ev := MakeEvent('h' + IntToStr(FHookSeq), NowTs, 'runtime', AKind, APayload);
+  FHookRegistry.Fire(AType, Ev, FSession);
 end;
 
 function TRuntime.CompactionSucceed: Boolean;
@@ -815,6 +878,10 @@ begin
         Continue;
       end;
 
+      { M10 S2: PreToolUse 早于执行体（CONTRACT #1）——每轮 tool call 一次 }
+      FireHook(htPreToolUse, 'tool_use', MakeToolUseHookPayload(
+        ToolCalls[I].Name, string(ToolCalls[I].Input)));
+
       if CanParallel then
       begin
         { S5: 收集到并行 task 列表 }
@@ -857,6 +924,9 @@ begin
         end;
         TruncateToolResult(ToolRes);
         Parts[I] := MakeToolResultPart(ToolRes);
+        { M10 S2: PostToolUse 晚于完成（串行路径） }
+        FireHook(htPostToolUse, 'tool_result',
+          MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
       end;
     end;
 
@@ -891,6 +961,9 @@ begin
         end;
         TruncateToolResult(ToolRes);
         Parts[ExecTasks[I].CallIndex] := MakeToolResultPart(ToolRes);
+        { M10 S2: PostToolUse 晚于完成（并行路径） }
+        FireHook(htPostToolUse, 'tool_result',
+          MakeToolResultHookPayload(ExecTasks[I].CallId, ToolRes));
       end;
     end;
 

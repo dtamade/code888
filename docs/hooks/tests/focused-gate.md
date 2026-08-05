@@ -86,7 +86,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| 替身：触发 Pre → 再标记「执行体开始」 | Pre 回调时间序严格早于执行体标记（CONTRACT #1） |
+| 替身：触发 Pre → 再标记「执行体开始」 | Pre 回调时间序严格早于执行体标记（CONTRACT #1）；（M10 S2 实测：test_phase1 `runtime hooks pre/post order`） |
 
 **TC-DOMAIN-002**：PostToolUse 在完成后
 

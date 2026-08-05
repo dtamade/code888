@@ -17,11 +17,13 @@ uses
   nextpas.core.text.conv,
   nextpas.core.time,
   nextpas.core.time.cpu,
+  nextpas.core.json.value,
   code888.protocol,
   code888.session,
   code888.provider,
   code888.provider.fake,
   code888.runtime,
+  code888.hooks,
   code888.tools,
   code888.workspace.permission,
   code888.cli,
@@ -2132,6 +2134,383 @@ begin
   end;
 end;
 
+{ M10 S2: hooks 触发点接线——全局收集 }
+var
+  GHookLog: array of string;
+  GHookKinds: array of string;
+  GHookPayloads: array of string;
+
+procedure ClearHookLog;
+begin
+  SetLength(GHookLog, 0);
+  SetLength(GHookKinds, 0);
+  SetLength(GHookPayloads, 0);
+end;
+
+procedure HookCb(const ACtx: THookContext);
+var
+  N: Integer;
+begin
+  N := Length(GHookKinds);
+  SetLength(GHookKinds, N + 1);
+  GHookKinds[N] := ACtx.Event.Kind;
+  SetLength(GHookPayloads, N + 1);
+  GHookPayloads[N] := string(ACtx.Event.Payload);
+end;
+
+procedure HookCbPre(const ACtx: THookContext);
+var
+  N: Integer;
+begin
+  N := Length(GHookLog);
+  SetLength(GHookLog, N + 1);
+  GHookLog[N] := 'pre';
+  N := Length(GHookKinds);
+  SetLength(GHookKinds, N + 1);
+  GHookKinds[N] := ACtx.Event.Kind;
+  SetLength(GHookPayloads, N + 1);
+  GHookPayloads[N] := string(ACtx.Event.Payload);
+end;
+
+procedure HookCbPost(const ACtx: THookContext);
+var
+  N: Integer;
+begin
+  N := Length(GHookLog);
+  SetLength(GHookLog, N + 1);
+  GHookLog[N] := 'post';
+  N := Length(GHookKinds);
+  SetLength(GHookKinds, N + 1);
+  GHookKinds[N] := ACtx.Event.Kind;
+  SetLength(GHookPayloads, N + 1);
+  GHookPayloads[N] := string(ACtx.Event.Payload);
+end;
+
+{ 替身工具：执行体在 log 打 exec 标记 }
+function HookProbeInvoke(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  N: Integer;
+begin
+  N := Length(GHookLog);
+  SetLength(GHookLog, N + 1);
+  GHookLog[N] := 'exec:hooks_probe';
+  AResult := MakeToolResultOkText('probe', 'ok');
+  Result := True;
+end;
+
+function HookLogJoined: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to Length(GHookLog) - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + GHookLog[I];
+  end;
+end;
+
+function HookHasKind(const K: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to Length(GHookKinds) - 1 do
+    if GHookKinds[I] = K then
+      Exit(True);
+end;
+
+{ session_start / session_end 触发 }
+procedure TestHooksSessionStartEnd;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  H: THookRegistry;
+begin
+  ClearHookLog;
+  Sess := TSession.Create('m10-hooks-sess');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.SetHookRegistry(H);
+    H.RegisterHook(htSessionStart, @HookCb, 'ss');
+    H.RegisterHook(htSessionEnd, @HookCb, 'se');
+    Rt.BindSession(Sess, False);
+    CheckTrue(HookHasKind('session_start'), 'session_start fired');
+    CheckTrue(Pos('m10-hooks-sess', GHookPayloads[0]) > 0, 'payload has session id');
+    Rt.Free;
+    CheckTrue(HookHasKind('session_end'), 'session_end fired');
+    Rt := nil;
+  finally
+    if Rt <> nil then
+      Rt.Free;
+    H.Free;
+    Sess.Free;
+  end;
+end;
+
+{ budget_exhausted 触发 }
+procedure TestHooksBudgetExhausted;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  H: THookRegistry;
+  D1: array of TStreamDelta;
+  D: TStreamDelta;
+  TmpDir: string;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+begin
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  TmpDir := '/tmp/code888-m10-bh-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
+
+  Sess := TSession.Create('m10-hooks-budget');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.SetHookRegistry(H);
+    H.RegisterHook(htBudgetExhausted, @HookCb, 'be');
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.HasUsage := True;
+    D.Usage.InputTokens := 5;
+    D.Usage.OutputTokens := 5;
+    D.Usage.TotalTokens := 10;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D1);
+    Rt.SetProvider(Prov);
+    Rt.SetMaxToolRounds(5);
+
+    Sess.InitBudget(15, 0);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+    CheckTrue(HookHasKind('budget_exhausted'), 'budget_exhausted fired');
+    CheckTrue(Pos('reason', GHookPayloads[Length(GHookPayloads) - 1]) > 0, 'payload non-empty');
+  finally
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+  end;
+end;
+
+{ Pre < exec < Post 顺序 + 载荷 }
+procedure TestHooksPrePostOrder;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  H: THookRegistry;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  I: Integer;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  FoundPre, FoundPost: Boolean;
+begin
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
+    pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
+
+  Sess := TSession.Create('m10-hooks-probe');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.SetHookRegistry(H);
+    H.RegisterHook(htPreToolUse, @HookCbPre, 'pre');
+    H.RegisterHook(htPostToolUse, @HookCbPost, 'post');
+    SetLength(Specs, 1);
+    Specs[0] := MakeToolSpecCap('hooks_probe', 'probe', TOwnedJson('{}'),
+      pcRead, seNone, teDirect, DefaultToolCapabilities);
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := 'hooks_probe';
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"x":1}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'done';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D2);
+    Rt.SetProvider(Prov);
+
+    Rt.RunTurnText('run probe');
+    CheckEqual('pre,exec:hooks_probe,post', HookLogJoined,
+      'pre < exec < post');
+    CheckTrue(Pos('"tool":"hooks_probe"', GHookPayloads[0]) > 0, 'pre payload tool name');
+    CheckTrue(Pos('"input"', GHookPayloads[0]) > 0, 'pre payload has input');
+    CheckEqual('tool_use', GHookKinds[0], 'pre kind tool_use');
+    CheckEqual('tool_result', GHookKinds[1], 'post kind tool_result');
+    CheckTrue(Pos('"ok":true', GHookPayloads[1]) > 0, 'post payload ok');
+
+    FoundPre := False;
+    FoundPost := False;
+    for I := 0 to Length(GHookLog) - 1 do
+    begin
+      if GHookLog[I] = 'pre' then
+        FoundPre := True;
+      if GHookLog[I] = 'post' then
+        FoundPost := True;
+    end;
+    CheckTrue(FoundPre, 'pre fired');
+    CheckTrue(FoundPost, 'post fired');
+  finally
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+  end;
+end;
+
+{ 被 deny 的工具不触发 Pre/Post }
+procedure TestHooksDeniedNoFire;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  H: THookRegistry;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  TmpDir: string;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+begin
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  TmpDir := '/tmp/code888-m10-deny-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'secret', PermDefault);
+
+  Sess := TSession.Create('m10-hooks-deny');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.SetHookRegistry(H);
+    H.RegisterHook(htPreToolUse, @HookCbPre, 'pre');
+    H.RegisterHook(htPostToolUse, @HookCbPost, 'post');
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'denied';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D2);
+    Rt.SetProvider(Prov);
+
+    { 不信任 + 逻辑根内文件 → 权限 deny }
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read a.txt');
+    CheckEqual(0, Length(GHookLog), 'no pre/post for denied tool');
+  finally
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestRuntimeBudgetTokensExhausted;
 var
   TmpDir: string;
@@ -2673,6 +3052,10 @@ begin
   T.Test('runtime stream observer main (M8 S16)', @TestRuntimeStreamObserverMain);
   T.Test('runtime stream observer re-infer (M8 S16)', @TestRuntimeStreamObserverReInfer);
   T.Test('runtime stream observer compaction (M8 S16)', @TestRuntimeStreamObserverCompaction);
+  T.Test('runtime hooks session start/end (M10 S2)', @TestHooksSessionStartEnd);
+  T.Test('runtime hooks budget exhausted (M10 S2)', @TestHooksBudgetExhausted);
+  T.Test('runtime hooks pre/post order (M10 S2)', @TestHooksPrePostOrder);
+  T.Test('runtime hooks denied no fire (M10 S2)', @TestHooksDeniedNoFire);
 
   if not T.Run then
     Halt(1);
