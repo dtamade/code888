@@ -13,6 +13,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.types,
@@ -262,8 +263,9 @@ procedure TAgentServer.Handle(const AMsg: TJsonRpcMessage;
 var
   P: TJsonValue;
   IdV, RootV, TextV, Idx: TJsonValue;
-  SessId, Root, Text, SessionId: string;
+  SessId, Root, Text, SessionId, UriStr: string;
   Injected, DocIdx: Integer;
+  TmpDoc: IJsonDocument;
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
   I, Ent: Integer;
@@ -286,7 +288,8 @@ begin
        (AMsg.Method = 'textDocument/didChange') or
        (AMsg.Method = 'textDocument/didClose') then
     begin
-      P := JsonParse(AMsg.Params).Root;
+      TmpDoc := JsonParse(AMsg.Params);
+      P := TmpDoc.Root;
       IdV := P.ObjectGet('textDocument');
       if IdV.IsValid then
       begin
@@ -340,7 +343,8 @@ begin
     Exit;
   end;
 
-  P := JsonParse(AMsg.Params).Root;
+  TmpDoc := JsonParse(AMsg.Params);
+  P := TmpDoc.Root;
 
   if AMsg.Method = 'code888/documents' then
   begin
@@ -442,13 +446,54 @@ begin
           Idx := IdV.ArrayGet(I);
           if not (Idx.IsValid and (Idx.Kind = jnkString)) then
             Continue;
-          Root := Idx.AsStr.ToString;
-          DocIdx := FindDoc(Root);
+          UriStr := Idx.AsStr.ToString;
+          DocIdx := FindDoc(UriStr);
           if DocIdx < 0 then
+          begin
+            { M12 S9: 未打开文档 → 磁盘回退（仅 root 内；file:// 解析）}
+            TextV.FDoc := nil;
+            TextV.FIdx := JSON_NODE_NONE;
+            if Copy(UriStr, 1, 7) = 'file://' then
+            begin
+              TmpDoc := JsonParse('{"p":"' + Copy(UriStr, 8, Length(UriStr) - 7) + '"}');
+              TextV := TmpDoc.Root.ObjectGet('p');
+            end;
+            if TextV.IsValid and (TextV.Kind = jnkString) then
+            begin
+              Root := TextV.AsStr.ToString;
+              Snapshot := FEntries[Ent].Rt.GetState;
+              if (Snapshot.Root <> '') and (Copy(Root, 1, Length(Snapshot.Root)) = Snapshot.Root)
+                and FileExists(Root) then
+              begin
+                { 转义双引号后经 JSON 解析还原为字符串（含控制字符安全） }
+                TmpDoc := JsonParse(
+                  '{"t":"' + StringReplace(ReadFileText(Root), '"', '\u0022', True)
+                  + '"}');
+                TextV := TmpDoc.Root.ObjectGet('t');
+                if not (TextV.IsValid and (TextV.Kind = jnkString)) then
+                begin
+                  TextV.FDoc := nil;
+                  TextV.FIdx := JSON_NODE_NONE;
+                end;
+              end
+              else
+              begin
+                TextV.FDoc := nil;
+                TextV.FIdx := JSON_NODE_NONE;
+              end;
+              if TextV.IsValid and (TextV.Kind = jnkString) then
+              begin
+                if Injected > 0 then
+                  Text := Text + #13#10;
+                Text := Text + '<file uri="' + UriStr + '">' + TextV.AsStr.ToString + '</file>';
+                Inc(Injected);
+              end;
+            end;
             Continue;
+          end;
           if Injected > 0 then
             Text := Text + #13#10;
-          Text := Text + '<file uri="' + Root + '">' + FOpenDocs[DocIdx].Text + '</file>';
+          Text := Text + '<file uri="' + UriStr + '">' + FOpenDocs[DocIdx].Text + '</file>';
           Inc(Injected);
         end;
       end;

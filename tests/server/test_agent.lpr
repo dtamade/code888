@@ -510,6 +510,108 @@ begin
   LocalServer.Free;
 end;
 
+procedure TestTurnReadsDiskFile;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  TmpDir, FilePath: string;
+  Root, V: TJsonValue;
+begin
+  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  FilePath := PathJoin([TmpDir, 'notes.txt']);
+  WriteFileText(FilePath, 'disk content 42', PermDefault);
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"s9-1","root":"' + TmpDir + '"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"s9-1","text":"read","files":["file://' + TmpDir + '/notes.txt"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(1, Integer(V.AsInt), 'disk file injected');
+  CheckTrue(Pos('disk content 42', Rec.LastUserText) > 0, 'disk content reaches provider');
+  LocalServer.Free;
+  try RemoveAll(TmpDir); except end;
+end;
+
+procedure TestTurnSkipsOutsideRoot;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  TmpDir: string;
+  Root, V: TJsonValue;
+begin
+  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"s9-2","root":"' + TmpDir + '"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"s9-2","text":"read","files":["file:///etc/hostname"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(0, Integer(V.AsInt), 'outside-root file skipped');
+  LocalServer.Free;
+  try RemoveAll(TmpDir); except end;
+end;
+
+procedure TestTurnSkipsMissingFile;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  TmpDir: string;
+  Root, V: TJsonValue;
+begin
+  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"s9-3","root":"' + TmpDir + '"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"s9-3","text":"read","files":["file://' + TmpDir + '/nope.txt"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(0, Integer(V.AsInt), 'missing file skipped');
+  LocalServer.Free;
+  try RemoveAll(TmpDir); except end;
+end;
+
 procedure TestTurnCancelUnknownSession;
 var
   D: TJsonRpcDecodeResult;
@@ -681,6 +783,9 @@ begin
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
+  T.Test('turn reads disk file (M12 S9)', @TestTurnReadsDiskFile);
+  T.Test('turn skips outside root (M12 S9)', @TestTurnSkipsOutsideRoot);
+  T.Test('turn skips missing file (M12 S9)', @TestTurnSkipsMissingFile);
   T.Test('turn injects open docs (M12 S8)', @TestTurnInjectsOpenDocuments);
   T.Test('turn skips unopened docs (M12 S8)', @TestTurnSkipsUnopenedDocs);
   T.Test('turn empty files list (M12 S8)', @TestTurnEmptyFilesList);

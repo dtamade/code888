@@ -11,6 +11,7 @@
 
 ## 1.5 实现状态
 
+- **S9 DONE（2026-08-05）**：files 磁盘回退 — 未打开文档按 `file://` 解析后仅限 session root 内读取（前缀校验，对齐 M4 语义）；越界/不存在/读失败 → 跳过；转义双引号经 JSON 还原（含控制字符安全）；文档表命中优先（不碰磁盘）；对照 codex @file 磁盘读（借回退）/ opencode root 校验（借边界）；mutation（去回退 → 磁盘注入门测红）；门测 +3 → **25** 绿；全量 **478**。调试记：`TJsonValue` 是裸指针 record，`Default` 后 FIdx=0 ≠ JSON_NODE_NONE($FFFFFFFF) 被当有效节点 → 访问 nil FDoc 崩溃；须显式 `FIdx := JSON_NODE_NONE`。
 - **S8 DONE（2026-08-05）**：文档注入 turn — `code888/turn/run` params 可选 `files:[uri]`；从 S7 文档表取内容组装 `<file uri=...>内容</file>` 块（多文件 + 用户文本拼为一条 RunTurnText，runtime 零改动薄编排）；未打开文档跳过；响应加 `injected` 计数（向后兼容）；对照 opencode @file server 层注入（借组装不入消息模型）；mutation（去拼接 → 注入门测红）；门测 +3 → **22** 绿；全量 **475**。调试记：固定 home 的 session 持久化跨测试运行累积历史致 mutation 误绿——S8 测试改唯一 home。
 - **S7 DONE（2026-08-05）**：LSP textDocument 文档注册表 — server 级 `FOpenDocs`（VSCode 窗口 = 进程 = D24 语义）；`textDocument/didOpen`（params.text 全量注册）、`didChange`（contentChanges 末项全量替换——LSP 规范 contentChanges 与 textDocument 平级）、`didClose`（移除）；坏/空 uri 静默忽略（通知无响应）；`initialize` capabilities 声明 `textDocumentSync {openClose, change:2}`；`code888/documents` → `{documents:[{uri,length}]}`（D24 插件查询 + 可观察）；mutation（去 didOpen 注册 → 2 门测红）；门测 +4 → **19** 绿；全量 **472**。
 - **S6 DONE（2026-08-05）**：`code888/turn/cancel` + state 字段 — 共享校验区并入 cancel（缺/未知 sessionId → -32602）；`Rt.Cancel`（M8 S14：写 session_state 事件 + asCancelled）→ 响应 null，幂等；`state/get` 增补 `state` 字段（Snapshot.State，VSCode/D24 回显）；单线程模型下取消 = 标记+事件（并发打断 runtime 已支持，server 层不引入线程）；mutation（去 cancel 调用 → state 门测红）；门测 +3 → **15** 绿；全量 **468**。
@@ -19,7 +20,7 @@
 - **S3 DONE（2026-08-05）**：`code888.server.agent` session 池 + 方法翻译 — `TAgentServer`（每 session 独立 TRuntime，隔离优先；`CreateOrGet` 对齐 D23 -s 有则载无则建）；`code888/session/create`（缺 id 自动 `srv-<tick>`）· `code888/turn/run`（缺/未知 sessionId → -32602；`ERuntimeError` → -32603；响应 `{assistant}`）· `code888/state/get`（messages/events 计数）；transport handler 加 `AUserData` 透传（Pascal 无闭包）；cli `--stdio` 用 AgentServer（LspMinHandler 退役，initialize/shutdown/exit 内建）。mutation（去未知 session 检查 → 红）；门测 **8** 绿；端到端一连接 create→turn→state 全通。
 - **S2 DONE（2026-08-05）**：`code888.server.transport` stdio 传输 + 消息循环 — `TJsonRpcIo`（ReadFn/WriteFn 注入，产品 `platform_console_*`）+ `RunJsonRpcLoop`（零 LSP 语义：decode 失败回 -32700、handler 无响应 request 兜底 -32601、坏帧/EOF/AStop 终止；跨帧缓冲不丢多帧输入）；cli `server lsp --stdio` 真接线（最小 handler：initialize→空 capabilities、shutdown→null+停、exit 通知→停），无传输旗标 → 退出码 1；daemon/socket 留后续。mutation 双点验证；门测 `tests/server/test_transport.lpr` **7** 绿。
 - **S1 DONE（2026-08-05）**：`code888.server.rpc` JSON-RPC 2.0 消息层 — 编解码（request/notification/result/error；id string/int；params/result/data 原始 JSON 承载）+ LSP Content-Length 帧（增量 buffer feed、多余头忽略、非数字/缺失/超长 → fatal、8 MiB 防御）；严格校验拒绝 → -32600（缺 jsonrpc、非对象、error 缺 code/message、result+error 并存、非法 id 类型）；无 id method 消息按规范判为 notification。
-- **未实现**：daemon/socket 传输、磁盘读未打开文档、token 截断策略（S9）。
+- **未实现**：daemon/socket 传输、token 截断策略（S10）。
 
 ## 2. 公开类型
 
