@@ -216,6 +216,27 @@ begin
   CheckEqual(Int64(2), Int64(RunCli(['server', 'lsp'])), 'server lsp stub -> 2');
 end;
 
+{ M11: --config 旗标：加载校验 + 退出码 3 }
+procedure TestCliConfigFlag;
+var
+  Good, Bad: string;
+begin
+  Good := '/tmp/code888-cfg/cli_good.toml';
+  Bad := '/tmp/code888-cfg/cli_bad.toml';
+  MkdirAll(PathDir(Good), PermDirDefault);
+  WriteFileText(Good,
+    '[agent]' + #10 +
+    'max_rounds = 5' + #10, PermDefault);
+  WriteFileText(Bad, 'key = [unclosed' + #10, PermDefault);
+
+  CheckEqual(Int64(0), Int64(RunCli(['--config', Good, 'version'])), 'good config version -> 0');
+  CheckEqual(Int64(3), Int64(RunCli(['--config', Bad, 'version'])), 'bad config -> 3');
+  CheckEqual(Int64(0), Int64(RunCli(['version', '--config', Good])), 'flag after positional -> 0');
+  CheckEqual(Int64(1), Int64(RunCli(['--config'])), 'missing value -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['--config', Good, '--config', Good, 'version'])), 'duplicate -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['--config', Good, '-r', 'no-such-sess'])), 'coexist resume -> 1');
+end;
+
 procedure TestCliParse;
 var
   Cmd: TCliCommand;
@@ -3023,6 +3044,7 @@ begin
   T.Test('cli -s create and load', @TestCliSessionIdCreateAndLoad);
   T.Test('cli -s corrupt exit 2', @TestCliSessionIdCorruptExit2);
   T.Test('cli exit codes D22', @TestCliExits);
+  T.Test('cli --config flag (M11)', @TestCliConfigFlag);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);

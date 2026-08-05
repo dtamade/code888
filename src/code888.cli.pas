@@ -13,7 +13,8 @@ uses
   nextpas.core.fs,
   code888.version,
   code888.session,
-  code888.protocol;
+  code888.protocol,
+  code888.config;
 
 type
   TCliCommand = (
@@ -223,8 +224,53 @@ var
   SessId: string;
   Home, WKey, Recent: string;
   Sess: TSession;
+  Cfg: TConfig;
+  CfgArgs: array of string;
+  I, J: Integer;
+  A: string;
 begin
-  ParseRc := ParseCliCommand(Args, Cmd, Rest, SessMode, SessId);
+  { M11: --config <path> 任意位置提取；重复/缺值 → usage 1 }
+  Cfg := nil;
+  SetLength(CfgArgs, 0);
+  I := 0;
+  while I <= High(Args) do
+  begin
+    A := Args[I];
+    if A = '--config' then
+    begin
+      if Cfg <> nil then
+      begin
+        WriteLn(StdErr, 'error: duplicate --config');
+        Exit(1);
+      end;
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --config requires a path');
+        Exit(1);
+      end;
+      Inc(I);
+      try
+        Cfg := TConfig.Create(Args[I]);
+      except
+        on E: EConfigError do
+        begin
+          WriteLn(StdErr, 'error: config: ', E.Message);
+          Exit(3);
+        end;
+      end;
+    end
+    else
+    begin
+      J := Length(CfgArgs);
+      SetLength(CfgArgs, J + 1);
+      CfgArgs[J] := A;
+    end;
+    Inc(I);
+  end;
+
+  ParseRc := ParseCliCommand(CfgArgs, Cmd, Rest, SessMode, SessId);
+  { M11 本刀职责=加载校验；校验后即释放（值消费留后续刀） }
+  Cfg.Free;
   if ParseRc <> 0 then
   begin
     WriteLn(StdErr, 'error: unknown or invalid command / session flags');

@@ -99,3 +99,10 @@ procedure PrintHelp;
 ---
 
 本文件作为 cli 层稳定契约。
+
+## --config 旗标（M11）
+
+- `--config <path>` 任意位置可解析（重复/缺值 → usage 退出码 1）
+- TOML 加载失败（文件缺失/坏 TOML）→ stderr `error: config: …` + **退出码 3**
+- 成功静默（配置值消费留后续刀；本刀职责=加载校验）
+- 退出码约定：0=ok · 1=usage/not found · 2=corrupt · **3=config error**
