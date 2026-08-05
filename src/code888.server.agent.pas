@@ -21,6 +21,7 @@ uses
   code888.server.rpc,
   code888.server.transport,
   code888.protocol,
+  code888.hooks,
   code888.session,
   code888.runtime,
   code888.provider,
@@ -31,18 +32,23 @@ type
     Id: string;
     Sess: TSession;
     Rt: TRuntime;
+    Hooks: THookRegistry;
   end;
 
   TAgentServer = class
   private
     FHome: string;
+    FWriteFn: TJsonRpcWriteFn;
     FEntries: array of TAgentEntry;
     function Find(const AId: string): Integer;
     function CreateOrGet(const AId, ARoot: string): Integer;
     function EnsureProvider: TLLMProvider;
   public
-    constructor Create(const AHome: string);
+    { AWriteFn = 事件推送写端；nil = 不推送 }
+    constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil);
     destructor Destroy; override;
+    procedure EmitEvent(const ASessId, AKind, APayload: string);
+    procedure HandleHook(const ACtx: THookContext);
     procedure Handle(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
   end;
@@ -52,15 +58,23 @@ procedure AgentHandlerProc(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
   const AUserData: Pointer);
 
+{ M12 S4: hook 回调为全局过程指针（Pascal 无闭包）；进程单服务器语义 }
+var
+  GAgentNotifier: TAgentServer;
+
+procedure AgentHookCallback(const ACtx: THookContext);
+
 implementation
 
 { ── 池 ─────────────────────────────────────────────────────────────────── }
 
-constructor TAgentServer.Create(const AHome: string);
+constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn);
 begin
   inherited Create;
   FHome := AHome;
+  FWriteFn := AWriteFn;
   SetLength(FEntries, 0);
+  GAgentNotifier := Self;
 end;
 
 destructor TAgentServer.Destroy;
@@ -72,7 +86,10 @@ begin
     { Rt 先释放（不 owns session），再释放 session }
     FEntries[I].Rt.Free;
     FEntries[I].Sess.Free;
+    FEntries[I].Hooks.Free;
   end;
+  if GAgentNotifier = Self then
+    GAgentNotifier := nil;
   SetLength(FEntries, 0);
   inherited Destroy;
 end;
@@ -99,13 +116,24 @@ begin
   { 有则载无则建（对齐 D23 -s 语义）}
   Sess := OpenOrCreateSession(FHome, ARoot, AId);
   Rt := TRuntime.Create;
-  Rt.BindSession(Sess, False);
-  Rt.SetTools([]);
   N := Length(FEntries);
   SetLength(FEntries, N + 1);
   FEntries[N].Id := AId;
   FEntries[N].Sess := Sess;
   FEntries[N].Rt := Rt;
+  { M12 S4: 事件推送 hooks（6 类型全注册）。顺序关键：先 SetHookRegistry
+    再 BindSession，否则 session_start 丢失（FireHook 遇 nil 静默）。
+    通知帧先于 create 响应——同写顺序。}
+  FEntries[N].Hooks := THookRegistry.Create;
+  FEntries[N].Hooks.RegisterHook(htPreToolUse, @AgentHookCallback, 'agent-server');
+  FEntries[N].Hooks.RegisterHook(htPostToolUse, @AgentHookCallback, 'agent-server');
+  FEntries[N].Hooks.RegisterHook(htSessionStart, @AgentHookCallback, 'agent-server');
+  FEntries[N].Hooks.RegisterHook(htSessionEnd, @AgentHookCallback, 'agent-server');
+  FEntries[N].Hooks.RegisterHook(htBudgetExhausted, @AgentHookCallback, 'agent-server');
+  FEntries[N].Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
+  Rt.SetHookRegistry(FEntries[N].Hooks);
+  Rt.BindSession(Sess, False);
+  Rt.SetTools([]);
   Result := N;
 end;
 
@@ -134,9 +162,13 @@ var
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
   I, Ent: Integer;
+  PrevNotifier: TAgentServer;
 begin
   AStop := False;
   AHasResponse := False;
+  { M12 S4: 单线程处理中实例即通知器（多实例测试/多服务器共存不串扰） }
+  PrevNotifier := GAgentNotifier;
+  GAgentNotifier := Self;
   if AMsg.Kind = rkNotification then
   begin
     if AMsg.Method = 'exit' then
@@ -265,10 +297,12 @@ begin
     AResponse := MakeJsonRpcResult(AMsg.IdStr, B.ToString);
     CopyJsonRpcId(AMsg, AResponse);
     AHasResponse := True;
+    GAgentNotifier := PrevNotifier;
     Exit;
   end;
 
   { 未知方法：无响应 → loop 兜底 -32601 }
+  GAgentNotifier := PrevNotifier;
 end;
 
 procedure AgentHandlerProc(const AMsg: TJsonRpcMessage;
@@ -276,6 +310,48 @@ procedure AgentHandlerProc(const AMsg: TJsonRpcMessage;
   const AUserData: Pointer);
 begin
   TAgentServer(AUserData).Handle(AMsg, AResponse, AHasResponse, AStop);
+end;
+
+procedure AgentHookCallback(const ACtx: THookContext);
+begin
+  if GAgentNotifier <> nil then
+    GAgentNotifier.HandleHook(ACtx);
+end;
+
+procedure TAgentServer.EmitEvent(const ASessId, AKind, APayload: string);
+var
+  B: IJsonBuilder;
+  N: TJsonRpcMessage;
+  F: string;
+begin
+  if FWriteFn = nil then
+    Exit;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASessId);
+  B.Key('kind');
+  B.Str(AKind);
+  if APayload <> '' then
+  begin
+    B.Key('payload');
+    B.RawJson(APayload);
+  end;
+  B.EndObject;
+  N := MakeJsonRpcNotification('code888/event', B.ToString);
+  F := FramePayload(EncodeJsonRpcMessage(N));
+  if Length(F) > 0 then
+    FWriteFn(F[1], SizeUInt(Length(F)));
+end;
+
+procedure TAgentServer.HandleHook(const ACtx: THookContext);
+var
+  SessId: string;
+begin
+  SessId := '';
+  if ACtx.Session <> nil then
+    SessId := ACtx.Session.Id;
+  EmitEvent(SessId, ACtx.Event.Kind, string(ACtx.Event.Payload));
 end;
 
 end.

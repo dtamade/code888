@@ -19,6 +19,7 @@ uses
 var
   T: TTestSuite;
   GServer: TAgentServer;
+  GEventServer: TAgentServer;
 
 { 内存传输缓冲 }
 var
@@ -196,9 +197,57 @@ begin
   CheckTrue(V.AsInt >= 4, 'messages accumulate over turns');
 end;
 
+procedure TestSessionStartEventPushed;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+  LocalServer: TAgentServer;
+begin
+  { 事件服务器独立实例（带写端；测试内自建，排除全局串扰）}
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test', @MemWrite);
+  ResetMemIo(FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"evt-1","root":"/tmp"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  { 首帧应为 code888/event 通知（session_start），在 create 响应之前 }
+  D := TakeResponse;
+  CheckTrue(D.Ok, 'first frame decode ok');
+  CheckTrue(D.Msg.Kind = rkNotification, 'first frame is notification');
+  CheckEqual('code888/event', D.Msg.Method, 'event method');
+  Root := JsonParse(D.Msg.Params).Root;
+  V := Root.ObjectGet('kind');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'event has kind');
+  CheckEqual('session_start', V.AsStr.ToString, 'kind session_start');
+  V := Root.ObjectGet('sessionId');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'event has sessionId');
+  CheckEqual('evt-1', V.AsStr.ToString, 'sessionId matches');
+  { 第二帧 = create 响应 }
+  D := TakeResponse;
+  CheckTrue(D.Ok, 'create response follows');
+  CheckTrue(D.Msg.Kind = rkResult, 'second frame is result');
+  CheckEqual(1, D.Msg.IdInt, 'create id');
+  LocalServer.Free;
+end;
+
+procedure TestEventsOnRepeatedCreates;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  ResetMemIo(FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"evt-2","root":"/tmp"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, GEventServer);
+  D := TakeResponse;
+  CheckTrue(D.Ok, 'event frame');
+  CheckEqual('code888/event', D.Msg.Method, 'event pushed for second create');
+  Root := JsonParse(D.Msg.Params).Root;
+  V := Root.ObjectGet('sessionId');
+  CheckEqual('evt-2', V.AsStr.ToString, 'sessionId matches');
+  D := TakeResponse;
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create result follows');
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create('/tmp/code888-agent-test');
+  GEventServer := TAgentServer.Create('/tmp/code888-agent-test', @MemWrite);
   T.Test('session create', @TestSessionCreate);
   T.Test('create idempotent', @TestCreateIdempotent);
   T.Test('turn run', @TestTurnRun);
@@ -207,7 +256,10 @@ begin
   T.Test('state get', @TestStateGet);
   T.Test('unknown method -32601', @TestUnknownMethod);
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
+  T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
+  T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
   if not T.Run then
     Halt(1);
   GServer.Free;
+  GEventServer.Free;
 end.

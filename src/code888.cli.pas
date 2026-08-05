@@ -544,7 +544,7 @@ var
   Server: TAgentServer;
 begin
   { M12 S3: code888/* 方法 + 标准 LSP 生命周期 }
-  Server := TAgentServer.Create(Code888Home);
+  Server := TAgentServer.Create(Code888Home, @CliStdoutWrite);
   try
     RunJsonRpcLoop(MakeJsonRpcIo(@CliStdinRead, @CliStdoutWrite),
       @AgentHandlerProc, Server);
