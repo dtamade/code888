@@ -19,7 +19,9 @@ uses
   code888.config,
   code888.provider,
   code888.provider.fake,
-  code888.runtime;
+  code888.runtime,
+  code888.tools,
+  code888.workspace.permission;
 
 type
   TCliCommand = (
@@ -237,19 +239,23 @@ var
   Discovered: TCliStringArray;
   { M11: analyze 真跑 }
   Prompt: string;
+  ToolsWanted: Boolean;
   Prov: TLLMProvider;
   Rt: TRuntime;
   Msg: TMessage;
   K: Integer;
 begin
-  { M11: --config <path> 任意位置提取；重复/缺值 → usage 1 }
+  { M11: --config <path> / --tools 任意位置提取；重复/缺值 → usage 1 }
   Cfg := nil;
+  ToolsWanted := False;
   SetLength(CfgArgs, 0);
   I := 0;
   while I <= High(Args) do
   begin
     A := Args[I];
-    if A = '--config' then
+    if A = '--tools' then
+      ToolsWanted := True
+    else if A = '--config' then
     begin
       if Cfg <> nil then
       begin
@@ -454,7 +460,15 @@ begin
         try
           Rt.BindSession(Sess, False);
           Rt.SetProvider(Prov);
-          Rt.SetTools([]);
+          if ToolsWanted then
+          begin
+            { M11 S2: --tools 装配内置工具 + M4 默认权限上下文 }
+            RegisterPhase3Tools;
+            Rt.SetTools(ListToolSpecs);
+            Rt.SetPermissionContext(DefaultPermissionContext);
+          end
+          else
+            Rt.SetTools([]);
           try
             Rt.RunTurnText(Prompt);
             { 打印最后一条 assistant 消息文本 }

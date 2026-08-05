@@ -282,6 +282,8 @@ begin
   platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
   try
     CheckEqual(Int64(0), Int64(RunCli(['analyze', 'hello'])), 'analyze runs -> 0');
+    { M11 S2: --tools 装配不炸（fake 不发 tool_use，工具不执行） }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '--tools', 'hi'])), 'analyze --tools -> 0');
     { 会话落盘：用户 + assistant 至少 2 条消息 }
     Sess := LoadSessionById(Home, 'cli-analyze');
     try

@@ -1,7 +1,7 @@
 # code888 开发路线图（权威 · 前向）
 
-> **这是「现在做什么、做到哪、下一刀」的唯一进度权威。**  
-> 决策（API/不变量）仍以 **CONTRACT + [`design-conventions.md`](../design-conventions.md) §0/§7** 为准。  
+> **这是「现在做什么、做到哪、下一刀」的唯一进度权威。**
+> 决策（API/不变量）仍以 **CONTRACT + [`design-conventions.md`](../design-conventions.md) §0/§7** 为准。
 > 定型**历史**见 [`discussion-roadmap.md`](./discussion-roadmap.md)（档案，不指导开工）。
 
 ---
@@ -45,21 +45,21 @@
 
 ### 1.1 为什么
 
-- **边界清晰**：依赖只朝内（registry），方便扩展与重构  
-- **可测**：每模块自己的 focused-gate / `make test-<module>`  
-- **可替换**：Fake → 真 Provider 只动 `provider`，不拆 runtime  
-- **避免**：为赶 Phase 在 14 个目录同时铺半成品  
+- **边界清晰**：依赖只朝内（registry），方便扩展与重构
+- **可测**：每模块自己的 focused-gate / `make test-<module>`
+- **可替换**：Fake → 真 Provider 只动 `provider`，不拆 runtime
+- **避免**：为赶 Phase 在 14 个目录同时铺半成品
 
 ### 1.2 单模块闭环（Definition of Done）
 
 对每个主攻模块：
 
-1. 读 **CONTRACT** + registry 允许依赖 +（若关键设计）三仓对照短表  
-2. 实现 **只**落在该模块 unit（及已批准的 core facade）  
-3. **`tests/<module>/`** 用 `nextpas.core.test`；对应该模块 focused-gate **子集**绿  
-4. 不偷偷改邻模块业务；交界只经已文档化 API  
-5. 需要邻模块时：先完成/稳定其公开面，或显式用接口/桩  
-6. 提交：`feat(<module>): …`；更新本文件 §1.3 状态  
+1. 读 **CONTRACT** + registry 允许依赖 +（若关键设计）三仓对照短表
+2. 实现 **只**落在该模块 unit（及已批准的 core facade）
+3. **`tests/<module>/`** 用 `nextpas.core.test`；对应该模块 focused-gate **子集**绿
+4. 不偷偷改邻模块业务；交界只经已文档化 API
+5. 需要邻模块时：先完成/稳定其公开面，或显式用接口/桩
+6. 提交：`feat(<module>): …`；更新本文件 §1.3 状态
 
 ### 1.3 模块实现顺序（依赖朝内）
 
@@ -75,7 +75,7 @@
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | **增量（S1-S3 DONE）** | TOML 加载/分层 merge/热重载/自动发现（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 七触发点 | ≈ phase5 |
-| **M11** | `cli` | 增量（--config + analyze 真跑 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
+| **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
 | **M12** | `server` | QUEUED | LSP/JSON-RPC 池 | D24 |
 | **M13** | `tui` | QUEUED | 三区+slash；只 core.tui | ≈ phase6 |
 
@@ -122,10 +122,10 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 ## 3. 顺序纪律
 
-1. **主节奏 = 模块序 §1.3**（M1 → M2 → …）；不跳过未稳定的底层去堆 Surface。  
-2. **一次一个主模块**；邻模块只读其公开 API 或测试桩。  
-3. Phase 用于验收与对外叙事；**不**用 Phase 当借口跨 5 个目录同时半成品。  
-4. 禁止未改本文件就开 TUI 全产品 / 真公网默认 CI / 14 模块空 shell。  
+1. **主节奏 = 模块序 §1.3**（M1 → M2 → …）；不跳过未稳定的底层去堆 Surface。
+2. **一次一个主模块**；邻模块只读其公开 API 或测试桩。
+3. Phase 用于验收与对外叙事；**不**用 Phase 当借口跨 5 个目录同时半成品。
+4. 禁止未改本文件就开 TUI 全产品 / 真公网默认 CI / 14 模块空 shell。
 5. API 冲突：先 CONTRACT / §7，再改本路线图，再实现。
 
 ---
@@ -169,8 +169,8 @@ make test-session
 …
 ```
 
-- 每模块测试目录：`tests/<module>/`（与 `docs/<module>/tests/focused-gate.md` 对齐）。  
-- `NEXTPAS_CORE` 覆盖 sibling core。  
+- 每模块测试目录：`tests/<module>/`（与 `docs/<module>/tests/focused-gate.md` 对齐）。
+- `NEXTPAS_CORE` 覆盖 sibling core。
 - 通用缺口 → **反哺 core**。
 
 ---
@@ -190,12 +190,12 @@ make test-session
 
 ## 8. 修订
 
-- 2026-07-30：初版 Phase 叙事。  
-- 2026-07-30：改为 **module-first**；Phase 降为验收打包；下一刀 M1 protocol。  
-- 2026-07-31：protocol 文档旗舰收口（CONTRACT 公开 API/校验/编解码/稳定 Event kind；gate 与契约对齐）。  
-- 2026-07-31：M1 protocol **实现 DONE**（`make test-protocol` 全绿含 P0/P1 EDGE + mock 全回合；TOwnedJson + core.json；Role 闭枚举）。  
-- 2026-08-01：M4 workspace/permission **实现 DONE**（CONTRACT 吸收 `PermissionContext`/`need_confirm`；unit `code888.workspace.permission`；策略表 + Exec/Net 白名单 + 路径根内检查；`make test-permission` 20 测绿；全量 172 测绿）。  
-- 2026-08-01：M4 permission **深化** — Exec 白名单改匹配命令主名（不看 Spec.Name）；Net 改 host 精确/子域（拒查询串子串）；空 path deny；CallInput JSON 字段提取；公开 CheckPath/Exec/Net helpers；RegisterStrategy 同 class 覆盖；门测 **35** 绿。  
+- 2026-07-30：初版 Phase 叙事。
+- 2026-07-30：改为 **module-first**；Phase 降为验收打包；下一刀 M1 protocol。
+- 2026-07-31：protocol 文档旗舰收口（CONTRACT 公开 API/校验/编解码/稳定 Event kind；gate 与契约对齐）。
+- 2026-07-31：M1 protocol **实现 DONE**（`make test-protocol` 全绿含 P0/P1 EDGE + mock 全回合；TOwnedJson + core.json；Role 闭枚举）。
+- 2026-08-01：M4 workspace/permission **实现 DONE**（CONTRACT 吸收 `PermissionContext`/`need_confirm`；unit `code888.workspace.permission`；策略表 + Exec/Net 白名单 + 路径根内检查；`make test-permission` 20 测绿；全量 172 测绿）。
+- 2026-08-01：M4 permission **深化** — Exec 白名单改匹配命令主名（不看 Spec.Name）；Net 改 host 精确/子域（拒查询串子串）；空 path deny；CallInput JSON 字段提取；公开 CheckPath/Exec/Net helpers；RegisterStrategy 同 class 覆盖；门测 **35** 绿。
 - 2026-08-01：M4 permission **二次深化** — 移除冗余有 bug 的 `PathTraversalProtected`（编译错误+逻辑无效；`CheckPath` 前缀检查已覆盖 `..` 逃逸）；JSON 提取改用 `nextpas.core.json`（删手写 `ExtractJsonStringField`）；Exec 命令链 fail-closed（`&&`/`||`/`;`/`|`/`$()`/反引号/`>` → deny）；deny 规则优先于 allow（`ExecDenylist`/`NetDenylist`）；门测 **44** 绿；全量 **196** 绿。
 - 2026-08-01：M4 permission **三次深化** — 受保护元数据路径（D-Deep4）：Write 拒 `.git`/`.code888`（含嵌套），Read 不受限；对照 codex `forbidden_agent_metadata_write`；门测 **50** 绿；全量 **202** 绿。
 - 2026-08-01：M4 permission **四次深化** — Net endpoint scheme/host/port 三元组（D-Deep5，对照 codex HostApprovalKey）；deny 条目支持 host/host:port/scheme://host[:port] 精确匹配（对照 grok allow/deny 异构匹配）；NetHostFromInput 委托 endpoint（向后兼容）；门测 **56** 绿；全量 **208** 绿。
@@ -245,6 +245,7 @@ make test-session
   - **S38 TWorkspaceSnapshot 加 PendingWt 字段** — 可观测性增强：Snapshot 原不含 pending 字段，caller 看到 wsCreatingWT 但无知创建中 worktree（`84a2f23`）。补 BindWorktree 路径清空 pending。新增门测 `snapshot pending wt (S38)`。
   - 门测 workspace 49 + worktree 49 = 98 绿。**S1-S38 全部完成**：4 处真 bug 已修复（S27/S33/S34/S37），silent except 治理完成，可观测性增强，全量 328 绿。
 - 2026-08-04：M7 tools **S10 审批流程 DONE** — `TApprovalStore` + `TConfirmCallback`（protocol 层）+ `MakeApprovalKey`/`ApprovalStoreHas`/`ApprovalStorePut`/`EmptyApprovalStore`；runtime 加 `FApprovalStore`/`FConfirmCallback` 字段 + `SetApprovalStore`/`SetConfirmCallback`/`GetApprovalStore`；工具循环 `Decide` 后插审批门（四分支：缓存 approved/denied + 回调 + 无回调）；permission `StrategyRead` 对未信任设 `NeedConfirm = not Ctx.Trusted`；确认原因由运行时生成（permission policy / tool capability）；protocol 门测 48 绿（+4 S10 store/key）+ permission 门测 60 绿（+NeedConfirm 断言）+ phase1 门测 27 绿（+4 runtime 集成：approved/denied/cached/callback-fail）；对照 codex ApprovalStore（code888 用运行时内存+完整输入键，不哈希不跨会话——更保守）。
+- 2026-08-05：M11 S2 cli **analyze --tools 装配 DONE** — `--tools` 布尔旗标任意位置提取（不进 prompt）→ `RegisterPhase3Tools`（幂等，6 内置工具）+ `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（M4 默认）；exec 保持 Phase 3 拒绝桩（安全默认，显式 enable 留后续刀）；对照 codex exec/read/write/list 内置集（借）/ opencode run 默认携带工具（借）；mutation（注释 exec 注册 → tools 门测红）；tools 门测 +1 断言（幂等）→ **33**、phase1 +1 冒烟 → **55** 绿。
 - 2026-08-05：M11 cli **analyze 真跑 DONE（M1-M11 首次产品闭环）** — `code888 analyze <prompt…>`：Rest 拼接 prompt（空 → 1）→ `OpenOrCreateSession(Home, cwd, 'cli-analyze')` 复用 → provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络、无公网 CI）→ `RunTurnText`（`SetTools([])` 纯对话，工具注入留后续）→ 打印末条 assistant 文本 → 0；`ERuntimeError` → 1；对照 codex `exec` / opencode `run` 一次性非交互执行（借）；mutation（禁用 RunTurnText → 消息落盘测试红）；phase1 +2、改 1（analyze stub 2 → 真跑 0）→ **55** 绿。
 - 2026-08-05：M9 config **S3 自动发现 DONE** — `DiscoverConfigLayers` 纯函数（存在/缺失/顺序/坏文件仍列出）+ cli 自动组合 用户级 `<Code888Home>/config.toml` → 项目级 `<cwd>/.code888/config.toml` → 显式 `--config`（最高优先），坏层 → 退出码 3；对照 codex `~/.codex/config.toml` + 仓库级自动合并（借）/ opencode 全局+项目发现（借）；mutation（删 Exists 过滤 → 门测红）；config 门测 +1 → **9**、phase1 +1 → **54** 绿。
 - 2026-08-05：runtime **ApplyConfig DONE（M8/M9 集成）** — `TRuntime.ApplyConfig(cfg)`：TOML 键 → 编排 setter（max_rounds/token·tool_budget/compaction_budget/retry_*，缺失键不改）；对照 codex config→agent 参数映射（借）；mutation（删 max_rounds 映射 → 门测红）；phase1 +2 → **53** 绿；config 从「校验壳」升级为「行为驱动」。

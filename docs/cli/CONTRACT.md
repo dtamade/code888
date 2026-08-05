@@ -34,7 +34,7 @@ procedure PrintHelp;
 |------|----------------|
 | `code888 version` | **必达**：打印版本，退出 0 |
 | `code888 --help` / 无参 | **必达**：帮助文本，退出 0（或无参打印帮助，与实现一致但须文档化） |
-| `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → 打印末条 assistant 文本 → **0**；`ERuntimeError` → **1**；session corrupt → **2** |
+| `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → 打印末条 assistant 文本 → **0**；`ERuntimeError` → **1**；session corrupt → **2**；`--tools`（任意位置）装配 `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（exec 保持 Phase 3 拒绝桩） |
 | `code888 server lsp …` | **可解析**（含 `--stdio` 透传意图）；执行体可为桩 → 退出 **2**，除非已接 server |
 | 未知子命令 | 退出 **1** |
 | 会话旗标 `-c/-r/-s` | **可解析**（D23）；无持久化实现时与 analyze 一样可桩退出 2，但**不得**解析失败装成功 |

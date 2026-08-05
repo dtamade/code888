@@ -715,6 +715,7 @@ var
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3 tools');
+  CheckTrue(RegisterPhase3Tools, 'idempotent re-register');
 
   Expected := TStringArray.Create(
     TOOL_READFILE, TOOL_LISTDIR, TOOL_GITSTATUS,
