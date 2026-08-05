@@ -254,6 +254,12 @@ stateDiagram-v2
 
 对照：codex `compact.rs`（借：摘要替换历史 + 有界预算；拒 remote compaction 与 fallback prompt）；opencode `compaction.ts`（借：尾部窗口保留；拒 estimate/prune 分层状态机）；grok（借：压缩触发恢复；拒 prefire 两遍压缩与百分比阈值——错误触发更保守）。
 
+## 6.3 assistant 流观察者（M8 S16）
+
+`RequestCompletion` 经 `DrainCompletionObserved` 拉取：每个 delta 按到达顺序回调 `FStreamObserver`（非 nil 时），同时追加进收集数组，数组仍完整喂 `FoldStreamDeltas`——Fold / 预算 / 重试 / 压缩语义零变化。首次推理、re-infer、压缩摘要三处 LLM 调用全部观察。
+
+对照：codex EventMsg 流（借：delta 实时上送；拒协议事件通道）；opencode stream events（借：流上 tap 不改 fold；拒独立事件 schema 层）；grok sampler events（借：采样期间实时可观测；拒 actor/mailbox 管道）。
+
 ## 7. 不变量
 
 ### 7.1 状态机

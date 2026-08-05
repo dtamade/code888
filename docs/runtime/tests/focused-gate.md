@@ -306,6 +306,9 @@
 | runtime compaction succeeds (S15) | overflow → 摘要 → 重试成功：3 次调用、mrSystem 摘要、meta_compacted、Idle |
 | runtime compaction exhausted (S15) | 重试仍 overflow 且预算用尽：Failed + 抛出，无第 4 次调用 |
 | runtime compaction summary fails (S15) | 摘要调用失败：Failed + 原错误抛出，无重试 |
+| runtime stream observer main (S16) | 主路径按序收到 text delta + message_end |
+| runtime stream observer re-infer (S16) | 工具轮与 re-infer 轮 delta 均被观察 |
+| runtime stream observer compaction (S16) | 压缩摘要调用 delta 也被观察 |
 
 ---
 

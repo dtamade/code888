@@ -38,6 +38,9 @@ type
 
   TMessages = array of TMessage;
 
+  { M8 S16: assistant 流式观察者——每个 delta 按到达顺序回调 }
+  TAssistantStreamCallback = procedure(const ADelta: TStreamDelta);
+
 const
   { M8 S15: 压缩摘要指令（固定内联，非外部 prompt 文件） }
   CCompactionPrompt =
@@ -68,6 +71,11 @@ type
     FTurnCancel: ICancellationSource;
     { M8 S15: 本 turn 上下文压缩预算（0=禁用） }
     FCompactionBudget: Integer;
+    { M8 S16: assistant 流观察者；nil=不观察 }
+    FStreamObserver: TAssistantStreamCallback;
+    { M8 S16: 拉取 + 实时回调 + 收集；Fold 语义不变 }
+    procedure DrainCompletionObserved(const Comp: ILLMCompletion;
+      out ADeltas: specialize TArray<TStreamDelta>);
     { M8 S15: 从 session 组装消息；主路径与压缩重试共用 }
     function BuildMessages: TMessages;
     { M8 S15: 摘要调用 + 记录 mrSystem + 截断历史；失败返回 False }
@@ -112,6 +120,8 @@ type
       AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000);
     { M8 S15: 每 turn 上下文压缩预算；0=禁用（默认 1） }
     procedure SetCompactionBudget(AMax: Integer);
+    { M8 S16: 设置 assistant 流观察者（nil=关闭） }
+    procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
     { S10: 审批存储 + 确认回调 }
     procedure SetApprovalStore(const AStore: TApprovalStore);
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
@@ -203,6 +213,7 @@ begin
   FProviderRetryMaxDelayMs := 30000;
   FTurnCancel := nil;
   FCompactionBudget := 1;
+  FStreamObserver := nil;
 end;
 
 destructor TRuntime.Destroy;
@@ -371,6 +382,31 @@ begin
   RunTurnMessage(Msg);
 end;
 
+procedure TRuntime.SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
+begin
+  FStreamObserver := ACallback;
+end;
+
+procedure TRuntime.DrainCompletionObserved(const Comp: ILLMCompletion;
+  out ADeltas: specialize TArray<TStreamDelta>);
+var
+  D: TStreamDelta;
+  N: Integer;
+begin
+  ADeltas := nil;
+  if Comp = nil then
+    Exit;
+  N := 0;
+  while Comp.NextDelta(D) do
+  begin
+    if Assigned(FStreamObserver) then
+      FStreamObserver(D);
+    SetLength(ADeltas, N + 1);
+    ADeltas[N] := D;
+    Inc(N);
+  end;
+end;
+
 function TRuntime.CompactionSucceed: Boolean;
 var
   Msgs: TMessages;
@@ -391,7 +427,7 @@ begin
     Msgs[0] := MakeTextMessage(FSession.NextId('msg'), mrSystem, CCompactionPrompt);
 
     Comp := FProvider.ChatCompletion(Msgs, []);
-    Deltas := DrainCompletion(Comp);
+    DrainCompletionObserved(Comp, Deltas);
     if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
       Exit(False);
     Summary := '';
@@ -523,7 +559,7 @@ begin
           Cur[I] := AMessages[I];
       end;
       Comp := FProvider.ChatCompletion(Cur, ATools);
-      ADeltas := DrainCompletion(Comp);
+      DrainCompletionObserved(Comp, ADeltas);
       Exit(True);
     except
       on E: EBudgetExhausted do

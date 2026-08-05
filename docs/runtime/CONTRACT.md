@@ -64,6 +64,11 @@ procedure SetCompactionBudget(max: Integer);
   // lecContextOverflow → 摘要压缩（mrSystem + Compact(12)）后重试。
   // 预算内最多压缩 max 次；0=禁用。摘要失败按原溢出错误 Failed。
 
+// —— M8 S16：assistant 流观察者——
+procedure SetAssistantStreamCallback(cb: TAssistantStreamCallback);
+  // 每次推理（含 re-infer 与压缩摘要）的每个 delta 按序回调。
+  // nil=关闭；不改变 Fold 语义。
+
 procedure Cancel;
   // 1) 标记 AgentState=Cancelled（或经合法转移进入）
   // 2) 协作停止 in-flight Provider/Tools
@@ -122,6 +127,9 @@ function GetState: SessionSnapshot;
   - 摘要失败（Provider 异常 / 空摘要 / fold 失败）→ `Failed` + 原溢出错误抛出
   - 重试仍溢出且预算用尽 → `Failed` + 抛出（有界，不无限循环）
   - 主路径与压缩重试共用 `BuildMessages` 组装，防止两处漂移
+- **M8 S16**：`SetAssistantStreamCallback(cb)` — 拉取流时按到达顺序回调每个 `TStreamDelta`（nil=关闭，默认）
+  - 覆盖全部 LLM 调用：首次推理、工具后 re-infer、压缩摘要
+  - 回调不改变 Fold / 预算 / 重试 / 压缩语义（收集数组仍完整喂 Fold）
 
 ## 7. 开发契约
 

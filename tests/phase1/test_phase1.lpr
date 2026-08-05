@@ -1967,6 +1967,171 @@ begin
   end;
 end;
 
+{ M8 S16: 流式观察者——全局收集 delta 序列 }
+var
+  GObservedKinds: array of TStreamDeltaKind;
+  GObservedTexts: array of string;
+
+procedure ClearObserved;
+begin
+  SetLength(GObservedKinds, 0);
+  SetLength(GObservedTexts, 0);
+end;
+
+function ObservedCount: Integer;
+begin
+  Result := Length(GObservedKinds);
+end;
+
+procedure StreamObserver(const ADelta: TStreamDelta);
+begin
+  SetLength(GObservedKinds, Length(GObservedKinds) + 1);
+  GObservedKinds[High(GObservedKinds)] := ADelta.Kind;
+  SetLength(GObservedTexts, Length(GObservedTexts) + 1);
+  GObservedTexts[High(GObservedTexts)] := ADelta.Text;
+end;
+
+procedure TestRuntimeStreamObserverMain;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+begin
+  ClearObserved;
+  Sess := TSession.Create('m8-stream-main');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(0, 0, 0);
+    Rt.SetAssistantStreamCallback(@StreamObserver);
+
+    Rt.RunTurnText('ping');
+
+    CheckTrue(ObservedCount >= 2, 'observed text + message_end, got ' + IntToStr(ObservedCount));
+    CheckEqual(Ord(sdkTextDelta), Ord(GObservedKinds[0]), 'first delta text');
+    CheckEqual('retry ok', GObservedTexts[0], 'text content');
+    CheckEqual(Ord(sdkMessageEnd), Ord(GObservedKinds[High(GObservedKinds)]), 'last delta message_end');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeStreamObserverReInfer;
+var
+  TmpDir: string;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  D1: TStreamDeltaArray;
+  D: TStreamDelta;
+  I: Integer;
+  FoundTool: Boolean;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  TmpDir := '/tmp/code888-m8-stream-' + IntToStr(GetTickCount64 mod 1000000);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'stream', PermDefault);
+
+  ClearObserved;
+  Sess := TSession.Create('m8-stream-reinfer');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(0, 0, 0);
+    Rt.SetAssistantStreamCallback(@StreamObserver);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    { 观察者应看到 tool_use（第一轮）与文本（re-infer 轮） }
+    FoundTool := False;
+    for I := 0 to ObservedCount - 1 do
+      if GObservedKinds[I] = sdkToolUseStart then
+        FoundTool := True;
+    CheckTrue(FoundTool, 'tool_use observed');
+    CheckTrue(ObservedCount >= 4, 'observed both calls, got ' + IntToStr(ObservedCount));
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeStreamObserverCompaction;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  I: Integer;
+  FoundSummary: Boolean;
+begin
+  ClearObserved;
+  Sess := TSession.Create('m8-stream-compact');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecContextOverflow);
+    Prov.AddDeltas(SummaryOkDeltas);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(0, 0, 0);
+    Rt.SetAssistantStreamCallback(@StreamObserver);
+
+    Rt.RunTurnText('ping');
+
+    { 摘要调用也走观察者 }
+    FoundSummary := False;
+    for I := 0 to ObservedCount - 1 do
+      if (GObservedKinds[I] = sdkTextDelta) and (GObservedTexts[I] = 'summary of the conversation') then
+        FoundSummary := True;
+    CheckTrue(FoundSummary, 'summary deltas observed');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestRuntimeBudgetTokensExhausted;
 var
   TmpDir: string;
@@ -2505,6 +2670,9 @@ begin
   T.Test('runtime compaction succeeds (M8 S15)', @TestRuntimeCompactionSucceeds);
   T.Test('runtime compaction exhausted (M8 S15)', @TestRuntimeCompactionExhausted);
   T.Test('runtime compaction summary fails (M8 S15)', @TestRuntimeCompactionSummaryFails);
+  T.Test('runtime stream observer main (M8 S16)', @TestRuntimeStreamObserverMain);
+  T.Test('runtime stream observer re-infer (M8 S16)', @TestRuntimeStreamObserverReInfer);
+  T.Test('runtime stream observer compaction (M8 S16)', @TestRuntimeStreamObserverCompaction);
 
   if not T.Run then
     Halt(1);
