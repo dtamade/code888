@@ -1,6 +1,6 @@
 # server CONTRACT.md
 
-> code888/server — LSP / JSON-RPC 服务器契约（Phase 0）  
+> code888/server — LSP / JSON-RPC 服务器契约（Phase 0）
 > 决策 **D21 / D23 / D24**；实现语言 Pascal/FPC + nextpas.core（VSCode 等为集成目标，非依赖）。
 
 ## 1. 模块职责
@@ -8,6 +8,11 @@
 将编辑器（VSCode 等）经 **LSP / JSON-RPC** 接入 agent：翻译为对 **runtime** 的调用（BindSession / RunTurn* / Cancel / GetState），推送进度与诊断类通知。
 
 **不做**：直接 git/workspace 语义、不执行工具、不持有第二套 HttpClient、不替代 cli 解析 argv。
+
+## 1.5 实现状态
+
+- **S1 DONE（2026-08-05）**：`code888.server.rpc` JSON-RPC 2.0 消息层 — 编解码（request/notification/result/error；id string/int；params/result/data 原始 JSON 承载）+ LSP Content-Length 帧（增量 buffer feed、多余头忽略、非数字/缺失/超长 → fatal、8 MiB 防御）；严格校验拒绝 → -32600（缺 jsonrpc、非对象、error 缺 code/message、result+error 并存、非法 id 类型）；无 id method 消息按规范判为 notification。
+- **未实现**：stdio/socket 传输、ServerCommand 翻译、session 池（S2+）。
 
 ## 2. 公开类型
 
@@ -32,7 +37,7 @@ end;
 | **stdio** | `code888 server lsp --stdio` | **必达实现路径**；单客户端常见 |
 | **daemon** | `code888 server lsp --daemon`（及文档化的 socket/地址选项） | **契约必选**；允许多客户端连同一进程 |
 
-- cli 负责解析并调用 `StartLspServer`（或等价）；server 不解析业务子命令。  
+- cli 负责解析并调用 `StartLspServer`（或等价）；server 不解析业务子命令。
 - 正式帧编解码若通用可反哺 core；agent method 语义留 server。
 
 ### 3.2 进程与 Session 池（D24）
@@ -59,8 +64,8 @@ LSP/JSON-RPC 请求
 
 ### 4.1 标准 LSP（按需实现）
 
-- `initialize` / `initialized` / `shutdown` / `exit`  
-- 其余 textDocument/* 按产品需要增量；**不**要求 Phase 1 实现完整语言服务器  
+- `initialize` / `initialized` / `shutdown` / `exit`
+- 其余 textDocument/* 按产品需要增量；**不**要求 Phase 1 实现完整语言服务器
 
 ### 4.2 code888 扩展（前缀冻结）
 
@@ -80,10 +85,10 @@ LSP/JSON-RPC 请求
 
 ## 5. VSCode 集成（D24）
 
-- **文档要求**：插件应支持 **CLI** 与 **LSP** 双路径（与 design-conventions 一致）。  
-- **实现可分期**：先 LSP 或先 CLI 均可，但契约与设置项须预留两者。  
-- CLI：`code888 analyze …`、会话旗标 D23。  
-- LSP：`code888 server lsp --stdio` 与 daemon 配置。  
+- **文档要求**：插件应支持 **CLI** 与 **LSP** 双路径（与 design-conventions 一致）。
+- **实现可分期**：先 LSP 或先 CLI 均可，但契约与设置项须预留两者。
+- CLI：`code888 analyze …`、会话旗标 D23。
+- LSP：`code888 server lsp --stdio` 与 daemon 配置。
 
 ## 6. 核心函数
 
@@ -96,24 +101,24 @@ procedure StartLspServer(stdio: Boolean);
 
 ## 7. 不变量
 
-1. server **只翻译**，不执行 tools/git  
-2. 不 `uses` 业务 fs/git 替代 workspace  
-3. 出站 LLM 不经 server 直连；经 runtime → TLLMProvider（D18）  
-4. 多 Session 必须按 sessionId 隔离  
-5. stdio 与 daemon **均在契约内**（D24）  
-6. 改前读本 CONTRACT  
+1. server **只翻译**，不执行 tools/git
+2. 不 `uses` 业务 fs/git 替代 workspace
+3. 出站 LLM 不经 server 直连；经 runtime → TLLMProvider（D18）
+4. 多 Session 必须按 sessionId 隔离
+5. stdio 与 daemon **均在契约内**（D24）
+6. 改前读本 CONTRACT
 
 ## 8. 错误契约
 
-- 未知 sessionId → 可映射 JSON-RPC 错误（如 InvalidParams）  
-- load 不存在 → 与 D23 一致的「不存在」语义  
-- 会话损坏 → 运行时错误语义  
+- 未知 sessionId → 可映射 JSON-RPC 错误（如 InvalidParams）
+- load 不存在 → 与 D23 一致的「不存在」语义
+- 会话损坏 → 运行时错误语义
 
 ## 9. 开发契约
 
-- 补丁不跨模块塞 agent 逻辑  
-- 通用 JSON-RPC/传输反哺 core  
-- truth level：本契约升格后 registry 可标 `source-contract` / `focused-runtime`  
+- 补丁不跨模块塞 agent 逻辑
+- 通用 JSON-RPC/传输反哺 core
+- truth level：本契约升格后 registry 可标 `source-contract` / `focused-runtime`
 
 ## 10. 相关文档
 

@@ -1,0 +1,207 @@
+program test_rpc;
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.base,
+  nextpas.core.exception,
+  nextpas.core.json,
+  nextpas.core.test,
+  code888.server.rpc;
+
+procedure TestEncodeDecodeRequest;
+var
+  E: string;
+  D: TJsonRpcDecodeResult;
+begin
+  E := EncodeJsonRpcMessage(MakeJsonRpcRequest('42', 'initialize', '{"x":1}'));
+  D := DecodeJsonRpcMessage(E);
+  CheckTrue(D.Ok, 'decode ok: ' + E);
+  CheckTrue(D.Msg.Kind = rkRequest, 'kind request');
+  CheckTrue(D.Msg.HasId, 'has id');
+  CheckEqual('42', D.Msg.IdStr, 'id str');
+  CheckEqual('initialize', D.Msg.Method, 'method');
+  CheckEqual('{"x":1}', D.Msg.Params, 'params');
+end;
+
+procedure TestEncodeDecodeNotification;
+var
+  E: string;
+  D: TJsonRpcDecodeResult;
+begin
+  E := EncodeJsonRpcMessage(MakeJsonRpcNotification('code888/event', '{"s":1}'));
+  D := DecodeJsonRpcMessage(E);
+  CheckTrue(D.Ok, 'decode ok: ' + E);
+  CheckTrue(D.Msg.Kind = rkNotification, 'kind notification');
+  CheckFalse(D.Msg.HasId, 'no id');
+  CheckEqual('code888/event', D.Msg.Method, 'method');
+  CheckEqual('{"s":1}', D.Msg.Params, 'params');
+end;
+
+procedure TestEncodeDecodeResult;
+var
+  E: string;
+  D: TJsonRpcDecodeResult;
+begin
+  E := EncodeJsonRpcMessage(MakeJsonRpcResult('7', '{"ok":true}'));
+  D := DecodeJsonRpcMessage(E);
+  CheckTrue(D.Ok, 'decode ok: ' + E);
+  CheckTrue(D.Msg.Kind = rkResult, 'kind result');
+  CheckEqual('7', D.Msg.IdStr, 'id');
+  CheckEqual('{"ok":true}', D.Msg.Result, 'result');
+end;
+
+procedure TestEncodeDecodeError;
+var
+  E: string;
+  D: TJsonRpcDecodeResult;
+begin
+  E := EncodeJsonRpcMessage(MakeJsonRpcError('7', -32601, 'method not found', ''));
+  D := DecodeJsonRpcMessage(E);
+  CheckTrue(D.Ok, 'decode ok: ' + E);
+  CheckTrue(D.Msg.Kind = rkError, 'kind error');
+  CheckEqual('7', D.Msg.IdStr, 'id');
+  CheckEqual(-32601, D.Msg.Error.Code, 'error code');
+  CheckEqual('method not found', D.Msg.Error.Message, 'error message');
+end;
+
+procedure TestIntIdRoundtrip;
+var
+  E: string;
+  D: TJsonRpcDecodeResult;
+  M: TJsonRpcMessage;
+begin
+  M := Default(TJsonRpcMessage);
+  M.Kind := rkRequest;
+  M.HasId := True;
+  M.IdIsInt := True;
+  M.IdInt := 42;
+  M.Method := 'code888/state/get';
+  E := EncodeJsonRpcMessage(M);
+  D := DecodeJsonRpcMessage(E);
+  CheckTrue(D.Ok, 'decode ok: ' + E);
+  CheckTrue(D.Msg.IdIsInt, 'id is int');
+  CheckEqual(42, D.Msg.IdInt, 'id value');
+end;
+
+procedure TestRejectInvalid;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage('{}');
+  CheckFalse(D.Ok, 'empty object rejected');
+  CheckEqual(-32600, D.ErrorCode, 'invalid request code');
+
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","method":"m"}');
+  CheckTrue(D.Ok, 'no-id method is a valid notification');
+  CheckTrue(D.Msg.Kind = rkNotification, 'kind notification');
+
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":1,"method":"m","params":5}');
+  CheckTrue(D.Ok, 'id+method is a valid request');
+  CheckTrue(D.Msg.Kind = rkRequest, 'kind request');
+
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":1,"result":1,"error":{"code":1,"message":"x"}}');
+  CheckFalse(D.Ok, 'result+error both rejected');
+
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":1,"error":{"message":"x"}}');
+  CheckFalse(D.Ok, 'error without code rejected');
+
+  D := DecodeJsonRpcMessage('[1,2]');
+  CheckFalse(D.Ok, 'non-object rejected');
+
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":true,"method":"m"}');
+  CheckFalse(D.Ok, 'bool id rejected');
+end;
+
+procedure TestFrameRoundtrip;
+var
+  Payload: string;
+  F: string;
+  FramePos: Integer;
+  OutP: string;
+  Fatal: Boolean;
+begin
+  Payload := '{"jsonrpc":"2.0","id":1,"method":"m"}';
+  F := FramePayload(Payload);
+  CheckTrue(Pos('Content-Length: ' + IntToStr(Length(Payload)), F) > 0, 'header present');
+  FramePos := 1;
+  CheckTrue(TryReadFrame(F, FramePos, OutP, Fatal), 'frame read');
+  CheckEqual(Payload, OutP, 'payload roundtrip');
+  CheckTrue(FramePos > Length(F), 'consumed all');
+end;
+
+procedure TestFrameSplitAndMultiple;
+var
+  P1, P2, Buf: string;
+  FramePos: Integer;
+  OutP: string;
+  Fatal: Boolean;
+begin
+  P1 := '{"jsonrpc":"2.0","id":1,"method":"a"}';
+  P2 := '{"jsonrpc":"2.0","id":2,"method":"b"}';
+  Buf := FramePayload(P1) + FramePayload(P2);
+  FramePos := 1;
+  CheckTrue(TryReadFrame(Buf, FramePos, OutP, Fatal), 'first frame');
+  CheckEqual(P1, OutP, 'first payload');
+  CheckTrue(TryReadFrame(Buf, FramePos, OutP, Fatal), 'second frame');
+  CheckEqual(P2, OutP, 'second payload');
+
+  { 半帧分片：先喂半个头部 }
+  Buf := FramePayload(P1);
+  FramePos := 1;
+  CheckFalse(TryReadFrame(Copy(Buf, 1, 7), FramePos, OutP, Fatal), 'half header waits');
+  CheckFalse(Fatal, 'not fatal');
+  Buf := Copy(Buf, 1, 7) + Copy(Buf, 8, Length(Buf) - 7);
+  CheckTrue(TryReadFrame(Buf, FramePos, OutP, Fatal), 'rest completes');
+  CheckEqual(P1, OutP, 'payload after split');
+end;
+
+procedure TestFrameBadHeaders;
+var
+  FramePos: Integer;
+  OutP: string;
+  Fatal: Boolean;
+  Huge: string;
+  I: Integer;
+begin
+  FramePos := 1;
+  CheckFalse(TryReadFrame('Content-Length: x'#13#10#13#10'{}', FramePos, OutP, Fatal), 'non-numeric length');
+  CheckTrue(Fatal, 'non-numeric fatal');
+
+  FramePos := 1;
+  CheckFalse(TryReadFrame('Foo: bar'#13#10#13#10'{}', FramePos, OutP, Fatal), 'missing content-length');
+  CheckTrue(Fatal, 'missing fatal');
+
+  { 超长防御：9 MiB 头 }
+  Huge := 'Content-Length: ';
+  for I := 1 to 9 * 1024 * 1024 do
+    Huge := Huge + '1';
+  Huge := Huge + #13#10#13#10'{}';
+  FramePos := 1;
+  CheckFalse(TryReadFrame(Huge, FramePos, OutP, Fatal), 'oversized header');
+  CheckTrue(Fatal, 'oversized fatal');
+
+  { 多余头字段（Content-Type 等）应被忽略 }
+  FramePos := 1;
+  CheckTrue(TryReadFrame('Content-Type: application/vscode-jsonrpc; charset=utf-8'#13#10'Content-Length: 2'#13#10#13#10'{}',
+    FramePos, OutP, Fatal), 'extra headers ok');
+  CheckEqual('{}', OutP, 'extra headers payload');
+end;
+
+var
+  T: TTestSuite;
+
+begin
+  T := TTestSuite.Create('code888 server rpc (M12 S1)');
+  T.Test('request roundtrip', @TestEncodeDecodeRequest);
+  T.Test('notification roundtrip', @TestEncodeDecodeNotification);
+  T.Test('result roundtrip', @TestEncodeDecodeResult);
+  T.Test('error roundtrip', @TestEncodeDecodeError);
+  T.Test('int id roundtrip', @TestIntIdRoundtrip);
+  T.Test('strict rejection', @TestRejectInvalid);
+  T.Test('frame roundtrip', @TestFrameRoundtrip);
+  T.Test('frame split + multiple', @TestFrameSplitAndMultiple);
+  T.Test('frame bad headers', @TestFrameBadHeaders);
+  if not T.Run then
+    Halt(1);
+end.

@@ -18,6 +18,7 @@ PERM_TEST_DIR := $(ROOT)/tests/workspace/permission
 GIT_TEST_DIR := $(ROOT)/tests/workspace/git
 WS_TEST_DIR := $(ROOT)/tests/workspace
 TOOLS_TEST_DIR := $(ROOT)/tests/tools
+SERVER_TEST_DIR := $(ROOT)/tests/server
 BENCH_DIR:= $(ROOT)/benchmarks/phase1
 BUILD    := $(ROOT)/build
 LIB_DIR  := $(BUILD)/lib
@@ -31,7 +32,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test test-phase2 bench-phase1 bench version help clean check-core
+	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench version help clean check-core
 
 all: code888
 
@@ -105,7 +106,11 @@ test-config: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_config $(TEST_DIR)/../config/test_config.lpr
 	$(BIN_DIR)/test_config
 
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-phase1
+test-server: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
+	$(BIN_DIR)/test_rpc
+
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test-phase1
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000

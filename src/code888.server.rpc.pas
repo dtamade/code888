@@ -1,0 +1,406 @@
+{ code888.server.rpc — JSON-RPC 2.0 消息层（M12 S1）
+ *
+ * 纯函数消息编解码 + LSP Content-Length 帧（D24 stdio 必达路径地基）。
+ * 零 IO：不做传输、不做 session 池（S2+）。
+ * 严格校验拒绝 → -32600 invalid request。
+ * 禁止 uses FPC SysUtils。
+ }
+unit code888.server.rpc;
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.json.builder,
+  nextpas.core.json.types,
+  nextpas.core.text.conv;
+
+type
+  { 消息种类：request / notification / result / error }
+  TJsonRpcMsgKind = (rkRequest, rkNotification, rkResult, rkError);
+
+  { JSON-RPC 错误对象 }
+  TJsonRpcError = record
+    Code: Integer;
+    Message: string;
+    Data: string;   { 原始 JSON；空 = 无 data }
+  end;
+
+  { 消息模型：params/result/data 均以原始 JSON 字符串承载（所有权清晰，
+    handler 层再按需解析）；id 支持 string 或 int（规范仅二者） }
+  TJsonRpcMessage = record
+    Kind: TJsonRpcMsgKind;
+    HasId: Boolean;
+    IdIsInt: Boolean;
+    IdStr: string;
+    IdInt: Int64;
+    Method: string;    { request / notification }
+    Params: string;    { request / notification；空 = 无 params }
+    Result: string;    { result }
+    Error: TJsonRpcError;
+  end;
+
+  TJsonRpcDecodeResult = record
+    Ok: Boolean;
+    Msg: TJsonRpcMessage;
+    ErrorCode: Integer;      { 0 = ok；否则 JSON-RPC 错误码 }
+    ErrorMessage: string;
+  end;
+
+{ 规范错误码 }
+const
+  JSONRPC_PARSE_ERROR      = -32700;
+  JSONRPC_INVALID_REQUEST  = -32600;
+  JSONRPC_METHOD_NOT_FOUND = -32601;
+  JSONRPC_INVALID_PARAMS   = -32602;
+  JSONRPC_INTERNAL_ERROR   = -32603;
+
+{ 帧头上限（防御性；8 MiB） }
+const
+  RPC_MAX_FRAME_HEADER = 8 * 1024 * 1024;
+
+function MakeJsonRpcRequest(const AId, AMethod, AParams: string): TJsonRpcMessage;
+function MakeJsonRpcNotification(const AMethod, AParams: string): TJsonRpcMessage;
+function MakeJsonRpcResult(const AId, AResult: string): TJsonRpcMessage;
+function MakeJsonRpcError(const AId: string; ACode: Integer;
+  const AMessage, AData: string): TJsonRpcMessage;
+
+{ 编码：消息 → 紧凑 JSON 文本 }
+function EncodeJsonRpcMessage(const AMsg: TJsonRpcMessage): string;
+
+{ 解码：JSON 文本 → 消息；严格校验，失败 → ErrorCode = JSONRPC_INVALID_REQUEST }
+function DecodeJsonRpcMessage(const AJson: string): TJsonRpcDecodeResult;
+
+{ 帧：payload → "Content-Length: N\r\n\r\n" + payload }
+function FramePayload(const APayload: string): string;
+
+{ 增量读帧：从 ABuffer 的 APos 起解析一帧。
+  - 成功：返回 True，APayload 拿到 body，APos 推进过整帧
+  - 数据不足：返回 False，AFatal = False（等更多数据）
+  - 坏帧/超长：返回 False，AFatal = True（连接级错误，无法恢复）
+  多余头字段（Content-Type 等）忽略；Content-Length 必选。 }
+function TryReadFrame(const ABuffer: string; var APos: Integer;
+  out APayload: string; out AFatal: Boolean): Boolean;
+
+implementation
+
+function MakeJsonRpcRequest(const AId, AMethod, AParams: string): TJsonRpcMessage;
+begin
+  Result := Default(TJsonRpcMessage);
+  Result.Kind := rkRequest;
+  Result.HasId := True;
+  Result.IdStr := AId;
+  Result.Method := AMethod;
+  Result.Params := AParams;
+end;
+
+function MakeJsonRpcNotification(const AMethod, AParams: string): TJsonRpcMessage;
+begin
+  Result := Default(TJsonRpcMessage);
+  Result.Kind := rkNotification;
+  Result.Method := AMethod;
+  Result.Params := AParams;
+end;
+
+function MakeJsonRpcResult(const AId, AResult: string): TJsonRpcMessage;
+begin
+  Result := Default(TJsonRpcMessage);
+  Result.Kind := rkResult;
+  Result.HasId := True;
+  Result.IdStr := AId;
+  Result.Result := AResult;
+end;
+
+function MakeJsonRpcError(const AId: string; ACode: Integer;
+  const AMessage, AData: string): TJsonRpcMessage;
+begin
+  Result := Default(TJsonRpcMessage);
+  Result.Kind := rkError;
+  Result.HasId := AId <> '';
+  Result.IdStr := AId;
+  Result.Error.Code := ACode;
+  Result.Error.Message := AMessage;
+  Result.Error.Data := AData;
+end;
+
+{ ── 编码 ────────────────────────────────────────────────────────────────── }
+
+{ 校验原始 JSON 片段有效性（空 = 省略） }
+function RawJsonValid(const ARaw: string): Boolean;
+var
+  V: TJsonValue;
+begin
+  if ARaw = '' then
+    Exit(False);
+  V := JsonParse(ARaw).Root;
+  Result := V.IsValid;
+end;
+
+function EncodeJsonRpcMessage(const AMsg: TJsonRpcMessage): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('jsonrpc');
+  B.Str('2.0');
+  case AMsg.Kind of
+    rkRequest, rkNotification:
+      begin
+        if AMsg.Kind = rkRequest then
+        begin
+          B.Key('id');
+          if AMsg.IdIsInt then
+            B.Int(AMsg.IdInt)
+          else
+            B.Str(AMsg.IdStr);
+        end;
+        B.Key('method');
+        B.Str(AMsg.Method);
+        if RawJsonValid(AMsg.Params) then
+        begin
+          B.Key('params');
+          B.RawJson(AMsg.Params);
+        end;
+      end;
+    rkResult:
+      begin
+        B.Key('id');
+        if AMsg.IdIsInt then
+          B.Int(AMsg.IdInt)
+        else
+          B.Str(AMsg.IdStr);
+        B.Key('result');
+        if RawJsonValid(AMsg.Result) then
+          B.RawJson(AMsg.Result)
+        else
+          B.Null;
+      end;
+    rkError:
+      begin
+        B.Key('id');
+        if AMsg.HasId then
+        begin
+          if AMsg.IdIsInt then
+            B.Int(AMsg.IdInt)
+          else
+            B.Str(AMsg.IdStr);
+        end
+        else
+          B.Null;
+        B.Key('error');
+        B.BeginObject;
+        B.Key('code');
+        B.Int(AMsg.Error.Code);
+        B.Key('message');
+        B.Str(AMsg.Error.Message);
+        if RawJsonValid(AMsg.Error.Data) then
+        begin
+          B.Key('data');
+          B.RawJson(AMsg.Error.Data);
+        end;
+        B.EndObject;
+      end;
+  end;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+{ ── 解码 ────────────────────────────────────────────────────────────────── }
+
+function FailDecode(const ACode: Integer; const AMessage: string;
+  out AResult: TJsonRpcDecodeResult): TJsonRpcDecodeResult;
+begin
+  AResult := Default(TJsonRpcDecodeResult);
+  AResult.Ok := False;
+  AResult.ErrorCode := ACode;
+  AResult.ErrorMessage := AMessage;
+  Result := AResult;
+end;
+
+function DecodeJsonRpcMessage(const AJson: string): TJsonRpcDecodeResult;
+var
+  Root, V, IdV, ErrV, CodeV, MsgV, DataV, MethodV: TJsonValue;
+begin
+  Result := Default(TJsonRpcDecodeResult);
+  Root := JsonParse(AJson).Root;
+  if not Root.IsObject then
+    Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'root must be an object', Result));
+
+  V := Root.ObjectGet('jsonrpc');
+  if not V.IsValid or (V.Kind <> jnkString) or (V.AsStr.ToString <> '2.0') then
+    Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'jsonrpc must be "2.0"', Result));
+
+  ErrV := Root.ObjectGet('error');
+  if ErrV.IsValid then
+  begin
+    { error 消息：id 可空；必须有 code + message；不得有 result }
+    if Root.ObjectGet('result').IsValid then
+      Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'result and error both present', Result));
+    if not ErrV.IsObject then
+      Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'error must be an object', Result));
+    CodeV := ErrV.ObjectGet('code');
+    if not CodeV.IsValid or (CodeV.Kind <> jnkInt) then
+      Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'error.code must be an integer', Result));
+    MsgV := ErrV.ObjectGet('message');
+    if not MsgV.IsValid or (MsgV.Kind <> jnkString) then
+      Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'error.message must be a string', Result));
+    DataV := ErrV.ObjectGet('data');
+    Result.Ok := True;
+    Result.Msg.Kind := rkError;
+    IdV := Root.ObjectGet('id');
+    if IdV.IsValid then
+    begin
+      if (IdV.Kind <> jnkString) and (IdV.Kind <> jnkInt) then
+        Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'id must be string or int', Result));
+      Result.Msg.HasId := True;
+      Result.Msg.IdIsInt := IdV.Kind = jnkInt;
+      Result.Msg.IdStr := IdV.AsStr.ToString;
+      Result.Msg.IdInt := IdV.AsInt;
+    end;
+    Result.Msg.Error.Code := CodeV.AsInt;
+    Result.Msg.Error.Message := MsgV.AsStr.ToString;
+    if DataV.IsValid then
+      Result.Msg.Error.Data := JsonStringify(DataV);
+    Exit;
+  end;
+
+  MethodV := Root.ObjectGet('method');
+  if MethodV.IsValid then
+  begin
+    { request / notification }
+    if MethodV.Kind <> jnkString then
+      Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'method must be a string', Result));
+    Result.Msg.Method := MethodV.AsStr.ToString;
+    IdV := Root.ObjectGet('id');
+    if IdV.IsValid then
+    begin
+      if (IdV.Kind <> jnkString) and (IdV.Kind <> jnkInt) then
+        Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'id must be string or int', Result));
+      Result.Msg.Kind := rkRequest;
+      Result.Msg.HasId := True;
+      Result.Msg.IdIsInt := IdV.Kind = jnkInt;
+      Result.Msg.IdStr := IdV.AsStr.ToString;
+      Result.Msg.IdInt := IdV.AsInt;
+    end
+    else
+      Result.Msg.Kind := rkNotification;
+    V := Root.ObjectGet('params');
+    if V.IsValid then
+      Result.Msg.Params := JsonStringify(V);
+    Result.Ok := True;
+    Exit;
+  end;
+
+  { result 消息：必须有 id }
+  IdV := Root.ObjectGet('id');
+  if not IdV.IsValid then
+    Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'response without id', Result));
+  if (IdV.Kind <> jnkString) and (IdV.Kind <> jnkInt) then
+    Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'id must be string or int', Result));
+  Result.Msg.Kind := rkResult;
+  Result.Msg.HasId := True;
+  Result.Msg.IdIsInt := IdV.Kind = jnkInt;
+  Result.Msg.IdStr := IdV.AsStr.ToString;
+  Result.Msg.IdInt := IdV.AsInt;
+  V := Root.ObjectGet('result');
+  if V.IsValid then
+    Result.Msg.Result := JsonStringify(V);
+  Result.Ok := True;
+end;
+
+{ ── 帧 ──────────────────────────────────────────────────────────────────── }
+
+function FramePayload(const APayload: string): string;
+begin
+  Result := 'Content-Length: ' + IntToStr(Length(APayload)) + #13#10#13#10 + APayload;
+end;
+
+{ 从头中提取 Content-Length 值；失败 → AFatal（缺/非法/超长） }
+function TryHeaderLength(const AHeader: string; out ALength: Integer): Boolean;
+var
+  I, J, K: Integer;
+  Line, Key, Value: string;
+begin
+  Result := False;
+  ALength := 0;
+  I := 1;
+  while I <= Length(AHeader) do
+  begin
+    J := I;
+    while (J <= Length(AHeader)) and (AHeader[J] <> #13) and (AHeader[J] <> #10) do
+      Inc(J);
+    Line := Copy(AHeader, I, J - I);
+    K := Pos(':', Line);
+    if K > 0 then
+    begin
+      Key := LowerCase(Trim(Copy(Line, 1, K - 1)));
+      Value := Trim(Copy(Line, K + 1, Length(Line) - K));
+      if Key = 'content-length' then
+      begin
+        if (Value = '') or (Length(Value) > 9) then
+          Exit(False);
+        for K := 1 to Length(Value) do
+          if (Value[K] < '0') or (Value[K] > '9') then
+            Exit(False);
+        ALength := StrToInt(Value);
+        Exit(True);
+      end;
+    end;
+    while (J <= Length(AHeader)) and ((AHeader[J] = #13) or (AHeader[J] = #10)) do
+      Inc(J);
+    I := J;
+  end;
+end;
+
+function TryReadFrame(const ABuffer: string; var APos: Integer;
+  out APayload: string; out AFatal: Boolean): Boolean;
+var
+  I, HeaderEnd, Len: Integer;
+  Header: string;
+begin
+  Result := False;
+  AFatal := False;
+  APayload := '';
+  I := APos;
+  { 找头结束 "\r\n\r\n"（或 "\n\n"）}
+  HeaderEnd := 0;
+  while I <= Length(ABuffer) - 3 do
+  begin
+    if (ABuffer[I] = #13) and (ABuffer[I + 1] = #10) and
+       (ABuffer[I + 2] = #13) and (ABuffer[I + 3] = #10) then
+    begin
+      HeaderEnd := I;
+      Break;
+    end;
+    Inc(I);
+  end;
+  if HeaderEnd = 0 then
+  begin
+    { 数据不足；但若缓冲已超上限 → 防御性致命 }
+    if (Length(ABuffer) - APos + 1) > RPC_MAX_FRAME_HEADER then
+      AFatal := True;
+    Exit(False);
+  end;
+  Header := Copy(ABuffer, APos, HeaderEnd - APos);
+  if not TryHeaderLength(Header, Len) then
+  begin
+    AFatal := True;
+    Exit(False);
+  end;
+  if Len > RPC_MAX_FRAME_HEADER then
+  begin
+    AFatal := True;
+    Exit(False);
+  end;
+  if (HeaderEnd + 4 - 1 + Len) > Length(ABuffer) then
+    Exit(False);               { body 未到齐，等更多 }
+  APayload := Copy(ABuffer, HeaderEnd + 4, Len);
+  APos := HeaderEnd + 4 + Len;
+  Result := True;
+end;
+
+end.
