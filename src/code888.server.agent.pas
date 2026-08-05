@@ -24,6 +24,8 @@ uses
   code888.hooks,
   code888.session,
   code888.runtime,
+  code888.tools,
+  code888.workspace.permission,
   code888.provider,
   code888.provider.fake;
 
@@ -39,14 +41,21 @@ type
   private
     FHome: string;
     FWriteFn: TJsonRpcWriteFn;
+    FToolsEnabled: Boolean;
+    FProviderOverride: TLLMProvider;
     FEntries: array of TAgentEntry;
     function Find(const AId: string): Integer;
     function CreateOrGet(const AId, ARoot: string): Integer;
     function EnsureProvider: TLLMProvider;
+    procedure ApplyEntryTools(const AEntry: Integer);
   public
     { AWriteFn = 事件推送写端；nil = 不推送 }
     constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil);
     destructor Destroy; override;
+    { M12 S5: 工具装配开关（默认关；开 → RegisterPhase3Tools + ListToolSpecs + 默认权限）}
+    procedure SetToolsEnabled(const AValue: Boolean);
+    { M12 S5: provider 注入（测试）；nil = fake 兜底 }
+    procedure SetProviderOverride(const AProvider: TLLMProvider);
     procedure EmitEvent(const ASessId, AKind, APayload: string);
     procedure HandleHook(const ACtx: THookContext);
     procedure Handle(const AMsg: TJsonRpcMessage;
@@ -64,6 +73,10 @@ var
 
 procedure AgentHookCallback(const ACtx: THookContext);
 
+{ M12 S5: 默认审批——只读工具自动放行（非交互 server 语义） }
+function DefaultServerConfirm(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+
 implementation
 
 { ── 池 ─────────────────────────────────────────────────────────────────── }
@@ -73,8 +86,37 @@ begin
   inherited Create;
   FHome := AHome;
   FWriteFn := AWriteFn;
+  FToolsEnabled := False;
+  FProviderOverride := nil;
   SetLength(FEntries, 0);
   GAgentNotifier := Self;
+end;
+
+procedure TAgentServer.SetToolsEnabled(const AValue: Boolean);
+begin
+  FToolsEnabled := AValue;
+  if FToolsEnabled then
+    RegisterPhase3Tools;
+end;
+
+procedure TAgentServer.SetProviderOverride(const AProvider: TLLMProvider);
+begin
+  FProviderOverride := AProvider;
+end;
+
+procedure TAgentServer.ApplyEntryTools(const AEntry: Integer);
+begin
+  if FToolsEnabled then
+  begin
+    FEntries[AEntry].Rt.SetTools(ListToolSpecs);
+    FEntries[AEntry].Rt.SetPermissionContext(DefaultPermissionContext);
+    FEntries[AEntry].Rt.SetConfirmCallback(@DefaultServerConfirm);
+  end
+  else
+  begin
+    FEntries[AEntry].Rt.SetTools([]);
+    FEntries[AEntry].Rt.SetConfirmCallback(nil);
+  end;
 end;
 
 destructor TAgentServer.Destroy;
@@ -133,12 +175,14 @@ begin
   FEntries[N].Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
   Rt.SetHookRegistry(FEntries[N].Hooks);
   Rt.BindSession(Sess, False);
-  Rt.SetTools([]);
+  ApplyEntryTools(N);
   Result := N;
 end;
 
 function TAgentServer.EnsureProvider: TLLMProvider;
 begin
+  if FProviderOverride <> nil then
+    Exit(FProviderOverride);
   Result := nil;
   try
     Result := ResolveProvider('fake');
@@ -316,6 +360,18 @@ procedure AgentHookCallback(const ACtx: THookContext);
 begin
   if GAgentNotifier <> nil then
     GAgentNotifier.HandleHook(ACtx);
+end;
+
+{ 默认审批：只读工具自动放行，其余拒绝（非交互 server 语义） }
+function DefaultServerConfirm(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+var
+  Spec: TToolSpec;
+begin
+  AApproved := False;
+  if FindToolSpec(AToolName, Spec) and Spec.Capabilities.IsReadOnly then
+    AApproved := True;
+  Result := True;
 end;
 
 procedure TAgentServer.EmitEvent(const ASessId, AKind, APayload: string);

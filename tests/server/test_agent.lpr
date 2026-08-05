@@ -14,7 +14,10 @@ uses
   nextpas.core.text.conv,
   code888.server.rpc,
   code888.server.transport,
-  code888.server.agent;
+  code888.server.agent,
+  code888.protocol,
+  code888.provider,
+  code888.tools;
 
 var
   T: TTestSuite;
@@ -80,6 +83,119 @@ procedure AgentHandler(const AMsg: TJsonRpcMessage;
   const AUserData: Pointer);
 begin
   TAgentServer(AUserData).Handle(AMsg, AResponse, AHasResponse, AStop);
+end;
+
+type
+  TTwoStepCompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FDeltas: array of TStreamDelta;
+    FIndex: Integer;
+    FCancelled: Boolean;
+  public
+    constructor Create(const ADeltas: array of TStreamDelta);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
+
+  { 两步 provider：第一步返 read_file tool_use，第二步返 text }
+  TTwoStepToolProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+  public
+    constructor Create;
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
+constructor TTwoStepCompletion.Create(const ADeltas: array of TStreamDelta);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FIndex := 0;
+  FCancelled := False;
+  SetLength(FDeltas, Length(ADeltas));
+  for I := 0 to High(ADeltas) do
+    FDeltas[I] := ADeltas[I];
+end;
+
+function TTwoStepCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  if FCancelled or (FIndex > High(FDeltas)) then
+  begin
+    Delta := EmptyStreamDelta;
+    Exit(False);
+  end;
+  Delta := FDeltas[FIndex];
+  Inc(FIndex);
+  Result := True;
+end;
+
+procedure TTwoStepCompletion.Cancel;
+begin
+  FCancelled := True;
+end;
+
+constructor TTwoStepToolProvider.Create;
+begin
+  inherited Create;
+  FCallCount := 0;
+end;
+
+procedure TTwoStepToolProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TTwoStepToolProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TTwoStepToolProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  I: Integer;
+begin
+  Inc(FCallCount);
+  if FCallCount = 1 then
+  begin
+    SetLength(D, 3);
+    I := 0;
+    D[I] := EmptyStreamDelta;
+    D[I].Kind := sdkToolUseStart;
+    D[I].ToolId := 'call_t1';
+    D[I].ToolName := TOOL_READFILE;
+    D[I].ToolIndex := 0;
+    Inc(I);
+    D[I] := EmptyStreamDelta;
+    D[I].Kind := sdkToolUseEnd;
+    D[I].ToolId := 'call_t1';
+    D[I].ToolInput := TOwnedJson('{"path":"hello.txt"}');
+    Inc(I);
+    D[I] := EmptyStreamDelta;
+    D[I].Kind := sdkMessageEnd;
+    D[I].FinishReason := frToolCalls;
+  end
+  else
+  begin
+    SetLength(D, 2);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkTextDelta;
+    D[0].Text := 'file read ok';
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkMessageEnd;
+    D[1].FinishReason := frStop;
+  end;
+  Result := TTwoStepCompletion.Create(D);
+end;
+
+function TTwoStepToolProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  SetLength(Result, 0);
 end;
 
 { 请求 → 响应记录 }
@@ -197,6 +313,50 @@ begin
   CheckTrue(V.AsInt >= 4, 'messages accumulate over turns');
 end;
 
+procedure TestToolEventsPushed;
+var
+  LocalServer: TAgentServer;
+  TwoStep: TTwoStepToolProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+  SawToolUse, SawToolResult: Boolean;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test', @MemWrite);
+  TwoStep := TTwoStepToolProvider.Create;
+  LocalServer.SetToolsEnabled(True);
+  LocalServer.SetProviderOverride(TwoStep);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"tool-1","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"tool-1","text":"read hello.txt"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  { 扫帧：session_start 事件、tool_use 事件、tool_result 事件、响应 }
+  SawToolUse := False;
+  SawToolResult := False;
+  D := TakeResponse;
+  while (D.ErrorCode <> -1) do
+  begin
+    WriteLn('DBG frame: ', D.Msg.Kind, ' ', D.Msg.Method, ' params=', D.Msg.Params,
+      ' result=', D.Msg.Result, ' err=', D.Msg.Error.Code, ' msg=', D.Msg.Error.Message);
+    if D.Ok and (D.Msg.Kind = rkNotification) and (D.Msg.Method = 'code888/event') then
+    begin
+      Root := JsonParse(D.Msg.Params).Root;
+      V := Root.ObjectGet('kind');
+      if V.IsValid then
+      begin
+        if V.AsStr.ToString = 'tool_use' then
+          SawToolUse := True;
+        if V.AsStr.ToString = 'tool_result' then
+          SawToolResult := True;
+      end;
+    end;
+    D := TakeResponse;
+  end;
+  CheckTrue(SawToolUse, 'tool_use event pushed');
+  CheckTrue(SawToolResult, 'tool_result event pushed');
+  CheckTrue(TwoStep.CallCount >= 2, 'two-step provider called twice');
+  LocalServer.Free;
+end;
+
 procedure TestSessionStartEventPushed;
 var
   D: TJsonRpcDecodeResult;
@@ -224,6 +384,36 @@ begin
   CheckTrue(D.Ok, 'create response follows');
   CheckTrue(D.Msg.Kind = rkResult, 'second frame is result');
   CheckEqual(1, D.Msg.IdInt, 'create id');
+  LocalServer.Free;
+end;
+
+procedure TestToolsEnabledKeepsChatWorking;
+var
+  LocalServer: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test', @MemWrite);
+  LocalServer.SetToolsEnabled(True);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"chat-1","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"chat-1","text":"hi"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  { 末帧应为 turn 响应（fake 纯对话）}
+  D := TakeResponse;
+  while (D.ErrorCode <> -1) and (D.Msg.Result <> '') and (not D.Ok or (D.Msg.Result = '')) do
+    D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Result <> '') and (JsonParse(D.Msg.Result).Root.ObjectGet('assistant').IsValid) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue((D.ErrorCode <> -1) and D.Ok and (D.Msg.Kind = rkResult),
+    'turn ok after enabling tools');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('assistant');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'assistant text');
   LocalServer.Free;
 end;
 
@@ -258,6 +448,8 @@ begin
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
+  T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
+  T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
   if not T.Run then
     Halt(1);
   GServer.Free;
