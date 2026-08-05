@@ -24,6 +24,7 @@ uses
   code888.workspace.permission,
   code888.server.rpc,
   code888.server.transport,
+  code888.server.agent,
   nextpas.core.platform.console;
 
 type
@@ -538,37 +539,18 @@ begin
     Result := 0;
 end;
 
-{ 最小 LSP handler：initialize → 空 capabilities；shutdown → null + 停；
-  exit → 停；其余 → 无响应（loop 兜底 -32601）}
-procedure LspMinHandler(const AMsg: TJsonRpcMessage;
-  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
-begin
-  AStop := False;
-  AHasResponse := False;
-  if AMsg.Kind <> rkRequest then
-  begin
-    if AMsg.Kind = rkNotification then
-      AStop := AMsg.Method = 'exit';
-    Exit;
-  end;
-  if AMsg.Method = 'initialize' then
-  begin
-    AResponse := MakeJsonRpcResult(AMsg.IdStr, '{"capabilities":{}}');
-    CopyJsonRpcId(AMsg, AResponse);
-    AHasResponse := True;
-  end
-  else if AMsg.Method = 'shutdown' then
-  begin
-    AResponse := MakeJsonRpcResult(AMsg.IdStr, 'null');
-    CopyJsonRpcId(AMsg, AResponse);
-    AHasResponse := True;
-    AStop := True;
-  end;
-end;
-
 function RunLspStdioServer: Integer;
+var
+  Server: TAgentServer;
 begin
-  RunJsonRpcLoop(MakeJsonRpcIo(@CliStdinRead, @CliStdoutWrite), @LspMinHandler);
+  { M12 S3: code888/* 方法 + 标准 LSP 生命周期 }
+  Server := TAgentServer.Create(Code888Home);
+  try
+    RunJsonRpcLoop(MakeJsonRpcIo(@CliStdinRead, @CliStdoutWrite),
+      @AgentHandlerProc, Server);
+  finally
+    Server.Free;
+  end;
   Result := 0;
 end;
 

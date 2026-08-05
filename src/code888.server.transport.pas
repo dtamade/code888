@@ -26,9 +26,10 @@ type
   end;
 
   { handler 全权：request/notification 都进来；设 AHasResponse 才写回；
-    AStop = True 终止循环 }
+    AStop = True 终止循环；AUserData 由 loop 透传（Pascal 无闭包） }
   TJsonRpcHandler = procedure(const AMsg: TJsonRpcMessage;
-    var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
+    var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
+    const AUserData: Pointer);
 
 procedure CopyJsonRpcId(const ASrc: TJsonRpcMessage; var ADst: TJsonRpcMessage);
 
@@ -46,7 +47,8 @@ procedure TransportWriteFrame(const AIo: TJsonRpcIo; const APayload: string);
 
 { 消息循环：读帧 → decode → 分派；decode 失败回 -32700（尽力取 id）；
   handler 无响应且是 request → -32601；坏帧/EOF/stop → 返回 }
-procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler);
+procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler;
+  const AUserData: Pointer = nil);
 
 implementation
 
@@ -115,7 +117,8 @@ begin
     Result := IdV.AsStr.ToString;
 end;
 
-procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler);
+procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler;
+  const AUserData: Pointer);
 var
   Payload, IdForErr: string;
   Buffer: string;
@@ -144,7 +147,7 @@ begin
     if (D.Msg.Kind = rkRequest) or (D.Msg.Kind = rkNotification) then
     begin
       HasResp := False;
-      AHandler(D.Msg, Resp, HasResp, Stop);
+      AHandler(D.Msg, Resp, HasResp, Stop, AUserData);
       if D.Msg.Kind = rkRequest then
       begin
         if not HasResp then
