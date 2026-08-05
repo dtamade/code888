@@ -133,7 +133,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ## 4. 推荐下一刀（现在）
 
 ```text
-M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> M7 worktree lifecycle DONE -> M7 tools S1-S10 DONE -> M8 runtime 增量 S11-S16 DONE -> M10 hooks S1-S3 DONE -> M9 config S1 DONE -> **下一刀 M9 config S2**（分层 merge/校验）或 M12 server
+M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> M7 worktree lifecycle DONE -> M7 tools S1-S10 DONE -> M8 runtime 增量 S11-S16 DONE -> M10 hooks S1-S3 DONE -> M9 config S1-S2 DONE -> **下一刀 M9 config S3**（动态分层/schema 校验）或 M12 server
 ```
 
 | 步 | 模块 | 做什么 | 成功标准 |
@@ -245,6 +245,7 @@ make test-session
   - **S38 TWorkspaceSnapshot 加 PendingWt 字段** — 可观测性增强：Snapshot 原不含 pending 字段，caller 看到 wsCreatingWT 但无知创建中 worktree（`84a2f23`）。补 BindWorktree 路径清空 pending。新增门测 `snapshot pending wt (S38)`。
   - 门测 workspace 49 + worktree 49 = 98 绿。**S1-S38 全部完成**：4 处真 bug 已修复（S27/S33/S34/S37），silent except 治理完成，可观测性增强，全量 328 绿。
 - 2026-08-04：M7 tools **S10 审批流程 DONE** — `TApprovalStore` + `TConfirmCallback`（protocol 层）+ `MakeApprovalKey`/`ApprovalStoreHas`/`ApprovalStorePut`/`EmptyApprovalStore`；runtime 加 `FApprovalStore`/`FConfirmCallback` 字段 + `SetApprovalStore`/`SetConfirmCallback`/`GetApprovalStore`；工具循环 `Decide` 后插审批门（四分支：缓存 approved/denied + 回调 + 无回调）；permission `StrategyRead` 对未信任设 `NeedConfirm = not Ctx.Trusted`；确认原因由运行时生成（permission policy / tool capability）；protocol 门测 48 绿（+4 S10 store/key）+ permission 门测 60 绿（+NeedConfirm 断言）+ phase1 门测 27 绿（+4 runtime 集成：approved/denied/cached/callback-fail）；对照 codex ApprovalStore（code888 用运行时内存+完整输入键，不哈希不跨会话——更保守）。
+- 2026-08-05：M9 config **S2 分层 merge DONE** — `TConfig.Create(const ALayers: array of string)` 重载（≥1 层，后层覆盖前层，core `MergeFrom`；任一层失败 → `EConfigError`）+ 热重载重建全层（`Rebuild`，底层值保留）；对照 codex default→global→local→project 顺序覆盖语义（借）；mutation（删 MergeFrom → 层测试全红）；config 门测 +4 → **8** 绿。
 - 2026-08-05：M9 config **S1 TOML facade DONE** — `code888.config.TConfig`：TOML 加载（core `cfToml`，失败 → `EConfigError`）+ 强类型 Getter（点路径嵌套 + 缺省值）+ `ToJson` + `Watch`/`CheckReload` 热重载（成功重载才回调，坏 TOML 捕获保持旧配置）；对照 codex config.ts（借文件加载+热重载；拒本刀做分层 merge）/ opencode（借强类型读取；拒 JSON 格式，契约锁 TOML）；mutation（default 失效/坏重载抛错 → 门测变红）；config 门测 +4；Makefile 新增 `test-config` 并入全量。
 - 2026-08-05：M10 hooks **S3 WorkspaceEvent 接线 DONE** — `TWorkspace.SetHookRegistry` + `Emit` 单点触发（10 种事件全经此入口，零遗漏）；kind=事件名、payload=序列化事件、Session=nil；nil=关闭（默认零行为变化）；对照 codex EventMsg 统一事件总线（借"全部变更经总线"）；mutation（禁用触发 → 测试红）验证；workspace 门测 +1 → **50** 绿。
 - 2026-08-05：M10 hooks **S2 触发点接线 DONE** — `SetHookRegistry`（注入，nil=关闭，默认零行为变化）+ `FireHook` 统一入口（自增事件 id + protocol TEvent）；五触发点：BindSession→`session_start`、Destroy→`session_end`、预算触顶→`budget_exhausted`、工具执行前→`tool_use`（严格早于执行体）、完成后→`tool_result`（串行+并行两路径，JsonBuilder 载荷）；仅实际执行工具触发（deny 不触发）；对照 opencode 事件命名与载荷（tool 含 name/input/result）/ codex 阶段点语义 / grok 状态点 emit；mutation 三处（删 Pre/删 Budget/删 SessionEnd）全捕获；phase1 +4 → **50** 绿。

@@ -29,11 +29,15 @@ type
   private
     FCfg: CoreTConfig;
     FWatcher: TConfigWatcher;
-    FPath: string;
+    FLayers: array of string;
     FOnChange: TConfigChangeEvent;
     procedure HandleReload(ASender: CoreTConfig);
+    procedure Rebuild;
+    function TopLayer: string;
   public
     constructor Create(const APath: string);
+    { M9 S2: 分层加载；≥1 层，后层覆盖前层；任一层失败 → EConfigError }
+    constructor Create(const ALayers: array of string); overload;
     destructor Destroy; override;
     { 强类型读取；缺失 key 返回缺省值 }
     function GetStr(const AKey: string; const ADefault: string = ''): string;
@@ -46,7 +50,7 @@ type
     procedure Watch(const AOnChange: TConfigChangeEvent);
     { 手动轮询一次；检测到变化且重载成功 → True + 回调；坏 TOML → False + 保持旧配置 }
     function CheckReload: Boolean;
-    property Path: string read FPath;
+    property Path: string read TopLayer;
   end;
 
 implementation
@@ -56,20 +60,62 @@ uses
   nextpas.core.path;
 
 constructor TConfig.Create(const APath: string);
-var
-  Err: string;
 begin
   inherited Create;
-  FPath := APath;
+  SetLength(FLayers, 1);
+  FLayers[0] := APath;
+  FCfg := nil;
+  FWatcher := nil;
+  FOnChange := nil;
+  Rebuild;
+end;
+
+constructor TConfig.Create(const ALayers: array of string); overload;
+var
+  I: Integer;
+begin
+  inherited Create;
+  if Length(ALayers) < 1 then
+    raise EConfigError.Create('config layers: at least one layer required');
+  SetLength(FLayers, Length(ALayers));
+  for I := 0 to High(ALayers) do
+    FLayers[I] := ALayers[I];
+  FCfg := nil;
+  FWatcher := nil;
+  FOnChange := nil;
+  Rebuild;
+end;
+
+procedure TConfig.Rebuild;
+var
+  I: Integer;
+  Err: string;
+  Tmp: CoreTConfig;
+begin
+  FCfg.Free;
   FCfg := CoreTConfig.Create;
-  if not FCfg.TryLoadFromFile(APath, cfToml, Err) then
+  if not FCfg.TryLoadFromFile(FLayers[0], cfToml, Err) then
   begin
     FCfg.Free;
     FCfg := nil;
-    raise EConfigError.Create('config load failed: ' + APath + ': ' + Err);
+    raise EConfigError.Create('config load failed: ' + FLayers[0] + ': ' + Err);
   end;
-  FWatcher := nil;
-  FOnChange := nil;
+  for I := 1 to High(FLayers) do
+  begin
+    Tmp := CoreTConfig.Create;
+    try
+      if not Tmp.TryLoadFromFile(FLayers[I], cfToml, Err) then
+        raise EConfigError.Create('config load failed: ' + FLayers[I] + ': ' + Err);
+      FCfg.MergeFrom(Tmp);
+    finally
+      Tmp.Free;
+    end;
+  end;
+end;
+
+function TConfig.TopLayer: string;
+begin
+  Result := FLayers[High(FLayers)];
 end;
 
 destructor TConfig.Destroy;
@@ -115,7 +161,7 @@ begin
   FOnChange := AOnChange;
   if FWatcher = nil then
   begin
-    FWatcher := TConfigWatcher.Create(FCfg, FPath, cfToml);
+    FWatcher := TConfigWatcher.Create(FCfg, TopLayer, cfToml);
     FWatcher.OnReload := @HandleReload;
   end;
 end;
@@ -126,8 +172,10 @@ begin
     Exit(False);
   try
     Result := FWatcher.CheckReload;
+    if Result then
+      Rebuild;  { M9 S2: 重载后重建全层 merge，保留底层值 }
   except
-    { 坏 TOML 重载：core 抛错；保持旧配置，不回调（设计 §3.6） }
+    { 坏 TOML 重载：core 抛错；保持旧配置，不回调 }
     Result := False;
   end;
 end;

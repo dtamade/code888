@@ -162,12 +162,121 @@ begin
   end;
 end;
 
+
+{ 两层 merge：后层覆盖前层 }
+procedure TestLayersMerge;
+var
+  Base, Over: string;
+  C: TConfig;
+begin
+  Base := PathJoinN(['/tmp/code888-cfg', 'lay_base.toml']);
+  Over := PathJoinN(['/tmp/code888-cfg', 'lay_over.toml']);
+  MkdirAll(PathDir(Base), PermDirDefault);
+  WriteFileText(Base,
+    'a = 1' + #10 +
+    'b = 2' + #10, PermDefault);
+  WriteFileText(Over,
+    'a = 9' + #10, PermDefault);
+  C := TConfig.Create([Base, Over]);
+  try
+    CheckEqual(Int64(9), C.GetInt('a'), 'top overrides base');
+    CheckEqual(Int64(2), C.GetInt('b'), 'base kept');
+  finally
+    C.Free;
+  end;
+end;
+
+{ 三层覆盖链 }
+procedure TestLayersThree;
+var
+  L1, L2, L3: string;
+  C: TConfig;
+begin
+  L1 := PathJoinN(['/tmp/code888-cfg', 'lay1.toml']);
+  L2 := PathJoinN(['/tmp/code888-cfg', 'lay2.toml']);
+  L3 := PathJoinN(['/tmp/code888-cfg', 'lay3.toml']);
+  WriteFileText(L1, 'x = 1' + #10 + 'y = 1' + #10 + 'z = 1' + #10, PermDefault);
+  WriteFileText(L2, 'y = 2' + #10, PermDefault);
+  WriteFileText(L3, 'z = 3' + #10, PermDefault);
+  C := TConfig.Create([L1, L2, L3]);
+  try
+    CheckEqual(Int64(1), C.GetInt('x'), 'x from layer1');
+    CheckEqual(Int64(2), C.GetInt('y'), 'y from layer2');
+    CheckEqual(Int64(3), C.GetInt('z'), 'z from layer3');
+  finally
+    C.Free;
+  end;
+end;
+
+{ 任一层缺失 → EConfigError }
+procedure TestLayersMissing;
+var
+  P: string;
+  Raised: Boolean;
+  C: TConfig;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'lay_ok.toml']);
+  WriteFileText(P, 'a = 1' + #10, PermDefault);
+  Raised := False;
+  try
+    C := TConfig.Create([P, '/tmp/code888-cfg/no-such-layer.toml']);
+    C.Free;
+  except
+    on E: EConfigError do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'missing layer raises EConfigError');
+end;
+
+{ Watch 顶层变化：重载后底层值保留 }
+procedure TestLayersWatchKeepsBase;
+var
+  Base, Over: string;
+  C: TConfig;
+  I: Integer;
+  Reloaded: Boolean;
+begin
+  Base := PathJoinN(['/tmp/code888-cfg', 'layw_base.toml']);
+  Over := PathJoinN(['/tmp/code888-cfg', 'layw_over.toml']);
+  MkdirAll(PathDir(Base), PermDirDefault);
+  WriteFileText(Base, 'b = 2' + #10, PermDefault);
+  WriteFileText(Over, 'a = 1' + #10, PermDefault);
+  C := TConfig.Create([Base, Over]);
+  GReloadCount := 0;
+  try
+    C.Watch(@OnChangeCb);
+    Reloaded := False;
+    for I := 0 to 20 do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(Over,
+        'a = 7' + #10 +
+        'extra = "changed-marker"' + #10, PermDefault);
+      if C.CheckReload then
+      begin
+        Reloaded := True;
+        Break;
+      end;
+    end;
+    CheckTrue(Reloaded, 'top layer reload');
+    CheckTrue(GReloadCount > 0, 'callback fired');
+    CheckEqual(Int64(7), C.GetInt('a'), 'new top value');
+    CheckEqual(Int64(2), C.GetInt('b'), 'base value kept after reload');
+  finally
+    C.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.config');
   T.Test('config load + getters (M9 S1)', @TestLoadAndGetters);
   T.Test('config load errors (M9 S1)', @TestLoadErrors);
   T.Test('config watch hot reload (M9 S1)', @TestWatchHotReload);
   T.Test('config watch bad reload keeps old (M9 S1)', @TestWatchBadReloadKeepsOld);
+  T.Test('config layers merge (M9 S2)', @TestLayersMerge);
+  T.Test('config layers three (M9 S2)', @TestLayersThree);
+  T.Test('config layers missing (M9 S2)', @TestLayersMissing);
+  T.Test('config layers watch keeps base (M9 S2)', @TestLayersWatchKeepsBase);
 
   if not T.Run then
     Halt(1);
