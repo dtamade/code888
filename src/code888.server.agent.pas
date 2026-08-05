@@ -44,6 +44,12 @@ type
     Text: string;
   end;
 
+{ M12 S10: 注入预算——单文件截断 + 次 turn 总预算（对照 tools MAX_TOOL_OUTPUT_BYTES） }
+const
+  MAX_INJECT_BYTES_PER_FILE = 32768;   { 32 KB }
+  MAX_INJECT_BYTES_TOTAL = 131072;     { 128 KB }
+
+type
   TAgentServer = class
   private
     FHome: string;
@@ -91,6 +97,9 @@ procedure AgentHookCallback(const ACtx: THookContext);
 function DefaultServerConfirm(const AToolName, AReason: string;
   out AApproved: Boolean): Boolean;
 
+{ M12 S10: 注入单文件截断（32 KB 上限 + 截断标记） }
+function TruncateInjectText(const AText: string): string;
+
 implementation
 
 function TAgentServer.FindDoc(const AUri: string): Integer;
@@ -137,6 +146,18 @@ end;
 function TAgentServer.DocumentCount: Integer;
 begin
   Result := Length(FOpenDocs);
+end;
+
+{ M12 S10: 单文件截断——超限保留头部 + 截断标记（对齐 tools 格式） }
+function TruncateInjectText(const AText: string): string;
+var
+  Omitted: Integer;
+begin
+  if Length(AText) <= MAX_INJECT_BYTES_PER_FILE then
+    Exit(AText);
+  Omitted := Length(AText) - MAX_INJECT_BYTES_PER_FILE;
+  Result := Copy(AText, 1, MAX_INJECT_BYTES_PER_FILE) +
+    '...[truncated: ' + IntToStr(Omitted) + ' more bytes]';
 end;
 
 
@@ -264,7 +285,7 @@ var
   P: TJsonValue;
   IdV, RootV, TextV, Idx: TJsonValue;
   SessId, Root, Text, SessionId, UriStr: string;
-  Injected, DocIdx: Integer;
+  Injected, InjectedBytes, DocIdx: Integer;
   TmpDoc: IJsonDocument;
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
@@ -438,6 +459,7 @@ begin
         Text := TextV.AsStr.ToString;
       { M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过 }
       Injected := 0;
+      InjectedBytes := 0;
       IdV := P.ObjectGet('files');
       if IdV.IsValid and (IdV.Kind = jnkArray) then
       begin
@@ -483,18 +505,26 @@ begin
               end;
               if TextV.IsValid and (TextV.Kind = jnkString) then
               begin
+                if InjectedBytes + Length(TextV.AsStr.ToString) > MAX_INJECT_BYTES_TOTAL then
+                  Break;
                 if Injected > 0 then
                   Text := Text + #13#10;
-                Text := Text + '<file uri="' + UriStr + '">' + TextV.AsStr.ToString + '</file>';
+                Text := Text + '<file uri="' + UriStr + '">' +
+                  TruncateInjectText(TextV.AsStr.ToString) + '</file>';
                 Inc(Injected);
+                Inc(InjectedBytes, Length(TextV.AsStr.ToString));
               end;
             end;
             Continue;
           end;
+          if InjectedBytes + Length(FOpenDocs[DocIdx].Text) > MAX_INJECT_BYTES_TOTAL then
+            Break;
           if Injected > 0 then
             Text := Text + #13#10;
-          Text := Text + '<file uri="' + UriStr + '">' + FOpenDocs[DocIdx].Text + '</file>';
+          Text := Text + '<file uri="' + UriStr + '">' +
+            TruncateInjectText(FOpenDocs[DocIdx].Text) + '</file>';
           Inc(Injected);
+          Inc(InjectedBytes, Length(FOpenDocs[DocIdx].Text));
         end;
       end;
       try

@@ -612,6 +612,82 @@ begin
   try RemoveAll(TmpDir); except end;
 end;
 
+procedure TestInjectTruncatesLargeFile;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Big, Payload: string;
+  I: Integer;
+  Root, V: TJsonValue;
+begin
+  { 40KB 文档 }
+  Big := '';
+  for I := 1 to 40960 do
+    Big := Big + 'x';
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"t10-1","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///big.pas","text":"' + Big + '"}}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"t10-1","text":"read","files":["file:///big.pas"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(1, Integer(V.AsInt), 'large doc injected');
+  CheckTrue(Pos('truncated', Rec.LastUserText) > 0, 'truncation marker present');
+  CheckTrue(Length(Rec.LastUserText) < Length(Big), 'injected content truncated');
+  LocalServer.Free;
+end;
+
+procedure TestInjectTotalBudget;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Big, Payload: string;
+  I: Integer;
+  Root, V: TJsonValue;
+begin
+  { 两个 80KB 文档 → 总预算 128KB：第 2 个跳过 }
+  Big := '';
+  for I := 1 to 81920 do
+    Big := Big + 'y';
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"t10-2","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///a.pas","text":"' + Big + '"}}}') +
+    FramePayload('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///b.pas","text":"' + Big + '"}}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"t10-2","text":"read","files":["file:///a.pas","file:///b.pas"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(1, Integer(V.AsInt), 'second file skipped by total budget');
+  CheckFalse(Pos('file:///b.pas', Rec.LastUserText) > 0, 'second file not injected');
+  LocalServer.Free;
+end;
+
 procedure TestTurnCancelUnknownSession;
 var
   D: TJsonRpcDecodeResult;
@@ -783,6 +859,8 @@ begin
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
+  T.Test('inject truncates large file (M12 S10)', @TestInjectTruncatesLargeFile);
+  T.Test('inject total budget (M12 S10)', @TestInjectTotalBudget);
   T.Test('turn reads disk file (M12 S9)', @TestTurnReadsDiskFile);
   T.Test('turn skips outside root (M12 S9)', @TestTurnSkipsOutsideRoot);
   T.Test('turn skips missing file (M12 S9)', @TestTurnSkipsMissingFile);
