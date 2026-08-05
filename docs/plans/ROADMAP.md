@@ -76,7 +76,7 @@
 | **M9** | `config` | **增量（S1-S3 DONE）** | TOML 加载/分层 merge/热重载/自动发现（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 七触发点 | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
-| **M12** | `server` | 增量（S1-S10 DONE：+注入截断预算） | LSP/JSON-RPC 池 | D24 |
+| **M12** | `server` | 增量（S1-S11 DONE：+TCP daemon） | LSP/JSON-RPC 池 | D24 |
 | **M13** | `tui` | QUEUED | 三区+slash；只 core.tui | ≈ phase6 |
 
 **状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
@@ -245,6 +245,7 @@ make test-session
   - **S38 TWorkspaceSnapshot 加 PendingWt 字段** — 可观测性增强：Snapshot 原不含 pending 字段，caller 看到 wsCreatingWT 但无知创建中 worktree（`84a2f23`）。补 BindWorktree 路径清空 pending。新增门测 `snapshot pending wt (S38)`。
   - 门测 workspace 49 + worktree 49 = 98 绿。**S1-S38 全部完成**：4 处真 bug 已修复（S27/S33/S34/S37），silent except 治理完成，可观测性增强，全量 328 绿。
 - 2026-08-04：M7 tools **S10 审批流程 DONE** — `TApprovalStore` + `TConfirmCallback`（protocol 层）+ `MakeApprovalKey`/`ApprovalStoreHas`/`ApprovalStorePut`/`EmptyApprovalStore`；runtime 加 `FApprovalStore`/`FConfirmCallback` 字段 + `SetApprovalStore`/`SetConfirmCallback`/`GetApprovalStore`；工具循环 `Decide` 后插审批门（四分支：缓存 approved/denied + 回调 + 无回调）；permission `StrategyRead` 对未信任设 `NeedConfirm = not Ctx.Trusted`；确认原因由运行时生成（permission policy / tool capability）；protocol 门测 48 绿（+4 S10 store/key）+ permission 门测 60 绿（+NeedConfirm 断言）+ phase1 门测 27 绿（+4 runtime 集成：approved/denied/cached/callback-fail）；对照 codex ApprovalStore（code888 用运行时内存+完整输入键，不哈希不跨会话——更保守）。
+- 2026-08-06：M12 server **S11 TCP daemon DONE** — `code888.server.daemon`：`ServeAgentConnection`（单连接独立 TAgentServer + 全局连接句柄适配 TJsonRpcIo + RunJsonRpcLoop，进程单连接对齐 GAgentNotifier）+ `RunAgentDaemon`（TcpListen → Accept 循环 → 服务 → 关闭）；cli `server daemon [--addr] [--port]`（缺省 port=0）；对端断开/Server.Free 的 session_end 写失败静默（ENetworkError）；对照 codex/opencode 无 socket server 落地（拒绝 opencode HTTP+session 复合体）；mutation（去 RunJsonRpcLoop → 3 门测红）；门测 `tests/server/test_daemon.lpr` +3 → **30** 绿；全量 **483**。调试记：SetLength 扩展区未初始化垃圾误导 TryReadFrame 帧长判断致客户端永久等待——测试缓冲须精确收缩（服务端 Chunk+Move 无此问题）。
 - 2026-08-05：M12 server **S10 注入截断 + 总预算 DONE** — 单文件 32 KB 截断（标记对齐 tools）+ 次 turn 128 KB 总预算（原始大小计，超限跳过）；文档表与磁盘回退统一组装点；对照 opencode 预算管理（借）+ tools S4 截断格式（借）；mutation（截断恒等化 → 红）；门测 +2 → **27** 绿；全量 **480**。调试记：多帧输入必须逐帧 FramePayload（整串打包 = 非法 JSON 拼接 → 诊断文档）；测试断言前确认 RunJsonRpcLoop 调用未在重构中丢失。
 - 2026-08-05：M12 server **S9 files 磁盘回退 DONE** — 未打开文档 file:// 解析 → session root 内才 ReadFileText（越界/缺失跳过）；文档表优先；双引号经 JSON 转义还原；对照 codex @file 磁盘读（借）/ opencode root 校验（借）；mutation（去回退 → 红）；门测 +3 → **25** 绿；全量 **478**。调试记：core TJsonValue 为裸指针 record——Default 后 FIdx=0 不等于 JSON_NODE_NONE($FFFFFFFF) 被当节点 0 → nil FDoc 崩溃；且 JsonParse 临时文档悬垂——统一 TmpDoc 持有。
 - 2026-08-05：M12 server **S8 文档注入 turn DONE** — turn/run 可选 files:[uri]；S7 文档表内容组装 <file> 块拼入 prompt（runtime 零改动薄编排）；未打开跳过；响应加 injected；对照 opencode @file 引用 server 层注入（借）；mutation（去拼接 → 红）；门测 +3 → **22** 绿；全量 **475**。调试记：固定 home 的 session 持久化使 mutation 误绿（历史跨运行累积）——测试隔离 home 后才现真红。

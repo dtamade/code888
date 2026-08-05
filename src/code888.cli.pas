@@ -25,6 +25,7 @@ uses
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
+  code888.server.daemon,
   nextpas.core.platform.console;
 
 type
@@ -34,6 +35,7 @@ type
     ccHelp,
     ccAnalyze,
     ccServerLsp,
+    ccServerDaemon,
     ccResume,
     ccContinue,
     ccSessionId,   { -s id：有则载，无则建 }
@@ -56,6 +58,8 @@ function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   out SessId: string): Integer;
 { M12 S2: server lsp --stdio }
 function RunLspStdioServer: Integer;
+{ M12 S11: 端口解析（全数字 → UInt16；非法/越界 → 0）}
+function StrToUInt16Safe(const S: string): UInt16;
 
 implementation
 
@@ -73,6 +77,7 @@ begin
   WriteLn('  help, --help     Show this help');
   WriteLn('  analyze …        (stub) exit 2');
   WriteLn('  server lsp …     (stub) exit 2');
+  WriteLn('  server daemon …  TCP JSON-RPC daemon (--addr [--port])');
   WriteLn;
   WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented');
 end;
@@ -210,6 +215,15 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'daemon') then
+    begin
+      Cmd := ccServerDaemon;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -248,6 +262,9 @@ var
   ToolsWanted: Boolean;
   { M12 S2: server lsp 传输旗标 }
   LspStdio: Boolean;
+  { M12 S11: server daemon 参数 }
+  DAddr: string;
+  DPort: UInt16;
   Prov: TLLMProvider;
   Rt: TRuntime;
   Msg: TMessage;
@@ -513,6 +530,49 @@ begin
         end;
         Exit(RunLspStdioServer);
       end;
+    ccServerDaemon:
+      begin
+        { M12 S11: TCP daemon——--addr 默认 127.0.0.1；--port 默认 0（系统分配）}
+        DAddr := '127.0.0.1';
+        DPort := 0;
+        I := 0;
+        while I < Length(Rest) do
+        begin
+          if Rest[I] = '--addr' then
+          begin
+            if I + 1 >= Length(Rest) then
+            begin
+              WriteLn(StdErr, 'error: server daemon --addr requires a value');
+              Exit(1);
+            end;
+            Inc(I);
+            DAddr := Rest[I];
+          end
+          else if Rest[I] = '--port' then
+          begin
+            if I + 1 >= Length(Rest) then
+            begin
+              WriteLn(StdErr, 'error: server daemon --port requires a value');
+              Exit(1);
+            end;
+            Inc(I);
+            DPort := StrToUInt16Safe(Rest[I]);
+            if DPort = 0 then
+            begin
+              WriteLn(StdErr, 'error: server daemon --port invalid');
+              Exit(1);
+            end;
+          end
+          else
+          begin
+            WriteLn(StdErr, 'error: server daemon unknown option: ' + Rest[I]);
+            Exit(1);
+          end;
+          Inc(I);
+        end;
+        RunAgentDaemon(Code888Home, DAddr, DPort);
+        Result := 0;
+      end;
     ccUnknown:
       begin
         WriteLn(StdErr, 'error: unknown command');
@@ -523,6 +583,26 @@ begin
 end;
 
 { ── M12 S2: server lsp --stdio ─────────────────────────────────────────── }
+
+{ 端口解析：全数字 → UInt16；非法/越界 → 0 }
+function StrToUInt16Safe(const S: string): UInt16;
+var
+  I, V: Integer;
+begin
+  Result := 0;
+  if S = '' then
+    Exit;
+  V := 0;
+  for I := 1 to Length(S) do
+  begin
+    if (S[I] < '0') or (S[I] > '9') then
+      Exit;
+    V := V * 10 + (Ord(S[I]) - Ord('0'));
+    if V > 65535 then
+      Exit;
+  end;
+  Result := UInt16(V);
+end;
 
 { 产品传输：fd 0 / fd 1 }
 function CliStdinRead(var ABuf; const ACount: SizeUInt): SizeUInt;
