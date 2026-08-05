@@ -76,7 +76,7 @@
 | **M9** | `config` | **增量（S1-S3 DONE）** | TOML 加载/分层 merge/热重载/自动发现（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 七触发点 | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
-| **M12** | `server` | 增量（S1 JSON-RPC 消息层 DONE） | LSP/JSON-RPC 池 | D24 |
+| **M12** | `server` | 增量（S1 消息层 + S2 stdio 传输 DONE） | LSP/JSON-RPC 池 | D24 |
 | **M13** | `tui` | QUEUED | 三区+slash；只 core.tui | ≈ phase6 |
 
 **状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
@@ -245,6 +245,7 @@ make test-session
   - **S38 TWorkspaceSnapshot 加 PendingWt 字段** — 可观测性增强：Snapshot 原不含 pending 字段，caller 看到 wsCreatingWT 但无知创建中 worktree（`84a2f23`）。补 BindWorktree 路径清空 pending。新增门测 `snapshot pending wt (S38)`。
   - 门测 workspace 49 + worktree 49 = 98 绿。**S1-S38 全部完成**：4 处真 bug 已修复（S27/S33/S34/S37），silent except 治理完成，可观测性增强，全量 328 绿。
 - 2026-08-04：M7 tools **S10 审批流程 DONE** — `TApprovalStore` + `TConfirmCallback`（protocol 层）+ `MakeApprovalKey`/`ApprovalStoreHas`/`ApprovalStorePut`/`EmptyApprovalStore`；runtime 加 `FApprovalStore`/`FConfirmCallback` 字段 + `SetApprovalStore`/`SetConfirmCallback`/`GetApprovalStore`；工具循环 `Decide` 后插审批门（四分支：缓存 approved/denied + 回调 + 无回调）；permission `StrategyRead` 对未信任设 `NeedConfirm = not Ctx.Trusted`；确认原因由运行时生成（permission policy / tool capability）；protocol 门测 48 绿（+4 S10 store/key）+ permission 门测 60 绿（+NeedConfirm 断言）+ phase1 门测 27 绿（+4 runtime 集成：approved/denied/cached/callback-fail）；对照 codex ApprovalStore（code888 用运行时内存+完整输入键，不哈希不跨会话——更保守）。
+- 2026-08-05：M12 server **S2 stdio 传输 + 消息循环 DONE** — `code888.server.transport`：`TJsonRpcIo` 函数指针注入（测试内存/产品 `platform_console_*`）+ `RunJsonRpcLoop` 零 LSP 语义（decode 失败 → -32700 尽力取 id；handler 无响应的 request → -32601；坏帧/EOF/AStop → 终止；跨帧缓冲修复多帧输入不丢）；cli `server lsp --stdio` 真接线（initialize → 空 capabilities、shutdown/exit → 停），无旗标 → 1；对照 codex agent SDK stdio 读循环（借）/ opencode 传输与 handler 分离（借，语义不进循环）；mutation 双点（去 -32700 分支/去 -32601 兜底）均红；端到端 printf 帧验证 initialize/nope/shutdown；门测 **7** 绿。
 - 2026-08-05：M12 server **S1 JSON-RPC 消息层 DONE** — `code888.server.rpc`：四类消息编解码（id string/int、params/result/data 原始 JSON）+ LSP Content-Length 帧（增量 feed、半帧等待、多帧一次吐、坏头/非数字/超长 → 连接级 fatal、8 MiB 防御）；严格校验（缺 jsonrpc/非对象/error 缺 code/message/双 result+error/非法 id → -32600；无 id method = notification 按规范）；对照 codex agent SDK stdio 帧（借 LSP 规范）/ opencode server 增量解析（借）；mutation（去 error 完整性 → 拒绝测试红）；新门测 `tests/server/test_rpc.lpr` **9** 绿 + Makefile `test-server` 并入全量。
 - 2026-08-05：M11 S2 cli **analyze --tools 装配 DONE** — `--tools` 布尔旗标任意位置提取（不进 prompt）→ `RegisterPhase3Tools`（幂等，6 内置工具）+ `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（M4 默认）；exec 保持 Phase 3 拒绝桩（安全默认，显式 enable 留后续刀）；对照 codex exec/read/write/list 内置集（借）/ opencode run 默认携带工具（借）；mutation（注释 exec 注册 → tools 门测红）；tools 门测 +1 断言（幂等）→ **33**、phase1 +1 冒烟 → **55** 绿。
 - 2026-08-05：M11 cli **analyze 真跑 DONE（M1-M11 首次产品闭环）** — `code888 analyze <prompt…>`：Rest 拼接 prompt（空 → 1）→ `OpenOrCreateSession(Home, cwd, 'cli-analyze')` 复用 → provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络、无公网 CI）→ `RunTurnText`（`SetTools([])` 纯对话，工具注入留后续）→ 打印末条 assistant 文本 → 0；`ERuntimeError` → 1；对照 codex `exec` / opencode `run` 一次性非交互执行（借）；mutation（禁用 RunTurnText → 消息落盘测试红）；phase1 +2、改 1（analyze stub 2 → 真跑 0）→ **55** 绿。

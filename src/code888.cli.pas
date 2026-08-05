@@ -21,7 +21,10 @@ uses
   code888.provider.fake,
   code888.runtime,
   code888.tools,
-  code888.workspace.permission;
+  code888.workspace.permission,
+  code888.server.rpc,
+  code888.server.transport,
+  nextpas.core.platform.console;
 
 type
   TCliCommand = (
@@ -50,6 +53,8 @@ procedure PrintHelp;
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   out Rest: TCliStringArray; out SessMode: TCliSessionMode;
   out SessId: string): Integer;
+{ M12 S2: server lsp --stdio }
+function RunLspStdioServer: Integer;
 
 implementation
 
@@ -240,6 +245,8 @@ var
   { M11: analyze 真跑 }
   Prompt: string;
   ToolsWanted: Boolean;
+  { M12 S2: server lsp 传输旗标 }
+  LspStdio: Boolean;
   Prov: TLLMProvider;
   Rt: TRuntime;
   Msg: TMessage;
@@ -248,6 +255,7 @@ begin
   { M11: --config <path> / --tools 任意位置提取；重复/缺值 → usage 1 }
   Cfg := nil;
   ToolsWanted := False;
+  LspStdio := False;
   SetLength(CfgArgs, 0);
   I := 0;
   while I <= High(Args) do
@@ -255,6 +263,8 @@ begin
     A := Args[I];
     if A = '--tools' then
       ToolsWanted := True
+    else if A = '--stdio' then
+      LspStdio := True
     else if A = '--config' then
     begin
       if Cfg <> nil then
@@ -494,8 +504,13 @@ begin
       end;
     ccServerLsp:
       begin
-        WriteLn(StdErr, 'error: server lsp is not implemented (stub)');
-        Exit(2);
+        { M12 S2: stdio 必达路径；daemon/port 留后续 }
+        if not LspStdio then
+        begin
+          WriteLn(StdErr, 'error: server lsp requires --stdio (daemon/port not implemented yet)');
+          Exit(1);
+        end;
+        Exit(RunLspStdioServer);
       end;
     ccUnknown:
       begin
@@ -504,6 +519,57 @@ begin
       end;
   end;
   Result := 1;
+end;
+
+{ ── M12 S2: server lsp --stdio ─────────────────────────────────────────── }
+
+{ 产品传输：fd 0 / fd 1 }
+function CliStdinRead(var ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := SizeUInt(platform_console_read(0, @ABuf, Integer(ACount)));
+  if Result = SizeUInt(Int32(-1)) then
+    Result := 0;
+end;
+
+function CliStdoutWrite(const ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := SizeUInt(platform_console_write(1, @ABuf, Integer(ACount)));
+  if Result = SizeUInt(Int32(-1)) then
+    Result := 0;
+end;
+
+{ 最小 LSP handler：initialize → 空 capabilities；shutdown → null + 停；
+  exit → 停；其余 → 无响应（loop 兜底 -32601）}
+procedure LspMinHandler(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
+begin
+  AStop := False;
+  AHasResponse := False;
+  if AMsg.Kind <> rkRequest then
+  begin
+    if AMsg.Kind = rkNotification then
+      AStop := AMsg.Method = 'exit';
+    Exit;
+  end;
+  if AMsg.Method = 'initialize' then
+  begin
+    AResponse := MakeJsonRpcResult(AMsg.IdStr, '{"capabilities":{}}');
+    CopyJsonRpcId(AMsg, AResponse);
+    AHasResponse := True;
+  end
+  else if AMsg.Method = 'shutdown' then
+  begin
+    AResponse := MakeJsonRpcResult(AMsg.IdStr, 'null');
+    CopyJsonRpcId(AMsg, AResponse);
+    AHasResponse := True;
+    AStop := True;
+  end;
+end;
+
+function RunLspStdioServer: Integer;
+begin
+  RunJsonRpcLoop(MakeJsonRpcIo(@CliStdinRead, @CliStdoutWrite), @LspMinHandler);
+  Result := 0;
 end;
 
 end.

@@ -1,0 +1,164 @@
+{ code888.server.transport — JSON-RPC stdio 传输与消息循环（M12 S2）
+ *
+ * 传输抽象：ReadFn/WriteFn 函数指针（测试注入内存、产品注入
+ * platform_console_*）；RunJsonRpcLoop 零 LSP 语义，handler 全权。
+ * 禁止 uses FPC SysUtils。
+ }
+unit code888.server.transport;
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.text.conv,
+  code888.server.rpc;
+
+type
+  TJsonRpcReadFn = function(var ABuf; const ACount: SizeUInt): SizeUInt;
+  TJsonRpcWriteFn = function(const ABuf; const ACount: SizeUInt): SizeUInt;
+
+  TJsonRpcIo = record
+    ReadFn: TJsonRpcReadFn;
+    WriteFn: TJsonRpcWriteFn;
+  end;
+
+  { handler 全权：request/notification 都进来；设 AHasResponse 才写回；
+    AStop = True 终止循环 }
+  TJsonRpcHandler = procedure(const AMsg: TJsonRpcMessage;
+    var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
+
+procedure CopyJsonRpcId(const ASrc: TJsonRpcMessage; var ADst: TJsonRpcMessage);
+
+function MakeJsonRpcIo(const AReadFn: TJsonRpcReadFn;
+  const AWriteFn: TJsonRpcWriteFn): TJsonRpcIo;
+
+{ 读一帧：成功 → True + Payload；EOF（无更多数据）→ False + AEOF；
+  坏帧 → False + AFatal。ABuffer/AFramePos 为跨调用缓冲状态（调用方
+  持有并原样回传；一帧可能吃掉多帧输入，剩余保留到下次）。 }
+function TransportReadFrame(const AIo: TJsonRpcIo;
+  var ABuffer: string; var AFramePos: Integer;
+  out APayload: string; out AEOF: Boolean; out AFatal: Boolean): Boolean;
+
+procedure TransportWriteFrame(const AIo: TJsonRpcIo; const APayload: string);
+
+{ 消息循环：读帧 → decode → 分派；decode 失败回 -32700（尽力取 id）；
+  handler 无响应且是 request → -32601；坏帧/EOF/stop → 返回 }
+procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler);
+
+implementation
+
+procedure CopyJsonRpcId(const ASrc: TJsonRpcMessage; var ADst: TJsonRpcMessage);
+begin
+  ADst.HasId := ASrc.HasId;
+  ADst.IdIsInt := ASrc.IdIsInt;
+  ADst.IdStr := ASrc.IdStr;
+  ADst.IdInt := ASrc.IdInt;
+end;
+
+function MakeJsonRpcIo(const AReadFn: TJsonRpcReadFn;
+  const AWriteFn: TJsonRpcWriteFn): TJsonRpcIo;
+begin
+  Result.ReadFn := AReadFn;
+  Result.WriteFn := AWriteFn;
+end;
+
+function TransportReadFrame(const AIo: TJsonRpcIo;
+  var ABuffer: string; var AFramePos: Integer;
+  out APayload: string; out AEOF: Boolean; out AFatal: Boolean): Boolean;
+var
+  Chunk: array[0..4095] of Byte;
+  N: SizeUInt;
+begin
+  Result := False;
+  AEOF := False;
+  AFatal := False;
+  repeat
+    { 先查缓冲里是否已有完整帧（含上次多读的剩余） }
+    if TryReadFrame(ABuffer, AFramePos, APayload, AFatal) then
+      Exit(True);
+    if AFatal then
+      Exit(False);
+    N := AIo.ReadFn(Chunk, SizeOf(Chunk));
+    if N = 0 then
+    begin
+      AEOF := True;
+      Exit(False);
+    end;
+    SetLength(ABuffer, Length(ABuffer) + Integer(N));
+    Move(Chunk, ABuffer[Length(ABuffer) - Integer(N) + 1], N);
+  until False;
+end;
+
+procedure TransportWriteFrame(const AIo: TJsonRpcIo; const APayload: string);
+var
+  F: string;
+begin
+  F := FramePayload(APayload);
+  if Length(F) > 0 then
+    AIo.WriteFn(F[1], SizeUInt(Length(F)));
+end;
+
+{ decode 失败时尽力取 id（非法 JSON 无 id → null） }
+function ExtractIdForError(const AJson: string): string;
+var
+  Root, IdV: TJsonValue;
+begin
+  Result := '';
+  Root := JsonParse(AJson).Root;
+  if not Root.IsObject then
+    Exit;
+  IdV := Root.ObjectGet('id');
+  if IdV.IsValid then
+    Result := IdV.AsStr.ToString;
+end;
+
+procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler);
+var
+  Payload, IdForErr: string;
+  Buffer: string;
+  FramePos: Integer;
+  AEOF, AFatal: Boolean;
+  D: TJsonRpcDecodeResult;
+  Resp: TJsonRpcMessage;
+  HasResp, Stop: Boolean;
+begin
+  Stop := False;
+  Buffer := '';
+  FramePos := 1;
+  while not Stop do
+  begin
+    if not TransportReadFrame(AIo, Buffer, FramePos, Payload, AEOF, AFatal) then
+      Break;                        { EOF / 坏帧：连接结束 }
+    D := DecodeJsonRpcMessage(Payload);
+    if not D.Ok then
+    begin
+      { decode 失败：回 -32700（尽力取 id）}
+      IdForErr := ExtractIdForError(Payload);
+      Resp := MakeJsonRpcError(IdForErr, JSONRPC_PARSE_ERROR, D.ErrorMessage, '');
+      TransportWriteFrame(AIo, EncodeJsonRpcMessage(Resp));
+      Continue;
+    end;
+    if (D.Msg.Kind = rkRequest) or (D.Msg.Kind = rkNotification) then
+    begin
+      HasResp := False;
+      AHandler(D.Msg, Resp, HasResp, Stop);
+      if D.Msg.Kind = rkRequest then
+      begin
+        if not HasResp then
+        begin
+          Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_METHOD_NOT_FOUND,
+            'method not found: ' + D.Msg.Method, '');
+          CopyJsonRpcId(D.Msg, Resp);
+          HasResp := True;
+        end;
+        if HasResp then
+          TransportWriteFrame(AIo, EncodeJsonRpcMessage(Resp));
+      end;
+    end;
+  end;
+end;
+
+end.

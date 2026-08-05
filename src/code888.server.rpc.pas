@@ -252,7 +252,7 @@ begin
     Result.Ok := True;
     Result.Msg.Kind := rkError;
     IdV := Root.ObjectGet('id');
-    if IdV.IsValid then
+    if IdV.IsValid and not IdV.IsNull then
     begin
       if (IdV.Kind <> jnkString) and (IdV.Kind <> jnkInt) then
         Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'id must be string or int', Result));

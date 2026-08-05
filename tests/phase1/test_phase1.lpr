@@ -214,7 +214,7 @@ begin
   CheckEqual(Int64(0), Int64(RunCli([])), 'no args help -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['no-such-cmd'])), 'unknown -> 1');
   CheckEqual(Int64(0), Int64(RunCli(['analyze', 'foo'])), 'analyze -> 0');
-  CheckEqual(Int64(2), Int64(RunCli(['server', 'lsp'])), 'server lsp stub -> 2');
+  CheckEqual(Int64(1), Int64(RunCli(['server', 'lsp'])), 'server lsp requires a transport flag -> 1');
 end;
 
 { M11: --config 旗标：加载校验 + 退出码 3 }

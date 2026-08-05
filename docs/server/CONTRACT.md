@@ -11,8 +11,9 @@
 
 ## 1.5 实现状态
 
+- **S2 DONE（2026-08-05）**：`code888.server.transport` stdio 传输 + 消息循环 — `TJsonRpcIo`（ReadFn/WriteFn 注入，产品 `platform_console_*`）+ `RunJsonRpcLoop`（零 LSP 语义：decode 失败回 -32700、handler 无响应 request 兜底 -32601、坏帧/EOF/AStop 终止；跨帧缓冲不丢多帧输入）；cli `server lsp --stdio` 真接线（最小 handler：initialize→空 capabilities、shutdown→null+停、exit 通知→停），无传输旗标 → 退出码 1；daemon/socket 留后续。mutation 双点验证；门测 `tests/server/test_transport.lpr` **7** 绿。
 - **S1 DONE（2026-08-05）**：`code888.server.rpc` JSON-RPC 2.0 消息层 — 编解码（request/notification/result/error；id string/int；params/result/data 原始 JSON 承载）+ LSP Content-Length 帧（增量 buffer feed、多余头忽略、非数字/缺失/超长 → fatal、8 MiB 防御）；严格校验拒绝 → -32600（缺 jsonrpc、非对象、error 缺 code/message、result+error 并存、非法 id 类型）；无 id method 消息按规范判为 notification。
-- **未实现**：stdio/socket 传输、ServerCommand 翻译、session 池（S2+）。
+- **未实现**：daemon/socket 传输、ServerCommand 翻译、session 池（S3+）、LSP textDocument/*（S4+）。
 
 ## 2. 公开类型
 

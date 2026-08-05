@@ -109,6 +109,8 @@ test-config: dirs check-core
 test-server: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
 	$(BIN_DIR)/test_rpc
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_transport $(SERVER_TEST_DIR)/test_transport.lpr
+	$(BIN_DIR)/test_transport
 
 test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test-phase1
 
