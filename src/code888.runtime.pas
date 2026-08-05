@@ -36,6 +36,17 @@ type
 
   ERuntimeError = class(ECore);
 
+  TMessages = array of TMessage;
+
+const
+  { M8 S15: 压缩摘要指令（固定内联，非外部 prompt 文件） }
+  CCompactionPrompt =
+    'Summarize the conversation so far. Keep the user goal, decisions, ' +
+    'discovered facts, and pending work. Omit verbose tool output unless ' +
+    'still needed for the current task.';
+
+type
+
   TRuntime = class
   private
     FSession: TSession;
@@ -55,6 +66,12 @@ type
     FProviderRetryMaxDelayMs: Int64;
     { M8 S14: 本 turn 取消源——重试退避等待可被 Cancel 打断 }
     FTurnCancel: ICancellationSource;
+    { M8 S15: 本 turn 上下文压缩预算（0=禁用） }
+    FCompactionBudget: Integer;
+    { M8 S15: 从 session 组装消息；主路径与压缩重试共用 }
+    function BuildMessages: TMessages;
+    { M8 S15: 摘要调用 + 记录 mrSystem + 截断历史；失败返回 False }
+    function CompactionSucceed: Boolean;
     procedure SetState(const NewState: TAgentState);
     procedure RequireBound;
     procedure AppendStateEvent;
@@ -93,6 +110,8 @@ type
     { M8 S14: Provider 有界重试策略；0=不重试（默认 2 次 / 2s 起 / 30s 顶） }
     procedure SetProviderRetryPolicy(AMaxRetries: Integer;
       AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000);
+    { M8 S15: 每 turn 上下文压缩预算；0=禁用（默认 1） }
+    procedure SetCompactionBudget(AMax: Integer);
     { S10: 审批存储 + 确认回调 }
     procedure SetApprovalStore(const AStore: TApprovalStore);
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
@@ -183,6 +202,7 @@ begin
   FProviderRetryInitialDelayMs := 2000;
   FProviderRetryMaxDelayMs := 30000;
   FTurnCancel := nil;
+  FCompactionBudget := 1;
 end;
 
 destructor TRuntime.Destroy;
@@ -351,6 +371,63 @@ begin
   RunTurnMessage(Msg);
 end;
 
+function TRuntime.CompactionSucceed: Boolean;
+var
+  Msgs: TMessages;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
+  Summary: string;
+  I: Integer;
+  SysMsg: TMessage;
+begin
+  Result := False;
+  try
+    Msgs := BuildMessages;
+    SetLength(Msgs, Length(Msgs) + 1);
+    for I := Length(Msgs) - 1 downto 1 do
+      Msgs[I] := Msgs[I - 1];
+    Msgs[0] := MakeTextMessage(FSession.NextId('msg'), mrSystem, CCompactionPrompt);
+
+    Comp := FProvider.ChatCompletion(Msgs, []);
+    Deltas := DrainCompletion(Comp);
+    if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
+      Exit(False);
+    Summary := '';
+    for I := 0 to High(Asst.Parts) do
+      if Asst.Parts[I].Kind = pkText then
+        Summary := Summary + Asst.Parts[I].Text;
+    if Summary = '' then
+      Exit(False);
+
+    SysMsg := MakeTextMessage(FSession.NextId('msg'), mrSystem, Summary);
+    FSession.RecordMessage(SysMsg, 'runtime');
+    { 尾部窗口保留最近 tool_use/tool_result 配对 }
+    FSession.Compact(12);
+    Result := True;
+  except
+    on E: ECore do
+      Result := False;
+  end;
+end;
+
+procedure TRuntime.SetCompactionBudget(AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  FCompactionBudget := AMax;
+end;
+
+function TRuntime.BuildMessages: TMessages;
+var
+  I: Integer;
+begin
+  SetLength(Result, FSession.MessageCount);
+  for I := 0 to FSession.MessageCount - 1 do
+    Result[I] := FSession.GetMessage(I);
+end;
+
 procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;
   AInitialDelayMs: Int64; AMaxDelayMs: Int64);
 begin
@@ -428,12 +505,24 @@ var
   Attempt: Integer;
   E2: ELLMError;
   DelayMs: Int64;
+  Cur: TMessages;
+  Rebuilt: Boolean;
+  I: Integer;
 begin
   Attempt := 0;
+  Rebuilt := False;
   while True do
   begin
     try
-      Comp := FProvider.ChatCompletion(AMessages, ATools);
+      if Rebuilt then
+        Cur := BuildMessages
+      else
+      begin
+        SetLength(Cur, Length(AMessages));
+        for I := 0 to High(AMessages) do
+          Cur[I] := AMessages[I];
+      end;
+      Comp := FProvider.ChatCompletion(Cur, ATools);
       ADeltas := DrainCompletion(Comp);
       Exit(True);
     except
@@ -441,6 +530,19 @@ begin
         raise;
       on E: ELLMError do
       begin
+        { M8 S15: 上下文溢出 → 摘要压缩后重建消息重试（预算内） }
+        if (E.Code = lecContextOverflow) and (FCompactionBudget > 0) then
+        begin
+          Dec(FCompactionBudget);
+          if not CompactionSucceed then
+          begin
+            SetState(asFailed);
+            AppendFailEvent(E.Message);
+            raise;
+          end;
+          Rebuilt := True;
+          Continue;
+        end;
         if (not ProviderErrorRetryable(E)) or (Attempt >= FProviderMaxRetries) then
         begin
           SetState(asFailed);
@@ -529,9 +631,7 @@ begin
 
   SetState(asInferring);
 
-  SetLength(Msgs, FSession.MessageCount);
-  for I := 0 to FSession.MessageCount - 1 do
-    Msgs[I] := FSession.GetMessage(I);
+  Msgs := BuildMessages;
   { S6: 过滤 teHidden 工具——不对 LLM 暴露隐藏工具 }
   SetLength(Tools, 0);
   for I := 0 to High(FTools) do

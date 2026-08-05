@@ -302,6 +302,10 @@
 | runtime retry cancel during backoff (S14) | 等待中 Cancel → 不再调用 provider；状态 Cancelled（不落 Failed） |
 | runtime retry re-infer (S14) | 工具后 re-infer 走同一重试路径：tool round + 重试 + 成功 = 3 次调用 |
 | runtime retry exhausted (S14) | 1 初始 + maxRetries 次重试后 Failed + Event + 原错误抛出 |
+| runtime compaction disabled (S15) | budget=0：overflow 立即 Failed，无摘要调用 |
+| runtime compaction succeeds (S15) | overflow → 摘要 → 重试成功：3 次调用、mrSystem 摘要、meta_compacted、Idle |
+| runtime compaction exhausted (S15) | 重试仍 overflow 且预算用尽：Failed + 抛出，无第 4 次调用 |
+| runtime compaction summary fails (S15) | 摘要调用失败：Failed + 原错误抛出，无重试 |
 
 ---
 

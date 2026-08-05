@@ -1492,6 +1492,8 @@ begin
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
     Rt.SetProviderRetryPolicy(2, 0, 0);
+    { M8 S15: 关闭压缩——本测试验证重试层面 overflow 不重试 }
+    Rt.SetCompactionBudget(0);
 
     try
       Rt.RunTurnText('ping');
@@ -1791,6 +1793,174 @@ begin
          (Pos('Failed', string(Sess.GetEvent(I).Payload)) > 0) then
         FoundFailed := True;
     CheckTrue(FoundFailed, 'session_state Failed event');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ 摘要成功返回的 deltas：system 摘要文本 + message_end }
+function SummaryOkDeltas: TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  SetLength(Result, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'summary of the conversation';
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  Result[1] := D;
+end;
+
+procedure TestRuntimeCompactionDisabled;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Raised: Boolean;
+begin
+  Sess := TSession.Create('m8-compact-off');
+  Rt := TRuntime.Create;
+  Raised := False;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecContextOverflow);
+    Prov.AddDeltas(SummaryOkDeltas);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(0, 0, 0);
+    Rt.SetCompactionBudget(0);
+
+    try
+      Rt.RunTurnText('ping');
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+
+    CheckTrue(Raised, 'overflow propagates when compaction disabled');
+    CheckEqual(1, Prov.CallCount, 'no summary call when disabled');
+    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeCompactionSucceeds;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  FoundSummary: Boolean;
+  FoundCompact: Boolean;
+  I: Integer;
+begin
+  Sess := TSession.Create('m8-compact-ok');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecContextOverflow);
+    Prov.AddDeltas(SummaryOkDeltas);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(0, 0, 0);
+
+    Rt.RunTurnText('ping');
+
+    CheckEqual(3, Prov.CallCount, 'overflow + summary + retry ok');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+
+    { 摘要以 mrSystem 记录 }
+    FoundSummary := False;
+    for I := 0 to Sess.MessageCount - 1 do
+      if Sess.GetMessage(I).Role = mrSystem then
+        FoundSummary := True;
+    CheckTrue(FoundSummary, 'summary recorded as mrSystem');
+
+    { meta_compacted Event 存在 }
+    FoundCompact := False;
+    for I := 0 to Sess.EventCount - 1 do
+      if Sess.GetEvent(I).Kind = EK_META_COMPACTED then
+        FoundCompact := True;
+    CheckTrue(FoundCompact, 'meta_compacted event');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeCompactionExhausted;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Raised: Boolean;
+begin
+  Sess := TSession.Create('m8-compact-exhausted');
+  Rt := TRuntime.Create;
+  Raised := False;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecContextOverflow);
+    Prov.AddDeltas(SummaryOkDeltas);
+    Prov.AddError(lecContextOverflow);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(0, 0, 0);
+
+    try
+      Rt.RunTurnText('ping');
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+
+    CheckTrue(Raised, 'second overflow propagates');
+    CheckEqual(3, Prov.CallCount, 'overflow + summary + overflow, no 4th call');
+    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeCompactionSummaryFails;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Raised: Boolean;
+begin
+  Sess := TSession.Create('m8-compact-summary-fail');
+  Rt := TRuntime.Create;
+  Raised := False;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecContextOverflow);
+    Prov.AddError(lecTransport);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(0, 0, 0);
+
+    try
+      Rt.RunTurnText('ping');
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+
+    CheckTrue(Raised, 'summary failure propagates');
+    CheckEqual(2, Prov.CallCount, 'overflow + failed summary, no retry');
+    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
   finally
     Rt.Free;
     Sess.Free;
@@ -2331,6 +2501,10 @@ begin
   T.Test('runtime retry cancel during backoff (M8 S14)', @TestRuntimeRetryCancelledDuringBackoff);
   T.Test('runtime retry re-infer (M8 S14)', @TestRuntimeRetryReInfer);
   T.Test('runtime retry exhausted (M8 S14)', @TestRuntimeRetryExhausted);
+  T.Test('runtime compaction disabled (M8 S15)', @TestRuntimeCompactionDisabled);
+  T.Test('runtime compaction succeeds (M8 S15)', @TestRuntimeCompactionSucceeds);
+  T.Test('runtime compaction exhausted (M8 S15)', @TestRuntimeCompactionExhausted);
+  T.Test('runtime compaction summary fails (M8 S15)', @TestRuntimeCompactionSummaryFails);
 
   if not T.Run then
     Halt(1);

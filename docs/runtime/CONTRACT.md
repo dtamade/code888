@@ -59,6 +59,11 @@ procedure SetProviderRetryPolicy(maxRetries: Integer;
   // 延迟 RetryAfterMs 优先；否则指数退避封顶。等待可被 Cancel 打断。
   // maxRetries=0 禁用重试。
 
+// —— M8 S15：上下文压缩——
+procedure SetCompactionBudget(max: Integer);
+  // lecContextOverflow → 摘要压缩（mrSystem + Compact(12)）后重试。
+  // 预算内最多压缩 max 次；0=禁用。摘要失败按原溢出错误 Failed。
+
 procedure Cancel;
   // 1) 标记 AgentState=Cancelled（或经合法转移进入）
   // 2) 协作停止 in-flight Provider/Tools
@@ -112,10 +117,15 @@ function GetState: SessionSnapshot;
   - 每次重试追加 `session_state` Event（payload：`state=Inferring, retry_attempt, retry_max, error_code, delay_ms, reason`；经 JsonBuilder 构造，不拼串）
   - 退避等待经 `nextpas.core.thread` 取消令牌；`Cancel` 立即打断等待、不再调用 Provider、状态 `Cancelled`（不落 Failed）
   - 首次推理与工具后 re-infer 共用同一重试路径（`RequestCompletion`），不重复错误处理
+- **M8 S15**：`SetCompactionBudget(max)`（默认 1；0=禁用）
+  - `lecContextOverflow` 且预算剩余 → 同一 Provider 做摘要（`mrSystem` 压缩指令 + 全历史，无工具），摘要以 `mrSystem` 消息记录，`session.Compact(12)` 截断旧历史，重建消息后重试原请求
+  - 摘要失败（Provider 异常 / 空摘要 / fold 失败）→ `Failed` + 原溢出错误抛出
+  - 重试仍溢出且预算用尽 → `Failed` + 抛出（有界，不无限循环）
+  - 主路径与压缩重试共用 `BuildMessages` 组装，防止两处漂移
 
 ## 7. 开发契约
 
-- 补丁只在 runtime 内加字段/方法  
+- 补丁只在 runtime 内加字段/方法
 - 通用能力反哺 nextpas.core  
 - 交界变更同步 session CONTRACT 与 D21  
 

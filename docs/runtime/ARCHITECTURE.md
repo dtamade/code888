@@ -243,6 +243,17 @@ stateDiagram-v2
 
 对照：codex `responses_retry.rs`（借：有界重试 + 服务端延迟优先 + 可观测 + context overflow 排除；拒 transport fallback 下放 runtime）；opencode `session/retry.ts`（借：Retry-After 优先 + 指数退避封顶 + context overflow 排除；拒无限调度与产品化 upsell 动作）；grok `xai-grok-sampler/src/retry.rs`（借：显式重试分类 + 429 低预算；拒 15 次默认与 client rebuild）。
 
+## 6.2 上下文压缩（M8 S15）
+
+`RequestCompletion` 收到 `lecContextOverflow` 且压缩预算剩余：
+
+1. 同一 Provider 摘要调用：`[mrSystem 压缩指令] + 全历史`，无工具（OpenAI `system` role / Anthropic system 块，双协议已支持）
+2. 折叠结果提取文本；空摘要或异常 → `Failed` + 原错误抛出
+3. 摘要以 `mrSystem` 记录 → `session.Compact(12)` 截断旧历史（尾部窗口保 tool_use/tool_result 配对）
+4. 经 `BuildMessages` 重建消息重试原请求；仍溢出且预算用尽 → `Failed`
+
+对照：codex `compact.rs`（借：摘要替换历史 + 有界预算；拒 remote compaction 与 fallback prompt）；opencode `compaction.ts`（借：尾部窗口保留；拒 estimate/prune 分层状态机）；grok（借：压缩触发恢复；拒 prefire 两遍压缩与百分比阈值——错误触发更保守）。
+
 ## 7. 不变量
 
 ### 7.1 状态机
