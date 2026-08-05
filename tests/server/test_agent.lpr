@@ -313,6 +313,63 @@ begin
   CheckTrue(V.AsInt >= 4, 'messages accumulate over turns');
 end;
 
+procedure TestInitializeDeclaresTextSync;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"initialize"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'initialize ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('capabilities');
+  CheckTrue(V.IsValid, 'capabilities present');
+  V := V.ObjectGet('textDocumentSync');
+  CheckTrue(V.IsValid, 'textDocumentSync declared');
+end;
+
+procedure TestDidOpenRegistersDocument;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  RunOne('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///a.pas","text":"unit A;"}}}');
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/documents"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'documents ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('documents');
+  CheckTrue(V.IsValid and (V.Kind = jnkArray), 'documents array');
+  CheckTrue(Pos('file:///a.pas', D.Msg.Result) > 0,
+    'uri registered');
+end;
+
+procedure TestDidChangeAndDidClose;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  RunOne('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///b.pas","text":"x"}}}');
+  RunOne('{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///b.pas"},"contentChanges":[{"text":"xyzzy"}]}}');
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/documents"}');
+  CheckTrue(Pos('"length":5', D.Msg.Result) > 0, 'didChange updates content');
+  RunOne('{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///b.pas"}}}');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/documents"}');
+  CheckFalse(Pos('file:///b.pas', D.Msg.Result) > 0, 'didClose removes document');
+end;
+
+procedure TestDidOpenBadUriIgnored;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  { 先注册正常文档作基线 }
+  RunOne('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///z.pas","text":"z"}}}');
+  { 坏 uri（无 uri 字段/空 uri）→ 静默忽略，不 crash、不注册 }
+  RunOne('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"text":"no uri"}}}');
+  RunOne('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"","text":"empty"}}}');
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/documents"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'bad didOpen ignored, no crash');
+  CheckFalse(Pos('no uri', D.Msg.Result) > 0, 'uri-less didOpen not registered');
+  CheckTrue(Pos('file:///z.pas', D.Msg.Result) > 0, 'baseline document intact');
+end;
+
 procedure TestTurnCancelUnknownSession;
 var
   D: TJsonRpcDecodeResult;
@@ -373,8 +430,6 @@ begin
   D := TakeResponse;
   while (D.ErrorCode <> -1) do
   begin
-    WriteLn('DBG frame: ', D.Msg.Kind, ' ', D.Msg.Method, ' params=', D.Msg.Params,
-      ' result=', D.Msg.Result, ' err=', D.Msg.Error.Code, ' msg=', D.Msg.Error.Message);
     if D.Ok and (D.Msg.Kind = rkNotification) and (D.Msg.Method = 'code888/event') then
     begin
       Root := JsonParse(D.Msg.Params).Root;
@@ -486,6 +541,10 @@ begin
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
+  T.Test('initialize declares text sync (M12 S7)', @TestInitializeDeclaresTextSync);
+  T.Test('didOpen registers document (M12 S7)', @TestDidOpenRegistersDocument);
+  T.Test('didChange/didClose update+remove (M12 S7)', @TestDidChangeAndDidClose);
+  T.Test('bad didOpen uri ignored (M12 S7)', @TestDidOpenBadUriIgnored);
   T.Test('turn/cancel unknown session (M12 S6)', @TestTurnCancelUnknownSession);
   T.Test('turn/cancel sets state (M12 S6)', @TestTurnCancelSetsState);
   T.Test('turn/cancel idempotent (M12 S6)', @TestTurnCancelIdempotent);

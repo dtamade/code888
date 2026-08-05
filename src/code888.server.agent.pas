@@ -37,6 +37,12 @@ type
     Hooks: THookRegistry;
   end;
 
+  { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义） }
+  TOpenDocument = record
+    Uri: string;
+    Text: string;
+  end;
+
   TAgentServer = class
   private
     FHome: string;
@@ -44,6 +50,11 @@ type
     FToolsEnabled: Boolean;
     FProviderOverride: TLLMProvider;
     FEntries: array of TAgentEntry;
+    FOpenDocs: array of TOpenDocument;
+    function FindDoc(const AUri: string): Integer;
+    procedure RegisterDocument(const AUri, AText: string);
+    procedure UpdateDocument(const AUri, AText: string);
+    procedure RemoveDocument(const AUri: string);
     function Find(const AId: string): Integer;
     function CreateOrGet(const AId, ARoot: string): Integer;
     function EnsureProvider: TLLMProvider;
@@ -52,6 +63,8 @@ type
     { AWriteFn = 事件推送写端；nil = 不推送 }
     constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil);
     destructor Destroy; override;
+    { M12 S7: 文档注册表（D24 VSCode 查询）}
+    function DocumentCount: Integer;
     { M12 S5: 工具装配开关（默认关；开 → RegisterPhase3Tools + ListToolSpecs + 默认权限）}
     procedure SetToolsEnabled(const AValue: Boolean);
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
@@ -78,6 +91,53 @@ function DefaultServerConfirm(const AToolName, AReason: string;
   out AApproved: Boolean): Boolean;
 
 implementation
+
+function TAgentServer.FindDoc(const AUri: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FOpenDocs) do
+    if FOpenDocs[I].Uri = AUri then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TAgentServer.RegisterDocument(const AUri, AText: string);
+var
+  N: Integer;
+begin
+  N := FindDoc(AUri);
+  if N < 0 then
+  begin
+    N := Length(FOpenDocs);
+    SetLength(FOpenDocs, N + 1);
+    FOpenDocs[N].Uri := AUri;
+  end;
+  FOpenDocs[N].Text := AText;
+end;
+
+procedure TAgentServer.UpdateDocument(const AUri, AText: string);
+begin
+  RegisterDocument(AUri, AText);
+end;
+
+procedure TAgentServer.RemoveDocument(const AUri: string);
+var
+  I, N: Integer;
+begin
+  N := FindDoc(AUri);
+  if N < 0 then
+    Exit;
+  for I := N to High(FOpenDocs) - 1 do
+    FOpenDocs[I] := FOpenDocs[I + 1];
+  SetLength(FOpenDocs, Length(FOpenDocs) - 1);
+end;
+
+function TAgentServer.DocumentCount: Integer;
+begin
+  Result := Length(FOpenDocs);
+end;
+
 
 { ── 池 ─────────────────────────────────────────────────────────────────── }
 
@@ -216,7 +276,47 @@ begin
   if AMsg.Kind = rkNotification then
   begin
     if AMsg.Method = 'exit' then
+    begin
       AStop := True;
+      Exit;
+    end;
+    { M12 S7: LSP 文档通知——坏 uri 静默忽略（通知无响应）}
+    if (AMsg.Method = 'textDocument/didOpen') or
+       (AMsg.Method = 'textDocument/didChange') or
+       (AMsg.Method = 'textDocument/didClose') then
+    begin
+      P := JsonParse(AMsg.Params).Root;
+      IdV := P.ObjectGet('textDocument');
+      if IdV.IsValid then
+      begin
+        Idx := IdV.ObjectGet('uri');
+        if Idx.IsValid and (Idx.Kind = jnkString) then
+        begin
+          Root := Idx.AsStr.ToString;
+          if AMsg.Method = 'textDocument/didOpen' then
+          begin
+            Idx := IdV.ObjectGet('text');
+            if Idx.IsValid and (Idx.Kind = jnkString) then
+              RegisterDocument(Root, Idx.AsStr.ToString);
+          end
+          else if AMsg.Method = 'textDocument/didChange' then
+          begin
+            { LSP: contentChanges 与 textDocument 平级（params 顶层） }
+            Idx := P.ObjectGet('contentChanges');
+            if Idx.IsValid and (Idx.Kind = jnkArray) and (Idx.ArrayLen > 0) then
+            begin
+              Idx := Idx.ArrayGet(Idx.ArrayLen - 1);
+              TextV := Idx.ObjectGet('text');
+              if TextV.IsValid and (TextV.Kind = jnkString) then
+                UpdateDocument(Root, TextV.AsStr.ToString);
+            end;
+          end
+          else
+            RemoveDocument(Root);
+        end;
+      end;
+      Exit;
+    end;
     Exit;
   end;
   if AMsg.Kind <> rkRequest then
@@ -224,7 +324,8 @@ begin
 
   if AMsg.Method = 'initialize' then
   begin
-    AResponse := MakeJsonRpcResult(AMsg.IdStr, '{"capabilities":{}}');
+    AResponse := MakeJsonRpcResult(AMsg.IdStr,
+      '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2}}}');
     CopyJsonRpcId(AMsg, AResponse);
     AHasResponse := True;
     Exit;
@@ -239,6 +340,30 @@ begin
   end;
 
   P := JsonParse(AMsg.Params).Root;
+
+  if AMsg.Method = 'code888/documents' then
+  begin
+    B := JsonBuilder(64);
+    B.BeginObject;
+    B.Key('documents');
+    B.BeginArray;
+    for I := 0 to High(FOpenDocs) do
+    begin
+      B.BeginObject;
+      B.Key('uri');
+      B.Str(FOpenDocs[I].Uri);
+      B.Key('length');
+      B.Int(Length(FOpenDocs[I].Text));
+      B.EndObject;
+    end;
+    B.EndArray;
+    B.EndObject;
+    AResponse := MakeJsonRpcResult(AMsg.IdStr, B.ToString);
+    CopyJsonRpcId(AMsg, AResponse);
+    AHasResponse := True;
+    GAgentNotifier := PrevNotifier;
+    Exit;
+  end;
 
   if AMsg.Method = 'code888/session/create' then
   begin

@@ -76,7 +76,7 @@
 | **M9** | `config` | **增量（S1-S3 DONE）** | TOML 加载/分层 merge/热重载/自动发现（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 七触发点 | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
-| **M12** | `server` | 增量（S1-S6 DONE：消息层+stdio+池+事件+工具装配+取消） | LSP/JSON-RPC 池 | D24 |
+| **M12** | `server` | 增量（S1-S7 DONE：+LSP 文档注册表） | LSP/JSON-RPC 池 | D24 |
 | **M13** | `tui` | QUEUED | 三区+slash；只 core.tui | ≈ phase6 |
 
 **状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
@@ -245,6 +245,7 @@ make test-session
   - **S38 TWorkspaceSnapshot 加 PendingWt 字段** — 可观测性增强：Snapshot 原不含 pending 字段，caller 看到 wsCreatingWT 但无知创建中 worktree（`84a2f23`）。补 BindWorktree 路径清空 pending。新增门测 `snapshot pending wt (S38)`。
   - 门测 workspace 49 + worktree 49 = 98 绿。**S1-S38 全部完成**：4 处真 bug 已修复（S27/S33/S34/S37），silent except 治理完成，可观测性增强，全量 328 绿。
 - 2026-08-04：M7 tools **S10 审批流程 DONE** — `TApprovalStore` + `TConfirmCallback`（protocol 层）+ `MakeApprovalKey`/`ApprovalStoreHas`/`ApprovalStorePut`/`EmptyApprovalStore`；runtime 加 `FApprovalStore`/`FConfirmCallback` 字段 + `SetApprovalStore`/`SetConfirmCallback`/`GetApprovalStore`；工具循环 `Decide` 后插审批门（四分支：缓存 approved/denied + 回调 + 无回调）；permission `StrategyRead` 对未信任设 `NeedConfirm = not Ctx.Trusted`；确认原因由运行时生成（permission policy / tool capability）；protocol 门测 48 绿（+4 S10 store/key）+ permission 门测 60 绿（+NeedConfirm 断言）+ phase1 门测 27 绿（+4 runtime 集成：approved/denied/cached/callback-fail）；对照 codex ApprovalStore（code888 用运行时内存+完整输入键，不哈希不跨会话——更保守）。
+- 2026-08-05：M12 server **S7 LSP textDocument 文档注册表 DONE** — server 级 FOpenDocs（didOpen 全量注册 / didChange contentChanges 末项全量替换 / didClose 移除；坏 uri 静默忽略）；capabilities 声明 textDocumentSync；code888/documents 查询；对照 opencode LSP document 状态（借注册表+capabilities），拒绝语法语义（无解析器需求）；mutation（去 didOpen 注册 → 2 门测红）；门测 +4 → **19** 绿；全量 **472**。调试记：通知分支在 P 赋值前（需自解析 params）；LSP didChange 的 contentChanges 与 textDocument 平级。
 - 2026-08-05：M12 server **S6 turn/cancel + state 字段 DONE** — 共享校验区并入 cancel（-32602 对齐 turn/run）；`Rt.Cancel`（M8 S14 语义：写 session_state 事件 + asCancelled）→ null 幂等；`state/get` 增补 state 字段（D24/VSCode 回显）；对照 codex agent SDK abort（借校验+幂等）/ opencode lifecycle state（借状态回显）；单线程模型取消 = 标记+事件（并发打断 runtime 已有）；mutation（去 cancel → state 门测红）；门测 +3 → **15** 绿；全量 **468**。
 - 2026-08-05：M12 server **S5 工具装配 + 工具事件 DONE** — `SetToolsEnabled`（默认关；开 → `RegisterPhase3Tools` + `ListToolSpecs` + `DefaultPermissionContext`）+ `SetProviderOverride`（测试注入；nil=fake 兜底）+ 默认审批 `DefaultServerConfirm`（只读自动放行；S10 后非 Trusted read 需确认）；tool_use/tool_result 事件经 S4 hooks 自动推送（零新代码）；对照 codex/opencode 内置集（借开关装配点）；mutation（禁用装配 → 工具事件门测红）；门测 +2 → **12** 绿；全量 **465**。调试记：脚本 provider 第二步 message_end 后不可再挂 delta（ApplyStreamDelta build already terminal）；测试帧扫描按含 assistant 的最后一个 rkResult 而非固定帧数。
 - 2026-08-05：M12 server **S4 code888/event 事件推送 DONE** — `TAgentServer` 加写端 + `EmitEvent`；每 session 一个 `THookRegistry` 全类型注册，回调经全局 `GAgentNotifier`（Handle 入口接管/退出恢复；多实例不串扰）；session_start 先于 create 响应、session_end 随退出推送；cli 传 stdout 写端；对照 codex EventMsg 总线（借事件带会话路由）/ opencode 通知先于响应（借同写顺序）；mutation（禁用事件写 → 门测红）；端到端三帧验证；门测 +2 → **10** 绿。调试记：测试输入漏包 FramePayload → 帧解析空转（教训：内存传输测试统一经 `FramePayload` 包装）。
