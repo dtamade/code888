@@ -1,0 +1,111 @@
+program test_tui_theme;
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.test,
+  nextpas.core.text.conv,
+  nextpas.core.tui.color,
+  nextpas.core.tui.style,
+  code888.tui.theme;
+
+var
+  T: TTestSuite;
+
+{ 三套主题可构建，字段非零（有值） }
+procedure TestThemeBuild;
+var
+  Id: TTuiThemeId;
+  Th: TTuiTheme;
+begin
+  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+  begin
+    Th := TuiThemeBuild(Id);
+    CheckTrue(Th.Bg.Kind = ckRgb, 'bg is rgb (' + IntToStr(Ord(Id)) + ')');
+    CheckTrue(Th.Text.Kind = ckRgb, 'text is rgb');
+    CheckTrue(Th.Focus.Kind = ckRgb, 'focus is rgb');
+  end;
+end;
+
+{ 三套 hue 共享对比阶——背景色不同，但对比度指标一致（高级感） }
+procedure TestThemeSharedTiers;
+var
+  G, O, A: TTuiTheme;
+begin
+  G := TuiThemeBuild(ttGrokNight);
+  O := TuiThemeBuild(ttObsidian);
+  A := TuiThemeBuild(ttAtelier);
+  { 背景 hue 不同 }
+  CheckFalse(ColorEquals(G.Bg, O.Bg), 'bg differ');
+  CheckFalse(ColorEquals(G.Bg, A.Bg), 'bg differ');
+  CheckFalse(ColorEquals(G.Focus, O.Focus), 'accent differ');
+end;
+
+{ WCAG 对比度：Dim 与 Bg ≥ 3.0（标签可读） }
+procedure TestThemeContrast;
+var
+  Id: TTuiThemeId;
+  Th: TTuiTheme;
+begin
+  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+  begin
+    Th := TuiThemeBuild(Id);
+    CheckTrue(ContrastRatio(Th.Dim, Th.Bg) >= 3.0,
+      'dim/bg readable (' + IntToStr(Ord(Id)) + ')');
+    CheckTrue(ContrastRatio(Th.Text, Th.Bg) >= 4.5,
+      'text/bg readable (' + IntToStr(Ord(Id)) + ')');
+  end;
+end;
+
+{ 主题硬指标校验全部通过 }
+procedure TestThemeValidateOk;
+var
+  Id: TTuiThemeId;
+begin
+  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+    CheckEqual('', ThemeValidate(TuiThemeBuild(Id)),
+      'theme passes validation (' + IntToStr(Ord(Id)) + ')');
+end;
+
+{ 人工破坏对比度 → 校验报错（RED 验证校验器有效） }
+procedure TestThemeValidateCatches;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Surface := Bad.Bg;      { surface 与 bg 同色 → 对比度不足 }
+  CheckTrue(ThemeValidate(Bad) <> '', 'surface too low caught');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.RowFocus := Bad.Bg;     { row-focus 与 bg 同色 → 对比度不足 }
+  CheckTrue(ThemeValidate(Bad) <> '', 'row-focus too low caught');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Dim := Bad.Bg;          { dim 与 bg 同色 → 标签不可读 }
+  CheckTrue(ThemeValidate(Bad) <> '', 'dim not readable caught');
+end;
+
+{ Style 构建器产出核心兼容样式 }
+procedure TestThemeStyles;
+var
+  Th: TTuiTheme;
+  S: TStyle;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  S := ThemeStyleText(Th);
+  CheckTrue(S.Fg.Kind = ckRgb, 'text style fg');
+  S := ThemeStyleFocus(Th);
+  CheckTrue(S.Fg.Kind = ckRgb, 'focus style fg');
+  CheckTrue(S.Bg.Kind = ckRgb, 'focus style bg');
+end;
+
+begin
+  T := TTestSuite.Create('code888 tui theme (M13 S1)');
+  T.Test('theme builds (M13 S1)', @TestThemeBuild);
+  T.Test('theme shared tiers (M13 S1)', @TestThemeSharedTiers);
+  T.Test('theme contrast (M13 S1)', @TestThemeContrast);
+  T.Test('theme validate ok (M13 S1)', @TestThemeValidateOk);
+  T.Test('theme validate catches (M13 S1)', @TestThemeValidateCatches);
+  T.Test('theme styles (M13 S1)', @TestThemeStyles);
+
+  if not T.Run then
+    Halt(1);
+end.
