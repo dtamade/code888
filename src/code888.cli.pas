@@ -52,6 +52,9 @@ type
     csmSessionId   { -s id：有则载无则建 }
   );
 
+{ M9 S4: cli 已知配置键 schema（值校验：类型/范围/枚举） }
+function BuildCliConfigSchema: TConfigSchema;
+
 function RunCli(const Args: array of string): Integer;
 procedure PrintHelp;
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
@@ -63,6 +66,43 @@ function RunLspStdioServer: Integer;
 function StrToUInt16Safe(const S: string): UInt16;
 
 implementation
+
+{ M9 S4: cli 已知配置键 schema（值校验：类型/范围/枚举） }
+function BuildCliConfigSchema: TConfigSchema;
+var
+  R: TConfigRule;
+begin
+  Result := nil;
+  R := SchemaRule('agent.max_rounds', cvInt);
+  R.Min := 1;
+  R.Max := 1000;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('agent.token_budget', cvInt);
+  R.Min := 0;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('agent.tool_budget', cvInt);
+  R.Min := 0;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('agent.compaction_budget', cvInt);
+  R.Min := 0;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('provider.retry_max', cvInt);
+  R.Min := 0;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('provider.retry_initial_delay_ms', cvInt);
+  R.Min := 0;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('provider.retry_max_delay_ms', cvInt);
+  R.Min := 0;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+end;
 
 procedure PrintHelp;
 begin
@@ -258,6 +298,8 @@ var
   A: string;
   UserCfg, ProjCfg: string;
   Discovered: TCliStringArray;
+  { M9 S4: 值校验结果 }
+  Err: TStringArray;
   { M11: analyze 真跑 }
   Prompt: string;
   ToolsWanted: Boolean;
@@ -333,6 +375,18 @@ begin
           Exit(3);
         end;
       end;
+    end;
+  end;
+
+  { M9 S4: 值校验——已知键 schema；坏值/越界 → 退出码 3 + 明细 }
+  if Cfg <> nil then
+  begin
+    Err := Cfg.Validate(BuildCliConfigSchema);
+    if Length(Err) > 0 then
+    begin
+      for I := 0 to High(Err) do
+        WriteLn(StdErr, 'error: config: ', Err[I]);
+      Exit(3);
     end;
   end;
 

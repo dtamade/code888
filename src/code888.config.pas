@@ -14,7 +14,9 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.config,
-  nextpas.core.config.watcher;
+  nextpas.core.config.watcher,
+  nextpas.core.regex,
+  nextpas.core.text.conv;
 
 type
   { core 底座配置对象（避免与 TConfig 同名遮蔽） }
@@ -24,6 +26,21 @@ type
 
   { 热重载回调：watcher 检测文件变化并成功重载后调用 }
   TConfigChangeEvent = procedure(ASender: TObject);
+
+  { M9 S4: 值类型 + 约束声明 }
+  TConfigValueKind = (cvStr, cvInt, cvBool, cvFloat, cvStrArray);
+
+  TConfigRule = record
+    Key: string;             { 点路径 }
+    Kind: TConfigValueKind;
+    Required: Boolean;       { 必填（缺失报错）；默认 False }
+    Min: Int64;              { cvInt/cvFloat：数值下限（含端） }
+    Max: Int64;              { cvInt/cvFloat：数值上限（含端） }
+    Enum: array of string;   { cvStr：合法枚举集（空=不限） }
+    Pattern: string;         { cvStr：正则（空=不限） }
+  end;
+
+  TConfigSchema = array of TConfigRule;
 
   TConfig = class
   private
@@ -50,8 +67,14 @@ type
     procedure Watch(const AOnChange: TConfigChangeEvent);
     { 手动轮询一次；检测到变化且重载成功 → True + 回调；坏 TOML → False + 保持旧配置 }
     function CheckReload: Boolean;
+    { M9 S4: 值校验——逐条跑 schema，返回错误数组（`<key>: <reason>`，空=通过）。
+      AStrict → schema 外的未知键也报错。缺失非必填不报错（缺省语义保持）。 }
+    function Validate(const ASchema: TConfigSchema; AStrict: Boolean = False): TStringArray;
     property Path: string read TopLayer;
   end;
+
+{ M9 S4: 构造一条规则（Min/Max=0 且 Kind 非数值则跳过范围） }
+function SchemaRule(const AKey: string; AKind: TConfigValueKind): TConfigRule;
 
 { M9 S3: 自动发现——按序返回存在的候选文件；缺失静默跳过（纯函数） }
 function DiscoverConfigLayers(const ACandidates: array of string): TStringArray;
@@ -198,6 +221,157 @@ begin
   except
     { 坏 TOML 重载：core 抛错；保持旧配置，不回调 }
     Result := False;
+  end;
+end;
+
+function SchemaRule(const AKey: string; AKind: TConfigValueKind): TConfigRule;
+begin
+  Result.Key := AKey;
+  Result.Kind := AKind;
+  Result.Required := False;
+  Result.Min := 0;
+  Result.Max := 0;
+  SetLength(Result.Enum, 0);
+  Result.Pattern := '';
+end;
+
+function TConfig.Validate(const ASchema: TConfigSchema; AStrict: Boolean): TStringArray;
+var
+  I, J, N: Integer;
+  V: Int64;
+  F: Double;
+  B: Boolean;
+  Keys: TStringArray;
+  Known: Boolean;
+  Line: string;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(ASchema) do
+  begin
+    { 缺失：Required 报错，否则跳过（缺省语义） }
+    if not FCfg.Has(ASchema[I].Key) then
+    begin
+      if ASchema[I].Required then
+      begin
+        SetLength(Result, N + 1);
+        Result[N] := ASchema[I].Key + ': missing required';
+        Inc(N);
+      end;
+      Continue;
+    end;
+    { 类型校验 }
+    case ASchema[I].Kind of
+      cvInt:
+        begin
+          if not FCfg.TryGetInt(ASchema[I].Key, V) then
+          begin
+            SetLength(Result, N + 1);
+            Result[N] := ASchema[I].Key + ': expected int';
+            Inc(N);
+            Continue;
+          end;
+          if ((ASchema[I].Min <> 0) or (ASchema[I].Max <> 0)) and
+             ((V < ASchema[I].Min) or (V > ASchema[I].Max)) then
+          begin
+            Line := ASchema[I].Key + ': out of range [' +
+              IntToStr(ASchema[I].Min) + ',' + IntToStr(ASchema[I].Max) + ']';
+            SetLength(Result, N + 1);
+            Result[N] := Line;
+            Inc(N);
+          end;
+        end;
+      cvFloat:
+        begin
+          if not FCfg.TryGetFloat(ASchema[I].Key, F) then
+          begin
+            SetLength(Result, N + 1);
+            Result[N] := ASchema[I].Key + ': expected number';
+            Inc(N);
+            Continue;
+          end;
+          if ((ASchema[I].Min <> 0) or (ASchema[I].Max <> 0)) and
+             ((F < ASchema[I].Min) or (F > ASchema[I].Max)) then
+          begin
+            SetLength(Result, N + 1);
+            Result[N] := ASchema[I].Key + ': out of range [' +
+              IntToStr(ASchema[I].Min) + ',' + IntToStr(ASchema[I].Max) + ']';
+            Inc(N);
+          end;
+        end;
+      cvBool:
+        if not FCfg.TryGetBool(ASchema[I].Key, B) then
+        begin
+          SetLength(Result, N + 1);
+          Result[N] := ASchema[I].Key + ': expected bool';
+          Inc(N);
+        end;
+      cvStr:
+        begin
+          { 枚举 / 正则用原始字符串值 }
+          if Length(ASchema[I].Enum) > 0 then
+          begin
+            J := 0;
+            while (J <= High(ASchema[I].Enum)) and
+                  (FCfg.GetString(ASchema[I].Key, '') <> ASchema[I].Enum[J]) do
+              Inc(J);
+            if J > High(ASchema[I].Enum) then
+            begin
+              Line := ASchema[I].Key + ': invalid value (expected one of: ';
+              for J := 0 to High(ASchema[I].Enum) do
+              begin
+                if J > 0 then
+                  Line := Line + ',';
+                Line := Line + ASchema[I].Enum[J];
+              end;
+              Line := Line + ')';
+              SetLength(Result, N + 1);
+              Result[N] := Line;
+              Inc(N);
+            end;
+          end;
+          if ASchema[I].Pattern <> '' then
+          begin
+            try
+              if not RegexIsMatch(ASchema[I].Pattern, FCfg.GetString(ASchema[I].Key, '')) then
+              begin
+                SetLength(Result, N + 1);
+                Result[N] := ASchema[I].Key + ': does not match pattern';
+                Inc(N);
+              end;
+            except
+              { 坏正则：core 抛错 → 记一次并跳过 }
+              SetLength(Result, N + 1);
+              Result[N] := ASchema[I].Key + ': invalid pattern';
+              Inc(N);
+            end;
+          end;
+        end;
+      cvStrArray:
+        { 数组值不校验元素类型（GetStrArray 已处理） }
+        ;
+    end;
+  end;
+  { 严格模式：schema 外的未知键 }
+  if AStrict then
+  begin
+    Keys := FCfg.GetKeys;
+    for I := 0 to High(Keys) do
+    begin
+      Known := False;
+      for J := 0 to High(ASchema) do
+        if ASchema[J].Key = Keys[I] then
+        begin
+          Known := True;
+          Break;
+        end;
+      if not Known then
+      begin
+        SetLength(Result, N + 1);
+        Result[N] := Keys[I] + ': unknown key';
+        Inc(N);
+      end;
+    end;
   end;
 end;
 

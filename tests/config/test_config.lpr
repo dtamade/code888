@@ -294,6 +294,185 @@ begin
   CheckEqual(1, Length(Found), 'bad file still listed');
 end;
 
+{ M9 S4: 构建一个典型 schema（agent/compaction/retry/log 键） }
+function BuildSampleSchema: TConfigSchema;
+var
+  R: TConfigRule;
+begin
+  Result := nil;
+  R := SchemaRule('agent.max_rounds', cvInt);
+  R.Min := 1;
+  R.Max := 100;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('agent.verbose', cvBool);
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('log.level', cvStr);
+  SetLength(R.Enum, 3);
+  R.Enum[0] := 'DEBUG';
+  R.Enum[1] := 'INFO';
+  R.Enum[2] := 'WARN';
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+  R := SchemaRule('compaction.max_tokens', cvInt);
+  R.Min := 0;
+  R.Max := 1000000;
+  R.Required := True;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := R;
+end;
+
+procedure TestSchemaOk;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'schema_ok.toml']);
+  WriteFileText(P,
+    'agent.max_rounds = 5' + #10 +
+    'agent.verbose = true' + #10 +
+    'log.level = "INFO"' + #10 +
+    'compaction.max_tokens = 100' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema);
+    CheckEqual(0, Length(Err), 'valid config no errors');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestSchemaTypeMismatch;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'schema_type.toml']);
+  WriteFileText(P, 'agent.max_rounds = "abc"' + #10 +
+    'compaction.max_tokens = 100' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema);
+    CheckEqual(1, Length(Err), 'type mismatch reported');
+    CheckTrue(Pos('agent.max_rounds', Err[0]) > 0, 'key in error');
+    CheckTrue(Pos('int', Err[0]) > 0, 'expected int in error');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestSchemaOutOfRange;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'schema_range.toml']);
+  WriteFileText(P, 'agent.max_rounds = -5' + #10 +
+    'compaction.max_tokens = 100' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema);
+    CheckEqual(1, Length(Err), 'out of range reported');
+    CheckTrue(Pos('out of range', Err[0]) > 0, 'range reason in error');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestSchemaEnum;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'schema_enum.toml']);
+  WriteFileText(P, 'log.level = "TALKATIVE"' + #10 +
+    'compaction.max_tokens = 100' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema);
+    CheckEqual(1, Length(Err), 'bad enum reported');
+    CheckTrue(Pos('invalid value', Err[0]) > 0, 'enum reason in error');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestSchemaRequiredMissing;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'schema_req.toml']);
+  WriteFileText(P, 'agent.max_rounds = 5' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema);
+    CheckEqual(1, Length(Err), 'required missing reported');
+    CheckTrue(Pos('compaction.max_tokens', Err[0]) > 0, 'required key in error');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestSchemaMissingOptionalOk;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'schema_missing.toml']);
+  WriteFileText(P, 'compaction.max_tokens = 10' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema);
+    CheckEqual(0, Length(Err), 'missing optional not reported');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestSchemaStrictUnknown;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'schema_strict.toml']);
+  WriteFileText(P,
+    'compaction.max_tokens = 10' + #10 +
+    'typo_key = "oops"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema, True);
+    CheckEqual(1, Length(Err), 'strict unknown reported');
+    CheckTrue(Pos('typo_key', Err[0]) > 0, 'unknown key in error');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestSchemaMissingDefaultPreserved;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN(['/tmp/code888-cfg', 'schema_default.toml']);
+  WriteFileText(P, 'compaction.max_tokens = 10' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    { §4 不变量 3：缺失 key Getter 仍返缺省，校验不改变 Getter 行为 }
+    CheckEqual(Int64(7), C.GetInt('agent.max_rounds', 7), 'missing key returns default');
+  finally
+    C.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.config');
   T.Test('config load + getters (M9 S1)', @TestLoadAndGetters);
@@ -305,6 +484,14 @@ begin
   T.Test('config layers missing (M9 S2)', @TestLayersMissing);
   T.Test('config layers watch keeps base (M9 S2)', @TestLayersWatchKeepsBase);
   T.Test('config discover layers (M9 S3)', @TestDiscoverLayers);
+  T.Test('schema validate ok (M9 S4)', @TestSchemaOk);
+  T.Test('schema type mismatch (M9 S4)', @TestSchemaTypeMismatch);
+  T.Test('schema out of range (M9 S4)', @TestSchemaOutOfRange);
+  T.Test('schema enum (M9 S4)', @TestSchemaEnum);
+  T.Test('schema required missing (M9 S4)', @TestSchemaRequiredMissing);
+  T.Test('schema missing optional ok (M9 S4)', @TestSchemaMissingOptionalOk);
+  T.Test('schema strict unknown (M9 S4)', @TestSchemaStrictUnknown);
+  T.Test('schema missing default preserved (M9 S4)', @TestSchemaMissingDefaultPreserved);
 
   if not T.Run then
     Halt(1);

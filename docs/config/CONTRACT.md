@@ -35,8 +35,9 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 2. 热重载必须触发 ConfigCallback（成功重载才触发；坏 TOML 保持旧配置不回调）
 3. 缺失 key 返回缺省值，不抛错
 4. 文件缺失/坏 TOML 加载 → `EConfigError`
-3. 任何层改动必须先读此 CONTRACT
-5. 配置加载不可阻塞 Agent
+5. 任何层改动必须先读此 CONTRACT
+6. 配置加载不可阻塞 Agent
+7. **M9 S4**：`Validate(ASchema, AStrict)` 值校验——已存在的坏类型/越界/非法枚举 → 返回错误；缺失非必填不报错（不变量 3 保持）；`AStrict` 时 schema 外未知键报错；显式违规不静默
 
 ## 5. 开发契约
 

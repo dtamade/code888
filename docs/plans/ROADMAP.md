@@ -73,7 +73,7 @@
 | **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
 | **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **DONE**（tools S1-S10） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化 + tools 深化 S1-S10（IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道 / 审批流程） | ≈ phase3+4 |
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
-| **M9** | `config` | **增量（S1-S3 DONE）** | TOML 加载/分层 merge/热重载/自动发现（`code888.config`） | 贯穿 |
+| **M9** | `config` | **DONE（S1-S4：+值校验 schema）** | TOML 加载/分层 merge/热重载/自动发现/schema 校验（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 七触发点 | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池 | D24 |
@@ -133,7 +133,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ## 4. 推荐下一刀（现在）
 
 ```text
-M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> M7 worktree lifecycle DONE -> M7 tools S1-S10 DONE -> M8 runtime 增量 S11-S16 DONE -> M10 hooks S1-S3 DONE -> M9 config S1-S2 DONE -> **M12 server S1-S14 DONE（多客户端 + 并发 + 非阻塞控制面）** -> **下一刀 M9 config S3**（动态分层/schema 校验）或 M13 tui
+M1 DONE -> M2 DONE -> M3 provider DONE（D28）-> M4 permission DONE -> M5 git DONE -> M6 workspace 父编排层 DONE -> M7 worktree lifecycle DONE -> M7 tools S1-S10 DONE -> M8 runtime 增量 S11-S16 DONE -> M10 hooks S1-S3 DONE -> **M9 config S1-S4 DONE（分层/发现/热重载/schema 校验）** -> **M12 server S1-S14 DONE（多客户端 + 并发 + 非阻塞控制面）** -> **下一刀 M13 tui** 或 M11 cli 深化
 ```
 
 | 步 | 模块 | 做什么 | 成功标准 |
@@ -261,6 +261,7 @@ make test-session
 - 2026-08-05：M12 server **S1 JSON-RPC 消息层 DONE** — `code888.server.rpc`：四类消息编解码（id string/int、params/result/data 原始 JSON）+ LSP Content-Length 帧（增量 feed、半帧等待、多帧一次吐、坏头/非数字/超长 → 连接级 fatal、8 MiB 防御）；严格校验（缺 jsonrpc/非对象/error 缺 code/message/双 result+error/非法 id → -32600；无 id method = notification 按规范）；对照 codex agent SDK stdio 帧（借 LSP 规范）/ opencode server 增量解析（借）；mutation（去 error 完整性 → 拒绝测试红）；新门测 `tests/server/test_rpc.lpr` **9** 绿 + Makefile `test-server` 并入全量。
 - 2026-08-05：M11 S2 cli **analyze --tools 装配 DONE** — `--tools` 布尔旗标任意位置提取（不进 prompt）→ `RegisterPhase3Tools`（幂等，6 内置工具）+ `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（M4 默认）；exec 保持 Phase 3 拒绝桩（安全默认，显式 enable 留后续刀）；对照 codex exec/read/write/list 内置集（借）/ opencode run 默认携带工具（借）；mutation（注释 exec 注册 → tools 门测红）；tools 门测 +1 断言（幂等）→ **33**、phase1 +1 冒烟 → **55** 绿。
 - 2026-08-05：M11 cli **analyze 真跑 DONE（M1-M11 首次产品闭环）** — `code888 analyze <prompt…>`：Rest 拼接 prompt（空 → 1）→ `OpenOrCreateSession(Home, cwd, 'cli-analyze')` 复用 → provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络、无公网 CI）→ `RunTurnText`（`SetTools([])` 纯对话，工具注入留后续）→ 打印末条 assistant 文本 → 0；`ERuntimeError` → 1；对照 codex `exec` / opencode `run` 一次性非交互执行（借）；mutation（禁用 RunTurnText → 消息落盘测试红）；phase1 +2、改 1（analyze stub 2 → 真跑 0）→ **55** 绿。
+- 2026-08-06：M9 config **S4 值校验 DONE** — `TConfigSchema`（`TConfigRule`：Key/Kind/Required/Min/Max/Enum/Pattern）+ `TConfig.Validate(ASchema, AStrict)`：已存在值校验类型（`TryGet*`）、范围（Min/Max）、枚举、必填缺失、可选正则（core `RegexIsMatch`）、`AStrict` 未知键；缺失非必填不报错（§4 不变量 3 保持）；复用 core `GetKeys`/`Has`/`TryGet*`。cli `--config` 加载后跑 `BuildCliConfigSchema`（agent.max_rounds/token·tool_budget/compaction_budget/retry_*），坏值/越界 → `error: config: <key>: <reason>` + 退出码 3。三仓对照：opencode Effect Schema 严格 decode（借「错即报 + 未知键报错」）/ codex 双层 Constrained + 严格模式未知键（借「显式违规报错 vs 隐式默认」+ strict 可选）/ grok 全软失败（拒：值合法但越界应能报错）；**拒** serde/Effect 重依赖（code888 动态 Getter，core `TryGet*` 足够）。mutation（去枚举校验 → 枚举门测红）；config 门测 +8 → **17** 绿；全量 **497**。调试记：FPC `for` 循环变量在循环后**未定义**（不能靠 `J > High` 判 no-match）——枚举匹配改用 `while` 循环保证 `J = High+1`。
 - 2026-08-05：M9 config **S3 自动发现 DONE** — `DiscoverConfigLayers` 纯函数（存在/缺失/顺序/坏文件仍列出）+ cli 自动组合 用户级 `<Code888Home>/config.toml` → 项目级 `<cwd>/.code888/config.toml` → 显式 `--config`（最高优先），坏层 → 退出码 3；对照 codex `~/.codex/config.toml` + 仓库级自动合并（借）/ opencode 全局+项目发现（借）；mutation（删 Exists 过滤 → 门测红）；config 门测 +1 → **9**、phase1 +1 → **54** 绿。
 - 2026-08-05：runtime **ApplyConfig DONE（M8/M9 集成）** — `TRuntime.ApplyConfig(cfg)`：TOML 键 → 编排 setter（max_rounds/token·tool_budget/compaction_budget/retry_*，缺失键不改）；对照 codex config→agent 参数映射（借）；mutation（删 max_rounds 映射 → 门测红）；phase1 +2 → **53** 绿；config 从「校验壳」升级为「行为驱动」。
 - 2026-08-05：M11 cli **--config 接线 DONE** — `--config <path>` 任意位置提取（重复/缺值 → 1）+ TOML 加载校验（失败 → `error: config: …` + **退出码 3**，成功静默）；config 第一个产品消费者；对照 opencode 显式 --config 旗标（借）/ codex 自动发现（拒，留 M9 S3）；mutation（去捕获 → 异常逃逸测试红）；phase1 +1 → **51** 绿。
