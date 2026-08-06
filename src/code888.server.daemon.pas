@@ -10,10 +10,12 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.net,
+  nextpas.core.thread,
   nextpas.core.errors,
   code888.server.rpc,
   code888.server.agent,
-  code888.server.transport;
+  code888.server.transport,
+  nextpas.core.thread.intf;
 
 { 服务单连接：独立 AgentServer（GAgentNotifier 不串扰）+ JSON-RPC 循环；
   连接 EOF/坏帧 → 返回（由调用方关闭连接、继续 Accept）。 }
@@ -25,9 +27,10 @@ procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16);
 
 implementation
 
-{ 进程单连接语义（对齐 GAgentNotifier）：TJsonRpcIo 函数指针无状态，
-  daemon 串行服务一个连接，读写经全局连接句柄。 }
-var
+{ 每线程单连接语义（M12 S12）：TJsonRpcIo 函数指针无状态，
+  每 worker 线程一个连接句柄（threadvar 天然隔离并发连接，
+  池 worker 复用须任务入口重置）。 }
+threadvar
   GDaemonConn: ITcpStream;
 
 function ConnRead(var ABuf; const ACount: SizeUInt): SizeUInt;
@@ -75,23 +78,41 @@ begin
   end;
 end;
 
+type
+  TConnArgs = record
+    Conn: ITcpStream;
+    Home: string;
+  end;
+  PTConnArgs = ^TConnArgs;
+
+procedure ServeConnDirect(AData: Pointer);
+begin
+  ServeAgentConnection(PTConnArgs(AData)^.Conn, PTConnArgs(AData)^.Home);
+  Dispose(PTConnArgs(AData));
+end;
+
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16);
 var
   L: ITcpListener;
   Conn: ITcpStream;
+  Pool: IThreadPool;
+  Args: PTConnArgs;
 begin
   L := TcpListen(AAddr, APort);
+  Pool := ThreadPool(0);
   try
     while True do
     begin
       Conn := L.Accept;
       if Conn = nil then
         Break;
-      try
-        ServeAgentConnection(Conn, AHome);
-      finally
-        Conn.Close;
-      end;
+      { M12 S12: 每连接一个池任务——多客户端并发服务；
+        连接关闭由 ServeAgentConnection 内部 EOF 结束，任务自然返回。
+        Args 堆分配（SubmitDirect 要求 AData 存活到任务完成，栈地址会被循环覆盖）。 }
+      New(Args);
+      Args^.Conn := Conn;
+      Args^.Home := AHome;
+      Pool.SubmitDirect(Args, @ServeConnDirect);
     end;
   finally
     L.Close;

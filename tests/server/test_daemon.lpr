@@ -138,6 +138,91 @@ begin
   GListener.Close;
 end;
 
+
+{ M12 S12: 多连接并发门测——两个连接同时服务，事件不回串 }
+procedure TestDaemonConcurrent;
+var
+  CA, CB: TClient;
+  D: TJsonRpcDecodeResult;
+  R: string;
+begin
+  GListener := TcpListen('127.0.0.1', 0);
+  Pool.Submit(@ServeConnTask);
+  Pool.Submit(@ServeConnTask);
+  ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-a","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connA create ok');
+  CheckTrue(Pos('mc-a', D.Msg.Result) > 0, 'connA create echoes own id');
+  R := ClientSend(CB, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-b","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connB create ok');
+  CheckTrue(Pos('mc-b', D.Msg.Result) > 0, 'connB create echoes own id');
+  ClientClose(CA);
+  ClientClose(CB);
+  Pool.WaitAll;
+  GListener.Close;
+end;
+
+{ M12 S12: 慢连接不阻塞——连接 A 占住（不读响应），连接 B 正常 create/turn }
+procedure TestDaemonSlowConnNotBlock;
+var
+  CA, CB: TClient;
+  D: TJsonRpcDecodeResult;
+  R: string;
+begin
+  GListener := TcpListen('127.0.0.1', 0);
+  Pool.Submit(@ServeConnTask);
+  Pool.Submit(@ServeConnTask);
+  ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  { A 发请求但不读（占住服务端写，模拟慢客户端）}
+  CA.Conn.Write(FramePayload(
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-slow","root":"/tmp"}}')[1],
+    Length(FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-slow","root":"/tmp"}}')));
+  { B 正常 create/turn——不应被 A 阻塞 }
+  R := ClientSend(CB, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-fast","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connB create not blocked by slow connA');
+  R := ClientSend(CB, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"mc-fast","text":"hi"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connB turn not blocked');
+  { 收 A 的响应（验证事件也只回 A）}
+  R := ClientRecv(CA);
+  CheckTrue(Pos('mc-slow', R) > 0, 'connA receives own event');
+  ClientClose(CA);
+  ClientClose(CB);
+  Pool.WaitAll;
+  GListener.Close;
+end;
+
+{ M12 S12: 池 worker 复用时 threadvar 重置——顺序两连接各自正常 }
+procedure TestDaemonPoolReuse;
+var
+  C1, C2: TClient;
+  D: TJsonRpcDecodeResult;
+begin
+  GListener := TcpListen('127.0.0.1', 0);
+  Pool.Submit(@ServeConnTask);
+  ClientOpen(C1, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  D := DecodeJsonRpcMessage(ClientSend(C1,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pr-1","root":"/tmp"}}'));
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first conn create ok');
+  ClientClose(C1);
+  Pool.WaitAll;
+  TSleep.ForDuration(TDuration.FromMilliseconds(100));
+  Pool.Submit(@ServeConnTask);
+  ClientOpen(C2, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  D := DecodeJsonRpcMessage(ClientSend(C2,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pr-2","root":"/tmp"}}'));
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'second conn create ok after pool reuse');
+  ClientClose(C2);
+  Pool.WaitAll;
+  GListener.Close;
+end;
+
+
 procedure TestDaemonReconnect;
 var
   C1, C2: TClient;
@@ -165,8 +250,11 @@ end;
 var
   T: TTestSuite;
 begin
-  T := TTestSuite.Create('code888 server daemon (M12 S11)');
-  Pool := CreateThreadPool(1);
+  T := TTestSuite.Create('code888 server daemon (M12 S11/S12)');
+  Pool := CreateThreadPool(2);
+  T.Test('concurrent creates (M12 S12)', @TestDaemonConcurrent);
+  T.Test('slow conn does not block (M12 S12)', @TestDaemonSlowConnNotBlock);
+  T.Test('pool reuse resets state (M12 S12)', @TestDaemonPoolReuse);
   T.Test('create/turn over tcp', @TestDaemonCreateTurn);
   T.Test('event push over tcp', @TestDaemonEventPush);
   T.Test('reconnect served', @TestDaemonReconnect);

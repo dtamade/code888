@@ -6,6 +6,7 @@ program code888;
 {$mode objfpc}{$H+}
 
 uses
+  nextpas.core.thread.init,
   SysUtils,
   nextpas.core.base,
   code888.cli;

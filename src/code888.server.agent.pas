@@ -87,8 +87,10 @@ procedure AgentHandlerProc(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
   const AUserData: Pointer);
 
-{ M12 S4: hook 回调为全局过程指针（Pascal 无闭包）；进程单服务器语义 }
-var
+{ M12 S4: hook 回调为全局过程指针（Pascal 无闭包）。
+  M12 S12: 改 threadvar——多连接并发下每 worker 线程独立通知器实例，
+  多实例/多服务器/多连接互不串扰（S4 注释语义自动每线程成立）。 }
+threadvar
   GAgentNotifier: TAgentServer;
 
 procedure AgentHookCallback(const ACtx: THookContext);
