@@ -22,6 +22,7 @@ uses
   code888.server.transport,
   code888.server.agent,
   code888.server.gate,
+  code888.server.conn,
   code888.protocol,
   code888.provider,
   code888.tools;
@@ -87,8 +88,9 @@ end;
 
 procedure AgentHandler(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
-  const AUserData: Pointer);
+  var ADeferred: Boolean; const AUserData: Pointer);
 begin
+  ADeferred := False;
   TAgentServer(AUserData).Handle(AMsg, AResponse, AHasResponse, AStop);
 end;
 
@@ -1097,6 +1099,90 @@ begin
   end;
 end;
 
+{ M12 S14: 非阻塞控制面——长 turn 进行中 cancel 不被阻塞。
+  异步 turn（池任务 + FSink 异步模式）阻塞在 TBlockProvider；主线程发 cancel
+  应立即响应（thread-safe RequestCancel），不必等 turn 完成。 }
+type
+  TTurnJob = record
+    Server: TAgentServer;
+    Msg: TJsonRpcMessage;
+    Done: Boolean;
+  end;
+  PTurnJob = ^TTurnJob;
+
+procedure ServeTurnJob(AData: Pointer);
+var
+  Job: PTurnJob;
+begin
+  Job := PTurnJob(AData);
+  Job^.Server.RunTurnAsync(Job^.Msg);
+  Job^.Done := True;
+end;
+
+procedure TestNonBlockingCancel;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Block: TLLMProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Pool: IThreadPool;
+  TJob: TTurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has, Stop: Boolean;
+  I: Integer;
+  F: string;
+begin
+  Home := '/tmp/code888-agent-nbc-' + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Block := TBlockProvider.Create;
+  Sink := TConnSink.Create(256);
+  { FSink 设置 = 异步模式（state/get 过门闩、cancel 用 RequestCancel、事件入队） }
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Block);
+  try
+    { create（同步；事件入 sink） }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"nbc-1","root":"/tmp"}}');
+    Stop := False;
+    Server.Handle(DR.Msg, R, Has, Stop);
+    { 异步 turn——阻塞在 provider }
+    Pool := ThreadPool(2);
+    TJob.Server := Server;
+    TJob.Msg := DR.Msg;
+    TJob.Msg.Method := 'code888/turn/run';
+    TJob.Msg.Params := '{"sessionId":"nbc-1","text":"long-turn"}';
+    TJob.Done := False;
+    Pool.SubmitDirect(@TJob, @ServeTurnJob);
+    { 等 turn 进入 provider（阻塞点） }
+    I := 0;
+    while (not (Block as TBlockProvider).Called) and (I < 5000) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Block as TBlockProvider).Called, 'turn entered provider');
+    { cancel——必须立即响应（不被 turn 阻塞） }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/cancel","params":{"sessionId":"nbc-1"}}');
+    Has := False;
+    Stop := False;
+    Server.Handle(DR.Msg, R, Has, Stop);
+    CheckTrue(Has, 'cancel responded immediately while turn blocked');
+    { 释放 provider——turn 任务检测取消并退出 }
+    (Block as TBlockProvider).Release;
+    CheckTrue(Pool.WaitAllTimeout(5000000000), 'turn task completed after cancel');
+    CheckTrue(TJob.Done, 'turn task done');
+    { 异步 turn 响应经 sink 回（不丢） }
+    CheckTrue(Sink.RecvFrameTimeout(F, 1000000000), 'async turn response delivered via sink');
+    CheckTrue(Pos('assistant', F) > 0, 'sink turn response has assistant');
+  finally
+    Server.Free;
+    Gates.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create('/tmp/code888-agent-test');
@@ -1126,8 +1212,9 @@ begin
   T.Test('turn/cancel unknown session (M12 S6)', @TestTurnCancelUnknownSession);
   T.Test('turn/cancel sets state (M12 S6)', @TestTurnCancelSetsState);
   T.Test('turn/cancel idempotent (M12 S6)', @TestTurnCancelIdempotent);
-  T.Test('same-session serialized across servers (M12 S13)', @TestSameSessionSerialized);
-  T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
+   T.Test('same-session serialized across servers (M12 S13)', @TestSameSessionSerialized);
+   T.Test('non-blocking cancel during turn (M12 S14)', @TestNonBlockingCancel);
+   T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
   if not T.Run then
     Halt(1);

@@ -55,10 +55,11 @@ end;
 { 服务端 handler：echo 请求；未知 → 无响应（loop 兜底 -32601）}
 procedure EchoHandler(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
-  const AUserData: Pointer);
+  var ADeferred: Boolean; const AUserData: Pointer);
 begin
   AStop := False;
   AHasResponse := False;
+  ADeferred := False;
   if AMsg.Kind = rkRequest then
   begin
     if AMsg.Method = 'echo' then

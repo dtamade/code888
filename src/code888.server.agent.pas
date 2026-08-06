@@ -19,9 +19,11 @@ uses
   nextpas.core.json.types,
   nextpas.core.text.conv,
   nextpas.core.time,
+  nextpas.core.sync,
   code888.server.rpc,
   code888.server.transport,
   code888.server.gate,
+  code888.server.conn,
   code888.protocol,
   code888.hooks,
   code888.session,
@@ -59,6 +61,12 @@ type
     FToolsEnabled: Boolean;
     FProviderOverride: TLLMProvider;
     FGates: TSessionGateTable;
+    { M12 S14: 连接出站队列（daemon 异步回投）；nil = 直写 FWriteFn }
+    FSink: IConnSink;
+    { M12 S14: 在飞异步 turn 计数 + 等待（Destroy 等其归零，避免 turn 任务用已释放实例） }
+    FInFlight: Integer;
+    FInFlightMut: INativeMutex;
+    FInFlightCond: ICondVar;
     FEntries: array of TAgentEntry;
     FOpenDocs: array of TOpenDocument;
     function FindDoc(const AUri: string): Integer;
@@ -73,10 +81,15 @@ type
     procedure ReloadEntry(const AEntry: Integer);
   public
     { AWriteFn = 事件推送写端；nil = 不推送。
-      AGates = 跨连接 session 门闩表（M12 S13 同 session 串行）；nil = 不互斥 }
+      AGates = 跨连接 session 门闩表（M12 S13 同 session 串行）；nil = 不互斥。
+      ASink = 连接出站队列（M12 S14 daemon 异步回投；设置后事件/异步响应入队）；
+      nil = 直写 AWriteFn（cli stdio / 测试）。 }
     constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil;
-      const AGates: TSessionGateTable = nil);
+      const AGates: TSessionGateTable = nil; const ASink: IConnSink = nil);
     destructor Destroy; override;
+    { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
+      daemon 读到 turn/run 时提交池任务调本方法（读循环不阻塞）。 }
+    procedure RunTurnAsync(const AMsg: TJsonRpcMessage);
     { M12 S7: 文档注册表（D24 VSCode 查询）}
     function DocumentCount: Integer;
     { M12 S5: 工具装配开关（默认关；开 → RegisterPhase3Tools + ListToolSpecs + 默认权限）}
@@ -92,7 +105,7 @@ type
 { 适配 TJsonRpcHandler（AUserData = TAgentServer） }
 procedure AgentHandlerProc(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
-  const AUserData: Pointer);
+  var ADeferred: Boolean; const AUserData: Pointer);
 
 { M12 S4: hook 回调为全局过程指针（Pascal 无闭包）。
   M12 S12: 改 threadvar——多连接并发下每 worker 线程独立通知器实例，
@@ -173,12 +186,16 @@ end;
 { ── 池 ─────────────────────────────────────────────────────────────────── }
 
 constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn;
-  const AGates: TSessionGateTable);
+  const AGates: TSessionGateTable; const ASink: IConnSink);
 begin
   inherited Create;
   FHome := AHome;
   FWriteFn := AWriteFn;
   FGates := AGates;
+  FSink := ASink;
+  FInFlight := 0;
+  FInFlightMut := Mutex;
+  FInFlightCond := CondVar;
   FToolsEnabled := False;
   FProviderOverride := nil;
   SetLength(FEntries, 0);
@@ -216,6 +233,14 @@ destructor TAgentServer.Destroy;
 var
   I: Integer;
 begin
+  { M12 S14: 等所有在飞异步 turn 结束再释放（turn 任务可能仍在用 FEntries/Rt） }
+  FInFlightMut.Acquire;
+  try
+    while FInFlight > 0 do
+      FInFlightCond.Wait(FInFlightMut);
+  finally
+    FInFlightMut.Release;
+  end;
   for I := 0 to High(FEntries) do
   begin
     { Rt 先释放（不 owns session），再释放 session }
@@ -486,8 +511,13 @@ begin
 
     if AMsg.Method = 'code888/turn/cancel' then
     begin
-      { M12 S6: 幂等取消——标记 + 写 session_state 事件（M8 S14 语义） }
-      FEntries[Ent].Rt.Cancel;
+      { M12 S6: 幂等取消——标记 + 写 session_state 事件（M8 S14 语义）。
+        M12 S14: 异步模式（turn 在池任务线程）用线程安全 RequestCancel——
+        只打断 token + 原子置 asCancelled，磁盘事件由 turn 任务落盘，规避跨线程写。 }
+      if FSink <> nil then
+        FEntries[Ent].Rt.RequestCancel
+      else
+        FEntries[Ent].Rt.Cancel;
       AResponse := MakeJsonRpcResult(AMsg.IdStr, 'null');
       CopyJsonRpcId(AMsg, AResponse);
       AHasResponse := True;
@@ -619,7 +649,16 @@ begin
     end;
 
     { state/get }
-    Snapshot := FEntries[Ent].Rt.GetState;
+    { M12 S14: 异步模式（turn 在池任务线程）→ 过门闩取稳定快照（与 turn 串行），
+      避免跨线程读 Rt 半途状态；同步模式单线程直接读。 }
+    if FSink <> nil then
+      FGates.Acquire(SessId);
+    try
+      Snapshot := FEntries[Ent].Rt.GetState;
+    finally
+      if FSink <> nil then
+        FGates.Release(SessId);
+    end;
     B := JsonBuilder(32);
     B.BeginObject;
     B.Key('id');
@@ -642,10 +681,46 @@ begin
   GAgentNotifier := PrevNotifier;
 end;
 
+{ M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
+  由 daemon 在读到 turn/run 时提交池任务调用；读循环因此不阻塞。
+  Handle 的 turn 分支已过门闩（同 session 串行）；事件经 FSink 入队（线程安全）。 }
+procedure TAgentServer.RunTurnAsync(const AMsg: TJsonRpcMessage);
+var
+  AResponse: TJsonRpcMessage;
+  HasResp, Stop: Boolean;
+  Prev: TAgentServer;
+  F: string;
+begin
+  { 在飞 +1：Destroy 会等归零（连接关闭时 turn 任务仍在使用本实例） }
+  FInFlightMut.Acquire;
+  Inc(FInFlight);
+  FInFlightMut.Release;
+  Prev := GAgentNotifier;
+  GAgentNotifier := Self;
+  try
+    HasResp := False;
+    Stop := False;
+    Handle(AMsg, AResponse, HasResp, Stop);
+    if HasResp and (FSink <> nil) then
+    begin
+      F := FramePayload(EncodeJsonRpcMessage(AResponse));
+      if Length(F) > 0 then
+        FSink.Enqueue(F);
+    end;
+  finally
+    GAgentNotifier := Prev;
+    FInFlightMut.Acquire;
+    Dec(FInFlight);
+    FInFlightCond.Broadcast;
+    FInFlightMut.Release;
+  end;
+end;
+
 procedure AgentHandlerProc(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
-  const AUserData: Pointer);
+  var ADeferred: Boolean; const AUserData: Pointer);
 begin
+  ADeferred := False;
   TAgentServer(AUserData).Handle(AMsg, AResponse, AHasResponse, AStop);
 end;
 
@@ -690,7 +765,14 @@ begin
   N := MakeJsonRpcNotification('code888/event', B.ToString);
   F := FramePayload(EncodeJsonRpcMessage(N));
   if Length(F) > 0 then
-    FWriteFn(F[1], SizeUInt(Length(F)));
+  begin
+    { M12 S14: daemon 异步模式 → 入连接出站队列（线程安全，turn 任务线程可用）；
+      否则直写（cli stdio / 测试单线程）。 }
+    if FSink <> nil then
+      FSink.Enqueue(F)
+    else
+      FWriteFn(F[1], SizeUInt(Length(F)));
+  end;
 end;
 
 procedure TAgentServer.HandleHook(const ACtx: THookContext);

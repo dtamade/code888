@@ -26,10 +26,11 @@ type
   end;
 
   { handler 全权：request/notification 都进来；设 AHasResponse 才写回；
-    AStop = True 终止循环；AUserData 由 loop 透传（Pascal 无闭包） }
+    AStop = True 终止循环；ADeferred = True 表示异步处理（loop 不兜底 -32601）；
+    AUserData 由 loop 透传（Pascal 无闭包） }
   TJsonRpcHandler = procedure(const AMsg: TJsonRpcMessage;
     var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
-    const AUserData: Pointer);
+    var ADeferred: Boolean; const AUserData: Pointer);
 
 procedure CopyJsonRpcId(const ASrc: TJsonRpcMessage; var ADst: TJsonRpcMessage);
 
@@ -126,7 +127,7 @@ var
   AEOF, AFatal: Boolean;
   D: TJsonRpcDecodeResult;
   Resp: TJsonRpcMessage;
-  HasResp, Stop: Boolean;
+  HasResp, Stop, Deferred: Boolean;
 begin
   Stop := False;
   Buffer := '';
@@ -147,10 +148,11 @@ begin
     if (D.Msg.Kind = rkRequest) or (D.Msg.Kind = rkNotification) then
     begin
       HasResp := False;
-      AHandler(D.Msg, Resp, HasResp, Stop, AUserData);
+      Deferred := False;
+      AHandler(D.Msg, Resp, HasResp, Stop, Deferred, AUserData);
       if D.Msg.Kind = rkRequest then
       begin
-        if not HasResp then
+        if (not HasResp) and (not Deferred) then
         begin
           Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_METHOD_NOT_FOUND,
             'method not found: ' + D.Msg.Method, '');

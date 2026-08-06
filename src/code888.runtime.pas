@@ -71,6 +71,8 @@ type
     FProviderRetryMaxDelayMs: Int64;
     { M8 S14: 本 turn 取消源——重试退避等待可被 Cancel 打断 }
     FTurnCancel: ICancellationSource;
+    { M8 S14: cancelled 事件是否已落盘（每 turn 重置；turn 任务自身线程落盘一次） }
+    FCancelEventRecorded: Boolean;
     { M8 S15: 本 turn 上下文压缩预算（0=禁用） }
     FCompactionBudget: Integer;
     { M8 S16: assistant 流观察者；nil=不观察 }
@@ -97,6 +99,9 @@ type
     procedure DeductBudget(ATokens, ATools: Int64);
     { M8 S12: 写一条带 reason 的 session_state Failed Event }
     procedure AppendFailEvent(const AReason: string);
+    { M8 S14: cancelled 事件落盘一次（turn 任务自身线程调用——规避跨线程磁盘写）。
+      True = 本 turn 已被取消（FState=asCancelled），调用方应 Exit。 }
+    function CancelPending: Boolean;
     { M8 S14: 只重试瞬态错误（rate_limited / transport） }
     function ProviderErrorRetryable(const E: ELLMError): Boolean;
     { M8 S14: 延迟 = RetryAfterMs（≥0 时）或 initial*2^(attempt-1)，cap max }
@@ -146,6 +151,8 @@ type
     procedure RunTurnText(const UserText: string);
     procedure RunTurnMessage(const UserMessage: TMessage);
     procedure Cancel;
+    { M8 S14: 线程安全取消请求（server 异步 cancel 用）；见私有 RequestCancel }
+    procedure RequestCancel;
     function GetState: TSessionSnapshot;
     function AgentState: TAgentState;
   end;
@@ -768,6 +775,7 @@ begin
 
   { M8 S14: 每 turn 新建取消源；Cancel 可打断退避等待 }
   FTurnCancel := CancellationSource;
+  FCancelEventRecorded := False;
 
   SetState(asPreparing);
 
@@ -789,9 +797,13 @@ begin
 
   { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
   if not RequestCompletion(Msgs, Tools, Deltas) then
+  begin
+    { M8 S14: 取消路径——turn 自身线程落 cancelled 事件后退出 }
+    CancelPending;
     Exit;
+  end;
 
-  if FState = asCancelled then
+  if CancelPending then
     Exit;
 
   if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
@@ -804,7 +816,7 @@ begin
 
   { M8 S11: 扣减本轮推理 token（HasUsage 才有；Asst.Budget 由 Fold 填充） }
   DeductBudget(Asst.Budget.TokensUsed, 0);
-  if FState = asCancelled then
+  if CancelPending then
     Exit;
 
   { S3: tool 执行闭环——assistant 有 tool_use 则执行并回填 tool_result }
@@ -812,7 +824,7 @@ begin
   Round := 0;
   while (Length(ToolCalls) > 0) and (Round < FMaxToolRounds) and (not FBudgetHit) do
   begin
-    if FState = asCancelled then
+    if CancelPending then
       Exit;
     if FSession.BudgetIsExhausted or FBudgetHit then
       Break;
@@ -1037,9 +1049,12 @@ begin
 
     { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
     if not RequestCompletion(Msgs, Tools, Deltas) then
+    begin
+      CancelPending;
       Exit;
+    end;
 
-    if FState = asCancelled then
+    if CancelPending then
       Exit;
 
     if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
@@ -1082,20 +1097,45 @@ begin
 end;
 
 procedure TRuntime.Cancel;
-var
-  Ev: TEvent;
-  Pay: string;
 begin
+  { M8 S14: 同步路径（单线程，无并发）——打断 + 置态 + 立即落盘 }
   if FSession = nil then
   begin
     FState := asCancelled;
     Exit;
   end;
-  { M8 S14: 打断进行中的重试退避等待 }
   if FTurnCancel <> nil then
     FTurnCancel.Cancel;
-  { 不经 SetState，避免无 reason 的重复行；一条带 reason 的 session_state }
   FState := asCancelled;
+  FCancelEventRecorded := False;
+  CancelPending;  { 本线程安全落盘 cancelled 事件 }
+  if FSession.PersistEnabled then
+    FSession.SaveMeta;
+end;
+
+procedure TRuntime.RequestCancel;
+begin
+  { M8 S14: 线程安全取消——仅打断 token + 原子置 asCancelled，不写 FSession。
+    磁盘 cancelled 事件由正在跑的 turn 任务自身线程（CancelPending）落盘，
+    规避跨线程 FSession 写竞争。FState 为单枚举字段，原子读写无撕裂。 }
+  if FTurnCancel <> nil then
+    FTurnCancel.Cancel;
+  FState := asCancelled;
+end;
+
+function TRuntime.CancelPending: Boolean;
+var
+  Ev: TEvent;
+  Pay: string;
+begin
+  Result := FState = asCancelled;
+  if not Result then
+    Exit;
+  if FCancelEventRecorded then
+    Exit;
+  FCancelEventRecorded := True;
+  if FSession = nil then
+    Exit;
   Pay := '{"state":"Cancelled","reason":"user_cancel"}';
   Ev := MakeSessionStateEvent(
     FSession.NextId('ev'),
@@ -1110,8 +1150,6 @@ begin
       { 落盘失败不吞状态；目录仍保留（D21） }
       ;
   end;
-  if FSession.PersistEnabled then
-    FSession.SaveMeta;
 end;
 
 function TRuntime.GetState: TSessionSnapshot;
