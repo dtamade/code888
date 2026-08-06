@@ -30,6 +30,15 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 
 路径与反哺：[`nextpas-core-bridge.md`](./nextpas-core-bridge.md)。
 
+**§0.2.1 nextpas.core 维护义务（强制）**
+
+开发过程中遇到的 `nextpas.core.*` 问题与缺口，**就地修复/完善**，不允许在 code888 侧绕过、手抄第二套或留 TODO：
+
+- **发现 core bug**：立即在 `~/projects/nextPas/core` 修复 → 提交 → commit message 写清「问题现象 + 根因 + 修复点 + 复现/验证方式」；再回 code888 继续推进。
+- **core 能力缺失**（合法的底层能力，非 agent 概念）：自行完善 core（新增单元 / 扩展现有接口）→ 提交 → commit message 写清「为何放 core（§0.2 分层依据）+ 设计要点 + 与既有单元边界」；code888 侧再 `uses`。
+- **禁止**：在 code888 侧实现本应属 core 的底层能力（第二套 http/io/json/fs/sync…）；用「绕过」掩盖 core 缺陷（如手写缓冲替代 IStream、自旋锁替代 sync.Mutex）。
+- **不允许的留白**：commit 里不得留「core 待修，先这么凑合」式代码；遇到即停、先修 core。
+
 ### 0.3 设计方法论：多仓对照 · 择优（强制）
 
 **每一个关键设计决策**（会话落盘、TUI 信息架构、工具/权限、CLI/LSP、Provider 协议面、worktree、配置 schema…）必须：

@@ -213,6 +213,8 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 
 对应冻结决策 **D3**。
 
+> **强制（ [`design-conventions.md`](./design-conventions.md) §0.2.1 ）**：开发中遇到的 core bug 或能力缺口，**就地修复/完善并提交**，禁止在 code888 侧绕过、手抄第二套或留「待修」TODO。commit 须写清「问题/缺口 + 根因或设计要点 + 修复/完善点 + 验证方式」。
+
 ### 5.2 归属测试（按序问）
 
 1. **是否出现 agent 专有类型或生命周期？**  
