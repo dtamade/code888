@@ -25,6 +25,7 @@ uses
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
+  code888.server.gate,
   code888.server.daemon,
   nextpas.core.platform.console;
 
@@ -622,14 +623,18 @@ end;
 function RunLspStdioServer: Integer;
 var
   Server: TAgentServer;
+  Gates: TSessionGateTable;
 begin
-  { M12 S3: code888/* 方法 + 标准 LSP 生命周期 }
-  Server := TAgentServer.Create(Code888Home, @CliStdoutWrite);
+  { M12 S3: code888/* 方法 + 标准 LSP 生命周期。
+    M12 S13: 进程级门闩表（stdio 单服务器也统一语义） }
+  Gates := TSessionGateTable.Create;
+  Server := TAgentServer.Create(Code888Home, @CliStdoutWrite, Gates);
   try
     RunJsonRpcLoop(MakeJsonRpcIo(@CliStdinRead, @CliStdoutWrite),
       @AgentHandlerProc, Server);
   finally
     Server.Free;
+    Gates.Free;
   end;
   Result := 0;
 end;

@@ -12,14 +12,18 @@ uses
   nextpas.core.net,
   nextpas.core.thread,
   nextpas.core.errors,
+  nextpas.core.sync,
   code888.server.rpc,
   code888.server.agent,
+  code888.server.gate,
   code888.server.transport,
   nextpas.core.thread.intf;
 
 { 服务单连接：独立 AgentServer（GAgentNotifier 不串扰）+ JSON-RPC 循环；
-  连接 EOF/坏帧 → 返回（由调用方关闭连接、继续 Accept）。 }
-procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string);
+  连接 EOF/坏帧 → 返回（由调用方关闭连接、继续 Accept）。
+  AGates = 跨连接 session 门闩（同 session 串行，M12 S13）。 }
+procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
+  const AGates: TSessionGateTable);
 
 { 常驻循环：TcpListen → Accept → ServeAgentConnection → 关连接。
   AAddr 如 '127.0.0.1'；APort=0 由系统分配。阻塞直到监听失败。 }
@@ -50,12 +54,13 @@ begin
   TAgentServer(AUserData).Handle(AMsg, AResponse, AHasResponse, AStop);
 end;
 
-procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string);
+procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
+  const AGates: TSessionGateTable);
 var
   Server: TAgentServer;
 begin
   GDaemonConn := AConn;
-  Server := TAgentServer.Create(AHome, @ConnWrite);
+  Server := TAgentServer.Create(AHome, @ConnWrite, AGates);
   try
     try
       RunJsonRpcLoop(MakeJsonRpcIo(@ConnRead, @ConnWrite), @AgentHandlerDaemon, Server);
@@ -82,12 +87,14 @@ type
   TConnArgs = record
     Conn: ITcpStream;
     Home: string;
+    Gates: TSessionGateTable;
   end;
   PTConnArgs = ^TConnArgs;
 
 procedure ServeConnDirect(AData: Pointer);
 begin
-  ServeAgentConnection(PTConnArgs(AData)^.Conn, PTConnArgs(AData)^.Home);
+  ServeAgentConnection(PTConnArgs(AData)^.Conn, PTConnArgs(AData)^.Home,
+    PTConnArgs(AData)^.Gates);
   Dispose(PTConnArgs(AData));
 end;
 
@@ -97,9 +104,11 @@ var
   Conn: ITcpStream;
   Pool: IThreadPool;
   Args: PTConnArgs;
+  Gates: TSessionGateTable;
 begin
   L := TcpListen(AAddr, APort);
   Pool := ThreadPool(0);
+  Gates := TSessionGateTable.Create;
   try
     while True do
     begin
@@ -108,13 +117,16 @@ begin
         Break;
       { M12 S12: 每连接一个池任务——多客户端并发服务；
         连接关闭由 ServeAgentConnection 内部 EOF 结束，任务自然返回。
-        Args 堆分配（SubmitDirect 要求 AData 存活到任务完成，栈地址会被循环覆盖）。 }
+        Args 堆分配（SubmitDirect 要求 AData 存活到任务完成，栈地址会被循环覆盖）。
+        M12 S13: 所有连接共享同一 Gates（同 session 跨连接串行）。 }
       New(Args);
       Args^.Conn := Conn;
       Args^.Home := AHome;
+      Args^.Gates := Gates;
       Pool.SubmitDirect(Args, @ServeConnDirect);
     end;
   finally
+    Gates.Free;
     L.Close;
   end;
 end;

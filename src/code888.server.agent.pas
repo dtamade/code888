@@ -21,6 +21,7 @@ uses
   nextpas.core.time,
   code888.server.rpc,
   code888.server.transport,
+  code888.server.gate,
   code888.protocol,
   code888.hooks,
   code888.session,
@@ -36,6 +37,7 @@ type
     Sess: TSession;
     Rt: TRuntime;
     Hooks: THookRegistry;
+    LoadedEvents: Integer;   { M12 S13: 本实例已从磁盘加载的事件数（reload 判定） }
   end;
 
   { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义） }
@@ -56,6 +58,7 @@ type
     FWriteFn: TJsonRpcWriteFn;
     FToolsEnabled: Boolean;
     FProviderOverride: TLLMProvider;
+    FGates: TSessionGateTable;
     FEntries: array of TAgentEntry;
     FOpenDocs: array of TOpenDocument;
     function FindDoc(const AUri: string): Integer;
@@ -66,9 +69,13 @@ type
     function CreateOrGet(const AId, ARoot: string): Integer;
     function EnsureProvider: TLLMProvider;
     procedure ApplyEntryTools(const AEntry: Integer);
+    procedure BindEntry(const AEntry: Integer);
+    procedure ReloadEntry(const AEntry: Integer);
   public
-    { AWriteFn = 事件推送写端；nil = 不推送 }
-    constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil);
+    { AWriteFn = 事件推送写端；nil = 不推送。
+      AGates = 跨连接 session 门闩表（M12 S13 同 session 串行）；nil = 不互斥 }
+    constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil;
+      const AGates: TSessionGateTable = nil);
     destructor Destroy; override;
     { M12 S7: 文档注册表（D24 VSCode 查询）}
     function DocumentCount: Integer;
@@ -165,11 +172,13 @@ end;
 
 { ── 池 ─────────────────────────────────────────────────────────────────── }
 
-constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn);
+constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn;
+  const AGates: TSessionGateTable);
 begin
   inherited Create;
   FHome := AHome;
   FWriteFn := AWriteFn;
+  FGates := AGates;
   FToolsEnabled := False;
   FProviderOverride := nil;
   SetLength(FEntries, 0);
@@ -247,20 +256,45 @@ begin
   FEntries[N].Id := AId;
   FEntries[N].Sess := Sess;
   FEntries[N].Rt := Rt;
-  { M12 S4: 事件推送 hooks（6 类型全注册）。顺序关键：先 SetHookRegistry
-    再 BindSession，否则 session_start 丢失（FireHook 遇 nil 静默）。
-    通知帧先于 create 响应——同写顺序。}
-  FEntries[N].Hooks := THookRegistry.Create;
-  FEntries[N].Hooks.RegisterHook(htPreToolUse, @AgentHookCallback, 'agent-server');
-  FEntries[N].Hooks.RegisterHook(htPostToolUse, @AgentHookCallback, 'agent-server');
-  FEntries[N].Hooks.RegisterHook(htSessionStart, @AgentHookCallback, 'agent-server');
-  FEntries[N].Hooks.RegisterHook(htSessionEnd, @AgentHookCallback, 'agent-server');
-  FEntries[N].Hooks.RegisterHook(htBudgetExhausted, @AgentHookCallback, 'agent-server');
-  FEntries[N].Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
-  Rt.SetHookRegistry(FEntries[N].Hooks);
-  Rt.BindSession(Sess, False);
-  ApplyEntryTools(N);
+  FEntries[N].LoadedEvents := Sess.EventCount;
+  BindEntry(N);
   Result := N;
+end;
+
+{ M12 S13: 绑定入口公共过程（hooks 注册 + tools 装配 + BindSession）。
+  顺序关键：先 SetHookRegistry 再 BindSession，否则 session_start 丢失
+  （FireHook 遇 nil 静默）。通知帧先于 create 响应——同写顺序。 }
+procedure TAgentServer.BindEntry(const AEntry: Integer);
+begin
+  FEntries[AEntry].Hooks := THookRegistry.Create;
+  FEntries[AEntry].Hooks.RegisterHook(htPreToolUse, @AgentHookCallback, 'agent-server');
+  FEntries[AEntry].Hooks.RegisterHook(htPostToolUse, @AgentHookCallback, 'agent-server');
+  FEntries[AEntry].Hooks.RegisterHook(htSessionStart, @AgentHookCallback, 'agent-server');
+  FEntries[AEntry].Hooks.RegisterHook(htSessionEnd, @AgentHookCallback, 'agent-server');
+  FEntries[AEntry].Hooks.RegisterHook(htBudgetExhausted, @AgentHookCallback, 'agent-server');
+  FEntries[AEntry].Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
+  FEntries[AEntry].Rt.SetHookRegistry(FEntries[AEntry].Hooks);
+  FEntries[AEntry].Rt.BindSession(FEntries[AEntry].Sess, False);
+  ApplyEntryTools(AEntry);
+end;
+
+{ M12 S13: 从磁盘重建入口（reload）——旧 Sess/Rt/Hooks 释放后换新并重绑定。
+  必须在 FGates.Acquire 后调用（与其它连接串行）。 }
+procedure TAgentServer.ReloadEntry(const AEntry: Integer);
+var
+  Sess: TSession;
+  Rt: TRuntime;
+begin
+  Sess := OpenOrCreateSession(FHome, FEntries[AEntry].Sess.Root, FEntries[AEntry].Id);
+  Rt := TRuntime.Create;
+  { Rt 不 owns session；先 Rt 后 Sess 后 Hooks（对齐 Destroy 顺序） }
+  FEntries[AEntry].Rt.Free;
+  FEntries[AEntry].Sess.Free;
+  FEntries[AEntry].Hooks.Free;
+  FEntries[AEntry].Sess := Sess;
+  FEntries[AEntry].Rt := Rt;
+  FEntries[AEntry].LoadedEvents := Sess.EventCount;
+  BindEntry(AEntry);
 end;
 
 function TAgentServer.EnsureProvider: TLLMProvider;
@@ -405,7 +439,15 @@ begin
       Root := RootV.AsStr.ToString;
     if SessId = '' then
       SessId := 'srv-' + IntToStr(GetTickCount64 mod 1000000);
-    CreateOrGet(SessId, Root);
+    { M12 S13: create 也过门闩——并发 create 同 session 的磁盘写竞争串行化 }
+    if FGates <> nil then
+      FGates.Acquire(SessId);
+    try
+      CreateOrGet(SessId, Root);
+    finally
+      if FGates <> nil then
+        FGates.Release(SessId);
+    end;
     B := JsonBuilder(32);
     B.BeginObject;
     B.Key('id');
@@ -529,18 +571,30 @@ begin
           Inc(InjectedBytes, Length(FOpenDocs[DocIdx].Text));
         end;
       end;
+      { M12 S13: turn 过门闩（同 session 跨连接全局 FIFO 串行）+ 锁内 reload：
+        磁盘事件数 > 本实例已加载 → 重建入口（后到者看到先到者结果）。 }
+      if FGates <> nil then
+        FGates.Acquire(SessId);
       try
-        FEntries[Ent].Rt.SetProvider(EnsureProvider);
-        FEntries[Ent].Rt.RunTurnText(Text);
-      except
-        on E: ERuntimeError do
-        begin
-          AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INTERNAL_ERROR,
-            'turn failed: ' + E.Message, '');
-          CopyJsonRpcId(AMsg, AResponse);
-          AHasResponse := True;
-          Exit;
+        if CountEventLinesOnDisk(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId)
+          > FEntries[Ent].LoadedEvents then
+          ReloadEntry(Ent);
+        try
+          FEntries[Ent].Rt.SetProvider(EnsureProvider);
+          FEntries[Ent].Rt.RunTurnText(Text);
+        except
+          on E: ERuntimeError do
+          begin
+            AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INTERNAL_ERROR,
+              'turn failed: ' + E.Message, '');
+            CopyJsonRpcId(AMsg, AResponse);
+            AHasResponse := True;
+            Exit;
+          end;
         end;
+      finally
+        if FGates <> nil then
+          FGates.Release(SessId);
       end;
       { 响应 = 最后一条 assistant 消息文本 }
       Snapshot := FEntries[Ent].Rt.GetState;

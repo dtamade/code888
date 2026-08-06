@@ -13,11 +13,14 @@ uses
   nextpas.core.json,
   code888.server.rpc,
   code888.server.transport,
-  code888.server.daemon;
+  code888.server.daemon,
+  code888.server.gate;
 
 var
   GListener: ITcpListener;
   GHome: string;
+  { M12 S13: 测试共享门闩表（跨连接同 session 串行）}
+  GTestGates: TSessionGateTable;
 
 { 客户端：连接 → 发请求 → 收集响应帧（按 id 取）}
 type
@@ -92,7 +95,7 @@ var
 begin
   C := GListener.Accept;
   if C <> nil then
-    ServeAgentConnection(C, GHome);
+    ServeAgentConnection(C, GHome, GTestGates);
 end;
 
 var
@@ -114,6 +117,42 @@ begin
   D := DecodeJsonRpcMessage(R);
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn result over tcp');
   CheckTrue(Pos('assistant', D.Msg.Result) > 0, 'assistant in turn result');
+  ClientClose(C);
+  GListener.Close;
+end;
+
+{ M12 S13: 同 session 跨连接——第二个连接看到第一个连接的结果（门闩+磁盘+reload 链） }
+procedure TestDaemonSameSessionAccumulate;
+var
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  R: string;
+  Home: string;
+begin
+  Home := '/tmp/code888-daemon-gate-' + IntToStr(GetTickCount64 mod 1000000);
+  GListener := TcpListen('127.0.0.1', 0);
+  Pool.Submit(@ServeConnTask);
+  { 连接 1：create + turn }
+  ClientOpen(C, Home);
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"g-1","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok, 'conn1 create');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"g-1","text":"one"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'conn1 turn');
+  ClientClose(C);
+  GListener.Close;
+  { 连接 2（新连接，同 session）：create 后消息数应含连接 1 的结果 }
+  GListener := TcpListen('127.0.0.1', 0);
+  Pool.Submit(@ServeConnTask);
+  ClientOpen(C, Home);
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":3,"method":"code888/session/create","params":{"id":"g-1","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok, 'conn2 create idempotent');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":4,"method":"code888/state/get","params":{"sessionId":"g-1"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'conn2 state get');
+  CheckTrue(Pos('"messages":2', D.Msg.Result) > 0, 'conn2 sees conn1 turn (user+assistant)');
   ClientClose(C);
   GListener.Close;
 end;
@@ -250,14 +289,17 @@ end;
 var
   T: TTestSuite;
 begin
-  T := TTestSuite.Create('code888 server daemon (M12 S11/S12)');
+  T := TTestSuite.Create('code888 server daemon (M12 S11/S12/S13)');
+  GTestGates := TSessionGateTable.Create;
   Pool := CreateThreadPool(2);
   T.Test('concurrent creates (M12 S12)', @TestDaemonConcurrent);
   T.Test('slow conn does not block (M12 S12)', @TestDaemonSlowConnNotBlock);
   T.Test('pool reuse resets state (M12 S12)', @TestDaemonPoolReuse);
   T.Test('create/turn over tcp', @TestDaemonCreateTurn);
+  T.Test('same-session accumulates across conns (M12 S13)', @TestDaemonSameSessionAccumulate);
   T.Test('event push over tcp', @TestDaemonEventPush);
   T.Test('reconnect served', @TestDaemonReconnect);
   if not T.Run then
     Halt(1);
+  GTestGates.Free;
 end.

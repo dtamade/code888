@@ -3,6 +3,7 @@ program test_agent;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.fs,
@@ -11,10 +12,16 @@ uses
   nextpas.core.json.types,
   nextpas.core.test,
   nextpas.core.time,
+  nextpas.core.time.base,
   nextpas.core.text.conv,
+  nextpas.core.thread,
+  nextpas.core.thread.pool,
+  nextpas.core.sync,
+  nextpas.core.sync.intf,
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
+  code888.server.gate,
   code888.protocol,
   code888.provider,
   code888.tools;
@@ -845,6 +852,251 @@ begin
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create result follows');
 end;
 
+{ ── M12 S13: 同 session 跨连接串行（排号门闩 + 锁内 reload）────────────── }
+
+type
+  { 每次调用都阻塞（模拟 A turn 长跑），Release 放行 }
+  TBlockProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FGate: IEvent;
+    FGuard: ISpinLock;
+    FCalled: Boolean;
+  public
+    constructor Create;
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    function Called: Boolean;
+    procedure Release;
+  end;
+
+  TAJob = record
+    ServerA: TAgentServer;
+    Done: Boolean;
+  end;
+  PAJob = ^TAJob;
+
+  TBJob = record
+    ServerB: TAgentServer;
+    BlockA: TLLMProvider;   { 等 A 进 provider（A 已持有 gate）再开始 }
+    Done: Boolean;
+    MsgCount: Integer;   { B turn 后 state/get 的消息数 }
+  end;
+  PBJob = ^TBJob;
+
+constructor TBlockProvider.Create;
+begin
+  inherited Create;
+  FGate := Event;
+  FGuard := SpinLock;
+  FCalled := False;
+end;
+
+procedure TBlockProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TBlockProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TBlockProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  I: Integer;
+begin
+  FGuard.Acquire;
+  try
+    FCalled := True;
+  finally
+    FGuard.Release;
+  end;
+  FGate.Wait;
+  SetLength(D, 2);
+  I := 0;
+  D[I] := EmptyStreamDelta;
+  D[I].Kind := sdkTextDelta;
+  D[I].Text := 'fake-reply';
+  Inc(I);
+  D[I] := EmptyStreamDelta;
+  D[I].Kind := sdkMessageEnd;
+  D[I].FinishReason := frStop;
+  D[I].Done := True;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+function TBlockProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+function TBlockProvider.Called: Boolean;
+begin
+  FGuard.Acquire;
+  try
+    Result := FCalled;
+  finally
+    FGuard.Release;
+  end;
+end;
+
+procedure TBlockProvider.Release;
+begin
+  FGate.SetEvent;
+end;
+
+procedure ServeAJob(AData: Pointer);
+var
+  Job: PAJob;
+  R: TJsonRpcMessage;
+  DR: TJsonRpcDecodeResult;
+  Has, Stop: Boolean;
+  Payload: string;
+  Pos: Integer;
+  Fatal: Boolean;
+begin
+  Job := PAJob(AData);
+  Pos := 1;
+  if TryReadFrame(FramePayload(
+    '{"jsonrpc":"2.0","id":1,"method":"code888/turn/run","params":{"sessionId":"s-shared","text":"a-turn"}}'),
+    Pos, Payload, Fatal) then
+  begin
+    DR := DecodeJsonRpcMessage(Payload);
+    Job^.ServerA.Handle(DR.Msg, R, Has, Stop);
+  end;
+  Job^.Done := True;
+end;
+
+procedure ServeBJob(AData: Pointer);
+var
+  Job: PBJob;
+  R: TJsonRpcMessage;
+  DR: TJsonRpcDecodeResult;
+  Has, Stop: Boolean;
+  Tmp: IJsonDocument;
+  Root, V: TJsonValue;
+  Payload: string;
+  Pos: Integer;
+  Fatal: Boolean;
+  I: Integer;
+begin
+  Job := PBJob(AData);
+  { 等 A 进入 provider（A 已 acquire 持有 gate）——确定 B 的 turn 一定在 A 之后到达 }
+  I := 0;
+  while (not (Job^.BlockA as TBlockProvider).Called) and (I < 5000) do
+  begin
+    TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    Inc(I);
+  end;
+  { turn —— 真 gate 下等待 A 完成（B 内存态 = create 时的 0 事件，
+     A 完成后轮到 → 触发 reload：磁盘 > LoadedEvents）；空 gate 下与 A 并发 }
+  Pos := 1;
+  if TryReadFrame(FramePayload(
+    '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"s-shared","text":"b-turn"}}'),
+    Pos, Payload, Fatal) then
+  begin
+    DR := DecodeJsonRpcMessage(Payload);
+    Job^.ServerB.Handle(DR.Msg, R, Has, Stop);
+  end;
+  { state/get → 消息数（验证 reload 后 B 看到 A 的结果） }
+  Job^.MsgCount := -1;
+  Pos := 1;
+  if TryReadFrame(FramePayload(
+    '{"jsonrpc":"2.0","id":3,"method":"code888/state/get","params":{"sessionId":"s-shared"}}'),
+    Pos, Payload, Fatal) then
+  begin
+    DR := DecodeJsonRpcMessage(Payload);
+    Job^.ServerB.Handle(DR.Msg, R, Has, Stop);
+    if Has then
+    begin
+      Tmp := JsonParse(R.Result);
+      Root := Tmp.Root;
+      V := Root.ObjectGet('messages');
+      if V.IsValid and (V.Kind = jnkInt) then
+        Job^.MsgCount := Integer(V.AsInt);
+    end;
+  end;
+  Job^.Done := True;
+end;
+
+{ 帧 → Handle（TryReadFrame 剥头 + Decode）}
+procedure HandleFrame(const AServer: TAgentServer; const AJson: string);
+var
+  R: TJsonRpcMessage;
+  DR: TJsonRpcDecodeResult;
+  Has, Stop: Boolean;
+  Payload: string;
+  Pos: Integer;
+  Fatal: Boolean;
+begin
+  Pos := 1;
+  if TryReadFrame(FramePayload(AJson), Pos, Payload, Fatal) then
+  begin
+    DR := DecodeJsonRpcMessage(Payload);
+    AServer.Handle(DR.Msg, R, Has, Stop);
+  end;
+end;
+
+procedure TestSameSessionSerialized;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  BlockA: TLLMProvider;
+  ServerA, ServerB: TAgentServer;
+  Pool: IThreadPool;
+  AJob: TAJob;
+  BJob: TBJob;
+  I: Integer;
+  BWaited: Boolean;
+begin
+  Home := '/tmp/code888-agent-gate-' + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  BlockA := TBlockProvider.Create;
+  ServerA := TAgentServer.Create(Home, nil, Gates);
+  ServerA.SetProviderOverride(BlockA);
+  ServerB := TAgentServer.Create(Home, nil, Gates);
+  ServerB.SetProviderOverride(TRecordingProvider.Create);
+  try
+    { A、B 各自 create（主线程同步；B 的 LoadedEvents = 0 事件） }
+    HandleFrame(ServerA,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"s-shared","root":"/tmp"}}');
+    HandleFrame(ServerB,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"s-shared","root":"/tmp"}}');
+    Pool := ThreadPool(2);
+    AJob.ServerA := ServerA;
+    AJob.Done := False;
+    BJob.ServerB := ServerB;
+    BJob.BlockA := BlockA;
+    BJob.Done := False;
+    BJob.MsgCount := -1;
+    Pool.SubmitDirect(@BJob, @ServeBJob);
+    Pool.SubmitDirect(@AJob, @ServeAJob);
+    { 等 A 进入 provider（阻塞点，A 已持有 gate）}
+    I := 0;
+    while (not (BlockA as TBlockProvider).Called) and (I < 5000) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((BlockA as TBlockProvider).Called, 'A turn entered provider');
+    { 短等待：B 的 turn 必须尚未完成（等待 A 释放门闩）}
+    BWaited := Pool.WaitAllTimeout(300000000);
+    CheckFalse(BWaited, 'B turn must wait for A (serialized by gate)');
+    (BlockA as TBlockProvider).Release;
+    CheckTrue(Pool.WaitAllTimeout(5000000000), 'A and B turns completed');
+    CheckTrue(AJob.Done, 'A turn completed');
+    CheckTrue(BJob.Done, 'B turn completed after A released');
+    CheckEqual(4, BJob.MsgCount, 'B sees A result after reload (user+assistant x2)');
+  finally
+    ServerB.Free;
+    ServerA.Free;
+    Gates.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create('/tmp/code888-agent-test');
@@ -874,6 +1126,7 @@ begin
   T.Test('turn/cancel unknown session (M12 S6)', @TestTurnCancelUnknownSession);
   T.Test('turn/cancel sets state (M12 S6)', @TestTurnCancelSetsState);
   T.Test('turn/cancel idempotent (M12 S6)', @TestTurnCancelIdempotent);
+  T.Test('same-session serialized across servers (M12 S13)', @TestSameSessionSerialized);
   T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
   if not T.Run then
