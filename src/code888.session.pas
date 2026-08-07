@@ -107,9 +107,13 @@ type
     FBoundWorktreeId: string;
     FSeq: Integer;
     FHidden: Boolean;
+    { P4: 持久 append 句柄 + 攒批 fsync——消除每个事件 Open/Sync/Close 与每事件 fsync }
+    FEventFile: IFile;
+    FSyncPending: Integer;
     function EventsPath: string;
     function MetaPath: string;
     procedure EnsurePersistDir;
+    procedure EnsureEventFile;
     procedure PersistEventLine(const Ev: TEvent);
     procedure RequireWritable(const Op: string);
     function NowTs: string;
@@ -134,6 +138,8 @@ type
 
     procedure EnablePersist(const AHome, AWorkspaceKey: string);
     procedure DisablePersist;
+    { P4: 显式落盘点——flush 攒批事件 + 同步 meta（turn 结束 / Cancel / Destroy 前） }
+    procedure FlushPersist;
 
     procedure AppendMessage(const Msg: TMessage);
     procedure AppendEvent(const Ev: TEvent);
@@ -206,8 +212,15 @@ function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string;
   out M: TSessionMeta; out Err: string): Boolean;
 { 磁盘 events.jsonl 非空行数（不解析；探针） }
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
+{ P4: 磁盘事件是否多于已加载（meta event_count 判定，小文件；meta 缺失回退行数） }
+function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string;
+  ALoaded: Integer): Boolean;
 
 implementation
+
+const
+  { P4: 事件攒批 fsync 阈值——每 EventSyncBatch 条才落盘一次（Reduce fsync 频次） }
+  EventSyncBatch = 64;
 
 constructor EBudgetExhausted.CreateEx(const AMsg: string; ATokens, ATools: Int64);
 begin
@@ -352,12 +365,22 @@ begin
   FBoundWorktreeId := '';
   FSeq := 0;
   FHidden := False;
+  FEventFile := nil;
+  FSyncPending := 0;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
 end;
 
 destructor TSession.Destroy;
 begin
+  { P4: 关闭前落盘攒批事件；句柄释放由接口引用计数完成。
+    析构器不抛：失败静默（已尽力 flush，进程退出场景不值得冒析构异常风险） }
+  try
+    FlushPersist;
+  except
+    on E: ECore do
+      ;
+  end;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
   inherited Destroy;
@@ -380,6 +403,15 @@ begin
   MkdirAll(FPersistDir);
 end;
 
+procedure TSession.EnsureEventFile;
+begin
+  { 惰性打开持久 append 句柄：不随每次写 Open/Sync/Close }
+  if (not FPersist) or (FPersistDir = '') then
+    Exit;
+  if FEventFile = nil then
+    FEventFile := Open(EventsPath, [fmWrite, fmAppend, fmCreate]);
+end;
+
 procedure TSession.EnablePersist(const AHome, AWorkspaceKey: string);
 begin
   if AWorkspaceKey <> '' then
@@ -389,11 +421,14 @@ begin
   FPersistDir := SessionPersistPath(AHome, FWorkspaceKey, FId);
   FPersist := True;
   EnsurePersistDir;
+  { 惰性：句柄在首次 PersistEventLine 时打开，避免 Load 路径凭空建 events.jsonl }
 end;
 
 procedure TSession.DisablePersist;
 begin
   FPersist := False;
+  { 显式关闭句柄，避免 Disable 后句柄残留在旧路径 }
+  FEventFile := nil;
 end;
 
 procedure TSession.RequireWritable(const Op: string);
@@ -410,32 +445,52 @@ end;
 
 procedure TSession.PersistEventLine(const Ev: TEvent);
 var
-  Line: string;
-  F: IFile;
   Bytes: TBytes;
   L: Integer;
+  S: string;
 begin
   if not FPersist then
     Exit;
-  EnsurePersistDir;
-  Line := EventToJSON(Ev) + #10;
+  S := EventToJSON(Ev) + #10;
   try
-    { Open append + Sync：对标 grok durable append（尽力 fsync） }
-    F := Open(EventsPath, [fmWrite, fmAppend, fmCreate]);
-    L := Length(Line);
+    { P4: 惰性打开持久句柄（Open 失败也包装为 ESessionOpFailed）+ 攒批 fsync }
+    EnsureEventFile;
+    if FEventFile = nil then
+      Exit;
+    L := Length(S);
     SetLength(Bytes, L);
     if L > 0 then
-      Move(Line[1], Bytes[0], L);
+      Move(S[1], Bytes[0], L);
     if L > 0 then
-      F.Write(Bytes[0], SizeUInt(L));
-    F.Sync;
-    F.Close;
+      FEventFile.Write(Bytes[0], SizeUInt(L));
+    Inc(FSyncPending);
+    if FSyncPending >= EventSyncBatch then
+    begin
+      FEventFile.Sync;
+      FSyncPending := 0;
+    end;
   except
     on E: ECore do
       raise ESessionOpFailed.CreateEx(
         'SessionOpFailed: append events.jsonl: ' + E.Message,
         'Check disk space, permissions, and CODE888_HOME path');
   end;
+end;
+
+procedure TSession.FlushPersist;
+begin
+  { P4: 显式落盘点——flush 残余事件 + 同步 meta，保证 events 先于 meta 落盘 }
+  if not FPersist then
+    Exit;
+  if FEventFile <> nil then
+  begin
+    if FSyncPending > 0 then
+    begin
+      FEventFile.Sync;
+      FSyncPending := 0;
+    end;
+  end;
+  SaveMeta;
 end;
 
 procedure TSession.AppendMessage(const Msg: TMessage);
@@ -842,7 +897,7 @@ end;
 function TSession.LoadEventsFromDisk: Integer;
 var
   Lines: TStringArray;
-  I, N, LineNo: Integer;
+  I, N, LineNo, Capacity: Integer;
   Ev: TEvent;
   Err: string;
 begin
@@ -852,7 +907,14 @@ begin
   if not Exists(EventsPath) then
     Exit;
   Lines := ReadFileLines(EventsPath);
+  { P4: 两遍法——先数非空行预分配，避免逐条 SetLength 的 O(n²) 重分配 }
+  Capacity := 0;
+  for I := 0 to High(Lines) do
+    if Trim(Lines[I]) <> '' then
+      Inc(Capacity);
   N := Length(FEvents);
+  if Capacity > 0 then
+    SetLength(FEvents, N + Capacity);
   for I := 0 to High(Lines) do
   begin
     LineNo := I + 1; { 1-based }
@@ -861,7 +923,6 @@ begin
     if not TryEventFromJSON(Lines[I], Ev, Err) then
       raise ESessionCorrupt.CreateAtLine(
         'SessionCorrupt: bad event JSON: ' + Err, LineNo);
-    SetLength(FEvents, N + 1);
     FEvents[N] := Ev;
     Inc(N);
     Inc(Result);
@@ -1333,6 +1394,29 @@ begin
   for I := 0 to High(Lines) do
     if Trim(Lines[I]) <> '' then
       Inc(Result);
+end;
+
+function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string;
+  ALoaded: Integer): Boolean;
+var
+  MetaP, MetaText, Err: string;
+  M: TSessionMeta;
+begin
+  Result := False;
+  if not IsValidSessionId(ASessionId) then
+    Exit;
+  { 优先读 meta.json 的 event_count（小文件）；meta 缺失/损坏时回退行数统计 }
+  MetaP := PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'meta.json');
+  if Exists(MetaP) then
+  begin
+    MetaText := ReadFileText(MetaP);
+    if TryMetaFromJSON(MetaText, M, Err) then
+    begin
+      Result := M.EventCount > ALoaded;
+      Exit;
+    end;
+  end;
+  Result := CountEventLinesOnDisk(AHome, AWorkspaceKey, ASessionId) > ALoaded;
 end;
 
 end.

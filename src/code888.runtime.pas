@@ -401,7 +401,7 @@ procedure TRuntime.EnableSessionPersist(const AHome, AWorkspaceKey: string);
 begin
   RequireBound;
   FSession.EnablePersist(AHome, AWorkspaceKey);
-  FSession.SaveMeta;
+  FSession.FlushPersist;
 end;
 
 procedure TRuntime.RunTurnText(const UserText: string);
@@ -1088,9 +1088,9 @@ begin
     end;
   end;
 
-  { Turn 成功后刷 meta（RecordMessage 已刷；显式保证 counts/updated_at 对齐） }
+  { Turn 成功后刷 meta（RecordMessage 已刷；FlushPersist 落盘攒批事件 + counts 对齐） }
   if FSession.PersistEnabled then
-    FSession.SaveMeta;
+    FSession.FlushPersist;
 
   SetState(asCompleting);
   SetState(asIdle);
@@ -1110,7 +1110,7 @@ begin
   FCancelEventRecorded := False;
   CancelPending;  { 本线程安全落盘 cancelled 事件 }
   if FSession.PersistEnabled then
-    FSession.SaveMeta;
+    FSession.FlushPersist;
 end;
 
 procedure TRuntime.RequestCancel;

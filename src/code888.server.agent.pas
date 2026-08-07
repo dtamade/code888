@@ -606,8 +606,8 @@ begin
       if FGates <> nil then
         FGates.Acquire(SessId);
       try
-        if CountEventLinesOnDisk(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId)
-          > FEntries[Ent].LoadedEvents then
+        if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
+          FEntries[Ent].LoadedEvents) then
           ReloadEntry(Ent);
         try
           FEntries[Ent].Rt.SetProvider(EnsureProvider);
