@@ -200,6 +200,12 @@ type
   function WorktreeKindToStr(K: TWorktreeKind): string;
   function TryStrToWorktreeKind(const S: string; out K: TWorktreeKind): Boolean;
 
+  { 单条 worktree 条目编解码：注册表数组（BuildJson/ParseJson）与快照
+    （SnapshotWorktree/Rehydrate）共用同一份字段映射，避免三处实现漂移。
+    调用方负责 BeginObject/EndObject 与快照扩展字段。 }
+  procedure WorktreeEntryToJson(const B: IJsonBuilder; const E: TWorktreeEntry);
+  function WorktreeEntryFromJson(const V: TJsonValue; out E: TWorktreeEntry): Boolean;
+
 implementation
 
 uses
@@ -238,6 +244,44 @@ end;
 
 { ── 枚举编解码 ─────────────────────────────────────────────────────────── }
 
+{ 单条 worktree 条目的 JSON 字段映射（注册表 + 快照共用）。
+  调用方负责 BeginObject/EndObject；仅写 8 个核心字段。 }
+procedure WorktreeEntryToJson(const B: IJsonBuilder; const E: TWorktreeEntry);
+begin
+  B.Key('id'); B.Str(E.Id);
+  B.Key('path'); B.Str(E.Path);
+  B.Key('base_ref'); B.Str(E.BaseRef);
+  B.Key('materializer'); B.Str(E.Materializer);
+  B.Key('created_at'); B.UInt(E.CreatedAt);
+  B.Key('last_accessed_at'); B.UInt(E.LastAccessedAt);
+  B.Key('kind'); B.Str(WorktreeKindToStr(E.WtKind));
+  B.Key('creator_pid'); B.Int(E.CreatorPid);
+end;
+
+{ 解析单条 entry：与 WorktreeEntryToJson 字段一一对应。
+  任一核心字段缺失时返回 False（fail-closed）。
+  kind 未知时默认 wkMain（与旧 BuildJson/ParseJson 行为一致）。 }
+function WorktreeEntryFromJson(const V: TJsonValue; out E: TWorktreeEntry): Boolean;
+var
+  K: TWorktreeKind;
+begin
+  Result := False;
+  if not V.IsValid then
+    Exit;
+  E.Id := V.ObjectGet('id').AsStr.ToString;
+  E.Path := V.ObjectGet('path').AsStr.ToString;
+  E.BaseRef := V.ObjectGet('base_ref').AsStr.ToString;
+  E.Materializer := V.ObjectGet('materializer').AsStr.ToString;
+  E.CreatedAt := UInt64(V.ObjectGet('created_at').AsInt);
+  E.LastAccessedAt := UInt64(V.ObjectGet('last_accessed_at').AsInt);
+  if TryStrToWorktreeKind(V.ObjectGet('kind').AsStr.ToString, K) then
+    E.WtKind := K
+  else
+    E.WtKind := wkMain;
+  E.CreatorPid := Int32(V.ObjectGet('creator_pid').AsInt);
+  Result := (E.Id <> '') or (E.Path <> '');
+end;
+
 { ── TWorktreeStore ─────────────────────────────────────────────────────── }
 
 constructor TWorktreeStore.Create(const ARepoRoot: string);
@@ -265,22 +309,7 @@ end;
   begin
     E := AEntries[I];
     B.BeginObject;
-    B.Key('id');
-    B.Str(E.Id);
-    B.Key('path');
-    B.Str(E.Path);
-    B.Key('base_ref');
-    B.Str(E.BaseRef);
-    B.Key('materializer');
-    B.Str(E.Materializer);
-    B.Key('created_at');
-    B.UInt(E.CreatedAt);
-    B.Key('last_accessed_at');
-    B.UInt(E.LastAccessedAt);
-    B.Key('kind');
-    B.Str(WorktreeKindToStr(E.WtKind));
-    B.Key('creator_pid');
-    B.Int(E.CreatorPid);
+    WorktreeEntryToJson(B, E);
     B.EndObject;
   end;
   B.EndArray;
@@ -297,7 +326,6 @@ var
   Root, Wts, Wt, VerVal: TJsonValue;
   I, N: UInt32;
   Entry: TWorktreeEntry;
-  K: TWorktreeKind;
   SchemaVer: Int64;
 begin
   Result := False;
@@ -327,18 +355,8 @@ begin
     Wt := Wts.ArrayGet(I);
     if not Wt.IsValid then
       Continue;
-    Entry.Id := Wt.ObjectGet('id').AsStr.ToString;
-    Entry.Path := Wt.ObjectGet('path').AsStr.ToString;
-    Entry.BaseRef := Wt.ObjectGet('base_ref').AsStr.ToString;
-    Entry.Materializer := Wt.ObjectGet('materializer').AsStr.ToString;
-    Entry.CreatedAt := UInt64(Wt.ObjectGet('created_at').AsInt);
-    Entry.LastAccessedAt := UInt64(Wt.ObjectGet('last_accessed_at').AsInt);
-    if TryStrToWorktreeKind(Wt.ObjectGet('kind').AsStr.ToString, K) then
-      Entry.WtKind := K
-    else
-      Entry.WtKind := wkMain;
-    Entry.CreatorPid := Int32(Wt.ObjectGet('creator_pid').AsInt);
-    AEntries[I] := Entry;
+    if WorktreeEntryFromJson(Wt, Entry) then
+      AEntries[I] := Entry;
   end;
   Result := True;
 end;

@@ -238,12 +238,19 @@ begin
 end;
 
 destructor TRuntime.Destroy;
+var
+  B: IJsonBuilder;
 begin
   if FTurnCancel <> nil then
     FTurnCancel.Cancel;
   if FSession <> nil then
-    FireHook(htSessionEnd, 'session_end',
-      '{"session_id":"' + FSession.Id + '"}');
+  begin
+    B := JsonBuilder(64);
+    B.BeginObject;
+    B.Key('session_id'); B.Str(FSession.Id);
+    B.EndObject;
+    FireHook(htSessionEnd, 'session_end', B.ToString);
+  end;
   if FOwnsSession and (FSession <> nil) then
     FSession.Free;
   FSession := nil;
@@ -278,21 +285,26 @@ end;
 procedure TRuntime.AppendStateEvent;
 var
   Ev: TEvent;
-  Pay: string;
+  B: IJsonBuilder;
 begin
   if FSession = nil then
     Exit;
-  Pay := '{"state":"' + StateName(FState) + '"}';
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('state'); B.Str(StateName(FState));
+  B.EndObject;
   Ev := MakeSessionStateEvent(
     FSession.NextId('ev'),
     NowTs,
     'runtime',
-    Pay
+    B.ToString
   );
   FSession.AppendEvent(Ev);
 end;
 
 procedure TRuntime.DeductBudget(ATokens, ATools: Int64);
+var
+  B: IJsonBuilder;
 begin
   if FSession = nil then
     Exit;
@@ -302,8 +314,11 @@ begin
     on E: EBudgetExhausted do
     begin
       FBudgetHit := True;
-      FireHook(htBudgetExhausted, 'budget_exhausted',
-        '{"reason":"' + E.Message + '"}');
+      B := JsonBuilder(64);
+      B.BeginObject;
+      B.Key('reason'); B.Str(E.Message);
+      B.EndObject;
+      FireHook(htBudgetExhausted, 'budget_exhausted', B.ToString);
     end;
   end;
 end;
@@ -311,21 +326,27 @@ end;
 procedure TRuntime.AppendFailEvent(const AReason: string);
 var
   Ev: TEvent;
-  Pay: string;
+  B: IJsonBuilder;
 begin
   if FSession = nil then
     Exit;
-  Pay := '{"state":"Failed","reason":"' + AReason + '"}';
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('state'); B.Str('Failed');
+  B.Key('reason'); B.Str(AReason);
+  B.EndObject;
   Ev := MakeSessionStateEvent(
     FSession.NextId('ev'),
     NowTs,
     'runtime',
-    Pay
+    B.ToString
   );
   FSession.AppendEvent(Ev);
 end;
 
 procedure TRuntime.BindSession(ASession: TSession; AOwnsSession: Boolean);
+var
+  B: IJsonBuilder;
 begin
   if FOwnsSession and (FSession <> nil) and (FSession <> ASession) then
     FSession.Free;
@@ -333,8 +354,13 @@ begin
   FOwnsSession := AOwnsSession;
   FState := asIdle;
   if ASession <> nil then
-    FireHook(htSessionStart, 'session_start',
-      '{"session_id":"' + ASession.Id + '"}');
+  begin
+    B := JsonBuilder(64);
+    B.BeginObject;
+    B.Key('session_id'); B.Str(ASession.Id);
+    B.EndObject;
+    FireHook(htSessionStart, 'session_start', B.ToString);
+  end;
 end;
 
 function TRuntime.CurrentSessionId: string;
@@ -1126,7 +1152,7 @@ end;
 function TRuntime.CancelPending: Boolean;
 var
   Ev: TEvent;
-  Pay: string;
+  B: IJsonBuilder;
 begin
   Result := FState = asCancelled;
   if not Result then
@@ -1136,12 +1162,16 @@ begin
   FCancelEventRecorded := True;
   if FSession = nil then
     Exit;
-  Pay := '{"state":"Cancelled","reason":"user_cancel"}';
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('state'); B.Str('Cancelled');
+  B.Key('reason'); B.Str('user_cancel');
+  B.EndObject;
   Ev := MakeSessionStateEvent(
     FSession.NextId('ev'),
     NowTs,
     'runtime',
-    Pay
+    B.ToString
   );
   try
     FSession.AppendEvent(Ev);

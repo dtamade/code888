@@ -34,7 +34,8 @@ uses
   nextpas.core.json.types,
   nextpas.core.path,
   code888.protocol,
-  code888.workspace.git;
+  code888.workspace.git,
+  code888.workspace.permission;
 
 type
   { S7: 工具进度事件（对照 grok ToolStream Progress） }
@@ -294,7 +295,7 @@ end;
 
 { 检查路径是否在逻辑根下（安全隔离）。
   边界检查防前缀误匹配：/repo-evil 不得匹配 /repo。
-  对照 permission.PathStartsWithRoot：精确匹配 或 带分隔符前缀。 }
+  实现：归一化后复用 permission.PathStartsWithRoot（唯一前缀判断）。 }
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
 var
   Root, P: string;
@@ -308,7 +309,7 @@ begin
     P := PathToSlash(PathNormalize(APath))
   else
     P := PathToSlash(PathNormalize(PathJoinN([ALogicalRoot, APath])));
-  Result := (P = Root) or (Pos(Root + '/', P) = 1);
+  Result := PathStartsWithRoot(Root, P);
 end;
 
 { ── ReadFile ────────────────────────────────────────────────────────────── }

@@ -36,6 +36,7 @@ uses
   nextpas.core.git,
   nextpas.core.time.cpu,
   code888.workspace,
+  code888.workspace.permission,
   code888.workspace.worktree.store;
 
 type
@@ -421,20 +422,18 @@ begin
   Resolved := PathAbs(PathNormalize(APath));
   Managed := PathAbs(PathNormalize(Managed));
 
-  { 前缀检查：Resolved 必须以 Managed + 路径分隔符开头，或等于 Managed }
-  if Resolved = Managed then
-    Exit(True);
-  if (Length(Resolved) > Length(Managed)) and
-     (Resolved[Length(Managed) + 1] = DirectorySeparator) and
-     (Copy(Resolved, 1, Length(Managed)) = Managed) then
-    Exit(True);
-
-  { S1 symlink 防护：若路径是 symlink，检查目标不逃逸 }
-  if IsSymlink(APath) then
+  { 前缀检查（复用 permission.PathStartsWithRoot：精确或带分隔符前缀） }
+  if not PathStartsWithRoot(Managed, Resolved) then
   begin
-    { symlink 在托管目录内创建指向外部 = 逃逸，拒绝 }
+    { S1 symlink 防护：若路径是 symlink，检查目标不逃逸 }
+    if IsSymlink(APath) then
+    begin
+      { symlink 在托管目录内创建指向外部 = 逃逸，拒绝 }
+      Exit(False);
+    end;
     Exit(False);
   end;
+  Result := True;
 end;
 
 { S2 跨进程 advisory lock：获取 .code888/worktrees/.lock 独占锁
@@ -2036,14 +2035,7 @@ begin
   try
     B := JsonBuilder(256);
     B.BeginObject;
-    B.Key('id'); B.Str(Entry.Id);
-    B.Key('path'); B.Str(Entry.Path);
-    B.Key('base_ref'); B.Str(Entry.BaseRef);
-    B.Key('materializer'); B.Str(Entry.Materializer);
-    B.Key('created_at'); B.UInt(Entry.CreatedAt);
-    B.Key('last_accessed_at'); B.UInt(Entry.LastAccessedAt);
-    B.Key('kind'); B.Str(WorktreeKindToStr(Entry.WtKind));
-    B.Key('creator_pid'); B.Int(Entry.CreatorPid);
+    WorktreeEntryToJson(B, Entry);
     B.Key('head_ref'); B.Str(HeadRef);
     B.Key('snapshot_at'); B.UInt(GetTickCount64);
     B.EndObject;
@@ -2071,7 +2063,6 @@ var
   Doc: IJsonDocument;
   Root: TJsonValue;
   Entry: TWorktreeEntry;
-  K: TWorktreeKind;
   Out: TProcessOutput;
   LockFile: IFile;
 begin
@@ -2107,17 +2098,13 @@ begin
     Root := Doc.Root;
     if not Root.IsValid then
       Exit;
-    Entry.Id := Root.ObjectGet('id').AsStr.ToString;
-    Entry.Path := Root.ObjectGet('path').AsStr.ToString;
-    Entry.BaseRef := Root.ObjectGet('base_ref').AsStr.ToString;
-    Entry.Materializer := Root.ObjectGet('materializer').AsStr.ToString;
-    Entry.CreatedAt := UInt64(Root.ObjectGet('created_at').AsInt);
-    Entry.LastAccessedAt := UInt64(Root.ObjectGet('last_accessed_at').AsInt);
-    if TryStrToWorktreeKind(Root.ObjectGet('kind').AsStr.ToString, K) then
-      Entry.WtKind := K
-    else
-      Entry.WtKind := wkMain;
-    Entry.CreatorPid := Int32(Root.ObjectGet('creator_pid').AsInt);
+    if not WorktreeEntryFromJson(Root, Entry) then
+    begin
+      AFailed := MakeFailed('RehydrateFromSnapshot',
+        'snapshot entry parse failed', recNone);
+      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
     HeadRef := Root.ObjectGet('head_ref').AsStr.ToString;
     { 校验 worktree 磁盘存在 }
     if not DirectoryExists(Entry.Path) then

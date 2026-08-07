@@ -55,6 +55,9 @@ procedure RegisterStrategy(const AClass: TPermissionClass;
 { 可测 helpers（README 公开入口；Decide 内部复用） }
 function CheckPath(const LogicalRoot, APath: string): Boolean;
 function CheckPath(const LogicalRoot, CanonicalRoot, APath: string): Boolean;
+{ 共享路径包含判断：APath 规范化后（斜杠化、去尾部分隔符）等于 ARoot
+  或以 'ARoot/' 为前缀。纯字符串无 IO；tools / worktree 复用同一份前缀逻辑。 }
+function PathStartsWithRoot(const ARoot, APath: string): Boolean;
 function CheckExecAllowlist(const Command: string;
   const Allowlist: TStringArray): Boolean;
 function CheckExecDenylist(const Command: string;

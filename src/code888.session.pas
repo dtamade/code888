@@ -577,10 +577,14 @@ end;
 procedure TSession.EmitWorkspaceChanged(const AOp, AWorktreeId: string);
 var
   Ev: TEvent;
-  Pay: string;
+  B: IJsonBuilder;
 begin
-  Pay := '{"op":"' + AOp + '","worktree_id":"' + AWorktreeId + '"}';
-  Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_WORKSPACE_CHANGED, Pay);
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('op'); B.Str(AOp);
+  B.Key('worktree_id'); B.Str(AWorktreeId);
+  B.EndObject;
+  Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_WORKSPACE_CHANGED, B.ToString);
   try
     AppendEvent(Ev);
   except
@@ -687,7 +691,7 @@ end;
 procedure TSession.BudgetCommitReserved;
 var
   Ev: TEvent;
-  Pay: string;
+  B: IJsonBuilder;
   Had: Boolean;
 begin
   Had := (FBudget.TokensReserved > 0) or (FBudget.ToolsReserved > 0);
@@ -698,11 +702,14 @@ begin
   { 提交边界写 budget_updated（对标用量可观测；非每次 Deduct 刷屏） }
   if Had and (FLife <> slTerminated) and (FLife <> slCompacting) then
   begin
-    Pay := '{"tokens_used":' + IntToStr(FBudget.TokensUsed) +
-      ',"tools_used":' + IntToStr(FBudget.ToolsUsed) +
-      ',"tokens_remaining":' + IntToStr(BudgetRemainingTokens) +
-      ',"tools_remaining":' + IntToStr(BudgetRemainingTools) + '}';
-    Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_BUDGET_UPDATED, Pay);
+    B := JsonBuilder(96);
+    B.BeginObject;
+    B.Key('tokens_used'); B.Int(FBudget.TokensUsed);
+    B.Key('tools_used'); B.Int(FBudget.ToolsUsed);
+    B.Key('tokens_remaining'); B.Int(BudgetRemainingTokens);
+    B.Key('tools_remaining'); B.Int(BudgetRemainingTools);
+    B.EndObject;
+    Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_BUDGET_UPDATED, B.ToString);
     try
       AppendEvent(Ev);
     except
@@ -770,7 +777,7 @@ procedure TSession.Compact(AKeepLast: Integer);
 var
   N, Start, I, K: Integer;
   Ev: TEvent;
-  Pay: string;
+  B: IJsonBuilder;
   NewMsgs: array of TMessage;
 begin
   RequireWritable('Compact');
@@ -797,9 +804,12 @@ begin
     end;
     SetLength(FMessages, 0);
     FMessages := NewMsgs;
-    Pay := '{"kept":' + IntToStr(Length(FMessages)) +
-      ',"dropped_hint":' + IntToStr(N - Length(FMessages)) + '}';
-    Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_META_COMPACTED, Pay);
+    B := JsonBuilder(64);
+    B.BeginObject;
+    B.Key('kept'); B.Int(Length(FMessages));
+    B.Key('dropped_hint'); B.Int(N - Length(FMessages));
+    B.EndObject;
+    Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_META_COMPACTED, B.ToString);
     { AppendEvent would RequireWritable — temporarily Active after compact body }
     FLife := slActive;
     AppendEvent(Ev);
@@ -812,7 +822,7 @@ end;
 procedure TSession.Terminate;
 var
   Ev: TEvent;
-  Pay: string;
+  B: IJsonBuilder;
   Prev: TSessionLife;
 begin
   if FLife = slTerminated then
@@ -821,8 +831,12 @@ begin
   Prev := FLife;
   if Prev = slCompacting then
     FLife := slActive;
-  Pay := '{"state":"Terminated","reason":"session_terminate"}';
-  Ev := MakeSessionStateEvent(NextId('ev'), NowTs, 'session', Pay);
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('state'); B.Str('Terminated');
+  B.Key('reason'); B.Str('session_terminate');
+  B.EndObject;
+  Ev := MakeSessionStateEvent(NextId('ev'), NowTs, 'session', B.ToString);
   try
     AppendEvent(Ev);
   except
