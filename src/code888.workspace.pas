@@ -23,6 +23,7 @@ uses
   nextpas.core.exception,
   nextpas.core.path,
   nextpas.core.time,
+  nextpas.core.text.conv,
   code888.protocol,
   code888.hooks;
 
@@ -159,9 +160,6 @@ function WorkspaceEventKindToStr(K: TWorkspaceEventKind): string;
 function TryStrToWorkspaceEventKind(const S: string; out K: TWorkspaceEventKind): Boolean;
 function RootKindToStr(R: TRootKind): string;
 function TryStrToRootKind(const S: string; out R: TRootKind): Boolean;
-function IntToStr(Value: Int64): string;
-function StrToIntDef(const S: string; ADefault: Int64): Int64;
-function BoolToStr(B: Boolean): string;
 
 { ── S8 事件流序列化（崩溃恢复回放）
      对照 grok WorktreeStatus serde + opencode WorktreeEvent
@@ -251,19 +249,9 @@ implementation
 
 { ── helpers ────────────────────────────────────────────────────────────── }
 
-function LowerAscii(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  for I := 1 to Length(Result) do
-    if Result[I] in ['A'..'Z'] then
-      Result[I] := Chr(Ord(Result[I]) + 32);
-end;
-
 function ContainsNoCase(const S, Sub: string): Boolean;
 begin
-  Result := Pos(Sub, LowerAscii(S)) > 0;
+  Result := Pos(Sub, LowerCase(S)) > 0;
 end;
 
 { ── 枚举编解码 ─────────────────────────────────────────────────────────── }
@@ -469,81 +457,6 @@ begin
     R := rkMain;
     Result := False;
   end;
-end;
-
-function IntToStr(Value: Int64): string;
-var
-  Neg: Boolean;
-  N: UInt64;
-  I, L: Integer;
-  Digits: array[0..19] of Char;
-begin
-  if Value = 0 then
-    Exit('0');
-  Neg := Value < 0;
-  if Neg then
-    N := UInt64(-Value)
-  else
-    N := UInt64(Value);
-  L := 0;
-  while N > 0 do
-  begin
-    Digits[L] := Char(Ord('0') + (N mod 10));
-    N := N div 10;
-    Inc(L);
-  end;
-  if Neg then
-  begin
-    SetLength(Result, L + 1);
-    Result[1] := '-';
-    for I := 0 to L - 1 do
-      Result[2 + I] := Digits[L - 1 - I];
-  end
-  else
-  begin
-    SetLength(Result, L);
-    for I := 0 to L - 1 do
-      Result[1 + I] := Digits[L - 1 - I];
-  end;
-end;
-
-function StrToIntDef(const S: string; ADefault: Int64): Int64;
-var
-  I, L: Integer;
-  N: Int64;
-  Neg: Boolean;
-begin
-  Result := ADefault;
-  if S = '' then
-    Exit;
-  L := Length(S);
-  I := 1;
-  Neg := False;
-  if (L >= 1) and (S[1] = '-') then
-  begin
-    Neg := True;
-    I := 2;
-  end;
-  N := 0;
-  while I <= L do
-  begin
-    if (S[I] < '0') or (S[I] > '9') then
-      Exit;
-    N := N * 10 + (Ord(S[I]) - Ord('0'));
-    Inc(I);
-  end;
-  if Neg then
-    Result := -N
-  else
-    Result := N;
-end;
-
-function BoolToStr(B: Boolean): string;
-begin
-  if B then
-    Result := 'True'
-  else
-    Result := 'False';
 end;
 
 { ── S8 事件流序列化（崩溃恢复回放）

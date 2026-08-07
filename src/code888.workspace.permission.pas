@@ -14,6 +14,7 @@ uses
   nextpas.core.base,
   nextpas.core.path,
   nextpas.core.json,
+  nextpas.core.text.conv,
   code888.protocol;
 
 type
@@ -370,17 +371,6 @@ end;
 
 { ---- Net ---- }
 
-{ 小写归一（ASCII in-place） }
-function LowerAscii(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  for I := 1 to Length(Result) do
-    if Result[I] in ['A'..'Z'] then
-      Result[I] := Chr(Ord(Result[I]) + 32);
-end;
-
 { 从 CallInput 提取 scheme/host/port 三元组。
   支持格式：scheme://host:port/path、host:port、JSON {"url":"..."}。
   解析失败 -> Host=''。
@@ -401,7 +391,7 @@ begin
   if I > 0 then
   begin
     Sch := Copy(S, 1, I - 1);
-    Result.Scheme := LowerAscii(Sch);
+    Result.Scheme := LowerCase(Sch);
     Start := I + 3;
   end
   else
@@ -435,7 +425,7 @@ begin
     if Stop > I then
       Result.Port := Copy(S, I, Stop - I);
   end;
-  Result.Host := LowerAscii(H);
+  Result.Host := LowerCase(H);
 end;
 
 function NetHostFromInput(const CallInput: string): string;
@@ -449,7 +439,7 @@ var
 begin
   if (Host = '') or (Entry = '') then
     Exit(False);
-  E := LowerAscii(Entry);
+  E := LowerCase(Entry);
   { 精确 或 子域后缀（api.example.com 对 example.com） }
   Result := (Host = E) or
     ((Length(Host) > Length(E) + 1) and
@@ -477,7 +467,7 @@ begin
   Slashes := Pos('://', E);
   if Slashes > 0 then
   begin
-    EScheme := LowerAscii(Copy(E, 1, Slashes - 1));
+    EScheme := LowerCase(Copy(E, 1, Slashes - 1));
     EHost := Copy(E, Slashes + 3, MaxInt);
   end;
   Colon := Pos(':', EHost);
@@ -486,7 +476,7 @@ begin
     EPort := Copy(EHost, Colon + 1, MaxInt);
     EHost := Copy(EHost, 1, Colon - 1);
   end;
-  EHost := LowerAscii(EHost);
+  EHost := LowerCase(EHost);
   { host 匹配（精确或子域） }
   if not HostMatchesAllowEntry(Ep.Host, EHost) then
     Exit;

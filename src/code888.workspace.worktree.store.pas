@@ -203,7 +203,8 @@ type
 implementation
 
 uses
-  nextpas.core.text;
+  nextpas.core.text,
+  nextpas.core.text.conv;
 
 { ── 枚举编解码 ─────────────────────────────────────────────────────────── }
 
@@ -235,71 +236,7 @@ end;
 
 { ── helpers ─────────────────────────────────────────────────────────────── }
 
-function IntToStr(Value: Int64): string;
-var
-  Neg: Boolean;
-  N, I, L: Integer;
-  Digits: array[0..19] of Char;
-begin
-  if Value = 0 then
-    Exit('0');
-  Neg := Value < 0;
-  if Neg then
-    N := -Value
-  else
-    N := Value;
-  L := 0;
-  while N > 0 do
-  begin
-    Digits[L] := Char(Ord('0') + (N mod 10));
-    N := N div 10;
-    Inc(L);
-  end;
-  if Neg then
-  begin
-    SetLength(Result, L + 1);
-    Result[1] := '-';
-    for I := 0 to L - 1 do
-      Result[2 + I] := Digits[L - 1 - I];
-  end
-  else
-  begin
-    SetLength(Result, L);
-    for I := 0 to L - 1 do
-      Result[1 + I] := Digits[L - 1 - I];
-  end;
-end;
-
-function StrToIntDef(const S: string; ADefault: Int64): Int64;
-var
-  I, L: Integer;
-  N: Int64;
-  Neg: Boolean;
-begin
-  Result := ADefault;
-  if S = '' then
-    Exit;
-  L := Length(S);
-  I := 1;
-  Neg := False;
-  if (L >= 1) and (S[1] = '-') then
-  begin
-    Neg := True;
-    I := 2;
-  end;
-  N := 0;
-  while I <= L do
-  begin
-    if (S[I] < '0') or (S[I] > '9') then
-      Exit;
-    N := N * 10 + (Ord(S[I]) - Ord('0'));
-    Inc(I);
-  end;
-  if Neg then
-    Result := -N
-  else
-    Result := N;
-end;
+{ ── 枚举编解码 ─────────────────────────────────────────────────────────── }
 
 { ── TWorktreeStore ─────────────────────────────────────────────────────── }
 
@@ -428,16 +365,6 @@ begin
   end;
 end;
 
-function StringToBytes(const S: string): TBytes;
-var
-  L: Integer;
-begin
-  L := Length(S);
-  SetLength(Result, L);
-  if L > 0 then
-    Move(S[1], Result[0], L);
-end;
-
 function TWorktreeStore.Save(const AEntries: TWorktreeEntryArray): Boolean;
 var
   Json: string;
@@ -451,7 +378,7 @@ begin
       MkdirAll(Dir, PermDirDefault);
     Json := BuildJson(AEntries);
     { S25 原子化：WriteAtomic 写临时文件 + rename，防半写 }
-    Data := StringToBytes(Json);
+    Data := StringToUTF8Bytes(Json);
     WriteAtomic(FStorePath, Data, PermDefault);
     Result := True;
   except
@@ -736,7 +663,7 @@ begin
           Existing := '';
         end;
       end;
-      WriteAtomic(LogPath, StringToBytes(Existing + Line), PermDefault);
+      WriteAtomic(LogPath, StringToUTF8Bytes(Existing + Line), PermDefault);
     finally
       LockFile := nil;
     end;
@@ -821,7 +748,7 @@ begin
   Bldr.Str(AValue);
   Bldr.EndObject;
   { S25 原子化：meta 也用 WriteAtomic }
-  WriteAtomic(MetaPath, StringToBytes(Bldr.ToString), PermDefault);
+  WriteAtomic(MetaPath, StringToUTF8Bytes(Bldr.ToString), PermDefault);
 end;
 
 end.

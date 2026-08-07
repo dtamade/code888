@@ -291,41 +291,6 @@ begin
   {$ENDIF}
 end;
 
-function IntToStr(Value: Integer): string;
-var
-  Neg: Boolean;
-  N, I, L: Integer;
-  Digits: array[0..11] of Char;
-begin
-  if Value = 0 then
-    Exit('0');
-  Neg := Value < 0;
-  if Neg then
-    N := -Value
-  else
-    N := Value;
-  L := 0;
-  while N > 0 do
-  begin
-    Digits[L] := Char(Ord('0') + (N mod 10));
-    N := N div 10;
-    Inc(L);
-  end;
-  if Neg then
-  begin
-    SetLength(Result, L + 1);
-    Result[1] := '-';
-    for I := 0 to L - 1 do
-      Result[2 + I] := Digits[L - 1 - I];
-  end
-  else
-  begin
-    SetLength(Result, L);
-    for I := 0 to L - 1 do
-      Result[1 + I] := Digits[L - 1 - I];
-  end;
-end;
-
 { 生成 8 位随机十六进制后缀（grok auto_label 思路）
   不依赖 crypto，用 GetTickCount64 + 进程 PID 混合 }
 function RandomHex8: string;

@@ -17,7 +17,8 @@ uses
   nextpas.core.json.builder,
   nextpas.core.json.types,
   nextpas.core.json.value,
-  nextpas.core.text.view;
+  nextpas.core.text.view,
+  nextpas.core.text.conv;
 
 const
   { P0 稳定 Event kind }
@@ -353,41 +354,6 @@ function ToolResultToJSON(const R: TToolResult): string;
 implementation
 
 { ── helpers ──────────────────────────────────────────────────────────── }
-
-function IntToStr(Value: Integer): string;
-var
-  Neg: Boolean;
-  N, I, L: Integer;
-  Digits: array[0..11] of Char;
-begin
-  if Value = 0 then
-    Exit('0');
-  Neg := Value < 0;
-  if Neg then
-    N := -Value
-  else
-    N := Value;
-  L := 0;
-  while N > 0 do
-  begin
-    Digits[L] := Char(Ord('0') + (N mod 10));
-    N := N div 10;
-    Inc(L);
-  end;
-  if Neg then
-  begin
-    SetLength(Result, L + 1);
-    Result[1] := '-';
-    for I := 0 to L - 1 do
-      Result[2 + I] := Digits[L - 1 - I];
-  end
-  else
-  begin
-    SetLength(Result, L);
-    for I := 0 to L - 1 do
-      Result[1 + I] := Digits[L - 1 - I];
-  end;
-end;
 
 function EmptyOwnedJsonObject: TOwnedJson;
 begin
