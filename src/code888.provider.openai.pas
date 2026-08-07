@@ -18,6 +18,7 @@ uses
   nextpas.core.text.view,
   code888.protocol,
   code888.provider,
+  code888.provider.adaptercommon,
   code888.provider.sse,
   code888.provider.transport;
 
@@ -120,25 +121,6 @@ type
   end;
   TToolBucketArray = array of TToolBucket;
 
-function ViewToStr(const V: TStringView): string;
-begin
-  Result := V.ToString;
-end;
-
-function MessageTextContent(const M: TMessage): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(M.Parts) do
-    if M.Parts[I].Kind = pkText then
-    begin
-      if Result <> '' then
-        Result := Result + #10;
-      Result := Result + M.Parts[I].Text;
-    end;
-end;
-
 function MessageHasToolUse(const M: TMessage): Boolean;
 var
   I: Integer;
@@ -147,22 +129,6 @@ begin
   for I := 0 to High(M.Parts) do
     if M.Parts[I].Kind = pkToolUse then
       Exit(True);
-end;
-
-function ToolResultContentText(const R: TToolResult): string;
-begin
-  if not R.Ok then
-    Result := R.Error
-  else if R.BodyKind = trbText then
-    Result := R.Text
-  else if R.BodyKind = trbJson then
-  begin
-    Result := string(R.Output);
-    if Result = '' then
-      Result := '{}';
-  end
-  else
-    Result := R.Text;
 end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
@@ -298,7 +264,7 @@ begin
           B.Key('role'); B.Str('tool');
           B.Key('tool_call_id'); B.Str(Messages[I].Parts[J].ToolResult.Id);
           B.Key('content');
-          B.Str(ToolResultContentText(Messages[I].Parts[J].ToolResult));
+          B.Str(ToolResultText(Messages[I].Parts[J].ToolResult));
           B.EndObject;
           EmittedTool := True;
         end;
@@ -1044,24 +1010,6 @@ function TOpenAICompatProvider.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
 begin
   Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
-end;
-
-function AccHasSdkError(const Acc: TStreamDeltaArray; out Code, Msg: string): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  Code := '';
-  Msg := '';
-  for I := 0 to High(Acc) do
-    if Acc[I].Kind = sdkError then
-    begin
-      Code := Acc[I].ErrorCode;
-      Msg := Acc[I].ErrorMessage;
-      if Msg = '' then
-        Msg := Code;
-      Exit(True);
-    end;
 end;
 
 function TOpenAICompatProvider.ChatCompletionOpts(const Messages: array of TMessage;

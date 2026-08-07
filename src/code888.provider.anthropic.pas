@@ -18,6 +18,7 @@ uses
   nextpas.core.text.view,
   code888.protocol,
   code888.provider,
+  code888.provider.adaptercommon,
   code888.provider.sse,
   code888.provider.transport;
 
@@ -107,41 +108,6 @@ implementation
 const
   CDefaultMaxTokens = 4096;
   CAnthropicVersion = '2023-06-01';
-
-function ViewToStr(const V: TStringView): string;
-begin
-  Result := V.ToString;
-end;
-
-function MessageTextContent(const M: TMessage): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(M.Parts) do
-    if M.Parts[I].Kind = pkText then
-    begin
-      if Result <> '' then
-        Result := Result + #10;
-      Result := Result + M.Parts[I].Text;
-    end;
-end;
-
-function ToolResultBodyText(const R: TToolResult): string;
-begin
-  if not R.Ok then
-    Result := R.Error
-  else if R.BodyKind = trbText then
-    Result := R.Text
-  else if R.BodyKind = trbJson then
-  begin
-    Result := string(R.Output);
-    if Result = '' then
-      Result := '{}';
-  end
-  else
-    Result := R.Text;
-end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
@@ -312,7 +278,7 @@ begin
             B.BeginObject;
             B.Key('type'); B.Str('tool_result');
             B.Key('tool_use_id'); B.Str(Messages[I].Parts[J].ToolResult.Id);
-            B.Key('content'); B.Str(ToolResultBodyText(Messages[I].Parts[J].ToolResult));
+            B.Key('content'); B.Str(ToolResultText(Messages[I].Parts[J].ToolResult));
             if not Messages[I].Parts[J].ToolResult.Ok then
             begin
               B.Key('is_error'); B.Bool(True);
@@ -955,25 +921,6 @@ begin
   Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
 end;
 
-function AnthropicAccHasSdkError(const Acc: TStreamDeltaArray;
-  out Code, Msg: string): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  Code := '';
-  Msg := '';
-  for I := 0 to High(Acc) do
-    if Acc[I].Kind = sdkError then
-    begin
-      Code := Acc[I].ErrorCode;
-      Msg := Acc[I].ErrorMessage;
-      if Msg = '' then
-        Msg := Code;
-      Exit(True);
-    end;
-end;
-
 function TAnthropicMessagesProvider.ChatCompletionOpts(
   const Messages: array of TMessage;
   const Tools: array of TToolSpec;
@@ -1027,7 +974,7 @@ begin
       Ok := ParseAnthropicNonStream(Resp.Body, Acc, Err);
     if not Ok then
       raise ELLMError.CreateEx(lecProtocolMalformed, Err);
-    if AnthropicAccHasSdkError(Acc, ECode, EMsg) then
+    if AccHasSdkError(Acc, ECode, EMsg) then
       raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
     Result := TBufferedCompletion.Create(Acc);
   finally
