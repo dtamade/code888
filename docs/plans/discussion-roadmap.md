@@ -73,7 +73,7 @@ stdio + daemon 入契约；多 Session 池 + sessionId；`code888/*` method。�
 
 ### D25 Tools
 
-Phase **3** 必达：ReadFile、GitStatus、GitDiff、WriteFile、Exec（可桩）等。
+Phase **3** 必达：ReadFile、GitStatus、WriteFile、Exec（可桩）等；**GitDiff 显式占位**（依赖 core.git 未绑定的 diff facade，反哺后收口）。
 
 ### D26 worktree
 

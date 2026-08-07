@@ -340,7 +340,7 @@
 | ARCHITECTURE §7.3 逻辑根隔离 | TC-INV-004, TC-EDGE-005, TC-ERR-004 |
 | protocol ToolResult 阶段错误 | TC-ERR-003 |
 | design-conventions 能力优先 | TC-INV-003, TC-DEP-005 |
-| **D25** 目录名与 class；Phase3 必达集 | TC-FUNC/DOMAIN 与 ReadFile/Git*/Write/Exec |
+| **D25** 目录名与 class；Phase3 必达集（GitDiff 显式占位） | TC-FUNC/DOMAIN 与 ReadFile/Git*/Write/Exec |
 | **D6** Read 并行；Write/Exec/Net/Meta 串行 | TC-EDGE-006/007, TC-DOMAIN-002 |
 | **D2** Exec 受控例外 | TC-INV-003, TC-EDGE-008 |
 

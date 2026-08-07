@@ -278,7 +278,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D22 | **FakeProvider** + **ReplayProvider** 为正式 `TLLMProvider` 测试桩（禁默认真网）；SQL 兼容已落地：analyze/lsp 已真实现（M11/M12，退出码见 [`cli/CONTRACT.md`](./cli/CONTRACT.md)）；`version/help` 必达（见 provider/cli CONTRACT） |
 | D23 | CLI 会话旗标（全局，可与子命令组合）：**`-c/--continue`** 最近会话；**`-r/--resume id`** 仅已存在否则退出 1；**`-s/--session-id id`** 有则载无则建；三者互斥；version/help 忽略（见 [`cli/CONTRACT.md`](./cli/CONTRACT.md) §6） |
 | D24 | Server：**stdio + daemon 均入契约**；**一进程多 Session 池 + 显式 sessionId 路由**；扩展 method 前缀 `code888/*`；VSCode **CLI+LSP 双路径**（实现可分期）（见 [`server/CONTRACT.md`](./server/CONTRACT.md)） |
-| D25 | Tools 目录：Phase3 **ReadFile/GitStatus/GitDiff/WriteFile/Exec(桩可)**，ListDir 建议，FetchUrl 占位(Net)；class 映射见 tools+permission CONTRACT；Exec=受控例外+白名单（D2/D6） |
+| D25 | Tools 目录：Phase3 **ReadFile/GitStatus/WriteFile/Exec(桩可)** 必达，**GitDiff 显式占位**（依赖 core.git 未绑定的 diff facade，反哺后收口；见 [`ROADMAP`](./plans/ROADMAP.md) §1.3 M5），ListDir 建议，FetchUrl 占位(Net)；class 映射见 tools+permission CONTRACT；Exec=受控例外+白名单（D2/D6） |
 | D26 | worktree：**Apply L1+L2 同为 Phase4 必达**；isolation 默认 **none**（Subagent 同）；托管 **`.code888/worktrees/<id>/`**；materializer 默认 **auto**（linked 优先）；L3 dirty 仍默认关（见 [`workspace/worktree/CONTRACT.md`](./workspace/worktree/CONTRACT.md)） |
 | D27 | TUI：Agent 只经 runtime；呈现只经 **nextpas.core.tui** 并强制反哺；Phase6 三区+slash+picker（产品骨架可参考 grok，**实现不依赖 grok**；见 CONTRACT + 可选 DESIGN-FROM-GROK） |
 | D28 | 真 Provider：在 **core.http+json** 上 **自写**协议适配（无厂商 SDK）；Phase2 必达 OpenAI 兼容（completions 流式+非流式）+ Anthropic Messages；可扩展 responses/Gemini/Grok…（见 provider CONTRACT + [`plans/vendor-protocols.md`](./plans/vendor-protocols.md)） |
@@ -310,7 +310,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | 1 | DONE | 空壳：protocol + Fake + runtime 空转 + cli version/help |
 | **1.x** | **DONE** | 会话落盘 `events.jsonl` + CLI `-r`（[`phase1x.md`](./plans/phase1x.md)）（主模块 **M2**） |
 | 2 | **DONE（D28）** | mock：OpenAI 兼容 + Claude 流式；无工具闭环（[`phase2.md`](./plans/phase2.md)）（主模块 **M3**） |
-| 3 | 增量 | tools **D25** 最小集（M4-M6 + tools S1-S10 DONE；GitDiff 占位待 P2 处置） |
+| 3 | 增量 | tools **D25** 最小集（M4-M6 + tools S1-S10 DONE；GitDiff 显式占位——core.git diff facade 缺口，反哺后收口） |
 | 4 | **DONE** | worktree + **Apply L1+L2（D26）**（M7 S1-S38，49 门测） |
 | 5 | 增量 | 权限强化（六轮深化）+ hooks S1-S3 最小集 |
 | 6 | QUEUED（S1 主题切片 DONE） | **D27** TUI（core.tui） |
