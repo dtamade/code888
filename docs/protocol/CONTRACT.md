@@ -186,6 +186,21 @@ type TToolSpec = record
   Input       : TOwnedJson   // JSON Schema 对象（形状存储；执行期校验在 tools）
   Class_      : TPermissionClass  // Pascal 保留字 → Class_
   SideEffect  : TSideEffect
+  Exposure    : TToolExposure     // S6：teDirect | teDeferred | teHidden；默认 teDirect
+  Capabilities: TToolCapabilities // S8：默认 DefaultToolCapabilities
+end;
+
+{ S6: 工具暴露度（对照 codex ToolExposure）}
+type TToolExposure = (teDirect, teDeferred, teHidden);
+
+{ S8: 工具能力声明（超越 grok ToolCapabilities）}
+type TToolCapabilities = record
+  Parallel   : Boolean   // 可并行执行
+  Idempotent : Boolean   // 幂等，安全重试
+  NeedsConfirm : Boolean // 执行前需用户确认
+  Timeout    : Integer   // 超时毫秒；0=默认
+  Streamable : Boolean   // 支持进度流式
+  IsReadOnly : Boolean   // 只读，不改变外部状态
 end;
 ```
 
@@ -380,6 +395,30 @@ function MakeToolResultError(const Id: string; Stage: TErrorStage; const Msg: st
 
 function MakeToolSpec(const Name, Description: string; const InputSchema: TOwnedJson;
   Class_: TPermissionClass; Side: TSideEffect): TToolSpec;
+function MakeToolSpecEx(const Name, Description: string; const InputSchema: TOwnedJson;
+  Class_: TPermissionClass; Side: TSideEffect; Exposure: TToolExposure): TToolSpec;  // S6
+function MakeToolSpecCap(const Name, Description: string; const InputSchema: TOwnedJson;
+  Class_: TPermissionClass; Side: TSideEffect; Exposure: TToolExposure;
+  const Capabilities: TToolCapabilities): TToolSpec;  // S8
+function DefaultToolCapabilities: TToolCapabilities;   // S8：默认能力声明
+
+{ S10: 审批存储（MakeApprovalKey 全输入 JSON 键；进程内运行时持有，不跨会话） }
+type TApprovalEntry = record
+  Key: string;         { <tool_name>:<raw_input_json> }
+  Approved: Boolean;
+end;
+type TApprovalStore = record
+  Entries: array of TApprovalEntry;
+end;
+function MakeApprovalKey(const AToolName, AInputJson: string): string;
+function ApprovalStoreHas(const Store: TApprovalStore;
+  const AKey: string; out AApproved: Boolean): Boolean;
+function ApprovalStorePut(var Store: TApprovalStore;
+  const AKey: string; AApproved: Boolean): Boolean;
+function EmptyApprovalStore: TApprovalStore;
+{ S10: 审批回调——由上层提供，返回用户决策 }
+type TConfirmCallback = function(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
 
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;

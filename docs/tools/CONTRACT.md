@@ -14,8 +14,12 @@
 type ToolEntry = record
   Name: string
   Spec: TToolSpec          // 见 protocol：name, input schema, class, sideeffect, exposure, capabilities
-  Invoke: TToolInvoke      // function(ctx: TToolContext; input: TJsonValue): TToolResult
+  Invoke: TToolInvoke      // function(ACtx: TToolContext; AInput: TJsonValue; out AResult: TToolResult): Boolean
 end;
+
+{ 实现签名：Boolean 成功标志 + out TToolResult（非函数返回 TToolResult） }
+type TToolInvoke = function(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
 type TToolContext = record
   LogicalRoot: string       // 逻辑根；工具内路径相对此

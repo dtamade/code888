@@ -12,7 +12,7 @@
 | `session` | L2 | protocol；落盘 **core.fs + core.json**；**编译上不 depends runtime 实现**（由 runtime 持有/调用） | source-contract | D19 |
 | `workspace` | L2 | protocol, **core.path**; workspace/git\|worktree\|permission | source-contract | 编排层纯逻辑；IO 经 IWorktreeLifecycle/TAttachFunc 注入 |
 | `workspace/git` | L3 | **core.git only**（不直链 libgit2） | focused-runtime | D11 |
-| `workspace/worktree` | L3 | **core.git**, workspace 门面 | source-contract | D26 |
+| `workspace/worktree` | L3 | **core.git**, workspace 门面；**core.process**（L2 patch / 三方合并 / copy materializer / remove 兜底的 git CLI 主路径，D11「CLI 仅 core 内 fallback」在 worktree 的登记例外） | source-contract | D26 |
 | `workspace/permission` | L3 | protocol（PermissionClass）, **core.json**（纯解析，无 IO） | focused-runtime | 无 IO |
 | `tools` | L2 | protocol, workspace；Fetch 等 **实现内 core.http** | focused-runtime | D25 |
 | `hooks` | L2 | protocol；可选 **core.async / core.event** | focused-runtime | 不可阻塞 |

@@ -21,6 +21,7 @@ type WorkspaceEvent = record
   case kind : EventKind of
     Attached
     TrustChanged
+    StatusChanged   // 状态机迁移（wekStatusChanged；实现齐全）
     RootChanged { old, new, kind: main | worktree }
     Progress { phase: string; percent: integer? }
     Ready { id: string; path: string; base_ref: string }

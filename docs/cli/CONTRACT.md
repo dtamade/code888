@@ -10,15 +10,26 @@
 
 ## 2. 公开类型
 
+实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）：
+
 ```pascal
-type CliCommand = (
-  Analyze,      // code888 analyze …
-  ServerLsp,    // code888 server lsp …
-  Version       // code888 version
+type TCliCommand = (
+  ccNone, ccVersion, ccHelp,        // version / help
+  ccAnalyze,                        // code888 analyze …
+  ccServerLsp, ccServerDaemon,      // code888 server lsp / daemon
+  ccResume, ccContinue, ccSessionId,// 会话选择旗标（D23），解析后进入 TCliSessionMode
+  ccUnknown
+);
+
+type TCliSessionMode = (           // 会话选择主模式（互斥，D23）
+  csmNone,                          // 未给旗标：新建随机 session-id
+  csmContinue,                      // -c：FindRecent + Load
+  csmResume,                        // -r id：仅已存在
+  csmSessionId                      // -s id：有则载，无则建
 );
 ```
 
-会话旗标是 **全局选项**（D23），**不**各占一个 `CliCommand` 枚举值；解析后注入启动路径。
+会话旗标是**全局选项**（D23），可与子命令组合；解析后经 `TCliSessionMode` 注入启动路径，`version`/`help` 忽略。
 
 ## 3. 核心函数
 
@@ -35,9 +46,10 @@ procedure PrintHelp;
 | `code888 version` | **必达**：打印版本，退出 0 |
 | `code888 --help` / 无参 | **必达**：帮助文本，退出 0（或无参打印帮助，与实现一致但须文档化） |
 | `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → 打印末条 assistant 文本 → **0**；`ERuntimeError` → **1**；session corrupt → **2**；`--tools`（任意位置）装配 `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（exec 保持 Phase 3 拒绝桩） |
-| `code888 server lsp …` | **可解析**（含 `--stdio` 透传意图）；执行体可为桩 → 退出 **2**，除非已接 server |
+| `code888 server lsp …` | **真跑（M12 S2）**：`--stdio` → `RunLspStdioServer`（LSP initialize/initialized/shutdown/exit + `code888/*` 扩展经 AgentServer）；无 `--stdio` → 退出 **1**（提示需 --stdio） |
+| `code888 server daemon …` | **真跑（M12 S11）**：TCP JSON-RPC daemon；`--addr 127.0.0.1`（缺省）/ `--port N`（缺省 0 系统分配）；无效 flag/port → 退出 **1** |
 | 未知子命令 | 退出 **1** |
-| 会话旗标 `-c/-r/-s` | **可解析**（D23）；无持久化实现时与 analyze 一样可桩退出 2，但**不得**解析失败装成功 |
+| 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2** |
 
 空壳编译须能链接到约定 unit path（`nextPas/core` 经 Makefile/配置，**不写死**家目录绝对路径）。
 

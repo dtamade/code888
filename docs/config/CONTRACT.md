@@ -31,7 +31,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 4. 不变量
 
-1. 配置必须从 TOML 解析（core `cfToml`）
+1. 配置必须从 TOML 解析（`nextpas.core.toml` / `nextpas.core.config`；实现 unit `code888.config`）
 2. 热重载必须触发 ConfigCallback（成功重载才触发；坏 TOML 保持旧配置不回调）
 3. 缺失 key 返回缺省值，不抛错
 4. 文件缺失/坏 TOML 加载 → `EConfigError`

@@ -116,11 +116,11 @@ begin
   WriteLn('Commands:');
   WriteLn('  version          Print version and exit');
   WriteLn('  help, --help     Show this help');
-  WriteLn('  analyze …        (stub) exit 2');
-  WriteLn('  server lsp …     (stub) exit 2');
-  WriteLn('  server daemon …  TCP JSON-RPC daemon (--addr [--port])');
+  WriteLn('  analyze <prompt…>  Run a single analysis turn (uses session store)');
+  WriteLn('  server lsp       LSP server over stdio (--stdio)');
+  WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port])');
   WriteLn;
-  WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented');
+  WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error');
 end;
 
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
@@ -577,10 +577,10 @@ begin
       end;
     ccServerLsp:
       begin
-        { M12 S2: stdio 必达路径；daemon/port 留后续 }
+        { M12 S2: stdio 必达路径；daemon 为独立子命令 `server daemon`（M12 S11） }
         if not LspStdio then
         begin
-          WriteLn(StdErr, 'error: server lsp requires --stdio (daemon/port not implemented yet)');
+          WriteLn(StdErr, 'error: server lsp requires --stdio (use `server daemon` for TCP)');
           Exit(1);
         end;
         Exit(RunLspStdioServer);

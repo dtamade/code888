@@ -52,7 +52,6 @@ end;
 type ILLMCompletion = interface
   function  NextDelta(out Delta: TStreamDelta): Boolean;
   procedure Cancel;
-  function  LastError: ELLMError;
 end;
 ```
 
@@ -67,10 +66,10 @@ end;
 type TLLMProvider = interface
   procedure SetAPIKey(const Key: string);
   procedure SetBaseURL(const URL: string);
+  { 两参接口；实现侧用实例默认 Options（SetModel/SetTemperature…） }
   function ChatCompletion(
     const Messages: array of TMessage;
-    const Tools: array of TToolSpec;
-    const Options: TCompletionOptions
+    const Tools: array of TToolSpec
   ): ILLMCompletion;
   function GetModels: specialize TArray<TLLMModel>;
 end;

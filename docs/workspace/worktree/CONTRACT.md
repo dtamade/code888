@@ -31,7 +31,7 @@ type WorktreeCommand = record
   name : string
   ref : string
   materializer : string      // linked | copy | cow | auto
-  apply_mode : ApplyMode     // commits | patch
+  apply_mode : ApplyMode     // commits | patch | three_way（S23；dirty 为 L3 内部态）
 end;
 
 type WorktreeEvent = record

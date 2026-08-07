@@ -25,7 +25,7 @@
 - **S3 DONE（2026-08-05）**：`code888.server.agent` session 池 + 方法翻译 — `TAgentServer`（每 session 独立 TRuntime，隔离优先；`CreateOrGet` 对齐 D23 -s 有则载无则建）；`code888/session/create`（缺 id 自动 `srv-<tick>`）· `code888/turn/run`（缺/未知 sessionId → -32602；`ERuntimeError` → -32603；响应 `{assistant}`）· `code888/state/get`（messages/events 计数）；transport handler 加 `AUserData` 透传（Pascal 无闭包）；cli `--stdio` 用 AgentServer（LspMinHandler 退役，initialize/shutdown/exit 内建）。mutation（去未知 session 检查 → 红）；门测 **8** 绿；端到端一连接 create→turn→state 全通。
 - **S2 DONE（2026-08-05）**：`code888.server.transport` stdio 传输 + 消息循环 — `TJsonRpcIo`（ReadFn/WriteFn 注入，产品 `platform_console_*`）+ `RunJsonRpcLoop`（零 LSP 语义：decode 失败回 -32700、handler 无响应 request 兜底 -32601、坏帧/EOF/AStop 终止；跨帧缓冲不丢多帧输入）；cli `server lsp --stdio` 真接线（最小 handler：initialize→空 capabilities、shutdown→null+停、exit 通知→停），无传输旗标 → 退出码 1。mutation 双点验证；门测 `tests/server/test_transport.lpr` **7** 绿。
 - **S1 DONE（2026-08-05）**：`code888.server.rpc` JSON-RPC 2.0 消息层 — 编解码（request/notification/result/error；id string/int；params/result/data 原始 JSON 承载）+ LSP Content-Length 帧（增量 buffer feed、多余头忽略、非数字/缺失/超长 → fatal、8 MiB 防御）；严格校验拒绝 → -32600（缺 jsonrpc、非对象、error 缺 code/message、result+error 并存、非法 id 类型）；无 id method 消息按规范判为 notification。
-- **未实现**：无（M12 server S1-S14 全部完成）。
+- **未实现**：`code888/session/load`（独立 load 方法语义待定，见 §4.2 标注）与 `code888/progress` 通知（可选）未落地。已实现：M12 server S1-S14 全部完成——`code888/session/create`（有则载无则建，对齐 D23 -s）、`turn/run`/`turn/cancel`/`state/get`、`code888/event` 事件推送、LSP stdio + TCP daemon + 多客户端并发 + gate 串行 + 非阻塞控制面。
 
 ## 2. 公开类型
 
@@ -48,9 +48,9 @@ end;
 | 模式 | 启动示意 | 要求 |
 |------|----------|------|
 | **stdio** | `code888 server lsp --stdio` | **必达实现路径**；单客户端常见 |
-| **daemon** | `code888 server lsp --daemon`（及文档化的 socket/地址选项） | **契约必选**；允许多客户端连同一进程 |
+| **daemon** | `code888 server daemon [--addr 127.0.0.1] [--port N]`（M12 S11 独立子命令；早期契约写作 `server lsp --daemon`，实现为独立 `server daemon`，以此为准） | **契约必选**；允许多客户端连同一进程 |
 
-- cli 负责解析并调用 `StartLspServer`（或等价）；server 不解析业务子命令。
+- cli 负责解析并调用 `RunLspStdioServer`（stdio）/ `RunAgentDaemon`（daemon）；server 不解析业务子命令。
 - 正式帧编解码若通用可反哺 core；agent method 语义留 server。
 
 ### 3.2 进程与 Session 池（D24）
@@ -86,8 +86,8 @@ LSP/JSON-RPC 请求
 
 | 方向 | 示意 method | 作用 |
 |------|-------------|------|
-| 请求 | `code888/session/create` | 创建会话，返回 sessionId；可选 workspace 根 |
-| 请求 | `code888/session/load` | 按 id load（对齐 D23 `-r` 语义：不存在则错） |
+| 请求 | `code888/session/create` | 创建会话，返回 sessionId；可选 workspace 根（有则载无则建，对齐 D23 -s） |
+| 请求 | `code888/session/load` | **未实现（契约占位待定）**：按 id load（对齐 D23 `-r` 语义：不存在则错）；当前 create 已覆盖「有则载」路径，独立 load 是否需「不存在则错」严格语义待产品定 |
 | 请求 | `code888/turn/run` | 等价 RunTurnText/Message；params 含 sessionId + 文本或 Message |
 | 请求 | `code888/turn/cancel` | 等价 Cancel(sessionId) |
 | 请求 | `code888/state/get` | 等价 GetState → 可序列化快照 |
@@ -106,9 +106,9 @@ LSP/JSON-RPC 请求
 ## 6. 核心函数
 
 ```pascal
-procedure StartLspServer(stdio: Boolean);
-  // stdio=true：标准输入输出
-  // stdio=false：daemon/socket 路径（选项由实现配置，须文档化）
+{ M12 S2/S11: 两个真实入口（早期契约写作 StartLspServer(stdio)，实现已拆分为独立入口，以此为准） }
+function RunLspStdioServer: Integer;     // cli ccServerLsp --stdio 路径
+procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16);  // cli ccServerDaemon 路径
 // SessionPool 为模块内架构组件；对外经 JSON-RPC 暴露，不强制 Pascal 导出
 ```
 

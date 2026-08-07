@@ -1,6 +1,6 @@
 unit code888.version;
 {**
- * code888 版本常量（Phase 1 空壳）。
+ * code888 版本常量（产品 Phase 表见 docs/plans/ROADMAP.md §2）。
  *}
 
 {$mode objfpc}{$H+}
@@ -13,7 +13,7 @@ const
   CODE888_VERSION_MINOR = 1;
   CODE888_VERSION_PATCH = 0;
   CODE888_VERSION = '0.1.0';
-  CODE888_PHASE = 'phase1';
+  CODE888_PHASE = 'phase3';
 
 function Code888VersionLine: string;
 

@@ -14,7 +14,7 @@
 ## 2. 公开类型
 
 ```pascal
-type Session = record
+type TSession = class          // 实现为 class（非 record，早期契约笔误）
   id      : string
   messages : array of Message     // 历史追加为主；可由 events 重建
   context  : Context
