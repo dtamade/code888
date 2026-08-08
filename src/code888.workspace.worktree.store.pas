@@ -496,7 +496,7 @@ end;
 function TWorktreeStore.RebuildFromDisk(out AEntries: TWorktreeEntryArray): Boolean;
 var
   Entries: TDirEntryArray;
-  I: Integer;
+  I, N: Integer;
   Entry: TWorktreeEntry;
   WtPath: string;
 begin
@@ -507,6 +507,9 @@ begin
 
   try
     Entries := ReadDir(FManagedBase);
+    { P8: 预分配上限 = 目录条目数，填 N 指针，尾部截断 }
+    SetLength(AEntries, Length(Entries));
+    N := 0;
     for I := 0 to High(Entries) do
     begin
       { 只处理目录条目，跳过 .lock 等文件 }
@@ -530,9 +533,10 @@ begin
       Entry.LastAccessedAt := GetTickCount64;
       Entry.WtKind := wkUnknown;
 
-      SetLength(AEntries, Length(AEntries) + 1);
-      AEntries[High(AEntries)] := Entry;
+      AEntries[N] := Entry;
+      Inc(N);
     end;
+    SetLength(AEntries, N);
 
     { 保存重建结果 }
     Result := Save(AEntries);
@@ -563,6 +567,8 @@ begin
   if not Load(Entries) then
     Exit(True);
   SetLength(Kept, Length(Entries));
+  { P8: ACollected 预分配上限 = Entries 数，填 J 指针，尾部截断 }
+  SetLength(ACollected, Length(Entries));
   J := 0;
   for I := 0 to High(Entries) do
   begin
@@ -577,22 +583,22 @@ begin
     { 过期判断：last_accessed_at + maxAge < now }
     if KindMatch and ((Now64 - Entries[I].LastAccessedAt) > AMaxAgeMs) then
     begin
-      SetLength(ACollected, Length(ACollected) + 1);
-      ACollected[High(ACollected)] := Entries[I];
+      ACollected[J] := Entries[I];
+      Inc(J);
     end
     else
     begin
-      Kept[J] := Entries[I];
-      Inc(J);
+      Kept[I - J] := Entries[I];
     end;
   end;
-  SetLength(Kept, J);
+  SetLength(Kept, Length(Entries) - J);
+  SetLength(ACollected, J);
   Result := Save(Kept);
 end;
 
 function TWorktreeStore.ScanOrphans(out AOrphans: TWorktreeEntryArray): Boolean;var
   Entries: TWorktreeEntryArray;
-  I, J: Integer;
+  I, J, K: Integer;
   Found: Boolean;
   SubDirs: TDirEntryArray;
   WtDir, MetaPath: string;
@@ -606,6 +612,9 @@ begin
   if not DirectoryExists(WtDir) then
     Exit(True);
   SubDirs := ReadDir(WtDir);
+  { P8: AOrphans 预分配上限 = 目录条目数，填 J 指针，尾部截断 }
+  SetLength(AOrphans, Length(SubDirs));
+  J := 0;
   for I := 0 to High(SubDirs) do
   begin
     { 只看目录 }
@@ -613,9 +622,9 @@ begin
       Continue;
     { 跳过已在注册表的 }
     Found := False;
-    for J := 0 to High(Entries) do
+    for K := 0 to High(Entries) do
     begin
-      if PathBase(Entries[J].Path) = SubDirs[I].Name then
+      if PathBase(Entries[K].Path) = SubDirs[I].Name then
       begin
         Found := True;
         Break;
@@ -635,9 +644,10 @@ begin
     Entry.CreatedAt := 0;
     Entry.LastAccessedAt := 0;
     Entry.WtKind := wkUnknown;
-    SetLength(AOrphans, Length(AOrphans) + 1);
-    AOrphans[High(AOrphans)] := Entry;
+    AOrphans[J] := Entry;
+    Inc(J);
   end;
+  SetLength(AOrphans, J);
   Result := True;
 end;
 

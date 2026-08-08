@@ -1078,7 +1078,7 @@ function TWorktreeLifecycle.DoThreeWayMerge(const AFiles, ABaseRef, AWtPath: str
   out AFailed: TWorktreeOpFailed): Boolean;
 var
   Lines, FilePath, BaseTmp, TheirsTmp, OursPath: string;
-  I, StartP, EndP: Integer;
+  I, StartP, EndP, LineCount, C: Integer;
   BaseOut, TheirsOut, MergeOut: TProcessOutput;
   Conflict: TFileConflict;
   ConflictCount: Integer;
@@ -1087,6 +1087,15 @@ begin
   Result := False;
   AFailed := Default(TWorktreeOpFailed);
   ConflictCount := 0;
+  { P8: 预分配冲突上限 = 文件行数（每文件至多一个冲突），填后截断。
+    LineCount 按 #10 计数——末尾无换行时少计 1，故 +1 保证上限（防越界）。
+    I 同时用作临时文件序号（此前未初始化——固定从 0 起）。 }
+  I := 0;
+  LineCount := 0;
+  for C := 1 to Length(AFiles) do
+    if AFiles[C] = #10 then
+      Inc(LineCount);
+  SetLength(AFailed.Conflicts, LineCount + 1);
   { 临时目录用于 base/theirs 文件 }
   TmpDir := PathJoin([FRepoRoot, '.code888', 'tmp', 'merge']);
   if not DirectoryExists(TmpDir) then
@@ -1157,8 +1166,7 @@ begin
         Conflict.ConflictType := 'delete/modify'
       else
         Conflict.ConflictType := 'modify/modify';
-      SetLength(AFailed.Conflicts, Length(AFailed.Conflicts) + 1);
-      AFailed.Conflicts[High(AFailed.Conflicts)] := Conflict;
+      AFailed.Conflicts[ConflictCount] := Conflict;
       Inc(ConflictCount);
     end
     else
@@ -1182,6 +1190,9 @@ begin
   { 清理临时目录 }
   if DirectoryExists(TmpDir) then
     RemoveAll(TmpDir);
+
+  { P8: 截断到实际冲突数（预分配上限可能偏大） }
+  SetLength(AFailed.Conflicts, ConflictCount);
 
   if ConflictCount > 0 then
   begin
@@ -1554,7 +1565,7 @@ var
   Failed: TWorktreeOpFailed;
   Cwds: TStringArray;
   ScanOk: Boolean;
-  I, K: Integer;
+  I, J, K: Integer;
   LockFile: IFile;
   Now64: UInt64;
   KindMatch: Boolean;
@@ -1574,29 +1585,34 @@ begin
   try
     All := FStore.List;
     Now64 := GetTickCount64;
-    SetLength(Expired, 0);
-    { 1. 筛选过期条目 }
+    { 1. 筛选过期条目（P8：预分配上限 = All 数，填 K 指针，尾部截断，
+      取代逐条 SetLength 的 O(n²) 扩容） }
+    SetLength(Expired, Length(All));
+    K := 0;
     for I := 0 to High(All) do
     begin
       KindMatch := Length(AKinds) = 0;
-      for K := 0 to High(AKinds) do
-        if All[I].WtKind = AKinds[K] then
+      for J := 0 to High(AKinds) do
+        if All[I].WtKind = AKinds[J] then
         begin
           KindMatch := True;
           Break;
         end;
       if KindMatch and ((Now64 - All[I].LastAccessedAt) > AMaxAgeMs) then
       begin
-        SetLength(Expired, Length(Expired) + 1);
-        Expired[High(Expired)] := All[I];
+        Expired[K] := All[I];
+        Inc(K);
       end;
     end;
+    SetLength(Expired, K);
     { 2. liveness guard：跳过创建进程仍存活的条目（对照 grok is_guarded）
       fail-closed：探活失败视为 guarded（保守，不误删）。
-      每批只扫一次 /proc（ScanProcCwds），批内 cwd 快照复用。 }
+      每批只扫一次 /proc（ScanProcCwds），批内 cwd 快照复用。
+      P8: 就地紧凑（读游标 I + 写游标 J），取代 while+Move+SetLength
+      的 O(n²) 数组搬迁。 }
     ScanOk := ScanProcCwds(Cwds);
-    I := 0;
-    while I <= High(Expired) do
+    J := 0;
+    for I := 0 to High(Expired) do
     begin
       Guarded := False;
       if Expired[I].CreatorPid > 0 then
@@ -1613,26 +1629,27 @@ begin
         if not ScanOk then
           Guarded := True;
       end;
-      if Guarded then
+      if not Guarded then
       begin
-        { 移除该条目，不删除 }
-        if I < High(Expired) then
-          Move(Expired[I + 1], Expired[I], (Length(Expired) - I - 1) * SizeOf(TWorktreeEntry));
-        SetLength(Expired, Length(Expired) - 1);
-      end
-      else
-        Inc(I);
+        Expired[J] := Expired[I];
+        Inc(J);
+      end;
     end;
-    { 3. 逐个 RemoveWorktree（含 store delete + 磁盘清理） }
+    SetLength(Expired, J);
+    { 3. 逐个 RemoveWorktree（含 store delete + 磁盘清理）；
+      P8: ACollected 预分配上限 = Expired 数，填后截断 }
+    SetLength(ACollected, Length(Expired));
+    J := 0;
     for I := 0 to High(Expired) do
     begin
       if RemoveWorktree(Expired[I].Id, Failed) then
       begin
-        SetLength(ACollected, Length(ACollected) + 1);
-        ACollected[High(ACollected)] := Expired[I];
+        ACollected[J] := Expired[I];
+        Inc(J);
       end;
       { 删除失败的不阻塞后续，也不回滚已删的 }
     end;
+    SetLength(ACollected, J);
     Result := True;
     FStore.LogEvent('INFO', 'GC_OK', '',
       'expired=' + IntToStr(Length(Expired)) +
@@ -1649,7 +1666,7 @@ function TWorktreeLifecycle.CollectGarbageEx(ADefaultMaxAgeMs: UInt64;
 var
   All, Expired: TWorktreeEntryArray;
   Failed: TWorktreeOpFailed;
-  I, K: Integer;
+  I, J, K: Integer;
   LockFile: IFile;
   Now64: UInt64;
   EffectiveAge: UInt64;
@@ -1664,13 +1681,15 @@ begin
   try
     All := FStore.List;
     Now64 := GetTickCount64;
-    SetLength(Expired, 0);
+    { P8: Expired 预分配上限 = All 数，填 K 指针，尾部截断 }
+    SetLength(Expired, Length(All));
+    K := 0;
     for I := 0 to High(All) do
     begin
       { 1. skip_kinds 检查（最高优先级） }
       Skip := False;
-      for K := 0 to High(ASkipKinds) do
-        if All[I].WtKind = ASkipKinds[K] then
+      for J := 0 to High(ASkipKinds) do
+        if All[I].WtKind = ASkipKinds[J] then
         begin
           Skip := True;
           Break;
@@ -1680,13 +1699,13 @@ begin
       { 2. effective_max_age：maxAgeByKind[kind] > default }
       NeverExpire := False;
       EffectiveAge := ADefaultMaxAgeMs;
-      for K := 0 to High(AMaxAgeByKind) do
-        if AMaxAgeByKind[K].Kind = All[I].WtKind then
+      for J := 0 to High(AMaxAgeByKind) do
+        if AMaxAgeByKind[J].Kind = All[I].WtKind then
         begin
-          if AMaxAgeByKind[K].NeverExpire then
+          if AMaxAgeByKind[J].NeverExpire then
             NeverExpire := True
           else
-            EffectiveAge := AMaxAgeByKind[K].MaxAgeMs;
+            EffectiveAge := AMaxAgeByKind[J].MaxAgeMs;
           Break;
         end;
       if NeverExpire then
@@ -1694,15 +1713,17 @@ begin
       { 3. 过期判断 }
       if (Now64 - All[I].LastAccessedAt) > EffectiveAge then
       begin
-        SetLength(Expired, Length(Expired) + 1);
-        Expired[High(Expired)] := All[I];
+        Expired[K] := All[I];
+        Inc(K);
       end;
     end;
+    SetLength(Expired, K);
     { 4. liveness guard（复用 S14 语义；每批只扫一次 /proc）
-      fail-closed：扫描失败视为全部在用，不误删 }
+      fail-closed：扫描失败视为全部在用，不误删。
+      P8: 就地紧凑（I 读 + J 写），取代 while+Move+SetLength O(n²) }
     ScanOk := ScanProcCwds(Cwds);
-    I := 0;
-    while I <= High(Expired) do
+    J := 0;
+    for I := 0 to High(Expired) do
     begin
       Guarded := False;
       if Expired[I].CreatorPid > 0 then
@@ -1715,24 +1736,25 @@ begin
         if not ScanOk then
           Guarded := True;
       end;
-      if Guarded then
+      if not Guarded then
       begin
-        if I < High(Expired) then
-          Move(Expired[I + 1], Expired[I], (Length(Expired) - I - 1) * SizeOf(TWorktreeEntry));
-        SetLength(Expired, Length(Expired) - 1);
-      end
-      else
-        Inc(I);
+        Expired[J] := Expired[I];
+        Inc(J);
+      end;
     end;
-    { 5. 逐个 RemoveWorktree }
+    SetLength(Expired, J);
+    { 5. 逐个 RemoveWorktree；P8: ACollected 预分配上限后截断 }
+    SetLength(ACollected, Length(Expired));
+    J := 0;
     for I := 0 to High(Expired) do
     begin
       if RemoveWorktree(Expired[I].Id, Failed) then
       begin
-        SetLength(ACollected, Length(ACollected) + 1);
-        ACollected[High(ACollected)] := Expired[I];
+        ACollected[J] := Expired[I];
+        Inc(J);
       end;
     end;
+    SetLength(ACollected, J);
     Result := True;
   finally
     LockFile := nil;
@@ -1778,7 +1800,7 @@ function TWorktreeLifecycle.RefreshOnBoot(out AResult: TRefreshResult): Boolean;
 var
   Registered, Kept: TWorktreeEntryArray;
   Orphans: TWorktreeEntryArray;
-  I, J: Integer;
+  I, J, K: Integer;
   LockFile: IFile;
   WtPath: string;
 begin
@@ -1796,7 +1818,10 @@ begin
     Registered := FStore.List;
     AResult.TotalBefore := Length(Registered);
     SetLength(Kept, Length(Registered));
+    { P8: StaleEntries 预分配上限 = Registered 数，填 K 指针，尾部截断 }
+    SetLength(AResult.StaleEntries, Length(Registered));
     J := 0;
+    K := 0;
     { 1. 清理 stale：注册表有但磁盘无 → 删条目 }
     for I := 0 to High(Registered) do
     begin
@@ -1808,11 +1833,12 @@ begin
       end
       else
       begin
-        SetLength(AResult.StaleEntries, Length(AResult.StaleEntries) + 1);
-        AResult.StaleEntries[High(AResult.StaleEntries)] := Registered[I];
+        AResult.StaleEntries[K] := Registered[I];
+        Inc(K);
       end;
     end;
     SetLength(Kept, J);
+    SetLength(AResult.StaleEntries, K);
     FStore.Save(Kept);
     { 2. 扫 orphan：磁盘有但注册表无（报告，S21 adopt） }
     FStore.ScanOrphans(Orphans);
