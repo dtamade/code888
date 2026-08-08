@@ -15,7 +15,9 @@
 7. [`architecture/overview.md`](./architecture/overview.md) — 两层 + 五平面  
 8. 当前 Phase：[`plans/phase1x.md`](./plans/phase1x.md) · [`plans/phase2.md`](./plans/phase2.md)  
 9. 专题：vendor-protocols / core-*-gap / env-secrets  
-10. [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md) — 定型档案（非进度）  
+10. 用户视角：[`user-guide.md`](./user-guide.md)（快速入门/命令/退出码）  
+11. 术语与编号：[`glossary.md`](./glossary.md)（D/M/S 编号 + 缩写）  
+12. [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md) — 定型档案（非进度）  
 
 仓库根：[`../README.md`](../README.md)。
 
@@ -26,8 +28,8 @@
 | **[ROADMAP.md](./plans/ROADMAP.md)** | **开发主路线图（前向权威）** |
 | [phase0.md](./plans/phase0.md) | 文档基线 DONE |
 | [phase1.md](./plans/phase1.md) | 空壳竖切 DONE |
-| [phase1x.md](./plans/phase1x.md) | 落盘 NEXT |
-| [phase2.md](./plans/phase2.md) | Provider mock 计划 |
+| [phase1x.md](./plans/phase1x.md) | 落盘 DONE |
+| [phase2.md](./plans/phase2.md) | Provider mock DONE（D28） |
 | [discussion-roadmap.md](./plans/discussion-roadmap.md) | 定型史档案 |
 | [vendor-protocols.md](./plans/vendor-protocols.md) | 协议适配器登记 |
 | [core-http-gap.md](./plans/core-http-gap.md) / [core-tui-gap.md](./plans/core-tui-gap.md) | core 缺口 |
@@ -77,3 +79,19 @@
 - **core 依赖** → module-registry + bridge §4；TC-DEP 见 bridge §7.1  
 - **协议适配器** → vendor-protocols 再动 provider  
 - 测试 **nextpas.core.test**；基准 **nextpas.core.bench**  
+
+## 档案（superpowers/）
+
+历史执行产物，**非权威**（权威 = ROADMAP §8 修订 + 本页上游文档）。供回溯「当时怎么想/怎么改」。
+
+| 目录 | 内容 | 使用 |
+|------|------|------|
+| [`superpowers/specs/`](./superpowers/specs/) | 单刀设计规格（按日期-主题命名） | 查设计动机 |
+| [`superpowers/plans/`](./superpowers/plans/) | 单刀执行计划 | 查落地步骤 |
+
+## 术语 / 用户入口
+
+| 文档 | 用途 |
+|------|------|
+| [`glossary.md`](./glossary.md) | 术语表：D1–D28 / M1–M13 / S 编号 / 缩写 |
+| [`user-guide.md`](./user-guide.md) | 用户手册：构建 / 命令 / 退出码 / 快速上手 |

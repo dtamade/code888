@@ -28,6 +28,37 @@ Protocol（最稳，纯数据）
 nextpas.core.*
 ```
 
+同一结构的图式（Mermaid，兼容 GitHub 渲染）：
+
+```mermaid
+flowchart LR
+  subgraph SFC["Surfaces（入口）"]
+    Cli["cli"]
+    Tui["tui"]
+    Server["server"]
+  end
+  Rt["runtime"]
+  subgraph MID["能力层（横切）"]
+    Sess["session"]
+    Tools["tools"]
+    WS["workspace"]
+    Prov["provider"]
+    Cfg["config"]
+    Hk["hooks"]
+  end
+  Proto["protocol"]
+  Core["nextpas.core.*"]
+  Plat["平台 / libgit2 / OS"]
+
+  Cli --> Rt
+  Tui --> Rt
+  Server --> Rt
+  Rt --> MID
+  MID --> Proto
+  Proto --> Core
+  Core --> Plat
+```
+
 ## 2. 交界
 
 | 从 | 到 | 契约 |

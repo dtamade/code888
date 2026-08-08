@@ -1,0 +1,82 @@
+# code888 用户手册
+
+> 面向使用者（不是开发者契约）。开发入口见 [`../AGENTS.md`](../AGENTS.md)。
+> 术语查 [`glossary.md`](./glossary.md)；进度查 [`plans/ROADMAP.md`](./plans/ROADMAP.md)。
+
+## 1. 构建
+
+```bash
+make code888            # 产物 build/bin/code888
+```
+
+依赖：FPC 3.3.1+ + 兄弟仓 nextpas.core（默认 `../nextPas/core`，可用 `NEXTPAS_CORE` 覆盖）。
+
+## 2. 命令
+
+| 命令 | 说明 |
+|------|------|
+| `code888 version` | 打印版本退出 |
+| `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
+| `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标与 `--tools` |
+| `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1 |
+| `code888 server daemon [--addr IP] [--port N]` | **TCP JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配） |
+
+### 2.1 会话旗标（全局，互斥，可与子命令组合）
+
+| 旗标 | 语义 |
+|------|------|
+| `-r, --resume <id>` | 载入**已存在**会话；不存在 → 退出 1；损坏 → 2 |
+| `-c, --continue` | 续最近会话（按工作区键）；无 → 1；损坏 → 2 |
+| `-s, --session-id <id>` | 有则载，无则建（按工作区键） |
+
+### 2.2 其它旗标
+
+- `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
+- `--tools`：装配 Phase 3 工具集（analyze 用；exec 仍受白名单裁决）
+- `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）
+
+## 3. 退出码
+
+| 码 | 含义 |
+|----|------|
+| 0 | 成功 |
+| 1 | 用法错误 / 缺 resume 目标 / 未知命令 |
+| 2 | 运行时错误 / 会话损坏 / 未实现 |
+| 3 | 配置错误（加载/解析/schema 校验失败） |
+
+## 4. 概念速览
+
+- **会话** = 一个 agent 对话的持久化跟踪，落盘在 `<CODE888_HOME>/sessions/<workspace-key>/<id>/`（默认 `~/.code888`）。权威数据 = `events.jsonl`（一行一事件）。
+- **workspace-key** = 工作区逻辑根的编码，决定会话分桶；`-c` 按它找最近会话。
+- **默认 provider 是 fake**（本地脚本回复，零网络、零成本）——跑通全流程用，不接真 LLM。
+- **工具默认关闭**（`--tools` 打开）；Exec 为受控例外，须白名单（配置语境），默认空 = 全拒。
+
+## 5. 快速上手
+
+```bash
+# 构建
+make code888
+
+# 单轮分析（fake provider）
+./build/bin/code888 analyze "简述这个仓库的结构"
+
+# 用显式会话 id 多次分析（累积历史）
+./build/bin/code888 -s demo analyze "第一步"
+./build/bin/code888 -s demo analyze "继续"
+
+# 续最近会话
+./build/bin/code888 -c analyze "然后呢"
+
+# LSP（VSCode 客户端用）
+./build/bin/code888 server lsp --stdio
+
+# TCP 守护（阻塞常驻；默认 127.0.0.1 + 系统分配端口）
+./build/bin/code888 server daemon
+```
+
+## 6. 限制与安全默认
+
+- 无公网 LLM 默认 CI；真 provider（OpenAI/Anthropic 协议）已支持但需自配
+- Exec 白名单默认空 → **任何命令都不执行**；打开白名单才放行（命令链 `&&`/`;`/`|`/`$()`/`` ` ``/`>` 一律拒绝）
+- 写路径受 protected-metadata 保护（`.git`/`.code888` 不可写）
+- `analyze` 与 server 共享同一会话存储——不同入口看到同一历史

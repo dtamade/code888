@@ -308,3 +308,9 @@ make test-session
   - **M11 cli/tools Exec 桩 → 真执行**：命令提取 command/cmd、命令链 fail-closed 防御（工具层兜底）、首 token 主名校验 + `TryLookPath`、分词（空白 + 单/双引号组，**绝不经 sh**）、`RunIn`（cwd=LogicalRoot、64 MiB 上限 core 兜底）、超时/非零退出 → error result（stderr 优先）、S9 流式整块回投；白名单仍为配置语境（`DefaultPermissionContext` 空 = 全拒，安全默认）；门测 6 个 exec 场景（链拒绝/缺命令/找不到/未闭合引号/成功/退出码）→ tools **38** 绿
   - 调试记：FPC 局部 record 不自动清零（无 `{$INITLOCAL}`）——测试 `Ctx.OnStream` 垃圾指针误过 `Assigned` 调回调 AV；runtime 本就全字段初始化，测试统一 `Default(TToolContext)`
   - 全量门测 **513** 绿（16 目标全绿）
+- 2026-08-09：**文档体系强化 DONE**（对照 codex/opencode/grok-build：三家均无独立 wiki 系统，事实源都在仓库 markdown；opencode 有 glossary 目录 → 借鉴）：
+  - **修漂移**：docs/README.md phase1x「NEXT」→「DONE」、phase2 补 D28 状态（文档地图过期点清零）
+  - **新增 `docs/glossary.md` 术语表**：D1–D28 决策编号（索引 + 一句话，权威 = design-conventions §7 冻结表）/ M1–M13 模块编号（权威 = ROADMAP §1.3）/ S 编号语义（worktree S1-S38、tools S1-S10、server S1-S14、config S1-S4、hooks S1-S3）/ 架构缩写（workspace-key、events.jsonl、gate、sink、threadvar、focused-gate、NeedConfirm…）
+  - **新增 `docs/user-guide.md` 用户手册**：构建 / 命令表（version/help/analyze/server lsp/daemon + 旗标 -r -c -s --config --tools --stdio）/ 退出码 0-3 / 概念速览（会话、workspace-key、fake provider、工具默认关）/ 快速上手 / 安全默认（Exec 白名单空=全拒）
+  - **architecture/overview.md 补 Mermaid 依赖图**（两层五平面图式化）
+  - **docs/README.md MOC 升级**：先读顺序加入口文档 + superpowers 档案区（specs=设计动机、plans=落地步骤，**非权威**）+ 术语/用户入口表
