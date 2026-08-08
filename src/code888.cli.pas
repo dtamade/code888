@@ -71,37 +71,26 @@ implementation
 function BuildCliConfigSchema: TConfigSchema;
 var
   R: TConfigRule;
+  Keys: array of string;
+  I: Integer;
 begin
-  Result := nil;
-  R := SchemaRule('agent.max_rounds', cvInt);
-  R.Min := 1;
-  R.Max := 1000;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := R;
-  R := SchemaRule('agent.token_budget', cvInt);
-  R.Min := 0;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := R;
-  R := SchemaRule('agent.tool_budget', cvInt);
-  R.Min := 0;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := R;
-  R := SchemaRule('agent.compaction_budget', cvInt);
-  R.Min := 0;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := R;
-  R := SchemaRule('provider.retry_max', cvInt);
-  R.Min := 0;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := R;
-  R := SchemaRule('provider.retry_initial_delay_ms', cvInt);
-  R.Min := 0;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := R;
-  R := SchemaRule('provider.retry_max_delay_ms', cvInt);
-  R.Min := 0;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := R;
+  { P8: 两遍法——先列全部键，一次 SetLength 分配，避免逐条扩容 }
+  Keys := TStringArray.Create(
+    'agent.max_rounds', 'agent.token_budget', 'agent.tool_budget',
+    'agent.compaction_budget', 'provider.retry_max',
+    'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms');
+  SetLength(Result, Length(Keys));
+  for I := 0 to High(Keys) do
+  begin
+    R := SchemaRule(Keys[I], cvInt);
+    R.Min := 0;
+    if Keys[I] = 'agent.max_rounds' then
+    begin
+      R.Min := 1;
+      R.Max := 1000;
+    end;
+    Result[I] := R;
+  end;
 end;
 
 procedure PrintHelp;
