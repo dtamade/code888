@@ -23,7 +23,7 @@ begin
     Th := TuiThemeBuild(Id);
     CheckTrue(Th.Bg.Kind = ckRgb, 'bg is rgb (' + IntToStr(Ord(Id)) + ')');
     CheckTrue(Th.Text.Kind = ckRgb, 'text is rgb');
-    CheckTrue(Th.Focus.Kind = ckRgb, 'focus is rgb');
+    CheckTrue(Th.Primary.Kind = ckRgb, 'focus is rgb');
   end;
 end;
 
@@ -38,7 +38,7 @@ begin
   { 背景 hue 不同 }
   CheckFalse(ColorEquals(G.Bg, O.Bg), 'bg differ');
   CheckFalse(ColorEquals(G.Bg, A.Bg), 'bg differ');
-  CheckFalse(ColorEquals(G.Focus, O.Focus), 'accent differ');
+  CheckFalse(ColorEquals(G.Primary, O.Primary), 'accent differ');
 end;
 
 { WCAG 对比度：Dim 与 Bg ≥ 3.0（标签可读） }

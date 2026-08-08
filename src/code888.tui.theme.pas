@@ -19,36 +19,49 @@ uses
   nextpas.core.math;
 
 type
-  { Design Token：背景阶 5 级 + 边框 + 文字 3 级 + 强调 2 档 + 语义 3 色 + 局部底 }
-  TTuiTheme = record
-    Bg: TColor;            { 应用背景 }
-    Surface: TColor;       { 局部面板面（比 Bg 明显抬升） }
-    RowFocus: TColor;      { 焦点行底色（必见，≥+0.045 对比预留） }
-    RowChecked: TColor;    { 选中行 }
-    RowFocusChecked: TColor; { 焦点+选中 }
-    Border: TColor;        { 边框（比 Bg 稍亮灰阶） }
-    Text: TColor;          { 主文字 }
-    Soft: TColor;          { 次文字 }
-    Dim: TColor;           { 弱化文字（标签可读，≥3.0） }
-    Focus: TColor;         { 主强调 }
-    AccentDim: TColor;     { 暗强调 }
-    Ok: TColor;
-    Warn: TColor;
-    Err: TColor;
-    TabOn: TColor;         { 活动 tab 底 }
-    FlashBg: TColor;       { 成功闪底 }
-    ErrFlashBg: TColor;    { 错误闪底 }
+  { 弹窗/模态专属 token——双背景浮起感（tui-design PopupTheme 参照） }
+  TTuiPopupTheme = record
+    Background: TColor;   { 弹窗底（比主 Bg 更深 = 浮起） }
+    Border: TColor;       { 弹窗边框（用 primary 强调） }
+    Title: TColor;
+    Text: TColor;
+    ButtonNormal: TColor;
+    ButtonSelected: TColor;
+    Scrollbar: TColor;
+    ScrollbarThumb: TColor;
   end;
 
-  TTuiThemeId = (ttGrokNight, ttObsidian, ttAtelier);
+  { Design Token：背景阶 + 主/次/强调 + 文字三级 + 语义 4 色 + 交互色 + 弹窗专属 }
+  TTuiTheme = record
+    Primary: TColor;       { 主强调 }
+    Secondary: TColor;     { 次强调（紫色系） }
+    Bg: TColor;            { 应用背景 }
+    Text: TColor;          { 前景文字 }
+    Soft: TColor;          { 次文字（Text/Dim 之间） }
+    Accent: TColor;        { 强调色（橙/品红，区别于 Primary） }
+    Ok: TColor;            { success }
+    Warn: TColor;          { warning }
+    Err: TColor;           { error }
+    Info: TColor;          { info }
+    Border: TColor;        { 边框（比 Bg 稍亮灰阶） }
+    Selection: TColor;     { 选中 }
+    Hover: TColor;         { hover }
+    Disabled: TColor;      { 禁用 }
+    Surface: TColor;       { 局部面板面 }
+    RowFocus: TColor;      { 焦点行 }
+    Dim: TColor;           { 弱化文字 }
+    Popup: TTuiPopupTheme; { 弹窗专属 }
+  end;
 
-  { 主题注册表：三套 hue 共享对比阶，`Next` 循环切换 }
+  TTuiThemeId = (ttGrokNight, ttObsidian, ttAtelier, ttCatppuccinMocha, ttTokyoNight);
+
+  { 主题注册表：五套 hue 共享对比阶，`Next` 循环切换 }
   TTuiThemes = record
     Current: TTuiThemeId;
     Themes: array[TTuiThemeId] of TTuiTheme;
   end;
 
-{ 构建三套主题（grok-night 品红 / obsidian 蓝 / atelier 暖棕） }
+{ 构建五套主题（grok-night 品红 / obsidian 蓝 / atelier 暖棕 / catppuccin-mocha / tokyo-night） }
 function TuiThemeBuild(AId: TTuiThemeId): TTuiTheme;
 
 { 渲染用 Style 构建器（经 core.tui） }
@@ -81,63 +94,143 @@ begin
   case AId of
     ttGrokNight:
       begin
+        Result.Primary      := Rgb01($C4, $A0, $FF);   { 品红 accent }
+        Result.Secondary    := Rgb01($8B, $72, $C0);
         Result.Bg           := Rgb01($18, $17, $1E);   { 中性暗底 }
-        Result.Surface      := Rgb01($34, $32, $42);
-        Result.RowFocus     := Rgb01($44, $41, $55);
-        Result.RowChecked   := Rgb01($2C, $2A, $38);
-        Result.RowFocusChecked := Rgb01($3E, $3B, $4E);
-        Result.Border       := Rgb01($4A, $46, $5E);
         Result.Text         := Rgb01($E6, $E1, $F5);
         Result.Soft         := Rgb01($A8, $A2, $C0);
-        Result.Dim          := Rgb01($6E, $69, $8A);
-        Result.Focus        := Rgb01($C4, $A0, $FF);   { 品红 accent }
-        Result.AccentDim    := Rgb01($8B, $72, $C0);
+        Result.Accent       := Rgb01($FF, $79, $C6);   { 品红粉，区别于 Primary }
         Result.Ok           := Rgb01($7B, $E0, $8A);
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
-        Result.TabOn        := Rgb01($26, $25, $33);
-        Result.FlashBg      := Rgb01($1E, $4A, $2E);
-        Result.ErrFlashBg   := Rgb01($4A, $1E, $1E);
+        Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Border       := Rgb01($4A, $46, $5E);
+        Result.Selection    := Rgb01($2C, $2A, $38);
+        Result.Hover        := Rgb01($3E, $3B, $4E);
+        Result.Disabled     := Rgb01($3A, $39, $47);
+        Result.Surface      := Rgb01($34, $32, $42);
+        Result.RowFocus     := Rgb01($44, $41, $55);
+        Result.Dim          := Rgb01($6E, $69, $8A);
+        Result.Popup.Background := Rgb01($0F, $0E, $15);
+        Result.Popup.Border := Result.Primary;
+        Result.Popup.Title  := Result.Text;
+        Result.Popup.Text   := Result.Text;
+        Result.Popup.ButtonNormal   := Rgb01($26, $24, $2F);
+        Result.Popup.ButtonSelected := Result.Primary;
+        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.ScrollbarThumb := Result.Primary;
       end;
     ttObsidian:
       begin
-        Result.Bg           := Rgb01($1A, $1D, $23);   { 蓝 }
-        Result.Surface      := Rgb01($34, $3A, $46);
-        Result.RowFocus     := Rgb01($3E, $45, $54);
-        Result.RowChecked   := Rgb01($2A, $30, $3A);
-        Result.RowFocusChecked := Rgb01($38, $40, $4C);
-        Result.Border       := Rgb01($3E, $47, $56);
+        Result.Primary      := Rgb01($7D, $D3, $FC);   { 蓝 accent }
+        Result.Secondary    := Rgb01($5B, $8F, $B5);
+        Result.Bg           := Rgb01($1A, $1D, $23);
         Result.Text         := Rgb01($E2, $E8, $F0);
         Result.Soft         := Rgb01($9C, $AA, $BD);
-        Result.Dim          := Rgb01($65, $72, $84);
-        Result.Focus        := Rgb01($7D, $D3, $FC);   { 蓝 accent }
-        Result.AccentDim    := Rgb01($5B, $8F, $B5);
+        Result.Accent       := Rgb01($F5, $C0, $5F);   { 琥珀，区别于 Primary }
         Result.Ok           := Rgb01($7B, $E0, $8A);
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
-        Result.TabOn        := Rgb01($24, $2A, $34);
-        Result.FlashBg      := Rgb01($1E, $4A, $2E);
-        Result.ErrFlashBg   := Rgb01($4A, $1E, $1E);
+        Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Border       := Rgb01($3E, $47, $56);
+        Result.Selection    := Rgb01($2A, $30, $3A);
+        Result.Hover        := Rgb01($38, $40, $4C);
+        Result.Disabled     := Rgb01($30, $35, $3F);
+        Result.Surface      := Rgb01($34, $3A, $46);
+        Result.RowFocus     := Rgb01($3E, $45, $54);
+        Result.Dim          := Rgb01($65, $72, $84);
+        Result.Popup.Background := Rgb01($12, $14, $1A);
+        Result.Popup.Border := Result.Primary;
+        Result.Popup.Title  := Result.Text;
+        Result.Popup.Text   := Result.Text;
+        Result.Popup.ButtonNormal   := Rgb01($23, $28, $33);
+        Result.Popup.ButtonSelected := Result.Primary;
+        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.ScrollbarThumb := Result.Primary;
       end;
     ttAtelier:
       begin
-        Result.Bg           := Rgb01($22, $1C, $16);   { 暖棕 }
-        Result.Surface      := Rgb01($44, $38, $2C);
-        Result.RowFocus     := Rgb01($51, $43, $34);
-        Result.RowChecked   := Rgb01($38, $2F, $24);
-        Result.RowFocusChecked := Rgb01($46, $3B, $2E);
-        Result.Border       := Rgb01($54, $48, $38);
+        Result.Primary      := Rgb01($E0, $B0, $78);   { 暖棕 accent }
+        Result.Secondary    := Rgb01($A8, $82, $5C);
+        Result.Bg           := Rgb01($22, $1C, $16);
         Result.Text         := Rgb01($F2, $E7, $D8);
         Result.Soft         := Rgb01($C4, $B4, $9E);
-        Result.Dim          := Rgb01($86, $76, $62);
-        Result.Focus        := Rgb01($E0, $B0, $78);   { 暖棕 accent }
-        Result.AccentDim    := Rgb01($A8, $82, $5C);
+        Result.Accent       := Rgb01($7D, $D3, $FC);   { 蓝，区别于 Primary }
         Result.Ok           := Rgb01($7B, $E0, $8A);
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
-        Result.TabOn        := Rgb01($31, $29, $20);
-        Result.FlashBg      := Rgb01($1E, $4A, $2E);
-        Result.ErrFlashBg   := Rgb01($4A, $1E, $1E);
+        Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Border       := Rgb01($54, $48, $38);
+        Result.Selection    := Rgb01($38, $2F, $24);
+        Result.Hover        := Rgb01($46, $3B, $2E);
+        Result.Disabled     := Rgb01($3A, $32, $28);
+        Result.Surface      := Rgb01($44, $38, $2C);
+        Result.RowFocus     := Rgb01($51, $43, $34);
+        Result.Dim          := Rgb01($86, $76, $62);
+        Result.Popup.Background := Rgb01($16, $12, $10);
+        Result.Popup.Border := Result.Primary;
+        Result.Popup.Title  := Result.Text;
+        Result.Popup.Text   := Result.Text;
+        Result.Popup.ButtonNormal   := Rgb01($2B, $25, $1D);
+        Result.Popup.ButtonSelected := Result.Primary;
+        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.ScrollbarThumb := Result.Primary;
+      end;
+    ttCatppuccinMocha:
+      begin
+        Result.Primary      := Rgb01($CB, $A6, $F7);   { mauve }
+        Result.Secondary    := Rgb01($89, $B4, $FA);   { blue }
+        Result.Bg           := Rgb01($1E, $1E, $2E);   { base }
+        Result.Text         := Rgb01($CD, $D6, $F4);
+        Result.Soft         := Rgb01($BA, $C2, $DE);   { subtext1 }
+        Result.Accent       := Rgb01($F5, $C2, $E7);   { pink }
+        Result.Ok           := Rgb01($A6, $E3, $A1);   { green }
+        Result.Warn         := Rgb01($F9, $E2, $AF);   { yellow }
+        Result.Err          := Rgb01($F3, $8B, $A8);   { red }
+        Result.Info         := Rgb01($89, $DC, $EB);   { sky }
+        Result.Border       := Rgb01($45, $47, $5A);   { surface1 }
+        Result.Selection    := Rgb01($31, $32, $44);   { surface0 }
+        Result.Hover        := Rgb01($45, $47, $5A);
+        Result.Disabled     := Rgb01($2C, $2D, $3D);
+        Result.Surface      := Rgb01($45, $47, $5A);   { surface1（比 base 亮 ≥0.025） }
+        Result.RowFocus     := Rgb01($58, $5B, $70);   { overlay0（≥0.045） }
+        Result.Dim          := Rgb01($6C, $70, $86);   { overlay0 }
+        Result.Popup.Background := Rgb01($18, $18, $25);
+        Result.Popup.Border := Result.Primary;
+        Result.Popup.Title  := Result.Text;
+        Result.Popup.Text   := Result.Text;
+        Result.Popup.ButtonNormal   := Rgb01($31, $32, $44);
+        Result.Popup.ButtonSelected := Result.Primary;
+        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.ScrollbarThumb := Result.Primary;
+      end;
+    ttTokyoNight:
+      begin
+        Result.Primary      := Rgb01($7A, $A2, $F7);   { blue }
+        Result.Secondary    := Rgb01($BB, $9A, $F7);   { purple }
+        Result.Bg           := Rgb01($1A, $1B, $26);
+        Result.Text         := Rgb01($C0, $CA, $F5);
+        Result.Soft         := Rgb01($A9, $B1, $D6);   { subtext1 }
+        Result.Accent       := Rgb01($73, $DA, $CA);   { teal }
+        Result.Ok           := Rgb01($9E, $CE, $6A);   { green }
+        Result.Warn         := Rgb01($E0, $AF, $68);   { yellow }
+        Result.Err          := Rgb01($F7, $76, $8E);   { red }
+        Result.Info         := Rgb01($7D, $CF, $FF);   { cyan }
+        Result.Border       := Rgb01($41, $48, $68);
+        Result.Selection    := Rgb01($29, $2E, $42);   { bg_highlight }
+        Result.Hover        := Rgb01($2F, $35, $47);
+        Result.Disabled     := Rgb01($2B, $2F, $3D);
+        Result.Surface      := Rgb01($2F, $35, $4C);   { 比 bg 亮 ≥0.025 }
+        Result.RowFocus     := Rgb01($41, $48, $70);   { 比 bg 亮 ≥0.045 }
+        Result.Dim          := Rgb01($5F, $68, $97);   { comment（提亮过 3.0 门限） }
+        Result.Popup.Background := Rgb01($13, $14, $1E);
+        Result.Popup.Border := Result.Primary;
+        Result.Popup.Title  := Result.Text;
+        Result.Popup.Text   := Result.Text;
+        Result.Popup.ButtonNormal   := Rgb01($2A, $2C, $3E);
+        Result.Popup.ButtonSelected := Result.Primary;
+        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.ScrollbarThumb := Result.Primary;
       end;
   end;
 end;
@@ -164,7 +257,7 @@ end;
 
 function ThemeStyleFocus(const T: TTuiTheme): TStyle;
 begin
-  Result := StyleFgBg(T.Bg, T.Focus);
+  Result := StyleFgBg(T.Bg, T.Primary);
 end;
 
 function RelativeLuminance(const C: TColor): Double;
