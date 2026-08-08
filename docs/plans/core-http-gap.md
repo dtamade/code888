@@ -13,8 +13,8 @@
 |------|------|
 | **Phase 1（FakeProvider）** | **不依赖** core.http 真连接；S2 可用内存流。core 缺口 **不阻塞** P1 DoD。 |
 | **Phase 2（真流式）** | 传输面 **够用**：`IHttpClient` + 响应 `Body: IReader` + 取消 + 错误种类 + H1/H2/TLS。 |
-| **关键缺口** | core 的 SSE 是 **服务端写端**（`StartSSE`），**不是** EventSource **客户端解析器**。OpenAI/Claude 的 `text/event-stream` 需在 **读 Body** 后解析。 |
-| **反哺优先级** | P0：通用 **SSE 客户端读解析**（若多消费者）；否则 provider 内解析可接受，但应评估反哺。 |
+| **关键缺口** | ~~core 的 SSE 是 **服务端写端**（`StartSSE`），**不是** EventSource **客户端解析器**~~。**已反哺关闭（2026-08-08）**：`nextpas.core.http.sse.ParseSSE`（客户端读解析，规范对齐；code888 `code888.provider.sse` 降为薄包装）。 |
+| **反哺优先级** | P0：~~通用 **SSE 客户端读解析**（若多消费者）~~ **DONE** —— `ParseSSE` 已入 core（nextPas core `8bac11718`），code888 消费；否则 provider 内解析可接受，但应评估反哺。 |
 
 ---
 

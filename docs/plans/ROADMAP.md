@@ -302,3 +302,9 @@ make test-session
   - `fix(protocol)` ToolResultToBuilder 与 PartToBuilder error 发射条件不一致 → 统一（Ok=true+Error 非空不再丢）；TryMessage/Event/StreamDelta/ToolSpec FromJSON 4 处样板收敛 `TryParseRootObject`（ADoc out 交还调用方防悬垂）；空 id 重复 tool_use_start 绕过拒绝 → 显式扫描；capabilities 死分支 if/else；Make*Part 重复 Kind；ParseToolResultFields 冗余二次判断；回归测试 ×2
   - 审查清理：config/hooks/tools 的 except 均有意注释；protocol 8 项发现修复 6 项（EmptyOwnedJsonObject 契约内保留、JsonObjOrEmpty 低价值跳过）
   - 全量门测 **507** 绿（16 目标全绿）
+- 2026-08-09：**反哺 core + Exec 真执行 DONE**：
+  - **反哺 core（nextPas core `8bac11718`）**：`nextpas.core.http.sse.ParseSSE` 客户端读解析（规范对齐：空行分帧/多行 data `\n` 拼接/每行去一前导空格/event·id·retry 字段/comment 忽略/无 event 默认 message/EOF 残余帧发射/空 data 帧丢弃）；写端→读端真实往返 + 边界测试（core `test_http_sse` 15→21 绿）；`code888.provider.sse` 降为薄包装（-70 行）；`core-http-gap.md` P0 项关闭
+  - **path 收敛**：`EncodeWorkspaceKey` 手写 22 行 percent 编码 → core `UrlEncode`（RFC 3986；旧实现多编码 `~`→%7E，真实输入 GetCwd/绝对路径不含 `~`，行为零变化；`_default` 兜底保留）
+  - **M11 cli/tools Exec 桩 → 真执行**：命令提取 command/cmd、命令链 fail-closed 防御（工具层兜底）、首 token 主名校验 + `TryLookPath`、分词（空白 + 单/双引号组，**绝不经 sh**）、`RunIn`（cwd=LogicalRoot、64 MiB 上限 core 兜底）、超时/非零退出 → error result（stderr 优先）、S9 流式整块回投；白名单仍为配置语境（`DefaultPermissionContext` 空 = 全拒，安全默认）；门测 6 个 exec 场景（链拒绝/缺命令/找不到/未闭合引号/成功/退出码）→ tools **38** 绿
+  - 调试记：FPC 局部 record 不自动清零（无 `{$INITLOCAL}`）——测试 `Ctx.OnStream` 垃圾指针误过 `Assigned` 调回调 AV；runtime 本就全字段初始化，测试统一 `Default(TToolContext)`
+  - 全量门测 **513** 绿（16 目标全绿）
