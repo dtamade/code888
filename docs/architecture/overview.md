@@ -77,8 +77,30 @@ flowchart LR
 4. 通用缺口 **反哺 core**  
 5. 对照仓（codex/opencode/grok-build）**不是**依赖；**是**关键设计必对照对象  
 
+## 4. 模块一览（2026-08 基线）
 
-## 4. 相关
+状态：**DONE** · **NEXT** · QUEUED · 增量（详见 [`ROADMAP.md`](../plans/ROADMAP.md) §1.3）；门测数见 [`testing.md`](../testing.md)。
+
+| 模块 | 平面 | 状态 | 门测 |
+|------|------|------|-----:|
+| protocol | Protocol | **DONE** | 50 |
+| session | 中间 | **DONE** | 36 |
+| provider | 中间 | **DONE（D28）** | 60 |
+| workspace/permission | 中间 | **DONE** | 60 |
+| workspace/git | 中间 | Status DONE / Diff·Log 占位 | 19 |
+| workspace（父编排层） | 中间 | **DONE** | 50 |
+| workspace/worktree | 中间 | **DONE（S1–S38）** | 49 |
+| tools | 中间 | **DONE（S1–S10）** | 38 |
+| runtime | Runtime | 增量（S11–S16） | — |
+| config | 中间 | **DONE（S1–S4）** | 17 |
+| hooks | 中间 | 增量（S1–S3） | 19 |
+| cli | Surface | 增量 | — |
+| server | Surface | **DONE（S1–S14）** | 52* |
+| tui | Surface | 增量（S1 主题） | 6 |
+
+\* server = rpc 9 + transport 7 + agent 29 + daemon 7。合计 **511 项全绿**。
+
+## 5. 相关
 
 | 文档 | 用途 |
 |------|------|
@@ -86,3 +108,5 @@ flowchart LR
 | [module-registry.md](../module-registry.md) | 依赖表（含 core） |
 | [nextpas-core-bridge.md](../nextpas-core-bridge.md) | 底座细则 |
 | [plans/vendor-protocols.md](../plans/vendor-protocols.md) | 协议适配器登记 |
+| [testing.md](../testing.md) | 测试体系与清单 |
+| [handover.md](../handover.md) | 交接单（下一会话起点） |
