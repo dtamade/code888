@@ -107,10 +107,13 @@ end;
 { decode 失败时尽力取 id（非法 JSON 无 id → null） }
 function ExtractIdForError(const AJson: string): string;
 var
+  Doc: IJsonDocument;
   Root, IdV: TJsonValue;
 begin
   Result := '';
-  Root := JsonParse(AJson).Root;
+  { 持有 Doc 到函数结束——TJsonValue 是借视图，临时接口会悬垂（FDoc 已释放） }
+  Doc := JsonParse(AJson);
+  Root := Doc.Root;
   if not Root.IsObject then
     Exit;
   IdV := Root.ObjectGet('id');

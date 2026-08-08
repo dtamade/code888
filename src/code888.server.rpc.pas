@@ -135,11 +135,14 @@ end;
 { 校验原始 JSON 片段有效性（空 = 省略） }
 function RawJsonValid(const ARaw: string): Boolean;
 var
+  Doc: IJsonDocument;
   V: TJsonValue;
 begin
   if ARaw = '' then
     Exit(False);
-  V := JsonParse(ARaw).Root;
+  { 持有 Doc 到函数结束——TJsonValue 是借视图，临时接口悬垂 }
+  Doc := JsonParse(ARaw);
+  V := Doc.Root;
   Result := V.IsValid;
 end;
 
