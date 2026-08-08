@@ -14,6 +14,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
+  nextpas.core.text,
   nextpas.core.text.conv,
   nextpas.core.text.view,
   code888.protocol,
@@ -115,7 +116,8 @@ type
     Index: Integer;
     Id: string;
     Name: string;
-    Args: string;
+    { P8: 碎片用 Builder 累积，避免逐 chunk 字符串拼接 O(n²) }
+    ArgsB: IStringBuilder;
     Started: Boolean;
     Ended: Boolean;
   end;
@@ -611,7 +613,7 @@ begin
   Buckets[N].Index := AIndex;
   Buckets[N].Id := '';
   Buckets[N].Name := '';
-  Buckets[N].Args := '';
+  Buckets[N].ArgsB := MakeStringBuilder(256);
   Buckets[N].Started := False;
   Buckets[N].Ended := False;
   Result := N;
@@ -632,7 +634,7 @@ begin
       D.ToolId := Buckets[I].Id;
       D.ToolName := Buckets[I].Name;
       D.ToolIndex := Buckets[I].Index;
-      D.ToolInput := TOwnedJson(Buckets[I].Args);
+      D.ToolInput := TOwnedJson(Buckets[I].ArgsB.ToString);
       SetLength(Acc, N + 1);
       Acc[N] := D;
       Inc(N);
@@ -755,7 +757,7 @@ begin
               Buckets[Bi].Name := TName;
             TArgs := ViewToStr(Fn.ObjectGet('arguments').AsStr);
             if TArgs <> '' then
-              Buckets[Bi].Args := Buckets[Bi].Args + TArgs;
+              Buckets[Bi].ArgsB.AppendStr(TArgs);
           end;
           if not Buckets[Bi].Started then
           begin

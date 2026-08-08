@@ -14,6 +14,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
+  nextpas.core.text,
   nextpas.core.text.conv,
   nextpas.core.text.view,
   code888.protocol,
@@ -549,7 +550,9 @@ var
   I, N: Integer;
   Doc: IJsonDocument;
   Root, Delta, Usage, Block, Msg: TJsonValue;
-  Typ, DTyp, Frag, Stop, CurToolId, CurToolName, CurToolArgs: string;
+  Typ, DTyp, Frag, Stop, CurToolId, CurToolName: string;
+  { P8: 碎片用 Builder 累积，避免逐 chunk 字符串拼接 O(n²) }
+  CurToolArgsB: IStringBuilder;
   D: TStreamDelta;
   PendingStop: TFinishReason;
   PendingUsage, ChunkUsage: TTokenUsage;
@@ -565,7 +568,7 @@ begin
   PendingUsage := EmptyUsage;
   CurToolId := '';
   CurToolName := '';
-  CurToolArgs := '';
+  CurToolArgsB := MakeStringBuilder(256);
   Payloads := ParseSSEDataPayloads(Body);
   for I := 0 to High(Payloads) do
   begin
@@ -601,7 +604,7 @@ begin
       begin
         CurToolId := ViewToStr(Block.ObjectGet('id').AsStr);
         CurToolName := ViewToStr(Block.ObjectGet('name').AsStr);
-        CurToolArgs := '';
+        CurToolArgsB.Clear;
         D := EmptyStreamDelta;
         D.Kind := sdkToolUseStart;
         D.ToolId := CurToolId;
@@ -646,7 +649,7 @@ begin
         Frag := ViewToStr(Delta.ObjectGet('partial_json').AsStr);
         if Frag <> '' then
         begin
-          CurToolArgs := CurToolArgs + Frag; { 累积；end 写入 ToolInput 供 Fold }
+          CurToolArgsB.AppendStr(Frag); { 累积；end 写入 ToolInput 供 Fold }
           D := EmptyStreamDelta;
           D.Kind := sdkToolUseDelta;
           D.ToolId := CurToolId;
@@ -667,8 +670,8 @@ begin
         D.ToolId := CurToolId;
         D.ToolName := CurToolName;
         { FoldStreamDeltas 只信 ToolInput，不信 ToolArgsFrag }
-        if CurToolArgs <> '' then
-          D.ToolInput := TOwnedJson(CurToolArgs)
+        if CurToolArgsB.Len > 0 then
+          D.ToolInput := TOwnedJson(CurToolArgsB.ToString)
         else
           D.ToolInput := TOwnedJson('{}');
         SetLength(Acc, N + 1);
@@ -676,7 +679,7 @@ begin
         Inc(N);
         CurToolId := '';
         CurToolName := '';
-        CurToolArgs := '';
+        CurToolArgsB.Clear;
       end;
     end
     else if Typ = 'message_delta' then
