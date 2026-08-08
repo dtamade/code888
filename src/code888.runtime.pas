@@ -778,10 +778,11 @@ var
   Doc: IJsonDocument;
   InputVal: TJsonValue;
   FoundSpec: Boolean;
+  { P8: 可见工具计数（两遍法过滤用） }
+  VisibleTools: Integer;
   { S5: 并行执行 }
   CanParallel: Boolean;
   ExecTasks: array of TToolExecTask;
-  ExecIndices: array of Integer;
   Pool: IThreadPool;
   TaskIdx: Integer;
   { S10: 审批流程 }
@@ -812,13 +813,21 @@ begin
   SetState(asInferring);
 
   Msgs := BuildMessages;
-  { S6: 过滤 teHidden 工具——不对 LLM 暴露隐藏工具 }
+  { S6: 过滤 teHidden 工具——不对 LLM 暴露隐藏工具。
+    P8: 两遍法——先数可见数一次分配，避免逐条 SetLength 扩容 }
   SetLength(Tools, 0);
+  { P8: 计数前必须清零——FPC 局部变量不初始化，垃圾值会导致 SetLength 异常 }
+  VisibleTools := 0;
+  for I := 0 to High(FTools) do
+    if FTools[I].Exposure <> teHidden then
+      Inc(VisibleTools);
+  SetLength(Tools, VisibleTools);
+  VisibleTools := 0;
   for I := 0 to High(FTools) do
     if FTools[I].Exposure <> teHidden then
     begin
-      SetLength(Tools, Length(Tools) + 1);
-      Tools[High(Tools)] := FTools[I];
+      Tools[VisibleTools] := FTools[I];
+      Inc(VisibleTools);
     end;
 
   { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
@@ -880,8 +889,9 @@ begin
     end;
 
     SetLength(Parts, Length(ToolCalls));
-    SetLength(ExecTasks, 0);
-    SetLength(ExecIndices, 0);
+    { P8: 预分配上限（=tool_calls 数），避免逐条扩容 }
+    SetLength(ExecTasks, Length(ToolCalls));
+    TaskIdx := 0;
 
     for I := 0 to High(ToolCalls) do
     begin
@@ -969,9 +979,7 @@ begin
 
       if CanParallel then
       begin
-        { S5: 收集到并行 task 列表 }
-        SetLength(ExecTasks, Length(ExecTasks) + 1);
-        TaskIdx := High(ExecTasks);
+        { S5: 收集到并行 task 列表（P8 预分配 + TaskIdx 顺序写入） }
         ExecTasks[TaskIdx].Invoke := Invoke;
         ExecTasks[TaskIdx].Ctx := FToolCtx;
         ExecTasks[TaskIdx].InputJson := string(ToolCalls[I].Input);
@@ -979,8 +987,7 @@ begin
         ExecTasks[TaskIdx].Ok := False;
         ExecTasks[TaskIdx].CallIndex := I;
         ExecTasks[TaskIdx].CallId := ToolCalls[I].Id;
-        SetLength(ExecIndices, Length(ExecIndices) + 1);
-        ExecIndices[High(ExecIndices)] := TaskIdx;
+        Inc(TaskIdx);
       end
       else
       begin
@@ -1016,11 +1023,11 @@ begin
     end;
 
     { S5: 并行执行收集的 tasks }
-    if CanParallel and (Length(ExecTasks) > 0) then
+    if CanParallel and (TaskIdx > 0) then
     begin
-      Pool := ThreadPool(Length(ExecTasks));
+      Pool := ThreadPool(TaskIdx);
       try
-        for I := 0 to High(ExecTasks) do
+        for I := 0 to TaskIdx - 1 do
           Pool.SubmitDirect(@ExecTasks[I], @ToolExecTaskProc);
         Pool.WaitAll;
       finally
@@ -1028,7 +1035,7 @@ begin
       end;
 
       { 收集并行结果 }
-      for I := 0 to High(ExecTasks) do
+      for I := 0 to TaskIdx - 1 do
       begin
         ToolRes := ExecTasks[I].Result;
         if ExecTasks[I].Ok then
