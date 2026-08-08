@@ -646,7 +646,6 @@ var
   LogPath, Line, Dir, LockPath: string;
   Bldr: IJsonBuilder;
   LockFile: IFile;
-  Existing: string;
 begin
   LogPath := PathJoin([FRepoRoot, '.code888', 'worktrees.log']);
   Bldr := JsonBuilder;
@@ -658,8 +657,9 @@ begin
   Bldr.Key('detail'); Bldr.Str(ADetail);
   Bldr.EndObject;
   Line := Bldr.ToString + #10;
-  { S25 原子化：用独立 log lock 序列化 append，WriteAtomic 写回
-    对照 grok structured logging（非关键路径但避免丢行）
+  { S25 原子化：用独立 log lock 序列化 append
+    真 append（core FsAppendFileText：Open+Append+Close 单次落盘），
+    不再整文件 ReadFileText+WriteAtomic 读改写（随日志增长 O(n²)）
     lock 文件名 ≠ worktree 主 lock，不阻塞主操作 }
   try
     Dir := PathJoin([FRepoRoot, '.code888']);
@@ -672,16 +672,7 @@ begin
     if LockFile = nil then
       Exit;  { 获取 log lock 失败 → 丢弃本日志行（非关键路径） }
     try
-      Existing := '';
-      if Exists(LogPath) then
-      begin
-        try
-          Existing := ReadFileText(LogPath);
-        except
-          Existing := '';
-        end;
-      end;
-      WriteAtomic(LogPath, StringToUTF8Bytes(Existing + Line), PermDefault);
+      AppendFileText(LogPath, Line);
     finally
       LockFile := nil;
     end;

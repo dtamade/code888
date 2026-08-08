@@ -37,7 +37,8 @@ uses
   nextpas.core.time.cpu,
   code888.workspace,
   code888.workspace.permission,
-  code888.workspace.worktree.store;
+  code888.workspace.worktree.store,
+  code888.workspace.worktree.util;
 
 type
   { S30 接口面扩展 II：lifecycle 扩展接口（cancel/subagent/adopt/snapshot）
@@ -246,72 +247,6 @@ uses
   nextpas.core.process,
   nextpas.core.text,
   nextpas.core.text.conv;
-
-{ ── helpers ─────────────────────────────────────────────────────────────── }
-
-{ S14 liveness guard：检查是否有进程 CWD 在 worktree 路径下（Linux /proc 扫描）
-  对照 grok live_process_cwds + is_guarded
-  fail-closed：扫描失败返回 True（保守，视为在用，不误删） }
-function IsWorktreeInUse(const AWtPath: string): Boolean;
-var
-  Procs: TDirEntryArray;
-  I: Integer;
-  CwdLink, PidStr: string;
-begin
-  Result := False;
-  {$IFDEF LINUX}
-  { 扫描 /proc/<pid>/cwd 符号链接 }
-  Procs := ReadDir('/proc');
-  for I := 0 to High(Procs) do
-  begin
-    if not Procs[I].IsDir then
-      Continue;
-    PidStr := Procs[I].Name;
-    { PID 目录名全数字 }
-    if Length(PidStr) = 0 then
-      Continue;
-    if not (PidStr[1] in ['0'..'9']) then
-      Continue;
-    CwdLink := '/proc/' + PidStr + '/cwd';
-    try
-      CwdLink := Readlink(CwdLink);
-    except
-      { 权限不足或进程已退出 → 跳过 }
-      Continue;
-    end;
-    if (Length(CwdLink) > 0) and (Pos(AWtPath, CwdLink) = 1) then
-      Exit(True);
-  end;
-  {$ELSE}
-  { S33 非 Linux 平台：fail-closed 保守视为在用（不误删）
-    macOS 可扩展 libproc：proc_listallpids + proc_pidpath（占位未来实现）
-    其他 Unix（BSD）可走 sysctl KERN_PROC_PID_PATH }
-  LogEvent('DEBUG', 'liveness.guard.non_linux_fallback',
-    'platform not linux; assuming worktree in use (fail-closed)', '');
-  Exit(True);
-  {$ENDIF}
-end;
-
-{ 生成 8 位随机十六进制后缀（grok auto_label 思路）
-  不依赖 crypto，用 GetTickCount64 + 进程 PID 混合 }
-function RandomHex8: string;
-const
-  HexChars: array[0..15] of Char = '0123456789abcdef';
-var
-  Seed: UInt64;
-  I: Integer;
-begin
-  Seed := GetTickCount64;
-  { 混入第二次采样增加熵 }
-  Seed := Seed xor (GetTickCount64 shl 7);
-  SetLength(Result, 8);
-  for I := 1 to 8 do
-  begin
-    Result[I] := HexChars[Seed and $F];
-    Seed := Seed xor (Seed shr 5);
-    Seed := Seed * UInt64(1103515245) + UInt64(12345);
-  end;
-end;
 
 { ── TWorktreeLifecycle ─────────────────────────────────────────────────── }
 
@@ -1617,6 +1552,8 @@ function TWorktreeLifecycle.CollectGarbage(AMaxAgeMs: UInt64;
 var
   All, Expired: TWorktreeEntryArray;
   Failed: TWorktreeOpFailed;
+  Cwds: TStringArray;
+  ScanOk: Boolean;
   I, K: Integer;
   LockFile: IFile;
   Now64: UInt64;
@@ -1655,7 +1592,9 @@ begin
       end;
     end;
     { 2. liveness guard：跳过创建进程仍存活的条目（对照 grok is_guarded）
-      fail-closed：探活失败视为 guarded（保守，不误删） }
+      fail-closed：探活失败视为 guarded（保守，不误删）。
+      每批只扫一次 /proc（ScanProcCwds），批内 cwd 快照复用。 }
+    ScanOk := ScanProcCwds(Cwds);
     I := 0;
     while I <= High(Expired) do
     begin
@@ -1667,8 +1606,11 @@ begin
       end;
       if not Guarded then
       begin
-        { pre-remove re-check：删除前再次确认（防 race） }
-        if IsWorktreeInUse(Expired[I].Path) then
+        { pre-remove re-check：删除前确认（防 race，复用批内快照） }
+        if ScanOk and IsWorktreePathInCwds(Cwds, Expired[I].Path) then
+          Guarded := True;
+        { 扫描失败 → fail-closed 视为在用，不误删 }
+        if not ScanOk then
           Guarded := True;
       end;
       if Guarded then
@@ -1712,6 +1654,8 @@ var
   Now64: UInt64;
   EffectiveAge: UInt64;
   NeverExpire, Skip, Guarded: Boolean;
+  Cwds: TStringArray;
+  ScanOk: Boolean;
 begin
   Result := False;
   SetLength(ACollected, 0);
@@ -1754,7 +1698,9 @@ begin
         Expired[High(Expired)] := All[I];
       end;
     end;
-    { 4. liveness guard（复用 S14 逻辑） }
+    { 4. liveness guard（复用 S14 语义；每批只扫一次 /proc）
+      fail-closed：扫描失败视为全部在用，不误删 }
+    ScanOk := ScanProcCwds(Cwds);
     I := 0;
     while I <= High(Expired) do
     begin
@@ -1763,8 +1709,12 @@ begin
         if IsProcessAlive(Expired[I].CreatorPid) then
           Guarded := True;
       if not Guarded then
-        if IsWorktreeInUse(Expired[I].Path) then
+      begin
+        if ScanOk and IsWorktreePathInCwds(Cwds, Expired[I].Path) then
           Guarded := True;
+        if not ScanOk then
+          Guarded := True;
+      end;
       if Guarded then
       begin
         if I < High(Expired) then

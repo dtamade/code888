@@ -1,0 +1,117 @@
+unit code888.workspace.worktree.util;
+
+{**
+ * workspace/worktree/util — 无状态工具函数（P7 从 worktree.pas god-unit 拆出）
+ *
+ * 仅存放与 lifecycle/store 状态无关的纯函数：
+ *   - RandomHex8        碰撞后缀（grok auto_label 思路）
+ *   - ScanProcCwds      一次性扫描 /proc 收集全部进程 cwd（GC 每批扫一次）
+ *   - IsWorktreePathInCwds  批量前缀检查（语义与旧 IsWorktreeInUse 一致）
+ *
+ * 三仓对照：opencode live_process_cwds / grok is_guarded。
+ * 禁止 uses FPC SysUtils。
+ *}
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.time.cpu;
+
+{ 生成 8 位随机十六进制后缀（grok auto_label 思路）
+  不依赖 crypto，用 GetTickCount64 + 进程 PID 混合 }
+function RandomHex8: string;
+
+{ S14 liveness：扫描一次 /proc，收集所有进程 cwd 绝对路径。
+  @return True = 扫描成功（ACwds 为全部 cwd；可能为空数组）；
+          False = 平台不支持或扫描失败 → 调用方应 fail-closed（视为在用）。 }
+function ScanProcCwds(out ACwds: TStringArray): Boolean;
+
+{ 批量前缀检查：AWtPath 等于或位于任一进程 cwd 下（Pos(AWtPath, Cwd)=1）。
+  与旧单路径 IsWorktreeInUse 的匹配语义一致；供 GC 在批内复用一次扫描结果。 }
+function IsWorktreePathInCwds(const ACwds: TStringArray;
+  const AWtPath: string): Boolean;
+
+implementation
+
+function RandomHex8: string;
+const
+  HexChars: array[0..15] of Char = '0123456789abcdef';
+var
+  Seed: UInt64;
+  I: Integer;
+begin
+  Seed := GetTickCount64;
+  { 混入第二次采样增加熵 }
+  Seed := Seed xor (GetTickCount64 shl 7);
+  SetLength(Result, 8);
+  for I := 1 to 8 do
+  begin
+    Result[I] := HexChars[Seed and $F];
+    Seed := Seed xor (Seed shr 5);
+    Seed := Seed * UInt64(1103515245) + UInt64(12345);
+  end;
+end;
+
+function ScanProcCwds(out ACwds: TStringArray): Boolean;
+var
+  Procs: TDirEntryArray;
+  I, N: Integer;
+  CwdLink, PidStr: string;
+begin
+  SetLength(ACwds, 0);
+  {$IFDEF LINUX}
+  try
+    { 扫描 /proc/<pid>/cwd 符号链接 }
+    Procs := ReadDir('/proc');
+    N := 0;
+    for I := 0 to High(Procs) do
+    begin
+      if not Procs[I].IsDir then
+        Continue;
+      PidStr := Procs[I].Name;
+      { PID 目录名全数字 }
+      if Length(PidStr) = 0 then
+        Continue;
+      if not (PidStr[1] in ['0'..'9']) then
+        Continue;
+      try
+        CwdLink := Readlink('/proc/' + PidStr + '/cwd');
+      except
+        { 权限不足或进程已退出 → 跳过 }
+        Continue;
+      end;
+      if Length(CwdLink) > 0 then
+      begin
+        SetLength(ACwds, N + 1);
+        ACwds[N] := CwdLink;
+        Inc(N);
+      end;
+    end;
+    Result := True;
+  except
+    { 扫描失败 → fail-closed（调用方视为全部在用，不误删） }
+    Result := False;
+  end;
+  {$ELSE}
+  { S33 非 Linux 平台：无 /proc。返回 False → 调用方 fail-closed 保守视为在用
+    （macOS 可扩展 libproc proc_listallpids + proc_pidpath；其他 Unix 走
+     sysctl KERN_PROC_PID_PATH——未来实现占位） }
+  Result := False;
+  {$ENDIF}
+end;
+
+function IsWorktreePathInCwds(const ACwds: TStringArray;
+  const AWtPath: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(ACwds) do
+    if (Length(ACwds[I]) > 0) and (Pos(AWtPath, ACwds[I]) = 1) then
+      Exit(True);
+  Result := False;
+end;
+
+end.
