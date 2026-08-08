@@ -70,10 +70,10 @@
 ## 5. 里程碑顺序（M13 切片）
 
 1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1
-2. **S3 TermSink ANSI 解析反哺 core**（对照 grok `render_terminal_lines`）
+2. **S3 TermSink ANSI 解析反哺 core** ✅ DONE：`nextpas.core.tui.ansi.parse`（CR 覆盖/erase/cursor 移动/SGR 全参数/宽字形 skip 尾列；30 测试绿，core `7a37ca23c`）
 3. **S4 虚拟 scrollback 视图模型**（block 投影 + `IVirtualList`）
 4. **S5 流式增量渲染**（stable prefix + 末块；对齐 codex）
-5. **S6 基准验收**：§4 指标落 `nextpas.core.bench`，超 grok-build 后关闸
+5. **S6 基准验收**：§4 指标落 `nextpas.core.bench`（含 ANSI 解析吞吐），超 grok-build 后关闸
 
 ## 6. 边界（不变量）
 
