@@ -86,11 +86,12 @@ procedure RenderSnapshot(const snapshot: SessionSnapshot);
 ## 5. 性能与反哺（D27 核心）
 
 1. **唯一 UI 工具包**：正式路径 `uses nextpas.core.tui`（及文档化的子 unit）。  
-2. **发现通用缺口**（虚拟列表、syntax highlight、editor buffer、增量重绘、IME…）：  
+2. **硬性能目标**：渲染性能**必须超过 grok-build**（对照与方法、验收基准见 [PERFORMANCE.md](./PERFORMANCE.md)）——行级脏 diff、视口化 scrollback、流式增量渲染、帧预算降级四机制。  
+3. **发现通用缺口**（虚拟列表、syntax highlight、editor buffer、增量重绘、IME…）：  
    - 先在 **nextPas/core** 设计/实现（读 core AGENTS + design-conventions）  
    - code888.tui **只保留 agent 语义粘合**（Snapshot → 视图模型、slash → TuiCommand）  
-3. **禁止**在 code888 内复制一套通用 TUI/编辑器内核「以后再反哺」。  
-4. 大代码块：优先 core 侧可测的渲染路径；门测可用假 Snapshot 压测行数（实现期）。
+4. **禁止**在 code888 内复制一套通用 TUI/编辑器内核「以后再反哺」。  
+5. 大代码块：优先 core 侧可测的渲染路径；门测可用假 Snapshot 压测行数（实现期）。
 
 ## 6. 不变量
 

@@ -3,7 +3,8 @@
 > **状态**：M13 增量 · 门测 `make test-tui` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/tui — TUI 界面导航（Phase 0 / Phase 6 目标面）  
 > 决策 **D10 / D21 / D27**；契约 [CONTRACT.md](CONTRACT.md)；呈现只认 **`nextpas.core.tui`**。  
-> 可选 UX 附录：[DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md)（非依赖、非开工门槛）。
+> 可选 UX 附录：[DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md)（非依赖、非开工门槛）。  
+> **性能硬目标（超 grok-build）**：[PERFORMANCE.md](./PERFORMANCE.md)（对照 + 验收基准）。
 ## 1. 模块职责
 
 tui 提供**终端用户界面**，位于五平面第 1 层（Surfaces）。**D27 双路径**：
