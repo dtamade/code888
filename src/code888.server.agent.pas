@@ -387,8 +387,18 @@ begin
        (AMsg.Method = 'textDocument/didChange') or
        (AMsg.Method = 'textDocument/didClose') then
     begin
-      TmpDoc := JsonParse(AMsg.Params);
-      P := TmpDoc.Root;
+      { P8d: 复用解码期已解析文档（根为整条消息，params 是其子对象），
+        免二次解析；手工构造消息（ParamsDoc=nil）解析 params 文本本身 }
+      if AMsg.ParamsDoc <> nil then
+      begin
+        TmpDoc := AMsg.ParamsDoc;
+        P := TmpDoc.Root.ObjectGet('params');
+      end
+      else
+      begin
+        TmpDoc := JsonParse(AMsg.Params);
+        P := TmpDoc.Root;
+      end;
       IdV := P.ObjectGet('textDocument');
       if IdV.IsValid then
       begin
@@ -439,8 +449,18 @@ begin
     Exit;
   end;
 
-  TmpDoc := JsonParse(AMsg.Params);
-  P := TmpDoc.Root;
+  { P8d: 复用解码期已解析文档（根为整条消息，params 是其子对象），
+    免二次解析；手工构造消息（ParamsDoc=nil）解析 params 文本本身 }
+  if AMsg.ParamsDoc <> nil then
+  begin
+    TmpDoc := AMsg.ParamsDoc;
+    P := TmpDoc.Root.ObjectGet('params');
+  end
+  else
+  begin
+    TmpDoc := JsonParse(AMsg.Params);
+    P := TmpDoc.Root;
+  end;
 
   if AMsg.Method = 'code888/documents' then
   begin

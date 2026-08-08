@@ -1153,6 +1153,8 @@ begin
     TJob.Msg := DR.Msg;
     TJob.Msg.Method := 'code888/turn/run';
     TJob.Msg.Params := '{"sessionId":"nbc-1","text":"long-turn"}';
+    { P8d: 手工改写 Method/Params 后，缓存文档已失效，须清空走兜底解析 }
+    TJob.Msg.ParamsDoc := nil;
     TJob.Done := False;
     Pool.SubmitDirect(@TJob, @ServeTurnJob);
     { 等 turn 进入 provider（阻塞点） }

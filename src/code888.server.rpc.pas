@@ -34,6 +34,10 @@ type
   TJsonRpcMessage = record
     Kind: TJsonRpcMsgKind;
     HasId: Boolean;
+    { P8d: Decode 产物若带 params，则持解析后的文档，handler/Encode 直接复用，
+      消除「decode 解析 → stringify → 再解析」的双解析。字符串字段保留供
+      测试断言/EO 原始回传；Doc 保证其合法性。 }
+    ParamsDoc: IJsonDocument;
     IdIsInt: Boolean;
     IdStr: string;
     IdInt: Int64;
@@ -160,7 +164,10 @@ begin
         end;
         B.Key('method');
         B.Str(AMsg.Method);
-        if RawJsonValid(AMsg.Params) then
+        { P8d: 解码路径已带文档——直接用 Root 判定（零重建）；
+          手工构造（ParamsDoc=nil）走 RawJsonValid 兜底 }
+        if (AMsg.ParamsDoc <> nil)
+          or RawJsonValid(AMsg.Params) then
         begin
           B.Key('params');
           B.RawJson(AMsg.Params);
@@ -223,10 +230,15 @@ end;
 
 function DecodeJsonRpcMessage(const AJson: string): TJsonRpcDecodeResult;
 var
+  Doc: IJsonDocument;
   Root, V, IdV, ErrV, CodeV, MsgV, DataV, MethodV: TJsonValue;
 begin
   Result := Default(TJsonRpcDecodeResult);
-  Root := JsonParse(AJson).Root;
+  { P8d: 持有解析文档到函数结束——TJsonValue 是借视图，直接
+    JsonParse(AJson).Root 会让临时接口在语句结束即释放（悬垂）。
+    解析产物（ParamsDoc）随消息传出，handler/Encode 复用，免二次解析。 }
+  Doc := JsonParse(AJson);
+  Root := Doc.Root;
   if not Root.IsObject then
     Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'root must be an object', Result));
 
@@ -290,7 +302,11 @@ begin
       Result.Msg.Kind := rkNotification;
     V := Root.ObjectGet('params');
     if V.IsValid then
+    begin
       Result.Msg.Params := JsonStringify(V);
+      { P8d: 解析文档随消息传出，handler/Encode 复用，免二次解析 }
+      Result.Msg.ParamsDoc := Doc;
+    end;
     Result.Ok := True;
     Exit;
   end;
