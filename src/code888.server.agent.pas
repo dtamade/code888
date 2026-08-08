@@ -124,6 +124,26 @@ function TruncateInjectText(const AText: string): string;
 
 implementation
 
+{ P6: 响应三连样板——构造 result + 回填 id（含 int id）+ 置 AHasResponse。
+  agent 各方法此前 12 处重复 `MakeJsonRpcX + CopyJsonRpcId + AHasResponse:=True`，
+  收敛为单一入口（行为不变，仅为消除样板）。 }
+procedure RespondResult(const AMsg: TJsonRpcMessage; const AResult: string;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean);
+begin
+  AResponse := MakeJsonRpcResult(AMsg.IdStr, AResult);
+  CopyJsonRpcId(AMsg, AResponse);
+  AHasResponse := True;
+end;
+
+procedure RespondError(const AMsg: TJsonRpcMessage; const ACode: Integer;
+  const AMessage: string;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean);
+begin
+  AResponse := MakeJsonRpcError(AMsg.IdStr, ACode, AMessage, '');
+  CopyJsonRpcId(AMsg, AResponse);
+  AHasResponse := True;
+end;
+
 function TAgentServer.FindDoc(const AUri: string): Integer;
 var
   I: Integer;
@@ -172,14 +192,11 @@ end;
 
 { M12 S10: 单文件截断——超限保留头部 + 截断标记（对齐 tools 格式） }
 function TruncateInjectText(const AText: string): string;
-var
-  Omitted: Integer;
 begin
   if Length(AText) <= MAX_INJECT_BYTES_PER_FILE then
     Exit(AText);
-  Omitted := Length(AText) - MAX_INJECT_BYTES_PER_FILE;
   Result := Copy(AText, 1, MAX_INJECT_BYTES_PER_FILE) +
-    '...[truncated: ' + IntToStr(Omitted) + ' more bytes]';
+    TruncationMarker(Length(AText) - MAX_INJECT_BYTES_PER_FILE);
 end;
 
 
@@ -410,17 +427,14 @@ begin
 
   if AMsg.Method = 'initialize' then
   begin
-    AResponse := MakeJsonRpcResult(AMsg.IdStr,
-      '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2}}}');
-    CopyJsonRpcId(AMsg, AResponse);
-    AHasResponse := True;
+    RespondResult(AMsg,
+      '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2}}}',
+      AResponse, AHasResponse);
     Exit;
   end;
   if AMsg.Method = 'shutdown' then
   begin
-    AResponse := MakeJsonRpcResult(AMsg.IdStr, 'null');
-    CopyJsonRpcId(AMsg, AResponse);
-    AHasResponse := True;
+    RespondResult(AMsg, 'null', AResponse, AHasResponse);
     AStop := True;
     Exit;
   end;
@@ -445,9 +459,7 @@ begin
     end;
     B.EndArray;
     B.EndObject;
-    AResponse := MakeJsonRpcResult(AMsg.IdStr, B.ToString);
-    CopyJsonRpcId(AMsg, AResponse);
-    AHasResponse := True;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
     GAgentNotifier := PrevNotifier;
     Exit;
   end;
@@ -478,9 +490,7 @@ begin
     B.Key('id');
     B.Str(SessId);
     B.EndObject;
-    AResponse := MakeJsonRpcResult(AMsg.IdStr, B.ToString);
-    CopyJsonRpcId(AMsg, AResponse);
-    AHasResponse := True;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
     Exit;
   end;
 
@@ -493,19 +503,15 @@ begin
       SessId := IdV.AsStr.ToString;
     if SessId = '' then
     begin
-      AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
-        'sessionId is required', '');
-      CopyJsonRpcId(AMsg, AResponse);
-      AHasResponse := True;
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+        'sessionId is required', AResponse, AHasResponse);
       Exit;
     end;
     Ent := Find(SessId);
     if Ent < 0 then
     begin
-      AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
-        'unknown session: ' + SessId, '');
-      CopyJsonRpcId(AMsg, AResponse);
-      AHasResponse := True;
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+        'unknown session: ' + SessId, AResponse, AHasResponse);
       Exit;
     end;
 
@@ -518,9 +524,7 @@ begin
         FEntries[Ent].Rt.RequestCancel
       else
         FEntries[Ent].Rt.Cancel;
-      AResponse := MakeJsonRpcResult(AMsg.IdStr, 'null');
-      CopyJsonRpcId(AMsg, AResponse);
-      AHasResponse := True;
+      RespondResult(AMsg, 'null', AResponse, AHasResponse);
       GAgentNotifier := PrevNotifier;
       Exit;
     end;
@@ -615,10 +619,8 @@ begin
         except
           on E: ERuntimeError do
           begin
-            AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INTERNAL_ERROR,
-              'turn failed: ' + E.Message, '');
-            CopyJsonRpcId(AMsg, AResponse);
-            AHasResponse := True;
+            RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
+              'turn failed: ' + E.Message, AResponse, AHasResponse);
             Exit;
           end;
         end;
@@ -642,9 +644,7 @@ begin
       B.Key('injected');
       B.Int(Injected);
       B.EndObject;
-      AResponse := MakeJsonRpcResult(AMsg.IdStr, B.ToString);
-      CopyJsonRpcId(AMsg, AResponse);
-      AHasResponse := True;
+      RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
       Exit;
     end;
 
@@ -670,9 +670,7 @@ begin
     B.Key('state');
     B.Str(Snapshot.State);
     B.EndObject;
-    AResponse := MakeJsonRpcResult(AMsg.IdStr, B.ToString);
-    CopyJsonRpcId(AMsg, AResponse);
-    AHasResponse := True;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
     GAgentNotifier := PrevNotifier;
     Exit;
   end;

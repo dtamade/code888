@@ -148,6 +148,10 @@ function RegisterPhase3Tools: Boolean;
   trbError 不截断。截断时追加 marker 说明省略量。 }
 procedure TruncateToolResult(var AResult: TToolResult);
 
+{ P6: 截断标记单点——'...[truncated: N more bytes]'。
+  tools 字节截断与 agent 注入截断共用，计数/格式只此一份。 }
+function TruncationMarker(const AOmitted: Integer): string;
+
 { S7: 发出工具进度事件；OnProgress=nil 时静默 no-op }
 procedure EmitToolProgress(const ACtx: TToolContext;
   AKind: TToolProgressKind; const AToolName, AMsg: string;
@@ -784,6 +788,13 @@ begin
   Result := Length(S);
 end;
 
+{ P6: 截断标记单点——'...[truncated: N more bytes]'。
+  tools 字节截断与 agent 注入截断共用，计数/格式只此一份。 }
+function TruncationMarker(const AOmitted: Integer): string;
+begin
+  Result := '...[truncated: ' + IntToStr(AOmitted) + ' more bytes]';
+end;
+
 procedure TruncateToolResult(var AResult: TToolResult);
 var
   Text, Marker: string;
@@ -807,7 +818,7 @@ begin
         begin
           OmittedBytes := Length(Text) - MAX_TOOL_OUTPUT_BYTES;
           Text := Copy(Text, 1, MAX_TOOL_OUTPUT_BYTES);
-          Text := Text + #10 + '...[truncated: ' + IntToStr(OmittedBytes) + ' more bytes]';
+          Text := Text + #10 + TruncationMarker(OmittedBytes);
         end;
         AResult.Text := Text;
       end;
@@ -820,7 +831,7 @@ begin
           { JSON 截断后不合法；降级为 trbText }
           AResult.BodyKind := trbText;
           AResult.Text := Copy(Text, 1, MAX_TOOL_OUTPUT_BYTES) +
-            #10 + '...[truncated: ' + IntToStr(OmittedBytes) + ' more bytes]';
+            #10 + TruncationMarker(OmittedBytes);
           AResult.Output := '';
         end;
       end;
