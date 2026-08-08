@@ -16,7 +16,9 @@ uses
   nextpas.core.http.headers,
   nextpas.core.http.message,
   nextpas.core.io.intf,
+  nextpas.core.text.builder,
   nextpas.core.text.conv,
+  nextpas.core.text.view,
   code888.provider.transport;
 
 type
@@ -56,19 +58,20 @@ function ReadAllBody(const ABody: IReader): string;
 var
   Buf: array[0..4095] of Byte;
   N: SizeInt;
-  Chunk: AnsiString;
+  B: IStringBuilder;
 begin
   Result := '';
   if ABody = nil then
     Exit;
+  { P9: Builder 累积，避免逐块字符串拼接 O(n²) }
+  B := MakeStringBuilder(8192);
   repeat
     N := SizeInt(ABody.Read(Buf[0], SizeOf(Buf)));
     if N <= 0 then
       Break;
-    SetLength(Chunk, N);
-    Move(Buf[0], Chunk[1], N);
-    Result := Result + string(Chunk);
+    B.AppendView(TStringView.Create(@Buf[0], N));
   until False;
+  Result := B.ToString;
 end;
 
 constructor THttpLLMTransport.Create(const ACore: IHttpTransport);
