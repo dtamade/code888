@@ -1000,6 +1000,56 @@ begin
   CheckTrue(Pos('a.txt', K) > 0, 'contains input');
 end;
 
+{ P9 回归：Ok=true + Error 非空的 ToolResult 经 Part 编解码往返不丢 error }
+procedure TestToolResultErrorRoundTrip;
+var
+  P, P2: TPart;
+  Res: TToolResult;
+  Json, Err: string;
+begin
+  Res := MakeToolResultOkJson('c1', '{}');
+  Res.Ok := True;
+  Res.Error := 'side note';
+  P := MakeToolResultPart(Res);
+  Json := PartToJSON(P);
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'part codec');
+  CheckEqual('side note', P2.ToolResult.Error, 'error preserved despite Ok=true');
+end;
+
+{ P9 回归：空 id 重复 start 拒绝（与注释「同 id 重复 start 仍拒绝」一致） }
+procedure TestDuplicateEmptyIdStartRejected;
+var
+  D: TStreamDelta;
+  B: TAssistantBuild;
+  Err: string;
+begin
+  B := InitAssistantBuild;
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := '';
+  D.ToolName := 'Read';
+  AssertOk(ApplyStreamDelta(B, D, Err), Err, 'first empty-id start ok');
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := '';
+  D.ToolName := 'Read';
+  CheckFalse(ApplyStreamDelta(B, D, Err), 'second empty-id start rejected');
+  CheckContains(Err, 'duplicate', 'duplicate message');
+
+  { 混合合法：具名 open 后接空 id start 仍放行 }
+  B := InitAssistantBuild;
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 't1';
+  D.ToolName := 'Read';
+  AssertOk(ApplyStreamDelta(B, D, Err), Err, 'named start ok');
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := '';
+  D.ToolName := 'Write';
+  AssertOk(ApplyStreamDelta(B, D, Err), Err, 'named + empty-id parallel ok');
+end;
+
 begin
   T := TTestSuite.Create('code888.protocol');
   T.Test('COMPILE symbols', @TestCompileSymbols);
@@ -1050,6 +1100,8 @@ begin
   T.Test('S10 approval store put and has', @TestApprovalStorePutHas);
   T.Test('S10 approval store overwrite', @TestApprovalStoreOverwrite);
   T.Test('S10 approval key', @TestApprovalKey);
+  T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
+  T.Test('P9 duplicate empty-id start rejected', @TestDuplicateEmptyIdStartRejected);
   if not T.Run then
     Halt(1);
 end.

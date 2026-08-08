@@ -484,7 +484,6 @@ end;
 
 function MakeTextPart(const AText: string): TPart;
 begin
-  Result.Kind := pkText;
   ClearPartPayload(Result);
   Result.Kind := pkText;
   Result.Text := AText;
@@ -492,7 +491,6 @@ end;
 
 function MakeThinkingPart(const AText: string): TPart;
 begin
-  Result.Kind := pkThinking;
   ClearPartPayload(Result);
   Result.Kind := pkThinking;
   Result.Text := AText;
@@ -500,7 +498,6 @@ end;
 
 function MakeImagePart(const AImageRef: string): TPart;
 begin
-  Result.Kind := pkImage;
   ClearPartPayload(Result);
   Result.Kind := pkImage;
   Result.ImageRef := AImageRef;
@@ -508,7 +505,6 @@ end;
 
 function MakeToolUsePart(const ACall: TToolCall): TPart;
 begin
-  Result.Kind := pkToolUse;
   ClearPartPayload(Result);
   Result.Kind := pkToolUse;
   Result.ToolUse := ACall;
@@ -518,7 +514,6 @@ end;
 
 function MakeToolResultPart(const ARes: TToolResult): TPart;
 begin
-  Result.Kind := pkToolResult;
   ClearPartPayload(Result);
   Result.Kind := pkToolResult;
   Result.ToolResult := ARes;
@@ -1361,7 +1356,7 @@ end;
 function ApplyStreamDelta(var B: TAssistantBuild; const D: TStreamDelta;
   out Err: string): Boolean;
 var
-  N, Oi: Integer;
+  N, Oi, I: Integer;
   Call: TToolCall;
 begin
   if B.Done or B.Failed then
@@ -1385,6 +1380,15 @@ begin
           Err := 'ApplyStreamDelta: duplicate tool_use_start id';
           Exit(False);
         end;
+        { P9: 空 id start 同判——FindOpenToolIndex 无 id 时仅在恰好一个 open
+          时返回 0（无法消歧），须显式扫描空 id 重复（混合 [t1]+空 id 合法） }
+        if D.ToolId = '' then
+          for I := 0 to High(B.OpenTools) do
+            if B.OpenTools[I].Id = '' then
+            begin
+              Err := 'ApplyStreamDelta: duplicate tool_use_start id';
+              Exit(False);
+            end;
         if Length(B.OpenTools) = 0 then
           FlushAccums(B); { 首个 tool 前冲刷 text/thinking }
         N := Length(B.OpenTools);
@@ -1616,11 +1620,10 @@ begin
       end;
     trbError:
       begin
-        B.Key('error');
-        B.Str(R.Error);
+        { error 统一在下方条件发射（对齐 PartToBuilder，Ok=true+Error 非空不丢） }
       end;
   end;
-  if (not R.Ok) and (R.BodyKind <> trbError) and (R.Error <> '') then
+  if (R.Error <> '') or (R.BodyKind = trbError) then
   begin
     B.Key('error');
     B.Str(R.Error);
@@ -1918,10 +1921,8 @@ begin
     Exit(False);
   end;
   R.Id := ViewToStr(V.ObjectGet('id').AsStr);
+  { AsBool 缺键/非 bool 一律 False——无须二次判断 }
   R.Ok := V.ObjectGet('ok').AsBool;
-  { AsBool defaults False if missing — also accept explicit }
-  if V.ObjectHas('ok') and V.ObjectGet('ok').IsBool then
-    R.Ok := V.ObjectGet('ok').AsBool;
   Bk := ViewToStr(V.ObjectGet('body_kind').AsStr);
   if Bk = '' then
   begin
@@ -2013,6 +2014,26 @@ begin
   Result := ParsePartValue(Doc.Root, P, Err);
 end;
 
+{ P9: Try*FromJSON 公共前奏——解析 + 根必须为对象（4 处重复样板收敛）。
+  ADoc 经 out 交还调用方保持存活——Root 指向 Doc 树，Doc 释放则悬垂。 }
+function TryParseRootObject(const Json, AName: string; out ADoc: IJsonDocument;
+  out Root: TJsonValue; out Err: string): Boolean;
+begin
+  ADoc := JsonParse(Json);
+  if ADoc.HasError then
+  begin
+    Err := 'json parse error';
+    Exit(False);
+  end;
+  Root := ADoc.Root;
+  if not Root.IsObject then
+  begin
+    Err := AName + ' root not object';
+    Exit(False);
+  end;
+  Result := True;
+end;
+
 function TryMessageFromJSON(const Json: string; out M: TMessage;
   out Err: string): Boolean;
 var
@@ -2030,18 +2051,8 @@ begin
   M.Budget := EmptyBudget;
   M.Phase := mpNone;
 
-  Doc := JsonParse(Json);
-  if Doc.HasError then
-  begin
-    Err := 'json parse error';
+  if not TryParseRootObject(Json, 'message', Doc, Root, Err) then
     Exit(False);
-  end;
-  Root := Doc.Root;
-  if not Root.IsObject then
-  begin
-    Err := 'message root not object';
-    Exit(False);
-  end;
   { 禁止 Message 级 tools[] 第二真源 }
   if Root.ObjectHas('tools') then
   begin
@@ -2102,18 +2113,8 @@ begin
   E.Source := '';
   E.Kind := '';
   E.Payload := '';
-  Doc := JsonParse(Json);
-  if Doc.HasError then
-  begin
-    Err := 'json parse error';
+  if not TryParseRootObject(Json, 'event', Doc, Root, Err) then
     Exit(False);
-  end;
-  Root := Doc.Root;
-  if not Root.IsObject then
-  begin
-    Err := 'event root not object';
-    Exit(False);
-  end;
   E.Id := ViewToStr(Root.ObjectGet('id').AsStr);
   E.Ts := ViewToStr(Root.ObjectGet('ts').AsStr);
   E.Source := ViewToStr(Root.ObjectGet('source').AsStr);
@@ -2148,18 +2149,8 @@ begin
   D.ErrorCode := '';
   D.ErrorMessage := '';
   D.Done := False;
-  Doc := JsonParse(Json);
-  if Doc.HasError then
-  begin
-    Err := 'json parse error';
+  if not TryParseRootObject(Json, 'delta', Doc, Root, Err) then
     Exit(False);
-  end;
-  Root := Doc.Root;
-  if not Root.IsObject then
-  begin
-    Err := 'delta root not object';
-    Exit(False);
-  end;
   KindStr := ViewToStr(Root.ObjectGet('kind').AsStr);
   if not TryStrToStreamDeltaKind(KindStr, K) then
   begin
@@ -2207,18 +2198,8 @@ begin
   S.Class_ := pcPure;
   S.SideEffect := seNone;
   S.Exposure := teDirect;
-  Doc := JsonParse(Json);
-  if Doc.HasError then
-  begin
-    Err := 'json parse error';
+  if not TryParseRootObject(Json, 'toolspec', Doc, Root, Err) then
     Exit(False);
-  end;
-  Root := Doc.Root;
-  if not Root.IsObject then
-  begin
-    Err := 'toolspec root not object';
-    Exit(False);
-  end;
   S.Name := ViewToStr(Root.ObjectGet('name').AsStr);
   S.Description := ViewToStr(Root.ObjectGet('description').AsStr);
   if Root.ObjectHas('input') then
@@ -2252,10 +2233,7 @@ begin
     end;
   end;
   { S8: capabilities（可选字段，缺失默认 DefaultToolCapabilities） }
-  if Root.ObjectHas('capabilities') then
-    S.Capabilities := DefaultToolCapabilities
-  else
-    S.Capabilities := DefaultToolCapabilities;
+  S.Capabilities := DefaultToolCapabilities;
   if Root.ObjectHas('capabilities') then
   begin
     if not TryToolCapabilitiesFromJSON(
