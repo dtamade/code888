@@ -32,7 +32,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench version help clean check-core
+	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench version help clean check-core docs-check
 
 all: code888
 
@@ -44,6 +44,26 @@ check-core:
 	@test -f "$(CORE_SRC)/nextpas.core.base.pas" || (echo "nextpas.core.base.pas not found under $(CORE_SRC)"; exit 1)
 	@test -f "$(CORE_SRC)/nextpas.core.test.pas" || (echo "nextpas.core.test.pas missing"; exit 1)
 	@test -f "$(CORE_SRC)/nextpas.core.bench.pas" || (echo "nextpas.core.bench.pas missing"; exit 1)
+
+# 文档链接断裂检查（相对链接；http/mailto 跳过）
+docs-check:
+	@fail=0; \
+	for f in $$(find docs -name "*.md"); do \
+		dir=$$(dirname "$$f"); \
+		for link in $$(grep -oP '\]\([^)#]+' "$$f" 2>/dev/null | sed 's/](//'); do \
+			case "$$link" in \
+				http*|mailto*|ftp*) continue;; \
+			esac; \
+			case "$$link" in \
+				*#*) link=$${link%%#*};; \
+			esac; \
+			if [ "$$link" != "" ] && [ ! -e "$$dir/$$link" ] && [ ! -e "$$link" ]; then \
+				echo "BROKEN: $$f -> $$link"; fail=1; \
+			fi; \
+		done; \
+	done; \
+	if [ $$fail -eq 0 ]; then echo "docs: all relative links OK"; fi; \
+	exit $$fail
 
 code888: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr

@@ -62,6 +62,30 @@ type AgentState = enum {
 Idle → Preparing → Inferring → ToolPending → Authorizing → Executing → Observing → (Completing → Idle | Inferring)
 ```
 
+图式（含失败/取消/重推理分支；`PausedWorkspace` 为 Workspace 突变暂停，可恢复 Idle/Inferring）：
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Preparing: RunTurn*
+    Preparing --> Inferring
+    Inferring --> ToolPending: 有 tool_use
+    Inferring --> Completing: 无 tool_use
+    ToolPending --> Authorizing: 逐个 tool_call 裁决
+    Authorizing --> Executing: 通过/审批
+    Executing --> Observing: 本轮全部完成
+    Observing --> Inferring: 剩余 tool_calls（re-infer）
+    Observing --> Completing: 无剩余
+    Inferring --> Failed: provider/折叠错误
+    Inferring --> Cancelled: Cancel
+    Executing --> Cancelled: Cancel
+    Completing --> Idle
+    Failed --> Idle: 下一 RunTurn（合法起点）
+    Cancelled --> Idle: 下一 RunTurn（合法起点）
+    Idle --> PausedWorkspace: Workspace 突变
+    PausedWorkspace --> Idle: 恢复
+```
+
 ### 3.2 WorkspaceCommand
 
 Runtime 发给 Workspace 的唯一命令接口：

@@ -134,6 +134,32 @@ flowchart TD
     SNAP -->|Snapshot| TUI
 ```
 
+持久化数据流（D19：权威 = `events.jsonl`；`$CODE888_HOME/sessions/<workspace-key>/<id>/`）：
+
+```mermaid
+flowchart LR
+    subgraph MEM["内存"]
+        S["TSession 状态容器"]
+        Q["事件队列"]
+    end
+    subgraph DISK["磁盘（$CODE888_HOME/sessions/<workspace-key>/<id>/）"]
+        EV["events.jsonl（权威，一行一 Event）"]
+        META["meta.json"]
+    end
+    CP["Compact（折叠链）"]
+    SNAP["TSessionSnapshot（不可变深快照）"]
+
+    S -->|RecordMessage / 状态事件| Q
+    Q -->|追加追写| EV
+    EV -->|LoadSession 读取| S
+    EV -->|CountEventLinesOnDisk / DiskHasMoreEvents（跨连接 reload 判定）| S
+    EV -->|长度超阈值 → 折叠| CP
+    CP -->|CompactMeta| META
+    META -->|载入 title / 计数对齐| S
+    S --> SNAP
+    EV -.->|ListSessions / FindRecent 扫描| SNAP
+```
+
 ### 4.1 一次 Turn 的完整数据流
 
 ```mermaid

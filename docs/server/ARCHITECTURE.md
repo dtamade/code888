@@ -108,6 +108,40 @@ flowchart TD
     end
 ```
 
+并发视图（M12 S11–S14）：每连接读循环不阻塞，turn 异步池任务，跨连接共享 gate/sink：
+
+```mermaid
+flowchart LR
+    subgraph CONN1["连接 1（处理线程）"]
+        RL1["读循环"]
+        AG1["TAgentServer"]
+    end
+    subgraph CONN2["连接 2（处理线程）"]
+        RL2["读循环"]
+        AG2["TAgentServer"]
+    end
+    POOL["池任务线程（IThreadPool）"]
+    GATE["TSessionGateTable（per-session 门闩）"]
+    SINK["每连接出站队列（IConnSink）"]
+    WR1["writer 线程"]
+    WR2["writer 线程"]
+
+    RL1 --> AG1
+    RL2 --> AG2
+    AG1 -->|"turn/run"| POOL
+    AG2 -->|"turn/run"| POOL
+    POOL -->|"同 session 串行"| GATE
+    AG1 -->|"事件/响应"| SINK
+    AG2 -->|"事件/响应"| SINK
+    SINK --> WR1 -->|socket| CL1["客户端 1"]
+    SINK --> WR2 -->|socket| CL2["客户端 2"]
+    AG1 -->|"create/turn/state 过 gate；cancel 不过 gate（立即打断）"| GATE
+
+    style POOL fill:#e8f0e8
+    style GATE fill:#e8e8f0
+    style SINK fill:#f0e8e8
+```
+
 ### 4.1 启动与握手时序
 
 ```mermaid

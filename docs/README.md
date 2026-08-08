@@ -17,7 +17,9 @@
 9. 专题：vendor-protocols / core-*-gap / env-secrets  
 10. 用户视角：[`user-guide.md`](./user-guide.md)（快速入门/命令/退出码）  
 11. 术语与编号：[`glossary.md`](./glossary.md)（D/M/S 编号 + 缩写）  
-12. [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md) — 定型档案（非进度）  
+12. 测试体系：[`testing.md`](./testing.md)（make test · 511 项清单）  
+13. 交接单：[`handover.md`](./handover.md)（下一会话起点）  
+14. [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md) — 定型档案（非进度）  
 
 仓库根：[`../README.md`](../README.md)。
 

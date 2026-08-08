@@ -1,5 +1,6 @@
 # hooks/README.md
 
+> **状态**：M10 增量 · 门测 `make test-hooks` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/hooks — 钩子能力导航（Phase 0）
 
 ## 1. 模块职责

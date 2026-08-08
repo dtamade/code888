@@ -1,5 +1,6 @@
 # runtime/README.md
 
+> **状态**：M8 增量 · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/runtime — Agent 状态机导航（Phase 0）
 
 ## 1. 模块职责

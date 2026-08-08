@@ -1,5 +1,6 @@
 # server/README.md
 
+> **状态**：M12 DONE · 门测 `make test-server` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/server — LSP / JSON-RPC 服务器导航（Phase 0）
 
 ## 1. 模块职责

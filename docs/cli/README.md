@@ -1,5 +1,6 @@
 # cli/README.md
 
+> **状态**：M11 增量 · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/cli — 用户入口层（Phase 0）
 
 ## 1. 模块职责

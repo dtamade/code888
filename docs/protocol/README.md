@@ -1,5 +1,6 @@
 # protocol — agent 域模型
 
+> **状态**：M1 DONE · 门测 `make test-protocol` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > **内部语言**（Message / Part / Event / StreamDelta / Usage / Tool\*）  
 > 真源：[CONTRACT.md](CONTRACT.md) · 流图与取舍：[ARCHITECTURE.md](ARCHITECTURE.md)  
 > 门测：[tests/focused-gate.md](tests/focused-gate.md)

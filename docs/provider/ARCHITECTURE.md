@@ -20,6 +20,36 @@ runtime → TLLMProvider → 适配器 → core.http → vendor
 | 传输 | IHttpClient | local only |
 | 域 | protocol 类型 | portable |
 
+结构图（runtime 只见门面；适配器自写 wire，传输唯一 core.http）：
+
+```mermaid
+flowchart LR
+    RT["runtime（只经 TLLMProvider 门面）"]
+    REG["Provider 注册表（RegisterProvider / ResolveProvider）"]
+    FAKE["fake（脚本回复，测试/默认）"]
+    REPL["replay（预置 delta 回放）"]
+    OA["openai（completions 流式/非流式）"]
+    AN["anthropic（messages + content_block）"]
+    HTTP["nextpas.core.http"]
+    PROTO["protocol 类型（Message/ToolSpec/StreamDelta）"]
+    SSE["ParseSSE（core 读端）"]
+
+    RT --> REG
+    REG --> FAKE
+    REG --> REPL
+    REG --> OA
+    REG --> AN
+    OA --> HTTP
+    AN --> HTTP
+    OA --> SSE
+    AN --> SSE
+    RT --> PROTO
+    FAKE --> PROTO
+    REPL --> PROTO
+    OA --> PROTO
+    AN --> PROTO
+```
+
 ## 3. 适配器内：工具流状态机（学 grok + opencode）
 
 ```text

@@ -1,5 +1,6 @@
 # workspace/permission/README.md
 
+> **状态**：M4 DONE · 门测 `make test-permission` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../../plans/ROADMAP.md`](../../plans/ROADMAP.md) §1.3
 > code888/workspace/permission — 权限裁决导航（Phase 0）
 
 ## 1. 模块职责
