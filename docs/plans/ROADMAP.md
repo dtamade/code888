@@ -292,3 +292,13 @@ make test-session
   - **审查修复**：① runtime `VisibleTools` 局部变量未初始化（FPC 无 `{$INITLOCAL}`，垃圾值 → `SetLength` 异常/超大分配，间歇性）→ 计数前显式清零；② worktree `DoThreeWayMerge` 冲突数组按 `#10` 计数，文件列表末尾无换行时上限偏小 1 → 冲突越界写（实测当前 git 输出带尾部 `\n` 未触发，属防御修复）→ 预分配 `LineCount + 1`
   - 仓库卫生：`.playwright-mcp/`（工具缓存）入 .gitignore；TUI 预览 PNG 移入 `docs/tui/preview/`
   - 全量门测 **503** 绿
+- 2026-08-08：**P9 质量批次 DONE** — 两轮全仓审查（悬垂引用/并发竞争/样板收敛/契约一致性）+ 反哺 core 候选收集：
+  - `fix(session)` LoadSession 缺根名/EnsureTrack 坏目录悬垂引用（TOwnedJson 悬垂 IJsonDocument）→ 持有文档根/复制子树；`FixupSessionRoot` 单点化
+  - `refactor(session)` 工作区 key 三处拼接收敛单点（模块约定）→ 反哺 core 候选（`nextpas.core.path`）
+  - `refactor(server)` SSE 读 body 复用 `ReadAllBody` + provider `ReadAllBody` 手写循环 → `IStringBuilder` 累积消 O(n²)
+  - `refactor(permission)` `TrimSpaces` 手写副本 → core Trim（语义超集更安全）
+  - `fix(agent)` **表锁**：处理线程（create/cancel/state/didOpen，gate 外）× 池任务线程（turn，gate 内 ReloadEntry）共享 `FEntries`/`FOpenDocs` 数据竞争（SetLength 扩容 vs 遍历、Rt class 引用替换 vs 读取 → 悬垂）→ `FTableMut` + FindUnlocked/Find 拆分 + cancel 锁内 RequestCancel + `GetOpenDocText` 锁内重读；gate→table 锁序单向无环
+  - `refactor(cli)` `-r/-c/-s` 会话旗标三分支收敛 `SetSessionMode`
+  - `fix(protocol)` ToolResultToBuilder 与 PartToBuilder error 发射条件不一致 → 统一（Ok=true+Error 非空不再丢）；TryMessage/Event/StreamDelta/ToolSpec FromJSON 4 处样板收敛 `TryParseRootObject`（ADoc out 交还调用方防悬垂）；空 id 重复 tool_use_start 绕过拒绝 → 显式扫描；capabilities 死分支 if/else；Make*Part 重复 Kind；ParseToolResultFields 冗余二次判断；回归测试 ×2
+  - 审查清理：config/hooks/tools 的 except 均有意注释；protocol 8 项发现修复 6 项（EmptyOwnedJsonObject 契约内保留、JsonObjOrEmpty 低价值跳过）
+  - 全量门测 **507** 绿（16 目标全绿）
