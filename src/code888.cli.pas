@@ -112,6 +112,24 @@ begin
   WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error');
 end;
 
+{ P9: 会话旗标三分支（-r/-c/-s）收敛——冲突检查 + 带值旗标消费统一路径。
+  AHasValue=False（-c）：仅冲突检查。返回 False = 非法（调用方置 Result=1）。 }
+function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
+  const AHasValue: Boolean; var ACurMode: TCliSessionMode; var ASessId: string): Boolean;
+begin
+  Result := False;
+  if ACurMode <> csmNone then
+    Exit;
+  if AHasValue then
+  begin
+    if AValue = '' then
+      Exit;
+    ASessId := AValue;
+  end;
+  ACurMode := AMode;
+  Result := True;
+end;
+
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   out Rest: TCliStringArray; out SessMode: TCliSessionMode;
   out SessId: string): Integer;
@@ -135,20 +153,13 @@ begin
     A := Args[I];
     if (A = '-r') or (A = '--resume') then
     begin
-      if SessMode <> csmNone then
-      begin
-        Result := 1;
-        Exit;
-      end;
       if I >= High(Args) then
       begin
         Result := 1;
         Exit;
       end;
       Inc(I);
-      SessMode := csmResume;
-      SessId := Args[I];
-      if SessId = '' then
+      if not SetSessionMode(csmResume, Args[I], True, SessMode, SessId) then
       begin
         Result := 1;
         Exit;
@@ -156,29 +167,21 @@ begin
     end
     else if (A = '-c') or (A = '--continue') then
     begin
-      if SessMode <> csmNone then
+      if not SetSessionMode(csmContinue, '', False, SessMode, SessId) then
       begin
         Result := 1;
         Exit;
       end;
-      SessMode := csmContinue;
     end
     else if (A = '-s') or (A = '--session-id') then
     begin
-      if SessMode <> csmNone then
-      begin
-        Result := 1;
-        Exit;
-      end;
       if I >= High(Args) then
       begin
         Result := 1;
         Exit;
       end;
       Inc(I);
-      SessMode := csmSessionId;
-      SessId := Args[I];
-      if SessId = '' then
+      if not SetSessionMode(csmSessionId, Args[I], True, SessMode, SessId) then
       begin
         Result := 1;
         Exit;
