@@ -33,6 +33,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.json.types,
   nextpas.core.path,
+  nextpas.core.process,
   code888.protocol,
   code888.workspace.git,
   code888.workspace.permission;
@@ -597,32 +598,169 @@ end;
 
 { ── Exec ────────────────────────────────────────────────────────────────── }
 
+{ 命令行分词：空白分隔 + '…'/“…” 引号组（无转义、无 shell 语义）。
+  未闭合引号 → 返回空数组（非法）。首 token = 可执行文件（对齐
+  permission.ExecCommandPrincipal 的主名语义：白名单键 = 首 token）。 }
+function TokenizeCommandLine(const S: string): TStringArray;
+var
+  I, N: Integer;
+  C: Char;
+  InS, InD: Boolean;
+  Cur: string;
+
+  procedure Push;
+  begin
+    if Cur = '' then
+      Exit;
+    SetLength(Result, N + 1);
+    Result[N] := Cur;
+    Inc(N);
+    Cur := '';
+  end;
+
+begin
+  Result := nil;
+  N := 0;
+  InS := False;
+  InD := False;
+  Cur := '';
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if InS then
+    begin
+      if C = '''' then
+        InS := False
+      else
+        Cur := Cur + C;
+    end
+    else if InD then
+    begin
+      if C = '"' then
+        InD := False
+      else
+        Cur := Cur + C;
+    end
+    else
+      case C of
+        ' ', #9, #10, #13:
+          Push;
+        '''':
+          InS := True;
+        '"':
+          InD := True;
+      else
+        Cur := Cur + C;
+      end;
+  end;
+  if InS or InD then
+  begin
+    Result := nil;
+    Exit;
+  end;
+  Push;
+end;
+
 function ToolExec(const ACtx: TToolContext;
   const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 var
   CmdVal: TJsonValue;
-  Cmd: string;
+  Cmd, ExePath, ErrOut: string;
+  Tokens, Args: TStringArray;
+  I: Integer;
+  Out: TProcessOutput;
+  Item: TToolStreamItem;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
   begin
-    AResult := MakeErrResult('', 'input must be an object');
+    AResult := MakeErrResult('', 'exec: input must be an object');
     Exit(False);
   end;
 
+  Cmd := '';
   CmdVal := AInput.ObjectGet('command');
   if CmdVal.IsValid and (CmdVal.Kind = jnkString) then
     Cmd := CmdVal.AsStr.ToString;
-
   if Cmd = '' then
+  begin
     CmdVal := AInput.ObjectGet('cmd');
-  if CmdVal.IsValid and (CmdVal.Kind = jnkString) then
-    Cmd := CmdVal.AsStr.ToString;
+    if CmdVal.IsValid and (CmdVal.Kind = jnkString) then
+      Cmd := CmdVal.AsStr.ToString;
+  end;
+  if Cmd = '' then
+  begin
+    AResult := MakeErrResult('', 'exec: missing command');
+    Exit(False);
+  end;
 
-  { Phase 3：Exec 桩——固定拒绝，走完整路径 }
-  AResult := MakeErrResult('',
-    'exec denied: command execution disabled by default (Phase 3 stub)');
-  Result := False;
+  { 防御：命令链 fail-closed——裁决层已查（StrategyExec），直接调用兜底；
+    工具层不做白名单（白名单是运行时/配置语境，工具无此语境）。 }
+  if HasCommandChain(Cmd) then
+  begin
+    AResult := MakeErrResult('', 'exec denied: command chain not allowed');
+    Exit(False);
+  end;
+
+  Tokens := TokenizeCommandLine(Cmd);
+  if Length(Tokens) = 0 then
+  begin
+    AResult := MakeErrResult('', 'exec: invalid command line');
+    Exit(False);
+  end;
+  { 主名必须可解析（空/仅路径 → 拒绝；对齐白名单键语义） }
+  if ExecCommandPrincipal(Cmd) = '' then
+  begin
+    AResult := MakeErrResult('', 'exec: empty command name');
+    Exit(False);
+  end;
+
+  if not TryLookPath(Tokens[0], ExePath) then
+  begin
+    AResult := MakeErrResult('', 'exec: command not found: ' + Tokens[0]);
+    Exit(False);
+  end;
+  SetLength(Args, Length(Tokens) - 1);
+  for I := 1 to High(Tokens) do
+    Args[I - 1] := Tokens[I];
+
+  try
+    { cwd = 逻辑根（空 = 继承进程 cwd）；64 MiB 输出上限由 core 兜底 }
+    Out := RunIn(ExePath, Args, ACtx.LogicalRoot);
+  except
+    on E: EProcessError do
+    begin
+      AResult := MakeErrResult('', 'exec failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+
+  { S9 流式通道：执行后整块回投（同步 RunIn 无增量读；逐行流式留异步工具） }
+  if Assigned(ACtx.OnStream) and (Out.StdOut <> '') then
+  begin
+    Item.Kind := tskText;
+    Item.Text := Out.StdOut;
+    EmitStreamChunk(ACtx, Item);
+  end;
+
+  if Out.TimedOut then
+  begin
+    AResult := MakeErrResult('', 'exec timed out');
+    Exit(False);
+  end;
+  if Out.ExitCode <> 0 then
+  begin
+    if Out.StdErr <> '' then
+      ErrOut := Out.StdErr
+    else
+      ErrOut := Out.StdOut;
+    AResult := MakeErrResult('',
+      'exec failed (exit ' + IntToStr(Out.ExitCode) + '): ' + Trim(ErrOut));
+    Exit(False);
+  end;
+
+  AResult := MakeOkTextResult('', Out.StdOut);
+  Result := True;
 end;
 
 { ── 注册 Phase 3 工具 ──────────────────────────────────────────────────── }

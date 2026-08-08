@@ -171,6 +171,8 @@ var
   Result: TToolResult;
   Ok: Boolean;
 begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   TryJsonParse('{}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
@@ -317,6 +319,8 @@ var
   Result: TToolResult;
   Ok: Boolean;
 begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   TryJsonParse('{}', Doc);
@@ -338,6 +342,8 @@ var
   Result: TToolResult;
   Ok: Boolean;
 begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   TryJsonParse('{}', Doc);
@@ -404,7 +410,7 @@ end;
 
 { ── Exec 测试 ───────────────────────────────────────────────────────────── }
 
-procedure TestExecStubDenied;
+procedure TestExecChainDenied;
 var
   Ctx: TToolContext;
   Input: TJsonValue;
@@ -412,14 +418,114 @@ var
   Result: TToolResult;
   Ok: Boolean;
 begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
-  TryJsonParse('{"command":"ls -la"}', Doc);
+  { 命令链：工具层 fail-closed 防御（裁决层已测；此处测直接调用兜底） }
+  TryJsonParse('{"command":"ls; rm -rf /"}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Input := Doc.Root;
   Ok := ToolExec(Ctx, Input, Result);
-  CheckFalse(Ok, 'exec stub fails');
+  CheckFalse(Ok, 'chain denied');
   CheckFalse(Result.Ok, 'result not ok');
   CheckTrue(Pos('denied', Result.Error) > 0, 'error mentions denied');
+end;
+
+procedure TestExecMissingCommand;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  Ok: Boolean;
+begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  TryJsonParse('{"command":""}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckFalse(Ok, 'missing command fails');
+  CheckTrue(Pos('missing', Result.Error) > 0, 'mentions missing');
+end;
+
+procedure TestExecNotFound;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  Ok: Boolean;
+begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  TryJsonParse('{"command":"code888-definitely-not-a-real-cmd-xyz"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckFalse(Ok, 'not found fails');
+  CheckTrue(Pos('not found', Result.Error) > 0, 'mentions not found');
+end;
+
+procedure TestExecRunOk;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  Ok: Boolean;
+begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  { 真执行：echo 走 PATH 解析；引号组为单 token }
+  TryJsonParse('{"command":"echo ''hello exec''"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckTrue(Ok, 'exec runs');
+  CheckTrue(Result.Ok, 'result ok');
+  CheckTrue(Pos('hello exec', Result.Text) > 0, 'stdout captured');
+end;
+
+procedure TestExecRunFail;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  Ok: Boolean;
+begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  TryJsonParse('{"command":"sh -c ''exit 3''"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckFalse(Ok, 'non-zero exit fails');
+  CheckTrue(Pos('exit 3', Result.Error) > 0, 'exit code surfaced');
+end;
+
+procedure TestExecUnclosedQuote;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  Ok: Boolean;
+begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  TryJsonParse('{"command":"echo ''unclosed"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckFalse(Ok, 'unclosed quote fails');
+  CheckTrue(Pos('invalid', Result.Error) > 0, 'mentions invalid');
 end;
 
 { ── S7: 工具进度流式测试 ──────────────────────────────────────────────────── }
@@ -439,6 +545,8 @@ var
   Ctx: TToolContext;
 begin
   { OnProgress=nil 时 EmitToolProgress 不崩溃 }
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   Ctx.OnProgress := nil;
@@ -451,6 +559,8 @@ var
   Ctx: TToolContext;
 begin
   S7ProgressCount := 0;
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   Ctx.OnProgress := @S7ProgressHandler;
@@ -520,6 +630,8 @@ procedure TestStreamNil;
 var
   Ctx: TToolContext;
 begin
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   Ctx.OnStream := nil;
@@ -533,6 +645,8 @@ var
   Item: TToolStreamItem;
 begin
   S9StreamCount := 0;
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   Ctx.OnStream := @S9StreamHandler;
@@ -551,6 +665,8 @@ var
   Item: TToolStreamItem;
 begin
   S9StreamCount := 0;
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   Ctx.OnStream := @S9StreamHandler;
@@ -573,6 +689,8 @@ var
   Item: TToolStreamItem;
 begin
   S9StreamCount := 0;
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   Ctx.OnStream := @S9StreamHandler;
@@ -600,6 +718,8 @@ var
 begin
   S9StreamCount := 0;
   SetLength(S9StreamItems, 0);
+  { 全字段显式零值（FPC 局部 record 不自动清零；OnStream 垃圾指针会误过 Assigned） }
+  Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/tmp';
   Ctx.GitRepo := nil;
   Ctx.OnStream := @S9StreamHandler;
@@ -867,7 +987,12 @@ begin
   T.Test('writefile prefix boundary', @TestWriteFilePrefixBoundary);
 
   { Exec }
-  T.Test('exec stub denied', @TestExecStubDenied);
+  T.Test('exec chain denied', @TestExecChainDenied);
+  T.Test('exec missing command', @TestExecMissingCommand);
+  T.Test('exec command not found', @TestExecNotFound);
+  T.Test('exec runs and captures stdout', @TestExecRunOk);
+  T.Test('exec non-zero exit surfaces code', @TestExecRunFail);
+  T.Test('exec unclosed quote rejected', @TestExecUnclosedQuote);
 
   { 输出截断 S4 }
   T.Test('truncate short text', @TestTruncateShortText);
