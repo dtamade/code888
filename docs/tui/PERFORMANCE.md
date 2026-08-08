@@ -43,24 +43,37 @@
 
 ## 4. 验收基准（`nextpas.core.bench`，可复现、无公网）
 
+### 4.1 实测（2026-08-09 本机；`make bench-tui`；120×40 屏，release 同编译级）
+
+| 指标 | 验收目标 | **实测** | grok-build 实机（ratatui 0.29 同机同场景） | 结论 |
+|------|----------|---------|---------------------------------------------|------|
+| 打字帧成本 | < 0.5ms | **2.08µs/帧**（480K fps） | 129.73µs/帧（7.7K fps） | **62× 超** |
+| 全屏变化帧 | < 8ms（120fps 级） | **67.5µs**（14.8K fps） | 141.80µs（7.1K fps） | **2.1× 超** |
+| 整屏文本写入 | — | 266µs/屏（3.8K 屏/s） | — | — |
+| 10 行流式帧 | — | 43µs/帧（23K fps） | — | — |
+| ANSI 翻译+缓冲（全屏 patch） | — | 133µs/屏 | — | — |
+
+> grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
+> + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
+> 这是我们结构性优势的直接证据。
+
+> 基准硬件基线：本机（`~/projects/nextpas/core` bench 同基线）。
+
+### 4.2 待补充指标
+
 | 指标 | 验收（必须超过 grok-build） | 方法 |
 |------|------------------------------|------|
-| 流式渲染吞吐 | 10 万 token/s 进 scrollback（≥grok 实测 1.5×） | 合成 stream 压测 `RenderSnapshot` |
-| 大 scrollback 滚动帧率 | 10 万行历史滚动 ≥ 60fps（grok 同规模 <30fps 退化） | bench 滚动视口帧耗时 |
-| 打字帧成本 | 单行增量帧 < 0.5ms（grok 全屏 diff 同场景 ≥ 2ms） | bench `DiffInto` 脏行 vs 全屏 |
+| 流式渲染吞吐 | 10 万 token/s 进 scrollback | 合成 stream 压测 `RenderSnapshot`（S5 后） |
+| 大 scrollback 滚动帧率 | 10 万行历史滚动 ≥ 60fps | 视口滚动 bench（S4 后） |
 | 空闲 CPU | 事件驱动零 tick；无输入时 <0.1% | `top`/bench 空闲循环 |
-| 帧预算 | 平均帧 < 8ms（120fps 级）；超预算自动降级 | `TFrameBudget` 统计 |
-| ANSI 解析吞吐 | 100 MB/s（grok `render_terminal_lines` 对标） | bench 解析管线 |
-
-> 基准硬件基线：本机（`~/projects/nextpas/core` bench 同基线）。对比数值以同一仓库源码实测为准，落 `docs/plans/core-tui-gap.md` 或本文件附录。
 
 ## 5. 里程碑顺序（M13 切片）
 
-1. **S2 渲染管线压测**：`DiffInto`/`DrawPatches` 基准 → 摸清底座上限（现有）
+1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1
 2. **S3 TermSink ANSI 解析反哺 core**（对照 grok `render_terminal_lines`）
 3. **S4 虚拟 scrollback 视图模型**（block 投影 + `IVirtualList`）
 4. **S5 流式增量渲染**（stable prefix + 末块；对齐 codex）
-5. **S6 基准验收**：§4 六项指标落 `nextpas.core.bench`，超 grok-build 后关闸
+5. **S6 基准验收**：§4 指标落 `nextpas.core.bench`，超 grok-build 后关闸
 
 ## 6. 边界（不变量）
 

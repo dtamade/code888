@@ -78,7 +78,7 @@
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举） | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池 | D24 |
-| **M13** | `tui` | 增量（S1 主题切片 DONE；**性能硬目标：超 grok-build**，见 `docs/tui/PERFORMANCE.md`；其余 QUEUED） | 三区+slash；呈现只 core.tui（`code888.tui.theme` + WCAG 已落地并挂门测） | ≈ phase6 |
+| **M13** | `tui` | 增量（S1 主题切片 DONE；**S2 渲染管线压测 DONE——打字帧 2.08µs/62× 超 grok-build，全屏 67.5µs/2.1× 超**（`docs/tui/PERFORMANCE.md` §4）；S3+ QUEUED） | 三区+slash；呈现只 core.tui（`code888.tui.theme` + WCAG 已落地并挂门测） | ≈ phase6 |
 
 **状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
 

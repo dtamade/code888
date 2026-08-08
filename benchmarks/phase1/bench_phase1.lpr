@@ -27,6 +27,8 @@ var
   GFake: TLLMProvider;
   GSess: TSession;
   GRt: TRuntime;
+  GSuite: IBenchSuite;
+  GResults: IBenchResults;
 
 procedure BenchMakeTextMessage(const ACtx: IBenchContext);
 var
@@ -87,9 +89,13 @@ begin
   GSess := nil;
   GRt := TRuntime.Create;
   try
-    Bench('protocol.MakeTextMessage', @BenchMakeTextMessage);
-    Bench('provider.Fake.ChatCompletion.deltas', @BenchFakeChatCompletion);
-    Bench('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn);
+    GSuite := TBenchSuite.Create('phase1');
+    GSuite
+      .Add('protocol.MakeTextMessage', @BenchMakeTextMessage)
+      .Add('provider.Fake.ChatCompletion.deltas', @BenchFakeChatCompletion)
+      .Add('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn);
+    GResults := GSuite.Run;
+    GResults := nil;
   finally
     GRt.Free;
     if GSess <> nil then

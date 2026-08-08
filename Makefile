@@ -20,6 +20,7 @@ WS_TEST_DIR := $(ROOT)/tests/workspace
 TOOLS_TEST_DIR := $(ROOT)/tests/tools
 SERVER_TEST_DIR := $(ROOT)/tests/server
 BENCH_DIR:= $(ROOT)/benchmarks/phase1
+TUI_BENCH_DIR:= $(ROOT)/benchmarks/tui
 BUILD    := $(ROOT)/build
 LIB_DIR  := $(BUILD)/lib
 BIN_DIR  := $(BUILD)/bin
@@ -32,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench version help clean check-core docs-check
+	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check
 
 all: code888
 
@@ -148,7 +149,12 @@ bench-phase1: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_phase1 $(BENCH_DIR)/bench_phase1.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_phase1
 
-bench: bench-phase1
+# M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端）
+bench-tui: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr
+	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_tui
+
+bench: bench-phase1 bench-tui
 
 version: code888
 	$(BIN_DIR)/code888 version
