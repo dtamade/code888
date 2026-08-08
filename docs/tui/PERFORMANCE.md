@@ -52,6 +52,7 @@
 | 整屏文本写入 | — | 266µs/屏（3.8K 屏/s） | — | — |
 | 10 行流式帧 | — | 43µs/帧（23K fps） | — | — |
 | ANSI 翻译+缓冲（全屏 patch） | — | 133µs/屏 | — | — |
+| **10 万行 scrollback 视口帧** | **< 16.7ms（≥ 60fps）** | **153µs/帧**（6.5K fps） | — | **60fps 余量 100×** |
 
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
@@ -64,14 +65,14 @@
 | 指标 | 验收（必须超过 grok-build） | 方法 |
 |------|------------------------------|------|
 | 流式渲染吞吐 | 10 万 token/s 进 scrollback | 合成 stream 压测 `RenderSnapshot`（S5 后） |
-| 大 scrollback 滚动帧率 | 10 万行历史滚动 ≥ 60fps | 视口滚动 bench（S4 后） |
+| 大 scrollback 滚动帧率 | 10 万行历史滚动 ≥ 60fps | 视口滚动 bench（S4 后）✅ **153µs/帧**，见 §4.1 |
 | 空闲 CPU | 事件驱动零 tick；无输入时 <0.1% | `top`/bench 空闲循环 |
 
 ## 5. 里程碑顺序（M13 切片）
 
 1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1
 2. **S3 TermSink ANSI 解析反哺 core** ✅ DONE：`nextpas.core.tui.ansi.parse`（CR 覆盖/erase/cursor 移动/SGR 全参数/宽字形 skip 尾列；30 测试绿，core `7a37ca23c`）
-3. **S4 虚拟 scrollback 视图模型**（block 投影 + `IVirtualList`）
+3. **S4 虚拟 scrollback 视图模型** ✅ DONE：`code888.tui.scrollback`（块投影：user/agent/toolcall/toolresult/error；逻辑行 wrap + 行数前缀和缓存：定位二分 O(log N)/追加 O(1)；视口渲染 O(视口行)，10 万行 153µs/帧 = 60fps 余量 100×；7 门测绿）
 4. **S5 流式增量渲染**（stable prefix + 末块；对齐 codex）
 5. **S6 基准验收**：§4 指标落 `nextpas.core.bench`（含 ANSI 解析吞吐），超 grok-build 后关闸
 

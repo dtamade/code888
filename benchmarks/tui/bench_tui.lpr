@@ -21,7 +21,10 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.backend.ansi,
   nextpas.core.tui.cell,
-  nextpas.core.tui.style;
+  nextpas.core.tui.style,
+  code888.protocol,
+  code888.session,
+  code888.tui.scrollback;
 
 var
   GPrev, GCurr: TBuffer;
@@ -32,6 +35,10 @@ var
   GSuite: IBenchSuite;
   GResults: IBenchResults;
   GAFrame, GBBuffer: TBuffer;
+  GSbModel: TScrollbackModel;
+  GSbSnapshot: TSessionSnapshot;
+  GSbView: array of TScrollbackViewLine;
+  GSbOffset: Int64;
 
 const
   BW = 120;
@@ -116,6 +123,41 @@ begin
   ACtx.SetBytes(BW * BH);
 end;
 
+{ M13 S4 — 虚拟 scrollback 视口渲染（10 万行历史，视口 40 行）。
+  每帧滚动一屏：定位 O(块数) + 渲染 O(视口)，与历史总量无关。 }
+procedure BenchScrollbackViewport(const ACtx: IBenchContext);
+var
+  N: Integer;
+begin
+  N := GSbModel.ViewportLines(GSbOffset, 40, GSbView);
+  BenchBlackBoxInt64(N);
+  GSbOffset := GSbOffset + 40;
+  if GSbOffset >= GSbModel.TotalRows then
+    GSbOffset := 0;
+  ACtx.SetBytes(40 * BW);
+end;
+
+{ 构建 10 万行会话快照（1000 行段 × 100，避免 O(n²) 拼接） }
+procedure BuildHugeSnapshot(var ASnap: TSessionSnapshot);
+var
+  I: Integer;
+  LSeg, LFull: string;
+begin
+  ASnap := Default(TSessionSnapshot);
+  SetLength(ASnap.Messages, 1);
+  ASnap.Messages[0].Id := 'big';
+  ASnap.Messages[0].Role := mrAssistant;
+  SetLength(ASnap.Messages[0].Parts, 1);
+  ASnap.Messages[0].Parts[0].Kind := pkText;
+  LSeg := '';
+  for I := 1 to 1000 do
+    LSeg := LSeg + 'streamed output line ' + IntToStr(I) + #10;
+  LFull := '';
+  for I := 1 to 100 do
+    LFull := LFull + LSeg;
+  ASnap.Messages[0].Parts[0].Text := LFull;
+end;
+
 begin
   GText := StringOfChar('a', COLS);
   GDevNull := FileCreate('/dev/null');
@@ -134,6 +176,12 @@ begin
     GBBuffer.SetString(0, R, StringOfChar('b', COLS), TStyle.Default);
   GPrev.DirtyRows := 0;
   GCurr.DirtyRows := 0;
+  GSbModel := TScrollbackModel.Create;
+  GSbModel.SetWrapWidth(BW);
+  BuildHugeSnapshot(GSbSnapshot);
+  GSbModel.ProjectSnapshot(GSbSnapshot);
+  SetLength(GSbView, 40);
+  GSbOffset := 0;
   try
     GSuite := TBenchSuite.Create('tui-render');
     GSuite
@@ -144,10 +192,13 @@ begin
       .Add('tui.DiffInto.full-change', @BenchDiffFullChange)
       .Add('tui.DiffInto.single-dirty', @BenchDiffSingleDirty)
       .Add('tui.DiffInto.multi-dirty10', @BenchDiffMultiDirty)
-      .Add('tui.AnsiBackend.DrawPatches.full', @BenchDrawPatchesFull);
+      .Add('tui.AnsiBackend.DrawPatches.full', @BenchDrawPatchesFull)
+      .Add('tui.Scrollback.viewport-100k', @BenchScrollbackViewport);
     GResults := GSuite.Run;
     GResults := nil;
   finally
+    GSbSnapshot := Default(TSessionSnapshot);
+    GSbModel.Free;
     GBBuffer.Free;
     GAFrame.Free;
     GCurr.Free;

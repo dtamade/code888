@@ -78,7 +78,7 @@
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举） | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池 | D24 |
-| **M13** | `tui` | 增量（S1 主题切片 DONE；**S2 渲染管线压测 DONE——打字帧 2.08µs/62× 超 grok-build，全屏 67.5µs/2.1× 超**（`docs/tui/PERFORMANCE.md` §4）；**S3 ANSI 解析反哺 core DONE——`nextpas.core.tui.ansi.parse`（终端语义模拟，30 测试绿）**；S4+ QUEUED） | 三区+slash；呈现只 core.tui（`code888.tui.theme` + WCAG 已落地并挂门测） | ≈ phase6 |
+| **M13** | `tui` | 增量（S1 主题切片 DONE；**S2 渲染管线压测 DONE——打字帧 2.08µs/62× 超 grok-build，全屏 67.5µs/2.1× 超**（`docs/tui/PERFORMANCE.md` §4）；**S3 ANSI 解析反哺 core DONE——`nextpas.core.tui.ansi.parse`（终端语义模拟，30 测试绿）**；**S4 虚拟 scrollback 视图模型 DONE——`code888.tui.scrollback`（块投影 + wrap 前缀和缓存，10 万行视口帧 153µs = 60fps 余量 100×，7 门测绿）**；S5+ QUEUED） | 三区+slash；呈现只 core.tui（`code888.tui.theme` + WCAG 已落地并挂门测） | ≈ phase6 |
 
 **状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
 
@@ -314,3 +314,10 @@ make test-session
   - **新增 `docs/user-guide.md` 用户手册**：构建 / 命令表（version/help/analyze/server lsp/daemon + 旗标 -r -c -s --config --tools --stdio）/ 退出码 0-3 / 概念速览（会话、workspace-key、fake provider、工具默认关）/ 快速上手 / 安全默认（Exec 白名单空=全拒）
   - **architecture/overview.md 补 Mermaid 依赖图**（两层五平面图式化）
   - **docs/README.md MOC 升级**：先读顺序加入口文档 + superpowers 档案区（specs=设计动机、plans=落地步骤，**非权威**）+ 术语/用户入口表
+- 2026-08-09：**M13 S4 虚拟 scrollback 视图模型 DONE** — `code888.tui.scrollback`（S3 ansi.parse 消费方）：
+  - 块投影 `TScrollbackModel.ProjectSnapshot`：user→sbUser / assistant 文本·thinking→sbAgent（ToolUse parts 拆独立 sbToolCall 块）/ system→sbSystem / tool→sbToolResult（Text 走 ansi.parse，失败→sbError 染 Error 色）
+  - 虚拟化核心：逻辑行按显示宽度 wrap（grapheme 不拆半）+ **行数前缀和缓存** `RowOffsets`（构建 O(N)、视口定位二分 O(log N)、流式追加 O(1)；resize 重算全量）
+  - `ViewportLines(Row0, Height, …)` 只产出视口内行；`AppendLines` 流式增量维护 TotalRows（同消息合并块）
+  - 对照 grok scrollback block+wrap cache（借结构；拒其 app 层 TermSink 循环 + off-screen 淘汰——code888 视口化天然免渲染，淘汰省显存但不是本切片验收项）
+  - 门测 7 绿（投影种类/工具调用拆块/wrap 行数/空历史/10 万行视口恒等/ANSI \r 折叠/流式追加）；bench `tui.Scrollback.viewport-100k` **153µs/帧**（60fps 验收线余量 100×，PERFORMANCE.md §4.1）
+  - 调试记：初版视口定位每帧块内线性扫 10 万行 → 99ms/帧，前缀和二分后 153µs/帧（**定位必须 O(log N) 或 O(1)，不能每帧重扫**）；SplitIntoLines 固定 4096 中间数组越界（AV）+ 10 万次拼接 O(n²)——改 2× 容量增长 + 段式构建
