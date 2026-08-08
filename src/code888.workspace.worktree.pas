@@ -593,7 +593,7 @@ begin
     { git clone --local：同文件系统用 hardlink（零拷贝 loose objects）
       --no-hardlinks 可强制全复制，但默认 hardlink 已是优化
       --shared 会用 alternates（共享 object store），不是独立副本，禁用 }
-    Out := RunIn('/usr/bin/git',
+    Out := RunIn(GitExecutablePath,
       ['clone', '--local', FRepoRoot, FullPath], FRepoRoot);
     if Out.ExitCode <> 0 then
     begin
@@ -622,7 +622,7 @@ begin
       --local 默认 checkout HEAD，若 ARef 指定则 reset --hard }
     if (ARef <> '') and (ARef <> 'HEAD') then
     begin
-      Out := RunIn('/usr/bin/git',
+      Out := RunIn(GitExecutablePath,
         ['checkout', ARef], APath);
       if Out.ExitCode <> 0 then
       begin
@@ -636,7 +636,7 @@ begin
 
     { base ref = clone 后的 HEAD（用 git CLI 获取，避免重新打开仓库） }
     try
-      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], APath);
+      Out := RunIn(GitExecutablePath, ['rev-parse', 'HEAD'], APath);
       if Out.ExitCode = 0 then
         ABaseRef := TextTrim(Out.Stdout)
       else
@@ -740,7 +740,7 @@ begin
       若 ARef 指定且非 HEAD，则 checkout }
     if (ARef <> '') and (ARef <> 'HEAD') then
     begin
-      Out := RunIn('/usr/bin/git', ['checkout', ARef], APath);
+      Out := RunIn(GitExecutablePath, ['checkout', ARef], APath);
       if Out.ExitCode <> 0 then
       begin
         AFailed := MakeFailed('CreateWorktree',
@@ -753,7 +753,7 @@ begin
 
     { base ref = clone 后的 HEAD }
     try
-      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], APath);
+      Out := RunIn(GitExecutablePath, ['rev-parse', 'HEAD'], APath);
       if Out.ExitCode = 0 then
         ABaseRef := TextTrim(Out.Stdout)
       else
@@ -966,7 +966,7 @@ begin
   Result := False;
   try
     { git worktree remove --force 在 repo root 执行 }
-    Out := RunIn('/usr/bin/git',
+    Out := RunIn(GitExecutablePath,
       ['worktree', 'remove', '--force', AId], FRepoRoot);
     Result := Out.ExitCode = 0;
     if not Result and (FStore <> nil) then
@@ -991,7 +991,7 @@ begin
     { 1. dry-run 列出将被 prune 的 worktree（计数用）
       git worktree prune --dry-run -v 输出在 stderr（git 习惯）
       不带 -v 时 git 可能无输出 }
-    DryOut := RunIn('/usr/bin/git',
+    DryOut := RunIn(GitExecutablePath,
       ['worktree', 'prune', '--dry-run', '-v'], FRepoRoot);
     if DryOut.ExitCode <> 0 then
       Exit;
@@ -1007,7 +1007,7 @@ begin
     { 2. 实际 prune }
     if Count > 0 then
     begin
-      PruneOut := RunIn('/usr/bin/git',
+      PruneOut := RunIn(GitExecutablePath,
         ['worktree', 'prune'], FRepoRoot);
       if PruneOut.ExitCode <> 0 then
         Exit;
@@ -1041,7 +1041,7 @@ begin
   try
     { df -B1 <path> 输出：Filesystem 1B-blocks Used Available Use% Mounted_on
       第二行第 4 列 = Available }
-    Out := RunIn('/bin/df', ['-B1', APath], FRepoRoot);
+    Out := RunIn(DfExecutablePath, ['-B1', APath], FRepoRoot);
     if Out.ExitCode <> 0 then
       Exit;
     Lines := Out.Stdout;
@@ -1120,7 +1120,7 @@ begin
 
     { base = git show <base_ref>:<path> }
     BaseTmp := PathJoin([TmpDir, 'base_' + IntToStr(I) + '.tmp']);
-    BaseOut := RunIn('/usr/bin/git',
+    BaseOut := RunIn(GitExecutablePath,
       ['show', ABaseRef + ':' + FilePath], AWtPath);
     if BaseOut.ExitCode <> 0 then
     begin
@@ -1132,7 +1132,7 @@ begin
 
     { theirs = git show HEAD:<path> }
     TheirsTmp := PathJoin([TmpDir, 'theirs_' + IntToStr(I) + '.tmp']);
-    TheirsOut := RunIn('/usr/bin/git',
+    TheirsOut := RunIn(GitExecutablePath,
       ['show', 'HEAD:' + FilePath], AWtPath);
     if TheirsOut.ExitCode <> 0 then
     begin
@@ -1144,7 +1144,7 @@ begin
 
     { git merge-file --diff3 ours base theirs
       exit 0=干净 1=冲突 >1=错误 }
-    MergeOut := RunIn('/usr/bin/git',
+    MergeOut := RunIn(GitExecutablePath,
       ['merge-file', '--diff3', OursPath, BaseTmp, TheirsTmp], AWtPath);
 
     if MergeOut.ExitCode = 0 then
@@ -1397,7 +1397,7 @@ begin
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
         end;
-        Out := RunIn('/usr/bin/git',
+        Out := RunIn(GitExecutablePath,
           ['diff', FActiveBaseRef, 'HEAD'], FActivePath);
         if Out.ExitCode <> 0 then
         begin
@@ -1457,7 +1457,7 @@ begin
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
         end;
-        Out := RunIn('/usr/bin/git',
+        Out := RunIn(GitExecutablePath,
           ['diff', '--name-only', FActiveBaseRef, 'HEAD'], FActivePath);
         if Out.ExitCode <> 0 then
         begin
@@ -1987,7 +1987,7 @@ begin
       否则下游 Rehydrate 看到 HeadRef='' 会跳过 HEAD 校验，链式 fail-open }
     HeadRef := '';
     try
-      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Entry.Path);
+      Out := RunIn(GitExecutablePath, ['rev-parse', 'HEAD'], Entry.Path);
       if Out.ExitCode = 0 then
         HeadRef := TextTrim(Out.Stdout);
     except
@@ -2098,7 +2098,7 @@ begin
     begin
       CurrentHead := '';
       try
-        Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], Entry.Path);
+        Out := RunIn(GitExecutablePath, ['rev-parse', 'HEAD'], Entry.Path);
         if Out.ExitCode = 0 then
           CurrentHead := TextTrim(Out.Stdout);
       except

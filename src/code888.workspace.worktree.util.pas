@@ -18,6 +18,8 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.os.env,
+  nextpas.core.process,
   nextpas.core.time.cpu;
 
 { 生成 8 位随机十六进制后缀（grok auto_label 思路）
@@ -33,6 +35,22 @@ function ScanProcCwds(out ACwds: TStringArray): Boolean;
   与旧单路径 IsWorktreeInUse 的匹配语义一致；供 GC 在批内复用一次扫描结果。 }
 function IsWorktreePathInCwds(const ACwds: TStringArray;
   const AWtPath: string): Boolean;
+
+{ 工具可执行路径单点解析（P9）：环境变量覆盖 → PATH 搜索 → 常见路径兜底。
+  首次解析后缓存（进程生命周期内工具位置不变）。
+  @param AEnvVar 环境变量名（如 'GIT_EXECUTABLE'）；空 = 不做覆盖
+  @param AName   工具名（如 'git'）
+  @param AFallbacks 兜底绝对路径（常见安装位置，按序检查）
+  @return 绝对路径；全部失败返回 AName（exec 报错信息清晰，fail-loud） }
+function ResolveToolPath(const AEnvVar, AName: string;
+  const AFallbacks: TStringArray): string;
+
+{ git 可执行路径（单点；替代散落的 '/usr/bin/git' 硬编码——macOS/NixOS
+  等 git 不在 /usr/bin 的发行版可直接用） }
+function GitExecutablePath: string;
+
+{ df 可执行路径（单点；/bin/df 兜底） }
+function DfExecutablePath: string;
 
 implementation
 
@@ -112,6 +130,47 @@ begin
     if (Length(ACwds[I]) > 0) and (Pos(AWtPath, ACwds[I]) = 1) then
       Exit(True);
   Result := False;
+end;
+
+var
+  GGitPathCache: string = '';
+  GDfPathCache: string = '';
+
+function ResolveToolPath(const AEnvVar, AName: string;
+  const AFallbacks: TStringArray): string;
+var
+  V, P: string;
+  I: Integer;
+begin
+  if AEnvVar <> '' then
+  begin
+    V := GetEnv(AEnvVar);
+    if V <> '' then
+      Exit(V);
+  end;
+  if TryLookPath(AName, P) then
+    Exit(P);
+  for I := 0 to High(AFallbacks) do
+    if Exists(AFallbacks[I]) then
+      Exit(AFallbacks[I]);
+  { 全失败：原样返回 AName，让 exec 层报错（fail-loud，错误信息含工具名） }
+  Result := AName;
+end;
+
+function GitExecutablePath: string;
+begin
+  if GGitPathCache = '' then
+    GGitPathCache := ResolveToolPath('GIT_EXECUTABLE', 'git',
+      TStringArray.Create('/usr/bin/git', '/usr/local/bin/git',
+        '/opt/homebrew/bin/git'));
+  Result := GGitPathCache;
+end;
+
+function DfExecutablePath: string;
+begin
+  if GDfPathCache = '' then
+    GDfPathCache := ResolveToolPath('', 'df', TStringArray.Create('/bin/df'));
+  Result := GDfPathCache;
 end;
 
 end.
