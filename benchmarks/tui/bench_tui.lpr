@@ -22,9 +22,12 @@ uses
   nextpas.core.tui.backend.ansi,
   nextpas.core.tui.cell,
   nextpas.core.tui.style,
+  nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
-  code888.tui.scrollback;
+  code888.tui.scrollback,
+  code888.tui.theme,
+  code888.tui.render;
 
 var
   GPrev, GCurr: TBuffer;
@@ -39,6 +42,12 @@ var
   GSbSnapshot: TSessionSnapshot;
   GSbView: array of TScrollbackViewLine;
   GSbOffset: Int64;
+  GRenderer: TScrollbackRenderer;
+  GRenderBuf: TBuffer;
+  GStreamTheme: TRenderTheme;
+  GStreamLines: TAnsiLineArray;
+  GStreamSeed: TAnsiLineArray;
+  GStreamChunk: Int64;
 
 const
   BW = 120;
@@ -137,6 +146,41 @@ begin
   ACtx.SetBytes(40 * BW);
 end;
 
+{ M13 S5 — 流式帧：追加 1 行 + 增量渲染（稳定前缀零重写）。
+  视口停在末尾；帧成本 = 追加 + 定位 + 末行重写。
+  模型每 500 帧重建（保持规模恒定，隔离追加 realloc 摊薄）。 }
+procedure BenchStreamAppendRender(const ACtx: IBenchContext);
+begin
+  GSbModel.AppendLines('stream', GStreamLines);
+  GRenderer.Render(GSbModel, GSbModel.TotalRows - 40, GRenderBuf, GStreamTheme);
+  BenchBlackBoxInt64(GSbModel.TotalRows);
+  Inc(GStreamChunk);
+  if GStreamChunk mod 500 = 0 then
+  begin
+    GSbModel.Free;
+    GSbModel := TScrollbackModel.Create;
+    GSbModel.SetWrapWidth(BW);
+    GSbModel.AppendLines('init', GStreamSeed);
+    GRenderer.ClearCache;
+  end;
+  ACtx.SetBytes(BW);
+end;
+
+{ M13 S5 — 追加吞吐：批量进模型（合成流，§4.2 10 万 token/s 验收） }
+procedure BenchAppendThroughput(const ACtx: IBenchContext);
+begin
+  GSbModel.AppendLines('bulk', GStreamLines);
+  BenchBlackBoxInt64(GSbModel.TotalRows);
+  Inc(GStreamChunk);
+  if GStreamChunk mod 2000 = 0 then
+  begin
+    GSbModel.Free;
+    GSbModel := TScrollbackModel.Create;
+    GSbModel.SetWrapWidth(BW);
+  end;
+  ACtx.SetBytes(System.Length(GStreamLines) * 60);
+end;
+
 { 构建 10 万行会话快照（1000 行段 × 100，避免 O(n²) 拼接） }
 procedure BuildHugeSnapshot(var ASnap: TSessionSnapshot);
 var
@@ -182,6 +226,13 @@ begin
   GSbModel.ProjectSnapshot(GSbSnapshot);
   SetLength(GSbView, 40);
   GSbOffset := 0;
+  GRenderBuf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  GRenderer := TScrollbackRenderer.Create;
+  GStreamTheme := DefaultRenderTheme(TuiThemeBuild(ttGrokNight));
+  SetLength(GStreamLines, 50);
+  GStreamLines[0].Chars := StringOfChar('x', 60);
+  GStreamSeed := nil;
+  GSbModel.AppendLines('seed', GStreamLines);
   try
     GSuite := TBenchSuite.Create('tui-render');
     GSuite
@@ -193,12 +244,16 @@ begin
       .Add('tui.DiffInto.single-dirty', @BenchDiffSingleDirty)
       .Add('tui.DiffInto.multi-dirty10', @BenchDiffMultiDirty)
       .Add('tui.AnsiBackend.DrawPatches.full', @BenchDrawPatchesFull)
-      .Add('tui.Scrollback.viewport-100k', @BenchScrollbackViewport);
+      .Add('tui.Scrollback.viewport-100k', @BenchScrollbackViewport)
+      .Add('tui.Render.stream-append', @BenchStreamAppendRender)
+      .Add('tui.Scrollback.append-throughput', @BenchAppendThroughput);
     GResults := GSuite.Run;
     GResults := nil;
   finally
     GSbSnapshot := Default(TSessionSnapshot);
     GSbModel.Free;
+    GRenderer.Free;
+    GRenderBuf.Free;
     GBBuffer.Free;
     GAFrame.Free;
     GCurr.Free;

@@ -132,6 +132,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_tui_theme
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_scrollback tests/tui/test_scrollback.lpr
 	$(BIN_DIR)/test_scrollback
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_render tests/tui/test_render.lpr
+	$(BIN_DIR)/test_render
 
 test-server: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
