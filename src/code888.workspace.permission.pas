@@ -94,28 +94,12 @@ implementation
 var
   GStrategyTable: array of TStrategy;
 
-function TrimSpaces(const S: string): string;
-var
-  L, R: Integer;
-begin
-  L := 1;
-  R := Length(S);
-  while (L <= R) and (S[L] in [' ', #9, #10, #13]) do
-    Inc(L);
-  while (R >= L) and (S[R] in [' ', #9, #10, #13]) do
-    Dec(R);
-  if L > R then
-    Result := ''
-  else
-    Result := Copy(S, L, R - L + 1);
-end;
-
 { MakeToolSpec 空串会归一成空 JSON 对象；裁决侧视为无有效输入 }
 function IsBlankPayload(const S: string): Boolean;
 var
   T: string;
 begin
-  T := TrimSpaces(S);
+  T := Trim(S);
   Result := (T = '') or (T = '{}') or (T = JSON_EMPTY_OBJECT);
 end;
 
@@ -159,9 +143,9 @@ end;
 function EffectivePayload(const Preferred, Fallback: string): string;
 begin
   if not IsBlankPayload(Preferred) then
-    Result := TrimSpaces(Preferred)
+    Result := Trim(Preferred)
   else if not IsBlankPayload(Fallback) then
-    Result := TrimSpaces(Fallback)
+    Result := Trim(Fallback)
   else
     Result := '';
 end;
@@ -239,7 +223,7 @@ function CheckPath(const LogicalRoot, CanonicalRoot, APath: string): Boolean;
 var
   R, P, Raw: string;
 begin
-  Raw := TrimSpaces(APath);
+  Raw := Trim(APath);
   if Raw = '' then
     Exit(False);
   R := PathNormalize(LogicalRoot);
@@ -326,7 +310,7 @@ var
   S: string;
   I: Integer;
 begin
-  S := TrimSpaces(Input);
+  S := Trim(Input);
   if S = '' then
     Exit('');
   { 首 token：空白分隔 }
@@ -347,7 +331,7 @@ var
   Cmd: string;
   I: Integer;
 begin
-  Cmd := TrimSpaces(Command);
+  Cmd := Trim(Command);
   if Cmd = '' then
     Exit(False);
   for I := 0 to High(Allowlist) do
@@ -363,7 +347,7 @@ var
   Cmd: string;
   I: Integer;
 begin
-  Cmd := TrimSpaces(Command);
+  Cmd := Trim(Command);
   if Cmd = '' then
     Exit(False);
   for I := 0 to High(Denylist) do
@@ -386,7 +370,7 @@ begin
   Result.Scheme := '';
   Result.Host := '';
   Result.Port := '';
-  S := TrimSpaces(CallInput);
+  S := Trim(CallInput);
   if S = '' then
     Exit;
   { 优先找 scheme://host }
@@ -462,7 +446,7 @@ begin
   Result := False;
   if (Ep.Host = '') or (Entry = '') then
     Exit;
-  E := TrimSpaces(Entry);
+  E := Trim(Entry);
   { 解析条目 }
   EScheme := '';
   EHost := E;
