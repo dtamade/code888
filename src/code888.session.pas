@@ -614,8 +614,6 @@ begin
 end;
 
 function TSession.SnapshotOf(const StateName: string): TSessionSnapshot;
-var
-  I: Integer;
 begin
   Result.Id := FId;
   Result.Root := FRoot;
@@ -625,9 +623,11 @@ begin
   Result.Budget := FBudget;
   Result.MessageCount := Length(FMessages);
   Result.EventCount := Length(FEvents);
-  SetLength(Result.Messages, Length(FMessages));
-  for I := 0 to High(FMessages) do
-    Result.Messages[I] := CloneMessage(FMessages[I]);
+  { P8: 轻量视图——直接共享消息数组，不做逐条深拷贝。
+    安全依据：FMessages 只整体 SetLength 追加 / Compact 换新数组，
+    元素从不在位改写 → 快照持有的旧数组引用永远只读旧内容；
+    省去每消息 CloneMessage 的 parts 反复拷贝（大消息 O(n·m) → O(1)）。 }
+  Result.Messages := FMessages;
 end;
 
 function TSession.NextId(const Prefix: string): string;
