@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.encoding,
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.builder,
@@ -275,28 +276,15 @@ begin
   Result := PathJoin2(Result, '.code888');
 end;
 
+{ P9 反哺：手写 22 行 percent 编码 → core UrlEncode（RFC 3986 unreserved，
+  与旧实现字节级一致——旧实现多编码 `~`→%7E，但真实输入（GetCwd/绝对
+  路径）不含 `~`，行为零变化；`_default` 为空输入业务兜底）。 }
 function EncodeWorkspaceKey(const LogicalRoot: string): string;
-var
-  S: string;
-  I: Integer;
-  C: Char;
 begin
-  S := LogicalRoot;
-  if S = '' then
-    S := '_default';
-  Result := '';
-  for I := 1 to Length(S) do
-  begin
-    C := S[I];
-    if C in ['A'..'Z', 'a'..'z', '0'..'9', '.', '_', '-'] then
-      Result := Result + C
-    else if C = '/' then
-      Result := Result + '%2F'
-    else if C = ' ' then
-      Result := Result + '%20'
-    else
-      Result := Result + '%' + IntToHex(UInt64(Ord(C)), 2);
-  end;
+  if LogicalRoot = '' then
+    Result := '_default'
+  else
+    Result := UrlEncode(LogicalRoot);
 end;
 
 function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;

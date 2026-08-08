@@ -1,7 +1,8 @@
 unit code888.provider.sse;
 {**
  * SSE 客户端帧解析（Phase 2）：从完整 body 文本抽 data 载荷。
- * core 仅有服务端 StartSSE；读端在 provider 内（见 core-http-gap）。
+ * P9 反哺：解析本体移入 core（nextpas.core.http.sse.ParseSSE），
+ * 本单元为薄包装（data 提取 + [DONE] 过滤语义不变）。
  * 禁止 uses FPC SysUtils。
  *}
 
@@ -10,7 +11,7 @@ unit code888.provider.sse;
 interface
 
 uses
-  nextpas.core.text.builder,
+  nextpas.core.http.sse,
   nextpas.core.text.conv;
 
 type
@@ -30,81 +31,19 @@ end;
 
 function ParseSSEDataPayloads(const Body: string): TSSEDataArray;
 var
-  I, Start, N: Integer;
-  Line, Frag: string;
-  C: Char;
-  Flush: Boolean;
-  B: IStringBuilder;
-
-  procedure EmitAcc;
-  var
-    Data: string;
-  begin
-    if B.Len = 0 then
-      Exit;
-    Data := B.ToString;
-    if IsSSEDonePayload(Data) then
-    begin
-      B.Clear;
-      Exit;
-    end;
-    SetLength(Result, N + 1);
-    Result[N] := Data;
-    Inc(N);
-    B.Clear;
-  end;
-
+  Evs: TSSEventArray;
+  I, N: Integer;
 begin
   Result := nil;
+  Evs := ParseSSE(Body);
   N := 0;
-  B := MakeStringBuilder(256);
-  Start := 1;
-  I := 1;
-  while I <= Length(Body) + 1 do
-  begin
-    Flush := (I > Length(Body));
-    if not Flush then
+  for I := 0 to High(Evs) do
+    if not IsSSEDonePayload(Evs[I].Data) then
     begin
-      C := Body[I];
-      if (C <> #10) and (C <> #13) then
-      begin
-        Inc(I);
-        Continue;
-      end;
+      SetLength(Result, N + 1);
+      Result[N] := Evs[I].Data;
+      Inc(N);
     end;
-    if I > Start then
-      Line := Copy(Body, Start, I - Start)
-    else
-      Line := '';
-    { strip CR }
-    if (Length(Line) > 0) and (Line[Length(Line)] = #13) then
-      SetLength(Line, Length(Line) - 1);
-
-    if Line = '' then
-      EmitAcc
-    else if (Length(Line) >= 5) and (Copy(Line, 1, 5) = 'data:') then
-    begin
-      if B.Len > 0 then
-        B.AppendStr(#10);
-      Frag := Copy(Line, 6, Length(Line) - 5);
-      { 规范：data: 值去除一个前导空格（每行独立，非仅首行） }
-      if (Length(Frag) > 0) and (Frag[1] = ' ') then
-        Frag := Copy(Frag, 2, Length(Frag) - 1);
-      B.AppendStr(Frag);
-    end;
-    { event:/id:/:comment ignored }
-
-    if Flush then
-    begin
-      EmitAcc;
-      Break;
-    end;
-    if (I <= Length(Body)) and (Body[I] = #13) and (I + 1 <= Length(Body)) and
-      (Body[I + 1] = #10) then
-      Inc(I);
-    Inc(I);
-    Start := I;
-  end;
 end;
 
 end.
