@@ -67,12 +67,20 @@ type
     FInFlight: Integer;
     FInFlightMut: INativeMutex;
     FInFlightCond: ICondVar;
+    { P9: FEntries 表锁——处理线程（create/cancel/state，gate 外）与池任务线程
+      （turn，gate 内 ReloadEntry）并发访问同一实例的 FEntries：SetLength 扩容 vs
+      遍历、Rt 替换 vs 读取均为数据竞争。锁内操作必须快速（Find/Rt 引用/Rt 方法
+      调用），不持锁做长 IO。 }
+    FTableMut: INativeMutex;
     FEntries: array of TAgentEntry;
     FOpenDocs: array of TOpenDocument;
+    function FindDocUnlocked(const AUri: string): Integer;
     function FindDoc(const AUri: string): Integer;
+    function GetOpenDocText(const AUri: string; out AText: string): Boolean;
     procedure RegisterDocument(const AUri, AText: string);
     procedure UpdateDocument(const AUri, AText: string);
     procedure RemoveDocument(const AUri: string);
+    function FindUnlocked(const AId: string): Integer;
     function Find(const AId: string): Integer;
     function CreateOrGet(const AId, ARoot: string): Integer;
     function EnsureProvider: TLLMProvider;
@@ -144,7 +152,7 @@ begin
   AHasResponse := True;
 end;
 
-function TAgentServer.FindDoc(const AUri: string): Integer;
+function TAgentServer.FindDocUnlocked(const AUri: string): Integer;
 var
   I: Integer;
 begin
@@ -154,18 +162,34 @@ begin
   Result := -1;
 end;
 
+function TAgentServer.FindDoc(const AUri: string): Integer;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FindDocUnlocked(AUri);
+  finally
+    FTableMut.Release;
+  end;
+end;
+
 procedure TAgentServer.RegisterDocument(const AUri, AText: string);
 var
   N: Integer;
 begin
-  N := FindDoc(AUri);
-  if N < 0 then
-  begin
-    N := Length(FOpenDocs);
-    SetLength(FOpenDocs, N + 1);
-    FOpenDocs[N].Uri := AUri;
+  { P9: 表锁内写——turn（池线程）files 注入并发读 FOpenDocs }
+  FTableMut.Acquire;
+  try
+    N := FindDocUnlocked(AUri);
+    if N < 0 then
+    begin
+      N := Length(FOpenDocs);
+      SetLength(FOpenDocs, N + 1);
+      FOpenDocs[N].Uri := AUri;
+    end;
+    FOpenDocs[N].Text := AText;
+  finally
+    FTableMut.Release;
   end;
-  FOpenDocs[N].Text := AText;
 end;
 
 procedure TAgentServer.UpdateDocument(const AUri, AText: string);
@@ -177,12 +201,34 @@ procedure TAgentServer.RemoveDocument(const AUri: string);
 var
   I, N: Integer;
 begin
-  N := FindDoc(AUri);
-  if N < 0 then
-    Exit;
-  for I := N to High(FOpenDocs) - 1 do
-    FOpenDocs[I] := FOpenDocs[I + 1];
-  SetLength(FOpenDocs, Length(FOpenDocs) - 1);
+  FTableMut.Acquire;
+  try
+    N := FindDocUnlocked(AUri);
+    if N < 0 then
+      Exit;
+    for I := N to High(FOpenDocs) - 1 do
+      FOpenDocs[I] := FOpenDocs[I + 1];
+    SetLength(FOpenDocs, Length(FOpenDocs) - 1);
+  finally
+    FTableMut.Release;
+  end;
+end;
+
+{ P9: 锁内重读打开文档文本——FindDoc 探测与使用之间 didClose 可能已移除该文档；
+  turn（池线程）注入场景必须锁内复制文本（字符串引用计数安全）}
+function TAgentServer.GetOpenDocText(const AUri: string; out AText: string): Boolean;
+var
+  N: Integer;
+begin
+  FTableMut.Acquire;
+  try
+    N := FindDocUnlocked(AUri);
+    Result := N >= 0;
+    if Result then
+      AText := FOpenDocs[N].Text;
+  finally
+    FTableMut.Release;
+  end;
 end;
 
 function TAgentServer.DocumentCount: Integer;
@@ -213,6 +259,7 @@ begin
   FInFlight := 0;
   FInFlightMut := Mutex;
   FInFlightCond := CondVar;
+  FTableMut := Mutex;
   FToolsEnabled := False;
   FProviderOverride := nil;
   SetLength(FEntries, 0);
@@ -271,7 +318,7 @@ begin
   inherited Destroy;
 end;
 
-function TAgentServer.Find(const AId: string): Integer;
+function TAgentServer.FindUnlocked(const AId: string): Integer;
 var
   I: Integer;
 begin
@@ -281,26 +328,43 @@ begin
       Exit(I);
 end;
 
+function TAgentServer.Find(const AId: string): Integer;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FindUnlocked(AId);
+  finally
+    FTableMut.Release;
+  end;
+end;
+
 function TAgentServer.CreateOrGet(const AId, ARoot: string): Integer;
 var
   N: Integer;
   Sess: TSession;
   Rt: TRuntime;
 begin
-  Result := Find(AId);
-  if Result >= 0 then
-    Exit(Result);
-  { 有则载无则建（对齐 D23 -s 语义）}
-  Sess := OpenOrCreateSession(FHome, ARoot, AId);
-  Rt := TRuntime.Create;
-  N := Length(FEntries);
-  SetLength(FEntries, N + 1);
-  FEntries[N].Id := AId;
-  FEntries[N].Sess := Sess;
-  FEntries[N].Rt := Rt;
-  FEntries[N].LoadedEvents := Sess.EventCount;
-  BindEntry(N);
-  Result := N;
+  { P9: 整体持表锁——SetLength 扩容会重分配数组，与其它线程的 FindUnlocked/
+    ReloadEntry 竞争；OpenOrCreateSession 含 IO，但 create 为低频路径。 }
+  FTableMut.Acquire;
+  try
+    Result := FindUnlocked(AId);
+    if Result >= 0 then
+      Exit(Result);
+    { 有则载无则建（对齐 D23 -s 语义）}
+    Sess := OpenOrCreateSession(FHome, ARoot, AId);
+    Rt := TRuntime.Create;
+    N := Length(FEntries);
+    SetLength(FEntries, N + 1);
+    FEntries[N].Id := AId;
+    FEntries[N].Sess := Sess;
+    FEntries[N].Rt := Rt;
+    FEntries[N].LoadedEvents := Sess.EventCount;
+    BindEntry(N);
+    Result := N;
+  finally
+    FTableMut.Release;
+  end;
 end;
 
 { M12 S13: 绑定入口公共过程（hooks 注册 + tools 装配 + BindSession）。
@@ -327,16 +391,23 @@ var
   Sess: TSession;
   Rt: TRuntime;
 begin
-  Sess := OpenOrCreateSession(FHome, FEntries[AEntry].Sess.Root, FEntries[AEntry].Id);
-  Rt := TRuntime.Create;
-  { Rt 不 owns session；先 Rt 后 Sess 后 Hooks（对齐 Destroy 顺序） }
-  FEntries[AEntry].Rt.Free;
-  FEntries[AEntry].Sess.Free;
-  FEntries[AEntry].Hooks.Free;
-  FEntries[AEntry].Sess := Sess;
-  FEntries[AEntry].Rt := Rt;
-  FEntries[AEntry].LoadedEvents := Sess.EventCount;
-  BindEntry(AEntry);
+  { P9: 表锁内替换元素——gate 只串行同 session 的连接，cancel 分支（gate 外）
+    并发读 FEntries[AEntry].Rt；Rt 是 class 引用无引用计数，替换必须与读取互斥。 }
+  FTableMut.Acquire;
+  try
+    Sess := OpenOrCreateSession(FHome, FEntries[AEntry].Sess.Root, FEntries[AEntry].Id);
+    Rt := TRuntime.Create;
+    { Rt 不 owns session；先 Rt 后 Sess 后 Hooks（对齐 Destroy 顺序） }
+    FEntries[AEntry].Rt.Free;
+    FEntries[AEntry].Sess.Free;
+    FEntries[AEntry].Hooks.Free;
+    FEntries[AEntry].Sess := Sess;
+    FEntries[AEntry].Rt := Rt;
+    FEntries[AEntry].LoadedEvents := Sess.EventCount;
+    BindEntry(AEntry);
+  finally
+    FTableMut.Release;
+  end;
 end;
 
 function TAgentServer.EnsureProvider: TLLMProvider;
@@ -468,14 +539,20 @@ begin
     B.BeginObject;
     B.Key('documents');
     B.BeginArray;
-    for I := 0 to High(FOpenDocs) do
-    begin
-      B.BeginObject;
-      B.Key('uri');
-      B.Str(FOpenDocs[I].Uri);
-      B.Key('length');
-      B.Int(Length(FOpenDocs[I].Text));
-      B.EndObject;
+    { P9: 锁内遍历——turn（池线程）files 注入并发读写 FOpenDocs }
+    FTableMut.Acquire;
+    try
+      for I := 0 to High(FOpenDocs) do
+      begin
+        B.BeginObject;
+        B.Key('uri');
+        B.Str(FOpenDocs[I].Uri);
+        B.Key('length');
+        B.Int(Length(FOpenDocs[I].Text));
+        B.EndObject;
+      end;
+    finally
+      FTableMut.Release;
     end;
     B.EndArray;
     B.EndObject;
@@ -539,9 +616,18 @@ begin
     begin
       { M12 S6: 幂等取消——标记 + 写 session_state 事件（M8 S14 语义）。
         M12 S14: 异步模式（turn 在池任务线程）用线程安全 RequestCancel——
-        只打断 token + 原子置 asCancelled，磁盘事件由 turn 任务落盘，规避跨线程写。 }
+        只打断 token + 原子置 asCancelled，磁盘事件由 turn 任务落盘，规避跨线程写。
+        P9: 表锁内访问 FEntries[Ent].Rt——池线程可能在 gate 内 ReloadEntry
+        （替换 Rt 并 Free 旧实例），gate 外读取会拿到悬垂 class 引用。 }
       if FSink <> nil then
-        FEntries[Ent].Rt.RequestCancel
+      begin
+        FTableMut.Acquire;
+        try
+          FEntries[Ent].Rt.RequestCancel;
+        finally
+          FTableMut.Release;
+        end;
+      end
       else
         FEntries[Ent].Rt.Cancel;
       RespondResult(AMsg, 'null', AResponse, AHasResponse);
@@ -615,14 +701,17 @@ begin
             end;
             Continue;
           end;
-          if InjectedBytes + Length(FOpenDocs[DocIdx].Text) > MAX_INJECT_BYTES_TOTAL then
+          { P9: 锁内重读——FindDoc 与使用之间 didClose 可能已移除该文档（跳过注入）}
+          if not GetOpenDocText(UriStr, Root) then
+            Continue;
+          if InjectedBytes + Length(Root) > MAX_INJECT_BYTES_TOTAL then
             Break;
           if Injected > 0 then
             Text := Text + #13#10;
           Text := Text + '<file uri="' + UriStr + '">' +
-            TruncateInjectText(FOpenDocs[DocIdx].Text) + '</file>';
+            TruncateInjectText(Root) + '</file>';
           Inc(Injected);
-          Inc(InjectedBytes, Length(FOpenDocs[DocIdx].Text));
+          Inc(InjectedBytes, Length(Root));
         end;
       end;
       { M12 S13: turn 过门闩（同 session 跨连接全局 FIFO 串行）+ 锁内 reload：
