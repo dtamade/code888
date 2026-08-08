@@ -45,6 +45,22 @@ begin
   CheckTrue(IsSSEDonePayload('[DONE]'), 'done');
 end;
 
+{ 多行 data 累积：每行去除一个前导空格（SSE 规范），跨行 \n 拼接 }
+procedure TestSSEMultilineSpacing;
+var
+  Body: string;
+  P: TSSEDataArray;
+begin
+  Body :=
+    'data: hello' + #10 +
+    'data:  world' + #10 +
+    #10;
+  P := ParseSSEDataPayloads(Body);
+  CheckEqual(Int64(1), Int64(Length(P)), 'one payload');
+  { 每行各去一个前导空格：第二行两个空格去一个留一个 }
+  CheckEqual('hello' + #10 + ' world', P[0], 'per-line single space trimmed');
+end;
+
 procedure TestOpenAINonStreamParse;
 var
   Body: string;
@@ -2125,6 +2141,7 @@ end;
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
+  T.Test('SSE multiline spacing', @TestSSEMultilineSpacing);
   T.Test('OpenAI non-stream parse', @TestOpenAINonStreamParse);
   T.Test('OpenAI SSE parse', @TestOpenAISSEParse);
   T.Test('OpenAI provider scripted', @TestOpenAIProviderScripted);

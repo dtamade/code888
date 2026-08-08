@@ -9,6 +9,10 @@ unit code888.provider.sse;
 
 interface
 
+uses
+  nextpas.core.text.builder,
+  nextpas.core.text.conv;
+
 type
   TSSEDataArray = array of string;
 
@@ -19,53 +23,41 @@ function IsSSEDonePayload(const Data: string): Boolean;
 
 implementation
 
-function TrimSSE(const S: string): string;
-var
-  L, R: Integer;
-begin
-  L := 1;
-  R := Length(S);
-  while (L <= R) and (S[L] <= ' ') do
-    Inc(L);
-  while (R >= L) and (S[R] <= ' ') do
-    Dec(R);
-  if R < L then
-    Result := ''
-  else
-    Result := Copy(S, L, R - L + 1);
-end;
-
 function IsSSEDonePayload(const Data: string): Boolean;
 begin
-  Result := TrimSSE(Data) = '[DONE]';
+  Result := Trim(Data) = '[DONE]';
 end;
 
 function ParseSSEDataPayloads(const Body: string): TSSEDataArray;
 var
   I, Start, N: Integer;
-  Line, AccData: string;
+  Line, Frag: string;
   C: Char;
   Flush: Boolean;
+  B: IStringBuilder;
 
   procedure EmitAcc;
+  var
+    Data: string;
   begin
-    if AccData = '' then
+    if B.Len = 0 then
       Exit;
-    if IsSSEDonePayload(AccData) then
+    Data := B.ToString;
+    if IsSSEDonePayload(Data) then
     begin
-      AccData := '';
+      B.Clear;
       Exit;
     end;
     SetLength(Result, N + 1);
-    Result[N] := AccData;
+    Result[N] := Data;
     Inc(N);
-    AccData := '';
+    B.Clear;
   end;
 
 begin
   Result := nil;
   N := 0;
-  AccData := '';
+  B := MakeStringBuilder(256);
   Start := 1;
   I := 1;
   while I <= Length(Body) + 1 do
@@ -92,12 +84,13 @@ begin
       EmitAcc
     else if (Length(Line) >= 5) and (Copy(Line, 1, 5) = 'data:') then
     begin
-      if AccData <> '' then
-        AccData := AccData + #10;
-      AccData := AccData + Copy(Line, 6, Length(Line) - 5);
-      { trim one leading space after data: }
-      if (Length(AccData) > 0) and (AccData[1] = ' ') then
-        AccData := Copy(AccData, 2, Length(AccData) - 1);
+      if B.Len > 0 then
+        B.AppendStr(#10);
+      Frag := Copy(Line, 6, Length(Line) - 5);
+      { 规范：data: 值去除一个前导空格（每行独立，非仅首行） }
+      if (Length(Frag) > 0) and (Frag[1] = ' ') then
+        Frag := Copy(Frag, 2, Length(Frag) - 1);
+      B.AppendStr(Frag);
     end;
     { event:/id:/:comment ignored }
 
