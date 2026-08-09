@@ -231,6 +231,7 @@ module-registry：`tui` 允许依赖 `nextpas.core.tui`；实现阶段可只读 
 |------|------|
 | [CONTRACT.md](CONTRACT.md) | **D27** 双路径、Phase6 面、反哺 |
 | [LAYOUT.md](LAYOUT.md) | **响应式布局/断点/面板/文本选择**（宽·窄·竖屏设计，S8） |
+| [VIEWS.md](VIEWS.md) | **视图系统**：区域面板 + 块渲染器注册表（thinking/工具/diff/文件块）+ 子代理面板 + 覆盖层 |
 | [DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md) | 可选 UX 附录（三区/slash 灵感；非依赖） |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 位置、数据流、应用内子系统 |
 | [tests/focused-gate.md](tests/focused-gate.md) | 含 **TC-D27-*** |

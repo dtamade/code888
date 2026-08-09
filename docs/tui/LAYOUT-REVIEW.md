@@ -70,3 +70,11 @@
 
 拒绝留证：opencode 插件动态侧栏、codex 弹层栈、codex desired_height 运行时测量
 （LAYOUT.md §11.3）。
+
+## 四审（v4 视图系统，2026-08-09）
+
+> 新增 `VIEWS.md`（面板系统 + 块渲染器注册表 + 子代理面板 + 覆盖层）：
+> 8 项关键断言全通过；三仓对照（块渲染：codex Renderable trait 测量时序 vs
+> 我们纯函数行流注册表；面板：opencode 运行时插件 vs 编译期注册；子代理：
+> opencode dialog vs 右栏栈面板）。未发现 P0/P1 级问题。
+> 切片：S14 块渲染器体系、S15 子代理面板（独立绿门）。
