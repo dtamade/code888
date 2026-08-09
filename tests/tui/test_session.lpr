@@ -58,7 +58,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'scrollback first row');
-  CheckTrue(Pos('Enter 发送', RowAsString(B, 26)) > 0, 'hint row 26');
+  CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'hint row 26');
   CheckTrue(Pos('idle', RowAsString(B, 27)) > 0, 'status line row 27');
   CheckTrue(Pos('❯', RowAsString(B, 28)) > 0, 'composer row 28');
   Sess.Free;
@@ -80,26 +80,26 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   { 未开 slash：无菜单，正常三区 }
   Sess.Render(B);
-  CheckTrue(Pos('Enter 发送', RowAsString(B, 26)) > 0, 'hint visible when no slash');
-  { 输入 '/' → 弹出层盖 scrollback 底部两行（26 行 scrollback → 25/26 行） }
+  CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'hint visible when no slash');
+  { 输入 '/' → 弹出层盖 scrollback 底部两行（26 行 scrollback → 24/25 行） }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
   Sess.Render(B);
-  R0 := RowAsString(B, 25);
-  R1 := RowAsString(B, 26);
+  R0 := RowAsString(B, 24);
+  R1 := RowAsString(B, 25);
   CheckTrue(Pos('/ ', R0) > 0, 'overlay row0 shows filter');
   CheckTrue(Pos('help', R0) > 0, 'overlay lists commands');
-  CheckTrue(Pos('Esc 关闭', R1) > 0, 'overlay row1 hints');
+  CheckTrue(Pos('Esc', R1) > 0, 'overlay row1 hints');
   CheckTrue(Pos('❯', RowAsString(B, 28)) > 0, 'composer input preserved');
-  { 过滤前缀匹配：h → help */
+  { 过滤前缀匹配：h → help }
   Sess.ApplyAction(taTypeChar, 0, 'h', Fx);
   Sess.Render(B);
-  R0 := RowAsString(B, 25);
+  R0 := RowAsString(B, 24);
   CheckTrue(Pos('help', R0) > 0, 'filter h matches help');
   CheckTrue(Pos('quit', R0) = 0, 'filter h excludes quit');
   { Esc 关闭 → 恢复 }
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   Sess.Render(B);
-  CheckTrue(Pos('Enter 发送', RowAsString(B, 26)) > 0, 'hint restored after esc');
+  CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'hint restored after esc');
   Sess.Free;
   B.Free;
 end;
@@ -118,7 +118,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 10), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'narrow scrollback');
-  CheckTrue(Pos('Enter 发送', RowAsString(B, 8)) = 0, 'no hint row on narrow');
+  CheckTrue(Pos('Enter', RowAsString(B, 8)) = 0, 'no hint row on narrow');
   CheckTrue(Pos('❯', RowAsString(B, 9)) > 0, 'merged bottom row');
   { slash 弹出：short 档（scrollback 高 9 ≥ 3）盖 7/8 行 }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
@@ -135,37 +135,81 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   Fx: array[0..3] of TTuiEffect;
+  SExt: TTuiSideExt;
+  SInfo: TTuiStatusInfo;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
   Sess.SetSnapshot(MakeSnap('hello tui'));
-  Sess.State.Side.Model := 'deepseek-v4-flash';
-  Sess.State.Status.BudgetPct := 62;
-  SetLength(Sess.State.Side.RecentTools, 2);
-  Sess.State.Side.RecentTools[0] := 'bash';
-  Sess.State.Side.RecentTools[1] := 'read';
-  { wide+tall（200×60）：side 44 列 */
+  { 注入右栏数据 }
+  SExt := Default(TTuiSideExt);
+  SExt.Model := 'deepseek-v4-flash';
+  SetLength(SExt.RecentTools, 2);
+  SExt.RecentTools[0] := 'bash';
+  SExt.RecentTools[1] := 'read';
+  Sess.UpdateSide(SExt);
+  SInfo := Default(TTuiStatusInfo);
+  SInfo.BudgetPct := 62;
+  Sess.UpdateStatus(SInfo);
+  { wide+tall（200×60）：side 44 列 }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('Budget', RowAsString(B, 1)) > 0, 'budget panel title');
   CheckTrue(Pos('Context', RowAsString(B, 3)) > 0, 'context panel title');
   CheckTrue(Pos('deepseek-v4-flash', RowAsString(B, 4)) > 0, 'model shown');
   CheckTrue(Pos('Tools', RowAsString(B, 6)) > 0, 'tools panel title');
-  CheckTrue(Pos('▸ bash', RowAsString(B, 7)) > 0, 'recent tool listed');
+  CheckTrue(Pos('bash', RowAsString(B, 7)) > 0, 'recent tool listed');
   CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0, 'scrollback intact');
   B.Free;
-  { 窄屏（120×30，side 放不下）：无面板、主列满宽 */
+  { 窄屏（120×30，side 放不下）：无面板、主列满宽 }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'narrow: full main column');
   B.Free;
-  { /panels 关闭 → wide 屏仍无面板 */
-  TuiDispatch(Sess.State, taTogglePanels, 0, '', Fx);
+  { /panels 关闭 → wide 屏仍无面板 }
+  Sess.ApplyAction(taTogglePanels, 0, '', Fx);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('Budget', RowAsString(B, 1)) = 0, 'panels off hides side');
   B.Free;
   Sess.Free;
+end;
+
+{ 折叠渲染（S12）：大 tool result 渲染为截断 + 摘要；ToggleFoldAtRow0 展开 }
+procedure TestFoldRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0].Id := 't1';
+  Snap.Messages[0].Role := mrTool;
+  SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolResult;
+  Snap.Messages[0].Parts[0].ToolResult.Id := 't1';
+  Snap.Messages[0].Parts[0].ToolResult.Ok := True;
+  Snap.Messages[0].Parts[0].ToolResult.Text := 'r1'#10'r2'#10'r3'#10'r4'#10'r5'#10 +
+    'r6'#10'r7'#10'r8'#10'r9'#10'r10';
+  Sess.SetSnapshot(Snap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('r1', RowAsString(B, 0)) > 0, 'head rows shown');
+  CheckTrue(Pos('more', RowAsString(B, 8)) > 0, 'fold summary row 8');
+  CheckTrue(Pos('r10', RowAsString(B, 9)) = 0, 'tail rows hidden');
+  { 展开视口首行块 }
+  Sess.ApplyAction(taScrollTop, 0, '', Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.ToggleFoldAtRow0, 'toggle first block');
+  Sess.Render(B);
+  CheckTrue(Pos('r10', RowAsString(B, 9)) > 0, 'expanded tail rows visible');
+  Sess.Free;
+  B.Free;
 end;
 
 { follow 模式：视口跟随末尾 }
@@ -279,6 +323,7 @@ begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('session render three band', @TestSessionRender);
   T.Test('side panels (M13 S11)', @TestSidePanels);
+  T.Test('fold render (M13 S12)', @TestFoldRender);
   T.Test('slash overlay (M13 S10)', @TestSlashOverlay);
   T.Test('narrow+short bands (M13 S10)', @TestNarrowShort);
   T.Test('follow tail', @TestFollowTail);

@@ -50,7 +50,24 @@ begin
   CheckTrue(TuiCommandParse('') = tcUnknown, 'empty');
 end;
 
-{ /panels 开关：taTogglePanels 与 slash 命令双通道 }
+{ 折叠块展开/收起集合（S12） }
+procedure TestFoldToggle;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  St := TuiStateInit;
+  CheckEqual(0, System.Length(St.FoldExpanded), 'empty fold set');
+  TuiDispatch(St, taToggleFold, 3, '', Fx);
+  CheckEqual(1, System.Length(St.FoldExpanded), 'one expanded');
+  CheckEqual(3, St.FoldExpanded[0], 'index kept');
+  TuiDispatch(St, taToggleFold, 5, '', Fx);
+  CheckEqual(2, System.Length(St.FoldExpanded), 'two expanded');
+  TuiDispatch(St, taToggleFold, 3, '', Fx);
+  CheckEqual(1, System.Length(St.FoldExpanded), 'toggle off removes');
+  CheckEqual(5, St.FoldExpanded[0], 'other stays');
+end;
+
 procedure TestPanelsToggle;
 var
   St: TTuiState;
@@ -169,6 +186,7 @@ begin
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
+  T.Test('fold toggle (M13 S12)', @TestFoldToggle);
   T.Test('scroll dispatch (M13 S7)', @TestScroll);
   T.Test('layout dispatch (M13 S7)', @TestLayoutDispatch);
 

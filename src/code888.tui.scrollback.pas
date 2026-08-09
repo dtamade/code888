@@ -26,6 +26,13 @@ uses
 type
   TScrollbackKind = (sbUser, sbAgent, sbToolCall, sbToolResult, sbSystem, sbError);
 
+const
+  { 折叠阈值常量表（LAYOUT §5.1；对齐 grok group_max_visible 语义；
+    供 session/渲染层构造 TScrollbackFoldOptions） }
+  kFoldToolResultRows = 8;
+  kFoldGroupMax = 10;
+
+type
   { 一个内容块：来源消息 + 逻辑行（ANSI 语义已解析）+ wrap 行数缓存 }
   TScrollbackBlock = record
     Kind: TScrollbackKind;
@@ -40,6 +47,14 @@ type
   TScrollbackViewLine = record
     BlockIndex: Integer;
     Text: AnsiString;
+  end;
+
+  { 折叠选项（LAYOUT §5.1 阈值常量表；只影响渲染层视口映射，不动模型 TotalRows） }
+  TScrollbackFoldOptions = record
+    ToolResultRows: Integer;   { 单块 > 此行数折叠；0 = 禁用 }
+    GroupMax: Integer;         { 连续同 kind 块 ≥ 此数合并为 ▸ N more；0 = 禁用 }
+    Expanded: array of Int64;  { 展开的块索引（TTuiState.FoldExpanded 派生） }
+    function IsExpanded(AIndex: Integer): Boolean;
   end;
 
   TScrollbackModel = class
@@ -68,10 +83,22 @@ type
     function ViewportLines(AViewRow0: Int64; AHeight: Integer;
       out ALines: array of TScrollbackViewLine): Integer;
 
+    { 带折叠选项的视口映射（折叠 = 渲染层截断；TotalRows/定位不变） }
+    function ViewportLinesFold(AViewRow0: Int64; AHeight: Integer;
+      const AFold: TScrollbackFoldOptions;
+      out ALines: array of TScrollbackViewLine): Integer;
+
+    { sticky 头（LAYOUT §5.3）：视口顶部之上最近的 User 块首行；
+      返回 BlockIndex = -1 表示无（正停在 User 块头 / 无 User 块）。 }
+    function StickyHeader(AViewRow0: Int64): TScrollbackViewLine;
+
     function BlockCount: Integer;
     function BlockAt(AIndex: Integer): TScrollbackBlock;
     function TotalRows: Int64;
     function WrapWidth: Integer;
+
+    { 行 → 块索引（视口首行折叠开关定位用；无块返回 -1） }
+    function RowBlockIndex(AViewRow0: Int64): Integer;
   end;
 
   { 按消息投影块（供 ProjectSnapshot 内部 + 单条追加） }
@@ -82,7 +109,8 @@ implementation
 
 uses
   nextpas.core.text.grapheme,
-  nextpas.core.text.width;
+  nextpas.core.text.width,
+  nextpas.core.text.conv;
 
 const
   kDefaultWrapWidth = 100;
@@ -401,7 +429,25 @@ begin
   Result := False;
 end;
 
+function TScrollbackFoldOptions.IsExpanded(AIndex: Integer): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to System.Length(Expanded) - 1 do
+    if Expanded[I] = AIndex then
+      Exit(True);
+  Result := False;
+end;
+
 function TScrollbackModel.ViewportLines(AViewRow0: Int64; AHeight: Integer;
+  out ALines: array of TScrollbackViewLine): Integer;
+begin
+  Result := ViewportLinesFold(AViewRow0, AHeight, Default(TScrollbackFoldOptions),
+    ALines);
+end;
+
+function TScrollbackModel.ViewportLinesFold(AViewRow0: Int64; AHeight: Integer;
+  const AFold: TScrollbackFoldOptions;
   out ALines: array of TScrollbackViewLine): Integer;
 var
   LBlock, LWithin: Integer;
@@ -409,6 +455,11 @@ var
   LRow: Integer;
   LPos, LLen, LSeg: Integer;
   LRowOff: Integer;
+  LMaxRows: Integer;
+  LGroupRun: Integer;
+  LGroupSkip: Integer;
+  LRemainBlock: Int64;
+  LFoldThis: Boolean;
 begin
   Result := 0;
   if AHeight <= 0 then
@@ -416,8 +467,52 @@ begin
   if not FindBlockForRow(AViewRow0, LBlock, LWithin) then
     Exit;
   LRowsLeft := AHeight;
+  LGroupRun := 0;
+  LGroupSkip := 0;
   while (LBlock < System.Length(FBlocks)) and (LRowsLeft > 0) do
   begin
+    { 组级折叠：连续未展开 sbToolResult ≥ GroupMax → 第 GroupMax 个起合并 }
+    LGroupSkip := 0;
+    if (AFold.GroupMax > 0) and (LWithin = 0) and
+      (FBlocks[LBlock].Kind = sbToolResult) and
+      not AFold.IsExpanded(LBlock) then
+    begin
+      if FBlocks[LBlock].RowCount > 0 then
+      begin
+        if LGroupRun < AFold.GroupMax then
+          Inc(LGroupRun)
+        else
+        begin
+          LRemainBlock := 1;
+          while (LBlock + LRemainBlock < System.Length(FBlocks)) and
+            (FBlocks[LBlock + LRemainBlock].Kind = sbToolResult) and
+            not AFold.IsExpanded(LBlock + LRemainBlock) do
+            Inc(LRemainBlock);
+          if Result < System.Length(ALines) then
+          begin
+            ALines[Result].BlockIndex := LBlock;
+            ALines[Result].Text := '▸ ' + IntToStr(LRemainBlock) + ' more（Enter 展开）';
+          end;
+          Inc(Result);
+          Dec(LRowsLeft);
+          Inc(LBlock, LRemainBlock);
+          Continue;
+        end;
+      end;
+    end
+    else if (LGroupRun > 0) and (FBlocks[LBlock].Kind <> sbToolResult) then
+      LGroupRun := 0;
+
+    { 单块行数折叠：sbToolResult 块总行数 > ToolResultRows → 前 N 行 + 摘要 }
+    LMaxRows := 0;
+    LFoldThis := False;
+    if (AFold.ToolResultRows > 0) and (FBlocks[LBlock].Kind = sbToolResult) and
+      not AFold.IsExpanded(LBlock) and
+      (FBlocks[LBlock].RowCount > AFold.ToolResultRows) then
+    begin
+      LMaxRows := AFold.ToolResultRows;
+      LFoldThis := True;
+    end;
     { 前缀和二分：RowOffsets[LRow] <= LWithin < RowOffsets[LRow+1] → 逻辑行 LRow。
       视口按逻辑行粒度取景（wrap 不跨逻辑行，向上对齐）。 }
     LRowOff := 0;
@@ -445,6 +540,8 @@ begin
         end;
         Inc(Result);
         Dec(LRowsLeft);
+        if LMaxRows > 0 then
+          Dec(LMaxRows);
       end
       else
         while (LRowsLeft > 0) and (LPos < LLen) do
@@ -462,16 +559,66 @@ begin
           Inc(Result);
           Inc(LPos, LSeg);
           Dec(LRowsLeft);
+          if LMaxRows > 0 then
+            Dec(LMaxRows);
         end;
       Inc(LRow);
+      if LFoldThis and (LMaxRows = 0) then
+      begin
+        { 折叠截断：摘要行（剩余渲染行数）+ 跳过该块剩余行 }
+        if (LRowsLeft > 0) and (Result < System.Length(ALines)) then
+        begin
+          ALines[Result].BlockIndex := LBlock;
+          ALines[Result].Text := '… ' +
+            IntToStr(FBlocks[LBlock].RowCount - AFold.ToolResultRows) +
+            ' more（Enter 展开）';
+          Inc(Result);
+          Dec(LRowsLeft);
+        end;
+        Break;
+      end;
     end;
     Inc(LBlock);
+  end;
+end;
+
+function TScrollbackModel.StickyHeader(AViewRow0: Int64): TScrollbackViewLine;
+var
+  LBlock, LWithin: Integer;
+begin
+  Result.BlockIndex := -1;
+  if not FindBlockForRow(AViewRow0, LBlock, LWithin) then
+    Exit;
+  { 正停在 User 块头：无需 sticky }
+  if (FBlocks[LBlock].Kind = sbUser) and (LWithin = 0) then
+    Exit;
+  { 向上找最近 sbUser 块（块表有序，线性回溯即可） }
+  Dec(LBlock);
+  while LBlock >= 0 do
+  begin
+    if FBlocks[LBlock].Kind = sbUser then
+    begin
+      Result.BlockIndex := LBlock;
+      if System.Length(FBlocks[LBlock].Lines) > 0 then
+        Result.Text := FBlocks[LBlock].Lines[0].Chars;
+      Exit;
+    end;
+    Dec(LBlock);
   end;
 end;
 
 function TScrollbackModel.BlockCount: Integer;
 begin
   Result := System.Length(FBlocks);
+end;
+
+function TScrollbackModel.RowBlockIndex(AViewRow0: Int64): Integer;
+var
+  LWithin: Integer;
+begin
+  if FindBlockForRow(AViewRow0, Result, LWithin) then
+    Exit;
+  Result := -1;
 end;
 
 function TScrollbackModel.BlockAt(AIndex: Integer): TScrollbackBlock;

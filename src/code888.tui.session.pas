@@ -43,6 +43,7 @@ type
     FTheme: TTuiTheme;
     FViewH: Integer;                { 滚动区高（上次 Render 布局；PageUp 用） }
     function ViewRow0(AHeight: Integer): Int64;
+    function BlockIndexAtRow0: Integer;
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -67,6 +68,12 @@ type
     procedure Render(ABuf: TBuffer);
 
     property State: TTuiState read FState;
+    { 视口首行块折叠开关（滚动焦点 Enter 展开交互，S12） }
+    function ToggleFoldAtRow0: Boolean;
+
+    { 外部注入只读元信息（右栏数据源；dispatch 无关的展示数据） }
+    procedure UpdateStatus(const AInfo: TTuiStatusInfo);
+    procedure UpdateSide(const AExt: TTuiSideExt);
     property Model: TScrollbackModel read FModel;
   end;
 
@@ -115,6 +122,34 @@ begin
   end;
 end;
 
+{ 视口首行所在块索引（滚动焦点 Enter 展开/收起用；-1 = 无） }
+function TuiSession.BlockIndexAtRow0: Integer;
+begin
+  Result := FModel.RowBlockIndex(ViewRow0(FViewH));
+end;
+
+{ 切换视口首行块的折叠状态（S12 展开交互入口） }
+function TuiSession.ToggleFoldAtRow0: Boolean;
+var
+  LIdx: Integer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  LIdx := BlockIndexAtRow0;
+  Result := LIdx >= 0;
+  if Result then
+    ApplyAction(taToggleFold, LIdx, '', Fx);
+end;
+
+procedure TuiSession.UpdateStatus(const AInfo: TTuiStatusInfo);
+begin
+  FState.Status := AInfo;
+end;
+
+procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);
+begin
+  FState.Side := AExt;
+end;
+
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
 var
@@ -133,9 +168,16 @@ begin
 end;
 
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
+var
+  LFold: TScrollbackFoldOptions;
 begin
+  LFold := Default(TScrollbackFoldOptions);
+  LFold.ToolResultRows := kFoldToolResultRows;
+  LFold.GroupMax := kFoldGroupMax;
+  LFold.Expanded := FState.FoldExpanded;
   FRenderer.Render(FModel, ViewRow0(ALayout.Scrollback.Height), ABuf,
-    DefaultRenderTheme(FTheme), ALayout.Scrollback.Height);
+    DefaultRenderTheme(FTheme), LFold, ALayout.Scrollback.Height,
+    ALayout.Scrollback.Y);
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
@@ -162,11 +204,12 @@ begin
     ABuf.SetString(LX, LY, LText, ThemeStyleFocus(FTheme));
     if ALayout.Side.Height >= kPanelMinH + 1 then
     begin
-      LText := StringOfChar('▓', (FState.Status.BudgetPct * ALayout.Side.Width) div 100)
-        + StringOfChar('░', ALayout.Side.Width -
-          ((FState.Status.BudgetPct * ALayout.Side.Width) div 100));
-      if System.Length(LText) > ALayout.Side.Width then
-        LText := System.Copy(LText, 1, ALayout.Side.Width);
+      LText := '';
+      while System.Length(LText) <
+        (FState.Status.BudgetPct * ALayout.Side.Width) div 100 do
+        LText := LText + '▓';
+      while System.Length(LText) < ALayout.Side.Width do
+        LText := LText + '░';
       ABuf.SetString(LX, LY + 1, LText, ThemeStyleDim(FTheme));
       LRow := LY + 2;
     end
@@ -228,11 +271,23 @@ begin
 end;
 
 procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
+var
+  LText: string;
+begin
+  if ALayout.Hint.Height < 1 then
+    Exit;
+  ABuf.ClearRect(ALayout.Hint);
+  LText := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
+  if System.Length(LText) > ALayout.Hint.Width then
+    LText := System.Copy(LText, 1, ALayout.Hint.Width);
+  ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(FTheme));
+end;
 
 procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LText: string;
 begin
+  ABuf.ClearRect(ALayout.Status);
   LText := TuiStatusLine(FState.Status);
   if System.Length(LText) > ALayout.Status.Width then
     LText := System.Copy(LText, 1, ALayout.Status.Width);
@@ -249,6 +304,8 @@ var
   LStyle: TStyle;
 begin
   LPrompt := '❯ ';
+  ABuf.ClearRect(TRect.Make(ALayout.Composer.X, ALayout.Composer.Y,
+    ALayout.Composer.Width, 1));
   LText := LPrompt + FState.Composer.Input.Text;
   if System.Length(LText) > ALayout.Composer.Width then
     LText := System.Copy(LText, 1, ALayout.Composer.Width);
@@ -288,20 +345,22 @@ begin
   LRow0 := LRow1 - 1;
   if ALayout.Scrollback.Height < 3 then
     LRow0 := LRow1;
-  { 行 1：过滤输入 + 匹配命令列表（前缀匹配） }
+  { 行 1：过滤输入 + 匹配命令列表（前缀匹配，按命令名去 / 前缀） }
   LFilter := FState.SlashFilter;
+  ABuf.ClearRect(TRect.Make(0, LRow0, ALayout.Scrollback.Width, 1));
   LText := '/ ' + LFilter + '  ▸';
   for LCmd := tcHelp to tcCompact do
   begin
     LName := TuiCommandName(LCmd);
     if (System.Length(LFilter) = 0) or
-      (System.Copy(LName, 1, System.Length(LFilter)) = LFilter) then
+      (System.Copy(LName, 2, System.Length(LFilter)) = LFilter) then
       LText := LText + ' ' + LName;
   end;
   if System.Length(LText) > ALayout.Scrollback.Width then
     LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
   ABuf.SetString(0, LRow0, LText, ThemeStyleText(FTheme));
   { 行 2：操作提示 }
+  ABuf.ClearRect(TRect.Make(0, LRow1, ALayout.Scrollback.Width, 1));
   LText := '↑↓ 选择 · Enter 执行 · Esc 关闭';
   if System.Length(LText) > ALayout.Scrollback.Width then
     LText := System.Copy(LText, 1, ALayout.Scrollback.Width);

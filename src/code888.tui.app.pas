@@ -68,6 +68,7 @@ type
     SlashItems: array of string;
     Side: TTuiSideExt;     { 右栏数据源（wide + PanelsVisible 才显示） }
     PanelsVisible: Boolean;{ 右栏开关（auto：wide 判定由布局承担） }
+    FoldExpanded: array of Int64;  { 展开的折叠块索引（S12；滚动焦点 Enter 切换） }
   end;
 
   { 动作：同步状态转换 + 出队 Effects }
@@ -87,6 +88,7 @@ type
     taCancel,           { 取消当前运行 }
     taEscape,           { Esc：退出 slash 模式 / 清空 composer }
     taTogglePanels,     { 右栏开/关（/panels） }
+    taToggleFold,       { 折叠块展开/收起（AArg = 块索引） }
     taSlashCommand      { 执行 slash 命令（已选定） }
   );
 
@@ -199,7 +201,13 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
     Inc(Result);
   end;
 
+var
+  LFound: Boolean;
+  LI: Integer;
+
 begin
+  LFound := False;
+  LI := 0;
   Result := 0;
   case AAction of
     taAppendUser, taAppendAgent, taAppendTool:
@@ -309,6 +317,24 @@ begin
       end;
     taTogglePanels:
       AState.PanelsVisible := not AState.PanelsVisible;
+    taToggleFold:
+      if AArg >= 0 then
+      begin
+        LFound := False;
+        for LI := 0 to System.Length(AState.FoldExpanded) - 1 do
+          if AState.FoldExpanded[LI] = AArg then
+          begin
+            System.Delete(AState.FoldExpanded, LI, 1);
+            LFound := True;
+            Break;
+          end;
+        if not LFound then
+        begin
+          System.SetLength(AState.FoldExpanded,
+            System.Length(AState.FoldExpanded) + 1);
+          AState.FoldExpanded[System.Length(AState.FoldExpanded) - 1] := AArg;
+        end;
+      end;
     taSlashCommand:
       begin
         case TuiCommandParse(AArgStr) of

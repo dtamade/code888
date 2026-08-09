@@ -69,7 +69,7 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   B.DirtyRows := 0;
-  R.Render(M, 0, B, DefaultRenderTheme(Th));
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckTrue(B.DirtyRows <> 0, 'first frame writes rows');
   CheckEqual('line 1', TrimRight(Copy(RowAsString(B, 0), 1, 6)), 'first row text');
   CheckEqual('line 40', TrimRight(Copy(RowAsString(B, 39), 1, 7)), 'row 40 text');
@@ -92,13 +92,13 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   B.DirtyRows := 0;
-  R.Render(M, 0, B, DefaultRenderTheme(Th));
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   B.DirtyRows := 0;
   { 流式追加 1 行（同消息，进同一块） }
   SetLength(L, 1);
   L[0].Chars := 'fourth';
   M.AppendLines('m1', L);
-  R.Render(M, 0, B, DefaultRenderTheme(Th));
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckTrue(B.DirtyRows = (QWord(1) shl 3), 'only last row rewritten (bit3)');
   CheckEqual('fourth', TrimRight(RowAsString(B, 3)), 'appended row visible');
   R.Free;
@@ -124,9 +124,9 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   B.DirtyRows := 0;
-  R.Render(M, 0, B, DefaultRenderTheme(Th));
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   B.DirtyRows := 0;
-  R.Render(M, 10, B, DefaultRenderTheme(Th));
+  R.Render(M, 10, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckTrue(B.DirtyRows = (QWord(1) shl 40) - 1, 'scroll rewrites full viewport');
   R.Free;
   B.Free;
@@ -162,7 +162,7 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   B.DirtyRows := 0;
-  R.Render(M, 0, B, DefaultRenderTheme(Th));
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   LCell := B.CellAt(0, 0)^;
   LStyle := StyleFg(Th.Err);
   CheckTrue(ColorEquals(LCell.Fg, LStyle.Fg), 'error block uses err color');
@@ -189,10 +189,10 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   B.DirtyRows := 0;
-  R.Render(M, 0, B, DefaultRenderTheme(Th));
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   B.DirtyRows := 0;
   M.SetWrapWidth(10);
-  R.Render(M, 0, B, DefaultRenderTheme(Th));
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckTrue(B.DirtyRows <> 0, 'wrap change rewrites affected rows');
   R.Free;
   B.Free;
@@ -212,7 +212,7 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   B.DirtyRows := 0;
-  R.Render(M, 0, B, DefaultRenderTheme(Th));
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckTrue(B.DirtyRows = 0, 'empty model writes nothing');
   R.Free;
   B.Free;

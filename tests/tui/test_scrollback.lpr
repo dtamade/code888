@@ -207,8 +207,88 @@ begin
   M.Free;
 end;
 
+{ 折叠：>8 行 tool result 截断 + 摘要行；展开恢复（S12 §5.1） }
+procedure TestFoldToolResult;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  F: TScrollbackFoldOptions;
+  V: array of TScrollbackViewLine;
+  N: Integer;
+  LText: string;
 begin
-  T := TTestSuite.Create('code888 tui scrollback (M13 S4)');
+  AddToolMsg(Snap, 't1', True, 'line1'#10'line2'#10'line3'#10'line4'#10'line5'#10 +
+    'line6'#10'line7'#10'line8'#10'line9'#10'line10', '');
+  M := TScrollbackModel.Create(Snap);
+  F := Default(TScrollbackFoldOptions);
+  F.ToolResultRows := 8;
+  SetLength(V, 40);
+  N := M.ViewportLinesFold(0, 40, F, V);
+  CheckEqual(9, N, '8 rows + summary');
+  CheckTrue(Pos('more', V[8].Text) > 0, 'summary row');
+  { 展开：全 10 行 }
+  SetLength(F.Expanded, 1);
+  F.Expanded[0] := 0;
+  N := M.ViewportLinesFold(0, 40, F, V);
+  CheckEqual(10, N, 'expanded full rows');
+  M.Free;
+  { 阈值配置：0 = 禁用 }
+  Snap := Default(TSessionSnapshot);
+  AddToolMsg(Snap, 't2', True, 'line1'#10'line2'#10'line3'#10'line4'#10'line5'#10 +
+    'line6'#10'line7'#10'line8'#10'line9'#10'line10', '');
+  M := TScrollbackModel.Create(Snap);
+  F := Default(TScrollbackFoldOptions);
+  N := M.ViewportLinesFold(0, 40, F, V);
+  CheckEqual(10, N, 'disabled by ToolResultRows=0');
+  LText := V[9].Text;
+  CheckTrue(LText = 'line10', 'full content when disabled');
+  M.Free;
+end;
+
+{ 组级折叠：≥10 连续 tool result 块合并为 ▸ N more（S12 §5.1 GroupMax） }
+procedure TestFoldGroup;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  F: TScrollbackFoldOptions;
+  V: array of TScrollbackViewLine;
+  N, I: Integer;
+begin
+  for I := 0 to 11 do
+    AddToolMsg(Snap, 't' + IntToStr(I), True, 'r' + IntToStr(I), '');
+  M := TScrollbackModel.Create(Snap);
+  F := Default(TScrollbackFoldOptions);
+  F.GroupMax := 10;
+  SetLength(V, 40);
+  N := M.ViewportLinesFold(0, 40, F, V);
+  CheckEqual(11, N, '10 blocks + 1 merged summary');
+  CheckTrue(Pos('more', V[10].Text) > 0, 'merged summary row');
+  CheckTrue(Pos('2 more', V[10].Text) > 0, 'summary counts 2 remaining');
+  M.Free;
+end;
+
+{ sticky 头（S12 §5.3）：滚动进 agent 中段 → 顶部钉最近 user 块首行 }
+procedure TestSticky;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  S: TScrollbackViewLine;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'user q');
+  AddTextMsg(Snap, 'a1', mrAssistant, 'row1'#10'row2'#10'row3'#10'row4'#10'row5');
+  M := TScrollbackModel.Create(Snap);
+  { 视口从 user 块头开始：无 sticky }
+  S := M.StickyHeader(0);
+  CheckTrue(S.BlockIndex = -1, 'at user head: no sticky');
+  { 视口从 agent 块开始：钉 user 首行 }
+  S := M.StickyHeader(1);
+  CheckTrue(S.BlockIndex = 0, 'sticky = user block');
+  CheckTrue(Pos('user q', S.Text) > 0, 'sticky shows user first line');
+  M.Free;
+end;
+
+begin
+  T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
   T.Test('assistant toolcall split (M13 S4)', @TestAssistantToolCallSplit);
   T.Test('wrap row count (M13 S4)', @TestWrapRowCount);
@@ -216,6 +296,9 @@ begin
   T.Test('viewport huge 100k (M13 S4)', @TestViewportHuge);
   T.Test('ansi tool output (M13 S4)', @TestAnsiToolOutput);
   T.Test('append lines (M13 S4)', @TestAppendLines);
+  T.Test('fold tool result (M13 S12)', @TestFoldToolResult);
+  T.Test('fold group (M13 S12)', @TestFoldGroup);
+  T.Test('sticky header (M13 S12)', @TestSticky);
 
   if not T.Run then
     Halt(1);

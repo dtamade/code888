@@ -17,6 +17,7 @@ interface
 uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
   nextpas.core.tui.style,
   code888.tui.scrollback,
   code888.tui.theme;
@@ -39,14 +40,18 @@ type
     FCacheKind: array of TScrollbackKind;
     FCacheCount: Integer;
     FRow0: Int64;
+    function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string): Boolean;
   public
     constructor Create;
     destructor Destroy; override;
 
-    { 渲染视口 [ARow0, ARow0+AHeight) 到 ABuf 顶部 AHeight 行。
-      AHeight 缺省 = 整个 buffer 高（三区布局下滚动区 < 全屏，由 session 指定）。 }
+    { 渲染视口 [ARow0, ARow0+AHeight) 到 ABuf 从 ATopRow 起的 AHeight 行。
+      AHeight 缺省 = 整个 buffer 高（三区布局下滚动区 < 全屏，由 session 指定）。
+      AFold 折叠选项；sticky 头存在时首行 = sticky 行、内容下移一行。 }
     procedure Render(AModel: TScrollbackModel; ARow0: Int64;
-      ABuf: TBuffer; const ATheme: TRenderTheme; AHeight: Integer = -1);
+      ABuf: TBuffer; const ATheme: TRenderTheme;
+      const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
+      ATopRow: Integer = 0);
 
     procedure ClearCache;
   end;
@@ -101,19 +106,29 @@ begin
 end;
 
 procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
-  ABuf: TBuffer; const ATheme: TRenderTheme; AHeight: Integer = -1);
+  ABuf: TBuffer; const ATheme: TRenderTheme;
+  const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
+  ATopRow: Integer = 0);
 var
   LView: array of TScrollbackViewLine;
   LCount, I: Integer;
   LKind: TScrollbackKind;
   LStyle: TStyle;
   LSame: Boolean;
+  LSticky: TScrollbackViewLine;
+  LDstRow: Integer;
 begin
   if AHeight < 0 then
     AHeight := ABuf.Height;
+  LSticky := AModel.StickyHeader(ARow0);
+  if LSticky.BlockIndex >= 0 then
+  begin
+    ABuf.SetString(0, ATopRow, LSticky.Text, ATheme.User);
+    Dec(AHeight);
+  end;
   LCount := AHeight;
   SetLength(LView, LCount);
-  LCount := AModel.ViewportLines(ARow0, LCount, LView);
+  LCount := AModel.ViewportLinesFold(ARow0, LCount, AFold, LView);
   if LCount > System.Length(FCacheText) then
   begin
     SetLength(FCacheText, LCount);
@@ -121,13 +136,18 @@ begin
   end;
   for I := 0 to LCount - 1 do
   begin
+    LDstRow := I;
+    if LSticky.BlockIndex >= 0 then
+      Inc(LDstRow);
+    Inc(LDstRow, ATopRow);
     LKind := AModel.BlockAt(LView[I].BlockIndex).Kind;
     LSame := (ARow0 = FRow0) and (I < FCacheCount) and
-      (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind);
+      (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
+      RowTextEquals(ABuf, LDstRow, LView[I].Text);
     if not LSame then
     begin
       LStyle := StyleForKind(ATheme, LKind);
-      ABuf.SetString(0, I, LView[I].Text, LStyle);
+      ABuf.SetString(0, LDstRow, LView[I].Text, LStyle);
       if I < System.Length(FCacheText) then
         FCacheText[I] := LView[I].Text;
       if I < System.Length(FCacheKind) then
@@ -146,6 +166,20 @@ begin
     end;
   FRow0 := ARow0;
   FCacheCount := LCount;
+end;
+
+{ 目标 buffer 行当前文本是否与期望一致（换 buffer/外部改写时缓存自动失效） }
+function TScrollbackRenderer.RowTextEquals(ABuf: TBuffer; ARow: Integer;
+  const AText: string): Boolean;
+var
+  LPos: Integer;
+begin
+  if ARow >= ABuf.Height then
+    Exit(False);
+  Result := True;
+  for LPos := 0 to System.Length(AText) - 1 do
+    if CellGlyphAsString(ABuf.CellAt(LPos, ARow)^) <> System.Copy(AText, LPos + 1, 1) then
+      Exit(False);
 end;
 
 end.
