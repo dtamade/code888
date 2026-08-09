@@ -1,0 +1,47 @@
+# LAYOUT 设计审查记录（2026-08-09）
+
+> 一审：对 `LAYOUT.md` v1（7564470）的审查，产出 P0×5 / P1×7 / P2×6。
+> 结论：v1 存在 P0 级设计矛盾（slash 菜单与 narrow 折叠冲突、复制链基于过时
+> core 假设、Ctrl+C 语义冲突、引用不存在的块类型、composer 点击定位假设不成立）。
+> 修订见 `LAYOUT.md` v2（本记录之后一提交）。
+
+## P0 — 设计矛盾 / 事实错误（已全部修复）
+
+| # | 问题 | 修订 |
+|---|------|------|
+| P0-1 | §5 引用不存在的 `sbThinking` 块（模型仅 6 kind） | Thinking 归入 sbAgent，`···` 前缀弱化；不引入新 kind（S4 契约不变） |
+| P0-2 | §6.4 假设 core 缺剪贴板抽象——实际 core 已有 `TClipboard/cmOSC52/Detect/GetOSC52Copy` | §6 复制链改为「code888 直接调用 core TClipboard」；反哺点只剩选区模型 |
+| P0-3 | §6.3 假设 core 支持点击定位光标——core 只有字符→列（CursorCol），无逆映射 | 明确 S13 需实现全角感知列→光标逆映射（可反哺 core） |
+| P0-4 | narrow 折叠提示行 vs slash 菜单画在提示行（S7 现状）——矛盾 | slash 菜单改「覆盖 scrollback 底部弹出层」，独立于 Hint rect，各档可用 |
+| P0-5 | §6.4 Ctrl+C 复制与 S7 Ctrl+C 中断冲突 | 复制统一 `Ctrl+Shift+C`；Ctrl+C 语义不变；冲突经焦点模型消除 |
+
+## P1 — 定义缺口（已补齐）
+
+| # | 问题 | 修订 |
+|---|------|------|
+| P1-1 | 右栏面板 = 产品面变更，CONTRACT §4 三区未覆盖 | 新增 §9 契约同步：右栏 = Scrollback 装饰扩展，CONTRACT 措辞补充 |
+| P1-2 | 面板开关无入口（无命令/键位/状态位） | `/panels` 命令 + `taTogglePanels` + `TTuiState.PanelsVisible`（默认开） |
+| P1-3 | 焦点模型缺失（Ctrl+C/Enter 展开/拖选分派都依赖） | 新增 §6 焦点模型：tmNormal 下焦点 ∈ {composer, scrollback}，Tab 切换，Esc 回 composer |
+| P1-4 | TTuiSideInfo 虚构记录——TTuiStatusInfo 已含 Budget/Context 数据 | S11 数据源复用 TTuiStatusInfo；扩展字段仅 Model/RecentTools（T1 后填） |
+| P1-5 | S9 取代 app 旧 TuiLayout 缺迁移步骤 | S9 切片补「迁移 session/test_app 调用方」 |
+| P1-6 | 双击/自动滚屏需时钟，纯状态机假设不成立 | 声明时钟来源 = AppLoop OnTick；坐标状态纯函数，时间判定注入；自动滚屏降级为可选 |
+| P1-7 | 目标 4「原生习惯」vs「释放不复制」冲突 | 采纳释放即复制（xterm/tmux 习惯）；Shift+拖选抑制；Ctrl+Shift+C 仍可用 |
+
+## P2 — 优化（已采纳）
+
+| # | 问题 | 修订 |
+|---|------|------|
+| P2-1 | bpWide=160 与容纳判定（W≥105）双重标准 | bpWide 语义改为「尝试侧栏」，启用与否由 `TuiTrySide` 判定 |
+| P2-2 | 门测仅 8 样例，目标 1 是全局属性 | 补全尺寸扫描属性测试 W∈[20,300]×H∈[5,60] |
+| P2-3 | tall TopPad 32 行起 1 行留白成本>收益 | 阈值提到 ≥48 |
+| P2-4 | short 底部合并行内容分配未定义 | 明确左 prompt+输入 / 右 state 缩略、截断优先级 |
+| P2-5 | 折叠块边界无约定 | 块边界 = `TScrollbackViewLine.Kind` 变化处（wrap 多行同 Kind 算一块） |
+| P2-6 | 双击字符集未决 | 默认 ASCII 词 + CJK 逐字符（对齐 core `ColWidthUpTo`） |
+
+## 二审结论
+
+> 2026-08-09：v2 已覆盖全部 18 项修订（P0×5 / P1×7 / P2×6），自审补丁 6 处
+> （Agent-思考折叠规则入 §5.1、slash 弹出层翻页、鼠标点击切焦点、Breakpoint
+> 诊断语义、选区高亮性能句、CONTRACT 同提交落地）。13 项关键断言全通过。
+> CONTRACT §4 已同步（右栏装饰扩展条款 + slash 表 tcPanels）。
+> 二审未发现新的 P0/P1 级问题。

@@ -58,6 +58,10 @@ procedure RenderSnapshot(const snapshot: SessionSnapshot);
 2. **Status** — state / budget / session / 逻辑根  
 3. **Composer** — 多行输入 + `/` slash 菜单  
 
+Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/最近工具）——
+仅宽屏启用、`/panels` 可开关、**不承载对话语义、不改变消息流**
+（设计：`LAYOUT.md` §4；与 CONTRACT §4 三带语义不冲突）。
+
 可选 UX 展开（块类型、键位、parity 灵感）：[`DESIGN-FROM-GROK.md`](./DESIGN-FROM-GROK.md) — **非必读、非开工门槛**。
 
 ### 4.1 必达
@@ -68,7 +72,7 @@ procedure RenderSnapshot(const snapshot: SessionSnapshot);
 | 消息/块投影 | Snapshot → ScrollbackEntry；代码 **高性能** | core.tui 代码/列表视图 |
 | 输入 / 编辑 | 多行；光标/选区尽量 **core.tui** | core.tui Input/Editor |
 | 流式刷新 | 按需 GetState；**不**解析 SSE | runtime 快照 |
-| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/…（表可实现期扩展） | → `TuiCommand` → runtime/session |
+| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/…（表可实现期扩展） | → `TuiCommand` → runtime/session |
 | **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API |
 | Dispatch 模型 | Action → 同步 UI 状态 + Effects；Effect 才调 runtime | 可单测、无 IO |
 
