@@ -73,6 +73,7 @@ function ThemeStyleSoft(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleDim(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleSurface(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleFocus(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleBorder(const T: TTuiTheme): TStyle; inline;
 
 { WCAG 对比度：0..1 相对亮度 + 对比度比（≥3.0 才可读） }
 function RelativeLuminance(const C: TColor): Double;
@@ -107,11 +108,11 @@ begin
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
         Result.Info         := Rgb01($5B, $C0, $EB);
-        Result.Border       := Rgb01($4A, $46, $5E);
+        Result.Border       := Rgb01($5E, $5A, $72);
         Result.Selection    := Rgb01($2C, $2A, $38);
         Result.Hover        := Rgb01($3E, $3B, $4E);
         Result.Disabled     := Rgb01($3A, $39, $47);
-        Result.Surface      := Rgb01($34, $32, $42);
+        Result.Surface      := Rgb01($4E, $4C, $5C);
         Result.RowFocus     := Rgb01($44, $41, $55);
         Result.Dim          := Rgb01($6E, $69, $8A);
         Result.Popup.Background := Rgb01($0F, $0E, $15);
@@ -142,11 +143,11 @@ begin
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
         Result.Info         := Rgb01($5B, $C0, $EB);
-        Result.Border       := Rgb01($3E, $47, $56);
+        Result.Border       := Rgb01($56, $5F, $6E);
         Result.Selection    := Rgb01($2A, $30, $3A);
         Result.Hover        := Rgb01($38, $40, $4C);
         Result.Disabled     := Rgb01($30, $35, $3F);
-        Result.Surface      := Rgb01($34, $3A, $46);
+        Result.Surface      := Rgb01($49, $4F, $5B);
         Result.RowFocus     := Rgb01($3E, $45, $54);
         Result.Dim          := Rgb01($65, $72, $84);
         Result.Popup.Background := Rgb01($12, $14, $1A);
@@ -177,11 +178,11 @@ begin
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
         Result.Info         := Rgb01($5B, $C0, $EB);
-        Result.Border       := Rgb01($54, $48, $38);
+        Result.Border       := Rgb01($68, $5C, $4C);
         Result.Selection    := Rgb01($38, $2F, $24);
         Result.Hover        := Rgb01($46, $3B, $2E);
         Result.Disabled     := Rgb01($3A, $32, $28);
-        Result.Surface      := Rgb01($44, $38, $2C);
+        Result.Surface      := Rgb01($59, $4D, $41);
         Result.RowFocus     := Rgb01($51, $43, $34);
         Result.Dim          := Rgb01($86, $76, $62);
         Result.Popup.Background := Rgb01($16, $12, $10);
@@ -212,11 +213,11 @@ begin
         Result.Warn         := Rgb01($F9, $E2, $AF);   { yellow }
         Result.Err          := Rgb01($F3, $8B, $A8);   { red }
         Result.Info         := Rgb01($89, $DC, $EB);   { sky }
-        Result.Border       := Rgb01($45, $47, $5A);   { surface1 }
+        Result.Border       := Rgb01($5C, $5E, $71);   { surface1 }
         Result.Selection    := Rgb01($31, $32, $44);   { surface0 }
         Result.Hover        := Rgb01($45, $47, $5A);
         Result.Disabled     := Rgb01($2C, $2D, $3D);
-        Result.Surface      := Rgb01($45, $47, $5A);   { surface1（比 base 亮 ≥0.025） }
+        Result.Surface      := Rgb01($4D, $4F, $62);   { surface1（比 base 亮 ≥0.025） }
         Result.RowFocus     := Rgb01($58, $5B, $70);   { overlay0（≥0.045） }
         Result.Dim          := Rgb01($6C, $70, $86);   { overlay0 }
         Result.Popup.Background := Rgb01($18, $18, $25);
@@ -247,11 +248,11 @@ begin
         Result.Warn         := Rgb01($E0, $AF, $68);   { yellow }
         Result.Err          := Rgb01($F7, $76, $8E);   { red }
         Result.Info         := Rgb01($7D, $CF, $FF);   { cyan }
-        Result.Border       := Rgb01($41, $48, $68);
+        Result.Border       := Rgb01($56, $5D, $7D);
         Result.Selection    := Rgb01($29, $2E, $42);   { bg_highlight }
         Result.Hover        := Rgb01($2F, $35, $47);
         Result.Disabled     := Rgb01($2B, $2F, $3D);
-        Result.Surface      := Rgb01($2F, $35, $4C);   { 比 bg 亮 ≥0.025 }
+        Result.Surface      := Rgb01($48, $4E, $65);   { 比 bg 亮 ≥0.025 }
         Result.RowFocus     := Rgb01($41, $48, $70);   { 比 bg 亮 ≥0.045 }
         Result.Dim          := Rgb01($5F, $68, $97);   { comment（提亮过 3.0 门限） }
         Result.Popup.Background := Rgb01($13, $14, $1E);
@@ -296,6 +297,11 @@ end;
 function ThemeStyleFocus(const T: TTuiTheme): TStyle;
 begin
   Result := StyleFgBg(T.Bg, T.Primary);
+end;
+
+function ThemeStyleBorder(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Border);
 end;
 
 function RelativeLuminance(const C: TColor): Double;
@@ -364,6 +370,16 @@ begin
     Result := Result + 'syntax number not readable; ';
   if ContrastRatio(T.SyntaxPalette[tkType], T.Bg) < 3.0 then
     Result := Result + 'syntax type not readable; ';
+  { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
+  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
+    Result := Result + 'workbench surface lift <6%; ';
+  if RelativeLuminance(T.Border) - RelativeLuminance(T.Surface) < 0.030 then
+    Result := Result + 'workbench border lift <3%; ';
+  { 工作台文本层级：fg0 ≥7:1、fg1 ≥4.5:1（WCAG AA） }
+  if ContrastRatio(T.Text, T.Bg) < 7.0 then
+    Result := Result + 'workbench text <7:1; ';
+  if ContrastRatio(T.Soft, T.Bg) < 4.5 then
+    Result := Result + 'workbench soft <4.5:1; ';
 end;
 
 end.

@@ -27,6 +27,7 @@ uses
   nextpas.core.tui.color,
   nextpas.core.tui.event,
   nextpas.core.tui.clipboard,
+  nextpas.core.tui.borders,
   code888.session,
   code888.tui.theme,
   code888.tui.scrollback,
@@ -72,6 +73,8 @@ type
     function FormatDuration(ASeconds: Int64): string;
     procedure RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
+    function WorkbenchActive(const ALayout: TTuiLayout): Boolean;
+    procedure RenderWorkbenchFrame(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
     function WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
@@ -519,6 +522,8 @@ procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LText: string;
 begin
+  if WorkbenchActive(ALayout) then
+    Exit;
   if ALayout.Hint.Height < 1 then
     Exit;
   ABuf.ClearRect(ALayout.Hint);
@@ -536,24 +541,42 @@ var
   LSpin: string;
   LShimmer: Single;
   LBandPos, LCol, LEnd: Integer;
+  LX0, LXMax: Integer;
+  LWB: Boolean;
 begin
-  ABuf.ClearRect(ALayout.Status);
-  LText := TuiStatusLine(FState.Status);
+  LWB := WorkbenchActive(ALayout);
+  if LWB then
+  begin
+    LX0 := ALayout.Composer.X + 2;
+    LXMax := ALayout.Composer.X + ALayout.Composer.Width - 2;
+    ABuf.ClearRect(TRect.Make(LX0, ALayout.Composer.Y - 2, LXMax - LX0, 1));
+    LText := TuiStatusLine(FState.Status) + '  ' +
+      'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
+  end
+  else
+  begin
+    LX0 := ALayout.Status.X;
+    LXMax := ALayout.Status.X + ALayout.Status.Width;
+    ABuf.ClearRect(ALayout.Status);
+    LText := TuiStatusLine(FState.Status);
+  end;
   { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标 }
+  LFrame := AnimFrame;
   if FAnimEnabled and (FState.Status.State = 'running') then
   begin
-    LFrame := AnimFrame;
     { spinner 每字符 3 字节（kSpinnerFrames UTF-8），按字符取 }
     LSpin := System.Copy(kSpinnerFrames, SpinnerFrame(LFrame) * 3 + 1, 3);
-    LText := LText + ' ' + LSpin;
     LStyle := StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
       BreathingT(LFrame)));
   end
   else
     LStyle := ThemeStyleDim(FTheme);
-  if System.Length(LText) > ALayout.Status.Width then
-    LText := System.Copy(LText, 1, ALayout.Status.Width);
-  ABuf.SetString(ALayout.Status.X, ALayout.Status.Y, LText, LStyle);
+  { 主体截断预留动画余量（spinner 4 + 呼吸 3 列），spinner 永不被砍 }
+  if System.Length(LText) > LXMax - LX0 - 7 then
+    LText := System.Copy(LText, 1, LXMax - LX0 - 7);
+  if FAnimEnabled and (FState.Status.State = 'running') then
+    LText := LText + ' ' + LSpin;
+  ABuf.SetString(LX0, ALayout.Composer.Y - 2 * Integer(LWB), LText, LStyle);
   { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
   if FAnimEnabled and (FState.Status.State = 'running') then
   begin
@@ -563,15 +586,57 @@ begin
     if LEnd > System.Length(LText) then
       LEnd := System.Length(LText);
     if LEnd > LBandPos then
-      ABuf.SetString(ALayout.Status.X + LBandPos, ALayout.Status.Y,
+      ABuf.SetString(LX0 + LBandPos, ALayout.Composer.Y - 2 * Integer(LWB),
         System.Copy(LText, LBandPos + 1, LEnd - LBandPos),
         ThemeStyleFocus(FTheme));
     { 呼吸光标后缀（预算 1 行；最后写） }
-    if System.Length(LText) + 1 < ALayout.Status.Width then
-      ABuf.SetString(ALayout.Status.X + System.Length(LText),
-        ALayout.Status.Y, '▍', StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
+    if System.Length(LText) + 1 < LXMax - LX0 then
+      ABuf.SetString(LX0 + System.Length(LText),
+        ALayout.Composer.Y - 2 * Integer(LWB), '▍',
+        StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
         BreathingT(AnimFrame))));
   end;
+end;
+
+{ 工作台容器（WORKBENCH §1-2）：圆角边框包输入行（normal/wide）；
+  narrow 去边框。边框静态（Border 色），内容行 Surface 底。 }
+procedure TuiSession.RenderWorkbenchFrame(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+var
+  LBorder: string;
+  LStyle: TStyle;
+  LI: Integer;
+begin
+  if (ALayout.Breakpoint = bpNarrow) or (ALayout.HeightClass = hcShort) then
+    Exit;
+  LStyle := ThemeStyleBorder(FTheme);
+  { 顶边 + 标题（工作台 · composer）}
+  LBorder := '╭─ 工作台 · composer ─';
+  while System.Length(LBorder) < ALayout.Composer.Width - 1 do
+    LBorder := LBorder + '─';
+  ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y - 3, LBorder, LStyle);
+  ABuf.SetString(ALayout.Composer.X + ALayout.Composer.Width - 1,
+    ALayout.Composer.Y - 3, '╮', LStyle);
+  { 左右竖边（状态行 / 输入行）}
+  for LI := ALayout.Composer.Y - 2 to ALayout.Composer.Y - 1 do
+  begin
+    ABuf.SetString(ALayout.Composer.X, LI, '│', LStyle);
+    ABuf.SetString(ALayout.Composer.X + ALayout.Composer.Width - 1, LI, '│',
+      LStyle);
+  end;
+  { 底边 }
+  LBorder := '╰';
+  while System.Length(LBorder) < ALayout.Composer.Width - 1 do
+    LBorder := LBorder + '─';
+  LBorder := LBorder + '╯';
+  ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, LBorder, LStyle);
+end;
+
+{ 工作台启用（非 narrow/short） }
+function TuiSession.WorkbenchActive(const ALayout: TTuiLayout): Boolean;
+begin
+  Result := (ALayout.Breakpoint <> bpNarrow) and
+    (ALayout.HeightClass <> hcShort);
 end;
 
 procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -581,29 +646,59 @@ var
   LCur: Integer;
   LCell: TCell;
   LStyle: TStyle;
+  LX0, LXMax: Integer;
 begin
   LPrompt := '❯ ';
-  ABuf.ClearRect(TRect.Make(ALayout.Composer.X, ALayout.Composer.Y,
-    ALayout.Composer.Width, 1));
-  LText := LPrompt + FState.Composer.Input.Text;
-  if System.Length(LText) > ALayout.Composer.Width then
-    LText := System.Copy(LText, 1, ALayout.Composer.Width);
-  ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, LText,
-    ThemeStyleText(FTheme));
-  { 光标 cell（Prompt + cursor 位置） }
-  LCur := ALayout.Composer.X + System.Length(LPrompt) +
-    FState.Composer.Input.Cursor;
-  if LCur < ALayout.Composer.X + ALayout.Composer.Width then
+  RenderWorkbenchFrame(ABuf, ALayout);
+  if WorkbenchActive(ALayout) then
   begin
-    LStyle := StyleFgBg(FTheme.Primary, FTheme.Text);
-    if LCur < ABuf.Width then
+    LX0 := ALayout.Composer.X + 2;
+    LXMax := ALayout.Composer.X + ALayout.Composer.Width - 1;
+    ABuf.ClearRect(TRect.Make(LX0, ALayout.Composer.Y - 1, LXMax - LX0, 1));
+    LText := LPrompt + FState.Composer.Input.Text;
+    if System.Length(LText) > LXMax - LX0 - 2 then
+      LText := System.Copy(LText, 1, LXMax - LX0 - 2);
+    ABuf.SetString(LX0, ALayout.Composer.Y - 1, LText,
+      ThemeStyleText(FTheme));
+    LCur := LX0 + System.Length(LPrompt) + FState.Composer.Input.Cursor;
+    if LCur < LXMax - 1 then
     begin
-      LCell := ABuf.CellAt(LCur, ALayout.Composer.Y)^;
-      LCell.Fg := FTheme.Text;
-      LCell.Bg := FTheme.Primary;
-      ABuf.CellAt(LCur, ALayout.Composer.Y)^ := LCell;
-      ABuf.DirtyRows := ABuf.DirtyRows or
-        (QWord(1) shl ALayout.Composer.Y);
+      LStyle := StyleFgBg(FTheme.Primary, FTheme.Text);
+      if LCur < ABuf.Width then
+      begin
+        LCell := ABuf.CellAt(LCur, ALayout.Composer.Y - 1)^;
+        LCell.Fg := FTheme.Text;
+        LCell.Bg := FTheme.Primary;
+        ABuf.CellAt(LCur, ALayout.Composer.Y - 1)^ := LCell;
+        ABuf.DirtyRows := ABuf.DirtyRows or
+          (QWord(1) shl (ALayout.Composer.Y - 1));
+      end;
+    end;
+  end
+  else
+  begin
+    LX0 := ALayout.Composer.X;
+    LXMax := ALayout.Composer.X + ALayout.Composer.Width;
+    ABuf.ClearRect(TRect.Make(LX0, ALayout.Composer.Y, LXMax - LX0, 1));
+    LText := LPrompt + FState.Composer.Input.Text;
+    if System.Length(LText) > ALayout.Composer.Width then
+      LText := System.Copy(LText, 1, ALayout.Composer.Width);
+    ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, LText,
+      ThemeStyleText(FTheme));
+    LCur := ALayout.Composer.X + System.Length(LPrompt) +
+      FState.Composer.Input.Cursor;
+    if LCur < ALayout.Composer.X + ALayout.Composer.Width then
+    begin
+      LStyle := StyleFgBg(FTheme.Primary, FTheme.Text);
+      if LCur < ABuf.Width then
+      begin
+        LCell := ABuf.CellAt(LCur, ALayout.Composer.Y)^;
+        LCell.Fg := FTheme.Text;
+        LCell.Bg := FTheme.Primary;
+        ABuf.CellAt(LCur, ALayout.Composer.Y)^ := LCell;
+        ABuf.DirtyRows := ABuf.DirtyRows or
+          (QWord(1) shl ALayout.Composer.Y);
+      end;
     end;
   end;
 end;

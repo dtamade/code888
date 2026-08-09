@@ -136,25 +136,25 @@ begin
   { 帧 0：spinner '⠋' }
   Sess.NowSeconds := 0;
   Sess.Render(B);
-  R := RowAsString(B, 27);
+  R := RowAsString(B, 26);
   CheckTrue(Pos('⠋', R) > 0, 'spinner frame 0');
   CheckTrue(Pos('▍', R) > 0, 'breathing cursor shown');
   { 帧推进：1/kMotionFps 秒 → 帧 1 '⠙' }
   Sess.NowSeconds := 1.0 / kMotionFps;
   Sess.Render(B);
-  CheckTrue(Pos('⠙', RowAsString(B, 27)) > 0, 'spinner frame 1');
+  CheckTrue(Pos('⠙', RowAsString(B, 26)) > 0, 'spinner frame 1');
   { shimmer band：状态文本前段被 Focus 样式覆盖（fg=Bg/bg=Primary） }
   CheckTrue(
-    ColorEquals(B.CellAt(0, 27)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(1, 27)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(2, 27)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(3, 27)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(4, 27)^.Bg, Th.Primary),
+    ColorEquals(B.CellAt(2, 26)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(3, 26)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(4, 26)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(5, 26)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(6, 26)^.Bg, Th.Primary),
     'shimmer band highlight present');
   { 关闭动画 → 无 spinner/无呼吸 }
   Sess.AnimationsEnabled := False;
   Sess.Render(B);
-  R := RowAsString(B, 27);
+  R := RowAsString(B, 26);
   CheckTrue(Pos('⠋', R) = 0, 'spinner off when disabled');
   CheckTrue(Pos('▍', R) = 0, 'cursor off when disabled');
   { 新内容指示：fixed 视口 + 新行到达 → ▼ N new }
@@ -189,9 +189,11 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'scrollback first row');
-  CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'hint row 26');
-  CheckTrue(Pos('idle', RowAsString(B, 27)) > 0, 'status line row 27');
-  CheckTrue(Pos('❯', RowAsString(B, 28)) > 0, 'composer row 28');
+  CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'workbench status row 26');
+  CheckTrue(Pos('idle', RowAsString(B, 26)) > 0, 'status text in workbench');
+  CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'composer row 27');
+  CheckTrue(Pos('╭', RowAsString(B, 25)) > 0, 'workbench top border');
+  CheckTrue(Pos('╰', RowAsString(B, 28)) > 0, 'workbench bottom border');
   Sess.Free;
   B.Free;
 end;
@@ -220,7 +222,7 @@ begin
   CheckTrue(Pos('resume', RowAsString(B, 23)) > 0, 'overlay lists commands');
   CheckTrue(Pos('/', RowAsString(B, 24)) = 0, 'group header row (no slash)');
   CheckTrue(Pos('Esc', RowAsString(B, 25)) > 0, 'overlay hint row');
-  CheckTrue(Pos('❯', RowAsString(B, 28)) > 0, 'composer input preserved');
+  CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'composer input preserved');
   { fuzzy 过滤：h → 只剩 /help }
   Sess.ApplyAction(taTypeChar, 0, 'h', Fx);
   Sess.Render(B);
