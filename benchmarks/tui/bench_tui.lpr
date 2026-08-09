@@ -48,6 +48,8 @@ var
   GStreamLines: TAnsiLineArray;
   GStreamSeed: TAnsiLineArray;
   GStreamChunk: Int64;
+  GAnsiDirty: AnsiString;
+  LAnsi: AnsiString;
 
 const
   BW = 120;
@@ -181,6 +183,16 @@ begin
   ACtx.SetBytes(System.Length(GStreamLines) * 60);
 end;
 
+{ M13 S6 — ANSI 解析吞吐（S3 ansi.parse 消费侧；脏文本：SGR 密集 + CR 进度条） }
+procedure BenchAnsiParseThroughput(const ACtx: IBenchContext);
+var
+  L: TAnsiLineArray;
+begin
+  L := ParseAnsiLines(GAnsiDirty, TStyle.Default, TAnsiParseOptions.Create);
+  BenchBlackBoxInt64(System.Length(L));
+  ACtx.SetBytes(System.Length(GAnsiDirty));
+end;
+
 { 构建 10 万行会话快照（1000 行段 × 100，避免 O(n²) 拼接） }
 procedure BuildHugeSnapshot(var ASnap: TSessionSnapshot);
 var
@@ -233,6 +245,16 @@ begin
   GStreamLines[0].Chars := StringOfChar('x', 60);
   GStreamSeed := nil;
   GSbModel.AppendLines('seed', GStreamLines);
+  { ANSI 脏文本：10 万行，SGR 密集 + 每 50 行一个 CR 进度条（段式构建） }
+  GAnsiDirty := '';
+  LAnsi := '';
+  for R := 1 to 1000 do
+    if R mod 50 = 0 then
+      LAnsi := LAnsi + #27'[0mprogress ' + IntToStr(R) + '%'#13
+    else
+      LAnsi := LAnsi + #27'[1;31mred text ' + IntToStr(R) + ' words'#27'[0m'#10;
+  for R := 1 to 100 do
+    GAnsiDirty := GAnsiDirty + LAnsi;
   try
     GSuite := TBenchSuite.Create('tui-render');
     GSuite
@@ -246,7 +268,8 @@ begin
       .Add('tui.AnsiBackend.DrawPatches.full', @BenchDrawPatchesFull)
       .Add('tui.Scrollback.viewport-100k', @BenchScrollbackViewport)
       .Add('tui.Render.stream-append', @BenchStreamAppendRender)
-      .Add('tui.Scrollback.append-throughput', @BenchAppendThroughput);
+      .Add('tui.Scrollback.append-throughput', @BenchAppendThroughput)
+      .Add('tui.AnsiParse.throughput', @BenchAnsiParseThroughput);
     GResults := GSuite.Run;
     GResults := nil;
   finally

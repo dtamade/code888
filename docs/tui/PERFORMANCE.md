@@ -55,6 +55,7 @@
 | **10 万行 scrollback 视口帧** | **< 16.7ms（≥ 60fps）** | **153µs/帧**（6.5K fps） | — | **60fps 余量 100×** |
 | **流式帧（追加 1 行 + 增量渲染）** | — | **30.7µs/帧**（32.5K fps） | — | — |
 | **scrollback 追加吞吐** | **10 万 token/s** | **207 万行/s ≈ 3100 万 token/s**（60 字符/行） | — | **300× 超** |
+| **ANSI 解析吞吐**（10 万行脏文本） | **≥ 10 MB/s** | **12-19 MB/s**（208ms/5 ops 核心 + probe 峰值 149ms） | — | **达标** |
 
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
@@ -68,7 +69,7 @@
 |------|------------------------------|------|
 | 流式渲染吞吐 | 10 万 token/s 进 scrollback | 合成 stream 压测（S5 后）✅ **3100 万 token/s**，见 §4.1 |
 | 大 scrollback 滚动帧率 | 10 万行历史滚动 ≥ 60fps | 视口滚动 bench（S4 后）✅ **153µs/帧**，见 §4.1 |
-| 空闲 CPU | 事件驱动零 tick；无输入时 <0.1% | `top`/bench 空闲循环 |
+| 空闲 CPU | 事件驱动零 tick；无输入时 <0.1% | `top`/bench 空闲循环（**待 TUI app 层事件循环集成后补测**，S6 关闸范围 = 渲染/解析管线） |
 
 ## 5. 里程碑顺序（M13 切片）
 
@@ -76,7 +77,8 @@
 2. **S3 TermSink ANSI 解析反哺 core** ✅ DONE：`nextpas.core.tui.ansi.parse`（CR 覆盖/erase/cursor 移动/SGR 全参数/宽字形 skip 尾列；30 测试绿，core `7a37ca23c`）
 3. **S4 虚拟 scrollback 视图模型** ✅ DONE：`code888.tui.scrollback`（块投影：user/agent/toolcall/toolresult/error；逻辑行 wrap + 行数前缀和缓存：定位二分 O(log N)/追加 O(1)；视口渲染 O(视口行)，10 万行 153µs/帧 = 60fps 余量 100×；7 门测绿）
 4. **S5 流式增量渲染** ✅ DONE：`code888.tui.render`（视口行缓存 + 块样式表；稳定前缀零重写、只重写变化行 → 下游单行 diff；流式帧 30.7µs；追加吞吐 3100 万 token/s；6 门测绿）
-5. **S6 基准验收**：§4 指标落 `nextpas.core.bench`（含 ANSI 解析吞吐），超 grok-build 后关闸
+5. **S6 基准验收** ✅ DONE：全部 §4.1 指标落 `nextpas.core.bench`（含 ANSI 解析吞吐）；超 grok-build 关闸；唯一例外：空闲 CPU 待 app 事件循环（诚实挂账）
+6. **S6 附：反哺 core 性能修** ✅ DONE：`nextpas.core.tui.ansi.parse` O(n²)→线性（core `1a73814d7`；10 万行 570ms→150ms，5→19MB/s；30 测试绿）——验收基准逼出的真实瓶颈
 
 ## 6. 边界（不变量）
 
