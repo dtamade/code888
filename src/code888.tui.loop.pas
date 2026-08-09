@@ -145,6 +145,8 @@ begin
       else
         St.BudgetPct := 0;
       FSession.UpdateStatus(St);
+      { S26 右栏 Context 真实数据：从镜像派生 RecentTools（纯函数） }
+      FSession.UpdateSide(TuiSideFromSnapshot(Snap));
     end;
   end;
   if (FBridge <> nil) and FBridge.QuitRequested then

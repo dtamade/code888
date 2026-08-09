@@ -105,6 +105,7 @@ type
     ModalSel: Integer;            { 模态动作选中索引（0..动作数-1） }
     RecentOpen: Boolean;          { S24 会话 picker 打开（/resume 无参触发） }
     RecentSel: Integer;           { picker 选中索引（0..列表数-1） }
+    RecentFilter: string;         { S26 picker 过滤串（字符键递增；空 = 全量） }
   end;
 
   { 动作：同步状态转换 + 出队 Effects }

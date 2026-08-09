@@ -31,6 +31,7 @@ uses
   nextpas.core.tui.widget.input_editor,
   nextpas.core.tui.widget.scrollbar,
   code888.session,
+  code888.protocol,
   code888.tui.theme,
   code888.tui.scrollback,
   code888.tui.selection,
@@ -45,6 +46,13 @@ uses
 
 const
   kScrollWheelLines = 3;              { S21 滚轮一次滚动行数（SCROLL §3） }
+
+{ S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
+  RecentTools = 由后往前扫描消息里 tool_use 的工具名，去重 ≤ kMaxRecentTools 个；
+  Model / Subagents 暂缺数据源（runtime 尚未产出），保持空串/空数组。 }
+function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
+const
+  kMaxRecentTools = 8;
 
 type
   TuiSlashGroupArray = array of TuiSlashGroup;
@@ -70,6 +78,7 @@ type
     FTree: TResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
+    FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
@@ -158,6 +167,7 @@ type
     { S24 会话 picker：注入列表并打开（loop 经 efListSessions → 桥.ListRecent） }
     procedure SetRecentPicker(const AMetas: TSessionMetaArray);
     procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
@@ -579,11 +589,12 @@ const
 var
   LBoxW, LBoxH, LX, LY: Integer;
   LRow, LI, LN: Integer;
-  LText: string;
+  LText, LTitle: string;
+  LIdx: Integer;
 begin
   if not FState.RecentOpen then
     Exit;
-  LN := System.Length(FRecentMetas);
+  LN := System.Length(FRecentFiltered);
   LBoxW := ALayout.Scrollback.Width;
   if LBoxW > 64 then
     LBoxW := 64;
@@ -596,18 +607,21 @@ begin
   if LY < ALayout.Scrollback.Y then
     LY := ALayout.Scrollback.Y;
   LRow := LY;
-  ABuf.SetString(LX + 1, LRow, ' sessions (Enter restore, Esc close, q quit) ',
-    ThemeStyleFocus(FTheme));
+  LTitle := ' sessions [filter=' + FState.RecentFilter + '] ';
+  if System.Length(LTitle) > LBoxW - 2 then
+    LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+  ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
   Inc(LRow);
-  for LI := 0 to System.Length(FRecentMetas) - 1 do
+  for LI := 0 to System.Length(FRecentFiltered) - 1 do
   begin
     if LRow >= ALayout.Scrollback.Bottom then
       Break;
-    LText := FRecentMetas[LI].Id;
-    if FRecentMetas[LI].Title <> '' then
-      LText := LText + '  ' + FRecentMetas[LI].Title;
-    LText := LText + '  msgs=' + IntToStr(FRecentMetas[LI].MessageCount) +
-      '  upd=' + FRecentMetas[LI].UpdatedAt;
+    LIdx := FRecentFiltered[LI];
+    LText := FRecentMetas[LIdx].Id;
+    if FRecentMetas[LIdx].Title <> '' then
+      LText := LText + '  ' + FRecentMetas[LIdx].Title;
+    LText := LText + '  msgs=' + IntToStr(FRecentMetas[LIdx].MessageCount) +
+      '  upd=' + FRecentMetas[LIdx].UpdatedAt;
     if System.Length(LText) > LBoxW - 4 then
       LText := System.Copy(LText, 1, LBoxW - 4);
     if LI = FState.RecentSel then
@@ -621,8 +635,30 @@ end;
 procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray);
 begin
   FRecentMetas := AMetas;
+  FState.RecentFilter := '';
   FState.RecentSel := 0;
   FState.RecentOpen := System.Length(AMetas) > 0;
+  RebuildPickerFilter;
+end;
+
+{ S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0 }
+procedure TuiSession.RebuildPickerFilter;
+var
+  LI, LN: Integer;
+  F: string;
+begin
+  F := FState.RecentFilter;
+  LN := 0;
+  System.SetLength(FRecentFiltered, 0);
+  for LI := 0 to System.Length(FRecentMetas) - 1 do
+    if (F = '') or (Pos(F, FRecentMetas[LI].Id) > 0) then
+    begin
+      System.SetLength(FRecentFiltered, LN + 1);
+      FRecentFiltered[LN] := LI;
+      Inc(LN);
+    end;
+  if FState.RecentSel >= LN then
+    FState.RecentSel := 0;
 end;
 
 { 子树根定位（Nodes 下标；ModalRoot 匹配；-1 = 无） }
@@ -782,15 +818,33 @@ begin
   begin
     case AEv.Code of
       kcUp: Result := ApplyAction(taRecentSelPrev,
-        System.Length(FRecentMetas), '', AEffects);
+        System.Length(FRecentFiltered), '', AEffects);
       kcDown: Result := ApplyAction(taRecentSelNext,
-        System.Length(FRecentMetas), '', AEffects);
+        System.Length(FRecentFiltered), '', AEffects);
       kcEnter:
         if (FState.RecentSel >= 0) and
-          (FState.RecentSel < System.Length(FRecentMetas)) then
+          (FState.RecentSel < System.Length(FRecentFiltered)) then
           Result := ApplyAction(taRecentAction, 0,
-            FRecentMetas[FState.RecentSel].Id, AEffects);
+            FRecentMetas[FRecentFiltered[FState.RecentSel]].Id, AEffects);
       kcEsc: Result := ApplyAction(taRecentClose, 0, '', AEffects);
+      kcBackspace:
+        begin
+          { S26：删过滤尾字符；空串直接关闭 picker }
+          if FState.RecentFilter <> '' then
+            FState.RecentFilter := System.Copy(FState.RecentFilter, 1,
+              System.Length(FState.RecentFilter) - 1);
+          RebuildPickerFilter;
+        end;
+      kcChar:
+        begin
+          { S26：可打印字符 → 追加过滤串（空格保留；控制符忽略） }
+          if AEv.Ch >= 32 then
+          begin
+            FState.RecentFilter := FState.RecentFilter +
+              UTF8EncodeToStr(AEv.Ch);
+            RebuildPickerFilter;
+          end;
+        end;
     else
       Exit(0);
     end;
@@ -1909,6 +1963,42 @@ begin
   else
     RenderSlashMenu(ABuf, L);
   RenderSubview(ABuf, L);
+end;
+
+function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
+var
+  LM, LP: Integer;
+  LName: string;
+  LSeen: Integer;
+  LFound: Boolean;
+  LI: Integer;
+begin
+  Result := Default(TTuiSideExt);
+  for LM := System.Length(ASnap.Messages) - 1 downto 0 do
+  begin
+    for LP := System.Length(ASnap.Messages[LM].Parts) - 1 downto 0 do
+      if ASnap.Messages[LM].Parts[LP].Kind = pkToolUse then
+      begin
+        LName := ASnap.Messages[LM].Parts[LP].ToolUse.Name;
+        if LName = '' then
+          Continue;
+        LFound := False;
+        for LI := 0 to System.Length(Result.RecentTools) - 1 do
+          if Result.RecentTools[LI] = LName then
+          begin
+            LFound := True;
+            Break;
+          end;
+        if not LFound then
+        begin
+          LSeen := System.Length(Result.RecentTools);
+          System.SetLength(Result.RecentTools, LSeen + 1);
+          Result.RecentTools[LSeen] := LName;
+          if System.Length(Result.RecentTools) >= kMaxRecentTools then
+            Exit;
+        end;
+      end;
+  end;
 end;
 
 end.

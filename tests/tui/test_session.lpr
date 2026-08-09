@@ -411,8 +411,60 @@ begin
   Sess.Render(B);
   CheckTrue(AnyRowHas(B, 'sessions'), 'picker title row');
   CheckTrue(AnyRowHas(B, 's-one'), 'picker first row');
-  Sess.Free;
   B.Free;
+  { S26 过滤：字符 's-' 只留两条；'z' 无匹配仍可 Esc 关闭 }
+  Sess.SetRecentPicker(Metas);
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  CheckTrue(N >= 0, 'filter char handled');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('-'), []).Key, Fx);
+  CheckTrue(N >= 0, 'filter char2 handled');
+  CheckEqual('s-', Sess.State.RecentFilter, 'filter string accumulated');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckTrue(N >= 0, 'down on filtered handled');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(N = 1, 'enter on filtered emits one effect');
+  CheckEqual('s-two', Fx[0].Payload, 'filtered pick maps to s-two');
+  CheckFalse(Sess.State.RecentOpen, 'picker closed after filtered pick');
+  Sess.SetRecentPicker(Metas);
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  CheckTrue(N >= 0, 'no-match filter handled');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckFalse(AnyRowHas(B, 's-one'), 'no-match filter hides rows');
+  B.Free;
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(N >= 0, 'esc on no-match handled');
+  CheckFalse(Sess.State.RecentOpen, 'picker closed after esc');
+  Sess.Free;
+end;
+
+{ S26 右栏 Context：从快照派生 RecentTools（去重、从后往前、限 8 个） }
+procedure TestSideFromSnapshot;
+var
+  Snap: TSessionSnapshot;
+  Side: TTuiSideExt;
+begin
+  Snap := MakeSnap('side');
+  System.SetLength(Snap.Messages, 3);
+  System.SetLength(Snap.Messages[0].Parts, 2);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse.Name := 'bash';
+  Snap.Messages[0].Parts[1].Kind := pkText;
+  Snap.Messages[0].Parts[1].Text := 'hi';
+  System.SetLength(Snap.Messages[1].Parts, 1);
+  Snap.Messages[1].Parts[0].Kind := pkToolUse;
+  Snap.Messages[1].Parts[0].ToolUse.Name := 'edit';
+  System.SetLength(Snap.Messages[2].Parts, 2);
+  Snap.Messages[2].Parts[0].Kind := pkToolUse;
+  Snap.Messages[2].Parts[0].ToolUse.Name := 'bash';
+  Snap.Messages[2].Parts[1].Kind := pkText;
+  Snap.Messages[2].Parts[1].Text := 'again';
+  Side := TuiSideFromSnapshot(Snap);
+  CheckEqual(2, System.Length(Side.RecentTools), 'dedup recent tools');
+  CheckEqual('bash', Side.RecentTools[0], 'most recent tool first');
+  CheckEqual('edit', Side.RecentTools[1], 'older tool second');
+  CheckEqual('', Side.Model, 'model stays empty (no source yet)');
+  CheckEqual(0, System.Length(Side.Subagents), 'subagents stays empty');
 end;
 
 { S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
@@ -1040,6 +1092,7 @@ begin
   T.Test('scroll track click/drag (S21)', @TestScrollTrack);
   T.Test('scrollbar auto hide (S21)', @TestScrollbarAutoHide);
   T.Test('recent picker (S24)', @TestRecentPicker);
+  T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
 
   if not T.Run then
     Halt(1);
