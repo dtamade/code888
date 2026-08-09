@@ -44,8 +44,10 @@ type
     FViewH: Integer;                { 滚动区高（上次 Render 布局；PageUp 用） }
     function ViewRow0(AHeight: Integer): Int64;
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
   public
     constructor Create(const ATheme: TTuiTheme);
     destructor Destroy; override;
@@ -135,6 +137,18 @@ begin
     DefaultRenderTheme(FTheme), ALayout.Scrollback.Height);
 end;
 
+procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
+var
+  LText: string;
+begin
+  if ALayout.Hint.Height < 1 then
+    Exit;
+  LText := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
+  if System.Length(LText) > ALayout.Hint.Width then
+    LText := System.Copy(LText, 1, ALayout.Hint.Width);
+  ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(FTheme));
+end;
+
 procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LText: string;
@@ -176,26 +190,42 @@ begin
         (QWord(1) shl ALayout.Composer.Y);
     end;
   end;
-  { 第二行：slash 菜单（过滤提示 + 匹配命令） }
-  if FState.Composer.SlashMode and (ALayout.Composer.Height > 1) then
+end;
+
+{ slash 弹出层（LAYOUT §5.2）：覆盖 scrollback 底部 1-2 行，不占布局 rect；
+  独立于 Hint 行 → narrow/short 档均可用。composer 输入保留（Esc 恢复）。 }
+procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
+var
+  LRow0, LRow1: Integer;
+  LText: string;
+  LFilter: string;
+  LCmd: TTuiCommand;
+  LName: string;
+begin
+  if not FState.Composer.SlashMode then
+    Exit;
+  LRow1 := ALayout.Scrollback.Bottom - 1;
+  LRow0 := LRow1 - 1;
+  if ALayout.Scrollback.Height < 3 then
+    LRow0 := LRow1;
+  { 行 1：过滤输入 + 匹配命令列表（前缀匹配） }
+  LFilter := FState.SlashFilter;
+  LText := '/ ' + LFilter + '  ▸';
+  for LCmd := tcHelp to tcCompact do
   begin
-    LText := '/ ' + FState.SlashFilter + '  ▸ ' +
-      TuiCommandName(tcHelp) + ' ' + TuiCommandName(tcNew) + ' ' +
-      TuiCommandName(tcResume) + ' ' + TuiCommandName(tcStatus) + ' ' +
-      TuiCommandName(tcCompact) + ' ' + TuiCommandName(tcQuit);
-    if System.Length(LText) > ALayout.Composer.Width then
-      LText := System.Copy(LText, 1, ALayout.Composer.Width);
-    ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y + 1, LText,
-      ThemeStyleDim(FTheme));
-  end
-  else if ALayout.Composer.Height > 1 then
-  begin
-    LText := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
-    if System.Length(LText) > ALayout.Composer.Width then
-      LText := System.Copy(LText, 1, ALayout.Composer.Width);
-    ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y + 1, LText,
-      ThemeStyleDim(FTheme));
+    LName := TuiCommandName(LCmd);
+    if (System.Length(LFilter) = 0) or
+      (System.Copy(LName, 1, System.Length(LFilter)) = LFilter) then
+      LText := LText + ' ' + LName;
   end;
+  if System.Length(LText) > ALayout.Scrollback.Width then
+    LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+  ABuf.SetString(0, LRow0, LText, ThemeStyleText(FTheme));
+  { 行 2：操作提示 }
+  LText := '↑↓ 选择 · Enter 执行 · Esc 关闭';
+  if System.Length(LText) > ALayout.Scrollback.Width then
+    LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+  ABuf.SetString(0, LRow1, LText, ThemeStyleDim(FTheme));
 end;
 
 procedure TuiSession.Render(ABuf: TBuffer);
@@ -206,8 +236,10 @@ begin
   FViewH := L.Scrollback.Height;
   FModel.SetWrapWidth(ABuf.Width);
   RenderViewport(ABuf, L);
+  RenderHint(ABuf, L);
   RenderStatusLine(ABuf, L);
   RenderComposer(ABuf, L);
+  RenderSlashMenu(ABuf, L);
 end;
 
 end.

@@ -45,7 +45,7 @@ begin
     Result := Result + CellGlyphAsString(ABuf.CellAt(I, AY)^);
 end;
 
-{ 会话初始渲染：滚动区 + 状态条 + 输入行全屏合成 }
+{ 会话初始渲染：滚动区 + 提示行 + 状态条 + 输入行全屏合成（30 行 → normal） }
 procedure TestSessionRender;
 var
   Sess: TuiSession;
@@ -58,8 +58,72 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'scrollback first row');
-  CheckTrue(Pos('idle', RowAsString(B, 28)) > 0, 'status line row 28');
-  CheckTrue(Pos('❯', RowAsString(B, 29)) > 0, 'composer row 29');
+  CheckTrue(Pos('Enter 发送', RowAsString(B, 26)) > 0, 'hint row 26');
+  CheckTrue(Pos('idle', RowAsString(B, 27)) > 0, 'status line row 27');
+  CheckTrue(Pos('❯', RowAsString(B, 28)) > 0, 'composer row 28');
+  Sess.Free;
+  B.Free;
+end;
+
+{ slash 弹出层（§5.2）：覆盖 scrollback 底部，独立于 Hint；composer 输入保留 }
+procedure TestSlashOverlay;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  R0, R1: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  { 未开 slash：无菜单，正常三区 }
+  Sess.Render(B);
+  CheckTrue(Pos('Enter 发送', RowAsString(B, 26)) > 0, 'hint visible when no slash');
+  { 输入 '/' → 弹出层盖 scrollback 底部两行（26 行 scrollback → 25/26 行） }
+  Sess.ApplyAction(taTypeChar, 0, '/', Fx);
+  Sess.Render(B);
+  R0 := RowAsString(B, 25);
+  R1 := RowAsString(B, 26);
+  CheckTrue(Pos('/ ', R0) > 0, 'overlay row0 shows filter');
+  CheckTrue(Pos('help', R0) > 0, 'overlay lists commands');
+  CheckTrue(Pos('Esc 关闭', R1) > 0, 'overlay row1 hints');
+  CheckTrue(Pos('❯', RowAsString(B, 28)) > 0, 'composer input preserved');
+  { 过滤前缀匹配：h → help */
+  Sess.ApplyAction(taTypeChar, 0, 'h', Fx);
+  Sess.Render(B);
+  R0 := RowAsString(B, 25);
+  CheckTrue(Pos('help', R0) > 0, 'filter h matches help');
+  CheckTrue(Pos('quit', R0) = 0, 'filter h excludes quit');
+  { Esc 关闭 → 恢复 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('Enter 发送', RowAsString(B, 26)) > 0, 'hint restored after esc');
+  Sess.Free;
+  B.Free;
+end;
+
+{ narrow+short：无 hint、无提示行，slash 弹出层仍可用 }
+procedure TestNarrowShort;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 10), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'narrow scrollback');
+  CheckTrue(Pos('Enter 发送', RowAsString(B, 8)) = 0, 'no hint row on narrow');
+  CheckTrue(Pos('❯', RowAsString(B, 9)) > 0, 'merged bottom row');
+  { slash 弹出：short 档（scrollback 高 9 ≥ 3）盖 7/8 行 }
+  Sess.ApplyAction(taTypeChar, 0, '/', Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('help', RowAsString(B, 7)) > 0, 'slash overlay works on narrow');
   Sess.Free;
   B.Free;
 end;
@@ -172,8 +236,10 @@ begin
 end;
 
 begin
-  T := TTestSuite.Create('code888 tui session (M13 S8)');
+  T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('session render three band', @TestSessionRender);
+  T.Test('slash overlay (M13 S10)', @TestSlashOverlay);
+  T.Test('narrow+short bands (M13 S10)', @TestNarrowShort);
   T.Test('follow tail', @TestFollowTail);
   T.Test('apply event enter', @TestApplyEventEnter);
   T.Test('apply event pageup', @TestApplyEventPageUp);
