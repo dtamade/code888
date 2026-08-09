@@ -29,6 +29,7 @@ uses
   nextpas.core.tui.clipboard,
   nextpas.core.tui.borders,
   nextpas.core.tui.widget.input_editor,
+  nextpas.core.tui.widget.scrollbar,
   code888.session,
   code888.tui.theme,
   code888.tui.scrollback,
@@ -38,7 +39,11 @@ uses
   code888.tui.render,
   code888.tui.app,
   code888.tui.input,
-  code888.tui.layout;
+  code888.tui.layout,
+  code888.tui.scroll;
+
+const
+  kScrollWheelLines = 3;              { S21 滚轮一次滚动行数（SCROLL §3） }
 
 type
   TuiSlashGroupArray = array of TuiSlashGroup;
@@ -53,9 +58,14 @@ type
     { S13b 文本选择交互态（不进 reducer：临时鼠标状态，无命令语义） }
     FSelection: TTextSelection;
     FSelActive: Boolean;
+    FScrollDrag: Boolean;             { S21 滚动条拖拽会话中 }
+    FScrollDragHit: TuiScrollHit;    { S21 本次按下命中（mkUp 间保持） }
+    FScrollbarActive: Boolean;        { S21 本帧滚动条可滚（visible<total） }
+    FScrollbarTrack: TRect;           { S21 本帧槽位 rect（Render 记录） }
     FClickCount: Integer;           { 连击次数（双击=2 / 三击=3） }
     FLastClickMs: Int64;
     FLastDownPos: TPosition;
+    FScrollCtrl: TuiScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
@@ -124,6 +134,9 @@ type
       双击/三击判定；释放时 smWordSelect 模式自动复制 SelText 到 FClipboard） }
     procedure ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
       AX, AY: Integer; ANowMs: Int64);
+    function ScrollbarTrack: TRect;   { S21 主区滚动条槽位（可滚时） }
+    function ScrollTrackAt(AX, AY: Integer): Boolean;
+    procedure ApplyScrollDrag(AX, AY: Integer);
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
@@ -155,10 +168,12 @@ begin
     as IInputEditor;
   FClipboard := cmNone;
   FAnimEnabled := True;
+  FScrollCtrl := TuiScrollCtrl.Create;
 end;
 
 destructor TuiSession.Destroy;
 begin
+  FScrollCtrl.Free;
   FRenderer.Free;
   FModel.Free;
   inherited Destroy;
@@ -308,14 +323,99 @@ end;
 
 procedure TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   AX, AY: Integer; ANowMs: Int64);
+var
+  Fx: array[0..3] of TTuiEffect;
+  LRegion: TuiScrollRegion;
 begin
+  { S21 滚轮：仅滚动条活动（可滚）时生效——内容不足一屏保持 follow；
+    follow 先物化 Offset；回底仍走 Ctrl+L }
+  if (AKind in [mkScrollUp, mkScrollDown]) and FScrollbarActive then
+  begin
+    if FState.View.Mode = smFollow then
+      FState.View.Offset := FModel.TotalRows - FViewH;
+    if AKind = mkScrollUp then
+      ApplyAction(taScrollBy, -kScrollWheelLines, '', Fx)
+    else
+      ApplyAction(taScrollBy, kScrollWheelLines, '', Fx);
+    Exit;
+  end;
   if AButton <> mbLeft then
     Exit;
   case AKind of
-    mkDown: ApplyMouseDown(AX, AY, ANowMs);
-    mkDrag: ApplyMouseDrag(AX, AY);
-    mkUp: ApplyMouseUp(ANowMs);
+    mkDown:
+      begin
+        { S21 优先级（§3）：滚动条槽位命中 → 滚动语义；消息区 → 选区语义。
+          拖拽手柄开始会话（拖定即滚动，随 OffsetFromDragY 映射） }
+        if ScrollTrackAt(AX, AY) then
+        begin
+          LRegion := Default(TuiScrollRegion);
+          LRegion.Total := FModel.TotalRows;
+          LRegion.Visible := FViewH;
+          LRegion.Offset := ViewRow0(FViewH);
+          FScrollDragHit := FScrollCtrl.Hit(LRegion, ScrollbarTrack, AY);
+          if FScrollDragHit = shThumb then
+            FScrollDrag := True
+          else if FScrollDragHit = shAbove then
+            ApplyAction(taScrollBy, -FViewH, '', Fx)
+          else if FScrollDragHit = shBelow then
+            ApplyAction(taScrollBy, FViewH, '', Fx);
+          Exit;
+        end;
+        ApplyMouseDown(AX, AY, ANowMs);
+      end;
+    mkDrag:
+      begin
+        if FScrollDrag then
+        begin
+          ApplyScrollDrag(AX, AY);
+          Exit;
+        end;
+        ApplyMouseDrag(AX, AY);
+      end;
+    mkUp:
+      begin
+        FScrollDrag := False;
+        if FScrollDragHit <> shNone then
+          Exit;
+        ApplyMouseUp(ANowMs);
+      end;
   end;
+end;
+
+{ S21 主区滚动条槽位 rect（可滚时才有意义；Render 每帧记录） }
+function TuiSession.ScrollbarTrack: TRect;
+begin
+  Result := FScrollbarTrack;
+end;
+
+{ S21 槽位命中判定：滚动条活动且点击在槽位列内 }
+function TuiSession.ScrollTrackAt(AX, AY: Integer): Boolean;
+var
+  L: TRect;
+begin
+  Result := False;
+  if not FScrollbarActive then
+    Exit;
+  L := FScrollbarTrack;
+  Result := (AX = L.X) and (AY >= L.Y) and (AY < L.Y + L.Height);
+end;
+
+{ S21 拖拽映射：OffsetFromDragY → smFixed }
+procedure TuiSession.ApplyScrollDrag(AX, AY: Integer);
+var
+  LRegion: TuiScrollRegion;
+  LTrack: TRect;
+begin
+  LTrack := ScrollbarTrack;
+  if LTrack.Height <= 0 then
+    Exit;
+  LRegion := Default(TuiScrollRegion);
+  LRegion.Total := FModel.TotalRows;
+  LRegion.Visible := FViewH;
+  LRegion.Offset := ViewRow0(FViewH);
+  FState.View.Mode := smFixed;
+  { OffsetFromDragY 内部已钳制到 [0, Total-Visible]，无需再 clamp }
+  FState.View.Offset := FScrollCtrl.OffsetFromDragY(LRegion, LTrack, AY);
 end;
 
 { 切换视口首行块的折叠状态（S12 展开交互入口） }
@@ -696,9 +796,10 @@ begin
     ABuf.ClearRect(ALayout.Status);
     LText := TuiStatusLine(FState.Status);
   end;
-  { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标 }
+  { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标。
+    S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏） }
   LFrame := AnimFrame;
-  if FAnimEnabled and (FState.Status.State = 'running') then
+  if FAnimEnabled and (not FScrollDrag) and (FState.Status.State = 'running') then
   begin
     { spinner 每字符 3 字节（kSpinnerFrames UTF-8），按字符取 }
     LSpin := System.Copy(kSpinnerFrames, SpinnerFrame(LFrame) * 3 + 1, 3);
@@ -710,11 +811,11 @@ begin
   { 主体截断预留动画余量（spinner 4 + 呼吸 3 列），spinner 永不被砍 }
   if System.Length(LText) > LXMax - LX0 - 7 then
     LText := System.Copy(LText, 1, LXMax - LX0 - 7);
-  if FAnimEnabled and (FState.Status.State = 'running') then
+  if FAnimEnabled and (not FScrollDrag) and (FState.Status.State = 'running') then
     LText := LText + ' ' + LSpin;
   ABuf.SetString(LX0, ALayout.Status.Y, LText, LStyle);
   { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
-  if FAnimEnabled and (FState.Status.State = 'running') then
+  if FAnimEnabled and (not FScrollDrag) and (FState.Status.State = 'running') then
   begin
     LShimmer := ShimmerScan(LFrame);
     LBandPos := Trunc(LShimmer * System.Length(LText));
@@ -1288,14 +1389,30 @@ procedure TuiSession.Render(ABuf: TBuffer);
 var
   L: TTuiLayout;
   LTotal: Int64;
+  LTrack: TRect;
+  LRegion: TuiScrollRegion;
 begin
   { S19：输入行数（多行编辑器行数）→ Workbench 动态高 }
   L := TuiLayout(ABuf.Width, ABuf.Height, FState.PanelsVisible,
     FEditor.LineCount);
   FViewH := L.Scrollback.Height;
-  FModel.SetWrapWidth(ABuf.Width);
-  { 未读行追踪：follow 消费增量；fixed 累计 }
+  { S21：自动隐藏（§4）——可见 >= 总行 → 滚动条不渲染，槽位回收给内容
+    （内容全宽）；否则右侧 1 列给滚动条，wrap 宽 -1 }
   LTotal := FModel.TotalRows;
+  FScrollbarActive := LTotal > L.Scrollback.Height;
+  if FScrollbarActive then
+  begin
+    FModel.SetWrapWidth(ABuf.Width - 1);
+    LTrack := TRect.Make(L.Scrollback.X + L.Scrollback.Width - 1,
+      L.Scrollback.Y, 1, L.Scrollback.Height);
+    FScrollbarTrack := LTrack;
+  end
+  else
+  begin
+    FModel.SetWrapWidth(ABuf.Width);
+    LTrack := Default(TRect);
+  end;
+  { 未读行追踪：follow 消费增量；fixed 累计 }
   if FState.View.Mode = smFollow then
   begin
     FUnseenRows := 0;
@@ -1304,6 +1421,14 @@ begin
   else if LTotal > FLastSeenRows then
     FUnseenRows := LTotal - FLastSeenRows;
   RenderViewport(ABuf, L);
+  if FScrollbarActive then
+  begin
+    LRegion := Default(TuiScrollRegion);
+    LRegion.Total := LTotal;
+    LRegion.Visible := L.Scrollback.Height;
+    LRegion.Offset := ViewRow0(L.Scrollback.Height);
+    FScrollCtrl.Render(ABuf, LTrack, LRegion);
+  end;
   RenderSide(ABuf, L);
   RenderHint(ABuf, L);
   RenderStatusLine(ABuf, L);

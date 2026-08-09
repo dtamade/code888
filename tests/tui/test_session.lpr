@@ -252,6 +252,113 @@ begin
   B.Free;
 end;
 
+
+{ S21 门测：滚轮滚 3 行 / follow 物化 / 回底语义 }
+procedure TestScrollWheel;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  L: TAnsiLineArray;
+  I: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 内容不足一屏：滚轮无感（钳制） }
+  Sess.ApplyMouse(mkScrollUp, mbLeft, 10, 5, 0);
+  CheckTrue(Sess.State.View.Mode = smFollow, 'wheel on small content stays follow');
+  { 注入 40 行 → 可滚；滚轮上滚 3 行 → smFixed + offset = LMax-3 }
+  L := Default(TAnsiLineArray);
+  System.SetLength(L, 40);
+  for I := 0 to 39 do
+    L[I].Chars := 'row ' + IntToStr(I);
+  Sess.Model.AppendLines('u1', L);
+  Sess.Render(B);
+  Sess.ApplyMouse(mkScrollUp, mbLeft, 10, 5, 0);
+  CheckTrue(Sess.State.View.Mode = smFixed, 'wheel up -> fixed');
+  CheckEqual(18, Sess.State.View.Offset, 'wheel up scrolls 3 (41-20-3)');
+  { 滚轮下滚 3 → 21；再滚 → 24（dispatch 无上钳，渲染层 ViewRow0 钉底） }
+  Sess.ApplyMouse(mkScrollDown, mbLeft, 10, 5, 0);
+  Sess.ApplyMouse(mkScrollDown, mbLeft, 10, 5, 0);
+  CheckEqual(24, Sess.State.View.Offset, 'wheel down accumulates');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S21 门测：轨道点击翻页 / 拖拽映射 / 拖拽结束 }
+procedure TestScrollTrack;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  L: TAnsiLineArray;
+  I: Integer;
+  LTrack: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  L := Default(TAnsiLineArray);
+  System.SetLength(L, 40);
+  for I := 0 to 39 do
+    L[I].Chars := 'row ' + IntToStr(I);
+  Sess.Model.AppendLines('u1', L);
+  Sess.Render(B);
+  LTrack := 99;  { scrollback 右侧 1 列（100-1）；track 高 20（y 0..19） }
+  { follow 时 thumb 在轨道底部（offset=21 → start 11..20）：
+    轨道上方 y=1 → pageUp → fixed + 顶 }
+  Sess.ApplyMouse(mkDown, mbLeft, LTrack, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, LTrack, 1, 0);
+  CheckTrue(Sess.State.View.Mode = smFixed, 'track click -> fixed');
+  CheckEqual(0, Sess.State.View.Offset, 'track above -> top');
+  { 顶时 thumb=0..9：轨道下方 y=15 → pageDown → 20 }
+  Sess.ApplyMouse(mkDown, mbLeft, LTrack, 15, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, LTrack, 15, 0);
+  CheckEqual(20, Sess.State.View.Offset, 'track below -> page down');
+  { 拖拽：回顶后 thumb=0..9；按下 thumb(5) → 拖到 y=10 → OffsetFromDragY }
+  Sess.ApplyMouse(mkDown, mbLeft, LTrack, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, LTrack, 1, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, LTrack, 5, 0);
+  Sess.ApplyMouse(mkDrag, mbLeft, LTrack, 10, 0);
+  CheckTrue(Sess.State.View.Offset > 0, 'drag maps offset');
+  Sess.ApplyMouse(mkUp, mbLeft, LTrack, 10, 0);
+  CheckTrue(Sess.State.View.Mode = smFixed, 'after drag stays fixed');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S21 门测：自动隐藏——内容不溢出不画滚动条；溢出画 thumb }
+procedure TestScrollbarAutoHide;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  L: TAnsiLineArray;
+  I: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('█', RowText(B, 0)) = 0, 'no scrollbar when no overflow');
+  L := Default(TAnsiLineArray);
+  System.SetLength(L, 40);
+  for I := 0 to 39 do
+    L[I].Chars := 'row ' + IntToStr(I);
+  Sess.Model.AppendLines('u1', L);
+  Sess.Render(B);
+  CheckTrue(Pos('░', RowText(B, 5)) > 0, 'scrollbar drawn when overflow');
+  Sess.Free;
+  B.Free;
+end;
+
 { S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
 procedure TestStatusAnimation;
 var
@@ -701,6 +808,9 @@ begin
   T.Test('subview todo empty state (S20)', @TestSubviewTodo);
   T.Test('subview subagents empty state (S20)', @TestSubviewSubagents);
   T.Test('slash embedded not covering (S20)', @TestSlashEmbedded);
+  T.Test('scroll wheel (S21)', @TestScrollWheel);
+  T.Test('scroll track click/drag (S21)', @TestScrollTrack);
+  T.Test('scrollbar auto hide (S21)', @TestScrollbarAutoHide);
 
   if not T.Run then
     Halt(1);

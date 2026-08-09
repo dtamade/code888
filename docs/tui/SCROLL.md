@@ -105,7 +105,7 @@ end;
 
 | 切片 | 内容 | 门测 |
 |------|------|------|
-| S21 统一滚动 | TuiScrollCtrl（区域注册 + 键位全景扩展 TuiMapKey + 鼠标拖拽/轨道点击接线）+ 自动隐藏规则 + 主区接入 | 键位表、拖拽 OffsetFromDragY 映射、轨道点击翻页、隐藏判定（visible≥total）、主区跟随/固定语义回归 |
+| S21 统一滚动 | TuiScrollCtrl（区域注册 + 键位全景扩展 TuiMapKey + 鼠标拖拽/轨道点击接线）+ 自动隐藏规则 + 主区接入 | 键位表、拖拽 OffsetFromDragY 映射、轨道点击翻页、隐藏判定（visible≥total）、主区跟随/固定语义回归 ✅（test_scroll 6/6：隐藏/Thumb 数学/命中区/拖拽映射/分页钳制/渲染；test_session 23/23：滚轮 3 行+follow 物化、轨道点击翻页、拖拽回写、自动隐藏、拖拽停动画） |
 
 S21 依赖 S9（槽位 rect）与 S10（会话接入）；子视图接入随 S14/S20（list 组件）。
 

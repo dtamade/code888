@@ -1,0 +1,174 @@
+unit code888.tui.scroll;
+
+{**
+ * M13 S21 — 统一滚动控制器（SCROLL.md）。
+ *
+ * 一处滚动语义，处处一致：scrollback / slash / todo / subagents /
+ * session picker 全部复用同一控制器。全部数学委托 core IScrollbar
+ * （ThumbStart/ThumbSize/HitAt/OffsetFromDragY/PageUp/PageDown/Clamped），
+ * 本模块只做「区域模型 → core 数学 → 渲染/交互」的薄接线——零自研滚动几何。
+ *
+ * 自动隐藏（§4）：visible >= total → 不渲染（槽位回收给内容）；
+ * 键位/滚轮能力保留（隐藏 ≠ 禁用）。隐藏判定属于渲染期一次比较，
+ * 不进模型——零状态。
+ *
+ * 区域模型为值类型（数据提供者传入），控制器无状态。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.style,
+  nextpas.core.tui.color,
+  nextpas.core.tui.widget.scrollbar;
+
+type
+  { 命中结果 re-export（调用方不直接 uses core widget） }
+  TuiScrollHit = TScrollbarHit;
+
+  { 滚动区域模型三元组（§1）；Total/Offset 用 Int64（模型行数可能超 32 位） }
+  TuiScrollRegion = record
+    Total: Int64;
+    Visible: Integer;
+    Offset: Int64;
+  end;
+
+  { 统一滚动控制器：core IScrollbar 数学的接线层 }
+  TuiScrollCtrl = class
+  private
+    FBar: IScrollbar;
+    function Bar(const ARegion: TuiScrollRegion): IScrollbar;
+    function ClampToInt(AValue: Int64): Integer;
+  public
+    constructor Create;
+    destructor Destroy; override;
+
+    { 自动隐藏：无可滚空间（visible >= total）→ 不渲染 }
+    function ShouldHide(const ARegion: TuiScrollRegion): Boolean;
+
+    { 手柄几何（床 track 整流宽 1 列；ATrackH = 槽位高） }
+    function ThumbStart(const ARegion: TuiScrollRegion;
+      ATrackH: Integer): Integer;
+    function ThumbSize(const ARegion: TuiScrollRegion;
+      ATrackH: Integer): Integer;
+
+    { 命中：shAbove / shThumb / shBelow（未命中槽位 → shNone） }
+    function Hit(const ARegion: TuiScrollRegion; const ATrack: TRect;
+      AY: Integer): TuiScrollHit;
+
+    { 拖拽映射：拖拽 Y → 首可见行 }
+    function OffsetFromDragY(const ARegion: TuiScrollRegion;
+      const ATrack: TRect; ADragY: Integer): Int64;
+
+    { 分页步长 / 钳制 }
+    function PageUp(const ARegion: TuiScrollRegion): Int64;
+    function PageDown(const ARegion: TuiScrollRegion): Int64;
+    function Clamped(const ARegion: TuiScrollRegion): Int64;
+
+    { 渲染：track '░' + thumb '█'（槽位 rect；1 列宽） }
+    procedure Render(ABuf: TBuffer; const ATrack: TRect;
+      const ARegion: TuiScrollRegion);
+  end;
+
+implementation
+
+constructor TuiScrollCtrl.Create;
+begin
+  inherited Create;
+  FBar := TScrollbar.New;
+end;
+
+destructor TuiScrollCtrl.Destroy;
+begin
+  FBar := nil;
+  inherited Destroy;
+end;
+
+function TuiScrollCtrl.ClampToInt(AValue: Int64): Integer;
+begin
+  if AValue > MaxInt then
+    Result := MaxInt
+  else if AValue < 0 then
+    Result := 0
+  else
+    Result := Integer(AValue);
+end;
+
+function TuiScrollCtrl.Bar(const ARegion: TuiScrollRegion): IScrollbar;
+begin
+  Result := FBar
+    .WithTotal(ClampToInt(ARegion.Total))
+    .WithVisible(ARegion.Visible)
+    .WithOffset(ClampToInt(ARegion.Offset));
+end;
+
+function TuiScrollCtrl.ShouldHide(const ARegion: TuiScrollRegion): Boolean;
+begin
+  Result := ARegion.Visible >= ARegion.Total;
+end;
+
+function TuiScrollCtrl.ThumbStart(const ARegion: TuiScrollRegion;
+  ATrackH: Integer): Integer;
+begin
+  Result := Bar(ARegion).ThumbStart(ATrackH);
+end;
+
+function TuiScrollCtrl.ThumbSize(const ARegion: TuiScrollRegion;
+  ATrackH: Integer): Integer;
+begin
+  Result := Bar(ARegion).ThumbSize(ATrackH);
+end;
+
+function TuiScrollCtrl.Hit(const ARegion: TuiScrollRegion;
+  const ATrack: TRect; AY: Integer): TuiScrollHit;
+begin
+  Result := Bar(ARegion).HitAt(ATrack, AY);
+end;
+
+function TuiScrollCtrl.OffsetFromDragY(const ARegion: TuiScrollRegion;
+  const ATrack: TRect; ADragY: Integer): Int64;
+begin
+  Result := Bar(ARegion).OffsetFromDragY(ATrack, ADragY);
+end;
+
+function TuiScrollCtrl.PageUp(const ARegion: TuiScrollRegion): Int64;
+begin
+  Result := Bar(ARegion).PageUp;
+end;
+
+function TuiScrollCtrl.PageDown(const ARegion: TuiScrollRegion): Int64;
+begin
+  Result := Bar(ARegion).PageDown;
+end;
+
+function TuiScrollCtrl.Clamped(const ARegion: TuiScrollRegion): Int64;
+begin
+  Result := Bar(ARegion).Clamped;
+end;
+
+procedure TuiScrollCtrl.Render(ABuf: TBuffer; const ATrack: TRect;
+  const ARegion: TuiScrollRegion);
+var
+  LTS, LTSz, I: Integer;
+  LTrackStyle, LThumbStyle: TStyle;
+begin
+  if ShouldHide(ARegion) or (ATrack.Height <= 0) then
+    Exit;
+  LTS := ThumbStart(ARegion, ATrack.Height);
+  LTSz := ThumbSize(ARegion, ATrack.Height);
+  if (LTS < 0) or (LTS + LTSz > ATrack.Height) then
+    Exit;
+  LTrackStyle := TStyle.Default.WithBg(IndexedColor(236));
+  LThumbStyle := TStyle.Default.WithBg(IndexedColor(245));
+  for I := 0 to ATrack.Height - 1 do
+    if (I < LTS) or (I >= LTS + LTSz) then
+      ABuf.SetString(ATrack.X, ATrack.Y + I, '░', LTrackStyle)
+    else
+      ABuf.SetString(ATrack.X, ATrack.Y + I, '█', LThumbStyle);
+end;
+
+end.
