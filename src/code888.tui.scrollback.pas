@@ -21,7 +21,8 @@ uses
   nextpas.core.tui.style,
   nextpas.core.tui.ansi.parse,
   code888.protocol,
-  code888.session;
+  code888.session,
+  code888.tui.selection;
 
 type
   TScrollbackKind = (sbUser, sbAgent, sbToolCall, sbToolResult, sbSystem, sbError);
@@ -43,10 +44,16 @@ type
     RowOffsets: array of Integer;  { 前缀和：RowOffsets[i] = 前 i 行的渲染行数 }
   end;
 
+  { 渲染行内选中区间（列粒度，宽字符半选按字符列归并） }
+  TScrollbackSelRun = record
+    ColFrom, ColTo: Integer;
+  end;
+
   { 视口内渲染行（渲染器逐行写 buffer 的最小单位） }
   TScrollbackViewLine = record
     BlockIndex: Integer;
     Text: AnsiString;
+    SelRuns: array of TScrollbackSelRun;  { 选中反色区间（渲染行内列 [ColFrom, ColTo)） }
   end;
 
   { 折叠选项（LAYOUT §5.1 阈值常量表；只影响渲染层视口映射，不动模型 TotalRows） }
@@ -83,10 +90,22 @@ type
     function ViewportLines(AViewRow0: Int64; AHeight: Integer;
       out ALines: array of TScrollbackViewLine): Integer;
 
-    { 带折叠选项的视口映射（折叠 = 渲染层截断；TotalRows/定位不变） }
+    { 带折叠选项的视口映射（折叠 = 渲染层截断；TotalRows/定位不变）。
+      选区（S13b）随行产出反色区间；Selection = Default(TTextSelection) 时无选区。 }
     function ViewportLinesFold(AViewRow0: Int64; AHeight: Integer;
       const AFold: TScrollbackFoldOptions;
-      out ALines: array of TScrollbackViewLine): Integer;
+      out ALines: array of TScrollbackViewLine;
+      const ASelection: TTextSelection): Integer;
+
+    { 视口渲染行 → 全局逻辑行 + 逻辑行内列（wrap 段偏移 × FWrapWidth + 渲染列，
+      列宽字符感知的列坐标；AX 越界 clamp）。返回 False = 越界/空模型。 }
+    function ViewRowToLogicalPos(AViewRow0: Int64; ARow, AX: Integer;
+      out ALogicalLine: Integer; out ACol: Integer): Boolean;
+
+    { 全局逻辑行（0..LogicalLineCount-1）文本；选择复制/选词用 }
+    function LogicalLineText(ALogicalLine: Integer): string;
+
+    function LogicalLineCount: Integer;
 
     { sticky 头（LAYOUT §5.3）：视口顶部之上最近的 User 块首行；
       返回 BlockIndex = -1 表示无（正停在 User 块头 / 无 User 块）。 }
@@ -100,7 +119,6 @@ type
     { 行 → 块索引（视口首行折叠开关定位用；无块返回 -1） }
     function RowBlockIndex(AViewRow0: Int64): Integer;
   end;
-
   { 按消息投影块（供 ProjectSnapshot 内部 + 单条追加） }
   procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
     var ABlocks: array of TScrollbackBlock; var ACount: Integer);
@@ -114,6 +132,71 @@ uses
 
 const
   kDefaultWrapWidth = 100;
+
+{ 连续块区间的逻辑行总数（[ABlockFrom, ABlockFrom+ACount) 内 Lines 数） }
+function LBlockLineCount(const ABlocks: array of TScrollbackBlock;
+  ABlockFrom, ACount: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := ABlockFrom to ABlockFrom + ACount - 1 do
+    if (I >= 0) and (I < System.Length(ABlocks)) then
+      Inc(Result, System.Length(ABlocks[I].Lines));
+end;
+
+{ 给渲染行加选区反色区间：逐字符（grapheme）按列判断选中。
+  AColBase = 逻辑行内列基准（wrap 段号 × FWrapWidth）；[AByteFrom, AByteFrom+AByteLen)
+  为渲染行对应字节区间。列粒度：字符起点列选中即整字符反色。 }
+procedure AddSelRunsToLine(const AChars: AnsiString; AColBase, AByteFrom,
+  AByteLen: Integer; AGlobalLine: Integer;
+  const ASel: TTextSelection; var AView: TScrollbackViewLine);
+var
+  LI, LCol, LRunFrom: Integer;
+  LGR: TGraphemeResult;
+  LIn: Boolean;
+  LRun: TScrollbackSelRun;
+begin
+  if not ASel.Active then
+    Exit;
+  if AByteLen <= 0 then
+    Exit;
+  LCol := AColBase;
+  LI := AByteFrom;
+  LRunFrom := -1;
+  LIn := False;
+  while LI < AByteFrom + AByteLen do
+  begin
+    LGR := GraphemeNext(PByte(AChars) + LI, System.Length(AChars) - LI);
+    if LGR.ByteLen <= 0 then
+      LGR.ByteLen := 1;
+    if SelContains(ASel, PositionMake(LCol, AGlobalLine)) then
+    begin
+      if not LIn then
+      begin
+        LRunFrom := LCol;
+        LIn := True;
+      end;
+    end
+    else if LIn then
+    begin
+      LRun.ColFrom := LRunFrom;
+      LRun.ColTo := LCol;
+      SetLength(AView.SelRuns, System.Length(AView.SelRuns) + 1);
+      AView.SelRuns[High(AView.SelRuns)] := LRun;
+      LIn := False;
+    end;
+    Inc(LCol, LGR.Width);
+    Inc(LI, LGR.ByteLen);
+  end;
+  if LIn then
+  begin
+    LRun.ColFrom := LRunFrom;
+    LRun.ColTo := LCol;
+    SetLength(AView.SelRuns, System.Length(AView.SelRuns) + 1);
+    AView.SelRuns[High(AView.SelRuns)] := LRun;
+  end;
+end;
 
 function Min2(const A, B: Integer): Integer;
 begin
@@ -443,12 +526,13 @@ function TScrollbackModel.ViewportLines(AViewRow0: Int64; AHeight: Integer;
   out ALines: array of TScrollbackViewLine): Integer;
 begin
   Result := ViewportLinesFold(AViewRow0, AHeight, Default(TScrollbackFoldOptions),
-    ALines);
+    ALines, Default(TTextSelection));
 end;
 
 function TScrollbackModel.ViewportLinesFold(AViewRow0: Int64; AHeight: Integer;
   const AFold: TScrollbackFoldOptions;
-  out ALines: array of TScrollbackViewLine): Integer;
+  out ALines: array of TScrollbackViewLine;
+  const ASelection: TTextSelection): Integer;
 var
   LBlock, LWithin: Integer;
   LRowsLeft: Integer;
@@ -460,6 +544,8 @@ var
   LGroupSkip: Integer;
   LRemainBlock: Int64;
   LFoldThis: Boolean;
+  LBlockLineAcc: Integer;
+  LSegIdx: Integer;
 begin
   Result := 0;
   if AHeight <= 0 then
@@ -469,6 +555,7 @@ begin
   LRowsLeft := AHeight;
   LGroupRun := 0;
   LGroupSkip := 0;
+  LBlockLineAcc := 0;
   while (LBlock < System.Length(FBlocks)) and (LRowsLeft > 0) do
   begin
     { 组级折叠：连续未展开 sbToolResult ≥ GroupMax → 第 GroupMax 个起合并 }
@@ -496,6 +583,9 @@ begin
           Inc(Result);
           Dec(LRowsLeft);
           Inc(LBlock, LRemainBlock);
+          { 全局逻辑行基数同步跳过的块 }
+          LBlockLineAcc := LBlockLineAcc + LBlockLineCount(FBlocks,
+            LBlock - LRemainBlock, LRemainBlock);
           Continue;
         end;
       end;
@@ -537,6 +627,8 @@ begin
         begin
           ALines[Result].BlockIndex := LBlock;
           ALines[Result].Text := '';
+          AddSelRunsToLine(FBlocks[LBlock].Lines[LRow].Chars, 0, 0, 0,
+            LBlockLineAcc + LRow, ASelection, ALines[Result]);
         end;
         Inc(Result);
         Dec(LRowsLeft);
@@ -544,6 +636,8 @@ begin
           Dec(LMaxRows);
       end
       else
+      begin
+        LSegIdx := 0;
         while (LRowsLeft > 0) and (LPos < LLen) do
         begin
           LSeg := SliceByWidth(PAnsiChar(FBlocks[LBlock].Lines[LRow].Chars),
@@ -555,6 +649,11 @@ begin
             ALines[Result].BlockIndex := LBlock;
             ALines[Result].Text := System.Copy(
               FBlocks[LBlock].Lines[LRow].Chars, LPos + 1, LSeg);
+            { 段列基准 = 段号 × FWrapWidth（除最后段外均满宽） }
+            AddSelRunsToLine(FBlocks[LBlock].Lines[LRow].Chars,
+              LSegIdx * FWrapWidth, LPos, LSeg, LBlockLineAcc + LRow,
+              ASelection, ALines[Result]);
+            Inc(LSegIdx);
           end;
           Inc(Result);
           Inc(LPos, LSeg);
@@ -562,6 +661,7 @@ begin
           if LMaxRows > 0 then
             Dec(LMaxRows);
         end;
+      end;
       Inc(LRow);
       if LFoldThis and (LMaxRows = 0) then
       begin
@@ -578,6 +678,8 @@ begin
         Break;
       end;
     end;
+    { 全局逻辑行基数推进当前块 }
+    LBlockLineAcc := LBlockLineAcc + System.Length(FBlocks[LBlock].Lines);
     Inc(LBlock);
   end;
 end;
@@ -619,6 +721,75 @@ begin
   if FindBlockForRow(AViewRow0, Result, LWithin) then
     Exit;
   Result := -1;
+end;
+
+function TScrollbackModel.ViewRowToLogicalPos(AViewRow0: Int64; ARow, AX: Integer;
+  out ALogicalLine: Integer; out ACol: Integer): Boolean;
+var
+  LBlock, LWithin: Integer;
+  LRowOff, LRow, LSeg: Integer;
+  LAcc: Int64;
+  I: Integer;
+begin
+  Result := False;
+  ALogicalLine := -1;
+  ACol := 0;
+  if ARow < 0 then
+    Exit;
+  if not FindBlockForRow(AViewRow0 + ARow, LBlock, LWithin) then
+    Exit;
+  if LWithin >= FBlocks[LBlock].RowCount then
+    Exit;
+  { 块内逻辑行：RowOffsets 二分 }
+  LRowOff := 0;
+  LRow := System.Length(FBlocks[LBlock].Lines) - 1;
+  while LRowOff < LRow do
+  begin
+    LSeg := (LRowOff + LRow) div 2;
+    if FBlocks[LBlock].RowOffsets[LSeg + 1] <= LWithin then
+      LRowOff := LSeg + 1
+    else
+      LRow := LSeg;
+  end;
+  { 全局逻辑行 = 块前缀 Lines 和 + 块内行 }
+  LAcc := 0;
+  for I := 0 to LBlock - 1 do
+    Inc(LAcc, System.Length(FBlocks[I].Lines));
+  ALogicalLine := LAcc + LRowOff;
+  { 逻辑行内列 = wrap 段号 × FWrapWidth + 渲染列（宽字符感知的列坐标） }
+  ACol := (LWithin - FBlocks[LBlock].RowOffsets[LRowOff]) * FWrapWidth + AX;
+  if ACol < 0 then
+    ACol := 0;
+  Result := True;
+end;
+
+function TScrollbackModel.LogicalLineText(ALogicalLine: Integer): string;
+var
+  LAcc: Int64;
+  I: Integer;
+begin
+  Result := '';
+  if (ALogicalLine < 0) or (System.Length(FBlocks) = 0) then
+    Exit;
+  LAcc := 0;
+  for I := 0 to System.Length(FBlocks) - 1 do
+  begin
+    if ALogicalLine < LAcc + System.Length(FBlocks[I].Lines) then
+    begin
+      Result := FBlocks[I].Lines[ALogicalLine - LAcc].Chars;
+      Exit;
+    end;
+    Inc(LAcc, System.Length(FBlocks[I].Lines));
+  end;
+end;
+
+function TScrollbackModel.LogicalLineCount: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to System.Length(FBlocks) - 1 do
+    Inc(Result, System.Length(FBlocks[I].Lines));
 end;
 
 function TScrollbackModel.BlockAt(AIndex: Integer): TScrollbackBlock;

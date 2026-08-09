@@ -19,7 +19,10 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
   nextpas.core.tui.style,
+  nextpas.core.text.conv,
+  nextpas.core.text.grapheme,
   code888.tui.scrollback,
+  code888.tui.selection,
   code888.tui.theme;
 
 type
@@ -38,9 +41,12 @@ type
   private
     FCacheText: array of string;
     FCacheKind: array of TScrollbackKind;
+    FCacheRuns: array of string;
     FCacheCount: Integer;
     FRow0: Int64;
     function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string): Boolean;
+    procedure WriteRow(ABuf: TBuffer; ARow: Integer; const AView: TScrollbackViewLine;
+      const ABase: TStyle);
   public
     constructor Create;
     destructor Destroy; override;
@@ -51,6 +57,13 @@ type
     procedure Render(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
+      ATopRow: Integer = 0);
+
+    { 带选区（S13b）：随模型产出的行内 SelRuns 反色覆盖 }
+    procedure RenderSel(AModel: TScrollbackModel; ARow0: Int64;
+      ABuf: TBuffer; const ATheme: TRenderTheme;
+      const AFold: TScrollbackFoldOptions;
+      const ASelection: TTextSelection; AHeight: Integer = -1;
       ATopRow: Integer = 0);
 
     procedure ClearCache;
@@ -87,6 +100,43 @@ begin
   end;
 end;
 
+{ 选区区间键（缓存比较；区间变化必须重写该行） }
+function RunsKey(const AView: TScrollbackViewLine): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to System.Length(AView.SelRuns) - 1 do
+    Result := Result + IntToStr(AView.SelRuns[I].ColFrom) + ',' +
+      IntToStr(AView.SelRuns[I].ColTo) + ';';
+end;
+
+{ 行内列数（宽字符感知；选区区间转字节切片用） }
+function ColumnCountOf(const AText: string): Integer;
+var
+  LPos: Integer;
+  LGR: TGraphemeResult;
+begin
+  Result := 0;
+  LPos := 0;
+  while LPos < System.Length(AText) do
+  begin
+    LGR := GraphemeNext(PByte(AText) + LPos, System.Length(AText) - LPos);
+    if LGR.ByteLen <= 0 then
+      Break;
+    Inc(LPos, LGR.ByteLen);
+    Inc(Result, LGR.Width);
+  end;
+end;
+
+{ 反色：交换前景/背景（unset 保留原值，视觉可接受） }
+function StyleInverted(const A: TStyle): TStyle;
+begin
+  Result := A;
+  Result.Fg := A.Bg;
+  Result.Bg := A.Fg;
+end;
+
 constructor TScrollbackRenderer.Create;
 begin
   inherited Create;
@@ -109,6 +159,16 @@ procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
   ABuf: TBuffer; const ATheme: TRenderTheme;
   const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
   ATopRow: Integer = 0);
+begin
+  RenderSel(AModel, ARow0, ABuf, ATheme, AFold, Default(TTextSelection),
+    AHeight, ATopRow);
+end;
+
+procedure TScrollbackRenderer.RenderSel(AModel: TScrollbackModel; ARow0: Int64;
+  ABuf: TBuffer; const ATheme: TRenderTheme;
+  const AFold: TScrollbackFoldOptions;
+  const ASelection: TTextSelection; AHeight: Integer = -1;
+  ATopRow: Integer = 0);
 var
   LView: array of TScrollbackViewLine;
   LCount, I: Integer;
@@ -128,11 +188,12 @@ begin
   end;
   LCount := AHeight;
   SetLength(LView, LCount);
-  LCount := AModel.ViewportLinesFold(ARow0, LCount, AFold, LView);
+  LCount := AModel.ViewportLinesFold(ARow0, LCount, AFold, LView, ASelection);
   if LCount > System.Length(FCacheText) then
   begin
     SetLength(FCacheText, LCount);
     SetLength(FCacheKind, LCount);
+    SetLength(FCacheRuns, LCount);
   end;
   for I := 0 to LCount - 1 do
   begin
@@ -143,15 +204,18 @@ begin
     LKind := AModel.BlockAt(LView[I].BlockIndex).Kind;
     LSame := (ARow0 = FRow0) and (I < FCacheCount) and
       (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
+      (FCacheRuns[I] = RunsKey(LView[I])) and
       RowTextEquals(ABuf, LDstRow, LView[I].Text);
     if not LSame then
     begin
       LStyle := StyleForKind(ATheme, LKind);
-      ABuf.SetString(0, LDstRow, LView[I].Text, LStyle);
+      WriteRow(ABuf, LDstRow, LView[I], LStyle);
       if I < System.Length(FCacheText) then
         FCacheText[I] := LView[I].Text;
       if I < System.Length(FCacheKind) then
         FCacheKind[I] := LKind;
+      if I < System.Length(FCacheRuns) then
+        FCacheRuns[I] := RunsKey(LView[I]);
     end;
   end;
   { 视口变矮：清掉多出的旧槽位行 }
@@ -166,6 +230,45 @@ begin
     end;
   FRow0 := ARow0;
   FCacheCount := LCount;
+end;
+
+{ 写入一行：无选区 → 整行一个样式；有选区 → 普通/反色分段（字节切片） }
+procedure TScrollbackRenderer.WriteRow(ABuf: TBuffer; ARow: Integer;
+  const AView: TScrollbackViewLine; const ABase: TStyle);
+var
+  I, LCol, LColTo, LByteCur, LByteTo: Integer;
+  LRun: TScrollbackSelRun;
+begin
+  if System.Length(AView.SelRuns) = 0 then
+  begin
+    ABuf.SetString(0, ARow, AView.Text, ABase);
+    Exit;
+  end;
+  LCol := 0;
+  LByteCur := 0;
+  for I := 0 to System.Length(AView.SelRuns) - 1 do
+  begin
+    LRun := AView.SelRuns[I];
+    if LRun.ColFrom > LCol then
+    begin
+      LByteTo := BytePosForCol(AView.Text, LRun.ColFrom);
+      ABuf.SetString(LCol, ARow,
+        System.Copy(AView.Text, LByteCur + 1, LByteTo - LByteCur), ABase);
+      LCol := LRun.ColFrom;
+      LByteCur := LByteTo;
+    end;
+    LColTo := LRun.ColTo;
+    LByteTo := BytePosForCol(AView.Text, LColTo);
+    ABuf.SetString(LCol, ARow,
+      System.Copy(AView.Text, LByteCur + 1, LByteTo - LByteCur),
+      StyleInverted(ABase));
+    LCol := LColTo;
+    LByteCur := LByteTo;
+  end;
+  if LCol < ColumnCountOf(AView.Text) then
+    ABuf.SetString(LCol, ARow,
+      System.Copy(AView.Text, LByteCur + 1,
+        System.Length(AView.Text) - LByteCur), ABase);
 end;
 
 { 目标 buffer 行当前文本是否与期望一致（换 buffer/外部改写时缓存自动失效） }

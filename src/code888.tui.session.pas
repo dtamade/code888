@@ -26,9 +26,11 @@ uses
   nextpas.core.tui.style,
   nextpas.core.tui.color,
   nextpas.core.tui.event,
+  nextpas.core.tui.clipboard,
   code888.session,
   code888.tui.theme,
   code888.tui.scrollback,
+  code888.tui.selection,
   code888.tui.render,
   code888.tui.app,
   code888.tui.input,
@@ -42,8 +44,20 @@ type
     FState: TTuiState;
     FTheme: TTuiTheme;
     FViewH: Integer;                { 滚动区高（上次 Render 布局；PageUp 用） }
+    { S13b 文本选择交互态（不进 reducer：临时鼠标状态，无命令语义） }
+    FSelection: TTextSelection;
+    FSelActive: Boolean;
+    FClickCount: Integer;           { 连击次数（双击=2 / 三击=3） }
+    FLastClickMs: Int64;
+    FLastDownPos: TPosition;
+    FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     function ViewRow0(AHeight: Integer): Int64;
     function BlockIndexAtRow0: Integer;
+    function MouseToLogical(AX, AY: Integer): TPosition;
+    function SelectedText: string;
+    procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
+    procedure ApplyMouseDrag(AX, AY: Integer);
+    procedure ApplyMouseUp(ANowMs: Int64);
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -75,6 +89,14 @@ type
     procedure UpdateStatus(const AInfo: TTuiStatusInfo);
     procedure UpdateSide(const AExt: TTuiSideExt);
     property Model: TScrollbackModel read FModel;
+
+    { S13b 鼠标选择（AX/AY = 滚动区视口内 0-based 坐标；ANowMs = 毫秒时钟，
+      双击/三击判定；释放时 smWordSelect 模式自动复制 SelText 到 FClipboard） }
+    procedure ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+      AX, AY: Integer; ANowMs: Int64);
+    { 当前选区文本（空选区 = ''；测试/复制共用） }
+    property SelectionText: string read SelectedText;
+    property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
   end;
 
 implementation
@@ -89,6 +111,7 @@ begin
   FModel := TScrollbackModel.Create;
   FRenderer := TScrollbackRenderer.Create;
   FState := TuiStateInit;
+  FClipboard := cmNone;
 end;
 
 destructor TuiSession.Destroy;
@@ -126,6 +149,130 @@ end;
 function TuiSession.BlockIndexAtRow0: Integer;
 begin
   Result := FModel.RowBlockIndex(ViewRow0(FViewH));
+end;
+
+{ 视口坐标 → 全局逻辑位置（AX/AY 为滚动区视口内 0-based；越界 → Y=-1） }
+function TuiSession.MouseToLogical(AX, AY: Integer): TPosition;
+var
+  LRow, LCol: Integer;
+begin
+  Result := PositionMake(0, -1);
+  if (AY < 0) or (AY >= FViewH) then
+    Exit;
+  if FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, LCol) then
+  begin
+    Result.Y := LRow;
+    Result.X := LCol;
+  end
+  else
+    Result.Y := -1;
+end;
+
+{ 当前选区复制文本（逻辑行范围逐行取；行间 #10；空选区 ''） }
+function TuiSession.SelectedText: string;
+var
+  LSel: TTextSelection;
+  LLines: array of string;
+  LCount, I, LFrom, LTo: Integer;
+begin
+  Result := '';
+  if not FSelection.Active then
+    Exit;
+  LSel := SelNormalize(FSelection);
+  LFrom := LSel.Anchor.Y;
+  LTo := LSel.Head.Y;
+  if (LFrom < 0) or (LTo >= FModel.LogicalLineCount) then
+    Exit;
+  LCount := LTo - LFrom + 1;
+  SetLength(LLines, LCount);
+  for I := 0 to LCount - 1 do
+    LLines[I] := FModel.LogicalLineText(LFrom + I);
+  Result := SelText(LLines, FSelection);
+end;
+
+{ 按下：连击判定（<500ms 同位）→ 双击选词 / 三击选行 / 单击起选 }
+procedure TuiSession.ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
+var
+  LP: TPosition;
+  LStart, LLen: Integer;
+begin
+  LP := MouseToLogical(AX, AY);
+  if LP.Y < 0 then
+    Exit;
+  if (ANowMs - FLastClickMs < 500) and (LP.X = FLastDownPos.X) and
+    (LP.Y = FLastDownPos.Y) then
+    Inc(FClickCount)
+  else
+    FClickCount := 1;
+  FLastDownPos := LP;
+  case FClickCount of
+    2:
+      begin
+        SelWord(FModel.LogicalLineText(LP.Y), LP.X, LStart, LLen);
+        if LLen > 0 then
+        begin
+          SelBegin(FSelection, PositionMake(LStart, LP.Y));
+          SelExtend(FSelection, PositionMake(LStart + LLen - 1, LP.Y));
+          FSelActive := True;
+        end;
+      end;
+    3:
+      begin
+        SelLine(FModel.LogicalLineText(LP.Y), LStart, LLen);
+        SelBegin(FSelection, PositionMake(0, LP.Y));
+        SelExtend(FSelection,
+          PositionMake(System.Length(FModel.LogicalLineText(LP.Y)) - 1, LP.Y));
+        FSelActive := True;
+      end;
+    else
+      SelBegin(FSelection, LP);
+      FSelActive := True;
+  end;
+end;
+
+{ 拖动扩展（无按下会话则忽略） }
+procedure TuiSession.ApplyMouseDrag(AX, AY: Integer);
+var
+  LP: TPosition;
+begin
+  if not FSelActive then
+    Exit;
+  LP := MouseToLogical(AX, AY);
+  if LP.Y < 0 then
+    Exit;
+  SelExtend(FSelection, LP);
+end;
+
+{ 释放：记录单击时间戳（连击窗口）；smWordSelect 语义下自动复制 }
+procedure TuiSession.ApplyMouseUp(ANowMs: Int64);
+var
+  LCB: TClipboard;
+begin
+  FSelActive := False;
+  FLastClickMs := ANowMs;
+  { 单击未拖动（Anchor=Head）→ 清空选区（终端惯例：单击仅定位） }
+  if (FClickCount = 1) and (FSelection.Active) and
+    (FSelection.Anchor.X = FSelection.Head.X) and
+    (FSelection.Anchor.Y = FSelection.Head.Y) then
+    SelClear(FSelection);
+  if FSelection.Active and (FClipboard <> cmNone) then
+  begin
+    LCB := Default(TClipboard);
+    LCB.Method := FClipboard;
+    LCB.Copy(SelectedText);
+  end;
+end;
+
+procedure TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+  AX, AY: Integer; ANowMs: Int64);
+begin
+  if AButton <> mbLeft then
+    Exit;
+  case AKind of
+    mkDown: ApplyMouseDown(AX, AY, ANowMs);
+    mkDrag: ApplyMouseDrag(AX, AY);
+    mkUp: ApplyMouseUp(ANowMs);
+  end;
 end;
 
 { 切换视口首行块的折叠状态（S12 展开交互入口） }
@@ -175,8 +322,8 @@ begin
   LFold.ToolResultRows := kFoldToolResultRows;
   LFold.GroupMax := kFoldGroupMax;
   LFold.Expanded := FState.FoldExpanded;
-  FRenderer.Render(FModel, ViewRow0(ALayout.Scrollback.Height), ABuf,
-    DefaultRenderTheme(FTheme), LFold, ALayout.Scrollback.Height,
+  FRenderer.RenderSel(FModel, ViewRow0(ALayout.Scrollback.Height), ABuf,
+    DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y);
 end;
 

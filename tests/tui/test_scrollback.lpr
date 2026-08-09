@@ -9,7 +9,8 @@ uses
   nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
-  code888.tui.scrollback;
+  code888.tui.scrollback,
+  code888.tui.selection;
 
 var
   T: TTestSuite;
@@ -223,13 +224,13 @@ begin
   F := Default(TScrollbackFoldOptions);
   F.ToolResultRows := 8;
   SetLength(V, 40);
-  N := M.ViewportLinesFold(0, 40, F, V);
+  N := M.ViewportLinesFold(0, 40, F, V, Default(TTextSelection));
   CheckEqual(9, N, '8 rows + summary');
   CheckTrue(Pos('more', V[8].Text) > 0, 'summary row');
   { 展开：全 10 行 }
   SetLength(F.Expanded, 1);
   F.Expanded[0] := 0;
-  N := M.ViewportLinesFold(0, 40, F, V);
+  N := M.ViewportLinesFold(0, 40, F, V, Default(TTextSelection));
   CheckEqual(10, N, 'expanded full rows');
   M.Free;
   { 阈值配置：0 = 禁用 }
@@ -238,7 +239,7 @@ begin
     'line6'#10'line7'#10'line8'#10'line9'#10'line10', '');
   M := TScrollbackModel.Create(Snap);
   F := Default(TScrollbackFoldOptions);
-  N := M.ViewportLinesFold(0, 40, F, V);
+  N := M.ViewportLinesFold(0, 40, F, V, Default(TTextSelection));
   CheckEqual(10, N, 'disabled by ToolResultRows=0');
   LText := V[9].Text;
   CheckTrue(LText = 'line10', 'full content when disabled');
@@ -260,7 +261,7 @@ begin
   F := Default(TScrollbackFoldOptions);
   F.GroupMax := 10;
   SetLength(V, 40);
-  N := M.ViewportLinesFold(0, 40, F, V);
+  N := M.ViewportLinesFold(0, 40, F, V, Default(TTextSelection));
   CheckEqual(11, N, '10 blocks + 1 merged summary');
   CheckTrue(Pos('more', V[10].Text) > 0, 'merged summary row');
   CheckTrue(Pos('2 more', V[10].Text) > 0, 'summary counts 2 remaining');
