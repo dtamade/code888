@@ -1,0 +1,116 @@
+unit code888.tui.input;
+
+{**
+ * M13 S8 — 终端事件 → TTuiAction 桥（纯函数，无 IO）。
+ *
+ * 键位映射集中在本单元：改键位只动这里，session/loop 不受影响。
+ * kcChar（UCS-4）转 UTF-8 文本交给 dispatch（taTypeChar）。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.tui.event,
+  code888.tui.app;
+
+type
+  { 桥结果：action + 携带值（滚动量/文本） }
+  TTuiInputMap = record
+    Action: TTuiAction;
+    Arg: Int64;
+    ArgStr: string;
+    Handled: Boolean;
+  end;
+
+{ 单键事件 → 动作映射。Unicode 字符返回 taTypeChar + UTF-8 串。 }
+function TuiMapKey(const AKey: TKeyEvent; AViewHeight: Integer): TTuiInputMap;
+
+{ UCS-4 码点 → UTF-8（taTypeChar 载荷） }
+function TuiUcsToUtf8(ACp: LongWord): string;
+
+implementation
+
+function TuiUcsToUtf8(ACp: LongWord): string;
+begin
+  Result := '';
+  if ACp < $80 then
+    Result := Chr(ACp)
+  else if ACp < $800 then
+    Result := Chr($C0 or (ACp shr 6)) + Chr($80 or (ACp and $3F))
+  else if ACp < $10000 then
+  begin
+    if (ACp >= $D800) and (ACp <= $DFFF) then
+      Result := '?'    { 孤代理：替换 }
+    else
+      Result := Chr($E0 or (ACp shr 12)) +
+        Chr($80 or ((ACp shr 6) and $3F)) + Chr($80 or (ACp and $3F));
+  end
+  else
+    Result := Chr($F0 or (ACp shr 18)) +
+      Chr($80 or ((ACp shr 12) and $3F)) +
+      Chr($80 or ((ACp shr 6) and $3F)) + Chr($80 or (ACp and $3F));
+end;
+
+function TuiMapKey(const AKey: TKeyEvent; AViewHeight: Integer): TTuiInputMap;
+begin
+  Result := Default(TTuiInputMap);
+  Result.Handled := True;
+  case AKey.Code of
+    kcChar:
+      begin
+        if (kmCtrl in AKey.Modifiers) and (AKey.Ch = 3) then
+          Result.Action := taCancel          { Ctrl+C：取消/中断 }
+        else if (kmCtrl in AKey.Modifiers) and (AKey.Ch = Ord('m')) then
+          Result.Action := taEnter
+        else if (kmCtrl in AKey.Modifiers) and (AKey.Ch = Ord('l')) then
+          Result.Action := taScrollBottom
+        else
+        begin
+          Result.Action := taTypeChar;
+          Result.ArgStr := TuiUcsToUtf8(AKey.Ch);
+        end;
+      end;
+    kcEnter:
+      Result.Action := taEnter;
+    kcEsc:
+      Result.Action := taEscape;
+    kcBackspace:
+      Result.Action := taBackspace;
+    kcLeft:
+      begin
+        Result.Action := taComposerMove;
+        Result.Arg := -1;
+      end;
+    kcRight:
+      begin
+        Result.Action := taComposerMove;
+        Result.Arg := 1;
+      end;
+    kcHome:
+      Result.Action := taScrollTop;
+    kcEnd:
+      Result.Action := taScrollBottom;
+    kcPageUp:
+      begin
+        Result.Action := taScrollBy;
+        if AViewHeight < 1 then
+          Result.Arg := -10
+        else
+          Result.Arg := -AViewHeight;
+      end;
+    kcPageDown:
+      begin
+        Result.Action := taScrollBy;
+        if AViewHeight < 1 then
+          Result.Arg := 10
+        else
+          Result.Arg := AViewHeight;
+      end;
+    else
+      Result.Handled := False;
+  end;
+end;
+
+end.

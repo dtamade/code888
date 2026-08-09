@@ -43,9 +43,10 @@ type
     constructor Create;
     destructor Destroy; override;
 
-    { 渲染视口 [ARow0, ARow0+Height) 到 ABuf。稳定前缀行跳过。 }
+    { 渲染视口 [ARow0, ARow0+AHeight) 到 ABuf 顶部 AHeight 行。
+      AHeight 缺省 = 整个 buffer 高（三区布局下滚动区 < 全屏，由 session 指定）。 }
     procedure Render(AModel: TScrollbackModel; ARow0: Int64;
-      ABuf: TBuffer; const ATheme: TRenderTheme);
+      ABuf: TBuffer; const ATheme: TRenderTheme; AHeight: Integer = -1);
 
     procedure ClearCache;
   end;
@@ -100,7 +101,7 @@ begin
 end;
 
 procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
-  ABuf: TBuffer; const ATheme: TRenderTheme);
+  ABuf: TBuffer; const ATheme: TRenderTheme; AHeight: Integer = -1);
 var
   LView: array of TScrollbackViewLine;
   LCount, I: Integer;
@@ -108,7 +109,9 @@ var
   LStyle: TStyle;
   LSame: Boolean;
 begin
-  LCount := ABuf.Height;
+  if AHeight < 0 then
+    AHeight := ABuf.Height;
+  LCount := AHeight;
   SetLength(LView, LCount);
   LCount := AModel.ViewportLines(ARow0, LCount, LView);
   if LCount > System.Length(FCacheText) then
