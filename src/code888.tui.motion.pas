@@ -29,18 +29,18 @@ type
   { 缓动函数表（UX.md §1.2；cos = codex shimmer 0.5(1+cos) 语义） }
   TEasing = (eLinear, eInOut, eCosine);
 
-  { 动画推进：tick/period/phase → t ∈ [0,1)（纯函数） }
-  function MotionFrame(AFrame: QWord; APeriod: Double; APhase: Double): Single;
-
-  { 缓动映射 t ∈ [0,1] → 缓动值 ∈ [0,1] }
-  function Ease(AT: Single; AEasing: TEasing): Single;
-
   { 色板缓存：cos 表预计算（避免每帧三角函数）；0..N-1 采样 [0,1] }
   TMotionPalette = record
     Frames: Integer;
     Values: array of Single;   { Ease(i/N) 采样 }
     function Value(AIndex: Integer): Single;
   end;
+
+{ 动画推进：tick/period/phase → t ∈ [0,1)（纯函数） }
+function MotionFrame(AFrame: QWord; APeriod: Double; APhase: Double): Single;
+
+{ 缓动映射 t ∈ [0,1] → 缓动值 ∈ [0,1] }
+function Ease(AT: Single; AEasing: TEasing): Single;
 
 { 构建色板（N 采样；eCosine = 0.5*(1+cos(2π·i/N)) 循环扫描语义） }
 function BuildPalette(AFrames: Integer; AEasing: TEasing = eCosine): TMotionPalette;

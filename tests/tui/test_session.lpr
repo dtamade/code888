@@ -109,6 +109,60 @@ begin
   B.Free;
 end;
 
+{ S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
+procedure TestStatusAnimation;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  SInfo: TTuiStatusInfo;
+  Fx: array[0..3] of TTuiEffect;
+  R: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  SInfo := Default(TTuiStatusInfo);
+  SInfo.State := 'running';
+  SInfo.SessionId := 's1';
+  Sess.UpdateStatus(SInfo);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  { 帧 0：spinner '⠋' }
+  Sess.NowSeconds := 0;
+  Sess.Render(B);
+  R := RowAsString(B, 27);
+  CheckTrue(Pos('⠋', R) > 0, 'spinner frame 0');
+  CheckTrue(Pos('▍', R) > 0, 'breathing cursor shown');
+  { 帧推进：1/kMotionFps 秒 → 帧 1 '⠙' }
+  Sess.NowSeconds := 1.0 / kMotionFps;
+  Sess.Render(B);
+  CheckTrue(Pos('⠙', RowAsString(B, 27)) > 0, 'spinner frame 1');
+  { shimmer band：状态文本某列被 Focus 样式覆盖 }
+  CheckTrue(ColorEquals(B.CellAt(1, 27)^.Fg, Th.RowFocus) or
+    ColorEquals(B.CellAt(3, 27)^.Fg, Th.RowFocus),
+    'shimmer band highlight present');
+  { 关闭动画 → 无 spinner/无呼吸 }
+  Sess.AnimationsEnabled := False;
+  Sess.Render(B);
+  R := RowAsString(B, 27);
+  CheckTrue(Pos('⠋', R) = 0, 'spinner off when disabled');
+  CheckTrue(Pos('▍', R) = 0, 'cursor off when disabled');
+  { 新内容指示：fixed 视口 + 新行到达 → ▼ N new }
+  Sess.AnimationsEnabled := True;
+  Sess.ApplyAction(taScrollTop, 0, '', Fx);
+  Sess.NowSeconds := 0;
+  Sess.Render(B);
+  Sess.ApplyAction(taAppendUser, 0, 'new line!', Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('▼ 1 new', RowAsString(B, 0)) > 0, 'unseen indicator');
+  { 回底 → 指示消失，增量消费 }
+  Sess.ApplyAction(taScrollBottom, 0, '', Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('▼', RowAsString(B, 0)) = 0, 'indicator gone when follow');
+  B.Free;
+  Sess.Free;
+end;
+
 { 会话初始渲染：滚动区 + 提示行 + 状态条 + 输入行全屏合成（30 行 → normal） }
 procedure TestSessionRender;
 var
@@ -397,6 +451,7 @@ begin
   T.Test('apply event esc slash', @TestApplyEventEscSlash);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
+  T.Test('status animation (M13 S16b)', @TestStatusAnimation);
 
   if not T.Run then
     Halt(1);

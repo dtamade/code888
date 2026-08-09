@@ -31,6 +31,7 @@ uses
   code888.tui.theme,
   code888.tui.scrollback,
   code888.tui.selection,
+  code888.tui.motion,
   code888.tui.render,
   code888.tui.app,
   code888.tui.input,
@@ -51,7 +52,11 @@ type
     FLastClickMs: Int64;
     FLastDownPos: TPosition;
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
-    FNowSeconds: Double;            { 渲染时钟（子代理耗时；AppLoop 注入） }
+    FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
+    FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
+    FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
+    FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
+    function AnimFrame: QWord;
     function ViewRow0(AHeight: Integer): Int64;
     function BlockIndexAtRow0: Integer;
     function MouseToLogical(AX, AY: Integer): TPosition;
@@ -101,8 +106,10 @@ type
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
-    { 渲染时钟（秒；子代理运行耗时展示；缺省 0） }
+    { 渲染时钟（秒；子代理耗时/动画；缺省 0） }
     property NowSeconds: Double read FNowSeconds write FNowSeconds;
+    { 动画开关（UX §1.1；关闭退化为静态） }
+    property AnimationsEnabled: Boolean read FAnimEnabled write FAnimEnabled;
   end;
 
 implementation
@@ -118,6 +125,7 @@ begin
   FRenderer := TScrollbackRenderer.Create;
   FState := TuiStateInit;
   FClipboard := cmNone;
+  FAnimEnabled := True;
 end;
 
 destructor TuiSession.Destroy;
@@ -331,6 +339,11 @@ begin
   FRenderer.RenderSel(FModel, ViewRow0(ALayout.Scrollback.Height), ABuf,
     DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y);
+  { 新内容指示（UX §1.3）：smFixed 且有未读行 → 视口顶行 ▼ N new }
+  if FAnimEnabled and (FState.View.Mode = smFixed) and (FUnseenRows > 0) then
+    ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
+      '▼ ' + IntToStr(FUnseenRows) + ' new（Ctrl+L 回底）',
+      ThemeStyleFocus(FTheme));
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
@@ -484,6 +497,12 @@ begin
     ThemeStyleDim(FTheme));
 end;
 
+{ 动画帧号：秒 × 帧率（AppLoop OnTick 以秒注入时钟） }
+function TuiSession.AnimFrame: QWord;
+begin
+  Result := Trunc(FNowSeconds * kMotionFps);
+end;
+
 { 秒 → '42s' / '1m 3s' }
 function TuiSession.FormatDuration(ASeconds: Int64): string;
 begin
@@ -509,13 +528,45 @@ end;
 procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LText: string;
+  LFrame: QWord;
+  LStyle: TStyle;
+  LSpin: string;
+  LShimmer: Single;
+  LBandPos, LCol, LEnd: Integer;
 begin
   ABuf.ClearRect(ALayout.Status);
   LText := TuiStatusLine(FState.Status);
+  { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标 }
+  if FAnimEnabled and (FState.Status.State = 'running') then
+  begin
+    LFrame := AnimFrame;
+    LSpin := System.Copy(kSpinnerFrames, SpinnerFrame(LFrame) + 1, 1);
+    LText := LText + ' ' + LSpin;
+    { shimmer band=5 扫描覆盖状态文本（'[running]' 前缀） }
+    LShimmer := ShimmerScan(LFrame);
+    LBandPos := Trunc(LShimmer * System.Length(LText));
+    LEnd := LBandPos + 5;
+    if LEnd > System.Length(LText) then
+      LEnd := System.Length(LText);
+    if LEnd > LBandPos then
+      ABuf.SetString(ALayout.Status.X + LBandPos, ALayout.Status.Y,
+        System.Copy(LText, LBandPos + 1, LEnd - LBandPos),
+        ThemeStyleFocus(FTheme));
+    { 呼吸光标：Dim ↔ Focus 颜色插值 }
+    LStyle := StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
+      BreathingT(LFrame)));
+  end
+  else
+    LStyle := ThemeStyleDim(FTheme);
   if System.Length(LText) > ALayout.Status.Width then
     LText := System.Copy(LText, 1, ALayout.Status.Width);
-  ABuf.SetString(ALayout.Status.X, ALayout.Status.Y, LText,
-    ThemeStyleDim(FTheme));
+  ABuf.SetString(ALayout.Status.X, ALayout.Status.Y, LText, LStyle);
+  { 呼吸光标后缀（预算 1 行；覆盖后写避免 shimmer 段被覆盖） }
+  if FAnimEnabled and (FState.Status.State = 'running') then
+    if System.Length(LText) + 1 < ALayout.Status.Width then
+      ABuf.SetString(ALayout.Status.X + System.Length(LText),
+        ALayout.Status.Y, '▍', StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
+        BreathingT(AnimFrame))));
 end;
 
 procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -593,10 +644,20 @@ end;
 procedure TuiSession.Render(ABuf: TBuffer);
 var
   L: TTuiLayout;
+  LTotal: Int64;
 begin
   L := TuiLayout(ABuf.Width, ABuf.Height, FState.PanelsVisible);
   FViewH := L.Scrollback.Height;
   FModel.SetWrapWidth(ABuf.Width);
+  { 未读行追踪：follow 消费增量；fixed 累计 }
+  LTotal := FModel.TotalRows;
+  if FState.View.Mode = smFollow then
+  begin
+    FUnseenRows := 0;
+    FLastSeenRows := LTotal;
+  end
+  else if LTotal > FLastSeenRows then
+    FUnseenRows := LTotal - FLastSeenRows;
   RenderViewport(ABuf, L);
   RenderSide(ABuf, L);
   RenderHint(ABuf, L);
