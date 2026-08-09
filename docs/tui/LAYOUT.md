@@ -123,12 +123,26 @@ end;
   RecentTools 是运行中工具事件流（需 T1 真终端集成后由 runtime 快照填充；此前为空态）。
 - 新面板 = 记录加字段 + 栈表加一项 + 渲染器加一个 if（每面板自包含绘制函数）。
 
-### 4.4 开关交互（P1-2）
+### 4.4 开关交互（P1-2；v3 对齐 opencode 三态信号）
 
-- `/panels` 命令（slash 表新增 `tcPanels`）+ `taTogglePanels` action +
-  `TTuiState.PanelsVisible: Boolean`（默认 true）。
-- 折叠后回到无右栏渲染（normal 语义），状态持久（resize 不丢）。
+- 面板可见性 = **三态信号**（对齐 opencode `sidebar: "auto"|"hide"` + 临时 toggle，
+  session/index.tsx:249-268）：
+
+  ```pascal
+  TTuiPanelsMode = (pmAuto, pmHidden);   { 用户偏好，持久 }
+  PanelsVisible: Boolean;                { 临时覆盖（当前帧生效） }
+  ```
+
+- `pmAuto`（默认）：宽屏且容纳判定成功 → 显示；resize 窄了 → 自动隐藏（布局重算）。
+- `pmHidden`：用户 `/panels` 强制隐藏（持久偏好）。
+- `/panels` 在 `pmAuto ↔ pmHidden` 间切换；`pmAuto` 下显式 toggle（临时显示/隐藏）
+  由同一命令或 `taTogglePanels` 给出，但**不写回偏好**（下一帧按 auto 判定）。
+- 折叠后回到无右栏渲染（normal 语义）。
 - 面板**只读**：无焦点、无 Tab 循环（见 §6 焦点模型——最小化交互面）。
+
+对比（v3 超越点）：opencode 固定侧栏宽 42（窄屏不可用）；我们的弹性宽度
+`min(W div 3, 44) ≥ 24` 让 105 列以上即可用 24 列窄栏——同样三态信号，
+但**宽度弹性**是我们超越 opencode 的点。
 
 ### 4.5 与三仓对照
 
@@ -153,13 +167,23 @@ end;
 | Error | `✗ ` | Err | 工具失败 |
 | System | `· ` | Info | 系统提示 |
 
-### 5.1 折叠规则
+### 5.1 折叠规则（v3：阈值配置化，对齐 grok `group_max_visible`）
+
+折叠阈值集中在布局/scrollback 配置常量表（对齐 grok ScrollbackDisplayConfig
+`group_max_visible`，config.rs:165），单点修改：
+
+```pascal
+kFoldToolResultRows = 8;   { 单块 > 8 行折叠 }
+kFoldGroupMax       = 10;  { 连续同 kind 块 ≥ 10 折叠为 ▸ N more（grok 默认） }
+kFoldThinkRows      = 2;   { Agent-思考 > 2 行折叠 }
+```
 
 - **块边界 = `TScrollbackViewLine.Kind` 变化处**（wrap 多行同 Kind 算一块，P2-5）。
-- Agent-思考 > 2 行：折叠为 2 行 + `··· 展开`（思考内容归 Agent 块，§5 表格）。
-- ToolResult > 8 行：折叠为 8 行 + 尾行 `… N more（Enter 展开）`。
-- 连续同 kind 的 ToolResult 块 ≥ 4 个折叠为一个 `▸ N more` 头（展开 = 逐块展开）。
-- 折叠只影响**渲染层视口映射**，不改变模型 TotalRows（虚拟滚动定位不受折叠影响）。
+- ToolResult > `kFoldToolResultRows`：折叠为 8 行 + 尾行 `… N more（Enter 展开）`。
+- 连续同 kind 的 ToolResult 块 ≥ `kFoldGroupMax` 折叠为一个 `▸ N more` 头
+  （展开 = 逐块展开）；0 = 禁用（对齐 grok）。
+- 折叠只影响**渲染层视口映射**，不改变模型 TotalRows（虚拟滚动定位不受折叠影响；
+  对比 codex TranscriptAreaRenderable 每帧重算 overflow——我们前缀和 O(1) 定位）。
 - 折叠状态属于 `TTuiState`（`FoldSet`），与消息模型解耦——模型保持纯内容。
 - 展开交互：scrollback 焦点下 `Enter`（焦点模型 §6）。
 
@@ -169,8 +193,23 @@ end;
   （1-2 行，渲染时覆盖，不占布局 rect）。
 - 弹出层位置 = `scrollback 底部 2 行`（若 scrollback 高度 < 3 则占满其下沿）。
 - 菜单内容 = 过滤输入 + 匹配命令列表；列表超出行数可翻页（PageUp/Down）。
+- 弹出层打开时 **composer 输入状态保留**（对齐 codex view_stack：composer 不因
+  弹层销毁，Esc 关闭后恢复输入，bottom_pane/mod.rs:222-226）——S7 迁移时确认。
 - 独立于 Hint 行 → narrow/short 档均可用（Hint 折叠不再影响 slash 菜单）。
 - S7 现状迁移：`RenderComposer` 的 slash 分支移到独立 `RenderSlashMenu`。
+
+### 5.3 sticky headers（v3 新增，汲取 grok `sticky_headers`）
+
+滚动经过 User 块时，其块头行（`❯ …`）**钉在视口顶部**（冻结行语义，
+对齐 grok ScrollbackDisplayConfig `sticky_headers`，config.rs:157）：
+
+- 触发：视口顶部之上最近存在 User 块头（滚动离开其内容区但未滚回其下方）。
+- 呈现：视口首行 = 该 User 块头（覆盖原内容行，原内容行在 sticky 消失后恢复）。
+- 替换：滚动到下一个 User 块头时替换；滚回该块下方时消隐。
+- 与折叠正交：sticky 只影响视口行映射（不改变 TotalRows、不动 FoldSet）。
+- 实现成本：每帧一次「视口顶部最近 User 块」查询（块表有序，可二分）；
+  S12 与折叠同批改造视口映射。
+- 超越点：grok 此功能存在但无测试；我们随视口映射纯函数 + 门测覆盖。
 
 ## 6. 焦点模型（P1-3）
 
@@ -197,6 +236,25 @@ tmNormal 下焦点 ∈ {composer, scrollback}：
 
 ### 7.2 选区状态机（坐标部分纯函数）
 
+**选择模式枚举（v3 新增，汲取 grok `TextSelection` 防漂移设计）**：
+
+```pascal
+TTuiSelectionMode = (smFlash, smHold, smWordSelect);
+```
+
+统一约束「高亮生命周期 + 双击动作 + 复制时机」三个维度（grok text_selection.rs
+的核心思想：单一枚举让三者在编译期无法漂移）：
+
+| 模式 | 高亮生命周期 | 双击动作 | 释放复制 |
+|------|-------------|----------|----------|
+| smFlash | 短暂高亮后清除 | 折叠切换 | 不自动 |
+| smHold | 保持至 Esc/点击/滚动 | 折叠切换 | 不自动 |
+| smWordSelect（默认） | 保持至消除 | 选词/三击选行 | **自动** |
+
+- 默认 `smWordSelect`（终端习惯优先，对齐 §0 目标 4）；模式为用户设置
+  （config，未来 slash 命令切换）。
+- 状态机行为按模式分派；坐标操作仍为纯函数。
+
 ```pascal
 TTextSelection = record
   Active: Boolean;
@@ -221,7 +279,7 @@ end;
 |------|------|
 | 左键按下（scrollback 区） | 开始选区；已有选区 → 重选 |
 | 左键拖拽 | 选区随光标扩展（行尾自动滚屏可选） |
-| 左键释放 | **复制入剪贴板**（P1-7）；Shift+拖选 抑制自动复制 |
+| 左键释放 | **复制入剪贴板**（仅 smWordSelect，P1-7/§7.2）；其他模式仅定格 |
 | 双击 | 选中当前单词 |
 | 三击 | 选中整行 |
 | 左键按下（composer 区） | 移动输入光标（见下） |
@@ -277,13 +335,50 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
 | S9 布局引擎 | 断点 + TTuiLayout + `TuiTrySide` 容纳判定；**迁移 app/session/test_app 旧 TuiLayout 调用**（P1-5） | `code888.tui.layout`（新建）| test_layout：档位矩阵 + 容纳判定 + **全尺寸扫描属性测试**（W∈[20,300]×H∈[5,60] 不重叠/Sum=全屏）（P2-2） |
 | S10 会话接入 | TuiSession 消费 TTuiLayout（Side/Hint/Status 各轨渲染）+ slash 菜单迁移到弹出层（§5.2） | session + render | test_session 扩展：wide/narrow/short 各渲染断言 |
 | S11 右栏面板 | 数据源 = TTuiStatusInfo + TTuiSideExt（仅 Model/RecentTools）；`/panels` + `taTogglePanels` + PanelsVisible | session（面板函数独立）+ app | 面板数据/隐藏规则/开关断言 |
-| S12 消息折叠 | FoldSet + Kind 边界视口映射截断 + scrollback 焦点 Enter 展开 | session + scrollback（只读映射） | 折叠行数/展开断言 |
-| S13 文本选择 | 选区状态机 + 鼠标路由 + 释放即复制 + 列→光标逆映射 + AppLoop 时钟注入 | selection 单元（code888）+ core 反哺候选 | 选区跨行/双击/复制协议断言 |
+| S12 消息折叠 + sticky | FoldSet + Kind 边界视口映射截断 + scrollback 焦点 Enter 展开 + **折叠阈值常量表**（§5.1）+ **sticky headers**（§5.3） | session + scrollback（只读映射） | 折叠行数/展开/阈值配置/粘性头钉顶断言 |
+| S13 文本选择 | 选区状态机 + **选择模式枚举（smFlash/smHold/smWordSelect）** + 鼠标路由 + 释放即复制（word_select）+ 列→光标逆映射 + AppLoop 时钟注入 | selection 单元（code888）+ core 反哺候选 | 选区跨行/双击/模式分派/复制协议断言 |
 
 每切片独立绿门；不阻塞；顺序执行（S9 是唯一前置）。
 
-## 11. 未决问题（实现时定，不阻塞设计）
+## 11. 三仓深度对照与超越点（v3）
+
+> 本轮（v3）对照三仓**实现源码**逐点核查，汲取 5 项，明确 5 个超越点。
+
+### 11.1 汲取清单（已落入正文）
+
+| # | 汲取 | 来源（证据） | 落点 |
+|---|------|--------------|------|
+| 1 | 面板可见性三态信号 `auto/hide + 临时 toggle` | opencode `sidebar: "auto"|"hide"` + `sidebarOpen`（session/index.tsx:249-268） | §4.4 |
+| 2 | 折叠阈值配置化（`group_max_visible` 默认 10，0=禁用） | grok `ScrollbackDisplayConfig.group_max_visible`（config.rs:165） | §5.1 |
+| 3 | sticky headers（用户块头滚动钉顶） | grok `sticky_headers`（config.rs:157） | §5.3 |
+| 4 | 选择模式三态枚举（生命周期+双击+复制 防漂移） | grok `TextSelection: flash/hold/word_select`（text_selection.rs） | §7.2 |
+| 5 | 弹出层打开时 composer 输入保留 | codex `view_stack`（bottom_pane/mod.rs:222-226） | §5.2 |
+
+### 11.2 超越点（三仓都没有的）
+
+| # | 超越点 | 对比证据 |
+|---|--------|----------|
+| 1 | **全尺寸属性测试**：W∈[20,300]×H∈[5,60] 机器断言布局不变量 | 三仓均无布局不变量测试（grok 无测试；codex renderable_tests 仅单例） |
+| 2 | **纯函数布局 + 纯状态机选择**（可单测、可重入、时钟注入） | grok 直接改 terminal 状态；codex 渲染耦合测量 |
+| 3 | **弹性面板宽 min(W div 3, 44) ≥ 24**——105 列起可用 24 列窄栏 | opencode 固定 42（窄屏不可用）；codex Half 无下界 |
+| 4 | **折叠与虚拟滚动正交**：TotalRows 不变 + 前缀和 O(1) 定位 | codex TranscriptAreaRenderable 每帧重算 overflow（rendering.rs:82-87） |
+| 5 | **选择行为编译期防漂移**（三态枚举约束）**+ 坐标纯函数可测** | grok 枚举防漂移但无纯状态机；codex 无模式概念 |
+
+### 11.3 明确拒绝（留证）
+
+- 拒绝 opencode 插件动态侧栏（feature-plugins 注册制）：产品面固定 3 面板，
+  不做运行时插件（§4.5）。
+- 拒绝 codex 弹层栈（`view_stack` 多层嵌套）：我们只有 slash 菜单一层弹层
+  （§5.2），不需要栈（§7 可重构性）。
+- 拒绝 codex `desired_height` 运行时测量布局：我们纯函数 rect 集（§1），
+  测量式布局引入时序依赖，破坏可重入。
+
+
+
+## 12. 未决问题（实现时定，不阻塞设计）
 
 1. 拖拽边缘自动滚屏：做（T1 后）还是裁剪——实现时按成本定。
 2. 四击选块是否值得做（成本/收益）。
 3. 释放即复制的防误触：是否需要「复制后状态行反馈」（建议要，1 行提示）。
+4. 选择模式切换入口：slash 命令（`/selection word_select`）还是设置文件——
+   实现时按 config 现状定（v3 倾向 config，S13 前确认）。

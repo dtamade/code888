@@ -45,3 +45,28 @@
 > 诊断语义、选区高亮性能句、CONTRACT 同提交落地）。13 项关键断言全通过。
 > CONTRACT §4 已同步（右栏装饰扩展条款 + slash 表 tcPanels）。
 > 二审未发现新的 P0/P1 级问题。
+
+## 三审（v3 三仓对照深化，2026-08-09）
+
+> 对照三仓实现源码逐点核查（grok text_selection/config、opencode sidebar、
+> codex bottom_pane/rendering），汲取 5 项、明确 5 个超越点、3 项拒绝留证
+> （LAYOUT.md §11）。11 项关键断言全通过；未发现新的 P0/P1 级问题。
+
+| # | 汲取（来源） | 落点 |
+|---|--------------|------|
+| 1 | 三态面板信号 auto/hide+toggle（opencode session/index.tsx:249-268） | §4.4 |
+| 2 | 折叠阈值配置化 group_max_visible=10（grok config.rs:165） | §5.1 |
+| 3 | sticky headers 滚动钉顶（grok config.rs:157） | §5.3 |
+| 4 | 选择模式三态防漂移（grok text_selection.rs） | §7.2 |
+| 5 | 弹出层打开 composer 输入保留（codex bottom_pane/mod.rs:222-226） | §5.2 |
+
+| # | 超越点（三仓均无） |
+|---|---------------------|
+| 1 | 全尺寸属性测试（布局不变量机器断言） |
+| 2 | 纯函数布局 + 纯状态机选择（可单测/可重入/时钟注入） |
+| 3 | 弹性面板宽 24-44（opencode 固定 42 窄屏不可用） |
+| 4 | 折叠与虚拟滚动正交（前缀和 O(1)；codex 每帧重算 overflow） |
+| 5 | 选择行为编译期防漂移 + 坐标纯函数可测 |
+
+拒绝留证：opencode 插件动态侧栏、codex 弹层栈、codex desired_height 运行时测量
+（LAYOUT.md §11.3）。
