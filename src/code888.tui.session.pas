@@ -31,7 +31,8 @@ uses
   code888.tui.scrollback,
   code888.tui.render,
   code888.tui.app,
-  code888.tui.input;
+  code888.tui.input,
+  code888.tui.layout;
 
 type
   TuiSession = class
@@ -201,7 +202,7 @@ procedure TuiSession.Render(ABuf: TBuffer);
 var
   L: TTuiLayout;
 begin
-  L := TuiLayout(ABuf.Width, ABuf.Height, 1, 1);
+  L := TuiLayout(ABuf.Width, ABuf.Height, False);
   FViewH := L.Scrollback.Height;
   FModel.SetWrapWidth(ABuf.Width);
   RenderViewport(ABuf, L);

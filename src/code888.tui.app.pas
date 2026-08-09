@@ -17,18 +17,11 @@ unit code888.tui.app;
 interface
 
 uses
-  nextpas.core.tui.base,
   nextpas.core.base,
-  nextpas.core.tui.widget.input;
+  nextpas.core.tui.widget.input,
+  code888.tui.layout;
 
 type
-  { 三区（CONTRACT §4）：Scrollback / Status / Composer }
-  TTuiLayout = record
-    Scrollback: TRect;
-    Status: TRect;
-    Composer: TRect;
-  end;
-
   { 状态条内容：state / budget / session / 逻辑根 }
   TTuiStatusInfo = record
     State: string;       { idle / running / confirming / error }
@@ -101,9 +94,6 @@ type
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact);
 
-{ 三区布局（纯函数）：Scrollback 全高 - 底部 Status + Composer }
-function TuiLayout(AWidth, AHeight, AStatusH, AComposerH: Integer): TTuiLayout;
-
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
 
@@ -123,18 +113,6 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
   out AEffects: array of TTuiEffect): Integer;
 
 implementation
-
-function TuiLayout(AWidth, AHeight, AStatusH, AComposerH: Integer): TTuiLayout;
-begin
-  Result := Default(TTuiLayout);
-  if AStatusH < 1 then
-    AStatusH := 1;
-  if AComposerH < 1 then
-    AComposerH := 1;
-  Result.Status := TRect.Make(0, AHeight - AStatusH - AComposerH, AWidth, AStatusH);
-  Result.Composer := TRect.Make(0, AHeight - AComposerH, AWidth, AComposerH);
-  Result.Scrollback := TRect.Make(0, 0, AWidth, AHeight - AStatusH - AComposerH);
-end;
 
 function TuiCommandParse(const ALine: string): TTuiCommand;
 var

@@ -7,24 +7,33 @@ uses
   nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.tui.base,
-  code888.tui.app;
+  code888.tui.app,
+  code888.tui.layout;
 
 var
   T: TTestSuite;
 
-{ 三区布局纯函数：不重叠、覆盖全屏 }
+{ 布局纯函数：不重叠、覆盖全屏（normal+normal：120×40） }
 procedure TestLayout;
 var
   L: TTuiLayout;
 begin
-  L := TuiLayout(120, 40, 1, 2);
-  CheckEqual(37, L.Scrollback.Height, 'scrollback takes full height minus 3');
+  L := TuiLayout(120, 40, False);
+  CheckTrue(L.Breakpoint = bpNormal, '120 -> normal');
+  CheckTrue(L.HeightClass = hcNormal, '40 -> normal height');
+  CheckEqual(0, L.TopPad, 'no top pad below 48');
+  CheckEqual(36, L.Scrollback.Height, 'scrollback height = 40 - 4');
   CheckEqual(120, L.Scrollback.Width, 'scrollback full width');
+  CheckEqual(1, L.Hint.Height, 'hint 1 row (non narrow)');
   CheckEqual(1, L.Status.Height, 'status 1 row');
   CheckEqual(2, L.Composer.Height, 'composer 2 rows');
+  CheckEqual(2, L.PadL, 'normal left pad');
+  CheckTrue(L.Side.Width = 0, 'side off (SideWanted=false)');
+  CheckTrue(L.Hint.Top = 36, 'hint above status');
   CheckTrue(L.Status.Top = 37, 'status above composer');
   CheckTrue(L.Composer.Top = 38, 'composer bottom');
-  CheckTrue(L.Scrollback.Bottom <= L.Status.Top, 'no overlap sb/status');
+  CheckTrue(L.Scrollback.Bottom <= L.Hint.Top, 'no overlap sb/hint');
+  CheckTrue(L.Hint.Bottom <= L.Status.Top, 'no overlap hint/status');
   CheckTrue(L.Status.Bottom <= L.Composer.Top, 'no overlap status/composer');
 end;
 

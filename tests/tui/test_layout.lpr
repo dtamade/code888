@@ -1,0 +1,136 @@
+program test_layout;
+
+{**
+ * M13 S9 — 布局引擎门测：
+ *  1) 档位矩阵（LAYOUT.md §2.3 五例）
+ *  2) 右栏容纳判定边界（TuiTrySide）
+ *  3) 全尺寸扫描属性测试（W∈[20,300]×H∈[5,60]）：
+ *     不重叠、纵向 Sum=全屏、宽度不越界
+ *}
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.test,
+  nextpas.core.tui.base,
+  nextpas.core.text.conv,
+  code888.tui.layout;
+
+var
+  T: TTestSuite;
+
+{ 两 rect 不相交 }
+function Disjoint(const A, B: TRect): Boolean;
+begin
+  Result := (A.Width = 0) or (B.Width = 0) or (A.Height = 0) or (B.Height = 0)
+    or (A.Bottom <= B.Top) or (B.Bottom <= A.Top);
+end;
+
+{ 档位矩阵（LAYOUT.md §2.3） }
+procedure TestMatrix;
+var
+  L: TTuiLayout;
+begin
+  L := TuiLayout(70, 20, False);
+  CheckTrue(L.Breakpoint = bpNarrow, '70 -> narrow');
+  CheckTrue(L.HeightClass = hcNormal, '20 -> normal');
+  CheckEqual(0, L.PadL, 'narrow no pad');
+  CheckEqual(0, L.Hint.Height, 'narrow no hint');
+  CheckEqual(0, L.Side.Width, 'narrow no side');
+
+  L := TuiLayout(50, 10, False);
+  CheckTrue(L.HeightClass = hcShort, '10 -> short');
+  CheckEqual(0, L.Status.Height, 'short no status');
+  CheckEqual(0, L.Hint.Height, 'short no hint');
+  CheckEqual(1, L.Composer.Height, 'short merged composer row');
+  CheckTrue(L.Composer.Top = 9, 'merged row at bottom');
+
+  L := TuiLayout(120, 24, False);
+  CheckTrue(L.Breakpoint = bpNormal, '120 no side wanted -> normal');
+  CheckEqual(1, L.Hint.Height, 'normal hint');
+
+  L := TuiLayout(200, 40, True);
+  CheckTrue(L.Breakpoint = bpWide, '200 -> wide');
+  CheckTrue(L.HeightClass = hcNormal, '40 -> normal height (tall needs 48)');
+  CheckEqual(0, L.TopPad, 'no top pad at 40 rows');
+  CheckEqual(44, L.Side.Width, 'side width = min(200 div 3, 44)');
+  CheckEqual(200 - 1 - 44, L.Scrollback.Width, 'main = W - gap - side');
+  CheckEqual(2, L.PadL, 'wide pad');
+  CheckTrue(L.Side.Bottom <= L.Status.Top, 'side ends above status');
+  CheckEqual(L.Scrollback.Top, L.Side.Top, 'side aligned with scrollback top');
+
+  L := TuiLayout(200, 60, True);
+  CheckTrue(L.HeightClass = hcTall, '60 -> tall');
+  CheckEqual(1, L.TopPad, 'tall top pad');
+
+  L := TuiLayout(90, 10, True);
+  CheckTrue(L.Breakpoint = bpNormal, '90 -> normal (side not fit)');
+  CheckTrue(L.HeightClass = hcShort, '10 -> short');
+  CheckEqual(0, L.Side.Width, 'no side on narrow main');
+  CheckEqual(1, L.Composer.Height, 'bottom single row');
+end;
+
+{ TuiTrySide 边界：公式权威（sideW=min(W div 3,44) ≥ 24 且主列 ≥ 80） }
+procedure TestTrySide;
+var
+  W: Integer;
+begin
+  CheckTrue(not TuiTrySide(70), '70 narrow');
+  CheckTrue(not TuiTrySide(79), '79 narrow');
+  CheckTrue(not TuiTrySide(80), '80: sideW=26 but main=53 < 80');
+  CheckTrue(not TuiTrySide(105), '105: main=69 < 80');
+  CheckTrue(not TuiTrySide(120), '120: main=79 < 80');
+  CheckTrue(TuiTrySide(121), '121: main=80 fits');
+  CheckTrue(TuiTrySide(130), '130 fits');
+  CheckTrue(TuiTrySide(200), '200 fits');
+  for W := 121 to 300 do
+    if not TuiTrySide(W) then
+      CheckTrue(False, 'side fits at ' + IntToStr(W));
+  CheckTrue(TuiTrySide(300), '300 fits');
+end;
+
+{ 全尺寸扫描：不重叠、纵向和=全屏、宽不越界 }
+procedure TestScan;
+var
+  W, H: Integer;
+  L: TTuiLayout;
+begin
+  for W := 20 to 300 do
+    for H := 5 to 60 do
+    begin
+      L := TuiLayout(W, H, True);
+      CheckTrue(Disjoint(L.Scrollback, L.Hint), 'sb/hint');
+      CheckTrue(Disjoint(L.Scrollback, L.Status), 'sb/status');
+      CheckTrue(Disjoint(L.Scrollback, L.Composer), 'sb/composer');
+      if L.Side.Width > 0 then
+        CheckTrue(L.Scrollback.Right <= L.Side.X, 'sb left of side');
+      CheckTrue(Disjoint(L.Hint, L.Status), 'hint/status');
+      CheckTrue(Disjoint(L.Hint, L.Composer), 'hint/composer');
+      CheckTrue(Disjoint(L.Status, L.Composer), 'status/composer');
+      CheckTrue(Disjoint(L.Status, L.Side), 'status/side');
+      CheckTrue(L.TopPad + L.Scrollback.Height + L.Hint.Height +
+        L.Status.Height + L.Composer.Height = H,
+        'vertical sum at ' + IntToStr(W) + 'x' + IntToStr(H));
+      CheckTrue(L.Scrollback.Width <= W, 'sb width at ' + IntToStr(W) + 'x' + IntToStr(H));
+      CheckTrue(L.Composer.Width <= W, 'composer width at ' + IntToStr(W) + 'x' + IntToStr(H));
+      CheckTrue(L.Composer.Bottom = H, 'composer at bottom');
+      if L.Side.Width > 0 then
+      begin
+        if W div 3 < 44 then
+          CheckTrue(L.Side.Width = W div 3, 'side width = W div 3')
+        else
+          CheckTrue(L.Side.Width = 44, 'side width capped at 44');
+        CheckTrue(L.Scrollback.Width = W - 1 - L.Side.Width, 'main width rule');
+      end;
+    end;
+end;
+
+begin
+  T := TTestSuite.Create('code888 tui layout (M13 S9)');
+  T.Test('breakpoint matrix (M13 S9)', @TestMatrix);
+  T.Test('side capacity (M13 S9)', @TestTrySide);
+  T.Test('full-size scan invariants (M13 S9)', @TestScan);
+
+  if not T.Run then
+    Halt(1);
+end.

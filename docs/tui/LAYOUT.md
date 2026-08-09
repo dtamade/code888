@@ -54,7 +54,7 @@
 W=70  H=20  → narrow+normal   窄但常规高度：满宽单列
 W=50  H=10  → narrow+short    极小屏：只保留消息 + 单行底部栏
 W=120 H=24  → normal+normal   经典
-W=200 H=40  → wide+tall       宽屏：主列 + 右栏
+W=200 H=60  → wide+tall       宽屏：主列 + 右栏（tall 需 H≥48，§2.2）
 W=90  H=10  → normal+short    宽不足 + 矮：无面板、底部单行
 ```
 
