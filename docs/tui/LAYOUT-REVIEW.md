@@ -78,3 +78,12 @@
 > 我们纯函数行流注册表；面板：opencode 运行时插件 vs 编译期注册；子代理：
 > opencode dialog vs 右栏栈面板）。未发现 P0/P1 级问题。
 > 切片：S14 块渲染器体系、S15 子代理面板（独立绿门）。
+
+## 五审（v5 体验层，2026-08-09）
+
+> 新增 `UX.md`（动画系统/代码高亮/slash 高级感/四层复用/选择深化）：
+> 12 项关键断言全通过；对照素材（grok color.rs blend/fade_region/nearest_indexed +
+> syntax.rs polarity_safe；codex shimmer.rs cos 扫描 + has_16m 探测；codex
+> animations_enabled）全部来自源码证据。超越点 4 项（动画预算治理/极性安全主题化/
+> slash fuzzy+粘性组头/四层复用）；拒绝留证（codex pets、C 绑定语法引擎）。
+> 切片 S16-S18。未发现 P0/P1 级问题。
