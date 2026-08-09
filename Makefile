@@ -148,6 +148,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_tui_motion
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_syntax tests/tui/test_syntax.lpr
 	$(BIN_DIR)/test_tui_syntax
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_slash tests/tui/test_slash.lpr
+	$(BIN_DIR)/test_tui_slash
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_app tests/tui/test_app.lpr
 	$(BIN_DIR)/test_app
 
