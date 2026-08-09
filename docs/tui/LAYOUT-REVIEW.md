@@ -87,3 +87,11 @@
 > animations_enabled）全部来自源码证据。超越点 4 项（动画预算治理/极性安全主题化/
 > slash fuzzy+粘性组头/四层复用）；拒绝留证（codex pets、C 绑定语法引擎）。
 > 切片 S16-S18。未发现 P0/P1 级问题。
+
+## 六审（v6 工作台 + 滚动，2026-08-09）
+
+> 新增 `WORKBENCH.md`（圆角容器/明暗配比数值规范/子视图切换条/多行输入迁
+> core IInputEditor）与 `SCROLL.md`（统一滚动：core IScrollbar 数学复用/
+> 键位全景/拖拽/自动隐藏规则化）。两者均以 core 现有能力为权威落点
+> （borders.Rounded、panel WithBorderSet、scrollbar HitAt/OffsetFromDragY）。
+> 未发现 P0/P1 级问题。切片 S19-S21。

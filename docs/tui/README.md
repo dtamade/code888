@@ -233,6 +233,8 @@ module-registry：`tui` 允许依赖 `nextpas.core.tui`；实现阶段可只读 
 | [LAYOUT.md](LAYOUT.md) | **响应式布局/断点/面板/文本选择**（宽·窄·竖屏设计，S8） |
 | [VIEWS.md](VIEWS.md) | **视图系统**：区域面板 + 块渲染器注册表（thinking/工具/diff/文件块）+ 子代理面板 + 覆盖层 |
 | [UX.md](UX.md) | **体验层**：动画系统（颜色缓动/预算）+ 代码高亮（极性安全/行级缓存）+ slash 高级感 + 四层复用 |
+| [WORKBENCH.md](WORKBENCH.md) | **工作台面板**：圆角容器 + 明暗配比规范 + 子视图切换条（输入/slash/todo/子代理）+ 多行输入 |
+| [SCROLL.md](SCROLL.md) | **统一滚动**：键位全景 + 鼠标拖拽（core 数学）+ 自动隐藏 + 全区域复用 |
 | [DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md) | 可选 UX 附录（三区/slash 灵感；非依赖） |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 位置、数据流、应用内子系统 |
 | [tests/focused-gate.md](tests/focused-gate.md) | 含 **TC-D27-*** |
