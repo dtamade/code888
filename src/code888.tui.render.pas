@@ -86,6 +86,9 @@ function DefaultRenderTheme(const T: TTuiTheme): TRenderTheme;
 { 按块 Kind 取样式 }
 function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyle;
 
+{ 反色：交换前景/背景（选区/命中高亮用） }
+function StyleInverted(const A: TStyle): TStyle;
+
 implementation
 
 function DefaultRenderTheme(const T: TTuiTheme): TRenderTheme;

@@ -32,6 +32,7 @@ uses
   code888.tui.scrollback,
   code888.tui.selection,
   code888.tui.motion,
+  code888.tui.slash,
   code888.tui.render,
   code888.tui.app,
   code888.tui.input,
@@ -73,6 +74,8 @@ type
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
+    function WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
+      const AName: string; const AHits: array of Integer): Integer;
   public
     constructor Create(const ATheme: TTuiTheme);
     destructor Destroy; override;
@@ -607,40 +610,173 @@ end;
 
 { slash 弹出层（LAYOUT §5.2）：覆盖 scrollback 底部 1-2 行，不占布局 rect；
   独立于 Hint 行 → narrow/short 档均可用。composer 输入保留（Esc 恢复）。 }
+{ slash 弹出层（UX §4.2）：filter 行 + 分组列表（组头 Dim 小字、选中行 Accent
+  底 + ▸、fuzzy 命中反色）+ 空态 + 提示行；自底向上叠，超高截断 }
 procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
-  LRow0, LRow1: Integer;
-  LText: string;
+  LCmds: TuiCommandMetaArray;
   LFilter: string;
-  LCmd: TTuiCommand;
+  LHits: array[0..7] of Integer;
+  LMatched: array of TuiCommandMeta;
+  LGroups: array of TuiSlashGroup;
+  LI, LJ, LK: Integer;
+  LRow, LRowBase: Integer;
+  LText: string;
+  LStyle: TStyle;
+  LGroup: TuiSlashGroup;
+  LSelIdx: Integer;
   LName: string;
+  LCol: Integer;
+  LDesc: string;
 begin
   if not FState.Composer.SlashMode then
     Exit;
-  LRow1 := ALayout.Scrollback.Bottom - 1;
-  LRow0 := LRow1 - 1;
-  if ALayout.Scrollback.Height < 3 then
-    LRow0 := LRow1;
-  { 行 1：过滤输入 + 匹配命令列表（前缀匹配，按命令名去 / 前缀） }
+  LCmds := TuiSlashCommands;
   LFilter := FState.SlashFilter;
-  ABuf.ClearRect(TRect.Make(0, LRow0, ALayout.Scrollback.Width, 1));
-  LText := '/ ' + LFilter + '  ▸';
-  for LCmd := tcHelp to tcCompact do
+  { 匹配列表（顺序 = 命令表序 = 组内序） }
+  SetLength(LMatched, 0);
+  SetLength(LGroups, 0);
+  for LI := 0 to System.Length(LCmds) - 1 do
+    if TuiSlashMatch(LFilter, LCmds[LI].Name, LHits) then
+    begin
+      System.SetLength(LMatched, System.Length(LMatched) + 1);
+      LMatched[System.Length(LMatched) - 1] := LCmds[LI];
+      if (System.Length(LGroups) = 0) or
+        (LGroups[System.Length(LGroups) - 1] <> LCmds[LI].Group) then
+      begin
+        System.SetLength(LGroups, System.Length(LGroups) + 1);
+        LGroups[System.Length(LGroups) - 1] := LCmds[LI].Group;
+      end;
+    end;
+  LSelIdx := FState.SlashSel;
+  if (LSelIdx >= System.Length(LMatched)) and (System.Length(LMatched) > 0) then
+    LSelIdx := System.Length(LMatched) - 1;
+  { 列表从底向上叠：提示行 + 列表 + filter 行 }
+  LRowBase := ALayout.Scrollback.Bottom;
+  { 提示行 }
+  Dec(LRowBase);
+  LText := '↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭';
+  if System.Length(LText) > ALayout.Scrollback.Width then
+    LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+  ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
+  { 列表（空态单行） }
+  if System.Length(LMatched) = 0 then
   begin
-    LName := TuiCommandName(LCmd);
-    if (System.Length(LFilter) = 0) or
-      (System.Copy(LName, 2, System.Length(LFilter)) = LFilter) then
-      LText := LText + ' ' + LName;
+    LText := 'no matching commands';
+    if System.Length(LText) > ALayout.Scrollback.Width then
+      LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+    ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
+    Dec(LRowBase);
+  end
+  else
+  begin
+    LK := 0;
+    for LI := 0 to System.Length(LGroups) - 1 do
+    begin
+      LGroup := LGroups[LI];
+      { 组头 }
+      Dec(LRowBase);
+      LText := '  ' + TuiSlashGroupName(LGroup);
+      if System.Length(LText) > ALayout.Scrollback.Width then
+        LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+      ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
+      { 组内命令 }
+      while (LK < System.Length(LMatched)) and (LMatched[LK].Group = LGroup) do
+      begin
+        Dec(LRowBase);
+        LName := LMatched[LK].Name;
+        if LK = LSelIdx then
+          LStyle := StyleFgBg(FTheme.Text, FTheme.Primary)
+        else
+          LStyle := ThemeStyleText(FTheme);
+        LCol := 0;
+        { ▸ 或缩进 + 图标 }
+        if LK = LSelIdx then
+        begin
+          ABuf.SetString(LCol, LRowBase, '▸ ', LStyle);
+          LCol := LCol + 2;
+        end
+        else
+        begin
+          ABuf.SetString(LCol, LRowBase, '  ', LStyle);
+          LCol := LCol + 2;
+        end;
+        ABuf.SetString(LCol, LRowBase, LMatched[LK].Icon + ' ', LStyle);
+        LCol := LCol + System.Length(LMatched[LK].Icon) + 1;
+        { 命令名 + fuzzy 命中反色 }
+        if LK = LSelIdx then
+          ABuf.SetString(LCol, LRowBase, LName, LStyle)
+        else if TuiSlashMatch(LFilter, LName, LHits) then
+        begin
+          LCol := LCol + WriteSlashName(ABuf, LRowBase, LCol, LName, LHits);
+          LCol := LCol + 0;
+        end
+        else
+          ABuf.SetString(LCol, LRowBase, LName, LStyle);
+        LCol := LCol + System.Length(LName);
+        { 描述（宽裕时右对齐；选中行不显描述，省宽度给 ▸） }
+        if (LCol + 3 + System.Length(LMatched[LK].Desc) <
+          ALayout.Scrollback.Width) and (LK <> LSelIdx) then
+        begin
+          LDesc := System.Copy(LMatched[LK].Desc, 1,
+            ALayout.Scrollback.Width - LCol - 2);
+          ABuf.SetString(ALayout.Scrollback.Width - System.Length(LDesc),
+            LRowBase, LDesc, ThemeStyleSoft(FTheme));
+        end;
+        Inc(LK);
+      end;
+    end;
   end;
-  if System.Length(LText) > ALayout.Scrollback.Width then
-    LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
-  ABuf.SetString(0, LRow0, LText, ThemeStyleText(FTheme));
-  { 行 2：操作提示 }
-  ABuf.ClearRect(TRect.Make(0, LRow1, ALayout.Scrollback.Width, 1));
-  LText := '↑↓ 选择 · Enter 执行 · Esc 关闭';
-  if System.Length(LText) > ALayout.Scrollback.Width then
-    LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
-  ABuf.SetString(0, LRow1, LText, ThemeStyleDim(FTheme));
+  { filter 行 }
+  Dec(LRowBase);
+  LText := '/ ' + LFilter;
+  ABuf.SetString(0, LRowBase, LText, ThemeStyleText(FTheme));
+  LCol := System.Length(LText);
+  if (LSelIdx >= 0) and (LSelIdx < System.Length(LMatched)) then
+  begin
+    LText := '  ▸ ' + LMatched[LSelIdx].Name + '  ' + LMatched[LSelIdx].Desc;
+    if LCol + System.Length(LText) < ALayout.Scrollback.Width then
+      ABuf.SetString(LCol, LRowBase, LText, ThemeStyleSoft(FTheme));
+  end;
+  { 列表上方清残 }
+  if LRowBase > ALayout.Scrollback.Y then
+    ABuf.ClearRect(TRect.Make(0, ALayout.Scrollback.Y, ALayout.Scrollback.Width,
+      LRowBase - ALayout.Scrollback.Y));
+end;
+
+{ fuzzy 命中子串反色（write 分段；返回写过的列数） }
+function TuiSession.WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
+  const AName: string; const AHits: array of Integer): Integer;
+var
+  LSeg: string;
+  LI, LPrev, LByte: Integer;
+begin
+  Result := 0;
+  LPrev := 1;
+  for LI := 0 to System.Length(AHits) - 1 do
+  begin
+    LByte := AHits[LI];
+    if LByte < LPrev then
+      Continue;
+    if LByte > LPrev then
+    begin
+      LSeg := System.Copy(AName, LPrev, LByte - LPrev);
+      ABuf.SetString(ACol, ARow, LSeg, ThemeStyleText(FTheme));
+      Inc(ACol, System.Length(LSeg));
+      Inc(Result, System.Length(LSeg));
+    end;
+    LSeg := System.Copy(AName, LByte, 1);
+    ABuf.SetString(ACol, ARow, LSeg, StyleInverted(ThemeStyleText(FTheme)));
+    Inc(ACol, System.Length(LSeg));
+    Inc(Result, System.Length(LSeg));
+    LPrev := LByte + 1;
+  end;
+  if LPrev <= System.Length(AName) then
+  begin
+    LSeg := System.Copy(AName, LPrev, System.Length(AName) - LPrev + 1);
+    ABuf.SetString(ACol, ARow, LSeg, ThemeStyleText(FTheme));
+    Inc(Result, System.Length(LSeg));
+  end;
 end;
 
 procedure TuiSession.Render(ABuf: TBuffer);

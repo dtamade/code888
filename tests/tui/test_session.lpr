@@ -4,6 +4,7 @@ program test_session;
 
 uses
   nextpas.core.test,
+  code888.tui.layout,
   nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.tui.base,
@@ -211,21 +212,21 @@ begin
   { 未开 slash：无菜单，正常三区 }
   Sess.Render(B);
   CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'hint visible when no slash');
-  { 输入 '/' → 弹出层盖 scrollback 底部两行（26 行 scrollback → 24/25 行） }
+  { 输入 '/' → 分组列表弹出层盖 scrollback 底部（提示 26/组头 25/命令 24 起） }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
   Sess.Render(B);
   R0 := RowAsString(B, 24);
-  R1 := RowAsString(B, 25);
-  CheckTrue(Pos('/ ', R0) > 0, 'overlay row0 shows filter');
-  CheckTrue(Pos('help', R0) > 0, 'overlay lists commands');
-  CheckTrue(Pos('Esc', R1) > 0, 'overlay row1 hints');
+  R1 := RowAsString(B, 26);
+  CheckTrue(Pos('resume', RowAsString(B, 23)) > 0, 'overlay lists commands');
+  CheckTrue(Pos('/', RowAsString(B, 24)) = 0, 'group header row (no slash)');
+  CheckTrue(Pos('Esc', RowAsString(B, 25)) > 0, 'overlay hint row');
   CheckTrue(Pos('❯', RowAsString(B, 28)) > 0, 'composer input preserved');
-  { 过滤前缀匹配：h → help }
+  { fuzzy 过滤：h → 只剩 /help }
   Sess.ApplyAction(taTypeChar, 0, 'h', Fx);
   Sess.Render(B);
-  R0 := RowAsString(B, 24);
-  CheckTrue(Pos('help', R0) > 0, 'filter h matches help');
-  CheckTrue(Pos('quit', R0) = 0, 'filter h excludes quit');
+  CheckTrue(Pos('help', RowAsString(B, 23)) > 0, 'filter h matches help');
+  CheckTrue(Pos('quit', RowAsString(B, 23)) = 0, 'filter h excludes quit');
+  CheckTrue(Pos('/ h', RowAsString(B, 22)) > 0, 'filter row shows input');
   { Esc 关闭 → 恢复 }
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   Sess.Render(B);
@@ -250,10 +251,11 @@ begin
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'narrow scrollback');
   CheckTrue(Pos('Enter', RowAsString(B, 8)) = 0, 'no hint row on narrow');
   CheckTrue(Pos('❯', RowAsString(B, 9)) > 0, 'merged bottom row');
-  { slash 弹出：short 档（scrollback 高 9 ≥ 3）盖 7/8 行 }
+  { slash 弹出：short 档（scrollback 高 9 ≥ 3）提示行 + 组列表截断显示 }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
   Sess.Render(B);
-  CheckTrue(Pos('help', RowAsString(B, 7)) > 0, 'slash overlay works on narrow');
+  CheckTrue(Pos('Esc', RowAsString(B, 8)) > 0, 'slash hint on narrow');
+  CheckTrue(Pos('resume', RowAsString(B, 6)) > 0, 'slash overlay works on narrow');
   Sess.Free;
   B.Free;
 end;

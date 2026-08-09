@@ -19,7 +19,8 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.tui.widget.input,
-  code888.tui.layout;
+  code888.tui.layout,
+  code888.tui.slash;
 
 type
   { 状态条内容：state / budget / session / 逻辑根 }
@@ -80,6 +81,7 @@ type
     Status: TTuiStatusInfo;
     Mode: TTuiMode;
     SlashFilter: string;   { slash 菜单过滤词 }
+    SlashSel: Integer;     { slash 菜单选中索引（0..匹配数-1） }
     SlashItems: array of string;
     Side: TTuiSideExt;     { 右栏数据源（wide + PanelsVisible 才显示） }
     PanelsVisible: Boolean;{ 右栏开关（auto：wide 判定由布局承担） }
@@ -104,6 +106,9 @@ type
     taEscape,           { Esc：退出 slash 模式 / 清空 composer }
     taTogglePanels,     { 右栏开/关（/panels） }
     taToggleFold,       { 折叠块展开/收起（AArg = 块索引） }
+    taSlashNext,        { slash 菜单：下一条（AArg = 匹配总数） }
+    taSlashPrev,        { slash 菜单：上一条（AArg = 匹配总数） }
+    taSlashTab,         { slash 菜单：Tab 补全选中命令名（AArgStr = 选中名） }
     taSlashCommand      { 执行 slash 命令（已选定） }
   );
 
@@ -274,7 +279,10 @@ begin
           if AArgStr = ' ' then
             AState.Mode := tmNormal
           else
+          begin
             AState.SlashFilter := AState.SlashFilter + AArgStr;
+            AState.SlashSel := 0;
+          end;
         end
         else
           AState.Composer.Input.InsertStr(AArgStr);
@@ -291,7 +299,10 @@ begin
             AState.SlashFilter := '';
           end
           else if System.Length(AState.SlashFilter) > 0 then
+          begin
             System.Delete(AState.SlashFilter, System.Length(AState.SlashFilter), 1);
+            AState.SlashSel := 0;
+          end;
         end;
       end;
     taComposerMove:
@@ -350,6 +361,15 @@ begin
           AState.FoldExpanded[System.Length(AState.FoldExpanded) - 1] := AArg;
         end;
       end;
+    taSlashNext:
+      if AArg > 0 then
+        AState.SlashSel := (AState.SlashSel + 1) mod AArg;
+    taSlashPrev:
+      if AArg > 0 then
+        AState.SlashSel := (AState.SlashSel + AArg - 1) mod AArg;
+    taSlashTab:
+      if AArgStr <> '' then
+        AState.SlashFilter := AArgStr;
     taSlashCommand:
       begin
         case TuiCommandParse(AArgStr) of
