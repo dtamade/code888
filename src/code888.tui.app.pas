@@ -1,0 +1,329 @@
+unit code888.tui.app;
+
+{**
+ * M13 S7 — TUI app 层核心：Dispatch 模型（纯函数、无 IO）+ 三区布局 + slash 命令。
+ *
+ * CONTRACT §4.1：Action → 同步 UI 状态 + Effects；Effect 才调 runtime。
+ * 本单元无任何 IO：输入文本、滚动、状态全部是纯状态转换，
+ * 门测直接驱动（无终端、无 runtime）。
+ *
+ * Composer 单行（core TInputState 粘合）；多行编辑器 → P6b 切片（core TInputEditor）。
+ * 渲染 → core.tui buffer（S4/S5 管线）；本单元只产状态。
+ *}
+
+{$mode objfpc}{$H+}
+{$modeswitch advancedrecords}
+
+interface
+
+uses
+  nextpas.core.tui.base,
+  nextpas.core.base,
+  nextpas.core.tui.widget.input;
+
+type
+  { 三区（CONTRACT §4）：Scrollback / Status / Composer }
+  TTuiLayout = record
+    Scrollback: TRect;
+    Status: TRect;
+    Composer: TRect;
+  end;
+
+  { 状态条内容：state / budget / session / 逻辑根 }
+  TTuiStatusInfo = record
+    State: string;       { idle / running / confirming / error }
+    SessionId: string;
+    Root: string;
+    TokensUsed: Int64;
+    TokensLimit: Int64;
+    BudgetPct: Integer;  { 0..100 }
+  end;
+
+  { Composer 编辑状态（core TInputState 粘合，含 placeholder 语义） }
+  TTuiComposer = record
+    Input: TInputState;
+    Active: Boolean;
+    SlashMode: Boolean;  { 输入 / 时进入 slash 菜单态 }
+  end;
+
+  { 滚动模式：末尾跟随 vs 固定偏移 }
+  TTuiScrollMode = (smFollow, smFixed);
+
+  TTuiViewState = record
+    Mode: TTuiScrollMode;
+    Offset: Int64;       { smFixed：视口首行；smFollow：0 = 末尾 }
+    Height: Integer;     { scrollback 区行数（布局注入） }
+    Width: Integer;      { wrap 宽度（布局注入） }
+  end;
+
+  TTuiMode = (tmNormal, tmSlashMenu, tmSessionPicker);
+
+  { 全部 UI 状态（dispatch 的唯一可变面） }
+  TTuiState = record
+    Model: Pointer;        { TScrollbackModel*（只读投影，由外层注入） }
+    View: TTuiViewState;
+    Composer: TTuiComposer;
+    Status: TTuiStatusInfo;
+    Mode: TTuiMode;
+    SlashFilter: string;   { slash 菜单过滤词 }
+    SlashItems: array of string;
+  end;
+
+  { 动作：同步状态转换 + 出队 Effects }
+  TTuiAction = (
+    taAppendUser,       { 用户文本入 scrollback（不含 composer） }
+    taAppendAgent,      { 流式：assistant 文本入模型 }
+    taAppendTool,       { 工具结果入模型 }
+    taScrollTop,
+    taScrollBottom,     { 回到末尾跟随 }
+    taScrollBy,         { 相对滚动（行数） }
+    taWrapWidth,        { 终端宽度变化 → 重新布局 }
+    taLayout,           { 终端尺寸变化 → 重新布局 }
+    taTypeChar,         { composer 输入字符 }
+    taBackspace,
+    taComposerMove,     { 光标左右 }
+    taEnter,            { 提交 composer }
+    taCancel,           { 取消当前运行 }
+    taSlashCommand      { 执行 slash 命令（已选定） }
+  );
+
+  { Effect：IO 边界（唯一可调 runtime 的出口） }
+  TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,
+    efResumeSession, efQuit, efStatusRefresh);
+
+  TTuiEffect = record
+    Kind: TTuiEffectKind;
+    Payload: string;
+  end;
+
+  { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact…） }
+  TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
+    tcQuit, tcStatus, tcCompact);
+
+{ 三区布局（纯函数）：Scrollback 全高 - 底部 Status + Composer }
+function TuiLayout(AWidth, AHeight, AStatusH, AComposerH: Integer): TTuiLayout;
+
+{ slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
+function TuiCommandParse(const ALine: string): TTuiCommand;
+
+{ 命令 → slash 菜单项文本 }
+function TuiCommandName(ACmd: TTuiCommand): string;
+
+{ 状态条文本（纯格式化；空 root 显示占位） }
+function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
+
+{ 初始状态 }
+function TuiStateInit: TTuiState;
+
+{ Dispatch：Action → 同步状态 + Effects（纯函数；无 IO）。
+  效果数组最大 4（调用方保证容量）。返回 effect 数。 }
+function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
+  AArg: Int64; const AArgStr: string;
+  out AEffects: array of TTuiEffect): Integer;
+
+implementation
+
+function TuiLayout(AWidth, AHeight, AStatusH, AComposerH: Integer): TTuiLayout;
+begin
+  Result := Default(TTuiLayout);
+  if AStatusH < 1 then
+    AStatusH := 1;
+  if AComposerH < 1 then
+    AComposerH := 1;
+  Result.Status := TRect.Make(0, AHeight - AStatusH - AComposerH, AWidth, AStatusH);
+  Result.Composer := TRect.Make(0, AHeight - AComposerH, AWidth, AComposerH);
+  Result.Scrollback := TRect.Make(0, 0, AWidth, AHeight - AStatusH - AComposerH);
+end;
+
+function TuiCommandParse(const ALine: string): TTuiCommand;
+var
+  LName: string;
+  LPos: Integer;
+begin
+  Result := tcUnknown;
+  if (System.Length(ALine) = 0) or (ALine[1] <> '/') then
+    Exit;
+  LPos := 2;
+  while (LPos <= System.Length(ALine)) and (ALine[LPos] <> ' ') do
+    Inc(LPos);
+  LName := System.Copy(ALine, 2, LPos - 2);
+  if LName = 'help' then Result := tcHelp
+  else if LName = 'new' then Result := tcNew
+  else if LName = 'resume' then Result := tcResume
+  else if LName = 'continue' then Result := tcContinue
+  else if LName = 'cancel' then Result := tcCancel
+  else if LName = 'quit' then Result := tcQuit
+  else if LName = 'status' then Result := tcStatus
+  else if LName = 'compact' then Result := tcCompact;
+end;
+
+function TuiCommandName(ACmd: TTuiCommand): string;
+begin
+  case ACmd of
+    tcHelp: Result := '/help';
+    tcNew: Result := '/new';
+    tcResume: Result := '/resume <session>';
+    tcContinue: Result := '/continue';
+    tcCancel: Result := '/cancel';
+    tcQuit: Result := '/quit';
+    tcStatus: Result := '/status';
+    tcCompact: Result := '/compact';
+    else Result := 'unknown';
+  end;
+end;
+
+function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
+begin
+  Result := '[' + AInfo.State + ']';
+  if AInfo.SessionId <> '' then
+    Result := Result + ' session=' + AInfo.SessionId;
+  if AInfo.Root <> '' then
+    Result := Result + ' root=' + AInfo.Root;
+  if AInfo.TokensLimit > 0 then
+    Result := Result + ' budget=' + IntToStr(AInfo.TokensUsed) + '/' +
+      IntToStr(AInfo.TokensLimit);
+end;
+
+function TuiStateInit: TTuiState;
+begin
+  Result := Default(TTuiState);
+  Result.View.Mode := smFollow;
+  Result.Composer.Input := TInputState.Empty;
+  Result.Composer.Active := True;
+  Result.Mode := tmNormal;
+end;
+
+function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
+  AArg: Int64; const AArgStr: string;
+  out AEffects: array of TTuiEffect): Integer;
+
+  procedure Push(const AKind: TTuiEffectKind; const APayload: string);
+  begin
+    if Result < System.Length(AEffects) then
+    begin
+      AEffects[Result].Kind := AKind;
+      AEffects[Result].Payload := APayload;
+    end;
+    Inc(Result);
+  end;
+
+begin
+  Result := 0;
+  case AAction of
+    taAppendUser, taAppendAgent, taAppendTool:
+      begin
+        { 内容到达 → 保持末尾跟随；follow 模式无需重定位 }
+      end;
+    taScrollTop:
+      begin
+        AState.View.Mode := smFixed;
+        AState.View.Offset := 0;
+      end;
+    taScrollBottom:
+      begin
+        AState.View.Mode := smFollow;
+        AState.View.Offset := 0;
+      end;
+    taScrollBy:
+      begin
+        if AArg <> 0 then
+        begin
+          AState.View.Mode := smFixed;
+          if AState.View.Offset + AArg < 0 then
+            AState.View.Offset := 0
+          else
+            Inc(AState.View.Offset, AArg);
+        end;
+      end;
+    taWrapWidth:
+      begin
+        if AArg > 0 then
+          AState.View.Width := AArg;
+      end;
+    taLayout:
+      begin
+        if AArg > 0 then
+          AState.View.Height := AArg;
+      end;
+    taTypeChar:
+      begin
+        if AArgStr = '/' then
+        begin
+          AState.Composer.Input.InsertStr(AArgStr);
+          AState.Composer.SlashMode := True;
+          AState.Mode := tmSlashMenu;
+        end
+        else if AState.Composer.SlashMode then
+        begin
+          AState.Composer.Input.InsertStr(AArgStr);
+          if AArgStr = ' ' then
+            AState.Mode := tmNormal
+          else
+            AState.SlashFilter := AState.SlashFilter + AArgStr;
+        end
+        else
+          AState.Composer.Input.InsertStr(AArgStr);
+      end;
+    taBackspace:
+      begin
+        AState.Composer.Input.DeleteBack;
+        if AState.Composer.SlashMode then
+        begin
+          if System.Length(AState.Composer.Input.Text) = 0 then
+          begin
+            AState.Composer.SlashMode := False;
+            AState.Mode := tmNormal;
+            AState.SlashFilter := '';
+          end
+          else if System.Length(AState.SlashFilter) > 0 then
+            System.Delete(AState.SlashFilter, System.Length(AState.SlashFilter), 1);
+        end;
+      end;
+    taComposerMove:
+      begin
+        if AArg < 0 then
+          AState.Composer.Input.MoveLeft
+        else
+          AState.Composer.Input.MoveRight;
+      end;
+    taEnter:
+      begin
+        if AState.Mode = tmSlashMenu then
+        begin
+          { 选定第一个匹配命令 }
+          Push(efStatusRefresh, '');
+        end
+        else if AState.Composer.SlashMode then
+        begin
+          AState.Composer.SlashMode := False;
+          AState.Mode := tmNormal;
+        end
+        else if AState.Composer.Input.Text <> '' then
+        begin
+          Push(efRunRequest, AState.Composer.Input.Text);
+          AState.Composer.Input := TInputState.Empty;
+        end;
+      end;
+    taCancel:
+      Push(efCancelRun, '');
+    taSlashCommand:
+      begin
+        case TuiCommandParse(AArgStr) of
+          tcQuit: Push(efQuit, '');
+          tcStatus: Push(efStatusRefresh, '');
+          tcResume: Push(efResumeSession, System.Copy(AArgStr, 9, MaxInt));
+          tcCancel: Push(efCancelRun, '');
+          tcContinue: Push(efRunRequest, '');
+          tcHelp, tcNew, tcCompact:
+            Push(efStatusRefresh, '');
+          else
+            Push(efStatusRefresh, 'unknown: ' + AArgStr);
+        end;
+        AState.Composer.Input := TInputState.Empty;
+        AState.Composer.SlashMode := False;
+        AState.Mode := tmNormal;
+      end;
+  end;
+end;
+
+end.

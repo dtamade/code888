@@ -78,7 +78,7 @@
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举） | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池 | D24 |
-| **M13** | `tui` | 增量（S1 主题切片 DONE；**S2 渲染管线压测 DONE——打字帧 2.08µs/62× 超 grok-build，全屏 67.5µs/2.1× 超**（`docs/tui/PERFORMANCE.md` §4）；**S3 ANSI 解析反哺 core DONE——`nextpas.core.tui.ansi.parse`（终端语义模拟，30 测试绿）**；**S4 虚拟 scrollback 视图模型 DONE——`code888.tui.scrollback`（块投影 + wrap 前缀和缓存，10 万行视口帧 153µs = 60fps 余量 100×，7 门测绿）**；**S5 流式增量渲染 DONE——`code888.tui.render`（行缓存稳定前缀零重写，流式帧 30.7µs，追加吞吐 3100 万 token/s，6 门测绿）**；**S6 基准验收 DONE——§4 全指标落 bench 关闸（ANSI 解析 12-19MB/s 达标；反哺修 ansi.parse O(n²)——core `1e73814d`）；渲染/解析管线验收完，app 层（空闲 CPU 指标）待集成**） | 三区+slash；呈现只 core.tui（`code888.tui.theme` + WCAG 已落地并挂门测） | ≈ phase6 |
+| **M13** | `tui` | 增量（S1 主题切片 DONE；**S2 渲染管线压测 DONE——打字帧 2.08µs/62× 超 grok-build，全屏 67.5µs/2.1× 超**（`docs/tui/PERFORMANCE.md` §4）；**S3 ANSI 解析反哺 core DONE——`nextpas.core.tui.ansi.parse`（终端语义模拟，30 测试绿）**；**S4 虚拟 scrollback 视图模型 DONE——`code888.tui.scrollback`（块投影 + wrap 前缀和缓存，10 万行视口帧 153µs = 60fps 余量 100×，7 门测绿）**；**S5 流式增量渲染 DONE——`code888.tui.render`（行缓存稳定前缀零重写，流式帧 30.7µs，追加吞吐 3100 万 token/s，6 门测绿）**；**S6 基准验收 DONE——§4 全指标落 bench 关闸（ANSI 解析 12-19MB/s 达标；反哺修 ansi.parse O(n²)——core `1a73814d`）**；**S7 app 层 Dispatch 核心 DONE——`code888.tui.app`（三区布局纯函数 + slash 解析 + 纯函数 reducer/Effects，8 门测绿）**；S8+ QUEUED（真终端事件循环 + 会话集成）） | 三区+slash；呈现只 core.tui（`code888.tui.theme` + WCAG 已落地并挂门测） | ≈ phase6 |
 
 **状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
 

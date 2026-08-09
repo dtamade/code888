@@ -1,0 +1,150 @@
+program test_app;
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.test,
+  nextpas.core.base,
+  nextpas.core.text.conv,
+  nextpas.core.tui.base,
+  code888.tui.app;
+
+var
+  T: TTestSuite;
+
+{ 三区布局纯函数：不重叠、覆盖全屏 }
+procedure TestLayout;
+var
+  L: TTuiLayout;
+begin
+  L := TuiLayout(120, 40, 1, 2);
+  CheckEqual(37, L.Scrollback.Height, 'scrollback takes full height minus 3');
+  CheckEqual(120, L.Scrollback.Width, 'scrollback full width');
+  CheckEqual(1, L.Status.Height, 'status 1 row');
+  CheckEqual(2, L.Composer.Height, 'composer 2 rows');
+  CheckTrue(L.Status.Top = 37, 'status above composer');
+  CheckTrue(L.Composer.Top = 38, 'composer bottom');
+  CheckTrue(L.Scrollback.Bottom <= L.Status.Top, 'no overlap sb/status');
+  CheckTrue(L.Status.Bottom <= L.Composer.Top, 'no overlap status/composer');
+end;
+
+{ slash 解析：已知/未知/带参 }
+procedure TestCommandParse;
+begin
+  CheckTrue(TuiCommandParse('/help') = tcHelp, 'help');
+  CheckTrue(TuiCommandParse('/quit') = tcQuit, 'quit');
+  CheckTrue(TuiCommandParse('/resume abc') = tcResume, 'resume with arg');
+  CheckTrue(TuiCommandParse('/status ') = tcStatus, 'status trailing space');
+  CheckTrue(TuiCommandParse('/bogus') = tcUnknown, 'unknown');
+  CheckTrue(TuiCommandParse('foo') = tcUnknown, 'no slash');
+  CheckTrue(TuiCommandParse('') = tcUnknown, 'empty');
+end;
+
+{ 状态条格式化 }
+procedure TestStatusLine;
+var
+  S: TTuiStatusInfo;
+begin
+  S := Default(TTuiStatusInfo);
+  S.State := 'idle';
+  CheckEqual('[idle]', TuiStatusLine(S), 'minimal status');
+  S.SessionId := 's1';
+  S.Root := '/tmp/r';
+  S.TokensUsed := 12;
+  S.TokensLimit := 100;
+  CheckTrue(Pos('session=s1', TuiStatusLine(S)) > 0, 'session shown');
+  CheckTrue(Pos('budget=12/100', TuiStatusLine(S)) > 0, 'budget shown');
+end;
+
+{ Dispatch 纯函数：typing → composer 文本 + slash 模式切换 }
+procedure TestDispatchType;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  N := TuiDispatch(St, taTypeChar, 0, 'h', Fx);
+  CheckEqual(0, N, 'typing no effect');
+  N := TuiDispatch(St, taTypeChar, 0, 'i', Fx);
+  CheckEqual('hi', St.Composer.Input.Text, 'composer text');
+  TuiDispatch(St, taTypeChar, 0, '/', Fx);
+  CheckTrue(St.Composer.SlashMode, 'slash mode on');
+  CheckEqual('hi/', St.Composer.Input.Text, 'slash appended');
+end;
+
+{ Dispatch：Enter 出队 run effect，composer 清空 }
+procedure TestEnterDispatch;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  TuiDispatch(St, taTypeChar, 0, 'ls', Fx);
+  N := TuiDispatch(St, taEnter, 0, '', Fx);
+  CheckTrue(N = 1, 'one effect');
+  CheckTrue(Fx[0].Kind = efRunRequest, 'run request');
+  CheckEqual('ls', Fx[0].Payload, 'payload text');
+  CheckEqual('', St.Composer.Input.Text, 'composer cleared');
+end;
+
+{ Dispatch：slash 命令 effect 路由 }
+procedure TestSlashEffects;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  N := TuiDispatch(St, taSlashCommand, 0, '/quit', Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efQuit), 'quit effect');
+  N := TuiDispatch(St, taSlashCommand, 0, '/resume 42', Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efResumeSession), 'resume effect');
+  CheckEqual('42', Fx[0].Payload, 'resume payload');
+end;
+
+{ 滚动语义：follow/固定偏移 }
+procedure TestScroll;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  St := TuiStateInit;
+  CheckTrue(St.View.Mode = smFollow, 'follow default');
+  TuiDispatch(St, taScrollBy, 5, '', Fx);
+  CheckTrue(St.View.Mode = smFixed, 'scroll -> fixed');
+  CheckEqual(5, St.View.Offset, 'offset 5');
+  TuiDispatch(St, taScrollBy, -10, '', Fx);
+  CheckEqual(0, St.View.Offset, 'clamp at 0');
+  TuiDispatch(St, taScrollBottom, 0, '', Fx);
+  CheckTrue(St.View.Mode = smFollow, 'back to follow');
+end;
+
+{ 宽度/布局注入 }
+procedure TestLayoutDispatch;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  St := TuiStateInit;
+  TuiDispatch(St, taWrapWidth, 120, '', Fx);
+  CheckEqual(120, St.View.Width, 'wrap width set');
+  TuiDispatch(St, taLayout, 40, '', Fx);
+  CheckEqual(40, St.View.Height, 'height set');
+end;
+
+begin
+  T := TTestSuite.Create('code888 tui app (M13 S7)');
+  T.Test('layout three band (M13 S7)', @TestLayout);
+  T.Test('slash parse (M13 S7)', @TestCommandParse);
+  T.Test('status line (M13 S7)', @TestStatusLine);
+  T.Test('type dispatch (M13 S7)', @TestDispatchType);
+  T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
+  T.Test('slash dispatch (M13 S7)', @TestSlashEffects);
+  T.Test('scroll dispatch (M13 S7)', @TestScroll);
+  T.Test('layout dispatch (M13 S7)', @TestLayoutDispatch);
+
+  if not T.Run then
+    Halt(1);
+end.
