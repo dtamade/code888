@@ -540,9 +540,20 @@ begin
   if FAnimEnabled and (FState.Status.State = 'running') then
   begin
     LFrame := AnimFrame;
-    LSpin := System.Copy(kSpinnerFrames, SpinnerFrame(LFrame) + 1, 1);
+    { spinner 每字符 3 字节（kSpinnerFrames UTF-8），按字符取 }
+    LSpin := System.Copy(kSpinnerFrames, SpinnerFrame(LFrame) * 3 + 1, 3);
     LText := LText + ' ' + LSpin;
-    { shimmer band=5 扫描覆盖状态文本（'[running]' 前缀） }
+    LStyle := StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
+      BreathingT(LFrame)));
+  end
+  else
+    LStyle := ThemeStyleDim(FTheme);
+  if System.Length(LText) > ALayout.Status.Width then
+    LText := System.Copy(LText, 1, ALayout.Status.Width);
+  ABuf.SetString(ALayout.Status.X, ALayout.Status.Y, LText, LStyle);
+  { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
+  if FAnimEnabled and (FState.Status.State = 'running') then
+  begin
     LShimmer := ShimmerScan(LFrame);
     LBandPos := Trunc(LShimmer * System.Length(LText));
     LEnd := LBandPos + 5;
@@ -552,21 +563,12 @@ begin
       ABuf.SetString(ALayout.Status.X + LBandPos, ALayout.Status.Y,
         System.Copy(LText, LBandPos + 1, LEnd - LBandPos),
         ThemeStyleFocus(FTheme));
-    { 呼吸光标：Dim ↔ Focus 颜色插值 }
-    LStyle := StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
-      BreathingT(LFrame)));
-  end
-  else
-    LStyle := ThemeStyleDim(FTheme);
-  if System.Length(LText) > ALayout.Status.Width then
-    LText := System.Copy(LText, 1, ALayout.Status.Width);
-  ABuf.SetString(ALayout.Status.X, ALayout.Status.Y, LText, LStyle);
-  { 呼吸光标后缀（预算 1 行；覆盖后写避免 shimmer 段被覆盖） }
-  if FAnimEnabled and (FState.Status.State = 'running') then
+    { 呼吸光标后缀（预算 1 行；最后写） }
     if System.Length(LText) + 1 < ALayout.Status.Width then
       ABuf.SetString(ALayout.Status.X + System.Length(LText),
         ALayout.Status.Y, '▍', StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
         BreathingT(AnimFrame))));
+  end;
 end;
 
 procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);

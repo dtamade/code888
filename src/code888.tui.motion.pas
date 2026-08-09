@@ -114,7 +114,9 @@ end;
 
 function BreathingT(AFrame: QWord; APeriod: Double): Single;
 begin
-  Result := Ease(MotionFrame(AFrame, APeriod * kMotionFps, 0.0), eCosine);
+  { 循环呼吸：0 暗 → 半周期最亮 → 周期末回暗（0.5*(1-cos 2πt)）}
+  Result := 0.5 * (1.0 - Cos(2.0 * Pi *
+    MotionFrame(AFrame, APeriod * kMotionFps, 0.0)));
 end;
 
 function MotionBudgetOK(AActiveRows: Integer): Boolean;

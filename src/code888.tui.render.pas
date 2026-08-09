@@ -18,11 +18,13 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.tui.color,
   nextpas.core.tui.style,
   nextpas.core.text.conv,
   nextpas.core.text.grapheme,
   code888.tui.scrollback,
   code888.tui.selection,
+  code888.tui.syntax,
   code888.tui.blockrender,
   code888.tui.theme;
 
@@ -38,6 +40,7 @@ type
     DiffAdd: TStyle;
     DiffDel: TStyle;
     DiffInfo: TStyle;
+    SyntaxPalette: array[TTuiTokenKind] of TColor;  { S17b token 分色 }
   end;
 
   { 增量视口渲染器：只重写变化行 }
@@ -54,7 +57,7 @@ type
       TBlockRenderLineArray;
     function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string): Boolean;
     procedure WriteRow(ABuf: TBuffer; ARow: Integer; const AView: TScrollbackViewLine;
-      const ABase: TStyle);
+      const ABase: TStyle; const ASyntax: array of TColor);
   public
     constructor Create;
     destructor Destroy; override;
@@ -96,6 +99,7 @@ begin
   Result.DiffAdd := StyleFg(T.Ok);
   Result.DiffDel := StyleFg(T.Err);
   Result.DiffInfo := StyleFg(T.Info);
+  Result.SyntaxPalette := T.SyntaxPalette;
 end;
 
 function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyle;
@@ -235,6 +239,10 @@ var
   LSame: Boolean;
   LSticky: TScrollbackViewLine;
   LDstRow: Integer;
+  LInFence: Boolean;
+  LStateLang: TLangId;
+  LT: string;
+  LSkip: Integer;
 begin
   if AHeight < 0 then
     AHeight := ABuf.Height;
@@ -253,12 +261,36 @@ begin
     SetLength(FCacheKind, LCount);
     SetLength(FCacheRuns, LCount);
   end;
+  { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）}
+  LInFence := False;
+  LStateLang := lgNone;
   for I := 0 to LCount - 1 do
   begin
     LDstRow := I;
     if LSticky.BlockIndex >= 0 then
       Inc(LDstRow);
     Inc(LDstRow, ATopRow);
+    LT := LView[I].Text;
+    LSkip := 1;
+    while (LSkip <= System.Length(LT)) and (LT[LSkip] = ' ') do
+      Inc(LSkip);
+    if (System.Length(LT) - LSkip + 1 >= 3) and
+      (System.Copy(LT, LSkip, 3) = '```') then
+    begin
+      if LInFence then
+      begin
+        LInFence := False;
+        LStateLang := lgNone;
+      end
+      else
+      begin
+        LStateLang := DetectFenceLanguage(System.Copy(LT, LSkip, 60));
+        LInFence := True;
+      end;
+      LView[I].Lang := lgNone;
+    end
+    else
+      LView[I].Lang := LStateLang;
     LKind := AModel.BlockAt(LView[I].BlockIndex).Kind;
     LSame := (ARow0 = FRow0) and (I < FCacheCount) and
       (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
@@ -269,7 +301,11 @@ begin
       LStyle := StyleForKind(ATheme, LKind);
       LStyle := StyleForHint(ATheme, LStyle, HintOf(LView[I], FlowFor(AModel,
         LView[I].BlockIndex)));
-      WriteRow(ABuf, LDstRow, LView[I], LStyle);
+      if LView[I].Lang <> lgNone then
+        LView[I].Tokens := TokenizeLine(LView[I].Text, LView[I].Lang)
+      else
+        SetLength(LView[I].Tokens, 0);
+      WriteRow(ABuf, LDstRow, LView[I], LStyle, ATheme.SyntaxPalette);
       if I < System.Length(FCacheText) then
         FCacheText[I] := LView[I].Text;
       if I < System.Length(FCacheKind) then
@@ -292,16 +328,82 @@ begin
   FCacheCount := LCount;
 end;
 
-{ 写入一行：无选区 → 整行一个样式；有选区 → 普通/反色分段（字节切片） }
+{ 基础样式段写入：有 token 流时按 token 分色（选区反色优先于语法色，UX §5） }
 procedure TScrollbackRenderer.WriteRow(ABuf: TBuffer; ARow: Integer;
-  const AView: TScrollbackViewLine; const ABase: TStyle);
+  const AView: TScrollbackViewLine; const ABase: TStyle;
+  const ASyntax: array of TColor);
 var
   I, LCol, LColTo, LByteCur, LByteTo: Integer;
   LRun: TScrollbackSelRun;
+  LTokI, LTokFrom, LTokTo: Integer;
+  LStyle: TStyle;
+  LEnd: Integer;
 begin
   if System.Length(AView.SelRuns) = 0 then
   begin
-    ABuf.SetString(0, ARow, AView.Text, ABase);
+    LColTo := ColumnCountOf(AView.Text);
+    LByteCur := 0;
+    LTokI := 0;
+    LEnd := LColTo;
+    LCol := 0;
+    while LCol < LEnd do
+    begin
+      { 定位首个 token 终点 > LCol 的 token（跳过左侧）}
+      while LTokI < System.Length(AView.Tokens) do
+      begin
+        LTokTo := ColumnCountOf(System.Copy(AView.Text, 1,
+          AView.Tokens[LTokI].ByteFrom)) + ColumnCountOf(System.Copy(
+          AView.Text, AView.Tokens[LTokI].ByteFrom + 1,
+          AView.Tokens[LTokI].ByteLen));
+        if LTokTo > LCol then
+          Break;
+        Inc(LTokI);
+      end;
+      if LTokI >= System.Length(AView.Tokens) then
+      begin
+        { 无更多 token：剩余整段基础样式 }
+        ABuf.SetString(LCol, ARow,
+          System.Copy(AView.Text, LByteCur + 1,
+            System.Length(AView.Text) - LByteCur), ABase);
+        Break;
+      end;
+      LTokFrom := ColumnCountOf(System.Copy(AView.Text, 1,
+        AView.Tokens[LTokI].ByteFrom));
+      if LTokFrom >= LEnd then
+      begin
+        { token 起点已出段：剩余整段基础样式 }
+        ABuf.SetString(LCol, ARow,
+          System.Copy(AView.Text, LByteCur + 1,
+            System.Length(AView.Text) - LByteCur), ABase);
+        Break;
+      end;
+      if LTokFrom > LCol then
+      begin
+        { token 前的间隙：基础样式 }
+        LByteTo := BytePosForCol(AView.Text, LTokFrom);
+        ABuf.SetString(LCol, ARow,
+          System.Copy(AView.Text, LByteCur + 1, LByteTo - LByteCur), ABase);
+        LCol := LTokFrom;
+        LByteCur := LByteTo;
+      end;
+      LTokTo := LTokFrom + ColumnCountOf(System.Copy(AView.Text,
+        AView.Tokens[LTokI].ByteFrom + 1, AView.Tokens[LTokI].ByteLen));
+      if LTokTo > LEnd then
+        LTokTo := LEnd;
+      LByteTo := BytePosForCol(AView.Text, LTokTo);
+      if AView.Tokens[LTokI].Kind = tkText then
+        LStyle := ABase
+      else
+      begin
+        LStyle := ABase;
+        LStyle.Fg := ASyntax[Ord(AView.Tokens[LTokI].Kind)];
+      end;
+      ABuf.SetString(LCol, ARow,
+        System.Copy(AView.Text, LByteCur + 1, LByteTo - LByteCur), LStyle);
+      LCol := LTokTo;
+      LByteCur := LByteTo;
+      Inc(LTokI);
+    end;
     Exit;
   end;
   LCol := 0;

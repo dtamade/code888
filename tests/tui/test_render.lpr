@@ -16,7 +16,8 @@ uses
   code888.session,
   code888.tui.theme,
   code888.tui.scrollback,
-  code888.tui.render;
+  code888.tui.render,
+  code888.tui.syntax;
 
 var
   T: TTestSuite;
@@ -230,6 +231,36 @@ begin
   M.SetWrapWidth(10);
   R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckTrue(B.DirtyRows <> 0, 'wrap change rewrites affected rows');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ S17b 语法高亮：围栏块内行 token 分色（关键字用 SyntaxPalette） }
+procedure TestSyntaxColoring;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  F: TScrollbackFoldOptions;
+begin
+  M := MakeModel('```bash'#10'if true; then echo hi; fi'#10'```');
+  M.SetWrapWidth(BW);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  F := Default(TScrollbackFoldOptions);
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F);
+  { 第 2 行（围栏内）：'if' 关键字 → SyntaxPalette[tkKeyword] }
+  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Th.SyntaxPalette[tkKeyword]),
+    'keyword colored');
+  { 'echo' 非关键字 → 基础样式（agent text 色） }
+  CheckTrue(ColorEquals(B.CellAt(8, 1)^.Fg, Th.Text),
+    'plain word uses base style');
+  { 第 1 行（```bash 围栏标记）不 tokenize }
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.Text),
+    'fence marker plain');
   R.Free;
   B.Free;
   M.Free;

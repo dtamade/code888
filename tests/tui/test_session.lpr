@@ -9,11 +9,14 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.tui.color,
   nextpas.core.tui.event,
   nextpas.core.tui.style,
+  nextpas.core.tui.ansi.parse,
   code888.session,
   code888.protocol,
   code888.tui.theme,
+  code888.tui.motion,
   code888.tui.scrollback,
   code888.tui.render,
   code888.tui.app,
@@ -63,6 +66,7 @@ var
   Ext: TTuiSideExt;
   Sub: TSubagentInfo;
   R: string;
+  L: TAnsiLineArray;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -118,6 +122,7 @@ var
   SInfo: TTuiStatusInfo;
   Fx: array[0..3] of TTuiEffect;
   R: string;
+  L: TAnsiLineArray;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -137,9 +142,13 @@ begin
   Sess.NowSeconds := 1.0 / kMotionFps;
   Sess.Render(B);
   CheckTrue(Pos('⠙', RowAsString(B, 27)) > 0, 'spinner frame 1');
-  { shimmer band：状态文本某列被 Focus 样式覆盖 }
-  CheckTrue(ColorEquals(B.CellAt(1, 27)^.Fg, Th.RowFocus) or
-    ColorEquals(B.CellAt(3, 27)^.Fg, Th.RowFocus),
+  { shimmer band：状态文本前段被 Focus 样式覆盖（fg=Bg/bg=Primary） }
+  CheckTrue(
+    ColorEquals(B.CellAt(0, 27)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(1, 27)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(2, 27)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(3, 27)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(4, 27)^.Bg, Th.Primary),
     'shimmer band highlight present');
   { 关闭动画 → 无 spinner/无呼吸 }
   Sess.AnimationsEnabled := False;
@@ -152,7 +161,10 @@ begin
   Sess.ApplyAction(taScrollTop, 0, '', Fx);
   Sess.NowSeconds := 0;
   Sess.Render(B);
-  Sess.ApplyAction(taAppendUser, 0, 'new line!', Fx);
+  L := Default(TAnsiLineArray);
+  System.SetLength(L, 1);
+  L[0].Chars := 'new line!';
+  Sess.Model.AppendLines('u1', L);
   Sess.Render(B);
   CheckTrue(Pos('▼ 1 new', RowAsString(B, 0)) > 0, 'unseen indicator');
   { 回底 → 指示消失，增量消费 }

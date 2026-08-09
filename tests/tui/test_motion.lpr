@@ -19,9 +19,9 @@ begin
   CheckTrue(MotionFrame(0, 2.0, 0.0) < 1.0, 't0 < 1');
   CheckTrue(MotionFrame(30, 2.0, 0.0) >= 0.0, 't30 in range');
   CheckTrue(MotionFrame(60, 2.0, 0.0) < 1.0, 't60 wraps');
-  { 相位平移 }
-  CheckTrue(Abs(MotionFrame(15, 2.0, 0.0) - 0.25) < 1e-4,
-    '15/60 of 2s = 0.25');
+  { 相位平移：周期单位 = 帧（kMotionFps=15 下 2s 周期 = 30 帧）}
+  CheckTrue(Abs(MotionFrame(15, 30.0, 0.0) - 0.5) < 1e-4,
+    '15 帧 / 30 帧周期 = 0.5');
 end;
 
 { 缓动端点与单调性 }
@@ -73,8 +73,8 @@ begin
   CheckTrue(T1 >= 0.0, 'shimmer in range');
   CheckTrue(T2 < 1.0, 'shimmer bounded');
   CheckTrue(Abs(BreathingT(0)) < 1e-6, 'breath 0 = dim');
-  CheckTrue(BreathingT(15) > 0.9, 'breath mid = bright');
-  CheckTrue(BreathingT(30) < 1e-6, 'breath back to dim');
+  CheckTrue(BreathingT(7) > 0.9, 'breath mid = bright');
+  CheckTrue(BreathingT(15) < 1e-6, 'breath back to dim');
   for I := 0 to 60 do
     CheckTrue((ShimmerScan(I) >= 0.0) and (ShimmerScan(I) < 1.0),
       'scan range invariant');

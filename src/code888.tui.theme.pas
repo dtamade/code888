@@ -16,7 +16,8 @@ interface
 uses
   nextpas.core.tui.color,
   nextpas.core.tui.style,
-  nextpas.core.math;
+  nextpas.core.math,
+  code888.tui.syntax;
 
 type
   { 弹窗/模态专属 token——双背景浮起感（tui-design PopupTheme 参照） }
@@ -51,6 +52,8 @@ type
     RowFocus: TColor;      { 焦点行 }
     Dim: TColor;           { 弱化文字 }
     Popup: TTuiPopupTheme; { 弹窗专属 }
+    { 语法色板（S17b）：token 类型 → 前景色；极性安全由 ThemeValidate 兜底 }
+    SyntaxPalette: array[TTuiTokenKind] of TColor;
   end;
 
   TTuiThemeId = (ttGrokNight, ttObsidian, ttAtelier, ttCatppuccinMocha, ttTokyoNight);
@@ -119,6 +122,13 @@ begin
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Border;
         Result.Popup.ScrollbarThumb := Result.Primary;
+        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
+        Result.SyntaxPalette[tkString]   := Result.Ok;
+        Result.SyntaxPalette[tkComment]  := Result.Dim;
+        Result.SyntaxPalette[tkNumber]   := Result.Warn;
+        Result.SyntaxPalette[tkType]     := Result.Info;
+        Result.SyntaxPalette[tkOperator] := Result.Soft;
+        Result.SyntaxPalette[tkText]     := Result.Text;
       end;
     ttObsidian:
       begin
@@ -147,6 +157,13 @@ begin
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Border;
         Result.Popup.ScrollbarThumb := Result.Primary;
+        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
+        Result.SyntaxPalette[tkString]   := Result.Ok;
+        Result.SyntaxPalette[tkComment]  := Result.Dim;
+        Result.SyntaxPalette[tkNumber]   := Result.Warn;
+        Result.SyntaxPalette[tkType]     := Result.Info;
+        Result.SyntaxPalette[tkOperator] := Result.Soft;
+        Result.SyntaxPalette[tkText]     := Result.Text;
       end;
     ttAtelier:
       begin
@@ -175,6 +192,13 @@ begin
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Border;
         Result.Popup.ScrollbarThumb := Result.Primary;
+        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
+        Result.SyntaxPalette[tkString]   := Result.Ok;
+        Result.SyntaxPalette[tkComment]  := Result.Dim;
+        Result.SyntaxPalette[tkNumber]   := Result.Warn;
+        Result.SyntaxPalette[tkType]     := Result.Info;
+        Result.SyntaxPalette[tkOperator] := Result.Soft;
+        Result.SyntaxPalette[tkText]     := Result.Text;
       end;
     ttCatppuccinMocha:
       begin
@@ -203,6 +227,13 @@ begin
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Border;
         Result.Popup.ScrollbarThumb := Result.Primary;
+        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
+        Result.SyntaxPalette[tkString]   := Result.Ok;
+        Result.SyntaxPalette[tkComment]  := Result.Dim;
+        Result.SyntaxPalette[tkNumber]   := Result.Warn;
+        Result.SyntaxPalette[tkType]     := Result.Info;
+        Result.SyntaxPalette[tkOperator] := Result.Soft;
+        Result.SyntaxPalette[tkText]     := Result.Text;
       end;
     ttTokyoNight:
       begin
@@ -231,6 +262,13 @@ begin
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Border;
         Result.Popup.ScrollbarThumb := Result.Primary;
+        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
+        Result.SyntaxPalette[tkString]   := Result.Ok;
+        Result.SyntaxPalette[tkComment]  := Result.Dim;
+        Result.SyntaxPalette[tkNumber]   := Result.Warn;
+        Result.SyntaxPalette[tkType]     := Result.Info;
+        Result.SyntaxPalette[tkOperator] := Result.Soft;
+        Result.SyntaxPalette[tkText]     := Result.Text;
       end;
   end;
 end;
@@ -315,6 +353,17 @@ begin
   { Dim 与 Bg 对比度 ≥ 3.0（标签可读） }
   if ContrastRatio(T.Dim, T.Bg) < 3.0 then
     Result := Result + 'dim text not readable (ratio<3.0); ';
+  { 语法色极性安全（UX §2.3）：非文本 token 前景与 Bg 对比度 ≥ 3.0 }
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.Bg) < 3.0 then
+    Result := Result + 'syntax keyword not readable; ';
+  if ContrastRatio(T.SyntaxPalette[tkString], T.Bg) < 3.0 then
+    Result := Result + 'syntax string not readable; ';
+  if ContrastRatio(T.SyntaxPalette[tkComment], T.Bg) < 3.0 then
+    Result := Result + 'syntax comment not readable; ';
+  if ContrastRatio(T.SyntaxPalette[tkNumber], T.Bg) < 3.0 then
+    Result := Result + 'syntax number not readable; ';
+  if ContrastRatio(T.SyntaxPalette[tkType], T.Bg) < 3.0 then
+    Result := Result + 'syntax type not readable; ';
 end;
 
 end.

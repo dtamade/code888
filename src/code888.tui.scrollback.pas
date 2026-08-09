@@ -22,7 +22,8 @@ uses
   nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
-  code888.tui.selection;
+  code888.tui.selection,
+  code888.tui.syntax;
 
 type
   TScrollbackKind = (sbUser, sbAgent, sbToolCall, sbToolResult, sbSystem, sbError);
@@ -69,6 +70,8 @@ type
     LogicalLine: Integer;
     SegIdx: Integer;
     SelRuns: array of TScrollbackSelRun;  { 选中反色区间（渲染行内列 [ColFrom, ColTo)） }
+    Lang: TLangId;                        { S17b 语法语言（lgNone = 不 tokenize） }
+    Tokens: TTuiTokenArray;               { 视口行 token 流（写行分色用） }
   end;
 
   { 折叠选项（LAYOUT §5.1 阈值常量表；只影响渲染层视口映射，不动模型 TotalRows） }

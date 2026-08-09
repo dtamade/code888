@@ -35,6 +35,10 @@
 6. **重要变更要提交**  
    路线图、契约、模块增量等落盘后，作者应 **自行 git commit** 并写清说明（`feat(<module>): …`）。
 
+7. **core 反哺必须开 worktree（强制）**  
+   任何对 `nextpas.core` 的改动/反哺：**先 `git worktree add` 新 worktree** → 在里面完成 + 自测 → 安全合并回 core main（对方工作树干净才可合；有未提交改动先停下来问）→ **最后清理新开的 worktree**。  
+   **禁止**直接在 core 的 main 工作树上改动——core 是多人共享仓，main 上摊改动会卡住所有依赖方（本仓 `make test` 直接编译 core 源码）。
+
 ## 建议阅读顺序
 
 1. 本文件  
