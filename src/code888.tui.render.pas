@@ -23,10 +23,11 @@ uses
   nextpas.core.text.grapheme,
   code888.tui.scrollback,
   code888.tui.selection,
+  code888.tui.blockrender,
   code888.tui.theme;
 
 type
-  { 按块 Kind 的样式表 }
+  { 按块 Kind 的样式表 + 行特征样式（VIEWS.md §2.2 diff/header/note） }
   TRenderTheme = record
     User: TStyle;
     Agent: TStyle;
@@ -34,6 +35,9 @@ type
     ToolResult: TStyle;
     Error: TStyle;
     System: TStyle;
+    DiffAdd: TStyle;
+    DiffDel: TStyle;
+    DiffInfo: TStyle;
   end;
 
   { 增量视口渲染器：只重写变化行 }
@@ -44,6 +48,10 @@ type
     FCacheRuns: array of string;
     FCacheCount: Integer;
     FRow0: Int64;
+    FFlowBlock: Integer;               { 行流缓存对应块；-1 无效 }
+    FFlow: TBlockRenderLineArray;
+    function FlowFor(AModel: TScrollbackModel; ABlock: Integer):
+      TBlockRenderLineArray;
     function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string): Boolean;
     procedure WriteRow(ABuf: TBuffer; ARow: Integer; const AView: TScrollbackViewLine;
       const ABase: TStyle);
@@ -85,6 +93,9 @@ begin
   Result.ToolResult := StyleFg(T.Soft);
   Result.Error := StyleFg(T.Err);
   Result.System := StyleFg(T.Info);
+  Result.DiffAdd := StyleFg(T.Ok);
+  Result.DiffDel := StyleFg(T.Err);
+  Result.DiffInfo := StyleFg(T.Info);
 end;
 
 function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyle;
@@ -97,6 +108,52 @@ begin
     sbError: Result := ATheme.Error;
     sbSystem: Result := ATheme.System;
     else Result := ATheme.Agent;
+  end;
+end;
+
+{ 块行流缓存（渲染器按块索引惰性重算；自定义渲染器经注册表生效） }
+function TScrollbackRenderer.FlowFor(AModel: TScrollbackModel;
+  ABlock: Integer): TBlockRenderLineArray;
+var
+  D: TBlockDispatch;
+begin
+  if (ABlock < 0) or (ABlock >= AModel.BlockCount) then
+  begin
+    SetLength(Result, 0);
+    Exit;
+  end;
+  if FFlowBlock <> ABlock then
+  begin
+    D := DispatchBlock(AModel.BlockAt(ABlock));
+    FFlow := D.Renderer(AModel.BlockAt(ABlock));
+    FFlowBlock := ABlock;
+  end;
+  Result := FFlow;
+end;
+
+{ 行特征：行流逻辑行 → Hint（合成行/越界 → blhNormal） }
+function HintOf(const AView: TScrollbackViewLine;
+  const AFlow: TBlockRenderLineArray): TBlockLineHint;
+begin
+  if (AView.LogicalLine < 0) or (AView.LogicalLine >= System.Length(AFlow)) then
+    Exit(blhNormal);
+  if AView.SegIdx > 0 then
+    Exit(blhNormal);   { wrap 续段跟随块默认样式 }
+  Result := AFlow[AView.LogicalLine].Hint;
+end;
+
+{ 行特征样式覆盖（VIEWS.md §2.2 视觉规范） }
+function StyleForHint(const ATheme: TRenderTheme; const ABase: TStyle;
+  AHint: TBlockLineHint): TStyle;
+begin
+  case AHint of
+    blhDim: Result := ATheme.ToolResult;
+    blhHeader: Result := ATheme.User;
+    blhDiffAdd: Result := ATheme.DiffAdd;
+    blhDiffDel: Result := ATheme.DiffDel;
+    blhDiffInfo: Result := ATheme.DiffInfo;
+    blhNote: Result := ATheme.DiffInfo;
+    else Result := ABase;
   end;
 end;
 
@@ -142,6 +199,7 @@ begin
   inherited Create;
   FRow0 := -1;
   FCacheCount := 0;
+  FFlowBlock := -1;
 end;
 
 destructor TScrollbackRenderer.Destroy;
@@ -209,6 +267,8 @@ begin
     if not LSame then
     begin
       LStyle := StyleForKind(ATheme, LKind);
+      LStyle := StyleForHint(ATheme, LStyle, HintOf(LView[I], FlowFor(AModel,
+        LView[I].BlockIndex)));
       WriteRow(ABuf, LDstRow, LView[I], LStyle);
       if I < System.Length(FCacheText) then
         FCacheText[I] := LView[I].Text;

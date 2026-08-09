@@ -171,6 +171,42 @@ begin
   M.Free;
 end;
 
+{ 行特征样式：diff 块 + 行加工按 Hint 染色（VIEWS.md §2.2） }
+procedure TestHintStyles;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  LMsg: TMessage;
+begin
+  Snap := Default(TSessionSnapshot);
+  LMsg := Default(TMessage);
+  LMsg.Id := 'd1';
+  LMsg.Role := mrTool;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkToolResult;
+  LMsg.Parts[0].ToolResult.Id := 't1';
+  LMsg.Parts[0].ToolResult.Ok := True;
+  LMsg.Parts[0].ToolResult.Text := '--- a/f'#10'+++ b/f'#10'@@ -1 +1 @@'#10'-old'#10'+new';
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0] := LMsg;
+  M := TScrollbackModel.Create(Snap);
+  M.SetWrapWidth(BW);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
+  { 行 3 = '-old'（行 0: --- / 1: +++ / 2: @@ / 3: -old / 4: +new） }
+  CheckTrue(ColorEquals(B.CellAt(0, 3)^.Fg, Th.Err), 'minus line err color');
+  CheckTrue(ColorEquals(B.CellAt(0, 4)^.Fg, Th.Ok), 'plus line ok color');
+  CheckTrue(ColorEquals(B.CellAt(0, 2)^.Fg, Th.Info), 'hunk line info color');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 { wrap 变窄：行内容重排 → 变化行重写 }
 procedure TestWrapResizeRewrite;
 var
@@ -225,6 +261,7 @@ begin
   T.Test('stream prefix stable (M13 S5)', @TestStreamPrefixStable);
   T.Test('scroll full rewrite (M13 S5)', @TestScrollFullRewrite);
   T.Test('block styles (M13 S5)', @TestBlockStyles);
+  T.Test('hint styles (M13 S14b)', @TestHintStyles);
   T.Test('wrap resize rewrite (M13 S5)', @TestWrapResizeRewrite);
   T.Test('empty model (M13 S5)', @TestEmptyModel);
 

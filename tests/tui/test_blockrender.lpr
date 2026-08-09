@@ -53,8 +53,7 @@ begin
 end;
 
 { 注册表分发：未命中 → 默认；注册后命中；(Kind,'') 通配 }
-function CustomRender(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function CustomRender(const AB: TScrollbackBlock): TBlockRenderLineArray;
 begin
   SetLength(Result, 1);
   Result[0].Text := 'custom:' + AB.Title;
@@ -67,25 +66,21 @@ var
 begin
   D := DispatchBlock(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
   CheckEqual('tool', D.SubKind, 'default dispatch subkind');
-  CheckEqual('▶ bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']),
-    TuiThemeBuild(ttGrokNight))[0].Text, 'default dispatch renderer');
+  CheckEqual('▶ bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'default dispatch renderer');
   D := DispatchBlock(MakeBlock(sbAgent, '', ['hi']));
-  CheckEqual('hi', D.Renderer(MakeBlock(sbAgent, '', ['hi']),
-    TuiThemeBuild(ttGrokNight))[0].Text, 'text default');
+  CheckEqual('hi', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'text default');
   { 自定义注册：精确 (Kind, SubKind) }
   RegisterBlockRenderer(sbToolCall, 'tool', @CustomRender);
   D := DispatchBlock(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
-  CheckEqual('custom:bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']),
-    TuiThemeBuild(ttGrokNight))[0].Text, 'registered exact subkind');
+  CheckEqual('custom:bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'registered exact subkind');
   { 通配注册匹配 (Kind, '') }
   RegisterBlockRenderer(sbAgent, '', @CustomRender);
   D := DispatchBlock(MakeBlock(sbAgent, '', ['hi']));
-  CheckEqual('custom:', D.Renderer(MakeBlock(sbAgent, '', ['hi']),
-    TuiThemeBuild(ttGrokNight))[0].Text, 'registered wildcard');
+  CheckEqual('custom:', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'registered wildcard');
   { 其他 Kind 不受影响 }
   D := DispatchBlock(MakeBlock(sbUser, '', ['q']));
-  CheckEqual('q', D.Renderer(MakeBlock(sbUser, '', ['q']),
-    TuiThemeBuild(ttGrokNight))[0].Text, 'unregistered kind default');
+  CheckEqual('q', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text,
+    'unregistered kind default');
 end;
 
 { 内置渲染器行流：text / tool 头弱化 / thinking 标记+弱化 }
@@ -95,19 +90,19 @@ var
   B: TScrollbackBlock;
 begin
   B := MakeBlock(sbAgent, '', ['hello', 'world']);
-  F := RenderTextBlock(B, TuiThemeBuild(ttGrokNight));
+  F := RenderTextBlock(B);
   CheckEqual(2, System.Length(F), 'text two lines');
   CheckTrue(F[1].Hint = blhNormal, 'text hint normal');
   B := MakeBlock(sbToolCall, 'bash', ['▶ bash', 'out']);
-  F := RenderToolBlock(B, TuiThemeBuild(ttGrokNight));
+  F := RenderToolBlock(B);
   CheckTrue(F[0].Hint = blhDim, 'tool head dim');
   CheckTrue(F[1].Hint = blhNormal, 'tool body normal');
   B := MakeBlock(sbAgent, 'thinking', ['first']);
-  F := RenderThinkingBlock(B, TuiThemeBuild(ttGrokNight));
+  F := RenderThinkingBlock(B);
   CheckTrue(Pos('··· first', F[0].Text) > 0, 'thinking marker prefixed');
   CheckTrue(F[0].Hint = blhNote, 'thinking head note');
   B := MakeBlock(sbAgent, 'thinking', ['···', 'deep', 'deep2']);
-  F := RenderThinkingBlock(B, TuiThemeBuild(ttGrokNight));
+  F := RenderThinkingBlock(B);
   CheckTrue(F[1].Hint = blhDim, 'thinking body dim');
 end;
 
@@ -119,19 +114,19 @@ var
 begin
   B := MakeBlock(sbToolResult, '',
     ['--- a/x', '+++ b/x', '@@ -1,2 +1,2 @@', '-old', '+new', ' ctx']);
-  F := RenderDiffBlock(B, TuiThemeBuild(ttGrokNight));
-  CheckEqual(7, System.Length(F), 'diff head + 6 lines');
-  CheckEqual('▶ diff', F[0].Text, 'diff head');
-  CheckTrue(F[4].Hint = blhDiffDel, 'minus line');
-  CheckTrue(F[5].Hint = blhDiffAdd, 'plus line');
-  CheckTrue(F[3].Hint = blhDiffInfo, 'hunk info');
-  CheckTrue(F[6].Hint = blhNormal, 'context line');
+  F := RenderDiffBlock(B);
+  CheckEqual(6, System.Length(F), 'diff 6 lines');
+  CheckEqual('--- a/x', F[0].Text, 'first diff line');
+  CheckTrue(F[3].Hint = blhDiffDel, 'minus line');
+  CheckTrue(F[4].Hint = blhDiffAdd, 'plus line');
+  CheckTrue(F[2].Hint = blhDiffInfo, 'hunk info');
+  CheckTrue(F[5].Hint = blhNormal, 'context line');
   B := MakeBlock(sbToolCall, 'write', ['▶ write']);
-  F := RenderFileWriteBlock(B, TuiThemeBuild(ttGrokNight));
+  F := RenderFileWriteBlock(B);
   CheckTrue(Pos('✎ write', F[0].Text) > 0, 'file_write head');
   CheckTrue(F[0].Hint = blhHeader, 'file_write head header hint');
   B := MakeBlock(sbToolCall, 'read', ['▶ read']);
-  F := RenderFileReadBlock(B, TuiThemeBuild(ttGrokNight));
+  F := RenderFileReadBlock(B);
   CheckTrue(Pos('▸ read', F[0].Text) > 0, 'file_read head');
 end;
 
@@ -139,7 +134,7 @@ end;
 procedure TestEmpty;
 begin
   CheckEqual(0, System.Length(
-    RenderTextBlock(MakeBlock(sbAgent, '', []), TuiThemeBuild(ttGrokNight))),
+    RenderTextBlock(MakeBlock(sbAgent, '', []))),
     'empty block no lines');
 end;
 

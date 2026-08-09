@@ -182,6 +182,56 @@ begin
   M.Free;
 end;
 
+{ S14b 行特征：thinking 前缀 / file_* 头行 / 折叠表（file_* 头 1 行、thinking 2 行） }
+procedure TestFlowDecoration;
+var
+  M: TScrollbackModel;
+  V: array[0..19] of TScrollbackViewLine;
+  N: Integer;
+  Snap: TSessionSnapshot;
+  LMsg: TMessage;
+begin
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 3);
+  LMsg := Default(TMessage);
+  LMsg.Id := 'a1';
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkThinking;
+  LMsg.Parts[0].Text := 'deep'#10'reason'#10'third';
+  Snap.Messages[0] := LMsg;
+  LMsg := Default(TMessage);
+  LMsg.Id := 'w1';
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkToolUse;
+  LMsg.Parts[0].ToolUse.Name := 'write';
+  Snap.Messages[1] := LMsg;
+  LMsg := Default(TMessage);
+  LMsg.Id := 'r1';
+  LMsg.Role := mrTool;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkToolResult;
+  LMsg.Parts[0].ToolResult.Id := 'w1';
+  LMsg.Parts[0].ToolResult.Ok := True;
+  LMsg.Parts[0].ToolResult.Text := 'ok';
+  Snap.Messages[2] := LMsg;
+  M := TScrollbackModel.Create(Snap);
+  M.SetWrapWidth(60);
+  N := M.ViewportLinesFold(0, 20, Default(TScrollbackFoldOptions), V,
+    Default(TTextSelection));
+  { thinking 块折叠：前 2 行（··· deep / reason）+ 摘要 '… 1 more' }
+  CheckTrue(Pos('··· deep', V[0].Text) > 0, 'thinking head decorated');
+  CheckTrue(V[0].LogicalLine = 0, 'thinking head logical 0');
+  CheckEqual(1, V[1].LogicalLine, 'thinking second line kept');
+  CheckEqual(-1, V[2].LogicalLine, 'thinking summary synthetic');
+  CheckTrue(Pos('1 more', V[2].Text) > 0, 'thinking summary text');
+  { file_write 块：头 '✎ write'（折叠 1 行）+ 结果行 }
+  CheckEqual('✎ write', V[3].Text, 'file_write head decorated');
+  CheckTrue(V[4].LogicalLine >= 0, 'tool result logical');
+  M.Free;
+end;
+
 { 流式 AppendLines：TotalRows 增量正确；同消息合并追加 }
 procedure TestAppendLines;
 var
@@ -300,6 +350,7 @@ begin
   T.Test('fold tool result (M13 S12)', @TestFoldToolResult);
   T.Test('fold group (M13 S12)', @TestFoldGroup);
   T.Test('sticky header (M13 S12)', @TestSticky);
+  T.Test('flow decoration (M13 S14b)', @TestFlowDecoration);
 
   if not T.Run then
     Halt(1);

@@ -14,20 +14,9 @@ unit code888.tui.blockrender;
 interface
 
 uses
-  code888.tui.theme,
   code888.tui.scrollback;
 
 type
-  { 渲染行特征（行级样式选择；S5 渲染时按 Hint 覆盖块默认样式） }
-  TBlockLineHint = (
-    blhNormal,    { 默认（按块 Kind 样式） }
-    blhDim,       { 弱化（tool 头 / thinking 内容） }
-    blhHeader,    { 强调头（file_* 头行） }
-    blhDiffAdd,   { diff 新增行 }
-    blhDiffDel,   { diff 删除行 }
-    blhDiffInfo,  { diff @@ 信息行 }
-    blhNote);     { 注释说明（thinking 标记） }
-
   { 渲染器产出的逻辑行（未 wrap；wrap 由视口映射层完成） }
   TBlockRenderLine = record
     Text: string;
@@ -36,8 +25,7 @@ type
   TBlockRenderLineArray = array of TBlockRenderLine;
 
   { 块渲染器：块 → 逻辑行流（纯函数，无 IO、无状态） }
-  TBlockRenderProc = function(const AB: TScrollbackBlock;
-    const ATheme: TTuiTheme): TBlockRenderLineArray;
+  TBlockRenderProc = function(const AB: TScrollbackBlock): TBlockRenderLineArray;
 
   { 分发结果（SubKind 见 VIEWS.md §2.2 表） }
   TBlockDispatch = record
@@ -56,20 +44,13 @@ function DispatchBlock(const AB: TScrollbackBlock): TBlockDispatch;
 function SubKindOf(const AB: TScrollbackBlock): string;
 
 { 内置渲染器（注册即用；注册表未命中时由 DispatchBlock 兜底） }
-function RenderTextBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
-function RenderThinkingBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
-function RenderToolBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
-function RenderDiffBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
-function RenderFileWriteBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
-function RenderFileEditBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
-function RenderFileReadBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function RenderTextBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+function RenderThinkingBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+function RenderToolBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+function RenderDiffBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+function RenderFileWriteBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+function RenderFileEditBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+function RenderFileReadBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 
 implementation
 
@@ -96,23 +77,6 @@ begin
   L.Proc := ARenderer;
   SetLength(GRegistry, System.Length(GRegistry) + 1);
   GRegistry[High(GRegistry)] := L;
-end;
-
-{ diff 特征：任一逻辑行以 --- / +++ / @@ 开头（VIEWS.md §2.3） }
-function HasDiffMarkers(const AB: TScrollbackBlock): Boolean;
-var
-  I: Integer;
-  LLine: string;
-begin
-  for I := 0 to System.Length(AB.Lines) - 1 do
-  begin
-    LLine := AB.Lines[I].Chars;
-    if (System.Copy(LLine, 1, 3) = '---') or
-      (System.Copy(LLine, 1, 3) = '+++') or
-      (System.Copy(LLine, 1, 2) = '@@') then
-      Exit(True);
-  end;
-  Result := False;
 end;
 
 function SubKindOf(const AB: TScrollbackBlock): string;
@@ -157,14 +121,12 @@ begin
   end;
 end;
 
-function RenderTextBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function RenderTextBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 begin
   Result := LinesAsFlow(AB);
 end;
 
-function RenderThinkingBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function RenderThinkingBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 var
   I: Integer;
 begin
@@ -183,8 +145,7 @@ begin
       Result[0].Text := '··· ' + Result[0].Text;
 end;
 
-function RenderToolBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function RenderToolBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 var
   I: Integer;
 begin
@@ -194,28 +155,25 @@ begin
     Result[0].Hint := blhDim;
 end;
 
-function RenderDiffBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function RenderDiffBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 var
   I: Integer;
   LLine: string;
 begin
-  { 头行 '▶ diff'（Dim）+ 逐行特征染色 }
-  SetLength(Result, System.Length(AB.Lines) + 1);
-  Result[0].Text := '▶ diff';
-  Result[0].Hint := blhDim;
+  { 逐行特征染色（'▶ diff' 头行由渲染层合成行提供，S17 高亮切片） }
+  SetLength(Result, System.Length(AB.Lines));
   for I := 0 to System.Length(AB.Lines) - 1 do
   begin
     LLine := AB.Lines[I].Chars;
-    Result[I + 1].Text := LLine;
+    Result[I].Text := LLine;
     if System.Copy(LLine, 1, 2) = '@@' then
-      Result[I + 1].Hint := blhDiffInfo
+      Result[I].Hint := blhDiffInfo
     else if System.Copy(LLine, 1, 1) = '+' then
-      Result[I + 1].Hint := blhDiffAdd
+      Result[I].Hint := blhDiffAdd
     else if System.Copy(LLine, 1, 1) = '-' then
-      Result[I + 1].Hint := blhDiffDel
+      Result[I].Hint := blhDiffDel
     else
-      Result[I + 1].Hint := blhNormal;
+      Result[I].Hint := blhNormal;
   end;
 end;
 
@@ -240,20 +198,17 @@ begin
   end;
 end;
 
-function RenderFileWriteBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function RenderFileWriteBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 begin
   Result := RenderFileHeaderBlock(AB, 'write');
 end;
 
-function RenderFileEditBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function RenderFileEditBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 begin
   Result := RenderFileHeaderBlock(AB, 'edit');
 end;
 
-function RenderFileReadBlock(const AB: TScrollbackBlock;
-  const ATheme: TTuiTheme): TBlockRenderLineArray;
+function RenderFileReadBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 begin
   Result := RenderFileHeaderBlock(AB, 'read');
 end;

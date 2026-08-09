@@ -49,10 +49,25 @@ type
     ColFrom, ColTo: Integer;
   end;
 
-  { 视口内渲染行（渲染器逐行写 buffer 的最小单位） }
+  { 渲染行特征（行级样式选择；S5 渲染时按 Hint 覆盖块默认样式） }
+  TBlockLineHint = (
+    blhNormal,    { 默认（按块 Kind 样式） }
+    blhDim,       { 弱化（tool 头 / thinking 内容） }
+    blhHeader,    { 强调头（file_* 头行） }
+    blhDiffAdd,   { diff 新增行 }
+    blhDiffDel,   { diff 删除行 }
+    blhDiffInfo,  { diff @@ 信息行 }
+    blhNote);     { 注释说明（thinking 标记） }
+
+  { 视口内渲染行（渲染器逐行写 buffer 的最小单位）。
+    LogicalLine = 块内逻辑行索引（-1 = 折叠摘要/组级合并等合成行）；
+    SegIdx = 该逻辑行 wrap 段号（首段 0；渲染器按行特征加工首段）。 }
   TScrollbackViewLine = record
     BlockIndex: Integer;
     Text: AnsiString;
+    Hint: TBlockLineHint;
+    LogicalLine: Integer;
+    SegIdx: Integer;
     SelRuns: array of TScrollbackSelRun;  { 选中反色区间（渲染行内列 [ColFrom, ColTo)） }
   end;
 
@@ -122,6 +137,18 @@ type
   { 按消息投影块（供 ProjectSnapshot 内部 + 单条追加） }
   procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
     var ABlocks: array of TScrollbackBlock; var ACount: Integer);
+
+  { 块折叠上限（VIEWS.md §2.2 折叠列）：file_* → 头 1 行；thinking → 2 行；
+    sbToolResult → AFold.ToolResultRows；其余 0 = 不折叠。 }
+  function FoldLimitFor(const ABlock: TScrollbackBlock;
+    const AFold: TScrollbackFoldOptions): Integer;
+
+  { diff 内容特征：任一逻辑行以 --- / +++ / @@ 开头（VIEWS.md §2.3） }
+  function HasDiffMarkers(const ABlock: TScrollbackBlock): Boolean;
+
+  { 首段行特征加工（thinking ··· 前缀；file_* 头行） }
+  procedure DecorateFirstSegment(const ABlock: TScrollbackBlock;
+    var AView: TScrollbackViewLine);
 
 implementation
 
@@ -247,6 +274,63 @@ begin
       LSeg := 1;
     Inc(Result);
     Inc(LPos, LSeg);
+  end;
+end;
+
+{ 块折叠上限（VIEWS.md §2.2 折叠列）：file_* 恒 1（头行）；thinking 恒 2；
+  sbToolResult 按选项；其余 0 = 不折叠。 }
+function FoldLimitFor(const ABlock: TScrollbackBlock;
+  const AFold: TScrollbackFoldOptions): Integer;
+begin
+  case ABlock.Kind of
+    sbToolCall:
+      if (ABlock.Title = 'write') or (ABlock.Title = 'edit') or
+        (ABlock.Title = 'read') then
+        Exit(1);
+    sbAgent:
+      if ABlock.Title = 'thinking' then
+        Exit(2);
+    sbToolResult:
+      if HasDiffMarkers(ABlock) then
+        Exit(AFold.ToolResultRows)
+      else
+        Exit(AFold.ToolResultRows);
+  end;
+  Result := 0;
+end;
+
+{ diff 内容特征：任一逻辑行以 --- / +++ / @@ 开头（VIEWS.md §2.3） }
+function HasDiffMarkers(const ABlock: TScrollbackBlock): Boolean;
+var
+  I: Integer;
+  LLine: string;
+begin
+  for I := 0 to System.Length(ABlock.Lines) - 1 do
+  begin
+    LLine := ABlock.Lines[I].Chars;
+    if (System.Copy(LLine, 1, 3) = '---') or
+      (System.Copy(LLine, 1, 3) = '+++') or
+      (System.Copy(LLine, 1, 2) = '@@') then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+{ 首段行特征加工（VIEWS.md §2.2）：
+  thinking 块首行前置 '··· '（未带时）；file_* 块头行替换为 '✎ write'/'✎ edit'/'▸ read'。 }
+procedure DecorateFirstSegment(const ABlock: TScrollbackBlock;
+  var AView: TScrollbackViewLine);
+begin
+  case ABlock.Kind of
+    sbAgent:
+      if ABlock.Title = 'thinking' then
+        if System.Copy(AView.Text, 1, 3) <> '···' then
+          AView.Text := '··· ' + AView.Text;
+    sbToolCall:
+      if (ABlock.Title = 'write') or (ABlock.Title = 'edit') then
+        AView.Text := '✎ ' + ABlock.Title
+      else if ABlock.Title = 'read' then
+        AView.Text := '▸ read';
   end;
 end;
 
@@ -390,7 +474,13 @@ begin
             LBlk.Kind := sbAgent;
           end
           else if AMsg.Parts[I].Kind in [pkText, pkThinking] then
+          begin
+            { VIEWS.md §2.3：pkThinking part → 块 Title='thinking'
+              （保持 sbAgent kind；渲染/折叠按此特征） }
+            if AMsg.Parts[I].Kind = pkThinking then
+              LBlk.Title := 'thinking';
             SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines);
+          end;
         end;
       end;
     mrSystem:
@@ -544,6 +634,7 @@ var
   LGroupSkip: Integer;
   LRemainBlock: Int64;
   LFoldThis: Boolean;
+  LFoldLimit: Integer;
   LBlockLineAcc: Integer;
   LSegIdx: Integer;
 begin
@@ -593,14 +684,17 @@ begin
     else if (LGroupRun > 0) and (FBlocks[LBlock].Kind <> sbToolResult) then
       LGroupRun := 0;
 
-    { 单块行数折叠：sbToolResult 块总行数 > ToolResultRows → 前 N 行 + 摘要 }
+    { 单块行数折叠：折叠上限按块特征（VIEWS.md §2.2 折叠列）：
+      file_* → 头 1 行；thinking → 2 行；sbToolResult → 选项阈值 }
     LMaxRows := 0;
+    LFoldLimit := 0;
     LFoldThis := False;
-    if (AFold.ToolResultRows > 0) and (FBlocks[LBlock].Kind = sbToolResult) and
-      not AFold.IsExpanded(LBlock) and
-      (FBlocks[LBlock].RowCount > AFold.ToolResultRows) then
+    if (not AFold.IsExpanded(LBlock)) and
+      (FoldLimitFor(FBlocks[LBlock], AFold) > 0) and
+      (FBlocks[LBlock].RowCount > FoldLimitFor(FBlocks[LBlock], AFold)) then
     begin
-      LMaxRows := AFold.ToolResultRows;
+      LFoldLimit := FoldLimitFor(FBlocks[LBlock], AFold);
+      LMaxRows := LFoldLimit;
       LFoldThis := True;
     end;
     { 前缀和二分：RowOffsets[LRow] <= LWithin < RowOffsets[LRow+1] → 逻辑行 LRow。
@@ -627,6 +721,9 @@ begin
         begin
           ALines[Result].BlockIndex := LBlock;
           ALines[Result].Text := '';
+          ALines[Result].Hint := blhNormal;
+          ALines[Result].LogicalLine := LRow;
+          ALines[Result].SegIdx := 0;
           AddSelRunsToLine(FBlocks[LBlock].Lines[LRow].Chars, 0, 0, 0,
             LBlockLineAcc + LRow, ASelection, ALines[Result]);
         end;
@@ -649,6 +746,13 @@ begin
             ALines[Result].BlockIndex := LBlock;
             ALines[Result].Text := System.Copy(
               FBlocks[LBlock].Lines[LRow].Chars, LPos + 1, LSeg);
+            ALines[Result].Hint := blhNormal;
+            ALines[Result].LogicalLine := LRow;
+            ALines[Result].SegIdx := LSegIdx;
+            { 首段行特征加工（VIEWS.md §2.2；wrap 前语义——此处为 wrap 后首段）：
+              thinking 首行 ··· 前缀；file_* 头行 ✎/▸ }
+            if (LSegIdx = 0) and (LRow = 0) then
+              DecorateFirstSegment(FBlocks[LBlock], ALines[Result]);
             { 段列基准 = 段号 × FWrapWidth（除最后段外均满宽） }
             AddSelRunsToLine(FBlocks[LBlock].Lines[LRow].Chars,
               LSegIdx * FWrapWidth, LPos, LSeg, LBlockLineAcc + LRow,
@@ -670,8 +774,11 @@ begin
         begin
           ALines[Result].BlockIndex := LBlock;
           ALines[Result].Text := '… ' +
-            IntToStr(FBlocks[LBlock].RowCount - AFold.ToolResultRows) +
+            IntToStr(FBlocks[LBlock].RowCount - LFoldLimit) +
             ' more（Enter 展开）';
+          ALines[Result].Hint := blhDim;
+          ALines[Result].LogicalLine := -1;
+          ALines[Result].SegIdx := 0;
           Inc(Result);
           Dec(LRowsLeft);
         end;
