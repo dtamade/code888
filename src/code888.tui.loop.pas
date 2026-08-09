@@ -18,11 +18,14 @@ interface
 uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
+  nextpas.core.tui.terminal,
   nextpas.core.tui.event,
   nextpas.core.tui.app,
   code888.tui.theme,
+  code888.tui.input,
   code888.tui.session,
   code888.tui.app,
+  code888.session,
   code888.tui.runtimeport;
 
 type
@@ -79,6 +82,7 @@ begin
     efRunRequest: FBridge.RunRequest(E.Payload);
     efCancelRun: FBridge.CancelRun;
     efResumeSession: FBridge.ResumeSession(E.Payload);
+    efListSessions: FSession.SetRecentPicker(FBridge.ListRecent);
     efStatusRefresh: FBridge.RequestStatus;
     efQuit: begin FBridge.Quit; Quit; end;
     else Exit;

@@ -58,6 +58,8 @@ type
     procedure Quit;
     { UI 循环轮询：版本推新 → 换出最新快照（True）并标已读 }
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
+    { S24 会话 picker 数据：当前根下最近会话（只读磁盘；锁内短操作） }
+    function ListRecent: TSessionMetaArray;
     property IsBusy: Boolean read FBusy;
     property ErrorText: string read FError;
     property QuitRequested: Boolean read FQuit;
@@ -250,6 +252,12 @@ begin
   Snap := FMirror;
   FSeenVersion := FVersion;
   Result := True;
+end;
+
+function TRuntimeBridge.ListRecent: TSessionMetaArray;
+begin
+  { picker 数据 = 只读磁盘快照；不在飞 turn 上跑也不侵入 turn 状态 }
+  Result := ListSessionsRecent(FHome, EncodeWorkspaceKey(FRoot), 32, False);
 end;
 
 end.

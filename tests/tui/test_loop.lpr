@@ -145,6 +145,33 @@ begin
   end;
 end;
 
+{ 7) 会话 picker 列表：当前根下最近会话（含 S23 落盘的会话） }
+procedure TestListRecent;
+var
+  Br: TRuntimeBridge;
+  Metas: TSessionMetaArray;
+  Snap: TSessionSnapshot;
+  SessId: string;
+  I: Integer;
+  Found: Boolean;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br.RunRequest('picker target');
+    WaitIdle(Br, Snap);
+    SessId := Snap.Id;
+    Metas := Br.ListRecent;
+    CheckTrue(System.Length(Metas) >= 1, 'recent list non-empty');
+    Found := False;
+    for I := 0 to System.Length(Metas) - 1 do
+      if Metas[I].Id = SessId then
+        Found := True;
+    CheckTrue(Found, 'current session listed');
+  finally
+    Br.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -157,6 +184,7 @@ begin
   T.Test('cancel', @TestCancel);
   T.Test('quit', @TestQuit);
   T.Test('resume', @TestResume);
+  T.Test('picker list', @TestListRecent);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

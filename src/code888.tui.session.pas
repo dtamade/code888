@@ -69,6 +69,7 @@ type
     FScrollCtrl: TuiScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
     FTree: TResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
+    FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
@@ -154,6 +155,9 @@ type
     function ModalRootNode: Integer;
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
     procedure RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
+    { S24 会话 picker：注入列表并打开（loop 经 efListSessions → 桥.ListRecent） }
+    procedure SetRecentPicker(const AMetas: TSessionMetaArray);
+    procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TTuiLayout);
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
@@ -568,6 +572,59 @@ begin
   FState.Side := AExt;
 end;
 
+procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+const
+  kMaxRows = 12;
+var
+  LBoxW, LBoxH, LX, LY: Integer;
+  LRow, LI, LN: Integer;
+  LText: string;
+begin
+  if not FState.RecentOpen then
+    Exit;
+  LN := System.Length(FRecentMetas);
+  LBoxW := ALayout.Scrollback.Width;
+  if LBoxW > 64 then
+    LBoxW := 64;
+  LBoxH := 3 + LN;              { 标题 + 列表 + 提示 }
+  if LBoxH > kMaxRows then
+    LBoxH := kMaxRows;
+  LX := ALayout.Scrollback.X +
+    (ALayout.Scrollback.Width - LBoxW) div 2;
+  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
+  if LY < ALayout.Scrollback.Y then
+    LY := ALayout.Scrollback.Y;
+  LRow := LY;
+  ABuf.SetString(LX + 1, LRow, ' sessions (Enter restore, Esc close, q quit) ',
+    ThemeStyleFocus(FTheme));
+  Inc(LRow);
+  for LI := 0 to System.Length(FRecentMetas) - 1 do
+  begin
+    if LRow >= ALayout.Scrollback.Bottom then
+      Break;
+    LText := FRecentMetas[LI].Id;
+    if FRecentMetas[LI].Title <> '' then
+      LText := LText + '  ' + FRecentMetas[LI].Title;
+    LText := LText + '  msgs=' + IntToStr(FRecentMetas[LI].MessageCount) +
+      '  upd=' + FRecentMetas[LI].UpdatedAt;
+    if System.Length(LText) > LBoxW - 4 then
+      LText := System.Copy(LText, 1, LBoxW - 4);
+    if LI = FState.RecentSel then
+      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(FTheme))
+    else
+      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleSoft(FTheme));
+    Inc(LRow);
+  end;
+end;
+
+procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray);
+begin
+  FRecentMetas := AMetas;
+  FState.RecentSel := 0;
+  FState.RecentOpen := System.Length(AMetas) > 0;
+end;
+
 { 子树根定位（Nodes 下标；ModalRoot 匹配；-1 = 无） }
 function TuiSession.ModalRootNode: Integer;
 var
@@ -719,6 +776,25 @@ begin
       Exit(0);
     end;
     Exit(0);
+  end;
+  { S24 会话 picker：↑↓ 选会话 / Enter 恢复选中 / Esc 关闭（其余键忽略） }
+  if FState.RecentOpen then
+  begin
+    case AEv.Code of
+      kcUp: Result := ApplyAction(taRecentSelPrev,
+        System.Length(FRecentMetas), '', AEffects);
+      kcDown: Result := ApplyAction(taRecentSelNext,
+        System.Length(FRecentMetas), '', AEffects);
+      kcEnter:
+        if (FState.RecentSel >= 0) and
+          (FState.RecentSel < System.Length(FRecentMetas)) then
+          Result := ApplyAction(taRecentAction, 0,
+            FRecentMetas[FState.RecentSel].Id, AEffects);
+      kcEsc: Result := ApplyAction(taRecentClose, 0, '', AEffects);
+    else
+      Exit(0);
+    end;
+    Exit;
   end;
   { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
     选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
@@ -1828,6 +1904,8 @@ begin
   RenderComposer(ABuf, L);
   if FState.ModalRoot <> '' then
     RenderModal(ABuf, L)
+  else if FState.RecentOpen then
+    RenderRecentPicker(ABuf, L)
   else
     RenderSlashMenu(ABuf, L);
   RenderSubview(ABuf, L);

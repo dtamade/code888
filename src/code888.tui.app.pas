@@ -103,6 +103,8 @@ type
     FoldTree: array of string;    { 树级折叠根 Id 集（S22；摘要行点击展开） }
     ModalRoot: string;            { 对话模态打开的根 Id；空 = 无模态 }
     ModalSel: Integer;            { 模态动作选中索引（0..动作数-1） }
+    RecentOpen: Boolean;          { S24 会话 picker 打开（/resume 无参触发） }
+    RecentSel: Integer;           { picker 选中索引（0..列表数-1） }
   end;
 
   { 动作：同步状态转换 + 出队 Effects }
@@ -133,7 +135,11 @@ type
     taModalClose,       { 关闭对话模态 }
     taModalSelNext,     { 模态动作选择：下一条（AArg = 动作数） }
     taModalSelPrev,     { 模态动作选择：上一条（AArg = 动作数） }
-    taModalAction       { 执行模态选中动作（AArg = 动作索引；拷贝/导出 IO 在 session 层） }
+    taModalAction       { 执行模态选中动作（AArg = 动作索引；拷贝/导出 IO 在 session 层） },
+    taRecentSelNext,    { 会话 picker：下一条（AArg = 列表数） }
+    taRecentSelPrev,    { 会话 picker：上一条（AArg = 列表数） }
+    taRecentClose,      { 会话 picker：关闭 }
+    taRecentAction      { 会话 picker：恢复选中会话（AArg = 选中索引） }
   );
 
   { Effect：IO 边界（唯一可调 runtime 的出口） }
@@ -416,7 +422,12 @@ begin
         case TuiCommandParse(AArgStr) of
           tcQuit: Push(efQuit, '');
           tcStatus: Push(efStatusRefresh, '');
-          tcResume: Push(efResumeSession, System.Copy(AArgStr, 9, MaxInt));
+          tcResume:
+            { S24：`/resume`（无参）→ 会话 picker；带参直接恢复 }
+            if System.Copy(AArgStr, 9, MaxInt) = '' then
+              Push(efListSessions, '') 
+            else
+              Push(efResumeSession, System.Copy(AArgStr, 9, MaxInt));
           tcCancel: Push(efCancelRun, '');
           tcContinue: Push(efRunRequest, '');
           tcPanels: AState.PanelsVisible := not AState.PanelsVisible;
@@ -454,6 +465,23 @@ begin
       end;
     taModalClose:
       AState.ModalRoot := '';
+    taRecentSelNext:
+      if AArg > 0 then
+        AState.RecentSel := (AState.RecentSel + 1) mod AArg;
+    taRecentSelPrev:
+      if AArg > 0 then
+        AState.RecentSel := (AState.RecentSel + AArg - 1) mod AArg;
+    taRecentClose:
+      AState.RecentOpen := False;
+    taRecentAction:
+      begin
+        { 恢复选中会话：效果出队（efResumeSession + id），随后关闭 picker }
+        if AArgStr <> '' then
+        begin
+          AState.RecentOpen := False;
+          Push(efResumeSession, AArgStr);
+        end;
+      end;
     taModalSelNext:
       if AArg > 0 then
         AState.ModalSel := (AState.ModalSel + 1) mod AArg;

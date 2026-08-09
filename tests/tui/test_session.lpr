@@ -359,6 +359,62 @@ begin
   B.Free;
 end;
 
+{ 任一可见行含子串（渲染断言辅助；位置敏感断言易被布局版本击碎） }
+function AnyRowHas(ABuf: TBuffer; const ASub: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to ABuf.Height - 1 do
+    if Pos(ASub, RowText(ABuf, I)) > 0 then
+      Exit(True);
+end;
+
+{ S24 会话 picker：注入列表 → ↑↓/Enter/Esc 交互 + 渲染 }
+procedure TestRecentPicker;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+  Metas: TSessionMetaArray;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('picker'));
+  System.SetLength(Metas, 2);
+  Metas[0].Id := 's-one';
+  Metas[0].Title := '';
+  Metas[0].MessageCount := 4;
+  Metas[1].Id := 's-two';
+  Metas[1].Title := '';
+  Metas[1].MessageCount := 9;
+  Sess.SetRecentPicker(Metas);
+  CheckTrue(Sess.State.RecentOpen, 'picker opens after injection');
+  { ↓ 切到第二条，Enter 产生 efResumeSession(s-two) 并关闭 }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckTrue(N >= 0, 'down handled');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(N = 1, 'enter emits one effect');
+  CheckEqual(Ord(efResumeSession), Ord(Fx[0].Kind), 'resume effect kind');
+  CheckEqual('s-two', Fx[0].Payload, 'picked second session id');
+  CheckFalse(Sess.State.RecentOpen, 'picker closed after pick');
+{ 重启 picker：Esc 关闭不恢复 }
+  Sess.SetRecentPicker(Metas);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(N >= 0, 'esc handled');
+  CheckFalse(Sess.State.RecentOpen, 'picker closed after esc');
+  { 渲染：picker 盒子可见（ASCII 标题，规避 CJK 空格断言） }
+  Sess.SetRecentPicker(Metas);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(AnyRowHas(B, 'sessions'), 'picker title row');
+  CheckTrue(AnyRowHas(B, 's-one'), 'picker first row');
+  Sess.Free;
+  B.Free;
+end;
+
 { S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
 procedure TestStatusAnimation;
 var
@@ -983,6 +1039,7 @@ begin
   T.Test('scroll wheel (S21)', @TestScrollWheel);
   T.Test('scroll track click/drag (S21)', @TestScrollTrack);
   T.Test('scrollbar auto hide (S21)', @TestScrollbarAutoHide);
+  T.Test('recent picker (S24)', @TestRecentPicker);
 
   if not T.Run then
     Halt(1);
