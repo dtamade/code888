@@ -139,7 +139,10 @@ begin
   FRenderer := TScrollbackRenderer.Create;
   FState := TuiStateInit;
   FEditor := TInputEditor.NewWithMaxLines(6)
-    .WithPlaceholder('输入消息，Enter 发送 · Shift+Enter 换行') as IInputEditor;
+    .WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface))
+    .WithPlaceholder('输入消息，Enter 发送 · Shift+Enter 换行')
+    .WithPlaceholderStyle(StyleFgBg(FTheme.Dim, FTheme.Surface))
+    as IInputEditor;
   FClipboard := cmNone;
   FAnimEnabled := True;
 end;
@@ -642,8 +645,9 @@ begin
   begin
     LX0 := ALayout.Workbench.X + 2;
     LXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2;
-    ABuf.ClearRect(TRect.Make(LX0, ALayout.Workbench.Bottom - 2,
-      LXMax - LX0, 1));
+    { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底） }
+    ABuf.FillRect(TRect.Make(LX0, ALayout.Workbench.Bottom - 2,
+      LXMax - LX0, 1), ' ', StyleFgBg(FTheme.Soft, FTheme.Surface));
     LText := TuiStatusLine(FState.Status) + '  ' +
       'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
   end
@@ -745,9 +749,11 @@ begin
     { 输入区 = 容器内（左侧 '❯' 提示 + editor 内容）；多行由 editor 绘制 }
     LEditorArea := TRect.Make(ALayout.Composer.X + 3, ALayout.Composer.Y,
       ALayout.Composer.Width - 3, ALayout.Composer.Height);
-    ABuf.ClearRect(ALayout.Composer);
+    { 输入区 = 容器内最亮层（fg0；WORKBENCH §3.1 Surface 底） }
+    ABuf.FillRect(ALayout.Composer, ' ',
+      StyleFgBg(FTheme.Text, FTheme.Surface));
     ABuf.SetString(ALayout.Composer.X + 1, ALayout.Composer.Y, '❯',
-      ThemeStyleText(FTheme));
+      StyleFgBg(FTheme.Soft, FTheme.Surface));
     FEditor.Render(LEditorArea, ABuf);
     { 光标（editor 不画）：反转 cell；越界则省略 }
     LCur := FEditor.CursorScreenPos(LEditorArea);

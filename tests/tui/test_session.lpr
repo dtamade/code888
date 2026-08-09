@@ -196,6 +196,14 @@ begin
   CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'composer row 27');
   CheckTrue(Pos('╭', RowAsString(B, 26)) > 0, 'workbench top border');
   CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'workbench bottom border');
+  { 配色层级（WORKBENCH §3.1）：输入区/状态行 Surface 底（vs 消息区 bg0） }
+  { 断言避开全角字 Skip 尾格（core 标记位，bg 无意义），取 ASCII 区 }
+  CheckTrue(ColorEquals(B.CellAt(60, 27)^.Bg, Th.Surface),
+    'input row surface bg');
+  CheckTrue(ColorEquals(B.CellAt(60, 28)^.Bg, Th.Surface),
+    'status row surface bg');
+  CheckTrue(not ColorEquals(B.CellAt(10, 0)^.Bg, Th.Surface),
+    'scrollback stays on bg');
   Sess.Free;
   B.Free;
 end;
