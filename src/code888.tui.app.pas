@@ -100,6 +100,9 @@ type
     Side: TTuiSideExt;     { 右栏数据源（wide + PanelsVisible 才显示） }
     PanelsVisible: Boolean;{ 右栏开关（auto：wide 判定由布局承担） }
     FoldExpanded: array of Int64;  { 展开的折叠块索引（S12；滚动焦点 Enter 切换） }
+    FoldTree: array of string;    { 树级折叠根 Id 集（S22；摘要行点击展开） }
+    ModalRoot: string;            { 对话模态打开的根 Id；空 = 无模态 }
+    ModalSel: Integer;            { 模态动作选中索引（0..动作数-1） }
   end;
 
   { 动作：同步状态转换 + 出队 Effects }
@@ -124,7 +127,13 @@ type
     taSlashPrev,        { slash 菜单：上一条（AArg = 匹配总数） }
     taSlashTab,         { slash 菜单：Tab 补全选中命令名（AArgStr = 选中名） }
     taSlashCommand,     { 执行 slash 命令（已选定） }
-    taSubviewNext       { S20 切换条：下一个子视图（Tab 循环） }
+    taSubviewNext,      { S20 切换条：下一个子视图（Tab 循环） }
+    taToggleTreeFold,   { 树级折叠切换（AArgStr = 根 Id；S22） }
+    taModalOpen,        { 打开对话模态（AArgStr = 根 Id；S22） }
+    taModalClose,       { 关闭对话模态 }
+    taModalSelNext,     { 模态动作选择：下一条（AArg = 动作数） }
+    taModalSelPrev,     { 模态动作选择：上一条（AArg = 动作数） }
+    taModalAction       { 执行模态选中动作（AArg = 动作索引；拷贝/导出 IO 在 session 层） }
   );
 
   { Effect：IO 边界（唯一可调 runtime 的出口） }
@@ -136,6 +145,15 @@ type
     Payload: string;
   end;
 
+const
+  { 对话模态动作索引（TREE.md §3.2 动作栏） }
+  kModalActCopy = 0;
+  kModalActExport = 1;
+  kModalActFold = 2;
+  kModalActClose = 3;
+  kModalActCount = 4;
+
+type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels);
@@ -410,6 +428,67 @@ begin
         AState.Composer.Input := TInputState.Empty;
         AState.Composer.SlashMode := False;
         AState.Mode := tmNormal;
+      end;
+    taToggleTreeFold:
+      if AArgStr <> '' then
+      begin
+        LFound := False;
+        for LI := 0 to System.Length(AState.FoldTree) - 1 do
+          if AState.FoldTree[LI] = AArgStr then
+          begin
+            System.Delete(AState.FoldTree, LI, 1);
+            LFound := True;
+            Break;
+          end;
+        if not LFound then
+        begin
+          System.SetLength(AState.FoldTree, System.Length(AState.FoldTree) + 1);
+          AState.FoldTree[System.Length(AState.FoldTree) - 1] := AArgStr;
+        end;
+      end;
+    taModalOpen:
+      if AArgStr <> '' then
+      begin
+        AState.ModalRoot := AArgStr;
+        AState.ModalSel := 0;
+      end;
+    taModalClose:
+      AState.ModalRoot := '';
+    taModalSelNext:
+      if AArg > 0 then
+        AState.ModalSel := (AState.ModalSel + 1) mod AArg;
+    taModalSelPrev:
+      if AArg > 0 then
+        AState.ModalSel := (AState.ModalSel + AArg - 1) mod AArg;
+    taModalAction:
+      begin
+        { 0 拷贝 / 1 导出：IO 载荷在 session 层完成（这里只切纯状态） }
+        if AArg = kModalActCopy then
+          Exit(0)
+        else if AArg = kModalActExport then
+          Exit(0)
+        else if AArg = kModalActFold then
+        begin
+          { 折叠开关：按根 Id 切换（与 taToggleTreeFold 同语义） }
+          if AState.ModalRoot <> '' then
+          begin
+            LFound := False;
+            for LI := 0 to System.Length(AState.FoldTree) - 1 do
+              if AState.FoldTree[LI] = AState.ModalRoot then
+              begin
+                System.Delete(AState.FoldTree, LI, 1);
+                LFound := True;
+                Break;
+              end;
+            if not LFound then
+            begin
+              System.SetLength(AState.FoldTree, System.Length(AState.FoldTree) + 1);
+              AState.FoldTree[System.Length(AState.FoldTree) - 1] := AState.ModalRoot;
+            end;
+          end;
+        end
+        else if AArg = kModalActClose then
+          AState.ModalRoot := '';
       end;
   end;
 end;

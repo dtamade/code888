@@ -108,6 +108,13 @@ end;
 | 会话分叉 | 根下多分支（branch）——树天然支持，UI 未来 | 协议扩展 |
 
 - 当前切片（S22）只做：树构建 + 树级折叠 + 模态（拷贝/导出/折叠/关闭）。
+- S22 已落地（2026-08-09）：`code888.tui.tree`（TuiBuildTree + RootOf 二分 +
+  Summary/SubtreeOf，纯函数）；块范围由 `TScrollbackModel.MessageBlockCount`
+  （空块不产块规则与 ProjectMessage 一致）；树级折叠 = FoldTree（根 Id 集）
+  → 渲染层 TreeSpans 截断（不动 TotalRows）；对话模态（dialog <root> 摘要 +
+  copy/export/fold/close，↑↓/Enter/Esc）；点击根块开模态、点击摘要行展开。
+  门测：test_tree 7/7（归属/多根/隐式根/失败标记/块区间/RootOf/折叠视口映射）；
+  test_tui_session 集成 5 项（折叠渲染/模态开/模态键/折叠动作/载荷）。
 
 ## 4. 与现有模型关系
 

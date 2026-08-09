@@ -786,8 +786,180 @@ begin
   B.Free;
 end;
 
+{ ---------- S22 响应树集成 ---------- }
+
+{ 树快照：u1(user) a1(commentary) a2(tooluse bash) t1(tool ok) a3(final) }
+function MakeSnapTree: TSessionSnapshot;
+var
+  A: array of TMessage;
+  C: TToolCall;
+  R: TToolResult;
+begin
+  SetLength(A, 5);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1);
+  A[0].Parts[0] := MakeTextPart('请修复 bug');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant;
+  SetLength(A[1].Parts, 1);
+  A[1].Parts[0] := MakeThinkingPart('我来看');
+  A[2].Id := 'a2'; A[2].Role := mrAssistant;
+  C := Default(TToolCall); C.Id := 'call-1'; C.Name := 'bash';
+  SetLength(A[2].Parts, 1);
+  A[2].Parts[0] := MakeToolUsePart(C);
+  A[3].Id := 't1'; A[3].Role := mrTool;
+  R := Default(TToolResult); R.Id := 'call-1'; R.Ok := True;
+  R.BodyKind := trbText; R.Text := 'ok';
+  SetLength(A[3].Parts, 1);
+  A[3].Parts[0] := MakeToolResultPart(R);
+  A[4].Id := 'a3'; A[4].Role := mrAssistant;
+  A[4].Phase := mpFinalAnswer;
+  SetLength(A[4].Parts, 1);
+  A[4].Parts[0] := MakeTextPart('已修复');
+  Result := Default(TSessionSnapshot);
+  Result.Messages := A;
+end;
+
+function MakeTreeSession: TuiSession;
+begin
+  Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Result.SetSnapshot(MakeSnapTree);
+end;
+
+{ 树级折叠：FoldRoot → Render 摘要行；点击摘要行展开 }
+procedure TestTreeFoldRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.RootIdAtRow0 = 'u1', 'root id at row0');
+  CheckTrue(Sess.FoldRoot('u1'), 'fold root -> folded');
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowText(B, 0)) > 0, 'fold summary line');
+  CheckTrue(Pos('请修复', RowText(B, 0)) > 0, 'summary has user text');
+  { 点击摘要行（视口 y=0）→ 展开 }
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowText(B, 0)) = 0, 'click summary expands');
+  Sess.Free;
+  B.Free;
+end;
+
+{ 点击用户根块 → 对话模态打开（State.ModalRoot + 渲染） }
+procedure TestTreeModalOpen;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
+  CheckEqual('u1', Sess.State.ModalRoot, 'modal opens on user block click');
+  Sess.Render(B);
+  CheckTrue(Pos('dialog', AllAsString(B)) > 0, 'modal title');
+  CheckTrue(Pos('u1', AllAsString(B)) > 0, 'modal title root');
+  CheckTrue(Pos('reply', AllAsString(B)) > 0, 'modal final node');
+  CheckTrue(Pos('bash', AllAsString(B)) > 0, 'modal tool node');
+  Sess.Free;
+  B.Free;
+end;
+
+{ 模态键盘：↑↓ 选动作 / Enter 执行（默认拷贝）/ Esc 关闭 }
+procedure TestTreeModalKeys;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  K: TKeyEvent;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
+  K := Default(TKeyEvent); K.Code := kcDown;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual(1, Sess.ModalSel, 'down selects next action');
+  K.Code := kcUp;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual(0, Sess.ModalSel, 'up selects prev action');
+  K.Code := kcEnter;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual('u1', Sess.State.ModalRoot, 'copy keeps modal');
+  K.Code := kcEsc;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual('', Sess.State.ModalRoot, 'esc closes modal');
+  Sess.Free;
+  B.Free;
+end;
+
+{ 模态 [折叠] 动作：选中折叠 → Enter → FoldTree + 摘要渲染 }
+procedure TestTreeModalFold;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  K: TKeyEvent;
+  LI: Integer;
+  LFound: Boolean;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
+  K := Default(TKeyEvent); K.Code := kcDown;
+  Sess.ApplyEvent(K, Fx);   { 1 导出 }
+  Sess.ApplyEvent(K, Fx);   { 2 折叠 }
+  CheckEqual(2, Sess.ModalSel, 'fold selected');
+  K.Code := kcEnter;
+  Sess.ApplyEvent(K, Fx);
+  LFound := False;
+  for LI := 0 to System.Length(Sess.State.FoldTree) - 1 do
+    if Sess.State.FoldTree[LI] = 'u1' then
+      LFound := True;
+  CheckTrue(LFound, 'modal fold toggles FoldTree');
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowText(B, 0)) > 0, 'folded after modal action');
+  { [折叠] 再按 → 展开 }
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowText(B, 0)) = 0, 'modal fold untoggle');
+  Sess.Free;
+  B.Free;
+end;
+
+{ 载荷：拷贝 = 子树逻辑行；导出 = Markdown 围栏 }
+procedure TestTreeModalPayload;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
+  CheckTrue(Pos('请修复', Sess.ModalCopyPayload) > 0, 'copy has user text');
+  CheckTrue(Pos('已修复', Sess.ModalCopyPayload) > 0, 'copy has final text');
+  CheckTrue(Pos('# 对话', Sess.ModalExportPayload) > 0, 'export md header');
+  CheckTrue(Pos('```', Sess.ModalExportPayload) > 0, 'export md fence');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
+  T.Test('tree fold render (S22)', @TestTreeFoldRender);
+  T.Test('tree modal open (S22)', @TestTreeModalOpen);
+  T.Test('tree modal keys (S22)', @TestTreeModalKeys);
+  T.Test('tree modal fold action (S22)', @TestTreeModalFold);
+  T.Test('tree modal payload (S22)', @TestTreeModalPayload);
   T.Test('session render three band', @TestSessionRender);
   T.Test('side panels (M13 S11)', @TestSidePanels);
   T.Test('fold render (M13 S12)', @TestFoldRender);

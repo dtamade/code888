@@ -40,7 +40,8 @@ uses
   code888.tui.app,
   code888.tui.input,
   code888.tui.layout,
-  code888.tui.scroll;
+  code888.tui.scroll,
+  code888.tui.tree;
 
 const
   kScrollWheelLines = 3;              { S21 滚轮一次滚动行数（SCROLL §3） }
@@ -66,6 +67,8 @@ type
     FLastClickMs: Int64;
     FLastDownPos: TPosition;
     FScrollCtrl: TuiScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
+    FTree: TResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
+    FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
@@ -124,6 +127,16 @@ type
     property State: TTuiState read FState;
     { 视口首行块折叠开关（滚动焦点 Enter 展开交互，S12） }
     function ToggleFoldAtRow0: Boolean;
+    { S22 树级折叠/模态辅助（测试用） }
+    function RootIdAtRow0: string;
+    function FoldRoot(AId: string): Boolean;
+    function ModalOpenRoot(AId: string): Boolean;   { 开模态；根存在才成功 }
+    function ModalCopyPayload: string;
+    function ModalExportPayload: string;
+    procedure ModalCopy;                       { S22 拷贝载荷 → TClipboard }
+    procedure ModalExport;                     { S22 导出 Markdown → TClipboard }
+    function ModalNodes: Integer;
+    function ModalSel: Integer;
 
     { 外部注入只读元信息（右栏数据源；dispatch 无关的展示数据） }
     procedure UpdateStatus(const AInfo: TTuiStatusInfo);
@@ -137,6 +150,10 @@ type
     function ScrollbarTrack: TRect;   { S21 主区滚动条槽位（可滚时） }
     function ScrollTrackAt(AX, AY: Integer): Boolean;
     procedure ApplyScrollDrag(AX, AY: Integer);
+    function SubtreeLastBlock(ARoot: Integer): Integer;
+    function ModalRootNode: Integer;
+    procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
+    procedure RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
@@ -182,6 +199,7 @@ end;
 procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
 begin
   FModel.ProjectSnapshot(ASnap);
+  FTree := TuiBuildTree(ASnap);
   FState.View.Mode := smFollow;
   FState.View.Offset := 0;
 end;
@@ -263,6 +281,7 @@ begin
   else
     FClickCount := 1;
   FLastDownPos := LP;
+  FLastDownViewY := AY;
   case FClickCount of
     2:
       begin
@@ -308,11 +327,15 @@ var
 begin
   FSelActive := False;
   FLastClickMs := ANowMs;
-  { 单击未拖动（Anchor=Head）→ 清空选区（终端惯例：单击仅定位） }
+  { 单击未拖动（Anchor=Head）→ 清空选区（终端惯例：单击仅定位）；
+    S22 对话入口：单击用户根块 → 折叠摘要行展开 / 其余打开模态 }
   if (FClickCount = 1) and (FSelection.Active) and
     (FSelection.Anchor.X = FSelection.Head.X) and
     (FSelection.Anchor.Y = FSelection.Head.Y) then
+  begin
     SelClear(FSelection);
+    ModalActionAtRow(FLastDownPos.X, FLastDownViewY);
+  end;
   if FSelection.Active and (FClipboard <> cmNone) then
   begin
     LCB := Default(TClipboard);
@@ -430,6 +453,110 @@ begin
     ApplyAction(taToggleFold, LIdx, '', Fx);
 end;
 
+function TuiSession.SubtreeLastBlock(ARoot: Integer): Integer;
+var
+  LEnd: Integer;
+begin
+  Result := -1;
+  if (ARoot < 0) or (ARoot >= System.Length(FTree.Nodes)) then
+    Exit;
+  LEnd := ARoot + 1;
+  while (LEnd < System.Length(FTree.Nodes)) and
+    (FTree.Nodes[LEnd].Kind <> rkRoot) do
+    Inc(LEnd);
+  Result := FTree.Nodes[LEnd - 1].BlockLast;
+end;
+
+function TuiSession.RootIdAtRow0: string;
+var
+  LIdx, LRoot: Integer;
+begin
+  Result := '';
+  LIdx := BlockIndexAtRow0;
+  if LIdx < 0 then
+    Exit;
+  LRoot := FTree.RootOf(LIdx);
+  if (LRoot >= 0) and (LRoot < System.Length(FTree.Nodes)) then
+    Result := FTree.Nodes[LRoot].Id;
+end;
+
+function TuiSession.FoldRoot(AId: string): Boolean;
+var
+  LI: Integer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  { 返回切换后的折叠态：先查当前 → 动作 → 反相 }
+  Result := False;
+  for LI := 0 to System.Length(FState.FoldTree) - 1 do
+    if FState.FoldTree[LI] = AId then
+      Result := True;
+  ApplyAction(taToggleTreeFold, 0, AId, Fx);
+  Result := not Result;
+end;
+
+function TuiSession.ModalOpenRoot(AId: string): Boolean;
+var
+  LI: Integer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Result := False;
+  for LI := 0 to System.Length(FTree.Nodes) - 1 do
+    if (FTree.Nodes[LI].Kind = rkRoot) and
+      (FTree.Nodes[LI].Id = AId) then
+    begin
+      ApplyAction(taModalOpen, 0, AId, Fx);
+      Exit(True);
+    end;
+end;
+
+function TuiSession.ModalSel: Integer;
+begin
+  Result := FState.ModalSel;
+end;
+
+{ 模态子树节点数（测试/渲染用） }
+function TuiSession.ModalNodes: Integer;
+var
+  LRoot: Integer;
+  LEmpty: array of Integer;
+begin
+  Result := 0;
+  LRoot := ModalRootNode;
+  if LRoot < 0 then
+    Exit;
+  LEmpty := nil;
+  Result := FTree.SubtreeOf(LRoot, LEmpty);
+end;
+
+{ 单击定位（AX/AY = 视口坐标）：根块 → 折叠摘要行展开 / 其余打开模态 }
+procedure TuiSession.ModalActionAtRow(AX, AY: Integer);
+var
+  LRow, LCol: Integer;
+  LBlock, LRoot: Integer;
+  LI: Integer;
+  Fx: array[0..3] of TTuiEffect;
+  LIsFolded: Boolean;
+begin
+  if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, LCol) then
+    Exit;
+  if LRow < 0 then
+    Exit;
+  LBlock := FModel.BlockIndexForLogicalRow(LRow);
+  if (LBlock < 0) or (FModel.BlockAt(LBlock).Kind <> sbUser) then
+    Exit;
+  LRoot := FTree.RootOf(LBlock);
+  if (LRoot < 0) or (LRoot >= System.Length(FTree.Nodes)) then
+    Exit;
+  LIsFolded := False;
+  for LI := 0 to System.Length(FState.FoldTree) - 1 do
+    if FState.FoldTree[LI] = FTree.Nodes[LRoot].Id then
+      LIsFolded := True;
+  if LIsFolded then
+    FoldRoot(FTree.Nodes[LRoot].Id)
+  else
+    ModalOpenRoot(FTree.Nodes[LRoot].Id);
+end;
+
 procedure TuiSession.UpdateStatus(const AInfo: TTuiStatusInfo);
 begin
   FState.Status := AInfo;
@@ -441,12 +568,158 @@ begin
   FState.Side := AExt;
 end;
 
+{ 子树根定位（Nodes 下标；ModalRoot 匹配；-1 = 无） }
+function TuiSession.ModalRootNode: Integer;
+var
+  LI: Integer;
+begin
+  Result := -1;
+  for LI := 0 to System.Length(FTree.Nodes) - 1 do
+    if (FTree.Nodes[LI].Kind = rkRoot) and
+      (FTree.Nodes[LI].Id = FState.ModalRoot) then
+      Exit(LI);
+end;
+
+{ 块 → 拼接其所有逻辑行（行间 #10） }
+procedure LAppendBlockLines(var AText: AnsiString; const ABlock: TScrollbackBlock);
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.Length(ABlock.Lines) - 1 do
+  begin
+    if AText <> '' then
+      AText := AText + #10;
+    AText := AText + ABlock.Lines[LI].Chars;
+  end;
+end;
+
+function TuiSession.ModalCopyPayload: AnsiString;
+var
+  LRoot, LSub: Integer;
+  LNodes: array of Integer;
+  LI, LK: Integer;
+begin
+  Result := '';
+  LRoot := ModalRootNode;
+  if LRoot < 0 then
+    Exit;
+  SetLength(LNodes, FTree.NodeCount);
+  LSub := FTree.SubtreeOf(LRoot, LNodes);
+  for LI := 0 to LSub - 1 do
+    for LK := FTree.Nodes[LNodes[LI]].BlockFirst to
+      FTree.Nodes[LNodes[LI]].BlockLast do
+      LAppendBlockLines(Result, FModel.BlockAt(LK));
+end;
+
+function TuiSession.ModalExportPayload: AnsiString;
+var
+  LNodes: array of Integer;
+  LSub, LI, LK: Integer;
+  LBlock: TScrollbackBlock;
+  LOpen: Boolean;
+  LRoot: Integer;
+begin
+  Result := '';
+  LRoot := ModalRootNode;
+  if LRoot < 0 then
+    Exit;
+  SetLength(LNodes, FTree.NodeCount);
+  LSub := FTree.SubtreeOf(LRoot, LNodes);
+  LOpen := False;
+  for LI := 0 to LSub - 1 do
+    for LK := FTree.Nodes[LNodes[LI]].BlockFirst to
+      FTree.Nodes[LNodes[LI]].BlockLast do
+    begin
+      LBlock := FModel.BlockAt(LK);
+      case LBlock.Kind of
+        sbUser:
+          begin
+            if Result <> '' then
+              Result := Result + #10#10;
+            Result := Result + '# 对话';
+            LAppendBlockLines(Result, LBlock);
+          end;
+        sbToolCall:
+          begin
+            if Result <> '' then
+              Result := Result + #10#10;
+            Result := Result + '```' + LBlock.Title;
+            LOpen := True;
+          end;
+        sbToolResult:
+          begin
+            LAppendBlockLines(Result, LBlock);
+            if LOpen then
+            begin
+              Result := Result + #10 + '```';
+              LOpen := False;
+            end;
+          end;
+        else
+          begin
+            if LBlock.Title = 'thinking' then
+            begin
+              if Result <> '' then
+                Result := Result + #10#10;
+              Result := Result + '### 思考';
+            end
+            else if Result <> '' then
+              Result := Result + #10;
+            LAppendBlockLines(Result, LBlock);
+          end;
+      end;
+    end;
+  if LOpen then
+    Result := Result + #10 + '```';
+end;
+
+{ 拷贝动作：载荷 → TClipboard（cmNone 忽略） }
+procedure TuiSession.ModalCopy;
+var
+  LCB: TClipboard;
+  LText: AnsiString;
+begin
+  LText := ModalCopyPayload;
+  if (LText = '') or (FClipboard = cmNone) then
+    Exit;
+  LCB := Default(TClipboard);
+  LCB.Method := FClipboard;
+  LCB.Copy(LText);
+end;
+
+{ 导出动作：Markdown → TClipboard（文件写待 D27/core.io） }
+procedure TuiSession.ModalExport;
+var
+  LCB: TClipboard;
+  LText: AnsiString;
+begin
+  LText := ModalExportPayload;
+  if (LText = '') or (FClipboard = cmNone) then
+    Exit;
+  LCB := Default(TClipboard);
+  LCB.Method := FClipboard;
+  LCB.Copy(LText);
+end;
+
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
 var
   LMap: TTuiInputMap;
   LSel: string;
 begin
+  { S22 对话模态：↑↓ 选动作 / Enter 执行选中 / Esc 关闭（其余键忽略） }
+  if FState.ModalRoot <> '' then
+  begin
+    case AEv.Code of
+      kcUp: ApplyAction(taModalSelPrev, kModalActCount, '', AEffects);
+      kcDown: ApplyAction(taModalSelNext, kModalActCount, '', AEffects);
+      kcEnter: ApplyAction(taModalAction, FState.ModalSel, '', AEffects);
+      kcEsc: ApplyAction(taModalClose, 0, '', AEffects);
+    else
+      Exit(0);
+    end;
+    Exit(0);
+  end;
   { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
     选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
     kcEnd/kcHome 让位全局导航（回底/回顶），行首/行尾后续切片提供 }
@@ -548,6 +821,16 @@ begin
         if FState.Composer.Input.Text = '' then
           FEditor.Clear;
       end;
+    taModalAction:
+      begin
+        { S22 模态动作：拷贝/导出 = IO 载荷；折叠/关闭交 dispatch 纯状态 }
+        case AArg of
+          kModalActCopy: ModalCopy;
+          kModalActExport: ModalExport;
+        else
+          Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+        end;
+      end;
     taSlashTab:
       begin
         { 补全 filter 后回写 editor（dispatch 只管状态镜像；editor 是唯一
@@ -570,11 +853,37 @@ end;
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LFold: TScrollbackFoldOptions;
+  LI, LK: Integer;
+  LRoot: Integer;
+  LSpans: array of TTreeFoldSpan;
 begin
   LFold := Default(TScrollbackFoldOptions);
   LFold.ToolResultRows := kFoldToolResultRows;
   LFold.GroupMax := kFoldGroupMax;
   LFold.Expanded := FState.FoldExpanded;
+  { S22 树级折叠：FoldTree（根 Id）→ 块区间 + 摘要（纯派生，不动模型） }
+  if System.Length(FState.FoldTree) > 0 then
+  begin
+    LSpans := nil;
+    for LI := 0 to System.Length(FState.FoldTree) - 1 do
+    begin
+      LRoot := -1;
+      for LK := 0 to System.Length(FTree.Nodes) - 1 do
+        if (FTree.Nodes[LK].Kind = rkRoot) and
+          (FTree.Nodes[LK].Id = FState.FoldTree[LI]) then
+          LRoot := LK;
+      if LRoot >= 0 then
+      begin
+        System.SetLength(LSpans, System.Length(LSpans) + 1);
+        LSpans[System.Length(LSpans) - 1].BlockFrom :=
+          FTree.Nodes[LRoot].BlockFirst;
+        LSpans[System.Length(LSpans) - 1].BlockTo :=
+          SubtreeLastBlock(LRoot);
+        LSpans[System.Length(LSpans) - 1].Summary := FTree.Summary(LRoot);
+      end;
+    end;
+    LFold.TreeSpans := LSpans;
+  end;
   FRenderer.RenderSel(FModel, ViewRow0(ALayout.Scrollback.Height), ABuf,
     DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y);
@@ -1022,6 +1331,90 @@ end;
 
 { 窄/短档 slash 覆盖层：scrollback 底部自顶向下写
   （filter 行 → 组头/命令 → 提示行），超高截断 }
+{ S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，
+  输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
+procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
+const
+  kActionNames: array[0..kModalActCount - 1] of string =
+    ('copy', 'export', 'fold', 'close');
+var
+  LRoot, LSub: Integer;
+  LNodes: array of Integer;
+  LI, LK: Integer;
+  LBoxW, LBoxH, LX, LY: Integer;
+  LRow: Integer;
+  LText, LTitle: string;
+begin
+  if FState.ModalRoot = '' then
+    Exit;
+  LRoot := ModalRootNode;
+  if LRoot < 0 then
+    Exit;
+  SetLength(LNodes, FTree.NodeCount);
+  LSub := FTree.SubtreeOf(LRoot, LNodes);
+  LBoxW := ALayout.Scrollback.Width;
+  if LBoxW > 56 then
+    LBoxW := 56;
+  LBoxH := LSub + 3;                        { 标题 + 节点 + 分隔 + 动作 }
+  LX := ALayout.Scrollback.X +
+    (ALayout.Scrollback.Width - LBoxW) div 2;
+  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
+  if LY < ALayout.Scrollback.Y then
+    LY := ALayout.Scrollback.Y;
+  LRow := LY;
+  LTitle := ' dialog ' + FState.ModalRoot;
+  if System.Length(LTitle) > LBoxW - 2 then
+    LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+  ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
+  Inc(LRow);
+  for LI := 0 to LSub - 1 do
+  begin
+    if LRow >= LY + LBoxH - 2 then
+      Break;
+    case FTree.Nodes[LNodes[LI]].Kind of
+      rkRoot:
+        begin
+          LText := '❯ ' + FModel.BlockAt(
+            FTree.Nodes[LNodes[LI]].BlockFirst).Lines[0].Chars;
+          if System.Length(LText) > LBoxW - 2 then
+            LText := System.Copy(LText, 1, LBoxW - 2);
+        end;
+      rkTool:
+        begin
+          LText := '  ▸ ' + FTree.Nodes[LNodes[LI]].ToolName;
+          if FTree.Nodes[LNodes[LI]].Failed then
+            LText := LText + ' · ✗';
+        end;
+      rkFinal:
+        LText := '  ✔ reply';
+      else
+        LText := '  · thinking'
+    end;
+    if FTree.Nodes[LNodes[LI]].TokensOut > 0 then
+      LText := LText + ' · ' +
+        IntToStr(FTree.Nodes[LNodes[LI]].TokensOut) + ' tok';
+    if System.Length(LText) > LBoxW - 2 then
+      LText := System.Copy(LText, 1, LBoxW - 2);
+    ABuf.SetString(LX + 1, LRow, LText,
+      StyleFgBg(FTheme.Dim, FTheme.Surface));
+    Inc(LRow);
+  end;
+  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
+  Inc(LRow);
+  { 动作栏（选中高亮；Enter 执行） }
+  LText := '';
+  for LK := 0 to kModalActCount - 1 do
+  begin
+    if FState.ModalSel = LK then
+      LText := LText + '[' + kActionNames[LK] + '] '
+    else
+      LText := LText + ' ' + kActionNames[LK] + '  ';
+  end;
+  if System.Length(LText) > LBoxW - 2 then
+    LText := System.Copy(LText, 1, LBoxW - 2);
+  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
+end;
+
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
   const ALayout: TTuiLayout);
 var
@@ -1433,7 +1826,10 @@ begin
   RenderHint(ABuf, L);
   RenderStatusLine(ABuf, L);
   RenderComposer(ABuf, L);
-  RenderSlashMenu(ABuf, L);
+  if FState.ModalRoot <> '' then
+    RenderModal(ABuf, L)
+  else
+    RenderSlashMenu(ABuf, L);
   RenderSubview(ABuf, L);
 end;
 

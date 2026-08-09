@@ -74,11 +74,18 @@ type
     Tokens: TTuiTokenArray;               { 视口行 token 流（写行分色用） }
   end;
 
+  { 树级折叠跨度（TREE.md §3.1）：子树块区间 → 视口 1 行摘要（不删块/不动 TotalRows） }
+  TTreeFoldSpan = record
+    BlockFrom, BlockTo: Integer;  { 闭区间 [BlockFrom, BlockTo] }
+    Summary: string;              { 摘要行文本（TreeSummaryText 派生） }
+  end;
+
   { 折叠选项（LAYOUT §5.1 阈值常量表；只影响渲染层视口映射，不动模型 TotalRows） }
   TScrollbackFoldOptions = record
     ToolResultRows: Integer;   { 单块 > 此行数折叠；0 = 禁用 }
     GroupMax: Integer;         { 连续同 kind 块 ≥ 此数合并为 ▸ N more；0 = 禁用 }
     Expanded: array of Int64;  { 展开的块索引（TTuiState.FoldExpanded 派生） }
+    TreeSpans: array of TTreeFoldSpan;  { 树级折叠区间（TTuiState.FoldTree 派生） }
     function IsExpanded(AIndex: Integer): Boolean;
   end;
 
@@ -136,10 +143,17 @@ type
 
     { 行 → 块索引（视口首行折叠开关定位用；无块返回 -1） }
     function RowBlockIndex(AViewRow0: Int64): Integer;
+
+    { 全局逻辑行 → 块索引（前缀和二分；树级折叠/模态定位用；越界 -1） }
+    function BlockIndexForLogicalRow(AGlobalLogicalRow: Int64): Integer;
   end;
   { 按消息投影块（供 ProjectSnapshot 内部 + 单条追加） }
   procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
     var ABlocks: array of TScrollbackBlock; var ACount: Integer);
+
+  { 消息 → 块数（与 ProjectMessage 分裂规则一致：assistant 的 tool_use part
+    独立成块；无 wrap 依赖，树构建（TREE.md §1）派生 BlockFirst 用） }
+  function MessageBlockCount(const AMsg: TMessage): Integer;
 
   { 块折叠上限（VIEWS.md §2.2 折叠列）：file_* → 头 1 行；thinking → 2 行；
     sbToolResult → AFold.ToolResultRows；其余 0 = 不折叠。 }
@@ -430,6 +444,57 @@ begin
   end;
 end;
 
+{ 块分裂规则（与 ProjectMessage 一致）：user/system/tool → 1 块（空则 0）；
+  assistant：tool_use 独立成块；text/thinking 按连续段合并——空段不产生块
+  （ProjectMessage 只 push 非空块） }
+function MessageBlockCount(const AMsg: TMessage): Integer;
+var
+  I: Integer;
+  LSegLines: Integer;
+begin
+  case AMsg.Role of
+    mrAssistant:
+      begin
+        Result := 0;
+        LSegLines := 0;
+        for I := 0 to System.Length(AMsg.Parts) - 1 do
+          case AMsg.Parts[I].Kind of
+            pkToolUse:
+              begin
+                Inc(Result);                { toolcall 块（1 行，非空） }
+                if LSegLines > 0 then
+                begin
+                  Inc(Result);              { tool_use 前的 agent 段 }
+                  LSegLines := 0;
+                end;
+              end;
+            pkText, pkThinking:
+              if AMsg.Parts[I].Text <> '' then
+                Inc(LSegLines);
+            else
+              ;
+          end;
+        if LSegLines > 0 then
+          Inc(Result);
+        { 全空消息（无文本无工具）→ 0 块；有 tool_use 时 Result ≥ 1 }
+      end;
+    else
+      begin
+        Result := 0;
+        for I := 0 to System.Length(AMsg.Parts) - 1 do
+          case AMsg.Parts[I].Kind of
+            pkText, pkThinking:
+              if AMsg.Parts[I].Text <> '' then
+                Result := 1;
+            pkToolResult:
+              Result := 1;
+            else
+              ;
+          end;
+      end;
+  end;
+end;
+
 procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
   var ABlocks: array of TScrollbackBlock; var ACount: Integer);
 var
@@ -636,6 +701,7 @@ var
   LGroupRun: Integer;
   LGroupSkip: Integer;
   LRemainBlock: Int64;
+  LSpanIdx: Integer;
   LFoldThis: Boolean;
   LFoldLimit: Integer;
   LBlockLineAcc: Integer;
@@ -652,6 +718,45 @@ begin
   LBlockLineAcc := 0;
   while (LBlock < System.Length(FBlocks)) and (LRowsLeft > 0) do
   begin
+    { 树级折叠（TREE.md §3.1）：块落入折叠子树区间 → 区间首块首行产
+    摘要 1 行，区间内其余行跳过（不动 TotalRows/定位，同组级折叠） }
+    LSpanIdx := 0;
+    while (LSpanIdx < System.Length(AFold.TreeSpans)) and
+      (AFold.TreeSpans[LSpanIdx].BlockTo < LBlock) do
+      Inc(LSpanIdx);
+    if (LSpanIdx < System.Length(AFold.TreeSpans)) and
+      (LBlock >= AFold.TreeSpans[LSpanIdx].BlockFrom) and
+      (LBlock <= AFold.TreeSpans[LSpanIdx].BlockTo) and
+      not AFold.IsExpanded(LBlock) then
+    begin
+      LRemainBlock := AFold.TreeSpans[LSpanIdx].BlockTo - LBlock + 1;
+      if LWithin = 0 then
+      begin
+        if (LRowsLeft > 0) and (Result < System.Length(ALines)) then
+        begin
+          ALines[Result].BlockIndex := LBlock;
+          ALines[Result].Text := AFold.TreeSpans[LSpanIdx].Summary;
+          ALines[Result].Hint := blhDim;
+          ALines[Result].LogicalLine := -1;
+          ALines[Result].SegIdx := 0;
+          Inc(Result);
+          Dec(LRowsLeft);
+        end;
+        LBlockLineAcc := LBlockLineAcc +
+          LBlockLineCount(FBlocks, LBlock, LRemainBlock);
+        Inc(LBlock, LRemainBlock);
+      end
+      else
+      begin
+        { 视口顶落在跨度中部：跳过剩余行（滚动后可见摘要） }
+        LBlockLineAcc := LBlockLineAcc +
+          LBlockLineCount(FBlocks, LBlock, LRemainBlock);
+        Inc(LBlock, LRemainBlock);
+      end;
+      LWithin := 0;
+      Continue;
+    end;
+
     { 组级折叠：连续未展开 sbToolResult ≥ GroupMax → 第 GroupMax 个起合并 }
     LGroupSkip := 0;
     if (AFold.GroupMax > 0) and (LWithin = 0) and
@@ -822,6 +927,33 @@ end;
 function TScrollbackModel.BlockCount: Integer;
 begin
   Result := System.Length(FBlocks);
+end;
+
+{ 全局逻辑行 → 块（逻辑行数前缀和单调 → 二分；越界 -1） }
+function TScrollbackModel.BlockIndexForLogicalRow(
+  AGlobalLogicalRow: Int64): Integer;
+var
+  LLo, LHi, LMid: Integer;
+  LAcc: Int64;
+begin
+  Result := -1;
+  if (AGlobalLogicalRow < 0) or
+    (AGlobalLogicalRow >= LBlockLineCount(FBlocks, 0, System.Length(FBlocks))) then
+    Exit;
+  LLo := 0;
+  LHi := System.Length(FBlocks) - 1;
+  while LLo <= LHi do
+  begin
+    LMid := (LLo + LHi) div 2;
+    LAcc := LBlockLineCount(FBlocks, 0, LMid);
+    if LAcc <= AGlobalLogicalRow then
+    begin
+      Result := LMid;
+      LLo := LMid + 1;
+    end
+    else
+      LHi := LMid - 1;
+  end;
 end;
 
 function TScrollbackModel.RowBlockIndex(AViewRow0: Int64): Integer;
