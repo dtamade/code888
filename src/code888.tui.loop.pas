@@ -1,13 +1,14 @@
 unit code888.tui.loop;
 
 {**
- * M13 S8 — TuiAppLoop：真终端主循环（core TApp 集成）。
+ * M13 S23 — TuiAppLoop：真终端主循环（core TApp 集成）。
  *
  * 薄胶水，无业务逻辑：
- *   1. OnInit —— 建立会话/布局初始状态
+ *   1. OnInit —— 初始镜像 → 会话
  *   2. Render —— 把 TuiSession 画进 TFrame.Buffer
- *   3. HandleEvent —— TEvent → TuiSession.ApplyEvent → TTuiEffect → IRuntimePort
- *   4. OnTick —— 空闲刷新（S9 接 runtime 快照轮询；现为 no-op）
+ *   3. HandleEvent —— TEvent → TuiSession.ApplyEvent / ApplyMouse → 效果 → 桥
+ *   4. OnTick —— 镜像轮询（流式刷新）+ 动画时钟 + quit 检查
+ * 事件循环与快照协议见 docs/tui/EVENTLOOP.md。
  *}
 
 {$mode objfpc}{$H+}
@@ -21,14 +22,14 @@ uses
   nextpas.core.tui.app,
   code888.tui.theme,
   code888.tui.session,
-  code888.tui.port,
-  code888.tui.app;
+  code888.tui.app,
+  code888.tui.runtimeport;
 
 type
   TuiAppLoop = class(TApp)
   private
     FSession: TuiSession;
-    FPort: IRuntimePort;
+    FBridge: TRuntimeBridge;
     FTheme: TTuiTheme;
     function EffectToPort(const E: TTuiEffect): Boolean;
   protected
@@ -37,24 +38,31 @@ type
     procedure HandleEvent(const Ev: TEvent); override;
     procedure OnTick; override;
   public
-    constructor Create(ASession: TuiSession; APort: IRuntimePort;
+    constructor Create(ASession: TuiSession; ABridge: TRuntimeBridge;
       const ATheme: TTuiTheme);
   end;
 
 implementation
 
-constructor TuiAppLoop.Create(ASession: TuiSession; APort: IRuntimePort;
+uses
+  code888.tui.port;
+
+constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: TRuntimeBridge;
   const ATheme: TTuiTheme);
 begin
   inherited Create;
   FSession := ASession;
-  FPort := APort;
+  FBridge := ABridge;
   FTheme := ATheme;
 end;
 
 procedure TuiAppLoop.OnInit;
+var
+  Snap: TSessionSnapshot;
 begin
   inherited OnInit;
+  if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
+    FSession.SetSnapshot(Snap);
 end;
 
 procedure TuiAppLoop.Render(var Frame: TFrame);
@@ -65,14 +73,14 @@ end;
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 begin
   Result := False;
-  if FPort = nil then
+  if FBridge = nil then
     Exit;
   case E.Kind of
-    efRunRequest: FPort.RunRequest(E.Payload);
-    efCancelRun: FPort.CancelRun;
-    efResumeSession: FPort.ResumeSession(E.Payload);
-    efStatusRefresh: FPort.RequestStatus;
-    efQuit: begin FPort.Quit; Quit; end;
+    efRunRequest: FBridge.RunRequest(E.Payload);
+    efCancelRun: FBridge.CancelRun;
+    efResumeSession: FBridge.ResumeSession(E.Payload);
+    efStatusRefresh: FBridge.RequestStatus;
+    efQuit: begin FBridge.Quit; Quit; end;
     else Exit;
   end;
   Result := True;
@@ -101,14 +109,26 @@ begin
       end;
     evMouse:
       begin
-        { S12 文本选择接线（现为 no-op；鼠标事件已由 core 解析） }
+        { S23：全部鼠标语义（文本选择/滚动条/滚轮/模态点击）交会话 }
+        FSession.ApplyMouse(Ev.Mouse.Kind, Ev.Mouse.Button,
+          Integer(Ev.Mouse.X), Integer(Ev.Mouse.Y), Int64(ElapsedMs));
       end;
   end;
 end;
 
 procedure TuiAppLoop.OnTick;
+var
+  Snap: TSessionSnapshot;
 begin
   inherited OnTick;
+  if FSession <> nil then
+  begin
+    FSession.NowSeconds := ElapsedMs / 1000.0;
+    if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
+      FSession.SetSnapshot(Snap);
+  end;
+  if (FBridge <> nil) and FBridge.QuitRequested then
+    Quit;
 end;
 
 end.

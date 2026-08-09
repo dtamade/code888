@@ -1,0 +1,83 @@
+# 事件循环与运行时集成（M13 · S23 EVENTLOOP）
+
+> 状态：设计 + 实现（2026-08-09）· 门测 `make test-loop`
+> 关联：README.md（总线架构）· CONTRACT.md（D27 双路径）· WORKBENCH.md
+> 权威落点：core `TApp`（轮询主循环）+ `code888.tui.runtimeport`（运行时桥）
+
+## 0. 目标
+
+把 S8 的 `TuiAppLoop` 接到**真运行时**：键盘/鼠标 → 会话 UI → 运行时 turn 的
+闭环，全部行为在门测外可离线验证（桥 + 镜像纯逻辑）。
+
+## 1. 结构
+
+```
+core TApp.Run ──► DoPollEvent(evKey/evMouse/…)  ──► TuiSession.ApplyEvent /
+                    ApplyMouse / ApplyAction ──► TTuiEffect ──► IRuntimePort
+                       │                                        │
+   TApp.OnTick (空闲)  ─┼──► TRuntimePortBridge.PollSnapshot      │
+                       │         （锁内换引用快照）                │
+                       ▼                                        ▼
+                   TuiSession.SetSnapshot                 TRuntime（池任务线程）
+                                                         turn 跑 RunTurnText
+                                                         每 delta → 镜像更新
+```
+
+## 2. 三仓对照（强制）
+
+| 项 | codex | grok-build | opencode | 我们（采纳） |
+|----|-------|------------|----------|--------------|
+| 事件源 | crossterm EventStream；多消费者 EventBroker（pause/resume 重建流） | pager（xai-ratatui）+ Tauri | Bun 单线程 async 事件链 | core `TApp` 轮询 DoPollEvent（终端语义已由 core 解析） |
+| 后台 turn | tokio::spawn + 广播（broadcast/watch）回 UI | 独立 agent 进程通道 | 进程内静态方法链 | `IThreadPool` 任务线程 + 线程安全快照镜像 |
+| 快照传递 | 完整消息快照重建 | 全消息流 | http 拉取 | **共享数组引用 swap**（TSession P8 安全模式，零拷贝） |
+| 取消 | Abort 令牌（顶层任务） | Channel 取消 | AbortController | `TRuntime.RequestCancel`（打断 token + 原子置态） |
+
+- **借鉴 codex**：turn 与 UI 主循环彻底分离，UI 只消费「快照/事件」；
+  主循环永不阻塞在 agent 推理上。
+- **借鉴 grok**：pager 与 agent 进程解耦（我们 = 线程而非进程，Pascal 代价低）。
+- **拒绝 opencode 的整树协程模型**：Pascal 无纤程栈便利；线程池 + 锁一次搞定。
+- 不 uses 任何对照仓（AGENTS.md 强制）。
+
+## 3. 运行时桥：TRuntimePortBridge（新件）
+
+职责（仅此一个对象跨线程）：
+
+- **持有**：`TSession` + `TRuntime` + `nextpas.core.sync.TMutex` + 停机/忙标志
+- **turn 线程**（core `ThreadPool.SubmitDirect`，代码 888 自身不建裸线程）：
+  `RunTurnText(text)`；期间 `FStreamObserver` 每 delta → 锁内 `Mirror := Runtime`
+  快照（共享数组引用，P8 语义——旧引用只读安全）+ `Version+1`
+- **UI 线程** `PollSnapshot(out Version)`：锁内 swap 出引用 + 版本号；
+  版本变了 → `TuiSession.SetSnapshot`
+- **RunRequest**：忙时静默拒绝（循环再入）；否则装配 provider + `BindSession`
+  + 提交池任务
+- **CancelRun**：`RequestCancel`（原子置态；turn 线程自检 `CancelPending` 落盘）
+- **Resume(sessionId)**：磁盘 Load + 换绑（旧 Rt 释放）
+- **失败**：turn 捕获异常 → 镜像加错误串（UI 状态条/闪线展示）
+
+## 4. 镜像一致性论证（线程安全核心）
+
+`TSessionSnapshot` 与数组共享是设计好的（session.pas P8 快照注释）：
+
+1. `FMessages` **从不原位改写**——只整体 SetLength 追加或换新数组；
+   任何旧数组引用永远读到**一致的旧内容**（元素是 record，只读）。
+2. 镜像 = 每次 delta 时在 turn 线程内新取的快照；UI 线程只持有
+   **上一轮换出的旧引用**——turn 线程下一轮更新时另建新快照，
+   旧引用无人再写 → 零竞态、零拷贝。
+3. 非数组字段（Budget record / State）在**互斥锁内**整体赋值/读取，
+   杜绝字节撕裂。
+4. provider SSE 不解析：`FStreamObserver` 已由 runtime 提供 delta 事件
+   （M8 S16），桥只转发快照。
+
+## 5. 取消语义
+
+| 用户动作 | 效果 |
+|---------|------|
+| Esc / /cancel | `Rt.RequestCancel`：打断重试 token + 原子置 asCancelled，**不跨线程写盘** |
+| turn 线程 | 每步 `CancelPending` 自检 → 落 cancelled 事件 → 正常收尾 |
+| turn 结束 | 快照镜像更新（state=Idle）→ UI 状态条复位 |
+
+## 6. 切片边界
+
+- S23 交付真事件循环 + 桥 + 主程序 `--tui` 装配；流式体验走「delta → 镜像
+  → 每帧全量 SetSnapshot 重绘」（渲染管线已证 153µs/10 万行，余量 100×）。
+- /resume、/quit、状态条、取消在桥内实现；右键菜单等后续交互后续片。

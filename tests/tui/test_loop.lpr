@@ -1,0 +1,164 @@
+{ M13 S23: 运行时桥门测——快照镜像 / 异步 turn / 重入拒绝 / 取消 / quit / resume }
+program test_loop;
+
+uses
+  nextpas.core.thread.init,
+  nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.test,
+  nextpas.core.time,
+  nextpas.core.time.base,
+  code888.provider,
+  code888.session,
+  code888.tui.runtimeport;
+
+var
+  GHome: string;
+
+procedure CleanHome;
+begin
+  if (GHome <> '') and IsDir(GHome) then
+  try
+    RemoveAll(GHome);
+  except
+  end;
+end;
+
+procedure WaitIdle(const Br: TRuntimeBridge; var Snap: TSessionSnapshot);
+var
+  I: Integer;
+begin
+  I := 0;
+  while (I < 5000) and Br.IsBusy do
+  begin
+    TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    Inc(I);
+  end;
+  Br.PollSnapshot(Snap);
+end;
+
+procedure TestInitialMirror;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    CheckTrue(Br.PollSnapshot(Snap), 'first poll has snapshot');
+    CheckFalse(Br.PollSnapshot(Snap), 'second poll no change');
+    CheckEqual('', Br.ErrorText, 'no error initially');
+    CheckFalse(Br.IsBusy, 'idle initially');
+  finally
+    Br.Free;
+  end;
+end;
+
+procedure TestAsyncTurn;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br.RunRequest('hello tui');
+    CheckTrue(Br.IsBusy, 'busy while running');
+    WaitIdle(Br, Snap);
+    CheckFalse(Br.IsBusy, 'idle after turn');
+    CheckTrue(Snap.MessageCount >= 2, 'user + assistant folded');
+    CheckEqual('', Br.ErrorText, 'clean turn no error');
+  finally
+    Br.Free;
+  end;
+end;
+
+procedure TestRejectReentry;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br.RunRequest('first');
+    Br.RunRequest('second-ignored');
+    WaitIdle(Br, Snap);
+    CheckTrue(Snap.MessageCount <= 2, 'reentrant request ignored; msgs=' +
+      IntToStr(Snap.MessageCount));
+  finally
+    Br.Free;
+  end;
+end;
+
+procedure TestCancel;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br.RunRequest('cancel me');
+    Br.CancelRun;           { fake 几乎立即完成；取消不炸 + 收尾干净 }
+    WaitIdle(Br, Snap);
+    CheckFalse(Br.IsBusy, 'idle after cancel');
+    CheckTrue(Snap.MessageCount >= 1, 'user msg recorded');
+  finally
+    Br.Free;
+  end;
+end;
+
+procedure TestQuit;
+var
+  Br: TRuntimeBridge;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    CheckFalse(Br.QuitRequested, 'quit not set initially');
+    Br.Quit;
+    CheckTrue(Br.QuitRequested, 'quit set after Quit');
+  finally
+    Br.Free;
+  end;
+end;
+
+procedure TestResume;
+var
+  Br1, Br2: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  SessId: string;
+begin
+  Br1 := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br1.RunRequest('session to save');
+    WaitIdle(Br1, Snap);
+    SessId := Snap.Id;
+    CheckTrue(SessId <> '', 'session id assigned');
+  finally
+    Br1.Free;
+  end;
+  Br2 := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br2.ResumeSession(SessId);
+    CheckTrue(Br2.PollSnapshot(Snap), 'resumed snapshot present');
+    CheckEqual(SessId, Snap.Id, 'same session id');
+    CheckTrue(Snap.MessageCount >= 2, 'history restored');
+  finally
+    Br2.Free;
+  end;
+end;
+
+var
+  T: TTestSuite;
+begin
+  GHome := PathJoin2(GetTempDir, 'code888-loop-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  T := TTestSuite.Create('code888.tui.runtimeport');
+  T.Test('initial mirror', @TestInitialMirror);
+  T.Test('async turn', @TestAsyncTurn);
+  T.Test('reject reentry', @TestRejectReentry);
+  T.Test('cancel', @TestCancel);
+  T.Test('quit', @TestQuit);
+  T.Test('resume', @TestResume);
+  if not T.Run then
+    Halt(1);
+  if GetEnv('KEEP') <> '1' then
+    CleanHome;
+end.

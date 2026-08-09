@@ -156,6 +156,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_tui_slash
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_app tests/tui/test_app.lpr
 	$(BIN_DIR)/test_app
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_loop tests/tui/test_loop.lpr
+	$(BIN_DIR)/test_loop
 
 test-server: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr

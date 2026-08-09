@@ -27,12 +27,15 @@ uses
   code888.server.agent,
   code888.server.gate,
   code888.server.daemon,
+  code888.tui.launch,
+  code888.tui.theme,
   nextpas.core.platform.console;
 
 type
   TCliCommand = (
     ccNone,
     ccVersion,
+    ccTui,
     ccHelp,
     ccAnalyze,
     ccServerLsp,
@@ -223,6 +226,11 @@ begin
     Cmd := ccVersion;
     Exit;
   end;
+  if A = 'tui' then
+  begin
+    Cmd := ccTui;
+    Exit;
+  end;
   if (A = 'help') or (A = '--help') or (A = '-h') then
   begin
     Cmd := ccHelp;
@@ -402,6 +410,11 @@ begin
       begin
         WriteLn(Code888VersionLine);
         Exit(0);
+      end;
+    ccTui:
+      begin
+        { M13 S23: 真终端主循环入口（装配见 code888.tui.launch） }
+        Exit(LaunchTui(ttGrokNight));
       end;
     ccResume:
       begin
