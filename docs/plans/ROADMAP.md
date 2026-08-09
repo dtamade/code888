@@ -78,7 +78,7 @@
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举） | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池 | D24 |
-| **M13** | `tui` | 增量（S1 主题切片 DONE；**S2 渲染管线压测 DONE——打字帧 2.08µs/62× 超 grok-build，全屏 67.5µs/2.1× 超**（`docs/tui/PERFORMANCE.md` §4）；**S3 ANSI 解析反哺 core DONE——`nextpas.core.tui.ansi.parse`（终端语义模拟，30 测试绿）**；**S4 虚拟 scrollback 视图模型 DONE——`code888.tui.scrollback`（块投影 + wrap 前缀和缓存，10 万行视口帧 153µs = 60fps 余量 100×，7 门测绿）**；**S5 流式增量渲染 DONE——`code888.tui.render`（行缓存稳定前缀零重写，流式帧 30.7µs，追加吞吐 3100 万 token/s，6 门测绿）**；**S6 基准验收 DONE——§4 全指标落 bench 关闸（ANSI 解析 12-19MB/s 达标；反哺修 ansi.parse O(n²)——core `1a73814d`）**；**S7 app 层 Dispatch 核心 DONE——`code888.tui.app`（三区布局纯函数 + slash 解析 + 纯函数 reducer/Effects，8 门测绿）**；S8+ QUEUED（真终端事件循环 + 会话集成）） | 三区+slash；呈现只 core.tui（`code888.tui.theme` + WCAG 已落地并挂门测） | ≈ phase6 |
+| **M13** | `tui` | 增量（S1 主题切片 DONE；**S2 渲染管线压测 DONE——打字帧 2.08µs/62× 超 grok-build，全屏 67.5µs/2.1× 超**（`docs/tui/PERFORMANCE.md` §4）；**S3 ANSI 解析反哺 core DONE——`nextpas.core.tui.ansi.parse`（终端语义模拟，30 测试绿）**；**S4 虚拟 scrollback 视图模型 DONE——`code888.tui.scrollback`（块投影 + wrap 前缀和缓存，10 万行视口帧 153µs = 60fps 余量 100×，7 门测绿）**；**S5 流式增量渲染 DONE——`code888.tui.render`（行缓存稳定前缀零重写，流式帧 30.7µs，追加吞吐 3100 万 token/s，6 门测绿）**；**S6 基准验收 DONE——§4 全指标落 bench 关闸（ANSI 解析 12-19MB/s 达标；反哺修 ansi.parse O(n²)——core `1a73814d`）**；**S7 app 层 Dispatch 核心 DONE——`code888.tui.app`（三区布局纯函数 + slash 解析 + 纯函数 reducer/Effects，8 门测绿）**；**S8-S10 会话渲染闭环 DONE——`code888.tui.session` 三区合成 + IRuntimePort 依赖反转 + Hint 轨 + slash 弹出层 + 新布局引擎 `code888.tui.layout`（断点矩阵全尺寸扫描测试）**；**S11 右栏面板栈 DONE（Budget/Context/Tools + 面板开关双通道）**；**S12 消息折叠 + sticky headers DONE**；**S13 文本选择 DONE（三态状态机 + 会话鼠标 + 反色渲染）**；**S14 块渲染器注册表 DONE（`code888.tui.blockrender` 七内置渲染器 + 行特征染色）**；**S15 子代理面板 DONE（NowSeconds 时钟注入）**；**S16 动画 DONE（`code888.tui.motion` 纯函数 + 状态行动画/新内容指示 + 预算治理）**；**S17 代码高亮 DONE（`code888.tui.syntax` 轻量引擎 + 围栏状态机 + SyntaxPalette 极性安全）**；S18+ QUEUED（slash 高级感：分组/图标/fuzzy 高亮/Tab 补全 → WORKBENCH S19-S20 → SCROLL S21 → TREE S22 → 真终端事件循环 + 会话集成）） | 三区+slash；呈现只 core.tui（`code888.tui.theme` + WCAG 已落地并挂门测） | ≈ phase6 |
 
 **状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
 
@@ -331,3 +331,10 @@ make test-session
   - **验收逼出真实瓶颈**：ANSI 解析初始 5MB/s 且 O(n²)（200k 行掉到 1.7MB/s）→ 反哺修 core `nextpas.core.tui.ansi.parse`（`1a73814d`）：Rows/输出数组翻倍增长消除逐行 realloc O(n²) + ASCII 批量快速路径（PutAsciiRun 一次 RowGrow 扩到位，避开逐字符 GraphemeNext）→ 10 万行 570→150ms、5→19MB/s
   - 空闲 CPU 指标诚实标注「待 TUI 事件循环集成后补交」（S6 关闸范围 = 渲染/解析管线，不虚报）
   - 调试记：bench 超 5 分钟超时暴露解析 O(n²)（bench 即压力表）；FPC 动态数组 SetLength(+1) 逐元素 = O(n²) realloc 陷阱；GraphemeNext 无 ASCII 快速路径（逐字符 UTF-8 解码代价高）
+- 2026-08-09：**M13 S8-S10 会话渲染闭环 DONE** — `code888.tui.session`（IRuntimePort 依赖反转 + 三区合成 + Hint 轨 + slash 弹出层）+ `code888.tui.layout`（三档宽 × 三档高断点矩阵，全尺寸扫描属性测试 W∈[20,300]×H∈[5,60] 不重叠）
+- 2026-08-09：**M13 S11-S12 右栏面板 + 折叠 DONE** — 面板栈（Budget/Context/Tools 整块隐藏）+ 消息折叠（单块截断/组级 ▸ N more/Expanded 集合，TotalRows 不变）+ sticky headers
+- 2026-08-09：**M13 S13 文本选择 DONE** — 三态状态机（flash/hold/wordSelect）+ 会话鼠标（双击词/三击行/拖选，释放复制注入）+ 视口行↔逻辑行映射 + 反色分段渲染
+- 2026-08-09：**M13 S14 块渲染器注册表 DONE** — `code888.tui.blockrender`（(Kind,SubKind) 分发 + 七内置渲染器 + TBlockLineHint 行特征 + diff/文件块染色）
+- 2026-08-09：**M13 S15 子代理面板 DONE** — NowSeconds 渲染时钟（AppLoop OnTick 对接点）+ 状态点（●running/○done/✗failed）+ 耗时右对齐
+- 2026-08-09：**M13 S16 动画 DONE** — `code888.tui.motion` 纯函数（帧推进/缓动/色板缓存/预算 kMotionMaxRows=8）+ 状态行动画（spinner/shimmer band/呼吸光标）+ 新内容指示（▼ N new）+ AnimationsEnabled 可关
+- 2026-08-09：**M13 S17 代码高亮 DONE** — `code888.tui.syntax` 轻量引擎（围栏/工具名检测 + 行级 token）+ renderer 围栏状态机 + SyntaxPalette 主题字段（极性安全对比度 ≥3.0 挂 ThemeValidate）
