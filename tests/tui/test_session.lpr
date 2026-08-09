@@ -36,6 +36,15 @@ begin
   Result := S;
 end;
 
+function AllAsString(ABuf: TBuffer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to ABuf.Height - 1 do
+    Result := Result + #10 + RowAsString(ABuf, I);
+end;
+
 function RowAsString(ABuf: TBuffer; AY: Integer): string;
 var
   I: Integer;
@@ -43,6 +52,58 @@ begin
   Result := '';
   for I := 0 to ABuf.Width - 1 do
     Result := Result + CellGlyphAsString(ABuf.CellAt(I, AY)^);
+end;
+
+{ S15 子代理面板：状态点 + 名称 + 耗时（右对齐）；空态整块隐藏；截断 }
+procedure TestSubagentsPanel;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Ext: TTuiSideExt;
+  Sub: TSubagentInfo;
+  R: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello'));
+  { 空态：无 Subagents 标题 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('Subagents', AllAsString(B)) = 0, 'empty hides panel');
+  { 注入 3 条：running / done / failed }
+  Ext := Default(TTuiSideExt);
+  SetLength(Ext.Subagents, 3);
+  Sub.Id := 's1'; Sub.Name := 'agent-fix-build';
+  Sub.Status := ssRunning; Sub.StartedAt := 5;
+  Ext.Subagents[0] := Sub;
+  Sub.Id := 's2'; Sub.Name := 'agent-search-api';
+  Sub.Status := ssDone; Sub.StartedAt := 120;
+  Ext.Subagents[1] := Sub;
+  Sub.Id := 's3'; Sub.Name := 'agent-tests';
+  Sub.Status := ssFailed; Sub.StartedAt := 0;
+  Ext.Subagents[2] := Sub;
+  Sess.UpdateSide(Ext);
+  Sess.NowSeconds := 47;
+  Sess.Render(B);
+  R := AllAsString(B);
+  CheckTrue(Pos('Subagents', R) > 0, 'panel title shown');
+  CheckTrue(Pos('●', R) > 0, 'running dot');
+  CheckTrue(Pos('agent-fix-build', R) > 0, 'running name');
+  CheckTrue(Pos('42s', R) > 0, 'running elapsed 47-5=42s');
+  CheckTrue(Pos('○', R) > 0, 'done dot');
+  CheckTrue(Pos('1m 3s', R) > 0, 'done elapsed 120s = 1m 3s');
+  CheckTrue(Pos('✗', R) > 0, 'failed dot');
+  { 长名截断 }
+  Ext.Subagents[0].Name := 'agent-with-a-very-long-task-summary-that-overflows';
+  Sess.UpdateSide(Ext);
+  Sess.Render(B);
+  R := AllAsString(B);
+  CheckTrue(System.Length(TrimRight(R)) <
+    System.Length('agent-with-a-very-long-task-summary-that-overflows'),
+    'long name truncated');
+  Sess.Free;
+  B.Free;
 end;
 
 { 会话初始渲染：滚动区 + 提示行 + 状态条 + 输入行全屏合成（30 行 → normal） }
@@ -332,6 +393,7 @@ begin
   T.Test('apply event end', @TestApplyEventEnd);
   T.Test('apply event esc slash', @TestApplyEventEscSlash);
   T.Test('narrow wrap', @TestNarrowWrap);
+  T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
 
   if not T.Run then
     Halt(1);

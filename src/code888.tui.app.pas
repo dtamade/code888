@@ -51,10 +51,24 @@ type
 
   TTuiMode = (tmNormal, tmSlashMenu, tmSessionPicker);
 
-  { 右栏面板数据（LAYOUT §4.3：仅 Model/RecentTools 派生；只读元信息） }
+  { 子代理状态（VIEWS.md §3.1） }
+  TSubagentStatus = (ssRunning, ssDone, ssFailed);
+
+  { 子代理条目（右栏第 4 面板数据源；T1 后由 runtime 事件流填充） }
+  TSubagentInfo = record
+    Id: string;         { subagent-<n> }
+    Name: string;       { 任务摘要（首行截断） }
+    Status: TSubagentStatus;
+    TokensUsed: Int64;
+    StartedAt: Double;  { 秒；相对时钟 }
+  end;
+  TSubagentInfoArray = array of TSubagentInfo;
+
+  { 右栏面板数据（LAYOUT §4.3：Model/RecentTools/Subagents 派生；只读元信息） }
   TTuiSideExt = record
     Model: string;
     RecentTools: array of string;
+    Subagents: TSubagentInfoArray;
   end;
 
   { 全部 UI 状态（dispatch 的唯一可变面） }

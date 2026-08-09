@@ -51,6 +51,7 @@ type
     FLastClickMs: Int64;
     FLastDownPos: TPosition;
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
+    FNowSeconds: Double;            { 渲染时钟（子代理耗时；AppLoop 注入） }
     function ViewRow0(AHeight: Integer): Int64;
     function BlockIndexAtRow0: Integer;
     function MouseToLogical(AX, AY: Integer): TPosition;
@@ -60,6 +61,9 @@ type
     procedure ApplyMouseUp(ANowMs: Int64);
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderSubagentRow(ABuf: TBuffer; AX, ARow, AWidth: Integer;
+      const ASub: TSubagentInfo);
+    function FormatDuration(ASeconds: Int64): string;
     procedure RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -97,6 +101,8 @@ type
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
+    { 渲染时钟（秒；子代理运行耗时展示；缺省 0） }
+    property NowSeconds: Double read FNowSeconds write FNowSeconds;
   end;
 
 implementation
@@ -337,6 +343,7 @@ var
   LText: string;
   LRow: Integer;
   LTool: string;
+  LSub: TSubagentInfo;
 begin
   if ALayout.Side.Width = 0 then
     Exit;
@@ -415,6 +422,72 @@ begin
         LRow := LRow + 1;
       end;
   end;
+  { Subagents：第 4 面板（VIEWS.md §3.2；空态整块隐藏） }
+  if System.Length(FState.Side.Subagents) > 0 then
+    if ALayout.Side.Bottom - LRow >= kPanelMinH then
+    begin
+      LText := ' Subagents ';
+      if System.Length(LText) > ALayout.Side.Width then
+        LText := System.Copy(LText, 1, ALayout.Side.Width);
+      ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
+      LRow := LRow + 1;
+      for LSub in FState.Side.Subagents do
+      begin
+        if LRow >= ALayout.Side.Bottom then
+          Break;
+        RenderSubagentRow(ABuf, LX, LRow, ALayout.Side.Width, LSub);
+        LRow := LRow + 1;
+      end;
+    end;
+end;
+
+{ 子代理行：状态点 + 名称（截断）+ 耗时（右对齐） }
+procedure TuiSession.RenderSubagentRow(ABuf: TBuffer; AX, ARow, AWidth: Integer;
+  const ASub: TSubagentInfo);
+var
+  LText: string;
+  LStyle: TStyle;
+  LElapsed: Int64;
+  LDur: string;
+  LMaxName: Integer;
+begin
+  case ASub.Status of
+    ssRunning: begin
+      LText := '●';
+      LStyle := ThemeStyleFocus(FTheme);
+    end;
+    ssFailed: begin
+      LText := '✗';
+      LStyle := StyleFg(FTheme.Err);
+    end;
+    else begin
+      LText := '○';
+      LStyle := ThemeStyleDim(FTheme);
+    end;
+  end;
+  ABuf.SetString(AX, ARow, LText, LStyle);
+  { 耗时：running 用当前秒（无时钟注入时 = StartedAt） }
+  LElapsed := Trunc(FNowSeconds - ASub.StartedAt);
+  if LElapsed < 0 then
+    LElapsed := 0;
+  LDur := FormatDuration(LElapsed);
+  { 名称截断留出状态点 + 耗时（≥6 列） }
+  LMaxName := AWidth - System.Length(LDur) - 2;
+  if LMaxName < 1 then
+    LMaxName := 1;
+  LText := System.Copy(ASub.Name, 1, LMaxName);
+  ABuf.SetString(AX + 2, ARow, LText, ThemeStyleText(FTheme));
+  ABuf.SetString(AX + AWidth - System.Length(LDur), ARow, LDur,
+    ThemeStyleDim(FTheme));
+end;
+
+{ 秒 → '42s' / '1m 3s' }
+function TuiSession.FormatDuration(ASeconds: Int64): string;
+begin
+  if ASeconds >= 60 then
+    Result := IntToStr(ASeconds div 60) + 'm ' + IntToStr(ASeconds mod 60) + 's'
+  else
+    Result := IntToStr(ASeconds) + 's';
 end;
 
 procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
