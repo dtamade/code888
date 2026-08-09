@@ -84,6 +84,7 @@ type
     taComposerMove,     { 光标左右 }
     taEnter,            { 提交 composer }
     taCancel,           { 取消当前运行 }
+    taEscape,           { Esc：退出 slash 模式 / 清空 composer }
     taSlashCommand      { 执行 slash 命令（已选定） }
   );
 
@@ -191,6 +192,7 @@ begin
   Result.Composer.Input := TInputState.Empty;
   Result.Composer.Active := True;
   Result.Mode := tmNormal;
+  Result.Status.State := 'idle';
 end;
 
 function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
@@ -306,6 +308,15 @@ begin
       end;
     taCancel:
       Push(efCancelRun, '');
+    taEscape:
+      begin
+        if AState.Composer.SlashMode then
+        begin
+          AState.Composer.SlashMode := False;
+          AState.Mode := tmNormal;
+        end;
+        AState.Composer.Input := TInputState.Empty;
+      end;
     taSlashCommand:
       begin
         case TuiCommandParse(AArgStr) of

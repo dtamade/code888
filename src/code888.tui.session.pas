@@ -28,7 +28,6 @@ uses
   nextpas.core.tui.event,
   code888.session,
   code888.tui.theme,
-  code888.tui.layout,
   code888.tui.scrollback,
   code888.tui.render,
   code888.tui.app,
@@ -46,7 +45,6 @@ type
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
   public
     constructor Create(const ATheme: TTuiTheme);
     destructor Destroy; override;
@@ -154,7 +152,6 @@ var
   LCur: Integer;
   LCell: TCell;
   LStyle: TStyle;
-  I: Integer;
 begin
   LPrompt := '❯ ';
   LText := LPrompt + FState.Composer.Input.Text;
@@ -174,39 +171,42 @@ begin
       LCell.Fg := FTheme.Text;
       LCell.Bg := FTheme.Primary;
       ABuf.CellAt(LCur, ALayout.Composer.Y)^ := LCell;
-      ABuf.MarkRowDirty(ALayout.Composer.Y);
+      ABuf.DirtyRows := ABuf.DirtyRows or
+        (QWord(1) shl ALayout.Composer.Y);
     end;
   end;
-  { 第二行：slash 菜单（过滤提示 + 匹配命令）或键位提示（LAYOUT.md §2.3） }
-  if not L.Hint.IsEmpty then
+  { 第二行：slash 菜单（过滤提示 + 匹配命令） }
+  if FState.Composer.SlashMode and (ALayout.Composer.Height > 1) then
   begin
-    if FState.Composer.SlashMode then
-      LText := '/ ' + FState.SlashFilter + '  ▸ ' +
-        TuiCommandName(tcHelp) + ' ' + TuiCommandName(tcNew) + ' ' +
-        TuiCommandName(tcResume) + ' ' + TuiCommandName(tcStatus) + ' ' +
-        TuiCommandName(tcCompact) + ' ' + TuiCommandName(tcQuit)
-    else
-      LText := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
-    if System.Length(LText) > L.Hint.Width then
-      LText := System.Copy(LText, 1, L.Hint.Width);
-    ABuf.SetString(L.Hint.X, L.Hint.Y, LText, ThemeStyleDim(FTheme));
+    LText := '/ ' + FState.SlashFilter + '  ▸ ' +
+      TuiCommandName(tcHelp) + ' ' + TuiCommandName(tcNew) + ' ' +
+      TuiCommandName(tcResume) + ' ' + TuiCommandName(tcStatus) + ' ' +
+      TuiCommandName(tcCompact) + ' ' + TuiCommandName(tcQuit);
+    if System.Length(LText) > ALayout.Composer.Width then
+      LText := System.Copy(LText, 1, ALayout.Composer.Width);
+    ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y + 1, LText,
+      ThemeStyleDim(FTheme));
+  end
+  else if ALayout.Composer.Height > 1 then
+  begin
+    LText := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
+    if System.Length(LText) > ALayout.Composer.Width then
+      LText := System.Copy(LText, 1, ALayout.Composer.Width);
+    ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y + 1, LText,
+      ThemeStyleDim(FTheme));
   end;
 end;
 
 procedure TuiSession.Render(ABuf: TBuffer);
 var
   L: TTuiLayout;
-  LO: TTuiLayoutOptions;
 begin
-  LO := TuiLayoutOptionsDefault;
-  LO.ComposerH := 2;    { 输入行 + 提示行（narrow/short 自动折叠） }
-  L := TuiLayout(ABuf.Width, ABuf.Height, LO);
+  L := TuiLayout(ABuf.Width, ABuf.Height, 1, 1);
   FViewH := L.Scrollback.Height;
-  FModel.SetWrapWidth(L.Scrollback.Width);
+  FModel.SetWrapWidth(ABuf.Width);
   RenderViewport(ABuf, L);
   RenderStatusLine(ABuf, L);
   RenderComposer(ABuf, L);
-  RenderSide(ABuf, L);
 end;
 
 end.
