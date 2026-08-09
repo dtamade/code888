@@ -92,6 +92,8 @@ begin
       Result.Action := taScrollTop;
     kcEnd:
       Result.Action := taScrollBottom;
+    kcTab:
+      Result.Action := taSubviewNext;
     kcPageUp:
       begin
         Result.Action := taScrollBy;

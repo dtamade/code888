@@ -41,6 +41,8 @@ uses
   code888.tui.layout;
 
 type
+  TuiSlashGroupArray = array of TuiSlashGroup;
+
   TuiSession = class
   private
     FModel: TScrollbackModel;       { 只读投影源；owner }
@@ -80,8 +82,16 @@ type
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
     function WorkbenchActive(const ALayout: TTuiLayout): Boolean;
     procedure RenderWorkbenchFrame(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderTabbar(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderSubview(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderTodoView(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderSubagentsView(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure BuildSlashList(out AMatched: TuiCommandMetaArray;
+      out AGroups: TuiSlashGroupArray; out ASelIdx: Integer);
+    function SlashSelName: string;
     procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TTuiLayout);
     function WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
       const AName: string; const AHits: array of Integer): Integer;
   public
@@ -323,6 +333,7 @@ end;
 procedure TuiSession.UpdateStatus(const AInfo: TTuiStatusInfo);
 begin
   FState.Status := AInfo;
+  FState.Todo := AInfo.Todo;
 end;
 
 procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);
@@ -334,6 +345,7 @@ function TuiSession.ApplyEvent(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
 var
   LMap: TTuiInputMap;
+  LSel: string;
 begin
   { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
     选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
@@ -342,6 +354,14 @@ begin
     FEditor.HandleKey(AEv) then
   begin
     SyncComposerFromEditor;
+    Exit(0);
+  end;
+  { S20：slash 模式 Tab = 补全选中命令名（全局 Tab 是切换子视图） }
+  if (AEv.Code = kcTab) and FState.Composer.SlashMode then
+  begin
+    LSel := SlashSelName;
+    if LSel <> '' then
+      Exit(ApplyAction(taSlashTab, 0, LSel, AEffects));
     Exit(0);
   end;
   LMap := TuiMapKey(AEv, FViewH);
@@ -369,6 +389,7 @@ begin
     FState.SlashFilter := LFilter;
     FState.SlashSel := 0;
     FState.Mode := tmSlashMenu;
+    FState.Subview := svSlash;
   end
   else
   begin
@@ -376,6 +397,8 @@ begin
     FState.SlashFilter := '';
     if FState.Mode = tmSlashMenu then
       FState.Mode := tmNormal;
+    if FState.Subview = svSlash then
+      FState.Subview := svComposer;
   end;
 end;
 
@@ -424,6 +447,20 @@ begin
         { 发送后 dispatch 清空镜像 → 同步清空 editor }
         if FState.Composer.Input.Text = '' then
           FEditor.Clear;
+      end;
+    taSlashTab:
+      begin
+        { 补全 filter 后回写 editor（dispatch 只管状态镜像；editor 是唯一
+          输入真源，ApplyEvent 的 slash Tab 分支传选中名进来） }
+        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+        FEditor.Clear;
+        LI := 0;
+        while LI < UTF8Length('/' + FState.SlashFilter) do
+        begin
+          FEditor.InsertChar(UTF8CodePointAt('/' + FState.SlashFilter, LI));
+          Inc(LI);
+        end;
+        SyncComposerFromEditor;
       end;
     else
       Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
@@ -645,8 +682,9 @@ begin
   begin
     LX0 := ALayout.Workbench.X + 2;
     LXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2;
-    { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底） }
-    ABuf.FillRect(TRect.Make(LX0, ALayout.Workbench.Bottom - 2,
+    { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底）：
+      S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行 }
+    ABuf.FillRect(TRect.Make(LX0, ALayout.Status.Y,
       LXMax - LX0, 1), ' ', StyleFgBg(FTheme.Soft, FTheme.Surface));
     LText := TuiStatusLine(FState.Status) + '  ' +
       'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
@@ -674,7 +712,7 @@ begin
     LText := System.Copy(LText, 1, LXMax - LX0 - 7);
   if FAnimEnabled and (FState.Status.State = 'running') then
     LText := LText + ' ' + LSpin;
-  ABuf.SetString(LX0, ALayout.Workbench.Bottom - 2, LText, LStyle);
+  ABuf.SetString(LX0, ALayout.Status.Y, LText, LStyle);
   { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
   if FAnimEnabled and (FState.Status.State = 'running') then
   begin
@@ -684,13 +722,13 @@ begin
     if LEnd > System.Length(LText) then
       LEnd := System.Length(LText);
     if LEnd > LBandPos then
-      ABuf.SetString(LX0 + LBandPos, ALayout.Workbench.Bottom - 2,
+      ABuf.SetString(LX0 + LBandPos, ALayout.Status.Y,
         System.Copy(LText, LBandPos + 1, LEnd - LBandPos),
         ThemeStyleFocus(FTheme));
     { 呼吸光标后缀（预算 1 行；最后写） }
     if System.Length(LText) + 1 < LXMax - LX0 then
       ABuf.SetString(LX0 + System.Length(LText),
-        ALayout.Workbench.Bottom - 2, '▍',
+        ALayout.Status.Y, '▍',
         StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
         BreathingT(AnimFrame))));
   end;
@@ -727,6 +765,44 @@ begin
   LBorder := LBorder + '╯';
   ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Bottom - 1, LBorder,
     LStyle);
+  { S20 切换条（HSep + 标签行）：状态行下方；激活子视图 accent 高亮
+    （WORKBENCH §3.3：accent 底 20% 混入 surface + accent 文字） }
+  RenderTabbar(ABuf, ALayout);
+end;
+
+{ S20 子视图切换条：'├─ [composer] [slash] [todo] [subagents] ─' }
+procedure TuiSession.RenderTabbar(ABuf: TBuffer; const ALayout: TTuiLayout);
+const
+  kTabs: array[TTuiSubview] of string =
+    ('composer', 'slash', 'todo', 'subagents');
+var
+  LRow, LX: Integer;
+  LS: TTuiSubview;
+  LStyle: TStyle;
+  LText: string;
+begin
+  if not WorkbenchActive(ALayout) then
+    Exit;
+  LRow := ALayout.Subview.Top - 1;
+  ABuf.FillRect(TRect.Make(ALayout.Workbench.X, LRow,
+    ALayout.Workbench.Width, 1), ' ',
+    StyleFgBg(FTheme.Text, FTheme.Surface));
+  ABuf.SetString(ALayout.Workbench.X + 1, LRow, '├─',
+    ThemeStyleBorder(FTheme));
+  LX := ALayout.Workbench.X + 4;
+  for LS := Low(TTuiSubview) to High(TTuiSubview) do
+  begin
+    LText := '[' + kTabs[LS] + ']';
+    if LS = FState.Subview then
+      LStyle := StyleFgBg(FTheme.Primary,
+        ColorInterp(FTheme.Surface, FTheme.Primary, 0.2))
+    else
+      LStyle := StyleFg(FTheme.Soft);
+    ABuf.SetString(LX, LRow, LText, LStyle);
+    LX := LX + System.Length(LText) + 1;
+    if LX > ALayout.Workbench.Right - 10 then
+      Break;
+  end;
 end;
 
 { 工作台启用（非 narrow/short） }
@@ -800,15 +876,169 @@ end;
   独立于 Hint 行 → narrow/short 档均可用。composer 输入保留（Esc 恢复）。 }
 { slash 弹出层（UX §4.2）：filter 行 + 分组列表（组头 Dim 小字、选中行 Accent
   底 + ▸、fuzzy 命中反色）+ 空态 + 提示行；自底向上叠，超高截断 }
-procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
+{ 构建 slash 匹配列表（顺序 = 命令表序 = 组内序）；ASelIdx 越界收敛 }
+procedure TuiSession.BuildSlashList(out AMatched: TuiCommandMetaArray;
+  out AGroups: TuiSlashGroupArray; out ASelIdx: Integer);
 var
   LCmds: TuiCommandMetaArray;
   LFilter: string;
   LHits: array[0..7] of Integer;
+  LI: Integer;
+begin
+  LCmds := TuiSlashCommands;
+  LFilter := FState.SlashFilter;
+  System.SetLength(AMatched, 0);
+  System.SetLength(AGroups, 0);
+  for LI := 0 to System.Length(LCmds) - 1 do
+    if TuiSlashMatch(LFilter, LCmds[LI].Name, LHits) then
+    begin
+      System.SetLength(AMatched, System.Length(AMatched) + 1);
+      AMatched[System.Length(AMatched) - 1] := LCmds[LI];
+      if (System.Length(AGroups) = 0) or
+        (AGroups[System.Length(AGroups) - 1] <> LCmds[LI].Group) then
+      begin
+        System.SetLength(AGroups, System.Length(AGroups) + 1);
+        AGroups[System.Length(AGroups) - 1] := LCmds[LI].Group;
+      end;
+    end;
+  ASelIdx := FState.SlashSel;
+  if (ASelIdx >= System.Length(AMatched)) and (System.Length(AMatched) > 0) then
+    ASelIdx := System.Length(AMatched) - 1;
+end;
+
+{ S20：slash 模式下 Tab 补全的选中命令名（无选中返回空） }
+function TuiSession.SlashSelName: string;
+var
+  LMatched: TuiCommandMetaArray;
+  LGroups: TuiSlashGroupArray;
+  LSel: Integer;
+begin
+  Result := '';
+  BuildSlashList(LMatched, LGroups, LSel);
+  if (LSel >= 0) and (LSel < System.Length(LMatched)) then
+    Result := LMatched[LSel].Name;
+end;
+
+{ 窄/短档 slash 覆盖层：scrollback 底部自顶向下写
+  （filter 行 → 组头/命令 → 提示行），超高截断 }
+procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+var
+  LFilter: string;
+  LHits: array[0..7] of Integer;
   LMatched: array of TuiCommandMeta;
   LGroups: array of TuiSlashGroup;
-  LI, LJ, LK: Integer;
-  LRow, LRowBase: Integer;
+  LI, LK: Integer;
+  LRowBase, LTopRow, LHintRow: Integer;
+  LText: string;
+  LStyle: TStyle;
+  LGroup: TuiSlashGroup;
+  LSelIdx: Integer;
+  LName: string;
+  LCol: Integer;
+  LDesc: string;
+begin
+  BuildSlashList(LMatched, LGroups, LSelIdx);
+  LFilter := FState.SlashFilter;
+  LTopRow := ALayout.Scrollback.Bottom - 3;
+  if LTopRow < ALayout.Scrollback.Y then
+    LTopRow := ALayout.Scrollback.Y;
+  LHintRow := ALayout.Scrollback.Bottom - 1;
+  LRowBase := LTopRow;
+  { 列表（空态单行） }
+  if System.Length(LMatched) = 0 then
+  begin
+    LText := 'no matching commands';
+    if System.Length(LText) > ALayout.Scrollback.Width then
+      LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+    ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
+  end
+  else
+  begin
+    LK := 0;
+    for LI := 0 to System.Length(LGroups) - 1 do
+    begin
+      LGroup := LGroups[LI];
+      if LRowBase >= LHintRow then
+        Break;
+      LText := '  ' + TuiSlashGroupName(LGroup);
+      if System.Length(LText) > ALayout.Scrollback.Width then
+        LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+      ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
+      Inc(LRowBase);
+      while (LK < System.Length(LMatched)) and
+        (LMatched[LK].Group = LGroup) do
+      begin
+        if LRowBase >= LHintRow then
+          Break;
+        LName := LMatched[LK].Name;
+        if LK = LSelIdx then
+          LStyle := StyleFgBg(FTheme.Text, FTheme.Primary)
+        else
+          LStyle := ThemeStyleText(FTheme);
+        LCol := 0;
+        if LK = LSelIdx then
+        begin
+          ABuf.SetString(LCol, LRowBase, '▸ ', LStyle);
+          LCol := LCol + 2;
+        end
+        else
+        begin
+          ABuf.SetString(LCol, LRowBase, '  ', LStyle);
+          LCol := LCol + 2;
+        end;
+        ABuf.SetString(LCol, LRowBase, LMatched[LK].Icon + ' ', LStyle);
+        LCol := LCol + System.Length(LMatched[LK].Icon) + 1;
+        if LK = LSelIdx then
+          ABuf.SetString(LCol, LRowBase, LName, LStyle)
+        else if TuiSlashMatch(LFilter, LName, LHits) then
+        begin
+          LCol := LCol + WriteSlashName(ABuf, LRowBase, LCol, LName, LHits);
+          LCol := LCol + 0;
+        end
+        else
+          ABuf.SetString(LCol, LRowBase, LName, LStyle);
+        LCol := LCol + System.Length(LName);
+        if (LCol + 3 + System.Length(LMatched[LK].Desc) <
+          ALayout.Scrollback.Width) and (LK <> LSelIdx) then
+        begin
+          LDesc := System.Copy(LMatched[LK].Desc, 1,
+            ALayout.Scrollback.Width - LCol - 2);
+          ABuf.SetString(ALayout.Scrollback.Width - System.Length(LDesc),
+            LRowBase, LDesc, ThemeStyleSoft(FTheme));
+        end;
+        Inc(LK);
+        Inc(LRowBase);
+      end;
+    end;
+  end;
+  { 提示行 }
+  if LRowBase <= LHintRow then
+  begin
+    LText := '↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭';
+    if System.Length(LText) > ALayout.Scrollback.Width then
+      LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+    ABuf.SetString(0, LHintRow, LText, ThemeStyleDim(FTheme));
+  end;
+  { filter 行（列表上方） }
+  if LTopRow > ALayout.Scrollback.Y then
+    Dec(LTopRow);
+  LText := '/ ' + LFilter;
+  ABuf.SetString(0, LTopRow, LText, ThemeStyleText(FTheme));
+  { 覆盖区下方清残 }
+  if LTopRow > ALayout.Scrollback.Y then
+    ABuf.ClearRect(TRect.Make(0, ALayout.Scrollback.Y,
+      ALayout.Scrollback.Width, LTopRow - ALayout.Scrollback.Y));
+end;
+
+procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
+var
+  LFilter: string;
+  LHits: array[0..7] of Integer;
+  LMatched: array of TuiCommandMeta;
+  LGroups: array of TuiSlashGroup;
+  LI, LK: Integer;
+  LRow, LRowBase, LTopRow, LHintRow: Integer;
   LText: string;
   LStyle: TStyle;
   LGroup: TuiSlashGroup;
@@ -819,42 +1049,39 @@ var
 begin
   if not FState.Composer.SlashMode then
     Exit;
-  LCmds := TuiSlashCommands;
+  if (ALayout.Subview.Height = 0) or (not WorkbenchActive(ALayout)) then
+  begin
+    { 窄/短档无子视图区：回退 scrollback 底部覆盖（WORKBENCH §5.2 修正后
+      覆盖层仅窄档保留；宽档内嵌不遮消息） }
+    RenderSlashOverlay(ABuf, ALayout);
+    Exit;
+  end;
+  BuildSlashList(LMatched, LGroups, LSelIdx);
   LFilter := FState.SlashFilter;
-  { 匹配列表（顺序 = 命令表序 = 组内序） }
-  SetLength(LMatched, 0);
-  SetLength(LGroups, 0);
-  for LI := 0 to System.Length(LCmds) - 1 do
-    if TuiSlashMatch(LFilter, LCmds[LI].Name, LHits) then
-    begin
-      System.SetLength(LMatched, System.Length(LMatched) + 1);
-      LMatched[System.Length(LMatched) - 1] := LCmds[LI];
-      if (System.Length(LGroups) = 0) or
-        (LGroups[System.Length(LGroups) - 1] <> LCmds[LI].Group) then
-      begin
-        System.SetLength(LGroups, System.Length(LGroups) + 1);
-        LGroups[System.Length(LGroups) - 1] := LCmds[LI].Group;
-      end;
-    end;
-  LSelIdx := FState.SlashSel;
-  if (LSelIdx >= System.Length(LMatched)) and (System.Length(LMatched) > 0) then
-    LSelIdx := System.Length(LMatched) - 1;
-  { 列表从底向上叠：提示行 + 列表 + filter 行 }
-  LRowBase := ALayout.Scrollback.Bottom;
-  { 提示行 }
-  Dec(LRowBase);
-  LText := '↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭';
-  if System.Length(LText) > ALayout.Scrollback.Width then
-    LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
-  ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
+  { S20 内嵌：自顶向下写（filter 行 → 组头/命令 → 提示行固定最底）；
+    内容超区高 → 列表顶部截断（不遮切换条/状态/消息区，WORKBENCH §5） }
+  LTopRow := ALayout.Subview.Top;
+  LHintRow := ALayout.Subview.Bottom - 1;
+  LRowBase := LTopRow + 1;
+  { 提示行（区高 1 时并入 filter 行尾部，见下方 filter 绘制） }
+  if LHintRow > LTopRow then
+  begin
+    LText := '↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭';
+    if System.Length(LText) > ALayout.Subview.Width then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    ABuf.SetString(0, LHintRow, LText, ThemeStyleDim(FTheme));
+  end;
   { 列表（空态单行） }
   if System.Length(LMatched) = 0 then
   begin
-    LText := 'no matching commands';
-    if System.Length(LText) > ALayout.Scrollback.Width then
-      LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
-    ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
-    Dec(LRowBase);
+    if LRowBase < LHintRow then
+    begin
+      LText := 'no matching commands';
+      if System.Length(LText) > ALayout.Subview.Width then
+        LText := System.Copy(LText, 1, ALayout.Subview.Width);
+      ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
+      Inc(LRowBase);
+    end;
   end
   else
   begin
@@ -862,16 +1089,19 @@ begin
     for LI := 0 to System.Length(LGroups) - 1 do
     begin
       LGroup := LGroups[LI];
-      { 组头 }
-      Dec(LRowBase);
+      { 组头（区高不足则停，余项不显示） }
+      if LRowBase >= LHintRow then
+        Break;
       LText := '  ' + TuiSlashGroupName(LGroup);
-      if System.Length(LText) > ALayout.Scrollback.Width then
-        LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+      if System.Length(LText) > ALayout.Subview.Width then
+        LText := System.Copy(LText, 1, ALayout.Subview.Width);
       ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
+      Inc(LRowBase);
       { 组内命令 }
       while (LK < System.Length(LMatched)) and (LMatched[LK].Group = LGroup) do
       begin
-        Dec(LRowBase);
+        if LRowBase >= LHintRow then
+          Break;
         LName := LMatched[LK].Name;
         if LK = LSelIdx then
           LStyle := StyleFgBg(FTheme.Text, FTheme.Primary)
@@ -904,32 +1134,119 @@ begin
         LCol := LCol + System.Length(LName);
         { 描述（宽裕时右对齐；选中行不显描述，省宽度给 ▸） }
         if (LCol + 3 + System.Length(LMatched[LK].Desc) <
-          ALayout.Scrollback.Width) and (LK <> LSelIdx) then
+          ALayout.Subview.Width) and (LK <> LSelIdx) then
         begin
           LDesc := System.Copy(LMatched[LK].Desc, 1,
-            ALayout.Scrollback.Width - LCol - 2);
-          ABuf.SetString(ALayout.Scrollback.Width - System.Length(LDesc),
+            ALayout.Subview.Width - LCol - 2);
+          ABuf.SetString(ALayout.Subview.Width - System.Length(LDesc),
             LRowBase, LDesc, ThemeStyleSoft(FTheme));
         end;
         Inc(LK);
+        Inc(LRowBase);
       end;
     end;
   end;
-  { filter 行 }
-  Dec(LRowBase);
+  { filter 行（子视图区顶行，固定可见） }
   LText := '/ ' + LFilter;
-  ABuf.SetString(0, LRowBase, LText, ThemeStyleText(FTheme));
+  if LHintRow <= LTopRow then
+    LText := LText + '  · Esc 关闭';
+  ABuf.SetString(0, ALayout.Subview.Top, LText, ThemeStyleText(FTheme));
   LCol := System.Length(LText);
   if (LSelIdx >= 0) and (LSelIdx < System.Length(LMatched)) then
   begin
-    LText := '  ▸ ' + LMatched[LSelIdx].Name + '  ' + LMatched[LSelIdx].Desc;
-    if LCol + System.Length(LText) < ALayout.Scrollback.Width then
-      ABuf.SetString(LCol, LRowBase, LText, ThemeStyleSoft(FTheme));
+    LText := '  ▸ ' + LMatched[LSelIdx].Name + '  ' +
+      LMatched[LSelIdx].Desc;
+    if LCol + System.Length(LText) < ALayout.Subview.Width then
+      ABuf.SetString(LCol, ALayout.Subview.Top, LText,
+        ThemeStyleSoft(FTheme));
   end;
-  { 列表上方清残 }
-  if LRowBase > ALayout.Scrollback.Y then
-    ABuf.ClearRect(TRect.Make(0, ALayout.Scrollback.Y, ALayout.Scrollback.Width,
-      LRowBase - ALayout.Scrollback.Y));
+  { 列表区顶部清残（filter 行之下、列表未及处） }
+  if LRowBase < LHintRow then
+    ABuf.ClearRect(TRect.Make(ALayout.Subview.X, LRowBase,
+      ALayout.Subview.Width, LHintRow - LRowBase));
+end;
+
+
+{ S20 子视图内容：todo / subagents（slash 由 RenderSlashMenu 负责）。
+  空态显示占位文本；数据列表从子视图区顶行起写 }
+procedure TuiSession.RenderSubview(ABuf: TBuffer; const ALayout: TTuiLayout);
+begin
+  if (ALayout.Subview.Height = 0) or (not WorkbenchActive(ALayout)) then
+    Exit;
+  case FState.Subview of
+    svComposer:
+      ABuf.ClearRect(ALayout.Subview);
+    svSlash:
+      begin
+        { slash 菜单已由 RenderSlashMenu 内嵌绘制；顶部残迹交它清 }
+      end;
+    svTodo:
+      RenderTodoView(ABuf, ALayout);
+    svSubagents:
+      RenderSubagentsView(ABuf, ALayout);
+  end;
+end;
+
+procedure TuiSession.RenderTodoView(ABuf: TBuffer; const ALayout: TTuiLayout);
+var
+  LI: Integer;
+  LRow: Integer;
+  LText: string;
+  LMark: string;
+begin
+  LRow := ALayout.Subview.Top;
+  if System.Length(FState.Todo) = 0 then
+  begin
+    LText := '暂无待办（runtime 待办投影接入后填充）';
+    if System.Length(LText) > ALayout.Subview.Width then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
+    Exit;
+  end;
+  for LI := 0 to System.Length(FState.Todo) - 1 do
+  begin
+    if LRow >= ALayout.Subview.Bottom then
+      Break;
+    case FState.Todo[LI].Status of
+      'done': LMark := '✓';
+      'running': LMark := '…';
+      else LMark := '○';
+    end;
+    LText := LMark + ' ' + FState.Todo[LI].Content;
+    if System.Length(LText) > ALayout.Subview.Width then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, ThemeStyleText(FTheme));
+    Inc(LRow);
+  end;
+end;
+
+procedure TuiSession.RenderSubagentsView(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+var
+  LI: Integer;
+  LRow: Integer;
+  LText: string;
+begin
+  LRow := ALayout.Subview.Top;
+  if System.Length(FState.Side.Subagents) = 0 then
+  begin
+    LText := '无运行子代理';
+    if System.Length(LText) > ALayout.Subview.Width then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
+    Exit;
+  end;
+  for LI := 0 to System.Length(FState.Side.Subagents) - 1 do
+  begin
+    if LRow >= ALayout.Subview.Bottom then
+      Break;
+    LText := FState.Side.Subagents[LI].Name;
+    if System.Length(LText) > ALayout.Subview.Width - 2 then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width - 2);
+    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
+      ThemeStyleText(FTheme));
+    Inc(LRow);
+  end;
 end;
 
 { fuzzy 命中子串反色（write 分段；返回写过的列数） }
@@ -992,6 +1309,7 @@ begin
   RenderStatusLine(ABuf, L);
   RenderComposer(ABuf, L);
   RenderSlashMenu(ABuf, L);
+  RenderSubview(ABuf, L);
 end;
 
 end.

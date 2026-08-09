@@ -113,13 +113,15 @@ begin
       CheckTrue(Disjoint(L.Status, L.Side), 'status/side');
       if L.Workbench.Height > 0 then
       begin
-        { 容器模式：外框贴底，内部 = 顶边 + 输入区 + 状态行 + 底边 }
+        { 容器模式：外框贴底，内部（自上而下）= 顶边 + 输入区 + 状态行 +
+          切换条 + 子视图区 + 底边（S20） }
         CheckTrue(L.Workbench.Bottom = H, 'workbench at bottom');
         CheckTrue(L.Composer.Top = L.Workbench.Top + 1, 'input below top frame');
-        CheckTrue(L.Composer.Bottom = H - 2, 'input above status row');
-        CheckTrue(L.Status.Top = H - 2, 'status row at H-2');
-        CheckTrue(L.Status.Bottom = H - 1, 'status above bottom frame');
-        CheckTrue(L.Workbench.Height >= 4, 'workbench min 4 rows');
+        CheckTrue(L.Composer.Bottom <= L.Status.Top, 'input above status');
+        CheckTrue(L.Status.Bottom <= L.Subview.Top, 'status above tabbar');
+        CheckTrue(L.Subview.Top = L.Status.Bottom + 1, 'tabbar row between');
+        CheckTrue(L.Subview.Bottom = H - 1, 'subview above bottom frame');
+        CheckTrue(L.Workbench.Height >= 6, 'workbench min 6 rows');
         LSum := L.TopPad + L.Scrollback.Height + L.Hint.Height +
           L.Workbench.Height;
       end
@@ -129,6 +131,8 @@ begin
       CheckTrue(LSum = H, 'vertical sum at ' + IntToStr(W) + 'x' + IntToStr(H));
       CheckTrue(L.Scrollback.Width <= W, 'sb width at ' + IntToStr(W) + 'x' + IntToStr(H));
       CheckTrue(L.Composer.Width <= W, 'composer width at ' + IntToStr(W) + 'x' + IntToStr(H));
+      CheckTrue(Disjoint(L.Scrollback, L.Subview), 'sb/subview');
+      CheckTrue(Disjoint(L.Hint, L.Subview), 'hint/subview');
       if L.Workbench.Height > 0 then
         CheckTrue(L.Workbench.Bottom = H, 'workbench at bottom')
       else
@@ -144,24 +148,28 @@ begin
     end;
 end;
 
-{ WORKBENCH 动态高（S19）：输入行数 → 容器高，上界 clamp }
+{ WORKBENCH 动态高（S19+S20）：输入行数 → 容器高（含切换条+子视图区），上界 clamp }
 procedure TestWorkbenchHeight;
 var
   L: TTuiLayout;
 begin
   L := TuiLayout(120, 24, False, 1);
-  CheckEqual(4, L.Workbench.Height, 'wb 4 rows at 1 input line');
+  CheckEqual(8, L.Workbench.Height, 'wb 8 rows at 1 input line');
   CheckEqual(1, L.Composer.Height, 'input 1 line');
-  CheckEqual(19, L.Scrollback.Height, 'sb loses frame rows');
+  CheckEqual(15, L.Scrollback.Height, 'sb loses container rows');
+  CheckEqual(1, L.Status.Height, 'status row');
+  CheckEqual(3, L.Subview.Height, 'subview area 3 rows at 24');
   L := TuiLayout(120, 24, False, 3);
-  CheckEqual(6, L.Workbench.Height, 'wb grows with input lines');
   CheckEqual(3, L.Composer.Height, 'input 3 lines');
+  CheckEqual(1, L.Subview.Height, 'subview shrinks to 1');
+  CheckEqual(8, L.Workbench.Height, 'wb stays bounded');
   L := TuiLayout(120, 24, False, 99);
   CheckTrue(L.Workbench.Height <= 12, 'wb capped at kWorkbenchMaxH');
-  L := TuiLayout(120, 30, False, 6);
-  CheckEqual(6, L.Composer.Height, 'input lines at 30 rows');
   L := TuiLayout(120, 30, False, 9);
-  CheckEqual(7, L.Composer.Height, 'input capped by H div 3 rule');
+  CheckEqual(5, L.Composer.Height, 'input capped by H div 3 rule');
+  CheckEqual(1, L.Subview.Height, 'subview min 1 row');
+  L := TuiLayout(120, 60, False, 1);
+  CheckTrue(L.Subview.Height >= 3, 'tall screen gives subview room');
   { narrow / short：降级无边框，Workbench 空 }
   L := TuiLayout(50, 10, False, 3);
   CheckEqual(0, L.Workbench.Height, 'short no workbench');

@@ -23,7 +23,14 @@ uses
   code888.tui.slash;
 
 type
-  { 状态条内容：state / budget / session / 逻辑根 }
+  { S20 todo 条目（WORKBENCH §4：runtime 待办投影；只读展示） }
+  TTodoItem = record
+    Status: string;      { done / running / pending }
+    Content: string;
+  end;
+  TTodoItemArray = array of TTodoItem;
+
+  { 状态条内容：state / budget / session / 逻辑根 + S20 待办投影 }
   TTuiStatusInfo = record
     State: string;       { idle / running / confirming / error }
     SessionId: string;
@@ -31,6 +38,7 @@ type
     TokensUsed: Int64;
     TokensLimit: Int64;
     BudgetPct: Integer;  { 0..100 }
+    Todo: TTodoItemArray;
   end;
 
   { Composer 编辑状态（core TInputState 粘合，含 placeholder 语义） }
@@ -51,6 +59,10 @@ type
   end;
 
   TTuiMode = (tmNormal, tmSlashMenu, tmSessionPicker);
+
+  { S20：工作台子视图（WORKBENCH §1/§4）——composer 默认；slash 输入 / 进入；
+    todo/subagents 由 Tab 切换（切换条 [composer][slash][todo][subagents]） }
+  TTuiSubview = (svComposer, svSlash, svTodo, svSubagents);
 
   { 子代理状态（VIEWS.md §3.1） }
   TSubagentStatus = (ssRunning, ssDone, ssFailed);
@@ -80,9 +92,11 @@ type
     Composer: TTuiComposer;
     Status: TTuiStatusInfo;
     Mode: TTuiMode;
+    Subview: TTuiSubview;  { S20 激活子视图（Tab 循环切换） }
     SlashFilter: string;   { slash 菜单过滤词 }
     SlashSel: Integer;     { slash 菜单选中索引（0..匹配数-1） }
     SlashItems: array of string;
+    Todo: TTodoItemArray;  { S20 待办列表（UpdateStatus 注入） }
     Side: TTuiSideExt;     { 右栏数据源（wide + PanelsVisible 才显示） }
     PanelsVisible: Boolean;{ 右栏开关（auto：wide 判定由布局承担） }
     FoldExpanded: array of Int64;  { 展开的折叠块索引（S12；滚动焦点 Enter 切换） }
@@ -109,7 +123,8 @@ type
     taSlashNext,        { slash 菜单：下一条（AArg = 匹配总数） }
     taSlashPrev,        { slash 菜单：上一条（AArg = 匹配总数） }
     taSlashTab,         { slash 菜单：Tab 补全选中命令名（AArgStr = 选中名） }
-    taSlashCommand      { 执行 slash 命令（已选定） }
+    taSlashCommand,     { 执行 slash 命令（已选定） }
+    taSubviewNext       { S20 切换条：下一个子视图（Tab 循环） }
   );
 
   { Effect：IO 边界（唯一可调 runtime 的出口） }
@@ -202,6 +217,7 @@ begin
   Result.View.Mode := smFollow;
   Result.Composer.Input := TInputState.Empty;
   Result.Composer.Active := True;
+  Result.Subview := svComposer;
   Result.Mode := tmNormal;
   Result.Status.State := 'idle';
   Result.PanelsVisible := True;
@@ -340,6 +356,8 @@ begin
           AState.Mode := tmNormal;
         end;
         AState.Composer.Input := TInputState.Empty;
+        if AState.Subview <> svComposer then
+          AState.Subview := svComposer;
       end;
     taTogglePanels:
       AState.PanelsVisible := not AState.PanelsVisible;
@@ -370,6 +388,11 @@ begin
     taSlashTab:
       if AArgStr <> '' then
         AState.SlashFilter := AArgStr;
+    taSubviewNext:
+      if AState.Subview = High(TTuiSubview) then
+        AState.Subview := Low(TTuiSubview)
+      else
+        AState.Subview := Succ(AState.Subview);
     taSlashCommand:
       begin
         case TuiCommandParse(AArgStr) of

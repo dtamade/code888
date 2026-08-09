@@ -49,6 +49,22 @@ begin
     Result := Result + CellGlyphAsString(ABuf.CellAt(I, AY)^);
 end;
 
+{ 去空格版行串（全角字符的 Skip 尾格会转空格，含全角文本的连续子串
+  断言用本函数避开——core 标记位 cell 的 glyph 不参与匹配） }
+function RowText(ABuf: TBuffer; AY: Integer): string;
+var
+  I: Integer;
+  LG: string;
+begin
+  Result := '';
+  for I := 0 to ABuf.Width - 1 do
+  begin
+    LG := CellGlyphAsString(ABuf.CellAt(I, AY)^);
+    if LG <> ' ' then
+      Result := Result + LG;
+  end;
+end;
+
 function AllAsString(ABuf: TBuffer): string;
 var
   I: Integer;
@@ -115,6 +131,127 @@ begin
   B.Free;
 end;
 
+
+{ S20 门测：Tab 循环切换子视图（composer→todo→subagents→composer），
+  Esc 回 composer；切换条渲染在各态 }
+procedure TestSubviewTab;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.State.Subview = svComposer, 'default subview composer');
+  CheckTrue(Pos('composer', RowAsString(B, 24)) > 0, 'tabbar shows composer');
+  { Tab ×3：composer → slash → todo → subagents }
+  Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Subview = svSubagents, 'tab cycles to subagents');
+  { Tab 循环回 composer }
+  Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Subview = svComposer, 'tab wraps to composer');
+  { Esc → 回 composer }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Subview = svComposer, 'esc returns to composer');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S20 门测：todo 空态占位 + 注入数据渲染 }
+procedure TestSubviewTodo;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  SInfo: TTuiStatusInfo;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  SInfo := Default(TTuiStatusInfo);
+  Sess.UpdateStatus(SInfo);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Subview = svTodo, 'subview todo');
+  CheckTrue(Pos('暂无待办', RowText(B, 25)) > 0, 'todo empty state');
+  { 注入两条 → 渲染 }
+  SInfo.Todo := Default(TTodoItemArray);
+  System.SetLength(SInfo.Todo, 2);
+  SInfo.Todo[0].Status := 'done';
+  SInfo.Todo[0].Content := 'feat: workbench container';
+  SInfo.Todo[1].Status := 'running';
+  SInfo.Todo[1].Content := 'feat: subview tabs';
+  Sess.UpdateStatus(SInfo);
+  Sess.Render(B);
+  CheckTrue(Pos('✓feat:workbenchcontainer', RowText(B, 25)) > 0,
+    'todo row 1');
+  CheckTrue(Pos('…feat:subviewtabs', RowText(B, 26)) > 0,
+    'todo row 2');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S20 门测：subagents 空态（列表 T1 后由 runtime 填充） }
+procedure TestSubviewSubagents;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Subview = svSubagents, 'subview subagents');
+  CheckTrue(Pos('无运行子代理', RowText(B, 25)) > 0,
+    'subagents empty state');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S20 门测：slash 内嵌子视图区，不遮消息/状态/输入/切换条 }
+procedure TestSlashEmbedded;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.ApplyAction(taTypeChar, 0, '/', Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0,
+    'scrollback not covered');
+  CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer intact');
+  CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'status row intact');
+  CheckTrue(Pos('composer', RowAsString(B, 24)) > 0, 'tabbar intact');
+  CheckTrue(Pos('/ ', RowAsString(B, 25)) > 0, 'slash filter row in subview');
+  { 列表仅存在于子视图区内（26/27），不越 24/28 }
+  CheckTrue(Pos('resume', RowAsString(B, 27)) > 0, 'slash command listed');
+  Sess.Free;
+  B.Free;
+end;
+
 { S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
 procedure TestStatusAnimation;
 var
@@ -138,25 +275,25 @@ begin
   { 帧 0：spinner '⠋' }
   Sess.NowSeconds := 0;
   Sess.Render(B);
-  R := RowAsString(B, 28);
+  R := RowAsString(B, 23);
   CheckTrue(Pos('⠋', R) > 0, 'spinner frame 0');
   CheckTrue(Pos('▍', R) > 0, 'breathing cursor shown');
   { 帧推进：1/kMotionFps 秒 → 帧 1 '⠙' }
   Sess.NowSeconds := 1.0 / kMotionFps;
   Sess.Render(B);
-  CheckTrue(Pos('⠙', RowAsString(B, 28)) > 0, 'spinner frame 1');
+  CheckTrue(Pos('⠙', RowAsString(B, 23)) > 0, 'spinner frame 1');
   { shimmer band：状态文本前段被 Focus 样式覆盖（fg=Bg/bg=Primary） }
   CheckTrue(
-    ColorEquals(B.CellAt(2, 28)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(3, 28)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(4, 28)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(5, 28)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(6, 28)^.Bg, Th.Primary),
+    ColorEquals(B.CellAt(2, 23)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(3, 23)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(4, 23)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(5, 23)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(6, 23)^.Bg, Th.Primary),
     'shimmer band highlight present');
   { 关闭动画 → 无 spinner/无呼吸 }
   Sess.AnimationsEnabled := False;
   Sess.Render(B);
-  R := RowAsString(B, 28);
+  R := RowAsString(B, 23);
   CheckTrue(Pos('⠋', R) = 0, 'spinner off when disabled');
   CheckTrue(Pos('▍', R) = 0, 'cursor off when disabled');
   { 新内容指示：fixed 视口 + 新行到达 → ▼ N new }
@@ -191,16 +328,16 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'scrollback first row');
-  CheckTrue(Pos('Enter', RowAsString(B, 28)) > 0, 'workbench status row 28');
-  CheckTrue(Pos('idle', RowAsString(B, 28)) > 0, 'status text in workbench');
-  CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'composer row 27');
-  CheckTrue(Pos('╭', RowAsString(B, 26)) > 0, 'workbench top border');
+  CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'workbench status row 23');
+  CheckTrue(Pos('idle', RowAsString(B, 23)) > 0, 'status text in workbench');
+  CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer row 22');
+  CheckTrue(Pos('╭', RowAsString(B, 21)) > 0, 'workbench top border');
   CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'workbench bottom border');
   { 配色层级（WORKBENCH §3.1）：输入区/状态行 Surface 底（vs 消息区 bg0） }
   { 断言避开全角字 Skip 尾格（core 标记位，bg 无意义），取 ASCII 区 }
-  CheckTrue(ColorEquals(B.CellAt(60, 27)^.Bg, Th.Surface),
+  CheckTrue(ColorEquals(B.CellAt(60, 22)^.Bg, Th.Surface),
     'input row surface bg');
-  CheckTrue(ColorEquals(B.CellAt(60, 28)^.Bg, Th.Surface),
+  CheckTrue(ColorEquals(B.CellAt(60, 23)^.Bg, Th.Surface),
     'status row surface bg');
   CheckTrue(not ColorEquals(B.CellAt(10, 0)^.Bg, Th.Surface),
     'scrollback stays on bg');
@@ -224,26 +361,26 @@ begin
   { 未开 slash：无菜单，正常三区 }
   Sess.Render(B);
   { 容器模式：快捷键提示并入状态行（RenderHint 容器模式折叠） }
-  CheckTrue(Pos('Enter', RowAsString(B, 28)) > 0, 'hint merged in status row');
+  CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'hint merged in status row');
   { 输入 '/' → 分组列表弹出层盖 scrollback 底部（提示 24/组头 23/命令 22 起） }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
   Sess.Render(B);
-  R0 := RowAsString(B, 23);
+  R0 := RowAsString(B, 26);
   R1 := RowAsString(B, 27);
-  CheckTrue(Pos('resume', RowAsString(B, 22)) > 0, 'overlay lists commands');
-  CheckTrue(Pos('/', RowAsString(B, 23)) = 0, 'group header row (no slash)');
-  CheckTrue(Pos('Esc', RowAsString(B, 24)) > 0, 'overlay hint row');
-  CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'composer input preserved');
+  CheckTrue(Pos('resume', RowAsString(B, 27)) > 0, 'overlay lists commands');
+  CheckTrue(Pos('/', RowAsString(B, 26)) = 0, 'group header row (no slash)');
+  CheckTrue(Pos('Esc', RowAsString(B, 28)) > 0, 'overlay hint row');
+  CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer input preserved');
   { fuzzy 过滤：h → 只剩 /help }
   Sess.ApplyAction(taTypeChar, 0, 'h', Fx);
   Sess.Render(B);
-  CheckTrue(Pos('help', RowAsString(B, 22)) > 0, 'filter h matches help');
-  CheckTrue(Pos('quit', RowAsString(B, 22)) = 0, 'filter h excludes quit');
-  CheckTrue(Pos('/ h', RowAsString(B, 21)) > 0, 'filter row shows input');
+  CheckTrue(Pos('help', RowAsString(B, 27)) > 0, 'filter h matches help');
+  CheckTrue(Pos('quit', RowAsString(B, 27)) = 0, 'filter h excludes quit');
+  CheckTrue(Pos('/ h', RowAsString(B, 25)) > 0, 'filter row shows input');
   { Esc 关闭 → 恢复 }
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   Sess.Render(B);
-  CheckTrue(Pos('Enter', RowAsString(B, 28)) > 0, 'hint restored after esc');
+  CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'hint restored after esc');
   Sess.Free;
   B.Free;
 end;
@@ -263,15 +400,12 @@ begin
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'narrow scrollback');
   CheckTrue(Pos('Enter', RowAsString(B, 8)) = 0, 'no hint row on narrow');
-  CheckTrue(Pos('❯', RowAsString(B, 9)) > 0, 'merged bottom row');
+  CheckTrue(Pos('❯', RowAsString(B, 9)) > 0, 'composer merged row 9');
   { slash 弹出：short 档（scrollback 高 9 ≥ 3）提示行 + 组列表截断显示 }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
-  WriteLn('DBG slash mode=', Sess.State.Composer.SlashMode, ' filter=[',
-    Sess.State.SlashFilter, ']');
-  WriteLn('DBG ed content=[', Sess.EditorContent, ']');
   Sess.Render(B);
   CheckTrue(Pos('Esc', RowAsString(B, 8)) > 0, 'slash hint on narrow');
-  CheckTrue(Pos('resume', RowAsString(B, 6)) > 0, 'slash overlay works on narrow');
+  CheckTrue(Pos('resume', RowAsString(B, 7)) > 0, 'slash overlay works on narrow');
   Sess.Free;
   B.Free;
 end;
@@ -445,15 +579,15 @@ begin
   Sess.SetSnapshot(MakeSnap('hello'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'single-line input row 27');
+  CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'single-line input row 22');
   { 两行输入 → 输入区变 2 行（28 状态 / 29 底边保持，顶边/输入上移） }
   Sess.ApplyAction(taTypeChar, 0, 'a', Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, [kmShift]).Key, Fx);
   Sess.ApplyAction(taTypeChar, 0, 'b', Fx);
   Sess.Render(B);
-  CheckTrue(Pos('a', RowAsString(B, 26)) > 0, 'line1 at 26');
-  CheckTrue(Pos('b', RowAsString(B, 27)) > 0, 'line2 at 27');
-  CheckTrue(Pos('╭', RowAsString(B, 25)) > 0, 'top border moved up');
+  CheckTrue(Pos('a', RowAsString(B, 21)) > 0, 'line1 at 21');
+  CheckTrue(Pos('b', RowAsString(B, 22)) > 0, 'line2 at 22');
+  CheckTrue(Pos('╭', RowAsString(B, 20)) > 0, 'top border moved up');
   CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'bottom border pinned');
   Sess.Free;
   B.Free;
@@ -563,6 +697,10 @@ begin
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('status animation (M13 S16b)', @TestStatusAnimation);
+  T.Test('subview tab cycle (S20)', @TestSubviewTab);
+  T.Test('subview todo empty state (S20)', @TestSubviewTodo);
+  T.Test('subview subagents empty state (S20)', @TestSubviewSubagents);
+  T.Test('slash embedded not covering (S20)', @TestSlashEmbedded);
 
   if not T.Run then
     Halt(1);

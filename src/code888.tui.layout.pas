@@ -46,6 +46,8 @@ const
   kWorkbenchMaxH = 12;      { 工作台容器总高上限（WORKBENCH §9.3 建议 H div 3 内） }
   kWorkbenchBorderH = 2;    { 容器顶边+底边行数 }
   kWorkbenchFrames = kWorkbenchBorderH + kStatusH;  { 边框+状态行（非输入） }
+  kTabbarH = 1;             { S20 子视图切换条（HSep + 标签行） }
+  kSubviewMaxH = 4;         { S20 子视图内容区最大行数（slash/todo/subagents） }
 
 type
   TTuiBreakpoint = (bpNarrow, bpNormal, bpWide);
@@ -57,6 +59,7 @@ type
     Status: TRect;       { 状态条（容器内状态行）；short 为空（并入 composer） }
     Composer: TRect;     { 输入区（容器内）；short = 单行无边框 }
     Workbench: TRect;    { 工作台容器外框（含边框）；narrow/short 为空 }
+    Subview: TRect;      { S20 子视图内容区（切换条下方）；narrow/short 为空 }
     Hint: TRect;         { workbench 提示行；narrow/short 为空 }
     PadL, PadR: Integer; { 消息区左右留白（narrow=0，normal/wide=kPadNormal） }
     Breakpoint: TTuiBreakpoint;   { 诊断/测试用（bpWide = 容纳判定成功） }
@@ -67,8 +70,12 @@ type
 { 右栏容纳判定：sideW = min(W div 3, kSideMaxW) ≥ kSideMinW 且 主列 ≥ kMainMinW }
 function TuiTrySide(AWidth: Integer): Boolean;
 
-{ 工作台输入行数（WORKBENCH §5）：上限 = min(H div 3, kWorkbenchMaxH) - 边框与状态行 }
+{ 工作台输入行数（WORKBENCH §5 + S20 切换条/子视图预算）：
+  上限 = min(H div 3, kWorkbenchMaxH) - 边框/状态/切换条/子视图最少 1 行 }
 function TuiWorkbenchInputLines(AHeight, AInputLines: Integer): Integer;
+
+{ S20 子视图内容区行数：容器剩余预算（≤ kSubviewMaxH，最少 1） }
+function TuiSubviewLines(AHeight, AInputLines: Integer): Integer;
 
 { 布局生成（纯函数）：F(W, H, SideWanted, InputLines) → rect 集合；
   InputLines 为容器内输入区行数（默认 1，可随多行输入增长） }
@@ -97,7 +104,7 @@ begin
   LCap := AHeight div 3;
   if LCap > kWorkbenchMaxH then
     LCap := kWorkbenchMaxH;
-  LCap := LCap - kWorkbenchFrames;
+  LCap := LCap - kWorkbenchFrames - kTabbarH - 1;
   if LCap < 1 then
     LCap := 1;
   if AInputLines < 1 then
@@ -107,11 +114,26 @@ begin
   Result := AInputLines;
 end;
 
+function TuiSubviewLines(AHeight, AInputLines: Integer): Integer;
+var
+  LMax: Integer;
+begin
+  LMax := AHeight div 3;
+  if LMax > kWorkbenchMaxH then
+    LMax := kWorkbenchMaxH;
+  LMax := LMax - AInputLines - kWorkbenchFrames - kTabbarH;
+  if LMax < 1 then
+    LMax := 1;
+  if LMax > kSubviewMaxH then
+    LMax := kSubviewMaxH;
+  Result := LMax;
+end;
+
 function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
   AInputLines: Integer): TTuiLayout;
 var
   BottomH, SideW, MainW: Integer;
-  LInput, LWBH: Integer;
+  LInput, LWBH, LSubH: Integer;
 begin
   Result := Default(TTuiLayout);
 
@@ -142,7 +164,8 @@ begin
   else
   begin
     LInput := TuiWorkbenchInputLines(AHeight, AInputLines);
-    LWBH := LInput + kWorkbenchFrames;
+    LSubH := TuiSubviewLines(AHeight, LInput);
+    LWBH := LInput + kWorkbenchFrames + kTabbarH + LSubH;
     if Result.Breakpoint <> bpNarrow then
       BottomH := LWBH + kHintH
     else
@@ -187,12 +210,14 @@ begin
       end
       else
       begin
-        { Workbench 容器：底贴屏幕底；内部 = 顶边 + 输入区 + 状态行 + 底边 }
+        { Workbench 容器：底贴屏幕底；内部（自上而下）= 顶边 + 输入区 +
+          状态行 + 切换条 + 子视图区 + 底边 }
         Result.Workbench := TRect.Make(0, AHeight - LWBH, MainW, LWBH);
         Result.Composer := TRect.Make(0, AHeight - LWBH + 1, MainW,
-          LWBH - kWorkbenchFrames);
-        Result.Status := TRect.Make(0, AHeight - kStatusH - 1, MainW,
-          kStatusH);
+          LWBH - kWorkbenchFrames - kTabbarH - LSubH);
+        Result.Status := TRect.Make(0, AHeight - LSubH - kTabbarH -
+          kStatusH - 1, MainW, kStatusH);
+        Result.Subview := TRect.Make(0, AHeight - LSubH - 1, MainW, LSubH);
         Result.Hint := TRect.Make(0, AHeight - LWBH - kHintH, MainW, kHintH);
       end;
     end;

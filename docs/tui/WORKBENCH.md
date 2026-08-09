@@ -137,7 +137,7 @@ opencode 分散式插件侧栏（todo 归工作台，右栏只留只读）。
 | 切片 | 内容 | 门测 |
 |------|------|------|
 | S19 工作台容器 | Workbench rect（LAYOUT 增量）+ Rounded 容器 + 配色层级（明暗配比断言）+ composer 迁 IInputEditor | 动态高/边框绘制/配色数值（亮度差/对比度）断言；多行输入（undo/选区/Shift+Enter） |
-| S20 子视图 | slash 内嵌改造（LAYOUT.md §5.2 更新）+ todo 子视图 + subagents 子视图（VIEWS.md 位置修订）+ 切换条 | 切换/空态/内嵌 slash 不遮消息断言 |
+| S20 子视图 | slash 内嵌改造（LAYOUT.md §5.2 更新）+ todo 子视图 + subagents 子视图（VIEWS.md 位置修订）+ 切换条 | 切换/空态/内嵌 slash 不遮消息断言 ✅（test_session 20/20：Tab 循环、todo/subagents 空态+注入、slash 内嵌不遮消息/状态/输入/切换条） |
 
 S19 依赖 S10（会话接入）+ core widget 能力；S20 依赖 S14（list 组件复用）与 S15 数据源。
 
