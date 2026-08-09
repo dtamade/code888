@@ -466,8 +466,11 @@ begin
     end;
   end;
   ABuf.SetString(AX, ARow, LText, LStyle);
-  { 耗时：running 用当前秒（无时钟注入时 = StartedAt） }
-  LElapsed := Trunc(FNowSeconds - ASub.StartedAt);
+  { 耗时：running 用当前秒推进；done/failed 用完成时刻（缺省回退 StartedAt） }
+  if ASub.Status = ssRunning then
+    LElapsed := Trunc(FNowSeconds - ASub.StartedAt)
+  else
+    LElapsed := Trunc(ASub.DoneAt - ASub.StartedAt);
   if LElapsed < 0 then
     LElapsed := 0;
   LDur := FormatDuration(LElapsed);

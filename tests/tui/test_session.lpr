@@ -36,15 +36,6 @@ begin
   Result := S;
 end;
 
-function AllAsString(ABuf: TBuffer): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to ABuf.Height - 1 do
-    Result := Result + #10 + RowAsString(ABuf, I);
-end;
-
 function RowAsString(ABuf: TBuffer; AY: Integer): string;
 var
   I: Integer;
@@ -52,6 +43,15 @@ begin
   Result := '';
   for I := 0 to ABuf.Width - 1 do
     Result := Result + CellGlyphAsString(ABuf.CellAt(I, AY)^);
+end;
+
+function AllAsString(ABuf: TBuffer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to ABuf.Height - 1 do
+    Result := Result + #10 + RowAsString(ABuf, I);
 end;
 
 { S15 子代理面板：状态点 + 名称 + 耗时（右对齐）；空态整块隐藏；截断 }
@@ -68,7 +68,7 @@ begin
   Sess := TuiSession.Create(Th);
   Sess.SetSnapshot(MakeSnap('hello'));
   { 空态：无 Subagents 标题 }
-  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('Subagents', AllAsString(B)) = 0, 'empty hides panel');
   { 注入 3 条：running / done / failed }
@@ -78,13 +78,15 @@ begin
   Sub.Status := ssRunning; Sub.StartedAt := 5;
   Ext.Subagents[0] := Sub;
   Sub.Id := 's2'; Sub.Name := 'agent-search-api';
-  Sub.Status := ssDone; Sub.StartedAt := 120;
+  Sub.Status := ssDone; Sub.StartedAt := 120; Sub.DoneAt := 240;
   Ext.Subagents[1] := Sub;
   Sub.Id := 's3'; Sub.Name := 'agent-tests';
   Sub.Status := ssFailed; Sub.StartedAt := 0;
   Ext.Subagents[2] := Sub;
   Sess.UpdateSide(Ext);
   Sess.NowSeconds := 47;
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
   Sess.Render(B);
   R := AllAsString(B);
   CheckTrue(Pos('Subagents', R) > 0, 'panel title shown');
@@ -92,15 +94,16 @@ begin
   CheckTrue(Pos('agent-fix-build', R) > 0, 'running name');
   CheckTrue(Pos('42s', R) > 0, 'running elapsed 47-5=42s');
   CheckTrue(Pos('○', R) > 0, 'done dot');
-  CheckTrue(Pos('1m 3s', R) > 0, 'done elapsed 120s = 1m 3s');
+  CheckTrue(Pos('2m 0s', R) > 0, 'done elapsed 120s = 2m 0s');
   CheckTrue(Pos('✗', R) > 0, 'failed dot');
   { 长名截断 }
   Ext.Subagents[0].Name := 'agent-with-a-very-long-task-summary-that-overflows';
   Sess.UpdateSide(Ext);
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
   Sess.Render(B);
   R := AllAsString(B);
-  CheckTrue(System.Length(TrimRight(R)) <
-    System.Length('agent-with-a-very-long-task-summary-that-overflows'),
+  CheckTrue(Pos('agent-with-a-very-long-task-summary-that-overflows', R) = 0,
     'long name truncated');
   Sess.Free;
   B.Free;

@@ -61,6 +61,7 @@ type
     Status: TSubagentStatus;
     TokensUsed: Int64;
     StartedAt: Double;  { 秒；相对时钟 }
+    DoneAt: Double;     { 完成/失败时刻（秒；0 = 未知→回退 StartedAt） }
   end;
   TSubagentInfoArray = array of TSubagentInfo;
 
