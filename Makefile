@@ -142,6 +142,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_tui_session
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_sel_session tests/tui/test_sel_session.lpr
 	$(BIN_DIR)/test_tui_sel_session
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr
+	$(BIN_DIR)/test_tui_blockrender
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_app tests/tui/test_app.lpr
 	$(BIN_DIR)/test_app
 
