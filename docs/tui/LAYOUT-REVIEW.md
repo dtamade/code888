@@ -95,3 +95,10 @@
 > 键位全景/拖拽/自动隐藏规则化）。两者均以 core 现有能力为权威落点
 > （borders.Rounded、panel WithBorderSet、scrollbar HitAt/OffsetFromDragY）。
 > 未发现 P0/P1 级问题。切片 S19-S21。
+
+## 七审（v7 响应树，2026-08-09）
+
+> 新增 `TREE.md`：响应树 = 投影期派生索引（protocol/块流零改动，纯函数可测）、
+> 归属规则（turn 语义 + 续跑隐式根）、两级折叠（树级语义 + kind 级装饰）、
+> 对话模态（子树摘要/拷贝/导出 Markdown）、可挖掘方向清单（统计/对比/搜索/分叉）。
+> 9 项关键断言全通过；未发现 P0/P1 级问题。切片 S22。

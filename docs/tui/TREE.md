@@ -1,0 +1,151 @@
+# 消息响应树设计（M13 · TREE）
+
+> 状态：设计 v1（2026-08-09）· 用户消息 → 其全部响应的父子关系
+> 关联：protocol（TMessage/TPart/TStreamDelta）· S4 块流 · VIEWS.md（块渲染）· WORKBENCH.md
+> 权威落点：`code888.tui.tree`（派生树，纯函数可单测）；不修改 protocol 与块流模型
+
+## 0. 设计目标
+
+1. **显式父子**：一条用户消息 → 其子树（思考/工具调用/工具结果/子代理/最终答复）
+   全部有归属——UI 可做语义级展现（折叠/模态/导出/拷贝/统计）。
+2. **不破坏现有层**：块流（S4 前缀和定位/增量渲染）与协议**零改动**；
+   树是投影期派生的**索引结构**，叠加在块流之上。
+3. **一切纯函数**：树构建/查询/导出可单测。
+4. **可挖掘方向开放**：本设计落定核心（折叠/模态/导出/拷贝），
+   其余方向（统计/对比/搜索/分叉）列清单，按产品优先级后续开发。
+
+## 1. 响应树模型
+
+```pascal
+TRespKind = (rkRoot, rkCommentary, rkTool, rkFinal);
+
+TResponseNode = record
+  Id: string;                 { 消息 Id }
+  ParentId: string;           { 归属根（用户消息 Id）；根节点 = 自身 Id }
+  Kind: TRespKind;            { 节点角色 }
+  ToolName: string;           { rkTool：工具名 }
+  Subagent: Boolean;          { 该工具节点产出子代理（子树标记） }
+  BlockFirst, BlockLast: Integer;  { 块流线性范围 [first, last] }
+  TokensIn, TokensOut: Int64;      { 子树累计（派生时汇总） }
+  Failed: Boolean;            { 子树内存在失败工具（错误路径标记） }
+  DurationMs: Int64;          { 子树耗时（快照时间戳派生） }
+end;
+
+TResponseTree = record
+  Nodes: array of TResponseNode;   { 按块序排列（BlockFirst 单调） }
+  RootIndex: array of Integer;     { 根节点下标（用户消息） }
+  { 查询：}
+  function RootOf(ABlockIndex: Integer): Integer;   { 块 → 根（二分） }
+  function SubtreeOf(ARoot: Integer; out V: array of Integer): Integer;
+  function Summary(ARoot: Integer): string;         { 折叠摘要（1 行） }
+end;
+```
+
+- 构建：`TuiBuildTree(Snapshot) → TResponseTree`（纯函数）。
+- 不变式：`RootOf` 用 `BlockFirst` 前缀二分 O(log n)；
+  节点 `BlockFirst` 单调递增（树序 = 块流序，无乱序依赖）。
+
+## 2. 建立规则（归属判定）
+
+遍历快照消息，顺序关联（turn 语义）：
+
+| 消息 | 归属 | 说明 |
+|------|------|------|
+| mrUser | 新根（rkRoot） | 下一条 user 之前的所有消息归属此根 |
+| mrAssistant（mpFinalAnswer） | 最近根 | rkFinal（最终答复） |
+| mrAssistant（mpCommentary） | 最近根 | rkCommentary（思考/中间话） |
+| mrTool | 最近根 | rkTool；ToolName 来自 part |
+| 子代理输出 | 最近根 + Subagent=True | 由工具结果的子代理标记判定（T1 后协议扩展） |
+
+- 根不存在（快照以响应开头，如续跑中途加载）→ 合成隐式根
+  （ParentId = 首消息 Id，Kind=rkRoot，显示「… 续」）。
+- 工具配对（tool_call → tool_result）复用 `TStreamDelta.BlockId`/part 关联
+  （协议已带）——树节点不复制配对逻辑，只记范围。
+
+## 3. UI 展现
+
+### 3.1 对话块折叠/展开（树级折叠）
+
+- 用户消息块 = **树节点**；折叠 → 其子树渲染为 1 行摘要：
+  `❯ <用户消息首行>  · 12 响应 · 8.2k tok · ✗1`（Summary 派生）。
+- 折叠状态：`TTuiState.FoldTree: set of string`（根 Id）；持久化（未决 3）。
+- 与现有 kind 级折叠（VIEWS.md §5.1）**两级共存**：树级折叠 = 语义折叠
+  （整棵子树），kind 级折叠 = 渲染装饰（块内截断）——互不干扰。
+- 展开：scrollback 焦点 + Enter（点击块头同效——点击已切焦点，LAYOUT.md §6）。
+
+### 3.2 点击对话块 → 模态窗口（对话操作）
+
+- 点击（或选中后 Enter）用户消息块 → 覆盖层模态（WORKBENCH/覆盖层机制）：
+  ```
+  ╭─ 对话 m-3f2a ─────────────╮
+  │ 1 用户消息（首行）          │
+  │ 2 思考        ··· 2 段     │
+  │ 3 ▸ bash     1.2s  · 1.1k tok
+  │ 4 ✗ grep     0.3s  · 失败  │
+  │ 5 答复       640 tok       │
+  │ ─────────────────────────  │
+  │ [拷贝] [导出] [折叠] [关闭] │
+  ╰────────────────────────────╯
+  ```
+- 内容 = 子树摘要（节点行：kind 图标 + 名称 + 耗时/token + 失败标记）。
+- 动作：
+  - **拷贝**：子树 → 纯文本 → core `TClipboard`（OSC52 链，LAYOUT.md §7.4）。
+  - **导出**：子树 → Markdown（用户消息 + 工具 + 结果 + 答复，围栏标记语言）；
+    写到剪贴板或文件（文件写走 core.io，D27）。
+  - **折叠**：切换 FoldTree。
+  - 关闭：Esc/Enter（默认动作「拷贝」由 Tab 选中后 Enter——未决 2）。
+
+### 3.3 可挖掘方向（清单，按优先级）
+
+| 方向 | 说明 | 依赖 |
+|------|------|------|
+| 子树统计 | 耗时/token/工具数/失败数（Summary 已含基础） | 树构建 |
+| 错误路径 | 子树首个失败工具高亮导航（Enter 跳转） | 树 + 滚动 |
+| 树导航 | ↑↓ 在根节点间跳转（对齐用户消息滚动） | 树 + 滚动 |
+| 折叠持久化 | FoldTree 存会话文件（重启恢复） | config/io |
+| 对话对比 | 两个子树 diff（工具序列对比） | 导出 + diff 组件 |
+| 子树搜索 | 按内容过滤（工具名/关键字） | 树 + 过滤 |
+| 会话分叉 | 根下多分支（branch）——树天然支持，UI 未来 | 协议扩展 |
+
+- 当前切片（S22）只做：树构建 + 树级折叠 + 模态（拷贝/导出/折叠/关闭）。
+
+## 4. 与现有模型关系
+
+- S4 块流：**零改动**（前缀和/增量渲染/ViewportLines 全保留）。
+- 折叠实现：树级折叠在视口行映射处截断子树（块流行映射已有 Kind 边界，
+  树提供「子树范围」更精确的边界）——不改变 TotalRows（LAYOUT.md §5.1 原则）。
+- 模态 = 覆盖层机制（VIEWS.md §4 复用）；导出/拷贝 = core TClipboard/core.io。
+
+## 5. 三仓对照与超越点
+
+| 维度 | grok | opencode | codex | 我们 |
+|------|------|----------|-------|------|
+| 消息关系 | 线性块流 + 分组 | part 树（消息内）/分叉能力 | transcript + thread_id | **显式响应树（用户根 + 子树）** |
+| 折叠 | 块组折叠（kind 级） | 消息折叠 | 消息折叠 | **两级折叠：树级（语义）+ kind 级（装饰）** |
+| 模态/导出 | — | dialog 组件 | popups | 对话模态（子树摘要 + 拷贝/导出/折叠） |
+| 关联机制 | 渲染配置 | parentId（前端） | thread 分离 | **派生树（纯函数，协议零改动）** |
+
+超越点：
+1. **树为派生索引**（协议/块流零改动）——opencode parentId 进前端状态，
+   codex thread 在服务层；我们构建即纯函数可测，重建廉价（快照变更重投影）。
+2. **两级折叠共存**（树级语义 + kind 级装饰）——三仓各只有一级。
+3. **子树摘要/统计在树构建时派生**（Token/Duration/Failed 汇总）——
+   模态窗口零计算成本。
+4. **BlockFirst 单调 + 二分 RootOf**——O(log n) 归属查询，与 S4 前缀和同阶。
+
+明确拒绝：改 protocol 加 ParentId 字段（破坏协议兼容/序列化面）；
+块流改造为树（S4 性能基准不回归承诺）。
+
+## 6. 切片
+
+| 切片 | 内容 | 门测 |
+|------|------|------|
+| S22 响应树 | TuiBuildTree + 树级折叠（FoldTree/视口映射截断）+ 对话模态（子树摘要/拷贝 core TClipboard/导出 Markdown/折叠/关闭） | 归属规则（多根/续跑隐式根）、RootOf 二分、Summary、折叠渲染（1 行摘要/展开恢复）、模态动作（拷贝载荷/导出文本） |
+
+S22 依赖 S10（会话接入）与 S13（拷贝链）；导出文件路径依赖 core.io（D27）。
+
+## 7. 未决问题
+
+1. 导出格式细节：Markdown 围栏语言标记来自语法引擎检测（UX.md §2）——复用。
+2. 模态默认动作（Enter = 拷贝 or 关闭）——实现时按习惯定（建议 Enter=拷贝）。
+3. FoldTree 持久化位置（会话文件 vs 本地状态）——T1 后随 config 定。
