@@ -51,6 +51,12 @@ type
 
   TTuiMode = (tmNormal, tmSlashMenu, tmSessionPicker);
 
+  { 右栏面板数据（LAYOUT §4.3：仅 Model/RecentTools 派生；只读元信息） }
+  TTuiSideExt = record
+    Model: string;
+    RecentTools: array of string;
+  end;
+
   { 全部 UI 状态（dispatch 的唯一可变面） }
   TTuiState = record
     Model: Pointer;        { TScrollbackModel*（只读投影，由外层注入） }
@@ -60,6 +66,8 @@ type
     Mode: TTuiMode;
     SlashFilter: string;   { slash 菜单过滤词 }
     SlashItems: array of string;
+    Side: TTuiSideExt;     { 右栏数据源（wide + PanelsVisible 才显示） }
+    PanelsVisible: Boolean;{ 右栏开关（auto：wide 判定由布局承担） }
   end;
 
   { 动作：同步状态转换 + 出队 Effects }
@@ -78,6 +86,7 @@ type
     taEnter,            { 提交 composer }
     taCancel,           { 取消当前运行 }
     taEscape,           { Esc：退出 slash 模式 / 清空 composer }
+    taTogglePanels,     { 右栏开/关（/panels） }
     taSlashCommand      { 执行 slash 命令（已选定） }
   );
 
@@ -90,9 +99,9 @@ type
     Payload: string;
   end;
 
-  { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact…） }
+  { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
-    tcQuit, tcStatus, tcCompact);
+    tcQuit, tcStatus, tcCompact, tcPanels);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -133,7 +142,8 @@ begin
   else if LName = 'cancel' then Result := tcCancel
   else if LName = 'quit' then Result := tcQuit
   else if LName = 'status' then Result := tcStatus
-  else if LName = 'compact' then Result := tcCompact;
+  else if LName = 'compact' then Result := tcCompact
+  else if LName = 'panels' then Result := tcPanels;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -147,6 +157,7 @@ begin
     tcQuit: Result := '/quit';
     tcStatus: Result := '/status';
     tcCompact: Result := '/compact';
+    tcPanels: Result := '/panels';
     else Result := 'unknown';
   end;
 end;
@@ -171,6 +182,7 @@ begin
   Result.Composer.Active := True;
   Result.Mode := tmNormal;
   Result.Status.State := 'idle';
+  Result.PanelsVisible := True;
 end;
 
 function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
@@ -295,6 +307,8 @@ begin
         end;
         AState.Composer.Input := TInputState.Empty;
       end;
+    taTogglePanels:
+      AState.PanelsVisible := not AState.PanelsVisible;
     taSlashCommand:
       begin
         case TuiCommandParse(AArgStr) of
@@ -303,6 +317,7 @@ begin
           tcResume: Push(efResumeSession, System.Copy(AArgStr, 9, MaxInt));
           tcCancel: Push(efCancelRun, '');
           tcContinue: Push(efRunRequest, '');
+          tcPanels: AState.PanelsVisible := not AState.PanelsVisible;
           tcHelp, tcNew, tcCompact:
             Push(efStatusRefresh, '');
           else

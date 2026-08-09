@@ -44,9 +44,26 @@ begin
   CheckTrue(TuiCommandParse('/quit') = tcQuit, 'quit');
   CheckTrue(TuiCommandParse('/resume abc') = tcResume, 'resume with arg');
   CheckTrue(TuiCommandParse('/status ') = tcStatus, 'status trailing space');
+  CheckTrue(TuiCommandParse('/panels') = tcPanels, 'panels');
   CheckTrue(TuiCommandParse('/bogus') = tcUnknown, 'unknown');
   CheckTrue(TuiCommandParse('foo') = tcUnknown, 'no slash');
   CheckTrue(TuiCommandParse('') = tcUnknown, 'empty');
+end;
+
+{ /panels 开关：taTogglePanels 与 slash 命令双通道 }
+procedure TestPanelsToggle;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  CheckTrue(St.PanelsVisible, 'panels default on (auto)');
+  TuiDispatch(St, taTogglePanels, 0, '', Fx);
+  CheckFalse(St.PanelsVisible, 'toggle off');
+  N := TuiDispatch(St, taSlashCommand, 0, '/panels', Fx);
+  CheckTrue(St.PanelsVisible, 'slash /panels back on');
+  CheckEqual(0, N, 'no io effect');
 end;
 
 { 状态条格式化 }
@@ -151,6 +168,7 @@ begin
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);
+  T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
   T.Test('scroll dispatch (M13 S7)', @TestScroll);
   T.Test('layout dispatch (M13 S7)', @TestLayoutDispatch);
 

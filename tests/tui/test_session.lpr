@@ -128,6 +128,46 @@ begin
   B.Free;
 end;
 
+{ 右栏面板（S11）：wide+tall 渲染 Budget/Context/Tools；窄屏自动隐藏；/panels 布局切换 }
+procedure TestSidePanels;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  Sess.State.Side.Model := 'deepseek-v4-flash';
+  Sess.State.Status.BudgetPct := 62;
+  SetLength(Sess.State.Side.RecentTools, 2);
+  Sess.State.Side.RecentTools[0] := 'bash';
+  Sess.State.Side.RecentTools[1] := 'read';
+  { wide+tall（200×60）：side 44 列 */
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('Budget', RowAsString(B, 1)) > 0, 'budget panel title');
+  CheckTrue(Pos('Context', RowAsString(B, 3)) > 0, 'context panel title');
+  CheckTrue(Pos('deepseek-v4-flash', RowAsString(B, 4)) > 0, 'model shown');
+  CheckTrue(Pos('Tools', RowAsString(B, 6)) > 0, 'tools panel title');
+  CheckTrue(Pos('▸ bash', RowAsString(B, 7)) > 0, 'recent tool listed');
+  CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0, 'scrollback intact');
+  B.Free;
+  { 窄屏（120×30，side 放不下）：无面板、主列满宽 */
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'narrow: full main column');
+  B.Free;
+  { /panels 关闭 → wide 屏仍无面板 */
+  TuiDispatch(Sess.State, taTogglePanels, 0, '', Fx);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('Budget', RowAsString(B, 1)) = 0, 'panels off hides side');
+  B.Free;
+  Sess.Free;
+end;
+
 { follow 模式：视口跟随末尾 }
 procedure TestFollowTail;
 var
@@ -238,6 +278,7 @@ end;
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('session render three band', @TestSessionRender);
+  T.Test('side panels (M13 S11)', @TestSidePanels);
   T.Test('slash overlay (M13 S10)', @TestSlashOverlay);
   T.Test('narrow+short bands (M13 S10)', @TestNarrowShort);
   T.Test('follow tail', @TestFollowTail);

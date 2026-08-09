@@ -44,6 +44,7 @@ type
     FViewH: Integer;                { 滚动区高（上次 Render 布局；PageUp 用） }
     function ViewRow0(AHeight: Integer): Int64;
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -137,17 +138,96 @@ begin
     DefaultRenderTheme(FTheme), ALayout.Scrollback.Height);
 end;
 
-procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
+{ 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
+  每面板最小高（标题+1 行），放不下整块隐藏；数据 = TTuiStatusInfo + TTuiSideExt }
+procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
+const
+  kPanelMinH = 2;
 var
+  LX, LY: Integer;
   LText: string;
+  LRow: Integer;
+  LTool: string;
 begin
-  if ALayout.Hint.Height < 1 then
+  if ALayout.Side.Width = 0 then
     Exit;
-  LText := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
-  if System.Length(LText) > ALayout.Hint.Width then
-    LText := System.Copy(LText, 1, ALayout.Hint.Width);
-  ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(FTheme));
+  LX := ALayout.Side.X;
+  LY := ALayout.Side.Y;
+  { Budget：占位条（▓░░ 按 BudgetPct） }
+  if ALayout.Side.Height >= kPanelMinH then
+  begin
+    LText := ' Budget ';
+    if System.Length(LText) > ALayout.Side.Width then
+      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    ABuf.SetString(LX, LY, LText, ThemeStyleFocus(FTheme));
+    if ALayout.Side.Height >= kPanelMinH + 1 then
+    begin
+      LText := StringOfChar('▓', (FState.Status.BudgetPct * ALayout.Side.Width) div 100)
+        + StringOfChar('░', ALayout.Side.Width -
+          ((FState.Status.BudgetPct * ALayout.Side.Width) div 100));
+      if System.Length(LText) > ALayout.Side.Width then
+        LText := System.Copy(LText, 1, ALayout.Side.Width);
+      ABuf.SetString(LX, LY + 1, LText, ThemeStyleDim(FTheme));
+      LRow := LY + 2;
+    end
+    else
+      LRow := LY + 1;
+  end
+  else
+    LRow := LY;
+  { Context：model / session / root }
+  if ALayout.Side.Bottom - LRow >= kPanelMinH then
+  begin
+    LText := ' Context ';
+    if System.Length(LText) > ALayout.Side.Width then
+      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
+    LRow := LRow + 1;
+    LText := FState.Side.Model;
+    if LText = '' then
+      LText := 'model —';
+    if System.Length(LText) > ALayout.Side.Width then
+      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    ABuf.SetString(LX, LRow, LText, ThemeStyleText(FTheme));
+    LRow := LRow + 1;
+    LText := FState.Status.SessionId;
+    if LText = '' then
+      LText := 'session —';
+    if System.Length(LText) > ALayout.Side.Width then
+      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    ABuf.SetString(LX, LRow, LText, ThemeStyleDim(FTheme));
+    LRow := LRow + 1;
+  end;
+  { Tools：RecentTools 列表（面板高不够则整块隐藏） }
+  if ALayout.Side.Bottom - LRow >= kPanelMinH then
+  begin
+    LText := ' Tools ';
+    if System.Length(LText) > ALayout.Side.Width then
+      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
+    LRow := LRow + 1;
+    if System.Length(FState.Side.RecentTools) = 0 then
+    begin
+      LText := '▸ —';
+      if System.Length(LText) > ALayout.Side.Width then
+        LText := System.Copy(LText, 1, ALayout.Side.Width);
+      ABuf.SetString(LX, LRow, LText, ThemeStyleDim(FTheme));
+    end
+    else
+      for LTool in FState.Side.RecentTools do
+      begin
+        if LRow >= ALayout.Side.Bottom then
+          Break;
+        LText := '▸ ' + LTool;
+        if System.Length(LText) > ALayout.Side.Width then
+          LText := System.Copy(LText, 1, ALayout.Side.Width);
+        ABuf.SetString(LX, LRow, LText, ThemeStyleText(FTheme));
+        LRow := LRow + 1;
+      end;
+  end;
 end;
+
+procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
 
 procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
@@ -232,10 +312,11 @@ procedure TuiSession.Render(ABuf: TBuffer);
 var
   L: TTuiLayout;
 begin
-  L := TuiLayout(ABuf.Width, ABuf.Height, False);
+  L := TuiLayout(ABuf.Width, ABuf.Height, FState.PanelsVisible);
   FViewH := L.Scrollback.Height;
   FModel.SetWrapWidth(ABuf.Width);
   RenderViewport(ABuf, L);
+  RenderSide(ABuf, L);
   RenderHint(ABuf, L);
   RenderStatusLine(ABuf, L);
   RenderComposer(ABuf, L);
