@@ -22,19 +22,22 @@ begin
   CheckTrue(L.Breakpoint = bpNormal, '120 -> normal');
   CheckTrue(L.HeightClass = hcNormal, '40 -> normal height');
   CheckEqual(0, L.TopPad, 'no top pad below 48');
-  CheckEqual(36, L.Scrollback.Height, 'scrollback height = 40 - 4');
+  { S19：底部 = Workbench 容器（顶边+输入+状态+底边 = 4）+ Hint }
+  CheckEqual(35, L.Scrollback.Height, 'scrollback height = 40 - 5');
   CheckEqual(120, L.Scrollback.Width, 'scrollback full width');
   CheckEqual(1, L.Hint.Height, 'hint 1 row (non narrow)');
   CheckEqual(1, L.Status.Height, 'status 1 row');
-  CheckEqual(2, L.Composer.Height, 'composer 2 rows');
+  CheckEqual(1, L.Composer.Height, 'composer input 1 row');
+  CheckEqual(4, L.Workbench.Height, 'workbench container 4 rows');
   CheckEqual(2, L.PadL, 'normal left pad');
   CheckTrue(L.Side.Width = 0, 'side off (SideWanted=false)');
-  CheckTrue(L.Hint.Top = 36, 'hint above status');
-  CheckTrue(L.Status.Top = 37, 'status above composer');
-  CheckTrue(L.Composer.Top = 38, 'composer bottom');
+  CheckTrue(L.Hint.Top = 35, 'hint above workbench');
+  CheckTrue(L.Workbench.Top = 36, 'workbench top at 36');
+  CheckTrue(L.Status.Top = 38, 'status row inside container');
+  CheckTrue(L.Composer.Top = 37, 'input row inside container');
   CheckTrue(L.Scrollback.Bottom <= L.Hint.Top, 'no overlap sb/hint');
-  CheckTrue(L.Hint.Bottom <= L.Status.Top, 'no overlap hint/status');
-  CheckTrue(L.Status.Bottom <= L.Composer.Top, 'no overlap status/composer');
+  CheckTrue(L.Hint.Bottom <= L.Workbench.Top, 'no overlap hint/workbench');
+  CheckTrue(L.Composer.Bottom <= L.Status.Top, 'input above status row');
 end;
 
 { slash 解析：已知/未知/带参 }

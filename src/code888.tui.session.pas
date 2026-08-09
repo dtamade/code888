@@ -28,6 +28,7 @@ uses
   nextpas.core.tui.event,
   nextpas.core.tui.clipboard,
   nextpas.core.tui.borders,
+  nextpas.core.tui.widget.input_editor,
   code888.session,
   code888.tui.theme,
   code888.tui.scrollback,
@@ -58,6 +59,10 @@ type
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
     FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
     FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
+    { S19：composer 多行编辑（core IInputEditor：undo/redo/选区/Shift+Enter 换行）。
+      FState.Composer.Input 保留为镜像（dispatch 只读 Text/发送后清空） }
+    FEditor: IInputEditor;
+    procedure SyncComposerFromEditor;
     function AnimFrame: QWord;
     function ViewRow0(AHeight: Integer): Int64;
     function BlockIndexAtRow0: Integer;
@@ -116,12 +121,15 @@ type
     property NowSeconds: Double read FNowSeconds write FNowSeconds;
     { 动画开关（UX §1.1；关闭退化为静态） }
     property AnimationsEnabled: Boolean read FAnimEnabled write FAnimEnabled;
+    { S19 调试/测试：editor 内容镜像 }
+    function EditorContent: string;
   end;
 
 implementation
 
 uses
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  nextpas.core.text.utf8;
 
 constructor TuiSession.Create(const ATheme: TTuiTheme);
 begin
@@ -130,6 +138,8 @@ begin
   FModel := TScrollbackModel.Create;
   FRenderer := TScrollbackRenderer.Create;
   FState := TuiStateInit;
+  FEditor := TInputEditor.NewWithMaxLines(6)
+    .WithPlaceholder('输入消息，Enter 发送 · Shift+Enter 换行') as IInputEditor;
   FClipboard := cmNone;
   FAnimEnabled := True;
 end;
@@ -322,16 +332,99 @@ function TuiSession.ApplyEvent(const AEv: TKeyEvent;
 var
   LMap: TTuiInputMap;
 begin
+  { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
+    选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
+    kcEnd/kcHome 让位全局导航（回底/回顶），行首/行尾后续切片提供 }
+  if (AEv.Code <> kcEnd) and (AEv.Code <> kcHome) and
+    FEditor.HandleKey(AEv) then
+  begin
+    SyncComposerFromEditor;
+    Exit(0);
+  end;
   LMap := TuiMapKey(AEv, FViewH);
   if not LMap.Handled then
     Exit(0);
   Result := ApplyAction(LMap.Action, LMap.Arg, LMap.ArgStr, AEffects);
 end;
 
+{ S19：editor 内容 → reducer 状态镜像（dispatch 只读 Text；slash 判定重建） }
+procedure TuiSession.SyncComposerFromEditor;
+var
+  LText, LFilter: string;
+  LSpace: Integer;
+begin
+  LText := FEditor.Content;
+  FState.Composer.Input.Text := LText;
+  FState.Composer.Input.Cursor := System.Length(LText);
+  if (LText <> '') and (LText[1] = '/') then
+  begin
+    FState.Composer.SlashMode := True;
+    LFilter := System.Copy(LText, 2, System.Length(LText) - 1);
+    LSpace := Pos(' ', LFilter);
+    if LSpace > 0 then
+      LFilter := System.Copy(LFilter, 1, LSpace - 1);
+    FState.SlashFilter := LFilter;
+    FState.SlashSel := 0;
+    FState.Mode := tmSlashMenu;
+  end
+  else
+  begin
+    FState.Composer.SlashMode := False;
+    FState.SlashFilter := '';
+    if FState.Mode = tmSlashMenu then
+      FState.Mode := tmNormal;
+  end;
+end;
+
+function TuiSession.EditorContent: string;
+begin
+  Result := FEditor.Content;
+end;
+
 function TuiSession.ApplyAction(AAction: TTuiAction; AArg: Int64;
   const AArgStr: string; out AEffects: array of TTuiEffect): Integer;
+var
+  LI: Integer;
 begin
-  Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+  { S19：编辑类 action 直接路由进 core IInputEditor（避免镜像双写），
+     slash 状态由 SyncComposerFromEditor 统一重建；dispatch 类不 sync
+     （dispatch 内部管理 slash 状态，sync 会把退出/清空还原） }
+  case AAction of
+    taTypeChar:
+      begin
+        { AArgStr 可能是多字符串（测试直接传）；逐码点插入。
+          UTF8CodePointAt 为 0-based 码点索引 }
+        LI := 0;
+        while LI < UTF8Length(AArgStr) do
+        begin
+          FEditor.InsertChar(UTF8CodePointAt(AArgStr, LI));
+          Inc(LI);
+        end;
+        SyncComposerFromEditor;
+      end;
+    taBackspace:
+      begin
+        FEditor.DeleteBackward;
+        SyncComposerFromEditor;
+      end;
+    taComposerMove:
+      begin
+        if AArg < 0 then
+          FEditor.MoveLeft
+        else
+          FEditor.MoveRight;
+        SyncComposerFromEditor;
+      end;
+    taEnter:
+      begin
+        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+        { 发送后 dispatch 清空镜像 → 同步清空 editor }
+        if FState.Composer.Input.Text = '' then
+          FEditor.Clear;
+      end;
+    else
+      Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+  end;
 end;
 
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -547,9 +640,10 @@ begin
   LWB := WorkbenchActive(ALayout);
   if LWB then
   begin
-    LX0 := ALayout.Composer.X + 2;
-    LXMax := ALayout.Composer.X + ALayout.Composer.Width - 2;
-    ABuf.ClearRect(TRect.Make(LX0, ALayout.Composer.Y - 2, LXMax - LX0, 1));
+    LX0 := ALayout.Workbench.X + 2;
+    LXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2;
+    ABuf.ClearRect(TRect.Make(LX0, ALayout.Workbench.Bottom - 2,
+      LXMax - LX0, 1));
     LText := TuiStatusLine(FState.Status) + '  ' +
       'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
   end
@@ -576,7 +670,7 @@ begin
     LText := System.Copy(LText, 1, LXMax - LX0 - 7);
   if FAnimEnabled and (FState.Status.State = 'running') then
     LText := LText + ' ' + LSpin;
-  ABuf.SetString(LX0, ALayout.Composer.Y - 2 * Integer(LWB), LText, LStyle);
+  ABuf.SetString(LX0, ALayout.Workbench.Bottom - 2, LText, LStyle);
   { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
   if FAnimEnabled and (FState.Status.State = 'running') then
   begin
@@ -586,13 +680,13 @@ begin
     if LEnd > System.Length(LText) then
       LEnd := System.Length(LText);
     if LEnd > LBandPos then
-      ABuf.SetString(LX0 + LBandPos, ALayout.Composer.Y - 2 * Integer(LWB),
+      ABuf.SetString(LX0 + LBandPos, ALayout.Workbench.Bottom - 2,
         System.Copy(LText, LBandPos + 1, LEnd - LBandPos),
         ThemeStyleFocus(FTheme));
     { 呼吸光标后缀（预算 1 行；最后写） }
     if System.Length(LText) + 1 < LXMax - LX0 then
       ABuf.SetString(LX0 + System.Length(LText),
-        ALayout.Composer.Y - 2 * Integer(LWB), '▍',
+        ALayout.Workbench.Bottom - 2, '▍',
         StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
         BreathingT(AnimFrame))));
   end;
@@ -607,29 +701,28 @@ var
   LStyle: TStyle;
   LI: Integer;
 begin
-  if (ALayout.Breakpoint = bpNarrow) or (ALayout.HeightClass = hcShort) then
+  if not WorkbenchActive(ALayout) then
     Exit;
   LStyle := ThemeStyleBorder(FTheme);
-  { 顶边 + 标题（工作台 · composer）}
+  { 顶边 + 标题（工作台 · composer，嵌入顶边，标题后补 ─ 至右角）}
   LBorder := '╭─ 工作台 · composer ─';
-  while System.Length(LBorder) < ALayout.Composer.Width - 1 do
+  while System.Length(LBorder) < ALayout.Workbench.Width - 1 do
     LBorder := LBorder + '─';
-  ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y - 3, LBorder, LStyle);
-  ABuf.SetString(ALayout.Composer.X + ALayout.Composer.Width - 1,
-    ALayout.Composer.Y - 3, '╮', LStyle);
-  { 左右竖边（状态行 / 输入行）}
-  for LI := ALayout.Composer.Y - 2 to ALayout.Composer.Y - 1 do
+  ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Y, LBorder, LStyle);
+  ABuf.SetString(ALayout.Workbench.Right, ALayout.Workbench.Y, '╮', LStyle);
+  { 左右竖边（容器内各行）}
+  for LI := ALayout.Workbench.Y + 1 to ALayout.Workbench.Bottom - 1 do
   begin
-    ABuf.SetString(ALayout.Composer.X, LI, '│', LStyle);
-    ABuf.SetString(ALayout.Composer.X + ALayout.Composer.Width - 1, LI, '│',
-      LStyle);
+    ABuf.SetString(ALayout.Workbench.X, LI, '│', LStyle);
+    ABuf.SetString(ALayout.Workbench.Right, LI, '│', LStyle);
   end;
   { 底边 }
   LBorder := '╰';
-  while System.Length(LBorder) < ALayout.Composer.Width - 1 do
+  while System.Length(LBorder) < ALayout.Workbench.Width - 1 do
     LBorder := LBorder + '─';
   LBorder := LBorder + '╯';
-  ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, LBorder, LStyle);
+  ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Bottom - 1, LBorder,
+    LStyle);
 end;
 
 { 工作台启用（非 narrow/short） }
@@ -641,63 +734,57 @@ end;
 
 procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
-  LPrompt: string;
-  LText: string;
-  LCur: Integer;
+  LCur: TPosition;
   LCell: TCell;
   LStyle: TStyle;
-  LX0, LXMax: Integer;
+  LEditorArea: TRect;
 begin
-  LPrompt := '❯ ';
   RenderWorkbenchFrame(ABuf, ALayout);
   if WorkbenchActive(ALayout) then
   begin
-    LX0 := ALayout.Composer.X + 2;
-    LXMax := ALayout.Composer.X + ALayout.Composer.Width - 1;
-    ABuf.ClearRect(TRect.Make(LX0, ALayout.Composer.Y - 1, LXMax - LX0, 1));
-    LText := LPrompt + FState.Composer.Input.Text;
-    if System.Length(LText) > LXMax - LX0 - 2 then
-      LText := System.Copy(LText, 1, LXMax - LX0 - 2);
-    ABuf.SetString(LX0, ALayout.Composer.Y - 1, LText,
+    { 输入区 = 容器内（左侧 '❯' 提示 + editor 内容）；多行由 editor 绘制 }
+    LEditorArea := TRect.Make(ALayout.Composer.X + 3, ALayout.Composer.Y,
+      ALayout.Composer.Width - 3, ALayout.Composer.Height);
+    ABuf.ClearRect(ALayout.Composer);
+    ABuf.SetString(ALayout.Composer.X + 1, ALayout.Composer.Y, '❯',
       ThemeStyleText(FTheme));
-    LCur := LX0 + System.Length(LPrompt) + FState.Composer.Input.Cursor;
-    if LCur < LXMax - 1 then
+    FEditor.Render(LEditorArea, ABuf);
+    { 光标（editor 不画）：反转 cell；越界则省略 }
+    LCur := FEditor.CursorScreenPos(LEditorArea);
+    if (LCur.X < LEditorArea.Right) and (LCur.Y < LEditorArea.Bottom) then
     begin
       LStyle := StyleFgBg(FTheme.Primary, FTheme.Text);
-      if LCur < ABuf.Width then
+      if LCur.X < ABuf.Width then
       begin
-        LCell := ABuf.CellAt(LCur, ALayout.Composer.Y - 1)^;
+        LCell := ABuf.CellAt(LCur.X, LCur.Y)^;
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
-        ABuf.CellAt(LCur, ALayout.Composer.Y - 1)^ := LCell;
-        ABuf.DirtyRows := ABuf.DirtyRows or
-          (QWord(1) shl (ALayout.Composer.Y - 1));
+        ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
+        ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl LCur.Y);
       end;
     end;
   end
   else
   begin
-    LX0 := ALayout.Composer.X;
-    LXMax := ALayout.Composer.X + ALayout.Composer.Width;
-    ABuf.ClearRect(TRect.Make(LX0, ALayout.Composer.Y, LXMax - LX0, 1));
-    LText := LPrompt + FState.Composer.Input.Text;
-    if System.Length(LText) > ALayout.Composer.Width then
-      LText := System.Copy(LText, 1, ALayout.Composer.Width);
-    ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, LText,
+    LEditorArea := TRect.Make(ALayout.Composer.X + 3, ALayout.Composer.Y,
+      ALayout.Composer.Width - 3, 1);
+    ABuf.ClearRect(TRect.Make(ALayout.Composer.X, ALayout.Composer.Y,
+      ALayout.Composer.Width, 1));
+    ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, '❯',
       ThemeStyleText(FTheme));
-    LCur := ALayout.Composer.X + System.Length(LPrompt) +
-      FState.Composer.Input.Cursor;
-    if LCur < ALayout.Composer.X + ALayout.Composer.Width then
+    FEditor.Render(LEditorArea, ABuf);
+    LCur := FEditor.CursorScreenPos(LEditorArea);
+    if (LCur.X < ALayout.Composer.X + ALayout.Composer.Width) and
+      (LCur.Y = ALayout.Composer.Y) then
     begin
       LStyle := StyleFgBg(FTheme.Primary, FTheme.Text);
-      if LCur < ABuf.Width then
+      if LCur.X < ABuf.Width then
       begin
-        LCell := ABuf.CellAt(LCur, ALayout.Composer.Y)^;
+        LCell := ABuf.CellAt(LCur.X, LCur.Y)^;
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
-        ABuf.CellAt(LCur, ALayout.Composer.Y)^ := LCell;
-        ABuf.DirtyRows := ABuf.DirtyRows or
-          (QWord(1) shl ALayout.Composer.Y);
+        ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
+        ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl LCur.Y);
       end;
     end;
   end;
@@ -879,7 +966,9 @@ var
   L: TTuiLayout;
   LTotal: Int64;
 begin
-  L := TuiLayout(ABuf.Width, ABuf.Height, FState.PanelsVisible);
+  { S19：输入行数（多行编辑器行数）→ Workbench 动态高 }
+  L := TuiLayout(ABuf.Width, ABuf.Height, FState.PanelsVisible,
+    FEditor.LineCount);
   FViewH := L.Scrollback.Height;
   FModel.SetWrapWidth(ABuf.Width);
   { 未读行追踪：follow 消费增量；fixed 累计 }

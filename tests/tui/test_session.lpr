@@ -68,6 +68,7 @@ var
   Sub: TSubagentInfo;
   R: string;
   L: TAnsiLineArray;
+  LL: Integer;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -124,6 +125,7 @@ var
   Fx: array[0..3] of TTuiEffect;
   R: string;
   L: TAnsiLineArray;
+  LL: Integer;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -136,25 +138,25 @@ begin
   { 帧 0：spinner '⠋' }
   Sess.NowSeconds := 0;
   Sess.Render(B);
-  R := RowAsString(B, 26);
+  R := RowAsString(B, 28);
   CheckTrue(Pos('⠋', R) > 0, 'spinner frame 0');
   CheckTrue(Pos('▍', R) > 0, 'breathing cursor shown');
   { 帧推进：1/kMotionFps 秒 → 帧 1 '⠙' }
   Sess.NowSeconds := 1.0 / kMotionFps;
   Sess.Render(B);
-  CheckTrue(Pos('⠙', RowAsString(B, 26)) > 0, 'spinner frame 1');
+  CheckTrue(Pos('⠙', RowAsString(B, 28)) > 0, 'spinner frame 1');
   { shimmer band：状态文本前段被 Focus 样式覆盖（fg=Bg/bg=Primary） }
   CheckTrue(
-    ColorEquals(B.CellAt(2, 26)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(3, 26)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(4, 26)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(5, 26)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(6, 26)^.Bg, Th.Primary),
+    ColorEquals(B.CellAt(2, 28)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(3, 28)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(4, 28)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(5, 28)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(6, 28)^.Bg, Th.Primary),
     'shimmer band highlight present');
   { 关闭动画 → 无 spinner/无呼吸 }
   Sess.AnimationsEnabled := False;
   Sess.Render(B);
-  R := RowAsString(B, 26);
+  R := RowAsString(B, 28);
   CheckTrue(Pos('⠋', R) = 0, 'spinner off when disabled');
   CheckTrue(Pos('▍', R) = 0, 'cursor off when disabled');
   { 新内容指示：fixed 视口 + 新行到达 → ▼ N new }
@@ -189,11 +191,11 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'scrollback first row');
-  CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'workbench status row 26');
-  CheckTrue(Pos('idle', RowAsString(B, 26)) > 0, 'status text in workbench');
+  CheckTrue(Pos('Enter', RowAsString(B, 28)) > 0, 'workbench status row 28');
+  CheckTrue(Pos('idle', RowAsString(B, 28)) > 0, 'status text in workbench');
   CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'composer row 27');
-  CheckTrue(Pos('╭', RowAsString(B, 25)) > 0, 'workbench top border');
-  CheckTrue(Pos('╰', RowAsString(B, 28)) > 0, 'workbench bottom border');
+  CheckTrue(Pos('╭', RowAsString(B, 26)) > 0, 'workbench top border');
+  CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'workbench bottom border');
   Sess.Free;
   B.Free;
 end;
@@ -213,26 +215,27 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   { 未开 slash：无菜单，正常三区 }
   Sess.Render(B);
-  CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'hint visible when no slash');
-  { 输入 '/' → 分组列表弹出层盖 scrollback 底部（提示 26/组头 25/命令 24 起） }
+  { 容器模式：快捷键提示并入状态行（RenderHint 容器模式折叠） }
+  CheckTrue(Pos('Enter', RowAsString(B, 28)) > 0, 'hint merged in status row');
+  { 输入 '/' → 分组列表弹出层盖 scrollback 底部（提示 24/组头 23/命令 22 起） }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
   Sess.Render(B);
-  R0 := RowAsString(B, 24);
-  R1 := RowAsString(B, 26);
-  CheckTrue(Pos('resume', RowAsString(B, 23)) > 0, 'overlay lists commands');
-  CheckTrue(Pos('/', RowAsString(B, 24)) = 0, 'group header row (no slash)');
-  CheckTrue(Pos('Esc', RowAsString(B, 25)) > 0, 'overlay hint row');
+  R0 := RowAsString(B, 23);
+  R1 := RowAsString(B, 27);
+  CheckTrue(Pos('resume', RowAsString(B, 22)) > 0, 'overlay lists commands');
+  CheckTrue(Pos('/', RowAsString(B, 23)) = 0, 'group header row (no slash)');
+  CheckTrue(Pos('Esc', RowAsString(B, 24)) > 0, 'overlay hint row');
   CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'composer input preserved');
   { fuzzy 过滤：h → 只剩 /help }
   Sess.ApplyAction(taTypeChar, 0, 'h', Fx);
   Sess.Render(B);
-  CheckTrue(Pos('help', RowAsString(B, 23)) > 0, 'filter h matches help');
-  CheckTrue(Pos('quit', RowAsString(B, 23)) = 0, 'filter h excludes quit');
-  CheckTrue(Pos('/ h', RowAsString(B, 22)) > 0, 'filter row shows input');
+  CheckTrue(Pos('help', RowAsString(B, 22)) > 0, 'filter h matches help');
+  CheckTrue(Pos('quit', RowAsString(B, 22)) = 0, 'filter h excludes quit');
+  CheckTrue(Pos('/ h', RowAsString(B, 21)) > 0, 'filter row shows input');
   { Esc 关闭 → 恢复 }
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   Sess.Render(B);
-  CheckTrue(Pos('Enter', RowAsString(B, 26)) > 0, 'hint restored after esc');
+  CheckTrue(Pos('Enter', RowAsString(B, 28)) > 0, 'hint restored after esc');
   Sess.Free;
   B.Free;
 end;
@@ -255,6 +258,9 @@ begin
   CheckTrue(Pos('❯', RowAsString(B, 9)) > 0, 'merged bottom row');
   { slash 弹出：short 档（scrollback 高 9 ≥ 3）提示行 + 组列表截断显示 }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
+  WriteLn('DBG slash mode=', Sess.State.Composer.SlashMode, ' filter=[',
+    Sess.State.SlashFilter, ']');
+  WriteLn('DBG ed content=[', Sess.EditorContent, ']');
   Sess.Render(B);
   CheckTrue(Pos('Esc', RowAsString(B, 8)) > 0, 'slash hint on narrow');
   CheckTrue(Pos('resume', RowAsString(B, 6)) > 0, 'slash overlay works on narrow');
@@ -366,6 +372,84 @@ begin
   B.Free;
 end;
 
+
+{ S19 多行输入（core IInputEditor）：Shift+Enter 换行、undo/redo、选区删除、
+  动态工作台高（输入行数 → Workbench 增高 → scrollback 压缩） }
+procedure TestWorkbenchMultiline;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.ApplyAction(taTypeChar, 0, 'a', Fx);
+  Sess.ApplyAction(taTypeChar, 0, 'b', Fx);
+  { Shift+Enter → 换行（editor 消费，不触发发送） }
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, [kmShift]).Key, Fx);
+  Sess.ApplyAction(taTypeChar, 0, 'c', Fx);
+  CheckEqual('ab' + LineEnding + 'c', Sess.EditorContent, 'multiline content');
+  { Enter（无修饰）→ 发送完整多行文本 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(Fx[0].Kind = efRunRequest, 'multiline run request');
+  CheckEqual('ab' + LineEnding + 'c', Fx[0].Payload, 'multiline payload');
+  CheckEqual('', Sess.EditorContent, 'editor cleared after send');
+  Sess.Free;
+end;
+
+{ S19 undo/redo + 选区删除（core IInputEditor 能力门测） }
+procedure TestWorkbenchUndoSelect;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.ApplyAction(taTypeChar, 0, 'x', Fx);
+  Sess.ApplyAction(taTypeChar, 0, 'y', Fx);
+  CheckEqual('xy', Sess.EditorContent, 'typed xy');
+  { Ctrl+Z → undo }
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), [kmCtrl]).Key, Fx);
+  CheckEqual('x', Sess.EditorContent, 'undo y');
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), [kmCtrl]).Key, Fx);
+  CheckEqual('', Sess.EditorContent, 'undo x');
+  { Ctrl+Y → redo }
+  Sess.ApplyEvent(KeyCharEvent(Ord('y'), [kmCtrl]).Key, Fx);
+  CheckEqual('x', Sess.EditorContent, 'redo x');
+  { Ctrl+A 全选 + 输入覆盖选区 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), [kmCtrl]).Key, Fx);
+  Sess.ApplyAction(taTypeChar, 0, 'z', Fx);
+  CheckEqual('z', Sess.EditorContent, 'select-all overwrite');
+  Sess.Free;
+end;
+
+{ S19 多行输入动态高：输入行数增长 → Workbench 增高，输入区可见多行 }
+procedure TestWorkbenchDynamicHeight;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowAsString(B, 27)) > 0, 'single-line input row 27');
+  { 两行输入 → 输入区变 2 行（28 状态 / 29 底边保持，顶边/输入上移） }
+  Sess.ApplyAction(taTypeChar, 0, 'a', Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, [kmShift]).Key, Fx);
+  Sess.ApplyAction(taTypeChar, 0, 'b', Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('a', RowAsString(B, 26)) > 0, 'line1 at 26');
+  CheckTrue(Pos('b', RowAsString(B, 27)) > 0, 'line2 at 27');
+  CheckTrue(Pos('╭', RowAsString(B, 25)) > 0, 'top border moved up');
+  CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'bottom border pinned');
+  Sess.Free;
+  B.Free;
+end;
 { ApplyEvent：Enter → 出 effect + composer 清空 }
 procedure TestApplyEventEnter;
 var
@@ -461,6 +545,9 @@ begin
   T.Test('slash overlay (M13 S10)', @TestSlashOverlay);
   T.Test('narrow+short bands (M13 S10)', @TestNarrowShort);
   T.Test('follow tail', @TestFollowTail);
+  T.Test('workbench multiline (S19)', @TestWorkbenchMultiline);
+  T.Test('workbench undo/select (S19)', @TestWorkbenchUndoSelect);
+  T.Test('workbench dynamic height (S19)', @TestWorkbenchDynamicHeight);
   T.Test('apply event enter', @TestApplyEventEnter);
   T.Test('apply event pageup', @TestApplyEventPageUp);
   T.Test('apply event end', @TestApplyEventEnd);

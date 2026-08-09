@@ -6,13 +6,17 @@ unit code888.tui.layout;
  * 断点驱动（LAYOUT.md §2）：(W, H) → 完整屏 rect 集合，一次算出；
  * 渲染层只消费 rect——没有散落的 if。
  *
- * 三区（CONTRACT §4）语义不变：Scrollback / Status / Composer；
+ * 三区（CONTRACT §4）语义：Scrollback / Status / Composer；
+ * WORKBENCH（S19）升级：normal/wide 底部为工作台容器 Workbench
+ *   = 顶边 + 输入区(Composer) + 状态行(Status) + 底边，动态高
+ *   （输入行数可配，AInputLines）；narrow/short 降级为无边框单行输入。
  * 右栏 = Scrollback 的装饰扩展（Side，仅 wide 且 SideWanted）。
- * Hint = composer 提示行（normal/tall 且非 narrow）。
+ * Hint = workbench 提示行（normal/tall 且非 narrow）。
  * short 档：Status 并入 composer 行（一行两用，§2.4），Hint 折叠。
  *
  * 不变量（门测全尺寸扫描）：
- *   - TopPad + Scrollback + Status + Hint + Composer 纵向 = 全高，互不重叠；
+ *   - TopPad + Scrollback + Hint + Workbench 纵向 = 全高，互不重叠；
+ *   - Workbench 底贴屏幕底；Composer/Status 严格位于容器内部；
  *   - Side 非空时右贴全高区（垂直范围 = Scrollback），左缘 = 主列右缘。
  *}
 
@@ -35,10 +39,13 @@ const
   kMainMinW = 80;           { 主列下限（side 可用判定） }
   kHShort = 16;             { H < 16 → short }
   kHTall = 48;              { H ≥ 48 → tall }
-  kComposerH = 2;           { 常规 composer 行数 }
+  kComposerH = 2;           { 常规 composer 行数（容器模式 = 输入+状态；弃用前兼容） }
   kStatusH = 1;
   kHintH = 1;
   kShortMergedH = 1;        { short：状态并入 composer 行 }
+  kWorkbenchMaxH = 12;      { 工作台容器总高上限（WORKBENCH §9.3 建议 H div 3 内） }
+  kWorkbenchBorderH = 2;    { 容器顶边+底边行数 }
+  kWorkbenchFrames = kWorkbenchBorderH + kStatusH;  { 边框+状态行（非输入） }
 
 type
   TTuiBreakpoint = (bpNarrow, bpNormal, bpWide);
@@ -47,9 +54,10 @@ type
   TTuiLayout = record
     Scrollback: TRect;   { 消息列表区 }
     Side: TRect;         { 右栏面板；不可用为空矩形（W=0） }
-    Status: TRect;       { 状态条；short 为空（并入 composer） }
-    Composer: TRect;     { 输入行 }
-    Hint: TRect;         { composer 提示行；narrow/short 为空 }
+    Status: TRect;       { 状态条（容器内状态行）；short 为空（并入 composer） }
+    Composer: TRect;     { 输入区（容器内）；short = 单行无边框 }
+    Workbench: TRect;    { 工作台容器外框（含边框）；narrow/short 为空 }
+    Hint: TRect;         { workbench 提示行；narrow/short 为空 }
     PadL, PadR: Integer; { 消息区左右留白（narrow=0，normal/wide=kPadNormal） }
     Breakpoint: TTuiBreakpoint;   { 诊断/测试用（bpWide = 容纳判定成功） }
     HeightClass: TTuiHeightClass;
@@ -59,8 +67,13 @@ type
 { 右栏容纳判定：sideW = min(W div 3, kSideMaxW) ≥ kSideMinW 且 主列 ≥ kMainMinW }
 function TuiTrySide(AWidth: Integer): Boolean;
 
-{ 布局生成（纯函数）：F(W, H, SideWanted) → rect 集合 }
-function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean): TTuiLayout;
+{ 工作台输入行数（WORKBENCH §5）：上限 = min(H div 3, kWorkbenchMaxH) - 边框与状态行 }
+function TuiWorkbenchInputLines(AHeight, AInputLines: Integer): Integer;
+
+{ 布局生成（纯函数）：F(W, H, SideWanted, InputLines) → rect 集合；
+  InputLines 为容器内输入区行数（默认 1，可随多行输入增长） }
+function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
+  AInputLines: Integer = 1): TTuiLayout;
 
 implementation
 
@@ -77,9 +90,28 @@ begin
   Result := (SideW >= kSideMinW) and (MainW >= kMainMinW);
 end;
 
-function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean): TTuiLayout;
+function TuiWorkbenchInputLines(AHeight, AInputLines: Integer): Integer;
+var
+  LCap: Integer;
+begin
+  LCap := AHeight div 3;
+  if LCap > kWorkbenchMaxH then
+    LCap := kWorkbenchMaxH;
+  LCap := LCap - kWorkbenchFrames;
+  if LCap < 1 then
+    LCap := 1;
+  if AInputLines < 1 then
+    AInputLines := 1;
+  if AInputLines > LCap then
+    AInputLines := LCap;
+  Result := AInputLines;
+end;
+
+function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
+  AInputLines: Integer): TTuiLayout;
 var
   BottomH, SideW, MainW: Integer;
+  LInput, LWBH: Integer;
 begin
   Result := Default(TTuiLayout);
 
@@ -102,14 +134,19 @@ begin
   if Result.HeightClass = hcTall then
     Result.TopPad := 1;
 
-  { 底部栈：short = 合并 1 行；否则 Composer + Status (+ Hint 非 narrow) }
+  { 底部栈：short = 合并 1 行；否则 Workbench 容器（动态高）+ Hint }
   if Result.HeightClass = hcShort then
+    BottomH := kShortMergedH
+  else if Result.Breakpoint = bpNarrow then
     BottomH := kShortMergedH
   else
   begin
-    BottomH := kComposerH + kStatusH;
+    LInput := TuiWorkbenchInputLines(AHeight, AInputLines);
+    LWBH := LInput + kWorkbenchFrames;
     if Result.Breakpoint <> bpNarrow then
-      Inc(BottomH, kHintH);
+      BottomH := LWBH + kHintH
+    else
+      BottomH := LWBH;
   end;
 
   { 消息区左右留白 }
@@ -143,11 +180,21 @@ begin
       Result.Composer := TRect.Make(0, AHeight - 1, MainW, 1);
     hcNormal, hcTall:
     begin
-      Result.Composer := TRect.Make(0, AHeight - kComposerH, MainW, kComposerH);
-      Result.Status := TRect.Make(0, AHeight - kComposerH - kStatusH, MainW, kStatusH);
-      if Result.Breakpoint <> bpNarrow then
-        Result.Hint := TRect.Make(0, AHeight - kComposerH - kStatusH - kHintH,
-          MainW, kHintH);
+      if Result.Breakpoint = bpNarrow then
+      begin
+        { narrow：无边框单行输入 }
+        Result.Composer := TRect.Make(0, AHeight - 1, MainW, 1);
+      end
+      else
+      begin
+        { Workbench 容器：底贴屏幕底；内部 = 顶边 + 输入区 + 状态行 + 底边 }
+        Result.Workbench := TRect.Make(0, AHeight - LWBH, MainW, LWBH);
+        Result.Composer := TRect.Make(0, AHeight - LWBH + 1, MainW,
+          LWBH - kWorkbenchFrames);
+        Result.Status := TRect.Make(0, AHeight - kStatusH - 1, MainW,
+          kStatusH);
+        Result.Hint := TRect.Make(0, AHeight - LWBH - kHintH, MainW, kHintH);
+      end;
     end;
   end;
 

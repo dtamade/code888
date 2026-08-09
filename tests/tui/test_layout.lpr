@@ -89,11 +89,12 @@ begin
   CheckTrue(TuiTrySide(300), '300 fits');
 end;
 
-{ 全尺寸扫描：不重叠、纵向和=全屏、宽不越界 }
+{ 全尺寸扫描：不重叠、纵向和=全屏、宽不越界、容器内布局 }
 procedure TestScan;
 var
   W, H: Integer;
   L: TTuiLayout;
+  LSum: Integer;
 begin
   for W := 20 to 300 do
     for H := 5 to 60 do
@@ -102,18 +103,36 @@ begin
       CheckTrue(Disjoint(L.Scrollback, L.Hint), 'sb/hint');
       CheckTrue(Disjoint(L.Scrollback, L.Status), 'sb/status');
       CheckTrue(Disjoint(L.Scrollback, L.Composer), 'sb/composer');
+      CheckTrue(Disjoint(L.Scrollback, L.Workbench), 'sb/workbench');
       if L.Side.Width > 0 then
         CheckTrue(L.Scrollback.Right <= L.Side.X, 'sb left of side');
       CheckTrue(Disjoint(L.Hint, L.Status), 'hint/status');
       CheckTrue(Disjoint(L.Hint, L.Composer), 'hint/composer');
+      CheckTrue(Disjoint(L.Hint, L.Workbench), 'hint/workbench');
       CheckTrue(Disjoint(L.Status, L.Composer), 'status/composer');
       CheckTrue(Disjoint(L.Status, L.Side), 'status/side');
-      CheckTrue(L.TopPad + L.Scrollback.Height + L.Hint.Height +
-        L.Status.Height + L.Composer.Height = H,
-        'vertical sum at ' + IntToStr(W) + 'x' + IntToStr(H));
+      if L.Workbench.Height > 0 then
+      begin
+        { 容器模式：外框贴底，内部 = 顶边 + 输入区 + 状态行 + 底边 }
+        CheckTrue(L.Workbench.Bottom = H, 'workbench at bottom');
+        CheckTrue(L.Composer.Top = L.Workbench.Top + 1, 'input below top frame');
+        CheckTrue(L.Composer.Bottom = H - 2, 'input above status row');
+        CheckTrue(L.Status.Top = H - 2, 'status row at H-2');
+        CheckTrue(L.Status.Bottom = H - 1, 'status above bottom frame');
+        CheckTrue(L.Workbench.Height >= 4, 'workbench min 4 rows');
+        LSum := L.TopPad + L.Scrollback.Height + L.Hint.Height +
+          L.Workbench.Height;
+      end
+      else
+        LSum := L.TopPad + L.Scrollback.Height + L.Status.Height +
+          L.Composer.Height;
+      CheckTrue(LSum = H, 'vertical sum at ' + IntToStr(W) + 'x' + IntToStr(H));
       CheckTrue(L.Scrollback.Width <= W, 'sb width at ' + IntToStr(W) + 'x' + IntToStr(H));
       CheckTrue(L.Composer.Width <= W, 'composer width at ' + IntToStr(W) + 'x' + IntToStr(H));
-      CheckTrue(L.Composer.Bottom = H, 'composer at bottom');
+      if L.Workbench.Height > 0 then
+        CheckTrue(L.Workbench.Bottom = H, 'workbench at bottom')
+      else
+        CheckTrue(L.Composer.Bottom = H, 'composer at bottom');
       if L.Side.Width > 0 then
       begin
         if W div 3 < 44 then
@@ -125,10 +144,37 @@ begin
     end;
 end;
 
+{ WORKBENCH 动态高（S19）：输入行数 → 容器高，上界 clamp }
+procedure TestWorkbenchHeight;
+var
+  L: TTuiLayout;
+begin
+  L := TuiLayout(120, 24, False, 1);
+  CheckEqual(4, L.Workbench.Height, 'wb 4 rows at 1 input line');
+  CheckEqual(1, L.Composer.Height, 'input 1 line');
+  CheckEqual(19, L.Scrollback.Height, 'sb loses frame rows');
+  L := TuiLayout(120, 24, False, 3);
+  CheckEqual(6, L.Workbench.Height, 'wb grows with input lines');
+  CheckEqual(3, L.Composer.Height, 'input 3 lines');
+  L := TuiLayout(120, 24, False, 99);
+  CheckTrue(L.Workbench.Height <= 12, 'wb capped at kWorkbenchMaxH');
+  L := TuiLayout(120, 30, False, 6);
+  CheckEqual(6, L.Composer.Height, 'input lines at 30 rows');
+  L := TuiLayout(120, 30, False, 9);
+  CheckEqual(7, L.Composer.Height, 'input capped by H div 3 rule');
+  { narrow / short：降级无边框，Workbench 空 }
+  L := TuiLayout(50, 10, False, 3);
+  CheckEqual(0, L.Workbench.Height, 'short no workbench');
+  L := TuiLayout(70, 24, False, 3);
+  CheckEqual(0, L.Workbench.Height, 'narrow no workbench');
+  CheckEqual(1, L.Composer.Height, 'narrow single input row');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui layout (M13 S9)');
   T.Test('breakpoint matrix (M13 S9)', @TestMatrix);
   T.Test('side capacity (M13 S9)', @TestTrySide);
+  T.Test('workbench dynamic height (S19)', @TestWorkbenchHeight);
   T.Test('full-size scan invariants (M13 S9)', @TestScan);
 
   if not T.Run then
