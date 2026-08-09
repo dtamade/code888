@@ -123,13 +123,29 @@ end;
 procedure TuiAppLoop.OnTick;
 var
   Snap: TSessionSnapshot;
+  St: TTuiStatusInfo;
 begin
   inherited OnTick;
   if FSession <> nil then
   begin
     FSession.NowSeconds := ElapsedMs / 1000.0;
     if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
+    begin
       FSession.SetSnapshot(Snap);
+      { S25 右栏真实数据：Budge/State/会话元 → 状态条（镜像权威） }
+      St := Default(TTuiStatusInfo);
+      St.State := Snap.State;
+      St.SessionId := Snap.Id;
+      St.Root := Snap.Root;
+      St.TokensUsed := Snap.Budget.TokensUsed;
+      St.TokensLimit := Snap.Budget.TokensLimit;
+      if Snap.Budget.TokensLimit > 0 then
+        St.BudgetPct := Trunc(
+          (Snap.Budget.TokensUsed * 100) / Snap.Budget.TokensLimit)
+      else
+        St.BudgetPct := 0;
+      FSession.UpdateStatus(St);
+    end;
   end;
   if (FBridge <> nil) and FBridge.QuitRequested then
     Quit;

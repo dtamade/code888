@@ -23,6 +23,7 @@ uses
   code888.protocol,
   code888.provider,
   code888.provider.fake,
+  code888.provider.assemble,
   code888.session,
   code888.runtime,
   code888.tui.port;
@@ -141,13 +142,8 @@ begin
   FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
   FRuntime := TRuntime.Create;
   FRuntime.BindSession(FSession, False);
-  if ProviderRegistered('fake') then
-    FRuntime.SetProvider(ResolveProvider('fake'))
-  else
-    begin
-      EnsureFakeRegistered;
-      FRuntime.SetProvider(ResolveProvider('fake'));
-    end;
+  { S25：provider 配置装配——env 驱动真实 provider，缺省 fake 兜底 }
+  FRuntime.SetProvider(ResolveConfiguredProvider);
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   SetMirror;
 end;

@@ -674,6 +674,7 @@ type
   public
     constructor Create(AD1, AD2: array of TStreamDelta);
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -697,6 +698,11 @@ end;
 
 procedure TMultiTurnProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+function TMultiTurnProvider.APIKey: string;
+begin
+  Result := '';
 end;
 
 procedure TMultiTurnProvider.SetBaseURL(const URL: string);
@@ -1346,6 +1352,7 @@ type
   public
     constructor Create(AD: array of TStreamDelta);
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -1366,6 +1373,11 @@ end;
 
 procedure TRepeatProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+function TRepeatProvider.APIKey: string;
+begin
+  Result := '';
 end;
 
 procedure TRepeatProvider.SetBaseURL(const URL: string);
@@ -1389,6 +1401,7 @@ type
   TErrorProvider = class(TInterfacedObject, TLLMProvider)
   public
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -1397,6 +1410,11 @@ type
 
 procedure TErrorProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+function TErrorProvider.APIKey: string;
+begin
+  Result := '';
 end;
 
 procedure TErrorProvider.SetBaseURL(const URL: string);
@@ -1434,6 +1452,7 @@ type
     procedure AddDeltas(const ADeltas: array of TStreamDelta);
     procedure AddError(ACode: TLLMErrorCode; ARetryMs: Int64 = -1);
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -1466,6 +1485,11 @@ end;
 
 procedure TScriptedProvider.SetBaseURL(const URL: string);
 begin
+end;
+
+function TScriptedProvider.APIKey: string;
+begin
+  Result := '';
 end;
 
 function TScriptedProvider.ChatCompletion(const Messages: array of TMessage;

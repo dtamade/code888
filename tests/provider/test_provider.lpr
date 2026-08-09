@@ -18,6 +18,8 @@ uses
   code888.provider.openai,
   code888.provider.anthropic,
   code888.provider.replay,
+  code888.provider.assemble,
+  nextpas.core.os.env,
   code888.runtime,
   code888.session,
   nextpas.core.http.base,
@@ -2138,6 +2140,36 @@ begin
   CheckTrue(Raised, 'raised bare 429');
 end;
 
+{ S25: 装配点——无 env → fake 兜底；ANTHROPIC_API_KEY → anthropic + key 注入 }
+procedure TestConfiguredProvider;
+var
+  P: TLLMProvider;
+  OldKey, OldModel: string;
+  Prov: TLLMProvider;
+begin
+  { 未设任何 env → fake 兜底（零网络默认） }
+  OldKey := GetEnv('ANTHROPIC_API_KEY');
+  OldModel := GetEnv('ANTHROPIC_MODEL');
+  SetEnv('ANTHROPIC_API_KEY', '');
+  SetEnv('ANTHROPIC_MODEL', '');
+  ClearProviderRegistry;
+  P := ResolveConfiguredProvider;
+  Check(ProviderRegistered('fake'), 'fake registered as fallback');
+  Check(P <> nil, 'resolved non-nil');
+  { 设 key → anthropic 装配 + key 生效 }
+  SetEnv('ANTHROPIC_API_KEY', 'sk-test-key');
+  ClearProviderRegistry;
+  P := ResolveConfiguredProvider;
+  Check(ProviderRegistered('anthropic'), 'anthropic registered from env');
+  Prov := ResolveProvider('anthropic');
+  CheckEqual('sk-test-key', Prov.APIKey, 'api key injected');
+  { 恢复 }
+  SetEnv('ANTHROPIC_API_KEY', OldKey);
+  SetEnv('ANTHROPIC_MODEL', OldModel);
+  ClearProviderRegistry;
+  EnsureFakeRegistered;
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -2200,6 +2232,7 @@ begin
   T.Test('Anthropic top_k wire', @TestAnthropicTopKWire);
   T.Test('429 Retry-After header', @Test429RetryAfterHeader);
   T.Test('429 without Retry-After', @Test429WithoutRetryAfter);
+  T.Test('configured provider (S25)', @TestConfiguredProvider);
   if not T.Run then
     Halt(1);
 end.

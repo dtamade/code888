@@ -113,6 +113,7 @@ type
   public
     constructor Create;
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -157,6 +158,11 @@ end;
 
 procedure TTwoStepToolProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+function TTwoStepToolProvider.APIKey: string;
+begin
+  Result := '';
 end;
 
 procedure TTwoStepToolProvider.SetBaseURL(const URL: string);
@@ -215,6 +221,7 @@ type
     FCallCount: Integer;
   public
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -225,6 +232,11 @@ type
 
 procedure TRecordingProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+function TRecordingProvider.APIKey: string;
+begin
+  Result := '';
 end;
 
 procedure TRecordingProvider.SetBaseURL(const URL: string);
@@ -866,6 +878,7 @@ type
   public
     constructor Create;
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -898,6 +911,11 @@ end;
 
 procedure TBlockProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+function TBlockProvider.APIKey: string;
+begin
+  Result := '';
 end;
 
 procedure TBlockProvider.SetBaseURL(const URL: string);

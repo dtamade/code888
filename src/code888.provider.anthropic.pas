@@ -46,6 +46,7 @@ type
   public
     constructor Create(const AModel: string = 'claude-sonnet-4-20250514');
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     procedure SetModel(const AModel: string);
     procedure SetStream(AStream: Boolean);
@@ -67,7 +68,6 @@ type
     function GetModels: specialize TArray<TLLMModel>;
     property LastRequestJSON: string read FLastRequestJSON;
     property LastRequest: TLLMHttpRequest read FLastRequest;
-    property APIKey: string read FAPIKey;
     property BaseURL: string read FBaseURL;
     property Model: string read FModel;
     property Stream: Boolean read FStream;
@@ -989,6 +989,11 @@ begin
     FStop := SavedStop;
     FTopK := SavedTopK;
   end;
+end;
+
+function TAnthropicMessagesProvider.APIKey: string;
+begin
+  Result := FAPIKey;
 end;
 
 function TAnthropicMessagesProvider.GetModels: specialize TArray<TLLMModel>;

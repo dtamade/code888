@@ -48,6 +48,7 @@ type
   public
     constructor Create(const AModel: string = 'gpt-4o-mini');
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     procedure SetModel(const AModel: string);
     procedure SetStream(AStream: Boolean);
@@ -72,7 +73,6 @@ type
     function GetModels: specialize TArray<TLLMModel>;
     property LastRequestJSON: string read FLastRequestJSON;
     property LastRequest: TLLMHttpRequest read FLastRequest;
-    property APIKey: string read FAPIKey;
     property BaseURL: string read FBaseURL;
     property Model: string read FModel;
     property Stream: Boolean read FStream;
@@ -1085,6 +1085,11 @@ begin
     FFrequencyPenalty := SavedFreq;
     FPresencePenalty := SavedPres;
   end;
+end;
+
+function TOpenAICompatProvider.APIKey: string;
+begin
+  Result := FAPIKey;
 end;
 
 function TOpenAICompatProvider.GetModels: specialize TArray<TLLMModel>;

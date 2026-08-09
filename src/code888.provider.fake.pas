@@ -33,12 +33,12 @@ type
   public
     constructor Create(const AReplyText: string = 'fake-reply');
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
     property ReplyText: string read FReplyText write FReplyText;
-    property APIKey: string read FAPIKey;
     property BaseURL: string read FBaseURL;
   end;
 
@@ -94,6 +94,11 @@ begin
   FReplyText := AReplyText;
   FAPIKey := '';
   FBaseURL := '';
+end;
+
+function TFakeProvider.APIKey: string;
+begin
+  Result := FAPIKey;
 end;
 
 procedure TFakeProvider.SetAPIKey(const Key: string);

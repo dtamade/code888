@@ -78,6 +78,8 @@ type
     ['{A7C88801-0D22-4F18-9B01-C0DE888F0001}']
     procedure SetAPIKey(const Key: string);
     procedure SetBaseURL(const URL: string);
+    { S25：装配验收（env 注入后主线程可读回验证） }
+    function APIKey: string;
     { 两参保持兼容；实现侧可用实例默认 Options（SetModel/SetTemperature…） }
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;

@@ -22,6 +22,7 @@ type
     constructor Create(const ADeltas: array of TStreamDelta);
     class function FromAssistantText(const AText: string): TReplayProvider; static;
     procedure SetAPIKey(const Key: string);
+    function APIKey: string;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -76,6 +77,11 @@ function TReplayProvider.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
 begin
   Result := TBufferedCompletion.Create(FDeltas);
+end;
+
+function TReplayProvider.APIKey: string;
+begin
+  Result := FAPIKey;
 end;
 
 function TReplayProvider.GetModels: specialize TArray<TLLMModel>;
