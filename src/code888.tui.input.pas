@@ -66,6 +66,12 @@ begin
           Result.Action := taEnter
         else if (kmCtrl in AKey.Modifiers) and (AKey.Ch = Ord('l')) then
           Result.Action := taScrollBottom
+        { S33b：Ctrl+字母 其余组合（Ctrl+Z undo / Ctrl+A 全选 / Ctrl+C 复制 /
+          Ctrl+X 剪切 / Ctrl+V 粘贴 / Ctrl+Y redo…）让位 core IInputEditor
+          HandleKey——TUI 不劫持编辑器快捷键（0x00-0x1F 控制字节由 core 解析
+          成 Ch+kmCtrl） }
+        else if (kmCtrl in AKey.Modifiers) and (AKey.Ch >= 32) then
+          Result.Handled := False
         else
         begin
           Result.Action := taTypeChar;

@@ -532,7 +532,10 @@ var
 begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeSnap('opt'));
-  { 原文 '帮我写个函数' 逐字输入（slash 命令走 taSlashCommand 更直接） }
+  { 真实流：用户先敲入劣质提示词（editor 原文） }
+  Sess.ApplyAction(taTypeChar, 0, '帮我写个函数', Fx);
+  CheckEqual('帮我写个函数', Sess.EditorContent, 'original text typed');
+  { 再执行 /optimize 带参（参数 = 待优化文本） }
   N := Sess.ApplyAction(taSlashCommand, 0, '/optimize 帮我写个函数', Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efOptimizePrompt), 'optimize effect');
   CheckEqual('帮我写个函数', Fx[0].Payload, 'optimize payload');
@@ -543,10 +546,16 @@ begin
   CheckEqual('优化：请以快速排序实现', Sess.EditorContent, 'backfilled text');
   CheckFalse(Sess.State.Composer.Optimizing, 'optimizing cleared');
   CheckEqual('', Sess.State.Composer.OptimizeHint, 'no hint on success');
+  { core ReplaceContent 单快照：一次 Ctrl+Z 恢复原文（S33b 验收） }
+  K := Default(TKeyEvent);
+  K.Ch := Ord('z');
+  K.Modifiers := [kmCtrl];
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual('帮我写个函数', Sess.EditorContent, 'one undo restores original');
   { 再失败：原文保留 + hint }
   Sess.ApplyAction(taSlashCommand, 0, '/optimize 再试一次', Fx);
   Sess.SetOptimizeResult('', False);
-  CheckEqual('优化：请以快速排序实现', Sess.EditorContent, 'failed keeps text');
+  CheckEqual('帮我写个函数', Sess.EditorContent, 'failed keeps text');
   CheckTrue(Sess.State.Composer.OptimizeHint <> '', 'failed hint set');
   { 空参数：dispatch 提示无效果 }
   N := Sess.ApplyAction(taSlashCommand, 0, '/optimize', Fx);

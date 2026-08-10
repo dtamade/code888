@@ -626,8 +626,6 @@ end;
 { S33b：优化结果回填——成功：SelectAll + Cut（单步 undo 快照=原文）+
   逐码点插入新文本（增量 undo 步）；失败：保留原文 + hint。 }
 procedure TuiSession.SetOptimizeResult(const AText: string; AOk: Boolean);
-var
-  LI: Integer;
 begin
   FState.Composer.Optimizing := False;
   if not AOk or (AText = '') then
@@ -635,11 +633,8 @@ begin
     FState.Composer.OptimizeHint := '优化失败，保留原文';
     Exit;
   end;
-  FEditor.SelectAll;
-  FEditor.CutSelection;
-  FEditor.MoveLeft;   { 清 SelectAll 残留选区锚点（否则后续 InsertChar 误删） }
-  for LI := 0 to UTF8Length(AText) - 1 do
-    FEditor.InsertChar(UTF8CodePointAt(AText, LI));
+  { 整文替换：一次 Undo 恢复原文（core ReplaceContent 单快照） }
+  FEditor.ReplaceContent(AText, UTF8Length(AText));
   FState.Composer.OptimizeHint := '';
   SyncComposerFromEditor;
   CloseCompletion;
@@ -889,10 +884,8 @@ begin
     Exit;
   TuiCompletionApply(LText, LS, LL, FCompletionEntries[FCompletionSel],
     LNew, LNewCaret);
-  { editor 重建（唯一输入真源）；caret 在补全尾（文本尾） }
-  FEditor.Clear;
-  for LI := 0 to UTF8Length(LNew) - 1 do
-    FEditor.InsertChar(UTF8CodePointAt(LNew, LI));
+  { 整文替换（单 undo：一次撤销回补全前；caret 在补全尾 = 文本尾） }
+  FEditor.ReplaceContent(LNew, UTF8Length(LNew));
   SyncComposerFromEditor;
   CloseCompletion;
 end;

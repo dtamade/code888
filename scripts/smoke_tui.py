@@ -214,9 +214,34 @@ def main() -> int:
             raise SystemExit(
                 "FAIL(round4): optimize backfill failed\n--- screen ---\n" + s4
             )
+        # 轮 4b：一步 Undo（core ReplaceContent 单快照）——回填后 Ctrl+Z
+        # composer 恢复回填前状态（slash 命令提交后 editor 本为空）
+        d4b = run_tui(
+            home,
+            [
+                (2.5, "/optimize 帮我写个排序更好点\n".encode()),
+                (5.0, b"\x1a"),
+            ],
+            idle_after=3.0,
+            expect_exit=False,
+        )
+        composer4b = [
+            l.lstrip().lstrip("❯").strip()
+            for l in render_screen(d4b)
+            if l.lstrip().startswith("❯")
+        ]
+        last4b = composer4b[-1] if composer4b else ""
+        if args.reply in last4b:
+            raise SystemExit(
+                "FAIL(round4b): one-step undo did not revert backfill\ncomposer="
+                + repr(last4b)
+                + "\n--- screen ---\n"
+                + "\n".join(render_screen(d4b))
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
-            "autocomplete + round4 /optimize backfill (clean exits on 1-3)"
+            "autocomplete + round4 /optimize backfill + round4b one-step undo "
+            "(clean exits on 1-3)"
         )
         return 0
     finally:
