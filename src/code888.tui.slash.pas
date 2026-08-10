@@ -40,16 +40,17 @@ implementation
 
 function TuiSlashCommands: TuiCommandMetaArray;
 begin
-  SetLength(Result, 9);
+  SetLength(Result, 10);
   Result[0].Name := '/resume';  Result[0].Group := sgSession;  Result[0].Icon := '↻';  Result[0].Desc := '续跑会话';
   Result[1].Name := '/new';     Result[1].Group := sgSession;  Result[1].Icon := '＋';  Result[1].Desc := '新会话';
   Result[2].Name := '/continue';Result[2].Group := sgRun;      Result[2].Icon := '▶';  Result[2].Desc := '继续';
-  Result[3].Name := '/cancel';  Result[3].Group := sgRun;      Result[3].Icon := '✕';  Result[3].Desc := '取消';
-  Result[4].Name := '/panels';  Result[4].Group := sgView;     Result[4].Icon := '⊞';  Result[4].Desc := '面板开关';
-  Result[5].Name := '/status';  Result[5].Group := sgView;     Result[5].Icon := '⚙';  Result[5].Desc := '状态';
-  Result[6].Name := '/compact'; Result[6].Group := sgSettings; Result[6].Icon := '☰';  Result[6].Desc := '紧凑';
-  Result[7].Name := '/help';    Result[7].Group := sgSettings; Result[7].Icon := '?';   Result[7].Desc := '帮助';
-  Result[8].Name := '/quit';    Result[8].Group := sgSettings; Result[8].Icon := '✕';  Result[8].Desc := '退出';
+  Result[3].Name := '/optimize';Result[3].Group := sgRun;      Result[3].Icon := '✦';  Result[3].Desc := '优化提示词';
+  Result[4].Name := '/cancel';  Result[4].Group := sgRun;      Result[4].Icon := '✕';  Result[4].Desc := '取消';
+  Result[5].Name := '/panels';  Result[5].Group := sgView;     Result[5].Icon := '⊞';  Result[5].Desc := '面板开关';
+  Result[6].Name := '/status';  Result[6].Group := sgView;     Result[6].Icon := '⚙';  Result[6].Desc := '状态';
+  Result[7].Name := '/compact'; Result[7].Group := sgSettings; Result[7].Icon := '☰';  Result[7].Desc := '紧凑';
+  Result[8].Name := '/help';    Result[8].Group := sgSettings; Result[8].Icon := '?';   Result[8].Desc := '帮助';
+  Result[9].Name := '/quit';    Result[9].Group := sgSettings; Result[9].Icon := '✕';  Result[9].Desc := '退出';
 end;
 
 function TuiSlashGroupName(AGroup: TuiSlashGroup): string;

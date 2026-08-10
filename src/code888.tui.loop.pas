@@ -82,7 +82,15 @@ begin
     efRunRequest: FBridge.RunRequest(E.Payload);
     efCancelRun: FBridge.CancelRun;
     efResumeSession: FBridge.ResumeSession(E.Payload);
-    efListSessions: FSession.SetRecentPicker(FBridge.ListRecent);
+    efListSessions:
+      begin
+        FSession.SetRecentPicker(FBridge.ListRecent);
+        { S33：最近会话候选与 picker 同源（loop 侧一次性读盘） }
+        FSession.SetCompletionSessions(FBridge.ListRecent);
+      end;
+    efNeedDirList: FSession.SetCompletionDirs(E.Payload,
+      FBridge.ListDir(E.Payload));
+    efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
     efStatusRefresh: FBridge.RequestStatus;
     efQuit: begin FBridge.Quit; Quit; end;
     else Exit;
@@ -99,11 +107,21 @@ begin
   case Ev.Kind of
     evKey:
       begin
-        LMap := TuiMapKey(Ev.Key, FSession.State.View.Height);
-        if LMap.Handled then
-          N := FSession.ApplyAction(LMap.Action, LMap.Arg, LMap.ArgStr, Fx)
+        { S24/S27 picker 与 S22 模态在 ApplyEvent 顶部有独占分支；
+          TuiMapKey 的 Handled 侧（Enter/Esc/Tab…）经 ApplyAction 直达 dispatch，
+          缺这些独占分支 → 必须在此优先走 ApplyEvent；
+          S33 补全面板同理（↑↓/Tab/Esc 落面板，其余键在 ApplyEvent 内回落） }
+        if (FSession.State.ModalRoot <> '') or FSession.State.RecentOpen or
+          FSession.CompletionOpen then
+          N := FSession.ApplyEvent(Ev.Key, Fx)
         else
-          N := FSession.ApplyEvent(Ev.Key, Fx);
+        begin
+          LMap := TuiMapKey(Ev.Key, FSession.State.View.Height);
+          if LMap.Handled then
+            N := FSession.ApplyAction(LMap.Action, LMap.Arg, LMap.ArgStr, Fx)
+          else
+            N := FSession.ApplyEvent(Ev.Key, Fx);
+        end;
         for I := 0 to N - 1 do
           EffectToPort(Fx[I]);
       end;
@@ -124,6 +142,8 @@ procedure TuiAppLoop.OnTick;
 var
   Snap: TSessionSnapshot;
   St: TTuiStatusInfo;
+  LOpt: string;
+  LOk: Boolean;
 begin
   inherited OnTick;
   if FSession <> nil then
@@ -150,6 +170,9 @@ begin
       { S27 右栏待办真实数据：未配对 tool_use = 进行中 }
       FSession.UpdateTodo(TuiTodoFromSnapshot(Snap));
     end;
+    { S33b：优化结果轮询 → 注入（成功回填 composer） }
+    if (FBridge <> nil) and FBridge.PollOptimizeResult(LOpt, LOk) then
+      FSession.SetOptimizeResult(LOpt, LOk);
   end;
   if (FBridge <> nil) and FBridge.QuitRequested then
     Quit;

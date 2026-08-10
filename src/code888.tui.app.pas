@@ -46,6 +46,8 @@ type
     Input: TInputState;
     Active: Boolean;
     SlashMode: Boolean;  { 输入 / 时进入 slash 菜单态 }
+    Optimizing: Boolean; { S33b：/optimize 运行中（渲染标题态） }
+    OptimizeHint: string;{ S33b：优化提示（空参数 / 失败） }
   end;
 
   { 滚动模式：末尾跟随 vs 固定偏移 }
@@ -146,7 +148,8 @@ type
 
   { Effect：IO 边界（唯一可调 runtime 的出口） }
   TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,
-    efResumeSession, efQuit, efStatusRefresh);
+    efResumeSession, efQuit, efStatusRefresh, efNeedDirList,
+    efOptimizePrompt);
 
   TTuiEffect = record
     Kind: TTuiEffectKind;
@@ -164,7 +167,7 @@ const
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
-    tcQuit, tcStatus, tcCompact, tcPanels);
+    tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -206,7 +209,8 @@ begin
   else if LName = 'quit' then Result := tcQuit
   else if LName = 'status' then Result := tcStatus
   else if LName = 'compact' then Result := tcCompact
-  else if LName = 'panels' then Result := tcPanels;
+  else if LName = 'panels' then Result := tcPanels
+  else if LName = 'optimize' then Result := tcOptimize;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -221,6 +225,7 @@ begin
     tcStatus: Result := '/status';
     tcCompact: Result := '/compact';
     tcPanels: Result := '/panels';
+    tcOptimize: Result := '/optimize';
     else Result := 'unknown';
   end;
 end;
@@ -265,6 +270,8 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
 
   { S27：slash 命令统一执行点（Enter 提交 / 菜单选定共用） }
   procedure SlashPush(const ACmd: string);
+  var
+    LArg: string;
   begin
     case TuiCommandParse(ACmd) of
       tcQuit: Push(efQuit, '');
@@ -278,6 +285,21 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
       tcContinue: Push(efRunRequest, '');
       tcNew: Push(efStatusRefresh, '');
       tcCancel: Push(efCancelRun, '');
+      tcOptimize:
+        { S33b：参数 = 被优化文本（剥 '/optimize' 前缀）；空 → 仅提示 }
+        begin
+          LArg := System.Copy(ACmd, 10, MaxInt);
+          while (System.Length(LArg) > 0) and (LArg[1] = ' ') do
+            System.Delete(LArg, 1, 1);
+          if LArg = '' then
+            AState.Composer.OptimizeHint := '优化先输入内容'
+          else
+          begin
+            AState.Composer.Optimizing := True;
+            AState.Composer.OptimizeHint := '';
+            Push(efOptimizePrompt, LArg);
+          end;
+        end;
       tcCompact: Push(efStatusRefresh, '');
       tcPanels: AState.PanelsVisible := not AState.PanelsVisible;
       tcHelp: Push(efStatusRefresh, '');
@@ -379,10 +401,17 @@ begin
       begin
         if AState.Mode = tmSlashMenu then
         begin
-          { S27：菜单态 Enter 执行已选命令（空 filter 退菜单） }
+          { S27：菜单态 Enter 执行已选命令（空 filter 退菜单）；
+            S33b：用户直接键入带参整行（'/optimize 文本'）→ 整行执行，
+            不丢参数（'/optimize' == Text 时才走纯命令语义） }
           AState.Mode := tmNormal;
           if AState.SlashFilter <> '' then
-            SlashPush('/' + AState.SlashFilter);
+          begin
+            if AState.Composer.Input.Text = '/' + AState.SlashFilter then
+              SlashPush('/' + AState.SlashFilter)
+            else
+              SlashPush(AState.Composer.Input.Text);
+          end;
           AState.SlashFilter := '';
           AState.Composer.Input := TInputState.Empty;
         end
@@ -390,8 +419,9 @@ begin
         begin
           AState.Composer.SlashMode := False;
           AState.Mode := tmNormal;
-          if AState.SlashFilter <> '' then
-            SlashPush('/' + AState.SlashFilter);
+          { 直输 Enter：带完整文本（含参数）执行——`/optimize 帮我…`、
+            `/resume 42` 等带参命令生效；菜单态 Enter 走上一分支（已选命令名） }
+          SlashPush(AState.Composer.Input.Text);
           AState.SlashFilter := '';
           AState.Composer.Input := TInputState.Empty;
         end
@@ -481,11 +511,12 @@ begin
     taModalClose:
       AState.ModalRoot := '';
     taRecentSelNext:
-      if AArg > 0 then
-        AState.RecentSel := (AState.RecentSel + 1) mod AArg;
+      { 不回绕：默认选中第一个有历史会话（S31），回绕会把它环回空会话 }
+      if (AArg > 0) and (AState.RecentSel < AArg - 1) then
+        Inc(AState.RecentSel);
     taRecentSelPrev:
-      if AArg > 0 then
-        AState.RecentSel := (AState.RecentSel + AArg - 1) mod AArg;
+      if (AArg > 0) and (AState.RecentSel > 0) then
+        Dec(AState.RecentSel);
     taRecentClose:
       AState.RecentOpen := False;
     taRecentAction:

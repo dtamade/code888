@@ -20,12 +20,14 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.thread,
+  nextpas.core.fs.dir,
   code888.protocol,
   code888.provider,
   code888.provider.fake,
   code888.provider.assemble,
   code888.session,
   code888.runtime,
+  code888.tui.complete,
   code888.tui.port;
 
 type
@@ -44,21 +46,35 @@ type
     FError: string;
     FQuit: Boolean;
     FPool: IThreadPool;
+    { S33b：优化轻量通道（不占 turn；独立防重入 + 结果版本队列） }
+    FProvider: TLLMProvider;
+    FOptBusy: Boolean;
+    FOptResult: string;
+    FOptOk: Boolean;
+    FOptVersion: Int64;
+    FOptSeenVersion: Int64;
     procedure NewBound(const ASessionId: string);
     procedure SetMirror;
     procedure RunTurnAsync(const AText: string);
     procedure FinishTurn;
+    procedure RunOptimizeOnce(const AText: string);
+    procedure SetOptimizeDone(const AOut: string; AOk: Boolean);
   public
     constructor Create(const AHome, ARoot: string);
     destructor Destroy; override;
+    { S33：补全目录条目（只读单层；隐藏剔除；会话根内） }
+    function ListDir(const ABase: string): TDirEntryArray;
     { IRuntimePort }
     procedure RunRequest(const AText: string);
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
+    procedure OptimizePrompt(const AText: string);
     procedure RequestStatus;
     procedure Quit;
     { UI 循环轮询：版本推新 → 换出最新快照（True）并标已读 }
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
+    { S33b：优化结果轮询（UI 线程；有结果 → 换出并标已读） }
+    function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     { S24 会话 picker 数据：当前根下最近会话（只读磁盘；锁内短操作） }
     function ListRecent: TSessionMetaArray;
     property IsBusy: Boolean read FBusy;
@@ -68,11 +84,34 @@ type
 
 implementation
 
+{ S33：补全目录基解析——相对路径基于会话根；绝对路径原样；'..' 不逃逸 }
+function TuiResolveListDirBase(const ARoot, ABase: string): string;
+begin
+  if ABase = '' then
+    Exit(ARoot);
+  if ABase[1] = '/' then
+    Exit(ABase);
+  if (ABase = './') or (ABase = '.') then
+    Exit(ARoot);
+  if Pos('..', ABase) > 0 then
+    Exit(ARoot);       { 防逃逸：非法基回落根 }
+  Result := ARoot;
+  if System.Length(Result) > 0 then
+    Result := Result + '/';
+  Result := Result + ABase;
+end;
+
 { 池任务载荷：SubmitDirect 要求 AData 存活到任务完成 → 堆分配
   （server.daemon 的 TTurnArgs 同款模式） }
 type
   PTurnArgs = ^TTurnArgs;
   TTurnArgs = record
+    Bridge: TRuntimeBridge;
+    Text: string;
+  end;
+
+  POptArgs = ^TOptArgs;
+  TOptArgs = record
     Bridge: TRuntimeBridge;
     Text: string;
   end;
@@ -99,6 +138,23 @@ begin
   GBridge := Args^.Bridge;
   try
     Args^.Bridge.RunTurnAsync(Args^.Text);
+  finally
+    GBridge := Prev;
+    Dispose(Args);
+  end;
+end;
+
+{ S33b：优化任务（轻量 completion 一回合；不占 turn 状态） }
+procedure OptimizeTaskProc(AData: Pointer);
+var
+  Args: POptArgs;
+  Prev: TRuntimeBridge;
+begin
+  Args := POptArgs(AData);
+  Prev := GBridge;
+  GBridge := Args^.Bridge;
+  try
+    Args^.Bridge.RunOptimizeOnce(Args^.Text);
   finally
     GBridge := Prev;
     Dispose(Args);
@@ -142,8 +198,10 @@ begin
   FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
   FRuntime := TRuntime.Create;
   FRuntime.BindSession(FSession, False);
-  { S25：provider 配置装配——env 驱动真实 provider，缺省 fake 兜底 }
-  FRuntime.SetProvider(ResolveConfiguredProvider);
+  { S25：provider 配置装配——env 驱动真实 provider，缺省 fake 兜底；
+    S33b：桥再持同一实例供优化线程直取（Turn 用 FRuntime 内引用） }
+  FProvider := ResolveConfiguredProvider;
+  FRuntime.SetProvider(FProvider);
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   SetMirror;
 end;
@@ -224,6 +282,91 @@ begin
   NewBound(AId);              { 镜像刷新 → UI 立即显示历史 }
 end;
 
+{ S33b：/optimize——提交流程：锁内检查空闲 → 池任务 → 线程内单回合
+  completion → SetOptimizeDone 回注（版本队列）。不占 FBusy（turn 锁），
+  与 turn 并行（fake 立即返回；真实 provider 各走各的连接）。 }
+procedure TRuntimeBridge.OptimizePrompt(const AText: string);
+var
+  G: ILockGuard;
+  P: POptArgs;
+begin
+  if AText = '' then
+    Exit;
+  G := FLock.Lock;
+  if FOptBusy then
+    Exit;                     { 上次优化未回：忽略重入 }
+  FOptBusy := True;
+  FOptOk := False;
+  FOptResult := '';
+  G := nil;
+  New(P);
+  P^.Bridge := Self;
+  P^.Text := AText;
+  FPool.SubmitDirect(P, @OptimizeTaskProc);
+end;
+
+procedure TRuntimeBridge.RunOptimizeOnce(const AText: string);
+var
+  LOk: Boolean;
+  LTrace: string;
+  C: ILLMCompletion;
+  D: specialize TArray<TStreamDelta>;
+  LI: Integer;
+begin
+  if FProvider = nil then
+  begin
+    SetOptimizeDone('', False);
+    Exit;
+  end;
+  LOk := False;
+  LTrace := '';
+  try
+    C := FProvider.ChatCompletion(
+      [MakeTextMessage('opt', mrSystem,
+         '你是提示词优化器。把用户输入改写为更清晰、具体、可执行的提示词，' +
+         '只输出优化后的文本本身，不要解释。'),
+       MakeTextMessage('opt', mrUser, AText)], []);
+    D := DrainCompletion(C);
+    for LI := 0 to System.Length(D) - 1 do
+      if D[LI].Kind = sdkTextDelta then
+        LTrace := LTrace + D[LI].Text;
+    LOk := LTrace <> '';
+  except
+    on E: ECore do
+    begin
+      LTrace := '';
+      LOk := False;
+    end;
+  end;
+  SetOptimizeDone(LTrace, LOk);
+end;
+
+procedure TRuntimeBridge.SetOptimizeDone(const AOut: string; AOk: Boolean);
+var
+  G: ILockGuard;
+begin
+  G := FLock.Lock;
+  FOptResult := AOut;
+  FOptOk := AOk;
+  Inc(FOptVersion);
+  FOptBusy := False;
+end;
+
+function TRuntimeBridge.PollOptimizeResult(out AText: string;
+  out AOk: Boolean): Boolean;
+var
+  G: ILockGuard;
+begin
+  Result := False;
+  G := FLock.Lock;
+  if FOptVersion = FOptSeenVersion then
+    Exit;
+  AText := FOptResult;
+  AOk := FOptOk;
+  FOptSeenVersion := FOptVersion;
+  Result := True;
+end;
+
 procedure TRuntimeBridge.RequestStatus;
 begin
   SetMirror;                  { 兜底刷新；turn 中镜像已持续更新 }
@@ -254,6 +397,34 @@ function TRuntimeBridge.ListRecent: TSessionMetaArray;
 begin
   { picker 数据 = 只读磁盘快照；不在飞 turn 上跑也不侵入 turn 状态 }
   Result := ListSessionsRecent(FHome, EncodeWorkspaceKey(FRoot), 32, False);
+end;
+
+{ S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内） }
+function TRuntimeBridge.ListDir(const ABase: string): TDirEntryArray;
+const
+  kMaxEntries = 500;
+var
+  LAll: TDirEntryArray;
+  LI, LN: Integer;
+  LPath: string;
+begin
+  Result := Default(TDirEntryArray);
+  LPath := TuiResolveListDirBase(FRoot, ABase);
+  LAll := FsReadDir(LPath);
+  LN := 0;
+  for LI := 0 to System.Length(LAll) - 1 do
+  begin
+    if LAll[LI].Name = '' then
+      Continue;
+    if LAll[LI].Name[1] = '.' then
+      Continue;                 { 隐藏文件/目录剔除 }
+    if LN >= kMaxEntries then
+      Break;
+    System.SetLength(Result, LN + 1);
+    Result[LN].Name := LAll[LI].Name;
+    Result[LN].IsDir := LAll[LI].IsDir;
+    Inc(LN);
+  end;
 end;
 
 end.

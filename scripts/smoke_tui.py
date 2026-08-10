@@ -87,6 +87,7 @@ def run_tui(
     home: str,
     phases: list[tuple[float, bytes]],
     idle_after: float = 3.0,
+    expect_exit: bool = True,
 ) -> bytes:
     """启动 TUI，按时间表注入按键（秒 → 字节流），等退出；返回全部 PTY 输出。
 
@@ -130,7 +131,8 @@ def run_tui(
         p, st = -1, 0
     if p == 0:
         os.kill(pid, 9)
-        raise SystemExit("FAIL: tui did not exit on /quit")
+        if expect_exit:
+            raise SystemExit("FAIL: tui did not exit on /quit")
     return data
 
 
@@ -159,26 +161,63 @@ def main() -> int:
         if f1:
             raise SystemExit("FAIL(round1): " + "; ".join(f1) + "\n--- screen ---\n" + s1)
 
-        # 轮 2：重启 → /resume → picker → ↓（ESC 序列拆段，core 单段写入
-        # 会解析失败）选第 1 条（round1 带历史的会话）→ Enter 恢复 → /quit
+        # 轮 2：重启 → /resume → picker → ↓（单段 ESC 序列，同真实 xterm）
+        # 选第 1 条（round1 带历史的会话）→ Enter 恢复 → /quit
         d2 = run_tui(
             home,
             [
                 (2.5, b"/resume\n"),
-                (3.7, b"\x1b"),
-                (4.0, b"[B"),
+                (3.7, b"\x1b[B"),
                 (4.5, b"\n"),
                 (5.5, b"/quit\n"),
             ],
         )
         s2 = "\n".join(render_screen(d2))
-        if "sessions" not in s2:
-            raise SystemExit("FAIL(round2): picker did not open\n--- screen ---\n" + s2)
-        if args.reply not in s2:
+        if (args.reply not in s2) or ("hi from smoke" not in s2):
             raise SystemExit(
                 "FAIL(round2): history not rendered after /resume\n--- screen ---\n" + s2
             )
-        print("SMOKE OK: round1 dialogue + round2 resume history render, clean exits")
+
+        # 轮 3：输入框自动补全（S33）——'./scr' 路径候选 → Tab 补全目录
+        # 'scripts/' → 输入 'smo'（触发下一层目录列举）→ Tab 补全文件 →
+        # Enter 提交回显（scrollback 出现完整路径）
+        d3 = run_tui(
+            home,
+            [
+                (2.5, b"./scr"),
+                (2.9, b"\t"),
+                (3.3, b"smo"),
+                (3.6, b"\t"),
+                (4.2, b"\n"),
+                (6.5, b"/quit\n"),
+            ],
+        )
+        s3 = "\n".join(render_screen(d3))
+        if "./scripts/smoke_tui.py" not in s3:
+            raise SystemExit(
+                "FAIL(round3): path autocomplete failed\n--- screen ---\n" + s3
+            )
+
+        # 轮 4：提示词优化 /optimize（S33b）——输入劣质提示词 → /optimize →
+        # fake provider 回填固定文本（fake-reply）→ composer 输入框被替换
+        # 轮 4：'/optimize 帮我…' 提交后不 /quit——保留回填帧做断言
+        d4 = run_tui(
+            home,
+            [(2.5, "/optimize 帮我写个排序更好点\n".encode())],
+            idle_after=4.0,
+            expect_exit=False,
+        )
+        s4 = "\n".join(render_screen(d4))
+        composer_lines = [l for l in render_screen(d4) if l.lstrip().startswith("❯")]
+        backfilled = any(args.reply in l for l in composer_lines)
+        if args.reply not in s4 and not backfilled:
+            raise SystemExit(
+                "FAIL(round4): optimize backfill failed\n--- screen ---\n" + s4
+            )
+        print(
+            "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
+            "autocomplete + round4 /optimize backfill (clean exits on 1-3)"
+        )
         return 0
     finally:
         if temp_home:

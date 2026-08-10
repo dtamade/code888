@@ -19,11 +19,12 @@ var
   I: Integer;
 begin
   C := TuiSlashCommands;
-  CheckEqual(9, System.Length(C), 'nine commands');
+  CheckEqual(10, System.Length(C), 'ten commands');
   CheckTrue(C[0].Group = sgSession, 'resume in session');
-  CheckTrue(C[2].Group = sgRun, 'continue in run');
-  CheckTrue(C[4].Group = sgView, 'panels in view');
-  CheckTrue(C[8].Group = sgSettings, 'quit in settings');
+  CheckTrue(C[3].Group = sgRun, 'optimize in run');
+  CheckTrue(C[3].Name = '/optimize', 'optimize name');
+  CheckTrue(C[5].Group = sgView, 'panels in view');
+  CheckTrue(C[9].Group = sgSettings, 'quit in settings');
   for I := 0 to System.Length(C) - 1 do
   begin
     CheckTrue(System.Length(C[I].Name) > 0, 'name present');

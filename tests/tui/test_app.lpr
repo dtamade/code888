@@ -152,6 +152,26 @@ begin
   CheckEqual('42', Fx[0].Payload, 'resume payload');
 end;
 
+{ S33b：/optimize —— 带参 → efOptimizePrompt+payload+进行中态；空参 → 提示无效果 }
+procedure TestOptimizeEffects;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  N := TuiDispatch(St, taSlashCommand, 0, '/optimize 帮我写个排序', Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efOptimizePrompt), 'optimize effect');
+  CheckEqual('帮我写个排序', Fx[0].Payload, 'optimize payload (stripped prefix)');
+  CheckTrue(St.Composer.Optimizing, 'optimizing flag on');
+  CheckEqual('', St.Composer.OptimizeHint, 'no hint while running');
+  St := TuiStateInit;
+  N := TuiDispatch(St, taSlashCommand, 0, '/optimize', Fx);
+  CheckEqual(0, N, 'empty optimize -> no effect');
+  CheckTrue(not St.Composer.Optimizing, 'not optimzing');
+  CheckTrue(St.Composer.OptimizeHint <> '', 'empty-input hint set');
+end;
+
 { 滚动语义：follow/固定偏移 }
 procedure TestScroll;
 var
@@ -190,6 +210,7 @@ begin
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);
+  T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
   T.Test('fold toggle (M13 S12)', @TestFoldToggle);
   T.Test('scroll dispatch (M13 S7)', @TestScroll);

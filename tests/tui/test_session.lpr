@@ -7,6 +7,7 @@ uses
   code888.tui.layout,
   nextpas.core.base,
   nextpas.core.text.conv,
+  nextpas.core.text.utf8,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -21,6 +22,7 @@ uses
   code888.tui.scrollback,
   code888.tui.render,
   code888.tui.app,
+  code888.tui.complete,
   code888.tui.session;
 
 var
@@ -458,6 +460,171 @@ begin
   N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckTrue(N >= 0, 'esc on no-match handled');
   CheckFalse(Sess.State.RecentOpen, 'picker closed after esc');
+  Sess.Free;
+end;
+
+{ S33：路径补全——typing 请求目录基 → 注入 → 面板 → Tab 写入 / Esc 关 }
+procedure TestCompletionPath;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+  Dirs: TDirEntryArray;
+  K: TKeyEvent;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('comp'));
+  System.SetLength(Dirs, 3);
+  Dirs[0].Name := 'src'; Dirs[0].IsDir := True;
+  Dirs[1].Name := 'smoke.py'; Dirs[1].IsDir := False;
+  Dirs[2].Name := 'tests'; Dirs[2].IsDir := True;
+  { typing './s' → '/' 时目录基未缓存 → efNeedDirList('./')；无目录候选 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('.'), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('/'), []).Key, Fx);
+  CheckTrue(N = 1, 'path base request emitted on slash');
+  CheckEqual(Ord(efNeedDirList), Ord(Fx[0].Kind), 'need dirlist effect');
+  CheckEqual('./', Fx[0].Payload, 'base ./');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  CheckTrue(N = 0, 'no repeat request while pending');
+  CheckFalse(Sess.CompletionOpen, 'no candidates before dirs injected');
+  { 注入目录 → 候选出现 → 渲染标题与候选行 }
+  Sess.SetCompletionDirs('./', Dirs);
+  CheckTrue(Sess.CompletionOpen, 'panel opens after dirs injected');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(AnyRowHas(B, 'completion'), 'completion title row');
+  CheckTrue(AnyRowHas(B, 'smoke.py'), 'smoke.py candidate row');
+  { ↑↓ 选择后 Tab 补全写回 editor（基 './' 保留） }
+  K := Default(TKeyEvent);
+  K.Code := kcDown;                    { src/ → smoke.py }
+  Sess.ApplyEvent(K, Fx);
+  K.Code := kcTab;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual('./smoke.py', Sess.EditorContent, 'tab fills path');
+  CheckFalse(Sess.CompletionOpen, 'panel closes after tab');
+  { 新路径基（'x/' 词中斜杠）→ 重新请求目录 → 注入后重开 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('/'), []).Key, Fx);
+  CheckTrue(N = 1, 'new base requests dirlist');
+  CheckEqual('./smoke.pyx/', Fx[0].Payload, 'new base payload');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('t'), []).Key, Fx);
+  CheckTrue(N = 0, 'same base no repeat request');
+  CheckFalse(Sess.CompletionOpen, 'panel waits for dirs');
+  Sess.SetCompletionDirs('./smoke.pyx/', Dirs);
+  CheckTrue(Sess.CompletionOpen, 'panel reopens after injection');
+  K.Code := kcEsc;
+  Sess.ApplyEvent(K, Fx);
+  CheckFalse(Sess.CompletionOpen, 'esc closes panel');
+  CheckTrue(Sess.EditorContent = './smoke.pyx/t', 'esc keeps input');
+  B.Free;
+  Sess.Free;
+end;
+
+{ S33b：/optimize 结果回填——成功替换 composer 全文（标题态清除）、
+  失败保留原文 + hint；Enter 提交 `/optimize` 空参 → 提示 }
+procedure TestOptimizeBackfill;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+  K: TKeyEvent;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('opt'));
+  { 原文 '帮我写个函数' 逐字输入（slash 命令走 taSlashCommand 更直接） }
+  N := Sess.ApplyAction(taSlashCommand, 0, '/optimize 帮我写个函数', Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efOptimizePrompt), 'optimize effect');
+  CheckEqual('帮我写个函数', Fx[0].Payload, 'optimize payload');
+  CheckTrue(Sess.State.Composer.Optimizing, 'optimizing flag on');
+  { 模拟桥回注（成功）：文本替换 + 状态清除 }
+  Sess.SetOptimizeResult('优化：请以快速排序实现', True);
+
+  CheckEqual('优化：请以快速排序实现', Sess.EditorContent, 'backfilled text');
+  CheckFalse(Sess.State.Composer.Optimizing, 'optimizing cleared');
+  CheckEqual('', Sess.State.Composer.OptimizeHint, 'no hint on success');
+  { 再失败：原文保留 + hint }
+  Sess.ApplyAction(taSlashCommand, 0, '/optimize 再试一次', Fx);
+  Sess.SetOptimizeResult('', False);
+  CheckEqual('优化：请以快速排序实现', Sess.EditorContent, 'failed keeps text');
+  CheckTrue(Sess.State.Composer.OptimizeHint <> '', 'failed hint set');
+  { 空参数：dispatch 提示无效果 }
+  N := Sess.ApplyAction(taSlashCommand, 0, '/optimize', Fx);
+  CheckEqual(0, N, 'no effect for empty optimize');
+  CheckTrue(Sess.State.Composer.OptimizeHint <> '', 'empty-input hint');
+  Sess.Free;
+end;
+
+{ S33：命令/会话候选 + slash 模式互斥 }
+procedure TestCompletionCommandSession;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+  Metas: TSessionMetaArray;
+  Dirs: TDirEntryArray;
+K: TKeyEvent;
+begin
+  System.SetLength(Dirs, 3);
+  Dirs[0].Name := 'src'; Dirs[0].IsDir := True;
+  Dirs[1].Name := 'smoke.py'; Dirs[1].IsDir := False;
+  Dirs[2].Name := 'tests'; Dirs[2].IsDir := True;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('comps'));
+  { 行首 '/' 走 slash 菜单，补全面板不打开（互斥） }
+  Sess.ApplyEvent(KeyCharEvent(Ord('/'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('t'), []).Key, Fx);
+  CheckFalse(Sess.CompletionOpen, 'slash mode suppresses completion panel');
+  { 词中 '/'（非行首）→ 路径语义：根目录基 '/' + 注入 → Tab 补全 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);   { 退出 slash }
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('i'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord(' '), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('/'), []).Key, Fx);
+  CheckTrue(N = 0, 'bare slash no request');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  CheckTrue(N = 1, 'mid-text slash requests root dirlist');
+  { 注入根目录条目 → 路径候选（'smok' 唯一命中 smoke.py）→ Tab 补全 }
+  Sess.SetCompletionDirs('/', Dirs);
+  Sess.ApplyEvent(KeyCharEvent(Ord('m'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('o'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('k'), []).Key, Fx);
+  CheckTrue(Sess.CompletionOpen, 'mid-text slash opens path panel');
+  K := Default(TKeyEvent);
+  K.Code := kcTab;
+  Sess.ApplyEvent(K, Fx);
+  CheckTrue(Pos('/smoke.py', Sess.EditorContent) > 0, 'tab fills path name');
+  { 会话候选：标题词（≥3 字符）命中（新会话避免残串干扰） }
+  Sess.Free;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('comps'));
+  System.SetLength(Metas, 1);
+  Metas[0].Id := 's-aaa';
+  Metas[0].Title := 'hello world';
+  Metas[0].MessageCount := 3;
+  Sess.SetCompletionSessions(Metas);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('e'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('l'), []).Key, Fx);
+  CheckTrue(Sess.CompletionOpen, 'session title word opens panel');
+  K.Code := kcTab;
+  Sess.ApplyEvent(K, Fx);
+  CheckTrue(Pos('s-aaa ', Sess.EditorContent) > 0, 'session id tab fills');
+  { 短词不弹（<3 字符噪音阈值） }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  CheckFalse(Sess.CompletionOpen, 'short word keeps panel closed');
   Sess.Free;
 end;
 
@@ -1154,6 +1321,9 @@ begin
   T.Test('scroll track click/drag (S21)', @TestScrollTrack);
   T.Test('scrollbar auto hide (S21)', @TestScrollbarAutoHide);
   T.Test('recent picker (S24)', @TestRecentPicker);
+  T.Test('completion path (S33)', @TestCompletionPath);
+  T.Test('completion command/session (S33)', @TestCompletionCommandSession);
+  T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
 

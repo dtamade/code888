@@ -21,6 +21,9 @@ type
     procedure CancelRun;
     { /resume <id>：恢复既有会话 }
     procedure ResumeSession(const AId: string);
+    { S33b：/optimize——提示词优化（provider completion 一回合，异步）
+      结果经 TRuntimeBridge.PollOptimizeResult 回注 }
+    procedure OptimizePrompt(const AText: string);
     { 刷新状态条（budget/session/state） }
     procedure RequestStatus;
     { /quit：退出 TUI }
@@ -33,11 +36,13 @@ type
     RunCalls: array of string;
     CancelCalls: Integer;
     ResumeCalls: array of string;
+    OptimizeCalls: array of string;
     StatusCalls: Integer;
     QuitCalls: Integer;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
+    procedure OptimizePrompt(const AText: string);
     procedure RequestStatus;
     procedure Quit;
   end;
@@ -64,6 +69,12 @@ end;
 procedure TFakeRuntimePort.RequestStatus;
 begin
   Inc(StatusCalls);
+end;
+
+procedure TFakeRuntimePort.OptimizePrompt(const AText: string);
+begin
+  System.SetLength(OptimizeCalls, System.Length(OptimizeCalls) + 1);
+  OptimizeCalls[System.Length(OptimizeCalls) - 1] := AText;
 end;
 
 procedure TFakeRuntimePort.Quit;

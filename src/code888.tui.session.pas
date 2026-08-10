@@ -42,7 +42,8 @@ uses
   code888.tui.input,
   code888.tui.layout,
   code888.tui.scroll,
-  code888.tui.tree;
+  code888.tui.tree,
+  code888.tui.complete;
 
 const
   kScrollWheelLines = 3;              { S21 滚轮一次滚动行数（SCROLL §3） }
@@ -86,6 +87,16 @@ type
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
     FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
+    { S33 输入框自动补全（session 私有交互态；不入 reducer）
+      —— FCompletionDirs 目录条目由桥注入（TUI 不直接碰 fs） }
+    FCompletionOpen: Boolean;
+    FCompletionSel: Integer;
+    FCompletionEntries: TCompletionEntryArray;
+    FCompletionDirs: TDirEntryArray;
+    FCompletionDirBase: string;          { 缓存目录基（'' = 根） }
+    FCompletionDirPending: Boolean;      { 目录基已变，待桥注入 }
+    FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
+    FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
@@ -117,6 +128,14 @@ type
     procedure RenderTodoView(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSubagentsView(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
+    { S33 自动补全：候选重建/交互/渲染（纯函数筛；目录经桥注入） }
+    procedure ComputeCompletion;
+    function RefreshCompletion(out AEffects: array of TTuiEffect): Integer;
+    procedure CloseCompletion;
+    procedure CompletionSelNext;
+    procedure CompletionSelPrev;
+    procedure ApplyCompletionSelected;
+    procedure RenderCompletion(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure BuildSlashList(out AMatched: TuiCommandMetaArray;
       out AGroups: TuiSlashGroupArray; out ASelIdx: Integer);
     function SlashSelName: string;
@@ -161,6 +180,10 @@ type
     procedure UpdateTodo(const ATodo: TTodoItemArray); { S27 待办投影注入 }
     property Model: TScrollbackModel read FModel;
 
+    { S33b：/optimize 结果回填（桥异步完成 → UI 线程注入；
+      成功替换 composer 全文（IInputEditor Undo 可恢复），失败保留原文 + 提示） }
+    procedure SetOptimizeResult(const AText: string; AOk: Boolean);
+
     { S13b 鼠标选择（AX/AY = 滚动区视口内 0-based 坐标；ANowMs = 毫秒时钟，
       双击/三击判定；释放时 smWordSelect 模式自动复制 SelText 到 FClipboard） }
     procedure ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
@@ -176,6 +199,10 @@ type
     procedure SetRecentPicker(const AMetas: TSessionMetaArray);
     procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
+    { S33 自动补全数据注入（loop 经桥；只读镜像） }
+    procedure SetCompletionDirs(const ABase: string; const ADirs: TDirEntryArray);
+    procedure SetCompletionSessions(const ASessions: TSessionMetaArray);
+    function CompletionOpen: Boolean;
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
@@ -596,6 +623,28 @@ begin
   FState.Todo := ATodo;
 end;
 
+{ S33b：优化结果回填——成功：SelectAll + Cut（单步 undo 快照=原文）+
+  逐码点插入新文本（增量 undo 步）；失败：保留原文 + hint。 }
+procedure TuiSession.SetOptimizeResult(const AText: string; AOk: Boolean);
+var
+  LI: Integer;
+begin
+  FState.Composer.Optimizing := False;
+  if not AOk or (AText = '') then
+  begin
+    FState.Composer.OptimizeHint := '优化失败，保留原文';
+    Exit;
+  end;
+  FEditor.SelectAll;
+  FEditor.CutSelection;
+  FEditor.MoveLeft;   { 清 SelectAll 残留选区锚点（否则后续 InsertChar 误删） }
+  for LI := 0 to UTF8Length(AText) - 1 do
+    FEditor.InsertChar(UTF8CodePointAt(AText, LI));
+  FState.Composer.OptimizeHint := '';
+  SyncComposerFromEditor;
+  CloseCompletion;
+end;
+
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
   const ALayout: TTuiLayout);
 const
@@ -616,8 +665,7 @@ begin
   if LBoxH > kMaxRows then
     LBoxH := kMaxRows;
   LX := ALayout.Scrollback.X +
-    (ALayout.Scrollback.Width - LBoxW) div 2;
-  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
+    (ALayout.Scrollback.Width - LBoxW) div 2;  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
   if LY < ALayout.Scrollback.Y then
     LY := ALayout.Scrollback.Y;
   LRow := LY;
@@ -639,6 +687,50 @@ begin
     if System.Length(LText) > LBoxW - 4 then
       LText := System.Copy(LText, 1, LBoxW - 4);
     if LI = FState.RecentSel then
+      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(FTheme))
+    else
+      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleSoft(FTheme));
+    Inc(LRow);
+  end;
+end;
+
+{ S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail） }
+procedure TuiSession.RenderCompletion(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+const
+  kMaxRows = 10;
+var
+  LBoxW, LBoxH, LX, LY: Integer;
+  LRow, LI, LN: Integer;
+  LText: string;
+begin
+  if not FCompletionOpen then
+    Exit;
+  LN := System.Length(FCompletionEntries);
+  LBoxW := ALayout.Scrollback.Width;
+  if LBoxW > 64 then
+    LBoxW := 64;
+  LBoxH := 3 + LN;
+  if LBoxH > kMaxRows then
+    LBoxH := kMaxRows;
+  LX := ALayout.Scrollback.X +
+    (ALayout.Scrollback.Width - LBoxW) div 2;
+  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
+  if LY < ALayout.Scrollback.Y then
+    LY := ALayout.Scrollback.Y;
+  LRow := LY;
+  ABuf.SetString(LX + 1, LRow, ' completion ', ThemeStyleFocus(FTheme));
+  Inc(LRow);
+  for LI := 0 to LN - 1 do
+  begin
+    if LRow >= ALayout.Scrollback.Bottom then
+      Break;
+    LText := FCompletionEntries[LI].Text;
+    if FCompletionEntries[LI].Detail <> '' then
+      LText := LText + '  ' + FCompletionEntries[LI].Detail;
+    if System.Length(LText) > LBoxW - 4 then
+      LText := System.Copy(LText, 1, LBoxW - 4);
+    if LI = FCompletionSel then
       ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(FTheme))
     else
       ABuf.SetString(LX + 2, LRow, LText, ThemeStyleSoft(FTheme));
@@ -683,6 +775,158 @@ begin
     end;
   if FState.RecentSel >= LN then
     FState.RecentSel := 0;
+end;
+
+{ S33：重建候选（无效果；供 SetCompletionDirs/Sessions 注入后重算） }
+procedure TuiSession.ComputeCompletion;
+var
+  LText, LFilter, LBase: string;
+  LKind: TCompletionKind;
+  LS, LL, LI, LSlash: Integer;
+begin
+  FCompletionOpen := False;
+  FCompletionSel := 0;
+  LText := FEditor.Content;
+  if (LText = '') or FState.Composer.SlashMode then
+    Exit;
+  TuiCompletionToken(LText, System.Length(LText), LKind, LS, LL);
+  if LL = 0 then
+    Exit;
+  case LKind of
+    ckCommand:
+      begin
+        LFilter := System.Copy(LText, LS + 1, LL - 1);
+        FCompletionEntries := TuiCompletionBuild(ckCommand, LFilter,
+          TuiSlashCommands, Default(TDirEntryArray), FCompletionSessions);
+      end;
+    ckPath:
+      begin
+        { 目录基 = token 内最后一个 '/' 之前（含分隔符）；与缓存对比 }
+        LSlash := 0;
+        for LI := LS + LL - 1 downto LS do
+          if LText[LI] = '/' then
+          begin
+            LSlash := LI;
+            Break;
+          end;
+        LFilter := System.Copy(LText, LSlash + 1, LL - (LSlash - LS + 1));
+        LBase := System.Copy(LText, LS, LSlash - LS + 1);
+        { 基变化 → 重记 + 清空候选；等注入期间保持 pending（sent 不重置，
+          避免每键重发 efNeedDirList） }
+        if LBase <> FCompletionDirBase then
+        begin
+          FCompletionDirBase := LBase;
+          FCompletionDirPending := True;
+          FCompletionDirSent := False;
+          FCompletionEntries := Default(TCompletionEntryArray);
+        end
+        else if FCompletionDirPending then
+          FCompletionEntries := Default(TCompletionEntryArray)
+        else
+          FCompletionEntries := TuiCompletionBuild(ckPath, LFilter,
+            Default(TuiCommandMetaArray), FCompletionDirs, FCompletionSessions);
+      end;
+    ckSession:
+      begin
+        { 阈值 ≥3 字符避免打字噪音；仅命中会话（含标题）才弹 }
+        if LL < 3 then
+          Exit;
+        FCompletionEntries := TuiCompletionBuild(ckSession,
+          System.Copy(LText, LS, LL), Default(TuiCommandMetaArray),
+          Default(TDirEntryArray), FCompletionSessions);
+      end;
+  end;
+  FCompletionOpen := System.Length(FCompletionEntries) > 0;
+end;
+
+{ S33：RefreshCompletion + 目录基待拉取且未发时发 efNeedDirList }
+function TuiSession.RefreshCompletion(
+  out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := 0;
+  ComputeCompletion;
+  if FCompletionDirPending and (not FCompletionDirSent) then
+  begin
+    FCompletionDirSent := True;
+    AEffects[0].Kind := efNeedDirList;
+    AEffects[0].Payload := FCompletionDirBase;
+    Result := 1;
+  end;
+end;
+
+procedure TuiSession.CloseCompletion;
+begin
+  FCompletionOpen := False;
+  FCompletionSel := 0;
+end;
+
+procedure TuiSession.CompletionSelNext;
+begin
+  if FCompletionOpen and (FCompletionSel < System.Length(FCompletionEntries) - 1) then
+    Inc(FCompletionSel);
+end;
+
+procedure TuiSession.CompletionSelPrev;
+begin
+  if FCompletionOpen and (FCompletionSel > 0) then
+    Dec(FCompletionSel);
+end;
+
+{ S33：补全选中项写回 editor（覆盖尾部 token；目录基保留） }
+procedure TuiSession.ApplyCompletionSelected;
+var
+  LText, LNew: string;
+  LKind: TCompletionKind;
+  LS, LL, LI: Integer;
+  LNewCaret: Integer;
+begin
+  if not FCompletionOpen or
+    (FCompletionSel >= System.Length(FCompletionEntries)) then
+    Exit;
+  LText := FEditor.Content;
+  TuiCompletionToken(LText, System.Length(LText), LKind, LS, LL);
+  if LL = 0 then
+    Exit;
+  TuiCompletionApply(LText, LS, LL, FCompletionEntries[FCompletionSel],
+    LNew, LNewCaret);
+  { editor 重建（唯一输入真源）；caret 在补全尾（文本尾） }
+  FEditor.Clear;
+  for LI := 0 to UTF8Length(LNew) - 1 do
+    FEditor.InsertChar(UTF8CodePointAt(LNew, LI));
+  SyncComposerFromEditor;
+  CloseCompletion;
+end;
+
+{ S33：目录条目注入（桥 ListDir 回调）→ 重建候选 }
+procedure TuiSession.SetCompletionDirs(const ABase: string;
+  const ADirs: TDirEntryArray);
+begin
+  FCompletionDirBase := ABase;
+  FCompletionDirPending := False;
+  FCompletionDirSent := False;
+  FCompletionDirs := ADirs;
+  ComputeCompletion;
+end;
+
+{ S33：最近会话注入（桥 ListRecent 同源）→ 参与会话候选 }
+procedure TuiSession.SetCompletionSessions(const ASessions: TSessionMetaArray);
+var
+  LI: Integer;
+begin
+  System.SetLength(FCompletionSessions, System.Length(ASessions));
+  for LI := 0 to System.Length(ASessions) - 1 do
+  begin
+    FCompletionSessions[LI].Id := ASessions[LI].Id;
+    FCompletionSessions[LI].Title := ASessions[LI].Title;
+    FCompletionSessions[LI].MsgCount := ASessions[LI].MessageCount;
+    FCompletionSessions[LI].UpdatedAt := ASessions[LI].UpdatedAt;
+  end;
+  ComputeCompletion;
+end;
+
+function TuiSession.CompletionOpen: Boolean;
+begin
+  Result := FCompletionOpen;
 end;
 
 { 子树根定位（Nodes 下标；ModalRoot 匹配；-1 = 无） }
@@ -874,6 +1118,33 @@ begin
     end;
     Exit;
   end;
+  { S33：自动补全面板开时 ↑↓/Tab/Esc 先落面板（普通模式；须在 FEditor
+    之前拦截——core IInputEditor 会吃掉方向键做行内移动） }
+  if FCompletionOpen then
+  begin
+    case AEv.Code of
+      kcUp:
+        begin
+          CompletionSelPrev;
+          Exit(0);
+        end;
+      kcDown:
+        begin
+          CompletionSelNext;
+          Exit(0);
+        end;
+      kcTab:
+        begin
+          ApplyCompletionSelected;
+          Exit(0);
+        end;
+      kcEsc:
+        begin
+          CloseCompletion;
+          Exit(0);
+        end;
+    end;
+  end;
   { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
     选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
     kcEnd/kcHome 让位全局导航（回底/回顶），行首/行尾后续切片提供 }
@@ -881,7 +1152,7 @@ begin
     FEditor.HandleKey(AEv) then
   begin
     SyncComposerFromEditor;
-    Exit(0);
+    Exit(RefreshCompletion(AEffects));
   end;
   { S20：slash 模式 Tab = 补全选中命令名（全局 Tab 是切换子视图） }
   if (AEv.Code = kcTab) and FState.Composer.SlashMode then
@@ -909,6 +1180,7 @@ begin
   if (LText <> '') and (LText[1] = '/') then
   begin
     FState.Composer.SlashMode := True;
+    CloseCompletion;             { S33：slash 菜单与补全面板互斥 }
     LFilter := System.Copy(LText, 2, System.Length(LText) - 1);
     LSpace := Pos(' ', LFilter);
     if LSpace > 0 then
@@ -954,11 +1226,15 @@ begin
           Inc(LI);
         end;
         SyncComposerFromEditor;
+        { S33：TuiMapKey 侧打字同样要走补全刷新（HandleKey 分支在
+          ApplyEvent 已刷，这里覆盖 ApplyAction 直达路径） }
+        Exit(RefreshCompletion(AEffects));
       end;
     taBackspace:
       begin
         FEditor.DeleteBackward;
         SyncComposerFromEditor;
+        Exit(RefreshCompletion(AEffects));
       end;
     taComposerMove:
       begin
@@ -967,6 +1243,7 @@ begin
         else
           FEditor.MoveRight;
         SyncComposerFromEditor;
+        Exit(RefreshCompletion(AEffects));
       end;
     taEnter:
       begin
@@ -974,6 +1251,7 @@ begin
         { 发送后 dispatch 清空镜像 → 同步清空 editor }
         if FState.Composer.Input.Text = '' then
           FEditor.Clear;
+        CloseCompletion;          { S33：提交即静默清面板 }
       end;
     taModalAction:
       begin
@@ -1310,8 +1588,14 @@ begin
   if not WorkbenchActive(ALayout) then
     Exit;
   LStyle := ThemeStyleBorder(FTheme);
-  { 顶边 + 标题（工作台 · composer，嵌入顶边，标题后补 ─ 至右角）}
-  LBorder := '╭─ 工作台 · composer ─';
+  { 顶边 + 标题（工作台 · composer，嵌入顶边，标题后补 ─ 至右角；
+    S33b：优化中 / 提示词接在标题后；慢查/失败转瞬态展示，不污染状态条） }
+  LBorder := '╭─ 工作台 · composer';
+  if FState.Composer.Optimizing then
+    LBorder := LBorder + ' ■ 优化中';
+  if FState.Composer.OptimizeHint <> '' then
+    LBorder := LBorder + ' ⓘ ' + FState.Composer.OptimizeHint;
+  LBorder := LBorder + ' ─';
   while System.Length(LBorder) < ALayout.Workbench.Width - 1 do
     LBorder := LBorder + '─';
   ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Y, LBorder, LStyle);
@@ -1984,6 +2268,8 @@ begin
     RenderModal(ABuf, L)
   else if FState.RecentOpen then
     RenderRecentPicker(ABuf, L)
+  else if FCompletionOpen then
+    RenderCompletion(ABuf, L)
   else
     RenderSlashMenu(ABuf, L);
   RenderSubview(ABuf, L);

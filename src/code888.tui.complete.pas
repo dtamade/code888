@@ -1,0 +1,300 @@
+unit code888.tui.complete;
+
+{**
+ * M13 S33 — 主输入框智能补全（docs/plans/tui-autocomplete.md）。
+ * 纯函数层（无 IO 可单测）：caret 词 token 切分 + 命令/路径/会话三源
+ * 候选合并排序 + Token 覆盖补全写出。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.fs.base,
+  nextpas.core.text.conv,
+  code888.tui.slash;
+
+type
+  { 候选来源类别 }
+  TCompletionSource = (csCommand, csPath, csSession);
+
+  { 当前输入词的补全类型 }
+  TCompletionKind = (ckNone, ckCommand, ckPath, ckSession);
+
+  { 单条候选（Text = 补全写入文本；Detail = 右侧元信息） }
+  TCompletionEntry = record
+    Source: TCompletionSource;
+    Text: string;
+    Detail: string;
+  end;
+  TCompletionEntryArray = array of TCompletionEntry;
+
+  { 目录条目（bridge 注入，只读；core.fs 同型） }
+  TDirEntry = nextpas.core.fs.base.TDirEntry;
+  TDirEntryArray = nextpas.core.fs.base.TDirEntryArray;
+
+  { 最近会话（bridge 注入，只读） }
+  TSessionEntry = record
+    Id: string;
+    Title: string;
+    MsgCount: Integer;
+    UpdatedAt: string;
+  end;
+  TSessionEntryArray = array of TSessionEntry;
+
+{ token 切分：从 caret 左侧取连续非空白词（字节偏移）；
+  kind 判定：行首首词以 '/' 开头 = 命令；词含 '/' 或以 . ~ 开头 = 路径；
+  其余 = 会话（是否弹由调用方按命中数阈值决定）。 }
+procedure TuiCompletionToken(const AText: string; ACaret: Integer;
+  out AKind: TCompletionKind; out AStart, ALen: Integer);
+
+{ 构建候选：按 kind 取源 → filter → 匹配 + 排序。
+  排序：命令（表序代分组序）→ 路径（前缀优先于子串，同前缀按名序）→
+  会话（输入序 = 最近更新序）；同级前缀优先。 }
+function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
+  const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
+  const ASessions: TSessionEntryArray): TCompletionEntryArray;
+
+{ 补全写出：替换文本 [AStart, AStart+ALen) 为候选文本；返回新文本与 caret }
+procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
+  const AEntry: TCompletionEntry; out ANewText: string; out ANewCaret: Integer);
+
+implementation
+
+{ 把字节位置收缩到不跨 UTF-8 序列边界 }
+function TuiBounded(const AText: string; APos: Integer): Integer;
+begin
+  Result := APos;
+  if Result < 0 then
+    Result := 0;
+  if Result > System.Length(AText) then
+    Result := System.Length(AText);
+  while (Result > 0) and (Ord(AText[Result]) and $C0 = $80) do
+    Dec(Result);
+  while (Result < System.Length(AText)) and
+    (Ord(AText[Result + 1]) and $C0 = $80) do
+    Inc(Result);
+end;
+
+function TuiIsSpace(const C: AnsiChar): Boolean;
+begin
+  Result := (C = ' ') or (C = #9) or (C = #10) or (C = #13);
+end;
+
+{ 词是否行首首个非空词之前只有空白 }
+function TuiIsFirstWord(const AText: string; AStart: Integer): Boolean;
+var
+  LI: Integer;
+begin
+  Result := True;
+  for LI := 1 to AStart - 1 do
+    if not TuiIsSpace(AText[LI]) then
+      Exit(False);
+end;
+
+{ token 是否含路径特征（词内 '/'、./ ../ ~/ 前缀、或非行首 '/'） }
+function TuiLooksLikePath(const AText: string; AStart, ALen: Integer;
+  AIsFirst: Boolean): Boolean;
+var
+  LWord: string;
+begin
+  LWord := System.Copy(AText, AStart, ALen);
+  Result := (System.Length(LWord) > 1) and
+    ((LWord[1] = '.') or (LWord[1] = '~') or
+     (not AIsFirst and (LWord[1] = '/')) or
+     (Pos('/', LWord) > 1));
+end;
+
+procedure TuiCompletionToken(const AText: string; ACaret: Integer;
+  out AKind: TCompletionKind; out AStart, ALen: Integer);
+var
+  LEnd, LI: Integer;
+  LIsFirst: Boolean;
+begin
+  AKind := ckNone;
+  AStart := 0;
+  ALen := 0;
+  LEnd := TuiBounded(AText, ACaret);
+  if LEnd = 0 then
+    Exit;
+  LI := LEnd;
+  while (LI > 0) and not TuiIsSpace(AText[LI]) do
+    Dec(LI);
+  AStart := LI + 1;
+  ALen := LEnd - AStart + 1;
+  if ALen = 0 then
+    Exit;
+  LIsFirst := TuiIsFirstWord(AText, AStart);
+  if (AText[AStart] = '/') and LIsFirst then
+    AKind := ckCommand
+  else if ALen = 1 then
+    AKind := ckNone          { 单字符 '/' 或 '.'：无补全意义 }
+  else if TuiLooksLikePath(AText, AStart, ALen, LIsFirst) then
+    AKind := ckPath
+  else
+    AKind := ckSession;
+end;
+
+function TuiSlashFilter(const AText: string; AStart, ALen: Integer): string;
+begin
+  Result := System.Copy(AText, AStart + 1, ALen - 1);
+end;
+
+{ 路径：token 最后一个 '/' 之后 = filter；之前 = 目录基（未用，单层） }
+function TuiPathFilter(const AText: string; AStart, ALen: Integer): string;
+var
+  LLast: Integer;
+begin
+  LLast := 0;
+  for LLast := ALen downto 2 do
+    if AText[AStart + LLast - 1] = '/' then
+    begin
+      Result := System.Copy(AText, AStart + LLast, ALen - LLast);
+      Exit;
+    end;
+  Result := System.Copy(AText, AStart, ALen);
+end;
+
+function TuiIsPrefix(const AFilter, AName: string): Boolean;
+var
+  LI: Integer;
+begin
+  Result := False;
+  if AFilter = '' then
+    Exit(True);
+  if System.Length(AFilter) > System.Length(AName) then
+    Exit;
+  for LI := 1 to System.Length(AFilter) do
+    if UpCase(AFilter[LI]) <> UpCase(AName[LI]) then
+      Exit;
+  Result := True;
+end;
+
+function TuiIsSubstring(const AFilter, AName: string): Boolean;
+begin
+  Result := System.Pos(System.LowerCase(AFilter),
+    System.LowerCase(AName)) > 0;
+end;
+
+procedure TuiCompletionBuildCommand(AKind: TCompletionKind;
+  const AFilter: string; const ACommands: TuiCommandMetaArray;
+  var AOut: TCompletionEntryArray; var ACount: Integer);
+var
+  LI: Integer;
+  LHits: array[0..15] of Integer;
+begin
+  for LI := 0 to System.Length(ACommands) - 1 do
+    if TuiSlashMatch(AFilter, ACommands[LI].Name, LHits) then
+    begin
+      AOut[ACount].Source := csCommand;
+      AOut[ACount].Text := ACommands[LI].Name;
+      AOut[ACount].Detail := ACommands[LI].Icon + ' ' + ACommands[LI].Desc;
+      Inc(ACount);
+    end;
+end;
+
+procedure TuiCompletionBuildPath(const AFilter: string;
+  const ADirs: TDirEntryArray; var AOut: TCompletionEntryArray;
+  var ACount: Integer);
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.Length(ADirs) - 1 do
+  begin
+    if TuiIsPrefix(AFilter, ADirs[LI].Name) then
+    begin
+      AOut[ACount].Source := csPath;
+      AOut[ACount].Text := ADirs[LI].Name;
+      if ADirs[LI].IsDir then
+      begin
+        AOut[ACount].Text := AOut[ACount].Text + '/';
+        AOut[ACount].Detail := 'dir/';
+      end
+      else
+        AOut[ACount].Detail := '';
+      Inc(ACount);
+    end;
+  end;
+  for LI := 0 to System.Length(ADirs) - 1 do
+  begin
+    if (not TuiIsPrefix(AFilter, ADirs[LI].Name)) and
+      TuiIsSubstring(AFilter, ADirs[LI].Name) then
+    begin
+      AOut[ACount].Source := csPath;
+      AOut[ACount].Text := ADirs[LI].Name;
+      if ADirs[LI].IsDir then
+      begin
+        AOut[ACount].Text := AOut[ACount].Text + '/';
+        AOut[ACount].Detail := 'dir/';
+      end
+      else
+        AOut[ACount].Detail := '';
+      Inc(ACount);
+    end;
+  end;
+end;
+
+procedure TuiCompletionBuildSession(const AFilter: string;
+  const ASessions: TSessionEntryArray; var AOut: TCompletionEntryArray;
+  var ACount: Integer);
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.Length(ASessions) - 1 do
+  begin
+    { Id 或标题任一前缀命中（标题前加空格避免与 Id 粘连） }
+    if TuiIsPrefix(AFilter, ASessions[LI].Id) or
+      ((ASessions[LI].Title <> '') and
+       TuiIsPrefix(AFilter, ASessions[LI].Title)) then
+    begin
+      AOut[ACount].Source := csSession;
+      AOut[ACount].Text := ASessions[LI].Id + ' ';
+      AOut[ACount].Detail := 'msgs=' + IntToStr(ASessions[LI].MsgCount) +
+        ' ' + ASessions[LI].UpdatedAt;
+      Inc(ACount);
+    end;
+  end;
+end;
+
+function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
+  const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
+  const ASessions: TSessionEntryArray): TCompletionEntryArray;
+var
+  LCount: Integer;
+begin
+  LCount := 0;
+  SetLength(Result, 64);
+  case AKind of
+    ckCommand:
+      TuiCompletionBuildCommand(AKind, AFilter, ACommands, Result, LCount);
+    ckPath:
+      TuiCompletionBuildPath(AFilter, ADirs, Result, LCount);
+    ckSession:
+      TuiCompletionBuildSession(AFilter, ASessions, Result, LCount);
+  end;
+  SetLength(Result, LCount);
+end;
+
+procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
+  const AEntry: TCompletionEntry; out ANewText: string; out ANewCaret: Integer);
+var
+  LI: Integer;
+  LStart: Integer;
+begin
+  LStart := AStart;
+  { 路径补全：保留「最后一个 '/' 之前」的目录基（./ src/ 等），只换文件段 }
+  if AEntry.Source = csPath then
+    for LI := AStart + ALen - 1 downto AStart do
+      if AText[LI] = '/' then
+      begin
+        LStart := LI + 1;
+        ALen := AStart + ALen - LStart;
+        Break;
+      end;
+  ANewText := System.Copy(AText, 1, LStart - 1) + AEntry.Text +
+    System.Copy(AText, LStart + ALen, System.Length(AText));
+  ANewCaret := LStart - 1 + System.Length(AEntry.Text);
+end;
+
+end.
