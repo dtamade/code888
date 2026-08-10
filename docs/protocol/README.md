@@ -3,6 +3,7 @@
 > **状态**：M1 DONE · 门测 `make test-protocol` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > **内部语言**（Message / Part / Event / StreamDelta / Usage / Tool\*）  
 > 真源：[CONTRACT.md](CONTRACT.md) · 流图与取舍：[ARCHITECTURE.md](ARCHITECTURE.md)  
+> 中间协议层（进程内结构体流 = 类型即协议）：[INTEROP.md](INTEROP.md)  
 > 门测：[tests/focused-gate.md](tests/focused-gate.md)
 
 ## 一句话
