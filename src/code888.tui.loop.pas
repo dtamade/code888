@@ -76,7 +76,6 @@ end;
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 begin
   Result := False;
-  Writeln(StdErr, 'DBG eff kind=', Ord(E.Kind), ' payload=', E.Payload);
   if FBridge = nil then
     Exit;
   case E.Kind of
