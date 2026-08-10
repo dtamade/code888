@@ -647,10 +647,20 @@ begin
 end;
 
 procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray);
+var
+  LI: Integer;
 begin
   FRecentMetas := AMetas;
   FState.RecentFilter := '';
+  { S31：默认选中第一个非空会话（新开的空会话排首但无恢复价值，
+     Enter 直接跳过它到最近有历史的会话） }
   FState.RecentSel := 0;
+  for LI := 0 to System.Length(FRecentMetas) - 1 do
+    if FRecentMetas[LI].MessageCount > 0 then
+    begin
+      FState.RecentSel := LI;
+      Break;
+    end;
   FState.RecentOpen := System.Length(AMetas) > 0;
   RebuildPickerFilter;
 end;

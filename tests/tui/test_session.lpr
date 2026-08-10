@@ -412,6 +412,29 @@ begin
   CheckTrue(AnyRowHas(B, 'sessions'), 'picker title row');
   CheckTrue(AnyRowHas(B, 's-one'), 'picker first row');
   B.Free;
+  { S31：空会话（新开的，msgs=0）排首 → 默认选中跳到第一个非空会话 }
+  System.SetLength(Metas, 2);
+  Metas[0].Id := 's-empty';
+  Metas[0].MessageCount := 0;
+  Metas[1].Id := 's-hist';
+  Metas[1].MessageCount := 2;
+  Sess.SetRecentPicker(Metas);
+  CheckEqual(1, Sess.State.RecentSel, 'default selects first non-empty');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(N = 1, 'enter emits one effect');
+  CheckEqual('s-hist', Fx[0].Payload, 'entering restores non-empty session');
+  { 全空会话列表 → 回退选 0（恢复它等价取消） }
+  System.SetLength(Metas, 1);
+  Metas[0].Id := 's-empty-only';
+  Metas[0].MessageCount := 0;
+  Sess.SetRecentPicker(Metas);
+  CheckEqual(0, Sess.State.RecentSel, 'all-empty falls back to 0');
+  { 还原 S24 初始数据：S26 过滤段依赖 s-one/s-two }
+  System.SetLength(Metas, 2);
+  Metas[0].Id := 's-one';
+  Metas[0].MessageCount := 4;
+  Metas[1].Id := 's-two';
+  Metas[1].MessageCount := 9;
   { S26 过滤：字符 's-' 只留两条；'z' 无匹配仍可 Esc 关闭 }
   Sess.SetRecentPicker(Metas);
   N := Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
