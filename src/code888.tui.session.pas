@@ -54,6 +54,13 @@ function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
 const
   kMaxRecentTools = 8;
 
+{ S27：从镜像快照派生待办（纯函数，可测）。
+  历史消息不维护 tool_use.Status（恒 tsPending）→ 以「有无配对 tool_result」
+  判定：未配对 = 进行中 todo（running），已配对 = 完成不显示。 }
+function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
+const
+  kMaxTodos = 12;
+
 type
   TuiSlashGroupArray = array of TuiSlashGroup;
 
@@ -151,6 +158,7 @@ type
     { 外部注入只读元信息（右栏数据源；dispatch 无关的展示数据） }
     procedure UpdateStatus(const AInfo: TTuiStatusInfo);
     procedure UpdateSide(const AExt: TTuiSideExt);
+    procedure UpdateTodo(const ATodo: TTodoItemArray); { S27 待办投影注入 }
     property Model: TScrollbackModel read FModel;
 
     { S13b 鼠标选择（AX/AY = 滚动区视口内 0-based 坐标；ANowMs = 毫秒时钟，
@@ -580,6 +588,12 @@ end;
 procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);
 begin
   FState.Side := AExt;
+end;
+
+{ S27：待办投影注入（镜像权威；与 UpdateStatus 分离避免全量覆盖冲突） }
+procedure TuiSession.UpdateTodo(const ATodo: TTodoItemArray);
+begin
+  FState.Todo := ATodo;
 end;
 
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
@@ -1999,6 +2013,55 @@ begin
         end;
       end;
   end;
+end;
+
+function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
+var
+  LM, LP, LI, LXA, LXB: Integer;
+  LId: string;
+  LInFlight: array of Boolean;
+  LIdx: Integer;
+begin
+  Result := nil;
+  LIdx := 0;
+  { 第一遍：按序登记每个 tool_use 的配对标记 }
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+      if ASnap.Messages[LM].Parts[LP].Kind = pkToolUse then
+      begin
+        LId := ASnap.Messages[LM].Parts[LP].ToolUse.Id;
+        System.SetLength(LInFlight, System.Length(LInFlight) + 1);
+        LInFlight[System.Length(LInFlight) - 1] := True;
+        { 配对：同消息内 tool_use 之后的 part；不同消息整条扫描 }
+        for LI := LM to System.Length(ASnap.Messages) - 1 do
+          if LI = LM then
+            for LXA := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
+              if (ASnap.Messages[LI].Parts[LXA].Kind = pkToolResult) and
+                (ASnap.Messages[LI].Parts[LXA].ToolResult.Id = LId) then
+                LInFlight[System.Length(LInFlight) - 1] := False
+          else
+            for LXB := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
+              if (ASnap.Messages[LI].Parts[LXB].Kind = pkToolResult) and
+                (ASnap.Messages[LI].Parts[LXB].ToolResult.Id = LId) then
+                LInFlight[System.Length(LInFlight) - 1] := False;
+      end;
+  { 第二遍：重新扫描，未配对 → todo（running）；配对者不显示 }
+  LIdx := 0;
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+      if ASnap.Messages[LM].Parts[LP].Kind = pkToolUse then
+      begin
+        if (System.Length(LInFlight) > LIdx) and LInFlight[LIdx] then
+        begin
+          if System.Length(Result) >= kMaxTodos then
+            Exit;
+          System.SetLength(Result, System.Length(Result) + 1);
+          Result[System.Length(Result) - 1].Status := 'running';
+          Result[System.Length(Result) - 1].Content :=
+            ASnap.Messages[LM].Parts[LP].ToolUse.Name;
+        end;
+        Inc(LIdx);
+      end;
 end;
 
 end.

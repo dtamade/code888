@@ -76,6 +76,7 @@ end;
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 begin
   Result := False;
+  Writeln(StdErr, 'DBG eff kind=', Ord(E.Kind), ' payload=', E.Payload);
   if FBridge = nil then
     Exit;
   case E.Kind of
@@ -147,6 +148,8 @@ begin
       FSession.UpdateStatus(St);
       { S26 右栏 Context 真实数据：从镜像派生 RecentTools（纯函数） }
       FSession.UpdateSide(TuiSideFromSnapshot(Snap));
+      { S27 右栏待办真实数据：未配对 tool_use = 进行中 }
+      FSession.UpdateTodo(TuiTodoFromSnapshot(Snap));
     end;
   end;
   if (FBridge <> nil) and FBridge.QuitRequested then

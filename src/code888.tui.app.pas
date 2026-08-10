@@ -110,6 +110,7 @@ type
 
   { 动作：同步状态转换 + 出队 Effects }
   TTuiAction = (
+    taNone,            { 映射未命中（默认） }
     taAppendUser,       { 用户文本入 scrollback（不含 composer） }
     taAppendAgent,      { 流式：assistant 文本入模型 }
     taAppendTool,       { 工具结果入模型 }
@@ -262,6 +263,27 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
     Inc(Result);
   end;
 
+  { S27：slash 命令统一执行点（Enter 提交 / 菜单选定共用） }
+  procedure SlashPush(const ACmd: string);
+  begin
+    case TuiCommandParse(ACmd) of
+      tcQuit: Push(efQuit, '');
+      tcStatus: Push(efStatusRefresh, '');
+      tcResume:
+        { S24：`/resume`（无参）→ 会话 picker；带参直接恢复 }
+        if System.Copy(ACmd, 9, MaxInt) = '' then
+          Push(efListSessions, '')
+        else
+          Push(efResumeSession, System.Copy(ACmd, 9, MaxInt));
+      tcContinue: Push(efRunRequest, '');
+      tcNew: Push(efStatusRefresh, '');
+      tcCancel: Push(efCancelRun, '');
+      tcCompact: Push(efStatusRefresh, '');
+      tcPanels: AState.PanelsVisible := not AState.PanelsVisible;
+      tcHelp: Push(efStatusRefresh, '');
+    end;
+  end;
+
 var
   LFound: Boolean;
   LI: Integer;
@@ -357,13 +379,19 @@ begin
       begin
         if AState.Mode = tmSlashMenu then
         begin
-          { 选定第一个匹配命令 }
-          Push(efStatusRefresh, '');
+          { S27：菜单态 Enter 执行已选命令（空 filter 退菜单） }
+          AState.Mode := tmNormal;
+          if AState.SlashFilter <> '' then
+            SlashPush('/' + AState.SlashFilter);
+          AState.SlashFilter := '';
         end
         else if AState.Composer.SlashMode then
         begin
           AState.Composer.SlashMode := False;
           AState.Mode := tmNormal;
+          if AState.SlashFilter <> '' then
+            SlashPush('/' + AState.SlashFilter);
+          AState.SlashFilter := '';
         end
         else if AState.Composer.Input.Text <> '' then
         begin
@@ -420,23 +448,7 @@ begin
         AState.Subview := Succ(AState.Subview);
     taSlashCommand:
       begin
-        case TuiCommandParse(AArgStr) of
-          tcQuit: Push(efQuit, '');
-          tcStatus: Push(efStatusRefresh, '');
-          tcResume:
-            { S24：`/resume`（无参）→ 会话 picker；带参直接恢复 }
-            if System.Copy(AArgStr, 9, MaxInt) = '' then
-              Push(efListSessions, '') 
-            else
-              Push(efResumeSession, System.Copy(AArgStr, 9, MaxInt));
-          tcCancel: Push(efCancelRun, '');
-          tcContinue: Push(efRunRequest, '');
-          tcPanels: AState.PanelsVisible := not AState.PanelsVisible;
-          tcHelp, tcNew, tcCompact:
-            Push(efStatusRefresh, '');
-          else
-            Push(efStatusRefresh, 'unknown: ' + AArgStr);
-        end;
+        SlashPush(AArgStr);
         AState.Composer.Input := TInputState.Empty;
         AState.Composer.SlashMode := False;
         AState.Mode := tmNormal;

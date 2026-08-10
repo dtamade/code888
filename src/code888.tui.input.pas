@@ -113,6 +113,9 @@ begin
     else
       Result.Handled := False;
   end;
+  { S27 修复：elk 分支命中即置 Handled——此前恒 False，导致非编辑键
+    （Enter/Esc/Tab/方向/翻页）在 ApplyEvent 整体被丢弃（真终端冒烟暴露） }
+  Result.Handled := Result.Action <> taNone;
 end;
 
 end.

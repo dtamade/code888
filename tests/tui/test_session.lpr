@@ -467,6 +467,45 @@ begin
   CheckEqual(0, System.Length(Side.Subagents), 'subagents stays empty');
 end;
 
+{ S27 待办投影：未配对 tool_use = running；已配对不显示；空镜像 → 空 }
+procedure TestTodoFromSnapshot;
+var
+  Snap: TSessionSnapshot;
+  Todo: TTodoItemArray;
+begin
+  Snap := MakeSnap('todo');
+  { 三个 tool_use：bash（未配对）/ edit（配对）/ grep（未配对） }
+  System.SetLength(Snap.Messages, 3);
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-bash', 'bash', '{}', tsPending);
+  System.SetLength(Snap.Messages[1].Parts, 2);
+  Snap.Messages[1].Parts[0].Kind := pkToolUse;
+  Snap.Messages[1].Parts[0].ToolUse := MakeToolCall('t-edit', 'edit', '{}', tsPending);
+  Snap.Messages[1].Parts[1].Kind := pkToolResult;
+  Snap.Messages[1].Parts[1].ToolResult := MakeToolResultOkText('t-edit', 'ok');
+  System.SetLength(Snap.Messages[2].Parts, 1);
+  Snap.Messages[2].Parts[0].Kind := pkToolUse;
+  Snap.Messages[2].Parts[0].ToolUse := MakeToolCall('t-grep', 'grep', '{}', tsPending);
+  Todo := TuiTodoFromSnapshot(Snap);
+  CheckEqual(2, System.Length(Todo), 'unpaired tools shown');
+  CheckEqual('running', Todo[0].Status, 'todo status running');
+  CheckEqual('bash', Todo[0].Content, 'first todo is bash');
+  CheckEqual('grep', Todo[1].Content, 'second todo is grep (edit paired)');
+  { 全配对的镜像 → 无 todo }
+  System.SetLength(Snap.Messages, 1);
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-x', 'bash', '{}', tsPending);
+  Todo := TuiTodoFromSnapshot(Snap);
+  CheckEqual(1, System.Length(Todo), 'single unpaired shown');
+  System.SetLength(Snap.Messages[0].Parts, 2);
+  Snap.Messages[0].Parts[1].Kind := pkToolResult;
+  Snap.Messages[0].Parts[1].ToolResult := MakeToolResultOkText('t-x', 'ok');
+  Todo := TuiTodoFromSnapshot(Snap);
+  CheckEqual(0, System.Length(Todo), 'all paired -> empty todo');
+end;
+
 { S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
 procedure TestStatusAnimation;
 var
@@ -1093,6 +1132,7 @@ begin
   T.Test('scrollbar auto hide (S21)', @TestScrollbarAutoHide);
   T.Test('recent picker (S24)', @TestRecentPicker);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
+  T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
 
   if not T.Run then
     Halt(1);
