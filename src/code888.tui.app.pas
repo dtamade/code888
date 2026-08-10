@@ -384,6 +384,7 @@ begin
           if AState.SlashFilter <> '' then
             SlashPush('/' + AState.SlashFilter);
           AState.SlashFilter := '';
+          AState.Composer.Input := TInputState.Empty;
         end
         else if AState.Composer.SlashMode then
         begin
@@ -392,6 +393,7 @@ begin
           if AState.SlashFilter <> '' then
             SlashPush('/' + AState.SlashFilter);
           AState.SlashFilter := '';
+          AState.Composer.Input := TInputState.Empty;
         end
         else if AState.Composer.Input.Text <> '' then
         begin

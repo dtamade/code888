@@ -9,6 +9,7 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   code888.provider,
+  code888.protocol,
   code888.session,
   code888.tui.runtimeport;
 
@@ -124,6 +125,8 @@ var
   Br1, Br2: TRuntimeBridge;
   Snap: TSessionSnapshot;
   SessId: string;
+  LM, LP: Integer;
+  LAll: string;
 begin
   Br1 := TRuntimeBridge.Create(GHome, '/ws/bridge');
   try
@@ -140,6 +143,14 @@ begin
     CheckTrue(Br2.PollSnapshot(Snap), 'resumed snapshot present');
     CheckEqual(SessId, Snap.Id, 'same session id');
     CheckTrue(Snap.MessageCount >= 2, 'history restored');
+    { S30：内容级恢复断言——镜像必须含原始用户文本与 fake 回显 }
+    LAll := '';
+    for LM := 0 to System.Length(Snap.Messages) - 1 do
+      for LP := 0 to System.Length(Snap.Messages[LM].Parts) - 1 do
+        if Snap.Messages[LM].Parts[LP].Kind = pkText then
+          LAll := LAll + Snap.Messages[LM].Parts[LP].Text;
+    CheckTrue(Pos('session to save', LAll) > 0, 'user text restored');
+    CheckTrue(Pos('fake-reply', LAll) > 0, 'assistant reply restored');
   finally
     Br2.Free;
   end;
