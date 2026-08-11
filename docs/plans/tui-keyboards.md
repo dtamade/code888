@@ -6,6 +6,11 @@
 > 收尾追加（2026-08-11）：SS3 反向缺陷**已反哺修复**（core `0b56c523c` ParseSS3 补 A/B/C/D，
 > 应用模式方向键不再 prInvalid）；SS3 箭头测试在反哺分支 `feat/tui-ss3-arrows`，
 > 待 core main 他人 paste 提交后并入（test_tui_terminal.lpr 文件重叠）。
+> 再追加（2026-08-11）：**ESC 半序列等待窗口缺陷**（分块到达实证）——core `PollEvent`
+> 对 ESC 前缀的补全等待仅 50ms，真实 PTY 分块交付（ESC 先到）时余段未达 → ESC 被
+> flush 成裸 Esc（取消键）+ 余段变打字（方向键全盘失效）。已反哺修复：`kEscSequenceWaitMs`
+> 250ms（xterm escape delay 同量级，分支 `feat/tui-esc-window`，待合 main）。回归：smoke
+> 轮 5 分块注入 ESC→80ms→OB，未修复红 / 修复版绿。
 
 ## 1. 三家对照（关键设计 · 强制）
 

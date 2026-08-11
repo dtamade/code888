@@ -148,6 +148,7 @@ def main() -> int:
         temp_home = tempfile.mkdtemp(prefix="code888-smoke-")
         home = temp_home
     try:
+        print("PHASE round1", flush=True)
         # 轮 1：对话闭环（2.5s 启动 → 输入 → 等 turn → /quit）
         d1 = run_tui(home, [(2.5, b"hi from smoke\n"), (9.0, b"/quit\n")])
         s1 = "\n".join(render_screen(d1))
@@ -161,6 +162,7 @@ def main() -> int:
         if f1:
             raise SystemExit("FAIL(round1): " + "; ".join(f1) + "\n--- screen ---\n" + s1)
 
+        print("PHASE round2", flush=True)
         # 轮 2：重启 → /resume → picker → ↓（单段 ESC 序列，同真实 xterm）
         # 选第 1 条（round1 带历史的会话）→ Enter 恢复 → /quit
         d2 = run_tui(
@@ -178,6 +180,7 @@ def main() -> int:
                 "FAIL(round2): history not rendered after /resume\n--- screen ---\n" + s2
             )
 
+        print("PHASE round3", flush=True)
         # 轮 3：输入框自动补全（S33）——'./scr' 路径候选 → Tab 补全目录
         # 'scripts/' → 输入 'smo'（触发下一层目录列举）→ Tab 补全文件 →
         # Enter 提交回显（scrollback 出现完整路径）
@@ -198,6 +201,7 @@ def main() -> int:
                 "FAIL(round3): path autocomplete failed\n--- screen ---\n" + s3
             )
 
+        print("PHASE round4", flush=True)
         # 轮 4：提示词优化 /optimize（S33b）——输入劣质提示词 → /optimize →
         # fake provider 回填固定文本（fake-reply）→ composer 输入框被替换
         # 轮 4：'/optimize 帮我…' 提交后不 /quit——保留回填帧做断言
@@ -214,6 +218,7 @@ def main() -> int:
             raise SystemExit(
                 "FAIL(round4): optimize backfill failed\n--- screen ---\n" + s4
             )
+        print("PHASE round4b", flush=True)
         # 轮 4b：一步 Undo（core ReplaceContent 单快照）——回填后 Ctrl+Z
         # composer 恢复回填前状态（slash 命令提交后 editor 本为空）
         d4b = run_tui(
@@ -238,13 +243,46 @@ def main() -> int:
                 + "\n--- screen ---\n"
                 + "\n".join(render_screen(d4b))
             )
+
+        print("PHASE round5-pre", flush=True)
+        # 轮 5：SS3 方向键（模拟应用模式终端，core ParseSS3 补 A-D 后可用）
+        # 独立 home：2 条非空会话 → picker 列表 [空, second, hi]——默认选中
+        # second（S31 跳过空会话）→ **ESC O B（SS3 下箭头，分块到达）** →
+        # Enter → 命中 hi；SS3 丢失则停在默认 second → 红
+        temp_home5 = tempfile.mkdtemp(prefix="code888-smoke5-")
+        run_tui(temp_home5, [(2.5, b"hi from smoke\n"), (9.0, b"/quit\n")])
+        run_tui(temp_home5, [(2.5, b"second round msg\n"), (7.0, b"/quit\n")])
+        print("PHASE round5", flush=True)
+        d5 = run_tui(
+            temp_home5,
+            [
+                (2.5, b"/resume\n"),
+                # 分块注入：ESC 先到，80ms 后才到余段——真实 PTY 会分块；
+                # core 的 ESC 等待窗口若 <80ms 会误判「裸 ESC」并丢余段
+                (3.7, b"\x1b"),
+                (3.780, b"OB"),
+                (4.5, b"\n"),
+                (5.5, b"/quit\n"),
+                (6.5, b"\n"),
+            ],
+        )
+        s5 = "\n".join(render_screen(d5))
+        # 默认选中第一个非空会话（S31：second round msg）——SS3 下箭头
+        # 生效则移到第二条（hi from smoke）；SS3 丢失则停在默认 → 红
+        if ("hi from smoke" not in s5) or ("second round msg" in s5):
+            raise SystemExit(
+                "FAIL(round5): SS3 arrow (ESC O B) did not move picker "
+                "selection\n--- screen ---\n" + s5
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
-            "(clean exits on 1-3)"
+            "+ round5 SS3 arrows (clean exits on 1-3,5)"
         )
         return 0
     finally:
+        if "temp_home5" in dir():
+            shutil.rmtree(temp_home5, ignore_errors=True)
         if temp_home:
             shutil.rmtree(temp_home, ignore_errors=True)
 
