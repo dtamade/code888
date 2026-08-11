@@ -183,6 +183,29 @@ begin
   end;
 end;
 
+{ 8) /new：新建会话——换绑后镜像为新 id 且内容为空（S36） }
+procedure TestNewSession;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  OldId, NewId: string;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br.RunRequest('first session');
+    WaitIdle(Br, Snap);
+    OldId := Snap.Id;
+    Br.NewSession;
+    WaitIdle(Br, Snap);
+    NewId := Snap.Id;
+    CheckTrue(NewId <> '', 'new session has id');
+    CheckTrue(NewId <> OldId, 'session id changed');
+    CheckEqual(0, System.Length(Snap.Messages), 'new session empty');
+  finally
+    Br.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -196,6 +219,7 @@ begin
   T.Test('quit', @TestQuit);
   T.Test('resume', @TestResume);
   T.Test('picker list', @TestListRecent);
+  T.Test('new session', @TestNewSession);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

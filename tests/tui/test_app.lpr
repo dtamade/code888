@@ -150,6 +150,9 @@ begin
   N := TuiDispatch(St, taSlashCommand, 0, '/resume 42', Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efResumeSession), 'resume effect');
   CheckEqual('42', Fx[0].Payload, 'resume payload');
+  N := TuiDispatch(St, taSlashCommand, 0, '/new', Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efNewSession),
+    'new effect (S36: not a status refresh)');
 end;
 
 { S33b：/optimize —— 带参 → efOptimizePrompt+payload+进行中态；空参 → 提示无效果 }

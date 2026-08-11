@@ -302,11 +302,29 @@ def main() -> int:
                     "FAIL(round6-" + lang + "): prompt completion did not "
                     "accept via Tab\n--- screen ---\n" + s6
                 )
+        # 轮 7：/new 新建会话（S36）——消息后 /new → 换绑空会话：
+        # 新会话视图不含旧消息（与轮 2 恢复历史语义对照）+ 干净退出
+        temp_home7 = tempfile.mkdtemp(prefix="code888-smoke7-")
+        print("PHASE round7", flush=True)
+        d7 = run_tui(
+            temp_home7,
+            [
+                (2.5, b"new session marker\n"),
+                (5.5, b"/new\n"),
+                (7.0, b"/quit\n"),
+            ],
+        )
+        s7 = "\n".join(render_screen(d7))
+        if ("new session marker" in s7) or (args.reply in s7):
+            raise SystemExit(
+                "FAIL(round7): /new did not switch to empty session\n"
+                "--- screen ---\n" + s7
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
             "+ round5 SS3 arrows + round6 prompt completion (zh/en/ja) "
-            "(clean exits on 1-3,5,6)"
+            "+ round7 /new (clean exits on 1-3,5-7)"
         )
         return 0
     finally:
@@ -314,6 +332,8 @@ def main() -> int:
             shutil.rmtree(temp_home5, ignore_errors=True)
         if "temp_home6" in dir():
             shutil.rmtree(temp_home6, ignore_errors=True)
+        if "temp_home7" in dir():
+            shutil.rmtree(temp_home7, ignore_errors=True)
         if temp_home:
             shutil.rmtree(temp_home, ignore_errors=True)
 

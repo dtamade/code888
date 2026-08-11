@@ -68,6 +68,7 @@ type
     procedure RunRequest(const AText: string);
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
+    procedure NewSession;
     procedure OptimizePrompt(const AText: string);
     procedure RequestStatus;
     procedure Quit;
@@ -280,6 +281,19 @@ begin
     Exit;                     { turn 中不换会话 }
   G := nil;
   NewBound(AId);              { 镜像刷新 → UI 立即显示历史 }
+end;
+
+{ S36：/new——新建会话（空 id = 全新会话；语义同 ResumeSession：
+  turn 中不换；换绑后镜像刷新 → UI 空会话 + 新 id） }
+procedure TRuntimeBridge.NewSession;
+var
+  G: ILockGuard;
+begin
+  G := FLock.Lock;
+  if FBusy then
+    Exit;                     { turn 中不换会话 }
+  G := nil;
+  NewBound('');
 end;
 
 { S33b：/optimize——提交流程：锁内检查空闲 → 池任务 → 线程内单回合

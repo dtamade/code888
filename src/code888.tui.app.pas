@@ -148,7 +148,7 @@ type
 
   { Effect：IO 边界（唯一可调 runtime 的出口） }
   TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,
-    efResumeSession, efQuit, efStatusRefresh, efNeedDirList,
+    efResumeSession, efNewSession, efQuit, efStatusRefresh, efNeedDirList,
     efOptimizePrompt);
 
   TTuiEffect = record
@@ -283,7 +283,7 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
         else
           Push(efResumeSession, System.Copy(ACmd, 9, MaxInt));
       tcContinue: Push(efRunRequest, '');
-      tcNew: Push(efStatusRefresh, '');
+      tcNew: Push(efNewSession, '');
       tcCancel: Push(efCancelRun, '');
       tcOptimize:
         { S33b：参数 = 被优化文本（剥 '/optimize' 前缀）；空 → 仅提示 }

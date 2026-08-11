@@ -82,6 +82,7 @@ begin
     efRunRequest: FBridge.RunRequest(E.Payload);
     efCancelRun: FBridge.CancelRun;
     efResumeSession: FBridge.ResumeSession(E.Payload);
+    efNewSession: FBridge.NewSession;
     efListSessions:
       begin
         FSession.SetRecentPicker(FBridge.ListRecent);
