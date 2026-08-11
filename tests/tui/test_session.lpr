@@ -568,6 +568,23 @@ begin
   Sess.Free;
 end;
 
+procedure TestPasteToComposer;
+var Sess: TuiSession;
+    Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  try
+    { S38+ 终端粘贴：整包文本进 editor（多行保留；面板静默关） }
+    Sess.PasteToComposer('def f():' + #10 + '  return 1');
+    CheckEqual('def f():' + #10 + '  return 1', Sess.EditorContent,
+      'paste text lands in editor');
+    CheckTrue(not Sess.CompletionOpen, 'paste closes completion panel');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { S33：命令/会话候选 + slash 模式互斥 }
 procedure TestCompletionCommandSession;
 var
@@ -1644,6 +1661,7 @@ begin
   T.Test('completion path (S33)', @TestCompletionPath);
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
+  T.Test('paste to composer (S38+)', @TestPasteToComposer);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);

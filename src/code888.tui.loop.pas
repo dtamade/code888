@@ -128,6 +128,12 @@ begin
         for I := 0 to N - 1 do
           EffectToPort(Fx[I]);
       end;
+    evPaste:
+      begin
+        { core bracketed paste 聚合整包 → composer 粘贴（S38+）
+          PasteText 在 terminal 上读最近一次聚合结果 }
+        FSession.PasteToComposer(Terminal.PasteText);
+      end;
     evResize:
       begin
         { 布局在下一帧 Render 时按 buffer 尺寸自动求值 }

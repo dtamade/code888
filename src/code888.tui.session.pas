@@ -223,6 +223,8 @@ type
     property AnimationsEnabled: Boolean read FAnimEnabled write FAnimEnabled;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
+    { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
+    procedure PasteToComposer(const AText: string);
   end;
 
 implementation
@@ -1244,6 +1246,15 @@ end;
 function TuiSession.EditorContent: string;
 begin
   Result := FEditor.Content;
+end;
+
+procedure TuiSession.PasteToComposer(const AText: string);
+begin
+  { core PasteText：单 undo 操作 + 行数裁剪；外源粘贴非打字，
+    补全面板无刷新意义——静默关闭（同 S33 提交语义） }
+  FEditor.PasteText(AText);
+  SyncComposerFromEditor;
+  CloseCompletion;
 end;
 
 function TuiSession.ApplyAction(AAction: TTuiAction; AArg: Int64;

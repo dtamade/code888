@@ -21,6 +21,7 @@ implementation
 uses
   nextpas.core.fs,
   nextpas.core.tui.app,
+  nextpas.core.tui.terminal,
   code888.session,
   code888.tui.session,
   code888.tui.runtimeport,
@@ -32,6 +33,7 @@ var
   Sess: TuiSession;
   Br: TRuntimeBridge;
   Lp: TuiAppLoop;
+  LO: TTerminalOptions;
 begin
   Th := TuiThemeBuild(AThemeId);
   Sess := TuiSession.Create(Th);
@@ -39,6 +41,11 @@ begin
   try
     Lp := TuiAppLoop.Create(Sess, Br, Th);
     try
+      { S38+：请求 DECSET 2004 bracketed paste——终端粘贴整包落地
+        （core 默认 off；开启后粘贴不再逐字符触发快捷键） }
+      LO := Lp.TerminalOptions;
+      LO.BracketedPaste := True;
+      Lp.TerminalOptions := LO;
       Lp.Run;
     finally
       Lp.Free;
