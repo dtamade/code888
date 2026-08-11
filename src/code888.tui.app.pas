@@ -148,8 +148,8 @@ type
 
   { Effect：IO 边界（唯一可调 runtime 的出口） }
   TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,
-    efResumeSession, efNewSession, efQuit, efStatusRefresh, efNeedDirList,
-    efOptimizePrompt);
+    efResumeSession, efNewSession, efContinueRun, efQuit, efStatusRefresh,
+    efNeedDirList, efOptimizePrompt);
 
   TTuiEffect = record
     Kind: TTuiEffectKind;
@@ -269,10 +269,11 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
   end;
 
   { S27：slash 命令统一执行点（Enter 提交 / 菜单选定共用） }
-  procedure SlashPush(const ACmd: string);
+  procedure SlashPush(const ACmd: string; out AKeepMenu: Boolean);
   var
     LArg: string;
   begin
+    AKeepMenu := False;
     case TuiCommandParse(ACmd) of
       tcQuit: Push(efQuit, '');
       tcStatus: Push(efStatusRefresh, '');
@@ -282,7 +283,7 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
           Push(efListSessions, '')
         else
           Push(efResumeSession, System.Copy(ACmd, 9, MaxInt));
-      tcContinue: Push(efRunRequest, '');
+      tcContinue: Push(efContinueRun, '');
       tcNew: Push(efNewSession, '');
       tcCancel: Push(efCancelRun, '');
       tcOptimize:
@@ -300,15 +301,27 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
             Push(efOptimizePrompt, LArg);
           end;
         end;
-      tcCompact: Push(efStatusRefresh, '');
+      tcCompact:
+        { S37：一键折叠全部（S12 折叠语义；清展开集 = 全部收起） }
+        AState.FoldExpanded := nil;
       tcPanels: AState.PanelsVisible := not AState.PanelsVisible;
-      tcHelp: Push(efStatusRefresh, '');
+      tcHelp:
+        { S37：打开命令菜单（slash 菜单即帮助中心；保持菜单态不清空） }
+        begin
+          AKeepMenu := True;
+          AState.Composer.Input := TInputState.Empty;
+          AState.Composer.Input.InsertStr('/');
+          AState.SlashFilter := '';
+          AState.Composer.SlashMode := True;
+          AState.Mode := tmSlashMenu;
+        end;
     end;
   end;
 
 var
   LFound: Boolean;
   LI: Integer;
+  LKeepMenu: Boolean;
 
 begin
   LFound := False;
@@ -408,9 +421,9 @@ begin
           if AState.SlashFilter <> '' then
           begin
             if AState.Composer.Input.Text = '/' + AState.SlashFilter then
-              SlashPush('/' + AState.SlashFilter)
+              SlashPush('/' + AState.SlashFilter, LKeepMenu)
             else
-              SlashPush(AState.Composer.Input.Text);
+              SlashPush(AState.Composer.Input.Text, LKeepMenu);
           end;
           AState.SlashFilter := '';
           AState.Composer.Input := TInputState.Empty;
@@ -421,7 +434,7 @@ begin
           AState.Mode := tmNormal;
           { 直输 Enter：带完整文本（含参数）执行——`/optimize 帮我…`、
             `/resume 42` 等带参命令生效；菜单态 Enter 走上一分支（已选命令名） }
-          SlashPush(AState.Composer.Input.Text);
+          SlashPush(AState.Composer.Input.Text, LKeepMenu);
           AState.SlashFilter := '';
           AState.Composer.Input := TInputState.Empty;
         end
@@ -480,10 +493,13 @@ begin
         AState.Subview := Succ(AState.Subview);
     taSlashCommand:
       begin
-        SlashPush(AArgStr);
-        AState.Composer.Input := TInputState.Empty;
-        AState.Composer.SlashMode := False;
-        AState.Mode := tmNormal;
+        SlashPush(AArgStr, LKeepMenu);
+        if not LKeepMenu then
+        begin
+          AState.Composer.Input := TInputState.Empty;
+          AState.Composer.SlashMode := False;
+          AState.Mode := tmNormal;
+        end;
       end;
     taToggleTreeFold:
       if AArgStr <> '' then

@@ -153,6 +153,31 @@ begin
   N := TuiDispatch(St, taSlashCommand, 0, '/new', Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efNewSession),
     'new effect (S36: not a status refresh)');
+  N := TuiDispatch(St, taSlashCommand, 0, '/continue', Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efContinueRun),
+    'continue effect (S37: not a bare run-request)');
+end;
+
+{ S37：/compact 一键折叠；/help 打开命令菜单 }
+procedure TestSlashHelpCompact;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  System.SetLength(St.FoldExpanded, 2);
+  St.FoldExpanded[0] := 11;
+  St.FoldExpanded[1] := 22;
+  N := TuiDispatch(St, taSlashCommand, 0, '/compact', Fx);
+  CheckEqual(0, N, 'compact: no effect needed');
+  CheckTrue(System.Length(St.FoldExpanded) = 0, 'compact folds all (S37)');
+  St := TuiStateInit;
+  N := TuiDispatch(St, taSlashCommand, 0, '/help', Fx);
+  CheckEqual(0, N, 'help: no effect');
+  CheckTrue(St.Composer.SlashMode and (St.Mode = tmSlashMenu),
+    'help opens command menu (S37)');
+  CheckTrue(System.Length(St.Composer.Input.Text) > 0, 'help keeps slash input');
 end;
 
 { S33b：/optimize —— 带参 → efOptimizePrompt+payload+进行中态；空参 → 提示无效果 }
@@ -213,6 +238,7 @@ begin
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);
+  T.Test('slash help/compact (M13 S37)', @TestSlashHelpCompact);
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
   T.Test('fold toggle (M13 S12)', @TestFoldToggle);

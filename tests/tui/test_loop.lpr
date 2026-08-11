@@ -206,6 +206,27 @@ begin
   end;
 end;
 
+{ 9) /continue：重发最后一条用户文本（S37）——消息计数 +2（user+assistant） }
+procedure TestContinueRun;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  Before, After: Integer;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br.RunRequest('continue me');
+    WaitIdle(Br, Snap);
+    Before := System.Length(Snap.Messages);
+    Br.ContinueRun;
+    WaitIdle(Br, Snap);
+    After := System.Length(Snap.Messages);
+    CheckTrue(After > Before, 'continue appended a turn (msg count grew)');
+  finally
+    Br.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -220,6 +241,7 @@ begin
   T.Test('resume', @TestResume);
   T.Test('picker list', @TestListRecent);
   T.Test('new session', @TestNewSession);
+  T.Test('continue run', @TestContinueRun);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

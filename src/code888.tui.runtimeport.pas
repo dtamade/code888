@@ -69,6 +69,7 @@ type
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
     procedure NewSession;
+    procedure ContinueRun;
     procedure OptimizePrompt(const AText: string);
     procedure RequestStatus;
     procedure Quit;
@@ -294,6 +295,31 @@ begin
     Exit;                     { turn 中不换会话 }
   G := nil;
   NewBound('');
+end;
+
+{ S37：/continue——重发最后一条用户文本（新 turn）；无消息静默 }
+procedure TRuntimeBridge.ContinueRun;
+var
+  LI, LP: Integer;
+  LText: string;
+  M: TMessage;
+begin
+  if FSession = nil then
+    Exit;
+  LText := '';
+  for LI := FSession.MessageCount - 1 downto 0 do
+  begin
+    M := FSession.GetMessage(LI);
+    if M.Role <> mrUser then
+      Continue;
+    for LP := 0 to High(M.Parts) do
+      if M.Parts[LP].Kind = pkText then
+        LText := LText + M.Parts[LP].Text;
+    if LText <> '' then
+      Break;
+  end;
+  if LText <> '' then
+    RunRequest(LText);
 end;
 
 { S33b：/optimize——提交流程：锁内检查空闲 → 池任务 → 线程内单回合
