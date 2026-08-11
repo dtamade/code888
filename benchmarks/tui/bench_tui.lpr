@@ -154,7 +154,8 @@ end;
 procedure BenchStreamAppendRender(const ACtx: IBenchContext);
 begin
   GSbModel.AppendLines('stream', GStreamLines);
-  GRenderer.Render(GSbModel, GSbModel.TotalRows - 40, GRenderBuf, GStreamTheme);
+  GRenderer.Render(GSbModel, GSbModel.TotalRows - 40, GRenderBuf, GStreamTheme,
+    Default(TScrollbackFoldOptions));
   BenchBlackBoxInt64(GSbModel.TotalRows);
   Inc(GStreamChunk);
   if GStreamChunk mod 500 = 0 then
