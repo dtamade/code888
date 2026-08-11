@@ -33,9 +33,9 @@ type
   end;
   TTuiPromptEntryArray = array of TTuiPromptEntry;
 
-{ 语言检测：扫输入文本第一处非 ASCII 文字（UTF-8 安全）。
-  CJK（$4E00-$9FFF）→ zh；平/片假名（$3040-$30FF）→ ja；其余 → en }
-function TuiPromptLangOf(const AFilter: string): TPromptLang;
+  { 语言检测：扫输入文本（UTF-8 安全）。假名（$3040-$30FF）→ ja——
+    日语文本常含汉字，假名优先；CJK（$4E00-$9FFF）→ zh；其余 → en }
+  function TuiPromptLangOf(const AFilter: string): TPromptLang;
 
 { 候选构建：当前语言词库内 关键词子串匹配（前缀优先）→ 排序 → 截断 }
 function TuiPromptCandidates(const AFilter: string; ALang: TPromptLang;
@@ -48,7 +48,12 @@ implementation
 
 { ── 内置词库（v1） ──────────────────────────────────────────────────────── }
 { 规范（docs/plans/prompt-library.md §3）：每条 = 完整可执行任务；
-  Keywords 用本语言意图词（含近义）；en/zh 必配，ja 鼓励 }
+  Keywords 用本语言意图词（含近义）；en/zh 必配，ja 鼓励。
+  词库惰性构建一次后缓存（击键热路径；UI 线程单写，读侧引用计数安全） }
+
+var
+  FPromptLibrary: TTuiPromptEntryArray;
+  FPromptLibraryInit: Boolean;
 
 function TuiPromptLibrary: TTuiPromptEntryArray;
 var
@@ -71,11 +76,14 @@ var
   end;
 
 begin
+  if FPromptLibraryInit then
+    Exit(FPromptLibrary);
+  FPromptLibraryInit := True;
   LN := 0;
 
   { code }
   Add(plEn, 'Write code for: ', '✧ code', 'code',
-    ['write', 'code', 'implement', '实现']);
+    ['write', 'code', 'implement']);
   Add(plZh, '编写代码：', '✧ 代码', 'code',
     ['写', '代码', '编写', '实现']);
   Add(plJa, 'コードを書いて：', '✧ code', 'code',
@@ -85,13 +93,13 @@ begin
   Add(plEn, 'Explain what this code does: ', '✧ explain', 'explain',
     ['explain', 'what', 'describe']);
   Add(plZh, '解释这段代码在做什么：', '✧ 解释', 'explain',
-    ['解释', '说明', '讲讲', '行']);
+    ['解释', '说明', '讲讲']);
   Add(plJa, 'このコードを説明して：', '✧ explain', 'explain',
     ['説明', '何']);
 
   { refactor }
   Add(plEn, 'Refactor this code, keeping behavior unchanged: ',
-    '✧ refactor', 'refactor', ['refactor', 'rewrite', 'clean', '行']);
+    '✧ refactor', 'refactor', ['refactor', 'rewrite', 'clean']);
   Add(plZh, '重构这段代码，保持行为不变：', '✧ 重构', 'refactor',
     ['重构', '重写', '整理', '行']);
   Add(plJa, 'このコードをリファクタして（振る舞いを変えない）：',
@@ -115,7 +123,7 @@ begin
 
   { doc }
   Add(plEn, 'Document the usage and design: ', '✧ doc', 'doc',
-    ['document', 'docs', 'usage', '设计']);
+    ['document', 'docs', 'usage']);
   Add(plZh, '写文档说明用途与设计：', '✧ 文档', 'doc',
     ['文档', '写文档', '说明']);
   Add(plJa, '使い方と設計をドキュメント化して：', '✧ doc', 'doc',
@@ -136,6 +144,8 @@ begin
     ['总结', '概括', '汇总']);
   Add(plJa, 'このセッションを要約して次の一手を：', '✧ summary',
     'summarize', ['要約', 'まとめ']);
+
+  FPromptLibrary := Result;
 end;
 
 { ── 语言检测 ────────────────────────────────────────────────────────────── }
@@ -144,9 +154,10 @@ function TuiPromptLangOf(const AFilter: string): TPromptLang;
 var
   LI: Integer;
   LDec: TUTF8DecodeResult;
+  LHasCjk: Boolean;
 begin
   Result := plEn;
-  { 逐字节找第一个非 ASCII 序列 → UTF-8 解码 → 按码点区间判语言 }
+  LHasCjk := False;
   LI := 0;
   while LI < System.Length(AFilter) do
   begin
@@ -157,13 +168,15 @@ begin
     end;
     LDec := UTF8Decode(@AFilter[LI + 1], System.Length(AFilter) - LI);
     if LDec.ByteLen = 0 then
-      Exit(plEn);   { 畸形尾部：无法判定，默认 en }
+      Break;   { 畸形尾部：停止扫描（已见 CJK 仍按 zh 判） }
     case LDec.CodePoint of
-      $4E00..$9FFF: Exit(plZh);   { CJK 统一表意 → 中文 }
-      $3040..$30FF: Exit(plJa);   { 平/片假名 → 日文 }
+      $3040..$30FF: Exit(plJa);   { 平/片假名 → 日文（含汉字日语也按日文） }
+      $4E00..$9FFF: LHasCjk := True;   { CJK 统一表意 → 记下，继续扫假名 }
     end;
-    Exit(plEn);
+    Inc(LI, LDec.ByteLen);
   end;
+  if LHasCjk then
+    Result := plZh;
 end;
 
 { ── 匹配 ────────────────────────────────────────────────────────────────── }
@@ -180,6 +193,17 @@ begin
     System.LowerCase(AKeyword)) = 1;
 end;
 
+{ UTF-8 字符计数（仅数前导字节；ASCII + 多字节均 +1） }
+function TuiPromptCharCount(const AFilter: string): Integer;
+var
+  LI: Integer;
+begin
+  Result := 0;
+  for LI := 1 to System.Length(AFilter) do
+    if (Ord(AFilter[LI]) and $C0) <> $80 then
+      Inc(Result);
+end;
+
 function TuiPromptCandidates(const AFilter: string; ALang: TPromptLang;
   AMax: Integer): TCompletionEntryArray;
 var
@@ -190,6 +214,10 @@ var
 begin
   Result := nil;
   if AFilter = '' then
+    Exit;
+  { 触发阈值：拉丁 1 字母（'a'/'t'）子串命中噪音大，en 至少 2 字符；
+    中文 1 字意图词（'行'）是核心场景，zh/ja 保持 1 字 }
+  if (ALang = plEn) and (TuiPromptCharCount(AFilter) < 2) then
     Exit;
   LLib := TuiPromptLibrary;
   LPC := 0;

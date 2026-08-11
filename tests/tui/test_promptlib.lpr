@@ -12,19 +12,24 @@ uses
 var
   T: TTestSuite;
 
-{ 语言检测：CJK → zh；假名 → ja；拉丁 → en；空/ASCII → en }
+{ 语言检测：假名优先（日语含汉字）；CJK → zh；拉丁 → en；空/ASCII → en }
 procedure TestLang;
 begin
   CheckTrue(TuiPromptLangOf('重构') = plZh, 'cjk -> zh');
   CheckTrue(TuiPromptLangOf('行') = plZh, 'single cjk -> zh');
   CheckTrue(TuiPromptLangOf('こんにちは') = plJa, 'kana -> ja');
+  CheckTrue(TuiPromptLangOf('日本語') = plZh, 'all-kanji -> zh (no kana)');
+  CheckTrue(TuiPromptLangOf('日本語の') = plJa, 'kanji+kana -> ja (kana wins)');
+  CheckTrue(TuiPromptLangOf('実装する') = plJa, 'ja verb phrase -> ja');
+  CheckTrue(TuiPromptLangOf('説明して') = plJa, 'ja kana tail -> ja');
   CheckTrue(TuiPromptLangOf('explain') = plEn, 'latin -> en');
   CheckTrue(TuiPromptLangOf('') = plEn, 'empty -> en');
   CheckTrue(TuiPromptLangOf('a b c') = plEn, 'ascii -> en');
   CheckTrue(TuiPromptLangOf('x重构') = plZh, 'mixed finds cjk');
+  CheckTrue(TuiPromptLangOf('👋重构') = plZh, 'emoji then cjk -> zh');
 end;
 
-{ 1 字意图词触发（用户场景：输入「行」→ refactor 提示） }
+{ 1 字意图词触发（用户场景：输入「行」→ 唯一 refactor 提示） }
 procedure TestSingleChar;
 var
   R: TCompletionEntryArray;
@@ -38,6 +43,7 @@ begin
     if System.Pos('重构', R[LI].Text) > 0 then
       LHit := True;
   CheckTrue(LHit, '行 -> refactor prompt');
+  CheckTrue(System.Length(R) = 1, '行 resolves uniquely to refactor');
   CheckTrue(R[0].Source = csPrompt, 'prompt source');
   CheckTrue(System.Length(R[0].Text) > 0, 'prompt text non-empty');
 end;
@@ -53,13 +59,13 @@ begin
   CheckTrue(System.Pos('重构', R[0].Text) > 0, 'prefix hit first');
 end;
 
-{ 子串命中 / 无命中空 / 上限截断 / 语言隔离 }
+{ 子串命中 / 无命中空 / 上限截断 / 语言隔离 / en 阈值 }
 procedure TestEdge;
 var
   R: TCompletionEntryArray;
   LI: Integer;
 begin
-  { 子串：'调' 命中「调试…」（zh debug：调试/失败/错误/修复——'调' 前缀） }
+  { 子串：'试' 命中「调试…」（zh debug：调试/失败/错误/修复——'试' 前缀） }
   R := TuiPromptCandidates('试', plZh, 8);
   CheckTrue(System.Length(R) > 0, '子串/前缀 hit');
   for LI := 0 to High(R) do
@@ -76,6 +82,18 @@ begin
   { 上限截断 }
   R := TuiPromptCandidates('', plEn, 8);
   CheckTrue(System.Length(R) = 0, 'empty filter -> empty');
+
+  { en 触发阈值：1 个拉丁字母不触发（'a' 子串命中 what 的噪音），2 字符才弹 }
+  R := TuiPromptCandidates('a', plEn, 8);
+  CheckTrue(System.Length(R) = 0, 'en single latin char -> no candidates');
+  R := TuiPromptCandidates('e', plEn, 8);
+  CheckTrue(System.Length(R) = 0, 'en single char (explain 首字母) -> none');
+  R := TuiPromptCandidates('co', plEn, 8);
+  CheckTrue(System.Length(R) > 0, 'en two chars -> code hit');
+
+  { zh 1 字仍触发（1 字意图词是中文核心场景） }
+  R := TuiPromptCandidates('写', plZh, 8);
+  CheckTrue(System.Length(R) > 0, 'zh single char still triggers');
 
   { 词库完整性：v1 应有 24 条（en/zh/ja × 8）且 en/zh 必配 }
   CheckTrue(System.Length(TuiPromptLibrary) = 24, 'library has 24 entries');
