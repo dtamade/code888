@@ -141,6 +141,11 @@ function ToolWriteFile(const ACtx: TToolContext;
 function ToolExec(const ACtx: TToolContext;
   const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
+{ S32: run_agent 占位桩——runtime 特判在 Invoke 前拦截，这里不可达；
+  若未来放开（非 runtime 宿主直调）则显式失败，防静默空转 }
+function ToolRunAgentStub(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
 { 注册所有 Phase 3 必达工具 }
 function RegisterPhase3Tools: Boolean;
 
@@ -170,6 +175,9 @@ const
   TOOL_GITDIFF    = 'GitDiff';
   TOOL_WRITEFILE  = 'WriteFile';
   TOOL_EXEC       = 'Exec';
+  { S32: subagent——LLM 可见工具；执行由 runtime 特判（嵌套 turn），
+    注册侧只占位 stub（运行时不可达；兜底报错防静默） }
+  TOOL_RUN_AGENT  = 'run_agent';
 
   { 输出截断阈值（对照 opencode ToolOutputStore） }
   MAX_TOOL_OUTPUT_LINES = 2000;
@@ -763,6 +771,15 @@ begin
   Result := True;
 end;
 
+{ S32: run_agent 占位桩——runtime 特判在 Invoke 前拦截，这里不可达；
+  若未来放开（非 runtime 宿主直调）则显式失败，防静默空转 }
+function ToolRunAgentStub(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  AResult := MakeErrResult('', TOOL_RUN_AGENT + ': runtime-only tool (stub guard)');
+  Exit(False);
+end;
+
 { ── 注册 Phase 3 工具 ──────────────────────────────────────────────────── }
 
 function RegisterPhase3Tools: Boolean;
@@ -772,6 +789,7 @@ var
   B: IJsonBuilder;
   ReadCap, ListCap, GitStatusCap, GitDiffCap: TToolCapabilities;
   WriteCap, ExecCap: TToolCapabilities;
+  AgentCap: TToolCapabilities;
 begin
   Result := True;
 
@@ -799,6 +817,15 @@ begin
   ExecCap.Idempotent := False;
   ExecCap.NeedsConfirm := True;
   ExecCap.Streamable := True;
+
+  { run_agent：runtime 内嵌（嵌套 turn）。注册侧仅 schema/描述可见性；
+    执行总走 runtime 特判（stub 不可达）。模型成本高 → 需确认 }
+  AgentCap := DefaultToolCapabilities;
+  AgentCap.Parallel := False;
+  AgentCap.IsReadOnly := True;
+  AgentCap.Idempotent := False;
+  AgentCap.NeedsConfirm := True;
+  AgentCap.Streamable := False;
 
   { ReadFile schema: {path: string} }
   B := JsonBuilder(128);
@@ -886,6 +913,22 @@ begin
   ExecSchema := TOwnedJson(B.ToString);
   if not RegisterToolCap(TOOL_EXEC, 'Execute a shell command (stub)',
     ExecSchema, pcExec, seProcess, @ToolExec, ExecCap) then
+    Result := False;
+
+  { S32: run_agent——runtime 特判执行；schema {prompt: string} }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('prompt'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.EndObject;
+  B.Key('required');
+  B.BeginArray; B.Str('prompt'); B.EndArray;
+  B.EndObject;
+  if not RegisterToolCap(TOOL_RUN_AGENT,
+    'Start a subagent that runs an independent task; the result is returned as tool output',
+    TOwnedJson(B.ToString), pcRead, seProcess, @ToolRunAgentStub, AgentCap) then
     Result := False;
 end;
 

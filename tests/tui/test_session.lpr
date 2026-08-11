@@ -17,6 +17,7 @@ uses
   nextpas.core.tui.ansi.parse,
   code888.session,
   code888.protocol,
+  code888.tools,
   code888.tui.theme,
   code888.tui.motion,
   code888.tui.scrollback,
@@ -705,6 +706,60 @@ begin
   CheckEqual(0, System.Length(Todo), 'all paired -> empty todo');
 end;
 
+{ S32 Subagents 投影：run_agent 调用配对 tool_result → running/done/failed；
+  非 run_agent 工具不参与；名称取 prompt 首行 }
+procedure TestSubagentsFromSnapshot;
+var
+  Snap: TSessionSnapshot;
+  Subs: TSubagentInfoArray;
+begin
+  Snap := MakeSnap('sub');
+  System.SetLength(Snap.Messages, 3);
+  { 1: run_agent running（无配对）+ 无关 bash tool_use }
+  System.SetLength(Snap.Messages[0].Parts, 2);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('sub-a', TOOL_RUN_AGENT,
+    '{"prompt":"audit deps"}', tsPending);
+  Snap.Messages[0].Parts[1].Kind := pkToolUse;
+  Snap.Messages[0].Parts[1].ToolUse := MakeToolCall('t-b', 'bash', '{}', tsPending);
+  { 2: run_agent done（配对 ok） }
+  System.SetLength(Snap.Messages[1].Parts, 2);
+  Snap.Messages[1].Parts[0].Kind := pkToolUse;
+  Snap.Messages[1].Parts[0].ToolUse := MakeToolCall('sub-b', TOOL_RUN_AGENT,
+    '{"prompt":"lint the module"}', tsPending);
+  Snap.Messages[1].Parts[1].Kind := pkToolResult;
+  Snap.Messages[1].Parts[1].ToolResult := MakeToolResultOkText('sub-b', 'ok');
+  { 3: run_agent failed（配对 !ok） }
+  System.SetLength(Snap.Messages[2].Parts, 2);
+  Snap.Messages[2].Parts[0].Kind := pkToolUse;
+  Snap.Messages[2].Parts[0].ToolUse := MakeToolCall('sub-c', TOOL_RUN_AGENT,
+    '{"prompt":"deploy"}', tsPending);
+  Snap.Messages[2].Parts[1].Kind := pkToolResult;
+  Snap.Messages[2].Parts[1].ToolResult := MakeToolResultError('sub-c', esExecuting, 'boom');
+
+  Subs := TuiSubagentsFromSnapshot(Snap);
+  CheckEqual(3, System.Length(Subs), 'three run_agent entries');
+  CheckEqual('subagent-1', Subs[0].Id, 'id 1');
+  CheckEqual(Ord(ssRunning), Ord(Subs[0].Status), 'unpaired = running');
+  CheckEqual('audit deps', Subs[0].Name, 'name from prompt');
+  CheckEqual(Ord(ssDone), Ord(Subs[1].Status), 'ok result = done');
+  CheckEqual('lint the module', Subs[1].Name, 'second name');
+  CheckEqual(Ord(ssFailed), Ord(Subs[2].Status), 'error result = failed');
+  { 名称截断到首行 }
+  System.SetLength(Snap.Messages, 1);
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('sub-d', TOOL_RUN_AGENT,
+    '{"prompt":"line one' + #10 + 'line two"}', tsPending);
+  Subs := TuiSubagentsFromSnapshot(Snap);
+  CheckEqual(1, System.Length(Subs), 'one running subagent');
+  CheckEqual('line one', Subs[0].Name, 'name truncated to first line');
+  { 空镜像 → 空 }
+  Snap := MakeSnap('sub-empty');
+  Subs := TuiSubagentsFromSnapshot(Snap);
+  CheckEqual(0, System.Length(Subs), 'empty snapshot -> empty');
+end;
+
 { S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
 procedure TestStatusAnimation;
 var
@@ -1335,6 +1390,7 @@ begin
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
+  T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
 
   if not T.Run then
     Halt(1);

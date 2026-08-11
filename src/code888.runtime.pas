@@ -113,6 +113,16 @@ type
     function RequestCompletion(const AMessages: array of TMessage;
       const ATools: array of TToolSpec;
       out ADeltas: specialize TArray<TStreamDelta>): Boolean;
+    { S32: subagent 专用 completion——无压缩、失败不落 session 状态；
+      错误转字符串由 run_agent tool_result 承载；False=取消 }
+    function SubagentCompletion(const AMessages: array of TMessage;
+      const ATools: array of TToolSpec;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AErr: string): Boolean;
+    { S32: 执行子代理（独立消息上下文 + 工具循环）；
+      AOut=结果文本/错误信息；AOk=任务结果；函数值 False=取消 }
+    function RunSubagentText(const AInput: string;
+      out AOut: string; out AOk: Boolean): Boolean;
     function StateName(const S: TAgentState): string;
     function NowTs: string;
   public
@@ -758,6 +768,325 @@ begin
   end;
 end;
 
+function TRuntime.SubagentCompletion(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AErr: string): Boolean;
+var
+  Comp: ILLMCompletion;
+  Attempt: Integer;
+  E2: ELLMError;
+  DelayMs: Int64;
+  Cur: TMessages;
+  I: Integer;
+begin
+  AErr := '';
+  Attempt := 0;
+  while True do
+  begin
+    try
+      { 子代理上下文由调用方持有（不会像 RequestCompletion 那样
+        在压缩重试时重建为主 session 消息） }
+      SetLength(Cur, Length(AMessages));
+      for I := 0 to High(AMessages) do
+        Cur[I] := AMessages[I];
+      Comp := FProvider.ChatCompletion(Cur, ATools);
+      DrainCompletionObserved(Comp, ADeltas);
+      Exit(True);
+    except
+      on E: EBudgetExhausted do
+      begin
+        AErr := 'run_agent: budget exhausted: ' + E.Message;
+        Exit(False);
+      end;
+      on E: ELLMError do
+      begin
+        { S32: 子代理不做上下文压缩（嵌套上下文由调用方控制）；
+          错误转字符串返回，不落 session 失败状态（主 turn 继续） }
+        if E.Code = lecContextOverflow then
+        begin
+          AErr := 'run_agent: context overflow: ' + E.Message;
+          Exit(False);
+        end;
+        if (not ProviderErrorRetryable(E)) or (Attempt >= FProviderMaxRetries) then
+        begin
+          AErr := 'run_agent: ' + E.Message;
+          Exit(False);
+        end;
+        E2 := E;
+      end;
+      { ECore 的其他子类：传播（视为内部错误） }
+      on E: ECore do
+      begin
+        AErr := 'run_agent: internal: ' + E.Message;
+        Exit(False);
+      end;
+    end;
+    Inc(Attempt);
+    { 与主循环一致的退避重试（共享取消源） }
+    if (FTurnCancel <> nil) and FTurnCancel.Token.IsCancelled then
+      Exit(False);
+    if FTurnCancel <> nil then
+    begin
+      DelayMs := ProviderRetryDelayMs(E2, Attempt);
+      if DelayMs > 0 then
+      begin
+        if DelayMs > High(Int64) div 1000000 then
+          Exit(False);
+        if FTurnCancel.Token.WaitCancellation(DelayMs * 1000000) then
+          Exit(False);
+      end;
+    end;
+  end;
+end;
+
+{ ── S32: subagent（run_agent 工具后端） ────────────────────────────────── }
+
+function TRuntime.RunSubagentText(const AInput: string;
+  out AOut: string; out AOk: Boolean): Boolean;
+var
+  Doc, Doc2: IJsonDocument;
+  Prompt: string;
+  SubMsgs: TMessages;
+  SubTools: array of TToolSpec;
+  SubDeltas: specialize TArray<TStreamDelta>;
+  SubAsst: TMessage;
+  SubErr: string;
+  SubCalls: TToolCallArray;
+  SubParts: array of TPart;
+  SubRound: Integer;
+  I, Cnt: Integer;
+  Spec: TToolSpec;
+  FoundSpec: Boolean;
+  PermCtx: TPermissionContext;
+  Decision: TPermissionDecision;
+  Invoke: TToolInvoke;
+  InputVal: TJsonValue;
+  ApproveKey: string;
+  ApproveOk: Boolean;
+  ConfirmReason: string;
+  ToolRes: TToolResult;
+  PromptVal: TJsonValue;
+  MsgIdx: Integer;
+  Idx: Integer;
+begin
+  Result := True;
+  AOk := False;
+  AOut := '';
+
+  { 解析 prompt；语义错误 → ok:false（函数值 True=完成但失败） }
+  if not (TryJsonParse(AInput, Doc) and Assigned(Doc)) then
+  begin
+    AOut := 'run_agent: invalid input json';
+    Exit(True);
+  end;
+  Prompt := '';
+  if Doc.Root.IsObject then
+  begin
+    PromptVal := Doc.Root.ObjectGet('prompt');
+    if PromptVal.IsValid and (PromptVal.Kind = jnkString) then
+      Prompt := PromptVal.AsStr.ToString;
+  end;
+  if Prompt = '' then
+  begin
+    AOut := 'run_agent: missing prompt';
+    Exit(True);
+  end;
+
+  if FSession.BudgetIsExhausted or FBudgetHit then
+  begin
+    AOut := 'run_agent: budget exhausted';
+    Exit(True);
+  end;
+
+  { 子代理上下文：单条 user(prompt)；独立于主 session }
+  SetLength(SubMsgs, 1);
+  SubMsgs[0] := MakeTextMessage('sa0', mrUser, Prompt);
+
+  { 子代理可见工具 = 主可见工具剔除 run_agent（深度 1，禁止孙代嵌套） }
+  SetLength(SubTools, 0);
+  Cnt := 0;
+  for I := 0 to High(FTools) do
+    if (FTools[I].Exposure <> teHidden) and (FTools[I].Name <> TOOL_RUN_AGENT) then
+      Inc(Cnt);
+  SetLength(SubTools, Cnt);
+  Cnt := 0;
+  for I := 0 to High(FTools) do
+    if (FTools[I].Exposure <> teHidden) and (FTools[I].Name <> TOOL_RUN_AGENT) then
+    begin
+      SubTools[Cnt] := FTools[I];
+      Inc(Cnt);
+    end;
+
+  { 子代理首轮推理（流经共享观察者 → 主会话可见） }
+  if not SubagentCompletion(SubMsgs, SubTools, SubDeltas, SubErr) then
+  begin
+    AOut := SubErr;
+    if AOut = '' then
+      AOut := 'run_agent: cancelled';
+    Exit(False);
+  end;
+  if CancelPending then
+    Exit(False);
+  if not FoldStreamDeltas(SubDeltas, 'sa1', SubAsst, SubErr) then
+  begin
+    AOut := 'run_agent: ' + SubErr;
+    Exit(True);
+  end;
+
+  { 子代理工具循环（串行；预算/轮次上限与主 turn 一致防失控） }
+  SubCalls := CollectToolUses(SubAsst);
+  SubRound := 0;
+  while (Length(SubCalls) > 0) and (SubRound < FMaxToolRounds) do
+  begin
+    if CancelPending then
+      Exit(False);
+    if FSession.BudgetIsExhausted or FBudgetHit then
+      Break;
+
+    SetLength(SubParts, Length(SubCalls));
+    for I := 0 to High(SubCalls) do
+    begin
+      { 裁决（与主循环同语义；CallInput=子代理工具输入） }
+      FoundSpec := FindToolSpec(SubCalls[I].Name, Spec);
+      if FoundSpec then
+      begin
+        PermCtx := FPermCtx;
+        PermCtx.CallInput := string(SubCalls[I].Input);
+        Decision := Decide(Spec, PermCtx);
+      end
+      else
+      begin
+        Decision.Allowed := False;
+        Decision.Reason := 'unknown tool: ' + SubCalls[I].Name;
+        Decision.NeedConfirm := False;
+      end;
+      if not Decision.Allowed then
+      begin
+        SubParts[I] := MakeToolResultPart(
+          MakeToolResultError(SubCalls[I].Id, esAuthorizing, Decision.Reason));
+        Continue;
+      end;
+
+      { 审批：共享 approval store + confirm callback }
+      if Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm then
+      begin
+        if Decision.NeedConfirm then
+          ConfirmReason := 'permission policy requires confirmation'
+        else
+          ConfirmReason := 'tool capability requires confirmation';
+        ApproveKey := MakeApprovalKey(SubCalls[I].Name, string(SubCalls[I].Input));
+        if ApprovalStoreHas(FApprovalStore, ApproveKey, ApproveOk) then
+        begin
+          if not ApproveOk then
+          begin
+            SubParts[I] := MakeToolResultPart(
+              MakeToolResultError(SubCalls[I].Id, esAuthorizing,
+                'user denied: ' + SubCalls[I].Name));
+            Continue;
+          end;
+        end
+        else if Assigned(FConfirmCallback) then
+        begin
+          if not FConfirmCallback(SubCalls[I].Name, ConfirmReason, ApproveOk) then
+          begin
+            SubParts[I] := MakeToolResultPart(
+              MakeToolResultError(SubCalls[I].Id, esAuthorizing,
+                'confirm callback failed'));
+            Continue;
+          end;
+          ApprovalStorePut(FApprovalStore, ApproveKey, ApproveOk);
+          if not ApproveOk then
+          begin
+            SubParts[I] := MakeToolResultPart(
+              MakeToolResultError(SubCalls[I].Id, esAuthorizing,
+                'user denied: ' + SubCalls[I].Name));
+            Continue;
+          end;
+        end
+        else
+        begin
+          SubParts[I] := MakeToolResultPart(
+            MakeToolResultError(SubCalls[I].Id, esAuthorizing,
+              'needs confirm: ' + SubCalls[I].Name));
+          Continue;
+        end;
+      end;
+
+      { 执行（串行；run_agent 已剔除，无嵌套） }
+      Invoke := FindTool(SubCalls[I].Name);
+      if not Assigned(Invoke) then
+      begin
+        SubParts[I] := MakeToolResultPart(
+          MakeToolResultError(SubCalls[I].Id, esExecuting, 'tool invoke not found'));
+        Continue;
+      end;
+      if TryJsonParse(string(SubCalls[I].Input), Doc2) and Assigned(Doc2) then
+        InputVal := Doc2.Root
+      else
+      begin
+        TryJsonParse('{}', Doc2);
+        InputVal := Doc2.Root;
+      end;
+      ToolRes := Default(TToolResult);
+      if Invoke(FToolCtx, InputVal, ToolRes) then
+      begin
+        ToolRes.Id := SubCalls[I].Id;
+        if not ToolRes.Ok then
+          ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, ToolRes.Error);
+      end
+      else
+      begin
+        if ToolRes.Error <> '' then
+          ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, ToolRes.Error)
+        else
+          ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, 'tool returned false');
+      end;
+      TruncateToolResult(ToolRes);
+      SubParts[I] := MakeToolResultPart(ToolRes);
+    end;
+
+    { 子代理 tool 消息回填到子上下文 }
+    MsgIdx := Length(SubMsgs);
+    SetLength(SubMsgs, MsgIdx + 1);
+    SubMsgs[MsgIdx].Id := 'sa' + IntToStr(SubRound + 2);
+    SubMsgs[MsgIdx].Role := mrTool;
+    SubMsgs[MsgIdx].Parts := SubParts;
+
+    { 与主 turn 一致的预算扣减（子代理消耗计入全局） }
+    DeductBudget(0, Length(SubCalls));
+    if FBudgetHit or FSession.BudgetIsExhausted then
+      Break;
+
+    Inc(SubRound);
+    if not SubagentCompletion(SubMsgs, SubTools, SubDeltas, SubErr) then
+    begin
+      AOut := SubErr;
+      if AOut = '' then
+        AOut := 'run_agent: cancelled';
+      Exit(False);
+    end;
+    if CancelPending then
+      Exit(False);
+    if not FoldStreamDeltas(SubDeltas, 'sa' + IntToStr(SubRound + 1), SubAsst, SubErr) then
+    begin
+      AOut := 'run_agent: ' + SubErr;
+      Exit(True);
+    end;
+    SubCalls := CollectToolUses(SubAsst);
+  end;
+
+  { 结果 = 子代理最终 assistant 文本（无文本则给占位） }
+  AOut := '';
+  for Idx := 0 to High(SubAsst.Parts) do
+    if SubAsst.Parts[Idx].Kind = pkText then
+      AOut := AOut + SubAsst.Parts[Idx].Text;
+  if AOut = '' then
+    AOut := '(subagent completed)';
+  AOk := True;
+  Result := True;
+end;
+
 procedure TRuntime.RunTurnMessage(const UserMessage: TMessage);
 var
   Msgs: array of TMessage;
@@ -789,6 +1118,9 @@ var
   ApproveKey: string;
   ApproveOk: Boolean;
   ConfirmReason: string;
+  { S32: subagent 特判结果 }
+  SubAgentOut: string;
+  SubAgentOk: Boolean;
 begin
   RequireBound;
   if FProvider = nil then
@@ -991,6 +1323,28 @@ begin
       end
       else
       begin
+        { S32: run_agent 特判——子代理嵌套 turn（独立上下文；结果回传 tool_result） }
+        if ToolCalls[I].Name = TOOL_RUN_AGENT then
+        begin
+          SubAgentOut := '';
+          SubAgentOk := False;
+          if RunSubagentText(string(ToolCalls[I].Input), SubAgentOut, SubAgentOk) then
+          begin
+            if SubAgentOk then
+              ToolRes := MakeToolResultOkText(ToolCalls[I].Id, SubAgentOut)
+            else
+              ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, SubAgentOut);
+          end
+          else
+            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting,
+              'run_agent cancelled');
+          TruncateToolResult(ToolRes);
+          Parts[I] := MakeToolResultPart(ToolRes);
+          FireHook(htPostToolUse, 'tool_result',
+            MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
+          Continue;
+        end;
+
         { 串行执行 }
         if TryJsonParse(string(ToolCalls[I].Input), Doc) and Assigned(Doc) then
           InputVal := Doc.Root

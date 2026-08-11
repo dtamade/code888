@@ -631,7 +631,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Names := ListTools;
-  CheckEqual(6, Length(Names), '6 tools');
+  CheckEqual(7, Length(Names), '7 tools');
 
   Home := PathJoin2(GetTempDir, 'code888-rt-tools-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
   WKey := EncodeWorkspaceKey('/ws/rt');
@@ -723,6 +723,133 @@ function TMultiTurnProvider.GetModels: specialize TArray<TLLMModel>;
 begin
   Result := nil;
 end;
+
+{ ── S32: subagent 嵌套 turn ──────────────────────────────────────────────── }
+
+type
+  { 子代理探测 provider：按调用序 1=主(run_agent tool_use) 2=子(text)
+    3=主(text)；录制每次的 Tools 名与消息首文本 }
+  TSubagentProbeProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+    FSubFirstText: string;
+    FSubToolNames: string;
+    FMainHasRunAgent: Boolean;
+  public
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+    property SubFirstText: string read FSubFirstText;
+    property SubToolNames: string read FSubToolNames;
+    property MainHasRunAgent: Boolean read FMainHasRunAgent;
+  end;
+
+procedure TSubagentProbeProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TSubagentProbeProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TSubagentProbeProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function ToolNamesJoined(const Tools: array of TToolSpec): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Tools) do
+  begin
+    if Result <> '' then
+      Result := Result + ',';
+    Result := Result + Tools[I].Name;
+  end;
+end;
+
+function FirstTextOf(const Messages: array of TMessage): string;
+var
+  I, J: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Messages) do
+    for J := 0 to High(Messages[I].Parts) do
+      if Messages[I].Parts[J].Kind = pkText then
+      begin
+        Result := Result + Messages[I].Parts[J].Text;
+        if Result <> '' then
+          Exit;
+      end;
+end;
+
+function TSubagentProbeProvider.ChatCompletion(
+  const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  I: Integer;
+begin
+  Inc(FCallCount);
+  if FCallCount = 1 then
+  begin
+    { 主 turn：run_agent tool_use }
+    FMainHasRunAgent := Pos(TOOL_RUN_AGENT, ToolNamesJoined(Tools)) > 0;
+    SetLength(D, 3);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkToolUseStart;
+    D[0].ToolId := 'call_sub';
+    D[0].ToolName := TOOL_RUN_AGENT;
+    D[0].ToolIndex := 0;
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkToolUseEnd;
+    D[1].ToolId := 'call_sub';
+    D[1].ToolInput := TOwnedJson('{"prompt":"sub task"}');
+    D[2] := EmptyStreamDelta;
+    D[2].Kind := sdkMessageEnd;
+    D[2].FinishReason := frToolCalls;
+    D[2].Done := True;
+  end
+  else if FCallCount = 2 then
+  begin
+    { 子代理上下文：录制；返子代理最终文本 }
+    FSubFirstText := FirstTextOf(Messages);
+    FSubToolNames := ToolNamesJoined(Tools);
+    SetLength(D, 2);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkTextDelta;
+    D[0].Text := 'subagent report: done';
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkMessageEnd;
+    D[1].FinishReason := frStop;
+    D[1].Done := True;
+  end
+  else
+  begin
+    { 主 turn 收尾 }
+    SetLength(D, 2);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkTextDelta;
+    D[0].Text := 'main final';
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkMessageEnd;
+    D[1].FinishReason := frStop;
+    D[1].Done := True;
+  end;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+function TSubagentProbeProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
 
 procedure TestRuntimeToolExecLoop;
 var
@@ -824,6 +951,110 @@ begin
     CheckEqual(Ord(mrAssistant), Ord(Msg.Role), 'msg 4 is assistant');
     CheckTrue(Length(Msg.Parts) > 0, 'msg 4 has parts');
     CheckTrue(Pos('file read ok', Msg.Parts[0].Text) > 0, 'final text');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+
+{ S32: 本地确认回调（run_agent 需确认；隔离于 S10 全局） }
+var
+  S32ConfirmCount: Integer;
+  S32ConfirmResult: Boolean;
+  S32LastToolName: string;
+
+function S32ConfirmHandler(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+begin
+  Inc(S32ConfirmCount);
+  S32LastToolName := AToolName;
+  AApproved := S32ConfirmResult;
+  Result := True;
+end;
+
+procedure TestRuntimeSubagentFlow;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TSubagentProbeProvider;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+  Dummy: Boolean;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-s32-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s32-home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s32');
+  Sess := TSession.Create('s32-sess', '/ws/s32');
+  Rt := TRuntime.Create;
+  try
+    Prov := TSubagentProbeProvider.Create;
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    { run_agent 需确认 → 批准 }
+    Store := EmptyApprovalStore;
+    Rt.SetApprovalStore(Store);
+    S32ConfirmCount := 0;
+    S32ConfirmResult := True;
+    Rt.SetConfirmCallback(@S32ConfirmHandler);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('analyze repo');
+
+    { provider 调用 3 次：主 tool + 子代理 + 主收尾 }
+    CheckEqual(3, Prov.CallCount, 'provider called 3 times');
+    { 主 turn 视野包含 run_agent，子代理视野剔除 }
+    CheckTrue(Prov.MainHasRunAgent, 'main sees run_agent');
+    CheckTrue(Prov.SubToolNames <> '', 'subagent saw tools');
+    CheckTrue(Pos(TOOL_RUN_AGENT, Prov.SubToolNames) = 0,
+      'subagent tools exclude run_agent');
+    { 子代理上下文首文本 = prompt }
+    CheckEqual('sub task', Prov.SubFirstText, 'subagent prompt context');
+
+    { session 4 条消息：user / assistant(tool_use) / tool_result / assistant }
+    CheckEqual(4, Sess.MessageCount, '4 messages');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckTrue(ToolResults[0].Ok, 'subagent result ok');
+    CheckTrue(Pos('subagent report: done', ToolResults[0].Text) > 0,
+      'subagent text returned as tool result');
+
+    Msg := Sess.GetMessage(3);
+    CheckEqual(Ord(mrAssistant), Ord(Msg.Role), 'msg 4 is assistant');
+    CheckTrue(Length(Msg.Parts) > 0, 'msg 4 has parts');
+    CheckTrue(Pos('main final', Msg.Parts[0].Text) > 0, 'final text');
+
+    { 确认回调恰好 1 次（run_agent 审批） }
+    CheckEqual(1, S32ConfirmCount, 'run_agent confirmed once');
+    CheckEqual(TOOL_RUN_AGENT, S32LastToolName, 'confirmed run_agent');
   finally
     Rt.Free;
     Sess.Free;
@@ -3308,6 +3539,7 @@ begin
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
+  T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);

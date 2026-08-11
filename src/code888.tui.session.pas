@@ -50,10 +50,18 @@ const
 
 { S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
   RecentTools = 由后往前扫描消息里 tool_use 的工具名，去重 ≤ kMaxRecentTools 个；
-  Model / Subagents 暂缺数据源（runtime 尚未产出），保持空串/空数组。 }
+  Subagents = run_agent 调用配对 tool_result（S32）。 }
 function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
 const
   kMaxRecentTools = 8;
+
+{ S32：从镜像快照派生子代理列表（纯函数，可测）。
+  run_agent 工具调用 → 配对同 Id 的 tool_result（同 S27 配对模式）：
+  未配对 = running；ok = done；失败 = failed。
+  名称取 prompt 首行；时间用消息序号换算相对秒（消息无时间戳字段，展示级近似）。 }
+function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
+const
+  kMaxSubagents = 24;
 
 { S27：从镜像快照派生待办（纯函数，可测）。
   历史消息不维护 tool_use.Status（恒 tsPending）→ 以「有无配对 tool_result」
@@ -2302,6 +2310,120 @@ begin
         end;
       end;
   end;
+  { S32: 子代理面板数据源——run_agent 调用配对 tool_result }
+  Result.Subagents := TuiSubagentsFromSnapshot(ASnap);
+end;
+
+{ ── S32: subagents 派生 ─────────────────────────────────────────────────── }
+
+{ 从 tool_use 输入 JSON 提取 prompt 首行（仅字符串扫描，展示级） }
+function SubagentPromptFirstLine(const AInput: string): string;
+const
+  KMark = '"prompt"';
+var
+  LPos, LEnd: Integer;
+begin
+  Result := '';
+  LPos := System.Pos(KMark, AInput);
+  if LPos = 0 then
+    Exit;
+  LPos := System.Pos('"', AInput, LPos + System.Length(KMark));
+  if LPos = 0 then
+    Exit;
+  LPos := LPos + 1;
+  { 到下一个未转义引号 }
+  LEnd := LPos;
+  while LEnd <= System.Length(AInput) do
+  begin
+    if (AInput[LEnd] = '"') and ((LEnd = LPos) or (AInput[LEnd - 1] <> '\')) then
+      Break;
+    Inc(LEnd);
+  end;
+  Result := System.Copy(AInput, LPos, LEnd - LPos);
+  { 首行截断 }
+  LPos := System.Pos(#10, Result);
+  if LPos > 0 then
+    Result := System.Copy(Result, 1, LPos - 1);
+end;
+
+{ S32: run_agent 调用 → 子代理条目（S27 配对模式） }
+function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
+var
+  LM, LP, LI, LXA, LXB, LN: Integer;
+  LId: string;
+  LMarked: array of Boolean;
+  LOwner: TSubagentInfo;
+begin
+  Result := nil;
+  LN := 0;
+  { 第一遍：登记每个 run_agent 调用 + 配对标记 }
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
+        (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
+      begin
+        LId := ASnap.Messages[LM].Parts[LP].ToolUse.Id;
+        System.SetLength(LMarked, System.Length(LMarked) + 1);
+        LMarked[System.Length(LMarked) - 1] := True;
+        for LI := LM to System.Length(ASnap.Messages) - 1 do
+          if LI = LM then
+            for LXA := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
+              if (ASnap.Messages[LI].Parts[LXA].Kind = pkToolResult) and
+                (ASnap.Messages[LI].Parts[LXA].ToolResult.Id = LId) then
+                LMarked[System.Length(LMarked) - 1] := False
+          else
+            for LXB := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
+              if (ASnap.Messages[LI].Parts[LXB].Kind = pkToolResult) and
+                (ASnap.Messages[LI].Parts[LXB].ToolResult.Id = LId) then
+                LMarked[System.Length(LMarked) - 1] := False;
+      end;
+  { 第二遍：重新扫描，登记条目 }
+  LN := 0;
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
+        (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
+      begin
+        if (System.Length(LMarked) > LN) and LMarked[LN] then
+          LOwner.Status := ssRunning
+        else
+        begin
+          { 找配对 result 的 ok 标志（约定：done） }
+          LOwner.Status := ssDone;
+          for LI := LM to System.Length(ASnap.Messages) - 1 do
+            if LI = LM then
+              for LXA := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
+                if (ASnap.Messages[LI].Parts[LXA].Kind = pkToolResult) and
+                  (ASnap.Messages[LI].Parts[LXA].ToolResult.Id =
+                    ASnap.Messages[LM].Parts[LP].ToolUse.Id) then
+                  if not ASnap.Messages[LI].Parts[LXA].ToolResult.Ok then
+                    LOwner.Status := ssFailed
+            else
+              for LXB := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
+                if (ASnap.Messages[LI].Parts[LXB].Kind = pkToolResult) and
+                  (ASnap.Messages[LI].Parts[LXB].ToolResult.Id =
+                    ASnap.Messages[LM].Parts[LP].ToolUse.Id) then
+                  if not ASnap.Messages[LI].Parts[LXB].ToolResult.Ok then
+                    LOwner.Status := ssFailed;
+        end;
+        LOwner.Id := 'subagent-' + IntToStr(LN + 1);
+        LOwner.Name := SubagentPromptFirstLine(
+          string(ASnap.Messages[LM].Parts[LP].ToolUse.Input));
+        if LOwner.Name = '' then
+          LOwner.Name := '(task)';
+        { 消息无时间戳：序号换算相对秒（展示级近似） }
+        LOwner.StartedAt := LM * 0.5;
+        if LOwner.Status = ssRunning then
+          LOwner.DoneAt := 0
+        else
+          LOwner.DoneAt := LI * 0.5;
+        LOwner.TokensUsed := 0;
+        if System.Length(Result) >= kMaxSubagents then
+          Exit;
+        System.SetLength(Result, System.Length(Result) + 1);
+        Result[System.Length(Result) - 1] := LOwner;
+        Inc(LN);
+      end;
 end;
 
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;

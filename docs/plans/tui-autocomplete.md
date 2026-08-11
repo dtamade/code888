@@ -1,6 +1,6 @@
 # TUI 主输入框智能补全（S33）— 计划
 
-> 状态：**QUEUED → 本文件为实施计划**。登记：ROADMAP M13「S33+」。
+> 状态：**DONE（2026-08-11，提交 8f414ba + 0462adb）**。登记：ROADMAP M13「S33/S33b」。
 > 需求来源：用户临时需求（主输入框自动提示补全：`/命令` 提示与补全、地址路径补全、与最近工作台菜单融合）。
 
 ## 0. 需求补充 2（S33b）：提示词优化命令 `/optimize`
@@ -79,14 +79,14 @@ TuiCompletionTab(AText, ACaret, AEntry): (NewText, NewCaret)  // 覆盖 token
 
 ## 5. 验收清单
 
-- [ ] typing 无前缀不弹面板（纯文本词）
-- [ ] `/xxx` 显示命令候选（复用 S18 匹配），Tab 补全写入 composer
-- [ ] `./` `../` `~/` `/abs` `词内/` 激活路径候选；目录项尾部 `/`；深层一次
-- [ ] 最近会话标题/前缀命中并入面板（Detail 带 msgs/upd）
-- [ ] ↑↓ 选、Esc 关、Enter 提交、无候选自动隐藏、不叠层
-- [ ] slash 菜单与 `/resume` picker 行为回归（双轮冒烟）
-- [ ] `/optimize`：优化回填 + Undo 恢复 + 运行中提示 + 空输入提示 + fake 冒烟
-- [ ] 全量门测绿（test_tui_* 现有 31 无回归）
+- [x] typing 无前缀不弹面板（纯文本词）
+- [x] `/xxx` 显示命令候选（复用 S18 匹配），Tab 补全写入 composer
+- [x] `./` `../` `~/` `/abs` `词内/` 激活路径候选；目录项尾部 `/`；深层一次
+- [x] 最近会话标题/前缀命中并入面板（Detail 带 msgs/upd）
+- [x] ↑↓ 选、Esc 关、Enter 提交、无候选自动隐藏、不叠层
+- [x] slash 菜单与 `/resume` picker 行为回归（双轮冒烟）
+- [x] `/optimize`：优化回填 + Undo 恢复（一次 Ctrl+Z）+ 运行中提示 + 空输入提示 + fake 冒烟
+- [x] 全量门测绿（test_tui_* 现有 31 无回归；+test_complete 5）
 
 ## 6. 风险与取舍
 

@@ -839,10 +839,10 @@ begin
 
   Expected := TStringArray.Create(
     TOOL_READFILE, TOOL_LISTDIR, TOOL_GITSTATUS,
-    TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC);
+    TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '6 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '7 tools registered');
 
   for I := 0 to High(Expected) do
   begin
