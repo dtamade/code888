@@ -59,6 +59,38 @@ begin
   CheckTrue(System.Pos('重构', R[0].Text) > 0, 'prefix hit first');
 end;
 
+{ S35 双向匹配：输入可长于关键词（意图词 + 助词/补充文本仍命中） }
+procedure TestBidirectional;
+var
+  R: TCompletionEntryArray;
+  LI: Integer;
+  LHit: Boolean;
+begin
+  LHit := False;
+  R := TuiPromptCandidates('重构一下', plZh, 8);
+  for LI := 0 to High(R) do
+    if System.Pos('重构这段代码', R[LI].Text) > 0 then
+      LHit := True;
+  CheckTrue(LHit, 'zh: 意图词+助词命中（重构一下）');
+
+  LHit := False;
+  R := TuiPromptCandidates('説明して', plJa, 8);
+  for LI := 0 to High(R) do
+    if System.Pos('このコードを説明して', R[LI].Text) > 0 then
+      LHit := True;
+  CheckTrue(LHit, 'ja: 汉字+假名助词命中（説明して）');
+
+  R := TuiPromptCandidates('帮我写个测试', plZh, 8);
+  CheckTrue(System.Length(R) > 0, 'zh: 句中意图词命中（帮我写个测试）');
+
+  R := TuiPromptCandidates('帮我写个', plZh, 8);
+  LHit := False;
+  for LI := 0 to High(R) do
+    if System.Pos('编写代码', R[LI].Text) > 0 then
+      LHit := True;
+  CheckTrue(LHit, 'zh: 写 → code 命中');
+end;
+
 { 子串命中 / 无命中空 / 上限截断 / 语言隔离 / en 阈值 }
 procedure TestEdge;
 var
@@ -104,6 +136,7 @@ begin
   T.Test('lang detect', @TestLang);
   T.Test('single char trigger', @TestSingleChar);
   T.Test('prefix ordering', @TestOrdering);
+  T.Test('bidirectional match', @TestBidirectional);
   T.Test('edge cases', @TestEdge);
   if not T.Run then
     Halt(1);

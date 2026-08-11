@@ -183,14 +183,18 @@ end;
 
 function TuiPromptIsSubstr(const AFilter, AKeyword: string): Boolean;
 begin
-  Result := System.Pos(System.LowerCase(AFilter),
-    System.LowerCase(AKeyword)) > 0;
+  Result := (System.Pos(System.LowerCase(AFilter),
+    System.LowerCase(AKeyword)) > 0) or
+    (System.Pos(System.LowerCase(AKeyword),
+    System.LowerCase(AFilter)) > 0);
 end;
 
 function TuiPromptIsPrefix(const AFilter, AKeyword: string): Boolean;
 begin
-  Result := System.Pos(System.LowerCase(AFilter),
-    System.LowerCase(AKeyword)) = 1;
+  Result := (System.Pos(System.LowerCase(AFilter),
+    System.LowerCase(AKeyword)) = 1) or
+    (System.Pos(System.LowerCase(AKeyword),
+    System.LowerCase(AFilter)) = 1);
 end;
 
 { UTF-8 字符计数（仅数前导字节；ASCII + 多字节均 +1） }
@@ -203,6 +207,10 @@ begin
     if (Ord(AFilter[LI]) and $C0) <> $80 then
       Inc(Result);
 end;
+
+{ 双向匹配（S35）：输入可长于关键词——意图词 + 助词/补充文本
+  （'重构一下' 含 '重构'、'説明して' 含 '説明'）同样命中；
+  前缀双向（输入以意图词开头 = 意图词是输入前缀）优先于子串 }
 
 function TuiPromptCandidates(const AFilter: string; ALang: TPromptLang;
   AMax: Integer): TCompletionEntryArray;
