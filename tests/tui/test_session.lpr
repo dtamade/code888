@@ -593,6 +593,61 @@ begin
   end;
 end;
 
+{ S38+3：Home/End 编辑态行首/尾（让位）+ Ctrl+Home/End 全局滚
+  顶/底（阅读保留）+ Ctrl+←/→ 词移动 + Ctrl+Delete 前向删词 +
+  Shift+← 选区删 }
+procedure TestEditorHomeEndWordMove;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  S: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  try
+    Sess.ApplyAction(taTypeChar, 0, 'hello world', Fx);
+    { Home 无修饰 → 让位 editor 行首 }
+    Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+    Sess.ApplyAction(taTypeChar, 0, 'X', Fx);
+    CheckEqual('Xhello world', Sess.EditorContent, 'home moves to line start');
+    { End 无修饰 → 行尾 }
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    Sess.ApplyAction(taTypeChar, 0, 'Y', Fx);
+    CheckEqual('Xhello worldY', Sess.EditorContent, 'end moves to line end');
+    { Ctrl+Right 词移动：行首 → 'world' 前 }
+    Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcRight, [kmCtrl]).Key, Fx);
+    Sess.ApplyAction(taTypeChar, 0, 'Q', Fx);
+    CheckEqual('Xhello QworldY', Sess.EditorContent, 'ctrl+right moves by word');
+    { Ctrl+Left 词移动：行首 → 行尾 → 词首 }
+    Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcLeft, [kmCtrl]).Key, Fx);
+    Sess.ApplyAction(taTypeChar, 0, 'R', Fx);
+    CheckEqual('Xhello RQworldY', Sess.EditorContent, 'ctrl+left moves by word');
+    { Ctrl+Delete 前向删词：'Xhello QRworldY' 行首删到 'world' 词首 }
+    Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcDelete, [kmCtrl]).Key, Fx);
+    S := Sess.EditorContent;
+    Check(S = 'RQworldY', 'ctrl+delete removes first word');
+    { Shift+Left 选区删：行尾 ←← 选末两字符 → Delete 删选区 }
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcLeft, [kmShift]).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcLeft, [kmShift]).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcDelete, []).Key, Fx);
+    Check(Sess.EditorContent = 'RQworl',
+      'shift+left selection deleted two chars');
+    { Ctrl+Home/Ctrl+End → 全局滚动保留（内容不动、不崩溃） }
+    Sess.ApplyEvent(KeyCodeEvent(kcHome, [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.EditorContent <> '', 'ctrl+home keeps content');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.EditorContent <> '', 'ctrl+end keeps content');
+  finally
+    Sess.Free;
+  end;
+end;
+
 procedure TestPasteToComposer;
 var Sess: TuiSession;
     Th: TTuiTheme;
@@ -1402,8 +1457,8 @@ begin
   Sess := TuiSession.Create(Th);
   Sess.ApplyAction(taScrollBy, 5, '', Fx);
   CheckTrue(Sess.State.View.Mode = smFixed, 'now fixed');
-  Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
-  CheckTrue(Sess.State.View.Mode = smFollow, 'end -> follow');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnd, [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.State.View.Mode = smFollow, 'ctrl+end -> follow');
   Sess.Free;
 end;
 
@@ -1698,6 +1753,7 @@ begin
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
   T.Test('paste to composer (S38+)', @TestPasteToComposer);
+  T.Test('editor home/end word-move (S38+3)', @TestEditorHomeEndWordMove);
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);

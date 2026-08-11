@@ -1187,11 +1187,19 @@ begin
     else
       Exit(ApplyAction(taScrollBy, 1, '', AEffects));
   end;
+  { S38+3：Ctrl+Home/Ctrl+End → 全局滚顶/滚底（消息阅读保留）；
+    无修饰 Home/End 让位 core editor 行首/行尾（bash 惯例） }
+  if (AEv.Code in [kcHome, kcEnd]) and (kmCtrl in AEv.Modifiers) then
+  begin
+    if AEv.Code = kcHome then
+      Exit(ApplyAction(taScrollTop, 0, '', AEffects))
+    else
+      Exit(ApplyAction(taScrollBottom, 0, '', AEffects));
+  end;
   { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
     选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
-    kcEnd/kcHome 让位全局导航（回底/回顶），行首/行尾后续切片提供 }
-  if (AEv.Code <> kcEnd) and (AEv.Code <> kcHome) and
-    FEditor.HandleKey(AEv) then
+    S38+3: Home/End 亦在此让位（行首/行尾）；Ctrl 组合已在上方拦截 }
+  if FEditor.HandleKey(AEv) then
   begin
     SyncComposerFromEditor;
     Exit(RefreshCompletion(AEffects));

@@ -404,7 +404,8 @@ def main() -> int:
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
             "+ round5 SS3 arrows + round6 prompt completion (zh/en/ja) "
             "+ round7 /new + round7.5 /help menu + round7.8 "
-            "arrow-select + round7.9 bracketed paste + round8.0 delete/word-delete "
+            "arrow-select + round7.9 bracketed paste + round8.0 delete/word-delete + "
+            "round8.1 home/end + round8.2 ctrl+delete + round8.3 ctrl+left-word "
             "(clean exits on 1-3,5-7)"
         )
         return 0
