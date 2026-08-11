@@ -568,6 +568,31 @@ begin
   Sess.Free;
 end;
 
+procedure TestEditorWordDeleteKeys;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  try
+    Sess.ApplyAction(taTypeChar, 0, 'hello world', Fx);
+    CheckEqual('hello world', Sess.EditorContent, 'typed text');
+    { Delete 键：普通模式经过 TuiMapKey 让位 → editor.DeleteForward }
+    Sess.ApplyEvent(KeyCodeEvent(kcDelete, []).Key, Fx);
+    CheckEqual('hello world', Sess.EditorContent, 'delete at end is noop');
+    Sess.ApplyAction(taComposerMove, -1, '', Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcDelete, []).Key, Fx);
+    CheckEqual('hello worl', Sess.EditorContent, 'delete key removes char');
+    { Ctrl+Backspace：让位 → editor.DeleteWordBackward }
+    Sess.ApplyEvent(KeyCodeEvent(kcBackspace, [kmCtrl]).Key, Fx);
+    CheckEqual('hello ', Sess.EditorContent, 'ctrl+backspace deletes word');
+  finally
+    Sess.Free;
+  end;
+end;
+
 procedure TestPasteToComposer;
 var Sess: TuiSession;
     Th: TTuiTheme;
@@ -865,6 +890,17 @@ begin
       (kmCtrl in Ev.Key.Modifiers), '0x03 = Ctrl+C charset');
     CheckEqual(Ord(taCancel), Ord(TuiMapKey(Ev.Key, 24).Action),
       '0x03 maps to cancel (TuiMapKey)');
+    FillChar(Ev, SizeOf(Ev), 0);
+    Ev.Key.Code := kcBackspace;
+    CheckEqual(Ord(taBackspace), Ord(TuiMapKey(Ev.Key, 24).Action),
+      'plain backspace maps to taBackspace');
+    Ev.Key.Modifiers := [kmCtrl];
+    CheckTrue(not TuiMapKey(Ev.Key, 24).Handled,
+      'ctrl+backspace yields to editor word delete');
+    FillChar(Ev, SizeOf(Ev), 0);
+    Ev.Key.Code := kcDelete;
+    CheckTrue(not TuiMapKey(Ev.Key, 24).Handled,
+      'delete key yields to editor delete forward');
 
     { UTF-8 多字节：'好' = E5 A5 BD }
     OK := FeedBytes(Term, [$E5, $A5, $BD], Ev);
@@ -1662,6 +1698,7 @@ begin
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
   T.Test('paste to composer (S38+)', @TestPasteToComposer);
+  T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);

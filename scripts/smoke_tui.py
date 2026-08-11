@@ -359,6 +359,28 @@ def main() -> int:
                 "FAIL(round7): /new did not switch to empty session\n"
                 "--- screen ---\n" + s7
             )
+        # 轮 8.0：Backspace(0x7f) 删字符 + Ctrl+Backspace(^H 0x08) 删词——
+        # 键入 'hello world' →  删 'd' →  删词 'worl' → 剩 'hello '
+        temp_home80 = tempfile.mkdtemp(prefix="code888-smoke80-")
+        print("PHASE round8.0", flush=True)
+        d80 = run_tui(
+            temp_home80,
+            [
+                (1.5, b"hello world"),
+                (0.8, b"\x7f"),          # Backspace 删 'd'
+                (0.8, b"\x08"),          # ^H = Ctrl+Backspace 删词 'worl'
+                (1.5, b"\n"),            # 发送后消息区渲染最终文本
+                (3.0, b"/quit\n"),
+            ],
+        )
+        s80 = "\n".join(render_screen(d80))
+        # 画面渲染行 rstrip 会剥尾随空格：消息文本 'hello ' 显示为 'hello'；
+        # 断言关键是否定的——'world' 不在（0x7f 删 d、0x08 删 worl 生效）
+        if ("hello" not in s80) or ("worl" in s80) or ("world" in s80):
+            raise SystemExit(
+                "FAIL(round8.0): backspace/ctrl-backspace did not work\n"
+                "--- screen ---\n" + s80
+            )
         # 轮 7.9：终端 bracketed paste 整包 → composer 粘贴（core evPaste）
         # 200~ 起 / 201~ 止；跑完后 /quit 干净退出 + 画面含粘贴文本
         temp_home79 = tempfile.mkdtemp(prefix="code888-smoke79-")
@@ -382,7 +404,8 @@ def main() -> int:
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
             "+ round5 SS3 arrows + round6 prompt completion (zh/en/ja) "
             "+ round7 /new + round7.5 /help menu + round7.8 "
-            "arrow-select + round7.9 bracketed paste (clean exits on 1-3,5-7)"
+            "arrow-select + round7.9 bracketed paste + round8.0 delete/word-delete "
+            "(clean exits on 1-3,5-7)"
         )
         return 0
     finally:

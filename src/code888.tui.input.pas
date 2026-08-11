@@ -89,7 +89,12 @@ begin
     kcEsc:
       Result.Action := taEscape;
     kcBackspace:
-      Result.Action := taBackspace;
+      if kmCtrl in AKey.Modifiers then
+        Result.Handled := False   { Ctrl+Backspace：让位 core IInputEditor 词删除 }
+      else
+        Result.Action := taBackspace;
+    kcDelete:
+      Result.Handled := False;    { Delete 键：让位 core IInputEditor DeleteForward }
     kcLeft:
       begin
         Result.Action := taComposerMove;
