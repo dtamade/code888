@@ -8,9 +8,10 @@
 > 待 core main 他人 paste 提交后并入（test_tui_terminal.lpr 文件重叠）。
 > 再追加（2026-08-11）：**ESC 半序列等待窗口缺陷**（分块到达实证）——core `PollEvent`
 > 对 ESC 前缀的补全等待仅 50ms，真实 PTY 分块交付（ESC 先到）时余段未达 → ESC 被
-> flush 成裸 Esc（取消键）+ 余段变打字（方向键全盘失效）。已反哺修复：`kEscSequenceWaitMs`
-> 250ms（xterm escape delay 同量级，分支 `feat/tui-esc-window`，待合 main）。回归：smoke
-> 轮 5 分块注入 ESC→80ms→OB，未修复红 / 修复版绿。
+> flush 成裸 Esc（取消键）+ 余段变打字（方向键全盘失效）。**已反哺修复并合入 main**
+> （`b07452ecc`/cherry-pick `54c565691`，2026-08-12 worktree 反哺：`kEscSequenceWaitMs`
+> 250ms，xterm escape delay 同量级；core test_tui_terminal 125 断言绿，main 已 push）。
+> 回归：smoke 轮 5 分块注入 ESC→80ms→OB 与 SS3 单段均在默认 core 主干绿。
 
 ## 1. 三家对照（关键设计 · 强制）
 
