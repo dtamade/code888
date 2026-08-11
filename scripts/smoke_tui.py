@@ -302,6 +302,45 @@ def main() -> int:
                     "FAIL(round6-" + lang + "): prompt completion did not "
                     "accept via Tab\n--- screen ---\n" + s6
                 )
+        # 轮 7.5：/help 打开命令菜单（S36b）——slash 执行后进入菜单态
+        #         （保留 '/' + 菜单渲染全命令表）
+        temp_home75 = tempfile.mkdtemp(prefix="code888-smoke75-")
+        print("PHASE round7.5", flush=True)
+        d75 = run_tui(
+            temp_home75,
+            [
+                (2.5, b"/help\n"),
+                (5.5, b"/quit\n"),
+            ],
+        )
+        s75 = "\n".join(render_screen(d75))
+        if ("↑↓ 选择" not in s75) or ("/quit" not in s75):
+            raise SystemExit(
+                "FAIL(round7.5): /help did not open command menu\n"
+                "--- screen ---\n" + s75
+            )
+        # 轮 7.8：slash 菜单 ↑↓ 选择 + Enter 执行选中（S38）——键入 '/'
+        #         → 菜单 → ↓↓ 选中 /continue → Enter 执行（新会话静默）
+        #         → 菜单关闭 → /quit 退出（run_tui 干净退出 = 链路通；
+        #         若 Enter 未执行选中，菜单残留 → '//quit' 无法解析 → 不退出）
+        temp_home78 = tempfile.mkdtemp(prefix="code888-smoke78-")
+        print("PHASE round7.8", flush=True)
+        d78 = run_tui(
+            temp_home78,
+            [
+                (1.5, b"/"),          # 打开 slash 菜单
+                (0.6, b"\x1b[B"),    # ↓ 选中 /new
+                (0.6, b"\x1b[B"),    # ↓ 再选（/continue 是第 3 项）
+                (0.6, b"\n"),        # Enter 执行选中（菜单关）
+                (3.0, b"/quit\n"),
+            ],
+        )
+        s78 = "\n".join(render_screen(d78))
+        if ("↑↓ 选择" in s78) and ("/quit" not in s78):
+            raise SystemExit(
+                "FAIL(round7.8): slash menu arrow+enter did not work\n"
+                "--- screen ---\n" + s78
+            )
         # 轮 7：/new 新建会话（S36）——消息后 /new → 换绑空会话：
         # 新会话视图不含旧消息（与轮 2 恢复历史语义对照）+ 干净退出
         temp_home7 = tempfile.mkdtemp(prefix="code888-smoke7-")
@@ -324,7 +363,8 @@ def main() -> int:
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
             "+ round5 SS3 arrows + round6 prompt completion (zh/en/ja) "
-            "+ round7 /new (clean exits on 1-3,5-7)"
+            "+ round7 /new + round7.5 /help menu + round7.8 "
+            "arrow-select (clean exits on 1-3,5-7)"
         )
         return 0
     finally:
@@ -332,6 +372,10 @@ def main() -> int:
             shutil.rmtree(temp_home5, ignore_errors=True)
         if "temp_home6" in dir():
             shutil.rmtree(temp_home6, ignore_errors=True)
+        if "temp_home78" in dir():
+            shutil.rmtree(temp_home78, ignore_errors=True)
+        if "temp_home75" in dir():
+            shutil.rmtree(temp_home75, ignore_errors=True)
         if "temp_home7" in dir():
             shutil.rmtree(temp_home7, ignore_errors=True)
         if temp_home:

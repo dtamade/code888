@@ -147,6 +147,7 @@ type
     procedure BuildSlashList(out AMatched: TuiCommandMetaArray;
       out AGroups: TuiSlashGroupArray; out ASelIdx: Integer);
     function SlashSelName: string;
+    function SlashMatchCount: Integer;
     procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TTuiLayout);
     function WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
@@ -1132,6 +1133,22 @@ begin
     end;
     Exit;
   end;
+  { S38：slash 菜单态 ↑↓ 导航 / Enter 空 filter 执行选中（↑↓ 不抢滚动；
+    有 filter 的 Enter 走 dispatch 整行语义；补全与菜单互斥故放前面） }
+  if FState.Mode = tmSlashMenu then
+  begin
+    case AEv.Code of
+      kcUp: Exit(ApplyAction(taSlashPrev, SlashMatchCount, '', AEffects));
+      kcDown: Exit(ApplyAction(taSlashNext, SlashMatchCount, '', AEffects));
+      kcEnter:
+        if FState.SlashFilter = '' then
+        begin
+          LSel := SlashSelName;
+          if LSel <> '' then
+            Exit(ApplyAction(taSlashCommand, 0, LSel, AEffects));
+        end;
+    end;
+  end;
   { S33：自动补全面板开时 ↑↓/Tab/Esc 先落面板（普通模式；须在 FEditor
     之前拦截——core IInputEditor 会吃掉方向键做行内移动） }
   if FCompletionOpen then
@@ -1158,6 +1175,15 @@ begin
           Exit(0);
         end;
     end;
+  end;
+  { S38：composer 空时 ↑↓ 让位消息滚动（有内容 = 多行编辑光标优先，
+    core IInputEditor 恒吃 ↑↓；此处先于 editor 拦截空输入态） }
+  if (AEv.Code in [kcUp, kcDown]) and (FState.Composer.Input.Text = '') then
+  begin
+    if AEv.Code = kcUp then
+      Exit(ApplyAction(taScrollBy, -1, '', AEffects))
+    else
+      Exit(ApplyAction(taScrollBy, 1, '', AEffects));
   end;
   { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
     选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
@@ -1266,6 +1292,17 @@ begin
         if FState.Composer.Input.Text = '' then
           FEditor.Clear;
         CloseCompletion;          { S33：提交即静默清面板 }
+      end;
+    taSlashCommand:
+      begin
+        { S38：slash 命令执行 → dispatch 清空镜像，editor 必须同步清空
+          （否则残留 '/' 使下次菜单输入成 '//quit' 无法解析——S38 实测）；
+          optimize 除外——S33b 契约：参数 = 被优化原文，回填前保留
+          （失败保留原文 / 成功 undo 恢复原文） }
+        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+        if (FState.Composer.Input.Text = '') and
+          (TuiCommandParse(AArgStr) <> tcOptimize) then
+          FEditor.Clear;
       end;
     taModalAction:
       begin
@@ -1779,6 +1816,17 @@ begin
   BuildSlashList(LMatched, LGroups, LSel);
   if (LSel >= 0) and (LSel < System.Length(LMatched)) then
     Result := LMatched[LSel].Name;
+end;
+
+{ S38：slash 菜单匹配命令数（↑↓ 导航 AArg；无匹配返回 0） }
+function TuiSession.SlashMatchCount: Integer;
+var
+  LMatched: TuiCommandMetaArray;
+  LGroups: TuiSlashGroupArray;
+  LSel: Integer;
+begin
+  BuildSlashList(LMatched, LGroups, LSel);
+  Result := System.Length(LMatched);
 end;
 
 { 窄/短档 slash 覆盖层：scrollback 底部自顶向下写

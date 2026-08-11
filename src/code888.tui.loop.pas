@@ -112,9 +112,10 @@ begin
         { S24/S27 picker 与 S22 模态在 ApplyEvent 顶部有独占分支；
           TuiMapKey 的 Handled 侧（Enter/Esc/Tab…）经 ApplyAction 直达 dispatch，
           缺这些独占分支 → 必须在此优先走 ApplyEvent；
-          S33 补全面板同理（↑↓/Tab/Esc 落面板，其余键在 ApplyEvent 内回落） }
+          S33 补全面板同理（↑↓/Tab/Esc 落面板，其余键在 ApplyEvent 内回落）；
+          S38 slash 菜单同理（↑↓ 导航/Enter 执行选中在 ApplyEvent 语境分支） }
         if (FSession.State.ModalRoot <> '') or FSession.State.RecentOpen or
-          FSession.CompletionOpen then
+          FSession.CompletionOpen or (FSession.State.Mode = tmSlashMenu) then
           N := FSession.ApplyEvent(Ev.Key, Fx)
         else
         begin

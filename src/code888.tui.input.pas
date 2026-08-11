@@ -100,6 +100,18 @@ begin
         Result.Action := taComposerMove;
         Result.Arg := 1;
       end;
+    kcUp:
+      begin
+        { S38：普通模式逐行上滚（composer 多行编辑由 IInputEditor 先行
+          拦截；空输入/拒绝时才落到此处） }
+        Result.Action := taScrollBy;
+        Result.Arg := -1;
+      end;
+    kcDown:
+      begin
+        Result.Action := taScrollBy;
+        Result.Arg := 1;
+      end;
     kcHome:
       Result.Action := taScrollTop;
     kcEnd:

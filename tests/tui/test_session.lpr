@@ -1354,6 +1354,56 @@ begin
   Sess.Free;
 end;
 
+{ S38：普通模式 ↑↓ 逐行滚动（此前 kcUp/kcDown 无映射，静默丢弃） }
+procedure TestApplyEventArrowScroll;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckTrue(Sess.State.View.Offset = 4, 'up scrolls one line');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckTrue(Sess.State.View.Offset = 5, 'down scrolls one line');
+  { 有内容时 ↑↓ 属于编辑器（多行光标），不滚动 }
+  Sess.ApplyAction(taTypeChar, 0, 'abc', Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckTrue(Sess.State.View.Offset = 5, 'typed: up stays (editor owns)');
+  Sess.Free;
+end;
+
+{ S38：slash 菜单态 ↑↓ 选择 + Enter 空 filter 执行选中命令
+  （此前菜单态无 ↑↓ 入口、空 filter Enter 直接清空菜单） }
+procedure TestSlashMenuArrowEnter;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  { 键入 '/' 进入菜单态 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('/'), []).Key, Fx);
+  CheckTrue(Sess.State.Mode = tmSlashMenu, 'slash menu open');
+  CheckTrue(Sess.State.SlashSel = 0, 'sel starts at 0');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckTrue(Sess.State.SlashSel = 1, 'down selects next');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckTrue(Sess.State.SlashSel = 2, 'down again');
+  Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckTrue(Sess.State.SlashSel = 1, 'up selects prev');
+  { Enter 空 filter → 执行选中（SlashSel=1 → /new → efNewSession） }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(N = 1, 'enter executes selection');
+  CheckTrue((N = 1) and (Fx[0].Kind = efNewSession),
+    'selected /new executed (S38)');
+  Sess.Free;
+end;
+
 { ApplyEvent：Esc 退出 slash 模式 }
 procedure TestApplyEventEscSlash;
 var
@@ -1578,6 +1628,8 @@ begin
   T.Test('apply event pageup', @TestApplyEventPageUp);
   T.Test('apply event end', @TestApplyEventEnd);
   T.Test('apply event esc slash', @TestApplyEventEscSlash);
+  T.Test('apply event arrow scroll (S38)', @TestApplyEventArrowScroll);
+  T.Test('slash menu arrow/enter (S38)', @TestSlashMenuArrowEnter);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('status animation (M13 S16b)', @TestStatusAnimation);
