@@ -60,9 +60,15 @@ begin
   case AKey.Code of
     kcChar:
       begin
-        if (kmCtrl in AKey.Modifiers) and (AKey.Ch = 3) then
+        { S32+: Ctrl+C/M 双来源兼容——core 字节解析把 0x03/0x0D 映射成
+          Ch='c'/'m'+kmCtrl（见 core ParseSingleByte），直构事件可能用
+          原始控制字节 Ch=3/13；两种都得命中（此前判 Ch=3 使真实链路
+          Ctrl+C 全盘失效） }
+        if (kmCtrl in AKey.Modifiers) and
+          ((AKey.Ch = 3) or (AKey.Ch = Ord('c'))) then
           Result.Action := taCancel          { Ctrl+C：取消/中断 }
-        else if (kmCtrl in AKey.Modifiers) and (AKey.Ch = Ord('m')) then
+        else if (kmCtrl in AKey.Modifiers) and
+          ((AKey.Ch = Ord('m')) or (AKey.Ch = 13)) then
           Result.Action := taEnter
         else if (kmCtrl in AKey.Modifiers) and (AKey.Ch = Ord('l')) then
           Result.Action := taScrollBottom

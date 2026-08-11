@@ -13,6 +13,8 @@ uses
   nextpas.core.tui.cell,
   nextpas.core.tui.color,
   nextpas.core.tui.event,
+  nextpas.core.tui.interaction,
+  nextpas.core.tui.terminal,
   nextpas.core.tui.style,
   nextpas.core.tui.ansi.parse,
   code888.session,
@@ -24,6 +26,7 @@ uses
   code888.tui.render,
   code888.tui.app,
   code888.tui.complete,
+  code888.tui.input,
   code888.tui.session;
 
 var
@@ -760,6 +763,164 @@ begin
   CheckEqual(0, System.Length(Subs), 'empty snapshot -> empty');
 end;
 
+{ ── S32+: 键盘流录制矩阵 ────────────────────────────────────────────────── }
+
+{ 注入字节序列 → 取第一个解析出的键事件；无事件返回 False }
+function FeedBytes(const Term: TTerminal; const Bytes: array of Byte;
+  out Ev: nextpas.core.tui.event.TEvent): Boolean;
+begin
+  Term.InjectInputBytesForTest(Bytes);
+  Result := Term.PollQueuedEventForTest(True, Ev);
+end;
+
+{ 字节 → 键词法矩阵：单段 CSI/SS3/修饰/UTF-8/Ctrl 字节/分块写入。
+  真实 xterm 一次写完完整序列——S30 记录的「［B 需拆段注入」于此实证。 }
+procedure TestKeyStreamMatrix;
+var
+  Term: TTerminal;
+  Ev: nextpas.core.tui.event.TEvent;
+  OK: Boolean;
+begin
+  Term := TTerminal.Create;
+  try
+    { 单段 CSI 完整序列 }
+    OK := FeedBytes(Term, [27, Ord('['), Ord('B')], Ev);
+    Check(OK, 'ESC[B parsed');
+    Check(Ev.Kind = evKey, 'arrow is key');
+    CheckEqual(Ord(kcDown), Ord(Ev.Key.Code), 'ESC[B = Down (single write)');
+
+    OK := FeedBytes(Term, [27, Ord('['), Ord('A')], Ev);
+    Check(OK and (Ev.Key.Code = kcUp), 'ESC[A = Up');
+    OK := FeedBytes(Term, [27, Ord('['), Ord('C')], Ev);
+    Check(OK and (Ev.Key.Code = kcRight), 'ESC[C = Right');
+    OK := FeedBytes(Term, [27, Ord('['), Ord('D')], Ev);
+    Check(OK and (Ev.Key.Code = kcLeft), 'ESC[D = Left');
+    OK := FeedBytes(Term, [27, Ord('['), Ord('H')], Ev);
+    Check(OK and (Ev.Key.Code = kcHome), 'ESC[H = Home');
+    OK := FeedBytes(Term, [27, Ord('['), Ord('F')], Ev);
+    Check(OK and (Ev.Key.Code = kcEnd), 'ESC[F = End');
+    OK := FeedBytes(Term, [27, Ord('['), Ord('3'), Ord('~')], Ev);
+    Check(OK and (Ev.Key.Code = kcDelete), 'ESC[3~ = Delete');
+    OK := FeedBytes(Term, [27, Ord('['), Ord('5'), Ord('~')], Ev);
+    Check(OK and (Ev.Key.Code = kcPageUp), 'ESC[5~ = PageUp');
+    OK := FeedBytes(Term, [27, Ord('['), Ord('6'), Ord('~')], Ev);
+    Check(OK and (Ev.Key.Code = kcPageDown), 'ESC[6~ = PageDown');
+    OK := FeedBytes(Term, [27, Ord('['), Ord('Z')], Ev);
+    Check(OK and (Ev.Key.Code = kcBackTab), 'ESC[Z = BackTab');
+
+    { 修饰词条：Ctrl+Down = ESC[1;5B }
+    OK := FeedBytes(Term, [27, Ord('['), Ord('1'), Ord(';'), Ord('5'),
+      Ord('B')], Ev);
+    Check(OK, 'ESC[1;5B parsed');
+    CheckEqual(Ord(kcDown), Ord(Ev.Key.Code), 'ESC[1;5B = Down');
+    Check(kmCtrl in Ev.Key.Modifiers, 'ESC[1;5B = Ctrl+Down');
+
+    { SS3 序列：F1-F4 + Home/End 为既有能力基线。
+      CORE 缺陷（已归档 plans/KEYS.md）：SS3 箭头 A/B/C/D 缺失——
+      应用模式（全屏 TUI）下方向键发 SS3，当前解析 prInvalid 全盘失效；
+      修复走 nextpas.core worktree 反哺，矩阵在 core 落地后恢复四行断言。 }
+    OK := FeedBytes(Term, [27, Ord('O'), Ord('P')], Ev);
+    Check(OK and (Ev.Key.Code = kcF) and (Ev.Key.F = 1), 'ESC OP = F1 (SS3)');
+    OK := FeedBytes(Term, [27, Ord('O'), Ord('H')], Ev);
+    Check(OK and (Ev.Key.Code = kcHome), 'ESC OH = Home (SS3)');
+    OK := FeedBytes(Term, [27, Ord('O'), Ord('F')], Ev);
+    Check(OK and (Ev.Key.Code = kcEnd), 'ESC OF = End (SS3)');
+
+    { 分块写入：ESC 先到（需等余段）→ 补 [B 才产出 Down }
+    Term.InjectInputBytesForTest([27]);
+    OK := Term.PollQueuedEventForTest(False, Ev);
+    Check(not OK, 'bare ESC needs more (chunked write)');
+    OK := FeedBytes(Term, [Ord('['), Ord('B')], Ev);
+    Check(OK, 'ESC then [B parsed');
+    CheckEqual(Ord(kcDown), Ord(Ev.Key.Code), 'chunked ESC[B = Down');
+
+    { ESC ESC → 裸 Esc }
+    OK := FeedBytes(Term, [27, 27], Ev);
+    Check(OK and (Ev.Key.Code = kcEsc), 'ESC ESC = bare Esc');
+
+    { Ctrl 字节：0x1A = Ctrl+Z；0x03 = Ctrl+C }
+    OK := FeedBytes(Term, [26], Ev);
+    Check(OK, '0x1A parsed');
+    CheckEqual(Ord('z'), Integer(Ev.Key.Ch), '0x1A ch = z');
+    Check(kmCtrl in Ev.Key.Modifiers, '0x1A = Ctrl+Z');
+    OK := FeedBytes(Term, [3], Ev);
+    Check(OK and (Integer(Ev.Key.Ch) = Ord('c')) and
+      (kmCtrl in Ev.Key.Modifiers), '0x03 = Ctrl+C charset');
+    CheckEqual(Ord(taCancel), Ord(TuiMapKey(Ev.Key, 24).Action),
+      '0x03 maps to cancel (TuiMapKey)');
+
+    { UTF-8 多字节：'好' = E5 A5 BD }
+    OK := FeedBytes(Term, [$E5, $A5, $BD], Ev);
+    Check(OK, 'CJK parsed');
+    CheckEqual(Ord(kcChar), Ord(Ev.Key.Code), 'CJK is char');
+    CheckEqual($597D, Integer(Ev.Key.Ch), 'CJK codepoint ok');
+
+    { 退格/回车/Tab 单字节语义 }
+    OK := FeedBytes(Term, [8], Ev);
+    Check(OK and (Ev.Key.Code = kcBackspace), '0x08 = Backspace');
+    OK := FeedBytes(Term, [13], Ev);
+    Check(OK and (Ev.Key.Code = kcEnter), '0x0D = Enter');
+    OK := FeedBytes(Term, [9], Ev);
+    Check(OK and (Ev.Key.Code = kcTab), '0x09 = Tab');
+  finally
+    Term.Free;
+  end;
+end;
+
+{ 字节 → 会话状态机端到端：打字 + 单段 CSI 导航 + 删除定位 + Ctrl+Z 让位 undo }
+procedure TestKeyStreamSession;
+var
+  Sess: TuiSession;
+  Term: TTerminal;
+  Fx: array[0..3] of TTuiEffect;
+  Ev: nextpas.core.tui.event.TEvent;
+
+  procedure Feed(const Bytes: array of Byte);
+  begin
+    if FeedBytes(Term, Bytes, Ev) then
+      Sess.ApplyEvent(Ev.Key, Fx);
+  end;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('key'));
+  Term := TTerminal.Create;
+  try
+    { 打字（单字节 + UTF-8 混合） }
+    Feed([Ord('h')]);
+    Feed([Ord('i')]);
+    Feed([$E5, $A5, $BD]);               { 好 }
+    CheckEqual('hi' + TuiUcsToUtf8($597D), Sess.EditorContent,
+      'typed ascii + cjk via bytes');
+    { 单段 CSI 左移 ×2 → 光标移到 'i' 前 }
+    Feed([27, Ord('['), Ord('D')]);
+    Feed([27, Ord('['), Ord('D')]);
+    { Delete 删除光标后字符——光标在 'h' 后（grapheme 左移×2）：
+      删掉 'i'（删除定位法证明光标位置） }
+    Feed([27, Ord('['), Ord('3'), Ord('~')]);
+    CheckEqual('h' + TuiUcsToUtf8($597D), Sess.EditorContent,
+      'delete removes char before cursor');
+    { 输入 'a' → 插在光标处（'h' 后） }
+    Feed([Ord('a')]);
+    CheckEqual('ha' + TuiUcsToUtf8($597D), Sess.EditorContent,
+      'insert at cursor');
+
+    { Ctrl+Z（0x1A）→ TuiMapKey 让位 core HandleKey → undo 生效而非插入字符 }
+    Feed([Ord('q')]);
+    CheckEqual('haq' + TuiUcsToUtf8($597D), Sess.EditorContent, 'typed q');
+    Feed([26]);
+    CheckEqual('ha' + TuiUcsToUtf8($597D), Sess.EditorContent,
+      'Ctrl+Z undoes q (delegated to core editor)');
+
+    { Enter 提交：composer 清空 + 触发 run }
+    Feed([13]);
+    CheckEqual('', Sess.EditorContent, 'enter clears composer');
+    CheckTrue(Fx[0].Kind = efRunRequest, 'enter fires run request');
+  finally
+    Term.Free;
+    Sess.Free;
+  end;
+end;
+
 { S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
 procedure TestStatusAnimation;
 var
@@ -1391,6 +1552,8 @@ begin
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
+  T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
+  T.Test('key stream session end-to-end', @TestKeyStreamSession);
 
   if not T.Run then
     Halt(1);
