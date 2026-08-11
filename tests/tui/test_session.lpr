@@ -921,6 +921,49 @@ begin
   end;
 end;
 
+
+{ S34: 内置提示词补全流——输入意图词 → 面板 → Tab 采纳 → Enter 发送 }
+procedure TestPromptCompletionFlow;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  LEntries: TCompletionEntryArray;
+  LI: Integer;
+  LFound: Boolean;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('prompt'));
+  try
+    { 键入「重构」（CJK 意图词）——1 字「重」也应触发 }
+    Sess.ApplyEvent(KeyCharEvent($91CD, []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent($6784, []).Key, Fx);
+    CheckTrue(Sess.CompletionOpen, 'prompt candidates open');
+    { 候选含 refactor 提示（csPrompt 源） }
+    LEntries := Sess.CompletionCandidates;
+    LFound := False;
+    for LI := 0 to System.Length(LEntries) - 1 do
+      if (LEntries[LI].Source = csPrompt) and
+        (System.Pos('重构', LEntries[LI].Text) > 0) then
+        LFound := True;
+    CheckTrue(LFound, 'refactor prompt in candidates');
+
+    { Tab 采纳 → composer 替换为提示全文（单 undo） }
+    Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
+    CheckFalse(Sess.CompletionOpen, 'panel closed after accept');
+    CheckTrue(System.Pos('重构这段代码', Sess.EditorContent) > 0,
+      'prompt text filled into composer');
+
+    { Enter 发送整行 }
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckEqual('', Sess.EditorContent, 'composer cleared');
+    CheckTrue(Fx[0].Kind = efRunRequest, 'run fired');
+    CheckTrue(System.Pos('重构这段代码', Fx[0].Payload) > 0,
+      'payload is the full prompt');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { S16b 状态行动画：spinner 帧推进 / shimmer band / 呼吸光标 / 关闭降级 / 新内容指示 }
 procedure TestStatusAnimation;
 var
@@ -1554,6 +1597,7 @@ begin
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
+  T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
 
   if not T.Run then
     Halt(1);

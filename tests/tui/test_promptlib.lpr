@@ -1,0 +1,92 @@
+program test_promptlib;
+
+{ M13 S34 — 内置提示词补全库纯函数门测（docs/plans/prompt-library.md）。}
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.test,
+  code888.tui.complete,
+  code888.promptlib;
+
+var
+  T: TTestSuite;
+
+{ 语言检测：CJK → zh；假名 → ja；拉丁 → en；空/ASCII → en }
+procedure TestLang;
+begin
+  CheckTrue(TuiPromptLangOf('重构') = plZh, 'cjk -> zh');
+  CheckTrue(TuiPromptLangOf('行') = plZh, 'single cjk -> zh');
+  CheckTrue(TuiPromptLangOf('こんにちは') = plJa, 'kana -> ja');
+  CheckTrue(TuiPromptLangOf('explain') = plEn, 'latin -> en');
+  CheckTrue(TuiPromptLangOf('') = plEn, 'empty -> en');
+  CheckTrue(TuiPromptLangOf('a b c') = plEn, 'ascii -> en');
+  CheckTrue(TuiPromptLangOf('x重构') = plZh, 'mixed finds cjk');
+end;
+
+{ 1 字意图词触发（用户场景：输入「行」→ refactor 提示） }
+procedure TestSingleChar;
+var
+  R: TCompletionEntryArray;
+  LI: Integer;
+  LHit: Boolean;
+begin
+  R := TuiPromptCandidates('行', plZh, 8);
+  CheckTrue(System.Length(R) > 0, '行 hits zh library');
+  LHit := False;
+  for LI := 0 to High(R) do
+    if System.Pos('重构', R[LI].Text) > 0 then
+      LHit := True;
+  CheckTrue(LHit, '行 -> refactor prompt');
+  CheckTrue(R[0].Source = csPrompt, 'prompt source');
+  CheckTrue(System.Length(R[0].Text) > 0, 'prompt text non-empty');
+end;
+
+{ 前缀优先于子串；同桶按词库声明序 }
+procedure TestOrdering;
+var
+  R: TCompletionEntryArray;
+begin
+  { '重' 前缀命中「重构…」（refactor zh）——check 它排在子串命中之前 }
+  R := TuiPromptCandidates('重', plZh, 8);
+  CheckTrue(System.Length(R) >= 1, '重构 prefix hit');
+  CheckTrue(System.Pos('重构', R[0].Text) > 0, 'prefix hit first');
+end;
+
+{ 子串命中 / 无命中空 / 上限截断 / 语言隔离 }
+procedure TestEdge;
+var
+  R: TCompletionEntryArray;
+  LI: Integer;
+begin
+  { 子串：'调' 命中「调试…」（zh debug：调试/失败/错误/修复——'调' 前缀） }
+  R := TuiPromptCandidates('试', plZh, 8);
+  CheckTrue(System.Length(R) > 0, '子串/前缀 hit');
+  for LI := 0 to High(R) do
+    CheckTrue(R[LI].Source = csPrompt, 'all prompt source');
+
+  { 无命中 → 空 }
+  R := TuiPromptCandidates('zzzz', plEn, 8);
+  CheckTrue(System.Length(R) = 0, 'no hit -> empty');
+
+  { 语言隔离：zh 输入不出现 en 提示 }
+  R := TuiPromptCandidates('explain', plZh, 8);
+  CheckTrue(System.Length(R) = 0, 'en keyword not in zh library');
+
+  { 上限截断 }
+  R := TuiPromptCandidates('', plEn, 8);
+  CheckTrue(System.Length(R) = 0, 'empty filter -> empty');
+
+  { 词库完整性：v1 应有 24 条（en/zh/ja × 8）且 en/zh 必配 }
+  CheckTrue(System.Length(TuiPromptLibrary) = 24, 'library has 24 entries');
+end;
+
+begin
+  T := TTestSuite.Create('tui prompt library (S34)');
+  T.Test('lang detect', @TestLang);
+  T.Test('single char trigger', @TestSingleChar);
+  T.Test('prefix ordering', @TestOrdering);
+  T.Test('edge cases', @TestEdge);
+  if not T.Run then
+    Halt(1);
+end.

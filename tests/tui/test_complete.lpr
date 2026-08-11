@@ -133,6 +133,36 @@ begin
   CheckTrue(System.Length(R) = 0, 'no hit');
 end;
 
+{ S34: ckSession 分支并入内置提示词候选（1 字意图词也可命中） }
+procedure TestBuildPrompt;
+var
+  R: TCompletionEntryArray;
+  LI: Integer;
+  LHit: Boolean;
+begin
+  { 1 字 CJK「行」→ refactor 提示 }
+  R := TuiCompletionBuild(ckSession, '行', EmptyCmds, EmptyDirs, EmptySess);
+  CheckTrue(System.Length(R) > 0, '行 hits builtin prompts');
+  LHit := False;
+  for LI := 0 to High(R) do
+    if (R[LI].Source = csPrompt) and (System.Pos('重构', R[LI].Text) > 0) then
+      LHit := True;
+  CheckTrue(LHit, '行 -> refactor prompt merged');
+
+  { en 关键词（3 字以上词 + 无会话时） }
+  R := TuiCompletionBuild(ckSession, 'expl', EmptyCmds, EmptyDirs, EmptySess);
+  LHit := False;
+  for LI := 0 to High(R) do
+    if (R[LI].Source = csPrompt) and
+      (System.Pos('Explain', R[LI].Text) > 0) then
+      LHit := True;
+  CheckTrue(LHit, 'expl -> explain prompt (en)');
+
+  { 无命中：空 }
+  R := TuiCompletionBuild(ckSession, 'zzzz', EmptyCmds, EmptyDirs, EmptySess);
+  CheckTrue(System.Length(R) = 0, 'no prompt hit -> empty');
+end;
+
 { 补全写出：覆盖 token；caret 落在补全尾 }
 procedure TestApply;
 var
@@ -161,6 +191,7 @@ begin
   T.Test('command candidates', @TestBuildCommand);
   T.Test('path candidates', @TestBuildPath);
   T.Test('session candidates', @TestBuildSession);
+  T.Test('prompt candidates merged (S34)', @TestBuildPrompt);
   T.Test('apply overwrite', @TestApply);
   if not T.Run then
     Halt(1);

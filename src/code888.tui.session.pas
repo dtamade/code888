@@ -211,6 +211,8 @@ type
     procedure SetCompletionDirs(const ABase: string; const ADirs: TDirEntryArray);
     procedure SetCompletionSessions(const ASessions: TSessionMetaArray);
     function CompletionOpen: Boolean;
+    { 当前补全候选（只读；测试/桥层检查面板内容） }
+    function CompletionCandidates: TCompletionEntryArray;
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
@@ -831,12 +833,18 @@ begin
       end;
     ckSession:
       begin
-        { 阈值 ≥3 字符避免打字噪音；仅命中会话（含标题）才弹 }
+        { 会话：阈值 ≥3 字符避免打字噪音；提示词（S34）：1 字意图词即可，
+          命中才有候选（空态零噪音） }
         if LL < 3 then
-          Exit;
-        FCompletionEntries := TuiCompletionBuild(ckSession,
-          System.Copy(LText, LS, LL), Default(TuiCommandMetaArray),
-          Default(TDirEntryArray), FCompletionSessions);
+        begin
+          FCompletionEntries := TuiCompletionBuild(ckSession,
+            System.Copy(LText, LS, LL), Default(TuiCommandMetaArray),
+            Default(TDirEntryArray), Default(TSessionEntryArray));
+        end
+        else
+          FCompletionEntries := TuiCompletionBuild(ckSession,
+            System.Copy(LText, LS, LL), Default(TuiCommandMetaArray),
+            Default(TDirEntryArray), FCompletionSessions);
       end;
   end;
   FCompletionOpen := System.Length(FCompletionEntries) > 0;
@@ -928,6 +936,11 @@ end;
 function TuiSession.CompletionOpen: Boolean;
 begin
   Result := FCompletionOpen;
+end;
+
+function TuiSession.CompletionCandidates: TCompletionEntryArray;
+begin
+  Result := FCompletionEntries;
 end;
 
 { 子树根定位（Nodes 下标；ModalRoot 匹配；-1 = 无） }

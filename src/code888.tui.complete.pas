@@ -17,7 +17,7 @@ uses
 
 type
   { 候选来源类别 }
-  TCompletionSource = (csCommand, csPath, csSession);
+  TCompletionSource = (csCommand, csPath, csSession, csPrompt);
 
   { 当前输入词的补全类型 }
   TCompletionKind = (ckNone, ckCommand, ckPath, ckSession);
@@ -61,6 +61,9 @@ procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
   const AEntry: TCompletionEntry; out ANewText: string; out ANewCaret: Integer);
 
 implementation
+
+uses
+  code888.promptlib;
 
 { 把字节位置收缩到不跨 UTF-8 序列边界 }
 function TuiBounded(const AText: string; APos: Integer): Integer;
@@ -257,6 +260,25 @@ begin
   end;
 end;
 
+{ S34: 内置提示词候选（第四源；当前语言词库关键词匹配）；
+  注意：不写入已有 build 签名（提示词为全局内置库，无需注入） }
+procedure TuiCompletionBuildPrompt(const AFilter: string;
+  var AOut: TCompletionEntryArray; var ACount: Integer);
+const
+  kMaxPrompts = 8;
+var
+  LPrompt: TCompletionEntryArray;
+  LI: Integer;
+begin
+  LPrompt := TuiPromptCandidates(AFilter, TuiPromptLangOf(AFilter),
+    kMaxPrompts);
+  for LI := 0 to High(LPrompt) do
+  begin
+    AOut[ACount] := LPrompt[LI];
+    Inc(ACount);
+  end;
+end;
+
 function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
   const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
   const ASessions: TSessionEntryArray): TCompletionEntryArray;
@@ -271,7 +293,11 @@ begin
     ckPath:
       TuiCompletionBuildPath(AFilter, ADirs, Result, LCount);
     ckSession:
-      TuiCompletionBuildSession(AFilter, ASessions, Result, LCount);
+      begin
+        TuiCompletionBuildSession(AFilter, ASessions, Result, LCount);
+        { S34: 提示词候选并入（词库全局，不依赖注入） }
+        TuiCompletionBuildPrompt(AFilter, Result, LCount);
+      end;
   end;
   SetLength(Result, LCount);
 end;

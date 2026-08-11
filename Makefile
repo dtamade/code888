@@ -156,6 +156,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_tui_slash
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_complete tests/tui/test_complete.lpr
 	$(BIN_DIR)/test_complete
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_promptlib tests/tui/test_promptlib.lpr
+	$(BIN_DIR)/test_promptlib
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_app tests/tui/test_app.lpr
 	$(BIN_DIR)/test_app
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_loop tests/tui/test_loop.lpr
