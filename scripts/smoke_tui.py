@@ -274,15 +274,38 @@ def main() -> int:
                 "FAIL(round5): SS3 arrow (ESC O B) did not move picker "
                 "selection\n--- screen ---\n" + s5
             )
+        # 轮 6：S34 提示词补全真实链路——输入意图词「行」（1 字）→ 补全面板
+        # 弹 csPrompt 候选 → Tab 采纳（ReplaceContent 整体替换）→ Enter 发送 →
+        # 用户消息回显完整任务提示 + fake-reply（独立 home 防会话列表干扰）
+        temp_home6 = tempfile.mkdtemp(prefix="code888-smoke6-")
+        print("PHASE round6", flush=True)
+        d6 = run_tui(
+            temp_home6,
+            [
+                (2.5, "行".encode()),
+                (3.0, b"\t"),
+                (4.0, b"\n"),
+                (7.0, b"/quit\n"),
+            ],
+        )
+        s6 = "\n".join(render_screen(d6))
+        if ("重构这段代码" not in s6) or (args.reply not in s6):
+            raise SystemExit(
+                "FAIL(round6): prompt completion did not accept via Tab\n"
+                "--- screen ---\n" + s6
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
-            "+ round5 SS3 arrows (clean exits on 1-3,5)"
+            "+ round5 SS3 arrows + round6 prompt completion "
+            "(clean exits on 1-3,5,6)"
         )
         return 0
     finally:
         if "temp_home5" in dir():
             shutil.rmtree(temp_home5, ignore_errors=True)
+        if "temp_home6" in dir():
+            shutil.rmtree(temp_home6, ignore_errors=True)
         if temp_home:
             shutil.rmtree(temp_home, ignore_errors=True)
 
