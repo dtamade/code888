@@ -394,9 +394,23 @@ begin
 end;
 
 function TRuntimeBridge.ListRecent: TSessionMetaArray;
+var
+  LAll: TSessionMetaArray;
+  LI, LN: Integer;
 begin
   { picker 数据 = 只读磁盘快照；不在飞 turn 上跑也不侵入 turn 状态 }
-  Result := ListSessionsRecent(FHome, EncodeWorkspaceKey(FRoot), 32, False);
+  LAll := ListSessionsRecent(FHome, EncodeWorkspaceKey(FRoot), 32, False);
+  { S35：恢复列表剔除空会话（msgs=0 无恢复价值——S30 遗留产品缺陷收尾：
+    每次启动新建的空会话曾排列表首；S31 仅默认跳过，仍显示废条目）。
+    排序保持（ListSessionsRecent 已按时间排）。picker 与补全候选同源受益 }
+  LN := 0;
+  for LI := 0 to High(LAll) do
+    if LAll[LI].MessageCount > 0 then
+    begin
+      System.SetLength(Result, LN + 1);
+      Result[LN] := LAll[LI];
+      Inc(LN);
+    end;
 end;
 
 { S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内） }
