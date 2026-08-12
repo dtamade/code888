@@ -123,6 +123,13 @@ end;
   无条件映射 `taScrollBy` 截走，真实终端 Alt+↑/↓ 根导航不可达——smoke 8.4 抓出）。
   门测：test_tree 8/8（+ FirstFailedTool）、test_session 45（+ Alt 导航 + 模态跳转）；
   smoke 轮 8.4a/b 六消息长会话真字节闭环。
+- S40 已落地（2026-08-12）：S38 快速路径遗留收尾——TuiMapKey 对无修饰
+  kcUp/kcDown 也改为让位 ApplyEvent（此前被无条件映射 `taScrollBy`：多行
+  composer 真终端按 ↑ 滚消息而非移光标；且与 S39 同源——kmAlt 分支只是权宜）。
+  让位后语境分支接管：空 composer → 滚动（S38 语义保留）、Alt → 根导航、
+  有内容 → core IInputEditor 光标移动。门测：test_session 46（断言翻转 +
+  TestMultilineComposerUpDown）；smoke 轮 8.6a（粘贴 3 行 → ↑ → X → Enter → X 落
+  第 2 行，判负断言）+ 8.6b（空 composer ↑ 仍滚动，防回归）。
 
 ## 4. 与现有模型关系
 
