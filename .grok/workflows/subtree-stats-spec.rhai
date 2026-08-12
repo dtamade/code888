@@ -183,9 +183,9 @@ if baseline_txt.len() > 4000 {
 log("baseline " + (if bres != () && bres.success { "ok" } else { "failed" }));
 
 phase("设计");
-fn build_design_prompt(it, baseline_txt) {
+fn build_design_prompt(it, baseline_txt, ref_codebase) {
     let p = "";
-    p += "你是 code888（" + REF_CODEBASE + "，Pascal/FPC 旗舰 TUI AI 编码代理）的 S42「子树统计」实施规格设计员。";
+    p += "你是 code888（" + ref_codebase + "，Pascal/FPC 旗舰 TUI AI 编码代理）的 S42「子树统计」实施规格设计员。";
     p += "任务：清零 CLOSEOUT-M13.md §3.4 评审问题 #" + it.id + "「" + it.title + "」，产出一条可直接写进实施规格书的定案。";
     p += "先用只读工具读真实代码，禁止凭记忆。必读（问题相关）：" + it.focus + "；";
     p += "另读 docs/tui/CLOSEOUT-M13.md §3.3 门测计划与 §3.5 作者建议、docs/tui/TREE.md §3.1/§3.3、docs/plans/ROADMAP.md M13 行，";
@@ -207,7 +207,7 @@ fn build_design_prompt(it, baseline_txt) {
 let jobs = [];
 for it in issues {
     jobs.push(#{
-        prompt: build_design_prompt(it, baseline_txt),
+        prompt: build_design_prompt(it, baseline_txt, REF_CODEBASE),
         label: "design:issue" + it.id,
         capability_mode: "read-only",
         output_schema: issue_schema,
