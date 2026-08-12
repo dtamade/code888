@@ -68,7 +68,8 @@ end;
 
 - 用户消息块 = **树节点**；折叠 → 其子树渲染为 1 行摘要：
   `❯ <用户消息首行>  · 12 响应 · 8.2k tok · ✗1`（Summary 派生）。
-- 折叠状态：`TTuiState.FoldTree: set of string`（根 Id）；持久化（未决 3）。
+- 折叠状态：`TTuiState.FoldTree: set of string`（根 Id）；持久化 = 会话文件
+  `ui.json`（S41 定案未决 3：`{"v":1,"folds":[...]}`，与 events/meta 同目录）。
 - 与现有 kind 级折叠（VIEWS.md §5.1）**两级共存**：树级折叠 = 语义折叠
   （整棵子树），kind 级折叠 = 渲染装饰（块内截断）——互不干扰。
 - 展开：scrollback 焦点 + Enter（点击块头同效——点击已切焦点，LAYOUT.md §6）。
@@ -102,7 +103,7 @@ end;
 | 子树统计 | 耗时/token/工具数/失败数（Summary 已含基础） | 树构建 |
 | ~~错误路径~~ **✅ S39 已落地** | 模态「定位 ✗」（失败子树动态动作）+ `FirstFailedTool` 跳转失败点 | 树 + 滚动 |
 | ~~树导航~~ **✅ S39 已落地** | Alt+↑/↓ 在根节点间跳转（视口首行定位当前根，边界不回绕） | 树 + 滚动 |
-| 折叠持久化 | FoldTree 存会话文件（重启恢复） | config/io |
+| ~~折叠持久化~~ **✅ S41 已落地** | FoldTree 存会话文件 `ui.json`（重启静默恢复） | config/io |
 | 对话对比 | 两个子树 diff（工具序列对比） | 导出 + diff 组件 |
 | 子树搜索 | 按内容过滤（工具名/关键字） | 树 + 过滤 |
 | 会话分叉 | 根下多分支（branch）——树天然支持，UI 未来 | 协议扩展 |
@@ -130,6 +131,26 @@ end;
   有内容 → core IInputEditor 光标移动。门测：test_session 46（断言翻转 +
   TestMultilineComposerUpDown）；smoke 轮 8.6a（粘贴 3 行 → ↑ → X → Enter → X 落
   第 2 行，判负断言）+ 8.6b（空 composer ↑ 仍滚动，防回归）。
+- S41 已落地（2026-08-12）：**折叠持久化**（三仓对照：借 codex
+  config_persistence 模块纪律/容错姿势 + grok 按 key 懒读 + fail-soft 回退空 +
+  scrollback『pinned entries keep their mode』语义，落点为会话文件而非全局
+  config；拒 codex 写回全局 config.toml、拒 opencode ephemeral 组件级折叠、
+  拒 grok 全局布尔策略）。新增 `code888.tui.foldpersist` 纯函数
+  （`{"v":1,"folds":[...]}` 往返，坏 JSON/非数组容错、非字符串跳过、去重保序、
+  上限 512、>1MiB 拒）+ tree 的 `FilterExistingRootIds`（陈旧根剔除，隐式根
+  同 rkRoot 参与）+ session 的 `FoldTreeIds`（拷贝投影）/`RestoreFoldIds`
+  （替换语义——顺带修 /new 跨会话残留折叠）+ 桥 `SaveUiFoldState`/`TakeFoldIds`
+  （NewBound 读一次缓存，WriteAtomic 原子写，失败静默不崩）+ loop
+  `MaybeRestoreFold`/`SyncFoldPersist`（会话换绑时 restore 先于同 tick sync，
+  diff 指纹只写变更，efQuit 前最后落盘）。门测：test_foldpersist 9 +
+  test_tree 9 + test_session 48 + test_loop 11，全量 33 套件；smoke 轮 8.7a/b
+  （SGR 鼠标折叠 → 重启 /resume 摘要「❯」免鼠标还原）真字节闭环。
+  **已知边界（如实记录）**：① 崩溃窗口——折叠变更后进程若在下一
+  OnTick/efQuit 前被杀则该次变更丢失（diff-sync 固有取舍）；② 并发——
+  同 home/workspace/session 双 TUI 实例对 ui.json 为全量替换（互相覆盖），
+  弱于 events.jsonl 的 append-only；③ 坏文件/>1MiB → 空恢复（全展开）不崩；
+  Remote grok 对照描述修正：其 cache.rs 为启动预读各 key + 按 key 一次性缓存
+  + fail-soft（非『启动零阻塞』），code888 适配『会话绑定时读一次』不变。
 
 ## 4. 与现有模型关系
 
@@ -170,4 +191,6 @@ S22 依赖 S10（会话接入）与 S13（拷贝链）；导出文件路径依�
 
 1. 导出格式细节：Markdown 围栏语言标记来自语法引擎检测（UX.md §2）——复用。
 2. 模态默认动作（Enter = 拷贝 or 关闭）——实现时按习惯定（建议 Enter=拷贝）。
-3. FoldTree 持久化位置（会话文件 vs 本地状态）——T1 后随 config 定。
+3. ~~FoldTree 持久化位置（会话文件 vs 本地状态）~~ **S41 定案：会话文件**
+   `<home>/sessions/<ws>/<sid>/ui.json`（拒绝 codex 写回全局 config.toml——
+   FoldTree 按会话分桶；拒绝 opencode 组件级 ephemeral 折叠——重启即丢）。
