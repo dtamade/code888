@@ -1951,6 +1951,122 @@ begin
   B.Free;
 end;
 
+{ S42：模态统计脚注数值断言——『N 响应 · K 工具（F 失败）· M tok · B 块』
+  N=Nodes−1、B=子树内非空块数、零值段省略、节点行 token 走 FormatTokensCompact }
+procedure TestModalStatsFooter;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I: Integer;
+  R: TToolResult;
+  C: TToolCall;
+  LFound: Boolean;
+begin
+  { 场景 A：MakeTreeSession（a3 带『已修复』→5 块），零失败零 token：
+    脚注『4 响应 · 1 工具 · 5 块』，零值段（tok/失败）省略。
+    渲染端 CJK 双格填充 + 空格格，按既有惯例用 RowText 去空格断言连续子串 }
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens A');
+  Sess.Render(B);
+  LFound := False;
+  for I := 0 to B.Height - 1 do
+    if Pos('响应', RowText(B, I)) > 0 then
+    begin
+      LFound := True;
+      CheckTrue(Pos('4响应·1工具·5块', RowText(B, I)) > 0,
+        'footer A numeric');
+      CheckTrue(Pos('tok', RowText(B, I)) = 0, 'footer A no tok seg');
+      CheckTrue(Pos('失败', RowText(B, I)) = 0, 'footer A no fail seg');
+      Break;
+    end;
+  CheckTrue(LFound, 'footer A row found');
+  Sess.Free;
+  B.Free;
+  { 场景 B：u1 子树失败 + a2 final token=8200：
+    脚注『3 响应 · 1 工具（1 失败）· 8.2K tok · 4 块』；负断言防节点行仍
+    IntToStr('8200 tok') 空转 }
+  SetLength(A, 6);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('跑一下');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant;
+  C := Default(TToolCall); C.Id := 'c-fail'; C.Name := 'bash';
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeToolUsePart(C);
+  A[2].Id := 't1'; A[2].Role := mrTool;
+  R := Default(TToolResult); R.Id := 'c-fail'; R.Ok := False;
+  R.BodyKind := trbError; R.Error := 'boom';
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeToolResultPart(R);
+  A[3].Id := 'a2'; A[3].Role := mrAssistant; A[3].Phase := mpFinalAnswer;
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('失败了');
+  A[3].Budget.TokensUsed := 8200;
+  A[4].Id := 'u2'; A[4].Role := mrUser;
+  SetLength(A[4].Parts, 1); A[4].Parts[0] := MakeTextPart('再试');
+  A[5].Id := 'a3'; A[5].Role := mrAssistant; A[5].Phase := mpFinalAnswer;
+  SetLength(A[5].Parts, 1); A[5].Parts[0] := MakeTextPart('好');
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 6);
+  for I := 0 to 5 do
+    S.Messages[I] := A[I];
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens B');
+  Sess.Render(B);
+  LFound := False;
+  for I := 0 to B.Height - 1 do
+    if Pos('响应', RowText(B, I)) > 0 then
+    begin
+      LFound := True;
+      CheckTrue(Pos('3响应·1工具（1失败）·8.2Ktok·4块', RowText(B, I)) > 0,
+        'footer B numeric');
+      CheckTrue(Pos('8200tok', RowText(B, I)) = 0,
+        'node row uses compact');
+      Break;
+    end;
+  CheckTrue(LFound, 'footer B row found');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S42：树级折叠摘要——窄窗 AMaxWidth 预算：保留『❯』与『（Enter 展开）』
+  且整行长 ≤ 视口宽 }
+procedure TestTreeFoldSummaryBudget;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I: Integer;
+  LLong: string;
+  L: string;
+begin
+  LLong := '';
+  for I := 1 to 60 do
+    LLong := LLong + 'a';
+  SetLength(A, 2);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart(LLong);
+  A[1].Id := 'a1'; A[1].Role := mrAssistant; A[1].Phase := mpFinalAnswer;
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeTextPart('完成');
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 2);
+  S.Messages[0] := A[0];
+  S.Messages[1] := A[1];
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  CheckTrue(Sess.FoldRoot('u1'), 'fold root');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  L := RowText(B, 0);
+  CheckTrue(Pos('❯', L) = 1, 'summary prefix kept');
+  CheckTrue(Pos('（Enter展开）', L) > 0, 'hint kept');
+  CheckTrue(System.Length(L) <= 60, 'width budget honored');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -2001,6 +2117,8 @@ begin
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
+  T.Test('modal stats footer (S42)', @TestModalStatsFooter);
+  T.Test('tree fold summary budget (S42)', @TestTreeFoldSummaryBudget);
 
   if not T.Run then
     Halt(1);

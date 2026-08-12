@@ -25,6 +25,18 @@ type
   { 折叠根 Id 集（S41：跨快照/会话恢复；与 app.FoldTree 同构） }
   TuiRootIdArray = array of string;
 
+  { S42 子树统计：纯数据，一次单遍聚合得出；消费方=Summary 折叠摘要行 +
+    RenderModal 统计脚注 }
+  TSubtreeStats = record
+    Nodes: Integer;        { 子树节点总数（含根；零块节点亦计入） }
+    Tools: Integer;        { 子树内 rkTool 节点数 }
+    FailedTools: Integer;  { 子树内 rkTool 且 Failed 节点数 }
+    Finals: Integer;       { 子树内 rkFinal 节点数；预留字段——当前消费方
+                              （Summary/ModalFooter）均不展示（closeout issue 3） }
+    TokensUsed: Int64;     { token 总量 = Σ 节点 Budget.TokensUsed（=Input+Output，protocol L1543；非输出侧） }
+    BlockCount: Integer;   { 子树内非空块数 = Σ max(0, BlockLast−BlockFirst+1)；零块节点（倒置区间）贡献 0 }
+  end;
+
   { 节点角色 }
   TRespKind = (rkRoot, rkCommentary, rkTool, rkFinal);
 
@@ -34,16 +46,16 @@ type
     FirstLine: string;           { rkRoot：用户消息首行（摘要/模态显示） }
     ToolName: string;            { rkTool：工具名（call id 配对）；隐式根：『… 续』 }
     Failed: Boolean;             { 消息级失败（rkTool：工具结果 !Ok） }
-    TokensOut: Int64;            { 消息 token 用度（Budget.TokensUsed） }
-    BlockFirst, BlockLast: Integer;  { 块流线性范围 [first, last] }
+    TokensUsed: Int64;           { token 总量（Budget.TokensUsed=Input+Output，protocol L1543；非输出侧） }
+    BlockFirst, BlockLast: Integer;  { 块流线性范围 [first,last]；零块消息 → BlockFirst=BlockLast+1（倒置区间），长度一律按 BlockLast−BlockFirst+1 计算 }
   end;
 
   TResponseTree = record
-    Nodes: array of TResponseNode;     { 按块序排列（BlockFirst 单调） }
+    Nodes: array of TResponseNode;     { 按块序排列（BlockFirst 单调；零块节点允许相等） }
     RootIndex: array of Integer;       { 根节点在 Nodes 的下标（块序） }
     function RootOf(ABlockIndex: Integer): Integer;   { 块 → 根（Nodes 下标；-1 = 无） }
     function SubtreeOf(ARoot: Integer; out V: array of Integer): Integer; { 子树节点下标集 }
-    function Summary(ARoot: Integer): string;  { 折叠摘要（1 行，树级折叠文本） }
+    function Summary(ARoot: Integer; AMaxWidth: Integer = 0): string;  { 折叠摘要（1 行，树级折叠文本）；AMaxWidth≤0 不裁剪 }
     function NodeCount: Integer;
     function RootCount: Integer;
   end;
@@ -62,14 +74,23 @@ function FirstFailedTool(const ATree: TResponseTree; ARoot: Integer): Integer;
 function FilterExistingRootIds(const ATree: TResponseTree;
   const AIds: array of string): TuiRootIdArray;
 
+{ S42：单遍聚合子树统计；[ARoot, 下一根)；ARoot<0 或 ≥NodeCount → Default（全零） }
+function SubtreeStats(const ATree: TResponseTree; ARoot: Integer): TSubtreeStats;
+
+{ S42：token 紧凑展示（对齐 codex helpers.rs：≥1000 就近舍入（0.5 进位，half-up）、
+  分级 K/M/B/T、后缀大写；999999 → '1000K' 属预期进位；负值钳 0） }
+function FormatTokensCompact(const AValue: Int64): string;
+
 implementation
 
-{ 子树区间内任一节点 Failed（根 + 后代；折叠摘要 ✗ 标记） }
-function LSubtreeFailed(const ATree: TResponseTree; ARoot: Integer): Boolean;var
-  LI: Integer;
-  LEnd: Integer;
+{ S42：单遍聚合子树统计（替代 SubtreeOf+LSubtreeTokenSum+LSubtreeFailed 三遍）——
+  N 含根；BlockCount=span 求和（倒置区间 BlockLast<BlockFirst 得 0，零块节点不计）；
+  禁止 FPC RTL Math.Max，用显式 if }
+function SubtreeStats(const ATree: TResponseTree; ARoot: Integer): TSubtreeStats;
+var
+  LI, LEnd, LSpan: Integer;
 begin
-  Result := False;
+  Result := Default(TSubtreeStats);
   if (ARoot < 0) or (ARoot >= System.Length(ATree.Nodes)) then
     Exit;
   LEnd := ARoot + 1;
@@ -77,24 +98,185 @@ begin
     (ATree.Nodes[LEnd].Kind <> rkRoot) do
     Inc(LEnd);
   for LI := ARoot to LEnd - 1 do
-    if ATree.Nodes[LI].Failed then
-      Exit(True);
+  begin
+    Inc(Result.Nodes);
+    case ATree.Nodes[LI].Kind of
+      rkTool:
+        begin
+          Inc(Result.Tools);
+          if ATree.Nodes[LI].Failed then
+            Inc(Result.FailedTools);
+        end;
+      rkFinal:
+        Inc(Result.Finals);
+      else
+        ;
+    end;
+    Inc(Result.TokensUsed, ATree.Nodes[LI].TokensUsed);
+    LSpan := ATree.Nodes[LI].BlockLast - ATree.Nodes[LI].BlockFirst + 1;
+    if LSpan > 0 then
+      Inc(Result.BlockCount, LSpan);
+  end;
 end;
 
-function LSubtreeTokenSum(const ATree: TResponseTree; ARoot: Integer): Int64;
+{ S42：token 紧凑展示——纯整数 half-up（就近舍入、0.5 进位），避免 FPU 平局模式
+  不确定性；仅用 nextpas.core.text.conv.IntToStr + System 原语，零 RTL、零 core 反哺 }
+function FormatTokensCompact(const AValue: Int64): string;
+const
+  kD1 = 1000;
+  kD2 = 1000000;
+  kD3 = 1000000000;
+  kD4 = 1000000000000;
 var
-  LI: Integer;
-  LEnd: Integer;
+  LDiv, LV: Int64;
+  LInt, LDec, LTenth: Int64;
+  LSuffix: string;
 begin
-  Result := 0;
-  if (ARoot < 0) or (ARoot >= System.Length(ATree.Nodes)) then
+  if AValue <= 0 then
+    Exit('0');
+  if AValue < kD1 then
+    Exit(IntToStr(AValue));
+  LSuffix := 'K';
+  LDiv := kD1;
+  if AValue >= kD4 then
+  begin
+    LSuffix := 'T';
+    LDiv := kD4;
+  end
+  else if AValue >= kD3 then
+  begin
+    LSuffix := 'B';
+    LDiv := kD3;
+  end
+  else if AValue >= kD2 then
+  begin
+    LSuffix := 'M';
+    LDiv := kD2;
+  end;
+  { 小数位：值 ≥ 100*LDiv→0 位；≥10*LDiv→1 位；否则 2 位 }
+  if AValue >= 100 * LDiv then
+    LV := (AValue + (LDiv div 2)) div LDiv
+  else if AValue >= 10 * LDiv then
+    LV := (AValue * 10 + (LDiv div 2)) div LDiv
+  else
+    LV := (AValue * 100 + (LDiv div 2)) div LDiv;
+  { LV 现在带 d 位小数（d=0/1/2）的整数；拆整数与小数部分 }
+  case LDiv of
+    kD2, kD3, kD4:
+      if AValue < 100 * LDiv then
+      begin
+        { d=1（值 [10,100)*LDiv） 或 d=2（值 <10*LDiv） }
+        if AValue < 10 * LDiv then
+        begin
+          LInt := LV div 100;
+          LDec := LV mod 100;
+          LTenth := LDec mod 10;
+          if LTenth = 0 then
+            LDec := LDec div 10;
+          Result := IntToStr(LInt);
+          if LDec <> 0 then
+          begin
+            { 保持 2 位小数时 LDec<10 须左补零（closeout issue 1：1050→'1.05K'） }
+            if (LTenth <> 0) and (LDec < 10) then
+              Result := Result + '.0' + IntToStr(LDec)
+            else
+              Result := Result + '.' + IntToStr(LDec);
+          end;
+        end
+        else
+        begin
+          LInt := LV div 10;
+          LDec := LV mod 10;
+          Result := IntToStr(LInt);
+          if LDec <> 0 then
+            Result := Result + '.' + IntToStr(LDec);
+        end;
+      end
+      else
+        Result := IntToStr(LV);
+    else
+      { LDiv = kD1（值 [1000,1e6)），同 0-2 位逻辑 }
+      if AValue >= 100 * LDiv then
+        Result := IntToStr(LV)
+      else if AValue >= 10 * LDiv then
+      begin
+        LInt := LV div 10;
+        LDec := LV mod 10;
+        Result := IntToStr(LInt);
+        if LDec <> 0 then
+          Result := Result + '.' + IntToStr(LDec);
+      end
+      else
+      begin
+        LInt := LV div 100;
+        LDec := LV mod 100;
+        LTenth := LDec mod 10;
+        if LTenth = 0 then
+          LDec := LDec div 10;
+        Result := IntToStr(LInt);
+        if LDec <> 0 then
+        begin
+          { 保持 2 位小数时 LDec<10 须左补零（closeout issue 1：1050→'1.05K'） }
+          if (LTenth <> 0) and (LDec < 10) then
+            Result := Result + '.0' + IntToStr(LDec)
+          else
+            Result := Result + '.' + IntToStr(LDec);
+        end;
+      end;
+  end;
+  Result := Result + LSuffix;
+end;
+
+{ 折叠摘要（1 行）：❯ <用户首行> · N 响应 · K 工具 · F✗ · M tok（Enter 展开）。
+  S42：单遍 SubtreeStats 收敛三遍扫描；N=Nodes−1（子树响应数，不含根）；
+  AMaxWidth≤0 不裁剪；超宽先截首行段保统计段与尾缀（裁决 R1/R2，不追加省略号） }
+function TResponseTree.Summary(ARoot: Integer; AMaxWidth: Integer): string;
+const
+  kHint = '（Enter 展开）';
+var
+  LMsg, LSegs, LFull, LS: string;
+  LStats: TSubtreeStats;
+  LInt, LLimit: Integer;
+begin
+  if (ARoot < 0) or (ARoot >= System.Length(Nodes)) then
+    Exit('');
+  LMsg := '';
+  if Nodes[ARoot].Kind = rkRoot then
+    LMsg := Nodes[ARoot].FirstLine;
+  if LMsg = '' then
+  begin
+    LMsg := Nodes[ARoot].Id;
+    if Nodes[ARoot].ToolName <> '' then
+      LMsg := Nodes[ARoot].ToolName;   { 隐式根：显示「… 续」 }
+  end;
+  if LMsg = '' then
+    LMsg := '…';
+  if System.Length(LMsg) > 40 then
+    LMsg := System.Copy(LMsg, 1, 40) + '…';
+  LStats := SubtreeStats(Self, ARoot);
+  LS := '';
+  if LStats.Nodes > 1 then
+    LS := LS + ' · ' + IntToStr(LStats.Nodes - 1) + ' 响应';
+  if LStats.Tools > 0 then
+    LS := LS + ' · ' + IntToStr(LStats.Tools) + ' 工具';
+  if LStats.FailedTools > 0 then
+    LS := LS + ' · ' + IntToStr(LStats.FailedTools) + '✗';
+  if LStats.TokensUsed > 0 then
+    LS := LS + ' · ' + FormatTokensCompact(LStats.TokensUsed) + ' tok';
+  LFull := '❯ ' + LMsg + LS + kHint;
+  if (AMaxWidth > 0) and (System.Length(LFull) > AMaxWidth) then
+  begin
+    LSegs := LS + kHint;
+    LLimit := AMaxWidth - System.Length(LSegs);
+    if LLimit >= 5 then
+      Result := '❯ ' + System.Copy(LMsg, 1, LLimit - 4) + LSegs
+    else
+      { 已知边界（closeout issue 6）：LLimit<5 时弃 '❯ ' 头直接拼，
+        仍超宽交 SetString 右截断兜底；该路径无门测，仅窄宽极端出现 }
+      Result := LMsg + LSegs;
     Exit;
-  LEnd := ARoot + 1;
-  while (LEnd < System.Length(ATree.Nodes)) and
-    (ATree.Nodes[LEnd].Kind <> rkRoot) do
-    Inc(LEnd);
-  for LI := ARoot to LEnd - 1 do
-    Inc(Result, ATree.Nodes[LI].TokensOut);
+  end;
+  Result := LFull;
 end;
 
 { 工具调用 id → 名字 配对表（assistant pkToolUse 全扫一次） }
@@ -168,7 +350,7 @@ begin
         Continue;   { mrSystem 等不进树 }
     end;
     LNode.Id := ASnap.Messages[LI].Id;
-    LNode.TokensOut := ASnap.Messages[LI].Budget.TokensUsed;
+    LNode.TokensUsed := ASnap.Messages[LI].Budget.TokensUsed;
     if LNode.Kind = rkRoot then
       for LJ := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
         if (ASnap.Messages[LI].Parts[LJ].Kind = pkText) and
@@ -339,47 +521,6 @@ begin
     Inc(LN);
   end;
   Result := LN;
-end;
-
-{ 折叠摘要（1 行）：❯ <用户首行> · N 响应 · tok · ✗（Enter 展开） }
-function TResponseTree.Summary(ARoot: Integer): string;
-var
-  LMsg: string;
-  LSub: Integer;
-  LToks: Int64;
-  LEmpty: array of Integer;
-begin
-  if (ARoot < 0) or (ARoot >= System.Length(Nodes)) then
-    Exit('');
-  LMsg := '';
-  if Nodes[ARoot].Kind = rkRoot then
-    LMsg := Nodes[ARoot].FirstLine;
-  if LMsg = '' then
-  begin
-    LMsg := Nodes[ARoot].Id;
-    if Nodes[ARoot].ToolName <> '' then
-      LMsg := Nodes[ARoot].ToolName;   { 隐式根：显示「… 续」 }
-  end;
-  if LMsg = '' then
-    LMsg := '…';
-  if System.Length(LMsg) > 40 then
-    LMsg := System.Copy(LMsg, 1, 40) + '…';
-  LSub := 0;
-  if (ARoot + 1 < System.Length(Nodes)) and
-    (Nodes[ARoot + 1].Kind <> rkRoot) then
-  begin
-    LEmpty := nil;
-    LSub := SubtreeOf(ARoot, LEmpty);
-  end;
-  Result := '❯ ' + LMsg;
-  if LSub > 0 then
-    Result := Result + ' · ' + IntToStr(LSub) + ' 响应';
-  LToks := LSubtreeTokenSum(Self, ARoot);
-  if LToks > 0 then
-    Result := Result + ' · ' + IntToStr(LToks) + ' tok';
-  if LSubtreeFailed(Self, ARoot) then
-    Result := Result + ' · ✗';
-  Result := Result + '（Enter 展开）';
 end;
 
 end.

@@ -1477,7 +1477,8 @@ begin
           FTree.Nodes[LRoot].BlockFirst;
         LSpans[System.Length(LSpans) - 1].BlockTo :=
           SubtreeLastBlock(LRoot);
-        LSpans[System.Length(LSpans) - 1].Summary := FTree.Summary(LRoot);
+        LSpans[System.Length(LSpans) - 1].Summary :=
+          FTree.Summary(LRoot, ALayout.Scrollback.Width);
       end;
     end;
     LFold.TreeSpans := LSpans;
@@ -1960,6 +1961,7 @@ var
   LBoxW, LBoxH, LX, LY: Integer;
   LRow: Integer;
   LText, LTitle: string;
+  LS: TSubtreeStats;
 begin
   if FState.ModalRoot = '' then
     Exit;
@@ -1971,7 +1973,7 @@ begin
   LBoxW := ALayout.Scrollback.Width;
   if LBoxW > 56 then
     LBoxW := 56;
-  LBoxH := LSub + 3;                        { 标题 + 节点 + 分隔 + 动作 }
+  LBoxH := LSub + 4;                        { 标题 + 节点 + 统计脚注 + 分隔 + 动作 }
   LX := ALayout.Scrollback.X +
     (ALayout.Scrollback.Width - LBoxW) div 2;
   LY := ALayout.Scrollback.Bottom - LBoxH - 1;
@@ -2006,15 +2008,30 @@ begin
       else
         LText := '  · thinking'
     end;
-    if FTree.Nodes[LNodes[LI]].TokensOut > 0 then
+    if FTree.Nodes[LNodes[LI]].TokensUsed > 0 then
       LText := LText + ' · ' +
-        IntToStr(FTree.Nodes[LNodes[LI]].TokensOut) + ' tok';
+        FormatTokensCompact(FTree.Nodes[LNodes[LI]].TokensUsed) + ' tok';
     if System.Length(LText) > LBoxW - 2 then
       LText := System.Copy(LText, 1, LBoxW - 2);
     ABuf.SetString(LX + 1, LRow, LText,
       StyleFgBg(FTheme.Dim, FTheme.Surface));
     Inc(LRow);
   end;
+  { S42 统计脚注：『N 响应 · K 工具（F 失败）· M tok · B 块』；N=Nodes−1 与
+    B 块恒显、工具/失败/tok 零值省略（裁决 R2）；口径与 Summary 一致 }
+  LS := SubtreeStats(FTree, LRoot);
+  LText := IntToStr(LS.Nodes - 1) + ' 响应';
+  if LS.Tools > 0 then
+    LText := LText + ' · ' + IntToStr(LS.Tools) + ' 工具';
+  if LS.FailedTools > 0 then
+    LText := LText + '（' + IntToStr(LS.FailedTools) + ' 失败）';
+  if LS.TokensUsed > 0 then
+    LText := LText + ' · ' + FormatTokensCompact(LS.TokensUsed) + ' tok';
+  LText := LText + ' · ' + IntToStr(LS.BlockCount) + ' 块';
+  { 不按字节预裁（CJK 字节>cell，Copy 会切碎末位码点）；脚注 cell 宽 ≤ 框宽，
+    超出交 SetString 按缓冲宽右截断兜底——与类内其它行一致 }
+  ABuf.SetString(LX + 1, LRow, LText, StyleFgBg(FTheme.Dim, FTheme.Surface));
+  Inc(LRow);
   ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
   Inc(LRow);
   { 动作栏（选中高亮；Enter 执行；失败子树多「locate ✗」项） }

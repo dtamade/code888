@@ -111,13 +111,15 @@ var
   I: Integer;
 begin
   TR := TuiBuildTree(FullSnap);
-  { 块序：u1(1) a1(1) a2:use→3(toolcall+agent+toolcall?) } 
-  { assistant with 1 tool_use → 3 块；root 覆盖 [0,0]；a2 覆盖 [2,4] }
+  { 块序：u1(1) a1(1) a2(tool_use 仅 pkToolUse→1) t1(1) a3(空 final→0，倒置) }
+  { a3 空 final 无块：BlockFirst=4 > BlockLast=3（倒置区间；S42 统计按 span 计 0） }
   CheckEqual(0, TR.Nodes[0].BlockFirst, 'root first');
   CheckEqual(0, TR.Nodes[0].BlockLast, 'root last');
   CheckEqual(2, TR.Nodes[2].BlockFirst, 'tooluse block first');
   CheckEqual(2, TR.Nodes[2].BlockLast, 'tooluse single block');
   CheckEqual(3, TR.Nodes[3].BlockFirst, 'toolresult block first');
+  CheckEqual(4, TR.Nodes[4].BlockFirst, 'a3 inverted first');
+  CheckEqual(3, TR.Nodes[4].BlockLast, 'a3 inverted last');
   CheckTrue(TR.Nodes[1].BlockFirst = 1, 'commentary block first');
   for I := 0 to TR.NodeCount - 1 do
     if I > 0 then
@@ -293,6 +295,187 @@ begin
   M.Free;
 end;
 
+{ S42：token 总量口径——protocol FoldStreamDeltas 主路径 TokensUsed=Input+Output（非输出侧） }
+procedure TestTokensUsedTotal;
+var
+  M: TMessage;
+  E: string;
+  D: array of TStreamDelta;
+  TR: TResponseTree;
+  A: array of TMessage;
+begin
+  SetLength(D, 2);
+  D[0] := Default(TStreamDelta);
+  D[0].Kind := sdkTextDelta;
+  D[0].Text := '我来看';
+  D[1] := Default(TStreamDelta);
+  D[1].Kind := sdkMessageEnd;
+  D[1].FinishReason := frStop;
+  D[1].Done := True;
+  D[1].HasUsage := True;
+  D[1].Usage.InputTokens := 5000;
+  D[1].Usage.OutputTokens := 3200;
+  CheckTrue(FoldStreamDeltas(D, 'a1', M, E), 'fold deltas: ' + E);
+  CheckEqual(Int64(8200), M.Budget.TokensUsed, 'fold total = in+out');
+  SetLength(A, 3);
+  A[0] := MsgWithText(mrUser, 'u1', '请修复 bug');
+  A[1] := M;
+  A[2] := MsgFinal('a3');
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual(Int64(8200), TR.Nodes[1].TokensUsed, 'node token total');
+  CheckEqual(Int64(0), TR.Nodes[0].TokensUsed, 'user no budget');
+  CheckTrue(Pos('8.2K tok', TR.Summary(0)) > 0, 'summary total compact');
+end;
+
+{ S42：SubtreeStats 单遍聚合——口径：Nodes 含根、BlockCount=子树内非空块数
+  （span 求和，倒置区间计 0）、guard 越界全零 }
+procedure TestSubtreeStats;
+var
+  TR, TRF, TRT, TRD, TR2, TR3: TResponseTree;
+  S, SF, ST, SD, S2, S3, S4, S5: TSubtreeStats;
+  SFs, STs, SDs: TSessionSnapshot;
+begin
+  TR := TuiBuildTree(FullSnap);
+  S := SubtreeStats(TR, 0);
+  CheckEqual(5, S.Nodes, 'nodes');
+  CheckEqual(1, S.Tools, 'tools');
+  CheckEqual(0, S.FailedTools, 'failed tools');
+  CheckEqual(1, S.Finals, 'finals');
+  CheckEqual(Int64(0), S.TokensUsed, 'tokens');
+  CheckEqual(4, S.BlockCount, 'blocks: u1=1 a1=1 a2=1 t1=1 a3=0');
+  { 零块倒置区间在 Nodes[4]（a3 空 final）已由 TestBlockSpans 实证 }
+  { 失败变体：t1 Ok=False → FailedTools=1，块数不变 }
+  SFs := FullSnap;
+  SFs.Messages[3] := MsgToolResult('t1', 'call-1', False);
+  TRF := TuiBuildTree(SFs);
+  SF := SubtreeStats(TRF, 0);
+  CheckEqual(1, SF.FailedTools, 'fail variant failed tools');
+  CheckEqual(1, SF.Tools, 'fail variant tools');
+  CheckEqual(4, SF.BlockCount, 'fail variant blocks');
+  { token 汇总：a1=1000 + a3=9000 → 10000 }
+  STs := FullSnap;
+  STs.Messages[1].Budget.TokensUsed := 1000;
+  STs.Messages[4].Budget.TokensUsed := 9000;
+  TRT := TuiBuildTree(STs);
+  ST := SubtreeStats(TRT, 0);
+  CheckEqual(Int64(10000), ST.TokensUsed, 'token sum');
+  { 双根隔离：root1(u2 再来 + a4 空 final) = 2 节点 1 块 1 final }
+  SDs := FullSnap;
+  SetLength(SDs.Messages, 7);
+  SDs.Messages[5] := MsgWithText(mrUser, 'u2', '再来');
+  SDs.Messages[6] := MsgFinal('a4');
+  TRD := TuiBuildTree(SDs);
+  CheckEqual(5, SubtreeStats(TRD, TRD.RootIndex[0]).Nodes, 'root0 nodes');
+  CheckEqual(4, SubtreeStats(TRD, TRD.RootIndex[0]).BlockCount, 'root0 blocks');
+  SD := SubtreeStats(TRD, TRD.RootIndex[1]);
+  CheckEqual(2, SD.Nodes, 'root1 nodes');
+  CheckEqual(1, SD.BlockCount, 'root1 blocks');
+  CheckEqual(0, SD.Tools, 'root1 tools');
+  CheckEqual(1, SD.Finals, 'root1 finals');
+  { 隐式根（0 块，[0,-1]）：a1+a2 → 3 节点 1 块 }
+  TR2 := TuiBuildTree(Snap([MsgWithText(mrAssistant, 'a1', '续跑'),
+    MsgFinal('a2')]));
+  S2 := SubtreeStats(TR2, 0);
+  CheckEqual(3, S2.Nodes, 'implicit nodes');
+  CheckEqual(1, S2.BlockCount, 'implicit blocks');
+  CheckEqual(1, S2.Finals, 'implicit finals');
+  CheckEqual(0, S2.Tools, 'implicit tools');
+  CheckTrue(TR2.Nodes[0].BlockLast = -1, 'implicit inverted');
+  { 零块 mrUser 单消息：Nodes=1、BlockCount=0（不用 Snap([MsgFinal])——
+    合成隐式根得 2 节点必红） }
+  TR3 := TuiBuildTree(Snap([Msg(mrUser, 'u1')]));
+  S3 := SubtreeStats(TR3, 0);
+  CheckEqual(1, S3.Nodes, 'single nodes');
+  CheckEqual(0, S3.BlockCount, 'single zero blocks');
+  { 越界 guard：-1 与 NodeCount → 全零 }
+  S4 := SubtreeStats(TR, -1);
+  CheckEqual(0, S4.Nodes, 'oob -1 nodes');
+  CheckEqual(0, S4.BlockCount, 'oob -1 blocks');
+  S5 := SubtreeStats(TR, TR.NodeCount);
+  CheckEqual(0, S5.Nodes, 'oob high nodes');
+  CheckEqual(0, S5.BlockCount, 'oob high blocks');
+end;
+
+{ S42：Summary 新格式——『❯ 首行[·N 响应][·K 工具][·F✗][·M tok]（Enter 展开）』
+  零值省略、N=Nodes−1、AMaxWidth 预算 ≤0 不裁剪 }
+procedure TestSummaryEnriched;
+var
+  TR: TResponseTree;
+  LS: string;
+  I: Integer;
+  LLong: string;
+  A: array of TMessage;
+begin
+  TR := TuiBuildTree(FullSnap);
+  CheckEqual('❯ 请修复 bug · 4 响应 · 1 工具（Enter 展开）',
+    TR.Summary(0), 'full summary');
+  { 失败变体 }
+  A := FullSnap.Messages;
+  A[3] := MsgToolResult('t1', 'call-1', False);
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual('❯ 请修复 bug · 4 响应 · 1 工具 · 1✗（Enter 展开）',
+    TR.Summary(0), 'fail summary');
+  { token 总量 8200 }
+  A := FullSnap.Messages;
+  A[4].Budget.TokensUsed := 8200;
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual('❯ 请修复 bug · 4 响应 · 1 工具 · 8.2K tok（Enter 展开）',
+    TR.Summary(0), 'token summary');
+  { 单根无响应：Nodes=1 不显响应段 }
+  TR := TuiBuildTree(Snap([MsgWithText(mrUser, 'u1', 'hi')]));
+  CheckEqual('❯ hi（Enter 展开）', TR.Summary(0), 'single root');
+  { AMaxWidth=40：60×'a' 首行 → 整行 40 字节、保 『❯』 与尾缀 }
+  LLong := '';
+  for I := 1 to 60 do
+    LLong := LLong + 'a';
+  TR := TuiBuildTree(Snap([MsgWithText(mrUser, 'u1', LLong),
+    MsgFinal('a3')]));
+  LS := TR.Summary(0, 40);
+  CheckEqual(40, System.Length(LS), 'budget 40 length');
+  CheckTrue(Pos('❯', LS) = 1, 'budget keeps prefix');
+  CheckTrue(Pos('（Enter 展开）', LS) > 0, 'budget keeps hint');
+  { AMaxWidth≤0 不裁剪 }
+  TR := TuiBuildTree(Snap([MsgWithText(mrUser, 'u1', 'hi'),
+    MsgFinal('a3')]));
+  CheckTrue(System.Length(TR.Summary(0, 0)) = System.Length(TR.Summary(0)),
+    'budget <=0 no clip');
+end;
+
+{ S42：FormatTokensCompact——整数 half-up 就近舍入、大写 K/M/B/T、
+  999,999 → '1000K' 属预期进位；负值钳 0 }
+procedure TestFormatTokensCompact;
+  procedure Chk(AV: Int64; AExpect: string);
+  begin
+    CheckEqual(AExpect, FormatTokensCompact(AV), 'ftc ' + IntToStr(AV));
+  end;
+begin
+  Chk(0, '0');
+  Chk(-100, '0');
+  Chk(-5, '0');
+  Chk(640, '640');
+  Chk(999, '999');
+  Chk(1000, '1K');
+  Chk(1200, '1.2K');
+  Chk(1500, '1.5K');
+  { 2 位小数路径前导零（closeout issue 1：LDec<10 须左补零） }
+  Chk(1005, '1.01K');
+  Chk(1050, '1.05K');
+  Chk(1094, '1.09K');
+  Chk(8200, '8.2K');
+  Chk(50000, '50K');
+  Chk(63900, '63.9K');
+  Chk(99999, '100K');
+  Chk(640000, '640K');
+  Chk(999500, '1000K');
+  Chk(999950, '1000K');
+  Chk(999999, '1000K');
+  Chk(1000000, '1M');
+  Chk(1005000, '1.01M');  { M 段同型带前导零 }
+  Chk(1200000, '1.2M');
+  Chk(1000000000, '1B');
+  Chk(1000000000000, '1T');
+end;
+
 begin
   T := TTestSuite.Create('code888.tui.tree');
   T.Test('ownership', @TestOwnership);
@@ -304,6 +487,10 @@ begin
   T.Test('filter existing root ids (S41)', @TestFilterExistingRootIds);
   T.Test('summary', @TestSummary);
   T.Test('fold viewport', @TestTreeFoldViewport);
+  T.Test('tokens used total (S42)', @TestTokensUsedTotal);
+  T.Test('subtree stats (S42)', @TestSubtreeStats);
+  T.Test('summary enriched (S42)', @TestSummaryEnriched);
+  T.Test('format tokens compact (S42)', @TestFormatTokensCompact);
   if not T.Run then
     Halt(1);
 end.
