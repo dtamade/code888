@@ -966,17 +966,14 @@ begin
     Ev.Key.Code := kcDown;
     CheckTrue(not TuiMapKey(Ev.Key, 24).Handled,
       'alt+down yields to ApplyEvent root nav');
-    { 普通 ↑↓ 保持消息滚动映射（S38 语义不回归） }
+    { 普通 ↑↓ 也让位 ApplyEvent（S40：多行 composer 编辑器光标优先；
+      空 composer 滚动/单行回落滚动仍在 ApplyEvent 语境分支，S38 语义保留） }
     Ev.Key.Modifiers := [];
-    CheckEqual(Ord(taScrollBy), Ord(TuiMapKey(Ev.Key, 24).Action),
-      'plain down maps to taScrollBy');
-    CheckEqual(1, TuiMapKey(Ev.Key, 24).Arg,
-      'plain down scrolls +1');
+    CheckTrue(not TuiMapKey(Ev.Key, 24).Handled,
+      'plain down yields to ApplyEvent (editor/scroll context)');
     Ev.Key.Code := kcUp;
-    CheckEqual(Ord(taScrollBy), Ord(TuiMapKey(Ev.Key, 24).Action),
-      'plain up maps to taScrollBy');
-    CheckEqual(-1, TuiMapKey(Ev.Key, 24).Arg,
-      'plain up scrolls -1');
+    CheckTrue(not TuiMapKey(Ev.Key, 24).Handled,
+      'plain up yields to ApplyEvent (editor/scroll context)');
 
     { UTF-8 多字节：'好' = E5 A5 BD }
     OK := FeedBytes(Term, [$E5, $A5, $BD], Ev);
@@ -1504,6 +1501,35 @@ begin
   Sess.Free;
 end;
 
+{ S40：多行 composer ↑↓ 编辑器光标优先（loop 快速路径让位 ApplyEvent
+  后，真终端 ↑↓ 必须落到 editor 光标而非消息滚动）——Shift+Enter 建
+  两行 → ↑ 回上一行 → 键入字符落第一行；↓ 回末行 → 落第二行 }
+procedure TestMultilineComposerUpDown;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  try
+    Sess.ApplyAction(taTypeChar, 0, 'aa', Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, [kmShift]).Key, Fx);  { 换行 }
+    Sess.ApplyAction(taTypeChar, 0, 'bb', Fx);
+    CheckEqual('aa'#10'bb', Sess.EditorContent, 'shift+enter builds two lines');
+    { ↑ → 光标回上一行 → 键入 X 落在第一行 }
+    Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+    Sess.ApplyAction(taTypeChar, 0, 'X', Fx);
+    CheckEqual('aaX'#10'bb', Sess.EditorContent, 'up moves caret to line 1');
+    { ↓ → 光标回末行 → 键入 Y 落在第二行 }
+    Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    Sess.ApplyAction(taTypeChar, 0, 'Y', Fx);
+    CheckEqual('aaX'#10'bbY', Sess.EditorContent, 'down moves caret to line 2');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { S38：slash 菜单态 ↑↓ 选择 + Enter 空 filter 执行选中命令
   （此前菜单态无 ↑↓ 入口、空 filter Enter 直接清空菜单） }
 procedure TestSlashMenuArrowEnter;
@@ -1894,6 +1920,7 @@ begin
   T.Test('apply event end', @TestApplyEventEnd);
   T.Test('apply event esc slash', @TestApplyEventEscSlash);
   T.Test('apply event arrow scroll (S38)', @TestApplyEventArrowScroll);
+  T.Test('multiline composer up/down (S40)', @TestMultilineComposerUpDown);
   T.Test('slash menu arrow/enter (S38)', @TestSlashMenuArrowEnter);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);

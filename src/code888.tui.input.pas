@@ -115,24 +115,15 @@ begin
       end;
     kcUp:
       begin
-        { S39：Alt+↑ → 让位 ApplyEvent（根级树导航）；普通 ↑↓ 保持
-          S38 消息逐行上滚（composer 多行编辑由 editor 先行拦截） }
-        if kmAlt in AKey.Modifiers then
-          Result.Handled := False
-        else
-        begin
-          Result.Action := taScrollBy;
-          Result.Arg := -1;
-        end;
+        { S40：↑ 一律让位 ApplyEvent —— 多行 composer 落到编辑器光标移动；
+          空 composer/非编辑语境由 ApplyEvent 语境分支回落消息滚动（S38 语义），
+          Alt+↑ 根级树导航（S39）。此前快速路径把 ↑↓ 全吞成 taScrollBy，
+          多行输入无法在真终端点上行移动光标。 }
+        Result.Handled := False;
       end;
     kcDown:
-      if kmAlt in AKey.Modifiers then
-        Result.Handled := False   { S39：Alt+↓ 根导航交 ApplyEvent }
-      else
-      begin
-        Result.Action := taScrollBy;
-        Result.Arg := 1;
-      end;
+      { S40：同上，一律让位 ApplyEvent（多行 composer 光标 / 滚动语境） }
+      Result.Handled := False;
     kcHome:
       { S38+3/S39：Ctrl+Home 全局滚顶保留；无修饰 Home 让位 editor 行首
         （bash 惯例）——此前 TuiMapKey 一律 taScrollTop，真终端快速路径

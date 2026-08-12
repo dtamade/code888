@@ -564,6 +564,44 @@ def main() -> int:
                 "FAIL(round8.5): path completion crashed the TUI\n"
                 "--- screen ---\n" + s85
             )
+        # 轮 8.6a：多行 composer ↑↓ 编辑器光标优先（S40）——粘贴 3 行 → 普通
+        # ↑（此前被快速路径吞成 taScrollBy）→ 落第 2 行 → 键入 X → Enter
+        # 发送。若 ↑ 仍被吞成滚动，X 会落在第 3 行（m40lineCX）→ 判负断言。
+        temp_home86a = tempfile.mkdtemp(prefix="code888-smoke86a-")
+        print("PHASE round8.6a", flush=True)
+        d86a = run_tui(
+            temp_home86a,
+            [
+                (1.5, b"\x1b[200~m40lineA\nm40lineB\nm40lineC\x1b[201~"),
+                (2.5, b"\x1b[A"),        # 普通 ↑：编辑器光标 → 第 2 行
+                (3.0, b"X"),             # 字符落第 2 行
+                (4.0, b"\n"),            # 发送多行消息
+                (7.0, b"/quit\n"),
+            ],
+        )
+        s86a = "\n".join(render_screen(d86a))
+        if ("m40lineBX" not in s86a) or ("m40lineCX" in s86a):
+            raise SystemExit(
+                "FAIL(round8.6a): plain up did not move editor caret to line 2\n"
+                "--- screen ---\n" + s86a
+            )
+        # 轮 8.6b：空 composer 普通 ↑ 仍回落消息滚动（S38 语义在快速路径
+        # 让位后不回归）——6 条消息后 ↑×20 → 视口上行 → 最早消息可见。
+        temp_home86b = tempfile.mkdtemp(prefix="code888-smoke86b-")
+        print("PHASE round8.6b", flush=True)
+        d86b = run_tui(
+            temp_home86b,
+            build_long_convo() + [
+                (18.0, b"\x1b[A" * 20),  # 空 composer 滚动上行
+                (21.5, b"/quit\n"),
+            ],
+        )
+        s86b = "\n".join(render_screen(d86b))
+        if "one-marker" not in s86b:
+            raise SystemExit(
+                "FAIL(round8.6b): empty-composer up no longer scrolls back\n"
+                "--- screen ---\n" + s86b
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
@@ -573,6 +611,8 @@ def main() -> int:
             "round8.1 home/end + round8.2 ctrl+delete + round8.3 ctrl+left-word "
             "+ round8.4a/b alt+up/down root nav (6-msg convo) "
             "+ round8.5 path-completion fail-soft "
+            "+ round8.6a multiline-composer up caret "
+            "+ round8.6b empty-composer up scroll "
             "(clean exits on 1-3,5-7)"
         )
         return 0
@@ -597,6 +637,10 @@ def main() -> int:
             shutil.rmtree(temp_home84a, ignore_errors=True)
         if "temp_home84b" in dir():
             shutil.rmtree(temp_home84b, ignore_errors=True)
+        if "temp_home86a" in dir():
+            shutil.rmtree(temp_home86a, ignore_errors=True)
+        if "temp_home86b" in dir():
+            shutil.rmtree(temp_home86b, ignore_errors=True)
         if temp_home:
             shutil.rmtree(temp_home, ignore_errors=True)
 
