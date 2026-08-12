@@ -26,7 +26,7 @@ TResponseNode = record
   ToolName: string;           { rkTool：工具名 }
   Subagent: Boolean;          { 该工具节点产出子代理（子树标记） }
   BlockFirst, BlockLast: Integer;  { 块流线性范围 [first, last] }
-  TokensIn, TokensOut: Int64;      { 子树累计（派生时汇总） }
+  TokensUsed: Int64;      { token 总量（Budget.TokensUsed=Input+Output，protocol L1543） }
   Failed: Boolean;            { 子树内存在失败工具（错误路径标记） }
   DurationMs: Int64;          { 子树耗时（快照时间戳派生） }
 end;
@@ -37,13 +37,21 @@ TResponseTree = record
   { 查询：}
   function RootOf(ABlockIndex: Integer): Integer;   { 块 → 根（二分） }
   function SubtreeOf(ARoot: Integer; out V: array of Integer): Integer;
-  function Summary(ARoot: Integer): string;         { 折叠摘要（1 行） }
+  function Summary(ARoot: Integer; AMaxWidth: Integer = 0): string;
+    { 折叠摘要（1 行）；AMaxWidth≤0 不裁剪（S42 增强） }
 end;
 ```
 
+- **S42 `TSubtreeStats`**（跨 `SubtreeStats(ATree, ARoot)` 单遍聚合 [ARoot, 下一根)）：
+  Nodes（含根）/ Tools / FailedTools / Finals（**预留字段**，当前消费方 Summary、模态脚注均不展示）/
+  TokensUsed（**总量** = Input+Output）/ BlockCount（子棵内非空块数 = Σ max(0, BlockLast−BlockFirst+1)）。
+- **S42 `FormatTokensCompact`**：整数 half-up 就近舍入、大写 K/M/B/T、<1000 原样、负值钳 0、
+  2 位小数路径 LDec<10 左补零（1050→'1.05K'）、999999→'1000K' 属预期进位。
+
 - 构建：`TuiBuildTree(Snapshot) → TResponseTree`（纯函数）。
 - 不变式：`RootOf` 用 `BlockFirst` 前缀二分 O(log n)；
-  节点 `BlockFirst` 单调递增（树序 = 块流序，无乱序依赖）。
+  节点 `BlockFirst` 单调递增（树序 = 块流序，无乱序依赖）；
+  **BlockFirst 非递减（零块节点允许相等）；零块消息 → BlockFirst=BlockLast+1（倒置区间）**。
 
 ## 2. 建立规则（归属判定）
 
@@ -67,7 +75,10 @@ end;
 ### 3.1 对话块折叠/展开（树级折叠）
 
 - 用户消息块 = **树节点**；折叠 → 其子树渲染为 1 行摘要：
-  `❯ <用户消息首行>  · 12 响应 · 8.2k tok · ✗1`（Summary 派生）。
+  `❯ <用户消息首行> · 12 响应 · 1 工具 · 1✗ · 8.2K tok（Enter 展开）`（Summary 派生）。
+  - 段序：N 响应 → K 工具 → F✗ → M tok；**零值项省略**；N=子树响应数（Nodes−1，不含根）；
+    token 为**总量**（TokensUsed=Input+Output），FormatTokensCompact 统一大写 K/M/B/T；
+    失败标记计数前置 F✗；示例用具体数字，不用元变量。
 - 折叠状态：`TTuiState.FoldTree: set of string`（根 Id）；持久化 = 会话文件
   `ui.json`（S41 定案未决 3：`{"v":1,"folds":[...]}`，与 events/meta 同目录）。
 - 与现有 kind 级折叠（VIEWS.md §5.1）**两级共存**：树级折叠 = 语义折叠
@@ -81,9 +92,10 @@ end;
   ╭─ 对话 m-3f2a ─────────────╮
   │ 1 用户消息（首行）          │
   │ 2 思考        ··· 2 段     │
-  │ 3 ▸ bash     1.2s  · 1.1k tok
+  │ 3 ▸ bash     1.2s  · 1.1K tok
   │ 4 ✗ grep     0.3s  · 失败  │
   │ 5 答复       640 tok       │
+  │ 4 响应 · 2 工具（1 失败）· 1.7K tok · 5 块    │
   │ ─────────────────────────  │
   │ [拷贝] [导出] [折叠] [关闭] │
   ╰────────────────────────────╯
@@ -100,7 +112,7 @@ end;
 
 | 方向 | 说明 | 依赖 |
 |------|------|------|
-| 子树统计 | 耗时/token/工具数/失败数（Summary 已含基础） | 树构建 |
+| ~~子树统计~~ **✅ S42 已落地** | TSubtreeStats 单遍聚合 + FormatTokensCompact（大写 K/M/B/T 就近舍入、2 位小数补零）+ Summary 增强（AMaxWidth 预算）+ 模态统计脚注『N 响应 · K 工具（F 失败）· M tok · B 块』；BlockCount=子树内非空块数=Σ max(0,BlockLast−BlockFirst+1)；token 口径=总量；Finals 预留；耗时/TokensIn/子代理数诚实排除（协议无时间戳/无分侧字段/无 Subagent 标记） | 树构建；test_tree 13 + test_session 50 |
 | ~~错误路径~~ **✅ S39 已落地** | 模态「定位 ✗」（失败子树动态动作）+ `FirstFailedTool` 跳转失败点 | 树 + 滚动 |
 | ~~树导航~~ **✅ S39 已落地** | Alt+↑/↓ 在根节点间跳转（视口首行定位当前根，边界不回绕） | 树 + 滚动 |
 | ~~折叠持久化~~ **✅ S41 已落地** | FoldTree 存会话文件 `ui.json`（重启静默恢复） | config/io |

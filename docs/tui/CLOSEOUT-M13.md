@@ -1,8 +1,9 @@
-# M13 收口报告（S41 折叠持久化 / 子树搜索 / 子树统计）
+# M13 收口报告（S41 折叠持久化 / S42 子树统计 / 子树搜索）
 
 > 收口总评：三方向均完成三仓对照并逐条实证，零 FPC RTL 违规、零 core 绕过、零键盘路径雷区承诺。
-> **折叠持久化（S41）评审通过（sound=true）**，作为收口第一刀直接落地；
-> **子树搜索、子树统计评审未通过（sound=false）**，按规则**暂缓**，保留全部评审 issues，先清零评审问题再入实施序列。
+> **折叠持久化（S41）评审通过（sound=true）**，作为收口第一刀直接落地（源码+门测+smoke+文档四件套全绿）；
+> **子树统计（S42）评审未通过（sound=false）但已按收口增量清零 8 项 issues 并落地**（closeout 工作流复核 issue 1 真实缺陷+补断言已修复，见 §3.4/§3.6）；
+> **子树搜索评审未通过（sound=false）**，本轮未提交正式设计（workflow order 第三刀），暂缓并保留全部评审 issues，评审问题清零后方可入实施序列。
 
 ---
 
@@ -110,17 +111,17 @@
 
 ---
 
-## 3. 方向三：子树统计（TREE §3.3 首行 · M13 S41）— 评审未通过（sound=false）
+## 3. 方向三：子树统计（TREE §3.3 首行 · M13 S42）— 已落地（评审 issues 全部清零）
 
-> **【暂缓：需先解决评审问题】** 本方向保留全部评审 issues，不删除；评审问题清零并重审通过后方可进入实施序列。
+> **收口增量已清零 8 项评审 issues 并完整落地**：源码（tree.pas TSubtreeStats/SubtreeStats/FormatTokensCompact/Summary 增强 + session.pas 模态脚注）、门测（test_tree 13 + test_session 50）、文档（TREE.md §1/§3.1/§3.2/§3.3、ROADMAP M13）、closeout 工作流复核又抓出 issue 1 衍生真实缺陷（2 位小数前导零）并修复+补断言。
 
 ### 3.1 三仓对照结论
 
 **借鉴（逐条实证）：**
 
 - **codex**：ThreadGoal 的『统计 record + 独立格式化函数』模式与 format_tokens_compact 紧凑格式（63.9K/8.2k 风格，status/helpers.rs L111-147、goal_display.rs L101-109）——本方案拆出纯数据 TSubtreeStats + 纯展示 FormatTokensCompact，与 tree 纯函数纪律一致。
-- **opencode**：按组件拆分 token 的展示理念（input/output/reasoning，session-event.ts L163-184、prompt/index.tsx L267-271）——但快照只有输出侧，仅保留『token 汇总』口径（评审修正：protocol.pas L1543 将 TokensUsed 赋为 InputTokens+OutputTokens 总量，实为总量而非输出侧，实施文案不得按『输出 token』表述）。
-- **grok**：Turn{prompt_index,end_index,status}（scrollback/state/types.rs L29-37）证实『根+子树』即业界对话单位（与 RootOf/子树同构，无需新结构）；折叠块紧凑摘要手法（评审修正：仅见 'N more' 折叠头与 +N/-M 摘要 verb_group.rs L199、appearance/config.rs L459，右对齐证据不足）。
+- **opencode**：按组件拆分 token 的展示理念（input/output/reasoning，session-event.ts L163-184、prompt/index.tsx L267-271）——但快照**无分侧字段、只有一个总量**（protocol.pas L1543 将 TokensUsed 赋为 InputTokens+OutputTokens 总量），仅保留『token 汇总』口径，实施文案不得按『输出 token』表述。
+- **grok**：Turn{prompt_index,end_index,status}（scrollback/state/types.rs L29-37）证实『根+子树』即业界对话单位（与 RootOf/子树同构，无需新结构）；折叠块紧凑摘要手法（评审修正：仅见 'N more' 折叠头与 +N/-M 摘要 verb_group.rs L199、appearance/config.rs L459，表述为『紧凑折叠头/摘要』，不称右对齐）。
 
 **拒绝：**
 
@@ -128,20 +129,20 @@
 - 拒耗时统计（TMessage 无时间戳字段，协议零改动纪律下数据不可得，拒绝以消息序伪近似）；拒 TokensIn（快照无输入侧）；拒子代理数（TResponseNode 无 Subagent 标志，工具名匹配 run_agent 脆弱）。
 - 无需 core 反哺（仅 uses 既有 nextpas.core.text.conv），不需 worktree。
 
-### 3.2 设计要点
+### 3.2 设计要点（已实现）
 
-- **数据流**：SetSnapshot → TuiBuildTree（不变）→ 新纯函数 SubtreeStats 单遍聚合 → Summary（折叠摘要行）与 RenderModal（模态脚注）消费；状态机/键盘零改动（规避 S38/S39/S40『TuiMapKey 让位』同源地雷）。
-- ① tree.pas 新增 TSubtreeStats{Nodes,Tools,FailedTools,Finals,TokensOut,BlockCount} + SubtreeStats(ATree,ARoot)：O(subtree) 单遍扫 [ARoot,下一根)，并把 Summary 现 2~3 遍扫描收敛为 1 遍；② 新增 FormatTokensCompact（<1k 原样 / <1M→X.Xk / 否则 X.XM），替换 Summary 与模态节点行的 IntToStr；③ Summary 增强为『❯ <首行> · N 响应 · K 工具 · F✗ · M tok（Enter 展开）』，零值项省略，新增可选 AMaxWidth 预算参数（session 侧传 wrap 宽度，防 render.WriteRow 超宽裁剪丢尾部提示——TBuffer.SetString 按缓冲宽右截断已实证）；④ session.pas RenderModal 节点列表后加统计脚注行『N 响应 · K 工具（F 失败）· M tok · B 块』，LBoxH := LSub + 4；⑤ 诚实排除耗时/TokensIn/子代理数（前置=protocol 扩展，归未来）。
-- **实现步骤**：tree.pas 纯函数 → session 渲染接入 → tests 红→绿 → TREE.md 划除『子树统计』行 + ROADMAP M13 追加 S41。
+- **数据流**：SetSnapshot → TuiBuildTree（不变）→ 新纯函数 SubtreeStats 单遍聚合 → Summary（折叠摘要行）与 RenderModal（模态脚注）消费；**dispatch/键盘映射/scrollback 核心不动，渲染路径按需扩展**（规避 S38/S39/S40『TuiMapKey 让位』同源地雷）。
+- ① tree.pas 新增 TSubtreeStats{Nodes,Tools,FailedTools,Finals,TokensUsed,BlockCount} + SubtreeStats(ATree,ARoot)：O(subtree) 单遍扫 [ARoot,下一根)，并把 Summary 原 2~3 遍扫描收敛为 1 遍；② 新增 FormatTokensCompact（**五级大写 K/M/B/T**，<1000 原样 / 就近舍入 half-up / 2 位小数 LDec<10 左补零 / 999999→'1000K' 属预期进位），替换 Summary 与模态节点行的 IntToStr；③ Summary 增强为『❯ <首行> · N 响应 · K 工具 · F✗ · M tok（Enter 展开）』，零值项省略，新增可选 AMaxWidth 预算参数（session 侧传 wrap 宽度，截首行段保统计段与尾缀——TBuffer.SetString 按缓冲宽右截断已实证）；④ session.pas RenderModal 节点列表后加统计脚注行『N 响应 · K 工具（F 失败）· M tok · B 块』，LBoxH := LSub + 4；⑤ 诚实排除耗时/TokensIn/子代理数（前置=protocol 扩展，归未来）；Finals 聚合但**预留**（消费方不展示，closeout issue 3 注记）。
+- **实现步骤（已完成）**：tree.pas 纯函数 → session 渲染接入 → tests 红→绿（TDD：补断言 1050→'1.05K' 先红后绿）→ TREE.md 划除『子树统计』行 + ROADMAP M13 追加 S42。
 
-### 3.3 门测计划
+### 3.3 门测计划（已落地，test_tree 13 + test_session 50）
 
-- test_tree.lpr（+3 组）：TestSubtreeStats——FullSnap→{Nodes=5,Tools=1,FailedTools=0,Finals=1,**BlockCount=4（评审修正，见 issue 1）**}；工具失败改 Ok=False→FailedTools=1；双根快照各子树隔离；隐式根；ARoot 越界/-1→全零；TestSummaryEnriched——Summary 含『工具』；失败快照含『✗』；TokensUsed=8200→含『8.2k』；宽度预算 40→超长 meta 被裁且保留『Enter 展开』；TestFormatTokensCompact——0/640/8200/1200000→0/640/8.2k/1.2M（进位/大小写规则按 issue 7 定案后写断言）。
-- test_session.lpr（+2 组）：TestModalStatsFooter——MakeTreeSession 点击根块开模态后渲染 buffer 含『响应/工具/块』与失败计数（**补数值断言**，见 issue 8）；TestTreeFoldSummaryBudget——FoldRoot 后窄窗口渲染摘要行保留『❯』且不丢『Enter 展开』。
+- test_tree.lpr（+4 组，已注册）：TestSubtreeStats——FullSnap→{Nodes=5,Tools=1,FailedTools=0,Finals=1,**BlockCount=4**（倒置区间计 0）}；工具失败 Ok=False→FailedTools=1 块数不变；token 1000+9000→10000；双根快照各子树隔离；隐式根[0,-1]→3 节点 1 块；单零块 mrUser→1 节点 0 块；ARoot 越界/-1→全零；TestSummaryEnriched——『❯ 请修复 bug · 4 响应 · 1 工具（Enter 展开）』/失败『· 1✗』/token『· 8.2K tok』/单根无响应段/AMaxWidth=40 整行≤40 保 ❯ 与（Enter 展开）/≤0 不裁剪；TestFormatTokensCompact——0/负值→0/640/999 原样、1000→'1K'、8200→'8.2K'、63900→'63.9K'、999950/999999→'1000K'（half-up 进位）、**1050→'1.05K'、1005→'1.01K'、1094→'1.09K'、1005000→'1.01M'（2 位小数前导零，closeout issue 1 复核新增）**、1200000→'1.2M'、1e9→'1B'、1e12→'1T'；TestTokensUsedTotal——FoldStreamDeltas in=5000+out=3200→TokensUsed=8200、snap 后 Summary 含『8.2K tok』。
+- test_session.lpr（+2 组，已注册）：TestModalStatsFooter——场景 A『4 响应 · 1 工具 · 5 块』无 tok/失败段；场景 B 失败变体『3 响应 · 1 工具（1 失败）· 8.2K tok · 4 块』且断言 '8200tok' 不出现（节点行紧凑化）；TestTreeFoldSummaryBudget——FoldRoot 后窄窗渲染摘要行保留『❯』且含（Enter 展开）、行长≤视口宽。
 
-### 3.4 评审结论（未通过 sound=false）
+### 3.4 评审结论（原始未通过 sound=false → 已全部清零落地）
 
-评审实证：code888 侧 Summary 现 3 遍扫描（tree.pas L301-330）、TResponseNode 无 Subagent/时间戳字段（L28-36）、uses 仅 nextpas.core.text.conv+code888（L17-24）、RenderModal LBoxH=LSub+3（L1950）、L1457 唯一 Summary 调用点、protocol.pas TMessage 无时间戳（L118-120）且 L1543 TokensUsed=input+output、MessageBlockCount（scrollback.pas L454-501）、test_tree FullSnap（L79-90）/MsgFinal 无 parts（L29-35）、TREE.md §3.1『· ✗1』、core text.conv FloatToStrF/FormatFloat（L12-14）支撑 FormatTokensCompact、TBuffer.SetString 右截断（buffer.pas L392-419）验证 AMaxWidth 理由。三仓引用逐条实证成立，无 FPC RTL 违规，无需 worktree。结论为**测试计划断言值错误 + 统计口径未定 + 文档同步缺失**，故 sound=false。保留 issues：
+评审实证（当时状态）：code888 侧 Summary 现 3 遍扫描（tree.pas L301-330，S42 已收敛为单遍 SubtreeStats）、TResponseNode 无 Subagent/时间戳字段（L28-36）、uses 仅 nextpas.core.text.conv+code888（L17-24）、RenderModal LBoxH=LSub+3（L1950）、L1457 唯一 Summary 调用点、protocol.pas TMessage 无时间戳（L118-120）且 L1543 TokensUsed=input+output、MessageBlockCount（scrollback.pas L454-501）、test_tree FullSnap（L79-90）/MsgFinal 无 parts（L29-35）、TREE.md §3.1『· ✗1』、core text.conv FloatToStrF/FormatFloat（L12-14）支撑 FormatTokensCompact、TBuffer.SetString 右截断（buffer.pas L392-419）验证 AMaxWidth 理由。三仓引用逐条实证成立，无 FPC RTL 违规，无需 worktree。结论为**测试计划断言值错误 + 统计口径未定 + 文档同步缺失**，故 sound=false。保留 issues：
 
 1. **test_tree.lpr 门测计划断言 FullSnap→BlockCount=7 落空**：MsgFinal 无 Parts（test_tree.lpr L29-35），按 MessageBlockCount（scrollback.pas L454-501）子树实为 4 块（u1/a1/a2/t1 各 1、a3 为 0），7 疑误抄自 TestTreeFoldViewport 手造 BlockTo=6（L222），照写必红。
 2. **『快照只有输出侧/仅保留输出 token 汇总』理由不实**：protocol.pas L1543 将 Budget.TokensUsed 赋为 InputTokens+OutputTokens 总量，runtime 主路径均经此，树节点 TokensOut 实为总量而非输出侧，后续展示文案不得按『输出 token』口径表述。
@@ -152,9 +153,11 @@
 7. **FormatTokensCompact 边界语义未定**：codex 源在 999,999 会进位成 '1000K'（helpers.rs L122-147），且方案正文写小写 'k'、测试写 'M'、对照源用大写 'K'，规格与断言大小写/进位规则未统一。
 8. **TestModalStatsFooter 仅断言『响应/工具/块/失败』字符串存在而不断言具体计数**（如『5 块』『1 工具』），弱断言无法捕捉 BlockCount/工具数语义错误，应补数值断言。
 
-### 3.5 作者建议
+**清零状态（closeout 工作流复核，2026-08-12）：8 项全部清零并落地** —— ① FullSnap BlockCount 断言修为 4（倒置区间计 0）并绿；② 口径改『token 总量』并统一文案（TokensUsed=Input+Output）；③ 声称改『dispatch/键盘映射/scrollback 核心不动，渲染路径按需扩展』；④ BlockCount 定案=子树内非空块数（span 求和、倒置区间计 0），补倒置区间与单零块测试，模态『B 块』同步；⑤ grok 表述改『紧凑折叠头/摘要』；⑥ TREE.md §3.1 示例行已同步新 Summary 格式；⑦ 定案整数 half-up 就近舍入 + 大写 K/M/B/T + 999999→'1000K' 属预期进位（规格 §3.5 ⑦同步改写）；⑧ 模态脚注双场景数值断言已补。**复核新增真实缺陷**：FormatTokensCompact 2 位小数路径 LDec<10 丢前导零（1050→'1.5K' 应为 '1.05K'，原测试取值恰好避开 [1005..1094] 波段）——TDD 先补断言（红）→ 左补零修复（绿），并补 M/B/T 同型带断言（1005000→'1.01M'）。
 
-**暂缓，但为暂缓方向中最先可转绿者**。本方向依赖最少（tree.pas + session.pas 两处渲染）、门测并入既有套件（无 Makefile 新增注册、无 smoke 变更、无键盘路径、零 core 反哺），8 项评审问题全部可在实施增量内清零：① BlockCount 断言改 4；② Tok 口径改『token 总量』并统一文案；③ 声称改为『dispatch/键盘映射/scrollback 核心不动，渲染路径按需扩展』；④ BlockCount 口径定案（建议=子树内非空块数，『零块节点不计』，并补倒置区间测试）并同步模态『B 块』；⑤ grok 借用手法表述修正为『紧凑折叠头/摘要』；⑥ TREE.md §3.1 示例行同步新 Summary 格式；⑦ FormatTokensCompact 进位/大小写规格定案（建议对齐 codex：≥1000 向上取整进位 + 统一大写 K/M，999,999 输出 '1000K' 属预期）；⑧ 补数值断言。清零即视为评审问题解决，可在折叠持久化之后作为第二刀实施。
+### 3.5 作者建议（已执行）
+
+**按建议落地为收口增量**：本方向依赖最少（tree.pas + session.pas 两处渲染）、门测并入既有套件（无 Makefile 新增注册、无 smoke 变更、无键盘路径、零 core 反哺），8 项评审问题全部在实施增量内清零：① BlockCount 断言改 4；② Tok 口径改『token 总量』并统一文案；③ 声称改为『dispatch/键盘映射/scrollback 核心不动，渲染路径按需扩展』；④ BlockCount 口径定案（子树内非空块数，『零块节点不计/倒置区间计 0』，补倒置区间测试）并同步模态『B 块』；⑤ grok 借用手法表述修正为『紧凑折叠头/摘要』；⑥ TREE.md §3.1 示例行同步新 Summary 格式；⑦ FormatTokensCompact 进位/大小写规格定案（对齐 codex：**≥1000 就近舍入（0.5 进位），进位由舍入自然产生，999,999→'1000K' 属预期**，统一大写 K/M/B/T 五级，2 位小数 LDec<10 左补零）；⑧ 补数值断言（模态脚注双场景）。清零后作为**第二刀已实施收口**（S42）。
 
 ---
 
@@ -171,8 +174,8 @@
 
 **具体次序与理由：**
 
-- **第一刀 折叠持久化**：唯一评审通过的方向，未决 3 定案落地（重启恢复折叠 = 产品级价值），零键盘路径风险；其 8 项评审补充事项全部可在增量内消化（含 SGR 鼠标注入基建 + Makefile 注册）。
-- **第二刀 子树统计**：依赖最少、门测最易绿（并入既有套件、无新文件注册）、无键盘/smoke 变更；评审问题均为规格与断言级修正，增量内可清零。
+- **第一刀 折叠持久化**：唯一评审通过的方向，未决 3 定案落地（重启恢复折叠 = 产品级价值），零键盘路径风险；其 8 项评审补充事项全部可在增量内消化（含 SGR 鼠标注入基建 + Makefile 注册）。**已落地收口（S41，源码+门测+smoke+文档四件套全绿）。**
+- **第二刀 子树统计**：依赖最少、门测最易绿（并入既有套件、无新文件注册）、无键盘/smoke 变更；评审问题均为规格与断言级修正，增量内清零并**已落地收口（S42，TREE.md §3.3 首行划除 ✅，ROADMAP M13 追加）**。
 - **第三刀 子树搜索**：收益最高但改动面最大（模态搜索状态机、kModalAct 重编号牵动既有断言、匹配面产品语义需先定案、smoke 需鼠标注入），评审问题性质偏设计缺口，放最后，等前两刀收口后基建就绪再实施。
 
 > 三方向均已在对抗评审中确认：无 FPC RTL 违规、无 core 绕过、测试可执行；未决事项仅剩实现细节与本文所列评审 issues。
