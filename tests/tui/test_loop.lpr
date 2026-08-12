@@ -8,9 +8,11 @@ uses
   nextpas.core.test,
   nextpas.core.time,
   nextpas.core.time.base,
+  nextpas.core.text.conv,
   code888.provider,
   code888.protocol,
   code888.session,
+  code888.tui.foldpersist,
   code888.tui.runtimeport;
 
 var
@@ -227,6 +229,89 @@ begin
   end;
 end;
 
+{ S41 折叠持久化（真桥 + tmp home）：SaveUiFoldState 落盘 ui.json
+  （与 events/meta 同目录）→ 重启桥 ResumeSession 同会话 → TakeFoldIds
+  还原折叠 Id 集 }
+procedure TestFoldPersist;
+var
+  Br1, Br2: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  SessId: string;
+  Ids: TuiFoldIdArray;
+  LPath, LText: string;
+begin
+  Br1 := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br1.RunRequest('fold persist');
+    WaitIdle(Br1, Snap);
+    SessId := Snap.Id;
+    CheckTrue(SessId <> '', 'session id assigned');
+    Br1.SaveUiFoldState(['m-a', 'm-b']);
+  finally
+    Br1.Free;
+  end;
+  { 落盘内容断言：ui.json 与 events.jsonl/meta.json 同目录同构 }
+  LPath := PathJoin2(
+    SessionPersistPath(GHome, EncodeWorkspaceKey('/ws/bridge'), SessId),
+    'ui.json');
+  CheckTrue(Exists(LPath), 'ui.json written to session dir');
+  LText := ReadFileText(LPath);
+  CheckTrue(Pos('m-a', LText) > 0, 'ui.json contains fold id');
+  CheckTrue(Pos('m-b', LText) > 0, 'ui.json contains second fold id');
+  { 重启桥 → 恢复同会话 → 取回还原 }
+  Br2 := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br2.ResumeSession(SessId);
+    CheckTrue(Br2.PollSnapshot(Snap), 'resumed snapshot present');
+    Ids := Br2.TakeFoldIds;
+    CheckEqual(2, System.Length(Ids), 'fold ids restored');
+    CheckEqual('m-a', Ids[0], 'first fold restored');
+    CheckEqual('m-b', Ids[1], 'second fold restored');
+  finally
+    Br2.Free;
+  end;
+end;
+
+{ S41 折叠持久化 fail-soft：手写坏 ui.json → 恢复空不崩；写回正常折叠
+  后 /new 换绑 → 新会话折叠缓存归零（跨会话隔离） }
+procedure TestFoldPersistFailSoft;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  SessId: string;
+  Ids: TuiFoldIdArray;
+  LPath: string;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br.RunRequest('bad fold file');
+    WaitIdle(Br, Snap);
+    SessId := Snap.Id;
+    { 手写坏 ui.json（非 JSON）——重启后必须空恢复、不得崩 }
+    LPath := PathJoin2(
+      SessionPersistPath(GHome, EncodeWorkspaceKey('/ws/bridge'), SessId),
+      'ui.json');
+    WriteAtomic(LPath, StringToUTF8Bytes('{not json'));
+  finally
+    Br.Free;
+  end;
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    Br.ResumeSession(SessId);
+    CheckTrue(Br.PollSnapshot(Snap), 'resumed with bad ui.json');
+    Ids := Br.TakeFoldIds;
+    CheckEqual(0, System.Length(Ids), 'bad ui.json yields empty folds');
+    { 写回正常折叠 → /new 换绑 → 新会话缓存归零 }
+    Br.SaveUiFoldState(['x1']);
+    Br.NewSession;
+    CheckTrue(Br.PollSnapshot(Snap), 'new session snapshot');
+    Ids := Br.TakeFoldIds;
+    CheckEqual(0, System.Length(Ids), 'new session folds empty');
+  finally
+    Br.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -242,6 +327,8 @@ begin
   T.Test('picker list', @TestListRecent);
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);
+  T.Test('fold persist bridge (S41)', @TestFoldPersist);
+  T.Test('fold persist fail-soft (S41)', @TestFoldPersistFailSoft);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

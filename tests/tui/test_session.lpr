@@ -1635,6 +1635,60 @@ begin
   Result.SetSnapshot(MakeSnapTree);
 end;
 
+{ S41 折叠持久化：FoldTreeIds 拷贝语义（改拷贝不影响 State）}
+procedure TestFoldTreeIdsCopy;
+var
+  Sess: TuiSession;
+  Ids: array of string;
+begin
+  Sess := MakeTreeSession;
+  try
+    CheckTrue(Sess.FoldRoot('u1'), 'fold root u1');
+    Ids := Sess.FoldTreeIds;
+    CheckEqual(1, System.Length(Ids), 'one fold id');
+    CheckEqual('u1', Ids[0], 'fold id is u1');
+    { 改拷贝不影响 State：下一份拷贝必须还是 u1 }
+    Ids[0] := 'zzz';
+    Ids := Sess.FoldTreeIds;
+    CheckEqual('u1', Ids[0], 'mutating copy does not affect state');
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ S41 折叠持久化：RestoreFoldIds 替换语义（非合并）+ 跨 SetSnapshot
+  陈旧过滤 + 去重；顺带修 /new 后跨会话残留折叠（替换天然清空） }
+procedure TestRestoreFoldIds;
+var
+  Sess: TuiSession;
+  Ids: array of string;
+begin
+  Sess := MakeTreeSession;
+  try
+    { 替换语义：已有折叠 u1 → restore [nope]（树中无此根）→ 空 }
+    CheckTrue(Sess.FoldRoot('u1'), 'pre-fold u1');
+    Sess.RestoreFoldIds(['nope']);
+    CheckEqual(0, System.Length(Sess.FoldTreeIds), 'stale ids replaced');
+    { 恢复既有根 }
+    Sess.RestoreFoldIds(['u1']);
+    CheckEqual(1, System.Length(Sess.FoldTreeIds), 'u1 restored');
+    { 去重 }
+    Sess.RestoreFoldIds(['u1', 'u1']);
+    CheckEqual(1, System.Length(Sess.FoldTreeIds), 'restore dedups');
+    { 跨 SetSnapshot 陈旧过滤：树换成无 u1 的快照 → restore 同 id 被过滤 }
+    Sess.SetSnapshot(MakeSnap('hello'));   { 隐式根 m1；无 u1 }
+    Sess.RestoreFoldIds(['u1']);
+    CheckEqual(0, System.Length(Sess.FoldTreeIds),
+      'stale across snapshot dropped');
+    { 空输入替换 = 清空（/new 残留折叠收口） }
+    Ids := nil;
+    Sess.RestoreFoldIds(Ids);
+    CheckEqual(0, System.Length(Sess.FoldTreeIds), 'restore empty clears');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { 树级折叠：FoldRoot → Render 摘要行；点击摘要行展开 }
 procedure TestTreeFoldRender;
 var
@@ -1921,6 +1975,8 @@ begin
   T.Test('apply event esc slash', @TestApplyEventEscSlash);
   T.Test('apply event arrow scroll (S38)', @TestApplyEventArrowScroll);
   T.Test('multiline composer up/down (S40)', @TestMultilineComposerUpDown);
+  T.Test('fold ids copy (S41)', @TestFoldTreeIdsCopy);
+  T.Test('restore fold ids (S41)', @TestRestoreFoldIds);
   T.Test('slash menu arrow/enter (S38)', @TestSlashMenuArrowEnter);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);

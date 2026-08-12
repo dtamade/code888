@@ -197,6 +197,66 @@ begin
   CheckEqual(-1, FirstFailedTool(TR, TR.NodeCount), 'out of range -1');
 end;
 
+{ S41 折叠持久化辅助：按树过滤折叠根 Id 集（保留存在根、保序去重、
+  剔陈旧/空串；隐式根亦 rkRoot 参与匹配） }
+procedure TestFilterExistingRootIds;
+var
+  TR: TResponseTree;
+  LGot, LIn: array of string;
+  LEmpty: array of string;
+  A: array of TMessage;
+begin
+  { 三根场景：保留/剔陈旧/保序 }
+  SetLength(A, 6);
+  A[0] := MsgWithText(mrUser, 'u1', '一');
+  A[1] := MsgFinal('a1');
+  A[2] := MsgWithText(mrUser, 'u2', '二');
+  A[3] := MsgFinal('a2');
+  A[4] := MsgWithText(mrUser, 'u3', '三');
+  A[5] := MsgFinal('a3');
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual(3, TR.RootCount, 'three roots');
+  SetLength(LIn, 5);
+  LIn[0] := 'u2';
+  LIn[1] := 'nope';
+  LIn[2] := 'u1';
+  LIn[3] := 'u3';
+  LIn[4] := 'nope2';
+  LGot := FilterExistingRootIds(TR, LIn);
+  CheckEqual(3, System.Length(LGot), 'stale ids dropped');
+  CheckEqual('u2', LGot[0], 'input order kept 1');
+  CheckEqual('u1', LGot[1], 'input order kept 2');
+  CheckEqual('u3', LGot[2], 'input order kept 3');
+  { 去重 }
+  SetLength(LIn, 3);
+  LIn[0] := 'u1';
+  LIn[1] := 'u2';
+  LIn[2] := 'u1';
+  LGot := FilterExistingRootIds(TR, LIn);
+  CheckEqual(2, System.Length(LGot), 'dups removed');
+  CheckEqual('u1', LGot[0], 'dup first kept');
+  CheckEqual('u2', LGot[1], 'dup second kept');
+  { 空串剔除 + 空输入 }
+  SetLength(LIn, 2);
+  LIn[0] := '';
+  LIn[1] := 'u1';
+  LGot := FilterExistingRootIds(TR, LIn);
+  CheckEqual(1, System.Length(LGot), 'empty string dropped');
+  LGot := FilterExistingRootIds(TR, LEmpty);
+  CheckEqual(0, System.Length(LGot), 'empty input yields empty');
+  { 隐式根：仅 assistant 消息 → 合成根 Id = 消息 Id，可被保留 }
+  SetLength(A, 1);
+  A[0] := MsgWithText(mrAssistant, 'm1', 'hi');
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual(1, TR.RootCount, 'implicit root built');
+  SetLength(LIn, 2);
+  LIn[0] := 'm1';
+  LIn[1] := 'zzz';
+  LGot := FilterExistingRootIds(TR, LIn);
+  CheckEqual(1, System.Length(LGot), 'implicit root kept');
+  CheckEqual('m1', LGot[0], 'implicit root id matches');
+end;
+
 procedure TestSummary;
 var
   TR: TResponseTree;
@@ -241,6 +301,7 @@ begin
   T.Test('implicit root', @TestImplicitRoot);
   T.Test('failed', @TestFailed);
   T.Test('first failed tool', @TestFirstFailedTool);
+  T.Test('filter existing root ids (S41)', @TestFilterExistingRootIds);
   T.Test('summary', @TestSummary);
   T.Test('fold viewport', @TestTreeFoldViewport);
   if not T.Run then

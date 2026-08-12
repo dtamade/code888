@@ -175,6 +175,11 @@ type
     { S22 树级折叠/模态辅助（测试用） }
     function RootIdAtRow0: string;
     function FoldRoot(AId: string): Boolean;
+    { S41 折叠持久化投影：当前 FoldTree 根 Id 集（拷贝；改返回值不影响 State） }
+    function FoldTreeIds: TuiRootIdArray;
+    { S41 折叠恢复：替换语义（非合并）——按当前树过滤（陈旧 Id 剔除、
+      去重）后整体落回 FoldTree；空输入 = 清空（/new 跨会话残留收口） }
+    procedure RestoreFoldIds(const AIds: array of string);
     function ModalOpenRoot(AId: string): Boolean;   { 开模态；根存在才成功 }
     function ModalCopyPayload: string;
     function ModalExportPayload: string;
@@ -557,6 +562,24 @@ begin
       Result := True;
   ApplyAction(taToggleTreeFold, 0, AId, Fx);
   Result := not Result;
+end;
+
+{ S41 折叠持久化投影：拷贝 FoldTree（返回新数组；调用方修改不影响 State） }
+function TuiSession.FoldTreeIds: TuiRootIdArray;
+var
+  LI: Integer;
+begin
+  Result := nil;
+  System.SetLength(Result, System.Length(FState.FoldTree));
+  for LI := 0 to System.Length(FState.FoldTree) - 1 do
+    Result[LI] := FState.FoldTree[LI];
+end;
+
+{ S41 折叠恢复：替换语义（非合并）——按当前树过滤陈旧 Id 后整体落回；
+  空输入/全陈旧 → 清空（/new 换绑后旧会话折叠不再残留） }
+procedure TuiSession.RestoreFoldIds(const AIds: array of string);
+begin
+  FState.FoldTree := FilterExistingRootIds(FTree, AIds);
 end;
 
 function TuiSession.ModalOpenRoot(AId: string): Boolean;

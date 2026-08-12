@@ -25,6 +25,7 @@ uses
   code888.tui.input,
   code888.tui.session,
   code888.tui.app,
+  code888.tui.foldpersist,
   code888.session,
   code888.tui.runtimeport;
 
@@ -34,7 +35,13 @@ type
     FSession: TuiSession;
     FBridge: TRuntimeBridge;
     FTheme: TTuiTheme;
+    { S41 折叠持久化：已恢复折叠的会话 Id（每会话只恢复一次）+ 最近
+      落盘折叠集的 JSON 指纹（diff → 仅变更时写盘）}
+    FBoundSessionId: string;
+    FSyncedFoldJson: string;
     function EffectToPort(const E: TTuiEffect): Boolean;
+    procedure MaybeRestoreFold(const ASnap: TSessionSnapshot);
+    procedure SyncFoldPersist;
   protected
     procedure OnInit; override;
     procedure Render(var Frame: TFrame); override;
@@ -65,7 +72,40 @@ var
 begin
   inherited OnInit;
   if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
+  begin
     FSession.SetSnapshot(Snap);
+    MaybeRestoreFold(Snap);
+  end;
+end;
+
+{ S41：会话 Id 变化 → 从桥缓存取回折叠并恢复（每会话只恢复一次）。
+  RestoreFoldIds 为替换语义（过滤陈旧根），天然清掉 /new 跨会话残留；
+  恢复后基线 = 恢复结果 → 同 tick 的 sync 不重复写（避免脏写窗口） }
+procedure TuiAppLoop.MaybeRestoreFold(const ASnap: TSessionSnapshot);
+begin
+  if (FSession = nil) or (FBridge = nil) then
+    Exit;
+  if ASnap.Id = FBoundSessionId then
+    Exit;
+  FBoundSessionId := ASnap.Id;
+  FSession.RestoreFoldIds(FBridge.TakeFoldIds);
+  FSyncedFoldJson := TuiFoldIdsToJson(FSession.FoldTreeIds);
+end;
+
+{ S41：FoldTree 差异落盘——指纹与最近一次落盘不一致才写桥（原子写 +
+  失败静默）。restore 已先于本调用执行（OnTick 顺序），换绑 tick 不会
+  把旧会话折叠写进新会话 ui.json }
+procedure TuiAppLoop.SyncFoldPersist;
+var
+  LJson: string;
+begin
+  if (FSession = nil) or (FBridge = nil) then
+    Exit;
+  LJson := TuiFoldIdsToJson(FSession.FoldTreeIds);
+  if LJson = FSyncedFoldJson then
+    Exit;
+  FBridge.SaveUiFoldState(FSession.FoldTreeIds);
+  FSyncedFoldJson := LJson;
 end;
 
 procedure TuiAppLoop.Render(var Frame: TFrame);
@@ -94,7 +134,12 @@ begin
       FBridge.ListDir(E.Payload));
     efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
     efStatusRefresh: FBridge.RequestStatus;
-    efQuit: begin FBridge.Quit; Quit; end;
+    efQuit:
+      begin
+        SyncFoldPersist;          { S41：退出前最后一次落盘（折叠可能刚变） }
+        FBridge.Quit;
+        Quit;
+      end;
     else Exit;
   end;
   Result := True;
@@ -161,6 +206,9 @@ begin
     if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
     begin
       FSession.SetSnapshot(Snap);
+      { S41：会话换绑（含 /new、/resume、启动首帧）→ 恢复该会话折叠；
+        restore 先于同 tick 的 sync，换绑 tick 不会脏写 }
+      MaybeRestoreFold(Snap);
       { S25 右栏真实数据：Budge/State/会话元 → 状态条（镜像权威） }
       St := Default(TTuiStatusInfo);
       St.State := Snap.State;
@@ -182,6 +230,8 @@ begin
     { S33b：优化结果轮询 → 注入（成功回填 composer） }
     if (FBridge <> nil) and FBridge.PollOptimizeResult(LOpt, LOk) then
       FSession.SetOptimizeResult(LOpt, LOk);
+    { S41：折叠差异落盘（每 tick 尾；只读事件不打扰） }
+    SyncFoldPersist;
   end;
   if (FBridge <> nil) and FBridge.QuitRequested then
     Quit;

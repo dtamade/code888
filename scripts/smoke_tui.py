@@ -602,6 +602,47 @@ def main() -> int:
                 "FAIL(round8.6b): empty-composer up no longer scrolls back\n"
                 "--- screen ---\n" + s86b
             )
+        # 轮 8.7a：折叠持久化（S41）——SGR 鼠标点击根块（core input 解析
+        # CSI < b;x;y M/m）开模态 → ↓↓ 选「fold」→ Enter → Esc 关模态 →
+        # 折叠摘要「❯」出现 → /quit 落盘 ui.json。树级折叠无键盘快捷键
+        # （TREE.md §3.2 鼠标入口），故本轮引入 SGR 鼠标注入基建。
+        temp_home87 = tempfile.mkdtemp(prefix="code888-smoke87-")
+        print("PHASE round8.7a", flush=True)
+        d87a = run_tui(
+            temp_home87,
+            [
+                (1.5, b"persist-this\n"),            # 一轮对话（根块在 row 0）
+                (3.0, b"\x1b[<0;6;1M\x1b[<0;6;1m"),  # SGR 左键单击根块 → 模态
+                (3.8, b"\x1b[B\x1b[B"),              # ↓↓ → 选中「fold」
+                (4.3, b"\n"),                        # Enter 执行折叠
+                (4.8, b"\x1b"),                      # Esc 关模态
+                (6.0, b"/quit\n"),
+            ],
+        )
+        s87a = "\n".join(render_screen(d87a))
+        if ("❯" not in s87a) or ("persist-this" not in s87a):
+            raise SystemExit(
+                "FAIL(round8.7a): tree fold via SGR mouse did not fold\n"
+                "--- screen ---\n" + s87a
+            )
+        # 轮 8.7b：同 HOME 重启 → /resume → 折叠摘要「❯」无需任何鼠标即还原
+        # （ui.json 随 /quit 落盘 → 绑定时 LoadUiFoldCache → RestoreFoldIds）
+        print("PHASE round8.7b", flush=True)
+        d87b = run_tui(
+            temp_home87,
+            [
+                (2.5, b"/resume\n"),
+                (3.7, b"\x1b[B"),
+                (4.5, b"\n"),
+                (6.0, b"/quit\n"),
+            ],
+        )
+        s87b = "\n".join(render_screen(d87b))
+        if ("❯" not in s87b) or ("persist-this" not in s87b):
+            raise SystemExit(
+                "FAIL(round8.7b): folded state not restored after /resume\n"
+                "--- screen ---\n" + s87b
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
@@ -613,6 +654,7 @@ def main() -> int:
             "+ round8.5 path-completion fail-soft "
             "+ round8.6a multiline-composer up caret "
             "+ round8.6b empty-composer up scroll "
+            "+ round8.7a/b SGR-mouse fold + restore (S41) "
             "(clean exits on 1-3,5-7)"
         )
         return 0
@@ -641,6 +683,8 @@ def main() -> int:
             shutil.rmtree(temp_home86a, ignore_errors=True)
         if "temp_home86b" in dir():
             shutil.rmtree(temp_home86b, ignore_errors=True)
+        if "temp_home87" in dir():
+            shutil.rmtree(temp_home87, ignore_errors=True)
         if temp_home:
             shutil.rmtree(temp_home, ignore_errors=True)
 

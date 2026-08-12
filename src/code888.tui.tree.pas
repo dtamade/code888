@@ -22,6 +22,9 @@ uses
   code888.tui.scrollback;
 
 type
+  { 折叠根 Id 集（S41：跨快照/会话恢复；与 app.FoldTree 同构） }
+  TuiRootIdArray = array of string;
+
   { 节点角色 }
   TRespKind = (rkRoot, rkCommentary, rkTool, rkFinal);
 
@@ -53,6 +56,11 @@ function TuiBuildTree(const ASnap: TSessionSnapshot): TResponseTree;
 { 子树首个失败工具节点（Nodes 下标；TREE.md §3.3 错误路径导航用；
   [ARoot, 下一根) 内第一个 Kind=rkTool 且 Failed 的节点；无 → -1） }
 function FirstFailedTool(const ATree: TResponseTree; ARoot: Integer): Integer;
+
+{ S41 折叠恢复辅助：按树过滤折叠根 Id 集（保序去重、剔陈旧/空串；
+  隐式根同为 rkRoot 参与匹配） }
+function FilterExistingRootIds(const ATree: TResponseTree;
+  const AIds: array of string): TuiRootIdArray;
 
 implementation
 
@@ -237,6 +245,50 @@ begin
   for LI := ARoot + 1 to LEnd - 1 do
     if (ATree.Nodes[LI].Kind = rkTool) and ATree.Nodes[LI].Failed then
       Exit(LI);
+end;
+
+{ S41 折叠持久化辅助：按树过滤折叠根 Id 集——保留树中 rkRoot 存在的
+  Id（含隐式根），保输入序、去重、剔空串/陈旧 Id。恢复时陈旧 Id 因
+  跨快照重建不再存在而自动失效；调用方（session.RestoreFoldIds）用
+  替换语义落回 FoldTree。 }
+function FilterExistingRootIds(const ATree: TResponseTree;
+  const AIds: array of string): TuiRootIdArray;
+var
+  LI, LJ, LN: Integer;
+  LFound: Boolean;
+begin
+  Result := nil;
+  LN := 0;
+  for LI := 0 to System.Length(AIds) - 1 do
+  begin
+    if AIds[LI] = '' then
+      Continue;
+    { 去重（线性；折叠集小）。for 结束后循环变量未定义（FPC），
+      显式 found 标志判定。 }
+    LFound := False;
+    for LJ := 0 to LN - 1 do
+      if Result[LJ] = AIds[LI] then
+      begin
+        LFound := True;
+        Break;
+      end;
+    if LFound then
+      Continue;
+    { 树中是否有 rkRoot 携带该 Id }
+    LFound := False;
+    for LJ := 0 to System.Length(ATree.Nodes) - 1 do
+      if (ATree.Nodes[LJ].Kind = rkRoot) and
+        (ATree.Nodes[LJ].Id = AIds[LI]) then
+      begin
+        LFound := True;
+        Break;
+      end;
+    if not LFound then
+      Continue;
+    System.SetLength(Result, LN + 1);
+    Result[LN] := AIds[LI];
+    Inc(LN);
+  end;
 end;
 
 function TResponseTree.RootCount: Integer;

@@ -20,8 +20,10 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.thread,
+  nextpas.core.fs,
   nextpas.core.fs.dir,
   nextpas.core.errors,
+  nextpas.core.text.conv,
   code888.protocol,
   code888.provider,
   code888.provider.fake,
@@ -29,6 +31,7 @@ uses
   code888.session,
   code888.runtime,
   code888.tui.complete,
+  code888.tui.foldpersist,
   code888.tui.port;
 
 type
@@ -54,7 +57,11 @@ type
     FOptOk: Boolean;
     FOptVersion: Int64;
     FOptSeenVersion: Int64;
+    { S41 折叠持久化：当前绑定会话的折叠 Id 缓存（NewBound 读一次 +
+      保存后同步；loop 经 TakeFoldIds 拉取、经 SaveUiFoldState 写回） }
+    FUiFoldIds: TuiFoldIdArray;
     procedure NewBound(const ASessionId: string);
+    procedure LoadUiFoldCache;
     procedure SetMirror;
     procedure RunTurnAsync(const AText: string);
     procedure FinishTurn;
@@ -80,6 +87,10 @@ type
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     { S24 会话 picker 数据：当前根下最近会话（只读磁盘；锁内短操作） }
     function ListRecent: TSessionMetaArray;
+    { S41 折叠持久化：当前绑定会话的折叠 Id 集（取回；NewBound 读一次缓存） }
+    function TakeFoldIds: TuiFoldIdArray;
+    { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
+    procedure SaveUiFoldState(const AIds: array of string);
     property IsBusy: Boolean read FBusy;
     property ErrorText: string read FError;
     property QuitRequested: Boolean read FQuit;
@@ -207,6 +218,35 @@ begin
   FRuntime.SetProvider(FProvider);
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   SetMirror;
+  LoadUiFoldCache;   { S41：绑定时读一次 ui.json（UI 线程；单 UI 线程无需锁） }
+end;
+
+{ S41：读当前绑定会话 ui.json → FUiFoldIds 缓存（协议
+  {"v":1,"folds":[...]}；与 events.jsonl/meta.json 同目录同构）。
+  不存在/坏文件/>1MiB → 空缓存（fail-soft：全展开语义）；IO 异常静默。 }
+procedure TRuntimeBridge.LoadUiFoldCache;
+var
+  LPath: string;
+  LIds: TuiFoldIdArray;
+  LErr: string;
+begin
+  FUiFoldIds := nil;
+  if FSession = nil then
+    Exit;
+  LPath := PathJoin2(
+    SessionPersistPath(FHome, EncodeWorkspaceKey(FRoot), FSession.Id),
+    'ui.json');
+  if not Exists(LPath) then
+    Exit;
+  if FileSize(LPath) > kFoldMaxBytes then
+    Exit;                    { >1MiB 拒（读前挡；解析函数二次防御） }
+  try
+    if TuiTryFoldIdsFromJson(ReadFileText(LPath), LIds, LErr) then
+      FUiFoldIds := LIds;
+  except
+    on E: ECore do
+      ;                      { 坏文件/IO 失败 → 保持空（fail-soft） }
+  end;
 end;
 
 { 镜像刷新：turn 线程 / 装配线程调用；锁内整体赋值防撕裂 }
@@ -452,6 +492,44 @@ begin
       Result[LN] := LAll[LI];
       Inc(LN);
     end;
+end;
+
+{ S41 折叠持久化取回：当前绑定会话的折叠 Id 集（NewBound 读一次缓存；
+  UI 线程直读，无需锁；返回拷贝防外部改写缓存） }
+function TRuntimeBridge.TakeFoldIds: TuiFoldIdArray;
+var
+  LI: Integer;
+begin
+  Result := nil;
+  System.SetLength(Result, System.Length(FUiFoldIds));
+  for LI := 0 to System.Length(FUiFoldIds) - 1 do
+    Result[LI] := FUiFoldIds[LI];
+end;
+
+{ S41 折叠持久化写回：FoldTree → 当前绑定会话 ui.json。
+  WriteAtomic 原子写 + 目录保底 MkdirAll；失败静默（无日志通道，
+  WARN 语义）不崩 UI——下一 tick diff 仍会再试（幂等重试）。
+  写成功后同步缓存 = 盘上内容，后续 diff 不再重复写。 }
+procedure TRuntimeBridge.SaveUiFoldState(const AIds: array of string);
+var
+  LDir, LPath: string;
+  LI: Integer;
+begin
+  if FSession = nil then
+    Exit;
+  LDir := SessionPersistPath(FHome, EncodeWorkspaceKey(FRoot), FSession.Id);
+  LPath := PathJoin2(LDir, 'ui.json');
+  try
+    MkdirAll(LDir);
+    WriteAtomic(LPath, StringToUTF8Bytes(TuiFoldIdsToJson(AIds)));
+    FUiFoldIds := nil;
+    System.SetLength(FUiFoldIds, System.Length(AIds));
+    for LI := 0 to System.Length(AIds) - 1 do
+      FUiFoldIds[LI] := AIds[LI];
+  except
+    on E: ECore do
+      ;                     { 失败静默；保持旧缓存 → 下 tick 重试 }
+  end;
 end;
 
 { S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内） }
