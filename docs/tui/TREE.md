@@ -100,8 +100,8 @@ end;
 | 方向 | 说明 | 依赖 |
 |------|------|------|
 | 子树统计 | 耗时/token/工具数/失败数（Summary 已含基础） | 树构建 |
-| 错误路径 | 子树首个失败工具高亮导航（Enter 跳转） | 树 + 滚动 |
-| 树导航 | ↑↓ 在根节点间跳转（对齐用户消息滚动） | 树 + 滚动 |
+| ~~错误路径~~ **✅ S39 已落地** | 模态「定位 ✗」（失败子树动态动作）+ `FirstFailedTool` 跳转失败点 | 树 + 滚动 |
+| ~~树导航~~ **✅ S39 已落地** | Alt+↑/↓ 在根节点间跳转（视口首行定位当前根，边界不回绕） | 树 + 滚动 |
 | 折叠持久化 | FoldTree 存会话文件（重启恢复） | config/io |
 | 对话对比 | 两个子树 diff（工具序列对比） | 导出 + diff 组件 |
 | 子树搜索 | 按内容过滤（工具名/关键字） | 树 + 过滤 |
@@ -115,6 +115,14 @@ end;
   copy/export/fold/close，↑↓/Enter/Esc）；点击根块开模态、点击摘要行展开。
   门测：test_tree 7/7（归属/多根/隐式根/失败标记/块区间/RootOf/折叠视口映射）；
   test_tui_session 集成 5 项（折叠渲染/模态开/模态键/折叠动作/载荷）。
+- S39 已落地（2026-08-12）：`taScrollToRow` 绝对定位原语（smFixed + 钳制下界）
+  + 模态动作动态化【失败子树 → 加「定位 ✗」动作，`FirstFailedTool`（tree 静态
+  派生 + 失败标记）+ `BlockStartRow`（scrollback 块首行）→ 关模态 + 绝对跳转】
+  + Alt+↑/↓ 根级导航（`BlockIndexAtRow0` 定位当前根 → 前/后一根顶，边界不回绕）。
+  loop 快速路径同步修正：`TuiMapKey` 对 kmAlt 修饰的 kcUp/kcDown 让位（此前被
+  无条件映射 `taScrollBy` 截走，真实终端 Alt+↑/↓ 根导航不可达——smoke 8.4 抓出）。
+  门测：test_tree 8/8（+ FirstFailedTool）、test_session 45（+ Alt 导航 + 模态跳转）；
+  smoke 轮 8.4a/b 六消息长会话真字节闭环。
 
 ## 4. 与现有模型关系
 
