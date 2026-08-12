@@ -119,6 +119,7 @@ type
     taScrollTop,
     taScrollBottom,     { 回到末尾跟随 }
     taScrollBy,         { 相对滚动（行数） }
+    taScrollToRow,      { 绝对定位（行号；S39 树导航/失败跳转） }
     taWrapWidth,        { 终端宽度变化 → 重新布局 }
     taLayout,           { 终端尺寸变化 → 重新布局 }
     taTypeChar,         { composer 输入字符 }
@@ -162,7 +163,8 @@ const
   kModalActExport = 1;
   kModalActFold = 2;
   kModalActClose = 3;
-  kModalActCount = 4;
+  kModalActJumpFail = 4;   { S39：定位子树首个失败工具（失败子树才显示） }
+  kModalActCount = 5;
 
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
@@ -352,6 +354,16 @@ begin
           else
             Inc(AState.View.Offset, AArg);
         end;
+      end;
+    taScrollToRow:
+      begin
+        { S39 绝对定位：smFixed + 行号（负数 → 顶；上界由渲染层
+          ViewRow0 钳到 LMax——与 taScrollBy 同语义，dispatch 不越权） }
+        AState.View.Mode := smFixed;
+        if AArg < 0 then
+          AState.View.Offset := 0
+        else
+          AState.View.Offset := AArg;
       end;
     taWrapWidth:
       begin

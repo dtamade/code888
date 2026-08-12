@@ -165,6 +165,38 @@ begin
   CheckTrue(TR.Nodes[3].Failed, 'fail result marked');
 end;
 
+{ S39：FirstFailedTool——子树首个失败工具（错误路径导航定位目标） }
+procedure TestFirstFailedTool;
+var
+  TR: TResponseTree;
+  A: array of TMessage;
+begin
+  { 无失败：全 ok 子树 → -1 }
+  TR := TuiBuildTree(FullSnap);
+  CheckEqual(-1, FirstFailedTool(TR, 0), 'ok subtree no fail');
+  { 工具失败 → 定位到该节点 }
+  A := FullSnap.Messages;
+  A[3] := MsgToolResult('t1', 'call-1', False);
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual(3, FirstFailedTool(TR, 0), 'first failed tool node');
+  { 双根：根 1 全 ok → -1；根 2 含失败 → 该节点 }
+  SetLength(A, 8);
+  A[0] := MsgWithText(mrUser, 'u1', '第一问');
+  A[1] := MsgToolUse('a1', 'call-a', 'bash');
+  A[2] := MsgToolResult('t1', 'call-a', True);
+  A[3] := MsgFinal('a2');
+  A[4] := MsgWithText(mrUser, 'u2', '第二问');
+  A[5] := MsgToolUse('a3', 'call-b', 'grep');
+  A[6] := MsgToolResult('t2', 'call-b', False);
+  A[7] := MsgFinal('a4');
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual(-1, FirstFailedTool(TR, TR.RootIndex[0]), 'root1 no fail');
+  CheckEqual(6, FirstFailedTool(TR, TR.RootIndex[1]), 'root2 fail node');
+  { 越界/负数 → -1 }
+  CheckEqual(-1, FirstFailedTool(TR, -1), 'negative root -1');
+  CheckEqual(-1, FirstFailedTool(TR, TR.NodeCount), 'out of range -1');
+end;
+
 procedure TestSummary;
 var
   TR: TResponseTree;
@@ -208,6 +240,7 @@ begin
   T.Test('rootof', @TestRootOf);
   T.Test('implicit root', @TestImplicitRoot);
   T.Test('failed', @TestFailed);
+  T.Test('first failed tool', @TestFirstFailedTool);
   T.Test('summary', @TestSummary);
   T.Test('fold viewport', @TestTreeFoldViewport);
   if not T.Run then

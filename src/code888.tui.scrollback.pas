@@ -141,6 +141,10 @@ type
     function TotalRows: Int64;
     function WrapWidth: Integer;
 
+    { 块 → 首行显示行号（S39 定位导航：树 BlockFirst → 滚动目标；
+      越界 → 末尾 TotalRows） }
+    function BlockStartRow(ABlockIndex: Integer): Int64;
+
     { 行 → 块索引（视口首行折叠开关定位用；无块返回 -1） }
     function RowBlockIndex(AViewRow0: Int64): Integer;
 
@@ -931,8 +935,7 @@ end;
 
 { 全局逻辑行 → 块（逻辑行数前缀和单调 → 二分；越界 -1） }
 function TScrollbackModel.BlockIndexForLogicalRow(
-  AGlobalLogicalRow: Int64): Integer;
-var
+  AGlobalLogicalRow: Int64): Integer;var
   LLo, LHi, LMid: Integer;
   LAcc: Int64;
 begin
@@ -963,6 +966,22 @@ begin
   if FindBlockForRow(AViewRow0, Result, LWithin) then
     Exit;
   Result := -1;
+end;
+
+{ 块 → 首行显示行号（S39 定位导航）：前序块 RowCount 累加（导航按键频次，
+  O(n) 可接受；越界 → 末尾） }
+function TScrollbackModel.BlockStartRow(ABlockIndex: Integer): Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if ABlockIndex >= System.Length(FBlocks) then
+  begin
+    Result := FTotalRows;
+    Exit;
+  end;
+  for I := 0 to ABlockIndex - 1 do
+    Inc(Result, FBlocks[I].RowCount);
 end;
 
 function TScrollbackModel.ViewRowToLogicalPos(AViewRow0: Int64; ARow, AX: Integer;

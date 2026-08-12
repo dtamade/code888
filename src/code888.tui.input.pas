@@ -96,31 +96,56 @@ begin
     kcDelete:
       Result.Handled := False;    { Delete 键：让位 core IInputEditor DeleteForward }
     kcLeft:
+      { Ctrl/Shift+←：让位 core IInputEditor 词移动/选区（S39 修 loop 快速
+        路径——此前一律 taComposerMove 单格移动，真终端 Ctrl+← 词移动不可达） }
+      if (kmCtrl in AKey.Modifiers) or (kmShift in AKey.Modifiers) then
+        Result.Handled := False
+      else
       begin
         Result.Action := taComposerMove;
         Result.Arg := -1;
       end;
     kcRight:
+      if (kmCtrl in AKey.Modifiers) or (kmShift in AKey.Modifiers) then
+        Result.Handled := False
+      else
       begin
         Result.Action := taComposerMove;
         Result.Arg := 1;
       end;
     kcUp:
       begin
-        { S38：普通模式逐行上滚（composer 多行编辑由 IInputEditor 先行
-          拦截；空输入/拒绝时才落到此处） }
-        Result.Action := taScrollBy;
-        Result.Arg := -1;
+        { S39：Alt+↑ → 让位 ApplyEvent（根级树导航）；普通 ↑↓ 保持
+          S38 消息逐行上滚（composer 多行编辑由 editor 先行拦截） }
+        if kmAlt in AKey.Modifiers then
+          Result.Handled := False
+        else
+        begin
+          Result.Action := taScrollBy;
+          Result.Arg := -1;
+        end;
       end;
     kcDown:
+      if kmAlt in AKey.Modifiers then
+        Result.Handled := False   { S39：Alt+↓ 根导航交 ApplyEvent }
+      else
       begin
         Result.Action := taScrollBy;
         Result.Arg := 1;
       end;
     kcHome:
-      Result.Action := taScrollTop;
+      { S38+3/S39：Ctrl+Home 全局滚顶保留；无修饰 Home 让位 editor 行首
+        （bash 惯例）——此前 TuiMapKey 一律 taScrollTop，真终端快速路径
+        把 Home 截走，ApplyEvent 内的让位逻辑根本走不到 }
+      if kmCtrl in AKey.Modifiers then
+        Result.Action := taScrollTop
+      else
+        Result.Handled := False;
     kcEnd:
-      Result.Action := taScrollBottom;
+      if kmCtrl in AKey.Modifiers then
+        Result.Action := taScrollBottom
+      else
+        Result.Handled := False;
     kcTab:
       Result.Action := taSubviewNext;
     kcPageUp:

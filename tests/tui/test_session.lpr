@@ -956,6 +956,27 @@ begin
     Ev.Key.Code := kcDelete;
     CheckTrue(not TuiMapKey(Ev.Key, 24).Handled,
       'delete key yields to editor delete forward');
+    { S39：Alt+↑/↓ → TuiMapKey 让位——根导航在 ApplyEvent（loop 快速
+      路径此前把 kcUp/kcDown 恒映射 taScrollBy，Alt 导航不可达） }
+    FillChar(Ev, SizeOf(Ev), 0);
+    Ev.Key.Code := kcUp;
+    Ev.Key.Modifiers := [kmAlt];
+    CheckTrue(not TuiMapKey(Ev.Key, 24).Handled,
+      'alt+up yields to ApplyEvent root nav');
+    Ev.Key.Code := kcDown;
+    CheckTrue(not TuiMapKey(Ev.Key, 24).Handled,
+      'alt+down yields to ApplyEvent root nav');
+    { 普通 ↑↓ 保持消息滚动映射（S38 语义不回归） }
+    Ev.Key.Modifiers := [];
+    CheckEqual(Ord(taScrollBy), Ord(TuiMapKey(Ev.Key, 24).Action),
+      'plain down maps to taScrollBy');
+    CheckEqual(1, TuiMapKey(Ev.Key, 24).Arg,
+      'plain down scrolls +1');
+    Ev.Key.Code := kcUp;
+    CheckEqual(Ord(taScrollBy), Ord(TuiMapKey(Ev.Key, 24).Action),
+      'plain up maps to taScrollBy');
+    CheckEqual(-1, TuiMapKey(Ev.Key, 24).Arg,
+      'plain up scrolls -1');
 
     { UTF-8 多字节：'好' = E5 A5 BD }
     OK := FeedBytes(Term, [$E5, $A5, $BD], Ev);
@@ -1716,6 +1737,140 @@ begin
   B.Free;
 end;
 
+{ S39：Alt+↑/↓ 根级导航——用户消息根间跳转；边界不回绕；
+  以视口首行所在根为当前根；内容高于视口（真实长会话） }
+procedure TestAltRootNav;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I: Integer;
+  L: TAnsiLineArray;
+begin
+  { 3 根 × (user + assistant final) = 6 消息各 1 块 → 根块首行 = 0 / 2 / 4；
+    末块 a3 追加 30 行 → 总行 36，LMax = 36-20 = 16 > 0（锚点语义可验证） }
+  SetLength(A, 6);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('第一');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant; A[1].Phase := mpFinalAnswer;
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeTextPart('答一');
+  A[2].Id := 'u2'; A[2].Role := mrUser;
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeTextPart('第二');
+  A[3].Id := 'a2'; A[3].Role := mrAssistant; A[3].Phase := mpFinalAnswer;
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('答二');
+  A[4].Id := 'u3'; A[4].Role := mrUser;
+  SetLength(A[4].Parts, 1); A[4].Parts[0] := MakeTextPart('第三');
+  A[5].Id := 'a3'; A[5].Role := mrAssistant; A[5].Phase := mpFinalAnswer;
+  SetLength(A[5].Parts, 1); A[5].Parts[0] := MakeTextPart('答三');
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 6);
+  for I := 0 to 5 do
+    S.Messages[I] := A[I];
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  L := Default(TAnsiLineArray);
+  System.SetLength(L, 30);
+  for I := 0 to 29 do
+    L[I].Chars := 'more row ' + IntToStr(I);
+  Sess.Model.AppendLines('a3', L);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { follow 起始 → 视口顶在末块 a3（根 u3） }
+  CheckTrue(Sess.State.View.Mode = smFollow, 'starts follow');
+  { Alt+↑：u3 → u2（块 2，首行 2） }
+  Sess.ApplyEvent(KeyCodeEvent(kcUp, [kmAlt]).Key, Fx);
+  CheckTrue(Sess.State.View.Mode = smFixed, 'alt-up fixed');
+  CheckEqual(2, Sess.State.View.Offset, 'alt-up root2 row');
+  { Alt+↑：u2 → u1（行 0） }
+  Sess.ApplyEvent(KeyCodeEvent(kcUp, [kmAlt]).Key, Fx);
+  CheckEqual(0, Sess.State.View.Offset, 'alt-up root1 row');
+  { Alt+↑ 边界：不回绕 }
+  Sess.ApplyEvent(KeyCodeEvent(kcUp, [kmAlt]).Key, Fx);
+  CheckEqual(0, Sess.State.View.Offset, 'alt-up first no-op');
+  { Alt+↓：u1 → u2（行 2） }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, [kmAlt]).Key, Fx);
+  CheckEqual(2, Sess.State.View.Offset, 'alt-down root2 row');
+  { Alt+↓：u2 → u3（行 4） }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, [kmAlt]).Key, Fx);
+  CheckEqual(4, Sess.State.View.Offset, 'alt-down root3 row');
+  { Alt+↓ 边界：不回绕 }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, [kmAlt]).Key, Fx);
+  CheckEqual(4, Sess.State.View.Offset, 'alt-down last no-op');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S39：模态「定位 ✗」——失败子树动作数 5 + 显示并跳转；
+  无失败子树动作数 4 + 隐藏（渲染断言用新 buffer，与既有约定一致：
+  Render 不清 buffer，避免上帧高模态残影） }
+procedure TestModalJumpFail;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I: Integer;
+  R: TToolResult;
+  C: TToolCall;
+begin
+  { u1 子树 bash 失败；u2 子树无失败 }
+  SetLength(A, 6);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('跑一下');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant;
+  C := Default(TToolCall); C.Id := 'c-fail'; C.Name := 'bash';
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeToolUsePart(C);
+  A[2].Id := 't1'; A[2].Role := mrTool;
+  R := Default(TToolResult); R.Id := 'c-fail'; R.Ok := False;
+  R.BodyKind := trbError; R.Error := 'boom';
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeToolResultPart(R);
+  A[3].Id := 'a2'; A[3].Role := mrAssistant; A[3].Phase := mpFinalAnswer;
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('失败了');
+  A[4].Id := 'u2'; A[4].Role := mrUser;
+  SetLength(A[4].Parts, 1); A[4].Parts[0] := MakeTextPart('再试');
+  A[5].Id := 'a3'; A[5].Role := mrAssistant; A[5].Phase := mpFinalAnswer;
+  SetLength(A[5].Parts, 1); A[5].Parts[0] := MakeTextPart('好');
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 6);
+  for I := 0 to 5 do
+    S.Messages[I] := A[I];
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 失败根 u1：动作数 5，动作栏渲染出 locate ✗ }
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal u1 opens');
+  CheckEqual(5, Sess.ModalActCount, 'failed root has 5 actions');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('locate', AllAsString(B)) > 0, 'modal shows locate');
+  { 无失败根 u2：动作数 4，locate 隐藏 }
+  CheckTrue(Sess.ModalOpenRoot('u2'), 'modal u2 opens');
+  CheckEqual(4, Sess.ModalActCount, 'ok root has 4 actions');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('locate', AllAsString(B)) = 0, 'modal hides locate');
+  { 回 u1：↓×4 选中索引 4（locate ✗）→ Enter 关模态 + 跳失败块 }
+  Sess.ModalOpenRoot('u1');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(4, Sess.ModalSel, 'down x4 selects locate');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalRoot, 'modal closed after jump');
+  CheckTrue(Sess.State.View.Mode = smFixed, 'jump -> fixed');
+  { 失败块 = t1（块 2，首行 2） }
+  CheckEqual(2, Sess.State.View.Offset, 'jump to failed block row');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -1723,6 +1878,8 @@ begin
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);
   T.Test('tree modal payload (S22)', @TestTreeModalPayload);
+  T.Test('alt root nav (S39)', @TestAltRootNav);
+  T.Test('modal jump fail (S39)', @TestModalJumpFail);
   T.Test('session render three band', @TestSessionRender);
   T.Test('side panels (M13 S11)', @TestSidePanels);
   T.Test('fold render (M13 S12)', @TestFoldRender);

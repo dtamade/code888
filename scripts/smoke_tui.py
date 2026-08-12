@@ -92,7 +92,15 @@ def run_tui(
     """启动 TUI，按时间表注入按键（秒 → 字节流），等退出；返回全部 PTY 输出。
 
     phases: 每项 (自启动起秒数, 写入字节)；最后一项写完后最多等 idle_after。
+    phase 偏移须严格递增（绝对秒数）——非递增会被同批连发（历史踩坑：8.4
+    错写成相对间隔，enter/alt-up/quit 在 t=6 一起灌入形成竞态）。
     """
+    for i in range(len(phases) - 1):
+        if phases[i][0] >= phases[i + 1][0]:
+            raise SystemExit(
+                f"FAIL: phases must be strictly increasing, got "
+                f"{phases[i][0]} >= {phases[i + 1][0]}"
+            )
     env = dict(os.environ)
     env["TERM"] = "xterm-256color"
     env.pop("ANTHROPIC_API_KEY", None)
@@ -133,6 +141,13 @@ def run_tui(
         os.kill(pid, 9)
         if expect_exit:
             raise SystemExit("FAIL: tui did not exit on /quit")
+    # S39+：子进程提前非零退出 = 崩溃（此前 EOF 静默返回，崩溃轮次
+    #   可能靠内容断言侥幸放行——8.5 路径补全崩溃即属此类）
+    if p != 0 and expect_exit and os.waitstatus_to_exitcode(st) != 0:
+        raise SystemExit(
+            "FAIL: tui crashed (exit=" +
+            str(os.waitstatus_to_exitcode(st)) + ")"
+        )
     return data
 
 
@@ -328,11 +343,11 @@ def main() -> int:
         d78 = run_tui(
             temp_home78,
             [
-                (1.5, b"/"),          # 打开 slash 菜单
-                (0.6, b"\x1b[B"),    # ↓ 选中 /new
-                (0.6, b"\x1b[B"),    # ↓ 再选（/continue 是第 3 项）
-                (0.6, b"\n"),        # Enter 执行选中（菜单关）
-                (3.0, b"/quit\n"),
+                (2.5, b"/"),          # 打开 slash 菜单
+                (3.1, b"\x1b[B"),    # ↓ 选中 /new
+                (3.7, b"\x1b[B"),    # ↓ 再选（/continue 是第 3 项）
+                (4.3, b"\n"),        # Enter 执行选中（菜单关）
+                (7.3, b"/quit\n"),
             ],
         )
         s78 = "\n".join(render_screen(d78))
@@ -367,10 +382,10 @@ def main() -> int:
             temp_home80,
             [
                 (1.5, b"hello world"),
-                (0.8, b"\x7f"),          # Backspace 删 'd'
-                (0.8, b"\x08"),          # ^H = Ctrl+Backspace 删词 'worl'
-                (1.5, b"\n"),            # 发送后消息区渲染最终文本
-                (3.0, b"/quit\n"),
+                (2.3, b"\x7f"),          # Backspace 删 'd'
+                (3.1, b"\x08"),          # ^H = Ctrl+Backspace 删词 'worl'
+                (4.6, b"\n"),            # 发送后消息区渲染最终文本
+                (7.6, b"/quit\n"),
             ],
         )
         s80 = "\n".join(render_screen(d80))
@@ -382,7 +397,11 @@ def main() -> int:
                 "--- screen ---\n" + s80
             )
         # 轮 7.9：终端 bracketed paste 整包 → composer 粘贴（core evPaste）
-        # 200~ 起 / 201~ 止；跑完后 /quit 干净退出 + 画面含粘贴文本
+        # 200~ 起 / 201~ 止；提交后消息区含粘贴文本 + /quit 干净退出。
+        # 历史坑（S39+ 实抓）：直接「粘贴后 /quit」——'/' 会接在末尾行形成
+        # "print(i)/quit" 路径 token → 列不存在的目录 → ENotFoundError 崩
+        # 或被当普通消息提交、永不退出（旧 run_tui 无崩溃检测还静默吞掉）。
+        # 修正：先 Enter 提交粘贴内容（进消息区），再在空 composer 上 /quit。
         temp_home79 = tempfile.mkdtemp(prefix="code888-smoke79-")
         print("PHASE round7.9", flush=True)
         paste_payload = "for i in range(3):\n    print(i)"
@@ -390,7 +409,8 @@ def main() -> int:
             temp_home79,
             [
                 (1.5, b"\x1b[200~" + paste_payload.encode() + b"\x1b[201~"),
-                (3.0, b"/quit\n"),
+                (2.5, b"\n"),            # 提交粘贴内容 → 消息区
+                (4.5, b"/quit\n"),
             ],
         )
         s79 = "\n".join(render_screen(d79))
@@ -399,6 +419,151 @@ def main() -> int:
                 "FAIL(round7.9): bracketed paste did not land in composer\n"
                 "--- screen ---\n" + s79
             )
+        # 轮 8.1：Home/End 编辑态行首/尾（S38+3 真实字节；上轮承诺缺轮补齐）——
+        # 'hello' → \x1b[H 行首 → 'X' → \x1b[F 行尾 → '!' → 发送 'Xhello!'
+        temp_home81 = tempfile.mkdtemp(prefix="code888-smoke81-")
+        print("PHASE round8.1", flush=True)
+        d81 = run_tui(
+            temp_home81,
+            [
+                (1.5, b"hello"),
+                (2.3, b"\x1b[HX"),
+                (3.1, b"\x1b[F!"),
+                (4.3, b"\n"),
+                (7.3, b"/quit\n"),
+            ],
+        )
+        s81 = "\n".join(render_screen(d81))
+        if "Xhello!" not in s81:
+            raise SystemExit(
+                "FAIL(round8.1): Home/End line start/end did not work\n"
+                "--- screen ---\n" + s81
+            )
+        # 轮 8.2：Ctrl+Delete 前向删词（\x1b[3;5~）——'hello world' → Home
+        # → Ctrl+Delete 删 'hello' → 发送 → 消息区 ' world'（'hello' 消失）
+        temp_home82 = tempfile.mkdtemp(prefix="code888-smoke82-")
+        print("PHASE round8.2", flush=True)
+        d82 = run_tui(
+            temp_home82,
+            [
+                (1.5, b"hello world"),
+                (2.3, b"\x1b[H"),
+                (3.1, b"\x1b[3;5~"),
+                (4.3, b"\n"),
+                (7.3, b"/quit\n"),
+            ],
+        )
+        s82 = "\n".join(render_screen(d82))
+        if ("hello" in s82) or ("world" not in s82):
+            raise SystemExit(
+                "FAIL(round8.2): ctrl+delete word-forward did not work\n"
+                "--- screen ---\n" + s82
+            )
+        # 轮 8.3：Ctrl+← 词移动（\x1b[1;5D）——'abc def' → Ctrl+←（光标到
+        # 'def' 前）→ '!' → Ctrl+←（到 'abc' 前）→ 'X' → End → '?' →
+        # 发送 → 消息区 'Xabc !def?'（Xabc 断言证明两次词移动 + 行尾）
+        temp_home83 = tempfile.mkdtemp(prefix="code888-smoke83-")
+        print("PHASE round8.3", flush=True)
+        d83 = run_tui(
+            temp_home83,
+            [
+                (1.5, b"abc def"),
+                (2.3, b"\x1b[1;5D!"),
+                (3.1, b"\x1b[1;5DX"),
+                (3.9, b"\x1b[F?"),
+                (5.1, b"\n"),
+                (8.1, b"/quit\n"),
+            ],
+        )
+        s83 = "\n".join(render_screen(d83))
+        if "Xabc" not in s83:
+            raise SystemExit(
+                "FAIL(round8.3): ctrl+left word move did not work\n"
+                "--- screen ---\n" + s83
+            )
+        # 轮 8.4：S39 Alt+↑/↓ 根级导航（真缺口验证：composer 上行数上限 6，
+        # 单条粘贴即满——6 条 6 行消息 → 42 行 >> 31 行视口，底视口时本帧
+        # 对齐 mid-turn，Alt+↑ 才有看得见的位移）：
+        # A 跑：Alt+↑ → 跳到根 1 顶（one-marker 进视口、six-marker 掉出）；
+        # B 跑：Alt+↑ 后 Alt+↓ → 回到根 2 顶（two/six-marker 可见、
+        # one-marker 不可见——双向独立断言）
+
+        def build_long_convo():
+            def msg(kw):
+                return kw + "\n" + "\n".join(
+                    "l%d" % i for i in range(2, 7)
+                )  # 6 行 = composer 上限
+
+            marks = ["one-marker", "two-marker", "three-marker",
+                     "four-marker", "five-marker", "six-marker"]
+            ph = [(1.5, b"\x1b[200~" + msg(marks[0]).encode() + b"\x1b[201~")]
+            t = 1.5
+            for i in range(6):
+                t += 1.2
+                ph.append((t, b"\n"))
+                if i < 5:
+                    t += 1.5
+                    ph.append(
+                        (t, b"\x1b[200~" + msg(marks[i + 1]).encode() +
+                         b"\x1b[201~")
+                    )
+            return ph
+
+        # 6 条消息：1.5+6*1.2+5*1.5 = 16.2 最后 Enter；Alt+↑ 在 18.7
+        temp_home84a = tempfile.mkdtemp(prefix="code888-smoke84a-")
+        print("PHASE round8.4a", flush=True)
+        d84a = run_tui(
+            temp_home84a,
+            build_long_convo() + [
+                (18.7, b"\x1b[1;3A"),   # Alt+↑：跳到根 1 顶
+                (21.2, b"/quit\n"),
+            ],
+        )
+        s84a = "\n".join(render_screen(d84a))
+        if ("one-marker" not in s84a) or ("six-marker" in s84a):
+            raise SystemExit(
+                "FAIL(round8.4a): alt+up root nav did not jump to first root\n"
+                "--- screen ---\n" + s84a
+            )
+        temp_home84b = tempfile.mkdtemp(prefix="code888-smoke84b-")
+        print("PHASE round8.4b", flush=True)
+        d84b = run_tui(
+            temp_home84b,
+            build_long_convo() + [
+                (18.7, b"\x1b[1;3A"),   # Alt+↑：根 1 顶
+                (20.0, b"\x1b[1;3B"),   # Alt+↓：回到根 2 顶
+                (22.5, b"/quit\n"),
+            ],
+        )
+        s84b = "\n".join(render_screen(d84b))
+        if (("two-marker" not in s84b) or
+                ("six-marker" not in s84b) or
+                ("one-marker" in s84b)):
+            raise SystemExit(
+                "FAIL(round8.4b): alt+down root nav did not return to "
+                "second root\n--- screen ---\n" + s84b
+            )
+        # 轮 8.5：路径补全 fail-soft（S39+）——composer 文本后按 '/' 形成
+        # "c/" 路径 token → 列不存在的 c/ 目录 → 桥容错返回空候选，TUI 不得崩
+        # （此前 ENotFoundError 从补全路径穿透主循环，真机打字即崩：
+        #   'c' + '/' → opendir c/ 未捕获异常——run_tui 崩溃检测+内容双断言）
+        temp_home85 = tempfile.mkdtemp(prefix="code888-smoke85-")
+        print("PHASE round8.5", flush=True)
+        d85 = run_tui(
+            temp_home85,
+            [
+                (1.5, b"c"),           # 单字符，无补全
+                (2.0, b"/"),           # "c/" → 路径 token → 列 c/（不存在）
+                (2.5, b"\x7f\x7f"),    # 清空 composer
+                (3.0, b"/quit\n"),
+            ],
+        )
+        s85 = "\n".join(render_screen(d85))
+        if ("ENotFoundError" in s85) or ("unhandled exception" in s85):
+            raise SystemExit(
+                "FAIL(round8.5): path completion crashed the TUI\n"
+                "--- screen ---\n" + s85
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
@@ -406,6 +571,8 @@ def main() -> int:
             "+ round7 /new + round7.5 /help menu + round7.8 "
             "arrow-select + round7.9 bracketed paste + round8.0 delete/word-delete + "
             "round8.1 home/end + round8.2 ctrl+delete + round8.3 ctrl+left-word "
+            "+ round8.4a/b alt+up/down root nav (6-msg convo) "
+            "+ round8.5 path-completion fail-soft "
             "(clean exits on 1-3,5-7)"
         )
         return 0
@@ -420,6 +587,16 @@ def main() -> int:
             shutil.rmtree(temp_home75, ignore_errors=True)
         if "temp_home7" in dir():
             shutil.rmtree(temp_home7, ignore_errors=True)
+        if "temp_home81" in dir():
+            shutil.rmtree(temp_home81, ignore_errors=True)
+        if "temp_home82" in dir():
+            shutil.rmtree(temp_home82, ignore_errors=True)
+        if "temp_home83" in dir():
+            shutil.rmtree(temp_home83, ignore_errors=True)
+        if "temp_home84a" in dir():
+            shutil.rmtree(temp_home84a, ignore_errors=True)
+        if "temp_home84b" in dir():
+            shutil.rmtree(temp_home84b, ignore_errors=True)
         if temp_home:
             shutil.rmtree(temp_home, ignore_errors=True)
 

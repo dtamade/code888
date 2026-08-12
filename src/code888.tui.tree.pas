@@ -50,11 +50,14 @@ type
   快照以响应开头（续跑加载）→ 合成隐式根 }
 function TuiBuildTree(const ASnap: TSessionSnapshot): TResponseTree;
 
+{ 子树首个失败工具节点（Nodes 下标；TREE.md §3.3 错误路径导航用；
+  [ARoot, 下一根) 内第一个 Kind=rkTool 且 Failed 的节点；无 → -1） }
+function FirstFailedTool(const ATree: TResponseTree; ARoot: Integer): Integer;
+
 implementation
 
 { 子树区间内任一节点 Failed（根 + 后代；折叠摘要 ✗ 标记） }
-function LSubtreeFailed(const ATree: TResponseTree; ARoot: Integer): Boolean;
-var
+function LSubtreeFailed(const ATree: TResponseTree; ARoot: Integer): Boolean;var
   LI: Integer;
   LEnd: Integer;
 begin
@@ -216,6 +219,24 @@ end;
 function TResponseTree.NodeCount: Integer;
 begin
   Result := System.Length(Nodes);
+end;
+
+{ 子树首个失败工具节点（S39 错误路径导航）：[ARoot, 下一根) 内第一个
+  rkTool 且 Failed；无失败/越界 → -1 }
+function FirstFailedTool(const ATree: TResponseTree; ARoot: Integer): Integer;
+var
+  LI, LEnd: Integer;
+begin
+  Result := -1;
+  if (ARoot < 0) or (ARoot >= System.Length(ATree.Nodes)) then
+    Exit;
+  LEnd := ARoot + 1;
+  while (LEnd < System.Length(ATree.Nodes)) and
+    (ATree.Nodes[LEnd].Kind <> rkRoot) do
+    Inc(LEnd);
+  for LI := ARoot + 1 to LEnd - 1 do
+    if (ATree.Nodes[LI].Kind = rkTool) and ATree.Nodes[LI].Failed then
+      Exit(LI);
 end;
 
 function TResponseTree.RootCount: Integer;

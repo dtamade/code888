@@ -202,6 +202,9 @@ type
     procedure ApplyScrollDrag(AX, AY: Integer);
     function SubtreeLastBlock(ARoot: Integer): Integer;
     function ModalRootNode: Integer;
+    function ModalActCount: Integer;               { S39：动作数（失败子树 +1） }
+    procedure ModalJumpToFail(out AEffects: array of TTuiEffect); { S39 定位 ✗ }
+    function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
     procedure RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
     { S24 会话 picker：注入列表并打开（loop 经 efListSessions → 桥.ListRecent） }
@@ -958,6 +961,64 @@ begin
       Exit(LI);
 end;
 
+{ S39 模态动作数：子树含失败工具 → 显示「定位 ✗」（5 项）；否则 4 项 }
+function TuiSession.ModalActCount: Integer;
+begin
+  Result := kModalActCount;
+  if (FState.ModalRoot = '') or
+    (FirstFailedTool(FTree, ModalRootNode) < 0) then
+    Result := kModalActCount - 1;
+end;
+
+{ S39 定位子树首个失败工具：关模态 + 滚动到失败工具块首行 }
+procedure TuiSession.ModalJumpToFail(out AEffects: array of TTuiEffect);
+var
+  LNode: Integer;
+  LRow: Int64;
+begin
+  LNode := FirstFailedTool(FTree, ModalRootNode);
+  if LNode < 0 then
+    Exit;
+  LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
+  ApplyAction(taModalClose, 0, '', AEffects);
+  ApplyAction(taScrollToRow, LRow, '', AEffects);
+end;
+
+{ S39 Alt+↑/↓ 根级树导航：以视口首行所在根为当前根，跳前一/后一根
+  （边界不回绕；无根/越界 → 0） }
+function TuiSession.NavigateRoot(ADelta: Integer;
+  out AEffects: array of TTuiEffect): Integer;
+var
+  LCurBlock, LRootNode, LCurPos, LI, LTarget: Integer;
+  LRow: Int64;
+begin
+  Result := 0;
+  if FTree.RootCount = 0 then
+    Exit;
+  LCurBlock := BlockIndexAtRow0;
+  if LCurBlock < 0 then
+    Exit;
+  LRootNode := FTree.RootOf(LCurBlock);
+  if LRootNode < 0 then
+    Exit;
+  LCurPos := -1;
+  for LI := 0 to FTree.RootCount - 1 do
+    if FTree.RootIndex[LI] = LRootNode then
+    begin
+      LCurPos := LI;
+      Break;
+    end;
+  if LCurPos < 0 then
+    Exit;
+  LTarget := LCurPos + ADelta;
+  if (LTarget < 0) or (LTarget >= FTree.RootCount) then
+    Exit;
+  LRow := FModel.BlockStartRow(
+    FTree.Nodes[FTree.RootIndex[LTarget]].BlockFirst);
+  ApplyAction(taScrollToRow, LRow, '', AEffects);
+  Result := 1;
+end;
+
 { 块 → 拼接其所有逻辑行（行间 #10） }
 procedure LAppendBlockLines(var AText: AnsiString; const ABlock: TScrollbackBlock);
 var
@@ -1089,8 +1150,8 @@ begin
   if FState.ModalRoot <> '' then
   begin
     case AEv.Code of
-      kcUp: ApplyAction(taModalSelPrev, kModalActCount, '', AEffects);
-      kcDown: ApplyAction(taModalSelNext, kModalActCount, '', AEffects);
+      kcUp: ApplyAction(taModalSelPrev, ModalActCount, '', AEffects);
+      kcDown: ApplyAction(taModalSelNext, ModalActCount, '', AEffects);
       kcEnter: ApplyAction(taModalAction, FState.ModalSel, '', AEffects);
       kcEsc: ApplyAction(taModalClose, 0, '', AEffects);
     else
@@ -1177,6 +1238,16 @@ begin
           Exit(0);
         end;
     end;
+  end;
+  { S39：Alt+↑/↓ 根级树导航（用户消息根之间跳转；放补全面板之后——
+    面板开时 ↑↓ 家族留给面板；editor/滚动分支之前——Alt 直达根导航，
+    不落 core IInputEditor） }
+  if (AEv.Code in [kcUp, kcDown]) and (kmAlt in AEv.Modifiers) then
+  begin
+    if AEv.Code = kcUp then
+      Exit(NavigateRoot(-1, AEffects))
+    else
+      Exit(NavigateRoot(1, AEffects));
   end;
   { S38：composer 空时 ↑↓ 让位消息滚动（有内容 = 多行编辑光标优先，
     core IInputEditor 恒吃 ↑↓；此处先于 editor 拦截空输入态） }
@@ -1325,10 +1396,12 @@ begin
       end;
     taModalAction:
       begin
-        { S22 模态动作：拷贝/导出 = IO 载荷；折叠/关闭交 dispatch 纯状态 }
+        { S22 模态动作：拷贝/导出 = IO 载荷；S39 定位失败 = 关模态+跳转；
+          折叠/关闭交 dispatch 纯状态 }
         case AArg of
           kModalActCopy: ModalCopy;
           kModalActExport: ModalExport;
+          kModalActJumpFail: ModalJumpToFail(AEffects);
         else
           Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
         end;
@@ -1854,8 +1927,9 @@ end;
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
 procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
 const
+  { 动作名（S39 增「locate ✗」；无失败子树的模态动态隐藏——循环用 ModalActCount） }
   kActionNames: array[0..kModalActCount - 1] of string =
-    ('copy', 'export', 'fold', 'close');
+    ('copy', 'export', 'fold', 'close', 'locate ✗');
 var
   LRoot, LSub: Integer;
   LNodes: array of Integer;
@@ -1920,9 +1994,9 @@ begin
   end;
   ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
   Inc(LRow);
-  { 动作栏（选中高亮；Enter 执行） }
+  { 动作栏（选中高亮；Enter 执行；失败子树多「locate ✗」项） }
   LText := '';
-  for LK := 0 to kModalActCount - 1 do
+  for LK := 0 to ModalActCount - 1 do
   begin
     if FState.ModalSel = LK then
       LText := LText + '[' + kActionNames[LK] + '] '

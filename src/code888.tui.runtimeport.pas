@@ -21,6 +21,7 @@ uses
   nextpas.core.sync,
   nextpas.core.thread,
   nextpas.core.fs.dir,
+  nextpas.core.errors,
   code888.protocol,
   code888.provider,
   code888.provider.fake,
@@ -464,7 +465,17 @@ var
 begin
   Result := Default(TDirEntryArray);
   LPath := TuiResolveListDirBase(FRoot, ABase);
-  LAll := FsReadDir(LPath);
+  { S39+：目录不存在/无权限 → 空候选（fail-soft）——此前 ENotFoundError
+    从补全路径穿透到主循环直接崩 TUI（真机：composer 文本后按 '/' 形成
+    "cx/" 路径 token → opendir cx/ 抛未捕获异常） }
+  try
+    LAll := FsReadDir(LPath);
+  except
+    on E: ENotFoundError do
+      Exit;
+    on E: EPermissionError do
+      Exit;
+  end;
   LN := 0;
   for LI := 0 to System.Length(LAll) - 1 do
   begin

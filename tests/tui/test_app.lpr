@@ -215,6 +215,12 @@ begin
   CheckEqual(0, St.View.Offset, 'clamp at 0');
   TuiDispatch(St, taScrollBottom, 0, '', Fx);
   CheckTrue(St.View.Mode = smFollow, 'back to follow');
+  { S39：绝对定位（树导航/失败跳转原语） }
+  TuiDispatch(St, taScrollToRow, 42, '', Fx);
+  CheckTrue(St.View.Mode = smFixed, 'scrollToRow -> fixed');
+  CheckEqual(42, St.View.Offset, 'scrollToRow absolute');
+  TuiDispatch(St, taScrollToRow, -1, '', Fx);
+  CheckEqual(0, St.View.Offset, 'scrollToRow negative -> top');
 end;
 
 { 宽度/布局注入 }
