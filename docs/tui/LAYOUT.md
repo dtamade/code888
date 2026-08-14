@@ -1,6 +1,6 @@
 # TUI 响应式布局与交互设计（M13 · LAYOUT）
 
-> 状态：设计 v2（2026-08-09，一审修订）· 实现切片见 §10 · 变更走 git + 本文件先行
+> 状态：活跃（设计 v2，2026-08-09，一审修订）· 实现切片见 §10 · 变更走 git + 本文件先行
 > 权威实现落点：`code888.tui.layout`（断点/面板/选区纯函数）+ core.tui 渲染管线（S2–S5）
 > 关联：CONTRACT §4（契约同步见 §9）· docs/nextpas-core-bridge.md · docs/tui/PERFORMANCE.md
 > 视图系统（面板/块渲染器/子代理）：`VIEWS.md`（本文件是布局层，VIEWS 是内容层）

@@ -1,5 +1,7 @@
 # TUI 性能设计（PERFORMANCE.md）
 
+> **状态**：活跃（性能硬目标：TUI 渲染超 grok-build；三仓对照 + 验收基准，§4.1 全指标实测落 nextpas.core.bench）
+
 > **硬目标（产品）：TUI 渲染性能必须超过 grok-build。**
 > 本文件是性能维度的三仓对照 + 架构机制 + 验收基准。契约权威：[CONTRACT.md](./CONTRACT.md) §5。
 

@@ -1,6 +1,6 @@
 # 工作台面板设计（M13 · WORKBENCH）
 
-> 状态：设计 v1（2026-08-09）· 底部交互容器：输入 + 命令 + 任务 + 子代理
+> 状态：活跃（设计 v1，2026-08-09）· 底部交互容器：输入 + 命令 + 任务 + 子代理
 > 关联：LAYOUT.md（底部区 rect）· VIEWS.md（子视图复用）· UX.md（配色/动画）
 > 权威落点：core `widget.panel`（WithBorderSet=Rounded）+ `widget.input_editor`（多行）
 > + `widget.command_palette` / `widget.list`；code888 只做组合与主题

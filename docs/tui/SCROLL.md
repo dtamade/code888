@@ -1,6 +1,6 @@
 # 滚动与滚动条设计（M13 · SCROLL）
 
-> 状态：设计 v1（2026-08-09）· 全项目统一滚动语义 + 鼠标拖拽 + 自动隐藏
+> 状态：活跃（设计 v1，2026-08-09）· 全项目统一滚动语义 + 鼠标拖拽 + 自动隐藏
 > 关联：LAYOUT.md（槽位几何）· VIEWS.md（可滚动区域清单）· S4/S5（scrollback 定位）
 > 权威落点：core `widget.scrollbar`（`IScrollbar`：HitAt/OffsetFromDragY/Thumb/Page）+
 > code888 统一滚动控制器（`code888.tui.scroll`）

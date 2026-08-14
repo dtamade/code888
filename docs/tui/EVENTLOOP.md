@@ -1,6 +1,6 @@
 # 事件循环与运行时集成（M13 · S23 EVENTLOOP）
 
-> 状态：设计 + 实现（2026-08-09）· 门测 `make test-loop`
+> 状态：活跃（设计 + 实现，S23 已落地）· 门测 `make test-loop`
 > 关联：README.md（总线架构）· CONTRACT.md（D27 双路径）· WORKBENCH.md
 > 权威落点：core `TApp`（轮询主循环）+ `code888.tui.runtimeport`（运行时桥）
 

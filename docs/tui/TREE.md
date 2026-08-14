@@ -1,6 +1,6 @@
 # 消息响应树设计（M13 · TREE）
 
-> 状态：设计 v1（2026-08-09）· 用户消息 → 其全部响应的父子关系
+> 状态：活跃（设计 v1 + S22/S39-S44 落地记录；S43/S44=08-14 见 CLOSEOUT-M13 §2.4）· 用户消息 → 其全部响应的父子关系
 > 关联：protocol（TMessage/TPart/TStreamDelta）· S4 块流 · VIEWS.md（块渲染）· WORKBENCH.md
 > 权威落点：`code888.tui.tree`（派生树，纯函数可单测）；不修改 protocol 与块流模型
 
@@ -216,6 +216,8 @@ end;
 | 切片 | 内容 | 门测 |
 |------|------|------|
 | S22 响应树 | TuiBuildTree + 树级折叠（FoldTree/视口映射截断）+ 对话模态（子树摘要/拷贝 core TClipboard/导出 Markdown/折叠/关闭） | 归属规则（多根/续跑隐式根）、RootOf 二分、Summary、折叠渲染（1 行摘要/展开恢复）、模态动作（拷贝载荷/导出文本） |
+
+S22 之后逐切片落地细节见 §3.3（S39 定位/导航、S41 折叠持久化、S42 统计、S43 搜索、S44 对话对比）；全模块切片总表见 [`README.md`](README.md) §6.2（SLICES 台账）。
 
 S22 依赖 S10（会话接入）与 S13（拷贝链）；导出文件路径依赖 core.io（D27）。
 

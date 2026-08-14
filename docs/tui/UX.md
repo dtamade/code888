@@ -1,6 +1,6 @@
 # TUI 体验层设计（M13 · UX）
 
-> 状态：设计 v1（2026-08-09）· 动画/代码高亮/slash 高级感/复用/选择深化
+> 状态：活跃（设计 v1，2026-08-09）· 动画/代码高亮/slash 高级感/复用/选择深化
 > 关联：`LAYOUT.md`（布局/选择状态机）· `VIEWS.md`（块渲染器/面板）· PERFORMANCE.md（预算）
 > 权威落点：动画 → `code888.tui.motion`（+core 反哺）；高亮 → `code888.tui.syntax`；
 > slash 渲染器 → VIEWS.md 块/面板体系
