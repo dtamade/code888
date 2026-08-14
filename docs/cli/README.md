@@ -1,6 +1,6 @@
 # cli/README.md
 
-> **状态**：M11 增量 · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M11 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 DONE） · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/cli — 用户入口层（Phase 0）
 
 ## 1. 模块职责
@@ -11,7 +11,7 @@ cli 是 code888 的**用户入口层**，位于五平面架构的最顶层（Sur
 
 具体职责：
 
-- **命令解析**：将 `argv` 解析为结构化的 `CliCommand` 枚举，区分 analyze、server lsp、version 等子命令
+- **命令解析**：将 `argv` 解析为结构化的 `CliCommand` 枚举，区分 analyze / server lsp·daemon / tui / version 等子命令（`tui` = M13 S23 真终端入口，经 `LaunchTui`）
 - **帮助输出**：响应 `--help`，输出用法说明
 - **模式切换**：根据子命令选择运行模式（直接执行 / LSP 服务 / 守护进程）
 - **错误处理**：捕获解析错误，输出友好提示并返回正确的退出码
@@ -29,6 +29,7 @@ cli 的核心类型，表示解析后的用户意图：
 type
   CliCommand = (
     Analyze,      // code888 analyze <file>
+    Tui,          // code888 tui（M13 S23：LaunchTui 真终端）
     ServerLsp,    // code888 server lsp [--stdio]
     Version       // code888 version
   );
@@ -48,9 +49,10 @@ function RunCli(args: array of string): int;
 
 1. 参数为空或含 `--help` → 调用 `PrintHelp()`，返回 0
 2. 匹配 `analyze` → 返回 `Analyze` 命令
-3. 匹配 `server lsp` → 返回 `ServerLsp` 命令
-4. 匹配 `version` → 返回 `Version` 命令
-5. 无法匹配 → 输出错误信息，返回 1
+3. 匹配 `tui` → 返回 `Tui` 命令（→ `LaunchTui(ttGrokNight)`，阻塞至 /quit 退出 0）
+4. 匹配 `server lsp` → 返回 `ServerLsp` 命令
+5. 匹配 `version` → 返回 `Version` 命令
+6. 无法匹配 → 输出错误信息，返回 1
 
 ### 2.3 命令分发模型
 

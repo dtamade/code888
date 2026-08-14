@@ -42,7 +42,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| 检查 `TCliCommand` / `CliCommand` 枚举 | 恰好包含 `Analyze`、`ServerLsp`、`Version` 三个变体（与 CONTRACT §2 一致） |
+| 检查 `TCliCommand` / `CliCommand` 枚举 | 与 CONTRACT §2 全量一致（含 `ccTui` / `ccServerDaemon` / 会话旗标 `ccResume`/`ccContinue`/`ccSessionId`），无遗漏无冗余 |
 
 ---
 
@@ -118,7 +118,19 @@
 
 | 输入 | 预期 |
 |------|------|
-| `PrintHelp()` | 输出包含 `analyze`、`server lsp`、`version` |
+| `PrintHelp()` | 输出包含 `analyze`、`server lsp`、`version`、`tui` |
+
+**TC-FUNC-012**：`tui` 子命令分发
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['tui'])` | 解析 → `ccTui`，下层桩收到 LaunchTui 调用返回 0 |
+
+**TC-FUNC-013**：`tui` 会话旗标解析层
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['tui', '-r', '<id>'])` | `-r` 在解析层识别成功（不报用法错误）；ccTui 分支不接收 SessMode/SessId，旗标不向下传递 |
 
 ---
 
@@ -297,18 +309,18 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 11 | P0 |
+| 核心功能 | TC-FUNC | 13 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **39** | — |
+| **合计** | — | **41** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |
 |----------|----------|
-| CONTRACT §2 `CliCommand` 三变体 | TC-COMPILE-003, TC-FUNC-003..009 |
+| CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012 |
 | CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-ERR-005..007 |
 | ARCHITECTURE §4 解析与分发数据流 | TC-FUNC-001..009, TC-EDGE-001..009 |
 | ARCHITECTURE §7.1 唯一入口 / 只分发 | TC-INV-001..003 |

@@ -7,6 +7,7 @@
 验证 [CONTRACT.md](../CONTRACT.md) 与 [ARCHITECTURE.md](../ARCHITECTURE.md)，以及决策 **D10 / D21 / D27**：
 
 - `RunTui` / `RenderSnapshot` / `TuiEvent` / `TuiCommand` 表面完整
+- 实现入口 = cli `tui` → `LaunchTui(ttGrokNight)`（M13 S23，真终端主循环）；`RunTui` / `RenderSnapshot` 为契约层稳定 API
 - 渲染只消费 **只读** `SessionSnapshot`（经 runtime.GetState）
 - **Agent 路径**只上送 runtime；**呈现路径**只经 `nextpas.core.tui`
 - **禁止**直访 workspace / provider HTTP；**禁止**自造第二套 TUI 内核
@@ -345,8 +346,10 @@
 | ARCH §5 邻模块 | TC-DEP-002/003, TC-FUNC-006 |
 | ARCH §7 快照只读 / Cancel | TC-INV-003/005, TC-ERR-001 |
 | **D10 / D16 / D21 / D27** | TC-INV-001/005/006/007, TC-D27-*, TC-DEP-004/005 |
-| **DESIGN-FROM-GROK** 三区 / Dispatch 无 IO / slash 表 / picker | TC-D27-001..003, TC-INV-006, 架构审查 |
+| 可选 UX 附录（曾对照 grok-build；非依赖、非开工门槛，本门测不以其为准） | TC-D27-001..003, TC-INV-006 |
 
 ---
 
-本文件作为 tui 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段；D27 产品面可与 Phase 6 实现同步达标（建议 P6a→P6b，见 DESIGN-FROM-GROK §5）。
+> **口径注记**：合计 45 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-tui` 18 个二进制套件。两者不混算；套件/条目全量数唯一权威 = ROADMAP §8（design-conventions §6.3）。
+
+本文件作为 tui 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段；D27 产品面可与 Phase 6 实现同步达标（建议 P6a→P6b，见可选 UX 附录归档件 §5）。

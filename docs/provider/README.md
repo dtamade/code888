@@ -1,6 +1,6 @@
 # provider — 大模型语义出站
 
-> **状态**：M3 DONE · 门测 `make test-provider` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M3 DONE（D28） · 门测 `make test-provider` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > **对外说话**；必须说回 protocol。  
 > 真源：[CONTRACT.md](CONTRACT.md) · [ARCHITECTURE.md](ARCHITECTURE.md)
 

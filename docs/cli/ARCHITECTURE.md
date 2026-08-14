@@ -28,7 +28,7 @@ cli 位于五平面中的第1层（Surfaces），是 code888 的**唯一用户�
 
 | 职责 | 说明 |
 |------|------|
-| 命令解析 | 将 `argv` 解析为 `CliCommand` 枚举（Analyze / ServerLsp / Version），是 cli 与下层的唯一契约 |
+| 命令解析 | 将 `argv` 解析为 `CliCommand` 枚举（Analyze / Tui / ServerLsp / ServerDaemon / Version），是 cli 与下层的唯一契约 |
 | 帮助输出 | 响应 `--help`，输出用法说明；每个子命令都支持 `--help` |
 | 模式切换 | 根据子命令选择运行模式：直接执行 / LSP 服务 / 守护进程（`--lsp`、`--daemon`） |
 | 错误处理 | 捕获解析错误，输出友好提示并返回正确退出码 |
@@ -43,7 +43,9 @@ cli 位于五平面中的第1层（Surfaces），是 code888 的**唯一用户�
 type
   TCliCommand = (
     Analyze,      // code888 analyze <file> [--options]
+    Tui,          // code888 tui（M13 S23：LaunchTui 真终端）
     ServerLsp,    // code888 server lsp [--stdio]
+    ServerDaemon, // code888 server daemon [--addr IP] [--port N]
     Version       // code888 version
   );
 ```
@@ -59,10 +61,12 @@ flowchart TD
     C -->|--help| D[PrintHelp → exit 0]
     C -->|version| E[输出版本号 → exit 0]
     C -->|analyze| F[TCliCommand.Analyze]
+    C -->|tui| T[TCliCommand.Tui → LaunchTui]
     C -->|server lsp| G[TCliCommand.ServerLsp]
     C -->|无法匹配| H[输出错误 → exit 1]
 
     F --> I[DispatchAnalyze]
+    T --> U[code888.tui.launch：真终端主循环 → /quit 退出 0]
     G --> J[DispatchServerLsp]
 
     I -->|委托| K[runtime 状态机]

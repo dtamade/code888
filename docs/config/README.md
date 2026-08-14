@@ -1,6 +1,6 @@
 # config/README.md
 
-> **状态**：M9 DONE · 门测 `make test-config` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M9 DONE（S1-S4：+值校验 schema） · 门测 `make test-config` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/config — 配置导航（Phase 0）
 
 ## 1. 模块职责

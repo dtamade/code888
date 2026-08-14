@@ -69,7 +69,7 @@
 | **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池 | D24 |
 | **M13** | `tui` | 增量（S1-S44 全 DONE；含后缀 S32+/S33b/S35b/S38+/S38+2/S38+3/S39+） | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿（条目数见 §8）；最近落地 2026-08-14（S43/S44）；逐切片台账见 tui/SLICES.md，落地记录见 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
 
-**状态：** DONE · **NEXT** · QUEUED · 增量（已有骨架，按依赖加厚，不单独「从零开分支乱改」）
+**状态：** `DONE` · `DONE（限定）` · `增量` · `增量（限定）` · `增量（S1-SN 全 DONE）`（五词规范见 [`../design-conventions.md`](../design-conventions.md) §6.3；QUEUED / NEXT 仅限本表内部口径与 §2 Phase 表）
 
 **runtime / cli** 标「增量」：P1 已有空壳；**禁止**在未完成 M2/M3 前把 runtime 写成大泥球。每次只加「调用已稳定模块 API」的薄编排。
 

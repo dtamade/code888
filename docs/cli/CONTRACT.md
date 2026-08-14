@@ -16,6 +16,7 @@
 type TCliCommand = (
   ccNone, ccVersion, ccHelp,        // version / help
   ccAnalyze,                        // code888 analyze …
+  ccTui,                            // code888 tui（M13 S23：LaunchTui 真终端）
   ccServerLsp, ccServerDaemon,      // code888 server lsp / daemon
   ccResume, ccContinue, ccSessionId,// 会话选择旗标（D23），解析后进入 TCliSessionMode
   ccUnknown
@@ -48,6 +49,7 @@ procedure PrintHelp;
 | `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → 打印末条 assistant 文本 → **0**；`ERuntimeError` → **1**；session corrupt → **2**；`--tools`（任意位置）装配 `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（exec 保持 Phase 3 拒绝桩） |
 | `code888 server lsp …` | **真跑（M12 S2）**：`--stdio` → `RunLspStdioServer`（LSP initialize/initialized/shutdown/exit + `code888/*` 扩展经 AgentServer）；无 `--stdio` → 退出 **1**（提示需 --stdio） |
 | `code888 server daemon …` | **真跑（M12 S11）**：TCP JSON-RPC daemon；`--addr 127.0.0.1`（缺省）/ `--port N`（缺省 0 系统分配）；无效 flag/port → 退出 **1** |
+| `code888 tui` | **真跑（M13 S23）**：解析 `tui` → `ccTui` → `LaunchTui(ttGrokNight)`（装配 `code888.tui.launch`，真终端主循环，`/quit` 或 Ctrl+C 退出 0）；`-r/-c/-s` 会话旗标仅解析不传递（ccTui 分支不接收 SessMode/SessId） |
 | 未知子命令 | 退出 **1** |
 | 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2** |
 
@@ -93,7 +95,7 @@ analyze 执行时：
 ## 8. 开发契约
 
 - 改前读本 CONTRACT
-- 仅 `nextpas.core.process` 级参数读取（及帮助输出）；禁止 cli 直连 fs/git/http/tui 作为业务路径
+- 仅 `nextpas.core.process` 级参数读取（及帮助输出）；禁止 cli 直连 fs/git/http/tui 作为业务路径（**豁免**：`tui` 子命令经 tui 模块 launch 装配 `LaunchTui`，不经 cli 实现 UI 业务）
 - 子命令扩展：先改枚举与帮助，再分发
 - 会话旗标变更：同步 D23 与 session 列表/最近序定义（`meta.json` 的 updated 时间）
 
@@ -105,6 +107,7 @@ analyze 执行时：
 | [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | D21 |
 | [../session/CONTRACT.md](../session/CONTRACT.md) | D19 |
 | [../provider/CONTRACT.md](../provider/CONTRACT.md) | D22 Fake/Replay |
+| [../tui/README.md](../tui/README.md) | M13 tui（`tui` 子命令落点） |
 | [../design-conventions.md](../design-conventions.md) | 决策表 |
 | [../reference-codebases.md](../reference-codebases.md) | grok/codex 对照 |
 | [../plans/discussion-roadmap.md](../plans/discussion-roadmap.md) | 定型轮次 |

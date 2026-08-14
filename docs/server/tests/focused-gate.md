@@ -246,6 +246,8 @@
 | 依赖约束 | TC-DEP | 4 | P1 |
 | **合计** | — | **32** | — |
 
+> **口径注记**：合计 32 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 4 个二进制套件（test_agent 29 / test_rpc 9 / test_daemon 7 / test_transport 7，条目数见 ROADMAP §8）。两者不混算。
+
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |

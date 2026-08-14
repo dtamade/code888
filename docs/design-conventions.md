@@ -340,7 +340,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | 3 | 增量 | tools **D25** 最小集（M4-M6 + tools S1-S10 DONE；GitDiff 显式占位——core.git diff facade 缺口，反哺后收口） |
 | 4 | **DONE** | worktree + **Apply L1+L2（D26）**（M7 S1-S38，49 门测） |
 | 5 | 增量 | 权限强化（六轮深化）+ hooks S1-S3 最小集 |
-| 6 | QUEUED（S1 主题切片 DONE） | **D27** TUI（core.tui） |
+| 6 | 增量（S1-S44 全 DONE） | **D27** TUI（core.tui） |
 | 7 | LATER | 反哺 core 缺口收口 |
 
 定型史档案：[`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md)。
