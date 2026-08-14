@@ -95,6 +95,7 @@ type
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
     FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
+    FModalSearchHits: array of Integer; { S43 搜索命中节点下标缓存（查询变更重建） }
     { S33 输入框自动补全（session 私有交互态；不入 reducer）
       —— FCompletionDirs 目录条目由桥注入（TUI 不直接碰 fs） }
     FCompletionOpen: Boolean;
@@ -209,6 +210,11 @@ type
     function ModalRootNode: Integer;
     function ModalActCount: Integer;               { S39：动作数（失败子树 +1） }
     procedure ModalJumpToFail(out AEffects: array of TTuiEffect); { S39 定位 ✗ }
+    procedure ModalSearchJump(out AEffects: array of TTuiEffect); { S43 搜索跳转（先关模态再跳） }
+    procedure RebuildModalSearchHits;   { S43 按查询重建 FModalSearchHits }
+    function ModalSearchCount: Integer; { S43 命中总数（测试/渲染） }
+    function ModalSearchHits(out V: array of Integer): Integer; { S43 命中下标拷贝 }
+    function ModalSearchSelIndex: Integer; { S43 选中索引 getter（测试） }
     function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
     procedure RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -984,7 +990,7 @@ begin
       Exit(LI);
 end;
 
-{ S39 模态动作数：子树含失败工具 → 显示「定位 ✗」（5 项）；否则 4 项 }
+{ S39 模态动作数：子树含失败工具 → 显示「定位 ✗」（6 项）；否则 5 项 }
 function TuiSession.ModalActCount: Integer;
 begin
   Result := kModalActCount;
@@ -1003,6 +1009,70 @@ begin
   if LNode < 0 then
     Exit;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
+  ApplyAction(taModalClose, 0, '', AEffects);
+  ApplyAction(taScrollToRow, LRow, '', AEffects);
+end;
+
+{ S43 按当前查询重建命中缓存（查询/根变更后调用；无效根 → 清空） }
+procedure TuiSession.RebuildModalSearchHits;
+var
+  LRoot: Integer;
+begin
+  LRoot := ModalRootNode;
+  if LRoot < 0 then
+  begin
+    System.SetLength(FModalSearchHits, 0);
+    Exit;
+  end;
+  System.SetLength(FModalSearchHits, FTree.NodeCount);
+  System.SetLength(FModalSearchHits,
+    TuiSearchTree(FTree, LRoot, FState.ModalSearch, FModalSearchHits));
+end;
+
+{ S43 命中总数（缓存；测试/渲染计数） }
+function TuiSession.ModalSearchCount: Integer;
+begin
+  Result := System.Length(FModalSearchHits);
+end;
+
+{ S43 命中下标拷贝（测试镜像；返回命中总数） }
+function TuiSession.ModalSearchHits(out V: array of Integer): Integer;
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.Length(FModalSearchHits) - 1 do
+    if LI < System.Length(V) then
+      V[LI] := FModalSearchHits[LI];
+  Result := System.Length(FModalSearchHits);
+end;
+
+{ S43 选中索引 getter（测试） }
+function TuiSession.ModalSearchSelIndex: Integer;
+begin
+  Result := FState.ModalSearchSel;
+end;
+
+{ S43 搜索跳转（单键原子，同构 ModalJumpToFail）：复位搜索态 → 关模态 → 滚动到
+  命中节点块首行；零命中/空查询/游标越界 → no-op（零 effect） }
+procedure TuiSession.ModalSearchJump(out AEffects: array of TTuiEffect);
+var
+  LHitN, LSel, LNode: Integer;
+  LRow: Int64;
+begin
+  LHitN := System.Length(FModalSearchHits);
+  if LHitN = 0 then
+    Exit;
+  LSel := FState.ModalSearchSel;
+  if LSel < 0 then
+    LSel := 0
+  else if LSel >= LHitN then
+    LSel := LHitN - 1;
+  LNode := FModalSearchHits[LSel];
+  LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
+  FState.ModalSearch := '';
+  FState.ModalSearchSel := 0;
+  FState.ModalSearchOpen := False;
+  FState.ModalSel := kModalActSearch;
   ApplyAction(taModalClose, 0, '', AEffects);
   ApplyAction(taScrollToRow, LRow, '', AEffects);
 end;
@@ -1172,6 +1242,57 @@ begin
   { S22 对话模态：↑↓ 选动作 / Enter 执行选中 / Esc 关闭（其余键忽略） }
   if FState.ModalRoot <> '' then
   begin
+    { S43 搜索子模态：字符/退格/↑↓/Enter/Esc 全在子分支消费（对齐 S26 picker
+      独占输入范式；不经 TuiMapKey、不新增全局键路径） }
+    if FState.ModalSearchOpen then
+    begin
+      case AEv.Code of
+        kcChar:
+          if AEv.Ch >= 32 then
+          begin
+            FState.ModalSearch := FState.ModalSearch +
+              UTF8EncodeToStr(AEv.Ch);
+            FState.ModalSearchSel := 0;
+            RebuildModalSearchHits;
+          end
+          else
+            Exit(0);
+        kcBackspace:
+          if FState.ModalSearch <> '' then
+          begin
+            FState.ModalSearch := System.Copy(FState.ModalSearch, 1,
+              System.Length(FState.ModalSearch) - 1);
+            FState.ModalSearchSel := 0;
+            RebuildModalSearchHits;
+          end
+          else
+            Exit(0);
+        kcUp:
+          if FState.ModalSearchSel > 0 then
+            Dec(FState.ModalSearchSel)
+          else
+            Exit(0);
+        kcDown:
+          if FState.ModalSearchSel < System.Length(FModalSearchHits) - 1 then
+            Inc(FState.ModalSearchSel)
+          else
+            Exit(0);
+        kcEnter:
+          ModalSearchJump(AEffects);
+        kcEsc:
+          begin
+            { Esc 两段式第一段：关搜索回动作栏（选中落 search） }
+            FState.ModalSearch := '';
+            FState.ModalSearchSel := 0;
+            FState.ModalSearchOpen := False;
+            FState.ModalSel := kModalActSearch;
+            System.SetLength(FModalSearchHits, 0);
+          end;
+      else
+        Exit(0);
+      end;
+      Exit(0);
+    end;
     case AEv.Code of
       kcUp: ApplyAction(taModalSelPrev, ModalActCount, '', AEffects);
       kcDown: ApplyAction(taModalSelNext, ModalActCount, '', AEffects);
@@ -1424,6 +1545,7 @@ begin
         case AArg of
           kModalActCopy: ModalCopy;
           kModalActExport: ModalExport;
+          kModalActSearch: TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
           kModalActJumpFail: ModalJumpToFail(AEffects);
         else
           Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
@@ -1951,9 +2073,10 @@ end;
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
 procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
 const
-  { 动作名（S39 增「locate ✗」；无失败子树的模态动态隐藏——循环用 ModalActCount） }
+  { 动作名（S39 增「locate ✗」、S43 增「search」；无失败子树的模态动态隐藏——循环用 ModalActCount） }
   kActionNames: array[0..kModalActCount - 1] of string =
-    ('copy', 'export', 'fold', 'close', 'locate ✗');
+    ('copy', 'export', 'search', 'fold', 'close', 'locate ✗');
+  kModalSearchMaxHits = 8;   { S43 搜索命中渲染上限（对齐 S24 picker kMaxRows 封顶范式） }
 var
   LRoot, LSub: Integer;
   LNodes: array of Integer;
@@ -1962,20 +2085,107 @@ var
   LRow: Integer;
   LText, LTitle: string;
   LS: TSubtreeStats;
+  LHitN, LH: Integer;
 begin
   if FState.ModalRoot = '' then
     Exit;
   LRoot := ModalRootNode;
   if LRoot < 0 then
     Exit;
-  SetLength(LNodes, FTree.NodeCount);
-  LSub := FTree.SubtreeOf(LRoot, LNodes);
   LBoxW := ALayout.Scrollback.Width;
   if LBoxW > 56 then
     LBoxW := 56;
-  LBoxH := LSub + 4;                        { 标题 + 节点 + 统计脚注 + 分隔 + 动作 }
   LX := ALayout.Scrollback.X +
     (ALayout.Scrollback.Width - LBoxW) div 2;
+
+  { S43 搜索模式：标题/查询行/命中区/分隔/动作栏；框高与节点数解耦 }
+  if FState.ModalSearchOpen then
+  begin
+    LHitN := System.Length(FModalSearchHits);
+    LH := LHitN;
+    if LH > kModalSearchMaxHits then
+      LH := kModalSearchMaxHits;
+    if LH < 1 then
+      LH := 1;   { 0 命中 → 'no matches' 空态占位行 }
+    LBoxH := 4 + LH;
+    LY := ALayout.Scrollback.Bottom - LBoxH - 1;
+    if LY < ALayout.Scrollback.Y then
+      LY := ALayout.Scrollback.Y;
+    LRow := LY;
+    LTitle := ' search ' + FState.ModalRoot;
+    if FState.ModalSearch <> '' then
+      LTitle := LTitle + ' · ' + FState.ModalSearch;
+    if System.Length(LTitle) > LBoxW - 2 then
+      LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+    ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
+    Inc(LRow);
+    LText := '> ' + FState.ModalSearch;
+    if FState.ModalSearch <> '' then
+      LText := LText + ' · ' + IntToStr(LHitN) + ' 命中';
+    ABuf.SetString(LX + 1, LRow, LText,
+      StyleFgBg(FTheme.Dim, FTheme.Surface));
+    Inc(LRow);
+    if LHitN = 0 then
+    begin
+      ABuf.SetString(LX + 1, LRow, 'no matches',
+        StyleFgBg(FTheme.Dim, FTheme.Surface));
+      Inc(LRow);
+    end
+    else
+    begin
+      { 命中区（新写循环，不复用普通节点循环；镜像断行守卫：末行留分隔/动作栏） }
+      LK := 0;
+      while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
+      begin
+        case FTree.Nodes[FModalSearchHits[LK]].Kind of
+          rkRoot:
+            begin
+              LText := '❯ ' + FModel.BlockAt(
+                FTree.Nodes[FModalSearchHits[LK]].BlockFirst).Lines[0].Chars;
+              if System.Length(LText) > LBoxW - 2 then
+                LText := System.Copy(LText, 1, LBoxW - 2);
+            end;
+          rkTool:
+            begin
+              LText := '  ▸ ' + FTree.Nodes[FModalSearchHits[LK]].ToolName;
+              if FTree.Nodes[FModalSearchHits[LK]].Failed then
+                LText := LText + ' · ✗';
+            end;
+          rkFinal:
+            LText := '  ✔ reply';
+          else
+            LText := '  · thinking'
+        end;
+        if FTree.Nodes[FModalSearchHits[LK]].TokensUsed > 0 then
+          LText := LText + ' · ' +
+            FormatTokensCompact(FTree.Nodes[FModalSearchHits[LK]].TokensUsed) +
+            ' tok';
+        if System.Length(LText) > LBoxW - 2 then
+          LText := System.Copy(LText, 1, LBoxW - 2);
+        if FState.ModalSearchSel = LK then
+          ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
+        else
+          ABuf.SetString(LX + 1, LRow, LText,
+            StyleFgBg(FTheme.Dim, FTheme.Surface));
+        Inc(LRow);
+        Inc(LK);
+      end;
+    end;
+    ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
+    Inc(LRow);
+    { 动作栏：0 命中时 [jump] dim（不可跳），[close] 恒可 }
+    LText := ' [jump]  [close] ';
+    if LHitN = 0 then
+      ABuf.SetString(LX + 1, LRow, LText,
+        StyleFgBg(FTheme.Dim, FTheme.Surface))
+    else
+      ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
+    Exit;
+  end;
+
+  SetLength(LNodes, FTree.NodeCount);
+  LSub := FTree.SubtreeOf(LRoot, LNodes);
+  LBoxH := LSub + 4;                        { 标题 + 节点 + 统计脚注 + 分隔 + 动作 }
   LY := ALayout.Scrollback.Bottom - LBoxH - 1;
   if LY < ALayout.Scrollback.Y then
     LY := ALayout.Scrollback.Y;

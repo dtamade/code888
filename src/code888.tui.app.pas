@@ -105,6 +105,9 @@ type
     FoldTree: array of string;    { 树级折叠根 Id 集（S22；摘要行点击展开） }
     ModalRoot: string;            { 对话模态打开的根 Id；空 = 无模态 }
     ModalSel: Integer;            { 模态动作选中索引（0..动作数-1） }
+    ModalSearch: string;          { S43 搜索查询串（模态子分支逐字符追加） }
+    ModalSearchSel: Integer;      { S43 搜索命中选中索引（0..命中数-1，不回绕） }
+    ModalSearchOpen: Boolean;     { S43 搜索子模态开关（仅 ModalRoot<>'' 有意义） }
     RecentOpen: Boolean;          { S24 会话 picker 打开（/resume 无参触发） }
     RecentSel: Integer;           { picker 选中索引（0..列表数-1） }
     RecentFilter: string;         { S26 picker 过滤串（字符键递增；空 = 全量） }
@@ -161,10 +164,11 @@ const
   { 对话模态动作索引（TREE.md §3.2 动作栏） }
   kModalActCopy = 0;
   kModalActExport = 1;
-  kModalActFold = 2;
-  kModalActClose = 3;
-  kModalActJumpFail = 4;   { S39：定位子树首个失败工具（失败子树才显示） }
-  kModalActCount = 5;
+  kModalActSearch = 2;   { S43：子树搜索（常显） }
+  kModalActFold = 3;
+  kModalActClose = 4;
+  kModalActJumpFail = 5; { S39：定位子树首个失败工具（失败子树才显示） }
+  kModalActCount = 6;
 
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
@@ -535,9 +539,17 @@ begin
       begin
         AState.ModalRoot := AArgStr;
         AState.ModalSel := 0;
+        AState.ModalSearch := '';
+        AState.ModalSearchSel := 0;
+        AState.ModalSearchOpen := False;
       end;
     taModalClose:
-      AState.ModalRoot := '';
+      begin
+        AState.ModalRoot := '';
+        AState.ModalSearch := '';
+        AState.ModalSearchSel := 0;
+        AState.ModalSearchOpen := False;
+      end;
     taRecentSelNext:
       { 不回绕：默认选中第一个有历史会话（S31），回绕会把它环回空会话 }
       if (AArg > 0) and (AState.RecentSel < AArg - 1) then
@@ -569,6 +581,16 @@ begin
           Exit(0)
         else if AArg = kModalActExport then
           Exit(0)
+        else if AArg = kModalActSearch then
+        begin
+          { S43：进入搜索子模态（清查询；命中实时派生） }
+          if AState.ModalRoot <> '' then
+          begin
+            AState.ModalSearchOpen := True;
+            AState.ModalSearch := '';
+            AState.ModalSearchSel := 0;
+          end;
+        end
         else if AArg = kModalActFold then
         begin
           { 折叠开关：按根 Id 切换（与 taToggleTreeFold 同语义） }
@@ -590,7 +612,12 @@ begin
           end;
         end
         else if AArg = kModalActClose then
-          AState.ModalRoot := '';
+          begin
+            AState.ModalRoot := '';
+            AState.ModalSearch := '';
+            AState.ModalSearchSel := 0;
+            AState.ModalSearchOpen := False;
+          end;
       end;
   end;
 end;
