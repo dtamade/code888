@@ -2,7 +2,7 @@
 
 > 状态：活跃（设计 v1，2026-08-09）· 布局见 `LAYOUT.md`（本文件是其内容层：面板与块渲染）
 > 关联：LAYOUT.md §3（区域 rect）· CONTRACT §4 · S4 块模型（`code888.tui.scrollback`）
-> 审查：`LAYOUT-REVIEW.md`（三审覆盖本文件）
+> 审查：[`../archive/tui/LAYOUT-REVIEW.md`](../archive/tui/LAYOUT-REVIEW.md)（三审覆盖本文件）
 
 ## 0. 设计目标
 

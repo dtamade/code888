@@ -3,7 +3,6 @@
 > **状态**：M13 增量（S1-S44 全 DONE） · 门测 `make test-tui` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/tui — TUI 界面导航（Phase 0 / Phase 6 目标面）  
 > 决策 **D10 / D21 / D27**；契约 [CONTRACT.md](CONTRACT.md)；呈现只认 **`nextpas.core.tui`**。  
-> 可选 UX 附录：[DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md)（非依赖、非开工门槛）。  
 > **性能硬目标（超 grok-build）**：[PERFORMANCE.md](./PERFORMANCE.md)（对照 + 验收基准）。
 ## 1. 模块职责
 
@@ -227,27 +226,60 @@ module-registry：`tui` 允许依赖 `nextpas.core.tui`；实现阶段可只读 
 
 ## 6. 相关文档
 
-| 文档 | 用途 |
-|------|------|
-| [CONTRACT.md](CONTRACT.md) | **D27** 双路径、Phase6 面、反哺 |
-| [LAYOUT.md](LAYOUT.md) | **响应式布局/断点/面板/文本选择**（宽·窄·竖屏设计，S8） |
-| [VIEWS.md](VIEWS.md) | **视图系统**：区域面板 + 块渲染器注册表（thinking/工具/diff/文件块）+ 子代理面板 + 覆盖层 |
-| [UX.md](UX.md) | **体验层**：动画系统（颜色缓动/预算）+ 代码高亮（极性安全/行级缓存）+ slash 高级感 + 四层复用 |
-| [WORKBENCH.md](WORKBENCH.md) | **工作台面板**：圆角容器 + 明暗配比规范 + 子视图切换条（输入/slash/todo/子代理）+ 多行输入 |
-| [SCROLL.md](SCROLL.md) | **统一滚动**：键位全景 + 鼠标拖拽（core 数学）+ 自动隐藏 + 全区域复用 |
-| [TREE.md](TREE.md) | **消息响应树**：用户消息→响应子树（派生索引/两级折叠/对话模态：拷贝/导出）|
-| [DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md) | 可选 UX 附录（三区/slash 灵感；非依赖） |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 位置、数据流、应用内子系统 |
-| [tests/focused-gate.md](tests/focused-gate.md) | 含 **TC-D27-*** |
-| [../session/CONTRACT.md](../session/CONTRACT.md) | Snapshot / ListSessions（picker） |
-| [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | D21 GetState / RunTurn* / Cancel |
-| [../cli/README.md](../cli/README.md) | Surface 入口 |
-| [../design-conventions.md](../design-conventions.md) | **D10 / D27**、五平面 |
-| [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | core.tui 反哺 |
-| [../module-registry.md](../module-registry.md) | tui → core.tui + runtime |
-| [../architecture/overview.md](../architecture/overview.md) | 总图 |
+| 文档 | 分类 | 用途 |
+|------|------|------|
+| [README.md](README.md) | 导航 | 模块入口、职责、依赖边界、本索引 |
+| [CONTRACT.md](CONTRACT.md) | 契约 | **D27** 双路径、Phase6 面、反哺 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 设计 | 位置、数据流、应用内子系统 |
+| [DESIGN.md](DESIGN.md) | 设计 | 交互设计总纲（主题/状态机/Dispatch） |
+| [LAYOUT.md](LAYOUT.md) | 设计 | 响应式布局/断点/面板/文本选择（宽·窄·竖屏） |
+| [VIEWS.md](VIEWS.md) | 设计 | 视图系统：区域面板 + 块渲染器注册表 + 子代理面板 + 覆盖层 |
+| [UX.md](UX.md) | 设计 | 体验层：动画系统 + 代码高亮 + slash 高级感 + 四层复用 |
+| [WORKBENCH.md](WORKBENCH.md) | 设计 | 工作台面板：圆角容器 + 明暗配比 + 子视图切换条 + 多行输入 |
+| [SCROLL.md](SCROLL.md) | 设计 | 统一滚动：键位全景 + 鼠标拖拽（core 数学）+ 自动隐藏 |
+| [TREE.md](TREE.md) | 设计 | 消息响应树：派生索引/两级折叠/对话模态（拷贝/导出） |
+| [EVENTLOOP.md](EVENTLOOP.md) | 设计 | 事件循环（真终端 + 会话集成，S23 已落地） |
+| [PERFORMANCE.md](PERFORMANCE.md) | 设计 | 性能硬目标（对照 grok-build）+ 验收基准 |
+| [SLICES.md](SLICES.md) | 台账 | M13 切片台账（S1–S44 按落点分组） |
+| [tests/focused-gate.md](tests/focused-gate.md) | 门测 | 45 规范用例（含 **TC-D27-***） |
+| [CLOSEOUT-M13.md](CLOSEOUT-M13.md) | 进程存档 | M13 收口报告（非权威；权威 = ROADMAP §1.3/§8） |
+| [../archive/tui/DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md) | 历史 | 曾对照 grok-build 的 UX 附录（非依赖） |
+| [../archive/tui/LAYOUT-REVIEW.md](../archive/tui/LAYOUT-REVIEW.md) | 历史 | LAYOUT v1 审查记录（P0 已并入 LAYOUT.md v2） |
+| [../session/CONTRACT.md](../session/CONTRACT.md) | 外链 | Snapshot / ListSessions（picker） |
+| [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | 外链 | D21 GetState / RunTurn* / Cancel |
+| [../cli/README.md](../cli/README.md) | 外链 | Surface 入口 |
+| [../design-conventions.md](../design-conventions.md) | 外链 | **D10 / D27**、五平面 |
+| [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | 外链 | core.tui 反哺 |
+| [../module-registry.md](../module-registry.md) | 外链 | tui → core.tui + runtime |
+| [../architecture/overview.md](../architecture/overview.md) | 外链 | 总图 |
 
-### 6.1 开发指南
+### 6.1 分类规则
+
+- **导航/契约/设计/台账/门测**：模块活跃文档；状态行五词标注见 design-conventions §6.3。
+- **进程存档**：收口/复盘记录，非权威（权威 = ROADMAP §1.3/§8 + CONTRACT/TREE）。
+- **历史**：已归档至 `../archive/tui/`（git mv 保历史）；链接一律指归档位。
+- **外链**：跨模块引用，指向各自权威落点。
+
+### 6.2 M13 切片落地总表
+
+> 进程台账详见 [SLICES.md](SLICES.md)；状态权威 = [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3/§8。
+
+| 组 | 切片 | 落点文档 |
+|----|------|----------|
+| 主题/总纲 | S1、S7 | DESIGN.md |
+| 渲染管线 | S2-S6 | PERFORMANCE.md §4 |
+| 布局 | S8-S10 | LAYOUT.md |
+| 视图系统 | S11-S15 | VIEWS.md · SCROLL.md |
+| 体验层 | S16-S18 | UX.md |
+| 工作台 | S19-S20 | WORKBENCH.md |
+| 统一滚动 | S21 | SCROLL.md |
+| 事件循环 | S23 | EVENTLOOP.md |
+| 会话集成 | S24-S31 | ROADMAP §8 · EVENTLOOP.md |
+| 键位/补全/编辑态 | S32-S38+3 | ROADMAP §8 · tui-keyboards.md |
+| 响应树+对话模态 | S22、S39、S41-S44 | TREE.md · CLOSEOUT-M13.md |
+| 编辑/杂项 | S40 | ROADMAP §8 |
+
+### 6.3 开发指南
 
 1. 改前读 `CONTRACT.md`（D27）  
 2. 补丁只在 tui 内；agent 写路径只上送 runtime  
@@ -255,7 +287,7 @@ module-registry：`tui` 允许依赖 `nextpas.core.tui`；实现阶段可只读 
 4. 按需重绘，避免忙等；尺寸变化走 core  
 5. 新增 slash：先改 CONTRACT 表再实现  
 
-### 6.2 设计决策索引
+### 6.4 设计决策索引
 
 | ID | 决策 |
 |----|------|
@@ -264,7 +296,7 @@ module-registry：`tui` 允许依赖 `nextpas.core.tui`；实现阶段可只读 
 | **D27** | 双路径 + 强制反哺 + Phase6 slash/picker/代码渲染 |
 | D7 | Event 为主；UI 按需 GetState |
 
-### 6.3 Phase 索引
+### 6.5 Phase 索引
 
 | Phase | 内容 |
 |-------|------|

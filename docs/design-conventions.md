@@ -307,7 +307,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D24 | Server：**stdio + daemon 均入契约**；**一进程多 Session 池 + 显式 sessionId 路由**；扩展 method 前缀 `code888/*`；VSCode **CLI+LSP 双路径**（实现可分期）（见 [`server/CONTRACT.md`](./server/CONTRACT.md)） |
 | D25 | Tools 目录：Phase3 **ReadFile/GitStatus/WriteFile/Exec(桩可)** 必达，**GitDiff 显式占位**（依赖 core.git 未绑定的 diff facade，反哺后收口；见 [`ROADMAP`](./plans/ROADMAP.md) §1.3 M5），ListDir 建议，FetchUrl 占位(Net)；class 映射见 tools+permission CONTRACT；Exec=受控例外+白名单（D2/D6） |
 | D26 | worktree：**Apply L1+L2 同为 Phase4 必达**；isolation 默认 **none**（Subagent 同）；托管 **`.code888/worktrees/<id>/`**；materializer 默认 **auto**（linked 优先）；L3 dirty 仍默认关（见 [`workspace/worktree/CONTRACT.md`](./workspace/worktree/CONTRACT.md)） |
-| D27 | TUI：Agent 只经 runtime；呈现只经 **nextpas.core.tui** 并强制反哺；Phase6 三区+slash+picker（产品骨架可参考 grok，**实现不依赖 grok**；见 CONTRACT + 可选 DESIGN-FROM-GROK） |
+| D27 | TUI：Agent 只经 runtime；呈现只经 **nextpas.core.tui** 并强制反哺；Phase6 三区+slash+picker（产品骨架可参考 grok，**实现不依赖 grok**；见 CONTRACT + 可选 archive/tui/DESIGN-FROM-GROK） |
 | D28 | 真 Provider：在 **core.http+json** 上 **自写**协议适配（无厂商 SDK）；Phase2 必达 OpenAI 兼容（completions 流式+非流式）+ Anthropic Messages；可扩展 responses/Gemini/Grok…（见 provider CONTRACT + [`plans/vendor-protocols.md`](./plans/vendor-protocols.md)） |
 
 ---

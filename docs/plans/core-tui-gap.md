@@ -128,7 +128,7 @@ uses
 ## 7. 对 code888 的直接建议
 
 1. **依赖声明**：registry 已写 `nextpas.core.tui + runtime`；实现时 **ext 为默认**，full 按控件表引入。  
-2. **产品骨架**：以 [`../tui/CONTRACT.md`](../tui/CONTRACT.md) §4 为准（三区、Dispatch、scrollback 块、slash）；可选灵感见 [`../tui/DESIGN-FROM-GROK.md`](../tui/DESIGN-FROM-GROK.md)。 
+2. **产品骨架**：以 [`../tui/CONTRACT.md`](../tui/CONTRACT.md) §4 为准（三区、Dispatch、scrollback 块、slash）；可选灵感见 [`../archive/tui/DESIGN-FROM-GROK.md`](../archive/tui/DESIGN-FROM-GROK.md)。 
 3. **粘合层要薄**：Snapshot 投影 + Effect→runtime；绘制交给 core。  
 4. **性能**：大会话优先 `TVirtualList`；流式 stick 见反哺 T2。  
 5. **门测**：`backend.test` + TC-D27。  

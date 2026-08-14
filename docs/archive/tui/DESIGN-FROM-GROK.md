@@ -1,9 +1,11 @@
+> **状态**：历史（曾对照 grok-build 的 UX 灵感附录，非 CONTRACT 替代件）· 现行设计见 `../../tui/DESIGN.md`。
+>
 # TUI 可选 UX 附录（曾对照 grok-build）
 
 > **非依赖、非 CONTRACT 替代件。**  
 > 实现底座 = **nextpas.core.tui**；agent 发令 = **runtime**（D27）。  
 > 本文只整理 Scrollback / Composer / slash 等**交互灵感**；写代码不 `uses` grok。  
-> 缺口 **反哺 core.tui**。契约权威：[CONTRACT.md](./CONTRACT.md)。
+> 缺口 **反哺 core.tui**。契约权威：[CONTRACT.md](../../tui/CONTRACT.md)。
 
 ---
 
@@ -270,13 +272,13 @@ code888.tui.*
 
 | 文档 | 用途 |
 |------|------|
-| [CONTRACT.md](./CONTRACT.md) | D27 硬约束 |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | 模块位置 |
-| [README.md](./README.md) | 导航 |
-| [tests/focused-gate.md](./tests/focused-gate.md) | TC-D27-* |
-| [../plans/core-tui-gap.md](../plans/core-tui-gap.md) | core 控件对照 |
-| [../plans/phase1.md](../archive/plans/phase1.md) | P1 不做 TUI |
-| [../reference-codebases.md](../reference-codebases.md) | grok/codex 索引 |
+| [CONTRACT.md](../../tui/CONTRACT.md) | D27 硬约束 |
+| [ARCHITECTURE.md](../../tui/ARCHITECTURE.md) | 模块位置 |
+| [README.md](../../tui/README.md) | 导航 |
+| [tests/focused-gate.md](../../tui/tests/focused-gate.md) | TC-D27-* |
+| [../plans/core-tui-gap.md](../../plans/core-tui-gap.md) | core 控件对照 |
+| [../plans/phase1.md](../../archive/plans/phase1.md) | P1 不做 TUI |
+| [../reference-codebases.md](../../reference-codebases.md) | grok/codex 索引 |
 | grok `xai-grok-pager` user-guide 03/04/17 | 交互与会话 |
 | grok `app/mod.rs` 注释、`dispatch/`、`scrollback/`、`slash/` | 架构 |
 

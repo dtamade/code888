@@ -83,7 +83,7 @@
 - 测试 **nextpas.core.test**；基准 **nextpas.core.bench**  
 - **测试计数唯一法** → tests/*.lpr 的 `T.Test(` 注册条目数（N passed=通过用例数非断言数）；全量 make test 当日写「X 套件 / Y 条目」→ ROADMAP §8；本页与根 README 不复制数字（规范见 design-conventions §6.3）  
 - **新增/移动/归档文档** → 同步本页 + tui/README §6 索引 + make docs-check  
-- **归档纪律** → 一律 git mv；批次映射登记 `archive/README.md` + 本页事件日志（日期+批次+映射）  
+- **归档纪律** → 一律 git mv；批次映射登记 `archive/README.md`（含事件日志：日期+批次+映射）  
 
 ## 档案（archive/）
 

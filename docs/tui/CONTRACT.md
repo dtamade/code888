@@ -2,7 +2,7 @@
 
 > code888/tui — TUI 界面契约（Phase 0 / Phase 6 目标面）  
 > 决策 **D10 / D21 / D27**；实现只认 **`nextpas.core.tui` + runtime**。  
-> 三区/slash 等产品骨架以本 CONTRACT 为准；[`DESIGN-FROM-GROK.md`](./DESIGN-FROM-GROK.md) 仅为可选 UX 附录（非依赖）。
+> 三区/slash 等产品骨架以本 CONTRACT 为准；[`DESIGN-FROM-GROK.md`](../archive/tui/DESIGN-FROM-GROK.md) 仅为可选 UX 附录（非依赖）。
 ## 1. 模块职责
 
 提供终端用户界面：**高性能**会话渲染（含代码高亮/大缓冲）、输入与编辑器向能力、slash 命令、会话列表 picker、状态显示。
@@ -62,7 +62,7 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 仅宽屏启用、`/panels` 可开关、**不承载对话语义、不改变消息流**
 （设计：`LAYOUT.md` §4；与 CONTRACT §4 三带语义不冲突）。
 
-可选 UX 展开（块类型、键位、parity 灵感）：[`DESIGN-FROM-GROK.md`](./DESIGN-FROM-GROK.md) — **非必读、非开工门槛**。
+可选 UX 展开（块类型、键位、parity 灵感）：[`DESIGN-FROM-GROK.md`](../archive/tui/DESIGN-FROM-GROK.md) — **非必读、非开工门槛**。
 
 ### 4.1 必达
 
@@ -128,7 +128,7 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 | [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | 反哺 |
 | [../reference-codebases.md](../reference-codebases.md) | 可选灵感附录（非依赖） |
 | [../design-conventions.md](../design-conventions.md) | **§0 公理 + D27** |
-| [DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md) | 可选 UX 附录（非依赖） |
+| [DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md) | 可选 UX 附录（非依赖） |
 | [../plans/core-tui-gap.md](../plans/core-tui-gap.md) | core.tui 缺口与反哺 |
 
 ---

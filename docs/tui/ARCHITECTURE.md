@@ -248,7 +248,7 @@ Agent 的 Idle/Inferring/… 来自快照的 `state` 字段，**画在** UI 上�
 
 ## 8. 应用内架构（Dispatch / 三区）
 
-权威能力表见 **CONTRACT §4**。可选 UX 对照：[DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md)（附录）。
+权威能力表见 **CONTRACT §4**。可选 UX 对照：[DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md)（附录）。
 
 ```text
 event_loop (nextpas.core.tui App)
@@ -269,7 +269,7 @@ event_loop (nextpas.core.tui App)
 ### 相关
 
 - [CONTRACT.md](CONTRACT.md) D27  
-- [DESIGN-FROM-GROK.md](./DESIGN-FROM-GROK.md)（可选附录）  
+- [DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md)（可选附录）  
 - [tests/focused-gate.md](tests/focused-gate.md) TC-D27-*  
 - [../design-conventions.md](../design-conventions.md) §0 / D10/D21/D27  
 - [../plans/core-tui-gap.md](../plans/core-tui-gap.md)  

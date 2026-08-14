@@ -76,7 +76,7 @@
 | 入口 | `codex-rs/tui`、`docs/tui-*.md` | TUI/CLI 包与 docs | `xai-grok-pager`（dispatch/scrollback/slash） |
 | 宜看 | 流式、composer、审批 UX | 命令面、会话切换 | 三区、Action/Effect、slash 表 |
 
-**code888：** CONTRACT 自有三区；呈现只 **core.tui**；附录 [`tui/DESIGN-FROM-GROK.md`](./tui/DESIGN-FROM-GROK.md) 不替代三家对照。
+**code888：** CONTRACT 自有三区；呈现只 **core.tui**；附录 [`archive/tui/DESIGN-FROM-GROK.md`](./archive/tui/DESIGN-FROM-GROK.md) 不替代三家对照。
 
 ### 3.3 工具 / 权限 / sandbox
 
