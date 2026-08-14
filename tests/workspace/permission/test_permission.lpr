@@ -17,6 +17,69 @@ begin
   Result := MakeToolSpec(AName, 'test', AInput, AClass, seNone);
 end;
 
+{ M11: class 级 override（--allow/--deny 的裁决基础）}
+procedure TestAllowClassOverride;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { --allow Exec：白名单空也放行 }
+  Spec := MakeSpec('Exec', pcExec, 'rm -rf /');
+  Ctx := DefaultPermissionContext;
+  Ctx.AllowClasses := [pcExec];
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'allow class overrides empty allowlist');
+end;
+
+procedure TestDenyClassOverride;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { --deny Exec：白名单命中也拒绝（deny 优先）}
+  Spec := MakeSpec('Exec', pcExec, 'ls');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Ctx.DenyClasses := [pcExec];
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'deny class beats allowlist');
+end;
+
+procedure TestAllowDenyConflictDenyWins;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { 同 class 既 allow 又 deny → deny 优先（fail-closed）}
+  Spec := MakeSpec('Exec', pcExec, 'ls');
+  Ctx := DefaultPermissionContext;
+  Ctx.AllowClasses := [pcExec];
+  Ctx.DenyClasses := [pcExec];
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'conflict denies (fail-closed)');
+end;
+
+procedure TestAllowClassScopedToClass;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { allow Exec 不影响 Read：Read 仍走原策略（根内 + need_confirm）}
+  Spec := MakeSpec('ReadFile', pcRead, 'x');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/proj';
+  Ctx.CallInput := '/proj/a.txt';
+  Ctx.AllowClasses := [pcExec];
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'read still follows its strategy');
+  CheckTrue(Dec.NeedConfirm, 'read still needs confirm when untrusted');
+end;
+
 procedure TestDecidePure;
 var
   Spec: TToolSpec;
@@ -911,6 +974,10 @@ begin
   T.Test('Same class different name', @TestSameClassDifferentName);
   T.Test('Exec allowlist hit', @TestExecAllowlistHit);
   T.Test('Exec allowlist miss', @TestExecAllowlistMiss);
+  T.Test('Allow class override (M11)', @TestAllowClassOverride);
+  T.Test('Deny class override (M11)', @TestDenyClassOverride);
+  T.Test('Allow/Deny conflict denies (M11)', @TestAllowDenyConflictDenyWins);
+  T.Test('Allow class scoped to class (M11)', @TestAllowClassScopedToClass);
   T.Test('Exec path command principal', @TestExecPathCommandPrincipal);
   T.Test('Exec name not allowlist key', @TestExecNameNotAllowlistKey);
   T.Test('Exec empty command', @TestExecEmptyCommand);

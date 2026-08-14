@@ -18,6 +18,8 @@ uses
   code888.protocol;
 
 type
+  TPClassSet = set of TPermissionClass;
+
   TPermissionDecision = record
     Allowed: Boolean;
     Reason: string;
@@ -34,6 +36,9 @@ type
     ProtectedMetadataNames: TStringArray;
     Trusted: Boolean;
     CallInput: string;
+    { M11: class 级 override（cli --allow/--deny）。deny 优先（fail-closed）。 }
+    AllowClasses: TPClassSet;
+    DenyClasses: TPClassSet;
   end;
 
   TStrategyFunc = function(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
@@ -667,6 +672,21 @@ begin
     Exit;
   end;
 
+  { M11: class 级 override（cli --allow/--deny）。deny 优先（fail-closed）。 }
+  if Spec.Class_ in Ctx.DenyClasses then
+  begin
+    Result.Reason := 'PermissionDenied tool=' + Spec.Name +
+      ' class=' + PermissionClassToStr(Spec.Class_) + ': class denied by policy';
+    Exit;
+  end;
+  if Spec.Class_ in Ctx.AllowClasses then
+  begin
+    Result.Allowed := True;
+    Result.NeedConfirm := not Ctx.Trusted;
+    Result.Reason := '';
+    Exit;
+  end;
+
   S := GetStrategy(Spec.Class_);
   if S.Func = nil then
   begin
@@ -696,6 +716,8 @@ begin
   Result.ProtectedMetadataNames[1] := '.code888';
   Result.Trusted := False;
   Result.CallInput := '';
+  Result.AllowClasses := [];
+  Result.DenyClasses := [];
 end;
 
 initialization

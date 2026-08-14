@@ -43,6 +43,8 @@ type
     ccResume,
     ccContinue,
     ccSessionId,   { -s id：有则载，无则建 }
+    ccDoctor,      { M11: 环境自检 }
+    ccCompletion,  { M11: shell 补全生成 }
     ccUnknown
   );
 
@@ -69,6 +71,14 @@ function RunLspStdioServer: Integer;
 function StrToUInt16Safe(const S: string): UInt16;
 
 implementation
+
+type
+  TDiagItem = record
+    Name: string;
+    Detail: string;
+    Ok: Boolean;
+    Severe: Boolean;  { 严重项：fail 时驱动退出码 4；非严重项仅提示 }
+  end;
 
 { M9 S4: cli 已知配置键 schema（值校验：类型/范围/枚举） }
 function BuildCliConfigSchema: TConfigSchema;
@@ -109,10 +119,16 @@ begin
   WriteLn('  version          Print version and exit');
   WriteLn('  help, --help     Show this help');
   WriteLn('  analyze <prompt…>  Run a single analysis turn (uses session store)');
+  WriteLn('  doctor           Environment self-check (--format json)');
+  WriteLn('  completion <shell>  Generate shell completion (bash|zsh)');
   WriteLn('  server lsp       LSP server over stdio (--stdio)');
   WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port])');
   WriteLn;
-  WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error');
+  WriteLn('Options:');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze/doctor)');
+  WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
+  WriteLn;
+  WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error | 4 doctor env problem | 5 completion unsupported');
 end;
 
 { P9: 会话旗标三分支（-r/-c/-s）收敛——冲突检查 + 带值旗标消费统一路径。
@@ -245,6 +261,24 @@ begin
       Rest[I - 1] := Positional[I];
     Exit;
   end;
+  if A = 'doctor' then
+  begin
+    Cmd := ccDoctor;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
+  if A = 'completion' then
+  begin
+    Cmd := ccCompletion;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
   if A = 'server' then
   begin
     if (PCount >= 2) and (Positional[1] = 'lsp') then
@@ -312,11 +346,25 @@ var
   Rt: TRuntime;
   Msg: TMessage;
   K: Integer;
+  { M11: --format / --allow / --deny }
+  Fmt: string;
+  AllowCls, DenyCls: TPClassSet;
+  PCls: TPermissionClass;
+  Ctx: TPermissionContext;
+  Shell: string;
+  { M11: doctor 诊断 }
+  Diag: array of TDiagItem;
+  DCount, DIdx: Integer;
+  DKey: string;
+  Drc: Integer;
 begin
-  { M11: --config <path> / --tools 任意位置提取；重复/缺值 → usage 1 }
+  { M11: --config <path> / --tools / --format / --allow / --deny 任意位置提取 }
   Cfg := nil;
   ToolsWanted := False;
   LspStdio := False;
+  Fmt := 'plain';
+  AllowCls := [];
+  DenyCls := [];
   SetLength(CfgArgs, 0);
   I := 0;
   while I <= High(Args) do
@@ -326,6 +374,51 @@ begin
       ToolsWanted := True
     else if A = '--stdio' then
       LspStdio := True
+    else if A = '--format' then
+    begin
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --format requires a value');
+        Exit(1);
+      end;
+      Inc(I);
+      Fmt := Args[I];
+      if (Fmt <> 'plain') and (Fmt <> 'json') and (Fmt <> 'jsonl') then
+      begin
+        WriteLn(StdErr, 'error: --format must be plain|json|jsonl');
+        Exit(1);
+      end;
+    end
+    else if A = '--allow' then
+    begin
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --allow requires a permission class');
+        Exit(1);
+      end;
+      Inc(I);
+      if not TryStrToPermissionClass(Args[I], PCls) then
+      begin
+        WriteLn(StdErr, 'error: --allow unknown class: ', Args[I]);
+        Exit(1);
+      end;
+      AllowCls := AllowCls + [PCls];
+    end
+    else if A = '--deny' then
+    begin
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --deny requires a permission class');
+        Exit(1);
+      end;
+      Inc(I);
+      if not TryStrToPermissionClass(Args[I], PCls) then
+      begin
+        WriteLn(StdErr, 'error: --deny unknown class: ', Args[I]);
+        Exit(1);
+      end;
+      DenyCls := DenyCls + [PCls];
+    end
     else if A = '--config' then
     begin
       if Cfg <> nil then
@@ -356,6 +449,13 @@ begin
       CfgArgs[J] := A;
     end;
     Inc(I);
+  end;
+
+  { M11: 同 class 既 --allow 又 --deny → usage 1（裁决侧 deny 优先，CLI 层提前拒绝） }
+  if AllowCls * DenyCls <> [] then
+  begin
+    WriteLn(StdErr, 'error: --allow/--deny conflict on same permission class');
+    Exit(1);
   end;
 
   { M9 S3: 无 --config 时自动发现 用户级 + 项目级；显式 --config 仍最高优先 }
@@ -550,22 +650,49 @@ begin
           Rt.SetProvider(Prov);
           if ToolsWanted then
           begin
-            { M11 S2: --tools 装配内置工具 + M4 默认权限上下文 }
+            { M11 S2: --tools 装配内置工具 + M4 默认权限上下文 + M11 --allow/--deny }
             RegisterPhase3Tools;
             Rt.SetTools(ListToolSpecs);
-            Rt.SetPermissionContext(DefaultPermissionContext);
+            Ctx := DefaultPermissionContext;
+            Ctx.AllowClasses := AllowCls;
+            Ctx.DenyClasses := DenyCls;
+            Rt.SetPermissionContext(Ctx);
           end
           else
             Rt.SetTools([]);
           try
             Rt.RunTurnText(Prompt);
-            { 打印最后一条 assistant 消息文本 }
-            if Sess.MessageCount > 0 then
+            if Fmt = 'plain' then
             begin
-              Msg := Sess.GetMessage(Sess.MessageCount - 1);
-              for K := 0 to High(Msg.Parts) do
-                if (Msg.Parts[K].Kind = pkText) then
-                  WriteLn(Msg.Parts[K].Text);
+              { 打印最后一条 assistant 消息文本 }
+              if Sess.MessageCount > 0 then
+              begin
+                Msg := Sess.GetMessage(Sess.MessageCount - 1);
+                for K := 0 to High(Msg.Parts) do
+                  if (Msg.Parts[K].Kind = pkText) then
+                    WriteLn(Msg.Parts[K].Text);
+              end;
+            end
+            else
+            begin
+              { M11: --format json/jsonl 事件流（protocol 编解码；每行可逐条 Decode） }
+              if Fmt = 'json' then
+                Write('[');
+              for K := 0 to Sess.EventCount - 1 do
+              begin
+                if K > 0 then
+                begin
+                  if Fmt = 'json' then
+                    Write(',')
+                  else
+                    WriteLn;
+                end;
+                Write('{"event":', EventToJSON(Sess.GetEvent(K)), '}');
+              end;
+              if Fmt = 'json' then
+                WriteLn(']')
+              else
+                WriteLn;
             end;
             Exit(0);
           except
@@ -632,6 +759,130 @@ begin
         end;
         RunAgentDaemon(Code888Home, DAddr, DPort);
         Result := 0;
+      end;
+    ccDoctor:
+      begin
+        { M11: 环境自检——构建产物 / core 路径 / 密钥存在性 / config 层链；发现问题 → 4 }
+        DCount := 0;
+        SetLength(Diag, 6);
+
+        { 1. 构建产物（严重：缺失 → 退出 4） }
+        DIdx := DCount;
+        Inc(DCount);
+        Diag[DIdx].Name := 'build binary';
+        Diag[DIdx].Ok := FileExists('build/bin/code888');
+        Diag[DIdx].Severe := True;
+        if not Diag[DIdx].Ok then
+          Diag[DIdx].Detail := 'build/bin/code888 not found (run make)';
+
+        { 2. core 路径（构建期信息；运行时不强制） }
+        DIdx := DCount;
+        Inc(DCount);
+        Diag[DIdx].Name := 'core path';
+        Diag[DIdx].Ok := GetEnv('NEXTPAS_CORE') <> '';
+        if not Diag[DIdx].Ok then
+          Diag[DIdx].Detail := 'NEXTPAS_CORE not set (build-time only)';
+
+        { 3. 供应商密钥（仅报存在性，不打印值；fake 默认无需） }
+        DIdx := DCount;
+        Inc(DCount);
+        Diag[DIdx].Name := 'openai key';
+        Diag[DIdx].Ok := GetEnv('CODE888_OPENAI_API_KEY') <> '';
+        if not Diag[DIdx].Ok then
+          Diag[DIdx].Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
+        DIdx := DCount;
+        Inc(DCount);
+        Diag[DIdx].Name := 'claude key';
+        Diag[DIdx].Ok := GetEnv('CODE888_CLAUDE_API_KEY') <> '';
+        if not Diag[DIdx].Ok then
+          Diag[DIdx].Detail := 'CODE888_CLAUDE_API_KEY not set (fake provider ok)';
+
+        { 4. config 层链：用户级 + 项目级存在性（坏 TOML 由 --config 路径的退出码 3 覆盖） }
+        DIdx := DCount;
+        Inc(DCount);
+        Diag[DIdx].Name := 'user config';
+        DKey := PathJoinN([Code888Home, 'config.toml']);
+        Diag[DIdx].Ok := FileExists(DKey);
+        if not Diag[DIdx].Ok then
+          Diag[DIdx].Detail := DKey + ' not found (optional)';
+        DIdx := DCount;
+        Inc(DCount);
+        Diag[DIdx].Name := 'project config';
+        DKey := PathJoinN([GetCwd, '.code888', 'config.toml']);
+        Diag[DIdx].Ok := FileExists(DKey);
+        if not Diag[DIdx].Ok then
+          Diag[DIdx].Detail := DKey + ' not found (optional)';
+
+        if Fmt = 'json' then
+        begin
+          Write('{"items":[');
+          for DIdx := 0 to DCount - 1 do
+          begin
+            if DIdx > 0 then
+              Write(',');
+            if Diag[DIdx].Ok then
+              DKey := 'true'
+            else
+              DKey := 'false';
+            if Diag[DIdx].Severe then
+              Write('{"name":"', Diag[DIdx].Name, '","ok":', DKey,
+                ',"severe":true,"detail":"', Diag[DIdx].Detail, '"}')
+            else
+              Write('{"name":"', Diag[DIdx].Name, '","ok":', DKey,
+                ',"severe":false,"detail":"', Diag[DIdx].Detail, '"}');
+          end;
+          WriteLn(']}');
+        end
+        else
+        begin
+          for DIdx := 0 to DCount - 1 do
+          begin
+            if Diag[DIdx].Ok then
+              Write('ok:   ', Diag[DIdx].Name)
+            else
+            begin
+              Write('fail: ', Diag[DIdx].Name);
+              if Diag[DIdx].Detail <> '' then
+                Write(' — ', Diag[DIdx].Detail);
+            end;
+            WriteLn;
+          end;
+        end;
+        Drc := 0;
+        for DIdx := 0 to DCount - 1 do
+          if (not Diag[DIdx].Ok) and Diag[DIdx].Severe then
+            Inc(Drc);
+        if Drc > 0 then
+          Exit(4);
+        Exit(0);
+      end;
+    ccCompletion:
+      begin
+        { M11: shell 补全脚本生成（bash/zsh）；不支持 → 5 }
+        if Length(Rest) = 0 then
+        begin
+          WriteLn(StdErr, 'error: completion requires a shell (bash|zsh)');
+          Exit(1);
+        end;
+        Shell := Rest[0];
+        if Shell = 'bash' then
+        begin
+          WriteLn('_code888_completion() {');
+          WriteLn('    local cur="${COMP_WORDS[COMP_CWORD]}"');
+          WriteLn('    COMPREPLY=( $(compgen -W "version help analyze tui server doctor completion');
+          WriteLn('        -r -c -s --config --tools --format --allow --deny" -- "$cur") )');
+          WriteLn('}');
+          WriteLn('complete -F _code888_completion code888');
+          Exit(0);
+        end;
+        if Shell = 'zsh' then
+        begin
+          WriteLn('#compdef code888');
+          WriteLn('_arguments ''1:command:(version help analyze tui server doctor completion)''');
+          Exit(0);
+        end;
+        WriteLn(StdErr, 'error: completion unsupported shell: ', Shell);
+        Exit(5);
       end;
     ccUnknown:
       begin

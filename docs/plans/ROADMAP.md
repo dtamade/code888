@@ -65,7 +65,7 @@
 | **M8** | `runtime` | 增量 | 状态机变「编排完备」四刀：① 输入队列/steer（RunTurn* admit→promote 双阶段、event 轨持久）② 预算阈值提醒（加权记价 + remaining-tokens 前置）③ doom-loop + max-steps 纯文本收尾 ④ 子代理控制面；接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | **DONE（S1-S4：+值校验 schema）** | TOML 加载/分层 merge/热重载/自动发现/schema 校验（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；深化 S4 matcher + 三档门语义（Observe/Tool/Stop）→ S5 来源/信任分层（config 键）→ 外部执行器 CONTRACT 预留 | ≈ phase5 |
-| **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 DONE） | 旗标/子命令变「真分发」；收口点 = 非交互输出面（--format plain|json|jsonl）+ 权限规则参数（--allow/--deny 映射 PermissionClass）+ 运维子命令（doctor/completion） | 随 session/runtime |
+| **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 + **收口点 DONE（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档） | 旗标/子命令真分发收口 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池；**后置刀**：daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ 通知订阅退订（per-connection 过滤表）+ UDS 控制面 + generate-schema | D24 |
 | **M13** | `tui` | 增量（S1-S44 全 DONE；含后缀 S32+/S33b/S35b/S38+/S38+2/S38+3/S39+） | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿（条目数见 §8）；最近落地 2026-08-14（S43/S44）；逐切片台账见 tui/SLICES.md，落地记录见 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
 
@@ -351,3 +351,4 @@ make test-session
 - 2026-08-12~14：M13 S39-S44 DONE —— tree 8+app 12+session 45→57；foldpersist 9+tree 9+session 48+loop 11→tree 21+session 57；33 套件全绿（TREE.md §3.3/CLOSEOUT-M13 佐证；日期细分以 git log 哈希为准）
 - 2026-08-14：全量权威行 —— 13 门测目标 / 33 套件全绿（test-tui 18、test-server 4、其余 11）
 - 2026-08-14：三仓对照方向修订 —— tri-repo-compare 8 主题（36 条规格书）落地：§4 增量队列扩五项（M11 收口点 / M8 四刀 / M10 S4-S5 / M5 反哺首刀=core.git diff/revwalk / M12 后置刀）+ **D29**（OS sandbox = core.process 包裹门面，bwrap 优先）+ runtime 输入队列·doom-loop 预研契约 + env-secrets 契约化（CODE888_ 前缀 / 优先级 / `__` 映射 / 0600）+ server daemon 鉴权·订阅退订 + hooks 门档·事件演进 + permission Profile（D-Deep7）+ session worktree 绑定·恢复元数据 + config env overlay（S5/S6）·GetOrigin + bridge 反哺登记；门测 13/33 不变；对照入口见 reference-codebases §3.8–3.11
+- 2026-08-14：M11 cli 收口点 —— 增量→收口点 DONE：`--format plain|json|jsonl` 非交互输出面（json/jsonl 事件流按 `{"event":...}` 包裹，逐行可再解码）+ `--allow`/`--deny` 权限 class 覆盖参数（Deny 优先、fail-closed；permission `AllowClasses/DenyClasses` 字段联动 Decide）+ `doctor` 运维子命令（6 项环境自检，严重项失败退出 4）+ `completion` 子命令（bash/zsh 静态补全，不支持 shell 退出 5）；门测 test-phase1 +4→60、test-permission +4→64，13 目标/33 套件不变；引用 cli CONTRACT + permission CONTRACT + reference-codebases §3.8–3.11

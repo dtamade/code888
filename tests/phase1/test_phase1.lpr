@@ -218,8 +218,7 @@ begin
 end;
 
 { M11: --config 旗标：加载校验 + 退出码 3 }
-procedure TestCliConfigFlag;
-var
+procedure TestCliConfigFlag;var
   Good, Bad: string;
 begin
   Good := '/tmp/code888-cfg/cli_good.toml';
@@ -236,6 +235,44 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['--config'])), 'missing value -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['--config', Good, '--config', Good, 'version'])), 'duplicate -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['--config', Good, '-r', 'no-such-sess'])), 'coexist resume -> 1');
+end;
+
+{ M11: --format / --allow / --deny / doctor / completion（三仓对照修订后契约） }
+procedure TestCliM11Format;
+begin
+  { --format json / jsonl：退出 0；非法值 → 1 }
+  CheckEqual(Int64(0), Int64(RunCli(['analyze', 'foo', '--format', 'json'])), 'analyze --format json -> 0');
+  CheckEqual(Int64(0), Int64(RunCli(['analyze', 'foo', '--format', 'jsonl'])), 'analyze --format jsonl -> 0');
+  CheckEqual(Int64(0), Int64(RunCli(['--format', 'plain', 'analyze', 'foo'])), 'analyze --format plain -> 0');
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format', 'yaml'])), 'bad format -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format'])), 'missing format value -> 1');
+end;
+
+procedure TestCliM11AllowDeny;
+begin
+  { --allow/--deny 解析与冲突 }
+  CheckEqual(Int64(1), Int64(RunCli(['--allow', 'exec', '--deny', 'exec', 'analyze', 'x'])), 'allow+deny same class -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'x', '--allow', 'bogus'])), 'allow unknown class -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'x', '--deny', 'nope'])), 'deny unknown class -> 1');
+  CheckEqual(Int64(0), Int64(RunCli(['--allow', 'exec', 'analyze', 'x'])), 'allow exec -> 0');
+  CheckEqual(Int64(0), Int64(RunCli(['analyze', 'x', '--deny', 'net'])), 'deny net -> 0');
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'x', '--allow'])), 'missing allow class -> 1');
+end;
+
+procedure TestCliM11Doctor;
+begin
+  { doctor：干净环境（build 存在）→ 0；--format json 一致 }
+  CheckEqual(Int64(0), Int64(RunCli(['doctor'])), 'doctor -> 0');
+  CheckEqual(Int64(0), Int64(RunCli(['doctor', '--format', 'json'])), 'doctor json -> 0');
+  CheckEqual(Int64(0), Int64(RunCli(['--format', 'json', 'doctor'])), 'doctor json flag any position -> 0');
+end;
+
+procedure TestCliM11Completion;
+begin
+  CheckEqual(Int64(0), Int64(RunCli(['completion', 'bash'])), 'completion bash -> 0');
+  CheckEqual(Int64(0), Int64(RunCli(['completion', 'zsh'])), 'completion zsh -> 0');
+  CheckEqual(Int64(5), Int64(RunCli(['completion', 'fish'])), 'completion unsupported -> 5');
+  CheckEqual(Int64(1), Int64(RunCli(['completion'])), 'completion missing shell -> 1');
 end;
 
 { M9 S3: 无 --config 旗标时自动发现用户级配置 }
@@ -3532,6 +3569,10 @@ begin
   T.Test('cli -s corrupt exit 2', @TestCliSessionIdCorruptExit2);
   T.Test('cli exit codes D22', @TestCliExits);
   T.Test('cli --config flag (M11)', @TestCliConfigFlag);
+  T.Test('cli --format (M11)', @TestCliM11Format);
+  T.Test('cli --allow/--deny (M11)', @TestCliM11AllowDeny);
+  T.Test('cli doctor (M11)', @TestCliM11Doctor);
+  T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
