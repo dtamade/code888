@@ -341,6 +341,8 @@ end;
 | `session_state` | 会话状态快照/标记 | 状态枚举/对象 |
 | `workspace_changed` | 工作区逻辑根等 | workspace 约定字段 |
 | `workspace_op_failed` | 工作区操作失败 | 操作名 + 恢复建议（§5） |
+| `user_message_queued` | 输入队列 admit（M8 ①） | `{"id":"<queue_id>","text":"..."}` 或 `{"id":"<queue_id>","msg":<Message JSON>}` |
+| `user_message_promoted` | 输入队列 promote（M8 ①） | `{"id":"<queue_id>","msg_id":"<message id>"}`（恢复去重锚点） |
 
 **扩展：** 新 kind 必须改本文 + focused-gate + 消费方；**禁止**实现私自发明主路径 kind。  
 **未知 kind（读侧）：** session 可保留原始行（前向兼容）或按策略跳过并记警告——**写入侧** P0 只许上表。

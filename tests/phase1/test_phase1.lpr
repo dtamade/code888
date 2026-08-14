@@ -3056,6 +3056,155 @@ begin
   end;
 end;
 
+procedure TestRuntimeQueueAdmitRunOrder;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Msg: TMessage;
+begin
+  Sess := TSession.Create('m8-queue-order');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetProvider(TFakeProvider.Create('reply'));
+    Rt.BindSession(Sess, False);
+
+    CheckEqual(0, Rt.PendingQueueCount, 'queue empty initially');
+    Rt.AdmitTurnText('first');
+    Rt.AdmitTurnText('second');
+    CheckEqual(2, Rt.PendingQueueCount, '2 admitted');
+
+    CheckTrue(Rt.RunNextQueued, 'run first');
+    Msg := Sess.GetMessage(0);
+    CheckEqual(Ord(mrUser), Ord(Msg.Role), 'msg0 user');
+    CheckEqual('first', Msg.Parts[0].Text, 'msg0 is first');
+    CheckEqual(1, Rt.PendingQueueCount, '1 remaining');
+
+    CheckTrue(Rt.RunNextQueued, 'run second');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrUser), Ord(Msg.Role), 'msg2 user');
+    CheckEqual('second', Msg.Parts[0].Text, 'msg2 is second');
+    CheckEqual(0, Rt.PendingQueueCount, 'queue drained');
+
+    CheckFalse(Rt.RunNextQueued, 'no more queued');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeQueueEvents;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  I, Queued, Promoted: Integer;
+  E: TEvent;
+begin
+  Sess := TSession.Create('m8-queue-events');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetProvider(TFakeProvider.Create('reply'));
+    Rt.BindSession(Sess, False);
+    Rt.AdmitTurnText('one');
+    Rt.AdmitTurnText('two');
+    Rt.RunNextQueued;
+
+    Queued := 0;
+    Promoted := 0;
+    for I := 0 to Sess.EventCount - 1 do
+    begin
+      E := Sess.GetEvent(I);
+      if E.Kind = EK_USER_MESSAGE_QUEUED then
+        Inc(Queued);
+      if E.Kind = EK_USER_MESSAGE_PROMOTED then
+        Inc(Promoted);
+    end;
+    CheckEqual(2, Queued, '2 queued events');
+    CheckEqual(1, Promoted, '1 promoted event');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeQueueCancelPreserves;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+begin
+  Sess := TSession.Create('m8-queue-cancel');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetProvider(TFakeProvider.Create('reply'));
+    Rt.BindSession(Sess, False);
+    Rt.AdmitTurnText('pending-a');
+    Rt.AdmitTurnText('pending-b');
+    Rt.Cancel;
+    CheckEqual(2, Rt.PendingQueueCount, 'cancel preserves queue');
+    CheckTrue(Rt.RunNextQueued, 'still runnable after cancel');
+    CheckTrue(Rt.RunNextQueued, 'second runnable after cancel');
+    CheckEqual(0, Rt.PendingQueueCount, 'drained');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeQueueRestore;
+var
+  Sess: TSession;
+  Rt1, Rt2: TRuntime;
+  Msg: TMessage;
+begin
+  Sess := TSession.Create('m8-queue-restore');
+  Rt1 := TRuntime.Create;
+  Rt2 := TRuntime.Create;
+  try
+    Rt1.SetProvider(TFakeProvider.Create('reply'));
+    Rt1.BindSession(Sess, False);
+    Rt1.AdmitTurnText('first');
+    Rt1.AdmitTurnText('second');
+    Rt1.RunNextQueued; { 跑掉 'first' }
+    CheckEqual(1, Rt1.PendingQueueCount, 'one left before restore');
+
+    { 新 runtime 绑定同一 session，从事件轨恢复队列 }
+    Rt2.SetProvider(TFakeProvider.Create('reply'));
+    Rt2.BindSession(Sess, False);
+    CheckEqual(0, Rt2.PendingQueueCount, 'fresh runtime starts empty');
+    Rt2.RestoreQueuedInputs;
+    CheckEqual(1, Rt2.PendingQueueCount, 'restored 1 queued');
+    CheckTrue(Rt2.RunNextQueued, 'run restored');
+    Msg := Sess.GetMessage(2);
+    CheckEqual('second', Msg.Parts[0].Text, 'restored input is second');
+  finally
+    Rt2.Free;
+    Rt1.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeQueueRunTurnCompat;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Msg: TMessage;
+begin
+  Sess := TSession.Create('m8-queue-compat');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetProvider(TFakeProvider.Create('hello'));
+    Rt.BindSession(Sess, False);
+    Rt.RunTurnText('direct');
+    CheckEqual(0, Rt.PendingQueueCount, 'queue empty after compat run');
+    Msg := Sess.GetMessage(0);
+    CheckEqual('direct', Msg.Parts[0].Text, 'direct text ran immediately');
+    Msg := Sess.GetMessage(1);
+    CheckEqual(Ord(mrAssistant), Ord(Msg.Role), 'assistant replied');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestRuntimeBudgetTokensExhausted;
 var
   TmpDir: string;
@@ -3589,6 +3738,11 @@ begin
   T.Test('runtime tool confirm cached (S10)', @TestRuntimeToolConfirmCached);
   T.Test('runtime tool confirm callback fail (S10)', @TestRuntimeToolConfirmCallbackFail);
   T.Test('runtime budget tokens (M8 S11)', @TestRuntimeBudgetTokensExhausted);
+  T.Test('runtime input queue admit/run order (M8 ①)', @TestRuntimeQueueAdmitRunOrder);
+  T.Test('runtime input queue events (M8 ①)', @TestRuntimeQueueEvents);
+  T.Test('runtime input queue cancel preserves (M8 ①)', @TestRuntimeQueueCancelPreserves);
+  T.Test('runtime input queue restore (M8 ①)', @TestRuntimeQueueRestore);
+  T.Test('runtime input queue runturn compat (M8 ①)', @TestRuntimeQueueRunTurnCompat);
   T.Test('runtime budget tools (M8 S11)', @TestRuntimeBudgetToolsExhausted);
   T.Test('runtime provider error to failed (M8 S12)', @TestRuntimeProviderErrorToFailed);
   T.Test('runtime step limit (M8 S13)', @TestRuntimeStepLimit);

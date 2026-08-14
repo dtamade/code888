@@ -52,6 +52,8 @@ begin
   CheckTrue(IsStableEventKind(EK_SESSION_STATE), 'session_state');
   CheckTrue(IsStableEventKind(EK_WORKSPACE_CHANGED), 'workspace_changed');
   CheckTrue(IsStableEventKind(EK_WORKSPACE_OP_FAILED), 'workspace_op_failed');
+  CheckTrue(IsStableEventKind(EK_USER_MESSAGE_QUEUED), 'user_message_queued (M8 queue)');
+  CheckTrue(IsStableEventKind(EK_USER_MESSAGE_PROMOTED), 'user_message_promoted (M8 queue)');
   CheckFalse(IsStableEventKind('narrator_said'), 'unknown kind');
 end;
 

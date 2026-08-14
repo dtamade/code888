@@ -43,6 +43,14 @@ type
   { M8 S16: assistant 流式观察者——每个 delta 按到达顺序回调 }
   TAssistantStreamCallback = procedure(const ADelta: TStreamDelta);
 
+  { M8 ①: 输入队列项——admit 只入队落轨，promote 才对模型可见 }
+  TQueuedInput = record
+    QueueId: string;
+    Text: string;
+    Msg: TMessage;
+    IsMessage: Boolean;
+  end;
+
 const
   { M8 S15: 压缩摘要指令（固定内联，非外部 prompt 文件） }
   CCompactionPrompt =
@@ -77,6 +85,8 @@ type
     FCompactionBudget: Integer;
     { M8 S16: assistant 流观察者；nil=不观察 }
     FStreamObserver: TAssistantStreamCallback;
+    { M8 ①: 输入队列（FIFO）——admit→promote 双阶段；Cancel 保留队列 }
+    FInputQueue: array of TQueuedInput;
     { M10 S2: hooks 注册表；nil=不触发（默认） }
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
@@ -123,6 +133,8 @@ type
       AOut=结果文本/错误信息；AOk=任务结果；函数值 False=取消 }
     function RunSubagentText(const AInput: string;
       out AOut: string; out AOk: Boolean): Boolean;
+    { M8 ①: 对给定 user message 跑一轮（promote 后的执行核心） }
+    procedure RunOneTurn(const UserMessage: TMessage);
     function StateName(const S: TAgentState): string;
     function NowTs: string;
   public
@@ -160,6 +172,12 @@ type
 
     procedure RunTurnText(const UserText: string);
     procedure RunTurnMessage(const UserMessage: TMessage);
+    { M8 ①: 输入队列（admit→promote 双阶段） }
+    function PendingQueueCount: Integer;
+    function AdmitTurnText(const UserText: string): string;
+    function AdmitTurnMessage(const UserMessage: TMessage): string;
+    function RunNextQueued: Boolean;
+    procedure RestoreQueuedInputs;
     procedure Cancel;
     { M8 S14: 线程安全取消请求（server 异步 cancel 用）；见私有 RequestCancel }
     procedure RequestCancel;
@@ -441,12 +459,165 @@ begin
 end;
 
 procedure TRuntime.RunTurnText(const UserText: string);
-var
-  Msg: TMessage;
 begin
   RequireBound;
-  Msg := MakeTextMessage(FSession.NextId('msg'), mrUser, UserText);
-  RunTurnMessage(Msg);
+  { M8 ①: admit + promote 队首——队列为空时等价原「立即跑」语义 }
+  AdmitTurnText(UserText);
+  RunNextQueued;
+end;
+
+function TRuntime.PendingQueueCount: Integer;
+begin
+  Result := Length(FInputQueue);
+end;
+
+function TRuntime.AdmitTurnText(const UserText: string): string;
+var
+  B: IJsonBuilder;
+  N: Integer;
+begin
+  RequireBound;
+  Result := FSession.NextId('q');
+  N := Length(FInputQueue);
+  SetLength(FInputQueue, N + 1);
+  FInputQueue[N].QueueId := Result;
+  FInputQueue[N].Text := UserText;
+  FInputQueue[N].IsMessage := False;
+  { 事件轨：admit 即持久（进程重启可恢复）；对本 turn 不可见 }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('id'); B.Str(Result);
+  B.Key('text'); B.Str(UserText);
+  B.EndObject;
+  FSession.AppendEvent(MakeEvent(FSession.NextId('e'), NowTs, 'runtime',
+    EK_USER_MESSAGE_QUEUED, TOwnedJson(B.ToString)));
+end;
+
+function TRuntime.AdmitTurnMessage(const UserMessage: TMessage): string;
+var
+  B: IJsonBuilder;
+  N: Integer;
+begin
+  RequireBound;
+  Result := FSession.NextId('q');
+  N := Length(FInputQueue);
+  SetLength(FInputQueue, N + 1);
+  FInputQueue[N].QueueId := Result;
+  FInputQueue[N].Msg := UserMessage;
+  FInputQueue[N].IsMessage := True;
+  { 事件轨：message 通道落完整 Message JSON（恢复时重建） }
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('id'); B.Str(Result);
+  B.Key('msg'); B.Str(MessageToJSON(UserMessage));
+  B.EndObject;
+  FSession.AppendEvent(MakeEvent(FSession.NextId('e'), NowTs, 'runtime',
+    EK_USER_MESSAGE_QUEUED, TOwnedJson(B.ToString)));
+end;
+
+function TRuntime.RunNextQueued: Boolean;
+var
+  N, I: Integer;
+  M: TMessage;
+  B: IJsonBuilder;
+  Item: TQueuedInput;
+begin
+  Result := False;
+  N := Length(FInputQueue);
+  if N = 0 then
+    Exit;
+  Item := FInputQueue[0];
+  { 队首 shift（赋值式——托管字段引用计数安全）；grok-build：completion 才 pop }
+  for I := 0 to N - 2 do
+    FInputQueue[I] := FInputQueue[I + 1];
+  SetLength(FInputQueue, N - 1);
+
+  if Item.IsMessage then
+    M := Item.Msg
+  else
+    M := MakeTextMessage(FSession.NextId('msg'), mrUser, Item.Text);
+
+  { 事件轨：promote 关联 queue_id → msg_id（恢复去重） }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('id'); B.Str(Item.QueueId);
+  B.Key('msg_id'); B.Str(M.Id);
+  B.EndObject;
+  FSession.AppendEvent(MakeEvent(FSession.NextId('e'), NowTs, 'runtime',
+    EK_USER_MESSAGE_PROMOTED, TOwnedJson(B.ToString)));
+
+  RunOneTurn(M);
+  Result := True;
+end;
+
+procedure TRuntime.RestoreQueuedInputs;
+var
+  I, P: Integer;
+  E: TEvent;
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+  Id: string;
+  Err: string;
+  Promoted: array of string;
+  Found: Boolean;
+  Item: TQueuedInput;
+begin
+  RequireBound;
+  { 幂等：重建前清空当前队列（重复 restore 不叠加） }
+  SetLength(FInputQueue, 0);
+  SetLength(Promoted, 0);
+  { 第一遍：收集已 promote 的 queue_id（恢复去重） }
+  for I := 0 to FSession.EventCount - 1 do
+  begin
+    E := FSession.GetEvent(I);
+    if E.Kind <> EK_USER_MESSAGE_PROMOTED then
+      Continue;
+    if TryJsonParse(string(E.Payload), Doc) and Assigned(Doc) then
+    begin
+      Root := Doc.Root;
+      if Root.ObjectHas('id') then
+      begin
+        P := Length(Promoted);
+        SetLength(Promoted, P + 1);
+        Promoted[P] := Root.ObjectGet('id').AsStr.ToString;
+      end;
+    end;
+  end;
+  { 第二遍：queued 中未被 promote 的按事件序重建 }
+  for I := 0 to FSession.EventCount - 1 do
+  begin
+    E := FSession.GetEvent(I);
+    if E.Kind <> EK_USER_MESSAGE_QUEUED then
+      Continue;
+    if not (TryJsonParse(string(E.Payload), Doc) and Assigned(Doc)) then
+      Continue;
+    Root := Doc.Root;
+    Id := Root.ObjectGet('id').AsStr.ToString;
+    Found := False;
+    for P := 0 to High(Promoted) do
+      if Promoted[P] = Id then
+      begin
+        Found := True;
+        Break;
+      end;
+    if Found then
+      Continue;
+    Item := default(TQueuedInput);
+    Item.QueueId := Id;
+    if Root.ObjectHas('msg') then
+    begin
+      { message 通道：从事件 payload 重建完整 Message }
+      if TryMessageFromJSON(Root.ObjectGet('msg').AsStr.ToString, Item.Msg, Err) then
+        Item.IsMessage := True
+      else
+        Continue;
+    end
+    else
+      Item.Text := Root.ObjectGet('text').AsStr.ToString;
+    P := Length(FInputQueue);
+    SetLength(FInputQueue, P + 1);
+    FInputQueue[P] := Item;
+  end;
 end;
 
 procedure TRuntime.SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
@@ -1088,6 +1259,14 @@ begin
 end;
 
 procedure TRuntime.RunTurnMessage(const UserMessage: TMessage);
+begin
+  RequireBound;
+  { M8 ①: admit + promote 队首——队列为空时等价原「立即跑」语义 }
+  AdmitTurnMessage(UserMessage);
+  RunNextQueued;
+end;
+
+procedure TRuntime.RunOneTurn(const UserMessage: TMessage);
 var
   Msgs: array of TMessage;
   Tools: array of TToolSpec;

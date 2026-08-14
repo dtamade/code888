@@ -96,9 +96,10 @@ function GetState: SessionSnapshot;
 - `RunTurn*` 由「同步单 turn」扩展为 **admit → promote 双阶段**：
   - **admit**：用户输入进入队列（事件轨持久，进程重启可恢复）；此时**未对模型可见**。
   - **promote**：轮到该输入成为「当前 turn 输入」，才构造 user Message 并对模型可见。
+  - `RunTurnText/Message` 语义 = admit + promote 队首（队列为空时等价原「立即跑」）；显式 `AdmitTurnText/Message` 只入队，`RunNextQueued` 逐条 promote（FIFO，队首跑完才 pop）。
 - **steer**：turn 进行中可 accept 新 steer 输入（并入当前 turn 上下文，或排队下一轮——由 steer 目标指定）；**promote 后才模型可见**。
 - **事件轨持久**：admit / promote / steer 均落 session 事件轨（`user_message_queued` / `user_message_promoted` 等；protocol Event 扩类须先改 protocol CONTRACT）。
-- **取消/错误语义**：沿用 §6；队列中未 promote 的输入随 Cancel 一并丢弃（落 cancelled 事件）。
+- **取消/错误语义**：沿用 §6；**队列中未 promote 的输入随 Cancel 保留**（对照 opencode/grok-build 择优：保留供下次 RunTurn* 消费；`RestoreQueuedInputs` 从事件轨重建队列，恢复锚点 = queued 中未被 promoted 引用的项）。
 - **本刀不实现**：优先级/抢占调度、跨会话队列（均列 M8 后移候选，须另行对照后显式修订）。
 
 ## 4. 与 Session 交界（D21）

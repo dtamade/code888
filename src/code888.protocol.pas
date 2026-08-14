@@ -30,6 +30,9 @@ const
   EK_SESSION_STATE        = 'session_state';
   EK_WORKSPACE_CHANGED    = 'workspace_changed';
   EK_WORKSPACE_OP_FAILED  = 'workspace_op_failed';
+  { M8 ①: 输入队列 —— admit / promote 双阶段事件 }
+  EK_USER_MESSAGE_QUEUED  = 'user_message_queued';
+  EK_USER_MESSAGE_PROMOTED = 'user_message_promoted';
 
   JSON_EMPTY_OBJECT = '{}';
 
@@ -1262,7 +1265,9 @@ begin
     (Kind = EK_BUDGET_UPDATED) or
     (Kind = EK_SESSION_STATE) or
     (Kind = EK_WORKSPACE_CHANGED) or
-    (Kind = EK_WORKSPACE_OP_FAILED);
+    (Kind = EK_WORKSPACE_OP_FAILED) or
+    (Kind = EK_USER_MESSAGE_QUEUED) or
+    (Kind = EK_USER_MESSAGE_PROMOTED);
 end;
 
 { ── 流式折叠 ─────────────────────────────────────────────────────────── }

@@ -132,7 +132,19 @@
 | 入口 | `codex-rs/` InputQueue、RolloutBudget | 事件溯源 steer/queue（`packages/core`） | shell turn 循环 |
 | 宜看 | 输入队列 + 预算 rollout | steer 注入 + 事件重放 | 预算/取消语义 |
 
-**code888（M8 ① 预研已登记）：** runtime CONTRACT §3.1 admit→promote 双阶段 + steer；ARCHITECTURE §6.4 doom-loop/max-steps 收尾。
+**code888（M8 ① 已落地 2026-08-14）：** runtime CONTRACT §3.1 admit→promote 双阶段 + steer；ARCHITECTURE §6.4 doom-loop/max-steps 收尾。
+
+对照结论（借鉴 / 拒绝 / 理由）：
+
+| 决策点 | 采纳 | 理由 |
+|--------|------|------|
+| admit/promote 显式分离 + 双事件落轨（`user_message_queued`/`user_message_promoted`） | 借鉴 opencode（PromptAdmitted/Prompted） | 入队即持久、可重放、可恢复；promote 才写模型可见 user message |
+| 队首 promote、跑完（completion）才 pop | 借鉴 grok-build | 杜绝 displace 竞态；同步模型下等价「每次 promote 恰一条」 |
+| 取消保留未 promote 输入 | 借鉴 opencode/grok-build（codex 丢弃） | 二比一；且事件轨持久+重启可恢复契约要求保留；codex 丢弃依赖 UI 草稿回退，code888 无此设施 |
+| 恢复：queued 事件中未被 promoted 引用的重建队列 | 借鉴 opencode inbox `promoted_seq IS NULL` | 幂等、去重可靠 |
+| SQLite 事务内投影一致性 | 拒绝（opencode） | Pascal 侧用「先落事件再构造 message」顺序，同步模型无并发窗口 |
+| LWW/多 client 队列 UI 协议、send-now/interject | 拒绝（grok-build） | 单进程 runtime 属过度设施；steer 留 M8 后续刀 |
+| RolloutBudget 硬停 | 拒绝（codex） | 预算刀（M8 ②）按 CONTRACT 用 budget_warning 前置，不硬断 |
 
 ### 3.9 daemon 鉴权 / UDS 控制面
 
