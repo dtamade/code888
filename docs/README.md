@@ -85,14 +85,15 @@
 - **新增/移动/归档文档** → 同步本页 + tui/README §6 索引 + make docs-check  
 - **归档纪律** → 一律 git mv；批次映射登记 `archive/README.md` + 本页事件日志（日期+批次+映射）  
 
-## 档案（superpowers/）
+## 档案（archive/）
 
 历史执行产物，**非权威**（权威 = ROADMAP §8 修订 + 本页上游文档）。供回溯「当时怎么想/怎么改」。
 
 | 目录 | 内容 | 使用 |
 |------|------|------|
-| [`superpowers/specs/`](./superpowers/specs/) | 单刀设计规格（按日期-主题命名） | 查设计动机 |
-| [`superpowers/plans/`](./superpowers/plans/) | 单刀执行计划 | 查落地步骤 |
+| [`archive/superpowers/specs/`](./archive/superpowers/specs/) | 单刀设计规格（按日期-主题命名） | 查设计动机 |
+| [`archive/superpowers/plans/`](./archive/superpowers/plans/) | 单刀执行计划 | 查落地步骤 |
+| [archive/README.md](./archive/README.md) | 分区规则 + 原路径→新路径映射表 + 事件日志 | 查归档批次 |
 
 ## 术语 / 用户入口
 
