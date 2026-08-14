@@ -1,6 +1,6 @@
 # nextpas.core.http × code888 能力对照
 
-> **只读审计**（phase1.md §7）· 2026-07-30  
+> **只读审计**（[phase1.md](../archive/plans/phase1.md) §7）· 2026-07-30  
 > 源：`~/projects/nextPas/core/docs/http/{README,CONTRACT}.md` + `core/src/nextpas.core.http*.pas`  
 > 消费方：code888 **provider**（D18 / D22 / D28）、可选 tools FetchUrl  
 > **禁止**在 code888 再实现第二套 HTTP 客户端。
@@ -121,7 +121,7 @@ Fake 直接产出「类流」对象（内存队列 / 假 IReader / 自有 TStrea
 
 | 文档 | 用途 |
 |------|------|
-| [phase1.md](./phase1.md) | P1 DoD |
+| [phase1.md](../archive/plans/phase1.md) | P1 DoD |
 | [core-tui-gap.md](./core-tui-gap.md) | TUI 对照 |
 | [../provider/CONTRACT.md](../provider/CONTRACT.md) | D18/D22/D28 |
 | [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | 依赖与反哺 |

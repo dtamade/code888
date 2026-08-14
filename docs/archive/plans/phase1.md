@@ -2,7 +2,7 @@
 
 > **状态：DONE（S0–S3 竖切可验证）**  
 > 原则：契约是 **target**；本 Phase 只交付 **可验证竖切**。  
-> 上游：[`phase0.md`](./phase0.md)（文档基线 DONE）· [`../design-conventions.md`](../design-conventions.md) §7（D1–D28）· [`discussion-roadmap.md`](./discussion-roadmap.md)  
+> 上游：[`phase0.md`](./phase0.md)（文档基线 DONE）· [`../design-conventions.md`](../../design-conventions.md) §7（D1–D28）· [`discussion-roadmap.md`](../../plans/discussion-roadmap.md)  
 > **测试** = `nextpas.core.test`；**基准** = `nextpas.core.bench`（禁止手写 assert 主路径）。
 
 ---
@@ -143,10 +143,10 @@ Phase 1 关闭：`make test-phase1` 必须可重复通过；`make bench-phase1` 
 
 | 原切片 | 现归属 | 详文 |
 |--------|--------|------|
-| S4a–S4c 落盘 / `-r` | **Phase 1.x** | [`phase1x.md`](./phase1x.md) |
-| S5 OpenAI mock SSE | **Phase 2** | [`phase2.md`](./phase2.md) |
+| S4a–S4c 落盘 / `-r` | **Phase 1.x** | [`phase1x.md`](../../plans/phase1x.md) |
+| S5 OpenAI mock SSE | **Phase 2** | [`phase2.md`](../../plans/phase2.md) |
 
-总进度：[`ROADMAP.md`](./ROADMAP.md)。
+总进度：[`ROADMAP.md`](../../plans/ROADMAP.md)。
 
 ---
 
@@ -154,9 +154,9 @@ Phase 1 关闭：`make test-phase1` 必须可重复通过；`make bench-phase1` 
 
 | 作业 | 产出 | 状态 |
 |------|------|------|
-| **core.http 对照** | [core-http-gap.md](./core-http-gap.md) | **DONE**（2026-07-30） |
-| **core.tui 对照** | [core-tui-gap.md](./core-tui-gap.md) | **DONE**（2026-07-30） |
-| **密钥约定** | [env-secrets-draft.md](./env-secrets-draft.md) | **DONE** 草案 |
+| **core.http 对照** | [core-http-gap.md](../../plans/core-http-gap.md) | **DONE**（2026-07-30） |
+| **core.tui 对照** | [core-tui-gap.md](../../plans/core-tui-gap.md) | **DONE**（2026-07-30） |
+| **密钥约定** | [env-secrets-draft.md](../../plans/env-secrets-draft.md) | **DONE** 草案 |
 
 缺 core 能力 → 记反哺候选（bridge 流程），**禁止**在 code888 先做第二套 HTTP/TUI。
 
@@ -204,16 +204,16 @@ Phase 1 关闭：`make test-phase1` 必须可重复通过；`make bench-phase1` 
 | 文档 | 用途 |
 |------|------|
 | [phase0.md](./phase0.md) | 文档基线 |
-| [discussion-roadmap.md](./discussion-roadmap.md) | 定型史 |
-| [../design-conventions.md](../design-conventions.md) | D* / Phase 总表 |
-| [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | core 路径与反哺 |
-| [../cli/CONTRACT.md](../cli/CONTRACT.md) | D22/D23 |
-| [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | D21 |
-| [../provider/CONTRACT.md](../provider/CONTRACT.md) | D22/D28 |
-| [../protocol/CONTRACT.md](../protocol/CONTRACT.md) | D20 |
+| [discussion-roadmap.md](../../plans/discussion-roadmap.md) | 定型史 |
+| [../design-conventions.md](../../design-conventions.md) | D* / Phase 总表 |
+| [../nextpas-core-bridge.md](../../nextpas-core-bridge.md) | core 路径与反哺 |
+| [../cli/CONTRACT.md](../../cli/CONTRACT.md) | D22/D23 |
+| [../runtime/CONTRACT.md](../../runtime/CONTRACT.md) | D21 |
+| [../provider/CONTRACT.md](../../provider/CONTRACT.md) | D22/D28 |
+| [../protocol/CONTRACT.md](../../protocol/CONTRACT.md) | D20 |
 | 各 `tests/focused-gate.md` | 长期门槛；P1 只用子集 |
 
 ---
 
-**下一跳：** 见 [`ROADMAP.md`](./ROADMAP.md)（默认 **Phase 1.x**）。  
+**下一跳：** 见 [`ROADMAP.md`](../../plans/ROADMAP.md)（默认 **Phase 1.x**）。  
 **不要：** 并行开工 TUI 全产品面、双 vendor 真网、worktree apply；**不要**手写第二套 test/bench 框架。

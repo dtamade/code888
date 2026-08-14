@@ -28,8 +28,8 @@
 | 文件 | 角色 |
 |------|------|
 | **[ROADMAP.md](./plans/ROADMAP.md)** | **开发主路线图（前向权威）** |
-| [phase0.md](./plans/phase0.md) | 文档基线 DONE |
-| [phase1.md](./plans/phase1.md) | 空壳竖切 DONE |
+| [phase0.md](./archive/plans/phase0.md) | 文档基线 DONE |
+| [phase1.md](./archive/plans/phase1.md) | 空壳竖切 DONE |
 | [phase1x.md](./plans/phase1x.md) | 落盘 DONE |
 | [phase2.md](./plans/phase2.md) | Provider mock DONE（D28） |
 | [discussion-roadmap.md](./plans/discussion-roadmap.md) | 定型史档案 |

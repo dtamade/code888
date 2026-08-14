@@ -1,13 +1,13 @@
 # M12 S13 server 同 sessionId 跨连接串行互斥 — 实施计划
 
 > 目标：兑现 S12「driver 独占/互斥（S13 待定）」——同 sessionId 跨连接 create/turn **全局 FIFO 串行** + 锁内 reload（后到者看到先到者结果）。
-> 依据：`docs/reference-codebases.md` §3.5；设计见 `docs/superpowers/specs/2026-08-06-server-same-session-serialize.md`。
+> 依据：`docs/reference-codebases.md` §3.5；设计见 `docs/archive/superpowers/specs/2026-08-06-server-same-session-serialize.md`。
 
 ## 步骤（每步皆验证）
 
 ### 1. 设计定型 + 预提交 specs
-- 已写入并预提交 `docs/superpowers/specs/2026-08-06-server-same-session-serialize.md`
-- 本次一并提交 `docs/superpowers/plans/2026-08-06-server-same-session-serialize.md`（本文档）
+- 已写入并预提交 `docs/archive/superpowers/specs/2026-08-06-server-same-session-serialize.md`
+- 本次一并提交 `docs/archive/superpowers/plans/2026-08-06-server-same-session-serialize.md`（本文档）
 
 ### 2. TDD RED：test_agent 串行门测
 - `tests/server/test_agent.lpr` 新增：

@@ -275,7 +275,7 @@ code888.tui.*
 | [README.md](./README.md) | 导航 |
 | [tests/focused-gate.md](./tests/focused-gate.md) | TC-D27-* |
 | [../plans/core-tui-gap.md](../plans/core-tui-gap.md) | core 控件对照 |
-| [../plans/phase1.md](../plans/phase1.md) | P1 不做 TUI |
+| [../plans/phase1.md](../archive/plans/phase1.md) | P1 不做 TUI |
 | [../reference-codebases.md](../reference-codebases.md) | grok/codex 索引 |
 | grok `xai-grok-pager` user-guide 03/04/17 | 交互与会话 |
 | grok `app/mod.rs` 注释、`dispatch/`、`scrollback/`、`slash/` | 架构 |

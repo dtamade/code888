@@ -2,8 +2,8 @@
 
 > **状态：DONE（文档阶段）**  
 > 目标：边界清晰、契约可读、依赖可编译指向 core — **不要求能 chat**。  
-> 定型过程：[`discussion-roadmap.md`](./discussion-roadmap.md)  
-> 决策权威：[`../design-conventions.md`](../design-conventions.md) §7（**D1–D28**）
+> 定型过程：[`discussion-roadmap.md`](../../plans/discussion-roadmap.md)  
+> 决策权威：[`../design-conventions.md`](../../design-conventions.md) §7（**D1–D28**）
 
 ---
 
@@ -25,12 +25,12 @@
 
 | 文档 | 用途 |
 |------|------|
-| [`../design-conventions.md`](../design-conventions.md) | 信条、布局、文档契约、**D1–D28**、Phase 索引 |
-| [`../module-registry.md`](../module-registry.md) | 模块 owner、允许依赖、truth level |
-| [`../architecture/overview.md`](../architecture/overview.md) | 五平面总图 |
-| [`../nextpas-core-bridge.md`](../nextpas-core-bridge.md) | nextpas.core 路径、出站通道 D18、反哺 |
-| [`../reference-codebases.md`](../reference-codebases.md) | 可选灵感附录（非依赖） |
-| [`discussion-roadmap.md`](./discussion-roadmap.md) | 定型轮次 0–8 与结论摘要 |
+| [`../design-conventions.md`](../../design-conventions.md) | 信条、布局、文档契约、**D1–D28**、Phase 索引 |
+| [`../module-registry.md`](../../module-registry.md) | 模块 owner、允许依赖、truth level |
+| [`../architecture/overview.md`](../../architecture/overview.md) | 五平面总图 |
+| [`../nextpas-core-bridge.md`](../../nextpas-core-bridge.md) | nextpas.core 路径、出站通道 D18、反哺 |
+| [`../reference-codebases.md`](../../reference-codebases.md) | 可选灵感附录（非依赖） |
+| [`discussion-roadmap.md`](../../plans/discussion-roadmap.md) | 定型轮次 0–8 与结论摘要 |
 
 ### 2.2 模块四件套（14）
 
@@ -92,8 +92,8 @@
 | 阶段 | 状态 | 详文 |
 |------|------|------|
 | Phase 1 空壳 | **DONE** | [`phase1.md`](./phase1.md) |
-| Phase 1.x 落盘 | NEXT | [`phase1x.md`](./phase1x.md) |
-| Phase 2+ | 见总表 | **[`ROADMAP.md`](./ROADMAP.md)** |
+| Phase 1.x 落盘 | NEXT | [`phase1x.md`](../../plans/phase1x.md) |
+| Phase 2+ | 见总表 | **[`ROADMAP.md`](../../plans/ROADMAP.md)** |
 
 总 Phase 索引：ROADMAP + design-conventions §9。
 
@@ -103,9 +103,9 @@
 
 - Phase 0 范围变更：改本文件 + design-conventions §8  
 - 新决策 Dn：写入 design-conventions §7 + 对应 CONTRACT + discussion-roadmap（档案）  
-- **实现排期 / 下一刀：** 只改 [`ROADMAP.md`](./ROADMAP.md)  
+- **实现排期 / 下一刀：** 只改 [`ROADMAP.md`](../../plans/ROADMAP.md)  
 - 本清单与磁盘不一致时，以 **CONTRACT + §7 决策表** 为准，并回写本文件  
 
 ---
 
-**Phase 0 文档阶段关闭。** 实现进度见 [`ROADMAP.md`](./ROADMAP.md)。
+**Phase 0 文档阶段关闭。** 实现进度见 [`ROADMAP.md`](../../plans/ROADMAP.md)。

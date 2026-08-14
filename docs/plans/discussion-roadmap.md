@@ -30,8 +30,8 @@
 | **9** | TUI + core.tui 反哺 | DONE | **D27** |
 | **10** | 真 Provider：OpenAI+Claude 流式 | DONE | **D28**（契约；实现属 Phase 2） |
 | — | transport 工厂 | LATER | D18 YAGNI |
-| — | Phase 0 文档收口 | DONE | [`phase0.md`](./phase0.md) |
-| — | Phase 1 窄 DoD + 实现 S0–S3 | DONE | [`phase1.md`](./phase1.md) |
+| — | Phase 0 文档收口 | DONE | [`phase0.md`](../archive/plans/phase0.md) |
+| — | Phase 1 窄 DoD + 实现 S0–S3 | DONE | [`phase1.md`](../archive/plans/phase1.md) |
 
 **定型主路径已闭合。** 实现进度不在此表更新。
 

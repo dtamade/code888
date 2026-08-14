@@ -1,6 +1,6 @@
 # nextpas.core.tui × code888 能力对照
 
-> **只读审计**（phase1.md §7）· 2026-07-30  
+> **只读审计**（[phase1.md](../archive/plans/phase1.md) §7）· 2026-07-30  
 > 源：`~/projects/nextPas/core/docs/tui/{README,CONTRACT,WIDGET_CATALOG}.md` + `core/src/nextpas.core.tui*.pas`  
 > 消费方：code888 **tui**（D10 / D27）  
 > **禁止**在 code888 再实现第二套 TUI/编辑器内核；缺口 **反哺** core。
@@ -139,7 +139,7 @@ uses
 
 | 文档 | 用途 |
 |------|------|
-| [phase1.md](./phase1.md) | P1 非目标含 TUI |
+| [phase1.md](../archive/plans/phase1.md) | P1 非目标含 TUI |
 | [core-http-gap.md](./core-http-gap.md) | HTTP 对照 |
 | [../tui/CONTRACT.md](../tui/CONTRACT.md) | D27 |
 | [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | 反哺流程 |

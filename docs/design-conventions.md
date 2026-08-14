@@ -314,13 +314,13 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 ## 8. Phase 0 交付物（已完成）
 
-> 完整清单见 [`plans/phase0.md`](./plans/phase0.md)。定型轮次见 [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md)。
+> 完整清单见 [`archive/plans/phase0.md`](./archive/plans/phase0.md)。定型轮次见 [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md)。
 
 1. **总纲**：`design-conventions` + `module-registry` + `architecture/overview`  
 2. **桥接与参考**：`nextpas-core-bridge` + `reference-codebases`  
 3. **决策表 D1–D28 冻结**（§7）  
 4. **14 模块四件套**：README + CONTRACT + ARCHITECTURE + `tests/focused-gate`（非占位）  
-5. **最小可编译空壳**：属 Phase 1（**已 DONE**；见 [`plans/phase1.md`](./plans/phase1.md)）
+5. **最小可编译空壳**：属 Phase 1（**已 DONE**；见 [`archive/plans/phase1.md`](./archive/plans/phase1.md)）
 
 **Phase 0 完成定义**：边界清晰、契约可读、依赖可编译指向 core——**不要求**能 chat。实现进度见 [`plans/ROADMAP.md`](./plans/ROADMAP.md)。
 

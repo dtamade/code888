@@ -102,8 +102,8 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 | Phase | 状态 | 一句话 DoD | 详文 |
 |-------|------|------------|------|
-| **0** 文档契约 | **DONE** | 四件套 + D1–D28 | [phase0.md](./phase0.md) |
-| **1** 空壳 | **DONE** | version/help + Fake Turn | [phase1.md](./phase1.md) |
+| **0** 文档契约 | **DONE** | 四件套 + D1–D28 | [phase0.md](../archive/plans/phase0.md) |
+| **1** 空壳 | **DONE** | version/help + Fake Turn | [phase1.md](../archive/plans/phase1.md) |
 | **1.x** 落盘 | **DONE** | events.jsonl + `-r/-c/-s` + compact fold | [phase1x.md](./phase1x.md)（主模块 **M2**） |
 | **2** Provider | **DONE（D28）** | mock 双协议经 transport；18 门测；真 HTTP 包装可选 | [phase2.md](./phase2.md)（主模块 **M3**） |
 | **3** Tools | **增量** | M4 permission + M6 workspace + **tools S1-S10（含 Exec 真执行）** DONE；M5 git **Status DONE / Diff·Log 显式占位**（core.git diff/revwalk facade 缺口，反哺后收口，见 §1.3 M5） | 见 §1.3 M4–M7 |

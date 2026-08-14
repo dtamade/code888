@@ -97,7 +97,7 @@ make test-phase1x
 | 文档 | 用途 |
 |------|------|
 | [ROADMAP.md](./ROADMAP.md) | 总进度 |
-| [phase1.md](./phase1.md) | 已完成空壳 |
+| [phase1.md](../archive/plans/phase1.md) | 已完成空壳 |
 | [../session/CONTRACT.md](../session/CONTRACT.md) | D19 布局 |
 | [../cli/CONTRACT.md](../cli/CONTRACT.md) | D23 |
 | [../nextpas-core-bridge.md](../nextpas-core-bridge.md) | core.fs/json |
