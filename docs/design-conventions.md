@@ -309,6 +309,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D26 | worktree：**Apply L1+L2 同为 Phase4 必达**；isolation 默认 **none**（Subagent 同）；托管 **`.code888/worktrees/<id>/`**；materializer 默认 **auto**（linked 优先）；L3 dirty 仍默认关（见 [`workspace/worktree/CONTRACT.md`](./workspace/worktree/CONTRACT.md)） |
 | D27 | TUI：Agent 只经 runtime；呈现只经 **nextpas.core.tui** 并强制反哺；Phase6 三区+slash+picker（产品骨架可参考 grok，**实现不依赖 grok**；见 CONTRACT + 可选 archive/tui/DESIGN-FROM-GROK） |
 | D28 | 真 Provider：在 **core.http+json** 上 **自写**协议适配（无厂商 SDK）；Phase2 必达 OpenAI 兼容（completions 流式+非流式）+ Anthropic Messages；可扩展 responses/Gemini/Grok…（见 provider CONTRACT + [`plans/vendor-protocols.md`](./plans/vendor-protocols.md)） |
+| D29 | OS sandbox：**nextpas.core.process 子进程包裹门面（bwrap 优先）**，code888 不直接调平台 API；Phase 排期 = M8 runtime 编排完备后（对照 codex sandbox/execpolicy · grok SandboxStartup 内核级隔离；**先冻结门面决策**，杜绝日后旁路平台 API 违反 core-only；反哺候选登记 [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) §6） |
 
 ---
 
@@ -318,7 +319,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 1. **总纲**：`design-conventions` + `module-registry` + `architecture/overview`  
 2. **桥接与参考**：`nextpas-core-bridge` + `reference-codebases`  
-3. **决策表 D1–D28 冻结**（§7）  
+3. **决策表 D1–D28 冻结**（§7；D29 为后续新增）  
 4. **14 模块四件套**：README + CONTRACT + ARCHITECTURE + `tests/focused-gate`（非占位）  
 5. **最小可编译空壳**：属 Phase 1（**已 DONE**；见 [`archive/plans/phase1.md`](./archive/plans/phase1.md)）
 

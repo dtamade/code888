@@ -51,6 +51,10 @@ procedure SetBudgetLimits(tokensLimit, toolsLimit: Int64);
   //       每轮工具执行后扣工具调用数。
   // 预算耗尽（不足扣减被拒 / 已用尽）→ 停止本轮后续推理与工具执行。
   // 不限=0。
+  // （M8 ② 预研契约）加权记价：tokens 按 output/input 分权重扣减
+  //   （默认 output×4 + input×1，权重可由 provider Usage 字段覆盖）；
+  //   remaining-tokens 低于阈值 → 先发 budget_warning 事件
+  //   （前置 budget_exhausted），不再直接硬断（见 §3.1）。
 
 // —— M8 S14：Provider 有界重试——
 procedure SetProviderRetryPolicy(maxRetries: Integer;
@@ -83,6 +87,19 @@ function GetState: SessionSnapshot;
 ```
 
 `RunTurn` 无参形式若保留，等价于「对已入队的用户输入跑一轮」；**推荐**显式 `RunTurnText` / `RunTurnMessage`。
+
+### 3.1 输入队列 / steer（M8 ① 预研契约）
+
+> 对照：opencode 事件溯源 steer/queue（turn 中可注入新指令）、codex InputQueue / RolloutBudget。
+> code888 现状：同步单 turn（错误/取消半边已领先，M8 S11-S16 门测全绿）——本小节补「循环编排半边」的方向契约，**不推翻现有同步语义**。
+
+- `RunTurn*` 由「同步单 turn」扩展为 **admit → promote 双阶段**：
+  - **admit**：用户输入进入队列（事件轨持久，进程重启可恢复）；此时**未对模型可见**。
+  - **promote**：轮到该输入成为「当前 turn 输入」，才构造 user Message 并对模型可见。
+- **steer**：turn 进行中可 accept 新 steer 输入（并入当前 turn 上下文，或排队下一轮——由 steer 目标指定）；**promote 后才模型可见**。
+- **事件轨持久**：admit / promote / steer 均落 session 事件轨（`user_message_queued` / `user_message_promoted` 等；protocol Event 扩类须先改 protocol CONTRACT）。
+- **取消/错误语义**：沿用 §6；队列中未 promote 的输入随 Cancel 一并丢弃（落 cancelled 事件）。
+- **本刀不实现**：优先级/抢占调度、跨会话队列（均列 M8 后移候选，须另行对照后显式修订）。
 
 ## 4. 与 Session 交界（D21）
 

@@ -174,6 +174,7 @@ runtime / tools / server …
 | IDE / LSP | `ServerCommand` / `ServerEvent` | `server` | stdio / JSON-RPC（非 LLM HTTP） |
 | Workspace / git | `WorkspaceCommand` / Event | `workspace*` | `nextpas.core.git` |
 | 进程内扩展 | `HookType` + protocol `Event` | `hooks` | 非网络；可选 core async |
+| OS sandbox / 子进程隔离 | **Tool 语义**（Exec 等）+ 包裹门面（**D29**：bwrap 优先） | `runtime` / `tools` | `nextpas.core.process`（反哺候选，见 §6.4） |
 
 **runtime / session / cli / tui：禁止 `uses nextpas.core.http`。**  
 出站只通过上表契约（或经 provider/tools 的正式 API）。
@@ -300,8 +301,10 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 |--------|------|------------|
 | P0 | `http`（HTTP/2 + 流式） | provider、部分 tools |
 | P0 | `git` facade 稳定 | workspace/git、worktree |
+| P0 | `git` diff/revwalk 反哺契约（**M5 收口依据**，2026-08-14 登记）：`diff` 返回 hunks（对齐 git focused-gate TC-FUNC-003）、`revwalk` 多提交遍历 + `ParentOID`（TC-FUNC-005：Commit ID 40 hex）、非法 ref 语义（TC-EDGE-003）；DateTimeToStr 依赖随 facade 一并稳定 | workspace/git |
 | P1 | `toml` + 可靠 watch | config |
 | P1 | `tui` | tui Surface |
+| P1 | `process`（子进程包裹 + **bwrap sandbox**，D29） | runtime、tools |
 | P2 | 通用 JSON-RPC/帧编解码 | server（若证明与 LSP 无关） |
 | P2 | 通用调度/钩子总线 | hooks（仅通用部分） |
 

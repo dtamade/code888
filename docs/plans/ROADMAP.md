@@ -59,14 +59,14 @@
 | **M2** | `session` | **DONE** | D19 旗舰：Sync、Compact 链 fold、meta/title、OpenOrCreate、CLI `-r/-c/-s`、Cancel Event | ≈ phase1x |
 | **M3** | `provider` | **DONE（D28）** | Fake/Replay + 双协议 + HTTP 包装 + idle/Cancel + 入站 tool_use + **多轮 tool 出站原生 wire**；无公网默认 CI | ≈ phase2 |
 | **M4** | `workspace/permission` | **DONE**（深化） | Decide 只看 class；Exec 命令主名 / Net host / 空 path deny；公开 helpers；**35** 门测 | tools 前置 |
-| **M5** | `workspace/git` | **DONE（Status）/ Diff·Log 占位（非 DONE）** | Status 经 core.git 完整落地；**Diff 与多提交 Log 依赖 core.git 未绑定的 diff/revwalk facade → 显式占位桩**（Diff 空 hunks、Log 仅 HEAD 1 条）。**不标整模块 DONE**；core.git 补 facade 后收口 | tools 前置 |
+| **M5** | `workspace/git` | **DONE（Status）/ Diff·Log 占位（非 DONE）** | Status 经 core.git 完整落地；**首刀 = 反哺 nextpas.core.git diff/revwalk facade**（diff hunks、revwalk、ParentOID；Diff 空 hunks、Log 仅 HEAD 1 条现状解除）；**收口条件 = 反哺 commit + git 门测 TC-FUNC-003/005 与 TC-EDGE-003 真绿**（不标整模块 DONE） | tools 前置 |
 | **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
-| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **DONE**（tools S1-S10，38 门测绿） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化 + tools 深化 S1-S10（IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道 / 审批流程） | ≈ phase3+4 |
-| **M8** | `runtime` | 增量 | 状态机变「编排完备」：接 session/provider/tools/permission | 随 M2–M7 长 |
+| **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **DONE**（tools S1-S10，38 门测绿） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化 + tools 深化 S1-S10（IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道 / 审批流程）+ **DONE 后深化尾项（2026-08-14 登记）**：tools S11 settle 级输入 schema 校验（对照 opencode `Tool.make` decode，非法 → ToolFailure 不入 Invoke）、S12 per-tool 参数化（Exec timeout / 白名单来源、Net allowed_domains 进 config 键通道） | ≈ phase3+4 |
+| **M8** | `runtime` | 增量 | 状态机变「编排完备」四刀：① 输入队列/steer（RunTurn* admit→promote 双阶段、event 轨持久）② 预算阈值提醒（加权记价 + remaining-tokens 前置）③ doom-loop + max-steps 纯文本收尾 ④ 子代理控制面；接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | **DONE（S1-S4：+值校验 schema）** | TOML 加载/分层 merge/热重载/自动发现/schema 校验（`code888.config`） | 贯穿 |
-| **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举） | ≈ phase5 |
-| **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 DONE） | 旗标/子命令变「真分发」 | 随 session/runtime |
-| **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池 | D24 |
+| **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；深化 S4 matcher + 三档门语义（Observe/Tool/Stop）→ S5 来源/信任分层（config 键）→ 外部执行器 CONTRACT 预留 | ≈ phase5 |
+| **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 DONE） | 旗标/子命令变「真分发」；收口点 = 非交互输出面（--format plain|json|jsonl）+ 权限规则参数（--allow/--deny 映射 PermissionClass）+ 运维子命令（doctor/completion） | 随 session/runtime |
+| **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池；**后置刀**：daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ 通知订阅退订（per-connection 过滤表）+ UDS 控制面 + generate-schema | D24 |
 | **M13** | `tui` | 增量（S1-S44 全 DONE；含后缀 S32+/S33b/S35b/S38+/S38+2/S38+3/S39+） | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿（条目数见 §8）；最近落地 2026-08-14（S43/S44）；逐切片台账见 tui/SLICES.md，落地记录见 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
 
 **状态：** `DONE` · `DONE（限定）` · `增量` · `增量（限定）` · `增量（S1-SN 全 DONE）`（五词规范见 [`../design-conventions.md`](../design-conventions.md) §6.3；QUEUED / NEXT 仅限本表内部口径与 §2 Phase 表）
@@ -88,6 +88,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | 1 空壳 | protocol 最小 + session 内存 + provider.fake + runtime/cli 薄壳（已 DONE） |
 | 1.x 落盘 | **M2 session** 为主；cli `-r` 薄增量 |
 | 2 Provider | **M3 provider** 为主；runtime 只换 Provider |
+| 2.x Server | **M12 server** 后置刀（鉴权/订阅/UDS/schema） |
 | 3 Tools | M4 permission + M5 git + **M6 tools**；runtime 接工具环 |
 | 4 Worktree | **M7** |
 | 5 hooks | **M10**（+ permission 加固） |
@@ -106,6 +107,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | **1** 空壳 | **DONE** | version/help + Fake Turn | [phase1.md](../archive/plans/phase1.md) |
 | **1.x** 落盘 | **DONE** | events.jsonl + `-r/-c/-s` + compact fold | [phase1x.md](./phase1x.md)（主模块 **M2**） |
 | **2** Provider | **DONE（D28）** | mock 双协议经 transport；18 门测；真 HTTP 包装可选 | [phase2.md](./phase2.md)（主模块 **M3**） |
+| **2.x** Server | **增量** | M12 server S1-S14 DONE；后置刀：daemon 鉴权 + 订阅退订 + UDS 控制面 + generate-schema（见 §4） | 见 §1.3 M12 |
 | **3** Tools | **增量** | M4 permission + M6 workspace + **tools S1-S10（含 Exec 真执行）** DONE；M5 git **Status DONE / Diff·Log 显式占位**（core.git diff/revwalk facade 缺口，反哺后收口，见 §1.3 M5） | 见 §1.3 M4–M7 |
 | **4** Worktree | **DONE** | M7 worktree S1-S38：Apply L1 commits + L2 patch + three-way 全落地；49 门测 | 见 §1.3 M7 |
 | **5** hooks | **增量** | M10 S1-S3（注册表 + 触发点接线）+ permission 六轮深化 | 见 §1.3 M10 |
@@ -134,10 +136,11 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 增量队列（按依赖序）：
 
 ```text
-1. M11 cli 深化 —— --tools/Exec 已真执行（08-09，tools 38 绿），继续收口
-2. M8 runtime —— 状态机编排完备（接 session/provider/tools/permission）
-3. M10 hooks —— S1-S3 后接线（runtime 五触发点）
-4. M5 git Diff/Log —— 阻塞于 core.git diff/revwalk facade（反哺后收口）
+1. M11 cli 深化 —— 收口点：非交互输出面（analyze --format plain|json|jsonl，复用 protocol 编解码）+ 权限规则参数（--allow/--deny 映射 PermissionClass，空=全拒不变）+ 运维子命令（doctor/completion）；旗标/子命令真分发
+2. M8 runtime —— 四刀排序：① 输入队列/steer（RunTurn* 扩展 admit→promote 双阶段、turn 中可 accept steer、promote 后模型可见、事件轨持久）② 预算阈值提醒（SetBudgetLimits 加权记价 output/input 分权重 + remaining-tokens 前置 budget_exhausted）③ doom-loop + max-steps 纯文本收尾（复用 S10 审批问询）④ 子代理控制面（薄控制句柄 + Weak 注册表）
+3. M10 hooks —— S4 matcher + 三档门语义（Observe/Tool/Stop，对照 grok-build GateKind+fail-open）→ S5 来源/信任分层（config 键并入 M9）→ 外部执行器 CONTRACT 预留（须先改 CONTRACT 非阻塞不变量）
+4. M5 git Diff/Log —— **首刀 = 反哺 nextpas.core.git diff/revwalk facade**（diff hunks、revwalk、ParentOID）；收口条件 = 反哺 commit + git 门测 TC-FUNC-003/005 与 TC-EDGE-003 真绿
+5. M12 server 后置刀 —— daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ 通知订阅退订（initialize 冻结 per-connection 过滤表）+ UDS 控制面 + generate-schema；避免 DONE 后无计划
 ```
 
 ---
@@ -347,3 +350,4 @@ make test-session
 - 2026-08-10~11：M13 S32-S38+3 DONE —— 31→32 套件；core 反哺 0b56c523c/b07452ecc/6e6c9f082/6770fc1f0/228a06369/ce5fef8c8；smoke 9→14 轮
 - 2026-08-12~14：M13 S39-S44 DONE —— tree 8+app 12+session 45→57；foldpersist 9+tree 9+session 48+loop 11→tree 21+session 57；33 套件全绿（TREE.md §3.3/CLOSEOUT-M13 佐证；日期细分以 git log 哈希为准）
 - 2026-08-14：全量权威行 —— 13 门测目标 / 33 套件全绿（test-tui 18、test-server 4、其余 11）
+- 2026-08-14：三仓对照方向修订 —— tri-repo-compare 8 主题（36 条规格书）落地：§4 增量队列扩五项（M11 收口点 / M8 四刀 / M10 S4-S5 / M5 反哺首刀=core.git diff/revwalk / M12 后置刀）+ **D29**（OS sandbox = core.process 包裹门面，bwrap 优先）+ runtime 输入队列·doom-loop 预研契约 + env-secrets 契约化（CODE888_ 前缀 / 优先级 / `__` 映射 / 0600）+ server daemon 鉴权·订阅退订 + hooks 门档·事件演进 + permission Profile（D-Deep7）+ session worktree 绑定·恢复元数据 + config env overlay（S5/S6）·GetOrigin + bridge 反哺登记；门测 13/33 不变；对照入口见 reference-codebases §3.8–3.11

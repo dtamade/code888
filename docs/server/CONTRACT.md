@@ -48,7 +48,9 @@ end;
 | 模式 | 启动示意 | 要求 |
 |------|----------|------|
 | **stdio** | `code888 server lsp --stdio` | **必达实现路径**；单客户端常见 |
-| **daemon** | `code888 server daemon [--addr 127.0.0.1] [--port N]`（M12 S11 独立子命令；早期契约写作 `server lsp --daemon`，实现为独立 `server daemon`，以此为准） | **契约必选**；允许多客户端连同一进程 |
+| **daemon** | `code888 server daemon [--addr 127.0.0.1] [--port N]`（M12 S11 独立子命令；早期契约写作 `server lsp --daemon`，实现为独立 `server daemon`，以此为准） | **契约必选**；允许多客户端连同一进程；**鉴权必达**（下） |
+| **daemon 鉴权** | 默认仅绑 `127.0.0.1`；可选 `CODE888_SERVER_PASSWORD` env 密码或**首启生成 secret**（写 0600 auth 文件，见 env-secrets 契约） | **契约必达**（排期 M12 后置刀，见 ROADMAP §4）；未鉴权请求 → 错误码拒绝 |
+| **UDS 控制面** | 预留（Phase 3+）：unix socket 控制面 + 字节代理桥 | **预留**（契约占位，不排期） |
 
 - cli 负责解析并调用 `RunLspStdioServer`（stdio）/ `RunAgentDaemon`（daemon）；server 不解析业务子命令。
 - 正式帧编解码若通用可反哺 core；agent method 语义留 server。
@@ -87,7 +89,7 @@ LSP/JSON-RPC 请求
 | 方向 | 示意 method | 作用 |
 |------|-------------|------|
 | 请求 | `code888/session/create` | 创建会话，返回 sessionId；可选 workspace 根（有则载无则建，对齐 D23 -s） |
-| 请求 | `code888/session/load` | **未实现（契约占位待定）**：按 id load（对齐 D23 `-r` 语义：不存在则错）；当前 create 已覆盖「有则载」路径，独立 load 是否需「不存在则错」严格语义待产品定 |
+| 请求 | `code888/session/load` | **必达并冻结语义（2026-08-14 升格）**：按 id load，**不存在则错**（对齐 D23 `-r` 严格语义与 codex thread/resume）；create 覆盖「有则载」路径；**fork 决策点**：fork 是否复制历史分支（beforeTurnId 起）——需 session 模块协同，**分刀执行**（M12 后置刀，见 ROADMAP §4） |
 | 请求 | `code888/turn/run` | 等价 RunTurnText/Message；params 含 sessionId + 文本或 Message |
 | 请求 | `code888/turn/cancel` | 等价 Cancel(sessionId) |
 | 请求 | `code888/state/get` | 等价 GetState → 可序列化快照 |

@@ -1,13 +1,18 @@
-# 密钥与环境变量草案（config 仍可薄）
+# 密钥与环境变量契约（M9 config 边缘 · 契约级）
 
-> **非实现** · 仅约定名，避免写码时扯皮。  
-> 挂靠：Phase 1+（`CODE888_HOME`）· Phase 2（供应商 key）见 [`ROADMAP.md`](./ROADMAP.md)。  
-> 正式 schema 仍以未来 `config/CONTRACT` 为准；provider **只** `SetAPIKey` 内存注入（不落盘）。
+> **契约级约定（2026-08-14 升级）**：本文件从「非实现草案」升级为 **config 模块契约的组成部分**；
+> 正式 schema 权威仍为 `config/CONTRACT`（TOML D9），本文件钉死 **env 层**语义。
+> 挂靠：Phase 1+（`CODE888_HOME`）· Phase 2（供应商 key）· Phase 3+（D29 sandbox 等），见 [`ROADMAP.md`](./ROADMAP.md)。
+> provider **只** `SetAPIKey` 内存注入（不落盘）。
 
-## 建议环境变量
+## 1. 变量名约定（强制）
 
-| 变量 | 用途 | Phase |
-|------|------|-------|
+- 环境变量统一 **`CODE888_` 前缀**；供应商类统一 `CODE888_<VENDOR>_API_KEY` / `CODE888_<VENDOR>_BASE_URL`。
+- **实现漂移登记（2026-08-14）**：`src/code888.provider.assemble.pas` 现读 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `OPENAI_BASE_URL`（无前缀），
+  与本节冲突；**改名方向** = `ANTHROPIC_*` → `CODE888_CLAUDE_*`、`OPENAI_*` → `CODE888_OPENAI_*`，随 M11/M3 收口刀执行，本文件先钉死契约。
+
+| 变量 | 用途 | 生效 |
+|------|------|------|
 | `CODE888_HOME` | 覆盖 `~/.code888`（D19 已定） | 1+ |
 | `NEXTPAS_CORE` | 覆盖 core `src` 路径（构建） | 1 |
 | `CODE888_OPENAI_API_KEY` | OpenAI 兼容供应商 | 2 |
@@ -16,10 +21,28 @@
 | `CODE888_CLAUDE_BASE_URL` | 可选 | 2 |
 | `CODE888_PROVIDER` | 默认名：`fake` / `openai` / `claude` | 1–2 |
 
-TOML（D9）可后写同名键；**环境变量优先于文件**（建议，实现时钉死）。
+## 2. 优先级（强制钉死）
 
-## 禁止
+**env > `--config` 显式文件 > 项目级 config > 用户级 config**（TOML 层链，D9）。
 
-- 把 key 写进 git  
-- provider 模块持久化 key  
-- 与 `~/.grok` / `~/.codex` 混用生产密钥文件  
+- env 层由 core `LoadFromEnv` 注入，位于整条层链最顶层（覆盖一切文件值）。
+- env 未设时回落到下一层；**不许**「写码时现场拍板」——本优先级为缺省，config/CONTRACT 可覆写但必须显式。
+
+## 3. Core LoadFromEnv 双下划线映射规则
+
+config 层键与 env 变量的映射由 core `LoadFromEnv` 承担（code888 不自行解析）：
+
+- `CODE888_` 前缀剥去后，**双下划线 `__` 分隔段**映射 TOML 分段路径：`CODE888_SESSION__MAX_BUDGET` → `session.max_budget`；
+  单下划线留在键名内：`CODE888_OPENAI_API_KEY` → provider 段专用键（不经通用层链）。
+- 映射结果入 config 层链数据的 **env 层**（见优先级），`GetOrigin(key)` 可查来源层。
+- 未知 `CODE888_*` 变量 → 忽略并告警（不崩溃）；命名冲突（同 key 多来源）以优先级裁决并在 `GetOrigin` 暴露。
+
+## 4. 密钥安全条款（强制）
+
+- auth/凭据文件（若引入）权限 **0600**；密钥 **不落盘**（TOML 不存 key，只存键名引用 env 或 auth 文件）。
+- 日志/输出**脱敏**：任何 url/key 字段先过 sanitizer（core 反哺候选，登记 `nextpas-core-bridge.md` §6）再打印。
+- 禁止把 key 写进 git；禁止 provider 模块持久化 key；禁止与 `~/.grok` / `~/.codex` / opencode 家目录混用生产密钥文件。
+
+## 5. 修订
+
+- 2026-08-14：草案 → 契约级（前缀强制 + 优先级钉死 + `__` 映射规则 + 0600/脱敏条款 + assemble.pas 漂移登记）。
