@@ -246,7 +246,34 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 2. **§0 双公理**（旗舰 + core 底座 + 多仓对照）+ **§7 决策** + **bridge**  
 3. **ROADMAP**（进度）  
 4. ARCHITECTURE → README → focused-gate  
-5. reference-codebases / 各 DESIGN 附录 = **对照过程与结论**，不替代 CONTRACT  
+5. reference-codebases / 各 DESIGN 附录 = **对照过程与结论**，不替代 CONTRACT
+
+---
+
+### 6.3 模块状态标注规范（强制，2026-08-14 起）
+
+- **状态词表（五词，全仓统一）**：`DONE`（无占位，M1/M2/M4/M6/M9/M12）／
+  `DONE（限定）`（M5「DONE（Status）/ Diff·Log 占位（非 DONE）」、M3「DONE（D28）」、
+  M7「DONE（tools S1-S10）」、M9「DONE（S1-S4：+值校验 schema）」）／
+  `增量`（有骨架加厚中，M8）／`增量（限定）`（增量家族豁免形式，适用 M10/M11 类
+  切片未全完模块）／`增量（S1-SN 全 DONE）`（切片全完，M13 当前真实态）。
+- **位置**：模块 README 第 3 行引用块第一行，固定格式
+  `> **状态**：<标注> · 门测 <make 目标> · 权威 CONTRACT · 进度 ROADMAP §1.3`（标注五词见上表）。
+- **写入纪律**：唯一写入点 = ROADMAP §1.3；变更后当日同步模块 README 状态行、
+  §0/§2/§4 引用口径、glossary M 表一句话。ROADMAP 之外禁止出现模块状态陈述
+  （handover 例外：允许摘要但须声明以 ROADMAP 为准）。
+- **测试计数法**：唯一计数法 = tests/*.lpr 的 `T.Test(` 注册条目数（框架按
+  TTestEntry 计数，「N passed」= 通过条目数，非断言数）；每次全量 make test 后
+  当日由跑门测的模块作者把「X 套件 / Y 条目」写入 ROADMAP §8；testing.md 只写
+  方法 + 指向 §8；根 README / handover / docs/README 一律不复制数字。
+- **编号一致性**：D 新增 → §7 + glossary §1 同批更新；S 切片收口 → 当日 §8 登记
+  + 收口时更新 glossary §3；M 一句话 → 随 §1.3。同步者 = 模块作者或文档批次；
+  时机 = 切片收口提交时。
+- **文档地图与归档**：新增/移动/归档文件 → 同步 docs/README 与 tui/README 索引
+  + make docs-check；归档一律 git mv；删除仅限「全仓零引用且内容被完全取代」，
+  且须先改引用再删。
+- **修订登记**：§8 摘要行式（日期 | 模块/切片 | 状态变化 | 门测 X→Y | 引用文档/
+  commit），严格日期升序，切片落地即登记。
 
 ---
 
