@@ -1779,8 +1779,9 @@ begin
   Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
   K := Default(TKeyEvent); K.Code := kcDown;
   Sess.ApplyEvent(K, Fx);   { 1 导出 }
-  Sess.ApplyEvent(K, Fx);   { 2 折叠 }
-  CheckEqual(2, Sess.ModalSel, 'fold selected');
+  Sess.ApplyEvent(K, Fx);   { 2 搜索 }
+  Sess.ApplyEvent(K, Fx);   { 3 折叠（S43 重编号） }
+  CheckEqual(3, Sess.ModalSel, 'fold selected');
   K.Code := kcEnter;
   Sess.ApplyEvent(K, Fx);
   LFound := False;
@@ -1923,25 +1924,26 @@ begin
   Sess.Render(B);
   { 失败根 u1：动作数 5，动作栏渲染出 locate ✗ }
   CheckTrue(Sess.ModalOpenRoot('u1'), 'modal u1 opens');
-  CheckEqual(5, Sess.ModalActCount, 'failed root has 5 actions');
+  CheckEqual(6, Sess.ModalActCount, 'failed root has 6 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0, 'modal shows locate');
   { 无失败根 u2：动作数 4，locate 隐藏 }
   CheckTrue(Sess.ModalOpenRoot('u2'), 'modal u2 opens');
-  CheckEqual(4, Sess.ModalActCount, 'ok root has 4 actions');
+  CheckEqual(5, Sess.ModalActCount, 'ok root has 5 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) = 0, 'modal hides locate');
-  { 回 u1：↓×4 选中索引 4（locate ✗）→ Enter 关模态 + 跳失败块 }
+  { 回 u1：↓×5 选中索引 5（locate ✗）→ Enter 关模态 + 跳失败块 }
   Sess.ModalOpenRoot('u1');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-  CheckEqual(4, Sess.ModalSel, 'down x4 selects locate');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(5, Sess.ModalSel, 'down x5 selects locate');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual('', Sess.State.ModalRoot, 'modal closed after jump');
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump -> fixed');
@@ -2067,6 +2069,301 @@ begin
   B.Free;
 end;
 
+{ S43：搜索跳转闭环——↓×2 选 search→Enter 进搜索→输 bash→Enter 关模态+跳命中块；
+  零命中 Enter no-op；Esc 两段（先退搜索再退模态） }
+procedure TestModalSearchJump;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 场景甲：跳转闭环 }
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal u1 opens');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);   { 1 导出 }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);   { 2 搜索 }
+  CheckEqual(2, Sess.ModalSel, 'down x2 selects search');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(Sess.State.ModalSearchOpen, 'search open');
+  CheckEqual('u1', Sess.State.ModalRoot, 'root stays open');
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  CheckEqual('bash', Sess.State.ModalSearch, 'query bash');
+  CheckEqual(0, Sess.ModalSearchSelIndex, 'sel reset 0');
+  CheckEqual(2, Sess.ModalSearchCount, 'bash 2 hits');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalRoot, 'jump closes modal');
+  CheckTrue(not Sess.State.ModalSearchOpen, 'search closed');
+  CheckEqual('', Sess.State.ModalSearch, 'query cleared');
+  CheckTrue(Sess.State.View.Mode = smFixed, 'jump fixed');
+  { 命中 V[0]=a2（块 2 首行 2）；规格书 §3.2 原文 Offset=3 系与
+    TestModalJumpFail fixture 混淆，实测为 BlockStartRow(2)=2 }
+  CheckEqual(2, Sess.State.View.Offset, 'jump to bash block row');
+  { 场景乙：重开 → 零命中 no-op + Esc 两段 }
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'reopen');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  CheckEqual(2, Sess.State.View.Offset, 'pre no-op anchored');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('u1', Sess.State.ModalRoot, 'noop keeps root');
+  CheckTrue(Sess.State.ModalSearchOpen, 'noop keeps search open');
+  CheckEqual('zzz', Sess.State.ModalSearch, 'noop keeps query');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(not Sess.State.ModalSearchOpen, 'esc1 closes search');
+  CheckEqual('u1', Sess.State.ModalRoot, 'esc1 keeps root');
+  CheckEqual('', Sess.State.ModalSearch, 'esc1 clears query');
+  CheckEqual(2, Sess.ModalSel, 'esc1 restores search action sel');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalRoot, 'esc2 closes modal');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S43：搜索边界——空查询/零命中 Enter no-op、空查询 Backspace no-op、
+  删尾重置、渲染空态『no matches』、Esc 两段；隐式根零匹配 }
+procedure TestModalSearchBoundary;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I: Integer;
+  R: TToolResult;
+  C: TToolCall;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(Sess.State.ModalSearchOpen, 'search open');
+  CheckEqual('', Sess.State.ModalSearch, 'empty query');
+  { 空查询 Enter：no-op 零 effect }
+  Fx[0].Kind := efNone;
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('u1', Sess.State.ModalRoot, 'empty enter keeps root');
+  CheckTrue(Sess.State.ModalSearchOpen, 'empty enter keeps search');
+  CheckEqual(Ord(efNone), Ord(Fx[0].Kind), 'empty enter zero effect');
+  { 'zz' 零命中：查询累积、计数 0、Enter no-op }
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  CheckEqual('zz', Sess.State.ModalSearch, 'zz query');
+  CheckEqual(0, Sess.ModalSearchCount, 'zz zero hits');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('u1', Sess.State.ModalRoot, 'zero enter keeps root');
+  CheckTrue(Sess.State.ModalSearchOpen, 'zero enter keeps search');
+  CheckEqual('zz', Sess.State.ModalSearch, 'zero enter keeps query');
+  { 渲染空态（'zz' 态） }
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('no matches', AllAsString(B)) > 0, 'empty state row');
+  CheckTrue(Pos('search', AllAsString(B)) > 0, 'search title');
+  CheckTrue(Pos('jump', AllAsString(B)) > 0, 'action bar jump');
+  { Backspace×2 清查询；空查询 Backspace no-op }
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalSearch, 'backspace clears');
+  Fx[0].Kind := efNone;
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalSearch, 'empty backspace no-op');
+  CheckTrue(Sess.State.ModalSearchOpen, 'empty backspace keeps open');
+  CheckEqual(Ord(efNone), Ord(Fx[0].Kind), 'empty backspace zero effect');
+  { 删尾重置游标 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  CheckEqual('ba', Sess.State.ModalSearch, 'ba query');
+  Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  CheckEqual('b', Sess.State.ModalSearch, 'delete tail');
+  { Esc 两段 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(not Sess.State.ModalSearchOpen, 'esc1 search closed');
+  CheckEqual('', Sess.State.ModalSearch, 'esc1 query cleared');
+  CheckEqual(2, Sess.ModalSel, 'esc1 sel search');
+  CheckEqual('u1', Sess.State.ModalRoot, 'esc1 root stays');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalRoot, 'esc2 modal closed');
+  Sess.Free;
+  B.Free;
+  { Phase 2 隐式根：['a1续跑', bash tooluse, ok result, final '好']；
+    隐式根 SearchText 空恒不命中；命中从 a1 起 }
+  SetLength(A, 4);
+  A[0].Id := 'a1续跑'; A[0].Role := mrAssistant;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('续跑');
+  A[1].Id := 'a2'; A[1].Role := mrAssistant;
+  C := Default(TToolCall); C.Id := 'c1'; C.Name := 'bash';
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeToolUsePart(C);
+  A[2].Id := 't1'; A[2].Role := mrTool;
+  R := Default(TToolResult); R.Id := 'c1'; R.Ok := True;
+  R.BodyKind := trbText; R.Text := 'ok';
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeToolResultPart(R);
+  A[3].Id := 'a3'; A[3].Role := mrAssistant; A[3].Phase := mpFinalAnswer;
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('好');
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 4);
+  for I := 0 to 3 do
+    S.Messages[I] := A[I];
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('a1续跑'), 'implicit modal opens');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(Sess.State.ModalSearchOpen, 'implicit search open');
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  CheckEqual(2, Sess.ModalSearchCount, 'implicit bash 2 hits');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalRoot, 'implicit jump closes');
+  CheckTrue(not Sess.State.ModalSearchOpen, 'implicit search closed');
+  CheckTrue(Sess.State.View.Mode = smFixed, 'implicit fixed');
+  { 命中 V[0]=a1（块 1 首行 1）→ 跳 t1？不：V[0]=Nodes[1]=a2 tooluse 块 1 }
+  CheckEqual(1, Sess.State.View.Offset, 'implicit jump to hit block');
+  { 重开 → 'zz' 零命中 Enter no-op }
+  CheckTrue(Sess.ModalOpenRoot('a1续跑'), 'implicit reopen');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('a1续跑', Sess.State.ModalRoot, 'implicit zero keeps root');
+  CheckTrue(Sess.State.ModalSearchOpen, 'implicit zero keeps search');
+  CheckEqual('zz', Sess.State.ModalSearch, 'implicit zero keeps query');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S43：搜索模式框高——LBoxH=4+max(1,min(命中,8)) 上限 12、底部锚定；
+  100×30 档 Scrollback Bottom=20 → 动作栏恒行 18 }
+procedure TestModalSearchBoxHeight;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I: Integer;
+  R: TToolResult;
+  C: TToolCall;
+  LOk: Boolean;
+begin
+  { 场景 A：0 命中（搜 zzz）→ LBoxH=5、LY=14 }
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'A modal opens');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('search', RowText(B, 14)) > 0, 'A title at 14');
+  CheckTrue(Pos('>zzz·0命中', RowText(B, 15)) > 0, 'A query row');
+  CheckTrue(Pos('nomatches', RowText(B, 16)) > 0, 'A empty state');
+  CheckTrue(Pos('─', RowText(B, 17)) > 0, 'A separator');
+  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'A action jump');
+  CheckTrue(Pos('close', RowText(B, 18)) > 0, 'A action close');
+  CheckTrue(Pos('jump', RowText(B, 19)) = 0, 'A box not at 19');
+  Sess.Free;
+  B.Free;
+  { 场景 B：2 命中（bash → Nodes[2] commentary + Nodes[3] toolname）→ LBoxH=6、LY=13 }
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'B modal opens');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  CheckEqual(2, Sess.ModalSearchCount, 'B 2 hits');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('search', RowText(B, 13)) > 0, 'B title at 13');
+  CheckTrue(Pos('>bash·2命中', RowText(B, 14)) > 0, 'B query row');
+  CheckTrue(Pos('thinking', RowText(B, 15)) > 0, 'B hit1 thinking');
+  CheckTrue(Pos('▸bash', RowText(B, 16)) > 0, 'B hit2 tool');
+  CheckTrue(Pos('─', RowText(B, 17)) > 0, 'B separator');
+  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'B action jump');
+  Sess.Free;
+  B.Free;
+  { 场景 C：9 命中（u1 '请修复 bash' + 4×(bash call + ok result)）
+    → LBoxH=4+8=12、LY=7；第 9 条截断、分隔/动作栏恒位 }
+  SetLength(A, 9);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('请修复 bash');
+  for I := 1 to 8 do
+  begin
+    if I mod 2 = 1 then
+    begin
+      A[I].Id := 'a' + IntToStr(I); A[I].Role := mrAssistant;
+      C := Default(TToolCall); C.Id := 'c' + IntToStr(I); C.Name := 'bash';
+      SetLength(A[I].Parts, 1); A[I].Parts[0] := MakeToolUsePart(C);
+    end
+    else
+    begin
+      A[I].Id := 't' + IntToStr(I); A[I].Role := mrTool;
+      R := Default(TToolResult); R.Id := 'c' + IntToStr(I - 1); R.Ok := True;
+      R.BodyKind := trbText; R.Text := 'ok';
+      SetLength(A[I].Parts, 1); A[I].Parts[0] := MakeToolResultPart(R);
+    end;
+  end;
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 9);
+  for I := 0 to 8 do
+    S.Messages[I] := A[I];
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'C modal opens');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  LOk := Sess.ModalSearchCount = 9;
+  CheckTrue(LOk, 'C 9 hits');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('search', RowText(B, 7)) > 0, 'C title at 7');
+  CheckTrue(Pos('>bash·9命中', RowText(B, 8)) > 0, 'C query row');
+  CheckTrue(Pos('❯', RowText(B, 9)) > 0, 'C hit1 root');
+  CheckTrue(Pos('▸bash', RowText(B, 15)) > 0, 'C hit7 tool');
+  CheckTrue(Pos('thinking', RowText(B, 16)) > 0, 'C hit8 comment');
+  CheckTrue(Pos('─', RowText(B, 17)) > 0, 'C separator');
+  CheckTrue(Pos('▸bash', RowText(B, 17)) = 0, 'C 9th clipped');
+  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'C action jump');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -2119,6 +2416,9 @@ begin
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
   T.Test('modal stats footer (S42)', @TestModalStatsFooter);
   T.Test('tree fold summary budget (S42)', @TestTreeFoldSummaryBudget);
+  T.Test('modal search jump (S43)', @TestModalSearchJump);
+  T.Test('modal search boundary (S43)', @TestModalSearchBoundary);
+  T.Test('modal search box height (S43)', @TestModalSearchBoxHeight);
 
   if not T.Run then
     Halt(1);

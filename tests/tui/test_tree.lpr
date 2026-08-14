@@ -476,6 +476,181 @@ begin
   Chk(1000000000000, '1T');
 end;
 
+{ S43 fixture：双根（u1 请修复 bug… / u2 再试一次） }
+function SnapDualRoot: TSessionSnapshot;
+var
+  A: array of TMessage;
+begin
+  SetLength(A, 7);
+  A[0] := MsgWithText(mrUser, 'u1', '请修复 bug');
+  A[1] := MsgWithText(mrAssistant, 'a1', '我来看');
+  A[2] := MsgToolUse('a2', 'call-1', 'bash');
+  A[3] := MsgToolResult('t1', 'call-1', True);
+  A[4] := MsgFinal('a3');
+  A[5] := MsgWithText(mrUser, 'u2', '再试一次');
+  A[6] := MsgFinal('a4');
+  Result := Snap(A);
+end;
+
+{ S43 fixture：隐式根（快照以响应开头）——隐式根 SearchText/FirstLine 恒空；
+  Nodes[1]=a1续跑(SearchText='续跑')、Nodes[2]=bash(rkCommentary)、Nodes[3]=result(rkTool) }
+function SnapImplicitSearch: TSessionSnapshot;
+var
+  A: array of TMessage;
+begin
+  SetLength(A, 4);
+  A[0] := MsgWithText(mrAssistant, 'a1续跑', '续跑');
+  A[1] := MsgToolUse('a2', 'call-1', 'bash');
+  A[2] := MsgToolResult('t1', 'call-1', True);
+  A[3] := MsgFinal('a3');
+  Result := Snap(A);
+end;
+
+{ S43 fixture：大小写折叠（u1 预组合 É… / u2 STRASSE；NodeCount=4） }
+function SnapFold: TSessionSnapshot;
+var
+  A: array of TMessage;
+begin
+  SetLength(A, 4);
+  A[0] := MsgWithText(mrUser, 'u1', 'Échec du déploiement');
+  A[1] := MsgWithText(mrAssistant, 'a1', 'Échec du service web');
+  A[2] := MsgFinal('a3');
+  A[3] := MsgWithText(mrUser, 'u2', 'STRASSE');
+  Result := Snap(A);
+end;
+
+{ S43：SearchText 构建期全文拼装（part 间 #10、不截断、隐式根空） }
+procedure TestSearchTextBuild;
+var
+  TR: TResponseTree;
+  A: array of TMessage;
+begin
+  TR := TuiBuildTree(FullSnap);
+  CheckEqual('请修复 bug', TR.Nodes[0].SearchText, 'root text');
+  CheckEqual('我来看', TR.Nodes[1].SearchText, 'commentary text');
+  CheckEqual('bash', TR.Nodes[2].SearchText, 'tooluse name');
+  CheckEqual('out', TR.Nodes[3].SearchText, 'result ok text');
+  CheckEqual('', TR.Nodes[4].SearchText, 'empty final');
+  { 60×'a' 不 40 截断（匹配面与显示 FirstLine 分离） }
+  A := [MsgWithText(mrUser, 'u1', StringOfChar('a', 60))];
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual(60, System.Length(TR.Nodes[0].SearchText), 'no 40 trunc');
+  { t1 失败 → 拼 Error }
+  A := [MsgWithText(mrUser, 'u1', '请修复 bug'), MsgWithText(mrAssistant, 'a1', '我来看'),
+    MsgToolResult('t1', 'call-1', False)];
+  SetLength(A[2].Parts, 1);
+  A[2].Parts[0].ToolResult.Error := 'boom';
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual('boom', TR.Nodes[2].SearchText, 'result error text');
+  { 双 pkText → #10 分隔 }
+  A := [MsgWithText(mrUser, 'u1', 'abc')];
+  SetLength(A[0].Parts, 2);
+  A[0].Parts[1] := MakeTextPart('def');
+  TR := TuiBuildTree(Snap(A));
+  CheckEqual('abc'#10'def', TR.Nodes[0].SearchText, 'multi part #10 join');
+end;
+
+{ S43：TuiSearchTree 命中/大小写/纯子串/块序/双根隔离/写保护 }
+procedure TestTuiSearchTree;
+var
+  TR: TResponseTree;
+  H: array of Integer;
+  N: Integer;
+begin
+  TR := TuiBuildTree(SnapDualRoot);
+  SetLength(H, 16);
+  N := TuiSearchTree(TR, 0, 'bash', H);
+  CheckEqual(2, N, 'bash hits');
+  CheckEqual(2, H[0], 'bash first');
+  CheckEqual(3, H[1], 'bash second (toolname)');
+  SetLength(H, 16);
+  CheckEqual(2, TuiSearchTree(TR, 0, 'BASH', H), 'case fold');
+  SetLength(H, 16);
+  CheckEqual(1, TuiSearchTree(TR, 0, '修复', H), 'cjk hit');
+  CheckEqual(0, H[0], 'cjk first');
+  SetLength(H, 16);
+  N := TuiSearchTree(TR, 0, 'b', H);
+  CheckEqual(3, N, 'b hits');
+  CheckEqual(0, H[0], 'b first');
+  CheckEqual(2, H[1], 'b second');
+  CheckEqual(3, H[2], 'b third');
+  SetLength(H, 16);
+  CheckEqual(0, TuiSearchTree(TR, 0, '修复bu', H), 'space breaks substring');
+  CheckEqual(0, TuiSearchTree(TR, 0, '', H), 'empty query');
+  CheckEqual(0, TuiSearchTree(TR, 0, '  ', H), 'blank query');
+  CheckEqual(0, TuiSearchTree(TR, 0, 'zzz', H), 'no hit');
+  { 双根隔离：root0 不波及 root5 }
+  CheckEqual(0, TuiSearchTree(TR, 0, '再试', H), 'root0 isolated');
+  CheckEqual(1, TuiSearchTree(TR, 5, '再试', H), 'root5 hit');
+  CheckEqual(5, H[0], 'root5 hit idx');
+  CheckEqual(0, TuiSearchTree(TR, 5, 'bash', H), 'root5 no bash');
+  { ARoot=-1/越界恒 0（-1 为全局语义文档占位，禁止全树扫描） }
+  CheckEqual(0, TuiSearchTree(TR, -1, 'bash', H), '-1 frozen 0');
+  CheckEqual(0, TuiSearchTree(TR, 7, 'bash', H), 'beyond count 0');
+  { 容量写保护：V 容量 1 → 返回命中总数、只填 1 个 }
+  SetLength(H, 1);
+  N := TuiSearchTree(TR, 0, 'bash', H);
+  CheckEqual(2, N, 'cap returns total');
+  CheckEqual(2, H[0], 'cap first filled');
+end;
+
+{ S43：边界——空/隐式根/标签不参与匹配 }
+procedure TestSearchBoundary;
+var
+  TR: TResponseTree;
+  H: array of Integer;
+begin
+  TR := TuiBuildTree(FullSnap);
+  SetLength(H, 16);
+  CheckEqual(0, TuiSearchTree(TR, 0, '', H), 'empty 0');
+  CheckEqual(0, TuiSearchTree(TR, 0, 'zzz', H), 'zzz 0');
+  CheckEqual(0, TuiSearchTree(TR, -1, 'bash', H), '-1 0');
+  CheckEqual(0, TuiSearchTree(TR, TR.NodeCount, 'bash', H), 'count 0');
+  { 隐式根：SearchText 空、标签『… 续』不参与匹配 }
+  TR := TuiBuildTree(SnapImplicitSearch);
+  CheckEqual('… 续', TR.Nodes[0].ToolName, 'implicit label');
+  CheckEqual('', TR.Nodes[0].FirstLine, 'implicit firstline empty');
+  CheckEqual('', TR.Nodes[0].SearchText, 'implicit searchtext empty');
+  SetLength(H, 16);
+  CheckEqual(2, TuiSearchTree(TR, 0, 'bash', H), 'implicit bash hits');
+  CheckEqual(2, H[0], 'implicit bash first');
+  CheckEqual(3, H[1], 'implicit bash second');
+  CheckEqual(1, TuiSearchTree(TR, 0, '续', H), 'continuation hit');
+  CheckEqual(1, H[0], 'continuation idx');
+  CheckEqual(0, TuiSearchTree(TR, 0, '… 续', H), 'label not matchable');
+end;
+
+{ S43：Unicode simple lowercase 折叠（é↔É；ß 不折 ss；NFD 不互折） }
+procedure TestSearchFold;
+var
+  TR: TResponseTree;
+  H: array of Integer;
+begin
+  TR := TuiBuildTree(SnapFold);
+  CheckEqual(4, TR.NodeCount, 'fold snap nodes');
+  SetLength(H, 16);
+  CheckEqual(2, TuiSearchTree(TR, 0, 'Échec', H), 'precomposed E');
+  CheckEqual(0, H[0], 'fold first');
+  CheckEqual(1, H[1], 'fold second');
+  CheckEqual(2, TuiSearchTree(TR, 0, 'ÉCHEC', H), 'upper Échec');
+  CheckEqual(2, TuiSearchTree(TR, 0, 'échec', H), 'lower échec');
+  { u2 子树：STRASSE vs straße（ß 无 simple lowercase 映射，不折 ss） }
+  CheckEqual(0, TuiSearchTree(TR, 3, 'straße', H), 'ß no ss fold');
+  CheckEqual(1, TuiSearchTree(TR, 3, 'strasse', H), 'strasse hit');
+  CheckEqual(3, H[0], 'strasse idx');
+  CheckEqual(1, TuiSearchTree(TR, 3, 'STRASSE', H), 'STRASSE hit');
+  { NFD 负例：e + U+0301（字节字面量，无需 text.utf8） }
+  CheckEqual(0, TuiSearchTree(TR, 0, 'e' + #$CC#$81, H), 'nfd not folded');
+  CheckEqual(0, TuiSearchTree(TR, 0, '', H), 'empty 0');
+  { FullSnap 回归：ASCII 折叠与块序 }
+  TR := TuiBuildTree(FullSnap);
+  SetLength(H, 16);
+  CheckEqual(1, TuiSearchTree(TR, 0, '修复', H), 'fix hit');
+  CheckEqual(0, H[0], 'fix idx');
+  CheckEqual(2, TuiSearchTree(TR, 0, 'BASH', H), 'BASH');
+  CheckEqual(2, TuiSearchTree(TR, 0, 'bash', H), 'bash ascii');
+end;
+
 begin
   T := TTestSuite.Create('code888.tui.tree');
   T.Test('ownership', @TestOwnership);
@@ -491,6 +666,10 @@ begin
   T.Test('subtree stats (S42)', @TestSubtreeStats);
   T.Test('summary enriched (S42)', @TestSummaryEnriched);
   T.Test('format tokens compact (S42)', @TestFormatTokensCompact);
+  T.Test('search text build (S43)', @TestSearchTextBuild);
+  T.Test('tree search (S43)', @TestTuiSearchTree);
+  T.Test('tree search boundary (S43)', @TestSearchBoundary);
+  T.Test('subtree search fold (S43)', @TestSearchFold);
   if not T.Run then
     Halt(1);
 end.
