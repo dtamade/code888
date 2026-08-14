@@ -13,7 +13,7 @@
 产品里程碑：Phase 表（§2）= 若干「模块增量」的验收打包，不是跨模块撒代码
 
 现在（代码骨架）：
-  M1-M7、M9、M12 DONE（模块状态逐一见 §1.3）；M8 runtime 增量 S11-S16 + ①、M10 hooks S1-S3、M11 cli
+  M1-M7、M9、M12 DONE（模块状态逐一见 §1.3）；M8 runtime 增量 S11-S16 + ①②、M10 hooks S1-S3、M11 cli
   tui —— 增量（**S1-S44 全 DONE**，33 套件全绿，见 §1.3 M13）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
@@ -62,7 +62,7 @@
 | **M5** | `workspace/git` | **DONE（Status）/ Diff·Log 占位（非 DONE）** | Status 经 core.git 完整落地；**首刀 = 反哺 nextpas.core.git diff/revwalk facade**（diff hunks、revwalk、ParentOID；Diff 空 hunks、Log 仅 HEAD 1 条现状解除）；**收口条件 = 反哺 commit + git 门测 TC-FUNC-003/005 与 TC-EDGE-003 真绿**（不标整模块 DONE） | tools 前置 |
 | **M6** | `workspace`（父编排层） | **DONE** | Command/Event 总线 + 状态机 + 逻辑根 + IWorktreeLifecycle 注入 + CancelOp 双向分离（D15/D16） | phase4 编排骨架 |
 | **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **DONE**（tools S1-S10，38 门测绿） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化 + tools 深化 S1-S10（IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道 / 审批流程）+ **DONE 后深化尾项（2026-08-14 登记）**：tools S11 settle 级输入 schema 校验（对照 opencode `Tool.make` decode，非法 → ToolFailure 不入 Invoke）、S12 per-tool 参数化（Exec timeout / 白名单来源、Net allowed_domains 进 config 键通道） | ≈ phase3+4 |
-| **M8** | `runtime` | 增量（S11-S16 DONE；**① 输入队列 DONE（2026-08-14）**） | 状态机变「编排完备」四刀：① 输入队列/steer（RunTurn* admit→promote 双阶段、event 轨持久、cancel 保留、事件轨恢复）✓ ② 预算阈值提醒（加权记价 + remaining-tokens 前置）③ doom-loop + max-steps 纯文本收尾 ④ 子代理控制面；接 session/provider/tools/permission | 随 M2–M7 长 |
+| **M8** | `runtime` | 增量（S11-S16 DONE；**① 输入队列 DONE（2026-08-14）**；**② 预算阈值提醒 DONE（2026-08-14）**） | 状态机变「编排完备」四刀：① 输入队列/steer（RunTurn* admit→promote 双阶段、event 轨持久、cancel 保留、事件轨恢复）✓ ② 预算阈值提醒（加权记价 output×4+input×1 + remaining≤阈值发 budget_warning 前置事件、每 turn 一次）✓ ③ doom-loop + max-steps 纯文本收尾 ④ 子代理控制面；接 session/provider/tools/permission | 随 M2–M7 长 |
 | **M9** | `config` | **DONE（S1-S4：+值校验 schema）** | TOML 加载/分层 merge/热重载/自动发现/schema 校验（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；深化 S4 matcher + 三档门语义（Observe/Tool/Stop）→ S5 来源/信任分层（config 键）→ 外部执行器 CONTRACT 预留 | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 + **收口点 DONE（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档） | 旗标/子命令真分发收口 | 随 session/runtime |
@@ -353,3 +353,4 @@ make test-session
 - 2026-08-14：三仓对照方向修订 —— tri-repo-compare 8 主题（36 条规格书）落地：§4 增量队列扩五项（M11 收口点 / M8 四刀 / M10 S4-S5 / M5 反哺首刀=core.git diff/revwalk / M12 后置刀）+ **D29**（OS sandbox = core.process 包裹门面，bwrap 优先）+ runtime 输入队列·doom-loop 预研契约 + env-secrets 契约化（CODE888_ 前缀 / 优先级 / `__` 映射 / 0600）+ server daemon 鉴权·订阅退订 + hooks 门档·事件演进 + permission Profile（D-Deep7）+ session worktree 绑定·恢复元数据 + config env overlay（S5/S6）·GetOrigin + bridge 反哺登记；门测 13/33 不变；对照入口见 reference-codebases §3.8–3.11
 - 2026-08-14：M11 cli 收口点 —— 增量→收口点 DONE：`--format plain|json|jsonl` 非交互输出面（json/jsonl 事件流按 `{"event":...}` 包裹，逐行可再解码）+ `--allow`/`--deny` 权限 class 覆盖参数（Deny 优先、fail-closed；permission `AllowClasses/DenyClasses` 字段联动 Decide）+ `doctor` 运维子命令（6 项环境自检，严重项失败退出 4）+ `completion` 子命令（bash/zsh 静态补全，不支持 shell 退出 5）；门测 test-phase1 +4→60、test-permission +4→64，13 目标/33 套件不变；引用 cli CONTRACT + permission CONTRACT + reference-codebases §3.8–3.11
 - 2026-08-14：M8 ① 输入队列 —— runtime admit→promote 双阶段：`AdmitTurnText/Message` 入队落 `user_message_queued`（不构造 message）、`RunTurnText/Message` 升级为 admit+promote 队首（空队列等价原语义）、`RunNextQueued` 逐条 FIFO promote（落 `user_message_promoted` 关联 queue_id→msg_id）、`Cancel` 保留未 promote 输入（对照 opencode/grok-build 择优、修订 CONTRACT §3.1 原「丢弃」）、`RestoreQueuedInputs` 事件轨重建（queued 中未被 promoted 引用的项）；protocol 稳定 kind +2（`user_message_queued`/`user_message_promoted`，protocol CONTRACT §2.9.1 同步）；三仓对照见 reference-codebases §3.8；门测 test-phase1 60→65（+5），13 目标/33 套件不变
+- 2026-08-14：M8 ② 预算阈值提醒 —— 加权记价（`WeightedTokens`：末 message_end delta 的 usage，output×4+input×1；预算扣减改加权口径，耗尽仍硬断）+ `SetBudgetWarnThreshold`（剩余≤阈值发 `budget_warning` 前置事件、每 turn 一次，payload `{"remaining","threshold"}`；config 键 `agent.budget_warn_threshold`）+ protocol 稳定 kind +1（`budget_warning`）；三仓对照：借鉴 codex RolloutBudget 加权与 reminder 每窗口一次（见 reference-codebases §3.8）；门测 test-phase1 65→68（+3），13 目标/33 套件不变

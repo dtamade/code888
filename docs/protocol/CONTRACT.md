@@ -338,6 +338,7 @@ end;
 | `tool_result_appended` | 工具结果入轨 | ToolResult 投影 |
 | `meta_compacted` | 压缩/折叠历史 | 范围与摘要；**class 语义 = Meta** |
 | `budget_updated` | 预算视图更新 | Budget |
+| `budget_warning` | 预算低余量前置警告（M8 ②；前置 budget_exhausted） | `{"remaining": Int64, "threshold": Int64}`（加权后口径） |
 | `session_state` | 会话状态快照/标记 | 状态枚举/对象 |
 | `workspace_changed` | 工作区逻辑根等 | workspace 约定字段 |
 | `workspace_op_failed` | 工作区操作失败 | 操作名 + 恢复建议（§5） |

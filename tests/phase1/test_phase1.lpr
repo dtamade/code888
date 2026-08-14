@@ -3205,6 +3205,139 @@ begin
   end;
 end;
 
+procedure TestRuntimeBudgetWeighted;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+begin
+  Sess := TSession.Create('m8-budget-weighted');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetProvider(TFakeProvider.Create('reply')); { usage: in=1 out=5 → 加权 5×4+1=21 }
+    Rt.BindSession(Sess, False);
+    { 未设阈值：warning 不触发 }
+    Sess.InitBudget(100, 0);
+    Rt.RunTurnText('go');
+    CheckEqual(Int64(79), Sess.BudgetRemainingTokens, 'weighted 21 deducted (4×out+1×in)');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeBudgetWarnEvent;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  I, Warn: Integer;
+  E: TEvent;
+begin
+  Sess := TSession.Create('m8-budget-warn');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetProvider(TFakeProvider.Create('reply'));
+    Rt.BindSession(Sess, False);
+    Sess.InitBudget(30, 0);   { 加权 21 → 扣后 9 }
+    Rt.SetBudgetWarnThreshold(15); { 9 ≤ 15 → warning }
+    Rt.RunTurnText('go');
+
+    Warn := 0;
+    for I := 0 to Sess.EventCount - 1 do
+    begin
+      E := Sess.GetEvent(I);
+      if E.Kind = EK_BUDGET_WARNING then
+        Inc(Warn);
+    end;
+    CheckEqual(1, Warn, 'budget_warning emitted');
+    CheckEqual(Int64(9), Sess.BudgetRemainingTokens, 'remaining 9');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestRuntimeBudgetWarnOnce;
+var
+  TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TRepeatProvider;
+  ToolCtx: TToolContext;
+  PermCtx: TPermissionContext;
+  D1: TStreamDeltaArray;
+  D: TStreamDelta;
+  I, Warn: Integer;
+  E: TEvent;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  TmpDir := '/tmp/code888-m8-bw-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
+
+  Sess := TSession.Create('m8-budget-warn-once');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.HasUsage := True;
+    D.Usage.InputTokens := 5;
+    D.Usage.OutputTokens := 5;
+    D.Usage.TotalTokens := 10;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TRepeatProvider.Create(D1);
+    Rt.SetProvider(Prov);
+    Rt.SetMaxToolRounds(10);
+
+    { 加权 25/轮：预算 200 → 轮5 后剩 75 ≤ 阈值 80 触发一次；此后不再发 }
+    Sess.InitBudget(200, 0);
+    Rt.SetBudgetWarnThreshold(80);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    Warn := 0;
+    for I := 0 to Sess.EventCount - 1 do
+    begin
+      E := Sess.GetEvent(I);
+      if E.Kind = EK_BUDGET_WARNING then
+        Inc(Warn);
+    end;
+    CheckEqual(1, Warn, 'budget_warning once per turn');
+    CheckTrue(Prov.CallCount >= 5, 'multiple infer rounds ran');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
 procedure TestRuntimeBudgetTokensExhausted;
 var
   TmpDir: string;
@@ -3258,8 +3391,9 @@ begin
     Rt.SetProvider(Prov);
     Rt.SetMaxToolRounds(5);
 
-    { 预算：15 tokens——第一轮 10 剩 5，工具执行；第二轮 re-infer 扣 10 超限停止 }
-    Sess.InitBudget(15, 0);
+    { M8 ②: 加权扣减 input×1+output×4 = 5 + 5×4 = 25/轮。
+      预算 45：第一轮剩 20（工具执行）；第二轮 re-infer 扣 25 超限停止 }
+    Sess.InitBudget(45, 0);
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
@@ -3272,7 +3406,7 @@ begin
 
     { 第一轮 infer + 工具执行后 re-infer，第二轮超限后不再继续 }
     CheckEqual(2, Prov.CallCount, 'budget stop after 2nd infer');
-    CheckEqual(Int64(5), Sess.BudgetRemainingTokens, 'remaining 5 tokens');
+    CheckEqual(Int64(20), Sess.BudgetRemainingTokens, 'remaining 20 tokens');
     CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
 
     { 第一轮工具仍执行了 }
@@ -3743,6 +3877,9 @@ begin
   T.Test('runtime input queue cancel preserves (M8 ①)', @TestRuntimeQueueCancelPreserves);
   T.Test('runtime input queue restore (M8 ①)', @TestRuntimeQueueRestore);
   T.Test('runtime input queue runturn compat (M8 ①)', @TestRuntimeQueueRunTurnCompat);
+  T.Test('runtime budget weighted (M8 ②)', @TestRuntimeBudgetWeighted);
+  T.Test('runtime budget warn event (M8 ②)', @TestRuntimeBudgetWarnEvent);
+  T.Test('runtime budget warn once per turn (M8 ②)', @TestRuntimeBudgetWarnOnce);
   T.Test('runtime budget tools (M8 S11)', @TestRuntimeBudgetToolsExhausted);
   T.Test('runtime provider error to failed (M8 S12)', @TestRuntimeProviderErrorToFailed);
   T.Test('runtime step limit (M8 S13)', @TestRuntimeStepLimit);

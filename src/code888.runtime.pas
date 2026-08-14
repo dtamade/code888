@@ -73,6 +73,9 @@ type
     FApprovalStore: TApprovalStore;
     FConfirmCallback: TConfirmCallback;
     FBudgetHit: Boolean;
+    { M8 ②: 预算低余量警告阈值（0=关）；剩余 ≤ 阈值发 budget_warning（每 turn 一次） }
+    FBudgetWarnThreshold: Int64;
+    FBudgetWarned: Boolean;
     { M8 S14: Provider 有界重试策略 }
     FProviderMaxRetries: Integer;
     FProviderRetryInitialDelayMs: Int64;
@@ -107,6 +110,8 @@ type
     procedure AppendStateEvent;
     { M8 S11: 扣减预算；EBudgetExhausted 视为预算耗尽不抛（由 BudgetIsExhausted 检） }
     procedure DeductBudget(ATokens, ATools: Int64);
+    { M8 ②: 从本推理 deltas 提取加权 token 数（output×4 + input×1；无 usage 则 0） }
+    function WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
     { M8 S12: 写一条带 reason 的 session_state Failed Event }
     procedure AppendFailEvent(const AReason: string);
     { M8 S14: cancelled 事件落盘一次（turn 任务自身线程调用——规避跨线程磁盘写）。
@@ -152,6 +157,8 @@ type
     procedure SetMaxToolRounds(AMax: Integer);
     { M8 S11: Turn 预算限额（转发 session；0=无限） }
     procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
+    { M8 ②: 低余量警告阈值（加权后 remaining ≤ 阈值 → budget_warning 事件，每 turn 一次；0=关） }
+    procedure SetBudgetWarnThreshold(AThreshold: Int64);
     { M8 S14: Provider 有界重试策略；0=不重试（默认 2 次 / 2s 起 / 30s 顶） }
     procedure SetProviderRetryPolicy(AMaxRetries: Integer;
       AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000);
@@ -333,6 +340,7 @@ end;
 procedure TRuntime.DeductBudget(ATokens, ATools: Int64);
 var
   B: IJsonBuilder;
+  Remaining: Int64;
 begin
   if FSession = nil then
     Exit;
@@ -347,7 +355,39 @@ begin
       B.Key('reason'); B.Str(E.Message);
       B.EndObject;
       FireHook(htBudgetExhausted, 'budget_exhausted', B.ToString);
+      Exit;
     end;
+  end;
+  { M8 ②: 扣减成功后低余量前置警告（每 turn 至多一次） }
+  if (FBudgetWarnThreshold > 0) and (not FBudgetWarned) then
+  begin
+    Remaining := FSession.BudgetRemainingTokens;
+    if Remaining <= FBudgetWarnThreshold then
+    begin
+      FBudgetWarned := True;
+      B := JsonBuilder(64);
+      B.BeginObject;
+      B.Key('remaining'); B.Int(Remaining);
+      B.Key('threshold'); B.Int(FBudgetWarnThreshold);
+      B.EndObject;
+      FSession.AppendEvent(MakeEvent(FSession.NextId('ev'), NowTs, 'runtime',
+        EK_BUDGET_WARNING, TOwnedJson(B.ToString)));
+    end;
+  end;
+end;
+
+function TRuntime.WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
+var
+  I: Integer;
+  D: TStreamDelta;
+begin
+  Result := 0;
+  { 取末个带 usage 的 message_end delta（与 Fold 的 Budget.TokensUsed 同源） }
+  for I := 0 to High(ADeltas) do
+  begin
+    D := ADeltas[I];
+    if (D.Kind = sdkMessageEnd) and D.HasUsage then
+      Result := D.Usage.OutputTokens * 4 + D.Usage.InputTokens;
   end;
 end;
 
@@ -434,6 +474,14 @@ procedure TRuntime.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
 begin
   RequireBound;
   FSession.InitBudget(ATokensLimit, AToolsLimit);
+end;
+
+procedure TRuntime.SetBudgetWarnThreshold(AThreshold: Int64);
+begin
+  if AThreshold < 0 then
+    AThreshold := 0;
+  FBudgetWarnThreshold := AThreshold;
+  FBudgetWarned := False;
 end;
 
 procedure TRuntime.SetApprovalStore(const AStore: TApprovalStore);
@@ -675,6 +723,7 @@ procedure TRuntime.ApplyConfig(const ACfg: TConfig);
 var
   MaxRounds: Int64;
   TokBudget, ToolBudget: Int64;
+  WarnTok: Int64;
   CompMax: Int64;
   RetryMax: Int64;
   RetryInit, RetryMaxD: Int64;
@@ -692,6 +741,11 @@ begin
   ToolBudget := ACfg.GetInt('agent.tool_budget', 0);
   if (TokBudget > 0) or (ToolBudget > 0) then
     SetBudgetLimits(TokBudget, ToolBudget);
+
+  { agent.budget_warn_threshold → SetBudgetWarnThreshold（-1=未配置不改） }
+  WarnTok := ACfg.GetInt('agent.budget_warn_threshold', -1);
+  if WarnTok >= 0 then
+    SetBudgetWarnThreshold(WarnTok);
 
   { agent.compaction_budget → SetCompactionBudget }
   CompMax := ACfg.GetInt('agent.compaction_budget', -1);
@@ -1318,6 +1372,7 @@ begin
   SetState(asPreparing);
 
   FBudgetHit := False;
+  FBudgetWarned := False;
 
   FSession.RecordMessage(UserMessage, 'runtime');
 
@@ -1361,7 +1416,7 @@ begin
   FSession.RecordMessage(Asst, 'runtime');
 
   { M8 S11: 扣减本轮推理 token（HasUsage 才有；Asst.Budget 由 Fold 填充） }
-  DeductBudget(Asst.Budget.TokensUsed, 0);
+  DeductBudget(WeightedTokens(Deltas), 0);
   if CancelPending then
     Exit;
 
@@ -1633,7 +1688,7 @@ begin
     ToolCalls := CollectToolUses(Asst);
 
     { M8 S11: 扣减本轮推理 token（与主 infer 一致） }
-    DeductBudget(Asst.Budget.TokensUsed, 0);
+    DeductBudget(WeightedTokens(Deltas), 0);
     if FBudgetHit then
       Break;
 

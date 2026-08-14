@@ -146,6 +146,16 @@
 | LWW/多 client 队列 UI 协议、send-now/interject | 拒绝（grok-build） | 单进程 runtime 属过度设施；steer 留 M8 后续刀 |
 | RolloutBudget 硬停 | 拒绝（codex） | 预算刀（M8 ②）按 CONTRACT 用 budget_warning 前置，不硬断 |
 
+**M8 ② 预算阈值提醒对照（2026-08-14 落地）：**
+
+| 决策点 | 采纳 | 理由 |
+|--------|------|------|
+| 加权扣减 output×4+input×1 | 借鉴 codex RolloutBudget（output×sampling_weight + input×prefill_weight） | 贴近成本定价；code888 独有语义（opencode 分列原始数、grok-build 等权） |
+| 剩余低于阈值发前置警告（每窗口一次） | 借鉴 codex `reminder_at_remaining_tokens`/reminder 每窗口一次 | 前置 budget_exhausted，不硬断；opencode 无预算裁决、grok-build 回合末硬停 BudgetLimited 均拒绝 |
+| warning 事件携带 remaining/threshold | 参考 grok-build `BudgetState{spent,remaining}` 结构 | payload 形状 `{"remaining","threshold"}` |
+| 请求级钳制/未知用量悲观耗尽 | 拒绝（grok-build） | 属子代理额度语义，留 M8 ④ 子代理控制面再评估 |
+| maxOutput 预留缓冲 | 延缓（opencode COMPACTION_BUFFER） | 防「警告与耗尽瞬间穿越」需 provider 窗口预留语义，现无窗口概念
+
 ### 3.9 daemon 鉴权 / UDS 控制面
 
 | | codex | opencode | grok-build |

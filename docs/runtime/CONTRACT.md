@@ -45,16 +45,20 @@ procedure RunTurnMessage(const userMessage: Message);
   // 4) 调 Provider/Tools/Permission；只发 WorkspaceCommand
   // 不做：直接 fs/git/chdir；不删会话目录
 
-// —— M8 S11：Turn 级预算（转发 session.InitBudget）——
+// —— M8 S11/S12：Turn 级预算（转发 session.InitBudget）——
 procedure SetBudgetLimits(tokensLimit, toolsLimit: Int64);
-  // 语义：每轮推理后扣 tokensUsed（HasUsage 才有）；
-  //       每轮工具执行后扣工具调用数。
+  // 语义：每轮推理后扣加权 tokens（见下）；每轮工具执行后扣工具调用数。
   // 预算耗尽（不足扣减被拒 / 已用尽）→ 停止本轮后续推理与工具执行。
   // 不限=0。
-  // （M8 ② 预研契约）加权记价：tokens 按 output/input 分权重扣减
-  //   （默认 output×4 + input×1，权重可由 provider Usage 字段覆盖）；
-  //   remaining-tokens 低于阈值 → 先发 budget_warning 事件
-  //   （前置 budget_exhausted），不再直接硬断（见 §3.1）。
+  // M8 ②（已落地 2026-08-14）：加权记价 = output×4 + input×1
+  //   （取本推理末 message_end delta 的 Usage；无 usage 扣 0）；
+  //   SetBudgetWarnThreshold(threshold)（0=关，默认）：
+  //   扣减成功后加权 remaining ≤ threshold → 发 budget_warning 事件
+  //   （前置 budget_exhausted；每 turn 至多一次），不中断本轮；
+  //   耗尽仍硬断（EBudgetExhausted → FBudgetHit）。
+  //   config 键：agent.budget_warn_threshold。
+  //   权重覆盖：预留「provider Usage 字段覆盖」语义（TTokenUsage 尚无权重字段，
+  //   协议层扩展时启用——见 reference-codebases §3.8 对照表）。
 
 // —— M8 S14：Provider 有界重试——
 procedure SetProviderRetryPolicy(maxRetries: Integer;
