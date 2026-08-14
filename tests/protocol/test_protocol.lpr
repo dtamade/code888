@@ -55,6 +55,7 @@ begin
   CheckTrue(IsStableEventKind(EK_USER_MESSAGE_QUEUED), 'user_message_queued (M8 queue)');
   CheckTrue(IsStableEventKind(EK_USER_MESSAGE_PROMOTED), 'user_message_promoted (M8 queue)');
   CheckTrue(IsStableEventKind(EK_BUDGET_WARNING), 'budget_warning (M8 ②)');
+  CheckTrue(IsStableEventKind(EK_TURN_FINISHED), 'turn_finished (M8 ③)');
   CheckFalse(IsStableEventKind('narrator_said'), 'unknown kind');
 end;
 

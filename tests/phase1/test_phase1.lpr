@@ -719,6 +719,24 @@ type
     property CallCount: Integer read FCallCount;
   end;
 
+  { M8 ③: 三段 provider——D1/D2 工具轮、D3 纯文本收尾 }
+  TMultiTurn3Provider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+    FDeltas1: TStreamDeltaArray;
+    FDeltas2: TStreamDeltaArray;
+    FDeltas3: TStreamDeltaArray;
+  public
+    constructor Create(AD1, AD2, AD3: array of TStreamDelta);
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
 constructor TMultiTurnProvider.Create(AD1, AD2: array of TStreamDelta);
 var
   I: Integer;
@@ -754,6 +772,53 @@ begin
     Result := TBufferedCompletion.Create(FDeltas1)
   else
     Result := TBufferedCompletion.Create(FDeltas2);
+end;
+
+constructor TMultiTurn3Provider.Create(AD1, AD2, AD3: array of TStreamDelta);
+var
+  I: Integer;
+begin
+  inherited Create;
+  SetLength(FDeltas1, Length(AD1));
+  for I := 0 to High(AD1) do
+    FDeltas1[I] := AD1[I];
+  SetLength(FDeltas2, Length(AD2));
+  for I := 0 to High(AD2) do
+    FDeltas2[I] := AD2[I];
+  SetLength(FDeltas3, Length(AD3));
+  for I := 0 to High(AD3) do
+    FDeltas3[I] := AD3[I];
+  FCallCount := 0;
+end;
+
+procedure TMultiTurn3Provider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TMultiTurn3Provider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TMultiTurn3Provider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TMultiTurn3Provider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Inc(FCallCount);
+  case FCallCount of
+    1: Result := TBufferedCompletion.Create(FDeltas1);
+    2: Result := TBufferedCompletion.Create(FDeltas2);
+  else
+    Result := TBufferedCompletion.Create(FDeltas3);
+  end;
+end;
+
+function TMultiTurn3Provider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
 end;
 
 function TMultiTurnProvider.GetModels: specialize TArray<TLLMModel>;
@@ -2969,10 +3034,10 @@ begin
     Rt.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('probe');
-    { max_rounds=1：仅第 1 轮工具执行；re-infer 后不再执行 }
+    { max_rounds=1：仅第 1 轮工具执行；re-infer 后达上限回填 + 纯文本收尾推理（M8 ③） }
     CheckTrue(Length(GHookLog) > 0, 'log: ' + HookLogJoined);
     CheckEqual(1, ExecCount, 'tool executed once');
-    CheckEqual(2, Prov.CallCount, 'infer + one re-infer');
+    CheckEqual(3, Prov.CallCount, 'infer + re-infer + text finish');
   finally
     Rt.Free;
     Sess.Free;
@@ -3536,6 +3601,7 @@ var
   D: TStreamDelta;
   Msg: TMessage;
   ToolResults: TToolResultArray;
+  I: Integer;
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
@@ -3593,19 +3659,276 @@ begin
 
     Rt.RunTurnText('read twice');
 
-    { 第二轮 tool_calls 因步数上限未执行，回填错误 }
-    CheckEqual(2, Prov.CallCount, 'provider called twice');
+    { 第二轮 tool_calls 因步数上限未执行，回填错误；随后纯文本收尾推理（M8 ③） }
+    CheckEqual(3, Prov.CallCount, 'provider called 3x (2 tool rounds + 1 text finish)');
     Msg := Sess.GetMessage(4);
     CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 5 is tool role');
     ToolResults := CollectToolResults(Msg);
     CheckEqual(1, Length(ToolResults), '1 tool result');
     CheckFalse(ToolResults[0].Ok, 'step limit error');
     CheckTrue(Pos('limit', ToolResults[0].Error) > 0, 'limit reason');
+    { 收尾总结为纯文本（无 tool_use） }
+    Msg := Sess.GetMessage(6);
+    CheckEqual(Ord(mrAssistant), Ord(Msg.Role), 'msg 7 assistant finish');
+    { turn_finished(reason=max_steps) 事件（M8 ③） }
+    Msg := Sess.GetMessage(5);
+    CheckEqual(Ord(mrSystem), Ord(Msg.Role), 'msg 6 is system finish directive');
+    I := 0;
+    while (I < Sess.EventCount) and (Sess.GetEvent(I).Kind <> EK_TURN_FINISHED) do
+      Inc(I);
+    CheckTrue(I < Sess.EventCount, 'turn_finished present');
+    CheckTrue(Pos('max_steps', string(Sess.GetEvent(I).Payload)) > 0, 'max_steps reason');
+    { 收尾推理即使模型文本带 tool_use 也不执行（无后续 tool 消息） }
+    CheckEqual(7, Sess.MessageCount, 'no tool executed after text finish');
     CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
   finally
     Rt.Free;
     Sess.Free;
     ClearTools;
+  end;
+end;
+
+{ ── M8 ③: doom-loop 检测 ─────────────────────────────────────────────────── }
+
+procedure TestRuntimeDoomLoopAskStop;
+var
+  TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TRepeatProvider;
+  ToolCtx: TToolContext;
+  PermCtx: TPermissionContext;
+  D1: TStreamDeltaArray;
+  D: TStreamDelta;
+  I: Integer;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  TmpDir := '/tmp/code888-m8-dl-stop-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
+
+  Sess := TSession.Create('m8-doomloop-stop');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TRepeatProvider.Create(D1);
+    Rt.SetProvider(Prov);
+    Rt.SetMaxToolRounds(10);
+    { 连续 2 次同 tool+input → doom-loop 问询 }
+    Rt.SetDoomLoopThreshold(2);
+    S10ConfirmCount := 0;
+    S10ConfirmResult := False; { 拒绝 → 终止 }
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    { 轮1 执行；轮2 触发 doom-loop 问询 → 拒绝终止，不再执行/再推理 }
+    CheckEqual(2, Prov.CallCount, 'stopped after 2nd infer');
+    CheckTrue(S10ConfirmCount >= 1, 'confirm asked');
+    CheckEqual('__doom_loop__', S10LastToolName, 'doom-loop confirm key');
+    I := 0;
+    while (I < Sess.EventCount) and (Sess.GetEvent(I).Kind <> EK_TURN_FINISHED) do
+      Inc(I);
+    CheckTrue(I < Sess.EventCount, 'turn_finished present');
+    CheckTrue(Pos('doom_loop', string(Sess.GetEvent(I).Payload)) > 0, 'doom_loop reason');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeDoomLoopAskContinue;
+var
+  TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurn3Provider;
+  ToolCtx: TToolContext;
+  PermCtx: TPermissionContext;
+  D1, D2, D3: TStreamDeltaArray;
+  D: TStreamDelta;
+  I: Integer;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  TmpDir := '/tmp/code888-m8-dl-go-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
+
+  Sess := TSession.Create('m8-doomloop-continue');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+    { 轮2 同 tool+input（触发 doom-loop 问询） }
+    D2 := D1;
+    { 轮3 纯文本结束 }
+    SetLength(D3, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'done';
+    D3[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D3[1] := D;
+
+    Prov := TMultiTurn3Provider.Create(D1, D2, D3);
+    Rt.SetProvider(Prov);
+    Rt.SetMaxToolRounds(10);
+    Rt.SetDoomLoopThreshold(2);
+    S10ConfirmCount := 0;
+    S10ConfirmResult := True; { 批准 → 继续 }
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    { 批准后继续执行：轮3 纯文本正常收尾（轮2 问询后非终结） }
+    CheckEqual(3, Prov.CallCount, 'continued after approval');
+    CheckTrue(S10ConfirmCount >= 1, 'confirm asked');
+    for I := 0 to Sess.EventCount - 1 do
+      CheckTrue(Sess.GetEvent(I).Kind <> EK_TURN_FINISHED, 'no turn_finished on continue');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+procedure TestRuntimeDoomLoopNoCallbackStops;
+var
+  TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TRepeatProvider;
+  ToolCtx: TToolContext;
+  PermCtx: TPermissionContext;
+  D1: TStreamDeltaArray;
+  D: TStreamDelta;
+  I: Integer;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  TmpDir := '/tmp/code888-m8-dl-none-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
+
+  Sess := TSession.Create('m8-doomloop-none');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"a.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TRepeatProvider.Create(D1);
+    Rt.SetProvider(Prov);
+    Rt.SetMaxToolRounds(10);
+    Rt.SetDoomLoopThreshold(2);
+    { 无确认回调（headless）→ fail-closed 终止 }
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := TmpDir;
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    CheckEqual(2, Prov.CallCount, 'headless doom-loop stops');
+    I := 0;
+    while (I < Sess.EventCount) and (Sess.GetEvent(I).Kind <> EK_TURN_FINISHED) do
+      Inc(I);
+    CheckTrue(I < Sess.EventCount, 'turn_finished present (no callback)');
+    CheckTrue(Pos('doom_loop', string(Sess.GetEvent(I).Payload)) > 0, 'doom_loop reason');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(TmpDir); except end;
   end;
 end;
 
@@ -3883,6 +4206,9 @@ begin
   T.Test('runtime budget tools (M8 S11)', @TestRuntimeBudgetToolsExhausted);
   T.Test('runtime provider error to failed (M8 S12)', @TestRuntimeProviderErrorToFailed);
   T.Test('runtime step limit (M8 S13)', @TestRuntimeStepLimit);
+  T.Test('runtime doom-loop ask stop (M8 ③)', @TestRuntimeDoomLoopAskStop);
+  T.Test('runtime doom-loop ask continue (M8 ③)', @TestRuntimeDoomLoopAskContinue);
+  T.Test('runtime doom-loop no callback stops (M8 ③)', @TestRuntimeDoomLoopNoCallbackStops);
   T.Test('runtime retry rate limited (M8 S14)', @TestRuntimeRetryRateLimitedSucceeds);
   T.Test('runtime retry transport (M8 S14)', @TestRuntimeRetryTransportSucceeds);
   T.Test('runtime retry context overflow no (M8 S14)', @TestRuntimeRetryContextOverflowFails);

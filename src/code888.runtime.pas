@@ -78,6 +78,10 @@ type
     FBudgetWarned: Boolean;
     { M8 S14: Provider 有界重试策略 }
     FProviderMaxRetries: Integer;
+    { M8 ③: doom-loop 检测——同 tool+input 连续重复达阈值 → S10 问询（0=关） }
+    FDoomLoopThreshold: Integer;
+    FDoomLastKey: string;
+    FDoomCount: Integer;
     FProviderRetryInitialDelayMs: Int64;
     FProviderRetryMaxDelayMs: Int64;
     { M8 S14: 本 turn 取消源——重试退避等待可被 Cancel 打断 }
@@ -112,6 +116,12 @@ type
     procedure DeductBudget(ATokens, ATools: Int64);
     { M8 ②: 从本推理 deltas 提取加权 token 数（output×4 + input×1；无 usage 则 0） }
     function WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
+    { M8 ③: 落 turn_finished 事件（reason=max_steps|doom_loop） }
+    procedure AppendTurnFinishedEvent(const AReason: string);
+    { M8 ③: max-steps 纯文本收尾——追加收尾指令 + 最后一次无工具推理；False=取消 }
+    function FinishWithText(const AReason: string): Boolean;
+    { M8 ③: doom-loop 检测/问询——True=继续；False=已落 turn_finished 终止 }
+    function AskIfDoomLoop(const ToolCalls: TToolCallArray): Boolean;
     { M8 S12: 写一条带 reason 的 session_state Failed Event }
     procedure AppendFailEvent(const AReason: string);
     { M8 S14: cancelled 事件落盘一次（turn 任务自身线程调用——规避跨线程磁盘写）。
@@ -159,6 +169,8 @@ type
     procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
     { M8 ②: 低余量警告阈值（加权后 remaining ≤ 阈值 → budget_warning 事件，每 turn 一次；0=关） }
     procedure SetBudgetWarnThreshold(AThreshold: Int64);
+    { M8 ③: doom-loop 阈值（同一 tool+input 连续重复次数；0=关）。达阈值复用 S10 问询（继续/终止） }
+    procedure SetDoomLoopThreshold(AThreshold: Integer);
     { M8 S14: Provider 有界重试策略；0=不重试（默认 2 次 / 2s 起 / 30s 顶） }
     procedure SetProviderRetryPolicy(AMaxRetries: Integer;
       AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000);
@@ -267,6 +279,9 @@ begin
   FProviderMaxRetries := 2;
   FProviderRetryInitialDelayMs := 2000;
   FProviderRetryMaxDelayMs := 30000;
+  FDoomLoopThreshold := 0;
+  FDoomCount := 0;
+  FDoomLastKey := '';
   FTurnCancel := nil;
   FCompactionBudget := 1;
   FStreamObserver := nil;
@@ -391,6 +406,96 @@ begin
   end;
 end;
 
+procedure TRuntime.AppendTurnFinishedEvent(const AReason: string);
+var
+  B: IJsonBuilder;
+begin
+  if FSession = nil then
+    Exit;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('reason'); B.Str(AReason);
+  B.EndObject;
+  FSession.AppendEvent(MakeEvent(FSession.NextId('ev'), NowTs, 'runtime',
+    EK_TURN_FINISHED, TOwnedJson(B.ToString)));
+end;
+
+function TRuntime.FinishWithText(const AReason: string): Boolean;
+var
+  Msgs: array of TMessage;
+  NoTools: array of TToolSpec;
+  Deltas: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
+  I: Integer;
+begin
+  Result := False;
+  { 收尾指令：system 级纯文本，要求总结并停止（后续无工具执行通道） }
+  FSession.RecordMessage(MakeTextMessage(FSession.NextId('msg'), mrSystem,
+    'Step limit reached (' + IntToStr(FMaxToolRounds) +
+    ' tool rounds). Stop now: summarize progress in plain text; do not request tools.'),
+    'runtime');
+  SetLength(Msgs, FSession.MessageCount);
+  for I := 0 to FSession.MessageCount - 1 do
+    Msgs[I] := FSession.GetMessage(I);
+  if not RequestCompletion(Msgs, NoTools, Deltas) then
+  begin
+    CancelPending;
+    Exit;
+  end;
+  if CancelPending then
+    Exit;
+  if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
+  begin
+    SetState(asFailed);
+    raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
+  end;
+  FSession.RecordMessage(Asst, 'runtime');
+  { M8 S11: 收尾推理也扣预算（HasUsage 才有） }
+  DeductBudget(WeightedTokens(Deltas), 0);
+  AppendTurnFinishedEvent(AReason);
+  Result := True;
+end;
+
+function TRuntime.AskIfDoomLoop(const ToolCalls: TToolCallArray): Boolean;
+var
+  Key: string;
+  ApproveOk: Boolean;
+begin
+  Result := True;
+  if Length(ToolCalls) = 0 then
+    Exit;
+  Key := MakeApprovalKey(ToolCalls[0].Name, string(ToolCalls[0].Input));
+  if Key = FDoomLastKey then
+    Inc(FDoomCount)
+  else
+  begin
+    FDoomCount := 1;
+    FDoomLastKey := Key;
+  end;
+  if FDoomCount < FDoomLoopThreshold then
+    Exit;
+  { 达阈值：复用 S10 审批问询（继续=True / 终止=False；无回调 fail-closed 终止） }
+  if (not Assigned(FConfirmCallback)) or
+     (not FConfirmCallback('__doom_loop__',
+       'doom loop detected: repeated tool ' + ToolCalls[0].Name, ApproveOk)) then
+  begin
+    AppendTurnFinishedEvent('doom_loop');
+    Result := False;
+    Exit;
+  end;
+  if ApproveOk then
+  begin
+    FDoomCount := 0; { 批准继续：重新计数（每 threshold 次问询一次） }
+    Result := True;
+  end
+  else
+  begin
+    AppendTurnFinishedEvent('doom_loop');
+    Result := False;
+  end;
+end;
+
 procedure TRuntime.AppendFailEvent(const AReason: string);
 var
   Ev: TEvent;
@@ -482,6 +587,15 @@ begin
     AThreshold := 0;
   FBudgetWarnThreshold := AThreshold;
   FBudgetWarned := False;
+end;
+
+procedure TRuntime.SetDoomLoopThreshold(AThreshold: Integer);
+begin
+  if AThreshold < 0 then
+    AThreshold := 0;
+  FDoomLoopThreshold := AThreshold;
+  FDoomCount := 0;
+  FDoomLastKey := '';
 end;
 
 procedure TRuntime.SetApprovalStore(const AStore: TApprovalStore);
@@ -724,6 +838,7 @@ var
   MaxRounds: Int64;
   TokBudget, ToolBudget: Int64;
   WarnTok: Int64;
+  DoomT: Int64;
   CompMax: Int64;
   RetryMax: Int64;
   RetryInit, RetryMaxD: Int64;
@@ -746,6 +861,11 @@ begin
   WarnTok := ACfg.GetInt('agent.budget_warn_threshold', -1);
   if WarnTok >= 0 then
     SetBudgetWarnThreshold(WarnTok);
+
+  { runtime.doom_loop_threshold → SetDoomLoopThreshold（-1=未配置不改；0=关） }
+  DoomT := ACfg.GetInt('runtime.doom_loop_threshold', -1);
+  if DoomT >= 0 then
+    SetDoomLoopThreshold(Integer(DoomT));
 
   { agent.compaction_budget → SetCompactionBudget }
   CompMax := ACfg.GetInt('agent.compaction_budget', -1);
@@ -1429,6 +1549,9 @@ begin
       Exit;
     if FSession.BudgetIsExhausted or FBudgetHit then
       Break;
+    { M8 ③: doom-loop 检测——同 tool+input 连续重复达阈值 → S10 问询；终止则收尾 }
+    if (FDoomLoopThreshold > 0) and (not AskIfDoomLoop(ToolCalls)) then
+      Break;
 
     SetState(asToolPending);
 
@@ -1692,7 +1815,7 @@ begin
     if FBudgetHit then
       Break;
 
-    { M8 S13: 达到步数上限——剩余 tool_calls 回填错误，不再 re-infer }
+    { M8 S13 + M8 ③: 达到步数上限——回填错误 + 强制纯文本收尾推理 }
     if (Round >= FMaxToolRounds) and (Length(ToolCalls) > 0) then
     begin
       SetLength(Parts, Length(ToolCalls));
@@ -1706,6 +1829,9 @@ begin
       ToolMsg.Parts := Parts;
       FSession.RecordMessage(ToolMsg, 'runtime');
       SetLength(ToolCalls, 0);
+      { M8 ③: 纯文本收尾（模型输出总结，不再发起工具调用；取消则退出 turn） }
+      if not FinishWithText('max_steps') then
+        Exit;
     end;
   end;
 

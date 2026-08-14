@@ -29,6 +29,8 @@ const
   EK_BUDGET_UPDATED       = 'budget_updated';
   { M8 ②: 预算低余量前置警告（前置 budget_exhausted） }
   EK_BUDGET_WARNING       = 'budget_warning';
+  { M8 ③: turn 强制收尾（max_steps / doom_loop） }
+  EK_TURN_FINISHED        = 'turn_finished';
   EK_SESSION_STATE        = 'session_state';
   EK_WORKSPACE_CHANGED    = 'workspace_changed';
   EK_WORKSPACE_OP_FAILED  = 'workspace_op_failed';
@@ -1266,6 +1268,7 @@ begin
     (Kind = EK_META_COMPACTED) or
     (Kind = EK_BUDGET_UPDATED) or
     (Kind = EK_BUDGET_WARNING) or
+    (Kind = EK_TURN_FINISHED) or
     (Kind = EK_SESSION_STATE) or
     (Kind = EK_WORKSPACE_CHANGED) or
     (Kind = EK_WORKSPACE_OP_FAILED) or

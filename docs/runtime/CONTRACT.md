@@ -152,6 +152,11 @@ function GetState: SessionSnapshot;
 - **M8 S16**：`SetAssistantStreamCallback(cb)` — 拉取流时按到达顺序回调每个 `TStreamDelta`（nil=关闭，默认）
   - 覆盖全部 LLM 调用：首次推理、工具后 re-infer、压缩摘要
   - 回调不改变 Fold / 预算 / 重试 / 压缩语义（收集数组仍完整喂 Fold）
+- **M8 ③**：`SetDoomLoopThreshold(n)`（默认 0=关）+ max-steps 纯文本收尾
+  - **doom-loop 检测**：工具循环内同一 `tool+input`（`MakeApprovalKey`）连续重复达阈值 → 复用 S10 审批问询（`TConfirmCallback('__doom_loop__', reason, ...)`；批准=继续并重置计数 / 拒绝=终止 / 无回调=fail-closed 终止）；终止落 `turn_finished(reason=doom_loop)` 事件，走合法收尾（Completing→Idle）
+  - **max-steps 收尾**：`MaxToolRounds` 步数上限（S13）触发时仍回填 `step limit reached` 错误，随后强制纯文本收尾：追加 `mrSystem` 收尾指令 + 一次**无工具**推理输出总结（请求成功但不再执行任何工具），落 `turn_finished(reason=max_steps)` 事件
+  - 收尾推理照常扣预算（加权口径）与走 `RequestCompletion`（重试/流观察覆盖）
+  - config 键：`runtime.doom_loop_threshold`（`agent.max_rounds`/`runtime.max_steps` 同源为工具步数上限= `SetMaxToolRounds`）
 
 ## 7. 开发契约
 

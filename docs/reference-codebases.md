@@ -156,6 +156,16 @@
 | 请求级钳制/未知用量悲观耗尽 | 拒绝（grok-build） | 属子代理额度语义，留 M8 ④ 子代理控制面再评估 |
 | maxOutput 预留缓冲 | 延缓（opencode COMPACTION_BUFFER） | 防「警告与耗尽瞬间穿越」需 provider 窗口预留语义，现无窗口概念
 
+**M8 ③ doom-loop / max-steps 对照（2026-08-14 落地）：**
+
+| 决策点 | 采纳 | 理由 |
+|--------|------|------|
+| 同 tool+同 input 连续重复达阈值判死循环 | 借鉴 opencode DOOM_LOOP | 语义一致；key 复用 `MakeApprovalKey`（tool:input_json） |
+| 循环终止/继续交给用户（非无限重试） | 借鉴 opencode DOOM_LOOP 问询 | 复用 S10 `TConfirmCallback`（布尔决策）；无回调 fail-closed 终止（headless 安全） |
+| 步数上限 → 强制纯文本总结收尾 | 借鉴 opencode MAX_STEPS_PROMPT | 一次性无工具推理输出总结，不再发起工具；落 `turn_finished` 事件 |
+| workflow `PauseKind::NoProgress` | 参考（grok-build） | 循环/无进展信号一致；code888 以 turn 级事件表达 + 状态机合法收尾 |
+| codex token_budget 固定步数 | 拒绝（codex，S11 已对照） | 预算已用加权实报实销，步数上限仅作兜底 |
+
 ### 3.9 daemon 鉴权 / UDS 控制面
 
 | | codex | opencode | grok-build |
