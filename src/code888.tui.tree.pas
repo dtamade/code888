@@ -17,6 +17,7 @@ interface
 
 uses
   nextpas.core.text.conv,
+  nextpas.core.text.unicode,
   code888.protocol,
   code888.session,
   code888.tui.scrollback;
@@ -44,6 +45,7 @@ type
     Id: string;                  { 消息 Id }
     Kind: TRespKind;             { 节点角色 }
     FirstLine: string;           { rkRoot：用户消息首行（摘要/模态显示） }
+    SearchText: string;          { S43：搜索匹配全文——构建期 parts 拼装（part 间 #10、不截断）；隐式根留空 }
     ToolName: string;            { rkTool：工具名（call id 配对）；隐式根：『… 续』 }
     Failed: Boolean;             { 消息级失败（rkTool：工具结果 !Ok） }
     TokensUsed: Int64;           { token 总量（Budget.TokensUsed=Input+Output，protocol L1543；非输出侧） }
@@ -68,6 +70,14 @@ function TuiBuildTree(const ASnap: TSessionSnapshot): TResponseTree;
 { 子树首个失败工具节点（Nodes 下标；TREE.md §3.3 错误路径导航用；
   [ARoot, 下一根) 内第一个 Kind=rkTool 且 Failed 的节点；无 → -1） }
 function FirstFailedTool(const ATree: TResponseTree; ARoot: Integer): Integer;
+
+{ S43 子树搜索：命中节点下标集（[ARoot, 下一根)，按块序）。
+  匹配面=节点 SearchText 全文 + 仅 rkTool 并入 ToolName；空查询（Trim 后）→ 0；
+  大小写不敏感=UTF8ToLower（Unicode simple lowercase，ASCII 快速路径等价）后连续子串 Pos，
+  零评分零排序；ARoot<0 或 ≥NodeCount → 0——ARoot=-1 为全局语义的文档占位，本切片恒 0 命中
+  （禁止复用为全树扫描，未来全局搜索须走新独立入口）；V 容量不足写保护截断，返回命中总数 }
+function TuiSearchTree(const ATree: TResponseTree; ARoot: Integer;
+  const AQuery: string; out V: array of Integer): Integer;
 
 { S41 折叠恢复辅助：按树过滤折叠根 Id 集（保序去重、剔陈旧/空串；
   隐式根同为 rkRoot 参与匹配） }
@@ -317,6 +327,8 @@ var
   LImplicit: Boolean;
   LUse: TToolResultArray;
   LCallId: string;
+  LHasSeg: Boolean;
+  LVal: string;
 begin
   Result := Default(TResponseTree);
   LBlock := 0;
@@ -364,6 +376,35 @@ begin
     LNode.BlockFirst := LBlock;
     LNode.BlockLast := LBlock + MessageBlockCount(ASnap.Messages[LI]) - 1;
     Inc(LBlock, MessageBlockCount(ASnap.Messages[LI]));
+
+    { S43：SearchText 全文拼装——part 间 #10（空贡献跳过、不产生空段）；
+      pkToolUse 只拼 Name（不拼 Input）、pkToolResult 按 Ok 拼 Text/失败拼 Error、
+      pkImage 跳过；不截断（匹配面与 FirstLine 40 字显示截断刻意分离） }
+    LHasSeg := False;
+    LNode.SearchText := '';
+    for LJ := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
+    begin
+      case ASnap.Messages[LI].Parts[LJ].Kind of
+        pkText, pkThinking:
+          LVal := ASnap.Messages[LI].Parts[LJ].Text;
+        pkToolUse:
+          LVal := ASnap.Messages[LI].Parts[LJ].ToolUse.Name;
+        pkToolResult:
+          if ASnap.Messages[LI].Parts[LJ].ToolResult.Ok then
+            LVal := ASnap.Messages[LI].Parts[LJ].ToolResult.Text
+          else
+            LVal := ASnap.Messages[LI].Parts[LJ].ToolResult.Error;
+        pkImage:
+          LVal := '';
+      end;
+      if LVal <> '' then
+      begin
+        if LHasSeg then
+          LNode.SearchText := LNode.SearchText + #10;
+        LNode.SearchText := LNode.SearchText + LVal;
+        LHasSeg := True;
+      end;
+    end;
 
     if LNode.Kind = rkRoot then
       LCur := System.Length(Result.Nodes)
@@ -427,6 +468,42 @@ begin
   for LI := ARoot + 1 to LEnd - 1 do
     if (ATree.Nodes[LI].Kind = rkTool) and ATree.Nodes[LI].Failed then
       Exit(LI);
+end;
+
+{ S43 子树搜索：命中下标集按块序输出（[ARoot, 下一根)）；
+  匹配面=SearchText + 仅 rkTool 并入 ToolName；UTF8ToLower 折叠后连续子串 Pos、
+  零评分零排序；ARoot<0（含 -1 文档占位）恒 0 命中；V 容量写保护返回总数 }
+function TuiSearchTree(const ATree: TResponseTree; ARoot: Integer;
+  const AQuery: string; out V: array of Integer): Integer;
+var
+  LI, LEnd, LN: Integer;
+  LQuery, LText: string;
+begin
+  Result := 0;
+  if (ARoot < 0) or (ARoot >= System.Length(ATree.Nodes)) then
+    Exit;
+  if Trim(AQuery) = '' then
+    Exit;   { 空查询短路：规避 Pos('', …) 恒命中的歧义 }
+  LQuery := UTF8ToLower(Trim(AQuery));   { 查询折叠提循环外一次 }
+  LEnd := ARoot + 1;
+  while (LEnd < System.Length(ATree.Nodes)) and
+    (ATree.Nodes[LEnd].Kind <> rkRoot) do
+    Inc(LEnd);
+  LN := 0;
+  for LI := ARoot to LEnd - 1 do
+  begin
+    LText := ATree.Nodes[LI].SearchText;
+    if ATree.Nodes[LI].Kind = rkTool then
+      LText := LText + #10 + ATree.Nodes[LI].ToolName;
+    if (LText <> '') and
+      (System.Pos(LQuery, UTF8ToLower(LText)) > 0) then
+    begin
+      if LN < System.Length(V) then
+        V[LN] := LI;
+      Inc(LN);
+    end;
+  end;
+  Result := LN;
 end;
 
 { S41 折叠持久化辅助：按树过滤折叠根 Id 集——保留树中 rkRoot 存在的
