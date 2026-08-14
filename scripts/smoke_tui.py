@@ -603,7 +603,7 @@ def main() -> int:
                 "--- screen ---\n" + s86b
             )
         # 轮 8.7a：折叠持久化（S41）——SGR 鼠标点击根块（core input 解析
-        # CSI < b;x;y M/m）开模态 → ↓↓ 选「fold」→ Enter → Esc 关模态 →
+        # CSI < b;x;y M/m）开模态 → ↓↓↓ 选「fold」→ Enter → Esc 关模态 →
         # 折叠摘要「❯」出现 → /quit 落盘 ui.json。树级折叠无键盘快捷键
         # （TREE.md §3.2 鼠标入口），故本轮引入 SGR 鼠标注入基建。
         temp_home87 = tempfile.mkdtemp(prefix="code888-smoke87-")
@@ -613,7 +613,7 @@ def main() -> int:
             [
                 (1.5, b"persist-this\n"),            # 一轮对话（根块在 row 0）
                 (3.0, b"\x1b[<0;6;1M\x1b[<0;6;1m"),  # SGR 左键单击根块 → 模态
-                (3.8, b"\x1b[B\x1b[B"),              # ↓↓ → 选中「fold」
+                (3.8, b"\x1b[B\x1b[B\x1b[B"),        # ↓↓↓ → 选中「fold」
                 (4.3, b"\n"),                        # Enter 执行折叠
                 (4.8, b"\x1b"),                      # Esc 关模态
                 (6.0, b"/quit\n"),
@@ -643,6 +643,35 @@ def main() -> int:
                 "FAIL(round8.7b): folded state not restored after /resume\n"
                 "--- screen ---\n" + s87b
             )
+        # 轮 8.8：子树搜索（S43）——SGR 点击根块开模态 → ↓↓ 选「search」
+        # (索引 2) → Enter 进搜索子模态 → 零命中 Enter no-op / 空查询
+        # Backspace no-op / 查询跳转：视口落命中根块、fake 回复在屏、
+        # 搜索覆盖层不残留。树级搜索仅模态入口（TREE.md §3.2）。
+        temp_home88 = tempfile.mkdtemp(prefix="code888-smoke88-")
+        print("PHASE round8.8", flush=True)
+        d88 = run_tui(
+            temp_home88,
+            [
+                (1.5, b"find-me\n"),                    # 一轮对话（根块 row 0）
+                (3.0, b"\x1b[<0;6;1M\x1b[<0;6;1m"),     # SGR 左键单击根块 → 模态
+                (3.8, b"\x1b[B\x1b[B"),                 # ↓↓ → 选中「search」
+                (4.3, b"\n"),                           # Enter 进搜索子模态
+                (4.8, b"zz"),                           # 零命中查询
+                (5.3, b"\n"),                           # 零命中 Enter no-op
+                (5.8, b"\x7f\x7f"),                     # Backspace 清查询
+                (6.3, b"\x7f"),                         # 空查询 Backspace no-op
+                (6.8, b"find-me"),                      # 唯一命中根块的查询
+                (7.3, b"\n"),                           # Enter 跳转（先关模态）
+                (8.0, b"/quit\n"),
+            ],
+        )
+        s88 = "\n".join(render_screen(d88))
+        if (("find-me" not in s88) or ("fake-reply" not in s88)
+                or (" search " in s88)):
+            raise SystemExit(
+                "FAIL(round8.8): subtree search jump did not land\n"
+                "--- screen ---\n" + s88
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
@@ -655,6 +684,7 @@ def main() -> int:
             "+ round8.6a multiline-composer up caret "
             "+ round8.6b empty-composer up scroll "
             "+ round8.7a/b SGR-mouse fold + restore (S41) "
+            "+ round8.8 SGR-mouse subtree search + jump (S43) "
             "(clean exits on 1-3,5-7)"
         )
         return 0
