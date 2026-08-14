@@ -27,6 +27,7 @@ uses
   code888.tui.app,
   code888.tui.complete,
   code888.tui.input,
+  code888.tui.tree,
   code888.tui.session;
 
 var
@@ -1635,6 +1636,83 @@ begin
   Result.SetSnapshot(MakeSnapTree);
 end;
 
+{ S44 fixture：双根快照（u1 失败 bash：Nodes[2] rkTool Failed / u2 无工具；
+  TestModalJumpFail 同构 → Nodes 0..5、u2 根下标 4、u1 子树 [0,4)） }
+function MakeJumpFailSnap: TSessionSnapshot;
+var
+  A: array of TMessage;
+  I: Integer;
+  R: TToolResult;
+  C: TToolCall;
+begin
+  SetLength(A, 6);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('跑一下');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant;
+  C := Default(TToolCall); C.Id := 'c-fail'; C.Name := 'bash';
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeToolUsePart(C);
+  A[2].Id := 't1'; A[2].Role := mrTool;
+  R := Default(TToolResult); R.Id := 'c-fail'; R.Ok := False;
+  R.BodyKind := trbError; R.Error := 'boom';
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeToolResultPart(R);
+  A[3].Id := 'a2'; A[3].Role := mrAssistant; A[3].Phase := mpFinalAnswer;
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('失败了');
+  A[4].Id := 'u2'; A[4].Role := mrUser;
+  SetLength(A[4].Parts, 1); A[4].Parts[0] := MakeTextPart('再试');
+  A[5].Id := 'a3'; A[5].Role := mrAssistant; A[5].Phase := mpFinalAnswer;
+  SetLength(A[5].Parts, 1); A[5].Parts[0] := MakeTextPart('好');
+  Result := Default(TSessionSnapshot);
+  SetLength(Result.Messages, 6);
+  for I := 0 to 5 do
+    Result.Messages[I] := A[I];
+end;
+
+{ S44 fixture：双根工具序列快照——每工具一对 (tooluse, result Ok)，尾部 final；
+  左根 u1（下标 0）、右根下标 = 2 + 2*左工具数 }
+function MakeToolPairSnap(const ALeft, ARight: array of string): TSessionSnapshot;
+var
+  A: array of TMessage;
+  N, I, K: Integer;
+  C: TToolCall;
+  R: TToolResult;
+begin
+  N := 0;
+  SetLength(A, 6 + 2 * (System.Length(ALeft) + System.Length(ARight)));
+  A[N].Id := 'u1'; A[N].Role := mrUser;
+  SetLength(A[N].Parts, 1); A[N].Parts[0] := MakeTextPart('左'); Inc(N);
+  for I := 0 to System.Length(ALeft) - 1 do
+  begin
+    K := I + 1;
+    A[N].Id := 'a' + IntToStr(K); A[N].Role := mrAssistant;
+    C := Default(TToolCall); C.Id := 'l' + IntToStr(K); C.Name := ALeft[I];
+    SetLength(A[N].Parts, 1); A[N].Parts[0] := MakeToolUsePart(C); Inc(N);
+    A[N].Id := 't' + IntToStr(K); A[N].Role := mrTool;
+    R := Default(TToolResult); R.Id := 'l' + IntToStr(K); R.Ok := True;
+    R.BodyKind := trbText; R.Text := 'ok';
+    SetLength(A[N].Parts, 1); A[N].Parts[0] := MakeToolResultPart(R); Inc(N);
+  end;
+  A[N].Id := 'f1'; A[N].Role := mrAssistant; A[N].Phase := mpFinalAnswer;
+  SetLength(A[N].Parts, 1); A[N].Parts[0] := MakeTextPart('好'); Inc(N);
+  A[N].Id := 'u2'; A[N].Role := mrUser;
+  SetLength(A[N].Parts, 1); A[N].Parts[0] := MakeTextPart('右'); Inc(N);
+  for I := 0 to System.Length(ARight) - 1 do
+  begin
+    K := I + 1;
+    A[N].Id := 'a' + IntToStr(K + 100); A[N].Role := mrAssistant;
+    C := Default(TToolCall); C.Id := 'r' + IntToStr(K); C.Name := ARight[I];
+    SetLength(A[N].Parts, 1); A[N].Parts[0] := MakeToolUsePart(C); Inc(N);
+    A[N].Id := 't' + IntToStr(K + 100); A[N].Role := mrTool;
+    R := Default(TToolResult); R.Id := 'r' + IntToStr(K); R.Ok := True;
+    R.BodyKind := trbText; R.Text := 'ok';
+    SetLength(A[N].Parts, 1); A[N].Parts[0] := MakeToolResultPart(R); Inc(N);
+  end;
+  A[N].Id := 'f2'; A[N].Role := mrAssistant; A[N].Phase := mpFinalAnswer;
+  SetLength(A[N].Parts, 1); A[N].Parts[0] := MakeTextPart('好'); Inc(N);
+  SetLength(A, N);
+  Result := Default(TSessionSnapshot);
+  Result.Messages := A;
+end;
+
 { S41 折叠持久化：FoldTreeIds 拷贝语义（改拷贝不影响 State）}
 procedure TestFoldTreeIdsCopy;
 var
@@ -1891,51 +1969,27 @@ var
   Sess: TuiSession;
   B: TBuffer;
   Fx: array[0..3] of TTuiEffect;
-  A: array of TMessage;
-  S: TSessionSnapshot;
-  I: Integer;
-  R: TToolResult;
-  C: TToolCall;
 begin
-  { u1 子树 bash 失败；u2 子树无失败 }
-  SetLength(A, 6);
-  A[0].Id := 'u1'; A[0].Role := mrUser;
-  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('跑一下');
-  A[1].Id := 'a1'; A[1].Role := mrAssistant;
-  C := Default(TToolCall); C.Id := 'c-fail'; C.Name := 'bash';
-  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeToolUsePart(C);
-  A[2].Id := 't1'; A[2].Role := mrTool;
-  R := Default(TToolResult); R.Id := 'c-fail'; R.Ok := False;
-  R.BodyKind := trbError; R.Error := 'boom';
-  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeToolResultPart(R);
-  A[3].Id := 'a2'; A[3].Role := mrAssistant; A[3].Phase := mpFinalAnswer;
-  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('失败了');
-  A[4].Id := 'u2'; A[4].Role := mrUser;
-  SetLength(A[4].Parts, 1); A[4].Parts[0] := MakeTextPart('再试');
-  A[5].Id := 'a3'; A[5].Role := mrAssistant; A[5].Phase := mpFinalAnswer;
-  SetLength(A[5].Parts, 1); A[5].Parts[0] := MakeTextPart('好');
-  S := Default(TSessionSnapshot);
-  SetLength(S.Messages, 6);
-  for I := 0 to 5 do
-    S.Messages[I] := A[I];
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
-  Sess.SetSnapshot(S);
+  Sess.SetSnapshot(MakeJumpFailSnap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { 失败根 u1：动作数 5，动作栏渲染出 locate ✗ }
+  { 失败根 u1：动作数 7（双根 + 失败），动作栏渲染出 locate ✗ 与 diff }
   CheckTrue(Sess.ModalOpenRoot('u1'), 'modal u1 opens');
-  CheckEqual(6, Sess.ModalActCount, 'failed root has 6 actions');
+  CheckEqual(7, Sess.ModalActCount, 'failed dual root has 7 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0, 'modal shows locate');
-  { 无失败根 u2：动作数 4，locate 隐藏 }
+  { 无失败根 u2：动作数 6，尾部连续隐藏只藏 diff（locate@5 可见 no-op，D2 定案） }
   CheckTrue(Sess.ModalOpenRoot('u2'), 'modal u2 opens');
-  CheckEqual(5, Sess.ModalActCount, 'ok root has 5 actions');
+  CheckEqual(6, Sess.ModalActCount, 'ok dual root has 6 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('locate', AllAsString(B)) = 0, 'modal hides locate');
+  CheckTrue(Pos('locate', AllAsString(B)) > 0,
+    'tail-hide: ok root shows locate idx5 no-op');
+  CheckTrue(Pos('diff', AllAsString(B)) = 0, 'ok root hides diff');
   { 回 u1：↓×5 选中索引 5（locate ✗）→ Enter 关模态 + 跳失败块 }
   Sess.ModalOpenRoot('u1');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
@@ -2364,6 +2418,242 @@ begin
   B.Free;
 end;
 
+{ ── S44 子树对比（对比子模态 picker → 结果视图）─────────────────────── }
+
+{ S44：ModalActCount 值域 {7,6,5}——失败双根 7 / 无失败双根 6（尾部连续隐藏
+  只藏 diff、locate@5 可见 no-op）/ 单根无失败 5（两开关全隐） }
+procedure TestModalActCountDomain;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeJumpFailSnap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'domain u1 opens');
+  CheckEqual(7, Sess.ModalActCount, 'failed dual root 7');
+  CheckTrue(Sess.ModalOpenRoot('u2'), 'domain u2 opens');
+  CheckEqual(6, Sess.ModalActCount, 'ok dual root 6');
+  Sess.Render(B);
+  CheckTrue(Pos('locate', AllAsString(B)) > 0,
+    'tail-hide: locate visible idx5 no-op');
+  CheckTrue(Pos('diff', AllAsString(B)) = 0, 'ok dual hides diff');
+  Sess.Free;
+  B.Free;
+  { 单根无失败 → 5（两开关全隐） }
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'single opens');
+  CheckEqual(5, Sess.ModalActCount, 'single ok root 5');
+  Sess.Render(B);
+  CheckTrue(Pos('diff', AllAsString(B)) = 0, 'single hides diff');
+  CheckTrue(Pos('locate', AllAsString(B)) = 0, 'single hides locate');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S44：对比子模态全流程——↓×6 选 diff → picker（候选=u2）→ Enter 出结果
+  （一次计算）→ Enter 原子跳（关模态+Offset=2）→ Esc 两段回动作栏/关模态 }
+procedure TestModalDiffFlow;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  V: array of Integer;
+  ST: TuiDiffStats;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeJumpFailSnap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 1) 失败双根 → 域顶 7 }
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'flow u1 opens');
+  CheckEqual(7, Sess.ModalActCount, 'flow count 7');
+  { 2) ↓×6 选 diff(6) → Enter 进 picker（清搜索态） }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(6, Sess.ModalSel, 'down x6 selects diff');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(Sess.State.ModalDiffOpen, 'picker opens');
+  CheckTrue(not Sess.State.ModalDiffResult, 'picker stage');
+  CheckTrue(not Sess.State.ModalSearchOpen, 'picker clears search');
+  CheckEqual('u1', Sess.State.ModalRoot, 'picker keeps modal');
+  { 3) 候选=RootIndex 剔除当前根 → [4]=u2；无上一根 → 首候选 0 }
+  CheckEqual(1, Sess.ModalDiffCandidateCount, 'one candidate u2');
+  CheckEqual(0, Sess.ModalDiffSelIndex, 'first-root fallback 0');
+  SetLength(V, 8);
+  CheckEqual(1, Sess.ModalDiffCandidates(V), 'cand copy');
+  CheckEqual(4, V[0], 'candidate u2 node 4');
+  { 4) ↓ 单候选不回绕 }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(0, Sess.ModalDiffSelIndex, 'single candidate no wrap');
+  { 5) picker 渲染（候选 1 → 框 5、LY=14：14 标题/15 提示/16 候选/17 分隔/18 动作栏） }
+  Sess.Render(B);
+  CheckTrue(Pos('选择对比根', RowText(B, 14)) > 0, 'picker title ly14');
+  CheckTrue(Pos('1候选', RowText(B, 15)) > 0, 'picker hint');
+  CheckTrue(Pos('再试', RowText(B, 16)) > 0, 'candidate u2 short name');
+  { 6) Enter → 结果（diff 在 picker Enter 一次计算） }
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(Sess.State.ModalDiffResult, 'enter -> result');
+  CheckEqual(1, Sess.ModalDiffItemCount, 'one record');
+  ST := Sess.ModalDiffStatsGetter;
+  CheckEqual(1, ST.Total, 'stats total');
+  CheckEqual(1, ST.LeftTools, 'stats left');
+  CheckEqual(0, ST.RightTools, 'stats right');
+  CheckEqual(0, ST.Kept, 'stats kept');
+  CheckEqual(1, ST.Dropped, 'stats drop real fixture');
+  CheckEqual(0, ST.Added, 'stats added');
+  { 7) 结果渲染（记录 1 → 框 5、LY=14） }
+  Sess.Render(B);
+  CheckTrue(Pos('1步·1删', RowText(B, 15)) > 0, 'stats row');
+  CheckTrue(Pos('同', RowText(B, 15)) = 0, 'kept omitted');
+  CheckTrue(Pos('-▸bash', RowText(B, 16)) > 0, 'drop step row');
+  CheckTrue(Pos('✗', RowText(B, 16)) > 0, 'fail marker');
+  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'result jump');
+  CheckTrue(Pos('close', RowText(B, 18)) > 0, 'result close');
+  { 8) Enter 选中行 0 → 原子跳（复位对比态→关模态→Offset=2） }
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalRoot, 'jump closes modal');
+  CheckTrue(not Sess.State.ModalDiffOpen, 'jump closes diff');
+  CheckTrue(not Sess.State.ModalDiffResult, 'jump closes result');
+  CheckTrue(Sess.State.View.Mode = smFixed, 'jump fixed');
+  CheckEqual(2, Sess.State.View.Offset, 'jump to dropped node block row 2');
+  { 9) Esc 两段 + S22 第三段 }
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'reopen');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(Sess.State.ModalDiffResult, 'result again');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(not Sess.State.ModalDiffResult, 'esc1 to picker');
+  CheckEqual(0, Sess.ModalDiffSelIndex, 'esc1 keeps sel');
+  CheckEqual('u1', Sess.State.ModalRoot, 'esc1 keeps modal');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(not Sess.State.ModalDiffOpen, 'esc2 diff closed');
+  CheckEqual(6, Sess.ModalSel, 'esc2 sel diff action');
+  CheckEqual('u1', Sess.State.ModalRoot, 'esc2 keeps modal');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual('', Sess.State.ModalRoot, 'esc3 S22 closes modal');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S44：7 项动作栏 54B 边界（diff 不截断）+ 结果视图行断言 }
+procedure TestModalDiffRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeJumpFailSnap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'render u1 opens');
+  Sess.Render(B);
+  CheckTrue(Pos('diff', AllAsString(B)) > 0, '7-item bar shows diff (54B)');
+  CheckTrue(Pos('locate', AllAsString(B)) > 0, 'failed bar locate');
+  { 进 picker → Enter → 结果行断言 }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('1步', RowText(B, 15)) > 0, 'render stats 1step');
+  CheckTrue(Pos('1删', RowText(B, 15)) > 0, 'render stats 1drop');
+  CheckTrue(Pos('同', RowText(B, 15)) = 0, 'render kept omitted');
+  CheckTrue(Pos('-▸bash·✗', RowText(B, 16)) > 0, 'render drop row');
+  CheckTrue(Pos('─', RowText(B, 17)) > 0, 'render separator');
+  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'render jump');
+  CheckTrue(Pos('close', RowText(B, 18)) > 0, 'render close');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S44：边界——无差异空态/双空/单根零候选防御/对比自身不可达 }
+procedure TestModalDiffBoundary;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  ST: TuiDiffStats;
+begin
+  { ① 无差异态：双根各 [bash ok] → 1 keep，'no differences' 空态不逐行 '=' }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeToolPairSnap(['bash'], ['bash']));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'nodiff u1 opens');
+  CheckEqual(6, Sess.ModalActCount, 'nodiff count 6');
+  { 无失败双根 → diff 仅 count=7 可达（D2 尾部连续隐藏）——直调开 picker（同 ③ 范式） }
+  Sess.ApplyAction(taModalAction, kModalActDiff, '', Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, Sess.ModalDiffItemCount, 'nodiff one keep');
+  ST := Sess.ModalDiffStatsGetter;
+  CheckEqual(1, ST.Total, 'nodiff total');
+  CheckEqual(1, ST.Kept, 'nodiff kept');
+  CheckEqual(0, ST.Dropped, 'nodiff dropped');
+  Sess.Render(B);
+  CheckTrue(Pos('nodifferences', RowText(B, 16)) > 0, 'no-diff empty state');
+  CheckTrue(Pos('= ', AllAsString(B)) = 0, 'no keep rows rendered');
+  CheckTrue(Pos('1步·1同', RowText(B, 15)) > 0, 'nodiff stats');
+  { jump dim：Dropped=0 且 Added=0 → Enter no-op }
+  Fx[0].Kind := efNone;
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual('u1', Sess.State.ModalRoot, 'noop keeps modal');
+  CheckTrue(Sess.State.ModalDiffResult, 'noop stays result');
+  CheckTrue(Fx[0].Kind = efNone, 'noop zero effect');
+  Sess.Free;
+  B.Free;
+  { ② 双空：两根各 [user, final] → 0 记录，'0步' + 空态 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeToolPairSnap([], []));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'duo u1 opens');
+  CheckEqual(6, Sess.ModalActCount, 'duo count 6');
+  { 双空无失败 → diff UI 不可达（count=6）——直调开 picker }
+  Sess.ApplyAction(taModalAction, kModalActDiff, '', Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(0, Sess.ModalDiffItemCount, 'duo empty items');
+  Sess.Render(B);
+  CheckTrue(Pos('0步', RowText(B, 15)) > 0, 'duo empty stats');
+  CheckTrue(Pos('nodifferences', RowText(B, 16)) > 0, 'duo empty state');
+  Fx[0].Kind := efNone;
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(Fx[0].Kind = efNone, 'duo empty noop');
+  Sess.Free;
+  B.Free;
+  { ③ 单根防御：MakeTreeSession（单根无失败，动作栏不可达 diff）→ 直调
+    taModalAction(kModalActDiff) → picker 打开但 0 候选 'no targets'、Enter no-op }
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'single opens');
+  Sess.ApplyAction(taModalAction, kModalActDiff, '', Fx);
+  CheckTrue(Sess.State.ModalDiffOpen, 'single diff opens');
+  CheckEqual(0, Sess.ModalDiffCandidateCount, 'single root zero candidates');
+  Sess.Render(B);
+  CheckTrue(Pos('notargets', RowText(B, 15)) > 0, 'no targets hint');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue(not Sess.State.ModalDiffResult, 'zero candidate enter no-op');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -2419,6 +2709,10 @@ begin
   T.Test('modal search jump (S43)', @TestModalSearchJump);
   T.Test('modal search boundary (S43)', @TestModalSearchBoundary);
   T.Test('modal search box height (S43)', @TestModalSearchBoxHeight);
+  T.Test('modal act count domain (S44)', @TestModalActCountDomain);
+  T.Test('modal diff flow (S44)', @TestModalDiffFlow);
+  T.Test('modal diff render (S44)', @TestModalDiffRender);
+  T.Test('modal diff boundary (S44)', @TestModalDiffBoundary);
 
   if not T.Run then
     Halt(1);

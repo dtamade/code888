@@ -38,6 +38,23 @@ type
     BlockCount: Integer;   { 子树内非空块数 = Σ max(0, BlockLast−BlockFirst+1)；零块节点（倒置区间）贡献 0 }
   end;
 
+  { S44 子树对比：diff 记录与统计（TuiDiffSubtree 输出） }
+  TuiDiffOp = (doKeep, doDrop, doAdd);   { 公共 / 左独有 / 右独有 }
+  TuiDiffItem = record
+    Op: TuiDiffOp;
+    ToolName: string;
+    Ok: Boolean;         { Ok = not Failed }
+    Node: Integer;       { doKeep/doDrop=左侧 Nodes 下标、doAdd=右侧 Nodes 下标 }
+  end;
+  TuiDiffStats = record
+    Total: Integer;      { 记录总数 = Kept+Dropped+Added（≤ 左n+右m） }
+    LeftTools: Integer;  { 左侧子树 rkTool 数 }
+    RightTools: Integer; { 右侧子树 rkTool 数 }
+    Kept: Integer;
+    Dropped: Integer;
+    Added: Integer;
+  end;
+
   { 节点角色 }
   TRespKind = (rkRoot, rkCommentary, rkTool, rkFinal);
 
@@ -78,6 +95,19 @@ function FirstFailedTool(const ATree: TResponseTree; ARoot: Integer): Integer;
   （禁止复用为全树扫描，未来全局搜索须走新独立入口）；V 容量不足写保护截断，返回命中总数 }
 function TuiSearchTree(const ATree: TResponseTree; ARoot: Integer;
   const AQuery: string; out V: array of Integer): Integer;
+
+{ S44 子树对比：两棵子树 rkTool 序列 (ToolName, Ok) 的 diff。
+  对比面=仅 [ARoot,下一根) 内 rkTool 节点（ToolName 精确相等 且 Ok 相等，
+  无大小写折叠/Trim——与 S43 查询面 UTF8ToLower 刻意区分：对比=结构语义、
+  搜索=文本语义）；SearchText/FirstLine/块区间/正文不参与；隐式根自身不产生
+  记录（其 rkTool 照常参与）。
+  算法=公共前后缀剥离 + 中缀 LCS DP（Int32 全表 O(nm)，n·m 以 Int64 计）；
+  中缀 n·m>1_000_000（≈4MB）→ 降级『左删+右增』零虚假 =（近似）；
+  输出左序（doKeep/doDrop 的 Node=左侧 Nodes 下标、doAdd=右侧）；
+  记录数≤左n+右m；ALeft/ARight 任一 <0 或 ≥NodeCount → Default 全零且 V 零写入；
+  V 容量不足写保护截断、返回总数 }
+function TuiDiffSubtree(const ATree: TResponseTree; ALeft, ARight: Integer;
+  out V: array of TuiDiffItem): TuiDiffStats;
 
 { S41 折叠恢复辅助：按树过滤折叠根 Id 集（保序去重、剔陈旧/空串；
   隐式根同为 rkRoot 参与匹配） }
@@ -504,6 +534,219 @@ begin
     end;
   end;
   Result := LN;
+end;
+
+{ S44：diff 记录构造 }
+function DiffItem(AOp: TuiDiffOp; const AName: string; AOk: Boolean;
+  ANode: Integer): TuiDiffItem;
+begin
+  Result := Default(TuiDiffItem);
+  Result.Op := AOp;
+  Result.ToolName := AName;
+  Result.Ok := AOk;
+  Result.Node := ANode;
+end;
+
+{ S44：子树工具序列对比——公共前后缀剥离 + 中缀 LCS DP（Int32 全表 O(nm)）
+  逆序回溯反转得左序；中缀 n·m>1e6 降级『左删+右增』零虚假 =（近似）。
+  对比面=仅 rkTool (ToolName, Ok=not Failed) 精确相等（无折叠）；隐式根无记录。 }
+function TuiDiffSubtree(const ATree: TResponseTree; ALeft, ARight: Integer;
+  out V: array of TuiDiffItem): TuiDiffStats;
+var
+  L, R: array of Integer;   { 两侧 rkTool 节点下标序列（块序） }
+  LOut: array of TuiDiffItem;  { 收集段（逆序），末尾反转写 V }
+  LN, RN, K, LI, RJ: Integer;
+  I, J, NI, NJ, LW, W, LC: Integer;
+  DP: array of Int32;
+  LProd: Int64;
+  LEnd: Integer;
+begin
+  Result := Default(TuiDiffStats);
+  if (ALeft < 0) or (ALeft >= System.Length(ATree.Nodes)) or
+    (ARight < 0) or (ARight >= System.Length(ATree.Nodes)) then
+    Exit;
+  { 左侧 rkTool 序列 }
+  LN := 0;
+  System.SetLength(L, System.Length(ATree.Nodes));
+  LEnd := ALeft + 1;
+  while (LEnd < System.Length(ATree.Nodes)) and
+    (ATree.Nodes[LEnd].Kind <> rkRoot) do
+    Inc(LEnd);
+  for LI := ALeft to LEnd - 1 do
+    if ATree.Nodes[LI].Kind = rkTool then
+    begin
+      L[LN] := LI;
+      Inc(LN);
+    end;
+  { 右侧 rkTool 序列 }
+  RN := 0;
+  System.SetLength(R, System.Length(ATree.Nodes));
+  LEnd := ARight + 1;
+  while (LEnd < System.Length(ATree.Nodes)) and
+    (ATree.Nodes[LEnd].Kind <> rkRoot) do
+    Inc(LEnd);
+  for LI := ARight to LEnd - 1 do
+    if ATree.Nodes[LI].Kind = rkTool then
+    begin
+      R[RN] := LI;
+      Inc(RN);
+    end;
+  Result.LeftTools := LN;
+  Result.RightTools := RN;
+  System.SetLength(LOut, LN + RN + 1);
+  LC := 0;
+  { 公共前缀剥离（doKeep 正序段，末尾先写 V；Kept 计数） }
+  K := 0;
+  while (K < LN) and (K < RN) and
+    (ATree.Nodes[L[K]].ToolName = ATree.Nodes[R[K]].ToolName) and
+    (ATree.Nodes[L[K]].Failed = ATree.Nodes[R[K]].Failed) do
+  begin
+    Inc(Result.Kept);
+    Inc(K);
+  end;
+  { 公共后缀剥离（逆序暂存 doKeep，末尾反转保左序） }
+  I := LN - 1;
+  J := RN - 1;
+  while (I >= K) and (J >= K) and
+    (ATree.Nodes[L[I]].ToolName = ATree.Nodes[R[J]].ToolName) and
+    (ATree.Nodes[L[I]].Failed = ATree.Nodes[R[J]].Failed) do
+  begin
+    LOut[LC] := DiffItem(doKeep, ATree.Nodes[L[I]].ToolName,
+      not ATree.Nodes[L[I]].Failed, L[I]);
+    Inc(LC);
+    Inc(Result.Kept);
+    Dec(I);
+    Dec(J);
+  end;
+  { 中缀 [K..I] vs [K..J] }
+  NI := I - K + 1;
+  NJ := J - K + 1;
+  if NI < 0 then
+    NI := 0;
+  if NJ < 0 then
+    NJ := 0;
+  LProd := Int64(NI) * NJ;
+  if LProd > 1000000 then
+  begin
+    { 降级（近似）：中缀整体『右增逆序 + 左删逆序』——反转后得
+      左删正序 + 右增正序（零虚假 =） }
+    for LI := J downto K do
+    begin
+      LOut[LC] := DiffItem(doAdd, ATree.Nodes[R[LI]].ToolName,
+        not ATree.Nodes[R[LI]].Failed, R[LI]);
+      Inc(LC);
+      Inc(Result.Added);
+    end;
+    for LI := I downto K do
+    begin
+      LOut[LC] := DiffItem(doDrop, ATree.Nodes[L[LI]].ToolName,
+        not ATree.Nodes[L[LI]].Failed, L[LI]);
+      Inc(LC);
+      Inc(Result.Dropped);
+    end;
+  end
+  else if (NI > 0) and (NJ > 0) then
+  begin
+    System.SetLength(DP, (NI + 1) * (NJ + 1));
+    for I := 1 to NI do
+      for J := 1 to NJ do
+      begin
+        LW := DP[(I - 1) * (NJ + 1) + J];
+        if DP[I * (NJ + 1) + J - 1] > LW then
+          LW := DP[I * (NJ + 1) + J - 1];
+        if (ATree.Nodes[L[K + I - 1]].ToolName = ATree.Nodes[R[K + J - 1]].ToolName) and
+          (ATree.Nodes[L[K + I - 1]].Failed = ATree.Nodes[R[K + J - 1]].Failed) then
+        begin
+          W := DP[(I - 1) * (NJ + 1) + J - 1] + 1;
+          if W > LW then
+            LW := W;
+        end;
+        DP[I * (NJ + 1) + J] := LW;
+      end;
+    { 逆序回溯（guard i>0 and j>0 防 DP[-1] 越界） }
+    I := NI;
+    J := NJ;
+    while (I > 0) and (J > 0) do
+    begin
+      if (ATree.Nodes[L[K + I - 1]].ToolName = ATree.Nodes[R[K + J - 1]].ToolName) and
+        (ATree.Nodes[L[K + I - 1]].Failed = ATree.Nodes[R[K + J - 1]].Failed) then
+      begin
+        LOut[LC] := DiffItem(doKeep, ATree.Nodes[L[K + I - 1]].ToolName,
+          not ATree.Nodes[L[K + I - 1]].Failed, L[K + I - 1]);
+        Inc(LC);
+        Inc(Result.Kept);
+        Dec(I);
+        Dec(J);
+      end
+      else if DP[(I - 1) * (NJ + 1) + J] > DP[I * (NJ + 1) + J - 1] then
+      begin
+        { strict >：tie（如全异单元素）走 add，保证逆序收集反转后左序 }
+        LOut[LC] := DiffItem(doDrop, ATree.Nodes[L[K + I - 1]].ToolName,
+          not ATree.Nodes[L[K + I - 1]].Failed, L[K + I - 1]);
+        Inc(LC);
+        Inc(Result.Dropped);
+        Dec(I);
+      end
+      else
+      begin
+        LOut[LC] := DiffItem(doAdd, ATree.Nodes[R[K + J - 1]].ToolName,
+          not ATree.Nodes[R[K + J - 1]].Failed, R[K + J - 1]);
+        Inc(LC);
+        Inc(Result.Added);
+        Dec(J);
+      end;
+    end;
+    while I > 0 do
+    begin
+      LOut[LC] := DiffItem(doDrop, ATree.Nodes[L[K + I - 1]].ToolName,
+        not ATree.Nodes[L[K + I - 1]].Failed, L[K + I - 1]);
+      Inc(LC);
+      Inc(Result.Dropped);
+      Dec(I);
+    end;
+    while J > 0 do
+    begin
+      LOut[LC] := DiffItem(doAdd, ATree.Nodes[R[K + J - 1]].ToolName,
+        not ATree.Nodes[R[K + J - 1]].Failed, R[K + J - 1]);
+      Inc(LC);
+      Inc(Result.Added);
+      Dec(J);
+    end;
+  end
+  else
+  begin
+    { 中缀单侧空：剩余全部删/增（先右后左，反转得正序） }
+    for LI := J downto K do
+    begin
+      LOut[LC] := DiffItem(doAdd, ATree.Nodes[R[LI]].ToolName,
+        not ATree.Nodes[R[LI]].Failed, R[LI]);
+      Inc(LC);
+      Inc(Result.Added);
+    end;
+    for LI := I downto K do
+    begin
+      LOut[LC] := DiffItem(doDrop, ATree.Nodes[L[LI]].ToolName,
+        not ATree.Nodes[L[LI]].Failed, L[LI]);
+      Inc(LC);
+      Inc(Result.Dropped);
+    end;
+  end;
+  { 输出：前缀 keep（正序，K 个） + 反转逆序收集段 → 左序；V 容量写保护 }
+  Result.Total := LC + K;
+  LW := 0;
+  for LI := 0 to K - 1 do
+  begin
+    if LW < System.Length(V) then
+      V[LW] := DiffItem(doKeep, ATree.Nodes[L[LI]].ToolName,
+        not ATree.Nodes[L[LI]].Failed, L[LI]);
+    Inc(LW);
+  end;
+  for LI := LC - 1 downto 0 do
+  begin
+    if LW < System.Length(V) then
+      V[LW] := LOut[LI];
+    Inc(LW);
+  end;
 end;
 
 { S41 折叠持久化辅助：按树过滤折叠根 Id 集——保留树中 rkRoot 存在的

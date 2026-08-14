@@ -96,6 +96,9 @@ type
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
     FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
     FModalSearchHits: array of Integer; { S43 搜索命中节点下标缓存（查询变更重建） }
+    FModalDiffCands: array of Integer;   { S44 对比候选根下标（动作打开时重建） }
+    FModalDiffItems: array of TuiDiffItem; { S44 对比结果记录（选中后一次计算） }
+    FModalDiffStats: TuiDiffStats;       { S44 对比统计（与 items 同步重建） }
     { S33 输入框自动补全（session 私有交互态；不入 reducer）
       —— FCompletionDirs 目录条目由桥注入（TUI 不直接碰 fs） }
     FCompletionOpen: Boolean;
@@ -215,6 +218,15 @@ type
     function ModalSearchCount: Integer; { S43 命中总数（测试/渲染） }
     function ModalSearchHits(out V: array of Integer): Integer; { S43 命中下标拷贝 }
     function ModalSearchSelIndex: Integer; { S43 选中索引 getter（测试） }
+    procedure RebuildDiffCandidates;   { S44 重建对比候选根（ModalDiffSel 唯一真源） }
+    procedure RebuildDiffTarget;       { S44 按候选选中重建 items+stats 并进结果区 }
+    procedure ModalDiffJump(out AEffects: array of TTuiEffect); { S44 对比跳转（无差异/空 → no-op） }
+    function ModalDiffCandidateCount: Integer; { S44 候选数（测试/渲染） }
+    function ModalDiffCandidates(out V: array of Integer): Integer; { S44 候选下标拷贝 }
+    function ModalDiffSelIndex: Integer; { S44 候选选中 getter（测试） }
+    function ModalDiffItemCount: Integer; { S44 记录数（测试/渲染） }
+    function ModalDiffStatsGetter: TuiDiffStats; { S44 统计镜像（测试） }
+    function ModalDiffResSelIndex: Integer; { S44 记录选中 getter（测试） }
     function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
     procedure RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -990,13 +1002,16 @@ begin
       Exit(LI);
 end;
 
-{ S39 模态动作数：子树含失败工具 → 显示「定位 ✗」（6 项）；否则 5 项 }
+{ S39/S44 模态动作数：无失败工具 → 尾部连续隐藏「locate ✗」；根数 <2 →
+  再隐「diff」（动作栏无空洞；kModalActCount=7 全显） }
 function TuiSession.ModalActCount: Integer;
 begin
   Result := kModalActCount;
   if (FState.ModalRoot = '') or
     (FirstFailedTool(FTree, ModalRootNode) < 0) then
-    Result := kModalActCount - 1;
+    Dec(Result);
+  if FTree.RootCount < 2 then
+    Dec(Result);
 end;
 
 { S39 定位子树首个失败工具：关模态 + 滚动到失败工具块首行 }
@@ -1075,6 +1090,125 @@ begin
   FState.ModalSel := kModalActSearch;
   ApplyAction(taModalClose, 0, '', AEffects);
   ApplyAction(taScrollToRow, LRow, '', AEffects);
+end;
+
+{ S44 重建对比候选根 = RootIndex 剔除当前根（块序）；无有效根/至多 1 根 → 清空。
+  初始选中 = 当前根在 RootIndex 中的前一根（无 → 首候选 0），并 clamp 到候选尾；
+  ModalDiffSel 唯一真源是本过程（reducer 只设兜底 0） }
+procedure TuiSession.RebuildDiffCandidates;
+var
+  LRoot, LI, LT: Integer;
+begin
+  LRoot := ModalRootNode;
+  if LRoot < 0 then
+  begin
+    System.SetLength(FModalDiffCands, 0);
+    FState.ModalDiffSel := 0;
+    Exit;
+  end;
+  System.SetLength(FModalDiffCands, FTree.RootCount - 1);
+  LT := 0;
+  for LI := 0 to System.Length(FTree.RootIndex) - 1 do
+    if FTree.RootIndex[LI] <> LRoot then
+    begin
+      FModalDiffCands[LT] := FTree.RootIndex[LI];
+      Inc(LT);
+    end;
+  FState.ModalDiffSel := 0;
+  for LI := 0 to System.Length(FTree.RootIndex) - 1 do
+    if FTree.RootIndex[LI] = LRoot then
+    begin
+      if LI > 0 then
+        FState.ModalDiffSel := LI - 1;
+      Break;
+    end;
+  if FState.ModalDiffSel >= LT then
+    FState.ModalDiffSel := 0;
+end;
+
+{ S44 按候选选中算一次差异并进结果区：空候选/游标越界 → no-op 留在 picker；
+  结果区记录选中回 0 }
+procedure TuiSession.RebuildDiffTarget;
+var
+  LTarget: Integer;
+begin
+  if System.Length(FModalDiffCands) = 0 then
+    Exit;
+  LTarget := FState.ModalDiffSel;
+  if (LTarget < 0) or (LTarget >= System.Length(FModalDiffCands)) then
+    Exit;
+  System.SetLength(FModalDiffItems, FTree.NodeCount);
+  FModalDiffStats := TuiDiffSubtree(FTree, ModalRootNode,
+    FModalDiffCands[LTarget], FModalDiffItems);
+  System.SetLength(FModalDiffItems, FModalDiffStats.Total);
+  FState.ModalDiffResult := True;
+  FState.ModalDiffResSel := 0;
+end;
+
+{ S44 对比跳转（同构 ModalSearchJump）：结果区选中差异步对应节点 → 复位对比态 →
+  关模态 → 滚动到该节点块首行；无记录或无差异（全同）→ no-op（零 effect） }
+procedure TuiSession.ModalDiffJump(out AEffects: array of TTuiEffect);
+var
+  LItemN, LSel, LNode: Integer;
+  LRow: Int64;
+begin
+  LItemN := System.Length(FModalDiffItems);
+  if LItemN = 0 then
+    Exit;
+  if (FModalDiffStats.Dropped = 0) and (FModalDiffStats.Added = 0) then
+    Exit;
+  LSel := FState.ModalDiffResSel;
+  if LSel < 0 then
+    LSel := 0
+  else if LSel >= LItemN then
+    LSel := LItemN - 1;
+  LNode := FModalDiffItems[LSel].Node;
+  LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
+  FState.ModalDiffOpen := False;
+  FState.ModalDiffResult := False;
+  FState.ModalDiffSel := 0;
+  FState.ModalDiffResSel := 0;
+  FState.ModalSel := kModalActDiff;
+  System.SetLength(FModalDiffCands, 0);
+  System.SetLength(FModalDiffItems, 0);
+  ApplyAction(taModalClose, 0, '', AEffects);
+  ApplyAction(taScrollToRow, LRow, '', AEffects);
+end;
+
+{ S44 候选数/候选拷贝/选中 getters（测试镜像；候选个数即长度） }
+function TuiSession.ModalDiffCandidateCount: Integer;
+begin
+  Result := System.Length(FModalDiffCands);
+end;
+
+function TuiSession.ModalDiffCandidates(out V: array of Integer): Integer;
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.Length(FModalDiffCands) - 1 do
+    if LI < System.Length(V) then
+      V[LI] := FModalDiffCands[LI];
+  Result := System.Length(FModalDiffCands);
+end;
+
+function TuiSession.ModalDiffSelIndex: Integer;
+begin
+  Result := FState.ModalDiffSel;
+end;
+
+function TuiSession.ModalDiffItemCount: Integer;
+begin
+  Result := System.Length(FModalDiffItems);
+end;
+
+function TuiSession.ModalDiffStatsGetter: TuiDiffStats;
+begin
+  Result := FModalDiffStats;
+end;
+
+function TuiSession.ModalDiffResSelIndex: Integer;
+begin
+  Result := FState.ModalDiffResSel;
 end;
 
 { S39 Alt+↑/↓ 根级树导航：以视口首行所在根为当前根，跳前一/后一根
@@ -1290,6 +1424,67 @@ begin
           end;
       else
         Exit(0);
+      end;
+      Exit(0);
+    end;
+    { S44 对比子模态：两阶段——picker（↑↓ 选对比根 / Enter 算差异 / Esc 回动作栏）
+      与 result（↑↓ 选差异步 / Enter 原子跳转 / Esc 回 picker；无差异 Enter no-op） }
+    if FState.ModalDiffOpen then
+    begin
+      if FState.ModalDiffResult then
+      begin
+        case AEv.Code of
+          kcUp:
+            if FState.ModalDiffResSel > 0 then
+              Dec(FState.ModalDiffResSel)
+            else
+              Exit(0);
+          kcDown:
+            if FState.ModalDiffResSel < System.Length(FModalDiffItems) - 1 then
+              Inc(FState.ModalDiffResSel)
+            else
+              Exit(0);
+          kcEnter:
+            ModalDiffJump(AEffects);
+          kcEsc:
+            begin
+              { Esc 两段式第二段：回 picker（可重选对比根） }
+              FState.ModalDiffResult := False;
+              FState.ModalDiffResSel := 0;
+            end;
+        else
+          Exit(0);
+        end;
+      end
+      else
+      begin
+        case AEv.Code of
+          kcUp:
+            if FState.ModalDiffSel > 0 then
+              Dec(FState.ModalDiffSel)
+            else
+              Exit(0);
+          kcDown:
+            if FState.ModalDiffSel < System.Length(FModalDiffCands) - 1 then
+              Inc(FState.ModalDiffSel)
+            else
+              Exit(0);
+          kcEnter:
+            RebuildDiffTarget;
+          kcEsc:
+            begin
+              { Esc 两段式第一段：关对比回动作栏（选中落 diff） }
+              FState.ModalDiffOpen := False;
+              FState.ModalDiffResult := False;
+              FState.ModalDiffSel := 0;
+              FState.ModalDiffResSel := 0;
+              FState.ModalSel := kModalActDiff;
+              System.SetLength(FModalDiffCands, 0);
+              System.SetLength(FModalDiffItems, 0);
+            end;
+        else
+          Exit(0);
+        end;
       end;
       Exit(0);
     end;
@@ -1547,6 +1742,13 @@ begin
           kModalActExport: ModalExport;
           kModalActSearch: TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
           kModalActJumpFail: ModalJumpToFail(AEffects);
+          kModalActDiff:
+            begin
+              { S44：开对比子模态并重建候选（dispatch 清搜索态；候选重建是
+                 ModalDiffSel 唯一真源——reducer 只设兜底 0） }
+              TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+              RebuildDiffCandidates;
+            end;
         else
           Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
         end;
@@ -2073,9 +2275,10 @@ end;
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
 procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
 const
-  { 动作名（S39 增「locate ✗」、S43 增「search」；无失败子树的模态动态隐藏——循环用 ModalActCount） }
+  { 动作名（S39 增「locate ✗」、S43 增「search」、S44 增「diff」；无失败/单根
+  尾部连续隐藏——循环用 ModalActCount） }
   kActionNames: array[0..kModalActCount - 1] of string =
-    ('copy', 'export', 'search', 'fold', 'close', 'locate ✗');
+    ('copy', 'export', 'search', 'fold', 'close', 'locate ✗', 'diff');
   kModalSearchMaxHits = 8;   { S43 搜索命中渲染上限（对齐 S24 picker kMaxRows 封顶范式） }
 var
   LRoot, LSub: Integer;
@@ -2183,6 +2386,144 @@ begin
     Exit;
   end;
 
+  { S44 对比子模态：两阶段（picker 选对比根 → result 差异步）；框高与候选/记录
+    数解耦，8 行封顶（对齐 kModalSearchMaxHits 范式）；空态占位行 'no targets'
+    /'no differences' }
+  if FState.ModalDiffOpen then
+  begin
+    if FState.ModalDiffResult then
+    begin
+      LHitN := System.Length(FModalDiffItems);
+      LH := LHitN;
+      if LH > 8 then
+        LH := 8;
+      if LH < 1 then
+        LH := 1;
+      LBoxH := 4 + LH;
+      LY := ALayout.Scrollback.Bottom - LBoxH - 1;
+      if LY < ALayout.Scrollback.Y then
+        LY := ALayout.Scrollback.Y;
+      LRow := LY;
+      LTitle := ' diff 左 ⇄ 右';
+      if System.Length(LTitle) > LBoxW - 2 then
+        LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+      ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
+      Inc(LRow);
+      LText := IntToStr(FModalDiffStats.Total) + ' 步';
+      if FModalDiffStats.Kept > 0 then
+        LText := LText + ' · ' + IntToStr(FModalDiffStats.Kept) + ' 同';
+      if FModalDiffStats.Dropped > 0 then
+        LText := LText + ' · ' + IntToStr(FModalDiffStats.Dropped) + ' 删';
+      if FModalDiffStats.Added > 0 then
+        LText := LText + ' · ' + IntToStr(FModalDiffStats.Added) + ' 增';
+      ABuf.SetString(LX + 1, LRow, LText,
+        StyleFgBg(FTheme.Dim, FTheme.Surface));
+      Inc(LRow);
+      if (FModalDiffStats.Dropped = 0) and (FModalDiffStats.Added = 0) then
+      begin
+        ABuf.SetString(LX + 1, LRow, 'no differences',
+          StyleFgBg(FTheme.Dim, FTheme.Surface));
+        Inc(LRow);
+      end
+      else
+      begin
+        LK := 0;
+        while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
+        begin
+          case FModalDiffItems[LK].Op of
+            doKeep: LText := '= ▸ ';
+            doDrop: LText := '- ▸ ';
+            doAdd:  LText := '+ ▸ ';
+          end;
+          LText := LText + FModalDiffItems[LK].ToolName;
+          if not FModalDiffItems[LK].Ok then
+            LText := LText + ' · ✗';
+          if FTree.Nodes[FModalDiffItems[LK].Node].TokensUsed > 0 then
+            LText := LText + ' · ' +
+              FormatTokensCompact(FTree.Nodes[FModalDiffItems[LK].Node].TokensUsed) +
+              ' tok';
+          if System.Length(LText) > LBoxW - 2 then
+            LText := System.Copy(LText, 1, LBoxW - 2);
+          if FState.ModalDiffResSel = LK then
+            ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
+          else
+            ABuf.SetString(LX + 1, LRow, LText,
+              StyleFgBg(FTheme.Dim, FTheme.Surface));
+          Inc(LRow);
+          Inc(LK);
+        end;
+      end;
+      ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
+      Inc(LRow);
+      LText := ' [jump]  [close] ';
+      if (FModalDiffStats.Dropped = 0) and (FModalDiffStats.Added = 0) then
+        ABuf.SetString(LX + 1, LRow, LText,
+          StyleFgBg(FTheme.Dim, FTheme.Surface))
+      else
+        ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
+    end
+    else
+    begin
+      LHitN := System.Length(FModalDiffCands);
+      LH := LHitN;
+      if LH > 8 then
+        LH := 8;
+      if LH < 1 then
+        LH := 1;
+      LBoxH := 4 + LH;
+      LY := ALayout.Scrollback.Bottom - LBoxH - 1;
+      if LY < ALayout.Scrollback.Y then
+        LY := ALayout.Scrollback.Y;
+      LRow := LY;
+      LTitle := ' diff · 选择对比根';
+      if System.Length(LTitle) > LBoxW - 2 then
+        LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+      ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
+      Inc(LRow);
+      if LHitN = 0 then
+      begin
+        ABuf.SetString(LX + 1, LRow, 'no targets',
+          StyleFgBg(FTheme.Dim, FTheme.Surface));
+        Inc(LRow);
+      end
+      else
+      begin
+        ABuf.SetString(LX + 1, LRow, '> ' + IntToStr(LHitN) + ' 候选',
+          StyleFgBg(FTheme.Dim, FTheme.Surface));
+        Inc(LRow);
+        LK := 0;
+        while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
+        begin
+          LS := SubtreeStats(FTree, FModalDiffCands[LK]);
+          LText := '❯ ' + FModel.BlockAt(
+            FTree.Nodes[FModalDiffCands[LK]].BlockFirst).Lines[0].Chars;
+          if LS.Tools > 0 then
+            LText := LText + ' · ' + IntToStr(LS.Tools) + ' 工具';
+          if LS.FailedTools > 0 then
+            LText := LText + ' · ✗';
+          if System.Length(LText) > LBoxW - 2 then
+            LText := System.Copy(LText, 1, LBoxW - 2);
+          if FState.ModalDiffSel = LK then
+            ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
+          else
+            ABuf.SetString(LX + 1, LRow, LText,
+              StyleFgBg(FTheme.Dim, FTheme.Surface));
+          Inc(LRow);
+          Inc(LK);
+        end;
+      end;
+      ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
+      Inc(LRow);
+      LText := ' [select]  [close] ';
+      if LHitN = 0 then
+        ABuf.SetString(LX + 1, LRow, LText,
+          StyleFgBg(FTheme.Dim, FTheme.Surface))
+      else
+        ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
+    end;
+    Exit;
+  end;
+
   SetLength(LNodes, FTree.NodeCount);
   LSub := FTree.SubtreeOf(LRoot, LNodes);
   LBoxH := LSub + 4;                        { 标题 + 节点 + 统计脚注 + 分隔 + 动作 }
@@ -2251,7 +2592,7 @@ begin
     if FState.ModalSel = LK then
       LText := LText + '[' + kActionNames[LK] + '] '
     else
-      LText := LText + ' ' + kActionNames[LK] + '  ';
+      LText := LText + ' ' + kActionNames[LK] + ' ';
   end;
   if System.Length(LText) > LBoxW - 2 then
     LText := System.Copy(LText, 1, LBoxW - 2);

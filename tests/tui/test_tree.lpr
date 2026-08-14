@@ -651,6 +651,211 @@ begin
   CheckEqual(2, TuiSearchTree(TR, 0, 'bash', H), 'bash ascii');
 end;
 
+{ ── S44 子树对比（TuiDiffSubtree）─────────────────────────────────────── }
+
+{ S44 fixture：双根工具序列快照——每工具一对 (tooluse, result ok)，尾部 final；
+  左根 u1 下标 0、右根下标 = 2 + 2*左工具数（u1 + 2*n + final 后） }
+function MakeDualToolSnap(const ALeft, ARight: array of string): TSessionSnapshot;
+var
+  A: array of TMessage;
+  N, I, K: Integer;
+begin
+  N := 0;
+  SetLength(A, 6 + 2 * (System.Length(ALeft) + System.Length(ARight)));
+  A[N] := MsgWithText(mrUser, 'u1', '左'); Inc(N);
+  for I := 0 to System.Length(ALeft) - 1 do
+  begin
+    K := I + 1;
+    A[N] := MsgToolUse('a' + IntToStr(K), 'l' + IntToStr(K), ALeft[I]); Inc(N);
+    A[N] := MsgToolResult('t' + IntToStr(K), 'l' + IntToStr(K), True); Inc(N);
+  end;
+  A[N] := MsgFinal('f1'); Inc(N);
+  A[N] := MsgWithText(mrUser, 'u2', '右'); Inc(N);
+  for I := 0 to System.Length(ARight) - 1 do
+  begin
+    K := I + 1;
+    A[N] := MsgToolUse('a' + IntToStr(K + 100), 'r' + IntToStr(K), ARight[I]); Inc(N);
+    A[N] := MsgToolResult('t' + IntToStr(K + 100), 'r' + IntToStr(K), True); Inc(N);
+  end;
+  A[N] := MsgFinal('f2'); Inc(N);
+  SetLength(A, N);
+  Result := Snap(A);
+end;
+
+{ S44：TuiDiffSubtree 基础——真实映射（tooluse=rkCommentary、result 才是 rkTool）
+  与 guard/写保护/自比/双空/隐式根 }
+procedure TestTuiDiffSubtree;
+var
+  TR: TResponseTree;
+  V: array of TuiDiffItem;
+  ST: TuiDiffStats;
+begin
+  TR := TuiBuildTree(SnapDualRoot);
+  { u1 子树 rkTool=[Nodes3 bash ok]（Nodes2=tooluse 是 rkCommentary 不参与）、u2=[] }
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 0, 5, V);
+  CheckEqual(1, ST.Total, 'total');
+  CheckEqual(1, ST.LeftTools, 'left tools');
+  CheckEqual(0, ST.RightTools, 'right tools');
+  CheckEqual(0, ST.Kept, 'kept');
+  CheckEqual(1, ST.Dropped, 'dropped');
+  CheckEqual(0, ST.Added, 'added');
+  CheckTrue(V[0].Op = doDrop, 'drop op');
+  CheckEqual('bash', V[0].ToolName, 'drop name');
+  CheckTrue(V[0].Ok, 'drop ok');
+  CheckEqual(3, V[0].Node, 'drop left node 3');
+  { 反向 (5,0)：右侧有 1 个 → Added }
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 5, 0, V);
+  CheckEqual(1, ST.Added, 'rev added');
+  CheckTrue(V[0].Op = doAdd, 'rev add op');
+  CheckEqual(3, V[0].Node, 'rev add right node 3');
+  { 自比 (0,0)：全 keep }
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 0, 0, V);
+  CheckEqual(1, ST.Kept, 'self kept');
+  CheckTrue(V[0].Op = doKeep, 'self keep op');
+  CheckEqual(3, V[0].Node, 'self keep node');
+  { 双空 (5,5)：全零 }
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 5, 5, V);
+  CheckEqual(0, ST.Total, 'empty total');
+  { guard：负根/越界 → Default 全零且 V 零写入 }
+  SetLength(V, 16);
+  V[0].Op := doAdd; V[0].Node := 99;
+  ST := TuiDiffSubtree(TR, -1, 5, V);
+  CheckEqual(0, ST.Total, '-1 total');
+  CheckTrue(V[0].Op = doAdd, '-1 V untouched');
+  CheckEqual(99, V[0].Node, '-1 node untouched');
+  ST := TuiDiffSubtree(TR, 0, 7, V);
+  CheckEqual(0, ST.Total, 'beyond total');
+  ST := TuiDiffSubtree(TR, -1, -1, V);
+  CheckEqual(0, ST.Total, 'both neg total');
+  { 容量写保护：V 长 1 → 返回总数、只填 1 个 }
+  SetLength(V, 1);
+  ST := TuiDiffSubtree(TR, 0, 5, V);
+  CheckEqual(1, ST.Total, 'cap total');
+  CheckTrue(V[0].Op = doDrop, 'cap first');
+  { 双工具：左 [bash ok ×2] vs 右 []：右根=2+2*2=6 }
+  TR := TuiBuildTree(MakeDualToolSnap(['bash', 'bash'], []));
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 0, 6, V);
+  CheckEqual(2, ST.Dropped, 'two drops');
+  CheckTrue(V[0].Op = doDrop, 'two first');
+  CheckTrue(V[1].Op = doDrop, 'two second');
+  CheckEqual(2, V[0].Node, 'two node a');
+  CheckEqual(4, V[1].Node, 'two node b');
+  { 隐式根自比：rkTool=[result Nodes3] }
+  TR := TuiBuildTree(SnapImplicitSearch);
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 0, 0, V);
+  CheckEqual(1, ST.Kept, 'implicit self kept');
+  CheckTrue(V[0].Op = doKeep, 'implicit keep op');
+  CheckEqual(3, V[0].Node, 'implicit keep node');
+end;
+
+{ S44：LCS 对齐——公共前后缀剥离 + 中缀 LCS 逆序回溯左序输出 }
+procedure TestDiffAlignment;
+var
+  TR: TResponseTree;
+  V: array of TuiDiffItem;
+  ST: TuiDiffStats;
+begin
+  { 左 [bash,grep,ls] vs 右 [grep,ls,sed]：LCS=[grep,ls]（右根=2+2*3=8） }
+  TR := TuiBuildTree(MakeDualToolSnap(['bash', 'grep', 'ls'], ['grep', 'ls', 'sed']));
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 0, 8, V);
+  CheckEqual(4, ST.Total, 'aln total');
+  CheckEqual(2, ST.Kept, 'aln kept');
+  CheckEqual(1, ST.Dropped, 'aln dropped');
+  CheckEqual(1, ST.Added, 'aln added');
+  CheckEqual(3, ST.LeftTools, 'aln left');
+  CheckEqual(3, ST.RightTools, 'aln right');
+  CheckTrue(V[0].Op = doDrop, 'aln first drop');
+  CheckEqual('bash', V[0].ToolName, 'aln drop name');
+  CheckTrue(V[1].Op = doKeep, 'aln second keep');
+  CheckEqual('grep', V[1].ToolName, 'aln keep grep');
+  CheckTrue(V[2].Op = doKeep, 'aln third keep');
+  CheckEqual('ls', V[2].ToolName, 'aln keep ls');
+  CheckTrue(V[3].Op = doAdd, 'aln last add');
+  CheckEqual('sed', V[3].ToolName, 'aln add sed');
+  CheckEqual(2, V[0].Node, 'aln drop node 2');
+  { 右 [grep,ls]：后缀剥离 ls、中缀 LCS grep }
+  TR := TuiBuildTree(MakeDualToolSnap(['bash', 'grep', 'ls'], ['grep', 'ls']));
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 0, 8, V);
+  CheckEqual(3, ST.Total, 'suffix total');
+  CheckEqual(2, ST.Kept, 'suffix kept');
+  CheckEqual(1, ST.Dropped, 'suffix dropped');
+  CheckEqual(0, ST.Added, 'suffix added');
+  CheckTrue(V[0].Op = doDrop, 'suffix first drop');
+  CheckEqual('bash', V[0].ToolName, 'suffix drop bash');
+  CheckTrue(V[1].Op = doKeep, 'suffix keep grep');
+  CheckEqual('grep', V[1].ToolName, 'suffix keep grep');
+  CheckEqual('ls', V[2].ToolName, 'suffix keep ls');
+  { 容量写保护：V 长 2 → Total=4 只填 2 }
+  TR := TuiBuildTree(MakeDualToolSnap(['bash', 'grep', 'ls'], ['grep', 'ls', 'sed']));
+  SetLength(V, 2);
+  ST := TuiDiffSubtree(TR, 0, 8, V);
+  CheckEqual(4, ST.Total, 'aln cap total');
+  CheckTrue(V[0].Op = doDrop, 'cap drop');
+  CheckTrue(V[1].Op = doKeep, 'cap keep');
+end;
+
+{ S44：大小写敏感（对比无折叠；与 S43 搜索 UTF8ToLower 正交） }
+procedure TestDiffCaseSensitive;
+var
+  TR: TResponseTree;
+  V: array of TuiDiffItem;
+  H: array of Integer;
+  ST: TuiDiffStats;
+begin
+  { 'Bash' vs 'bash'：精确相等 → 1 删 1 增（右根=2+2*1=4） }
+  TR := TuiBuildTree(MakeDualToolSnap(['Bash'], ['bash']));
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 0, 4, V);
+  CheckEqual(0, ST.Kept, 'no fold kept');
+  CheckEqual(1, ST.Dropped, 'no fold dropped');
+  CheckEqual(1, ST.Added, 'no fold added');
+  CheckEqual(2, ST.Total, 'no fold total');
+  CheckEqual('Bash', V[0].ToolName, 'drop original case');
+  CheckEqual('bash', V[1].ToolName, 'add right case');
+  { 对照：同树搜索折叠命中（搜索=文本语义、对比=结构语义） }
+  SetLength(H, 16);
+  CheckEqual(2, TuiSearchTree(TR, 0, 'bash', H), 'search folds');
+  CheckEqual(2, TuiSearchTree(TR, 0, 'BASH', H), 'search folds upper');
+end;
+
+{ S44：中缀 n·m>1e6 降级『左删+右增』零虚假 = }
+procedure TestDiffDegrade;
+var
+  A, BArr: array of string;
+  TR: TResponseTree;
+  V: array of TuiDiffItem;
+  ST: TuiDiffStats;
+  I: Integer;
+begin
+  SetLength(A, 1001);
+  SetLength(BArr, 1001);
+  for I := 0 to 1000 do
+  begin
+    A[I] := 't' + IntToStr(I);
+    BArr[I] := 'u' + IntToStr(I);
+  end;
+  TR := TuiBuildTree(MakeDualToolSnap(A, BArr));
+  SetLength(V, 16);
+  ST := TuiDiffSubtree(TR, 0, 2004, V);   { 右根=2+2*1001=2004 }
+  CheckEqual(0, ST.Kept, 'degrade no keep');
+  CheckEqual(1001, ST.Dropped, 'degrade dropped');
+  CheckEqual(1001, ST.Added, 'degrade added');
+  CheckEqual(2002, ST.Total, 'degrade total');
+  CheckEqual(1001, ST.LeftTools, 'degrade left');
+  CheckEqual(1001, ST.RightTools, 'degrade right');
+  CheckTrue(V[0].Op = doDrop, 'degrade first drop');
+  CheckTrue(V[1].Op = doDrop, 'degrade second drop');
+  CheckEqual(2002, ST.Total, 'degrade record cap = left+right');
+end;
+
 begin
   T := TTestSuite.Create('code888.tui.tree');
   T.Test('ownership', @TestOwnership);
@@ -670,6 +875,10 @@ begin
   T.Test('tree search (S43)', @TestTuiSearchTree);
   T.Test('tree search boundary (S43)', @TestSearchBoundary);
   T.Test('subtree search fold (S43)', @TestSearchFold);
+  T.Test('subtree diff (S44)', @TestTuiDiffSubtree);
+  T.Test('diff alignment (S44)', @TestDiffAlignment);
+  T.Test('diff case sensitive (S44)', @TestDiffCaseSensitive);
+  T.Test('diff degrade (S44)', @TestDiffDegrade);
   if not T.Run then
     Halt(1);
 end.

@@ -108,6 +108,10 @@ type
     ModalSearch: string;          { S43 搜索查询串（模态子分支逐字符追加） }
     ModalSearchSel: Integer;      { S43 搜索命中选中索引（0..命中数-1，不回绕） }
     ModalSearchOpen: Boolean;     { S43 搜索子模态开关（仅 ModalRoot<>'' 有意义） }
+    ModalDiffOpen: Boolean;       { S44 对比子模态开关（仅 ModalRoot<>'' 有意义） }
+    ModalDiffResult: Boolean;     { S44 True=结果视图；False=picker 根选择 }
+    ModalDiffSel: Integer;        { S44 picker 选中（RebuildDiffCandidates 唯一真源） }
+    ModalDiffResSel: Integer;     { S44 结果视图选中（0..记录数-1，不回绕） }
     RecentOpen: Boolean;          { S24 会话 picker 打开（/resume 无参触发） }
     RecentSel: Integer;           { picker 选中索引（0..列表数-1） }
     RecentFilter: string;         { S26 picker 过滤串（字符键递增；空 = 全量） }
@@ -167,8 +171,9 @@ const
   kModalActSearch = 2;   { S43：子树搜索（常显） }
   kModalActFold = 3;
   kModalActClose = 4;
-  kModalActJumpFail = 5; { S39：定位子树首个失败工具（失败子树才显示） }
-  kModalActCount = 6;
+  kModalActJumpFail = 5; { S39：定位子树首个失败工具（无失败/单根按尾部连续隐藏，可见时 no-op） }
+  kModalActDiff = 6;     { S44：子树对比（RootCount≥2 且当前根含失败才可达（count=7）） }
+  kModalActCount = 7;
 
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
@@ -542,6 +547,10 @@ begin
         AState.ModalSearch := '';
         AState.ModalSearchSel := 0;
         AState.ModalSearchOpen := False;
+        AState.ModalDiffOpen := False;
+        AState.ModalDiffResult := False;
+        AState.ModalDiffSel := 0;
+        AState.ModalDiffResSel := 0;
       end;
     taModalClose:
       begin
@@ -549,6 +558,10 @@ begin
         AState.ModalSearch := '';
         AState.ModalSearchSel := 0;
         AState.ModalSearchOpen := False;
+        AState.ModalDiffOpen := False;
+        AState.ModalDiffResult := False;
+        AState.ModalDiffSel := 0;
+        AState.ModalDiffResSel := 0;
       end;
     taRecentSelNext:
       { 不回绕：默认选中第一个有历史会话（S31），回绕会把它环回空会话 }
@@ -617,7 +630,25 @@ begin
             AState.ModalSearch := '';
             AState.ModalSearchSel := 0;
             AState.ModalSearchOpen := False;
+            AState.ModalDiffOpen := False;
+            AState.ModalDiffResult := False;
+            AState.ModalDiffSel := 0;
+            AState.ModalDiffResSel := 0;
+          end
+        else if AArg = kModalActDiff then
+        begin
+          { S44：进入对比子模态（picker 根选择；候选在 session 分发后重建） }
+          if AState.ModalRoot <> '' then
+          begin
+            AState.ModalSearchOpen := False;
+            AState.ModalSearch := '';
+            AState.ModalSearchSel := 0;
+            AState.ModalDiffOpen := True;
+            AState.ModalDiffResult := False;
+            AState.ModalDiffSel := 0;   { 兜底；RebuildDiffCandidates 为唯一真源 }
+            AState.ModalDiffResSel := 0;
           end;
+        end;
       end;
   end;
 end;
