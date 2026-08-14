@@ -13,12 +13,12 @@
 5. [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) — 如何 uses core / 反哺  
 6. [`module-registry.md`](./module-registry.md) — 模块 × core facade  
 7. [`architecture/overview.md`](./architecture/overview.md) — 两层 + 五平面  
-8. 当前 Phase：[`plans/phase1x.md`](./plans/phase1x.md) · [`plans/phase2.md`](./plans/phase2.md)  
+8. 当前进度：[`plans/ROADMAP.md`](./plans/ROADMAP.md) §1.3（当前站位）/ §2（Phase 表）  
 9. 专题：vendor-protocols / core-*-gap / env-secrets  
 10. 用户视角：[`user-guide.md`](./user-guide.md)（快速入门/命令/退出码）  
 11. 术语与编号：[`glossary.md`](./glossary.md)（D/M/S 编号 + 缩写）  
-12. 测试体系：[`testing.md`](./testing.md)（make test · 511 项清单）  
-13. 交接单：[`handover.md`](./handover.md)（下一会话起点）  
+12. 测试体系：[`testing.md`](./testing.md)（测试方法；套件/条目数以 ROADMAP §8 为唯一记录，本页不写死数字）  
+13. 交接摘要：[`handover.md`](./handover.md)（**非进度权威**；状态以 ROADMAP §1.3/§8 为准）  
 14. [`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md) — 定型档案（非进度）  
 
 仓库根：[`../README.md`](../README.md)。
@@ -54,7 +54,7 @@
 | hooks | [`hooks/`](./hooks/) | 扩展点 |
 | config | [`config/`](./config/) | D9 |
 | provider | [`provider/`](./provider/) | D18, **D22**, **D28** |
-| tui | [`tui/`](./tui/) | D10, **D27** |
+| tui | [`tui/`](./tui/) | D10, **D27**；专题 15 文件分类索引见 `tui/README.md` §6（活跃/历史/进程存档） |
 | cli | [`cli/`](./cli/) | **D22**, **D23** |
 | server | [`server/`](./server/) | **D24** |
 
@@ -81,6 +81,9 @@
 - **core 依赖** → module-registry + bridge §4；TC-DEP 见 bridge §7.1  
 - **协议适配器** → vendor-protocols 再动 provider  
 - 测试 **nextpas.core.test**；基准 **nextpas.core.bench**  
+- **测试计数唯一法** → tests/*.lpr 的 `T.Test(` 注册条目数（N passed=通过用例数非断言数）；全量 make test 当日写「X 套件 / Y 条目」→ ROADMAP §8；本页与根 README 不复制数字（规范见 design-conventions §6.3）  
+- **新增/移动/归档文档** → 同步本页 + tui/README §6 索引 + make docs-check  
+- **归档纪律** → 一律 git mv；批次映射登记 `archive/README.md` + 本页事件日志（日期+批次+映射）  
 
 ## 档案（superpowers/）
 

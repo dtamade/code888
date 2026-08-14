@@ -18,6 +18,7 @@ make code888            # 产物 build/bin/code888
 | `code888 version` | 打印版本退出 |
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
 | `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标与 `--tools` |
+| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/quit` 退出回 0） |
 | `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1 |
 | `code888 server daemon [--addr IP] [--port N]` | **TCP JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配） |
 
@@ -69,6 +70,9 @@ make code888
 
 # LSP（VSCode 客户端用）
 ./build/bin/code888 server lsp --stdio
+
+# TUI（真终端交互；/quit 退出）
+./build/bin/code888 tui
 
 # TCP 守护（阻塞常驻；默认 127.0.0.1 + 系统分配端口）
 ./build/bin/code888 server daemon

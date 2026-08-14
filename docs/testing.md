@@ -1,6 +1,8 @@
 # testing.md — code888 测试体系
 
-> 门测入口 `make test`（全绿：**16 个二进制 / 511 项断言**，见下文清单）。
+> 门测入口 `make test`（全绿：**33 个测试二进制 / 13 门测目标**）；通过条目数
+> 唯一记录 = [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字
+> （计数法见 [`design-conventions.md`](./design-conventions.md) §6.3）。
 > 测试框架唯一来源：`nextpas.core.test`（禁止手写第二套框架）。
 
 ## 1. 运行方式
@@ -8,33 +10,30 @@
 ```bash
 make test          # 全部门测（编译 + 执行 + 断言汇总）
 make test-<mod>    # 单模块，如 make test-session
-make test-phase1   # Phase 1 门测（55 项）
+make test-phase1   # Phase 1 门测（条目数见 ROADMAP §8）
 make test-server   # server 门测（rpc/transport/agent/daemon）
 ```
 
 所有测试经由 `tests/<module>/<lpr>` 编译为 `build/bin/test_*` 运行；输出统一
-`N passed, 0 failed, 0 skipped`。任一目标非 0 失败即门测红。
+`N passed, 0 failed, 0 skipped`（N = 通过**用例数** = `T.Test(` 注册条目数，
+非断言数）。任一目标非 0 失败即门测红。
 
-## 2. 清单（make test 顺序）
+## 2. 清单（make test 顺序；条目数见 ROADMAP §8）
 
-| 目标 | 二进制 | 断言数 | 覆盖 |
-|------|--------|-------:|------|
-| test-protocol | test_protocol | 50 | 类型层：Message/Part/ToolSpec/Event/快照序列化 |
-| test-session | test_session | 36 | 会话域：记录/加载/预算/计数对齐/workspace 绑定 |
-| test-provider | test_provider | 60 | 门面 + 注册表 + 适配器（fake/replay/openai/anthropic）+ SSE |
-| test-permission | test_permission | 60 | 权限裁决：白名单/路径前缀/Net 三元组/批准缓存 |
-| test-git | test_git | 19 | git 封装（core 侧本地） |
-| test-workspace | test_workspace | 50 | 工作树域：attach/应用/meta |
-| test-worktree | test_worktree | 49 | worktree 操作 |
-| test-tools | test_tools | 38 | 工具：注册/规格/结果回填 |
-| test-hooks | test_hooks | 19 | 钩子：PreToolUse/PostToolUse/生命周期 |
-| test-config | test_config | 17 | 配置加载/合并/默认值 |
-| test-tui | test_tui_theme | 6 | TUI 主题 |
-| test-server | test_rpc | 9 | JSON-RPC 路由/编解码 |
-| test-server | test_transport | 7 | transport 帧（content-length） |
-| test-server | test_agent | 29 | TAgentServer：方法处理/session 池/错误映射 |
-| test-server | test_daemon | 7 | daemon：多连接/gate/关闭清理 |
-| test-phase1 | test_phase1 | 55 | Phase 1 验收打包 |
+| 目标 | 二进制 | 覆盖 |
+|------|--------|------|
+| test-protocol | test_protocol | 类型层：Message/Part/ToolSpec/Event/快照序列化 |
+| test-session | test_session | 会话域：记录/加载/预算/计数对齐/workspace 绑定 |
+| test-provider | test_provider | 门面 + 注册表 + 适配器（fake/replay/openai/anthropic）+ SSE（61 条 T.Test 条目） |
+| test-permission | test_permission | 权限裁决：白名单/路径前缀/Net 三元组/批准缓存 |
+| test-git | test_git | git 封装（core 侧本地） |
+| test-workspace | test_workspace | 工作树域：attach/应用/meta |
+| test-worktree | test_worktree | worktree 操作 |
+| test-tools | test_tools | 工具：注册/规格/结果回填 |
+| test-hooks | test_hooks | 钩子：PreToolUse/PostToolUse/生命周期 |
+| test-config | test_config | 配置加载/合并/默认值 |
+| test-tui | test_theme / test_scrollback / test_render / test_layout / test_scroll / test_selection / test_tree / test_session / test_sel_session / test_blockrender / test_motion / test_syntax / test_slash / test_complete / test_promptlib / test_app / test_foldpersist / test_loop | TUI：主题/渲染/布局/滚动/树/会话/子视图/动效/语法/补全/slash/工作台等 |
+| test-server | test_rpc / test_transport / test_agent / test_daemon | JSON-RPC 路由/transport 帧/方法处理与错误映射/daemon 生命周期 |
 
 ## 3. 断言风格
 

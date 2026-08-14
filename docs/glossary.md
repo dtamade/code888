@@ -2,6 +2,7 @@
 
 > **入口文档**：查编号（D/M/S）与缩写在这里，权威细节链接到源文档。
 > **纪律**：本表只做「索引 + 一句话」，不复制权威内容；与源冲突时以源为准。
+> **同步纪律**：D 新增 → design-conventions §7 + 本表 §1 同批更新；S 收口 → 当日同步 ROADMAP §8 + 本表 §3；M 一句话随 ROADMAP §1.3（规范见 design-conventions §6.3）。
 
 ## 1. 决策编号（D1–D28）
 
@@ -54,9 +55,9 @@
 | M8 | runtime | 状态机编排完备（D1/D21） |
 | M9 | config | TOML 加载/分层/热重载/schema 校验（D9） |
 | M10 | hooks | 事件扩展点（注册表 + 触发点接线） |
-| M11 | cli | 旗标/子命令分发 + 会话旗标（D23） |
+| M11 | cli | 旗标/子命令分发 + 会话旗标 + analyze 真跑/--tools/Exec 真执行（D23） |
 | M12 | server | JSON-RPC/LSP 池 + 并发 + 非阻塞控制面（D24） |
-| M13 | tui | 三区 + slash + picker（D10/D27） |
+| M13 | tui | 三区 + slash + picker + 子树搜索 + 对话对比（D10/D27，S1–S44 全 DONE） |
 
 ## 3. 深化编号（S）
 
@@ -67,6 +68,10 @@ S = 模块内「深化项」计数（某模块的 S1、S2…独立编号），�
 - server：S1–S14（JSON-RPC 消息层 → 非阻塞控制面）
 - config：S1–S4（TOML facade → 值校验 schema）
 - hooks：S1–S3（注册表 → WorkspaceEvent 接线）
+- tui：S1–S44（含 S44 对话对比；含 S32+/S33b/S35b/S38+/S38+2/S38+3/S39+ 后缀；切片节奏见 ROADMAP §8 与 tui/TREE.md §3.3）
+- runtime：S11–S16（预算/重试/压缩/观察者）
+- cli：S2（analyze --tools 装配）；analyze 真跑/--config 无独立 S 编号
+- protocol：S10（审批缓存 ApprovalStore；见 :93 自引用）
 
 ## 4. 架构缩写
 

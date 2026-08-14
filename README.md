@@ -17,12 +17,7 @@ nextpas.core.* = 唯一底层能力
 
 ## 当前站位
 
-| | |
-|--|--|
-| **工程节奏** | **按模块**（ROADMAP §1） |
-| **现在** | P1 空壳已通；主攻队列 **M1 protocol → M2 session → M3 provider** |
-| **下一刀** | **`protocol` 模块收口**（纯数据 + 模块门测） |
-| **权威路线图** | [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) |
+**进度 / 下一刀**：见 [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) **§1.3**（当前站位）/ **§4**（推荐下一刀）；本页不复述模块状态、套件数与 Phase 数字。
 
 ## 先读
 
@@ -34,7 +29,6 @@ nextpas.core.* = 唯一底层能力
 | [`docs/reference-codebases.md`](docs/reference-codebases.md) | codex / opencode / grok-build 对照 |
 | [`docs/nextpas-core-bridge.md`](docs/nextpas-core-bridge.md) | 如何 uses core、反哺 |
 | [`docs/module-registry.md`](docs/module-registry.md) | 模块 × core facade |
-| [`docs/plans/phase1x.md`](docs/plans/phase1x.md) | 当前 NEXT 详文 |
 | [`docs/README.md`](docs/README.md) | 文档全图 |
 
 ## 构建 / 测试 / 基准

@@ -96,9 +96,9 @@ flowchart LR
 | hooks | 中间 | 增量（S1–S3） | 19 |
 | cli | Surface | 增量 | — |
 | server | Surface | **DONE（S1–S14）** | 52* |
-| tui | Surface | 增量（S1 主题） | 6 |
+| tui | Surface | 状态见 ROADMAP §1.3 M13（S1–S44 全 DONE） | 见 §8 |
 
-\* server = rpc 9 + transport 7 + agent 29 + daemon 7。合计 **511 项全绿**。
+\* server = rpc 9 + transport 7 + agent 29 + daemon 7（历史计数）。套件/条目数以 [`plans/ROADMAP.md`](../plans/ROADMAP.md) §8 为唯一记录。
 
 ## 5. 相关
 
