@@ -113,6 +113,20 @@ end;
   - **折叠**：切换 FoldTree。
   - 关闭：Esc/Enter（默认动作「拷贝」由 Tab 选中后 Enter——未决 2）。
   - 失败子树另有「定位 ✗」（S39）：跳到子树首个失败工具节点。
+  - **对比**（S44）：动作栏「diff」→ 对比子模态两阶段——picker 列出另一根
+    （候选=RootIndex 剔除当前根、初始选中上一根，↑↓ 不回绕、Enter 一次计算进
+    result、Esc 回动作栏）；result 视图底部锚定 4+max(1,min(记录数,8))：
+    统计行『N 步 · K 同 · L 删 · M 增』（零值省略、恒显 N 步）、步骤行
+    =/−/+ ▸ 工具名（失败 · ✗、token 尾缀，选中高亮）、无差异态（Dropped=Added=0
+    含双空）显示 'no differences' 不逐行 '='、[jump] 无差异时 dim 且 Enter no-op、
+    Enter 选中步 = 单键原子『复位对比态→关模态→taScrollToRow』、Esc 两段
+    （result→picker→动作栏）。对比面 = 子树内 rkTool 序列 (ToolName, Ok) 精确相等
+    （与 S43 全文搜索正交：对比=结构语义、搜索=文本语义）；纯函数 `TuiDiffSubtree`
+    （公共前后缀剥离 + 中缀 LCS DP，n·m>1e6 降级『左删+右增』近似，容量写保护、
+    越界/负根全零）。跨会话对比 = 文档占位（桥范畴，S43 ARoot=-1 冻结纪律同构）。
+  - 动作栏尾部连续隐藏：无失败 → 藏「diff」；单根 → 再藏「locate ✗」
+    （count 值域 7/6/5；无失败双根时 locate@5 显示但为 no-op，对比入口仅 count=7
+    可达——已知产品限制）。
 
 ### 3.3 可挖掘方向（清单，按优先级）
 
@@ -122,7 +136,7 @@ end;
 | ~~错误路径~~ **✅ S39 已落地** | 模态「定位 ✗」（失败子树动态动作）+ `FirstFailedTool` 跳转失败点 | 树 + 滚动 |
 | ~~树导航~~ **✅ S39 已落地** | Alt+↑/↓ 在根节点间跳转（视口首行定位当前根，边界不回绕） | 树 + 滚动 |
 | ~~折叠持久化~~ **✅ S41 已落地** | FoldTree 存会话文件 `ui.json`（重启静默恢复） | config/io |
-| 对话对比 | 两个子树 diff（工具序列对比） | 导出 + diff 组件 |
+| ~~对话对比~~ **✅ S44 已落地** | 会话内双根子树 rkTool 序列 (ToolName, Ok) 精确对比（公共前后缀+LCS DP，>1e6 降级近似）+ 对比子模态两阶段 picker→result（统计『N 步·K 同·L 删·M 增』/步骤 =/−/+ ▸/无差异空态 'no differences'/单键原子跳）；纯函数 `TuiDiffSubtree`；入口=动作栏「diff」（无失败藏、单根藏，count=7 可达）；跨会话对比=文档占位（协议/桥范畴）；三仓对照：codex TurnDiff=文件编辑 unified diff（有差异才输出）/opencode 无对话对比（两段式 picker 借交互形状）/grok-build 无工具序列对比（N/A）→ 差异化定位 | 树构建；test_tree 21 + test_session 57 |
 | ~~子树搜索~~ **✅ S43 已落地** | 模态「搜索」动作：匹配面=节点 SearchText（构建期 parts 拼装整条消息全文、part 间 #10、不截断）+ 仅 rkTool 并入 ToolName；大小写不敏感=逐码位 Unicode simple lowercase（core `text.unicode.UTF8ToLower`，不做 full casefold：ß 不折 ss；不 NFC/NFD；非法 UTF-8→U+FFFD；ASCII 快速路径等价）+ 连续子串 Pos，零评分零排序（S26 picker Pos 纯子串范式同构复用；fuzzy 仅 S18 TuiSlashMatch 反例）；纯函数 `TuiSearchTree`（作用域 [ARoot,下一根)、空查询 0、ARoot<0 恒 0 命中——-1 为全局语义文档占位，未来全局搜索须新独立入口）；回车跳转=单键原子『复位搜索态→关模态→taScrollToRow』（与 S39 定位同构）+ 搜索框 4+max(1,min(命中,8)) 上限 12 底部锚定；Esc 两段 | 树构建；test_tree 17 + test_session 53 |
 | 会话分叉 | 根下多分支（branch）——树天然支持，UI 未来 | 协议扩展 |
 
