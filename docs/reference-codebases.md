@@ -166,6 +166,18 @@
 | workflow `PauseKind::NoProgress` | 参考（grok-build） | 循环/无进展信号一致；code888 以 turn 级事件表达 + 状态机合法收尾 |
 | codex token_budget 固定步数 | 拒绝（codex，S11 已对照） | 预算已用加权实报实销，步数上限仅作兜底 |
 
+**M8 ④ 子代理控制面对照（2026-08-14 落地）：**
+
+| 决策点 | 采纳 | 理由 |
+|--------|------|------|
+| 薄句柄只含 id+元数据+状态快照 | 三仓一致采纳（codex SpawnAgentResult / opencode task Info / grok-build SubagentSnapshotStatus） | `TSubagentHandle` 值语义；Id 唯一寻址 |
+| 注册表只存元数据、不持执行体引用 | 借鉴 codex `Weak<ThreadManagerState>` 防环 + grok-build coordinator 持控制 token | `TSubagentHandle` 全值字段 = 天然弱注册表 |
+| 取消/失败/完成状态分离建模 | 借鉴 grok-build `Cancelled/Failed/Completed` | `ssRunning/ssDone/ssFailed/ssCancelled` |
+| 子代理错误透传 tool_result（不再吞成 cancelled） | 借鉴 grok-build completed{cancelled}/failed 区分 | M8 ④ 顺带修正 S32：`'run_agent: cancelled'` 精确匹配区分取消 vs 错误 |
+| codex mailbox / InterAgentCommunication | 拒绝 | 同步模型无投递时机；留异步时代再评估 |
+| opencode Effect fiber 取消 + 强引用 registry | 拒绝 | 依赖其运行时；同步循环借用不了 |
+| grok-build actor channel 协议 / completed 缓存上限 | 裁剪 | 直接方法调用；会话生命周期累计（值语义无泄漏） |
+
 ### 3.9 daemon 鉴权 / UDS 控制面
 
 | | codex | opencode | grok-build |

@@ -51,6 +51,18 @@ type
     IsMessage: Boolean;
   end;
 
+  { M8 ④: 子代理句柄——值语义（不持 session/provider 引用 = 弱注册表） }
+  TSubagentState = (ssRunning, ssDone, ssFailed, ssCancelled);
+  TSubagentHandle = record
+    Id: string;
+    Prompt: string;
+    State: TSubagentState;
+    CreatedTs: string;
+    DoneTs: string;
+    Output: string;
+    Ok: Boolean;
+  end;
+
 const
   { M8 S15: 压缩摘要指令（固定内联，非外部 prompt 文件） }
   CCompactionPrompt =
@@ -94,6 +106,8 @@ type
     FStreamObserver: TAssistantStreamCallback;
     { M8 ①: 输入队列（FIFO）——admit→promote 双阶段；Cancel 保留队列 }
     FInputQueue: array of TQueuedInput;
+    { M8 ④: 子代理控制面注册表（会话生命周期累计；值语义无引用） }
+    FSubagents: array of TSubagentHandle;
     { M10 S2: hooks 注册表；nil=不触发（默认） }
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
@@ -122,6 +136,11 @@ type
     function FinishWithText(const AReason: string): Boolean;
     { M8 ③: doom-loop 检测/问询——True=继续；False=已落 turn_finished 终止 }
     function AskIfDoomLoop(const ToolCalls: TToolCallArray): Boolean;
+    { M8 ④: 子代理句柄登记（开始追加 ssRunning 条目并返回索引） }
+    function RegisterSubagentStart(const ACall: TToolCall; const ATs: string): Integer;
+    { M8 ④: 子代理句柄终态更新（cancelled/done/failed + 输出/耗时） }
+    procedure RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
+      AOk, ACancelled: Boolean);
     { M8 S12: 写一条带 reason 的 session_state Failed Event }
     procedure AppendFailEvent(const AReason: string);
     { M8 S14: cancelled 事件落盘一次（turn 任务自身线程调用——规避跨线程磁盘写）。
@@ -197,6 +216,10 @@ type
     function AdmitTurnMessage(const UserMessage: TMessage): string;
     function RunNextQueued: Boolean;
     procedure RestoreQueuedInputs;
+    { M8 ④: 子代理控制面——句柄查询（TUI 面板/观测用；值拷贝） }
+    function SubagentCount: Integer;
+    function GetSubagent(AIndex: Integer): TSubagentHandle;
+    procedure ResetSubagents;
     procedure Cancel;
     { M8 S14: 线程安全取消请求（server 异步 cancel 用）；见私有 RequestCancel }
     procedure RequestCancel;
@@ -494,6 +517,59 @@ begin
     AppendTurnFinishedEvent('doom_loop');
     Result := False;
   end;
+end;
+
+function TRuntime.RegisterSubagentStart(const ACall: TToolCall;
+  const ATs: string): Integer;
+var
+  Doc: IJsonDocument;
+  N: Integer;
+begin
+  N := Length(FSubagents);
+  SetLength(FSubagents, N + 1);
+  FSubagents[N].Id := FSession.NextId('sa');
+  FSubagents[N].State := ssRunning;
+  FSubagents[N].CreatedTs := ATs;
+  FSubagents[N].Prompt := '';
+  if TryJsonParse(string(ACall.Input), Doc) and Assigned(Doc) then
+  begin
+    if Doc.Root.IsObject and Doc.Root.ObjectGet('prompt').IsValid then
+      FSubagents[N].Prompt := Doc.Root.ObjectGet('prompt').AsStr.ToString;
+  end;
+  Result := N;
+end;
+
+procedure TRuntime.RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
+  AOk, ACancelled: Boolean);
+begin
+  if (AIndex < 0) or (AIndex > High(FSubagents)) then
+    Exit;
+  FSubagents[AIndex].Output := AOutput;
+  FSubagents[AIndex].Ok := AOk;
+  FSubagents[AIndex].DoneTs := NowTs;
+  if ACancelled then
+    FSubagents[AIndex].State := ssCancelled
+  else if AOk then
+    FSubagents[AIndex].State := ssDone
+  else
+    FSubagents[AIndex].State := ssFailed;
+end;
+
+function TRuntime.SubagentCount: Integer;
+begin
+  Result := Length(FSubagents);
+end;
+
+function TRuntime.GetSubagent(AIndex: Integer): TSubagentHandle;
+begin
+  Result := Default(TSubagentHandle);
+  if (AIndex >= 0) and (AIndex < Length(FSubagents)) then
+    Result := FSubagents[AIndex];
+end;
+
+procedure TRuntime.ResetSubagents;
+begin
+  SetLength(FSubagents, 0);
 end;
 
 procedure TRuntime.AppendFailEvent(const AReason: string);
@@ -1474,6 +1550,8 @@ var
   { S32: subagent 特判结果 }
   SubAgentOut: string;
   SubAgentOk: Boolean;
+  { M8 ④: 子代理句柄登记索引 }
+  SubIdx: Integer;
 begin
   RequireBound;
   if FProvider = nil then
@@ -1680,21 +1758,28 @@ begin
       end
       else
       begin
-        { S32: run_agent 特判——子代理嵌套 turn（独立上下文；结果回传 tool_result） }
+        { S32 + M8 ④: run_agent 特判——子代理嵌套 turn（独立上下文；结果回传 tool_result） }
         if ToolCalls[I].Name = TOOL_RUN_AGENT then
         begin
           SubAgentOut := '';
           SubAgentOk := False;
+          { M8 ④: 控制面登记——薄句柄（弱注册表，值语义） }
+          SubIdx := RegisterSubagentStart(ToolCalls[I], NowTs);
           if RunSubagentText(string(ToolCalls[I].Input), SubAgentOut, SubAgentOk) then
           begin
             if SubAgentOk then
               ToolRes := MakeToolResultOkText(ToolCalls[I].Id, SubAgentOut)
             else
               ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, SubAgentOut);
+            RegisterSubagentEnd(SubIdx, SubAgentOut, SubAgentOk, False);
           end
           else
-            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting,
-              'run_agent cancelled');
+          begin
+            { S32: False = 取消或错误——SubAgentOut 承载区分（'run_agent: cancelled'=取消，否则错误文本） }
+            RegisterSubagentEnd(SubIdx, SubAgentOut, False,
+              SubAgentOut = 'run_agent: cancelled');
+            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, SubAgentOut);
+          end;
           TruncateToolResult(ToolRes);
           Parts[I] := MakeToolResultPart(ToolRes);
           FireHook(htPostToolUse, 'tool_result',

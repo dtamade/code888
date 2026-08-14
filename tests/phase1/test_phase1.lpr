@@ -737,6 +737,23 @@ type
     property CallCount: Integer read FCallCount;
   end;
 
+  { M8 ④: 第一段 run_agent tool_use；第二段子代理推理抛错；其后纯文本 }
+  TSubFailProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+    FDeltas1: TStreamDeltaArray;
+    FDeltas3: TStreamDeltaArray;
+  public
+    constructor Create(AD1, AD3: array of TStreamDelta);
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
 constructor TMultiTurnProvider.Create(AD1, AD2: array of TStreamDelta);
 var
   I: Integer;
@@ -817,6 +834,50 @@ begin
 end;
 
 function TMultiTurn3Provider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+constructor TSubFailProvider.Create(AD1, AD3: array of TStreamDelta);
+var
+  I: Integer;
+begin
+  inherited Create;
+  SetLength(FDeltas1, Length(AD1));
+  for I := 0 to High(AD1) do
+    FDeltas1[I] := AD1[I];
+  SetLength(FDeltas3, Length(AD3));
+  for I := 0 to High(AD3) do
+    FDeltas3[I] := AD3[I];
+  FCallCount := 0;
+end;
+
+procedure TSubFailProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TSubFailProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TSubFailProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TSubFailProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Inc(FCallCount);
+  case FCallCount of
+    1: Result := TBufferedCompletion.Create(FDeltas1);
+    2: raise ELLMError.CreateEx(lecOther, 'sub boom');
+  else
+    Result := TBufferedCompletion.Create(FDeltas3);
+  end;
+end;
+
+function TSubFailProvider.GetModels: specialize TArray<TLLMModel>;
 begin
   Result := nil;
 end;
@@ -3932,6 +3993,171 @@ begin
   end;
 end;
 
+{ ── M8 ④: 子代理控制面（薄句柄 + 弱注册表） ─────────────────────────────── }
+
+procedure TestRuntimeSubagentRegistry;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurn3Provider;
+  ToolCtx: TToolContext;
+  PermCtx: TPermissionContext;
+  D1, D2, D3: TStreamDeltaArray;
+  D: TStreamDelta;
+  H: TSubagentHandle;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  Sess := TSession.Create('m8-sub-reg');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    { 主 turn 触发 run_agent；子代理首轮纯文本结束；主 re-infer 纯文本 }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_RUN_AGENT;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"prompt":"sub task"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'sub-reply';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+    D3 := D2;
+
+    Prov := TMultiTurn3Provider.Create(D1, D2, D3);
+    Rt.SetProvider(Prov);
+
+    { run_agent 需确认（AgentCap.NeedsConfirm）→ 批准 }
+    S32ConfirmCount := 0;
+    S32ConfirmResult := True;
+    Rt.SetConfirmCallback(@S32ConfirmHandler);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('run sub');
+
+    { 诊断：主 tool + 子代理 + 主收尾 }
+    CheckEqual(3, Prov.CallCount, 'provider called 3 times');
+    { 子代理句柄已登记（值语义注册表——不持引用） }
+    CheckEqual(1, Rt.SubagentCount, '1 subagent registered');
+    H := Rt.GetSubagent(0);
+    CheckTrue(H.Id <> '', 'handle id');
+    CheckEqual('sub task', H.Prompt, 'handle prompt');
+    CheckEqual(Ord(ssDone), Ord(H.State), 'handle done');
+    CheckTrue(H.Ok, 'handle ok');
+    CheckEqual('sub-reply', H.Output, 'handle output');
+    CheckTrue(H.CreatedTs <> '', 'created ts');
+    CheckTrue(H.DoneTs <> '', 'done ts');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestRuntimeSubagentRegistryFail;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TSubFailProvider;
+  ToolCtx: TToolContext;
+  PermCtx: TPermissionContext;
+  D1, D3: TStreamDeltaArray;
+  D: TStreamDelta;
+  H: TSubagentHandle;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+
+  Sess := TSession.Create('m8-sub-reg-fail');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetTools(ListToolSpecs);
+    Rt.BindSession(Sess, False);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_RUN_AGENT;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"prompt":"sub task"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+    SetLength(D3, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'done';
+    D3[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D3[1] := D;
+
+    Prov := TSubFailProvider.Create(D1, D3);
+    Rt.SetProvider(Prov);
+
+    { run_agent 需确认 → 批准 }
+    S32ConfirmCount := 0;
+    S32ConfirmResult := True;
+    Rt.SetConfirmCallback(@S32ConfirmHandler);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('run sub');
+
+    { 子代理推理错误 → 句柄 failed；主 turn 继续正常收尾 }
+    CheckEqual(1, Rt.SubagentCount, '1 subagent registered (fail)');
+    H := Rt.GetSubagent(0);
+    CheckEqual(Ord(ssFailed), Ord(H.State), 'handle failed');
+    CheckFalse(H.Ok, 'handle not ok');
+    CheckTrue(Pos('sub boom', H.Output) > 0, 'error text captured');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'main turn idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
 { ── S5: 并行工具执行 ─────────────────────────────────────────────────────── }
 
 procedure TestRuntimeToolParallelExec;
@@ -4209,6 +4435,8 @@ begin
   T.Test('runtime doom-loop ask stop (M8 ③)', @TestRuntimeDoomLoopAskStop);
   T.Test('runtime doom-loop ask continue (M8 ③)', @TestRuntimeDoomLoopAskContinue);
   T.Test('runtime doom-loop no callback stops (M8 ③)', @TestRuntimeDoomLoopNoCallbackStops);
+  T.Test('runtime subagent registry (M8 ④)', @TestRuntimeSubagentRegistry);
+  T.Test('runtime subagent registry fail (M8 ④)', @TestRuntimeSubagentRegistryFail);
   T.Test('runtime retry rate limited (M8 S14)', @TestRuntimeRetryRateLimitedSucceeds);
   T.Test('runtime retry transport (M8 S14)', @TestRuntimeRetryTransportSucceeds);
   T.Test('runtime retry context overflow no (M8 S14)', @TestRuntimeRetryContextOverflowFails);

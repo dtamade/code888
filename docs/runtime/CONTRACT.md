@@ -157,6 +157,11 @@ function GetState: SessionSnapshot;
   - **max-steps 收尾**：`MaxToolRounds` 步数上限（S13）触发时仍回填 `step limit reached` 错误，随后强制纯文本收尾：追加 `mrSystem` 收尾指令 + 一次**无工具**推理输出总结（请求成功但不再执行任何工具），落 `turn_finished(reason=max_steps)` 事件
   - 收尾推理照常扣预算（加权口径）与走 `RequestCompletion`（重试/流观察覆盖）
   - config 键：`runtime.doom_loop_threshold`（`agent.max_rounds`/`runtime.max_steps` 同源为工具步数上限= `SetMaxToolRounds`）
+- **M8 ④**：子代理控制面（薄句柄 + 弱注册表）
+  - `run_agent` 工具执行时登记 `TSubagentHandle`（**值语义**：id/prompt/state/created·done ts/output/ok——不持 session/provider 引用，会话生命周期累计防循环）
+  - `SubagentCount` / `GetSubagent(i)`（值拷贝查询）供 TUI 面板/观测；`ResetSubagents` 重建
+  - 状态分离：`ssDone`（Ok）/ `ssFailed`（Ok=False；`SubagentOut` 承载错误文本）/ `ssCancelled`（`SubagentOut = 'run_agent: cancelled'` 精确匹配）
+  - 子代理错误文本透传 tool_result（修正 S32 原「错误并入取消」）；三仓对照见 reference-codebases §3.8
 
 ## 7. 开发契约
 
