@@ -13,11 +13,11 @@
 产品里程碑：Phase 表（§2）= 若干「模块增量」的验收打包，不是跨模块撒代码
 
 现在（代码骨架）：
-  M1-M9、M12 DONE（M8 四刀收口 2026-08-14；模块状态逐一见 §1.3）；M10 hooks S1-S3、M11 cli
+  M1-M9、M12 DONE（M8 四刀收口 2026-08-14；模块状态逐一见 §1.3）；M10 hooks S1-S5 DONE（S4/S5 收口 2026-08-15）、M11 cli
   tui —— 增量（**S1-S44 全 DONE**，33 套件全绿，见 §1.3 M13）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 增量队列（M5 git Diff/Log 待 core.git diff/revwalk facade、M8/M10/M11 增量），详 §4
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 增量队列（M5 git Diff/Log 待 core.git diff/revwalk facade、M10 外部执行器预留、M12 server 后置刀），详 §4
 ```
 
 | 原则 | 落地 |
@@ -64,7 +64,7 @@
 | **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **DONE**（tools S1-S10，38 门测绿） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化 + tools 深化 S1-S10（IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道 / 审批流程）+ **DONE 后深化尾项（2026-08-14 登记）**：tools S11 settle 级输入 schema 校验（对照 opencode `Tool.make` decode，非法 → ToolFailure 不入 Invoke）、S12 per-tool 参数化（Exec timeout / 白名单来源、Net allowed_domains 进 config 键通道） | ≈ phase3+4 |
 | **M8** | `runtime` | 增量（S11-S16 DONE；**四刀 DONE（2026-08-14）：① 输入队列 ② 预算阈值提醒 ③ doom-loop+max-steps 收尾 ④ 子代理控制面**） | 状态机变「编排完备」四刀：① 输入队列/steer（RunTurn* admit→promote 双阶段、event 轨持久、cancel 保留、事件轨恢复）✓ ② 预算阈值提醒（加权记价 output×4+input×1 + remaining≤阈值发 budget_warning 前置事件、每 turn 一次）✓ ③ doom-loop + max-steps 纯文本收尾（同 tool+input 重复达阈值 S10 问询；步数上限回填后强制纯文本总结收尾，落 turn_finished）✓ ④ 子代理控制面（薄句柄 + 弱注册表：run_agent 登记 TSubagentHandle 值语义，ssDone/ssFailed/ssCancelled 分离，错误透传 tool_result）✓；接 session/provider/tools/permission | 四刀收口（2026-08-14） |
 | **M9** | `config` | **DONE（S1-S4：+值校验 schema）** | TOML 加载/分层 merge/热重载/自动发现/schema 校验（`code888.config`） | 贯穿 |
-| **M10** | `hooks` | **增量（S1-S3 DONE）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；深化 S4 matcher + 三档门语义（Observe/Tool/Stop）→ S5 来源/信任分层（config 键）→ 外部执行器 CONTRACT 预留 | ≈ phase5 |
+| **M10** | `hooks` | **DONE（S1-S5；S4/S5 收口 2026-08-15）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；**S4 matcher + 三档门语义（Observe/Tool/Stop）**：注册态预编译 matcher（小写归一）、门档先行裁决（hdBlock/hdStop 立即生效、deny-wins fail-closed、门异常 fail-closed）、runtime 下探（Block→blocked 错误 tool_result 流程继续；Stop→turn_finished{hook_stop} 正常收尾）；**S5 来源/信任分层**：`SetTrustedSources` + 空串=内部信任，config 键 `hooks.tool_gate`/`hooks.trusted_sources` 经 runtime.ApplyConfig 转发；剩余：外部执行器 CONTRACT 预留 | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 + **收口点 DONE（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档） | 旗标/子命令真分发收口 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池；**后置刀**：daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ 通知订阅退订（per-connection 过滤表）+ UDS 控制面 + generate-schema | D24 |
 | **M13** | `tui` | 增量（S1-S44 全 DONE；含后缀 S32+/S33b/S35b/S38+/S38+2/S38+3/S39+） | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿（条目数见 §8）；最近落地 2026-08-14（S43/S44）；逐切片台账见 tui/SLICES.md，落地记录见 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
@@ -138,7 +138,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 ```text
 1. M11 cli 深化 —— 收口点：非交互输出面（analyze --format plain|json|jsonl，复用 protocol 编解码）+ 权限规则参数（--allow/--deny 映射 PermissionClass，空=全拒不变）+ 运维子命令（doctor/completion）；旗标/子命令真分发
 2. M8 runtime —— 四刀排序：① 输入队列/steer（RunTurn* 扩展 admit→promote 双阶段、turn 中可 accept steer、promote 后模型可见、事件轨持久）② 预算阈值提醒（SetBudgetLimits 加权记价 output/input 分权重 + remaining-tokens 前置 budget_exhausted）③ doom-loop + max-steps 纯文本收尾（复用 S10 审批问询）④ 子代理控制面（薄控制句柄 + Weak 注册表）
-3. M10 hooks —— S4 matcher + 三档门语义（Observe/Tool/Stop，对照 grok-build GateKind+fail-open）→ S5 来源/信任分层（config 键并入 M9）→ 外部执行器 CONTRACT 预留（须先改 CONTRACT 非阻塞不变量）
+3. M10 hooks —— S4 matcher + 三档门语义、S5 来源/信任分层 **已 DONE（2026-08-15）**；剩余：外部执行器 CONTRACT 预留（须先改 CONTRACT 非阻塞不变量）
 4. M5 git Diff/Log —— **首刀 = 反哺 nextpas.core.git diff/revwalk facade**（diff hunks、revwalk、ParentOID）；收口条件 = 反哺 commit + git 门测 TC-FUNC-003/005 与 TC-EDGE-003 真绿
 5. M12 server 后置刀 —— daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ 通知订阅退订（initialize 冻结 per-connection 过滤表）+ UDS 控制面 + generate-schema；避免 DONE 后无计划
 ```
@@ -356,3 +356,4 @@ make test-session
 - 2026-08-14：M8 ② 预算阈值提醒 —— 加权记价（`WeightedTokens`：末 message_end delta 的 usage，output×4+input×1；预算扣减改加权口径，耗尽仍硬断）+ `SetBudgetWarnThreshold`（剩余≤阈值发 `budget_warning` 前置事件、每 turn 一次，payload `{"remaining","threshold"}`；config 键 `agent.budget_warn_threshold`）+ protocol 稳定 kind +1（`budget_warning`）；三仓对照：借鉴 codex RolloutBudget 加权与 reminder 每窗口一次（见 reference-codebases §3.8）；门测 test-phase1 65→68（+3），13 目标/33 套件不变
 - 2026-08-14：M8 ③ doom-loop + max-steps 收尾 —— `SetDoomLoopThreshold`（同 tool+input 连续重复达阈值 → 复用 S10 `TConfirmCallback` 问询：批准重置计数继续 / 拒绝终止 / 无回调 fail-closed 终止，落 `turn_finished(doom_loop)`）；S13 步数上限改造：回填 error 后追加 `mrSystem` 收尾指令 + 一次无工具推理输出纯文本总结（再发起工具也不执行），落 `turn_finished(max_steps)`；config 键 `runtime.doom_loop_threshold`；protocol 稳定 kind +1（`turn_finished`）；三仓对照：借鉴 opencode DOOM_LOOP/MAX_STEPS_PROMPT（见 reference-codebases §3.8）；门测 test-phase1 68→71（+3 doom-loop），13 目标/33 套件不变
 - 2026-08-14：M8 ④ 子代理控制面（四刀收口）—— run_agent 执行登记薄句柄 `TSubagentHandle`（值语义弱注册表：id/prompt/state/耗时/output；不持 session 引用）+ `SubagentCount`/`GetSubagent`/`ResetSubagents`；`ssDone`/`ssFailed`/`ssCancelled` 状态分离（`'run_agent: cancelled'` 精确匹配区分取消 vs 错误，错误文本透传 tool_result——修正 S32 原「错误并入取消」）；三仓对照：句柄 id+元数据+状态快照三仓一致、注册表弱持有借鉴 codex Weak / grok-build 控制 token、状态分离借鉴 grok-build Cancelled/Failed（见 reference-codebases §3.8）；门测 test-phase1 71→73（+2），13 目标/33 套件不变；**M8 四刀全部收口**
+- 2026-08-15：M10 hooks **S4 matcher + 三档门语义** —— `TGateKind`(Observe/Tool/Stop) + `THookDecision`(hdContinue/hdBlock/hdStop) + `THookFireResult`(hfrContinue/hfrBlocked/hfrStop)；`RegisterObserveHook`（带 matcher）/`RegisterGateHook`（门档，拒绝返回 0）；matcher 注册态预编译（小写归一）：gkObserve 匹配事件 Kind、gkTool 匹配 payload `tool` 字段（nextpas.core.json 解析）、**gkStop 忽略 matcher 全量**；`Fire` 改返回裁决：**门档先行**（任一 Block/Stop 立即返回 deny-wins，observe 不再派发；门回调异常 fail-closed 视同 hdBlock）、observe 后行；runtime 下探：hfrBlocked → 该 tool_call 替换为 blocked 错误 tool_result、流程继续（post tool_result 照发）；hfrStop → turn_finished{hook_stop} + 正常 Completing→Idle 收尾（无 tool 消息、无二次推理）；S5 来源/信任分层—— `SetToolGateEnabled`（gkTool 总开关，默认关）+ `SetTrustedSources`（`''`=内部信任），gkTool 需开关+信任来源、gkStop 需信任来源；config 键 `hooks.tool_gate`/`hooks.trusted_sources` 经 runtime.ApplyConfig 转发；三仓对照：matcher 预编译借鉴 codex matcher 分组、GateKind 三档借鉴 grok-build、拒绝 opencode 无内置 matcher 与 grok-build 门结果 fail-open（见 reference-codebases §3.11）；门测 test_hooks 19→24（+5）、test-phase1 73→76（+3），13 目标/33 套件不变；**M10 收口（S1-S5 DONE）**

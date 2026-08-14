@@ -4158,6 +4158,248 @@ begin
   end;
 end;
 
+{ ── M10 S4/S5: runtime × hooks 门档集成 ────────────────────────────────── }
+
+function GateCbBlockAll(const ACtx: THookContext): THookDecision;
+begin
+  Result := hdBlock;
+end;
+
+function GateCbStopAll(const ACtx: THookContext): THookDecision;
+begin
+  Result := hdStop;
+end;
+
+procedure TestRuntimePreToolBlocked;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  H: THookRegistry;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  I: Integer;
+begin
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
+    pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
+
+  Sess := TSession.Create('m10-gate-block');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.SetHookRegistry(H);
+    H.SetToolGateEnabled(True);
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htPreToolUse, @GateCbBlockAll, gkTool, 'hooks_probe', 'config');
+    H.RegisterHook(htPostToolUse, @HookCbPost, 'post');
+
+    SetLength(Specs, 1);
+    Specs[0] := MakeToolSpecCap('hooks_probe', 'probe', TOwnedJson('{}'),
+      pcRead, seNone, teDirect, DefaultToolCapabilities);
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := 'hooks_probe';
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"x":1}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'done';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D2);
+    Rt.SetProvider(Prov);
+
+    Rt.RunTurnText('run probe');
+
+    { Block 裁决：执行体不跑，回填 blocked 错误 tool_result，流程继续 }
+    CheckEqual(2, Prov.CallCount, '2 inferences (tool round + text round)');
+    CheckTrue(Pos('exec', HookLogJoined) = 0, 'probe not executed');
+    I := 0;
+    while (I < Sess.MessageCount) and
+          (Ord(Sess.GetMessage(I).Role) <> Ord(mrTool)) do
+      Inc(I);
+    CheckTrue(I < Sess.MessageCount, 'tool result message present');
+    Msg := Sess.GetMessage(I);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'tool result message');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'blocked error');
+    CheckTrue(Pos('blocked by pre-tool hook', ToolResults[0].Error) > 0,
+      'blocked reason');
+    { post hook 观察到被拦结果 }
+    I := 0;
+    while (I < Length(GHookKinds)) and (GHookKinds[I] <> 'tool_result') do
+      Inc(I);
+    CheckTrue(I < Length(GHookKinds), 'post tool_result fired');
+    CheckTrue(Pos('blocked by pre-tool hook', GHookPayloads[I]) > 0,
+      'post payload blocked');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestRuntimePreToolStop;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  H: THookRegistry;
+  Specs: array of TToolSpec;
+  D1: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  I: Integer;
+begin
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
+    pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
+
+  Sess := TSession.Create('m10-gate-stop');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.SetHookRegistry(H);
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htPreToolUse, @GateCbStopAll, gkStop, '', 'config');
+
+    SetLength(Specs, 1);
+    Specs[0] := MakeToolSpecCap('hooks_probe', 'probe', TOwnedJson('{}'),
+      pcRead, seNone, teDirect, DefaultToolCapabilities);
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := 'hooks_probe';
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"x":1}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Rt.SetProvider(Prov);
+
+    Rt.RunTurnText('run probe');
+
+    { Stop 裁决：工具不执行、无 tool_result 消息、无二次推理，回合直接收尾 }
+    CheckEqual(1, Prov.CallCount, '1 inference only');
+    CheckTrue(Pos('exec', HookLogJoined) = 0, 'probe not executed');
+    I := 0;
+    while (I < Sess.MessageCount) and
+          (Ord(Sess.GetMessage(I).Role) <> Ord(mrTool)) do
+      Inc(I);
+    CheckTrue(I >= Sess.MessageCount, 'no tool message appended');
+    I := 0;
+    while (I < Sess.EventCount) and (Sess.GetEvent(I).Kind <> EK_TURN_FINISHED) do
+      Inc(I);
+    CheckTrue(I < Sess.EventCount, 'turn_finished present');
+    CheckTrue(Pos('hook_stop', string(Sess.GetEvent(I).Payload)) > 0,
+      'hook_stop reason');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestRuntimeHookConfig;
+var
+  Rt: TRuntime;
+  H: THookRegistry;
+  Cfg: TConfig;
+  CfgPath: string;
+begin
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.SetHookRegistry(H);
+    CfgPath := PathJoinN(['/tmp/code888-cfg', 'hooks.toml']);
+    MkdirAll(PathDir(CfgPath), PermDirDefault);
+    WriteFileText(CfgPath,
+      '[hooks]' + #10 +
+      'tool_gate = true' + #10 +
+      'trusted_sources = ["config"]' + #10, PermDefault);
+    Cfg := TConfig.Create(CfgPath);
+    try
+      Rt.ApplyConfig(Cfg);
+    finally
+      Cfg.Free;
+    end;
+    { config 键 → 工具门开启 + 信任白名单生效 }
+    CheckTrue(H.RegisterGateHook(htPreToolUse, @GateCbBlockAll,
+      gkTool, 'WriteFile', 'config') > 0, 'config trust accepted');
+    CheckEqual(0, H.RegisterGateHook(htPreToolUse, @GateCbBlockAll,
+      gkTool, 'WriteFile', 'evil'), 'untrusted rejected after config');
+  finally
+    Rt.Free;
+    H.Free;
+  end;
+end;
+
 { ── S5: 并行工具执行 ─────────────────────────────────────────────────────── }
 
 procedure TestRuntimeToolParallelExec;
@@ -4437,6 +4679,9 @@ begin
   T.Test('runtime doom-loop no callback stops (M8 ③)', @TestRuntimeDoomLoopNoCallbackStops);
   T.Test('runtime subagent registry (M8 ④)', @TestRuntimeSubagentRegistry);
   T.Test('runtime subagent registry fail (M8 ④)', @TestRuntimeSubagentRegistryFail);
+  T.Test('runtime pre-tool blocked (M10 S4)', @TestRuntimePreToolBlocked);
+  T.Test('runtime pre-tool stop (M10 S4)', @TestRuntimePreToolStop);
+  T.Test('runtime hook config (M10 S5)', @TestRuntimeHookConfig);
   T.Test('runtime retry rate limited (M8 S14)', @TestRuntimeRetryRateLimitedSucceeds);
   T.Test('runtime retry transport (M8 S14)', @TestRuntimeRetryTransportSucceeds);
   T.Test('runtime retry context overflow no (M8 S14)', @TestRuntimeRetryContextOverflowFails);

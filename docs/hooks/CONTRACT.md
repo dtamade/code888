@@ -31,17 +31,25 @@ function RegisterHook(hookType: HookType, callback: HookContext -> void): HookId
 function DeregisterHook(id: HookId): void
 ```
 
-### 3.1 门档与选择器（草案 · M10 S4 候选）
+### 3.1 门档与选择器（M10 S4/S5 落地）
 
-> 对照：grok-build GateKind（Observe/Tool/Stop + fail-open）、codex matcher 别名去重。
-> **本刀不实现 veto/改写**——只声明方向，落地须先改 §4 不变量并重新过 registry 审查。
+> 对照：grok-build GateKind（Observe/Tool/Stop）、codex matcher 别名去重。
+> S4 = matcher + 三档门语义；S5 = 来源/信任分层（config 键）。对照记录：docs/reference-codebases.md §3.11。
 
-- 每个 `HookType` 将挂 **GateKind 三档**：
-  - **Observe**：观察型（默认；fire-and-forget，不改主流程）——现行所有 HookType 的语义。
-  - **Tool**：工具门（可影响工具是否执行；**落地前须先定义 veto 结果语义**，本刀不实现）。
-  - **Stop**：停门（可终止 turn；`Stop` 类 matcher 触发即停）。
-- **matcher 语义**：注册时可选匹配器（如事件名 / 工具名 / 路径前缀），**注册时预编译**（不每事件重解析）；`Stop` 类忽略 matcher（全量匹配）。
-- 门档 + matcher 落地排期 = M10 S4（见 ROADMAP §4），作为**方向契约**先行冻结，实现另行对照。
+- **GateKind 三档**：
+  - **Observe**（`gkObserve`）：观察型（默认；fire-and-forget，不改主流程）。`RegisterHook` / `RegisterObserveHook` 注册。
+  - **Tool**（`gkTool`）：工具门（可 Block 单次工具执行）。须先 `SetToolGateEnabled(True)`；回调返回 `hdBlock` → `Fire` 返回 `hfrBlocked` → 执行体把该 tool_call 替换为 blocked 错误 tool_result，流程继续。
+  - **Stop**（`gkStop`）：停门（终止整轮 turn；触发即停，其余回调不再派发）。回调返回 `hdStop` → `Fire` 返回 `hfrStop` → runtime 落 `turn_finished{hook_stop}` 后正常 Completing→Idle 收尾。
+- **matcher 语义**：注册时可选匹配器，**注册时预编译**（小写归一，大小写不敏感）；空 matcher = 全量：
+  - `gkObserve` 匹配事件 Kind（`AEv.Kind` 小写比较）；
+  - `gkTool` 匹配 payload 的 `tool` 字段（经 nextpas.core.json 解析；非 JSON / 缺字段 / 非字符串 → 不匹配）；
+  - **`gkStop` 忽略 matcher（全量匹配）**。
+- **裁决聚合**：`Fire` 门档先行（按注册序；任一 `hdBlock`/`hdStop` 立即返回，deny-wins fail-closed），observe 后行（仅当门全过）。门回调异常视同 `hdBlock`（fail-closed）。observe 回调异常仍单点隔离（TC-ERR-003）。
+- **来源信任分层（S5）**：
+  - `SetTrustedSources(['config', ...])` 声明信任来源白名单；`''`（空串）= 内部来源始终信任。
+  - `gkTool` 注册须 `SetToolGateEnabled(True)` 且来源受信任；`gkStop` 注册须来源受信任；`gkObserve` 无限制。违反 → `RegisterGateHook` 返回 `0`（拒绝，fail-closed）。
+  - 配置转发（runtime.ApplyConfig，注册表非 nil 且 `hooks.tool_gate=true` 时）：`hooks.tool_gate`（bool 总开关）+ `hooks.trusted_sources`（string array）。
+- **兼容**：`RegisterHook` 签名不变；`Fire` 由 procedure 变为返回 `THookFireResult` 的 function（现有调用方忽略返回值仍兼容）。
 
 ## 4. 不变量
 

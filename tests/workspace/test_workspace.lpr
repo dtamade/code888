@@ -1031,9 +1031,13 @@ var
   LC: TMockLifecycle;
   H: THookRegistry;
   Ok: Boolean;
+  { 长期持有 LC：WS1 生命周期结束即释放其唯一接口引用（refcount 归零销毁），
+    后续 WS2 复用同一 LC 会悬垂 → 由 LCRef 持有到测试结束 }
+  LCRef: IWorktreeLifecycle;
 begin
   WsHookClear;
   LC := TMockLifecycle.Create;
+  LCRef := LC;
   WS := TWorkspace.Create(LC, @MockAttach);
   H := THookRegistry.Create;
   try

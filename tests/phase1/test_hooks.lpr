@@ -117,6 +117,156 @@ procedure CbReentrant(const ACtx: THookContext);
 begin
   Log('reentrant');
 end;
+{ ── M10 S4/S5: 门档 + matcher + 信任分层 ────────────────────────────────── }
+
+function GateCbBlock(const ACtx: THookContext): THookDecision;
+begin
+  Log('gate:' + ACtx.Event.Kind);
+  Result := hdBlock;
+end;
+
+function GateCbStop(const ACtx: THookContext): THookDecision;
+begin
+  Log('gate-stop');
+  Result := hdStop;
+end;
+
+function GateCbContinue(const ACtx: THookContext): THookDecision;
+begin
+  Result := hdContinue;
+end;
+
+procedure CbAfterStop(const ACtx: THookContext);
+begin
+  Log('after-stop');
+end;
+
+procedure TestGateMatcherFilters;
+var
+  H: THookRegistry;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  try
+    ClearLog;
+    H.RegisterObserveHook(htPreToolUse, @CbA, 'tool_use', 'obs');
+    Ev := MakeEvent('e1', 't', 'runtime', 'tool_use', TOwnedJson('{}'));
+    H.Fire(htPreToolUse, Ev, nil);
+    CheckEqual('A', LogJoined, 'matcher hits tool_use');
+    ClearLog;
+    Ev := MakeEvent('e2', 't', 'runtime', 'message_appended', TOwnedJson('{}'));
+    H.Fire(htPreToolUse, Ev, nil);
+    CheckEqual('', LogJoined, 'matcher skips other kind');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestGateToolVeto;
+var
+  H: THookRegistry;
+  Id: THookId;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  try
+    H.SetToolGateEnabled(True);
+    H.SetTrustedSources(['config']);
+    Id := H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, 'WriteFile', 'config');
+    CheckTrue(Id > 0, 'gate registered');
+    CheckEqual(Ord(gkTool), Ord(H.GateOf(Id)), 'gate kind stored');
+
+    { 匹配工具名 → blocked }
+    Ev := MakeEvent('e1', 't', 'runtime', 'tool_use',
+      TOwnedJson('{"tool":"WriteFile","input":{}}'));
+    CheckEqual(Ord(hfrBlocked), Ord(H.Fire(htPreToolUse, Ev, nil)), 'matching tool blocks');
+
+    { 其他工具名 → 不触发 }
+    ClearLog;
+    Ev := MakeEvent('e2', 't', 'runtime', 'tool_use',
+      TOwnedJson('{"tool":"ReadFile","input":{}}'));
+    CheckEqual(Ord(hfrContinue), Ord(H.Fire(htPreToolUse, Ev, nil)), 'other tool continues');
+    CheckEqual('', LogJoined, 'matcher skipped other tool');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestGateStopStopsDispatch;
+var
+  H: THookRegistry;
+  Id: THookId;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  try
+    H.SetTrustedSources(['config']);
+    H.RegisterHook(htSessionStart, @CbAfterStop, 'obs');
+    Id := H.RegisterGateHook(htSessionStart, @GateCbStop, gkStop, '', 'config');
+    CheckTrue(Id > 0, 'stop gate registered');
+
+    ClearLog;
+    Ev := MakeEvent('e1', 't', 'runtime', 'session_start', TOwnedJson('{}'));
+    CheckEqual(Ord(hfrStop), Ord(H.Fire(htSessionStart, Ev, nil)), 'stop decision');
+    CheckEqual('gate-stop', LogJoined, 'stop gate fired');
+    { Stop 触发即停：后续 Observe 'after-stop' 不再执行 }
+    CheckTrue(Pos('after-stop', LogJoined) = 0, 'dispatch stopped');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestGateMatcherPrecompiled;
+var
+  H: THookRegistry;
+  Id: THookId;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  try
+    H.SetToolGateEnabled(True);
+    H.SetTrustedSources(['config']);
+    { 注册时预编译（小写归一）——大小写不敏感 }
+    Id := H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, 'WRITEFILE', 'config');
+    CheckTrue(Id > 0, 'precompiled gate registered');
+    Ev := MakeEvent('e1', 't', 'runtime', 'tool_use',
+      TOwnedJson('{"tool":"writefile","input":{}}'));
+    CheckEqual(Ord(hfrBlocked), Ord(H.Fire(htPreToolUse, Ev, nil)), 'lowercase payload matches');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestGateTrustPolicy;
+var
+  H: THookRegistry;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  try
+    { tool gate 默认关闭 → 拒绝 }
+    CheckEqual(0, H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, '', ''),
+      'tool gate disabled by default');
+    H.SetToolGateEnabled(True);
+    { 启用但来源非信任 → 拒绝 }
+    CheckEqual(0, H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, '', 'evil'),
+      'untrusted source rejected');
+    { 内部来源（空）→ 信任 }
+    CheckTrue(H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, '', '') > 0,
+      'internal source trusted');
+    { 信任来源 → 成功 }
+    H.SetTrustedSources(['config']);
+    CheckTrue(H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, '', 'config') > 0,
+      'trusted source accepted');
+    { Stop 门同样要求信任来源 }
+    CheckEqual(0, H.RegisterGateHook(htSessionStart, @GateCbStop, gkStop, '', 'evil'),
+      'stop gate rejects untrusted');
+    CheckTrue(H.RegisterGateHook(htSessionStart, @GateCbStop, gkStop, '', 'config') > 0,
+      'stop gate accepts trusted');
+  finally
+    H.Free;
+  end;
+end;
 
 var
   GReentrantId: THookId;
@@ -497,6 +647,12 @@ begin
   T.Test('hooks reentrant registry (TC-ERR-003)', @TestReentrantRegistry);
   T.Test('hooks nonblocking dispatch (TC-INV-001)', @TestNonBlockingDispatch);
   T.Test('hooks uses audit (TC-DEP-001/002/003)', @TestHookTypeEnumComplete);
+  { M10 S4/S5 }
+  T.Test('hooks gate matcher filters (M10 S4)', @TestGateMatcherFilters);
+  T.Test('hooks gate tool veto (M10 S4)', @TestGateToolVeto);
+  T.Test('hooks gate stop stops dispatch (M10 S4)', @TestGateStopStopsDispatch);
+  T.Test('hooks gate matcher precompiled (M10 S4)', @TestGateMatcherPrecompiled);
+  T.Test('hooks gate trust policy (M10 S5)', @TestGateTrustPolicy);
 
   if not T.Run then
     Halt(1);

@@ -13,6 +13,8 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.text.conv,
   code888.protocol,
   code888.session;
 
@@ -29,6 +31,18 @@ type
 
   THookCallback = procedure(const ACtx: THookContext);
 
+  { M10 S4: 门档三档语义——Observe 观察（无裁决）/ Tool 工具门 / Stop 全量停止 }
+  TGateKind = (gkObserve, gkTool, gkStop);
+
+  { M10 S4: 门回调裁决 }
+  THookDecision = (hdContinue, hdBlock, hdStop);
+
+  { M10 S4: Fire 聚合结果；hfrBlocked/hfrStop 表示裁决已生效 }
+  THookFireResult = (hfrContinue, hfrBlocked, hfrStop);
+
+  { M10 S4: 门回调（返回裁决而非 void） }
+  THookGateCallback = function(const ACtx: THookContext): THookDecision;
+
   { 不透明句柄：单调递增，0 无效 }
   THookId = Integer;
 
@@ -36,6 +50,9 @@ type
   THookEntry = record
     Id: THookId;
     Cb: THookCallback;
+    GateCb: THookGateCallback;
+    Gate: TGateKind;
+    Matcher: string;   { 注册时预编译：小写归一；空 = 全量 }
     Source: string;
   end;
 
@@ -43,18 +60,44 @@ type
   private
     FNextId: THookId;
     FCallbacks: array [THookType] of array of THookEntry;
-    function FindEntry(AType: THookType; AId: THookId): Integer;
+    FGateCallbacks: array [THookType] of array of THookEntry;
+    FTrustedSources: array of string;
+    FToolGateEnabled: Boolean;
+    function FindObserve(AType: THookType; AId: THookId): Integer;
+    function FindGate(AType: THookType; AId: THookId): Integer;
+    function Matches(const E: THookEntry; const AEv: TEvent): Boolean;
+    function IsTrusted(const ASource: string): Boolean;
+    function AddObserve(AType: THookType; ACb: THookCallback;
+      const AMatcher, ASource: string): THookId;
+    function AddGate(AType: THookType; ACb: THookGateCallback;
+      AGate: TGateKind; const AMatcher, ASource: string): THookId;
   public
     constructor Create;
     { 注册：返回不透明 id；Source 供审计/调试（可选） }
     function RegisterHook(AType: THookType; ACb: THookCallback;
       const ASource: string = ''): THookId;
+    { M10 S4: 观察钩子 + matcher（大小写不敏感；空=全量匹配） }
+    function RegisterObserveHook(AType: THookType; ACb: THookCallback;
+      const AMatcher: string = ''; const ASource: string = ''): THookId;
+    { M10 S4: 门档钩子；gkTool 需 SetToolGateEnabled(True)，
+      gkTool/gkStop 需信任来源（''=内部始终信任）；违反 → 返回 0 }
+    function RegisterGateHook(AType: THookType; ACb: THookGateCallback;
+      AGate: TGateKind; const AMatcher: string = '';
+      const ASource: string = ''): THookId;
     { 注销：未知/重复 id 安全 no-op }
     procedure DeregisterHook(AId: THookId);
-    { 触发：按注册序调用该类型全部回调；单回调异常隔离，快照防重入破坏 }
-    procedure Fire(AType: THookType; const AEv: TEvent; ASession: TSession);
-    { 该类型当前回调数（替身测试/断言用） }
+    { 触发：门档先行裁决（Block/Stop 立即生效，observe 不再派发），
+      observe 后行（仅当门全过）；单个回调异常隔离，快照防重入破坏 }
+    function Fire(AType: THookType; const AEv: TEvent;
+      ASession: TSession): THookFireResult;
+    { 该类型当前观察回调数（替身测试/断言用） }
     function CountFor(AType: THookType): Integer;
+    { M10 S4: 工具门总开关（默认关 = fail-closed） }
+    procedure SetToolGateEnabled(AEnabled: Boolean);
+    { M10 S5: 信任来源白名单；''=内部来源始终信任 }
+    procedure SetTrustedSources(const ASources: array of string);
+    { M10 S4: 条目门类型；未知 id → gkObserve }
+    function GateOf(AId: THookId): TGateKind;
   end;
 
 implementation
@@ -63,10 +106,12 @@ constructor THookRegistry.Create;
 begin
   inherited Create;
   FNextId := 0;
+  FToolGateEnabled := False;
   FillChar(FCallbacks, SizeOf(FCallbacks), 0);
+  FillChar(FGateCallbacks, SizeOf(FGateCallbacks), 0);
 end;
 
-function THookRegistry.FindEntry(AType: THookType; AId: THookId): Integer;
+function THookRegistry.FindObserve(AType: THookType; AId: THookId): Integer;
 var
   I: Integer;
 begin
@@ -76,8 +121,58 @@ begin
   Result := -1;
 end;
 
-function THookRegistry.RegisterHook(AType: THookType; ACb: THookCallback;
-  const ASource: string): THookId;
+function THookRegistry.FindGate(AType: THookType; AId: THookId): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to Length(FGateCallbacks[AType]) - 1 do
+    if FGateCallbacks[AType][I].Id = AId then
+      Exit(I);
+  Result := -1;
+end;
+
+function THookRegistry.IsTrusted(const ASource: string): Boolean;
+var
+  I: Integer;
+begin
+  if ASource = '' then
+    Exit(True);
+  for I := 0 to Length(FTrustedSources) - 1 do
+    if FTrustedSources[I] = ASource then
+      Exit(True);
+  Result := False;
+end;
+
+{ matcher 匹配：gkStop 全量；gkTool 匹配 payload 'tool' 字段；
+  gkObserve 匹配事件 Kind。Matcher 已在注册时小写归一。 }
+function THookRegistry.Matches(const E: THookEntry; const AEv: TEvent): Boolean;
+var
+  Doc: IJsonDocument;
+  V: TJsonValue;
+begin
+  case E.Gate of
+    gkStop:
+      Exit(True);
+    gkTool:
+      begin
+        if E.Matcher = '' then
+          Exit(True);
+        if not TryJsonParse(string(AEv.Payload), Doc) or Doc.HasError then
+          Exit(False);
+        V := Doc.Root.ObjectGet('tool');
+        if not V.IsValid or not V.IsStr then
+          Exit(False);
+        Exit(LowerCase(string(V.AsStr.ToString)) = E.Matcher);
+      end;
+    else { gkObserve }
+      if E.Matcher = '' then
+        Exit(True);
+      Exit(LowerCase(AEv.Kind) = E.Matcher);
+  end;
+end;
+
+function THookRegistry.AddObserve(AType: THookType; ACb: THookCallback;
+  const AMatcher, ASource: string): THookId;
 var
   N: Integer;
 begin
@@ -87,7 +182,52 @@ begin
   SetLength(FCallbacks[AType], N + 1);
   FCallbacks[AType][N].Id := Result;
   FCallbacks[AType][N].Cb := ACb;
+  FCallbacks[AType][N].GateCb := nil;
+  FCallbacks[AType][N].Gate := gkObserve;
+  FCallbacks[AType][N].Matcher := LowerCase(AMatcher);
   FCallbacks[AType][N].Source := ASource;
+end;
+
+function THookRegistry.AddGate(AType: THookType; ACb: THookGateCallback;
+  AGate: TGateKind; const AMatcher, ASource: string): THookId;
+var
+  N: Integer;
+begin
+  Inc(FNextId);
+  Result := FNextId;
+  N := Length(FGateCallbacks[AType]);
+  SetLength(FGateCallbacks[AType], N + 1);
+  FGateCallbacks[AType][N].Id := Result;
+  FGateCallbacks[AType][N].Cb := nil;
+  FGateCallbacks[AType][N].GateCb := ACb;
+  FGateCallbacks[AType][N].Gate := AGate;
+  FGateCallbacks[AType][N].Matcher := LowerCase(AMatcher);
+  FGateCallbacks[AType][N].Source := ASource;
+end;
+
+function THookRegistry.RegisterHook(AType: THookType; ACb: THookCallback;
+  const ASource: string): THookId;
+begin
+  Result := AddObserve(AType, ACb, '', ASource);
+end;
+
+function THookRegistry.RegisterObserveHook(AType: THookType; ACb: THookCallback;
+  const AMatcher: string; const ASource: string): THookId;
+begin
+  Result := AddObserve(AType, ACb, AMatcher, ASource);
+end;
+
+function THookRegistry.RegisterGateHook(AType: THookType; ACb: THookGateCallback;
+  AGate: TGateKind; const AMatcher: string; const ASource: string): THookId;
+begin
+  Result := 0;
+  if AGate = gkTool then
+    if not FToolGateEnabled then
+      Exit;
+  if AGate <> gkObserve then
+    if not IsTrusted(ASource) then
+      Exit;
+  Result := AddGate(AType, ACb, AGate, AMatcher, ASource);
 end;
 
 procedure THookRegistry.DeregisterHook(AId: THookId);
@@ -99,7 +239,7 @@ begin
     Exit;
   for K := Low(THookType) to High(THookType) do
   begin
-    I := FindEntry(K, AId);
+    I := FindObserve(K, AId);
     if I >= 0 then
     begin
       { 顺序移除：保持其余回调注册序（ARCHITECTURE §4.2） }
@@ -111,26 +251,61 @@ begin
       SetLength(FCallbacks[K], Length(FCallbacks[K]) - 1);
       Exit;
     end;
+    I := FindGate(K, AId);
+    if I >= 0 then
+    begin
+      while I < Length(FGateCallbacks[K]) - 1 do
+      begin
+        FGateCallbacks[K][I] := FGateCallbacks[K][I + 1];
+        Inc(I);
+      end;
+      SetLength(FGateCallbacks[K], Length(FGateCallbacks[K]) - 1);
+      Exit;
+    end;
   end;
 end;
 
-procedure THookRegistry.Fire(AType: THookType; const AEv: TEvent;
-  ASession: TSession);
+function THookRegistry.Fire(AType: THookType; const AEv: TEvent;
+  ASession: TSession): THookFireResult;
 var
-  Snapshot: array of THookEntry;
+  GateSnap: array of THookEntry;
+  ObsSnap: array of THookEntry;
   Ctx: THookContext;
   I: Integer;
+  D: THookDecision;
 begin
-  { 快照：回调内 Register/Deregister 延后生效，结构安全（TC-ERR-003） }
-  Snapshot := Copy(FCallbacks[AType], 0, Length(FCallbacks[AType]));
-  if Length(Snapshot) = 0 then
-    Exit;
+  Result := hfrContinue;
   Ctx.Event := AEv;
   Ctx.Session := ASession;
-  for I := 0 to Length(Snapshot) - 1 do
+
+  { 门档先行：Block/Stop 立即裁决返回（fail-closed），observe 不再派发 }
+  GateSnap := Copy(FGateCallbacks[AType], 0, Length(FGateCallbacks[AType]));
+  for I := 0 to Length(GateSnap) - 1 do
   begin
+    if not Matches(GateSnap[I], AEv) then
+      Continue;
     try
-      Snapshot[I].Cb(Ctx);
+      D := GateSnap[I].GateCb(Ctx);
+    except
+      D := hdBlock;   { 门回调异常 → fail-closed（deny-wins） }
+    end;
+    case D of
+      hdBlock:
+        Exit(hfrBlocked);
+      hdStop:
+        Exit(hfrStop);
+    end;
+  end;
+
+  { observe 后行：仅当门全过。快照：回调内 Register/Deregister
+    延后生效，结构安全（TC-ERR-003） }
+  ObsSnap := Copy(FCallbacks[AType], 0, Length(FCallbacks[AType]));
+  for I := 0 to Length(ObsSnap) - 1 do
+  begin
+    if not Matches(ObsSnap[I], AEv) then
+      Continue;
+    try
+      ObsSnap[I].Cb(Ctx);
     except
       { 单回调异常隔离：不影响后续回调与主流程 }
     end;
@@ -140,6 +315,34 @@ end;
 function THookRegistry.CountFor(AType: THookType): Integer;
 begin
   Result := Length(FCallbacks[AType]);
+end;
+
+procedure THookRegistry.SetToolGateEnabled(AEnabled: Boolean);
+begin
+  FToolGateEnabled := AEnabled;
+end;
+
+procedure THookRegistry.SetTrustedSources(const ASources: array of string);
+var
+  I: Integer;
+begin
+  SetLength(FTrustedSources, Length(ASources));
+  for I := 0 to High(ASources) do
+    FTrustedSources[I] := ASources[I];
+end;
+
+function THookRegistry.GateOf(AId: THookId): TGateKind;
+var
+  K: THookType;
+  I: Integer;
+begin
+  for K := Low(THookType) to High(THookType) do
+  begin
+    I := FindGate(K, AId);
+    if I >= 0 then
+      Exit(FGateCallbacks[K][I].Gate);
+  end;
+  Result := gkObserve;
 end;
 
 end.

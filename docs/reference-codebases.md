@@ -200,10 +200,15 @@
 
 | | codex | opencode | grok-build |
 |--|-------|----------|------------|
-| 入口 | 11 事件 + schema | 20 hook | 15 事件 + GateKind |
-| 宜看 | matcher 别名去重 | 事件覆盖面 | 三档门 + fail-open |
+| 入口 | 11 事件 + schema + matcher 分组 | hook 事件面（tool.execute.before/after 等） | 15 事件 + GateKind 三档 |
+| 裁决 | ConfiguredHookMatcherGroup（matcher 分组键） | 订阅方自过滤（无内置 matcher） | GateKind::Observe/Tool/Stop 三分支 |
+| 门结果 | —（外部钩子由目录管理） | 插件体系沙箱 | 门结果解析 fail-open |
 
-**code888（M10 S4/S5 已登记）：** CONTRACT §3.1 门档与选择器；README §2.1 事件全集演进路线（候选事件表）。
+**code888（M10 S4/S5 已落地，2026-08-15）：**
+- 借鉴 codex：matcher 作为**注册态预编译**（小写归一，而非每事件重解析），gkTool 按 payload `tool` 字段匹配。
+- 借鉴 grok-build：**GateKind 三档语义**（Observe 无裁决 / Tool 可 Block / Stop 终止 turn），Stop 触发即停、后续回调不再派发。
+- 拒绝：opencode 无内置 matcher（订阅方各自过滤 → 无法统一门档/审计，否决）；grok-build 门结果 fail-open（门异常视为放行 → 与 permission deny-wins 冲突，否决；code888 门回调异常 fail-closed 视同 `hdBlock`）。
+- 自定：Tool blocked 结果语义 = runtime 把该 tool_call 替换为 blocked 错误 tool_result、流程继续；Stop = turn_finished{hook_stop} 正常 Completing→Idle 收尾；S5 信任分层 = gkTool 需总开关+信任来源、gkStop 需信任来源、`''`（内部来源）始终信任，config 键 `hooks.tool_gate` / `hooks.trusted_sources`。
 
 ---
 

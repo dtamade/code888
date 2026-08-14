@@ -111,8 +111,8 @@ type
     { M10 S2: hooks 注册表；nil=不触发（默认） }
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
-    { M10 S2: 触发点统一入口；nil 注册表时 no-op }
-    procedure FireHook(AType: THookType; const AKind, APayload: string);
+    { M10 S2/S4: 触发点统一入口；nil 注册表时 no-op；返回门档聚合裁决 }
+    function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
     function MakeToolUseHookPayload(const AName, AInput: string): string;
     function MakeToolResultHookPayload(const AName: string;
       const ARes: TToolResult): string;
@@ -963,6 +963,15 @@ begin
       RetryMaxD := 0;
     SetProviderRetryPolicy(Integer(RetryMax), RetryInit, RetryMaxD);
   end;
+
+  { hooks.tool_gate / hooks.trusted_sources → 门档配置（M10 S4/S5；
+    tool_gate 未启用则不触碰注册表；nil 注册表跳过） }
+  if FHookRegistry <> nil then
+    if ACfg.GetBool('hooks.tool_gate', False) then
+    begin
+      FHookRegistry.SetToolGateEnabled(True);
+      FHookRegistry.SetTrustedSources(ACfg.GetStrArray('hooks.trusted_sources'));
+    end;
 end;
 
 procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);
@@ -970,15 +979,16 @@ begin
   FHookRegistry := AHooks;
 end;
 
-procedure TRuntime.FireHook(AType: THookType; const AKind, APayload: string);
+function TRuntime.FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
 var
   Ev: TEvent;
 begin
+  Result := hfrContinue;
   if FHookRegistry = nil then
     Exit;
   Inc(FHookSeq);
   Ev := MakeEvent('h' + IntToStr(FHookSeq), NowTs, 'runtime', AKind, APayload);
-  FHookRegistry.Fire(AType, Ev, FSession);
+  Result := FHookRegistry.Fire(AType, Ev, FSession);
 end;
 
 function TRuntime.CompactionSucceed: Boolean;
@@ -1540,6 +1550,7 @@ var
   VisibleTools: Integer;
   { S5: 并行执行 }
   CanParallel: Boolean;
+  HookStop: Boolean;
   ExecTasks: array of TToolExecTask;
   Pool: IThreadPool;
   TaskIdx: Integer;
@@ -1632,6 +1643,9 @@ begin
       Break;
 
     SetState(asToolPending);
+
+    { M10 S4: 本轮 Stop 裁决标志（每轮重置） }
+    HookStop := False;
 
     { S5: 检测可并行性——所有 tool_calls 都声明 Parallel 能力 }
     CanParallel := Length(ToolCalls) > 1;
@@ -1740,9 +1754,26 @@ begin
         Continue;
       end;
 
-      { M10 S2: PreToolUse 早于执行体（CONTRACT #1）——每轮 tool call 一次 }
-      FireHook(htPreToolUse, 'tool_use', MakeToolUseHookPayload(
-        ToolCalls[I].Name, string(ToolCalls[I].Input)));
+      { M10 S2/S4: PreToolUse 早于执行体（CONTRACT #1）——每轮 tool call 一次；
+        门档裁决：Block → 注入错误 tool_result；Stop → 回合终止（hook_stop） }
+      case FireHook(htPreToolUse, 'tool_use', MakeToolUseHookPayload(
+        ToolCalls[I].Name, string(ToolCalls[I].Input))) of
+        hfrBlocked:
+          begin
+            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting,
+              'blocked by pre-tool hook: ' + ToolCalls[I].Name);
+            Parts[I] := MakeToolResultPart(ToolRes);
+            FireHook(htPostToolUse, 'tool_result',
+              MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
+            Continue;
+          end;
+        hfrStop:
+          begin
+            HookStop := True;
+            AppendTurnFinishedEvent('hook_stop');
+            Break;
+          end;
+      end;
 
       if CanParallel then
       begin
@@ -1817,6 +1848,10 @@ begin
           MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
       end;
     end;
+
+    { M10 S4: Stop 裁决 → 本回合终止（已落 turn_finished(hook_stop)） }
+    if HookStop then
+      Break;
 
     { S5: 并行执行收集的 tasks }
     if CanParallel and (TaskIdx > 0) then
