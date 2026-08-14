@@ -112,7 +112,7 @@
 
 ### 2.5 作者建议（已执行）
 
-**S43 已实现**，原 8 项修订建议全部落实（逐项定案见规格书 `subtree-search-spec` §1）：① 重编号断言翻转显式列入门测；② 跳转=先关模态再跳（ModalSearchJump 同构 ModalJumpToFail）并断言模态状态；③ 匹配面=SearchText 整条消息全文+仅 rkTool ToolName；④ 边界用例补齐（零命中/空查询 Enter no-op、空查询 Backspace no-op、隐式根空 SearchText）；⑤ ARoot=-1 显式特判恒 0 命中；⑥ fuzzy 引用修正（S26=Pos 纯子串、fuzzy 仅 S18）；⑦ 引入逐码位 Unicode simple lowercase（UTF8ToLower）；⑧ 搜索框高 4+max(1,min(命中,8)) 上限 12 底部锚定。
+**S43 已实现**，原 8 项修订建议全部落实（逐项定案见 §2.4 处置结果与本节逐条）：① 重编号断言翻转显式列入门测；② 跳转=先关模态再跳（ModalSearchJump 同构 ModalJumpToFail）并断言模态状态；③ 匹配面=SearchText 整条消息全文+仅 rkTool ToolName；④ 边界用例补齐（零命中/空查询 Enter no-op、空查询 Backspace no-op、隐式根空 SearchText）；⑤ ARoot=-1 显式特判恒 0 命中；⑥ fuzzy 引用修正（S26=Pos 纯子串、fuzzy 仅 S18）；⑦ 引入逐码位 Unicode simple lowercase（UTF8ToLower）；⑧ 搜索框高 4+max(1,min(命中,8)) 上限 12 底部锚定。
 
 ---
 
