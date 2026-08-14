@@ -59,9 +59,9 @@
 
 ---
 
-## 2. 方向二：子树搜索 — 评审未通过（sound=false）
+## 2. 方向二：子树搜索（TREE §3.3 · M13 S43）— 已落地（8 项评审 issues 处置完毕）
 
-> **【暂缓：需先解决评审问题】** 本方向保留全部评审 issues，不删除；评审问题清零并重审通过后方可进入实施序列。
+> **【已落地，2026-08-14】** 8 项评审 issues 处置完毕：6 项（#1/#2/#3/#5/#6/#7）评审 sound=true 直接清零；2 项（#4/#8）sound=false 未清零，修正值（边界用例落可断言状态、框高行号按 Bottom=20 重算）由主编吸收进实施规格书，实施后清零。评审原文与处置记录保留如下。
 
 ### 2.1 三仓对照结论
 
@@ -76,13 +76,13 @@
 - 拒 grok 后台 SearchDaemon 线程（树节点数=消息数，单帧子串扫代价可忽略，core.test 单线程纪律）；拒 grok regex/smart-case TextMatcher（core 无零成本正则，子串匹配确定可测）；拒 grok 扁平 entry 全文索引（无子树语义——差异化点恰是过滤作用域=根子树）。
 - 拒 codex token 化异步分页与远端扫描（服务层规模，对内存派生树过度工程）。
 - 拒 opencode fuzzysort 模糊打分（搜索要确定性/中性，模糊排序引入噪音）。
-- 不做滚动视口命中高亮（需改 ViewportLinesFold+渲染契约）、不做 grep 过滤视图（破坏 TotalRows 不变量）、不做跨根全局 /find（TuiSearchTree 已预留 ARoot=-1 超集接口，留后续）。
+- 不做滚动视口命中高亮（需改 ViewportLinesFold+渲染契约）、不做 grep 过滤视图（破坏 TotalRows 不变量）、不做跨根全局 /find（评审 #5 已将 ARoot=-1 收窄为文档占位——本切片恒 0 命中，未来全局搜索须新独立入口如 TuiSearchAll）。
 - 无需 core 反哺。
 
 ### 2.2 设计要点
 
 - **产品语义**：对话模态（TREE.md §3.2）动作栏新增「搜索」动作——对当前根子树按内容过滤（工具名/关键字），列出命中节点（kind 图标+工具名/首行），↑↓ 选择、Enter 跳到命中节点块首行（复用 S39 taScrollToRow+BlockStartRow）、Esc 两段退出。
-- **实现步骤**：① tree.pas：TuiBuildTree 扩展为所有节点派生 FirstLine（rkRoot/commentary/final 取首条非空 pkText 前 40 字；rkTool 搜索面=配对 ToolName），新增纯函数 TuiSearchTree（空查询→0、大小写不敏感子串、作用域 [ARoot,下一根)、ARoot=-1 预留全局、匹配面=ToolName(仅 rkTool)+FirstLine(其余)、输出按块序 O(子树节点数)）；② app.pas：TTuiState 增 ModalSearch/ModalSearchSel/ModalSearchOpen（TuiStateInit 初始化、taModalOpen 一并复位），常量改 kModalActSearch=2/Fold=3/Close=4/JumpFail=5/Count=6，新 action taModalSearchOpen/SelNext/SelPrev/Jump/Close，taModalAction 增 kModalActSearch 分支；③ session.pas：ApplyEvent 模态独占分支内前置 ModalSearchOpen 子分支（kcChar≥32 追加查询、Backspace 删尾、↑↓ 游标不回绕、Enter→ModalSearchJump、Esc 回动作栏），命中经 FTree+TuiSearchTree 实时派生；RenderModal 增搜索模式（标题 search <root-id>、命中列表选中反色、底部 [jump][close]）；ModalActCount 失败子树 6/否则 5、kActionNames 增 'search'。
+- **实现步骤**：① tree.pas：TuiBuildTree 扩展为所有节点派生 FirstLine（rkRoot/commentary/final 取首条非空 pkText 前 40 字；rkTool 搜索面=配对 ToolName），新增纯函数 TuiSearchTree（空查询→0、大小写不敏感子串、作用域 [ARoot,下一根)、ARoot=-1 预留全局、匹配面=ToolName(仅 rkTool)+FirstLine(其余)、输出按块序 O(子树节点数)）；② app.pas：TTuiState 增 ModalSearch/ModalSearchSel/ModalSearchOpen（TuiStateInit 初始化、taModalOpen 一并复位），常量改 kModalActSearch=2/Fold=3/Close=4/JumpFail=5/Count=6，新 action taModalSearchOpen/SelNext/SelPrev/Jump/Close（**实施定案：5 个新 action 不落地**——评审 #3 认可，搜索态按键在 ApplyEvent 模态独占分支的 ModalSearchOpen 子分支直处理，对齐 S26 picker），taModalAction 增 kModalActSearch 分支；③ session.pas：ApplyEvent 模态独占分支内前置 ModalSearchOpen 子分支（kcChar≥32 追加查询、Backspace 删尾、↑↓ 游标不回绕、Enter→ModalSearchJump、Esc 回动作栏），命中经 FTree+TuiSearchTree 实时派生；RenderModal 增搜索模式（标题 search <root-id>、命中列表选中反色、底部 [jump][close]）；ModalActCount 失败子树 6/否则 5、kActionNames 增 'search'。
 - **数据流**：输入全在既有模态独占分支内消费，不经 TuiMapKey，不新增全局键路径（合规撞车警示）；loop 无需改动（模态分支优先已覆盖）。
 
 ### 2.3 门测计划
@@ -92,7 +92,7 @@
 - test_session.lpr（追加）：动作栏含「search」（失败子树 6 项/否则 5 项断言翻转）；覆盖层 kcChar 追加/Backspace 删尾/↑↓ 选命中；Enter→taScrollToRow effect LRow=命中节点 BlockStartRow；空查询 Enter 无效果；Esc 先退搜索再退模态；与 S39 失败跳转互不干扰。
 - scripts/smoke_tui.py（追加）：六消息含工具调用会话→开模态→搜索 bash→Enter→视口停命中块真字节闭环。
 
-### 2.4 评审结论（未通过 sound=false）
+### 2.4 评审结论（原始 sound=false → S43 已处置落地）
 
 评审实证：三仓对照全部逐条成立（grok 两阶段搜索/n-N/空查询/重建不变式、codex 独占输入/逐键重查/两段式 Esc、opencode filter 输入框；code888 侧 kModalAct 常量 L162-167、taScrollToRow L358、模态独占分支 L1148-1162、ModalJumpToFail 先关模态再跳 L974-984、RenderModal LBoxH=LSub+3 L1948-1955、loop 快速路径 ModalRoot<>'' 直走 ApplyEvent L117-121 可达、tree.pas FirstLine 截断 L165-176 与 ARoot<0 guard、core LowerCase ASCII-only L33-34），无 FPC RTL 违规。结论为**测试计划不完整（两条索引断言必红）+ 跳转模态关闭语义含糊 + 匹配面局限**，故 sound=false。保留 issues：
 
@@ -105,9 +105,14 @@
 7. **core.text.conv.LowerCase 文档注明 ASCII-only**（nextpas.core.text.conv.pas L33-34），非 ASCII（é/Ü 等）大小写折叠不生效，『大小写不敏感子串』范围被高估且方案未注明。
 8. **搜索模式框体尺寸未定**：RenderModal（session.pas L1948-1955）按 LSub+3 定 LBoxH，命中列表与子树节点列表长度不同，搜索态高度重算规则未说明。
 
-### 2.5 作者建议
+**S43 处置结果（8 项清零，2026-08-14）**：
+- 6 项评审 sound=true 直接清零：#1 重编号断言翻转显式列入门测（TestTreeModalFold ↓×3+ModalSel=3、TestModalJumpFail 6/5 项+↓×5+ModalSel=5、smoke 8.7a ↓↓↓）；#2 跳转=ModalSearchJump 单键原子（复位搜索态→taModalClose→taScrollToRow，与 S39 同构）；#3 匹配面=SearchText 构建期 parts 拼装整条消息全文（#10 分隔、不截断）+ 仅 rkTool 并入 ToolName，FirstLine 维持显示用途；#5 ARoot<0 恒 0 命中、-1 冻结为『全局语义的文档占位』（docstring 注明禁止复用，未来须新独立入口）；#6 S26=Pos 纯子串先例已内化（§2.1 引句为证）、fuzzy 仅 S18 TuiSlashMatch 反例；#7 引入 core `text.unicode.UTF8ToLower` 逐码位 Unicode simple lowercase（ASCII 快速路径等价，ß 不折 ss、不 NFC/NFD）。
+- 2 项评审 sound=false 未清零、修正值吸收后清零：#4 边界用例（'zz' 零命中态渲染断言防 'b' 误命中根首行、零命中/空查询 Enter 与空查询 Backspace 均 no-op、隐式根 SearchText 空恒不命中）；#8 框体尺寸（LBoxH=4+max(1,min(命中数,8)) 上限 12、底部锚定 LY=Scrollback.Bottom−LBoxH−1、100×30 档 Bottom=20 下断言行号整体 +1、动作栏恒行 18、命中循环新写带断行守卫）。
+- 落地验证：test_tree 17（+4 组：SearchText 构建/全文命中/边界/Unicode 折叠）+ test_session 53（+3 组 + 2 处索引断言翻转）+ smoke 8.7a 注入改 + 新轮 8.8，33 套件全绿。
 
-**暂缓**。本方向产品收益最高（搜索是高频需求）但改动面最大（模态搜索状态机 + 常量重编号触碰既有断言 + 匹配面语义缺口 + smoke 需鼠标注入基建），评审问题性质多为设计缺口而非笔误，须按以下修订后重审再入实施：① 重编号须把 TestTreeModalFold/TestModalJumpFail 既有断言翻转显式列入测试计划；② 定案跳转=先关模态再跳（沿用 ModalJumpToFail 语义）并断言模态状态；③ 匹配面扩大为整条消息全文，或明确『首行+工具名』为初版定位并更名『首行搜索』；④ 补齐零命中/空查询 Backspace/隐式根边界用例；⑤ ARoot=-1 显式特判说明；⑥ 修正 fuzzy 引用；⑦ 声明 ASCII-only 或引入逐字 Unicode 折叠（成本评估后再定）；⑧ 定搜索态框高重算规则。
+### 2.5 作者建议（已执行）
+
+**S43 已实现**，原 8 项修订建议全部落实（逐项定案见规格书 `subtree-search-spec` §1）：① 重编号断言翻转显式列入门测；② 跳转=先关模态再跳（ModalSearchJump 同构 ModalJumpToFail）并断言模态状态；③ 匹配面=SearchText 整条消息全文+仅 rkTool ToolName；④ 边界用例补齐（零命中/空查询 Enter no-op、空查询 Backspace no-op、隐式根空 SearchText）；⑤ ARoot=-1 显式特判恒 0 命中；⑥ fuzzy 引用修正（S26=Pos 纯子串、fuzzy 仅 S18）；⑦ 引入逐码位 Unicode simple lowercase（UTF8ToLower）；⑧ 搜索框高 4+max(1,min(命中,8)) 上限 12 底部锚定。
 
 ---
 
