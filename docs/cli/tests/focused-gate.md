@@ -132,6 +132,30 @@
 |------|------|
 | `RunCli(['tui', '-r', '<id>'])` | `-r` 在解析层识别成功（不报用法错误）；ccTui 分支不接收 SessMode/SessId，旗标不向下传递 |
 
+**TC-FUNC-014**：`analyze --format json` 事件流断言（M11 深化）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze', 'hi', '--format', 'json'])` | 输出为 protocol 编解码的事件流（JSON 数组或行），可被 `DecodeEvent` 逐条解析；final 事件含末条 assistant 文本 |
+
+**TC-FUNC-015**：`--allow/--deny` 解析与冲突（M11 深化）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze', 'x', '--allow', 'Exec', '--deny', 'Exec'])` | 用法错误（同 class 冲突）→ 1；`--allow` 空集合 = 全拒不变；class 名非法 → 1 |
+
+**TC-FUNC-016**：`doctor` JSON schema（M11 深化）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['doctor', '--format', 'json'])` | 输出符合 doctor 诊断 schema（core 路径/构建/密钥/层链各字段）；发现问题环境 → 退出 4 |
+
+**TC-FUNC-017**：`completion` 生成（M11 深化）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['completion', 'bash'])` | 输出补全脚本，退出 0；`RunCli(['completion', 'fish'])`（不支持 shell）→ 退出 5 |
+
 ---
 
 ## 3. 边界测试
@@ -309,12 +333,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 13 | P0 |
+| 核心功能 | TC-FUNC | 17 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **41** | — |
+| **合计** | — | **45** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -322,7 +346,11 @@
 |----------|----------|
 | CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012 |
 | CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-ERR-005..007 |
+| CONTRACT §4 `--format` / `--allow` / `--deny` / `--output-last-message` | TC-FUNC-014/015 |
+| CONTRACT §4 `doctor` / `completion` 运维子命令 | TC-FUNC-016/017 |
+| CONTRACT §5 退出码 4/5 档（3=config 冻结） | TC-FUNC-016/017 |
 | ARCHITECTURE §4 解析与分发数据流 | TC-FUNC-001..009, TC-EDGE-001..009 |
+| ARCHITECTURE §4.3 非交互输出格式层 / 入口标签 | TC-FUNC-014/016 |
 | ARCHITECTURE §7.1 唯一入口 / 只分发 | TC-INV-001..003 |
 | ARCHITECTURE §7.2 退出码 0/1/透传 | TC-ERR-005..007, TC-INV-004 |
 | ARCHITECTURE §7.3 无 fs/git、core 限制 | TC-DEP-001..003 |

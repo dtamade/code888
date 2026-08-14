@@ -53,7 +53,10 @@ command := WorkspaceCommand{
 4. Apply = L1 commits 为主；L2 patch 次；L3 dirty 默认关
 5. **L1 + L2 同为 Phase4 必达**（D26）；细节见 `workspace/worktree` CONTRACT
 6. 托管 worktree 于项目内 `.code888/worktrees/<id>/`（D14 / D26）
-7. 任何改动前必须先读此 CONTRACT
+7. **worktree trust 沿主仓根继承**（2026-08-14 对照登记）：绑定 worktree 时 trust 从主仓（`.git` 指针文件 `gitdir: ` 行回解主仓，**零 git 调用**）继承——不在 worktree 内重建信任源；**拒绝** folder_trust 自研（codex 主仓信任继承语义，code888 以「读 .git 指针文件」纯文本解析实现，维护 core-only 纪律）
+8. **项目 config.toml 在 worktree 内生效**：`<worktree>/.code888/config.toml` 参与层链（环境 > --config > 项目级 > 用户级），与主仓配置同层级
+9. **hooks 取主仓仓库层**：workspace 事件（`attached`/`trust_changed`/…）的仓库层 hook 配置以**主仓**为准，worktree 不重复注册
+10. 任何改动前必须先读此 CONTRACT
 
 ## 4. 开发契约
 

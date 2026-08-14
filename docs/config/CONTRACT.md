@@ -6,6 +6,9 @@
 
 管理 TOML 配置加载、热重载、模块级配置隔离。
 
+> **边界声明（2026-08-14 对照登记）**：企业托管 / 签名策略（MDM、requirements.toml、Ed25519 签名等——对照 codex 企业策略面）当前 **N/A**（非缺口，属明确后移）；本 CONTRACT 不因缺文档被误读为缺能力。
+> **core 反哺候选**：keyring / secure-string facade（密钥持有与脱敏展示）、日志脱敏 sanitizer（url/key 字段）——登记 `nextpas-core-bridge.md` §6.4，落地前不建 code888 平行实现。
+
 ## 2. 公开类型（M9 S1 落地）
 
 ```pascal
@@ -28,6 +31,8 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - 嵌套 key 用点路径：`agent.max_rounds`。
 - **M9 S2**：分层加载 `TConfig.Create(const ALayers: array of string)`（≥1 层；后层覆盖前层，core `MergeFrom`；任一层缺失/坏 → `EConfigError`）；热重载监听最高层，重载后重建全层 merge（底层值保留）。
 - **M9 S3**：自动发现 `DiscoverConfigLayers(candidates)` 纯函数（按序返回存在的文件，缺失静默跳过）；cli 组合 用户级 `<Code888Home>/config.toml` → 项目级 `<cwd>/.code888/config.toml` → 显式 `--config`（最高优先）；无 `--config` 时自动加载发现的层，坏层 → 退出码 3。
+- **M9 S5（方向 · 2026-08-14 对照登记）**：`Create(ALayers)` 层链正式加入 **env overlay 层**——core `LoadFromEnv` 注入（`CODE888_` 前缀 + `__` 分段映射，见 `plans/env-secrets-draft.md` §3），位于层链最顶层（覆盖一切文件值）。
+- **M9 S6（方向）**：`GetOrigin(key)` 来源层查询——返回该 key 当前生效来源层（env / 显式文件 / 项目级 / 用户级 / 缺省）；用于审计与冲突排查。
 
 ## 4. 不变量
 
@@ -38,6 +43,8 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 5. 任何层改动必须先读此 CONTRACT
 6. 配置加载不可阻塞 Agent
 7. **M9 S4**：`Validate(ASchema, AStrict)` 值校验——已存在的坏类型/越界/非法枚举 → 返回错误；缺失非必填不报错（不变量 3 保持）；`AStrict` 时 schema 外未知键报错；显式违规不静默
+8. **环境变量优先于文件**（2026-08-14 登记）：env overlay 层（M9 S5）覆盖一切文件层；不确定时不得「现场拍板」
+9. **每层稳定指纹**（2026-08-14 登记）：各层来源打稳定指纹（路径/内容哈希），用于冲突检测与 `GetOrigin` 审计；指纹计算不触发 IO 追溯（纯已加载数据）
 
 ## 5. 开发契约
 

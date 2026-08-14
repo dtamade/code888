@@ -137,6 +137,8 @@ sequenceDiagram
 ```
 
 > **M10 S1 落定**：进程内插件模型 → 同步顺序调度（注册序），回调契约「快速返回」保证非阻塞语义（CONTRACT #3）。Fire 对当前列表**快照**后遍历：回调内 Register/Deregister 延后到下一轮生效（TC-ERR-003），Deregister 顺序移除保持注册序（§4.2）。veto/改写参数不在本刀范围（需改 CONTRACT）。
+>
+> **M10 S4 候选（2026-08-14 方向升级）**：matcher + 三档门语义（对照 grok-build GateKind + fail-open / codex matcher 别名去重）——见 [`CONTRACT.md`](./CONTRACT.md) §3.1。对照短表：grok-build GateKind（Observe/Tool/Stop 三档，fail-open 默认放行；借：三档模型 + 默认观察型）/ codex matcher（注册时编译事件名匹配 + 别名去重；借：预编译 matcher，拒：别名机制超出 code888 六事件规模）/ opencode hooks（20 事件面更广，但无门档分级；拒：事件面靠 CONTRACT 扩，不学门档缺失）。veto/改写仍不在 S4 范围。
 
 #### 注册 / 注销
 

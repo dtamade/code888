@@ -25,6 +25,17 @@
 - **D5 面板派生**：纯函数 `TuiSideFromSnapshot` 扩展——收集 `run_agent` tool_use，按「同消息后 / 全局扫描」配对 tool_result（同 TuiTodoFromSnapshot 模式）：未配对 → Running，配对 ok → Done，失败 → Failed；耗时用消息序号换算相对秒（消息无时间戳字段，展示级近似；文档写明）。
 - **D6 预算**：子代理不做 token 预算检查（主 turn 预算管全局出口）；工具轮次上限与主 turn 同限（防失控）。
 
+### 2.1 控制面修订（2026-08-14 对照登记 · M8 子代理控制面后移候选）
+
+> 对照：codex `AgentControl` / `ThreadManagerState` 弱引用（主/子不互相强持）。
+> **不动既有 DONE 语义**（S32+ 面板/派生已 DONE）；下列为 M8 ④ 子代理控制面候选，落地须另行 §0.3 对照后显式修订。
+
+- **run_agent 由「函数调用式嵌套」→「薄控制句柄 + Weak 注册表」**：
+  - spawn 返回**控制句柄**（id + Weak 引用；主 turn 不持有子代理生命周期所有权）
+  - **事件轨做持久注册表**（子代理生命周期事件 `subagent_start/stop` 落 session 事件轨，重启可重建面板状态）
+  - interrupt / status 订阅经句柄（主体语义仍在 runtime；tui 只读呈现）
+  - 共享预算 / 取消源不变（D4 / D6 语义保持）
+
 ## 3. 模块改动
 
 - `code888.tools`：`TOOL_RUN_AGENT = 'run_agent'` + `RegisterToolCap`（schema {prompt}，group agent）。

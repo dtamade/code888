@@ -55,6 +55,18 @@ type HookType = enum {
 
 枚举以 [CONTRACT.md](CONTRACT.md) 为准；新增类型必须先改 CONTRACT。
 
+#### 事件全集演进路线（2026-08-14 对照登记）
+
+code888 现有 **6 事件**为最小时（能力面缺口，非内核缺口）。对照三家事件面：codex **11** 事件 + schema、grok-build **15** 事件、opencode **20** hook。候选新增事件与触发方（**登记候选，落地前必须先改 CONTRACT**）：
+
+| 候选事件 | 触发方 | 用途 |
+|----------|--------|------|
+| `UserPromptSubmit` | runtime（admit 时） | 用户输入入队（接 M8 输入队列） |
+| `PreCompact` / `PostCompact` | session（压缩前后） | 上下文压缩观测 |
+| `SubagentStart` / `SubagentStop` | runtime（子代理控制面） | 子代理生命周期 |
+| `PermissionRequest` | permission（Decide 后） | 权限裁决观测（接 M10 S5 信任分层） |
+| `Stop`（门档） | runtime | 停门语义（接 CONTRACT §3.1） |
+
 ### 2.2 HookContext
 
 ```pascal

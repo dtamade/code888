@@ -26,6 +26,25 @@ config 位于五平面第 3 层（与 Session · Hooks · Tools · Workspace · 
 
 ## 2. 核心概念
 
+### 2.0 配置分层栈与密钥（2026-08-14 对照登记）
+
+分层栈（**env 在最顶层覆盖一切文件**，M9 S5）：
+
+```text
+env（CODE888_*，core LoadFromEnv，__ 分段映射）
+  → --config 显式文件
+    → 项目级 <cwd>/.code888/config.toml
+      → profile（M9 后移候选）
+        → 用户级 <Code888Home>/config.toml
+          → defaults（编译内置缺省）
+```
+
+**密钥 / 凭据**：
+
+- auth / 凭据文件权限 **0600**；密钥**不落盘**（TOML 只存键名引用 env 或 auth 文件；provider 只 `SetAPIKey` 内存注入）
+- 日志 / 输出**脱敏**：url/key 字段过 sanitizer（core 反哺候选，登记 [`nextpas-core-bridge.md`](../nextpas-core-bridge.md) §6.4）
+- 完整 env 契约见 [`../plans/env-secrets-draft.md`](../plans/env-secrets-draft.md)（优先级、`__` 映射、assemble.pas 漂移登记）
+
 ### 2.1 配置结构（TOML，D9）
 
 配置按模块划分子表，示意：

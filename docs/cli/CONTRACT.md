@@ -46,10 +46,12 @@ procedure PrintHelp;
 |------|----------------|
 | `code888 version` | **必达**：打印版本，退出 0 |
 | `code888 --help` / 无参 | **必达**：帮助文本，退出 0（或无参打印帮助，与实现一致但须文档化） |
-| `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → 打印末条 assistant 文本 → **0**；`ERuntimeError` → **1**；session corrupt → **2**；`--tools`（任意位置）装配 `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（exec 保持 Phase 3 拒绝桩） |
+| `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → **`--format plain|json|jsonl`**（缺省 plain = 打印末条 assistant 文本；json/jsonl = 事件流，复用 protocol 编解码，**M11 深化**）→ **0**；`ERuntimeError` → **1**；session corrupt → **2**；`--tools`（任意位置）装配 `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（exec 保持 Phase 3 拒绝桩）；**`--allow/--deny <class…>`**（M11 深化：映射 PermissionClass；空 = 全拒不变）；**`--output-last-message`**（非交互只打印末条 assistant） |
 | `code888 server lsp …` | **真跑（M12 S2）**：`--stdio` → `RunLspStdioServer`（LSP initialize/initialized/shutdown/exit + `code888/*` 扩展经 AgentServer）；无 `--stdio` → 退出 **1**（提示需 --stdio） |
 | `code888 server daemon …` | **真跑（M12 S11）**：TCP JSON-RPC daemon；`--addr 127.0.0.1`（缺省）/ `--port N`（缺省 0 系统分配）；无效 flag/port → 退出 **1** |
 | `code888 tui` | **真跑（M13 S23）**：解析 `tui` → `ccTui` → `LaunchTui(ttGrokNight)`（装配 `code888.tui.launch`，真终端主循环，`/quit` 或 Ctrl+C 退出 0）；`-r/-c/-s` 会话旗标仅解析不传递（ccTui 分支不接收 SessMode/SessId） |
+| `code888 doctor` | **运维子命令（M11 深化）**：环境自检（core 路径 / 构建 / 密钥存在性 / config 层链），输出诊断；`--format json` 同 analyze 复用；发现环境问题 → 退出 **4** |
+| `code888 completion` | **运维子命令（M11 深化）**：shell 补全脚本生成（bash/zsh）；不支持 shell → 退出 **5** |
 | 未知子命令 | 退出 **1** |
 | 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2** |
 
@@ -62,6 +64,9 @@ procedure PrintHelp;
 | 0 | 成功（version/help/已实现命令成功） |
 | 1 | 用法/解析错误；**含 `--resume` 指定 id 不存在**（D23） |
 | 2 | 运行时错误、桩未实现、执行失败、**会话文件损坏（SessionCorrupt）** |
+| 3 | **配置错误**（`--config`/自动发现 TOML 加载、解析、schema 校验失败，M9 冻结） |
+| 4 | doctor 自检发现环境问题（core 缺失 / 密钥缺失 / config 损坏） |
+| 5 | completion 生成失败（shell 不支持） |
 
 ## 6. 会话旗标（D23）
 

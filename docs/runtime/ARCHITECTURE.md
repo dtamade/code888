@@ -284,6 +284,15 @@ stateDiagram-v2
 
 对照：codex EventMsg 流（借：delta 实时上送；拒协议事件通道）；opencode stream events（借：流上 tap 不改 fold；拒独立事件 schema 层）；grok sampler events（借：采样期间实时可观测；拒 actor/mailbox 管道）。
 
+## 6.4 死循环检测与步数上限（M8 ③ 预研）
+
+> 对照：opencode DOOM_LOOP + MAX_STEPS_PROMPT（重复 tool+同 input 判定 + 步数上限纯文本收尾）。
+> code888 现有状态机合法转移不变（收尾仍走 Cancelled/Failed/Completing），本小节只补「循环编排收尾」的方向契约。
+
+- **DOOM_LOOP 检测**：同一 tool + 同一 input 重复触发达阈值 → 判定死循环；**复用 S10 审批问询**向用户确认（继续 / 终止 / 改指令），不等价于无限重试。
+- **max-steps 收尾**：单 turn 推理 + 工具步数超过上限 → 强制**纯文本收尾**（模型输出一条纯文本总结，不再发起新工具调用），落 `turn_finished` 事件。
+- **阈值参数**进 config（`runtime.doom_loop_threshold` / `runtime.max_steps`，M9 env 层可覆写，见 env-secrets 契约 `__` 映射）。
+
 ## 7. 不变量
 
 ### 7.1 状态机

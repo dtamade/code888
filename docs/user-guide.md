@@ -17,10 +17,12 @@ make code888            # 产物 build/bin/code888
 |------|------|
 | `code888 version` | 打印版本退出 |
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
-| `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标与 `--tools` |
+| `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message` |
 | `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/quit` 退出回 0） |
 | `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1 |
 | `code888 server daemon [--addr IP] [--port N]` | **TCP JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配） |
+| `code888 doctor` | **环境自检**：core 路径 / 构建 / 密钥 / config 层链诊断；`--format json` 输出 schema 化 |
+| `code888 completion bash|zsh` | **shell 补全脚本生成** |
 
 ### 2.1 会话旗标（全局，互斥，可与子命令组合）
 
@@ -34,6 +36,9 @@ make code888            # 产物 build/bin/code888
 
 - `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
 - `--tools`：装配 Phase 3 工具集（analyze 用；exec 仍受白名单裁决）
+- `--format plain|json|jsonl`：非交互输出格式（analyze/doctor；json 系复用 protocol 编解码）
+- `--allow/--deny <class…>`：权限规则参数（映射 PermissionClass；空 = 全拒不变）
+- `--output-last-message`：只打印末条 assistant
 - `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）
 
 ## 3. 退出码
@@ -43,7 +48,9 @@ make code888            # 产物 build/bin/code888
 | 0 | 成功 |
 | 1 | 用法错误 / 缺 resume 目标 / 未知命令 |
 | 2 | 运行时错误 / 会话损坏 / 未实现 |
-| 3 | 配置错误（加载/解析/schema 校验失败） |
+| 3 | 配置错误（`--config`/自动发现 TOML 加载、解析、schema 校验失败） |
+| 4 | doctor 自检发现环境问题 |
+| 5 | completion 生成失败（shell 不支持） |
 
 ## 4. 概念速览
 

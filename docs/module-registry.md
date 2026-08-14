@@ -15,7 +15,7 @@
 | `workspace/worktree` | L3 | **core.git**, workspace 门面；**core.process**（L2 patch / 三方合并 / copy materializer / remove 兜底的 git CLI 主路径，D11「CLI 仅 core 内 fallback」在 worktree 的登记例外） | source-contract | D26 |
 | `workspace/permission` | L3 | protocol（PermissionClass）, **core.json**（纯解析，无 IO） | focused-runtime | 无 IO |
 | `tools` | L2 | protocol, workspace；Fetch 等 **实现内 core.http** | focused-runtime | D25 |
-| `hooks` | L2 | protocol；可选 **core.async / core.event** | focused-runtime | 不可阻塞 |
+| `hooks` | L2 | protocol, **config（来源/信任键，M10 S5）**；可选 **core.async / core.event** | focused-runtime | 不可阻塞；**引入外部执行器须先改 CONTRACT #3 非阻塞不变量并重新过本表审查** |
 | `config` | L2 | protocol 约定；**core.toml**（+ core.fs.watch） | focused-runtime | D9 |
 | `provider` | L2 | protocol；**core.http + core.json**（实现内）；**自写协议适配，无厂商 SDK** | source-contract | D18/D22/D28 |
 | `tui` | L2 | **core.tui**（建议 ext/full）；runtime **命令/快照面 only** | source-contract | D27 |

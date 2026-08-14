@@ -31,6 +31,18 @@ function RegisterHook(hookType: HookType, callback: HookContext -> void): HookId
 function DeregisterHook(id: HookId): void
 ```
 
+### 3.1 门档与选择器（草案 · M10 S4 候选）
+
+> 对照：grok-build GateKind（Observe/Tool/Stop + fail-open）、codex matcher 别名去重。
+> **本刀不实现 veto/改写**——只声明方向，落地须先改 §4 不变量并重新过 registry 审查。
+
+- 每个 `HookType` 将挂 **GateKind 三档**：
+  - **Observe**：观察型（默认；fire-and-forget，不改主流程）——现行所有 HookType 的语义。
+  - **Tool**：工具门（可影响工具是否执行；**落地前须先定义 veto 结果语义**，本刀不实现）。
+  - **Stop**：停门（可终止 turn；`Stop` 类 matcher 触发即停）。
+- **matcher 语义**：注册时可选匹配器（如事件名 / 工具名 / 路径前缀），**注册时预编译**（不每事件重解析）；`Stop` 类忽略 matcher（全量匹配）。
+- 门档 + matcher 落地排期 = M10 S4（见 ROADMAP §4），作为**方向契约**先行冻结，实现另行对照。
+
 ## 4. 不变量
 
 1. 钩子必须在特定阶段前执行（PreToolUse 在执行前）

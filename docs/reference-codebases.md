@@ -125,6 +125,42 @@
 - provider：**mappings/openai-compat.md**、**mappings/anthropic-messages.md**  
 - 总览：[`protocol/ARCHITECTURE.md`](./protocol/ARCHITECTURE.md) · [`provider/ARCHITECTURE.md`](./provider/ARCHITECTURE.md)
 
+### 3.8 agent 循环 / steer / 输入队列
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | `codex-rs/` InputQueue、RolloutBudget | 事件溯源 steer/queue（`packages/core`） | shell turn 循环 |
+| 宜看 | 输入队列 + 预算 rollout | steer 注入 + 事件重放 | 预算/取消语义 |
+
+**code888（M8 ① 预研已登记）：** runtime CONTRACT §3.1 admit→promote 双阶段 + steer；ARCHITECTURE §6.4 doom-loop/max-steps 收尾。
+
+### 3.9 daemon 鉴权 / UDS 控制面
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | app-server 凭据面 | server/httpapi 认证 | UDS 文件权限控制面 |
+| 宜看 | 本机鉴权策略 | token 校验 | socket 权限 + 控制命令 |
+
+**code888（M12 后置刀已登记）：** server CONTRACT §3.1 daemon 鉴权条款（127.0.0.1 + env 密码/首启 secret）+ UDS 控制面预留；ARCHITECTURE §4.3/4.4。
+
+### 3.10 sandbox 档位
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | `docs/sandbox.md`、execpolicy | sandbox 相关包 | SandboxStartup 内核级隔离 |
+| 宜看 | 档位分层 | 隔离实现 | bwrap/内核隔离 + Conflict 语义 |
+
+**code888（D29 已登记）：** OS sandbox = nextpas.core.process 子进程包裹门面（bwrap 优先），排期 M8 runtime 完备后。
+
+### 3.11 hooks 事件面
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入口 | 11 事件 + schema | 20 hook | 15 事件 + GateKind |
+| 宜看 | matcher 别名去重 | 事件覆盖面 | 三档门 + fail-open |
+
+**code888（M10 S4/S5 已登记）：** CONTRACT §3.1 门档与选择器；README §2.1 事件全集演进路线（候选事件表）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

@@ -360,6 +360,18 @@ Turn 进行中
 | 权威流 | grok=updates；codex=rollout 混合 | **`events.jsonl` = protocol Event**（D7） |
 | 单文件 rollout | codex | **不采用**为唯一形态；附属状态需要目录 |
 
+### 8.2.1 五维对照（2026-08-14 登记 · 供后续 Phase 直接援引）
+
+| 维度 | codex | opencode | grok-build | code888 取舍 |
+|------|-------|----------|------------|--------------|
+| 分支 / fork | thread fork（分支线程树） | session 派生 | — | **后移**：fork 分支点 = `beforeTurnId/messageID`（§6.5 已有占地），须 M8 runtime + workspace/rewind 支撑 |
+| rewind / revert | — | rewind 恢复（多域 checkpoint） | undo 恢复 | **后移**：rewind checkpoint（`prompt_index` 多域）同依赖 M8 runtime |
+| 恢复元数据 | rollout 元数据 | session 元数据（parent/session 类型） | 会话 meta | **借鉴（已登记 §6.2）**：parent_session_id / session_kind / sandbox_profile / worktree_label / agent_name——**若实现须可派生或可丢弃**，不改单一真源 |
+| with-cursor 事件回放 | — | cursor 回放（增量追尾） | — | **预研**：`LoadEventsSince(afterSeq)` / `ApplyEventsSince` 增量重放（§6.3 后移候选），供多连接追尾与 resume 用量回放复用 |
+| resume 用量回放 | rollout 会话用量 | 事件谱含 Usage | 会话用量 | **已领先**：Usage 在 protocol Event 内（`HasUsage`），resume 天然回放；三家无等价单一真源 |
+
+---
+
 ### 8.3 相关文档
 
 - [CONTRACT.md](CONTRACT.md) §6  

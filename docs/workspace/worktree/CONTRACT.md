@@ -122,6 +122,11 @@ end;
 - **subagent worktree 池（S13）**：**已实现** — `CreateSubagentWorktree` + `ListWorktrees` + `FindWorktree`
   主 active 机制保留，子代理 worktree 并行存在（WtKind=wkSubagent），GC 按 kind 过期
   对照 grok WorktreeKind::Subagent。超越：主/子代理分离，主 active 不被子代理抢占
+  **池化预研（2026-08-14 对照登记，M8 子代理控制面后移候选）**：
+  - **有界预填**：上限 N 个就绪 worktree 常驻（`runtime.subagent_worktree_pool`，M9 env 可覆写），随用随取、异步回填
+  - **`.ready → .claimed` 原子认领**：就绪树写 `.ready` marker，认领原子改名 `.claimed`（同目录 rename 原子性）——**marker 置于托管树外**（`.code888/worktrees/.pool/`），不污染树内 git 状态
+  - **CreatorPid 保活**：认领者写 `CreatorPid`，与 S14 liveness guard（`IsProcessAlive`）衔接——认领者死亡 → 树回收回池或 GC
+  - 与 S2 跨进程 flock（`.code888/worktrees/.lock`）衔接：预填/认领/回填全程持锁短临界
 
 ## 5f. S14-S33 深化项实现状态
 
@@ -154,6 +159,7 @@ end;
 - **Snapshot/Rehydrate（S22）**：**已实现** — `SnapshotWorktree` + `RehydrateFromSnapshot`
   `.code888/snapshots/<id>.json`，含 HEAD ref 校验
   对照 grok snapshot_worktree/rehydrate_from_snapshot
+  **隔离判据消歧（2026-08-14 登记，P2）**：物理 worktree 隔离已成立（每子代理独立托管树 + 独立 .git 指针）→ **声明不引入** opencode 式私有 gitdir 文件级快照（copied gitdir）；理由 = 多一层 gitdir 副本与现有 `git clone --local` copy materializer 冲突，且托管树外 GC 已覆盖；若未来需要跨机器迁移再另行对照。
 - **Apply 三方合并（S23→S24）**：**已实现（S24 补完 S23 占位）**
   原 S23 仅"取 diff --name-only"，直接返回 True 占位
   S24 补 `DoThreeWayMerge`：

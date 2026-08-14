@@ -227,6 +227,18 @@ module-registry：`server` 允许依赖 `protocol + runtime`（+ core json/proce
 | [../cli/README.md](../cli/README.md) | `server lsp` 分发入口 |
 | [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | `RunTurn` / `GetState` / `Cancel` |
 | [../protocol/README.md](../protocol/README.md) | 消息与事件类型语义 |
+
+### 6.1 演进路线（2026-08-14 对照登记）
+
+| 阶段 | 内容 | 状态 |
+|------|------|------|
+| Phase 1-2（M12 S1-S14） | stdio LSP + TCP daemon + 多客户端并发 + gate 串行 + 非阻塞控制面 | **已 DONE**（本页状态行 = M12 DONE，S14 后不再列未实现占位） |
+| Phase 3（后置刀） | daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ **UDS 控制面** + 通知订阅退订（per-connection 过滤表） | 排期 = ROADMAP §4（M12 后置刀） |
+| Phase 4（后移） | schema 导出（generate-schema）+ 可选 `session/load`·fork（需 session 协同**分刀**） | 后移（见 CONTRACT §4.2 决策点） |
+
+> **MCP / ACP 服务角色与进程 / PTY RPC 非本 Phase**（D24 契约边界已多次论证；需另行设计论证后再入契约）。
+
+---
 | [../design-conventions.md](../design-conventions.md) | VSCode/LSP 集成信条（§6）、五平面 |
 | [../module-registry.md](../module-registry.md) | owner、允许依赖、truth level |
 | [../architecture/overview.md](../architecture/overview.md) | 系统总图 |

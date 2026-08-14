@@ -44,7 +44,8 @@ end;
 5. **持久化权威日志为 `events.jsonl`**（D7 / D19）；resume 以重放 Event 为主，Message 轨可派生  
 6. **会话目录按 workspace 逻辑根分桶**，不按易变进程 cwd 分桶（D15 / D19）  
 7. Cancel Agent ≠ 删除会话目录；归档/删除为显式操作（对齐 D16 精神）  
-8. 任何层改动必须先读此 CONTRACT  
+8. **resume 固化 sandbox/profile**（2026-08-14 登记，依赖 D29 时序）：resume 时请求的 sandbox/profile 与会话 meta 记录不一致 → **报错拒绝**（对照 grok `SandboxStartup::Conflict`）；字段写进 D19 会话 meta（`sandbox_profile` 候选字段，见 §6.2）  
+9. 任何层改动必须先读此 CONTRACT  
 
 ## 4. 错误契约
 
@@ -76,12 +77,18 @@ end;
 ```text
 $CODE888_HOME/sessions/<workspace-key>/<session-id>/
   meta.json                 # 索引：标题、时间、模型、逻辑根、parent、计数
+                            # ★ 可重建缓存（2026-08-14 声明）：派生字段损坏允许丢弃；权威 = events.jsonl 重放
+                            # ★ worktree 绑定字段（2026-08-14 增补）：托管 id / 相对 worktree 路径 / base_ref
+                            #   ——会话→托管树映射可持久化恢复（对照 grok/opencode 会话×workspace 绑定恢复）
   events.jsonl              # ★ resume 权威：protocol Event 追加流
   messages.jsonl            # 可选缓存：派生 Message 轨（可重建则允许缺省）
   bindings.json             # worktree / 逻辑根绑定快照（服从 D14–D16）
   subagents/                # 可选：子会话目录（isolation 默认 none，D12）
   # 后相（未冻结文件名，禁止 Phase 0 当成必选）：
   #   plan.json, rewind_points.jsonl, signals.json, feedback.jsonl, …
+  # 恢复元数据候选（2026-08-14 对照登记；若实现须可派生或可丢弃，不改单一真源）：
+  #   parent_session_id（fork 父）、session_kind（main/subagent）、sandbox_profile（D29 联动）、
+  #   worktree_label、agent_name
 ```
 
 | 段 | 含义 |
@@ -97,6 +104,9 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
 | 分桶 | encoded-cwd | 日期 YYYY/MM/DD | **workspace 逻辑根 key** |
 | 形态 | 每会话一目录、多文件 | 单文件 rollout | **每会话一目录** |
 | 权威日志 | `updates.jsonl` | 混合 RolloutItem | **`events.jsonl`（Event）** |
+
+> **显式拒绝 SQLite 家目录**（2026-08-14 登记）：D19 走「events.jsonl 单一 Event 真源 + meta 可重建缓存」；
+> 不引入 SQLite 复杂度（opencode 家目录 SQLite 模型；本仓以 append-only jsonl + 纯函数重放保持零依赖、可审计）。
 
 ### 6.3 持久化 API 边界（已实现）
 
@@ -126,6 +136,7 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  
 - **BudgetCommitReserved** → 可选 `budget_updated` Event（用量可观测）  
 - **Terminate** → `session_state` Terminated + Load 恢复 life  
+- **增量重放预研（2026-08-14 登记，P2）**：`LoadEventsSince(home, workspaceKey, id, afterSeq)` / `ApplyEventsSince(session, events)` —— 按 `afterSeq` 追尾重放，供多连接追尾（server S13 已有 reload 判定）与 resume 用量回放复用；**接口形状预留、不排期**（避免 server 侧重造）  
 - **Bind/UnbindWorktree** → `workspace_changed` Event；Load `ApplyBindFromEvents` 恢复绑定  
 - **Hidden**：meta.`hidden`；`ListSessions`/`FindRecent` 默认过滤（对标 grok `is_hidden`）  
 - **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
@@ -165,6 +176,10 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - state_db 类二级索引（可学 codex，等列表规模需要再加）  
 - CLI 旗标语义已 **D23** 冻结（见 [`../cli/CONTRACT.md`](../cli/CONTRACT.md) §6）；本模块提供 Load/List/「最近」序（`meta.json` 更新时间）  
 - 按**标题**模糊 resume（grok 能力）**后移**  
+- **fork / rewind 先决清单（2026-08-14 细化）**：
+  - fork 分支点 = `beforeTurnId` / `messageID`（字段级预留写死，见 §6.2 恢复元数据候选）
+  - rewind checkpoint = `prompt_index` 多域（会话 / 预算 / sandbox state 分域）
+  - 共同依赖：**M8 runtime 编排完备（四刀）+ workspace/rewind 支撑** 之后才可落地；在此之前不扩展 `events.jsonl` 语义  
 
 ---
 

@@ -98,6 +98,23 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 
 对照 codex `normalized_and_canonical_candidates`（`permissions.rs:1460-1479`）：codex 在 permission 内直接调 `canonicalize`（IO），code888 改为上层提供 canonical——比 codex 更分层干净（permission 仍纯函数）。
 
+### 4.7 PermissionProfile 顶层维度（D-Deep7，2026-08-14 对照登记）
+
+> 对照：codex permission profile 分层（profile 组合决策维度）。
+> code888 `Decide` 纯函数无 IO 已领先（codex 裁决内含 canonicalize IO）；profile **只加数据不加 IO**。
+
+- **Profile 维度**：`read-only` / `workspace` / `full-access` —— 纯数据 + TOML（config 层链，M9），**决议仍只认 `PermissionClass`**（不变量 §1 不变）。
+- **`Ctx.Trusted` 并入 profile 派生**：`read-only` → Trusted=false（一切 `need_confirm`）；`workspace` → Trusted=true（白名单内直接放行，见下表）；`full-access` → Trusted=true + Write 白名单放宽到根内全量。
+- **映射裁决表（D-Deep7）**：
+
+| Profile | Read | Write | Exec | Net | Meta |
+|---------|------|-------|------|-----|------|
+| `read-only` | 放行（根内） | deny | deny | deny | `need_confirm` |
+| `workspace` | 放行 | 白名单内直放 | 白名单直放 | 白名单直放 | 直放 |
+| `full-access` | 放行 | 根内直放 | 白名单直放 | deny（默认） | 直放 |
+
+- profile 缺失 / 非法 → 降级 `read-only`（fail-closed）；显式配置 `workspace` 及以上需确认意图（防误配放开权限）。
+
 ## 5. 错误契约
 
 - `PermissionDenied` / `decision.reason` 必须包含 **工具名** 与 **class**（审计需要名；裁决逻辑仍不靠名）
