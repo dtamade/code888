@@ -260,6 +260,48 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'x', '--allow'])), 'missing allow class -> 1');
 end;
 
+{ M11 S2/D-Deep7: BuildAnalyzePermissionContext 纯函数——默认基线 + allow/deny +
+  profile + config 白名单键单点组装（cli 分支内联块抽出，无 IO 可单测） }
+procedure TestBuildAnalyzePermissionContext;
+var
+  C: TPermissionContext;
+  Cfg: TConfig;
+  CfgPath: string;
+begin
+  { 纯默认：空 allow/deny + unspecified + nil config }
+  C := BuildAnalyzePermissionContext([], [], ppUnspecified, nil);
+  CheckTrue(C.AllowClasses = [], 'default allow empty');
+  CheckTrue(C.DenyClasses = [], 'default deny empty');
+  CheckTrue(C.Profile = ppUnspecified, 'default profile unspecified');
+  CheckEqual(Int64(0), Int64(Length(C.ExecAllowlist)), 'default allowlist empty');
+  CheckEqual(Int64(0), Int64(Length(C.NetAllowlist)), 'default net empty');
+
+  { allow/deny/profile 透传 }
+  C := BuildAnalyzePermissionContext([pcRead, pcExec], [pcNet], ppReadOnly, nil);
+  CheckTrue(pcRead in C.AllowClasses, 'allow read');
+  CheckTrue(pcExec in C.AllowClasses, 'allow exec');
+  CheckTrue(pcNet in C.DenyClasses, 'deny net');
+  CheckTrue(C.Profile = ppReadOnly, 'profile read-only');
+
+  { config 白名单键带出 }
+  CfgPath := PathJoinN(['/tmp/code888-cfg', 'perm-ctx.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[tools]' + #10 +
+    'exec_allowlist = ["git"]' + #10 +
+    'net_allowed_domains = ["api.example.com"]' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    C := BuildAnalyzePermissionContext([], [], ppUnspecified, Cfg);
+    CheckEqual(Int64(1), Int64(Length(C.ExecAllowlist)), 'allowlist from config');
+    CheckEqual('git', C.ExecAllowlist[0], 'allowlist value');
+    CheckEqual(Int64(1), Int64(Length(C.NetAllowlist)), 'net from config');
+    CheckEqual('api.example.com', C.NetAllowlist[0], 'net value');
+  finally
+    Cfg.Free;
+  end;
+end;
+
 procedure TestCliM11Doctor;
 begin
   { doctor：干净环境（build 存在）→ 0；--format json 一致 }
@@ -4954,6 +4996,7 @@ begin
   T.Test('cli --config flag (M11)', @TestCliConfigFlag);
   T.Test('cli --format (M11)', @TestCliM11Format);
   T.Test('cli --allow/--deny (M11)', @TestCliM11AllowDeny);
+  T.Test('cli build analyze perm ctx single point (M11/D-Deep7)', @TestBuildAnalyzePermissionContext);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);

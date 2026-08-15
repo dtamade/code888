@@ -70,6 +70,11 @@ procedure PrintHelp;
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   out Rest: TCliStringArray; out SessMode: TCliSessionMode;
   out SessId: string): Integer;
+{ M11 S2/D-Deep7: 组装 analyze 权限上下文——默认基线 + --allow/--deny 覆写 +
+  permission.profile 档位 + config 白名单键（tools.exec_allowlist /
+  tools.net_allowed_domains）；纯数据无 IO，可单测。 }
+function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
+  const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
 { M12 S2: server lsp --stdio }
 function RunLspStdioServer: Integer;
 { M12 S11: 端口解析（全数字 → UInt16；非法/越界 → 0）}
@@ -203,6 +208,21 @@ begin
   end;
   ACurMode := AMode;
   Result := True;
+end;
+
+function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
+  const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
+begin
+  Result := DefaultPermissionContext;
+  Result.AllowClasses := AAllowCls;
+  Result.DenyClasses := ADenyCls;
+  Result.Profile := AProfile;
+  { S12: config 白名单键通道——Exec 命令主名 / Net 域名（空=全 deny 不变） }
+  if ACfg <> nil then
+  begin
+    Result.ExecAllowlist := ACfg.GetStrArray('tools.exec_allowlist');
+    Result.NetAllowlist := ACfg.GetStrArray('tools.net_allowed_domains');
+  end;
 end;
 
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
@@ -423,7 +443,6 @@ var
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
   PCls: TPermissionClass;
-  Ctx: TPermissionContext;
   { D-Deep7: config `permission.profile` 提取值（config 校验后即释放，需先落局部） }
   ProfileParsed: TPermissionProfile;
   Shell: string;
@@ -747,20 +766,12 @@ begin
           Rt.SetProvider(Prov);
           if ToolsWanted then
           begin
-            { M11 S2: --tools 装配内置工具 + M4 默认权限上下文 + M11 --allow/--deny }
+            { M11 S2: --tools 装配内置工具 + 权限上下文（BuildAnalyzePermissionContext
+              单点组装：默认基线 + allow/deny + profile + 白名单键） }
             RegisterPhase3Tools;
             Rt.SetTools(ListToolSpecs);
-            Ctx := DefaultPermissionContext;
-            Ctx.AllowClasses := AllowCls;
-            Ctx.DenyClasses := DenyCls;
-            Ctx.Profile := ProfileParsed;
-            { S12: config 白名单键通道——Exec 命令主名 / Net 域名（空=全 deny 不变） }
-            if Cfg <> nil then
-            begin
-              Ctx.ExecAllowlist := Cfg.GetStrArray('tools.exec_allowlist');
-              Ctx.NetAllowlist := Cfg.GetStrArray('tools.net_allowed_domains');
-            end;
-            Rt.SetPermissionContext(Ctx);
+            Rt.SetPermissionContext(
+              BuildAnalyzePermissionContext(AllowCls, DenyCls, ProfileParsed, Cfg));
             { D-Deep7: 显式信任档位需确认意图（防误配放开权限）；
               直跑无交互确认渠道，先打警告；交互确认路径留 TUI/server 层 }
             if ProfileParsed in [ppWorkspace, ppFullAccess] then
