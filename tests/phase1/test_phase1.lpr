@@ -3106,6 +3106,22 @@ begin
   end;
 end;
 
+{ D29: tools.sandbox 档位解析单点（ParseSandboxMode/SandboxModeToStr；
+  未知/空 fail-closed 到 none，档位名只在 runtime 出现一次） }
+procedure TestSandboxModeParse;
+begin
+  Check(ParseSandboxMode('bwrap') = sbmBwrap, 'bwrap parses');
+  Check(ParseSandboxMode('none') = sbmNone, 'none parses');
+  Check(ParseSandboxMode('') = sbmNone, 'empty fails closed to none');
+  Check(ParseSandboxMode('landlock') = sbmNone, 'unknown fails closed to none');
+  Check(ParseSandboxMode('BWRAP') = sbmNone, 'case sensitive unknown → none');
+  CheckEqual('bwrap', SandboxModeToStr(sbmBwrap), 'bwrap str');
+  CheckEqual('none', SandboxModeToStr(sbmNone), 'none str');
+  { 往返恒等：ToStr→Parse }
+  Check(ParseSandboxMode(SandboxModeToStr(sbmBwrap)) = sbmBwrap, 'roundtrip bwrap');
+  Check(ParseSandboxMode(SandboxModeToStr(sbmNone)) = sbmNone, 'roundtrip none');
+end;
+
 { S12: ApplyConfig tools.exec_timeout_ms → Exec 工具实际超时（端到端） }
 procedure TestRuntimeExecTimeoutConfig;
 var
@@ -4945,6 +4961,7 @@ begin
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);
+  T.Test('runtime sandbox mode parse single point (D29)', @TestSandboxModeParse);
   T.Test('runtime invalid tool input (S11)', @TestRuntimeInvalidToolInput);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);

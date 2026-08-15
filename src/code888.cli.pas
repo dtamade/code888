@@ -121,11 +121,12 @@ begin
     end
     else if Keys[I] = 'tools.sandbox' then
     begin
-      { D29: Exec OS 沙箱档位（缺省 none=不包装；bwrap 需环境可用，校验见后） }
+      { D29: Exec OS 沙箱档位（缺省 none=不包装；bwrap 需环境可用，校验见后）。
+        enum 值经 runtime SandboxModeToStr 单点生成，档位名只在 runtime 出现一次 }
       R := SchemaRule(Keys[I], cvStr);
       SetLength(R.Enum, 2);
-      R.Enum[0] := 'none';
-      R.Enum[1] := 'bwrap';
+      R.Enum[0] := SandboxModeToStr(sbmNone);
+      R.Enum[1] := SandboxModeToStr(sbmBwrap);
     end
     else if Keys[I] = 'tools.sandbox_writable' then
     begin
@@ -573,7 +574,7 @@ begin
   { D29: tools.sandbox=bwrap 但 bwrap 不可用 → 退出码 3（fail-closed，
     不做静默降级直跑——对照 grok 探测失败落 off 的反例否决） }
   if Cfg <> nil then
-    if Cfg.GetStr('tools.sandbox', 'none') = 'bwrap' then
+    if ParseSandboxMode(Cfg.GetStr('tools.sandbox', 'none')) = sbmBwrap then
       if not BwrapAvailable then
       begin
         WriteLn(StdErr, 'error: config: tools.sandbox=bwrap requires bubblewrap ' +

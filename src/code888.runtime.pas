@@ -244,6 +244,13 @@ type
 
 function AgentStateToStr(const S: TAgentState): string;
 
+{ D29: config 值 → 档位（'bwrap'→sbmBwrap；空/未知 → sbmNone fail-closed 到最保守）。
+  字符串字面量唯一入口——cli schema enum 与 ApplyConfig 均经此/反向函数，
+  新增档位只改此处。 }
+function ParseSandboxMode(const AValue: string): TSandboxMode;
+{ D29: 档位 → config 值（ParseSandboxMode 反向；cli schema enum 构建用） }
+function SandboxModeToStr(const AMode: TSandboxMode): string;
+
 implementation
 
 uses
@@ -296,6 +303,23 @@ begin
     asCancelled: Result := 'Cancelled';
     asFailed: Result := 'Failed';
     asPausedWorkspace: Result := 'PausedWorkspace';
+  end;
+end;
+
+function ParseSandboxMode(const AValue: string): TSandboxMode;
+begin
+  if AValue = 'bwrap' then
+    Result := sbmBwrap
+  else
+    Result := sbmNone;  { 空/未知/其它 → 最保守（不包装） }
+end;
+
+function SandboxModeToStr(const AMode: TSandboxMode): string;
+begin
+  case AMode of
+    sbmBwrap: Result := 'bwrap';
+  else
+    Result := 'none';
   end;
 end;
 
@@ -998,9 +1022,7 @@ begin
 
   { D29: tools.sandbox → Exec 沙箱档位（none 缺省；bwrap 档位由 cli 层
     前置校验 BwrapAvailable，fail-closed）；tools.sandbox_writable → 可写挂载 }
-  FSandboxMode := sbmNone;
-  if ACfg.GetStr('tools.sandbox', 'none') = 'bwrap' then
-    FSandboxMode := sbmBwrap;
+  FSandboxMode := ParseSandboxMode(ACfg.GetStr('tools.sandbox', 'none'));
   FSandboxWritable := ACfg.GetStrArray('tools.sandbox_writable');
 end;
 
