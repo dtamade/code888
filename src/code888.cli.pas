@@ -50,6 +50,7 @@ type
     ccSessionId,   { -s id：有则载，无则建 }
     ccDoctor,      { M11: 环境自检 }
     ccCompletion,  { M11: shell 补全生成 }
+    ccSessionList,  { D19: session list——当前 workspace 会话列表（含绑定缓存） }
     ccUnknown
   );
 
@@ -75,6 +76,10 @@ function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   tools.net_allowed_domains）；纯数据无 IO，可单测。 }
 function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
+{ D19: session list 纯格式化——plain 多行文本（含 bound_worktree_id）}
+function SessionMetaToPlain(const AList: TSessionMetaArray): string;
+{ D19: session list 纯格式化——JSON 数组（逐条复用 session.MetaToJSON，零新 codec）}
+function SessionMetaToJSON(const AList: TSessionMetaArray): string;
 { M12 S2: server lsp --stdio }
 function RunLspStdioServer: Integer;
 { M12 S11: 端口解析（全数字 → UInt16；非法/越界 → 0）}
@@ -179,6 +184,7 @@ begin
   WriteLn('  help, --help     Show this help');
   WriteLn('  analyze <prompt…>  Run a single analysis turn (uses session store)');
   WriteLn('  doctor           Environment self-check (--format json)');
+  WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  completion <shell>  Generate shell completion (bash|zsh)');
   WriteLn('  server lsp       LSP server over stdio (--stdio)');
   WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]);');
@@ -223,6 +229,43 @@ begin
     Result.ExecAllowlist := ACfg.GetStrArray('tools.exec_allowlist');
     Result.NetAllowlist := ACfg.GetStrArray('tools.net_allowed_domains');
   end;
+end;
+
+function SessionMetaToPlain(const AList: TSessionMetaArray): string;
+var
+  I: Integer;
+  LBind: string;
+begin
+  Result := '';
+  for I := 0 to High(AList) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    LBind := AList[I].BoundWorktreeId;
+    if LBind = '' then
+      LBind := '-';
+    Result := Result + AList[I].Id + '  ' + AList[I].UpdatedAt +
+      '  msgs=' + IntToStr(AList[I].MessageCount) +
+      '  events=' + IntToStr(AList[I].EventCount) +
+      '  bound=' + LBind;
+    if AList[I].Title <> '' then
+      Result := Result + '  ' + AList[I].Title;
+  end;
+end;
+
+function SessionMetaToJSON(const AList: TSessionMetaArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(AList) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    { 逐条复用 session.MetaToJSON（含 bound_worktree_id；单条 codec 唯一实现） }
+    Result := Result + MetaToJSON(AList[I]);
+  end;
+  Result := Result + ']';
 end;
 
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
@@ -388,6 +431,22 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'session' then
+  begin
+    { D19: session list——当前 workspace-key 会话列表（-c 同桶语义） }
+    if (PCount >= 2) and (Positional[1] = 'list') then
+    begin
+      Cmd := ccSessionList;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
 
   { bare -r/-c/-s already handled; unknown positional with session flag → usage }
   if (SessMode = csmResume) or (SessMode = csmContinue) or
@@ -439,6 +498,7 @@ var
   Rt: TRuntime;
   Msg: TMessage;
   K: Integer;
+  List: TSessionMetaArray;  { D19: session list 输出 }
   { M11: --format / --allow / --deny }
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
@@ -1074,7 +1134,7 @@ begin
         begin
           WriteLn('_code888_completion() {');
           WriteLn('    local cur="${COMP_WORDS[COMP_CWORD]}"');
-          WriteLn('    COMPREPLY=( $(compgen -W "version help analyze tui server doctor completion');
+          WriteLn('    COMPREPLY=( $(compgen -W "version help analyze session tui server doctor completion');
           WriteLn('        -r -c -s --config --tools --format --allow --deny" -- "$cur") )');
           WriteLn('}');
           WriteLn('complete -F _code888_completion code888');
@@ -1083,11 +1143,24 @@ begin
         if Shell = 'zsh' then
         begin
           WriteLn('#compdef code888');
-          WriteLn('_arguments ''1:command:(version help analyze tui server doctor completion)''');
+          WriteLn('_arguments ''1:command:(version help analyze session tui server doctor completion)''');
           Exit(0);
         end;
         WriteLn(StdErr, 'error: completion unsupported shell: ', Shell);
         Exit(5);
+      end;
+    ccSessionList:
+      begin
+        { D19: 当前 workspace-key 会话列表（含绑定缓存 bound_worktree_id；
+          --format json 输出数组，plain 逐行） }
+        Home := Code888Home;
+        WKey := EncodeWorkspaceKey(GetCwd);
+        List := ListSessions(Home, WKey);
+        if Fmt = 'json' then
+          WriteLn(SessionMetaToJSON(List))
+        else
+          WriteLn(SessionMetaToPlain(List));
+        Exit(0);
       end;
     ccUnknown:
       begin

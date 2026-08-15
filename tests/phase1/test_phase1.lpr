@@ -302,6 +302,65 @@ begin
   end;
 end;
 
+{ D19: session list 纯格式化（plain/JSON 含 bound_worktree_id）+ 命令解析 }
+procedure TestSessionListFormat;
+var
+  Arr: TSessionMetaArray;
+  M: TSessionMeta;
+  Plain, Json: string;
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Id: string;
+begin
+  { 构造两条 meta：有绑定 + 无绑定 }
+  SetLength(Arr, 2);
+  M := Default(TSessionMeta);
+  M.Id := 's1';
+  M.WorkspaceKey := 'wk';
+  M.Root := '/r';
+  M.Title := 't1';
+  M.EventCount := 3;
+  M.MessageCount := 2;
+  M.UpdatedAt := '2026-08-16T00:00:00Z';
+  M.BoundWorktreeId := 'wt-a';
+  Arr[0] := M;
+  M := Default(TSessionMeta);
+  M.Id := 's2';
+  M.WorkspaceKey := 'wk';
+  M.Root := '/r';
+  M.Title := '';
+  M.EventCount := 1;
+  M.MessageCount := 0;
+  M.UpdatedAt := '2026-08-15T00:00:00Z';
+  M.BoundWorktreeId := '';
+  Arr[1] := M;
+
+  Plain := SessionMetaToPlain(Arr);
+  CheckTrue(Pos('s1', Plain) > 0, 'plain has id');
+  CheckTrue(Pos('bound=wt-a', Plain) > 0, 'plain has bound');
+  CheckTrue(Pos('bound=-', Plain) > 0, 'plain empty bound dash');
+  CheckTrue(Pos('t1', Plain) > 0, 'plain has title');
+
+  Json := SessionMetaToJSON(Arr);
+  CheckTrue(Pos('"bound_worktree_id":"wt-a"', Json) > 0, 'json bound');
+  CheckTrue(Pos('"bound_worktree_id":""', Json) > 0, 'json empty bound');
+  CheckTrue(Pos('"message_count":2', Json) > 0, 'json msg count');
+
+  { 空列表：plain 空串 / json [] }
+  SetLength(Arr, 0);
+  CheckEqual('', SessionMetaToPlain(Arr), 'plain empty list');
+  CheckEqual('[]', SessionMetaToJSON(Arr), 'json empty list');
+
+  { 命令解析：session list → ccSessionList；session foo → 未知（1） }
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['session', 'list'], Cmd, Rest, Mode, Id)), 'parse ok');
+  CheckTrue(Cmd = ccSessionList, 'session list parsed');
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['session', 'foo'], Cmd, Rest, Mode, Id)), 'unknown subcommand');
+end;
+
 procedure TestCliM11Doctor;
 begin
   { doctor：干净环境（build 存在）→ 0；--format json 一致 }
@@ -4997,6 +5056,7 @@ begin
   T.Test('cli --format (M11)', @TestCliM11Format);
   T.Test('cli --allow/--deny (M11)', @TestCliM11AllowDeny);
   T.Test('cli build analyze perm ctx single point (M11/D-Deep7)', @TestBuildAnalyzePermissionContext);
+  T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
