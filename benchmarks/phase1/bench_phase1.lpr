@@ -22,10 +22,13 @@ uses
   nextpas.core.git,
   code888.protocol,
   code888.session,
+  code888.config,
   code888.provider,
   code888.provider.fake,
   code888.runtime,
-  code888.workspace.git;
+  code888.workspace.git,
+  code888.workspace.permission,
+  code888.server.rpc;
 
 var
   GFake: TLLMProvider;
@@ -146,6 +149,97 @@ begin
   ACtx.SetBytes(20 * 64);
 end;
 
+procedure BenchSessionCompact(const ACtx: IBenchContext);
+var
+  I, J: Integer;
+  S: TSession;
+begin
+  for I := 1 to 3 do
+  begin
+    S := TSession.Create('bench-compact');
+    for J := 1 to 1000 do
+      S.AppendMessage(MakeTextMessage('u' + IntToStr(J), mrUser,
+        'message body line ' + IntToStr(J)));
+    S.Compact(50);
+    BenchBlackBoxInt64(S.MessageCount);
+    S.Free;
+  end;
+  ACtx.SetBytes(3 * 1000 * 48);
+end;
+
+procedure BenchPermissionDecide(const ACtx: IBenchContext);
+var
+  I: Integer;
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  D: TPermissionDecision;
+begin
+  Spec := MakeToolSpec('exec', 'run a command',
+    '{"command":"ls -la /home/bench"}', pcExec, seNone);
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/home/bench/root';
+  Ctx.CanonicalRoot := Ctx.LogicalRoot;
+  Ctx.ExecAllowlist := ['ls'];
+  SetLength(Ctx.ExecDenylist, 1);
+  Ctx.ExecDenylist[0] := 'rm';
+  for I := 1 to 200 do
+  begin
+    D := Decide(Spec, Ctx);
+    BenchBlackBoxInt64(Ord(D.Allowed));
+  end;
+  ACtx.SetBytes(200 * 16);
+end;
+
+procedure BenchConfigReload(const ACtx: IBenchContext);
+var
+  I: Integer;
+  C: TConfig;
+  Dir, L1, L2, L3: string;
+begin
+  Dir := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_cfg']);
+  nextpas.core.fs.RemoveAll(Dir);
+  nextpas.core.fs.MkdirAll(Dir);
+  L1 := nextpas.core.fs.PathJoin([Dir, 'base.toml']);
+  L2 := nextpas.core.fs.PathJoin([Dir, 'user.toml']);
+  L3 := nextpas.core.fs.PathJoin([Dir, 'local.toml']);
+  nextpas.core.fs.WriteFileText(L1,
+    '[a]' + LineEnding + 'k1 = "base"' + LineEnding);
+  nextpas.core.fs.WriteFileText(L2,
+    '[a]' + LineEnding + 'k2 = "user"' + LineEnding);
+  nextpas.core.fs.WriteFileText(L3,
+    '[a]' + LineEnding + 'k3 = "local"' + LineEnding);
+  try
+    for I := 1 to 20 do
+    begin
+      C := TConfig.Create([L1, L2, L3]);
+      BenchBlackBoxInt64(Length(C.ToJson));
+      C.Free;
+    end;
+  finally
+    nextpas.core.fs.RemoveAll(Dir);
+  end;
+  ACtx.SetBytes(20 * 192);
+end;
+
+procedure BenchServerJsonRpc(const ACtx: IBenchContext);
+var
+  I: Integer;
+  Req: string;
+  Dec: TJsonRpcDecodeResult;
+  Res: TJsonRpcMessage;
+  Out: string;
+begin
+  Req := '{"jsonrpc":"2.0","id":7,"method":"code888/status","params":{"v":1}}';
+  for I := 1 to 200 do
+  begin
+    Dec := DecodeJsonRpcMessage(Req);
+    Res := MakeJsonRpcResult('7', '{"ok":true,"state":"idle"}');
+    Out := EncodeJsonRpcMessage(Res);
+    BenchBlackBoxInt64(Length(Out) + Ord(Dec.Ok));
+  end;
+  ACtx.SetBytes(200 * 96);
+end;
+
 begin
   ClearProviderRegistry;
   GFake := TFakeProvider.Create('bench-reply');
@@ -160,7 +254,11 @@ begin
       .Add('provider.Fake.ChatCompletion.deltas', @BenchFakeChatCompletion)
       .Add('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn)
       .Add('git.DiffEx.two-file', @BenchGitDiffEx)
-      .Add('git.Blame.small', @BenchGitBlame);
+      .Add('git.Blame.small', @BenchGitBlame)
+      .Add('session.Compact.1000-msgs', @BenchSessionCompact)
+      .Add('permission.Decide.exec-hot', @BenchPermissionDecide)
+      .Add('config.Reload.3layer', @BenchConfigReload)
+      .Add('server.JsonRpc.roundtrip', @BenchServerJsonRpc);
     GResults := GSuite.Run;
     GResults := nil;
   finally

@@ -20,6 +20,10 @@ protocol.MakeTextMessage:200
 runtime.RunTurn.FoldStreamDeltas:5000
 git.DiffEx.two-file:20000
 git.Blame.small:15000
+session.Compact.1000-msgs:30000
+permission.Decide.exec-hot:5000
+config.Reload.3layer:15000
+server.JsonRpc.roundtrip:15000
 "
 fail=0
 matched=0
