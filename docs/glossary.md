@@ -4,7 +4,7 @@
 > **纪律**：本表只做「索引 + 一句话」，不复制权威内容；与源冲突时以源为准。
 > **同步纪律**：D 新增 → design-conventions §7 + 本表 §1 同批更新；S 收口 → 当日同步 ROADMAP §8 + 本表 §3；M 一句话随 ROADMAP §1.3（规范见 design-conventions §6.3）。
 
-## 1. 决策编号（D1–D28）
+## 1. 决策编号（D1–D29）
 
 权威：[`design-conventions.md`](./design-conventions.md) §7 决策表（**冻结**）。D = 定型的设计决策，代码与文档必须遵守。
 
@@ -38,6 +38,7 @@
 | D26 | worktree Apply L1+L2 必达；materializer 默认 auto（linked 优先）；L3 dirty 默认关 | worktree CONTRACT |
 | D27 | TUI：Agent 只经 runtime；呈现只经 core.tui 并强制反哺 | tui CONTRACT |
 | D28 | 真 Provider：core.http+json 上自写协议适配（无厂商 SDK） | provider CONTRACT + vendor-protocols |
+| D29 | OS sandbox：core.process 子进程包裹门面（bwrap 优先） | design-conventions §7 + bridge |
 
 ## 2. 模块编号（M1–M13）
 
@@ -49,14 +50,14 @@
 | M2 | session | 落盘/恢复/压缩/`-r -c -s`（D19） |
 | M3 | provider | Fake/Replay + 双协议 + HTTP 包装（D28） |
 | M4 | workspace/permission | 裁决只看 class；Exec/Net 白名单 |
-| M5 | workspace/git | core.git 只读门面（Status 落地；Diff/Log 占位） |
+| M5 | workspace/git | core.git 只读门面（Status/Diff/Log 落地；首刀收口 2026-08-15） |
 | M6 | workspace | 编排层：Command/Event 总线 + 状态机（D15/D16） |
 | M7 | worktree + tools | lifecycle 实际 IO + 语义工具集（D13/D14/D25/D26） |
 | M8 | runtime | 状态机编排完备（D1/D21） |
 | M9 | config | TOML 加载/分层/热重载/schema 校验（D9） |
-| M10 | hooks | 事件扩展点（注册表 + 触发点接线） |
+| M10 | hooks | 事件扩展点（S1-S5：注册表 + 触发点 + matcher 三档门 + 信任分层；外部执行器预留） |
 | M11 | cli | 旗标/子命令分发 + 会话旗标 + analyze 真跑/--tools/Exec 真执行（D23） |
-| M12 | server | JSON-RPC/LSP 池 + 并发 + 非阻塞控制面（D24） |
+| M12 | server | JSON-RPC/LSP 池 + 并发 + 鉴权/订阅/UDS/schema（D24） |
 | M13 | tui | 三区 + slash + picker + 子树搜索 + 对话对比（D10/D27，S1–S44 全 DONE） |
 
 ## 3. 深化编号（S）
@@ -65,13 +66,13 @@ S = 模块内「深化项」计数（某模块的 S1、S2…独立编号），�
 
 - worktree：S1–S38（lifecycle 强化全闭环）
 - tools：S1–S10（IsPathSafe → 审批流程）
-- server：S1–S14（JSON-RPC 消息层 → 非阻塞控制面）
+- server：S1–S15（JSON-RPC 消息层 → 非阻塞控制面 → 后置刀四件）
 - config：S1–S4（TOML facade → 值校验 schema）
-- hooks：S1–S3（注册表 → WorkspaceEvent 接线）
+- hooks：S1–S5（注册表 → WorkspaceEvent 接线 → S4 matcher 三档门 → S5 信任分层）
 - tui：S1–S44（含 S44 对话对比；含 S32+/S33b/S35b/S38+/S38+2/S38+3/S39+ 后缀；切片节奏见 ROADMAP §8 与 tui/TREE.md §3.3）
 - runtime：S11–S16（预算/重试/压缩/观察者）
 - cli：S2（analyze --tools 装配）；analyze 真跑/--config 无独立 S 编号
-- protocol：S10（审批缓存 ApprovalStore；见 :93 自引用）
+- protocol：S10（审批缓存 ApprovalStore）
 
 ## 4. 架构缩写
 

@@ -6,7 +6,7 @@
 ## 1. 现在在哪
 
 - **代码骨架 P1+P2 已竖切打通**：protocol → session → provider（含多轮 tool 原生 wire）→ runtime → cli 全链可跑
-- **模块状态**：M1–M7、M9、M12 DONE；M8 runtime 增量 S11-S16、M10 hooks S1-S3、M11 cli；**M13 tui 增量（S1–S44 全 DONE）**（33 套件全绿；佐证 tui/TREE.md §3.3、CLOSEOUT-M13.md）
+- **模块状态**：M1–M7、M9、M10、M12 DONE（M12 后置刀四件 2026-08-15 收口）；M8 runtime 增量（S11-S16 全 DONE + 四刀收口 2026-08-14）；M11 cli 增量（限定，收口点 DONE 2026-08-14）；**M13 tui 增量（S1–S44 全 DONE）**（33 套件全绿；佐证 tui/TREE.md §3.3、CLOSEOUT-M13.md）
 - **测试**：`make test` 全绿 — **33 套件（13 门测目标）**；数字唯一记录在 ROADMAP §8，此处不复制明细
 - **文档体系已立**：`AGENTS.md` / design-conventions / ROADMAP / 14 模块 README（含 CONTRACT）+ ARCHITECTURE（4 张 Mermaid 架构图）/ testing.md / glossary / user-guide
 
@@ -24,11 +24,11 @@
 **以 ROADMAP §4 为准**：当前无 NEXT 模块（M13 tui 已 S1–S44 全 DONE，不再列为候选）→ 增量队列。
 
 ```text
-增量队列（按依赖序，详见 ROADMAP §4）：
-1. M11 cli 深化（--tools/Exec 已真执行）
-2. M8 runtime 编排完备
-3. M10 hooks 接线（runtime 五触发点）
-4. M5 git Diff/Log —— 阻塞于 core.git diff/revwalk facade（反哺后收口）
+剩余增量队列（详见 ROADMAP §4；M8 四刀 / M11 收口点 / M10 S1-S5 / M5 首刀 / M12 后置刀均已收口）：
+1. M10 hooks —— 外部执行器 CONTRACT 预留（唯一显式未做项）
+2. M13 tui —— 收口判定（S1-S44 全 DONE，33 套件全绿）
+3. M5 git —— 整模块 DONE 待更深语义（blame / diff 参数化）
+4. M11 cli —— 增量（限定）收尾
 ```
 
 ## 4. 环境与约定
@@ -40,7 +40,7 @@
 
 ## 5. 坑与未决
 
-- **M5 git 未标 DONE**：Diff / 多提交 Log 是占位桩，等 core.git 补 facade
+- **M5 git 已收口**：Diff/Log 首刀（core merge `5f41c2e7c`，21 门测绿）；整模块 DONE 待更深语义（blame / diff 参数化）
 - `asPausedWorkspace` 状态枚举占位，未接线（workspace 突变协作恢复，将来）
 - 文档引链：改文件名/标题后跑 `make docs-check`
 - 三个对照仓只读参考，**不** `uses`

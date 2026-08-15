@@ -115,7 +115,7 @@
 
 | | codex | opencode | grok-build |
 |--|-------|----------|------------|
-| 域模型 | `codex-rs/protocol/src/models.rs`（ResponseItem、ContentItem）、`items.rs`（TurnItem、Reasoning、Phase） | `packages/llm/src/schema/messages.ts`、`events.ts`（**Usage/Finish/全谱 Event**）、`protocols/*.ts` | `xai-grok-sampling-types`：`ChatContentBlock`、`ToolCallDelta`、`FinishReason`、`Usage` |
+| 域模型 | `codex-rs/protocol/src/models.rs`（ResponseItem、ContentItem、MessagePhase）、`items.rs`（TurnItem、Reasoning） | `packages/llm/src/schema/messages.ts`、`schema/events.ts`（**Usage/Finish/全谱 Event**）、`protocols/*.ts` | `xai-grok-sampling-types`：`ChatContentBlock`、`ToolCallDelta`、`FinishReason`、`Usage` |
 | 供应商/流 | `codex-api` | `protocols/openai-*.ts`、`anthropic-messages.ts`、`utils/tool-stream.ts` | shell stream + sampling-types chunk |
 | 宜看 | 域/传输分离；**大类型取舍** | Event 谱、Usage 不变量、分文件映射 | ToolCallDelta **跨 chunk 拼装**注释 |
 
@@ -170,7 +170,7 @@
 
 | 决策点 | 采纳 | 理由 |
 |--------|------|------|
-| 薄句柄只含 id+元数据+状态快照 | 三仓一致采纳（codex SpawnAgentResult / opencode task Info / grok-build SubagentSnapshotStatus） | `TSubagentHandle` 值语义；Id 唯一寻址 |
+| 薄句柄只含 id+元数据+状态快照 | 三仓一致采纳（codex SpawnAgentResult / opencode task Info / grok-build SubagentSnapshotStatus；2026-08-15 实证核验：codex 句柄实为 id+nickname，状态快照不入句柄） | `TSubagentHandle` 值语义；Id 唯一寻址，状态走查询 |
 | 注册表只存元数据、不持执行体引用 | 借鉴 codex `Weak<ThreadManagerState>` 防环 + grok-build coordinator 持控制 token | `TSubagentHandle` 全值字段 = 天然弱注册表 |
 | 取消/失败/完成状态分离建模 | 借鉴 grok-build `Cancelled/Failed/Completed` | `ssRunning/ssDone/ssFailed/ssCancelled` |
 | 子代理错误透传 tool_result（不再吞成 cancelled） | 借鉴 grok-build completed{cancelled}/failed 区分 | M8 ④ 顺带修正 S32：`'run_agent: cancelled'` 精确匹配区分取消 vs 错误 |
@@ -187,7 +187,7 @@
 
 **code888（M12 后置刀已落地，2026-08-15）：**
 - 借鉴 codex：**本机文件权限即认证**（UDS socket 0600 + 父目录 0700，越权拒启）+ **常量时间比较**（`ConstantTimeStrEq` 双循环到 max len，长度差天然非零——防 timing side-channel）+ initialize 每连接 opt-out 语义（code888 = 白名单缺省全收，向后兼容）。
-- 借鉴 opencode：**`service start` 32B 随机密码 + 0600 文件**模式 → code888 `ResolveServerToken`：env `CODE888_SERVER_PASSWORD` → `<home>/server.auth`（0600，组/他位越权拒启）→ 首启 `SecureRandomBytes` 32B hex secret 落盘；`code888/auth` 握手指纹对齐。
+- 参考 opencode：**env 密码模式**（`OPENCODE_SERVER_PASSWORD` 预设，无自动生成/落盘；desktop sidecar 用 randomUUID 经 env 传递，**2026-08-15 实证核验修正**：原记「service start 32B 随机密码 + 0600 文件」不存在）→ code888 `ResolveServerToken`：env `CODE888_SERVER_PASSWORD` → `<home>/server.auth`（0600，组/他位越权拒启）→ 首启 `SecureRandomBytes` 32B hex secret 落盘；`code888/auth` 握手指纹对齐。「env 优先 + 文件持久化 secret + 首启自动生成」为 code888 自定（codex `--ws-token-file` 亦为文件承载 secret，但无自动生成）。
 - 借鉴 grok-build：**UDS 文件权限控制面** → `code888 server daemon --uds <path>`（core `UnixListen` 反哺：bind 前 unlink + chmod 0600）+ `code888/control/ping|status|shutdown`。
 - 拒绝/修正：codex 的「非回环拒绝」（其含义是未显式配置即拒）因首启自动生成使 token 永非空，改为「非回环放行 + 启动提示 token 位置」（与 opencode 全时密码语义一致，默认安全）；grok-build 的字节代理桥（无反向请求通道，不必要）。
 - 自定：**停机机制**——阻塞 `accept` 无法被 close 唤醒（Linux 语义），`ServeAcceptLoop` 用非阻塞 `TryAccept` + `IEvent.WaitTimeout(50ms)` 节拍（shutdown `SetEvent` 立即唤醒）+ `GPool.Shutdown` 等存量连接自然结束（优雅关停）；订阅过滤用**专用递归锁 `FSubMut`**（hook 回调发生在 `FTableMut` 持锁上下文，共表锁 = 非递归互斥重入死锁）。
@@ -219,16 +219,17 @@
 
 | | codex | opencode | grok-build |
 |--|-------|----------|------------|
-| diff 获取 | git2 crate（库级，无 CLI） | 进程 `git diff --unified=N`（File.Diff = {path, status, additions, deletions, patch}） | 无 diff 面（仅 worktree parent provenance） |
-| hunk/行 | unified diff 解析（analytics 指纹用） | 行级 patch 文本（自带前缀） | — |
-| 历史遍历 | git2 revwalk | 进程 `git log` | — |
-| 父链 | git2 commit parent | — | — |
+| diff 获取 | **gix（gitoxide）库** + `git apply` CLI 应用（无 git2/libgit2；2026-08-15 实证核验） | 进程 `git diff --unified=N`（File.Diff = {path, status, additions, deletions, patch}） | 进程 `git diff` + numstat/patch 解析（GitDiff RPC） |
+| hunk/行 | unified diff 生成仅服务 memories 变更检测（非 analytics） | 行级 patch 文本（自带前缀） | `xai-hunk-tracker` hunk 行解析 |
+| 历史遍历 | 无 revwalk/父链遍历 | 无 `git log` 遍历（仅 `rev-list` 找根提交） | — |
+| 父链 | — | — | — |
 
 **code888（M5 首刀已落地，core merge `5f41c2e7c`）：**
 - 借鉴 opencode：**文件级 delta**（OldPath/NewPath/Status/Additions/Deletions）+ hunk 级结构（OldStart/OldCount/NewStart/NewCount/Header/Lines）——code888 `TGitDiff{File,Hunk}` 同构；hunk 行自带前缀字符（`' '`/`'+'`/`'-'`）对齐 opencode patch 语义。
-- 借鉴 codex：**库级实现**（git2 ↔ code888 用 libgit2 绑定，`git_diff_tree_to_workdir_with_index` 等），不 spawn CLI 当主路径——符合 D11（core facade 内实现，code888 只 uses `nextpas.core.git`）。
-- 拒绝：grok-build 无 diff/revwalk 参考面（其 git 面仅 worktree 创建 provenance，无法借鉴）；opencode 的 CLI 主路径（多进程 + 解析开销 + 平台依赖，code888 以 libgit2 原生实现替代）。
-- 自定：revwalk 默认 `GIT_SORT_TOPOLOGICAL or GIT_SORT_TIME`（对齐 `git log` 新→旧）；`RevWalk(ASpec, ALimit)` 起点支持任意 revspec（`''`=HEAD，非法 spec 抛 EGitError——门测 TC-EDGE-003）；`ParentOIDString(AIndex)` 越界返回 `''`（不抛错，供调用方判定根提交）；core 反哺附带修复 GetHeadCommit 的 TGitReference 泄漏（既有 bug，test_git unfreed 9→0）。
+- 借鉴 codex：**库级路线**——codex 用 gix（gitoxide）库且 diff 应用走 `git apply` CLI；code888 更进一步，diff 获取与应用都走纯 libgit2 绑定（`git_diff_tree_to_workdir_with_index` 等），不 spawn CLI 当主路径（符合 D11）。
+- 借鉴 grok-build：**hunk 行解析**思路（`xai-hunk-tracker`；2026-08-15 实证核验修正——grok-build 实际有完整 diff/hunk 面，原「无参考面」记法有误）。
+- 拒绝：opencode/grok-build 的进程 CLI 主路径（多进程 + 解析开销 + 平台依赖）；codex 的 `git apply` CLI 应用侧（code888 无 CLI 主路径）。
+- 自定：revwalk 默认 `GIT_SORT_TOPOLOGICAL or GIT_SORT_TIME`（对齐 `git log` 新→旧；三家均无历史遍历可鉴——opencode 仅 `rev-list` 找根提交）；`RevWalk(ASpec, ALimit)` 起点支持任意 revspec（`''`=HEAD，非法 spec 抛 EGitError——门测 TC-EDGE-003）；`ParentOIDString(AIndex)` 越界返回 `''`（不抛错，供调用方判定根提交）；core 反哺附带修复 GetHeadCommit 的 TGitReference 泄漏（既有 bug，test_git unfreed 9→0）。
 
 ---
 
@@ -264,7 +265,9 @@
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  
 - 新增强制对照主题：扩 §3，不在 14 模块复制长文。  
 - opencode 目录随 monorepo 变化：以该仓 README / `packages/*` 为准重扫。  
-- 2026-08-15：新增 §3.12 git diff/revwalk（M5 首刀：借鉴 opencode 文件级 delta + hunk 结构、codex 库级实现；拒绝 grok-build 无参考面；revwalk TOPOLOGICAL|TIME + ParentOIDString 越界空串自定）。
+- 2026-08-14：新增 §3.8 agent 循环/steer 对照深化（M8 四刀：输入队列 admit/promote、预算加权提醒、doom-loop/max-steps 收尾、子代理控制面）。  
+- 2026-08-15：新增 §3.9 daemon 鉴权 / UDS 控制面（M12 后置刀）+ §3.11 hooks 门面（M10 S4/S5）对照深化。  
+- 2026-08-15：§3.12 git diff/revwalk 对照（M5 首刀）+ **实证核验修正**——① opencode 无 `service start` 32B 密码落盘（§3.9 改 env 预设模式 + code888 自定组合）；② codex 为 gix + `git apply` CLI 而非 git2 纯库级、无 revwalk/父链（§3.12），句柄不含状态快照（§3.8④），MessagePhase 归属 models.rs（§3.7）；③ grok-build 实有完整 diff/hunk 面（`xai-grok-workspace` GitDiff RPC + `xai-hunk-tracker`，§3.12 hunk 行解析改列借鉴）。
 
 ---
 
