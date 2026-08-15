@@ -81,6 +81,8 @@ type
     FTools: array of TToolSpec;
     FPermCtx: TPermissionContext;
     FToolCtx: TToolContext;
+    { S12: Exec 工具单次超时（ms；0=core 默认；ApplyConfig 读 tools.exec_timeout_ms） }
+    FExecTimeoutMs: Int64;
     FMaxToolRounds: Integer;
     FApprovalStore: TApprovalStore;
     FConfirmCallback: TConfirmCallback;
@@ -296,6 +298,7 @@ begin
   FToolCtx.GitRepo := nil;
   FToolCtx.OnProgress := nil;
   FToolCtx.OnStream := nil;
+  FToolCtx.ExecTimeoutMs := 0;  { S12: tools.exec_timeout_ms 经 ApplyConfig 注入 }
   FMaxToolRounds := 10;
   FApprovalStore := EmptyApprovalStore;
   FConfirmCallback := nil;
@@ -972,6 +975,9 @@ begin
       FHookRegistry.SetToolGateEnabled(True);
       FHookRegistry.SetTrustedSources(ACfg.GetStrArray('hooks.trusted_sources'));
     end;
+
+  { S12: tools.exec_timeout_ms → Exec 工具超时（0/未配置=core 默认） }
+  FExecTimeoutMs := ACfg.GetInt('tools.exec_timeout_ms', 0);
 end;
 
 procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);
@@ -1293,6 +1299,8 @@ var
   Decision: TPermissionDecision;
   Invoke: TToolInvoke;
   InputVal: TJsonValue;
+  { S11: 调用侧 schema 校验错误描述 }
+  CheckErr: string;
   ApproveKey: string;
   ApproveOk: Boolean;
   ConfirmReason: string;
@@ -1459,6 +1467,21 @@ begin
         TryJsonParse('{}', Doc2);
         InputVal := Doc2.Root;
       end;
+
+      { S11: 调用侧 schema 校验——非法 → ToolFailure 不入 Invoke（对照 opencode Tool.make decode） }
+      if FoundSpec then
+      begin
+        CheckErr := ValidateToolInput(Spec, InputVal);
+        if CheckErr <> '' then
+        begin
+          SubParts[I] := MakeToolResultPart(
+            MakeToolResultError(SubCalls[I].Id, esExecuting, CheckErr));
+          Continue;
+        end;
+      end;
+      { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
+      FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
+
       ToolRes := Default(TToolResult);
       if Invoke(FToolCtx, InputVal, ToolRes) then
       begin
@@ -1546,6 +1569,8 @@ var
   Doc: IJsonDocument;
   InputVal: TJsonValue;
   FoundSpec: Boolean;
+  { S11: 调用侧 schema 校验错误描述 }
+  CheckErr: string;
   { P8: 可见工具计数（两遍法过滤用） }
   VisibleTools: Integer;
   { S5: 并行执行 }
@@ -1774,6 +1799,30 @@ begin
             Break;
           end;
       end;
+
+      { S11: 调用侧 schema 校验——非法 → ToolFailure 不入 Invoke（对照 opencode Tool.make decode）。
+        两路（并行/串行）共用：并行收集前统一校验，hook 观测原始输入不变 }
+      if FoundSpec then
+      begin
+        if TryJsonParse(string(ToolCalls[I].Input), Doc) and Assigned(Doc) then
+          InputVal := Doc.Root
+        else
+        begin
+          TryJsonParse('{}', Doc);
+          InputVal := Doc.Root;
+        end;
+        CheckErr := ValidateToolInput(Spec, InputVal);
+        if CheckErr <> '' then
+        begin
+          ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, CheckErr);
+          Parts[I] := MakeToolResultPart(ToolRes);
+          FireHook(htPostToolUse, 'tool_result',
+            MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
+          Continue;
+        end;
+      end;
+      { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
+      FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
 
       if CanParallel then
       begin

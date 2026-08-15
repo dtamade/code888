@@ -83,6 +83,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 ### 4.3 实参来源优先级（D-Deep2）
 
 `call_input` 为工具调用实参的权威来源；`Spec.Input`（JSON Schema）仅作 fallback 兼容简化输入。JSON 字段提取经 `nextpas.core.json`（`TryJsonParse` + `ObjectGet`），非法 JSON 安全降级为空。
+**修复登记（2026-08-15）**：`ExecInputCandidate` 曾以 `Spec.Input` 优先（runtime 场景会拿 schema 当命令文本，Exec 裁决恒拒绝）；已对齐 `PathCandidate`——`call_input` 优先、`Spec.Input` 兜底（门测 `runtime exec timeout config (S12)` 覆盖回归）。
 
 公开 helpers：`CheckPath` / `CheckExecAllowlist` / `CheckExecDenylist` / `CheckNetAllowlist` / `CheckNetDenylist` / `ExecCommandPrincipal` / `NetHostFromInput` / `PathCandidate` / `HasCommandChain` / `IsProtectedMetadataPath`。
 

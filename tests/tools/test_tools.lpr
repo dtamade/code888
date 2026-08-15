@@ -750,6 +750,122 @@ begin
   CheckEqual(50, S9StreamItems[2].ProgressPct, 'progress pct');
 end;
 
+{ ── S11: 调用侧输入 schema 校验 ────────────────────────────────────────── }
+
+function MakeSchemaSpec(const ASchema: string): TToolSpec;
+begin
+  Result := Default(TToolSpec);
+  Result.Name := 'SchemaTest';
+  Result.Input := TOwnedJson(ASchema);
+  Result.Class_ := pcRead;
+end;
+
+function ParseInputValue(const AJson: string;
+  var ADoc: IJsonDocument): TJsonValue;
+begin
+  if TryJsonParse(AJson, ADoc) and Assigned(ADoc) then
+    Result := ADoc.Root
+  else
+    Result := Default(TJsonValue);
+end;
+
+procedure TestValidateInputOk;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+begin
+  Spec := MakeSchemaSpec('{"type":"object","properties":{"path":{"type":"string"}}}');
+  Val := ParseInputValue('{"path":"a.txt"}', Doc);
+  CheckEqual('', ValidateToolInput(Spec, Val), 'valid input passes');
+end;
+
+procedure TestValidateInputMissingRequired;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+begin
+  Spec := MakeSchemaSpec(
+    '{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}');
+  Val := ParseInputValue('{}', Doc);
+  CheckTrue(Pos('missing required "path"', ValidateToolInput(Spec, Val)) > 0,
+    'missing required flagged');
+end;
+
+procedure TestValidateInputTypeMismatch;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+begin
+  Spec := MakeSchemaSpec('{"type":"object","properties":{"path":{"type":"string"}}}');
+  Val := ParseInputValue('{"path":123}', Doc);
+  CheckTrue(Pos('expects string', ValidateToolInput(Spec, Val)) > 0,
+    'type mismatch flagged');
+end;
+
+procedure TestValidateInputUnknownField;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+begin
+  Spec := MakeSchemaSpec('{"type":"object","properties":{"path":{"type":"string"}}}');
+  Val := ParseInputValue('{"path":"a.txt","extra":1}', Doc);
+  CheckEqual('', ValidateToolInput(Spec, Val), 'unknown field allowed');
+end;
+
+procedure TestValidateInputNonObject;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+begin
+  Spec := MakeSchemaSpec('{"type":"object","properties":{"path":{"type":"string"}}}');
+  Val := ParseInputValue('42', Doc);
+  CheckTrue(Pos('must be an object', ValidateToolInput(Spec, Val)) > 0,
+    'non-object denied');
+end;
+
+procedure TestValidateInputEmptySchema;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+begin
+  Spec := MakeSchemaSpec('{}');
+  Val := ParseInputValue('{"anything":1}', Doc);
+  CheckEqual('', ValidateToolInput(Spec, Val), 'empty schema skips');
+end;
+
+procedure TestValidateInputNullAllowed;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+begin
+  Spec := MakeSchemaSpec('{"type":"object","properties":{"path":{"type":"string"}}}');
+  Val := ParseInputValue('{"path":null}', Doc);
+  CheckEqual('', ValidateToolInput(Spec, Val), 'null allowed');
+end;
+
+{ ── S12: per-tool Exec 超时 ────────────────────────────────────────────── }
+
+procedure TestExecTimeoutKills;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  R: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.ExecTimeoutMs := 150;
+  Val := ParseInputValue('{"command":"sleep 2"}', Doc);
+  CheckFalse(ToolExec(Ctx, Val, R), 'long run killed');
+  CheckTrue(Pos('timed out', R.Error) > 0, 'error mentions timed out');
+end;
+
 procedure TestTruncateShortText;
 var
   R: TToolResult;
@@ -1019,6 +1135,18 @@ begin
   T.Test('stream file chunk', @TestStreamFileChunk);
   T.Test('stream terminal chunk', @TestStreamTerminalChunk);
   T.Test('stream multiple chunks', @TestStreamMultipleChunks);
+
+  { S11: 调用侧输入 schema 校验 }
+  T.Test('validate input ok', @TestValidateInputOk);
+  T.Test('validate input missing required', @TestValidateInputMissingRequired);
+  T.Test('validate input type mismatch', @TestValidateInputTypeMismatch);
+  T.Test('validate input unknown field allowed', @TestValidateInputUnknownField);
+  T.Test('validate input non-object denied', @TestValidateInputNonObject);
+  T.Test('validate input empty schema skip', @TestValidateInputEmptySchema);
+  T.Test('validate input null allowed', @TestValidateInputNullAllowed);
+
+  { S12: per-tool Exec 超时 }
+  T.Test('exec timeout kills long run', @TestExecTimeoutKills);
 
   if not T.Run then
     Halt(1);

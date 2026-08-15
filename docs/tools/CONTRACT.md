@@ -241,6 +241,20 @@ Runtime 编排（`code888.runtime`）：
 6. 每个工具可在 `RegisterToolCap` 指定能力声明（S8）
 7. 审批缓存键 = `<tool_name>:<raw_input_json>`（S10）；不哈希、不归一化
 
+### 10.1 调用侧输入 schema 校验（S11，2026-08-15 落地）
+
+- `ValidateToolInput(spec, input): string`——按注册 schema 校验**调用侧**输入，返回错误描述，空=通过
+- 支持子集：顶层 `type=object`、`properties{field:type}`、`required[]`；未知字段放行（对既有调用宽松）；`null` 放行
+- 纯 core.json 解析（无 IO）；对照 opencode `Tool.make` decode——**非法 → ToolFailure 不入 Invoke**
+- runtime 接线：Decide/审批通过后、Invoke 前（主 + subagent 两分支），错误落 `esExecuting`，消息前缀 `tool_input_invalid`
+
+### 10.2 per-tool 参数化（S12，2026-08-15 落地）
+
+- `TToolContext.ExecTimeoutMs`：Exec 单次执行超时（毫秒；0=core 默认）→ `ToolExec` 用 `RunInTimeout`
+- config 键（cli schema 校验）：`tools.exec_timeout_ms`（0..3600000）、`tools.exec_allowlist`（Exec 命令主名）、`tools.net_allowed_domains`（Net 域名）
+- 接线：`runtime.ApplyConfig` 读 `tools.exec_timeout_ms` → 每轮工具调用注入 `FToolCtx.ExecTimeoutMs`；cli `analyze --tools` 组装点把两个白名单键读入 `PermissionContext.ExecAllowlist/NetAllowlist`（空=全 deny 不变）
+- 白名单**不**进工具层（工具无此语境；对照 code888 工具/权限分离，见 permission CONTRACT）
+
 ## 11. 错误契约
 
 - `ToolResult.error` 含阶段（与 protocol 一致）

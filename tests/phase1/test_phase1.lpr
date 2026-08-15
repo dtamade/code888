@@ -3106,6 +3106,189 @@ begin
   end;
 end;
 
+{ S12: ApplyConfig tools.exec_timeout_ms → Exec 工具实际超时（端到端） }
+procedure TestRuntimeExecTimeoutConfig;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Cfg: TConfig;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  CfgPath: string;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  { config：exec_timeout_ms=100 }
+  CfgPath := PathJoinN(['/tmp/code888-cfg', 'exec-timeout.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[tools]' + #10 +
+    'exec_timeout_ms = 100' + #10, PermDefault);
+
+  { 第一轮 Exec tool_use（sleep 2）；第二轮 text }
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_1';
+  D.ToolName := TOOL_EXEC;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_1';
+  D.ToolInput := TOwnedJson('{"command":"sleep 2"}');
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'finished';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+
+  Prov := TMultiTurnProvider.Create(D1, D2);
+
+  Sess := TSession.Create('s12-exec-timeout');
+  Rt := TRuntime.Create;
+  try
+    Cfg := TConfig.Create(CfgPath);
+    try
+      Rt.ApplyConfig(Cfg);
+    finally
+      Cfg.Free;
+    end;
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    SetLength(PermCtx.ExecAllowlist, 1);
+    PermCtx.ExecAllowlist[0] := 'sleep';
+    Rt.SetPermissionContext(PermCtx);
+    { Exec 能力声明 NeedsConfirm=true；测试用默认放行回调 }
+    S10ConfirmResult := True;
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('run sleep');
+
+    CheckEqual(2, Prov.CallCount, 'tool round + finish text');
+    CheckEqual(4, Sess.MessageCount, '4 messages');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'exec killed by timeout');
+    CheckTrue(Pos('timed out', ToolResults[0].Error) > 0,
+      'tool result mentions timeout: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ S11: 调用侧 schema 校验——类型不符的输入不入 Invoke（runtime 集成）。
+  用 WriteFile：path 在根内（permission 放行）+ content 类型错（schema 拦截） }
+procedure TestRuntimeInvalidToolInput;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  { 第一轮 WriteFile tool_use：content 是 number（schema 要求 string）→ 校验拦截 }
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_1';
+  D.ToolName := TOOL_WRITEFILE;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_1';
+  D.ToolInput := TOwnedJson('{"path":"a.txt","content":123}');
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'ignored';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+
+  Prov := TMultiTurnProvider.Create(D1, D2);
+
+  Sess := TSession.Create('s11-bad-input');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('write');
+
+    CheckEqual(2, Prov.CallCount, 'tool round + finish text');
+    CheckEqual(4, Sess.MessageCount, '4 messages');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'invalid input rejected');
+    CheckTrue(Pos('tool_input_invalid', ToolResults[0].Error) > 0,
+      'tool result mentions schema violation: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { 缺省 config：setter 默认保持（默认 10 轮工具上限） }
 procedure TestRuntimeApplyConfigDefaults;
 var
@@ -4761,6 +4944,8 @@ begin
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
+  T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);
+  T.Test('runtime invalid tool input (S11)', @TestRuntimeInvalidToolInput);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);

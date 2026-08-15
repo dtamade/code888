@@ -85,6 +85,8 @@ tools 是**语义能力注册与执行层**：对外暴露 `Tool` 记录（含 `
 | 结果 | `ToolResult` | 成功 output / 失败 error（含阶段） | protocol + CONTRACT |
 | 权限类 | `PermissionClass` | Pure…Meta；裁决只看 class | [CONTRACT.md](CONTRACT.md) §3 |
 | 注册/查找 | `RegisterTool` / `FindTool` | 工具表（实现阶段 facade） | [ARCHITECTURE.md](ARCHITECTURE.md) §2 |
+| 输入校验 | `ValidateToolInput` | S11：调用侧 schema 校验（非法不入 Invoke） | [CONTRACT.md](CONTRACT.md) §10.1 |
+| per-tool 参数 | `ToolContext.ExecTimeoutMs` | S12：Exec 超时（ms；0=core 默认） | [CONTRACT.md](CONTRACT.md) §10.2 |
 
 ### 3.1 公开类型速查
 

@@ -226,8 +226,10 @@ function ExecInputCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext
 var
   Raw, Extracted: string;
 begin
-  { Spec.Input 优先（命令行/JSON）；空 schema 则回落 CallInput }
-  Raw := EffectivePayload(string(Spec.Input), Ctx.CallInput);
+  { CallInput 权威（D-Deep2 与 PathCandidate 一致）；Spec.Input 仅 fallback：
+    runtime 实参场景 Spec.Input 是 schema（非空），若优先会拿 schema 当命令。
+    修复 2026-08-15：原实现 Spec.Input 优先，runtime Exec 裁决恒拿 schema 文本。 }
+  Raw := EffectivePayload(Ctx.CallInput, string(Spec.Input));
   if Raw = '' then
     Exit('');
   if Pos('{', Raw) = 1 then

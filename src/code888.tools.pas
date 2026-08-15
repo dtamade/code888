@@ -34,6 +34,7 @@ uses
   nextpas.core.json.types,
   nextpas.core.path,
   nextpas.core.process,
+  nextpas.core.time.base,
   code888.protocol,
   code888.workspace.git,
   code888.workspace.permission;
@@ -70,6 +71,8 @@ type
     GitRepo: IGitRepository;      { 已打开的仓库句柄；nil=未附着 }
     OnProgress: TToolProgressCallback;  { S7: 进度回调；nil=无进度 }
     OnStream: TToolStreamCallback;      { S9: 流式输出回调；nil=无流式 }
+    { S12: Exec 单次执行超时（毫秒；0=core 默认；config 键 tools.exec_timeout_ms） }
+    ExecTimeoutMs: Int64;
   end;
 
   { 工具执行函数 }
@@ -95,6 +98,13 @@ function RegisterToolCap(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke;
   const ACapabilities: TToolCapabilities): Boolean;
+
+{ S11: 调用侧输入 schema 校验——按注册 schema 检查 Input：
+  type 顶层、properties 逐字段类型、required 必填；未知字段放行（向后兼容）。
+  返回错误描述，空=通过。纯 core.json 无 IO。
+  对照 opencode `Tool.make` decode（非法 → ToolFailure 不入 Invoke）。 }
+function ValidateToolInput(const ASpec: TToolSpec;
+  const AInput: TJsonValue): string;
 
 { 查找工具；未注册返回 nil }
 function FindTool(const AName: string): TToolInvoke;
@@ -243,6 +253,77 @@ begin
     if GRegistry[I].Name = AName then
       Exit(GRegistry[I].Invoke);
   Result := nil;
+end;
+
+{ S11: 轻量 JSON Schema 子集校验——type=object 顶层、properties{field:type}、
+  required[] 必填；未知字段放行（对既有调用宽松，防误伤）。
+  类型名集：string/integer/number/boolean/array/object；缺 type 不校验该字段。 }
+function ValidateToolInput(const ASpec: TToolSpec;
+  const AInput: TJsonValue): string;
+var
+  SchemaDoc: IJsonDocument;
+  Root, Props, Req, FieldVal, PropVal: TJsonValue;
+  I: UInt32;
+  FieldName: string;
+  TypeName: string;
+  Matched: Boolean;
+begin
+  Result := '';
+  { 无 schema（空 JSON 对象 / 空串）→ 不校验 }
+  if (Trim(string(ASpec.Input)) = '') or (Trim(string(ASpec.Input)) = '{}') then
+    Exit;
+  if not TryJsonParse(string(ASpec.Input), SchemaDoc) then
+    Exit;
+  if SchemaDoc.HasError then
+    Exit;
+  Root := SchemaDoc.Root;
+  if not Root.IsObject then
+    Exit;
+  if not AInput.IsObject then
+    Exit('tool_input_invalid: input must be an object');
+
+  { required 数组：字段缺失 → 非法 }
+  Req := Root.ObjectGet('required');
+  if Req.IsValid and Req.IsArray then
+    for I := 0 to Req.ArrayLen - 1 do
+    begin
+      FieldName := Req.ArrayGet(I).AsStr.ToString;
+      if FieldName = '' then
+        Continue;
+      if not AInput.ObjectHas(FieldName) then
+        Exit('tool_input_invalid: missing required "' + FieldName + '"');
+    end;
+
+  Props := Root.ObjectGet('properties');
+  if not (Props.IsValid and Props.IsObject) then
+    Exit;
+  for I := 0 to Props.ObjectLen - 1 do
+  begin
+    FieldName := Props.ObjectKeyAt(I).ToString;
+    PropVal := Props.ObjectValueAt(I);
+    if not (PropVal.IsValid and PropVal.IsObject) then
+      Continue;
+    { 字段不在调用里 → 跳过（缺省由 required 管） }
+    if not AInput.ObjectHas(FieldName) then
+      Continue;
+    TypeName := PropVal.ObjectGet('type').AsStr.ToString;
+    if TypeName = '' then
+      Continue;
+    FieldVal := AInput.ObjectGet(FieldName);
+    Matched := False;
+    case FieldVal.Kind of
+      jnkString: Matched := TypeName = 'string';
+      jnkInt, jnkReal: Matched := (TypeName = 'integer') or (TypeName = 'number');
+      jnkBool: Matched := TypeName = 'boolean';
+      jnkArray: Matched := TypeName = 'array';
+      jnkObject: Matched := TypeName = 'object';
+      jnkNull:
+        { null 只允许 "null" 或显式无 type 约束；按宽松放行 }
+        Matched := True;
+    end;
+    if not Matched then
+      Exit('tool_input_invalid: "' + FieldName + '" expects ' + TypeName);
+  end;
 end;
 
 function FindToolSpec(const AName: string; out ASpec: TToolSpec): Boolean;
@@ -733,8 +814,14 @@ begin
     Args[I - 1] := Tokens[I];
 
   try
-    { cwd = 逻辑根（空 = 继承进程 cwd）；64 MiB 输出上限由 core 兜底 }
-    Out := RunIn(ExePath, Args, ACtx.LogicalRoot);
+    { cwd = 逻辑根（空 = 继承进程 cwd）；64 MiB 输出上限由 core 兜底。
+      S12: ExecTimeoutMs>0 → RunInTimeout（config 键 tools.exec_timeout_ms）；
+      0=core 默认（向后兼容） }
+    if ACtx.ExecTimeoutMs > 0 then
+      Out := RunInTimeout(ExePath, Args, ACtx.LogicalRoot,
+        TDuration.FromMilliseconds(ACtx.ExecTimeoutMs))
+    else
+      Out := RunIn(ExePath, Args, ACtx.LogicalRoot);
   except
     on E: EProcessError do
     begin

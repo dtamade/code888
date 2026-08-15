@@ -102,7 +102,8 @@ begin
     'agent.max_rounds', 'agent.token_budget', 'agent.tool_budget',
     'agent.compaction_budget', 'provider.retry_max',
     'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms',
-    'permission.profile');
+    'permission.profile', 'tools.exec_timeout_ms',
+    'tools.exec_allowlist', 'tools.net_allowed_domains');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
@@ -115,6 +116,19 @@ begin
       R.Enum[0] := 'read-only';
       R.Enum[1] := 'workspace';
       R.Enum[2] := 'full-access';
+    end
+    else if Keys[I] = 'tools.exec_timeout_ms' then
+    begin
+      { S12: Exec 单次执行超时（毫秒；0=core 默认） }
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 3600000;
+    end
+    else if (Keys[I] = 'tools.exec_allowlist') or
+            (Keys[I] = 'tools.net_allowed_domains') then
+    begin
+      { S12: config 白名单键通道——Exec 命令主名 / Net 域名数组 }
+      R := SchemaRule(Keys[I], cvStrArray);
     end
     else
     begin
@@ -542,8 +556,8 @@ begin
     ProfileParsed := ParsePermissionProfile(Cfg.GetStr('permission.profile'));
 
   ParseRc := ParseCliCommand(CfgArgs, Cmd, Rest, SessMode, SessId);
-  { M11 本刀职责=加载校验；校验后即释放（值消费留后续刀） }
-  Cfg.Free;
+  { config 生命周期：ccAnalyze 分支末尾 Free（该分支 Rt.ApplyConfig 消费）；
+    其余分支/Exit 路径不 Free（进程退出回收，与校验失败路径一致） }
   if ParseRc <> 0 then
   begin
     WriteLn(StdErr, 'error: unknown or invalid command / session flags');
@@ -564,7 +578,9 @@ begin
       end;
     ccTui:
       begin
-        { M13 S23: 真终端主循环入口（装配见 code888.tui.launch） }
+        { M13 S23: 真终端主循环入口（装配见 code888.tui.launch）；
+          TUI 长生命周期，先释放 cli config（TUI 内部自有配置面） }
+        Cfg.Free;
         Exit(LaunchTui(ttGrokNight));
       end;
     ccResume:
@@ -697,6 +713,9 @@ begin
         end;
         Rt := TRuntime.Create;
         try
+          { S12: config → runtime 全链路（agent.*/provider.*/runtime.*/tools.exec_timeout_ms） }
+          if Cfg <> nil then
+            Rt.ApplyConfig(Cfg);
           Rt.BindSession(Sess, False);
           Rt.SetProvider(Prov);
           if ToolsWanted then
@@ -708,6 +727,12 @@ begin
             Ctx.AllowClasses := AllowCls;
             Ctx.DenyClasses := DenyCls;
             Ctx.Profile := ProfileParsed;
+            { S12: config 白名单键通道——Exec 命令主名 / Net 域名（空=全 deny 不变） }
+            if Cfg <> nil then
+            begin
+              Ctx.ExecAllowlist := Cfg.GetStrArray('tools.exec_allowlist');
+              Ctx.NetAllowlist := Cfg.GetStrArray('tools.net_allowed_domains');
+            end;
             Rt.SetPermissionContext(Ctx);
             { D-Deep7: 显式信任档位需确认意图（防误配放开权限）；
               直跑无交互确认渠道，先打警告；交互确认路径留 TUI/server 层 }
@@ -763,6 +788,7 @@ begin
         finally
           Rt.Free;
           Sess.Free;
+          Cfg.Free;   { 分支唯一 config 消费点；Error 分支 Exit 前经此释放 }
         end;
       end;
     ccServerLsp:
