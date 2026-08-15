@@ -60,7 +60,8 @@ function MotionBudgetOK(AActiveRows: Integer): Boolean;
 implementation
 
 uses
-  Math;
+  nextpas.core.math.scalar,
+  nextpas.core.math.trig;
 
 function MotionFrame(AFrame: QWord; APeriod: Double; APhase: Double): Single;
 var
@@ -76,7 +77,7 @@ function Ease(AT: Single; AEasing: TEasing): Single;
 begin
   case AEasing of
     eInOut: Result := AT * AT * (3.0 - 2.0 * AT);
-    eCosine: Result := 0.5 * (1.0 - Cos(Pi * AT));
+    eCosine: Result := 0.5 * (1.0 - Cos(PI_VALUE * AT));
     else Result := AT;
   end;
 end;
@@ -115,7 +116,7 @@ end;
 function BreathingT(AFrame: QWord; APeriod: Double): Single;
 begin
   { 循环呼吸：0 暗 → 半周期最亮 → 周期末回暗（0.5*(1-cos 2πt)）}
-  Result := 0.5 * (1.0 - Cos(2.0 * Pi *
+  Result := 0.5 * (1.0 - Cos(2.0 * PI_VALUE *
     MotionFrame(AFrame, APeriod * kMotionFps, 0.0)));
 end;
 

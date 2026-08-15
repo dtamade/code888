@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui
+	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules
 
 all: code888
 
@@ -65,6 +65,10 @@ docs-check:
 	done; \
 	if [ $$fail -eq 0 ]; then echo "docs: all relative links OK"; fi; \
 	exit $$fail
+
+# 模块化守护：依赖方向朝内（module-registry 分层）+ FPC RTL 禁止 + protocol 零依赖
+check-modules:
+	@sh scripts/check-modules.sh
 
 code888: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr
