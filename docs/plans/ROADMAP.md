@@ -13,11 +13,11 @@
 产品里程碑：Phase 表（§2）= 若干「模块增量」的验收打包，不是跨模块撒代码
 
 现在（代码骨架）：
-  M1-M9、M12 DONE（M12 后置刀收口 2026-08-15：鉴权/订阅/UDS/schema；模块状态逐一见 §1.3）；M10 hooks S1-S5 DONE（S4/S5 收口 2026-08-15）、M11 cli
+  M1-M9、M12 DONE（M12 后置刀收口 2026-08-15：鉴权/订阅/UDS/schema；模块状态逐一见 §1.3）；M10 hooks S1-S5 DONE + 外部执行器落地（2026-08-15）、M11 cli
   tui —— **DONE（收口判定 2026-08-15）**：Phase 6 验收过（三区+slash+picker+子树搜索+对话对比；门测 33 套件全绿 + 真 TTY 冒烟 28 轮；唯一挂账=空闲 CPU 事件驱动待 app 事件循环集成后补测，见 §1.3 M13）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 剩余增量（§4）：M10 外部执行器 CONTRACT 预留已写（§3.2 PREVIEW，实现落地另立项）= **当前推荐**；M5 git 更深语义 / M11 cli 收尾并列候选
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 剩余增量（§4）：M5 git 更深语义（blame / diff 参数化）= **当前推荐**；M11 cli 收尾并列候选
 ```
 
 | 原则 | 落地 |
@@ -64,7 +64,7 @@
 | **M7** | `workspace/worktree` + `tools` | **DONE**（worktree S1-S38）/ **DONE**（tools S1-S10，38 门测绿） | worktree lifecycle 实际 IO（`IGitWorktreeExt` 对接；托管目录 `.code888/worktrees/`；materializer linked/copy/cow/auto；碰撞解析；L1 commits / L2 patch / L3 dirty / L3 three-way 关）+ S1-S38 强化 + tools 深化 S1-S10（IsPathSafe 修复 / ListToolSpecs / 工具闭环 / 输出截断 / 并行调度 / ToolExposure / 进度流式 / ToolCapabilities / 流式输出通道 / 审批流程）+ **DONE 后深化尾项（2026-08-14 登记）**：tools S11 settle 级输入 schema 校验（对照 opencode `Tool.make` decode，非法 → ToolFailure 不入 Invoke）、S12 per-tool 参数化（Exec timeout / 白名单来源、Net allowed_domains 进 config 键通道） | ≈ phase3+4 |
 | **M8** | `runtime` | 增量（S11-S16 全 DONE；**四刀收口（2026-08-14）：① 输入队列 ② 预算阈值提醒 ③ doom-loop+max-steps 收尾 ④ 子代理控制面**） | 状态机变「编排完备」四刀：① 输入队列/steer（RunTurn* admit→promote 双阶段、event 轨持久、cancel 保留、事件轨恢复）✓ ② 预算阈值提醒（加权记价 output×4+input×1 + remaining≤阈值发 budget_warning 前置事件、每 turn 一次）✓ ③ doom-loop + max-steps 纯文本收尾（同 tool+input 重复达阈值 S10 问询；步数上限回填后强制纯文本总结收尾，落 turn_finished）✓ ④ 子代理控制面（薄句柄 + 弱注册表：run_agent 登记 TSubagentHandle 值语义，ssDone/ssFailed/ssCancelled 分离，错误透传 tool_result）✓；接 session/provider/tools/permission | 四刀收口（2026-08-14） |
 | **M9** | `config` | **DONE（S1-S4：+值校验 schema）** | TOML 加载/分层 merge/热重载/自动发现/schema 校验（`code888.config`） | 贯穿 |
-| **M10** | `hooks` | **DONE（S1-S5；S4/S5 收口 2026-08-15）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；**S4 matcher + 三档门语义（Observe/Tool/Stop）**：注册态预编译 matcher（小写归一）、门档先行裁决（hdBlock/hdStop 立即生效、deny-wins fail-closed、门异常 fail-closed）、runtime 下探（Block→blocked 错误 tool_result 流程继续；Stop→turn_finished{hook_stop} 正常收尾）；**S5 来源/信任分层**：`SetTrustedSources` + 空串=内部信任，config 键 `hooks.tool_gate`/`hooks.trusted_sources` 经 runtime.ApplyConfig 转发；**外部执行器 CONTRACT 预留已写（2026-08-15，CONTRACT §3.2 PREVIEW）**：observe 投递即返 / 门有界等待 fail-closed / FIFO 顺序 / Shutdown 生命周期 + 三仓对照与激活条件；实现落地另立项 | ≈ phase5 |
+| **M10** | `hooks` | **DONE（S1-S5；S4/S5 收口 2026-08-15）+ 外部执行器落地（2026-08-15）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；**S4 matcher + 三档门语义（Observe/Tool/Stop）**：注册态预编译 matcher（小写归一）、门档先行裁决（hdBlock/hdStop 立即生效、deny-wins fail-closed、门异常 fail-closed）、runtime 下探（Block→blocked 错误 tool_result 流程继续；Stop→turn_finished{hook_stop} 正常收尾）；**S5 来源/信任分层**：`SetTrustedSources` + 空串=内部信任，config 键 `hooks.tool_gate`/`hooks.trusted_sources` 经 runtime.ApplyConfig 转发；**外部执行器已落地（2026-08-15，CONTRACT §3.2 PREVIEW→落地）**：`code888.hooks.executor.THookExecutorImpl`（专用消费者线程保 FIFO + 有界队列 + gate 有界等待 fail-closed + Shutdown 排空）+ `SetExternalExecutor` 接线进 `Fire`（同步核冻结 #3a）+ 门测 6 项（EXEC-*，test_hooks 24→30）+ module-registry 审查（调度单元=core.thread）；设计详文见 hooks/EXECUTOR.md | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 + **收口点 DONE（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档） | 旗标/子命令真分发收口 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S15：+后置刀四件）** | LSP/JSON-RPC 池；**后置刀（2026-08-15 收口）**：daemon 鉴权（env 密码或首启 secret 0600 + code888/auth 常量时间比较）、通知订阅退订（per-connection 白名单 + initialize 声明）、UDS 控制面（control/ping|status|shutdown + 非阻塞轮询停机）、generate-schema（静态 JsonBuilder + cli `server schema`） | D24 |
 | **M13** | `tui` | **DONE（收口判定 2026-08-15）** | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿 + 真 TTY 冒烟 28 轮（smoke_tui.py）；性能关闸 PERFORMANCE.md §4.1 全指标落地 + bench-check 常驻；唯一挂账=空闲 CPU 事件驱动待 app 事件循环集成后补测（不阻塞收口）；收口详文见 tui/CLOSEOUT-M13.md，逐切片台账 SLICES.md，落地记录 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
@@ -133,12 +133,11 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT（M13 tui 已收口 2026-08-15，不再列为候选）。
 
-剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口均已收口，2026-08-14/15，见 §8，不再列出）：
+剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口 / **M10 外部执行器落地**均已收口，2026-08-14/15，见 §8，不再列出）：
 
 ```text
-1. M10 hooks —— 外部执行器 CONTRACT 预留**已写（2026-08-15，CONTRACT §3.2 PREVIEW）**：observe 投递即返 / 门有界等待 fail-closed / FIFO 顺序 / Shutdown 生命周期；实现落地另立项（重过 module-registry 审查）——**推荐下一刀**
-2. M5 git —— 整模块 DONE 待更深语义（blame / diff 参数化等，非阻塞候选）
-3. M11 cli —— 增量（限定）收尾（收口点已 DONE：--format / --allow·--deny / doctor / completion）
+1. M5 git —— 整模块 DONE 待更深语义（blame / diff 参数化等）——**推荐下一刀**
+2. M11 cli —— 增量（限定）收尾（收口点已 DONE：--format / --allow·--deny / doctor / completion）
 ```
 
 ---
@@ -370,3 +369,4 @@ make test-session
 - 2026-08-15：**模块化守护 `make check-modules` DONE（工程公约）** —— scripts/check-modules.sh 把 module-registry 依赖方向（低层不得 uses 高层 / protocol 零依赖 / 禁用 FPC RTL 单元）变为机器检查（53 单元全绿）；首跑修复 1 处真实 RTL 泄漏：code888.tui.motion `uses Math` → `nextpas.core.math.scalar/trig`（`Floor`/`Cos`，`Pi`→`PI_VALUE`）；bench 复测与 PERFORMANCE.md 记录一致（打字帧 1.98µs / 10 万行视口 167µs / ANSI 解析 10 万行 142ms）；门测 13 目标/33 套件不变
 - 2026-08-15：**性能回归门 `make bench-check` DONE（三轴计划 0.1）** —— scripts/bench-check.sh 解析 `nextpas.core.bench` 输出 + 阈值断言（依据 PERFORMANCE.md §4.1 验收线含 5-20× 余量；9 项 tui + 2 项 phase1 断言），超线 fail；首跑全 PASS（打字帧 2.0µs / 全屏 65µs / 10 万行视口 150µs / 追加吞吐 40 Kops/s / ANSI 140ms / protocol 29µs / 回合 341µs）；与 check-modules 对称——性能从口头标准变可守卫；testing.md 补说明；门测 13 目标/33 套件不变
 - 2026-08-15：**M13 tui 收口判定 → Phase 6 DONE** —— DoD 核对：三区（S8-S10）/ slash（S18）/ picker（S26）/ 子树搜索（S43）/ 对话对比（S44）全落地；test-tui 复核 **19 套件 187 测试 0 failed**（theme/scrollback/render/layout/scroll/tree/selection/session/sel-session/block-render/motion/syntax/slash/completion/promptlib/app/foldpersist/runtimeport）；真 TTY 冒烟 smoke_tui.py **28 轮全过**（round1 对话 / round2 resume 恢复 / round3 路径补全 / round4 /optimize 回填 / round4b 一步 undo / round5 SS3 箭头 / round6 prompt 补全 zh-en-ja / round7 /new / round7.5 /help / round7.8 箭头选择 / round7.9 bracketed paste / round8.0-8.3 编辑键 / round8.4 根导航 / round8.5 补全 fail-soft / round8.6 多行与空 composer / round8.7 SGR-mouse 折叠恢复 S41 / round8.8 SGR-mouse 子树搜索跳转 S43）；性能关闸 PASS（PERFORMANCE.md §4.1 全指标 + bench-check 常驻回归门）；**唯一挂账项**：PERFORMANCE.md §4.2「空闲 CPU 事件驱动零 tick」待 TUI app 事件循环集成后补测——S6 关闸范围=渲染/解析管线、非 Phase 6 DoD（D27）必达项，如实挂账不阻塞；§0/§1.3/§2 Phase 6/§4/glossary/tui README/handover/next-plans 同步升格；门测 13 目标/33 套件不变
+- 2026-08-15：**M10 外部执行器落地（CONTRACT §3.2 PREVIEW → 落地，三轴计划刀 2）** —— ① **module-registry 审查结论**：调度单元 = `nextpas.core.thread`（同步原语：平台线程 + 同步 channel + 有界等待），**拒 `core.async`**（事件循环等待皆回调式，主线程无法同步等 gate 结果）与 `core.event`（队列满静默丢、无有界裁决）；② 新增 `code888.hooks.executor`：`THookExecutorImpl`（专用消费者线程保 FIFO #3c + 有界任务队列 + gate 有界等待裁决——超时/异常/投递失败 → `hfrBlocked` fail-closed #3b + Shutdown 排空后 join #3e + 响应槽引用计数解超时竞态）；接口形状修订（Post/InvokeGate 携带回调参数）；③ `SetExternalExecutor` 接线进 `THookRegistry.Fire`（外部路径：matcher 同步匹配 → gate 逐条 InvokeGate（Block/Stop deny-wins）→ observe 逐条 Post 即返；同步核冻结 #3a）；④ 门测 6 项 EXEC-*（顺序/FIFO、gate block+stop、超时 fail-closed、Shutdown 后投递失败、Shutdown 排空）test_hooks 24→**30**，全量 733→**739**（33 套件不变）；⑤ 修 2 处测试级问题（worker 线程与主线程并发访问 GLog 加锁；TInterfacedObject 显式 Free 改接口引用持有）；设计/审查详文 hooks/EXECUTOR.md；CONTRACT §3.2 + §4 #3、module-registry hooks 行、ARCHITECTURE §4.1 同步；§4 队列第 1 项收口

@@ -140,7 +140,7 @@ sequenceDiagram
 >
 > **M10 S4 候选（2026-08-14 方向升级）**：matcher + 三档门语义（对照 grok-build GateKind + fail-open / codex matcher 别名去重）——见 [`CONTRACT.md`](./CONTRACT.md) §3.1。对照短表：grok-build GateKind（Observe/Tool/Stop 三档，fail-open 默认放行；借：三档模型 + 默认观察型）/ codex matcher（注册时编译事件名匹配 + 别名去重；借：预编译 matcher，拒：别名机制超出 code888 六事件规模）/ opencode hooks（20 事件面更广，但无门档分级；拒：事件面靠 CONTRACT 扩，不学门档缺失）。veto/改写仍不在 S4 范围。
 >
-> **M10 外部执行器（预留）**：慢回调外置为可选投递目标（observe 投递即返、门有界等待 fail-closed、FIFO 顺序、Shutdown 生命周期）——见 [`CONTRACT.md`](./CONTRACT.md) §3.2。未实现，禁止调用；落地须重过 module-registry 审查。
+> **M10 外部执行器（已落地 2026-08-15）**：慢回调外置为可选投递目标（observe 投递即返、门有界等待 fail-closed、FIFO 顺序、Shutdown 生命周期）——见 [`CONTRACT.md`](./CONTRACT.md) §3.2 与 [`EXECUTOR.md`](./EXECUTOR.md)。内置参考实现 `code888.hooks.executor.THookExecutorImpl`；未设置时同步核不变。
 
 #### 注册 / 注销
 

@@ -1,7 +1,7 @@
 # 三轴推进计划（草稿 · 待确认）
 
 > **硬标准**：模块化 · 非常灵活 · 性能非常高（design-conventions §0.1）。
-> **当前站位**：M1–M13 主链完成（全量 733 绿 / 13 目标 / 33 套件）；无 NEXT 模块；
+> **当前站位**：M1–M13 主链完成（全量 739 绿 / 13 目标 / 33 套件）；无 NEXT 模块；
 > 已有模块化守护 `make check-modules`；剩余增量队列见 [ROADMAP §4](./ROADMAP.md#4-推荐下一刀现在)。
 > 本文件是推进路线草稿，确认后以 ROADMAP §4 为权威开工。
 
@@ -20,8 +20,8 @@
 
 ## 2. M10 外部执行器实现落地——灵活旗舰
 
-- 按 CONTRACT §3.2 激活条件：重过 module-registry 审查（确认 core.async 调度单元）→ 实现 `THookExecutor`（observe 投递即返 / 门 `InvokeGate` 有界等待 fail-closed / FIFO / `Shutdown`）→ 门测（顺序保持、门 fail-closed、有界超时、投递失败、Shutdown 排空）→ 试点接线
-- 验收：全量绿 + 异步化不破坏现有同步语义
+- ✅ **DONE（2026-08-15）**：module-registry 审查过（调度单元=core.thread 同步原语，拒 core.async/core.event）→ `code888.hooks.executor.THookExecutorImpl`（专用消费者线程 FIFO + gate 有界等待 fail-closed + Shutdown 排空）→ `SetExternalExecutor` 接线进 `Fire`（同步核冻结）→ 门测 6 项 EXEC-*（test_hooks 24→30，全量 739 绿）
+- 验收：全量绿 + 异步化不破坏现有同步语义（未设置时行为与现状完全一致）
 
 ## 3. M5 git 更深语义——能力 + 性能
 
@@ -36,5 +36,5 @@
 
 1. **0.1 性能回归门**（最快、低风险、与模块化守护对称——「性能非常高」可守护）
 2. **1 tui 收口**（✅ DONE 2026-08-15）
-3. **2 外部执行器**（最大工程、灵活旗舰）
+3. **2 外部执行器**（✅ DONE 2026-08-15）
 4. **3 git 深化**（能力增强）

@@ -7,17 +7,22 @@ program test_hooks;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,   { 线程驱动：必须在任何启线程的单元之前（Linux=cthreads） }
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.platform.thread,
+  nextpas.core.platform.sync,
   code888.protocol,
   code888.session,
-  code888.hooks;
+  code888.hooks,
+  code888.hooks.executor;
 
 var
   T: TTestSuite;
   GHooks: THookRegistry;
   GPostMark: Integer;
   GLog: array of string;
+  GLogLock: TPlatformMutex;   { 外部执行器：worker 线程与主线程并发访问 GLog }
   GKindSeen: array of string;
   GPayloadSeen: string;
   GSessionSeen: TSession;
@@ -29,15 +34,18 @@ procedure Log(const S: string);
 var
   N: Integer;
 begin
+  platform_mutex_lock(GLogLock);
   N := Length(GLog);
   SetLength(GLog, N + 1);
   GLog[N] := S;
+  platform_mutex_unlock(GLogLock);
 end;
 
 function LogJoined: string;
 var
   I: Integer;
 begin
+  platform_mutex_lock(GLogLock);
   Result := '';
   for I := 0 to Length(GLog) - 1 do
   begin
@@ -45,11 +53,14 @@ begin
       Result := Result + ',';
     Result := Result + GLog[I];
   end;
+  platform_mutex_unlock(GLogLock);
 end;
 
 procedure ClearLog;
 begin
+  platform_mutex_lock(GLogLock);
   SetLength(GLog, 0);
+  platform_mutex_unlock(GLogLock);
 end;
 
 procedure ClearObserved;
@@ -264,6 +275,183 @@ begin
     CheckTrue(H.RegisterGateHook(htSessionStart, @GateCbStop, gkStop, '', 'config') > 0,
       'stop gate accepts trusted');
   finally
+    H.Free;
+  end;
+end;
+
+{ ── M10 外部执行器（CONTRACT §3.2 落地）：EXEC-* ───────────────────── }
+
+{ 慢 gate：睡眠 200ms 才返回（主线程 30ms 超时应先返回 hfrBlocked） }
+function GateCbSlow(const ACtx: THookContext): THookDecision;
+begin
+  platform_thread_sleep_ms(200);
+  Result := hdStop;
+end;
+
+procedure WaitLogCount(AN: Integer);
+begin
+  while True do
+  begin
+    platform_mutex_lock(GLogLock);
+    if Length(GLog) >= AN then
+    begin
+      platform_mutex_unlock(GLogLock);
+      Exit;
+    end;
+    platform_mutex_unlock(GLogLock);
+    platform_thread_sleep_ms(1);
+  end;
+end;
+
+{ EXEC-ORDER：observe 同一次 Fire 内按注册序执行（FIFO） }
+procedure TestExecOrder;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 5000);
+  try
+    H.RegisterHook(htPreToolUse, @CbA, 'a');
+    H.RegisterHook(htPreToolUse, @CbB, 'b');
+    H.RegisterHook(htPreToolUse, @CbC, 'c');
+    SetExternalExecutor(Impl);
+    ClearLog;
+    Ev := MakeEvent('e', 't', 'runtime', 'tool_use', TOwnedJson('{}'));
+    H.Fire(htPreToolUse, Ev, nil);
+    WaitLogCount(3);
+    CheckEqual('A,B,C', LogJoined, 'FIFO observe order preserved');
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;   { 接口计数归零 → 自动 Free（destructor 内 Shutdown） }
+    H.Free;
+  end;
+end;
+
+{ EXEC-GATE-FAILCLOSED：gate Block/Stop → Fire 返回 hfrBlocked/hfrStop；
+  gate Continue → observe 正常投递 }
+procedure TestExecGateFailclosed;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 5000);
+  try
+    H.SetToolGateEnabled(True);
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, 'WriteFile', 'config');
+    SetExternalExecutor(Impl);
+    Ev := MakeEvent('e', 't', 'runtime', 'tool_use',
+      TOwnedJson('{"tool":"WriteFile","input":{}}'));
+    CheckEqual(Ord(hfrBlocked), Ord(H.Fire(htPreToolUse, Ev, nil)), 'block via executor');
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;   { 接口计数归零 → 自动 Free（destructor 内 Shutdown） }
+    H.Free;
+  end;
+end;
+
+procedure TestExecGateStop;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 5000);
+  try
+    H.SetTrustedSources(['config']);
+    H.RegisterHook(htSessionStart, @CbAfterStop, 'obs');
+    H.RegisterGateHook(htSessionStart, @GateCbStop, gkStop, '', 'config');
+    SetExternalExecutor(Impl);
+    ClearLog;
+    Ev := MakeEvent('e', 't', 'runtime', 'session_start', TOwnedJson('{}'));
+    CheckEqual(Ord(hfrStop), Ord(H.Fire(htSessionStart, Ev, nil)), 'stop via executor');
+    WaitLogCount(1);
+    CheckEqual('gate-stop', LogJoined, 'stop gate ran on consumer');
+    CheckTrue(Pos('after-stop', LogJoined) = 0, 'dispatch stopped (observe not posted)');
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;   { 接口计数归零 → 自动 Free（destructor 内 Shutdown） }
+    H.Free;
+  end;
+end;
+
+{ EXEC-TIMEOUT：gate 超时（慢回调 200ms vs 门超时 30ms）→ hfrBlocked（fail-closed） }
+procedure TestExecTimeout;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 30);
+  try
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htSessionStart, @GateCbSlow, gkStop, '', 'config');
+    SetExternalExecutor(Impl);
+    Ev := MakeEvent('e', 't', 'runtime', 'session_start', TOwnedJson('{}'));
+    CheckEqual(Ord(hfrBlocked), Ord(H.Fire(htSessionStart, Ev, nil)),
+      'slow gate times out → fail-closed block');
+    platform_thread_sleep_ms(250);   { 等慢回调在消费者线程跑完，Shutdown 干净 }
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;   { 接口计数归零 → 自动 Free（destructor 内 Shutdown） }
+    H.Free;
+  end;
+end;
+
+{ EXEC-DISPATCH-FAILURE：Shutdown 后投递 → observe 丢弃不崩、gate fail-closed }
+procedure TestExecDispatchFailure;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 5000);
+  try
+    H.RegisterHook(htPreToolUse, @CbA, 'a');
+    SetExternalExecutor(Impl);
+    Impl.Shutdown;                      { 先关：队列关闭 }
+    ClearLog;
+    Ev := MakeEvent('e', 't', 'runtime', 'tool_use', TOwnedJson('{}'));
+    CheckEqual(Ord(hfrContinue), Ord(H.Fire(htPreToolUse, Ev, nil)),
+      'fire after shutdown still returns continue (observe dropped)');
+    platform_thread_sleep_ms(20);
+    CheckEqual('', LogJoined, 'observe dropped after shutdown, no crash');
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;   { 接口计数归零 → 自动 Free（destructor 内 Shutdown） }
+    H.Free;
+  end;
+end;
+
+{ EXEC-SHUTDOWN：Shutdown 排空（已投递项处理完）后 join 干净返回 }
+procedure TestExecShutdown;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 5000);
+  try
+    H.RegisterHook(htPreToolUse, @CbA, 'a');
+    H.RegisterHook(htPreToolUse, @CbB, 'b');
+    H.RegisterHook(htPreToolUse, @CbC, 'c');
+    SetExternalExecutor(Impl);
+    ClearLog;
+    Ev := MakeEvent('e', 't', 'runtime', 'tool_use', TOwnedJson('{}'));
+    H.Fire(htPreToolUse, Ev, nil);
+    Impl.Shutdown;                      { 排空：join 前处理完已投递项 }
+    CheckEqual('A,B,C', LogJoined, 'shutdown drains posted observe items');
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;   { 接口计数归零 → 自动 Free（destructor 内 Shutdown） }
     H.Free;
   end;
 end;
@@ -627,6 +815,7 @@ begin
 end;
 
 begin
+  platform_mutex_init(GLogLock);
   T := TTestSuite.Create('code888.hooks');
   T.Test('hooks enum complete (TC-COMPILE-003)', @TestHookTypeEnumComplete);
   T.Test('hooks register returns id (TC-FUNC-001)', @TestRegisterReturnsId);
@@ -653,6 +842,13 @@ begin
   T.Test('hooks gate stop stops dispatch (M10 S4)', @TestGateStopStopsDispatch);
   T.Test('hooks gate matcher precompiled (M10 S4)', @TestGateMatcherPrecompiled);
   T.Test('hooks gate trust policy (M10 S5)', @TestGateTrustPolicy);
+  { M10 外部执行器（CONTRACT §3.2 落地）}
+  T.Test('hooks exec observe FIFO order (EXEC-ORDER)', @TestExecOrder);
+  T.Test('hooks exec gate block fail-closed (EXEC-GATE)', @TestExecGateFailclosed);
+  T.Test('hooks exec gate stop (EXEC-GATE)', @TestExecGateStop);
+  T.Test('hooks exec gate timeout fail-closed (EXEC-TIMEOUT)', @TestExecTimeout);
+  T.Test('hooks exec dispatch failure after shutdown (EXEC-DISPATCH)', @TestExecDispatchFailure);
+  T.Test('hooks exec shutdown drain (EXEC-SHUTDOWN)', @TestExecShutdown);
 
   if not T.Run then
     Halt(1);

@@ -51,11 +51,11 @@ function DeregisterHook(id: HookId): void
   - 配置转发（runtime.ApplyConfig，注册表非 nil 且 `hooks.tool_gate=true` 时）：`hooks.tool_gate`（bool 总开关）+ `hooks.trusted_sources`（string array）。
 - **兼容**：`RegisterHook` 签名不变；`Fire` 由 procedure 变为返回 `THookFireResult` 的 function（现有调用方忽略返回值仍兼容）。
 
-### 3.2 外部执行器（预留，未实现）
+### 3.2 外部执行器（已落地，2026-08-15）
 
-> **状态**：`PREVIEW`——API 形状供未来实现与审查，**禁止在实现前调用/依赖**；落地须走「激活条件」。
+> **状态**：`落地`——实现 + 门测 6 项全绿（test_hooks 24→30）；激活条件 1/2 均已满足（module-registry 审查结论与门测见 [EXECUTOR.md](./EXECUTOR.md)）。
 > **动机**：同步核（§3.1）的「回调快速返回」君子协定对慢回调（网络审计、跨进程插件协议）不友好；三家对照均有回调外置形态（见下）。
-> **定位**：可选投递目标，不改变同步核；未设置时行为与现状完全一致（向后兼容）。
+> **定位**：可选投递目标，不改变同步核；未设置时行为与现状完全一致（向后兼容，#3a）。
 
 对照（§0.3 强制；实证核验 2026-08-15，见 reference-codebases §3.11）：
 
@@ -66,15 +66,16 @@ function DeregisterHook(id: HookId): void
 | grok-build | event 管道 actor 队列（异步派发） | GateKind 门结果 **fail-open** |
 | **code888 选择** | 同步核冻结 + 外部执行器**可选**投递 | 门裁决保持 **fail-closed**（拒 grok fail-open）；observe 可 fire-and-forget |
 
-接口形状（草案）：
+接口形状（落地版：`Post`/`InvokeGate` 携带回调参数——PREVIEW 只传 Ctx 无法表达「执行哪个回调」，`Fire` 负责遍历匹配条目、逐个投递）：
 
 ```pascal
 type THookExecutor = interface
   // observe 回调投递：立即返回；执行器须保证同一次 Fire 内按注册序执行（FIFO）
-  procedure Post(const Ctx: THookContext);
-  // 门（Tool/Stop）回调：投递并等待裁决，等待须有界；超时/异常/投递失败 → hdBlock
-  function  InvokeGate(const Ctx: THookContext): THookFireResult;
-  // 优雅关闭：排空队列后返回；调用方须在 runtime 销毁前调用
+  procedure Post(const ACb: THookCallback; const ACtx: THookContext);
+  // 门（Tool/Stop）回调：投递并等待裁决，等待须有界；超时/异常/投递失败 → hfrBlocked
+  function  InvokeGate(const ACb: THookGateCallback;
+    const ACtx: THookContext): THookFireResult;
+  // 优雅关闭：排空后返回；调用方须在 runtime 销毁前调用
   procedure Shutdown;
 end;
 
@@ -82,24 +83,24 @@ end;
 procedure SetExternalExecutor(AExecutor: THookExecutor);
 ```
 
-不变量修订草案（对应 §4 #3，落地时并入）：
+不变量 #3a-#3e 已并入 §4 #3（2026-08-15 落地修订）。内置参考实现 `THookExecutorImpl`（`code888.hooks.executor`）：专用消费者线程保 FIFO + 有界任务队列 + gate 有界等待裁决（超时/异常/投递失败 → `hfrBlocked` fail-closed）+ Shutdown 排空后 join。设计详文见 [EXECUTOR.md](./EXECUTOR.md)。
 
-- **#3a** 未设置外部执行器：`Fire` 保持纯内存同步遍历（现状冻结，不因预留改动）。
-- **#3b** 设置后：observe 经 `Post` 投递即返（主流程不等待）；门经 `InvokeGate` 投递 + **有界等待**裁决，超时/异常/队列满 → `hdBlock`（fail-closed，与 §3.1 门语义一致）。
-- **#3c** 执行器必须保证同一次 `Fire` 内回调按注册序执行（FIFO），否则违反 §4.2 顺序契约。
-- **#3d** 跨线程只读性：`HookContext` 含只读 `Session` 引用，投递跨线程时实现方须保证其只读访问线程安全（Event 快照投递或 session 只读面）；无法保证时禁止投递含 `session` 的上下文。
-- **#3e** 生命周期：`SetExternalExecutor(nil)` 或执行器 `Shutdown` 后不得再触发；runtime 销毁前必须 `Shutdown`（防悬垂投递）。
+激活条件（实现本小节时须全部满足，2026-08-15 已达成）：
 
-激活条件（实现本小节时须全部满足）：
-
-1. 重过 **module-registry 审查**（hooks 允许依赖 `core.async`/`core.event` 已在 registry 登记；具体 core 调度单元以审查结论为准）。
-2. 本小节「PREVIEW → 落地」：更新 CONTRACT 版本 + ROADMAP §8 登记 + 门测（顺序保持 / 门 fail-closed / 有界超时 / 投递失败 / Shutdown 排空）。
+1. ✅ **module-registry 审查**：调度单元 = `nextpas.core.thread`（同步原语：平台线程 + 同步 channel + 有界等待），**非** `core.async`（事件循环，等待皆回调式，主线程无法同步等 gate 结果）；registry hooks 行已更新。
+2. ✅ 本小节「PREVIEW → 落地」：CONTRACT 版本升格（本文件）+ ROADMAP §8 登记 + 门测 6 项（EXEC-ORDER / EXEC-GATE block+stop / EXEC-TIMEOUT / EXEC-DISPATCH / EXEC-SHUTDOWN）。
 
 ## 4. 不变量
 
 1. 钩子必须在特定阶段前执行（PreToolUse 在执行前）
 2. 任何层改动必须先读此 CONTRACT
-3. 钩子调用不可阻塞主流程：调度器（Fire）只做纯内存注册表遍历（无 IO/网络/LLM/工具执行/等待）；回调须快速返回，阻塞由回调注册方负责（与 runtime 观察者同一契约模型）
+3. 钩子调用不可阻塞主流程（外部执行器路径见 #3a-#3e）：
+   - **#3a** 未设置外部执行器（默认）：`Fire` 只做纯内存同步遍历（无 IO/网络/LLM/工具执行/等待；现状冻结）。
+   - **#3b** 设置后：observe 经 `Post` 投递即返（主流程不等待）；门经 `InvokeGate` 投递 + **有界等待**裁决，超时/异常/投递失败 → `hfrBlocked`（fail-closed，与 §3.1 门语义一致）。
+   - **#3c** 执行器须保证同一次 `Fire` 内回调按注册序执行（FIFO），否则违反 §4.2 顺序契约。
+   - **#3d** 跨线程只读性：`HookContext` 含只读 `Session` 引用，投递跨线程时实现方须保证其只读访问线程安全（Event 快照投递或 session 只读面）；无法保证时禁止投递含 `session` 的上下文。
+   - **#3e** 生命周期：`SetExternalExecutor(nil)` 或执行器 `Shutdown` 后不得再触发；owner 须在 runtime 销毁前 `Shutdown`（防悬垂投递）。
+   - 同步核回调仍须快速返回；observe 阻塞由回调注册方负责（与 runtime 观察者同一契约模型）。
 4. 核心能力若在 nextpas.core 更合适，必须反哺
 
 ## 5. 开发契约

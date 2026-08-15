@@ -28,7 +28,8 @@ uses
   code888.config,
   code888.workspace.permission,
   code888.cli,
-  code888.version;
+  code888.version,
+  code888.hooks.executor;
 
 var
   T: TTestSuite;
@@ -4170,6 +4171,115 @@ begin
   Result := hdStop;
 end;
 
+{ 试点接线：外部执行器下 PreTool Block 语义与同步核一致（M10 §3.2 落地） }
+procedure TestRuntimePreToolBlockedWithExecutor;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  I: Integer;
+begin
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
+    pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
+
+  Sess := TSession.Create('m10-exec-block');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 5000);
+  try
+    SetExternalExecutor(Impl);
+    Rt.SetHookRegistry(H);
+    H.SetToolGateEnabled(True);
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htPreToolUse, @GateCbBlockAll, gkTool, 'hooks_probe', 'config');
+    H.RegisterHook(htPostToolUse, @HookCbPost, 'post');
+
+    SetLength(Specs, 1);
+    Specs[0] := MakeToolSpecCap('hooks_probe', 'probe', TOwnedJson('{}'),
+      pcRead, seNone, teDirect, DefaultToolCapabilities);
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := 'hooks_probe';
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"x":1}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'done';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D2);
+    Rt.SetProvider(Prov);
+
+    Rt.RunTurnText('run probe');
+
+    { 外部执行器路径下：Block 裁决与同步核一致——执行体不跑、回填 blocked、流程继续 }
+    CheckEqual(2, Prov.CallCount, '2 inferences (tool round + text round)');
+    CheckTrue(Pos('exec', HookLogJoined) = 0, 'probe not executed');
+    I := 0;
+    while (I < Sess.MessageCount) and
+          (Ord(Sess.GetMessage(I).Role) <> Ord(mrTool)) do
+      Inc(I);
+    CheckTrue(I < Sess.MessageCount, 'tool result message present');
+    Msg := Sess.GetMessage(I);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'tool result message');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'blocked error');
+    CheckTrue(Pos('blocked by pre-tool hook', ToolResults[0].Error) > 0,
+      'blocked reason');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
 procedure TestRuntimePreToolBlocked;
 var
   Sess: TSession;
@@ -4680,6 +4790,7 @@ begin
   T.Test('runtime subagent registry (M8 ④)', @TestRuntimeSubagentRegistry);
   T.Test('runtime subagent registry fail (M8 ④)', @TestRuntimeSubagentRegistryFail);
   T.Test('runtime pre-tool blocked (M10 S4)', @TestRuntimePreToolBlocked);
+  T.Test('runtime pre-tool blocked w/ external executor (M10 §3.2)', @TestRuntimePreToolBlockedWithExecutor);
   T.Test('runtime pre-tool stop (M10 S4)', @TestRuntimePreToolStop);
   T.Test('runtime hook config (M10 S5)', @TestRuntimeHookConfig);
   T.Test('runtime retry rate limited (M8 S14)', @TestRuntimeRetryRateLimitedSucceeds);

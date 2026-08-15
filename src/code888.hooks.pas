@@ -46,6 +46,18 @@ type
   { 不透明句柄：单调递增，0 无效 }
   THookId = Integer;
 
+  { M10 外部执行器（CONTRACT §3.2 落地）：可选投递目标。
+    未设置（nil）= 同步核（现状冻结，#3a）。
+    observe 经 Post 投递即返（FIFO，#3b/#3c）；
+    门经 InvokeGate 投递 + 有界等待裁决，超时/异常/投递失败 → hfrBlocked（fail-closed）。 }
+  THookExecutor = interface
+    ['{B7D2E4F1-9A3C-4E5F-8B1A-2C3D4E5F6A7B}']
+    procedure Post(const ACb: THookCallback; const ACtx: THookContext);
+    function InvokeGate(const ACb: THookGateCallback;
+      const ACtx: THookContext): THookFireResult;
+    procedure Shutdown;
+  end;
+
   { 内部：注册表条目 }
   THookEntry = record
     Id: THookId;
@@ -100,7 +112,20 @@ type
     function GateOf(AId: THookId): TGateKind;
   end;
 
+{ 可选外部执行器单例（CONTRACT §3.2）：nil/未设置 = 同步核（现状）。
+  设置/清除须在无并发 Fire 的静态时刻（#3e 生命周期归 owner）。 }
+procedure SetExternalExecutor(AExecutor: THookExecutor);
+
 implementation
+
+var
+  { 单例：静态时刻写入，运行期只读（Fire 快照读取） }
+  FGlobalExternalExecutor: THookExecutor;
+
+procedure SetExternalExecutor(AExecutor: THookExecutor);
+begin
+  FGlobalExternalExecutor := AExecutor;
+end;
 
 constructor THookRegistry.Create;
 begin
@@ -271,14 +296,43 @@ var
   GateSnap: array of THookEntry;
   ObsSnap: array of THookEntry;
   Ctx: THookContext;
+  LExec: THookExecutor;
   I: Integer;
   D: THookDecision;
+  F: THookFireResult;
 begin
   Result := hfrContinue;
   Ctx.Event := AEv;
   Ctx.Session := ASession;
 
-  { 门档先行：Block/Stop 立即裁决返回（fail-closed），observe 不再派发 }
+  { 外部执行器路径（CONTRACT §3.2）：gate 有界等待 fail-closed、
+    observe 投递即返 FIFO；matcher 匹配仍同步（纯内存） }
+  LExec := FGlobalExternalExecutor;
+  if LExec <> nil then
+  begin
+    GateSnap := Copy(FGateCallbacks[AType], 0, Length(FGateCallbacks[AType]));
+    for I := 0 to Length(GateSnap) - 1 do
+    begin
+      if not Matches(GateSnap[I], AEv) then
+        Continue;
+      F := LExec.InvokeGate(GateSnap[I].GateCb, Ctx);
+      case F of
+        hfrBlocked: Exit(hfrBlocked);
+        hfrStop:    Exit(hfrStop);
+      end;
+    end;
+    ObsSnap := Copy(FCallbacks[AType], 0, Length(FCallbacks[AType]));
+    for I := 0 to Length(ObsSnap) - 1 do
+    begin
+      if not Matches(ObsSnap[I], AEv) then
+        Continue;
+      LExec.Post(ObsSnap[I].Cb, Ctx);
+    end;
+    Exit;
+  end;
+
+  { 同步核（现状冻结，#3a）：门档先行，Block/Stop 立即裁决返回
+    （fail-closed），observe 不再派发 }
   GateSnap := Copy(FGateCallbacks[AType], 0, Length(FGateCallbacks[AType]));
   for I := 0 to Length(GateSnap) - 1 do
   begin
