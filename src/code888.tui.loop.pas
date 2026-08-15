@@ -18,6 +18,7 @@ interface
 uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
   nextpas.core.tui.terminal,
   nextpas.core.tui.event,
   nextpas.core.tui.app,
@@ -39,6 +40,14 @@ type
       落盘折叠集的 JSON 指纹（diff → 仅变更时写盘）}
     FBoundSessionId: string;
     FSyncedFoldJson: string;
+    { S45 空闲帧重放：上帧渲染结果整屏缓存。空闲（无输入/无快照推新/
+      无动画）时跳过全量重渲染，只回拷缓存——core 帧模型每帧 Reset
+      buffer，不回拷下一帧会被 EndFrame 当清零输出（详见 PERFORMANCE.md §4.2）}
+    FRenderCache: TBuffer;
+    FNeedRedraw: Boolean;   { 输入/快照/优化结果推新 → 下帧重渲 }
+    FReplayWanted: Boolean; { 缓存可安全重放（上帧无图片占位）}
+    FCachedW: Integer;
+    FCachedH: Integer;
     function EffectToPort(const E: TTuiEffect): Boolean;
     procedure MaybeRestoreFold(const ASnap: TSessionSnapshot);
     procedure SyncFoldPersist;
@@ -50,6 +59,7 @@ type
   public
     constructor Create(ASession: TuiSession; ABridge: TRuntimeBridge;
       const ATheme: TTuiTheme);
+    destructor Destroy; override;
   end;
 
 implementation
@@ -64,6 +74,17 @@ begin
   FSession := ASession;
   FBridge := ABridge;
   FTheme := ATheme;
+  FRenderCache := nil;
+  FNeedRedraw := False;
+  FReplayWanted := False;
+  FCachedW := 0;
+  FCachedH := 0;
+end;
+
+destructor TuiAppLoop.Destroy;
+begin
+  FRenderCache.Free;
+  inherited Destroy;
 end;
 
 procedure TuiAppLoop.OnInit;
@@ -109,8 +130,43 @@ begin
 end;
 
 procedure TuiAppLoop.Render(var Frame: TFrame);
+var
+  LNeed: Boolean;
 begin
+  { S45 空闲帧重放：重渲染只发生在「画面可能变了」——
+    (1) 外部输入（HandleEvent 置位 FNeedRedraw）
+    (2) 镜像快照/优化结果推新（OnTick 置位）
+    (3) 终端尺寸变化
+    (4) running 动画时钟在跑（spinner/shimmer 每帧不同帧号）
+    其余空闲帧回拷上帧完整内容 + 清行脏标记：
+    core EndFrame 的 DiffInto 走「未脏行跳过」快速路径 → 零补丁零输出，
+    空闲 CPU 从全量重渲染降到一次整屏 memcpy。}
+  LNeed := FNeedRedraw or (FSession.State.Status.State = 'running') or
+    (FRenderCache = nil) or (not FReplayWanted) or
+    (FRenderCache.Width <> Frame.Buffer.Width) or
+    (FRenderCache.Height <> Frame.Buffer.Height);
+  if not LNeed then
+  begin
+    Move(FRenderCache.ContentPtr^, Frame.Buffer.ContentPtr^,
+      FRenderCache.Length_ * SizeOf(TCell));
+    Frame.Buffer.DirtyRows := 0;
+    Exit;
+  end;
   FSession.Render(Frame.Buffer);
+  FCachedW := Integer(Frame.Buffer.Width);
+  FCachedH := Integer(Frame.Buffer.Height);
+  FNeedRedraw := False;
+  if (FRenderCache = nil) or (FRenderCache.Width <> Frame.Buffer.Width) or
+     (FRenderCache.Height <> Frame.Buffer.Height) then
+  begin
+    FRenderCache.Free;
+    FRenderCache := TBuffer.CreateEmpty(Frame.Buffer.Area);
+  end;
+  Move(Frame.Buffer.ContentPtr^, FRenderCache.ContentPtr^,
+    Frame.Buffer.Length_ * SizeOf(TCell));
+  { 图片在屏时禁重放：重放帧无法恢复 FCurr 的图片占位，EndFrame 的
+    ImageManager 会误判图片消失。图片挂屏期间每帧重渲（画面正确优先）。 }
+  FReplayWanted := Frame.Buffer.ImagePlacementCount = 0;
 end;
 
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
@@ -151,6 +207,8 @@ var
   N, I: Integer;
   LMap: TTuiInputMap;
 begin
+  { S45：一切外部输入都可能改变画面 → 下帧全量重渲 }
+  FNeedRedraw := True;
   case Ev.Kind of
     evKey:
       begin
@@ -206,6 +264,8 @@ begin
     if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
     begin
       FSession.SetSnapshot(Snap);
+      { S45：快照推新 → 下帧重渲（空闲帧不靠 idle tick 轮询渲染） }
+      FNeedRedraw := True;
       { S41：会话换绑（含 /new、/resume、启动首帧）→ 恢复该会话折叠；
         restore 先于同 tick 的 sync，换绑 tick 不会脏写 }
       MaybeRestoreFold(Snap);
@@ -229,7 +289,10 @@ begin
     end;
     { S33b：优化结果轮询 → 注入（成功回填 composer） }
     if (FBridge <> nil) and FBridge.PollOptimizeResult(LOpt, LOk) then
+    begin
       FSession.SetOptimizeResult(LOpt, LOk);
+      FNeedRedraw := True;   { S45：结果变化 → 下帧重渲 }
+    end;
     { S41：折叠差异落盘（每 tick 尾；只读事件不打扰） }
     SyncFoldPersist;
   end;

@@ -30,9 +30,9 @@
 3. **流式增量渲染（stable prefix + 末块增量）**
    - LLM/tool 流只重排**最后一个未完成块**；已提交块零重排
    - 对齐 codex `StreamingRender`（stable_source_len / stable_rendered_len），grok-build 无
-4. **帧预算自适应降级（已有：`TFrameBudget.ShouldDegrade`）**
-   - 超预算 → 降低动画帧率/跳过非关键重绘；空闲零 tick（事件驱动）
-   - grok-build 固定 cadence（探测显示器），我们动态按实测预算，两条路都优于它
+4. **帧预算自适应降级（已有：`TFrameBudget.ShouldDegrade`）+ 空帧零成本（S45）**
+   - 超预算 → 降低动画帧率/跳过非关键重绘；空闲帧不重渲染（上帧回拷 + 行脏清零 → `DiffInto` 零补丁），空闲 CPU 0.07%（实测，见 §4.2）
+   - grok-build 固定 cadence 全量 cell diff（空闲也逐 cell 扫），我们「事件驱动重渲 + 空帧零成本」，两条路都优于它
 
 ## 3. 需反哺 core.tui 的缺口（D27 强制路径）
 
@@ -66,13 +66,23 @@
 
 > 基准硬件基线：本机（`~/projects/nextpas/core` bench 同基线）。
 
-### 4.2 待补充指标
+### 4.2 空闲 CPU（补测闭环 ✅ 2026-08-15）
 
 | 指标 | 验收（必须超过 grok-build） | 方法 |
 |------|------------------------------|------|
 | 流式渲染吞吐 | 10 万 token/s 进 scrollback | 合成 stream 压测（S5 后）✅ **3100 万 token/s**，见 §4.1 |
 | 大 scrollback 滚动帧率 | 10 万行历史滚动 ≥ 60fps | 视口滚动 bench（S4 后）✅ **153µs/帧**，见 §4.1 |
-| 空闲 CPU | 事件驱动零 tick；无输入时 <0.1% | `top`/bench 空闲循环（**待 TUI app 层事件循环集成后补测**，S6 关闸范围 = 渲染/解析管线） |
+| 空闲 CPU | 事件驱动；无输入时 <0.1% | pty 实测 `/proc/<pid>/stat`（S45 后）✅ **0.07%** |
+
+**实测结论（2026-08-15，release code888 tui，80×24 pty，`/proc/<pid>/stat` ticks 采样）**：
+
+- 空闲 CPU **0.07%**（15s 窗口 1 tick；改造前 **5.5%**，~80× 降幅），进程态 `S`（poll 睡眠）
+- 无输入 5s：终端**零新增内容补丁**（仅 core EndFrame 固有 18B/帧 sync+hide 序列）；输入 `a` 后立即重渲（内容补丁 166B）
+
+**机制（S45 空闲帧重放，`code888.tui.loop`）**：core 帧模型是固定 cadence（空闲 200ms poll 超时 tick）+ 每帧 `Reset` 全 buffer + `DiffInto` 行级 diff——空闲帧若全量重渲染，每帧 ~11ms CPU（全布局+全面板+diff）。S45 让**重渲染只在「画面可能变了」时发生**：
+（1）外部输入（HandleEvent）（2）镜像快照/优化结果推新（OnTick）（3）终端尺寸变化（4）`running` 动画时钟（spinner/shimmer）。其余空闲帧把上帧完整内容整屏回拷（一次 memcpy）+ 行脏清零 → EndFrame `DiffInto` 走「未脏行跳过」快速路径 → **零补丁零输出**。图片在屏时禁重放（重放帧无法恢复 FCurr 的图片占位，会误判删除），图片挂屏期间每帧重渲（画面正确优先）。
+
+**对照**：grok-build 固定 cadence 全屏 cell diff（空闲也逐 cell 扫）；我们「事件驱动重渲 + 空帧零成本」——空闲 CPU 从「每帧全量渲染」降到「memcpy + 零补丁」，结构性优于。动画是纯时间函数（`AnimFrame = FNowSeconds × kMotionFps`），不依赖 tick 逐帧推进，运行时由 33ms 动画帧驱动，不牺牲动画平滑度。
 
 ## 5. 里程碑顺序（M13 切片）
 
@@ -80,7 +90,7 @@
 2. **S3 TermSink ANSI 解析反哺 core** ✅ DONE：`nextpas.core.tui.ansi.parse`（CR 覆盖/erase/cursor 移动/SGR 全参数/宽字形 skip 尾列；30 测试绿，core `7a37ca23c`）
 3. **S4 虚拟 scrollback 视图模型** ✅ DONE：`code888.tui.scrollback`（块投影：user/agent/toolcall/toolresult/error；逻辑行 wrap + 行数前缀和缓存：定位二分 O(log N)/追加 O(1)；视口渲染 O(视口行)，10 万行 153µs/帧 = 60fps 余量 100×；7 门测绿）
 4. **S5 流式增量渲染** ✅ DONE：`code888.tui.render`（视口行缓存 + 块样式表；稳定前缀零重写、只重写变化行 → 下游单行 diff；流式帧 30.7µs；追加吞吐 3100 万 token/s；6 门测绿）
-5. **S6 基准验收** ✅ DONE：全部 §4.1 指标落 `nextpas.core.bench`（含 ANSI 解析吞吐）；超 grok-build 关闸；唯一例外：空闲 CPU 待 app 事件循环（诚实挂账）
+5. **S6 基准验收** ✅ DONE：全部 §4.1 指标落 `nextpas.core.bench`（含 ANSI 解析吞吐）；超 grok-build 关闸；~~唯一例外：空闲 CPU 待 app 事件循环~~ ✅ **已闭环（S45，2026-08-15）**：空闲 CPU 实测 0.07%（见 §4.2）
 6. **S6 附：反哺 core 性能修** ✅ DONE：`nextpas.core.tui.ansi.parse` O(n²)→线性（core `1a73814d7`；10 万行 570ms→150ms，5→19MB/s；30 测试绿）——验收基准逼出的真实瓶颈
 
 ## 6. 边界（不变量）
