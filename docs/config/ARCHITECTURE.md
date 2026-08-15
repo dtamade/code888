@@ -54,7 +54,8 @@
 | 热重载 | `Watch` + `onChange`；文件变更 → 重载 → 回调 |
 | 隔离 | 按模块前缀划分配置域 |
 | 桥接 core | 封装 `nextpas.core.toml`，不复制通用解析器 |
-| 分层栈 | defaults → 用户级 → profile（后移）→ 项目级 → `--config` → **env overlay**（M9 S5）；完整栈图与密钥条款见 [`README.md`](./README.md) §2.0 |
+| 分层栈 | defaults → 用户级 → profile（后移）→ 项目级 → `--config` → **env overlay**（M9 S5，已落地 2026-08-15）；完整栈图与密钥条款见 [`README.md`](./README.md) §2.0 |
+| 来源溯源 | `GetOrigin(key)` 报生效层（'env'/层路径/'default'）+ `Origins` 层清单（M9 S6，已落地 2026-08-15；审计/冲突排查用） |
 
 **禁止列表**：
 

@@ -21,6 +21,8 @@ type TConfig = class
   function ToJson: string;
   procedure Watch(const OnChange: TConfigChangeEvent);  // 热重载回调
   function CheckReload: Boolean;                        // 手动轮询一次
+  function GetOrigin(const Key: string): string;         // M9 S6: 'env' / 层路径 / 'default'
+  function Origins: TStringArray;                        // M9 S6: 来源层清单（生效优先级序）
   property Path: string;
 end;
 
@@ -31,8 +33,8 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - 嵌套 key 用点路径：`agent.max_rounds`。
 - **M9 S2**：分层加载 `TConfig.Create(const ALayers: array of string)`（≥1 层；后层覆盖前层，core `MergeFrom`；任一层缺失/坏 → `EConfigError`）；热重载监听最高层，重载后重建全层 merge（底层值保留）。
 - **M9 S3**：自动发现 `DiscoverConfigLayers(candidates)` 纯函数（按序返回存在的文件，缺失静默跳过）；cli 组合 用户级 `<Code888Home>/config.toml` → 项目级 `<cwd>/.code888/config.toml` → 显式 `--config`（最高优先）；无 `--config` 时自动加载发现的层，坏层 → 退出码 3。
-- **M9 S5（方向 · 2026-08-14 对照登记）**：`Create(ALayers)` 层链正式加入 **env overlay 层**——core `LoadFromEnv` 注入（`CODE888_` 前缀 + `__` 分段映射，见 `plans/env-secrets-draft.md` §3），位于层链最顶层（覆盖一切文件值）。
-- **M9 S6（方向）**：`GetOrigin(key)` 来源层查询——返回该 key 当前生效来源层（env / 显式文件 / 项目级 / 用户级 / 缺省）；用于审计与冲突排查。
+- **M9 S5（已落地 · 2026-08-15）**：`Create(ALayers)` 层链正式加入 **env overlay 层**——core `LoadFromEnv` 注入（`CODE888_` 前缀 + `__` 分段映射，见 `plans/env-secrets-draft.md` §3），位于层链最顶层（覆盖一切文件值）。实现：`TConfig.Rebuild` merge 完全部文件层后调用 `FCfg.LoadFromEnv('CODE888_')`；core（反哺 `8da14a304`）返回成功映射的 key 集供层来源登记。
+- **M9 S6（已落地 · 2026-08-15）**：`GetOrigin(key)` 来源层查询——返回 `'env'` / 层文件路径 / `'default'`；`Origins` 列出全部来源层（生效优先级序）。层标签即稳定指纹（路径/env，不触发 IO 追溯——契约 §4 #9）。
 
 ## 4. 不变量
 

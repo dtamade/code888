@@ -1,10 +1,12 @@
 unit code888.config;
 {**
- * M9 config facade：TOML 配置加载 + 热重载。
+ * M9 config facade：TOML 配置加载 + 热重载 + env overlay + 来源溯源。
  *
  * 契约：docs/config/CONTRACT.md · 架构：docs/config/ARCHITECTURE.md
  * 底座：nextpas.core.config（TOML 解析/Getter/ToJson）+ nextpas.core.config.watcher
  * 错误模型：EConfigError（ECore 子类）
+ * M9 S5：层链最顶层 env overlay（CODE888_ + `__` 映射，core LoadFromEnv）
+ * M9 S6：GetOrigin(key) 来源层查询 + Origins 层清单（审计/冲突排查）
  *}
 
 {$I nextpas.core.settings.inc}
@@ -47,6 +49,11 @@ type
     FCfg: CoreTConfig;
     FWatcher: TConfigWatcher;
     FLayers: array of string;
+    { M9 S5:env overlay(CODE888_)映射 key 集——core LoadFromEnv 返回值,
+      GetOrigin 'env' 判定用;层链最顶层,覆盖一切文件值 }
+    FEnvKeys: TStringArray;
+    { M9 S6:各文件层独立实例(GetOrigin 层来源查找/层指纹;与 FCfg 同源同序) }
+    FFileLayerCfg: array of CoreTConfig;
     FOnChange: TConfigChangeEvent;
     procedure HandleReload(ASender: CoreTConfig);
     procedure Rebuild;
@@ -70,6 +77,10 @@ type
     { M9 S4: 值校验——逐条跑 schema，返回错误数组（`<key>: <reason>`，空=通过）。
       AStrict → schema 外的未知键也报错。缺失非必填不报错（缺省语义保持）。 }
     function Validate(const ASchema: TConfigSchema; AStrict: Boolean = False): TStringArray;
+    { M9 S6: key 当前生效来源层——'env' / 层文件路径 / 'default'（冲突检测与审计） }
+    function GetOrigin(const AKey: string): string;
+    { 来源层清单（生效优先级序：'env' 最前，其后文件层按覆盖序） }
+    function Origins: TStringArray;
     property Path: string read TopLayer;
   end;
 
@@ -134,27 +145,32 @@ procedure TConfig.Rebuild;
 var
   I: Integer;
   Err: string;
-  Tmp: CoreTConfig;
+  LPath: string;
 begin
+  { 各文件层独立实例先释放重建：GetOrigin 层来源查找复用（同源同序）；
+    注意：构造器中途 raise 时 RTL 会自动调 Destroy 兜底清场，失败层不在此
+    手动释放（避免二次 Free）。 }
+  for I := 0 to High(FFileLayerCfg) do
+    FFileLayerCfg[I].Free;
+  SetLength(FFileLayerCfg, Length(FLayers));
   FCfg.Free;
   FCfg := CoreTConfig.Create;
-  if not FCfg.TryLoadFromFile(FLayers[0], cfToml, Err) then
+  for I := 0 to High(FLayers) do
   begin
-    FCfg.Free;
-    FCfg := nil;
-    raise EConfigError.Create('config load failed: ' + FLayers[0] + ': ' + Err);
-  end;
-  for I := 1 to High(FLayers) do
-  begin
-    Tmp := CoreTConfig.Create;
-    try
-      if not Tmp.TryLoadFromFile(FLayers[I], cfToml, Err) then
-        raise EConfigError.Create('config load failed: ' + FLayers[I] + ': ' + Err);
-      FCfg.MergeFrom(Tmp);
-    finally
-      Tmp.Free;
+    FFileLayerCfg[I] := CoreTConfig.Create;
+    if not FFileLayerCfg[I].TryLoadFromFile(FLayers[I], cfToml, Err) then
+    begin
+      LPath := FLayers[I];
+      FCfg.Free;
+      FCfg := nil;
+      raise EConfigError.Create('config load failed: ' + LPath + ': ' + Err);
     end;
+    FCfg.MergeFrom(FFileLayerCfg[I]);
   end;
+  { M9 S5: env overlay 层——core LoadFromEnv 注入（CODE888_ 前缀 + `__`
+    分段映射），位于层链最顶层、覆盖一切文件值；返回值 = env 层映射 key 集
+    （GetOrigin 'env' 判定与热重载后刷新来源） }
+  FEnvKeys := FCfg.LoadFromEnv('CODE888_');
 end;
 
 function TConfig.TopLayer: string;
@@ -162,9 +178,44 @@ begin
   Result := FLayers[High(FLayers)];
 end;
 
+{ M9 S6：来源层判定——env 最顶（FEnvKeys 为 core LoadFromEnv 映射集，
+  key 已归一为小写点路径）；文件层从最高层倒序（后层覆盖前层，与
+  MergeFrom 语义一致）；均无 → 'default'。AKey 大小写不敏感（与 core Has 一致）。 }
+function TConfig.GetOrigin(const AKey: string): string;
+var
+  I: Integer;
+  LKey: string;
+begin
+  LKey := LowerCase(AKey);
+  for I := 0 to High(FEnvKeys) do
+    if FEnvKeys[I] = LKey then
+      Exit('env');
+  for I := High(FLayers) downto 0 do
+    if FFileLayerCfg[I].Has(LKey) then
+      Exit(FLayers[I]);
+  Result := 'default';
+end;
+
+{ 来源层清单（生效优先级序：'env' 最前，其后文件层按覆盖序）。
+  层标签即稳定指纹（路径/env，不触发 IO 追溯——契约 #9）。 }
+function TConfig.Origins: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FLayers) + 1);
+  Result[0] := 'env';
+  for I := 0 to High(FLayers) do
+    Result[I + 1] := FLayers[I];
+end;
+
 destructor TConfig.Destroy;
+var
+  I: Integer;
 begin
   FWatcher.Free;
+  for I := 0 to High(FFileLayerCfg) do
+    FFileLayerCfg[I].Free;
   FCfg.Free;
   inherited Destroy;
 end;

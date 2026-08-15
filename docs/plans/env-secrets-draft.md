@@ -2,7 +2,10 @@
 
 > **契约级约定（2026-08-14 升级）**：本文件从「非实现草案」升级为 **config 模块契约的组成部分**；
 > 正式 schema 权威仍为 `config/CONTRACT`（TOML D9），本文件钉死 **env 层**语义。
-> 挂靠：Phase 1+（`CODE888_HOME`）· Phase 2（供应商 key）· Phase 3+（D29 sandbox 等），见 [`ROADMAP.md`](./ROADMAP.md)。
+> **已落地（2026-08-15）**：M9 S5 env overlay（`TConfig.Rebuild` → `FCfg.LoadFromEnv('CODE888_')`）+
+> S6 `GetOrigin`/`Origins` 来源溯源；core `LoadFromEnv` 返回映射 key 集（nextPas `8da14a304`）；
+> config CONTRACT S5/S6 由「方向」升「已落地」。offline 挂靠：Phase 1+（`CODE888_HOME`）·
+> Phase 2（供应商 key）· Phase 3+（D29 sandbox 等），见 [`ROADMAP.md`](./ROADMAP.md)。
 > provider **只** `SetAPIKey` 内存注入（不落盘）。
 
 ## 1. 变量名约定（强制）
@@ -36,6 +39,9 @@ config 层键与 env 变量的映射由 core `LoadFromEnv` 承担（code888 不�
   单下划线留在键名内：`CODE888_OPENAI_API_KEY` → provider 段专用键（不经通用层链）。
 - 映射结果入 config 层链数据的 **env 层**（见优先级），`GetOrigin(key)` 可查来源层。
 - 未知 `CODE888_*` 变量 → 忽略并告警（不崩溃）；命名冲突（同 key 多来源）以优先级裁决并在 `GetOrigin` 暴露。
+- **实现（2026-08-15）**：core `LoadFromEnv(APrefix): TStringArray` 枚举 environ/环境块，映射成功
+  （`TryConfigEnvNameToKey`）即 `SetValue` 并返回 key 集（nextPas `8da14a304`；builder `cskEnv` 兼容）；
+  code888 在文件层 merge 完成后调用（`CODE888_` 前缀），返回值登记 env 层来源（`FEnvKeys`）。
 
 ## 4. 密钥安全条款（强制）
 
@@ -46,3 +52,7 @@ config 层键与 env 变量的映射由 core `LoadFromEnv` 承担（code888 不�
 ## 5. 修订
 
 - 2026-08-14：草案 → 契约级（前缀强制 + 优先级钉死 + `__` 映射规则 + 0600/脱敏条款 + assemble.pas 漂移登记）。
+- 2026-08-15：**S5/S6 落地登记** —— env overlay 层 + `GetOrigin`/`Origins`（config CONTRACT 同升）；
+  core 反哺 `8da14a304`（LoadFromEnv 返回 key 集）；门测 +7（env 覆盖/回落/嵌套映射/类型/来源/热重载，
+  mutation 双点红：去 LoadFromEnv → 值覆盖与 origin 用例全红）。assemble.pas 前缀漂移登记保持
+  （`ANTHROPIC_*`/`OPENAI_*` → `CODE888_CLAUDE_*`/`CODE888_OPENAI_*` 随 M11/M3 收口刀执行）。

@@ -28,7 +28,7 @@ config 位于五平面第 3 层（与 Session · Hooks · Tools · Workspace · 
 
 ### 2.0 配置分层栈与密钥（2026-08-14 对照登记）
 
-分层栈（**env 在最顶层覆盖一切文件**，M9 S5）：
+分层栈（**env 在最顶层覆盖一切文件**，M9 S5，已落地 2026-08-15）：
 
 ```text
 env（CODE888_*，core LoadFromEnv，__ 分段映射）
@@ -38,6 +38,8 @@ env（CODE888_*，core LoadFromEnv，__ 分段映射）
         → 用户级 <Code888Home>/config.toml
           → defaults（编译内置缺省）
 ```
+
+**来源溯源（M9 S6）**：`GetOrigin(key)` 返回当前生效来源层——`'env'` / 层文件路径 / `'default'`；`Origins` 列出全部层（生效优先级序）。pair 排查「这个值从哪来」用 `GetOrigin`（冲突检测：同 key 多层都有 → 返回生效层，其余层被覆盖）。
 
 **密钥 / 凭据**：
 

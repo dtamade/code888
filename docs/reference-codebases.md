@@ -109,7 +109,19 @@
 |--|-------|----------|------------|
 | 入口 | `docs/config.md`、`~/.codex` | 配置与 provider 包 | `~/.grok/config.toml`、auth |
 
-**code888：** TOML（D9）+ env 草案；**不**写 `~/.grok` / `~/.codex` / opencode 家目录。
+**code888：** TOML（D9）+ env overlay（M9 S5/S6，2026-08-15 落地）；**不**写 `~/.grok` / `~/.codex` / opencode 家目录。
+
+**env 配置对照（M9 S5/S6，2026-08-15 实证）：**
+
+| | codex | opencode | grok-build | code888 |
+|--|-------|----------|------------|---------|
+| 通用 env → 配置键映射 | 无（env 仅 token/auth；配置全是 `~/.codex` 文件） | **无逐键映射**（有 `OPENCODE_CONFIG_CONTENT` 单键整包内容覆盖 + `OPENCODE_CONSOLE_TOKEN`；env 变量插值 `input.env ?? process.env` 属 `$VAR` 展开，非配置层） | 无（内部库读各自 env 项，非配置层） | **`CODE888_` + `__` 分段 → 点路径键**（core `LoadFromEnv`）；覆盖层链最顶层 |
+| 来源溯源 | 无 | opencode debug 模式可显式配置来源显示（非逐键查询 API） | 无 | **`GetOrigin(key)`** → 'env'/层路径/'default' + `Origins` 层清单 |
+| 覆盖优先级 | 无 env 层 | env content 覆盖文件 | — | **env > `--config` > 项目级 > 用户级 > 缺省**（契约钉死，GetOrigin 暴露冲突） |
+
+**结论：** 三家均无「前缀 + `__` 分段 → 配置路径」的逐键 env overlay 层与来源查询；code888 的 env overlay +
+`GetOrigin` 溯源是该粒度下的独有设计（opencode 的整包内容覆盖是近亲但非逐键映射、无来源查询）。密钥条款见
+`config/CONTRACT` §2 + `plans/env-secrets-draft.md`（0600 / 不落盘 / 脱敏登记 core §6.4）。
 
 ### 3.7 域模型（`protocol`）与供应商（`provider`）
 
@@ -289,6 +301,7 @@
 - 2026-08-15：新增 §3.9 daemon 鉴权 / UDS 控制面（M12 后置刀）+ §3.11 hooks 门面（M10 S4/S5）对照深化。  
 - 2026-08-15：§3.12 git diff/revwalk 对照（M5 首刀）+ **实证核验修正**——① opencode 无 `service start` 32B 密码落盘（§3.9 改 env 预设模式 + code888 自定组合）；② codex 为 gix + `git apply` CLI 而非 git2 纯库级（§3.12），句柄不含状态快照（§3.8④），MessagePhase 归属 models.rs（§3.7）；③ grok-build 实有完整 diff/hunk 面（`xai-grok-workspace` GitDiff RPC + `xai-hunk-tracker`，§3.12 hunk 行解析改列借鉴）。
 - 2026-08-15：**超越点实证核验（§3.13）**——explore 子代理逐仓核验「三仓缺失/独有」声称：M7 S2 跨进程锁「三仓全缺」收窄为「无 worktree 池级锁」（三仓均有 flock）；M7 S13 主/子分离「超越」证伪（grok `WorktreeKind::Subagent` 同构）；M6「三仓均无状态机+事件总线」收窄为「workspace 编排层三家无对应物」（opencode durable EventV2、grok 可回放 Journal、codex actor+Op 分离）；M12 S14「cancel 被阻塞」收窄（app-server 双循环并发）；该批修正：§3.4 worktree 池级锁注记、§3.8② grok 预算「等权且按 agent 调用计数」、§3.12 codex「库级无 revwalk（CLI 级有 git log -n/rev-list）」。
+- 2026-08-15：**config env overlay 对照落地（§3.6，M9 S5/S6）**——实证：opencode 仅 `OPENCODE_CONFIG_CONTENT` 单键整包覆盖 + `$VAR` 插值（非逐键配置层）、codex/grok-build 无 env 配置层；code888 `CODE888_`+`__` 逐键映射 env overlay + `GetOrigin` 来源查询为该粒度独有（core `LoadFromEnv` 反哺 `8da14a304`）。
 
 ---
 

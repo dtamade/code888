@@ -5,6 +5,7 @@ program test_config;
 uses
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.os.env,
   nextpas.core.path,
   nextpas.core.test,
   nextpas.core.time,
@@ -473,6 +474,198 @@ begin
   end;
 end;
 
+{ === M9 S5: env overlay（CODE888_ + `__` 映射，层链最顶层） === }
+
+const
+  KEnvRound = 'CODE888_AGENT__MAX_ROUNDS';
+  KEnvBudget = 'CODE888_SESSION__MAX_BUDGET';
+  KEnvVerbose = 'CODE888_AGENT__VERBOSE';
+  KEnvAlone = 'CODE888_';
+
+{ env 覆盖文件值；GetOrigin 报 'env' }
+procedure TestEnvOverlayOverridesFile;
+var
+  P: string;
+  C: TConfig;
+begin
+  UnsetEnv(KEnvRound);
+  SetEnv(KEnvRound, '10');
+  P := PathJoinN(['/tmp/code888-cfg', 'env_over.toml']);
+  WriteFileText(P,
+    '[agent]' + #10 +
+    'max_rounds = 3' + #10, PermDefault);
+  try
+    C := TConfig.Create(P);
+    try
+      CheckEqual(Int64(10), C.GetInt('agent.max_rounds'),
+        'env overlay overrides file');
+      CheckEqual('env', C.GetOrigin('agent.max_rounds'),
+        'origin reports env');
+    finally
+      C.Free;
+    end;
+  finally
+    UnsetEnv(KEnvRound);
+  end;
+end;
+
+{ env 未设 → 文件值生效（回落），GetOrigin 报层路径 }
+procedure TestEnvOverlayFallback;
+var
+  P: string;
+  C: TConfig;
+begin
+  UnsetEnv(KEnvRound);
+  P := PathJoinN(['/tmp/code888-cfg', 'env_fb.toml']);
+  WriteFileText(P,
+    '[agent]' + #10 +
+    'max_rounds = 3' + #10, PermDefault);
+  try
+    C := TConfig.Create(P);
+    try
+      CheckEqual(Int64(3), C.GetInt('agent.max_rounds'),
+        'file value when env unset');
+      CheckEqual(P, C.GetOrigin('agent.max_rounds'),
+        'origin reports layer path');
+    finally
+      C.Free;
+    end;
+  finally
+    UnsetEnv(KEnvRound);
+  end;
+end;
+
+{ `__` → 嵌套点路径 + env 字符串解析为 int/bool }
+procedure TestEnvNestedAndType;
+var
+  P: string;
+  C: TConfig;
+begin
+  UnsetEnv(KEnvBudget);
+  UnsetEnv(KEnvVerbose);
+  SetEnv(KEnvBudget, '5000');
+  SetEnv(KEnvVerbose, 'true');
+  P := PathJoinN(['/tmp/code888-cfg', 'env_type.toml']);
+  WriteFileText(P, 'x = 1' + #10, PermDefault);
+  try
+    C := TConfig.Create(P);
+    try
+      CheckEqual(Int64(5000), C.GetInt('session.max_budget'),
+        'nested key via __ keeps type');
+      CheckTrue(C.GetBool('agent.verbose'),
+        'env string parses to bool');
+      CheckEqual('env', C.GetOrigin('session.max_budget'),
+        'nested origin env');
+    finally
+      C.Free;
+    end;
+  finally
+    UnsetEnv(KEnvBudget);
+    UnsetEnv(KEnvVerbose);
+  end;
+end;
+
+{ 前缀外变量与纯前缀不崩溃、不注入 }
+procedure TestEnvPrefixExternalIgnored;
+var
+  P: string;
+  C: TConfig;
+begin
+  UnsetEnv(KEnvAlone);
+  SetEnv(KEnvAlone, 'x');
+  SetEnv('OTHER_CONFIG_Y', '1');
+  SetEnv('COD888_MISSPELLED', '1');
+  P := PathJoinN(['/tmp/code888-cfg', 'env_ign.toml']);
+  WriteFileText(P, 'y = 2' + #10, PermDefault);
+  try
+    C := TConfig.Create(P);
+    try
+      CheckEqual(Int64(2), C.GetInt('y'), 'file value intact');
+      CheckEqual('default', C.GetOrigin('other.config.y'),
+        'prefix-external env ignored');
+      CheckEqual('default', C.GetOrigin('cod888.misspelled'),
+        'misspelled prefix ignored');
+    finally
+      C.Free;
+    end;
+  finally
+    UnsetEnv(KEnvAlone);
+    UnsetEnv('OTHER_CONFIG_Y');
+    UnsetEnv('COD888_MISSPELLED');
+  end;
+end;
+
+{ === M9 S6: GetOrigin 来源层查询 === }
+
+{ 多层同名 key → 返回最高层；仅底层 → 底层；缺失 → default }
+procedure TestGetOriginLayers;
+var
+  L1, L2: string;
+  C: TConfig;
+begin
+  UnsetEnv(KEnvRound);
+  L1 := PathJoinN(['/tmp/code888-cfg', 'orig1.toml']);
+  L2 := PathJoinN(['/tmp/code888-cfg', 'orig2.toml']);
+  WriteFileText(L1,
+    'a = 1' + #10 +
+    'b = 2' + #10, PermDefault);
+  WriteFileText(L2,
+    'a = 9' + #10, PermDefault);
+  C := TConfig.Create([L1, L2]);
+  try
+    CheckEqual(L2, C.GetOrigin('a'), 'top layer wins');
+    CheckEqual(L1, C.GetOrigin('b'), 'base layer reported');
+    CheckEqual('default', C.GetOrigin('nope.nope'), 'missing -> default');
+  finally
+    C.Free;
+  end;
+end;
+
+{ 热重载后来源表刷新：env 仍最顶层 }
+procedure TestGetOriginAfterReload;
+var
+  P: string;
+  C: TConfig;
+  I: Integer;
+  Reloaded: Boolean;
+begin
+  UnsetEnv(KEnvRound);
+  SetEnv(KEnvRound, '10');
+  P := PathJoinN(['/tmp/code888-cfg', 'origin_reload.toml']);
+  WriteFileText(P,
+    '[agent]' + #10 +
+    'max_rounds = 3' + #10 +
+    'name = "a"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    C.Watch(@OnChangeCb);
+    Reloaded := False;
+    for I := 0 to 20 do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(P,
+        '[agent]' + #10 +
+        'max_rounds = 3' + #10 +
+        'name = "b"' + #10, PermDefault);
+      if C.CheckReload then
+      begin
+        Reloaded := True;
+        Break;
+      end;
+    end;
+    CheckTrue(Reloaded, 'reload happened');
+    CheckEqual('env', C.GetOrigin('agent.max_rounds'),
+      'env origin survives reload');
+    CheckEqual(P, C.GetOrigin('agent.name'),
+      'layer origin after reload');
+    CheckEqual(Int64(10), C.GetInt('agent.max_rounds'),
+      'env still overrides after reload');
+  finally
+    C.Free;
+    UnsetEnv(KEnvRound);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.config');
   T.Test('config load + getters (M9 S1)', @TestLoadAndGetters);
@@ -492,6 +685,12 @@ begin
   T.Test('schema missing optional ok (M9 S4)', @TestSchemaMissingOptionalOk);
   T.Test('schema strict unknown (M9 S4)', @TestSchemaStrictUnknown);
   T.Test('schema missing default preserved (M9 S4)', @TestSchemaMissingDefaultPreserved);
+  T.Test('env overlay overrides file (M9 S5)', @TestEnvOverlayOverridesFile);
+  T.Test('env overlay fallback (M9 S5)', @TestEnvOverlayFallback);
+  T.Test('env nested + type parse (M9 S5)', @TestEnvNestedAndType);
+  T.Test('env prefix external ignored (M9 S5)', @TestEnvPrefixExternalIgnored);
+  T.Test('get origin layers (M9 S6)', @TestGetOriginLayers);
+  T.Test('get origin after reload (M9 S6)', @TestGetOriginAfterReload);
 
   if not T.Run then
     Halt(1);
