@@ -2140,32 +2140,50 @@ begin
   CheckTrue(Raised, 'raised bare 429');
 end;
 
-{ S25: 装配点——无 env → fake 兜底；ANTHROPIC_API_KEY → anthropic + key 注入 }
+{ S25: 装配点——无 env → fake 兜底；CODE888_CLAUDE_API_KEY → anthropic + key 注入；
+  CODE888_OPENAI_API_KEY → openai_compat + key + base url（前缀契约 env-secrets §1） }
 procedure TestConfiguredProvider;
 var
   P: TLLMProvider;
-  OldKey, OldModel: string;
+  OldKey, OldModel, OldOk, OldOm, OldOb: string;
   Prov: TLLMProvider;
 begin
   { 未设任何 env → fake 兜底（零网络默认） }
-  OldKey := GetEnv('ANTHROPIC_API_KEY');
-  OldModel := GetEnv('ANTHROPIC_MODEL');
-  SetEnv('ANTHROPIC_API_KEY', '');
-  SetEnv('ANTHROPIC_MODEL', '');
+  OldKey := GetEnv('CODE888_CLAUDE_API_KEY');
+  OldModel := GetEnv('CODE888_CLAUDE_MODEL');
+  OldOk := GetEnv('CODE888_OPENAI_API_KEY');
+  OldOm := GetEnv('CODE888_OPENAI_MODEL');
+  OldOb := GetEnv('CODE888_OPENAI_BASE_URL');
+  SetEnv('CODE888_CLAUDE_API_KEY', '');
+  SetEnv('CODE888_CLAUDE_MODEL', '');
+  SetEnv('CODE888_OPENAI_API_KEY', '');
+  SetEnv('CODE888_OPENAI_MODEL', '');
+  SetEnv('CODE888_OPENAI_BASE_URL', '');
   ClearProviderRegistry;
   P := ResolveConfiguredProvider;
   Check(ProviderRegistered('fake'), 'fake registered as fallback');
   Check(P <> nil, 'resolved non-nil');
-  { 设 key → anthropic 装配 + key 生效 }
-  SetEnv('ANTHROPIC_API_KEY', 'sk-test-key');
+  { 设 claude key → anthropic 装配 + key 生效 }
+  SetEnv('CODE888_CLAUDE_API_KEY', 'sk-test-key');
   ClearProviderRegistry;
   P := ResolveConfiguredProvider;
   Check(ProviderRegistered('anthropic'), 'anthropic registered from env');
   Prov := ResolveProvider('anthropic');
   CheckEqual('sk-test-key', Prov.APIKey, 'api key injected');
+  { 设 openai 兼容 key → openai_compat 装配 }
+  SetEnv('CODE888_CLAUDE_API_KEY', '');
+  SetEnv('CODE888_OPENAI_API_KEY', 'sk-oa-key');
+  ClearProviderRegistry;
+  P := ResolveConfiguredProvider;
+  Check(ProviderRegistered('openai_compat'), 'openai_compat registered from env');
+  Prov := ResolveProvider('openai_compat');
+  CheckEqual('sk-oa-key', Prov.APIKey, 'openai api key injected');
   { 恢复 }
-  SetEnv('ANTHROPIC_API_KEY', OldKey);
-  SetEnv('ANTHROPIC_MODEL', OldModel);
+  SetEnv('CODE888_CLAUDE_API_KEY', OldKey);
+  SetEnv('CODE888_CLAUDE_MODEL', OldModel);
+  SetEnv('CODE888_OPENAI_API_KEY', OldOk);
+  SetEnv('CODE888_OPENAI_MODEL', OldOm);
+  SetEnv('CODE888_OPENAI_BASE_URL', OldOb);
   ClearProviderRegistry;
   EnsureFakeRegistered;
 end;

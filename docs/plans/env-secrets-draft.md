@@ -10,9 +10,9 @@
 
 ## 1. 变量名约定（强制）
 
-- 环境变量统一 **`CODE888_` 前缀**；供应商类统一 `CODE888_<VENDOR>_API_KEY` / `CODE888_<VENDOR>_BASE_URL`。
-- **实现漂移登记（2026-08-14）**：`src/code888.provider.assemble.pas` 现读 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `OPENAI_BASE_URL`（无前缀），
-  与本节冲突；**改名方向** = `ANTHROPIC_*` → `CODE888_CLAUDE_*`、`OPENAI_*` → `CODE888_OPENAI_*`，随 M11/M3 收口刀执行，本文件先钉死契约。
+- 环境变量统一 **`CODE888_` 前缀**；供应商类统一 `CODE888_<VENDOR>_API_KEY` / `CODE888_<VENDOR>_BASE_URL` / `CODE888_<VENDOR>_MODEL`。
+- **漂移已关闭（2026-08-16）**：`src/code888.provider.assemble.pas` 原读裸 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `OPENAI_BASE_URL`（无前缀，与 doctor 的 `CODE888_*` 检查不一致）；
+  已改名 = `ANTHROPIC_*` → `CODE888_CLAUDE_*`、`OPENAI_*` → `CODE888_OPENAI_*`（含 MODEL，测试 test-provider `TestConfiguredProvider` 同步 + openai 分支补覆盖）。
 
 | 变量 | 用途 | 生效 |
 |------|------|------|
@@ -20,8 +20,10 @@
 | `NEXTPAS_CORE` | 覆盖 core `src` 路径（构建） | 1 |
 | `CODE888_OPENAI_API_KEY` | OpenAI 兼容供应商 | 2 |
 | `CODE888_OPENAI_BASE_URL` | 可选网关 | 2 |
+| `CODE888_OPENAI_MODEL` | openai_compat 模型（缺省 gpt-4o-mini） | 2 |
 | `CODE888_CLAUDE_API_KEY` | Anthropic | 2 |
 | `CODE888_CLAUDE_BASE_URL` | 可选 | 2 |
+| `CODE888_CLAUDE_MODEL` | anthropic 模型（缺省 claude-sonnet-4） | 2 |
 | `CODE888_PROVIDER` | 默认名：`fake` / `openai` / `claude` | 1–2 |
 
 ## 2. 优先级（强制钉死）
@@ -54,5 +56,7 @@ config 层键与 env 变量的映射由 core `LoadFromEnv` 承担（code888 不�
 - 2026-08-14：草案 → 契约级（前缀强制 + 优先级钉死 + `__` 映射规则 + 0600/脱敏条款 + assemble.pas 漂移登记）。
 - 2026-08-15：**S5/S6 落地登记** —— env overlay 层 + `GetOrigin`/`Origins`（config CONTRACT 同升）；
   core 反哺 `8da14a304`（LoadFromEnv 返回 key 集）；门测 +7（env 覆盖/回落/嵌套映射/类型/来源/热重载，
-  mutation 双点红：去 LoadFromEnv → 值覆盖与 origin 用例全红）。assemble.pas 前缀漂移登记保持
-  （`ANTHROPIC_*`/`OPENAI_*` → `CODE888_CLAUDE_*`/`CODE888_OPENAI_*` 随 M11/M3 收口刀执行）。
+  mutation 双点红：去 LoadFromEnv → 值覆盖与 origin 用例全红）。
+- 2026-08-16：**assemble.pas 前缀漂移关闭** —— 裸 `ANTHROPIC_*`/`OPENAI_*` → `CODE888_CLAUDE_*`/`CODE888_OPENAI_*`
+  （含 MODEL；cli doctor 检查早已对齐，assembly 侧补上）；test-provider `TestConfiguredProvider` 改名 + openai 分支
+  （key 注入）补覆盖，test-provider 61 绿；变量表补 `CODE888_CLAUDE_MODEL`/`CODE888_OPENAI_MODEL` 两行。

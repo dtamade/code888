@@ -3,14 +3,16 @@ unit code888.provider.assemble;
 {**
  * S25 — provider 装配点：环境变量驱动解析默认 provider。
  *
+ * 前缀契约（env-secrets-draft.md §1）：供应商 env 统一 `CODE888_<VENDOR>_`。
  * 优先级：
- *   1. ANTHROPIC_API_KEY        → anthropic（模型 ANTHROPIC_MODEL，缺省 claude-sonnet-4）
- *   2. OPENAI_API_KEY           → openai_compat（模型 OPENAI_MODEL 缺省 gpt-4o-mini；
- *                                  base URL OPENAI_BASE_URL 可覆写）
- *   3. 两者皆无                  → fake（零网络默认，TUI 首跑可直接演示）
+ *   1. CODE888_CLAUDE_API_KEY      → anthropic（模型 CODE888_CLAUDE_MODEL，缺省 claude-sonnet-4）
+ *   2. CODE888_OPENAI_API_KEY      → openai_compat（模型 CODE888_OPENAI_MODEL 缺省 gpt-4o-mini；
+ *                                    base URL CODE888_OPENAI_BASE_URL 可覆写）
+ *   3. 两者皆无                    → fake（零网络默认，TUI 首跑可直接演示）
  *
  * 与 cli/server 的 fake-兜底语义一致；TUI 与后续 CLI 真跑共用此装配点。
  * 禁止 uses FPC SysUtils。
+ * 漂移修复 2026-08-16：原读裸 ANTHROPIC_*/OPENAI_*，与 doctor 的 CODE888_* 检查不一致。
  *}
 
 {$mode objfpc}{$H+}
@@ -34,10 +36,10 @@ function ResolveConfiguredProvider: TLLMProvider;
 var
   Key, Model, Base: string;
 begin
-  Key := GetEnv('ANTHROPIC_API_KEY');
+  Key := GetEnv('CODE888_CLAUDE_API_KEY');
   if Key <> '' then
   begin
-    Model := GetEnv('ANTHROPIC_MODEL');
+    Model := GetEnv('CODE888_CLAUDE_MODEL');
     if Model = '' then
       Model := 'claude-sonnet-4-20250514';
     EnsureAnthropicMessagesRegistered(Model);
@@ -45,16 +47,16 @@ begin
     Result.SetAPIKey(Key);
     Exit;
   end;
-  Key := GetEnv('OPENAI_API_KEY');
+  Key := GetEnv('CODE888_OPENAI_API_KEY');
   if Key <> '' then
   begin
-    Model := GetEnv('OPENAI_MODEL');
+    Model := GetEnv('CODE888_OPENAI_MODEL');
     if Model = '' then
       Model := 'gpt-4o-mini';
     EnsureOpenAICompatRegistered(Model);
     Result := ResolveProvider('openai_compat');
     Result.SetAPIKey(Key);
-    Base := GetEnv('OPENAI_BASE_URL');
+    Base := GetEnv('CODE888_OPENAI_BASE_URL');
     if Base <> '' then
       Result.SetBaseURL(Base);
     Exit;
