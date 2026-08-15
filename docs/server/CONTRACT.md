@@ -11,6 +11,7 @@
 
 ## 1.5 实现状态
 
+- **S15 DONE（2026-08-15）**：M12 后置刀四件——**① daemon 鉴权**：`code888.server.auth` 解析 token（env `CODE888_SERVER_PASSWORD` → `<home>/server.auth` 0600 文件 → 首启 `SecureRandomBytes` 生成 32B hex secret 落盘 0600；既有文件组/他位越权 → 拒启）；连接层 `TAgentServer` 加 `FAuthToken`/`FAuthed`，未鉴权连接任何方法（含 initialize）→ **-32001** `unauthorized: call code888/auth first`；`code888/auth` 用**常量时间比较**（`ConstantTimeStrEq`：双循环到 max len，短串越界按 0 异或累加——长度差天然非零，防 timing side-channel）；token 错误统一 -32001 不泄露配置状态。**② 事件订阅**：per-connection 白名单 `FSubKinds`（缺省空 = 全收，向后兼容）；`initialize` params 可声明 `code888_events:[...]`；`code888/event/subscribe`（覆盖式白名单，空数组恢复全收）/`unsubscribe`（移出给定 kinds，空/缺省清空恢复全收）；`EmitEvent` 过滤（白名单非空且不含该 kind → 丢弃）。**锁设计关键**：订阅表用**专用递归锁 `FSubMut`**——hook 回调（session_start 等）发生在 `FTableMut` 持锁上下文（`BindEntry`/`ReloadEntry` 锁内 `BindSession`），共表锁 = 非递归互斥重入死锁（mutation 实测：加锁 → test_agent 事件用例红）。**③ UDS 控制面**：`RunAgentDaemonUds`（core `UnixListen` 反哺：bind 前 unlink + chmod 0600 socket 文件）复用同一 Accept 循环/鉴权；`code888/control/ping|status|shutdown`（status 返回 version/authed/sessions/subscribed；shutdown 响应 null + 置关停事件）。**停机机制关键**：阻塞 `accept` **无法被 close 唤醒**（Linux 语义，gdb 实测卡死）——`ServeAcceptLoop` 改**非阻塞 `TryAccept` + `IEvent.WaitTimeout(50ms)` 节拍**（shutdown `SetEvent` 立即唤醒；`GPool.Shutdown` 等存量连接自然结束，进程干净退出）；core facade 反哺 `tarAccepted/tarWouldBlock/tarTimeout` 枚举 alias（worktree 流程合回）。**④ schema**：`code888.server.schema` 静态 JsonBuilder 构造 JSON Schema（draft 2020-12：methods/errorCodes/eventKinds，数组字段标 array）；cli `server schema [--out file]`。**三仓对照**：鉴权借 codex（本机文件权限即认证 + 非回环强制）+ opencode `service start`（32B 随机密码 0600 文件）+ codex 常量时间比较；订阅借 codex initialize 每连接 opt-out（白名单缺省全收）；UDS 借 codex/grok-build（socket 文件权限控制面）；schema 借 codex `generate-json-schema --out` CLI 形态（静态生成无反射）。**决策修正**：原「非 loopback 无 token 拒绝启动」→ 因首启自动生成使 token 永非空，改为「服务端运行期总有 token，非回环放行 + cli 提示 token 位置」（与 opencode 全时密码语义一致，默认安全）。mutation：去 `FSubMut` 专用锁（共表锁）→ 事件用例红；门测 test_agent +6（auth required/auth happy/subscribe 过滤/initialize 订阅/control ping-status-shutdown/schema 构建）→ **35** 绿；test_daemon +2（auth gate over tcp / uds control + shutdown 端到端）→ **9** 绿。
 - **S13 DONE（2026-08-06）**：同 sessionId 跨连接串行互斥 — 新单元 `code888.server.gate`：per-session 排号制 ticket 门闩（`TSessionGate` record{Mut,Cond,Next,Grant}，gate 堆分配地址稳定 + `TSessionGateTable` 懒建条目/自旋锁短临界）；`Acquire` 取号 `My := Next++` 等 `Grant >= My`，`Release` 时 `Grant++` 持锁内 Broadcast——严格 FIFO、无 owner 状态、condvar 阻塞零空转、无竞争快路径 ~100ns；create/turn 过门闩（`finally` Release 异常安全）+ turn 锁内 reload 判定（`CountEventLinesOnDisk(FHome, Key, SessId) > LoadedEvents` → `ReloadEntry`：旧 Rt/Sess/Hooks Free → `OpenOrCreateSession` 重建 → `BindEntry` 公共绑定，后到连接看到先到结果；`meta.json` 不可用——`PersistEventLine` 只 append events.jsonl）；state/get 不入闩（无锁读路径，跨 session 并行）。**三仓对照**：codex exec-server（活跃连接拒绝 -32010 + 30s TTL 恢复，tokio Mutex 全局 map + std Mutex per-session）/ opencode v2（run-coordinator join 排队合并：Deferred.await done、同 key 合并 drain、wake 合并 1 位、SQLite durable）/ grok-build leader（软独占：session_driver HashMap 只约束 driver-only 反向请求，普通请求全放行 + 断连 driver 顺位转移 + live 缓冲 4096 条回放）；**拒**拒绝式（编辑器无重试恢复语义）、**拒** join 合并（请求-响应模型无「合并 drain」语义）、**拒** driver 独占（无反向请求通道）、**拒**事件广播（S12「事件只回本连接」不变）。mutation 双验证：去 acquire/release → 门测红；去 reload 判定（恒 False）→ 门测红；恢复全量绿。门测 test_agent +1（same-session serialized across servers：双 `TAgentServer` + `IThreadPool(2)` 真并发 + `TBlockProvider` 阻塞同步）→ **28** 绿；test_daemon +1（same-session accumulates across conns）→ **7** 绿；全量 **488**。调试记：① 真并发冒烟 50% 失败（A/B 随机一侧超时）——daemon/gate 行为经逐帧日志验证**全部正确**，根因 = 测试 Python 客户端 recv 无跨调用缓冲（粘帧丢 rest：reload 方收 session_end+session_start+turn 响应 3 帧粘包，丢帧后 recv 永久等 → 超时；非 reload 方单帧即过）——修复 `BufferedFrameReader` → **8/8 并发全绿**；② `DecodeJsonRpcMessage` 不能直接吃带 Content-Length 头的帧（须 `TryReadFrame` 剥头）；③ TBlockProvider class 引用 + `SetProviderOverride` 接口引用 = 双重释放 AV → 接口引用不手动 Free；④ clean 全量重编后 build/lib 坏 ppu 致编译器内部 AV（`test.config.pas` 编译崩）→ `rm -rf build/lib` 重编恢复。
 - **S14 DONE（2026-08-06）**：非阻塞控制面 — 长 turn 进行中连接读循环不阻塞，`turn/cancel` 立即并发打断、`state/get` 稳定读。**读写分离**：daemon 每连接处理器读 socket + 派发，响应/事件入**连接出站队列**（复用 core `IChannel`，`TConnSink`/`PFrame` 薄封装管字符串生命周期）→ 独立 **writer 线程**写 socket（grok 式）；`turn/run` **异步**——daemon handler 提交池任务（`RunTurnAsync`，ADeferred 防 loop 兜底 -32601），读循环继续收 cancel/state。**gate 语义调整**：turn 过 gate（串行）、state/get 过 gate（稳定读，不读半途态）、cancel 不过 gate（并发打断）。**M8 runtime 小改动**：`Rt.RequestCancel`（线程安全——仅打断 `ICancellationSource` token + 原子置 `asCancelled`，不写 FSession）+ `CancelPending`（turn 任务自身线程落 cancelled 事件一次，规避跨线程磁盘写）；现有同步 `Rt.Cancel` 复用 `CancelPending`。**三仓对照**：codex 服务端纯串行（cancel 被 turn 阻塞，拒）/ opencode `Fiber.interrupt` 真并发打断（借：cancel 立即触达）/ grok `io::split` 读写分离 + 每连接 channel 单写者（借：writer 线程 + 出站队列）；threadvar `GDaemonConn` 退役（异步任务在池线程，threadvar 失效——连接对象经 `FSink` 显式回投）。`GPool` nil（cli stdio / 测试直连）回退同步直写（旧语义）。mutation（cancel 改过 gate 串行 → 非阻塞门测挂死红）；门测 test_agent +1（non-blocking cancel during turn：TBlockProvider 阻塞 turn → cancel 立即响应 → 释放 → turn 取消）→ **29** 绿；全量 **489**。生命周期：连接关闭时 `TAgentServer.Destroy` 等所有在飞异步 turn 归零（`FInFlight` 计数 + condvar）再释放——turn 任务不触碰已释放实例；连接关闭 + turn 在飞冒烟零崩溃。性能冒烟：20 并发客户端 ×（3 turn + 3 state）0.42s 全完成、零错误零崩溃（跨 session 全并行，gate 逐 session 无全局锁）。
 - **S12 DONE（2026-08-06）**：多客户端并发 — `GDaemonConn`/`GAgentNotifier` 全局 `var` → **FPC `threadvar`**（每 worker 线程独立连接句柄 + 通知器实例，天然隔离并发连接，消除 S11 单连接语义的串扰）；`RunAgentDaemon` 改为 `TcpListen` → `Accept` 循环 → 每连接 `Pool.SubmitDirect`（`ThreadPool(0)`，record 堆分配避免栈地址被循环覆盖），连接 EOF 由 `ServeAgentConnection` 内部结束、任务自然返回；program 入口补 `nextpas.core.thread.init`（cli 首次用线程必需）。**三仓对照**：codex app-server（actor 单事件循环 + 每连接 task）/ opencode v2（RunCoordinator 按 sessionID 串行）/ grok-build leader（单事件循环 + 每连接 handler task）皆 async 事件驱动；code888 无 async 栈，选 **thread-per-connection（线程池任务）** + **threadvar 每线程隔离**（Pascal 原生原语，比三仓查表路由更简）；**拒**请求 id 命名空间重写（每连接独立 loop 无跨连接转发）、**拒** driver 独占/互斥（留 S13）。mutation（GDaemonConn 全局化 → 并发门测挂死红）；门测 test_daemon +3 → **33** 绿；全量 **283**。调试记：线程池 worker 复用时 threadvar 残留上次值（前置实验验证）——任务入口 `GDaemonConn := AConn` 天然覆盖；`SubmitDirect` 的 AData 须存活到任务完成（栈地址循环覆盖 bug，改用堆分配）。
@@ -48,9 +49,9 @@ end;
 | 模式 | 启动示意 | 要求 |
 |------|----------|------|
 | **stdio** | `code888 server lsp --stdio` | **必达实现路径**；单客户端常见 |
-| **daemon** | `code888 server daemon [--addr 127.0.0.1] [--port N]`（M12 S11 独立子命令；早期契约写作 `server lsp --daemon`，实现为独立 `server daemon`，以此为准） | **契约必选**；允许多客户端连同一进程；**鉴权必达**（下） |
-| **daemon 鉴权** | 默认仅绑 `127.0.0.1`；可选 `CODE888_SERVER_PASSWORD` env 密码或**首启生成 secret**（写 0600 auth 文件，见 env-secrets 契约） | **契约必达**（排期 M12 后置刀，见 ROADMAP §4）；未鉴权请求 → 错误码拒绝 |
-| **UDS 控制面** | 预留（Phase 3+）：unix socket 控制面 + 字节代理桥 | **预留**（契约占位，不排期） |
+| **daemon** | `code888 server daemon [--addr 127.0.0.1] [--port N] [--uds <path>]`（M12 S11 独立子命令；早期契约写作 `server lsp --daemon`，实现为独立 `server daemon`，以此为准） | **契约必选**；允许多客户端连同一进程；**鉴权 DONE**（S15） |
+| **daemon 鉴权** | 默认绑 `127.0.0.1`；token 解析 `CODE888_SERVER_PASSWORD` env → `<home>/server.auth`（0600）→ **首启生成** 32B hex secret 落盘；连接须先 `code888/auth`（常量时间比较；未鉴权 → **-32001**）；非回环监听放行 + 启动提示 token 位置（运行期总有 token，默认安全） | **DONE**（S15，M12 后置刀①） |
+| **UDS 控制面** | `code888 server daemon --uds <path>`：AF_UNIX + 0600 socket 文件（core `UnixListen` 反哺），父目录须 0700（越权拒启）；`code888/control/ping|status|shutdown`（shutdown = 停止 Accept + 等存量连接自然结束的优雅关停） | **DONE**（S15，M12 后置刀③） |
 
 - cli 负责解析并调用 `RunLspStdioServer`（stdio）/ `RunAgentDaemon`（daemon）；server 不解析业务子命令。
 - 正式帧编解码若通用可反哺 core；agent method 语义留 server。
@@ -93,7 +94,13 @@ LSP/JSON-RPC 请求
 | 请求 | `code888/turn/run` | 等价 RunTurnText/Message；params 含 sessionId + 文本或 Message |
 | 请求 | `code888/turn/cancel` | 等价 Cancel(sessionId) |
 | 请求 | `code888/state/get` | 等价 GetState → 可序列化快照 |
-| 通知 | `code888/event` | 推送 protocol Event 或精简进度（含 sessionId） |
+| 通知 | `code888/event` | 推送 protocol Event 或精简进度（含 sessionId）；per-connection 订阅过滤见下 |
+| 请求 | `code888/auth` | **鉴权握手（S15）**：params `{token}` 常量时间比较；成功 → null 并放行后续方法；失败 → -32001 |
+| 请求 | `code888/event/subscribe` | 覆盖式白名单 `{kinds:[...]}`（空数组恢复全收）；仅在表内 kinds 的事件推送本连接 |
+| 请求 | `code888/event/unsubscribe` | 移出给定 kinds（空/缺省 = 清空恢复全收） |
+| 请求 | `code888/control/ping` | 保活/可达性 → `"pong"` |
+| 请求 | `code888/control/status` | `{version, authed, sessions, subscribed}` |
+| 请求 | `code888/control/shutdown` | 优雅关停：响应 null + 停止 Accept（存量连接自然结束） |
 | 通知 | `code888/progress` | 可选：阶段/百分比 |
 
 具体 JSON schema 实现期可细表；**不得**去掉 sessionId 路由键（池模式）。
@@ -110,7 +117,12 @@ LSP/JSON-RPC 请求
 ```pascal
 { M12 S2/S11: 两个真实入口（早期契约写作 StartLspServer(stdio)，实现已拆分为独立入口，以此为准） }
 function RunLspStdioServer: Integer;     // cli ccServerLsp --stdio 路径
-procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16);  // cli ccServerDaemon 路径
+procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
+  const AAuthToken: string = '');        // cli ccServerDaemon 路径（S15 加 token）
+procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
+  const AAuthToken: string = '');        // UDS 控制面（S15）
+function ResolveServerToken(const AHome: string): string;  // env → server.auth 0600 → 首启生成（S15）
+function BuildServerSchema: string;      // 静态 JSON Schema（S15）
 // SessionPool 为模块内架构组件；对外经 JSON-RPC 暴露，不强制 Pascal 导出
 ```
 

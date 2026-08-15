@@ -185,7 +185,12 @@
 | 入口 | app-server 凭据面 | server/httpapi 认证 | UDS 文件权限控制面 |
 | 宜看 | 本机鉴权策略 | token 校验 | socket 权限 + 控制命令 |
 
-**code888（M12 后置刀已登记）：** server CONTRACT §3.1 daemon 鉴权条款（127.0.0.1 + env 密码/首启 secret）+ UDS 控制面预留；ARCHITECTURE §4.3/4.4。
+**code888（M12 后置刀已落地，2026-08-15）：**
+- 借鉴 codex：**本机文件权限即认证**（UDS socket 0600 + 父目录 0700，越权拒启）+ **常量时间比较**（`ConstantTimeStrEq` 双循环到 max len，长度差天然非零——防 timing side-channel）+ initialize 每连接 opt-out 语义（code888 = 白名单缺省全收，向后兼容）。
+- 借鉴 opencode：**`service start` 32B 随机密码 + 0600 文件**模式 → code888 `ResolveServerToken`：env `CODE888_SERVER_PASSWORD` → `<home>/server.auth`（0600，组/他位越权拒启）→ 首启 `SecureRandomBytes` 32B hex secret 落盘；`code888/auth` 握手指纹对齐。
+- 借鉴 grok-build：**UDS 文件权限控制面** → `code888 server daemon --uds <path>`（core `UnixListen` 反哺：bind 前 unlink + chmod 0600）+ `code888/control/ping|status|shutdown`。
+- 拒绝/修正：codex 的「非回环拒绝」（其含义是未显式配置即拒）因首启自动生成使 token 永非空，改为「非回环放行 + 启动提示 token 位置」（与 opencode 全时密码语义一致，默认安全）；grok-build 的字节代理桥（无反向请求通道，不必要）。
+- 自定：**停机机制**——阻塞 `accept` 无法被 close 唤醒（Linux 语义），`ServeAcceptLoop` 用非阻塞 `TryAccept` + `IEvent.WaitTimeout(50ms)` 节拍（shutdown `SetEvent` 立即唤醒）+ `GPool.Shutdown` 等存量连接自然结束（优雅关停）；订阅过滤用**专用递归锁 `FSubMut`**（hook 回调发生在 `FTableMut` 持锁上下文，共表锁 = 非递归互斥重入死锁）。
 
 ### 3.10 sandbox 档位
 

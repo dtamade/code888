@@ -13,11 +13,11 @@
 产品里程碑：Phase 表（§2）= 若干「模块增量」的验收打包，不是跨模块撒代码
 
 现在（代码骨架）：
-  M1-M9、M12 DONE（M8 四刀收口 2026-08-14；模块状态逐一见 §1.3）；M10 hooks S1-S5 DONE（S4/S5 收口 2026-08-15）、M11 cli
+  M1-M9、M12 DONE（M12 后置刀收口 2026-08-15：鉴权/订阅/UDS/schema；模块状态逐一见 §1.3）；M10 hooks S1-S5 DONE（S4/S5 收口 2026-08-15）、M11 cli
   tui —— 增量（**S1-S44 全 DONE**，33 套件全绿，见 §1.3 M13）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 增量队列（M5 git Diff/Log 首刀收口 2026-08-15、M10 外部执行器预留、M12 server 后置刀），详 §4
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 增量队列（M5 git Diff/Log 首刀收口 2026-08-15、M10 外部执行器预留、M12 server 后置刀收口 2026-08-15），详 §4
 ```
 
 | 原则 | 落地 |
@@ -66,7 +66,7 @@
 | **M9** | `config` | **DONE（S1-S4：+值校验 schema）** | TOML 加载/分层 merge/热重载/自动发现/schema 校验（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **DONE（S1-S5；S4/S5 收口 2026-08-15）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；**S4 matcher + 三档门语义（Observe/Tool/Stop）**：注册态预编译 matcher（小写归一）、门档先行裁决（hdBlock/hdStop 立即生效、deny-wins fail-closed、门异常 fail-closed）、runtime 下探（Block→blocked 错误 tool_result 流程继续；Stop→turn_finished{hook_stop} 正常收尾）；**S5 来源/信任分层**：`SetTrustedSources` + 空串=内部信任，config 键 `hooks.tool_gate`/`hooks.trusted_sources` 经 runtime.ApplyConfig 转发；剩余：外部执行器 CONTRACT 预留 | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 + **收口点 DONE（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档） | 旗标/子命令真分发收口 | 随 session/runtime |
-| **M12** | `server` | **DONE（S1-S14：+非阻塞控制面）** | LSP/JSON-RPC 池；**后置刀**：daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ 通知订阅退订（per-connection 过滤表）+ UDS 控制面 + generate-schema | D24 |
+| **M12** | `server` | **DONE（S1-S15：+后置刀四件）** | LSP/JSON-RPC 池；**后置刀（2026-08-15 收口）**：daemon 鉴权（env 密码或首启 secret 0600 + code888/auth 常量时间比较）、通知订阅退订（per-connection 白名单 + initialize 声明）、UDS 控制面（control/ping|status|shutdown + 非阻塞轮询停机）、generate-schema（静态 JsonBuilder + cli `server schema`） | D24 |
 | **M13** | `tui` | 增量（S1-S44 全 DONE；含后缀 S32+/S33b/S35b/S38+/S38+2/S38+3/S39+） | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿（条目数见 §8）；最近落地 2026-08-14（S43/S44）；逐切片台账见 tui/SLICES.md，落地记录见 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
 
 **状态：** `DONE` · `DONE（限定）` · `增量` · `增量（限定）` · `增量（S1-SN 全 DONE）`（五词规范见 [`../design-conventions.md`](../design-conventions.md) §6.3；QUEUED / NEXT 仅限本表内部口径与 §2 Phase 表）
@@ -88,7 +88,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | 1 空壳 | protocol 最小 + session 内存 + provider.fake + runtime/cli 薄壳（已 DONE） |
 | 1.x 落盘 | **M2 session** 为主；cli `-r` 薄增量 |
 | 2 Provider | **M3 provider** 为主；runtime 只换 Provider |
-| 2.x Server | **M12 server** 后置刀（鉴权/订阅/UDS/schema） |
+| 2.x Server | **M12 server** 后置刀 DONE（鉴权/订阅/UDS/schema，2026-08-15 收口） |
 | 3 Tools | M4 permission + M5 git + **M6 tools**；runtime 接工具环 |
 | 4 Worktree | **M7** |
 | 5 hooks | **M10**（+ permission 加固） |
@@ -107,7 +107,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | **1** 空壳 | **DONE** | version/help + Fake Turn | [phase1.md](../archive/plans/phase1.md) |
 | **1.x** 落盘 | **DONE** | events.jsonl + `-r/-c/-s` + compact fold | [phase1x.md](./phase1x.md)（主模块 **M2**） |
 | **2** Provider | **DONE（D28）** | mock 双协议经 transport；18 门测；真 HTTP 包装可选 | [phase2.md](./phase2.md)（主模块 **M3**） |
-| **2.x** Server | **增量** | M12 server S1-S14 DONE；后置刀：daemon 鉴权 + 订阅退订 + UDS 控制面 + generate-schema（见 §4） | 见 §1.3 M12 |
+| **2.x** Server | **DONE（2026-08-15）** | M12 server S1-S15 DONE；后置刀四件收口：daemon 鉴权 + 订阅退订 + UDS 控制面 + generate-schema（见 §1.3 M12） | 见 §1.3 M12 |
 | **3** Tools | **增量** | M4 permission + M6 workspace + **tools S1-S10（含 Exec 真执行）** DONE；M5 git **Status DONE / Diff·Log 显式占位**（core.git diff/revwalk facade 缺口，反哺后收口，见 §1.3 M5） | 见 §1.3 M4–M7 |
 | **4** Worktree | **DONE** | M7 worktree S1-S38：Apply L1 commits + L2 patch + three-way 全落地；49 门测 | 见 §1.3 M7 |
 | **5** hooks | **增量** | M10 S1-S3（注册表 + 触发点接线）+ permission 六轮深化 | 见 §1.3 M10 |
@@ -140,7 +140,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 2. M8 runtime —— 四刀排序：① 输入队列/steer（RunTurn* 扩展 admit→promote 双阶段、turn 中可 accept steer、promote 后模型可见、事件轨持久）② 预算阈值提醒（SetBudgetLimits 加权记价 output/input 分权重 + remaining-tokens 前置 budget_exhausted）③ doom-loop + max-steps 纯文本收尾（复用 S10 审批问询）④ 子代理控制面（薄控制句柄 + Weak 注册表）
 3. M10 hooks —— S4 matcher + 三档门语义、S5 来源/信任分层 **已 DONE（2026-08-15）**；剩余：外部执行器 CONTRACT 预留（须先改 CONTRACT 非阻塞不变量）
 4. M5 git Diff/Log —— **首刀 = 反哺 nextpas.core.git diff/revwalk facade**（diff hunks、revwalk、ParentOID）**已收口（2026-08-15）**：core merge 5f41c2e7c + code888 Diff/Log 接入 IGitRepositoryExt + 门测 TC-FUNC-003/005 与 TC-EDGE-003 真绿（test-git 21 绿）；整模块 DONE 待更深语义
-5. M12 server 后置刀 —— daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ 通知订阅退订（initialize 冻结 per-connection 过滤表）+ UDS 控制面 + generate-schema；避免 DONE 后无计划
+5. M12 server 后置刀 —— daemon 鉴权（env 密码或首启 secret 0600 + code888/auth）+ 通知订阅退订（initialize 声明 + per-connection 白名单）+ UDS 控制面（control/* + 非阻塞停机）+ generate-schema（`server schema [--out]`）**已收口（2026-08-15）**：见 §1.3 M12
 ```
 
 ---
@@ -358,3 +358,4 @@ make test-session
 - 2026-08-14：M8 ④ 子代理控制面（四刀收口）—— run_agent 执行登记薄句柄 `TSubagentHandle`（值语义弱注册表：id/prompt/state/耗时/output；不持 session 引用）+ `SubagentCount`/`GetSubagent`/`ResetSubagents`；`ssDone`/`ssFailed`/`ssCancelled` 状态分离（`'run_agent: cancelled'` 精确匹配区分取消 vs 错误，错误文本透传 tool_result——修正 S32 原「错误并入取消」）；三仓对照：句柄 id+元数据+状态快照三仓一致、注册表弱持有借鉴 codex Weak / grok-build 控制 token、状态分离借鉴 grok-build Cancelled/Failed（见 reference-codebases §3.8）；门测 test-phase1 71→73（+2），13 目标/33 套件不变；**M8 四刀全部收口**
 - 2026-08-15：M10 hooks **S4 matcher + 三档门语义** —— `TGateKind`(Observe/Tool/Stop) + `THookDecision`(hdContinue/hdBlock/hdStop) + `THookFireResult`(hfrContinue/hfrBlocked/hfrStop)；`RegisterObserveHook`（带 matcher）/`RegisterGateHook`（门档，拒绝返回 0）；matcher 注册态预编译（小写归一）：gkObserve 匹配事件 Kind、gkTool 匹配 payload `tool` 字段（nextpas.core.json 解析）、**gkStop 忽略 matcher 全量**；`Fire` 改返回裁决：**门档先行**（任一 Block/Stop 立即返回 deny-wins，observe 不再派发；门回调异常 fail-closed 视同 hdBlock）、observe 后行；runtime 下探：hfrBlocked → 该 tool_call 替换为 blocked 错误 tool_result、流程继续（post tool_result 照发）；hfrStop → turn_finished{hook_stop} + 正常 Completing→Idle 收尾（无 tool 消息、无二次推理）；S5 来源/信任分层—— `SetToolGateEnabled`（gkTool 总开关，默认关）+ `SetTrustedSources`（`''`=内部信任），gkTool 需开关+信任来源、gkStop 需信任来源；config 键 `hooks.tool_gate`/`hooks.trusted_sources` 经 runtime.ApplyConfig 转发；三仓对照：matcher 预编译借鉴 codex matcher 分组、GateKind 三档借鉴 grok-build、拒绝 opencode 无内置 matcher 与 grok-build 门结果 fail-open（见 reference-codebases §3.11）；门测 test_hooks 19→24（+5）、test-phase1 73→76（+3），13 目标/33 套件不变；**M10 收口（S1-S5 DONE）**
 - 2026-08-15：M5 git **Diff/Log 首刀收口** —— 反哺 nextpas.core.git diff/revwalk facade（core merge `5f41c2e7c`，worktree 分支已清理）：ffi/binding 补 git_revparse_single/git_object_peel/git_diff_*/git_patch_*/git_revwalk_*/git_commit_parent 绑定 + GIT_DELTA_*/GIT_SORT_* 常量；core.base 新增 TGitDiff{File,Hunk}（OldPath/NewPath/Status/Additions/Deletions/Hunks[Header+Lines]）、intf 新增 IGitRepositoryExt.Diff/DiffWorkingTree/RevWalk + IGitCommit.ParentOIDString + TGitCommitArray；backend ResolveRevToTree/CollectDiff/Diff/DiffWorkingTree/RevWalk（libgit2 原生，不 spawn CLI；revwalk 默认 TOPOLOGICAL|TIME 对齐 git log）；顺带修复 core 既有泄漏（GetHeadCommit finally 补 HeadRef.Free，test_git 泄漏 9→0 unfreed）；core test_git 14→16 绿；code888 接入：Diff=DiffWorkingTree 扁平 hunks、Log=RevWalk('',ACount)，test-git 18→**21** 绿（TC-FUNC-003 真 hunks、TC-FUNC-005 id 40 hex、TC-EDGE-003 非法 ref EGitError）；三仓对照见 reference-codebases §3.12；13 目标/33 套件不变
+- 2026-08-15：M12 server **后置刀四件收口（S15）** —— ① daemon 鉴权：`code888.server.auth`（env `CODE888_SERVER_PASSWORD` → `<home>/server.auth` 0600 → 首启 SecureRandomBytes 32B hex）；连接未鉴权任何方法 → **-32001**；`code888/auth` 常量时间比较（长度差计入）；② 事件订阅：per-connection 白名单（缺省全收向后兼容）+ initialize `code888_events` 声明 + `subscribe`（覆盖）/`unsubscribe`（移出/清空）+ EmitEvent 过滤——**专用递归锁 FSubMut**（hook 回调在 FTableMut 持锁上下文触发，共表锁 = 重入死锁，mutation 实测红）；③ UDS 控制面：`server daemon --uds`（core `UnixListen` 反哺）、`code888/control/ping|status|shutdown`、**非阻塞 TryAccept + IEvent.WaitTimeout(50ms) 轮询停机**（阻塞 accept 无法被 close 唤醒，gdb 实测待修复）+ `GPool.Shutdown` 优雅关停；core facade 反哺 tar* 枚举 alias（worktree 合回 `bba5630c3`）；④ schema：`code888.server.schema` 静态 JSON Schema + cli `server schema [--out]`；三仓对照见 reference-codebases §3.9；门测 test_agent 29→**35**（+6）、test_daemon 7→**9**（+2），13 目标/33 套件全绿，全量 **733**
