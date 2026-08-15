@@ -962,6 +962,275 @@ begin
   CheckFalse(CheckPath('/work/proj', '/work/proj', ''), 'empty path deny');
 end;
 
+{ ---- D-Deep7: PermissionProfile 顶层维度 ---- }
+
+procedure TestProfileParse;
+begin
+  { 空/未配置 → ppUnspecified（未启用，兼容旧行为） }
+  CheckTrue(ParsePermissionProfile('') = ppUnspecified, 'empty -> unspecified');
+  CheckTrue(ParsePermissionProfile('   ') = ppUnspecified, 'blank -> unspecified');
+  { 三档词面（大小写不敏感） }
+  CheckTrue(ParsePermissionProfile('read-only') = ppReadOnly, 'read-only parsed');
+  CheckTrue(ParsePermissionProfile('READ-ONLY') = ppReadOnly, 'read-only case-insensitive');
+  CheckTrue(ParsePermissionProfile('workspace') = ppWorkspace, 'workspace parsed');
+  CheckTrue(ParsePermissionProfile('full-access') = ppFullAccess, 'full-access parsed');
+  { 非法值 → fail-closed 降级 read-only }
+  CheckTrue(ParsePermissionProfile('bogus') = ppReadOnly, 'invalid fails closed to read-only');
+end;
+
+procedure TestProfileToStr;
+begin
+  CheckTrue(PermissionProfileToStr(ppReadOnly) = 'read-only', 'toStr read-only');
+  CheckTrue(PermissionProfileToStr(ppWorkspace) = 'workspace', 'toStr workspace');
+  CheckTrue(PermissionProfileToStr(ppFullAccess) = 'full-access', 'toStr full-access');
+  CheckTrue(PermissionProfileToStr(ppUnspecified) = 'unspecified', 'toStr unspecified');
+end;
+
+procedure TestProfileDefaultUnspecified;
+var
+  Ctx: TPermissionContext;
+begin
+  { 0 值 = 未启用：现有 64 门测全部基于 DefaultPermissionContext，缺省必须兼容 }
+  Ctx := DefaultPermissionContext;
+  CheckTrue(Ctx.Profile = ppUnspecified, 'default profile unspecified');
+end;
+
+procedure TestProfileReadOnlyBlocksWrite;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { read-only：Write 整类拒绝——Trusted=true 与根内均不豁免 }
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/a.txt');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Trusted := True;
+  Ctx.Profile := ppReadOnly;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'read-only blocks write');
+  CheckTrue(Pos('profile read-only', Dec.Reason) > 0, 'reason mentions profile');
+end;
+
+procedure TestProfileReadOnlyBlocksExec;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { read-only：Exec 整类拒绝——白名单命中也不放行 }
+  Spec := MakeSpec('Exec', pcExec, 'ls');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Ctx.Profile := ppReadOnly;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'read-only blocks exec despite allowlist');
+end;
+
+procedure TestProfileReadOnlyBlocksNet;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { read-only：Net 整类拒绝——白名单命中也不放行 }
+  Spec := MakeSpec('FetchUrl', pcNet, 'https://example.com');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  Ctx.Profile := ppReadOnly;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'read-only blocks net despite allowlist');
+end;
+
+procedure TestProfileReadOnlyReadConfirm;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { read-only 主导 Trusted=false：Read 根内放行但需确认（Trusted=true 被覆盖） }
+  Spec := MakeSpec('ReadFile', pcRead, '/work/proj/a.txt');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Trusted := True;
+  Ctx.Profile := ppReadOnly;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'read-only read inside root allowed');
+  CheckTrue(Dec.NeedConfirm, 'read-only forces confirm on read');
+end;
+
+procedure TestProfileReadOnlyMetaConfirm;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { read-only：Meta 需确认（Trusted 派生 false） }
+  Spec := MakeSpec('MetaOp', pcMeta, '');
+  Ctx := DefaultPermissionContext;
+  Ctx.Trusted := True;
+  Ctx.Profile := ppReadOnly;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'read-only meta allowed');
+  CheckTrue(Dec.NeedConfirm, 'read-only meta needs confirm');
+end;
+
+procedure TestProfileWorkspaceWriteDirect;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { workspace：Trusted 派生 true → 根内 Write 直放（无写白名单=根内全量） }
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/src/a.pas');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Profile := ppWorkspace;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'workspace write inside root allowed');
+  CheckFalse(Dec.NeedConfirm, 'workspace write no confirm');
+end;
+
+procedure TestProfileWorkspaceWriteAllowlist;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { workspace 写白名单（对照 codex writable_roots）：前缀内放行、外拒绝 }
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Profile := ppWorkspace;
+  SetLength(Ctx.WriteAllowlist, 1);
+  Ctx.WriteAllowlist[0] := '/work/proj/src';
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/src/a.pas');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'write allowlist hit allowed');
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/other/b.pas');
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'write allowlist miss denied');
+end;
+
+procedure TestProfileWorkspaceExecWhiteListed;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { workspace：Exec 仍守白名单（信任不豁免命令） }
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppWorkspace;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Spec := MakeSpec('Exec', pcExec, 'ls');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'workspace exec allowlist hit');
+  Spec := MakeSpec('Exec', pcExec, 'rm -rf /');
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'workspace exec allowlist miss');
+end;
+
+procedure TestProfileWorkspaceNetWhiteListed;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { workspace：Net 仍守白名单 }
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppWorkspace;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  Spec := MakeSpec('FetchUrl', pcNet, 'https://example.com');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'workspace net allowlist hit');
+  Spec := MakeSpec('FetchUrl', pcNet, 'https://evil.com');
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'workspace net allowlist miss');
+end;
+
+procedure TestProfileWorkspaceMetaNoConfirm;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { workspace：Meta 免确认（Trusted 派生 true） }
+  Spec := MakeSpec('MetaOp', pcMeta, '');
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppWorkspace;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'workspace meta allowed');
+  CheckFalse(Dec.NeedConfirm, 'workspace meta no confirm');
+end;
+
+procedure TestProfileFullAccessWriteRootWide;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { full-access：Write 放宽到根内全量——无视写白名单 }
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Profile := ppFullAccess;
+  SetLength(Ctx.WriteAllowlist, 1);
+  Ctx.WriteAllowlist[0] := '/work/proj/src';
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/other/b.pas');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'full-access ignores write allowlist (root-wide)');
+end;
+
+procedure TestProfileFullAccessStillProtectsMetadata;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { full-access 也不豁免 D-Deep4：.git 等受保护元数据仍拒（防篡改） }
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/.git/config');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Profile := ppFullAccess;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'full-access still protects metadata');
+end;
+
+procedure TestProfileFullAccessExecWhiteListed;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { full-access：Exec 仍守白名单（信任不豁免命令） }
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppFullAccess;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Spec := MakeSpec('Exec', pcExec, 'rm -rf /');
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'full-access exec still allowlisted');
+end;
+
+procedure TestProfileAllowOverrideBeatsReadOnly;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { M11 --allow 在 profile 之上：read-only 的整类拒绝可由显式授权放开 }
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/a.txt');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Profile := ppReadOnly;
+  Ctx.AllowClasses := [pcWrite];
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'explicit allow beats read-only class block');
+  CheckTrue(Dec.NeedConfirm, 'allow under read-only still confirms (trusted=false)');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -1028,6 +1297,24 @@ begin
   T.Test('Canonical root inside allowed', @TestCanonicalRootInsideAllowed);
   T.Test('Canonical root empty degrades to lexical', @TestCanonicalRootEmptyDegradesToLexical);
   T.Test('CheckPath three-arg helper', @TestCheckPathThreeArgHelper);
+  { D-Deep7: PermissionProfile 顶层维度 }
+  T.Test('Profile parse', @TestProfileParse);
+  T.Test('Profile toStr', @TestProfileToStr);
+  T.Test('Profile default unspecified', @TestProfileDefaultUnspecified);
+  T.Test('Profile read-only blocks write', @TestProfileReadOnlyBlocksWrite);
+  T.Test('Profile read-only blocks exec', @TestProfileReadOnlyBlocksExec);
+  T.Test('Profile read-only blocks net', @TestProfileReadOnlyBlocksNet);
+  T.Test('Profile read-only read confirm', @TestProfileReadOnlyReadConfirm);
+  T.Test('Profile read-only meta confirm', @TestProfileReadOnlyMetaConfirm);
+  T.Test('Profile workspace write direct', @TestProfileWorkspaceWriteDirect);
+  T.Test('Profile workspace write allowlist', @TestProfileWorkspaceWriteAllowlist);
+  T.Test('Profile workspace exec allowlisted', @TestProfileWorkspaceExecWhiteListed);
+  T.Test('Profile workspace net allowlisted', @TestProfileWorkspaceNetWhiteListed);
+  T.Test('Profile workspace meta no confirm', @TestProfileWorkspaceMetaNoConfirm);
+  T.Test('Profile full-access write root-wide', @TestProfileFullAccessWriteRootWide);
+  T.Test('Profile full-access still protects metadata', @TestProfileFullAccessStillProtectsMetadata);
+  T.Test('Profile full-access exec allowlisted', @TestProfileFullAccessExecWhiteListed);
+  T.Test('Profile allow override beats read-only', @TestProfileAllowOverrideBeatsReadOnly);
   if not T.Run then
     Halt(1);
 end.

@@ -39,6 +39,7 @@ permission 是 workspace 域 L3 子模块，**安全裁决平面**：
 | Exec 白名单 | 强制；未命中 deny |
 | Net 白名单 | 默认更严 |
 | Meta 确认/信任 | need_confirm 或 trust 门闩 |
+| Profile 顶层档位（D-Deep7） | 显式档位派生 trust；read-only 整类拒；写白名单收窄 workspace |
 | 错误形状 | PermissionDenied(name, class) |
 
 **禁止**：
@@ -71,11 +72,13 @@ type PermissionDecision = record
 end;
 
 type PermissionContext = record
-  logical_root   : Path;
-  exec_allowlist : TArray<string>;
-  net_allowlist  : TArray<string>;
-  trust          : TrustLevel;
-  call_input     : JSONValue;
+  logical_root    : Path;
+  exec_allowlist  : TArray<string>;
+  net_allowlist   : TArray<string>;
+  trust           : TrustLevel;
+  profile         : PermissionProfile;  // D-Deep7；ppUnspecified=未启用
+  write_allowlist : TArray<string>;     // D-Deep7；空=根内全量
+  call_input      : JSONValue;
 end;
 
 function Decide(spec: ToolSpec; ctx: PermissionContext): PermissionDecision;
@@ -104,20 +107,30 @@ function Decide(spec: ToolSpec; ctx: PermissionContext): PermissionDecision;
 flowchart TD
     SPEC[ToolSpec] --> DEC[Decide]
     CTX[PermissionContext] --> DEC
-    DEC --> C{PermissionClass}
+    DEC --> OV{override?}
+    OV -->|deny| D1[allowed=false]
+    OV -->|allow| A0[allowed=true]
+    OV -->|无| PROF{profile 派生}
+    PROF -->|read-only| RO[trust=false;<br/>Write/Exec/Net 整类拒]
+    PROF -->|workspace/full-access| WT[trust=true]
+    PROF -->|未启用| OLD[原语义]
+    RO --> C{PermissionClass}
+    WT --> C
+    OLD --> C
     C -->|Pure| A1[allowed=true]
     C -->|Read| P1[CheckPath read]
-    C -->|Write| P2[CheckPath write 更严]
+    C -->|Write| P2[CheckPath write 更严<br/>+ 写白名单 + 受保护]
     C -->|Exec| E1[CheckExecAllowlist]
     C -->|Net| N1[CheckNetAllowlist 更严]
     C -->|Meta| M1[trust / need_confirm]
-    C -->|未知| D1[allowed=false]
+    C -->|未知| D1
     P1 --> OUT[PermissionDecision]
     P2 --> OUT
     E1 --> OUT
     N1 --> OUT
     M1 --> OUT
     A1 --> OUT
+    A0 --> OUT
     D1 --> OUT
 ```
 
@@ -180,6 +193,25 @@ flowchart TD
 ```
 
 查询串 / 路径中偶然出现 allowlist 字符串 **不得** 放行。
+
+### 4.5 Profile 顶层档位（D-Deep7）
+
+```mermaid
+flowchart TD
+    CFG[config.toml<br/>permission.profile] --> PARSE[ParsePermissionProfile]
+    PARSE -->|空| U[ppUnspecified<br/>未启用=旧语义]
+    PARSE -->|read-only| RO[ppReadOnly]
+    PARSE -->|workspace| WS[ppWorkspace]
+    PARSE -->|full-access| FA[ppFullAccess]
+    PARSE -->|非法| RO
+    RO --> D[Decide 派生: trust=false<br/>Write/Exec/Net 整类拒]
+    WS --> W[Decide 派生: trust=true<br/>write_allowlist 收窄 Write]
+    FA --> F[Decide 派生: trust=true<br/>清 write_allowlist=根内全量<br/>受保护元数据仍拒]
+```
+
+- profile 是**裁决语义**层，不改白名单内容（Exec/Net 白名单照旧）
+- 写白名单（对照 codex `writable_roots`）由 workspace 档组装点注入；full-access 放宽到根内全量但**不豁免** `IS_PROTECTED_METADATA`（防篡改 `.git`/`.code888`）
+- 注入范围 2026-08-15：cli `analyze --tools`（`Ctx.Profile := ParsePermissionProfile(cfg 'permission.profile')` + workspace/full-access 启动警告）；server.agent/TUI 未接线（ppUnspecified）→ 后置刀
 
 ---
 

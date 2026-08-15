@@ -87,6 +87,20 @@
 
 **code888：** 裁决只看 `PermissionClass`（D6/D25）。
 
+**permission profile 档位对照（D-Deep7，2026-08-15 实证）：**
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 档位集 | `SandboxMode::{ReadOnly,WorkspaceWrite,DangerFullAccess}` + 命名 `[permissions]` 自定义（编译为 `PermissionProfile`→CapabilitySet 进程级强制，execpolicy 独立决策层） | **无档位**：per-agent 规则集 `Rule{permission,pattern,action:allow/ask/deny}`，未匹配→ask | `ProfileName::{Workspace,Devbox,ReadOnly,Strict,Off,Custom}`（OS 沙箱，内核强制；与工具级批准 `xai-grok-workspace::permission` 分离） |
+| 写白名单 | workspace 档 `writable_roots`（+ `ProjectRoots` 保护 `.codex` 元数据） | 无（`external_directory` 默认 ask 是唯一根外规则） | 无显式写白名单（读写以 mount 档位粒度为界） |
+| 缺省 / 非法 | 有 trust 决策→WorkspaceWrite（Windows→ReadOnly）；profile 未定义 fail-closed，requirements 违禁回落 read_only | 未匹配即 ask（fail-safe 于人工） | 解析失败 warn→落 off（**fail-open 反例**）；custom 不存在则 Err |
+| trusted 派生 | approval_policy 独立维度（untrusted 时 trusted 项目免确认）；档位采集自 trust_level | reply "always"→session allow 规则 | confining 档+`auto_allow_bash`→bash 免确认 |
+
+**code888（D-Deep7 已落地，2026-08-15）：**
+- 借鉴 codex：档位是编译/裁决目标而非展示名——`Decide` 内档位派生（只改裁决语义不加 IO）；workspace 档 `write_allowlist`（对照 `writable_roots`）；**非法配置 fail-closed 回落 read-only**（同 codex，grok-build 落 off 为反例否决）；元数据保护不因 full-access 豁免（对照 `ProjectRoots` 保护 `.codex`）。
+- 借鉴 opencode 拒绝点：无档位纯规则集含 ask 交互兜底可行，但档位语义不可枚举审计，code888 取枚举档位 + 白名单内部规则。
+- 自定：`ppUnspecified` 未启用档（0 值）保持历史行为——TOML 缺键不强制 read-only（避免存量配置全失效），显式非法值才降级；码段与 codex/grok-build 的 OS 沙箱分离（D29 已登记，排期 M8 完备后）。
+
 ### 3.4 Worktree / 多工作区
 
 | | codex | opencode | grok-build |
@@ -302,6 +316,7 @@
 - 2026-08-15：§3.12 git diff/revwalk 对照（M5 首刀）+ **实证核验修正**——① opencode 无 `service start` 32B 密码落盘（§3.9 改 env 预设模式 + code888 自定组合）；② codex 为 gix + `git apply` CLI 而非 git2 纯库级（§3.12），句柄不含状态快照（§3.8④），MessagePhase 归属 models.rs（§3.7）；③ grok-build 实有完整 diff/hunk 面（`xai-grok-workspace` GitDiff RPC + `xai-hunk-tracker`，§3.12 hunk 行解析改列借鉴）。
 - 2026-08-15：**超越点实证核验（§3.13）**——explore 子代理逐仓核验「三仓缺失/独有」声称：M7 S2 跨进程锁「三仓全缺」收窄为「无 worktree 池级锁」（三仓均有 flock）；M7 S13 主/子分离「超越」证伪（grok `WorktreeKind::Subagent` 同构）；M6「三仓均无状态机+事件总线」收窄为「workspace 编排层三家无对应物」（opencode durable EventV2、grok 可回放 Journal、codex actor+Op 分离）；M12 S14「cancel 被阻塞」收窄（app-server 双循环并发）；该批修正：§3.4 worktree 池级锁注记、§3.8② grok 预算「等权且按 agent 调用计数」、§3.12 codex「库级无 revwalk（CLI 级有 git log -n/rev-list）」。
 - 2026-08-15：**config env overlay 对照落地（§3.6，M9 S5/S6）**——实证：opencode 仅 `OPENCODE_CONFIG_CONTENT` 单键整包覆盖 + `$VAR` 插值（非逐键配置层）、codex/grok-build 无 env 配置层；code888 `CODE888_`+`__` 逐键映射 env overlay + `GetOrigin` 来源查询为该粒度独有（core `LoadFromEnv` 反哺 `8da14a304`）。
+- 2026-08-15：**permission profile 对照落地（§3.3，M4 D-Deep7）**——explore 子代理逐仓实证：codex 三档 `SandboxMode`（ReadOnly/WorkspaceWrite/DangerFullAccess）+ `writable_roots` 写白名单 + 非法 fail-closed 回落 read_only；opencode 无档位（per-agent 规则集，未匹配 ask）；grok-build OS 沙箱六档（解析失败落 off 为 fail-open 反例）。code888 取枚举档位纯数据 + `write_allowlist`（对照 writable_roots）+ `ppUnspecified` 未启用兼容（TOML 缺键不降档，显式非法才 fail-closed 降 read-only）。
 
 ---
 

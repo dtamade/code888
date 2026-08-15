@@ -20,6 +20,12 @@ uses
 type
   TPClassSet = set of TPermissionClass;
 
+  { D-Deep7: 顶层权限档位（纯数据；TOML `permission.profile` 注入）。
+    ppUnspecified（0 值，未启用）：保持旧语义——Trusted 原样、各策略照旧。
+    显式档位主导 Ctx.Trusted：read-only→false（一切 need_confirm）；
+    workspace/full-access→true（信任免除确认）。见 Decide 分支。 }
+  TPermissionProfile = (ppUnspecified, ppReadOnly, ppWorkspace, ppFullAccess);
+
   TPermissionDecision = record
     Allowed: Boolean;
     Reason: string;
@@ -35,6 +41,11 @@ type
     NetDenylist: TStringArray;
     ProtectedMetadataNames: TStringArray;
     Trusted: Boolean;
+    { D-Deep7: 显式权限档位；ppUnspecified=未启用（兼容旧行为） }
+    Profile: TPermissionProfile;
+    { D-Deep7: workspace 档写路径白名单（绝对路径前缀；空=根内全量）。
+      对照 codex `writable_roots`。full-access 无视此表（根内全量）。 }
+    WriteAllowlist: TStringArray;
     CallInput: string;
     { M11: class 级 override（cli --allow/--deny）。deny 优先（fail-closed）。 }
     AllowClasses: TPClassSet;
@@ -51,6 +62,12 @@ type
 function Decide(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 function Decide(const Spec: TToolSpec): TPermissionDecision;
 function DefaultPermissionContext: TPermissionContext;
+
+{ D-Deep7: 解析 profile 词面——''/空 → ppUnspecified（未启用）；
+  'read-only' / 'workspace' / 'full-access'（大小写不敏感）→ 对应档；
+  其他 → ppReadOnly（fail-closed 降级，对照 codex 违禁回落 read_only） }
+function ParsePermissionProfile(const S: string): TPermissionProfile;
+function PermissionProfileToStr(const AProfile: TPermissionProfile): string;
 
 { 策略表驱动；默认六类已注册（Pure…Meta + 未知 deny）。
   同 class 再次 Register 覆盖，不重复追加。 }
@@ -98,6 +115,37 @@ implementation
 
 var
   GStrategyTable: array of TStrategy;
+
+{ ---- profile ---- }
+
+function ParsePermissionProfile(const S: string): TPermissionProfile;
+var
+  L: string;
+begin
+  L := LowerCase(Trim(S));
+  if L = '' then
+    Result := ppUnspecified
+  else if L = 'read-only' then
+    Result := ppReadOnly
+  else if L = 'workspace' then
+    Result := ppWorkspace
+  else if L = 'full-access' then
+    Result := ppFullAccess
+  else
+    Result := ppReadOnly;  { fail-closed：非法值降级最严档 }
+end;
+
+function PermissionProfileToStr(const AProfile: TPermissionProfile): string;
+begin
+  case AProfile of
+    ppUnspecified: Result := 'unspecified';
+    ppReadOnly: Result := 'read-only';
+    ppWorkspace: Result := 'workspace';
+    ppFullAccess: Result := 'full-access';
+  else
+    Result := 'unknown';
+  end;
+end;
 
 { MakeToolSpec 空串会归一成空 JSON 对象；裁决侧视为无有效输入 }
 function IsBlankPayload(const S: string): Boolean;
@@ -538,6 +586,7 @@ end;
 function StrategyWrite(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 var
   P: string;
+  I: Integer;
 begin
   if not Ctx.Trusted then
   begin
@@ -551,6 +600,19 @@ begin
     Result := Denied(Spec, 'Write', 'path outside logical_root: ' + P)
   else if IsProtectedMetadataPath(P, Ctx.ProtectedMetadataNames) then
     Result := Denied(Spec, 'Write', 'protected metadata path: ' + P)
+  else if Length(Ctx.WriteAllowlist) > 0 then
+  begin
+    { D-Deep7: workspace 档写白名单（绝对路径前缀）。命中任一前缀即放行；
+      空表=根内全量（未启用 / full-access 语义）。对照 codex writable_roots。 }
+    for I := 0 to High(Ctx.WriteAllowlist) do
+      if (Ctx.WriteAllowlist[I] <> '') and
+         CheckPath(Ctx.WriteAllowlist[I], P) then
+      begin
+        Result := AllowedOk;
+        Exit;
+      end;
+    Result := Denied(Spec, 'Write', 'path outside write_allowlist: ' + P);
+  end
   else
     Result := AllowedOk;
 end;
@@ -657,6 +719,8 @@ function Decide(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissi
 var
   S: TStrategy;
   Bad: Boolean;
+  { D-Deep7: profile 派生后的生效上下文（记录拷贝：profile 主导 Trusted） }
+  C: TPermissionContext;
 begin
   Result.Allowed := False;
   Result.NeedConfirm := False;
@@ -672,19 +736,47 @@ begin
     Exit;
   end;
 
+  C := Ctx;
+
   { M11: class 级 override（cli --allow/--deny）。deny 优先（fail-closed）。 }
-  if Spec.Class_ in Ctx.DenyClasses then
+  if Spec.Class_ in C.DenyClasses then
   begin
     Result.Reason := 'PermissionDenied tool=' + Spec.Name +
       ' class=' + PermissionClassToStr(Spec.Class_) + ': class denied by policy';
     Exit;
   end;
-  if Spec.Class_ in Ctx.AllowClasses then
+  if Spec.Class_ in C.AllowClasses then
   begin
     Result.Allowed := True;
-    Result.NeedConfirm := not Ctx.Trusted;
+    Result.NeedConfirm := not C.Trusted;
     Result.Reason := '';
     Exit;
+  end;
+
+  { D-Deep7: 顶层档位。ppUnspecified=未启用（不进入，旧语义）；
+    显式档位主导 C.Trusted；read-only 对 Write/Exec/Net 整类拒绝（不查白名单）。
+    位置在 M11 override 之后：用户显式 --allow 仍可放开整类拒绝。 }
+  case C.Profile of
+    ppReadOnly:
+      begin
+        C.Trusted := False;
+        if Spec.Class_ in [pcWrite, pcExec, pcNet] then
+        begin
+          Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
+            'profile read-only');
+          Exit;
+        end;
+      end;
+    ppWorkspace, ppFullAccess:
+      begin
+        C.Trusted := True;
+        { full-access: Write 放宽到根内全量——清写白名单；
+          受保护元数据检查在 StrategyWrite 内,不豁免 }
+        if C.Profile = ppFullAccess then
+          C.WriteAllowlist := nil;
+      end;
+    ppUnspecified:
+      ;
   end;
 
   S := GetStrategy(Spec.Class_);
@@ -695,7 +787,7 @@ begin
     Exit;
   end;
 
-  Result := S.Func(Spec, Ctx);
+  Result := S.Func(Spec, C);
 end;
 
 function Decide(const Spec: TToolSpec): TPermissionDecision;
@@ -715,6 +807,8 @@ begin
   Result.ProtectedMetadataNames[0] := '.git';
   Result.ProtectedMetadataNames[1] := '.code888';
   Result.Trusted := False;
+  Result.Profile := ppUnspecified;
+  Result.WriteAllowlist := nil;
   Result.CallInput := '';
   Result.AllowClasses := [];
   Result.DenyClasses := [];

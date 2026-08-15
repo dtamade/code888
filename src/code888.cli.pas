@@ -101,16 +101,30 @@ begin
   Keys := TStringArray.Create(
     'agent.max_rounds', 'agent.token_budget', 'agent.tool_budget',
     'agent.compaction_budget', 'provider.retry_max',
-    'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms');
+    'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms',
+    'permission.profile');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
-    R := SchemaRule(Keys[I], cvInt);
-    R.Min := 0;
-    if Keys[I] = 'agent.max_rounds' then
+    if Keys[I] = 'permission.profile' then
     begin
-      R.Min := 1;
-      R.Max := 1000;
+      { D-Deep7: 档位枚举校验；坏值 → 退出码 3（CLI 层提前拦截，
+        模块级 ParsePermissionProfile 仍 fail-closed 兜底） }
+      R := SchemaRule(Keys[I], cvStr);
+      SetLength(R.Enum, 3);
+      R.Enum[0] := 'read-only';
+      R.Enum[1] := 'workspace';
+      R.Enum[2] := 'full-access';
+    end
+    else
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      if Keys[I] = 'agent.max_rounds' then
+      begin
+        R.Min := 1;
+        R.Max := 1000;
+      end;
     end;
     Result[I] := R;
   end;
@@ -380,6 +394,8 @@ var
   AllowCls, DenyCls: TPClassSet;
   PCls: TPermissionClass;
   Ctx: TPermissionContext;
+  { D-Deep7: config `permission.profile` 提取值（config 校验后即释放，需先落局部） }
+  ProfileParsed: TPermissionProfile;
   Shell: string;
   { M11: doctor 诊断 }
   Diag: array of TDiagItem;
@@ -518,6 +534,12 @@ begin
       Exit(3);
     end;
   end;
+
+  { D-Deep7: `permission.profile` 提前提取——config 在下方即释放，
+    装载到权限上下文在 ccAnalyze --tools 分支；缺省未配置 → ppUnspecified }
+  ProfileParsed := ppUnspecified;
+  if Cfg <> nil then
+    ProfileParsed := ParsePermissionProfile(Cfg.GetStr('permission.profile'));
 
   ParseRc := ParseCliCommand(CfgArgs, Cmd, Rest, SessMode, SessId);
   { M11 本刀职责=加载校验；校验后即释放（值消费留后续刀） }
@@ -685,7 +707,14 @@ begin
             Ctx := DefaultPermissionContext;
             Ctx.AllowClasses := AllowCls;
             Ctx.DenyClasses := DenyCls;
+            Ctx.Profile := ProfileParsed;
             Rt.SetPermissionContext(Ctx);
+            { D-Deep7: 显式信任档位需确认意图（防误配放开权限）；
+              直跑无交互确认渠道，先打警告；交互确认路径留 TUI/server 层 }
+            if ProfileParsed in [ppWorkspace, ppFullAccess] then
+              WriteLn(StdErr, 'warning: permission.profile=' +
+                PermissionProfileToStr(ProfileParsed) +
+                '（信任档位已启用：write/meta 免确认）');
           end
           else
             Rt.SetTools([]);

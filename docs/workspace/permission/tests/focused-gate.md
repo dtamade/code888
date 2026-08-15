@@ -247,7 +247,7 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **32**（实现门测现 **60**，含深化+二次深化+三次深化+四次深化+五次深化用例） | — |
+| **合计** | — | **32**（实现门测现 **81**，含深化+二次…六次深化用例） | — |
 
 ### 覆盖对照
 
@@ -306,5 +306,16 @@
 | 主题 | 门测要点 |
 |------|----------|
 | 符号链接双拼写 | `canonical_root` 提供时双前缀检查；空时退化为 lexical；`CheckPath` 三参数 helper |
+
+### 六次深化覆盖（D-Deep7，2026-08-15 落地）
+
+| 主题 | 门测要点 |
+|------|----------|
+| 档位解析 | 空→ppUnspecified（未启用）；三档大小写不敏感；非法→ppReadOnly（fail-closed） |
+| read-only 整类拒 | Write/Exec/Net deny（白名单命中与 trust=true 均不豁免）；Read/Meta need_confirm（trust 被覆盖） |
+| workspace 派生 | trust=true：Write 根内直放、Meta 免确认、Exec/Net 仍守白名单 |
+| 写白名单 | workspace：前缀内放行/外拒（对照 codex `writable_roots`） |
+| full-access | 根内全量（无视写白名单）；**仍**拒 `.git` 等受保护元数据；Exec 仍守白名单 |
+| 优先级 | `--allow` 显式授权在 read-only 整类拒之上（deny override 仍最先）；缺省 ppUnspecified 兼容旧 64 门测 |
 
 本文件作为 workspace/permission focused gate。P0 通过前不得引入按工具名 ACL 主路径。

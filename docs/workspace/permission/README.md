@@ -79,13 +79,17 @@ function Decide(spec: ToolSpec): PermissionDecision;
 function Decide(spec: ToolSpec; ctx: PermissionContext): PermissionDecision;
 
 type PermissionContext = record
-  logical_root : Path;          // 来自父 Workspace；只读
+  logical_root   : Path;          // 来自父 Workspace；只读
   exec_allowlist : TArray<string>;
   net_allowlist  : TArray<string>;
   trust          : TrustLevel;
+  profile        : PermissionProfile;  // D-Deep7：显式档位；ppUnspecified=未启用
+  write_allowlist: TArray<string>;     // D-Deep7：workspace 档写路径白名单；空=根内全量
   // 实际调用参数（path/cmd/url）供 class 内检查
   call_input     : JSONValue;
 end;
+
+type PermissionProfile = (ppUnspecified, ppReadOnly, ppWorkspace, ppFullAccess);
 ```
 
 ### 2.5 裁决流程（概念）
@@ -93,10 +97,14 @@ end;
 ```
 ToolSpec
   → 读取 class（忽略 name 主分支）
+  → M11 override（deny 先 / allow 次；用户显式授权）
+  → D-Deep7 profile 派生（显式档位主导 trust：
+      read-only → trust=false + Write/Exec/Net 整类拒；
+      workspace/full-access → trust=true；未启用 → 原样）
   → case class of
       Pure → allow
       Read → CheckPath(read 策略)
-      Write → CheckPath(write 更严)
+      Write → CheckPath(write 更严) [+ 写白名单 + 受保护元数据]
       Exec → CheckExecAllowlist
       Net → CheckNetAllowlist（更严）
       Meta → trust / need_confirm
@@ -111,6 +119,8 @@ ToolSpec
 | 入口 | 说明 |
 |------|------|
 | `Decide` | **主入口**；只按 class 裁决 |
+| `ParsePermissionProfile` | D-Deep7：档位词面解析（空→未启用；非法→read-only） |
+| `PermissionProfileToStr` | 档位词面输出 |
 | `CheckPath` | Read/Write 内部或测试暴露 |
 | `CheckExecAllowlist` | Exec 内部 |
 | `CheckNetAllowlist` | Net 内部 |
@@ -174,6 +184,20 @@ spec.input := 'git status';    // 或 {"command":"git status"}
 ```pascal
 // permission 不创建 worktree
 // Subagent isolation=none 时仍 Decide；共享逻辑根上下文
+```
+
+### 4.7 PermissionProfile（D-Deep7）
+
+```pascal
+// config.toml:  permission.profile = "workspace"
+// 显式档位主导 trust；read-only 整类拒绝 Write/Exec/Net（不查白名单）
+
+ctx := DefaultPermissionContext;
+ctx.Profile := ParsePermissionProfile('workspace');  // cli 从 config 键装载
+ctx.WriteAllowlist := ['/work/proj/src'];            // workspace 档写白名单
+
+// read-only 语义示例（fail-closed 降级）：非法值也落这档
+ctx.Profile := ParsePermissionProfile('bogus');      // → ppReadOnly
 ```
 
 ---

@@ -28,8 +28,15 @@ type PermissionContext = record
   exec_allowlist : TStringArray;  // Exec 命令主名白名单；空 = 全 deny
   net_allowlist  : TStringArray;  // Net 域名白名单；空 = 全 deny
   trusted        : boolean;       // 信任门闩：Write 放行 / Meta 免确认
+  profile        : TPermissionProfile;  // D-Deep7：显式档位；ppUnspecified=未启用
+  write_allowlist: TStringArray;  // D-Deep7：workspace 档写路径白名单（绝对路径前缀；空=根内全量）
   call_input     : string;        // 工具调用参数（JSON 文本，仅供 reason/审计）
 end;
+
+type PermissionProfile = (ppUnspecified, ppReadOnly, ppWorkspace, ppFullAccess);
+
+function ParsePermissionProfile(const s: string): PermissionProfile;  // 空→ppUnspecified；非法→ppReadOnly（fail-closed）
+function PermissionProfileToStr(const p: PermissionProfile): string;
 
 function Decide(const spec: ToolSpec; const ctx: PermissionContext): PermissionDecision;
 function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPermissionContext
@@ -98,22 +105,31 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 
 对照 codex `normalized_and_canonical_candidates`（`permissions.rs:1460-1479`）：codex 在 permission 内直接调 `canonicalize`（IO），code888 改为上层提供 canonical——比 codex 更分层干净（permission 仍纯函数）。
 
-### 4.7 PermissionProfile 顶层维度（D-Deep7，2026-08-14 对照登记）
+### 4.7 PermissionProfile 顶层维度（D-Deep7，2026-08-14 对照登记 · **落地 2026-08-15**）
 
-> 对照：codex permission profile 分层（profile 组合决策维度）。
-> code888 `Decide` 纯函数无 IO 已领先（codex 裁决内含 canonicalize IO）；profile **只加数据不加 IO**。
+> 对照：codex `SandboxMode::ReadOnly/WorkspaceWrite/DangerFullAccess` 分层（profile 组合决策维度）、
+> `writable_roots`（workspace 档写白名单）。code888 `Decide` 纯函数无 IO 已领先
+> （codex 裁决内含 canonicalize IO）；profile **只加数据不加 IO**，决议仍只认 `PermissionClass`（不变量 §1 不变）。
 
-- **Profile 维度**：`read-only` / `workspace` / `full-access` —— 纯数据 + TOML（config 层链，M9），**决议仍只认 `PermissionClass`**（不变量 §1 不变）。
-- **`Ctx.Trusted` 并入 profile 派生**：`read-only` → Trusted=false（一切 `need_confirm`）；`workspace` → Trusted=true（白名单内直接放行，见下表）；`full-access` → Trusted=true + Write 白名单放宽到根内全量。
+- **Profile 维度**：`read-only` / `workspace` / `full-access`（枚举 `TPermissionProfile`，0 值 = `ppUnspecified` 未启用）——纯数据 + TOML（config 层链，M9，键 `permission.profile`；cli schema 枚举校验坏值 → 退出码 3）。
+- **`Ctx.Trusted` 并入 profile 派生**（显式档位**覆盖** ctx.Trusted，防组装点误放开）：
+  - `ppReadOnly` → Trusted=false（一切 `need_confirm`）
+  - `ppWorkspace` / `ppFullAccess` → Trusted=true（信任免除确认）
+  - `ppUnspecified`（未启用）→ Trusted 原样（**兼容旧行为**；默认 DefaultPermissionContext 仍是 Trusted=false，fail-closed 不变）
+- **写白名单**：workspace 档可用 `write_allowlist` 收窄 Write 到指定绝对路径前缀（空=根内全量）；full-access 无视之（根内全量）。
 - **映射裁决表（D-Deep7）**：
 
 | Profile | Read | Write | Exec | Net | Meta |
 |---------|------|-------|------|-----|------|
-| `read-only` | 放行（根内） | deny | deny | deny | `need_confirm` |
-| `workspace` | 放行 | 白名单内直放 | 白名单直放 | 白名单直放 | 直放 |
-| `full-access` | 放行 | 根内直放 | 白名单直放 | deny（默认） | 直放 |
+| `read-only` | 放行（根内）+需要确认 | deny（整类，不查白名单） | deny（整类） | deny（整类） | `need_confirm` |
+| `workspace` | 放行 | 写白名单内直放（空=根内） | 白名单直放 | 白名单直放 | 直放 |
+| `full-access` | 放行 | 根内直放 | 白名单直放 | 白名单直放 | 直放 |
 
-- profile 缺失 / 非法 → 降级 `read-only`（fail-closed）；显式配置 `workspace` 及以上需确认意图（防误配放开权限）。
+- **fail-closed 降级**：`permission.profile` **显式配置但值非法**（模块级 `ParsePermissionProfile`）→ 降级 `read-only`（对照 codex 违禁回落 read_only；grok-build 解析失败落 off 是 fail-open 反例，否决）。TOML 键**未配置/空** → `ppUnspecified` 未启用（兼容旧行为，非 read-only——避免无 profile 的历史配置整个失效）。
+- **受保护元数据不豁免**：full-access 的「根内直放」**不绕开 §4.4**——`.git`/`.code888` 等任一段命中仍 deny（防篡改，对照 codex `ProjectRoots` 保护 `.codex`）。
+- **显式配置 `workspace`/`full-access` 需确认意图**（防误配放开权限）：cli 直跑无交互渠道，落地为启动 stderr 警告一次（`warning: permission.profile=…`）；交互式确认路径留 TUI / server 层（server 持 config 后注入，见后置刀）。
+- `--allow`（M11）在 profile 之上：用户显式授权的 class 可放开 read-only 的整类拒绝（deny 类 override 仍最先）。
+- 注入范围（2026-08-15）：cli `analyze --tools` 已接线；server.agent / TUI 用 `DefaultPermissionContext`（ppUnspecified），未接线挂账后置刀。
 
 ## 5. 错误契约
 
