@@ -309,6 +309,7 @@ begin
   M.MessageCount := 2;
   M.UpdatedAt := '2026-07-31T10:00:00';
   M.Hidden := True;
+  M.BoundWorktreeId := 'wt-42';
   Json := MetaToJSON(M);
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'from json: ' + Err);
   CheckEqual(M.Id, M2.Id, 'id');
@@ -316,6 +317,53 @@ begin
   CheckEqual(M.UpdatedAt, M2.UpdatedAt, 'updated');
   CheckEqual(Int64(3), Int64(M2.EventCount), 'events');
   CheckTrue(M2.Hidden, 'hidden round-trip');
+  CheckEqual('wt-42', M2.BoundWorktreeId, 'bound worktree round-trip');
+  { 旧 meta（无 bound_worktree_id 键）向后兼容 → 空 }
+  Json := '{"id":"x","workspace_key":"k","root":"/r","title":"","' +
+    'event_count":0,"message_count":0,"updated_at":"t","hidden":false}';
+  M2.BoundWorktreeId := 'stale';
+  CheckTrue(TryMetaFromJSON(Json, M2, Err), 'legacy meta parsable: ' + Err);
+  CheckEqual('', M2.BoundWorktreeId, 'legacy meta defaults empty bound');
+end;
+
+{ D19: worktree 绑定 → SaveMeta 持久化 → ListSessions/FindRecent 带出；
+  events 缺失时 LoadSession 以 meta 兜底恢复 }
+procedure TestBindPersistInMeta;
+var
+  Home, WKey, Dir: string;
+  S: TSession;
+  List: TSessionMetaArray;
+  Loaded: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-bindmeta-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  WKey := EncodeWorkspaceKey('/ws/bindmeta');
+  S := CreatePersistedSession(Home, '/ws/bindmeta', 'bind1');
+  try
+    S.BindWorktree('wt-main');
+    S.SaveMeta;
+    Dir := S.PersistDir;
+  finally
+    S.Free;
+  end;
+
+  List := ListSessions(Home, WKey);
+  CheckTrue(Length(List) >= 1, 'list has session');
+  CheckEqual('wt-main', List[0].BoundWorktreeId, 'list carries bound worktree');
+
+  { 抹掉 events 重放源，验证 meta 兜底；events 删除后 LoadSession 仍可建  }
+  DeleteFile(PathJoin2(Dir, 'events.jsonl'));
+  Loaded := LoadSession(Home, WKey, 'bind1');
+  try
+    CheckEqual('wt-main', Loaded.BoundWorktreeId, 'meta fallback after no events');
+  finally
+    Loaded.Free;
+  end;
+
+  try
+    RemoveAll(Home);
+  except
+  end;
 end;
 
 procedure TestListRecentOrder;
@@ -1155,6 +1203,7 @@ begin
   T.Test('FUNC budget commit emits event', @TestBudgetCommitEmitsEvent);
   T.Test('FUNC peek session meta', @TestPeekSessionMeta);
   T.Test('FUNC bind/unbind survives load', @TestBindUnbindSurvivesLoad);
+  T.Test('D19 bind persists into meta list/fallback', @TestBindPersistInMeta);
   T.Test('FUNC hidden filtered from list', @TestHiddenFilteredFromList);
   T.Test('FUNC DeleteSession removes dir', @TestDeleteSessionRemovesDir);
   T.Test('EDGE blank lines in events skipped', @TestBlankLinesInEventsSkipped);

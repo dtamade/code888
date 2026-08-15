@@ -77,6 +77,9 @@ type
     MessageCount: Integer;
     UpdatedAt: string;
     Hidden: Boolean; { 对标 grok is_hidden：列表默认过滤 }
+    { D19 绑定缓存：最新 worktree 绑定（events 重放为 truth，此字段仅
+      列表/FindRecent 快速带出；LoadSession 以 events 为准、meta 兜底） }
+    BoundWorktreeId: string;
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -1008,6 +1011,7 @@ begin
   M.MessageCount := Length(FMessages);
   M.UpdatedAt := NowTs;
   M.Hidden := FHidden;
+  M.BoundWorktreeId := FBoundWorktreeId;
   try
     WriteFileText(MetaPath, MetaToJSON(M));
   except
@@ -1037,6 +1041,7 @@ begin
   B.Key('message_count'); B.Int(M.MessageCount);
   B.Key('updated_at'); B.Str(M.UpdatedAt);
   B.Key('hidden'); B.Bool(M.Hidden);
+  B.Key('bound_worktree_id'); B.Str(M.BoundWorktreeId);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -1055,6 +1060,7 @@ begin
   M.MessageCount := 0;
   M.UpdatedAt := '';
   M.Hidden := False;
+  M.BoundWorktreeId := '';
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -1078,6 +1084,10 @@ begin
     M.Hidden := Root.ObjectGet('hidden').AsBool
   else
     M.Hidden := False;
+  if Root.ObjectHas('bound_worktree_id') then
+    M.BoundWorktreeId := ViewToStr(Root.ObjectGet('bound_worktree_id').AsStr)
+  else
+    M.BoundWorktreeId := '';
   Err := '';
   Result := True;
 end;
@@ -1117,6 +1127,7 @@ begin
     raise ESessionNotFound.Create('SessionNotFound: no meta/events for ' + ASessionId);
 
   Loaded := TSession.Create(ASessionId, '');
+  Meta := Default(TSessionMeta);
   try
     Loaded.FWorkspaceKey := AWorkspaceKey;
     Loaded.EnablePersist(AHome, AWorkspaceKey);
@@ -1139,6 +1150,10 @@ begin
     Loaded.RebuildMessagesFromEvents;
     Loaded.ApplyLifeFromEvents;
     Loaded.ApplyBindFromEvents;
+    { D19 绑定缓存兜底：events 无 bind 信息（旧会话/空事件）时以 meta 为准；
+      events 已重放 bind/unbind 则覆盖（truth 优先） }
+    if (Loaded.FBoundWorktreeId = '') and (Meta.BoundWorktreeId <> '') then
+      Loaded.FBoundWorktreeId := Meta.BoundWorktreeId;
   except
     Loaded.Free;
     raise;
