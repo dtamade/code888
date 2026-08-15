@@ -124,8 +124,8 @@ type
     { M10 S2: hooks 注册表；nil=不触发（默认） }
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
-    { D29: tools.sandbox 档位 → FToolCtx.Sandbox 注入（ToolExec 消费） }
-    procedure InjectToolContextSandbox;
+    { per-tool 上下文注入单点：Exec 超时 + 沙箱档位（未来 per-tool 配置只改此处） }
+    procedure InjectToolContextPerTool;
     { M10 S2/S4: 触发点统一入口；nil 注册表时 no-op；返回门档聚合裁决 }
     function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
     function MakeToolUseHookPayload(const AName, AInput: string): string;
@@ -1004,8 +1004,11 @@ begin
   FSandboxWritable := ACfg.GetStrArray('tools.sandbox_writable');
 end;
 
-procedure TRuntime.InjectToolContextSandbox;
+procedure TRuntime.InjectToolContextPerTool;
 begin
+  { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
+  FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
+
   { D29: tools.sandbox → 沙箱规格注入（bwrap 档位）；缺省 none → 零规格
     （ToolExec 跳过包装，默认行为不变，零冲击）。
     逻辑根非空且未显式配 tools.sandbox_writable → 仅挂逻辑根（可写工作区）；
@@ -1524,10 +1527,8 @@ begin
           Continue;
         end;
       end;
-      { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
-      FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
-      { D29: per-tool 沙箱注入（ApplyConfig tools.sandbox） }
-      InjectToolContextSandbox;
+      { per-tool 上下文注入（超时 + 沙箱；ApplyConfig 消费，单点扩展） }
+      InjectToolContextPerTool;
 
       ToolRes := Default(TToolResult);
       if Invoke(FToolCtx, InputVal, ToolRes) then
@@ -1868,10 +1869,8 @@ begin
           Continue;
         end;
       end;
-      { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
-      FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
-      { D29: per-tool 沙箱注入（ApplyConfig tools.sandbox） }
-      InjectToolContextSandbox;
+      { per-tool 上下文注入（超时 + 沙箱；ApplyConfig 消费，单点扩展） }
+      InjectToolContextPerTool;
 
       if CanParallel then
       begin
