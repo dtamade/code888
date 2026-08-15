@@ -8,11 +8,15 @@ uses
   nextpas.core.test,
   nextpas.core.thread,
   nextpas.core.thread.pool,
+  nextpas.core.sync,
+  nextpas.core.sync.intf,
+  nextpas.core.errors,
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.json,
   code888.server.rpc,
   code888.server.transport,
+  code888.server.agent,
   code888.server.daemon,
   code888.server.gate;
 
@@ -96,6 +100,16 @@ begin
   C := GListener.Accept;
   if C <> nil then
     ServeAgentConnection(C, GHome, GTestGates);
+end;
+
+{ 带鉴权 token 的连接服务（M12 后置刀）}
+procedure ServeConnTaskAuth;
+var
+  C: ITcpStream;
+begin
+  C := GListener.Accept;
+  if C <> nil then
+    ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
 end;
 
 var
@@ -286,6 +300,91 @@ begin
   GListener.Close;
 end;
 
+{ ── M12 后置刀: TCP 鉴权门 + UDS 控制面端到端 ────────────────────────── }
+
+procedure TestDaemonAuthGate;
+var
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  R: string;
+begin
+  GListener := TcpListen('127.0.0.1', 0);
+  Pool.Submit(@ServeConnTaskAuth);
+  ClientOpen(C, '/tmp/code888-daemon-auth-' + IntToStr(GetTickCount64));
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"initialize"}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unauth rejected over tcp');
+  CheckEqual(JSONRPC_UNAUTHORIZED, D.Msg.Error.Code, '-32001 over tcp');
+  R := ClientSend(C,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/auth","params":{"token":"sekret-token"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'auth ok over tcp');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":3,"method":"initialize"}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'authed initialize over tcp');
+  ClientClose(C);
+  Pool.WaitAll;
+  GListener.Close;
+end;
+
+var
+  GUdsPath: string;
+  GUdsDone: IEvent;
+
+{ 完整 UDS daemon：RunAgentDaemonUds 阻塞于 Accept 循环，shutdown 后退出 }
+procedure UdsDaemonTask;
+begin
+  RunAgentDaemonUds(GHome, GUdsPath, 'sekret-token');
+  GUdsDone.SetEvent;
+end;
+
+{ UDS 客户端（复用 TClient 缓冲；连接重试等待 socket 就绪）}
+procedure TestDaemonUdsControl;
+var
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  R: string;
+  I: Integer;
+begin
+  GUdsPath := '/tmp/code888-daemon-' + IntToStr(GetTickCount64) + '.sock';
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  C.Buf := '';
+  C.Pos := 1;
+  C.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'uds connect retried until ready');
+  { 未鉴权 → -32001 }
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"code888/control/ping"}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unauth ping rejected over uds');
+  CheckEqual(JSONRPC_UNAUTHORIZED, D.Msg.Error.Code, '-32001 over uds');
+  { 鉴权 → 控制面可用 }
+  R := ClientSend(C,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/auth","params":{"token":"sekret-token"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'auth ok over uds');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":3,"method":"code888/control/status"}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'status over uds');
+  CheckTrue(Pos('"version"', D.Msg.Result) > 0, 'status has version');
+  { shutdown → Accept 循环退出（daemon 线程收尾）}
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":4,"method":"code888/control/shutdown"}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'shutdown over uds');
+  ClientClose(C);
+  CheckTrue(GUdsDone.WaitTimeout(5000000000), 'uds daemon loop exited after shutdown');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -299,6 +398,8 @@ begin
   T.Test('same-session accumulates across conns (M12 S13)', @TestDaemonSameSessionAccumulate);
   T.Test('event push over tcp', @TestDaemonEventPush);
   T.Test('reconnect served', @TestDaemonReconnect);
+  T.Test('auth gate over tcp', @TestDaemonAuthGate);
+  T.Test('uds control + shutdown', @TestDaemonUdsControl);
   if not T.Run then
     Halt(1);
   GTestGates.Free;

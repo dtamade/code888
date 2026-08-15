@@ -23,6 +23,7 @@ uses
   code888.server.agent,
   code888.server.gate,
   code888.server.conn,
+  code888.server.schema,
   code888.protocol,
   code888.provider,
   code888.tools;
@@ -276,6 +277,14 @@ function RunOne(const AJson: string): TJsonRpcDecodeResult;
 begin
   ResetMemIo(FramePayload(AJson));
   RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, GServer);
+  Result := TakeResponse;
+end;
+
+{ 指定 server 实例的请求 → 响应（M12 后置刀：带 token/订阅的独立实例）}
+function RunWith(const AServer: TAgentServer; const AJson: string): TJsonRpcDecodeResult;
+begin
+  ResetMemIo(FramePayload(AJson));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, AServer);
   Result := TakeResponse;
 end;
 
@@ -866,6 +875,155 @@ begin
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create result follows');
 end;
 
+{ ── M12 后置刀: 鉴权 / 订阅过滤 / 控制面 / schema ─────────────────────── }
+
+procedure TestAuthRequiredBeforeOtherMethods;
+var
+  D: TJsonRpcDecodeResult;
+  LocalServer: TAgentServer;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-auth',
+    @MemWrite, nil, nil, 'sekret-token');
+  { 未鉴权时任何方法（含 initialize）→ -32001 }
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"initialize"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unauth initialize rejected');
+  CheckEqual(JSONRPC_UNAUTHORIZED, D.Msg.Error.Code, '-32001 unauthorized');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"a","root":"/tmp"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unauth create rejected');
+  CheckEqual(JSONRPC_UNAUTHORIZED, D.Msg.Error.Code, '-32001 unauthorized');
+  LocalServer.Free;
+end;
+
+procedure TestAuthHappyPath;
+var
+  D: TJsonRpcDecodeResult;
+  LocalServer: TAgentServer;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-auth',
+    @MemWrite, nil, nil, 'sekret-token');
+  { 错误 token → -32001 }
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/auth","params":{"token":"wrong"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'bad token rejected');
+  CheckEqual(JSONRPC_UNAUTHORIZED, D.Msg.Error.Code, '-32001 bad token');
+  { 正确 token → null，随后方法放行 }
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/auth","params":{"token":"sekret-token"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'auth ok');
+  CheckEqual('null', D.Msg.Result, 'auth result null');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":3,"method":"initialize"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'authed initialize passes');
+  LocalServer.Free;
+end;
+
+procedure TestEventFilteringWhiteList;
+var
+  LocalServer: TAgentServer;
+  D: TJsonRpcDecodeResult;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-sub', @MemWrite);
+  { 缺省全收（向后兼容）}
+  ResetMemIo('');
+  LocalServer.EmitEvent('s1', 'workspace_event', '{"x":1}');
+  D := TakeResponse;
+  CheckTrue(D.Ok and (D.Msg.Kind = rkNotification), 'default receives all');
+  CheckEqual('code888/event', D.Msg.Method, 'event pushed by default');
+  { subscribe 白名单：只收 session_start }
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/event/subscribe","params":{"kinds":["session_start"]}}');
+  CheckTrue(D.Ok, 'subscribe ok');
+  ResetMemIo('');
+  LocalServer.EmitEvent('s2', 'workspace_event', '{"x":1}');
+  D := TakeResponse;
+  CheckEqual(-1, D.ErrorCode, 'non-whitelisted kind dropped (no frame)');
+  LocalServer.EmitEvent('s2', 'session_start', '{"x":1}');
+  D := TakeResponse;
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/event'), 'whitelisted kind pushed');
+  { unsubscribe（空/缺省）→ 清空 → 恢复全收 }
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/event/unsubscribe","params":{}}');
+  CheckTrue(D.Ok, 'unsubscribe ok');
+  ResetMemIo('');
+  LocalServer.EmitEvent('s3', 'tool_use', '{}');
+  D := TakeResponse;
+  CheckTrue(D.Ok, 'after unsubscribe all kinds again');
+  LocalServer.Free;
+end;
+
+procedure TestInitializeSubscribesEvents;
+var
+  D: TJsonRpcDecodeResult;
+  LocalServer: TAgentServer;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-sub', @MemWrite);
+  { initialize 声明订阅 → create 只推 session_start，其他被滤 }
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"code888_events":["session_start"]}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'initialize ok');
+  ResetMemIo(FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"sub-1","root":"/tmp"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  CheckTrue(D.Ok and (D.Msg.Kind = rkNotification), 'first frame is session_start');
+  CheckEqual('code888/event', D.Msg.Method, 'event method');
+  { 白名单 session_start 命中；后续 create 响应帧 }
+  D := TakeResponse;
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create follows');
+  LocalServer.Free;
+end;
+
+procedure TestControlPingStatusShutdown;
+var
+  D: TJsonRpcDecodeResult;
+  LocalServer: TAgentServer;
+  Root, V: TJsonValue;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-ctl', @MemWrite);
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/control/ping"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ping ok');
+  CheckTrue(Pos('pong', D.Msg.Result) > 0, 'pong echo');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/control/status"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'status ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('version');
+  CheckTrue(V.IsValid and (V.Kind = jnkString) and (V.AsStr.ToString <> ''),
+    'status version');
+  V := Root.ObjectGet('authed');
+  CheckTrue(V.IsValid and (V.Kind = jnkBool) and (V.AsBool = False),
+    'status authed false (no token)');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":3,"method":"code888/control/shutdown"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'shutdown ok');
+  CheckEqual('null', D.Msg.Result, 'shutdown result null');
+  LocalServer.Free;
+end;
+
+procedure TestBuildServerSchema;
+var
+  S: string;
+  Doc: IJsonDocument;
+  Root, V: TJsonValue;
+begin
+  S := BuildServerSchema;
+  Doc := JsonParse(S);
+  Root := Doc.Root;
+  V := Root.ObjectGet('version');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'schema version');
+  V := Root.ObjectGet('methods');
+  CheckTrue(V.IsValid and (V.Kind = jnkArray) and (V.ArrayLen >= 10),
+    'schema lists methods');
+  V := Root.ObjectGet('errorCodes');
+  CheckTrue(V.IsValid and (V.Kind = jnkArray) and (V.ArrayLen >= 4),
+    'schema lists error codes');
+  V := Root.ObjectGet('eventKinds');
+  CheckTrue(V.IsValid and (V.Kind = jnkArray),
+    'schema lists event kinds');
+end;
+
 { ── M12 S13: 同 session 跨连接串行（排号门闩 + 锁内 reload）────────────── }
 
 type
@@ -1236,6 +1394,12 @@ begin
    T.Test('non-blocking cancel during turn (M12 S14)', @TestNonBlockingCancel);
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
+  T.Test('auth required before other methods', @TestAuthRequiredBeforeOtherMethods);
+  T.Test('auth happy path', @TestAuthHappyPath);
+  T.Test('event filtering whitelist', @TestEventFilteringWhiteList);
+  T.Test('initialize subscribes events', @TestInitializeSubscribesEvents);
+  T.Test('control ping/status/shutdown', @TestControlPingStatusShutdown);
+  T.Test('server schema builds', @TestBuildServerSchema);
   if not T.Run then
     Halt(1);
   GServer.Free;
