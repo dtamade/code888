@@ -51,6 +51,50 @@ function DeregisterHook(id: HookId): void
   - 配置转发（runtime.ApplyConfig，注册表非 nil 且 `hooks.tool_gate=true` 时）：`hooks.tool_gate`（bool 总开关）+ `hooks.trusted_sources`（string array）。
 - **兼容**：`RegisterHook` 签名不变；`Fire` 由 procedure 变为返回 `THookFireResult` 的 function（现有调用方忽略返回值仍兼容）。
 
+### 3.2 外部执行器（预留，未实现）
+
+> **状态**：`PREVIEW`——API 形状供未来实现与审查，**禁止在实现前调用/依赖**；落地须走「激活条件」。
+> **动机**：同步核（§3.1）的「回调快速返回」君子协定对慢回调（网络审计、跨进程插件协议）不友好；三家对照均有回调外置形态（见下）。
+> **定位**：可选投递目标，不改变同步核；未设置时行为与现状完全一致（向后兼容）。
+
+对照（§0.3 强制；实证核验 2026-08-15，见 reference-codebases §3.11）：
+
+| 仓 | 外部回调形态 | 门裁决 |
+|----|--------------|--------|
+| codex | command hooks 跨进程（外部目录管理，同步执行外部命令并等待结果） | 同步等待 |
+| opencode | 插件事件面（事件投递进插件沙箱，异步） | 无门档分级 |
+| grok-build | event 管道 actor 队列（异步派发） | GateKind 门结果 **fail-open** |
+| **code888 选择** | 同步核冻结 + 外部执行器**可选**投递 | 门裁决保持 **fail-closed**（拒 grok fail-open）；observe 可 fire-and-forget |
+
+接口形状（草案）：
+
+```pascal
+type THookExecutor = interface
+  // observe 回调投递：立即返回；执行器须保证同一次 Fire 内按注册序执行（FIFO）
+  procedure Post(const Ctx: THookContext);
+  // 门（Tool/Stop）回调：投递并等待裁决，等待须有界；超时/异常/投递失败 → hdBlock
+  function  InvokeGate(const Ctx: THookContext): THookFireResult;
+  // 优雅关闭：排空队列后返回；调用方须在 runtime 销毁前调用
+  procedure Shutdown;
+end;
+
+// 可选注册（单例）：nil/未设置 = 同步核（现状）
+procedure SetExternalExecutor(AExecutor: THookExecutor);
+```
+
+不变量修订草案（对应 §4 #3，落地时并入）：
+
+- **#3a** 未设置外部执行器：`Fire` 保持纯内存同步遍历（现状冻结，不因预留改动）。
+- **#3b** 设置后：observe 经 `Post` 投递即返（主流程不等待）；门经 `InvokeGate` 投递 + **有界等待**裁决，超时/异常/队列满 → `hdBlock`（fail-closed，与 §3.1 门语义一致）。
+- **#3c** 执行器必须保证同一次 `Fire` 内回调按注册序执行（FIFO），否则违反 §4.2 顺序契约。
+- **#3d** 跨线程只读性：`HookContext` 含只读 `Session` 引用，投递跨线程时实现方须保证其只读访问线程安全（Event 快照投递或 session 只读面）；无法保证时禁止投递含 `session` 的上下文。
+- **#3e** 生命周期：`SetExternalExecutor(nil)` 或执行器 `Shutdown` 后不得再触发；runtime 销毁前必须 `Shutdown`（防悬垂投递）。
+
+激活条件（实现本小节时须全部满足）：
+
+1. 重过 **module-registry 审查**（hooks 允许依赖 `core.async`/`core.event` 已在 registry 登记；具体 core 调度单元以审查结论为准）。
+2. 本小节「PREVIEW → 落地」：更新 CONTRACT 版本 + ROADMAP §8 登记 + 门测（顺序保持 / 门 fail-closed / 有界超时 / 投递失败 / Shutdown 排空）。
+
 ## 4. 不变量
 
 1. 钩子必须在特定阶段前执行（PreToolUse 在执行前）

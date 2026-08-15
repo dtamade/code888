@@ -93,7 +93,7 @@
 |--|-------|----------|------------|
 | 入口 | git/worktree utils | 项目/workspace 模型 | `xai-fast-worktree`、`.grok/worktrees` |
 
-**code888：** D26 托管 `.code888/worktrees/`。
+**code888：** D26 托管 `.code888/worktrees/`。2026-08-15 实证核验：三家均有跨进程 flock（codex `flock`/`File::try_lock`、opencode `util/flock.ts`+跨进程测试、grok fs2 多处），但均无 **worktree 池级锁**——code888 `.code888/worktrees/.lock` 池级锁为独有（原「三仓全缺」表述收窄为「三仓全缺 worktree 池级锁」）。
 
 ### 3.5 Headless / LSP / RPC
 
@@ -150,7 +150,7 @@
 
 | 决策点 | 采纳 | 理由 |
 |--------|------|------|
-| 加权扣减 output×4+input×1 | 借鉴 codex RolloutBudget（output×sampling_weight + input×prefill_weight） | 贴近成本定价；code888 独有语义（opencode 分列原始数、grok-build 等权） |
+| 加权扣减 output×4+input×1 | 借鉴 codex RolloutBudget（output×sampling_weight + input×prefill_weight） | 贴近成本定价；code888 独有语义（opencode 分列原始数、grok-build 等权且按 agent 调用计数——2026-08-15 核验：host_service `spent=agents_used`，output 仅加 output_tokens，无 input 加权） |
 | 剩余低于阈值发前置警告（每窗口一次） | 借鉴 codex `reminder_at_remaining_tokens`/reminder 每窗口一次 | 前置 budget_exhausted，不硬断；opencode 无预算裁决、grok-build 回合末硬停 BudgetLimited 均拒绝 |
 | warning 事件携带 remaining/threshold | 参考 grok-build `BudgetState{spent,remaining}` 结构 | payload 形状 `{"remaining","threshold"}` |
 | 请求级钳制/未知用量悲观耗尽 | 拒绝（grok-build） | 属子代理额度语义，留 M8 ④ 子代理控制面再评估 |
@@ -221,7 +221,7 @@
 |--|-------|----------|------------|
 | diff 获取 | **gix（gitoxide）库** + `git apply` CLI 应用（无 git2/libgit2；2026-08-15 实证核验） | 进程 `git diff --unified=N`（File.Diff = {path, status, additions, deletions, patch}） | 进程 `git diff` + numstat/patch 解析（GitDiff RPC） |
 | hunk/行 | unified diff 生成仅服务 memories 变更检测（非 analytics） | 行级 patch 文本（自带前缀） | `xai-hunk-tracker` hunk 行解析 |
-| 历史遍历 | 无 revwalk/父链遍历 | 无 `git log` 遍历（仅 `rev-list` 找根提交） | — |
+| 历史遍历 | 库级无 revwalk（CLI 级有 `git log -n`/`rev-list --count`，2026-08-15 核验） | 无 `git log` 遍历（仅 `rev-list` 找根提交） | — |
 | 父链 | — | — | — |
 
 **code888（M5 首刀已落地，core merge `5f41c2e7c`）：**
@@ -230,6 +230,26 @@
 - 借鉴 grok-build：**hunk 行解析**思路（`xai-hunk-tracker`；2026-08-15 实证核验修正——grok-build 实际有完整 diff/hunk 面，原「无参考面」记法有误）。
 - 拒绝：opencode/grok-build 的进程 CLI 主路径（多进程 + 解析开销 + 平台依赖）；codex 的 `git apply` CLI 应用侧（code888 无 CLI 主路径）。
 - 自定：revwalk 默认 `GIT_SORT_TOPOLOGICAL or GIT_SORT_TIME`（对齐 `git log` 新→旧；三家均无历史遍历可鉴——opencode 仅 `rev-list` 找根提交）；`RevWalk(ASpec, ALimit)` 起点支持任意 revspec（`''`=HEAD，非法 spec 抛 EGitError——门测 TC-EDGE-003）；`ParentOIDString(AIndex)` 越界返回 `''`（不抛错，供调用方判定根提交）；core 反哺附带修复 GetHeadCommit 的 TGitReference 泄漏（既有 bug，test_git unfreed 9→0）。
+
+### 3.13 超越点实证核验（2026-08-15）
+
+> 方法：explore 子代理逐仓源码核验 ROADMAP §8 / 本文件声称的「三仓缺失/独有」点。
+> 裁定三档：**成立**（对照真实）/ **收窄**（原表述过宽，修正后成立）/ **证伪**（code888 非独有，与对照仓同构或对照仓有等价物）。
+
+| 声称（原文） | 裁定 | 证据要点 |
+|---|---|---|
+| M6：三仓均无显式状态机+事件总线+CancelOp 双向分离 | **收窄** | workspace 编排层（9 态+CanDispatch 转换表+命令/事件总线+CancelOp）三家确无；但 opencode 有 durable `EventV2` 总线（SQLite seq+replay）+ run 级状态机；grok 有 plan-mode/goal 状态机 + `xai-workflow` 可回放 Journal；codex session 层有 actor 循环 + `Op::Interrupt`/`Op::Shutdown` 分离 |
+| M7 S2：跨进程 advisory lock 三仓全缺 | **收窄** | 三家均有跨进程 flock（codex `flock`/`File::try_lock`、opencode `util/flock.ts`+跨进程测试、grok fs2 多处），但均无 **worktree 池级锁** |
+| M7 S13：主 active 不被子代理抢占（超越） | **证伪** | grok `WorktreeKind::Subagent` 同样独立 worktree 并行、不抢占主（snapshot/rehydrate 保存-恢复）；code888 与其同构 |
+| M8 ②：code888 加权记价独有 | **成立** | opencode 分列原始数无裁决；grok 等权且按 agent 调用计数（`spent=agents_used`，output 仅加 output_tokens） |
+| M8 ④：值语义弱注册表 | **成立** | codex `Weak<ThreadManagerState>` 防环、grok coordinator 控制 token 均确认 |
+| M12 S13：gate 门闩对照（拒三家） | **成立** | codex exec-server -32010+30s TTL；opencode run-coordinator join+wake 合 1+SQLite durable；grok leader 软独占+断连顺位+4096 live 回放——全部实证 |
+| M12 S14：并发模型对照 | **收窄** | exec-server 每连接串行属实；app-server 实为 processor+outbound 双循环+每连接 task，turn/start 立即返回、turn/interrupt 不被阻塞（原「cancel 被阻塞」仅对旧 stdio 读循环成立） |
+| M12 后置刀：订阅 opt-out / UDS 0600 / 停机 | **成立** | codex `initialize opt_out_notification_methods` 确认；grok 无 UDS socket 0600、停机靠信号+取消 token（确认） |
+| M13 S4：scrollback 视口化免渲染 | **收窄** | grok block+wrap cache + TermSink + off-screen 淘汰确认；opencode TUI 全量渲染（确认），但 Web 端有虚拟化时间线 + direct-mode block 模型 |
+| M13 S6：渲染性能超目标 | **成立（有参照）** | grok 目标 `bench.md`：50-200µs/frame、500µs 异常线；code888 打字帧 2.08µs / 10 万行视口 153µs / 追加 3100 万 token/s（S6 关闸数据） |
+
+**净结论**：原「三仓缺失/独有」类声称经核验多需收窄到具体机制层（池级锁、workspace 编排层、TUI 层）。code888 的真实独有点集中在：**workspace 编排层状态机 + 命令/事件总线 + CancelOp 组合、worktree 池级 flock、门回调 fail-closed（拒 grok fail-open）、FSubMut 专用递归锁、非阻塞 TryAccept+事件轮询停机、加权预算 output×4+input×1**；其余多数是「与最强实现同构或更彻底」，而非独家。
 
 ---
 
@@ -267,7 +287,8 @@
 - opencode 目录随 monorepo 变化：以该仓 README / `packages/*` 为准重扫。  
 - 2026-08-14：新增 §3.8 agent 循环/steer 对照深化（M8 四刀：输入队列 admit/promote、预算加权提醒、doom-loop/max-steps 收尾、子代理控制面）。  
 - 2026-08-15：新增 §3.9 daemon 鉴权 / UDS 控制面（M12 后置刀）+ §3.11 hooks 门面（M10 S4/S5）对照深化。  
-- 2026-08-15：§3.12 git diff/revwalk 对照（M5 首刀）+ **实证核验修正**——① opencode 无 `service start` 32B 密码落盘（§3.9 改 env 预设模式 + code888 自定组合）；② codex 为 gix + `git apply` CLI 而非 git2 纯库级、无 revwalk/父链（§3.12），句柄不含状态快照（§3.8④），MessagePhase 归属 models.rs（§3.7）；③ grok-build 实有完整 diff/hunk 面（`xai-grok-workspace` GitDiff RPC + `xai-hunk-tracker`，§3.12 hunk 行解析改列借鉴）。
+- 2026-08-15：§3.12 git diff/revwalk 对照（M5 首刀）+ **实证核验修正**——① opencode 无 `service start` 32B 密码落盘（§3.9 改 env 预设模式 + code888 自定组合）；② codex 为 gix + `git apply` CLI 而非 git2 纯库级（§3.12），句柄不含状态快照（§3.8④），MessagePhase 归属 models.rs（§3.7）；③ grok-build 实有完整 diff/hunk 面（`xai-grok-workspace` GitDiff RPC + `xai-hunk-tracker`，§3.12 hunk 行解析改列借鉴）。
+- 2026-08-15：**超越点实证核验（§3.13）**——explore 子代理逐仓核验「三仓缺失/独有」声称：M7 S2 跨进程锁「三仓全缺」收窄为「无 worktree 池级锁」（三仓均有 flock）；M7 S13 主/子分离「超越」证伪（grok `WorktreeKind::Subagent` 同构）；M6「三仓均无状态机+事件总线」收窄为「workspace 编排层三家无对应物」（opencode durable EventV2、grok 可回放 Journal、codex actor+Op 分离）；M12 S14「cancel 被阻塞」收窄（app-server 双循环并发）；该批修正：§3.4 worktree 池级锁注记、§3.8② grok 预算「等权且按 agent 调用计数」、§3.12 codex「库级无 revwalk（CLI 级有 git log -n/rev-list）」。
 
 ---
 
