@@ -1,6 +1,6 @@
 # cli/README.md
 
-> **状态**：M11 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 DONE） · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M11 收口（2026-08-15：收口点 `--format`/`--allow·--deny`/doctor/completion 全 DONE，分发全真跑，见 ROADMAP §1.3/§8） · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/cli — 用户入口层（Phase 0）
 
 ## 1. 模块职责
@@ -27,11 +27,21 @@ cli 的核心类型，表示解析后的用户意图：
 
 ```pascal
 type
-  CliCommand = (
-    Analyze,      // code888 analyze <file>
-    Tui,          // code888 tui（M13 S23：LaunchTui 真终端）
-    ServerLsp,    // code888 server lsp [--stdio]
-    Version       // code888 version
+  TCliCommand = (
+    ccNone,          // 内部：未匹配/缺省
+    ccVersion,       // code888 version
+    ccTui,           // code888 tui（M13 S23：LaunchTui 真终端）
+    ccHelp,          // --help / 无参
+    ccAnalyze,       // code888 analyze <prompt…>（--format/--tools/--allow/--deny）
+    ccServerLsp,     // code888 server lsp [--stdio]
+    ccServerDaemon,  // code888 server daemon [--addr][--port]（M12 S11）
+    ccServerSchema,  // code888 server schema [--out file]（M12 后置刀）
+    ccResume,        // -r <id>：仅加载已存在 session
+    ccContinue,      // -c：FindRecent 续最近会话
+    ccSessionId,     // -s <id>：OpenOrCreateSession
+    ccDoctor,        // code888 doctor（M11：环境自检，退出 4）
+    ccCompletion,    // code888 completion <shell>（M11：补全脚本，退出 5）
+    ccUnknown        // 未知子命令 → 退出 1
   );
 ```
 
@@ -48,11 +58,15 @@ function RunCli(args: array of string): int;
 执行流程：
 
 1. 参数为空或含 `--help` → 调用 `PrintHelp()`，返回 0
-2. 匹配 `analyze` → 返回 `Analyze` 命令
-3. 匹配 `tui` → 返回 `Tui` 命令（→ `LaunchTui(ttGrokNight)`，阻塞至 /quit 退出 0）
-4. 匹配 `server lsp` → 返回 `ServerLsp` 命令
-5. 匹配 `version` → 返回 `Version` 命令
-6. 无法匹配 → 输出错误信息，返回 1
+2. 匹配 `analyze` → 返回 `ccAnalyze`（绑定固定 session `cli-analyze` → RunTurnText → `--format plain|json|jsonl`）
+3. 匹配 `tui` → 返回 `ccTui`（→ `LaunchTui(ttGrokNight)`，阻塞至 /quit 退出 0）
+4. 匹配 `server lsp` → 返回 `ccServerLsp`（`--stdio` → RunLspStdioServer）
+5. 匹配 `server daemon` → 返回 `ccServerDaemon`（TCP JSON-RPC daemon）
+6. 匹配 `server schema` → 返回 `ccServerSchema`（静态 JSON Schema 输出）
+7. 匹配 `doctor` / `completion` → 运维子命令（环境自检 / shell 补全脚本）
+8. 匹配 `version` → 返回 `ccVersion`
+9. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
+10. 无法匹配 → 输出错误信息，返回 1
 
 ### 2.3 命令分发模型
 
@@ -63,12 +77,14 @@ cli 本身不执行任何命令，它将解析结果分发给对应模块：
     ↓
 RunCli 解析
     ↓
-CliCommand 枚举
+TCliCommand 枚举
     ↓ 分发
-┌───────────────┬──────────────┬─────────────┐
-│ Analyze       │ ServerLsp    │ Version     │
-│ → runtime     │ → server     │ → 直接输出  │
-└───────────────┴──────────────┴─────────────┘
+┌───────────────┬──────────────┬─────────────┬──────────────┐
+│ Analyze       │ ServerLsp    │ Version     │ Doctor       │
+│ → runtime     │ → server     │ → 直接输出  │ → 自检/退出 4│
+│ Daemon/Schema │ Tui          │ Session 旗标│ Completion   │
+│ → server      │ → tui.launch │ → session   │ → 脚本/退出 5│
+└───────────────┴──────────────┴─────────────┴──────────────┘
 ```
 
 ### 2.4 与 LSP 模式的集成

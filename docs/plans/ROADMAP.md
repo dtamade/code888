@@ -17,7 +17,7 @@
   tui —— **DONE（收口判定 2026-08-15）**：Phase 6 验收过（三区+slash+picker+子树搜索+对话对比；门测 33 套件全绿 + 真 TTY 冒烟 28 轮；唯一挂账=空闲 CPU 事件驱动待 app 事件循环集成后补测，见 §1.3 M13）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 剩余增量（§4）：M5 git 更深语义 **已收口（2026-08-15，刀 3）**；M11 cli 收尾并列候选
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT（M13 tui 已收口 2026-08-15，不再列为候选）；增量队列已清空（M5 git / M11 cli 均收口 2026-08-15）。
 ```
 
 | 原则 | 落地 |
@@ -65,7 +65,7 @@
 | **M8** | `runtime` | 增量（S11-S16 全 DONE；**四刀收口（2026-08-14）：① 输入队列 ② 预算阈值提醒 ③ doom-loop+max-steps 收尾 ④ 子代理控制面**） | 状态机变「编排完备」四刀：① 输入队列/steer（RunTurn* admit→promote 双阶段、event 轨持久、cancel 保留、事件轨恢复）✓ ② 预算阈值提醒（加权记价 output×4+input×1 + remaining≤阈值发 budget_warning 前置事件、每 turn 一次）✓ ③ doom-loop + max-steps 纯文本收尾（同 tool+input 重复达阈值 S10 问询；步数上限回填后强制纯文本总结收尾，落 turn_finished）✓ ④ 子代理控制面（薄句柄 + 弱注册表：run_agent 登记 TSubagentHandle 值语义，ssDone/ssFailed/ssCancelled 分离，错误透传 tool_result）✓；接 session/provider/tools/permission | 四刀收口（2026-08-14） |
 | **M9** | `config` | **DONE（S1-S4：+值校验 schema）** | TOML 加载/分层 merge/热重载/自动发现/schema 校验（`code888.config`） | 贯穿 |
 | **M10** | `hooks` | **DONE（S1-S5；S4/S5 收口 2026-08-15）+ 外部执行器落地（2026-08-15）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；**S4 matcher + 三档门语义（Observe/Tool/Stop）**：注册态预编译 matcher（小写归一）、门档先行裁决（hdBlock/hdStop 立即生效、deny-wins fail-closed、门异常 fail-closed）、runtime 下探（Block→blocked 错误 tool_result 流程继续；Stop→turn_finished{hook_stop} 正常收尾）；**S5 来源/信任分层**：`SetTrustedSources` + 空串=内部信任，config 键 `hooks.tool_gate`/`hooks.trusted_sources` 经 runtime.ApplyConfig 转发；**外部执行器已落地（2026-08-15，CONTRACT §3.2 PREVIEW→落地）**：`code888.hooks.executor.THookExecutorImpl`（专用消费者线程保 FIFO + 有界队列 + gate 有界等待 fail-closed + Shutdown 排空）+ `SetExternalExecutor` 接线进 `Fire`（同步核冻结 #3a）+ 门测 6 项（EXEC-*，test_hooks 24→30）+ module-registry 审查（调度单元=core.thread）；设计详文见 hooks/EXECUTOR.md | ≈ phase5 |
-| **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 + **收口点 DONE（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档） | 旗标/子命令真分发收口 | 随 session/runtime |
+| **M11** | `cli` | **DONE（收口 2026-08-15）** | **增量收口**：--config（M9 冻结退出码 3）+ analyze 真跑 + --tools 装配 + Exec 真执行；**收口点（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档；**收尾核对（2026-08-15）**：code888.cli 14 命令枚举全分发（无桩/无 NotImplemented 分支）+ docs/cli 对齐（README 枚举 4→14、CONTRACT §4 补 `server schema` 行）；test-phase1 77 绿 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S15：+后置刀四件）** | LSP/JSON-RPC 池；**后置刀（2026-08-15 收口）**：daemon 鉴权（env 密码或首启 secret 0600 + code888/auth 常量时间比较）、通知订阅退订（per-connection 白名单 + initialize 声明）、UDS 控制面（control/ping|status|shutdown + 非阻塞轮询停机）、generate-schema（静态 JsonBuilder + cli `server schema`） | D24 |
 | **M13** | `tui` | **DONE（收口判定 2026-08-15）** | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿 + 真 TTY 冒烟 28 轮（smoke_tui.py）；性能关闸 PERFORMANCE.md §4.1 全指标落地 + bench-check 常驻；唯一挂账=空闲 CPU 事件驱动待 app 事件循环集成后补测（不阻塞收口）；收口详文见 tui/CLOSEOUT-M13.md，逐切片台账 SLICES.md，落地记录 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
 
@@ -137,7 +137,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 ```text
 1. M5 git —— **更深语义已收口（2026-08-15：DiffEx 参数化 + Blame，core 49c82282b）**，整模块 DONE
-2. M11 cli —— 增量（限定）收尾（收口点已 DONE：--format / --allow·--deny / doctor / completion）
+2. M11 cli —— **增量收尾已收口（2026-08-15：分发核对无桩 + 文档对齐）**——增量队列清空
 ```
 
 ---
@@ -372,3 +372,4 @@ make test-session
 - 2026-08-15：**M10 外部执行器落地（CONTRACT §3.2 PREVIEW → 落地，三轴计划刀 2）** —— ① **module-registry 审查结论**：调度单元 = `nextpas.core.thread`（同步原语：平台线程 + 同步 channel + 有界等待），**拒 `core.async`**（事件循环等待皆回调式，主线程无法同步等 gate 结果）与 `core.event`（队列满静默丢、无有界裁决）；② 新增 `code888.hooks.executor`：`THookExecutorImpl`（专用消费者线程保 FIFO #3c + 有界任务队列 + gate 有界等待裁决——超时/异常/投递失败 → `hfrBlocked` fail-closed #3b + Shutdown 排空后 join #3e + 响应槽引用计数解超时竞态）；接口形状修订（Post/InvokeGate 携带回调参数）；③ `SetExternalExecutor` 接线进 `THookRegistry.Fire`（外部路径：matcher 同步匹配 → gate 逐条 InvokeGate（Block/Stop deny-wins）→ observe 逐条 Post 即返；同步核冻结 #3a）；④ 门测 6 项 EXEC-*（顺序/FIFO、gate block+stop、超时 fail-closed、Shutdown 后投递失败、Shutdown 排空）test_hooks 24→**30**，全量 733→**739**（33 套件不变）；⑤ 修 2 处测试级问题（worker 线程与主线程并发访问 GLog 加锁；TInterfacedObject 显式 Free 改接口引用持有）；设计/审查详文 hooks/EXECUTOR.md；CONTRACT §3.2 + §4 #3、module-registry hooks 行、ARCHITECTURE §4.1 同步；§4 队列第 1 项收口
 - 2026-08-15：**M5 git 更深语义收口（三轴计划刀 3）** —— ① core 侧（worktree `feat/git-diff-blame` 49c82282b 合回 main，分支与 worktree 已清理）：`IGitRepositoryExt` 增 `DiffEx`/`DiffWorkingTreeEx`（重载保留旧签名向后兼容）+ `Blame`；**ffi 按 libgit2 1.9 头文件修正两处 ABI**（`git_diff_options` 补 notify_cb/progress_cb/payload/oid_type 且 context_lines/interhunk_lines 为 uint32；`git_blame_hunk` 补 final_committer/orig_committer/summary——原声明少字段导致 hunk 偏移错位、Blame 读 orig_path 为 OID 垃圾指针 AV）；`DefaultGitDiffOptions` 默认 UnifiedLines=3（与原无参 Diff 行为一致）；空路径/无历史 → 空 hunks 非异常；core test_git 16→**18** 绿；facade 再反哺 re-export 新类型（51b489a72）；② code888 侧：`IGitRepository` 增 `DiffEx`（open array 路径过滤 + unified 参数，负值=默认 3）+ `Blame`（透传 core `TGitBlame`），Diff 扁平化抽 `FlattenDiff` 复用（路径过滤在扁平面无文件名，测试以 hunk 数区分）；test-git 21→**23** 绿（TC-FUNC-009/010）；③ bench：`git.DiffEx.two-file` 3.5ms/op、`git.Blame.small` 2.7ms/op，bench-check 阈值（20ms/15ms 上限）入 THR；§4 队列第 1 项收口；13 目标/33 套件全量绿
 - 2026-08-15：**0.2 bench 场景扩面（三轴计划，计划表「待做」收口）** —— phase1 bench 3 项 → **9 项**：新增 `session.Compact.1000-msgs`（1000 条 Append + Compact(50)，3.8ms/op）、`permission.Decide.exec-hot`（Exec 白名单/deny 热路径，0.5ms/op）、`config.Reload.3layer`（3 层 TOML 加载+merge，1.3ms/op）、`server.JsonRpc.roundtrip`（Decode+Encode 往返，1.7ms/op）；bench-check THR 加 4 条阈值（30ms/5ms/15ms/15ms 上限，含实测 5-10× 余量），**首跑全 PASS**（9 项全部断言通过）；机器可守卫覆盖会话/权限/配置/协议热路径；计划表 0.2 ✅ DONE；门测 13 目标/33 套件不变
+- 2026-08-15：**M11 cli 收尾升格 DONE（三轴计划后置）** —— 收口点（2026-08-14：--format / --allow·--deny / doctor / completion / 退出码 4·5 档）**核对无桩**：code888.cli 14 命令枚举全分发（ccNone/Version/Tui/Help/Analyze/ServerLsp/ServerDaemon/ServerSchema/Resume/Continue/SessionId/Doctor/Completion/Unknown，无 NotImplemented 分支）；docs/cli 对齐：README §2.1 枚举 4→14、§2.2/§2.3 流程与分发图刷新，CONTRACT §4 补 `server schema` 行（M12 后置刀）；test-phase1 77 绿（cli 用例覆盖 version/help/analyze/--config/--format/--allow·--deny/退出码 1·3·4·5 档）；§4 队列第 2 项收口——**增量队列清空**；门测 13 目标/33 套件不变
