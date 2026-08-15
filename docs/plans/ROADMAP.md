@@ -14,10 +14,10 @@
 
 现在（代码骨架）：
   M1-M9、M12 DONE（M12 后置刀收口 2026-08-15：鉴权/订阅/UDS/schema；模块状态逐一见 §1.3）；M10 hooks S1-S5 DONE（S4/S5 收口 2026-08-15）、M11 cli
-  tui —— 增量（**S1-S44 全 DONE**，33 套件全绿，见 §1.3 M13）
+  tui —— **DONE（收口判定 2026-08-15）**：Phase 6 验收过（三区+slash+picker+子树搜索+对话对比；门测 33 套件全绿 + 真 TTY 冒烟 28 轮；唯一挂账=空闲 CPU 事件驱动待 app 事件循环集成后补测，见 §1.3 M13）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 剩余增量（§4）：M10 外部执行器 CONTRACT 预留已写（§3.2 PREVIEW，实现落地另立项），M13 tui 收口判定 / M5 git 更深语义 / M11 cli 收尾并列候选
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT → 剩余增量（§4）：M10 外部执行器 CONTRACT 预留已写（§3.2 PREVIEW，实现落地另立项）= **当前推荐**；M5 git 更深语义 / M11 cli 收尾并列候选
 ```
 
 | 原则 | 落地 |
@@ -67,7 +67,7 @@
 | **M10** | `hooks` | **DONE（S1-S5；S4/S5 收口 2026-08-15）** | 最小事件扩展点：注册表 + 顺序调度 + 异常隔离 + 触发点接线（runtime 五触发点：session_start/end、budget_exhausted、tool_use/result；`THookType` 六枚举）；**S4 matcher + 三档门语义（Observe/Tool/Stop）**：注册态预编译 matcher（小写归一）、门档先行裁决（hdBlock/hdStop 立即生效、deny-wins fail-closed、门异常 fail-closed）、runtime 下探（Block→blocked 错误 tool_result 流程继续；Stop→turn_finished{hook_stop} 正常收尾）；**S5 来源/信任分层**：`SetTrustedSources` + 空串=内部信任，config 键 `hooks.tool_gate`/`hooks.trusted_sources` 经 runtime.ApplyConfig 转发；**外部执行器 CONTRACT 预留已写（2026-08-15，CONTRACT §3.2 PREVIEW）**：observe 投递即返 / 门有界等待 fail-closed / FIFO 顺序 / Shutdown 生命周期 + 三仓对照与激活条件；实现落地另立项 | ≈ phase5 |
 | **M11** | `cli` | 增量（--config + analyze 真跑 + --tools 装配 + Exec 真执行 + **收口点 DONE（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档） | 旗标/子命令真分发收口 | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S15：+后置刀四件）** | LSP/JSON-RPC 池；**后置刀（2026-08-15 收口）**：daemon 鉴权（env 密码或首启 secret 0600 + code888/auth 常量时间比较）、通知订阅退订（per-connection 白名单 + initialize 声明）、UDS 控制面（control/ping|status|shutdown + 非阻塞轮询停机）、generate-schema（静态 JsonBuilder + cli `server schema`） | D24 |
-| **M13** | `tui` | 增量（S1-S44 全 DONE；含后缀 S32+/S33b/S35b/S38+/S38+2/S38+3/S39+） | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿（条目数见 §8）；最近落地 2026-08-14（S43/S44）；逐切片台账见 tui/SLICES.md，落地记录见 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
+| **M13** | `tui` | **DONE（收口判定 2026-08-15）** | 真终端三区 TUI：slash 菜单 + 会话 picker + 子树搜索 + 对话对比（D10/D27）；门测 33 套件全绿 + 真 TTY 冒烟 28 轮（smoke_tui.py）；性能关闸 PERFORMANCE.md §4.1 全指标落地 + bench-check 常驻；唯一挂账=空闲 CPU 事件驱动待 app 事件循环集成后补测（不阻塞收口）；收口详文见 tui/CLOSEOUT-M13.md，逐切片台账 SLICES.md，落地记录 TREE.md §3.3 | 三区+slash；呈现只 core.tui（theme + WCAG 挂门测） | ≈ phase6 |
 
 **状态：** `DONE` · `DONE（限定）` · `增量` · `增量（限定）` · `增量（S1-SN 全 DONE）`（五词规范见 [`../design-conventions.md`](../design-conventions.md) §6.3；QUEUED / NEXT 仅限本表内部口径与 §2 Phase 表）
 
@@ -92,7 +92,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | 3 Tools | M4 permission + M5 git + **M6 tools**；runtime 接工具环 |
 | 4 Worktree | **M7** |
 | 5 hooks | **M10**（+ permission 加固） |
-| 6 TUI | **M13** |
+| 6 TUI | **M13 收口 2026-08-15** |
 | 7 反哺 | core gap，穿插 |
 
 详文 `phase1x.md` / `phase2.md` 仍然有效 = **该里程碑的验收清单**；日常开工按 **§1.3 当前 NEXT 模块**。
@@ -111,7 +111,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | **3** Tools | **增量** | M4 permission + M6 workspace + **tools S1-S12（含 Exec 真执行）** DONE；M5 git **Status DONE / Diff·Log 首刀收口（2026-08-15）**（core merge `5f41c2e7c`，见 §1.3 M5） | 见 §1.3 M4–M7 |
 | **4** Worktree | **DONE** | M7 worktree S1-S38：Apply L1 commits + L2 patch + three-way 全落地；49 门测 | 见 §1.3 M7 |
 | **5** hooks | **DONE（2026-08-15）** | M10 S1-S5（注册表 + 触发点接线 + S4 matcher 三档门 + S5 信任分层）；permission 六轮深化（2026-08-01 收口） | 见 §1.3 M10 |
-| **6** TUI | **增量（S1-S44 全 DONE）** | D27 三区+slash；呈现只 core.tui；33 套件全绿；收口判定待 §4 增量队列 | 见 §1.3 M13 |
+| **6** TUI | **DONE（2026-08-15）** | D27 三区+slash；呈现只 core.tui；33 套件全绿 + 真 TTY 冒烟 28 轮；收口判定通过（唯一挂账=空闲 CPU 待事件循环集成后补测，不阻塞） | 见 §1.3 M13 |
 | **7** 反哺 | LATER | core gap 收口，穿插 | — |
 
 > Phase 口径与 §1.3 冲突时以 §1.3 为准。
@@ -131,15 +131,14 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 ## 4. 推荐下一刀（现在）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT（M13 tui 已 S1-S44 全 DONE，不再列为候选）。
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT（M13 tui 已收口 2026-08-15，不再列为候选）。
 
-剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀均已收口，2026-08-14/15，见 §8，不再列出）：
+剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口均已收口，2026-08-14/15，见 §8，不再列出）：
 
 ```text
-1. M10 hooks —— 外部执行器 CONTRACT 预留**已写（2026-08-15，CONTRACT §3.2 PREVIEW）**：observe 投递即返 / 门有界等待 fail-closed / FIFO 顺序 / Shutdown 生命周期；实现落地另立项（重过 module-registry 审查）
-2. M13 tui —— 收口判定（§2 Phase 6 判定待本队列；S1-S44 全 DONE，33 套件全绿，见 §1.3 M13）
-3. M5 git —— 整模块 DONE 待更深语义（blame / diff 参数化等，非阻塞候选）
-4. M11 cli —— 增量（限定）收尾（收口点已 DONE：--format / --allow·--deny / doctor / completion）
+1. M10 hooks —— 外部执行器 CONTRACT 预留**已写（2026-08-15，CONTRACT §3.2 PREVIEW）**：observe 投递即返 / 门有界等待 fail-closed / FIFO 顺序 / Shutdown 生命周期；实现落地另立项（重过 module-registry 审查）——**推荐下一刀**
+2. M5 git —— 整模块 DONE 待更深语义（blame / diff 参数化等，非阻塞候选）
+3. M11 cli —— 增量（限定）收尾（收口点已 DONE：--format / --allow·--deny / doctor / completion）
 ```
 
 ---
@@ -370,3 +369,4 @@ make test-session
 - 2026-08-15：**超越点实证核验 + M10 外部执行器 CONTRACT 预留** —— ① 三仓「超越/独有」声称逐仓源码核验（见 reference-codebases §3.13）：M7 S2 跨进程锁「三仓全缺」收窄为「无 worktree 池级锁」（三仓均有 flock）；M7 S13 主/子分离「超越」证伪（grok `WorktreeKind::Subagent` 同构独立并行 + snapshot/rehydrate）；M6「三仓均无状态机+事件总线」收窄为「workspace 编排层三家无对应物」（opencode durable EventV2、grok 可回放 Journal、codex actor 循环 + Op::Interrupt/Shutdown 分离）；M12 S14「cancel 被阻塞」收窄（app-server processor+outbound 双循环并发、turn/interrupt 不被阻塞）；M8② 加权记价独有、M12 S13 gate 对照、doom_loop/run-coordinator/leader 软独占、codex -32010+30s TTL 等**全部实证成立**；② M10 外部执行器 **CONTRACT §3.2 PREVIEW 预留**（observe 投递即返 / 门 InvokeGate 有界等待 fail-closed / FIFO 顺序 / Shutdown 生命周期 / 三仓对照 + 激活条件；ARCHITECTURE §4.1 与 README 2.5 同步）；§4 队列第 1 项状态更新；门测 13 目标/33 套件不变
 - 2026-08-15：**模块化守护 `make check-modules` DONE（工程公约）** —— scripts/check-modules.sh 把 module-registry 依赖方向（低层不得 uses 高层 / protocol 零依赖 / 禁用 FPC RTL 单元）变为机器检查（53 单元全绿）；首跑修复 1 处真实 RTL 泄漏：code888.tui.motion `uses Math` → `nextpas.core.math.scalar/trig`（`Floor`/`Cos`，`Pi`→`PI_VALUE`）；bench 复测与 PERFORMANCE.md 记录一致（打字帧 1.98µs / 10 万行视口 167µs / ANSI 解析 10 万行 142ms）；门测 13 目标/33 套件不变
 - 2026-08-15：**性能回归门 `make bench-check` DONE（三轴计划 0.1）** —— scripts/bench-check.sh 解析 `nextpas.core.bench` 输出 + 阈值断言（依据 PERFORMANCE.md §4.1 验收线含 5-20× 余量；9 项 tui + 2 项 phase1 断言），超线 fail；首跑全 PASS（打字帧 2.0µs / 全屏 65µs / 10 万行视口 150µs / 追加吞吐 40 Kops/s / ANSI 140ms / protocol 29µs / 回合 341µs）；与 check-modules 对称——性能从口头标准变可守卫；testing.md 补说明；门测 13 目标/33 套件不变
+- 2026-08-15：**M13 tui 收口判定 → Phase 6 DONE** —— DoD 核对：三区（S8-S10）/ slash（S18）/ picker（S26）/ 子树搜索（S43）/ 对话对比（S44）全落地；test-tui 复核 **19 套件 187 测试 0 failed**（theme/scrollback/render/layout/scroll/tree/selection/session/sel-session/block-render/motion/syntax/slash/completion/promptlib/app/foldpersist/runtimeport）；真 TTY 冒烟 smoke_tui.py **28 轮全过**（round1 对话 / round2 resume 恢复 / round3 路径补全 / round4 /optimize 回填 / round4b 一步 undo / round5 SS3 箭头 / round6 prompt 补全 zh-en-ja / round7 /new / round7.5 /help / round7.8 箭头选择 / round7.9 bracketed paste / round8.0-8.3 编辑键 / round8.4 根导航 / round8.5 补全 fail-soft / round8.6 多行与空 composer / round8.7 SGR-mouse 折叠恢复 S41 / round8.8 SGR-mouse 子树搜索跳转 S43）；性能关闸 PASS（PERFORMANCE.md §4.1 全指标 + bench-check 常驻回归门）；**唯一挂账项**：PERFORMANCE.md §4.2「空闲 CPU 事件驱动零 tick」待 TUI app 事件循环集成后补测——S6 关闸范围=渲染/解析管线、非 Phase 6 DoD（D27）必达项，如实挂账不阻塞；§0/§1.3/§2 Phase 6/§4/glossary/tui README/handover/next-plans 同步升格；门测 13 目标/33 套件不变

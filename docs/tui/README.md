@@ -1,6 +1,6 @@
 # tui/README.md
 
-> **状态**：M13 增量（S1-S44 全 DONE） · 门测 `make test-tui` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M13 **DONE（收口判定 2026-08-15）** · 门测 `make test-tui`（19 套件 187 绿）+ 冒烟 `make smoke-tui`（28 轮端到端） · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/tui — TUI 界面导航（Phase 0 / Phase 6 目标面）  
 > 决策 **D10 / D21 / D27**；契约 [CONTRACT.md](CONTRACT.md)；呈现只认 **`nextpas.core.tui`**。  
 > **性能硬目标（超 grok-build）**：[PERFORMANCE.md](./PERFORMANCE.md)（对照 + 验收基准）。

@@ -58,7 +58,7 @@
 | M10 | hooks | 事件扩展点（S1-S5：注册表 + 触发点 + matcher 三档门 + 信任分层；外部执行器预留） |
 | M11 | cli | 旗标/子命令分发 + 会话旗标 + analyze 真跑/--tools/Exec 真执行（D23） |
 | M12 | server | JSON-RPC/LSP 池 + 并发 + 鉴权/订阅/UDS/schema（D24） |
-| M13 | tui | 三区 + slash + picker + 子树搜索 + 对话对比（D10/D27，S1–S44 全 DONE） |
+| M13 | tui | 三区 + slash + picker + 子树搜索 + 对话对比（D10/D27，S1–S44 全 DONE；收口判定 2026-08-15） |
 
 ## 3. 深化编号（S）
 
