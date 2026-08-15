@@ -24,13 +24,22 @@ uses
 
 { 服务单连接：独立 AgentServer（GAgentNotifier 不串扰）+ JSON-RPC 循环；
   连接 EOF/坏帧 → 返回（由调用方关闭连接、继续 Accept）。
-  AGates = 跨连接 session 门闩（同 session 串行，M12 S13）。 }
+  AGates = 跨连接 session 门闩（同 session 串行，M12 S13）。
+  AAuthToken 非空 → 连接须先 code888/auth 放行（M12 后置刀）。 }
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
-  const AGates: TSessionGateTable);
+  const AGates: TSessionGateTable; const AAuthToken: string = '');
 
 { 常驻循环：TcpListen → Accept → ServeAgentConnection → 关连接。
-  AAddr 如 '127.0.0.1'；APort=0 由系统分配。阻塞直到监听失败。 }
-procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16);
+  AAddr 如 '127.0.0.1'；APort=0 由系统分配。阻塞直到监听失败或
+  code888/control/shutdown（优雅关停：停止 Accept，存量连接自然结束）。 }
+procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
+  const AAuthToken: string = '');
+
+{ UDS 控制面入口（Unix：AF_UNIX + 0600 socket 文件；Windows 抛 unsupported）。
+  复用同一 Accept 循环与鉴权语义；AUdsPath 所在目录权限由 cli 保证 0700
+  （借鉴 codex/grok-build 文件权限即访问控制）。 }
+procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
+  const AAuthToken: string = '');
 
 implementation
 
@@ -46,6 +55,15 @@ threadvar
 { 单进程单池（RunAgentDaemon 建一次）；供处理器提交异步 turn 任务 }
 var
   GPool: IThreadPool;
+
+{ M12 后置刀: 全局关停事件（control/shutdown 置位；Accept 轮询线程据此
+  退出——阻塞 accept 无法被 close 唤醒，用非阻塞 TryAccept + 50ms 事件
+  等待节拍，shutdown 立即唤醒）。单 daemon 进程内单实例。 }
+var
+  GStopEvent: IEvent;
+  { 非阻塞 accept 轮询间隔（ns）}
+const
+  POLL_INTERVAL_NS = 50 * 1000000;
 
 function ConnRead(var ABuf; const ACount: SizeUInt): SizeUInt;
 begin
@@ -136,10 +154,14 @@ begin
     Exit;
   end;
   Server.Handle(AMsg, AResponse, AHasResponse, AStop);
+  { M12 后置刀: control/shutdown → 置关停事件（Accept 轮询退出；响应帧已由
+    Handle 生成，AStop 让本连接读循环退出）。 }
+  if (AMsg.Method = 'code888/control/shutdown') and (not ADeferred) then
+    GStopEvent.SetEvent;
 end;
 
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
-  const AGates: TSessionGateTable);
+  const AGates: TSessionGateTable; const AAuthToken: string);
 var
   Server: TAgentServer;
   Sink: IConnSink;
@@ -161,7 +183,7 @@ begin
     W^.Done := Done;
     GPool.SubmitDirect(W, @WriterThread);
   end;
-  Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink);
+  Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken);
   try
     try
       RunJsonRpcLoop(MakeJsonRpcIo(@ConnRead, @ConnWrite), @AgentHandlerDaemon, Server);
@@ -195,48 +217,99 @@ type
     Conn: ITcpStream;
     Home: string;
     Gates: TSessionGateTable;
+    Token: string;
   end;
   PTConnArgs = ^TConnArgs;
 
 procedure ServeConnDirect(AData: Pointer);
 begin
   ServeAgentConnection(PTConnArgs(AData)^.Conn, PTConnArgs(AData)^.Home,
-    PTConnArgs(AData)^.Gates);
+    PTConnArgs(AData)^.Gates, PTConnArgs(AData)^.Token);
   Dispose(PTConnArgs(AData));
 end;
 
-procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16);
+{ Accept 主循环（TCP/UDS 共用）：每连接一个池任务。
+  非阻塞 TryAccept（TTcpListener 实现 ITcpListenerRuntime）+ 50ms 事件等待
+  节拍：无连接时让出 CPU，control/shutdown 置 GStopEvent 立即醒来退出。
+  停止时 GPool.Shutdown 等存量连接（含 writer）结束，进程可干净退出。 }
+procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
+  const AAuthToken: string);
 var
-  L: ITcpListener;
   Conn: ITcpStream;
   Pool: IThreadPool;
   Args: PTConnArgs;
   Gates: TSessionGateTable;
+  StopEv: IEvent;
+  Lr: ITcpListenerRuntime;
 begin
-  L := TcpListen(AAddr, APort);
   Pool := ThreadPool(0);
   GPool := Pool;
   Gates := TSessionGateTable.Create;
+  StopEv := Event;
+  GStopEvent := StopEv;
+  { 切换非阻塞 accept（轮询退出无需唤醒阻塞调用）}
+  Lr := nil;
+  AListener.QueryInterface(ITcpListenerRuntime, Lr);
+  if Lr <> nil then
+    Lr.SetBlocking(False);
   try
-    while True do
-    begin
-      Conn := L.Accept;
-      if Conn = nil then
-        Break;
-      { M12 S12: 每连接一个池任务——多客户端并发服务；
-        连接关闭由 ServeAgentConnection 内部 EOF 结束，任务自然返回。
-        Args 堆分配（SubmitDirect 要求 AData 存活到任务完成，栈地址会被循环覆盖）。
-        M12 S13: 所有连接共享同一 Gates（同 session 跨连接串行）。 }
-      New(Args);
-      Args^.Conn := Conn;
-      Args^.Home := AHome;
-      Args^.Gates := Gates;
-      Pool.SubmitDirect(Args, @ServeConnDirect);
+    try
+      while not StopEv.IsSet do
+      begin
+        Conn := nil;
+        if (Lr <> nil) and (Lr.TryAccept(Conn) = tarAccepted) then
+        begin
+          { M12 S12: 每连接一个池任务——多客户端并发服务；
+            连接关闭由 ServeAgentConnection 内部 EOF 结束，任务自然返回。
+            Args 堆分配（SubmitDirect 要求 AData 存活到任务完成，栈地址会被
+            循环覆盖）。M12 S13: 所有连接共享同一 Gates（同 session 串行）。 }
+          New(Args);
+          Args^.Conn := Conn;
+          Args^.Home := AHome;
+          Args^.Gates := Gates;
+          Args^.Token := AAuthToken;
+          Pool.SubmitDirect(Args, @ServeConnDirect);
+        end
+        else
+        begin
+          { 无连接：等到 50ms 节拍或 shutdown 置位（立即返回）}
+          if StopEv.WaitTimeout(POLL_INTERVAL_NS) then
+            Break;
+        end;
+      end;
+    except
+      on E: ENetworkError do
+        { fallback 阻塞 Accept 路径（Lr=nil 理论不可达）中的 listener 错误
+          原样上抛（cli 报错退出）}
+        raise;
     end;
   finally
+    GStopEvent := nil;
     Gates.Free;
-    L.Close;
+    AListener.Close;
+    { 优雅关停：等存量连接任务（处理 + writer）结束再返回 }
+    if GPool <> nil then
+      GPool.Shutdown;
+    GPool := nil;
   end;
+end;
+
+procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
+  const AAuthToken: string);
+var
+  L: ITcpListener;
+begin
+  L := TcpListen(AAddr, APort);
+  ServeAcceptLoop(L, AHome, AAuthToken);
+end;
+
+procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
+  const AAuthToken: string);
+var
+  L: ITcpListener;
+begin
+  L := UnixListen(AUdsPath);
+  ServeAcceptLoop(L, AHome, AAuthToken);
 end;
 
 end.

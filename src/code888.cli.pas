@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.errors,
   nextpas.core.fs,
   nextpas.core.path,
   code888.version,
@@ -27,6 +28,8 @@ uses
   code888.server.agent,
   code888.server.gate,
   code888.server.daemon,
+  code888.server.auth,
+  code888.server.schema,
   code888.tui.launch,
   code888.tui.theme,
   nextpas.core.platform.console;
@@ -40,6 +43,7 @@ type
     ccAnalyze,
     ccServerLsp,
     ccServerDaemon,
+    ccServerSchema,   { M12 后置刀: server schema [--out file] }
     ccResume,
     ccContinue,
     ccSessionId,   { -s id：有则载，无则建 }
@@ -79,6 +83,12 @@ type
     Ok: Boolean;
     Severe: Boolean;  { 严重项：fail 时驱动退出码 4；非严重项仅提示 }
   end;
+
+{ M12 后置刀: 回环地址判定（IPv4/IPv6 字面量 + localhost；鉴权豁免依据）}
+function IsLoopbackAddress(const AAddr: string): Boolean;
+begin
+  Result := (AAddr = '127.0.0.1') or (AAddr = 'localhost') or (AAddr = '::1');
+end;
 
 { M9 S4: cli 已知配置键 schema（值校验：类型/范围/枚举） }
 function BuildCliConfigSchema: TConfigSchema;
@@ -122,7 +132,9 @@ begin
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  completion <shell>  Generate shell completion (bash|zsh)');
   WriteLn('  server lsp       LSP server over stdio (--stdio)');
-  WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port])');
+  WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]);');
+  WriteLn('                   auth: CODE888_SERVER_PASSWORD / home server.auth (0600)');
+  WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
   WriteLn('  --format plain|json|jsonl  Output format (analyze/doctor)');
@@ -299,6 +311,15 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'schema') then
+    begin
+      Cmd := ccServerSchema;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -342,6 +363,14 @@ var
   { M12 S11: server daemon 参数 }
   DAddr: string;
   DPort: UInt16;
+  { M12 后置刀: UDS 控制面路径 + 鉴权 token }
+  DUds: string;
+  DToken: string;
+  { M12 后置刀: --uds 父目录权限校验 + server schema --out }
+  DDir: string;
+  DInfo: TFileInfo;
+  SchemaOut: string;
+  SchemaText: string;
   Prov: TLLMProvider;
   Rt: TRuntime;
   Msg: TMessage;
@@ -719,9 +748,13 @@ begin
       end;
     ccServerDaemon:
       begin
-        { M12 S11: TCP daemon——--addr 默认 127.0.0.1；--port 默认 0（系统分配）}
+        { M12 S11: TCP daemon——--addr 默认 127.0.0.1；--port 默认 0（系统分配）。
+          M12 后置刀: --uds <path> 切 UDS 控制面（Unix）；鉴权 token 由
+          ResolveServerToken 解析（env → home/server.auth → 首启生成 0600）。}
         DAddr := '127.0.0.1';
         DPort := 0;
+        DUds := '';
+        DToken := '';
         I := 0;
         while I < Length(Rest) do
         begin
@@ -750,6 +783,16 @@ begin
               Exit(1);
             end;
           end
+          else if Rest[I] = '--uds' then
+          begin
+            if I + 1 >= Length(Rest) then
+            begin
+              WriteLn(StdErr, 'error: server daemon --uds requires a path');
+              Exit(1);
+            end;
+            Inc(I);
+            DUds := Rest[I];
+          end
           else
           begin
             WriteLn(StdErr, 'error: server daemon unknown option: ' + Rest[I]);
@@ -757,7 +800,76 @@ begin
           end;
           Inc(I);
         end;
-        RunAgentDaemon(Code888Home, DAddr, DPort);
+        { 鉴权 token 解析（env → file → 首启生成）；失败 = 配置错误 → 拒启 }
+        try
+          DToken := ResolveServerToken(Code888Home);
+        except
+          on E: Exception do
+          begin
+            WriteLn(StdErr, 'error: server auth: ' + E.Message);
+            Exit(1);
+          end;
+        end;
+        { 服务端运行期总有 token（env/文件/首启生成），非回环网络鉴权天然
+          成立（客户端须经 code888/auth）；提示 token 来源便于客户端取用。 }
+        if (DUds = '') and (not IsLoopbackAddress(DAddr)) then
+          WriteLn(StdErr, 'code888 daemon: listening non-loopback ' + DAddr +
+            ': auth token in ' + PathJoinN([Code888Home, 'server.auth']));
+        { UDS 权限即访问控制（codex 0700 目录语义）：父目录组/他位越权拒绝 }
+        if DUds <> '' then
+        begin
+          DDir := PathDir(DUds);
+          if (DDir <> '') and Exists(DDir) and IsDir(DDir) then
+          begin
+            DInfo := Stat(DDir);
+            if (DInfo.Permission and (PermGroupRead or PermGroupWrite or
+              PermGroupExec or PermOtherRead or PermOtherWrite or
+              PermOtherExec)) <> 0 then
+            begin
+              WriteLn(StdErr, 'error: server daemon --uds directory must be ' +
+                '0700 (chmod 0700 ' + DDir + ')');
+              Exit(1);
+            end;
+          end;
+          RunAgentDaemonUds(Code888Home, DUds, DToken);
+        end
+        else
+          RunAgentDaemon(Code888Home, DAddr, DPort, DToken);
+        Result := 0;
+      end;
+    ccServerSchema:
+      begin
+        { M12 后置刀: server schema [--out file]——输出 server JSON-RPC 面
+          schema（默认 stdout；--out 落盘）。静态生成，无运行时反射。 }
+        SchemaOut := '';
+        I := 0;
+        while I < Length(Rest) do
+        begin
+          if Rest[I] = '--out' then
+          begin
+            if I + 1 >= Length(Rest) then
+            begin
+              WriteLn(StdErr, 'error: server schema --out requires a path');
+              Exit(1);
+            end;
+            Inc(I);
+            SchemaOut := Rest[I];
+          end
+          else
+          begin
+            WriteLn(StdErr, 'error: server schema unknown option: ' + Rest[I]);
+            Exit(1);
+          end;
+          Inc(I);
+        end;
+        SchemaText := BuildServerSchema;
+        if SchemaOut <> '' then
+        begin
+          WriteFileText(SchemaOut, SchemaText);
+          WriteLn('wrote ' + SchemaOut);
+        end
+        else
+          WriteLn(SchemaText);
         Result := 0;
       end;
     ccDoctor:

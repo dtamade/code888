@@ -25,6 +25,7 @@ uses
   code888.server.gate,
   code888.server.conn,
   code888.protocol,
+  code888.version,
   code888.hooks,
   code888.session,
   code888.runtime,
@@ -53,6 +54,14 @@ const
   MAX_INJECT_BYTES_PER_FILE = 32768;   { 32 KB }
   MAX_INJECT_BYTES_TOTAL = 131072;     { 128 KB }
 
+{ M12 后置刀: 鉴权拒绝码（server error 区）}
+const
+  JSONRPC_UNAUTHORIZED = -32001;
+
+{ 控制面方法前缀 }
+const
+  CONTROL_PREFIX = 'code888/control/';
+
 type
   TAgentServer = class
   private
@@ -74,6 +83,17 @@ type
     FTableMut: INativeMutex;
     FEntries: array of TAgentEntry;
     FOpenDocs: array of TOpenDocument;
+    { M12 后置刀: 鉴权 token（空 = 不鉴权，仅测试/内部直连）+ 已鉴权标记。
+      事件订阅过滤表（空 = 全收；非空 = 只收表内 kind，per-connection 私有）。 }
+    FAuthToken: string;
+    FAuthed: Boolean;
+    FSubKinds: TStringArray;
+    { 订阅表专用递归锁：事件过滤在池线程（turn hook）执行，subscribe/
+      unsubscribe 在连接线程执行；hook 回调本身可发生在 FTableMut 持锁
+      上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
+      （非递归 → 重入死锁）。 }
+    FSubMut: INativeMutex;
+    function HasSubKind(const AKind: string): Boolean;
     function FindDocUnlocked(const AUri: string): Integer;
     function FindDoc(const AUri: string): Integer;
     function GetOpenDocText(const AUri: string; out AText: string): Boolean;
@@ -93,7 +113,8 @@ type
       ASink = 连接出站队列（M12 S14 daemon 异步回投；设置后事件/异步响应入队）；
       nil = 直写 AWriteFn（cli stdio / 测试）。 }
     constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil;
-      const AGates: TSessionGateTable = nil; const ASink: IConnSink = nil);
+      const AGates: TSessionGateTable = nil; const ASink: IConnSink = nil;
+      const AAuthToken: string = '');
     destructor Destroy; override;
     { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
       daemon 读到 turn/run 时提交池任务调本方法（读循环不阻塞）。 }
@@ -150,6 +171,40 @@ begin
   AResponse := MakeJsonRpcError(AMsg.IdStr, ACode, AMessage, '');
   CopyJsonRpcId(AMsg, AResponse);
   AHasResponse := True;
+end;
+
+{ M12 后置刀: 常量时间字符串比较（防 timing side-channel；长度差也计入
+  异或累加——短串越界按 0，与长串对应字节异或后必非 0）。 }
+function ConstantTimeStrEq(const A, B: string): Boolean;
+var
+  I, N: Integer;
+  X, Y, D: Cardinal;
+begin
+  N := Length(A);
+  if Length(B) > N then
+    N := Length(B);
+  D := 0;
+  for I := 1 to N do
+  begin
+    X := 0;
+    if I <= Length(A) then
+      X := Ord(A[I]);
+    Y := 0;
+    if I <= Length(B) then
+      Y := Ord(B[I]);
+    D := D or (X xor Y);
+  end;
+  Result := D = 0;
+end;
+
+function TAgentServer.HasSubKind(const AKind: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(FSubKinds) do
+    if FSubKinds[I] = AKind then
+      Exit(True);
 end;
 
 function TAgentServer.FindDocUnlocked(const AUri: string): Integer;
@@ -249,13 +304,16 @@ end;
 { ── 池 ─────────────────────────────────────────────────────────────────── }
 
 constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn;
-  const AGates: TSessionGateTable; const ASink: IConnSink);
+  const AGates: TSessionGateTable; const ASink: IConnSink; const AAuthToken: string);
 begin
   inherited Create;
   FHome := AHome;
   FWriteFn := AWriteFn;
   FGates := AGates;
   FSink := ASink;
+  FAuthToken := AAuthToken;
+  FAuthed := False;
+  FSubMut := RecursiveMutex;
   FInFlight := 0;
   FInFlightMut := Mutex;
   FInFlightCond := CondVar;
@@ -438,7 +496,7 @@ var
   TmpDoc: IJsonDocument;
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
-  I, Ent: Integer;
+  I, J, K, Ent: Integer;
   PrevNotifier: TAgentServer;
 begin
   AStop := False;
@@ -506,8 +564,48 @@ begin
   if AMsg.Kind <> rkRequest then
     Exit;
 
+  { M12 后置刀: 鉴权——设了 token 的连接必须先经 code888/auth 放行（除 auth 外
+    任何方法未鉴权即拒绝 -32001；含 initialize）。未设 token = 内部/测试直连。 }
+  if (FAuthToken <> '') and (not FAuthed) and (AMsg.Method <> 'code888/auth') then
+  begin
+    RespondError(AMsg, JSONRPC_UNAUTHORIZED,
+      'unauthorized: call code888/auth first', AResponse, AHasResponse);
+    GAgentNotifier := PrevNotifier;
+    Exit;
+  end;
+
   if AMsg.Method = 'initialize' then
   begin
+    { M12 后置刀: 客户端可在 initialize 声明初始事件订阅（白名单 kinds；
+      缺省 = 全收，向后兼容）。复用解码期 params 文档（免二次解析）。
+      专用递归锁：事件过滤（池线程）并发读 FSubKinds。 }
+    FSubMut.Acquire;
+    try
+      FSubKinds := [];
+      if AMsg.ParamsDoc <> nil then
+      begin
+        TmpDoc := AMsg.ParamsDoc;
+        P := TmpDoc.Root.ObjectGet('params');
+      end
+      else
+      begin
+        TmpDoc := JsonParse(AMsg.Params);
+        P := TmpDoc.Root;
+      end;
+      IdV := P.ObjectGet('code888_events');
+      if IdV.IsValid and (IdV.Kind = jnkArray) then
+        for I := 0 to IdV.ArrayLen - 1 do
+        begin
+          Idx := IdV.ArrayGet(I);
+          if Idx.IsValid and (Idx.Kind = jnkString) then
+          begin
+            SetLength(FSubKinds, Length(FSubKinds) + 1);
+            FSubKinds[High(FSubKinds)] := Idx.AsStr.ToString;
+          end;
+        end;
+    finally
+      FSubMut.Release;
+    end;
     RespondResult(AMsg,
       '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2}}}',
       AResponse, AHasResponse);
@@ -531,6 +629,130 @@ begin
   begin
     TmpDoc := JsonParse(AMsg.Params);
     P := TmpDoc.Root;
+  end;
+
+  { M12 后置刀: 鉴权握手——常量时间比较防时序侧信道。token 错误（含
+    未启鉴权连接调用本方法）统一 -32001，不泄露服务端配置状态。 }
+  if AMsg.Method = 'code888/auth' then
+  begin
+    IdV := P.ObjectGet('token');
+    if IdV.IsValid and (IdV.Kind = jnkString)
+      and ConstantTimeStrEq(IdV.AsStr.ToString, FAuthToken) then
+    begin
+      FAuthed := True;
+      RespondResult(AMsg, 'null', AResponse, AHasResponse);
+    end
+    else
+      RespondError(AMsg, JSONRPC_UNAUTHORIZED, 'invalid token',
+        AResponse, AHasResponse);
+    GAgentNotifier := PrevNotifier;
+    Exit;
+  end;
+
+  { M12 后置刀: 事件订阅（per-connection 白名单；缺省全收）。subscribe =
+    覆盖式白名单（空数组恢复全收）；unsubscribe = 移出给定 kinds
+    （空/缺省 = 清空恢复全收）。专用递归锁：池线程 EmitEvent 并发读。 }
+  if AMsg.Method = 'code888/event/subscribe' then
+  begin
+    FSubMut.Acquire;
+    try
+      FSubKinds := [];
+      IdV := P.ObjectGet('kinds');
+      if IdV.IsValid and (IdV.Kind = jnkArray) then
+        for I := 0 to IdV.ArrayLen - 1 do
+        begin
+          Idx := IdV.ArrayGet(I);
+          if Idx.IsValid and (Idx.Kind = jnkString) then
+          begin
+            SetLength(FSubKinds, Length(FSubKinds) + 1);
+            FSubKinds[High(FSubKinds)] := Idx.AsStr.ToString;
+          end;
+        end;
+    finally
+      FSubMut.Release;
+    end;
+    RespondResult(AMsg, 'null', AResponse, AHasResponse);
+    GAgentNotifier := PrevNotifier;
+    Exit;
+  end;
+  if AMsg.Method = 'code888/event/unsubscribe' then
+  begin
+    FSubMut.Acquire;
+    try
+      IdV := P.ObjectGet('kinds');
+      if IdV.IsValid and (IdV.Kind = jnkArray) and (IdV.ArrayLen > 0) then
+        for I := 0 to IdV.ArrayLen - 1 do
+        begin
+          Idx := IdV.ArrayGet(I);
+          if not (Idx.IsValid and (Idx.Kind = jnkString)) then
+            Continue;
+          for J := 0 to High(FSubKinds) do
+            if FSubKinds[J] = Idx.AsStr.ToString then
+            begin
+              for K := J to High(FSubKinds) - 1 do
+                FSubKinds[K] := FSubKinds[K + 1];
+              SetLength(FSubKinds, Length(FSubKinds) - 1);
+              Break;
+            end;
+        end
+      else
+        SetLength(FSubKinds, 0);
+    finally
+      FSubMut.Release;
+    end;
+    RespondResult(AMsg, 'null', AResponse, AHasResponse);
+    GAgentNotifier := PrevNotifier;
+    Exit;
+  end;
+
+  { M12 后置刀: 控制面（UDS 控制套接字主要承载）。ping = 保活/可达性；
+    status = 版本 + 鉴权态 + session 数 + 订阅态；shutdown = 停 Accept
+    （daemon 层响应后置停止标志并唤醒 Accept 循环）。未知 control/*
+    回落 loop 兜底 -32601。 }
+  if Copy(AMsg.Method, 1, Length(CONTROL_PREFIX)) = CONTROL_PREFIX then
+  begin
+    if AMsg.Method = CONTROL_PREFIX + 'ping' then
+    begin
+      RespondResult(AMsg, '"pong"', AResponse, AHasResponse);
+      GAgentNotifier := PrevNotifier;
+      Exit;
+    end;
+    if AMsg.Method = CONTROL_PREFIX + 'status' then
+    begin
+      B := JsonBuilder(64);
+      B.BeginObject;
+      B.Key('version');
+      B.Str(CODE888_VERSION);
+      B.Key('authed');
+      B.Bool(FAuthed);
+      FTableMut.Acquire;
+      try
+        B.Key('sessions');
+        B.Int(Length(FEntries));
+      finally
+        FTableMut.Release;
+      end;
+      B.Key('subscribed');
+      FSubMut.Acquire;
+      try
+        B.Bool(Length(FSubKinds) > 0);
+      finally
+        FSubMut.Release;
+      end;
+      B.EndObject;
+      RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+      GAgentNotifier := PrevNotifier;
+      Exit;
+    end;
+    if AMsg.Method = CONTROL_PREFIX + 'shutdown' then
+    begin
+      RespondResult(AMsg, 'null', AResponse, AHasResponse);
+      AStop := True;
+      GAgentNotifier := PrevNotifier;
+      Exit;
+    end;
+    GAgentNotifier := PrevNotifier;
+    Exit;
   end;
 
   if AMsg.Method = 'code888/documents' then
@@ -854,8 +1076,20 @@ var
   B: IJsonBuilder;
   N: TJsonRpcMessage;
   F: string;
+  SubOK: Boolean;
 begin
   if FWriteFn = nil then
+    Exit;
+  { M12 后置刀: per-connection 订阅过滤——白名单非空且不含该 kind 则丢弃。
+    专用递归锁：事件在池线程（turn hook）产生，subscribe/initialize 在连接
+    线程写 FSubKinds；hook 回调可发生在 FTableMut 持锁上下文，故不能共用表锁。 }
+  FSubMut.Acquire;
+  try
+    SubOK := (Length(FSubKinds) = 0) or HasSubKind(AKind);
+  finally
+    FSubMut.Release;
+  end;
+  if not SubOK then
     Exit;
   B := JsonBuilder(64);
   B.BeginObject;
