@@ -225,7 +225,7 @@
 | 入口 | `docs/sandbox.md`、execpolicy | sandbox 相关包 | SandboxStartup 内核级隔离 |
 | 宜看 | 档位分层 | 隔离实现 | bwrap/内核隔离 + Conflict 语义 |
 
-**code888（D29 已登记）：** OS sandbox = nextpas.core.process 子进程包裹门面（bwrap 优先），排期 M8 runtime 完备后。
+**code888（D29 已登记）：** OS sandbox = nextpas.core.process 子进程包裹门面（bwrap 优先），排期 M8 runtime 完备后。**预研 draft（2026-08-16，[`plans/os-sandbox-draft.md`](./plans/os-sandbox-draft.md)）**：冻结门面边界（core `nextpas.core.process.sandbox`：纯数据 `TSandboxSpec` + 无 IO `BuildBwrapCommand` + `BwrapAvailable` 探测；不可用即拒 fail-closed，否决 grok 落 off；Proc=False 默认规避容器 mount proc 失败，对照 codex `run_bwrap_with_proc_fallback`），未开工。
 
 ### 3.11 hooks 事件面
 

@@ -133,11 +133,15 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT（M13 tui 已收口 2026-08-15，不再列为候选）。
 
-剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口 / **M10 外部执行器落地**均已收口，2026-08-14/15，见 §8，不再列出）：
+剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口 / **M10 外部执行器落地** / **env-secrets 前缀漂移**均已收口，2026-08-14~16，见 §8，不再列出）：
 
 ```text
-1. M5 git —— **更深语义已收口（2026-08-15：DiffEx 参数化 + Blame，core 49c82282b）**，整模块 DONE
-2. M11 cli —— **增量收尾已收口（2026-08-15：分发核对无桩 + 文档对齐）**——增量队列清空
+1. M5 git —— 更深语义已收口（2026-08-15：DiffEx 参数化 + Blame，core 49c82282b），整模块 DONE
+2. M11 cli —— 增量收尾已收口（2026-08-15：分发核对无桩 + 文档对齐）——增量队列清空
+3. **D29 OS sandbox —— 预研完成（2026-08-16，[os-sandbox-draft](./os-sandbox-draft.md)）**：
+   门面边界冻结（core 反哺 `nextpas.core.process.sandbox`：纯数据 TSandboxSpec + 无 IO
+   BuildBwrapCommand + BwrapAvailable 探测；fail-closed 不可用即拒）；实现三步排期见预研 §6，
+   首步 core worktree 反哺，未开工
 ```
 
 ---
@@ -378,3 +382,4 @@ make test-session
 - 2026-08-15：**M4 permission Profile 落地（D-Deep7，预研契约收口）** —— ① `TPermissionProfile` 枚举（read-only/workspace/full-access；0 值 `ppUnspecified` 未启用兼容旧行为）+ `ParsePermissionProfile`（空→未启用；非法→read-only fail-closed）+ ctx 字段 `Profile`/`WriteAllowlist`（对照 codex `writable_roots`）；② Decide 档位派生：显式档位主导 Trusted（read-only→false，一切 need_confirm，Write/Exec/Net 整类拒不查白名单；workspace/full-access→true），full-access 清写白名单放宽根内全量但**不豁免** D-Deep4 受保护元数据；M11 `--allow` 在档位之上（deny override 仍最先）；③ 注入：cli schema 加 `permission.profile` 枚举校验（坏值退出码 3）+ ccAnalyze --tools 组装点 `Ctx.Profile`（workspace/full-access 启动警告，交互确认留 TUI/server 后置刀；server.agent/TUI 保持 ppUnspecified 挂账）；④ 门测 test-permission 64→**81**（+17：档位解析/toStr/整类拒/Trusted 派生/写白名单/受保护仍拒/--allow 优先级/缺省兼容），mutation 两轮红→绿（read-only Trusted 强制、full-access 写白名单豁免）；三仓对照见 reference-codebases §3.3（借鉴 codex 档位编译目标 + writable_roots + 非法回落 read_only；否决 grok-build 解析失败落 off 的 fail-open）
 - 2026-08-15：**M7 tools S11/S12 落地（登记尾项收口）** —— ① **S11 调用侧输入校验**：`ValidateToolInput(spec, input)`（JSON Schema 子集：type=object / properties 类型 / required；未知字段与 null 放行；纯 core.json 无 IO；对照 opencode `Tool.make` decode，非法 → ToolFailure 不入 Invoke）；runtime 主 + subagent 两分支接线（Decide/审批后、Invoke 前，`esExecuting` + `tool_input_invalid` 前缀）；② **S12 per-tool 参数化**：`TToolContext.ExecTimeoutMs` + `ToolExec` 换 `RunInTimeout`（core 已有，无需反哺）；config 键通道 `tools.exec_timeout_ms`（0..3600000）/`tools.exec_allowlist`/`tools.net_allowed_domains` 进 cli schema（坏值退出码 3），白名单在 cli 组装点读入 `PermissionContext`（空=全 deny 不变）；③ **cli ApplyConfig 全链路接线**（既有缺口）：ccAnalyze 分支 Rt.Create 后 `Rt.ApplyConfig(Cfg)`，config 生命周期延后到该分支 finally 释放——agent.*/provider.*/runtime.*/hooks.* 键在 cli analyze 路径首次全部生效；④ **修复既有 bug**：`ExecInputCandidate` 原以 `Spec.Input`（schema）优先于 `CallInput`，与 D-Deep2/`PathCandidate` 相反，runtime Exec 裁决恒拿 schema 文本 → 修复为 CallInput 权威（permission CONTRACT §4.3 登记）；⑤ 门测：test-tools 38→**46**（S11 7 例 + S12 timeout 1 例）、test-phase1 77→**79**（S11 非法输入拦截 + S12 exec_timeout 端到端集成），mutation 两轮红→绿（超时分支、校验插点）；全量 13 门测待跑
 - 2026-08-16：**env-secrets 挂账收口：assemble.pas 前缀漂移关闭** —— `code888.provider.assemble` 原读裸 `ANTHROPIC_API_KEY`/`OPENAI_API_KEY`/`ANTHROPIC_MODEL`/`OPENAI_MODEL`/`OPENAI_BASE_URL`（无前缀，与 cli doctor 的 `CODE888_*` 检查不一致，env-secrets-draft.md §1 2026-08-14 登记）；已全部改名为 `CODE888_CLAUDE_*` / `CODE888_OPENAI_*`（含 MODEL——契约表同步补两行），文件头注释更新 + 漂移修复注记；test-provider `TestConfiguredProvider` 改名（5 变量保存/恢复）+ 补 openai_compat 分支（key 注入）覆盖，test-provider 61 绿；env-secrets-draft.md §1 漂移登记→「已关闭」+ §5 落地登记
+- 2026-08-16：**D29 OS sandbox 预研（draft 建立，未开工）** —— ① 系统设施核验：本机 bwrap 0.11.0 已装 + 内核 6.12（landlock 备胎）；② core.process 摸底：`TCommand` 有 Credential 降权/Timeout/MaxOutput 但无 namespace/mount/bwrap——D29 是 core 反哺新单元；③ 三仓实证（reference-codebases §3.10 同源）：codex `linux-sandbox/bwrap.rs`（--bind/--ro-bind/--ro-bind-data/--perms 000 + `run_bwrap_with_proc_fallback` 处理嵌套容器 mount proc 失败）、grok `bwrap_reexec_for_profile`（构造 Command 交 spawn + `__GROK_INSIDE_BWRAP` 防重入 + `bwrap_available` 探测；解析失败落 off 为 fail-open 否决）、opencode 无 OS 沙箱；④ 门面边界冻结：core `nextpas.core.process.sandbox`（纯数据 `TSandboxSpec` + 无 IO `BuildBwrapCommand` + `BwrapAvailable` 探测；Network=False 默认 `--unshare-net`，无需 codex 式 seccomp 内层；Proc=False 默认规避容器 mount 失败主因）；code888 侧 `TToolContext.Sandbox` + config 键 `tools.sandbox`（缺省 none 零冲击）+ 不可用即拒绝（fail-closed）；与 D-Deep7 权限 Profile 分离（裁决语义层 vs OS 隔离层）；⑤ 实现三步排期（core worktree 反哺 → code888 接线 → 门测登记）见 `docs/plans/os-sandbox-draft.md`
