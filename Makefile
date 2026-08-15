@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules
+	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check
 
 all: code888
 
@@ -191,6 +191,11 @@ bench-phase1: dirs check-core
 bench-tui: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_tui
+
+# 性能回归门（0.1；先编译 bench；阈值见 scripts/bench-check.sh，依据 PERFORMANCE.md §4.1）
+bench-check: bench-phase1 bench-tui
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),100) $(BIN_DIR)/bench_phase1 2>/dev/null | sh scripts/bench-check.sh
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),100) $(BIN_DIR)/bench_tui 2>/dev/null | sh scripts/bench-check.sh
 
 bench: bench-phase1 bench-tui
 

@@ -54,4 +54,4 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 
 - 新模块门测放 `tests/<module>/`，注册进 Makefile `test-<mod>` 目标
 - 修改 CONTRACT 行为 → 先改测试再改实现（红→绿）
-- 基准：`nextpas.core.bench`（不在门测路径内）
+- 基准：`nextpas.core.bench`（不在门测路径内）；**性能回归门 `make bench-check`**（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md §4.1，提交/发布前跑）
