@@ -11,6 +11,7 @@ uses
   nextpas.core.json.types,
   nextpas.core.path,
   nextpas.core.process,
+  nextpas.core.process.sandbox,
   nextpas.core.test,
   nextpas.core.time.cpu,
   code888.protocol,
@@ -852,6 +853,61 @@ end;
 
 { ── S12: per-tool Exec 超时 ────────────────────────────────────────────── }
 
+{ ── D29: Exec OS 沙箱（bwrap 不可用环境 skip） ─────────────────────────── }
+
+procedure TestExecSandboxedRun;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  Ok: Boolean;
+begin
+  if not BwrapAvailable then
+  begin
+    WriteLn('SKIP: bwrap 不可用，跳过 sandboxed exec 断言');
+    Exit;
+  end;
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.Sandbox := DefaultSandboxSpec;
+  SetLength(Ctx.Sandbox.Writable, 1);
+  Ctx.Sandbox.Writable[0] := Ctx.LogicalRoot;
+  TryJsonParse('{"command":"echo ''sandboxed ok''"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckTrue(Ok, 'sandboxed exec runs');
+  CheckTrue(Result.Ok, 'sandboxed result ok');
+  CheckTrue(Pos('sandboxed ok', Result.Text) > 0, 'sandboxed stdout captured');
+end;
+
+procedure TestExecSandboxedWriteOutsideRoot;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  Ok: Boolean;
+begin
+  if not BwrapAvailable then
+  begin
+    WriteLn('SKIP: bwrap 不可用，跳过只读根拒绝断言');
+    Exit;
+  end;
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.Sandbox := DefaultSandboxSpec;
+  SetLength(Ctx.Sandbox.Writable, 1);
+  Ctx.Sandbox.Writable[0] := Ctx.LogicalRoot;
+  { 沙箱外路径：根只读 → 写被拒（fail-closed 隔离生效） }
+  TryJsonParse('{"command":"sh -c ''touch /code888-sandbox-write-probe''"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckFalse(Ok, 'sandboxed write outside root rejected');
+end;
+
 procedure TestExecTimeoutKills;
 var
   Ctx: TToolContext;
@@ -1147,6 +1203,10 @@ begin
 
   { S12: per-tool Exec 超时 }
   T.Test('exec timeout kills long run', @TestExecTimeoutKills);
+
+  { D29: Exec OS 沙箱（bwrap 不可用环境 skip） }
+  T.Test('exec sandboxed runs', @TestExecSandboxedRun);
+  T.Test('exec sandboxed write outside root rejected', @TestExecSandboxedWriteOutsideRoot);
 
   if not T.Run then
     Halt(1);

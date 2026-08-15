@@ -34,6 +34,7 @@ uses
   nextpas.core.json.types,
   nextpas.core.path,
   nextpas.core.process,
+  nextpas.core.process.sandbox,
   nextpas.core.time.base,
   code888.protocol,
   code888.workspace.git,
@@ -73,6 +74,10 @@ type
     OnStream: TToolStreamCallback;      { S9: 流式输出回调；nil=无流式 }
     { S12: Exec 单次执行超时（毫秒；0=core 默认；config 键 tools.exec_timeout_ms） }
     ExecTimeoutMs: Int64;
+    { D29: Exec OS 沙箱规格（config 键 tools.sandbox）；零规格=不包装。
+      非空时 ToolExec 把命令包进 bwrap（BuildBwrapCommand 纯组装）。
+      与 permission Profile 分离：Profile 决定能否调 Exec，沙箱决定执行时的进程隔离。 }
+    Sandbox: TSandboxSpec;
   end;
 
   { 工具执行函数 }
@@ -755,7 +760,8 @@ function ToolExec(const ACtx: TToolContext;
 var
   CmdVal: TJsonValue;
   Cmd, ExePath, ErrOut: string;
-  Tokens, Args: TStringArray;
+  Tokens, Args, WrappedArgs: TStringArray;
+  BwrapPath: string;
   I: Integer;
   Out: TProcessOutput;
   Item: TToolStreamItem;
@@ -816,8 +822,25 @@ begin
   try
     { cwd = 逻辑根（空 = 继承进程 cwd）；64 MiB 输出上限由 core 兜底。
       S12: ExecTimeoutMs>0 → RunInTimeout（config 键 tools.exec_timeout_ms）；
-      0=core 默认（向后兼容） }
-    if ACtx.ExecTimeoutMs > 0 then
+      0=core 默认（向后兼容）。
+      D29: Sandbox 非空 → bwrap 包装（BuildBwrapCommand 纯组装[bwrap, args..., --,
+      exe, args]；bwrap 作为 APath 交 RunIn）；spawn/超时/上限复用同一链。
+      bwrap 找不到 → fail-closed 拒绝（不做静默降级直跑）。 }
+    if not IsEmptySandboxSpec(ACtx.Sandbox) then
+    begin
+      if not TryLookPath('bwrap', BwrapPath) then
+      begin
+        AResult := MakeErrResult('', 'exec sandboxed: bwrap unavailable');
+        Exit(False);
+      end;
+      WrappedArgs := BuildBwrapCommand(ACtx.Sandbox, ExePath, Args);
+      if ACtx.ExecTimeoutMs > 0 then
+        Out := RunInTimeout(BwrapPath, WrappedArgs, ACtx.LogicalRoot,
+          TDuration.FromMilliseconds(ACtx.ExecTimeoutMs))
+      else
+        Out := RunIn(BwrapPath, WrappedArgs, ACtx.LogicalRoot);
+    end
+    else if ACtx.ExecTimeoutMs > 0 then
       Out := RunInTimeout(ExePath, Args, ACtx.LogicalRoot,
         TDuration.FromMilliseconds(ACtx.ExecTimeoutMs))
     else

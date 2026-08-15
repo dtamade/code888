@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.thread,
+  nextpas.core.process.sandbox,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -34,6 +35,12 @@ type
     asCancelled,
     asFailed,
     asPausedWorkspace
+  );
+
+  { D29: Exec OS 沙箱档位（config 键 tools.sandbox；缺省 none=不包装） }
+  TSandboxMode = (
+    sbmNone,
+    sbmBwrap
   );
 
   ERuntimeError = class(ECore);
@@ -83,6 +90,10 @@ type
     FToolCtx: TToolContext;
     { S12: Exec 工具单次超时（ms；0=core 默认；ApplyConfig 读 tools.exec_timeout_ms） }
     FExecTimeoutMs: Int64;
+    { D29: Exec 沙箱档位 + 可写挂载（ApplyConfig 读 tools.sandbox / tools.sandbox_writable；
+      档位 bwrap 时注入 FToolCtx.Sandbox；不可用由 cli 层 fail-closed 前置拦截） }
+    FSandboxMode: TSandboxMode;
+    FSandboxWritable: TStringArray;
     FMaxToolRounds: Integer;
     FApprovalStore: TApprovalStore;
     FConfirmCallback: TConfirmCallback;
@@ -113,6 +124,8 @@ type
     { M10 S2: hooks 注册表；nil=不触发（默认） }
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
+    { D29: tools.sandbox 档位 → FToolCtx.Sandbox 注入（ToolExec 消费） }
+    procedure InjectToolContextSandbox;
     { M10 S2/S4: 触发点统一入口；nil 注册表时 no-op；返回门档聚合裁决 }
     function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
     function MakeToolUseHookPayload(const AName, AInput: string): string;
@@ -299,6 +312,10 @@ begin
   FToolCtx.OnProgress := nil;
   FToolCtx.OnStream := nil;
   FToolCtx.ExecTimeoutMs := 0;  { S12: tools.exec_timeout_ms 经 ApplyConfig 注入 }
+  FToolCtx.Sandbox := Default(TSandboxSpec);  { D29: 零规格=不包装 }
+  FExecTimeoutMs := 0;
+  FSandboxMode := sbmNone;  { D29: tools.sandbox 经 ApplyConfig 注入 }
+  FSandboxWritable := nil;
   FMaxToolRounds := 10;
   FApprovalStore := EmptyApprovalStore;
   FConfirmCallback := nil;
@@ -978,6 +995,34 @@ begin
 
   { S12: tools.exec_timeout_ms → Exec 工具超时（0/未配置=core 默认） }
   FExecTimeoutMs := ACfg.GetInt('tools.exec_timeout_ms', 0);
+
+  { D29: tools.sandbox → Exec 沙箱档位（none 缺省；bwrap 档位由 cli 层
+    前置校验 BwrapAvailable，fail-closed）；tools.sandbox_writable → 可写挂载 }
+  FSandboxMode := sbmNone;
+  if ACfg.GetStr('tools.sandbox', 'none') = 'bwrap' then
+    FSandboxMode := sbmBwrap;
+  FSandboxWritable := ACfg.GetStrArray('tools.sandbox_writable');
+end;
+
+procedure TRuntime.InjectToolContextSandbox;
+begin
+  { D29: tools.sandbox → 沙箱规格注入（bwrap 档位）；缺省 none → 零规格
+    （ToolExec 跳过包装，默认行为不变，零冲击）。
+    逻辑根非空且未显式配 tools.sandbox_writable → 仅挂逻辑根（可写工作区）；
+    沙箱外路径不可写由只读根 + 显式挂载清单保证。 }
+  if FSandboxMode = sbmBwrap then
+  begin
+    FToolCtx.Sandbox := DefaultSandboxSpec;
+    if Length(FSandboxWritable) > 0 then
+      FToolCtx.Sandbox.Writable := FSandboxWritable
+    else if FToolCtx.LogicalRoot <> '' then
+    begin
+      SetLength(FToolCtx.Sandbox.Writable, 1);
+      FToolCtx.Sandbox.Writable[0] := FToolCtx.LogicalRoot;
+    end;
+  end
+  else
+    FToolCtx.Sandbox := Default(TSandboxSpec);
 end;
 
 procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);
@@ -1481,6 +1526,8 @@ begin
       end;
       { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
       FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
+      { D29: per-tool 沙箱注入（ApplyConfig tools.sandbox） }
+      InjectToolContextSandbox;
 
       ToolRes := Default(TToolResult);
       if Invoke(FToolCtx, InputVal, ToolRes) then
@@ -1823,6 +1870,8 @@ begin
       end;
       { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
       FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
+      { D29: per-tool 沙箱注入（ApplyConfig tools.sandbox） }
+      InjectToolContextSandbox;
 
       if CanParallel then
       begin

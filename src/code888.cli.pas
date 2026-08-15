@@ -14,6 +14,7 @@ uses
   nextpas.core.errors,
   nextpas.core.fs,
   nextpas.core.path,
+  nextpas.core.process.sandbox,
   code888.version,
   code888.session,
   code888.protocol,
@@ -103,7 +104,8 @@ begin
     'agent.compaction_budget', 'provider.retry_max',
     'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms',
     'permission.profile', 'tools.exec_timeout_ms',
-    'tools.exec_allowlist', 'tools.net_allowed_domains');
+    'tools.exec_allowlist', 'tools.net_allowed_domains',
+    'tools.sandbox', 'tools.sandbox_writable');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
@@ -116,6 +118,19 @@ begin
       R.Enum[0] := 'read-only';
       R.Enum[1] := 'workspace';
       R.Enum[2] := 'full-access';
+    end
+    else if Keys[I] = 'tools.sandbox' then
+    begin
+      { D29: Exec OS 沙箱档位（缺省 none=不包装；bwrap 需环境可用，校验见后） }
+      R := SchemaRule(Keys[I], cvStr);
+      SetLength(R.Enum, 2);
+      R.Enum[0] := 'none';
+      R.Enum[1] := 'bwrap';
+    end
+    else if Keys[I] = 'tools.sandbox_writable' then
+    begin
+      { D29: 沙箱可写挂载（宿主路径[=沙箱路径]；空=仅逻辑根） }
+      R := SchemaRule(Keys[I], cvStrArray);
     end
     else if Keys[I] = 'tools.exec_timeout_ms' then
     begin
@@ -554,6 +569,17 @@ begin
   ProfileParsed := ppUnspecified;
   if Cfg <> nil then
     ProfileParsed := ParsePermissionProfile(Cfg.GetStr('permission.profile'));
+
+  { D29: tools.sandbox=bwrap 但 bwrap 不可用 → 退出码 3（fail-closed，
+    不做静默降级直跑——对照 grok 探测失败落 off 的反例否决） }
+  if Cfg <> nil then
+    if Cfg.GetStr('tools.sandbox', 'none') = 'bwrap' then
+      if not BwrapAvailable then
+      begin
+        WriteLn(StdErr, 'error: config: tools.sandbox=bwrap requires bubblewrap ' +
+          '(bwrap not found or sandboxing unavailable in this environment)');
+        Exit(3);
+      end;
 
   ParseRc := ParseCliCommand(CfgArgs, Cmd, Rest, SessMode, SessId);
   { config 生命周期：ccAnalyze 分支末尾 Free（该分支 Rt.ApplyConfig 消费）；

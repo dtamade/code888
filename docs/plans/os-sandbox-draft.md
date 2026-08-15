@@ -1,7 +1,7 @@
 # D29 OS sandbox 预研契约（draft）
 
 > 对照登记：design-conventions §7 **D29** · reference-codebases **§3.10**（sandbox 档位）。
-> 预研日期：2026-08-16。本文件先钉死门面边界；实现排期见 §6（**尚未开工**）。
+> 预研日期：2026-08-16。本文件先钉死门面边界；实现排期见 §6（**已于 2026-08-16 全部收口**，见 §6 勾选 + ROADMAP §8 登记）。
 
 ## 1. 结论摘要
 
@@ -71,14 +71,15 @@ function BwrapVersion: string;
 
 ## 6. 排期
 
-| 步骤 | 内容 | 依赖 |
+| 步骤 | 内容 | 状态 |
 |------|------|------|
-| 1 | core 反哺 `nextpas.core.process.sandbox`（worktree `feat/process-sandbox` → 自测 → FF 合回 main → 清理 worktree） | core main 干净 |
-| 2 | code888 接线：`TSandboxSpec` 入 `TToolContext` + `ToolExec` 包装 + config 键 + cli schema | 步骤 1 |
-| 3 | 门测 + 文档 + 登记 | 步骤 2 |
+| 1 | core 反哺 `nextpas.core.process.sandbox`（worktree `feat/process-sandbox` → 自测 → FF 合回 main → 清理 worktree） | ✅ 已合入（core `1708e2364`；`IsEmptySandboxSpec` 零值判空修复 `671ff6fb6`，worktree 均已清理） |
+| 2 | code888 接线：`TSandboxSpec` 入 `TToolContext` + `ToolExec` 包装 + config 键 + cli schema | ✅ 已完成（`TToolContext.Sandbox` / `InjectToolContextSandbox` / 两键 schema / 不可用退出码 3） |
+| 3 | 门测 + 文档 + 登记 | ✅ 已完成（test-tools 46→48,全量 13 门测绿,check-modules/docs-check 绿;本文件 + ROADMAP §4/§8 登记） |
 
-（预计 2–3 轮短刀；立即开工需 core worktree 周期。）
+（2026-08-16：三步全部收口，见 ROADMAP §8 实现登记明细。）
 
 ## 7. 修订
 
 - 2026-08-16：draft 建立——三仓实证（codex bwrap.rs/linux_run_main proc-fallback；grok bwrap_reexec/标记/探测）+ core.process 摸底（TCommand Credential 无 namespace）+ 系统设施核验（bwrap 0.11.0 已装、内核 landlock 备胎）；冻结门面边界（纯数据 TSandboxSpec + 无 IO BuildBwrapCommand + 可用性探测）；fail-closed 主张（不可用即拒绝，否决 grok 落 off）；§6 排期三步。
+- 2026-08-16：实现收口——core 反哺两步（`1708e2364` 门面落地；`671ff6fb6` `IsEmptySandboxSpec` 改为 record 零值=空，修未配置上下文被误沙箱化）；code888 接线（`TToolContext.Sandbox`/`ToolExec` 包装/`ApplyConfig` 读 `tools.sandbox`+`tools.sandbox_writable`/cli schema + bwrap 不可用退出码 3）；门测 test-tools 46→48(bwrap 缺失 skip),全量 13 门测 + check-modules + docs-check 绿;手工冒烟(正常启动 / PATH 排除 bwrap → 退出码 3)。
