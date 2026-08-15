@@ -25,8 +25,9 @@
 
 ## 3. M5 git 更深语义——能力 + 性能
 
-- diff 参数化（`--unified=N` / 路径过滤）、blame（性能敏感，补 bench）
-- 验收：test-git 扩绿 + bench 登记
+- ✅ **DONE（2026-08-15，刀 3）**：core 反哺 `DiffEx/DiffWorkingTreeEx`（unified 行数 / pathspec 过滤）+ `Blame`（worktree `feat/git-diff-blame` 49c82282b → main；ffi 按 libgit2 1.9 修 ABI：`git_diff_options` 补回调字段与 uint32、`git_blame_hunk` 补 committer/summary；core test_git 18 绿；facade re-export 51b489a72）→ code888 `IGitRepository.DiffEx`（open array 过滤 + unified 参数）/ `Blame`（透传 core TGitBlame）+ `FlattenDiff` 复用 → test-git 23 绿（TC-FUNC-009/010）
+- 性能：bench `git.DiffEx.two-file` 3.5ms/op、`git.Blame.small` 2.7ms/op + bench-check 阈值（20ms/15ms 上限）
+- 验收：test-git 扩绿 ✅ + bench 登记 ✅
 
 ## 贯穿纪律
 
@@ -34,7 +35,9 @@
 
 ## 推荐开工序
 
-1. **0.1 性能回归门**（最快、低风险、与模块化守护对称——「性能非常高」可守护）
+1. **0.1 性能回归门**（✅ DONE 2026-08-15：scripts/bench-check.sh + 阈值——「性能非常高」可守护）
 2. **1 tui 收口**（✅ DONE 2026-08-15）
 3. **2 外部执行器**（✅ DONE 2026-08-15）
-4. **3 git 深化**（能力增强）
+4. **3 git 深化**（✅ DONE 2026-08-15：DiffEx/Blame 全链路 + bench 阈值）——队列无剩余项，下一步可走 0.2 bench 扩面（session compact / permission / config 热重载 / server 并发）
+
+> 队列已清空；以 ROADMAP §4 为权威（当前唯一并列候选 = M11 cli 收尾）。

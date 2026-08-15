@@ -36,7 +36,8 @@ Surfaces → Runtime → Workspace 父（编排 / 逻辑根 / cwd）
 |------|------|
 | 打开/关闭仓库 | `OpenRepository` / `IGitRepository.Close`；句柄所有权在接口实现 |
 | Status | 索引 + workdir 双视角 `GitStatusEntry` |
-| Diff | 结构化 `GitDiff.hunks`，非终端染色串 |
+| Diff / DiffEx | 结构化 `GitDiff.hunks`，非终端染色串；DiffEx = 树间参数化（`--unified=N` / 路径过滤，M5+ 2026-08-15） |
+| Blame | 逐行归属，透传 core `TGitBlame`（M5+ 2026-08-15） |
 | Log/Commit | `GitCommit` 列表；OID 40 位 hex |
 | 错误映射 | core.git 错误 → `EGitError` |
 | 线程边界文档化 | 单实例不跨线程共享（默认） |
@@ -76,6 +77,8 @@ end;
 type IGitRepository = interface
   function Status: TArray<GitStatusEntry>;
   function Diff(ref: string): GitDiff;
+  function DiffEx(oldRef, newRef: string; unified: integer; paths: array of string): GitDiff;  // M5+
+  function Blame(path: string): TGitBlame;  // M5+（core 类型）
   function Log(count: integer): TArray<GitCommit>;
   procedure Close;
 end;
@@ -150,6 +153,8 @@ flowchart LR
     D --> H[填充 Hunk 数组]
     H --> O[GitDiff]
 ```
+
+DiffEx（M5+）：`TGitDiffOptions`（unified 行数 / pathspec 过滤）组装后走 core `IGitRepositoryExt.DiffEx`（tree-to-tree），扁平化复用 `FlattenDiff`；`Blame` 走 core `Blame`（libgit2 `git_blame_file`，空路径/无历史 → 空 hunks 非异常）。
 
 ### 4.3 Fallback 路径（非默认）
 
@@ -277,7 +282,7 @@ stateDiagram-v2
 ## 8. 性能与扩展备注（非状态机）
 
 - Status 在大仓库可能昂贵：调用方（父/tools）负责节流；git 门面不隐藏「每次全量扫描」成本
-- 后续若加 blame/show 等只读 API：仍保持结构类型 + EGitError，不引入写工作流
+- blame/show 等只读 API 已落地（Blame M5+）：保持结构类型 + `EGitError`，不引入写工作流
 - 写操作（commit/add）若 Phase 后续需要：单独评估是否仍属 git 门面或升到 worktree/tools——**不得** silently 塞进 Status
 
 ---

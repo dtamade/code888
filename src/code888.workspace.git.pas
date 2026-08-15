@@ -12,6 +12,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.git,
+  nextpas.core.git.base,
   code888.protocol;
 
 type
@@ -27,7 +28,7 @@ type
   end;
   TGitStatusEntryArray = array of TGitStatusEntry;
 
-  { Diff 结构（core.git 暂无 diff facade；hunks 为空，Diff 抛 EGitError） }
+  { Diff 结构（M5+：core.git 提供参数化 DiffEx；hunks 为空，Diff 抛 EGitError） }
   TGitDiffHunk = record
     OldStart: Integer;
     OldCount: Integer;
@@ -56,6 +57,8 @@ type
     function Path: string;
     function Status: TGitStatusEntryArray;
     function Diff(const ARef: string): TGitDiff;
+    function DiffEx(const AOldRef, ANewRef: string; AUnified: Integer; const APaths: array of string): TGitDiff;
+    function Blame(const APath: string): TGitBlame;
     function Log(ACount: Integer): TGitCommitArray;
     function IsClean: Boolean;
     procedure Close;
@@ -68,9 +71,6 @@ function OpenRepository(const APath: string): IGitRepository;
 function GitStatusKindToStr(K: TGitStatusKind): string;
 
 implementation
-
-uses
-  nextpas.core.git.base;
 
 var
   GManager: IGitManager;
@@ -147,6 +147,8 @@ type
     FCoreRepo: nextpas.core.git.IGitRepository;
     FClosed: Boolean;
     procedure EnsureOpen;
+    procedure FlattenDiff(const CoreDiff: nextpas.core.git.TGitDiff;
+      out ADiff: TGitDiff);
   public
     constructor Create(ACoreRepo: nextpas.core.git.IGitRepository);
     destructor Destroy; override;
@@ -154,6 +156,8 @@ type
     function Path: string;
     function Status: TGitStatusEntryArray;
     function Diff(const ARef: string): TGitDiff;
+    function DiffEx(const AOldRef, ANewRef: string; AUnified: Integer; const APaths: array of string): TGitDiff;
+    function Blame(const APath: string): TGitBlame;
     function Log(ACount: Integer): TGitCommitArray;
     function IsClean: Boolean;
     procedure Close;
@@ -210,31 +214,69 @@ begin
   end;
 end;
 
+procedure TCode888GitRepository.FlattenDiff(
+  const CoreDiff: nextpas.core.git.TGitDiff; out ADiff: TGitDiff);
+var
+  F, H, N: Integer;
+begin
+  ADiff.Hunks := nil;
+  { 扁平化：core 按文件分组（Files[].Hunks[]），code888 契约只有 hunks 数组 }
+  for F := 0 to High(CoreDiff.Files) do
+    for H := 0 to High(CoreDiff.Files[F].Hunks) do
+    begin
+      N := Length(ADiff.Hunks);
+      SetLength(ADiff.Hunks, N + 1);
+      ADiff.Hunks[N].OldStart := CoreDiff.Files[F].Hunks[H].OldStart;
+      ADiff.Hunks[N].OldCount := CoreDiff.Files[F].Hunks[H].OldCount;
+      ADiff.Hunks[N].NewStart := CoreDiff.Files[F].Hunks[H].NewStart;
+      ADiff.Hunks[N].NewCount := CoreDiff.Files[F].Hunks[H].NewCount;
+      ADiff.Hunks[N].Header := CoreDiff.Files[F].Hunks[H].Header;
+      ADiff.Hunks[N].Lines := CoreDiff.Files[F].Hunks[H].Lines;
+    end;
+end;
+
 function TCode888GitRepository.Diff(const ARef: string): TGitDiff;
 var
   Ext: nextpas.core.git.IGitRepositoryExt;
   CoreDiff: nextpas.core.git.TGitDiff;
-  F, H, N: Integer;
 begin
   EnsureOpen;
   { core.git IGitRepositoryExt.DiffWorkingTree：tree-to-workdir_with_index，
     非法 ref 由 core 抛 EGitError（TC-EDGE-003）。 }
   Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
   CoreDiff := Ext.DiffWorkingTree(ARef);
-  SetLength(Result.Hunks, 0);
-  { 扁平化：core 按文件分组（Files[].Hunks[]），code888 契约只有 hunks 数组 }
-  for F := 0 to High(CoreDiff.Files) do
-    for H := 0 to High(CoreDiff.Files[F].Hunks) do
-    begin
-      N := Length(Result.Hunks);
-      SetLength(Result.Hunks, N + 1);
-      Result.Hunks[N].OldStart := CoreDiff.Files[F].Hunks[H].OldStart;
-      Result.Hunks[N].OldCount := CoreDiff.Files[F].Hunks[H].OldCount;
-      Result.Hunks[N].NewStart := CoreDiff.Files[F].Hunks[H].NewStart;
-      Result.Hunks[N].NewCount := CoreDiff.Files[F].Hunks[H].NewCount;
-      Result.Hunks[N].Header := CoreDiff.Files[F].Hunks[H].Header;
-      Result.Hunks[N].Lines := CoreDiff.Files[F].Hunks[H].Lines;
-    end;
+  FlattenDiff(CoreDiff, Result);
+end;
+
+function TCode888GitRepository.DiffEx(const AOldRef, ANewRef: string;
+  AUnified: Integer; const APaths: array of string): TGitDiff;
+var
+  Ext: nextpas.core.git.IGitRepositoryExt;
+  CoreDiff: nextpas.core.git.TGitDiff;
+  LOpts: TGitDiffOptions;
+  I: Integer;
+begin
+  EnsureOpen;
+  LOpts := DefaultGitDiffOptions;
+  if AUnified >= 0 then
+    LOpts.UnifiedLines := AUnified;   { 负值 = 保持默认 3 }
+  SetLength(LOpts.Paths, Length(APaths));
+  for I := 0 to High(APaths) do
+    LOpts.Paths[I] := APaths[I];
+  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+  CoreDiff := Ext.DiffEx(AOldRef, ANewRef, LOpts);
+  FlattenDiff(CoreDiff, Result);
+end;
+
+function TCode888GitRepository.Blame(const APath: string): TGitBlame;
+var
+  Ext: nextpas.core.git.IGitRepositoryExt;
+begin
+  EnsureOpen;
+  Result.Path := APath;
+  Result.Hunks := nil;
+  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+  Result := Ext.Blame(APath);   { core：空路径/无历史 -> 空 hunks 非异常 }
 end;
 
 function TCode888GitRepository.Log(ACount: Integer): TGitCommitArray;

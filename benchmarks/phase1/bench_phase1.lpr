@@ -17,18 +17,56 @@ uses
   nextpas.core.bench,
   nextpas.core.time.base,
   nextpas.core.bench.base,
+  nextpas.core.fs,
+  nextpas.core.process,
+  nextpas.core.git,
   code888.protocol,
   code888.session,
   code888.provider,
   code888.provider.fake,
-  code888.runtime;
+  code888.runtime,
+  code888.workspace.git;
 
 var
   GFake: TLLMProvider;
   GSess: TSession;
   GRt: TRuntime;
+  GRepo: IGitRepository;
+  GRepoPath: string;
   GSuite: IBenchSuite;
   GResults: IBenchResults;
+
+{ git 夹具用 /usr/bin/git（一次性建仓，不计入计时） }
+procedure BenchGitOk(const ADir: string; const AArgs: array of string);
+var
+  Out: TProcessOutput;
+begin
+  Out := RunIn('/usr/bin/git', AArgs, ADir);
+  if Out.ExitCode <> 0 then
+    raise Exception.Create('git fixture: ' + Out.StdErr);
+end;
+
+procedure MakeGitBenchRepo;
+var
+  SeedPath: string;
+begin
+  GRepoPath := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_git']);
+  nextpas.core.fs.RemoveAll(GRepoPath);
+  nextpas.core.fs.MkdirAll(GRepoPath);
+  BenchGitOk(GRepoPath, ['init']);
+  BenchGitOk(GRepoPath, ['config', 'user.name', 'Code888 Bench']);
+  BenchGitOk(GRepoPath, ['config', 'user.email', 'bench@example.invalid']);
+  SeedPath := nextpas.core.fs.PathJoin([GRepoPath, 'seed.txt']);
+  nextpas.core.fs.WriteFileText(SeedPath,
+    'line1' + LineEnding + 'line2' + LineEnding + 'line3' + LineEnding);
+  BenchGitOk(GRepoPath, ['add', '.']);
+  BenchGitOk(GRepoPath, ['commit', '-m', 'c1']);
+  nextpas.core.fs.WriteFileText(SeedPath,
+    'line1' + LineEnding + 'line2-changed' + LineEnding + 'line3' + LineEnding);
+  BenchGitOk(GRepoPath, ['add', '.']);
+  BenchGitOk(GRepoPath, ['commit', '-m', 'c2']);
+  GRepo := OpenRepository(GRepoPath);
+end;
 
 procedure BenchMakeTextMessage(const ACtx: IBenchContext);
 var
@@ -82,24 +120,56 @@ begin
   ACtx.SetBytes(10 * 64);
 end;
 
+procedure BenchGitDiffEx(const ACtx: IBenchContext);
+var
+  I: Integer;
+  D: TGitDiff;
+begin
+  for I := 1 to 20 do
+  begin
+    D := GRepo.DiffEx('HEAD~1', 'HEAD', -1, []);
+    BenchBlackBoxInt64(Length(D.Hunks));
+  end;
+  ACtx.SetBytes(20 * 96);
+end;
+
+procedure BenchGitBlame(const ACtx: IBenchContext);
+var
+  I: Integer;
+  B: TGitBlame;
+begin
+  for I := 1 to 20 do
+  begin
+    B := GRepo.Blame('seed.txt');
+    BenchBlackBoxInt64(Length(B.Hunks));
+  end;
+  ACtx.SetBytes(20 * 64);
+end;
+
 begin
   ClearProviderRegistry;
   GFake := TFakeProvider.Create('bench-reply');
   RegisterProvider('fake', GFake);
   GSess := nil;
   GRt := TRuntime.Create;
+  MakeGitBenchRepo;
   try
     GSuite := TBenchSuite.Create('phase1');
     GSuite
       .Add('protocol.MakeTextMessage', @BenchMakeTextMessage)
       .Add('provider.Fake.ChatCompletion.deltas', @BenchFakeChatCompletion)
-      .Add('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn);
+      .Add('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn)
+      .Add('git.DiffEx.two-file', @BenchGitDiffEx)
+      .Add('git.Blame.small', @BenchGitBlame);
     GResults := GSuite.Run;
     GResults := nil;
   finally
     GRt.Free;
     if GSess <> nil then
       GSess.Free;
+    GRepo := nil;
+    if GRepoPath <> '' then
+      nextpas.core.fs.RemoveAll(GRepoPath);
     ClearProviderRegistry;
   end;
 end.

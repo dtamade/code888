@@ -18,6 +18,8 @@ tui.AnsiBackend.DrawPatches.full:1000
 tui.AnsiParse.throughput:500000
 protocol.MakeTextMessage:200
 runtime.RunTurn.FoldStreamDeltas:5000
+git.DiffEx.two-file:20000
+git.Blame.small:15000
 "
 fail=0
 matched=0

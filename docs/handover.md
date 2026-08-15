@@ -24,8 +24,8 @@
 **以 ROADMAP §4 为准**：当前无 NEXT 模块（M13 tui 已收口 2026-08-15，不再列为候选）→ 增量队列。
 
 ```text
-剩余增量队列（详见 ROADMAP §4；M8 四刀 / M11 收口点 / M10 S1-S5+外部执行器 / M5 首刀 / M12 后置刀 / M13 tui 收口均已收口）：
-1. M5 git —— 整模块 DONE 待更深语义（blame / diff 参数化，推荐下一刀）
+剩余增量队列（详见 ROADMAP §4；M8 四刀 / M11 收口点 / M10 S1-S5+外部执行器 / M5 首刀+更深语义 / M12 后置刀 / M13 tui 收口均已收口）：
+1. M5 git —— **整模块 DONE（更深语义 2026-08-15 收口：DiffEx 参数化 + Blame）**
 2. M11 cli —— 增量（限定）收尾
 ```
 
@@ -38,7 +38,7 @@
 
 ## 5. 坑与未决
 
-- **M5 git 已收口**：Diff/Log 首刀（core merge `5f41c2e7c`，21 门测绿）；整模块 DONE 待更深语义（blame / diff 参数化）
+- **M5 git 已收口**：Diff/Log 首刀（core merge `5f41c2e7c`，21 门测绿）+ 更深语义（DiffEx 参数化 / Blame，core merge `49c82282b` + `51b489a72`，23 门测绿，bench 含 git 用例与阈值）
 - `asPausedWorkspace` 状态枚举占位，未接线（workspace 突变协作恢复，将来）
 - 文档引链：改文件名/标题后跑 `make docs-check`
 - 三个对照仓只读参考，**不** `uses`

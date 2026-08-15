@@ -26,6 +26,15 @@ end;
 // 扁平拼接所有变更文件的 hunks；每行 Lines[.] 首字符为 diff 前缀（' '=上下文 / '+'=新增 / '-'=删除）。
 // 非法 ref（如 not-a-ref-xyz）→ EGitError（TC-EDGE-003）。
 
+// M5+（2026-08-15）：树间参数化 diff
+// DiffEx(AOldRef, ANewRef, AUnified, APaths)：
+//   AUnified<0 = 默认 3 行上下文；APaths 空 = 不过滤；扁平 hunks 同 Diff。
+//   AOldRef/ANewRef 为 revparse 规范（commit/branch/tag/hash）。
+
+// M5+（2026-08-15）：逐行归属（透传 core TGitBlame，路径/无历史 → 空 hunks 非异常）
+// Blame(path) : nextpas.core.git.base.TGitBlame
+//   Hunks[].FinalCommitId / OrigCommitId 为 40-hex；OrigPath 为归属文件。
+
 type GitCommit = record
   id      : string
   message : string
@@ -34,6 +43,7 @@ type GitCommit = record
 end;
 
 // IGitRepository：本模块对外仓库句柄（内部委托 core.git，不暴露 libgit2 指针）
+//   Diff(ARef) / DiffEx(AOldRef, ANewRef, AUnified, APaths) / Blame(APath) / Log / Status / IsClean / Close
 ```
 
 ## 3. 不变量

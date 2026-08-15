@@ -59,6 +59,26 @@ begin
     'line1' + LineEnding + 'line2-changed' + LineEnding + 'line3' + LineEnding);
 end;
 
+{ 夹具：init + 2 commits（c1 建 seed.txt 3 行；c2 改 seed.txt 第 2 行 + 新增 extra.txt） }
+function MakeTwoCommitRepo: string;
+begin
+  Inc(GFixtureSeq);
+  Result := PathJoin([GetTempDir, 'code888_git_' + IntToStr(GFixtureSeq)]);
+  MkdirAll(Result, PermDirDefault);
+  GitOk(Result, ['init']);
+  GitOk(Result, ['config', 'user.name', 'Code888 Tester']);
+  GitOk(Result, ['config', 'user.email', 'code888@example.invalid']);
+  WriteFileText(PathJoin([Result, 'seed.txt']),
+    'line1' + LineEnding + 'line2' + LineEnding + 'line3' + LineEnding);
+  GitOk(Result, ['add', 'seed.txt']);
+  GitOk(Result, ['commit', '-m', 'seed commit']);
+  WriteFileText(PathJoin([Result, 'seed.txt']),
+    'line1' + LineEnding + 'line2-changed' + LineEnding + 'line3' + LineEnding);
+  WriteFileText(PathJoin([Result, 'extra.txt']), 'extra content');
+  GitOk(Result, ['add', '.']);
+  GitOk(Result, ['commit', '-m', 'second commit']);
+end;
+
 procedure CleanupRepo(const APath: string);
 begin
   if (APath <> '') and Exists(APath) then
@@ -488,6 +508,72 @@ begin
   CheckTrue(Msg <> '', 'error message non-empty');
 end;
 
+function HunkHasContextLine(const D: TGitDiff): Boolean;
+var
+  H, L: Integer;
+begin
+  Result := False;
+  for H := 0 to High(D.Hunks) do
+    for L := 0 to High(D.Hunks[H].Lines) do
+      if (Length(D.Hunks[H].Lines[L]) > 0) and (D.Hunks[H].Lines[L][1] = ' ') then
+        Exit(True);
+end;
+
+procedure TestDiffExOptions;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  D: TGitDiff;
+  LPaths: TStringArray;
+begin
+  { M5+：树间参数化 diff — 路径过滤 + unified 行数（TC-FUNC-009） }
+  RepoPath := MakeTwoCommitRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    SetLength(LPaths, 1);
+    LPaths[0] := 'seed.txt';
+    D := Repo.DiffEx('HEAD~1', 'HEAD', -1, LPaths);
+    CheckEqual(1, Length(D.Hunks), 'path filter keeps only seed.txt hunks');
+    D := Repo.DiffEx('HEAD~1', 'HEAD', -1, []);
+    CheckEqual(2, Length(D.Hunks), 'no filter reports seed + extra hunks');
+    D := Repo.DiffEx('HEAD~1', 'HEAD', 0, LPaths);
+    CheckTrue(not HunkHasContextLine(D), 'unified=0 drops context lines');
+    D := Repo.DiffEx('HEAD~1', 'HEAD', -1, LPaths);
+    CheckTrue(HunkHasContextLine(D), 'default unified keeps context lines');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+procedure TestBlameFile;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  B: TGitBlame;
+  I: Integer;
+begin
+  { M5+：逐行归属 — hunk 结构 + 40-hex id + orig path（TC-FUNC-010） }
+  RepoPath := MakeTwoCommitRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    B := Repo.Blame('seed.txt');
+    CheckEqual('seed.txt', B.Path, 'blame path');
+    CheckTrue(Length(B.Hunks) >= 1, 'blame exposes hunks');
+    for I := 0 to High(B.Hunks) do
+    begin
+      CheckEqual(40, Length(B.Hunks[I].FinalCommitId), 'blame final commit id 40 hex');
+      CheckEqual('seed.txt', B.Hunks[I].OrigPath, 'blame orig path');
+      CheckTrue(B.Hunks[I].LinesInHunk >= 1, 'blame hunk lines >= 1');
+    end;
+    B := Repo.Blame('nope.txt');
+    CheckEqual(0, Length(B.Hunks), 'blame missing path returns empty hunks');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
 begin
   GFixtureSeq := 0;
   T := TTestSuite.Create('code888.workspace.git');
@@ -512,6 +598,8 @@ begin
   T.Test('StatusKindToStr', @TestStatusKindToStr);
   T.Test('Open file path', @TestOpenFilePath);
   T.Test('Error message non-empty', @TestErrorMessageNonEmpty);
+  T.Test('DiffEx pathspec and unified', @TestDiffExOptions);
+  T.Test('Blame file', @TestBlameFile);
   if not T.Run then
     Halt(1);
 end.
