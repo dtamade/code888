@@ -3,7 +3,7 @@ unit code888.workspace.git;
 {**
  * workspace/git — nextpas.core.git 之上的只读结构化语义（D11）
  * 只 uses nextpas.core.git；不直链 libgit2；不 chdir；不 lifecycle。
- * 反哺候选：core.git 缺 Diff facade 与 ParentOID/revwalk（见 README）。
+ * Diff/Log 走 core IGitRepositoryExt（DiffWorkingTree/RevWalk）。
  *}
 {$I nextpas.core.settings.inc}
 
@@ -211,27 +211,47 @@ begin
 end;
 
 function TCode888GitRepository.Diff(const ARef: string): TGitDiff;
+var
+  Ext: nextpas.core.git.IGitRepositoryExt;
+  CoreDiff: nextpas.core.git.TGitDiff;
+  F, H, N: Integer;
 begin
   EnsureOpen;
-  { 反哺候选：core.git 暂无 diff facade（libgit2 git_diff_* 未绑定）。
-    诚实返回空 hunks + 不抛错——调用方可据 Hunks 长度判断。
-    后续 core 补 diff 后在此填充。 }
+  { core.git IGitRepositoryExt.DiffWorkingTree：tree-to-workdir_with_index，
+    非法 ref 由 core 抛 EGitError（TC-EDGE-003）。 }
+  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+  CoreDiff := Ext.DiffWorkingTree(ARef);
   SetLength(Result.Hunks, 0);
+  { 扁平化：core 按文件分组（Files[].Hunks[]），code888 契约只有 hunks 数组 }
+  for F := 0 to High(CoreDiff.Files) do
+    for H := 0 to High(CoreDiff.Files[F].Hunks) do
+    begin
+      N := Length(Result.Hunks);
+      SetLength(Result.Hunks, N + 1);
+      Result.Hunks[N].OldStart := CoreDiff.Files[F].Hunks[H].OldStart;
+      Result.Hunks[N].OldCount := CoreDiff.Files[F].Hunks[H].OldCount;
+      Result.Hunks[N].NewStart := CoreDiff.Files[F].Hunks[H].NewStart;
+      Result.Hunks[N].NewCount := CoreDiff.Files[F].Hunks[H].NewCount;
+      Result.Hunks[N].Header := CoreDiff.Files[F].Hunks[H].Header;
+      Result.Hunks[N].Lines := CoreDiff.Files[F].Hunks[H].Lines;
+    end;
 end;
 
 function TCode888GitRepository.Log(ACount: Integer): TGitCommitArray;
 var
-  Head: nextpas.core.git.IGitCommit;
+  Ext: nextpas.core.git.IGitRepositoryExt;
+  CoreCommits: nextpas.core.git.TGitCommitArray;
+  I: Integer;
   C: TGitCommit;
 begin
   EnsureOpen;
   SetLength(Result, 0);
   if ACount <= 0 then
     Exit;
-  { 反哺候选：core.git 无 revwalk / ParentOID 接口（IGitCommit 仅有 ParentCount）。
-    当前只能返回 HEAD commit（1 条）。core 补 revwalk 后扩展遍历。 }
+  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
   try
-    Head := FCoreRepo.HeadCommit;
+    { RevWalk('', ACount)：'' 起点 = HEAD，新→旧 }
+    CoreCommits := Ext.RevWalk('', ACount);
   except
     on E: EGitError do
     begin
@@ -239,16 +259,17 @@ begin
       Exit;
     end;
   end;
-  if Head = nil then
-    Exit;
-  C.Id := Head.OIDString;
-  C.Message := Head.ShortMessage;
-  if C.Message = '' then
-    C.Message := Head.Message;
-  C.Author := Head.AuthorString;
-  C.Date := CommitDateStr(Head.Time);
-  SetLength(Result, 1);
-  Result[0] := C;
+  SetLength(Result, Length(CoreCommits));
+  for I := 0 to High(CoreCommits) do
+  begin
+    C.Id := CoreCommits[I].OIDString;
+    C.Message := CoreCommits[I].ShortMessage;
+    if C.Message = '' then
+      C.Message := CoreCommits[I].Message;
+    C.Author := CoreCommits[I].AuthorString;
+    C.Date := CommitDateStr(CoreCommits[I].Time);
+    Result[I] := C;
+  end;
 end;
 
 function TCode888GitRepository.IsClean: Boolean;

@@ -22,6 +22,9 @@ end;
 type GitDiff = record
   hunks : array of Hunk
 end;
+// hunks 来自 core IGitRepositoryExt.DiffWorkingTree(ref)（tree-to-workdir_with_index），
+// 扁平拼接所有变更文件的 hunks；每行 Lines[.] 首字符为 diff 前缀（' '=上下文 / '+'=新增 / '-'=删除）。
+// 非法 ref（如 not-a-ref-xyz）→ EGitError（TC-EDGE-003）。
 
 type GitCommit = record
   id      : string

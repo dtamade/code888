@@ -210,6 +210,21 @@
 - 拒绝：opencode 无内置 matcher（订阅方各自过滤 → 无法统一门档/审计，否决）；grok-build 门结果 fail-open（门异常视为放行 → 与 permission deny-wins 冲突，否决；code888 门回调异常 fail-closed 视同 `hdBlock`）。
 - 自定：Tool blocked 结果语义 = runtime 把该 tool_call 替换为 blocked 错误 tool_result、流程继续；Stop = turn_finished{hook_stop} 正常 Completing→Idle 收尾；S5 信任分层 = gkTool 需总开关+信任来源、gkStop 需信任来源、`''`（内部来源）始终信任，config 键 `hooks.tool_gate` / `hooks.trusted_sources`。
 
+### 3.12 git diff / revwalk（M5 首刀，2026-08-15）
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| diff 获取 | git2 crate（库级，无 CLI） | 进程 `git diff --unified=N`（File.Diff = {path, status, additions, deletions, patch}） | 无 diff 面（仅 worktree parent provenance） |
+| hunk/行 | unified diff 解析（analytics 指纹用） | 行级 patch 文本（自带前缀） | — |
+| 历史遍历 | git2 revwalk | 进程 `git log` | — |
+| 父链 | git2 commit parent | — | — |
+
+**code888（M5 首刀已落地，core merge `5f41c2e7c`）：**
+- 借鉴 opencode：**文件级 delta**（OldPath/NewPath/Status/Additions/Deletions）+ hunk 级结构（OldStart/OldCount/NewStart/NewCount/Header/Lines）——code888 `TGitDiff{File,Hunk}` 同构；hunk 行自带前缀字符（`' '`/`'+'`/`'-'`）对齐 opencode patch 语义。
+- 借鉴 codex：**库级实现**（git2 ↔ code888 用 libgit2 绑定，`git_diff_tree_to_workdir_with_index` 等），不 spawn CLI 当主路径——符合 D11（core facade 内实现，code888 只 uses `nextpas.core.git`）。
+- 拒绝：grok-build 无 diff/revwalk 参考面（其 git 面仅 worktree 创建 provenance，无法借鉴）；opencode 的 CLI 主路径（多进程 + 解析开销 + 平台依赖，code888 以 libgit2 原生实现替代）。
+- 自定：revwalk 默认 `GIT_SORT_TOPOLOGICAL or GIT_SORT_TIME`（对齐 `git log` 新→旧）；`RevWalk(ASpec, ALimit)` 起点支持任意 revspec（`''`=HEAD，非法 spec 抛 EGitError——门测 TC-EDGE-003）；`ParentOIDString(AIndex)` 越界返回 `''`（不抛错，供调用方判定根提交）；core 反哺附带修复 GetHeadCommit 的 TGitReference 泄漏（既有 bug，test_git unfreed 9→0）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
@@ -244,6 +259,7 @@
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  
 - 新增强制对照主题：扩 §3，不在 14 模块复制长文。  
 - opencode 目录随 monorepo 变化：以该仓 README / `packages/*` 为准重扫。  
+- 2026-08-15：新增 §3.12 git diff/revwalk（M5 首刀：借鉴 opencode 文件级 delta + hunk 结构、codex 库级实现；拒绝 grok-build 无参考面；revwalk TOPOLOGICAL|TIME + ParentOIDString 越界空串自定）。
 
 ---
 
