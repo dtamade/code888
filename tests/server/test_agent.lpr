@@ -18,6 +18,9 @@ uses
   nextpas.core.thread.pool,
   nextpas.core.sync,
   nextpas.core.sync.intf,
+  nextpas.core.path,
+  code888.config,
+  code888.workspace.permission,
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
@@ -550,7 +553,7 @@ var
 begin
   TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
-  FilePath := PathJoin([TmpDir, 'notes.txt']);
+  FilePath := PathJoinN([TmpDir, 'notes.txt']);
   WriteFileText(FilePath, 'disk content 42', PermDefault);
   LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
@@ -856,6 +859,56 @@ begin
   V := Root.ObjectGet('assistant');
   CheckTrue(V.IsValid and (V.Kind = jnkString), 'assistant text');
   LocalServer.Free;
+end;
+
+{ M13×D-Deep7 刀 9: server 档位装配——config → 生效档位（nil → ppUnspecified
+  与旧 DefaultPermissionContext 行为等价；workspace 直接生效；坏值 →
+  read-only fail-closed）；装配路径（开工具 + 档位）turn 正常 }
+procedure TestServerProfileAssembly;
+var
+  LocalServer: TAgentServer;
+  Cfg: TConfig;
+  P: string;
+  D: TJsonRpcDecodeResult;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-sprof-' + IntToStr(GetTickCount64), @MemWrite);
+  CheckEqual(Ord(ppUnspecified), Ord(LocalServer.PermissionProfile),
+    'nil cfg unspecified');
+  LocalServer.Free;
+  P := PathJoin2(GetTempDir, 'code888-sprof.toml');
+  WriteFileText(P, 'permission.profile = "workspace"' + #10, PermDefault);
+  Cfg := TConfig.Create(P);
+  LocalServer := TAgentServer.Create('/tmp/code888-sprof-' +
+    IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
+  CheckEqual(Ord(ppWorkspace), Ord(LocalServer.PermissionProfile),
+    'workspace profile from cfg');
+  LocalServer.SetToolsEnabled(True);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"sp-1","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"sp-1","text":"hi"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Result <> '') and (JsonParse(D.Msg.Result).Root.ObjectGet('assistant').IsValid) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue((D.ErrorCode <> -1) and D.Ok, 'turn ok with workspace profile');
+  LocalServer.Free;
+  Cfg.Free;
+  WriteFileText(P, 'permission.profile = "bogus"' + #10, PermDefault);
+  Cfg := TConfig.Create(P);
+  LocalServer := TAgentServer.Create('/tmp/code888-sprof-' +
+    IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
+  CheckEqual(Ord(ppReadOnly), Ord(LocalServer.PermissionProfile),
+    'bad profile fails closed to read-only');
+  LocalServer.Free;
+  Cfg.Free;
+  try
+    DeleteFile(P);
+  except
+  end;
 end;
 
 procedure TestEventsOnRepeatedCreates;
@@ -1394,6 +1447,7 @@ begin
    T.Test('non-blocking cancel during turn (M12 S14)', @TestNonBlockingCancel);
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
+  T.Test('server profile assembly (M13xD7 knife-9)', @TestServerProfileAssembly);
   T.Test('auth required before other methods', @TestAuthRequiredBeforeOtherMethods);
   T.Test('auth happy path', @TestAuthHappyPath);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);

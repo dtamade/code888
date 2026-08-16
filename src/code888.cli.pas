@@ -84,9 +84,12 @@ function SessionMetaToPlain(const AList: TSessionMetaArray): string;
   零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 {"items":[...]}）}
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
 { M12 S2: server lsp --stdio }
-function RunLspStdioServer: Integer;
+function RunLspStdioServer(const ACfg: TConfig = nil): Integer;
 { M12 S11: 端口解析（全数字 → UInt16；非法/越界 → 0）}
 function StrToUInt16Safe(const S: string): UInt16;
+{ M13×D-Deep7 刀 9: server 直跑档位告知（无交互确认渠道，对齐 analyze
+  warning 文案；信任档位在 server 工具装配/开工具时直接生效） }
+procedure WarnTrustedServerProfile(const ACfg: TConfig);
 
 implementation
 
@@ -1080,7 +1083,12 @@ begin
           WriteLn(StdErr, 'error: server lsp requires --stdio (use `server daemon` for TCP)');
           Exit(1);
         end;
-        Exit(RunLspStdioServer);
+        { M13×D-Deep7 刀 9: server 装配 config（档位/白名单键）；config 生命周期
+          移交 server 循环，返回后统一释放 }
+        WarnTrustedServerProfile(Cfg);
+        Result := RunLspStdioServer(Cfg);
+        Cfg.Free;
+        Exit(Result);
       end;
     ccServerDaemon:
       begin
@@ -1167,10 +1175,17 @@ begin
               Exit(1);
             end;
           end;
-          RunAgentDaemonUds(Code888Home, DUds, DToken);
+          { M13×D-Deep7 刀 9: server 装配 config（档位/白名单键）——daemon 阻塞期间
+            多连接共享只读 config；返回后统一释放 }
+          WarnTrustedServerProfile(Cfg);
+          RunAgentDaemonUds(Code888Home, DUds, DToken, Cfg);
         end
         else
-          RunAgentDaemon(Code888Home, DAddr, DPort, DToken);
+        begin
+          WarnTrustedServerProfile(Cfg);
+          RunAgentDaemon(Code888Home, DAddr, DPort, DToken, Cfg);
+        end;
+        Cfg.Free;
         Result := 0;
       end;
     ccServerSchema:
@@ -1391,7 +1406,21 @@ begin
     Result := 0;
 end;
 
-function RunLspStdioServer: Integer;
+{ M13×D-Deep7 刀 9: server 直跑档位告知——无交互确认渠道，对齐 analyze
+  warning 文案；信任档位在 server 工具装配（开工具时）直接生效 }
+procedure WarnTrustedServerProfile(const ACfg: TConfig);
+var
+  P: TPermissionProfile;
+begin
+  if ACfg = nil then
+    Exit;
+  P := PermissionProfileFromConfig(ACfg);
+  if P in [ppWorkspace, ppFullAccess] then
+    WriteLn(StdErr, 'warning: permission.profile=' + PermissionProfileToStr(P) +
+      '（信任档位已启用：write/meta 免确认）');
+end;
+
+function RunLspStdioServer(const ACfg: TConfig): Integer;
 var
   Server: TAgentServer;
   Gates: TSessionGateTable;
@@ -1399,7 +1428,7 @@ begin
   { M12 S3: code888/* 方法 + 标准 LSP 生命周期。
     M12 S13: 进程级门闩表（stdio 单服务器也统一语义） }
   Gates := TSessionGateTable.Create;
-  Server := TAgentServer.Create(Code888Home, @CliStdoutWrite, Gates);
+  Server := TAgentServer.Create(Code888Home, @CliStdoutWrite, Gates, nil, '', ACfg);
   try
     RunJsonRpcLoop(MakeJsonRpcIo(@CliStdinRead, @CliStdoutWrite),
       @AgentHandlerProc, Server);

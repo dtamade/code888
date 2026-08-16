@@ -28,6 +28,7 @@ uses
   code888.version,
   code888.hooks,
   code888.session,
+  code888.config,
   code888.runtime,
   code888.tools,
   code888.workspace.permission,
@@ -70,6 +71,9 @@ type
     FToolsEnabled: Boolean;
     FProviderOverride: TLLMProvider;
     FGates: TSessionGateTable;
+    { M13×D-Deep7 刀 9: server 装配 config（不 owns；cli 移交生命周期内有效）——
+      档位提取（PermissionProfileFromConfig）与白名单键装配用 }
+    FConfig: TConfig;
     { M12 S14: 连接出站队列（daemon 异步回投）；nil = 直写 FWriteFn }
     FSink: IConnSink;
     { M12 S14: 在飞异步 turn 计数 + 等待（Destroy 等其归零，避免 turn 任务用已释放实例） }
@@ -111,10 +115,11 @@ type
     { AWriteFn = 事件推送写端；nil = 不推送。
       AGates = 跨连接 session 门闩表（M12 S13 同 session 串行）；nil = 不互斥。
       ASink = 连接出站队列（M12 S14 daemon 异步回投；设置后事件/异步响应入队）；
-      nil = 直写 AWriteFn（cli stdio / 测试）。 }
+      nil = 直写 AWriteFn（cli stdio / 测试）。
+      ACfg = server 装配 config（nil=无；档位/白名单键提取用，不 owns）。 }
     constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil;
       const AGates: TSessionGateTable = nil; const ASink: IConnSink = nil;
-      const AAuthToken: string = '');
+      const AAuthToken: string = ''; const ACfg: TConfig = nil);
     destructor Destroy; override;
     { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
       daemon 读到 turn/run 时提交池任务调本方法（读循环不阻塞）。 }
@@ -125,6 +130,9 @@ type
     procedure SetToolsEnabled(const AValue: Boolean);
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
+    { M13×D-Deep7 刀 9: 生效档位（config 提取；nil → ppUnspecified；坏值 →
+      ppReadOnly fail-closed——诊断/门测锚点，装配点同源单点提取） }
+    function PermissionProfile: TPermissionProfile;
     procedure EmitEvent(const ASessId, AKind, APayload: string);
     procedure HandleHook(const ACtx: THookContext);
     procedure Handle(const AMsg: TJsonRpcMessage;
@@ -304,7 +312,8 @@ end;
 { ── 池 ─────────────────────────────────────────────────────────────────── }
 
 constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn;
-  const AGates: TSessionGateTable; const ASink: IConnSink; const AAuthToken: string);
+  const AGates: TSessionGateTable; const ASink: IConnSink; const AAuthToken: string;
+  const ACfg: TConfig);
 begin
   inherited Create;
   FHome := AHome;
@@ -313,6 +322,7 @@ begin
   FSink := ASink;
   FAuthToken := AAuthToken;
   FAuthed := False;
+  FConfig := ACfg;   { 刀 9: 不 owns；cli 移交生命周期内有效 }
   FSubMut := RecursiveMutex;
   FInFlight := 0;
   FInFlightMut := Mutex;
@@ -322,6 +332,11 @@ begin
   FProviderOverride := nil;
   SetLength(FEntries, 0);
   GAgentNotifier := Self;
+end;
+
+function TAgentServer.PermissionProfile: TPermissionProfile;
+begin
+  Result := PermissionProfileFromConfig(FConfig);
 end;
 
 procedure TAgentServer.SetToolsEnabled(const AValue: Boolean);
@@ -340,8 +355,13 @@ procedure TAgentServer.ApplyEntryTools(const AEntry: Integer);
 begin
   if FToolsEnabled then
   begin
+    { M13×D-Deep7 刀 9: 权限上下文与 cli/TUI 同源装配——档位从 config 提取
+      （nil → ppUnspecified，与旧 DefaultPermissionContext 行为等价）+ 白名单
+      键；server 无交互渠道，档位直接生效（对齐 cli 直跑语义，warning 由
+      cli 启动层打一次） }
     FEntries[AEntry].Rt.SetTools(ListToolSpecs);
-    FEntries[AEntry].Rt.SetPermissionContext(DefaultPermissionContext);
+    FEntries[AEntry].Rt.SetPermissionContext(
+      BuildDefaultPermissionContext(PermissionProfileFromConfig(FConfig), FConfig));
     FEntries[AEntry].Rt.SetConfirmCallback(@DefaultServerConfirm);
   end
   else

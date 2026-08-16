@@ -15,6 +15,7 @@ uses
   nextpas.core.thread,
   nextpas.core.errors,
   nextpas.core.sync,
+  code888.config,
   code888.server.rpc,
   code888.server.agent,
   code888.server.gate,
@@ -25,21 +26,23 @@ uses
 { 服务单连接：独立 AgentServer（GAgentNotifier 不串扰）+ JSON-RPC 循环；
   连接 EOF/坏帧 → 返回（由调用方关闭连接、继续 Accept）。
   AGates = 跨连接 session 门闩（同 session 串行，M12 S13）。
-  AAuthToken 非空 → 连接须先 code888/auth 放行（M12 后置刀）。 }
+  AAuthToken 非空 → 连接须先 code888/auth 放行（M12 后置刀）。
+  ACfg = server 装配 config（nil=无；不 owns，cli 生命周期内有效）。 }
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
-  const AGates: TSessionGateTable; const AAuthToken: string = '');
+  const AGates: TSessionGateTable; const AAuthToken: string = '';
+  const ACfg: TConfig = nil);
 
 { 常驻循环：TcpListen → Accept → ServeAgentConnection → 关连接。
   AAddr 如 '127.0.0.1'；APort=0 由系统分配。阻塞直到监听失败或
   code888/control/shutdown（优雅关停：停止 Accept，存量连接自然结束）。 }
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
-  const AAuthToken: string = '');
+  const AAuthToken: string = ''; const ACfg: TConfig = nil);
 
 { UDS 控制面入口（Unix：AF_UNIX + 0600 socket 文件；Windows 抛 unsupported）。
   复用同一 Accept 循环与鉴权语义；AUdsPath 所在目录权限由 cli 保证 0700
   （借鉴 codex/grok-build 文件权限即访问控制）。 }
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
-  const AAuthToken: string = '');
+  const AAuthToken: string = ''; const ACfg: TConfig = nil);
 
 implementation
 
@@ -161,7 +164,7 @@ begin
 end;
 
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
-  const AGates: TSessionGateTable; const AAuthToken: string);
+  const AGates: TSessionGateTable; const AAuthToken: string; const ACfg: TConfig);
 var
   Server: TAgentServer;
   Sink: IConnSink;
@@ -183,7 +186,7 @@ begin
     W^.Done := Done;
     GPool.SubmitDirect(W, @WriterThread);
   end;
-  Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken);
+  Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken, ACfg);
   try
     try
       RunJsonRpcLoop(MakeJsonRpcIo(@ConnRead, @ConnWrite), @AgentHandlerDaemon, Server);
@@ -218,13 +221,14 @@ type
     Home: string;
     Gates: TSessionGateTable;
     Token: string;
+    Cfg: TConfig;
   end;
   PTConnArgs = ^TConnArgs;
 
 procedure ServeConnDirect(AData: Pointer);
 begin
   ServeAgentConnection(PTConnArgs(AData)^.Conn, PTConnArgs(AData)^.Home,
-    PTConnArgs(AData)^.Gates, PTConnArgs(AData)^.Token);
+    PTConnArgs(AData)^.Gates, PTConnArgs(AData)^.Token, PTConnArgs(AData)^.Cfg);
   Dispose(PTConnArgs(AData));
 end;
 
@@ -233,7 +237,7 @@ end;
   节拍：无连接时让出 CPU，control/shutdown 置 GStopEvent 立即醒来退出。
   停止时 GPool.Shutdown 等存量连接（含 writer）结束，进程可干净退出。 }
 procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
-  const AAuthToken: string);
+  const AAuthToken: string; const ACfg: TConfig);
 var
   Conn: ITcpStream;
   Pool: IThreadPool;
@@ -268,6 +272,7 @@ begin
           Args^.Home := AHome;
           Args^.Gates := Gates;
           Args^.Token := AAuthToken;
+          Args^.Cfg := ACfg;
           Pool.SubmitDirect(Args, @ServeConnDirect);
         end
         else
@@ -295,21 +300,21 @@ begin
 end;
 
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
-  const AAuthToken: string);
+  const AAuthToken: string; const ACfg: TConfig);
 var
   L: ITcpListener;
 begin
   L := TcpListen(AAddr, APort);
-  ServeAcceptLoop(L, AHome, AAuthToken);
+  ServeAcceptLoop(L, AHome, AAuthToken, ACfg);
 end;
 
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
-  const AAuthToken: string);
+  const AAuthToken: string; const ACfg: TConfig);
 var
   L: ITcpListener;
 begin
   L := UnixListen(AUdsPath);
-  ServeAcceptLoop(L, AHome, AAuthToken);
+  ServeAcceptLoop(L, AHome, AAuthToken, ACfg);
 end;
 
 end.

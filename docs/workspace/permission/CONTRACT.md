@@ -128,9 +128,9 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 
 - **fail-closed 降级**：`permission.profile` **显式配置但值非法**（模块级 `ParsePermissionProfile`）→ 降级 `read-only`（对照 codex 违禁回落 read_only；grok-build 解析失败落 off 是 fail-open 反例，否决）。TOML 键**未配置/空** → `ppUnspecified` 未启用（兼容旧行为，非 read-only——避免无 profile 的历史配置整个失效）。
 - **受保护元数据不豁免**：full-access 的「根内直放」**不绕开 §4.4**——`.git`/`.code888` 等任一段命中仍 deny（防篡改，对照 codex `ProjectRoots` 保护 `.codex`）。
-- **显式配置 `workspace`/`full-access` 需确认意图**（防误配放开权限）：cli 直跑无交互渠道，落地为启动 stderr 警告一次（`warning: permission.profile=…`）；**TUI 已落地交互确认**（2026-08-17 刀 8：进 TUI 前终端正常模式 y/N 确认，拒绝/EOF/空 → 降级 `read-only` fail-closed，见 launch.ConfirmTrustedProfile）；server 层仍挂账（server 持 config 后注入）。
+- **显式配置 `workspace`/`full-access` 需确认意图**（防误配放开权限）：cli 直跑无交互渠道，落地为启动 stderr 警告一次（`warning: permission.profile=…`）；**TUI 已落地交互确认**（2026-08-17 刀 8：进 TUI 前终端正常模式 y/N 确认，拒绝/EOF/空 → 降级 `read-only` fail-closed，见 launch.ConfirmTrustedProfile）；**server 无交互渠道，落地为启动 stderr 警告一次**（刀 9：cli 层 WarnTrustedServerProfile，对齐 analyze 文案）。
 - `--allow`（M11）在 profile 之上：用户显式授权的 class 可放开 read-only 的整类拒绝（deny 类 override 仍最先）。
-- 注入范围（2026-08-17）：cli `analyze --tools` 已接线 + **TUI 已接线**（NewBound `ProfileOverride`：cl i/TUI 装配同源 `PermissionProfileFromConfig`；TUI 交互确认后的生效档位经 `TRuntimeBridge.ProfileOverride` 覆盖 config 提取值）；server.agent 仍用 `DefaultPermissionContext`（ppUnspecified），未接线挂账后置刀。
+- 注入范围（2026-08-17）：cli `analyze --tools` 已接线 + **TUI 已接线**（NewBound `ProfileOverride`：cl i/TUI 装配同源 `PermissionProfileFromConfig`；TUI 交互确认后的生效档位经 `TRuntimeBridge.ProfileOverride` 覆盖 config 提取值）+ **server 已接线**（刀 9：TAgentServer 持 config，ApplyEntryTools 权限上下文与 cli/TUI 同源 `BuildDefaultPermissionContext`——档位从 config 提取（nil → ppUnspecified 与旧行为等价，坏值 → read-only fail-closed）+ 白名单键；daemon/lsp config 由 cli 透传，多连接共享只读）；三入口档位语义一致。挂账：无（D-Deep7 注入范围全闭）。
 
 ## 5. 错误契约
 
