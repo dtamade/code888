@@ -94,7 +94,8 @@ LoadSession（events 重放，已绿）
 | 4 | 不变量 8 固化：`sandbox_profile` 入 meta + resume 校验/告知（依赖 D29 字段就绪） | session + phase1 |
 | 5 | 工具/权限上下文逻辑根装配（exec cwd 落逻辑根——摸底结论：tools 已支持 LogicalRoot 但生产装配从未注入，恢复语义最末一环） | runtime(phase1) + TUI |
 | 6 | `CanonicalRoot` 符号链接防护（SetLogicalRoot 内 realpath 填充 canonical 基准；permission 双拼写检查真实生效） | core test_fs + phase1 + workspace/permission |
-| 挂账 | 显式身份旗标（拒绝触发面，需 analyze 会话旗标组合接通） | — |
+| 7 | 显式身份旗标拒绝面（cli `--profile`/`--sandbox` 显式请求；与记录 drift → 退出 1 双值错误，match/无记录 → 正常；部分显式声明 + 语义归一化） | phase1（cli 端到端） |
+| 挂账 | （无——恢复语义闭环七刀全收口；smoke-tui quit 时序 flake 属测试基建，记 ROADMAP §8） | — |
 
 ## 8. 进度
 
@@ -164,3 +165,16 @@ LoadSession（events 重放，已绿）
 - **实现**：`SetLogicalRoot` 内 `FPermCtx.CanonicalRoot := PathRealPath(ARoot)`（try/except `ECore` → 空值退化纯 lexical，与历史行为一致；逻辑根无 symlink 时 canonical≡lexical 零行为变化——现有测试全绿印证）；runtime 增只读 `PermissionCanonicalRoot` property（诊断）。
 - 门测：phase1 87→**88**（`TestCanonicalRootAssembly`：symlink 逻辑根端到端——相对路径双拼写放行、**逻辑绝对路径（link 下路径）canonical 拼写出根 deny**、`PermissionCanonicalRoot`=realpath 目标）；core test_fs 159 passed（RealPath 字面断言）；全量 13 门测全绿 + check-modules + docs-check。
 - 挂账：显式身份旗标（拒绝触发面，需 analyze 会话旗标组合接通）。
+
+### 刀 7 ✅（2026-08-16，显式身份旗标拒绝面——CompareResumeExecContext 双值通道真实触发）
+
+- **机制复盘**：刀 4 的 `CompareResumeExecContext`（ARecText/AReqText 双值）只被 TUI/报告面消费（drift 告知），**拒绝分支无触发面**——analyze 硬编码 'cli-analyze' 会话 + 无显式请求旗标，用户无法「带身份请求」，挂账原文：「显式请求面 = 未来 analyze 会话旗标组合 / `--profile` `--sandbox` 覆写旗标（D23 会话旗标冻结面之外的新旗标层）」。
+- **实现**（cli `--profile`/`--sandbox`，仅 analyze 可用；严格枚举校验——不复用 `ParsePermissionProfile` 的 fail-closed 降级，旗标输错必须显式报错）：
+  - **生效档位单点**：Effective 值（旗标优先于 config）驱动权限注入（`BuildAnalyzePermissionContext`）/ 沙箱注入（runtime 新增 `SetSandboxMode`——显式声明=真实装配）/ 记录 / 对比。
+  - **拒绝面**：有记录会话 + 显式请求 → `CompareResumeExecContext`（记录 vs 请求）；drift → `error: exec context mismatch: requested <req> but session <id> recorded <rec>`（双值）+ hint，**退出 1 且不改写记录**；match/无记录 → 正常（无记录首显式 = 首创身份）。
+  - **部分显式声明**：仅校验/装配显式请求维度，omit 维度跟随会话记录（对齐 grok persona 仅显式请求校验）；记录部分更新。
+  - **语义归一化**：记录 `''` ≡ `none`（沙箱）、`''` ≡ `unspecified`（档位）——「补显式 `--sandbox none`」不再被词面差异误拒（冒烟实证：修前 drift 拒绝、修后 match）。
+  - **fail-closed**：`--sandbox bwrap` 无 bubblewrap 环境 → 退出 3（同 config 前置校验）；旗标用于非 analyze 命令 → 退出 1（不静默忽略）；PrintHelp + completion 脚本同步。
+- 门测：phase1 88→**89**（`TestCliExecIdentityFlags`：非法枚举/重复/缺值 → 1；旗标仅 analyze → 1；首跑首创身份记录；match → 0；部分声明 `--sandbox none` 语义等价 → 0 + 记录部分更新；drift → 1 且不改写记录；独立 home 首个显式身份）；冒烟矩阵（首跑/match/部分声明/drift×2/记录/无记录+bwrap 环境探测）；全量 13 门测全绿 + check-modules + docs-check。
+- 恢复语义闭环 **七刀全收口**（数据面/编排面/消费面/身份面/工具面/canonical 防护/显式拒绝面）。
+- 挂账：无（smoke-tui quit 时序 flake 属测试基建，记 ROADMAP §8）。

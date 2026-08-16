@@ -632,6 +632,96 @@ begin
   end;
 end;
 
+{ M7×D19 刀 7: 显式身份旗标——严格枚举校验 + 仅 analyze 可用 + 拒绝面
+  （记录 drift → 退出 1 双值错误且不改写记录；match/无记录 → 正常；
+  部分显式声明：omit 维度跟随会话；'' 与 'none' 语义等价不误拒） }
+procedure TestCliExecIdentityFlags;
+var
+  Home, Home2: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'k7-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    { 旗标值严格校验：非法枚举/重复/缺值 → 1 }
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', '--profile', 'bogus', 'x'])),
+      'bad profile value -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', '--sandbox', 'sudo', 'x'])),
+      'bad sandbox value -> 1');
+    CheckEqual(Int64(1),
+      Int64(RunCli(['analyze', '--profile', 'read-only', '--profile', 'workspace', 'x'])),
+      'duplicate profile -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', '--sandbox'])),
+      'sandbox missing value -> 1');
+    { 旗标仅 analyze 可用：其他命令携带 → 1（fail-closed 不静默忽略） }
+    CheckEqual(Int64(1), Int64(RunCli(['version', '--profile', 'read-only'])),
+      'profile outside analyze -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['-r', 'x', '--sandbox', 'none'])),
+      'sandbox outside analyze -> 1');
+    { 无记录首跑 + 显式身份 → 0，记录=首创身份 }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '--profile', 'read-only', 'x'])),
+      'first explicit profile -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckEqual('read-only', Sess.SandboxProfile, 'first-run recorded profile');
+      CheckEqual('', Sess.SandboxMode, 'first-run recorded mode empty');
+    finally
+      Sess.Free;
+    end;
+    { match → 0 }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '--profile', 'read-only', 'x'])),
+      'matching profile -> 0');
+    { 部分声明：--sandbox none（omit profile 跟随记录；'' ≡ none 语义等价）→ 0 }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '--sandbox', 'none', 'x'])),
+      'partial sandbox none semantically equal -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckEqual('read-only', Sess.SandboxProfile, 'partial update keeps profile');
+      CheckEqual('none', Sess.SandboxMode, 'partial update writes sandbox');
+    finally
+      Sess.Free;
+    end;
+    { drift：--profile full-access vs 记录 read-only → 1（双值错误） }
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', '--profile', 'full-access', 'x'])),
+      'profile drift -> 1');
+    { 拒绝不改写记录 }
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckEqual('read-only', Sess.SandboxProfile, 'rejected run keeps profile');
+      CheckEqual('none', Sess.SandboxMode, 'rejected run keeps sandbox');
+    finally
+      Sess.Free;
+    end;
+    { 无记录会话 + 显式身份 → 0（独立 home 建首个显式身份） }
+    Home2 := PathJoinN(['/tmp/code888-cfg', 'k7b-' + IntToStr(GetTickCount64 mod 1000000)]);
+    MkdirAll(Home2, PermDirDefault);
+    HomeAnsi := AnsiString(Home2);
+    platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '--profile', 'workspace', 'x'])),
+      'fresh home explicit workspace -> 0');
+    Sess := LoadSessionById(Home2, 'cli-analyze');
+    try
+      CheckEqual('workspace', Sess.SandboxProfile, 'fresh home recorded workspace');
+    finally
+      Sess.Free;
+      try
+        RemoveAll(Home2);
+      except
+      end;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestCliParse;
 var
   Cmd: TCliCommand;
@@ -5517,6 +5607,7 @@ begin
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
+  T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);

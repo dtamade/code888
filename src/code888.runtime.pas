@@ -208,6 +208,10 @@ type
     { M7×D19 刀 6：逻辑根 canonical 基准（realpath 填充；空=纯 lexical
       退化。符号链接双拼写防护的可观测/测试/诊断） }
     property PermissionCanonicalRoot: string read FPermCtx.CanonicalRoot;
+    { M7×D19 刀 7：显式 Exec 沙箱档位注入（显式身份旗标 --sandbox 覆写
+      ApplyConfig 的 config 值；InjectToolContextPerTool 消费，保证「显式
+      声明 = 真实装配」） }
+    procedure SetSandboxMode(const AMode: TSandboxMode);
     procedure SetMaxToolRounds(AMax: Integer);
     { M8 S11: Turn 预算限额（转发 session；0=无限） }
     procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
@@ -787,6 +791,11 @@ begin
   if AMax < 0 then
     AMax := 0;
   FMaxToolRounds := AMax;
+end;
+
+procedure TRuntime.SetSandboxMode(const AMode: TSandboxMode);
+begin
+  FSandboxMode := AMode;
 end;
 
 procedure TRuntime.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);

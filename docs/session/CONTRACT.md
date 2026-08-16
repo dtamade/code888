@@ -44,7 +44,7 @@ end;
 5. **持久化权威日志为 `events.jsonl`**（D7 / D19）；resume 以重放 Event 为主，Message 轨可派生  
 6. **会话目录按 workspace 逻辑根分桶**，不按易变进程 cwd 分桶（D15 / D19）  
 7. Cancel Agent ≠ 删除会话目录；归档/删除为显式操作（对齐 D16 精神）  
-8. **resume 固化 sandbox/profile（2026-08-14 登记 → 2026-08-16 深化落定，M7×D19 刀 4）**：会话执行上下文（权限档位 `sandbox_profile` + 沙箱档位 `sandbox_mode`）写入 D19 会话 meta（§6.2 候选字段落定；events 无此事件流，meta 为唯一记录面，键缺失=无记录）。resume 装配时**对比**记录 vs 当前 config：不一致 → **显式告知**（状态条/cli 报告，含双值，不静默）；**显式请求**（未来 `--profile`/`--sandbox` 覆写旗标）与记录不一致 → **报错拒绝**（对照 grok `resume.rs` identity validation：requested/source 双值错误；当前无显式请求入口，拒绝触发面挂账）。继承语义：记录仅作基准，装配以 config 为准并刷新记录（config 变更 = 用户全局意图）。  
+8. **resume 固化 sandbox/profile（2026-08-14 登记 → 2026-08-16 深化落定 M7×D19 刀 4 → 显式拒绝面落地 刀 7）**：会话执行上下文（权限档位 `sandbox_profile` + 沙箱档位 `sandbox_mode`）写入 D19 会话 meta（§6.2 候选字段落定；events 无此事件流，meta 为唯一记录面，键缺失=无记录）。resume 装配时**对比**记录 vs 当前 config：不一致 → **显式告知**（状态条/cli 报告，含双值，不静默）；**显式请求**（`--profile`/`--sandbox` 覆写旗标，cli analyze，2026-08-16 落地）与记录不一致 → **报错拒绝**（退出码 1，`error: exec context mismatch: requested <req> but session <id> recorded <rec>` 双值 + hint；拒绝不改写记录；对照 grok `resume.rs` identity validation：requested/source 双值错误）。拒绝面语义（刀 7 定稿）：**部分显式声明**——仅校验/装配用户显式请求的旗标维度，omit 维度跟随会话记录（对齐 grok persona 仅显式请求校验）；**语义归一化**——记录 `''`（未配置）≡ `none`（沙箱）、`''` ≡ `unspecified`（档位），词面不同但执行身份等价不误拒；无记录会话 → 首个显式请求即建立首创身份（不校验）；显式沙箱档位经 runtime `SetSandboxMode` 真实注入（显式声明=真实装配），`--sandbox bwrap` 无 bubblewrap 环境 fail-closed 退出 3（同 config 前置校验）。继承语义：记录仅作基准，装配以 config 为准并刷新记录（config 变更 = 用户全局意图；无显式旗标时每次 analyze 刷新记录为当前 config 值）。  
 9. 任何层改动必须先读此 CONTRACT  
 
 ## 4. 错误契约

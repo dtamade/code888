@@ -197,6 +197,9 @@ begin
   WriteLn('Options:');
   WriteLn('  --format plain|json|jsonl  Output format (analyze/doctor/session list)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
+  WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
+  WriteLn('                             mismatch with session record -> reject)');
+  WriteLn('  --sandbox <s>              Explicit sandbox identity (none|bwrap; analyze only, same check)');
   WriteLn;
   WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error | 4 doctor env problem | 5 completion unsupported');
 end;
@@ -536,6 +539,15 @@ var
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
   PCls: TPermissionClass;
+  { M7×D19 刀 7: 显式身份旗标（--profile/--sandbox 词面；''=未请求） }
+  ReqProfile, ReqSandbox: string;
+  { M7×D19 刀 7: analyze 生效档位/对比（Effective 值 + 拒绝面输出） }
+  EffProfileParsed: TPermissionProfile;
+  EffSandboxStr: string;
+  MatchOK: Boolean;
+  ReqProfileEff, ReqSandboxEff: string;
+  RecProfileN, RecModeN, ARecText, AReqText, ANoteText: string;
+  RecText, ReqText: string;
   { D-Deep7: config `permission.profile` 提取值（config 校验后即释放，需先落局部） }
   ProfileParsed: TPermissionProfile;
   Shell: string;
@@ -552,6 +564,8 @@ begin
   Fmt := 'plain';
   AllowCls := [];
   DenyCls := [];
+  ReqProfile := '';
+  ReqSandbox := '';
   SetLength(CfgArgs, 0);
   I := 0;
   while I <= High(Args) do
@@ -605,6 +619,50 @@ begin
         Exit(1);
       end;
       DenyCls := DenyCls + [PCls];
+    end
+    else if A = '--profile' then
+    begin
+      { M7×D19 刀 7: 显式执行上下文身份（档位）——严格枚举校验
+        （不复用 ParsePermissionProfile 的 fail-closed 降级：旗标输错必须显式报错） }
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --profile requires a value (read-only|workspace|full-access)');
+        Exit(1);
+      end;
+      Inc(I);
+      if ReqProfile <> '' then
+      begin
+        WriteLn(StdErr, 'error: duplicate --profile');
+        Exit(1);
+      end;
+      if (Args[I] <> 'read-only') and (Args[I] <> 'workspace') and
+        (Args[I] <> 'full-access') then
+      begin
+        WriteLn(StdErr, 'error: --profile must be read-only|workspace|full-access');
+        Exit(1);
+      end;
+      ReqProfile := Args[I];
+    end
+    else if A = '--sandbox' then
+    begin
+      { M7×D19 刀 7: 显式 Exec 沙箱档位（none/bwrap）——严格枚举校验同上 }
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --sandbox requires a value (none|bwrap)');
+        Exit(1);
+      end;
+      Inc(I);
+      if ReqSandbox <> '' then
+      begin
+        WriteLn(StdErr, 'error: duplicate --sandbox');
+        Exit(1);
+      end;
+      if (Args[I] <> 'none') and (Args[I] <> 'bwrap') then
+      begin
+        WriteLn(StdErr, 'error: --sandbox must be none|bwrap');
+        Exit(1);
+      end;
+      ReqSandbox := Args[I];
     end
     else if A = '--config' then
     begin
@@ -700,6 +758,14 @@ begin
   begin
     WriteLn(StdErr, 'error: unknown or invalid command / session flags');
     PrintHelp;
+    Exit(1);
+  end;
+
+  { M7×D19 刀 7: 显式身份旗标仅 analyze 可用——其他命令携带视为误用
+    （fail-closed：用户以为生效其实没有，比静默忽略更安全） }
+  if (Cmd <> ccAnalyze) and ((ReqProfile <> '') or (ReqSandbox <> '')) then
+  begin
+    WriteLn(StdErr, 'error: --profile/--sandbox only valid with analyze');
     Exit(1);
   end;
 
@@ -860,6 +926,64 @@ begin
           { S12: config → runtime 全链路（agent.*/provider.*/runtime.*/tools.exec_timeout_ms） }
           if Cfg <> nil then
             Rt.ApplyConfig(Cfg);
+
+          { M7×D19 刀 7: 生效档位——显式身份旗标优先于 config
+            （同一套 Effective 值驱动权限注入/沙箱注入/记录/对比，单点） }
+          EffProfileParsed := ProfileParsed;
+          if ReqProfile <> '' then
+            EffProfileParsed := ParsePermissionProfile(ReqProfile);
+          EffSandboxStr := '';
+          if Cfg <> nil then
+            EffSandboxStr := SandboxModeToStr(ParseSandboxMode(
+              Cfg.GetStr('tools.sandbox')));
+          if ReqSandbox <> '' then
+            EffSandboxStr := ReqSandbox;
+          { D29: 显式 --sandbox bwrap 同 config 前置 fail-closed 校验（不静默降级） }
+          if (EffSandboxStr = 'bwrap') and not BwrapAvailable then
+          begin
+            WriteLn(StdErr, 'error: --sandbox=bwrap requires bubblewrap ' +
+              '(bwrap not found or sandboxing unavailable in this environment)');
+            Exit(3);
+          end;
+
+          { M7×D19 刀 7: 显式身份拒绝面——仅校验显式请求维度
+            （omit 维度传记录值自比恒等；双值错误文本含差异维度）。
+            语义归一化：记录 sandbox ''=未配置 ≡ 'none'、profile '' ≡
+            'unspecified'（词面不同但执行身份等价 → 不误拒）。
+            对照 grok resume.rs：persona 仅显式请求校验、拒绝错误含
+            requested/source 双值（reference-codebases §3.1） }
+          if (ReqProfile <> '') or (ReqSandbox <> '') then
+          begin
+            { 默认放行；仅当会话已有记录时才对比（无记录=首个显式身份） }
+            MatchOK := True;
+            if (Sess.SandboxProfile <> '') or (Sess.SandboxMode <> '') then
+            begin
+              RecProfileN := Sess.SandboxProfile;
+              if RecProfileN = '' then
+                RecProfileN := 'unspecified';
+              RecModeN := Sess.SandboxMode;
+              if RecModeN = '' then
+                RecModeN := 'none';
+              ReqProfileEff := ReqProfile;
+              if ReqProfileEff = '' then
+                ReqProfileEff := RecProfileN;
+              ReqSandboxEff := ReqSandbox;
+              if ReqSandboxEff = '' then
+                ReqSandboxEff := RecModeN;
+              MatchOK := CompareResumeExecContext(
+                RecProfileN, RecModeN, ReqProfileEff, ReqSandboxEff,
+                ARecText, AReqText, ANoteText);
+            end;
+            if not MatchOK then
+            begin
+              WriteLn(StdErr, 'error: exec context mismatch: requested ' + AReqText +
+                ' but session ' + Sess.Id + ' recorded ' + ARecText);
+              WriteLn(StdErr, 'hint: omit --profile/--sandbox to migrate, ' +
+                'or start a fresh session (new workspace / -s)');
+              Exit(1);
+            end;
+          end;
+
           Rt.BindSession(Sess, False);
           Rt.SetProvider(Prov);
           if ToolsWanted then
@@ -867,21 +991,36 @@ begin
             { M11 S2: --tools 装配内置工具 + 权限上下文（BuildAnalyzePermissionContext
               单点组装：默认基线 + allow/deny + profile + 白名单键） }
             Rt.EnablePhase3Tools(
-              BuildAnalyzePermissionContext(AllowCls, DenyCls, ProfileParsed, Cfg));
+              BuildAnalyzePermissionContext(AllowCls, DenyCls, EffProfileParsed, Cfg));
             { D-Deep7: 显式信任档位需确认意图（防误配放开权限）；
               直跑无交互确认渠道，先打警告；交互确认路径留 TUI/server 层 }
-            if ProfileParsed in [ppWorkspace, ppFullAccess] then
+            if EffProfileParsed in [ppWorkspace, ppFullAccess] then
               WriteLn(StdErr, 'warning: permission.profile=' +
-                PermissionProfileToStr(ProfileParsed) +
+                PermissionProfileToStr(EffProfileParsed) +
                 '（信任档位已启用：write/meta 免确认）');
           end
           else
             Rt.SetTools([]);
-          { M7×D19 刀 4：执行上下文固化——本次装配的权限/沙箱档位写入 meta
-            （每次 analyze 刷新；resume 报告/对比以此为基准） }
-          if Cfg <> nil then
-            Sess.RecordExecContext(PermissionProfileToStr(ProfileParsed),
-              SandboxModeToStr(ParseSandboxMode(Cfg.GetStr('tools.sandbox'))));
+          { M7×D19 刀 7: 显式沙箱档位注入（真实装配 = 显式声明；
+            InjectToolContextPerTool 按此注入 Exec 包装） }
+          if ReqSandbox <> '' then
+            Rt.SetSandboxMode(ParseSandboxMode(ReqSandbox));
+          { M7×D19 刀 4/7：执行上下文固化——显式旗标 = 部分更新
+            （仅请求维度写入，omit 维度保留会话现值=首创/沿用）；
+            无旗标保持每次刷新现状（analyze 续跑语义） }
+          if (ReqProfile <> '') or (ReqSandbox <> '') then
+          begin
+            RecText := Sess.SandboxProfile;
+            ReqText := Sess.SandboxMode;
+            if ReqProfile <> '' then
+              RecText := ReqProfile;
+            if ReqSandbox <> '' then
+              ReqText := ReqSandbox;
+            Sess.RecordExecContext(RecText, ReqText);
+          end
+          else if Cfg <> nil then
+            Sess.RecordExecContext(PermissionProfileToStr(EffProfileParsed),
+              EffSandboxStr);
           { M7×D19 刀 5：逻辑根 = 会话根（analyze 以进程 cwd 为逻辑根；
             工具 exec cwd/根内路径校验自此以该根为基准，与现状语义等同） }
           Rt.SetLogicalRoot(GetCwd);
@@ -1179,7 +1318,7 @@ begin
           WriteLn('_code888_completion() {');
           WriteLn('    local cur="${COMP_WORDS[COMP_CWORD]}"');
           WriteLn('    COMPREPLY=( $(compgen -W "version help analyze session tui server doctor completion');
-          WriteLn('        -r -c -s --config --tools --format --allow --deny" -- "$cur") )');
+          WriteLn('        -r -c -s --config --tools --format --allow --deny --profile --sandbox" -- "$cur") )');
           WriteLn('}');
           WriteLn('complete -F _code888_completion code888');
           Exit(0);

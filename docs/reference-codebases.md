@@ -76,6 +76,7 @@
 - **persona 只在显式请求时校验**：`requested_persona = None` 恒合法（不请求 = 继承源）；`Some(x) ≠ 源` → 拒绝。无 persona 请求但源有 → 合法。
 - **拒绝错误含 requested/source 双值**（grok error 文案：`Cannot resume with persona 'X': source used Y`）。
 - 校验顺序：type 先于 persona。
+- **code888 落地对照（2026-08-16，M7×D19 刀 7，cli `--profile`/`--sandbox`）**：硬校验面 = `sandbox_profile`+`sandbox_mode`（任一显式请求维度 drift → 退出 1，`error: exec context mismatch: requested <req> but session <id> recorded <rec>` 双值 + hint）；**仅显式请求校验**（omit 维度跟随会话记录，不校验——对齐 grok persona `requested_persona=None` 恒合法）；**语义归一化**（`''`≡`none`/`unspecified` 词面等价不误拒，防「补显式 none 被词面拒」摩擦）；拒绝不改写记录；无记录首显式请求=首创身份。否决点：codex/opencode 无执行上下文身份面（session 无 profile/sandbox 概念），无对照价值——本实现走 grok 线。
 - → code888 刀 4 映射：`sandbox_profile`/`sandbox_mode` 双档位为执行上下文「身份」；记录进 meta；恢复时对比 config（隐式请求面）→ **告知不拒绝**（config 变更=用户全局意图，非 per-call 身份覆写）；**显式请求面**（未来旗标）≠ 记录 → 拒绝（双值错误，当前无触发入口挂账）。
 
 ### 3.2 TUI / composer / slash
