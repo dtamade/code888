@@ -94,4 +94,18 @@ LoadSession（events 重放，已绿）
 | 4 | 不变量 8 固化：`sandbox_profile` 入 meta + resume 校验拒绝（依赖 D29 字段就绪） | session + phase1 |
 | 挂账 | runtime/工具执行 cwd 落逻辑根（工具目前 cwd 语义需另行摸底——若为独立大项，列为恢复闭环后置刀） | — |
 
-（2026-08-16：立项登记，未开工。）
+## 8. 进度
+
+### 刀 0 ✅（2026-08-16，并入刀 1 摸底）
+
+`LoadSession` 第 1138 行 `Loaded.FRoot := Meta.Root`——**meta.root 已填回 `Session.Root`**（`TSession.Root` 可读可写）。
+决策 A 主仓根来源 = `Session.Root`，无需反解 workspace-key；root 空（旧 meta 无逻辑根）→ 明确报错不猜 cwd。
+
+### 刀 1 ✅（2026-08-16，draft 登记时未开工 → 已收口，见 ROADMAP §8）
+
+- cli interface uses 增 `code888.workspace` / `code888.workspace.git` / `nextpas.core.git`（EGitError 来自 core.git facade re-export）。
+- 适配放 **cli（L1 最外层）**：`AttachFuncOpenRepository` 把 `OpenRepository` 异常包成 `TAttachFunc` 形状——依赖方向约束（workspace.git 子层不得反向 uses workspace 父层）。
+- 公开纯函数 `RestoreSessionWorkspace(Sess; out Ws; out AError)`：root 空 → 'session has no logical root'；`TWorkspace.Create(nil, @AttachFuncOpenRepository)` → `Dispatch(woAttach, Path=Sess.Root)`；失败从 `wekWorktreeOpFailed` 事件取原因并 Free。
+- `ReportWorkspaceRestore`：成功打印 `workspace: attached <root> (bound_main)`；失败打印 `workspace: unavailable: <reason>`——**尽力恢复 + 显式告知**（对照 opencode unavailable 对话框），不改退出码（会话已恢复是主结果，不 fail-closed 判死旧/非 git 会话）。
+- ccResume/ccContinue/ccSessionId 三分支接装配。
+- 门测 test-phase1 84→**85**：`TestRestoreSessionWorkspace`（真实 git 仓库 attach 成功 wsBoundMain / root 空报错 / 非 git 目录 EGitError 通道）。冒烟：`-s`/`-r` 在 git 仓库输出 `attached ... (bound_main)`，非 git 目录输出 `unavailable: Attach: Not a git repository: ...`。

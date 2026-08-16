@@ -142,11 +142,10 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
    门面边界冻结（core 反哺 `nextpas.core.process.sandbox`：纯数据 TSandboxSpec + 无 IO
    BuildBwrapCommand + BwrapAvailable 探测；fail-closed 不可用即拒）；三步排期见预研 §6，
    已全部收口（core 反哺 ×2 + code888 接线 + 门测登记，见 §8）
-4. **M7×D19 恢复语义闭环 —— 已立项（2026-08-16，[resume-closure-draft](./resume-closure-draft.md)）**：
-   会话×托管树绑定从「死缓存」变可执行状态——LoadSession 后实例化 TWorkspace（真实
-   TAttachFunc + IWorktreeLifecycle 注入）→ Attach 主仓 → BindWorktree 按绑定恢复 →
-   逻辑根落地；绑定失效结构化降级不静默；分刀 0-4（cli 恢复装配 → 绑定恢复 → TUI 接线 →
-   sandbox/profile 固化校验；runtime cwd 落逻辑根挂账）；首刀待授权
+4. **M7×D19 恢复语义闭环 —— 刀 0+1 已收口（2026-08-16，[resume-closure-draft](./resume-closure-draft.md)）**：
+   cli `-r`/`-c`/`-s` 恢复装配完成（TWorkspace 实例化 + Attach 主仓 + 状态打印，
+   test-phase1 85）；**刀 2 绑定恢复待授权**（读 BoundWorktreeId → FindWorktree →
+   BindWorktree，失效结构化降级）；刀 3 TUI 接线 / 刀 4 sandbox-profile 固化排队
 ```
 
 ---
@@ -393,3 +392,4 @@ make test-session
 - 2026-08-16：**M13 TUI 装配一致性（cli/TUI 收敛，TUI 缺口修复）** —— ① runtime 新增公开工厂 `BuildDefaultPermissionContext`（默认基线 + profile + config 白名单键单点通道）与合成 `TRuntime.EnablePhase3Tools`（RegisterPhase3Tools + SetTools(ListToolSpecs) + SetPermissionContext 单点装配），cli `BuildAnalyzePermissionContext` 改薄覆写（base 由 runtime 工厂提供，`--allow/--deny` 旗标覆写叠加）；② **TUI 装配缺口修复**：`TRuntimeBridge.NewBound` 此前漏接 `ApplyConfig`（agent.*/tools.exec_timeout_ms/tools.sandbox 等键在 TUI 路径不生效）且无工具装配（real provider 发工具调用将全失败）——现 `ApplyConfig` + `EnablePhase3Tools(BuildDefaultPermissionContext(ppUnspecified, …))` 与 cli ccAnalyze 对齐；`LaunchTui` 收 config（cli 移交生命周期，LaunchTui 末尾释放，nil 可选）；③ 门测 test-phase1 82→**83**（+1 工厂单测：profile 透传 / nil config 空白名单 / config 白名单键带出）；全量 13 门测绿 + check-modules 54 + docs-check 绿
 - 2026-08-16：**TUI 装配读 permission.profile（D-Deep7 挂账关闭）** —— runtime 新增公开 `PermissionProfileFromConfig`（config `permission.profile` 键 → 档位；nil → ppUnspecified；坏值 → ppReadOnly fail-closed，兜底 permission.ParsePermissionProfile）；cli 6 行内联提取收缩为单点调用（行为不变：schema 校验先行、提取延后）；TUI `NewBound` 上下文 profile 与 cli `--tools` 对齐（workspace/full-access 直接生效，**交互确认仍挂账**；server.agent 仍 ppUnspecified 挂账）；门测 test-phase1 83→**84**（+1：nil→unspecified / 键值 read-only）；全量 13 门测绿 + check-modules 54 + docs-check 绿
 - 2026-08-16：**M7×D19 恢复语义闭环 立项（[resume-closure-draft](./resume-closure-draft.md)，未开工）** —— 盘点结论：数据面（`BoundWorktreeId` 缓存 + events truth/meta 兜底）与编排面（TWorkspace 状态机 + TAttachFunc/IWorktreeLifecycle 注入）均已备，但 `TWorkspace` 无任何消费方实例化、cli `-r`/`-c`/`-s` 与 TUI resume 均只回放消息不 attach 工作树——绑定缓存是「死数据」；三仓实证（grok resume.rs 恢复身份校验、opencode project_id 绑定 + workspace-unavailable 对话框、codex thread-store resume 重放）→ 借鉴身份校验/失效显式告知；闭环链路 = LoadSession → 取绑定 → TWorkspace 实例化（真实注入）→ Attach 主仓 → BindWorktree → 逻辑根落地，失效结构化降级不静默；决策 A（attach 对象两段式 vs 直连）、决策 B（失效降级）、决策 C（不变量 8 sandbox/profile 固化挂刀 4）；分刀 0-4 + runtime cwd 落逻辑根挂账；§4 队列第 4 项登记
+- 2026-08-16：**M7×D19 恢复语义闭环 刀 0+1 收口（cli 恢复装配）** —— 刀 0 摸底：`LoadSession` 已 `FRoot := Meta.Root`（决策 A 主仓根来源 = `Session.Root`，root 空报错不猜 cwd）；刀 1：cli 增 `AttachFuncOpenRepository`（`OpenRepository` 异常 → `TAttachFunc` 形状，适配放 cli 因 workspace.git 子层不得反向 uses workspace 父层）+ 公开 `RestoreSessionWorkspace`（`TWorkspace.Create(nil, @适配)` → `Dispatch(woAttach, Path=Session.Root)`，失败从 `wekWorktreeOpFailed` 事件取原因）+ `ReportWorkspaceRestore`（成功 `attached <root> (bound_main)` / 失败 `unavailable: <reason>`——尽力恢复 + 显式告知对照 opencode，不改退出码）；ccResume/ccContinue/ccSessionId 分支接装配；门测 test-phase1 84→**85**（真实 git 仓库 attach / root 空 / 非 git 目录三路径）；冒烟：git 仓库 `-s`/`-r` → `attached ... (bound_main)`，非 git → `unavailable: Attach: Not a git repository: ...`；全量 13 门测绿 + check-modules 54 + docs-check 绿；刀 2（绑定恢复）待授权

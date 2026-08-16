@@ -18,6 +18,7 @@ uses
   nextpas.core.time,
   nextpas.core.time.cpu,
   nextpas.core.json.value,
+  nextpas.core.git,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -27,6 +28,7 @@ uses
   code888.tools,
   code888.config,
   code888.workspace.permission,
+  code888.workspace,
   code888.cli,
   code888.version,
   code888.hooks.executor;
@@ -355,6 +357,59 @@ begin
       'profile key read-only');
   finally
     Cfg.Free;
+  end;
+end;
+
+{ M7×D19 恢复语义闭环(刀 1):会话 → 工作树恢复装配。
+  ① 真实 git 仓库 attach 成功 → wsBoundMain + 逻辑根；② root 空 → 明确报错；
+  ③ 非 git 目录 → attach failed（EGitError 通道） }
+procedure TestRestoreSessionWorkspace;
+var
+  Seq: Integer;
+  RepoPath, NonGitPath: string;
+  Mgr: IGitManager;
+  Sess: TSession;
+  Ws: TWorkspace;
+  Err: string;
+begin
+  { ① 真实 git 仓库（空仓库即可：OpenRepository 只要求 IsRepository） }
+  Inc(Seq);
+  RepoPath := PathJoinN([GetTempDir, 'code888_restore_' + IntToStr(Seq)]);
+  if Exists(RepoPath) then RemoveAll(RepoPath);
+  MkdirAll(RepoPath, PermDirDefault);
+  Mgr := NewGitManager;
+  Mgr.Initialize;
+  Mgr.InitRepository(RepoPath, False);
+  Sess := TSession.Create('s-restore-ok', RepoPath);
+  try
+    CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err), 'attach ok: ' + Err);
+    CheckTrue(Ws.State = wsBoundMain, 'state wsBoundMain');
+    CheckEqual(RepoPath, Ws.Root, 'logical root = repo path');
+    Ws.Free;
+  finally
+    Sess.Free;
+  end;
+
+  { ② root 空：不猜 cwd，明确报错 }
+  Sess := TSession.Create('s-restore-noroot', '');
+  try
+    CheckFalse(RestoreSessionWorkspace(Sess, Ws, Err), 'no root fails');
+    CheckTrue(Err <> '', 'error message present');
+  finally
+    Sess.Free;
+  end;
+
+  { ③ 非 git 目录：EGitError → attach failed }
+  Dec(Seq);
+  NonGitPath := PathJoinN([GetTempDir, 'code888_restore_plain_' + IntToStr(Seq)]);
+  if Exists(NonGitPath) then RemoveAll(NonGitPath);
+  MkdirAll(NonGitPath, PermDirDefault);
+  Sess := TSession.Create('s-restore-nongit', NonGitPath);
+  try
+    CheckFalse(RestoreSessionWorkspace(Sess, Ws, Err), 'non-git fails');
+    CheckTrue(Err <> '', 'error message present');
+  finally
+    Sess.Free;
   end;
 end;
 
@@ -5115,6 +5170,7 @@ begin
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
   T.Test('runtime default perm ctx factory (M13 assemble)', @TestBuildDefaultPermissionContext);
   T.Test('runtime permission profile from config (M13/D-Deep7)', @TestPermissionProfileFromConfig);
+  T.Test('cli restore session workspace (M7xD19 knife-1)', @TestRestoreSessionWorkspace);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
