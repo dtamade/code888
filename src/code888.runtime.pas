@@ -216,6 +216,9 @@ type
     procedure SetHookRegistry(AHooks: THookRegistry);
     { M8/M9: 从 TOML 配置应用编排 setter；缺失键不改（保持 setter 默认） }
     procedure ApplyConfig(const ACfg: TConfig);
+    { M13 装配一致性：工具装配合成——RegisterPhase3Tools + SetTools(ListToolSpecs)
+      + SetPermissionContext(ACtx) 单点；cli/TUI 装配入口共用（TUI 此前漏接） }
+    procedure EnablePhase3Tools(const ACtx: TPermissionContext);
     { S10: 审批存储 + 确认回调 }
     procedure SetApprovalStore(const AStore: TApprovalStore);
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
@@ -243,6 +246,12 @@ type
   end;
 
 function AgentStateToStr(const S: TAgentState): string;
+
+{ M13 装配一致性：默认权限上下文工厂——默认基线 + profile 档位 + config 白名单键
+  （tools.exec_allowlist / tools.net_allowed_domains）；纯数据无 IO，cli/TUI 装配共用。
+  --allow/--deny 覆写是 cli 旗标概念，由 cli BuildAnalyzePermissionContext 叠加。 }
+function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
+  const ACfg: TConfig): TPermissionContext;
 
 { D29: config 值 → 档位（'bwrap'→sbmBwrap；空/未知 → sbmNone fail-closed 到最保守）。
   字符串字面量唯一入口——cli schema enum 与 ApplyConfig 均经此/反向函数，
@@ -303,6 +312,19 @@ begin
     asCancelled: Result := 'Cancelled';
     asFailed: Result := 'Failed';
     asPausedWorkspace: Result := 'PausedWorkspace';
+  end;
+end;
+
+function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
+  const ACfg: TConfig): TPermissionContext;
+begin
+  Result := DefaultPermissionContext;
+  Result.Profile := AProfile;
+  { 白名单键通道——Exec 命令主名 / Net 域名（空=全 deny 不变）；config 缺省不改 }
+  if ACfg <> nil then
+  begin
+    Result.ExecAllowlist := ACfg.GetStrArray('tools.exec_allowlist');
+    Result.NetAllowlist := ACfg.GetStrArray('tools.net_allowed_domains');
   end;
 end;
 
@@ -1024,6 +1046,13 @@ begin
     前置校验 BwrapAvailable，fail-closed）；tools.sandbox_writable → 可写挂载 }
   FSandboxMode := ParseSandboxMode(ACfg.GetStr('tools.sandbox', 'none'));
   FSandboxWritable := ACfg.GetStrArray('tools.sandbox_writable');
+end;
+
+procedure TRuntime.EnablePhase3Tools(const ACtx: TPermissionContext);
+begin
+  RegisterPhase3Tools;
+  SetTools(ListToolSpecs);
+  SetPermissionContext(ACtx);
 end;
 
 procedure TRuntime.InjectToolContextPerTool;

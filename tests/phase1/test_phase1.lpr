@@ -302,6 +302,37 @@ begin
   end;
 end;
 
+{ M13 装配一致性:runtime 默认权限上下文工厂——基线 + profile + config 白名单键
+  （cli BuildAnalyzePermissionContext 与 TUI 装配共用的基座） }
+procedure TestBuildDefaultPermissionContext;
+var
+  C: TPermissionContext;
+  Cfg: TConfig;
+  CfgPath: string;
+begin
+  { 无 config：默认基线 + profile 透传 }
+  C := BuildDefaultPermissionContext(ppReadOnly, nil);
+  CheckTrue(C.Profile = ppReadOnly, 'profile read-only');
+  CheckTrue(C.AllowClasses = [], 'allow empty');
+  CheckEqual(Int64(0), Int64(Length(C.ExecAllowlist)), 'allowlist empty (nil config)');
+  CheckEqual(Int64(0), Int64(Length(C.NetAllowlist)), 'net empty (nil config)');
+
+  { config 白名单键带出（与 BuildAnalyzePermissionContext 同一来源） }
+  CfgPath := PathJoinN(['/tmp/code888-cfg', 'default-ctx.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[tools]' + #10 +
+    'exec_allowlist = ["git"]' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    C := BuildDefaultPermissionContext(ppUnspecified, Cfg);
+    CheckEqual(Int64(1), Int64(Length(C.ExecAllowlist)), 'allowlist from config');
+    CheckEqual('git', C.ExecAllowlist[0], 'allowlist value');
+  finally
+    Cfg.Free;
+  end;
+end;
+
 { D19: session list 纯格式化（plain/JSON 含 bound_worktree_id）+ 命令解析 }
 procedure TestSessionListFormat;
 var
@@ -5057,6 +5088,7 @@ begin
   T.Test('cli --allow/--deny (M11)', @TestCliM11AllowDeny);
   T.Test('cli build analyze perm ctx single point (M11/D-Deep7)', @TestBuildAnalyzePermissionContext);
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
+  T.Test('runtime default perm ctx factory (M13 assemble)', @TestBuildDefaultPermissionContext);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);

@@ -30,6 +30,8 @@ uses
   code888.provider.assemble,
   code888.session,
   code888.runtime,
+  code888.config,
+  code888.workspace.permission,
   code888.tui.complete,
   code888.tui.foldpersist,
   code888.tui.port;
@@ -42,6 +44,9 @@ type
     FRoot: string;
     FSession: TSession;
     FRuntime: TRuntime;
+    { M13 装配一致性:cli 移交的 config(不 owns;LaunchTui 末尾释放;
+      NewBound 每轮 ApplyConfig + 默认上下文工厂读白名单键) }
+    FConfig: TConfig;
     FLock: INativeMutex;
     FMirror: TSessionSnapshot;
     FVersion: Int64;
@@ -68,7 +73,7 @@ type
     procedure RunOptimizeOnce(const AText: string);
     procedure SetOptimizeDone(const AOut: string; AOk: Boolean);
   public
-    constructor Create(const AHome, ARoot: string);
+    constructor Create(const AHome, ARoot: string; const ACfg: TConfig = nil);
     destructor Destroy; override;
     { S33：补全目录条目（只读单层；隐藏剔除；会话根内） }
     function ListDir(const ABase: string): TDirEntryArray;
@@ -175,11 +180,13 @@ begin
   end;
 end;
 
-constructor TRuntimeBridge.Create(const AHome, ARoot: string);
+constructor TRuntimeBridge.Create(const AHome, ARoot: string;
+  const ACfg: TConfig);
 begin
   inherited Create;
   FHome := AHome;
   FRoot := ARoot;
+  FConfig := ACfg;  { cli 移交的 config（不 owns；LaunchTui 末尾释放） }
   FLock := Mutex;
   FPool := ThreadPool(1);
   { 初始装配：UI 首帧即有快照（空会话 / 后续可换）}
@@ -212,6 +219,13 @@ begin
   FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
   FRuntime := TRuntime.Create;
   FRuntime.BindSession(FSession, False);
+  { M13 装配一致性：config → runtime 全链路（与 cli 对齐；TUI 此前漏接，
+    agent.*/tools.exec_timeout_ms/tools.sandbox 等键在 TUI 路径不生效）；
+    工具装配 + 默认上下文（无 --allow/--deny，profile 未配置） }
+  if FConfig <> nil then
+    FRuntime.ApplyConfig(FConfig);
+  FRuntime.EnablePhase3Tools(
+    BuildDefaultPermissionContext(ppUnspecified, FConfig));
   { S25：provider 配置装配——env 驱动真实 provider，缺省 fake 兜底；
     S33b：桥再持同一实例供优化线程直取（Turn 用 FRuntime 内引用） }
   FProvider := ResolveConfiguredProvider;

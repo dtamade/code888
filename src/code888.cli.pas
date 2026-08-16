@@ -220,16 +220,11 @@ end;
 function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
 begin
-  Result := DefaultPermissionContext;
+  { 默认基线 + profile + config 白名单键由 runtime 工厂单点提供；
+     --allow/--deny 覆写是 cli 旗标概念，在此叠加 }
+  Result := BuildDefaultPermissionContext(AProfile, ACfg);
   Result.AllowClasses := AAllowCls;
   Result.DenyClasses := ADenyCls;
-  Result.Profile := AProfile;
-  { S12: config 白名单键通道——Exec 命令主名 / Net 域名（空=全 deny 不变） }
-  if ACfg <> nil then
-  begin
-    Result.ExecAllowlist := ACfg.GetStrArray('tools.exec_allowlist');
-    Result.NetAllowlist := ACfg.GetStrArray('tools.net_allowed_domains');
-  end;
 end;
 
 function SessionMetaToPlain(const AList: TSessionMetaArray): string;
@@ -686,9 +681,9 @@ begin
     ccTui:
       begin
         { M13 S23: 真终端主循环入口（装配见 code888.tui.launch）；
-          TUI 长生命周期，先释放 cli config（TUI 内部自有配置面） }
-        Cfg.Free;
-        Exit(LaunchTui(ttGrokNight));
+          config 生命周期移交 TUI（长生命周期；LaunchTui 末尾释放），
+          TUI 内 ApplyConfig + 工具装配与 cli 对齐（M13 装配一致性） }
+        Exit(LaunchTui(ttGrokNight, Cfg));
       end;
     ccResume:
       begin
@@ -829,9 +824,7 @@ begin
           begin
             { M11 S2: --tools 装配内置工具 + 权限上下文（BuildAnalyzePermissionContext
               单点组装：默认基线 + allow/deny + profile + 白名单键） }
-            RegisterPhase3Tools;
-            Rt.SetTools(ListToolSpecs);
-            Rt.SetPermissionContext(
+            Rt.EnablePhase3Tools(
               BuildAnalyzePermissionContext(AllowCls, DenyCls, ProfileParsed, Cfg));
             { D-Deep7: 显式信任档位需确认意图（防误配放开权限）；
               直跑无交互确认渠道，先打警告；交互确认路径留 TUI/server 层 }

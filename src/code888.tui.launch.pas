@@ -12,9 +12,12 @@ unit code888.tui.launch;
 interface
 
 uses
+  code888.config,
   code888.tui.theme;
 
-function LaunchTui(const AThemeId: TTuiThemeId): Integer;
+{ M13 S23: TUI 装配入口；ACfg 可选（cli 移交；nil=无配置）。
+  config 由 LaunchTui 消费（TRuntimeBridge 内 ApplyConfig），末尾释放。 }
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer;
 
 implementation
 
@@ -27,7 +30,7 @@ uses
   code888.tui.runtimeport,
   code888.tui.loop;
 
-function LaunchTui(const AThemeId: TTuiThemeId): Integer;
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig): Integer;
 var
   Th: TTuiTheme;
   Sess: TuiSession;
@@ -37,7 +40,7 @@ var
 begin
   Th := TuiThemeBuild(AThemeId);
   Sess := TuiSession.Create(Th);
-  Br := TRuntimeBridge.Create(Code888Home, GetCwd);
+  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg);
   try
     Lp := TuiAppLoop.Create(Sess, Br, Th);
     try
@@ -54,6 +57,8 @@ begin
     Br.Free;
     Sess.Free;
   end;
+  { config 消费完毕（TRuntimeBridge 各 NewBound 已读）；cli 移交后不再持有 }
+  ACfg.Free;
   Result := 0;
 end;
 
