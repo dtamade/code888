@@ -1,0 +1,97 @@
+# M7×D19 恢复语义闭环 预研契约（draft）
+
+> 对照登记：design-conventions §7 **D19**（绑定缓存）· **D15/D23**（分桶/会话恢复命令）· session CONTRACT §3.8（resume 固化 sandbox/profile）· reference-codebases **§3.1**（会话/resume 对照）。
+> 预研日期：2026-08-16。本文件先钉死现状盘点、闭环定义与分刀排期；实现按刀收口，每刀完成后更新本文件 + ROADMAP §8。
+
+## 1. 结论摘要
+
+| 结论 | 说明 |
+|------|------|
+| **数据面已备（D19）** | `TSessionMeta.BoundWorktreeId` → `meta.json bound_worktree_id`；events 重放为 truth、meta 兜底；`TSession.BoundWorktreeId` 属性 + 快照字段可用。 |
+| **编排面已备（M6/M7）** | `TWorkspace` 9 态状态机 + `TAttachFunc` 回调注入（真实实现 = `code888.workspace.git.OpenRepository`）+ `IWorktreeLifecycle` 注入（真实实现 = `TWorktreeLifecycle`，含 `FindWorktree(id)` id→path 解析）。 |
+| **但消费路径全缺口** | `TWorkspace` **无任何消费方实例化**；cli `-r`/`-c`/`-s` 恢复只回放消息并打印计数，不 attach 工作树；TUI resume 只 `OpenOrCreateSession`，逻辑根为空；server 只在 session 层。绑定缓存是「死数据」——无人把它变成可执行状态。 |
+| **本刀目标** | 闭合「会话×托管树绑定 → attach → 校验 → 逻辑根落地」链：恢复会话后实例化 TWorkspace（真实注入），按绑定恢复工作树状态，逻辑根即工具执行的正确工作目录基础；绑定失效明确报错/降级，不静默。 |
+| **与 D29/D-Deep7 分层** | 恢复语义闭环是**编排/状态层**；sandbox（OS 隔离）与 profile（裁决语义）是**执行层**——本刀只落编排，执行层不在此刀（不变量 8 固化校验统一挂刀 4）。 |
+
+## 2. 三仓对照（2026-08-16 实证，索引归 reference-codebases §3.1）
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 会话恢复核心 | `thread-store` resume：`for_resume`/`record_resume_history` 把历史 rollout 重放进 metadata（`thread_metadata_sync.rs`）；resume 参数即 thread 标识 | session 投影 + **`session_project_idx` 项目绑定**（`session/sql.ts`）；恢复后会话归属 project_id；workspace 不可用 → `dialog-workspace-unavailable` 对话框降级 | pager 会话重放恢复（leader crash 后按 session 恢复、primary 概念）；`resume.rs` **身份校验**：`subagent_type`/`persona` 与源不符 → 明确报错拒绝 |
+| 会话×workspace 绑定 | 无显式绑定（worktree 是 isolation 模式，resume 靠 cwd 承接） | project_id 绑定（项目级，非托管树级） | 按 cwd 分桶 + updates.jsonl/summary（会话归属工作区，code888 D19 已借鉴分桶） |
+| 失效/降级语义 | —（无托管树绑定面） | workspace 不可用 → **UI 对话框**（显式告知，不静默） | restore 失败 → 记录并跳过，primary 回退次新 |
+
+**可借鉴**：grok `resume.rs` 的「恢复身份校验，不符拒绝」→ code888 不变量 8 的 sandbox/profile 固化校验（挂刀 4，已在 session CONTRACT §3.8 登记）；opencode「workspace-unavailable 显式告知」→ code888 绑定失效**结构化错误 + 明确提示 + 可选降级**，不静默。
+**否决/收窄**：codex 无托管树绑定面，不构成对照；opencode 项目级绑定粒度（非托管树）——code888 绑定是 **worktree 级**（D19 已冻，比 opencode 更细）。
+
+## 3. 现状盘点
+
+### 3.1 数据面（已冻结，不动）
+
+- `TSessionMeta.BoundWorktreeId` + `TSession.BoundWorktreeId`（events 重放 truth、meta 兜底）；`session list` 已展示 `bound=`。
+- `meta.json` 含逻辑根、标题、时间、模型、计数（§6.1 冻结布局）。
+
+### 3.2 编排面（已冻结，解锁消费）
+
+- `TWorkspace.Create(ALifecycle, AAttachFunc)`：9 态状态机，`Dispatch(woAttach)` → `wsBoundMain`；`woBindWorktree(TargetId)` → `wsBoundWorktree`；逻辑根唯一所有权（Agent 不 chdir）。
+- `TAttachFunc = function(Path; out Root, Error): Boolean`：真实实现 `code888.workspace.git.OpenRepository`（需薄适配：异常 → Error 串）。
+- `IWorktreeLifecycle.FindWorktree(id, out entry)`：id → 托管树 path/base_ref（`TWorktreeEntryArray` 来自 store）。
+- CONTRACT 不变量 7：绑定 worktree 时 trust 沿主仓根继承（`.git` 指针文件解析，零 git 调用）——**恢复应先 attach 主仓再 bind 托管树**，信任语义自动继承。
+
+### 3.3 消费路径缺口（本刀要补）
+
+| 消费方 | 现状 | 缺口 |
+|--------|------|------|
+| cli `-r <id>` | `LoadSessionById` → 打印 messages/events 计数 → 退出 0 | 不 attach、无逻辑根、绑定缓存未用 |
+| cli `-c`（D23） | `FindRecent` → `LoadSession` → 打印 | 同上 |
+| cli `-s <id>` | 有则 Load 无则 Create | 同上 |
+| TUI resume | `NewBound` → `OpenOrCreateSession` + runtime 装配 | 无 TWorkspace、逻辑根='' |
+| server | session 池，纯消息面 | 无工作树语义（维持挂账，不在本刀） |
+
+## 4. 闭环定义（目标态链路）
+
+`resume/continue/session-id/TUI-resume` 统一走（先 cli 后 TUI）：
+
+```
+LoadSession（events 重放，已绿）
+  → 取 BoundWorktreeId（events truth、meta 兜底，已绿）
+  → 实例化 TWorkspace（注入真实 TWorktreeLifecycle + OpenRepository 适配的 TAttachFunc）
+  → [无绑定] Attach(主仓根)             → wsBoundMain，逻辑根=主仓根
+  → [有绑定] Attach(主仓根) → BindWorktree(id) → wsBoundWorktree，逻辑根=托管树
+  → 校验：FindWorktree(id) 失败 →
+        结构化错误（TWorktreeRecovery.Gone/已 GC）+ 明确提示 + 可选降级为无绑定恢复
+  → 逻辑根落地 → 装配运行时（工具/文件面以逻辑根为工作目录基础）
+```
+
+### 关键决策点（刀开工时验证）
+
+- **决策 A：attach 对象**。倾向 **A1 两段式（Attach 主仓 → BindWorktree(id)）**：信任沿主仓根继承（不变量 7）+ 复用既有 op 序列；托管树 path 由 `FindWorktree` 解析。备选 A2 直接 attach 托管树（少一步，但丢主仓信任继承语义）。主仓根来源：`meta.json root`（需刀 1 确认 LoadSession 是否填回）或 workspace-key 反解；若均不可得 → A2 兜底，附判别记录。
+- **决策 B：绑定失效降级**。`FindWorktree` 不存在/GC 已清 → `recVerifyRef` 类结构化错误 + 「绑定已失效（worktree 已删除/回收），已降级为无绑定恢复」提示；**不静默**、不自动新建（新建是显式 op）。对照 opencode unavailable 对话框的显式告知。
+- **决策 C：不变量 8 固化**（挂刀 4）：`sandbox_profile` 入 meta（D29 后字段就绪）+ resume 请求与 meta 不一致 → 拒绝（对照 grok resume 身份校验 + `SandboxStartup::Conflict`）。本刀不落，保持挂账。
+
+## 5. 接入面（拟定，刀 1 冻结）
+
+- `code888.cli`：ccResume/ccContinue/ccSessionId 分支装配 TWorkspace + 打印恢复状态（attach 结果/逻辑根/绑定），复用 `TAttachFunc` 适配（`OpenRepository` 包装为回调）。
+- 新最小适配点（建议放 `code888.workspace.git`：`AttachFuncForOpen`——把 `OpenRepository` 异常包成 `TAttachFunc` 形状；纯薄层，不引入新模块）。
+- TUI：`TRuntimeBridge.NewBound` 后接 attach（刀 3），快照补逻辑根/状态展示。
+
+## 6. 验收（DoD）
+
+1. cli `-r <id>` / `-c` 恢复后：TWorkspace 状态 `wsBoundMain`/`wsBoundWorktree` 正确、逻辑根落地、`session list` 绑定缓存不被破坏
+2. 绑定失效（构造已 GC 的 id）：明确结构化错误 + 降级提示，无静默
+3. TUI resume 后逻辑根/工作树状态可见（快照/状态栏）
+4. 全量 13 门测绿（workspace/phase1 扩用例；TUI 视 UI 展示）+ check-modules + docs-check
+5. reference-codebases §3.1 补恢复对照实证节；ROADMAP §8 登记
+
+## 7. 分刀排期
+
+| 刀 | 内容 | 门测 |
+|----|------|------|
+| 0 | 确认决策 A 前置：`LoadSession` 后 `meta.root` 是否填回 `Session.Root`；三仓对照细节实证入库 | 无新增（摸底记录） |
+| 1 | cli `-r`/`-c`/`-s` 恢复装配：`TAttachFunc` 适配 + TWorkspace 实例化 + Attach 主仓 + 恢复状态打印 | workspace + phase1（+恢复集成用例） |
+| 2 | 绑定恢复：读 `BoundWorktreeId` → `FindWorktree` → BindWorktree（或 A2）；失效结构化降级 | workspace + phase1（失效降级用例） |
+| 3 | TUI resume 接线：NewBound 后 attach + 快照/状态栏逻辑根展示 + 错误提示 | test-tui（如涉 UI 展示） |
+| 4 | 不变量 8 固化：`sandbox_profile` 入 meta + resume 校验拒绝（依赖 D29 字段就绪） | session + phase1 |
+| 挂账 | runtime/工具执行 cwd 落逻辑根（工具目前 cwd 语义需另行摸底——若为独立大项，列为恢复闭环后置刀） | — |
+
+（2026-08-16：立项登记，未开工。）
