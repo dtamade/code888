@@ -252,6 +252,10 @@ function AgentStateToStr(const S: TAgentState): string;
   --allow/--deny 覆写是 cli 旗标概念，由 cli BuildAnalyzePermissionContext 叠加。 }
 function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
   const ACfg: TConfig): TPermissionContext;
+{ M13/D-Deep7: config `permission.profile` 键 → 档位（nil → ppUnspecified；
+  坏值 → ppReadOnly fail-closed，兜底在 permission.ParsePermissionProfile）。
+  cli/TUI 装配共用同一提取点；cli 先行 schema 校验（坏值退出码 3）。 }
+function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
 
 { D29: config 值 → 档位（'bwrap'→sbmBwrap；空/未知 → sbmNone fail-closed 到最保守）。
   字符串字面量唯一入口——cli schema enum 与 ApplyConfig 均经此/反向函数，
@@ -326,6 +330,14 @@ begin
     Result.ExecAllowlist := ACfg.GetStrArray('tools.exec_allowlist');
     Result.NetAllowlist := ACfg.GetStrArray('tools.net_allowed_domains');
   end;
+end;
+
+function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
+begin
+  if ACfg = nil then
+    Result := ppUnspecified
+  else
+    Result := ParsePermissionProfile(ACfg.GetStr('permission.profile'));
 end;
 
 function ParseSandboxMode(const AValue: string): TSandboxMode;

@@ -221,11 +221,12 @@ begin
   FRuntime.BindSession(FSession, False);
   { M13 装配一致性：config → runtime 全链路（与 cli 对齐；TUI 此前漏接，
     agent.*/tools.exec_timeout_ms/tools.sandbox 等键在 TUI 路径不生效）；
-    工具装配 + 默认上下文（无 --allow/--deny，profile 未配置） }
+    工具装配 + 上下文（profile 从 config 提取，与 cli --tools 对齐；
+    暂无交互确认——workspace/full-access 直接生效，确认留后置刀） }
   if FConfig <> nil then
     FRuntime.ApplyConfig(FConfig);
   FRuntime.EnablePhase3Tools(
-    BuildDefaultPermissionContext(ppUnspecified, FConfig));
+    BuildDefaultPermissionContext(PermissionProfileFromConfig(FConfig), FConfig));
   { S25：provider 配置装配——env 驱动真实 provider，缺省 fake 兜底；
     S33b：桥再持同一实例供优化线程直取（Turn 用 FRuntime 内引用） }
   FProvider := ResolveConfiguredProvider;

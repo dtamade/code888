@@ -641,10 +641,9 @@ begin
   end;
 
   { D-Deep7: `permission.profile` 提前提取——config 在下方即释放，
-    装载到权限上下文在 ccAnalyze --tools 分支；缺省未配置 → ppUnspecified }
-  ProfileParsed := ppUnspecified;
-  if Cfg <> nil then
-    ProfileParsed := ParsePermissionProfile(Cfg.GetStr('permission.profile'));
+    装载到权限上下文在 ccAnalyze --tools 分支；缺省未配置 → ppUnspecified
+    （提取单点 = runtime.PermissionProfileFromConfig，cli/TUI 共用） }
+  ProfileParsed := PermissionProfileFromConfig(Cfg);
 
   { D29: tools.sandbox=bwrap 但 bwrap 不可用 → 退出码 3（fail-closed，
     不做静默降级直跑——对照 grok 探测失败落 off 的反例否决） }

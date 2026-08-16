@@ -333,6 +333,31 @@ begin
   end;
 end;
 
+{ M13/D-Deep7: config `permission.profile` 提取单点——nil → 未启用；
+  键值 → 档位（坏值 fail-closed 到 read-only，permission 层兜底） }
+procedure TestPermissionProfileFromConfig;
+var
+  Cfg: TConfig;
+  CfgPath: string;
+begin
+  { nil config → ppUnspecified }
+  CheckTrue(PermissionProfileFromConfig(nil) = ppUnspecified,
+    'nil config unspecified');
+
+  CfgPath := PathJoinN(['/tmp/code888-cfg', 'profile-from-config.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[permission]' + #10 +
+    'profile = "read-only"' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    CheckTrue(PermissionProfileFromConfig(Cfg) = ppReadOnly,
+      'profile key read-only');
+  finally
+    Cfg.Free;
+  end;
+end;
+
 { D19: session list 纯格式化（plain/JSON 含 bound_worktree_id）+ 命令解析 }
 procedure TestSessionListFormat;
 var
@@ -5089,6 +5114,7 @@ begin
   T.Test('cli build analyze perm ctx single point (M11/D-Deep7)', @TestBuildAnalyzePermissionContext);
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
   T.Test('runtime default perm ctx factory (M13 assemble)', @TestBuildDefaultPermissionContext);
+  T.Test('runtime permission profile from config (M13/D-Deep7)', @TestPermissionProfileFromConfig);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
