@@ -198,6 +198,12 @@ type
     { S3 工具执行闭环：权限裁决上下文 + 工具执行上下文 }
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
+    { M7×D19 刀 5：逻辑根装配——统一设权限/工具上下文根（exec cwd + 根内
+      路径校验）。恢复语义 = TWorkspace.Root（托管树绑定→托管树）；
+      analyze/新建 = 会话根。EnablePhase3Tools 后调用覆盖默认空根。 }
+    procedure SetLogicalRoot(const ARoot: string);
+    { M7×D19 刀 5：当前工具逻辑根（可观测/测试/诊断） }
+    property ToolLogicalRoot: string read FToolCtx.LogicalRoot;
     procedure SetMaxToolRounds(AMax: Integer);
     { M8 S11: Turn 预算限额（转发 session；0=无限） }
     procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
@@ -754,6 +760,12 @@ end;
 procedure TRuntime.SetToolContext(const ACtx: TToolContext);
 begin
   FToolCtx := ACtx;
+end;
+
+procedure TRuntime.SetLogicalRoot(const ARoot: string);
+begin
+  FPermCtx.LogicalRoot := ARoot;
+  FToolCtx.LogicalRoot := ARoot;
 end;
 
 procedure TRuntime.SetMaxToolRounds(AMax: Integer);

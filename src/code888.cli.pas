@@ -882,6 +882,9 @@ begin
           if Cfg <> nil then
             Sess.RecordExecContext(PermissionProfileToStr(ProfileParsed),
               SandboxModeToStr(ParseSandboxMode(Cfg.GetStr('tools.sandbox'))));
+          { M7×D19 刀 5：逻辑根 = 会话根（analyze 以进程 cwd 为逻辑根；
+            工具 exec cwd/根内路径校验自此以该根为基准，与现状语义等同） }
+          Rt.SetLogicalRoot(GetCwd);
           try
             Rt.RunTurnText(Prompt);
             if Fmt = 'plain' then

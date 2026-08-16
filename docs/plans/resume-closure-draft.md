@@ -91,8 +91,9 @@ LoadSession（events 重放，已绿）
 | 1 | cli `-r`/`-c`/`-s` 恢复装配：`TAttachFunc` 适配 + TWorkspace 实例化 + Attach 主仓 + 恢复状态打印 | workspace + phase1（+恢复集成用例） |
 | 2 | 绑定恢复：读 `BoundWorktreeId` → `FindWorktree` → BindWorktree（或 A2）；失效结构化降级 | workspace + phase1（失效降级用例） |
 | 3 | TUI resume 接线：NewBound 后 attach + 快照/状态栏逻辑根展示 + 错误提示 | test-tui（如涉 UI 展示） |
-| 4 | 不变量 8 固化：`sandbox_profile` 入 meta + resume 校验拒绝（依赖 D29 字段就绪） | session + phase1 |
-| 挂账 | runtime/工具执行 cwd 落逻辑根（工具目前 cwd 语义需另行摸底——若为独立大项，列为恢复闭环后置刀） | — |
+| 4 | 不变量 8 固化：`sandbox_profile` 入 meta + resume 校验/告知（依赖 D29 字段就绪） | session + phase1 |
+| 5 | 工具/权限上下文逻辑根装配（exec cwd 落逻辑根——摸底结论：tools 已支持 LogicalRoot 但生产装配从未注入，恢复语义最末一环） | runtime(phase1) + TUI |
+| 挂账 | `CanonicalRoot`（符号链接防护，需 workspace realpath IO）；显式身份旗标（拒绝触发面） | — |
 
 ## 8. 进度
 
@@ -144,4 +145,11 @@ LoadSession（events 重放，已绿）
   - **拒绝（基础设施就位，触发面挂账）**：显式请求面 = 未来 analyze 会话旗标组合 / `--profile` `--sandbox` 覆写旗标（D23 会话旗标冻结面之外的新旗标层）；届时用 CompareResumeExecContext 的 ARecText/AReqText 构造拒绝错误。CONTRACT 注明。
 - 门测：test-session 37→**39**（meta round-trip 含新旧兼容 + RecordExecContext 持久/非持久）；phase1 85→**86**（CompareResumeExecContext match/drift/无记录/note 双值）；test-tui 19→**20**（test_loop exec context drift note：确定性记录会话 + resume 对比；20 连跑稳定）。check-modules 55 不变（无新单元）。冒烟：全量 13 门测 791 passed + smoke-tui 28 轮。
 - **flaky 排查记录**：drift 用例早期偶发失败——根因 `TRuntimeBridge.Create → NewBound('')` 随机会话 id（s-时间-tick），Br2 构造与 Br1 的 id 碰撞时直接复用会话：首次装配已刷新记录为当前 config，随后 ResumeSession 二次装配对比 match → note 清空。**测试构造问题非产品缺陷**（产品 resume 是显式单次动作）；改确定性记录会话构造后稳定。
-- 挂账：runtime 工具执行 cwd 落逻辑根；显式身份旗标（拒绝触发面，需 analyze 会话旗标组合接通）。
+- 挂账：显式身份旗标（拒绝触发面，需 analyze 会话旗标组合接通）；工具逻辑根装配已收口为刀 5。
+
+### 刀 5 ✅（2026-08-16，工具/权限上下文逻辑根装配——恢复语义闭环最末一环）
+
+- **摸底结论**：tools exec/文件工具早已支持 `TToolContext.LogicalRoot`（exec `RunIn(…, LogicalRoot)` cwd；`IsPathSafe`/`PathJoinN([LogicalRoot, rel])` 根内解析），但 **`SetToolContext` 生产代码零调用**（仅 tests 19 处直接注入）、runtime 构造 `FToolCtx.LogicalRoot := ''`、`EnablePhase3Tools` 只设 `FPermCtx` → **工具一直在进程 cwd 隐含根下跑，恢复闭环建好的逻辑根（尤其托管树绑定=逻辑根）从未喂给工具**——恢复语义名存实亡。另 `FPermCtx.CanonicalRoot`（符号链接防御）需 realpath IO，留挂账。
+- **实现**：runtime 增公开 `SetLogicalRoot(const ARoot: string)`（统一设 `FPermCtx.LogicalRoot` + `FToolCtx.LogicalRoot` 两处；装配点在 EnablePhase3Tools 后调用覆盖默认空根）+ 只读 `ToolLogicalRoot` property（可观测/测试/诊断）。装配点：cli analyze → `SetLogicalRoot(GetCwd)`（analyze 逻辑根=进程 cwd，行为与现状等同、安全不变）；TUI NewBound → 恢复成功 `FWs.Root`（wsBoundWorktree=托管树 / wsBoundMain=主仓根）、失败回退 `FSession.Root`、再回退 `FRoot`——**托管树绑定场景工具 cwd 首次真正落托管树**。
+- 门测：phase1 86→**87**（`TestLogicalRootAssembly`：SetLogicalRoot 注入面 `ToolLogicalRoot` 断言 + exec cwd 端到端——`pwd` 输出=逻辑根、相对路径 marker 根内解析；排查过程印证 exec 白名单空表 fail-closed 全拒 + ExecCap NeedsConfirm 需回调——测试按真实装配语义补白名单/回调，非产品缺陷）；existing ToolExec 测试语义不变；全量 13 门测 792 passed + check-modules 55 + docs-check + smoke-tui 28 轮 + cli analyze 端到端。
+- 挂账：`CanonicalRoot`（符号链接防护，需 workspace realpath IO）；显式身份旗标（拒绝触发面）。

@@ -271,6 +271,16 @@ begin
       FWorkspaceError := 'workspace restore failed: ' + E.Message;
     end;
   end;
+  { M7×D19 刀 5：逻辑根装配——恢复成功 → FWs.Root（wsBoundWorktree=托管树 /
+    wsBoundMain=主仓根）；恢复失败 → 会话记录根（meta.root）；新建 → 启动根。
+    工具 exec cwd 与根内路径校验自此以该根为基准（此前恒为进程 cwd 隐含根，
+    托管树绑定场景工具从未真正落到逻辑根）。 }
+  if FWs <> nil then
+    FRuntime.SetLogicalRoot(FWs.Root)
+  else if FSession.Root <> '' then
+    FRuntime.SetLogicalRoot(FSession.Root)
+  else
+    FRuntime.SetLogicalRoot(FRoot);
   { M7×D19 刀 4：执行上下文固化——对比会话记录 vs 当前装配（config）：
     不一致 → 漂移 note 独立保存（状态条可见，不静默；不被工作树
     error 吞掉）；随后刷新记录（下次恢复对比基准 = 本次装配）。

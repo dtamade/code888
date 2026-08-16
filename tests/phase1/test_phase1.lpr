@@ -3445,6 +3445,120 @@ begin
   CheckEqual('', Note, 'no record yields no note');
 end;
 
+{ M7×D19 刀 5：逻辑根装配——SetLogicalRoot 同时注入权限/工具上下文根；
+  exec cwd 端到端：`pwd` 输出=逻辑根、相对路径文件在逻辑根内解析
+  （此前生产装配恒空根=进程 cwd 隐含根） }
+procedure TestLogicalRootAssembly;
+var
+  Home, TmpDir, FilePath: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  OutPwd, OutCat: string;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-k5-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  FilePath := PathJoinN([TmpDir, 'marker.txt']);
+  WriteFileText(FilePath, 'A content', PermDefault);
+
+  Home := PathJoinN([GetTempDir, 'code888-k5-home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Sess := TSession.Create('k5-sess', '/ws/k5');
+  Rt := TRuntime.Create;
+  try
+    { 第一轮：两个 tool_use——Exec pwd / Exec cat marker.txt }
+    SetLength(D1, 5);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"command":"pwd"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 1;
+    D1[2] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"command":"cat marker.txt"}');
+    D1[3] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D1[4] := D;
+
+    { 第二轮：assistant 收尾文本 }
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'k5 done';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.Trusted := True;
+    { exec 白名单（空表 fail-closed 全拒是产品语义，测试按真实装配放行命令） }
+    SetLength(PermCtx.ExecAllowlist, 2);
+    PermCtx.ExecAllowlist[0] := 'pwd';
+    PermCtx.ExecAllowlist[1] := 'cat';
+    Rt.SetPermissionContext(PermCtx);
+    { Exec 能力声明 NeedsConfirm=true；测试用默认放行回调 }
+    S10ConfirmResult := True;
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    { 刀 5 装配 API：逻辑根单点注入（权限+工具两上下文） }
+    Rt.SetLogicalRoot(TmpDir);
+    CheckEqual(TmpDir, Rt.ToolLogicalRoot, 'logical root injected');
+
+    Rt.EnableSessionPersist(Home, EncodeWorkspaceKey('/ws/k5'));
+    Rt.RunTurnText('run pwd and cat');
+
+    { tool_result 消息（第 3 条）含两工具结果 }
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(2, Length(ToolResults), '2 tool results');
+    OutPwd := Trim(ToolResults[0].Text);
+    OutCat := Trim(ToolResults[1].Text);
+    CheckTrue(Pos(OutPwd, TmpDir) > 0, 'pwd ran in logical root: ' + OutPwd);
+    CheckEqual('A content', OutCat, 'relative path resolved in logical root');
+  finally
+    Rt.Free;
+    Sess.Free;
+    try
+      RemoveAll(TmpDir);
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { S12: ApplyConfig tools.exec_timeout_ms → Exec 工具实际超时（端到端） }
 procedure TestRuntimeExecTimeoutConfig;
 var
@@ -5291,6 +5405,7 @@ begin
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);
   T.Test('runtime sandbox mode parse single point (D29)', @TestSandboxModeParse);
   T.Test('runtime exec context compare (M7xD19 knife-4)', @TestCompareResumeExecContext);
+  T.Test('runtime logical root assembly (M7xD19 knife-5)', @TestLogicalRootAssembly);
   T.Test('runtime invalid tool input (S11)', @TestRuntimeInvalidToolInput);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
