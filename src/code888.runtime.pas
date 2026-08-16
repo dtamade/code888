@@ -14,6 +14,7 @@ uses
   nextpas.core.time,
   nextpas.core.thread,
   nextpas.core.process.sandbox,
+  nextpas.core.fs,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -204,6 +205,9 @@ type
     procedure SetLogicalRoot(const ARoot: string);
     { M7×D19 刀 5：当前工具逻辑根（可观测/测试/诊断） }
     property ToolLogicalRoot: string read FToolCtx.LogicalRoot;
+    { M7×D19 刀 6：逻辑根 canonical 基准（realpath 填充；空=纯 lexical
+      退化。符号链接双拼写防护的可观测/测试/诊断） }
+    property PermissionCanonicalRoot: string read FPermCtx.CanonicalRoot;
     procedure SetMaxToolRounds(AMax: Integer);
     { M8 S11: Turn 预算限额（转发 session；0=无限） }
     procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
@@ -766,6 +770,16 @@ procedure TRuntime.SetLogicalRoot(const ARoot: string);
 begin
   FPermCtx.LogicalRoot := ARoot;
   FToolCtx.LogicalRoot := ARoot;
+  { CanonicalRoot = realpath(逻辑根)：符号链接双拼写防护基准（D-Deep6），
+    由 permission.CheckPath 消费；解析失败（根不存在/环）或空根 → 空值，
+    退化为纯 lexical 校验，与历史行为一致 }
+  FPermCtx.CanonicalRoot := '';
+  try
+    FPermCtx.CanonicalRoot := PathRealPath(ARoot);
+  except
+    on E: ECore do
+      FPermCtx.CanonicalRoot := '';
+  end;
 end;
 
 procedure TRuntime.SetMaxToolRounds(AMax: Integer);

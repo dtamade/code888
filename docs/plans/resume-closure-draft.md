@@ -93,7 +93,8 @@ LoadSession（events 重放，已绿）
 | 3 | TUI resume 接线：NewBound 后 attach + 快照/状态栏逻辑根展示 + 错误提示 | test-tui（如涉 UI 展示） |
 | 4 | 不变量 8 固化：`sandbox_profile` 入 meta + resume 校验/告知（依赖 D29 字段就绪） | session + phase1 |
 | 5 | 工具/权限上下文逻辑根装配（exec cwd 落逻辑根——摸底结论：tools 已支持 LogicalRoot 但生产装配从未注入，恢复语义最末一环） | runtime(phase1) + TUI |
-| 挂账 | `CanonicalRoot`（符号链接防护，需 workspace realpath IO）；显式身份旗标（拒绝触发面） | — |
+| 6 | `CanonicalRoot` 符号链接防护（SetLogicalRoot 内 realpath 填充 canonical 基准；permission 双拼写检查真实生效） | core test_fs + phase1 + workspace/permission |
+| 挂账 | 显式身份旗标（拒绝触发面，需 analyze 会话旗标组合接通） | — |
 
 ## 8. 进度
 
@@ -153,3 +154,13 @@ LoadSession（events 重放，已绿）
 - **实现**：runtime 增公开 `SetLogicalRoot(const ARoot: string)`（统一设 `FPermCtx.LogicalRoot` + `FToolCtx.LogicalRoot` 两处；装配点在 EnablePhase3Tools 后调用覆盖默认空根）+ 只读 `ToolLogicalRoot` property（可观测/测试/诊断）。装配点：cli analyze → `SetLogicalRoot(GetCwd)`（analyze 逻辑根=进程 cwd，行为与现状等同、安全不变）；TUI NewBound → 恢复成功 `FWs.Root`（wsBoundWorktree=托管树 / wsBoundMain=主仓根）、失败回退 `FSession.Root`、再回退 `FRoot`——**托管树绑定场景工具 cwd 首次真正落托管树**。
 - 门测：phase1 86→**87**（`TestLogicalRootAssembly`：SetLogicalRoot 注入面 `ToolLogicalRoot` 断言 + exec cwd 端到端——`pwd` 输出=逻辑根、相对路径 marker 根内解析；排查过程印证 exec 白名单空表 fail-closed 全拒 + ExecCap NeedsConfirm 需回调——测试按真实装配语义补白名单/回调，非产品缺陷）；existing ToolExec 测试语义不变；全量 13 门测 792 passed + check-modules 55 + docs-check + smoke-tui 28 轮 + cli analyze 端到端。
 - 挂账：`CanonicalRoot`（符号链接防护，需 workspace realpath IO）；显式身份旗标（拒绝触发面）。
+
+### 刀 6 ✅（2026-08-16，CanonicalRoot 符号链接防护——双拼写检查真实生效）
+
+- **机制复盘**：permission `CheckPath(LogicalRoot, CanonicalRoot, Path)` 双拼写检查早已实现（lexical+canonical 任一出根 → deny；注释明确「CanonicalRoot 由上层 workspace（有 IO）填充，permission 不自己调 realpath」）——但**填充者不存在**：`FPermCtx.CanonicalRoot` 恒 ''，canonical 拼写永远短路 → 符号链接防护名存实亡。
+- **core 反哺**（开 worktree 合规流程，两次）：
+  - `FsRealPath`（core.fs.util，POSIX realpath 整链解析）+ facade `PathRealPath`（安全路径基准统一入口）+ test_fs 覆盖（末端/中间段 symlink、相对/绝对目标、不存在→ENotFoundError）。
+  - **反哺中发现并修复核心实现 bug**：首版自底向上逐段上移时**丢弃普通段 basename**，整链解析恒返回根 `'/'`；core 测试断言用「两个 FsRealPath 调用互比」自我参照**掩盖了 bug**（都返回 '/' 所以相等）。修复：普通段 basename 压栈保留、symlink 展开时拼栈重解析；测试改**字面期望断言**（基准 canonical 前缀 + 字面相对后缀），杜绝自我参照。code888 侧 CanonicalRoot 曾被实测 = `'/'`（`DBG k6 canonical=[/]`）→ 修复后 = 真实目标。
+- **实现**：`SetLogicalRoot` 内 `FPermCtx.CanonicalRoot := PathRealPath(ARoot)`（try/except `ECore` → 空值退化纯 lexical，与历史行为一致；逻辑根无 symlink 时 canonical≡lexical 零行为变化——现有测试全绿印证）；runtime 增只读 `PermissionCanonicalRoot` property（诊断）。
+- 门测：phase1 87→**88**（`TestCanonicalRootAssembly`：symlink 逻辑根端到端——相对路径双拼写放行、**逻辑绝对路径（link 下路径）canonical 拼写出根 deny**、`PermissionCanonicalRoot`=realpath 目标）；core test_fs 159 passed（RealPath 字面断言）；全量 13 门测全绿 + check-modules + docs-check。
+- 挂账：显式身份旗标（拒绝触发面，需 analyze 会话旗标组合接通）。

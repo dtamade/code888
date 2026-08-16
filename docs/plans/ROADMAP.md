@@ -142,13 +142,14 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
    门面边界冻结（core 反哺 `nextpas.core.process.sandbox`：纯数据 TSandboxSpec + 无 IO
    BuildBwrapCommand + BwrapAvailable 探测；fail-closed 不可用即拒）；三步排期见预研 §6，
    已全部收口（core 反哺 ×2 + code888 接线 + 门测登记，见 §8）
-4. **M7×D19 恢复语义闭环 —— 刀 1+2+3+4+5 已收口（2026-08-16，[resume-closure-draft](./resume-closure-draft.md)）**：
-   cli/TUI 恢复装配 + 绑定恢复 + 执行上下文固化 + **工具逻辑根装配**完成
+4. **M7×D19 恢复语义闭环 —— 刀 1+2+3+4+5+6 已收口（2026-08-16，[resume-closure-draft](./resume-closure-draft.md)）**：
+   cli/TUI 恢复装配 + 绑定恢复 + 执行上下文固化 + **工具逻辑根装配** +
+   **CanonicalRoot 符号链接防护**完成
    （code888.workspace.restore 共用服务；cli -r/-c/-s attach/绑定/exec 输出 +
    TUI 状态条 ws/active + resume 上下文 drift 告知 + 工具 exec cwd 落逻辑根
-   ——托管树绑定场景工具首次真正落托管树；
-   test-workspace 51 / phase1 87 / test-session 39 / test-tui 20 / check-modules 55）；
-   **显式身份旗标（拒绝触发面）+ CanonicalRoot（符号链接防护）挂账**
+   + permission 双拼写检查真实生效——symlink 逻辑根 canonical=realpath 目标；
+   test-workspace 51 / phase1 88 / test-session 39 / test-tui 20 / check-modules 55）；
+   **显式身份旗标（拒绝触发面）挂账**
 ```
 
 ---
@@ -400,3 +401,4 @@ make test-session
 - 2026-08-16：**M7×D19 恢复语义闭环 刀 3 收口（TUI 恢复接线）** —— 装配服务从 cli 抽至新单元 **`code888.workspace.restore`**（workspace 域 L3；module-registry 登记；check-modules 54→**55**；cli 只留 `ReportWorkspaceRestore` 输出层，cli/TUI 共用同一服务）；`TRuntimeBridge` 增 `FWs` + note/error，`NewBound`（UI 线程同步）调 `RestoreSessionWorkspace`——成功 `wsBoundMain`/`wsBoundWorktree`、失败 nil+error 会话仍可用（尽力恢复+显式告知）；公开 `WorkspaceInfo`；`TTuiStatusInfo` 加工作树段，`TuiStatusLine` 渲染 `ws=bound_worktree active=<id>` / `ws=unavailable` + `| note`（避多字节 ⚠——Copy 截断切半字符）；门测 test-tui 17→**19**（status line workspace segment + bridge 真仓库 bound_main/非 git unavailable），phase1 85 不变，全量 13 门测 + docs-check 绿；刀 4（不变量 8：sandbox_profile 入 meta + resume 校验拒绝）待授权；挂账 runtime 工具 cwd 落逻辑根
 - 2026-08-16：**M7×D19 恢复语义闭环 刀 4 收口（不变量 8 固化——执行上下文记录 + 恢复对比告知）** —— grok `resume.rs` 实证（subagent-resolution：type/persona 硬校验、model soft-ignore、persona 仅显式请求校验、拒绝错误含 requested/source 双值）入库 reference-codebases §3.1；摸底结论：code888 `-r/-c/-s` 纯报告不装配、analyze 硬编码 cli-analyze 不接旗标 → **显式请求入口不存在，拒绝分支无触发面** → 契约修订（CONTRACT 不变量 8 深化）：记录 + 对比告知落定，显式拒绝面挂账；实现：session meta 增 `sandbox_profile`/`sandbox_mode` 键（§6.2 候选落定；宽容读旧 meta）+ `TSession.RecordExecContext`（装配点刷新，Load 读回）+ runtime 纯函数 `CompareResumeExecContext`（match/drift，ARecText/AReqText 双值供未来拒绝面）+ cli analyze 装配记录 + `ReportExecContext`（-r/-c/-s 报告行）+ TUI NewBound 对比（drift note 独立字段 `FExecContextNote`——工作树 unavailable error 不吞上下文告知）；门测 session 37→**39**、phase1 85→**86**、test-tui 19→**20**（test_loop drift note 用例，20 连跑稳定——早期 flaky 根因：`NewBound('')` 随机会话 id 碰撞导致双重装配掩盖断言，改确定性记录会话构造）；全量 13 门测 791 passed + check-modules 55 + docs-check + smoke-tui 绿；恢复语义闭环 **四刀全收口**；挂账：显式身份旗标（拒绝触发面）、runtime 工具 cwd 落逻辑根
 - 2026-08-16：**M7×D19 恢复语义闭环 刀 5 收口（工具/权限上下文逻辑根装配——恢复语义最末一环）** —— 摸底：tools exec/文件工具早已支持 `TToolContext.LogicalRoot`（exec `RunIn(…, LogicalRoot)` cwd、`IsPathSafe` 根内解析），但 **`SetToolContext` 生产代码零调用**（仅 tests 19 处直注）、runtime 构造 `FToolCtx.LogicalRoot := ''`、`EnablePhase3Tools` 只设 FPermCtx → **工具一直在进程 cwd 隐含根下跑，恢复闭环建好的逻辑根从未喂给工具**（托管树绑定=逻辑根对工具执行零影响）；实现：runtime 增公开 `SetLogicalRoot(ARoot)`（统一设 `FPermCtx.LogicalRoot`+`FToolCtx.LogicalRoot`）+ 只读 `ToolLogicalRoot`（可观测/诊断）；装配点 cli analyze → `SetLogicalRoot(GetCwd)`（语义与现状等同）、TUI NewBound → 恢复成功 `FWs.Root`（wsBoundWorktree=托管树/wsBoundMain=主仓根）/失败回退 `FSession.Root`/新建 `FRoot`；门测 phase1 86→**87**（TestLogicalRootAssembly：注入面 + exec cwd 端到端——`pwd` 输出=逻辑根、相对路径根内解析；排查过程印证 exec 白名单空表 fail-closed 全拒 + NeedsConfirm 回调节——测试按真实装配语义补白名单/回调）；全量 13 门测 792 passed + check-modules 55 + docs-check + smoke-tui 28 轮绿（注：本轮 smoke 首跑挂「tui did not exit on /quit」（round8.2 临时 home 轮），重跑 232s 全绿——与刀 3 前观察同类的 **quit/ESC 序列 PTY 时序 flake**，非固定轮次、与 SetLogicalRoot 无关（纯赋值无 IO/锁），记入挂账）；恢复语义闭环 **五刀全收口**；挂账：`CanonicalRoot`（符号链接防护，需 workspace realpath IO）、显式身份旗标（拒绝触发面）、**smoke-tui quit 时序 flake（测试基建，需脚本/TUI 输入解析定位）**
+- 2026-08-16：**M7×D19 恢复语义闭环 刀 6 收口（CanonicalRoot 符号链接防护——permission 双拼写检查真实生效）** —— 机制复盘：permission `CheckPath` 三参数双拼写检查早已实现（lexical+canonical 任一出根 deny，注释明确「CanonicalRoot 由上层 workspace 有 IO 填充，permission 不自己调 realpath」），但**填充者不存在**——`FPermCtx.CanonicalRoot` 恒 ''，canonical 拼写永远短路，符号链接防护名存实亡；core 反哺（worktree 合规流程）：`FsRealPath`（core.fs.util，POSIX realpath 整链：普通段压栈保留 + symlink 段展开拼栈重解析 + 深度上限 40 环防护，不存在→ENotFoundError）+ facade `PathRealPath`（安全路径基准统一入口）+ test_fs 字面期望断言（末端/中间段 symlink、相对/绝对目标、不存在；**反哺中揪出首版实现 bug：逐段上移丢 basename 恒返回根 '/'，旧断言「两调用互比」自我参照掩盖——改字面断言后红→绿**）；code888 侧：`SetLogicalRoot` 内 `FPermCtx.CanonicalRoot := PathRealPath(ARoot)`（try/except ECore → 空退化纯 lexical；逻辑根无 symlink 时 canonical≡lexical 零行为变化——现有 87 用例全绿印证）+ 只读 `PermissionCanonicalRoot`（诊断）；门测 core test_fs 159 passed、phase1 87→**88**（TestCanonicalRootAssembly：symlink 逻辑根端到端——相对路径双拼写放行、**逻辑绝对路径 canonical 拼写出根 deny**、CanonicalRoot=realpath 目标）；恢复语义闭环 **六刀全收口**；挂账：显式身份旗标（拒绝触发面）、**smoke-tui quit 时序 flake（测试基建）**

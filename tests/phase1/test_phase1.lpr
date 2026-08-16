@@ -3559,6 +3559,123 @@ begin
   end;
 end;
 
+{ M7×D19 刀 6：CanonicalRoot 符号链接防护——SetLogicalRoot 对 symlink 逻辑根
+  realpath 填充 CanonicalRoot；相对路径双拼写均放行；「逻辑绝对路径」
+  （link 下路径）canonical 拼写出根 → deny（旧纯 lexical 行为会放行） }
+procedure TestCanonicalRootAssembly;
+var
+  RealDir, Link, Marker: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  Prov: TMultiTurnProvider;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  RealDir := '/tmp/code888-k6-real-' + IntToStr(GetTickCount64);
+  Link := '/tmp/code888-k6-link-' + IntToStr(GetTickCount64);
+  MkdirAll(RealDir, PermDirDefault);
+  Marker := PathJoinN([RealDir, 'marker.txt']);
+  WriteFileText(Marker, 'K6 content', PermDefault);
+  { 逻辑根 = symlink（link → real） }
+  Symlink(RealDir, Link);
+
+  Sess := TSession.Create('k6-sess', '/ws/k6');
+  Rt := TRuntime.Create;
+  try
+    { 第一轮：两个 ReadFile——相对路径 + 逻辑绝对路径 }
+    SetLength(D1, 5);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"marker.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 1;
+    D1[2] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"path":"' + Link + '/marker.txt"}');
+    D1[3] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D1[4] := D;
+
+    { 第二轮：收尾文本 }
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'k6 done';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TMultiTurnProvider.Create(D1, D2);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.Trusted := True;
+    Rt.SetPermissionContext(PermCtx);
+    { 刀 6 装配 API：symlink 逻辑根 → CanonicalRoot = realpath 目标 }
+    Rt.SetLogicalRoot(Link);
+    CheckEqual(Link, Rt.ToolLogicalRoot, 'logical root = link path');
+    CheckTrue(Rt.PermissionCanonicalRoot <> '', 'canonical root filled');
+    CheckEqual(PathRealPath(RealDir), Rt.PermissionCanonicalRoot,
+      'canonical root = realpath(link)');
+
+    Rt.EnableSessionPersist(
+      PathJoinN([GetTempDir, 'code888-k6-home-' + IntToStr(GetTickCount64 mod 1000000)]),
+      EncodeWorkspaceKey('/ws/k6'));
+    Rt.RunTurnText('read marker via link');
+
+    { tool_result 消息（第 3 条）含两工具结果 }
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(2, Length(ToolResults), '2 tool results');
+    { 相对路径：lexical+canonical 双拼写均在根内 → 放行 }
+    CheckTrue(ToolResults[0].Ok, 'relative path read allowed');
+    CheckEqual('K6 content', Trim(ToolResults[0].Text),
+      'relative path content read via link');
+    { 逻辑绝对路径：canonical 拼写出根 → deny（fail-closed） }
+    CheckFalse(ToolResults[1].Ok, 'logical absolute path denied by canonical');
+    CheckTrue(Pos('path outside', ToolResults[1].Error) > 0,
+      'deny reason mentions path outside: ' + ToolResults[1].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+    try
+      RemoveAll(RealDir);
+      RemoveAll(Link);
+    except
+    end;
+  end;
+end;
+
 { S12: ApplyConfig tools.exec_timeout_ms → Exec 工具实际超时（端到端） }
 procedure TestRuntimeExecTimeoutConfig;
 var
@@ -5406,6 +5523,7 @@ begin
   T.Test('runtime sandbox mode parse single point (D29)', @TestSandboxModeParse);
   T.Test('runtime exec context compare (M7xD19 knife-4)', @TestCompareResumeExecContext);
   T.Test('runtime logical root assembly (M7xD19 knife-5)', @TestLogicalRootAssembly);
+  T.Test('runtime canonical root symlink guard (M7xD19 knife-6)', @TestCanonicalRootAssembly);
   T.Test('runtime invalid tool input (S11)', @TestRuntimeInvalidToolInput);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
