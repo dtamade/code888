@@ -64,6 +64,10 @@ type
     { M13 装配一致性:cli 移交的 config(不 owns;LaunchTui 末尾释放;
       NewBound 每轮 ApplyConfig + 默认上下文工厂读白名单键) }
     FConfig: TConfig;
+    { M7×D19 刀 8: 信任档位确认后的生效档位覆盖（ppUnspecified=不覆盖；
+      constructor 传入——workspace/full-access 拒绝确认 → 降级 read-only，
+      首帧 NewBound 即按确认结果装配） }
+    FProfileOverride: TPermissionProfile;
     FLock: INativeMutex;
     FMirror: TSessionSnapshot;
     FVersion: Int64;
@@ -90,7 +94,10 @@ type
     procedure RunOptimizeOnce(const AText: string);
     procedure SetOptimizeDone(const AOut: string; AOk: Boolean);
   public
-    constructor Create(const AHome, ARoot: string; const ACfg: TConfig = nil);
+    { 刀 8: AProfileOverride 信任档位启动确认结果（默认不覆盖=config 提取值；
+      经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口） }
+    constructor Create(const AHome, ARoot: string; const ACfg: TConfig = nil;
+      const AProfileOverride: TPermissionProfile = ppUnspecified);
     destructor Destroy; override;
     { S33：补全目录条目（只读单层；隐藏剔除；会话根内） }
     function ListDir(const ABase: string): TDirEntryArray;
@@ -200,12 +207,13 @@ begin
 end;
 
 constructor TRuntimeBridge.Create(const AHome, ARoot: string;
-  const ACfg: TConfig);
+  const ACfg: TConfig; const AProfileOverride: TPermissionProfile);
 begin
   inherited Create;
   FHome := AHome;
   FRoot := ARoot;
   FConfig := ACfg;  { cli 移交的 config（不 owns；LaunchTui 末尾释放） }
+  FProfileOverride := AProfileOverride;  { 刀 8: 默认 ppUnspecified=不覆盖 }
   FLock := Mutex;
   FPool := ThreadPool(1);
   { 初始装配：UI 首帧即有快照（空会话 / 后续可换）}
@@ -230,6 +238,7 @@ end;
 procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
   LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
+  LEffective: TPermissionProfile;
 begin
   if FSession <> nil then
     FSession.Free;
@@ -250,12 +259,16 @@ begin
   FRuntime.BindSession(FSession, False);
   { M13 装配一致性：config → runtime 全链路（与 cli 对齐；TUI 此前漏接，
     agent.*/tools.exec_timeout_ms/tools.sandbox 等键在 TUI 路径不生效）；
-    工具装配 + 上下文（profile 从 config 提取，与 cli --tools 对齐；
-    暂无交互确认——workspace/full-access 直接生效，确认留后置刀） }
+    生效档位单点（刀 8）：确认覆盖优先，否则 config 提取值——工具装配与
+    exec 上下文记录/对比共用，拒绝确认时 read-only 全链路一致（Setup
+    前置校验与 cli analyze 同源 BuildDefaultPermissionContext） }
   if FConfig <> nil then
     FRuntime.ApplyConfig(FConfig);
-  FRuntime.EnablePhase3Tools(
-    BuildDefaultPermissionContext(PermissionProfileFromConfig(FConfig), FConfig));
+  if FProfileOverride = ppUnspecified then
+    LEffective := PermissionProfileFromConfig(FConfig)
+  else
+    LEffective := FProfileOverride;
+  FRuntime.EnablePhase3Tools(BuildDefaultPermissionContext(LEffective, FConfig));
   { M7×D19 刀 3：工作树恢复装配（cli/TUI 共用；NewBound 由 ResumeSession/
     NewSession/构造函数在 UI 线程同步执行，无竞争）。
     成功 → FWs 承载 wsBoundMain/wsBoundWorktree（逻辑根=托管树时状态条展示）；
@@ -281,14 +294,15 @@ begin
     FRuntime.SetLogicalRoot(FSession.Root)
   else
     FRuntime.SetLogicalRoot(FRoot);
-  { M7×D19 刀 4：执行上下文固化——对比会话记录 vs 当前装配（config）：
+  { M7×D19 刀 4：执行上下文固化——对比会话记录 vs 当前装配（生效档位）：
     不一致 → 漂移 note 独立保存（状态条可见，不静默；不被工作树
     error 吞掉）；随后刷新记录（下次恢复对比基准 = 本次装配）。
     无 config → 不记录（TUI 缺省装配语义，保持无记录不打扰）。 }
   FExecContextNote := '';
   if FConfig <> nil then
   begin
-    LReqP := PermissionProfileToStr(PermissionProfileFromConfig(FConfig));
+    { 请求侧=生效档位（override 优先）；记录基准与工具装配同源 }
+    LReqP := PermissionProfileToStr(LEffective);
     LReqM := SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox')));
     if not CompareResumeExecContext(FSession.SandboxProfile, FSession.SandboxMode,
       LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then

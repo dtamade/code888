@@ -15,6 +15,7 @@ uses
   code888.protocol,
   code888.session,
   code888.config,
+  code888.workspace.permission,
   code888.tui.foldpersist,
   code888.tui.runtimeport;
 
@@ -407,6 +408,62 @@ begin
   end;
 end;
 
+{ M7×D19 刀 8: 信任档位确认覆盖（构造参数）——override 全链路生效：
+  工具装配与 exec 上下文记录同源（同一生效档位），拒绝确认 →
+  记录面=read-only 而非 config 的 workspace；无 override → config 值照旧 }
+procedure TestProfileOverride;
+var
+  Br: TRuntimeBridge;
+  Cfg: TConfig;
+  Home, P: string;
+  Snap: TSessionSnapshot;
+  Sess: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-bridge-override');
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  P := PathJoin2(GetTempDir, 'code888-bridge-override.toml');
+  WriteFileText(P, 'permission.profile = "workspace"' + #10, PermDefault);
+  { config workspace + override read-only（拒绝确认）→ 记录面 read-only }
+  Cfg := TConfig.Create(P);
+  Br := TRuntimeBridge.Create(Home, '/ws/override', Cfg, ppReadOnly);
+  try
+    Br.ResumeSession('ov1');
+    CheckTrue(Br.PollSnapshot(Snap), 'override session snapshot');
+    CheckEqual('ov1', Snap.Id, 'override session id');
+    Sess := LoadSession(Home, EncodeWorkspaceKey('/ws/override'), 'ov1');
+    try
+      CheckEqual('read-only', Sess.SandboxProfile,
+        'record side follows override (not config workspace)');
+    finally
+      Sess.Free;
+    end;
+  finally
+    Br.Free;
+    Cfg.Free;
+  end;
+  { 无 override → config 提取值照旧（回归） }
+  Cfg := TConfig.Create(P);
+  Br := TRuntimeBridge.Create(Home, '/ws/override', Cfg);
+  try
+    Br.ResumeSession('ov2');
+    Sess := LoadSession(Home, EncodeWorkspaceKey('/ws/override'), 'ov2');
+    try
+      CheckEqual('workspace', Sess.SandboxProfile, 'no override keeps config value');
+    finally
+      Sess.Free;
+    end;
+  finally
+    Br.Free;
+    Cfg.Free;
+  end;
+  try
+    RemoveAll(Home);
+    DeleteFile(P);
+  except
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -426,6 +483,7 @@ begin
   T.Test('continue run', @TestContinueRun);
   T.Test('fold persist bridge (S41)', @TestFoldPersist);
   T.Test('fold persist fail-soft (S41)', @TestFoldPersistFailSoft);
+  T.Test('profile override all-chain (M7xD19 knife-8)', @TestProfileOverride);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

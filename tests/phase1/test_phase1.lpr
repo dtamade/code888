@@ -35,6 +35,7 @@ uses
   code888.workspace.worktree,
   code888.workspace.restore,
   code888.cli,
+  code888.tui.launch,
   code888.version,
   code888.hooks.executor;
 
@@ -720,6 +721,67 @@ begin
     except
     end;
   end;
+end;
+
+{ M7×D19 刀 8: TUI 信任档位启动确认——y/Y/yes → 原档位；
+  拒绝/EOF/空/未知 → ppReadOnly（fail-closed）；非信任档位原样且不读行 }
+var
+  Feed: string;
+  ReadCalls: Integer;
+  ReadMax: SizeUInt;
+
+function ConfirmReadStub(const AMaxLen: SizeUInt): string;
+begin
+  Inc(ReadCalls);
+  ReadMax := AMaxLen;
+  Result := Feed;
+end;
+
+procedure TestConfirmTrustedProfile;
+begin
+  { 确认接受：原档位保留 }
+  Feed := 'y';
+  CheckEqual(Ord(ppWorkspace),
+    Ord(ConfirmTrustedProfile(ppWorkspace, @ConfirmReadStub)), 'y keeps workspace');
+  Feed := 'Y';
+  CheckEqual(Ord(ppWorkspace),
+    Ord(ConfirmTrustedProfile(ppWorkspace, @ConfirmReadStub)), 'Y keeps workspace');
+  Feed := 'yes';
+  CheckEqual(Ord(ppFullAccess),
+    Ord(ConfirmTrustedProfile(ppFullAccess, @ConfirmReadStub)), 'yes keeps full-access');
+  Feed := 'YES';
+  CheckEqual(Ord(ppFullAccess),
+    Ord(ConfirmTrustedProfile(ppFullAccess, @ConfirmReadStub)), 'YES keeps full-access');
+  { Trim: 带空白确认也接受 }
+  Feed := '  y  ';
+  CheckEqual(Ord(ppWorkspace),
+    Ord(ConfirmTrustedProfile(ppWorkspace, @ConfirmReadStub)), 'trimmed y keeps workspace');
+  { 拒绝/EOF/空/未知 → fail-closed 降级 read-only }
+  Feed := 'n';
+  CheckEqual(Ord(ppReadOnly),
+    Ord(ConfirmTrustedProfile(ppWorkspace, @ConfirmReadStub)), 'n downgrades');
+  Feed := 'N';
+  CheckEqual(Ord(ppReadOnly),
+    Ord(ConfirmTrustedProfile(ppFullAccess, @ConfirmReadStub)), 'N downgrades');
+  Feed := '';
+  CheckEqual(Ord(ppReadOnly),
+    Ord(ConfirmTrustedProfile(ppWorkspace, @ConfirmReadStub)), 'EOF downgrades');
+  Feed := 'maybe';
+  CheckEqual(Ord(ppReadOnly),
+    Ord(ConfirmTrustedProfile(ppWorkspace, @ConfirmReadStub)), 'unknown downgrades');
+  { 非信任档位：原样返回且不触发读行 }
+  ReadCalls := 0;
+  CheckEqual(Ord(ppReadOnly),
+    Ord(ConfirmTrustedProfile(ppReadOnly, @ConfirmReadStub)), 'read-only passthrough');
+  CheckEqual(Ord(ppUnspecified),
+    Ord(ConfirmTrustedProfile(ppUnspecified, @ConfirmReadStub)), 'unspecified passthrough');
+  CheckEqual(Int64(0), Int64(ReadCalls), 'no read for non-trusted');
+  { 回调收到行长度上限 }
+  ReadCalls := 0;
+  Feed := 'y';
+  ConfirmTrustedProfile(ppWorkspace, @ConfirmReadStub);
+  CheckTrue(ReadCalls = 1, 'read called once');
+  CheckEqual(Int64(64), Int64(ReadMax), 'read max len 64');
 end;
 
 procedure TestCliParse;
@@ -5608,6 +5670,7 @@ begin
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
+  T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);

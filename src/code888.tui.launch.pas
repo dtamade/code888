@@ -13,22 +13,55 @@ interface
 
 uses
   code888.config,
-  code888.tui.theme;
+  code888.tui.theme,
+  code888.workspace.permission;
+
+type
+  { 信任档位确认的读行回调（门测注入便捷函数；nil=core StdInReadLine） }
+  TReadLineCallback = function(const AMaxLen: SizeUInt): string;
 
 { M13 S23: TUI 装配入口；ACfg 可选（cli 移交；nil=无配置）。
   config 由 LaunchTui 消费（TRuntimeBridge 内 ApplyConfig），末尾释放。 }
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer;
 
+{ M7×D19 刀 8: 信任档位启动确认——workspace/full-access 需交互确认
+  （防误配放开权限；D-Deep7 后置刀——cli 直跑无交互先打 warning）。
+  确认(y/Y/yes) → 原档位；拒绝/EOF/空 → ppReadOnly（fail-closed 降级，
+  对齐 ParsePermissionProfile 非法回落）；非信任档位 → 原样。 }
+function ConfirmTrustedProfile(const AProfile: TPermissionProfile;
+  const AReadLine: TReadLineCallback = nil): TPermissionProfile;
+
 implementation
 
 uses
   nextpas.core.fs,
+  nextpas.core.io,
+  nextpas.core.text.conv,
   nextpas.core.tui.app,
   nextpas.core.tui.terminal,
+  code888.runtime,
   code888.session,
   code888.tui.session,
   code888.tui.runtimeport,
   code888.tui.loop;
+
+{ 门测注入的回调类型签名（implementation 定义，interface 用别名声明） }
+function ConfirmTrustedProfile(const AProfile: TPermissionProfile;
+  const AReadLine: TReadLineCallback): TPermissionProfile;
+var
+  L: string;
+begin
+  if (AProfile <> ppWorkspace) and (AProfile <> ppFullAccess) then
+    Exit(AProfile);
+  if AReadLine = nil then
+    L := StdInReadLine(64)
+  else
+    L := AReadLine(64);
+  L := Trim(L);
+  if (L = 'y') or (L = 'Y') or (L = 'yes') or (L = 'YES') then
+    Exit(AProfile);
+  Exit(ppReadOnly);   { 拒绝/EOF/空 → fail-closed 降级 }
+end;
 
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig): Integer;
 var
@@ -37,10 +70,24 @@ var
   Br: TRuntimeBridge;
   Lp: TuiAppLoop;
   LO: TTerminalOptions;
+  OrigP, ProfileP: TPermissionProfile;
 begin
   Th := TuiThemeBuild(AThemeId);
   Sess := TuiSession.Create(Th);
-  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg);
+  { M7×D19 刀 8: 信任档位启动确认（进 TUI 前，终端正常模式）——
+    workspace/full-access 需 y/N 确认；拒绝/EOF → 降级 read-only 注入 bridge }
+  OrigP := PermissionProfileFromConfig(ACfg);
+  if OrigP in [ppWorkspace, ppFullAccess] then
+  begin
+    WriteLn('permission.profile=', PermissionProfileToStr(OrigP),
+      '（信任档位：write/meta 免确认）');
+    ProfileP := ConfirmTrustedProfile(OrigP);
+    if ProfileP = ppReadOnly then
+      WriteLn('确认被拒绝，已降级为 read-only（fail-closed）');
+  end
+  else
+    ProfileP := OrigP;
+  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, ProfileP);
   try
     Lp := TuiAppLoop.Create(Sess, Br, Th);
     try
