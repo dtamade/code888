@@ -78,7 +78,8 @@ function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
 { D19: session list 纯格式化——plain 多行文本（含 bound_worktree_id）}
 function SessionMetaToPlain(const AList: TSessionMetaArray): string;
-{ D19: session list 纯格式化——JSON 数组（逐条复用 session.MetaToJSON，零新 codec）}
+{ D19: session list 纯格式化——JSON 裸数组（逐条复用 session.MetaToJSON，
+  零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 {"items":[...]}）}
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
 { M12 S2: server lsp --stdio }
 function RunLspStdioServer: Integer;
@@ -192,7 +193,7 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze/doctor)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze/doctor/session list)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn;
   WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error | 4 doctor env problem | 5 completion unsupported');
@@ -1152,12 +1153,12 @@ begin
     ccSessionList:
       begin
         { D19: 当前 workspace-key 会话列表（含绑定缓存 bound_worktree_id；
-          --format json 输出数组，plain 逐行） }
+          --format json 对齐 doctor 的 {"items":[...]} 封装；plain 逐行） }
         Home := Code888Home;
         WKey := EncodeWorkspaceKey(GetCwd);
         List := ListSessions(Home, WKey);
         if Fmt = 'json' then
-          WriteLn(SessionMetaToJSON(List))
+          WriteLn('{"items":', SessionMetaToJSON(List), '}')
         else
           WriteLn(SessionMetaToPlain(List));
         Exit(0);
