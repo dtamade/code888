@@ -14,6 +14,7 @@ uses
   code888.provider,
   code888.protocol,
   code888.session,
+  code888.config,
   code888.tui.foldpersist,
   code888.tui.runtimeport;
 
@@ -87,6 +88,67 @@ begin
     Br.Free;
   end;
   RemoveAll(RepoPath);
+end;
+
+{ M7×D19 刀 4：执行上下文固化——记录会话（meta 键有效）→ TUI resume
+  同会话（config 已变更）→ 漂移 note 独立展示（非 git 根：工作树
+  unavailable error 不吞 exec note）。记录用 session API 确定性构造
+  （NewBound('') 随机 id 的重复装配时序会掩盖断言）。 }
+procedure TestExecContextDriftNote;
+var
+  Br: TRuntimeBridge;
+  Cfg: TConfig;
+  P: string;
+  Home: string;
+  Rec, Sess: TSession;
+  List: TSessionMetaArray;
+  WI: TTuiWorkspaceInfo;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-bridge-exectx');
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  { 确定性记录会话：read-only/bwrap }
+  Rec := CreatePersistedSession(Home, '/ws/exectx', 'ex1');
+  try
+    Rec.RecordExecContext('read-only', 'bwrap');
+  finally
+    Rec.Free;
+  end;
+  List := ListSessions(Home, EncodeWorkspaceKey('/ws/exectx'));
+  CheckTrue(Length(List) >= 1, 'record session listed');
+  CheckEqual('read-only', List[0].SandboxProfile, 'recorded profile');
+  CheckEqual('bwrap', List[0].SandboxMode, 'recorded mode');
+  { TUI resume：config 已改为 workspace/none → 对比漂移 → note }
+  P := PathJoin2(GetTempDir, 'code888-bridge-cfg2.toml');
+  WriteFileText(P, 'permission.profile = "workspace"' + #10 +
+    'tools.sandbox = "none"' + #10, PermDefault);
+  Cfg := TConfig.Create(P);
+  Br := TRuntimeBridge.Create(Home, '/ws/exectx', Cfg);
+  try
+    Br.ResumeSession('ex1');         { 重放记录会话 → 对比当前 config → drift }
+    WI := Br.WorkspaceInfo;
+    { 非 git 根 → 工作树 unavailable；exec drift note 独立拼接不吞 }
+    CheckEqual('unavailable', WI.State, 'non-git root unavailable');
+    CheckTrue(Pos('migrated', WI.Note) > 0, 'drift note shown');
+    CheckTrue(Pos('sandbox_profile=read-only', WI.Note) > 0, 'drift names session side');
+    CheckTrue(Pos('workspace', WI.Note) > 0, 'drift names request side');
+    { resume 装配刷新记录 = 本次 config（下次对比基准） }
+    Sess := LoadSession(Home, EncodeWorkspaceKey('/ws/exectx'), 'ex1');
+    try
+      CheckEqual('workspace', Sess.SandboxProfile, 'record refreshed');
+      CheckEqual('none', Sess.SandboxMode, 'mode refreshed');
+    finally
+      Sess.Free;
+    end;
+  finally
+    Br.Free;
+    Cfg.Free;
+  end;
+  try
+    RemoveAll(Home);
+    DeleteFile(P);
+  except
+  end;
 end;
 
 procedure TestAsyncTurn;
@@ -353,6 +415,7 @@ begin
   T := TTestSuite.Create('code888.tui.runtimeport');
   T.Test('initial mirror', @TestInitialMirror);
   T.Test('workspace restored bound_main (M7xD19 knife-3)', @TestWorkspaceRestored);
+  T.Test('exec context drift note (M7xD19 knife-4)', @TestExecContextDriftNote);
   T.Test('async turn', @TestAsyncTurn);
   T.Test('reject reentry', @TestRejectReentry);
   T.Test('cancel', @TestCancel);

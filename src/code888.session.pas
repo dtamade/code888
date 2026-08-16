@@ -80,6 +80,11 @@ type
     { D19 绑定缓存：最新 worktree 绑定（events 重放为 truth，此字段仅
       列表/FindRecent 快速带出；LoadSession 以 events 为准、meta 兜底） }
     BoundWorktreeId: string;
+    { M7×D19 刀 4：执行上下文固化——上次装配的权限档位 + 沙箱档位
+      （meta 键；events 无此事件流，Load 直接读回；旧 meta 无键 → 空=无记录，
+      恢复时不校验、不打扰。对照 grok resume.rs 身份固化语义） }
+    SandboxProfile: string;
+    SandboxMode: string;
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -109,6 +114,8 @@ type
     FBudget: TSessionBudget;
     FLife: TSessionLife;
     FBoundWorktreeId: string;
+    FSandboxProfile: string;
+    FSandboxMode: string;
     FSeq: Integer;
     FHidden: Boolean;
     { P4: 持久 append 句柄 + 攒批 fsync——消除每个事件 Open/Sync/Close 与每事件 fsync }
@@ -138,6 +145,10 @@ type
     property PersistEnabled: Boolean read FPersist;
     property Life: TSessionLife read FLife;
     property BoundWorktreeId: string read FBoundWorktreeId;
+    { M7×D19 刀 4：执行上下文记录（上次装配的权限/沙箱档位；Load 从 meta 读回，
+      装配点 RecordExecContext 刷新）。记录为字符串档位名（'' = 从未记录） }
+    property SandboxProfile: string read FSandboxProfile;
+    property SandboxMode: string read FSandboxMode;
     property Budget: TSessionBudget read FBudget;
 
     procedure EnablePersist(const AHome, AWorkspaceKey: string);
@@ -169,6 +180,10 @@ type
     { 绑定（逻辑 id；不持有物理树） }
     procedure BindWorktree(const AWorktreeId: string);
     procedure UnbindWorktree;
+
+    { M7×D19 刀 4：记录执行上下文（权限/沙箱档位名；装配点每次装配后刷新 →
+      meta 固化；Load 读回供恢复对比。值变才写盘，非持久会话静默） }
+    procedure RecordExecContext(const AProfile, AMode: string);
 
     { 显式 Meta 压缩：截断消息轨并写 meta_compacted Event }
     procedure Compact(AKeepLast: Integer);
@@ -561,6 +576,16 @@ begin
   if FHidden = AHidden then
     Exit;
   FHidden := AHidden;
+  if FPersist then
+    SaveMeta;
+end;
+
+procedure TSession.RecordExecContext(const AProfile, AMode: string);
+begin
+  if (FSandboxProfile = AProfile) and (FSandboxMode = AMode) then
+    Exit;
+  FSandboxProfile := AProfile;
+  FSandboxMode := AMode;
   if FPersist then
     SaveMeta;
 end;
@@ -1012,6 +1037,8 @@ begin
   M.UpdatedAt := NowTs;
   M.Hidden := FHidden;
   M.BoundWorktreeId := FBoundWorktreeId;
+  M.SandboxProfile := FSandboxProfile;
+  M.SandboxMode := FSandboxMode;
   try
     WriteFileText(MetaPath, MetaToJSON(M));
   except
@@ -1042,6 +1069,9 @@ begin
   B.Key('updated_at'); B.Str(M.UpdatedAt);
   B.Key('hidden'); B.Bool(M.Hidden);
   B.Key('bound_worktree_id'); B.Str(M.BoundWorktreeId);
+  { M7×D19 刀 4：执行上下文固化键（可重建缓存；旧会话无键 → Load 空） }
+  B.Key('sandbox_profile'); B.Str(M.SandboxProfile);
+  B.Key('sandbox_mode'); B.Str(M.SandboxMode);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -1088,6 +1118,15 @@ begin
     M.BoundWorktreeId := ViewToStr(Root.ObjectGet('bound_worktree_id').AsStr)
   else
     M.BoundWorktreeId := '';
+  { M7×D19 刀 4：执行上下文键宽容读（旧 meta 无键 → 空=无记录） }
+  if Root.ObjectHas('sandbox_profile') then
+    M.SandboxProfile := ViewToStr(Root.ObjectGet('sandbox_profile').AsStr)
+  else
+    M.SandboxProfile := '';
+  if Root.ObjectHas('sandbox_mode') then
+    M.SandboxMode := ViewToStr(Root.ObjectGet('sandbox_mode').AsStr)
+  else
+    M.SandboxMode := '';
   Err := '';
   Result := True;
 end;
@@ -1154,6 +1193,10 @@ begin
       events 已重放 bind/unbind 则覆盖（truth 优先） }
     if (Loaded.FBoundWorktreeId = '') and (Meta.BoundWorktreeId <> '') then
       Loaded.FBoundWorktreeId := Meta.BoundWorktreeId;
+    { M7×D19 刀 4：执行上下文从 meta 读回（events 无此事件流；
+      旧 meta 无键 → 空=无记录，恢复不校验） }
+    Loaded.FSandboxProfile := Meta.SandboxProfile;
+    Loaded.FSandboxMode := Meta.SandboxMode;
   except
     Loaded.Free;
     raise;

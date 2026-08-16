@@ -310,6 +310,9 @@ begin
   M.UpdatedAt := '2026-07-31T10:00:00';
   M.Hidden := True;
   M.BoundWorktreeId := 'wt-42';
+  { M7×D19 刀 4：执行上下文固化键 round-trip }
+  M.SandboxProfile := 'read-only';
+  M.SandboxMode := 'bwrap';
   Json := MetaToJSON(M);
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'from json: ' + Err);
   CheckEqual(M.Id, M2.Id, 'id');
@@ -318,12 +321,18 @@ begin
   CheckEqual(Int64(3), Int64(M2.EventCount), 'events');
   CheckTrue(M2.Hidden, 'hidden round-trip');
   CheckEqual('wt-42', M2.BoundWorktreeId, 'bound worktree round-trip');
+  CheckEqual('read-only', M2.SandboxProfile, 'sandbox_profile round-trip');
+  CheckEqual('bwrap', M2.SandboxMode, 'sandbox_mode round-trip');
   { 旧 meta（无 bound_worktree_id 键）向后兼容 → 空 }
   Json := '{"id":"x","workspace_key":"k","root":"/r","title":"","' +
     'event_count":0,"message_count":0,"updated_at":"t","hidden":false}';
   M2.BoundWorktreeId := 'stale';
+  M2.SandboxProfile := 'stale';
+  M2.SandboxMode := 'stale';
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'legacy meta parsable: ' + Err);
   CheckEqual('', M2.BoundWorktreeId, 'legacy meta defaults empty bound');
+  CheckEqual('', M2.SandboxProfile, 'legacy meta defaults empty profile');
+  CheckEqual('', M2.SandboxMode, 'legacy meta defaults empty mode');
 end;
 
 { D19: worktree 绑定 → SaveMeta 持久化 → ListSessions/FindRecent 带出；
@@ -363,6 +372,61 @@ begin
   try
     RemoveAll(Home);
   except
+  end;
+end;
+
+{ M7×D19 刀 4：执行上下文固化——RecordExecContext → meta 持久化 →
+  ListSessions 带出 + LoadSession 读回（恢复对比的数据源） }
+procedure TestExecContextPersist;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  List: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-exectx-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  WKey := EncodeWorkspaceKey('/ws/exectx');
+  S := CreatePersistedSession(Home, '/ws/exectx', 'ex1');
+  try
+    CheckEqual('', S.SandboxProfile, 'no record initially');
+    S.RecordExecContext('read-only', 'bwrap');
+    CheckEqual('read-only', S.SandboxProfile, 'profile recorded');
+    CheckEqual('bwrap', S.SandboxMode, 'mode recorded');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+
+  List := ListSessions(Home, WKey);
+  CheckTrue(Length(List) >= 1, 'list has session');
+  CheckEqual('read-only', List[0].SandboxProfile, 'list carries profile');
+  CheckEqual('bwrap', List[0].SandboxMode, 'list carries mode');
+
+  Loaded := LoadSession(Home, WKey, 'ex1');
+  try
+    CheckEqual('read-only', Loaded.SandboxProfile, 'loaded profile');
+    CheckEqual('bwrap', Loaded.SandboxMode, 'loaded mode');
+  finally
+    Loaded.Free;
+  end;
+
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ 非持久会话：RecordExecContext 静默（不落盘、不崩） }
+procedure TestExecContextNonPersist;
+var
+  S: TSession;
+begin
+  S := TSession.Create('ex-np', '/r');
+  try
+    S.RecordExecContext('workspace', 'none');
+    CheckEqual('workspace', S.SandboxProfile, 'recorded in memory');
+  finally
+    S.Free;
   end;
 end;
 
@@ -1183,6 +1247,8 @@ begin
   T.Test('FUNC encode workspace key', @TestEncodeWorkspaceKey);
   T.Test('DEP Code888Home no SysUtils path', @TestNoSysUtils);
   T.Test('CODEC meta json', @TestMetaCodecRoundTrip);
+  T.Test('M7xD19 knife-4 exec context persist', @TestExecContextPersist);
+  T.Test('M7xD19 knife-4 exec context non-persist', @TestExecContextNonPersist);
   T.Test('FUNC list recent order', @TestListRecentOrder);
   T.Test('FUNC NowTs real ISO on disk', @TestNowTsRealIsoOnDisk);
   T.Test('ERR corrupt line number', @TestCorruptLineNumber);

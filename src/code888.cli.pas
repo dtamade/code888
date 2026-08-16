@@ -266,7 +266,7 @@ begin
   Result := Result + ']';
 end;
 
-{ M7×D19 恢复语义闭环（刀 1+2）：恢复报告——成功打印 attached/bound 行（附绑定失效
+{ M7×D19 恢复语义闭环（刀 1+2+3）：恢复报告——成功打印 attached/bound 行（附绑定失效
   提示）；失败打印 unavailable 行。会话本身已恢复，不改变退出码：尽力恢复 +
   显式告知（对照 opencode workspace-unavailable 显式对话框），
   不 fail-closed 判死旧元数据/非 git 目录下的会话。
@@ -290,6 +290,15 @@ begin
   end
   else
     WriteLn('workspace: unavailable: ', Err);
+end;
+
+{ M7×D19 刀 4：执行上下文报告——记录非空时打印会话上次装配的权限/沙箱档位 }
+procedure ReportExecContext(const Sess: TSession);
+begin
+  if (Sess.SandboxProfile = '') and (Sess.SandboxMode = '') then
+    Exit;
+  WriteLn('exec_context ', 'sandbox_profile=', Sess.SandboxProfile,
+    ' sandbox_mode=', Sess.SandboxMode);
 end;
 
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
@@ -734,6 +743,7 @@ begin
           WriteLn('resumed ', Sess.Id, ' messages=', Sess.MessageCount,
             ' events=', Sess.EventCount);
           ReportWorkspaceRestore(Sess);
+          ReportExecContext(Sess);
           Exit(0);
         finally
           Sess.Free;
@@ -768,6 +778,7 @@ begin
           WriteLn('continued ', Sess.Id, ' messages=', Sess.MessageCount,
             ' events=', Sess.EventCount);
           ReportWorkspaceRestore(Sess);
+          ReportExecContext(Sess);
           Exit(0);
         finally
           Sess.Free;
@@ -796,6 +807,7 @@ begin
           WriteLn('session ', Sess.Id, ' messages=', Sess.MessageCount,
             ' events=', Sess.EventCount, ' dir=', Sess.PersistDir);
           ReportWorkspaceRestore(Sess);
+          ReportExecContext(Sess);
           Exit(0);
         finally
           Sess.Free;
@@ -865,6 +877,11 @@ begin
           end
           else
             Rt.SetTools([]);
+          { M7×D19 刀 4：执行上下文固化——本次装配的权限/沙箱档位写入 meta
+            （每次 analyze 刷新；resume 报告/对比以此为基准） }
+          if Cfg <> nil then
+            Sess.RecordExecContext(PermissionProfileToStr(ProfileParsed),
+              SandboxModeToStr(ParseSandboxMode(Cfg.GetStr('tools.sandbox'))));
           try
             Rt.RunTurnText(Prompt);
             if Fmt = 'plain' then

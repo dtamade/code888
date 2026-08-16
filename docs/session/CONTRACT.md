@@ -44,7 +44,7 @@ end;
 5. **持久化权威日志为 `events.jsonl`**（D7 / D19）；resume 以重放 Event 为主，Message 轨可派生  
 6. **会话目录按 workspace 逻辑根分桶**，不按易变进程 cwd 分桶（D15 / D19）  
 7. Cancel Agent ≠ 删除会话目录；归档/删除为显式操作（对齐 D16 精神）  
-8. **resume 固化 sandbox/profile**（2026-08-14 登记，依赖 D29 时序）：resume 时请求的 sandbox/profile 与会话 meta 记录不一致 → **报错拒绝**（对照 grok `SandboxStartup::Conflict`）；字段写进 D19 会话 meta（`sandbox_profile` 候选字段，见 §6.2）  
+8. **resume 固化 sandbox/profile（2026-08-14 登记 → 2026-08-16 深化落定，M7×D19 刀 4）**：会话执行上下文（权限档位 `sandbox_profile` + 沙箱档位 `sandbox_mode`）写入 D19 会话 meta（§6.2 候选字段落定；events 无此事件流，meta 为唯一记录面，键缺失=无记录）。resume 装配时**对比**记录 vs 当前 config：不一致 → **显式告知**（状态条/cli 报告，含双值，不静默）；**显式请求**（未来 `--profile`/`--sandbox` 覆写旗标）与记录不一致 → **报错拒绝**（对照 grok `resume.rs` identity validation：requested/source 双值错误；当前无显式请求入口，拒绝触发面挂账）。继承语义：记录仅作基准，装配以 config 为准并刷新记录（config 变更 = 用户全局意图）。  
 9. 任何层改动必须先读此 CONTRACT  
 
 ## 4. 错误契约
@@ -87,8 +87,10 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
   # 后相（未冻结文件名，禁止 Phase 0 当成必选）：
   #   plan.json, rewind_points.jsonl, signals.json, feedback.jsonl, …
   # 恢复元数据候选（2026-08-14 对照登记；若实现须可派生或可丢弃，不改单一真源）：
-  #   parent_session_id（fork 父）、session_kind（main/subagent）、sandbox_profile（D29 联动）、
-  #   worktree_label、agent_name
+  #   parent_session_id（fork 父）、session_kind（main/subagent）、worktree_label、agent_name
+  # ★ sandbox_profile / sandbox_mode（2026-08-16 落定，M7×D19 刀 4）：
+  #   执行上下文固化（权限档位/沙箱档位字符串名）；meta 键，events 无事件流；
+  #   装配点 RecordExecContext 刷新；Load 读回；键缺失=无记录（不校验不打扰）
 ```
 
 | 段 | 含义 |

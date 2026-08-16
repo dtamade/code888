@@ -58,6 +58,9 @@ type
     FWs: TWorkspace;
     FWorkspaceNote: string;
     FWorkspaceError: string;
+    { M7×D19 刀 4：执行上下文漂移 note（独立于工作树 note/error——
+      工作树失败路径不得吞掉上下文告知） }
+    FExecContextNote: string;
     { M13 装配一致性:cli 移交的 config(不 owns;LaunchTui 末尾释放;
       NewBound 每轮 ApplyConfig + 默认上下文工厂读白名单键) }
     FConfig: TConfig;
@@ -225,6 +228,8 @@ end;
 
 { 装配会话（新建或恢复） + runtime + 流观察者 + 初始镜像 }
 procedure TRuntimeBridge.NewBound(const ASessionId: string);
+var
+  LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
 begin
   if FSession <> nil then
     FSession.Free;
@@ -266,6 +271,20 @@ begin
       FWorkspaceError := 'workspace restore failed: ' + E.Message;
     end;
   end;
+  { M7×D19 刀 4：执行上下文固化——对比会话记录 vs 当前装配（config）：
+    不一致 → 漂移 note 独立保存（状态条可见，不静默；不被工作树
+    error 吞掉）；随后刷新记录（下次恢复对比基准 = 本次装配）。
+    无 config → 不记录（TUI 缺省装配语义，保持无记录不打扰）。 }
+  FExecContextNote := '';
+  if FConfig <> nil then
+  begin
+    LReqP := PermissionProfileToStr(PermissionProfileFromConfig(FConfig));
+    LReqM := SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox')));
+    if not CompareResumeExecContext(FSession.SandboxProfile, FSession.SandboxMode,
+      LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
+      FExecContextNote := LExecNote;
+    FSession.RecordExecContext(LReqP, LReqM);
+  end;
   { S25：provider 配置装配——env 驱动真实 provider，缺省 fake 兜底；
     S33b：桥再持同一实例供优化线程直取（Turn 用 FRuntime 内引用） }
   FProvider := ResolveConfiguredProvider;
@@ -275,9 +294,10 @@ begin
   LoadUiFoldCache;   { S41：绑定时读一次 ui.json（UI 线程；单 UI 线程无需锁） }
 end;
 
-{ M7×D19 刀 3：工作树恢复状态——UI 状态条展示面（UI 线程读，NewBound 同线程写，
+{ M7×D19 刀 3+4：工作树恢复状态——UI 状态条展示面（UI 线程读，NewBound 同线程写，
   无竞争）。成功 → WorktreeStateToStr(bound_main/bound_worktree) + active/note；
-  失败 → 'unavailable' + error。 }
+  失败 → 'unavailable' + error。Note 拼接工作树 note/error + 执行上下文漂移 note
+  （后者独立保存，工作树失败不吞上下文告知） }
 function TRuntimeBridge.WorkspaceInfo: TTuiWorkspaceInfo;
 begin
   Result := Default(TTuiWorkspaceInfo);
@@ -291,6 +311,12 @@ begin
     Result.State := WorktreeStateToStr(FWs.State);
     Result.Active := FWs.ActiveWorktree;
     Result.Note := FWorkspaceNote;
+  end;
+  if FExecContextNote <> '' then
+  begin
+    if Result.Note <> '' then
+      Result.Note := Result.Note + '; ';
+    Result.Note := Result.Note + FExecContextNote;
   end;
 end;
 

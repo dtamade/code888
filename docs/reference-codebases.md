@@ -69,6 +69,15 @@
 
 **code888（D19 已冻）：** `~/.code888/sessions/<workspace-key>/<id>/` + 权威 `events.jsonl`。改 D19 须再走 §2 全流程。
 
+**恢复对照实证（2026-08-16，M7×D19）**——grok `xai-grok-subagent-resolution/src/resume.rs`（resume identity validation）：
+
+- 校验 identity 字段 = `subagent_type` / `persona`（ResumeValidationError::TypeMismatch / PersonaMismatch）。
+- **model 不校验**：`validate_resume_identity` 只查 type/persona；model override 由 caller **soft-ignore + pin 源值**——不是所有身份都是门。
+- **persona 只在显式请求时校验**：`requested_persona = None` 恒合法（不请求 = 继承源）；`Some(x) ≠ 源` → 拒绝。无 persona 请求但源有 → 合法。
+- **拒绝错误含 requested/source 双值**（grok error 文案：`Cannot resume with persona 'X': source used Y`）。
+- 校验顺序：type 先于 persona。
+- → code888 刀 4 映射：`sandbox_profile`/`sandbox_mode` 双档位为执行上下文「身份」；记录进 meta；恢复时对比 config（隐式请求面）→ **告知不拒绝**（config 变更=用户全局意图，非 per-call 身份覆写）；**显式请求面**（未来旗标）≠ 记录 → 拒绝（双值错误，当前无触发入口挂账）。
+
 ### 3.2 TUI / composer / slash
 
 | | codex | opencode | grok-build |

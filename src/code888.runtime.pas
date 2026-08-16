@@ -264,6 +264,14 @@ function ParseSandboxMode(const AValue: string): TSandboxMode;
 { D29: 档位 → config 值（ParseSandboxMode 反向；cli schema enum 构建用） }
 function SandboxModeToStr(const AMode: TSandboxMode): string;
 
+{ M7×D19 刀 4：执行上下文恢复对比——会话记录（Rec）vs 装配请求（Req）。
+  返回是否一致；ARecText/AReqText = 展示/报错双值（grok resume.rs
+  requested/source 风格，供未来显式请求拒绝面构造错误）；
+  不一致 → ANote = 漂移告知文案（含双值，不静默）。
+  记录空（两值均 ''）= 无记录 → 恒一致（不校验、不打扰）。 }
+function CompareResumeExecContext(const ARecProfile, ARecMode, AReqProfile,
+  AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
+
 implementation
 
 uses
@@ -355,6 +363,32 @@ begin
   else
     Result := 'none';
   end;
+end;
+
+{ M7×D19 刀 4：执行上下文展示文本（对比/报错双值共用） }
+function ExecContextText(const AProfile, AMode: string): string;
+begin
+  Result := 'sandbox_profile=' + AProfile + ' sandbox_mode=' + AMode;
+end;
+
+function CompareResumeExecContext(const ARecProfile, ARecMode, AReqProfile,
+  AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
+begin
+  ARecText := ExecContextText(ARecProfile, ARecMode);
+  AReqText := ExecContextText(AReqProfile, AReqMode);
+  { 无记录（旧会话/从未装配）→ 不校验、不打扰 }
+  if (ARecProfile = '') and (ARecMode = '') then
+  begin
+    ANote := '';
+    Result := True;
+    Exit;
+  end;
+  Result := (ARecProfile = AReqProfile) and (ARecMode = AReqMode);
+  if Result then
+    ANote := ''
+  else
+    ANote := 'session ' + ARecText + '; current config ' + AReqText +
+      '; using current (exec context migrated)';
 end;
 
 constructor TRuntime.Create;

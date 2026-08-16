@@ -131,4 +131,17 @@ LoadSession（events 重放，已绿）
 - 门测：test-tui 17→**19**（test_app +1 `status line workspace segment`：bound_worktree+active / unavailable+note / 空段干净；test_loop +1 `workspace restored bound_main`：真实 git 仓库 → bound_main，非 git → unavailable+error note）；phase1 不变 85（uses 改指 workspace.restore）。check-modules **54→55**。
 - 冒烟：门测覆盖 bridge 成功/失败两路径 + cli 端到端（刀 2）；TUI 状态条渲染经 test_app/blockrender。
 - **冒烟挂起排查（probe4 结论）**：早期 smoke-tui round2（resume 后 /quit 不退出）在加 try/except 兜底后消失。临时诊断日志（`/tmp/c888-restore-dbg.log`，TEMP-DIAG，提交前已移除）+ PTY 探针（round1 干净会话 / round2 resume+选号+quit）双 round 均干净退出、resume 恢复历史且可继续对话、日志为空 → **恢复路径无异常，早期挂起为 quit 时序 flake**，非 fail-closed 缺陷。
-- 刀 4（不变量 8 固化：sandbox_profile 入 meta + resume 校验拒绝）待授权；挂账 runtime 工具 cwd 落逻辑根。
+
+### 刀 4 ✅（2026-08-16，不变量 8 固化——执行上下文记录 + 恢复对比告知）
+
+- **摸底结论**：
+  - grok `resume.rs`（`xai-grok-subagent-resolution/src/resume.rs`，实证入库 reference-codebases §3.1）：校验 subagent_type/persona，**model 不校验**（soft-ignore + pin source）；persona **只在显式请求时**校验（None=继承源恒合法）；拒绝错误含 requested/source 两值；type 先于 persona。
+  - code888 现状：`-r/-c/-s` 为**纯报告分支**（不装配 runtime，无「请求值」）；analyze 硬编码 `cli-analyze` 会话、不接会话旗标；**唯一装配面 = TUI NewBound**（config 驱动）。→ **「显式请求」入口当前不存在**，拒绝分支无触发面。
+- **设计（契约修订，不变量 8 深化）**：
+  - **记录**：meta 固化 `sandbox_profile` / `sandbox_mode` 两键（CONTRACT §6.2 候选字段落定；writable 数组 YAGNI 不固化）；`TSession.RecordExecContext(Profile, Mode)` 装配时刷新 + SaveMeta；Load 读回（旧 meta 无键 → 空 = 无记录，不校验 + 不打扰）。
+  - **对比**：runtime 纯函数 `CompareResumeExecContext(RecProfile, RecMode, ReqProfile, ReqMode; out ARecText, AReqText, ANote): Boolean`——返回一致性；RecText/ReqText 双值供未来显式拒绝面拼错误（grok requested/source 风格）；ANote 漂移告知文案（含两值，不静默）。
+  - **告知（本刀落地）**：cli 报告行 `sandbox_profile=… sandbox_mode=…`（记录非空时）；TUI NewBound 对比当前 config vs 记录 → 不一致 → note 并入恢复 note（状态条可见），随后刷新记录。
+  - **拒绝（基础设施就位，触发面挂账）**：显式请求面 = 未来 analyze 会话旗标组合 / `--profile` `--sandbox` 覆写旗标（D23 会话旗标冻结面之外的新旗标层）；届时用 CompareResumeExecContext 的 ARecText/AReqText 构造拒绝错误。CONTRACT 注明。
+- 门测：test-session 37→**39**（meta round-trip 含新旧兼容 + RecordExecContext 持久/非持久）；phase1 85→**86**（CompareResumeExecContext match/drift/无记录/note 双值）；test-tui 19→**20**（test_loop exec context drift note：确定性记录会话 + resume 对比；20 连跑稳定）。check-modules 55 不变（无新单元）。冒烟：全量 13 门测 791 passed + smoke-tui 28 轮。
+- **flaky 排查记录**：drift 用例早期偶发失败——根因 `TRuntimeBridge.Create → NewBound('')` 随机会话 id（s-时间-tick），Br2 构造与 Br1 的 id 碰撞时直接复用会话：首次装配已刷新记录为当前 config，随后 ResumeSession 二次装配对比 match → note 清空。**测试构造问题非产品缺陷**（产品 resume 是显式单次动作）；改确定性记录会话构造后稳定。
+- 挂账：runtime 工具执行 cwd 落逻辑根；显式身份旗标（拒绝触发面，需 analyze 会话旗标组合接通）。

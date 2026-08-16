@@ -3416,6 +3416,35 @@ begin
   Check(ParseSandboxMode(SandboxModeToStr(sbmNone)) = sbmNone, 'roundtrip none');
 end;
 
+{ M7×D19 刀 4：执行上下文恢复对比——match / drift（note 双值，grok
+  requested/source 风格）/ 无记录不校验（不打扰） }
+procedure TestCompareResumeExecContext;
+var
+  RecTxt, ReqTxt, Note: string;
+  Eq: Boolean;
+begin
+  Eq := CompareResumeExecContext('read-only', 'bwrap', 'read-only', 'bwrap',
+    RecTxt, ReqTxt, Note);
+  Check(Eq, 'identical context matches');
+  CheckEqual('', Note, 'match yields no note');
+
+  Eq := CompareResumeExecContext('read-only', 'bwrap', 'workspace', 'none',
+    RecTxt, ReqTxt, Note);
+  Check(not Eq, 'drift detected');
+  CheckTrue(Pos('sandbox_profile=read-only', RecTxt) > 0, 'rec text has profile');
+  CheckTrue(Pos('sandbox_mode=bwrap', RecTxt) > 0, 'rec text has mode');
+  CheckTrue(Pos('workspace', ReqTxt) > 0, 'req text has profile');
+  CheckTrue(Pos('none', ReqTxt) > 0, 'req text has mode');
+  CheckTrue(Note <> '', 'drift note present');
+  CheckTrue(Pos('session', Note) > 0, 'note names session side');
+  CheckTrue(Pos('migrated', Note) > 0, 'note names migration');
+
+  Eq := CompareResumeExecContext('', '', 'workspace', 'none',
+    RecTxt, ReqTxt, Note);
+  Check(Eq, 'no record → match (no validation)');
+  CheckEqual('', Note, 'no record yields no note');
+end;
+
 { S12: ApplyConfig tools.exec_timeout_ms → Exec 工具实际超时（端到端） }
 procedure TestRuntimeExecTimeoutConfig;
 var
@@ -5261,6 +5290,7 @@ begin
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);
   T.Test('runtime sandbox mode parse single point (D29)', @TestSandboxModeParse);
+  T.Test('runtime exec context compare (M7xD19 knife-4)', @TestCompareResumeExecContext);
   T.Test('runtime invalid tool input (S11)', @TestRuntimeInvalidToolInput);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);

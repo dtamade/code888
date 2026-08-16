@@ -142,12 +142,11 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
    门面边界冻结（core 反哺 `nextpas.core.process.sandbox`：纯数据 TSandboxSpec + 无 IO
    BuildBwrapCommand + BwrapAvailable 探测；fail-closed 不可用即拒）；三步排期见预研 §6，
    已全部收口（core 反哺 ×2 + code888 接线 + 门测登记，见 §8）
-4. **M7×D19 恢复语义闭环 —— 刀 1+2+3 已收口（2026-08-16，[resume-closure-draft](./resume-closure-draft.md)）**：
-   cli/TUI 恢复装配 + 绑定恢复完成（code888.workspace.restore 共用服务；
-   cli -r/-c/-s attach/绑定输出 + TUI 状态条 ws/active；
-   test-workspace 51 / phase1 85 / test-tui 19 / check-modules 55）；
-   **刀 4 待授权**（sandbox_profile 入 meta + resume 校验拒绝——不变量 8）；
-   挂账 runtime 工具 cwd 落逻辑根
+4. **M7×D19 恢复语义闭环 —— 刀 1+2+3+4 已收口（2026-08-16，[resume-closure-draft](./resume-closure-draft.md)）**：
+   cli/TUI 恢复装配 + 绑定恢复 + 执行上下文固化完成（code888.workspace.restore 共用服务；
+   cli -r/-c/-s attach/绑定/exec 输出 + TUI 状态条 ws/active + resume 上下文 drift 告知；
+   test-workspace 51 / phase1 86 / test-session 39 / test-tui 20 / check-modules 55）；
+   **显式身份旗标（拒绝触发面）+ runtime 工具 cwd 落逻辑根挂账**
 ```
 
 ---
@@ -397,3 +396,4 @@ make test-session
 - 2026-08-16：**M7×D19 恢复语义闭环 刀 0+1 收口（cli 恢复装配）** —— 刀 0 摸底：`LoadSession` 已 `FRoot := Meta.Root`（决策 A 主仓根来源 = `Session.Root`，root 空报错不猜 cwd）；刀 1：cli 增 `AttachFuncOpenRepository`（`OpenRepository` 异常 → `TAttachFunc` 形状，适配放 cli 因 workspace.git 子层不得反向 uses workspace 父层）+ 公开 `RestoreSessionWorkspace`（`TWorkspace.Create(nil, @适配)` → `Dispatch(woAttach, Path=Session.Root)`，失败从 `wekWorktreeOpFailed` 事件取原因）+ `ReportWorkspaceRestore`（成功 `attached <root> (bound_main)` / 失败 `unavailable: <reason>`——尽力恢复 + 显式告知对照 opencode，不改退出码）；ccResume/ccContinue/ccSessionId 分支接装配；门测 test-phase1 84→**85**（真实 git 仓库 attach / root 空 / 非 git 目录三路径）；冒烟：git 仓库 `-s`/`-r` → `attached ... (bound_main)`，非 git → `unavailable: Attach: Not a git repository: ...`；全量 13 门测绿 + check-modules 54 + docs-check 绿；刀 2（绑定恢复）待授权
 - 2026-08-16：**M7×D19 恢复语义闭环 刀 2 收口（绑定恢复）** —— 摸底发现 `woBindWorktree` 非创建流程下 `FRoot` 不更新→**契约微扩**：`Command.Path` 显式注入优先于 pending「恢复已有托管树」（workspace CONTRACT 不变量 11；状态迁移不变，纯数据面根更新）；恢复查询用 `TWorktreeStore.Find` 只读注册表（`<root>/.code888/worktrees.json`）——不注入完整 lifecycle（YAGNI + 避开 core/包装 IGitRepository 双类型胶合）；`RestoreSessionWorkspace` 加 `ANote` 第四 out：绑定存活 → `BindWorktree(TargetId+Path)` → `wsBoundWorktree`+逻辑根=托管树；失效 → 保持 `wsBoundMain` + note `bound worktree <id> no longer registered; restored on main root`（不静默）；输出 `wsBoundWorktree` 行含 `active=<id>`；门测 test-workspace 50→**51**（Path 注入语义双断言）+ phase1 保持 **85**（④ 真实托管树+bind 事件 → wsBoundWorktree/Root=WtPath/Active=WtId；⑤ ghost 失效降级+Note）；冒烟教训：手工 events.jsonl payload 必须内嵌对象（`RawJson` 落盘），写成字符串字面量 → `ApplyBindFromEvents` `IsObject=False` 不生效；修正后 `-r` note 输出 ✓；全量 13 门测 + check-modules 54 + docs-check 绿；刀 3（TUI 接线）/刀 4（不变量 8 固化）待授权
 - 2026-08-16：**M7×D19 恢复语义闭环 刀 3 收口（TUI 恢复接线）** —— 装配服务从 cli 抽至新单元 **`code888.workspace.restore`**（workspace 域 L3；module-registry 登记；check-modules 54→**55**；cli 只留 `ReportWorkspaceRestore` 输出层，cli/TUI 共用同一服务）；`TRuntimeBridge` 增 `FWs` + note/error，`NewBound`（UI 线程同步）调 `RestoreSessionWorkspace`——成功 `wsBoundMain`/`wsBoundWorktree`、失败 nil+error 会话仍可用（尽力恢复+显式告知）；公开 `WorkspaceInfo`；`TTuiStatusInfo` 加工作树段，`TuiStatusLine` 渲染 `ws=bound_worktree active=<id>` / `ws=unavailable` + `| note`（避多字节 ⚠——Copy 截断切半字符）；门测 test-tui 17→**19**（status line workspace segment + bridge 真仓库 bound_main/非 git unavailable），phase1 85 不变，全量 13 门测 + docs-check 绿；刀 4（不变量 8：sandbox_profile 入 meta + resume 校验拒绝）待授权；挂账 runtime 工具 cwd 落逻辑根
+- 2026-08-16：**M7×D19 恢复语义闭环 刀 4 收口（不变量 8 固化——执行上下文记录 + 恢复对比告知）** —— grok `resume.rs` 实证（subagent-resolution：type/persona 硬校验、model soft-ignore、persona 仅显式请求校验、拒绝错误含 requested/source 双值）入库 reference-codebases §3.1；摸底结论：code888 `-r/-c/-s` 纯报告不装配、analyze 硬编码 cli-analyze 不接旗标 → **显式请求入口不存在，拒绝分支无触发面** → 契约修订（CONTRACT 不变量 8 深化）：记录 + 对比告知落定，显式拒绝面挂账；实现：session meta 增 `sandbox_profile`/`sandbox_mode` 键（§6.2 候选落定；宽容读旧 meta）+ `TSession.RecordExecContext`（装配点刷新，Load 读回）+ runtime 纯函数 `CompareResumeExecContext`（match/drift，ARecText/AReqText 双值供未来拒绝面）+ cli analyze 装配记录 + `ReportExecContext`（-r/-c/-s 报告行）+ TUI NewBound 对比（drift note 独立字段 `FExecContextNote`——工作树 unavailable error 不吞上下文告知）；门测 session 37→**39**、phase1 85→**86**、test-tui 19→**20**（test_loop drift note 用例，20 连跑稳定——早期 flaky 根因：`NewBound('')` 随机会话 id 碰撞导致双重装配掩盖断言，改确定性记录会话构造）；全量 13 门测 791 passed + check-modules 55 + docs-check + smoke-tui 绿；恢复语义闭环 **四刀全收口**；挂账：显式身份旗标（拒绝触发面）、runtime 工具 cwd 落逻辑根
