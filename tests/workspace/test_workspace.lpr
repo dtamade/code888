@@ -647,6 +647,48 @@ begin
   end;
 end;
 
+{ M7×D19 刀 2：woBindWorktree 显式 Path 注入（恢复已有托管树，不经过
+  CreateWorktree）。① Path 注入 → 逻辑根=托管树 path；② 无 Path 且无
+  pending → 逻辑根保持主仓根（契约退路）；两者均 wsBoundWorktree。 }
+procedure TestBindWorktreeRestorePath;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  C: TWorkspaceCommand;
+  Ok: Boolean;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+
+    { ① 显式 Path 注入：恢复场景不 CreateWorktree，pending 为空，Path 直接落地 }
+    C := Default(TWorkspaceCommand);
+    C.Op := woBindWorktree;
+    C.TargetId := 'wt-restore';
+    C.Path := '/var/wt/restored';
+    Ok := WS.Dispatch(C);
+    CheckTrue(Ok, 'restore bind ok');
+    CheckTrue(WS.State = wsBoundWorktree, 'state bound_worktree');
+    CheckEqual(WS.ActiveWorktree, 'wt-restore', 'active wt set');
+    CheckEqual(WS.Root, '/var/wt/restored', 'root = injected path');
+
+    { ② 无 Path 且无 pending：保持主仓根（绑定信息在，逻辑根仍主仓） }
+    Ok := WS.Dispatch(MakeBindWorktreeCommand(''));
+    CheckTrue(Ok, 'unbind ok');
+    C := Default(TWorkspaceCommand);
+    C.Op := woBindWorktree;
+    C.TargetId := 'wt-lazy';
+    Ok := WS.Dispatch(C);
+    CheckTrue(Ok, 'lazy bind ok');
+    CheckTrue(WS.State = wsBoundWorktree, 'state bound_worktree 2');
+    CheckEqual(WS.Root, '/repo', 'root stays main (no path, no pending)');
+  finally
+    WS.Free;
+  end;
+end;
+
 procedure TestApplySuccess;
 var
   WS: TWorkspace;
@@ -1231,6 +1273,7 @@ begin
   T.Test('trust command', @TestTrustCommand);
   T.Test('create + bind worktree', @TestCreateAndBindWorktree);
   T.Test('unbind back to main', @TestUnbindWorktreeBackToMain);
+  T.Test('bind restore path injection (M7xD19 knife-2)', @TestBindWorktreeRestorePath);
   T.Test('apply success', @TestApplySuccess);
   T.Test('apply conflict -> needs_resolve', @TestApplyConflict);
   T.Test('apply error -> op_failed', @TestApplyError);

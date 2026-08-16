@@ -948,7 +948,13 @@ begin
           { bind to worktree }
           FState := wsBoundWorktree;
           FActiveWorktree := ACmd.TargetId;
-          if FPendingWtPath <> '' then
+          { 逻辑根优先级：显式 Path 注入（恢复已有托管树，M7×D19 刀 2）>
+            创建流程 pending 路径 > 保持主仓根。
+            恢复场景不 CreateWorktree，pending 为空，Path=托管树路径直接落地；
+            创建流程 Path=''，走 pending（现有语义不变）。 }
+          if ACmd.Path <> '' then
+            FRoot := ACmd.Path
+          else if FPendingWtPath <> '' then
             FRoot := FPendingWtPath;
           { S38 创建中 worktree 已绑定，清空 pending 字段 }
           FPendingWtId := '';

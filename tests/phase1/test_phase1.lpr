@@ -19,6 +19,8 @@ uses
   nextpas.core.time.cpu,
   nextpas.core.json.value,
   nextpas.core.git,
+  nextpas.core.git.intf,
+  nextpas.core.process,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -29,6 +31,8 @@ uses
   code888.config,
   code888.workspace.permission,
   code888.workspace,
+  code888.workspace.git,
+  code888.workspace.worktree,
   code888.cli,
   code888.version,
   code888.hooks.executor;
@@ -360,17 +364,27 @@ begin
   end;
 end;
 
-{ M7×D19 恢复语义闭环(刀 1):会话 → 工作树恢复装配。
+{ M7×D19 恢复语义闭环(刀 1+2):会话 → 工作树恢复装配。
   ① 真实 git 仓库 attach 成功 → wsBoundMain + 逻辑根；② root 空 → 明确报错；
-  ③ 非 git 目录 → attach failed（EGitError 通道） }
+  ③ 非 git 目录 → attach failed（EGitError 通道）；
+  ④ 绑定恢复：主仓 + 真实托管树 + 会话 bind 事件 → wsBoundWorktree + 逻辑根=托管树；
+  ⑤ 绑定失效（store 无此 id）→ 主仓降级 + note 显式告知 }
 procedure TestRestoreSessionWorkspace;
 var
   Seq: Integer;
   RepoPath, NonGitPath: string;
   Mgr: IGitManager;
+  Repo: nextpas.core.git.intf.IGitRepository;
+  WtExt: IGitWorktreeExt;
+  LC: TWorktreeLifecycle;
+  WtId, WtPath, WtBase: string;
+  WtFailed: TWorktreeOpFailed;
+  Home, WKey, Ts: string;
+  B: TBytes;
+  O: TProcessOutput;
   Sess: TSession;
   Ws: TWorkspace;
-  Err: string;
+  Err, Note: string;
 begin
   { ① 真实 git 仓库（空仓库即可：OpenRepository 只要求 IsRepository） }
   Inc(Seq);
@@ -382,7 +396,7 @@ begin
   Mgr.InitRepository(RepoPath, False);
   Sess := TSession.Create('s-restore-ok', RepoPath);
   try
-    CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err), 'attach ok: ' + Err);
+    CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'attach ok: ' + Err);
     CheckTrue(Ws.State = wsBoundMain, 'state wsBoundMain');
     CheckEqual(RepoPath, Ws.Root, 'logical root = repo path');
     Ws.Free;
@@ -393,7 +407,7 @@ begin
   { ② root 空：不猜 cwd，明确报错 }
   Sess := TSession.Create('s-restore-noroot', '');
   try
-    CheckFalse(RestoreSessionWorkspace(Sess, Ws, Err), 'no root fails');
+    CheckFalse(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'no root fails');
     CheckTrue(Err <> '', 'error message present');
   finally
     Sess.Free;
@@ -406,8 +420,75 @@ begin
   MkdirAll(NonGitPath, PermDirDefault);
   Sess := TSession.Create('s-restore-nongit', NonGitPath);
   try
-    CheckFalse(RestoreSessionWorkspace(Sess, Ws, Err), 'non-git fails');
+    CheckFalse(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'non-git fails');
     CheckTrue(Err <> '', 'error message present');
+  finally
+    Sess.Free;
+  end;
+
+  { ④ 绑定恢复：主仓 + 真实托管树 + 会话 bind 事件 →
+    wsBoundWorktree + 逻辑根=托管树 + active 绑定 id }
+  Inc(Seq);
+  RepoPath := PathJoinN([GetTempDir, 'code888_restore_main_' + IntToStr(Seq)]);
+  if Exists(RepoPath) then RemoveAll(RepoPath);
+  MkdirAll(RepoPath, PermDirDefault);
+  Mgr := NewGitManager;
+  Mgr.Initialize;
+  Repo := Mgr.InitRepository(RepoPath, False);
+  { seed commit：写文件 + git CLI stage + core CommitOnHead（同 worktree 门测模式） }
+  SetLength(B, 4);
+  B[0] := Ord('s'); B[1] := Ord('e'); B[2] := Ord('e'); B[3] := Ord('d');
+  WriteFile(PathJoin2(RepoPath, 'seed.txt'), B);
+  O := RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], RepoPath);
+  O := RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], RepoPath);
+  O := RunIn('/usr/bin/git', ['add', 'seed.txt'], RepoPath);
+  WtExt := Repo as IGitWorktreeExt;
+  WtExt.CommitOnHead('seed', 'code888 Tester', 'code888@example.invalid');
+  LC := TWorktreeLifecycle.Create(Repo, RepoPath);
+  CheckTrue(LC.CreateWorktree('restore-wt', 'HEAD', 'linked',
+    WtId, WtPath, WtBase, WtFailed), 'create worktree: ' + WtFailed.Format);
+  { 持久化会话，写 bind 事件（D19 真路径：LoadSession → ApplyBindFromEvents） }
+  Home := PathJoinN([GetTempDir, 'code888-restore-home-' + IntToStr(Seq)]);
+  WKey := EncodeWorkspaceKey(RepoPath);
+  Ts := '2026-08-16T00:00:00Z';
+  Sess := TSession.Create('s-bound', RepoPath);
+  try
+    Sess.EnablePersist(Home, WKey);
+    Sess.AppendEvent(MakeEvent('b1', Ts, 'test', EK_WORKSPACE_CHANGED,
+      '{"op":"bind","worktree_id":"' + WtId + '"}'));
+    Sess.SaveMeta;
+  finally
+    Sess.Free;
+  end;
+  Sess := LoadSession(Home, WKey, 's-bound');
+  try
+    CheckEqual(WtId, Sess.BoundWorktreeId, 'bound id loaded from events');
+    CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'restore ok: ' + Err);
+    CheckTrue(Ws.State = wsBoundWorktree, 'state wsBoundWorktree');
+    CheckEqual(WtPath, Ws.Root, 'logical root = worktree path');
+    CheckEqual(WtId, Ws.ActiveWorktree, 'active worktree id');
+    Ws.Free;
+  finally
+    Sess.Free;
+  end;
+
+  { ⑤ 绑定失效：store 无此托管树 → 主仓降级 + note 显式告知（不静默） }
+  Sess := TSession.Create('s-ghost', RepoPath);
+  try
+    Sess.EnablePersist(Home, WKey);
+    Sess.AppendEvent(MakeEvent('b2', Ts, 'test', EK_WORKSPACE_CHANGED,
+      '{"op":"bind","worktree_id":"ghost-wt"}'));
+    Sess.SaveMeta;
+  finally
+    Sess.Free;
+  end;
+  Sess := LoadSession(Home, WKey, 's-ghost');
+  try
+    CheckEqual('ghost-wt', Sess.BoundWorktreeId, 'ghost bound id loaded');
+    CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'restore ok: ' + Err);
+    CheckTrue(Ws.State = wsBoundMain, 'degraded to wsBoundMain');
+    CheckTrue(Note <> '', 'note present: ' + Note);
+    Ws.Free;
   finally
     Sess.Free;
   end;

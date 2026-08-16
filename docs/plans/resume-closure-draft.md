@@ -109,3 +109,16 @@ LoadSession（events 重放，已绿）
 - `ReportWorkspaceRestore`：成功打印 `workspace: attached <root> (bound_main)`；失败打印 `workspace: unavailable: <reason>`——**尽力恢复 + 显式告知**（对照 opencode unavailable 对话框），不改退出码（会话已恢复是主结果，不 fail-closed 判死旧/非 git 会话）。
 - ccResume/ccContinue/ccSessionId 三分支接装配。
 - 门测 test-phase1 84→**85**：`TestRestoreSessionWorkspace`（真实 git 仓库 attach 成功 wsBoundMain / root 空报错 / 非 git 目录 EGitError 通道）。冒烟：`-s`/`-r` 在 git 仓库输出 `attached ... (bound_main)`，非 git 目录输出 `unavailable: Attach: Not a git repository: ...`。
+
+### 刀 2 ✅（2026-08-16，绑定恢复）
+
+- **摸底关键发现**：`woBindWorktree` 为纯状态切换——非创建流程（无 `FPendingWtPath`）下 `FRoot` **不更新**，恢复已有托管树必须注入路径 → **契约微扩**：`woBindWorktree` 显式 `ACmd.Path` 优先于 pending（恢复场景不 CreateWorktree、pending 为空、Path 直接落地；创建流程 Path='' 走 pending，现有语义不变；两者皆空 → 保持主仓根）。逻辑根优先级文档化（`code888.workspace.pas` woBindWorktree 分支）。
+- **恢复查询面**：`TWorktreeStore.Find` 只读查询注册表（`<root>/.code888/worktrees.json`）——恢复场景不执行 worktree op，**不需要完整 lifecycle**（YAGNI；避免 IGitRepository 双类型胶合：core repo vs workspace.git 包装器）。
+- `RestoreSessionWorkspace` 加第四 out 参数 `ANote`（成功路径附注）：
+  - 绑定存活 → `BindWorktree(TargetId=Entry.Id, Path=Entry.Path)` → `wsBoundWorktree` + 逻辑根=托管树，note=''
+  - 绑定失效（store 无记录）→ 保持 `wsBoundMain`，note=`bound worktree <id> no longer registered; restored on main root`（不静默）
+  - 无绑定 → 不变
+- 输出：`wsBoundWorktree` 时 `workspace: attached <root> (bound_worktree) active=<id>`；note 另起一行 `workspace: <note>`；接口注释同步。
+- 门测：test-workspace 50→**51**（`bind restore path injection (M7xD19 knife-2)`：显式 Path 注入 → 逻辑根=注入路径；无 Path 无 pending → 保持主仓根）；test-phase1 保持 **85**（④⑤ 并入既有 `TestRestoreSessionWorkspace` 用例：④ 真实托管树+会话 bind 事件 → `wsBoundWorktree`+Root=WtPath+ActiveWorktree=WtId；⑤ ghost id 失效 → 降级 wsBoundMain + Note 非空）。
+- 冒烟（修正前教训）：手工 events.jsonl 的 payload 若写成 **字符串字面量**（`"payload":"{\"...\"}"`）→ `ReadOwnedJsonSubtree(JsonStringify(...))` 产出带引号字面量 → `ApplyBindFromEvents` 中 `IsObject=False` → 绑定不生效——**真实落盘 payload 是内嵌对象**（`EventToJSON` 用 `RawJson`）；改回内嵌对象后 `-r` 输出 note ✓。
+- 刀 3（TUI 接线）/ 刀 4（不变量 8 固化）待授权。

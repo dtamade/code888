@@ -57,6 +57,7 @@ command := WorkspaceCommand{
 8. **项目 config.toml 在 worktree 内生效**：`<worktree>/.code888/config.toml` 参与层链（环境 > --config > 项目级 > 用户级），与主仓配置同层级
 9. **hooks 取主仓仓库层**：workspace 事件（`attached`/`trust_changed`/…）的仓库层 hook 配置以**主仓**为准，worktree 不重复注册
 10. 任何改动前必须先读此 CONTRACT
+11. **woBindWorktree 恢复路径注入**（2026-08-16，M7×D19 刀 2）：`Command.Path` 非空时优先作为绑定后逻辑根（恢复已有托管树场景，不经过 CreateWorktree）；否则用创建流程 pending 路径；两者皆空保持主仓根。状态迁移不变（纯数据面根更新）。
 
 ## 4. 开发契约
 
