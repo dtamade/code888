@@ -31,12 +31,21 @@ uses
   code888.session,
   code888.runtime,
   code888.config,
+  code888.workspace,
   code888.workspace.permission,
+  code888.workspace.restore,
   code888.tui.complete,
   code888.tui.foldpersist,
   code888.tui.port;
 
 type
+  { M7×D19 刀 3：工作树恢复状态（UI 状态条展示面；bridge 每次装配后更新） }
+  TTuiWorkspaceInfo = record
+    State: string;    { '' | bound_main | bound_worktree | unavailable }
+    Active: string;   { 绑定托管树 id（bound_worktree 时） }
+    Note: string;     { 绑定失效 note / 恢复失败 error（可为空） }
+  end;
+
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRuntimePort)
   private
@@ -44,6 +53,11 @@ type
     FRoot: string;
     FSession: TSession;
     FRuntime: TRuntime;
+    { M7×D19 刀 3：恢复出的工作树状态机（nil=恢复不可用；NewBound 在 UI
+      线程同步换绑，无竞争——与 FSession 同生命周期管理） }
+    FWs: TWorkspace;
+    FWorkspaceNote: string;
+    FWorkspaceError: string;
     { M13 装配一致性:cli 移交的 config(不 owns;LaunchTui 末尾释放;
       NewBound 每轮 ApplyConfig + 默认上下文工厂读白名单键) }
     FConfig: TConfig;
@@ -96,6 +110,8 @@ type
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
     procedure SaveUiFoldState(const AIds: array of string);
+    { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
+    function WorkspaceInfo: TTuiWorkspaceInfo;
     property IsBusy: Boolean read FBusy;
     property ErrorText: string read FError;
     property QuitRequested: Boolean read FQuit;
@@ -202,6 +218,7 @@ begin
     FRuntime.SetAssistantStreamCallback(nil);
     FRuntime.Free;
   end;
+  FWs.Free;
   FSession.Free;
   inherited Destroy;
 end;
@@ -216,6 +233,13 @@ begin
     FRuntime.SetAssistantStreamCallback(nil);
     FRuntime.Free;
   end;
+  if FWs <> nil then
+  begin
+    FWs.Free;
+    FWs := nil;
+  end;
+  FWorkspaceNote := '';
+  FWorkspaceError := '';
   FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
   FRuntime := TRuntime.Create;
   FRuntime.BindSession(FSession, False);
@@ -227,6 +251,21 @@ begin
     FRuntime.ApplyConfig(FConfig);
   FRuntime.EnablePhase3Tools(
     BuildDefaultPermissionContext(PermissionProfileFromConfig(FConfig), FConfig));
+  { M7×D19 刀 3：工作树恢复装配（cli/TUI 共用；NewBound 由 ResumeSession/
+    NewSession/构造函数在 UI 线程同步执行，无竞争）。
+    成功 → FWs 承载 wsBoundMain/wsBoundWorktree（逻辑根=托管树时状态条展示）；
+    失败（非 git 目录等恢复不可用）→ FWs=nil + FWorkspaceError，
+    会话仍可用——尽力恢复 + 显式告知，不 fail-closed 判死。
+    兜底 try/except：恢复是可选能力，任何异常都不得阻塞 TUI 主循环。 }
+  try
+    RestoreSessionWorkspace(FSession, FWs, FWorkspaceError, FWorkspaceNote);
+  except
+    on E: ECore do
+    begin
+      FWs := nil;
+      FWorkspaceError := 'workspace restore failed: ' + E.Message;
+    end;
+  end;
   { S25：provider 配置装配——env 驱动真实 provider，缺省 fake 兜底；
     S33b：桥再持同一实例供优化线程直取（Turn 用 FRuntime 内引用） }
   FProvider := ResolveConfiguredProvider;
@@ -234,6 +273,25 @@ begin
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   SetMirror;
   LoadUiFoldCache;   { S41：绑定时读一次 ui.json（UI 线程；单 UI 线程无需锁） }
+end;
+
+{ M7×D19 刀 3：工作树恢复状态——UI 状态条展示面（UI 线程读，NewBound 同线程写，
+  无竞争）。成功 → WorktreeStateToStr(bound_main/bound_worktree) + active/note；
+  失败 → 'unavailable' + error。 }
+function TRuntimeBridge.WorkspaceInfo: TTuiWorkspaceInfo;
+begin
+  Result := Default(TTuiWorkspaceInfo);
+  if FWs = nil then
+  begin
+    Result.State := 'unavailable';
+    Result.Note := FWorkspaceError;
+  end
+  else
+  begin
+    Result.State := WorktreeStateToStr(FWs.State);
+    Result.Active := FWs.ActiveWorktree;
+    Result.Note := FWorkspaceNote;
+  end;
 end;
 
 { S41：读当前绑定会话 ui.json → FUiFoldIds 缓存（协议

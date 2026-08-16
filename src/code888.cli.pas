@@ -15,7 +15,6 @@ uses
   nextpas.core.fs,
   nextpas.core.path,
   nextpas.core.process.sandbox,
-  nextpas.core.git,
   code888.version,
   code888.session,
   code888.protocol,
@@ -33,8 +32,7 @@ uses
   code888.server.auth,
   code888.server.schema,
   code888.workspace,
-  code888.workspace.git,
-  code888.workspace.worktree.store,
+  code888.workspace.restore,
   code888.tui.launch,
   code888.tui.theme,
   nextpas.core.platform.console;
@@ -85,12 +83,6 @@ function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 { D19: session list 纯格式化——JSON 裸数组（逐条复用 session.MetaToJSON，
   零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 {"items":[...]}）}
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
-{ M7×D19 恢复语义闭环（刀 1+2）：会话 → 工作树恢复装配。
-  成功 → Ws 就绪（wsBoundMain；绑定存在且存活 → wsBoundWorktree + 逻辑根=托管树），
-  调用方负责 Free；ANote = 成功路径附注（绑定失效降级等，可为空）；
-  失败 → False + AError（root 空 / 非 git / git 打开失败）——不改变会话本身。 }
-function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
-  out AError, ANote: string): Boolean;
 { M12 S2: server lsp --stdio }
 function RunLspStdioServer: Integer;
 { M12 S11: 端口解析（全数字 → UInt16；非法/越界 → 0）}
@@ -274,94 +266,11 @@ begin
   Result := Result + ']';
 end;
 
-{ M7×D19 恢复语义闭环（刀 1）：OpenRepository 适配为 TAttachFunc 形状——
-  TAttachFunc 无异常通道；成功 → Root=打开路径，EGitError → Error 串。
-  依赖方向：适配放 cli（L1 最外层），workspace.git（L3 子层）不反向 uses workspace。 }
-function AttachFuncOpenRepository(const APath: string; out ARoot: string;
-  out AError: string): Boolean;
-begin
-  try
-    OpenRepository(APath);
-    ARoot := APath;
-    Result := True;
-  except
-    on E: EGitError do
-    begin
-      AError := E.Message;
-      Result := False;
-    end;
-  end;
-end;
-
-function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
-  out AError, ANote: string): Boolean;
-var
-  Store: TWorktreeStore;
-  Entry: TWorktreeEntry;
-  Cmd: TWorkspaceCommand;
-  Ev: TWorkspaceEvent;
-begin
-  Result := False;
-  Ws := nil;
-  ANote := '';
-  { 决策 A（resume-closure-draft §4）：主仓根来源 = Session.Root（meta.root 已填回，
-    刀 0 摸底确认）；root 空（旧 meta 无逻辑根）→ 明确报错，不猜 cwd }
-  if Sess.Root = '' then
-  begin
-    AError := 'session has no logical root (old metadata?)';
-    Exit;
-  end;
-  Ws := TWorkspace.Create(nil, @AttachFuncOpenRepository);
-  Cmd := Default(TWorkspaceCommand);
-  Cmd.Op := woAttach;
-  Cmd.Path := Sess.Root;
-  if not Ws.Dispatch(Cmd) then
-  begin
-    AError := 'attach failed';
-    while Ws.PopEvent(Ev) do
-      if Ev.Kind = wekWorktreeOpFailed then
-        AError := Ev.OpName + ': ' + Ev.Error;
-    Ws.Free;
-    Ws := nil;
-    Exit;
-  end;
-  { 决策 B（刀 2）：绑定恢复——注册表（<root>/.code888/worktrees.json）只读查询：
-    恢复场景不执行 worktree op，不需要完整 lifecycle，Store.Find 即足（对齐 YAGNI）；
-    绑定存活 → BindWorktree 注入托管树路径（woBindWorktree 显式 Path 优先，
-    M7×D19 刀 2 契约微扩）；失效（已删除/GC）→ 不 bind、保持主仓根，
-    note 显式告知不静默 }
-  if Sess.BoundWorktreeId <> '' then
-  begin
-    Store := TWorktreeStore.Create(Sess.Root);
-    try
-      if Store.Find(Sess.BoundWorktreeId, Entry) then
-      begin
-        Cmd := Default(TWorkspaceCommand);
-        Cmd.Op := woBindWorktree;
-        Cmd.TargetId := Entry.Id;
-        Cmd.Path := Entry.Path;
-        if not Ws.Dispatch(Cmd) or (Ws.State <> wsBoundWorktree) then
-        begin
-          AError := 'bind failed for bound worktree ' + Entry.Id;
-          Ws.Free;
-          Ws := nil;
-          Exit;
-        end;
-      end
-      else
-        ANote := 'bound worktree ' + Sess.BoundWorktreeId +
-          ' no longer registered; restored on main root';
-    finally
-      Store.Free;
-    end;
-  end;
-  Result := True;
-end;
-
 { M7×D19 恢复语义闭环（刀 1+2）：恢复报告——成功打印 attached/bound 行（附绑定失效
   提示）；失败打印 unavailable 行。会话本身已恢复，不改变退出码：尽力恢复 +
   显式告知（对照 opencode workspace-unavailable 显式对话框），
-  不 fail-closed 判死旧元数据/非 git 目录下的会话。 }
+  不 fail-closed 判死旧元数据/非 git 目录下的会话。
+  （装配服务本体在 code888.workspace.restore，cli/TUI 共用） }
 procedure ReportWorkspaceRestore(const Sess: TSession);
 var
   Ws: TWorkspace;

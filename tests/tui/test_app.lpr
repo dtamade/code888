@@ -104,6 +104,34 @@ begin
   CheckTrue(Pos('budget=12/100', TuiStatusLine(S)) > 0, 'budget shown');
 end;
 
+{ M7×D19 刀 3：状态条工作树段——bound_worktree+active / unavailable+note /
+  空段不污染（向后兼容） }
+procedure TestStatusLineWorkspace;
+var
+  S: TTuiStatusInfo;
+  L: string;
+begin
+  S := Default(TTuiStatusInfo);
+  S.State := 'idle';
+  S.Workspace := 'bound_worktree';
+  S.WorkspaceActive := 'wt-9';
+  L := TuiStatusLine(S);
+  CheckTrue(Pos('ws=bound_worktree', L) > 0, 'bound_worktree shown');
+  CheckTrue(Pos('active=wt-9', L) > 0, 'active wt shown');
+
+  S := Default(TTuiStatusInfo);
+  S.State := 'running';
+  S.Workspace := 'unavailable';
+  S.WorkspaceNote := 'session has no logical root';
+  L := TuiStatusLine(S);
+  CheckTrue(Pos('ws=unavailable', L) > 0, 'unavailable shown');
+  CheckTrue(Pos('no logical root', L) > 0, 'note shown');
+
+  S := Default(TTuiStatusInfo);
+  S.State := 'idle';
+  CheckEqual('[idle]', TuiStatusLine(S), 'empty workspace segment clean');
+end;
+
 { Dispatch 纯函数：typing → composer 文本 + slash 模式切换 }
 procedure TestDispatchType;
 var
@@ -241,6 +269,7 @@ begin
   T.Test('layout three band (M13 S7)', @TestLayout);
   T.Test('slash parse (M13 S7)', @TestCommandParse);
   T.Test('status line (M13 S7)', @TestStatusLine);
+  T.Test('status line workspace segment (M7xD19 knife-3)', @TestStatusLineWorkspace);
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);

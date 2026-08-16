@@ -254,6 +254,7 @@ procedure TuiAppLoop.OnTick;
 var
   Snap: TSessionSnapshot;
   St: TTuiStatusInfo;
+  WI: TTuiWorkspaceInfo;
   LOpt: string;
   LOk: Boolean;
 begin
@@ -281,6 +282,11 @@ begin
           (Snap.Budget.TokensUsed * 100) / Snap.Budget.TokensLimit)
       else
         St.BudgetPct := 0;
+      { M7×D19 刀 3：工作树恢复状态并入状态条（bridge 同线程装配，无锁读） }
+      WI := FBridge.WorkspaceInfo;
+      St.Workspace := WI.State;
+      St.WorkspaceActive := WI.Active;
+      St.WorkspaceNote := WI.Note;
       FSession.UpdateStatus(St);
       { S26 右栏 Context 真实数据：从镜像派生 RecentTools（纯函数） }
       FSession.UpdateSide(TuiSideFromSnapshot(Snap));

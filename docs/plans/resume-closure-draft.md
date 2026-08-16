@@ -122,3 +122,13 @@ LoadSession（events 重放，已绿）
 - 门测：test-workspace 50→**51**（`bind restore path injection (M7xD19 knife-2)`：显式 Path 注入 → 逻辑根=注入路径；无 Path 无 pending → 保持主仓根）；test-phase1 保持 **85**（④⑤ 并入既有 `TestRestoreSessionWorkspace` 用例：④ 真实托管树+会话 bind 事件 → `wsBoundWorktree`+Root=WtPath+ActiveWorktree=WtId；⑤ ghost id 失效 → 降级 wsBoundMain + Note 非空）。
 - 冒烟（修正前教训）：手工 events.jsonl 的 payload 若写成 **字符串字面量**（`"payload":"{\"...\"}"`）→ `ReadOwnedJsonSubtree(JsonStringify(...))` 产出带引号字面量 → `ApplyBindFromEvents` 中 `IsObject=False` → 绑定不生效——**真实落盘 payload 是内嵌对象**（`EventToJSON` 用 `RawJson`）；改回内嵌对象后 `-r` 输出 note ✓。
 - 刀 3（TUI 接线）/ 刀 4（不变量 8 固化）待授权。
+
+### 刀 3 ✅（2026-08-16，TUI 恢复接线）
+
+- **装配服务抽离**：`RestoreSessionWorkspace` 从 cli 迁至新单元 **`code888.workspace.restore`**（workspace 域 L3，layer 2——依赖 session(L1)/workspace/git/store 全 ≤2，check-modules 自动识别，55 单元）；cli 只留输出层 `ReportWorkspaceRestore`；cli/TUI 共用同一装配服务（原「适配放 cli」的临时决定随 TUI 需求撤销，依赖方向正确）。
+- **bridge 接线**：`TRuntimeBridge` 增 `FWs: TWorkspace` + note/error 字段；`NewBound` 于 UI 线程同步调 `RestoreSessionWorkspace`（NewBound 由 ResumeSession/NewSession/构造函数在 UI 线程调用——无竞争，与 FSession 同生命周期）；成功 → FWs 承载 `wsBoundMain`/`wsBoundWorktree`；失败 → nil + error，**会话仍可用**（尽力恢复 + 显式告知，不 fail-closed）。公开 `WorkspaceInfo: TTuiWorkspaceInfo`（State/Active/Note）。
+- **状态条展示**：`TTuiStatusInfo` 加 Workspace/WorkspaceActive/WorkspaceNote；loop 在 PollSnapshot 分支并入；`TuiStatusLine` 渲染 `ws=bound_worktree active=<id>` / `ws=bound_main` / `ws=unavailable` + `| <note>`（note 尾部拼接，渲染层宽度截断兜底；**避用多字节 ⚠——Copy 截断会切半字符**）。
+- 门测：test-tui 17→**19**（test_app +1 `status line workspace segment`：bound_worktree+active / unavailable+note / 空段干净；test_loop +1 `workspace restored bound_main`：真实 git 仓库 → bound_main，非 git → unavailable+error note）；phase1 不变 85（uses 改指 workspace.restore）。check-modules **54→55**。
+- 冒烟：门测覆盖 bridge 成功/失败两路径 + cli 端到端（刀 2）；TUI 状态条渲染经 test_app/blockrender。
+- **冒烟挂起排查（probe4 结论）**：早期 smoke-tui round2（resume 后 /quit 不退出）在加 try/except 兜底后消失。临时诊断日志（`/tmp/c888-restore-dbg.log`，TEMP-DIAG，提交前已移除）+ PTY 探针（round1 干净会话 / round2 resume+选号+quit）双 round 均干净退出、resume 恢复历史且可继续对话、日志为空 → **恢复路径无异常，早期挂起为 quit 时序 flake**，非 fail-closed 缺陷。
+- 刀 4（不变量 8 固化：sandbox_profile 入 meta + resume 校验拒绝）待授权；挂账 runtime 工具 cwd 落逻辑根。

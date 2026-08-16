@@ -13,6 +13,7 @@
 | `workspace` | L2 | protocol, **core.path**; workspace/git\|worktree\|permission | source-contract | 编排层纯逻辑；IO 经 IWorktreeLifecycle/TAttachFunc 注入 |
 | `workspace/git` | L3 | **core.git only**（不直链 libgit2；M5+ DiffEx 参数化 / Blame 均走 `IGitRepositoryExt`） | focused-runtime | D11 |
 | `workspace/worktree` | L3 | **core.git**, workspace 门面；**core.process**（L2 patch / 三方合并 / copy materializer / remove 兜底的 git CLI 主路径，D11「CLI 仅 core 内 fallback」在 worktree 的登记例外） | source-contract | D26 |
+| `workspace/restore` | L3 | session（绑定/逻辑根只读）, workspace, workspace/git（OpenRepository 适配）, workspace/worktree.store（注册表只读） | source-contract | M7×D19 恢复语义闭环：会话 → 工作树恢复装配（cli/TUI 共用；2026-08-16） |
 | `workspace/permission` | L3 | protocol（PermissionClass）, **core.json**（纯解析，无 IO） | focused-runtime | 无 IO |
 | `tools` | L2 | protocol, workspace；Fetch 等 **实现内 core.http** | focused-runtime | D25 |
 | `hooks` | L2 | protocol, **config（来源/信任键，M10 S5）**；**core.thread（外部执行器调度单元，M10 §3.2 审查结论 2026-08-15）** | focused-runtime | 不可阻塞；外部执行器已过本表审查（调度单元=core.thread 同步原语，见 [hooks/EXECUTOR.md](./hooks/EXECUTOR.md)） |

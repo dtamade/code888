@@ -33,6 +33,7 @@ uses
   code888.workspace,
   code888.workspace.git,
   code888.workspace.worktree,
+  code888.workspace.restore,
   code888.cli,
   code888.version,
   code888.hooks.executor;

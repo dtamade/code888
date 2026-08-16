@@ -30,7 +30,8 @@ type
   end;
   TTodoItemArray = array of TTodoItem;
 
-  { 状态条内容：state / budget / session / 逻辑根 + S20 待办投影 }
+  { 状态条内容：state / budget / session / 逻辑根 + S20 待办投影 +
+    M7×D19 刀 3 工作树状态（Workspace 段；'unavailable' 时 Note=error） }
   TTuiStatusInfo = record
     State: string;       { idle / running / confirming / error }
     SessionId: string;
@@ -39,6 +40,9 @@ type
     TokensLimit: Int64;
     BudgetPct: Integer;  { 0..100 }
     Todo: TTodoItemArray;
+    Workspace: string;       { '' | bound_main | bound_worktree | unavailable }
+    WorkspaceActive: string; { bound_worktree 时托管树 id }
+    WorkspaceNote: string;   { 绑定失效 note / 恢复失败 error（可为空） }
   end;
 
   { Composer 编辑状态（core TInputState 粘合，含 placeholder 语义） }
@@ -248,6 +252,20 @@ begin
     Result := Result + ' session=' + AInfo.SessionId;
   if AInfo.Root <> '' then
     Result := Result + ' root=' + AInfo.Root;
+  { M7×D19 刀 3：工作树状态段——绑定态显示 active 托管树；恢复失败显示
+    unavailable（note 尾部拼接，渲染层宽度截断兜底） }
+  if AInfo.Workspace = 'bound_worktree' then
+  begin
+    Result := Result + ' ws=bound_worktree';
+    if AInfo.WorkspaceActive <> '' then
+      Result := Result + ' active=' + AInfo.WorkspaceActive;
+  end
+  else if AInfo.Workspace = 'bound_main' then
+    Result := Result + ' ws=bound_main'
+  else if AInfo.Workspace = 'unavailable' then
+    Result := Result + ' ws=unavailable';
+  if AInfo.WorkspaceNote <> '' then
+    Result := Result + ' | ' + AInfo.WorkspaceNote;
   if AInfo.TokensLimit > 0 then
     Result := Result + ' budget=' + IntToStr(AInfo.TokensUsed) + '/' +
       IntToStr(AInfo.TokensLimit);

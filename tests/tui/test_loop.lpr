@@ -5,10 +5,12 @@ uses
   nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.path,
   nextpas.core.test,
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.text.conv,
+  nextpas.core.git,
   code888.provider,
   code888.protocol,
   code888.session,
@@ -44,6 +46,7 @@ procedure TestInitialMirror;
 var
   Br: TRuntimeBridge;
   Snap: TSessionSnapshot;
+  WI: TTuiWorkspaceInfo;
 begin
   Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
   try
@@ -51,9 +54,39 @@ begin
     CheckFalse(Br.PollSnapshot(Snap), 'second poll no change');
     CheckEqual('', Br.ErrorText, 'no error initially');
     CheckFalse(Br.IsBusy, 'idle initially');
+    { M7×D19 刀 3：非 git 根 → 恢复不可用显式告知（会话仍可用） }
+    WI := Br.WorkspaceInfo;
+    CheckEqual('unavailable', WI.State, 'workspace unavailable (non-git root)');
+    CheckTrue(WI.Note <> '', 'workspace error note present');
   finally
     Br.Free;
   end;
+end;
+
+{ M7×D19 刀 3：真实 git 仓库根 → 恢复装配成功（wsBoundMain + 逻辑根） }
+procedure TestWorkspaceRestored;
+var
+  Br: TRuntimeBridge;
+  Mgr: IGitManager;
+  RepoPath: string;
+  WI: TTuiWorkspaceInfo;
+begin
+  RepoPath := PathJoin2(GetTempDir, 'code888-bridge-ws');
+  if Exists(RepoPath) then RemoveAll(RepoPath);
+  MkdirAll(RepoPath, PermDirDefault);
+  Mgr := NewGitManager;
+  Mgr.Initialize;
+  Mgr.InitRepository(RepoPath, False);
+  Br := TRuntimeBridge.Create(GHome, RepoPath);
+  try
+    WI := Br.WorkspaceInfo;
+    CheckEqual('bound_main', WI.State, 'workspace bound_main on repo root');
+    CheckEqual('', WI.Active, 'no active worktree');
+    CheckEqual('', WI.Note, 'no note');
+  finally
+    Br.Free;
+  end;
+  RemoveAll(RepoPath);
 end;
 
 procedure TestAsyncTurn;
@@ -319,6 +352,7 @@ begin
     IntToStr(Integer(GetTickCount64 mod 1000000)));
   T := TTestSuite.Create('code888.tui.runtimeport');
   T.Test('initial mirror', @TestInitialMirror);
+  T.Test('workspace restored bound_main (M7xD19 knife-3)', @TestWorkspaceRestored);
   T.Test('async turn', @TestAsyncTurn);
   T.Test('reject reentry', @TestRejectReentry);
   T.Test('cancel', @TestCancel);
