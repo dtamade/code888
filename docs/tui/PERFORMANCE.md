@@ -43,6 +43,14 @@
 | 虚拟 scrollback 视图模型 | block 投影 + 视口化 + wrap 缓存（借鉴 grok 缓存思路，结构不同） | 高 |
 | 滚动动画 | 16ms 滚动时钟 + 80ms stream-gap 收尾（对照 grok event_loop） | 中 |
 
+### 3.1 感知性能差距登记（2026-08-17 用户裁决：性能/UI 锚 grok-build）
+
+渲染帧成本已超 grok-build（§1/§4.1 实测）；**感知性能**剩余差距 = 滚动输入路径：
+
+- grok `input/mouse.rs`：滚动输入**合并流**——同向连续滚动（gap ≤ 80ms）合流，按 16ms 重绘 cadence **分帧推进**（per-flush delta 上限=半视口/16ms，高速滚轮/触控板惯性不平移）；`scroll_mode.rs` 提供 auto/wheel/trackpad 启发式分类用户设置。
+- code888 现状：`taScrollBy`/`taScrollToRow` 逐事件瞬移（滚轮 3 行/次）；事件驱动立即重渲（单事件跟手）；motion.pas 已有 Ease 缓动库 + `FAnimEnabled` 开关（基础设施就绪）。
+- **差距刀候选（高）**：连续滚动平滑化。权衡点：①「跟手 vs 平滑」——单事件必须立即生效（保跟手），仅**连续事件流**分帧；②门测语义——现有 ~15 处断言「滚动后立即 Offset 变化」，动画化需同步改造测试（推进帧钩子）；③与事件驱动重渲叠加时帧预算降级兜底。落地前按 §2 三步对照重审（`~/projects/grok-build` mouse.rs 为准）。
+
 ## 4. 验收基准（`nextpas.core.bench`，可复现、无公网）
 
 ### 4.1 实测（2026-08-09 本机；`make bench-tui`；120×40 屏，release 同编译级）

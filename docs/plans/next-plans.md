@@ -33,6 +33,18 @@
 
 每刀：`make check-modules` + 门测 + `make docs-check` + ROADMAP §8 登记 + 小步 commit。
 
+## 4. grok-build 借鉴刀序（2026-08-17 用户裁决：性能/UI 锚 grok-build）
+
+差距面摸底见 reference-codebases §3.2 附表 + PERFORMANCE §3.1；候选刀序（按价值/工程比）：
+
+1. **滚动输入流分帧**（感知性能·高）：连续滚动事件合流 + 16ms 分帧推进，单事件保跟手；门测语义同步（推进帧钩子）。PERFORMANCE §3.1 权衡点先审
+2. **OSC8 超链接**（UI 细节·中）：工具输出/路径可点击；需 core 反哺（cell link 模型 + OSC8 编码 + 点击路由），worktree 流程
+3. **plan / todo 独立视图**（信息架构·大）：runtime plan 事件 + 视图设计
+4. **image / video overlay**（渲染面·大）：core 图形渲染反哺
+5. **mermaid 渲染**（渲染面·大）：core 图渲染反哺
+
+> 每刀仍走「摸底 → 对照（grok-build 优先）→ 实现 → 门测 → 全量 → ROADMAP §8 登记 → 提交」。
+
 ## 推荐开工序
 
 1. **0.1 性能回归门**（✅ DONE 2026-08-15：scripts/bench-check.sh + 阈值——「性能非常高」可守护）

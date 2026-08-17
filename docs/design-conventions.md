@@ -55,6 +55,8 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 细则与主题索引：[`reference-codebases.md`](./reference-codebases.md)。  
 开工入口：根目录 [`AGENTS.md`](../AGENTS.md)。
 
+**对照侧重（2026-08-17 用户裁决）**：性能与 UI 体验维度**优先向 grok-build 借鉴**（体验最佳实证：性能 + UI），其余维度仍三家择优——比较顺序建议 `grok-build → codex/opencode`；写对照结论时注明「性能/UI 维度锚 grok-build」。
+
 **冲突裁决：**
 
 | 冲突 | 谁赢 |

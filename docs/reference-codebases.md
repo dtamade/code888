@@ -19,6 +19,8 @@
 
 三家对照默认**都要看**；若某主题一家明显无材料，文档写明「该仓 N/A + 理由」，不得默不作声只抄一家。
 
+**对照侧重（2026-08-17 用户裁决）**：**性能与 UI 体验维度以 grok-build 为锚优先借鉴**——code888 的性能硬目标本就是「TUI 渲染/感知性能超过 grok-build」（[`tui/PERFORMANCE.md`](./tui/PERFORMANCE.md) 硬目标 + §4 实测多处超越），UI 交互细节优先向 grok-build 对齐（用户实证：体验最佳）；其余维度（权限/并发/安全/持久化/协议等）仍三家择优。grok-build UI/性能借鉴面清单见 §3.2 附表；差距刀序以 ROADMAP §8 登记为准。
+
 ---
 
 ## 2. 方法论（强制步骤）
@@ -87,6 +89,20 @@
 | 宜看 | 流式、composer、审批 UX | 命令面、会话切换 | 三区、Action/Effect、slash 表 |
 
 **code888：** CONTRACT 自有三区；呈现只 **core.tui**；附录 [`archive/tui/DESIGN-FROM-GROK.md`](./archive/tui/DESIGN-FROM-GROK.md) 不替代三家对照。
+
+**grok-build UI / 性能借鉴面（2026-08-17 源码摸底，用户裁决锚点）**：
+
+| 面 | grok-build 机制（实证） | code888 现状 | 差距 / 建议 |
+|----|------------------------|--------------|-------------|
+| 滚动输入流 | `input/mouse.rs`：滚动输入合并流——16ms 重绘 cadence 分帧推进（per-flush delta 上限=半视口/16ms）、同向流 80ms gap 合并、wheel/trackpad 启发式分类（`scroll_mode.rs`：auto/wheel/trackpad 三档设置） | `taScrollBy`/`taScrollToRow` 逐事件瞬移（滚轮 3 行/次），事件驱动立即重渲（跟手）；motion.pas 已有 Ease 缓动库 + FAnimEnabled 开关 | **高速滚动感知差距**（刀候选·高）：连续滚动瞬移 vs grok 分帧平滑。改动画需权衡「跟手 vs 平滑」；现有 ~15 处门测断言「滚动后立即 Offset 变化」，动画化需同步改造测试语义 |
+| OSC8 超链接 | `render/osc8.rs`（1829 行）：工具输出/路径渲染为终端可点击超链接（OSC 8 序列 + 点击路由） | code888/core 完全无（cell 模型无 link 字段，编码层无 OSC8） | **明确差距**（刀候选·中）：需 core 反哺（cell link 字段 + 编码层 OSC8 + 点击打开），worktree 流程 |
+| 滚动条 | `render/scrollbar.rs`（521 行）：1 列轨道 + thumb + 轨道点击跳转（顶/底/居中） | **已覆盖**：core `IScrollbar` 数学 + S21 槽位/渲染/轨道点击/拖拽（theme Scrollbar/ScrollbarThumb 色） | 无 |
+| 文本选择 | `appearance/text_selection.rs` + 鼠标拖选 | **已覆盖**：`code888.tui.selection`（SGR mouse 拖选 + SelectedText） | 无（细节差异可在需求驱动时对齐） |
+| 内嵌终端输出 | `render/terminal_output.rs`（CR/erase/cursor 行模型） | **已覆盖**：core `nextpas.core.tui.ansi.parse` 反哺完成（2026-08-09 S3：CR 覆盖/erase/cursor/SGR 全参数/宽字形） | 无 |
+| plan / todo 视图 | `xai-grok-pager-minimal/src/plan.rs`、`todo.rs`：agent 规划 + 待办清单视图 | 右栏 Todo 摘要（`UpdateTodo` 未配对 tool_use）已覆盖轻量面；**无独立 plan 视图** | **差距**（刀候选·大）：需 runtime plan 事件 + 信息架构设计 |
+| image / video overlay | `render/image_overlay.rs`、`video_overlay.rs`（kitty 图形序列；gboom 彩蛋同模式） | core 有 `image_cap`（能力探测）+ image_mgr，**无终端图形渲染面** | **差距**（刀候选·大）：需 core 图形渲染反哺 |
+| mermaid 渲染 | `appearance/render_mermaid.rs` | 无 | **差距**（刀候选·大）：需 core 图渲染 |
+| 动画 cadence | 16ms 重绘 cadence（`GROK_SCROLL_CADENCE_MS` 可调）+ 80ms stream-gap | **已覆盖且更优**：事件驱动重渲 + 帧预算降级 + 空闲帧重放（空闲 CPU 0.07%，PERFORMANCE §4.2）；动画纯时间函数（motion.pas） | 无（性能维度已超，见 PERFORMANCE §1/§4.1 实测） |
 
 ### 3.3 工具 / 权限 / sandbox
 
