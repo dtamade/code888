@@ -125,6 +125,22 @@ type
     property CallCount: Integer read FCallCount;
   end;
 
+  { 刀 12: 永远返 read_file tool_use 的 provider——max_rounds 生效断言用
+    （仿 phase1 TRepeatProvider；M8 ③ 达上限回填后不再执行工具） }
+  TRepeatToolProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+  public
+    constructor Create;
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
 constructor TTwoStepCompletion.Create(const ADeltas: array of TStreamDelta);
 var
   I: Integer;
@@ -213,6 +229,52 @@ begin
 end;
 
 function TTwoStepToolProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  SetLength(Result, 0);
+end;
+
+constructor TRepeatToolProvider.Create;
+begin
+  inherited Create;
+  FCallCount := 0;
+end;
+
+procedure TRepeatToolProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TRepeatToolProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TRepeatToolProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TRepeatToolProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+begin
+  Inc(FCallCount);
+  SetLength(D, 3);
+  D[0] := EmptyStreamDelta;
+  D[0].Kind := sdkToolUseStart;
+  D[0].ToolId := 'call_r1';
+  D[0].ToolName := TOOL_READFILE;
+  D[0].ToolIndex := 0;
+  D[1] := EmptyStreamDelta;
+  D[1].Kind := sdkToolUseEnd;
+  D[1].ToolId := 'call_r1';
+  D[1].ToolInput := TOwnedJson('{"path":"hello.txt"}');
+  D[2] := EmptyStreamDelta;
+  D[2].Kind := sdkMessageEnd;
+  D[2].FinishReason := frToolCalls;
+  Result := TTwoStepCompletion.Create(D);
+end;
+
+function TRepeatToolProvider.GetModels: specialize TArray<TLLMModel>;
 begin
   SetLength(Result, 0);
 end;
@@ -799,6 +861,59 @@ begin
   CheckTrue(SawToolResult, 'tool_result event pushed');
   CheckTrue(TwoStep.CallCount >= 2, 'two-step provider called twice');
   LocalServer.Free;
+end;
+
+{ M13 刀 12: server config 全键生效（BindEntry ApplyConfig 接线）——
+  agent.max_rounds=1 → 工具循环被截断（CallCount=3 对齐 phase1 M8 ③
+  语义 infer+re-infer+收尾；tool_use 事件至多 1 个） }
+procedure TestServerConfigApplied;
+var
+  LocalServer: TAgentServer;
+  Cfg: TConfig;
+  Prov: TRepeatToolProvider;
+  P: string;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+  ToolUses: Integer;
+begin
+  P := PathJoin2(GetTempDir, 'code888-scfg.toml');
+  WriteFileText(P, '[agent]' + #10 + 'max_rounds = 1' + #10, PermDefault);
+  Cfg := TConfig.Create(P);
+  LocalServer := TAgentServer.Create('/tmp/code888-scfg-' +
+    IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
+  Prov := TRepeatToolProvider.Create;
+  { Prov 经接口引用计数持有（对齐 TwoStep 模式），不显式 Free }
+  try
+    LocalServer.SetToolsEnabled(True);
+    LocalServer.SetProviderOverride(Prov);
+    ResetMemIo(
+      FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"scfg-1","root":"/tmp"}}') +
+      FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"scfg-1","text":"read hello.txt"}}'));
+    RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+    ToolUses := 0;
+    D := TakeResponse;
+    while D.ErrorCode <> -1 do
+    begin
+      if D.Ok and (D.Msg.Kind = rkNotification) and (D.Msg.Method = 'code888/event') then
+      begin
+        Root := JsonParse(D.Msg.Params).Root;
+        V := Root.ObjectGet('kind');
+        if V.IsValid and (V.AsStr.ToString = 'tool_use') then
+          Inc(ToolUses);
+      end;
+      D := TakeResponse;
+    end;
+    CheckEqual(Int64(3), Int64(Prov.CallCount),
+      'max_rounds=1 caps re-infers (infer+re-infer+text)');
+    CheckTrue(ToolUses <= 1, 'tool executed at most once under max_rounds=1');
+  finally
+    LocalServer.Free;
+    Cfg.Free;
+  end;
+  try
+    DeleteFile(P);
+  except
+  end;
 end;
 
 procedure TestSessionStartEventPushed;
@@ -1448,6 +1563,7 @@ begin
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
   T.Test('server profile assembly (M13xD7 knife-9)', @TestServerProfileAssembly);
+  T.Test('server config applied all-keys (M13 knife-12)', @TestServerConfigApplied);
   T.Test('auth required before other methods', @TestAuthRequiredBeforeOtherMethods);
   T.Test('auth happy path', @TestAuthHappyPath);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);

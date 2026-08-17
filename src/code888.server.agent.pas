@@ -459,6 +459,11 @@ begin
   FEntries[AEntry].Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
   FEntries[AEntry].Rt.SetHookRegistry(FEntries[AEntry].Hooks);
   FEntries[AEntry].Rt.BindSession(FEntries[AEntry].Sess, False);
+  { M13 刀 12: config → runtime 全键——agent.* 预算/循环/压缩、
+    provider.retry_*、hooks.tool_gate 门档、tools.* 超时/沙箱与 cli/TUI
+    同源生效（BindSession 后、工具装配前，装配顺序对齐 TUI NewBound；
+    SetHookRegistry 已先 → tool_gate 键可达；nil config 无操作） }
+  FEntries[AEntry].Rt.ApplyConfig(FConfig);
   ApplyEntryTools(AEntry);
 end;
 
