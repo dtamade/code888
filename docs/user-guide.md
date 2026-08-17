@@ -19,8 +19,8 @@ make code888            # 产物 build/bin/code888
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
 | `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message` |
 | `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/quit` 退出回 0） |
-| `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1 |
-| `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown） |
+| `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1；`--tools` 开内置工具面 |
+| `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown）；`--tools` 开内置工具面 |
 | `code888 server schema [--out <path>]` | 输出 JSON-RPC JSON Schema；`--out` 指定文件（写后打印路径），缺省打印到 stdout |
 | `code888 doctor` | **环境自检**：core 路径 / 构建 / 密钥 / config 层链诊断；`--format json` 输出 schema 化 |
 | `code888 completion bash|zsh` | **shell 补全脚本生成** |
@@ -36,7 +36,7 @@ make code888            # 产物 build/bin/code888
 ### 2.2 其它旗标
 
 - `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
-- `--tools`：装配 Phase 3 工具集（analyze 用；exec 仍受白名单裁决）
+- `--tools`：装配 Phase 3 工具集（analyze 与 `server lsp`/`server daemon` 用；exec 仍受白名单裁决）
 - `--format plain|json|jsonl`：非交互输出格式（analyze/doctor；json 系复用 protocol 编解码）
 - `--allow/--deny <class…>`：权限规则参数（映射 PermissionClass；空 = 全拒不变）
 - `--output-last-message`：只打印末条 assistant
@@ -58,7 +58,7 @@ make code888            # 产物 build/bin/code888
 - **会话** = 一个 agent 对话的持久化跟踪，落盘在 `<CODE888_HOME>/sessions/<workspace-key>/<id>/`（默认 `~/.code888`）。权威数据 = `events.jsonl`（一行一事件）。
 - **workspace-key** = 工作区逻辑根的编码，决定会话分桶；`-c` 按它找最近会话。
 - **默认 provider 是 fake**（本地脚本回复，零网络、零成本）——跑通全流程用，不接真 LLM。
-- **工具默认关闭**（`--tools` 打开）；Exec 为受控例外，须白名单（配置语境），默认空 = 全拒。
+- **工具默认关闭**（analyze / server 均以 `--tools` 打开）；Exec 为受控例外，须白名单（配置语境），默认空 = 全拒。
 
 ## 5. 快速上手
 

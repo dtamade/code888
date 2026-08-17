@@ -211,7 +211,7 @@ flowchart TD
 
 - profile 是**裁决语义**层，不改白名单内容（Exec/Net 白名单照旧）
 - 写白名单（对照 codex `writable_roots`）由 workspace 档组装点注入；full-access 放宽到根内全量但**不豁免** `IS_PROTECTED_METADATA`（防篡改 `.git`/`.code888`）
-- 注入范围 2026-08-15：cli `analyze --tools`（`Ctx.Profile := ParsePermissionProfile(cfg 'permission.profile')` + workspace/full-access 启动警告）；server.agent/TUI 未接线（ppUnspecified）→ 后置刀
+- 注入范围（2026-08-17 更新，三入口全接线）：cli `analyze --tools`（`Ctx.Profile := ParsePermissionProfile(cfg 'permission.profile')` + workspace/full-access 启动警告）、TUI NewBound（ProfileOverride + 交互确认，D-Deep7 刀 8）、server `--tools`（`PermissionProfileFromConfig` → `BuildDefaultPermissionContext` 同源，D-Deep7 刀 9 + 刀 13）；档位语义一致，见 `plans/m13-assembly-closure.md`
 
 ---
 

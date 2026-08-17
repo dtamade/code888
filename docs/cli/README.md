@@ -33,8 +33,8 @@ type
     ccTui,           // code888 tui（M13 S23：LaunchTui 真终端）
     ccHelp,          // --help / 无参
     ccAnalyze,       // code888 analyze <prompt…>（--format/--tools/--allow/--deny）
-    ccServerLsp,     // code888 server lsp [--stdio]
-    ccServerDaemon,  // code888 server daemon [--addr][--port]（M12 S11）
+    ccServerLsp,     // code888 server lsp [--stdio] [--tools]（M12 S2 + 刀 13）
+    ccServerDaemon,  // code888 server daemon [--addr][--port][--uds][--tools]（M12 S11 + 刀 13）
     ccServerSchema,  // code888 server schema [--out file]（M12 后置刀）
     ccResume,        // -r <id>：仅加载已存在 session
     ccContinue,      // -c：FindRecent 续最近会话
