@@ -16,7 +16,7 @@
 
 - ✅ **DONE（2026-08-15）**：DoD 逐条核对过（三区+slash+picker+子树搜索+对话对比）、tui 升 `DONE`（五词规范）
 - 验收达成：test-tui 19 套件 187 绿 + 真 TTY 冒烟 smoke_tui.py 28 轮 + bench-check 关闸 + §8 登记
-- 挂账：空闲 CPU 事件驱动待 app 事件循环集成后补测（PERFORMANCE.md §4.2，不阻塞收口）
+- ✅ **挂账闭环**：空闲 CPU 事件驱动补测 —— S45 空闲帧重放（2026-08-15：5.5%→0.07%，PERFORMANCE.md §4.2）；刀 11 复核 **0.000%** + `make check-idle-cpu` 可重复脚本（2026-08-17）
 
 ## 2. M10 外部执行器实现落地——灵活旗舰
 

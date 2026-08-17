@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check
+	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu
 
 all: code888
 
@@ -205,6 +205,10 @@ version: code888
 # S29 — 真 TTY 端到端冒烟（输入 → 流式回显渲染 → 状态 Idle → /quit 干净退出）
 smoke-tui: code888
 	python3 scripts/smoke_tui.py
+
+# PERFORMANCE §4.2 — M13 空闲 CPU 复核（可重复测法；静态量测 ~15s）
+check-idle-cpu: code888
+	python3 scripts/check_idle_cpu.py --seconds 15
 
 help: code888
 	$(BIN_DIR)/code888 --help

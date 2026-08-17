@@ -72,12 +72,14 @@
 |------|------------------------------|------|
 | 流式渲染吞吐 | 10 万 token/s 进 scrollback | 合成 stream 压测（S5 后）✅ **3100 万 token/s**，见 §4.1 |
 | 大 scrollback 滚动帧率 | 10 万行历史滚动 ≥ 60fps | 视口滚动 bench（S4 后）✅ **153µs/帧**，见 §4.1 |
-| 空闲 CPU | 事件驱动；无输入时 <0.1% | pty 实测 `/proc/<pid>/stat`（S45 后）✅ **0.07%** |
+| 空闲 CPU | 事件驱动；无输入时 <0.1% | pty 实测 `/proc/<pid>/stat`（S45 后）✅ **0.07%**；复核 `make check-idle-cpu`（刀 11）✅ **0.000%** |
 
 **实测结论（2026-08-15，release code888 tui，80×24 pty，`/proc/<pid>/stat` ticks 采样）**：
 
 - 空闲 CPU **0.07%**（15s 窗口 1 tick；改造前 **5.5%**，~80× 降幅），进程态 `S`（poll 睡眠）
 - 无输入 5s：终端**零新增内容补丁**（仅 core EndFrame 固有 18B/帧 sync+hide 序列）；输入 `a` 后立即重渲（内容补丁 166B）
+
+**复核（2026-08-17，刀 11）**：可重复脚本 `make check-idle-cpu`（`scripts/check_idle_cpu.py`，同方法：pte 静置 + `/proc/<pid>/stat` ticks，关闸 <0.1%）→ 15s 窗口 **0.000%**（0 ticks），达标且优于初测（噪声/调度差异）。
 
 **机制（S45 空闲帧重放，`code888.tui.loop`）**：core 帧模型是固定 cadence（空闲 200ms poll 超时 tick）+ 每帧 `Reset` 全 buffer + `DiffInto` 行级 diff——空闲帧若全量重渲染，每帧 ~11ms CPU（全布局+全面板+diff）。S45 让**重渲染只在「画面可能变了」时发生**：
 （1）外部输入（HandleEvent）（2）镜像快照/优化结果推新（OnTick）（3）终端尺寸变化（4）`running` 动画时钟（spinner/shimmer）。其余空闲帧把上帧完整内容整屏回拷（一次 memcpy）+ 行脏清零 → EndFrame `DiffInto` 走「未脏行跳过」快速路径 → **零补丁零输出**。图片在屏时禁重放（重放帧无法恢复 FCurr 的图片占位，会误判删除），图片挂屏期间每帧重渲（画面正确优先）。
