@@ -416,6 +416,37 @@ begin
   M.Free;
 end;
 
+{ 刀 24 mermaid 围栏 → 端到端渲染：投影 art 行写进 buffer（盒角 + 箭头） }
+procedure TestMermaidRender;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LJoined: string;
+  I: Integer;
+begin
+  M := MakeModel(
+    '```mermaid'#10 +
+    'graph TD'#10 +
+    '  A --> B'#10 +
+    '```');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), BH, 0, False);
+  LJoined := '';
+  for I := 0 to BH - 1 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('┌', LJoined) > 0, 'rendered box top');
+  CheckTrue(Pos('►', LJoined) > 0, 'rendered arrow');
+  CheckTrue(Pos('│', LJoined) > 0, 'rendered box side');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui render (M13 S5)');
   T.Test('first frame (M13 S5)', @TestFirstFrame);
@@ -428,6 +459,7 @@ begin
   T.Test('image degrade (K23)', @TestImageRenderDegrade);
   T.Test('image pixels (K23)', @TestImageRenderPixels);
   T.Test('image partial (K23)', @TestImageRenderPartial);
+  T.Test('mermaid render (K24)', @TestMermaidRender);
 
   if not T.Run then
     Halt(1);

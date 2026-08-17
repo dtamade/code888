@@ -403,6 +403,46 @@ begin
   M.Free;
 end;
 
+{ 刀 24 mermaid 围栏投影：闭合围栏 → art 行替换 + blhNoWrap（窄宽不折）；
+  未闭合 → 原文保留；围栏外行不受影响 }
+procedure TestMermaidProjection;
+var
+  Snap, Snap2: TSessionSnapshot;
+  M, M2: TScrollbackModel;
+begin
+  Snap := Default(TSessionSnapshot);
+  AddTextMsg(Snap, 'a1', mrAssistant,
+    '说明'#10 +
+    '```mermaid'#10 +
+    'graph TD'#10 +
+    '  A --> B'#10 +
+    '```'#10 +
+    '收尾');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual(1, M.BlockCount, 'one agent block');
+  { 2 行上下文 + 8 行 art（minimal 图） }
+  CheckEqual(10, System.Length(M.BlockAt(0).Lines),
+    'fence replaced by art rows');
+  CheckTrue(System.Length(M.BlockAt(0).LineHints) = 10, 'hints synced');
+  CheckTrue(M.BlockAt(0).LineHints[0] = blhNormal, 'ctx line wrap ok');
+  CheckTrue(M.BlockAt(0).LineHints[1] = blhNoWrap, 'art line no-wrap');
+  CheckEqual('┌', System.Copy(M.BlockAt(0).Lines[1].Chars, 1, 3),
+    'art first line box');
+  { 窄宽：art 行（12 显示列）@8 列不折行 }
+  M.SetWrapWidth(8);
+  CheckEqual(10, M.BlockAt(0).RowCount, 'art rows not wrapped @8');
+  CheckEqual(10, M.TotalRows, 'total rows unchanged (no wrap)');
+  M.Free;
+  { 未闭合围栏：保持原文 }
+  Snap2 := Default(TSessionSnapshot);
+  AddTextMsg(Snap2, 'a2', mrAssistant,
+    '```mermaid'#10 + 'graph TD'#10 + '  A --> B');
+  M2 := TScrollbackModel.Create(Snap2);
+  CheckEqual(3, System.Length(M2.BlockAt(0).Lines), 'unclosed keeps source');
+  CheckTrue(System.Length(M2.BlockAt(0).LineHints) = 3, 'unclosed hints sync');
+  M2.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -417,6 +457,7 @@ begin
   T.Test('fold group (M13 S12)', @TestFoldGroup);
   T.Test('sticky header (M13 S12)', @TestSticky);
   T.Test('flow decoration (M13 S14b)', @TestFlowDecoration);
+  T.Test('mermaid projection (K24)', @TestMermaidProjection);
 
   if not T.Run then
     Halt(1);

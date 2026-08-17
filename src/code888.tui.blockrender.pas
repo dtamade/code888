@@ -52,6 +52,8 @@ function RenderFileWriteBlock(const AB: TScrollbackBlock): TBlockRenderLineArray
 function RenderFileEditBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 function RenderFileReadBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 function RenderImageBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+{ mermaid 围栏块：透传模型行 + 保留 blhNoWrap hint }
+function RenderMermaidBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 
 implementation
 
@@ -67,6 +69,23 @@ type
 
 var
   GRegistry: array of TBlockRendererEntry;
+
+{ mermaid 围栏特征：任一行（去空白）以 ```mermaid 开头（VIEWS.md §2.3） }
+function HasMermaidFence(const AB: TScrollbackBlock): Boolean;
+const
+  kOpenFence = '```mermaid';
+var
+  I: Integer;
+  LLn: string;
+begin
+  for I := 0 to System.Length(AB.Lines) - 1 do
+  begin
+    LLn := Trim(AB.Lines[I].Chars);
+    if System.Copy(LLn, 1, System.Length(kOpenFence)) = kOpenFence then
+      Exit(True);
+  end;
+  Result := False;
+end;
 
 procedure RegisterBlockRenderer(AKind: TScrollbackKind;
   const ASubKind: string; ARenderer: TBlockRenderProc);
@@ -95,6 +114,8 @@ begin
     sbAgent:
       if AB.Title = 'thinking' then
         Exit('thinking')
+      else if HasMermaidFence(AB) then
+        Exit('mermaid')
       else
         Exit('text');
     sbToolResult:
@@ -216,6 +237,24 @@ begin
   Result := RenderFileHeaderBlock(AB, 'read');
 end;
 
+{ mermaid 块：围栏区间已在消息投影（ApplyMermaidFences）渲染为 art 行。
+  此处透传 + 保留模型行 hint（blhNoWrap → 视口行不折行、特殊样式）。 }
+function RenderMermaidBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, System.Length(AB.Lines));
+  for I := 0 to System.Length(AB.Lines) - 1 do
+  begin
+    Result[I].Text := AB.Lines[I].Chars;
+    if (I < System.Length(AB.LineHints)) and
+      (AB.LineHints[I] = blhNoWrap) then
+      Result[I].Hint := blhNoWrap
+    else
+      Result[I].Hint := blhNormal;
+  end;
+end;
+
 { sbImage：占位空行流（渲染层按终端协议填充：像素=空格+PlaceImageEncoded，
   降级=元数据文本首行 + 空格） }
 function RenderImageBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
@@ -230,6 +269,7 @@ begin
   case Result.SubKind of
     'thinking': Result.Renderer := @RenderThinkingBlock;
     'tool': Result.Renderer := @RenderToolBlock;
+    'mermaid': Result.Renderer := @RenderMermaidBlock;
     'diff': Result.Renderer := @RenderDiffBlock;
     'file_write': Result.Renderer := @RenderFileWriteBlock;
     'file_edit': Result.Renderer := @RenderFileEditBlock;

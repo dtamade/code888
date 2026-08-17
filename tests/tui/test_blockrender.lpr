@@ -138,6 +138,26 @@ begin
     'empty block no lines');
 end;
 
+{ 刀 24 mermaid：围栏 → subkind；渲染器透传模型行 + 保留 blhNoWrap hint }
+procedure TestMermaid;
+var
+  F: TBlockRenderLineArray;
+  B: TScrollbackBlock;
+begin
+  B := MakeBlock(sbAgent, '', ['pre', '```mermaid', 'graph TD',
+    '  A --> B', '```', 'post']);
+  CheckEqual('mermaid', SubKindOf(B), 'fence → mermaid subkind');
+  B := MakeBlock(sbAgent, '', ['no fence here']);
+  CheckEqual('text', SubKindOf(B), 'no fence → text');
+  B := MakeBlock(sbAgent, 'thinking', ['```mermaid']);
+  CheckEqual('thinking', SubKindOf(B), 'thinking takes precedence');
+  { 渲染器透传 + hint }
+  B := MakeBlock(sbAgent, '', ['ctx', '┌───┐', '│ A │']);
+  CheckEqual(3, System.Length(RenderMermaidBlock(B)), 'pass-through rows');
+  B := MakeBlock(sbUser, '', ['```mermaid']);
+  CheckEqual('text', SubKindOf(B), 'user kind not mermaid');
+end;
+
 begin
   T := TTestSuite.Create('tui block render (M13 S14a)');
   T.Test('subkind detect', @TestSubKind);
@@ -145,6 +165,7 @@ begin
   T.Test('builtin renderers', @TestRenderers);
   T.Test('diff + file heads', @TestDiffAndFile);
   T.Test('empty block', @TestEmpty);
+  T.Test('mermaid subkind + renderer (K24)', @TestMermaid);
 
   if not T.Run then
     Halt(1);

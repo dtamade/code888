@@ -1,0 +1,212 @@
+program test_mermaid;
+
+{ 刀 24 — mermaid 渲染单元门测：图型判定 / 三图型盒绘输出 / fallback /
+  超限 / 空源。盒绘快照断言只锚少数字符串（框角 + 关键行），不锁全图。}
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.test,
+  nextpas.core.text.conv,
+  nextpas.core.text.width,
+  code888.tui.mermaid;
+
+var
+  T: TTestSuite;
+
+function Dupe(const S: string; N: Integer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to N do
+    Result := Result + S;
+end;
+
+{ 图型判定（首行语义） }
+procedure TestKindOf;
+begin
+  CheckTrue(TuiMermaidKindOf('graph TD') = mkGraph, 'graph TD → mkGraph');
+  CheckTrue(TuiMermaidKindOf('flowchart LR') = mkGraph, 'flowchart → mkGraph');
+  CheckTrue(TuiMermaidKindOf('sequenceDiagram') = mkSequence,
+    'sequenceDiagram → mkSequence');
+  CheckTrue(TuiMermaidKindOf('stateDiagram') = mkState, 'stateDiagram → mkState');
+  CheckTrue(TuiMermaidKindOf('stateDiagram-v2') = mkState,
+    'stateDiagram-v2 → mkState');
+  CheckTrue(TuiMermaidKindOf('classDiagram') = mkOther, 'classDiagram → mkOther');
+  CheckTrue(TuiMermaidKindOf('  graph TD') = mkGraph, 'leading space ok');
+  CheckTrue(TuiMermaidKindOf('') = mkOther, 'empty → mkOther');
+end;
+
+{ 最小 graph：TD 直连两盒 + 竖线 + 箭头 }
+procedure TestMinimalGraph;
+var
+  A: TMermaidArt;
+begin
+  A := TuiMermaidRender('graph TD'#10'  A --> B');
+  CheckTrue(A.OK, 'minimal graph ok');
+  CheckTrue(not A.TooWide, 'minimal not too wide');
+  CheckTrue(System.Length(A.Rows) >= 6, 'minimal rows >= 6');
+  if System.Length(A.Rows) > 0 then
+    CheckEqual('┌───┐', A.Rows[0], 'first row box top');
+  if System.Length(A.Rows) > 5 then
+    CheckEqual('┌───┐', A.Rows[5], 'second box top');
+end;
+
+{ flowchart：方块/圆角/菱形 + 管道边标签 |是|（显示宽 1 列字符） }
+procedure TestFlowchartShapes;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender(
+    'flowchart TD'#10 +
+    '  A(开始评估) -->|是| B{需求明确?}'#10 +
+    '  B -->|否| C[退回澄清]'#10 +
+    '  B -->|是| D["实施 3 刀"]');
+  CheckTrue(A.OK, 'flowchart ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╭', LJoined) > 0, 'round box present');
+  CheckTrue(Pos('◇', LJoined) > 0, 'diamond present');
+  CheckTrue(Pos('┌', LJoined) > 0, 'box present');
+  CheckTrue(Pos('►', LJoined) > 0, 'arrow present');
+  CheckTrue(Pos('是', LJoined) > 0, 'pipe label 是');
+  CheckTrue(Pos('否', LJoined) > 0, 'pipe label 否');
+end;
+
+{ sequenceDiagram：参与者盒 + 消息 + note 框 }
+procedure TestSequence;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender(
+    'sequenceDiagram'#10 +
+    '  participant U as 用户'#10 +
+    '  U->>M: 提交需求'#10 +
+    '  M-->>U: 设计定案'#10 +
+    '  Note over U,M: 一次一刀');
+  CheckTrue(A.OK, 'sequence ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('用户', LJoined) > 0, 'participant label 用户');
+  CheckTrue(Pos('提交需求', LJoined) > 0, 'message text');
+  CheckTrue(Pos('┌', LJoined) > 0, 'note box');
+end;
+
+{ stateDiagram：迁移 + 边标签 }
+procedure TestState;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender(
+    'stateDiagram-v2'#10 +
+    '  [*] --> 待办'#10 +
+    '  待办 --> 实施中: 授权推进');
+  CheckTrue(A.OK, 'state ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('待办', LJoined) > 0, 'state node');
+  CheckTrue(Pos('授权推进', LJoined) > 0, 'transition label');
+end;
+
+{ 非支持图型 → fallback（OK=False，行=源码+框） }
+procedure TestFallbackOther;
+var
+  A: TMermaidArt;
+begin
+  A := TuiMermaidRender('classDiagram'#10'  class X');
+  CheckTrue(not A.OK, 'classDiagram fallback');
+  CheckTrue(System.Length(A.Rows) >= 2, 'fallback rows');
+  if System.Length(A.Rows) > 0 then
+    CheckEqual('┌', System.Copy(A.Rows[0], 1, 3), 'fallback box top-left');
+end;
+
+{ 超宽处理：标签超 24 列 → 截断保图；整图超 100 列 → TooWide 回落 }
+procedure TestOversize;
+var
+  A: TMermaidArt;
+  LSrc: string;
+  I: Integer;
+begin
+  { 超长节点标签：按 24 列截断，布局仍成功（锚 grok fit_label） }
+  A := TuiMermaidRender('graph TD'#10'  A[' +
+    Dupe('超宽节点标签撑满画布宽度上限用于回退', 15) + ']');
+  CheckTrue(A.OK, 'long label truncated → layout ok');
+  CheckTrue(not A.TooWide, 'long label not too-wide');
+  if System.Length(A.Rows) > 0 then
+    CheckEqual('┌', System.Copy(A.Rows[0], 1, 3), 'long label box intact');
+  { 超长边标签：布局不崩、非空 }
+  A := TuiMermaidRender(
+    'graph TD'#10 + '  A --> B'#10 +
+    '  X --> Y: ' + Dupe('超长边标签用于触发宽度上限回退', 20));
+  CheckTrue(A.OK, 'oversize edge layout ok');
+  CheckTrue(System.Length(A.Rows) > 0, 'oversize edge non-empty');
+  { 整图超 100 列（单行多节点）→ TooWide 源码框 }
+  LSrc := 'graph TD';
+  for I := 1 to 20 do
+    LSrc := LSrc + #10 + '  N' + IntToStr(I);
+  A := TuiMermaidRender(LSrc);
+  CheckTrue(A.TooWide, 'wide layout → TooWide');
+  CheckTrue(not A.OK, 'wide layout → fallback source box');
+end;
+
+{ 空源 / 无节点 }
+procedure TestEmpty;
+var
+  A: TMermaidArt;
+begin
+  A := TuiMermaidRender('');
+  CheckTrue(not A.OK, 'empty not ok');
+  A := TuiMermaidRender('graph TD');
+  CheckTrue(not A.OK, 'empty graph not ok');
+  A := TuiMermaidRender('sequenceDiagram');
+  CheckTrue(not A.OK, 'empty sequence not ok');
+end;
+
+{ 中文标签：盒宽按显示列（多字节不破行）；内容行不超盒宽 }
+procedure TestChineseWidth;
+var
+  A: TMermaidArt;
+  LTop, LBody: string;
+begin
+  A := TuiMermaidRender('graph TD'#10'  A[开始评估] --> B[完毕]');
+  CheckTrue(A.OK, 'chinese ok');
+  if System.Length(A.Rows) >= 2 then
+  begin
+    LTop := A.Rows[0];
+    LBody := A.Rows[1];
+    { 顶行/内容行显示列一致（内容不撑破盒）；内容行起止为侧边框 }
+    CheckTrue(StringDisplayWidth(LTop) > 0, 'top line non-empty');
+    CheckEqual(Integer(StringDisplayWidth(LTop)),
+      Integer(StringDisplayWidth(LBody)),
+      'top vs body display-width consistent');
+    CheckEqual('│', System.Copy(LBody, 1, 3), 'body starts with side');
+    CheckEqual('│', System.Copy(LBody,
+      System.Length(LBody) - 2, 3), 'body ends with side');
+  end;
+end;
+
+begin
+  T := TTestSuite.Create('tui mermaid (k24)');
+  T.Test('kind of', @TestKindOf);
+  T.Test('minimal graph', @TestMinimalGraph);
+  T.Test('flowchart shapes', @TestFlowchartShapes);
+  T.Test('sequence', @TestSequence);
+  T.Test('state', @TestState);
+  T.Test('fallback other', @TestFallbackOther);
+  T.Test('oversize', @TestOversize);
+  T.Test('empty', @TestEmpty);
+  T.Test('chinese width', @TestChineseWidth);
+
+  if not T.Run then
+    Halt(1);
+end.

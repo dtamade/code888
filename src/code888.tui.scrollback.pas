@@ -49,12 +49,24 @@ type
     FitRows: Integer;      { 占位行数（降级模式 = 1） }
   end;
 
+  { 渲染行特征（行级样式选择；S5 渲染时按 Hint 覆盖块默认样式） }
+  TBlockLineHint = (
+    blhNormal,    { 默认（按块 Kind 样式） }
+    blhDim,       { 弱化（tool 头 / thinking 内容） }
+    blhHeader,    { 强调头（file_* 头行） }
+    blhDiffAdd,   { diff 新增行 }
+    blhDiffDel,   { diff 删除行 }
+    blhDiffInfo,  { diff @@ 信息行 }
+    blhNote,      { 注释说明（thinking 标记） }
+    blhNoWrap);   { 不换行（mermaid art 行：wrap 恒 1 段，超宽裁右不折行） }
+
   { 一个内容块：来源消息 + 逻辑行（ANSI 语义已解析）+ wrap 行数缓存 }
   TScrollbackBlock = record
     Kind: TScrollbackKind;
     MessageId: string;
     Title: string;
     Lines: TAnsiLineArray;
+    LineHints: array of TBlockLineHint;  { 与 Lines 平行；nil = 行为全 blhNormal }
     RowCount: Integer;      { 按当前 WrapWidth 的渲染行数 }
     RowOffsets: array of Integer;  { 前缀和：RowOffsets[i] = 前 i 行的渲染行数 }
     Image: TScrollbackImage; { Kind=sbImage 时有效 }
@@ -64,16 +76,6 @@ type
   TScrollbackSelRun = record
     ColFrom, ColTo: Integer;
   end;
-
-  { 渲染行特征（行级样式选择；S5 渲染时按 Hint 覆盖块默认样式） }
-  TBlockLineHint = (
-    blhNormal,    { 默认（按块 Kind 样式） }
-    blhDim,       { 弱化（tool 头 / thinking 内容） }
-    blhHeader,    { 强调头（file_* 头行） }
-    blhDiffAdd,   { diff 新增行 }
-    blhDiffDel,   { diff 删除行 }
-    blhDiffInfo,  { diff @@ 信息行 }
-    blhNote);     { 注释说明（thinking 标记） }
 
   { 视口内渲染行（渲染器逐行写 buffer 的最小单位）。
     LogicalLine = 块内逻辑行索引（-1 = 折叠摘要/组级合并等合成行）；
@@ -191,7 +193,8 @@ implementation
 uses
   nextpas.core.text.grapheme,
   nextpas.core.text.width,
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  code888.tui.mermaid;
 
 const
   kDefaultWrapWidth = 100;
@@ -266,6 +269,13 @@ begin
   if A < B then Result := A else Result := B;
 end;
 
+{ 行是否 NoWrap（LineHints 与 Lines 平行；越界 = 可 wrap） }
+function NoWrapAt(const ABlock: TScrollbackBlock; ALine: Integer): Boolean;
+begin
+  Result := (ALine >= 0) and (ALine < System.Length(ABlock.LineHints)) and
+    (ABlock.LineHints[ALine] = blhNoWrap);
+end;
+
 { 从 AStart 起、宽度 ≤ AWidth 的片段字节长（不拆 grapheme） }
 function SliceByWidth(const AStr: PAnsiChar; ALen: Integer;
   AStart: Integer; AWidth: Integer): Integer;
@@ -291,12 +301,15 @@ begin
   end;
 end;
 
-{ 逻辑行按显示宽度 wrap 的渲染行数（空行 = 1 行） }
-function WrappedRowCount(const ALine: TAnsiLine; AWidth: Integer): Integer;
+{ 逻辑行按显示宽度 wrap 的渲染行数（空行 = 1 行；ANoWrap → 恒 1 段） }
+function WrappedRowCount(const ALine: TAnsiLine; AWidth: Integer;
+  ANoWrap: Boolean): Integer;
 var
   LPos, LLen, LSeg: Integer;
 begin
   Result := 0;
+  if ANoWrap then
+    Exit(1);
   if AWidth <= 0 then
     AWidth := kDefaultWrapWidth;
   LLen := System.Length(ALine.Chars);
@@ -407,6 +420,92 @@ begin
     System.SetLength(ALines, LCount);
 end;
 
+{ mermaid 围栏投影渲染（消息 → 块时）：` ```mermaid ... ``` ` 闭合区间替换
+  为 TuiMermaidRender 产物（含 fence 行；art 行标 blhNoWrap），区间外行原文。
+  未闭合围栏 / 渲染失败回落（art.OK=False）均保留原文。行数可变化；
+  返回 True = 曾替换（调用方需重算 RowCount）。与 blockrender 的 mermaid
+  SubKind 探测一致（同源内容特征：```mermaid 起始行）。 }
+function ApplyMermaidFences(var ABlock: TScrollbackBlock): Boolean;
+const
+  kOpenFence = '```mermaid';
+  kCloseFence = '```';
+var
+  I, J, K: Integer;
+  LN: Integer;
+  LLn: string;
+  LStart: Integer;
+  LSrc: string;
+  LArt: TMermaidArt;
+  LNewLines: array of TAnsiLine;
+  LNewHints: array of TBlockLineHint;
+begin
+  Result := False;
+  if System.Length(ABlock.Lines) = 0 then
+    Exit;
+  { LineHints 长度同步（nil → 全 blhNormal） }
+  if System.Length(ABlock.LineHints) <> System.Length(ABlock.Lines) then
+  begin
+    System.SetLength(ABlock.LineHints, System.Length(ABlock.Lines));
+    for I := 0 to System.Length(ABlock.LineHints) - 1 do
+      ABlock.LineHints[I] := blhNormal;
+  end;
+  LNewLines := nil;
+  LNewHints := nil;
+  LN := 0;
+  I := 0;
+  while I < System.Length(ABlock.Lines) do
+  begin
+    LLn := Trim(ABlock.Lines[I].Chars);
+    if System.Copy(LLn, 1, System.Length(kOpenFence)) = kOpenFence then
+    begin
+      LStart := I;
+      J := I + 1;
+      while (J < System.Length(ABlock.Lines)) and
+        (Trim(ABlock.Lines[J].Chars) <> kCloseFence) do
+        Inc(J);
+      if J < System.Length(ABlock.Lines) then
+      begin
+        { 闭合：源 = 区间 [LStart+1..J-1] 行拼接（不含 fence 行） }
+        LSrc := '';
+        for K := LStart + 1 to J - 1 do
+          LSrc := LSrc + ABlock.Lines[K].Chars + #10;
+        LArt := TuiMermaidRender(LSrc);
+        if System.Length(LNewLines) < LN + System.Length(LArt.Rows) then
+          System.SetLength(LNewLines,
+            LN + System.Length(LArt.Rows) + 16);
+        if System.Length(LNewHints) < LN + System.Length(LArt.Rows) then
+          System.SetLength(LNewHints,
+            LN + System.Length(LArt.Rows) + 16);
+        for K := 0 to System.Length(LArt.Rows) - 1 do
+        begin
+          LNewLines[LN].Chars := LArt.Rows[K];
+          LNewHints[LN] := blhNoWrap;
+          Inc(LN);
+        end;
+        Result := True;
+        I := J + 1;
+        Continue;
+      end;
+      { 未闭合：随原文流继续（不吞 fence 行） }
+    end;
+    if System.Length(LNewLines) < LN + 1 then
+      System.SetLength(LNewLines, LN + 17);
+    if System.Length(LNewHints) < LN + 1 then
+      System.SetLength(LNewHints, LN + 17);
+    LNewLines[LN] := ABlock.Lines[I];
+    LNewHints[LN] := blhNormal;
+    Inc(LN);
+    Inc(I);
+  end;
+  if Result then
+  begin
+    System.SetLength(LNewLines, LN);
+    System.SetLength(LNewHints, LN);
+    ABlock.Lines := LNewLines;
+    ABlock.LineHints := LNewHints;
+  end;
+end;
+
 { TScrollbackModel }
 
 constructor TScrollbackModel.Create;
@@ -445,7 +544,8 @@ begin
   FBlocks[ABlock].RowOffsets[0] := 0;
   for I := 0 to System.Length(FBlocks[ABlock].Lines) - 1 do
   begin
-    Inc(LAcc, WrappedRowCount(FBlocks[ABlock].Lines[I], FWrapWidth));
+    Inc(LAcc, WrappedRowCount(FBlocks[ABlock].Lines[I], FWrapWidth,
+      NoWrapAt(FBlocks[ABlock], I)));
     FBlocks[ABlock].RowOffsets[I + 1] := LAcc;
   end;
   FBlocks[ABlock].RowCount := LAcc;
@@ -644,6 +744,7 @@ begin
         end;
       end;
   end;
+  ApplyMermaidFences(LBlk);
   PushBlock;
 end;
 
@@ -687,7 +788,18 @@ begin
   begin
     System.SetLength(FBlocks[LBlock].Lines, System.Length(FBlocks[LBlock].Lines) + 1);
     FBlocks[LBlock].Lines[System.Length(FBlocks[LBlock].Lines) - 1] := ALines[I];
-    Inc(LAdded, WrappedRowCount(ALines[I], FWrapWidth));
+    { 新行 hint 同步（appended 行默认可 wrap） }
+    System.SetLength(FBlocks[LBlock].LineHints, System.Length(FBlocks[LBlock].Lines));
+    FBlocks[LBlock].LineHints[System.Length(FBlocks[LBlock].LineHints) - 1] :=
+      blhNormal;
+    Inc(LAdded, WrappedRowCount(ALines[I], FWrapWidth, False));
+  end;
+  { mermaid 围栏闭合 → 投影替换（行数可变化）→ 全块重算 }
+  if ApplyMermaidFences(FBlocks[LBlock]) then
+  begin
+    RecomputeBlockRow(LBlock);
+    RecomputeTotal;
+    Exit;
   end;
   { 前缀和增量：SetLength 扩容后旧前缀和不变，只续填新段 }
   System.SetLength(FBlocks[LBlock].RowOffsets,
@@ -695,7 +807,8 @@ begin
   for I := System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + 1 to
     System.Length(FBlocks[LBlock].Lines) do
     FBlocks[LBlock].RowOffsets[I] := FBlocks[LBlock].RowOffsets[I - 1] +
-      WrappedRowCount(FBlocks[LBlock].Lines[I - 1], FWrapWidth);
+      WrappedRowCount(FBlocks[LBlock].Lines[I - 1], FWrapWidth,
+        NoWrapAt(FBlocks[LBlock], I - 1));
   Inc(FBlocks[LBlock].RowCount, LAdded);
   Inc(FTotalRows, LAdded);
 end;
@@ -906,8 +1019,12 @@ begin
         LSegIdx := 0;
         while (LRowsLeft > 0) and (LPos < LLen) do
         begin
-          LSeg := SliceByWidth(PAnsiChar(FBlocks[LBlock].Lines[LRow].Chars),
-            LLen, LPos, FWrapWidth);
+          { NoWrap 行（mermaid art）：整行一段，不折行 }
+          if NoWrapAt(FBlocks[LBlock], LRow) then
+            LSeg := LLen - LPos
+          else
+            LSeg := SliceByWidth(PAnsiChar(FBlocks[LBlock].Lines[LRow].Chars),
+              LLen, LPos, FWrapWidth);
           if LSeg <= 0 then
             LSeg := 1;
           if Result < System.Length(ALines) then

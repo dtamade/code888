@@ -156,6 +156,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_tui_sel_session
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr
 	$(BIN_DIR)/test_tui_blockrender
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_mermaid tests/tui/test_mermaid.lpr
+	$(BIN_DIR)/test_tui_mermaid
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_motion tests/tui/test_motion.lpr
 	$(BIN_DIR)/test_tui_motion
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_syntax tests/tui/test_syntax.lpr
