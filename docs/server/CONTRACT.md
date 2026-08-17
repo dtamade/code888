@@ -52,6 +52,7 @@ end;
 | **daemon** | `code888 server daemon [--addr 127.0.0.1] [--port N] [--uds <path>]`（M12 S11 独立子命令；早期契约写作 `server lsp --daemon`，实现为独立 `server daemon`，以此为准） | **契约必选**；允许多客户端连同一进程；**鉴权 DONE**（S15） |
 | **daemon 鉴权** | 默认绑 `127.0.0.1`；token 解析 `CODE888_SERVER_PASSWORD` env → `<home>/server.auth`（0600）→ **首启生成** 32B hex secret 落盘；连接须先 `code888/auth`（常量时间比较；未鉴权 → **-32001**）；非回环监听放行 + 启动提示 token 位置（运行期总有 token，默认安全） | **DONE**（S15，M12 后置刀①） |
 | **UDS 控制面** | `code888 server daemon --uds <path>`：AF_UNIX + 0600 socket 文件（core `UnixListen` 反哺），父目录须 0700（越权拒启）；`code888/control/ping|status|shutdown`（shutdown = 停止 Accept + 等存量连接自然结束的优雅关停） | **DONE**（S15，M12 后置刀③） |
+| **工具面开关** | `code888 server lsp --stdio --tools` / `code888 server daemon … --tools`（刀 13）：透传 `TAgentServer.SetToolsEnabled`（S5 默认关）——开 → `RegisterPhase3Tools` + `ListToolSpecs` + 档位同源权限上下文（`PermissionProfileFromConfig` → `BuildDefaultPermissionContext`，nil config → ppUnspecified 等价旧 DefaultPermissionContext）；cli 启动层仅在 `--tools` 时打信任档位 warning（档位生效面）；stdio 经 `RunLspStdioServer` 第二参、daemon 经 `RunAgentDaemon[Uds] → ServeAcceptLoop → TConnArgs → ServeAgentConnection` 六层透传（每连接独立装配） | **DONE**（刀 13） |
 
 - cli 负责解析并调用 `RunLspStdioServer`（stdio）/ `RunAgentDaemon`（daemon）；server 不解析业务子命令。
 - 正式帧编解码若通用可反哺 core；agent method 语义留 server。
@@ -116,11 +117,15 @@ LSP/JSON-RPC 请求
 
 ```pascal
 { M12 S2/S11: 两个真实入口（早期契约写作 StartLspServer(stdio)，实现已拆分为独立入口，以此为准） }
-function RunLspStdioServer: Integer;     // cli ccServerLsp --stdio 路径
+{ 刀 9: +ACfg（server 装配 config：档位/白名单键，不 owns）；刀 13: +AToolsEnabled（--tools 开工具面 S5） }
+function RunLspStdioServer(const ACfg: TConfig = nil;
+  const AToolsEnabled: Boolean = False): Integer;  // cli ccServerLsp --stdio 路径
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
-  const AAuthToken: string = '');        // cli ccServerDaemon 路径（S15 加 token）
+  const AAuthToken: string = ''; const ACfg: TConfig = nil;
+  const AToolsEnabled: Boolean = False);           // cli ccServerDaemon 路径（S15 加 token）
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
-  const AAuthToken: string = '');        // UDS 控制面（S15）
+  const AAuthToken: string = ''; const ACfg: TConfig = nil;
+  const AToolsEnabled: Boolean = False);           // UDS 控制面（S15）
 function ResolveServerToken(const AHome: string): string;  // env → server.auth 0600 → 首启生成（S15）
 function BuildServerSchema: string;      // 静态 JSON Schema（S15）
 // SessionPool 为模块内架构组件；对外经 JSON-RPC 暴露，不强制 Pascal 导出

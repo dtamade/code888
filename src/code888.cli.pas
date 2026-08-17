@@ -83,8 +83,9 @@ function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 { D19: session list 纯格式化——JSON 裸数组（逐条复用 session.MetaToJSON，
   零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 {"items":[...]}）}
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
-{ M12 S2: server lsp --stdio }
-function RunLspStdioServer(const ACfg: TConfig = nil): Integer;
+{ M12 S2: server lsp --stdio;AToolsEnabled = --tools(开 server 工具面 S5) }
+function RunLspStdioServer(const ACfg: TConfig = nil;
+  const AToolsEnabled: Boolean = False): Integer;
 { M12 S11: 端口解析（全数字 → UInt16；非法/越界 → 0）}
 function StrToUInt16Safe(const S: string): UInt16;
 { M13×D-Deep7 刀 9: server 直跑档位告知（无交互确认渠道，对齐 analyze
@@ -192,9 +193,10 @@ begin
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  completion <shell>  Generate shell completion (bash|zsh)');
-  WriteLn('  server lsp       LSP server over stdio (--stdio)');
+  WriteLn('  server lsp       LSP server over stdio (--stdio; --tools enables built-in tool surface)');
   WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]);');
   WriteLn('                   auth: CODE888_SERVER_PASSWORD / home server.auth (0600)');
+  WriteLn('                   --tools enables built-in tool surface');
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
@@ -1084,9 +1086,11 @@ begin
           Exit(1);
         end;
         { M13×D-Deep7 刀 9: server 装配 config（档位/白名单键）；config 生命周期
-          移交 server 循环，返回后统一释放 }
-        WarnTrustedServerProfile(Cfg);
-        Result := RunLspStdioServer(Cfg);
+          移交 server 循环，返回后统一释放。M12 S5 刀 13: --tools 开工具面；
+          warning 对齐 analyze——只在工具装配（档位生效面）时告知 }
+        if ToolsWanted then
+          WarnTrustedServerProfile(Cfg);
+        Result := RunLspStdioServer(Cfg, ToolsWanted);
         Cfg.Free;
         Exit(Result);
       end;
@@ -1176,14 +1180,17 @@ begin
             end;
           end;
           { M13×D-Deep7 刀 9: server 装配 config（档位/白名单键）——daemon 阻塞期间
-            多连接共享只读 config；返回后统一释放 }
-          WarnTrustedServerProfile(Cfg);
-          RunAgentDaemonUds(Code888Home, DUds, DToken, Cfg);
+            多连接共享只读 config；返回后统一释放。M12 S5 刀 13: --tools 开
+            工具面（warning 对齐 analyze，工具装配时才告知） }
+          if ToolsWanted then
+            WarnTrustedServerProfile(Cfg);
+          RunAgentDaemonUds(Code888Home, DUds, DToken, Cfg, ToolsWanted);
         end
         else
         begin
-          WarnTrustedServerProfile(Cfg);
-          RunAgentDaemon(Code888Home, DAddr, DPort, DToken, Cfg);
+          if ToolsWanted then
+            WarnTrustedServerProfile(Cfg);
+          RunAgentDaemon(Code888Home, DAddr, DPort, DToken, Cfg, ToolsWanted);
         end;
         Cfg.Free;
         Result := 0;
@@ -1420,7 +1427,7 @@ begin
       '（信任档位已启用：write/meta 免确认）');
 end;
 
-function RunLspStdioServer(const ACfg: TConfig): Integer;
+function RunLspStdioServer(const ACfg: TConfig; const AToolsEnabled: Boolean): Integer;
 var
   Server: TAgentServer;
   Gates: TSessionGateTable;
@@ -1429,6 +1436,8 @@ begin
     M12 S13: 进程级门闩表（stdio 单服务器也统一语义） }
   Gates := TSessionGateTable.Create;
   Server := TAgentServer.Create(Code888Home, @CliStdoutWrite, Gates, nil, '', ACfg);
+  if AToolsEnabled then
+    Server.SetToolsEnabled(True);   { M12 S5: --tools 开 server 工具面 }
   try
     RunJsonRpcLoop(MakeJsonRpcIo(@CliStdinRead, @CliStdoutWrite),
       @AgentHandlerProc, Server);
