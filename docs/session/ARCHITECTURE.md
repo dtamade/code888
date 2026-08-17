@@ -364,7 +364,7 @@ Turn 进行中
 
 | 维度 | codex | opencode | grok-build | code888 取舍 |
 |------|-------|----------|------------|--------------|
-| 分支 / fork | thread fork（分支线程树） | session 派生 | — | **后移**：fork 分支点 = `beforeTurnId/messageID`（§6.5 已有占地），须 M8 runtime + workspace/rewind 支撑 |
+| 分支 / fork | thread fork（分支线程树） | session 派生 | — | **已落地（刀 18）**：fork 分支点 = `message_appended` 事件 payload 的 `message.id`（§6.2/§6.5 落定）；`ForkSession` 物理复制父 events 到分支点（含）为新会话 + meta `parent_session_id` 溯源；server `session/load` 加 `beforeMessageId` 接线（响应 `{id,parent}`）；codex/opencode 无等价先例，语义自定 |
 | rewind / revert | — | rewind 恢复（多域 checkpoint） | undo 恢复 | **后移**：rewind checkpoint（`prompt_index` 多域）同依赖 M8 runtime |
 | 恢复元数据 | rollout 元数据 | session 元数据（parent/session 类型） | 会话 meta | **借鉴（已登记 §6.2）**：parent_session_id / session_kind / sandbox_profile / worktree_label / agent_name——**若实现须可派生或可丢弃**，不改单一真源 |
 | with-cursor 事件回放 | — | cursor 回放（增量追尾） | — | **预研**：`LoadEventsSince(afterSeq)` / `ApplyEventsSince` 增量重放（§6.3 后移候选），供多连接追尾与 resume 用量回放复用 |

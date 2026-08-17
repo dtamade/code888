@@ -87,7 +87,9 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
   # 后相（未冻结文件名，禁止 Phase 0 当成必选）：
   #   plan.json, rewind_points.jsonl, signals.json, feedback.jsonl, …
   # 恢复元数据候选（2026-08-14 对照登记；若实现须可派生或可丢弃，不改单一真源）：
-  #   parent_session_id（fork 父）、session_kind（main/subagent）、worktree_label、agent_name
+  #   ★ parent_session_id（fork 父）——2026-08-17 落定（刀 18）：meta 键，fork 时写
+  #     父会话 id；非 fork 会话缺键 → 空；events 复制保留原 id/ts 可审计，parent 键溯源
+  #   session_kind（main/subagent）、worktree_label、agent_name（未落定）
   # ★ sandbox_profile / sandbox_mode（2026-08-16 落定，M7×D19 刀 4）：
   #   执行上下文固化（权限档位/沙箱档位字符串名）；meta 键，events 无事件流；
   #   装配点 RecordExecContext 刷新；Load 读回；键缺失=无记录（不校验不打扰）
@@ -120,6 +122,7 @@ function  ListSessions(home, workspaceKey): TSessionMetaArray; // updated_at 降
 function  FindRecentSessionId(home, workspaceKey): string;
 function  SessionExists(home, workspaceKey, sessionId): Boolean;
 function  OpenOrCreateSession(home, root, sessionId): TSession; // D23 -s；空 id → NewSessionId
+function  ForkSession(home, sourceId, beforeMessageId): TSession; // 刀 18：物理复制父历史到分支点（含）为新会话；parent_session_id 溯源
 function  NewSessionId: string;       // s-YYYYMMDDTHHMMSS-<tick>
 function  ListSessionsRecent(home, workspaceKey, limit): TSessionMetaArray;
 function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
@@ -141,6 +144,7 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - **增量重放预研（2026-08-14 登记，P2）**：`LoadEventsSince(home, workspaceKey, id, afterSeq)` / `ApplyEventsSince(session, events)` —— 按 `afterSeq` 追尾重放，供多连接追尾（server S13 已有 reload 判定）与 resume 用量回放复用；**接口形状预留、不排期**（避免 server 侧重造）  
 - **Bind/UnbindWorktree** → `workspace_changed` Event；Load `ApplyBindFromEvents` 恢复绑定  
 - **Hidden**：meta.`hidden`；`ListSessions`/`FindRecent` 默认过滤（对标 grok `is_hidden`）  
+- **ForkSession（刀 18）**：物理复制父 `events.jsonl` 到分支点（含）为新会话；事件保留原 id/ts（可审计）；新会话内存状态经 `LoadSessionById` 重载——events 单一真源重建，与 Load 路径一致；同父 WKey 桶（父实际 workspace key）；分支点缺失 → `ESessionOpFailed`
 - **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
 - **CountEventLinesOnDisk**：磁盘非空行探针  
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
@@ -178,10 +182,10 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - state_db 类二级索引（可学 codex，等列表规模需要再加）  
 - CLI 旗标语义已 **D23** 冻结（见 [`../cli/CONTRACT.md`](../cli/CONTRACT.md) §6）；本模块提供 Load/List/「最近」序（`meta.json` 更新时间）  
 - 按**标题**模糊 resume（grok 能力）**后移**  
-- **fork / rewind 先决清单（2026-08-14 细化）**：
-  - fork 分支点 = `beforeTurnId` / `messageID`（字段级预留写死，见 §6.2 恢复元数据候选）
-  - rewind checkpoint = `prompt_index` 多域（会话 / 预算 / sandbox state 分域）
-  - 共同依赖：**M8 runtime 编排完备（四刀）+ workspace/rewind 支撑** 之后才可落地；在此之前不扩展 `events.jsonl` 语义  
+- **fork / rewind 先决清单（2026-08-14 细化，fork 已刀 18 落地）**：
+  - **fork 已定案落地（2026-08-17）**：分支点 = `message_appended` 事件 payload 的 `message.id`（§6.2 字段级预留落定）；`ForkSession` 物理复制父 `events.jsonl` 到分支点（含）为新会话（D19 单一 Event 真源，父演进不影响子），meta `parent_session_id` 溯源；server `code888/session/load` 加 `beforeMessageId` 参数接线（响应 `{id,parent}`）；共同依赖 **M8 runtime 编排四刀已全绿（2026-08-14）**——清单满足
+  - rewind checkpoint = `prompt_index` 多域（会话 / 预算 / sandbox state 分域）——仍后移
+  - rewind 前不扩展 `events.jsonl` 语义（fork 物理复制不新增事件类型，保持语义冻结）  
 
 ---
 

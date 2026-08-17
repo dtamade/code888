@@ -27,6 +27,7 @@ uses
   code888.server.gate,
   code888.server.conn,
   code888.server.schema,
+  code888.session,
   code888.protocol,
   code888.provider,
   code888.tools;
@@ -1077,6 +1078,90 @@ begin
   LocalServer.Free;
 end;
 
+{ M12 §4.2 刀 18: fork——load + beforeMessageId 复制历史到分支点为新会话 }
+procedure TestSessionFork;
+var
+  LocalServer: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Home, Sid, WKey, EventsP, Mid: string;
+  Lines: TStringArray;
+  I: Integer;
+  Ev: TEvent;
+  Err: string;
+  Doc: IJsonDocument;
+  Root, V: TJsonValue;
+begin
+  Home := '/tmp/code888-fk-' + IntToStr(GetTickCount64);
+  LocalServer := TAgentServer.Create(Home, @MemWrite);
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"fk-1","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"fk-1","text":"hi"}}');
+  CheckTrue(D.Ok, 'turn ok');
+  { 从磁盘解析第一条 message_appended 的 message id（turn 生成，测试需真实值）}
+  WKey := EncodeWorkspaceKey('/tmp');
+  EventsP := PathJoinN([Home, 'sessions', WKey, 'fk-1', 'events.jsonl']);
+  Lines := ReadFileLines(EventsP);
+  Mid := '';
+  for I := 0 to High(Lines) do
+  begin
+    if Trim(Lines[I]) = '' then
+      Continue;
+    if not TryEventFromJSON(Lines[I], Ev, Err) then
+      Continue;
+    if Ev.Kind = EK_MESSAGE_APPENDED then
+    begin
+      Doc := JsonParse(string(Ev.Payload));
+      if not Doc.HasError then
+      begin
+        Mid := Doc.Root.ObjectGet('id').AsStr.ToString;
+        Break;
+      end;
+    end;
+  end;
+  CheckTrue(Mid <> '', 'turn produced a message id');
+  { fork 在 Mid → 新会话（响应 {id,parent}），新会话可继续 turn。
+    带写端 server 绑定新会话时 session_start 事件帧先于响应帧
+    （对齐 create 语义，见 TestSessionStartEventPushed）}
+  ResetMemIo(FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/load",' +
+    '"params":{"id":"fk-1","beforeMessageId":"' + Mid + '"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  CheckTrue(D.Ok and (D.Msg.Kind = rkNotification) and
+    (D.Msg.Method = 'code888/event'),
+    'fork binds: event notification first: ' + D.ErrorMessage);
+  D := TakeResponse;
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult),
+    'fork result: ' + D.ErrorMessage);
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('id');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'fork response has new id');
+  Sid := V.AsStr.ToString;
+  CheckTrue(Sid <> 'fk-1', 'fork id differs from parent');
+  V := Root.ObjectGet('parent');
+  CheckTrue(V.IsValid and (V.Kind = jnkString) and
+    (V.AsStr.ToString = 'fk-1'), 'fork response parent set');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"' +
+    Sid + '","text":"branch"}}');
+  CheckTrue(D.Ok and (JsonParse(D.Msg.Result).Root.ObjectGet('assistant').IsValid),
+    'turn on fork ok: ' + D.ErrorMessage);
+  LocalServer.Free;
+  LocalServer := TAgentServer.Create(Home, @MemWrite);
+  { 分支点不存在 → -32602 }
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/load",' +
+    '"params":{"id":"fk-1","beforeMessageId":"no-such-msg"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'fork bad branch point kind error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'fork bad branch point -> -32602');
+  { 父不受 fork 影响：仍可 turn }
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"fk-1","text":"parent-continues"}}');
+  CheckTrue(D.Ok, 'parent continues after fork: ' + D.ErrorMessage);
+  LocalServer.Free;
+end;
+
 procedure TestEventsOnRepeatedCreates;
 var
   D: TJsonRpcDecodeResult;
@@ -1616,6 +1701,7 @@ begin
   T.Test('server profile assembly (M13xD7 knife-9)', @TestServerProfileAssembly);
   T.Test('server config applied all-keys (M13 knife-12)', @TestServerConfigApplied);
   T.Test('session load strict (M12 §4.2 knife-17)', @TestSessionLoad);
+  T.Test('session fork branch (M12 §4.2 knife-18)', @TestSessionFork);
   T.Test('auth required before other methods', @TestAuthRequiredBeforeOtherMethods);
   T.Test('auth happy path', @TestAuthHappyPath);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);

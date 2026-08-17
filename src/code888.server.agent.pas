@@ -521,7 +521,7 @@ procedure TAgentServer.Handle(const AMsg: TJsonRpcMessage;
 var
   P: TJsonValue;
   IdV, RootV, TextV, Idx: TJsonValue;
-  SessId, Root, Text, SessionId, UriStr: string;
+  SessId, Root, Text, UriStr: string;
   Injected, InjectedBytes, DocIdx: Integer;
   TmpDoc: IJsonDocument;
   Snapshot: TSessionSnapshot;
@@ -530,6 +530,8 @@ var
   N: Integer;
   Sess: TSession;
   Rt: TRuntime;
+  BeforeMid: string;
+  OutId: string;
   PrevNotifier: TAgentServer;
 begin
   AStop := False;
@@ -848,10 +850,11 @@ begin
 
   if AMsg.Method = 'code888/session/load' then
   begin
-    { M12 后置刀 §4.2 冻结语义（2026-08-14 升格）：按 id load，不存在则错
-      （对齐 D23 -r 严格语义与 codex thread/resume）；幂等——池内已有直接
-      复用；root 以磁盘记录为准（load 不接受 root 参数）；fork（beforeTurnId
-      起复制历史分支）需 session 模块协同，分刀留挂账 }
+    { M12 后置刀 §4.2 冻结语义（2026-08-14 升格，刀 17 落本体 / 刀 18 落
+      fork）：按 id load，不存在则错（对齐 D23 -r 严格语义与 codex
+      thread/resume）；选项 beforeMessageId → fork——复制父历史到分支点
+      （含）为新会话（新 id 自动生成，对齐 create 缺 id 语义），响应
+      {id,parent}；幂等——池内已有直接复用；root 以磁盘记录为准 }
     SessId := '';
     IdV := P.ObjectGet('id');
     if IdV.IsValid and (IdV.Kind = jnkString) then
@@ -863,23 +866,38 @@ begin
       GAgentNotifier := PrevNotifier;
       Exit;
     end;
+    BeforeMid := '';
+    IdV := P.ObjectGet('beforeMessageId');
+    if IdV.IsValid and (IdV.Kind = jnkString) then
+      BeforeMid := IdV.AsStr.ToString;
     { 过门闩（对齐 create）：并发 load/create 同 session 磁盘竞争串行化 }
     if FGates <> nil then
       FGates.Acquire(SessId);
     try
       try
         { P9 同 CreateOrGet：整体持表锁（SetLength 扩容重分配数组，与其它
-          线程的 FindUnlocked/ReloadEntry 竞争）；池内已有 → 直接复用 }
+          线程的 FindUnlocked/ReloadEntry 竞争）；fork 生成新 id 不冲突 }
         FTableMut.Acquire;
         try
-          N := FindUnlocked(SessId);
+          OutId := SessId;
+          if BeforeMid <> '' then
+          begin
+            { 刀 18: fork 请求总是生成新会话副本——幂等只适用于纯 load，
+              父会话即使已在池内也要 fork（每次都是新分支）}
+            Sess := ForkSession(FHome, SessId, BeforeMid);
+            OutId := Sess.Id;
+            N := -1;
+          end
+          else
+            N := FindUnlocked(OutId);
           if N < 0 then
           begin
-            Sess := LoadSessionById(FHome, SessId);
+            if BeforeMid = '' then
+              Sess := LoadSessionById(FHome, SessId);
             Rt := TRuntime.Create;
             N := Length(FEntries);
             SetLength(FEntries, N + 1);
-            FEntries[N].Id := SessId;
+            FEntries[N].Id := OutId;
             FEntries[N].Sess := Sess;
             FEntries[N].Rt := Rt;
             FEntries[N].LoadedEvents := Sess.EventCount;
@@ -889,12 +907,19 @@ begin
           FTableMut.Release;
         end;
       except
-        on E: ESessionError do
+        on E: ESessionNotFound do
         begin
-          { NotFound/Corrupt/OpFailed 统一 -32602（对齐 turn/run 的
-            unknown session 语义——客户端无需区分缺失与损坏，重试 create） }
           RespondError(AMsg, JSONRPC_INVALID_PARAMS,
             'unknown session: ' + SessId, AResponse, AHasResponse);
+          GAgentNotifier := PrevNotifier;
+          Exit;
+        end;
+        on E: ESessionError do
+        begin
+          { Corrupt/OpFailed（含 fork 分支点缺失）——文案即因，码对齐
+            unknown session（客户端统一按 -32602 处理，重试 create） }
+          RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+            E.Message, AResponse, AHasResponse);
           GAgentNotifier := PrevNotifier;
           Exit;
         end;
@@ -906,7 +931,12 @@ begin
     B := JsonBuilder(32);
     B.BeginObject;
     B.Key('id');
-    B.Str(SessId);
+    B.Str(OutId);
+    if BeforeMid <> '' then
+    begin
+      B.Key('parent');
+      B.Str(SessId);
+    end;
     B.EndObject;
     RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
     Exit;

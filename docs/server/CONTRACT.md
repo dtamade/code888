@@ -26,7 +26,7 @@
 - **S3 DONE（2026-08-05）**：`code888.server.agent` session 池 + 方法翻译 — `TAgentServer`（每 session 独立 TRuntime，隔离优先；`CreateOrGet` 对齐 D23 -s 有则载无则建）；`code888/session/create`（缺 id 自动 `srv-<tick>`）· `code888/turn/run`（缺/未知 sessionId → -32602；`ERuntimeError` → -32603；响应 `{assistant}`）· `code888/state/get`（messages/events 计数）；transport handler 加 `AUserData` 透传（Pascal 无闭包）；cli `--stdio` 用 AgentServer（LspMinHandler 退役，initialize/shutdown/exit 内建）。mutation（去未知 session 检查 → 红）；门测 **8** 绿；端到端一连接 create→turn→state 全通。
 - **S2 DONE（2026-08-05）**：`code888.server.transport` stdio 传输 + 消息循环 — `TJsonRpcIo`（ReadFn/WriteFn 注入，产品 `platform_console_*`）+ `RunJsonRpcLoop`（零 LSP 语义：decode 失败回 -32700、handler 无响应 request 兜底 -32601、坏帧/EOF/AStop 终止；跨帧缓冲不丢多帧输入）；cli `server lsp --stdio` 真接线（最小 handler：initialize→空 capabilities、shutdown→null+停、exit 通知→停），无传输旗标 → 退出码 1。mutation 双点验证；门测 `tests/server/test_transport.lpr` **7** 绿。
 - **S1 DONE（2026-08-05）**：`code888.server.rpc` JSON-RPC 2.0 消息层 — 编解码（request/notification/result/error；id string/int；params/result/data 原始 JSON 承载）+ LSP Content-Length 帧（增量 buffer feed、多余头忽略、非数字/缺失/超长 → fatal、8 MiB 防御）；严格校验拒绝 → -32600（缺 jsonrpc、非对象、error 缺 code/message、result+error 并存、非法 id 类型）；无 id method 消息按规范判为 notification。
-- **未实现**：`code888/progress` 通知（可选）未落地。已实现：M12 server S1-S15 + 后置刀四件 + 刀 9/12/13/14 装配补刀——`code888/session/create`（有则载无则建，对齐 D23 -s）、`code888/session/load`（刀 17：按 id 严格 load，不存在则错，对齐 D23 -r）、`turn/run`/`turn/cancel`/`state/get`、`code888/event` 事件推送、LSP stdio + TCP daemon + 多客户端并发 + gate 串行 + 非阻塞控制面。
+- **未实现**：`code888/progress` 通知（可选）未落地。已实现：M12 server S1-S15 + 后置刀四件 + 刀 9/12/13/14 装配补刀——`code888/session/create`（有则载无则建，对齐 D23 -s）、`code888/session/load`（刀 17 按 id 严格 load / 刀 18 fork 分支：`beforeMessageId` 复制历史为新会话，响应 `{id,parent}`，meta parent 溯源）、`turn/run`/`turn/cancel`/`state/get`、`code888/event` 事件推送、LSP stdio + TCP daemon + 多客户端并发 + gate 串行 + 非阻塞控制面。
 
 ## 2. 公开类型
 
@@ -91,7 +91,7 @@ LSP/JSON-RPC 请求
 | 方向 | 示意 method | 作用 |
 |------|-------------|------|
 | 请求 | `code888/session/create` | 创建会话，返回 sessionId；可选 workspace 根（有则载无则建，对齐 D23 -s） |
-| 请求 | `code888/session/load` | **必达并冻结语义（2026-08-14 升格，刀 17 落地）**：按 id load，**不存在则错**（-32602 `unknown session`，对齐 D23 `-r` 严格语义与 codex thread/resume）；幂等（池内已有直接复用）；`root` 以磁盘记录为准（load 不接受 root 参数）；跨连接/跨进程经 home 持久化恢复；**fork 决策点挂账**：fork 是否复制历史分支（beforeTurnId 起）需 session 模块协同，分刀执行 |
+| 请求 | `code888/session/load` | **必达并冻结语义（2026-08-14 升格，刀 17 落本体 / 刀 18 落 fork）**：按 id load，**不存在则错**（-32602 `unknown session`，对齐 D23 `-r` 严格语义与 codex thread/resume）；幂等（池内已有直接复用，**仅限纯 load**）；`root` 以磁盘记录为准（load 不接受 root 参数）；跨连接/跨进程经 home 持久化恢复。**fork（刀 18）**：可选 `beforeMessageId` 参数 → 复制父会话历史到该消息（含）为**新会话**——物理复制（D19 单一 Event 真源，父继续演进不影响子），新 id 自动生成（对齐 create 缺 id 语义），响应 `{id, parent}`（parent=父会话 id，meta `parent_session_id` 溯源）；分支点不存在 → -32602 `SessionOpFailed: fork point … not found`；fork 请求每次生成新分支（父在池内也 fork）；绑定新会话同样先推 `session_start` 事件帧 |
 | 请求 | `code888/turn/run` | 等价 RunTurnText/Message；params 含 sessionId + 文本或 Message |
 | 请求 | `code888/turn/cancel` | 等价 Cancel(sessionId) |
 | 请求 | `code888/state/get` | 等价 GetState → 可序列化快照 |

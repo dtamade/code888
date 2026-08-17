@@ -85,6 +85,10 @@ type
       恢复时不校验、不打扰。对照 grok resume.rs 身份固化语义） }
     SandboxProfile: string;
     SandboxMode: string;
+    { M12 §4.2 刀 18（fork 定案落定）：fork 父会话 id（meta 键；§6.2 候选
+      字段落定；非 fork 会话缺键 → 空。events 复制保留原 id/ts 可审计，
+      parent 键溯源 fork 关系） }
+    ParentSessionId: string;
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -116,6 +120,7 @@ type
     FBoundWorktreeId: string;
     FSandboxProfile: string;
     FSandboxMode: string;
+    FParentSessionId: string;
     FSeq: Integer;
     FHidden: Boolean;
     { P4: 持久 append 句柄 + 攒批 fsync——消除每个事件 Open/Sync/Close 与每事件 fsync }
@@ -145,6 +150,7 @@ type
     property PersistEnabled: Boolean read FPersist;
     property Life: TSessionLife read FLife;
     property BoundWorktreeId: string read FBoundWorktreeId;
+    property ParentSessionId: string read FParentSessionId write FParentSessionId;
     { M7×D19 刀 4：执行上下文记录（上次装配的权限/沙箱档位；Load 从 meta 读回，
       装配点 RecordExecContext 刷新）。记录为字符串档位名（'' = 从未记录） }
     property SandboxProfile: string read FSandboxProfile;
@@ -206,6 +212,11 @@ procedure RequireValidSessionId(const AId, ACtx: string);
 
 { 工厂 / 列表（D19） }
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
+{ M12 §4.2 刀 18: fork——复制父 events.jsonl 到 beforeMessageId（含）为新会话。
+  语义：新会话 = 父历史到分支点为止的独立副本（D19 单一 Event 真源 + 物理复制，
+  会话完全独立，父继续演进不影响子）；meta.parent_session_id 记父 id；
+  分支点不存在 → ESessionOpFailed（server 层映射 -32602）。 }
+function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
 { 跨 workspace-key 扫描；同 id 多桶时取 updated_at 最新 }
 function LoadSessionById(const AHome, ASessionId: string): TSession;
 { AIncludeHidden=False 时过滤 meta.hidden（对标 grok list 跳过 hidden） }
@@ -1039,6 +1050,7 @@ begin
   M.BoundWorktreeId := FBoundWorktreeId;
   M.SandboxProfile := FSandboxProfile;
   M.SandboxMode := FSandboxMode;
+  M.ParentSessionId := FParentSessionId;
   try
     WriteFileText(MetaPath, MetaToJSON(M));
   except
@@ -1072,6 +1084,7 @@ begin
   { M7×D19 刀 4：执行上下文固化键（可重建缓存；旧会话无键 → Load 空） }
   B.Key('sandbox_profile'); B.Str(M.SandboxProfile);
   B.Key('sandbox_mode'); B.Str(M.SandboxMode);
+  B.Key('parent_session_id'); B.Str(M.ParentSessionId);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -1091,6 +1104,7 @@ begin
   M.UpdatedAt := '';
   M.Hidden := False;
   M.BoundWorktreeId := '';
+  M.ParentSessionId := '';
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -1127,6 +1141,11 @@ begin
     M.SandboxMode := ViewToStr(Root.ObjectGet('sandbox_mode').AsStr)
   else
     M.SandboxMode := '';
+  { M12 §4.2 刀 18: parent 键宽容读（旧 meta/非 fork 无键 → 空） }
+  if Root.ObjectHas('parent_session_id') then
+    M.ParentSessionId := ViewToStr(Root.ObjectGet('parent_session_id').AsStr)
+  else
+    M.ParentSessionId := '';
   Err := '';
   Result := True;
 end;
@@ -1197,6 +1216,7 @@ begin
       旧 meta 无键 → 空=无记录，恢复不校验） }
     Loaded.FSandboxProfile := Meta.SandboxProfile;
     Loaded.FSandboxMode := Meta.SandboxMode;
+    Loaded.FParentSessionId := Meta.ParentSessionId;
   except
     Loaded.Free;
     raise;
@@ -1330,6 +1350,83 @@ begin
   if not Found then
     raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
   Result := LoadSession(AHome, BestWKey, ASessionId);
+end;
+
+function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
+var
+  Src: TSession;
+  Lines: TStringArray;
+  I, Keep: Integer;
+  Ev: TEvent;
+  Err: string;
+  Doc: IJsonDocument;
+  Body: string;
+  EventsP: string;
+  NewId: string;
+  Forked: TSession;
+begin
+  { 父不存在 → ESessionNotFound 上抛（server -32602 unknown session）}
+  Src := LoadSessionById(AHome, ASourceId);
+  try
+    EventsP := PathJoin2(SessionPersistPath(AHome, Src.WorkspaceKey, ASourceId),
+      'events.jsonl');
+    if not Exists(EventsP) then
+      raise ESessionOpFailed.Create(
+        'SessionOpFailed: fork source ' + ASourceId + ' has no events');
+    try
+      Lines := ReadFileLines(EventsP);
+    except
+      { 读失败统一 ESessionError 家族——server 层按 -32602 处理，
+        不把 ENotFoundError 等 ECore 冒泡到消息循环 }
+      on E: ECore do
+        raise ESessionOpFailed.Create(
+          'SessionOpFailed: fork read: ' + E.Message);
+    end;
+    { 分支点定位：message_appended 事件且 payload.message.id == 分支点；
+      Keep 取最后匹配行的 1-based 行号（含该行——新会话历史到该消息为止）}
+    Keep := 0;
+    for I := 0 to High(Lines) do
+    begin
+      if Trim(Lines[I]) = '' then
+        Continue;
+      if not TryEventFromJSON(Lines[I], Ev, Err) then
+        raise ESessionCorrupt.CreateAtLine(
+          'SessionCorrupt: bad event JSON: ' + Err, I + 1);
+      if Ev.Kind = EK_MESSAGE_APPENDED then
+      begin
+        Doc := JsonParse(string(Ev.Payload));
+        if (not Doc.HasError) and
+          (Doc.Root.ObjectGet('id').AsStr.ToString = ABeforeMessageId) then
+          Keep := I + 1;
+      end;
+    end;
+    if Keep = 0 then
+      raise ESessionOpFailed.Create(
+        'SessionOpFailed: fork point ' + ABeforeMessageId +
+        ' not found in ' + ASourceId);
+    Body := '';
+    for I := 0 to Keep - 1 do
+      Body := Body + Trim(Lines[I]) + #10;
+    { 新会话：物理复制截断历史到分支点 + parent 标记（事件保留原 id/ts 可审计）。
+      同 WKey 桶（父的实际 workspace key，异于 root 重编码时 ListSessions 才可见）；
+      先落 meta(root/workspacekey)，再写截断 events，最后 LoadSessionById 重载——
+      内存状态由 events 单一真源重建（与 Load 路径一致，不手工同步 FEvents）}
+    NewId := NewSessionId;
+    Forked := TSession.Create(NewId, Src.Root);
+    Forked.EnablePersist(AHome, Src.WorkspaceKey);
+    try
+      WriteFileText(PathJoin2(Forked.PersistDir, 'events.jsonl'), Body);
+      Forked.SaveMeta;
+    finally
+      Forked.Free;
+    end;
+    Result := LoadSessionById(AHome, NewId);
+    Result.ParentSessionId := ASourceId;
+    Result.Title := Src.Title + ' (fork)';
+    Result.SaveMeta;
+  finally
+    Src.Free;
+  end;
 end;
 
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;

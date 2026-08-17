@@ -54,6 +54,88 @@ begin
   end;
 end;
 
+{ M12 §4.2 刀 18: fork——复制父历史到分支点（含）为新会话 + parent 标记 }
+procedure TestForkSession;
+var
+  Home, ForkId, Err: string;
+  Src, Forked, LFork, LSrc: TSession;
+  M: TSessionMeta;
+  Raised: Boolean;
+begin
+  Home := '/tmp/code888-fork-' + IntToStr(GetTickCount64);
+  { 父：3 消息持久会话 }
+  Src := TSession.Create('src', '/proj/a');
+  Src.EnablePersist(Home, '');
+  { RecordMessage：AppendMessage 只进内存，message_appended 事件由它落盘 }
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'hi'), 'unit');
+  Src.RecordMessage(MakeTextMessage('m2', mrAssistant, 'yo'), 'unit');
+  Src.RecordMessage(MakeTextMessage('m3', mrUser, 'more'), 'unit');
+  Src.SaveMeta;
+  Src.Free;
+
+  { 父 2：只有 meta 无 events（create 后未 turn 的形态，fork 应报 OpFailed）}
+  Src := TSession.Create('bare', '/proj/b');
+  Src.EnablePersist(Home, '');
+  Src.SaveMeta;
+  Src.Free;
+
+  { fork 在 m2（含）→ 新会话 = m1 + m2 }
+  Forked := ForkSession(Home, 'src', 'm2');
+  ForkId := Forked.Id;
+  try
+    CheckTrue(Forked.Id <> 'src', 'fork got new id');
+    CheckEqual('/proj/a', Forked.Root, 'fork inherits root');
+    CheckEqual('src', Forked.ParentSessionId, 'fork parent marked');
+    CheckEqual(Int64(2), Int64(Forked.MessageCount), 'fork history to branch point');
+    CheckEqual('m1', Forked.GetMessage(0).Id, 'fork first msg kept');
+    CheckEqual('m2', Forked.GetMessage(1).Id, 'fork branch msg kept');
+  finally
+    Forked.Free;
+  end;
+
+  { meta 落盘 parent + Load 回读（无 meta 时宽容） }
+  CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey('/proj/a'), ForkId, M, Err),
+    'forked meta peek: ' + Err);
+  CheckEqual('src', M.ParentSessionId, 'meta parent persisted');
+  LFork := LoadSessionById(Home, ForkId);
+  try
+    CheckEqual('src', LFork.ParentSessionId, 'load reads parent back');
+  finally
+    LFork.Free;
+  end;
+
+  { 分支点不存在 → ESessionOpFailed }
+  Raised := False;
+  try
+    Forked := ForkSession(Home, 'src', 'no-such-msg');
+    Forked.Free;
+  except
+    on E: ESessionOpFailed do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'fork unknown branch point rejected');
+
+  { 父无 events（只有 meta，未 turn）→ ESessionOpFailed（边界：server 层
+    不得让 ENotFoundError 冒泡到消息循环）}
+  Raised := False;
+  try
+    Forked := ForkSession(Home, 'bare', 'm1');
+    Forked.Free;
+  except
+    on E: ESessionOpFailed do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'fork source without events rejected');
+
+  { 父不受 fork 影响 }
+  LSrc := LoadSessionById(Home, 'src');
+  try
+    CheckEqual(Int64(3), Int64(LSrc.MessageCount), 'parent untouched by fork');
+  finally
+    LSrc.Free;
+  end;
+end;
+
 procedure TestSnapshotImmutableDeep;
 var
   S: TSession;
@@ -1235,6 +1317,7 @@ begin
   GHome := '';
   T := TTestSuite.Create('code888.session');
   T.Test('FUNC create append order', @TestCreateAndAppend);
+  T.Test('FUNC fork to branch point (M12 §4.2 knife-18)', @TestForkSession);
   T.Test('INV snapshot immutable', @TestSnapshotImmutableDeep);
   T.Test('FUNC budget reserve/commit/release', @TestBudgetReserveCommitRelease);
   T.Test('EDGE budget negative rejected', @TestBudgetRejectNegative);
