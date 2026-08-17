@@ -321,6 +321,8 @@ begin
       FSession.UpdateSide(TuiSideFromSnapshot(Snap));
       { S27 右栏待办真实数据：未配对 tool_use = 进行中 }
       FSession.UpdateTodo(TuiTodoFromSnapshot(Snap));
+      { 刀 22: plan 投影（最近 plan 工具内容；'' = 无） }
+      FSession.UpdatePlan(TuiPlanFromSnapshot(Snap));
     end;
     { S33b：优化结果轮询 → 注入（成功回填 composer） }
     if (FBridge <> nil) and FBridge.PollOptimizeResult(LOpt, LOk) then

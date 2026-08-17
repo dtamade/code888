@@ -139,7 +139,7 @@ begin
 end;
 
 
-{ S20 门测：Tab 循环切换子视图（composer→todo→subagents→composer），
+{ S20 门测：Tab 循环切换子视图（composer→slash→todo→plan→subagents→…），
   Esc 回 composer；切换条渲染在各态 }
 procedure TestSubviewTab;
 var
@@ -155,7 +155,8 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.State.Subview = svComposer, 'default subview composer');
   CheckTrue(Pos('composer', RowAsString(B, 24)) > 0, 'tabbar shows composer');
-  { Tab ×3：composer → slash → todo → subagents }
+  { Tab ×4：composer → slash → todo → plan → subagents }
+  Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
@@ -193,18 +194,18 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.State.Subview = svTodo, 'subview todo');
   CheckTrue(Pos('暂无待办', RowText(B, 25)) > 0, 'todo empty state');
-  { 注入两条 → 渲染 }
+  { 注入两条 → 渲染（刀 22 四态 glyph：✓ 完成 · ▶ 进行中） }
   SInfo.Todo := Default(TTodoItemArray);
   System.SetLength(SInfo.Todo, 2);
-  SInfo.Todo[0].Status := 'done';
+  SInfo.Todo[0].Status := 'completed';
   SInfo.Todo[0].Content := 'feat: workbench container';
-  SInfo.Todo[1].Status := 'running';
+  SInfo.Todo[1].Status := 'in_progress';
   SInfo.Todo[1].Content := 'feat: subview tabs';
   Sess.UpdateStatus(SInfo);
   Sess.Render(B);
   CheckTrue(Pos('✓feat:workbenchcontainer', RowText(B, 25)) > 0,
     'todo row 1');
-  CheckTrue(Pos('…feat:subviewtabs', RowText(B, 26)) > 0,
+  CheckTrue(Pos('▶feat:subviewtabs', RowText(B, 26)) > 0,
     'todo row 2');
   Sess.Free;
   B.Free;
@@ -225,10 +226,44 @@ begin
   Sess.ApplyAction(taSubviewNext, 0, '', Fx);
   Sess.ApplyAction(taSubviewNext, 0, '', Fx);
   Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
   Sess.Render(B);
   CheckTrue(Sess.State.Subview = svSubagents, 'subview subagents');
   CheckTrue(Pos('无运行子代理', RowText(B, 25)) > 0,
     'subagents empty state');
+  Sess.Free;
+  B.Free;
+end;
+
+{ 刀 22：plan 子视图——空态占位 + 注入内容多行渲染 + 截断 }
+procedure TestSubviewPlan;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  { 空态 }
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Subview = svPlan, 'subview plan');
+  CheckTrue(Pos('暂无计划', RowText(B, 25)) > 0, 'plan empty state');
+  { 注入内容 → 多行渲染 }
+  Sess.UpdatePlan('1. read files' + #10 + '2. write tests');
+  Sess.Render(B);
+  CheckTrue(Pos('1.readfiles', RowText(B, 25)) > 0, 'plan row 1');
+  CheckTrue(Pos('2.writetests', RowText(B, 26)) > 0, 'plan row 2');
+  { 窄视口截断（宽 20：'1. read files' 12 字符 < 20，'2. write tests long' 截断） }
+  Sess.UpdatePlan('2. write tests long tail');
+  Sess.Render(B);
+  CheckTrue(Pos('2.writetestslongtail', RowText(B, 25)) > 0,
+    'plan line not truncated at width 100');
   Sess.Free;
   B.Free;
 end;
@@ -952,7 +987,7 @@ begin
   Snap.Messages[2].Parts[0].ToolUse := MakeToolCall('t-grep', 'grep', '{}', tsPending);
   Todo := TuiTodoFromSnapshot(Snap);
   CheckEqual(2, System.Length(Todo), 'unpaired tools shown');
-  CheckEqual('running', Todo[0].Status, 'todo status running');
+  CheckEqual('in_progress', Todo[0].Status, 'todo status in_progress');
   CheckEqual('bash', Todo[0].Content, 'first todo is bash');
   CheckEqual('grep', Todo[1].Content, 'second todo is grep (edit paired)');
   { 全配对的镜像 → 无 todo }
@@ -967,6 +1002,78 @@ begin
   Snap.Messages[0].Parts[1].ToolResult := MakeToolResultOkText('t-x', 'ok');
   Todo := TuiTodoFromSnapshot(Snap);
   CheckEqual(0, System.Length(Todo), 'all paired -> empty todo');
+end;
+
+{ 刀 22：显式 todo 工具清单（全量替换、四态、最近调用优先于派生） }
+procedure TestTodoExplicitSnapshot;
+var
+  Snap: TSessionSnapshot;
+  Todo: TTodoItemArray;
+begin
+  Snap := MakeSnap('todo-explicit');
+  { 一次 todo 调用（3 项四态）}
+  System.SetLength(Snap.Messages, 1);
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-todo', 'todo',
+    '{"items":[{"content":"a","status":"pending"},' +
+    '{"content":"b","status":"in_progress"},' +
+    '{"content":"c","status":"completed"}]}', tsPending);
+  Todo := TuiTodoFromSnapshot(Snap);
+  CheckEqual(3, System.Length(Todo), 'explicit 3 items');
+  CheckEqual('pending', Todo[0].Status, 'first pending');
+  CheckEqual('in_progress', Todo[1].Status, 'second in_progress');
+  CheckEqual('completed', Todo[2].Status, 'third completed');
+  CheckEqual('b', Todo[1].Content, 'content parsed');
+
+  { 最近调用覆盖：第二次调用（2 项）取代第一次 }
+  System.SetLength(Snap.Messages[0].Parts, 2);
+  Snap.Messages[0].Parts[1].Kind := pkToolUse;
+  Snap.Messages[0].Parts[1].ToolUse := MakeToolCall('t-todo2', 'todo',
+    '{"items":[{"content":"x"},{"content":"y","status":"cancelled"}]}',
+    tsPending);
+  Todo := TuiTodoFromSnapshot(Snap);
+  CheckEqual(2, System.Length(Todo), 'latest call wins');
+  CheckEqual('x', Todo[0].Content, 'first of latest');
+  CheckEqual('cancelled', Todo[1].Status, 'cancelled status');
+
+  { 显式优先：todo 工具 + 未配对 tool_use 并存 → 以显式清单为准 }
+  System.SetLength(Snap.Messages, 2);
+  System.SetLength(Snap.Messages[1].Parts, 1);
+  Snap.Messages[1].Parts[0].Kind := pkToolUse;
+  Snap.Messages[1].Parts[0].ToolUse := MakeToolCall('t-bash', 'bash',
+    '{}', tsPending);
+  Todo := TuiTodoFromSnapshot(Snap);
+  CheckEqual(2, System.Length(Todo), 'explicit wins over derived');
+  CheckEqual('x', Todo[0].Content, 'still explicit');
+end;
+
+{ 刀 22：plan 工具内容提取（无调用 '' · 单次 · 最近覆盖） }
+procedure TestPlanFromSnapshot;
+var
+  Snap: TSessionSnapshot;
+begin
+  Snap := MakeSnap('plan');
+  { 无 plan 调用 → 空 }
+  System.SetLength(Snap.Messages, 1);
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-r', 'ReadFile',
+    '{"path":"a"}', tsPending);
+  CheckEqual('', TuiPlanFromSnapshot(Snap), 'no plan -> empty');
+
+  { 单次 plan 调用 → 提取 content }
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-p', 'plan',
+    '{"content":"1. read\n2. write"}', tsPending);
+  CheckEqual('1. read' + #10 + '2. write', TuiPlanFromSnapshot(Snap),
+    'plan content extracted');
+
+  { 两次调用 → 最近覆盖 }
+  System.SetLength(Snap.Messages[0].Parts, 2);
+  Snap.Messages[0].Parts[1].Kind := pkToolUse;
+  Snap.Messages[0].Parts[1].ToolUse := MakeToolCall('t-p2', 'plan',
+    '{"content":"revised"}', tsPending);
+  CheckEqual('revised', TuiPlanFromSnapshot(Snap), 'latest plan wins');
 end;
 
 { S32 Subagents 投影：run_agent 调用配对 tool_result → running/done/failed；
@@ -2868,6 +2975,7 @@ begin
   T.Test('subview tab cycle (S20)', @TestSubviewTab);
   T.Test('subview todo empty state (S20)', @TestSubviewTodo);
   T.Test('subview subagents empty state (S20)', @TestSubviewSubagents);
+  T.Test('subview plan (k22)', @TestSubviewPlan);
   T.Test('slash embedded not covering (S20)', @TestSlashEmbedded);
   T.Test('scroll wheel (S21)', @TestScrollWheel);
   T.Test('scroll track click/drag (S21)', @TestScrollTrack);
@@ -2889,6 +2997,8 @@ begin
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
+  T.Test('todo explicit snapshot (k22)', @TestTodoExplicitSnapshot);
+  T.Test('plan from snapshot (k22)', @TestPlanFromSnapshot);
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);

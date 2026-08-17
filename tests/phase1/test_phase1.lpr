@@ -1121,7 +1121,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Names := ListTools;
-  CheckEqual(7, Length(Names), '7 tools');
+  CheckEqual(9, Length(Names), '9 tools');
 
   Home := PathJoin2(GetTempDir, 'code888-rt-tools-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
   WKey := EncodeWorkspaceKey('/ws/rt');

@@ -1011,10 +1011,11 @@ begin
 
   Expected := TStringArray.Create(
     TOOL_READFILE, TOOL_LISTDIR, TOOL_GITSTATUS,
-    TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT);
+    TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT,
+    TOOL_TODO, TOOL_PLAN);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '7 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '9 tools registered');
 
   for I := 0 to High(Expected) do
   begin
@@ -1024,7 +1025,7 @@ begin
 
   { ListToolSpecs 返回真实 spec }
   Specs := ListToolSpecs;
-  CheckEqual(Length(Expected), Length(Specs), '6 specs');
+  CheckEqual(Length(Expected), Length(Specs), '9 specs');
 
   { 验证 ReadFile spec 有正确权限类 }
   CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
@@ -1053,10 +1054,181 @@ begin
   CheckTrue(Spec.Capabilities.NeedsConfirm, 'Exec needs confirm');
   CheckTrue(Spec.Capabilities.Streamable, 'Exec streamable');
 
+  { 刀 22: 验证 todo/plan spec——pcPure/seSessionMeta + 幂等免确认 }
+  CheckTrue(FindToolSpec(TOOL_TODO, Spec), 'find todo spec');
+  CheckEqual(Ord(pcPure), Ord(Spec.Class_), 'todo spec class pcPure');
+  CheckFalse(Spec.Capabilities.Parallel, 'todo not parallel');
+  CheckFalse(Spec.Capabilities.IsReadOnly, 'todo not readonly');
+  CheckTrue(Spec.Capabilities.Idempotent, 'todo idempotent');
+  CheckFalse(Spec.Capabilities.NeedsConfirm, 'todo no confirm');
+
+  CheckTrue(FindToolSpec(TOOL_PLAN, Spec), 'find plan spec');
+  CheckEqual(Ord(pcPure), Ord(Spec.Class_), 'plan spec class pcPure');
+  CheckFalse(Spec.Capabilities.Parallel, 'plan not parallel');
+  CheckTrue(Spec.Capabilities.Idempotent, 'plan idempotent');
+  CheckFalse(Spec.Capabilities.NeedsConfirm, 'plan no confirm');
+
   { 未注册工具 }
   CheckFalse(FindToolSpec('NoSuchTool', Spec), 'unknown spec not found');
 
   ClearTools;
+end;
+
+{ ── 刀 22: todo / plan 工具执行 ───────────────────────────────────────── }
+
+{ 每用例自持 IJsonDocument（Doc.Root 与 Doc 同生命周期，防悬垂） }
+procedure TestTodoToolOk;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse(
+    '{"items":[{"content":"a","status":"pending"},{"content":"b"},' +
+    '{"content":"c","status":"completed"}]}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolTodo(Ctx, Doc.Root, Result);
+  CheckTrue(Ok, 'todo ok');
+  CheckTrue(Result.Ok, 'result ok');
+  CheckTrue(Pos('"count":3', Result.Text) > 0, 'count in result');
+  CheckTrue(Pos('"completed":1', Result.Text) > 0, 'completed in result');
+end;
+
+procedure TestTodoToolBadStatus;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{"items":[{"content":"a","status":"flying"}]}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolTodo(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'bad status fails');
+  CheckTrue(Pos('invalid status', Result.Error) > 0, 'error names status');
+end;
+
+procedure TestTodoToolMissingContent;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{"items":[{"status":"pending"}]}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolTodo(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'missing content fails');
+  CheckTrue(Pos('content', Result.Error) > 0, 'error names content');
+end;
+
+procedure TestTodoToolEmptyContent;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{"items":[{"content":""}]}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolTodo(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'empty content fails');
+end;
+
+procedure TestTodoToolMissingItems;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{"nope":1}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolTodo(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'missing items fails');
+  CheckTrue(Pos('items', Result.Error) > 0, 'error names items');
+end;
+
+procedure TestTodoToolTooMany;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+  LItems: string;
+  I: Integer;
+begin
+  LItems := '';
+  for I := 0 to MAX_TODO_ITEMS do
+  begin
+    if LItems <> '' then
+      LItems := LItems + ',';
+    LItems := LItems + '{"content":"x' + IntToStr(I) + '"}';
+  end;
+  TryJsonParse('{"items":[' + LItems + ']}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolTodo(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'too many items fails');
+  CheckTrue(Pos('max', Result.Error) > 0, 'error mentions max');
+end;
+
+procedure TestPlanToolOk;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{"content":"1. read\\n2. write"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolPlan(Ctx, Doc.Root, Result);
+  CheckTrue(Ok, 'plan ok');
+  CheckTrue(Result.Ok, 'result ok');
+  CheckTrue(Pos('submitted', Result.Text) > 0, 'submitted in result');
+end;
+
+procedure TestPlanToolMissingContent;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolPlan(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'missing content fails');
+  CheckTrue(Pos('content', Result.Error) > 0, 'error names content');
+end;
+
+procedure TestPlanToolEmptyContent;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{"content":""}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolPlan(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'empty content fails');
+end;
+
+procedure TestPlanToolTooLong;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+  LContent: string;
+begin
+  LContent := StringOfChar('x', MAX_PLAN_CONTENT + 1);
+  TryJsonParse('{"content":"' + LContent + '"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolPlan(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'too long fails');
+  CheckTrue(Pos('max', Result.Error) > 0, 'error mentions max');
 end;
 
 { ── S8: ToolCapabilities 测试 ──────────────────────────────────────────── }
@@ -1180,6 +1352,18 @@ begin
 
   { RegisterPhase3Tools }
   T.Test('register phase 3 tools', @TestRegisterPhase3Tools);
+
+  { 刀 22: todo / plan 工具执行 }
+  T.Test('todo ok', @TestTodoToolOk);
+  T.Test('todo bad status', @TestTodoToolBadStatus);
+  T.Test('todo missing content', @TestTodoToolMissingContent);
+  T.Test('todo empty content', @TestTodoToolEmptyContent);
+  T.Test('todo missing items', @TestTodoToolMissingItems);
+  T.Test('todo too many', @TestTodoToolTooMany);
+  T.Test('plan ok', @TestPlanToolOk);
+  T.Test('plan missing content', @TestPlanToolMissingContent);
+  T.Test('plan empty content', @TestPlanToolEmptyContent);
+  T.Test('plan too long', @TestPlanToolTooLong);
 
   { S8: ToolCapabilities }
   T.Test('register tool cap', @TestRegisterToolCap);

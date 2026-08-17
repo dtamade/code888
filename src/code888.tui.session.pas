@@ -20,6 +20,8 @@ unit code888.tui.session;
 interface
 
 uses
+  nextpas.core.json,
+  nextpas.core.json.types,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -32,6 +34,7 @@ uses
   nextpas.core.tui.widget.scrollbar,
   code888.session,
   code888.protocol,
+  code888.tools,
   code888.tui.theme,
   code888.tui.scrollback,
   code888.tui.selection,
@@ -63,12 +66,19 @@ function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoA
 const
   kMaxSubagents = 24;
 
-{ S27：从镜像快照派生待办（纯函数，可测）。
-  历史消息不维护 tool_use.Status（恒 tsPending）→ 以「有无配对 tool_result」
-  判定：未配对 = 进行中 todo（running），已配对 = 完成不显示。 }
+{ S27：从镜像快照派生待办（纯函数，可测）。刀 22 起两级：
+  1) 最近一次 todo 工具调用（全量替换清单）→ 显式四态清单
+     （pending/in_progress/completed/cancelled），历史工具调用忽略；
+  2) 从未调用过 todo 工具 → 回退未配对 tool_use 派生（running/done
+     映射为 in_progress/completed——旧「进行中工具」视图语义不变）。 }
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
 const
   kMaxTodos = 12;
+
+{ 刀 22：从镜像快照派生最近 plan 内容（纯函数，可测）。
+  扫描全部 pkToolUse 的 plan 工具调用，取最后一条的 content 字段；
+  从未调用过 → ''（视图空态）。 }
+function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
 
 type
   TuiSlashGroupArray = array of TuiSlashGroup;
@@ -138,6 +148,7 @@ type
     procedure RenderTabbar(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSubview(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderTodoView(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderPlanView(ABuf: TBuffer; const ALayout: TTuiLayout); { 刀 22 }
     procedure RenderSubagentsView(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
     { S33 自动补全：候选重建/交互/渲染（纯函数筛；目录经桥注入） }
@@ -202,6 +213,7 @@ type
     procedure UpdateStatus(const AInfo: TTuiStatusInfo);
     procedure UpdateSide(const AExt: TTuiSideExt);
     procedure UpdateTodo(const ATodo: TTodoItemArray); { S27 待办投影注入 }
+    procedure UpdatePlan(const APlan: string);          { 刀 22: plan 投影注入 }
     property Model: TScrollbackModel read FModel;
 
     { S33b：/optimize 结果回填（桥异步完成 → UI 线程注入；
@@ -696,6 +708,12 @@ end;
 procedure TuiSession.UpdateTodo(const ATodo: TTodoItemArray);
 begin
   FState.Todo := ATodo;
+end;
+
+{ 刀 22: plan 投影注入（镜像权威；'' = 无计划） }
+procedure TuiSession.UpdatePlan(const APlan: string);
+begin
+  FState.Plan := APlan;
 end;
 
 { S33b：优化结果回填——成功：SelectAll + Cut（单步 undo 快照=原文）+
@@ -2133,11 +2151,11 @@ begin
   RenderTabbar(ABuf, ALayout);
 end;
 
-{ S20 子视图切换条：'├─ [composer] [slash] [todo] [subagents] ─' }
+{ S20 子视图切换条：'├─ [composer] [slash] [todo] [plan] [subagents] ─' }
 procedure TuiSession.RenderTabbar(ABuf: TBuffer; const ALayout: TTuiLayout);
 const
   kTabs: array[TTuiSubview] of string =
-    ('composer', 'slash', 'todo', 'subagents');
+    ('composer', 'slash', 'todo', 'plan', 'subagents');
 var
   LRow, LX: Integer;
   LS: TTuiSubview;
@@ -2869,7 +2887,7 @@ begin
 end;
 
 
-{ S20 子视图内容：todo / subagents（slash 由 RenderSlashMenu 负责）。
+{ S20 子视图内容：todo / plan / subagents（slash 由 RenderSlashMenu 负责）。
   空态显示占位文本；数据列表从子视图区顶行起写 }
 procedure TuiSession.RenderSubview(ABuf: TBuffer; const ALayout: TTuiLayout);
 begin
@@ -2884,8 +2902,32 @@ begin
       end;
     svTodo:
       RenderTodoView(ABuf, ALayout);
+    svPlan:
+      RenderPlanView(ABuf, ALayout);
     svSubagents:
       RenderSubagentsView(ABuf, ALayout);
+  end;
+end;
+
+{ todo 行样式（刀 22 四态，锚 grok minimal todo.rs：
+  pending 灰 · in_progress 强调 · completed/cancelled 弱化） }
+function TodoLineStyle(const S: string; const T: TTuiTheme): TStyle;
+begin
+  case S of
+    'in_progress': Result := ThemeStyleFocus(T);
+    'completed', 'cancelled': Result := ThemeStyleDim(T);
+    else Result := ThemeStyleSoft(T);
+  end;
+end;
+
+{ todo 状态 glyph（锚 grok：□ 待办 · ▶ 进行中 · ✓ 完成 · ✗ 取消） }
+function TodoMark(const S: string): string;
+begin
+  case S of
+    'in_progress': Result := '▶';
+    'completed': Result := '✓';
+    'cancelled': Result := '✗';
+    else Result := '□';
   end;
 end;
 
@@ -2894,12 +2936,12 @@ var
   LI: Integer;
   LRow: Integer;
   LText: string;
-  LMark: string;
+  LStyle: TStyle;
 begin
   LRow := ALayout.Subview.Top;
   if System.Length(FState.Todo) = 0 then
   begin
-    LText := '暂无待办（runtime 待办投影接入后填充）';
+    LText := '暂无待办';
     if System.Length(LText) > ALayout.Subview.Width then
       LText := System.Copy(LText, 1, ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
@@ -2909,16 +2951,53 @@ begin
   begin
     if LRow >= ALayout.Subview.Bottom then
       Break;
-    case FState.Todo[LI].Status of
-      'done': LMark := '✓';
-      'running': LMark := '…';
-      else LMark := '○';
-    end;
-    LText := LMark + ' ' + FState.Todo[LI].Content;
+    LStyle := TodoLineStyle(FState.Todo[LI].Status, FTheme);
+    LText := TodoMark(FState.Todo[LI].Status) + ' ' +
+      FState.Todo[LI].Content;
+    if System.Length(LText) > ALayout.Subview.Width then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, LStyle);
+    Inc(LRow);
+  end;
+end;
+
+{ 刀 22: plan 视图——最近 plan 工具内容多行展示（子视图区内逐行截断；
+  空态占位提示 agent 可调 plan 工具） }
+procedure TuiSession.RenderPlanView(ABuf: TBuffer; const ALayout: TTuiLayout);
+var
+  LRow, LI, LStart, LEnd: Integer;
+  LText: string;
+begin
+  LRow := ALayout.Subview.Top;
+  if FState.Plan = '' then
+  begin
+    LText := '暂无计划（agent 调 plan 工具提交）';
+    if System.Length(LText) > ALayout.Subview.Width then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
+    Exit;
+  end;
+  { 按行切分（#10/#13 兼容）；逐行写入，超区截断 }
+  LStart := 1;
+  LI := 0;
+  while (LStart <= System.Length(FState.Plan)) and
+        (LRow < ALayout.Subview.Bottom) do
+  begin
+    LEnd := LStart;
+    while (LEnd <= System.Length(FState.Plan)) and
+          (FState.Plan[LEnd] <> #10) and (FState.Plan[LEnd] <> #13) do
+      Inc(LEnd);
+    LText := System.Copy(FState.Plan, LStart, LEnd - LStart);
     if System.Length(LText) > ALayout.Subview.Width then
       LText := System.Copy(LText, 1, ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, ThemeStyleText(FTheme));
     Inc(LRow);
+    Inc(LI);
+    { 跳过换行符（含 CRLF 双字符） }
+    while (LEnd <= System.Length(FState.Plan)) and
+          ((FState.Plan[LEnd] = #10) or (FState.Plan[LEnd] = #13)) do
+      Inc(LEnd);
+    LStart := LEnd;
   end;
 end;
 
@@ -3201,8 +3280,68 @@ var
   LId: string;
   LInFlight: array of Boolean;
   LIdx: Integer;
+  LFoundTodo: Boolean;
+  LExplicit: TTodoItemArray;
+  LDoc: IJsonDocument;
+  LItems, LItem, LCV, LSV: TJsonValue;
+  LN, LI2: Integer;
+  LStatus: string;
 begin
   Result := nil;
+
+  { 第一级：最近一次 todo 工具调用（全量替换清单）→ 显式四态。
+    历史调用忽略（清单以最新为准）；从未调用过 → 回退派生。 }
+  LFoundTodo := False;
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
+         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = TOOL_TODO) then
+      begin
+        LFoundTodo := True;
+        LExplicit := nil;
+        if ASnap.Messages[LM].Parts[LP].ToolUse.Input <> '' then
+        begin
+          TryJsonParse(ASnap.Messages[LM].Parts[LP].ToolUse.Input, LDoc);
+          if Assigned(LDoc) and LDoc.Root.IsObject then
+          begin
+            LItems := LDoc.Root.ObjectGet('items');
+            if LItems.IsValid and (LItems.Kind = jnkArray) then
+            begin
+              LN := Integer(LItems.ArrayLen);
+              if LN > kMaxTodos then
+                LN := kMaxTodos;
+              System.SetLength(LExplicit, 0);
+              for LI2 := 0 to LN - 1 do
+              begin
+                LItem := LItems.ArrayGet(LI2);
+                if (not LItem.IsValid) or (not LItem.IsObject) then
+                  Continue;
+                LCV := LItem.ObjectGet('content');
+                if (not LCV.IsValid) or (LCV.Kind <> jnkString) or
+                   (LCV.AsStr.ToString = '') then
+                  Continue;
+                System.SetLength(LExplicit, System.Length(LExplicit) + 1);
+                LExplicit[System.Length(LExplicit) - 1].Content :=
+                  LCV.AsStr.ToString;
+                LSV := LItem.ObjectGet('status');
+                LStatus := 'pending';
+                if LSV.IsValid and (LSV.Kind = jnkString) then
+                  case LSV.AsStr.ToString of
+                    'in_progress', 'completed', 'cancelled':
+                      LStatus := LSV.AsStr.ToString;
+                  end;
+                LExplicit[System.Length(LExplicit) - 1].Status := LStatus;
+              end;
+            end;
+          end;
+        end;
+        Result := LExplicit;   { 覆盖：最后解析的 = 最近调用 }
+      end;
+  if LFoundTodo then
+    Exit;
+
+  { 第二级（回退）：未配对 tool_use 派生——「进行中工具」视图。
+    映射四态：running→in_progress、done→completed、pending→pending。 }
   LIdx := 0;
   { 第一遍：按序登记每个 tool_use 的配对标记 }
   for LM := 0 to System.Length(ASnap.Messages) - 1 do
@@ -3225,7 +3364,7 @@ begin
                 (ASnap.Messages[LI].Parts[LXB].ToolResult.Id = LId) then
                 LInFlight[System.Length(LInFlight) - 1] := False;
       end;
-  { 第二遍：重新扫描，未配对 → todo（running）；配对者不显示 }
+  { 第二遍：重新扫描，未配对 → todo（in_progress）；配对者不显示 }
   LIdx := 0;
   for LM := 0 to System.Length(ASnap.Messages) - 1 do
     for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
@@ -3236,11 +3375,37 @@ begin
           if System.Length(Result) >= kMaxTodos then
             Exit;
           System.SetLength(Result, System.Length(Result) + 1);
-          Result[System.Length(Result) - 1].Status := 'running';
+          Result[System.Length(Result) - 1].Status := 'in_progress';
           Result[System.Length(Result) - 1].Content :=
             ASnap.Messages[LM].Parts[LP].ToolUse.Name;
         end;
         Inc(LIdx);
+      end;
+end;
+
+{ 刀 22：最近 plan 工具调用 content（宽容解析；最后一次覆盖） }
+function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
+var
+  LM, LP: Integer;
+  LDoc: IJsonDocument;
+  LCV: TJsonValue;
+begin
+  Result := '';
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
+         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = TOOL_PLAN) then
+      begin
+        if ASnap.Messages[LM].Parts[LP].ToolUse.Input = '' then
+          Continue;
+        TryJsonParse(ASnap.Messages[LM].Parts[LP].ToolUse.Input, LDoc);
+        if not Assigned(LDoc) then
+          Continue;
+        if not LDoc.Root.IsObject then
+          Continue;
+        LCV := LDoc.Root.ObjectGet('content');
+        if LCV.IsValid and (LCV.Kind = jnkString) then
+          Result := LCV.AsStr.ToString;
       end;
 end;
 

@@ -161,6 +161,17 @@ function ToolExec(const ACtx: TToolContext;
 function ToolRunAgentStub(const ACtx: TToolContext;
   const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
+{ 刀 22: todo——全量替换显式待办清单（items: [{content, status}]）：
+  会话内声明（pcPure/seSessionMeta），幂等；状态枚举 pending /
+  in_progress / completed / cancelled（缺省 pending）。 }
+function ToolTodo(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+{ 刀 22: plan——提交当前计划全文（content: string）：
+  会话内声明式；视图层 TuiPlanFromSnapshot 提取最近一次调用。 }
+function ToolPlan(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
 { 注册所有 Phase 3 必达工具 }
 function RegisterPhase3Tools: Boolean;
 
@@ -193,10 +204,18 @@ const
   { S32: subagent——LLM 可见工具；执行由 runtime 特判（嵌套 turn），
     注册侧只占位 stub（运行时不可达；兜底报错防静默） }
   TOOL_RUN_AGENT  = 'run_agent';
+  { 刀 22: plan/todo——会话内声明式状态（pcPure/seSessionMeta）：
+    todo=全量替换显式待办清单（agent 拆解任务），plan=当前计划全文
+    （声明式；批准/实施 gate 属行为层待需求驱动） }
+  TOOL_TODO       = 'todo';
+  TOOL_PLAN       = 'plan';
 
   { 输出截断阈值（对照 opencode ToolOutputStore） }
   MAX_TOOL_OUTPUT_LINES = 2000;
   MAX_TOOL_OUTPUT_BYTES = 51200;  { 50 KB }
+  { 刀 22: todo 条目上限 / plan 内容上限（防 agent 请求体爆炸） }
+  MAX_TODO_ITEMS = 64;
+  MAX_PLAN_CONTENT = 8192;
 
 implementation
 
@@ -890,6 +909,132 @@ begin
   Exit(False);
 end;
 
+{ ── todo / plan（刀 22：会话内声明式状态） ─────────────────────────────── }
+
+{ todo 状态枚举（与 TuiTodoFromSnapshot 解析一致；非法 → 拒绝） }
+function ValidTodoStatus(const S: string): Boolean;
+begin
+  Result := (S = 'pending') or (S = 'in_progress') or
+            (S = 'completed') or (S = 'cancelled');
+end;
+
+function ToolTodo(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  Items: TJsonValue;
+  N, I: Integer;
+  Item, CV, SV: TJsonValue;
+  LContent, LStatus: string;
+  LCompleted: Integer;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResult('', 'input must be an object');
+    Exit(False);
+  end;
+  Items := AInput.ObjectGet('items');
+  if (not Items.IsValid) or (Items.Kind <> jnkArray) then
+  begin
+    AResult := MakeErrResult('', 'missing required field: items');
+    Exit(False);
+  end;
+  N := Integer(Items.ArrayLen);
+  if N > MAX_TODO_ITEMS then
+  begin
+    AResult := MakeErrResult('', 'too many todo items (max ' +
+      IntToStr(MAX_TODO_ITEMS) + ')');
+    Exit(False);
+  end;
+  LCompleted := 0;
+  for I := 0 to N - 1 do
+  begin
+    Item := Items.ArrayGet(I);
+    if (not Item.IsValid) or (not Item.IsObject) then
+    begin
+      AResult := MakeErrResult('', 'items[' + IntToStr(I) + '] must be an object');
+      Exit(False);
+    end;
+    CV := Item.ObjectGet('content');
+    if (not CV.IsValid) or (CV.Kind <> jnkString) then
+    begin
+      AResult := MakeErrResult('', 'items[' + IntToStr(I) +
+        ']: missing required field: content');
+      Exit(False);
+    end;
+    LContent := CV.AsStr.ToString;
+    if LContent = '' then
+    begin
+      AResult := MakeErrResult('', 'items[' + IntToStr(I) +
+        ']: content must not be empty');
+      Exit(False);
+    end;
+    SV := Item.ObjectGet('status');
+    if SV.IsValid and (SV.Kind = jnkString) then
+      LStatus := SV.AsStr.ToString
+    else
+      LStatus := 'pending';
+    if not ValidTodoStatus(LStatus) then
+    begin
+      AResult := MakeErrResult('', 'items[' + IntToStr(I) +
+        ']: invalid status "' + LStatus + '"');
+      Exit(False);
+    end;
+    if LStatus = 'completed' then
+      Inc(LCompleted);
+  end;
+  { 摘要回填：agent 可见清单计数（全量替换已由视图层解析 tool_use 得到） }
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('status'); B.Str('ok');
+  B.Key('count'); B.Int(N);
+  B.Key('completed'); B.Int(LCompleted);
+  B.EndObject;
+  AResult := MakeOkTextResult('', B.ToString);
+  Result := True;
+end;
+
+function ToolPlan(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  CV: TJsonValue;
+  LContent: string;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResult('', 'input must be an object');
+    Exit(False);
+  end;
+  CV := AInput.ObjectGet('content');
+  if (not CV.IsValid) or (CV.Kind <> jnkString) then
+  begin
+    AResult := MakeErrResult('', 'missing required field: content');
+    Exit(False);
+  end;
+  LContent := CV.AsStr.ToString;
+  if LContent = '' then
+  begin
+    AResult := MakeErrResult('', 'content must not be empty');
+    Exit(False);
+  end;
+  if Length(LContent) > MAX_PLAN_CONTENT then
+  begin
+    AResult := MakeErrResult('', 'plan too long (max ' +
+      IntToStr(MAX_PLAN_CONTENT) + ' chars)');
+    Exit(False);
+  end;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('status'); B.Str('submitted');
+  B.Key('content_length'); B.Int(Length(LContent));
+  B.EndObject;
+  AResult := MakeOkTextResult('', B.ToString);
+  Result := True;
+end;
+
 { ── 注册 Phase 3 工具 ──────────────────────────────────────────────────── }
 
 function RegisterPhase3Tools: Boolean;
@@ -900,6 +1045,7 @@ var
   ReadCap, ListCap, GitStatusCap, GitDiffCap: TToolCapabilities;
   WriteCap, ExecCap: TToolCapabilities;
   AgentCap: TToolCapabilities;
+  TodoCap, PlanCap: TToolCapabilities;
 begin
   Result := True;
 
@@ -1039,6 +1185,74 @@ begin
   if not RegisterToolCap(TOOL_RUN_AGENT,
     'Start a subagent that runs an independent task; the result is returned as tool output',
     TOwnedJson(B.ToString), pcRead, seProcess, @ToolRunAgentStub, AgentCap) then
+    Result := False;
+
+  { 刀 22: todo/plan——会话内声明式状态（pcPure/seSessionMeta）。
+    TodoCap: serial（全量替换非并行）、幂等（重复调用同清单无副作用）、
+    不需确认（不打断 agent 流）。 }
+
+  { Todo schema: {items: [{content: string, status?: string}]} }
+  B := JsonBuilder(512);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('items');
+  B.BeginObject;
+  B.Key('type'); B.Str('array');
+  B.Key('items');
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('content');
+  B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('status');
+  B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.EndObject;
+  B.Key('required');
+  B.BeginArray; B.Str('content'); B.EndArray;
+  B.EndObject;
+  B.EndObject;
+  B.EndObject;
+  B.Key('required');
+  B.BeginArray; B.Str('items'); B.EndArray;
+  B.EndObject;
+  TodoCap := DefaultToolCapabilities;
+  TodoCap.Parallel := False;
+  TodoCap.IsReadOnly := False;
+  TodoCap.Idempotent := True;
+  TodoCap.NeedsConfirm := False;
+  if not RegisterToolCap(TOOL_TODO,
+    'Maintain the explicit task checklist (full replacement of the previous ' +
+    'list). items: [{content, status}] with status one of ' +
+    'pending|in_progress|completed|cancelled (default pending). Call this to ' +
+    'break work into visible steps; the UI shows the checklist with progress.',
+    TOwnedJson(B.ToString), pcPure, seSessionMeta, @ToolTodo, TodoCap) then
+    Result := False;
+
+  { Plan schema: {content: string} }
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('type'); B.Str('object');
+  B.Key('properties');
+  B.BeginObject;
+  B.Key('content');
+  B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.EndObject;
+  B.Key('required');
+  B.BeginArray; B.Str('content'); B.EndArray;
+  B.EndObject;
+  PlanCap := DefaultToolCapabilities;
+  PlanCap.Parallel := False;
+  PlanCap.IsReadOnly := False;
+  PlanCap.Idempotent := True;
+  PlanCap.NeedsConfirm := False;
+  if not RegisterToolCap(TOOL_PLAN,
+    'Submit the current implementation plan as a single text block (full ' +
+    'replacement of the previous plan). The UI shows the latest plan while ' +
+    'you work; call it again to revise.',
+    TOwnedJson(B.ToString), pcPure, seSessionMeta, @ToolPlan, PlanCap) then
     Result := False;
 end;
 

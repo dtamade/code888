@@ -23,7 +23,7 @@
 ╭─ 工作台 · composer ─────────────────────────────╮
 │ ❯ 多行输入区（IInputEditor；Shift+Enter 换行）    │
 │   Enter 发送 · Esc 取消 · / 命令 · Ctrl+L 回底    │   ← 状态行（紧凑）
-├── [composer] [slash] [todo] [subagents] ─────────┤   ← 子视图切换条
+├── [composer] [slash] [todo] [plan] [subagents] ──┤   ← 子视图切换条
 │  （展开时）子视图内容                              │
 ╰──────────────────────────────────────────────────╯
 ```
@@ -31,7 +31,7 @@
 - **容器**：core panel widget + `WithBorderSet(Rounded)`；标题嵌入顶边
   （`╭─ 工作台 · <active> ─`）。
 - **常驻区**：输入区（1..N 行，随内容增行）+ 状态行（1 行）。
-- **子视图区**（切换条下方，0..M 行）：slash / todo / subagents 之一；
+- **子视图区**（切换条下方，0..M 行）：slash / todo / plan / subagents 之一；
   切换条 Tab 键循环，激活项 accent 高亮。
 - 底部高度动态：`Workbench.Height = ComposerLines + 1(状态行) + M(子视图)`
   （有界：`kWorkbenchMaxH`，超出 scrollback 压缩优先于工作台）。
@@ -86,10 +86,17 @@
 |--------|-----------|------|------|
 | composer | core `IInputEditor`（多行/undo/redo/选区复制粘贴） | 全编辑键；Enter 发送、Shift+Enter 换行 | 默认 |
 | slash | core `command_palette`（fuzzy + 分组 + 选中高亮） | ↑↓ 导航、Enter 执行、Tab 补全 | 输入 `/` |
-| todo | `TodoItem{status, content}` 列表（core list） | 只读展示（勾选交互未来） | Tab / `/todo` |
+| todo | `TodoItem{status, content}` 列表（core list）；刀 22 起四态显式清单 | 只读展示（勾选交互未来） | Tab / `/todo` |
+| plan | 最近 plan 工具内容（`Plan: string` 投影）；刀 22 | 只读展示（多行截断） | Tab / `/plan` |
 | subagents | `TSubagentInfo` 列表（VIEWS.md §3） | 只读（点击聚焦主区未来） | Tab / `/sub` |
 
-- 子视图数据流：todo/subagents 来自 runtime 快照投影（T1 后填；空态隐藏）。
+- 子视图数据流：todo/plan/subagents 来自 runtime 快照投影（T1 后填；空态隐藏）。
+  - todo（刀 22）：**显式优先**——最近一次 `todo` 工具调用（全量替换清单，
+    items[{content, status}]，四态 pending/in_progress/completed/cancelled）
+    解析为清单；从未调用过 → 回退未配对 tool_use 派生（进行中工具视图）。
+    glyph 锚 grok minimal todo.rs：`□` 待办 · `▶` 进行中 · `✓` 完成 · `✗` 取消。
+  - plan（刀 22）：`plan` 工具提交的最近计划全文（声明式，无批准 gate；
+    approve/revise 循环属行为层待需求驱动）。
 - slash **内嵌工作台**（不遮消息区——修正 LAYOUT.md §5.2 覆盖层方案：
   覆盖层保留给 SessionPicker 等全局模态；slash 改工作台内嵌）。
 
@@ -144,5 +151,7 @@ S19 依赖 S10（会话接入）+ core widget 能力；S20 依赖 S14（list 组
 ## 9. 未决问题
 
 1. 切换条在 narrow 档的呈现（去边框后如何提示子视图存在）——建议字符标签行。
-2. todo 勾选交互（只读 vs 可勾选）——T1 后按 runtime todo 协议定。
+2. todo 勾选交互（只读 vs 可勾选）——刀 22 落定「显式清单 + 只读展示」；
+   勾选/批准等**交互语义**（todo 状态由 agent 侧工具更新，plan 批准循环）
+   归行为层，待需求驱动。
 3. `kWorkbenchMaxH` 具体值（建议 H div 3，上限 12 行）——实现时定。

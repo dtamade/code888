@@ -23,9 +23,11 @@ uses
   code888.tui.slash;
 
 type
-  { S20 todo 条目（WORKBENCH §4：runtime 待办投影；只读展示） }
+  { S20 todo 条目（WORKBENCH §4：runtime 待办投影；只读展示）。
+    刀 22 起状态四态：pending / in_progress / completed / cancelled
+    （显式 todo 工具清单；未配对 tool_use 派生回退映射 running/done）。 }
   TTodoItem = record
-    Status: string;      { done / running / pending }
+    Status: string;      { pending / in_progress / completed / cancelled }
     Content: string;
   end;
   TTodoItemArray = array of TTodoItem;
@@ -82,8 +84,8 @@ type
   TTuiMode = (tmNormal, tmSlashMenu, tmSessionPicker);
 
   { S20：工作台子视图（WORKBENCH §1/§4）——composer 默认；slash 输入 / 进入；
-    todo/subagents 由 Tab 切换（切换条 [composer][slash][todo][subagents]） }
-  TTuiSubview = (svComposer, svSlash, svTodo, svSubagents);
+    todo/plan/subagents 由 Tab 切换（切换条 [composer][slash][todo][plan][subagents]） }
+  TTuiSubview = (svComposer, svSlash, svTodo, svPlan, svSubagents);
 
   { 子代理状态（VIEWS.md §3.1） }
   TSubagentStatus = (ssRunning, ssDone, ssFailed);
@@ -118,6 +120,7 @@ type
     SlashSel: Integer;     { slash 菜单选中索引（0..匹配数-1） }
     SlashItems: array of string;
     Todo: TTodoItemArray;  { S20 待办列表（UpdateStatus 注入） }
+    Plan: string;          { 刀 22: 最近 plan 内容（UpdatePlan 注入；''=无） }
     Side: TTuiSideExt;     { 右栏数据源（wide + PanelsVisible 才显示） }
     PanelsVisible: Boolean;{ 右栏开关（auto：wide 判定由布局承担） }
     FoldExpanded: array of Int64;  { 展开的折叠块索引（S12；滚动焦点 Enter 切换） }
@@ -203,7 +206,7 @@ const
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
-    tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize);
+    tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -253,7 +256,9 @@ begin
   else if LName = 'status' then Result := tcStatus
   else if LName = 'compact' then Result := tcCompact
   else if LName = 'panels' then Result := tcPanels
-  else if LName = 'optimize' then Result := tcOptimize;
+  else if LName = 'optimize' then Result := tcOptimize
+  else if LName = 'todo' then Result := tcTodo
+  else if LName = 'plan' then Result := tcPlan;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -269,6 +274,8 @@ begin
     tcCompact: Result := '/compact';
     tcPanels: Result := '/panels';
     tcOptimize: Result := '/optimize';
+    tcTodo: Result := '/todo';
+    tcPlan: Result := '/plan';
     else Result := 'unknown';
   end;
 end;
@@ -460,6 +467,8 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
         { S37：一键折叠全部（S12 折叠语义；清展开集 = 全部收起） }
         AState.FoldExpanded := nil;
       tcPanels: AState.PanelsVisible := not AState.PanelsVisible;
+      tcTodo: AState.Subview := svTodo;   { 刀 22: /todo 直达待办视图 }
+      tcPlan: AState.Subview := svPlan;   { 刀 22: /plan 直达计划视图 }
       tcHelp:
         { S37：打开命令菜单（slash 菜单即帮助中心；保持菜单态不清空） }
         begin
