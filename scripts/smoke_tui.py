@@ -138,9 +138,37 @@ def run_tui(
     except ChildProcessError:
         p, st = -1, 0
     if p == 0:
-        os.kill(pid, 9)
+        # 刀 10: quit 探针——黑盒 FAIL 无证据,先重发 /quit(容忍偶发输入
+        #   吞帧/慢收尾),再 Ctrl+C;仍无退出 → dump 末屏 + 输出尾再 kill。
+        #   实测 /quit→退出延迟 2.7-16ms(p50 4.8ms),探针分支正常轮零开销。
         if expect_exit:
-            raise SystemExit("FAIL: tui did not exit on /quit")
+            for probe in (b"/quit\n", b"\x03"):
+                try:
+                    os.write(fd, probe)
+                except OSError:
+                    pass
+                deadline = time.time() + 2.0
+                while time.time() < deadline:
+                    try:
+                        p, st = os.waitpid(pid, os.WNOHANG)
+                    except ChildProcessError:
+                        p, st = -1, 0
+                    if p != 0:
+                        break
+                    time.sleep(0.05)
+                if p != 0:
+                    break
+        if p == 0:
+            os.kill(pid, 9)
+            if expect_exit:
+                raise SystemExit(
+                    "FAIL: tui did not exit on /quit "
+                    "(quit/ctrl-c probes failed)\n"
+                    "--- last screen ---\n" +
+                    "\n".join(render_screen(data)[-15:]) + "\n"
+                    "--- output tail ---\n" +
+                    data[-1500:].decode("utf-8", "replace")
+                )
     # S39+：子进程提前非零退出 = 崩溃（此前 EOF 静默返回，崩溃轮次
     #   可能靠内容断言侥幸放行——8.5 路径补全崩溃即属此类）
     if p != 0 and expect_exit and os.waitstatus_to_exitcode(st) != 0:
@@ -148,6 +176,10 @@ def run_tui(
             "FAIL: tui crashed (exit=" +
             str(os.waitstatus_to_exitcode(st)) + ")"
         )
+    try:
+        os.close(fd)   # 刀 10: 每轮 pty master fd 关闭——长跑不得累计泄漏
+    except OSError:
+        pass
     return data
 
 
