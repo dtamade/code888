@@ -247,6 +247,11 @@ def main() -> int:
             raise SystemExit(
                 "FAIL(round3): path autocomplete failed\n--- screen ---\n" + s3
             )
+        # 刀 21：渲染的补全路径应被 OSC 8 包裹（file:// 超链接字节）
+        if b"\x1b]8;;file://" not in d3:
+            raise SystemExit(
+                "FAIL(round3): OSC 8 file link not emitted for autocompleted path"
+            )
 
         print("PHASE round4", flush=True)
         # 轮 4：提示词优化 /optimize（S33b）——输入劣质提示词 → /optimize →

@@ -28,6 +28,7 @@ uses
   code888.tui.app,
   code888.tui.foldpersist,
   code888.session,
+  code888.tui.link,
   code888.tui.runtimeport;
 
 type
@@ -48,6 +49,9 @@ type
     FReplayWanted: Boolean; { 缓存可安全重放（上帧无图片占位）}
     FCachedW: Integer;
     FCachedH: Integer;
+    { 刀 21：OSC 8 链接 overlay——真实重渲后扫描 buffer 收集，设到
+      Terminal；空闲重放帧重设（core EndFrame 每帧输出用它）}
+    FLinkOverlay: TTuiLinkOverlay;
     function EffectToPort(const E: TTuiEffect): Boolean;
     procedure MaybeRestoreFold(const ASnap: TSessionSnapshot);
     procedure SyncFoldPersist;
@@ -132,6 +136,7 @@ end;
 procedure TuiAppLoop.Render(var Frame: TFrame);
 var
   LNeed: Boolean;
+  LN: Integer;
 begin
   { S45 空闲帧重放：重渲染只发生在「画面可能变了」——
     (1) 外部输入（HandleEvent 置位 FNeedRedraw）
@@ -151,9 +156,23 @@ begin
     Move(FRenderCache.ContentPtr^, Frame.Buffer.ContentPtr^,
       FRenderCache.Length_ * SizeOf(TCell));
     Frame.Buffer.DirtyRows := 0;
+    { 刀 21：空闲重放帧重设链接 overlay（内容未变，链接区样式已在缓存
+      buffer 里；core EndFrame 全量重绘时仍需它做 OSC 8 包裹）}
+    Terminal.SetLinkOverlay(FLinkOverlay);
     Exit;
   end;
   FSession.Render(Frame.Buffer);
+  { 刀 21：扫描链接（URL/路径 → 样式 + span）→ 设到 Terminal。
+    样式改写发生在 Frame.Buffer 上，随缓存/ diff 自然生效。 }
+  if Length(FLinkOverlay) < 64 then
+    SetLength(FLinkOverlay, 64);
+  if FBridge <> nil then
+    LN := TuiScanLinks(Frame.Buffer, FTheme, FBridge.SessionRoot,
+      FBridge.SessionHome, FLinkOverlay)
+  else
+    LN := TuiScanLinks(Frame.Buffer, FTheme, '', '', FLinkOverlay);
+  SetLength(FLinkOverlay, LN);
+  Terminal.SetLinkOverlay(FLinkOverlay);
   FCachedW := Integer(Frame.Buffer.Width);
   FCachedH := Integer(Frame.Buffer.Height);
   FNeedRedraw := False;

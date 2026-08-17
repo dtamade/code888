@@ -48,6 +48,7 @@ type
     Selection: TColor;     { 选中 }
     Hover: TColor;         { hover }
     Disabled: TColor;      { 禁用 }
+    Link: TColor;          { 超链接（OSC 8 刀 21）：工具输出/路径可点击 }
     Surface: TColor;       { 局部面板面 }
     RowFocus: TColor;      { 焦点行 }
     Dim: TColor;           { 弱化文字 }
@@ -108,6 +109,7 @@ begin
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
         Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Link        := Result.Info;
         Result.Border       := Rgb01($5E, $5A, $72);
         Result.Selection    := Rgb01($2C, $2A, $38);
         Result.Hover        := Rgb01($3E, $3B, $4E);
@@ -143,6 +145,7 @@ begin
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
         Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Link        := Result.Info;
         Result.Border       := Rgb01($56, $5F, $6E);
         Result.Selection    := Rgb01($2A, $30, $3A);
         Result.Hover        := Rgb01($38, $40, $4C);
@@ -178,6 +181,7 @@ begin
         Result.Warn         := Rgb01($F5, $C0, $5F);
         Result.Err          := Rgb01($F7, $7D, $7D);
         Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Link        := Result.Info;
         Result.Border       := Rgb01($68, $5C, $4C);
         Result.Selection    := Rgb01($38, $2F, $24);
         Result.Hover        := Rgb01($46, $3B, $2E);
@@ -213,6 +217,7 @@ begin
         Result.Warn         := Rgb01($F9, $E2, $AF);   { yellow }
         Result.Err          := Rgb01($F3, $8B, $A8);   { red }
         Result.Info         := Rgb01($89, $DC, $EB);   { sky }
+        Result.Link        := Result.Info;
         Result.Border       := Rgb01($5C, $5E, $71);   { surface1 }
         Result.Selection    := Rgb01($31, $32, $44);   { surface0 }
         Result.Hover        := Rgb01($45, $47, $5A);
@@ -248,6 +253,7 @@ begin
         Result.Warn         := Rgb01($E0, $AF, $68);   { yellow }
         Result.Err          := Rgb01($F7, $76, $8E);   { red }
         Result.Info         := Rgb01($7D, $CF, $FF);   { cyan }
+        Result.Link        := Result.Info;
         Result.Border       := Rgb01($56, $5D, $7D);
         Result.Selection    := Rgb01($29, $2E, $42);   { bg_highlight }
         Result.Hover        := Rgb01($2F, $35, $47);

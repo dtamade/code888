@@ -38,7 +38,7 @@
 差距面摸底见 reference-codebases §3.2 附表 + PERFORMANCE §3.1；候选刀序（按价值/工程比）：
 
 1. **滚动输入流分帧**（感知性能·高）：连续滚动事件合流 + 16ms 分帧推进，单事件保跟手；门测语义同步（推进帧钩子）。✅ **DONE（2026-08-17 刀 20）**——`TTuiScrollStream` 状态机 + `TuiAdvanceScroll` 时间驱动；PERFORMANCE §3.1 已登记
-2. **OSC8 超链接**（UI 细节·中）：工具输出/路径可点击；需 core 反哺（cell link 模型 + OSC8 编码 + 点击路由），worktree 流程
+2. **OSC8 超链接**（UI 细节·中）：工具输出/路径可点击；需 core 反哺（cell link 模型 + OSC8 编码 + 点击路由），worktree 流程。✅ **DONE（2026-08-17 刀 21）**——样式画进 cell 驱动 diff + 输出层 OSC8 包裹（core diff 零改动）；app 级 link_opener / 媒体路径匹配待需求驱动（挂账）
 3. **plan / todo 独立视图**（信息架构·大）：runtime plan 事件 + 视图设计
 4. **image / video overlay**（渲染面·大）：core 图形渲染反哺
 5. **mermaid 渲染**（渲染面·大）：core 图渲染反哺

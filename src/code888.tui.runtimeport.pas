@@ -125,6 +125,9 @@ type
     property IsBusy: Boolean read FBusy;
     property ErrorText: string read FError;
     property QuitRequested: Boolean read FQuit;
+    { 刀 21：会话根/home（OSC 8 链接检测的路径基准）}
+    property SessionRoot: string read FRoot;
+    property SessionHome: string read FHome;
   end;
 
 implementation
