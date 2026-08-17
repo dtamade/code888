@@ -161,6 +161,9 @@ begin
     Terminal.SetLinkOverlay(FLinkOverlay);
     Exit;
   end;
+  { 刀 23：终端图像协议同步（kitty → 图片块像素直传；其余降级文本）。
+    必须先于 Render（Render 按 FImagePixels 决定占位/降级）。 }
+  FSession.SetImageProtocol(Terminal.ImageProtocol);
   FSession.Render(Frame.Buffer);
   { 刀 21：扫描链接（URL/路径 → 样式 + span）→ 设到 Terminal。
     样式改写发生在 Frame.Buffer 上，随缓存/ diff 自然生效。 }

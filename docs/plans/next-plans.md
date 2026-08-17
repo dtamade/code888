@@ -40,7 +40,7 @@
 1. **滚动输入流分帧**（感知性能·高）：连续滚动事件合流 + 16ms 分帧推进，单事件保跟手；门测语义同步（推进帧钩子）。✅ **DONE（2026-08-17 刀 20）**——`TTuiScrollStream` 状态机 + `TuiAdvanceScroll` 时间驱动；PERFORMANCE §3.1 已登记
 2. **OSC8 超链接**（UI 细节·中）：工具输出/路径可点击；需 core 反哺（cell link 模型 + OSC8 编码 + 点击路由），worktree 流程。✅ **DONE（2026-08-17 刀 21）**——样式画进 cell 驱动 diff + 输出层 OSC8 包裹（core diff 零改动）；app 级 link_opener / 媒体路径匹配待需求驱动（挂账）
 3. **plan / todo 独立视图**（信息架构·大）：runtime plan 事件 + 视图设计。✅ **DONE（2026-08-17 刀 22）**——`todo`/`plan` 工具（会话内声明式）+ snapshot 派生（显式四态优先/未配对回退）+ `svPlan`/`svTodo` 子视图（Tab + `/todo` `/plan` 直达）；plan 批准循环（approve/revise）与 todo 状态交互挂账（行为层）
-4. **image / video overlay**（渲染面·大）：core 图形渲染反哺
+4. **image / video overlay**（渲染面·大）：core 图形渲染反哺 ✅ **DONE（2026-08-18 刀 23）**——消息流 `pkImage.ImageRef`（data URI）→ `sbImage` 占位块（fit 锚 grok：cell 宽高比 0.5、宽 ≤ 40 列、高 ≤ 24 行）→ core 反哺 `PlaceImageEncoded`（kitty f=100 PNG 原始字节直传、终端自解码、s/v=像素尺寸、non-kitty 跳过由调用方降级）→ 完全可见块才放置（滚动稳定整块重放）；非 PNG/非 kitty 降级元数据行 `🖼 PNG WxH (size)`；门测 core 17 绿 + code888 12 绿；video（无媒体源）/ source-crop / 附件入口 / JPEG 转换挂账
 5. **mermaid 渲染**（渲染面·大）：core 图渲染反哺
 
 > 每刀仍走「摸底 → 对照（grok-build 优先）→ 实现 → 门测 → 全量 → ROADMAP §8 登记 → 提交」。

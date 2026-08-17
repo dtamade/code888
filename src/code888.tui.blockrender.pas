@@ -51,6 +51,7 @@ function RenderDiffBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 function RenderFileWriteBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 function RenderFileEditBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 function RenderFileReadBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+function RenderImageBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 
 implementation
 
@@ -101,6 +102,8 @@ begin
         Exit('diff')
       else
         Exit('tool');
+    sbImage:
+      Exit('image');
     sbUser, sbSystem, sbError:
       Exit('text');
     else
@@ -213,6 +216,13 @@ begin
   Result := RenderFileHeaderBlock(AB, 'read');
 end;
 
+{ sbImage：占位空行流（渲染层按终端协议填充：像素=空格+PlaceImageEncoded，
+  降级=元数据文本首行 + 空格） }
+function RenderImageBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+begin
+  Result := LinesAsFlow(AB);
+end;
+
 { 内置默认映射（注册表优先） }
 function BuiltinDispatch(const AB: TScrollbackBlock): TBlockDispatch;
 begin
@@ -224,6 +234,7 @@ begin
     'file_write': Result.Renderer := @RenderFileWriteBlock;
     'file_edit': Result.Renderer := @RenderFileEditBlock;
     'file_read': Result.Renderer := @RenderFileReadBlock;
+    'image': Result.Renderer := @RenderImageBlock;
     else
       Result.Renderer := @RenderTextBlock;
   end;

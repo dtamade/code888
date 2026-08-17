@@ -1,0 +1,60 @@
+# 消息流图片渲染面（刀 23）— 设计定案
+
+> 状态：**设计定案（2026-08-18）**；实现进行中。登记：next-plans 刀 4。
+> 背景：core 已有图形管线（`image_cap` 能力探测 + `image_mgr` 槽位/限流/放置 + `buffer.PlaceImage` RGBA 路径 + `terminal` EndFrame 全接线），但**无终端图形渲染面**——消息流里 LLM 输出的图片只有引用、不可见。
+
+## 1. 需求
+
+- 消息流中的图片部分（`pkImage.ImageRef`）在 TUI 渲染为**真实图像**（协议 = kitty 图形序列），滚动/重放稳定
+- 终端不支持 kitty 图形（或图片非 PNG）时**优雅降级**为元数据文本行，不破坏会话流布局
+- 图片挂屏与现有滚动输入流、增量渲染、图像槽位限流语义一致（复用 core 管线，不重复造轮子）
+
+## 2. 三家对照（关键设计 · 强制）
+
+| 仓 | 实现 | 借鉴 / 拒绝 |
+|----|------|-------------|
+| `~/projects/grok-build`（锚） | `render/image_overlay.rs`、`video_overlay.rs`：kitty 图形序列 `f=100` 原始字节直传（终端自解码，不做像素缩放）、`z=-1` 对齐滚动语义、transmit-once / place-only 分离、完全可见才在渲染层放画 | **借鉴**：f=100 直传 + 完全可见才放置 + 槽位复用 + 滚动稳定后重放 |
+| `~/projects/codex` | 消息流无图片渲染（sixel 仅宠物彩蛋） | 拒绝：与消息流语义无关 |
+| `~/projects/opencode` | 附件模型：消息部分携带 `attachment.url`（file/data URI），roundtrip 透传 | **借鉴**：`pkImage.ImageRef` 携带 data URI——协议 roundtrip 零改动 |
+
+**关键决策**：
+
+- **D1 传输格式**：`kitty f=100` = PNG 原始字节直传，终端自解码。core **无** zlib/inflate、png/jpeg 解码器，写像素解码器违背「不复制通用解析器」——`f=100` 由终端承担解码。sixel/half-block 无终端解码能力 → encoded 图流只走 kitty（core `image_mgr` Resolve 中 non-kitty 直接 skip），调用方降级。
+- **D2 数据模型**：`pkImage.ImageRef` 携带 data URI（`data:image/png;base64,…`）。协议层 `MakeImagePart`/serialize/parse **零改动**（历史刀已建）。
+- **D3 块模型**：`TScrollbackKind.sbImage` 占位块——fit 尺寸行数铺空行（`FitRows` 行 `' '`），保证滚动布局稳定；fit 锚 grok：`cell_aspect = 0.5`（cell 宽=高/2 的常见终端比例），宽 ≤ 40 列、高 ≤ 24 行，先按宽后按高。
+- **D4 渲染放置**：完全可见块（LVis = FitRows）才 `PlaceImageEncoded`（水平居中），部分可见**不放置**（core 无 source-crop，滚动稳定后重放自然呈现）；图片挂屏禁重放逻辑（`FReplayWanted` 抑制）已存在，自然生效。
+- **D5 降级**：非 kitty 协议（sixel/half-block）或非 PNG/非法 data URI → 首行元数据文本 `🖼 PNG WxH (size)` + 其余空行（`blockrender` 注册 `image` 内置块）。
+- **D6 元数据解析**：data URI 头解析 mime + base64 解码（core `encoding.Base64Decode`，非法字节抛 core `EConvertError` → 安全拒绝）；PNG 尺寸从 IHDR 读（纯字节解析，不引入解码器）；指纹 FNV-1a 64 位（core 槽位 hash 去重层再用）。
+
+### 2.1 不做的（挂账）
+
+- **video**：无媒体源（grok `video_overlay.rs` 仅播放器 chrome + 视频流传输），挂账。
+- **source-crop**：部分可见块的局部放置（grok 有 crop 能力），挂账。
+- **JPEG 转换**：core 无编码器，终端不保证解 JPEG（kitty 协议本身支持其他格式，按数据 URI mime 透传即可，无需转换），挂账。
+- **UI 输入附件入口**：需 IO/剪贴板能力，挂账。
+
+## 3. 模块改动
+
+- **core（反哺，worktree `feat/image-encoded-k23`）**：
+  - `nextpas.core.tui.buffer`：`TImagePlacement.Encoded: Boolean` + `PlaceImageEncoded`（PlaceImage 后置位）。
+  - `nextpas.core.tui.image_mgr`：`EncodeTransmitChunks` 加 `AEncoded`（Header `f=100` 或 `f=32`，s/v = 像素尺寸）；Resolve 中 encoded 且 non-kitty skip、encoded 不缩放（无解码器重编码）。
+- **code888**：
+  - `code888.tui.img`（新）：data URI 解析 / PNG 尺寸 / fit / FNV-1a / 字节格式化 / 元数据行（纯函数）。
+  - `code888.tui.scrollback`：`sbImage` 块 + `TScrollbackImage`（Meta/Ref/Bytes/FitCols/FitRows）+ ProjectMessage 图片块入流。
+  - `code888.tui.blockrender`：`image` 内置块注册（占位/降级渲染）。
+  - `code888.tui.render`：RenderSel 图片面（缩进对齐 + `PlaceImageEncoded` 居中放置）。
+  - `code888.tui.session`：`SetImageProtocol`（ipKitty → 像素直传，其余降级）。
+  - `code888.tui.loop`：EndFrame 前同步 `Terminal.ImageProtocol`。
+
+## 4. 测试
+
+- core `test_tui_image_mgr`：encoded kitty f=100（s/v=像素尺寸、无 f=32、a=p 放置）+ encoded sixel skip（零输出）。✅ 17 绿
+- code888 `tests/tui/test_img`：data URI PNG / 拒绝面 / JPEG 降级 / PNG 尺寸 / fit / 指纹+字节 / 元数据行。✅ 7 绿
+- 门测补：ProjectMessage 图片块占位行数、降级/像素渲染断言、SetImageProtocol 切换。
+
+## 5. 挂账（后续刀候选）
+
+1. UI 输入附件入口（IO/剪贴板能力）
+2. source-crop 平滑滚动（部分可见块局部放置）
+3. JPEG/其他格式终端不支持的转换路径
+4. video overlay（需媒体源）

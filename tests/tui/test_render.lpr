@@ -5,6 +5,7 @@ program test_render;
 uses
   nextpas.core.test,
   nextpas.core.base,
+  nextpas.core.encoding,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -17,6 +18,8 @@ uses
   code888.tui.theme,
   code888.tui.scrollback,
   code888.tui.render,
+  code888.tui.img,
+  code888.tui.selection,
   code888.tui.syntax;
 
 var
@@ -43,12 +46,45 @@ begin
   Result := M;
 end;
 
+{ 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
+function PngHeader(AWidth, AHeight: Integer): TBytes;
+begin
+  SetLength(Result, 24);
+  Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
+  Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
+  Result[8] := 0; Result[9] := 0; Result[10] := 0; Result[11] := 13;
+  Result[12] := Ord('I'); Result[13] := Ord('H'); Result[14] := Ord('D');
+  Result[15] := Ord('R');
+  Result[16] := (AWidth shr 24) and $FF; Result[17] := (AWidth shr 16) and $FF;
+  Result[18] := (AWidth shr 8) and $FF; Result[19] := AWidth and $FF;
+  Result[20] := (AHeight shr 24) and $FF; Result[21] := (AHeight shr 16) and $FF;
+  Result[22] := (AHeight shr 8) and $FF; Result[23] := AHeight and $FF;
+end;
+
+{ 刀 23：图片消息 → 模型（mrUser + pkImage 单 part） }
+function MakeImageModel(const ARef: string): TScrollbackModel;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0].Id := 'm1';
+  Snap.Messages[0].Role := mrUser;
+  SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkImage;
+  Snap.Messages[0].Parts[0].ImageRef := ARef;
+  M := TScrollbackModel.Create(Snap);
+  M.SetWrapWidth(40);
+  Result := M;
+end;
+
 function RowAsString(ABuf: TBuffer; AY: Integer): string;
 var
   I: Integer;
 begin
   Result := '';
-  for I := 0 to BW - 1 do
+  for I := 0 to ABuf.Width - 1 do
     Result := Result + CellGlyphAsString(ABuf.CellAt(I, AY)^);
 end;
 
@@ -286,6 +322,100 @@ begin
   M.Free;
 end;
 
+{ 刀 23 图片块——降级渲染：非像素协议 → 首行元数据 + 其余占位空格；
+  无图片放置 }
+procedure TestImageRenderDegrade;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LURI: string;
+  LRow: string;
+  I: Integer;
+begin
+  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  M := MakeImageModel(LURI);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
+  LRow := RowAsString(B, 0);
+  { fit(1×1) = 40×20：首行元数据，与 img 底座输出逐字等值
+    （避免按字节截断多字节 '×'/emoji 的脆弱前缀断言） }
+  CheckEqual(TuiImageMetaLine(M.BlockAt(0).Image.Meta.Mime,
+    M.BlockAt(0).Image.Meta.Width, M.BlockAt(0).Image.Meta.Height,
+    M.BlockAt(0).Image.Meta.ByteLen), TrimRight(LRow),
+    'degrade first row is meta line: "' + LRow + '"');
+  for I := 1 to 19 do
+    CheckEqual(StringOfChar(' ', 40), RowAsString(B, I), 'degrade placeholder rows');
+  CheckEqual(0, B.ImagePlacementCount, '降级模式无图像放置');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ 刀 23 图片块——像素渲染：占位行全空格 + 完全可见块放置
+  PlaceImageEncoded（哈希/编码标记/居中区域）}
+procedure TestImageRenderPixels;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LURI: string;
+  P: TImagePlacement;
+  I: Integer;
+begin
+  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  M := MakeImageModel(LURI);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, True);
+  for I := 0 to 19 do
+    CheckEqual(StringOfChar(' ', 40), RowAsString(B, I), 'pixel placeholder rows');
+  CheckEqual(1, B.ImagePlacementCount, '像素模式 1 个放置');
+  P := B.ImagePlacementAt(0);
+  CheckTrue(P.Encoded, 'encoded 直传标记');
+  CheckEqual(M.BlockAt(0).Image.Meta.Hash, P.Hash, '哈希 = 指纹（slot 去重键）');
+  CheckEqual(40, P.Area.Width, '放置宽 = FitCols');
+  CheckEqual(20, P.Area.Height, '放置高 = FitRows');
+  CheckEqual(0, P.Area.Top, '块顶 = 视口首行');
+  CheckEqual(1, P.PixelWidth, '像素宽 1');
+  CheckEqual(1, P.PixelHeight, '像素高 1');
+  CheckEqual(24, P.DataLen, '数据长 24');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ 刀 23 图片块——部分可见（滚动中）不放置：core 无 source-crop，
+  等整块可见再重放 }
+procedure TestImageRenderPartial;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LURI: string;
+begin
+  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  M := MakeImageModel(LURI);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  { 视口只有 10 行 < FitRows 20：整块不可见 → 不放置 }
+  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, True);
+  CheckEqual(0, B.ImagePlacementCount, '部分可见不放置');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui render (M13 S5)');
   T.Test('first frame (M13 S5)', @TestFirstFrame);
@@ -295,6 +425,9 @@ begin
   T.Test('hint styles (M13 S14b)', @TestHintStyles);
   T.Test('wrap resize rewrite (M13 S5)', @TestWrapResizeRewrite);
   T.Test('empty model (M13 S5)', @TestEmptyModel);
+  T.Test('image degrade (K23)', @TestImageRenderDegrade);
+  T.Test('image pixels (K23)', @TestImageRenderPixels);
+  T.Test('image partial (K23)', @TestImageRenderPartial);
 
   if not T.Run then
     Halt(1);

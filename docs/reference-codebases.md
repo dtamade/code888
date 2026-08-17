@@ -100,7 +100,7 @@
 | 文本选择 | `appearance/text_selection.rs` + 鼠标拖选 | **已覆盖**：`code888.tui.selection`（SGR mouse 拖选 + SelectedText） | 无（细节差异可在需求驱动时对齐） |
 | 内嵌终端输出 | `render/terminal_output.rs`（CR/erase/cursor 行模型） | **已覆盖**：core `nextpas.core.tui.ansi.parse` 反哺完成（2026-08-09 S3：CR 覆盖/erase/cursor/SGR 全参数/宽字形） | 无 |
 | plan / todo 视图 | `xai-grok-pager-minimal/src/plan.rs`、`todo.rs`：agent 规划 + 待办清单视图 | **已覆盖（2026-08-17 刀 22）**：`todo`/`plan` 工具（会话内声明式，全量替换 + 内容上限校验）→ snapshot 派生（显式四态清单优先，未配对 tool_use 回退）→ `svPlan`/`svTodo` 子视图（Tab 循环 + `/todo` `/plan` 直达；glyph □▶✓✗ 锚 grok minimal） | 无（grok 的 plan 批准循环（approve/revise）与 todo 状态交互属行为层待需求驱动；todo 折行/优先级未做） |
-| image / video overlay | `render/image_overlay.rs`、`video_overlay.rs`（kitty 图形序列；gboom 彩蛋同模式） | core 有 `image_cap`（能力探测）+ image_mgr，**无终端图形渲染面** | **差距**（刀候选·大）：需 core 图形渲染反哺 |
+| image / video overlay | `render/image_overlay.rs`、`video_overlay.rs`（kitty 图形序列；gboom 彩蛋同模式） | **已覆盖（2026-08-18 刀 23）**：core 反哺 `PlaceImageEncoded`（kitty f=100 原始字节直传、终端自解码、s/v=像素尺寸、不做 RGBA 缩放；non-kitty 协议跳过由调用方降级，锚 grok transmit-once/place-only + 完全可见才放置）；code888 消息流 `pkImage.ImageRef`（data URI，借 opencode attachment 模型）→ `sbImage` 占位块（fit 锚 grok `fit_image_to_cells`：cell 宽高比 0.5、宽 ≤ 40 列、高 ≤ 24 行，先宽后高）→ 像素/降级双渲染（`🖼 PNG WxH (size)` 元数据行）；design 见 plans/tui-image-overlay.md | video overlay（无媒体源，grok 仅为播放器 chrome）+ source-crop（部分可见块局部放置）+ 输入附件入口（IO/剪贴板）+ JPEG 转换挂账 |
 | mermaid 渲染 | `appearance/render_mermaid.rs` | 无 | **差距**（刀候选·大）：需 core 图渲染 |
 | 动画 cadence | 16ms 重绘 cadence（`GROK_SCROLL_CADENCE_MS` 可调）+ 80ms stream-gap | **已覆盖且更优**：事件驱动重渲 + 帧预算降级 + 空闲帧重放（空闲 CPU 0.07%，PERFORMANCE §4.2）；动画纯时间函数（motion.pas） | 无（性能维度已超，见 PERFORMANCE §1/§4.1 实测） |
 

@@ -5,6 +5,7 @@ program test_scrollback;
 uses
   nextpas.core.test,
   nextpas.core.base,
+  nextpas.core.encoding,
   nextpas.core.tui.style,
   nextpas.core.tui.ansi.parse,
   code888.protocol,
@@ -46,6 +47,70 @@ begin
   LMsg.Parts[0].ToolResult.Error := AErr;
   SetLength(ASnap.Messages, Length(ASnap.Messages) + 1);
   ASnap.Messages[High(ASnap.Messages)] := LMsg;
+end;
+
+{ 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
+function PngHeader(AWidth, AHeight: Integer): TBytes;
+begin
+  SetLength(Result, 24);
+  Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
+  Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
+  Result[8] := 0; Result[9] := 0; Result[10] := 0; Result[11] := 13;
+  Result[12] := Ord('I'); Result[13] := Ord('H'); Result[14] := Ord('D');
+  Result[15] := Ord('R');
+  Result[16] := (AWidth shr 24) and $FF; Result[17] := (AWidth shr 16) and $FF;
+  Result[18] := (AWidth shr 8) and $FF; Result[19] := AWidth and $FF;
+  Result[20] := (AHeight shr 24) and $FF; Result[21] := (AHeight shr 16) and $FF;
+  Result[22] := (AHeight shr 8) and $FF; Result[23] := AHeight and $FF;
+end;
+
+procedure AddImageMsg(var ASnap: TSessionSnapshot; AId: string;
+  ARole: TMessageRole; const ARef: string);
+var
+  LMsg: TMessage;
+begin
+  LMsg := Default(TMessage);
+  LMsg.Id := AId;
+  LMsg.Role := ARole;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkImage;
+  LMsg.Parts[0].ImageRef := ARef;
+  SetLength(ASnap.Messages, Length(ASnap.Messages) + 1);
+  ASnap.Messages[High(ASnap.Messages)] := LMsg;
+end;
+
+{ 刀 23 图片块投影：PNG data URI → sbImage 占位块（fit 40×20）；
+  非法/非 PNG → 单行降级块（FitCols=0） }
+procedure TestImageBlocks;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LURI: string;
+begin
+  { 1×1 PNG → fit(40, 20)：cell 宽高比 0.5，宽 1 高 1 时列宽比 2 }
+  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  AddImageMsg(Snap, 'i1', mrUser, LURI);
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual(1, M.BlockCount, '1 block');
+  CheckTrue(M.BlockAt(0).Kind = sbImage, 'image block kind');
+  CheckTrue(M.BlockAt(0).Image.Meta.Valid, 'meta valid (PNG 可直传)');
+  CheckEqual(24, M.BlockAt(0).Image.Meta.ByteLen, '解码字节数');
+  CheckEqual(40, M.BlockAt(0).Image.FitCols, 'fit 宽 40 列');
+  CheckEqual(20, M.BlockAt(0).Image.FitRows, 'fit 高 20 行');
+  CheckEqual(20, System.Length(M.BlockAt(0).Lines), '占位行数 = FitRows');
+  M.Free;
+
+  { 非法 base64 → 单行降级块（不可直传） }
+  Snap := Default(TSessionSnapshot);
+  AddImageMsg(Snap, 'i2', mrUser, 'data:image/png;base64,***');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual(1, M.BlockCount, 'bad uri 1 block');
+  CheckTrue(M.BlockAt(0).Kind = sbImage, 'bad uri image kind');
+  CheckFalse(M.BlockAt(0).Image.Meta.Valid, 'bad uri invalid meta');
+  CheckEqual(0, M.BlockAt(0).Image.FitCols, 'bad uri 不可直传');
+  CheckEqual(1, M.BlockAt(0).Image.FitRows, 'bad uri 单行占位');
+  CheckEqual(1, System.Length(M.BlockAt(0).Lines), 'bad uri 占位行数 1');
+  M.Free;
 end;
 
 { 基本投影：user→sbUser、system→sbSystem、tool ok→sbToolResult、tool fail→sbError }
@@ -341,6 +406,7 @@ end;
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
+  T.Test('image blocks (K23)', @TestImageBlocks);
   T.Test('assistant toolcall split (M13 S4)', @TestAssistantToolCallSplit);
   T.Test('wrap row count (M13 S4)', @TestWrapRowCount);
   T.Test('empty cases (M13 S4)', @TestEmptyCases);

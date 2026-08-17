@@ -6,6 +6,7 @@ uses
   nextpas.core.test,
   code888.tui.layout,
   nextpas.core.base,
+  nextpas.core.encoding,
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
   nextpas.core.tui.base,
@@ -16,6 +17,7 @@ uses
   nextpas.core.tui.interaction,
   nextpas.core.tui.terminal,
   nextpas.core.tui.style,
+  nextpas.core.tui.image_cap,
   nextpas.core.tui.ansi.parse,
   code888.session,
   code888.protocol,
@@ -44,6 +46,36 @@ begin
   SetLength(S.Messages[0].Parts, 1);
   S.Messages[0].Parts[0].Kind := pkText;
   S.Messages[0].Parts[0].Text := AText;
+  Result := S;
+end;
+
+{ 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
+function PngHeader(AWidth, AHeight: Integer): TBytes;
+begin
+  SetLength(Result, 24);
+  Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
+  Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
+  Result[8] := 0; Result[9] := 0; Result[10] := 0; Result[11] := 13;
+  Result[12] := Ord('I'); Result[13] := Ord('H'); Result[14] := Ord('D');
+  Result[15] := Ord('R');
+  Result[16] := (AWidth shr 24) and $FF; Result[17] := (AWidth shr 16) and $FF;
+  Result[18] := (AWidth shr 8) and $FF; Result[19] := AWidth and $FF;
+  Result[20] := (AHeight shr 24) and $FF; Result[21] := (AHeight shr 16) and $FF;
+  Result[22] := (AHeight shr 8) and $FF; Result[23] := AHeight and $FF;
+end;
+
+{ 刀 23：图片消息 snapshot（mrUser + pkImage 单 part） }
+function MakeImageSnap(const ARef: string): TSessionSnapshot;
+var
+  S: TSessionSnapshot;
+begin
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 1);
+  S.Messages[0].Id := 'm1';
+  S.Messages[0].Role := mrUser;
+  SetLength(S.Messages[0].Parts, 1);
+  S.Messages[0].Parts[0].Kind := pkImage;
+  S.Messages[0].Parts[0].ImageRef := ARef;
   Result := S;
 end;
 
@@ -763,6 +795,38 @@ begin
   N := Sess.ApplyAction(taSlashCommand, 0, '/optimize', Fx);
   CheckEqual(0, N, 'no effect for empty optimize');
   CheckTrue(Sess.State.Composer.OptimizeHint <> '', 'empty-input hint');
+  Sess.Free;
+end;
+
+{ 刀 23 SetImageProtocol：kitty → 像素直传（放置）；
+  默认 / sixel → 降级（无放置） }
+procedure TestSetImageProtocol;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LURI: string;
+begin
+  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeImageSnap(LURI));
+  { 默认（未启用 kitty）：降级，无放置 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckEqual(0, B.ImagePlacementCount, '默认协议无放置（降级）');
+  B.Free;
+  { sixel：无终端解码能力 → 同样降级 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
+  Sess.SetImageProtocol(ipSixel);
+  Sess.Render(B);
+  CheckEqual(0, B.ImagePlacementCount, 'sixel 无放置（降级）');
+  B.Free;
+  { kitty：像素直传，占位块完整可见 → 放置 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
+  Sess.SetImageProtocol(ipKitty);
+  Sess.Render(B);
+  CheckEqual(1, B.ImagePlacementCount, 'kitty 放置 1 个');
+  CheckTrue(B.ImagePlacementAt(0).Encoded, 'kitty 放置为 encoded 直传');
+  B.Free;
   Sess.Free;
 end;
 
@@ -2990,6 +3054,7 @@ begin
   T.Test('scroll stream instant break (k20)', @TestScrollStreamInstantBreak);
   T.Test('recent picker (S24)', @TestRecentPicker);
   T.Test('completion path (S33)', @TestCompletionPath);
+  T.Test('set image protocol (K23)', @TestSetImageProtocol);
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
   T.Test('paste to composer (S38+)', @TestPasteToComposer);

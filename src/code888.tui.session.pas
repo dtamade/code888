@@ -30,6 +30,7 @@ uses
   nextpas.core.tui.event,
   nextpas.core.tui.clipboard,
   nextpas.core.tui.borders,
+  nextpas.core.tui.image_cap,
   nextpas.core.tui.widget.input_editor,
   nextpas.core.tui.widget.scrollbar,
   code888.session,
@@ -122,6 +123,7 @@ type
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
+    FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
     FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
     FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
     { S19：composer 多行编辑（core IInputEditor：undo/redo/选区/Shift+Enter 换行）。
@@ -214,6 +216,9 @@ type
     procedure UpdateSide(const AExt: TTuiSideExt);
     procedure UpdateTodo(const ATodo: TTodoItemArray); { S27 待办投影注入 }
     procedure UpdatePlan(const APlan: string);          { 刀 22: plan 投影注入 }
+    { 刀 23：终端图像协议（loop 每帧同步；ipKitty → 图片块像素直传，
+      其余 → 元数据文本降级） }
+    procedure SetImageProtocol(const AProtocol: TImageProtocol);
     property Model: TScrollbackModel read FModel;
 
     { S33b：/optimize 结果回填（桥异步完成 → UI 线程注入；
@@ -291,6 +296,7 @@ begin
     as IInputEditor;
   FClipboard := cmNone;
   FAnimEnabled := True;
+  FImagePixels := False;
   FScrollCtrl := TuiScrollCtrl.Create;
 end;
 
@@ -714,6 +720,12 @@ end;
 procedure TuiSession.UpdatePlan(const APlan: string);
 begin
   FState.Plan := APlan;
+end;
+
+{ 刀 23: 终端图像协议（loop 每帧同步）；kitty f=100 → 图片块像素直传 }
+procedure TuiSession.SetImageProtocol(const AProtocol: TImageProtocol);
+begin
+  FImagePixels := AProtocol = ipKitty;
 end;
 
 { S33b：优化结果回填——成功：SelectAll + Cut（单步 undo 快照=原文）+
@@ -1851,7 +1863,7 @@ begin
   end;
   FRenderer.RenderSel(FModel, ViewRow0(ALayout.Scrollback.Height), ABuf,
     DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
-    ALayout.Scrollback.Y);
+    ALayout.Scrollback.Y, FImagePixels);
   { 新内容指示（UX §1.3）：smFixed 且有未读行 → 视口顶行 ▼ N new }
   if FAnimEnabled and (FState.View.Mode = smFixed) and (FUnseenRows > 0) then
     ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,

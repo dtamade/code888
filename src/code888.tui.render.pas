@@ -15,6 +15,7 @@ unit code888.tui.render;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -26,6 +27,7 @@ uses
   code888.tui.selection,
   code888.tui.syntax,
   code888.tui.blockrender,
+  code888.tui.img,
   code888.tui.theme;
 
 type
@@ -70,12 +72,14 @@ type
       const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
       ATopRow: Integer = 0);
 
-    { 带选区（S13b）：随模型产出的行内 SelRuns 反色覆盖 }
+    { 带选区（S13b）：随模型产出的行内 SelRuns 反色覆盖。
+      AImagePixels：终端支持 kitty f=100（图片块占位行=空格 + 放置像素；
+      False → 元数据文本降级）。 }
     procedure RenderSel(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions;
       const ASelection: TTextSelection; AHeight: Integer = -1;
-      ATopRow: Integer = 0);
+      ATopRow: Integer = 0; AImagePixels: Boolean = False);
 
     procedure ClearCache;
   end;
@@ -114,9 +118,20 @@ begin
     sbToolResult: Result := ATheme.ToolResult;
     sbError: Result := ATheme.Error;
     sbSystem: Result := ATheme.System;
+    sbImage: Result := ATheme.Agent;
     else Result := ATheme.Agent;
   end;
 end;
+
+{ 图片放置候选（sbImage 块完全可见时收集；循环末统一 PlaceImageEncoded） }
+type
+  TImagePlaceRec = record
+    Top: Integer;
+    Cols: Integer;
+    Rows: Integer;
+    Meta: TTuiImageMeta;
+    Bytes: TBytes;
+  end;
 
 { 块行流缓存（渲染器按块索引惰性重算；自定义渲染器经注册表生效） }
 function TScrollbackRenderer.FlowFor(AModel: TScrollbackModel;
@@ -233,7 +248,7 @@ procedure TScrollbackRenderer.RenderSel(AModel: TScrollbackModel; ARow0: Int64;
   ABuf: TBuffer; const ATheme: TRenderTheme;
   const AFold: TScrollbackFoldOptions;
   const ASelection: TTextSelection; AHeight: Integer = -1;
-  ATopRow: Integer = 0);
+  ATopRow: Integer = 0; AImagePixels: Boolean = False);
 var
   LView: array of TScrollbackViewLine;
   LCount, I: Integer;
@@ -246,6 +261,43 @@ var
   LStateLang: TLangId;
   LT: string;
   LSkip: Integer;
+  LImgPlaces: array of TImagePlaceRec;
+  LPlaceCount: Integer;
+  LImgBlock: Integer;
+  LImgTop: Integer;
+  LImgLastRow: Integer;
+  LX: Integer;
+  LImg: TScrollbackImage;
+
+  { 结算当前图片块：完全可见（FitRows 全在视口）才进放置列表 }
+  procedure SettlePlace;
+  var
+    LImgData: TScrollbackImage;
+    LVis: Integer;
+    LCap: Integer;
+  begin
+    if (LImgBlock < 0) or (not AImagePixels) then
+      Exit;
+    LImgData := AModel.BlockAt(LImgBlock).Image;
+    if (not LImgData.Meta.Valid) or (LImgData.FitCols <= 0) then
+      Exit;
+    LVis := LImgLastRow - LImgTop + 1;
+    if LVis <> LImgData.FitRows then
+      Exit;
+    LCap := System.Length(LImgPlaces);
+    if LPlaceCount >= LCap then
+    begin
+      if LCap = 0 then LCap := 4 else LCap := LCap * 2;
+      System.SetLength(LImgPlaces, LCap);
+    end;
+    LImgPlaces[LPlaceCount].Top := LImgTop;
+    LImgPlaces[LPlaceCount].Cols := LImgData.FitCols;
+    LImgPlaces[LPlaceCount].Rows := LImgData.FitRows;
+    LImgPlaces[LPlaceCount].Meta := LImgData.Meta;
+    LImgPlaces[LPlaceCount].Bytes := LImgData.Bytes;
+    Inc(LPlaceCount);
+  end;
+
 begin
   if AHeight < 0 then
     AHeight := ABuf.Height;
@@ -267,6 +319,11 @@ begin
   { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）}
   LInFence := False;
   LStateLang := lgNone;
+  { 刀 23 图片块状态：无图片块时 LImgBlock 必须为 -1，否则末结算
+    误触发（垃圾值 ≥ 0 会越界 BlockAt） }
+  LImgBlock := -1;
+  LPlaceCount := 0;
+
   for I := 0 to LCount - 1 do
   begin
     LDstRow := I;
@@ -295,6 +352,40 @@ begin
     else
       LView[I].Lang := LStateLang;
     LKind := AModel.BlockAt(LView[I].BlockIndex).Kind;
+    { 刀 23 图片块：占位行文本化（像素模式=空格；降级=首行元数据）；
+      完全可见的像素块收集到放置列表（循环末统一 PlaceImageEncoded，
+      图片挂屏时 core EndFrame 负责传输/放置）。部分可见（滚动中）不
+      放置——core 暂无 source-crop，等滚动稳定后整块重放。 }
+    if LKind = sbImage then
+    begin
+      LImg := AModel.BlockAt(LView[I].BlockIndex).Image;
+      if LImg.FitCols > 0 then
+      begin
+        if AImagePixels then
+          LView[I].Text := ' '
+        else if (LView[I].LogicalLine = 0) and (LView[I].SegIdx = 0) then
+          LView[I].Text := TuiImageMetaLine(LImg.Meta.Mime,
+            LImg.Meta.Width, LImg.Meta.Height, LImg.Meta.ByteLen)
+        else
+          LView[I].Text := ' ';
+      end
+      else if (LView[I].LogicalLine = 0) and (LView[I].SegIdx = 0) then
+        LView[I].Text := TuiImageMetaLine(LImg.Meta.Mime,
+          LImg.Meta.Width, LImg.Meta.Height, LImg.Meta.ByteLen);
+      if LView[I].LogicalLine = 0 then
+      begin
+        if LImgBlock >= 0 then
+          SettlePlace;
+        LImgBlock := LView[I].BlockIndex;
+        LImgTop := LDstRow;
+      end;
+      LImgLastRow := LDstRow;
+    end
+    else if LImgBlock >= 0 then
+    begin
+      SettlePlace;
+      LImgBlock := -1;
+    end;
     LSame := (ARow0 = FRow0) and (I < FCacheCount) and
       (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
       (FCacheRuns[I] = RunsKey(LView[I])) and
@@ -327,6 +418,22 @@ begin
         FCacheText[I] := '';
       end;
     end;
+  { 刀 23：末尾结算最后一块 + 放置完全可见的图片块（居中于 buffer 宽；
+    数据直传 kitty f=100，core EndFrame 负责传输/滚动协调） }
+  if LImgBlock >= 0 then
+    SettlePlace;
+  for I := 0 to LPlaceCount - 1 do
+  begin
+    LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
+    if LX < 0 then
+      LX := 0;
+    ABuf.PlaceImageEncoded(LImgPlaces[I].Meta.Hash,
+      TRect.Make(LX, LImgPlaces[I].Top,
+        LImgPlaces[I].Cols, LImgPlaces[I].Rows),
+      @LImgPlaces[I].Bytes[0],
+      LImgPlaces[I].Meta.ByteLen,
+      LImgPlaces[I].Meta.Width, LImgPlaces[I].Meta.Height);
+  end;
   FRow0 := ARow0;
   FCacheCount := LCount;
 end;

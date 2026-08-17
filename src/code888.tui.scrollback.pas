@@ -17,16 +17,19 @@ unit code888.tui.scrollback;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.tui.base,
   nextpas.core.tui.style,
   nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
+  code888.tui.img,
   code888.tui.selection,
   code888.tui.syntax;
 
 type
-  TScrollbackKind = (sbUser, sbAgent, sbToolCall, sbToolResult, sbSystem, sbError);
+  TScrollbackKind = (sbUser, sbAgent, sbToolCall, sbToolResult, sbSystem,
+    sbError, sbImage);
 
 const
   { 折叠阈值常量表（LAYOUT §5.1；对齐 grok group_max_visible 语义；
@@ -35,6 +38,17 @@ const
   kFoldGroupMax = 10;
 
 type
+  { sbImage 块负载（刀 23）：data URI 解码后的字节 + 元数据 + 占位几何。
+    FitRows 个占位空行占住消息流版面；渲染面按终端协议决定
+    「像素直传（kitty f=100）」还是「元数据文本降级」（非 PNG/非 kitty）。 }
+  TScrollbackImage = record
+    Meta: TTuiImageMeta;   { mime/像素尺寸/字节数/指纹/Valid }
+    Ref: string;           { 原始 data URI（降级诊断保留） }
+    Bytes: TBytes;         { 解码字节（core PlaceImageEncoded 直传） }
+    FitCols: Integer;      { 占位列数（像素模式；0 = 降级模式） }
+    FitRows: Integer;      { 占位行数（降级模式 = 1） }
+  end;
+
   { 一个内容块：来源消息 + 逻辑行（ANSI 语义已解析）+ wrap 行数缓存 }
   TScrollbackBlock = record
     Kind: TScrollbackKind;
@@ -43,6 +57,7 @@ type
     Lines: TAnsiLineArray;
     RowCount: Integer;      { 按当前 WrapWidth 的渲染行数 }
     RowOffsets: array of Integer;  { 前缀和：RowOffsets[i] = 前 i 行的渲染行数 }
+    Image: TScrollbackImage; { Kind=sbImage 时有效 }
   end;
 
   { 渲染行内选中区间（列粒度，宽字符半选按字符列归并） }
@@ -490,6 +505,8 @@ begin
             pkText, pkThinking:
               if AMsg.Parts[I].Text <> '' then
                 Result := 1;
+            pkImage:
+              Result := 1;
             pkToolResult:
               Result := 1;
             else
@@ -514,6 +531,42 @@ var
     Inc(ACount);
   end;
 
+procedure PushImageBlock(const AImgRef: string; AKind: TScrollbackKind);
+  var
+    LImg: TScrollbackImage;
+    LRow: Integer;
+  begin
+    PushBlock;
+    LBlk := Default(TScrollbackBlock);
+    LBlk.MessageId := AMsg.Id;
+    LBlk.Kind := sbImage;
+    LImg := Default(TScrollbackImage);
+    LImg.Ref := AImgRef;
+    if TuiImageFromDataUri(AImgRef, LImg.Meta.Mime, LImg.Bytes, LImg.Meta)
+      and LImg.Meta.Valid then
+    begin
+      { 可直传（PNG 尺寸已知）：按 fit 占位列/行（锚 grok fit_image_to_cells） }
+      TuiFitImageToCells(LImg.Meta.Width, LImg.Meta.Height,
+        kTuiImageMaxCols, kTuiImageMaxRows, LImg.FitCols, LImg.FitRows);
+      System.SetLength(LBlk.Lines, LImg.FitRows);
+      for LRow := 0 to LImg.FitRows - 1 do
+        LBlk.Lines[LRow].Chars := '';
+    end
+    else
+    begin
+      { 不可直传（非 PNG / 解析失败）：单行元数据降级块 }
+      LImg.FitCols := 0;
+      LImg.FitRows := 1;
+      System.SetLength(LBlk.Lines, 1);
+      LBlk.Lines[0].Chars := '';
+    end;
+    LBlk.Image := LImg;
+    PushBlock;
+    LBlk := Default(TScrollbackBlock);
+    LBlk.MessageId := AMsg.Id;
+    LBlk.Kind := AKind;
+  end;
+
 begin
   LBlk := Default(TScrollbackBlock);
   LBlk.MessageId := AMsg.Id;
@@ -523,7 +576,9 @@ begin
         LBlk.Kind := sbUser;
         for I := 0 to System.Length(AMsg.Parts) - 1 do
           if AMsg.Parts[I].Kind = pkText then
-            SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines);
+            SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines)
+          else if AMsg.Parts[I].Kind = pkImage then
+            PushImageBlock(AMsg.Parts[I].ImageRef, sbUser);
       end;
     mrAssistant:
       begin
@@ -552,7 +607,9 @@ begin
             if AMsg.Parts[I].Kind = pkThinking then
               LBlk.Title := 'thinking';
             SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines);
-          end;
+          end
+          else if AMsg.Parts[I].Kind = pkImage then
+            PushImageBlock(AMsg.Parts[I].ImageRef, sbAgent);
         end;
       end;
     mrSystem:
