@@ -1193,7 +1193,9 @@ begin
           RunAgentDaemon(Code888Home, DAddr, DPort, DToken, Cfg, ToolsWanted);
         end;
         Cfg.Free;
-        Result := 0;
+        { case 尾部有 Result := 1 兜底——daemon 正常返回（shutdown 优雅关停）
+          必须显式 Exit(0)，否则退出码被覆盖为 1 }
+        Exit(0);
       end;
     ccServerSchema:
       begin
@@ -1228,7 +1230,8 @@ begin
         end
         else
           WriteLn(SchemaText);
-        Result := 0;
+        { case 尾部 Result := 1 兜底会覆盖 Result := 0——schema 正常生成显式 Exit(0) }
+        Exit(0);
       end;
     ccDoctor:
       begin

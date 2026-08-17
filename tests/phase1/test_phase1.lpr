@@ -224,6 +224,12 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['no-such-cmd'])), 'unknown -> 1');
   CheckEqual(Int64(0), Int64(RunCli(['analyze', 'foo'])), 'analyze -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'lsp'])), 'server lsp requires a transport flag -> 1');
+  { M12 后置刀: schema 静态生成不读 stdin——退出码必须 0（刀 14 修复：
+    case 尾部 Result := 1 兜底曾覆盖 schema/daemon 的 Result := 0） }
+  CheckEqual(Int64(0), Int64(RunCli(['server', 'schema'])), 'server schema -> 0');
+  CheckEqual(Int64(0), Int64(RunCli(['server', 'schema', '--out',
+    '/tmp/code888-schema-test.json'])), 'server schema --out -> 0');
+  CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--bad'])), 'server schema unknown option -> 1');
 end;
 
 { M11: --config 旗标：加载校验 + 退出码 3 }

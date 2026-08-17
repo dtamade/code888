@@ -464,6 +464,11 @@ begin
     同源生效（BindSession 后、工具装配前，装配顺序对齐 TUI NewBound；
     SetHookRegistry 已先 → tool_gate 键可达；nil config 无操作） }
   FEntries[AEntry].Rt.ApplyConfig(FConfig);
+  { M13 刀 14: 工具逻辑根装配——session root 非空才设（对齐 cli/TUI 刀 5
+    语义：工具 exec cwd 落逻辑根 + canonical 防护）；空 root（客户端未传）
+    保持现状零变化 }
+  if FEntries[AEntry].Sess.Root <> '' then
+    FEntries[AEntry].Rt.SetLogicalRoot(FEntries[AEntry].Sess.Root);
   ApplyEntryTools(AEntry);
 end;
 
