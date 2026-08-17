@@ -1,6 +1,6 @@
 # server/README.md
 
-> **状态**：M12 DONE · 门测 `make test-server` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M12 DONE（收口判定 [**CLOSEOUT-M12.md**](./CLOSEOUT-M12.md)，2026-08-17）· 门测 `make test-server` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/server — LSP / JSON-RPC 服务器导航（Phase 0）
 
 ## 1. 模块职责
@@ -221,7 +221,8 @@ module-registry：`server` 允许依赖 `protocol + runtime`（+ core json/proce
 
 | 文档 | 用途 |
 |------|------|
-| [CONTRACT.md](CONTRACT.md) | 公开类型、`StartLspServer`、开发契约（改代码前必读） |
+| [CONTRACT.md](CONTRACT.md) | 公开类型、`StartLspServer`、开发契约（改代码前必读）— **实际入口以 §6 为准**（`RunLspStdioServer`/`RunAgentDaemon[Uds]`；本页 §2.3/§3.1 早期占位叙述未随实现演进） |
+| [CLOSEOUT-M12.md](CLOSEOUT-M12.md) | 模块收口判定（2026-08-17：必达面全闭 + 装配一致性五维度 + 挂账清零） |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 位置、数据流、时序、状态机、不变量 |
 | [tests/focused-gate.md](tests/focused-gate.md) | 编译 / 功能 / 边界 / 错误与依赖门测 |
 | [../cli/README.md](../cli/README.md) | `server lsp` 分发入口 |
