@@ -1026,6 +1026,57 @@ begin
   end;
 end;
 
+{ M12 后置刀 §4.2 冻结语义：code888/session/load——按 id 严格 load，不存在则错 }
+procedure TestSessionLoad;
+var
+  LocalServer: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Home: string;
+begin
+  Home := '/tmp/code888-sload-' + IntToStr(GetTickCount64);
+  { 场景 1:同实例幂等——create 后 load（池内复用）}
+  LocalServer := TAgentServer.Create(Home, @MemWrite);
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"sl-1","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/session/load","params":{"id":"sl-1"}}');
+  CheckTrue(D.Ok, 'load after create ok: ' + D.ErrorMessage);
+  LocalServer.Free;
+
+  { 场景 2:跨实例磁盘恢复——A create，B load（同 home）；load 后 turn 可消费 }
+  LocalServer := TAgentServer.Create(Home, @MemWrite);
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"sl-2","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok (A)');
+  LocalServer.Free;
+  LocalServer := TAgentServer.Create(Home, @MemWrite);
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/load","params":{"id":"sl-2"}}');
+  CheckTrue(D.Ok, 'load from disk across servers: ' + D.ErrorMessage);
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"sl-2","text":"hi"}}');
+  CheckTrue(D.Ok and (JsonParse(D.Msg.Result).Root.ObjectGet('assistant').IsValid),
+    'turn after load ok: ' + D.ErrorMessage);
+  LocalServer.Free;
+
+  { 场景 3:不存在 → -32602（对齐 turn/run unknown session 语义）}
+  LocalServer := TAgentServer.Create(Home, @MemWrite);
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/load","params":{"id":"no-such"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown load kind error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'unknown session -> -32602');
+  LocalServer.Free;
+
+  { 场景 4:缺 id → -32602 }
+  LocalServer := TAgentServer.Create(Home, @MemWrite);
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/load","params":{}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing id kind error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'missing id -> -32602');
+  LocalServer.Free;
+end;
+
 procedure TestEventsOnRepeatedCreates;
 var
   D: TJsonRpcDecodeResult;
@@ -1564,6 +1615,7 @@ begin
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
   T.Test('server profile assembly (M13xD7 knife-9)', @TestServerProfileAssembly);
   T.Test('server config applied all-keys (M13 knife-12)', @TestServerConfigApplied);
+  T.Test('session load strict (M12 §4.2 knife-17)', @TestSessionLoad);
   T.Test('auth required before other methods', @TestAuthRequiredBeforeOtherMethods);
   T.Test('auth happy path', @TestAuthHappyPath);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);

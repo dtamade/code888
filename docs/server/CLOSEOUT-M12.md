@@ -77,7 +77,7 @@
 **全部清零。** 诚实记录两点（非挂账，文档债/决策点）：
 
 1. **`docs/server/README.md` 历史叙述未随实现演进**：§2.3 的 `server lsp --port --daemon`、§3.1 的 `StartLspServer(stdio)`、§3.3 建议布局 `code888.server.main.pas` 均为早期占位；实际入口为 `RunLspStdioServer` / `RunAgentDaemon[Uds]`（CONTRACT §6 为权威签名）。README 为阶段导航文档，涉及 M12 现状时以 CONTRACT/ARCHITECTURE 为准，未在收口刀内重写（最小改动原则）。
-2. **CONTRACT §4.2 决策点未落地**：`code888/session/load`（独立 load 方法，需 session 协同，分刀）与 `code888/progress` 通知（可选）——非必达面，保持挂账于 CONTRACT 未实现清单。
+2. **CONTRACT §4.2 决策点**：`code888/session/load` **已落地（刀 17，2026-08-17）**——按 id 严格 load、不存在则错（-32602）、幂等、跨进程磁盘恢复，fork 决策点（beforeTurnId 起复制历史分支）仍挂账（需 session 模块协同分刀）；`code888/progress` 通知（可选）保持挂账——均非必达面。
 
 ## 6. 作者结论
 

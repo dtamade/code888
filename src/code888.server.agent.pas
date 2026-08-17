@@ -527,6 +527,9 @@ var
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
   I, J, K, Ent: Integer;
+  N: Integer;
+  Sess: TSession;
+  Rt: TRuntime;
   PrevNotifier: TAgentServer;
 begin
   AStop := False;
@@ -830,6 +833,72 @@ begin
       FGates.Acquire(SessId);
     try
       CreateOrGet(SessId, Root);
+    finally
+      if FGates <> nil then
+        FGates.Release(SessId);
+    end;
+    B := JsonBuilder(32);
+    B.BeginObject;
+    B.Key('id');
+    B.Str(SessId);
+    B.EndObject;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+    Exit;
+  end;
+
+  if AMsg.Method = 'code888/session/load' then
+  begin
+    { M12 后置刀 §4.2 冻结语义（2026-08-14 升格）：按 id load，不存在则错
+      （对齐 D23 -r 严格语义与 codex thread/resume）；幂等——池内已有直接
+      复用；root 以磁盘记录为准（load 不接受 root 参数）；fork（beforeTurnId
+      起复制历史分支）需 session 模块协同，分刀留挂账 }
+    SessId := '';
+    IdV := P.ObjectGet('id');
+    if IdV.IsValid and (IdV.Kind = jnkString) then
+      SessId := IdV.AsStr.ToString;
+    if SessId = '' then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+        'id is required', AResponse, AHasResponse);
+      GAgentNotifier := PrevNotifier;
+      Exit;
+    end;
+    { 过门闩（对齐 create）：并发 load/create 同 session 磁盘竞争串行化 }
+    if FGates <> nil then
+      FGates.Acquire(SessId);
+    try
+      try
+        { P9 同 CreateOrGet：整体持表锁（SetLength 扩容重分配数组，与其它
+          线程的 FindUnlocked/ReloadEntry 竞争）；池内已有 → 直接复用 }
+        FTableMut.Acquire;
+        try
+          N := FindUnlocked(SessId);
+          if N < 0 then
+          begin
+            Sess := LoadSessionById(FHome, SessId);
+            Rt := TRuntime.Create;
+            N := Length(FEntries);
+            SetLength(FEntries, N + 1);
+            FEntries[N].Id := SessId;
+            FEntries[N].Sess := Sess;
+            FEntries[N].Rt := Rt;
+            FEntries[N].LoadedEvents := Sess.EventCount;
+            BindEntry(N);
+          end;
+        finally
+          FTableMut.Release;
+        end;
+      except
+        on E: ESessionError do
+        begin
+          { NotFound/Corrupt/OpFailed 统一 -32602（对齐 turn/run 的
+            unknown session 语义——客户端无需区分缺失与损坏，重试 create） }
+          RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+            'unknown session: ' + SessId, AResponse, AHasResponse);
+          GAgentNotifier := PrevNotifier;
+          Exit;
+        end;
+      end;
     finally
       if FGates <> nil then
         FGates.Release(SessId);
