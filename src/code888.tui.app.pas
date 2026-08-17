@@ -57,11 +57,26 @@ type
   { 滚动模式：末尾跟随 vs 固定偏移 }
   TTuiScrollMode = (smFollow, smFixed);
 
+  { 滚动输入流（刀 20，锚 grok-build `input/mouse.rs`）：连续滚动事件（同向
+    gap ≤ kScrollGapSec）合并为流，按 16ms cadence 分帧推进（每帧上限 =
+    半视口，高速滚轮/触控板惯性不平移）；单事件 ≤1 cadence 落地（跟手）。
+    纯状态机：进流（TuiDispatch）+ 推进（TuiAdvanceScroll）都是纯函数。 }
+  TTuiScrollStream = record
+    Active: Boolean;
+    Direction: Integer;      { +1/-1；反向 → 断流重开 }
+    Target: Int64;           { 流目标 offset（合并累计；下界 0，上界渲染钳） }
+    StartSec: Double;        { 流开始时刻（保留供未来缓动/诊断） }
+    LastInputSec: Double;    { 上次滚动输入（gap 断流判定） }
+    LastFlushSec: Double;    { 上次推进时刻（cadence 判定） }
+    FlushCap: Int64;         { 每帧上限 = max(1, 半视口)；进流时冻结 }
+  end;
+
   TTuiViewState = record
     Mode: TTuiScrollMode;
     Offset: Int64;       { smFixed：视口首行；smFollow：0 = 末尾 }
     Height: Integer;     { scrollback 区行数（布局注入） }
     Width: Integer;      { wrap 宽度（布局注入） }
+    ScrollStream: TTuiScrollStream;
   end;
 
   TTuiMode = (tmNormal, tmSlashMenu, tmSessionPicker);
@@ -179,6 +194,12 @@ const
   kModalActDiff = 6;     { S44：子树对比（RootCount≥2 且当前根含失败才可达（count=7）） }
   kModalActCount = 7;
 
+  { 滚动输入流（刀 20，锚 grok-build `input/mouse.rs`）：分帧 cadence 16ms
+    （对齐 grok 重绘 cadence 默认）、同向流合并 gap 80ms（对齐 grok
+    STREAM_GAP_MS=80）。单事件 ≤1 cadence 落地，连续流平滑。 }
+  kScrollFrameSec = 0.016;
+  kScrollGapSec = 0.08;
+
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
@@ -197,10 +218,17 @@ function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
 function TuiStateInit: TTuiState;
 
 { Dispatch：Action → 同步状态 + Effects（纯函数；无 IO）。
-  效果数组最大 4（调用方保证容量）。返回 effect 数。 }
+  效果数组最大 4（调用方保证容量）。返回 effect 数。
+  ANowSec < 0 = 立即模式（不滚动流，直接改 offset；测试直调/动画禁用）；
+  ANowSec >= 0 = 滚动输入流模式（taScrollBy/taScrollToRow 进流，16ms 分帧）。 }
 function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
   AArg: Int64; const AArgStr: string;
-  out AEffects: array of TTuiEffect): Integer;
+  out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer;
+
+{ 滚动流推进（刀 20，纯函数）：按 16ms cadence 分帧逼近 Target（半视口/帧
+  上限）；剩余 ≤ 1 cadence → 落地。返回 offset 是否变化。loop 每 tick 调；
+  流结束（Active=false）后不再推进。 }
+function TuiAdvanceScroll(var AState: TTuiState; ANowSec: Double): Boolean;
 
 implementation
 
@@ -283,9 +311,107 @@ begin
   Result.PanelsVisible := True;
 end;
 
+{ 滚动输入流：开流/合并（纯函数；TuiDispatch 滚动分支用，ANowSec >= 0）。
+  同向连续（gap ≤ kScrollGapSec）→ 合并累计 Target；反向/gap 超限/无流 → 开新流。
+  单事件增量 ≤ 半视口时开流即 1 cadence 内落地（跟手）。 }
+procedure ScrollStreamPush(var AState: TTuiState; ADelta: Int64;
+  ANowSec: Double);
+var
+  LDir, LCap: Int64;
+begin
+  with AState.View do
+  begin
+    Mode := smFixed;
+    if ADelta = 0 then
+      Exit;
+    if ADelta < 0 then
+      LDir := -1
+    else
+      LDir := 1;
+    LCap := Height div 2;
+    if LCap < 1 then
+      LCap := 1;
+    if (not ScrollStream.Active) or (ScrollStream.Direction <> LDir) or
+       (ANowSec - ScrollStream.LastInputSec > kScrollGapSec) then
+    begin
+      ScrollStream.Active := True;
+      ScrollStream.Direction := LDir;
+      ScrollStream.Target := Offset + ADelta;
+      if ScrollStream.Target < 0 then
+        ScrollStream.Target := 0;
+      ScrollStream.StartSec := ANowSec;
+      ScrollStream.LastInputSec := ANowSec;
+      ScrollStream.LastFlushSec := ANowSec;
+      ScrollStream.FlushCap := LCap;
+    end
+    else
+    begin
+      { 同向连续：累计到流目标（不动 Offset——分帧推进在 TuiAdvanceScroll）}
+      ScrollStream.Target := ScrollStream.Target + ADelta;
+      if ScrollStream.Target < 0 then
+        ScrollStream.Target := 0;
+      ScrollStream.LastInputSec := ANowSec;
+    end;
+  end;
+end;
+
+{ 滚动流推进（纯函数）：按 16ms cadence 分帧逼近 Target，每帧上限 =
+  FlushCap（半视口，高速滚轮不平移）；剩余 ≤ 1 cadence → 直接落地；
+  慢 tick（elapsed 大）→ 多帧合并推进，天然降级不卡顿。
+  返回 offset 是否变化（调用方据此触发重渲）。 }
+function TuiAdvanceScroll(var AState: TTuiState; ANowSec: Double): Boolean;
+var
+  LDist, LStep, LNeedFrames: Int64;
+  LElapsed, LFrames: Double;
+begin
+  Result := False;
+  with AState.View do
+  begin
+    if not ScrollStream.Active then
+      Exit;
+    LDist := ScrollStream.Target - Offset;
+    if LDist = 0 then
+    begin
+      ScrollStream.Active := False;
+      Exit;
+    end;
+    if ANowSec < ScrollStream.LastFlushSec then
+      Exit;  { 时间回退（防御）}
+    LElapsed := ANowSec - ScrollStream.LastFlushSec;
+    LFrames := LElapsed / kScrollFrameSec;
+    LNeedFrames := (Abs(LDist) + ScrollStream.FlushCap - 1) div ScrollStream.FlushCap;
+    if LFrames >= LNeedFrames then
+    begin
+      { 剩余 ≤ 1 cadence（或已超时）→ 直接落地 }
+      Offset := ScrollStream.Target;
+      ScrollStream.Active := False;
+      Result := True;
+      Exit;
+    end;
+    if LFrames >= 1 then
+    begin
+      LStep := Round(ScrollStream.FlushCap * LFrames);
+      if LDist < 0 then
+        LStep := -LStep;
+      if Abs(LStep) >= Abs(LDist) then
+      begin
+        Offset := ScrollStream.Target;
+        ScrollStream.Active := False;
+      end
+      else
+      begin
+        Offset := Offset + LStep;
+        ScrollStream.LastFlushSec := ScrollStream.LastFlushSec +
+          LFrames * kScrollFrameSec;
+      end;
+      Result := True;
+    end;
+  end;
+end;
+
 function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
   AArg: Int64; const AArgStr: string;
-  out AEffects: array of TTuiEffect): Integer;
+  out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer;
 
   procedure Push(const AKind: TTuiEffectKind; const APayload: string);
   begin
@@ -363,11 +489,15 @@ begin
       end;
     taScrollTop:
       begin
+        { 立即动作必须断流：否则流激活中途回顶，下个 tick 会继续
+          推进旧流目标，画面自走（刀 20 正确性） }
+        AState.View.ScrollStream.Active := False;
         AState.View.Mode := smFixed;
         AState.View.Offset := 0;
       end;
     taScrollBottom:
       begin
+        AState.View.ScrollStream.Active := False;
         AState.View.Mode := smFollow;
         AState.View.Offset := 0;
       end;
@@ -375,22 +505,41 @@ begin
       begin
         if AArg <> 0 then
         begin
-          AState.View.Mode := smFixed;
-          if AState.View.Offset + AArg < 0 then
-            AState.View.Offset := 0
+          if ANowSec < 0 then
+          begin
+            { 立即模式（动画禁用/测试直调）：保持历史语义 }
+            AState.View.ScrollStream.Active := False;
+            AState.View.Mode := smFixed;
+            if AState.View.Offset + AArg < 0 then
+              AState.View.Offset := 0
+            else
+              Inc(AState.View.Offset, AArg);
+          end
           else
-            Inc(AState.View.Offset, AArg);
+            ScrollStreamPush(AState, AArg, ANowSec);
         end;
       end;
     taScrollToRow:
       begin
         { S39 绝对定位：smFixed + 行号（负数 → 顶；上界由渲染层
           ViewRow0 钳到 LMax——与 taScrollBy 同语义，dispatch 不越权） }
-        AState.View.Mode := smFixed;
-        if AArg < 0 then
-          AState.View.Offset := 0
+        if ANowSec < 0 then
+        begin
+          AState.View.ScrollStream.Active := False;
+          AState.View.Mode := smFixed;
+          if AArg < 0 then
+            AState.View.Offset := 0
+          else
+            AState.View.Offset := AArg;
+        end
         else
-          AState.View.Offset := AArg;
+        begin
+          { 滚动流模式：以当前 offset 为基准的相对增量进流（同一状态机）}
+          if AArg < 0 then
+            ScrollStreamPush(AState, -AState.View.Offset, ANowSec)
+          else
+            ScrollStreamPush(AState, AArg - AState.View.Offset, ANowSec);
+        end;
       end;
     taWrapWidth:
       begin

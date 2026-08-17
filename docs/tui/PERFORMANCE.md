@@ -45,11 +45,11 @@
 
 ### 3.1 感知性能差距登记（2026-08-17 用户裁决：性能/UI 锚 grok-build）
 
-渲染帧成本已超 grok-build（§1/§4.1 实测）；**感知性能**剩余差距 = 滚动输入路径：
+渲染帧成本已超 grok-build（§1/§4.1 实测）；感知性能差距 = 滚动输入路径：
 
 - grok `input/mouse.rs`：滚动输入**合并流**——同向连续滚动（gap ≤ 80ms）合流，按 16ms 重绘 cadence **分帧推进**（per-flush delta 上限=半视口/16ms，高速滚轮/触控板惯性不平移）；`scroll_mode.rs` 提供 auto/wheel/trackpad 启发式分类用户设置。
 - code888 现状：`taScrollBy`/`taScrollToRow` 逐事件瞬移（滚轮 3 行/次）；事件驱动立即重渲（单事件跟手）；motion.pas 已有 Ease 缓动库 + `FAnimEnabled` 开关（基础设施就绪）。
-- **差距刀候选（高）**：连续滚动平滑化。权衡点：①「跟手 vs 平滑」——单事件必须立即生效（保跟手），仅**连续事件流**分帧；②门测语义——现有 ~15 处断言「滚动后立即 Offset 变化」，动画化需同步改造测试（推进帧钩子）；③与事件驱动重渲叠加时帧预算降级兜底。落地前按 §2 三步对照重审（`~/projects/grok-build` mouse.rs 为准）。
+- ✅ **DONE（2026-08-17 刀 20）**：滚动输入流分帧落地——`TTuiScrollStream` 纯状态机（app.pas）+ `TuiAdvanceScroll` 纯推进函数：16ms cadence（`kScrollFrameSec`）分帧逼近流目标、半视口/帧上限（高速不平移）、同向 gap ≤ 80ms（`kScrollGapSec`）合并、反向/gap 超限断流重开（未 flush 增量清零，对齐 grok mouse.rs 语义）、剩余 ≤ 1 cadence 直接落地（单事件保跟手）；慢 tick 多帧合并推进天然降级；loop OnTick 时间驱动（流激活期 `TickInterval := 16`，结束恢复自动调度）；立即路径（scrollTop/scrollBottom/拖拽/动画禁用）一律断流防旧流自走；门测 8 项（进流不立即/分帧中间帧/合并/反向清零/gap 断流/半视口上限/禁用立即/toRow 进流 + 立即断流），test_session 57→65。
 
 ## 4. 验收基准（`nextpas.core.bench`，可复现、无公网）
 

@@ -142,6 +142,7 @@ begin
     core EndFrame 的 DiffInto 走「未脏行跳过」快速路径 → 零补丁零输出，
     空闲 CPU 从全量重渲染降到一次整屏 memcpy。}
   LNeed := FNeedRedraw or (FSession.State.Status.State = 'running') or
+    FSession.ScrollStreamActive or
     (FRenderCache = nil) or (not FReplayWanted) or
     (FRenderCache.Width <> Frame.Buffer.Width) or
     (FRenderCache.Height <> Frame.Buffer.Height);
@@ -262,6 +263,15 @@ begin
   if FSession <> nil then
   begin
     FSession.NowSeconds := ElapsedMs / 1000.0;
+    { 刀 20：滚动输入流推进（时间驱动；返回 offset 变化 → 下帧重渲）。
+      流激活期间维持 16ms cadence（对齐 grok-build 重绘 cadence），
+      流结束恢复自动调度（动画 33ms / 空闲 200ms）。 }
+    if FSession.AdvanceScrollStream(FSession.NowSeconds) then
+      FNeedRedraw := True;
+    if FSession.ScrollStreamActive then
+      TickInterval := 16
+    else if TickInterval = 16 then
+      TickInterval := -1;
     if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
     begin
       FSession.SetSnapshot(Snap);

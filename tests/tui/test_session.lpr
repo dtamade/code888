@@ -287,10 +287,13 @@ begin
   Sess.Render(B);
   Sess.ApplyMouse(mkScrollUp, mbLeft, 10, 5, 0);
   CheckTrue(Sess.State.View.Mode = smFixed, 'wheel up -> fixed');
+  { 刀 20：滚动进流分帧——断言前推进（1s → 流落地）}
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(18, Sess.State.View.Offset, 'wheel up scrolls 3 (41-20-3)');
   { 滚轮下滚 3 → 21；再滚 → 24（dispatch 无上钳，渲染层 ViewRow0 钉底） }
   Sess.ApplyMouse(mkScrollDown, mbLeft, 10, 5, 0);
   Sess.ApplyMouse(mkScrollDown, mbLeft, 10, 5, 0);
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(24, Sess.State.View.Offset, 'wheel down accumulates');
   Sess.Free;
   B.Free;
@@ -323,10 +326,13 @@ begin
   Sess.ApplyMouse(mkDown, mbLeft, LTrack, 1, 0);
   Sess.ApplyMouse(mkUp, mbLeft, LTrack, 1, 0);
   CheckTrue(Sess.State.View.Mode = smFixed, 'track click -> fixed');
+  { 刀 20：轨道翻页进流分帧——断言前推进 }
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(0, Sess.State.View.Offset, 'track above -> top');
   { 顶时 thumb=0..9：轨道下方 y=15 → pageDown → 20 }
   Sess.ApplyMouse(mkDown, mbLeft, LTrack, 15, 0);
   Sess.ApplyMouse(mkUp, mbLeft, LTrack, 15, 0);
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(20, Sess.State.View.Offset, 'track below -> page down');
   { 拖拽：回顶后 thumb=0..9；按下 thumb(5) → 拖到 y=10 → OffsetFromDragY }
   Sess.ApplyMouse(mkDown, mbLeft, LTrack, 1, 0);
@@ -364,6 +370,162 @@ begin
   CheckTrue(Pos('░', RowText(B, 5)) > 0, 'scrollbar drawn when overflow');
   Sess.Free;
   B.Free;
+end;
+
+{ 刀 20 滚动输入流门测：统一夹具——Height=30 → FlushCap=15 }
+procedure ScrollStreamSetup(out Sess: TuiSession; out Fx: array of TTuiEffect);
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.ApplyAction(taLayout, 30, '', Fx);
+  Sess.NowSeconds := 0.5;
+end;
+
+{ 进流不立即 + 16ms 分帧中间帧 + 落地精确 + 流结束 }
+procedure TestScrollStreamBasic;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollBy, 45, '', Fx);
+  CheckTrue(Sess.ScrollStreamActive, 'push activates stream');
+  CheckEqual(0, Sess.State.View.Offset, 'push does not jump');
+  { 同刻推进（elapsed=0）→ 不动 }
+  Sess.AdvanceScrollStream(0.5);
+  CheckTrue(Sess.State.View.Offset = 0, 'zero elapsed no move');
+  { 1 cadence（16ms）→ 半视口 15 的中间帧（45 需 3 帧）}
+  Sess.AdvanceScrollStream(0.516);
+  CheckTrue(Sess.ScrollStreamActive, 'mid-frame stream alive');
+  CheckEqual(15, Sess.State.View.Offset, 'frame 1 = cap 15');
+  { 再 2 cadence → 落地精确 45 }
+  Sess.AdvanceScrollStream(0.548);
+  CheckTrue(not Sess.ScrollStreamActive, 'landed stream ends');
+  CheckEqual(45, Sess.State.View.Offset, 'landed exact target');
+  Sess.Free;
+end;
+
+{ 同向连续（gap ≤ 80ms）→ 合并累计 Target；合并期间不动 }
+procedure TestScrollStreamMerge;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollBy, 10, '', Fx);
+  Sess.NowSeconds := 0.53;  { gap 0.03 < 0.08 }
+  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  CheckTrue(Sess.State.View.Offset = 0, 'merge does not jump');
+  Sess.AdvanceScrollStream(1.0);
+  CheckEqual(15, Sess.State.View.Offset, 'same-dir merges target');
+  CheckTrue(not Sess.ScrollStreamActive, 'merged stream ends');
+  Sess.Free;
+end;
+
+{ 反向输入 → 断流开新流；未 flush 增量清零（基准=已渲染 offset，对齐
+  grok-build mouse.rs）}
+procedure TestScrollStreamReverse;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollBy, 45, '', Fx);
+  Sess.AdvanceScrollStream(0.516);  { flush 15，未 flush 30 }
+  CheckEqual(15, Sess.State.View.Offset, 'pre-reverse flushed 15');
+  Sess.NowSeconds := 0.53;
+  Sess.ApplyAction(taScrollBy, -50, '', Fx);  { 反向 → 新流 Target = 15-50 → 0 }
+  CheckEqual(15, Sess.State.View.Offset, 'reverse opens new stream');
+  Sess.AdvanceScrollStream(1.0);
+  CheckEqual(0, Sess.State.View.Offset, 'unflushed delta dropped (grok semantics)');
+  Sess.Free;
+end;
+
+{ gap 超限（> 80ms）→ 断流开新流：旧目标丢弃，基准=当前 offset }
+procedure TestScrollStreamGap;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollBy, 10, '', Fx);
+  Sess.NowSeconds := 0.6;  { gap 0.1 > 0.08 }
+  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  Sess.AdvanceScrollStream(1.0);
+  CheckEqual(5, Sess.State.View.Offset, 'gap breaks stream, old target dropped');
+  Sess.Free;
+end;
+
+{ 半视口上限：单帧 ≤ FlushCap（高速滚轮不平移），多帧累计精确 }
+procedure TestScrollStreamCap;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollBy, 100, '', Fx);
+  Sess.AdvanceScrollStream(0.516);  { 1 cadence }
+  CheckEqual(15, Sess.State.View.Offset, 'single frame capped at half viewport');
+  Sess.AdvanceScrollStream(1.0);
+  CheckEqual(100, Sess.State.View.Offset, 'multi-frame accumulates exact');
+  Sess.Free;
+end;
+
+{ 动画禁用 → 立即模式（不进流），scrollBy/scrollToRow 都立即 }
+procedure TestScrollStreamDisabled;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.AnimationsEnabled := False;
+  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  CheckTrue(not Sess.ScrollStreamActive, 'disabled: no stream');
+  CheckEqual(5, Sess.State.View.Offset, 'disabled: scrollBy instant');
+  Sess.ApplyAction(taScrollBy, -2, '', Fx);
+  CheckEqual(3, Sess.State.View.Offset, 'disabled: negative instant');
+  Sess.ApplyAction(taScrollToRow, 50, '', Fx);
+  CheckEqual(50, Sess.State.View.Offset, 'disabled: toRow instant');
+  Sess.Free;
+end;
+
+{ taScrollToRow 进流（绝对定位走同一状态机）：正/负（到顶）}
+procedure TestScrollStreamToRow;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollToRow, 40, '', Fx);
+  CheckTrue(Sess.ScrollStreamActive, 'toRow activates stream');
+  CheckEqual(0, Sess.State.View.Offset, 'toRow does not jump');
+  Sess.AdvanceScrollStream(1.0);
+  CheckEqual(40, Sess.State.View.Offset, 'toRow lands exact');
+  Sess.NowSeconds := 1.5;
+  Sess.ApplyAction(taScrollToRow, -1, '', Fx);  { 负 → 顶 }
+  Sess.AdvanceScrollStream(2.0);
+  CheckEqual(0, Sess.State.View.Offset, 'toRow negative -> top');
+  Sess.Free;
+end;
+
+{ 立即动作（scrollTop/scrollBottom）断流：流激活中途打断不回走 }
+procedure TestScrollStreamInstantBreak;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollBy, 45, '', Fx);
+  Sess.ApplyAction(taScrollTop, 0, '', Fx);
+  CheckTrue(not Sess.ScrollStreamActive, 'scrollTop breaks stream');
+  CheckEqual(0, Sess.State.View.Offset, 'scrollTop instant');
+  Sess.ApplyAction(taScrollBy, 45, '', Fx);
+  Sess.ApplyAction(taScrollBottom, 0, '', Fx);
+  CheckTrue(not Sess.ScrollStreamActive, 'scrollBottom breaks stream');
+  CheckTrue(Sess.State.View.Mode = smFollow, 'scrollBottom -> follow');
+  { 断流后推进不得复活旧流 }
+  Sess.AdvanceScrollStream(2.0);
+  CheckTrue(Sess.State.View.Offset = 0, 'broken stream stays dead');
+  Sess.Free;
 end;
 
 { 任一可见行含子串（渲染断言辅助；位置敏感断言易被布局版本击碎） }
@@ -1490,14 +1652,20 @@ var
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
+  { 刀 20：滚动进流分帧——动作间推进模拟真实时序（同刻连发 = 合并流，
+    反向清零，对齐 grok-build mouse.rs）}
   Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  Sess.AdvanceScrollStream(1.0);
   Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
   CheckTrue(Sess.State.View.Offset = 4, 'up scrolls one line');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
   CheckTrue(Sess.State.View.Offset = 5, 'down scrolls one line');
   { 有内容时 ↑↓ 属于编辑器（多行光标），不滚动 }
   Sess.ApplyAction(taTypeChar, 0, 'abc', Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
   CheckTrue(Sess.State.View.Offset = 5, 'typed: up stays (editor owns)');
   Sess.Free;
 end;
@@ -1938,24 +2106,30 @@ begin
   Sess.Render(B);
   { follow 起始 → 视口顶在末块 a3（根 u3） }
   CheckTrue(Sess.State.View.Mode = smFollow, 'starts follow');
-  { Alt+↑：u3 → u2（块 2，首行 2） }
+  { Alt+↑：u3 → u2（块 2，首行 2）——刀 20：跳转进流分帧，断言前推进 }
   Sess.ApplyEvent(KeyCodeEvent(kcUp, [kmAlt]).Key, Fx);
   CheckTrue(Sess.State.View.Mode = smFixed, 'alt-up fixed');
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(2, Sess.State.View.Offset, 'alt-up root2 row');
   { Alt+↑：u2 → u1（行 0） }
   Sess.ApplyEvent(KeyCodeEvent(kcUp, [kmAlt]).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(0, Sess.State.View.Offset, 'alt-up root1 row');
   { Alt+↑ 边界：不回绕 }
   Sess.ApplyEvent(KeyCodeEvent(kcUp, [kmAlt]).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(0, Sess.State.View.Offset, 'alt-up first no-op');
   { Alt+↓：u1 → u2（行 2） }
   Sess.ApplyEvent(KeyCodeEvent(kcDown, [kmAlt]).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(2, Sess.State.View.Offset, 'alt-down root2 row');
   { Alt+↓：u2 → u3（行 4） }
   Sess.ApplyEvent(KeyCodeEvent(kcDown, [kmAlt]).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(4, Sess.State.View.Offset, 'alt-down root3 row');
   { Alt+↓ 边界：不回绕 }
   Sess.ApplyEvent(KeyCodeEvent(kcDown, [kmAlt]).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(4, Sess.State.View.Offset, 'alt-down last no-op');
   Sess.Free;
   B.Free;
@@ -2001,7 +2175,8 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual('', Sess.State.ModalRoot, 'modal closed after jump');
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump -> fixed');
-  { 失败块 = t1（块 2，首行 2） }
+  { 失败块 = t1（块 2，首行 2）——刀 20：跳转进流分帧，断言前推进 }
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(2, Sess.State.View.Offset, 'jump to failed block row');
   Sess.Free;
   B.Free;
@@ -2156,6 +2331,8 @@ begin
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump fixed');
   { 命中 V[0]=a2（块 2 首行 2）；规格书 §3.2 原文 Offset=3 系与
     TestModalJumpFail fixture 混淆，实测为 BlockStartRow(2)=2 }
+  { 刀 20：跳转进流分帧，断言前推进 }
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(2, Sess.State.View.Offset, 'jump to bash block row');
   { 场景乙：重开 → 零命中 no-op + Esc 两段 }
   CheckTrue(Sess.ModalOpenRoot('u1'), 'reopen');
@@ -2287,6 +2464,8 @@ begin
   CheckTrue(not Sess.State.ModalSearchOpen, 'implicit search closed');
   CheckTrue(Sess.State.View.Mode = smFixed, 'implicit fixed');
   { 命中 V[0]=a1（块 1 首行 1）→ 跳 t1？不：V[0]=Nodes[1]=a2 tooluse 块 1 }
+  { 刀 20：跳转进流分帧，断言前推进 }
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(1, Sess.State.View.Offset, 'implicit jump to hit block');
   { 重开 → 'zz' 零命中 Enter no-op }
   CheckTrue(Sess.ModalOpenRoot('a1续跑'), 'implicit reopen');
@@ -2521,6 +2700,8 @@ begin
   CheckTrue(not Sess.State.ModalDiffOpen, 'jump closes diff');
   CheckTrue(not Sess.State.ModalDiffResult, 'jump closes result');
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump fixed');
+  { 刀 20：跳转进流分帧，断言前推进 }
+  Sess.AdvanceScrollStream(1.0);
   CheckEqual(2, Sess.State.View.Offset, 'jump to dropped node block row 2');
   { 9) Esc 两段 + S22 第三段 }
   CheckTrue(Sess.ModalOpenRoot('u1'), 'reopen');
@@ -2691,6 +2872,14 @@ begin
   T.Test('scroll wheel (S21)', @TestScrollWheel);
   T.Test('scroll track click/drag (S21)', @TestScrollTrack);
   T.Test('scrollbar auto hide (S21)', @TestScrollbarAutoHide);
+  T.Test('scroll stream basic (k20)', @TestScrollStreamBasic);
+  T.Test('scroll stream merge (k20)', @TestScrollStreamMerge);
+  T.Test('scroll stream reverse (k20)', @TestScrollStreamReverse);
+  T.Test('scroll stream gap (k20)', @TestScrollStreamGap);
+  T.Test('scroll stream cap (k20)', @TestScrollStreamCap);
+  T.Test('scroll stream disabled (k20)', @TestScrollStreamDisabled);
+  T.Test('scroll stream to row (k20)', @TestScrollStreamToRow);
+  T.Test('scroll stream instant break (k20)', @TestScrollStreamInstantBreak);
   T.Test('recent picker (S24)', @TestRecentPicker);
   T.Test('completion path (S33)', @TestCompletionPath);
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);

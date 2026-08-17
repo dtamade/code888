@@ -94,7 +94,7 @@
 
 | 面 | grok-build 机制（实证） | code888 现状 | 差距 / 建议 |
 |----|------------------------|--------------|-------------|
-| 滚动输入流 | `input/mouse.rs`：滚动输入合并流——16ms 重绘 cadence 分帧推进（per-flush delta 上限=半视口/16ms）、同向流 80ms gap 合并、wheel/trackpad 启发式分类（`scroll_mode.rs`：auto/wheel/trackpad 三档设置） | `taScrollBy`/`taScrollToRow` 逐事件瞬移（滚轮 3 行/次），事件驱动立即重渲（跟手）；motion.pas 已有 Ease 缓动库 + FAnimEnabled 开关 | **高速滚动感知差距**（刀候选·高）：连续滚动瞬移 vs grok 分帧平滑。改动画需权衡「跟手 vs 平滑」；现有 ~15 处门测断言「滚动后立即 Offset 变化」，动画化需同步改造测试语义 |
+| 滚动输入流 | `input/mouse.rs`：滚动输入合并流——16ms 重绘 cadence 分帧推进（per-flush delta 上限=半视口/16ms）、同向流 80ms gap 合并、wheel/trackpad 启发式分类（`scroll_mode.rs`：auto/wheel/trackpad 三档设置） | **已覆盖（2026-08-17 刀 20）**：`TTuiScrollStream` 纯状态机（app.pas）+ `TuiAdvanceScroll` 时间驱动推进——16ms cadence 分帧、半视口/帧上限、同向 gap ≤ 80ms 合并、反向/gap 超限断流重开（未 flush 增量清零对齐 grok）、剩余 ≤ 1 cadence 落地保跟手；立即路径（scrollTop/Bottom/拖拽/动画禁用）断流；门测 8 项 | 无（wheel/trackpad 启发式分类暂不引入——终端触控板事件与滚轮同源，差异收益低） |
 | OSC8 超链接 | `render/osc8.rs`（1829 行）：工具输出/路径渲染为终端可点击超链接（OSC 8 序列 + 点击路由） | code888/core 完全无（cell 模型无 link 字段，编码层无 OSC8） | **明确差距**（刀候选·中）：需 core 反哺（cell link 字段 + 编码层 OSC8 + 点击打开），worktree 流程 |
 | 滚动条 | `render/scrollbar.rs`（521 行）：1 列轨道 + thumb + 轨道点击跳转（顶/底/居中） | **已覆盖**：core `IScrollbar` 数学 + S21 槽位/渲染/轨道点击/拖拽（theme Scrollbar/ScrollbarThumb 色） | 无 |
 | 文本选择 | `appearance/text_selection.rs` + 鼠标拖选 | **已覆盖**：`code888.tui.selection`（SGR mouse 拖选 + SelectedText） | 无（细节差异可在需求驱动时对齐） |

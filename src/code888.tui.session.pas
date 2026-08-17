@@ -173,6 +173,12 @@ type
     { 按当前状态绘制到 ABuf（终端画面；内部同步布局/宽度） }
     procedure Render(ABuf: TBuffer);
 
+    { 刀 20：滚动输入流推进（loop 每 tick 调；返回 offset 是否变化——
+      变了需重渲）。ANowSec = 渲染时钟（秒）。 }
+    function AdvanceScrollStream(ANowSec: Double): Boolean;
+    { 刀 20：滚动流激活（loop 据此维持 16ms cadence + 持续重渲） }
+    function ScrollStreamActive: Boolean;
+
     property State: TTuiState read FState;
     { 视口首行块折叠开关（滚动焦点 Enter 展开交互，S12） }
     function ToggleFoldAtRow0: Boolean;
@@ -290,6 +296,16 @@ begin
   FTree := TuiBuildTree(ASnap);
   FState.View.Mode := smFollow;
   FState.View.Offset := 0;
+end;
+
+function TuiSession.AdvanceScrollStream(ANowSec: Double): Boolean;
+begin
+  Result := TuiAdvanceScroll(FState, ANowSec);
+end;
+
+function TuiSession.ScrollStreamActive: Boolean;
+begin
+  Result := FState.View.ScrollStream.Active;
 end;
 
 function TuiSession.ViewRow0(AHeight: Integer): Int64;
@@ -524,6 +540,8 @@ begin
   LRegion.Total := FModel.TotalRows;
   LRegion.Visible := FViewH;
   LRegion.Offset := ViewRow0(FViewH);
+  { 拖拽直接改 offset（立即语义）：断流，避免旧流后续 tick 覆盖拖拽结果 }
+  FState.View.ScrollStream.Active := False;
   FState.View.Mode := smFixed;
   { OffsetFromDragY 内部已钳制到 [0, Total-Visible]，无需再 clamp }
   FState.View.Offset := FScrollCtrl.OffsetFromDragY(LRegion, LTrack, AY);
@@ -1679,7 +1697,13 @@ function TuiSession.ApplyAction(AAction: TTuiAction; AArg: Int64;
   const AArgStr: string; out AEffects: array of TTuiEffect): Integer;
 var
   LI: Integer;
+  LNowSec: Double;
 begin
+  { 刀 20：滚动输入流时间注入——动画开启传渲染时钟（进流分帧）；
+    关闭 → -1 立即模式（滚动瞬移，对齐历史语义） }
+  LNowSec := -1;
+  if FAnimEnabled then
+    LNowSec := FNowSeconds;
   { S19：编辑类 action 直接路由进 core IInputEditor（避免镜像双写），
      slash 状态由 SyncComposerFromEditor 统一重建；dispatch 类不 sync
      （dispatch 内部管理 slash 状态，sync 会把退出/清空还原） }
@@ -1716,7 +1740,7 @@ begin
       end;
     taEnter:
       begin
-        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
         { 发送后 dispatch 清空镜像 → 同步清空 editor }
         if FState.Composer.Input.Text = '' then
           FEditor.Clear;
@@ -1728,7 +1752,7 @@ begin
           （否则残留 '/' 使下次菜单输入成 '//quit' 无法解析——S38 实测）；
           optimize 除外——S33b 契约：参数 = 被优化原文，回填前保留
           （失败保留原文 / 成功 undo 恢复原文） }
-        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
         if (FState.Composer.Input.Text = '') and
           (TuiCommandParse(AArgStr) <> tcOptimize) then
           FEditor.Clear;
@@ -1740,24 +1764,24 @@ begin
         case AArg of
           kModalActCopy: ModalCopy;
           kModalActExport: ModalExport;
-          kModalActSearch: TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+          kModalActSearch: TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
           kModalActJumpFail: ModalJumpToFail(AEffects);
           kModalActDiff:
             begin
               { S44：开对比子模态并重建候选（dispatch 清搜索态；候选重建是
                  ModalDiffSel 唯一真源——reducer 只设兜底 0） }
-              TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+              TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
               RebuildDiffCandidates;
             end;
         else
-          Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+          Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
         end;
       end;
     taSlashTab:
       begin
         { 补全 filter 后回写 editor（dispatch 只管状态镜像；editor 是唯一
           输入真源，ApplyEvent 的 slash Tab 分支传选中名进来） }
-        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
         FEditor.Clear;
         LI := 0;
         while LI < UTF8Length('/' + FState.SlashFilter) do
@@ -1768,7 +1792,7 @@ begin
         SyncComposerFromEditor;
       end;
     else
-      Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects);
+      Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
   end;
 end;
 
