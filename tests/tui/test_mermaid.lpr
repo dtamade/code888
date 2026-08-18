@@ -78,6 +78,14 @@ begin
   CheckTrue(Pos('▼', LJoined) > 0, 'arrow present（TD 向下）');
   CheckTrue(Pos('是', LJoined) > 0, 'pipe label 是');
   CheckTrue(Pos('否', LJoined) > 0, 'pipe label 否');
+  { 刀 27 顺带：dotted 箭头 `-.->` 真正渲染成点线（FindEdgeOp
+    字符序修正 + IsDotted 渲染等效） }
+  A := TuiMermaidRender('graph TD'#10'  X -.-> Y');
+  CheckTrue(A.OK, 'dotted edge ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('┆', LJoined) > 0, 'dotted vertical ┆（点线）');
 end;
 
 { sequenceDiagram：参与者盒 + 消息 + note 框 }
@@ -380,8 +388,66 @@ begin
   CheckTrue(Pos('▲', LJoined) > 0, 'lr back-arrow ▲（底母线进入）');
 end;
 
+{ 刀 27 — 自环边：A-->A 盒外绕行（TD/LR/RL 盒下环 / BT 盒上环）不画穿盒 }
+procedure TestSelfLoop;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
 begin
-  T := TTestSuite.Create('tui mermaid (k26)');
+  A := TuiMermaidRender('graph TD'#10'  A --> A');
+  CheckTrue(A.OK, 'td self-loop ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╰', LJoined) > 0, 'td loop corner1 ╰');
+  CheckTrue(Pos('╯', LJoined) > 0, 'td loop corner2 ╯');
+  CheckTrue(Pos('▲', LJoined) > 0, 'td loop head ▲（指回盒底）');
+  CheckTrue(Pos('┬', LJoined) > 0, 'td exit junction ┬（底框接出）');
+  A := TuiMermaidRender('graph TD'#10'  A -->|again| A');
+  CheckTrue(A.OK, 'td self-loop label ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('again', LJoined) > 0, 'td self-loop label again');
+  A := TuiMermaidRender('graph TD'#10'  A --> A'#10'  A --> B');
+  CheckTrue(A.OK, 'td self-loop + forward ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('▲', LJoined) > 0, 'td loop head ▲');
+  CheckTrue(Pos('▼', LJoined) > 0, 'td forward head ▼');
+  CheckTrue(Pos('B', LJoined) > 0, 'td B box');
+  { 共存：正向边不覆盖自环角标（左对齐布局下 XS<>XD 的 Z 形边
+    中段连接点本就会出 ┼——既有行为，不在此断言） }
+  CheckTrue(Pos('╰', LJoined) > 0, 'td loop corner survives forward edge');
+  CheckTrue(Pos('╯', LJoined) > 0, 'td loop corner2 survives forward edge');
+  A := TuiMermaidRender('flowchart LR'#10'  A --> A'#10'  A --> B');
+  CheckTrue(A.OK, 'lr self-loop ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('▲', LJoined) > 0, 'lr loop head ▲（盒下环）');
+  CheckTrue(Pos('▶', LJoined) > 0, 'lr forward head ▶');
+  A := TuiMermaidRender('flowchart BT'#10'  A --> A'#10'  A --> B');
+  CheckTrue(A.OK, 'bt self-loop ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('▼', LJoined) > 0, 'bt loop head ▼（盒上环指回盒顶）');
+  CheckTrue((Pos('╭', LJoined) > 0) or (Pos('╮', LJoined) > 0),
+    'bt loop corners ╭/╮');
+  { dotted 自环：`-.->` 渲染 ╎/╌ 点线环（mlDashed ≡ mlDotted 渲染等效） }
+  A := TuiMermaidRender('graph TD'#10'  A -.-> A');
+  CheckTrue(A.OK, 'td dotted self-loop ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╎', LJoined) > 0, 'td dotted loop vertical ╎');
+end;
+
+begin
+  T := TTestSuite.Create('tui mermaid (k27)');
   T.Test('kind of', @TestKindOf);
   T.Test('minimal graph', @TestMinimalGraph);
   T.Test('flowchart shapes', @TestFlowchartShapes);
@@ -393,6 +459,7 @@ begin
   T.Test('subgraph', @TestSubgraph);
   T.Test('direction', @TestDirection);
   T.Test('back edge', @TestBackEdge);
+  T.Test('self loop', @TestSelfLoop);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('oversize', @TestOversize);
   T.Test('empty', @TestEmpty);

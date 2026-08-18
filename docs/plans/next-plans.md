@@ -47,6 +47,8 @@
 
 7. **mermaid 布线完整化**（渲染面·中）：direction 四轨 + 环反向边 ✅ **DONE（2026-08-18 刀 26）**——`TMermaidDir` 扩四值（mdTD/mdBT/mdLR/mdRL）：**BT/RL 语义 = rank 处理序反转**（BT rank0 最底、RL rank0 最右；等效 grok 整画布翻面但规避字符镜像/中文正读）+ 锚点镜像（BT 源顶出目标底入 / RL 源左出目标右入）+ head glyph 端序对调（▲/▼、◀/▶、△/▽、◁/▷ 按四轨）+ BT 头位置盒外（LCyD+1）与 Z 形水平段让位；**环反向边绕行母线**（锚 grok route_back/route_back_lr：TD/BT 右侧母线列、LR/RL 底部母线行，画布扩边 1，头 ◀/▲ 进入目标）——修复环图（`A→B→A` 等）收尾边静默丢边；布局反向判定与 Anchors OK 公式逐方向精确一致（防正常边误扩边）；门测 14→**15**（direction 加 BT B 顶 A 底 + ▲、RL X 右；back edge TD ◀ / LR ▲）；全量 test-tui 21 套件 + make test 36 套件全绿；**自环边**（需 extra_h 盒下预留 + route_self）、反向边多母线分层、跨组+反向组合挂账
 
+8. **mermaid 自环边**（渲染面·中）：`A --> A` 盒外绕行 ✅ **DONE（2026-08-18 刀 27）**——布局预留（锚 grok `extra_h`/`box_w.max(7)`/`self_label_w`）：自环节点盒下 2 行绕行区（行高/列高含扩，四方向）+ 盒最窄 7 + 标签右扩 2+标签宽；绘制 `DrawSelfLoop`：**TD/LR/RL 盒下环**（底框 `┬` 接出 → `│` → `╰` → `─` → `╯` → `▲` 指回盒底，锚 grok route_self 原样）、**BT 盒上环**（顶框 `┴` → `╭` → `╮` → `▼` 指回盒顶 = grok 翻面后等效形态）；dotted 环 `╎/╌`；两遍布线循环前拦截（修复既有「画穿盒竖线/静默丢」）；**顺带修复两处既有潜伏 bug**：FindEdgeOp `-.->` 字符序错误（查 `--.>` → 点线箭头永不匹配、`-> Y` 沦为节点）改查 `.- >`；`mlDashed` 不渲染点线（渲染判定仅认 mlDotted）→ `IsDotted` 统一两值——`X -.-> Y` 现在真正渲染 `┆` 点线；门测 15→**16**（self loop 六断言组：TD ╰╯▲┬/标签/共存/ LR ▲+▶ / BT ▼+╭╮ / dotted ╎ + flowchart shapes 加 `X -.-> Y` ┆）；全量 test-tui 21 套件 + make test 36 套件全绿；LR/RL 自环右侧/左侧化（mermaid JS 语义）、自环+subgraph 组合、反向边多母线分层挂账
+
 > 每刀仍走「摸底 → 对照（grok-build 优先）→ 实现 → 门测 → 全量 → ROADMAP §8 登记 → 提交」。
 
 ## 推荐开工序

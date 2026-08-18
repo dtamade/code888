@@ -504,6 +504,13 @@ begin
     Result := mlSolid;
 end;
 
+{ 线型是否渲染为点线（flowchart `-.->` 语义即点线；er/class 关系
+  用 mlDotted——两值在渲染层等效） }
+function IsDotted(const AK: TMermaidLineKind): Boolean; inline;
+begin
+  Result := (AK = mlDotted) or (AK = mlDashed);
+end;
+
 { 边操作符扫描：`-->` `---` `-.->` `==>` `--text-->` 等。
   返回操作符字符区间（闭区间）。找不到 → False。 }
 function FindEdgeOp(const S: string; out AOpFrom, AOpTo: Integer;
@@ -524,8 +531,8 @@ begin
         AKind := mlSolid; AHead := mhArrow;
         Exit(True);
       end;
-      if (I + 4 <= System.Length(S)) and (S[I + 1] = '-') and
-        (S[I + 2] = '.') and (S[I + 3] = '>') then
+      if (I + 4 <= System.Length(S)) and (S[I + 1] = '.') and
+        (S[I + 2] = '-') and (S[I + 3] = '>') then
       begin
         AOpFrom := I; AOpTo := I + 3;
         AKind := mlDashed; AHead := mhArrow;
@@ -1343,6 +1350,81 @@ begin
   end;
 end;
 
+{ 自环边（From=Dest，锚 grok route_self）：盒外绕行一圈回盒。
+  TD/LR/RL：盒下环（底框 ┬ 接出 → 下 1 → ╰ → 横走 → ╯ → ▲ 头指回盒底）；
+  BT：盒上环（顶框 ┴ 接出 → 上 1 → ╭ → 横走 → ╮ → ▼ 头指回盒顶）
+  ——= grok 整画布翻面后的形态，等效。留位由 LayoutFlowchart 的
+  LExtra/盒最窄 7 保证；标签放盒右侧、头行（锚 grok self_label_w）。 }
+procedure DrawSelfLoop(var C: TCanvas; const G: TMermaidGraph;
+  E: Integer);
+var
+  N: Integer;
+  LEdge: Integer;   { 出线框边行（BT=顶、其余=底） }
+  LExitX, LRetX, LX: Integer;
+  LV, LH: string;
+  LCorner1, LCorner2, LHead: string;
+  LCap: string;
+begin
+  N := G.Edges[E].From;
+  LExitX := G.Nodes[N].X + (G.Nodes[N].W div 2) + 1;
+  LRetX := G.Nodes[N].X + G.Nodes[N].W - 2;
+  if LRetX <= LExitX then
+    Exit;   { 盒过窄（布局已保证 ≥7，双保险） }
+  if G.Dir = mdBT then
+  begin
+    LEdge := G.Nodes[N].Y;
+    LCorner1 := '╭';   { 下→右 }
+    LCorner2 := '╮';   { 左→下 }
+    LHead := '▼';
+  end
+  else
+  begin
+    LEdge := G.Nodes[N].Y + G.Nodes[N].H - 1;
+    LCorner1 := '╰';   { 上→右 }
+    LCorner2 := '╯';   { 左→上 }
+    LHead := '▲';
+  end;
+  if IsDotted(G.Edges[E].Kind) then
+  begin
+    LV := '╎';
+    LH := '╌';
+  end
+  else
+  begin
+    LV := '│';
+    LH := '─';
+  end;
+  if G.Dir = mdBT then
+  begin
+    CvSet(C, LExitX, LEdge, '┴');
+    CvSet(C, LExitX, LEdge - 1, LV);
+    CvSet(C, LExitX, LEdge - 2, LCorner1);
+    for LX := LExitX + 1 to LRetX - 1 do
+      CvSet(C, LX, LEdge - 2, LH);
+    CvSet(C, LRetX, LEdge - 2, LCorner2);
+    CvSet(C, LRetX, LEdge - 1, LHead);
+  end
+  else
+  begin
+    CvSet(C, LExitX, LEdge, '┬');
+    CvSet(C, LExitX, LEdge + 1, LV);
+    CvSet(C, LExitX, LEdge + 2, LCorner1);
+    for LX := LExitX + 1 to LRetX - 1 do
+      CvSet(C, LX, LEdge + 2, LH);
+    CvSet(C, LRetX, LEdge + 2, LCorner2);
+    CvSet(C, LRetX, LEdge + 1, LHead);
+  end;
+  { 自环标签：盒右侧、头行 }
+  if G.Edges[E].Caption <> '' then
+  begin
+    LCap := TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth);
+    if G.Dir = mdBT then
+      CvSet(C, G.Nodes[N].X + G.Nodes[N].W + 1, LEdge - 1, LCap)
+    else
+      CvSet(C, G.Nodes[N].X + G.Nodes[N].W + 1, LEdge + 1, LCap);
+  end;
+end;
+
 { TD 布线：源底 → 通道中点 → 目的顶。两遍：先画线（掩码 + dotted
   文本 + 标签 + 卡度），再统一画两端头 glyph——同源多边共用锚点格
   时，头字符不被后画边的线覆盖。 }
@@ -1422,6 +1504,11 @@ begin
   { 第一遍：线 + 标签 }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
+    if G.Edges[E].From = G.Edges[E].Dest then
+    begin
+      DrawSelfLoop(C, G, E);
+      Continue;
+    end;
     Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
     if LOK then
     begin
@@ -1442,7 +1529,7 @@ begin
         CvLineV(C, LCxD, LMidY, LHeadY);
       end;
       { dotted 线文本覆盖 }
-      if G.Edges[E].Kind = mlDotted then
+      if IsDotted(G.Edges[E].Kind) then
       begin
         if (LCxS = LCxD) then
         begin
@@ -1484,7 +1571,7 @@ begin
       CvLineV(C, LBusX, LSy, LTy);
       CvLineH(C, LTy, G.Nodes[G.Edges[E].Dest].X +
         G.Nodes[G.Edges[E].Dest].W, LBusX);
-      if G.Edges[E].Kind = mlDotted then
+      if IsDotted(G.Edges[E].Kind) then
       begin
         for LCX := G.Nodes[G.Edges[E].From].X +
           G.Nodes[G.Edges[E].From].W to LBusX do
@@ -1513,6 +1600,8 @@ begin
   { 第二遍：两端头 glyph（最后统一画，覆盖线文本） }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
+    if G.Edges[E].From = G.Edges[E].Dest then
+      Continue;   { 自环头已在 DrawSelfLoop 画完 }
     Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
     if LOK then
     begin
@@ -1628,6 +1717,11 @@ begin
   { 第一遍：线 + 标签 }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
+    if G.Edges[E].From = G.Edges[E].Dest then
+    begin
+      DrawSelfLoop(C, G, E);
+      Continue;
+    end;
     Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
     if LOK then
     begin
@@ -1642,7 +1736,7 @@ begin
         CvLineV(C, LMidX, LCyS, LCyD);
         CvLineH(C, LCyD, LMidX, LCxD);
       end;
-      if G.Edges[E].Kind = mlDotted then
+      if IsDotted(G.Edges[E].Kind) then
       begin
         if (LCyS = LCyD) then
         begin
@@ -1689,7 +1783,7 @@ begin
       CvLineH(C, LBusY, LSx, LTx);
       CvLineV(C, LTx, G.Nodes[G.Edges[E].Dest].Y +
         G.Nodes[G.Edges[E].Dest].H, LBusY);
-      if G.Edges[E].Kind = mlDotted then
+      if IsDotted(G.Edges[E].Kind) then
       begin
         for LRow := G.Nodes[G.Edges[E].From].Y +
           G.Nodes[G.Edges[E].From].H to LBusY do
@@ -1716,6 +1810,8 @@ begin
   { 第二遍：两端头 glyph（最后统一画） }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
+    if G.Edges[E].From = G.Edges[E].Dest then
+      Continue;   { 自环头已在 DrawSelfLoop 画完 }
     Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
     if LOK then
     begin
@@ -1765,6 +1861,9 @@ var
   LCapW: Integer;
   LRI: Integer;
   LHasBack: Boolean;
+  LExtra: array of Integer;   { 自环节点盒外绕行区：盒下（TD/LR/RL）
+    或盒上（BT）2 行 }
+  LLabExt: array of Integer;  { 自环标签右扩列数（2 + 标签显示宽） }
 begin
   Result := False;
   N := System.Length(G.Nodes);
@@ -1774,6 +1873,31 @@ begin
     if G.Nodes[I].Rank > LMaxRank then
       LMaxRank := G.Nodes[I].Rank;
   NodeSizes(G);
+  { 自环边（From=Dest，锚 grok extra_h/box_w.max(7)/self_label_w）：
+    盒下预留 2 行绕行区 + 盒最窄 7（route_self 需 ret_x > exit_x）
+    + 标签右扩 2+标签宽（放盒右侧头行） }
+  SetLength(LExtra, N);
+  SetLength(LLabExt, N);
+  for I := 0 to N - 1 do
+  begin
+    LExtra[I] := 0;
+    LLabExt[I] := 0;
+  end;
+  for E := 0 to System.Length(G.Edges) - 1 do
+    if G.Edges[E].From = G.Edges[E].Dest then
+    begin
+      I := G.Edges[E].From;
+      LExtra[I] := 2;
+      if G.Nodes[I].W < 7 then
+        G.Nodes[I].W := 7;
+      if G.Edges[E].Caption <> '' then
+      begin
+        LCapW := Integer(StringDisplayWidth(TruncateToWidth(
+          G.Edges[E].Caption, kMermaidLabelWidth)));
+        if LCapW + 2 > LLabExt[I] then
+          LLabExt[I] := LCapW + 2;
+      end;
+    end;
   { by_rank 分组 }
   SetLength(LByRank, LMaxRank + 1);
   for I := 0 to LMaxRank do
@@ -1811,9 +1935,12 @@ begin
       begin
         G.Nodes[LByRank[LRI][I]].X := LX;
         G.Nodes[LByRank[LRI][I]].Y := LY;
-        Inc(LY, G.Nodes[LByRank[LRI][I]].H + kGapY);
-        if G.Nodes[LByRank[LRI][I]].W > LColW then
-          LColW := G.Nodes[LByRank[LRI][I]].W;
+        Inc(LY, G.Nodes[LByRank[LRI][I]].H +
+          LExtra[LByRank[LRI][I]] + kGapY);
+        if G.Nodes[LByRank[LRI][I]].W + LLabExt[LByRank[LRI][I]] > LColW
+          then
+          LColW := G.Nodes[LByRank[LRI][I]].W +
+            LLabExt[LByRank[LRI][I]];
       end;
       if LY - kGapY > LTotalH then
         LTotalH := LY - kGapY;
@@ -1839,9 +1966,15 @@ begin
       begin
         G.Nodes[LByRank[LRI][I]].X := LX;
         G.Nodes[LByRank[LRI][I]].Y := LY;
-        Inc(LX, G.Nodes[LByRank[LRI][I]].W + kGapX);
-        if G.Nodes[LByRank[LRI][I]].H > LRowH then
-          LRowH := G.Nodes[LByRank[LRI][I]].H;
+        if G.Dir = mdBT then
+          Inc(G.Nodes[LByRank[LRI][I]].Y,
+            LExtra[LByRank[LRI][I]]);   { BT：绕行区放盒上 }
+        Inc(LX, G.Nodes[LByRank[LRI][I]].W +
+          LLabExt[LByRank[LRI][I]] + kGapX);
+        if G.Nodes[LByRank[LRI][I]].H + LExtra[LByRank[LRI][I]] > LRowH
+          then
+          LRowH := G.Nodes[LByRank[LRI][I]].H +
+            LExtra[LByRank[LRI][I]];
       end;
       if LX - kGapX > LTotalW then
         LTotalW := LX - kGapX;
