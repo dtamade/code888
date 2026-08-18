@@ -45,6 +45,8 @@
 
 6. **mermaid 横向扩展**（渲染面·大）：classDiagram / erDiagram / subgraph / direction ✅ **DONE（2026-08-18 刀 25）**——`code888.tui.mermaid` 四图型：classDiagram（类块/«ann» 注解/属性·方法三区格/CLASS_OPS 14 关系：继承 `<|--`、实现 `<|..`、组合 `*--`、聚合 `o--`、依赖 `..>`、泛型 `~T~→<T>`/基数引号，锚 grok `parse_class`）+ erDiagram（实体块 `entity X { }` 与裸块式 `X { 属性 }`、别名 `id["名"]`、6 字符关系 op 卡度映射 `||→1 o|→0..1 }|→1..* o{→0..*`，锚 grok `parse_er`/`er_card`）+ subgraph 单层组盒（组标题行 + 框 + 跨组边锚点外扩组缘）+ direction 双轨（TD/LR，首行 token 与 `direction` 语句；**BT/RL 翻面挂账**）；**关键实现修正**：卡度并入边标签（`[card_from, rel, card_to]` join，锚 grok）、LR 列间隙按最大标签宽自适应（锚 grok `place_lr` base_gap）、区格盒侧边框、dotted 垂直段双向扫描；门测 14 绿（mermaid）+ 全套件 0 failed；design 见 docs/plans/tui-mermaid-ext.md；嵌套 subgraph 布局、BT/RL 翻面、er PK-FK 结构化、PNG 渲染、图上交互挂账
 
+7. **mermaid 布线完整化**（渲染面·中）：direction 四轨 + 环反向边 ✅ **DONE（2026-08-18 刀 26）**——`TMermaidDir` 扩四值（mdTD/mdBT/mdLR/mdRL）：**BT/RL 语义 = rank 处理序反转**（BT rank0 最底、RL rank0 最右；等效 grok 整画布翻面但规避字符镜像/中文正读）+ 锚点镜像（BT 源顶出目标底入 / RL 源左出目标右入）+ head glyph 端序对调（▲/▼、◀/▶、△/▽、◁/▷ 按四轨）+ BT 头位置盒外（LCyD+1）与 Z 形水平段让位；**环反向边绕行母线**（锚 grok route_back/route_back_lr：TD/BT 右侧母线列、LR/RL 底部母线行，画布扩边 1，头 ◀/▲ 进入目标）——修复环图（`A→B→A` 等）收尾边静默丢边；布局反向判定与 Anchors OK 公式逐方向精确一致（防正常边误扩边）；门测 14→**15**（direction 加 BT B 顶 A 底 + ▲、RL X 右；back edge TD ◀ / LR ▲）；全量 test-tui 21 套件 + make test 36 套件全绿；**自环边**（需 extra_h 盒下预留 + route_self）、反向边多母线分层、跨组+反向组合挂账
+
 > 每刀仍走「摸底 → 对照（grok-build 优先）→ 实现 → 门测 → 全量 → ROADMAP §8 登记 → 提交」。
 
 ## 推荐开工序

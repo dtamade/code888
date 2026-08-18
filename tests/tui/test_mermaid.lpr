@@ -311,7 +311,7 @@ begin
   CheckTrue(Pos('校验', LJoined) > 0, 'inner node');
 end;
 
-{ 刀 25 — direction：graph LR 横向（两盒同行）、RL 同横向 }
+{ 刀 26 — direction：LR/RL 水平、BT 垂直反转语义 }
 procedure TestDirection;
 var
   A: TMermaidArt;
@@ -332,10 +332,56 @@ begin
   if System.Length(A.Rows) > 0 then
     CheckTrue(Integer(StringDisplayWidth(A.Rows[0])) >= 13,
       'rl 首行两盒同行（≥13 列 = 两最小盒 5+5 + 列距 3）');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('Y', LJoined) > 0, 'rl Y 存在');
+  CheckTrue((Pos('X', LJoined) > 0) and
+    (Pos('X', LJoined) > Pos('Y', LJoined)),
+    'rl X 在右（rank0 最右）');
+  A := TuiMermaidRender('graph BT'#10'  A --> B');
+  CheckTrue(A.OK, 'bt ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('B', LJoined) > 0, 'bt B 存在');
+  CheckTrue(System.Length(A.Rows) > 0,
+    'bt 非空');
+  if System.Length(A.Rows) > 1 then
+    CheckTrue(Pos('B', A.Rows[1]) > 0, 'bt B 在顶盒（rank1 顶）');
+  if System.Length(A.Rows) > 2 then
+    CheckTrue(Pos('A', A.Rows[System.Length(A.Rows) - 2]) > 0,
+      'bt A 在底盒（rank0 底）');
+  CheckTrue(Pos('▲', LJoined) > 0, 'bt arrow ▲（向上）');
+end;
+
+{ 刀 26 — 环反向边：A->B->A 的收尾边绕行母线不丢 }
+procedure TestBackEdge;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender('graph TD'#10'  A --> B'#10'  B --> A');
+  CheckTrue(A.OK, 'td cycle ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('A', LJoined) > 0, 'cycle A');
+  CheckTrue(Pos('B', LJoined) > 0, 'cycle B');
+  CheckTrue(Pos('◀', LJoined) > 0, 'td back-arrow ◀（右母线进入）');
+  A := TuiMermaidRender('graph LR'#10'  A --> B'#10'  B --> A');
+  CheckTrue(A.OK, 'lr cycle ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('A', LJoined) > 0, 'lcycle A');
+  CheckTrue(Pos('B', LJoined) > 0, 'lcycle B');
+  CheckTrue(Pos('▲', LJoined) > 0, 'lr back-arrow ▲（底母线进入）');
 end;
 
 begin
-  T := TTestSuite.Create('tui mermaid (k25)');
+  T := TTestSuite.Create('tui mermaid (k26)');
   T.Test('kind of', @TestKindOf);
   T.Test('minimal graph', @TestMinimalGraph);
   T.Test('flowchart shapes', @TestFlowchartShapes);
@@ -346,6 +392,7 @@ begin
   T.Test('er block', @TestErBlock);
   T.Test('subgraph', @TestSubgraph);
   T.Test('direction', @TestDirection);
+  T.Test('back edge', @TestBackEdge);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('oversize', @TestOversize);
   T.Test('empty', @TestEmpty);

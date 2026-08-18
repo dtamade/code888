@@ -51,7 +51,7 @@ type
     mhDiamondOpen);
 
   { 布局方向（锚 grok Dir；BT/RL = TD/LR 布局后整画布翻面） }
-  TMermaidDir = (mdTD, mdLR);
+  TMermaidDir = (mdTD, mdBT, mdLR, mdRL);
 
   { subgraph 分组（刀 25：单层；顶层组盒 = 组内节点包围盒扩边距 + 标题行） }
   TMermaidGroup = record
@@ -805,10 +805,14 @@ begin
       LW := LowerStr(FirstWord(LST, LR));
       if (LW = 'graph') or (LW = 'flowchart') then
       begin
-        { 首行方向 token：graph LR / flowchart RL（TD/TB/BT → 垂直） }
+        { 首行方向 token：graph LR/RL/BT/TB/TD }
         LDirW := LowerStr(FirstWord(LR, LSubTmp));
-        if (LDirW = 'lr') or (LDirW = 'rl') then
+        if LDirW = 'lr' then
           G.Dir := mdLR
+        else if LDirW = 'rl' then
+          G.Dir := mdRL
+        else if LDirW = 'bt' then
+          G.Dir := mdBT
         else
           G.Dir := mdTD;
         Continue;
@@ -816,10 +820,14 @@ begin
       if LW = '%%' then Continue;
       if LW = 'direction' then
       begin
-        { direction LR/RL/TB/TD/BT：TD/TB = 垂直；LR/RL = 水平（BT 挂账） }
+        { direction LR/RL/TB/TD/BT 精确映射 }
         LDirW := LowerStr(FirstWord(LR, LSubTmp));
-        if (LDirW = 'lr') or (LDirW = 'rl') then
+        if LDirW = 'lr' then
           G.Dir := mdLR
+        else if LDirW = 'rl' then
+          G.Dir := mdRL
+        else if LDirW = 'bt' then
+          G.Dir := mdBT
         else
           G.Dir := mdTD;
         Continue;
@@ -1219,29 +1227,33 @@ begin
   end;
 end;
 
-{ head 字型（按方向/端）：TD 垂直（▲▼）、LR 水平（◀▶）；三角同向
-  空心；菱形/空心菱形无方向。AFromEnd=True → 起点端（源盒侧）。 }
+{ head 字型（按方向/端）：TD 垂直（▲▼）、LR 水平（◀▶）；BT/RL 为
+  反向轨道（rank 序反转）→ 端序对调；三角同向空心；菱形无方向。
+  AFromEnd=True → 起点端（源盒侧）。 }
 function HeadGlyph(AHead: TMermaidHead; ADir: TMermaidDir;
   AFromEnd: Boolean): string;
+var
+  LRev: Boolean;
 begin
+  LRev := (ADir = mdBT) or (ADir = mdRL);
   case AHead of
     mhArrow:
-      if ADir = mdLR then
+      if (ADir = mdLR) or (ADir = mdRL) then
       begin
-        if AFromEnd then Result := '◀' else Result := '▶';
+        if AFromEnd = LRev then Result := '▶' else Result := '◀';
       end
       else
       begin
-        if AFromEnd then Result := '▲' else Result := '▼';
+        if AFromEnd = LRev then Result := '▼' else Result := '▲';
       end;
     mhTriangle:
-      if ADir = mdLR then
+      if (ADir = mdLR) or (ADir = mdRL) then
       begin
-        if AFromEnd then Result := '◁' else Result := '▷';
+        if AFromEnd = LRev then Result := '▷' else Result := '◁';
       end
       else
       begin
-        if AFromEnd then Result := '△' else Result := '▽';
+        if AFromEnd = LRev then Result := '▽' else Result := '△';
       end;
     mhDiamondFill:
       Result := '◆';
@@ -1342,8 +1354,11 @@ var
   LFG, LDG: Integer;
   L1, L2, L3, L4: Integer;
   LOK: Boolean;
+  LBusX, LSy, LTy: Integer;
+  LHeadY: Integer;
 
-  { 锚点计算（含跨组外扩：From 组底行 / Dest 组顶行；OK=可画） }
+  { 锚点计算（含跨组外扩：TD From 组底行/Dest 组顶行；BT 镜像
+    From 组顶行/Dest 组底行；OK=正常方向，False → 反向母线绕行） }
   procedure Anchors(E: Integer; out XS, YS, XD, YD: Integer;
     out OK: Boolean);
   begin
@@ -1351,8 +1366,17 @@ var
       (G.Nodes[G.Edges[E].From].W div 2);
     XD := G.Nodes[G.Edges[E].Dest].X +
       (G.Nodes[G.Edges[E].Dest].W div 2);
-    YS := G.Nodes[G.Edges[E].From].Y + G.Nodes[G.Edges[E].From].H;
-    YD := G.Nodes[G.Edges[E].Dest].Y;
+    if G.Dir = mdBT then
+    begin
+      { BT：rank0 在底 → 源从顶出、目标从底入（向上） }
+      YS := G.Nodes[G.Edges[E].From].Y;
+      YD := G.Nodes[G.Edges[E].Dest].Y + G.Nodes[G.Edges[E].Dest].H - 1;
+    end
+    else
+    begin
+      YS := G.Nodes[G.Edges[E].From].Y + G.Nodes[G.Edges[E].From].H;
+      YD := G.Nodes[G.Edges[E].Dest].Y;
+    end;
     LFG := G.GroupOf[G.Edges[E].From];
     LDG := G.GroupOf[G.Edges[E].Dest];
     if LFG <> LDG then
@@ -1360,75 +1384,165 @@ var
       if LFG >= 0 then
       begin
         GroupRect(G, LFG, L1, L2, L3, L4);
-        YS := L4;
+        if G.Dir = mdBT then
+          YS := L3
+        else
+          YS := L4;
       end;
       if LDG >= 0 then
       begin
         GroupRect(G, LDG, L1, L2, L3, L4);
-        YD := L3;
+        if G.Dir = mdBT then
+          YD := L4
+        else
+          YD := L3;
       end;
     end;
-    OK := YD > YS;   { 同层/反向边：跳过（TD 单向） }
+    if G.Dir = mdBT then
+      OK := YS > YD
+    else
+      OK := YD > YS;
   end;
+
+  { 反向边头 glyph：母线水平进入（右缘 → 目标右缘），两端 ◀ 水平朝左；
+    三角 ◁；菱形/空心菱形无方向 }
+  function BackGlyph(AHead: TMermaidHead): string;
+  begin
+    case AHead of
+      mhTriangle: Result := '◁';
+      mhDiamondFill: Result := '◆';
+      mhDiamondOpen: Result := '◇';
+      mhOpen: Result := '○';
+    else
+      Result := '◀';
+    end;
+  end;
+
 begin
-  { 第一遍：线 + 标签 + 卡度 }
+  { 第一遍：线 + 标签 }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
     Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
-    if not LOK then
-      Continue;
-    LMidY := (LCyS + LCyD) div 2;
-    if (LCxS = LCxD) then
+    if LOK then
     begin
-      CvLineV(C, LCxS, LCyS, LCyD - 1);
-    end
-    else
-    begin
-      CvLineV(C, LCxS, LCyS, LMidY);
-      CvLineH(C, LMidY, LCxS, LCxD);
-      CvLineV(C, LCxD, LMidY, LCyD - 1);
-    end;
-    { dotted 线文本覆盖 }
-    if G.Edges[E].Kind = mlDotted then
-    begin
+      LHeadY := LCyD - 1;
+      if G.Dir = mdBT then
+        LHeadY := LCyD + 1;
+      LMidY := (LCyS + LCyD) div 2;
+      if G.Dir = mdBT then
+        LMidY := (LCyS + LHeadY) div 2;   { BT：水平段让开头行 }
       if (LCxS = LCxD) then
       begin
-        for LRow := LCyS to LCyD - 1 do
-          CvSet(C, LCxS, LRow, '┆');
+        CvLineV(C, LCxS, LCyS, LHeadY);
       end
       else
       begin
-        for LRow := LCyS to LMidY do
-          CvSet(C, LCxS, LRow, '┆');
-        for LCX := LCxS to LCxD do
-          CvSet(C, LCX, LMidY, '┄');
-        for LRow := LMidY to LCyD - 1 do
-          CvSet(C, LCxD, LRow, '┆');
+        CvLineV(C, LCxS, LCyS, LMidY);
+        CvLineH(C, LMidY, LCxS, LCxD);
+        CvLineV(C, LCxD, LMidY, LHeadY);
       end;
-    end;
-    { 边标签：水平段行（中点居中；超宽右贴边缘并截断） }
-    if G.Edges[E].Caption <> '' then
+      { dotted 线文本覆盖 }
+      if G.Edges[E].Kind = mlDotted then
+      begin
+        if (LCxS = LCxD) then
+        begin
+          for LRow := LCyS to LHeadY do
+            CvSet(C, LCxS, LRow, '┆');
+        end
+        else
+        begin
+          for LRow := LCyS to LMidY do
+            CvSet(C, LCxS, LRow, '┆');
+          for LCX := LCxS to LCxD do
+            CvSet(C, LCX, LMidY, '┄');
+          for LRow := LMidY to LHeadY do
+            CvSet(C, LCxD, LRow, '┆');
+        end;
+      end;
+      { 边标签：水平段行（中点居中；超宽右贴边缘并截断） }
+      if G.Edges[E].Caption <> '' then
+      begin
+        LCX := (LCxS + LCxD) div 2 -
+          Integer(StringDisplayWidth(G.Edges[E].Caption)) div 2;
+        if LCX < 1 then
+          LCX := 1;
+        CvSet(C, LCX, LMidY,
+          TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth));
+      end;
+    end
+    else
     begin
-      LCX := (LCxS + LCxD) div 2 -
-        Integer(StringDisplayWidth(G.Edges[E].Caption)) div 2;
-      if LCX < 1 then
-        LCX := 1;
-      CvSet(C, LCX, LMidY,
-        TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth));
+      { 反向边（环闭合/同层）：右母线绕行（锚 grok route_back：
+        源右缘 → 母线列 → 目标右缘，头 ◀ 水平进入） }
+      LBusX := C.W - 1;
+      LSy := G.Nodes[G.Edges[E].From].Y +
+        (G.Nodes[G.Edges[E].From].H div 2);
+      LTy := G.Nodes[G.Edges[E].Dest].Y +
+        (G.Nodes[G.Edges[E].Dest].H div 2);
+      CvLineH(C, LSy, G.Nodes[G.Edges[E].From].X +
+        G.Nodes[G.Edges[E].From].W, LBusX);
+      CvLineV(C, LBusX, LSy, LTy);
+      CvLineH(C, LTy, G.Nodes[G.Edges[E].Dest].X +
+        G.Nodes[G.Edges[E].Dest].W, LBusX);
+      if G.Edges[E].Kind = mlDotted then
+      begin
+        for LCX := G.Nodes[G.Edges[E].From].X +
+          G.Nodes[G.Edges[E].From].W to LBusX do
+          CvSet(C, LCX, LSy, '┄');
+        if LSy <= LTy then
+          for LRow := LSy to LTy do
+            CvSet(C, LBusX, LRow, '┆')
+        else
+          for LRow := LTy to LSy do
+            CvSet(C, LBusX, LRow, '┆');
+        for LCX := G.Nodes[G.Edges[E].Dest].X +
+          G.Nodes[G.Edges[E].Dest].W to LBusX do
+          CvSet(C, LCX, LTy, '┄');
+      end;
+      { 反向边标签：垂直母线中点行、母线列左侧右对齐 }
+      if G.Edges[E].Caption <> '' then
+      begin
+        LCX := LBusX - Integer(StringDisplayWidth(G.Edges[E].Caption));
+        if LCX < 0 then
+          LCX := 0;
+        CvSet(C, LCX, (LSy + LTy) div 2,
+          TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth));
+      end;
     end;
   end;
   { 第二遍：两端头 glyph（最后统一画，覆盖线文本） }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
     Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
-    if not LOK then
-      Continue;
-    LH1 := HeadGlyph(G.Edges[E].Tail, mdTD, True);
-    LH2 := HeadGlyph(G.Edges[E].Head, mdTD, False);
-    if LH1 <> '' then
-      CvSet(C, LCxS, LCyS, LH1);
-    if LH2 <> '' then
-      CvSet(C, LCxD, LCyD - 1, LH2);
+    if LOK then
+    begin
+      LH1 := HeadGlyph(G.Edges[E].Tail, G.Dir, True);
+      LH2 := HeadGlyph(G.Edges[E].Head, G.Dir, False);
+      if LH1 <> '' then
+        CvSet(C, LCxS, LCyS, LH1);
+      if LH2 <> '' then
+      begin
+        LHeadY := LCyD - 1;
+        if G.Dir = mdBT then
+          LHeadY := LCyD + 1;
+        CvSet(C, LCxD, LHeadY, LH2);
+      end;
+    end
+    else
+    begin
+      LSy := G.Nodes[G.Edges[E].From].Y +
+        (G.Nodes[G.Edges[E].From].H div 2);
+      LTy := G.Nodes[G.Edges[E].Dest].Y +
+        (G.Nodes[G.Edges[E].Dest].H div 2);
+      LH1 := BackGlyph(G.Edges[E].Tail);
+      LH2 := BackGlyph(G.Edges[E].Head);
+      if LH1 <> '' then
+        CvSet(C, G.Nodes[G.Edges[E].From].X +
+          G.Nodes[G.Edges[E].From].W, LSy, LH1);
+      if LH2 <> '' then
+        CvSet(C, G.Nodes[G.Edges[E].Dest].X +
+          G.Nodes[G.Edges[E].Dest].W, LTy, LH2);
+    end;
   end;
 end;
 
@@ -1443,15 +1557,26 @@ var
   LOK: Boolean;
   LCap: string;
   LCapW: Integer;
+  LBusY, LSx, LTx: Integer;
 
-  { 锚点计算（含跨组外扩：From 组右缘 / Dest 组左缘；OK=可画） }
+  { 锚点计算（含跨组外扩：LR From 组右缘/Dest 组左缘；RL 镜像
+    From 组左缘/Dest 组右缘；OK=正常方向，False → 反向母线绕行） }
   procedure Anchors(E: Integer; out XS, YS, XD, YD: Integer;
     out OK: Boolean);
   begin
-    XS := G.Nodes[G.Edges[E].From].X + G.Nodes[G.Edges[E].From].W;
+    if G.Dir = mdRL then
+    begin
+      { RL：rank0 最右 → 源从左缘出、目标从右缘入（向左） }
+      XS := G.Nodes[G.Edges[E].From].X - 1;
+      XD := G.Nodes[G.Edges[E].Dest].X + G.Nodes[G.Edges[E].Dest].W;
+    end
+    else
+    begin
+      XS := G.Nodes[G.Edges[E].From].X + G.Nodes[G.Edges[E].From].W;
+      XD := G.Nodes[G.Edges[E].Dest].X - 1;
+    end;
     YS := G.Nodes[G.Edges[E].From].Y +
       (G.Nodes[G.Edges[E].From].H div 2);
-    XD := G.Nodes[G.Edges[E].Dest].X - 1;
     YD := G.Nodes[G.Edges[E].Dest].Y +
       (G.Nodes[G.Edges[E].Dest].H div 2);
     LFG := G.GroupOf[G.Edges[E].From];
@@ -1461,81 +1586,161 @@ var
       if LFG >= 0 then
       begin
         GroupRect(G, LFG, L1, L2, L3, L4);
-        XS := L2;
+        if G.Dir = mdRL then
+          XS := L1
+        else
+          XS := L2;
       end;
       if LDG >= 0 then
       begin
         GroupRect(G, LDG, L1, L2, L3, L4);
-        XD := L1 - 1;
-        if XD < 0 then
-          XD := L1;   { 组贴左边界 → 箭头画在框线上 }
+        if G.Dir = mdRL then
+          XD := L2
+        else
+        begin
+          XD := L1 - 1;
+          if XD < 0 then
+            XD := L1;   { 组贴左边界 → 箭头画在框线上 }
+        end;
       end;
     end;
-    OK := XD > XS;   { 同列/反向边：跳过（LR 单向） }
+    if G.Dir = mdRL then
+      OK := XS > XD
+    else
+      OK := XD > XS;
   end;
+
+  { 反向边头 glyph：底母线进入（底缘 → 目标底缘），两端 ▲ 垂直朝上；
+    三角 △；菱形/空心菱形无方向 }
+  function BackGlyphLr(AHead: TMermaidHead): string;
+  begin
+    case AHead of
+      mhTriangle: Result := '△';
+      mhDiamondFill: Result := '◆';
+      mhDiamondOpen: Result := '◇';
+      mhOpen: Result := '○';
+    else
+      Result := '▲';
+    end;
+  end;
+
 begin
-  { 第一遍：线 + 标签 + 卡度 }
+  { 第一遍：线 + 标签 }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
     Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
-    if not LOK then
-      Continue;
-    LMidX := (LCxS + LCxD) div 2;
-    if (LCyS = LCyD) then
+    if LOK then
     begin
-      CvLineH(C, LCyS, LCxS, LCxD);
-    end
-    else
-    begin
-      CvLineH(C, LCyS, LCxS, LMidX);
-      CvLineV(C, LMidX, LCyS, LCyD);
-      CvLineH(C, LCyD, LMidX, LCxD);
-    end;
-    if G.Edges[E].Kind = mlDotted then
-    begin
+      LMidX := (LCxS + LCxD) div 2;
       if (LCyS = LCyD) then
       begin
-        for LX := LCxS to LCxD do
-          CvSet(C, LX, LCyS, '┄');
+        CvLineH(C, LCyS, LCxS, LCxD);
       end
       else
       begin
-        for LX := LCxS to LMidX do
-          CvSet(C, LX, LCyS, '┄');
-        { 垂直段：源/目标行高低不定 → 双向扫描（降序 for 会空转） }
-        if LCyS <= LCyD then
-          for LRow := LCyS to LCyD do
-            CvSet(C, LMidX, LRow, '┆')
-        else
-          for LRow := LCyD to LCyS do
-            CvSet(C, LMidX, LRow, '┆');
-        for LX := LMidX to LCxD do
-          CvSet(C, LX, LCyD, '┄');
+        CvLineH(C, LCyS, LCxS, LMidX);
+        CvLineV(C, LMidX, LCyS, LCyD);
+        CvLineH(C, LCyD, LMidX, LCxD);
       end;
-    end;
-    { 边标签：水平段中点居中（gap 已按标签宽自适应，见 LayoutFlowchart） }
-    if G.Edges[E].Caption <> '' then
+      if G.Edges[E].Kind = mlDotted then
+      begin
+        if (LCyS = LCyD) then
+        begin
+          for LX := LCxS to LCxD do
+            CvSet(C, LX, LCyS, '┄');
+        end
+        else
+        begin
+          for LX := LCxS to LMidX do
+            CvSet(C, LX, LCyS, '┄');
+          { 垂直段：源/目标行高低不定 → 双向扫描（降序 for 会空转） }
+          if LCyS <= LCyD then
+            for LRow := LCyS to LCyD do
+              CvSet(C, LMidX, LRow, '┆')
+          else
+            for LRow := LCyD to LCyS do
+              CvSet(C, LMidX, LRow, '┆');
+          for LX := LMidX to LCxD do
+            CvSet(C, LX, LCyD, '┄');
+        end;
+      end;
+      { 边标签：水平段中点居中（gap 已按标签宽自适应，见 LayoutFlowchart） }
+      if G.Edges[E].Caption <> '' then
+      begin
+        LCap := TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth);
+        LCapW := Integer(StringDisplayWidth(LCap));
+        LRow := (LCyS + LCyD) div 2;
+        if LRow < 0 then
+          LRow := 0;
+        CvSet(C, LMidX - (LCapW div 2), LRow, LCap);
+      end;
+    end
+    else
     begin
-      LCap := TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth);
-      LCapW := Integer(StringDisplayWidth(LCap));
-      LRow := (LCyS + LCyD) div 2;
-      if LRow < 0 then
-        LRow := 0;
-      CvSet(C, LMidX - (LCapW div 2), LRow, LCap);
+      { 反向边（环闭合/同层）：底母线绕行（锚 grok route_back_lr：
+        源底缘 → 母线行 → 目标底缘，头 ▲ 垂直向上） }
+      LBusY := C.H - 1;
+      LSx := G.Nodes[G.Edges[E].From].X +
+        (G.Nodes[G.Edges[E].From].W div 2);
+      LTx := G.Nodes[G.Edges[E].Dest].X +
+        (G.Nodes[G.Edges[E].Dest].W div 2);
+      CvLineV(C, LSx, G.Nodes[G.Edges[E].From].Y +
+        G.Nodes[G.Edges[E].From].H, LBusY);
+      CvLineH(C, LBusY, LSx, LTx);
+      CvLineV(C, LTx, G.Nodes[G.Edges[E].Dest].Y +
+        G.Nodes[G.Edges[E].Dest].H, LBusY);
+      if G.Edges[E].Kind = mlDotted then
+      begin
+        for LRow := G.Nodes[G.Edges[E].From].Y +
+          G.Nodes[G.Edges[E].From].H to LBusY do
+          CvSet(C, LSx, LRow, '┆');
+        if LSx <= LTx then
+          for LX := LSx to LTx do
+            CvSet(C, LX, LBusY, '┄')
+        else
+          for LX := LTx to LSx do
+            CvSet(C, LX, LBusY, '┄');
+        for LRow := G.Nodes[G.Edges[E].Dest].Y +
+          G.Nodes[G.Edges[E].Dest].H to LBusY do
+          CvSet(C, LTx, LRow, '┆');
+      end;
+      { 反向边标签：底母线中点居中 }
+      if G.Edges[E].Caption <> '' then
+      begin
+        LCap := TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth);
+        LCapW := Integer(StringDisplayWidth(LCap));
+        CvSet(C, (LSx + LTx) div 2 - (LCapW div 2), LBusY, LCap);
+      end;
     end;
   end;
   { 第二遍：两端头 glyph（最后统一画） }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
     Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
-    if not LOK then
-      Continue;
-    LH1 := HeadGlyph(G.Edges[E].Tail, mdLR, True);
-    LH2 := HeadGlyph(G.Edges[E].Head, mdLR, False);
-    if LH1 <> '' then
-      CvSet(C, LCxS, LCyS, LH1);
-    if LH2 <> '' then
-      CvSet(C, LCxD, LCyD, LH2);
+    if LOK then
+    begin
+      LH1 := HeadGlyph(G.Edges[E].Tail, G.Dir, True);
+      LH2 := HeadGlyph(G.Edges[E].Head, G.Dir, False);
+      if LH1 <> '' then
+        CvSet(C, LCxS, LCyS, LH1);
+      if LH2 <> '' then
+        CvSet(C, LCxD, LCyD, LH2);
+    end
+    else
+    begin
+      LSx := G.Nodes[G.Edges[E].From].X +
+        (G.Nodes[G.Edges[E].From].W div 2);
+      LTx := G.Nodes[G.Edges[E].Dest].X +
+        (G.Nodes[G.Edges[E].Dest].W div 2);
+      LH1 := BackGlyphLr(G.Edges[E].Tail);
+      LH2 := BackGlyphLr(G.Edges[E].Head);
+      if LH1 <> '' then
+        CvSet(C, LSx, G.Nodes[G.Edges[E].From].Y +
+          G.Nodes[G.Edges[E].From].H, LH1);
+      if LH2 <> '' then
+        CvSet(C, LTx, G.Nodes[G.Edges[E].Dest].Y +
+          G.Nodes[G.Edges[E].Dest].H, LH2);
+    end;
   end;
 end;
 
@@ -1558,6 +1763,8 @@ var
   LMaxGap: Integer;
   E: Integer;
   LCapW: Integer;
+  LRI: Integer;
+  LHasBack: Boolean;
 begin
   Result := False;
   N := System.Length(G.Nodes);
@@ -1578,11 +1785,12 @@ begin
     LByRank[G.Nodes[I].Rank][High(LByRank[G.Nodes[I].Rank])] := I;
   end;
   BarycenterSort(G, LByRank);
-  if G.Dir = mdLR then
+  if (G.Dir = mdLR) or (G.Dir = mdRL) then
   begin
-    { LR：rank → 列；列内 y 累加；x 由列宽推进。
+    { LR/RL：rank → 列；列内 y 累加；x 由列宽推进。
       列间隙按最大边标签显示宽自适应（锚 grok place_lr
-      base_gap = max(GAP_X+1, max_label+3)）——标签居中放下不越界。 }
+      base_gap = max(GAP_X+1, max_label+3)）——标签居中放下不越界。
+      RL：rank0 最右（处理序反转）。 }
     LMaxGap := kGapX;
     for E := 0 to System.Length(G.Edges) - 1 do
     begin
@@ -1594,15 +1802,18 @@ begin
     LTotalH := 0;
     for R := 0 to LMaxRank do
     begin
+      LRI := R;
+      if G.Dir = mdRL then
+        LRI := LMaxRank - R;
       LColW := 0;
       LY := 0;
-      for I := 0 to System.Length(LByRank[R]) - 1 do
+      for I := 0 to System.Length(LByRank[LRI]) - 1 do
       begin
-        G.Nodes[LByRank[R][I]].X := LX;
-        G.Nodes[LByRank[R][I]].Y := LY;
-        Inc(LY, G.Nodes[LByRank[R][I]].H + kGapY);
-        if G.Nodes[LByRank[R][I]].W > LColW then
-          LColW := G.Nodes[LByRank[R][I]].W;
+        G.Nodes[LByRank[LRI][I]].X := LX;
+        G.Nodes[LByRank[LRI][I]].Y := LY;
+        Inc(LY, G.Nodes[LByRank[LRI][I]].H + kGapY);
+        if G.Nodes[LByRank[LRI][I]].W > LColW then
+          LColW := G.Nodes[LByRank[LRI][I]].W;
       end;
       if LY - kGapY > LTotalH then
         LTotalH := LY - kGapY;
@@ -1613,20 +1824,24 @@ begin
   end
   else
   begin
-    { TD：rank → 行；行内 x 累加；行间 y 累加 }
+    { TD/BT：rank → 行；行内 x 累加；行间 y 累加。
+      BT：rank0 最底（处理序反转）。 }
     LY := 0;
     LTotalW := 0;
     for R := 0 to LMaxRank do
     begin
+      LRI := R;
+      if G.Dir = mdBT then
+        LRI := LMaxRank - R;
       LX := 0;
       LRowH := 0;
-      for I := 0 to System.Length(LByRank[R]) - 1 do
+      for I := 0 to System.Length(LByRank[LRI]) - 1 do
       begin
-        G.Nodes[LByRank[R][I]].X := LX;
-        G.Nodes[LByRank[R][I]].Y := LY;
-        Inc(LX, G.Nodes[LByRank[R][I]].W + kGapX);
-        if G.Nodes[LByRank[R][I]].H > LRowH then
-          LRowH := G.Nodes[LByRank[R][I]].H;
+        G.Nodes[LByRank[LRI][I]].X := LX;
+        G.Nodes[LByRank[LRI][I]].Y := LY;
+        Inc(LX, G.Nodes[LByRank[LRI][I]].W + kGapX);
+        if G.Nodes[LByRank[LRI][I]].H > LRowH then
+          LRowH := G.Nodes[LByRank[LRI][I]].H;
       end;
       if LX - kGapX > LTotalW then
         LTotalW := LX - kGapX;
@@ -1637,10 +1852,6 @@ begin
     if LTotalH > kGapY then
       Dec(LTotalH, kGapY);
   end;
-  if LTotalW > kMermaidMaxWidth then
-    Exit(False);   { TooWide → 调用方 fallback }
-  if LTotalW * LTotalH > kMermaidMaxCells then
-    Exit(False);
   { 有非空 subgraph 组：画布扩边 (1,1)，节点平移 → 组标题行/框缘可见 }
   LHasGroup := False;
   I := 0;
@@ -1660,6 +1871,49 @@ begin
     Inc(LTotalW, 2);
     Inc(LTotalH, 2);
   end;
+  { 反向边（环闭合/同层：几何上目标不深于源）→ 绕行母线，画布扩边
+    （TD/BT 轨道右母线列 / LR/RL 轨道底母线行）；
+    判定公式与 DrawEdgesTd/Lr 的 Anchors OK 精确一致（BT/RL 镜像） }
+  LHasBack := False;
+  for E := 0 to System.Length(G.Edges) - 1 do
+    if G.Edges[E].From <> G.Edges[E].Dest then
+    begin
+      if (G.Dir = mdLR) or (G.Dir = mdRL) then
+      begin
+        if G.Dir = mdRL then
+        begin
+          if G.Nodes[G.Edges[E].From].X - 1 <=
+            G.Nodes[G.Edges[E].Dest].X + G.Nodes[G.Edges[E].Dest].W then
+            LHasBack := True;
+        end
+        else if G.Nodes[G.Edges[E].Dest].X - 1 <=
+          G.Nodes[G.Edges[E].From].X + G.Nodes[G.Edges[E].From].W then
+          LHasBack := True;
+      end
+      else
+      begin
+        if G.Dir = mdBT then
+        begin
+          if G.Nodes[G.Edges[E].From].Y <=
+            G.Nodes[G.Edges[E].Dest].Y + G.Nodes[G.Edges[E].Dest].H - 1 then
+            LHasBack := True;
+        end
+        else if G.Nodes[G.Edges[E].Dest].Y <=
+          G.Nodes[G.Edges[E].From].Y + G.Nodes[G.Edges[E].From].H then
+          LHasBack := True;
+      end;
+    end;
+  if LHasBack then
+  begin
+    if (G.Dir = mdLR) or (G.Dir = mdRL) then
+      Inc(LTotalH)
+    else
+      Inc(LTotalW);
+  end;
+  if LTotalW > kMermaidMaxWidth then
+    Exit(False);   { TooWide → 调用方 fallback }
+  if LTotalW * LTotalH > kMermaidMaxCells then
+    Exit(False);
   CvInit(C, LTotalW, LTotalH);
   { 组盒（先画；节点/布线覆盖交点） }
   if LHasGroup then
@@ -1668,7 +1922,7 @@ begin
   for I := 0 to N - 1 do
     DrawBox(C, G.Nodes[I]);
   { 布线 }
-  if G.Dir = mdLR then
+  if (G.Dir = mdLR) or (G.Dir = mdRL) then
     DrawEdgesLr(C, G)
   else
     DrawEdgesTd(C, G);
@@ -2128,9 +2382,13 @@ begin
       (LKW = 'title') or (LKW = 'direction') then
     begin
       LDirW := LowerStr(FirstWord(LRest, LSubTmp));
-      if (LDirW = 'lr') or (LDirW = 'rl') then
+      if LDirW = 'lr' then
         G.Dir := mdLR
-      else if (LDirW = 'tb') or (LDirW = 'td') or (LDirW = 'bt') then
+      else if LDirW = 'rl' then
+        G.Dir := mdRL
+      else if LDirW = 'bt' then
+        G.Dir := mdBT
+      else if (LDirW = 'tb') or (LDirW = 'td') then
         G.Dir := mdTD;
       Continue;
     end;
@@ -2299,9 +2557,13 @@ begin
       (LKW = 'direction') then
     begin
       LDirW := LowerStr(FirstWord(LRest, LSubTmp));
-      if (LDirW = 'lr') or (LDirW = 'rl') then
+      if LDirW = 'lr' then
         G.Dir := mdLR
-      else if (LDirW = 'tb') or (LDirW = 'td') or (LDirW = 'bt') then
+      else if LDirW = 'rl' then
+        G.Dir := mdRL
+      else if LDirW = 'bt' then
+        G.Dir := mdBT
+      else if (LDirW = 'tb') or (LDirW = 'td') then
         G.Dir := mdTD;
       Continue;
     end;
