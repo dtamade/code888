@@ -446,6 +446,80 @@ begin
   CheckTrue(Pos('╎', LJoined) > 0, 'td dotted loop vertical ╎');
 end;
 
+{ 刀 29 — subgraph 内自环节点：盒外绕行区让位组框（TD/LR/RL 盒下、
+  BT 盒上）——绕行区 ╰╯/╭╮ 行完整落组框内，不穿组框底/顶线 }
+procedure TestSelfLoopInGroup;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+  LLoopRow, LBoxRow: Integer;
+begin
+  { TD：盒下环 ╰╯▲ 行在组框底线上方（底行后移让位） }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph g'#10 +
+    '    A --> A'#10 +
+    '  end');
+  CheckTrue(A.OK, 'td self-loop in group ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╰', LJoined) > 0, 'td group loop corner ╰');
+  CheckTrue(Pos('╯', LJoined) > 0, 'td group loop corner ╯');
+  CheckTrue(Pos('▲', LJoined) > 0, 'td group loop head ▲');
+  LLoopRow := -1;
+  LBoxRow := -1;
+  for I := 0 to System.Length(A.Rows) - 1 do
+  begin
+    if Pos('╰', A.Rows[I]) > 0 then
+      LLoopRow := I;
+    if Pos('└', A.Rows[I]) > 0 then
+      LBoxRow := I;
+  end;
+  CheckTrue((LLoopRow >= 0) and (LBoxRow >= 0), 'td group loop/box rows found');
+  if (LLoopRow >= 0) and (LBoxRow >= 0) then
+    CheckTrue(LLoopRow < LBoxRow,
+      'td group loop row above box bottom (no ╰ on bottom line)');
+  { LR：盒下环同 TD（绕行区在盒下 → 组框下移让位） }
+  A := TuiMermaidRender(
+    'flowchart LR'#10 +
+    '  subgraph g'#10 +
+    '    A --> A'#10 +
+    '  end');
+  CheckTrue(A.OK, 'lr self-loop in group ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╰', LJoined) > 0, 'lr group loop corner ╰');
+  CheckTrue(Pos('▲', LJoined) > 0, 'lr group loop head ▲');
+  { BT：盒上环 ╭╮▼ 行在组框顶线下（顶行上移让位） }
+  A := TuiMermaidRender(
+    'flowchart BT'#10 +
+    '  subgraph g'#10 +
+    '    A --> A'#10 +
+    '  end');
+  CheckTrue(A.OK, 'bt self-loop in group ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╭', LJoined) > 0, 'bt group loop corner ╭');
+  CheckTrue(Pos('▼', LJoined) > 0, 'bt group loop head ▼');
+  LLoopRow := -1;
+  LBoxRow := -1;
+  for I := 0 to System.Length(A.Rows) - 1 do
+  begin
+    if (LBoxRow < 0) and (Pos('┌', A.Rows[I]) > 0) then
+      LBoxRow := I;   { 第一个 ┌ = 组框顶行（节点盒顶也有 ┌） }
+    if Pos('╭', A.Rows[I]) > 0 then
+      LLoopRow := I;
+  end;
+  CheckTrue((LLoopRow >= 0) and (LBoxRow >= 0), 'bt group loop/box rows found');
+  if (LLoopRow >= 0) and (LBoxRow >= 0) then
+    CheckTrue(LLoopRow > LBoxRow,
+      'bt group loop row below box top (no ╭ on top line)');
+end;
+
 { 刀 28 — 反向边多母线分层：同 span 反向边分不同母线（TD 异列 /
   LR 异行，锚 grok assign_tracks 区间染色）；同目标/同源双反向边
   共干线（1 条母线，标签同位撞掉）。标签用 1 字符（右对齐贴母线
@@ -592,6 +666,7 @@ begin
   T.Test('multi back edge', @TestMultiBackEdge);
   T.Test('cross-group back edge', @TestCrossGroupBackEdge);
   T.Test('self loop', @TestSelfLoop);
+  T.Test('self loop in group', @TestSelfLoopInGroup);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('oversize', @TestOversize);
   T.Test('empty', @TestEmpty);

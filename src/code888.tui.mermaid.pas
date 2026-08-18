@@ -72,6 +72,8 @@ type
     Rank: Integer;   { 分层（TD 行 / LR 列）；layout 填充 }
     X, Y: Integer;   { 画布坐标（左上）；layout 填充 }
     W, H: Integer;
+    LExtra: Integer;   { 自环盒外绕行区行数（TD/LR/RL 盒下、BT 盒上；
+                          布局填充；GroupRect 组框让位用） }
   end;
 
   TMermaidEdge = record
@@ -1344,6 +1346,7 @@ procedure GroupRect(const G: TMermaidGraph; AGroup: Integer;
 var
   I: Integer;
   LFound: Boolean;
+  LTop, LBottom: Integer;
 begin
   LFound := False;
   ALeft := 0;
@@ -1353,12 +1356,24 @@ begin
   for I := 0 to System.Length(G.Nodes) - 1 do
     if G.GroupOf[I] = AGroup then
     begin
+      { 自环节点盒外绕行区让位组框（TD/LR/RL 盒下 +LExtra、
+        BT 盒上 -LExtra；普通节点扩 1 格不变）——绕行区
+        ╰╯/╭╮ 行完整落组框内，不穿底/顶线 }
+      LTop := G.Nodes[I].Y - 1;
+      LBottom := G.Nodes[I].Y + G.Nodes[I].H;
+      if G.Nodes[I].LExtra > 0 then
+      begin
+        if G.Dir = mdBT then
+          Dec(LTop, G.Nodes[I].LExtra)
+        else
+          Inc(LBottom, G.Nodes[I].LExtra);
+      end;
       if not LFound then
       begin
         ALeft := G.Nodes[I].X - 1;
         ARight := G.Nodes[I].X + G.Nodes[I].W;
-        ATop := G.Nodes[I].Y - 1;
-        ABottom := G.Nodes[I].Y + G.Nodes[I].H;
+        ATop := LTop;
+        ABottom := LBottom;
         LFound := True;
       end
       else
@@ -1367,10 +1382,10 @@ begin
           ALeft := G.Nodes[I].X - 1;
         if G.Nodes[I].X + G.Nodes[I].W > ARight then
           ARight := G.Nodes[I].X + G.Nodes[I].W;
-        if G.Nodes[I].Y - 1 < ATop then
-          ATop := G.Nodes[I].Y - 1;
-        if G.Nodes[I].Y + G.Nodes[I].H > ABottom then
-          ABottom := G.Nodes[I].Y + G.Nodes[I].H;
+        if LTop < ATop then
+          ATop := LTop;
+        if LBottom > ABottom then
+          ABottom := LBottom;
       end;
     end;
 end;
@@ -2327,6 +2342,9 @@ begin
     if LTotalH > kGapY then
       Dec(LTotalH, kGapY);
   end;
+  { 自环绕行区写回节点（GroupRect 组框让位、BT 盒上判定用） }
+  for I := 0 to N - 1 do
+    G.Nodes[I].LExtra := LExtra[I];
   { 有非空 subgraph 组：画布扩边 (1,1)，节点平移 → 组标题行/框缘可见 }
   LHasGroup := False;
   I := 0;
@@ -2345,6 +2363,13 @@ begin
     end;
     Inc(LTotalW, 2);
     Inc(LTotalH, 2);
+    { 组内自环节点绕行区让位组框（GroupRect LExtra 让位）：
+      上下各多 2 行；无组内自环 → 2 不变零回归 }
+    I := 0;
+    while (I < N) and ((G.Nodes[I].LExtra = 0) or (G.GroupOf[I] < 0)) do
+      Inc(I);
+    if I < N then
+      Inc(LTotalH, 2);
   end;
   { 反向边（环闭合/同层：几何上目标不深于源）→ 绕行母线多分层，
     画布扩边 = 层数（TD/BT 右母线列区 / LR/RL 底母线行区）；
