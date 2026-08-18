@@ -446,8 +446,71 @@ begin
   CheckTrue(Pos('╎', LJoined) > 0, 'td dotted loop vertical ╎');
 end;
 
+{ 刀 28 — 反向边多母线分层：同 span 反向边分不同母线（TD 异列 /
+  LR 异行，锚 grok assign_tracks 区间染色）；同目标/同源双反向边
+  共干线（1 条母线，标签同位撞掉）。标签用 1 字符（右对齐贴母线
+  时相邻母线标签不重叠）；≥2 字符标签在相邻母线会同位重叠——
+  多母线标签碰撞挂账。 }
+procedure TestMultiBackEdge;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
 begin
-  T := TTestSuite.Create('tui mermaid (k27)');
+  { TD 两环（A、C 同 rank2 底行 → 反向边 A→B、C→D 同 span → 2 条母线）：
+    标签 '1'/'2' 右贴各自母线列 → 异列可见 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  A -->|1| B'#10 + '  B --> A'#10 +
+    '  C -->|2| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'td two-cycle ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('1', LJoined) > 0, 'td back label 1');
+  CheckTrue(Pos('2', LJoined) > 0, 'td back label 2');
+  CheckTrue(Pos('1', LJoined) <> Pos('2', LJoined),
+    'td two lanes: 1/2 右贴各自母线列（异列）');
+  { LR 两环：母线行分层 → 标签落各自母线行（异行） }
+  A := TuiMermaidRender(
+    'graph LR'#10 +
+    '  A -->|1| B'#10 + '  B --> A'#10 +
+    '  C -->|2| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'lr two-cycle ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('1', LJoined) > 0, 'lr back label 1');
+  CheckTrue(Pos('2', LJoined) > 0, 'lr back label 2');
+  CheckTrue(Pos('1', LJoined) <> Pos('2', LJoined),
+    'lr two lanes: 1/2 落各自母线行（异行）');
+  { 同源（都从 A 出）：兼容共干线 → 1 条母线 → 两标签同位撞掉剩一个 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  A -->|1| B'#10 + '  B --> A'#10 +
+    '  A -->|2| C'#10 + '  C --> A');
+  CheckTrue(A.OK, 'td same-source ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('2', LJoined) > 0, 'same-source: 2 后画保留');
+  CheckTrue(Pos('1', LJoined) = 0, 'same-source: 1 条母线，1 同位被覆盖');
+  { 三环：3 条母线列（右端 ┘│││ 签名） }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  A --> B'#10 + '  B --> A'#10 +
+    '  C --> D'#10 + '  D --> C'#10 +
+    '  E --> F'#10 + '  F --> E');
+  CheckTrue(A.OK, 'td three-cycle ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('┘│││', LJoined) > 0,
+    'td three lanes: 3 条母线列并存');
+end;
+
+begin
+  T := TTestSuite.Create('tui mermaid (k28)');
   T.Test('kind of', @TestKindOf);
   T.Test('minimal graph', @TestMinimalGraph);
   T.Test('flowchart shapes', @TestFlowchartShapes);
@@ -459,6 +522,7 @@ begin
   T.Test('subgraph', @TestSubgraph);
   T.Test('direction', @TestDirection);
   T.Test('back edge', @TestBackEdge);
+  T.Test('multi back edge', @TestMultiBackEdge);
   T.Test('self loop', @TestSelfLoop);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('oversize', @TestOversize);

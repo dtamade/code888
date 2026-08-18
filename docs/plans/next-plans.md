@@ -49,6 +49,8 @@
 
 8. **mermaid 自环边**（渲染面·中）：`A --> A` 盒外绕行 ✅ **DONE（2026-08-18 刀 27）**——布局预留（锚 grok `extra_h`/`box_w.max(7)`/`self_label_w`）：自环节点盒下 2 行绕行区（行高/列高含扩，四方向）+ 盒最窄 7 + 标签右扩 2+标签宽；绘制 `DrawSelfLoop`：**TD/LR/RL 盒下环**（底框 `┬` 接出 → `│` → `╰` → `─` → `╯` → `▲` 指回盒底，锚 grok route_self 原样）、**BT 盒上环**（顶框 `┴` → `╭` → `╮` → `▼` 指回盒顶 = grok 翻面后等效形态）；dotted 环 `╎/╌`；两遍布线循环前拦截（修复既有「画穿盒竖线/静默丢」）；**顺带修复两处既有潜伏 bug**：FindEdgeOp `-.->` 字符序错误（查 `--.>` → 点线箭头永不匹配、`-> Y` 沦为节点）改查 `.- >`；`mlDashed` 不渲染点线（渲染判定仅认 mlDotted）→ `IsDotted` 统一两值——`X -.-> Y` 现在真正渲染 `┆` 点线；门测 15→**16**（self loop 六断言组：TD ╰╯▲┬/标签/共存/ LR ▲+▶ / BT ▼+╭╮ / dotted ╎ + flowchart shapes 加 `X -.-> Y` ┆）；全量 test-tui 21 套件 + make test 36 套件全绿；LR/RL 自环右侧/左侧化（mermaid JS 语义）、自环+subgraph 组合、反向边多母线分层挂账
 
+9. **mermaid 反向边多母线分层**（渲染面·中）：多环反向边分列不重叠 ✅ **DONE（2026-08-18 刀 28）**——`AssignBackLanes`（锚 grok `lane_spans` + `assign_tracks`）：每反向边 span（TD/BT 垂直段行区间、LR/RL 水平段列区间，判定公式与 Anchors OK 逐方向精确一致）按起点升序排序 → 贪心区间染色（兼容 = 区间不相交留 2 格间隙 `/` 同源/同目标共母线 `e2+2<=s || e+2<=s2 || f2==f || t2==t`）→ `BusSlot` 槽位；母线列/行 = lane_base + slot（slot 0 贴内容侧 = 旧单母线坐标零回归）；画布按层数扩边（TD/BT 加宽、LR/RL 加高）；每边按自身槽位布线——**两环 2 母线、三环 3 母线并存**（TD `┘│││`、LR 异行）、**同源/同目标环共干线**（标签同位互撞属刀 26 既有语义）；**顺带修复反向边画穿兄弟盒**（`│─D─│`）：`InNodeBox` + `CvLineHSkipBoxes`/`CvLineVSkipBoxes` 盒内格跳过；门测 16→**17**（multi back edge：TD 两环标签异列 / LR 两环异行 / 同源共线 / 三环 `┘│││`）；全量 test-tui 22 套件 + make test 36 套件全绿；跨组+反向组合（bus 退化）、≥2 字符反向标签相邻母线碰撞、自环+subgraph 组合挂账
+
 > 每刀仍走「摸底 → 对照（grok-build 优先）→ 实现 → 门测 → 全量 → ROADMAP §8 登记 → 提交」。
 
 ## 推荐开工序

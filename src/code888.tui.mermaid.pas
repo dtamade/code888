@@ -81,6 +81,15 @@ type
     Head: TMermaidHead;    { Dest 端头（线末端） }
     Tail: TMermaidHead;    { From 端头（class 继承/聚合；默认 mhNone） }
     FromCard, ToCard: string;   { 基数/卡度标签（class `"1"` / er `||`） }
+    BusSlot: Integer;      { 反向边母线槽位（LayoutFlowchart 染色；
+                              -1 = 非反向边；详见 AssignBackLanes） }
+  end;
+
+  { 反向边母线区间（锚 grok lane_spans/assign_tracks 的 span 记录）：
+    S/E = 母线轴上的闭区间（TD/BT 行区间、LR/RL 列区间），
+    F/T = 源/目标节点下标，Idx = 边下标 }
+  TBackSpan = record
+    S, E, F, T, Idx: Integer;
   end;
 
   TMermaidGraph = record
@@ -1024,6 +1033,61 @@ begin
   end;
 end;
 
+{ AX,AY 是否落在任一节点盒（含框线）内——反向边绕行段不得画穿
+  兄弟盒（盒先画、边后画，盒内空格格会被掩码 ─ 覆盖成 │─D─│） }
+function InNodeBox(const G: TMermaidGraph; AX, AY: Integer): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to System.Length(G.Nodes) - 1 do
+    if (AX >= G.Nodes[I].X) and (AX <= G.Nodes[I].X + G.Nodes[I].W - 1) and
+       (AY >= G.Nodes[I].Y) and (AY <= G.Nodes[I].Y + G.Nodes[I].H - 1) then
+      Exit(True);
+  Result := False;
+end;
+
+{ 水平线段逐格画，节点盒内格跳过（反向边母线水平段专用） }
+procedure CvLineHSkipBoxes(var C: TCanvas; const G: TMermaidGraph;
+  AY, AX0, AX1: Integer);
+var
+  X, LX0, LX1: Integer;
+begin
+  if AX0 <= AX1 then
+  begin
+    LX0 := AX0;
+    LX1 := AX1;
+  end
+  else
+  begin
+    LX0 := AX1;
+    LX1 := AX0;
+  end;
+  for X := LX0 to LX1 do
+    if not InNodeBox(G, X, AY) then
+      CvBits(C, X, AY, kbL or kbR);
+end;
+
+{ 垂直线段逐格画，节点盒内格跳过（反向边母线垂直段专用） }
+procedure CvLineVSkipBoxes(var C: TCanvas; const G: TMermaidGraph;
+  AX, AY0, AY1: Integer);
+var
+  Y, LY0, LY1: Integer;
+begin
+  if AY0 <= AY1 then
+  begin
+    LY0 := AY0;
+    LY1 := AY1;
+  end
+  else
+  begin
+    LY0 := AY1;
+    LY1 := AY0;
+  end;
+  for Y := LY0 to LY1 do
+    if not InNodeBox(G, AX, Y) then
+      CvBits(C, AX, Y, kbU or kbD);
+end;
+
 { 画布 → 行数组（每 cell 输出其文本或线字型；文本按显示宽占多个 cell） }
 function CvToLines(var C: TCanvas): TMermaidRows;
 var
@@ -1437,6 +1501,7 @@ var
   L1, L2, L3, L4: Integer;
   LOK: Boolean;
   LBusX, LSy, LTy: Integer;
+  LBusLanes: Integer;   { 反向边母线层数（画布右侧母线区宽） }
   LHeadY: Integer;
 
   { 锚点计算（含跨组外扩：TD From 组底行/Dest 组顶行；BT 镜像
@@ -1501,6 +1566,15 @@ var
   end;
 
 begin
+  { 反向边母线层数（画布右侧母线区宽；slot 0 贴内容侧，锚 grok
+    lane_base + edge_lane）。单反向边 → 层 1 → 母线列 = C.W-1
+    （与既有渲染完全一致）。 }
+  LBusLanes := 0;
+  for E := 0 to System.Length(G.Edges) - 1 do
+    if G.Edges[E].BusSlot + 1 > LBusLanes then
+      LBusLanes := G.Edges[E].BusSlot + 1;
+  if LBusLanes < 1 then
+    LBusLanes := 1;   { 跨组+反向组合挂账：布局未染色时退化为原右缘列 }
   { 第一遍：线 + 标签 }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
@@ -1560,22 +1634,27 @@ begin
     else
     begin
       { 反向边（环闭合/同层）：右母线绕行（锚 grok route_back：
-        源右缘 → 母线列 → 目标右缘，头 ◀ 水平进入） }
-      LBusX := C.W - 1;
+        源右缘 → 母线列 → 目标右缘，头 ◀ 水平进入）。母线列按
+        染色槽位：C.W-Lanes+Slot（slot 0 贴内容侧） }
+      LBusX := C.W - LBusLanes + G.Edges[E].BusSlot;
+      if LBusX < C.W - LBusLanes then
+        LBusX := C.W - LBusLanes;   { 布局未染色边退化 lane 0 }
       LSy := G.Nodes[G.Edges[E].From].Y +
         (G.Nodes[G.Edges[E].From].H div 2);
       LTy := G.Nodes[G.Edges[E].Dest].Y +
         (G.Nodes[G.Edges[E].Dest].H div 2);
-      CvLineH(C, LSy, G.Nodes[G.Edges[E].From].X +
+      { 水平段跳过兄弟盒内格（同 rank 并排盒不画穿） }
+      CvLineHSkipBoxes(C, G, LSy, G.Nodes[G.Edges[E].From].X +
         G.Nodes[G.Edges[E].From].W, LBusX);
       CvLineV(C, LBusX, LSy, LTy);
-      CvLineH(C, LTy, G.Nodes[G.Edges[E].Dest].X +
+      CvLineHSkipBoxes(C, G, LTy, G.Nodes[G.Edges[E].Dest].X +
         G.Nodes[G.Edges[E].Dest].W, LBusX);
       if IsDotted(G.Edges[E].Kind) then
       begin
         for LCX := G.Nodes[G.Edges[E].From].X +
           G.Nodes[G.Edges[E].From].W to LBusX do
-          CvSet(C, LCX, LSy, '┄');
+          if not InNodeBox(G, LCX, LSy) then
+            CvSet(C, LCX, LSy, '┄');
         if LSy <= LTy then
           for LRow := LSy to LTy do
             CvSet(C, LBusX, LRow, '┆')
@@ -1584,7 +1663,8 @@ begin
             CvSet(C, LBusX, LRow, '┆');
         for LCX := G.Nodes[G.Edges[E].Dest].X +
           G.Nodes[G.Edges[E].Dest].W to LBusX do
-          CvSet(C, LCX, LTy, '┄');
+          if not InNodeBox(G, LCX, LTy) then
+            CvSet(C, LCX, LTy, '┄');
       end;
       { 反向边标签：垂直母线中点行、母线列左侧右对齐 }
       if G.Edges[E].Caption <> '' then
@@ -1646,6 +1726,7 @@ var
   LOK: Boolean;
   LCap: string;
   LCapW: Integer;
+  LBusLanes: Integer;   { 反向边母线层数（画布底部母线区高） }
   LBusY, LSx, LTx: Integer;
 
   { 锚点计算（含跨组外扩：LR From 组右缘/Dest 组左缘；RL 镜像
@@ -1714,6 +1795,14 @@ var
   end;
 
 begin
+  { 反向边母线层数（画布底部母线区高；slot 0 贴内容侧）。单反向边
+    → 层 1 → 母线行 = C.H-1（与既有渲染完全一致）。 }
+  LBusLanes := 0;
+  for E := 0 to System.Length(G.Edges) - 1 do
+    if G.Edges[E].BusSlot + 1 > LBusLanes then
+      LBusLanes := G.Edges[E].BusSlot + 1;
+  if LBusLanes < 1 then
+    LBusLanes := 1;   { 跨组+反向组合挂账：布局未染色时退化为原底行 }
   { 第一遍：线 + 标签 }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
@@ -1772,22 +1861,27 @@ begin
     else
     begin
       { 反向边（环闭合/同层）：底母线绕行（锚 grok route_back_lr：
-        源底缘 → 母线行 → 目标底缘，头 ▲ 垂直向上） }
-      LBusY := C.H - 1;
+        源底缘 → 母线行 → 目标底缘，头 ▲ 垂直向上）。母线行按
+        染色槽位：C.H-Lanes+Slot（slot 0 贴内容侧） }
+      LBusY := C.H - LBusLanes + G.Edges[E].BusSlot;
+      if LBusY < C.H - LBusLanes then
+        LBusY := C.H - LBusLanes;   { 布局未染色边退化 lane 0 }
       LSx := G.Nodes[G.Edges[E].From].X +
         (G.Nodes[G.Edges[E].From].W div 2);
       LTx := G.Nodes[G.Edges[E].Dest].X +
         (G.Nodes[G.Edges[E].Dest].W div 2);
-      CvLineV(C, LSx, G.Nodes[G.Edges[E].From].Y +
+      { 垂直段跳过兄弟盒内格（同列叠放的盒不画穿） }
+      CvLineVSkipBoxes(C, G, LSx, G.Nodes[G.Edges[E].From].Y +
         G.Nodes[G.Edges[E].From].H, LBusY);
       CvLineH(C, LBusY, LSx, LTx);
-      CvLineV(C, LTx, G.Nodes[G.Edges[E].Dest].Y +
+      CvLineVSkipBoxes(C, G, LTx, G.Nodes[G.Edges[E].Dest].Y +
         G.Nodes[G.Edges[E].Dest].H, LBusY);
       if IsDotted(G.Edges[E].Kind) then
       begin
         for LRow := G.Nodes[G.Edges[E].From].Y +
           G.Nodes[G.Edges[E].From].H to LBusY do
-          CvSet(C, LSx, LRow, '┆');
+          if not InNodeBox(G, LSx, LRow) then
+            CvSet(C, LSx, LRow, '┆');
         if LSx <= LTx then
           for LX := LSx to LTx do
             CvSet(C, LX, LBusY, '┄')
@@ -1796,7 +1890,8 @@ begin
             CvSet(C, LX, LBusY, '┄');
         for LRow := G.Nodes[G.Edges[E].Dest].Y +
           G.Nodes[G.Edges[E].Dest].H to LBusY do
-          CvSet(C, LTx, LRow, '┆');
+          if not InNodeBox(G, LTx, LRow) then
+            CvSet(C, LTx, LRow, '┆');
       end;
       { 反向边标签：底母线中点居中 }
       if G.Edges[E].Caption <> '' then
@@ -1840,6 +1935,123 @@ begin
   end;
 end;
 
+{ 反向边多母线分层（锚 grok assign_tracks：区间贪心染色 + 同源/
+  同目标兼容 + 2 格间隙）。反向边判定公式与 DrawEdgesTd/Lr 的
+  Anchors OK 精确一致（BT/RL 镜像）。TD/BT 母线为右侧竖直列、
+  span = 母线列上垂直段行区间；LR/RL 母线为底部水平行、
+  span = 母线行上水平段列区间。G.Edges[E].BusSlot 写入槽位
+  （非反向边 = -1）；返回母线层数（0 = 无反向边）。 }
+function AssignBackLanes(var G: TMermaidGraph): Integer;
+var
+  LSpans: array of TBackSpan;
+  LTracks: array of array of Integer;   { 每层：LSpans 下标 }
+  LCount: Integer;
+  E, I, J, K: Integer;
+  LFrom, LTo, LS, LE: Integer;
+  LSlot: Integer;
+  LCompatible: Boolean;
+  LTemp: TBackSpan;
+begin
+  LCount := 0;
+  SetLength(LSpans, System.Length(G.Edges));
+  for E := 0 to System.Length(G.Edges) - 1 do
+  begin
+    G.Edges[E].BusSlot := -1;
+    LFrom := G.Edges[E].From;
+    LTo := G.Edges[E].Dest;
+    if LFrom = LTo then
+      Continue;
+    if (G.Dir = mdLR) or (G.Dir = mdRL) then
+    begin
+      { 反向判定（LR/RL 镜像：RL rank0 最右，源从左缘出、目标从右缘入） }
+      if G.Dir = mdRL then
+      begin
+        if G.Nodes[LFrom].X - 1 > G.Nodes[LTo].X + G.Nodes[LTo].W then
+          Continue;
+      end
+      else if G.Nodes[LTo].X - 1 > G.Nodes[LFrom].X + G.Nodes[LFrom].W then
+        Continue;
+      { span = 底母线行上水平段列区间（盒心列） }
+      LS := G.Nodes[LFrom].X + (G.Nodes[LFrom].W div 2);
+      LE := G.Nodes[LTo].X + (G.Nodes[LTo].W div 2);
+    end
+    else
+    begin
+      if G.Dir = mdBT then
+      begin
+        if G.Nodes[LFrom].Y > G.Nodes[LTo].Y + G.Nodes[LTo].H - 1 then
+          Continue;
+      end
+      else if G.Nodes[LTo].Y > G.Nodes[LFrom].Y + G.Nodes[LFrom].H then
+        Continue;
+      { span = 右母线列上垂直段行区间（盒中行） }
+      LS := G.Nodes[LFrom].Y + (G.Nodes[LFrom].H div 2);
+      LE := G.Nodes[LTo].Y + (G.Nodes[LTo].H div 2);
+    end;
+    if LS > LE then
+    begin
+      I := LS;
+      LS := LE;
+      LE := I;
+    end;
+    LSpans[LCount].S := LS;
+    LSpans[LCount].E := LE;
+    LSpans[LCount].F := LFrom;
+    LSpans[LCount].T := LTo;
+    LSpans[LCount].Idx := E;
+    Inc(LCount);
+  end;
+  if LCount = 0 then
+    Exit(0);
+  SetLength(LSpans, LCount);
+  { 按 S 升序插入排序（区间贪心须有序才保证最少层） }
+  for I := 1 to LCount - 1 do
+  begin
+    LTemp := LSpans[I];
+    J := I - 1;
+    while (J >= 0) and (LSpans[J].S > LTemp.S) do
+    begin
+      LSpans[J + 1] := LSpans[J];
+      Dec(J);
+    end;
+    LSpans[J + 1] := LTemp;
+  end;
+  { 贪心：按序取首个全兼容层（锚 grok：区间不相交留 2 格间隙，
+    或同源/同目标共用母线——共享出口/入口段，垂直段为公共干线） }
+  SetLength(LTracks, 0);
+  for I := 0 to LCount - 1 do
+  begin
+    LSlot := -1;
+    for J := 0 to System.Length(LTracks) - 1 do
+    begin
+      LCompatible := True;
+      for K := 0 to System.Length(LTracks[J]) - 1 do
+        if not ((LSpans[LTracks[J][K]].E + 2 <= LSpans[I].S) or
+                (LSpans[I].E + 2 <= LSpans[LTracks[J][K]].S) or
+                (LSpans[LTracks[J][K]].F = LSpans[I].F) or
+                (LSpans[LTracks[J][K]].T = LSpans[I].T)) then
+        begin
+          LCompatible := False;
+          Break;
+        end;
+      if LCompatible then
+      begin
+        LSlot := J;
+        Break;
+      end;
+    end;
+    if LSlot < 0 then
+    begin
+      SetLength(LTracks, System.Length(LTracks) + 1);
+      LSlot := System.Length(LTracks) - 1;
+    end;
+    SetLength(LTracks[LSlot], System.Length(LTracks[LSlot]) + 1);
+    LTracks[LSlot][High(LTracks[LSlot])] := I;
+    G.Edges[LSpans[I].Idx].BusSlot := LSlot;
+  end;
+  Result := System.Length(LTracks);
+end;
+
 { 布局：尺寸 → 坐标（TD 行式 / LR 列式）→ 画布（组盒 + 节点 + 布线） }
 function LayoutFlowchart(var G: TMermaidGraph; var C: TCanvas): Boolean;
 const
@@ -1860,7 +2072,6 @@ var
   E: Integer;
   LCapW: Integer;
   LRI: Integer;
-  LHasBack: Boolean;
   LExtra: array of Integer;   { 自环节点盒外绕行区：盒下（TD/LR/RL）
     或盒上（BT）2 行 }
   LLabExt: array of Integer;  { 自环标签右扩列数（2 + 标签显示宽） }
@@ -2004,45 +2215,14 @@ begin
     Inc(LTotalW, 2);
     Inc(LTotalH, 2);
   end;
-  { 反向边（环闭合/同层：几何上目标不深于源）→ 绕行母线，画布扩边
-    （TD/BT 轨道右母线列 / LR/RL 轨道底母线行）；
-    判定公式与 DrawEdgesTd/Lr 的 Anchors OK 精确一致（BT/RL 镜像） }
-  LHasBack := False;
-  for E := 0 to System.Length(G.Edges) - 1 do
-    if G.Edges[E].From <> G.Edges[E].Dest then
-    begin
-      if (G.Dir = mdLR) or (G.Dir = mdRL) then
-      begin
-        if G.Dir = mdRL then
-        begin
-          if G.Nodes[G.Edges[E].From].X - 1 <=
-            G.Nodes[G.Edges[E].Dest].X + G.Nodes[G.Edges[E].Dest].W then
-            LHasBack := True;
-        end
-        else if G.Nodes[G.Edges[E].Dest].X - 1 <=
-          G.Nodes[G.Edges[E].From].X + G.Nodes[G.Edges[E].From].W then
-          LHasBack := True;
-      end
-      else
-      begin
-        if G.Dir = mdBT then
-        begin
-          if G.Nodes[G.Edges[E].From].Y <=
-            G.Nodes[G.Edges[E].Dest].Y + G.Nodes[G.Edges[E].Dest].H - 1 then
-            LHasBack := True;
-        end
-        else if G.Nodes[G.Edges[E].Dest].Y <=
-          G.Nodes[G.Edges[E].From].Y + G.Nodes[G.Edges[E].From].H then
-          LHasBack := True;
-      end;
-    end;
-  if LHasBack then
-  begin
-    if (G.Dir = mdLR) or (G.Dir = mdRL) then
-      Inc(LTotalH)
-    else
-      Inc(LTotalW);
-  end;
+  { 反向边（环闭合/同层：几何上目标不深于源）→ 绕行母线多分层，
+    画布扩边 = 层数（TD/BT 右母线列区 / LR/RL 底母线行区）；
+    BusSlot 由 AssignBackLanes 染色（锚 grok assign_tracks） }
+  I := AssignBackLanes(G);
+  if (G.Dir = mdLR) or (G.Dir = mdRL) then
+    Inc(LTotalH, I)
+  else
+    Inc(LTotalW, I);
   if LTotalW > kMermaidMaxWidth then
     Exit(False);   { TooWide → 调用方 fallback }
   if LTotalW * LTotalH > kMermaidMaxCells then
