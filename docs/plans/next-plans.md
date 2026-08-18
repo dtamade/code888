@@ -51,6 +51,8 @@
 
 9. **mermaid 反向边多母线分层**（渲染面·中）：多环反向边分列不重叠 ✅ **DONE（2026-08-18 刀 28）**——`AssignBackLanes`（锚 grok `lane_spans` + `assign_tracks`）：每反向边 span（TD/BT 垂直段行区间、LR/RL 水平段列区间，判定公式与 Anchors OK 逐方向精确一致）按起点升序排序 → 贪心区间染色（兼容 = 区间不相交留 2 格间隙 `/` 同源/同目标共母线 `e2+2<=s || e+2<=s2 || f2==f || t2==t`）→ `BusSlot` 槽位；母线列/行 = lane_base + slot（slot 0 贴内容侧 = 旧单母线坐标零回归）；画布按层数扩边（TD/BT 加宽、LR/RL 加高）；每边按自身槽位布线——**两环 2 母线、三环 3 母线并存**（TD `┘│││`、LR 异行）、**同源/同目标环共干线**（标签同位互撞属刀 26 既有语义）；**顺带修复反向边画穿兄弟盒**（`│─D─│`）：`InNodeBox` + `CvLineHSkipBoxes`/`CvLineVSkipBoxes` 盒内格跳过；门测 16→**17**（multi back edge：TD 两环标签异列 / LR 两环异行 / 同源共线 / 三环 `┘│││`）；全量 test-tui 22 套件 + make test 36 套件全绿；跨组+反向组合（bus 退化）、≥2 字符反向标签相邻母线碰撞、自环+subgraph 组合挂账
 
+10. **mermaid 跨组·同组反向组合**（渲染面·中）：反向边端头组缘外扩 + 判定统一 ✅ **DONE（2026-08-18 刀 29）**——**判定统一**：新模块级 `IsBackEdge`（复刻 Anchors OK 含跨组组缘外扩：TD/BT 比组缘行、LR/RL 比组缘列，仅 LFG<>LDG 外扩）→ `DrawEdgesTd/Lr` Anchors 与 `AssignBackLanes` 染色共用单一判定源（跨组反向边真实染色 + 画布按层扩边，杜绝「布局未染色退化 lane 0」分叉）；**端头外扩**：反向边源/目标端头 ◀/▲ 在端点属组时外扩到组缘外 1 列（原头骑组框右/底线致组框断格；不要求跨组——同组环同修），目标汇入水平/垂直段终点同步外扩；头与母线列同位时头覆盖母线终点 = 箭头即线段终点语义；门测 17→**18**（cross-group back edge：TD 跨组单环 `││◀` 组右线完整 / TD 跨组双环标签异列 / TD 同组环 `││◀` / LR 跨组双环 ▲+异列）；全量 make test 36 套件 + check-modules 58 单元 + docs-check + smoke-tui 28 轮全绿；反向边标签碰撞、自环+subgraph 组合挂账
+
 > 每刀仍走「摸底 → 对照（grok-build 优先）→ 实现 → 门测 → 全量 → ROADMAP §8 登记 → 提交」。
 
 ## 推荐开工序

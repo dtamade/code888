@@ -509,8 +509,75 @@ begin
     'td three lanes: 3 条母线列并存');
 end;
 
+{ 刀 29 — 跨组/同组反向边：端头外扩组缘（组右线完整不骑线）+
+  反向判定与绘制共用 IsBackEdge（跨组边真实染色） }
+procedure TestCrossGroupBackEdge;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
 begin
-  T := TTestSuite.Create('tui mermaid (k28)');
+  { TD 跨组单环：B 无组 → A 在 g1。反向边 A→B（A 源在组内）源端头
+    外扩组右线+1 → 模式 '││◀'（盒右框│ + 组右线│ + 头◀ 贴框外） }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph g1 [g1]'#10 + '  A'#10 + '  end'#10 +
+    '  B --> A'#10 + '  A -->|1| B');
+  CheckTrue(A.OK, 'td cross-group single ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('g1', LJoined) > 0, 'cross-group: 组标题在');
+  CheckTrue(Pos('1', LJoined) > 0, 'cross-group: 反向边标签 1');
+  CheckTrue(Pos('││◀', LJoined) > 0,
+    'cross-group: 源端头贴组右线外（组右线完整不骑线）');
+  { TD 跨组双环：两组上下错开 → 反向边各自母线（标签异列）+ 组框完整 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph g1 [g1]'#10 + '  A'#10 + '  end'#10 +
+    '  subgraph g2 [g2]'#10 + '  B'#10 + '  end'#10 +
+    '  A -->|1| B'#10 + '  B --> A'#10 +
+    '  subgraph g3 [g3]'#10 + '  C'#10 + '  end'#10 +
+    '  subgraph g4 [g4]'#10 + '  D'#10 + '  end'#10 +
+    '  C -->|2| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'td cross-group two ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('1', LJoined) <> Pos('2', LJoined),
+    'cross-group two lanes: 1/2 异列（各母线）');
+  CheckTrue(Pos('││◀', LJoined) > 0,
+    'cross-group two: 端头贴组右线外');
+  { TD 同组环：A、B 同组 → 反向边端头同样外扩组右线（不骑框） }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph g1 [g1]'#10 + '  A -->|1| B'#10 + '  B --> A'#10 + '  end');
+  CheckTrue(A.OK, 'td same-group cycle ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('││◀', LJoined) > 0,
+    'same-group cycle: 反向边端头贴组右线外');
+  { LR 跨组双环：底母线双行（标签异列）+ ▲ 反向头 }
+  A := TuiMermaidRender(
+    'graph LR'#10 +
+    '  subgraph g1 [g1]'#10 + '  A'#10 + '  end'#10 +
+    '  subgraph g2 [g2]'#10 + '  B'#10 + '  end'#10 +
+    '  A -->|1| B'#10 + '  B --> A'#10 +
+    '  subgraph g3 [g3]'#10 + '  C'#10 + '  end'#10 +
+    '  subgraph g4 [g4]'#10 + '  D'#10 + '  end'#10 +
+    '  C -->|2| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'lr cross-group two ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('▲', LJoined) > 0, 'lr cross-group: ▲ 反向头');
+  CheckTrue(Pos('1', LJoined) <> Pos('2', LJoined),
+    'lr cross-group two lanes: 1/2 异列（各母线）');
+end;
+
+begin
+  T := TTestSuite.Create('tui mermaid (k29)');
   T.Test('kind of', @TestKindOf);
   T.Test('minimal graph', @TestMinimalGraph);
   T.Test('flowchart shapes', @TestFlowchartShapes);
@@ -523,6 +590,7 @@ begin
   T.Test('direction', @TestDirection);
   T.Test('back edge', @TestBackEdge);
   T.Test('multi back edge', @TestMultiBackEdge);
+  T.Test('cross-group back edge', @TestCrossGroupBackEdge);
   T.Test('self loop', @TestSelfLoop);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('oversize', @TestOversize);

@@ -1414,6 +1414,102 @@ begin
   end;
 end;
 
+{ 反向边判定（与 DrawEdgesTd/Lr Anchors OK 含跨组外扩精确一致）：
+  True = 反向 → 母线绕行。TD/BT 比行（源组底/顶行、目标组顶/底行）、
+  LR/RL 比列（源组右/左缘、目标组左/右缘）；仅 LFG<>LDG 时外扩组缘、
+  否则盒缘——Anchors 同规则。AssignBackLanes 染色与绘制共用此判定，
+  杜绝「布局未染色退化 lane 0」类分叉。 }
+function IsBackEdge(const G: TMermaidGraph; AFrom, ATo: Integer): Boolean;
+var
+  LFG, LDG: Integer;
+  L1, L2, L3, L4: Integer;
+  YA, YB: Integer;
+  XA, XB: Integer;
+begin
+  LFG := G.GroupOf[AFrom];
+  LDG := G.GroupOf[ATo];
+  case G.Dir of
+    mdTD:
+      begin
+        YA := G.Nodes[AFrom].Y + G.Nodes[AFrom].H;   { 源盒底行 }
+        YB := G.Nodes[ATo].Y;                        { 目标盒顶行 }
+        if LFG <> LDG then
+        begin
+          if LFG >= 0 then
+          begin
+            GroupRect(G, LFG, L1, L2, L3, L4);
+            YA := L4;                                { 源组底行 }
+          end;
+          if LDG >= 0 then
+          begin
+            GroupRect(G, LDG, L1, L2, L3, L4);
+            YB := L3;                                { 目标组顶行 }
+          end;
+        end;
+        Result := not (YB > YA);
+      end;
+    mdBT:
+      begin
+        YA := G.Nodes[AFrom].Y;                      { 源盒顶行 }
+        YB := G.Nodes[ATo].Y + G.Nodes[ATo].H - 1;   { 目标盒底行 }
+        if LFG <> LDG then
+        begin
+          if LFG >= 0 then
+          begin
+            GroupRect(G, LFG, L1, L2, L3, L4);
+            YA := L3;                                { 源组顶行 }
+          end;
+          if LDG >= 0 then
+          begin
+            GroupRect(G, LDG, L1, L2, L3, L4);
+            YB := L4;                                { 目标组底行 }
+          end;
+        end;
+        Result := not (YA > YB);
+      end;
+    mdLR:
+      begin
+        XA := G.Nodes[AFrom].X + G.Nodes[AFrom].W;   { 源盒右缘 }
+        XB := G.Nodes[ATo].X - 1;                    { 目标盒左缘 }
+        if LFG <> LDG then
+        begin
+          if LFG >= 0 then
+          begin
+            GroupRect(G, LFG, L1, L2, L3, L4);
+            XA := L2;                                { 源组右缘 }
+          end;
+          if LDG >= 0 then
+          begin
+            GroupRect(G, LDG, L1, L2, L3, L4);
+            XB := L1 - 1;                            { 目标组左缘前一列 }
+            if XB < 0 then
+              XB := L1;                              { 组贴左边界 → 框线上 }
+          end;
+        end;
+        Result := not (XB > XA);
+      end;
+    mdRL:
+      begin
+        XA := G.Nodes[AFrom].X - 1;                  { 源盒左缘 }
+        XB := G.Nodes[ATo].X + G.Nodes[ATo].W;       { 目标盒右缘 }
+        if LFG <> LDG then
+        begin
+          if LFG >= 0 then
+          begin
+            GroupRect(G, LFG, L1, L2, L3, L4);
+            XA := L1;                                { 源组左缘 }
+          end;
+          if LDG >= 0 then
+          begin
+            GroupRect(G, LDG, L1, L2, L3, L4);
+            XB := L2;                                { 目标组右缘 }
+          end;
+        end;
+        Result := not (XA > XB);
+      end;
+  end;
+end;
+
 { 自环边（From=Dest，锚 grok route_self）：盒外绕行一圈回盒。
   TD/LR/RL：盒下环（底框 ┬ 接出 → 下 1 → ╰ → 横走 → ╯ → ▲ 头指回盒底）；
   BT：盒上环（顶框 ┴ 接出 → 上 1 → ╭ → 横走 → ╮ → ▼ 头指回盒顶）
@@ -1502,6 +1598,8 @@ var
   LOK: Boolean;
   LBusX, LSy, LTy: Integer;
   LBusLanes: Integer;   { 反向边母线层数（画布右侧母线区宽） }
+  LHeadX: Integer;   { 反向边目标汇入列（组内 → 组右缘外 1 列） }
+  LSrcX: Integer;    { 反向边源端头列（组内 → 组右缘外 1 列） }
   LHeadY: Integer;
 
   { 锚点计算（含跨组外扩：TD From 组底行/Dest 组顶行；BT 镜像
@@ -1545,10 +1643,9 @@ var
           YD := L3;
       end;
     end;
-    if G.Dir = mdBT then
-      OK := YS > YD
-    else
-      OK := YD > YS;
+    { 反向判定统一走 IsBackEdge（含跨组组缘外扩）——与 AssignBackLanes
+      染色同一判定源，杜绝跨组反向边未染色退化 }
+    OK := not IsBackEdge(G, G.Edges[E].From, G.Edges[E].Dest);
   end;
 
   { 反向边头 glyph：母线水平进入（右缘 → 目标右缘），两端 ◀ 水平朝左；
@@ -1643,12 +1740,20 @@ begin
         (G.Nodes[G.Edges[E].From].H div 2);
       LTy := G.Nodes[G.Edges[E].Dest].Y +
         (G.Nodes[G.Edges[E].Dest].H div 2);
+      { 目标汇入列：目标在组内（组右线列=盒右缘+1，头骑线）→
+        组右缘外 1 列（头 ◀ 贴组框右线）；否则盒右缘（现状） }
+      LHeadX := G.Nodes[G.Edges[E].Dest].X +
+        G.Nodes[G.Edges[E].Dest].W;
+      if G.GroupOf[G.Edges[E].Dest] >= 0 then
+      begin
+        GroupRect(G, G.GroupOf[G.Edges[E].Dest], L1, L2, L3, L4);
+        LHeadX := L2 + 1;
+      end;
       { 水平段跳过兄弟盒内格（同 rank 并排盒不画穿） }
       CvLineHSkipBoxes(C, G, LSy, G.Nodes[G.Edges[E].From].X +
         G.Nodes[G.Edges[E].From].W, LBusX);
       CvLineV(C, LBusX, LSy, LTy);
-      CvLineHSkipBoxes(C, G, LTy, G.Nodes[G.Edges[E].Dest].X +
-        G.Nodes[G.Edges[E].Dest].W, LBusX);
+      CvLineHSkipBoxes(C, G, LTy, LHeadX, LBusX);
       if IsDotted(G.Edges[E].Kind) then
       begin
         for LCX := G.Nodes[G.Edges[E].From].X +
@@ -1661,8 +1766,7 @@ begin
         else
           for LRow := LTy to LSy do
             CvSet(C, LBusX, LRow, '┆');
-        for LCX := G.Nodes[G.Edges[E].Dest].X +
-          G.Nodes[G.Edges[E].Dest].W to LBusX do
+        for LCX := LHeadX to LBusX do
           if not InNodeBox(G, LCX, LTy) then
             CvSet(C, LCX, LTy, '┄');
       end;
@@ -1703,14 +1807,29 @@ begin
         (G.Nodes[G.Edges[E].From].H div 2);
       LTy := G.Nodes[G.Edges[E].Dest].Y +
         (G.Nodes[G.Edges[E].Dest].H div 2);
+      LHeadX := G.Nodes[G.Edges[E].Dest].X +
+        G.Nodes[G.Edges[E].Dest].W;
+      LFG := G.GroupOf[G.Edges[E].From];
+      LDG := G.GroupOf[G.Edges[E].Dest];
+      if LDG >= 0 then
+      begin
+        GroupRect(G, LDG, L1, L2, L3, L4);
+        LHeadX := L2 + 1;
+      end;
+      { 源端头列：源在组内 → 组右缘外 1 列（否则骑组右线） }
+      LSrcX := G.Nodes[G.Edges[E].From].X +
+        G.Nodes[G.Edges[E].From].W;
+      if LFG >= 0 then
+      begin
+        GroupRect(G, LFG, L1, L2, L3, L4);
+        LSrcX := L2 + 1;
+      end;
       LH1 := BackGlyph(G.Edges[E].Tail);
       LH2 := BackGlyph(G.Edges[E].Head);
       if LH1 <> '' then
-        CvSet(C, G.Nodes[G.Edges[E].From].X +
-          G.Nodes[G.Edges[E].From].W, LSy, LH1);
+        CvSet(C, LSrcX, LSy, LH1);
       if LH2 <> '' then
-        CvSet(C, G.Nodes[G.Edges[E].Dest].X +
-          G.Nodes[G.Edges[E].Dest].W, LTy, LH2);
+        CvSet(C, LHeadX, LTy, LH2);
     end;
   end;
 end;
@@ -1728,6 +1847,8 @@ var
   LCapW: Integer;
   LBusLanes: Integer;   { 反向边母线层数（画布底部母线区高） }
   LBusY, LSx, LTx: Integer;
+  LHeadY: Integer;   { 反向边目标汇入行（组内 → 组底缘外 1 行） }
+  LSrcY: Integer;    { 反向边源端头行（组内 → 组底缘外 1 行） }
 
   { 锚点计算（含跨组外扩：LR From 组右缘/Dest 组左缘；RL 镜像
     From 组左缘/Dest 组右缘；OK=正常方向，False → 反向母线绕行） }
@@ -1774,10 +1895,9 @@ var
         end;
       end;
     end;
-    if G.Dir = mdRL then
-      OK := XS > XD
-    else
-      OK := XD > XS;
+    { 反向判定统一走 IsBackEdge（含跨组组缘外扩）——与 AssignBackLanes
+      染色同一判定源，杜绝跨组反向边未染色退化 }
+    OK := not IsBackEdge(G, G.Edges[E].From, G.Edges[E].Dest);
   end;
 
   { 反向边头 glyph：底母线进入（底缘 → 目标底缘），两端 ▲ 垂直朝上；
@@ -1870,12 +1990,20 @@ begin
         (G.Nodes[G.Edges[E].From].W div 2);
       LTx := G.Nodes[G.Edges[E].Dest].X +
         (G.Nodes[G.Edges[E].Dest].W div 2);
+      { 目标汇入行：目标在组内（组底线行=盒底缘+1，头骑线）→
+        组底缘外 1 行（头 ▲ 贴组框底线）；否则盒底缘（现状） }
+      LHeadY := G.Nodes[G.Edges[E].Dest].Y +
+        G.Nodes[G.Edges[E].Dest].H;
+      if G.GroupOf[G.Edges[E].Dest] >= 0 then
+      begin
+        GroupRect(G, G.GroupOf[G.Edges[E].Dest], L1, L2, L3, L4);
+        LHeadY := L4 + 1;
+      end;
       { 垂直段跳过兄弟盒内格（同列叠放的盒不画穿） }
       CvLineVSkipBoxes(C, G, LSx, G.Nodes[G.Edges[E].From].Y +
         G.Nodes[G.Edges[E].From].H, LBusY);
       CvLineH(C, LBusY, LSx, LTx);
-      CvLineVSkipBoxes(C, G, LTx, G.Nodes[G.Edges[E].Dest].Y +
-        G.Nodes[G.Edges[E].Dest].H, LBusY);
+      CvLineVSkipBoxes(C, G, LTx, LHeadY, LBusY);
       if IsDotted(G.Edges[E].Kind) then
       begin
         for LRow := G.Nodes[G.Edges[E].From].Y +
@@ -1888,8 +2016,7 @@ begin
         else
           for LX := LTx to LSx do
             CvSet(C, LX, LBusY, '┄');
-        for LRow := G.Nodes[G.Edges[E].Dest].Y +
-          G.Nodes[G.Edges[E].Dest].H to LBusY do
+        for LRow := LHeadY to LBusY do
           if not InNodeBox(G, LTx, LRow) then
             CvSet(C, LTx, LRow, '┆');
       end;
@@ -1923,14 +2050,29 @@ begin
         (G.Nodes[G.Edges[E].From].W div 2);
       LTx := G.Nodes[G.Edges[E].Dest].X +
         (G.Nodes[G.Edges[E].Dest].W div 2);
+      LHeadY := G.Nodes[G.Edges[E].Dest].Y +
+        G.Nodes[G.Edges[E].Dest].H;
+      LFG := G.GroupOf[G.Edges[E].From];
+      LDG := G.GroupOf[G.Edges[E].Dest];
+      if LDG >= 0 then
+      begin
+        GroupRect(G, LDG, L1, L2, L3, L4);
+        LHeadY := L4 + 1;
+      end;
+      { 源端头行：源在组内 → 组底缘外 1 行（否则骑组底线） }
+      LSrcY := G.Nodes[G.Edges[E].From].Y +
+        G.Nodes[G.Edges[E].From].H;
+      if LFG >= 0 then
+      begin
+        GroupRect(G, LFG, L1, L2, L3, L4);
+        LSrcY := L4 + 1;
+      end;
       LH1 := BackGlyphLr(G.Edges[E].Tail);
       LH2 := BackGlyphLr(G.Edges[E].Head);
       if LH1 <> '' then
-        CvSet(C, LSx, G.Nodes[G.Edges[E].From].Y +
-          G.Nodes[G.Edges[E].From].H, LH1);
+        CvSet(C, LSx, LSrcY, LH1);
       if LH2 <> '' then
-        CvSet(C, LTx, G.Nodes[G.Edges[E].Dest].Y +
-          G.Nodes[G.Edges[E].Dest].H, LH2);
+        CvSet(C, LTx, LHeadY, LH2);
     end;
   end;
 end;
@@ -1961,29 +2103,18 @@ begin
     LTo := G.Edges[E].Dest;
     if LFrom = LTo then
       Continue;
+    { 反向判定统一走 IsBackEdge（含跨组组缘外扩）——与绘制端 Anchors
+      OK 同一判定源，跨组反向边亦真实染色 }
+    if not IsBackEdge(G, LFrom, LTo) then
+      Continue;
     if (G.Dir = mdLR) or (G.Dir = mdRL) then
     begin
-      { 反向判定（LR/RL 镜像：RL rank0 最右，源从左缘出、目标从右缘入） }
-      if G.Dir = mdRL then
-      begin
-        if G.Nodes[LFrom].X - 1 > G.Nodes[LTo].X + G.Nodes[LTo].W then
-          Continue;
-      end
-      else if G.Nodes[LTo].X - 1 > G.Nodes[LFrom].X + G.Nodes[LFrom].W then
-        Continue;
       { span = 底母线行上水平段列区间（盒心列） }
       LS := G.Nodes[LFrom].X + (G.Nodes[LFrom].W div 2);
       LE := G.Nodes[LTo].X + (G.Nodes[LTo].W div 2);
     end
     else
     begin
-      if G.Dir = mdBT then
-      begin
-        if G.Nodes[LFrom].Y > G.Nodes[LTo].Y + G.Nodes[LTo].H - 1 then
-          Continue;
-      end
-      else if G.Nodes[LTo].Y > G.Nodes[LFrom].Y + G.Nodes[LFrom].H then
-        Continue;
       { span = 右母线列上垂直段行区间（盒中行） }
       LS := G.Nodes[LFrom].Y + (G.Nodes[LFrom].H div 2);
       LE := G.Nodes[LTo].Y + (G.Nodes[LTo].H div 2);
