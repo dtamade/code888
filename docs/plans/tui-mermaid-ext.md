@@ -1,0 +1,48 @@
+# mermaid 渲染横向扩展（刀 25）— 设计定案
+
+> 状态：**已实现（2026-08-18 刀 25，commit 见 ROADMAP §8）**；登记：next-plans 刀 6（挂账清项）。
+> 背景：刀 24 收口挂账四项全部兑现：classDiagram / erDiagram / subgraph 分组 / direction（LR）。另核验：sequence 激活条 **grok 亦无**（`"activate" | "deactivate"` 与 create/destroy/title 同列整行跳过）→ 双向挂账平账。
+
+## 1. 需求
+
+- `classDiagram`：类盒（`«annotation»` 标题 / 属性 / 方法三区格）+ 类关系（继承/组合/聚合/箭头，实线/虚线）+ 泛型 `~T~→<T>` + 基数 `"many" -- "1"`
+- `erDiagram`：实体盒（标题 / 属性区格）+ 实体关系（`A ||--o{ B : rel`，卡度 6 字符操作符）+ 别名 `p[Person]`
+- direction：flowchart/graph 的 `TB/TD/LR/RL/BT`（class/er 也认 direction 语句）
+- subgraph 分组：`subgraph id[标题] ... end` 视觉分组盒
+
+## 2. 三家对照（关键设计 · 强制）
+
+| 仓 | 实现 | 借鉴 / 拒绝 |
+|----|------|-------------|
+| `~/projects/grok-build`（锚） | `mermaid.rs`（查证）：**subgraph** `parse_graph` 栈式分组 + `render_grouped`（递归 scope：组作为布局 item、组间边、keep 剪枝；MAX_GROUPS=24/MAX_GROUP_DEPTH=6）；**classDiagram** `parse_class`（类块/`<<ann>>`/`A : member`/`CLASS_OPS` 14 操作符/泛型/基数/direction）+ `NodeExtra::Compartments` 多区格盒；**erDiagram** `parse_er`（实体块/裸实体/`p[Person]` 别名/6 字符关系 op）+ 同 Compartments 盒；**direction** 布局分 `vertical/place_td` 与 `horizontal/place_lr` 两轨，`BT/RL` 复用后**整画布翻面**（行/列序反转 + 箭头字符换向，文字保持正读）；关系头 glyph `△▽◁▷/◆/◇`；点线 `..`＝Dotted style；MAX_MEMBERS=8 截断 '…' | **借鉴**：四项全锚；Compartments 区格盒；head glyph 表；direction 两轨 + 翻面；卡度映射表 `er_card`（`||→1`、`o|→0..1`、`}|→1..*`、`o{→0..*`） |
+| `~/projects/codex` | 无 mermaid 渲染 | 拒绝 |
+| `~/projects/opencode` | 无渲染 | 拒绝 |
+
+**关键决策**：
+
+- **D1 范围**：classDiagram + erDiagram + direction（TD/LR，BT/RL 翻面）+ subgraph（**单层**分组盒）。嵌套 subgraph（组中组）不进布局（顶层组盒包围即可，内层成员自然落入外层盒内，不单独画框 —— 裁剪 grok 递归 scope；理由：可读优先、跨组边直切可接受）。
+- **D2 结构扩展**（`code888.tui.mermaid` 单文件，其余文件零改动——blockrender/scrollback 不感知图型）：
+  - `TMermaidShape` 加 `msCompartment`（多区格盒）；`TMermaidNode` 加 `Chambers: array of TMermaidRows`（区格：class = 标题/attrs/methods 三区，er = 标题/attrs 两区；每区格为行数组）
+  - `TMermaidHead` 加 `mhTriangle`/`mhDiamondFill`/`mhDiamondOpen`；`TMermaidLineKind` 加 `mlDotted`
+  - `TMermaidGraph` 加 `Dir: TMermaidDir`（td/lr；bt/rl 由 td/lr + 翻面表达）+ `Groups: array of TMermaidGroup{Id, Caption}` + `GroupOf: array of Integer`（节点 → 组下标，-1 无）
+  - `TMermaidKind` 加 `mkClass`/`mkEr`（kind 判定：classDiagram/erDiagram 首行）
+- **D3 布局**：`LayoutFlowchart` 方向参数化 —— TD：rank 行横排（现状）；LR：rank 列纵排（r1: 行内 y 累加、rank 推进 x；bus 水平）。**实现修正**：BT/RL 翻面**未做**——首行 `graph RL`/`direction RL` 按水平复用（LR 两轨），BT/RL 垂直翻面挂账（见 §5）；**LR 列间隙按最大边标签显示宽自适应**（锚 grok `place_lr` `base_gap = max(GAP_X+1, max_label+3)`）——标签居中放下不越界盒。class/er 复用同一布局（关系=边，方向同参）。subgraph 组盒 = 组内节点包围盒扩 1 格 + 顶部标题行；**边布线不感知组**（跨组边照旧节点→节点，锚点从组边缘外引——TD From 锚=组底行/Dest 锚=组顶行；LR From 锚=组右缘/Dest 锚=组左缘）。
+- **D4 盒绘**：区格盒 = 标题行 + 侧边框 + `├─┤` 分隔行 + 各区行（Chambers 驱动，标题 wrap ≤2 行、区行截断 kMermaidLabelWidth）；dotted 线 = 文本覆盖 `┄`（横）/`┆`（纵）（非掩码合成；拐角无合成字形，接受）；head glyph 表：Triangle `△▽◁▷`（按方向）、DiamondFill `◆`、DiamondOpen `◇`、Arrow `▶◀▲▼`；**卡度并入边标签**（锚 grok `[card_from, rel_label, card_to].join(" ")`——er 卡度与 class 基数不单独画文本，合成边标签居中显示）。
+- **D5 限制（挂账）**：嵌套 subgraph 布局、er 复合键 PK/FK 结构化展示（属性文本原样展示）、class namespace/click/callback/style（整行语法跳过）、er/class 与 sequence 混排（mermaid 不支持）、图上交互。sequence 激活条挂账**平账**（grok 亦仅 skip）。
+
+## 3. 模块改动
+
+- `code888.tui.mermaid`：解析（ParseGraph 加 subgraph/direction 栈与语句；新 ParseClass（锚 grok parse_class 子集：类块/«ann»/`A : member`/CLASS_OPS 14 关系/泛型~T~/基数/direction）；新 ParseEr（实体块/裸实体/别名 `[ ]`/6 字符关系 op 卡度映射/方向））+ 布局（LayoutFlowchart 方向参数化 + 翻面 + 组盒绘制）+ 盒绘（msCompartment 区格盒/Dotted 线/head glyph 表）。
+
+## 4. 测试
+
+- `tests/tui/test_mermaid` 扩（**14 门测全绿**）：class（三区盒断言 «ann»/成员/方法、`<|--` 继承三角、`*--/o--` 组合聚合、泛型、基数并入标签）+ er（内联别名、`||--o{` 卡度并入标签、`..` dotted 横/纵、裸实体块式 `CUSTOMER { 属性 }`）+ subgraph（组标题行、组盒边框、跨组边仍连）+ direction（graph LR 首行两盒同行 ≥13 列、flowchart RL 同横向）+ 回归（现有 9 例不动）。
+- 全量：make test + check-modules + docs-check + smoke-tui 全绿（test-tui 全套件 0 failed）。
+
+## 5. 挂账（本轮后剩余）
+
+1. 嵌套 subgraph 布局 / er PK-FK 结构化 / class 交互语法
+2. **BT/RL 垂直翻面**（首行 RL/BT 现按水平/垂直轨道复用，翻面收窄未做）；**LR 反向边**（同列 y 错位、`Dest 在 From 左侧`）跳过不画（设计单向语义）
+3. PNG 渲染（需外部引擎/解码器能力）
+4. affordance 行（Open/Copy——link_opener 机制落地后）
+5. 图上 hover/点击交互；sequence 激活条（与 grok 一致仅 skip）

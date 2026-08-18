@@ -440,7 +440,7 @@ begin
   for I := 0 to BH - 1 do
     LJoined := LJoined + RowAsString(B, I);
   CheckTrue(Pos('┌', LJoined) > 0, 'rendered box top');
-  CheckTrue(Pos('►', LJoined) > 0, 'rendered arrow');
+  CheckTrue(Pos('▼', LJoined) > 0, 'rendered arrow');
   CheckTrue(Pos('│', LJoined) > 0, 'rendered box side');
   R.Free;
   B.Free;

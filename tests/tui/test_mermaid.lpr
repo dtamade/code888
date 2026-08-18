@@ -33,7 +33,10 @@ begin
   CheckTrue(TuiMermaidKindOf('stateDiagram') = mkState, 'stateDiagram → mkState');
   CheckTrue(TuiMermaidKindOf('stateDiagram-v2') = mkState,
     'stateDiagram-v2 → mkState');
-  CheckTrue(TuiMermaidKindOf('classDiagram') = mkOther, 'classDiagram → mkOther');
+  CheckTrue(TuiMermaidKindOf('classDiagram') = mkClass, 'classDiagram → mkClass');
+  CheckTrue(TuiMermaidKindOf('classDiagram-v2') = mkClass,
+    'classDiagram-v2 → mkClass');
+  CheckTrue(TuiMermaidKindOf('erDiagram') = mkEr, 'erDiagram → mkEr');
   CheckTrue(TuiMermaidKindOf('  graph TD') = mkGraph, 'leading space ok');
   CheckTrue(TuiMermaidKindOf('') = mkOther, 'empty → mkOther');
 end;
@@ -72,7 +75,7 @@ begin
   CheckTrue(Pos('╭', LJoined) > 0, 'round box present');
   CheckTrue(Pos('◇', LJoined) > 0, 'diamond present');
   CheckTrue(Pos('┌', LJoined) > 0, 'box present');
-  CheckTrue(Pos('►', LJoined) > 0, 'arrow present');
+  CheckTrue(Pos('▼', LJoined) > 0, 'arrow present（TD 向下）');
   CheckTrue(Pos('是', LJoined) > 0, 'pipe label 是');
   CheckTrue(Pos('否', LJoined) > 0, 'pipe label 否');
 end;
@@ -118,13 +121,13 @@ begin
   CheckTrue(Pos('授权推进', LJoined) > 0, 'transition label');
 end;
 
-{ 非支持图型 → fallback（OK=False，行=源码+框） }
+{ 非支持图型（pie 等） → fallback（OK=False，行=源码+框） }
 procedure TestFallbackOther;
 var
   A: TMermaidArt;
 begin
-  A := TuiMermaidRender('classDiagram'#10'  class X');
-  CheckTrue(not A.OK, 'classDiagram fallback');
+  A := TuiMermaidRender('pie showData'#10'  "两刀" : 40');
+  CheckTrue(not A.OK, 'pie fallback');
   CheckTrue(System.Length(A.Rows) >= 2, 'fallback rows');
   if System.Length(A.Rows) > 0 then
     CheckEqual('┌', System.Copy(A.Rows[0], 1, 3), 'fallback box top-left');
@@ -195,13 +198,154 @@ begin
   end;
 end;
 
+{ 刀 25 — classDiagram：区格盒（标题/attrs/methods）+ 注解 + 继承/
+  组合/聚合头 glyph + 泛型 + 基数 }
+procedure TestClassDesign;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
 begin
-  T := TTestSuite.Create('tui mermaid (k24)');
+  A := TuiMermaidRender(
+    'classDiagram'#10 +
+    '  class Animal {'#10 +
+    '    +int age'#10 +
+    '    +isMammal()'#10 +
+    '  }'#10 +
+    '  Animal <<abstract>>'#10 +
+    '  Animal <|-- Duck'#10 +
+    '  Car *-- Wheel'#10 +
+    '  Team o-- Member'#10 +
+    '  Box~T~ <|-- Box2');
+  CheckTrue(A.OK, 'class ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('«abstract»', LJoined) > 0, 'annotation in title');
+  CheckTrue(Pos('+int age', LJoined) > 0, 'attribute chamber line');
+  CheckTrue(Pos('+isMammal()', LJoined) > 0, 'method chamber line');
+  CheckTrue(Pos('├', LJoined) > 0, 'chamber divider');
+  CheckTrue(Pos('◁', LJoined) > 0, 'inheritance tail triangle');
+  CheckTrue(Pos('◆', LJoined) > 0, 'composition diamond fill');
+  CheckTrue(Pos('◇', LJoined) > 0, 'aggregation diamond open');
+  CheckTrue(Pos('Box<T>', LJoined) > 0, 'generic ~T~ → <T>');
+end;
+
+{ 刀 25 — erDiagram：实体别名 + 卡度标签 + 关系名 + dotted }
+procedure TestErDesign;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender(
+    'erDiagram'#10 +
+    '  CUSTOMER["客户"] ||--o{ ORDER["订单"] : places'#10 +
+    '  ORDER }|..|{ PAYMENT : pays'#10 +
+    '  AUDIT }|..|{ PAYMENT : logs');
+  CheckTrue(A.OK, 'er ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('客户', LJoined) > 0, 'entity alias 客户');
+  CheckTrue(Pos('订单', LJoined) > 0, 'entity alias 订单');
+  CheckTrue(Pos('places', LJoined) > 0, 'relation label');
+  CheckTrue(Pos('1..*', LJoined) > 0, 'cardinality one-or-more');
+  CheckTrue(Pos('0..*', LJoined) > 0, 'cardinality zero-or-more');
+  CheckTrue(Pos('┄', LJoined) > 0, 'dotted relation (..)');
+  CheckTrue(Pos('┆', LJoined) > 0, 'dotted vertical (..)');
+end;
+
+{ 刀 25 — erDiagram 裸实体块式：CUSTOMER 左花括 属性 标题+属性区格盒 }
+procedure TestErBlock;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender(
+    'erDiagram'#10 +
+    '  CUSTOMER["客户"] {'#10 +
+    '    string name'#10 +
+    '    int age'#10 +
+    '  }'#10 +
+    '  ORDER["订单"] {'#10 +
+    '    int id'#10 +
+    '  }'#10 +
+    '  CUSTOMER ||--o{ ORDER : places');
+  CheckTrue(A.OK, 'er block ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('客户', LJoined) > 0, 'block alias title 客户');
+  CheckTrue(Pos('订单', LJoined) > 0, 'block alias title 订单');
+  CheckTrue(Pos('string name', LJoined) > 0, 'block attribute 1');
+  CheckTrue(Pos('int age', LJoined) > 0, 'block attribute 2');
+  CheckTrue(Pos('├', LJoined) > 0, 'chamber separator');
+end;
+
+{ 刀 25 — subgraph：组标题行 + 组盒 + 跨组边箭头仍连通 }
+procedure TestSubgraph;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph 处理'#10 +
+    '    A[输入] --> B[校验]'#10 +
+    '  end'#10 +
+    '  subgraph 通知'#10 +
+    '    C[发信]'#10 +
+    '  end'#10 +
+    '  B --> C');
+  CheckTrue(A.OK, 'subgraph ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('处理', LJoined) > 0, 'group title 1');
+  CheckTrue(Pos('通知', LJoined) > 0, 'group title 2');
+  CheckTrue(Pos('┌', LJoined) > 0, 'group box corner');
+  CheckTrue(Pos('▼', LJoined) > 0, 'cross-group arrow (TD ▼)');
+  CheckTrue(Pos('校验', LJoined) > 0, 'inner node');
+end;
+
+{ 刀 25 — direction：graph LR 横向（两盒同行）、RL 同横向 }
+procedure TestDirection;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender('graph LR'#10'  A --> B');
+  CheckTrue(A.OK, 'lr ok');
+  if System.Length(A.Rows) > 0 then
+    CheckTrue(Integer(StringDisplayWidth(A.Rows[0])) >= 13,
+      'lr 首行两盒同行（≥13 列 = 两最小盒 5+5 + 列距 3）');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('▶', LJoined) > 0, 'lr arrow direction ▶');
+  A := TuiMermaidRender('flowchart RL'#10'  X --> Y');
+  CheckTrue(A.OK, 'rl ok');
+  if System.Length(A.Rows) > 0 then
+    CheckTrue(Integer(StringDisplayWidth(A.Rows[0])) >= 13,
+      'rl 首行两盒同行（≥13 列 = 两最小盒 5+5 + 列距 3）');
+end;
+
+begin
+  T := TTestSuite.Create('tui mermaid (k25)');
   T.Test('kind of', @TestKindOf);
   T.Test('minimal graph', @TestMinimalGraph);
   T.Test('flowchart shapes', @TestFlowchartShapes);
   T.Test('sequence', @TestSequence);
   T.Test('state', @TestState);
+  T.Test('class design', @TestClassDesign);
+  T.Test('er design', @TestErDesign);
+  T.Test('er block', @TestErBlock);
+  T.Test('subgraph', @TestSubgraph);
+  T.Test('direction', @TestDirection);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('oversize', @TestOversize);
   T.Test('empty', @TestEmpty);

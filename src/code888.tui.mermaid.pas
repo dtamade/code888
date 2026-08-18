@@ -39,21 +39,37 @@ const
   RM_FRAME_H = '─'; RM_FRAME_V = '│';
 
 type
-  { 图型判定（入口分支） }
-  TMermaidKind = (mkGraph, mkSequence, mkState, mkOther);
+  { 图型判定（入口分支；刀 25 扩 class/er） }
+  TMermaidKind = (mkGraph, mkSequence, mkState, mkClass, mkEr, mkOther);
 
-  { 节点形状（锚 grok Shape 子集） }
-  TMermaidShape = (msBox, msRound, msDiamond);
+  { 节点形状（锚 grok Shape + NodeExtra 子集） }
+  TMermaidShape = (msBox, msRound, msDiamond, msCompartment);
 
-  { 边线型 / 箭头（锚 grok LineKind/Head 子集） }
-  TMermaidLineKind = (mlSolid, mlDashed, mlThick);
-  TMermaidHead = (mhNone, mhArrow, mhOpen);
+  { 边线型（锚 grok LineKind：solid/dashed/thick/dotted）/ 箭头头 }
+  TMermaidLineKind = (mlSolid, mlDashed, mlThick, mlDotted);
+  TMermaidHead = (mhNone, mhArrow, mhOpen, mhTriangle, mhDiamondFill,
+    mhDiamondOpen);
+
+  { 布局方向（锚 grok Dir；BT/RL = TD/LR 布局后整画布翻面） }
+  TMermaidDir = (mdTD, mdLR);
+
+  { subgraph 分组（刀 25：单层；顶层组盒 = 组内节点包围盒扩边距 + 标题行） }
+  TMermaidGroup = record
+    Id: string;
+    Caption: string;
+  end;
+
+  { 区格内容 = 多行字符串 }
+  TMermaidRows = array of string;
+  { 多区格盒（class = 标题/attrs/methods；er = 标题/attrs）：区格=行数组 }
+  TMermaidChambers = array of TMermaidRows;
 
   TMermaidNode = record
     Id: string;
     Caption: string;
     Shape: TMermaidShape;
-    Rank: Integer;   { 分层（TD 行）；layout 填充 }
+    Chambers: TMermaidChambers;   { Shape=msCompartment 时有效 }
+    Rank: Integer;   { 分层（TD 行 / LR 列）；layout 填充 }
     X, Y: Integer;   { 画布坐标（左上）；layout 填充 }
     W, H: Integer;
   end;
@@ -62,12 +78,17 @@ type
     From, Dest: Integer;   { 节点索引 }
     Caption: string;
     Kind: TMermaidLineKind;
-    Head: TMermaidHead;
+    Head: TMermaidHead;    { Dest 端头（线末端） }
+    Tail: TMermaidHead;    { From 端头（class 继承/聚合；默认 mhNone） }
+    FromCard, ToCard: string;   { 基数/卡度标签（class `"1"` / er `||`） }
   end;
 
   TMermaidGraph = record
     Nodes: array of TMermaidNode;
     Edges: array of TMermaidEdge;
+    Groups: array of TMermaidGroup;   { subgraph 声明（顺序 = 解析序） }
+    GroupOf: array of Integer;        { 节点 → Groups 下标；-1 = 无组 }
+    Dir: TMermaidDir;                 { TD 默认；LR 由 direction 语句 }
     Title: string;
   end;
 
@@ -109,7 +130,6 @@ uses
   nextpas.core.text.width;
 
 type
-  TMermaidRows = array of string;
   TGroups = array of array of Integer;
 
 { ── 小工具 ─────────────────────────────────────────────────────────── }
@@ -307,6 +327,12 @@ begin
   if (LW = 'statediagram') or (System.Copy(LW, 1, 12) = 'statediagram')
     or (LW = 'statediagram-v2') then
     Exit(mkState);
+  { 刀 25：classDiagram / classDiagram-v2 / erDiagram }
+  if (LW = 'classdiagram') or (System.Copy(LW, 1, 13) = 'classdiagram')
+    or (LW = 'classdiagram-v2') then
+    Exit(mkClass);
+  if (LW = 'erdiagram') or (System.Copy(LW, 1, 9) = 'erdiagram') then
+    Exit(mkEr);
   Result := mkOther;
 end;
 
@@ -559,8 +585,9 @@ begin
   Result := DecodeEntities(TrimStr(L));
 end;
 
-{ 图节点查询/追加 }
-function NodeIndex(var G: TMermaidGraph; const AId: string): Integer;
+{ 图节点查询/追加（刀 25：新节点归属 AGroup；-1 = 无 subgraph 组） }
+function NodeIndex(var G: TMermaidGraph; const AId: string;
+  AGroup: Integer): Integer;
 var
   I: Integer;
 begin
@@ -572,11 +599,14 @@ begin
   G.Nodes[Result].Id := AId;
   G.Nodes[Result].Caption := AId;
   G.Nodes[Result].Shape := msBox;
+  SetLength(G.GroupOf, System.Length(G.GroupOf) + 1);
+  G.GroupOf[High(G.GroupOf)] := AGroup;
 end;
 
 { 单条 graph 语句：A-->B / A--text-->B / A --> B: label /
-  A［label］ --> B｛label2｝；A 可带形状声明。 }
-procedure ParseGraphStatement(const ST: string; var G: TMermaidGraph);
+  A［label］ --> B｛label2｝；A 可带形状声明。AGroup = 当前 subgraph 组。 }
+procedure ParseGraphStatement(const ST: string; var G: TMermaidGraph;
+  AGroup: Integer);
 var
   LOpFrom, LOpTo: Integer;
   LKind: TMermaidLineKind;
@@ -619,7 +649,7 @@ begin
   if (I <= System.Length(LFromS)) and
     ((LFromS[I] = '[') or (LFromS[I] = '(') or (LFromS[I] = '{')) then
   begin
-    LFrom := NodeIndex(G, System.Copy(LFromS, 1, I - 1));
+    LFrom := NodeIndex(G, System.Copy(LFromS, 1, I - 1), AGroup);
     I := ParseNodeDecl(LFromS, I, LLabel, LShape);
     if LLabel <> '' then
     begin
@@ -628,7 +658,7 @@ begin
     end;
   end
   else
-    LFrom := NodeIndex(G, LFromS);
+    LFrom := NodeIndex(G, LFromS, AGroup);
   { 目标端同样允许形状声明 }
   if LToS = '' then Exit;
   I := 1;
@@ -636,7 +666,7 @@ begin
   if (I <= System.Length(LToS)) and
     ((LToS[I] = '[') or (LToS[I] = '(') or (LToS[I] = '{')) then
   begin
-    LTo := NodeIndex(G, System.Copy(LToS, 1, I - 1));
+    LTo := NodeIndex(G, System.Copy(LToS, 1, I - 1), AGroup);
     I := ParseNodeDecl(LToS, I, LLabel, LShape);
     if LLabel <> '' then
     begin
@@ -645,7 +675,7 @@ begin
     end;
   end
   else
-    LTo := NodeIndex(G, LToS);
+    LTo := NodeIndex(G, LToS, AGroup);
   if LLabel2 = '' then
     LLabel2 := LabelFromOp(System.Copy(ST, LOpFrom, LOpTo - LOpFrom + 1));
   if System.Length(G.Edges) < kMermaidMaxEdges then
@@ -659,8 +689,10 @@ begin
   end;
 end;
 
-{ 孤立节点语句：`A` / `A[label]` / `A((label))`——无边时建节点 }
-procedure ParseGraphLoneNode(const ST: string; var G: TMermaidGraph);
+{ 孤立节点语句：`A` / `A[label]` / `A((label))`——无边时建节点。
+  AGroup = 当前 subgraph 组。 }
+procedure ParseGraphLoneNode(const ST: string; var G: TMermaidGraph;
+  AGroup: Integer);
 var
   I: Integer;
   LId: string;
@@ -671,14 +703,14 @@ begin
   while (I <= System.Length(ST)) and IsIdChar(ST[I]) do Inc(I);
   LId := System.Copy(ST, 1, I - 1);
   if LId = '' then Exit;
-  if NodeIndex(G, LId) >= kMermaidMaxNodes then Exit;
+  if NodeIndex(G, LId, AGroup) >= kMermaidMaxNodes then Exit;
   if I <= System.Length(ST) then
   begin
     I := ParseNodeDecl(ST, I, LLabel, LShape);
-    if LLabel <> '' then
+    if (LLabel <> '') and (NodeIndex(G, LId, AGroup) < System.Length(G.Nodes)) then
     begin
-      G.Nodes[NodeIndex(G, LId)].Caption := DecodeEntities(LLabel);
-      G.Nodes[NodeIndex(G, LId)].Shape := LShape;
+      G.Nodes[NodeIndex(G, LId, AGroup)].Caption := DecodeEntities(LLabel);
+      G.Nodes[NodeIndex(G, LId, AGroup)].Shape := LShape;
     end;
   end;
 end;
@@ -693,7 +725,8 @@ begin
   Result := FindEdgeOp(S, L1, L2, LK, LH);
 end;
 
-{ 整段 graph 源解析：逐行（`;` 分隔语句）；跳过方向声明行/classDef/style 等 }
+{ 整段 graph 源解析：逐行（`;` 分隔语句）；direction 设布局方向；
+  subgraph...end 栈式分组（节点归属 GroupOf）；classDef/style 等跳过。 }
 function ParseGraph(const ASrc: string; out G: TMermaidGraph): Boolean;
 var
   LLines: array of string;
@@ -704,9 +737,19 @@ var
   LStmts: array of string;
   LK: Integer;
   LSrc: string;
+  LDirW: string;
+  LSubStack: array of Integer;
+  LCurGroup: Integer;
+  LSubId: string;
+  LDim: Integer;
+  LSubTmp: string;   { FirstWord out 中转（避免 const/out 同变量陷阱） }
 begin
   Result := False;
   G := Default(TMermaidGraph);
+  G.Dir := mdTD;
+  SetLength(G.GroupOf, 0);
+  SetLength(LSubStack, 0);
+  LCurGroup := -1;
   { 分行 }
   LSrc := ASrc;
   SetLength(LLines, 0);
@@ -759,16 +802,91 @@ begin
       if LST = '' then Continue;
       { 先存再传：avoid const/out 同变量（FPC 求值顺序陷阱，out 清零
         先于表达式求值 → FirstWord 会读到空串） }
-      LW := FirstWord(LST, LR);
-      if (LW = 'graph') or (LW = 'flowchart') or (LW = '%%') then Continue;
-      if (LW = 'subgraph') or (LW = 'end') or (LW = 'classDef') or
-        (LW = 'style') or (LW = 'linkStyle') or (LW = 'direction') or
+      LW := LowerStr(FirstWord(LST, LR));
+      if (LW = 'graph') or (LW = 'flowchart') then
+      begin
+        { 首行方向 token：graph LR / flowchart RL（TD/TB/BT → 垂直） }
+        LDirW := LowerStr(FirstWord(LR, LSubTmp));
+        if (LDirW = 'lr') or (LDirW = 'rl') then
+          G.Dir := mdLR
+        else
+          G.Dir := mdTD;
+        Continue;
+      end;
+      if LW = '%%' then Continue;
+      if LW = 'direction' then
+      begin
+        { direction LR/RL/TB/TD/BT：TD/TB = 垂直；LR/RL = 水平（BT 挂账） }
+        LDirW := LowerStr(FirstWord(LR, LSubTmp));
+        if (LDirW = 'lr') or (LDirW = 'rl') then
+          G.Dir := mdLR
+        else
+          G.Dir := mdTD;
+        Continue;
+      end;
+      if LW = 'subgraph' then
+      begin
+        { subgraph id[标题] / subgraph "标题" / subgraph id（标题=id） }
+        LR := TrimStr(LR);
+        if (Length(LR) >= 2) and (LR[1] = '"') then
+        begin
+          LSubId := DecodeEntities(TrimStr(System.Copy(LR, 2,
+            System.Length(LR) - 2)));
+          SetLength(G.Groups, System.Length(G.Groups) + 1);
+          G.Groups[High(G.Groups)].Id := LSubId;
+          G.Groups[High(G.Groups)].Caption := LSubId;
+          SetLength(LSubStack, System.Length(LSubStack) + 1);
+          LSubStack[High(LSubStack)] := High(G.Groups);
+          LCurGroup := High(G.Groups);
+        end
+        else
+        begin
+          LDim := 1;
+          while (LDim <= System.Length(LR)) and IsIdChar(LR[LDim]) do
+            Inc(LDim);
+          LSubId := System.Copy(LR, 1, LDim - 1);
+          LJ := System.Pos('[', LR);
+          LDim := System.Pos(']', LR);
+          if (LJ > 0) and (LDim > LJ) then
+            LDirW := TrimStr(System.Copy(LR, LJ + 1, LDim - LJ - 1))
+          else
+            LDirW := '';
+          if LSubId = '' then
+          begin
+            LSubId := TrimStr(LR);
+            LDirW := '';
+          end;
+          if LDirW = '' then
+            LDirW := LSubId;
+          SetLength(G.Groups, System.Length(G.Groups) + 1);
+          G.Groups[High(G.Groups)].Id := LSubId;
+          G.Groups[High(G.Groups)].Caption := DecodeEntities(LDirW);
+          SetLength(LSubStack, System.Length(LSubStack) + 1);
+          LSubStack[High(LSubStack)] := High(G.Groups);
+          LCurGroup := High(G.Groups);
+        end;
+        Continue;
+      end;
+      if LW = 'end' then
+      begin
+        { 弹栈（栈空则留在顶层） }
+        if System.Length(LSubStack) > 0 then
+        begin
+          System.SetLength(LSubStack, System.Length(LSubStack) - 1);
+          if System.Length(LSubStack) > 0 then
+            LCurGroup := LSubStack[High(LSubStack)]
+          else
+            LCurGroup := -1;
+        end;
+        Continue;
+      end;
+      if (LW = 'classDef') or (LW = 'style') or (LW = 'linkStyle') or
         (LW = 'click') then Continue;
       { 含边操作符 → 边语句；否则孤立节点 }
       if HasEdgeOp(LST) then
-        ParseGraphStatement(LST, G)
+        ParseGraphStatement(LST, G, LCurGroup)
       else
-        ParseGraphLoneNode(LST, G);
+        ParseGraphLoneNode(LST, G, LCurGroup);
     end;
   end;
   Result := System.Length(G.Nodes) > 0;
@@ -849,25 +967,43 @@ const
 
 procedure DrawBox(var C: TCanvas; const AN: TMermaidNode); forward;
 
-{ 水平线段 [x0,x1] 含端点（掩码 L/R） }
+{ 水平线段 [x0,x1] 含端点（掩码 L/R；反向自动交换——线无方向） }
 procedure CvLineH(var C: TCanvas; AY, AX0, AX1: Integer);
 var
-  X: Integer;
+  X, LX0, LX1: Integer;
 begin
-  if AX1 < AX0 then Exit;
-  for X := AX0 to AX1 do
+  if AX0 <= AX1 then
+  begin
+    LX0 := AX0;
+    LX1 := AX1;
+  end
+  else
+  begin
+    LX0 := AX1;
+    LX1 := AX0;
+  end;
+  for X := LX0 to LX1 do
   begin
     CvBits(C, X, AY, kbL or kbR);
   end;
 end;
 
-{ 垂直线段 [y0,y1] 含端点 }
+{ 垂直线段 [y0,y1] 含端点（掩码 U/D；反向自动交换——线无方向） }
 procedure CvLineV(var C: TCanvas; AX, AY0, AY1: Integer);
 var
-  Y: Integer;
+  Y, LY0, LY1: Integer;
 begin
-  if AY1 < AY0 then Exit;
-  for Y := AY0 to AY1 do
+  if AY0 <= AY1 then
+  begin
+    LY0 := AY0;
+    LY1 := AY1;
+  end
+  else
+  begin
+    LY0 := AY1;
+    LY1 := AY0;
+  end;
+  for Y := LY0 to LY1 do
   begin
     CvBits(C, AX, Y, kbU or kbD);
   end;
@@ -1025,35 +1161,20 @@ begin
   end;
 end;
 
-{ 布局：尺寸 → 坐标（TD 行列）→ 画布（盒 + 布线 + 边标签） }
-function LayoutFlowchart(const G: TMermaidGraph; var C: TCanvas): Boolean;
-const
-  kGapX = 3;   { 节点列距 }
-  kGapY = 2;   { rank 行距（垂直通道） }
+{ ── layout（TD/LR 两轨 + subgraph 组盒 + head glyph + dotted） ──────── }
+
+{ 节点盒尺寸：普通盒 / 菱形 / msCompartment 区格盒（标题 wrap ≤2 行，
+  区行截断 kMermaidLabelWidth；锚 grok Compartments/wrap） }
+procedure NodeSizes(var G: TMermaidGraph);
 var
   N, I, E: Integer;
-  R: Integer;
-  LMaxRank: Integer;
-  LByRank: TGroups;
-  LX, LY: Integer;
-  LRowH: Integer;
-  LTotalW: Integer;
-  LTotalH: Integer;
-  LCxS, LCyS, LCxD, LCyD: Integer;
-  LCX: Integer;
-  LMidY: Integer;
   LCap: array of string;
   LCapW: Integer;
-  LCaptionRow: Integer;
+  LJ, LK: Integer;
+  LRowW: Integer;
+  LSum: Integer;
 begin
-  Result := False;
   N := System.Length(G.Nodes);
-  if N = 0 then Exit;
-  LMaxRank := 0;
-  for I := 0 to N - 1 do
-    if G.Nodes[I].Rank > LMaxRank then
-      LMaxRank := G.Nodes[I].Rank;
-  { 节点盒尺寸：宽 = 标签显示宽 + PAD*2 + 边框 2；高 = 3（单行盒） }
   for I := 0 to N - 1 do
   begin
     LCap := WrapCaption(G.Nodes[I].Caption);
@@ -1067,12 +1188,385 @@ begin
       G.Nodes[I].W := LCapW + 4;
       G.Nodes[I].H := System.Length(LCap) * 2 + 1;
     end
+    else if G.Nodes[I].Shape = msCompartment then
+    begin
+      { 区格盒：宽 = max(标题/区行) + 4；高 = 顶 + 标题行数
+        + (区格数-1) 分隔 + 各区行数 + 底；空区格保底 1 行 }
+      LRowW := LCapW;
+      LSum := System.Length(LCap);
+      for LJ := 1 to System.Length(G.Nodes[I].Chambers) - 1 do
+      begin
+        for LK := 0 to System.Length(G.Nodes[I].Chambers[LJ]) - 1 do
+        begin
+          E := Integer(StringDisplayWidth(G.Nodes[I].Chambers[LJ][LK]));
+          if E > kMermaidLabelWidth then
+            E := kMermaidLabelWidth;
+          if E > LRowW then
+            LRowW := E;
+          Inc(LSum);
+        end;
+        if System.Length(G.Nodes[I].Chambers[LJ]) = 0 then
+          Inc(LSum);
+      end;
+      G.Nodes[I].W := LRowW + 4;
+      G.Nodes[I].H := System.Length(G.Nodes[I].Chambers) + 1 + LSum;
+    end
     else
     begin
       G.Nodes[I].W := LCapW + 4;
       G.Nodes[I].H := System.Length(LCap) + 2;
     end;
   end;
+end;
+
+{ head 字型（按方向/端）：TD 垂直（▲▼）、LR 水平（◀▶）；三角同向
+  空心；菱形/空心菱形无方向。AFromEnd=True → 起点端（源盒侧）。 }
+function HeadGlyph(AHead: TMermaidHead; ADir: TMermaidDir;
+  AFromEnd: Boolean): string;
+begin
+  case AHead of
+    mhArrow:
+      if ADir = mdLR then
+      begin
+        if AFromEnd then Result := '◀' else Result := '▶';
+      end
+      else
+      begin
+        if AFromEnd then Result := '▲' else Result := '▼';
+      end;
+    mhTriangle:
+      if ADir = mdLR then
+      begin
+        if AFromEnd then Result := '◁' else Result := '▷';
+      end
+      else
+      begin
+        if AFromEnd then Result := '△' else Result := '▽';
+      end;
+    mhDiamondFill:
+      Result := '◆';
+    mhDiamondOpen:
+      Result := '◇';
+    mhOpen:
+      Result := '○';
+  else
+    Result := '';
+  end;
+end;
+
+{ subgraph 组包围盒（已含扩 1 格）：ALeft..ARight 列、ATop..ABottom 行
+  （组框行列坐标；空组 → ARight < ALeft / ABottom < ATop） }
+procedure GroupRect(const G: TMermaidGraph; AGroup: Integer;
+  out ALeft, ARight: Integer; out ATop, ABottom: Integer);
+var
+  I: Integer;
+  LFound: Boolean;
+begin
+  LFound := False;
+  ALeft := 0;
+  ARight := -1;
+  ATop := 0;
+  ABottom := -1;
+  for I := 0 to System.Length(G.Nodes) - 1 do
+    if G.GroupOf[I] = AGroup then
+    begin
+      if not LFound then
+      begin
+        ALeft := G.Nodes[I].X - 1;
+        ARight := G.Nodes[I].X + G.Nodes[I].W;
+        ATop := G.Nodes[I].Y - 1;
+        ABottom := G.Nodes[I].Y + G.Nodes[I].H;
+        LFound := True;
+      end
+      else
+      begin
+        if G.Nodes[I].X - 1 < ALeft then
+          ALeft := G.Nodes[I].X - 1;
+        if G.Nodes[I].X + G.Nodes[I].W > ARight then
+          ARight := G.Nodes[I].X + G.Nodes[I].W;
+        if G.Nodes[I].Y - 1 < ATop then
+          ATop := G.Nodes[I].Y - 1;
+        if G.Nodes[I].Y + G.Nodes[I].H > ABottom then
+          ABottom := G.Nodes[I].Y + G.Nodes[I].H;
+      end;
+    end;
+end;
+
+{ subgraph 单层组盒：组内节点包围盒扩 1 格 + 顶行标题（锚 grok 组框；
+  平移由调用方在布局坐标上完成） }
+procedure DrawGroupBoxes(var C: TCanvas; const G: TMermaidGraph);
+var
+  LG, X: Integer;
+  LMinX, LMaxX, LMinY, LMaxY: Integer;
+  LTitle: string;
+  LTw: Integer;
+  LCx: Integer;
+begin
+  for LG := 0 to System.Length(G.Groups) - 1 do
+  begin
+    GroupRect(G, LG, LMinX, LMaxX, LMinY, LMaxY);
+    if LMaxX < LMinX then
+      Continue;   { 空组不画框 }
+    { 顶行：┌─ title ─┐ }
+    CvSet(C, LMinX, LMinY, '┌');
+    CvSet(C, LMaxX, LMinY, '┐');
+    LTitle := TruncateToWidth(G.Groups[LG].Caption, LMaxX - LMinX - 2);
+    LTw := Integer(StringDisplayWidth(LTitle));
+    LCx := LMinX + 1 + (LMaxX - LMinX - 1 - LTw) div 2;
+    for X := LMinX + 1 to LMaxX - 1 do
+      CvSet(C, X, LMinY, '─');
+    if LTw > 0 then
+      CvSet(C, LCx, LMinY, LTitle);
+    { 侧线 }
+    for X := LMinY + 1 to LMaxY - 1 do
+    begin
+      CvSet(C, LMinX, X, '│');
+      CvSet(C, LMaxX, X, '│');
+    end;
+    { 底行 }
+    CvSet(C, LMinX, LMaxY, '└');
+    CvSet(C, LMaxX, LMaxY, '┘');
+    for X := LMinX + 1 to LMaxX - 1 do
+      CvSet(C, X, LMaxY, '─');
+  end;
+end;
+
+{ TD 布线：源底 → 通道中点 → 目的顶。两遍：先画线（掩码 + dotted
+  文本 + 标签 + 卡度），再统一画两端头 glyph——同源多边共用锚点格
+  时，头字符不被后画边的线覆盖。 }
+procedure DrawEdgesTd(var C: TCanvas; const G: TMermaidGraph);
+var
+  E, LRow: Integer;
+  LCxS, LCxD, LCyS, LCyD, LMidY, LCX: Integer;
+  LH1, LH2: string;
+  LFG, LDG: Integer;
+  L1, L2, L3, L4: Integer;
+  LOK: Boolean;
+
+  { 锚点计算（含跨组外扩：From 组底行 / Dest 组顶行；OK=可画） }
+  procedure Anchors(E: Integer; out XS, YS, XD, YD: Integer;
+    out OK: Boolean);
+  begin
+    XS := G.Nodes[G.Edges[E].From].X +
+      (G.Nodes[G.Edges[E].From].W div 2);
+    XD := G.Nodes[G.Edges[E].Dest].X +
+      (G.Nodes[G.Edges[E].Dest].W div 2);
+    YS := G.Nodes[G.Edges[E].From].Y + G.Nodes[G.Edges[E].From].H;
+    YD := G.Nodes[G.Edges[E].Dest].Y;
+    LFG := G.GroupOf[G.Edges[E].From];
+    LDG := G.GroupOf[G.Edges[E].Dest];
+    if LFG <> LDG then
+    begin
+      if LFG >= 0 then
+      begin
+        GroupRect(G, LFG, L1, L2, L3, L4);
+        YS := L4;
+      end;
+      if LDG >= 0 then
+      begin
+        GroupRect(G, LDG, L1, L2, L3, L4);
+        YD := L3;
+      end;
+    end;
+    OK := YD > YS;   { 同层/反向边：跳过（TD 单向） }
+  end;
+begin
+  { 第一遍：线 + 标签 + 卡度 }
+  for E := 0 to System.Length(G.Edges) - 1 do
+  begin
+    Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
+    if not LOK then
+      Continue;
+    LMidY := (LCyS + LCyD) div 2;
+    if (LCxS = LCxD) then
+    begin
+      CvLineV(C, LCxS, LCyS, LCyD - 1);
+    end
+    else
+    begin
+      CvLineV(C, LCxS, LCyS, LMidY);
+      CvLineH(C, LMidY, LCxS, LCxD);
+      CvLineV(C, LCxD, LMidY, LCyD - 1);
+    end;
+    { dotted 线文本覆盖 }
+    if G.Edges[E].Kind = mlDotted then
+    begin
+      if (LCxS = LCxD) then
+      begin
+        for LRow := LCyS to LCyD - 1 do
+          CvSet(C, LCxS, LRow, '┆');
+      end
+      else
+      begin
+        for LRow := LCyS to LMidY do
+          CvSet(C, LCxS, LRow, '┆');
+        for LCX := LCxS to LCxD do
+          CvSet(C, LCX, LMidY, '┄');
+        for LRow := LMidY to LCyD - 1 do
+          CvSet(C, LCxD, LRow, '┆');
+      end;
+    end;
+    { 边标签：水平段行（中点居中；超宽右贴边缘并截断） }
+    if G.Edges[E].Caption <> '' then
+    begin
+      LCX := (LCxS + LCxD) div 2 -
+        Integer(StringDisplayWidth(G.Edges[E].Caption)) div 2;
+      if LCX < 1 then
+        LCX := 1;
+      CvSet(C, LCX, LMidY,
+        TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth));
+    end;
+  end;
+  { 第二遍：两端头 glyph（最后统一画，覆盖线文本） }
+  for E := 0 to System.Length(G.Edges) - 1 do
+  begin
+    Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
+    if not LOK then
+      Continue;
+    LH1 := HeadGlyph(G.Edges[E].Tail, mdTD, True);
+    LH2 := HeadGlyph(G.Edges[E].Head, mdTD, False);
+    if LH1 <> '' then
+      CvSet(C, LCxS, LCyS, LH1);
+    if LH2 <> '' then
+      CvSet(C, LCxD, LCyD - 1, LH2);
+  end;
+end;
+
+{ LR 布线：源右 → 通道中点 → 目的左。两遍：线 + 统一头（同 TD）。 }
+procedure DrawEdgesLr(var C: TCanvas; const G: TMermaidGraph);
+var
+  E, LX: Integer;
+  LCxS, LCxD, LCyS, LCyD, LMidX, LRow: Integer;
+  LH1, LH2: string;
+  LFG, LDG: Integer;
+  L1, L2, L3, L4: Integer;
+  LOK: Boolean;
+  LCap: string;
+  LCapW: Integer;
+
+  { 锚点计算（含跨组外扩：From 组右缘 / Dest 组左缘；OK=可画） }
+  procedure Anchors(E: Integer; out XS, YS, XD, YD: Integer;
+    out OK: Boolean);
+  begin
+    XS := G.Nodes[G.Edges[E].From].X + G.Nodes[G.Edges[E].From].W;
+    YS := G.Nodes[G.Edges[E].From].Y +
+      (G.Nodes[G.Edges[E].From].H div 2);
+    XD := G.Nodes[G.Edges[E].Dest].X - 1;
+    YD := G.Nodes[G.Edges[E].Dest].Y +
+      (G.Nodes[G.Edges[E].Dest].H div 2);
+    LFG := G.GroupOf[G.Edges[E].From];
+    LDG := G.GroupOf[G.Edges[E].Dest];
+    if LFG <> LDG then
+    begin
+      if LFG >= 0 then
+      begin
+        GroupRect(G, LFG, L1, L2, L3, L4);
+        XS := L2;
+      end;
+      if LDG >= 0 then
+      begin
+        GroupRect(G, LDG, L1, L2, L3, L4);
+        XD := L1 - 1;
+        if XD < 0 then
+          XD := L1;   { 组贴左边界 → 箭头画在框线上 }
+      end;
+    end;
+    OK := XD > XS;   { 同列/反向边：跳过（LR 单向） }
+  end;
+begin
+  { 第一遍：线 + 标签 + 卡度 }
+  for E := 0 to System.Length(G.Edges) - 1 do
+  begin
+    Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
+    if not LOK then
+      Continue;
+    LMidX := (LCxS + LCxD) div 2;
+    if (LCyS = LCyD) then
+    begin
+      CvLineH(C, LCyS, LCxS, LCxD);
+    end
+    else
+    begin
+      CvLineH(C, LCyS, LCxS, LMidX);
+      CvLineV(C, LMidX, LCyS, LCyD);
+      CvLineH(C, LCyD, LMidX, LCxD);
+    end;
+    if G.Edges[E].Kind = mlDotted then
+    begin
+      if (LCyS = LCyD) then
+      begin
+        for LX := LCxS to LCxD do
+          CvSet(C, LX, LCyS, '┄');
+      end
+      else
+      begin
+        for LX := LCxS to LMidX do
+          CvSet(C, LX, LCyS, '┄');
+        { 垂直段：源/目标行高低不定 → 双向扫描（降序 for 会空转） }
+        if LCyS <= LCyD then
+          for LRow := LCyS to LCyD do
+            CvSet(C, LMidX, LRow, '┆')
+        else
+          for LRow := LCyD to LCyS do
+            CvSet(C, LMidX, LRow, '┆');
+        for LX := LMidX to LCxD do
+          CvSet(C, LX, LCyD, '┄');
+      end;
+    end;
+    { 边标签：水平段中点居中（gap 已按标签宽自适应，见 LayoutFlowchart） }
+    if G.Edges[E].Caption <> '' then
+    begin
+      LCap := TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth);
+      LCapW := Integer(StringDisplayWidth(LCap));
+      LRow := (LCyS + LCyD) div 2;
+      if LRow < 0 then
+        LRow := 0;
+      CvSet(C, LMidX - (LCapW div 2), LRow, LCap);
+    end;
+  end;
+  { 第二遍：两端头 glyph（最后统一画） }
+  for E := 0 to System.Length(G.Edges) - 1 do
+  begin
+    Anchors(E, LCxS, LCyS, LCxD, LCyD, LOK);
+    if not LOK then
+      Continue;
+    LH1 := HeadGlyph(G.Edges[E].Tail, mdLR, True);
+    LH2 := HeadGlyph(G.Edges[E].Head, mdLR, False);
+    if LH1 <> '' then
+      CvSet(C, LCxS, LCyS, LH1);
+    if LH2 <> '' then
+      CvSet(C, LCxD, LCyD, LH2);
+  end;
+end;
+
+{ 布局：尺寸 → 坐标（TD 行式 / LR 列式）→ 画布（组盒 + 节点 + 布线） }
+function LayoutFlowchart(var G: TMermaidGraph; var C: TCanvas): Boolean;
+const
+  kGapX = 3;   { 节点列距 }
+  kGapY = 2;   { rank 行距（垂直通道） }
+var
+  N, I: Integer;
+  R: Integer;
+  LMaxRank: Integer;
+  LByRank: TGroups;
+  LX, LY: Integer;
+  LRowH: Integer;
+  LColW: Integer;
+  LTotalW: Integer;
+  LTotalH: Integer;
+  LHasGroup: Boolean;
+  LMaxGap: Integer;
+  E: Integer;
+  LCapW: Integer;
+begin
+  Result := False;
+  N := System.Length(G.Nodes);
+  if N = 0 then Exit;
+  LMaxRank := 0;
+  for I := 0 to N - 1 do
+    if G.Nodes[I].Rank > LMaxRank then
+      LMaxRank := G.Nodes[I].Rank;
+  NodeSizes(G);
   { by_rank 分组 }
   SetLength(LByRank, LMaxRank + 1);
   for I := 0 to LMaxRank do
@@ -1084,85 +1578,112 @@ begin
     LByRank[G.Nodes[I].Rank][High(LByRank[G.Nodes[I].Rank])] := I;
   end;
   BarycenterSort(G, LByRank);
-  { 坐标分配：行内 x 累加；行间 y 累加 }
-  LY := 0;
-  LTotalW := 0;
-  for R := 0 to LMaxRank do
+  if G.Dir = mdLR then
   begin
-    LX := 0;
-    LRowH := 0;
-    for I := 0 to System.Length(LByRank[R]) - 1 do
+    { LR：rank → 列；列内 y 累加；x 由列宽推进。
+      列间隙按最大边标签显示宽自适应（锚 grok place_lr
+      base_gap = max(GAP_X+1, max_label+3)）——标签居中放下不越界。 }
+    LMaxGap := kGapX;
+    for E := 0 to System.Length(G.Edges) - 1 do
     begin
-      G.Nodes[LByRank[R][I]].X := LX;
-      G.Nodes[LByRank[R][I]].Y := LY;
-      Inc(LX, G.Nodes[LByRank[R][I]].W + kGapX);
-      if G.Nodes[LByRank[R][I]].H > LRowH then
-        LRowH := G.Nodes[LByRank[R][I]].H;
+      LCapW := Integer(StringDisplayWidth(G.Edges[E].Caption));
+      if LCapW + 2 > LMaxGap then
+        LMaxGap := LCapW + 2;
     end;
-    if LX - kGapX > LTotalW then
-      LTotalW := LX - kGapX;
-    Inc(LY, LRowH + kGapY);
+    LX := 0;
+    LTotalH := 0;
+    for R := 0 to LMaxRank do
+    begin
+      LColW := 0;
+      LY := 0;
+      for I := 0 to System.Length(LByRank[R]) - 1 do
+      begin
+        G.Nodes[LByRank[R][I]].X := LX;
+        G.Nodes[LByRank[R][I]].Y := LY;
+        Inc(LY, G.Nodes[LByRank[R][I]].H + kGapY);
+        if G.Nodes[LByRank[R][I]].W > LColW then
+          LColW := G.Nodes[LByRank[R][I]].W;
+      end;
+      if LY - kGapY > LTotalH then
+        LTotalH := LY - kGapY;
+      Inc(LX, LColW + LMaxGap);
+    end;
+    LTotalW := LX - LMaxGap;
+    { LR：列内已在节点后含尾 gap（LTotalH 取自 LY-kGapY），不再减 }
+  end
+  else
+  begin
+    { TD：rank → 行；行内 x 累加；行间 y 累加 }
+    LY := 0;
+    LTotalW := 0;
+    for R := 0 to LMaxRank do
+    begin
+      LX := 0;
+      LRowH := 0;
+      for I := 0 to System.Length(LByRank[R]) - 1 do
+      begin
+        G.Nodes[LByRank[R][I]].X := LX;
+        G.Nodes[LByRank[R][I]].Y := LY;
+        Inc(LX, G.Nodes[LByRank[R][I]].W + kGapX);
+        if G.Nodes[LByRank[R][I]].H > LRowH then
+          LRowH := G.Nodes[LByRank[R][I]].H;
+      end;
+      if LX - kGapX > LTotalW then
+        LTotalW := LX - kGapX;
+      Inc(LY, LRowH + kGapY);
+    end;
+    LTotalH := LY;
+    { 尾部不留 gap 空行 }
+    if LTotalH > kGapY then
+      Dec(LTotalH, kGapY);
   end;
-  LTotalH := LY;
-  { 尾部不留 gap 空行 }
-  if LTotalH > kGapY then
-    Dec(LTotalH, kGapY);
   if LTotalW > kMermaidMaxWidth then
     Exit(False);   { TooWide → 调用方 fallback }
   if LTotalW * LTotalH > kMermaidMaxCells then
     Exit(False);
+  { 有非空 subgraph 组：画布扩边 (1,1)，节点平移 → 组标题行/框缘可见 }
+  LHasGroup := False;
+  I := 0;
+  while (I < N) and (not LHasGroup) do
+  begin
+    if G.GroupOf[I] >= 0 then
+      LHasGroup := True;
+    Inc(I);
+  end;
+  if LHasGroup then
+  begin
+    for I := 0 to N - 1 do
+    begin
+      Inc(G.Nodes[I].X);
+      Inc(G.Nodes[I].Y);
+    end;
+    Inc(LTotalW, 2);
+    Inc(LTotalH, 2);
+  end;
   CvInit(C, LTotalW, LTotalH);
+  { 组盒（先画；节点/布线覆盖交点） }
+  if LHasGroup then
+    DrawGroupBoxes(C, G);
   { 画盒 }
   for I := 0 to N - 1 do
     DrawBox(C, G.Nodes[I]);
-  { 布线（TD 垂直总线：源底 → 通道中点 → 目的顶） }
-  for E := 0 to System.Length(G.Edges) - 1 do
-  begin
-    LCxS := G.Nodes[G.Edges[E].From].X +
-      (G.Nodes[G.Edges[E].From].W div 2);
-    LCxD := G.Nodes[G.Edges[E].Dest].X +
-      (G.Nodes[G.Edges[E].Dest].W div 2);
-    LCyS := G.Nodes[G.Edges[E].From].Y + G.Nodes[G.Edges[E].From].H;
-    LCyD := G.Nodes[G.Edges[E].Dest].Y;
-    if LCyD <= LCyS then
-      Continue;   { 同层/反向边：跳过（layout 为 TD 单向） }
-    LMidY := (LCyS + LCyD) div 2;
-    if (LCxS = LCxD) then
-    begin
-      { 同列直连：竖线到箭前行（不穿目标盒顶） }
-      CvLineV(C, LCxS, LCyS, LCyD - 1);
-    end
-    else
-    begin
-      CvLineV(C, LCxS, LCyS, LMidY);
-      CvLineH(C, LMidY, LCxS, LCxD);
-      CvLineV(C, LCxD, LMidY, LCyD - 1);
-    end;
-    { 边标签：水平段行（中点居中；超宽右贴边缘并截断） }
-    if G.Edges[E].Caption <> '' then
-    begin
-      LCaptionRow := LMidY;
-      LCX := (LCxS + LCxD) div 2 -
-        Integer(StringDisplayWidth(G.Edges[E].Caption)) div 2;
-      if LCX < 1 then
-        LCX := 1;
-      CvSet(C, LCX, LCaptionRow,
-        TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth));
-    end;
-    { 目的端箭头（盖在目的盒上沿之前一格） }
-    if G.Edges[E].Head = mhArrow then
-    begin
-      CvSet(C, LCxD, LCyD - 1, '►');
-    end;
-  end;
+  { 布线 }
+  if G.Dir = mdLR then
+    DrawEdgesLr(C, G)
+  else
+    DrawEdgesTd(C, G);
   Result := True;
 end;
 
-{ 节点盒绘制（锚 grok draw_box：┌─┐│label│└─┘ / ╭─╮ 圆角 / 菱形） }
+{ 节点盒绘制（锚 grok draw_box：┌─┐│label│└─┘ / ╭─╮ 圆角 / 菱形 /
+  区格盒） }
 procedure DrawBox(var C: TCanvas; const AN: TMermaidNode);
 var
   I: Integer;
   LCap: array of string;
+  LY: Integer;
+  LJ: Integer;
+  LK: Integer;
 begin
   LCap := WrapCaption(AN.Caption);
   if AN.Shape = msDiamond then
@@ -1175,6 +1696,47 @@ begin
     for I := 0 to System.Length(LCap) - 1 do
       CvSet(C, AN.X + (AN.W - Integer(StringDisplayWidth(LCap[I]))) div 2,
         AN.Y + 1 + I * 2, LCap[I]);
+    Exit;
+  end;
+  if AN.Shape = msCompartment then
+  begin
+    { 区格盒：顶框 + 标题区（居中）+ ├─┤ 分隔 + 各区行（左 1 空格）
+      + 底框；空区格保底 1 空行（与 NodeSizes 的 H 一致） }
+    if System.Length(AN.Chambers) < 1 then
+      Exit;
+    CvSet(C, AN.X, AN.Y, '┌');
+    CvSet(C, AN.X + AN.W - 1, AN.Y, '┐');
+    for I := AN.X + 1 to AN.X + AN.W - 2 do
+      CvSet(C, I, AN.Y, '─');
+    { 侧边框（AN.H 由 NodeSizes 定高；分隔行 ├─┤ 后画时覆盖侧线） }
+    for I := AN.Y + 1 to AN.Y + AN.H - 2 do
+    begin
+      CvSet(C, AN.X, I, '│');
+      CvSet(C, AN.X + AN.W - 1, I, '│');
+    end;
+    LY := AN.Y + 1;
+    for I := 0 to System.Length(LCap) - 1 do
+      CvSet(C, AN.X + (AN.W - Integer(StringDisplayWidth(LCap[I]))) div 2,
+        LY + I, LCap[I]);
+    Inc(LY, System.Length(LCap));
+    for LJ := 1 to System.Length(AN.Chambers) - 1 do
+    begin
+      CvSet(C, AN.X, LY, '├');
+      CvSet(C, AN.X + AN.W - 1, LY, '┤');
+      for I := AN.X + 1 to AN.X + AN.W - 2 do
+        CvSet(C, I, LY, '─');
+      Inc(LY);
+      for LK := 0 to System.Length(AN.Chambers[LJ]) - 1 do
+        CvSet(C, AN.X + 1, LY + LK,
+          PadRightWidth(AN.Chambers[LJ][LK], AN.W - 4));
+      Inc(LY, System.Length(AN.Chambers[LJ]));
+      if System.Length(AN.Chambers[LJ]) = 0 then
+        Inc(LY);   { 空区格保底 1 空行 }
+    end;
+    CvSet(C, AN.X, LY, '└');
+    CvSet(C, AN.X + AN.W - 1, LY, '┘');
+    for I := AN.X + 1 to AN.X + AN.W - 2 do
+      CvSet(C, I, LY, '─');
     Exit;
   end;
   { 盒顶 / 内容 / 盒底 }
@@ -1205,6 +1767,667 @@ begin
   for I := 0 to System.Length(LCap) - 1 do
     CvSet(C, AN.X + (AN.W - Integer(StringDisplayWidth(LCap[I]))) div 2,
       AN.Y + 1 + I, LCap[I]);
+end;
+
+{ ── classDiagram / erDiagram 解析 ─────────────────────────────────── }
+
+{ 泛型 `~T~` → `<T>`（mermaid class 泛型；只处理第一对） }
+function GenericOf(const S: string): string;
+var
+  I, J: Integer;
+begin
+  I := System.Pos('~', S);
+  if I = 0 then
+    Exit(S);
+  J := System.Pos('~', System.Copy(S, I + 1, System.Length(S) - I));
+  if J = 0 then
+    Exit(S);
+  Result := System.Copy(S, 1, I - 1) + '<' +
+    System.Copy(S, I + 1, J - 1) + '>' +
+    System.Copy(S, I + J + 1, System.Length(S) - I - J);
+end;
+
+{ 类注解提取：`<<ann>>` / `«ann»`（从名称串中剔出；AAnn=注解文本） }
+procedure ExtractAnn(var AName: string; out AAnn: string);
+var
+  I, J: Integer;
+  LO: string;
+  LSkip: Integer;
+begin
+  AAnn := '';
+  I := System.Pos('<<', AName);
+  LO := '>>';
+  LSkip := 2;
+  if I = 0 then
+  begin
+    I := System.Pos('«', AName);
+    LO := '»';
+    LSkip := 1;
+  end;
+  if I = 0 then
+    Exit;
+  { J 相对 (I+1) 起；<<x>> 跳过双楔，«x» 跳过单引号 }
+  J := System.Pos(LO, System.Copy(AName, I + 1,
+    System.Length(AName) - I));
+  if (J = 0) or (J < LSkip) then
+    Exit;
+  AAnn := TrimStr(System.Copy(AName, I + LSkip, J - LSkip));
+  AName := TrimStr(System.Copy(AName, 1, I - 1) +
+    System.Copy(AName, I + J + LSkip,
+      System.Length(AName) - I - J - LSkip + 1));
+end;
+
+{ class 关系操作符（锚 grok CLASS_OPS 14 个）：<|-- --|> <|.. ..|> *--
+  --* o-- --o <-- --> <.. ..> -- ..。返回 op 字符区间 + 两端头 + 线型。 }
+function FindClassOp(const S: string; out AOpFrom, AOpTo: Integer;
+  out AHeadF, AHeadT: TMermaidHead; out AKind: TMermaidLineKind): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  I := 1;
+  while I <= System.Length(S) do
+  begin
+    case S[I] of
+      '<':
+        if (I + 3 <= System.Length(S)) and (S[I + 1] = '|') and
+          (S[I + 2] = '-') and (S[I + 3] = '-') then
+        begin
+          AOpFrom := I; AOpTo := I + 3;
+          AHeadF := mhTriangle; AHeadT := mhNone; AKind := mlSolid;
+          Exit(True);
+        end
+        else if (I + 3 <= System.Length(S)) and (S[I + 1] = '|') and
+          (S[I + 2] = '.') and (S[I + 3] = '.') then
+        begin
+          AOpFrom := I; AOpTo := I + 3;
+          AHeadF := mhTriangle; AHeadT := mhNone; AKind := mlDotted;
+          Exit(True);
+        end
+        else if (I + 2 <= System.Length(S)) and (S[I + 1] = '-') and
+          (S[I + 2] = '-') then
+        begin
+          AOpFrom := I; AOpTo := I + 2;
+          AHeadF := mhArrow; AHeadT := mhNone; AKind := mlSolid;
+          Exit(True);
+        end
+        else if (I + 2 <= System.Length(S)) and (S[I + 1] = '.') and
+          (S[I + 2] = '.') then
+        begin
+          AOpFrom := I; AOpTo := I + 2;
+          AHeadF := mhArrow; AHeadT := mhNone; AKind := mlDotted;
+          Exit(True);
+        end;
+      '-':
+        if (I + 3 <= System.Length(S)) and (S[I + 1] = '-') and
+          (S[I + 2] = '|') and (S[I + 3] = '>') then
+        begin
+          AOpFrom := I; AOpTo := I + 3;
+          AHeadF := mhNone; AHeadT := mhTriangle; AKind := mlSolid;
+          Exit(True);
+        end
+        else if (I + 3 <= System.Length(S)) and (S[I + 1] = '-') and
+          (S[I + 2] = '*') then
+        begin
+          AOpFrom := I; AOpTo := I + 2;
+          AHeadF := mhNone; AHeadT := mhDiamondFill; AKind := mlSolid;
+          Exit(True);
+        end
+        else if (I + 3 <= System.Length(S)) and (S[I + 1] = '-') and
+          (S[I + 2] = 'o') then
+        begin
+          AOpFrom := I; AOpTo := I + 2;
+          AHeadF := mhNone; AHeadT := mhDiamondOpen; AKind := mlSolid;
+          Exit(True);
+        end
+        else if (I + 2 <= System.Length(S)) and (S[I + 1] = '-') and
+          (S[I + 2] = '>') then
+        begin
+          AOpFrom := I; AOpTo := I + 2;
+          AHeadF := mhNone; AHeadT := mhArrow; AKind := mlSolid;
+          Exit(True);
+        end
+        else if (I + 1 <= System.Length(S)) and (S[I + 1] = '-') then
+        begin
+          AOpFrom := I; AOpTo := I + 1;
+          AHeadF := mhNone; AHeadT := mhNone; AKind := mlSolid;
+          Exit(True);
+        end;
+      '*':
+        if (I + 2 <= System.Length(S)) and (S[I + 1] = '-') and
+          (S[I + 2] = '-') then
+        begin
+          AOpFrom := I; AOpTo := I + 2;
+          AHeadF := mhDiamondFill; AHeadT := mhNone; AKind := mlSolid;
+          Exit(True);
+        end;
+      'o':
+        if (I + 2 <= System.Length(S)) and (S[I + 1] = '-') and
+          (S[I + 2] = '-') then
+        begin
+          AOpFrom := I; AOpTo := I + 2;
+          AHeadF := mhDiamondOpen; AHeadT := mhNone; AKind := mlSolid;
+          Exit(True);
+        end;
+      '.':
+        if (I + 3 <= System.Length(S)) and (S[I + 1] = '.') and
+          (S[I + 2] = '|') and (S[I + 3] = '>') then
+        begin
+          AOpFrom := I; AOpTo := I + 3;
+          AHeadF := mhNone; AHeadT := mhTriangle; AKind := mlDotted;
+          Exit(True);
+        end
+        else if (I + 2 <= System.Length(S)) and (S[I + 1] = '.') and
+          (S[I + 2] = '>') then
+        begin
+          AOpFrom := I; AOpTo := I + 2;
+          AHeadF := mhNone; AHeadT := mhArrow; AKind := mlDotted;
+          Exit(True);
+        end
+        else if (I + 1 <= System.Length(S)) and (S[I + 1] = '.') then
+        begin
+          AOpFrom := I; AOpTo := I + 1;
+          AHeadF := mhNone; AHeadT := mhNone; AKind := mlDotted;
+          Exit(True);
+        end;
+    end;
+    Inc(I);
+  end;
+end;
+
+{ 引号基数去壳：`"1"` / `"*" Order` / `Customer "1"` → 剥离引号段，
+  返回基数，S 为剩余 id（空则无效）。 }
+function QuotedCardOf(var S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  S := TrimStr(S);
+  if System.Length(S) = 0 then
+    Exit;
+  { 首部引号段：`"x" rest` }
+  if S[1] = '"' then
+  begin
+    I := System.Pos('"', System.Copy(S, 2, System.Length(S) - 1));
+    if I > 0 then
+    begin
+      Result := System.Copy(S, 2, I - 1);
+      S := TrimStr(System.Copy(S, I + 2, System.Length(S) - I - 1));
+      Exit;
+    end;
+  end;
+  { 尾部引号段：`rest "x"` }
+  if S[System.Length(S)] = '"' then
+  begin
+    I := System.Length(S) - 1;
+    while (I >= 1) and (S[I] <> '"') do
+      Dec(I);
+    if I >= 1 then
+    begin
+      Result := System.Copy(S, I + 1, System.Length(S) - I - 1);
+      S := TrimStr(System.Copy(S, 1, I - 1));
+    end;
+  end;
+end;
+
+{ er 卡度符号 → 标签（Crow's foot：双竖 一 / o竖、竖o 零或一 /
+  括竖、竖括、竖左花 一或多 / o左花、左花o 零或多；左右镜像同表） }
+function ErCardOf(const ASym: string): string;
+begin
+  if ASym = '||' then
+    Result := '1'
+  else if (ASym = 'o|') or (ASym = '|o') then
+    Result := '0..1'
+  else if (ASym = '}|') or (ASym = '|}') or (ASym = '|{') then
+    Result := '1..*'
+  else if (ASym = 'o{') or (ASym = '{o') then
+    Result := '0..*'
+  else
+    Result := '';
+end;
+
+{ 卡度/关系标签合成：非空段空格 join（锚 grok parse_class/parse_er
+  `[card_from, rel_label, card_to].join(" ")`——卡度不单独画，并入边标签） }
+function CardLabel(const A: array of string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to System.Length(A) - 1 do
+    if A[I] <> '' then
+    begin
+      if Result <> '' then
+        Result := Result + ' ';
+      Result := Result + A[I];
+    end;
+end;
+
+{ er 关系操作符扫描：`--`（实）或 `..`（虚）居中，两端各 2 字符卡度符号。
+  返回 op 位置、两侧卡度符号、线型。 }
+function FindErOp(const S: string; out AOpPos: Integer;
+  out AFromSym, AToSym: string; out AKind: TMermaidLineKind): Boolean;
+var
+  L1, L2: Integer;
+begin
+  L1 := System.Pos('--', S);
+  L2 := System.Pos('..', S);
+  if (L1 = 0) then
+    L1 := L2
+  else if (L2 > 0) and (L2 < L1) then
+    L1 := L2;
+  { 需两端各 ≥2 字符：op 起点 ≥ 3 且 op 起点 + 4 ≤ 长度 }
+  if (L1 < 3) or (L1 + 4 > System.Length(S)) then
+    Exit(False);
+  AOpPos := L1;
+  AFromSym := System.Copy(S, L1 - 2, 2);
+  AToSym := System.Copy(S, L1 + 2, 2);
+  if System.Copy(S, L1, 2) = '--' then
+    AKind := mlSolid
+  else
+    AKind := mlDotted;
+  Result := True;
+end;
+
+{ er 实体名解析：id / id["显示名"] → id；AName=显示名，无别名 → 空
+  （调用方回退 Caption=Id）。 }
+function ErEntity(const S: string; out AName: string): string;
+var
+  LBr, LBr2: Integer;
+  LMid: string;
+begin
+  Result := TrimStr(S);
+  LBr := System.Pos('[', Result);
+  if LBr = 0 then
+  begin
+    AName := '';
+    Exit;
+  end;
+  LBr2 := System.Pos(']', System.Copy(Result, LBr + 1,
+    System.Length(Result) - LBr));
+  if LBr2 = 0 then
+  begin
+    AName := '';
+    Exit;
+  end;
+  LMid := System.Copy(Result, LBr + 1, LBr2 - 1);
+  AName := TrimStr(LMid);
+  if (System.Length(AName) >= 2) and (AName[1] = '"') and
+    (AName[System.Length(AName)] = '"') then
+    AName := DecodeEntities(System.Copy(AName, 2,
+      System.Length(AName) - 2));
+  Result := TrimStr(System.Copy(Result, 1, LBr - 1));
+end;
+
+{ class 成员入区格：块式按 方法→区格2 / 属性→区格1；非块式 → 区格1 }
+procedure ClassMember(var G: TMermaidGraph; ANode: Integer;
+  const AMember: string; ABlock: Boolean);
+var
+  LCham: Integer;
+begin
+  LCham := 1;
+  if ABlock and
+    ((System.Pos('(', AMember) > 0) or (System.Pos(')', AMember) > 0)) then
+    LCham := 2;
+  if System.Length(G.Nodes[ANode].Chambers) < LCham + 1 then
+    System.SetLength(G.Nodes[ANode].Chambers, LCham + 1);
+  System.SetLength(G.Nodes[ANode].Chambers[LCham],
+    System.Length(G.Nodes[ANode].Chambers[LCham]) + 1);
+  G.Nodes[ANode].Chambers[LCham][
+    High(G.Nodes[ANode].Chambers[LCham])] := AMember;
+end;
+
+{ classDiagram-v2 解析（锚 grok parse_class 子集）：类块 / «ann» /
+  `A : member` / CLASS_OPS 14 关系 / 泛型 ~T~ / 基数引号 / direction。 }
+procedure ParseClass(const ASrc: string; out G: TMermaidGraph);
+var
+  LLines: array of string;
+  LI, LColon, LOp1, LOp2: Integer;
+  LST, LKW, LRest, LName, LMember: string;
+  LAnn: string;
+  LHeadF, LHeadT: TMermaidHead;
+  LKind: TMermaidLineKind;
+  LFromS, LToS: string;
+  LCardF, LCardT: string;
+  LCur: Integer;
+  LN: Integer;
+  LSubTmp: string;
+  LDirW: string;
+  LSrc: string;
+begin
+  G := Default(TMermaidGraph);
+  G.Dir := mdLR;   { classDiagram 默认横向（锚 mermaid 官方） }
+  LCur := -1;      { -1 = 块外 }
+  { 分行 }
+  LSrc := ASrc;
+  SetLength(LLines, 0);
+  LI := 1;
+  while LI <= System.Length(LSrc) do
+  begin
+    if LSrc[LI] = #10 then
+    begin
+      SetLength(LLines, System.Length(LLines) + 1);
+      LLines[High(LLines)] := System.Copy(LSrc, 1, LI - 1);
+      System.Delete(LSrc, 1, LI);
+      LI := 1;
+      Continue;
+    end;
+    Inc(LI);
+  end;
+  if TrimStr(LSrc) <> '' then
+  begin
+    SetLength(LLines, System.Length(LLines) + 1);
+    LLines[High(LLines)] := LSrc;
+  end;
+  for LI := 0 to System.Length(LLines) - 1 do
+  begin
+    LST := StripComment(TrimStr(LLines[LI]));
+    if LST = '' then Continue;
+    LKW := LowerStr(FirstWord(LST, LRest));
+    { 首行图型声明 / title 跳过；首行/语句 direction 设方向 }
+    if (LKW = 'classdiagram') or (LKW = 'classdiagram-v2') or
+      (LKW = 'title') or (LKW = 'direction') then
+    begin
+      LDirW := LowerStr(FirstWord(LRest, LSubTmp));
+      if (LDirW = 'lr') or (LDirW = 'rl') then
+        G.Dir := mdLR
+      else if (LDirW = 'tb') or (LDirW = 'td') or (LDirW = 'bt') then
+        G.Dir := mdTD;
+      Continue;
+    end;
+    if (LKW = 'classDef') or (LKW = 'style') or (LKW = 'click') then
+      Continue;
+    if LKW = 'class' then
+    begin
+      LST := LRest;   { 去 `class ` 前缀（class X 开块 / 声明） }
+      if LST = '' then Continue;
+      LKW := FirstWord(LST, LRest);
+    end;
+    { 块内成员行 }
+    if LCur >= 0 then
+    begin
+      if LST = '}' then
+      begin
+        LCur := -1;
+        Continue;
+      end;
+      ClassMember(G, LCur, DecodeEntities(LST), True);
+      Continue;
+    end;
+    { 开块：行尾左花括 }
+    if LST[System.Length(LST)] = '{' then
+    begin
+      LName := TrimStr(System.Copy(LST, 1, System.Length(LST) - 1));
+      ExtractAnn(LName, LAnn);
+      if LName = '' then Continue;
+      LN := NodeIndex(G, LName, -1);
+      G.Nodes[LN].Shape := msCompartment;
+      G.Nodes[LN].Caption := GenericOf(LName);
+      if LAnn <> '' then
+        G.Nodes[LN].Caption := G.Nodes[LN].Caption + ' «' + LAnn + '»';
+      System.SetLength(G.Nodes[LN].Chambers, 1);
+      G.Nodes[LN].Chambers[0] := WrapCaption(G.Nodes[LN].Caption);
+      LCur := LN;
+      Continue;
+    end;
+    if LST = '}' then Continue;
+    { 成员行：`A : member` }
+    LColon := System.Pos(':', LST);
+    if LColon > 0 then
+    begin
+      LName := TrimStr(System.Copy(LST, 1, LColon - 1));
+      LMember := TrimStr(System.Copy(LST, LColon + 1,
+        System.Length(LST) - LColon));
+      if LName = '' then Continue;
+      ExtractAnn(LName, LAnn);
+      if LMember <> '' then
+        ExtractAnn(LMember, LAnn);   { `A : <<interface>>` 注解后移 }
+      LN := NodeIndex(G, LName, -1);
+      G.Nodes[LN].Shape := msCompartment;
+      { 未自定义标题才重设（保留类块/既有注解标题） }
+      if G.Nodes[LN].Caption = G.Nodes[LN].Id then
+        G.Nodes[LN].Caption := GenericOf(LName);
+      if LAnn <> '' then
+        G.Nodes[LN].Caption := G.Nodes[LN].Caption + ' «' + LAnn + '»';
+      { 保留既有区格（块式成员不被清掉） }
+      if System.Length(G.Nodes[LN].Chambers) = 0 then
+      begin
+        System.SetLength(G.Nodes[LN].Chambers, 1);
+      end;
+      G.Nodes[LN].Chambers[0] := WrapCaption(G.Nodes[LN].Caption);
+      if LMember <> '' then
+        ClassMember(G, LN, DecodeEntities(LMember), False);
+      Continue;
+    end;
+    { 关系行 }
+    if FindClassOp(LST, LOp1, LOp2, LHeadF, LHeadT, LKind) then
+    begin
+      LFromS := TrimStr(System.Copy(LST, 1, LOp1 - 1));
+      LToS := TrimStr(System.Copy(LST, LOp2 + 1,
+        System.Length(LST) - LOp2));
+      LCardF := QuotedCardOf(LFromS);
+      LCardT := QuotedCardOf(LToS);
+      if (LFromS = '') or (LToS = '') then Continue;
+      LN := NodeIndex(G, LFromS, -1);
+      { 仅在未自定义标题时设 Caption（保留类块/注解标题） }
+      if G.Nodes[LN].Caption = G.Nodes[LN].Id then
+        G.Nodes[LN].Caption := GenericOf(LFromS);
+      if System.Length(G.Edges) >= kMermaidMaxEdges then Continue;
+      System.SetLength(G.Edges, System.Length(G.Edges) + 1);
+      G.Edges[High(G.Edges)].From := LN;
+      G.Edges[High(G.Edges)].Dest := NodeIndex(G, LToS, -1);
+      if G.Nodes[G.Edges[High(G.Edges)].Dest].Caption =
+        G.Nodes[G.Edges[High(G.Edges)].Dest].Id then
+        G.Nodes[G.Edges[High(G.Edges)].Dest].Caption := GenericOf(LToS);
+      G.Edges[High(G.Edges)].Kind := LKind;
+      G.Edges[High(G.Edges)].Head := LHeadT;
+      G.Edges[High(G.Edges)].Tail := LHeadF;
+      G.Edges[High(G.Edges)].FromCard := LCardF;
+      G.Edges[High(G.Edges)].ToCard := LCardT;
+      G.Edges[High(G.Edges)].Caption := CardLabel([LCardF, LCardT]);
+      Continue;
+    end;
+    { 纯类声明：`Animal` / `Animal <<interface>>` }
+    LName := LST;
+    ExtractAnn(LName, LAnn);
+    if LName = '' then Continue;
+    LN := NodeIndex(G, LName, -1);
+    G.Nodes[LN].Shape := msCompartment;
+    { 未自定义标题才重设（保留类块/既有注解标题） }
+    if G.Nodes[LN].Caption = G.Nodes[LN].Id then
+      G.Nodes[LN].Caption := GenericOf(LName);
+    if LAnn <> '' then
+      G.Nodes[LN].Caption := G.Nodes[LN].Caption + ' «' + LAnn + '»';
+    { 保留既有区格（块式成员不被清掉） }
+    if System.Length(G.Nodes[LN].Chambers) = 0 then
+    begin
+      System.SetLength(G.Nodes[LN].Chambers, 1);
+    end;
+    G.Nodes[LN].Chambers[0] := WrapCaption(G.Nodes[LN].Caption);
+  end;
+end;
+
+{ erDiagram 解析（锚 grok parse_er 子集）：实体块 / 裸实体 / 别名
+  `p[Person]` / 6 字符关系 op 卡度映射 / direction。 }
+procedure ParseEr(const ASrc: string; out G: TMermaidGraph);
+var
+  LLines: array of string;
+  LI, LColon, LOpPos: Integer;
+  LST, LKW, LRest, LRel: string;
+  LFromSym, LToSym: string;
+  LKind: TMermaidLineKind;
+  LFromS, LToS: string;
+  LFromCard, LToCard: string;
+  LCur: Integer;
+  LN: Integer;
+  LName, LShow: string;
+  LSubTmp: string;
+  LDirW: string;
+  LSrc: string;
+  LFoundOp: Boolean;
+begin
+  G := Default(TMermaidGraph);
+  G.Dir := mdLR;   { erDiagram 默认横向（锚 mermaid 官方） }
+  LCur := -1;
+  { 分行 }
+  LSrc := ASrc;
+  SetLength(LLines, 0);
+  LI := 1;
+  while LI <= System.Length(LSrc) do
+  begin
+    if LSrc[LI] = #10 then
+    begin
+      SetLength(LLines, System.Length(LLines) + 1);
+      LLines[High(LLines)] := System.Copy(LSrc, 1, LI - 1);
+      System.Delete(LSrc, 1, LI);
+      LI := 1;
+      Continue;
+    end;
+    Inc(LI);
+  end;
+  if TrimStr(LSrc) <> '' then
+  begin
+    SetLength(LLines, System.Length(LLines) + 1);
+    LLines[High(LLines)] := LSrc;
+  end;
+  for LI := 0 to System.Length(LLines) - 1 do
+  begin
+    LST := StripComment(TrimStr(LLines[LI]));
+    if LST = '' then Continue;
+    LKW := LowerStr(FirstWord(LST, LRest));
+    { 首行图型声明 / title 跳过；首行/语句 direction 设方向 }
+    if (LKW = 'erdiagram') or (LKW = 'title') or
+      (LKW = 'direction') then
+    begin
+      LDirW := LowerStr(FirstWord(LRest, LSubTmp));
+      if (LDirW = 'lr') or (LDirW = 'rl') then
+        G.Dir := mdLR
+      else if (LDirW = 'tb') or (LDirW = 'td') or (LDirW = 'bt') then
+        G.Dir := mdTD;
+      Continue;
+    end;
+    if LKW = '}' then
+    begin
+      LCur := -1;
+      Continue;
+    end;
+    { er 关系 op 一次性探测：裸块式 行尾左花括 与关系行（o左花/竖左花）
+      同形 → 先探 op，裸块式/关系分支共用，避免重复扫描 }
+    LFoundOp := FindErOp(LST, LOpPos, LFromSym, LToSym, LKind);
+    if LKW = 'entity' then
+    begin
+      { entity ID 开块 / entity ID["名"] 开块 }
+      LST := TrimStr(LRest);
+      if (LST <> '') and (LST[System.Length(LST)] = '{') then
+        LST := TrimStr(System.Copy(LST, 1, System.Length(LST) - 1))
+      else if LST = '' then Continue;
+      LShow := '';
+      LName := ErEntity(LST, LShow);
+      if LName = '' then Continue;
+      LN := NodeIndex(G, LName, -1);
+      G.Nodes[LN].Shape := msCompartment;
+      if LShow <> '' then
+        G.Nodes[LN].Caption := LShow;
+      System.SetLength(G.Nodes[LN].Chambers, 1);
+      G.Nodes[LN].Chambers[0] := WrapCaption(G.Nodes[LN].Caption);
+      LCur := LN;
+      Continue;
+    end;
+    { 裸实体块式：CUSTOMER 左花括 开块（grok parse_er 两种块式均支持；
+      关系行尾的左花括已被 LFoundOp 排除） }
+    if (LST <> '') and (LST[System.Length(LST)] = '{') and
+      (not LFoundOp) then
+    begin
+      LST := TrimStr(System.Copy(LST, 1, System.Length(LST) - 1));
+      LShow := '';
+      LName := ErEntity(LST, LShow);
+      if LName = '' then Continue;
+      LN := NodeIndex(G, LName, -1);
+      G.Nodes[LN].Shape := msCompartment;
+      if LShow <> '' then
+        G.Nodes[LN].Caption := LShow;
+      if System.Length(G.Nodes[LN].Chambers) = 0 then
+      begin
+        System.SetLength(G.Nodes[LN].Chambers, 1);
+        G.Nodes[LN].Chambers[0] := WrapCaption(G.Nodes[LN].Caption);
+      end;
+      LCur := LN;
+      Continue;
+    end;
+    { 实体块内属性行 }
+    if LCur >= 0 then
+    begin
+      if System.Length(G.Nodes[LCur].Chambers) < 2 then
+        System.SetLength(G.Nodes[LCur].Chambers, 2);
+      System.SetLength(G.Nodes[LCur].Chambers[1],
+        System.Length(G.Nodes[LCur].Chambers[1]) + 1);
+      G.Nodes[LCur].Chambers[1][
+        High(G.Nodes[LCur].Chambers[1])] := DecodeEntities(LST);
+      Continue;
+    end;
+    { 关系行：A 空格 卡度op 空格 B : rel（6 字符 op 见 FindErOp） }
+    if LFoundOp then
+    begin
+      LFromS := TrimStr(System.Copy(LST, 1, LOpPos - 3));
+      LToS := TrimStr(System.Copy(LST, LOpPos + 4,
+        System.Length(LST) - LOpPos - 3));
+      LFromCard := ErCardOf(LFromSym);
+      LToCard := ErCardOf(LToSym);
+      LRel := '';
+      LColon := System.Pos(':', LToS);
+      if LColon > 0 then
+      begin
+        LRel := DecodeEntities(TrimStr(System.Copy(LToS, LColon + 1,
+          System.Length(LToS) - LColon)));
+        LToS := TrimStr(System.Copy(LToS, 1, LColon - 1));
+      end;
+      if (LFromS = '') or (LToS = '') then Continue;
+      LName := ErEntity(LFromS, LShow);
+      LN := NodeIndex(G, LName, -1);
+      G.Nodes[LN].Shape := msCompartment;
+      if LShow <> '' then
+        G.Nodes[LN].Caption := LShow;
+      if System.Length(G.Nodes[LN].Chambers) = 0 then
+      begin
+        System.SetLength(G.Nodes[LN].Chambers, 1);
+        G.Nodes[LN].Chambers[0] := WrapCaption(G.Nodes[LN].Caption);
+      end;
+      if System.Length(G.Edges) >= kMermaidMaxEdges then Continue;
+      System.SetLength(G.Edges, System.Length(G.Edges) + 1);
+      G.Edges[High(G.Edges)].From := LN;
+      LName := ErEntity(LToS, LShow);
+      G.Edges[High(G.Edges)].Dest := NodeIndex(G, LName, -1);
+      G.Nodes[G.Edges[High(G.Edges)].Dest].Shape := msCompartment;
+      if LShow <> '' then
+        G.Nodes[G.Edges[High(G.Edges)].Dest].Caption := LShow;
+      if System.Length(
+        G.Nodes[G.Edges[High(G.Edges)].Dest].Chambers) = 0 then
+      begin
+        System.SetLength(
+          G.Nodes[G.Edges[High(G.Edges)].Dest].Chambers, 1);
+        G.Nodes[G.Edges[High(G.Edges)].Dest].Chambers[0] :=
+          WrapCaption(G.Nodes[G.Edges[High(G.Edges)].Dest].Caption);
+      end;
+      G.Edges[High(G.Edges)].Kind := LKind;
+      G.Edges[High(G.Edges)].Caption := CardLabel([LFromCard, LRel, LToCard]);
+      G.Edges[High(G.Edges)].Head := mhNone;
+      G.Edges[High(G.Edges)].Tail := mhNone;
+      G.Edges[High(G.Edges)].FromCard := LFromCard;
+      G.Edges[High(G.Edges)].ToCard := LToCard;
+      Continue;
+    end;
+    { 裸实体声明：`CUSTOMER` / `CUSTOMER["Customer"]` }
+    LName := ErEntity(LST, LShow);
+    if LName = '' then Continue;
+    LN := NodeIndex(G, LName, -1);
+    G.Nodes[LN].Shape := msCompartment;
+    if LShow <> '' then
+      G.Nodes[LN].Caption := LShow;
+    if System.Length(G.Nodes[LN].Chambers) = 0 then
+    begin
+      System.SetLength(G.Nodes[LN].Chambers, 1);
+      G.Nodes[LN].Chambers[0] := WrapCaption(G.Nodes[LN].Caption);
+    end;
+  end;
 end;
 
 { ── state 解析：`[*] --> A` 迁移语法 → graph ───────────────────────── }
@@ -1276,15 +2499,15 @@ begin
     LTo := StripStateId(LTo);
     if (LFrom = '') or (LTo = '') then Continue;
     if System.Length(G.Nodes) >= kMermaidMaxNodes then Exit;
-    NodeIndex(G, LFrom);
-    NodeIndex(G, LTo);
-    G.Nodes[NodeIndex(G, LFrom)].Caption := LFrom;
-    G.Nodes[NodeIndex(G, LTo)].Caption := LTo;
+    NodeIndex(G, LFrom, -1);
+    NodeIndex(G, LTo, -1);
+    G.Nodes[NodeIndex(G, LFrom, -1)].Caption := LFrom;
+    G.Nodes[NodeIndex(G, LTo, -1)].Caption := LTo;
     if System.Length(G.Edges) < kMermaidMaxEdges then
     begin
       SetLength(G.Edges, System.Length(G.Edges) + 1);
-      G.Edges[High(G.Edges)].From := NodeIndex(G, LFrom);
-      G.Edges[High(G.Edges)].Dest := NodeIndex(G, LTo);
+      G.Edges[High(G.Edges)].From := NodeIndex(G, LFrom, -1);
+      G.Edges[High(G.Edges)].Dest := NodeIndex(G, LTo, -1);
       G.Edges[High(G.Edges)].Caption := LCaption;
       G.Edges[High(G.Edges)].Kind := mlSolid;
       G.Edges[High(G.Edges)].Head := mhArrow;
@@ -1679,6 +2902,34 @@ begin
       begin
         G := Default(TMermaidGraph);
         ParseState(ASrc, G);
+        if System.Length(G.Nodes) = 0 then
+          Exit(FallbackArt(ASrc, False));
+        ComputeRanks(G);
+        C := Default(TCanvas);
+        if not LayoutFlowchart(G, C) then
+          Exit(FallbackArt(ASrc, True));
+        LLines := CvToLines(C);
+        Result.OK := True;
+        Result.Rows := LLines;
+      end;
+    mkClass:
+      begin
+        G := Default(TMermaidGraph);
+        ParseClass(ASrc, G);
+        if System.Length(G.Nodes) = 0 then
+          Exit(FallbackArt(ASrc, False));
+        ComputeRanks(G);
+        C := Default(TCanvas);
+        if not LayoutFlowchart(G, C) then
+          Exit(FallbackArt(ASrc, True));
+        LLines := CvToLines(C);
+        Result.OK := True;
+        Result.Rows := LLines;
+      end;
+    mkEr:
+      begin
+        G := Default(TMermaidGraph);
+        ParseEr(ASrc, G);
         if System.Length(G.Nodes) = 0 then
           Exit(FallbackArt(ASrc, False));
         ComputeRanks(G);
