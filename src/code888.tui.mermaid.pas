@@ -2307,6 +2307,7 @@ var
   LLabExt: array of Integer;  { 自环标签右扩列数（2 + 标签显示宽） }
   K: Integer;
   LBusTotal: Integer;   { 反向边母线区总宽/高（各层间距和） }
+  LWmax: array of Integer;   { 每层最大标签显示宽（间距计算源） }
 begin
   Result := False;
   N := System.Length(G.Nodes);
@@ -2460,20 +2461,26 @@ begin
   { 反向边（环闭合/同层：几何上目标不深于源）→ 绕行母线多分层，
     画布扩边 = 各层间距和（TD/BT 右母线列区 / LR/RL 底母线行区）；
     BusSlot 由 AssignBackLanes 染色（锚 grok assign_tracks）。层间距
-    = max(1, 层内最大标签显示宽 + 1)——母线列/行错开，同位标签不重叠
-    （无标签层间距 1 = 原列/行相邻，零回归；锚 grok lane_spacing） }
+    = max(1, 右侧层最大标签显示宽 + 1)——母线列/行错开，右层标签
+    不覆盖左层母线竖线/同位标签（标签间至少 1 列间隔；锚 grok
+    lane_spacing）。最后一层 = max(1, 本层标签宽 + 1)（无右侧层） }
   I := AssignBackLanes(G);
   SetLength(G.BusLaneSpans, I);
+  SetLength(LWmax, I);
   for K := 0 to I - 1 do
-    G.BusLaneSpans[K] := 1;
+    LWmax[K] := 0;
   for E := 0 to System.Length(G.Edges) - 1 do
     if (G.Edges[E].BusSlot >= 0) and (G.Edges[E].Caption <> '') then
     begin
       LCapW := Integer(StringDisplayWidth(TruncateToWidth(
         G.Edges[E].Caption, kMermaidLabelWidth)));
-      if LCapW + 1 > G.BusLaneSpans[G.Edges[E].BusSlot] then
-        G.BusLaneSpans[G.Edges[E].BusSlot] := LCapW + 1;
+      if LCapW > LWmax[G.Edges[E].BusSlot] then
+        LWmax[G.Edges[E].BusSlot] := LCapW;
     end;
+  for K := 0 to I - 2 do
+    G.BusLaneSpans[K] := LWmax[K + 1] + 1;
+  if I > 0 then
+    G.BusLaneSpans[I - 1] := LWmax[I - 1] + 1;
   LBusTotal := 0;
   for K := 0 to I - 1 do
     Inc(LBusTotal, G.BusLaneSpans[K]);

@@ -695,6 +695,61 @@ begin
   end;
 end;
 
+{ 刀 35 — 跨层标签宽度差异：层间距 = 右邻层最大标签宽+1（非本层），
+  右层长标签右对齐母线列不覆盖左层同位短标签（修复前 span=本层宽+1，
+  右层长标签左探覆盖左层标签/母线竖线）；TD/BT 判别（同位同中点行），
+  LR/RL 零回归（母线分行，本无碰撞）。 }
+procedure TestAdjacentLaneWidths;
+var
+  A: TMermaidArt;
+  LRow1, LCol1, LRow2, LCol2: Integer;
+begin
+  { TD 双环 x(1字符)/longlabel(9字符) 相邻母线：两标签都显示且列区间不相交 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  A -->|x| B'#10 + '  B --> A'#10 +
+    '  C -->|longlabel| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'td width-mix ok');
+  CheckTrue(FindLabel(A, 'x', LRow1, LCol1), 'td width-mix x found');
+  CheckTrue(FindLabel(A, 'longlabel', LRow2, LCol2),
+    'td width-mix longlabel found');
+  if FindLabel(A, 'x', LRow1, LCol1) and
+     FindLabel(A, 'longlabel', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 1, LRow2, LCol2, 9),
+      'td width-mix x/longlabel disjoint');
+  { BT 双环 1/9 字符：右母线列区同 TD }
+  A := TuiMermaidRender(
+    'flowchart BT'#10 +
+    '  A -->|x| B'#10 + '  B --> A'#10 +
+    '  C -->|longlabel| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'bt width-mix ok');
+  CheckTrue(FindLabel(A, 'x', LRow1, LCol1), 'bt width-mix x found');
+  CheckTrue(FindLabel(A, 'longlabel', LRow2, LCol2),
+    'bt width-mix longlabel found');
+  if FindLabel(A, 'x', LRow1, LCol1) and
+     FindLabel(A, 'longlabel', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 1, LRow2, LCol2, 9),
+      'bt width-mix x/longlabel disjoint');
+  { LR 双环 1/9 字符：母线分行，两标签各自可见（零回归） }
+  A := TuiMermaidRender(
+    'graph LR'#10 +
+    '  A -->|x| B'#10 + '  B --> A'#10 +
+    '  C -->|longlabel| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'lr width-mix ok');
+  CheckTrue(FindLabel(A, 'x', LRow1, LCol1), 'lr width-mix x found');
+  CheckTrue(FindLabel(A, 'longlabel', LRow2, LCol2),
+    'lr width-mix longlabel found');
+  { RL 双环 1/9 字符：底母线行区同 LR }
+  A := TuiMermaidRender(
+    'flowchart RL'#10 +
+    '  A -->|x| B'#10 + '  B --> A'#10 +
+    '  C -->|longlabel| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'rl width-mix ok');
+  CheckTrue(FindLabel(A, 'x', LRow1, LCol1), 'rl width-mix x found');
+  CheckTrue(FindLabel(A, 'longlabel', LRow2, LCol2),
+    'rl width-mix longlabel found');
+end;
+
 { 刀 34 — 混合组合回归（subgraph + 自环 + 反向边母线 + 标签共图）：
   组合交互不崩、标签不丢、母线/自环角标齐全；多母线长标签画布
   超限 → TooWide 源码框回落（刀 31 扩边后的边界固化）。 }
@@ -702,6 +757,7 @@ procedure TestMixedComposition;
 var
   A: TMermaidArt;
   LJoined: string;
+  LRow1, LCol1, LRow2, LCol2: Integer;
   LSrc: string;
   I: Integer;
 begin
@@ -723,6 +779,15 @@ begin
   CheckTrue(Pos('in', LJoined) > 0, 'mixed in label');
   CheckTrue(Pos('out', LJoined) > 0, 'mixed out label');
   CheckTrue(Pos('back', LJoined) > 0, 'mixed back label');
+  { 刀 35：'in'（母线 lane0 标签）/'back'（lane1 标签）同位同中点行——
+    层间距右邻语义下 ≥1 列间隔（修复前 "inback" 紧贴无间隔、不重叠，
+    LabelsDisjoint 宽松判不相交不判别 → 严格 +1 列间隔判别） }
+  CheckTrue(FindLabel(A, 'in', LRow1, LCol1), 'mixed in label pos');
+  CheckTrue(FindLabel(A, 'back', LRow2, LCol2), 'mixed back label pos');
+  if FindLabel(A, 'in', LRow1, LCol1) and
+     FindLabel(A, 'back', LRow2, LCol2) then
+    CheckTrue((LCol1 + 2 + 1 <= LCol2) or (LCol2 + 4 + 1 <= LCol1),
+      'mixed in/back ≥1 列间隔（刀 35 lane spacing）');
   CheckTrue(Pos('╰', LJoined) > 0, 'mixed self-loop corner');
   CheckTrue((Pos('◀', LJoined) > 0) or (Pos('┼', LJoined) > 0),
     'mixed back lanes ◀/┼');
@@ -881,6 +946,7 @@ begin
   T.Test('back edge', @TestBackEdge);
   T.Test('multi back edge', @TestMultiBackEdge);
   T.Test('back edge label spacing', @TestBackEdgeLabelSpacing);
+  T.Test('adjacent lane widths', @TestAdjacentLaneWidths);
   T.Test('shared lane labels', @TestSharedLaneLabels);
   T.Test('mixed composition', @TestMixedComposition);
   T.Test('cross-group back edge', @TestCrossGroupBackEdge);
