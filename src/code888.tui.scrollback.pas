@@ -232,6 +232,12 @@ type
   function TuiMermaidAffordHit(const ABlock: TScrollbackBlock;
     ARow, ACol: Integer): Integer;
 
+  { 刀 39：affordance 行判定（块内逻辑行是 `◇ mermaid …` 交互行）。
+    与 TuiMermaidAffordHit 同源（MermaidAffords 扫描）；纯函数，渲染层
+    Lang 授予用（lgMermaidQuiet → 标签弱化）。 }
+  function TuiIsMermaidAffordRow(const ABlock: TScrollbackBlock;
+    ARow: Integer): Boolean;
+
 implementation
 
 uses
@@ -643,6 +649,21 @@ begin
         Result := I;
       Exit;
     end;
+end;
+
+{ 刀 39 行判定：MermaidAffords 里有 Row = ARow 即真（列无关——交互性由
+  TuiMermaidAffordHit 定）。off 模式 affordance 清空 → 恒 False。 }
+function TuiIsMermaidAffordRow(const ABlock: TScrollbackBlock;
+  ARow: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if System.Length(ABlock.MermaidAffords) = 0 then
+    Exit;
+  for I := 0 to System.Length(ABlock.MermaidAffords) - 1 do
+    if ABlock.MermaidAffords[I].Row = ARow then
+      Exit(True);
 end;
 
 { TScrollbackModel }

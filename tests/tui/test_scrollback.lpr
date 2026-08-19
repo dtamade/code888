@@ -581,6 +581,45 @@ begin
   M.Free;
 end;
 
+{ 刀 39：affordance 行判定矩阵——行 = MermaidAffords[].Row → True；
+  art 行 / 越界 / 负行 / plain 块 / off 模式（affordance 清空）→ False。
+  渲染层 lang 授予依据（lgMermaidQuiet → 标签弱化）。 }
+procedure TestMermaidIsAffordRow;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LBlk: TScrollbackBlock;
+begin
+  Snap := Default(TSessionSnapshot);
+  AddTextMsg(Snap, 'a1', mrAssistant,
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```');
+  M := TScrollbackModel.Create(Snap);
+  LBlk := M.BlockAt(0);
+  CheckEqual(1, System.Length(LBlk.MermaidAffords), 'one afford');
+  CheckTrue(TuiIsMermaidAffordRow(LBlk, LBlk.MermaidAffords[0].Row),
+    'affordance row true');
+  CheckFalse(TuiIsMermaidAffordRow(LBlk, 0), 'art row false');
+  CheckFalse(TuiIsMermaidAffordRow(LBlk, 7), 'art last row false');
+  CheckFalse(TuiIsMermaidAffordRow(LBlk, 9), 'beyond block false');
+  CheckFalse(TuiIsMermaidAffordRow(LBlk, -1), 'negative false');
+  { off → affordance 行消失 → 全 False }
+  M.SetRenderMermaid(rmOff);
+  LBlk := M.BlockAt(0);
+  CheckEqual(0, System.Length(LBlk.MermaidAffords), 'off clears affords');
+  CheckFalse(TuiIsMermaidAffordRow(LBlk, 7), 'off row false');
+  CheckFalse(TuiIsMermaidAffordRow(LBlk, 0), 'off art false');
+  { plain 块 → False }
+  Snap := Default(TSessionSnapshot);
+  M.Free;
+  AddTextMsg(Snap, 'a2', mrAssistant, '普通文本');
+  M := TScrollbackModel.Create(Snap);
+  LBlk := M.BlockAt(0);
+  CheckFalse(TuiIsMermaidAffordRow(LBlk, 0), 'plain block false');
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -599,6 +638,7 @@ begin
   T.Test('mermaid affordance hit (K37)', @TestMermaidAffordanceHit);
   T.Test('mermaid setting api (K38)', @TestMermaidSettingApi);
   T.Test('mermaid setting projection (K38)', @TestMermaidSettingProjection);
+  T.Test('mermaid afford row (K39)', @TestMermaidIsAffordRow);
 
   if not T.Run then
     Halt(1);

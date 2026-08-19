@@ -447,6 +447,48 @@ begin
   M.Free;
 end;
 
+{ 刀 39：affordance 行标签弱化——'◇ mermaid'（显示列 0..8）→ 主题 Dim
+  （tkComment 色板 = Th.Dim）；gap + [Copy Source] → 块基础色（sbAgent =
+  主题 Text）。锚 grok mermaid_content.rs 标签 gray_dim / media.rs
+  paint_diagram_affordances：标签弱化，按钮保持权重。 }
+procedure TestMermaidAffordDim;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LAffRow: Integer;
+begin
+  M := MakeModel(
+    '```mermaid'#10 +
+    'graph TD'#10 +
+    '  A --> B'#10 +
+    '```');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), BH, 0, False);
+  { 默认 auto：8 art + 1 affordance → 末行是 affordance 行 }
+  LAffRow := M.TotalRows - 1;
+  CheckTrue(LAffRow = 8, 'affordance row index 8');
+  CheckTrue(Pos('◇', RowAsString(B, LAffRow)) > 0, 'affordance glyph present');
+  { 标签 '◇ mermaid' 显示列 0..8 → Dim（= SyntaxPalette[tkComment]）}
+  CheckTrue(ColorEquals(B.CellAt(0, LAffRow)^.Fg, Th.Dim), 'label first dim');
+  CheckTrue(ColorEquals(B.CellAt(8, LAffRow)^.Fg, Th.Dim), 'label last dim');
+  CheckTrue(ColorEquals(B.CellAt(0, LAffRow)^.Fg,
+    Th.SyntaxPalette[tkComment]), 'label = tkComment color');
+  { gap（列 9..11）与按钮（列 12 起）→ 块基础色 Text }
+  CheckTrue(ColorEquals(B.CellAt(9, LAffRow)^.Fg, Th.Text), 'gap base');
+  CheckTrue(ColorEquals(B.CellAt(12, LAffRow)^.Fg, Th.Text), 'button base');
+  CheckTrue(ColorEquals(B.CellAt(19, LAffRow)^.Fg, Th.Text), 'button tail base');
+  { art 行不受影响（无令牌 → 基础色）}
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.Text), 'art row base');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui render (M13 S5)');
   T.Test('first frame (M13 S5)', @TestFirstFrame);
@@ -460,6 +502,7 @@ begin
   T.Test('image pixels (K23)', @TestImageRenderPixels);
   T.Test('image partial (K23)', @TestImageRenderPartial);
   T.Test('mermaid render (K24)', @TestMermaidRender);
+  T.Test('mermaid afford dim (K39)', @TestMermaidAffordDim);
 
   if not T.Run then
     Halt(1);

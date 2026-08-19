@@ -29,7 +29,14 @@ type
   end;
   TTuiTokenArray = array of TTuiToken;
 
-  TLangId = (lgNone, lgDiff, lgShell, lgJSON, lgYaml, lgPascal, lgPython);
+  TLangId = (lgNone, lgDiff, lgShell, lgJSON, lgYaml, lgPascal, lgPython,
+    lgMermaidQuiet);
+
+const
+  { 刀 39：mermaid affordance 行标签字节长（'◇ mermaid' = 3+1+7）。
+    与 scrollback.kAffordRow 前缀同步——改动须两侧同改（显示列 9，
+    按钮起始列 = 9 + gap 3 = 12，见 scrollback.kAffordButtCol）。 }
+  kMermaidLabelBytes = 11;
 
 { 围栏检测：```lang 首行 → 语言（无 → lgNone） }
 function DetectFenceLanguage(const AFirstLine: string): TLangId;
@@ -190,6 +197,17 @@ var
   LCommentCh: Char;
 begin
   SetLength(Result, 0);
+  { 刀 39：mermaid affordance 行弱化（锚 grok mermaid_content.rs 标签
+    gray_dim / media.rs paint_diagram_affordances 前景）——'◇ mermaid'
+    标签 → tkComment（主题 Dim），gap + [Copy Source] → tkText（块基础色）。
+    Lang 由 render.RenderSel 按 TuiIsMermaidAffordRow 授予。 }
+  if ALang = lgMermaidQuiet then
+  begin
+    AddToken(Result, 0, kMermaidLabelBytes, tkComment);
+    AddToken(Result, kMermaidLabelBytes, System.Length(ALine) - kMermaidLabelBytes,
+      tkText);
+    Exit;
+  end;
   LLen := System.Length(ALine);
   LPos := 1;
   { 注释起始符（语言相关） }

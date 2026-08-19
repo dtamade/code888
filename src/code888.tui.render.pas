@@ -349,6 +349,12 @@ begin
       end;
       LView[I].Lang := lgNone;
     end
+    else if TuiIsMermaidAffordRow(AModel.BlockAt(LView[I].BlockIndex),
+      LView[I].LogicalLine) then
+      { 刀 39：mermaid affordance 行 → lgMermaidQuiet（标签弱化：
+        TokenizeLine 产 '◇ mermaid' = tkComment = 主题 Dim；按钮 = tkText
+        保持块基础色）。锚 grok mermaid_content.rs 标签 gray_dim。 }
+      LView[I].Lang := lgMermaidQuiet
     else
       LView[I].Lang := LStateLang;
     LKind := AModel.BlockAt(LView[I].BlockIndex).Kind;
