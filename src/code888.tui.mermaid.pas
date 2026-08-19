@@ -1695,7 +1695,8 @@ begin
     if G.Edges[E].BusSlot + 1 > LBusLanes then
       LBusLanes := G.Edges[E].BusSlot + 1;
   if LBusLanes < 1 then
-    LBusLanes := 1;   { 跨组+反向组合挂账：布局未染色时退化为原右缘列 }
+    LBusLanes := 1;   { 防御：无反向边/槽位越界时钳制 lane 0
+                        （刀 29 后染色与绘制同源，正常不触发） }
   { 母线区总宽 = 各层间距和（布局未填充 BusLaneSpans → 退化为层数，
     与原列相邻行为一致） }
   LBusTotal := 0;
@@ -1770,7 +1771,7 @@ begin
         if K < System.Length(G.BusLaneSpans) then
           Inc(LBusX, G.BusLaneSpans[K]);
       if LBusX < C.W - LBusTotal then
-        LBusX := C.W - LBusTotal;   { 布局未染色边退化 lane 0 }
+        LBusX := C.W - LBusTotal;   { 防御：槽位越界钳制 lane 0 }
       LSy := G.Nodes[G.Edges[E].From].Y +
         (G.Nodes[G.Edges[E].From].H div 2);
       LTy := G.Nodes[G.Edges[E].Dest].Y +
@@ -1986,7 +1987,8 @@ begin
     if G.Edges[E].BusSlot + 1 > LBusLanes then
       LBusLanes := G.Edges[E].BusSlot + 1;
   if LBusLanes < 1 then
-    LBusLanes := 1;   { 跨组+反向组合挂账：布局未染色时退化为原底行 }
+    LBusLanes := 1;   { 防御：无反向边/槽位越界时钳制 lane 0
+                        （刀 29 后染色与绘制同源，正常不触发） }
   { 母线区总高 = 各层间距和（布局未填充 BusLaneSpans → 退化为层数，
     与原行相邻行为一致） }
   LBusTotal := 0;
@@ -2060,7 +2062,7 @@ begin
         if K < System.Length(G.BusLaneSpans) then
           Inc(LBusY, G.BusLaneSpans[K]);
       if LBusY < C.H - LBusTotal then
-        LBusY := C.H - LBusTotal;   { 布局未染色边退化 lane 0 }
+        LBusY := C.H - LBusTotal;   { 防御：槽位越界钳制 lane 0 }
       LSx := G.Nodes[G.Edges[E].From].X +
         (G.Nodes[G.Edges[E].From].W div 2);
       LTx := G.Nodes[G.Edges[E].Dest].X +
