@@ -607,6 +607,45 @@ begin
   end;
 end;
 
+{ 刀 38：render_mermaid 键 schema——三值合法（auto/on/off）通过；非法枚举 /
+  类型不符 → 退出码 3（CLI 层提前拦截） }
+procedure TestCliRenderMermaidSchema;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'mrd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'render_mermaid = "off"' + #10, PermDefault);
+    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'off -> 0');
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'render_mermaid = "on"' + #10, PermDefault);
+    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'on -> 0');
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'render_mermaid = "auto"' + #10, PermDefault);
+    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'auto -> 0');
+    { 非法枚举 → 3 }
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'render_mermaid = "yes"' + #10, PermDefault);
+    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'bad enum -> 3');
+    { 类型不符 → 3 }
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'render_mermaid = 123' + #10, PermDefault);
+    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'wrong type -> 3');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { M11: analyze 真跑——消息落盘 + 退出码 }
 procedure TestCliAnalyzeRuns;
 var
@@ -5674,6 +5713,7 @@ begin
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
+  T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);

@@ -69,7 +69,25 @@ type
     Source: string;  { 该图 fence 体源码（去 fence 行） }
   end;
 
+  { render_mermaid 设置（刀 38，锚 grok `RenderMermaid` 枚举 + mermaid_display）：
+    art（Unicode 盒绘）恒渲染（消息投影 ApplyMermaidFences 产），off 仅省
+    affordance 交互行（[Copy Source] 按钮行）；auto 默认（grok from_canonical
+    "auto" 默认；on ≡ auto——终端能力从不被查询，affordance 行是文本+命中区）。 }
+  TRenderMermaid = (rmAuto, rmOn, rmOff);
+
+  { 解析 canonical 词（'auto'/'on'/'off'；未知/空/大小写不符 → 回退 rmAuto，
+    对齐 grok from_canonical None → 调用方落默认） }
+  function ParseRenderMermaid(const AValue: string): TRenderMermaid;
+
+  { 当前设置 → canonical 字符串（'auto'/'on'/'off'） }
+  function RenderMermaidToStr(AMode: TRenderMermaid): string;
+
+  { 设置 → 是否显示 affordance 行（对齐 grok mermaid_display：
+    off → SourceOnly（纯 art）；auto/on → Affordances） }
+  function TuiShowMermaidAfford(AMode: TRenderMermaid): Boolean;
+
   { 一个内容块：来源消息 + 逻辑行（ANSI 语义已解析）+ wrap 行数缓存 }
+  type
   TScrollbackBlock = record
     Kind: TScrollbackKind;
     MessageId: string;
@@ -80,6 +98,8 @@ type
     RowOffsets: array of Integer;  { 前缀和：RowOffsets[i] = 前 i 行的渲染行数 }
     Image: TScrollbackImage; { Kind=sbImage 时有效 }
     MermaidAffords: array of TMermaidAffordance;  { 刀 37：mermaid 交互行；nil = 无 }
+    RawLines: TAnsiLineArray; { 刀 38：投影源（首次 mermaid 投影时保留原始行；
+      设置变更重投影从它重建——投影会替换 Lines，fence 行只有原始在）。nil = 未投影过 }
   end;
 
   { 渲染行内选中区间（列粒度，宽字符半选按字符列归并） }
@@ -121,6 +141,7 @@ type
     FBlocks: array of TScrollbackBlock;
     FTotalRows: Int64;
     FWrapWidth: Integer;
+    FRenderMermaid: TRenderMermaid;  { 刀 38：render_mermaid 设置（默认 rmAuto） }
     procedure RecomputeBlockRow(ABlock: Integer);
     procedure RecomputeTotal;
     function FindBlockForRow(AViewRow0: Int64; out ABlock, AWithinRow: Integer): Boolean;
@@ -137,6 +158,12 @@ type
 
     { 窗口宽度变化 → wrap 缓存失效重算 }
     procedure SetWrapWidth(AWidth: Integer);
+
+    { 刀 38：render_mermaid 设置——变更 → 全部已投影 mermaid 块按新设置重投影
+      （off 去 affordance 行 / auto·on 加回），全量重算。affordance 交互面
+      （TuiMermaidAffordHit）随 MermaidAffords 清空自然失效，无需另行处理。 }
+    procedure SetRenderMermaid(AMode: TRenderMermaid);
+    function RenderMermaid: TRenderMermaid;
 
     { 取视口行（虚拟化核心：只产出视口内行）。返回行数（≤ AHeight）。 }
     function ViewportLines(AViewRow0: Int64; AHeight: Integer;
@@ -178,9 +205,11 @@ type
     { 全局逻辑行 → 块索引（前缀和二分；树级折叠/模态定位用；越界 -1） }
     function BlockIndexForLogicalRow(AGlobalLogicalRow: Int64): Integer;
   end;
-  { 按消息投影块（供 ProjectSnapshot 内部 + 单条追加） }
+  { 按消息投影块（供 ProjectSnapshot 内部 + 单条追加）。AShowAfford：
+    刀 38 render_mermaid 设置显隐 affordance 行（默认 True = auto/on） }
   procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
-    var ABlocks: array of TScrollbackBlock; var ACount: Integer);
+    var ABlocks: array of TScrollbackBlock; var ACount: Integer;
+    AShowAfford: Boolean = True);
 
   { 消息 → 块数（与 ProjectMessage 分裂规则一致：assistant 的 tool_use part
     独立成块；无 wrap 依赖，树构建（TREE.md §1）派生 BlockFirst 用） }
@@ -435,12 +464,44 @@ begin
     System.SetLength(ALines, LCount);
 end;
 
+{ 刀 38 render_mermaid 设置解析：canonical 词 'auto'/'on'/'off' 精确匹配
+  （对齐 grok RenderMermaid::from_canonical——大小写/未知/空 → None → 默认）；
+  非法回退 rmAuto（fail-safe 默认，不猜值）。 }
+function ParseRenderMermaid(const AValue: string): TRenderMermaid;
+begin
+  if AValue = 'on' then
+    Result := rmOn
+  else if AValue = 'off' then
+    Result := rmOff
+  else
+    Result := rmAuto;  { 'auto' 或任何未知 → 默认 }
+end;
+
+function RenderMermaidToStr(AMode: TRenderMermaid): string;
+begin
+  case AMode of
+    rmOn: Result := 'on';
+    rmOff: Result := 'off';
+  else
+    Result := 'auto';
+  end;
+end;
+
+function TuiShowMermaidAfford(AMode: TRenderMermaid): Boolean;
+begin
+  Result := AMode <> rmOff;  { auto/on → Affordances；off → SourceOnly }
+end;
+
 { mermaid 围栏投影渲染（消息 → 块时）：` ```mermaid ... ``` ` 闭合区间替换
   为 TuiMermaidRender 产物（含 fence 行；art 行标 blhNoWrap），区间外行原文。
   未闭合围栏 / 渲染失败回落（art.OK=False）均保留原文。行数可变化；
   返回 True = 曾替换（调用方需重算 RowCount）。与 blockrender 的 mermaid
-  SubKind 探测一致（同源内容特征：```mermaid 起始行）。 }
-function ApplyMermaidFences(var ABlock: TScrollbackBlock): Boolean;
+  SubKind 探测一致（同源内容特征：```mermaid 起始行）。
+  刀 38：投影源 = RawLines（首次投影时保留的原始行）优先——设置变更重投影
+  必须从原始行重建（Lines 已被 art 替换，fence 行不在其中）；AShowAfford
+  控制 affordance 行显隐（render_mermaid off = 纯 art）。 }
+function ApplyMermaidFences(var ABlock: TScrollbackBlock;
+  AShowAfford: Boolean = True): Boolean;
 const
   kOpenFence = '```mermaid';
   kCloseFence = '```';
@@ -458,11 +519,16 @@ var
   LNewHints: array of TBlockLineHint;
   LAffords: array of TMermaidAffordance;
   LAffN: Integer;
+  LSrcLines: TAnsiLineArray;
 begin
   Result := False;
   LAffN := 0;
   LAffords := nil;
-  if System.Length(ABlock.Lines) = 0 then
+  if System.Length(ABlock.RawLines) > 0 then
+    LSrcLines := ABlock.RawLines   { 已投影过：从原始重建（幂等） }
+  else
+    LSrcLines := ABlock.Lines;
+  if System.Length(LSrcLines) = 0 then
     Exit;
   { LineHints 长度同步（nil → 全 blhNormal） }
   if System.Length(ABlock.LineHints) <> System.Length(ABlock.Lines) then
@@ -475,22 +541,22 @@ begin
   LNewHints := nil;
   LN := 0;
   I := 0;
-  while I < System.Length(ABlock.Lines) do
+  while I < System.Length(LSrcLines) do
   begin
-    LLn := Trim(ABlock.Lines[I].Chars);
+    LLn := Trim(LSrcLines[I].Chars);
     if System.Copy(LLn, 1, System.Length(kOpenFence)) = kOpenFence then
     begin
       LStart := I;
       J := I + 1;
-      while (J < System.Length(ABlock.Lines)) and
-        (Trim(ABlock.Lines[J].Chars) <> kCloseFence) do
+      while (J < System.Length(LSrcLines)) and
+        (Trim(LSrcLines[J].Chars) <> kCloseFence) do
         Inc(J);
-      if J < System.Length(ABlock.Lines) then
+      if J < System.Length(LSrcLines) then
       begin
         { 闭合：源 = 区间 [LStart+1..J-1] 行拼接（不含 fence 行） }
         LSrc := '';
         for K := LStart + 1 to J - 1 do
-          LSrc := LSrc + ABlock.Lines[K].Chars + #10;
+          LSrc := LSrc + LSrcLines[K].Chars + #10;
         LArt := TuiMermaidRender(LSrc);
         if System.Length(LNewLines) < LN + System.Length(LArt.Rows) + 1 then
           System.SetLength(LNewLines,
@@ -504,9 +570,11 @@ begin
           LNewHints[LN] := blhNoWrap;
           Inc(LN);
         end;
-        if System.Length(LArt.Rows) > 0 then
+        if (System.Length(LArt.Rows) > 0) and AShowAfford then
         begin
-          { affordance 行：art 末行后；携带 clean 源码供单击复制 }
+          { affordance 行：art 末行后；携带 clean 源码供单击复制
+            （刀 38：render_mermaid off 时省略 → 纯 art，MermaidAffords 空，
+            单击路由自然失效） }
           LNewLines[LN].Chars := kAffordRow;
           LNewHints[LN] := blhNoWrap;
           if System.Length(LAffords) < LAffN + 1 then
@@ -526,7 +594,7 @@ begin
       System.SetLength(LNewLines, LN + 17);
     if System.Length(LNewHints) < LN + 1 then
       System.SetLength(LNewHints, LN + 17);
-    LNewLines[LN] := ABlock.Lines[I];
+    LNewLines[LN] := LSrcLines[I];
     LNewHints[LN] := blhNormal;
     Inc(LN);
     Inc(I);
@@ -535,6 +603,8 @@ begin
   begin
     System.SetLength(LNewLines, LN);
     System.SetLength(LNewHints, LN);
+    if System.Length(ABlock.RawLines) = 0 then
+      ABlock.RawLines := ABlock.Lines;  { 首次投影：保留投影前原始行（重投影源） }
     ABlock.Lines := LNewLines;
     ABlock.LineHints := LNewHints;
   end;
@@ -542,7 +612,9 @@ begin
   begin
     System.SetLength(LAffords, LAffN);
     ABlock.MermaidAffords := LAffords;
-  end;
+  end
+  else
+    ABlock.MermaidAffords := nil;  { 刀 38：off 重投影清空，防残留命中 }
 end;
 
 { 刀 37 命中测试：块内逻辑行/列 → mermaid affordance 下标（-1 无）。
@@ -599,6 +671,27 @@ begin
     Exit;
   FWrapWidth := AWidth;
   RecomputeTotal;
+end;
+
+{ 刀 38：render_mermaid 设置变更 → 已投影 mermaid 块按新设置重投影。
+  重投影源 = RawLines（首次投影时保留的原始行；fence 行只在原始），
+  ApplyMermaidFences 幂等（auto→auto 输出不变）。off 清 MermaidAffords →
+  TuiMermaidAffordHit 恒 miss，单击路由随视觉一并失效。 }
+procedure TScrollbackModel.SetRenderMermaid(AMode: TRenderMermaid);
+var
+  I: Integer;
+begin
+  if AMode = FRenderMermaid then
+    Exit;
+  FRenderMermaid := AMode;
+  for I := 0 to System.Length(FBlocks) - 1 do
+    ApplyMermaidFences(FBlocks[I], TuiShowMermaidAfford(AMode));
+  RecomputeTotal;
+end;
+
+function TScrollbackModel.RenderMermaid: TRenderMermaid;
+begin
+  Result := FRenderMermaid;
 end;
 
 procedure TScrollbackModel.RecomputeBlockRow(ABlock: Integer);
@@ -684,7 +777,8 @@ begin
 end;
 
 procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
-  var ABlocks: array of TScrollbackBlock; var ACount: Integer);
+  var ABlocks: array of TScrollbackBlock; var ACount: Integer;
+  AShowAfford: Boolean = True);
 var
   I: Integer;
   LBlk: TScrollbackBlock;
@@ -811,7 +905,7 @@ begin
         end;
       end;
   end;
-  ApplyMermaidFences(LBlk);
+  ApplyMermaidFences(LBlk, AShowAfford);
   PushBlock;
 end;
 
@@ -825,7 +919,8 @@ begin
   begin
     if LCount + 8 >= System.Length(FBlocks) then
       System.SetLength(FBlocks, LCount + 32);
-    ProjectMessage(ASnap.Messages[I], FWrapWidth, FBlocks, LCount);
+    ProjectMessage(ASnap.Messages[I], FWrapWidth, FBlocks, LCount,
+      TuiShowMermaidAfford(FRenderMermaid));
   end;
   System.SetLength(FBlocks, LCount);
   RecomputeTotal;
@@ -855,6 +950,14 @@ begin
   begin
     System.SetLength(FBlocks[LBlock].Lines, System.Length(FBlocks[LBlock].Lines) + 1);
     FBlocks[LBlock].Lines[System.Length(FBlocks[LBlock].Lines) - 1] := ALines[I];
+    { 已投影块（RawLines 非空）：追加行同步进投影源——重投影须见新 fence }
+    if System.Length(FBlocks[LBlock].RawLines) > 0 then
+    begin
+      System.SetLength(FBlocks[LBlock].RawLines,
+        System.Length(FBlocks[LBlock].RawLines) + 1);
+      FBlocks[LBlock].RawLines[System.Length(FBlocks[LBlock].RawLines) - 1] :=
+        ALines[I];
+    end;
     { 新行 hint 同步（appended 行默认可 wrap） }
     System.SetLength(FBlocks[LBlock].LineHints, System.Length(FBlocks[LBlock].Lines));
     FBlocks[LBlock].LineHints[System.Length(FBlocks[LBlock].LineHints) - 1] :=
@@ -862,7 +965,7 @@ begin
     Inc(LAdded, WrappedRowCount(ALines[I], FWrapWidth, False));
   end;
   { mermaid 围栏闭合 → 投影替换（行数可变化）→ 全块重算 }
-  if ApplyMermaidFences(FBlocks[LBlock]) then
+  if ApplyMermaidFences(FBlocks[LBlock], TuiShowMermaidAfford(FRenderMermaid)) then
   begin
     RecomputeBlockRow(LBlock);
     RecomputeTotal;

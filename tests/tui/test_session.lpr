@@ -3091,6 +3091,83 @@ begin
   B.Free;
 end;
 
+{ 刀 38：/mermaid 设置切换——无参 auto↔off 循环 + 带参三值 + 非法回退；
+  reducer 改 State.RenderMermaid + efMermaidSetting 载荷；effect 消费
+  （ApplyRenderMermaid）后既有块即时重投影（off 去 affordance 行，
+  单击路由随 MermaidAffords 清空失效；auto/on 恢复可点）。 }
+procedure TestMermaidSettingSlash;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+  LJoined: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap(
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 默认 auto：affordance 行在渲染层可见 }
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'auto shows affordance row');
+  CheckTrue(Sess.RenderMermaidMode = rmAuto, 'default mode auto');
+  { /mermaid 无参 → off：reducer 状态 + effect 载荷 }
+  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid', Fx);
+  CheckTrue(N = 1, 'one effect');
+  CheckTrue(Fx[0].Kind = efMermaidSetting, 'effect is mermaid setting');
+  CheckEqual('off', Fx[0].Payload, 'toggle payload off');
+  CheckTrue(Sess.RenderMermaidMode = rmOff, 'mode off after toggle');
+  { loop 消费 effect → 既有块重投影：affordance 行消失。
+    新帧 buffer（core 每帧 BeginFrame 重置；测试复用 buffer 会残留旧行） }
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.ApplyRenderMermaid(Fx[0].Payload);
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('◇ mermaid', LJoined) = 0, 'off hides affordance row');
+  CheckTrue(Pos('[Copy Source]', LJoined) = 0, 'off hides copy button');
+  { off 下单击原按钮列 → 无命中（MermaidAffords 清空） }
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 8, 0);
+  CheckEqual('', Sess.MermaidCopyPayload, 'off click no hit');
+  { 再 /mermaid 无参 → auto：恢复 }
+  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid', Fx);
+  CheckEqual('auto', Fx[0].Payload, 'toggle payload auto');
+  CheckTrue(Sess.RenderMermaidMode = rmAuto, 'mode auto after toggle');
+  Sess.ApplyRenderMermaid(Fx[0].Payload);
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'auto restores affordance row');
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 8, 0);
+  CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
+    'auto click hits again');
+  { 带参三值：off / on（≡auto 显示）/ 非法 → auto }
+  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid off', Fx);
+  CheckEqual('off', Fx[0].Payload, 'explicit off');
+  CheckTrue(Sess.RenderMermaidMode = rmOff, 'explicit off mode');
+  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid on', Fx);
+  CheckEqual('on', Fx[0].Payload, 'explicit on');
+  CheckTrue(Sess.RenderMermaidMode = rmOn, 'explicit on mode');
+  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid yes', Fx);
+  CheckEqual('auto', Fx[0].Payload, 'invalid -> auto');
+  CheckTrue(Sess.RenderMermaidMode = rmAuto, 'invalid mode auto');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -3152,6 +3229,7 @@ begin
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
   T.Test('mermaid affordance copy (K37)', @TestMermaidAffordanceCopy);
+  T.Test('mermaid setting slash (K38)', @TestMermaidSettingSlash);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
   T.Test('modal stats footer (S42)', @TestModalStatsFooter);

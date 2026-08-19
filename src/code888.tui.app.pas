@@ -20,7 +20,8 @@ uses
   nextpas.core.base,
   nextpas.core.tui.widget.input,
   code888.tui.layout,
-  code888.tui.slash;
+  code888.tui.slash,
+  code888.tui.scrollback;   { 刀 38：TRenderMermaid（render_mermaid 设置状态） }
 
 type
   { S20 todo 条目（WORKBENCH §4：runtime 待办投影；只读展示）。
@@ -137,6 +138,7 @@ type
     RecentOpen: Boolean;          { S24 会话 picker 打开（/resume 无参触发） }
     RecentSel: Integer;           { picker 选中索引（0..列表数-1） }
     RecentFilter: string;         { S26 picker 过滤串（字符键递增；空 = 全量） }
+    RenderMermaid: TRenderMermaid; { 刀 38：render_mermaid 设置（/mermaid；默认 auto） }
   end;
 
   { 动作：同步状态转换 + 出队 Effects }
@@ -179,7 +181,7 @@ type
   { Effect：IO 边界（唯一可调 runtime 的出口） }
   TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,
     efResumeSession, efNewSession, efContinueRun, efQuit, efStatusRefresh,
-    efNeedDirList, efOptimizePrompt);
+    efNeedDirList, efOptimizePrompt, efMermaidSetting);
 
   TTuiEffect = record
     Kind: TTuiEffectKind;
@@ -206,7 +208,8 @@ const
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
-    tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan);
+    tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
+    tcMermaid);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -258,7 +261,8 @@ begin
   else if LName = 'panels' then Result := tcPanels
   else if LName = 'optimize' then Result := tcOptimize
   else if LName = 'todo' then Result := tcTodo
-  else if LName = 'plan' then Result := tcPlan;
+  else if LName = 'plan' then Result := tcPlan
+  else if LName = 'mermaid' then Result := tcMermaid;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -276,6 +280,7 @@ begin
     tcOptimize: Result := '/optimize';
     tcTodo: Result := '/todo';
     tcPlan: Result := '/plan';
+    tcMermaid: Result := '/mermaid [auto|on|off]';
     else Result := 'unknown';
   end;
 end;
@@ -469,6 +474,27 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
       tcPanels: AState.PanelsVisible := not AState.PanelsVisible;
       tcTodo: AState.Subview := svTodo;   { 刀 22: /todo 直达待办视图 }
       tcPlan: AState.Subview := svPlan;   { 刀 22: /plan 直达计划视图 }
+      tcMermaid:
+        { 刀 38：/mermaid [auto|on|off]——render_mermaid 设置（锚 grok
+          settings `[ui].render_mermaid` 枚举 auto/on/off）。无参 = auto↔off
+          切换（on ≡ auto 显示同效，循环经 on 无感知收益）；带参显式三值。
+          reducer 改状态即时生效（后续投影随新设置）；efMermaidSetting 触发
+          既有块重投影（off 去 affordance 行）。 }
+        begin
+          LArg := System.Copy(ACmd, 9, MaxInt);
+          while (System.Length(LArg) > 0) and (LArg[1] = ' ') do
+            System.Delete(LArg, 1, 1);
+          if LArg = '' then
+          begin
+            if AState.RenderMermaid = rmAuto then
+              AState.RenderMermaid := rmOff
+            else
+              AState.RenderMermaid := rmAuto;
+          end
+          else
+            AState.RenderMermaid := ParseRenderMermaid(LArg);
+          Push(efMermaidSetting, RenderMermaidToStr(AState.RenderMermaid));
+        end;
       tcHelp:
         { S37：打开命令菜单（slash 菜单即帮助中心；保持菜单态不清空） }
         begin

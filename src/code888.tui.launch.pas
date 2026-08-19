@@ -74,6 +74,10 @@ var
 begin
   Th := TuiThemeBuild(AThemeId);
   Sess := TuiSession.Create(Th);
+  { 刀 38：config `render_mermaid`（auto/on/off）→ TUI 初始设置——
+    须在首次快照投影（loop OnInit → PollSnapshot）前注入，启动即生效 }
+  if ACfg <> nil then
+    Sess.ApplyRenderMermaid(ACfg.GetStr('render_mermaid'));
   { M7×D19 刀 8: 信任档位启动确认（进 TUI 前，终端正常模式）——
     workspace/full-access 需 y/N 确认；拒绝/EOF → 降级 read-only 注入 bridge }
   OrigP := PermissionProfileFromConfig(ACfg);

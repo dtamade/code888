@@ -177,6 +177,12 @@ type
     { 注入历史快照（会话加载/续跑） }
     procedure SetSnapshot(const ASnap: TSessionSnapshot);
 
+    { 刀 38：render_mermaid 设置落地（reducer 已改 State.RenderMermaid；
+      这里触发 scrollback 模型重投影——off 去 affordance 行/auto·on 加回）。
+      AValue = canonical 词（'auto'/'on'/'off'；非法回退 auto）。 }
+    procedure ApplyRenderMermaid(const AValue: string);
+    function RenderMermaidMode: TRenderMermaid;
+
     { 事件 → action → reducer；返回 effects 数 }
     function ApplyEvent(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect): Integer;
@@ -318,6 +324,16 @@ begin
   FTree := TuiBuildTree(ASnap);
   FState.View.Mode := smFollow;
   FState.View.Offset := 0;
+end;
+
+procedure TuiSession.ApplyRenderMermaid(const AValue: string);
+begin
+  FModel.SetRenderMermaid(ParseRenderMermaid(AValue));
+end;
+
+function TuiSession.RenderMermaidMode: TRenderMermaid;
+begin
+  Result := FState.RenderMermaid;
 end;
 
 function TuiSession.AdvanceScrollStream(ANowSec: Double): Boolean;

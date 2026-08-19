@@ -507,6 +507,80 @@ begin
   M.Free;
 end;
 
+{ 刀 38：render_mermaid 设置 API 矩阵——canonical 解析（对齐 grok
+  from_canonical：未知/空/大小写 → None → 默认 auto）+ 往返 + 显隐判定 }
+procedure TestMermaidSettingApi;
+begin
+  CheckTrue(ParseRenderMermaid('auto') = rmAuto, 'parse auto');
+  CheckTrue(ParseRenderMermaid('on') = rmOn, 'parse on');
+  CheckTrue(ParseRenderMermaid('off') = rmOff, 'parse off');
+  { 未知/空/大小写 → 回退 auto（fail-safe 默认，不猜值） }
+  CheckTrue(ParseRenderMermaid('yes') = rmAuto, 'unknown -> auto');
+  CheckTrue(ParseRenderMermaid('') = rmAuto, 'empty -> auto');
+  CheckTrue(ParseRenderMermaid('Auto') = rmAuto, 'case-sensitive -> auto');
+  { canonical 往返 }
+  CheckEqual('auto', RenderMermaidToStr(rmAuto), 'toStr auto');
+  CheckEqual('on', RenderMermaidToStr(rmOn), 'toStr on');
+  CheckEqual('off', RenderMermaidToStr(rmOff), 'toStr off');
+  { 显隐：auto/on → 显示 affordance；off → 纯 art（grok mermaid_display） }
+  CheckTrue(TuiShowMermaidAfford(rmAuto), 'auto shows affordances');
+  CheckTrue(TuiShowMermaidAfford(rmOn), 'on shows affordances');
+  CheckTrue(not TuiShowMermaidAfford(rmOff), 'off source-only');
+end;
+
+{ 刀 38：render_mermaid 设置投影——model 默认 auto（affordance 行在）；
+  设置 off → 纯 art（行数减 1、MermaidAffords 清空、点击恒 miss）；
+  auto/on → 恢复。重投影源 = RawLines（原始 fence 行）。 }
+procedure TestMermaidSettingProjection;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LBlk: TScrollbackBlock;
+begin
+  Snap := Default(TSessionSnapshot);
+  AddTextMsg(Snap, 'a1', mrAssistant,
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```');
+  M := TScrollbackModel.Create(Snap);
+  { 默认 auto：8 art + 1 affordance（无上下文行）= 9 行 }
+  CheckEqual(9, M.TotalRows, 'auto total rows');
+  CheckEqual(1, System.Length(M.BlockAt(0).MermaidAffords), 'auto affords');
+  CheckTrue(System.Length(M.BlockAt(0).RawLines) > 0, 'raw source kept');
+  { off → 纯 art：行数 8，MermaidAffords 清空 }
+  M.SetRenderMermaid(rmOff);
+  CheckTrue(M.RenderMermaid = rmOff, 'mode off');
+  CheckEqual(8, System.Length(M.BlockAt(0).Lines), 'off lines 8');
+  CheckEqual(8, M.TotalRows, 'off total rows');
+  CheckEqual(0, System.Length(M.BlockAt(0).MermaidAffords),
+    'off clears affords');
+  LBlk := M.BlockAt(0);
+  CheckTrue(TuiMermaidAffordHit(LBlk, 7, 12) = -1,
+    'off affordance click misses');
+  CheckTrue(TuiMermaidAffordHit(LBlk, 7, 0) = -1, 'off any col misses');
+  { 回到 auto → 9 行 + affordance 恢复（行下标 8 = art 末行后） }
+  M.SetRenderMermaid(rmAuto);
+  CheckEqual(9, M.TotalRows, 'auto restores rows');
+  CheckEqual('◇ mermaid   [Copy Source]', M.BlockAt(0).Lines[8].Chars,
+    'affordance row back');
+  CheckEqual(1, System.Length(M.BlockAt(0).MermaidAffords), 'affords back');
+  { on ≡ auto 显示同效 }
+  M.SetRenderMermaid(rmOn);
+  CheckEqual(9, M.TotalRows, 'on total rows');
+  CheckEqual(1, System.Length(M.BlockAt(0).MermaidAffords), 'on affords');
+  { 同值 no-op：auto 再设 auto 不重投影不破坏 }
+  M.SetRenderMermaid(rmAuto);
+  CheckEqual(9, M.TotalRows, 'no-op keeps rows');
+  { 非 mermaid 块设置切换零影响 }
+  Snap := Default(TSessionSnapshot);
+  AddTextMsg(Snap, 'a2', mrAssistant, '普通文本');
+  M.Free;
+  M := TScrollbackModel.Create(Snap);
+  M.SetRenderMermaid(rmOff);
+  CheckEqual(1, M.TotalRows, 'plain block untouched');
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -523,6 +597,8 @@ begin
   T.Test('flow decoration (M13 S14b)', @TestFlowDecoration);
   T.Test('mermaid projection (K24)', @TestMermaidProjection);
   T.Test('mermaid affordance hit (K37)', @TestMermaidAffordanceHit);
+  T.Test('mermaid setting api (K38)', @TestMermaidSettingApi);
+  T.Test('mermaid setting projection (K38)', @TestMermaidSettingProjection);
 
   if not T.Run then
     Halt(1);

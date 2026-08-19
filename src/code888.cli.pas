@@ -122,7 +122,8 @@ begin
     'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms',
     'permission.profile', 'tools.exec_timeout_ms',
     'tools.exec_allowlist', 'tools.net_allowed_domains',
-    'tools.sandbox', 'tools.sandbox_writable');
+    'tools.sandbox', 'tools.sandbox_writable',
+    'render_mermaid');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
@@ -162,6 +163,16 @@ begin
     begin
       { S12: config 白名单键通道——Exec 命令主名 / Net 域名数组 }
       R := SchemaRule(Keys[I], cvStrArray);
+    end
+    else if Keys[I] = 'render_mermaid' then
+    begin
+      { 刀 38: mermaid 渲染设置枚举（TUI 消费；坏值 → 退出码 3 CLI 层拦截，
+        ParseRenderMermaid 仍 fail-safe 回退 auto 兜底） }
+      R := SchemaRule(Keys[I], cvStr);
+      SetLength(R.Enum, 3);
+      R.Enum[0] := 'auto';
+      R.Enum[1] := 'on';
+      R.Enum[2] := 'off';
     end
     else
     begin
