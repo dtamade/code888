@@ -522,9 +522,8 @@ end;
 
 { 刀 28 — 反向边多母线分层：同 span 反向边分不同母线（TD 异列 /
   LR 异行，锚 grok assign_tracks 区间染色）；同目标/同源双反向边
-  共干线（1 条母线，标签同位撞掉）。标签用 1 字符（右对齐贴母线
-  时相邻母线标签不重叠）；≥2 字符标签在相邻母线会同位重叠——
-  多母线标签碰撞挂账。 }
+  共干线（1 条母线，标签同位撞掉）。≥2 字符标签相邻母线同位重叠
+  挂账已由刀 31 修复（层间距 = 标签宽+1，见 TestBackEdgeLabelSpacing）。 }
 procedure TestMultiBackEdge;
 var
   A: TMermaidArt;
@@ -581,6 +580,116 @@ begin
     LJoined := LJoined + A.Rows[I] + #10;
   CheckTrue(Pos('┘│││', LJoined) > 0,
     'td three lanes: 3 条母线列并存');
+end;
+
+{ 刀 31 — 多母线标签碰撞修复：层间距 = max(1, 层内最大标签显示宽+1)，
+  母线列（TD/BT 右缘）/行（LR/RL 底缘）按槽位累计偏移错开 →
+  相邻母线同位 ≥2 字符标签不重叠（修复前右贴列同位覆盖）；
+  无标签层间距 1 = 原相邻行为零回归。 }
+function FindLabel(const A: TMermaidArt; const S: string;
+  out LRow, LCol: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  LRow := -1;
+  LCol := -1;
+  for I := 0 to System.Length(A.Rows) - 1 do
+  begin
+    LCol := Pos(S, A.Rows[I]);
+    if LCol > 0 then
+    begin
+      LRow := I;
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+{ 两标签区间不相交：异行（LR/RL 母线分行）或同行列区间隔开
+  （TD/BT 母线列距 = 宽+1）；LCol = Pos 1-based 字节位 }
+function LabelsDisjoint(L1Row, L1Col, L1W, L2Row, L2Col, L2W: Integer): Boolean;
+begin
+  if L1Row <> L2Row then
+    Result := True
+  else
+    Result := (L1Col + L1W <= L2Col) or (L2Col + L2W <= L1Col);
+end;
+
+procedure TestBackEdgeLabelSpacing;
+var
+  A: TMermaidArt;
+  LRow1, LCol1, LRow2, LCol2, LRow3, LCol3: Integer;
+begin
+  { TD 两环 2 字符：同中点行、母线列距 3 → ab/cd 列区间不相交 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  A -->|ab| B'#10 + '  B --> A'#10 +
+    '  C -->|cd| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'td two-cycle 2ch ok');
+  CheckTrue(FindLabel(A, 'ab', LRow1, LCol1), 'td 2ch ab found');
+  CheckTrue(FindLabel(A, 'cd', LRow2, LCol2), 'td 2ch cd found');
+  if FindLabel(A, 'ab', LRow1, LCol1) and
+     FindLabel(A, 'cd', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'td 2ch labels disjoint (no overlap)');
+  { BT 两环 2 字符：右母线列区同 TD }
+  A := TuiMermaidRender(
+    'flowchart BT'#10 +
+    '  A -->|ab| B'#10 + '  B --> A'#10 +
+    '  C -->|cd| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'bt two-cycle 2ch ok');
+  CheckTrue(FindLabel(A, 'ab', LRow1, LCol1), 'bt 2ch ab found');
+  CheckTrue(FindLabel(A, 'cd', LRow2, LCol2), 'bt 2ch cd found');
+  if FindLabel(A, 'ab', LRow1, LCol1) and
+     FindLabel(A, 'cd', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'bt 2ch labels disjoint (no overlap)');
+  { LR 两环 2 字符：母线行距 3 → ab/cd 异行 }
+  A := TuiMermaidRender(
+    'graph LR'#10 +
+    '  A -->|ab| B'#10 + '  B --> A'#10 +
+    '  C -->|cd| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'lr two-cycle 2ch ok');
+  CheckTrue(FindLabel(A, 'ab', LRow1, LCol1), 'lr 2ch ab found');
+  CheckTrue(FindLabel(A, 'cd', LRow2, LCol2), 'lr 2ch cd found');
+  if FindLabel(A, 'ab', LRow1, LCol1) and
+     FindLabel(A, 'cd', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'lr 2ch labels disjoint (ab/cd 异行)');
+  { RL 两环 2 字符：底母线行区同 LR }
+  A := TuiMermaidRender(
+    'flowchart RL'#10 +
+    '  A -->|ab| B'#10 + '  B --> A'#10 +
+    '  C -->|cd| D'#10 + '  D --> C');
+  CheckTrue(A.OK, 'rl two-cycle 2ch ok');
+  CheckTrue(FindLabel(A, 'ab', LRow1, LCol1), 'rl 2ch ab found');
+  CheckTrue(FindLabel(A, 'cd', LRow2, LCol2), 'rl 2ch cd found');
+  if FindLabel(A, 'ab', LRow1, LCol1) and
+     FindLabel(A, 'cd', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'rl 2ch labels disjoint (ab/cd 异行)');
+  { TD 三环 2 字符：三条母线两两列区间不相交 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  A -->|ab| B'#10 + '  B --> A'#10 +
+    '  C -->|cd| D'#10 + '  D --> C'#10 +
+    '  E -->|ef| F'#10 + '  F --> E');
+  CheckTrue(A.OK, 'td three-cycle 2ch ok');
+  CheckTrue(FindLabel(A, 'ab', LRow1, LCol1), 'td3 ab found');
+  CheckTrue(FindLabel(A, 'cd', LRow2, LCol2), 'td3 cd found');
+  CheckTrue(FindLabel(A, 'ef', LRow3, LCol3), 'td3 ef found');
+  if FindLabel(A, 'ab', LRow1, LCol1) and
+     FindLabel(A, 'cd', LRow2, LCol2) and
+     FindLabel(A, 'ef', LRow3, LCol3) then
+  begin
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'td3 ab/cd disjoint');
+    CheckTrue(LabelsDisjoint(LRow2, LCol2, 2, LRow3, LCol3, 2),
+      'td3 cd/ef disjoint');
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow3, LCol3, 2),
+      'td3 ab/ef disjoint');
+  end;
 end;
 
 { 刀 29 — 跨组/同组反向边：端头外扩组缘（组右线完整不骑线）+
@@ -664,6 +773,7 @@ begin
   T.Test('direction', @TestDirection);
   T.Test('back edge', @TestBackEdge);
   T.Test('multi back edge', @TestMultiBackEdge);
+  T.Test('back edge label spacing', @TestBackEdgeLabelSpacing);
   T.Test('cross-group back edge', @TestCrossGroupBackEdge);
   T.Test('self loop', @TestSelfLoop);
   T.Test('self loop in group', @TestSelfLoopInGroup);

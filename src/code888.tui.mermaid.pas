@@ -101,6 +101,10 @@ type
     GroupOf: array of Integer;        { 节点 → Groups 下标；-1 = 无组 }
     Dir: TMermaidDir;                 { TD 默认；LR 由 direction 语句 }
     Title: string;
+    BusLaneSpans: array of Integer;   { 反向边母线层间距（TD/BT 列 /
+                                         LR/RL 行）：= max(1, 层内最大
+                                        标签显示宽 + 1)；LayoutFlowchart
+                                        填充，绘制母线列/行按槽位累计偏移 }
   end;
 
   { sequenceDiagram 项（锚 grok SeqItem 子集：消息/note/分割线） }
@@ -1613,6 +1617,8 @@ var
   LOK: Boolean;
   LBusX, LSy, LTy: Integer;
   LBusLanes: Integer;   { 反向边母线层数（画布右侧母线区宽） }
+  LBusTotal: Integer;   { 反向边母线区总宽（各层间距和） }
+  K: Integer;
   LHeadX: Integer;   { 反向边目标汇入列（组内 → 组右缘外 1 列） }
   LSrcX: Integer;    { 反向边源端头列（组内 → 组右缘外 1 列） }
   LHeadY: Integer;
@@ -1687,6 +1693,13 @@ begin
       LBusLanes := G.Edges[E].BusSlot + 1;
   if LBusLanes < 1 then
     LBusLanes := 1;   { 跨组+反向组合挂账：布局未染色时退化为原右缘列 }
+  { 母线区总宽 = 各层间距和（布局未填充 BusLaneSpans → 退化为层数，
+    与原列相邻行为一致） }
+  LBusTotal := 0;
+  for K := 0 to System.Length(G.BusLaneSpans) - 1 do
+    Inc(LBusTotal, G.BusLaneSpans[K]);
+  if LBusTotal < LBusLanes then
+    LBusTotal := LBusLanes;
   { 第一遍：线 + 标签 }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
@@ -1747,10 +1760,14 @@ begin
     begin
       { 反向边（环闭合/同层）：右母线绕行（锚 grok route_back：
         源右缘 → 母线列 → 目标右缘，头 ◀ 水平进入）。母线列按
-        染色槽位：C.W-Lanes+Slot（slot 0 贴内容侧） }
-      LBusX := C.W - LBusLanes + G.Edges[E].BusSlot;
-      if LBusX < C.W - LBusLanes then
-        LBusX := C.W - LBusLanes;   { 布局未染色边退化 lane 0 }
+        染色槽位累计间距：C.W-Total+CumSum(slot)（slot 0 贴内容侧；
+        间距 = 层内最大标签宽+1 → 相邻母线同位标签不重叠） }
+      LBusX := C.W - LBusTotal;
+      for K := 0 to G.Edges[E].BusSlot - 1 do
+        if K < System.Length(G.BusLaneSpans) then
+          Inc(LBusX, G.BusLaneSpans[K]);
+      if LBusX < C.W - LBusTotal then
+        LBusX := C.W - LBusTotal;   { 布局未染色边退化 lane 0 }
       LSy := G.Nodes[G.Edges[E].From].Y +
         (G.Nodes[G.Edges[E].From].H div 2);
       LTy := G.Nodes[G.Edges[E].Dest].Y +
@@ -1861,6 +1878,8 @@ var
   LCap: string;
   LCapW: Integer;
   LBusLanes: Integer;   { 反向边母线层数（画布底部母线区高） }
+  LBusTotal: Integer;   { 反向边母线区总高（各层间距和） }
+  K: Integer;
   LBusY, LSx, LTx: Integer;
   LHeadY: Integer;   { 反向边目标汇入行（组内 → 组底缘外 1 行） }
   LSrcY: Integer;    { 反向边源端头行（组内 → 组底缘外 1 行） }
@@ -1938,6 +1957,13 @@ begin
       LBusLanes := G.Edges[E].BusSlot + 1;
   if LBusLanes < 1 then
     LBusLanes := 1;   { 跨组+反向组合挂账：布局未染色时退化为原底行 }
+  { 母线区总高 = 各层间距和（布局未填充 BusLaneSpans → 退化为层数，
+    与原行相邻行为一致） }
+  LBusTotal := 0;
+  for K := 0 to System.Length(G.BusLaneSpans) - 1 do
+    Inc(LBusTotal, G.BusLaneSpans[K]);
+  if LBusTotal < LBusLanes then
+    LBusTotal := LBusLanes;
   { 第一遍：线 + 标签 }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
@@ -1997,10 +2023,14 @@ begin
     begin
       { 反向边（环闭合/同层）：底母线绕行（锚 grok route_back_lr：
         源底缘 → 母线行 → 目标底缘，头 ▲ 垂直向上）。母线行按
-        染色槽位：C.H-Lanes+Slot（slot 0 贴内容侧） }
-      LBusY := C.H - LBusLanes + G.Edges[E].BusSlot;
-      if LBusY < C.H - LBusLanes then
-        LBusY := C.H - LBusLanes;   { 布局未染色边退化 lane 0 }
+        染色槽位累计间距：C.H-Total+CumSum(slot)（slot 0 贴内容侧；
+        间距 = 层内最大标签宽+1 → 相邻母线同位标签不重叠） }
+      LBusY := C.H - LBusTotal;
+      for K := 0 to G.Edges[E].BusSlot - 1 do
+        if K < System.Length(G.BusLaneSpans) then
+          Inc(LBusY, G.BusLaneSpans[K]);
+      if LBusY < C.H - LBusTotal then
+        LBusY := C.H - LBusTotal;   { 布局未染色边退化 lane 0 }
       LSx := G.Nodes[G.Edges[E].From].X +
         (G.Nodes[G.Edges[E].From].W div 2);
       LTx := G.Nodes[G.Edges[E].Dest].X +
@@ -2221,6 +2251,8 @@ var
   LExtra: array of Integer;   { 自环节点盒外绕行区：盒下（TD/LR/RL）
     或盒上（BT）2 行 }
   LLabExt: array of Integer;  { 自环标签右扩列数（2 + 标签显示宽） }
+  K: Integer;
+  LBusTotal: Integer;   { 反向边母线区总宽/高（各层间距和） }
 begin
   Result := False;
   N := System.Length(G.Nodes);
@@ -2372,13 +2404,29 @@ begin
       Inc(LTotalH, 2);
   end;
   { 反向边（环闭合/同层：几何上目标不深于源）→ 绕行母线多分层，
-    画布扩边 = 层数（TD/BT 右母线列区 / LR/RL 底母线行区）；
-    BusSlot 由 AssignBackLanes 染色（锚 grok assign_tracks） }
+    画布扩边 = 各层间距和（TD/BT 右母线列区 / LR/RL 底母线行区）；
+    BusSlot 由 AssignBackLanes 染色（锚 grok assign_tracks）。层间距
+    = max(1, 层内最大标签显示宽 + 1)——母线列/行错开，同位标签不重叠
+    （无标签层间距 1 = 原列/行相邻，零回归；锚 grok lane_spacing） }
   I := AssignBackLanes(G);
+  SetLength(G.BusLaneSpans, I);
+  for K := 0 to I - 1 do
+    G.BusLaneSpans[K] := 1;
+  for E := 0 to System.Length(G.Edges) - 1 do
+    if (G.Edges[E].BusSlot >= 0) and (G.Edges[E].Caption <> '') then
+    begin
+      LCapW := Integer(StringDisplayWidth(TruncateToWidth(
+        G.Edges[E].Caption, kMermaidLabelWidth)));
+      if LCapW + 1 > G.BusLaneSpans[G.Edges[E].BusSlot] then
+        G.BusLaneSpans[G.Edges[E].BusSlot] := LCapW + 1;
+    end;
+  LBusTotal := 0;
+  for K := 0 to I - 1 do
+    Inc(LBusTotal, G.BusLaneSpans[K]);
   if (G.Dir = mdLR) or (G.Dir = mdRL) then
-    Inc(LTotalH, I)
+    Inc(LTotalH, LBusTotal)
   else
-    Inc(LTotalW, I);
+    Inc(LTotalW, LBusTotal);
   if LTotalW > kMermaidMaxWidth then
     Exit(False);   { TooWide → 调用方 fallback }
   if LTotalW * LTotalH > kMermaidMaxCells then
