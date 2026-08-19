@@ -1,7 +1,7 @@
 # mermaid 渲染横向扩展（刀 25）— 设计定案
 
-> 状态：**已实现（2026-08-18 刀 25 + 刀 26 + 刀 27 + 刀 28 + 刀 29 + 2026-08-19 刀 30/31/32 收口，commit 见 ROADMAP §8）**；登记：next-plans 刀 6/7/8/9/10（挂账清项）。
-> 背景：刀 24 收口挂账多项全部兑现：classDiagram / erDiagram / subgraph 分组 / direction 四轨 / **自环边** / **反向边多母线分层** / **跨组·同组反向组合** / **subgraph 内自环让位组框** / **多母线标签碰撞** / **同母线同位标签错位**。另核验：sequence 激活条 **grok 亦无**（`"activate" | "deactivate"` 与 create/destroy/title 同列整行跳过）→ 双向挂账平账。
+> 状态：**已实现（2026-08-18 刀 25 + 刀 26 + 刀 27 + 刀 28 + 刀 29 + 2026-08-19 刀 30/31/32/34/35 收口，commit 见 ROADMAP §8）**；登记：next-plans 刀 6/7/8/9/10（挂账清项）。
+> 背景：刀 24 收口挂账多项全部兑现：classDiagram / erDiagram / subgraph 分组 / direction 四轨 / **自环边** / **反向边多母线分层** / **跨组·同组反向组合** / **subgraph 内自环让位组框** / **多母线标签碰撞** / **同母线同位标签错位** / **跨层标签宽度差异**。另核验：sequence 激活条 **grok 亦无**（`"activate" | "deactivate"` 与 create/destroy/title 同列整行跳过）→ 双向挂账平账。
 
 ## 1. 需求
 
@@ -36,13 +36,13 @@
 
 ## 4. 测试
 
-- `tests/tui/test_mermaid` 扩（**22 门测全绿**）：class（三区盒断言 «ann»/成员/方法、`<|--` 继承三角、`*--/o--` 组合聚合、泛型、基数并入标签）+ er（内联别名、`||--o{` 卡度并入标签、`..` dotted 横/纵、裸实体块式 `CUSTOMER { 属性 }`）+ subgraph（组标题行、组盒边框、跨组边仍连）+ direction（graph LR 两盒同行 ≥13 列、**RL X 在右 rank0 最右、BT B 顶 A 底 + ▲ 向上**）+ back edge（TD/LR 环 `A→B→A` 反向边 ◀/▲ 母线可见）+ **multi back edge**（TD 两环 2 母线标签 '1'/'2' 异列、LR 两环 2 母线异行、同源两环 1 母线共干线同位标签错位保留（刀 32 断言从同位覆盖改异位）、TD 三环 `┘│││` 3 母线列并存）+ **back edge label spacing**（刀 31：TD/BT 2 字符标签列区间不相交、LR/RL 异行、TD 三环两两互斥）+ **shared lane labels**（刀 32：TD/BT 同母线同位标签错行、LR/RL 错列四向 p1/q2 都显示且异位）+ **mixed composition**（刀 34：subgraph+自环+反向边母线+标签共图组合回归——标签不丢/角标齐全；10 环 9 字符长标签母线区超限 → TooWide 源码框回落固化）+ **cross-group back edge**（TD 跨组单环 `││◀` 组右线完整、TD 跨组双环标签异列、TD 同组环 `││◀`、LR 跨组双环 ▲ + 标签异列）+ **self loop**（TD `A-->A` ╰╯▲┬、标签 `-->|again|` 盒右侧头行、共存正向边不覆盖环角标、LR 盒下环 ▲ + 正向 ▶、BT 盒上环 ▼ + ╭/╮、dotted `A -.-> A` ╎）+ **self loop in group**（刀 30：TD/LR 绕行区行在组框底线之上、BT 在顶线之下）+ **dotted 顺带**（`X -.-> Y` ┆ 点线）+ 回归（现有 9 例不动）。
+- `tests/tui/test_mermaid` 扩（**23 门测全绿**）：class（三区盒断言 «ann»/成员/方法、`<|--` 继承三角、`*--/o--` 组合聚合、泛型、基数并入标签）+ er（内联别名、`||--o{` 卡度并入标签、`..` dotted 横/纵、裸实体块式 `CUSTOMER { 属性 }`）+ subgraph（组标题行、组盒边框、跨组边仍连）+ direction（graph LR 两盒同行 ≥13 列、**RL X 在右 rank0 最右、BT B 顶 A 底 + ▲ 向上**）+ back edge（TD/LR 环 `A→B→A` 反向边 ◀/▲ 母线可见）+ **multi back edge**（TD 两环 2 母线标签 '1'/'2' 异列、LR 两环 2 母线异行、同源两环 1 母线共干线同位标签错位保留（刀 32 断言从同位覆盖改异位）、TD 三环 `┘│││` 3 母线列并存）+ **back edge label spacing**（刀 31：TD/BT 2 字符标签列区间不相交、LR/RL 异行、TD 三环两两互斥）+ **adjacent lane widths**（刀 35：TD/BT 双环 x(1字符)/longlabel(9字符) 相邻母线两标签都显示且列区间不相交——右邻层宽语义判别；LR/RL 母线分行零回归）+ **shared lane labels**（刀 32：TD/BT 同母线同位标签错行、LR/RL 错列四向 p1/q2 都显示且异位）+ **mixed composition**（刀 34：subgraph+自环+反向边母线+标签共图组合回归——标签不丢/角标齐全 + 刀 35 'in'/'back' 相邻母线标签 **≥1 列间隔**严格断言；10 环 9 字符长标签母线区超限 → TooWide 源码框回落固化）+ **cross-group back edge**（TD 跨组单环 `││◀` 组右线完整、TD 跨组双环标签异列、TD 同组环 `││◀`、LR 跨组双环 ▲ + 标签异列）+ **self loop**（TD `A-->A` ╰╯▲┬、标签 `-->|again|` 盒右侧头行、共存正向边不覆盖环角标、LR 盒下环 ▲ + 正向 ▶、BT 盒上环 ▼ + ╭/╮、dotted `A -.-> A` ╎）+ **self loop in group**（刀 30：TD/LR 绕行区行在组框底线之上、BT 在顶线之下）+ **dotted 顺带**（`X -.-> Y` ┆ 点线）+ 回归（现有 9 例不动）。
 - 全量：make test + check-modules + docs-check + smoke-tui 全绿（test-tui 全套件 0 failed）。
 
 ## 5. 挂账（本轮后剩余）
 
 1. 嵌套 subgraph 布局 / er PK-FK 结构化 / class 交互语法
-2. ~~自环边~~（✅ 刀 27）；~~反向边多母线分层~~（✅ 刀 28，grok assign_tracks 区间染色落定）；~~跨组·同组反向组合~~（✅ 刀 29：IsBackEdge 判定统一 + 端头组缘外扩）；~~反向边标签碰撞~~（✅ 刀 31：BusLaneSpans 层间距 = max(1, 层内最大标签宽+1)，母线列/行按槽位累计偏移，相邻母线同位 ≥2 字符标签不重叠）；~~同母线多标签同位互撞~~（✅ 刀 32：同位标签按 E 序错行 TD/BT / 错列 LR/RL，标签第二遍头后统一画——共干线第二条重画母线线不覆盖同位标签）；~~自环 + subgraph 组合~~（✅ 刀 30：LExtra 写回节点 + GroupRect 组框让位 + 画布纵向扩，绕行区 ╰╯/╭╮ 不穿组框）；**正向边标签与反向边母线标签跨类别同位紧贴**（组+自环+反向混合图目测：'in' 与 'back' 同中点行紧贴成 "inback"，不重叠但无间隔——低优先）；LR/RL 自环右侧/左侧化（现统一盒下环，grok 同款；mermaid JS 语义在侧——低优先）
+2. ~~自环边~~（✅ 刀 27）；~~反向边多母线分层~~（✅ 刀 28，grok assign_tracks 区间染色落定）；~~跨组·同组反向组合~~（✅ 刀 29：IsBackEdge 判定统一 + 端头组缘外扩）；~~反向边标签碰撞~~（✅ 刀 31：BusLaneSpans 层间距 = max(1, 层内最大标签宽+1)，母线列/行按槽位累计偏移，相邻母线同位 ≥2 字符标签不重叠）；~~同母线多标签同位互撞~~（✅ 刀 32：同位标签按 E 序错行 TD/BT / 错列 LR/RL，标签第二遍头后统一画——共干线第二条重画母线线不覆盖同位标签）；~~自环 + subgraph 组合~~（✅ 刀 30：LExtra 写回节点 + GroupRect 组框让位 + 画布纵向扩，绕行区 ╰╯/╭╮ 不穿组框）；~~跨类别标签同位紧贴~~（✅ 刀 35：根因非跨类别——'in' 实为反向边母线标签，与 'back' 相邻母线同位碰撞，层间距改右邻层宽语义后 ≥1 列净空；门测 'in'/'back' 严格间隔断言 + x/longlabel 判别用例）；LR/RL 自环右侧/左侧化（现统一盒下环，grok 同款；mermaid JS 语义在侧——低优先）
 3. PNG 渲染（需外部引擎/解码器能力）
 4. affordance 行（Open/Copy——link_opener 机制落地后）
 5. 图上 hover/点击交互；sequence 激活条（与 grok 一致仅 skip）
