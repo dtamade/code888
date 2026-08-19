@@ -931,6 +931,142 @@ begin
     'lr cross-group two lanes: 1/2 异列（各母线）');
 end;
 
+{ 刀 36 — 嵌套 subgraph（锚 grok group_chain/递归 build_scope）：
+  子组框递归并入父框（各扩 1 边框套框）、外部节点进嵌套组边头落空行、
+  嵌套下反向边母线/同组环行为保持；TD/BT 行距扩 1（kGapY+1）。 }
+procedure TestNestedSubgraph;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+  LRow1, LCol1, LRow2, LCol2, LRow3, LCol3: Integer;
+begin
+  { TD 嵌套前向 E→A：外层含内层（框套框）、E 在外、头 ▼ 落外框上空行、
+    无母线 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph 外层'#10 +
+    '    subgraph 内层'#10 +
+    '      A'#10 +
+    '    end'#10 +
+    '  end'#10 +
+    '  E --> A');
+  CheckTrue(A.OK, 'td nested fwd ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('外层', LJoined) > 0, 'nested: 外层标题');
+  CheckTrue(Pos('内层', LJoined) > 0, 'nested: 内层标题');
+  CheckTrue(Pos('│┌内层', LJoined) > 0, 'nested: 内层框套在外层框内');
+  CheckTrue(FindLabel(A, '外层', LRow1, LCol1), 'nested: 外层 pos');
+  CheckTrue(FindLabel(A, '内层', LRow2, LCol2), 'nested: 内层 pos');
+  if FindLabel(A, '外层', LRow1, LCol1) and
+     FindLabel(A, '内层', LRow2, LCol2) then
+    CheckTrue(LRow1 < LRow2, 'nested: 外层标题行 < 内层标题行');
+  CheckTrue(Pos('▼', LJoined) > 0, 'nested: E→A 头 ▼');
+  CheckTrue(Pos('┼', LJoined) = 0, 'nested: 前向无母线 ┼');
+
+  { TD 三层嵌套：一层 ⊃ 二层 ⊃ 三层，标题行递增 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph 一层'#10 +
+    '    subgraph 二层'#10 +
+    '      subgraph 三层'#10 +
+    '        A --> B'#10 +
+    '      end'#10 +
+    '    end'#10 +
+    '  end');
+  CheckTrue(A.OK, 'td 3-level ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('││┌三层', LJoined) > 0, '3-level: 三层框套两层');
+  CheckTrue(FindLabel(A, '一层', LRow1, LCol1), '3-level: 一层 pos');
+  CheckTrue(FindLabel(A, '二层', LRow2, LCol2), '3-level: 二层 pos');
+  CheckTrue(FindLabel(A, '三层', LRow3, LCol3), '3-level: 三层 pos');
+  if FindLabel(A, '一层', LRow1, LCol1) and
+     FindLabel(A, '二层', LRow2, LCol2) and
+     FindLabel(A, '三层', LRow3, LCol3) then
+    CheckTrue((LRow1 < LRow2) and (LRow2 < LRow3),
+      '3-level: 一层 < 二层 < 三层');
+
+  { TD 嵌套双向 E↔A：反向边 A→E 走母线（┼/◀），组框完整 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph 外层'#10 +
+    '    subgraph 内层'#10 +
+    '      A'#10 +
+    '    end'#10 +
+    '  end'#10 +
+    '  E --> A'#10 +
+    '  A --> E');
+  CheckTrue(A.OK, 'td nested cycle ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('┼', LJoined) > 0, 'nested cycle: 母线 ┼');
+  CheckTrue(Pos('◀', LJoined) > 0, 'nested cycle: 反向头 ◀');
+  CheckTrue(Pos('外层', LJoined) > 0, 'nested cycle: 外层标题');
+  CheckTrue(Pos('内层', LJoined) > 0, 'nested cycle: 内层标题');
+
+  { LR 嵌套 E→A：头 ▶ 落外框左间隙列，外/内标题行序 }
+  A := TuiMermaidRender(
+    'graph LR'#10 +
+    '  subgraph 外'#10 +
+    '    subgraph 内'#10 +
+    '      A'#10 +
+    '    end'#10 +
+    '  end'#10 +
+    '  E --> A');
+  CheckTrue(A.OK, 'lr nested ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('▶', LJoined) > 0, 'lr nested: E→A 头 ▶');
+  CheckTrue(FindLabel(A, '外', LRow1, LCol1), 'lr nested: 外 pos');
+  CheckTrue(FindLabel(A, '内', LRow2, LCol2), 'lr nested: 内 pos');
+  if FindLabel(A, '外', LRow1, LCol1) and
+     FindLabel(A, '内', LRow2, LCol2) then
+    CheckTrue(LRow1 < LRow2, 'lr nested: 外标题行 < 内标题行');
+
+  { BT 嵌套 E→A：头 ▲ 落外框底空行（底部边距） }
+  A := TuiMermaidRender(
+    'flowchart BT'#10 +
+    '  subgraph 外层'#10 +
+    '    subgraph 内层'#10 +
+    '      A'#10 +
+    '    end'#10 +
+    '  end'#10 +
+    '  E --> A');
+  CheckTrue(A.OK, 'bt nested ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('▲', LJoined) > 0, 'bt nested: E→A 头 ▲');
+  CheckTrue(FindLabel(A, '外层', LRow1, LCol1), 'bt nested: 外层 pos');
+  CheckTrue(FindLabel(A, '内层', LRow2, LCol2), 'bt nested: 内层 pos');
+  if FindLabel(A, '外层', LRow1, LCol1) and
+     FindLabel(A, '内层', LRow2, LCol2) then
+    CheckTrue(LRow1 < LRow2, 'bt nested: 外层标题行 < 内层标题行');
+
+  { TD 外层直连节点进内层：B(外层)→A(内层) 头 ▼ 落内层上空行、无母线 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph 外层'#10 +
+    '    subgraph 内层'#10 +
+    '      A'#10 +
+    '    end'#10 +
+    '    B'#10 +
+    '  end'#10 +
+    '  B --> A');
+  CheckTrue(A.OK, 'td outer-into-inner ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('▼', LJoined) > 0, 'outer-into-inner: 头 ▼');
+  CheckTrue(Pos('┼', LJoined) = 0, 'outer-into-inner: 无母线');
+end;
+
 begin
   T := TTestSuite.Create('tui mermaid (k29)');
   T.Test('kind of', @TestKindOf);
@@ -950,6 +1086,7 @@ begin
   T.Test('shared lane labels', @TestSharedLaneLabels);
   T.Test('mixed composition', @TestMixedComposition);
   T.Test('cross-group back edge', @TestCrossGroupBackEdge);
+  T.Test('nested subgraph', @TestNestedSubgraph);
   T.Test('self loop', @TestSelfLoop);
   T.Test('self loop in group', @TestSelfLoopInGroup);
   T.Test('fallback other', @TestFallbackOther);

@@ -53,10 +53,13 @@ type
   { 布局方向（锚 grok Dir；BT/RL = TD/LR 布局后整画布翻面） }
   TMermaidDir = (mdTD, mdBT, mdLR, mdRL);
 
-  { subgraph 分组（刀 25：单层；顶层组盒 = 组内节点包围盒扩边距 + 标题行） }
+  { subgraph 分组（刀 25：单层；顶层组盒 = 组内节点包围盒扩边距 + 标题行。
+    刀 36：嵌套——Parent 组链 + GroupRect 递归含子组框，锚 grok
+    Group{parent} + group_chain/endpoint 分歧语义） }
   TMermaidGroup = record
     Id: string;
     Caption: string;
+    Parent: Integer;   { 父组下标；-1 = 顶层（解析栈 push 时记录） }
   end;
 
   { 区格内容 = 多行字符串 }
@@ -146,6 +149,7 @@ uses
 
 type
   TGroups = array of array of Integer;
+  TGroupChain = array of Integer;   { 组链（根→叶）；命名类型供 SetLength }
 
 { ── 小工具 ─────────────────────────────────────────────────────────── }
 
@@ -865,6 +869,7 @@ begin
           SetLength(G.Groups, System.Length(G.Groups) + 1);
           G.Groups[High(G.Groups)].Id := LSubId;
           G.Groups[High(G.Groups)].Caption := LSubId;
+          G.Groups[High(G.Groups)].Parent := LCurGroup;
           SetLength(LSubStack, System.Length(LSubStack) + 1);
           LSubStack[High(LSubStack)] := High(G.Groups);
           LCurGroup := High(G.Groups);
@@ -891,6 +896,7 @@ begin
           SetLength(G.Groups, System.Length(G.Groups) + 1);
           G.Groups[High(G.Groups)].Id := LSubId;
           G.Groups[High(G.Groups)].Caption := DecodeEntities(LDirW);
+          G.Groups[High(G.Groups)].Parent := LCurGroup;
           SetLength(LSubStack, System.Length(LSubStack) + 1);
           LSubStack[High(LSubStack)] := High(G.Groups);
           LCurGroup := High(G.Groups);
@@ -1343,14 +1349,90 @@ begin
   end;
 end;
 
+{ 组链（根 → 叶；锚 grok group_chain）：从 AGroup 沿 Parent 上溯再反转。
+  无组（-1）→ 空链。 }
+procedure GroupChain(const G: TMermaidGraph; AGroup: Integer;
+  var AChain: TGroupChain);
+var
+  LCnt, I: Integer;
+  LCur: Integer;
+begin
+  LCnt := 0;
+  LCur := AGroup;
+  while LCur >= 0 do
+  begin
+    Inc(LCnt);
+    LCur := G.Groups[LCur].Parent;
+  end;
+  SetLength(AChain, LCnt);
+  LCur := AGroup;
+  for I := LCnt - 1 downto 0 do
+  begin
+    AChain[I] := LCur;
+    LCur := G.Groups[LCur].Parent;
+  end;
+end;
+
+{ 边端点锚定组（锚 grok endpoint/scope 分歧语义）：两端组链（根→叶）
+  最长公共前缀之外、本侧第一个组——边从该组框缘引出，防穿外层框线。
+  公共前缀内（同组内边）或到顶（目标无组）→ -1 = 盒缘直连。
+  单层 subgraph 下与 GroupOf 逐点等价（组链 [g] vs [] → 分歧即本组 /
+  同组 → 前缀全等 → -1），零回归。 }
+function EdgeAnchorGroup(const G: TMermaidGraph; AFrom, ATo: Integer;
+  AFromSide: Boolean): Integer;
+var
+  LCf, LCt: TGroupChain;
+  LK: Integer;
+begin
+  GroupChain(G, G.GroupOf[AFrom], LCf);
+  GroupChain(G, G.GroupOf[ATo], LCt);
+  LK := 0;
+  while (LK < System.Length(LCf)) and (LK < System.Length(LCt)) and
+        (LCf[LK] = LCt[LK]) do
+    Inc(LK);
+  if AFromSide then
+  begin
+    if LK < System.Length(LCf) then
+      Result := LCf[LK]
+    else
+      Result := -1;
+  end
+  else
+  begin
+    if LK < System.Length(LCt) then
+      Result := LCt[LK]
+    else
+      Result := -1;
+  end;
+end;
+
+{ 反向边端头锚点组（刀 29 语义：端点属组即外扩组缘——端头 ◀/▲ 贴
+  节点所属组框缘外 1 列/行；嵌套下分歧锚优先防穿外层框线，同组内
+  分歧锚为 -1 → 回退 GroupOf 保刀 29 同组环贴组线行为） }
+function BackAnchorGroup(const G: TMermaidGraph; AFrom, ATo: Integer;
+  AFromSide: Boolean): Integer;
+begin
+  Result := EdgeAnchorGroup(G, AFrom, ATo, AFromSide);
+  if Result < 0 then
+  begin
+    if AFromSide then
+      Result := G.GroupOf[AFrom]
+    else
+      Result := G.GroupOf[ATo];
+  end;
+end;
+
 { subgraph 组包围盒（已含扩 1 格）：ALeft..ARight 列、ATop..ABottom 行
-  （组框行列坐标；空组 → ARight < ALeft / ABottom < ATop） }
+  （组框行列坐标；空组 → ARight < ALeft / ABottom < ATop）。
+  刀 36：递归并入子组框（子组 GroupRect 含其标题行/边距）——父框 =
+  直接节点包围盒 ∪ 子组框，嵌套几何包含正确。 }
 procedure GroupRect(const G: TMermaidGraph; AGroup: Integer;
   out ALeft, ARight: Integer; out ATop, ABottom: Integer);
 var
   I: Integer;
   LFound: Boolean;
   LTop, LBottom: Integer;
+  L1, L2, L3, L4: Integer;
 begin
   LFound := False;
   ALeft := 0;
@@ -1390,6 +1472,40 @@ begin
           ATop := LTop;
         if LBottom > ABottom then
           ABottom := LBottom;
+      end;
+    end;
+  { 子组框并入（锚 grok child 递归：父框含子组整框）——子组声明在
+    父块内（下标恒大于父组），递归计算无环（Parent 链天然无环）。
+    子框再外扩 1 格（父框包子框标题行 + 边距；直接节点不扩——单层
+    组框 = 直接节点包围盒扩 1 不变，零回归） }
+  for I := 0 to System.Length(G.Groups) - 1 do
+    if G.Groups[I].Parent = AGroup then
+    begin
+      GroupRect(G, I, L1, L2, L3, L4);
+      if L2 < L1 then
+        Continue;   { 空子组不并入 }
+      Dec(L1);
+      Inc(L2);
+      Dec(L3);
+      Inc(L4);
+      if not LFound then
+      begin
+        ALeft := L1;
+        ARight := L2;
+        ATop := L3;
+        ABottom := L4;
+        LFound := True;
+      end
+      else
+      begin
+        if L1 < ALeft then
+          ALeft := L1;
+        if L2 > ARight then
+          ARight := L2;
+        if L3 < ATop then
+          ATop := L3;
+        if L4 > ABottom then
+          ABottom := L4;
       end;
     end;
 end;
@@ -1436,8 +1552,11 @@ end;
 { 反向边判定（与 DrawEdgesTd/Lr Anchors OK 含跨组外扩精确一致）：
   True = 反向 → 母线绕行。TD/BT 比行（源组底/顶行、目标组顶/底行）、
   LR/RL 比列（源组右/左缘、目标组左/右缘）；仅 LFG<>LDG 时外扩组缘、
-  否则盒缘——Anchors 同规则。AssignBackLanes 染色与绘制共用此判定，
-  杜绝「布局未染色退化 lane 0」类分叉。 }
+  否则盒缘——Anchors 同规则。刀 36：组缘 = 边端点锚定组（分歧语义，
+  嵌套下防穿外层框线；单层与 GroupOf 等价）；**同层（目标锚行 = 源
+  锚行，嵌套紧贴场景：外层框顶 = 内层框顶-1，外部节点贴组框）判正向
+  直连**——单层相邻 rank gap=2 永不触发，零回归。AssignBackLanes
+  染色与绘制共用此判定，杜绝「布局未染色退化 lane 0」类分叉。 }
 function IsBackEdge(const G: TMermaidGraph; AFrom, ATo: Integer): Boolean;
 var
   LFG, LDG: Integer;
@@ -1445,8 +1564,8 @@ var
   YA, YB: Integer;
   XA, XB: Integer;
 begin
-  LFG := G.GroupOf[AFrom];
-  LDG := G.GroupOf[ATo];
+  LFG := EdgeAnchorGroup(G, AFrom, ATo, True);
+  LDG := EdgeAnchorGroup(G, AFrom, ATo, False);
   case G.Dir of
     mdTD:
       begin
@@ -1465,7 +1584,7 @@ begin
             YB := L3;                                { 目标组顶行 }
           end;
         end;
-        Result := not (YB > YA);
+        Result := not (YB >= YA);
       end;
     mdBT:
       begin
@@ -1484,7 +1603,7 @@ begin
             YB := L4;                                { 目标组底行 }
           end;
         end;
-        Result := not (YA > YB);
+        Result := not (YA >= YB);
       end;
     mdLR:
       begin
@@ -1505,7 +1624,7 @@ begin
               XB := L1;                              { 组贴左边界 → 框线上 }
           end;
         end;
-        Result := not (XB > XA);
+        Result := not (XB >= XA);
       end;
     mdRL:
       begin
@@ -1524,7 +1643,7 @@ begin
             XB := L2;                                { 目标组右缘 }
           end;
         end;
-        Result := not (XA > XB);
+        Result := not (XA >= XB);
       end;
   end;
 end;
@@ -1646,8 +1765,8 @@ var
       YS := G.Nodes[G.Edges[E].From].Y + G.Nodes[G.Edges[E].From].H;
       YD := G.Nodes[G.Edges[E].Dest].Y;
     end;
-    LFG := G.GroupOf[G.Edges[E].From];
-    LDG := G.GroupOf[G.Edges[E].Dest];
+    LFG := EdgeAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest, True);
+    LDG := EdgeAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest, False);
     if LFG <> LDG then
     begin
       if LFG >= 0 then
@@ -1776,13 +1895,15 @@ begin
         (G.Nodes[G.Edges[E].From].H div 2);
       LTy := G.Nodes[G.Edges[E].Dest].Y +
         (G.Nodes[G.Edges[E].Dest].H div 2);
-      { 目标汇入列：目标在组内（组右线列=盒右缘+1，头骑线）→
-        组右缘外 1 列（头 ◀ 贴组框右线）；否则盒右缘（现状） }
+      { 目标汇入列：目标锚定组（分歧语义，嵌套下防穿外层框线）→
+        组右缘外 1 列（头 ◀ 贴组框右线）；否则盒右缘 }
+      LDG := BackAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest,
+        False);
       LHeadX := G.Nodes[G.Edges[E].Dest].X +
         G.Nodes[G.Edges[E].Dest].W;
-      if G.GroupOf[G.Edges[E].Dest] >= 0 then
+      if LDG >= 0 then
       begin
-        GroupRect(G, G.GroupOf[G.Edges[E].Dest], L1, L2, L3, L4);
+        GroupRect(G, LDG, L1, L2, L3, L4);
         LHeadX := L2 + 1;
       end;
       { 水平段跳过兄弟盒内格（同 rank 并排盒不画穿） }
@@ -1837,14 +1958,14 @@ begin
         (G.Nodes[G.Edges[E].Dest].H div 2);
       LHeadX := G.Nodes[G.Edges[E].Dest].X +
         G.Nodes[G.Edges[E].Dest].W;
-      LFG := G.GroupOf[G.Edges[E].From];
-      LDG := G.GroupOf[G.Edges[E].Dest];
+      LFG := BackAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest, True);
+      LDG := BackAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest, False);
       if LDG >= 0 then
       begin
         GroupRect(G, LDG, L1, L2, L3, L4);
         LHeadX := L2 + 1;
       end;
-      { 源端头列：源在组内 → 组右缘外 1 列（否则骑组右线） }
+      { 源端头列：源锚定组 → 组右缘外 1 列（否则骑组右线） }
       LSrcX := G.Nodes[G.Edges[E].From].X +
         G.Nodes[G.Edges[E].From].W;
       if LFG >= 0 then
@@ -1935,8 +2056,8 @@ var
       (G.Nodes[G.Edges[E].From].H div 2);
     YD := G.Nodes[G.Edges[E].Dest].Y +
       (G.Nodes[G.Edges[E].Dest].H div 2);
-    LFG := G.GroupOf[G.Edges[E].From];
-    LDG := G.GroupOf[G.Edges[E].Dest];
+    LFG := EdgeAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest, True);
+    LDG := EdgeAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest, False);
     if LFG <> LDG then
     begin
       if LFG >= 0 then
@@ -2067,13 +2188,15 @@ begin
         (G.Nodes[G.Edges[E].From].W div 2);
       LTx := G.Nodes[G.Edges[E].Dest].X +
         (G.Nodes[G.Edges[E].Dest].W div 2);
-      { 目标汇入行：目标在组内（组底线行=盒底缘+1，头骑线）→
-        组底缘外 1 行（头 ▲ 贴组框底线）；否则盒底缘（现状） }
+      { 目标汇入行：目标锚定组 → 组底缘外 1 行（头 ▲ 贴组框底线）；
+        否则盒底缘 }
+      LDG := BackAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest,
+        False);
       LHeadY := G.Nodes[G.Edges[E].Dest].Y +
         G.Nodes[G.Edges[E].Dest].H;
-      if G.GroupOf[G.Edges[E].Dest] >= 0 then
+      if LDG >= 0 then
       begin
-        GroupRect(G, G.GroupOf[G.Edges[E].Dest], L1, L2, L3, L4);
+        GroupRect(G, LDG, L1, L2, L3, L4);
         LHeadY := L4 + 1;
       end;
       { 垂直段跳过兄弟盒内格（同列叠放的盒不画穿） }
@@ -2123,14 +2246,14 @@ begin
         (G.Nodes[G.Edges[E].Dest].W div 2);
       LHeadY := G.Nodes[G.Edges[E].Dest].Y +
         G.Nodes[G.Edges[E].Dest].H;
-      LFG := G.GroupOf[G.Edges[E].From];
-      LDG := G.GroupOf[G.Edges[E].Dest];
+      LFG := BackAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest, True);
+      LDG := BackAnchorGroup(G, G.Edges[E].From, G.Edges[E].Dest, False);
       if LDG >= 0 then
       begin
         GroupRect(G, LDG, L1, L2, L3, L4);
         LHeadY := L4 + 1;
       end;
-      { 源端头行：源在组内 → 组底缘外 1 行（否则骑组底线） }
+      { 源端头行：源锚定组 → 组底缘外 1 行（否则骑组底线） }
       LSrcY := G.Nodes[G.Edges[E].From].Y +
         G.Nodes[G.Edges[E].From].H;
       if LFG >= 0 then
@@ -2308,10 +2431,24 @@ var
   K: Integer;
   LBusTotal: Integer;   { 反向边母线区总宽/高（各层间距和） }
   LWmax: array of Integer;   { 每层最大标签显示宽（间距计算源） }
+  LG: Integer;   { 组下标（根组框重定画布） }
+  LMinX, LMaxX, LMinY, LMaxY: Integer;   { 画布四边（根组框范围） }
+  L1, L2, L3, L4: Integer;   { GroupRect 中转 }
+  LHasNested: Boolean;   { 存在嵌套组（Parent >= 0）→ 额外边距/行距 }
+  LGapY: Integer;   { rank 行距（嵌套 TD/BT = kGapY+1：外部节点进组
+                      边头落空行——组框顶/底行 = 标题行/框线，紧贴源盒
+                      时头与垂直段无处安放） }
 begin
   Result := False;
   N := System.Length(G.Nodes);
   if N = 0 then Exit;
+  LHasNested := False;
+  for LG := 0 to System.Length(G.Groups) - 1 do
+    if G.Groups[LG].Parent >= 0 then
+      LHasNested := True;
+  LGapY := kGapY;
+  if LHasNested and ((G.Dir = mdTD) or (G.Dir = mdBT)) then
+    LGapY := kGapY + 1;
   LMaxRank := 0;
   for I := 0 to N - 1 do
     if G.Nodes[I].Rank > LMaxRank then
@@ -2422,12 +2559,12 @@ begin
       end;
       if LX - kGapX > LTotalW then
         LTotalW := LX - kGapX;
-      Inc(LY, LRowH + kGapY);
+      Inc(LY, LRowH + LGapY);
     end;
     LTotalH := LY;
     { 尾部不留 gap 空行 }
-    if LTotalH > kGapY then
-      Dec(LTotalH, kGapY);
+    if LTotalH > LGapY then
+      Dec(LTotalH, LGapY);
   end;
   { 自环绕行区写回节点（GroupRect 组框让位、BT 盒上判定用） }
   for I := 0 to N - 1 do
@@ -2457,6 +2594,49 @@ begin
       Inc(I);
     if I < N then
       Inc(LTotalH, 2);
+    { 嵌套 subgraph：组框 = 节点包围盒 + 每层 1 格边距 + 标题行，
+      多层累计可越出平移后的画布（单层扩 2 只够 1 层）→ 按根组
+      （Parent=-1）框范围整体重定画布四边，节点随平移。
+      嵌套外部节点进组边（源盒缘 → 目标组缘不对称锚）：TD/LR/RL
+      顶部、BT 底部额外留 1 空行——组框顶/底行 = 标题行/框线，紧贴
+      源盒时头与垂直段无处安放（掩码/文本被框线字符吞） }
+    LMinX := 0;
+    LMaxX := LTotalW - 1;
+    LMinY := 0;
+    LMaxY := LTotalH - 1;
+    for LG := 0 to System.Length(G.Groups) - 1 do
+      if G.Groups[LG].Parent < 0 then
+      begin
+        GroupRect(G, LG, L1, L2, L3, L4);
+        if L2 < L1 then
+          Continue;   { 空根组不参与 }
+        if L1 < LMinX then
+          LMinX := L1;
+        if L2 > LMaxX then
+          LMaxX := L2;
+        if L3 < LMinY then
+          LMinY := L3;
+        if L4 > LMaxY then
+          LMaxY := L4;
+      end;
+    if LHasNested then
+    begin
+      if G.Dir = mdBT then
+        Inc(LMaxY)
+      else
+        Dec(LMinY);
+    end;
+    if (LMinX <> 0) or (LMaxX <> LTotalW - 1) or
+       (LMinY <> 0) or (LMaxY <> LTotalH - 1) then
+    begin
+      for I := 0 to N - 1 do
+      begin
+        Dec(G.Nodes[I].X, LMinX);
+        Dec(G.Nodes[I].Y, LMinY);
+      end;
+      LTotalW := LMaxX - LMinX + 1;
+      LTotalH := LMaxY - LMinY + 1;
+    end;
   end;
   { 反向边（环闭合/同层：几何上目标不深于源）→ 绕行母线多分层，
     画布扩边 = 各层间距和（TD/BT 右母线列区 / LR/RL 底母线行区）；
