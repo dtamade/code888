@@ -60,6 +60,15 @@ type
     blhNote,      { 注释说明（thinking 标记） }
     blhNoWrap);   { 不换行（mermaid art 行：wrap 恒 1 段，超宽裁右不折行） }
 
+  { mermaid affordance 行（刀 37，锚 grok mermaid_content.rs DiagramAffordance）：
+    块内某行是 `◇ mermaid   [Copy Source]` 交互行，携带该图 clean 源码。
+    单击 [Copy Source] 命中区间 → 复制源码（core TClipboard；无 PNG 管道，
+    Open Image / Copy Image Path 挂账）。 }
+  TMermaidAffordance = record
+    Row: Integer;    { 块内行下标（affordance 行；blhNoWrap） }
+    Source: string;  { 该图 fence 体源码（去 fence 行） }
+  end;
+
   { 一个内容块：来源消息 + 逻辑行（ANSI 语义已解析）+ wrap 行数缓存 }
   TScrollbackBlock = record
     Kind: TScrollbackKind;
@@ -70,6 +79,7 @@ type
     RowCount: Integer;      { 按当前 WrapWidth 的渲染行数 }
     RowOffsets: array of Integer;  { 前缀和：RowOffsets[i] = 前 i 行的渲染行数 }
     Image: TScrollbackImage; { Kind=sbImage 时有效 }
+    MermaidAffords: array of TMermaidAffordance;  { 刀 37：mermaid 交互行；nil = 无 }
   end;
 
   { 渲染行内选中区间（列粒度，宽字符半选按字符列归并） }
@@ -187,6 +197,11 @@ type
   { 首段行特征加工（thinking ··· 前缀；file_* 头行） }
   procedure DecorateFirstSegment(const ABlock: TScrollbackBlock;
     var AView: TScrollbackViewLine);
+
+  { 刀 37：mermaid affordance 命中测试（块内逻辑行/列 → 下标；-1 无）。
+    单击 [Copy Source] 区间 → 复制该图源码（session 分发与门测共用）。 }
+  function TuiMermaidAffordHit(const ABlock: TScrollbackBlock;
+    ARow, ACol: Integer): Integer;
 
 implementation
 
@@ -429,6 +444,9 @@ function ApplyMermaidFences(var ABlock: TScrollbackBlock): Boolean;
 const
   kOpenFence = '```mermaid';
   kCloseFence = '```';
+  { 刀 37 affordance 行（锚 grok mermaid_content.rs：◇ mermaid 标签 + gap 3
+    + [Copy Source]；无 PNG 管道 → 不渲染 Open Image / Copy Image Path） }
+  kAffordRow = '◇ mermaid   [Copy Source]';
 var
   I, J, K: Integer;
   LN: Integer;
@@ -438,8 +456,12 @@ var
   LArt: TMermaidArt;
   LNewLines: array of TAnsiLine;
   LNewHints: array of TBlockLineHint;
+  LAffords: array of TMermaidAffordance;
+  LAffN: Integer;
 begin
   Result := False;
+  LAffN := 0;
+  LAffords := nil;
   if System.Length(ABlock.Lines) = 0 then
     Exit;
   { LineHints 长度同步（nil → 全 blhNormal） }
@@ -470,16 +492,28 @@ begin
         for K := LStart + 1 to J - 1 do
           LSrc := LSrc + ABlock.Lines[K].Chars + #10;
         LArt := TuiMermaidRender(LSrc);
-        if System.Length(LNewLines) < LN + System.Length(LArt.Rows) then
+        if System.Length(LNewLines) < LN + System.Length(LArt.Rows) + 1 then
           System.SetLength(LNewLines,
-            LN + System.Length(LArt.Rows) + 16);
-        if System.Length(LNewHints) < LN + System.Length(LArt.Rows) then
+            LN + System.Length(LArt.Rows) + 17);
+        if System.Length(LNewHints) < LN + System.Length(LArt.Rows) + 1 then
           System.SetLength(LNewHints,
-            LN + System.Length(LArt.Rows) + 16);
+            LN + System.Length(LArt.Rows) + 17);
         for K := 0 to System.Length(LArt.Rows) - 1 do
         begin
           LNewLines[LN].Chars := LArt.Rows[K];
           LNewHints[LN] := blhNoWrap;
+          Inc(LN);
+        end;
+        if System.Length(LArt.Rows) > 0 then
+        begin
+          { affordance 行：art 末行后；携带 clean 源码供单击复制 }
+          LNewLines[LN].Chars := kAffordRow;
+          LNewHints[LN] := blhNoWrap;
+          if System.Length(LAffords) < LAffN + 1 then
+            System.SetLength(LAffords, LAffN + 4);
+          LAffords[LAffN].Row := LN;
+          LAffords[LAffN].Source := LSrc;
+          Inc(LAffN);
           Inc(LN);
         end;
         Result := True;
@@ -504,6 +538,39 @@ begin
     ABlock.Lines := LNewLines;
     ABlock.LineHints := LNewHints;
   end;
+  if LAffN > 0 then
+  begin
+    System.SetLength(LAffords, LAffN);
+    ABlock.MermaidAffords := LAffords;
+  end;
+end;
+
+{ 刀 37 命中测试：块内逻辑行/列 → mermaid affordance 下标（-1 无）。
+  行 = affordance 行且列落在 [Copy Source] 按钮跨度内。ACol 是显示列
+  （'◇' 3 字节显示 1 列——字节 Pos 与显示列错位，命中必须按显示列）；
+  按钮起始列 = StringDisplayWidth('◇ mermaid   ') = 9 + gap 3 = 12。
+  决策纯函数：session 单击分发与门测共用。 }
+function TuiMermaidAffordHit(const ABlock: TScrollbackBlock;
+  ARow, ACol: Integer): Integer;
+const
+  kAffordCopy = '[Copy Source]';
+  kAffordButtCol = 12;   { = StringDisplayWidth('◇ mermaid   ')；改 kAffordRow 须同步 }
+var
+  I: Integer;
+begin
+  Result := -1;
+  if System.Length(ABlock.MermaidAffords) = 0 then
+    Exit;
+  if (ARow < 0) or (ARow >= System.Length(ABlock.Lines)) then
+    Exit;
+  for I := 0 to System.Length(ABlock.MermaidAffords) - 1 do
+    if ABlock.MermaidAffords[I].Row = ARow then
+    begin
+      if (ACol >= kAffordButtCol) and
+         (ACol < kAffordButtCol + System.Length(kAffordCopy)) then
+        Result := I;
+      Exit;
+    end;
 end;
 
 { TScrollbackModel }

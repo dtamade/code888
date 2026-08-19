@@ -404,7 +404,8 @@ begin
 end;
 
 { 刀 24 mermaid 围栏投影：闭合围栏 → art 行替换 + blhNoWrap（窄宽不折）；
-  未闭合 → 原文保留；围栏外行不受影响 }
+  未闭合 → 原文保留；围栏外行不受影响。刀 37：art 末行后追加
+  affordance 行（◇ mermaid + [Copy Source]）+ MermaidAffords 源码表。 }
 procedure TestMermaidProjection;
 var
   Snap, Snap2: TSessionSnapshot;
@@ -420,18 +421,28 @@ begin
     '收尾');
   M := TScrollbackModel.Create(Snap);
   CheckEqual(1, M.BlockCount, 'one agent block');
-  { 2 行上下文 + 8 行 art（minimal 图） }
-  CheckEqual(10, System.Length(M.BlockAt(0).Lines),
+  { 2 行上下文 + 8 行 art（minimal 图）+ 1 行 affordance（刀 37） }
+  CheckEqual(11, System.Length(M.BlockAt(0).Lines),
     'fence replaced by art rows');
-  CheckTrue(System.Length(M.BlockAt(0).LineHints) = 10, 'hints synced');
+  CheckTrue(System.Length(M.BlockAt(0).LineHints) = 11, 'hints synced');
   CheckTrue(M.BlockAt(0).LineHints[0] = blhNormal, 'ctx line wrap ok');
   CheckTrue(M.BlockAt(0).LineHints[1] = blhNoWrap, 'art line no-wrap');
   CheckEqual('┌', System.Copy(M.BlockAt(0).Lines[1].Chars, 1, 3),
     'art first line box');
-  { 窄宽：art 行（12 显示列）@8 列不折行 }
+  { 刀 37：affordance 行 = art 末行后（0 说明 + 8 art → 行 9），blhNoWrap，
+    携带 clean 源码 }
+  CheckEqual('◇ mermaid   [Copy Source]', M.BlockAt(0).Lines[9].Chars,
+    'affordance row text');
+  CheckTrue(M.BlockAt(0).LineHints[9] = blhNoWrap, 'affordance no-wrap');
+  CheckEqual(1, System.Length(M.BlockAt(0).MermaidAffords),
+    'one affordance entry');
+  CheckEqual(9, M.BlockAt(0).MermaidAffords[0].Row, 'affordance row idx');
+  CheckEqual('graph TD'#10'  A --> B'#10,
+    M.BlockAt(0).MermaidAffords[0].Source, 'affordance clean source');
+  { 窄宽：art 行（12 显示列）+ affordance 行 @8 列不折行 }
   M.SetWrapWidth(8);
-  CheckEqual(10, M.BlockAt(0).RowCount, 'art rows not wrapped @8');
-  CheckEqual(10, M.TotalRows, 'total rows unchanged (no wrap)');
+  CheckEqual(11, M.BlockAt(0).RowCount, 'art rows not wrapped @8');
+  CheckEqual(11, M.TotalRows, 'total rows unchanged (no wrap)');
   M.Free;
   { 未闭合围栏：保持原文 }
   Snap2 := Default(TSessionSnapshot);
@@ -440,7 +451,60 @@ begin
   M2 := TScrollbackModel.Create(Snap2);
   CheckEqual(3, System.Length(M2.BlockAt(0).Lines), 'unclosed keeps source');
   CheckTrue(System.Length(M2.BlockAt(0).LineHints) = 3, 'unclosed hints sync');
+  CheckEqual(0, System.Length(M2.BlockAt(0).MermaidAffords),
+    'unclosed no affordance');
   M2.Free;
+end;
+
+{ 刀 37 affordance 命中：多图各自行/源码；[Copy Source] 按钮列区间命中、
+  标签列/行外/越界不命中；无 mermaid 块恒 -1 }
+procedure TestMermaidAffordanceHit;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LBlk: TScrollbackBlock;
+begin
+  Snap := Default(TSessionSnapshot);
+  AddTextMsg(Snap, 'a1', mrAssistant,
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```'#10 +
+    '中间文本'#10 +
+    '```mermaid'#10 +
+    'flowchart LR'#10 + '  X --> Y'#10 +
+    '```');
+  M := TScrollbackModel.Create(Snap);
+  LBlk := M.BlockAt(0);
+  { 两图 → 两个 affordance 条目，行号/源码各异 }
+  CheckEqual(2, System.Length(LBlk.MermaidAffords), 'two affordances');
+  CheckTrue(LBlk.MermaidAffords[0].Row < LBlk.MermaidAffords[1].Row,
+    'affordance rows ordered');
+  CheckEqual('graph TD'#10'  A --> B'#10,
+    LBlk.MermaidAffords[0].Source, 'first source');
+  CheckEqual('flowchart LR'#10'  X --> Y'#10,
+    LBlk.MermaidAffords[1].Source, 'second source');
+  { [Copy Source] 显示列 12 起 13 字符（'◇ mermaid' 9 显示列 + gap 3；
+    '◇' 3 字节显示 1 列——显示列语义，非字节 Pos） }
+  CheckTrue(TuiMermaidAffordHit(LBlk,
+    LBlk.MermaidAffords[0].Row, 12) = 0, 'hit button first char');
+  CheckTrue(TuiMermaidAffordHit(LBlk,
+    LBlk.MermaidAffords[0].Row, 24) = 0, 'hit button last char');
+  CheckTrue(TuiMermaidAffordHit(LBlk,
+    LBlk.MermaidAffords[1].Row, 12) = 1, 'hit second button');
+  CheckTrue(TuiMermaidAffordHit(LBlk,
+    LBlk.MermaidAffords[0].Row, 0) = -1, 'label not hit');
+  CheckTrue(TuiMermaidAffordHit(LBlk,
+    LBlk.MermaidAffords[0].Row, 11) = -1, 'gap not hit');
+  CheckTrue(TuiMermaidAffordHit(LBlk,
+    LBlk.MermaidAffords[0].Row, 25) = -1, 'beyond button not hit');
+  CheckTrue(TuiMermaidAffordHit(LBlk, 0, 12) = -1, 'other row not hit');
+  { 无 mermaid 块 }
+  Snap := Default(TSessionSnapshot);
+  AddTextMsg(Snap, 'a2', mrAssistant, '普通文本消息');
+  M := TScrollbackModel.Create(Snap);
+  CheckTrue(TuiMermaidAffordHit(M.BlockAt(0), 0, 0) = -1,
+    'no-mermaid block -1');
+  M.Free;
 end;
 
 begin
@@ -458,6 +522,7 @@ begin
   T.Test('sticky header (M13 S12)', @TestSticky);
   T.Test('flow decoration (M13 S14b)', @TestFlowDecoration);
   T.Test('mermaid projection (K24)', @TestMermaidProjection);
+  T.Test('mermaid affordance hit (K37)', @TestMermaidAffordanceHit);
 
   if not T.Run then
     Halt(1);

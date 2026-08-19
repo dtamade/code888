@@ -3006,6 +3006,91 @@ begin
   B.Free;
 end;
 
+{ 刀 37 mermaid affordance 单击：art 末行 [Copy Source] 区间单击 →
+  命中源码入 MermaidCopyPayload（复制走 FClipboard，cmNone 测试下仅载荷）；
+  标签列/行外/非 mermaid 消息不命中（载荷清空，无模态误触） }
+procedure TestMermaidAffordanceCopy;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LJoined: string;
+  I: Integer;
+begin
+  { 单图：8 art 行 → affordance 行 = 视口 y 8；[Copy Source] 显示列 12-24 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap(
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'affordance row rendered');
+  CheckTrue(Pos('[Copy Source]', LJoined) > 0, 'copy button rendered');
+  { 标签列不命中（未命中 → 载荷清空） }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 8, 0);
+  CheckEqual('', Sess.MermaidCopyPayload, 'label click no hit');
+  { [Copy Source] 首列/中列/末列命中 → 源码载荷 }
+  Sess.ApplyMouse(mkDown, mbLeft, 12, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 12, 8, 0);
+  CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
+    'hit first col -> source');
+  Sess.ApplyMouse(mkDown, mbLeft, 18, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 18, 8, 0);
+  CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
+    'hit mid col -> source');
+  Sess.ApplyMouse(mkDown, mbLeft, 24, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 24, 8, 0);
+  CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
+    'hit last col -> source');
+  CheckEqual('', Sess.State.ModalRoot, 'no modal on affordance click');
+  { 越界列 / art 行不命中 }
+  Sess.ApplyMouse(mkDown, mbLeft, 30, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 30, 8, 0);
+  CheckEqual('', Sess.MermaidCopyPayload, 'beyond button no hit');
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 3, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 3, 0);
+  CheckEqual('', Sess.MermaidCopyPayload, 'art row no hit');
+  Sess.Free;
+  B.Free;
+  { 两图：各自 affordance 行命中各自源码 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap(
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```'#10 +
+    '```mermaid'#10 +
+    'flowchart LR'#10 + '  X --> Y'#10 +
+    '```'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 图 1（TD 8 art 行）affordance = y 8；图 2（LR 4 art 行）affordance = y 12 }
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 8, 0);
+  CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
+    'two-diagram first source');
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 12, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 12, 0);
+  CheckEqual('flowchart LR'#10'  X --> Y'#10, Sess.MermaidCopyPayload,
+    'two-diagram second source');
+  Sess.Free;
+  B.Free;
+  { 非 mermaid 消息：单击不误触（载荷空 + 无模态） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('普通文本消息'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 0, 0);
+  CheckEqual('', Sess.MermaidCopyPayload, 'plain message no hit');
+  CheckEqual('', Sess.State.ModalRoot, 'plain message no modal');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -3066,6 +3151,7 @@ begin
   T.Test('plan from snapshot (k22)', @TestPlanFromSnapshot);
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
+  T.Test('mermaid affordance copy (K37)', @TestMermaidAffordanceCopy);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
   T.Test('modal stats footer (S42)', @TestModalStatsFooter);

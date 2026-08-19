@@ -121,6 +121,7 @@ type
     FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
     FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
+    FModalMermaidSource: string;    { 刀 37：mermaid affordance 单击命中的源码 }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
@@ -206,8 +207,11 @@ type
     function ModalOpenRoot(AId: string): Boolean;   { 开模态；根存在才成功 }
     function ModalCopyPayload: string;
     function ModalExportPayload: string;
+    { 刀 37：mermaid affordance 单击命中的源码（'' = 未命中/无 mermaid 内容） }
+    function MermaidCopyPayload: string;
     procedure ModalCopy;                       { S22 拷贝载荷 → TClipboard }
     procedure ModalExport;                     { S22 导出 Markdown → TClipboard }
+    procedure ModalCopyMermaid;                { 刀 37：mermaid 源码 → TClipboard }
     function ModalNodes: Integer;
     function ModalSel: Integer;
 
@@ -670,7 +674,8 @@ begin
   Result := FTree.SubtreeOf(LRoot, LEmpty);
 end;
 
-{ 单击定位（AX/AY = 视口坐标）：根块 → 折叠摘要行展开 / 其余打开模态 }
+{ 单击定位（AX/AY = 视口坐标）：mermaid affordance [Copy Source] →
+  复制该图源码；根块 → 折叠摘要行展开 / 其余打开模态 }
 procedure TuiSession.ModalActionAtRow(AX, AY: Integer);
 var
   LRow, LCol: Integer;
@@ -678,13 +683,31 @@ var
   LI: Integer;
   Fx: array[0..3] of TTuiEffect;
   LIsFolded: Boolean;
+  LLocal: Integer;
+  LAff: Integer;
+  LBlk: TScrollbackBlock;
 begin
   if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, LCol) then
     Exit;
   if LRow < 0 then
     Exit;
   LBlock := FModel.BlockIndexForLogicalRow(LRow);
-  if (LBlock < 0) or (FModel.BlockAt(LBlock).Kind <> sbUser) then
+  if LBlock < 0 then
+    Exit;
+  { 刀 37：mermaid affordance 行单击 [Copy Source] 区间 → 复制该图源码 }
+  LLocal := LRow;
+  for LI := 0 to LBlock - 1 do
+    Dec(LLocal, System.Length(FModel.BlockAt(LI).Lines));
+  LBlk := FModel.BlockAt(LBlock);
+  LAff := TuiMermaidAffordHit(LBlk, LLocal, LCol);
+  if LAff >= 0 then
+  begin
+    FModalMermaidSource := LBlk.MermaidAffords[LAff].Source;
+    ModalCopyMermaid;
+    Exit;
+  end;
+  FModalMermaidSource := '';   { 未命中：载荷清空（latch = 上次单击结果） }
+  if LBlk.Kind <> sbUser then
     Exit;
   LRoot := FTree.RootOf(LBlock);
   if (LRoot < 0) or (LRoot >= System.Length(FTree.Nodes)) then
@@ -1413,6 +1436,24 @@ begin
   LCB := Default(TClipboard);
   LCB.Method := FClipboard;
   LCB.Copy(LText);
+end;
+
+{ 刀 37：mermaid 源码拷贝——affordance 单击命中 → FClipboard（cmNone 忽略） }
+procedure TuiSession.ModalCopyMermaid;
+var
+  LCB: TClipboard;
+begin
+  if (FModalMermaidSource = '') or (FClipboard = cmNone) then
+    Exit;
+  LCB := Default(TClipboard);
+  LCB.Method := FClipboard;
+  LCB.Copy(FModalMermaidSource);
+end;
+
+{ 刀 37：mermaid affordance 命中源码（'' = 未命中；测试/复制共用） }
+function TuiSession.MermaidCopyPayload: string;
+begin
+  Result := FModalMermaidSource;
 end;
 
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
