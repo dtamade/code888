@@ -1619,6 +1619,9 @@ var
   LBusLanes: Integer;   { 反向边母线层数（画布右侧母线区宽） }
   LBusTotal: Integer;   { 反向边母线区总宽（各层间距和） }
   K: Integer;
+  LTagN: Integer;   { 同母线同位标签前序计数（错行偏移） }
+  LTagRow: Integer;
+  LKSy, LKTy: Integer;
   LHeadX: Integer;   { 反向边目标汇入列（组内 → 组右缘外 1 列） }
   LSrcX: Integer;    { 反向边源端头列（组内 → 组右缘外 1 列） }
   LHeadY: Integer;
@@ -1802,18 +1805,10 @@ begin
           if not InNodeBox(G, LCX, LTy) then
             CvSet(C, LCX, LTy, '┄');
       end;
-      { 反向边标签：垂直母线中点行、母线列左侧右对齐 }
-      if G.Edges[E].Caption <> '' then
-      begin
-        LCX := LBusX - Integer(StringDisplayWidth(G.Edges[E].Caption));
-        if LCX < 0 then
-          LCX := 0;
-        CvSet(C, LCX, (LSy + LTy) div 2,
-          TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth));
-      end;
+      { 反向边标签在第二遍统一画（头后，恒在线上层） }
     end;
   end;
-  { 第二遍：两端头 glyph（最后统一画，覆盖线文本） }
+  { 第二遍：两端头 glyph + 反向边标签（最后统一画，覆盖线文本） }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
     if G.Edges[E].From = G.Edges[E].Dest then
@@ -1862,6 +1857,39 @@ begin
         CvSet(C, LSrcX, LSy, LH1);
       if LH2 <> '' then
         CvSet(C, LHeadX, LTy, LH2);
+      { 反向边标签：母线列左侧右对齐、中点行。同母线同位（同 slot
+        同中点行）标签按 E 序依次下移错行（锚 grok lane_shared_label）；
+        候选行落节点盒行 → 回退中点（同位撞掉保底，不覆盖盒/框线） }
+      if G.Edges[E].Caption <> '' then
+      begin
+        LBusX := C.W - LBusTotal;
+        for K := 0 to G.Edges[E].BusSlot - 1 do
+          if K < System.Length(G.BusLaneSpans) then
+            Inc(LBusX, G.BusLaneSpans[K]);
+        LTagN := 0;
+        for K := 0 to E - 1 do
+          if (G.Edges[K].From <> G.Edges[K].Dest) and
+             (G.Edges[K].Caption <> '') and
+             (G.Edges[K].BusSlot = G.Edges[E].BusSlot) then
+          begin
+            LKSy := G.Nodes[G.Edges[K].From].Y +
+              (G.Nodes[G.Edges[K].From].H div 2);
+            LKTy := G.Nodes[G.Edges[K].Dest].Y +
+              (G.Nodes[G.Edges[K].Dest].H div 2);
+            if (LKSy + LKTy) div 2 = (LSy + LTy) div 2 then
+              Inc(LTagN);
+          end;
+        LTagRow := (LSy + LTy) div 2 + LTagN;
+        for K := 0 to System.Length(G.Nodes) - 1 do
+          if (LTagRow >= G.Nodes[K].Y) and
+             (LTagRow <= G.Nodes[K].Y + G.Nodes[K].H - 1) then
+            LTagRow := (LSy + LTy) div 2;   { 落盒行 → 回退中点 }
+        LCX := LBusX - Integer(StringDisplayWidth(G.Edges[E].Caption));
+        if LCX < 0 then
+          LCX := 0;
+        CvSet(C, LCX, LTagRow,
+          TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth));
+      end;
     end;
   end;
 end;
@@ -1880,6 +1908,8 @@ var
   LBusLanes: Integer;   { 反向边母线层数（画布底部母线区高） }
   LBusTotal: Integer;   { 反向边母线区总高（各层间距和） }
   K: Integer;
+  LTagCol: Integer;
+  LKSx, LKTx: Integer;
   LBusY, LSx, LTx: Integer;
   LHeadY: Integer;   { 反向边目标汇入行（组内 → 组底缘外 1 行） }
   LSrcY: Integer;    { 反向边源端头行（组内 → 组底缘外 1 行） }
@@ -2065,16 +2095,10 @@ begin
           if not InNodeBox(G, LTx, LRow) then
             CvSet(C, LTx, LRow, '┆');
       end;
-      { 反向边标签：底母线中点居中 }
-      if G.Edges[E].Caption <> '' then
-      begin
-        LCap := TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth);
-        LCapW := Integer(StringDisplayWidth(LCap));
-        CvSet(C, (LSx + LTx) div 2 - (LCapW div 2), LBusY, LCap);
-      end;
+      { 反向边标签在第二遍统一画（头后，恒在线上层） }
     end;
   end;
-  { 第二遍：两端头 glyph（最后统一画） }
+  { 第二遍：两端头 glyph + 反向边标签（最后统一画） }
   for E := 0 to System.Length(G.Edges) - 1 do
   begin
     if G.Edges[E].From = G.Edges[E].Dest then
@@ -2118,6 +2142,34 @@ begin
         CvSet(C, LSx, LSrcY, LH1);
       if LH2 <> '' then
         CvSet(C, LTx, LHeadY, LH2);
+      { 反向边标签：底母线中点居中。同母线同位（同 slot 同中点列）
+        标签按 E 序依次右移错列，偏移 = 前序同位标签宽 + 1（锚 grok
+        lane_shared_label）；候选列落节点盒列 → 回退中点（同位撞掉
+        保底，不覆盖盒） }
+      if G.Edges[E].Caption <> '' then
+      begin
+        LBusY := C.H - LBusTotal;
+        for K := 0 to G.Edges[E].BusSlot - 1 do
+          if K < System.Length(G.BusLaneSpans) then
+            Inc(LBusY, G.BusLaneSpans[K]);
+        LCap := TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth);
+        LCapW := Integer(StringDisplayWidth(LCap));
+        LTagCol := (LSx + LTx) div 2;
+        for K := 0 to E - 1 do
+          if (G.Edges[K].From <> G.Edges[K].Dest) and
+             (G.Edges[K].Caption <> '') and
+             (G.Edges[K].BusSlot = G.Edges[E].BusSlot) then
+          begin
+            LKSx := G.Nodes[G.Edges[K].From].X +
+              (G.Nodes[G.Edges[K].From].W div 2);
+            LKTx := G.Nodes[G.Edges[K].Dest].X +
+              (G.Nodes[G.Edges[K].Dest].W div 2);
+            if (LKSx + LKTx) div 2 = (LSx + LTx) div 2 then
+              Inc(LTagCol, Integer(StringDisplayWidth(TruncateToWidth(
+                G.Edges[K].Caption, kMermaidLabelWidth))) + 1);
+          end;
+        CvSet(C, LTagCol - (LCapW div 2), LBusY, LCap);
+      end;
     end;
   end;
 end;

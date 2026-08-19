@@ -557,7 +557,8 @@ begin
   CheckTrue(Pos('2', LJoined) > 0, 'lr back label 2');
   CheckTrue(Pos('1', LJoined) <> Pos('2', LJoined),
     'lr two lanes: 1/2 落各自母线行（异行）');
-  { 同源（都从 A 出）：兼容共干线 → 1 条母线 → 两标签同位撞掉剩一个 }
+  { 同源（都从 A 出）：兼容共干线 → 1 条母线 → 同位标签按 E 序错行/
+    错列（刀 32，锚 grok lane_shared_label）→ 1/2 都保留且异位 }
   A := TuiMermaidRender(
     'graph TD'#10 +
     '  A -->|1| B'#10 + '  B --> A'#10 +
@@ -566,8 +567,10 @@ begin
   LJoined := '';
   for I := 0 to System.Length(A.Rows) - 1 do
     LJoined := LJoined + A.Rows[I] + #10;
-  CheckTrue(Pos('2', LJoined) > 0, 'same-source: 2 后画保留');
-  CheckTrue(Pos('1', LJoined) = 0, 'same-source: 1 条母线，1 同位被覆盖');
+  CheckTrue(Pos('2', LJoined) > 0, 'same-source: 2 保留');
+  CheckTrue(Pos('1', LJoined) > 0, 'same-source: 1 错位保留（刀 32）');
+  CheckTrue(Pos('1', LJoined) <> Pos('2', LJoined),
+    'same-source: 1/2 异位（同位错行）');
   { 三环：3 条母线列（右端 ┘│││ 签名） }
   A := TuiMermaidRender(
     'graph TD'#10 +
@@ -692,6 +695,66 @@ begin
   end;
 end;
 
+{ 刀 32 — 同母线同位标签错行/错列（锚 grok lane_shared_label）：
+  同源/同目标共干线（1 条母线）同位反向边标签按 E 序错位显示——
+  TD/BT 下移错行、LR/RL 右移错列（偏移 = 前序同位标签宽 + 1）；
+  标签第二遍统一画（头后），共干线第二条重画母线线不覆盖同位标签。
+  短 span 落盒候选行回退中点（TD/BT）保底同位。 }
+procedure TestSharedLaneLabels;
+var
+  A: TMermaidArt;
+  LRow1, LCol1, LRow2, LCol2: Integer;
+begin
+  { TD 同源双环（同 rank → 同位）：p1/q2 都显示且异行 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  A -->|p1| B'#10 + '  B --> A'#10 +
+    '  A -->|q2| C'#10 + '  C --> A');
+  CheckTrue(A.OK, 'td shared-lane ok');
+  CheckTrue(FindLabel(A, 'p1', LRow1, LCol1), 'td p1 found');
+  CheckTrue(FindLabel(A, 'q2', LRow2, LCol2), 'td q2 found');
+  if FindLabel(A, 'p1', LRow1, LCol1) and
+     FindLabel(A, 'q2', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'td shared-lane p1/q2 异位（错行）');
+  { LR 同源双环：p1/q2 都显示且异列（错列，母线行同位右移） }
+  A := TuiMermaidRender(
+    'graph LR'#10 +
+    '  A -->|p1| B'#10 + '  B --> A'#10 +
+    '  A -->|q2| C'#10 + '  C --> A');
+  CheckTrue(A.OK, 'lr shared-lane ok');
+  CheckTrue(FindLabel(A, 'p1', LRow1, LCol1), 'lr p1 found');
+  CheckTrue(FindLabel(A, 'q2', LRow2, LCol2), 'lr q2 found');
+  if FindLabel(A, 'p1', LRow1, LCol1) and
+     FindLabel(A, 'q2', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'lr shared-lane p1/q2 异位（错列）');
+  { BT 同源双环：右母线列区同 TD }
+  A := TuiMermaidRender(
+    'flowchart BT'#10 +
+    '  A -->|p1| B'#10 + '  B --> A'#10 +
+    '  A -->|q2| C'#10 + '  C --> A');
+  CheckTrue(A.OK, 'bt shared-lane ok');
+  CheckTrue(FindLabel(A, 'p1', LRow1, LCol1), 'bt p1 found');
+  CheckTrue(FindLabel(A, 'q2', LRow2, LCol2), 'bt q2 found');
+  if FindLabel(A, 'p1', LRow1, LCol1) and
+     FindLabel(A, 'q2', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'bt shared-lane p1/q2 异位（错行）');
+  { RL 同源双环：底母线行区同 LR }
+  A := TuiMermaidRender(
+    'flowchart RL'#10 +
+    '  A -->|p1| B'#10 + '  B --> A'#10 +
+    '  A -->|q2| C'#10 + '  C --> A');
+  CheckTrue(A.OK, 'rl shared-lane ok');
+  CheckTrue(FindLabel(A, 'p1', LRow1, LCol1), 'rl p1 found');
+  CheckTrue(FindLabel(A, 'q2', LRow2, LCol2), 'rl q2 found');
+  if FindLabel(A, 'p1', LRow1, LCol1) and
+     FindLabel(A, 'q2', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'rl shared-lane p1/q2 异位（错列）');
+end;
+
 { 刀 29 — 跨组/同组反向边：端头外扩组缘（组右线完整不骑线）+
   反向判定与绘制共用 IsBackEdge（跨组边真实染色） }
 procedure TestCrossGroupBackEdge;
@@ -774,6 +837,7 @@ begin
   T.Test('back edge', @TestBackEdge);
   T.Test('multi back edge', @TestMultiBackEdge);
   T.Test('back edge label spacing', @TestBackEdgeLabelSpacing);
+  T.Test('shared lane labels', @TestSharedLaneLabels);
   T.Test('cross-group back edge', @TestCrossGroupBackEdge);
   T.Test('self loop', @TestSelfLoop);
   T.Test('self loop in group', @TestSelfLoopInGroup);
