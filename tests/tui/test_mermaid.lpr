@@ -695,6 +695,50 @@ begin
   end;
 end;
 
+{ 刀 34 — 混合组合回归（subgraph + 自环 + 反向边母线 + 标签共图）：
+  组合交互不崩、标签不丢、母线/自环角标齐全；多母线长标签画布
+  超限 → TooWide 源码框回落（刀 31 扩边后的边界固化）。 }
+procedure TestMixedComposition;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  LSrc: string;
+  I: Integer;
+begin
+  { 混合图：组内正向边 + 跨组反向边 ×2 + 自环 + 母线标签 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph g1 [处理]'#10 +
+    '    A -->|in| B'#10 + '  end'#10 +
+    '  B --> A'#10 +
+    '  C --> A'#10 +
+    '  A -->|out| D'#10 +
+    '  D -->|back| A'#10 +
+    '  E --> E');
+  CheckTrue(A.OK, 'mixed ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('处理', LJoined) > 0, 'mixed group title');
+  CheckTrue(Pos('in', LJoined) > 0, 'mixed in label');
+  CheckTrue(Pos('out', LJoined) > 0, 'mixed out label');
+  CheckTrue(Pos('back', LJoined) > 0, 'mixed back label');
+  CheckTrue(Pos('╰', LJoined) > 0, 'mixed self-loop corner');
+  CheckTrue((Pos('◀', LJoined) > 0) or (Pos('┼', LJoined) > 0),
+    'mixed back lanes ◀/┼');
+  { 多母线长标签：10 环 9 字符标签 → 母线区 100 列 + 内容超限 → TooWide }
+  LSrc := 'graph TD';
+  for I := 1 to 10 do
+    LSrc := LSrc + #10 +
+      '  N' + IntToStr(I) + ' -->|L' + Dupe('o', 7) + IntToStr(I) +
+      '| M' + IntToStr(I) + #10 +
+      '  M' + IntToStr(I) + ' --> N' + IntToStr(I);
+  A := TuiMermaidRender(LSrc);
+  CheckTrue(A.TooWide, 'multi-lane long labels → TooWide');
+  CheckTrue(not A.OK, 'multi-lane long labels → fallback source box');
+  CheckTrue(System.Length(A.Rows) > 0, 'TooWide fallback non-empty');
+end;
+
 { 刀 32 — 同母线同位标签错行/错列（锚 grok lane_shared_label）：
   同源/同目标共干线（1 条母线）同位反向边标签按 E 序错位显示——
   TD/BT 下移错行、LR/RL 右移错列（偏移 = 前序同位标签宽 + 1）；
@@ -838,6 +882,7 @@ begin
   T.Test('multi back edge', @TestMultiBackEdge);
   T.Test('back edge label spacing', @TestBackEdgeLabelSpacing);
   T.Test('shared lane labels', @TestSharedLaneLabels);
+  T.Test('mixed composition', @TestMixedComposition);
   T.Test('cross-group back edge', @TestCrossGroupBackEdge);
   T.Test('self loop', @TestSelfLoop);
   T.Test('self loop in group', @TestSelfLoopInGroup);
