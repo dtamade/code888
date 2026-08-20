@@ -279,6 +279,7 @@ end;
 | 输入 | 行为 |
 |------|------|
 | 左键按下（scrollback 区） | 开始选区；已有选区 → 重选 |
+| 左键单击（mermaid 块内） | **刀 47 图交互**：affordance 行 label 区 [0,12) → **整图折叠切换**（摘要行 `◇ mermaid ▸ N 行`）；节点盒（含边框）→ **复制节点标签**（刀 37 同剪贴板通道，FClipboard latch）；按钮区 [12,25) → 复制源码（刀 37）；按钮右侧空白 → 清 latch 无操作 |
 | 左键拖拽 | 选区随光标扩展（行尾自动滚屏可选） |
 | 左键释放 | **复制入剪贴板**（仅 smWordSelect，P1-7/§7.2）；其他模式仅定格 |
 | 双击 | 选中当前单词 |
@@ -286,7 +287,7 @@ end;
 | 左键按下（composer 区） | 移动输入光标（见下） |
 | 滚轮 | scrollback 滚动 3 行；Shift+滚轮横向 |
 | Shift+拖选 | 扩选（键盘锚定，不触发释放复制） |
-| 鼠标移动（无键） | **hover 高亮（刀 44）**：mermaid affordance `[Copy Source]` 按钮 BOLD+UNDERLINED（锚 grok `paint_diagram_affordances` button_hover）；目标/行未变不重渲（S45：1003 全运动跟踪事件风暴防护）；**链接 hover（刀 46）**：命中 OSC 8 链接 span 加粗强调（scan 单写入者全量重写；跨链接移动重渲） |
+| 鼠标移动（无键） | **hover 高亮（刀 44）**：mermaid affordance `[Copy Source]` 按钮 BOLD+UNDERLINED（锚 grok `paint_diagram_affordances` button_hover）；目标/行未变不重渲（S45：1003 全运动跟踪事件风暴防护）；**链接 hover（刀 46）**：命中 OSC 8 链接 span 加粗强调（scan 单写入者全量重写；跨链接移动重渲）；**节点 hover（刀 47）**：命中 mermaid 节点盒（整盒含边框）BOLD 高亮（scan 单写入者全量重写；跨节点移动重渲；链接节点内优先） |
 
 hover 语义（刀 44）：core `TTerminalOptions` 默认 `tmMouseFull`（DECSET 1003+1006）
 早已请求全运动跟踪，parser 已产 `mkMoved`（SGR bit5+button=3，mbNone）——code888
@@ -303,6 +304,18 @@ hover 语义（刀 44）：core `TTerminalOptions` 默认 `tmMouseFull`（DECSET
 不产 bold、按钮 hover 在非链接 cell）。事件时命中判定走 `FLinkSpans`（loop scan 后注入，
 滞后一帧自校正）+ `FHoverLinkIdx` 跨链接移动重渲（同行目标/行都变，仅凭目标+行判定
 会漏）；与按钮 hover 同交互语言（目标/行未变不重渲），OSC 8 包裹由输出层保持完整。
+
+节点 hover 与整图折叠（刀 47）：`CollectNodeHits` 产每节点每盒行命中 span
+（`TMermaidNodeHit{Row,ColFrom,ColTo,NodeIdx,Caption}`；**整盒含边框 = 命中区**）→
+投影复制进 `TScrollbackBlock.MermaidNodeHits`（折叠/off/回退清空）。hover 判定 =
+`TuiMermaidNodeHit`（Row 匹配 + 列 ∈ [ColFrom,ColTo)），渲染后置 `ApplyNodeHoverHighlight`
+扫描全量重写可见节点 cell：命中 +Bold / 未命中 -Bold（BOLD 唯一强调，链接节点内优先、
+按钮不参与）——同刀 46 scan 哲学自愈无记账；`FHoverNodeIdx` 仅供 mkMoved 重渲判定
+（节点内移动/空白移动零重渲）。折叠 = 单击 affordance 行 label 区 [0,12)：`TTuiState.
+MermaidFoldKeys` 存内容指纹（fence 源串，**不持久化**——resume 全展开）→
+`SetMermaidFoldKeys` 全块重投影为 1 行摘要 `◇ mermaid   ▸ N 行`（N = art 行数）+ 原
+affordance 行；节点单击 → 复制 Caption（刀 37 剪贴板通道同款 latch，`NodeCopyPayload`
+供测试；发布层 `Detect` 接线挂账——当前 cmNone 静默）。
 
 坐标约定（刀 45）：终端鼠标事件 = 屏幕绝对 0-based（core SGR 1-based → 0-based）。
 `TuiSession.ApplyMouse` 入口按滚动区屏幕首行（`Scrollback.Y`，tall TopPad=1 否则 0）
