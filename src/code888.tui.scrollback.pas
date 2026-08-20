@@ -25,7 +25,8 @@ uses
   code888.session,
   code888.tui.img,
   code888.tui.selection,
-  code888.tui.syntax;
+  code888.tui.syntax,
+  code888.tui.mermaid;   { 刀 47：TMermaidNodeHit（块命中 span 字段） }
 
 type
   TScrollbackKind = (sbUser, sbAgent, sbToolCall, sbToolResult, sbSystem,
@@ -98,6 +99,9 @@ type
     RowOffsets: array of Integer;  { 前缀和：RowOffsets[i] = 前 i 行的渲染行数 }
     Image: TScrollbackImage; { Kind=sbImage 时有效 }
     MermaidAffords: array of TMermaidAffordance;  { 刀 37：mermaid 交互行；nil = 无 }
+    { 刀 47：mermaid 节点命中 span（art.NodeHits 投影；折叠/off 重投影 →
+      清空 → 命中自然失效）。与 MermaidAffords 平行：行 = 块内逻辑行。 }
+    MermaidNodeHits: array of TMermaidNodeHit;
     RawLines: TAnsiLineArray; { 刀 38：投影源（首次 mermaid 投影时保留原始行；
       设置变更重投影从它重建——投影会替换 Lines，fence 行只有原始在）。nil = 未投影过 }
   end;
@@ -142,6 +146,8 @@ type
     FTotalRows: Int64;
     FWrapWidth: Integer;
     FRenderMermaid: TRenderMermaid;  { 刀 38：render_mermaid 设置（默认 rmAuto） }
+    FMermaidFoldKeys: array of string;  { 刀 47：整图折叠的 mermaid 源 key
+      （内容指纹 = fence 体源码；session ToggleMermaidFold 维护） }
     procedure RecomputeBlockRow(ABlock: Integer);
     procedure RecomputeTotal;
     function FindBlockForRow(AViewRow0: Int64; out ABlock, AWithinRow: Integer): Boolean;
@@ -164,6 +170,11 @@ type
       （TuiMermaidAffordHit）随 MermaidAffords 清空自然失效，无需另行处理。 }
     procedure SetRenderMermaid(AMode: TRenderMermaid);
     function RenderMermaid: TRenderMermaid;
+
+    { 刀 47：整图折叠 key 集（内容指纹 = 图源；session ToggleMermaidFold
+      维护）。变更 → 全部已投影 mermaid 块按新 key 集重投影（折叠：art →
+      1 摘要行；展开恢复）——与 SetRenderMermaid 同管线同成本。 }
+    procedure SetMermaidFoldKeys(const AKeys: array of string);
 
     { 取视口行（虚拟化核心：只产出视口内行）。返回行数（≤ AHeight）。 }
     function ViewportLines(AViewRow0: Int64; AHeight: Integer;
@@ -206,10 +217,12 @@ type
     function BlockIndexForLogicalRow(AGlobalLogicalRow: Int64): Integer;
   end;
   { 按消息投影块（供 ProjectSnapshot 内部 + 单条追加）。AShowAfford：
-    刀 38 render_mermaid 设置显隐 affordance 行（默认 True = auto/on） }
+    刀 38 render_mermaid 设置显隐 affordance 行；AFoldKeys：
+    刀 47 整图折叠 key 集（图源 ∈ 集 → 折叠为摘要行） }
   procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
     var ABlocks: array of TScrollbackBlock; var ACount: Integer;
-    AShowAfford: Boolean = True);
+    AShowAfford: Boolean;
+    const AFoldKeys: array of string);
 
   { 消息 → 块数（与 ProjectMessage 分裂规则一致：assistant 的 tool_use part
     独立成块；无 wrap 依赖，树构建（TREE.md §1）派生 BlockFirst 用） }
@@ -232,6 +245,16 @@ type
   function TuiMermaidAffordHit(const ABlock: TScrollbackBlock;
     ARow, ACol: Integer): Integer;
 
+  { 刀 47：affordance 行下标（行匹配即真；标签区/按钮区区分用——
+    单击分发：按钮区复制源码、标签区折叠切换） }
+  function TuiMermaidAffordIndexOf(const ABlock: TScrollbackBlock;
+    ARow: Integer): Integer;
+
+  { 刀 47：mermaid 节点命中 span 下标（行 + 列区间；-1 = 无）。
+    节点点击复制 / 节点 hover 高亮共用同一命中数据（MermaidNodeHits）。 }
+  function TuiMermaidNodeHit(const ABlock: TScrollbackBlock;
+    ARow, ACol: Integer): Integer;
+
   { 刀 44：affordance 按钮常量单真源（渲染/命中/hover 高亮共用）。
     kMermaidButtonCol = 显示列 12（'◇ mermaid' 9 显示列 + gap 3；'◇'
     3 字节显示 1 列——显示列语义，非字节 Pos）。 }
@@ -250,8 +273,7 @@ implementation
 uses
   nextpas.core.text.grapheme,
   nextpas.core.text.width,
-  nextpas.core.text.conv,
-  code888.tui.mermaid;
+  nextpas.core.text.conv;
 
 const
   kDefaultWrapWidth = 100;
@@ -514,13 +536,18 @@ end;
   必须从原始行重建（Lines 已被 art 替换，fence 行不在其中）；AShowAfford
   控制 affordance 行显隐（render_mermaid off = 纯 art）。 }
 function ApplyMermaidFences(var ABlock: TScrollbackBlock;
-  AShowAfford: Boolean = True): Boolean;
+  AShowAfford: Boolean;
+  const AFoldKeys: array of string): Boolean;
 const
   kOpenFence = '```mermaid';
   kCloseFence = '```';
   { 刀 37 affordance 行（锚 grok mermaid_content.rs：◇ mermaid 标签 + gap 3
     + [Copy Source]；无 PNG 管道 → 不渲染 Open Image / Copy Image Path） }
   kAffordRow = '◇ mermaid   [Copy Source]';
+  { 刀 47：整图折叠摘要行（◇ mermaid 标签 + ▸ N 行；标签区与 affordance
+    行同宽 12 列——TuiMermaidAffordIndexOf 标签区命中折叠切换，与
+    kMermaidButtonCol 同源；N = 隐藏的 art 行数） }
+  kFoldSummaryPrefix = '◇ mermaid   ▸ ';
 var
   I, J, K: Integer;
   LN: Integer;
@@ -532,11 +559,16 @@ var
   LNewHints: array of TBlockLineHint;
   LAffords: array of TMermaidAffordance;
   LAffN: Integer;
+  LNodeHits: array of TMermaidNodeHit;
+  LNodeN: Integer;
+  LFolded: Boolean;
   LSrcLines: TAnsiLineArray;
 begin
   Result := False;
   LAffN := 0;
   LAffords := nil;
+  LNodeN := 0;
+  LNodeHits := nil;
   if System.Length(ABlock.RawLines) > 0 then
     LSrcLines := ABlock.RawLines   { 已投影过：从原始重建（幂等） }
   else
@@ -571,23 +603,58 @@ begin
         for K := LStart + 1 to J - 1 do
           LSrc := LSrc + LSrcLines[K].Chars + #10;
         LArt := TuiMermaidRender(LSrc);
-        if System.Length(LNewLines) < LN + System.Length(LArt.Rows) + 1 then
-          System.SetLength(LNewLines,
-            LN + System.Length(LArt.Rows) + 17);
-        if System.Length(LNewHints) < LN + System.Length(LArt.Rows) + 1 then
-          System.SetLength(LNewHints,
-            LN + System.Length(LArt.Rows) + 17);
-        for K := 0 to System.Length(LArt.Rows) - 1 do
+        { 刀 47：该图源 ∈ 折叠 key 集且确有 art 行 → 折叠为摘要行
+          （标签区命中可再展开；空 art 无图可折） }
+        LFolded := False;
+        if System.Length(LArt.Rows) > 0 then
+          for K := 0 to System.Length(AFoldKeys) - 1 do
+            if AFoldKeys[K] = LSrc then
+            begin
+              LFolded := True;
+              Break;
+            end;
+        if LFolded then
         begin
-          LNewLines[LN].Chars := LArt.Rows[K];
+          if System.Length(LNewLines) < LN + 2 then
+            System.SetLength(LNewLines, LN + 17);
+          if System.Length(LNewHints) < LN + 2 then
+            System.SetLength(LNewHints, LN + 17);
+          LNewLines[LN].Chars := kFoldSummaryPrefix +
+            IntToStr(System.Length(LArt.Rows)) + ' 行';
           LNewHints[LN] := blhNoWrap;
           Inc(LN);
+        end
+        else
+        begin
+          if System.Length(LNewLines) < LN + System.Length(LArt.Rows) + 1 then
+            System.SetLength(LNewLines,
+              LN + System.Length(LArt.Rows) + 17);
+          if System.Length(LNewHints) < LN + System.Length(LArt.Rows) + 1 then
+            System.SetLength(LNewHints,
+              LN + System.Length(LArt.Rows) + 17);
+          for K := 0 to System.Length(LArt.Rows) - 1 do
+          begin
+            LNewLines[LN].Chars := LArt.Rows[K];
+            LNewHints[LN] := blhNoWrap;
+            Inc(LN);
+          end;
+          { 节点命中 span 投影（折叠 → 无 art 无命中） }
+          if LNodeN + System.Length(LArt.NodeHits) >
+            System.Length(LNodeHits) then
+            System.SetLength(LNodeHits,
+              LNodeN + System.Length(LArt.NodeHits) + 16);
+          for K := 0 to System.Length(LArt.NodeHits) - 1 do
+          begin
+            LNodeHits[LNodeN] := LArt.NodeHits[K];
+            Inc(LNodeN);
+          end;
         end;
         if (System.Length(LArt.Rows) > 0) and AShowAfford then
         begin
-          { affordance 行：art 末行后；携带 clean 源码供单击复制
+          { affordance 行：art/摘要行后；携带 clean 源码供单击复制
             （刀 38：render_mermaid off 时省略 → 纯 art，MermaidAffords 空，
-            单击路由自然失效） }
+            单击路由自然失效；刀 47：折叠态保留——[Copy Source] 恒可用，
+            标签区 = 折叠切换） }
           LNewLines[LN].Chars := kAffordRow;
           LNewHints[LN] := blhNoWrap;
           if System.Length(LAffords) < LAffN + 1 then
@@ -628,6 +695,13 @@ begin
   end
   else
     ABlock.MermaidAffords := nil;  { 刀 38：off 重投影清空，防残留命中 }
+  if LNodeN > 0 then
+  begin
+    System.SetLength(LNodeHits, LNodeN);
+    ABlock.MermaidNodeHits := LNodeHits;
+  end
+  else
+    ABlock.MermaidNodeHits := nil;  { 刀 47：折叠/无 art → 清空，命中自然失效 }
 end;
 
 { 刀 37 命中测试：块内逻辑行/列 → mermaid affordance 下标（-1 无）。
@@ -653,6 +727,44 @@ begin
         Result := I;
       Exit;
     end;
+end;
+
+{ 刀 47：affordance 行下标（行匹配即真，列无关）。标签区（[0,
+  kMermaidButtonCol)）与按钮区（按钮跨度）区分用——单击分发：按钮 → 复制
+  源码；标签区 → 折叠切换。决策纯函数，与 TuiMermaidAffordHit 同源。 }
+function TuiMermaidAffordIndexOf(const ABlock: TScrollbackBlock;
+  ARow: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if System.Length(ABlock.MermaidAffords) = 0 then
+    Exit;
+  if (ARow < 0) or (ARow >= System.Length(ABlock.Lines)) then
+    Exit;
+  for I := 0 to System.Length(ABlock.MermaidAffords) - 1 do
+    if ABlock.MermaidAffords[I].Row = ARow then
+      Exit(I);
+end;
+
+{ 刀 47：节点命中 span 下标（行 + 列区间 [ColFrom, ColTo)；-1 = 未命中）。
+  与 TuiMermaidAffordHit 同列（显示列判定）；点击复制 / hover 高亮共用。
+  折叠/off 时 MermaidNodeHits 清空 → 恒 miss。 }
+function TuiMermaidNodeHit(const ABlock: TScrollbackBlock;
+  ARow, ACol: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if System.Length(ABlock.MermaidNodeHits) = 0 then
+    Exit;
+  if (ARow < 0) or (ARow >= System.Length(ABlock.Lines)) then
+    Exit;
+  for I := 0 to System.Length(ABlock.MermaidNodeHits) - 1 do
+    if (ABlock.MermaidNodeHits[I].Row = ARow) and
+      (ACol >= ABlock.MermaidNodeHits[I].ColFrom) and
+      (ACol < ABlock.MermaidNodeHits[I].ColTo) then
+      Exit(I);
 end;
 
 { 刀 39 行判定：MermaidAffords 里有 Row = ARow 即真（列无关——交互性由
@@ -710,13 +822,34 @@ begin
     Exit;
   FRenderMermaid := AMode;
   for I := 0 to System.Length(FBlocks) - 1 do
-    ApplyMermaidFences(FBlocks[I], TuiShowMermaidAfford(AMode));
+    ApplyMermaidFences(FBlocks[I], TuiShowMermaidAfford(AMode),
+      FMermaidFoldKeys);
   RecomputeTotal;
 end;
 
 function TScrollbackModel.RenderMermaid: TRenderMermaid;
 begin
   Result := FRenderMermaid;
+end;
+
+{ 刀 47：折叠 key 集变更 → 已投影 mermaid 块按新 key 重投影（幂等；
+  折叠 → art 换摘要行 + NodeHits 清空，展开恢复）。与 SetRenderMermaid
+  同管线（全块重投影，成本一致——图小，接受）。 }
+procedure TScrollbackModel.SetMermaidFoldKeys(const AKeys: array of string);
+var
+  I: Integer;
+begin
+  FMermaidFoldKeys := nil;
+  for I := 0 to System.Length(AKeys) - 1 do
+  begin
+    System.SetLength(FMermaidFoldKeys,
+      System.Length(FMermaidFoldKeys) + 1);
+    FMermaidFoldKeys[System.Length(FMermaidFoldKeys) - 1] := AKeys[I];
+  end;
+  for I := 0 to System.Length(FBlocks) - 1 do
+    ApplyMermaidFences(FBlocks[I], TuiShowMermaidAfford(FRenderMermaid),
+      FMermaidFoldKeys);
+  RecomputeTotal;
 end;
 
 procedure TScrollbackModel.RecomputeBlockRow(ABlock: Integer);
@@ -803,7 +936,8 @@ end;
 
 procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
   var ABlocks: array of TScrollbackBlock; var ACount: Integer;
-  AShowAfford: Boolean = True);
+  AShowAfford: Boolean;
+  const AFoldKeys: array of string);
 var
   I: Integer;
   LBlk: TScrollbackBlock;
@@ -930,7 +1064,7 @@ begin
         end;
       end;
   end;
-  ApplyMermaidFences(LBlk, AShowAfford);
+  ApplyMermaidFences(LBlk, AShowAfford, AFoldKeys);
   PushBlock;
 end;
 
@@ -945,7 +1079,7 @@ begin
     if LCount + 8 >= System.Length(FBlocks) then
       System.SetLength(FBlocks, LCount + 32);
     ProjectMessage(ASnap.Messages[I], FWrapWidth, FBlocks, LCount,
-      TuiShowMermaidAfford(FRenderMermaid));
+      TuiShowMermaidAfford(FRenderMermaid), FMermaidFoldKeys);
   end;
   System.SetLength(FBlocks, LCount);
   RecomputeTotal;
@@ -990,7 +1124,8 @@ begin
     Inc(LAdded, WrappedRowCount(ALines[I], FWrapWidth, False));
   end;
   { mermaid 围栏闭合 → 投影替换（行数可变化）→ 全块重算 }
-  if ApplyMermaidFences(FBlocks[LBlock], TuiShowMermaidAfford(FRenderMermaid)) then
+  if ApplyMermaidFences(FBlocks[LBlock], TuiShowMermaidAfford(FRenderMermaid),
+    FMermaidFoldKeys) then
   begin
     RecomputeBlockRow(LBlock);
     RecomputeTotal;

@@ -127,12 +127,30 @@ type
     Items: array of TMermaidSeqItem;
   end;
 
+  { 节点命中 span（刀 47）：某节点盒的一行（画布坐标——art 行 1:1 投影为
+    块内逻辑行/显示列，故 Row = 块内行、[ColFrom, ColTo) = 盒内列区间）。
+    NodeIdx = 图内节点下标；Caption = 节点标签（点击复制载荷）。
+    图上交互（节点点击复制 / 节点 hover 高亮）共用同一命中数据。 }
+  TMermaidNodeHit = record
+    Row: Integer;
+    ColFrom, ColTo: Integer;
+    NodeIdx: Integer;
+    Caption: string;
+  end;
+  TNodeHitArray = array of TMermaidNodeHit;
+
   { 渲染产物：行数组 + 状态 }
   TMermaidArt = record
     OK: Boolean;        { False = fallback（源落在 Rows，带框） }
     TooWide: Boolean;   { True 且 OK = 超宽回落源（TooWide 框提示） }
     Rows: array of string;
+    NodeHits: TNodeHitArray;   { 刀 47：节点盒逐行命中 span（OK 且非 fallback 时
+      由 CollectNodeHits 填充；序列图/失败 → 空） }
   end;
+
+{ 刀 47：布局后收集节点命中 span（每节点盒逐行；空盒跳过）。
+  纯函数：仅读 G（X/Y/W/H 为 LayoutFlowchart 产物）。 }
+function CollectNodeHits(const G: TMermaidGraph): TNodeHitArray;
 
 { 主入口：源 → art。OK=False（不识别/解析失败/空）→ 调用方保留原文；
   TooWide=True → art.Rows 为超宽提示框 + 源。 }
@@ -1508,6 +1526,35 @@ begin
           ABottom := L4;
       end;
     end;
+end;
+
+{ 刀 47：布局后收集节点命中 span——每节点盒逐行 → span（行 = 画布行 =
+  块内逻辑行；列区间 = 盒宽；Caption = 节点标签；NodeIdx = 节点下标）。
+  空盒（W/H < 1）跳过。画布行 1:1 投影为块内行（art 行 blhNoWrap 不折
+  行），命中区 = 整盒（点击/hover 目标大且语义一致）。 }
+function CollectNodeHits(const G: TMermaidGraph): TNodeHitArray;
+var
+  L: TNodeHitArray;
+  LC: Integer;
+  I, K: Integer;
+begin
+  L := nil;
+  LC := 0;
+  for I := 0 to System.Length(G.Nodes) - 1 do
+    if (G.Nodes[I].W >= 1) and (G.Nodes[I].H >= 1) then
+      for K := 0 to G.Nodes[I].H - 1 do
+      begin
+        if LC >= System.Length(L) then
+          System.SetLength(L, LC + 16);
+        L[LC].Row := G.Nodes[I].Y + K;
+        L[LC].ColFrom := G.Nodes[I].X;
+        L[LC].ColTo := G.Nodes[I].X + G.Nodes[I].W;
+        L[LC].NodeIdx := I;
+        L[LC].Caption := G.Nodes[I].Caption;
+        Inc(LC);
+      end;
+  System.SetLength(L, LC);
+  Result := L;
 end;
 
 { subgraph 单层组盒：组内节点包围盒扩 1 格 + 顶行标题（锚 grok 组框；
@@ -3917,6 +3964,7 @@ begin
         LLines := CvToLines(C);
         Result.OK := True;
         Result.Rows := LLines;
+        Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
       end;
     mkState:
       begin
@@ -3931,6 +3979,7 @@ begin
         LLines := CvToLines(C);
         Result.OK := True;
         Result.Rows := LLines;
+        Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
       end;
     mkClass:
       begin
@@ -3945,6 +3994,7 @@ begin
         LLines := CvToLines(C);
         Result.OK := True;
         Result.Rows := LLines;
+        Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
       end;
     mkEr:
       begin
@@ -3959,6 +4009,7 @@ begin
         LLines := CvToLines(C);
         Result.OK := True;
         Result.Rows := LLines;
+        Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
       end;
     mkSequence:
       begin
@@ -3972,6 +4023,7 @@ begin
         LLines := CvToLines(C);
         Result.OK := True;
         Result.Rows := LLines;
+        Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
       end;
     else
       Result := FallbackArt(ASrc, False);

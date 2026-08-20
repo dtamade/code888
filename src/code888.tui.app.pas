@@ -141,6 +141,10 @@ type
     RecentSel: Integer;           { picker 选中索引（0..列表数-1） }
     RecentFilter: string;         { S26 picker 过滤串（字符键递增；空 = 全量） }
     RenderMermaid: TRenderMermaid; { 刀 38：render_mermaid 设置（/mermaid；默认 auto） }
+    { 刀 47：整图折叠的 mermaid 源 key 集（内容指纹 = fence 体源码；
+      ToggleMermaidFold 维护 → SetMermaidFoldKeys 注入投影。未持久化：
+      resume 后展开（与 /mermaid 设置不同，非配置） }
+    MermaidFoldKeys: array of string;
   end;
 
   { 动作：同步状态转换 + 出队 Effects }

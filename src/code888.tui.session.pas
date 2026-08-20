@@ -88,7 +88,7 @@ type
   { 刀 44：hover 目标（mkMoved 命中测试产物）。htMermaidButton =
     鼠标悬停在 mermaid affordance 的 [Copy Source] 按钮区间（渲染高亮）；
     htLink = 悬停在 OSC 8 链接 span（刀 46：scan 单写入者画 hover 样式）。 }
-  THoverTarget = (htNone, htMermaidButton, htLink);
+  THoverTarget = (htNone, htMermaidButton, htLink, htMermaidNode);  { 刀 47：+htMermaidNode }
 
   TuiSession = class
   private
@@ -130,6 +130,7 @@ type
     FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FModalMermaidSource: string;    { 刀 37：mermaid affordance 单击命中的源码 }
+    FModalNodeLabel: string;        { 刀 47：mermaid 节点单击命中的标签（'' = 无） }
     { 刀 44：鼠标 hover 状态（mkMoved 更新；渲染高亮消费）。
       FHoverX/Y = 视口坐标（-1 = 无 hover）；FHoverTarget = 命中目标。
       S45 纪律：按钮内移动不重渲——ApplyMouse(mkMoved) 只在目标/行变化
@@ -142,6 +143,9 @@ type
                                   原地剥，纵向离开必须记账才能剥干净 }
     FHoverLinkIdx: Integer;     { 刀 46：上次命中的链接 span 下标（-1 = 无）。
                                   跨链接移动（同行）重渲判定用 }
+    FHoverNodeIdx: Integer;     { 刀 47：上次命中的 mermaid 节点下标（-1 = 无）。
+                                  同行跨节点移动重渲判定用（与 FHoverLinkIdx
+                                  同模式——渲染时按当前几何重推导，不依赖此值） }
     FLinkSpans: TTuiLinkOverlay; { 刀 46：上一帧 scan 的链接 span（loop 注入；
                                   事件时链接命中判定——滞后一帧自校正） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
@@ -162,9 +166,11 @@ type
     function SelectedText: string;
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
       ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
-      未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink）。纯函数。
-      ALinkIdx = 命中链接 span 下标（非链接目标 = -1；重渲判定用）。 }
-    function HoverHitAt(AX, AY: Integer; out ALinkIdx: Integer): THoverTarget;
+      未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink；刀 47：再查
+      节点 span（MermaidNodeHits）→ htMermaidNode）。纯函数。
+      ALinkIdx = 命中链接 span 下标；ANodeIdx = 命中节点下标（非命中 =
+      -1；重渲判定用）。 }
+    function HoverHitAt(AX, AY: Integer; out ALinkIdx, ANodeIdx: Integer): THoverTarget;
     { 刀 44：视口坐标 → 块 + 块内逻辑行 + 列（ModalActionAtRow/hover
       共用单源映射；逐点等价既有单击路径） }
     function LocateViewPos(AX, AY: Integer; out ABlock, ALocal,
@@ -175,6 +181,10 @@ type
     { 刀 45：剥掉「上次实际加亮的按钮行」的修饰（FHoverBtnRow 渲染记账；
       纵向离开/滚动失效路径用——仍须验证该行还是 affordance 行，防覆写） }
     procedure StripHoverButton(ABuf: TBuffer; const ALayout: TTuiLayout);
+    { 刀 47：mermaid 节点 hover 高亮后置——每帧全量重写视口内所有节点
+      span（命中节点盒加粗 / 其余剥粗；剥/加对称自愈、无旧行记账，与
+      刀 46 链接 scan 同哲学）。hovered 节点按当前几何每帧重推导。 }
+    procedure ApplyNodeHoverHighlight(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
     procedure ApplyMouseDrag(AX, AY: Integer);
     procedure ApplyMouseUp(ANowMs: Int64);
@@ -254,9 +264,16 @@ type
     function ModalExportPayload: string;
     { 刀 37：mermaid affordance 单击命中的源码（'' = 未命中/无 mermaid 内容） }
     function MermaidCopyPayload: string;
+    { 刀 47：mermaid 节点单击命中的标签（'' = 未命中；测试/复制共用） }
+    function NodeCopyPayload: string;
     procedure ModalCopy;                       { S22 拷贝载荷 → TClipboard }
     procedure ModalExport;                     { S22 导出 Markdown → TClipboard }
     procedure ModalCopyMermaid;                { 刀 37：mermaid 源码 → TClipboard }
+    procedure ModalCopyNode;                   { 刀 47：节点标签 → TClipboard }
+    { 刀 47：整图折叠切换（源 ∈ 折叠集 → 展开，否则折叠；写入
+      FState.MermaidFoldKeys 并注入 model 重投影）。affordance 行标签区
+      单击入口。 }
+    procedure ToggleMermaidFold(const ASource: string);
     function ModalNodes: Integer;
     function ModalSel: Integer;
 
@@ -369,6 +386,7 @@ begin
   FHoverTarget := htNone;
   FHoverBtnRow := -1;
   FHoverLinkIdx := -1;
+  FHoverNodeIdx := -1;
   FScrollCtrl := TuiScrollCtrl.Create;
 end;
 
@@ -555,6 +573,7 @@ var
   LRegion: TuiScrollRegion;
   LTarget: THoverTarget;
   LLinkIdx: Integer;
+  LNodeIdx: Integer;
 begin
   { S45 基调：外部输入默认「画面可能已变」→ 返回重渲；mkMoved 例外收紧。 }
   Result := True;
@@ -569,15 +588,19 @@ begin
     命中目标/行变化才返回 True（按钮内移动/空白区移动零重绘，防
     1003 全运动跟踪的事件风暴）。与 ModalActionAtRow 同源命中测试。
     刀 46：htLink 增第三条件——同行跨链接移动（目标同、行同、span 变）
-    必须重渲（scan 按 hover 坐标画样式，不重渲则旧链接 bold 滞留）。 }
+    必须重渲（scan 按 hover 坐标画样式，不重渲则旧链接 bold 滞留）。
+    刀 47：htMermaidNode 增第四条件——同行跨节点移动（目标同、行同、
+    节点变）必须重渲（同 htLink 理由）。 }
   if AKind = mkMoved then
   begin
-    LTarget := HoverHitAt(AX, AY, LLinkIdx);
+    LTarget := HoverHitAt(AX, AY, LLinkIdx, LNodeIdx);
     Result := (LTarget <> FHoverTarget) or
       ((LTarget <> htNone) and (AY <> FHoverY)) or
-      ((LTarget = htLink) and (LLinkIdx <> FHoverLinkIdx));
+      ((LTarget = htLink) and (LLinkIdx <> FHoverLinkIdx)) or
+      ((LTarget = htMermaidNode) and (LNodeIdx <> FHoverNodeIdx));
     FHoverTarget := LTarget;
     FHoverLinkIdx := LLinkIdx;
+    FHoverNodeIdx := LNodeIdx;
     FHoverX := AX;
     FHoverY := AY;
     Exit;
@@ -639,10 +662,13 @@ end;
 
 { 刀 44：hover 命中测试（视口坐标 → 块内 affordance；与 ModalActionAtRow
   同源映射）。刀 46：未中按钮再查链接 span（上一帧 FLinkSpans，buffer
-  绝对行 = 视口行 + FViewTop）→ htLink。纯函数；事件时与渲染时共用同一
-  判定（滚动后鼠标位置不再命中 → 高亮自然消失）。ALinkIdx = 命中链接
-  span 下标（-1 = 无；ApplyMouse 重渲判定用）。 }
-function TuiSession.HoverHitAt(AX, AY: Integer; out ALinkIdx: Integer): THoverTarget;
+  绝对行 = 视口行 + FViewTop）→ htLink。刀 47：再查节点 span
+  （MermaidNodeHits，块内行 = 本地行）→ htMermaidNode（链接优先——
+  URL 标签内 hover 走链接语义）。纯函数；事件时与渲染时共用同一判定
+  （滚动后鼠标位置不再命中 → 高亮自然消失）。ALinkIdx = 命中链接 span
+  下标；ANodeIdx = 命中节点下标（非命中 = -1；ApplyMouse 重渲判定用）。 }
+function TuiSession.HoverHitAt(AX, AY: Integer; out ALinkIdx,
+  ANodeIdx: Integer): THoverTarget;
 var
   LBlock, LLocal, LCol: Integer;
   LBlk: TScrollbackBlock;
@@ -650,6 +676,7 @@ var
   LI: Integer;
 begin
   ALinkIdx := -1;
+  ANodeIdx := -1;
   Result := htNone;
   { 滚动区外（工作台/composer）无 hover 语义（与选区/按钮一致） }
   if not LocateViewPos(AX, AY, LBlock, LLocal, LCol) then
@@ -666,6 +693,12 @@ begin
       ALinkIdx := LI;
       Exit(htLink);
     end;
+  LI := TuiMermaidNodeHit(LBlk, LLocal, LCol);
+  if LI >= 0 then
+  begin
+    ANodeIdx := LBlk.MermaidNodeHits[LI].NodeIdx;
+    Exit(htMermaidNode);
+  end;
 end;
 
 { 刀 44：渲染后置高亮——hover 落在 affordance 按钮区间 → 按钮段
@@ -811,6 +844,69 @@ begin
   LStyle.SubMod := [mbBold, mbUnderlined];
   ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
   FHoverBtnRow := -1;
+end;
+
+{ 刀 47：mermaid 节点 hover 高亮——每帧全量重写视口内所有节点 span：
+  当前 hover 位置命中的节点盒 → 加粗、其余 → 剥粗。剥/加对称 + 全量
+  重写 = 自愈无滞留、无旧行记账（与刀 46 链接 scan 同哲学——比刀 44
+  按钮的 FHoverBtnRow 记账更省：节点多行，记账会复杂化）。
+  hovered 节点按「当前几何」每帧重推导（hover 视口位置所在 span 的
+  NodeIdx）——内容滚动/变化后下一帧自动纠正，不依赖事件时记忆。
+  只改样式不改文本；节点 span 行 = 块内行（art 1:1 投影，blhNoWrap 不
+  折行）；只动 mbBold（节点 hover 语言 = 加粗，与链接 hover 一致）。
+  链接 cell 例外：链接 scan（loop 后置）晚于本 pass，链接语义胜出。 }
+procedure TuiSession.ApplyNodeHoverHighlight(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+var
+  LBlk: TScrollbackBlock;
+  LBlock, LLocal, LCol: Integer;
+  Y, I, LX: Integer;
+  LBufRow: Integer;
+  LRight: Integer;
+  LHoverNode: Integer;
+  LCell: PCell;
+begin
+  { 从未 hover 过 → 无高亮可维护（base 样式已在 RenderSel 画好） }
+  if (FHoverX < 0) or (FHoverY < 0) then
+    Exit;
+  { 第一遍：按当前几何重推导 hovered 节点（hover 位置所在 span 的节点） }
+  LHoverNode := -1;
+  if (FHoverY >= 0) and (FHoverY < ALayout.Scrollback.Height) and
+    LocateViewPos(FHoverX, FHoverY, LBlock, LLocal, LCol) then
+  begin
+    LBlk := FModel.BlockAt(LBlock);
+    I := TuiMermaidNodeHit(LBlk, LLocal, LCol);
+    if I >= 0 then
+      LHoverNode := LBlk.MermaidNodeHits[I].NodeIdx;
+  end;
+  { 第二遍：全量重写视口内所有节点 span——命中节点加粗、其余剥粗 }
+  LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
+  for Y := 0 to ALayout.Scrollback.Height - 1 do
+  begin
+    if not LocateViewPos(0, Y, LBlock, LLocal, LCol) then
+      Continue;
+    LBlk := FModel.BlockAt(LBlock);
+    for I := 0 to System.Length(LBlk.MermaidNodeHits) - 1 do
+      if LBlk.MermaidNodeHits[I].Row = LLocal then
+      begin
+        LBufRow := Y + ALayout.Scrollback.Y;
+        for LX := LBlk.MermaidNodeHits[I].ColFrom to
+          LBlk.MermaidNodeHits[I].ColTo - 1 do
+        begin
+          if LX >= LRight then
+            Break;   { 视口右界：不溢写（列升序，break 即可） }
+          LCell := ABuf.CellAt(LX, LBufRow);
+          if LCell = nil then
+            Continue;
+          { 剥/加对称（CellApplyStyle 合并语义，剥必须走 SubMod——
+            与刀 44/46 同律）；只动 mbBold（保留下划线/前景不动） }
+          if LBlk.MermaidNodeHits[I].NodeIdx = LHoverNode then
+            LCell^.Modifier := LCell^.Modifier + [mbBold]
+          else
+            LCell^.Modifier := LCell^.Modifier - [mbBold];
+        end;
+      end;
+  end;
 end;
 
 { 刀 44：视口坐标 → 块 + 块内逻辑行 + 列（ModalActionAtRow/hover 共用
@@ -1037,6 +1133,7 @@ var
   LAff: Integer;
   LCol: Integer;
   LBlk: TScrollbackBlock;
+  LNode: Integer;
 begin
   { 刀 44：行/列映射抽 LocateViewPos 单源（与 hover 同判定，逐点等价） }
   if not LocateViewPos(AX, AY, LBlock, LLocal, LCol) then
@@ -1050,7 +1147,29 @@ begin
     ModalCopyMermaid;
     Exit;
   end;
+  { 刀 47：affordance 行其余区——标签区（[0, 按钮列)）→ 整图折叠切换；
+    按钮右侧空白 → 无操作（防误触）。折叠态保留 affordance 行（按钮恒
+    可复制源码），标签区再点展开。未中按钮：载荷清空（latch 语义）。 }
+  LAff := TuiMermaidAffordIndexOf(LBlk, LLocal);
+  if LAff >= 0 then
+  begin
+    FModalMermaidSource := '';
+    FModalNodeLabel := '';
+    if LCol < kMermaidButtonCol then
+      ToggleMermaidFold(LBlk.MermaidAffords[LAff].Source);
+    Exit;
+  end;
+  { 刀 47：节点盒单击 → 复制节点标签（clipboard 通道同 ModalCopyMermaid；
+    命中区 = 整盒，折叠/off 时 MermaidNodeHits 清空 → 恒 miss） }
+  LNode := TuiMermaidNodeHit(LBlk, LLocal, LCol);
+  if LNode >= 0 then
+  begin
+    FModalNodeLabel := LBlk.MermaidNodeHits[LNode].Caption;
+    ModalCopyNode;
+    Exit;
+  end;
   FModalMermaidSource := '';   { 未命中：载荷清空（latch = 上次单击结果） }
+  FModalNodeLabel := '';       { 刀 47：节点载荷同律 }
   if LBlk.Kind <> sbUser then
     Exit;
   LRoot := FTree.RootOf(LBlock);
@@ -1818,6 +1937,56 @@ begin
   Result := FModalMermaidSource;
 end;
 
+{ 刀 47：mermaid 节点标签拷贝——节点盒单击命中 → FClipboard（cmNone 忽略） }
+procedure TuiSession.ModalCopyNode;
+var
+  LCB: TClipboard;
+begin
+  if (FModalNodeLabel = '') or (FClipboard = cmNone) then
+    Exit;
+  LCB := Default(TClipboard);
+  LCB.Method := FClipboard;
+  LCB.Copy(FModalNodeLabel);
+end;
+
+{ 刀 47：mermaid 节点单击命中的标签（'' = 未命中；测试/复制共用） }
+function TuiSession.NodeCopyPayload: string;
+begin
+  Result := FModalNodeLabel;
+end;
+
+{ 刀 47：整图折叠切换——源 ∈ 折叠 key 集 → 展开（移除），否则折叠（加入）。
+  key = 内容指纹（fence 体源码）：重投影/追加/压缩后同图同态，不随块索引
+  漂移；同内容多图联动折叠（可接受）。变更注入 model 重投影（折叠 → art
+  换摘要行 + NodeHits 清空，展开恢复）。 }
+procedure TuiSession.ToggleMermaidFold(const ASource: string);
+var
+  L: array of string;
+  I: Integer;
+  LFound: Boolean;
+begin
+  if ASource = '' then
+    Exit;
+  LFound := False;
+  for I := 0 to System.Length(FState.MermaidFoldKeys) - 1 do
+    if FState.MermaidFoldKeys[I] = ASource then
+    begin
+      L := FState.MermaidFoldKeys;
+      System.Delete(L, I, 1);
+      FState.MermaidFoldKeys := L;
+      LFound := True;
+      Break;
+    end;
+  if not LFound then
+  begin
+    System.SetLength(FState.MermaidFoldKeys,
+      System.Length(FState.MermaidFoldKeys) + 1);
+    FState.MermaidFoldKeys[System.Length(FState.MermaidFoldKeys) - 1] :=
+      ASource;
+  end;
+  FModel.SetMermaidFoldKeys(FState.MermaidFoldKeys);
+end;
+
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
 var
@@ -2275,6 +2444,9 @@ begin
   { 刀 44：hover 高亮后置（RenderSel 之后——不改文本只改样式，
     diff 按 cell 比对自然出补丁；滚动后位置不再命中 → 高亮消失） }
   ApplyHoverHighlight(ABuf, ALayout);
+  { 刀 47：mermaid 节点 hover 后置（同律；全量重写节点 span，
+    剥/加对称自愈） }
+  ApplyNodeHoverHighlight(ABuf, ALayout);
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；

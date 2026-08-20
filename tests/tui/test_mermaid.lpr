@@ -56,6 +56,61 @@ begin
     CheckEqual('┌───┐', A.Rows[5], 'second box top');
 end;
 
+{ 刀 47：节点命中 span——布局后每节点盒逐行（行 = 画布行 = 块内行；
+  列区间 = 盒宽；Caption = 节点标签；NodeIdx = 节点下标）。
+  点击复制 / hover 高亮共用同一命中数据。 }
+procedure TestNodeHits;
+var
+  A: TMermaidArt;
+  I: Integer;
+  LNodeA, LNodeB: Integer;
+  LA: array of Integer;
+begin
+  A := TuiMermaidRender('graph TD'#10'  A --> B');
+  CheckTrue(A.OK, 'node hits ok');
+  { 两盒 × 3 行（顶/标签/底）→ ≥6 spans；A 盒行 0..2 列 0..4 }
+  CheckTrue(System.Length(A.NodeHits) >= 6, 'two boxes × 3 rows spans');
+  LNodeA := -1;
+  LNodeB := -1;
+  for I := 0 to System.Length(A.NodeHits) - 1 do
+  begin
+    if A.NodeHits[I].Caption = 'A' then
+    begin
+      LNodeA := A.NodeHits[I].NodeIdx;
+      CheckEqual(0, A.NodeHits[I].ColFrom, 'A col from');
+      CheckEqual(5, A.NodeHits[I].ColTo, 'A col to');
+      CheckTrue((A.NodeHits[I].Row >= 0) and (A.NodeHits[I].Row <= 2),
+        'A row in box');
+    end
+    else if A.NodeHits[I].Caption = 'B' then
+    begin
+      LNodeB := A.NodeHits[I].NodeIdx;
+      CheckEqual(0, A.NodeHits[I].ColFrom, 'B col from');
+      CheckEqual(5, A.NodeHits[I].ColTo, 'B col to');
+      CheckTrue((A.NodeHits[I].Row >= 5) and (A.NodeHits[I].Row <= 7),
+        'B row in box');
+    end;
+  end;
+  CheckTrue(LNodeA >= 0, 'A node idx found');
+  CheckTrue(LNodeB >= 0, 'B node idx found');
+  CheckTrue(LNodeA <> LNodeB, 'A/B distinct node idx');
+  { 同节点 span 行升序且盒内行连续（逐行投影） }
+  LA := nil;
+  for I := 0 to System.Length(A.NodeHits) - 1 do
+    if A.NodeHits[I].NodeIdx = LNodeA then
+    begin
+      System.SetLength(LA, System.Length(LA) + 1);
+      LA[System.Length(LA) - 1] := A.NodeHits[I].Row;
+    end;
+  CheckTrue(System.Length(LA) >= 3, 'A box rows >= 3');
+  for I := 1 to System.Length(LA) - 1 do
+    CheckEqual(LA[I - 1] + 1, LA[I], 'A rows contiguous');
+  { 序列图无盒 → 空 }
+  A := TuiMermaidRender('sequenceDiagram'#10'  A->>B: hi');
+  CheckTrue(A.OK, 'seq ok');
+  CheckEqual(0, System.Length(A.NodeHits), 'seq no node hits');
+end;
+
 { flowchart：方块/圆角/菱形 + 管道边标签 |是|（显示宽 1 列字符） }
 procedure TestFlowchartShapes;
 var
@@ -1071,6 +1126,7 @@ begin
   T := TTestSuite.Create('tui mermaid (k29)');
   T.Test('kind of', @TestKindOf);
   T.Test('minimal graph', @TestMinimalGraph);
+  T.Test('node hits', @TestNodeHits);
   T.Test('flowchart shapes', @TestFlowchartShapes);
   T.Test('sequence', @TestSequence);
   T.Test('state', @TestState);

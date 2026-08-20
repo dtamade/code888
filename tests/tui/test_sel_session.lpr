@@ -220,8 +220,9 @@ begin
   C := B.CellAt(kMermaidButtonCol, LRow);
   CheckTrue(not (mbBold in C^.Modifier), 'no bold after leave');
   CheckTrue(not (mbUnderlined in C^.Modifier), 'no underline after leave');
-  { 普通行（行 0）与普通行间移动 → 恒 None 不重渲 }
-  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 0, 0, 5200), 'plain row no redraw');
+  { 普通行（边线行 3 列 0——刀 47：行 0 是 A 盒顶边框，已属节点 hover
+    目标）与普通行间移动 → 恒 None 不重渲 }
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 0, 3, 5200), 'plain row no redraw');
   CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'plain row no target');
   CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 30, 10, 5300), 'plain move no redraw');
   { 重新进入 → 再次高亮（剥/加对称的往复验证） }
@@ -393,6 +394,100 @@ begin
   Sess.Free;
 end;
 
+{ 刀 47：mermaid 节点 hover——mkMoved 命中节点盒（整盒 = 命中区）→
+  htMermaidNode + 重渲；渲染期全量重写节点 span（命中盒加粗、其余剥粗
+  自愈）；节点内移动不重渲；同行跨节点移动重渲（FHoverNodeIdx 记账）；
+  离开剥粗 + 往复；普通行/盒外不重渲。 }
+procedure TestNodeHover;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  C: PCell;
+  LBlk: TScrollbackBlock;
+  I, LBC, LBR: Integer;
+begin
+  { TD：A 盒行 0..2 列 0..4、B 盒行 5..7（上下排） }
+  Sess := MakeMermaidSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'node: no hover initially');
+  { 进入 A 盒（标签行列 2）→ htMermaidNode + 重渲 }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 2, 1, 5000),
+    'node: enter redraws');
+  CheckEqual(Ord(htMermaidNode), Ord(Sess.HoverTarget), 'node: hover target');
+  { 渲染 → A 盒（顶/标签/底行）加粗、B 盒不加粗 }
+  Sess.Render(B);
+  C := B.CellAt(2, 1);
+  CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'node: A label bold');
+  C := B.CellAt(0, 0);
+  CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'node: A top row bold');
+  C := B.CellAt(2, 5);
+  CheckTrue((C <> nil) and not (mbBold in C^.Modifier), 'node: B not bold');
+  { 节点内移动（同节点同行不同列）→ 不重渲 }
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 4, 1, 5010),
+    'node: within node no redraw');
+  { 节点内纵向移动（A 标签行 → A 底行）→ 行变 → 重渲（目标仍 node） }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 1, 2, 5020),
+    'node: within node row change redraws');
+  CheckEqual(Ord(htMermaidNode), Ord(Sess.HoverTarget),
+    'node: row move keeps target');
+  { 离开到边线行（行 4 列 0，盒外）→ htNone + 重渲；渲染剥粗 }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 0, 4, 5100),
+    'node: leave redraws');
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'node: outside no target');
+  Sess.Render(B);
+  C := B.CellAt(2, 1);
+  CheckTrue((C <> nil) and not (mbBold in C^.Modifier),
+    'node: no bold after leave');
+  { 重新进入 → 再加粗（剥/加对称往复） }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 2, 1, 5200),
+    'node: re-enter redraws');
+  Sess.Render(B);
+  C := B.CellAt(2, 1);
+  CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'node: re-hover bold');
+  B.Free;
+  Sess.Free;
+
+  { 同行跨节点（LR：A/B 并排同排）：A → B 移动（目标同/行同/节点变）
+    → FHoverNodeIdx 变化才重渲；B 内移动不重渲；跨后 A 剥粗 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap(
+    '```mermaid'#10 +
+    'flowchart LR'#10 + '  A --> B'#10 +
+    '```'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LBlk := Sess.Model.BlockAt(0);
+  LBC := -1;
+  LBR := -1;
+  for I := 0 to System.Length(LBlk.MermaidNodeHits) - 1 do
+    if LBlk.MermaidNodeHits[I].Caption = 'B' then
+    begin
+      LBC := LBlk.MermaidNodeHits[I].ColFrom;
+      LBR := LBlk.MermaidNodeHits[I].Row;
+      Break;
+    end;
+  CheckTrue(LBC >= 0, 'lr: B span found');
+  { 进入 A（列 1，B 同行）→ 重渲 }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 1, LBR, 6000),
+    'lr: enter A redraws');
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 2, LBR, 6010),
+    'lr: within A no redraw');
+  { 同行跨节点 A → B → 重渲（目标同、行同、节点变） }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, LBC + 1, LBR, 6020),
+    'lr: cross-node redraws');
+  CheckEqual(Ord(htMermaidNode), Ord(Sess.HoverTarget),
+    'lr: cross-node keeps target');
+  Sess.Render(B);
+  C := B.CellAt(LBC + 1, LBR);
+  CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'lr: B bold after cross');
+  C := B.CellAt(1, LBR);
+  CheckTrue((C <> nil) and not (mbBold in C^.Modifier),
+    'lr: A stripped after cross');
+  B.Free;
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('tui sel session (M13 S13b)');
   T.Test('mouse drag select', @TestMouseDrag);
@@ -403,6 +498,7 @@ begin
   T.Test('mermaid hover state + highlight (k44)', @TestHoverMermaid);
   T.Test('tall-mode mouse view mapping (k45)', @TestTallMouseMapping);
   T.Test('link hover state + scan highlight (k46)', @TestLinkHover);
+  T.Test('mermaid node hover + highlight (k47)', @TestNodeHover);
 
   if not T.Run then
     Halt(1);

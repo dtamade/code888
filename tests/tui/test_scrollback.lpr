@@ -581,6 +581,58 @@ begin
   M.Free;
 end;
 
+{ 刀 47：整图折叠投影——折叠 key（内容指纹 = 图源）→ art 换 1 摘要行
+  （◇ mermaid ▸ N 行）+ affordance 行保留 + NodeHits 清空；空 key 展开
+  恢复 art + NodeHits 回来；折叠后 MermaidNodeHit 恒 miss。 }
+procedure TestMermaidFoldProjection;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LSrc: string;
+  LBlk: TScrollbackBlock;
+  LArtRows: Integer;
+begin
+  LSrc := 'graph TD'#10'  A --> B'#10;
+  Snap := Default(TSessionSnapshot);
+  AddTextMsg(Snap, 'a1', mrAssistant,
+    '```mermaid'#10 + LSrc + '```');
+  M := TScrollbackModel.Create(Snap);
+  LBlk := M.BlockAt(0);
+  LArtRows := System.Length(LBlk.Lines) - 1;   { 减 affordance 行 = art 行数 }
+  CheckTrue(LArtRows >= 6, 'art rows >= 6');
+  CheckTrue(System.Length(LBlk.MermaidNodeHits) > 0, 'unfolded node hits');
+  CheckTrue(TuiMermaidNodeHit(LBlk, 0, 2) >= 0, 'unfolded node hit inside A');
+  CheckTrue(TuiMermaidNodeHit(LBlk, 4, 0) = -1, 'outside box (edge row) miss');
+  { 折叠：key = 图源 → 1 摘要行 + affordance 行（2 行），NodeHits 清空 }
+  M.SetMermaidFoldKeys([LSrc]);
+  LBlk := M.BlockAt(0);
+  CheckEqual(2, System.Length(LBlk.Lines), 'folded lines = summary + afford');
+  CheckEqual('◇ mermaid   ▸ ' + IntToStr(LArtRows) + ' 行', LBlk.Lines[0].Chars,
+    'fold summary exact');
+  CheckEqual('◇ mermaid   [Copy Source]', LBlk.Lines[1].Chars,
+    'folded affordance kept');
+  CheckEqual(2, M.TotalRows, 'folded total rows');
+  CheckEqual(0, System.Length(LBlk.MermaidNodeHits), 'folded node hits cleared');
+  CheckTrue(TuiMermaidNodeHit(LBlk, 0, 2) = -1, 'folded node hit misses');
+  { 折叠态单击路由：affordance 按钮仍命中（复制源码不受影响） }
+  CheckTrue(TuiMermaidAffordHit(LBlk, 1, 12) >= 0, 'folded button still hit');
+  CheckTrue(TuiMermaidAffordIndexOf(LBlk, 1) >= 0, 'folded afford index');
+  { 展开：空 key → art 恢复 + NodeHits 回来 }
+  M.SetMermaidFoldKeys([]);
+  LBlk := M.BlockAt(0);
+  CheckEqual(LArtRows + 1, System.Length(LBlk.Lines), 'unfolded rows restored');
+  CheckTrue(System.Length(LBlk.MermaidNodeHits) > 0, 'unfolded node hits back');
+  CheckTrue(TuiMermaidNodeHit(LBlk, 0, 2) >= 0, 'unfolded hit again');
+  M.Free;
+  { 非 mermaid 块 SetMermaidFoldKeys 零影响 }
+  Snap := Default(TSessionSnapshot);
+  AddTextMsg(Snap, 'a2', mrAssistant, '普通文本');
+  M := TScrollbackModel.Create(Snap);
+  M.SetMermaidFoldKeys([LSrc]);
+  CheckEqual(1, M.TotalRows, 'plain block untouched by fold keys');
+  M.Free;
+end;
+
 { 刀 39：affordance 行判定矩阵——行 = MermaidAffords[].Row → True；
   art 行 / 越界 / 负行 / plain 块 / off 模式（affordance 清空）→ False。
   渲染层 lang 授予依据（lgMermaidQuiet → 标签弱化）。 }
@@ -639,6 +691,7 @@ begin
   T.Test('mermaid setting api (K38)', @TestMermaidSettingApi);
   T.Test('mermaid setting projection (K38)', @TestMermaidSettingProjection);
   T.Test('mermaid afford row (K39)', @TestMermaidIsAffordRow);
+  T.Test('mermaid fold projection (K47)', @TestMermaidFoldProjection);
 
   if not T.Run then
     Halt(1);

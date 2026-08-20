@@ -3029,10 +3029,14 @@ begin
     LJoined := LJoined + RowAsString(B, I);
   CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'affordance row rendered');
   CheckTrue(Pos('[Copy Source]', LJoined) > 0, 'copy button rendered');
-  { 标签列不命中（未命中 → 载荷清空） }
+  { 标签列不命中（未命中 → 载荷清空）；刀 47：标签区 = 折叠切换——
+    先折叠再展开恢复（防后续按钮断言行号漂移——折叠态 affordance 行 = 1） }
   Sess.ApplyMouse(mkDown, mbLeft, 3, 8, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 3, 8, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'label click no hit');
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 0);
+  CheckEqual('', Sess.MermaidCopyPayload, 'unfold label no hit');
   { [Copy Source] 首列/中列/末列命中 → 源码载荷 }
   Sess.ApplyMouse(mkDown, mbLeft, 12, 8, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 12, 8, 0);
@@ -3087,6 +3091,130 @@ begin
   Sess.ApplyMouse(mkUp, mbLeft, 15, 0, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'plain message no hit');
   CheckEqual('', Sess.State.ModalRoot, 'plain message no modal');
+  Sess.Free;
+  B.Free;
+end;
+
+{ 刀 47：mermaid 节点单击——节点盒内（整盒 = 命中区，含边框行）→ 节点
+  标签入 NodeCopyPayload；盒外/affordance 行/非 mermaid 消息不命中
+  （载荷清空，无模态误触）；折叠态 NodeHits 清空 → 单击不命中。 }
+procedure TestMermaidNodeClick;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LBlk: TScrollbackBlock;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap(
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LBlk := Sess.Model.BlockAt(0);
+  { A 盒（块内行 0..2 列 0..4）：标签行/顶边框行命中 → 复制 'A' }
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 2, 1, 0);
+  CheckEqual('A', Sess.NodeCopyPayload, 'click node A copies label');
+  CheckEqual('', Sess.State.ModalRoot, 'no modal on node click');
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 0, 0, 0);
+  CheckEqual('A', Sess.NodeCopyPayload, 'box top border row also hit');
+  { B 盒（块内行 5..7）→ 复制 'B' }
+  Sess.ApplyMouse(mkDown, mbLeft, 4, 5, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 5, 0);
+  CheckEqual('B', Sess.NodeCopyPayload, 'click node B copies label');
+  { 盒外（边线行 4 列 0）→ 载荷清空 }
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 4, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 0, 4, 0);
+  CheckEqual('', Sess.NodeCopyPayload, 'outside box no hit');
+  { affordance 行（按钮区）→ 不触发节点复制 }
+  Sess.ApplyMouse(mkDown, mbLeft, 12, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 12, 8, 0);
+  CheckEqual('', Sess.NodeCopyPayload, 'affordance button not node');
+  { 标签区单击 = 折叠切换（不复制节点/源码载荷）→ 折叠生效 }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 8, 0);
+  CheckEqual('', Sess.NodeCopyPayload, 'fold label no node copy');
+  CheckEqual(2, System.Length(Sess.Model.BlockAt(0).Lines),
+    'folded after label click');
+  { 折叠态：NodeHits 清空 → 节点单击不命中（载荷清空） }
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 2, 0, 0);
+  CheckEqual('', Sess.NodeCopyPayload, 'folded node click no hit');
+  Sess.Free;
+  B.Free;
+  { 非 mermaid 消息：单击不误触（载荷空 + 无模态） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('普通文本消息'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 0, 0);
+  CheckEqual('', Sess.NodeCopyPayload, 'plain message no node hit');
+  Sess.Free;
+  B.Free;
+end;
+
+{ 刀 47：整图折叠切换——affordance 行标签区（列 < 12）单击 → 折叠
+  （art → 1 摘要行 + affordance 行保留 + NodeHits 清空）；折叠态按钮
+  复制源码仍可用；再点标签区 → 展开恢复（art + NodeHits）。 }
+procedure TestMermaidFoldToggle;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LJoined: string;
+  I: Integer;
+  LArtRowCnt: Integer;
+  LAffRow: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap(
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LArtRowCnt := Sess.Model.BlockAt(0).MermaidAffords[0].Row;
+  { 折叠前：art 可见 }
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('┌───┐', LJoined) > 0, 'art visible before fold');
+  { 标签区单击（列 3，affordance 行）→ 折叠 }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, LArtRowCnt, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, LArtRowCnt, 0);
+  Sess.Render(B);
+  CheckEqual(2, System.Length(Sess.Model.BlockAt(0).Lines),
+    'folded: 1 summary + 1 affordance');
+  CheckEqual(0, System.Length(Sess.Model.BlockAt(0).MermaidNodeHits),
+    'folded: node hits cleared');
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('▸', LJoined) > 0, 'fold summary visible');
+  CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'folded label kept');
+  CheckTrue(Pos('[Copy Source]', LJoined) > 0, 'folded button kept');
+  { 折叠态按钮区复制源码仍可用（affordance 行号已变 = 1——重取） }
+  LAffRow := Sess.Model.BlockAt(0).MermaidAffords[0].Row;
+  CheckEqual(1, LAffRow, 'folded affordance row moved to 1');
+  Sess.ApplyMouse(mkDown, mbLeft, 12, LAffRow, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 12, LAffRow, 0);
+  CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
+    'folded copy source still works');
+  CheckEqual('', Sess.NodeCopyPayload, 'fold label no node copy');
+  { 再点标签区（当前行）→ 展开恢复 }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, LAffRow, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, LAffRow, 0);
+  Sess.Render(B);
+  CheckEqual(LArtRowCnt + 1, System.Length(Sess.Model.BlockAt(0).Lines),
+    'unfolded rows restored');
+  CheckTrue(System.Length(Sess.Model.BlockAt(0).MermaidNodeHits) > 0,
+    'unfolded node hits back');
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('┌───┐', LJoined) > 0, 'art visible after unfold');
   Sess.Free;
   B.Free;
 end;
@@ -3286,6 +3414,8 @@ begin
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
   T.Test('mermaid affordance copy (K37)', @TestMermaidAffordanceCopy);
   T.Test('mermaid setting slash (K38)', @TestMermaidSettingSlash);
+  T.Test('mermaid node click (K47)', @TestMermaidNodeClick);
+  T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);
   T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
