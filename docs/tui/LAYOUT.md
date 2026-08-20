@@ -286,6 +286,15 @@ end;
 | 左键按下（composer 区） | 移动输入光标（见下） |
 | 滚轮 | scrollback 滚动 3 行；Shift+滚轮横向 |
 | Shift+拖选 | 扩选（键盘锚定，不触发释放复制） |
+| 鼠标移动（无键） | **hover 高亮（刀 44）**：mermaid affordance `[Copy Source]` 按钮 BOLD+UNDERLINED（锚 grok `paint_diagram_affordances` button_hover）；目标/行未变不重渲（S45：1003 全运动跟踪事件风暴防护） |
+
+hover 语义（刀 44）：core `TTerminalOptions` 默认 `tmMouseFull`（DECSET 1003+1006）
+早已请求全运动跟踪，parser 已产 `mkMoved`（SGR bit5+button=3，mbNone）——code888
+侧零反哺。`TuiSession.ApplyMouse` 返回「画面可能已变」：mkMoved 分支命中测试
+（`LocateViewPos` 单源映射，与单击同判定）→ `htNone`/`htMermaidButton`，仅
+目标/行变化才请求重渲；渲染后置 `ApplyHoverHighlight` 剥/加对称幂等写按钮段
+（命中 AddMod BOLD+UNDERLINED / 未命中 SubMod 剥——renderer 行缓存以文本为
+键，样式变化不失效缓存，剥/加对称防滞留高亮）。
 
 composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`CursorCol`），
 **无列→光标逆映射**。S13 需实现全角感知的列→字符索引映射
