@@ -1272,11 +1272,18 @@ begin
     Ord(grUnsafe), '--git-dir retarget');
   CheckEqual(Ord(GitCommandRisk('git --work-tree=/evil status')),
     Ord(grUnsafe), '--work-tree retarget');
-  { -C 重定向仓库未扫描 → grUnsafe（环境扫描挂账落地后恢复 grok 语义）}
-  CheckEqual(Ord(GitCommandRisk('git -C /tmp/x status')), Ord(grUnsafe),
-    '-C retarget unsafely unscanned');
-  CheckEqual(Ord(GitCommandRisk('git -C/tmp/x log')), Ord(grUnsafe),
-    '-C attached retarget');
+  { -C 目标静态可解析 → grReadOnly（刀 43：目标由上层逐命令扫描填充）}
+  CheckEqual(Ord(GitCommandRisk('git -C /tmp/x status')), Ord(grReadOnly),
+    '-C target benign');
+  CheckEqual(Ord(GitCommandRisk('git -C/tmp/x log')), Ord(grReadOnly),
+    '-C attached target benign');
+  { -C 目标无法静态确定（缺值/展开/选项形式）→ grUnsafe（fail-closed）}
+  CheckEqual(Ord(GitCommandRisk('git -C status')), Ord(grUnsafe),
+    '-C bare no target');
+  CheckEqual(Ord(GitCommandRisk('git -C $HOME status')), Ord(grUnsafe),
+    '-C expansion target');
+  CheckEqual(Ord(GitCommandRisk('git -C -x status')), Ord(grUnsafe),
+    '-C option-like target');
   { 未建模全局 → grUnsafe }
   CheckEqual(Ord(GitCommandRisk('git --paginate log')), Ord(grUnsafe),
     'unmodeled global');
@@ -1299,6 +1306,71 @@ begin
     'git grep -Ocmd executes cmd');
   CheckEqual(Ord(GitCommandRisk('git grep -O pat')), Ord(grUnsafe),
     'git grep -O flag');
+end;
+
+procedure TestGitCommandInfo;
+var
+  Info: TGitCommandInfo;
+begin
+  { 无 -C → CTarget='' }
+  Info := GitCommandInfo('git status');
+  CheckEqual(Ord(Info.Risk), Ord(grReadOnly), 'plain status risk');
+  CheckEqual(Info.CTarget, '', 'plain status no target');
+
+  { 绝对目标：空格形式 / 附加形式 }
+  Info := GitCommandInfo('git -C /tmp/x status');
+  CheckEqual(Ord(Info.Risk), Ord(grReadOnly), '-C abs risk');
+  CheckEqual(Info.CTarget, '/tmp/x', '-C abs target');
+  Info := GitCommandInfo('git -C/tmp/x log');
+  CheckEqual(Ord(Info.Risk), Ord(grReadOnly), '-C attached risk');
+  CheckEqual(Info.CTarget, '/tmp/x', '-C attached target');
+
+  { 相对目标原样（词法；上层按逻辑根解析）}
+  Info := GitCommandInfo('git -C sub status');
+  CheckEqual(Info.CTarget, 'sub', '-C rel target');
+  Info := GitCommandInfo('git -C ./sub status');
+  CheckEqual(Info.CTarget, './sub', '-C dot rel target');
+
+  { 顺序 chdir 链：相对+相对拼接；绝对操作数重置 }
+  Info := GitCommandInfo('git -C a -C b status');
+  CheckEqual(Info.CTarget, 'a/b', '-C chain join');
+  Info := GitCommandInfo('git -C /x -C b status');
+  CheckEqual(Info.CTarget, '/x/b', '-C abs then rel');
+  Info := GitCommandInfo('git -C a -C /x status');
+  CheckEqual(Info.CTarget, '/x', '-C rel then abs resets');
+
+  { 良性全局共存 }
+  Info := GitCommandInfo('git --no-pager -C /tmp/x log');
+  CheckEqual(Ord(Info.Risk), Ord(grReadOnly), '--no-pager -C risk');
+  CheckEqual(Info.CTarget, '/tmp/x', '--no-pager -C target');
+
+  { 目标无法静态确定 → grUnsafe（fail-closed）}
+  Info := GitCommandInfo('git -C');
+  CheckEqual(Ord(Info.Risk), Ord(grUnsafe), 'bare -C unsafe');
+  CheckEqual(Info.CTarget, '', 'bare -C no target');
+  Info := GitCommandInfo('git -C $HOME status');
+  CheckEqual(Ord(Info.Risk), Ord(grUnsafe), 'expansion -C unsafe');
+  Info := GitCommandInfo('git -C `pwd` status');
+  CheckEqual(Ord(Info.Risk), Ord(grUnsafe), 'backtick -C unsafe');
+  Info := GitCommandInfo('git -C -x status');
+  CheckEqual(Ord(Info.Risk), Ord(grUnsafe), 'option-like -C unsafe');
+
+  { 写/危险仍分级（-C 不改变）}
+  Info := GitCommandInfo('git -C /tmp/x commit');
+  CheckEqual(Ord(Info.Risk), Ord(grUnsafe), '-C write verb unsafe');
+  Info := GitCommandInfo('git -C /tmp/x --textconv log');
+  CheckEqual(Ord(Info.Risk), Ord(grUnsafe), '-C unsafe option unsafe');
+
+  { 仓库重定向旗标仍 fail-closed（压过 -C 良性）}
+  Info := GitCommandInfo('git -C /tmp/x --git-dir=/evil status');
+  CheckEqual(Ord(Info.Risk), Ord(grUnsafe), 'git-dir still unsafe');
+  Info := GitCommandInfo('git --work-tree=/evil -C /tmp/x status');
+  CheckEqual(Ord(Info.Risk), Ord(grUnsafe), 'work-tree still unsafe');
+
+  { 非 git → grNotGit + 无目标 }
+  Info := GitCommandInfo('ls -la');
+  CheckEqual(Ord(Info.Risk), Ord(grNotGit), 'non-git risk');
+  CheckEqual(Info.CTarget, '', 'non-git no target');
 end;
 
 procedure TestExecGitRiskGate;
@@ -1344,6 +1416,43 @@ begin
   Ctx.GitConfigStatus := gcsRisky;
   Dec := Decide(Spec, Ctx);
   CheckTrue(Dec.NeedConfirm, 'risky repo config confirms');
+
+  { -C 目标（刀 43）：逐目标状态表裁决——目标 gcsClean → 免确认 }
+  Ctx := DefaultPermissionContext;
+  Ctx.Trusted := True;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'git';
+  SetLength(Ctx.GitTargetStatuses, 1);
+  Ctx.GitTargetStatuses[0].Target := '/tmp/x';
+  Ctx.GitTargetStatuses[0].Status := gcsClean;
+  Spec := MakeSpec('Exec', pcExec, 'git -C /tmp/x status');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, '-C clean target allowed');
+  CheckFalse(Dec.NeedConfirm, '-C clean target no confirm');
+
+  { 目标有风险 → 确认 }
+  Ctx.GitTargetStatuses[0].Status := gcsRisky;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, '-C risky target confirms');
+
+  { 目标缺条（未验证）→ 确认（fail-closed）}
+  SetLength(Ctx.GitTargetStatuses, 0);
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, '-C missing target confirms (fail-closed)');
+
+  { 表里有别的目标（会话根干净也不能搭车）→ 确认 }
+  Ctx.GitConfigStatus := gcsClean;
+  SetLength(Ctx.GitTargetStatuses, 1);
+  Ctx.GitTargetStatuses[0].Target := '/tmp/y';
+  Ctx.GitTargetStatuses[0].Status := gcsClean;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, '-C wrong-target entry confirms (no ride-along)');
+
+  { 非 -C git 命令不受目标表影响（仍用会话根状态）}
+  Spec := MakeSpec('Exec', pcExec, 'git status');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'non-C allowed');
+  CheckFalse(Dec.NeedConfirm, 'non-C uses session-root status');
 
   { 危险选项压过干净扫描 }
   Ctx.GitConfigStatus := gcsClean;
@@ -1550,6 +1659,7 @@ begin
   T.Test('Profile full-access exec allowlisted', @TestProfileFullAccessExecWhiteListed);
   T.Test('Profile allow override beats read-only', @TestProfileAllowOverrideBeatsReadOnly);
   T.Test('Git command risk matrix (D-Deep8)', @TestGitCommandRisk);
+  T.Test('Git command info -C target (D-Deep8)', @TestGitCommandInfo);
   T.Test('Exec git risk gate (D-Deep8)', @TestExecGitRiskGate);
   T.Test('Git config entry exec risk (D-Deep8)', @TestGitConfigEntryIsExecRisk);
   if not T.Run then

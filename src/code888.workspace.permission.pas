@@ -27,14 +27,24 @@ type
     workspace/full-access→true（信任免除确认）。见 Decide 分支。 }
   TPermissionProfile = (ppUnspecified, ppReadOnly, ppWorkspace, ppFullAccess);
 
-  { D-Deep8: git 调用风险分级（纯函数 GitCommandRisk 输出）。
+  { D-Deep8: git 调用风险分级（纯函数 GitCommandRisk/GitCommandInfo 输出）。
     grNotGit：非 git 主名——风险门不适用。
     grReadOnly：git 只读子命令（21 表精确命中）+ 无危险选项 + 无全局参数重定向
       ——锚 grok exec_risk.rs SAFE_GIT_SUBCOMMANDS/GIT_QUERY_UNSAFE_OPTIONS。
     grUnsafe：其余一切（写/管理子命令、config 注入 -c/--config-env、仓库重定向
-      --git-dir/--work-tree/-C、path-qualified/大小写变体、选项缩写）——fail-closed。
-      锚 codex #39524「仓库配置能让只读 git 命令执行 helper，git 参数不足以建立信任」。 }
+      --git-dir/--work-tree、-C 目标无法静态解析、path-qualified/大小写变体、
+      选项缩写）——fail-closed。锚 codex #39524「仓库配置能让只读 git 命令执行
+      helper，git 参数不足以建立信任」。-C 本身建模良性（刀 43）：目标由上层
+      按命令填充扫描（GitTargetStatuses），解析失败才回落 grUnsafe。 }
   TGitCommandRisk = (grNotGit, grReadOnly, grUnsafe);
+
+  { D-Deep8（刀 43）: git 命令解析结果——风险分级 + -C 目标词法链（顺序 chdir
+    语义：绝对操作数重置、相对操作数 '/' 拼接；'' = 无 -C）。CTarget 供上层
+    （有 IO 的 runtime）按自己的根解析到绝对路径后扫描目标仓库配置。 }
+  TGitCommandInfo = record
+    Risk: TGitCommandRisk;
+    CTarget: string;
+  end;
 
   { D-Deep8: 环境仓库配置执行风险（上层在**有 IO** 的上下文扫描后填充；
     permission 自己不调 IO——不变量 §5 不变，模式同 D-Deep6 canonical_root）。
@@ -42,6 +52,14 @@ type
     gcsClean：扫描过且无执行风险（fsmonitor/diff 驱动/alias=!/include 等）；
     gcsRisky：扫描发现执行风险。 }
   TGitConfigStatus = (gcsUnknown, gcsClean, gcsRisky);
+
+  { D-Deep8（刀 43）: -C 目标 → 仓库配置状态（词法 CTarget 为键；上层有 IO
+    按命令填充。键与 GitCommandInfo.CTarget 一致——permission 纯查表不解析 IO）。 }
+  TGitTargetStatus = record
+    Target: string;
+    Status: TGitConfigStatus;
+  end;
+  TGitTargetStatusArray = array of TGitTargetStatus;
 
   TPermissionDecision = record
     Allowed: Boolean;
@@ -70,6 +88,10 @@ type
     { D-Deep8: 环境仓库配置执行风险（上层扫描填充；0 值 gcsUnknown 未扫描
       = 按有风险对待 fail-closed）。只影响 git 主名的 Exec 裁决。 }
     GitConfigStatus: TGitConfigStatus;
+    { D-Deep8（刀 43）: 逐 -C 目标仓库配置状态（词法 CTarget → 状态；上层
+      有 IO 按命令填充，runtime PrepareDecisionContext 单点；缺条 = 未验证 →
+      fail-closed 按 gcsUnknown）。非 -C git 命令仍用 GitConfigStatus（会话根）。 }
+    GitTargetStatuses: TGitTargetStatusArray;
   end;
 
   TStrategyFunc = function(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
@@ -131,11 +153,19 @@ function PathCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): st
 { 合并得到 Exec 命令行候选 }
 function ExecInputCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
 
-{ D-Deep8: git 调用风险分级（纯函数，无 IO）。
+{ D-Deep8（刀 43）: git 命令解析（纯函数，无 IO）——风险分级 + -C 目标词法链。
+  与 GitCommandRisk 同分类逻辑；额外产出 CTarget：所有子命令前 -C 操作数按
+  顺序 chdir 语义拼接（绝对操作数重置、相对操作数 '/' 拼接），供上层有 IO
+  的层解析到绝对根后扫描目标仓库配置（GitTargetStatuses）。-C 裸 token 缺值 /
+  操作数非静态（含 $/` 展开、'-' 开头）→ grUnsafe（fail-closed，目标无法确定）。
+  锚 grok exec_risk.rs git_effective_cwd + is_static_path_operand。 }
+function GitCommandInfo(const ACommand: string): TGitCommandInfo;
+
+{ D-Deep8: git 调用风险分级（纯函数，无 IO）。薄包装 GitCommandInfo.Risk。
   grNotGit：命令主名非 git；grReadOnly：git 只读子命令精确命中 21 表
     + 无 GIT_QUERY_UNSAFE_OPTIONS 危险选项（含唯一缩写前缀 fail-closed）
-    + 无任何全局参数重定向（-c/--config-env/--git-dir/--work-tree/-C/未建模选项）
-    + 命令首 token 字面 'git'（path-qualified → grUnsafe，不同二进制不得搭车）；
+    + 无任何全局参数重定向（-c/--config-env/--git-dir/--work-tree/-C 解析失败/
+    未建模选项）；
   grUnsafe：其余全部（fail-closed）。
   锚 grok exec_risk.rs（SAFE_GIT_SUBCOMMANDS 21 动词 + GIT_QUERY_UNSAFE_OPTIONS
   + git_safe_query_verb_index 全局扫描）+ codex #39524。 }
@@ -483,13 +513,42 @@ begin
   end;
 end;
 
-function GitCommandRisk(const ACommand: string): TGitCommandRisk;
+{ -C 操作数静态性（锚 grok is_static_path_operand）：非空、非 '-'、非 '-' 开头、
+  无 $/` 展开——否则目标无法静态确定（fail-closed） }
+function GitStaticPathOperand(const P: string): Boolean;
 var
-  Words: array of string;
-  First, Verb: string;
   I: Integer;
 begin
-  Result := grNotGit;
+  Result := False;
+  if P = '' then
+    Exit;
+  if (P = '-') or (P[1] = '-') then
+    Exit;
+  for I := 1 to Length(P) do
+    if (P[I] = '$') or (P[I] = '`') then
+      Exit;
+  Result := True;
+end;
+
+{ -C 目标词法链拼接（锚 grok join_cwd：PathBuf::join 遇绝对路径重置） }
+function JoinCTarget(const ABase, AOperand: string): string;
+begin
+  if (Length(AOperand) > 0) and (AOperand[1] = '/') then
+    Result := AOperand
+  else if ABase = '' then
+    Result := AOperand
+  else
+    Result := ABase + '/' + AOperand;
+end;
+
+function GitCommandInfo(const ACommand: string): TGitCommandInfo;
+var
+  Words: array of string;
+  First, Verb, Attached: string;
+  I: Integer;
+begin
+  Result.Risk := grNotGit;
+  Result.CTarget := '';
   SplitWords(Trim(ACommand), Words);
   if Length(Words) = 0 then
     Exit;
@@ -500,12 +559,12 @@ begin
   if First <> 'git' then
   begin
     if ExecCommandPrincipal(ACommand) = 'git' then
-      Result := grUnsafe;
+      Result.Risk := grUnsafe;
     Exit;
   end;
-  { 全局参数扫描（子命令之前）：-C/--no-pager/-P 之外一切选项 → grUnsafe。
-    严于 grok：grok 把 -C 建模良性后由环境扫描跟踪 -C 目标仓库；code888 环境
-    扫描未落地（挂账），-C 重定向的仓库无法保证扫描 → fail-closed。 }
+  { 全局参数扫描（子命令之前）：-C 建模良性（刀 43：目标提取给上层扫描，
+    目标无法静态确定才 fail-closed）；--no-pager/-P 良性；其余选项
+    （-c/--config-env/--git-dir/--work-tree/未建模）→ grUnsafe。 }
   I := 1;
   Verb := '';
   while I < Length(Words) do
@@ -518,7 +577,37 @@ begin
         Inc(I);
         Continue;
       end;
-      Result := grUnsafe;
+      if Words[I] = '-C' then
+      begin
+        { -C <dir>：下一词为目标；缺值/非静态 → fail-closed }
+        if I + 1 >= Length(Words) then
+        begin
+          Result.Risk := grUnsafe;
+          Exit;
+        end;
+        if not GitStaticPathOperand(Words[I + 1]) then
+        begin
+          Result.Risk := grUnsafe;
+          Exit;
+        end;
+        Result.CTarget := JoinCTarget(Result.CTarget, Words[I + 1]);
+        Inc(I, 2);
+        Continue;
+      end;
+      if Copy(Words[I], 1, 2) = '-C' then
+      begin
+        { -C<dir> 附加形式；非静态 → fail-closed }
+        Attached := Copy(Words[I], 3, Length(Words[I]) - 2);
+        if not GitStaticPathOperand(Attached) then
+        begin
+          Result.Risk := grUnsafe;
+          Exit;
+        end;
+        Result.CTarget := JoinCTarget(Result.CTarget, Attached);
+        Inc(I);
+        Continue;
+      end;
+      Result.Risk := grUnsafe;
       Exit;
     end;
     Verb := Words[I];
@@ -527,18 +616,18 @@ begin
   if Verb = '' then
   begin
     { 无子命令（git 裸跑 / git --version）→ fail-closed }
-    Result := grUnsafe;
+    Result.Risk := grUnsafe;
     Exit;
   end;
   { 子命令必须精确命中 21 表（git 接受唯一缩写，缩写不在表 → grUnsafe）。 }
-  Result := grUnsafe;
+  Result.Risk := grUnsafe;
   for I := Low(kGitSafeSubcommands) to High(kGitSafeSubcommands) do
     if Verb = kGitSafeSubcommands[I] then
     begin
-      Result := grReadOnly;
+      Result.Risk := grReadOnly;
       Break;
     end;
-  if Result <> grReadOnly then
+  if Result.Risk <> grReadOnly then
     Exit;
   { 危险选项全词扫描（含子命令后）：--filters/--textconv/--output/--ext-diff/
     --open-files-in-pager + 唯一缩写前缀；git grep 短附加 -O<cmd> 特判。 }
@@ -546,15 +635,20 @@ begin
   begin
     if GitQueryOptionUnsafe(Words[I]) then
     begin
-      Result := grUnsafe;
+      Result.Risk := grUnsafe;
       Exit;
     end;
     if (Verb = 'grep') and (Copy(Words[I], 1, 2) = '-O') then
     begin
-      Result := grUnsafe;
+      Result.Risk := grUnsafe;
       Exit;
     end;
   end;
+end;
+
+function GitCommandRisk(const ACommand: string): TGitCommandRisk;
+begin
+  Result := GitCommandInfo(ACommand).Risk;
 end;
 
 { git 布尔字面量（git_config parse_bool 同集）：true/yes/on/1/false/no/off/0 }
@@ -846,9 +940,23 @@ begin
     Result := AllowedOk;
 end;
 
+{ 逐 -C 目标状态查表（纯函数，无 IO）：Ctx.GitTargetStatuses 按词法 CTarget
+  精确匹配；缺条 → gcsUnknown（未验证 fail-closed——与 0 值同语义） }
+function GitTargetStatus(const Ctx: TPermissionContext;
+  const ATarget: string): TGitConfigStatus;
+var
+  I: Integer;
+begin
+  Result := gcsUnknown;
+  for I := 0 to High(Ctx.GitTargetStatuses) do
+    if Ctx.GitTargetStatuses[I].Target = ATarget then
+      Exit(Ctx.GitTargetStatuses[I].Status);
+end;
+
 function StrategyExec(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 var
   Cmd, Source: string;
+  Info: TGitCommandInfo;
 begin
   { 命令主名来自 Input/CallInput（D25 工具名恒为 Exec）。
     绝不把 Spec.Name 当白名单键——裁决不看工具名。 }
@@ -871,14 +979,17 @@ begin
         仅 git 主名进入 D-Deep8 风险门（下方分支强制/条件 need_confirm）。 }
       Result := AllowedOk;
       { D-Deep8: git 风险门——allowlist 命中后,git 主名再按风险分级:
-        grUnsafe（写/管理子命令、config 注入、仓库重定向、path-qualified）→
-        强制 need_confirm（即使 Trusted——锚 codex #39524 unless-trusted；
-        显式 --allow exec 整类 override 在前一分支，等同 codex 显式执行策略规则）；
+        grUnsafe（写/管理子命令、config 注入、仓库重定向、-C 目标无法静态解析、
+        path-qualified）→ 强制 need_confirm（即使 Trusted——锚 codex #39524
+        unless-trusted；显式 --allow exec 整类 override 在前一分支，等同 codex
+        显式执行策略规则）；
         grReadOnly 需环境仓库扫描干净（gcsClean）才维持原语义,
         gcsUnknown（未扫描）/gcsRisky → need_confirm（fail-closed）。
         read-only profile 的 Exec 整类拒绝在本策略之前,不受影响。 }
       if Cmd = 'git' then
-        case GitCommandRisk(Source) of
+      begin
+        Info := GitCommandInfo(Source);
+        case Info.Risk of
           grUnsafe:
             begin
               Result.NeedConfirm := True;
@@ -886,7 +997,17 @@ begin
                 Source;
             end;
           grReadOnly:
-            if Ctx.GitConfigStatus <> gcsClean then
+            { 带 -C 目标（刀 43）→ 查逐目标状态表 GitTargetStatuses（上层按命令
+              填充；缺条 = 未验证 → gcsUnknown fail-closed——会话根状态不得被
+              -C 目标误用）；无 -C → 会话根状态 GitConfigStatus（刀 42 钩子）。 }
+            if (Info.CTarget <> '') and
+              (GitTargetStatus(Ctx, Info.CTarget) <> gcsClean) then
+            begin
+              Result.NeedConfirm := True;
+              Result.Reason := 'git repo config not scanned clean (D-Deep8): ' +
+                Source;
+            end
+            else if (Info.CTarget = '') and (Ctx.GitConfigStatus <> gcsClean) then
             begin
               Result.NeedConfirm := True;
               Result.Reason := 'git repo config not scanned clean (D-Deep8): ' +
@@ -895,6 +1016,7 @@ begin
           grNotGit:
             ;
         end;
+      end;
     end;
   end;
 end;
@@ -1072,6 +1194,8 @@ begin
   Result.DenyClasses := [];
   { D-Deep8: 未扫描 → gcsUnknown（fail-closed：git 只读快路径不生效） }
   Result.GitConfigStatus := gcsUnknown;
+  { D-Deep8（刀 43）: 逐 -C 目标状态表空（未填充 = 全部未验证 fail-closed） }
+  Result.GitTargetStatuses := nil;
 end;
 
 initialization

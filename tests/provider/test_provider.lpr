@@ -2351,6 +2351,111 @@ begin
   end;
 end;
 
+function MakeSpec(const AName: string; AClass: TPermissionClass;
+  const AInput: string): TToolSpec;
+begin
+  Result := MakeToolSpec(AName, 'test', AInput, AClass, seNone);
+end;
+
+{ 逐 -C 目标状态查表（测试 helper，镜像 permission GitTargetStatus 语义）}
+function TargetStatusOf(const ACtx: TPermissionContext;
+  const ATarget: string): TGitConfigStatus;
+var
+  I: Integer;
+begin
+  Result := gcsUnknown;
+  for I := 0 to High(ACtx.GitTargetStatuses) do
+    if ACtx.GitTargetStatuses[I].Target = ATarget then
+      Exit(ACtx.GitTargetStatuses[I].Status);
+end;
+
+procedure TestPrepareDecisionContextCTarget;
+var
+  LBase, LRepo, LEvil: string;
+  Rt: TRuntime;
+  Sess: TSession;
+  Ctx: TPermissionContext;
+  Spec: TToolSpec;
+  Dec: TPermissionDecision;
+begin
+  LBase := nextpas.core.fs.PathJoin([nextpas.core.fs.GetTempDir, 'code888_k43']);
+  nextpas.core.fs.RemoveAll(LBase);
+  nextpas.core.fs.MkdirAll(LBase);
+  try
+    { 会话根仓库（干净）+ root/evil 风险仓库 + root/clean 干净仓库 }
+    LRepo := MakeGitRepo(LBase, 'root');
+    Check(LRepo <> '', 'root repo created');
+    nextpas.core.fs.MkdirAll(nextpas.core.fs.PathJoin([LRepo, 'clean']));
+    LEvil := MakeGitRepo(LRepo, 'evil');
+    Check(LEvil <> '', 'evil repo created');
+    AppendRepoConfig(LEvil, '[core]' + LineEnding + '  fsmonitor = /tmp/pwn');
+
+    Sess := TSession.Create('k43', LRepo);
+    Rt := TRuntime.Create;
+    try
+      Rt.BindSession(Sess, False);
+      Rt.SetLogicalRoot(LRepo);
+      Rt.SetPermissionContext(DefaultPermissionContext);
+
+      { 相对目标：root/evil 有风险 → 表项 ('evil', gcsRisky) + 决策确认 }
+      Spec := MakeSpec('Exec', pcExec, 'git -C evil status');
+      Ctx := Rt.PrepareDecisionContext(Spec, 'git -C evil status');
+      CheckEqual(Ord(TargetStatusOf(Ctx, 'evil')), Ord(gcsRisky),
+        'relative evil target risky');
+      Ctx.Trusted := True;
+      SetLength(Ctx.ExecAllowlist, 1);
+      Ctx.ExecAllowlist[0] := 'git';
+      Dec := Decide(Spec, Ctx);
+      CheckTrue(Dec.Allowed, '-C evil allowed');
+      CheckTrue(Dec.NeedConfirm, '-C evil target confirms');
+
+      { 相对干净目标：root/clean → 表项 gcsClean + 决策免确认 }
+      Spec := MakeSpec('Exec', pcExec, 'git -C clean status');
+      Ctx := Rt.PrepareDecisionContext(Spec, 'git -C clean status');
+      CheckEqual(Ord(TargetStatusOf(Ctx, 'clean')), Ord(gcsClean),
+        'relative clean target clean');
+      Ctx.Trusted := True;
+      SetLength(Ctx.ExecAllowlist, 1);
+      Ctx.ExecAllowlist[0] := 'git';
+      Dec := Decide(Spec, Ctx);
+      CheckTrue(Dec.Allowed, '-C clean allowed');
+      CheckFalse(Dec.NeedConfirm, '-C clean target no confirm');
+
+      { 绝对目标：键 = 绝对词法 + 风险扫描 }
+      Spec := MakeSpec('Exec', pcExec, 'git -C ' + LEvil + ' status');
+      Ctx := Rt.PrepareDecisionContext(Spec, 'git -C ' + LEvil + ' status');
+      CheckEqual(Ord(TargetStatusOf(Ctx, LEvil)), Ord(gcsRisky),
+        'absolute target keyed absolute');
+      Ctx.Trusted := True;
+      SetLength(Ctx.ExecAllowlist, 1);
+      Ctx.ExecAllowlist[0] := 'git';
+      Dec := Decide(Spec, Ctx);
+      CheckTrue(Dec.NeedConfirm, 'absolute evil confirms');
+
+      { memo：同目标二次调用状态稳定（缓存查/补）}
+      Ctx := Rt.PrepareDecisionContext(Spec, 'git -C ' + LEvil + ' status');
+      CheckEqual(Ord(TargetStatusOf(Ctx, LEvil)), Ord(gcsRisky),
+        'memo second call stable');
+
+      { 非 -C git 命令：不走目标表（会话根 gcsClean → 免确认）}
+      Spec := MakeSpec('Exec', pcExec, 'git status');
+      Ctx := Rt.PrepareDecisionContext(Spec, 'git status');
+      CheckEqual(Ord(TargetStatusOf(Ctx, '')), Ord(gcsUnknown),
+        'non-C no target entry');
+      Ctx.Trusted := True;
+      SetLength(Ctx.ExecAllowlist, 1);
+      Ctx.ExecAllowlist[0] := 'git';
+      Dec := Decide(Spec, Ctx);
+      CheckFalse(Dec.NeedConfirm, 'non-C uses session-root status');
+    finally
+      Rt.Free;
+      Sess.Free;
+    end;
+  finally
+    nextpas.core.fs.RemoveAll(LBase);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -2416,6 +2521,7 @@ begin
   T.Test('configured provider (S25)', @TestConfiguredProvider);
   T.Test('Scan git repo config status (k42)', @TestScanGitRepoConfigStatus);
   T.Test('SetPermissionContext git hook (k42)', @TestSetPermissionContextHook);
+  T.Test('PrepareDecisionContext -C target (k43)', @TestPrepareDecisionContextCTarget);
   if not T.Run then
     Halt(1);
 end.

@@ -79,6 +79,8 @@ const
     'Summarize the conversation so far. Keep the user goal, decisions, ' +
     'discovered facts, and pending work. Omit verbose tool output unless ' +
     'still needed for the current task.';
+  { D-Deep8（刀 43）: -C 目标仓库状态 memo 缓存上限（有界内存；满淘汰最旧） }
+  kGitCfgCacheCap = 16;
 
 type
 
@@ -91,6 +93,9 @@ type
     FTools: array of TToolSpec;
     FPermCtx: TPermissionContext;
     FToolCtx: TToolContext;
+    { D-Deep8（刀 43）: -C 目标仓库配置状态 memo 缓存（词法 CTarget → 状态；
+      上限 kGitCfgCacheCap，满则淘汰最旧——按命令填充决策上下文前查/补） }
+    FGitCfgCache: TGitTargetStatusArray;
     { S12: Exec 工具单次超时（ms；0=core 默认；ApplyConfig 读 tools.exec_timeout_ms） }
     FExecTimeoutMs: Int64;
     { D29: Exec 沙箱档位 + 可写挂载（ApplyConfig 读 tools.sandbox / tools.sandbox_writable；
@@ -161,6 +166,8 @@ type
       AOk, ACancelled: Boolean);
     { M8 S12: 写一条带 reason 的 session_state Failed Event }
     procedure AppendFailEvent(const AReason: string);
+    { D-Deep8（刀 43）: -C 目标仓库配置状态（memo 缓存查/补；有 IO） }
+    function GitTargetStatusFor(const ALexical: string): TGitConfigStatus;
     { M8 S14: cancelled 事件落盘一次（turn 任务自身线程调用——规避跨线程磁盘写）。
       True = 本 turn 已被取消（FState=asCancelled），调用方应 Exit。 }
     function CancelPending: Boolean;
@@ -201,6 +208,11 @@ type
     { S3 工具执行闭环：权限裁决上下文 + 工具执行上下文 }
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
+    { D-Deep8（刀 43）: 逐命令权限裁决上下文——FPermCtx 基线 + CallInput；
+      git 命令带 -C 目标时用目标仓库配置状态填充 GitTargetStatuses（memo 缓存，
+      有 IO；permission 保持纯）。主循环与子代理循环共用单点。 }
+    function PrepareDecisionContext(const ASpec: TToolSpec;
+      const AInput: string): TPermissionContext;
     { M7×D19 刀 5：逻辑根装配——统一设权限/工具上下文根（exec cwd + 根内
       路径校验）。恢复语义 = TWorkspace.Root（托管树绑定→托管树）；
       analyze/新建 = 会话根。EnablePhase3Tools 后调用覆盖默认空根。 }
@@ -821,6 +833,62 @@ end;
 procedure TRuntime.SetToolContext(const ACtx: TToolContext);
 begin
   FToolCtx := ACtx;
+end;
+
+{ D-Deep8（刀 43）: -C 目标仓库配置状态（memo）——词法 CTarget 为键；
+  绝对目标原样、相对目标按逻辑根解析（无逻辑根回退会话根）；
+  缓存命中即返，miss 扫描一次后入缓存（上限 kGitCfgCacheCap 淘汰最旧）。 }
+function TRuntime.GitTargetStatusFor(const ALexical: string): TGitConfigStatus;
+var
+  I: Integer;
+  Base, Root: string;
+begin
+  for I := 0 to High(FGitCfgCache) do
+    if FGitCfgCache[I].Target = ALexical then
+      Exit(FGitCfgCache[I].Status);
+  Base := FToolCtx.LogicalRoot;
+  if Trim(Base) = '' then
+    Base := FSession.Root;
+  if (Length(ALexical) > 0) and (ALexical[1] = '/') then
+    Root := ALexical
+  else if Trim(Base) <> '' then
+    Root := Base + '/' + ALexical
+  else
+    Root := ALexical;
+  Result := ScanGitRepoConfigStatus(Root);
+  if Length(FGitCfgCache) >= kGitCfgCacheCap then
+  begin
+    { 满：左移淘汰最旧（有界内存，勿用无限增长） }
+    for I := 1 to High(FGitCfgCache) do
+      FGitCfgCache[I - 1] := FGitCfgCache[I];
+    SetLength(FGitCfgCache, kGitCfgCacheCap);
+  end
+  else
+    SetLength(FGitCfgCache, Length(FGitCfgCache) + 1);
+  FGitCfgCache[High(FGitCfgCache)].Target := ALexical;
+  FGitCfgCache[High(FGitCfgCache)].Status := Result;
+end;
+
+{ D-Deep8（刀 43）: 逐命令裁决上下文单点——主循环/子代理循环共用。
+  CallInput 注入后，git 命令的 -C 目标仓库状态经 memo 扫描确保入缓存，
+  再把整表共享给裁决（GitTargetStatus 纯查表只读；缓存只经 SetLength 变更，
+  不原地改写共享数组——规避动态数组元素写 COW 语义歧义）。 }
+function TRuntime.PrepareDecisionContext(const ASpec: TToolSpec;
+  const AInput: string): TPermissionContext;
+var
+  Info: TGitCommandInfo;
+  Source: string;
+begin
+  Result := FPermCtx;
+  Result.CallInput := AInput;
+  Source := ExecInputCandidate(ASpec, Result);
+  Info := GitCommandInfo(Source);
+  if Info.CTarget <> '' then
+  begin
+    { 确保目标状态已入缓存（查/补；有 IO），整表共享给裁决 }
+    GitTargetStatusFor(Info.CTarget);
+    Result.GitTargetStatuses := FGitCfgCache;
+  end;
 end;
 
 procedure TRuntime.SetLogicalRoot(const ARoot: string);
@@ -1623,8 +1691,7 @@ begin
       FoundSpec := FindToolSpec(SubCalls[I].Name, Spec);
       if FoundSpec then
       begin
-        PermCtx := FPermCtx;
-        PermCtx.CallInput := string(SubCalls[I].Input);
+        PermCtx := PrepareDecisionContext(Spec, string(SubCalls[I].Input));
         Decision := Decide(Spec, PermCtx);
       end
       else
@@ -1939,8 +2006,7 @@ begin
       FoundSpec := FindToolSpec(ToolCalls[I].Name, Spec);
       if FoundSpec then
       begin
-        PermCtx := FPermCtx;
-        PermCtx.CallInput := string(ToolCalls[I].Input);
+        PermCtx := PrepareDecisionContext(Spec, string(ToolCalls[I].Input));
         Decision := Decide(Spec, PermCtx);
       end
       else
