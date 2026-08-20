@@ -23,7 +23,10 @@ uses
   code888.runtime,
   code888.session,
   nextpas.core.http.base,
-  nextpas.core.http.intf;
+  nextpas.core.http.intf,
+  nextpas.core.fs,
+  nextpas.core.git,
+  code888.workspace.permission;
 
 var
   T: TTestSuite;
@@ -2188,6 +2191,166 @@ begin
   EnsureFakeRegistered;
 end;
 
+{ ── 刀 42：环境仓库配置扫描（D-Deep8 下半场）────────────────────────────── }
+
+{ 在 AParent 下建临时 git 仓库；失败返回 '' }
+function MakeGitRepo(const AParent, AName: string): string;
+var
+  LMgr: IGitManager;
+  LRepo: IGitRepository;
+begin
+  Result := nextpas.core.fs.PathJoin([AParent, AName]);
+  nextpas.core.fs.RemoveAll(Result);
+  nextpas.core.fs.MkdirAll(Result);
+  LMgr := NewGitManager;
+  if not LMgr.Initialize then
+    Exit('');
+  LRepo := LMgr.InitRepository(Result, False);
+  if LRepo = nil then
+    Exit('');
+end;
+
+procedure AppendRepoConfig(const ARepoDir, AText: string);
+begin
+  nextpas.core.fs.AppendFileText(
+    nextpas.core.fs.PathJoin([ARepoDir, '.git', 'config']), AText);
+end;
+
+procedure TestScanGitRepoConfigStatus;
+var
+  LBase, LRepo: string;
+begin
+  { 空/空白根 → gcsUnknown（无法扫描 = 未扫描）}
+  CheckEqual(Ord(ScanGitRepoConfigStatus('')), Ord(gcsUnknown), 'empty root');
+  CheckEqual(Ord(ScanGitRepoConfigStatus('   ')), Ord(gcsUnknown), 'blank root');
+
+  LBase := nextpas.core.fs.PathJoin([nextpas.core.fs.GetTempDir, 'code888_k42']);
+  nextpas.core.fs.RemoveAll(LBase);
+  nextpas.core.fs.MkdirAll(LBase);
+  try
+    { 非 git 目录 → gcsClean（无仓库 = 无风险；锚 grok discover 未命中）}
+    LRepo := nextpas.core.fs.PathJoin([LBase, 'plain']);
+    nextpas.core.fs.MkdirAll(LRepo);
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'non-git dir clean');
+
+    { 干净仓库 → gcsClean }
+    LRepo := MakeGitRepo(LBase, 'clean');
+    Check(LRepo <> '', 'clean repo created');
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'clean repo');
+
+    { core.fsmonitor = 命令路径 → gcsRisky }
+    LRepo := MakeGitRepo(LBase, 'fsm');
+    AppendRepoConfig(LRepo, '[core]' + LineEnding + '  fsmonitor = /tmp/pwn');
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'fsmonitor path risky');
+
+    { core.fsmonitor = 布尔字面量 → gcsClean（内置开关）}
+    LRepo := MakeGitRepo(LBase, 'fsmbool');
+    AppendRepoConfig(LRepo, '[core]' + LineEnding + '  fsmonitor = true');
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'fsmonitor bool clean');
+
+    { diff.<driver>.textconv → gcsRisky }
+    LRepo := MakeGitRepo(LBase, 'textconv');
+    AppendRepoConfig(LRepo, '[diff "mycmd"]' + LineEnding + '  textconv = cat');
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'textconv risky');
+
+    { diff.external → gcsRisky }
+    LRepo := MakeGitRepo(LBase, 'dfext');
+    AppendRepoConfig(LRepo, '[diff]' + LineEnding + '  external = /tmp/pwn');
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'diff.external risky');
+
+    { alias.status = !cmd → gcsRisky }
+    LRepo := MakeGitRepo(LBase, 'alias');
+    AppendRepoConfig(LRepo, '[alias]' + LineEnding + '  status = !whoami');
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'alias bang risky');
+
+    { alias.status = 普通命令（无 !）→ gcsClean }
+    LRepo := MakeGitRepo(LBase, 'aliasok');
+    AppendRepoConfig(LRepo, '[alias]' + LineEnding + '  status = status -s');
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'alias no bang clean');
+
+    { include.path 解析后命中风险 → gcsRisky }
+    LRepo := MakeGitRepo(LBase, 'include');
+    AppendRepoConfig(LRepo, '[include]' + LineEnding + '  path = extra');
+    nextpas.core.fs.WriteFileText(
+      nextpas.core.fs.PathJoin([LRepo, '.git', 'extra']),
+      '[core]' + LineEnding + '  fsmonitor = /tmp/pwn-inc' + LineEnding);
+    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky),
+      'include resolved risky');
+  finally
+    nextpas.core.fs.RemoveAll(LBase);
+  end;
+end;
+
+procedure TestSetPermissionContextHook;
+var
+  LBase, LRepo: string;
+  Rt: TRuntime;
+  Sess: TSession;
+  Ctx: TPermissionContext;
+begin
+  LBase := nextpas.core.fs.PathJoin([nextpas.core.fs.GetTempDir, 'code888_k42_hook']);
+  nextpas.core.fs.RemoveAll(LBase);
+  nextpas.core.fs.MkdirAll(LBase);
+  try
+    { 会话根 = 风险仓库 → hook 填充 gcsRisky }
+    LRepo := MakeGitRepo(LBase, 'risky');
+    AppendRepoConfig(LRepo, '[alias]' + LineEnding + '  status = !whoami');
+    Sess := TSession.Create('k42-hook-risky', LRepo);
+    Rt := TRuntime.Create;
+    try
+      Rt.BindSession(Sess, False);
+      Rt.SetPermissionContext(DefaultPermissionContext);
+      CheckEqual(Ord(Rt.PermissionGitConfigStatus), Ord(gcsRisky), 'hook fills risky');
+    finally
+      Rt.Free;
+      Sess.Free;
+    end;
+
+    { 会话根 = 干净仓库 → hook 填充 gcsClean }
+    LRepo := MakeGitRepo(LBase, 'clean');
+    Sess := TSession.Create('k42-hook-clean', LRepo);
+    Rt := TRuntime.Create;
+    try
+      Rt.BindSession(Sess, False);
+      Rt.SetPermissionContext(DefaultPermissionContext);
+      CheckEqual(Ord(Rt.PermissionGitConfigStatus), Ord(gcsClean), 'hook fills clean');
+    finally
+      Rt.Free;
+      Sess.Free;
+    end;
+
+    { 会话根 = '' → 不扫描，保持 gcsUnknown }
+    Sess := TSession.Create('k42-hook-noroot', '');
+    Rt := TRuntime.Create;
+    try
+      Rt.BindSession(Sess, False);
+      Rt.SetPermissionContext(DefaultPermissionContext);
+      CheckEqual(Ord(Rt.PermissionGitConfigStatus), Ord(gcsUnknown), 'no root stays unknown');
+    finally
+      Rt.Free;
+      Sess.Free;
+    end;
+
+    { 显式 gcsClean（风险仓库根）→ hook 不覆盖显式值 }
+    LRepo := MakeGitRepo(LBase, 'explicit');
+    AppendRepoConfig(LRepo, '[core]' + LineEnding + '  fsmonitor = /tmp/pwn');
+    Sess := TSession.Create('k42-hook-explicit', LRepo);
+    Rt := TRuntime.Create;
+    try
+      Rt.BindSession(Sess, False);
+      Ctx := DefaultPermissionContext;
+      Ctx.GitConfigStatus := gcsClean;
+      Rt.SetPermissionContext(Ctx);
+      CheckEqual(Ord(Rt.PermissionGitConfigStatus), Ord(gcsClean), 'explicit clean kept');
+    finally
+      Rt.Free;
+      Sess.Free;
+    end;
+  finally
+    nextpas.core.fs.RemoveAll(LBase);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -2251,6 +2414,8 @@ begin
   T.Test('429 Retry-After header', @Test429RetryAfterHeader);
   T.Test('429 without Retry-After', @Test429WithoutRetryAfter);
   T.Test('configured provider (S25)', @TestConfiguredProvider);
+  T.Test('Scan git repo config status (k42)', @TestScanGitRepoConfigStatus);
+  T.Test('SetPermissionContext git hook (k42)', @TestSetPermissionContextHook);
   if not T.Run then
     Halt(1);
 end.

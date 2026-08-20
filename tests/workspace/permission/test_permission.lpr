@@ -1411,6 +1411,60 @@ begin
   CheckFalse(Dec.Allowed, 'git not in allowlist still denied');
 end;
 
+procedure TestGitConfigEntryIsExecRisk;
+begin
+  { 空值 → 无风险（纯字符串恒 False，不依赖键名）}
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', ''), 'empty value');
+  CheckFalse(GitConfigEntryIsExecRisk('diff.external', ''), 'empty diff.external');
+  CheckFalse(GitConfigEntryIsExecRisk('', '/tmp/pwn'), 'empty name');
+
+  { core.fsmonitor：git 布尔字面量 = 内置开关（无 exec 风险）；非布尔非空 = 命令路径 }
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'true'), 'fsm true');
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'false'), 'fsm false');
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'yes'), 'fsm yes');
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'no'), 'fsm no');
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'on'), 'fsm on');
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'off'), 'fsm off');
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', '1'), 'fsm 1');
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', '0'), 'fsm 0');
+  CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'TRUE'), 'fsm bool case-insens');
+  CheckTrue(GitConfigEntryIsExecRisk('core.fsmonitor', '/tmp/pwn'), 'fsm path');
+  CheckTrue(GitConfigEntryIsExecRisk('core.fsmonitor', 'myfsm'), 'fsm cmd name');
+  CheckTrue(GitConfigEntryIsExecRisk('Core.fsMonitor', '/tmp/pwn'), 'fsm name case-insens');
+
+  { diff.external → 风险 }
+  CheckTrue(GitConfigEntryIsExecRisk('diff.external', '/tmp/pwn'), 'diff.external');
+  CheckTrue(GitConfigEntryIsExecRisk('DIFF.EXTERNAL', '/tmp/pwn'), 'diff.external case');
+
+  { diff.<driver>.command/textconv/external → 风险；其余 diff.* 键不误伤 }
+  CheckTrue(GitConfigEntryIsExecRisk('diff.mycmd.command', '/tmp/pwn'), 'diff .command');
+  CheckTrue(GitConfigEntryIsExecRisk('diff.mycmd.textconv', 'cat'), 'diff .textconv');
+  CheckTrue(GitConfigEntryIsExecRisk('diff.mycmd.external', '/tmp/pwn'), 'diff .external');
+  CheckFalse(GitConfigEntryIsExecRisk('diff.mycmd.driver', 'x'), 'diff .driver benign');
+  CheckFalse(GitConfigEntryIsExecRisk('diff.command', '/tmp/x'), 'diff.command bare benign');
+  CheckFalse(GitConfigEntryIsExecRisk('diff.tool', 'x'), 'diff.tool benign');
+  CheckFalse(GitConfigEntryIsExecRisk('diff.mycmd.textconv2', 'x'), 'suffix exact end');
+
+  { alias.<safe verb> = !cmd → 风险（遮蔽只读快路径）}
+  CheckTrue(GitConfigEntryIsExecRisk('alias.status', '!whoami'), 'alias.status !cmd');
+  CheckTrue(GitConfigEntryIsExecRisk('alias.log', '!rm -rf /'), 'alias.log !cmd');
+  CheckTrue(GitConfigEntryIsExecRisk('alias.diff', '!/tmp/pwn'), 'alias.diff !cmd');
+  { alias 无 ! 前缀 / 非安全动词 / 前缀近似 → 不遮蔽 → 无风险 }
+  CheckFalse(GitConfigEntryIsExecRisk('alias.status', 'status -s'), 'alias no bang');
+  CheckFalse(GitConfigEntryIsExecRisk('alias.st', '!whoami'), 'alias non-table verb');
+  CheckFalse(GitConfigEntryIsExecRisk('alias.commit', '!whoami'), 'alias write verb not masked');
+  CheckFalse(GitConfigEntryIsExecRisk('alias.statusx', '!whoami'), 'alias prefix not masked');
+  CheckFalse(GitConfigEntryIsExecRisk('alias.foo', '!whoami'), 'alias unknown verb');
+
+  { 无关键 → 无风险 }
+  CheckFalse(GitConfigEntryIsExecRisk('user.name', 'x'), 'user.name');
+  CheckFalse(GitConfigEntryIsExecRisk('core.pager', 'less'), 'core.pager');
+  CheckFalse(GitConfigEntryIsExecRisk('core.editor', 'vim'), 'core.editor');
+  CheckFalse(GitConfigEntryIsExecRisk('remote.origin.url', 'https://x'), 'remote url');
+  CheckFalse(GitConfigEntryIsExecRisk('credential.helper', '!gh auth git-credential'),
+    'credential.helper not in risk set');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -1497,6 +1551,7 @@ begin
   T.Test('Profile allow override beats read-only', @TestProfileAllowOverrideBeatsReadOnly);
   T.Test('Git command risk matrix (D-Deep8)', @TestGitCommandRisk);
   T.Test('Exec git risk gate (D-Deep8)', @TestExecGitRiskGate);
+  T.Test('Git config entry exec risk (D-Deep8)', @TestGitConfigEntryIsExecRisk);
   if not T.Run then
     Halt(1);
 end.

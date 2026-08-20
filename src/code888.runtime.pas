@@ -15,6 +15,8 @@ uses
   nextpas.core.thread,
   nextpas.core.process.sandbox,
   nextpas.core.fs,
+  nextpas.core.git,
+  nextpas.core.text.conv,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -208,6 +210,9 @@ type
     { M7×D19 刀 6：逻辑根 canonical 基准（realpath 填充；空=纯 lexical
       退化。符号链接双拼写防护的可观测/测试/诊断） }
     property PermissionCanonicalRoot: string read FPermCtx.CanonicalRoot;
+    { 刀 42：环境仓库配置扫描结果（可观测/测试/诊断；SetPermissionContext 未显式
+      指定时由 hook 对会话根扫描填充 gcsClean/gcsRisky）}
+    property PermissionGitConfigStatus: TGitConfigStatus read FPermCtx.GitConfigStatus;
     { M7×D19 刀 7：显式 Exec 沙箱档位注入（显式身份旗标 --sandbox 覆写
       ApplyConfig 的 config 值；InjectToolContextPerTool 消费，保证「显式
       声明 = 真实装配」） }
@@ -277,6 +282,15 @@ function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
 function ParseSandboxMode(const AValue: string): TSandboxMode;
 { D29: 档位 → config 值（ParseSandboxMode 反向；cli schema enum 构建用） }
 function SandboxModeToStr(const AMode: TSandboxMode): string;
+
+{ D-Deep8（刀 42，2026-08-20）：环境仓库配置执行风险扫描——锚 grok
+  local_repo_config_has_exec_risk（libgit2 发现 + repo config include 解析合并视图
+  + 条目风险谓词）+ codex #39524。有 IO（permission 保持纯函数）：
+  - 非 git 目录（发现未命中）→ gcsClean（grok：无仓无风险）
+  - 发现/打开/读取失败 → gcsRisky（fail-closed）
+  - 任一条目命中 GitConfigEntryIsExecRisk → gcsRisky；否则 gcsClean
+  ARoot 空 → gcsUnknown（未扫描）。 }
+function ScanGitRepoConfigStatus(const ARoot: string): TGitConfigStatus;
 
 { M7×D19 刀 4：执行上下文恢复对比——会话记录（Rec）vs 装配请求（Req）。
   返回是否一致；ARecText/AReqText = 展示/报错双值（grok resume.rs
@@ -376,6 +390,39 @@ begin
     sbmBwrap: Result := 'bwrap';
   else
     Result := 'none';
+  end;
+end;
+
+function ScanGitRepoConfigStatus(const ARoot: string): TGitConfigStatus;
+var
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  Ext: IGitRepositoryExt;
+  Entries: TGitConfigEntryArray;
+  LRepoPath: string;
+  I: Integer;
+begin
+  if Trim(ARoot) = '' then
+    Exit(gcsUnknown);
+  try
+    Mgr := NewGitManager;
+    if not Mgr.Initialize then
+      Exit(gcsRisky);
+    LRepoPath := Mgr.DiscoverRepository(ARoot);
+    if LRepoPath = '' then
+      Exit(gcsClean);   { 非 git 目录 → 无仓库 → 无风险（锚 grok discover 未命中 = false）}
+    Repo := Mgr.OpenRepository(LRepoPath);
+    if Repo = nil then
+      Exit(gcsRisky);   { 发现命中但打开失败 → 其他错误 fail-closed }
+    Ext := Repo as IGitRepositoryExt;
+    Entries := Ext.ConfigEntries;
+    for I := 0 to High(Entries) do
+      if GitConfigEntryIsExecRisk(Entries[I].Name, Entries[I].Value) then
+        Exit(gcsRisky);
+    Result := gcsClean;
+  except
+    { 任何异常（EGitError 等）→ fail-closed 按有风险 }
+    Result := gcsRisky;
   end;
 end;
 
@@ -763,6 +810,12 @@ end;
 procedure TRuntime.SetPermissionContext(const ACtx: TPermissionContext);
 begin
   FPermCtx := ACtx;
+  { D-Deep8（刀 42）：环境仓库配置风险单点补扫描——三入口（cli/TUI/server）
+    都经此注入；session 根即扫描目标；调用方已显式填 gcsClean/gcsRisky 则尊重
+    （gcsUnknown = 未扫描/未显式 → 由本钩子补）。有 IO 的上下文，permission 纯。 }
+  if (FPermCtx.GitConfigStatus = gcsUnknown) and (FSession <> nil) and
+    (Trim(FSession.Root) <> '') then
+    FPermCtx.GitConfigStatus := ScanGitRepoConfigStatus(FSession.Root);
 end;
 
 procedure TRuntime.SetToolContext(const ACtx: TToolContext);

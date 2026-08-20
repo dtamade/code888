@@ -15,6 +15,7 @@ uses
   nextpas.core.path,
   nextpas.core.json,
   nextpas.core.text.conv,
+  nextpas.core.text.compare,
   code888.protocol;
 
 type
@@ -139,6 +140,14 @@ function ExecInputCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext
   锚 grok exec_risk.rs（SAFE_GIT_SUBCOMMANDS 21 动词 + GIT_QUERY_UNSAFE_OPTIONS
   + git_safe_query_verb_index 全局扫描）+ codex #39524。 }
 function GitCommandRisk(const ACommand: string): TGitCommandRisk;
+
+{ D-Deep8: 单条 git 配置条目是否携带执行风险（纯字符串判定，无 IO——供上层
+  有 IO 的扫描器逐条调用，锚 grok local_git_config_entry_is_exec）：
+  - core.fsmonitor：值非布尔字面量（true/yes/on/1/false/no/off/0）→ 命令路径 → 风险
+  - diff.external / diff.<x>.command|textconv|external → 风险
+  - alias.<只读动词> 且值以 '!' 开头 → 风险（把只读动词遮蔽成 shell 命令）
+  条目名大小写不敏感（git 语义），判定前小写化。 }
+function GitConfigEntryIsExecRisk(const AName, AValue: string): Boolean;
 
 implementation
 
@@ -545,6 +554,56 @@ begin
       Result := grUnsafe;
       Exit;
     end;
+  end;
+end;
+
+{ git 布尔字面量（git_config parse_bool 同集）：true/yes/on/1/false/no/off/0 }
+function GitBoolLiteral(const V: string): Boolean;
+begin
+  Result := (V = 'true') or (V = 'yes') or (V = 'on') or (V = '1') or
+    (V = 'false') or (V = 'no') or (V = 'off') or (V = '0');
+end;
+
+function GitVerbIsSafe(const AVerb: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := Low(kGitSafeSubcommands) to High(kGitSafeSubcommands) do
+    if AVerb = kGitSafeSubcommands[I] then
+      Exit(True);
+  Result := False;
+end;
+
+function GitConfigEntryIsExecRisk(const AName, AValue: string): Boolean;
+var
+  LName, LRest, V: string;
+begin
+  Result := False;
+  LName := LowerCase(Trim(AName));
+  V := Trim(AValue);
+  if V = '' then
+    Exit;
+  if LName = 'core.fsmonitor' then
+  begin
+    { 布尔字面量 = 内置开启（无风险）；其他非空值 = 命令路径 }
+    Result := not GitBoolLiteral(LowerCase(V));
+    Exit;
+  end;
+  if LName = 'diff.external' then
+    Exit(True);
+  if Copy(LName, 1, 5) = 'diff.' then
+  begin
+    LRest := Copy(LName, 6, Length(LName) - 5);
+    if TextEndsWith(LRest, '.command') or TextEndsWith(LRest, '.textconv') or
+      TextEndsWith(LRest, '.external') then
+      Exit(True);
+  end;
+  if Copy(LName, 1, 6) = 'alias.' then
+  begin
+    LRest := Copy(LName, 7, Length(LName) - 6);
+    { 只遮蔽只读动词的 alias=!cmd 才是风险（grok：alias.<safe verb> + ! 前缀）}
+    if (Copy(V, 1, 1) = '!') and GitVerbIsSafe(LRest) then
+      Exit(True);
   end;
 end;
 
