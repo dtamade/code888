@@ -232,6 +232,13 @@ type
   function TuiMermaidAffordHit(const ABlock: TScrollbackBlock;
     ARow, ACol: Integer): Integer;
 
+  { 刀 44：affordance 按钮常量单真源（渲染/命中/hover 高亮共用）。
+    kMermaidButtonCol = 显示列 12（'◇ mermaid' 9 显示列 + gap 3；'◇'
+    3 字节显示 1 列——显示列语义，非字节 Pos）。 }
+const
+  kMermaidButtonText = '[Copy Source]';
+  kMermaidButtonCol = 12;
+
   { 刀 39：affordance 行判定（块内逻辑行是 `◇ mermaid …` 交互行）。
     与 TuiMermaidAffordHit 同源（MermaidAffords 扫描）；纯函数，渲染层
     Lang 授予用（lgMermaidQuiet → 标签弱化）。 }
@@ -630,9 +637,6 @@ end;
   决策纯函数：session 单击分发与门测共用。 }
 function TuiMermaidAffordHit(const ABlock: TScrollbackBlock;
   ARow, ACol: Integer): Integer;
-const
-  kAffordCopy = '[Copy Source]';
-  kAffordButtCol = 12;   { = StringDisplayWidth('◇ mermaid   ')；改 kAffordRow 须同步 }
 var
   I: Integer;
 begin
@@ -644,8 +648,8 @@ begin
   for I := 0 to System.Length(ABlock.MermaidAffords) - 1 do
     if ABlock.MermaidAffords[I].Row = ARow then
     begin
-      if (ACol >= kAffordButtCol) and
-         (ACol < kAffordButtCol + System.Length(kAffordCopy)) then
+      if (ACol >= kMermaidButtonCol) and
+         (ACol < kMermaidButtonCol + System.Length(kMermaidButtonText)) then
         Result := I;
       Exit;
     end;

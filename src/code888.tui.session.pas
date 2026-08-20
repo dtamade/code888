@@ -26,6 +26,7 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
   nextpas.core.tui.style,
+  nextpas.core.tui.modifier,
   nextpas.core.tui.color,
   nextpas.core.tui.event,
   nextpas.core.tui.clipboard,
@@ -84,6 +85,10 @@ function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
 type
   TuiSlashGroupArray = array of TuiSlashGroup;
 
+  { 刀 44：hover 目标（mkMoved 命中测试产物）。htMermaidButton =
+    鼠标悬停在 mermaid affordance 的 [Copy Source] 按钮区间（渲染高亮）。 }
+  THoverTarget = (htNone, htMermaidButton);
+
   TuiSession = class
   private
     FModel: TScrollbackModel;       { 只读投影源；owner }
@@ -122,6 +127,13 @@ type
     FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FModalMermaidSource: string;    { 刀 37：mermaid affordance 单击命中的源码 }
+    { 刀 44：鼠标 hover 状态（mkMoved 更新；渲染高亮消费）。
+      FHoverX/Y = 视口坐标（-1 = 无 hover）；FHoverTarget = 命中目标。
+      S45 纪律：按钮内移动不重渲——ApplyMouse(mkMoved) 只在目标/行变化
+      时返回 True（loop 据此决定下帧重渲）。 }
+    FHoverX: Integer;
+    FHoverY: Integer;
+    FHoverTarget: THoverTarget;
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
@@ -138,6 +150,16 @@ type
     function BlockIndexAtRow0: Integer;
     function MouseToLogical(AX, AY: Integer): TPosition;
     function SelectedText: string;
+    { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
+      ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit）。纯函数。 }
+    function HoverHitAt(AX, AY: Integer): THoverTarget;
+    { 刀 44：视口坐标 → 块 + 块内逻辑行 + 列（ModalActionAtRow/hover
+      共用单源映射；逐点等价既有单击路径） }
+    function LocateViewPos(AX, AY: Integer; out ABlock, ALocal,
+      ACol: Integer): Boolean;
+    { 刀 44：渲染后置高亮——hover 落在 affordance 按钮 → 按钮段
+      BOLD+UNDERLINED（锚 grok paint_diagram_affordances）。 }
+    procedure ApplyHoverHighlight(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
     procedure ApplyMouseDrag(AX, AY: Integer);
     procedure ApplyMouseUp(ANowMs: Int64);
@@ -238,9 +260,15 @@ type
     procedure SetOptimizeResult(const AText: string; AOk: Boolean);
 
     { S13b 鼠标选择（AX/AY = 滚动区视口内 0-based 坐标；ANowMs = 毫秒时钟，
-      双击/三击判定；释放时 smWordSelect 模式自动复制 SelText 到 FClipboard） }
-    procedure ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
-      AX, AY: Integer; ANowMs: Int64);
+      双击/三击判定；释放时 smWordSelect 模式自动复制 SelText 到 FClipboard）。
+      刀 44：返回「画面可能已变 → 需要重渲」；mkMoved（hover）只在目标/行
+      变化时返回 True（S45：高频运动事件不触发无谓重渲），其余恒 True。 }
+    function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+      AX, AY: Integer; ANowMs: Int64): Boolean;
+    { 刀 44：hover 状态 getter（测试/诊断）}
+    function HoverTarget: THoverTarget;
+    function HoverViewRow: Integer;   { -1 = 无 }
+    function HoverViewCol: Integer;   { -1 = 无 }
     function ScrollbarTrack: TRect;   { S21 主区滚动条槽位（可滚时） }
     function ScrollTrackAt(AX, AY: Integer): Boolean;
     procedure ApplyScrollDrag(AX, AY: Integer);
@@ -314,6 +342,9 @@ begin
   FClipboard := cmNone;
   FAnimEnabled := True;
   FImagePixels := False;
+  FHoverX := -1;
+  FHoverY := -1;
+  FHoverTarget := htNone;
   FScrollCtrl := TuiScrollCtrl.Create;
 end;
 
@@ -493,12 +524,28 @@ begin
   end;
 end;
 
-procedure TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
-  AX, AY: Integer; ANowMs: Int64);
+function TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+  AX, AY: Integer; ANowMs: Int64): Boolean;
 var
   Fx: array[0..3] of TTuiEffect;
   LRegion: TuiScrollRegion;
+  LTarget: THoverTarget;
 begin
+  { S45 基调：外部输入默认「画面可能已变」→ 返回重渲；mkMoved 例外收紧。 }
+  Result := True;
+  { 刀 44：mkMoved（纯运动，mbNone）——hover 状态机。
+    命中目标/行变化才返回 True（按钮内移动/空白区移动零重绘，防
+    1003 全运动跟踪的事件风暴）。与 ModalActionAtRow 同源命中测试。 }
+  if AKind = mkMoved then
+  begin
+    LTarget := HoverHitAt(AX, AY);
+    Result := (LTarget <> FHoverTarget) or
+      ((LTarget <> htNone) and (AY <> FHoverY));
+    FHoverTarget := LTarget;
+    FHoverX := AX;
+    FHoverY := AY;
+    Exit;
+  end;
   { S21 滚轮：仅滚动条活动（可滚）时生效——内容不足一屏保持 follow；
     follow 先物化 Offset；回底仍走 Ctrl+L }
   if (AKind in [mkScrollUp, mkScrollDown]) and FScrollbarActive then
@@ -552,6 +599,124 @@ begin
         ApplyMouseUp(ANowMs);
       end;
   end;
+end;
+
+{ 刀 44：hover 命中测试（视口坐标 → 块内 affordance；与 ModalActionAtRow
+  同源映射）。纯函数；事件时与渲染时共用同一判定（滚动后鼠标位置
+  不再命中 → 高亮自然消失）。 }
+function TuiSession.HoverHitAt(AX, AY: Integer): THoverTarget;
+var
+  LBlock, LLocal, LCol: Integer;
+  LBlk: TScrollbackBlock;
+begin
+  Result := htNone;
+  if not LocateViewPos(AX, AY, LBlock, LLocal, LCol) then
+    Exit;
+  LBlk := FModel.BlockAt(LBlock);
+  if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
+    Result := htMermaidButton;
+end;
+
+{ 刀 44：渲染后置高亮——hover 落在 affordance 按钮区间 → 按钮段
+  BOLD+UNDERLINED（锚 grok paint_diagram_affordances button_hover：
+  fg text_primary + BOLD|UNDERLINED vs idle gray）。
+  幂等设计：每次渲染都重写按钮段——hover 命中 = 加修饰；未命中 = 剥
+  修饰。renderer 行缓存以「文本」为键（刀 39 起），样式变化不失效缓存，
+  若只在命中时写，离开按钮后旧 bold 会滞留（RenderSel 判定行未变不重画）；
+  剥/加对称后任意状态自愈，diff 按 cell 比对只在真实变化时出补丁。
+  只允许作用在 affordance 行（列无关先行判定）——防把按钮文本覆写到
+  任意行。 }
+procedure TuiSession.ApplyHoverHighlight(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+var
+  LBlock, LLocal, LCol: Integer;
+  LRow, LBX, LBtnW, LRight: Integer;
+  LStyle: TStyle;
+  LCell: PCell;
+  LTarget: THoverTarget;
+  LBlk: TScrollbackBlock;
+begin
+  { 从未有过鼠标事件 → 无高亮可维护（base 样式已在 RenderSel 画好） }
+  if (FHoverX < 0) or (FHoverY < 0) then
+    Exit;
+  if (FHoverY < 0) or (FHoverY >= ALayout.Scrollback.Height) then
+    Exit;
+  { 渲染时重新定位（滚动后鼠标位置不再命中 → 剥掉旧高亮） }
+  if not LocateViewPos(FHoverX, FHoverY, LBlock, LLocal, LCol) then
+    Exit;
+  LBlk := FModel.BlockAt(LBlock);
+  if not TuiIsMermaidAffordRow(LBlk, LLocal) then
+    Exit;
+  if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
+    LTarget := htMermaidButton
+  else
+    LTarget := htNone;
+  LRow := FHoverY + ALayout.Scrollback.Y;
+  LBX := ALayout.Scrollback.X + kMermaidButtonCol;
+  LBtnW := System.Length(kMermaidButtonText);   { ASCII：字节数 = 显示宽 }
+  LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
+  if LRight - LBX < 1 then
+    Exit;
+  if LBX + LBtnW > LRight then
+    LBtnW := LRight - LBX;   { 视口截断：只高亮可见前缀（不溢写右栏） }
+  LCell := ABuf.CellAt(LBX, LRow);
+  if LCell = nil then
+    Exit;
+  LStyle := Default(TStyle);
+  LStyle.Fg := LCell^.Fg;
+  LStyle.Bg := LCell^.Bg;
+  LStyle.Ul := LCell^.Ul;
+  { CellApplyStyle 是合并语义：Modifier + AddMod - SubMod。剥修饰必须走
+    SubMod（AddMod=[] 会保留旧位）——剥/加对称才能自愈滞留高亮。 }
+  if LTarget = htMermaidButton then
+  begin
+    LStyle.AddMod := [mbBold, mbUnderlined];
+    LStyle.SubMod := [];
+  end
+  else
+  begin
+    LStyle.AddMod := [];
+    LStyle.SubMod := [mbBold, mbUnderlined];
+  end;
+  ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
+end;
+
+{ 刀 44：视口坐标 → 块 + 块内逻辑行 + 列（ModalActionAtRow/hover 共用
+  单源映射）。行映射与既有单击路径逐点一致（含既有 Scrollback.Y=0
+  约定——tall 模式 TopPad 偏移为刀 44 发现的既有潜在问题，见挂账）。 }
+function TuiSession.LocateViewPos(AX, AY: Integer; out ABlock, ALocal,
+  ACol: Integer): Boolean;
+var
+  LRow: Integer;
+  LI: Integer;
+begin
+  Result := False;
+  if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, ACol) then
+    Exit;
+  if LRow < 0 then
+    Exit;
+  ABlock := FModel.BlockIndexForLogicalRow(LRow);
+  if ABlock < 0 then
+    Exit;
+  ALocal := LRow;
+  for LI := 0 to ABlock - 1 do
+    Dec(ALocal, System.Length(FModel.BlockAt(LI).Lines));
+  Result := True;
+end;
+
+function TuiSession.HoverTarget: THoverTarget;
+begin
+  Result := FHoverTarget;
+end;
+
+function TuiSession.HoverViewRow: Integer;
+begin
+  Result := FHoverY;
+end;
+
+function TuiSession.HoverViewCol: Integer;
+begin
+  Result := FHoverX;
 end;
 
 { S21 主区滚动条槽位 rect（可滚时才有意义；Render 每帧记录） }
@@ -701,26 +866,19 @@ end;
   复制该图源码；根块 → 折叠摘要行展开 / 其余打开模态 }
 procedure TuiSession.ModalActionAtRow(AX, AY: Integer);
 var
-  LRow, LCol: Integer;
   LBlock, LRoot: Integer;
   LI: Integer;
   Fx: array[0..3] of TTuiEffect;
   LIsFolded: Boolean;
   LLocal: Integer;
   LAff: Integer;
+  LCol: Integer;
   LBlk: TScrollbackBlock;
 begin
-  if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, LCol) then
-    Exit;
-  if LRow < 0 then
-    Exit;
-  LBlock := FModel.BlockIndexForLogicalRow(LRow);
-  if LBlock < 0 then
+  { 刀 44：行/列映射抽 LocateViewPos 单源（与 hover 同判定，逐点等价） }
+  if not LocateViewPos(AX, AY, LBlock, LLocal, LCol) then
     Exit;
   { 刀 37：mermaid affordance 行单击 [Copy Source] 区间 → 复制该图源码 }
-  LLocal := LRow;
-  for LI := 0 to LBlock - 1 do
-    Dec(LLocal, System.Length(FModel.BlockAt(LI).Lines));
   LBlk := FModel.BlockAt(LBlock);
   LAff := TuiMermaidAffordHit(LBlk, LLocal, LCol);
   if LAff >= 0 then
@@ -1951,6 +2109,9 @@ begin
     ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
       '▼ ' + IntToStr(FUnseenRows) + ' new（Ctrl+L 回底）',
       ThemeStyleFocus(FTheme));
+  { 刀 44：hover 高亮后置（RenderSel 之后——不改文本只改样式，
+    diff 按 cell 比对自然出补丁；滚动后位置不再命中 → 高亮消失） }
+  ApplyHoverHighlight(ABuf, ALayout);
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；

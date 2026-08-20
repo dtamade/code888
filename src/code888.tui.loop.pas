@@ -235,8 +235,14 @@ var
   N, I: Integer;
   LMap: TTuiInputMap;
 begin
-  { S45：一切外部输入都可能改变画面 → 下帧全量重渲 }
-  FNeedRedraw := True;
+  { S45：一切外部输入都可能改变画面 → 下帧全量重渲。
+    刀 44 例外：mkMoved（hover 高频）以会话判定为准——hover 目标/行
+    未变不重渲（按钮内/空白区移动零重绘，防 1003 全运动跟踪事件风暴；
+    grok mouse.rs 同纪律：hover 状态变才重渲）。 }
+  if (Ev.Kind = evMouse) and (Ev.Mouse.Kind = mkMoved) then
+    FNeedRedraw := False
+  else
+    FNeedRedraw := True;
   case Ev.Kind of
     evKey:
       begin
@@ -271,9 +277,12 @@ begin
       end;
     evMouse:
       begin
-        { S23：全部鼠标语义（文本选择/滚动条/滚轮/模态点击）交会话 }
-        FSession.ApplyMouse(Ev.Mouse.Kind, Ev.Mouse.Button,
-          Integer(Ev.Mouse.X), Integer(Ev.Mouse.Y), Int64(ElapsedMs));
+        { S23：全部鼠标语义（文本选择/滚动条/滚轮/模态点击）交会话；
+          刀 44：mkMoved 的 ApplyMouse 返回「hover 变化」——会话判定
+          已收紧，此处按结果合并（其余事件恒 True 不变） }
+        if FSession.ApplyMouse(Ev.Mouse.Kind, Ev.Mouse.Button,
+          Integer(Ev.Mouse.X), Integer(Ev.Mouse.Y), Int64(ElapsedMs)) then
+          FNeedRedraw := True;
       end;
   end;
 end;
