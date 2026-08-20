@@ -229,6 +229,88 @@ begin
   Sess.Render(B);
   C := B.CellAt(kMermaidButtonCol, LRow);
   CheckTrue(mbBold in C^.Modifier, 're-hover button bold');
+  { 刀 45：纵向离开（按钮行 → 下一行普通行）——旧加亮行需经 FHoverBtnRow
+    记账剥净（横向离开同行可原地剥；此场景修复前滞留 stale bold） }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, kMermaidButtonCol, LRow + 1, 5500),
+    'vertical leave requests redraw');
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'vertical leave no target');
+  Sess.Render(B);
+  C := B.CellAt(kMermaidButtonCol, LRow);
+  CheckTrue(not (mbBold in C^.Modifier), 'no bold after vertical leave');
+  B.Free;
+  Sess.Free;
+end;
+
+{ 刀 45：tall 模式（hcTall TopPad=1）鼠标「屏幕绝对坐标 → 视口相对坐标」换算。
+  布局：100x50 → TopPad=1，滚动区屏幕行 1..(1+FViewH)——屏幕行 1 = 视口行 0。修复前：屏幕 Y 被当视口 Y → 选区/拖选/hover/模态单击系统性偏
+  1 行（刀 44 挂账收口）；滚动条槽位 rect 同步改视口系（原屏幕系自洽、双系
+  并存是隐患——改后全管线单约定）。锚 grok `app/mouse.rs`：事件保持屏幕
+  坐标、命中处按区域 rect 换算（mouse.row - area.y）；code888 单鼠标区域 →
+  入口单点换算等价更集中。 }
+procedure TestTallMouseMapping;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LRow, I: Integer;
+  C: PCell;
+  LSrc: string;
+begin
+  { ① 拖选映射：屏幕 (0,1)→(4,2) = 视口 (0,0)→(4,1) = 逻辑行 0 列 0 →
+    行 1 列 4（选区 head 包含式——拖满两行） }
+  Sess := MakeSession('line0'#10'line1'#10'line2');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 50), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 4, 2, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 2, 1020);
+  CheckEqual('line0'#10'line1', Sess.SelectionText,
+    'tall: screen row maps to viewport row (drag)');
+  B.Free;
+  Sess.Free;
+
+  { ② hover 映射：affordance 按钮视口行 LRow → 屏幕行 LRow+1；渲染高亮落
+    buffer 行 = TopPad + 视口行 = LRow+1 }
+  Sess := MakeMermaidSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 50), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LRow := Sess.Model.BlockAt(0).MermaidAffords[0].Row;
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, kMermaidButtonCol, LRow + 1, 5000),
+    'tall: enter button at screen row LRow+1 requests redraw');
+  CheckEqual(Ord(htMermaidButton), Ord(Sess.HoverTarget), 'tall hover target');
+  CheckEqual(LRow, Sess.HoverViewRow, 'tall hover view row');
+  Sess.Render(B);
+  C := B.CellAt(kMermaidButtonCol, LRow + 1);
+  CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'tall hover bold at screen row');
+  CheckTrue((C <> nil) and (mbUnderlined in C^.Modifier),
+    'tall hover underline at screen row');
+  { 离开：屏幕 LRow+2（视口 LRow+1，普通行）→ 目标清空 + 剥修饰 }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 3, LRow + 2, 5100),
+    'tall: leave to plain row requests redraw');
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'tall plain row no target');
+  Sess.Render(B);
+  C := B.CellAt(kMermaidButtonCol, LRow + 1);
+  CheckTrue((C <> nil) and not (mbBold in C^.Modifier), 'tall no bold after leave');
+  B.Free;
+  Sess.Free;
+
+  { ③ 滚动条：50 行内容 → 槽位激活；槽位 rect 视口系（Y=0 = 滚动区首行）；
+    屏幕行 11（视口 10 = thumb 内）按下 → 拖到屏幕 21 → 离 follow 并滚动 }
+  LSrc := '';
+  for I := 0 to 49 do
+    LSrc := LSrc + 'l' + IntToStr(I) + #10;
+  Sess := MakeSession(LSrc);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 50), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ScrollbarTrack.Height > 0, 'tall: scrollbar active');
+  CheckEqual(0, Sess.ScrollbarTrack.Y, 'tall: track rect viewport-relative');
+  CheckTrue(Sess.ScrollTrackAt(99, 0), 'tall: track top at viewport row 0');
+  CheckTrue(Sess.ScrollTrackAt(99, Sess.ScrollbarTrack.Height - 1),
+    'tall: track bottom at last viewport row');
+  Sess.ApplyMouse(mkDown, mbLeft, 99, 11, 6000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 99, 21, 6010);
+  Sess.ApplyMouse(mkUp, mbLeft, 99, 21, 6020);
+  CheckEqual(Ord(smFixed), Ord(Sess.State.View.Mode), 'tall: drag leaves follow');
+  CheckTrue(Sess.State.View.Offset > 0, 'tall: scrollbar drag scrolls');
   B.Free;
   Sess.Free;
 end;
@@ -241,6 +323,7 @@ begin
   T.Test('wrap segment mapping', @TestWrapMapping);
   T.Test('render inverted runs', @TestRenderInvert);
   T.Test('mermaid hover state + highlight (k44)', @TestHoverMermaid);
+  T.Test('tall-mode mouse view mapping (k45)', @TestTallMouseMapping);
 
   if not T.Run then
     Halt(1);

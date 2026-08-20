@@ -96,13 +96,15 @@ type
     FState: TTuiState;
     FTheme: TTuiTheme;
     FViewH: Integer;                { 滚动区高（上次 Render 布局；PageUp 用） }
+    FViewTop: Integer;              { 刀 45：滚动区屏幕首行（上次 Render 布局；
+                                      tall TopPad=1 否则 0）——鼠标屏幕 Y → 视口 Y 换算基准 }
     { S13b 文本选择交互态（不进 reducer：临时鼠标状态，无命令语义） }
     FSelection: TTextSelection;
     FSelActive: Boolean;
     FScrollDrag: Boolean;             { S21 滚动条拖拽会话中 }
     FScrollDragHit: TuiScrollHit;    { S21 本次按下命中（mkUp 间保持） }
     FScrollbarActive: Boolean;        { S21 本帧滚动条可滚（visible<total） }
-    FScrollbarTrack: TRect;           { S21 本帧槽位 rect（Render 记录） }
+    FScrollbarTrack: TRect;           { S21 本帧槽位 rect（视口坐标：Y=0 = 滚动区首行；Render 记录） }
     FClickCount: Integer;           { 连击次数（双击=2 / 三击=3） }
     FLastClickMs: Int64;
     FLastDownPos: TPosition;
@@ -134,6 +136,9 @@ type
     FHoverX: Integer;
     FHoverY: Integer;
     FHoverTarget: THoverTarget;
+    FHoverBtnRow: Integer;      { 刀 45：上次渲染实际加亮的按钮视口行（-1 = 无）。
+                                  纵向离开/滚动失效时剥旧行用——横向离开同行可
+                                  原地剥，纵向离开必须记账才能剥干净 }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
@@ -160,6 +165,9 @@ type
     { 刀 44：渲染后置高亮——hover 落在 affordance 按钮 → 按钮段
       BOLD+UNDERLINED（锚 grok paint_diagram_affordances）。 }
     procedure ApplyHoverHighlight(ABuf: TBuffer; const ALayout: TTuiLayout);
+    { 刀 45：剥掉「上次实际加亮的按钮行」的修饰（FHoverBtnRow 渲染记账；
+      纵向离开/滚动失效路径用——仍须验证该行还是 affordance 行，防覆写） }
+    procedure StripHoverButton(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
     procedure ApplyMouseDrag(AX, AY: Integer);
     procedure ApplyMouseUp(ANowMs: Int64);
@@ -259,8 +267,9 @@ type
       成功替换 composer 全文（IInputEditor Undo 可恢复），失败保留原文 + 提示） }
     procedure SetOptimizeResult(const AText: string; AOk: Boolean);
 
-    { S13b 鼠标选择（AX/AY = 滚动区视口内 0-based 坐标；ANowMs = 毫秒时钟，
-      双击/三击判定；释放时 smWordSelect 模式自动复制 SelText 到 FClipboard）。
+    { S13b 鼠标选择（AX/AY = 屏幕 0-based 坐标——core SGR 1-based 已转 0-based；
+      内部按滚动区屏幕首行换算为视口坐标；ANowMs = 毫秒时钟，双击/三击判定；
+      释放时 smWordSelect 模式自动复制 SelText 到 FClipboard）。
       刀 44：返回「画面可能已变 → 需要重渲」；mkMoved（hover）只在目标/行
       变化时返回 True（S45：高频运动事件不触发无谓重渲），其余恒 True。 }
     function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
@@ -345,6 +354,7 @@ begin
   FHoverX := -1;
   FHoverY := -1;
   FHoverTarget := htNone;
+  FHoverBtnRow := -1;
   FScrollCtrl := TuiScrollCtrl.Create;
 end;
 
@@ -533,6 +543,13 @@ var
 begin
   { S45 基调：外部输入默认「画面可能已变」→ 返回重渲；mkMoved 例外收紧。 }
   Result := True;
+  { 刀 45：终端鼠标坐标 = 屏幕绝对（core SGR 1-based → 0-based；滚动区
+    可能不从屏幕行 0 开始——tall TopPad=1）。鼠标管线（选区/拖选/连击/
+    hover/模态单击/滚动条）统一「视口相对 Y」（0 = 滚动区首行）——入口
+    一次性换算，下游零改动。normal 模式 TopPad=0 两者相等（行为不变）。
+    锚 grok app/mouse.rs：事件保持屏幕坐标、命中处按区域 rect 换算
+    （mouse.row - area.y）；code888 单鼠标区域 → 入口单点换算等价更集中。 }
+  AY := AY - FViewTop;
   { 刀 44：mkMoved（纯运动，mbNone）——hover 状态机。
     命中目标/行变化才返回 True（按钮内移动/空白区移动零重绘，防
     1003 全运动跟踪的事件风暴）。与 ModalActionAtRow 同源命中测试。 }
@@ -625,7 +642,11 @@ end;
   若只在命中时写，离开按钮后旧 bold 会滞留（RenderSel 判定行未变不重画）；
   剥/加对称后任意状态自愈，diff 按 cell 比对只在真实变化时出补丁。
   只允许作用在 affordance 行（列无关先行判定）——防把按钮文本覆写到
-  任意行。 }
+  任意行。
+  刀 45 深化：hover 离开按钮行（纵向移出/滚动失效/按钮间跳移）→ 先经
+  StripHoverButton 剥「上次实际加亮的按钮行」（FHoverBtnRow 渲染记账——
+  横向离开同行可原地剥，纵向离开旧行必须记账才能剥干净；tall 门测 ②
+  首轮断言红暴露）。 }
 procedure TuiSession.ApplyHoverHighlight(ABuf: TBuffer;
   const ALayout: TTuiLayout);
 var
@@ -639,29 +660,44 @@ begin
   { 从未有过鼠标事件 → 无高亮可维护（base 样式已在 RenderSel 画好） }
   if (FHoverX < 0) or (FHoverY < 0) then
     Exit;
-  if (FHoverY < 0) or (FHoverY >= ALayout.Scrollback.Height) then
+  { 当前位置无法定位（滚动后不再命中/滚动区外）→ 剥旧加亮行 }
+  if (FHoverY < 0) or (FHoverY >= ALayout.Scrollback.Height) or
+    (not LocateViewPos(FHoverX, FHoverY, LBlock, LLocal, LCol)) then
+  begin
+    StripHoverButton(ABuf, ALayout);
     Exit;
-  { 渲染时重新定位（滚动后鼠标位置不再命中 → 剥掉旧高亮） }
-  if not LocateViewPos(FHoverX, FHoverY, LBlock, LLocal, LCol) then
-    Exit;
+  end;
   LBlk := FModel.BlockAt(LBlock);
   if not TuiIsMermaidAffordRow(LBlk, LLocal) then
+  begin
+    { 当前位置不是 affordance 行（纵向离开/普通行）→ 剥旧加亮行 }
+    StripHoverButton(ABuf, ALayout);
     Exit;
+  end;
   if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
     LTarget := htMermaidButton
   else
     LTarget := htNone;
+  { 旧加亮行 ≠ 当前行（按钮间跳移/纵向移回其他 affordance 行）→ 先剥旧 }
+  if (FHoverBtnRow >= 0) and (FHoverBtnRow <> FHoverY) then
+    StripHoverButton(ABuf, ALayout);
   LRow := FHoverY + ALayout.Scrollback.Y;
   LBX := ALayout.Scrollback.X + kMermaidButtonCol;
   LBtnW := System.Length(kMermaidButtonText);   { ASCII：字节数 = 显示宽 }
   LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
   if LRight - LBX < 1 then
+  begin
+    FHoverBtnRow := -1;
     Exit;
+  end;
   if LBX + LBtnW > LRight then
     LBtnW := LRight - LBX;   { 视口截断：只高亮可见前缀（不溢写右栏） }
   LCell := ABuf.CellAt(LBX, LRow);
   if LCell = nil then
+  begin
+    FHoverBtnRow := -1;
     Exit;
+  end;
   LStyle := Default(TStyle);
   LStyle.Fg := LCell^.Fg;
   LStyle.Bg := LCell^.Bg;
@@ -679,11 +715,73 @@ begin
     LStyle.SubMod := [mbBold, mbUnderlined];
   end;
   ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
+  if LTarget = htMermaidButton then
+    FHoverBtnRow := FHoverY
+  else
+    FHoverBtnRow := -1;
+end;
+
+{ 刀 45：剥掉「上次实际加亮的按钮行」的 BOLD+UNDERLINED（FHoverBtnRow
+  记账）。行可能已滚动/内容变化：仅当该视口行仍定位到 affordance 行才剥
+  （防把按钮文本覆写到任意行——内容已变的行由文本键行缓存失效自然重绘，
+  无需剥）。剥后清记账（-1）。 }
+procedure TuiSession.StripHoverButton(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+var
+  LBlock, LLocal, LCol: Integer;
+  LRow, LBX, LBtnW, LRight: Integer;
+  LStyle: TStyle;
+  LCell: PCell;
+  LBlk: TScrollbackBlock;
+begin
+  if FHoverBtnRow < 0 then
+    Exit;
+  if FHoverBtnRow >= ALayout.Scrollback.Height then
+  begin
+    FHoverBtnRow := -1;
+    Exit;
+  end;
+  if not LocateViewPos(0, FHoverBtnRow, LBlock, LLocal, LCol) then
+  begin
+    FHoverBtnRow := -1;
+    Exit;
+  end;
+  LBlk := FModel.BlockAt(LBlock);
+  if not TuiIsMermaidAffordRow(LBlk, LLocal) then
+  begin
+    FHoverBtnRow := -1;   { 行不再是 affordance 行 → 放弃（重绘自愈） }
+    Exit;
+  end;
+  LRow := FHoverBtnRow + ALayout.Scrollback.Y;
+  LBX := ALayout.Scrollback.X + kMermaidButtonCol;
+  LBtnW := System.Length(kMermaidButtonText);
+  LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
+  if (LRight - LBX < 1) or (LBX + LBtnW > LRight) then
+    LBtnW := LRight - LBX;
+  if LBtnW < 1 then
+  begin
+    FHoverBtnRow := -1;
+    Exit;
+  end;
+  LCell := ABuf.CellAt(LBX, LRow);
+  if LCell = nil then
+  begin
+    FHoverBtnRow := -1;
+    Exit;
+  end;
+  LStyle := Default(TStyle);
+  LStyle.Fg := LCell^.Fg;
+  LStyle.Bg := LCell^.Bg;
+  LStyle.Ul := LCell^.Ul;
+  LStyle.AddMod := [];
+  LStyle.SubMod := [mbBold, mbUnderlined];
+  ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
+  FHoverBtnRow := -1;
 end;
 
 { 刀 44：视口坐标 → 块 + 块内逻辑行 + 列（ModalActionAtRow/hover 共用
-  单源映射）。行映射与既有单击路径逐点一致（含既有 Scrollback.Y=0
-  约定——tall 模式 TopPad 偏移为刀 44 发现的既有潜在问题，见挂账）。 }
+  单源映射）。AX/AY = 视口相对坐标（0 = 滚动区首行）——入口换算见
+  ApplyMouse（刀 45 收口 tall 模式 TopPad 偏移，全管线统一视口系）。 }
 function TuiSession.LocateViewPos(AX, AY: Integer; out ABlock, ALocal,
   ACol: Integer): Boolean;
 var
@@ -691,6 +789,10 @@ var
   LI: Integer;
 begin
   Result := False;
+  { 刀 45：视口界（与 MouseToLogical 同界）——滚动区外（工作台/状态行区）
+    不映射到屏幕外内容行（防 hover/单击误中视口外行） }
+  if (AY < 0) or (AY >= FViewH) then
+    Exit;
   if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, ACol) then
     Exit;
   if LRow < 0 then
@@ -725,7 +827,8 @@ begin
   Result := FScrollbarTrack;
 end;
 
-{ S21 槽位命中判定：滚动条活动且点击在槽位列内 }
+{ S21 槽位命中判定：滚动条活动且点击在槽位列内（AX/AY = 视口坐标，
+  与鼠标管线同系——刀 45） }
 function TuiSession.ScrollTrackAt(AX, AY: Integer): Boolean;
 var
   L: TRect;
@@ -3334,6 +3437,7 @@ begin
   L := TuiLayout(ABuf.Width, ABuf.Height, FState.PanelsVisible,
     FEditor.LineCount);
   FViewH := L.Scrollback.Height;
+  FViewTop := L.Scrollback.Y;   { 刀 45：滚动区屏幕首行（鼠标换算基准） }
   { S21：自动隐藏（§4）——可见 >= 总行 → 滚动条不渲染，槽位回收给内容
     （内容全宽）；否则右侧 1 列给滚动条，wrap 宽 -1 }
   LTotal := FModel.TotalRows;
@@ -3343,7 +3447,9 @@ begin
     FModel.SetWrapWidth(ABuf.Width - 1);
     LTrack := TRect.Make(L.Scrollback.X + L.Scrollback.Width - 1,
       L.Scrollback.Y, 1, L.Scrollback.Height);
-    FScrollbarTrack := LTrack;
+    { 刀 45：槽位 rect 与鼠标同系——命中测试存视口坐标（Y=0 = 滚动区首行）；
+      渲染（FScrollCtrl.Render）仍用 buffer 坐标 LTrack }
+    FScrollbarTrack := TRect.Make(LTrack.X, 0, 1, LTrack.Height);
   end
   else
   begin
