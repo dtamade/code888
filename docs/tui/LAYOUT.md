@@ -296,6 +296,17 @@ hover 语义（刀 44）：core `TTerminalOptions` 默认 `tmMouseFull`（DECSET
 （命中 AddMod BOLD+UNDERLINED / 未命中 SubMod 剥——renderer 行缓存以文本为
 键，样式变化不失效缓存，剥/加对称防滞留高亮）。
 
+坐标约定（刀 45）：终端鼠标事件 = 屏幕绝对 0-based（core SGR 1-based → 0-based）。
+`TuiSession.ApplyMouse` 入口按滚动区屏幕首行（`Scrollback.Y`，tall TopPad=1 否则 0）
+**一次性换算为视口相对 Y**——选区/拖选/连击/hover/模态单击/滚动条槽位全管线统一
+视口系（0 = 滚动区首行）；滚动条槽位 rect 同系存储（Render 记录；渲染仍用 buffer
+坐标）。normal 模式两者相等（行为不变）；tall 模式修复系统性偏 1 行（刀 44 挂账
+收口；锚 grok `app/mouse.rs`：事件保持屏幕坐标、命中处按区域 rect
+`mouse.row - area.y` 换算——code888 单鼠标区域 → 入口单点换算等价更集中）。
+hover 纵向离开（按钮行 → 下行普通行）经 `FHoverBtnRow` 渲染记账 + `StripHoverButton`
+剥旧加亮行（横向离开同行原地剥；纵向离开必须记账，剥前仍验证该行是 affordance
+行防覆写）。
+
 composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`CursorCol`），
 **无列→光标逆映射**。S13 需实现全角感知的列→字符索引映射
 （可用二分 + core `ColWidthUpTo`；列为 core 反哺候选）。
