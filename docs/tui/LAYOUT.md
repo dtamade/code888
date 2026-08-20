@@ -286,7 +286,7 @@ end;
 | 左键按下（composer 区） | 移动输入光标（见下） |
 | 滚轮 | scrollback 滚动 3 行；Shift+滚轮横向 |
 | Shift+拖选 | 扩选（键盘锚定，不触发释放复制） |
-| 鼠标移动（无键） | **hover 高亮（刀 44）**：mermaid affordance `[Copy Source]` 按钮 BOLD+UNDERLINED（锚 grok `paint_diagram_affordances` button_hover）；目标/行未变不重渲（S45：1003 全运动跟踪事件风暴防护） |
+| 鼠标移动（无键） | **hover 高亮（刀 44）**：mermaid affordance `[Copy Source]` 按钮 BOLD+UNDERLINED（锚 grok `paint_diagram_affordances` button_hover）；目标/行未变不重渲（S45：1003 全运动跟踪事件风暴防护）；**链接 hover（刀 46）**：命中 OSC 8 链接 span 加粗强调（scan 单写入者全量重写；跨链接移动重渲） |
 
 hover 语义（刀 44）：core `TTerminalOptions` 默认 `tmMouseFull`（DECSET 1003+1006）
 早已请求全运动跟踪，parser 已产 `mkMoved`（SGR bit5+button=3，mbNone）——code888
@@ -295,6 +295,14 @@ hover 语义（刀 44）：core `TTerminalOptions` 默认 `tmMouseFull`（DECSET
 目标/行变化才请求重渲；渲染后置 `ApplyHoverHighlight` 剥/加对称幂等写按钮段
 （命中 AddMod BOLD+UNDERLINED / 未命中 SubMod 剥——renderer 行缓存以文本为
 键，样式变化不失效缓存，剥/加对称防滞留高亮）。
+
+链接 hover（刀 46）：`TuiScanLinksHover` 是链接样式**唯一写入者**——loop 在 session.Render
+之后每帧带 hover 坐标（`HoverBufferRow/Col` = 视口 + `FViewTop` → buffer 绝对，无 hover
+= -1/-1）全量重写所有链接 cell：命中 +Bold、未命中 -Bold（都保留下划线 + Link 色）——
+天然自愈无滞留、无旧行记账（剥 mbBold 安全：src 里 mbBold 只被 hover 机制使用、渲染器
+不产 bold、按钮 hover 在非链接 cell）。事件时命中判定走 `FLinkSpans`（loop scan 后注入，
+滞后一帧自校正）+ `FHoverLinkIdx` 跨链接移动重渲（同行目标/行都变，仅凭目标+行判定
+会漏）；与按钮 hover 同交互语言（目标/行未变不重渲），OSC 8 包裹由输出层保持完整。
 
 坐标约定（刀 45）：终端鼠标事件 = 屏幕绝对 0-based（core SGR 1-based → 0-based）。
 `TuiSession.ApplyMouse` 入口按滚动区屏幕首行（`Scrollback.Y`，tall TopPad=1 否则 0）
