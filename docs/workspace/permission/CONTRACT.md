@@ -140,15 +140,17 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
   - 命令首 token 必须**字面 `'git'`**；path-qualified（`/usr/bin/git`）→ `grUnsafe`（「不同二进制不得搭车只读快路径」，锚 grok fail-closed）。
   - 子命令**精确命中** 21 只读动词表（status/branch/log/diff/ls-files/show/rev-parse/blame/grep/describe/merge-base/check-ignore/check-attr/cat-file/ls-tree/show-ref/for-each-ref/rev-list/name-rev/count-objects/shortlog，锚 grok `SAFE_GIT_SUBCOMMANDS`）→ 候选；**唯一缩写不在表**（`git sta`）→ `grUnsafe`（fail-closed）。
   - 危险选项表：`--filters`/`--textconv`/`--output`/`--ext-diff`/`--open-files-in-pager`，**唯一缩写前缀**（`--text` → `--textconv`，≥3 字符，`=` 前截断）命中即 `grUnsafe`（锚 grok `GIT_QUERY_UNSAFE_OPTIONS` + `git_query_option_is_unsafe`）；`git grep` 短附加 `-O<cmd>`/`-O` 特判（锚 grok 特判）。
-  - 全局参数扫描（子命令前）：仅 `--no-pager`/`-P` 建模良性；`-c`/`--config-env`/`--git-dir`/`--work-tree`/`--` 及一切未建模选项 → `grUnsafe`（config 注入/仓库重定向/未知 → fail-closed，锚 grok `git_safe_query_verb_index` 未建模 None）；**`-C` 也按重定向 fail-closed**——严于 grok（grok 依赖环境扫描跟踪 `-C` 目标仓库；code888 环境扫描挂账未落地，`-C` 目标无法保证扫描）。
+  - 全局参数扫描（子命令前）：仅 `--no-pager`/`-P` 建模良性；`-c`/`--config-env`/`--git-dir`/`--work-tree`/`--` 及一切未建模选项 → `grUnsafe`（config 注入/仓库重定向/未知 → fail-closed，锚 grok `git_safe_query_verb_index` 未建模 None）；**`-C` 也按重定向 fail-closed**——严于 grok（grok 依赖环境扫描跟踪 `-C` 目标仓库；code888 环境扫描已覆盖会话根（刀 42），但 **`-C` 目标仓库的命令级跟踪未建模** → `-C` 仍一律 grUnsafe，挂账见下）。
   - 无子命令（`git`/`git --version`）→ `grUnsafe`。
-- **上下文新字段 `GitConfigStatus: TGitConfigStatus`**（gcsUnknown/gcsClean/gcsRisky，0 值 gcsUnknown）：环境仓库配置执行风险，**上层在有 IO 的上下文扫描后填充**（pattern 同 §4.6 canonical_root；挂账见下）。只影响 git 主名裁决。
+- **上下文新字段 `GitConfigStatus: TGitConfigStatus`**（gcsUnknown/gcsClean/gcsRisky，0 值 gcsUnknown）：环境仓库配置执行风险，**上层在有 IO 的上下文扫描后填充**（pattern 同 §4.6 canonical_root——permission 不调 IO，不变量 §5 不变）。
+- **环境仓库配置扫描（刀 42 落地，2026-08-20）**：runtime 新增公开 `ScanGitRepoConfigStatus(ARoot): TGitConfigStatus`（libgit2 `DiscoverRepository` → `ConfigEntries`（include/includeIf/worktree 解析合并视图，core k42 反哺）→ 逐条 `GitConfigEntryIsExecRisk` 纯谓词判定；**语义**：空根 → `gcsUnknown`（未扫描）；非 git 目录（discover 未命中）→ `gcsClean`（锚 grok 未命中 = false）；发现命中但打开失败 / 任何异常 → `gcsRisky` fail-closed（锚 grok 其他错误 = true）；无风险键 → `gcsClean`）。**纯谓词 `GitConfigEntryIsExecRisk(Name, Value)`** 风险键集（锚 grok `local_git_config_entry_is_exec`）：`core.fsmonitor` 非 git 布尔字面量（true/yes/on/1/false/no/off/0）非空值 = 命令路径；`diff.external`；`diff.<driver>.command/.textconv/.external`；`alias.<21 表动词> = !cmd`（只遮蔽只读快路径的 alias 才算风险；写动词 alias 不遮蔽本门）。**注入单点**：`TRuntime.SetPermissionContext` 钩子——调用方显式填 `gcsClean/gcsRisky` 则尊重；`gcsUnknown` 且会话根非空 → 钩子扫描会话根填充（cli analyze/TUI/server 三入口都经此单点，装配前自动补扫描）；只读诊断 `PermissionGitConfigStatus`。**只读快路径覆盖率对齐 grok**（grok 对会话根 `local_repo_config_has_exec_risk`）。
 - **`StrategyExec` git 门**（allowlist 命中后、一般 Exec「白名单即门」语义不动）：
   - `grUnsafe` → 放行但 **`need_confirm := True`（即使 `Trusted`）**——锚 codex unless-trusted；`--allow exec`（M11 class override）在前置分支整类放行 = codex「显式执行策略规则」。
   - `grReadOnly` → `gcsClean` 才维持原语义（Trusted 免确认）；`gcsUnknown`（未扫描，默认 fail-closed）/`gcsRisky` → `need_confirm := True`。
   - `grNotGit` → 不变。denylist/命令链/空命令/白名单未命中依次在前（原顺序不动）；read-only profile 的 Exec **整类拒绝**在本策略之前（§4.7），不受影响。
 - **`need_confirm` 消费**：runtime 审批流已接线（`Decision.NeedConfirm → 审批`，S10 审批流程）——本门是真实安全修复而非仅数据面。
-- 挂账：**环境仓库配置扫描**（core.git config 读取反哺 + cli/TUI/server 三入口接线生产 `GitConfigStatus`；落地后 `-C` 恢复 grok 语义、只读快路径覆盖率对齐 grok）。
+- 挂账清项（刀 42）：**环境仓库配置扫描** ✅（core.git `ConfigEntries` 反哺 k42/k42b + runtime `ScanGitRepoConfigStatus` + `SetPermissionContext` 钩子三入口接线；只读快路径覆盖率对齐 grok）。
+- 挂账新增（刀 42）：**`-C` 目标仓库命令级扫描**——恢复 grok 语义需命令级解析 `-C <dir>` 目标并逐命令对该仓库单独扫描；现状 `-C` 一律 `grUnsafe` fail-closed（安全不降级，只牺牲快路径）。
 
 ## 5. 错误契约
 

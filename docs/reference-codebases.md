@@ -130,11 +130,12 @@
 
 **Exec git 命令风险门对照（D-Deep8，2026-08-20 实证，锚 codex #39524 + grok exec_risk.rs）：**
 
-| | codex（3b45c2906 最新） | grok-build（19d42e3 最新） | code888（刀 41） |
+| | codex（3b45c2906 最新） | grok-build（19d42e3 最新） | code888（刀 41+42） |
 |--|------------------------|--------------------------|------------------|
 | git 安全分类 | **git 整类移出 known-safe**（`is_safe_command.rs`：`Some("git") => false`）——仓库配置能让只读 git 命令执行 helper（fsmonitor/filter/diff 驱动/alias=!），参数不足以建立信任；`unless-trusted` 策略下 git 一律要审批，除非显式执行策略规则 | 子命令级：`SAFE_GIT_SUBCOMMANDS` 21 只读动词（status/branch/log/diff/show/rev-parse/blame/grep/…）+ `GIT_QUERY_UNSAFE_OPTIONS` 危险选项表（`--filters`/`--textconv`/`--output`/`--ext-diff`/`--open-files-in-pager`，唯一缩写前缀 fail-closed）+ `git grep -O<cmd>` 特判 + 全局参数扫描（`-c`/`--config-env`/`--git-dir`/`--work-tree` 重定向 fail-closed；`-C`/`--no-pager`/`-P` 建模良性）+ **环境仓库配置扫描**（libgit2 读 `.git/config`/config.worktree/include/includeIf：core.fsmonitor/diff.*.textconv/alias.<safe>=!cmd 命中即风险） | **纯函数 `GitCommandRisk`**（21 动词精确命中 + 危险选项表 + 缩写前缀 fail-closed + grep `-O` 特判 + 全局扫描）+ 上下文字段 `GitConfigStatus`（gcsUnknown/gcsClean/gcsRisky，0 值未扫描 = 按风险 fail-closed，模式同 D-Deep6 canonical_root：permission 不调 IO，上层填）；`grUnsafe` → 强制 need_confirm（即使 Trusted，锚 codex unless-trusted；`--allow exec` 显式授权 = codex 显式执行策略规则） |
-| 差异取舍 | codex 整类移除无子命令粒度（简单但把 status/diff/log 也误伤）；grok 粒度最细但环境扫描是 IO 面 | grok `-C` 建模良性依赖环境扫描跟踪目标仓库；code888 扫描未落地前 `-C` 按重定向 fail-closed | 只读快路径（read-only 子命令 + gcsClean）保留，未扫描默认确认——两锚中间点，fail-closed 优先 |
-| 挂账 | — | 环境仓库配置扫描（core.git config 读取反哺 + 上层 IO 接线生产 gcsClean/gcsRisky；落地后 `-C` 恢复 grok 语义） | 同左 |
+| 环境仓库配置扫描 | 无（git 已整类移出，无需扫描粒度） | `local_repo_config_has_exec_risk`（libgit2 合并视图：discover 未命中 = clean、其他错误 = fail-closed risky、逐条 `local_git_config_entry_is_exec`：core.fsmonitor 非布尔 / diff.external / diff.<x>.command|textconv|external / alias.<safe verb>=!cmd） | **刀 42 落地**：core.git `ConfigEntries` 反哺（k42 835fa3d28 + facade 再导出 k42b be9ba4153）+ 纯谓词 `GitConfigEntryIsExecRisk`（同 grok 键集；空值恒 False；fsmonitor 布尔字面量 true/yes/on/1/false/no/off/0 免风险；alias 只遮蔽 21 表动词；credential.helper 不纳入——只读本地动词不触发网络 credential，与 grok 同集）+ runtime `ScanGitRepoConfigStatus`（空根 unknown / 非 git clean / 打开失败与异常 risky fail-closed）+ `SetPermissionContext` 钩子单点（三入口 cli/TUI/server 装配前自动补扫描；显式 gcsClean/gcsRisky 尊重） |
+| 差异取舍 | codex 整类移除无子命令粒度（简单但把 status/diff/log 也误伤）；grok 粒度最细但环境扫描是 IO 面 | grok `-C` 建模良性依赖环境扫描跟踪目标仓库；code888 环境扫描已覆盖会话根（刀 42），但 **`-C` 目标仓库命令级跟踪未建模** → `-C` 仍一律 fail-closed | 只读快路径（read-only 子命令 + gcsClean）保留，未扫描默认确认——两锚中间点，fail-closed 优先；扫描语义逐条对齐 grok（非 git clean / 其他错误 risky / include 解析） |
+| 挂账 | — | — | **`-C` 目标仓库命令级扫描**（恢复 grok `-C` 语义需命令级解析 `-C <dir>` 并逐命令扫描；现状一律 grUnsafe fail-closed，安全不降级只牺牲快路径） |
 
 ### 3.4 Worktree / 多工作区
 
