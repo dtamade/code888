@@ -1231,6 +1231,186 @@ begin
   CheckTrue(Dec.NeedConfirm, 'allow under read-only still confirms (trusted=false)');
 end;
 
+procedure TestGitCommandRisk;
+begin
+  { 非 git → grNotGit }
+  CheckEqual(Ord(GitCommandRisk('')), Ord(grNotGit), 'empty not git');
+  CheckEqual(Ord(GitCommandRisk('ls -la')), Ord(grNotGit), 'ls not git');
+  CheckEqual(Ord(GitCommandRisk('echo hi')), Ord(grNotGit), 'echo not git');
+  { path-qualified git → grUnsafe（不同二进制不得搭车只读快路径）}
+  CheckEqual(Ord(GitCommandRisk('/usr/bin/git status')), Ord(grUnsafe),
+    'path-qualified git unsafe');
+  CheckEqual(Ord(GitCommandRisk('/tmp/evil/git status')), Ord(grUnsafe),
+    'arbitrary path git unsafe');
+  { 只读子命令（21 表精确命中）→ grReadOnly }
+  CheckEqual(Ord(GitCommandRisk('git status')), Ord(grReadOnly), 'status');
+  CheckEqual(Ord(GitCommandRisk('git log --oneline')), Ord(grReadOnly), 'log');
+  CheckEqual(Ord(GitCommandRisk('git diff HEAD')), Ord(grReadOnly), 'diff');
+  CheckEqual(Ord(GitCommandRisk('git show HEAD')), Ord(grReadOnly), 'show');
+  CheckEqual(Ord(GitCommandRisk('git rev-parse --git-dir')), Ord(grReadOnly),
+    'rev-parse post-subcommand option fine');
+  CheckEqual(Ord(GitCommandRisk('git --no-pager log')), Ord(grReadOnly),
+    '--no-pager benign');
+  CheckEqual(Ord(GitCommandRisk('git -P branch')), Ord(grReadOnly), '-P benign');
+  { 无子命令 → grUnsafe（fail-closed）}
+  CheckEqual(Ord(GitCommandRisk('git')), Ord(grUnsafe), 'bare git');
+  CheckEqual(Ord(GitCommandRisk('git --version')), Ord(grUnsafe), '--version no verb');
+  { 写/管理子命令 → grUnsafe }
+  CheckEqual(Ord(GitCommandRisk('git commit -m x')), Ord(grUnsafe), 'commit');
+  CheckEqual(Ord(GitCommandRisk('git push origin main')), Ord(grUnsafe), 'push');
+  CheckEqual(Ord(GitCommandRisk('git checkout dev')), Ord(grUnsafe), 'checkout');
+  CheckEqual(Ord(GitCommandRisk('git config user.name x')), Ord(grUnsafe), 'config');
+  CheckEqual(Ord(GitCommandRisk('git reset --hard')), Ord(grUnsafe), 'reset');
+  { 子命令唯一缩写不在表 → grUnsafe }
+  CheckEqual(Ord(GitCommandRisk('git sta')), Ord(grUnsafe), 'abbrev not in table');
+  { config 注入 / 仓库重定向全局 → grUnsafe }
+  CheckEqual(Ord(GitCommandRisk('git -c core.fsmonitor=/tmp/p status')),
+    Ord(grUnsafe), '-c config inject');
+  CheckEqual(Ord(GitCommandRisk('git --config-env=DIFF.EXTERNAL=x log')),
+    Ord(grUnsafe), '--config-env inject');
+  CheckEqual(Ord(GitCommandRisk('git --git-dir=/evil/.git status')),
+    Ord(grUnsafe), '--git-dir retarget');
+  CheckEqual(Ord(GitCommandRisk('git --work-tree=/evil status')),
+    Ord(grUnsafe), '--work-tree retarget');
+  { -C 重定向仓库未扫描 → grUnsafe（环境扫描挂账落地后恢复 grok 语义）}
+  CheckEqual(Ord(GitCommandRisk('git -C /tmp/x status')), Ord(grUnsafe),
+    '-C retarget unsafely unscanned');
+  CheckEqual(Ord(GitCommandRisk('git -C/tmp/x log')), Ord(grUnsafe),
+    '-C attached retarget');
+  { 未建模全局 → grUnsafe }
+  CheckEqual(Ord(GitCommandRisk('git --paginate log')), Ord(grUnsafe),
+    'unmodeled global');
+  CheckEqual(Ord(GitCommandRisk('git --exec-path=/tmp log')), Ord(grUnsafe),
+    '--exec-path');
+  CheckEqual(Ord(GitCommandRisk('git -- log')), Ord(grUnsafe), '-- separator');
+  { 危险选项表（含唯一缩写前缀 fail-closed）→ grUnsafe }
+  CheckEqual(Ord(GitCommandRisk('git log --textconv')), Ord(grUnsafe), '--textconv');
+  CheckEqual(Ord(GitCommandRisk('git diff --ext-diff')), Ord(grUnsafe), '--ext-diff');
+  CheckEqual(Ord(GitCommandRisk('git status --filters')), Ord(grUnsafe), '--filters');
+  CheckEqual(Ord(GitCommandRisk('git show --output=/tmp/x')), Ord(grUnsafe),
+    '--output writes');
+  CheckEqual(Ord(GitCommandRisk('git log --open-files-in-pager')), Ord(grUnsafe),
+    '--open-files-in-pager');
+  CheckEqual(Ord(GitCommandRisk('git grep --text pat')), Ord(grUnsafe),
+    '--text abbreviates --textconv');
+  CheckEqual(Ord(GitCommandRisk('git diff --ex')), Ord(grUnsafe),
+    '--ex abbreviates --ext-diff');
+  CheckEqual(Ord(GitCommandRisk('git grep -Oless pat')), Ord(grUnsafe),
+    'git grep -Ocmd executes cmd');
+  CheckEqual(Ord(GitCommandRisk('git grep -O pat')), Ord(grUnsafe),
+    'git grep -O flag');
+end;
+
+procedure TestExecGitRiskGate;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { 通用：trusted + allowlist echo → 白名单即门（非 git 不受 D-Deep8 影响）}
+  Spec := MakeSpec('Exec', pcExec, 'echo hi');
+  Ctx := DefaultPermissionContext;
+  Ctx.Trusted := True;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'echo';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'echo allowed');
+  CheckFalse(Dec.NeedConfirm, 'non-git exec untouched by git gate');
+
+  { Trusted + allowlist git + 写子命令 → 放行但强制确认（锚 codex unless-trusted）}
+  Spec := MakeSpec('Exec', pcExec, 'git push origin main');
+  Ctx := DefaultPermissionContext;
+  Ctx.Trusted := True;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'git';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'risky git still allowed');
+  CheckTrue(Dec.NeedConfirm, 'risky git forced confirm even trusted');
+  CheckTrue(Pos('D-Deep8', Dec.Reason) > 0, 'reason names D-Deep8');
+
+  { Trusted + allowlist git + 只读子命令 + 未扫描（默认 gcsUnknown）→ 确认（fail-closed）}
+  Spec := MakeSpec('Exec', pcExec, 'git status');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'read-only git allowed');
+  CheckTrue(Dec.NeedConfirm, 'unscanned repo config confirms (fail-closed)');
+
+  { Trusted + allowlist git + 只读子命令 + 扫描干净 → 原语义（无需确认）}
+  Ctx.GitConfigStatus := gcsClean;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'clean repo read-only git allowed');
+  CheckFalse(Dec.NeedConfirm, 'clean repo read-only git no confirm');
+
+  { Trusted + 扫描有风险 → 确认 }
+  Ctx.GitConfigStatus := gcsRisky;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'risky repo config confirms');
+
+  { 危险选项压过干净扫描 }
+  Ctx.GitConfigStatus := gcsClean;
+  Spec := MakeSpec('Exec', pcExec, 'git log --textconv');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'option-gated git allowed');
+  CheckTrue(Dec.NeedConfirm, 'unsafe option confirms even clean repo');
+
+  { path-qualified git → 确认 }
+  Spec := MakeSpec('Exec', pcExec, '/usr/bin/git status');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'path-qualified git allowed');
+  CheckTrue(Dec.NeedConfirm, 'path-qualified git confirms');
+
+  { 未信任 + 只读 + 干净 → 维持原 Exec 语义：白名单直放（Exec 无默认确认）}
+  Ctx := DefaultPermissionContext;
+  Ctx.Trusted := False;
+  Ctx.GitConfigStatus := gcsClean;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'git';
+  Spec := MakeSpec('Exec', pcExec, 'git status');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'untrusted clean read-only git allowed');
+  CheckFalse(Dec.NeedConfirm, 'untrusted clean read-only no confirm (exec legacy)');
+
+  { 未信任 + 写子命令 → 确认（新门）}
+  Spec := MakeSpec('Exec', pcExec, 'git push');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'untrusted risky git confirms');
+
+  { workspace profile（Trusted）+ git 写子命令 → 仍确认 }
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppWorkspace;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'git';
+  Spec := MakeSpec('Exec', pcExec, 'git commit -m x');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'workspace profile git allowed');
+  CheckTrue(Dec.NeedConfirm, 'workspace profile risky git confirms');
+
+  { read-only profile：Exec 整类拒绝先于风险门 }
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppReadOnly;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'git';
+  Spec := MakeSpec('Exec', pcExec, 'git status');
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'read-only profile denies git exec');
+  CheckTrue(Pos('profile read-only', Dec.Reason) > 0, 'profile reason');
+
+  { 命令链在风险门前拒绝 }
+  Ctx := DefaultPermissionContext;
+  Ctx.Trusted := True;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'git';
+  Spec := MakeSpec('Exec', pcExec, 'git status && whoami');
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'chain denied before git gate');
+
+  { 白名单未命中 git → 拒绝（门不改变白名单基本面）}
+  Ctx := DefaultPermissionContext;
+  Ctx.Trusted := True;
+  Spec := MakeSpec('Exec', pcExec, 'git status');
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'git not in allowlist still denied');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -1315,6 +1495,8 @@ begin
   T.Test('Profile full-access still protects metadata', @TestProfileFullAccessStillProtectsMetadata);
   T.Test('Profile full-access exec allowlisted', @TestProfileFullAccessExecWhiteListed);
   T.Test('Profile allow override beats read-only', @TestProfileAllowOverrideBeatsReadOnly);
+  T.Test('Git command risk matrix (D-Deep8)', @TestGitCommandRisk);
+  T.Test('Exec git risk gate (D-Deep8)', @TestExecGitRiskGate);
   if not T.Run then
     Halt(1);
 end.

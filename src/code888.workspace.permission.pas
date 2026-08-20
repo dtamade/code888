@@ -26,6 +26,22 @@ type
     workspace/full-access→true（信任免除确认）。见 Decide 分支。 }
   TPermissionProfile = (ppUnspecified, ppReadOnly, ppWorkspace, ppFullAccess);
 
+  { D-Deep8: git 调用风险分级（纯函数 GitCommandRisk 输出）。
+    grNotGit：非 git 主名——风险门不适用。
+    grReadOnly：git 只读子命令（21 表精确命中）+ 无危险选项 + 无全局参数重定向
+      ——锚 grok exec_risk.rs SAFE_GIT_SUBCOMMANDS/GIT_QUERY_UNSAFE_OPTIONS。
+    grUnsafe：其余一切（写/管理子命令、config 注入 -c/--config-env、仓库重定向
+      --git-dir/--work-tree/-C、path-qualified/大小写变体、选项缩写）——fail-closed。
+      锚 codex #39524「仓库配置能让只读 git 命令执行 helper，git 参数不足以建立信任」。 }
+  TGitCommandRisk = (grNotGit, grReadOnly, grUnsafe);
+
+  { D-Deep8: 环境仓库配置执行风险（上层在**有 IO** 的上下文扫描后填充；
+    permission 自己不调 IO——不变量 §5 不变，模式同 D-Deep6 canonical_root）。
+    gcsUnknown（0 值）：未扫描——按有风险对待（fail-closed）；
+    gcsClean：扫描过且无执行风险（fsmonitor/diff 驱动/alias=!/include 等）；
+    gcsRisky：扫描发现执行风险。 }
+  TGitConfigStatus = (gcsUnknown, gcsClean, gcsRisky);
+
   TPermissionDecision = record
     Allowed: Boolean;
     Reason: string;
@@ -50,6 +66,9 @@ type
     { M11: class 级 override（cli --allow/--deny）。deny 优先（fail-closed）。 }
     AllowClasses: TPClassSet;
     DenyClasses: TPClassSet;
+    { D-Deep8: 环境仓库配置执行风险（上层扫描填充；0 值 gcsUnknown 未扫描
+      = 按有风险对待 fail-closed）。只影响 git 主名的 Exec 裁决。 }
+    GitConfigStatus: TGitConfigStatus;
   end;
 
   TStrategyFunc = function(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
@@ -110,6 +129,16 @@ function NetEndpointMatchesEntry(const Ep: TNetEndpoint; const Entry: string): B
 function PathCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
 { 合并得到 Exec 命令行候选 }
 function ExecInputCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
+
+{ D-Deep8: git 调用风险分级（纯函数，无 IO）。
+  grNotGit：命令主名非 git；grReadOnly：git 只读子命令精确命中 21 表
+    + 无 GIT_QUERY_UNSAFE_OPTIONS 危险选项（含唯一缩写前缀 fail-closed）
+    + 无任何全局参数重定向（-c/--config-env/--git-dir/--work-tree/-C/未建模选项）
+    + 命令首 token 字面 'git'（path-qualified → grUnsafe，不同二进制不得搭车）；
+  grUnsafe：其余全部（fail-closed）。
+  锚 grok exec_risk.rs（SAFE_GIT_SUBCOMMANDS 21 动词 + GIT_QUERY_UNSAFE_OPTIONS
+  + git_safe_query_verb_index 全局扫描）+ codex #39524。 }
+function GitCommandRisk(const ACommand: string): TGitCommandRisk;
 
 implementation
 
@@ -380,6 +409,145 @@ begin
     Result := S;
 end;
 
+{ ---- D-Deep8: git 风险门（锚 grok exec_risk.rs + codex #39524） ---- }
+
+{ grok SAFE_GIT_SUBCOMMANDS 21 个只读查询动词（单一真源；新增只读动词在此登记）：
+  status/branch/log/diff/ls-files/show/rev-parse/blame/grep/describe/merge-base/
+  check-ignore/check-attr/cat-file/ls-tree/show-ref/for-each-ref/rev-list/name-rev/
+  count-objects/shortlog }
+const
+  kGitSafeSubcommands: array[0..20] of string = (
+    'status', 'branch', 'log', 'diff', 'ls-files', 'show', 'rev-parse', 'blame',
+    'grep', 'describe', 'merge-base', 'check-ignore', 'check-attr', 'cat-file',
+    'ls-tree', 'show-ref', 'for-each-ref', 'rev-list', 'name-rev',
+    'count-objects', 'shortlog');
+
+{ grok GIT_QUERY_UNSAFE_OPTIONS：让只读动词执行仓库配置内容驱动/写任意路径的选项。
+  --filters/--textconv 跑 filter.*.smudge / diff.*.textconv（smudge 在环境扫描范围外）、
+  --ext-diff 跑外部 diff 驱动、--output 写任意文件、--open-files-in-pager 执行 pager。
+  每个 SAFE_GIT_SUBCOMMANDS 动词统一适用；git grep 短附加 -O<cmd> 另特判。 }
+  kGitQueryUnsafeOptions: array[0..4] of string = (
+    '--filters', '--textconv', '--output', '--ext-diff', '--open-files-in-pager');
+
+{ grok git_query_option_is_unsafe：git 接受唯一缩写长选项，任何 `--` 词（`=` 前、
+  ≥3 字符）命中表项前缀即 fail-closed——`git grep --text` 与 --textconv 冲突也提示。 }
+function GitQueryOptionUnsafe(const W: string): Boolean;
+var
+  Flag: string;
+  EqPos: Integer;
+  I: Integer;
+begin
+  EqPos := Pos('=', W);
+  if EqPos > 0 then
+    Flag := Copy(W, 1, EqPos - 1)
+  else
+    Flag := W;
+  if Length(Flag) <= 2 then
+    Exit(False);
+  for I := Low(kGitQueryUnsafeOptions) to High(kGitQueryUnsafeOptions) do
+    if Copy(kGitQueryUnsafeOptions[I], 1, Length(Flag)) = Flag then
+      Exit(True);
+  Result := False;
+end;
+
+{ 按空白切分整行 token（无 shell 解析——保守 fail-closed，不建模引号）。 }
+procedure SplitWords(const S: string; var Words: TStringArray);
+var
+  I, N: Integer;
+begin
+  N := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    while (I <= Length(S)) and (S[I] in [' ', #9, #10, #13]) do
+      Inc(I);
+    if I > Length(S) then
+      Break;
+    SetLength(Words, N + 1);
+    Words[N] := '';
+    while (I <= Length(S)) and not (S[I] in [' ', #9, #10, #13]) do
+    begin
+      Words[N] := Words[N] + S[I];
+      Inc(I);
+    end;
+    Inc(N);
+  end;
+end;
+
+function GitCommandRisk(const ACommand: string): TGitCommandRisk;
+var
+  Words: array of string;
+  First, Verb: string;
+  I: Integer;
+begin
+  Result := grNotGit;
+  SplitWords(Trim(ACommand), Words);
+  if Length(Words) = 0 then
+    Exit;
+  First := Words[0];
+  { 命令首 token 必须字面 'git'：path-qualified（/usr/bin/git）→ grUnsafe
+    ——锚 grok「path-qualified or case-variant 'git' binaries fail closed——
+    a different binary of the same basename must not ride the allowlist」。 }
+  if First <> 'git' then
+  begin
+    if ExecCommandPrincipal(ACommand) = 'git' then
+      Result := grUnsafe;
+    Exit;
+  end;
+  { 全局参数扫描（子命令之前）：-C/--no-pager/-P 之外一切选项 → grUnsafe。
+    严于 grok：grok 把 -C 建模良性后由环境扫描跟踪 -C 目标仓库；code888 环境
+    扫描未落地（挂账），-C 重定向的仓库无法保证扫描 → fail-closed。 }
+  I := 1;
+  Verb := '';
+  while I < Length(Words) do
+  begin
+    if (Words[I] = '-') or (Words[I] = '--') or
+      ((Length(Words[I]) > 0) and (Words[I][1] = '-')) then
+    begin
+      if (Words[I] = '--no-pager') or (Words[I] = '-P') then
+      begin
+        Inc(I);
+        Continue;
+      end;
+      Result := grUnsafe;
+      Exit;
+    end;
+    Verb := Words[I];
+    Break;
+  end;
+  if Verb = '' then
+  begin
+    { 无子命令（git 裸跑 / git --version）→ fail-closed }
+    Result := grUnsafe;
+    Exit;
+  end;
+  { 子命令必须精确命中 21 表（git 接受唯一缩写，缩写不在表 → grUnsafe）。 }
+  Result := grUnsafe;
+  for I := Low(kGitSafeSubcommands) to High(kGitSafeSubcommands) do
+    if Verb = kGitSafeSubcommands[I] then
+    begin
+      Result := grReadOnly;
+      Break;
+    end;
+  if Result <> grReadOnly then
+    Exit;
+  { 危险选项全词扫描（含子命令后）：--filters/--textconv/--output/--ext-diff/
+    --open-files-in-pager + 唯一缩写前缀；git grep 短附加 -O<cmd> 特判。 }
+  for I := 1 to High(Words) do
+  begin
+    if GitQueryOptionUnsafe(Words[I]) then
+    begin
+      Result := grUnsafe;
+      Exit;
+    end;
+    if (Verb = 'grep') and (Copy(Words[I], 1, 2) = '-O') then
+    begin
+      Result := grUnsafe;
+      Exit;
+    end;
+  end;
+end;
+
 function CheckExecAllowlist(const Command: string;
   const Allowlist: TStringArray): Boolean;
 var
@@ -639,7 +807,36 @@ begin
     else if not CheckExecAllowlist(Cmd, Ctx.ExecAllowlist) then
       Result := Denied(Spec, 'Exec', 'command not in allowlist: ' + Cmd)
     else
+    begin
+      { 一般 Exec：白名单即门（原语义不变——不引入确认）。
+        仅 git 主名进入 D-Deep8 风险门（下方分支强制/条件 need_confirm）。 }
       Result := AllowedOk;
+      { D-Deep8: git 风险门——allowlist 命中后,git 主名再按风险分级:
+        grUnsafe（写/管理子命令、config 注入、仓库重定向、path-qualified）→
+        强制 need_confirm（即使 Trusted——锚 codex #39524 unless-trusted；
+        显式 --allow exec 整类 override 在前一分支，等同 codex 显式执行策略规则）；
+        grReadOnly 需环境仓库扫描干净（gcsClean）才维持原语义,
+        gcsUnknown（未扫描）/gcsRisky → need_confirm（fail-closed）。
+        read-only profile 的 Exec 整类拒绝在本策略之前,不受影响。 }
+      if Cmd = 'git' then
+        case GitCommandRisk(Source) of
+          grUnsafe:
+            begin
+              Result.NeedConfirm := True;
+              Result.Reason := 'git command requires confirmation (D-Deep8): ' +
+                Source;
+            end;
+          grReadOnly:
+            if Ctx.GitConfigStatus <> gcsClean then
+            begin
+              Result.NeedConfirm := True;
+              Result.Reason := 'git repo config not scanned clean (D-Deep8): ' +
+                Source;
+            end;
+          grNotGit:
+            ;
+        end;
+    end;
   end;
 end;
 
@@ -814,6 +1011,8 @@ begin
   Result.CallInput := '';
   Result.AllowClasses := [];
   Result.DenyClasses := [];
+  { D-Deep8: 未扫描 → gcsUnknown（fail-closed：git 只读快路径不生效） }
+  Result.GitConfigStatus := gcsUnknown;
 end;
 
 initialization
