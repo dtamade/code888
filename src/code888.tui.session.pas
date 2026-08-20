@@ -86,8 +86,9 @@ type
   TuiSlashGroupArray = array of TuiSlashGroup;
 
   { 刀 44：hover 目标（mkMoved 命中测试产物）。htMermaidButton =
-    鼠标悬停在 mermaid affordance 的 [Copy Source] 按钮区间（渲染高亮）。 }
-  THoverTarget = (htNone, htMermaidButton);
+    鼠标悬停在 mermaid affordance 的 [Copy Source] 按钮区间（渲染高亮）；
+    htLink = 悬停在 OSC 8 链接 span（刀 46：scan 单写入者画 hover 样式）。 }
+  THoverTarget = (htNone, htMermaidButton, htLink);
 
   TuiSession = class
   private
@@ -139,6 +140,10 @@ type
     FHoverBtnRow: Integer;      { 刀 45：上次渲染实际加亮的按钮视口行（-1 = 无）。
                                   纵向离开/滚动失效时剥旧行用——横向离开同行可
                                   原地剥，纵向离开必须记账才能剥干净 }
+    FHoverLinkIdx: Integer;     { 刀 46：上次命中的链接 span 下标（-1 = 无）。
+                                  跨链接移动（同行）重渲判定用 }
+    FLinkSpans: TTuiLinkOverlay; { 刀 46：上一帧 scan 的链接 span（loop 注入；
+                                  事件时链接命中判定——滞后一帧自校正） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
@@ -156,8 +161,10 @@ type
     function MouseToLogical(AX, AY: Integer): TPosition;
     function SelectedText: string;
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
-      ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit）。纯函数。 }
-    function HoverHitAt(AX, AY: Integer): THoverTarget;
+      ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
+      未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink）。纯函数。
+      ALinkIdx = 命中链接 span 下标（非链接目标 = -1；重渲判定用）。 }
+    function HoverHitAt(AX, AY: Integer; out ALinkIdx: Integer): THoverTarget;
     { 刀 44：视口坐标 → 块 + 块内逻辑行 + 列（ModalActionAtRow/hover
       共用单源映射；逐点等价既有单击路径） }
     function LocateViewPos(AX, AY: Integer; out ABlock, ALocal,
@@ -278,6 +285,12 @@ type
     function HoverTarget: THoverTarget;
     function HoverViewRow: Integer;   { -1 = 无 }
     function HoverViewCol: Integer;   { -1 = 无 }
+    { 刀 46：hover 位置 → buffer 绝对坐标（loop 传给 scan 画链接 hover 样式；
+      -1/-1 = 无 hover）}
+    function HoverBufferRow: Integer;
+    function HoverBufferCol: Integer;
+    { 刀 46：注入上一帧链接 span（loop 每次 scan 后调用；事件时链接命中用） }
+    procedure SetLinkSpans(const ASpans: TTuiLinkOverlay);
     function ScrollbarTrack: TRect;   { S21 主区滚动条槽位（可滚时） }
     function ScrollTrackAt(AX, AY: Integer): Boolean;
     procedure ApplyScrollDrag(AX, AY: Integer);
@@ -355,6 +368,7 @@ begin
   FHoverY := -1;
   FHoverTarget := htNone;
   FHoverBtnRow := -1;
+  FHoverLinkIdx := -1;
   FScrollCtrl := TuiScrollCtrl.Create;
 end;
 
@@ -540,6 +554,7 @@ var
   Fx: array[0..3] of TTuiEffect;
   LRegion: TuiScrollRegion;
   LTarget: THoverTarget;
+  LLinkIdx: Integer;
 begin
   { S45 基调：外部输入默认「画面可能已变」→ 返回重渲；mkMoved 例外收紧。 }
   Result := True;
@@ -552,13 +567,17 @@ begin
   AY := AY - FViewTop;
   { 刀 44：mkMoved（纯运动，mbNone）——hover 状态机。
     命中目标/行变化才返回 True（按钮内移动/空白区移动零重绘，防
-    1003 全运动跟踪的事件风暴）。与 ModalActionAtRow 同源命中测试。 }
+    1003 全运动跟踪的事件风暴）。与 ModalActionAtRow 同源命中测试。
+    刀 46：htLink 增第三条件——同行跨链接移动（目标同、行同、span 变）
+    必须重渲（scan 按 hover 坐标画样式，不重渲则旧链接 bold 滞留）。 }
   if AKind = mkMoved then
   begin
-    LTarget := HoverHitAt(AX, AY);
+    LTarget := HoverHitAt(AX, AY, LLinkIdx);
     Result := (LTarget <> FHoverTarget) or
-      ((LTarget <> htNone) and (AY <> FHoverY));
+      ((LTarget <> htNone) and (AY <> FHoverY)) or
+      ((LTarget = htLink) and (LLinkIdx <> FHoverLinkIdx));
     FHoverTarget := LTarget;
+    FHoverLinkIdx := LLinkIdx;
     FHoverX := AX;
     FHoverY := AY;
     Exit;
@@ -619,19 +638,34 @@ begin
 end;
 
 { 刀 44：hover 命中测试（视口坐标 → 块内 affordance；与 ModalActionAtRow
-  同源映射）。纯函数；事件时与渲染时共用同一判定（滚动后鼠标位置
-  不再命中 → 高亮自然消失）。 }
-function TuiSession.HoverHitAt(AX, AY: Integer): THoverTarget;
+  同源映射）。刀 46：未中按钮再查链接 span（上一帧 FLinkSpans，buffer
+  绝对行 = 视口行 + FViewTop）→ htLink。纯函数；事件时与渲染时共用同一
+  判定（滚动后鼠标位置不再命中 → 高亮自然消失）。ALinkIdx = 命中链接
+  span 下标（-1 = 无；ApplyMouse 重渲判定用）。 }
+function TuiSession.HoverHitAt(AX, AY: Integer; out ALinkIdx: Integer): THoverTarget;
 var
   LBlock, LLocal, LCol: Integer;
   LBlk: TScrollbackBlock;
+  LRow: Integer;
+  LI: Integer;
 begin
+  ALinkIdx := -1;
   Result := htNone;
+  { 滚动区外（工作台/composer）无 hover 语义（与选区/按钮一致） }
   if not LocateViewPos(AX, AY, LBlock, LLocal, LCol) then
     Exit;
   LBlk := FModel.BlockAt(LBlock);
   if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
-    Result := htMermaidButton;
+    Exit(htMermaidButton);
+  LRow := AY + FViewTop;
+  for LI := 0 to System.Length(FLinkSpans) - 1 do
+    if (FLinkSpans[LI].Y = LRow) and
+      (AX >= Integer(FLinkSpans[LI].ColStart)) and
+      (AX < Integer(FLinkSpans[LI].ColEnd)) then
+    begin
+      ALinkIdx := LI;
+      Exit(htLink);
+    end;
 end;
 
 { 刀 44：渲染后置高亮——hover 落在 affordance 按钮区间 → 按钮段
@@ -819,6 +853,32 @@ end;
 function TuiSession.HoverViewCol: Integer;
 begin
   Result := FHoverX;
+end;
+
+{ 刀 46：hover 位置 → buffer 绝对行/列（loop 传给 scan 画链接 hover 样式）。
+  无 hover（从未 mkMoved）→ -1/-1；FHoverY 为视口坐标，加 FViewTop 得
+  buffer 行；列无横向偏移。 }
+function TuiSession.HoverBufferRow: Integer;
+begin
+  if (FHoverX < 0) or (FHoverY < 0) then
+    Result := -1
+  else
+    Result := FHoverY + FViewTop;
+end;
+
+function TuiSession.HoverBufferCol: Integer;
+begin
+  if (FHoverX < 0) or (FHoverY < 0) then
+    Result := -1
+  else
+    Result := FHoverX;
+end;
+
+{ 刀 46：注入上一帧链接 span（loop 每次 scan 后调用；事件时链接命中判定）。
+  数组赋值 = 引用共享（loop 下次 SetLength 会 copy-on-write，无并发写）。 }
+procedure TuiSession.SetLinkSpans(const ASpans: TTuiLinkOverlay);
+begin
+  FLinkSpans := ASpans;
 end;
 
 { S21 主区滚动条槽位 rect（可滚时才有意义；Render 每帧记录） }

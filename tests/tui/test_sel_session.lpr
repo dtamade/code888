@@ -23,6 +23,7 @@ uses
   code888.tui.selection,
   code888.tui.render,
   code888.tui.app,
+  code888.tui.link,
   code888.tui.session;
 
 var
@@ -315,6 +316,83 @@ begin
   Sess.Free;
 end;
 
+{ 刀 46：模拟 loop.Render 一帧——Render → scan（带 session hover 坐标，
+  buffer 绝对）→ 注入 span（事件时链接命中判定用）。 }
+procedure SimulateLoopFrame(Sess: TuiSession; B: TBuffer);
+var
+  L: array of TTuiLinkSpan;
+  LN: Integer;
+  Th: TTuiTheme;
+begin
+  Sess.Render(B);
+  Th := TuiThemeBuild(ttGrokNight);
+  SetLength(L, 64);
+  LN := TuiScanLinksHover(B, Th, '', '', Sess.HoverBufferRow,
+    Sess.HoverBufferCol, L);
+  SetLength(L, LN);
+  Sess.SetLinkSpans(L);
+end;
+
+{ 刀 46：链接 hover——mkMoved 命中 OSC 8 链接 span → htLink + 重渲；
+  渲染期 scan（带 hover 坐标）给命中链接加粗、idle 剥粗自愈（保留下划线）；
+  链接内移动不重渲；同行跨链接移动重渲（FHoverLinkIdx 记账）；普通行不重渲。 }
+procedure TestLinkHover;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  C: PCell;
+begin
+  { URL 行 0：'see https://example.com/x now'——URL 显示列 4..24（span [4,25)） }
+  Sess := MakeSession('see https://example.com/x now'#10'plain line');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  SimulateLoopFrame(Sess, B);
+  { 初始无 hover }
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'link: no hover initially');
+  { 进入链接（列 6）→ htLink + 重渲 }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 6, 0, 5000),
+    'link: enter redraws');
+  CheckEqual(Ord(htLink), Ord(Sess.HoverTarget), 'link: hover target');
+  { 链接内移动（同链接同行不同列）→ 不重渲 }
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 20, 0, 5010),
+    'link: within link no redraw');
+  { 渲染帧：scan 带 hover 坐标 → 命中链接加粗 }
+  SimulateLoopFrame(Sess, B);
+  C := B.CellAt(4, 0);
+  CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'link: hover bold first char');
+  C := B.CellAt(20, 0);
+  CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'link: hover bold mid-span');
+  { 同行离开链接（列 0 普通文本）→ htNone + 重渲；scan idle 剥粗 + 保留下划线 }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 0, 0, 5100),
+    'link: leave redraws');
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'link: plain col no target');
+  SimulateLoopFrame(Sess, B);
+  C := B.CellAt(6, 0);
+  CheckTrue((C <> nil) and not (mbBold in C^.Modifier), 'link: no bold after leave');
+  CheckTrue((C <> nil) and (mbUnderlined in C^.Modifier),
+    'link: idle underline kept');
+  { 普通行（行 1）→ 恒 htNone 不重渲 }
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 5, 1, 5200),
+    'link: plain row no redraw');
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'link: plain row no target');
+  B.Free;
+  Sess.Free;
+
+  { 同行跨链接移动：'x https://a.co y https://b.co z'——a.co span [2,14)、
+    b.co span [17,29)；目标同 htLink、行同 → FHoverLinkIdx 变化才重渲 }
+  Sess := MakeSession('x https://a.co y https://b.co z');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  SimulateLoopFrame(Sess, B);
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 5, 1, 6000),
+    'link: plain row no redraw (cross session)');
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 5, 0, 6010),
+    'link: link-A enter redraws');
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 20, 0, 6020),
+    'link: cross-link move redraws');
+  CheckEqual(Ord(htLink), Ord(Sess.HoverTarget), 'link: cross-link keeps target');
+  B.Free;
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('tui sel session (M13 S13b)');
   T.Test('mouse drag select', @TestMouseDrag);
@@ -324,6 +402,7 @@ begin
   T.Test('render inverted runs', @TestRenderInvert);
   T.Test('mermaid hover state + highlight (k44)', @TestHoverMermaid);
   T.Test('tall-mode mouse view mapping (k45)', @TestTallMouseMapping);
+  T.Test('link hover state + scan highlight (k46)', @TestLinkHover);
 
   if not T.Run then
     Halt(1);

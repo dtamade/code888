@@ -170,15 +170,21 @@ begin
   FSession.SetImageProtocol(Terminal.ImageProtocol);
   FSession.Render(Frame.Buffer);
   { 刀 21：扫描链接（URL/路径 → 样式 + span）→ 设到 Terminal。
-    样式改写发生在 Frame.Buffer 上，随缓存/ diff 自然生效。 }
+    样式改写发生在 Frame.Buffer 上，随缓存/ diff 自然生效。
+    刀 46：scan 带 hover 位置（buffer 绝对）——链接命中鼠标 → 加粗强调、
+    未命中剥粗（scan 每帧全量重写 = 样式单写入者）；span 注入会话供
+    事件时链接命中判定。 }
   if Length(FLinkOverlay) < 64 then
     SetLength(FLinkOverlay, 64);
   if FBridge <> nil then
-    LN := TuiScanLinks(Frame.Buffer, FTheme, FBridge.SessionRoot,
-      FBridge.SessionHome, FLinkOverlay)
+    LN := TuiScanLinksHover(Frame.Buffer, FTheme, FBridge.SessionRoot,
+      FBridge.SessionHome, FSession.HoverBufferRow, FSession.HoverBufferCol,
+      FLinkOverlay)
   else
-    LN := TuiScanLinks(Frame.Buffer, FTheme, '', '', FLinkOverlay);
+    LN := TuiScanLinksHover(Frame.Buffer, FTheme, '', '',
+      FSession.HoverBufferRow, FSession.HoverBufferCol, FLinkOverlay);
   SetLength(FLinkOverlay, LN);
+  FSession.SetLinkSpans(FLinkOverlay);
   Terminal.SetLinkOverlay(FLinkOverlay);
   FCachedW := Integer(Frame.Buffer.Width);
   FCachedH := Integer(Frame.Buffer.Height);

@@ -33,6 +33,16 @@ uses
 function TuiScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
   const ARoot, AHome: string; out ALinks: array of TTuiLinkSpan): Integer;
 
+{ 刀 46：带 hover 的扫描（唯一实现）。AHoverRow/AHoverCol = buffer 绝对
+  坐标（-1/-1 = 无 hover）：链接命中 hover 位置 → cell 加粗强调（保留下划线/
+  Link 色）；未命中 → 剥粗 + 下划线（canonical idle）。scan 每帧全量重写
+  所有链接 cell = 样式单写入者，hover 状态变化天然自愈（无滞留、无旧行
+  记账——与刀 44 剥/加对称同哲学）。剥 mbBold 安全：渲染器不产 bold，
+  按钮 hover 的 bold 在非链接 cell 上。 }
+function TuiScanLinksHover(var ABuf: TBuffer; const ATheme: TTuiTheme;
+  const ARoot, AHome: string; AHoverRow, AHoverCol: Integer;
+  out ALinks: array of TTuiLinkSpan): Integer;
+
 implementation
 
 uses
@@ -178,8 +188,9 @@ begin
   Result := True;
 end;
 
-function TuiScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
-  const ARoot, AHome: string; out ALinks: array of TTuiLinkSpan): Integer;
+function TuiScanLinksHover(var ABuf: TBuffer; const ATheme: TTuiTheme;
+  const ARoot, AHome: string; AHoverRow, AHoverCol: Integer;
+  out ALinks: array of TTuiLinkSpan): Integer;
 var
   LRow, LI, LN, LPos, LE: Integer;
   LW, LH: Integer;
@@ -191,6 +202,32 @@ var
   LUrl, LAbs: string;
   LSpan: TTuiLinkSpan;
   LWidth: Integer;
+  LHover: Boolean;
+
+  { 链接 cell 样式（URL/路径两分支共用）：hover 命中加粗强调，未命中剥粗。
+    嵌套过程读外层 LPos/LE/LY/LColOf/LWidths/LHover（词法闭包）。 }
+  procedure ApplyLinkStyle;
+  var
+    LI2: Integer;
+  begin
+    LHover := (AHoverRow = Integer(LSpan.Y)) and
+      (AHoverCol >= Integer(LSpan.ColStart)) and
+      (AHoverCol < Integer(LSpan.ColEnd));
+    for LI2 := LPos - 1 to LE - 2 do
+    begin
+      LCell := ABuf.CellAt(LColOf[LI2], LY);
+      if LCell <> nil then
+      begin
+        if ColorIsSet(ATheme.Link) then
+          LCell^.Fg := ATheme.Link;
+        if LHover then
+          LCell^.Modifier := (LCell^.Modifier + [mbBold]) + [mbUnderlined]
+        else
+          LCell^.Modifier := (LCell^.Modifier - [mbBold]) + [mbUnderlined];
+      end;
+    end;
+  end;
+
 begin
   Result := 0;
   LW := Integer(ABuf.Area.Width);
@@ -244,17 +281,9 @@ begin
             LWidth := LWidth + Integer(LWidths[LI]);
           LSpan.ColEnd := Word(Integer(LSpan.ColStart) + LWidth);
           LSpan.Url := LUrl;
-          { 命中 cell 改样式（下划线 + Link 色）：驱动 diff 重写 }
-          for LI := LPos - 1 to LE - 2 do
-          begin
-            LCell := ABuf.CellAt(LColOf[LI], LY);
-            if LCell <> nil then
-            begin
-              if ColorIsSet(ATheme.Link) then
-                LCell^.Fg := ATheme.Link;
-              LCell^.Modifier := LCell^.Modifier + [mbUnderlined];
-            end;
-          end;
+          { 命中 cell 改样式（下划线 + Link 色；hover 命中加粗——刀 46）：
+            驱动 diff 重写 }
+          ApplyLinkStyle;
           if Result < Length(ALinks) then
           begin
             ALinks[Result] := LSpan;
@@ -281,16 +310,7 @@ begin
             LWidth := LWidth + Integer(LWidths[LI]);
           LSpan.ColEnd := Word(Integer(LSpan.ColStart) + LWidth);
           LSpan.Url := FileUrl(LAbs);
-          for LI := LPos - 1 to LE - 2 do
-          begin
-            LCell := ABuf.CellAt(LColOf[LI], LY);
-            if LCell <> nil then
-            begin
-              if ColorIsSet(ATheme.Link) then
-                LCell^.Fg := ATheme.Link;
-              LCell^.Modifier := LCell^.Modifier + [mbUnderlined];
-            end;
-          end;
+          ApplyLinkStyle;
           if Result < Length(ALinks) then
           begin
             ALinks[Result] := LSpan;
@@ -307,6 +327,14 @@ begin
       Inc(LPos);
     end;
   end;
+end;
+
+{ 兼容包装（刀 21 既有签名；无 hover = 全部 idle 样式）——14 处测试调用
+  零改动。 }
+function TuiScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
+  const ARoot, AHome: string; out ALinks: array of TTuiLinkSpan): Integer;
+begin
+  Result := TuiScanLinksHover(ABuf, ATheme, ARoot, AHome, -1, -1, ALinks);
 end;
 
 end.
