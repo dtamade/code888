@@ -41,6 +41,7 @@ uses
   nextpas.core.tui.terminal,
   code888.runtime,
   code888.session,
+  code888.tui.app,      { 刀 40：ParseStatusLineMode/ParseStatusLineItems }
   code888.tui.session,
   code888.tui.runtimeport,
   code888.tui.loop;
@@ -78,6 +79,12 @@ begin
     须在首次快照投影（loop OnInit → PollSnapshot）前注入，启动即生效 }
   if ACfg <> nil then
     Sess.ApplyRenderMermaid(ACfg.GetStr('render_mermaid'));
+  { 刀 40：config `status_line`（builtin/off）+ `status_line_items`（段清单，
+    宽容解析：未知段跳过、空 → 默认全套）→ 状态行设置（渲染消费；
+    锚 grok `[ui.status_line]`） }
+  if ACfg <> nil then
+    Sess.ApplyStatusLine(ParseStatusLineMode(ACfg.GetStr('status_line')),
+      ParseStatusLineItems(ACfg.GetStrArray('status_line_items')));
   { M7×D19 刀 8: 信任档位启动确认（进 TUI 前，终端正常模式）——
     workspace/full-access 需 y/N 确认；拒绝/EOF → 降级 read-only 注入 bridge }
   OrigP := PermissionProfileFromConfig(ACfg);

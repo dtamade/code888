@@ -3168,6 +3168,62 @@ begin
   B.Free;
 end;
 
+{ 刀 40：状态行设置——ApplyStatusLine 注入 mode/items；渲染消费：
+  默认 builtin + 默认段集 → '[running]' 文本在；timer 段 + TurnStartedAt +
+  NowSeconds → 'timer=42s'；off → 状态行空（整行留白） }
+procedure TestStatusLineApply;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  St: TTuiStatusInfo;
+  LJoined: string;
+  I: Integer;
+  LItems: TStatusLineItemArray;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hi'));
+  St := Default(TTuiStatusInfo);
+  St.State := 'running';
+  Sess.UpdateStatus(St);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('[running]', LJoined) > 0, 'default builtin shows state');
+  CheckTrue(Sess.StatusLineMode = slmBuiltin, 'default mode builtin');
+  { timer 段：TurnStartedAt + NowSeconds → timer=42s }
+  SetLength(LItems, 1);
+  LItems[0] := slTimer;
+  Sess.ApplyStatusLine(slmBuiltin, LItems);
+  St.TurnStartedAt := 100;
+  Sess.UpdateStatus(St);
+  Sess.NowSeconds := 142;
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('timer=42s', LJoined) > 0, 'timer segment rendered');
+  { off → 状态行空（无状态文本；行留白） }
+  Sess.ApplyStatusLine(slmOff, LItems);
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('timer=', LJoined) = 0, 'off hides timer');
+  CheckTrue(Pos('[running]', LJoined) = 0, 'off hides state text');
+  CheckTrue(Sess.StatusLineMode = slmOff, 'mode off after apply');
+  { items getter 镜像 }
+  Sess.ApplyStatusLine(slmBuiltin, LItems);
+  CheckTrue(Sess.StatusLineItems[0] = slTimer, 'items getter');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -3230,6 +3286,7 @@ begin
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
   T.Test('mermaid affordance copy (K37)', @TestMermaidAffordanceCopy);
   T.Test('mermaid setting slash (K38)', @TestMermaidSettingSlash);
+  T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
   T.Test('modal stats footer (S42)', @TestModalStatsFooter);

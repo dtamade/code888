@@ -125,6 +125,8 @@ type
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
+    FStatusMode: TStatusLineMode;   { 刀 40：状态行模式（config 注入；默认 builtin） }
+    FStatusItems: TStatusLineItemArray; { 刀 40：段集（默认 = 既有全套） }
     FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
     FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
     { S19：composer 多行编辑（core IInputEditor：undo/redo/选区/Shift+Enter 换行）。
@@ -280,6 +282,11 @@ type
     property NowSeconds: Double read FNowSeconds write FNowSeconds;
     { 动画开关（UX §1.1；关闭退化为静态） }
     property AnimationsEnabled: Boolean read FAnimEnabled write FAnimEnabled;
+    { 刀 40：状态行设置（config `status_line`/`status_line_items` 注入；渲染消费） }
+    procedure ApplyStatusLine(const AMode: TStatusLineMode;
+      const AItems: TStatusLineItemArray);
+    function StatusLineMode: TStatusLineMode;
+    function StatusLineItems: TStatusLineItemArray;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
     { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
@@ -742,6 +749,24 @@ procedure TuiSession.UpdateStatus(const AInfo: TTuiStatusInfo);
 begin
   FState.Status := AInfo;
   FState.Todo := AInfo.Todo;
+end;
+
+{ 刀 40：状态行设置注入（launch 于 config 读键后调用；渲染消费） }
+procedure TuiSession.ApplyStatusLine(const AMode: TStatusLineMode;
+  const AItems: TStatusLineItemArray);
+begin
+  FStatusMode := AMode;
+  FStatusItems := AItems;
+end;
+
+function TuiSession.StatusLineMode: TStatusLineMode;
+begin
+  Result := FStatusMode;
+end;
+
+function TuiSession.StatusLineItems: TStatusLineItemArray;
+begin
+  Result := FStatusItems;
 end;
 
 procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);
@@ -2085,13 +2110,10 @@ begin
   Result := Trunc(FNowSeconds * kMotionFps);
 end;
 
-{ 秒 → '42s' / '1m 3s' }
+{ 秒 → '42s' / '1m 3s'（共用 app 级 TuiFormatDuration，timer 计时段同源） }
 function TuiSession.FormatDuration(ASeconds: Int64): string;
 begin
-  if ASeconds >= 60 then
-    Result := IntToStr(ASeconds div 60) + 'm ' + IntToStr(ASeconds mod 60) + 's'
-  else
-    Result := IntToStr(ASeconds) + 's';
+  Result := TuiFormatDuration(ASeconds);
 end;
 
 procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -2121,6 +2143,13 @@ var
   LWB: Boolean;
 begin
   LWB := WorkbenchActive(ALayout);
+  { 刀 40：状态行文本由 FStatusMode/FStatusItems 决定——off → 空（整行留白，
+    布局 rect 恒在；锚 grok disabled = 行关闭）；builtin → 段集顺序拼装
+    （timer 段用 FNowSeconds 渲染时钟，事件驱动——running 时每帧重渲自然递增） }
+  if FStatusMode = slmOff then
+    LText := ''
+  else
+    LText := TuiStatusLineItems(FState.Status, FStatusItems, FNowSeconds);
   if LWB then
   begin
     LX0 := ALayout.Workbench.X + 2;
@@ -2129,7 +2158,7 @@ begin
       S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行 }
     ABuf.FillRect(TRect.Make(LX0, ALayout.Status.Y,
       LXMax - LX0, 1), ' ', StyleFgBg(FTheme.Soft, FTheme.Surface));
-    LText := TuiStatusLine(FState.Status) + '  ' +
+    LText := LText + '  ' +
       'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
   end
   else
@@ -2137,7 +2166,6 @@ begin
     LX0 := ALayout.Status.X;
     LXMax := ALayout.Status.X + ALayout.Status.Width;
     ABuf.ClearRect(ALayout.Status);
-    LText := TuiStatusLine(FState.Status);
   end;
   { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标。
     S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏） }

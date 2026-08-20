@@ -41,6 +41,10 @@ type
       落盘折叠集的 JSON 指纹（diff → 仅变更时写盘）}
     FBoundSessionId: string;
     FSyncedFoldJson: string;
+    { 刀 40：turn 计时沿沿沿（running 上升沿记起点 → St.TurnStartedAt →
+      timer 计时段；离开 running 清 0）}
+    FStatusWasRunning: Boolean;
+    FTurnStartedAt: Double;
     { S45 空闲帧重放：上帧渲染结果整屏缓存。空闲（无输入/无快照推新/
       无动画）时跳过全量重渲染，只回拷缓存——core 帧模型每帧 Reset
       buffer，不回拷下一帧会被 EndFrame 当清零输出（详见 PERFORMANCE.md §4.2）}
@@ -320,6 +324,11 @@ begin
       St.Workspace := WI.State;
       St.WorkspaceActive := WI.Active;
       St.WorkspaceNote := WI.Note;
+      { 刀 40：turn 计时沿沿沿（快照沿沿沿 → 起点；timer 段消费）。
+        时钟 = 本 tick 注入 session 的 NowSeconds（同源单调钟） }
+      TuiLatchTurnStart(St.State = 'running', FStatusWasRunning,
+        FSession.NowSeconds, FTurnStartedAt);
+      St.TurnStartedAt := FTurnStartedAt;
       FSession.UpdateStatus(St);
       { S26 右栏 Context 真实数据：从镜像派生 RecentTools（纯函数） }
       FSession.UpdateSide(TuiSideFromSnapshot(Snap));

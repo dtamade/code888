@@ -46,6 +46,8 @@ type
     Workspace: string;       { '' | bound_main | bound_worktree | unavailable }
     WorkspaceActive: string; { bound_worktree 时托管树 id }
     WorkspaceNote: string;   { 绑定失效 note / 恢复失败 error（可为空） }
+    TurnStartedAt: Double;   { 刀 40：当前 turn 起点（loop 沿沿沿 latch；
+      0 = 无计时。timer 计时段用） }
   end;
 
   { Composer 编辑状态（core TInputState 粘合，含 placeholder 语义） }
@@ -217,8 +219,56 @@ function TuiCommandParse(const ALine: string): TTuiCommand;
 { 命令 → slash 菜单项文本 }
 function TuiCommandName(ACmd: TTuiCommand): string;
 
-{ 状态条文本（纯格式化；空 root 显示占位） }
+type
+  { 刀 40：状态行段枚举（可配置 items——锚 grok-build `xai-grok-status-line`
+  config.rs StatusLineItem：cwd/model/context/cost/turn-timer/session-name）。
+  code888 段集（canonical kebab-case，ParseStatusLineItems 精确匹配）：
+  state / session / cwd / ws / budget / timer。
+  映射：cwd≈grok cwd（root）、session≈session-name、budget≈context（token
+  用量）、timer≈turn-timer（新增；codex StatusIndicatorWidget elapsed 同源）。
+  默认 = 刀 40 前既有全套（零回归）。 }
+  TStatusLineItem = (slState, slSession, slCwd, slWs, slBudget, slTimer);
+  TStatusLineItemArray = array of TStatusLineItem;
+
+  { 状态行模式（锚 grok StatusLineType：builtin/command/disabled。
+    code888 拒绝 command——外进程每刷新拉起属授权/性能/生命周期面，挂账；
+    disabled 别名 off/none/hidden 收敛为 'off'（canonical 单拼写）。 }
+  TStatusLineMode = (slmBuiltin, slmOff);
+
+{ 解析 canonical 词（'builtin'/'off'；未知/空/大小写不符 → 回退 slmBuiltin，
+  fail-safe 默认，对齐 ParseRenderMermaid） }
+function ParseStatusLineMode(const AValue: string): TStatusLineMode;
+
+{ 当前模式 → canonical 字符串（'builtin'/'off'） }
+function StatusLineModeToStr(AMode: TStatusLineMode): string;
+
+{ 段清单解析（宽容，锚 grok lenient items：未知/空名跳过不报错）。
+  空结果/缺省 → 默认段集（TOML 层面空数组与缺失不可区分）。 }
+function ParseStatusLineItems(const AValues: array of string): TStatusLineItemArray;
+
+{ AItems 是否含 AItem（顺序无关；渲染/门测共用） }
+function HasStatusItem(const AItems: TStatusLineItemArray;
+  AItem: TStatusLineItem): Boolean;
+
+{ 默认段集（刀 40 前固定文本；零回归保证） }
+function StatusLineItemsDefault: TStatusLineItemArray;
+
+{ 秒 → 紧凑人读（0s / 59s / 1m 3s；timer 段用，与 session.FormatDuration
+  同语义；codex fmt_elapsed_compact 到小时——code888 保留既有分粒度） }
+function TuiFormatDuration(ASeconds: Int64): string;
+
+{ 状态条文本（默认段集；刀 40 前固定输出，零回归） }
 function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
+
+{ 刀 40：按段集顺序拼状态条（可配置 items；timer 段需 ANowSec ≥ 0 且
+  AInfo.TurnStartedAt > 0——loop 注入递增时钟，事件驱动，默认不排定时器） }
+function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
+  const AItems: TStatusLineItemArray; ANowSec: Double = -1): string;
+
+{ 刀 40：turn 计时沿沿沿——running 上升沿 → ATurnStartedAt := ANowSec；
+  离开 running → 清 0；维持不变。返回起点是否变化（loop 每快照 tick 调用）。 }
+function TuiLatchTurnStart(ARunningNow: Boolean; var ARunningPrev: Boolean;
+  ANowSec: Double; var ATurnStartedAt: Double): Boolean;
 
 { 初始状态 }
 function TuiStateInit: TTuiState;
@@ -285,30 +335,175 @@ begin
   end;
 end;
 
+function ParseStatusLineMode(const AValue: string): TStatusLineMode;
+begin
+  if AValue = 'off' then
+    Result := slmOff
+  else
+    Result := slmBuiltin;  { 'builtin' 或任何未知 → 默认（fail-safe） }
+end;
+
+function StatusLineModeToStr(AMode: TStatusLineMode): string;
+begin
+  if AMode = slmOff then
+    Result := 'off'
+  else
+    Result := 'builtin';
+end;
+
+function ParseStatusLineItems(const AValues: array of string): TStatusLineItemArray;
+var
+  I: Integer;
+  L: string;
+  procedure Add(AItem: TStatusLineItem);
+  begin
+    SetLength(Result, System.Length(Result) + 1);
+    Result[High(Result)] := AItem;
+  end;
+begin
+  Result := nil;
+  for I := 0 to High(AValues) do
+  begin
+    L := AValues[I];
+    if L = 'state' then
+      Add(slState)
+    else if L = 'session' then
+      Add(slSession)
+    else if L = 'cwd' then
+      Add(slCwd)
+    else if L = 'ws' then
+      Add(slWs)
+    else if L = 'budget' then
+      Add(slBudget)
+    else if L = 'timer' then
+      Add(slTimer);
+    { 未知/空段名：宽容跳过（锚 grok lenient items，不报错） }
+  end;
+  if System.Length(Result) = 0 then
+    Result := StatusLineItemsDefault;   { 空/缺省 → 默认集 }
+end;
+
+function HasStatusItem(const AItems: TStatusLineItemArray;
+  AItem: TStatusLineItem): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(AItems) do
+    if AItems[I] = AItem then
+      Exit(True);
+  Result := False;
+end;
+
+function StatusLineItemsDefault: TStatusLineItemArray;
+begin
+  SetLength(Result, 5);
+  Result[0] := slState;
+  Result[1] := slSession;
+  Result[2] := slCwd;
+  Result[3] := slWs;
+  Result[4] := slBudget;
+end;
+
+function TuiFormatDuration(ASeconds: Int64): string;
+begin
+  if ASeconds >= 60 then
+    Result := IntToStr(ASeconds div 60) + 'm ' + IntToStr(ASeconds mod 60) + 's'
+  else
+    Result := IntToStr(ASeconds) + 's';
+end;
+
+{ 按段集顺序拼状态条：state / session / cwd(root) / ws(工作树+note) / budget /
+  timer。空数据段跳过；段间单空格（与刀 40 前固定文本逐字节一致——
+  默认段集下零回归）。AItems 空（未配置/默认）→ 默认段集（锚 grok
+  items 缺省 → DEFAULT_ITEMS）。 }
+function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
+  const AItems: TStatusLineItemArray; ANowSec: Double): string;
+var
+  I: Integer;
+  LItem: TStatusLineItem;
+  LSeg: string;
+  LItems: TStatusLineItemArray;
+begin
+  Result := '';
+  if System.Length(AItems) = 0 then
+    LItems := StatusLineItemsDefault
+  else
+    LItems := AItems;
+  for I := 0 to High(LItems) do
+  begin
+    LSeg := '';
+    LItem := LItems[I];
+    case LItem of
+      slState:
+        LSeg := '[' + AInfo.State + ']';
+      slSession:
+        if AInfo.SessionId <> '' then
+          LSeg := 'session=' + AInfo.SessionId;
+      slCwd:
+        if AInfo.Root <> '' then
+          LSeg := 'root=' + AInfo.Root;
+      slWs:
+        begin
+          { M7×D19 刀 3：工作树状态段——绑定态显示 active 托管树；恢复失败
+            显示 unavailable（note 拼接，渲染层宽度截断兜底） }
+          if AInfo.Workspace = 'bound_worktree' then
+          begin
+            LSeg := 'ws=bound_worktree';
+            if AInfo.WorkspaceActive <> '' then
+              LSeg := LSeg + ' active=' + AInfo.WorkspaceActive;
+          end
+          else if AInfo.Workspace = 'bound_main' then
+            LSeg := 'ws=bound_main'
+          else if AInfo.Workspace = 'unavailable' then
+            LSeg := 'ws=unavailable';
+          if AInfo.WorkspaceNote <> '' then
+            LSeg := LSeg + ' | ' + AInfo.WorkspaceNote;
+        end;
+      slBudget:
+        if AInfo.TokensLimit > 0 then
+          LSeg := 'budget=' + IntToStr(AInfo.TokensUsed) + '/' +
+            IntToStr(AInfo.TokensLimit);
+      slTimer:
+        if (ANowSec >= 0) and (AInfo.TurnStartedAt > 0) then
+          LSeg := 'timer=' + TuiFormatDuration(
+            Trunc(ANowSec - AInfo.TurnStartedAt));
+    end;
+    if LSeg <> '' then
+    begin
+      if Result <> '' then
+        Result := Result + ' ';
+      Result := Result + LSeg;
+    end;
+  end;
+end;
+
 function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
 begin
-  Result := '[' + AInfo.State + ']';
-  if AInfo.SessionId <> '' then
-    Result := Result + ' session=' + AInfo.SessionId;
-  if AInfo.Root <> '' then
-    Result := Result + ' root=' + AInfo.Root;
-  { M7×D19 刀 3：工作树状态段——绑定态显示 active 托管树；恢复失败显示
-    unavailable（note 尾部拼接，渲染层宽度截断兜底） }
-  if AInfo.Workspace = 'bound_worktree' then
+  Result := TuiStatusLineItems(AInfo, StatusLineItemsDefault, -1);
+end;
+
+function TuiLatchTurnStart(ARunningNow: Boolean; var ARunningPrev: Boolean;
+  ANowSec: Double; var ATurnStartedAt: Double): Boolean;
+begin
+  Result := False;
+  if ARunningNow then
   begin
-    Result := Result + ' ws=bound_worktree';
-    if AInfo.WorkspaceActive <> '' then
-      Result := Result + ' active=' + AInfo.WorkspaceActive;
+    if not ARunningPrev then
+    begin
+      ATurnStartedAt := ANowSec;   { running 上升沿：记起点 }
+      Result := True;
+    end;
+    ARunningPrev := True;
   end
-  else if AInfo.Workspace = 'bound_main' then
-    Result := Result + ' ws=bound_main'
-  else if AInfo.Workspace = 'unavailable' then
-    Result := Result + ' ws=unavailable';
-  if AInfo.WorkspaceNote <> '' then
-    Result := Result + ' | ' + AInfo.WorkspaceNote;
-  if AInfo.TokensLimit > 0 then
-    Result := Result + ' budget=' + IntToStr(AInfo.TokensUsed) + '/' +
-      IntToStr(AInfo.TokensLimit);
+  else
+  begin
+    if ARunningPrev then
+    begin
+      ATurnStartedAt := 0;         { 离开 running：清计时 }
+      Result := True;
+    end;
+    ARunningPrev := False;
+  end;
 end;
 
 function TuiStateInit: TTuiState;

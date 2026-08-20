@@ -132,6 +132,110 @@ begin
   CheckEqual('[idle]', TuiStatusLine(S), 'empty workspace segment clean');
 end;
 
+{ 刀 40：状态行模式解析矩阵（canonical 精确匹配；未知/空/大小写 → builtin
+  fail-safe；往返 canonical） }
+procedure TestStatusLineModeParse;
+begin
+  CheckTrue(ParseStatusLineMode('builtin') = slmBuiltin, 'parse builtin');
+  CheckTrue(ParseStatusLineMode('off') = slmOff, 'parse off');
+  CheckTrue(ParseStatusLineMode('auto') = slmBuiltin, 'unknown -> builtin');
+  CheckTrue(ParseStatusLineMode('') = slmBuiltin, 'empty -> builtin');
+  CheckTrue(ParseStatusLineMode('Off') = slmBuiltin, 'case-sensitive -> builtin');
+  CheckEqual('builtin', StatusLineModeToStr(slmBuiltin), 'toStr builtin');
+  CheckEqual('off', StatusLineModeToStr(slmOff), 'toStr off');
+end;
+
+{ 刀 40：段清单解析（宽容——未知/空跳过；空/缺省 → 默认全套；顺序保留） }
+procedure TestStatusLineItemsParse;
+var
+  L: TStatusLineItemArray;
+  D: TStatusLineItemArray;
+begin
+  L := ParseStatusLineItems(['state', 'timer']);
+  CheckEqual(2, System.Length(L), 'ordered two items');
+  CheckTrue(L[0] = slState, 'first state');
+  CheckTrue(L[1] = slTimer, 'second timer');
+  L := ParseStatusLineItems(['bogus', 'ws', '']);
+  CheckEqual(1, System.Length(L), 'unknown/empty skipped');
+  CheckTrue(L[0] = slWs, 'ws kept');
+  L := ParseStatusLineItems([]);
+  D := StatusLineItemsDefault;
+  CheckEqual(System.Length(D), System.Length(L), 'empty -> default count');
+  CheckTrue(L[0] = D[0], 'default first');
+  CheckTrue(L[4] = D[4], 'default last');
+  CheckTrue(HasStatusItem(D, slBudget), 'default has budget');
+  CheckFalse(HasStatusItem(D, slTimer), 'default lacks timer');
+end;
+
+{ 刀 40：段集驱动格式化——仅列出的段、顺序、空数据跳过；默认段集 ≡ 旧固定输出 }
+procedure TestStatusLineItemsFormat;
+var
+  S: TTuiStatusInfo;
+begin
+  S := Default(TTuiStatusInfo);
+  S.State := 'idle';
+  S.SessionId := 's1';
+  S.Root := '/tmp/r';
+  S.TokensUsed := 12;
+  S.TokensLimit := 100;
+  CheckEqual('[idle]', TuiStatusLineItems(S, [slState]), 'only state');
+  CheckEqual('root=/tmp/r session=s1',
+    TuiStatusLineItems(S, [slCwd, slSession]), 'order respected');
+  CheckTrue(Pos('ws=', TuiStatusLineItems(S, [slWs])) = 0, 'empty ws skipped');
+  CheckTrue(TuiStatusLineItems(S, [slBudget]) = 'budget=12/100',
+    'budget segment');
+  { 默认段集 ≡ 刀 40 前固定输出（零回归） }
+  CheckEqual(TuiStatusLine(S), TuiStatusLineItems(S, StatusLineItemsDefault),
+    'default set equals legacy text');
+  CheckTrue(Pos('timer=', TuiStatusLineItems(S, StatusLineItemsDefault)) = 0,
+    'no timer without data');
+end;
+
+{ 刀 40：timer 计时段——ANowSec ≥ 0 且 TurnStartedAt > 0 才显示；
+  格式 TuiFormatDuration 同源（42s / 1m 3s） }
+procedure TestStatusLineTimer;
+var
+  S: TTuiStatusInfo;
+begin
+  S := Default(TTuiStatusInfo);
+  S.State := 'running';
+  S.TurnStartedAt := 100;
+  CheckEqual('timer=42s', TuiStatusLineItems(S, [slTimer], 142), '42s');
+  CheckEqual('timer=1m 3s', TuiStatusLineItems(S, [slTimer], 163), '1m 3s');
+  CheckEqual('', TuiStatusLineItems(S, [slTimer], -1), 'no clock -> none');
+  S.TurnStartedAt := 0;
+  CheckEqual('', TuiStatusLineItems(S, [slTimer], 142), 'no start -> none');
+  CheckEqual('42s', TuiFormatDuration(42), 'fmt 42s');
+  CheckEqual('1m 3s', TuiFormatDuration(63), 'fmt 1m 3s');
+  CheckEqual('2m 0s', TuiFormatDuration(120), 'fmt 2m 0s');
+end;
+
+{ 刀 40：turn 计时沿沿沿——上升沿记起点、维持不变、离开清 0、再进入重记 }
+procedure TestTurnLatch;
+var
+  LPrev: Boolean;
+  LStart: Double;
+  LChanged: Boolean;
+begin
+  LPrev := False;
+  LStart := 0;
+  LChanged := TuiLatchTurnStart(False, LPrev, 10, LStart);
+  CheckFalse(LChanged, 'idle->idle no change');
+  CheckTrue(LStart = 0, 'start stays 0');
+  LChanged := TuiLatchTurnStart(True, LPrev, 10, LStart);
+  CheckTrue(LChanged, 'edge to running changed');
+  CheckTrue(LStart = 10, 'start latched at edge');
+  LChanged := TuiLatchTurnStart(True, LPrev, 15, LStart);
+  CheckFalse(LChanged, 'running steady no change');
+  CheckTrue(LStart = 10, 'start preserved');
+  LChanged := TuiLatchTurnStart(False, LPrev, 20, LStart);
+  CheckTrue(LChanged, 'leaving running changed');
+  CheckTrue(LStart = 0, 'start cleared');
+  LChanged := TuiLatchTurnStart(True, LPrev, 30, LStart);
+  CheckTrue(LChanged, 're-enter running changed');
+  CheckTrue(LStart = 30, 'start re-latched');
+end;
+
 { Dispatch 纯函数：typing → composer 文本 + slash 模式切换 }
 procedure TestDispatchType;
 var
@@ -270,6 +374,11 @@ begin
   T.Test('slash parse (M13 S7)', @TestCommandParse);
   T.Test('status line (M13 S7)', @TestStatusLine);
   T.Test('status line workspace segment (M7xD19 knife-3)', @TestStatusLineWorkspace);
+  T.Test('status line mode parse (k40)', @TestStatusLineModeParse);
+  T.Test('status line items parse (k40)', @TestStatusLineItemsParse);
+  T.Test('status line items format (k40)', @TestStatusLineItemsFormat);
+  T.Test('status line timer segment (k40)', @TestStatusLineTimer);
+  T.Test('turn latch (k40)', @TestTurnLatch);
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);

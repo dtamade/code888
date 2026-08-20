@@ -123,7 +123,7 @@ begin
     'permission.profile', 'tools.exec_timeout_ms',
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
-    'render_mermaid');
+    'render_mermaid', 'status_line', 'status_line_items');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
@@ -173,6 +173,22 @@ begin
       R.Enum[0] := 'auto';
       R.Enum[1] := 'on';
       R.Enum[2] := 'off';
+    end
+    else if Keys[I] = 'status_line' then
+    begin
+      { 刀 40: 状态行模式枚举（builtin/off——锚 grok StatusLineType
+        builtin/disabled；坏值 → 退出码 3 CLI 层拦截，
+        ParseStatusLineMode 仍 fail-safe 回退 builtin 兜底） }
+      R := SchemaRule(Keys[I], cvStr);
+      SetLength(R.Enum, 2);
+      R.Enum[0] := 'builtin';
+      R.Enum[1] := 'off';
+    end
+    else if Keys[I] = 'status_line_items' then
+    begin
+      { 刀 40: 状态行段清单（数组；元素宽容——未知段名 TUI 层跳过，
+        锚 grok lenient items，不 CLI 拦截） }
+      R := SchemaRule(Keys[I], cvStrArray);
     end
     else
     begin

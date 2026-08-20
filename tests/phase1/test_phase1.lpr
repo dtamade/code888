@@ -646,6 +646,52 @@ begin
   end;
 end;
 
+{ 刀 40：status_line 键 schema——模式枚举两值（builtin/off）通过 + 非法枚举/
+  类型 → 退出码 3；status_line_items 数组通过（元素宽容——未知段名 TUI 层
+  跳过，不 CLI 拦截；数组键沿 code888 cvStrArray 惯例不做类型校验——
+  坏类型 GetStrArray 空 → 默认段集 fail-safe） }
+procedure TestCliStatusLineSchema;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'sl-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  HomeAnsi := AnsiString(Home);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'status_line = "off"' + #10, PermDefault);
+    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'off -> 0');
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'status_line = "builtin"' + #10, PermDefault);
+    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'builtin -> 0');
+    { 非法枚举 → 3 }
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'status_line = "auto"' + #10, PermDefault);
+    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'bad enum -> 3');
+    { 类型不符 → 3 }
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'status_line = 12' + #10, PermDefault);
+    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'wrong type -> 3');
+    { status_line_items：数组（含未知元素）通过——元素宽容，TUI 层跳过 }
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'status_line_items = ["state", "timer", "bogus"]' + #10, PermDefault);
+    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'items array -> 0');
+    { 类型不符：数组键不做类型校验（cvStrArray 惯例）——CLI 不拦截，通过 }
+    WriteFileText(PathJoinN([Home, 'config.toml']),
+      'status_line_items = 12' + #10, PermDefault);
+    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'items wrong type lenient');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { M11: analyze 真跑——消息落盘 + 退出码 }
 procedure TestCliAnalyzeRuns;
 var
@@ -5714,6 +5760,7 @@ begin
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);
+  T.Test('cli status_line schema (K40)', @TestCliStatusLineSchema);
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
