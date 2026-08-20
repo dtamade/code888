@@ -85,7 +85,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 `call_input` 为工具调用实参的权威来源；`Spec.Input`（JSON Schema）仅作 fallback 兼容简化输入。JSON 字段提取经 `nextpas.core.json`（`TryJsonParse` + `ObjectGet`），非法 JSON 安全降级为空。
 **修复登记（2026-08-15）**：`ExecInputCandidate` 曾以 `Spec.Input` 优先（runtime 场景会拿 schema 当命令文本，Exec 裁决恒拒绝）；已对齐 `PathCandidate`——`call_input` 优先、`Spec.Input` 兜底（门测 `runtime exec timeout config (S12)` 覆盖回归）。
 
-公开 helpers：`CheckPath` / `CheckExecAllowlist` / `CheckExecDenylist` / `CheckNetAllowlist` / `CheckNetDenylist` / `ExecCommandPrincipal` / `NetHostFromInput` / `PathCandidate` / `HasCommandChain` / `IsProtectedMetadataPath`。
+公开 helpers：`CheckPath` / `CheckExecAllowlist` / `CheckExecDenylist` / `CheckNetAllowlist` / `CheckNetDenylist` / `ExecCommandPrincipal` / `NetHostFromInput` / `PathCandidate` / `HasCommandChain` / `IsProtectedMetadataPath` / `GitCommandRisk`（D-Deep8）。
 
 ### 4.4 受保护元数据路径（D-Deep4）
 
@@ -131,6 +131,24 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 - **显式配置 `workspace`/`full-access` 需确认意图**（防误配放开权限）：cli 直跑无交互渠道，落地为启动 stderr 警告一次（`warning: permission.profile=…`）；**TUI 已落地交互确认**（2026-08-17 刀 8：进 TUI 前终端正常模式 y/N 确认，拒绝/EOF/空 → 降级 `read-only` fail-closed，见 launch.ConfirmTrustedProfile）；**server 无交互渠道，落地为启动 stderr 警告一次**（刀 9：cli 层 WarnTrustedServerProfile，对齐 analyze 文案）。
 - `--allow`（M11）在 profile 之上：用户显式授权的 class 可放开 read-only 的整类拒绝（deny 类 override 仍最先）。
 - 注入范围（2026-08-17）：cli `analyze --tools` 已接线 + **TUI 已接线**（NewBound `ProfileOverride`：cl i/TUI 装配同源 `PermissionProfileFromConfig`；TUI 交互确认后的生效档位经 `TRuntimeBridge.ProfileOverride` 覆盖 config 提取值）+ **server 已接线**（刀 9：TAgentServer 持 config，ApplyEntryTools 权限上下文与 cli/TUI 同源 `BuildDefaultPermissionContext`——档位从 config 提取（nil → ppUnspecified 与旧行为等价，坏值 → read-only fail-closed）+ 白名单键；daemon/lsp config 由 cli 透传，多连接共享只读）；三入口档位语义一致。挂账：无（D-Deep7 注入范围全闭）。
+
+### 4.8 Exec git 风险门（D-Deep8，2026-08-20 实证 · **落地 2026-08-20**）
+
+> 对照：codex #39524（2026-08-19，`is_safe_command.rs` `Some("git") => false`——**仓库配置能让只读 git 命令执行 helper**（fsmonitor/clean-smudge filter/diff 驱动/alias=!/credential），git 参数本身不足以建立信任，`unless-trusted` 下 git 一律审批除非显式执行策略规则）+ grok-build `xai-grok-workspace/src/permission/exec_risk.rs`（`SAFE_GIT_SUBCOMMANDS` 21 只读动词 + `GIT_QUERY_UNSAFE_OPTIONS` 危险选项表 + 全局参数扫描 + 环境仓库配置扫描 `local_repo_config_has_exec_risk`——libgit2 读 `.git/config`/config.worktree/include/includeIf）。code888 采用两锚中间点：**子命令级纯分类 + 环境扫描状态字段**（permission 不调 IO——不变量 §5 不变，模式同 D-Deep6）。
+
+- **纯函数 `GitCommandRisk(const Command): TGitCommandRisk`**（grNotGit / grReadOnly / grUnsafe）：
+  - 命令首 token 必须**字面 `'git'`**；path-qualified（`/usr/bin/git`）→ `grUnsafe`（「不同二进制不得搭车只读快路径」，锚 grok fail-closed）。
+  - 子命令**精确命中** 21 只读动词表（status/branch/log/diff/ls-files/show/rev-parse/blame/grep/describe/merge-base/check-ignore/check-attr/cat-file/ls-tree/show-ref/for-each-ref/rev-list/name-rev/count-objects/shortlog，锚 grok `SAFE_GIT_SUBCOMMANDS`）→ 候选；**唯一缩写不在表**（`git sta`）→ `grUnsafe`（fail-closed）。
+  - 危险选项表：`--filters`/`--textconv`/`--output`/`--ext-diff`/`--open-files-in-pager`，**唯一缩写前缀**（`--text` → `--textconv`，≥3 字符，`=` 前截断）命中即 `grUnsafe`（锚 grok `GIT_QUERY_UNSAFE_OPTIONS` + `git_query_option_is_unsafe`）；`git grep` 短附加 `-O<cmd>`/`-O` 特判（锚 grok 特判）。
+  - 全局参数扫描（子命令前）：仅 `--no-pager`/`-P` 建模良性；`-c`/`--config-env`/`--git-dir`/`--work-tree`/`--` 及一切未建模选项 → `grUnsafe`（config 注入/仓库重定向/未知 → fail-closed，锚 grok `git_safe_query_verb_index` 未建模 None）；**`-C` 也按重定向 fail-closed**——严于 grok（grok 依赖环境扫描跟踪 `-C` 目标仓库；code888 环境扫描挂账未落地，`-C` 目标无法保证扫描）。
+  - 无子命令（`git`/`git --version`）→ `grUnsafe`。
+- **上下文新字段 `GitConfigStatus: TGitConfigStatus`**（gcsUnknown/gcsClean/gcsRisky，0 值 gcsUnknown）：环境仓库配置执行风险，**上层在有 IO 的上下文扫描后填充**（pattern 同 §4.6 canonical_root；挂账见下）。只影响 git 主名裁决。
+- **`StrategyExec` git 门**（allowlist 命中后、一般 Exec「白名单即门」语义不动）：
+  - `grUnsafe` → 放行但 **`need_confirm := True`（即使 `Trusted`）**——锚 codex unless-trusted；`--allow exec`（M11 class override）在前置分支整类放行 = codex「显式执行策略规则」。
+  - `grReadOnly` → `gcsClean` 才维持原语义（Trusted 免确认）；`gcsUnknown`（未扫描，默认 fail-closed）/`gcsRisky` → `need_confirm := True`。
+  - `grNotGit` → 不变。denylist/命令链/空命令/白名单未命中依次在前（原顺序不动）；read-only profile 的 Exec **整类拒绝**在本策略之前（§4.7），不受影响。
+- **`need_confirm` 消费**：runtime 审批流已接线（`Decision.NeedConfirm → 审批`，S10 审批流程）——本门是真实安全修复而非仅数据面。
+- 挂账：**环境仓库配置扫描**（core.git config 读取反哺 + cli/TUI/server 三入口接线生产 `GitConfigStatus`；落地后 `-C` 恢复 grok 语义、只读快路径覆盖率对齐 grok）。
 
 ## 5. 错误契约
 
