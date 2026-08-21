@@ -335,13 +335,29 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
 性能（P2-2 补充）：选区高亮 = 渲染层「反色覆盖」后处理，走 S5 增量行框架——
 拖拽中只重写选区涉及的行，不做全屏重绘；bench 加选择场景（S13 后跑）。
 
-### 7.4 复制协议（P0-2 修订）
+### 7.4 复制协议（P0-2 修订 · 刀 48 收口）
 
-- `Ctrl+Shift+C`（或选区释放）：触发复制。
-- core **已实现** `TClipboard`（cmOSC52/cmExternal/cmNone + `Detect` + `GetOSC52Copy`，
-  nextpas.core.tui.clipboard）——code888 只做「选区 → 调用 core 复制」粘合，
-  **无需反哺剪贴板**。
-- 选区为空 → 状态行提示 `nothing to copy`。
+- 触发面：选区释放（smWordSelect）、模态拷贝/导出、mermaid [Copy Source]、节点点击——
+  五路径统一收敛 `TuiSession.CopyToClipboard`（**单一 TClipboard 构造点**）。
+- core `TClipboard`（cmOSC52/cmExternal/cmNone + `Detect` + `GetOSC52Copy`，
+  nextpas.core.tui.clipboard）——code888 只做粘合，**无需反哺剪贴板**。
+- **发布层注入（刀 48）**：`LaunchTui` 装配点 `Sess.ApplyClipboard(ParseClipboardSetting(
+  config 'clipboard'))`（nil → csAuto）——csAuto → `TClipboard.Detect.Method`
+  （TERM_PROGRAM/TERM 判 OSC52：iTerm/kitty/alacritty/WezTerm/tmux/screen，否则
+  wl-copy/xclip/xsel/pbcopy → cmExternal；探测失败 → cmNone）；csOsc52/csExternal
+  显式强制（探测不可靠环境手动钉死）；csOff → cmNone 静默。cli schema 枚举
+  auto/osc52/external/off，坏值退出码 3。
+- **载荷上限（锚 codex OSC52_MAX_RAW_BYTES）**：`kOsc52MaxBytes = 100000`——仅
+  cmOSC52 限（编码前拒绝防淹没终端），cmExternal 不限；空串恒不可复制；
+  判定 = 纯函数 `TuiClipboardEligible(AMethod, AText)`。
+- **测试钩子**：`FCopySink`（core 直写 fd1 不可测）——测试注入捕获载荷，与
+  ClipboardMethod 注入同风格；nil = core 真发射。
+- tmux E2E 实证（刀 48）：节点点击 → buffer 'A'；[Copy Source] → fence 源码；
+  纯文本拖选 → 'world'；`clipboard="off"` → 静默。坑：tmux `set-clipboard external`
+  只转发终端**不入 paste buffer**（读回需 `on`）。
+- 选区为空 → 复制早退（静默；无状态行提示——超限/空串同静默，反馈 UI 挂账）。
+- 挂账：tmux DCS passthrough 信封（穿透到外层终端需 core 反哺）；mermaid art 块
+  相邻行选区导出空文本（ViewRowToLogicalPos 逻辑行越界，独立刀）。
 
 ### 7.5 与三仓对照
 
