@@ -3273,6 +3273,131 @@ begin
   CheckFalse(TuiClipboardEligible(cmOSC52, ''), 'empty ineligible');
 end;
 
+{ 刀 50：复制结果状态行反馈——grok ClipboardDelivery 三态语义本地化：
+  osc52 发射成功 = Unverified（'请验证粘贴'）、external = Confirmed（✓）；
+  瞬态生命周期 AdvanceCopyHint 过期翻转驱动重渲（同刀 20 流推进范式）。 }
+procedure TestCopyHintSelectionEmit;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Cap: TCopyCapture;
+  LJoined: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  Sess.SetSnapshot(MakeSnap('ab cd'#10'ef gh'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 拖选未释放 → 无 hint }
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 0, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 1, 1010);
+  CheckEqual('', Sess.CopyHint, 'no hint before release');
+  { 释放 → osc52 语义 hint（' cd'#10'ef g' = 8 字节）+ 渲染前插可见 }
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1020);
+  CheckEqual('已复制 8 字节 · 请验证粘贴', Sess.CopyHint,
+    'osc52 hint on release');
+  { 渲染前插可见——CJK 全角尾格转空格，按约定用去空格行串（RowText）
+    + 无空格针匹配 }
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to B.Height - 1 do
+    LJoined := LJoined + RowText(B, I);
+  CheckTrue(Pos('已复制8字节', LJoined) > 0, 'hint rendered in status row');
+  { 过期翻转：恰到期清空并报 True（loop 借此置重渲），稳态 False }
+  CheckTrue(Sess.AdvanceCopyHint(2.0), 'expire transition true');
+  CheckEqual('', Sess.CopyHint, 'hint cleared at expiry');
+  CheckFalse(Sess.AdvanceCopyHint(3.0), 'steady state false');
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to B.Height - 1 do
+    LJoined := LJoined + RowText(B, I);
+  CheckTrue(Pos('已复制', LJoined) = 0, 'hint gone after expiry render');
+  B.Free;
+  Sess.Free;
+  Cap.Free;
+end;
+
+{ 刀 50：超上限取消——模态拷贝整条消息（超限的现实触发面：鼠标选区受
+  视口宽×可见行约束天然小，整消息拷贝才可能 >kOsc52MaxBytes）→ sink 不
+  调用、状态行反馈取消原因（用户以为已复制实则没有，必须可见）。 }
+procedure TestCopyHintCapExceeded;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Cap: TCopyCapture;
+  Snap: TSessionSnapshot;
+  Big: string;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  SetLength(Big, kOsc52MaxBytes + 1);
+  FillChar(Big[1], System.Length(Big), 'x');
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0].Id := 'u1';
+  Snap.Messages[0].Role := mrUser;
+  SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  Snap.Messages[0].Parts[0].Text := Big;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  Sess.SetSnapshot(Snap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens');
+  Fx[0].Kind := efNone;
+  Sess.ApplyAction(taModalAction, kModalActCopy, '', Fx);
+  CheckEqual(0, System.Length(Cap.Texts), 'over-cap emits nothing');
+  CheckEqual('已取消：超 100000 字节上限', Sess.CopyHint,
+    'cap-cancel hint visible');
+  Sess.Free;
+  B.Free;
+  Cap.Free;
+end;
+
+{ 刀 50：静默面——显式 off（用户选择）与空载荷（单击清选区交互噪声）
+  不出 hint；纯函数边界直证。 }
+procedure TestCopyHintSilentCases;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Cap: TCopyCapture;
+begin
+  { off：拖选照常反色但零发射零 hint }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOff);
+  Sess.SetSnapshot(MakeSnap('ab cd'#10'ef gh'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 0, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 1, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1020);
+  CheckEqual(0, System.Length(Cap.Texts), 'off emits nothing');
+  CheckEqual('', Sess.CopyHint, 'off stays silent');
+  { 单击清选区（空载荷）→ 静默 }
+  Sess.ApplyClipboard(csOsc52);
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 0, 3000);
+  Sess.ApplyMouse(mkUp, mbLeft, 0, 0, 3010);
+  CheckEqual('', Sess.CopyHint, 'empty selection silent');
+  { 纯函数边界：空载荷 / cmNone / 失败态文案 }
+  CheckEqual('', TuiCopyHintText(cmOSC52, '', True, True), 'pure empty silent');
+  CheckEqual('', TuiCopyHintText(cmNone, 'abc', False, False),
+    'pure cmNone silent');
+  CheckEqual('复制失败', TuiCopyHintText(cmExternal, 'abc', True, False),
+    'pure failure text');
+  CheckEqual('✓ 已复制 3 字节', TuiCopyHintText(cmExternal, 'abc', True, True),
+    'pure external confirmed text');
+  B.Free;
+  Sess.Free;
+  Cap.Free;
+end;
+
 { 刀 49：mermaid art 块相邻行选区导出——刀 48 tmux E2E 实证拖选 art 块后
   的 fake-reply 行（视图行 9）选中可见但复制静默。本测锁定语义：art 块
   相邻普通行的拖选释放复制与纯文本行为一致（sink 收到所见行文本）。 }
@@ -3641,6 +3766,9 @@ begin
   T.Test('clipboard eligible (K48)', @TestClipboardEligible);
   T.Test('mermaid adjacent selection copy (K49)', @TestMermaidAdjacentSelectionCopy);
   T.Test('unmapped rows no ghost selection (K49)', @TestUnmappedRowsNoGhostSelection);
+  T.Test('copy hint selection emit (K50)', @TestCopyHintSelectionEmit);
+  T.Test('copy hint cap exceeded (K50)', @TestCopyHintCapExceeded);
+  T.Test('copy hint silent cases (K50)', @TestCopyHintSilentCases);
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);
   T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);

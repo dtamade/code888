@@ -310,6 +310,9 @@ begin
       流结束恢复自动调度（动画 33ms / 空闲 200ms）。 }
     if FSession.AdvanceScrollStream(FSession.NowSeconds) then
       FNeedRedraw := True;
+    { 刀 50：复制反馈 hint 过期翻转 → 下帧重渲（空闲 cadence 200ms 内消失） }
+    if FSession.AdvanceCopyHint(FSession.NowSeconds) then
+      FNeedRedraw := True;
     if FSession.ScrollStreamActive then
       TickInterval := 16
     else if TickInterval = 16 then

@@ -55,6 +55,9 @@ const
   { 刀 48：OSC52 载荷上限（锚 codex clipboard_copy.rs OSC52_MAX_RAW_BYTES=
     100_000——编码前拒绝防淹没终端；仅 cmOSC52 限，cmExternal 无此限） }
   kOsc52MaxBytes = 100000;
+  { 刀 50：复制反馈 hint 瞬态时长（秒；锚 grok show_toast 90 tick@30fps≈3s
+    的本地化收紧——状态行前插段为常驻行非 overlay，短驻减少占用） }
+  kCopyHintSeconds = 2.0;
 
 type
   { 刀 48：复制发射测试钩子（nil 默认 = core TClipboard.Copy 真发射；测试注入
@@ -70,6 +73,15 @@ function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
 { 刀 48：载荷是否可复制（纯函数）——cmNone 恒不可；cmOSC52 受 kOsc52MaxBytes
   上限（锚 codex OSC52_MAX_RAW_BYTES；超限拒绝防淹没终端）；cmExternal 不限。 }
 function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
+
+{ 刀 50：复制结果反馈文案（纯函数）——grok ClipboardDelivery 三态本地化：
+  eligible+delivered+cmOSC52 → '已复制 N 字节 · 请验证粘贴'（OSC52 发射后
+  终端支持未知 = Unverified 语义）；eligible+delivered 其余 → '✓ 已复制
+  N 字节'；eligible+未 delivered → '复制失败'；不合格且非 cmNone → 超上限
+  取消（唯一不合格原因）；空载荷（单击清选区交互噪声）与 cmNone（显式
+  off / 探测失败）→ '' 静默。N = Length(AText) 字节数。 }
+function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
+  const AEligible, ADelivered: Boolean): string;
 const
   kMaxRecentTools = 8;
 
@@ -143,6 +155,10 @@ type
     FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FCopySink: TCopySink;           { 刀 48：复制发射测试钩子（nil = 走 core） }
+    { 刀 50：复制结果瞬态 hint（状态行前插段；FCopyHintUntil = NowSeconds
+      过期时刻；'' = 无。loop AdvanceCopyHint 过期翻转驱动重渲） }
+    FCopyHint: string;
+    FCopyHintUntil: Double;
     FModalMermaidSource: string;    { 刀 37：mermaid affordance 单击命中的源码 }
     FModalNodeLabel: string;        { 刀 47：mermaid 节点单击命中的标签（'' = 无） }
     { 刀 44：鼠标 hover 状态（mkMoved 更新；渲染高亮消费）。
@@ -183,6 +199,8 @@ type
       fd1 / cmExternal 管道工具）。五个复制路径（选区/模态拷贝/导出/mermaid
       源码/节点标签）全部收敛此处（单一 TClipboard 构造点）。 }
     procedure CopyToClipboard(const AText: string);
+    { 刀 50：写 hint + 过期时刻（NowSeconds 时钟；新替旧——同 grok show_toast） }
+    procedure SetCopyHint(const AHint: string);
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
       ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
       未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink；刀 47：再查
@@ -372,6 +390,11 @@ type
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
     { 刀 48：复制发射钩子（测试注入；nil = core TClipboard.Copy 真发射） }
     property CopySink: TCopySink read FCopySink write FCopySink;
+    { 刀 50：当前复制反馈 hint（'' = 无；渲染前插状态行，slmOff 除外） }
+    property CopyHint: string read FCopyHint;
+    { 刀 50：hint 过期翻转——恰到期清空并返回 True（loop 借此置重渲，
+      同刀 20 AdvanceScrollStream 范式）；无 hint 或未到期返回 False }
+    function AdvanceCopyHint(ANowSec: Double): Boolean;
     { 渲染时钟（秒；子代理耗时/动画；缺省 0） }
     property NowSeconds: Double read FNowSeconds write FNowSeconds;
     { 动画开关（UX §1.1；关闭退化为静态） }
@@ -1921,22 +1944,67 @@ begin
   end;
 end;
 
-{ 统一复制出口：载荷不合格（空 / cmNone / cmOSC52 超 kOsc52MaxBytes）→ 早退；
-  测试钩子 → 捕获；否则 core TClipboard }
+{ 刀 50：复制反馈文案——见接口区契约注释。 }
+function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
+  const AEligible, ADelivered: Boolean): string;
+begin
+  if AText = '' then
+    Exit('');
+  if not AEligible then
+  begin
+    if AMethod = cmNone then
+      Exit('');
+    { 不合格且非 cmNone → 唯一剩余原因 = cmOSC52 超上限 }
+    Exit('已取消：超 ' + IntToStr(kOsc52MaxBytes) + ' 字节上限');
+  end;
+  if not ADelivered then
+    Exit('复制失败');
+  if AMethod = cmOSC52 then
+    Result := '已复制 ' + IntToStr(System.Length(AText)) +
+      ' 字节 · 请验证粘贴'
+  else
+    Result := '✓ 已复制 ' + IntToStr(System.Length(AText)) + ' 字节';
+end;
+
+{ 刀 50：hint 写入——新替旧（同 grok show_toast），过期时刻 = NowSeconds
+  时钟 + kCopyHintSeconds。 }
+procedure TuiSession.SetCopyHint(const AHint: string);
+begin
+  FCopyHint := AHint;
+  FCopyHintUntil := FNowSeconds + kCopyHintSeconds;
+end;
+
+{ 刀 50：hint 过期翻转——恰到期清空并返回 True 一次（loop 置重渲）。 }
+function TuiSession.AdvanceCopyHint(ANowSec: Double): Boolean;
+begin
+  Result := (FCopyHint <> '') and (ANowSec >= FCopyHintUntil);
+  if Result then
+    FCopyHint := '';
+end;
+
+{ 统一复制出口：载荷不合格（空 / cmNone / cmOSC52 超 kOsc52MaxBytes）→
+  早退（刀 50：非静默面出取消/上限 hint）；测试钩子 → 捕获；否则 core
+  TClipboard——返回值映射三态反馈（grok ClipboardDelivery 语义） }
 procedure TuiSession.CopyToClipboard(const AText: string);
 var
   LCB: TClipboard;
+  LOk: Boolean;
 begin
   if not TuiClipboardEligible(FClipboard, AText) then
+  begin
+    SetCopyHint(TuiCopyHintText(FClipboard, AText, False, False));
     Exit;
+  end;
   if FCopySink <> nil then
   begin
     FCopySink(AText);
+    SetCopyHint(TuiCopyHintText(FClipboard, AText, True, True));
     Exit;
   end;
   LCB := Default(TClipboard);
   LCB.Method := FClipboard;
-  LCB.Copy(AText);
+  LOk := LCB.Copy(AText);
+  SetCopyHint(TuiCopyHintText(FClipboard, AText, True, LOk));
 end;
 
 { 刀 48：剪贴板设置注入（发布层 config 消费；csAuto 探测——core Detect：
@@ -2679,6 +2747,12 @@ begin
     LText := ''
   else
     LText := TuiStatusLineItems(FState.Status, FStatusItems, FNowSeconds);
+  { 刀 50：复制反馈瞬态段——前插最显著位（宽截断由下方兜底）；slmOff =
+    整行留白契约优先，不出 hint。双守卫（字段非空 + 未过期）保证 tick
+    级 Advance 与渲染自洽。 }
+  if (FStatusMode <> slmOff) and (FCopyHint <> '') and
+    (FNowSeconds < FCopyHintUntil) then
+    LText := FCopyHint + '  ' + LText;
   if LWB then
   begin
     LX0 := ALayout.Workbench.X + 2;
