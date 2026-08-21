@@ -356,8 +356,16 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
   纯文本拖选 → 'world'；`clipboard="off"` → 静默。坑：tmux `set-clipboard external`
   只转发终端**不入 paste buffer**（读回需 `on`）。
 - 选区为空 → 复制早退（静默；无状态行提示——超限/空串同静默，反馈 UI 挂账）。
-- 挂账：tmux DCS passthrough 信封（穿透到外层终端需 core 反哺）；mermaid art 块
-  相邻行选区导出空文本（ViewRowToLogicalPos 逻辑行越界，独立刀）。
+- **导出契约（刀 49）**：`SelText(ALines, ASel)` 的 ALines = **相对行数组**——
+  ALines[0] 对应归一化 `Anchor.Y` 所在逻辑行，可长于选区跨度（Head 行后截断）；
+  实现相对下标遍历 + 绝对逻辑行（Anchor.Y+I）判首/末行边界。缺陷复盘：实现曾以
+  绝对逻辑行号索引相对数组——选区首行 = 逻辑行 0 时两者巧合重合（全部既有门测
+  恰好锚行 0），首行 ≠ 0（如 mermaid art 块相邻行）导出恒空、复制静默跳过。
+  锚 grok `reconstruct_selection_text`：行自带 block_line_idx 身份，成员判定按
+  绝对行号，不靠数组位置巧合。同刀加固：`MouseToLogical` 改 Boolean + out
+  （TPosition 字段 Word，旧 -1 哨兵回绕 65535 使调用方 `LP.Y < 0` 死检查恒假；
+  下游行界守卫 containment 故无行为面，编译 range-check 警告随之清零）。
+- 挂账：tmux DCS passthrough 信封（穿透到外层终端需 core 反哺）。
 
 ### 7.5 与三仓对照
 
