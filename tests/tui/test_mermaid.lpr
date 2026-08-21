@@ -482,7 +482,9 @@ begin
   LJoined := '';
   for I := 0 to System.Length(A.Rows) - 1 do
     LJoined := LJoined + A.Rows[I] + #10;
-  CheckTrue(Pos('▲', LJoined) > 0, 'lr loop head ▲（盒下环）');
+  { 刀 51 侧化：LR 环从盒下环改为右侧环 }
+  CheckTrue(Pos('├─╮', LJoined) > 0, 'lr loop side exit ├─╮');
+  CheckTrue(Pos('◀', LJoined) > 0, 'lr loop head ◀（指回盒右缘）');
   CheckTrue(Pos('▶', LJoined) > 0, 'lr forward head ▶');
   A := TuiMermaidRender('flowchart BT'#10'  A --> A'#10'  A --> B');
   CheckTrue(A.OK, 'bt self-loop ok');
@@ -546,8 +548,9 @@ begin
   LJoined := '';
   for I := 0 to System.Length(A.Rows) - 1 do
     LJoined := LJoined + A.Rows[I] + #10;
-  CheckTrue(Pos('╰', LJoined) > 0, 'lr group loop corner ╰');
-  CheckTrue(Pos('▲', LJoined) > 0, 'lr group loop head ▲');
+  { 刀 51 侧化：组内 LR 环同样在侧 }
+  CheckTrue(Pos('├─╮', LJoined) > 0, 'lr group loop side exit ├─╮');
+  CheckTrue(Pos('◀', LJoined) > 0, 'lr group loop head ◀');
   { BT：盒上环 ╭╮▼ 行在组框顶线下（顶行上移让位） }
   A := TuiMermaidRender(
     'flowchart BT'#10 +
@@ -573,6 +576,86 @@ begin
   if (LLoopRow >= 0) and (LBoxRow >= 0) then
     CheckTrue(LLoopRow > LBoxRow,
       'bt group loop row below box top (no ╭ on top line)');
+end;
+
+{ 刀 51 — LR/RL 自环在侧化（mermaid JS 语义；原统一盒下环 = grok 同款）：
+  LR 右侧环（├─╮ / ╯ ◀ 指回盒右缘）、RL 左侧环（╭─┤ / ╰ ▶）。
+  盒增高至 5 保证双端点行（Y+1 出 / Y+3 回）；直线段实线走掩码
+  （与跨过的正向边合并 ┼）；标签盒下首行左对齐。 }
+procedure TestSelfLoopSide;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+  LTop: Integer;
+  LBottom: Integer;
+begin
+  { LR：右侧环——├ 右框线接出、─╮ 外伸、╯ 回折、◀ 头指回盒缘；
+    旧盒下环头 ▲ 必须消失 }
+  A := TuiMermaidRender('flowchart LR'#10'  A --> A');
+  CheckTrue(A.OK, 'lr side self-loop ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('├─╮', LJoined) > 0, 'lr side exit ├─╮');
+  CheckTrue(Pos('╯', LJoined) > 0, 'lr side return corner ╯');
+  CheckTrue(Pos('◀', LJoined) > 0, 'lr side head ◀（指回盒右缘）');
+  CheckTrue(Pos('▲', LJoined) = 0, 'lr side no below-loop head ▲');
+  { 盒增高：端点行距 2（Y+1 出 / Y+3 回） }
+    LTop := -1;
+    LBottom := -1;
+    for I := 0 to System.Length(A.Rows) - 1 do
+    begin
+      if (LTop < 0) and (Pos('├─╮', A.Rows[I]) > 0) then
+        LTop := I;
+      if Pos('◀', A.Rows[I]) > 0 then
+        LBottom := I;
+    end;
+    CheckTrue((LTop >= 0) and (LBottom >= 0), 'lr side stub/head rows found');
+    if (LTop >= 0) and (LBottom >= 0) then
+      CheckTrue(LBottom - LTop = 2, 'lr side endpoints two rows apart');
+  { RL：左侧环镜像——╭─┤ 出、╰▶ 回指盒左缘（角标与头相邻无横线） }
+  A := TuiMermaidRender('flowchart RL'#10'  A --> A');
+  CheckTrue(A.OK, 'rl side self-loop ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╭─┤', LJoined) > 0, 'rl side exit ╭─┤');
+  CheckTrue(Pos('╰▶', LJoined) > 0, 'rl side return ╰▶');
+  CheckTrue(Pos('◀', LJoined) = 0, 'rl side no lr head ◀');
+  { LR 共存：自环 + 正向边——外伸竖线与正向横线交叉合并 ┼（掩码注册） }
+  A := TuiMermaidRender('flowchart LR'#10'  A --> A'#10'  A --> B');
+  CheckTrue(A.OK, 'lr side coexist ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('┼', LJoined) > 0, 'lr side crossing merged ┼');
+  CheckTrue(Pos('B', LJoined) > 0, 'lr side B box present');
+  CheckTrue(Pos('▶', LJoined) > 0, 'lr side forward head survives');
+  { dotted 侧环：╎ ⌇? —— 点线字面 ╎/╌ }
+  A := TuiMermaidRender('flowchart LR'#10'  A -.-> A');
+  CheckTrue(A.OK, 'lr dotted side self-loop ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╎', LJoined) > 0, 'lr dotted side vertical ╎');
+  CheckTrue(Pos('╌', LJoined) > 0, 'lr dotted side horizontal ╌');
+  { 标签：盒下首行左对齐 }
+  A := TuiMermaidRender('flowchart LR'#10'  A -->|again| A');
+  CheckTrue(A.OK, 'lr side label ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('again', LJoined) > 0, 'lr side label again visible');
+  { RL 负列安全垫：rank0 最右但单节点 X=0，左伸需整体右移——
+    否则 ╭ 落负列被裁剪丢失 }
+  A := TuiMermaidRender(
+    'flowchart RL'#10'  A --> A'#10'  A --> B');
+  CheckTrue(A.OK, 'rl side coexist ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╭─┤', LJoined) > 0, 'rl side loop not clipped at col 0');
 end;
 
 { 刀 28 — 反向边多母线分层：同 span 反向边分不同母线（TD 异列 /
@@ -1145,6 +1228,7 @@ begin
   T.Test('nested subgraph', @TestNestedSubgraph);
   T.Test('self loop', @TestSelfLoop);
   T.Test('self loop in group', @TestSelfLoopInGroup);
+  T.Test('self loop side lr/rl (K51)', @TestSelfLoopSide);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('oversize', @TestOversize);
   T.Test('empty', @TestEmpty);

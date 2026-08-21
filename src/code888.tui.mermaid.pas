@@ -75,8 +75,9 @@ type
     Rank: Integer;   { 分层（TD 行 / LR 列）；layout 填充 }
     X, Y: Integer;   { 画布坐标（左上）；layout 填充 }
     W, H: Integer;
-    LExtra: Integer;   { 自环盒外绕行区行数（TD/LR/RL 盒下、BT 盒上；
-                          布局填充；GroupRect 组框让位用） }
+    LExtra: Integer;   { 自环盒外绕行区（刀 51 方向感知：TD 盒下 /
+                          BT 盒上 = 行数；LR 右伸 / RL 左伸 = 列数）；
+                          布局填充；GroupRect 组框让位用 }
   end;
 
   TMermaidEdge = record
@@ -1450,6 +1451,7 @@ var
   I: Integer;
   LFound: Boolean;
   LTop, LBottom: Integer;
+  LLeft, LRight: Integer;
   L1, L2, L3, L4: Integer;
 begin
   LFound := False;
@@ -1460,32 +1462,34 @@ begin
   for I := 0 to System.Length(G.Nodes) - 1 do
     if G.GroupOf[I] = AGroup then
     begin
-      { 自环节点盒外绕行区让位组框（TD/LR/RL 盒下 +LExtra、
-        BT 盒上 -LExtra；普通节点扩 1 格不变）——绕行区
-        ╰╯/╭╮ 行完整落组框内，不穿底/顶线 }
+      { 自环节点盒外绕行区让位组框（刀 51 方向感知：TD 盒下 +LExtra 行、
+        BT 盒上 -LExtra 行、LR 右伸 +LExtra 列、RL 左伸 -LExtra 列；
+        普通节点扩 1 格不变）——绕行区完整落组框内，不穿底/顶/侧线 }
+      LLeft := G.Nodes[I].X - 1;
+      LRight := G.Nodes[I].X + G.Nodes[I].W;
       LTop := G.Nodes[I].Y - 1;
       LBottom := G.Nodes[I].Y + G.Nodes[I].H;
       if G.Nodes[I].LExtra > 0 then
-      begin
-        if G.Dir = mdBT then
-          Dec(LTop, G.Nodes[I].LExtra)
-        else
-          Inc(LBottom, G.Nodes[I].LExtra);
-      end;
+        case G.Dir of
+          mdBT: Dec(LTop, G.Nodes[I].LExtra);
+          mdTD: Inc(LBottom, G.Nodes[I].LExtra);
+          mdLR: Inc(LRight, G.Nodes[I].LExtra);
+          mdRL: Dec(LLeft, G.Nodes[I].LExtra);
+        end;
       if not LFound then
       begin
-        ALeft := G.Nodes[I].X - 1;
-        ARight := G.Nodes[I].X + G.Nodes[I].W;
+        ALeft := LLeft;
+        ARight := LRight;
         ATop := LTop;
         ABottom := LBottom;
         LFound := True;
       end
       else
       begin
-        if G.Nodes[I].X - 1 < ALeft then
-          ALeft := G.Nodes[I].X - 1;
-        if G.Nodes[I].X + G.Nodes[I].W > ARight then
-          ARight := G.Nodes[I].X + G.Nodes[I].W;
+        if LLeft < ALeft then
+          ALeft := LLeft;
+        if LRight > ARight then
+          ARight := LRight;
         if LTop < ATop then
           ATop := LTop;
         if LBottom > ABottom then
@@ -1695,22 +1699,89 @@ begin
   end;
 end;
 
-{ 自环边（From=Dest，锚 grok route_self）：盒外绕行一圈回盒。
-  TD/LR/RL：盒下环（底框 ┬ 接出 → 下 1 → ╰ → 横走 → ╯ → ▲ 头指回盒底）；
-  BT：盒上环（顶框 ┴ 接出 → 上 1 → ╭ → 横走 → ╮ → ▼ 头指回盒顶）
-  ——= grok 整画布翻面后的形态，等效。留位由 LayoutFlowchart 的
-  LExtra/盒最窄 7 保证；标签放盒右侧、头行（锚 grok self_label_w）。 }
+{ 自环边（From=Dest，锚 grok route_self）。刀 51 方向感知：
+  TD/LR/RL→TD/BT 盒下/盒上环（底框 ┬ 接出 → 下 1 → ╰ → 横走 → ╯ →
+  ▲ 头指回盒底；BT = grok 翻面等效盒上环）；
+  LR/RL 侧环（mermaid JS 语义）——LR 右侧（├ 右框接出 → ─ → ╮ →
+  │ → ╯ → ◀ 头指回盒右缘）、RL 左侧镜像（╭─┤ 出 / ╰─▶ 回）。
+  留位：TD/BT 由 LExtra 行 + 盒最窄 7；LR/RL 由盒增高 5 + 列间隙
+  （≥ kGapX=3）+ 布局侧伸垫。实线直线段走掩码（CvBits——与跨过的
+  正向边合并 ┼），点线 CvSet 字面（╎/╌）；角标 CvSet 圆角（掩码表
+  无圆角字型，交叉退化一 cell = 既有 dotted 行为类）。
+  标签：TD/BT 盒右侧头行；LR/RL 盒下首行左对齐。 }
 procedure DrawSelfLoop(var C: TCanvas; const G: TMermaidGraph;
   E: Integer);
 var
   N: Integer;
-  LEdge: Integer;   { 出线框边行（BT=顶、其余=底） }
-  LExitX, LRetX, LX: Integer;
+  LEdge: Integer;   { 出线框边行（BT=顶、其余=底；侧环不用） }
+  LExitX, LRetX, LX, LY: Integer;
+  LExitY, LRetY, LMidCol, LOutCol: Integer;
   LV, LH: string;
   LCorner1, LCorner2, LHead: string;
   LCap: string;
 begin
   N := G.Edges[E].From;
+  if IsDotted(G.Edges[E].Kind) then
+  begin
+    LV := '╎';
+    LH := '╌';
+  end
+  else
+  begin
+    LV := '│';
+    LH := '─';
+  end;
+  if (G.Dir = mdLR) or (G.Dir = mdRL) then
+  begin
+    { 侧环：双端点行 Y+1 出 / Y+H-2 回（布局保证 H≥5） }
+    LExitY := G.Nodes[N].Y + 1;
+    LRetY := G.Nodes[N].Y + G.Nodes[N].H - 2;
+    if LRetY <= LExitY then
+      Exit;   { 防御：布局未增高 }
+    if G.Dir = mdLR then
+    begin
+      LMidCol := G.Nodes[N].X + G.Nodes[N].W;
+      LOutCol := LMidCol + 1;
+      CvSet(C, G.Nodes[N].X + G.Nodes[N].W - 1, LExitY, '├');
+      if IsDotted(G.Edges[E].Kind) then
+        CvSet(C, LMidCol, LExitY, LH)
+      else
+        CvBits(C, LMidCol, LExitY, kbL or kbR);
+      CvSet(C, LOutCol, LExitY, '╮');
+      for LY := LExitY + 1 to LRetY - 1 do
+        if IsDotted(G.Edges[E].Kind) then
+          CvSet(C, LOutCol, LY, LV)
+        else
+          CvBits(C, LOutCol, LY, kbU or kbD);
+      CvSet(C, LOutCol, LRetY, '╯');
+      CvSet(C, LMidCol, LRetY, '◀');
+    end
+    else
+    begin
+      LMidCol := G.Nodes[N].X - 1;
+      LOutCol := LMidCol - 1;
+      CvSet(C, G.Nodes[N].X, LExitY, '┤');
+      if IsDotted(G.Edges[E].Kind) then
+        CvSet(C, LMidCol, LExitY, LH)
+      else
+        CvBits(C, LMidCol, LExitY, kbL or kbR);
+      CvSet(C, LOutCol, LExitY, '╭');
+      for LY := LExitY + 1 to LRetY - 1 do
+        if IsDotted(G.Edges[E].Kind) then
+          CvSet(C, LOutCol, LY, LV)
+        else
+          CvBits(C, LOutCol, LY, kbU or kbD);
+      CvSet(C, LOutCol, LRetY, '╰');
+      CvSet(C, LMidCol, LRetY, '▶');
+    end;
+    { 标签：盒下首行左对齐 }
+    if G.Edges[E].Caption <> '' then
+    begin
+      LCap := TruncateToWidth(G.Edges[E].Caption, kMermaidLabelWidth);
+      CvSet(C, G.Nodes[N].X, G.Nodes[N].Y + G.Nodes[N].H, LCap);
+    end;
+    Exit;
+  end;
   LExitX := G.Nodes[N].X + (G.Nodes[N].W div 2) + 1;
   LRetX := G.Nodes[N].X + G.Nodes[N].W - 2;
   if LRetX <= LExitX then
@@ -1728,16 +1799,6 @@ begin
     LCorner1 := '╰';   { 上→右 }
     LCorner2 := '╯';   { 左→上 }
     LHead := '▲';
-  end;
-  if IsDotted(G.Edges[E].Kind) then
-  begin
-    LV := '╎';
-    LH := '╌';
-  end
-  else
-  begin
-    LV := '│';
-    LH := '─';
   end;
   if G.Dir = mdBT then
   begin
@@ -2485,6 +2546,9 @@ var
   LGapY: Integer;   { rank 行距（嵌套 TD/BT = kGapY+1：外部节点进组
                       边头落空行——组框顶/底行 = 标题行/框线，紧贴源盒
                       时头与垂直段无处安放） }
+  LEdgeExt: Boolean;   { 刀 51：存在自环节点（LR/RL 侧伸画布余量判定） }
+  LSideLab: Boolean;   { 刀 51：LR/RL 带标签自环 → 盒下首行放标签，
+                        末 rank 节点下无通道行，画布需补 1 行 }
 begin
   Result := False;
   N := System.Length(G.Nodes);
@@ -2501,9 +2565,12 @@ begin
     if G.Nodes[I].Rank > LMaxRank then
       LMaxRank := G.Nodes[I].Rank;
   NodeSizes(G);
-  { 自环边（From=Dest，锚 grok extra_h/box_w.max(7)/self_label_w）：
-    盒下预留 2 行绕行区 + 盒最窄 7（route_self 需 ret_x > exit_x）
-    + 标签右扩 2+标签宽（放盒右侧头行） }
+  { 自环边（From=Dest，锚 grok extra_h/box_w.max(7)/self_label_w）。
+    刀 51 方向感知：TD/BT 盒下/盒上绕行——LExtra=2 行 + 盒最窄 7
+    （route_self 需 ret_x > exit_x）+ 标签右扩（盒右侧头行）；
+    LR/RL 侧环（mermaid JS 语义）——LExtra=2 列（环外伸列数）+
+    盒增高至 5（端点行 Y+1 出 / Y+H-2 回），标签盒下首行（无列扩，
+    环占列间隙 ≥ kGapX=3 天然容纳外伸 2 列） }
   SetLength(LExtra, N);
   SetLength(LLabExt, N);
   for I := 0 to N - 1 do
@@ -2516,14 +2583,22 @@ begin
     begin
       I := G.Edges[E].From;
       LExtra[I] := 2;
-      if G.Nodes[I].W < 7 then
-        G.Nodes[I].W := 7;
-      if G.Edges[E].Caption <> '' then
+      if (G.Dir = mdLR) or (G.Dir = mdRL) then
       begin
-        LCapW := Integer(StringDisplayWidth(TruncateToWidth(
-          G.Edges[E].Caption, kMermaidLabelWidth)));
-        if LCapW + 2 > LLabExt[I] then
-          LLabExt[I] := LCapW + 2;
+        if G.Nodes[I].H < 5 then
+          G.Nodes[I].H := 5;
+      end
+      else
+      begin
+        if G.Nodes[I].W < 7 then
+          G.Nodes[I].W := 7;
+        if G.Edges[E].Caption <> '' then
+        begin
+          LCapW := Integer(StringDisplayWidth(TruncateToWidth(
+            G.Edges[E].Caption, kMermaidLabelWidth)));
+          if LCapW + 2 > LLabExt[I] then
+            LLabExt[I] := LCapW + 2;
+        end;
       end;
     end;
   { by_rank 分组 }
@@ -2563,8 +2638,8 @@ begin
       begin
         G.Nodes[LByRank[LRI][I]].X := LX;
         G.Nodes[LByRank[LRI][I]].Y := LY;
-        Inc(LY, G.Nodes[LByRank[LRI][I]].H +
-          LExtra[LByRank[LRI][I]] + kGapY);
+        { 刀 51：LExtra = 侧伸列数（非行数），不占纵向 }
+        Inc(LY, G.Nodes[LByRank[LRI][I]].H + kGapY);
         if G.Nodes[LByRank[LRI][I]].W + LLabExt[LByRank[LRI][I]] > LColW
           then
           LColW := G.Nodes[LByRank[LRI][I]].W +
@@ -2575,6 +2650,29 @@ begin
       Inc(LX, LColW + LMaxGap);
     end;
     LTotalW := LX - LMaxGap;
+    { 刀 51：LR/RL 侧环画布余量——环外伸 2 列。LR 右伸 → 画布右缘
+      加宽；RL 左伸 → 全体右移 2（rank0 贴 X=0 时环落负列被裁）。
+      LExtra 已改语义为侧伸列数，不占纵向行距 }
+    LEdgeExt := False;
+    for I := 0 to N - 1 do
+      if LExtra[I] > 0 then
+        LEdgeExt := True;
+    if LEdgeExt then
+    begin
+      if (G.Dir = mdRL) then
+        for I := 0 to N - 1 do
+          Inc(G.Nodes[I].X, 2);
+      Inc(LTotalW, 2);
+    end;
+    { 带标签自环：标签画盒下首行（Y+H）。中间 rank 节点下有 kGapY=2
+      通道行天然容纳；末 rank 节点下 LTotalH 止于盒底 → 补 1 行 }
+    LSideLab := False;
+    for E := 0 to System.Length(G.Edges) - 1 do
+      if (G.Edges[E].From = G.Edges[E].Dest) and
+         (G.Edges[E].Caption <> '') then
+        LSideLab := True;
+    if LSideLab then
+      Inc(LTotalH);
     { LR：列内已在节点后含尾 gap（LTotalH 取自 LY-kGapY），不再减 }
   end
   else
@@ -2635,11 +2733,13 @@ begin
     Inc(LTotalW, 2);
     Inc(LTotalH, 2);
     { 组内自环节点绕行区让位组框（GroupRect LExtra 让位）：
-      上下各多 2 行；无组内自环 → 2 不变零回归 }
+      上下各多 2 行；无组内自环 → 2 不变零回归。
+      刀 51：LR/RL 侧环为水平外伸——画布余量已由侧伸垫宽 +
+      GroupRect 水平扩承担，不再纵向 bump }
     I := 0;
     while (I < N) and ((G.Nodes[I].LExtra = 0) or (G.GroupOf[I] < 0)) do
       Inc(I);
-    if I < N then
+    if (I < N) and ((G.Dir = mdTD) or (G.Dir = mdBT)) then
       Inc(LTotalH, 2);
     { 嵌套 subgraph：组框 = 节点包围盒 + 每层 1 格边距 + 标题行，
       多层累计可越出平移后的画布（单层扩 2 只够 1 层）→ 按根组
