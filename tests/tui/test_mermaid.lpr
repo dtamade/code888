@@ -658,6 +658,144 @@ begin
   CheckTrue(Pos('╭─┤', LJoined) > 0, 'rl side loop not clipped at col 0');
 end;
 
+{ 刀 52 — 组内带标签自环标签让位：TD/BT 盒右标签不骑组框右线、
+  LR/RL 盒下标签不骑组框底线（修复前 CvSet 文本覆写框线字符：
+  TD `│▲ │again` 右线断口 = 标签宽 / LR `└again──┘`） }
+procedure TestSelfLoopLabelGroup;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I: Integer;
+  LCornerCol, LLabRow: Integer;
+
+  function RowWidth(const S: string): Integer;
+  var
+    T: string;
+  begin
+    T := S;
+    while (System.Length(T) > 0) and (T[System.Length(T)] = ' ') do
+      SetLength(T, System.Length(T) - 1);
+    Result := Integer(StringDisplayWidth(T));
+  end;
+
+  function DisplayCharAt(const S: string; ACol: Integer): string;
+  { 显示列 ACol（0-based）处的 UTF-8 字符；越界返回 ''。
+    Pos 的字节偏移不可跨行换算显示列（盒绘 3 字节 / ASCII 1 字节混排），
+    组框几何断言必须按显示列取字符 }
+  var
+    K, LW, B: Integer;
+  begin
+    Result := '';
+    LW := 0;
+    K := 1;
+    while K <= System.Length(S) do
+    begin
+      B := Ord(S[K]);
+      if (B and $C0) <> $80 then
+      begin
+        if LW = ACol then
+        begin
+          Result := S[K];
+          Inc(K);
+          while (K <= System.Length(S)) and
+                ((Ord(S[K]) and $C0) = $80) do
+          begin
+            Result := Result + S[K];
+            Inc(K);
+          end;
+          Exit;
+        end;
+        Inc(LW);
+      end;
+      Inc(K);
+    end;
+  end;
+
+  function TopRightCornerCol: Integer;
+  begin
+    if System.Length(A.Rows) > 0 then
+      Result := RowWidth(A.Rows[0]) - 1
+    else
+      Result := -1;
+  end;
+
+begin
+  { TD：盒右标签 → 组框右线在标签行仍为 '│' 且位于标签尾列之外 }
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph g'#10 +
+    '    A -->|again| A'#10 +
+    '  end');
+  CheckTrue(A.OK, 'td label group ok');
+  LCornerCol := TopRightCornerCol;
+  CheckTrue(LCornerCol > 0, 'td group top-right corner found');
+  LLabRow := -1;
+  for I := 0 to System.Length(A.Rows) - 1 do
+    if Pos('again', A.Rows[I]) > 0 then
+    begin
+      LLabRow := I;
+      Break;
+    end;
+  CheckTrue(LLabRow >= 0, 'td label again visible');
+  if (LCornerCol > 0) and (LLabRow >= 0) then
+  begin
+    CheckTrue(DisplayCharAt(A.Rows[LLabRow], LCornerCol) = '│',
+      'td group right edge intact at label row');
+    CheckTrue(RowWidth(A.Rows[LLabRow]) = LCornerCol + 1,
+      'td label row ends at group edge');
+  end;
+  { BT 同构（盒上环标签同盒右） }
+  A := TuiMermaidRender(
+    'flowchart BT'#10 +
+    '  subgraph g'#10 +
+    '    A -->|again| A'#10 +
+    '  end');
+  CheckTrue(A.OK, 'bt label group ok');
+  LCornerCol := TopRightCornerCol;
+  CheckTrue(LCornerCol > 0, 'bt group top-right corner found');
+  LLabRow := -1;
+  for I := 0 to System.Length(A.Rows) - 1 do
+    if Pos('again', A.Rows[I]) > 0 then
+    begin
+      LLabRow := I;
+      Break;
+    end;
+  CheckTrue(LLabRow >= 0, 'bt label again visible');
+  if (LCornerCol > 0) and (LLabRow >= 0) then
+    CheckTrue(DisplayCharAt(A.Rows[LLabRow], LCornerCol) = '│',
+      'bt group right edge intact at label row');
+  { LR：盒下标签 → 底线完整（修复前 `└again──┘` 覆写） }
+  A := TuiMermaidRender(
+    'flowchart LR'#10 +
+    '  subgraph g'#10 +
+    '    A -->|again| A'#10 +
+    '  end');
+  CheckTrue(A.OK, 'lr label group ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('again', LJoined) > 0, 'lr label again visible');
+  CheckTrue(Pos('└again', LJoined) = 0, 'lr bottom edge not overwritten');
+  CheckTrue(Pos('─again', LJoined) = 0, 'lr no frame dash before label');
+  { 尾行 = 组框底线（有组时不得盲补画布行——根组重定基线后
+    盲补退化为尾空行） }
+  CheckTrue((System.Length(A.Rows) > 0) and
+    (Pos('└', A.Rows[System.Length(A.Rows) - 1]) > 0),
+    'lr last row is group bottom edge (no blind pad row)');
+  { RL 镜像 }
+  A := TuiMermaidRender(
+    'flowchart RL'#10 +
+    '  subgraph g'#10 +
+    '    A -->|again| A'#10 +
+    '  end');
+  CheckTrue(A.OK, 'rl label group ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('again', LJoined) > 0, 'rl label again visible');
+  CheckTrue(Pos('└again', LJoined) = 0, 'rl bottom edge not overwritten');
+end;
+
 { 刀 28 — 反向边多母线分层：同 span 反向边分不同母线（TD 异列 /
   LR 异行，锚 grok assign_tracks 区间染色）；同目标/同源双反向边
   共干线（1 条母线，标签同位撞掉）。≥2 字符标签相邻母线同位重叠
@@ -1229,6 +1367,7 @@ begin
   T.Test('self loop', @TestSelfLoop);
   T.Test('self loop in group', @TestSelfLoopInGroup);
   T.Test('self loop side lr/rl (K51)', @TestSelfLoopSide);
+  T.Test('self loop label in group (K52)', @TestSelfLoopLabelGroup);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('oversize', @TestOversize);
   T.Test('empty', @TestEmpty);

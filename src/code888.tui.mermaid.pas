@@ -78,6 +78,9 @@ type
     LExtra: Integer;   { 自环盒外绕行区（刀 51 方向感知：TD 盒下 /
                           BT 盒上 = 行数；LR 右伸 / RL 左伸 = 列数）；
                           布局填充；GroupRect 组框让位用 }
+    SelfLabExt: Integer;   { 刀 52：带标签自环的组框额外让位需求
+                            （TD/BT 右扩列数 = 标签宽+2；LR/RL 底扩行数
+                            = 1）；0 = 无；布局填充；GroupRect 消费 }
   end;
 
   TMermaidEdge = record
@@ -1476,6 +1479,22 @@ begin
           mdLR: Inc(LRight, G.Nodes[I].LExtra);
           mdRL: Dec(LLeft, G.Nodes[I].LExtra);
         end;
+      { 刀 52：带标签自环标签让位——TD/BT 盒右标签不骑右线
+        （右线移到标签尾列外）；LR/RL 盒下标签不骑底线
+        （底线移到标签行 Y+H 之下） }
+      if G.Nodes[I].SelfLabExt > 0 then
+        case G.Dir of
+          mdBT, mdTD:
+            if G.Nodes[I].X + G.Nodes[I].W +
+               G.Nodes[I].SelfLabExt > LRight then
+              LRight := G.Nodes[I].X + G.Nodes[I].W +
+                G.Nodes[I].SelfLabExt;
+          mdLR, mdRL:
+            if G.Nodes[I].Y + G.Nodes[I].H +
+               G.Nodes[I].SelfLabExt > LBottom then
+              LBottom := G.Nodes[I].Y + G.Nodes[I].H +
+                G.Nodes[I].SelfLabExt;
+        end;
       if not LFound then
       begin
         ALeft := LLeft;
@@ -2577,6 +2596,7 @@ begin
   begin
     LExtra[I] := 0;
     LLabExt[I] := 0;
+    G.Nodes[I].SelfLabExt := 0;
   end;
   for E := 0 to System.Length(G.Edges) - 1 do
     if G.Edges[E].From = G.Edges[E].Dest then
@@ -2587,6 +2607,8 @@ begin
       begin
         if G.Nodes[I].H < 5 then
           G.Nodes[I].H := 5;
+        if G.Edges[E].Caption <> '' then
+          G.Nodes[I].SelfLabExt := 1;   { 刀 52：盒下标签行组框底扩 }
       end
       else
       begin
@@ -2597,7 +2619,10 @@ begin
           LCapW := Integer(StringDisplayWidth(TruncateToWidth(
             G.Edges[E].Caption, kMermaidLabelWidth)));
           if LCapW + 2 > LLabExt[I] then
+          begin
             LLabExt[I] := LCapW + 2;
+            G.Nodes[I].SelfLabExt := LCapW + 2;   { 刀 52：盒右标签组框右扩 }
+          end;
         end;
       end;
     end;
@@ -2665,14 +2690,14 @@ begin
       Inc(LTotalW, 2);
     end;
     { 带标签自环：标签画盒下首行（Y+H）。中间 rank 节点下有 kGapY=2
-      通道行天然容纳；末 rank 节点下 LTotalH 止于盒底 → 补 1 行 }
+      通道行天然容纳；末 rank 节点下 LTotalH 止于盒底。补行仅在无组时
+      执行（见 LHasGroup 判定后）——有组由 GroupRect 底扩承担，
+      盲补会在根组重定画布后留下尾空行 }
     LSideLab := False;
     for E := 0 to System.Length(G.Edges) - 1 do
       if (G.Edges[E].From = G.Edges[E].Dest) and
          (G.Edges[E].Caption <> '') then
         LSideLab := True;
-    if LSideLab then
-      Inc(LTotalH);
     { LR：列内已在节点后含尾 gap（LTotalH 取自 LY-kGapY），不再减 }
   end
   else
@@ -2785,6 +2810,10 @@ begin
       LTotalH := LMaxY - LMinY + 1;
     end;
   end;
+  { 无组带标签自环：末 rank 标签行补画布 1 行（有组已由 GroupRect
+    底扩进根组框范围） }
+  if LSideLab and (not LHasGroup) then
+    Inc(LTotalH);
   { 反向边（环闭合/同层：几何上目标不深于源）→ 绕行母线多分层，
     画布扩边 = 各层间距和（TD/BT 右母线列区 / LR/RL 底母线行区）；
     BusSlot 由 AssignBackLanes 染色（锚 grok assign_tracks）。层间距
