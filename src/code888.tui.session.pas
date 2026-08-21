@@ -52,11 +52,24 @@ uses
 
 const
   kScrollWheelLines = 3;              { S21 滚轮一次滚动行数（SCROLL §3） }
+  { 刀 48：OSC52 载荷上限（锚 codex clipboard_copy.rs OSC52_MAX_RAW_BYTES=
+    100_000——编码前拒绝防淹没终端；仅 cmOSC52 限，cmExternal 无此限） }
+  kOsc52MaxBytes = 100000;
+
+type
+  { 刀 48：复制发射测试钩子（nil 默认 = core TClipboard.Copy 真发射；测试注入
+    捕获载荷——core 直写 fd1 不可测，钩子为确定性单元断言唯一通道，与
+    ClipboardMethod 注入同风格） }
+  TCopySink = procedure(const AText: string) of object;
 
 { S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
   RecentTools = 由后往前扫描消息里 tool_use 的工具名，去重 ≤ kMaxRecentTools 个；
   Subagents = run_agent 调用配对 tool_result（S32）。 }
 function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
+
+{ 刀 48：载荷是否可复制（纯函数）——cmNone 恒不可；cmOSC52 受 kOsc52MaxBytes
+  上限（锚 codex OSC52_MAX_RAW_BYTES；超限拒绝防淹没终端）；cmExternal 不限。 }
+function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
 const
   kMaxRecentTools = 8;
 
@@ -129,6 +142,7 @@ type
     FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
     FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
+    FCopySink: TCopySink;           { 刀 48：复制发射测试钩子（nil = 走 core） }
     FModalMermaidSource: string;    { 刀 37：mermaid affordance 单击命中的源码 }
     FModalNodeLabel: string;        { 刀 47：mermaid 节点单击命中的标签（'' = 无） }
     { 刀 44：鼠标 hover 状态（mkMoved 更新；渲染高亮消费）。
@@ -164,6 +178,11 @@ type
     function BlockIndexAtRow0: Integer;
     function MouseToLogical(AX, AY: Integer): TPosition;
     function SelectedText: string;
+    { 刀 48：统一复制出口——空载荷/不合格（cmNone、cmOSC52 超 kOsc52MaxBytes）
+      早退；测试钩子非空 → 捕获；否则 core TClipboard.Copy（cmOSC52 直写
+      fd1 / cmExternal 管道工具）。五个复制路径（选区/模态拷贝/导出/mermaid
+      源码/节点标签）全部收敛此处（单一 TClipboard 构造点）。 }
+    procedure CopyToClipboard(const AText: string);
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
       ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
       未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink；刀 47：再查
@@ -270,6 +289,12 @@ type
     procedure ModalExport;                     { S22 导出 Markdown → TClipboard }
     procedure ModalCopyMermaid;                { 刀 37：mermaid 源码 → TClipboard }
     procedure ModalCopyNode;                   { 刀 47：节点标签 → TClipboard }
+    { 刀 48：剪贴板设置注入（发布层 LaunchTui 消费 config `clipboard`）。
+      csAuto → core TClipboard.Detect 探测（TERM/tmux/screen → cmOSC52，
+      否则 wl-copy/xclip/xsel/pbcopy → cmExternal；探测失败 → cmNone）；
+      csOsc52 / csExternal → 显式强制（探测不可靠环境手动钉死）；
+      csOff → cmNone 静默。须在任何复制事件前调用（装配点即完成）。 }
+    procedure ApplyClipboard(const ASetting: TClipboardSetting);
     { 刀 47：整图折叠切换（源 ∈ 折叠集 → 展开，否则折叠；写入
       FState.MermaidFoldKeys 并注入 model 重投影）。affordance 行标签区
       单击入口。 }
@@ -345,6 +370,8 @@ type
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
+    { 刀 48：复制发射钩子（测试注入；nil = core TClipboard.Copy 真发射） }
+    property CopySink: TCopySink read FCopySink write FCopySink;
     { 渲染时钟（秒；子代理耗时/动画；缺省 0） }
     property NowSeconds: Double read FNowSeconds write FNowSeconds;
     { 动画开关（UX §1.1；关闭退化为静态） }
@@ -544,8 +571,6 @@ end;
 
 { 释放：记录单击时间戳（连击窗口）；smWordSelect 语义下自动复制 }
 procedure TuiSession.ApplyMouseUp(ANowMs: Int64);
-var
-  LCB: TClipboard;
 begin
   FSelActive := False;
   FLastClickMs := ANowMs;
@@ -558,12 +583,8 @@ begin
     SelClear(FSelection);
     ModalActionAtRow(FLastDownPos.X, FLastDownViewY);
   end;
-  if FSelection.Active and (FClipboard <> cmNone) then
-  begin
-    LCB := Default(TClipboard);
-    LCB.Method := FClipboard;
-    LCB.Copy(SelectedText);
-  end;
+  if FSelection.Active then
+    CopyToClipboard(SelectedText);
 end;
 
 function TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
@@ -1891,44 +1912,64 @@ begin
     Result := Result + #10 + '```';
 end;
 
-{ 拷贝动作：载荷 → TClipboard（cmNone 忽略） }
-procedure TuiSession.ModalCopy;
+{ 刀 48：载荷是否可复制（cmNone 恒不可；cmOSC52 受 kOsc52MaxBytes 上限——
+  锚 codex OSC52_MAX_RAW_BYTES；cmExternal 不限）。CopyToClipboard 出口判定。 }
+function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
+begin
+  case AMethod of
+    cmOSC52: Result := (AText <> '') and (Length(AText) <= kOsc52MaxBytes);
+    cmExternal: Result := AText <> '';
+    else Result := False;
+  end;
+end;
+
+{ 统一复制出口：载荷不合格（空 / cmNone / cmOSC52 超 kOsc52MaxBytes）→ 早退；
+  测试钩子 → 捕获；否则 core TClipboard }
+procedure TuiSession.CopyToClipboard(const AText: string);
 var
   LCB: TClipboard;
-  LText: AnsiString;
 begin
-  LText := ModalCopyPayload;
-  if (LText = '') or (FClipboard = cmNone) then
+  if not TuiClipboardEligible(FClipboard, AText) then
     Exit;
+  if FCopySink <> nil then
+  begin
+    FCopySink(AText);
+    Exit;
+  end;
   LCB := Default(TClipboard);
   LCB.Method := FClipboard;
-  LCB.Copy(LText);
+  LCB.Copy(AText);
+end;
+
+{ 刀 48：剪贴板设置注入（发布层 config 消费；csAuto 探测——core Detect：
+  TERM_PROGRAM/TERM 判 OSC52 支持（iTerm/kitty/alacritty/WezTerm/tmux/screen），
+  否则 wl-copy/xclip/xsel/pbcopy 管道；探测失败 → cmNone 静默） }
+procedure TuiSession.ApplyClipboard(const ASetting: TClipboardSetting);
+begin
+  case ASetting of
+    csOsc52: FClipboard := cmOSC52;
+    csExternal: FClipboard := cmExternal;
+    csOff: FClipboard := cmNone;
+    else FClipboard := TClipboard.Detect.Method;
+  end;
+end;
+
+{ 拷贝动作：载荷 → TClipboard（cmNone 忽略） }
+procedure TuiSession.ModalCopy;
+begin
+  CopyToClipboard(ModalCopyPayload);
 end;
 
 { 导出动作：Markdown → TClipboard（文件写待 D27/core.io） }
 procedure TuiSession.ModalExport;
-var
-  LCB: TClipboard;
-  LText: AnsiString;
 begin
-  LText := ModalExportPayload;
-  if (LText = '') or (FClipboard = cmNone) then
-    Exit;
-  LCB := Default(TClipboard);
-  LCB.Method := FClipboard;
-  LCB.Copy(LText);
+  CopyToClipboard(ModalExportPayload);
 end;
 
-{ 刀 37：mermaid 源码拷贝——affordance 单击命中 → FClipboard（cmNone 忽略） }
+{ 刀 37：mermaid 源码拷贝——affordance 单击命中 → 统一复制出口 }
 procedure TuiSession.ModalCopyMermaid;
-var
-  LCB: TClipboard;
 begin
-  if (FModalMermaidSource = '') or (FClipboard = cmNone) then
-    Exit;
-  LCB := Default(TClipboard);
-  LCB.Method := FClipboard;
-  LCB.Copy(FModalMermaidSource);
+  CopyToClipboard(FModalMermaidSource);
 end;
 
 { 刀 37：mermaid affordance 命中源码（'' = 未命中；测试/复制共用） }
@@ -1937,16 +1978,10 @@ begin
   Result := FModalMermaidSource;
 end;
 
-{ 刀 47：mermaid 节点标签拷贝——节点盒单击命中 → FClipboard（cmNone 忽略） }
+{ 刀 47：mermaid 节点标签拷贝——节点盒单击命中 → 统一复制出口 }
 procedure TuiSession.ModalCopyNode;
-var
-  LCB: TClipboard;
 begin
-  if (FModalNodeLabel = '') or (FClipboard = cmNone) then
-    Exit;
-  LCB := Default(TClipboard);
-  LCB.Method := FClipboard;
-  LCB.Copy(FModalNodeLabel);
+  CopyToClipboard(FModalNodeLabel);
 end;
 
 { 刀 47：mermaid 节点单击命中的标签（'' = 未命中；测试/复制共用） }

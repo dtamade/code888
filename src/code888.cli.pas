@@ -123,7 +123,8 @@ begin
     'permission.profile', 'tools.exec_timeout_ms',
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
-    'render_mermaid', 'status_line', 'status_line_items');
+    'render_mermaid', 'status_line', 'status_line_items',
+    'clipboard');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
@@ -189,6 +190,18 @@ begin
       { 刀 40: 状态行段清单（数组；元素宽容——未知段名 TUI 层跳过，
         锚 grok lenient items，不 CLI 拦截） }
       R := SchemaRule(Keys[I], cvStrArray);
+    end
+    else if Keys[I] = 'clipboard' then
+    begin
+      { 刀 48: 剪贴板通道枚举（auto/osc52/external/off——锚 codex
+        clipboard_copy.rs 路由 + core TClipboard Detect；坏值 → 退出码 3
+        CLI 层拦截，ParseClipboardSetting 仍 fail-safe 回退 auto 兜底） }
+      R := SchemaRule(Keys[I], cvStr);
+      SetLength(R.Enum, 4);
+      R.Enum[0] := 'auto';
+      R.Enum[1] := 'osc52';
+      R.Enum[2] := 'external';
+      R.Enum[3] := 'off';
     end
     else
     begin

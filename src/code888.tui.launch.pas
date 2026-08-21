@@ -85,6 +85,13 @@ begin
   if ACfg <> nil then
     Sess.ApplyStatusLine(ParseStatusLineMode(ACfg.GetStr('status_line')),
       ParseStatusLineItems(ACfg.GetStrArray('status_line_items')));
+  { 刀 48：config `clipboard`（auto/osc52/external/off）→ 复制通道设置——
+    须在任何复制事件前注入（装配点即完成）；nil → auto 探测（core
+    TClipboard.Detect：TERM/tmux/screen → OSC52，否则 wl-copy/xclip/…） }
+  if ACfg <> nil then
+    Sess.ApplyClipboard(ParseClipboardSetting(ACfg.GetStr('clipboard')))
+  else
+    Sess.ApplyClipboard(csAuto);
   { M7×D19 刀 8: 信任档位启动确认（进 TUI 前，终端正常模式）——
     workspace/full-access 需 y/N 确认；拒绝/EOF → 降级 read-only 注入 bridge }
   OrigP := PermissionProfileFromConfig(ACfg);

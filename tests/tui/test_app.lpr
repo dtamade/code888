@@ -145,6 +145,23 @@ begin
   CheckEqual('off', StatusLineModeToStr(slmOff), 'toStr off');
 end;
 
+{ 刀 48：clipboard 设置解析（auto/osc52/external/off；未知/空 → auto fail-safe，
+  对齐 ParseStatusLineMode canonical 精确匹配纪律；映射在 session.ApplyClipboard） }
+procedure TestClipboardSettingParse;
+begin
+  CheckTrue(ParseClipboardSetting('auto') = csAuto, 'parse auto');
+  CheckTrue(ParseClipboardSetting('osc52') = csOsc52, 'parse osc52');
+  CheckTrue(ParseClipboardSetting('external') = csExternal, 'parse external');
+  CheckTrue(ParseClipboardSetting('off') = csOff, 'parse off');
+  CheckTrue(ParseClipboardSetting('') = csAuto, 'empty -> auto');
+  CheckTrue(ParseClipboardSetting('OSC52') = csAuto, 'case-sensitive -> auto');
+  CheckTrue(ParseClipboardSetting('native') = csAuto, 'unknown -> auto');
+  CheckEqual('auto', ClipboardSettingToStr(csAuto), 'toStr auto');
+  CheckEqual('osc52', ClipboardSettingToStr(csOsc52), 'toStr osc52');
+  CheckEqual('external', ClipboardSettingToStr(csExternal), 'toStr external');
+  CheckEqual('off', ClipboardSettingToStr(csOff), 'toStr off');
+end;
+
 { 刀 40：段清单解析（宽容——未知/空跳过；空/缺省 → 默认全套；顺序保留） }
 procedure TestStatusLineItemsParse;
 var
@@ -375,6 +392,7 @@ begin
   T.Test('status line (M13 S7)', @TestStatusLine);
   T.Test('status line workspace segment (M7xD19 knife-3)', @TestStatusLineWorkspace);
   T.Test('status line mode parse (k40)', @TestStatusLineModeParse);
+  T.Test('clipboard setting parse (k48)', @TestClipboardSettingParse);
   T.Test('status line items parse (k40)', @TestStatusLineItemsParse);
   T.Test('status line items format (k40)', @TestStatusLineItemsFormat);
   T.Test('status line timer segment (k40)', @TestStatusLineTimer);

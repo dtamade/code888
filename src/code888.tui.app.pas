@@ -239,12 +239,25 @@ type
     disabled 别名 off/none/hidden 收敛为 'off'（canonical 单拼写）。 }
   TStatusLineMode = (slmBuiltin, slmOff);
 
+  { 刀 48：剪贴板设置（锚 codex clipboard_copy.rs 路由 + core TClipboard
+    Detect。auto = 探测（TERM/tmux/screen → cmOSC52，否则 wl-copy/xclip/…）；
+    osc52/external = 显式强制（探测不可靠的环境可手动钉死）；off = 禁用
+    （cmNone 静默）。映射 TClipboardMethod 在 session.ApplyClipboard。 }
+  TClipboardSetting = (csAuto, csOsc52, csExternal, csOff);
+
 { 解析 canonical 词（'builtin'/'off'；未知/空/大小写不符 → 回退 slmBuiltin，
   fail-safe 默认，对齐 ParseRenderMermaid） }
 function ParseStatusLineMode(const AValue: string): TStatusLineMode;
 
 { 当前模式 → canonical 字符串（'builtin'/'off'） }
 function StatusLineModeToStr(AMode: TStatusLineMode): string;
+
+{ 刀 48：解析 canonical 词（'auto'/'osc52'/'external'/'off'；未知/空/大小写
+  不符 → 回退 csAuto fail-safe，对齐 ParseStatusLineMode）。 }
+function ParseClipboardSetting(const AValue: string): TClipboardSetting;
+
+{ 当前设置 → canonical 字符串（'auto'/'osc52'/'external'/'off'） }
+function ClipboardSettingToStr(ASetting: TClipboardSetting): string;
 
 { 段清单解析（宽容，锚 grok lenient items：未知/空名跳过不报错）。
   空结果/缺省 → 默认段集（TOML 层面空数组与缺失不可区分）。 }
@@ -345,6 +358,28 @@ begin
     Result := slmOff
   else
     Result := slmBuiltin;  { 'builtin' 或任何未知 → 默认（fail-safe） }
+end;
+
+function ParseClipboardSetting(const AValue: string): TClipboardSetting;
+begin
+  if AValue = 'osc52' then
+    Result := csOsc52
+  else if AValue = 'external' then
+    Result := csExternal
+  else if AValue = 'off' then
+    Result := csOff
+  else
+    Result := csAuto;  { 'auto' 或任何未知 → 默认（fail-safe） }
+end;
+
+function ClipboardSettingToStr(ASetting: TClipboardSetting): string;
+begin
+  case ASetting of
+    csOsc52: Result := 'osc52';
+    csExternal: Result := 'external';
+    csOff: Result := 'off';
+    else Result := 'auto';
+  end;
 end;
 
 function StatusLineModeToStr(AMode: TStatusLineMode): string;

@@ -12,6 +12,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.tui.clipboard,
   nextpas.core.tui.color,
   nextpas.core.tui.event,
   nextpas.core.tui.interaction,
@@ -3156,6 +3157,122 @@ begin
   B.Free;
 end;
 
+{ 刀 48：剪贴板复制发射——sink 捕获载荷（core TClipboard 直写 fd1 不可测，
+  测试钩子 = CopyToClipboard 出口）；方法映射；cmNone 静默 }
+type
+  TCopyCapture = class
+    Texts: array of string;
+    procedure Sink(const AText: string);
+  end;
+
+procedure TCopyCapture.Sink(const AText: string);
+begin
+  SetLength(Texts, System.Length(Texts) + 1);
+  Texts[System.High(Texts)] := AText;
+end;
+
+procedure TestClipboardEmission;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  Cap: TCopyCapture;
+  LBlk: TScrollbackBlock;
+begin
+  { ① 方法映射（csAuto 依赖环境探测——只验确定性三态） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  CheckTrue(Sess.ClipboardMethod = cmOSC52, 'apply osc52');
+  Sess.ApplyClipboard(csExternal);
+  CheckTrue(Sess.ClipboardMethod = cmExternal, 'apply external');
+  Sess.ApplyClipboard(csOff);
+  CheckTrue(Sess.ClipboardMethod = cmNone, 'apply off');
+  Sess.Free;
+  Cap.Free;
+  { ② 节点点击复制发射（刀 47 latch + 刀 48 发射双断言） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  Sess.SetSnapshot(MakeSnap(
+    '```mermaid'#10 +
+    'graph TD'#10 + '  A --> B'#10 +
+    '```'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LBlk := Sess.Model.BlockAt(0);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 2, 1, 0);
+  CheckEqual('A', Sess.NodeCopyPayload, 'node latch A');
+  CheckEqual(1, System.Length(Cap.Texts), 'node emitted once');
+  CheckEqual('A', Cap.Texts[0], 'node sink payload');
+  { ③ affordance 按钮 → 源码发射 }
+  Sess.ApplyMouse(mkDown, mbLeft, 12, 8, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 12, 8, 0);
+  CheckEqual(2, System.Length(Cap.Texts), 'source emitted');
+  CheckEqual(LBlk.MermaidAffords[0].Source, Cap.Texts[1], 'source sink payload');
+  { ④ cmNone → 静默（sink 不调用；载荷 latch 仍置位） }
+  Sess.ApplyClipboard(csOff);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 2, 1, 0);
+  CheckEqual(2, System.Length(Cap.Texts), 'cmNone silent');
+  CheckEqual('A', Sess.NodeCopyPayload, 'latch survives cmNone');
+  Sess.Free;
+  B.Free;
+  Cap.Free;
+  { ⑤ 选区拖选释放复制（smWordSelect 语义） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  Sess.SetSnapshot(MakeSnap('ab cd'#10'ef gh'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 0, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 1, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1020);
+  CheckEqual(1, System.Length(Cap.Texts), 'selection emitted');
+  CheckEqual(Sess.SelectionText, Cap.Texts[0], 'selection sink payload');
+  Sess.Free;
+  B.Free;
+  Cap.Free;
+  { ⑥ 模态拷贝动作发射（S22 kModalActCopy） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  Sess.SetSnapshot(MakeSnapTree);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens');
+  Fx[0].Kind := efNone;
+  Sess.ApplyAction(taModalAction, kModalActCopy, '', Fx);
+  CheckEqual(1, System.Length(Cap.Texts), 'modal copy emitted');
+  CheckEqual(Sess.ModalCopyPayload, Cap.Texts[0], 'modal copy sink payload');
+  Sess.Free;
+  B.Free;
+  Cap.Free;
+end;
+
+{ 刀 48：载荷上限（锚 codex OSC52_MAX_RAW_BYTES=100_000——仅 OSC52 限，
+  external 无此限、cmNone 恒不可复制） }
+procedure TestClipboardEligible;
+var
+  L: string;
+begin
+  SetLength(L, 100000);
+  FillChar(L[1], 100000, 'x');
+  CheckTrue(TuiClipboardEligible(cmOSC52, L), 'osc52 at cap ok');
+  SetLength(L, 100001);
+  FillChar(L[1], 100001, 'x');
+  CheckFalse(TuiClipboardEligible(cmOSC52, L), 'osc52 over cap rejected');
+  CheckTrue(TuiClipboardEligible(cmExternal, L), 'external over cap ok');
+  CheckFalse(TuiClipboardEligible(cmNone, 'x'), 'cmNone ineligible');
+  CheckFalse(TuiClipboardEligible(cmOSC52, ''), 'empty ineligible');
+end;
+
 { 刀 47：整图折叠切换——affordance 行标签区（列 < 12）单击 → 折叠
   （art → 1 摘要行 + affordance 行保留 + NodeHits 清空）；折叠态按钮
   复制源码仍可用；再点标签区 → 展开恢复（art + NodeHits）。 }
@@ -3415,6 +3532,8 @@ begin
   T.Test('mermaid affordance copy (K37)', @TestMermaidAffordanceCopy);
   T.Test('mermaid setting slash (K38)', @TestMermaidSettingSlash);
   T.Test('mermaid node click (K47)', @TestMermaidNodeClick);
+  T.Test('clipboard emission (K48)', @TestClipboardEmission);
+  T.Test('clipboard eligible (K48)', @TestClipboardEligible);
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);
   T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
