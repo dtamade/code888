@@ -62,6 +62,23 @@ begin
   { 空选区 }
   S.Active := False;
   CheckEqual('', SelText(Lines, S), 'inactive -> empty');
+  { 刀 49：相对行数组契约——ALines[0] 对应 Anchor.Y 行（非 0 基选区）。
+    回归门：实现曾以绝对逻辑行号索引相对数组，选区首行 ≠ 0 时导出空。 }
+  SetLength(Lines, 1);
+  Lines[0] := 'fake-reply';
+  SelBegin(S, PositionMake(0, 2));
+  SelExtend(S, PositionMake(9, 2));
+  CheckEqual('fake-reply', SelText(Lines, S), 'non-zero base single line');
+  SetLength(Lines, 2);
+  Lines[0] := 'row A';
+  Lines[1] := 'row B';
+  SelBegin(S, PositionMake(1, 7));
+  SelExtend(S, PositionMake(2, 8));
+  CheckEqual('ow A'#10'row', SelText(Lines, S), 'non-zero base cross line');
+  { 非 0 基反向（归一化后仍按 Anchor 基准） }
+  SelBegin(S, PositionMake(2, 8));
+  SelExtend(S, PositionMake(1, 7));
+  CheckEqual('ow A'#10'row', SelText(Lines, S), 'non-zero base reverse');
 end;
 
 procedure TestWordBoundary;

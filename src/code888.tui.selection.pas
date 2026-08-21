@@ -50,7 +50,13 @@ function SelNormalize(const ASel: TTextSelection): TTextSelection;
 { 选区是否覆盖某点（归一化后判定） }
 function SelContains(const ASel: TTextSelection; const APos: TPosition): Boolean;
 
-{ 行数组 + 选区 → 复制文本（行间 #10；行内按列切片；空选区返回 ''） }
+{ 行数组 + 选区 → 复制文本（行间 #10；行内按列切片；空选区返回 ''）。
+  刀 49 契约：ALines 是「相对行数组」——ALines[0] 对应归一化 Anchor.Y
+  所在逻辑行，可长于选区跨度（Head 行后截断）。实现以相对下标遍历、
+  绝对逻辑行（Anchor.Y + I）判首/末行边界；绝不用数组下标冒充逻辑行号
+  ——选区首行 ≠ 0 时两者错位曾致导出恒空。锚 grok text_selection.rs
+  reconstruct_selection_text：行自带 block_line_idx 身份，成员判定按
+  绝对行号，不依赖数组位置巧合。 }
 function SelText(const ALines: array of string; const ASel: TTextSelection): string;
 
 { 双击选词：词边界 = ASCII 词 + CJK 逐字符（LAYOUT §7.2 P2-6）。
@@ -166,7 +172,7 @@ end;
 function SelText(const ALines: array of string; const ASel: TTextSelection): string;
 var
   LSel: TTextSelection;
-  LY: Integer;
+  LI, LY: Integer;
   LStart, LLen: Integer;
   LLine: string;
 begin
@@ -174,11 +180,14 @@ begin
   if not ASel.Active then
     Exit;
   LSel := SelNormalize(ASel);
-  for LY := LSel.Anchor.Y to LSel.Head.Y do
+  { LI = ALines 相对下标；LY = 绝对逻辑行（ALines[0] ↔ Anchor.Y 行）。
+    数组长于选区跨度时在 Head 行截断。 }
+  for LI := 0 to System.High(ALines) do
   begin
-    if (LY < 0) or (LY > System.High(ALines)) then
-      Continue;
-    LLine := ALines[LY];
+    LY := LSel.Anchor.Y + LI;
+    if LY > LSel.Head.Y then
+      Break;
+    LLine := ALines[LI];
     if LY = LSel.Anchor.Y then
       LStart := BytePosForCol(LLine, LSel.Anchor.X)
     else

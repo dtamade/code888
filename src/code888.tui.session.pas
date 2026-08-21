@@ -176,7 +176,7 @@ type
     function AnimFrame: QWord;
     function ViewRow0(AHeight: Integer): Int64;
     function BlockIndexAtRow0: Integer;
-    function MouseToLogical(AX, AY: Integer): TPosition;
+    function MouseToLogical(AX, AY: Integer; out APos: TPosition): Boolean;
     function SelectedText: string;
     { 刀 48：统一复制出口——空载荷/不合格（cmNone、cmOSC52 超 kOsc52MaxBytes）
       早退；测试钩子非空 → 捕获；否则 core TClipboard.Copy（cmOSC52 直写
@@ -476,21 +476,21 @@ begin
   Result := FModel.RowBlockIndex(ViewRow0(FViewH));
 end;
 
-{ 视口坐标 → 全局逻辑位置（AX/AY 为滚动区视口内 0-based；越界 → Y=-1） }
-function TuiSession.MouseToLogical(AX, AY: Integer): TPosition;
+{ 视口坐标 → 全局逻辑位置（AX/AY 为滚动区视口内 0-based）。
+  刀 49：返回 Boolean——TPosition 字段为 Word，旧 -1 哨兵回绕 65535 使
+  调用方 `LP.Y < 0` 恒假（死检查）；下游行界守卫虽 containment，但
+  不变量先行（编译 range-check 警告随之消失）。与 LocateViewPos 同风格。 }
+function TuiSession.MouseToLogical(AX, AY: Integer; out APos: TPosition): Boolean;
 var
   LRow, LCol: Integer;
 begin
-  Result := PositionMake(0, -1);
+  Result := False;
   if (AY < 0) or (AY >= FViewH) then
     Exit;
-  if FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, LCol) then
-  begin
-    Result.Y := LRow;
-    Result.X := LCol;
-  end
-  else
-    Result.Y := -1;
+  if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, LCol) then
+    Exit;
+  APos := PositionMake(LCol, LRow);
+  Result := True;
 end;
 
 { 当前选区复制文本（逻辑行范围逐行取；行间 #10；空选区 ''） }
@@ -521,8 +521,7 @@ var
   LP: TPosition;
   LStart, LLen: Integer;
 begin
-  LP := MouseToLogical(AX, AY);
-  if LP.Y < 0 then
+  if not MouseToLogical(AX, AY, LP) then
     Exit;
   if (ANowMs - FLastClickMs < 500) and (LP.X = FLastDownPos.X) and
     (LP.Y = FLastDownPos.Y) then
@@ -563,8 +562,7 @@ var
 begin
   if not FSelActive then
     Exit;
-  LP := MouseToLogical(AX, AY);
-  if LP.Y < 0 then
+  if not MouseToLogical(AX, AY, LP) then
     Exit;
   SelExtend(FSelection, LP);
 end;

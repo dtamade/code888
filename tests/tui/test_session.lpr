@@ -3273,6 +3273,111 @@ begin
   CheckFalse(TuiClipboardEligible(cmOSC52, ''), 'empty ineligible');
 end;
 
+{ 刀 49：mermaid art 块相邻行选区导出——刀 48 tmux E2E 实证拖选 art 块后
+  的 fake-reply 行（视图行 9）选中可见但复制静默。本测锁定语义：art 块
+  相邻普通行的拖选释放复制与纯文本行为一致（sink 收到所见行文本）。 }
+procedure TestMermaidAdjacentSelectionCopy;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Snap: TSessionSnapshot;
+  Cap: TCopyCapture;
+  LR, LC: Integer;
+begin
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 2);
+  Snap.Messages[0].Id := 'u1';
+  Snap.Messages[0].Role := mrUser;
+  SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  Snap.Messages[0].Parts[0].Text :=
+    '```mermaid'#10 + 'graph TD'#10 + '  A --> B'#10 + '```';
+  Snap.Messages[1].Id := 'a1';
+  Snap.Messages[1].Role := mrAssistant;
+  SetLength(Snap.Messages[1].Parts, 1);
+  Snap.Messages[1].Parts[0].Kind := pkText;
+  Snap.Messages[1].Parts[0].Text := 'fake-reply';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  Sess.SetSnapshot(Snap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 刀 49 诊断：模型几何（失败消息携带实际值定位断点） }
+  CheckEqual(Int64(10), Sess.Model.TotalRows, 'diag total rows');
+  CheckEqual(10, Sess.Model.LogicalLineCount, 'diag logical count');
+  CheckEqual('fake-reply', Sess.Model.LogicalLineText(9), 'diag logical 9 text');
+  if Sess.Model.ViewRowToLogicalPos(0, 9, 0, LR, LC) then
+    CheckEqual(9, LR, 'diag view row 9 maps logical')
+  else
+    CheckTrue(False, 'diag view row 9 unmapped');
+  { 刀 49 诊断：hover 路径（LocateViewPos）对行 9 的映射 }
+  Sess.ApplyMouse(mkMoved, mbNone, 0, 9, 900);
+  CheckEqual(9, Sess.HoverViewRow, 'diag hover view row');
+  CheckEqual(9, Sess.HoverBufferRow, 'diag hover buffer row');
+  { 拖选 fake-reply 行（逻辑行 9，列 0..9）→ 释放复制。
+    刀 49：选区首行 ≠ 逻辑行 0 时导出曾为空（SelText 以绝对行号索引
+    相对行数组）——回归门：相邻 art 块的中段拖选必须完整导出。 }
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 9, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 9, 9, 1010);
+  CheckEqual('fake-reply', Sess.SelectionText,
+    'adjacent row selection text visible');
+  Sess.ApplyMouse(mkUp, mbLeft, 9, 9, 1020);
+  CheckEqual(1, System.Length(Cap.Texts), 'adjacent row copy emitted');
+  CheckEqual('fake-reply', Cap.Texts[0], 'adjacent row sink payload');
+  Sess.Free;
+  B.Free;
+  Cap.Free;
+end;
+
+{ 刀 49：视口内内容行之下的空白区（AY ≥ 内容行数）鼠标映射失败——
+  按下/拖动不得制造脏选区（Word 无符号哨兵曾使 LP.Y<0 死检查失效，
+  Y=65535 的幽灵选区被创建）；随后正常拖选不受污染。 }
+procedure TestUnmappedRowsNoGhostSelection;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Snap: TSessionSnapshot;
+  Cap: TCopyCapture;
+begin
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 2);
+  Snap.Messages[0].Id := 'u1';
+  Snap.Messages[0].Role := mrUser;
+  SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  Snap.Messages[0].Parts[0].Text :=
+    '```mermaid'#10 + 'graph TD'#10 + '  A --> B'#10 + '```';
+  Snap.Messages[1].Id := 'a1';
+  Snap.Messages[1].Role := mrAssistant;
+  SetLength(Snap.Messages[1].Parts, 1);
+  Snap.Messages[1].Parts[0].Kind := pkText;
+  Snap.Messages[1].Parts[0].Text := 'fake-reply';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  Sess.SetSnapshot(Snap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 内容共 10 行，视口高 20 —— 行 15 未映射 }
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 15, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 9, 16, 1010);
+  CheckEqual('', Sess.SelectionText, 'ghost selection must stay empty');
+  Sess.ApplyMouse(mkUp, mbLeft, 9, 16, 1020);
+  CheckEqual(0, System.Length(Cap.Texts), 'ghost selection copies nothing');
+  { 同会话内正常拖选不受污染 }
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 9, 2000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 9, 9, 2010);
+  Sess.ApplyMouse(mkUp, mbLeft, 9, 9, 2020);
+  CheckEqual(1, System.Length(Cap.Texts), 'valid selection after ghost');
+  CheckEqual('fake-reply', Cap.Texts[0], 'payload intact after ghost');
+  Sess.Free;
+  B.Free;
+  Cap.Free;
+end;
+
 { 刀 47：整图折叠切换——affordance 行标签区（列 < 12）单击 → 折叠
   （art → 1 摘要行 + affordance 行保留 + NodeHits 清空）；折叠态按钮
   复制源码仍可用；再点标签区 → 展开恢复（art + NodeHits）。 }
@@ -3534,6 +3639,8 @@ begin
   T.Test('mermaid node click (K47)', @TestMermaidNodeClick);
   T.Test('clipboard emission (K48)', @TestClipboardEmission);
   T.Test('clipboard eligible (K48)', @TestClipboardEligible);
+  T.Test('mermaid adjacent selection copy (K49)', @TestMermaidAdjacentSelectionCopy);
+  T.Test('unmapped rows no ghost selection (K49)', @TestUnmappedRowsNoGhostSelection);
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);
   T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);

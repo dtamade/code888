@@ -488,6 +488,26 @@ begin
   Sess.Free;
 end;
 
+{ 刀 49：中段行拖选导出——选区首行 ≠ 逻辑行 0（无 mermaid，纯文本）。
+    回归门：SelText 曾以绝对行号索引相对行数组 → 非 0 基导出恒空。 }
+procedure TestMidSessionDragExport;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := MakeSession('alpha'#10'bravo'#10'charlie');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 行 1 列 1 → 行 2 列 3（Head 列含端点）：'ravo'#10'char' }
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 2, 1010);
+  CheckEqual('ravo'#10'char', Sess.SelectionText, 'mid-session export');
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 2, 1020);
+  CheckEqual('ravo'#10'char', Sess.SelectionText, 'export survives release');
+  B.Free;
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('tui sel session (M13 S13b)');
   T.Test('mouse drag select', @TestMouseDrag);
@@ -499,6 +519,7 @@ begin
   T.Test('tall-mode mouse view mapping (k45)', @TestTallMouseMapping);
   T.Test('link hover state + scan highlight (k46)', @TestLinkHover);
   T.Test('mermaid node hover + highlight (k47)', @TestNodeHover);
+  T.Test('mid-session drag export (k49)', @TestMidSessionDragExport);
 
   if not T.Run then
     Halt(1);
