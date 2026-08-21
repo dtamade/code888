@@ -355,7 +355,20 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
 - tmux E2E 实证（刀 48）：节点点击 → buffer 'A'；[Copy Source] → fence 源码；
   纯文本拖选 → 'world'；`clipboard="off"` → 静默。坑：tmux `set-clipboard external`
   只转发终端**不入 paste buffer**（读回需 `on`）。
-- 选区为空 → 复制早退（静默；无状态行提示——超限/空串同静默，反馈 UI 挂账）。
+- 选区为空 → 复制早退（静默——单击清选区属交互噪声，出提示反成噪音）。
+- **结果反馈（刀 50）**：`CopyToClipboard` 单一咽喉出瞬态 hint（状态行前插
+  段，`kCopyHintSeconds = 2.0`，新替旧）。文案 = 纯函数 `TuiCopyHintText`
+  （grok `ClipboardDelivery` 三态本地化）：cmOSC52 发射成功 → `已复制 N 字节
+  · 请验证粘贴`（OSC52 写 fd1 后终端支持未知 = Unverified）；cmExternal →
+  `✓ 已复制 N 字节`；eligible 而发射失败 → `复制失败`；不合格且非 cmNone
+  （唯一原因 = 超 kOsc52MaxBytes）→ `已取消：超 100000 字节上限`；空载荷与
+  cmNone（显式 off / 探测失败）→ 静默。生命周期：`FCopyHint/FCopyHintUntil`
+  + `AdvanceCopyHint(ANowSec)` 恰到期翻转返回 True（loop OnTick 借此置重渲，
+  同刀 20 流推进范式；空闲 cadence 200ms 内消失）；渲染双守卫（非空 + 未
+  过期），slmOff 整行留白契约优先不出 hint。锚 grok show_toast（90 tick@
+  30fps≈3s、prompt 上方 overlay、sanitize）——差异：code888 状态行即 banner
+  等位物（刀 40 同源），前插瞬态段避免第二 overlay 层；2.0s 收紧减少常驻行
+  占用。
 - **导出契约（刀 49）**：`SelText(ALines, ASel)` 的 ALines = **相对行数组**——
   ALines[0] 对应归一化 `Anchor.Y` 所在逻辑行，可长于选区跨度（Head 行后截断）；
   实现相对下标遍历 + 绝对逻辑行（Anchor.Y+I）判首/末行边界。缺陷复盘：实现曾以
