@@ -378,7 +378,16 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
   绝对行号，不靠数组位置巧合。同刀加固：`MouseToLogical` 改 Boolean + out
   （TPosition 字段 Word，旧 -1 哨兵回绕 65535 使调用方 `LP.Y < 0` 死检查恒假；
   下游行界守卫 containment 故无行为面，编译 range-check 警告随之清零）。
-- 挂账：tmux DCS passthrough 信封（穿透到外层终端需 core 反哺）。
+- **DCS passthrough 信封（刀 53）**：`TClipboard.TmuxPassthrough`（core 反哺
+  `117edf807`，worktree `backfeed/clipboard-dcs` 合并）——`Detect` 探 TMUX 环境
+  变量（直接终端是 tmux pane）；`Osc52Sequence(Text, Passthrough)` 纯函数：False =
+  现款 OSC52（ST 终止）逐字节不变，True = `\ePtmux;\e\e]52;c;<b64>\a\e\\`（翻倍
+  ESC + 内层 BEL 终止 + ST 收尾，锚 grok `clipboard.rs osc52_sequence` 逐字节）。
+  code888 侧：`TuiBuildClipboard` 构造单点（纯函数）+ session `FClipboardTmux`
+  镜像 Detect（`ApplyClipboard` 显式 osc52 在 tmux 内同样启用信封——穿透需求
+  独立于 setting 选择）。tmux E2E 实证（tmux 3.5a）：节点点击复制 → pane 输出流
+  字节级吻合锚格式、外层终端收到内层 OSC52 载荷（`QQ==` = 'A'）、屏面零垃圾
+  （同步更新序列包裹流转）。
 
 ### 7.5 与三仓对照
 
