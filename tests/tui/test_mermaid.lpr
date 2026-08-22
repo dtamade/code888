@@ -895,6 +895,152 @@ begin
     Result := (L1Col + L1W <= L2Col) or (L2Col + L2W <= L1Col);
 end;
 
+{ K59：字节位（Pos 1-based）→ 显示列（1-based）。画布每字符占 1 格
+  （盒绘/ASCII 同宽），UTF-8 续字节（$80..$BF）不计格 }
+function CellOfByte(const ARow: string; AByte: Integer): Integer;
+var
+  I, LC: Integer;
+begin
+  LC := 0;
+  for I := 1 to AByte - 1 do
+    if (System.Ord(ARow[I]) and $C0) <> $80 then
+      Inc(LC);
+  Result := LC + 1;
+end;
+
+{ K59：显示列 → 字节位（无该列 → 0） }
+function ByteOfCell(const ARow: string; ACell: Integer): Integer;
+var
+  I, LC: Integer;
+begin
+  Result := 0;
+  LC := 1;
+  for I := 1 to System.Length(ARow) do
+    if (System.Ord(ARow[I]) and $C0) <> $80 then
+    begin
+      if LC = ACell then
+      begin
+        Result := I;
+        Exit;
+      end;
+      Inc(LC);
+    end;
+end;
+
+function CellCharIs(const ARow: string; ACell: Integer; const ACh: string): Boolean;
+var
+  LB: Integer;
+begin
+  LB := ByteOfCell(ARow, ACell);
+  Result := (LB > 0) and (System.Copy(ARow, LB, System.Length(ACh)) = ACh);
+end;
+
+{ K59：按标题定位组框——标题行 = 框顶行（标题嵌在顶框线），其上最后
+  一个 '┌'/后第一个 '┐' = 左右角；底行 = 向下首个左角格位为 '└' 的行。
+  返回框行列闭区间 }
+function FindFrameByTitle(const A: TMermaidArt; const ATitle: string;
+  out ATop, ABottom, ALeftCell, ARightCell: Integer): Boolean;
+var
+  LRow, LByte, J, LLB, LRB: Integer;
+  LLine: string;
+const
+  kTL = #$E2#$94#$8C;   { ┌ }
+  kTR = #$E2#$94#$90;   { ┐ }
+  kBL = #$E2#$94#$94;   { └ }
+begin
+  Result := False;
+  ABottom := -1;
+  if not FindLabel(A, ATitle, LRow, LByte) then
+    Exit;
+  LLine := A.Rows[LRow];
+  LLB := 0;
+  for J := 1 to LByte - 1 do
+    if System.Copy(LLine, J, 3) = kTL then
+      LLB := J;
+  LRB := 0;
+  for J := LByte + System.Length(ATitle) to System.Length(LLine) - 2 do
+    if System.Copy(LLine, J, 3) = kTR then
+    begin
+      LRB := J;
+      Break;
+    end;
+  if (LLB <= 0) or (LRB <= 0) then
+    Exit;
+  ATop := LRow;
+  ALeftCell := CellOfByte(LLine, LLB);
+  ARightCell := CellOfByte(LLine, LRB);
+  for J := LRow + 1 to System.Length(A.Rows) - 1 do
+    if CellCharIs(A.Rows[J], ALeftCell, kBL) then
+    begin
+      ABottom := J;
+      Break;
+    end;
+  Result := ABottom > ATop;
+end;
+
+{ K59：聚类重叠消解——外层直连节点不得几何落入内层组包围盒。
+  全局 rank + 收缩盒布局下，不同组成员同 rank 交错（或组因下游成员
+  变宽）时外来节点盒被画进组框（视觉误归属）；grok 以递归 build_scope
+  整簇定位规避，code888 布局后组子树刚体平移消解。两形态各一用例 }
+procedure TestClusterOverlap;
+var
+  A: TMermaidArt;
+  LDRow, LDByte, LDCell: Integer;
+  LTop, LBot, LLc, LRc: Integer;
+  LInside: Boolean;
+
+  procedure CheckNotInside(const ACase: string);
+  begin
+    CheckTrue(FindFrameByTitle(A, 'inner', LTop, LBot, LLc, LRc),
+      ACase + ': inner frame found');
+    CheckTrue(FindLabel(A, 'D', LDRow, LDByte) or
+              FindLabel(A, 'E', LDRow, LDByte),
+      ACase + ': foreign node found');
+    LDCell := CellOfByte(A.Rows[LDRow], LDByte);
+    LInside := (LDRow > LTop) and (LDRow < LBot) and
+      (LDCell > LLc) and (LDCell < LRc);
+    CheckFalse(LInside, ACase + ': foreign node not inside inner frame');
+  end;
+
+begin
+  { 用例 1：barycenter 夹逼（A←L、D←L&R、C←R）使 outer 成员 D 与
+    inner 成员 A、C 同 rank 交错相邻 }
+  A := TuiMermaidRender(
+    'flowchart TD'#10 +
+    '  subgraph outer'#10 +
+    '    D'#10 +
+    '    subgraph inner'#10 +
+    '      A'#10 +
+    '      C'#10 +
+    '    end'#10 +
+    '  end'#10 +
+    '  L --> A'#10 +
+    '  L --> D'#10 +
+    '  R --> D'#10 +
+    '  R --> C');
+  CheckTrue(A.OK, 'k59 case1 ok');
+  CheckNotInside('k59 case1');
+
+  { 用例 2：inner 因下游双分支变宽（B/C 在下一 rank 右展列跨度），
+    同 rank 紧邻的外组节点 E 被框吞（跨 rank 列跨度侵占形态） }
+  A := TuiMermaidRender(
+    'flowchart TD'#10 +
+    '  subgraph outer'#10 +
+    '    E'#10 +
+    '    subgraph inner'#10 +
+    '      A'#10 +
+    '      B' + #10 +
+    '      C' + #10 +
+    '    end' + #10 +
+    '  end' + #10 +
+    '  X --> A' + #10 +
+    '  Y --> E' + #10 +
+    '  A --> B' + #10 +
+    '  A --> C');
+  CheckTrue(A.OK, 'k59 case2 ok');
+  CheckNotInside('k59 case2');
+end;
+
 procedure TestBackEdgeLabelSpacing;
 var
   A: TMermaidArt;
@@ -1364,6 +1510,7 @@ begin
   T.Test('mixed composition', @TestMixedComposition);
   T.Test('cross-group back edge', @TestCrossGroupBackEdge);
   T.Test('nested subgraph', @TestNestedSubgraph);
+  T.Test('cluster overlap (K59)', @TestClusterOverlap);
   T.Test('self loop', @TestSelfLoop);
   T.Test('self loop in group', @TestSelfLoopInGroup);
   T.Test('self loop side lr/rl (K51)', @TestSelfLoopSide);

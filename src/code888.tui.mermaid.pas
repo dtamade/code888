@@ -1580,6 +1580,150 @@ begin
   Result := L;
 end;
 
+{ 刀 59：聚类重叠消解——组子树刚体平移脱离外来几何。
+  全局 rank + 收缩盒布局下，非成员节点盒可能与组框矩形相交（不同组
+  同 rank 交错 / 组因下游成员变宽的列跨度侵占）→ 视觉误归属。
+  锚 grok build_scope 整簇定位语义的保守后处理近似：不动列分配与
+  barycenter 序，只把整簇沿平移轴推离——TD/BT 纵轴下移、LR/RL 横轴
+  右移。最深组优先（子组先脱离，父组携带子孙刚体随动）；障碍 =
+  非本子树节点盒 ∪ 非本子树的其它组框；迭代至不动点（上限防 pathology）。 }
+procedure ResolveClusterOverlaps(var G: TMermaidGraph);
+var
+  LPasses, LChanged: Integer;
+  LG, LG2, I, J, N, LShift: Integer;
+  LDepth: array of Integer;
+  LOrder: array of Integer;   { 组下标，深度降序 }
+  LRl, LRr, LRt, LRb: Integer;
+  LOl, LOr, LOt, LOb: Integer;
+  LChain: TGroupChain;
+
+  function NodeInSubtree(ANode, AGroup: Integer): Boolean;
+  var
+    K: Integer;
+    LC: TGroupChain;
+  begin
+    Result := True;
+    if G.GroupOf[ANode] < 0 then
+      Exit(False);
+    GroupChain(G, G.GroupOf[ANode], LC);
+    for K := 0 to System.Length(LC) - 1 do
+      if LC[K] = AGroup then
+        Exit(True);
+    Result := False;
+  end;
+
+  { AFrom 自身或其祖先链含 ATarget }
+  function DescendsTo(AFrom, ATarget: Integer): Boolean;
+  begin
+    Result := False;
+    while AFrom >= 0 do
+    begin
+      if AFrom = ATarget then
+        Exit(True);
+      AFrom := G.Groups[AFrom].Parent;
+    end;
+  end;
+
+begin
+  N := System.Length(G.Nodes);
+  if (N = 0) or (System.Length(G.Groups) = 0) then
+    Exit;
+  SetLength(LDepth, System.Length(G.Groups));
+  SetLength(LOrder, System.Length(G.Groups));
+  for LG := 0 to System.Length(G.Groups) - 1 do
+  begin
+    LDepth[LG] := 0;
+    I := LG;
+    while G.Groups[I].Parent >= 0 do
+    begin
+      Inc(LDepth[LG]);
+      I := G.Groups[I].Parent;
+    end;
+    LOrder[LG] := LG;
+  end;
+  { 插入排序：深度降序（组数小） }
+  for I := 1 to System.Length(LOrder) - 1 do
+  begin
+    J := I;
+    while (J > 0) and (LDepth[LOrder[J]] > LDepth[LOrder[J - 1]]) do
+    begin
+      LG := LOrder[J];
+      LOrder[J] := LOrder[J - 1];
+      LOrder[J - 1] := LG;
+      Dec(J);
+    end;
+  end;
+  LPasses := 0;
+  repeat
+    Inc(LPasses);
+    LChanged := 0;
+    for I := 0 to System.Length(LOrder) - 1 do
+    begin
+      LG := LOrder[I];
+      GroupRect(G, LG, LRl, LRr, LRt, LRb);
+      if LRr < LRl then
+        Continue;
+      { 平移需求 = 各障碍推离量最大值 }
+      LShift := 0;
+      for J := 0 to N - 1 do
+      begin
+        if NodeInSubtree(J, LG) then
+          Continue;
+        if ((G.Dir = mdLR) or (G.Dir = mdRL)) then
+        begin
+          if (G.Nodes[J].Y <= LRb) and
+             (G.Nodes[J].Y + G.Nodes[J].H >= LRt) and
+             (G.Nodes[J].X <= LRr) and
+             (G.Nodes[J].X + G.Nodes[J].W >= LRl) and
+             (G.Nodes[J].X + G.Nodes[J].W + 1 - LRl > LShift) then
+            LShift := G.Nodes[J].X + G.Nodes[J].W + 1 - LRl;
+        end
+        else
+        begin
+          if (G.Nodes[J].X <= LRr) and
+             (G.Nodes[J].X + G.Nodes[J].W >= LRl) and
+             (G.Nodes[J].Y <= LRb) and
+             (G.Nodes[J].Y + G.Nodes[J].H >= LRt) and
+             (G.Nodes[J].Y + G.Nodes[J].H + 1 - LRt > LShift) then
+            LShift := G.Nodes[J].Y + G.Nodes[J].H + 1 - LRt;
+        end;
+      end;
+      { 异组框障碍（互不隶属才计）——防本簇被推进另一簇框内 }
+      for LG2 := 0 to System.Length(G.Groups) - 1 do
+      begin
+        if (LG2 = LG) or DescendsTo(LG2, LG) or DescendsTo(LG, LG2) then
+          Continue;
+        GroupRect(G, LG2, LOl, LOr, LOt, LOb);
+        if LOr < LOl then
+          Continue;
+        if (G.Dir = mdLR) or (G.Dir = mdRL) then
+        begin
+          if (LOt <= LRb) and (LOb >= LRt) and (LOl <= LRr) and
+             (LOr >= LRl) and (LOr + 1 - LRl > LShift) then
+            LShift := LOr + 1 - LRl;
+        end
+        else
+        begin
+          if (LOl <= LRr) and (LOr >= LRl) and (LOt <= LRb) and
+             (LOb >= LRt) and (LOb + 1 - LRt > LShift) then
+            LShift := LOb + 1 - LRt;
+        end;
+      end;
+      if LShift > 0 then
+      begin
+        { 刚体平移：LG 子树全体成员沿轴推移 }
+        for J := 0 to N - 1 do
+          if NodeInSubtree(J, LG) then
+            if (G.Dir = mdLR) or (G.Dir = mdRL) then
+              Inc(G.Nodes[J].X, LShift)
+            else
+              Inc(G.Nodes[J].Y, LShift);
+        LChanged := 1;
+      end;
+    end;
+  until (LChanged = 0) or (LPasses > 4 * N + 8);
+end;
+
 { subgraph 单层组盒：组内节点包围盒扩 1 格 + 顶行标题（锚 grok 组框；
   平移由调用方在布局坐标上完成） }
 procedure DrawGroupBoxes(var C: TCanvas; const G: TMermaidGraph);
@@ -2568,6 +2712,9 @@ var
   LEdgeExt: Boolean;   { 刀 51：存在自环节点（LR/RL 侧伸画布余量判定） }
   LSideLab: Boolean;   { 刀 51：LR/RL 带标签自环 → 盒下首行放标签，
                         末 rank 节点下无通道行，画布需补 1 行 }
+  LX2, LY2: Integer;   { 刀 59：平移后实际最大右/底缘（画布重算） }
+  LG2: Integer;        { 刀 59：根组框扫描 }
+  LOl, LOr, LOt, LOb: Integer;   { 刀 59：GroupRect 中转 }
 begin
   Result := False;
   N := System.Length(G.Nodes);
@@ -2809,6 +2956,46 @@ begin
       LTotalW := LMaxX - LMinX + 1;
       LTotalH := LMaxY - LMinY + 1;
     end;
+    { 刀 59：聚类重叠消解——组子树刚体平移脱离外来节点盒/异组框；
+      平移只会加深/加宽画布，按实际最大缘重算（含自环让位扩展） }
+    ResolveClusterOverlaps(G);
+    LX2 := 0;
+    LY2 := 0;
+    for I := 0 to N - 1 do
+      if (G.Dir = mdLR) or (G.Dir = mdRL) then
+      begin
+        if G.Nodes[I].X + G.Nodes[I].W +
+           G.Nodes[I].LExtra > LX2 then
+          LX2 := G.Nodes[I].X + G.Nodes[I].W + G.Nodes[I].LExtra;
+        if G.Nodes[I].Y + G.Nodes[I].H +
+           G.Nodes[I].SelfLabExt > LY2 then
+          LY2 := G.Nodes[I].Y + G.Nodes[I].H + G.Nodes[I].SelfLabExt;
+      end
+      else
+      begin
+        if G.Nodes[I].X + G.Nodes[I].W +
+           G.Nodes[I].SelfLabExt > LX2 then
+          LX2 := G.Nodes[I].X + G.Nodes[I].W + G.Nodes[I].SelfLabExt;
+        if G.Nodes[I].Y + G.Nodes[I].H +
+           G.Nodes[I].LExtra > LY2 then
+          LY2 := G.Nodes[I].Y + G.Nodes[I].H + G.Nodes[I].LExtra;
+      end;
+    if LX2 > LTotalW then
+      LTotalW := LX2;
+    if LY2 > LTotalH then
+      LTotalH := LY2;
+    { 根组框含 +1 边距与标题/框线行列——平移加深后同样并入 }
+    for LG2 := 0 to System.Length(G.Groups) - 1 do
+      if G.Groups[LG2].Parent < 0 then
+      begin
+        GroupRect(G, LG2, LOl, LOr, LOt, LOb);
+        if LOr < LOl then
+          Continue;
+        if LOr + 1 > LTotalW then
+          LTotalW := LOr + 1;
+        if LOb + 1 > LTotalH then
+          LTotalH := LOb + 1;
+      end;
   end;
   { 无组带标签自环：末 rank 标签行补画布 1 行（有组已由 GroupRect
     底扩进根组框范围） }
