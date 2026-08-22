@@ -58,3 +58,26 @@
 2. source-crop 平滑滚动（部分可见块局部放置）
 3. JPEG/其他格式终端不支持的转换路径
 4. video overlay（需媒体源）
+
+## 6. 刀 54/55 — 半块像素降级渲染（2026-08-23 收口）
+
+ipHalfBlock 协议（tmux 内 / 无 kitty 探测回退）下图片像素级可见。
+
+- **core 反哺（刀 54，worktree `backfeed/png-decode` → main `c8a22d4eb`）**：
+  `nextpas.core.image.png` `PngDecodeRgba(AData, out W, H): TBytes`——最小面
+  （位深 8 × color 0 灰度/2 RGB/6 RGBA × filter 0-4 含 Paeth × 非隔行），
+  签名/chunk CRC/IHDR 参数 fail-closed（EArgumentError）/结构损坏
+  （EIOError），IDAT 聚合 + 辅助 chunk 跳过；facade 再导出。
+- **code888（刀 55）**：
+  - `code888.tui.img`：`TTuiHalfCell`（Top/Bot RGB 对）+ `TuiImageHalfBlockFromPng`
+    ——解码→`TuiFitImageToCells` 定格数→最近邻缩放 `ACols×(ARows*2)` 像素
+    （alpha<255 预乘合黑）→相邻两像素行打包。失败 False 不抛。
+  - `code888.tui.render`：单槽解码缓存（FHalfBlock 块索引）；半块成功占位行
+    =空格、循环末直写 cell：▀ U+2580 + fg=上/bg=下 RgbColor + 居中同 kitty +
+    DirtyRows 标脏；**缓存等价性豁免**（半块行 buffer 真值是 ▀ 非占位空格，
+    RowTextEquals 恒假会每帧假阳性 SetString 重写 → LCurrHalf 跳过文本比较，
+    cells 每帧由放置循环重画与 PlaceImageEncoded 同构）。
+- 测试：core test_png 7 绿；test_img 11 绿（映射/alpha 合黑/双列采样/拒绝面）；
+  test_render 13 绿（K55 全链路 + 缓存命中帧脏位隔离断言）。tmux E2E：
+  fixture 注入 image part → /resume → 15 行 ▀ 居中色块、ANSI RGB 双命中、
+  滚动稳定、干净退出。
