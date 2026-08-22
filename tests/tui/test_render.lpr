@@ -388,13 +388,15 @@ begin
   CheckEqual(1, P.PixelWidth, '像素宽 1');
   CheckEqual(1, P.PixelHeight, '像素高 1');
   CheckEqual(24, P.DataLen, '数据长 24');
+  CheckEqual(0, P.SrcY, '整图放置 SrcY=0');
+  CheckEqual(0, P.SrcH, '整图放置无源带（K60）');
   R.Free;
   B.Free;
   M.Free;
 end;
 
-{ 刀 23 图片块——部分可见（滚动中）不放置：core 无 source-crop，
-  等整块可见再重放 }
+{ 刀 23 部分可见语义 + 刀 60 source-crop：部分可见（滚动中）→
+  裁剪放置——源带 = 可见 cell 行映射的像素区间，贴视口顶、下端裁 }
 procedure TestImageRenderPartial;
 var
   M: TScrollbackModel;
@@ -402,16 +404,58 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   LURI: string;
+  P: TImagePlacement;
+  LFitRows, LExpH: Integer;
 begin
-  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(8, 400));
   M := MakeImageModel(LURI);
+  LFitRows := M.BlockAt(0).Image.FitRows;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
-  { 视口只有 10 行 < FitRows 20：整块不可见 → 不放置 }
+  { 视口只有 10 行 < FitRows：部分可见 → 裁剪放置（顶未裁、下端裁） }
   R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, True);
-  CheckEqual(0, B.ImagePlacementCount, '部分可见不放置');
+  CheckEqual(1, B.ImagePlacementCount, '部分可见裁剪放置');
+  P := B.ImagePlacementAt(0);
+  CheckEqual(10, P.Area.Height, '放置高 = 可见行数');
+  CheckEqual(0, P.Area.Top, '贴视口顶');
+  CheckEqual(0, P.SrcY, '顶未裁 SrcY=0');
+  LExpH := (10 * 400) div LFitRows;
+  CheckEqual(LExpH, P.SrcH, 'SrcH = 可见行映射像素带');
+  CheckTrue(P.SrcH < 400, 'SrcH < 整图高（确实裁剪）');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ 刀 60 source-crop——上端裁：块滚出视口顶后，源带从块中部开始；
+  SrcY > 0 且 Area 贴视口顶 }
+procedure TestImageRenderCropTop;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LURI: string;
+  P: TImagePlacement;
+  LFitRows: Integer;
+begin
+  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(8, 400));
+  M := MakeImageModel(LURI);
+  LFitRows := M.BlockAt(0).Image.FitRows;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  { 滚过半图：块上部行在视口外 → 源带起点在像素中部 }
+  R.RenderSel(M, LFitRows div 2, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, True);
+  CheckEqual(1, B.ImagePlacementCount, '上端裁仍放置');
+  P := B.ImagePlacementAt(0);
+  CheckTrue(P.SrcY > 0, '上端裁 SrcY > 0');
+  CheckTrue(P.Area.Top <= 1, '放置贴视口顶（含 sticky 让位）');
+  CheckTrue(P.SrcH > 0, '源带高正');
+  CheckTrue(P.SrcY + P.SrcH <= 400, '源带不越整图底');
   R.Free;
   B.Free;
   M.Free;
@@ -491,6 +535,49 @@ begin
     Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
   CheckTrue((B.DirtyRows and QWord(1)) <> 0,
     'row0 dirty on cache-hit frame (halfblock direct write)');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ 刀 60 source-crop——半块部分可见：只画可见行带的 ▀ 子矩阵
+  （Band0 源行偏移），视口外行保持空白；无 kitty 放置 }
+procedure TestImageRenderHalfBand;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LURI: string;
+  LPix, LPng: TBytes;
+  LExp: string;
+  I: Integer;
+const
+  HalfGlyph = #$E2#$96#$80;
+begin
+  SetLength(LPix, 16);
+  LPix[0] := 255; LPix[1] := 0; LPix[2] := 0; LPix[3] := 255;
+  LPix[4] := 0; LPix[5] := 255; LPix[6] := 0; LPix[7] := 255;
+  LPix[8] := 0; LPix[9] := 0; LPix[10] := 255; LPix[11] := 255;
+  LPix[12] := 255; LPix[13] := 255; LPix[14] := 0; LPix[15] := 255;
+  LPng := PngEncodeRgba(LPix, 2, 2);
+  LURI := 'data:image/png;base64,' + Base64Encode(LPng);
+  M := MakeImageModel(LURI);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  { 视口 10 行 < FitRows 20：可见带 = 块顶部 10 行 ▀，其后空白 }
+  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, False);
+  LExp := '';
+  for I := 1 to 40 do
+    LExp := LExp + HalfGlyph;
+  for I := 0 to 9 do
+    CheckEqual(LExp, RowAsString(B, I), 'halfband visible row');
+  for I := 10 to 11 do
+    CheckEqual(StringOfChar(' ', 40), RowAsString(B, I),
+      'halfband outside viewport blank');
+  CheckEqual(0, B.ImagePlacementCount, '半块行带不走 kitty 放置');
   R.Free;
   B.Free;
   M.Free;
@@ -581,7 +668,9 @@ begin
   T.Test('image degrade (K23)', @TestImageRenderDegrade);
   T.Test('image pixels (K23)', @TestImageRenderPixels);
   T.Test('image partial (K23)', @TestImageRenderPartial);
+  T.Test('image crop top (K60)', @TestImageRenderCropTop);
   T.Test('image halfblock (K55)', @TestImageRenderHalfBlock);
+  T.Test('image halfband (K60)', @TestImageRenderHalfBand);
   T.Test('mermaid render (K24)', @TestMermaidRender);
   T.Test('mermaid afford dim (K39)', @TestMermaidAffordDim);
 
