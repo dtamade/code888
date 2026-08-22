@@ -7,6 +7,7 @@ uses
   nextpas.core.test,
   nextpas.core.encoding,
   nextpas.core.base,
+  nextpas.core.image.png,
   code888.tui.img;
 
 var
@@ -156,6 +157,105 @@ begin
     TuiImageMetaLine('image/jpeg', 100, 100, 1024), 'JPEG 标签');
 end;
 
+{ ─── 刀 55：半块像素渲染底座 ─── }
+
+{ 一格上下两像素的最近邻映射：1×3（上红中绿下蓝）fit 到 max 1×1
+  → 1 cell；PH=2 缩放 y0→src0(红)、y1→src1(绿) → fg=红 bg=绿 }
+procedure TestHalfBlockBasic;
+var
+  LPix, LPng: TBytes;
+  LC, LR: Integer;
+  LCells: TTuiHalfCells;
+begin
+  SetLength(LPix, 12);
+  { 上红 }
+  LPix[0] := 255; LPix[1] := 0; LPix[2] := 0; LPix[3] := 255;
+  { 中绿 }
+  LPix[4] := 0; LPix[5] := 255; LPix[6] := 0; LPix[7] := 255;
+  { 下蓝 }
+  LPix[8] := 0; LPix[9] := 0; LPix[10] := 255; LPix[11] := 255;
+  LPng := PngEncodeRgba(LPix, 1, 3);
+  CheckTrue(TuiImageHalfBlockFromPng(LPng, 1, 1, LC, LR, LCells),
+    '半块解码缩放成功');
+  CheckEqual(1, LC, '半块 1 列');
+  CheckEqual(1, LR, '半块 1 行');
+  CheckEqual(Integer(255), Integer(LCells[0].TopR), 'top r 红');
+  CheckEqual(Integer(0), Integer(LCells[0].TopG), 'top g');
+  CheckEqual(Integer(0), Integer(LCells[0].TopB), 'top b');
+  CheckEqual(Integer(0), Integer(LCells[0].BotR), 'bot r');
+  CheckEqual(Integer(255), Integer(LCells[0].BotG), 'bot g 绿');
+  CheckEqual(Integer(0), Integer(LCells[0].BotB), 'bot b');
+end;
+
+{ alpha < 255 合黑：(128 * 128) div 255 = 64 —— 半块无真透明，
+  预乘黑底保证暗色图不泛白 }
+procedure TestHalfBlockAlphaBlend;
+var
+  LPix, LPng: TBytes;
+  LC, LR: Integer;
+  LCells: TTuiHalfCells;
+begin
+  SetLength(LPix, 4);
+  LPix[0] := 128; LPix[1] := 128; LPix[2] := 128; LPix[3] := 128;
+  LPng := PngEncodeRgba(LPix, 1, 1);
+  CheckTrue(TuiImageHalfBlockFromPng(LPng, 1, 1, LC, LR, LCells),
+    'alpha 图解码成功');
+  CheckEqual(Integer(64), Integer(LCells[0].TopR), 'alpha 合黑 top r');
+  CheckEqual(Integer(64), Integer(LCells[0].TopB), 'alpha 合黑 top b');
+  CheckEqual(Integer(64), Integer(LCells[0].BotG), 'alpha 合黑 bot g');
+end;
+
+{ 多列最近邻采样不串列：2×2 四色 → fit(max 2×1) = 2 cells；
+  cell0=左列（上红下蓝）、cell1=右列（上绿下黄） }
+procedure TestHalfBlockTwoCols;
+var
+  LPix, LPng: TBytes;
+  LC, LR: Integer;
+  LCells: TTuiHalfCells;
+begin
+  SetLength(LPix, 16);
+  { 行 0：红 绿 }
+  LPix[0] := 255; LPix[1] := 0; LPix[2] := 0; LPix[3] := 255;
+  LPix[4] := 0; LPix[5] := 255; LPix[6] := 0; LPix[7] := 255;
+  { 行 1：蓝 黄 }
+  LPix[8] := 0; LPix[9] := 0; LPix[10] := 255; LPix[11] := 255;
+  LPix[12] := 255; LPix[13] := 255; LPix[14] := 0; LPix[15] := 255;
+  LPng := PngEncodeRgba(LPix, 2, 2);
+  CheckTrue(TuiImageHalfBlockFromPng(LPng, 2, 1, LC, LR, LCells),
+    '两列解码成功');
+  CheckEqual(2, LC, '2 cell 宽');
+  CheckEqual(1, LR, '1 cell 高');
+  CheckEqual(Integer(255), Integer(LCells[0].TopR), 'c0 top 红');
+  CheckEqual(Integer(0), Integer(LCells[0].BotR), 'c0 bot 蓝 r');
+  CheckEqual(Integer(255), Integer(LCells[0].BotB), 'c0 bot 蓝 b');
+  CheckEqual(Integer(0), Integer(LCells[1].TopR), 'c1 top 绿 r');
+  CheckEqual(Integer(255), Integer(LCells[1].TopG), 'c1 top 绿 g');
+  CheckEqual(Integer(255), Integer(LCells[1].BotR), 'c1 bot 黄 r');
+  CheckEqual(Integer(255), Integer(LCells[1].BotG), 'c1 bot 黄 g');
+end;
+
+{ 拒绝面 fail-closed：非 PNG / 截断 PNG / 空 → False 不抛 }
+procedure TestHalfBlockRejects;
+var
+  LPix, LPng: TBytes;
+  LC, LR: Integer;
+  LCells: TTuiHalfCells;
+begin
+  SetLength(LPng, 0);
+  CheckFalse(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
+    '空数据拒绝');
+  LPng := TBytes.Create(Byte('n'), Byte('o'), Byte('t'), Byte('-'),
+    Byte('p'), Byte('n'), Byte('g'));
+  CheckFalse(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
+    '垃圾字节拒绝');
+  { 真 PNG 截掉 IDAT → 解码失败 }
+  LPix := TBytes.Create(Byte($FF), Byte($D8), Byte($FF), Byte($E0));
+  LPng := PngEncodeRgba(LPix, 1, 1);
+  SetLength(LPng, 20);
+  CheckFalse(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
+    '截断 PNG 拒绝');
+end;
+
 begin
   T := TTestSuite.Create('tui_img');
   T.Test('data URI PNG 解析', @TestDataUriPng);
@@ -165,5 +265,9 @@ begin
   T.Test('像素→cell 适配', @TestFitImageToCells);
   T.Test('指纹与字节 human 化', @TestHashAndBytes);
   T.Test('元数据行', @TestMetaLine);
+  T.Test('半块像素矩阵', @TestHalfBlockBasic);
+  T.Test('半块 alpha 合黑', @TestHalfBlockAlphaBlend);
+  T.Test('半块多列采样', @TestHalfBlockTwoCols);
+  T.Test('半块拒绝面', @TestHalfBlockRejects);
   if not T.Run then Halt(1);
 end.

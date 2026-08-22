@@ -13,6 +13,7 @@ uses
   nextpas.core.tui.style,
   nextpas.core.text.conv,
   nextpas.core.tui.ansi.parse,
+  nextpas.core.image.png,
   code888.protocol,
   code888.session,
   code888.tui.theme,
@@ -416,6 +417,85 @@ begin
   M.Free;
 end;
 
+{ 刀 55 半块像素渲染：ipHalfBlock 协议（AImagePixels=False）时真彩 ▀
+  色块直写 buffer——解码成功 → 占位行全空格（替代元数据降级）、
+  无 kitty 放置、cell glyph/fg/bg 精确、行脏标记已置 }
+procedure TestImageRenderHalfBlock;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LURI: string;
+  LPix, LPng: TBytes;
+  LCell: PCell;
+  LExp: string;
+  I: Integer;
+const
+  { ▀ U+2580 的 UTF-8 三字节（string=AnsiString，避免 StringOfChar
+    WideChar 重载） }
+  HalfGlyph = #$E2#$96#$80;
+begin
+  { 真 PNG：2×2 四色（上红 绿 / 下蓝 黄）→ fit = 40×20 cells }
+  SetLength(LPix, 16);
+  LPix[0] := 255; LPix[1] := 0; LPix[2] := 0; LPix[3] := 255;
+  LPix[4] := 0; LPix[5] := 255; LPix[6] := 0; LPix[7] := 255;
+  LPix[8] := 0; LPix[9] := 0; LPix[10] := 255; LPix[11] := 255;
+  LPix[12] := 255; LPix[13] := 255; LPix[14] := 0; LPix[15] := 255;
+  LPng := PngEncodeRgba(LPix, 2, 2);
+  LURI := 'data:image/png;base64,' + Base64Encode(LPng);
+  M := MakeImageModel(LURI);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
+  { 半块像素直写：FitRows=20 行全为 ▀ 色块字符（色值断言见下方逐 cell；
+    占位空格被循环末 cell 覆盖 = 预期行为），第 21 行起恢复空白 }
+  LExp := '';
+  for I := 1 to 40 do
+    LExp := LExp + HalfGlyph;
+  for I := 0 to 19 do
+    CheckEqual(LExp, RowAsString(B, I), 'halfblock pixel row');
+  CheckEqual(StringOfChar(' ', 40), RowAsString(B, 20),
+    'halfblock ends at fitrows');
+  CheckEqual(0, B.ImagePlacementCount, '半块模式无图像放置（不走 kitty）');
+  { 左列 cell：▀ fg=红 bg=红（PH=40 ≫ LH=2 放大场景相邻像素行同源；
+    fg≠bg 的缩小采样由 test_img 半块矩阵用例覆盖） }
+  LCell := B.CellAt(0, 0);
+  CheckTrue(LCell <> nil, 'cell0 存在');
+  if LCell <> nil then
+  begin
+    CheckTrue(CellGlyphAsString(LCell^) = HalfGlyph, 'glyph 上半块');
+    CheckEqual(Integer(ckRgb), Integer(LCell^.Fg.Kind), 'fg kind rgb');
+    CheckEqual(Integer(255), Integer(LCell^.Fg.R), 'fg r 红');
+    CheckEqual(Integer(0), Integer(LCell^.Fg.G), 'fg g');
+    CheckEqual(Integer(255), Integer(LCell^.Bg.R), 'bg r 红');
+    CheckEqual(Integer(0), Integer(LCell^.Bg.B), 'bg b');
+  end;
+  { 右列 cell39：SX=1 → 上绿下绿（最近邻不串列） }
+  LCell := B.CellAt(39, 0);
+  CheckTrue(LCell <> nil, 'cell39 存在');
+  if LCell <> nil then
+  begin
+    CheckEqual(Integer(0), Integer(LCell^.Fg.R), 'c39 fg r 绿');
+    CheckEqual(Integer(255), Integer(LCell^.Fg.G), 'c39 fg g 绿');
+    CheckEqual(Integer(0), Integer(LCell^.Bg.R), 'c39 bg r 绿');
+    CheckEqual(Integer(0), Integer(LCell^.Bg.B), 'c39 bg b 绿');
+  end;
+  { 直写后行脏标记（core DiffInto 未脏行跳过 → 不标脏即丢帧）。
+    用缓存命中帧隔离：同 renderer 二次渲染，全部行 LSame 命中
+    （无 SetString → 无行写入脏位）→ 脏位只可能来自半块 cell 直写 }
+  B.DirtyRows := 0;
+  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
+  CheckTrue((B.DirtyRows and QWord(1)) <> 0,
+    'row0 dirty on cache-hit frame (halfblock direct write)');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 { 刀 24 mermaid 围栏 → 端到端渲染：投影 art 行写进 buffer（盒角 + 箭头） }
 procedure TestMermaidRender;
 var
@@ -501,6 +581,7 @@ begin
   T.Test('image degrade (K23)', @TestImageRenderDegrade);
   T.Test('image pixels (K23)', @TestImageRenderPixels);
   T.Test('image partial (K23)', @TestImageRenderPartial);
+  T.Test('image halfblock (K55)', @TestImageRenderHalfBlock);
   T.Test('mermaid render (K24)', @TestMermaidRender);
   T.Test('mermaid afford dim (K39)', @TestMermaidAffordDim);
 

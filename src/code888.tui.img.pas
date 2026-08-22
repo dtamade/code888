@@ -64,11 +64,31 @@ function TuiFormatBytes(const AByteCount: Integer): string;
 function TuiImageMetaLine(const AMime: string; AWidth, AHeight,
   AByteLen: Integer): string;
 
+type
+  { 刀 55：半块像素 cell——一个字符格承载上下两像素
+    （渲染面写 ▀ U+2580：fg=Top、bg=Bot；无真透明，alpha 已合黑） }
+  TTuiHalfCell = packed record
+    TopR, TopG, TopB: Byte;
+    BotR, BotG, BotB: Byte;
+  end;
+  TTuiHalfCells = array of TTuiHalfCell;
+
+{ PNG 字节 → 半块 cell 行序矩阵（刀 55，ipHalfBlock 协议降级渲染底座；
+  tmux 内 kitty/sixel 不可达时的真彩像素路径）。
+  管线：PngDecodeRgba（core 刀 54）→ TuiFitImageToCells 定 ACols×ARows
+  → 最近邻缩放到 ACols × (ARows*2) 像素（alpha 预乘合黑）
+  → 相邻两像素行打包成 cell 对。
+  非 PNG / 解码失败 / 尺寸非法 → False（fail-closed 不抛）。 }
+function TuiImageHalfBlockFromPng(const APng: TBytes;
+  AMaxCols, AMaxRows: Integer; out ACols, ARows: Integer;
+  out ACells: TTuiHalfCells): Boolean;
+
 implementation
 
 uses
   nextpas.core.encoding,
   nextpas.core.exception,
+  nextpas.core.image,
   nextpas.core.text.conv,
   nextpas.core.text.format;
 
@@ -245,6 +265,63 @@ begin
   ARows := AMaxRows;
   if ACols > AMaxCols then
     ACols := AMaxCols;
+  Result := True;
+end;
+
+function TuiImageHalfBlockFromPng(const APng: TBytes;
+  AMaxCols, AMaxRows: Integer; out ACols, ARows: Integer;
+  out ACells: TTuiHalfCells): Boolean;
+var
+  LRgba: TBytes;
+  LW, LH: Integer;
+  PW, PH: Integer;
+  X, Y: Integer;
+  SX, SY: Integer;
+  SI, CI: Integer;
+  LA: Byte;
+begin
+  ACols := 0;
+  ARows := 0;
+  ACells := nil;
+  Result := False;
+  { core 解码器 fail-closed 抛错（签名/结构/参数）→ 边界层转 False：
+    外来 data URI 可能损坏，渲染面只降级不炸 }
+  try
+    LRgba := PngDecodeRgba(APng, LW, LH);
+  except
+    on E: EArgumentError do
+      Exit;
+    on E: EIOError do
+      Exit;
+  end;
+  if not TuiFitImageToCells(LW, LH, AMaxCols, AMaxRows, ACols, ARows) then
+    Exit;
+  { 目标像素网格：每 cell 宽 1 像素、高 2 像素（▀ 上 fg 下 bg） }
+  PW := ACols;
+  PH := ARows * 2;
+  SetLength(ACells, ACols * ARows);
+  for Y := 0 to PH - 1 do
+    for X := 0 to PW - 1 do
+    begin
+      SX := (X * LW) div PW;
+      SY := (Y * LH) div PH;
+      SI := (SY * LW + SX) * 4;
+      { alpha 合黑：c*a div 255 —— 半块字符无透明通道，暗底预乘 }
+      LA := LRgba[SI + 3];
+      CI := (Y shr 1) * ACols + X;
+      if Odd(Y) then
+      begin
+        ACells[CI].BotR := (LRgba[SI] * LA) div 255;
+        ACells[CI].BotG := (LRgba[SI + 1] * LA) div 255;
+        ACells[CI].BotB := (LRgba[SI + 2] * LA) div 255;
+      end
+      else
+      begin
+        ACells[CI].TopR := (LRgba[SI] * LA) div 255;
+        ACells[CI].TopG := (LRgba[SI + 1] * LA) div 255;
+        ACells[CI].TopB := (LRgba[SI + 2] * LA) div 255;
+      end;
+    end;
   Result := True;
 end;
 

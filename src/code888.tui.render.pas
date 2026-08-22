@@ -55,6 +55,13 @@ type
     FRow0: Int64;
     FFlowBlock: Integer;               { 行流缓存对应块；-1 无效 }
     FFlow: TBlockRenderLineArray;
+    { 刀 55：半块像素解码缓存（单槽按块索引；ipHalfBlock 协议时
+      每帧行循环命中同一图片块不重复解码） }
+    FHalfBlock: Integer;               { 已解码块索引；-1 无效 }
+    FHalfValid: Boolean;               { 解码+缩放成功 }
+    FHalfCols: Integer;                { cell 网格宽 }
+    FHalfRows: Integer;                { cell 网格高 }
+    FHalfCells: TTuiHalfCells;         { 行序 fg/bg 颜色对 }
     function FlowFor(AModel: TScrollbackModel; ABlock: Integer):
       TBlockRenderLineArray;
     function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string): Boolean;
@@ -123,7 +130,12 @@ begin
   end;
 end;
 
-{ 图片放置候选（sbImage 块完全可见时收集；循环末统一 PlaceImageEncoded） }
+{ 图片放置候选（sbImage 块完全可见时收集；循环末统一放置：
+  kitty=PlaceImageEncoded、ipHalfBlock=直写 ▀ 色块 cell） }
+const
+  { ▀ U+2580 UPPER HALF BLOCK（UTF-8 三字节）；fg=上像素 bg=下像素 }
+  HalfBlockGlyph: array[0..2] of Byte = ($E2, $96, $80);
+
 type
   TImagePlaceRec = record
     Top: Integer;
@@ -131,6 +143,9 @@ type
     Rows: Integer;
     Meta: TTuiImageMeta;
     Bytes: TBytes;
+    { 刀 55：Half=True 时 Cells 携带半块像素（Bytes/Encoded 不用） }
+    Half: Boolean;
+    Cells: TTuiHalfCells;
   end;
 
 { 块行流缓存（渲染器按块索引惰性重算；自定义渲染器经注册表生效） }
@@ -222,6 +237,7 @@ begin
   FRow0 := -1;
   FCacheCount := 0;
   FFlowBlock := -1;
+  FHalfBlock := -1;
 end;
 
 destructor TScrollbackRenderer.Destroy;
@@ -233,6 +249,7 @@ procedure TScrollbackRenderer.ClearCache;
 begin
   FCacheCount := 0;
   FRow0 := -1;
+  FHalfBlock := -1;
 end;
 
 procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
@@ -267,22 +284,29 @@ var
   LImgTop: Integer;
   LImgLastRow: Integer;
   LX: Integer;
+  LR, LC: Integer;
+  LCellPtr: PCell;
   LImg: TScrollbackImage;
+  { 当前行所在图片块处于半块像素态（buffer 真值 = ▀ 非占位空格） }
+  LCurrHalf: Boolean;
 
-  { 结算当前图片块：完全可见（FitRows 全在视口）才进放置列表 }
+  { 结算当前图片块：完全可见（FitRows 全在视口）才进放置列表。
+    载荷按协议二选一：kitty=原始 PNG 字节直传、ipHalfBlock=半块 cell 矩阵 }
   procedure SettlePlace;
   var
     LImgData: TScrollbackImage;
     LVis: Integer;
     LCap: Integer;
   begin
-    if (LImgBlock < 0) or (not AImagePixels) then
+    if LImgBlock < 0 then
       Exit;
     LImgData := AModel.BlockAt(LImgBlock).Image;
     if (not LImgData.Meta.Valid) or (LImgData.FitCols <= 0) then
       Exit;
     LVis := LImgLastRow - LImgTop + 1;
     if LVis <> LImgData.FitRows then
+      Exit;
+    if (not AImagePixels) and (not FHalfValid) then
       Exit;
     LCap := System.Length(LImgPlaces);
     if LPlaceCount >= LCap then
@@ -291,10 +315,21 @@ var
       System.SetLength(LImgPlaces, LCap);
     end;
     LImgPlaces[LPlaceCount].Top := LImgTop;
-    LImgPlaces[LPlaceCount].Cols := LImgData.FitCols;
     LImgPlaces[LPlaceCount].Rows := LImgData.FitRows;
     LImgPlaces[LPlaceCount].Meta := LImgData.Meta;
-    LImgPlaces[LPlaceCount].Bytes := LImgData.Bytes;
+    if AImagePixels then
+    begin
+      LImgPlaces[LPlaceCount].Half := False;
+      LImgPlaces[LPlaceCount].Cols := LImgData.FitCols;
+      LImgPlaces[LPlaceCount].Bytes := LImgData.Bytes;
+    end
+    else
+    begin
+      LImgPlaces[LPlaceCount].Half := True;
+      LImgPlaces[LPlaceCount].Cols := FHalfCols;
+      LImgPlaces[LPlaceCount].Rows := FHalfRows;
+      LImgPlaces[LPlaceCount].Cells := FHalfCells;
+    end;
     Inc(LPlaceCount);
   end;
 
@@ -358,6 +393,7 @@ begin
     else
       LView[I].Lang := LStateLang;
     LKind := AModel.BlockAt(LView[I].BlockIndex).Kind;
+    LCurrHalf := False;
     { 刀 23 图片块：占位行文本化（像素模式=空格；降级=首行元数据）；
       完全可见的像素块收集到放置列表（循环末统一 PlaceImageEncoded，
       图片挂屏时 core EndFrame 负责传输/放置）。部分可见（滚动中）不
@@ -367,8 +403,21 @@ begin
       LImg := AModel.BlockAt(LView[I].BlockIndex).Image;
       if LImg.FitCols > 0 then
       begin
-        if AImagePixels then
-          LView[I].Text := ' '
+        { 刀 55：ipHalfBlock 半块解码（单槽缓存，块切换时重解；
+          成功 → 占位空格走像素路径，失败 → 保持元数据降级） }
+        if (not AImagePixels) and (FHalfBlock <> LView[I].BlockIndex) then
+        begin
+          FHalfBlock := LView[I].BlockIndex;
+          FHalfValid := TuiImageHalfBlockFromPng(LImg.Bytes,
+            kTuiImageMaxCols, kTuiImageMaxRows,
+            FHalfCols, FHalfRows, FHalfCells);
+        end;
+        if AImagePixels or ((not AImagePixels) and FHalfValid) then
+        begin
+          LView[I].Text := ' ';
+          { ipHalfBlock 成功 → 本行 buffer 真值是 ▀ 色块（循环末直写） }
+          LCurrHalf := not AImagePixels;
+        end
         else if (LView[I].LogicalLine = 0) and (LView[I].SegIdx = 0) then
           LView[I].Text := TuiImageMetaLine(LImg.Meta.Mime,
             LImg.Meta.Width, LImg.Meta.Height, LImg.Meta.ByteLen)
@@ -392,10 +441,18 @@ begin
       SettlePlace;
       LImgBlock := -1;
     end;
-    LSame := (ARow0 = FRow0) and (I < FCacheCount) and
-      (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
-      (FCacheRuns[I] = RunsKey(LView[I])) and
-      RowTextEquals(ABuf, LDstRow, LView[I].Text);
+    { 刀 55：半块像素行豁免 RowTextEquals——buffer 真值是 ▀ 色块而非
+      占位空格，文本比较恒假 → 每帧假阳性 SetString（先写空格再被
+      cells 覆盖）。缓存字段相等即视为稳定，cells 由循环末每帧重画 }
+    if LCurrHalf then
+      LSame := (ARow0 = FRow0) and (I < FCacheCount) and
+        (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
+        (FCacheRuns[I] = RunsKey(LView[I]))
+    else
+      LSame := (ARow0 = FRow0) and (I < FCacheCount) and
+        (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
+        (FCacheRuns[I] = RunsKey(LView[I])) and
+        RowTextEquals(ABuf, LDstRow, LView[I].Text);
     if not LSame then
     begin
       LStyle := StyleForKind(ATheme, LKind);
@@ -425,20 +482,49 @@ begin
       end;
     end;
   { 刀 23：末尾结算最后一块 + 放置完全可见的图片块（居中于 buffer 宽；
-    数据直传 kitty f=100，core EndFrame 负责传输/滚动协调） }
+    kitty 数据直传 f=100；刀 55 ipHalfBlock 直写 ▀ 真彩色块 cell） }
   if LImgBlock >= 0 then
     SettlePlace;
   for I := 0 to LPlaceCount - 1 do
   begin
-    LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
-    if LX < 0 then
-      LX := 0;
-    ABuf.PlaceImageEncoded(LImgPlaces[I].Meta.Hash,
-      TRect.Make(LX, LImgPlaces[I].Top,
-        LImgPlaces[I].Cols, LImgPlaces[I].Rows),
-      @LImgPlaces[I].Bytes[0],
-      LImgPlaces[I].Meta.ByteLen,
-      LImgPlaces[I].Meta.Width, LImgPlaces[I].Meta.Height);
+    if LImgPlaces[I].Half then
+    begin
+      LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
+      if LX < 0 then
+        LX := 0;
+      for LR := 0 to LImgPlaces[I].Rows - 1 do
+      begin
+        for LC := 0 to LImgPlaces[I].Cols - 1 do
+        begin
+          LCellPtr := ABuf.CellAt(LX + LC, LImgPlaces[I].Top + LR);
+          if LCellPtr = nil then
+            Continue;
+          CellSetSymbolBytes(LCellPtr^, HalfBlockGlyph, 3, 1);
+          with LImgPlaces[I].Cells[LR * LImgPlaces[I].Cols + LC] do
+          begin
+            LCellPtr^.Fg := RgbColor(TopR, TopG, TopB);
+            LCellPtr^.Bg := RgbColor(BotR, BotG, BotB);
+          end;
+        end;
+        { 直写绕过 SetString → 手动标脏（core DiffInto 未脏行跳过；
+          MarkRowDirty 是 private，走公开 DirtyRows 位图） }
+        if LImgPlaces[I].Top + LR < 64 then
+          ABuf.DirtyRows := ABuf.DirtyRows or
+            (QWord(1) shl (LImgPlaces[I].Top + LR));
+      end;
+    end
+    else
+    begin
+      LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
+      if LX < 0 then
+        LX := 0;
+      ABuf.PlaceImageEncoded(LImgPlaces[I].Meta.Hash,
+        TRect.Make(LX, LImgPlaces[I].Top,
+          LImgPlaces[I].Cols, LImgPlaces[I].Rows),
+        @LImgPlaces[I].Bytes[0],
+        LImgPlaces[I].Meta.ByteLen,
+        LImgPlaces[I].Meta.Width, LImgPlaces[I].Meta.Height);
+    end;
   end;
   FRow0 := ARow0;
   FCacheCount := LCount;
