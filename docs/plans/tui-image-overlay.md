@@ -120,4 +120,33 @@ pkImage part → API 图像块（此前渲染面独活、provider 层断链）�
   端到端图文 parts + 失败剥离）。pty 直驱 E2E：bracketed paste 路径 →
   占位符上屏 → mock OpenAI server 收到 user content 数组 image_url block。
 
-挂账：剪贴板位图直粘（codex paste_image_as_png 同款，需系统剪贴板 IO）。
+## 9. 刀 58 — 剪贴板位图直粘（2026-08-23 收口）
+
+Ctrl+V 读系统剪贴板位图 → 占位符 → 图文消息（复用刀 56/57 出站管线）。
+
+- **外部工具回退链（锚 codex clipboard_paste.rs）**：终端不经 bracketed
+  paste 传位图，读剪贴板 = 产出外部工具——wl-paste（Wayland，png 先于
+  jpeg）→ xclip（X11，同序）；剪贴板无图/工具不可用 → 空失败静默，
+  不抛不重试（codex 同语义）。字节保真依赖 core process `StdOut` raw
+  Move 聚合。新单元 `code888.tui.clipimage`：`GClipboardImageReader`
+  测试注入点（nil = 生产链，门测零子进程）+ `ReadClipboardImageBytes`
+  分派 + ChainRead 四步回退 + TryCapture（Run + ProcessSucceeded，
+  ECore 吞管道故障进下一链）。
+- **session.TryPasteClipboardImage**：字节 → `TuiImageMimeOfBytes` 魔数
+  判定（img.pas：png `$89504E47` / jpeg `FFD8FF` / `GIF8` /
+  RIFF+WEBP 双重校验）→ ext 映射 → GetTempDir/code888-paste/paste-N.ext
+  （首空槽不覆盖）→ WriteFile → `[Image #N: path]` 占位符插入（序号 =
+  现有占位符数 + 1，同刀 57）；超限 50MB 提前拒（防占位符发送时才被剥）；
+  无图/非图/超限/落盘失败一律静默。ApplyEvent 在 editor 分发前拦
+  Ctrl+V（kcChar+kmCtrl+'v'）恒吞键——无图放行会让 'v' 漏进 composer
+  （锚 codex ctrl+v 拦截语义）。
+- 测试：test_img 11→15（魔数四签名 + 拒收面）/ test_session 83→84
+  （TestClipboardImagePaste：reader 注入假剪贴板零子进程——占位符格式/
+  序号递增空槽推进/落盘字节保真/垃圾与空剪贴板静默/nil reader 静默）。
+  辨别四轮红（钩子条件/mime 判定/落盘/reader 分派各中和一轮，含一次
+  无效中和自纠：空槽扫描使 `if not Exists` 恒真非中和）。pty E2E：
+  wl-paste shim（PATH 注入输出真 1x1 PNG）→ `\x16` → 屏面实显占位符 →
+  落盘字节逐字节相等 → Enter → mock OpenAI 收 image_url data URI、
+  base64 解码与原 PNG 一致 → 回复渲染闭环。
+
+挂账：无新增；延续 Open Image / Copy Image Path、source-crop、video overlay。
