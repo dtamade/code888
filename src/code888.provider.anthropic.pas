@@ -146,6 +146,7 @@ var
   B: IJsonBuilder;
   I, J: Integer;
   SysAcc, Role, Args, Txt: string;
+  LMime, LB64: string;
   MaxT: Integer;
   WroteBlock: Boolean;
 begin
@@ -289,7 +290,20 @@ begin
           end;
         pkImage:
           begin
-            { image 后移；跳过 }
+            { 刀 56：base64 image block（data URI 拆 mime+载荷；白名单外跳过） }
+            if SplitImageDataUri(Messages[I].Parts[J].ImageRef, LMime, LB64) then
+            begin
+              B.BeginObject;
+              B.Key('type'); B.Str('image');
+              B.Key('source');
+              B.BeginObject;
+              B.Key('type'); B.Str('base64');
+              B.Key('media_type'); B.Str(LMime);
+              B.Key('data'); B.Str(LB64);
+              B.EndObject;
+              B.EndObject;
+              WroteBlock := True;
+            end;
           end;
       end;
     end;

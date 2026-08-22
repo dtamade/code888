@@ -28,9 +28,28 @@ implementation
 
 uses
   nextpas.core.os.env,
+  nextpas.core.http.base,
+  { client 单元直连（仅 io/net/tls/http 基础接口）；聚合单元 impl.h1
+    会拉 server conn 链 → math.scalar（main 在途改动暂不可编译，绕开） }
+  nextpas.core.http.impl.h1.client,
+  code888.provider.transport,
   code888.provider.fake,
+  code888.provider.http,
   code888.provider.anthropic,
   code888.provider.openai;
+
+{ 刀 56：env 装配的真 provider 注入生产 H1 transport——修复既有缺口
+  （此前 env 配 KEY 后 provider 无 transport 必失败，真 HTTP 出站不可达；
+  门测走 scripted/canned 不经此）。默认选项 + 30s 超时/10s 连接超时 }
+function DefaultLLMTransport: ILLMTransport;
+var
+  Opts: TH1ClientTransportOptions;
+begin
+  Opts := Default(TH1ClientTransportOptions);
+  Opts.Timeout := 30000;
+  Opts.ConnectTimeout := 10000;
+  Result := THttpLLMTransport.Create(NewH1ClientTransport(Opts));
+end;
 
 function ResolveConfiguredProvider: TLLMProvider;
 var
@@ -45,6 +64,8 @@ begin
     EnsureAnthropicMessagesRegistered(Model);
     Result := ResolveProvider('anthropic');
     Result.SetAPIKey(Key);
+    { transport 注入点在具体类（基类只管 key/baseurl）；装配层类型受控 }
+    (Result as TAnthropicMessagesProvider).SetTransport(DefaultLLMTransport);
     Exit;
   end;
   Key := GetEnv('CODE888_OPENAI_API_KEY');
@@ -56,6 +77,7 @@ begin
     EnsureOpenAICompatRegistered(Model);
     Result := ResolveProvider('openai_compat');
     Result.SetAPIKey(Key);
+    (Result as TOpenAICompatProvider).SetTransport(DefaultLLMTransport);
     Base := GetEnv('CODE888_OPENAI_BASE_URL');
     if Base <> '' then
       Result.SetBaseURL(Base);

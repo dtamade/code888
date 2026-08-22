@@ -12,6 +12,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.text.view,
+  nextpas.core.text.conv,
   code888.protocol,
   code888.provider;
 
@@ -26,6 +27,15 @@ function MessageTextContent(const M: TMessage): string;
 function ToolResultText(const R: TToolResult): string;
 { 累计结果中是否含 sdkError；有则回传 code/message（截断 ErrorMessage 为空时回 Code） }
 function AccHasSdkError(const Acc: TStreamDeltaArray; out Code, Msg: string): Boolean;
+
+{ 刀 56：data URI → mime + base64 载荷（双适配器出站图像块共用）。
+  要求 `data:image/<sub>;base64,<payload>` 且 mime ∈ {png,jpeg,gif,webp}
+  （anthropic/openai 官方支持面）；其余（svg 等 / 非 base64 / 非 image）
+  fail-closed False，调用方跳过该 part。AMime 规范小写。 }
+function SplitImageDataUri(const ARef: string; out AMime, AB64: string): Boolean;
+
+{ 消息中存在至少一个可出站编码的图片 part（SplitImageDataUri 成功） }
+function MessageHasEncodableImage(const M: TMessage): Boolean;
 
 implementation
 
@@ -80,6 +90,48 @@ begin
         Msg := Code;
       Exit(True);
     end;
+end;
+
+function SplitImageDataUri(const ARef: string; out AMime, AB64: string): Boolean;
+const
+  kPrefix = 'data:image/';
+var
+  LSemi, LComma: Integer;
+  LSub, LEnc: string;
+begin
+  AMime := '';
+  AB64 := '';
+  Result := False;
+  if System.Copy(ARef, 1, System.Length(kPrefix)) <> kPrefix then
+    Exit;
+  LSemi := System.Pos(';', ARef);
+  LComma := System.Pos(',', ARef);
+  if (LSemi < 1) or (LComma <= LSemi) then
+    Exit;
+  LSub := LowerCase(System.Copy(ARef, System.Length(kPrefix) + 1,
+    LSemi - System.Length(kPrefix) - 1));
+  LEnc := System.Copy(ARef, LSemi + 1, LComma - LSemi - 1);
+  if LEnc <> 'base64' then
+    Exit;
+  { anthropic/openai 官方支持面；svg 等矢量格式不入站 }
+  if not ((LSub = 'png') or (LSub = 'jpeg') or (LSub = 'gif') or
+     (LSub = 'webp')) then
+    Exit;
+  AMime := 'image/' + LSub;
+  AB64 := System.Copy(ARef, LComma + 1, System.Length(ARef) - LComma);
+  Result := AB64 <> '';
+end;
+
+function MessageHasEncodableImage(const M: TMessage): Boolean;
+var
+  I: Integer;
+  LMime, LB64: string;
+begin
+  Result := False;
+  for I := 0 to High(M.Parts) do
+    if M.Parts[I].Kind = pkImage then
+      if SplitImageDataUri(M.Parts[I].ImageRef, LMime, LB64) then
+        Exit(True);
 end;
 
 end.

@@ -2456,6 +2456,145 @@ begin
   end;
 end;
 
+{ ─── 刀 56：图片出站 wire（pkImage part → API 图像块） ─── }
+
+{ 构造 user 图文消息（text + image 两 part，保序） }
+function MakeImageUserMessage(const ARef: string): TMessage;
+begin
+  Result := Default(TMessage);
+  Result.Id := 'u-img';
+  Result.Role := mrUser;
+  SetLength(Result.Parts, 2);
+  Result.Parts[0] := MakeTextPart('看图');
+  Result.Parts[1] := MakeImagePart(ARef);
+end;
+
+procedure TestAnthropicImageBlock;
+var
+  P: TAnthropicMessagesProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  { anthropic base64 image block：type=image / source.type=base64 /
+    media_type 精确 mime / data = 去头 b64 载荷 }
+  P := TAnthropicMessagesProvider.Create('claude-img');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn",' +
+    '"usage":{"input_tokens":1,"output_tokens":1}}');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeImageUserMessage('data:image/png;base64,aGVsbG8=');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'a', Asst, Err), 'fold: ' + Err);
+  CheckTrue(Pos('"type":"image"', P.LastRequestJSON) > 0,
+    'anthropic has image block');
+  CheckTrue(Pos('"media_type":"image/png"', P.LastRequestJSON) > 0,
+    'anthropic media_type');
+  CheckTrue(Pos('"data":"aGVsbG8="', P.LastRequestJSON) > 0,
+    'anthropic data payload stripped of uri header');
+  CheckTrue(Pos('看图', P.LastRequestJSON) > 0, 'text block kept');
+end;
+
+procedure TestAnthropicImageBadUriSkipped;
+var
+  P: TAnthropicMessagesProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  { 非法/白名单外 ImageRef → 该 part 跳过不炸、请求正常发出 }
+  P := TAnthropicMessagesProvider.Create('claude-bad');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn",' +
+    '"usage":{"input_tokens":1,"output_tokens":1}}');
+  SetLength(Msgs, 1);
+  Msgs[0] := Default(TMessage);
+  Msgs[0].Id := 'u-bad';
+  Msgs[0].Role := mrUser;
+  SetLength(Msgs[0].Parts, 2);
+  Msgs[0].Parts[0] := MakeTextPart('hi');
+  Msgs[0].Parts[1] := MakeImagePart('data:image/svg+xml;base64,PHN2Zz4=');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'a', Asst, Err), 'fold: ' + Err);
+  CheckTrue(Pos('"type":"image"', P.LastRequestJSON) = 0,
+    'svg (not in allowlist) skipped');
+  CheckTrue(Pos('"type":"image/svg+xml"', P.LastRequestJSON) = 0,
+    'no svg media type');
+  CheckTrue(Pos('hi', P.LastRequestJSON) > 0, 'text still sent');
+end;
+
+procedure TestOpenAIImageContentArray;
+var
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  { openai：user 含图 → content 数组 [text, image_url(data URI 全串)] }
+  P := TOpenAICompatProvider.Create('gpt-img');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},' +
+    '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,' +
+    '"total_tokens":2}}');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeImageUserMessage('data:image/png;base64,aGVsbG8=');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'a', Asst, Err), 'fold: ' + Err);
+  CheckTrue(Pos('"type":"image_url"', P.LastRequestJSON) > 0,
+    'openai image_url block');
+  CheckTrue(Pos('"url":"data:image/png;base64,aGVsbG8="', P.LastRequestJSON) > 0,
+    'openai full data uri preserved');
+  CheckTrue(Pos('"type":"text"', P.LastRequestJSON) > 0,
+    'openai text block in array');
+end;
+
+procedure TestOpenAITextOnlyStaysString;
+var
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  { 零回归锚：无图 user 消息 content 保持字符串（非数组） }
+  P := TOpenAICompatProvider.Create('gpt-plain');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},' +
+    '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,' +
+    '"total_tokens":2}}');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u1', mrUser, 'plain text only');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'a', Asst, Err), 'fold: ' + Err);
+  CheckTrue(Pos('"content":"plain text only"', P.LastRequestJSON) > 0,
+    'content stays a JSON string when no image parts');
+  CheckTrue(Pos('"image_url"', P.LastRequestJSON) = 0,
+    'no multimodal blocks for plain text');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -2522,6 +2661,10 @@ begin
   T.Test('Scan git repo config status (k42)', @TestScanGitRepoConfigStatus);
   T.Test('SetPermissionContext git hook (k42)', @TestSetPermissionContextHook);
   T.Test('PrepareDecisionContext -C target (k43)', @TestPrepareDecisionContextCTarget);
+  T.Test('Anthropic image block wire (k56)', @TestAnthropicImageBlock);
+  T.Test('Anthropic bad image uri skipped (k56)', @TestAnthropicImageBadUriSkipped);
+  T.Test('OpenAI image content array (k56)', @TestOpenAIImageContentArray);
+  T.Test('OpenAI text-only stays string (k56)', @TestOpenAITextOnlyStaysString);
   if not T.Run then
     Halt(1);
 end.

@@ -178,6 +178,7 @@ var
   B: IJsonBuilder;
   I, J: Integer;
   Role, Text, Args, Think: string;
+  LMime, LB64: string;
   EmittedTool: Boolean;
 begin
   B := JsonBuilder(1024);
@@ -350,10 +351,51 @@ begin
     end
     else
     begin
-      B.BeginObject;
-      B.Key('role'); B.Str(Role);
-      B.Key('content'); B.Str(MessageTextContent(Messages[I]));
-      B.EndObject;
+      { 刀 56：user 含可编码图片 part → content 升级多模态数组
+        （text 块保序 + image_url data URI 全串）；纯文本维持字符串
+        （零回归锚）。白名单外图 part 走纯文本分支自然跳过 }
+      if MessageHasEncodableImage(Messages[I]) then
+      begin
+        B.BeginObject;
+        B.Key('role'); B.Str(Role);
+        B.Key('content');
+        B.BeginArray;
+        for J := 0 to High(Messages[I].Parts) do
+        begin
+          if Messages[I].Parts[J].Kind = pkText then
+          begin
+            Text := Messages[I].Parts[J].Text;
+            if Text <> '' then
+            begin
+              B.BeginObject;
+              B.Key('type'); B.Str('text');
+              B.Key('text'); B.Str(Text);
+              B.EndObject;
+            end;
+          end
+          else if (Messages[I].Parts[J].Kind = pkImage) and
+                  SplitImageDataUri(Messages[I].Parts[J].ImageRef, LMime, LB64) then
+          begin
+            B.BeginObject;
+            B.Key('type'); B.Str('image_url');
+            B.Key('image_url');
+            B.BeginObject;
+            { data URI 全串直传（OpenAI 兼容网关原生支持） }
+            B.Key('url'); B.Str(Messages[I].Parts[J].ImageRef);
+            B.EndObject;
+            B.EndObject;
+          end;
+        end;
+        B.EndArray;
+        B.EndObject;
+      end
+      else
+      begin
+        B.BeginObject;
+        B.Key('role'); B.Str(Role);
+        B.Key('content'); B.Str(MessageTextContent(Messages[I]));
+        B.EndObject;
+      end;
     end;
   end;
   B.EndArray;
