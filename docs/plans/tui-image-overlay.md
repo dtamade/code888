@@ -100,3 +100,24 @@ pkImage part → API 图像块（此前渲染面独活、provider 层断链）�
 
 挂账：composer 输入附件入口（粘贴图片路径检测 + `[Image #N: path]` 占位符，
 锚 grok prompt_images.rs，刀 57 候选）。
+
+## 8. 刀 57 — composer 输入附件入口（2026-08-23 收口）
+
+粘贴本地图片路径 → 图文消息（贴图问 LLM 全链路闭环）。
+
+- **占位符模型（锚 grok prompt_images.rs）**：composer 粘贴整段
+  `/path/to/img.png` → 插入 `[Image #N: path]`（wire 文本保留成功占位符
+  = LLM 可读引用标记）；发送时 bridge 解析占位符 → 读文件 → data URI →
+  `TMessage` parts = [text, image×N] → `RunTurnMessage`；附件失败剥占位符
+  （锚 orphan strip），纯文本路径零改动。
+- img.pas 纯函数族：`TuiLooksLikeImagePath`（trim 单行 + 后缀白名单形状，
+  无 IO）/`TuiImageMimeOfPath`/`TuiImagePlaceholder`/
+  `TuiExtractImagePlaceholders`/`TuiStripPlaceholder` +
+  kTuiImageMaxFileBytes=50MB。
+- session.PasteToComposer：存在性 + 大小 fail-soft 校验后插占位符；
+  序号 = composer 现有占位符数 + 1。
+- 测试：test_img 14 绿 / test_session 83 绿 / test_loop 15 绿（bridge
+  端到端图文 parts + 失败剥离）。pty 直驱 E2E：bracketed paste 路径 →
+  占位符上屏 → mock OpenAI server 收到 user content 数组 image_url block。
+
+挂账：剪贴板位图直粘（codex paste_image_as_png 同款，需系统剪贴板 IO）。
