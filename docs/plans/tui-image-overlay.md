@@ -22,14 +22,14 @@
 - **D1 传输格式**：`kitty f=100` = PNG 原始字节直传，终端自解码。core **无** zlib/inflate、png/jpeg 解码器，写像素解码器违背「不复制通用解析器」——`f=100` 由终端承担解码。sixel/half-block 无终端解码能力 → encoded 图流只走 kitty（core `image_mgr` Resolve 中 non-kitty 直接 skip），调用方降级。
 - **D2 数据模型**：`pkImage.ImageRef` 携带 data URI（`data:image/png;base64,…`）。协议层 `MakeImagePart`/serialize/parse **零改动**（历史刀已建）。
 - **D3 块模型**：`TScrollbackKind.sbImage` 占位块——fit 尺寸行数铺空行（`FitRows` 行 `' '`），保证滚动布局稳定；fit 锚 grok：`cell_aspect = 0.5`（cell 宽=高/2 的常见终端比例），宽 ≤ 40 列、高 ≤ 24 行，先按宽后按高。
-- **D4 渲染放置**：完全可见块（LVis = FitRows）才 `PlaceImageEncoded`（水平居中），部分可见**不放置**（core 无 source-crop，滚动稳定后重放自然呈现）；图片挂屏禁重放逻辑（`FReplayWanted` 抑制）已存在，自然生效。
+- **D4 渲染放置**：完全可见块（LVis = FitRows）整图 `PlaceImageEncoded`（水平居中）；部分可见带局部放置（刀 60 起：kitty source-crop 源矩形，见 §10），不可见不登记；图片挂屏禁重放逻辑（`FReplayWanted` 抑制）已存在，自然生效。
 - **D5 降级**：非 kitty 协议（sixel/half-block）或非 PNG/非法 data URI → 首行元数据文本 `🖼 PNG WxH (size)` + 其余空行（`blockrender` 注册 `image` 内置块）。
 - **D6 元数据解析**：data URI 头解析 mime + base64 解码（core `encoding.Base64Decode`，非法字节抛 core `EConvertError` → 安全拒绝）；PNG 尺寸从 IHDR 读（纯字节解析，不引入解码器）；指纹 FNV-1a 64 位（core 槽位 hash 去重层再用）。
 
 ### 2.1 不做的（挂账）
 
 - **video**：无媒体源（grok `video_overlay.rs` 仅播放器 chrome + 视频流传输），挂账。
-- **source-crop**：部分可见块的局部放置（grok 有 crop 能力），挂账。
+- ~~source-crop~~：刀 60 兑现（见 §10），不再挂账。
 - **JPEG 转换**：core 无编码器，终端不保证解 JPEG（kitty 协议本身支持其他格式，按数据 URI mime 透传即可，无需转换），挂账。
 - **UI 输入附件入口**：需 IO/剪贴板能力，挂账。
 
@@ -54,8 +54,8 @@
 
 ## 5. 挂账（后续刀候选）
 
-1. UI 输入附件入口（IO/剪贴板能力）
-2. source-crop 平滑滚动（部分可见块局部放置）
+1. UI 输入附件入口（IO/剪贴板能力）（刀 57/58 兑现）
+2. ~~source-crop 平滑滚动（部分可见块局部放置）~~（刀 60 兑现，见 §10）
 3. JPEG/其他格式终端不支持的转换路径
 4. video overlay（需媒体源）
 
@@ -150,3 +150,34 @@ Ctrl+V 读系统剪贴板位图 → 占位符 → 图文消息（复用刀 56/57
   base64 解码与原 PNG 一致 → 回复渲染闭环。
 
 挂账：无新增；延续 Open Image / Copy Image Path、source-crop、video overlay。
+
+## 10. 刀 60 — 图片块局部放置 source-crop（2026-08-23 收口）
+
+部分可见块不再空窗：可见带经 kitty 源矩形裁剪局部放置（三家对照：grok
+place 自带 crop 能力；codex/opencode 无终端图形放置拒）。
+
+- **core 反哺（worktree `feat/image-crop-k60`，merge `737c4f8ef`）**：
+  - `nextpas.core.tui.buffer`：`TImagePlacement` 加 `SrcX/SrcY/SrcW/SrcH`
+    （源像素坐标；全 0 = 整图放置不变式）；`PlaceImageEncoded` 加可选参
+    `ASrcX/ASrcY/ASrcW/ASrcH` 透传落 placement。
+  - `nextpas.core.tui.image_mgr`：`AppendPlace` 改收 `TImagePlacement`，
+    `SrcW/H > 0` 时放置命令发射源矩形键
+    `a=p,q=2,z=-1,i=<id>,x,y,w,h,c,r,C=1`。
+  - 门测 17→**18**（Resolve encoded crop keys：裁剪键逐字断言 + 整图无
+    `,x=` 键）；中和红验证后恢复，零泄漏。
+- **code888 render**：`SettlePlace` 重写——可见带 = 块相对行区间
+  `[Band0..Band0+LVis−1]`（Band0 = 视图首可见行 LogicalLine）；整除映射
+  `SrcY := Band0·H div FitRows`、`SrcH := (Band0+LVis)·H div FitRows −
+  SrcY`（min 1）发裁剪放置；完全可见整图不变；LVis ≤ 0 不登记；半块 ▀
+  取色索引按 `Band0+行内偏移` 对齐局部带；块边界判定改
+  `(LogicalLine = 0) or (BlockIndex 变化)` 记录 Band0（修上端裁剪首可见
+  行非 0 不登记缺陷）；删半块分支 `Rows := FHalfRows` 覆盖残留（部分
+  可见时越界画满）。
+- 测试：test_render 13→**15**（Partial 重写裁剪契约 / CropTop 上端裁 /
+  HalfBand 半块整呈现零放置 / Pixels 补整图 SrcY=SrcH=0 锚）。辨别三轮
+  红全恢复（部分可见收集中和 → 3 红；源带计算恒零 → 2 红；Rows 覆盖
+  残留 → halfband 红）。
+- pty E2E：20 行矮终端 < FitRows(24) 强制部分可见 → place 流断言
+  `w=8 且 h<400` 裁剪帧与 `y>0` 上端裁形态双 PASS。
+
+挂账：无新增；source-crop 清项；延续 Open Image / Copy Image Path、mermaid art PNG 渲染、video overlay。
