@@ -74,6 +74,12 @@ function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
   上限（锚 codex OSC52_MAX_RAW_BYTES；超限拒绝防淹没终端）；cmExternal 不限。 }
 function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
 
+{ 刀 53：core record 构造单点（纯函数）——Method + tmux DCS 信封开关
+  （TmuxPassthrough：直接终端是 tmux pane 时 OSC52 走 DCS passthrough
+  信封穿透到外层终端，锚 grok clipboard.rs osc52_sequence）。 }
+function TuiBuildClipboard(AMethod: TClipboardMethod;
+  ATmuxPassthrough: Boolean): TClipboard;
+
 { 刀 50：复制结果反馈文案（纯函数）——grok ClipboardDelivery 三态本地化：
   eligible+delivered+cmOSC52 → '已复制 N 字节 · 请验证粘贴'（OSC52 发射后
   终端支持未知 = Unverified 语义）；eligible+delivered 其余 → '✓ 已复制
@@ -154,6 +160,8 @@ type
     FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
     FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
+    FClipboardTmux: Boolean;   { 刀 53：tmux DCS 信封开关——ApplyClipboard 镜像
+                              core Detect.TmuxPassthrough（TMUX 环境变量） }
     FCopySink: TCopySink;           { 刀 48：复制发射测试钩子（nil = 走 core） }
     { 刀 50：复制结果瞬态 hint（状态行前插段；FCopyHintUntil = NowSeconds
       过期时刻；'' = 无。loop AdvanceCopyHint 过期翻转驱动重渲） }
@@ -388,6 +396,7 @@ type
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
+    property ClipboardTmuxPassthrough: Boolean read FClipboardTmux;   { 刀 53 }
     { 刀 48：复制发射钩子（测试注入；nil = core TClipboard.Copy 真发射） }
     property CopySink: TCopySink read FCopySink write FCopySink;
     { 刀 50：当前复制反馈 hint（'' = 无；渲染前插状态行，slmOff 除外） }
@@ -1982,6 +1991,15 @@ begin
     FCopyHint := '';
 end;
 
+{ 刀 53：core record 构造单点 }
+function TuiBuildClipboard(AMethod: TClipboardMethod;
+  ATmuxPassthrough: Boolean): TClipboard;
+begin
+  Result := Default(TClipboard);
+  Result.Method := AMethod;
+  Result.TmuxPassthrough := ATmuxPassthrough;
+end;
+
 { 统一复制出口：载荷不合格（空 / cmNone / cmOSC52 超 kOsc52MaxBytes）→
   早退（刀 50：非静默面出取消/上限 hint）；测试钩子 → 捕获；否则 core
   TClipboard——返回值映射三态反馈（grok ClipboardDelivery 语义） }
@@ -2001,8 +2019,7 @@ begin
     SetCopyHint(TuiCopyHintText(FClipboard, AText, True, True));
     Exit;
   end;
-  LCB := Default(TClipboard);
-  LCB.Method := FClipboard;
+  LCB := TuiBuildClipboard(FClipboard, FClipboardTmux);
   LOk := LCB.Copy(AText);
   SetCopyHint(TuiCopyHintText(FClipboard, AText, True, LOk));
 end;
@@ -2011,13 +2028,19 @@ end;
   TERM_PROGRAM/TERM 判 OSC52 支持（iTerm/kitty/alacritty/WezTerm/tmux/screen），
   否则 wl-copy/xclip/xsel/pbcopy 管道；探测失败 → cmNone 静默） }
 procedure TuiSession.ApplyClipboard(const ASetting: TClipboardSetting);
+var
+  LDetect: TClipboard;
 begin
+  { Detect 一次取全量（Method + TmuxPassthrough）——显式 osc52 在 tmux 内
+    同样需要 DCS 信封穿透，开关独立于 setting 选择（刀 53） }
+  LDetect := TClipboard.Detect;
   case ASetting of
     csOsc52: FClipboard := cmOSC52;
     csExternal: FClipboard := cmExternal;
     csOff: FClipboard := cmNone;
-    else FClipboard := TClipboard.Detect.Method;
+    else FClipboard := LDetect.Method;
   end;
+  FClipboardTmux := LDetect.TmuxPassthrough;
 end;
 
 { 拷贝动作：载荷 → TClipboard（cmNone 忽略） }

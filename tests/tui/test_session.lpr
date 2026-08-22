@@ -3273,6 +3273,37 @@ begin
   CheckFalse(TuiClipboardEligible(cmOSC52, ''), 'empty ineligible');
 end;
 
+{ 刀 53：tmux DCS passthrough 信封——core record 构造纯函数单点 +
+  session 镜像 core Detect 的 TmuxPassthrough（显式 osc52 在 tmux 内
+  同样需要信封穿透；sink 路径与 core record 无关零回归） }
+procedure TestClipboardDcsPassthrough;
+var
+  Sess: TuiSession;
+  LCB: TClipboard;
+begin
+  { 构造纯函数：Method + 信封开关双字段精确 }
+  LCB := TuiBuildClipboard(cmOSC52, True);
+  CheckTrue((LCB.Method = cmOSC52) and LCB.TmuxPassthrough,
+    'build osc52 + tmux envelope');
+  LCB := TuiBuildClipboard(cmExternal, False);
+  CheckTrue((LCB.Method = cmExternal) and (not LCB.TmuxPassthrough),
+    'build external without envelope');
+  LCB := TuiBuildClipboard(cmNone, True);
+  CheckTrue((LCB.Method = cmNone) and LCB.TmuxPassthrough,
+    'build none keeps flag field');
+  { session 面：ApplyClipboard 后 getter 镜像 core 探测恒等式
+    （CI 无 TMUX → False；tmux pane 内跑 → True——两侧都过） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.ApplyClipboard(csOsc52);
+  CheckTrue(Sess.ClipboardMethod = cmOSC52, 'k53 apply osc52');
+  CheckTrue(Sess.ClipboardTmuxPassthrough = TClipboard.Detect.TmuxPassthrough,
+    'k53 getter mirrors core detect');
+  Sess.ApplyClipboard(csOff);
+  CheckTrue(Sess.ClipboardTmuxPassthrough = TClipboard.Detect.TmuxPassthrough,
+    'k53 off keeps mirror');
+  Sess.Free;
+end;
+
 { 刀 50：复制结果状态行反馈——grok ClipboardDelivery 三态语义本地化：
   osc52 发射成功 = Unverified（'请验证粘贴'）、external = Confirmed（✓）；
   瞬态生命周期 AdvanceCopyHint 过期翻转驱动重渲（同刀 20 流推进范式）。 }
@@ -3764,6 +3795,7 @@ begin
   T.Test('mermaid node click (K47)', @TestMermaidNodeClick);
   T.Test('clipboard emission (K48)', @TestClipboardEmission);
   T.Test('clipboard eligible (K48)', @TestClipboardEligible);
+  T.Test('clipboard dcs passthrough (K53)', @TestClipboardDcsPassthrough);
   T.Test('mermaid adjacent selection copy (K49)', @TestMermaidAdjacentSelectionCopy);
   T.Test('unmapped rows no ghost selection (K49)', @TestUnmappedRowsNoGhostSelection);
   T.Test('copy hint selection emit (K50)', @TestCopyHintSelectionEmit);
