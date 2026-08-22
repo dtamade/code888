@@ -44,8 +44,39 @@
 
 ## 5. 挂账（本轮后剩余）
 
-1. 全局 rank + 收缩盒布局下**外层直连节点可能几何落入内层组包围盒**（刀 36 嵌套收口后遗留——grok 用递归 build_scope 整组定位规避，属聚类布局问题，低优先；er PK-FK 结构化 / class 交互语法已**平账**：grok 亦文本/亦跳过）
+1. ~~全局 rank + 收缩盒布局下**外层直连节点可能几何落入内层组包围盒**~~（✅ **刀 59 聚类重叠消解**：布局后 `ResolveClusterOverlaps` 组子树刚体平移——外来节点盒/异组框与本组框矩形相交时，整簇沿平移轴（TD/BT 纵轴下移、LR/RL 横轴右移）推离至脱离；最深组优先、迭代至不动点、画布按实际最大缘+根框边距重算；不动列分配与 barycenter 序，既有几何零扰动。grok build_scope 整簇定位为设计期规避，code888 为渲染期后处理近似——语义等价：组永不被外来节点视觉侵占；er PK-FK 结构化 / class 交互语法已**平账**：grok 亦文本/亦跳过）
 2. ~~自环边~~（✅ 刀 27）；~~反向边多母线分层~~（✅ 刀 28，grok assign_tracks 区间染色落定）；~~跨组·同组反向组合~~（✅ 刀 29：IsBackEdge 判定统一 + 端头组缘外扩）；~~反向边标签碰撞~~（✅ 刀 31：BusLaneSpans 层间距 = max(1, 层内最大标签宽+1)，母线列/行按槽位累计偏移，相邻母线同位 ≥2 字符标签不重叠）；~~同母线多标签同位互撞~~（✅ 刀 32：同位标签按 E 序错行 TD/BT / 错列 LR/RL，标签第二遍头后统一画——共干线第二条重画母线线不覆盖同位标签）；~~自环 + subgraph 组合~~（✅ 刀 30：LExtra 写回节点 + GroupRect 组框让位 + 画布纵向扩，绕行区 ╰╯/╭╮ 不穿组框）；~~跨类别标签同位紧贴~~（✅ 刀 35：根因非跨类别——'in' 实为反向边母线标签，与 'back' 相邻母线同位碰撞，层间距改右邻层宽语义后 ≥1 列净空；门测 'in'/'back' 严格间隔断言 + x/longlabel 判别用例）；~~LR/RL 自环右侧/左侧化~~（✅ 刀 51：侧环分支 `├─╮`/`◀`·`╭─┤`/`╰▶` + RL 右移垫宽 + GroupRect 方向扩 + LSideLab 标签补行；mermaid JS 语义对齐，tmux E2E 双向实证）
 3. PNG 渲染（需外部引擎/解码器能力）
 4. ~~affordance 行~~（✅ 刀 37：[Copy Source] 落地——art 末行 `◇ mermaid   [Copy Source]` + 单击复制 fence 源码，core TClipboard cmOSC52/cmExternal 通道；数据面 MermaidAffords + 纯函数 TuiMermaidAffordHit 显示列判定）；**~~render_mermaid auto/on/off 设置~~**（✅ 刀 38：config 键 `render_mermaid`（cli schema 枚举校验、坏值退出码 3）+ `/mermaid [auto|on|off]` 命令（无参 auto↔off 切换）+ `TTuiState.RenderMermaid` + `efMermaidSetting` → `SetRenderMermaid` 全块重投影（RawLines 投影源：首次投影保留原始行、off 清 MermaidAffords 防命中残留、AppendLines 同步追加）；off = 纯 art（锚 grok mermaid_display SourceOnly））；**~~`◇` 标签弱化样式~~**（✅ 刀 39：syntax `lgMermaidQuiet` 令牌（'◇ mermaid' → tkComment = 主题 Dim，gap+按钮 → tkText 块基础色）+ `TuiIsMermaidAffordRow` + render Lang 授予——锚 grok `mermaid_content.rs` 标签 gray_dim / `media.rs` paint_diagram_affordances，走 token 染色管线，无样式元数据耦合）；剩余：**Open Image / Copy Image Path**（grok 三按钮之二——需 PNG 引擎/mermaid-to-svg 等价物）
 5. 图上 hover/点击交互；sequence 激活条（与 grok 一致仅 skip）
+
+## 6. 刀 59 — 聚类重叠消解（2026-08-23 收口）
+
+嵌套 subgraph 的聚类布局缺陷修复：外层直连节点不再几何落入内层组包围盒。
+
+- **缺陷两形态**（探针实证）：① 不同组成员同 rank 交错——barycenter
+  夹逼（A←L、D←{L,R}、C←R）使 outer 成员 D 排在 inner 成员 A、C 之间，
+  D 盒画进 inner 框内；② 组因下游成员变宽——inner 双分支 B/C 在下一
+  rank 右展列跨度，同 rank 紧邻的外组节点 E 被框吞。根因：全局 rank +
+  收缩盒布局中，节点位置与组框形状解耦。
+- **设计定案（锚 grok build_scope 整簇定位语义的保守后处理近似）**：
+  `ResolveClusterOverlaps` 纯几何后处理——组子树视为刚体，外来障碍
+  （非本子树节点盒 ∪ 互不隶属的异组框）与本组框矩形相交时整簇沿平移轴
+  推离至脱离：TD/BT 纵轴下移、LR/RL 横轴右移；最深组优先（子组先脱离、
+  父组携带子孙随动）、迭代至不动点（上限 4N+8 防 pathology）；不动列
+  分配与 barycenter 序 → 既有几何零扰动。画布按平移后实际最大缘
+  （含自环 LExtra/SelfLabExt 让位）+ 根框边距行列重算。调用点 =
+  根组重定基线之后、AssignBackLanes 母线染色之前（染色读最终坐标）。
+- **三家对照**：grok build_scope 设计期整簇定位规避（递归布局）；codex/
+  opencode 无 mermaid 渲染（拒）。另证 Open Image / Copy Image Path
+  挂账理由成立：grok 经 `third_party/mermaid-to-svg` 全套 JS→SVG→PNG
+  栈 + 自 re-exec 子进程隔离渲染（mermaid_worker.rs），code888 不引入
+  该引擎量级依赖。
+- 测试：test_mermaid 27→**28**（TestClusterOverlap 两形态各一用例：
+  字节位↔显示列换算助手 + 标题定位组框助手 + 外来节点不落框内断言）。
+  辨别四轮红全恢复：① 调用点 if False 中和 → case1 红；② 平移量恒零
+  → 红；③ NodeInSubtree 恒真（无外来障碍）→ 红；④ 画布重算中和
+  （extent+根框并入双双禁用）→ 'inner frame found' 红（框底被裁）。
+  首轮含一次中和写法自纠（`if False then Exit(True)` 死代码非中和，
+  改 `if True then` 恒真）。pty E2E：mock 回复携带缺陷源码 fence →
+  TUI 渲染 → 屏面 inner 框完整定位、D 位于框外。
