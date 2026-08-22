@@ -256,6 +256,55 @@ begin
     '截断 PNG 拒绝');
 end;
 
+{ ─── 刀 57：composer 输入附件入口（粘贴路径占位符模型，锚 grok prompt_images） ─── }
+
+procedure TestImagePasteDetect;
+var
+  LPath: string;
+begin
+  { 单行 + 后缀白名单 = 形状候选；存在性由调用方 IO 校验 }
+  CheckTrue(TuiLooksLikeImagePath('  /tmp/shot.png '#10'', LPath),
+    'trailing newline tolerated');
+  CheckEqual('/tmp/shot.png', LPath, 'path trimmed');
+  CheckTrue(TuiLooksLikeImagePath('/home/u/IMG.JPG', LPath),
+    'uppercase suffix ok');
+  CheckFalse(TuiLooksLikeImagePath('line1' + #10 + '/a/png', LPath),
+    'multi-line paste is not a single path');
+  CheckFalse(TuiLooksLikeImagePath('', LPath), 'empty rejected');
+  CheckFalse(TuiLooksLikeImagePath('/tmp/movie.mp4', LPath),
+    'non-image suffix rejected');
+end;
+
+procedure TestImageMimeOfPath;
+begin
+  CheckEqual('image/png', TuiImageMimeOfPath('/a/b.PNG'), 'png mime');
+  CheckEqual('image/jpeg', TuiImageMimeOfPath('x.jpg'), 'jpg mime');
+  CheckEqual('image/jpeg', TuiImageMimeOfPath('x.JPEG'), 'jpeg mime');
+  CheckEqual('image/gif', TuiImageMimeOfPath('x.gif'), 'gif mime');
+  CheckEqual('image/webp', TuiImageMimeOfPath('x.webp'), 'webp mime');
+  CheckEqual('', TuiImageMimeOfPath('x.svg'), 'svg not allowed');
+  CheckEqual('', TuiImageMimeOfPath('noext'), 'no suffix');
+end;
+
+procedure TestImagePlaceholderRoundtrip;
+var
+  LRefs: TTuiImageRefs;
+begin
+  CheckEqual('[Image #1: /tmp/a.png]',
+    TuiImagePlaceholder('/tmp/a.png', 1), 'placeholder format');
+  LRefs := TuiExtractImagePlaceholders(
+    '看 [Image #1: /tmp/a.png] 和 [Image #2: b.jpg]');
+  CheckEqual(2, Integer(System.Length(LRefs)), 'two refs extracted');
+  if System.Length(LRefs) = 2 then
+  begin
+    CheckEqual(1, LRefs[0].Number, 'ref0 number');
+    CheckEqual('/tmp/a.png', LRefs[0].Path, 'ref0 path');
+    CheckEqual('[Image #2: b.jpg]', LRefs[1].Placeholder, 'ref1 placeholder');
+  end;
+  LRefs := TuiExtractImagePlaceholders('no markers here');
+  CheckEqual(0, Integer(System.Length(LRefs)), 'no refs in plain text');
+end;
+
 begin
   T := TTestSuite.Create('tui_img');
   T.Test('data URI PNG 解析', @TestDataUriPng);
@@ -269,5 +318,8 @@ begin
   T.Test('半块 alpha 合黑', @TestHalfBlockAlphaBlend);
   T.Test('半块多列采样', @TestHalfBlockTwoCols);
   T.Test('半块拒绝面', @TestHalfBlockRejects);
+  T.Test('粘贴图片路径形状判定 (k57)', @TestImagePasteDetect);
+  T.Test('后缀 mime 映射 (k57)', @TestImageMimeOfPath);
+  T.Test('占位符构造与提取 (k57)', @TestImagePlaceholderRoundtrip);
   if not T.Run then Halt(1);
 end.

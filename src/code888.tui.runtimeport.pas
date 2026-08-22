@@ -23,6 +23,8 @@ uses
   nextpas.core.fs,
   nextpas.core.fs.dir,
   nextpas.core.errors,
+  nextpas.core.encoding,
+  nextpas.core.exception,
   nextpas.core.text.conv,
   code888.protocol,
   code888.provider,
@@ -36,6 +38,7 @@ uses
   code888.workspace.restore,
   code888.tui.complete,
   code888.tui.foldpersist,
+  code888.tui.img,
   code888.tui.port;
 
 type
@@ -388,9 +391,68 @@ end;
 procedure TRuntimeBridge.RunTurnAsync(const AText: string);
 var
   G: ILockGuard;
+  Refs: TTuiImageRefs;
+  Msg: TMessage;
+  LText, LUri, LMime: string;
+  LBytes: TBytes;
+  I, LKept: Integer;
+
+  { 单个占位符附件读取 → data URI；失败 False（调用方剥占位符） }
+  function LoadRef(const APath: string; out AUri: string): Boolean;
+  var
+    LMime2: string;
+    LB: TBytes;
+  begin
+    Result := False;
+    LMime2 := TuiImageMimeOfPath(APath);
+    if (LMime2 = '') or (not FileExists(APath))
+       or (FileSize(APath) > kTuiImageMaxFileBytes) then
+      Exit;
+    try
+      LB := ReadFile(APath);
+    except
+      on E: EIOError do Exit;
+      on E: EArgumentError do Exit;
+    end;
+    if System.Length(LB) = 0 then
+      Exit;
+    AUri := 'data:' + LMime2 + ';base64,' + Base64Encode(LB);
+    Result := True;
+  end;
+
 begin
   try
-    FRuntime.RunTurnText(AText);
+    { 刀 57：占位符 → 读文件 → data URI 图文消息（锚 grok
+      build_content_blocks——附件成功才带 image block、失败剥占位符；
+      wire 文本保留成功占位符 = LLM 可读引用标记） }
+    Refs := TuiExtractImagePlaceholders(AText);
+    if System.Length(Refs) > 0 then
+    begin
+      LText := AText;
+      Msg := Default(TMessage);
+      Msg.Role := mrUser;
+      SetLength(Msg.Parts, 1);
+      LKept := 0;
+      for I := 0 to System.Length(Refs) - 1 do
+        if LoadRef(Refs[I].Path, LUri) then
+        begin
+          Inc(LKept);
+          SetLength(Msg.Parts, LKept + 1);
+          Msg.Parts[LKept] := MakeImagePart(LUri);
+        end
+        else
+          LText := TuiStripPlaceholder(LText, Refs[I].Placeholder);
+      Msg.Parts[0] := MakeTextPart(LText);
+      { 全部附件失败且文本空 → 无有效内容不发起 }
+      if (LKept = 0) and (Trim(LText) = '') then
+      begin
+        FinishTurn;
+        Exit;
+      end;
+      FRuntime.RunTurnMessage(Msg);
+    end
+    else
+      FRuntime.RunTurnText(AText);
   except
     on E: ECore do
     begin

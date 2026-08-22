@@ -23,6 +23,9 @@ const
   kTuiImageMaxCols = 40;
   kTuiImageMaxRows = 24;
 
+  { 刀 57：粘贴图片单文件字节上限（锚 grok placeholder 50-MB size cap） }
+  kTuiImageMaxFileBytes = Int64(50) * 1024 * 1024;
+
   { 降级元数据行文案（锚 grok metadata fallback：Format/Dimensions/Size） }
   kTuiImageMetaLine = '🖼 %s %s (%s)';
 
@@ -83,6 +86,34 @@ function TuiImageHalfBlockFromPng(const APng: TBytes;
   AMaxCols, AMaxRows: Integer; out ACols, ARows: Integer;
   out ACells: TTuiHalfCells): Boolean;
 
+type
+  { 刀 57：composer 粘贴图片占位符引用 }
+  TTuiImageRef = record
+    Placeholder: string;  { 完整 `[Image #N: path]` 串 }
+    Path: string;         { 引用的本地路径 }
+    Number: Integer;      { 占位序号 N }
+  end;
+  TTuiImageRefs = array of TTuiImageRef;
+
+{ 刀 57：粘贴文本形状判定——trim 后单行且后缀 ∈ 图片白名单。
+  只做形状（无 IO）：存在性/大小校验由调用方完成（锚 grok
+  try_read_image_from_path：文件存在才算数）。APath 返回 trim 后路径。 }
+function TuiLooksLikeImagePath(const APaste: string; out APath: string): Boolean;
+
+{ 路径后缀 → mime（大小写不敏感）；白名单外 → ''。
+  白名单与出站 SplitImageDataUri 一致：png/jpeg/gif/webp。 }
+function TuiImageMimeOfPath(const APath: string): string;
+
+{ 占位符文本 `[Image #N: path]`（grok 同款 wire 可读标记） }
+function TuiImagePlaceholder(const APath: string; ANumber: Integer): string;
+
+{ 从文本按出现序提取全部 `[Image #N: path]` 占位符 }
+function TuiExtractImagePlaceholders(const AText: string): TTuiImageRefs;
+
+{ 删除文本中所有 APlaceholder 出现（附件读取失败时剥离占位符，
+  锚 grok orphan placeholder strip） }
+function TuiStripPlaceholder(const AText, APlaceholder: string): string;
+
 implementation
 
 uses
@@ -90,7 +121,8 @@ uses
   nextpas.core.exception,
   nextpas.core.image,
   nextpas.core.text.conv,
-  nextpas.core.text.format;
+  nextpas.core.text.format,
+  nextpas.core.text.utils;
 
 function TuiImageMetaLine(const AMime: string; AWidth, AHeight,
   AByteLen: Integer): string;
@@ -323,6 +355,123 @@ begin
       end;
     end;
   Result := True;
+end;
+
+function TuiLooksLikeImagePath(const APaste: string; out APath: string): Boolean;
+var
+  LT: string;
+begin
+  APath := '';
+  Result := False;
+  LT := Trim(APaste);
+  if LT = '' then
+    Exit;
+  { 单行判定：含换行 = 多行粘贴，不是单一路径 }
+  if (System.Pos(#10, LT) > 0) or (System.Pos(#13, LT) > 0) then
+    Exit;
+  if TuiImageMimeOfPath(LT) = '' then
+    Exit;
+  APath := LT;
+  Result := True;
+end;
+
+function TuiImageMimeOfPath(const APath: string): string;
+var
+  I, LDot: Integer;
+  LExt: string;
+begin
+  Result := '';
+  LDot := 0;
+  for I := System.Length(APath) downto 1 do
+    if APath[I] = '.' then
+    begin
+      LDot := I;
+      Break;
+    end;
+  if LDot = 0 then
+    Exit;
+  LExt := LowerCase(System.Copy(APath, LDot + 1,
+    System.Length(APath) - LDot));
+  if LExt = 'png' then
+    Result := 'image/png'
+  else if (LExt = 'jpg') or (LExt = 'jpeg') then
+    Result := 'image/jpeg'
+  else if LExt = 'gif' then
+    Result := 'image/gif'
+  else if LExt = 'webp' then
+    Result := 'image/webp';
+end;
+
+function TuiImagePlaceholder(const APath: string; ANumber: Integer): string;
+begin
+  Result := '[Image #' + IntToStr(ANumber) + ': ' + APath + ']';
+end;
+
+function TuiExtractImagePlaceholders(const AText: string): TTuiImageRefs;
+const
+  kHead = '[Image #';
+var
+  I, J, K, LClose, LNum: Integer;
+  LNumStr, LPath: string;
+begin
+  SetLength(Result, 0);
+  I := 1;
+  while I <= System.Length(AText) - System.Length(kHead) + 1 do
+  begin
+    if System.Copy(AText, I, System.Length(kHead)) = kHead then
+    begin
+      { 占位序号数字段 }
+      J := I + System.Length(kHead);
+      K := J;
+      while (K <= System.Length(AText)) and (AText[K] >= '0') and
+            (AText[K] <= '9') do
+        Inc(K);
+      LNumStr := System.Copy(AText, J, K - J);
+      if (LNumStr <> '') and (K <= System.Length(AText)) and (AText[K] = ':') then
+      begin
+        { 找收尾 ']' }
+        LClose := 0;
+        for J := K + 1 to System.Length(AText) do
+          if AText[J] = ']' then
+          begin
+            LClose := J;
+            Break;
+          end;
+        if LClose > 0 then
+        begin
+          LPath := Trim(System.Copy(AText, K + 1, LClose - K - 1));
+          if LPath <> '' then
+          begin
+            LNum := 0;
+            for J := 1 to System.Length(LNumStr) do
+              LNum := LNum * 10 + (Ord(LNumStr[J]) - Ord('0'));
+            SetLength(Result, System.Length(Result) + 1);
+            Result[High(Result)].Placeholder :=
+              System.Copy(AText, I, LClose - I + 1);
+            Result[High(Result)].Path := LPath;
+            Result[High(Result)].Number := LNum;
+            I := LClose;   { 循环末 Inc 越过整个占位符 }
+          end;
+        end;
+      end;
+    end;
+    Inc(I);
+  end;
+end;
+
+function TuiStripPlaceholder(const AText, APlaceholder: string): string;
+var
+  I: Integer;
+begin
+  Result := AText;
+  if APlaceholder = '' then
+    Exit;
+  repeat
+    I := System.Pos(APlaceholder, Result);
+    if I = 0 then
+      Break;
+    System.Delete(Result, I, System.Length(APlaceholder));
+  until False;
 end;
 
 end.

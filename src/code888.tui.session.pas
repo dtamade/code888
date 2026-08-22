@@ -423,7 +423,9 @@ implementation
 
 uses
   nextpas.core.text.conv,
-  nextpas.core.text.utf8;
+  nextpas.core.text.utf8,
+  nextpas.core.fs,
+  code888.tui.img;
 
 constructor TuiSession.Create(const ATheme: TTuiTheme);
 begin
@@ -2411,10 +2413,24 @@ begin
 end;
 
 procedure TuiSession.PasteToComposer(const AText: string);
+var
+  LPath: string;
+  LNext: Integer;
 begin
   { core PasteText：单 undo 操作 + 行数裁剪；外源粘贴非打字，
     补全面板无刷新意义——静默关闭（同 S33 提交语义） }
-  FEditor.PasteText(AText);
+  { 刀 57：整段粘贴为本地图片路径 → `[Image #N: path]` 占位符插入
+    （锚 grok try_read_image_from_path）；存在性/大小校验 fail-soft，
+    非图/不存在/超限按普通文本粘贴。序号 = composer 现有占位符数 + 1 }
+  if TuiLooksLikeImagePath(AText, LPath)
+     and FileExists(LPath)
+     and (FileSize(LPath) <= kTuiImageMaxFileBytes) then
+  begin
+    LNext := System.Length(TuiExtractImagePlaceholders(EditorContent)) + 1;
+    FEditor.PasteText(TuiImagePlaceholder(LPath, LNext));
+  end
+  else
+    FEditor.PasteText(AText);
   SyncComposerFromEditor;
   CloseCompletion;
 end;

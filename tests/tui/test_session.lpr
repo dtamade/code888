@@ -20,6 +20,7 @@ uses
   nextpas.core.tui.style,
   nextpas.core.tui.image_cap,
   nextpas.core.tui.ansi.parse,
+  nextpas.core.fs,
   code888.session,
   code888.protocol,
   code888.tools,
@@ -27,6 +28,7 @@ uses
   code888.tui.motion,
   code888.tui.scrollback,
   code888.tui.render,
+  code888.tui.img,
   code888.tui.app,
   code888.tui.complete,
   code888.tui.input,
@@ -925,6 +927,48 @@ begin
     CheckTrue(not Sess.CompletionOpen, 'paste closes completion panel');
   finally
     Sess.Free;
+  end;
+end;
+
+{ 刀 57：整段粘贴本地图片路径 → `[Image #N: path]` 占位符；
+  不存在文件/普通文本原样粘贴 }
+procedure TestPasteImagePath;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  LDir, LPath: string;
+begin
+  LDir := PathJoin2(GetTempDir, 'code888-k57-paste');
+  if Exists(LDir) then RemoveAll(LDir);
+  MkdirAll(LDir, $1ED);
+  LPath := PathJoin2(LDir, 'shot.png');
+  WriteFileText(LPath, 'fakepng');
+  try
+    Th := TuiThemeBuild(ttGrokNight);
+    Sess := TuiSession.Create(Th);
+    try
+      Sess.PasteToComposer(LPath);
+      CheckEqual('[Image #1: ' + LPath + ']', Sess.EditorContent,
+        'image path paste becomes placeholder');
+      { 第二张：序号递增 }
+      Sess.PasteToComposer(LPath);
+      CheckEqual('[Image #1: ' + LPath + '][Image #2: ' + LPath + ']',
+        Sess.EditorContent, 'second placeholder increments number');
+      Sess.Free;   { 重开一个会话验证失败面 }
+      Sess := TuiSession.Create(Th);
+      Sess.PasteToComposer(PathJoin2(LDir, 'missing.png'));
+      CheckEqual(PathJoin2(LDir, 'missing.png'), Sess.EditorContent,
+        'missing file pasted as plain text');
+      Sess.Free;
+      Sess := TuiSession.Create(Th);
+      Sess.PasteToComposer('plain words');
+      CheckEqual('plain words', Sess.EditorContent,
+        'non-path text untouched');
+    finally
+      Sess.Free;
+    end;
+  finally
+    RemoveAll(LDir);
   end;
 end;
 
@@ -3782,6 +3826,7 @@ begin
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
   T.Test('paste to composer (S38+)', @TestPasteToComposer);
+  T.Test('paste image path placeholder (k57)', @TestPasteImagePath);
   T.Test('editor home/end word-move (S38+3)', @TestEditorHomeEndWordMove);
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);

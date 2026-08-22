@@ -170,6 +170,65 @@ begin
   end;
 end;
 
+{ 刀 57：占位符文本 → bridge 图文消息（text 保占位符 + image data URI）；
+  失败附件剥占位符且无 image part（锚 grok orphan strip） }
+procedure TestRunRequestWithImage;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  LDir, LPath: string;
+  M: TMessage;
+  I, LImgIdx: Integer;
+begin
+  LDir := PathJoin2(GetTempDir, 'code888-k57-bridge');
+  if Exists(LDir) then RemoveAll(LDir);
+  MkdirAll(LDir, $1ED);
+  LPath := PathJoin2(LDir, 'red.png');
+  WriteFileText(LPath, 'fake-png-bytes');
+  try
+    Br := TRuntimeBridge.Create(GHome, '/ws/k57');
+    try
+      Br.RunRequest('[Image #1: ' + LPath + '] describe this');
+      WaitIdle(Br, Snap);
+      CheckFalse(Br.IsBusy, 'idle after turn');
+      CheckEqual('', Br.ErrorText, 'clean turn no error');
+      CheckTrue(Snap.MessageCount >= 2, 'turn produced messages');
+      M := Snap.Messages[Snap.MessageCount - 2];
+      CheckTrue(M.Role = mrUser, 'image turn user message');
+      CheckTrue(System.Length(M.Parts) >= 2, 'text + image parts');
+      CheckTrue(M.Parts[0].Kind = pkText, 'text part first');
+      CheckTrue(System.Pos('[Image #1:', string(M.Parts[0].Text)) > 0,
+        'placeholder kept in wire text');
+      LImgIdx := -1;
+      for I := 1 to System.Length(M.Parts) - 1 do
+        if M.Parts[I].Kind = pkImage then
+          LImgIdx := I;
+      CheckTrue(LImgIdx > 0, 'image part present');
+      if LImgIdx > 0 then
+        CheckTrue(System.Pos('data:image/png;base64,',
+          string(M.Parts[LImgIdx].ImageRef)) = 1,
+          'image part carries png data uri');
+
+      { 失败面：文件不存在 → 占位符剥离、纯文本消息 }
+      Br.RunRequest('[Image #9: /nonexistent/x.png] hi there');
+      WaitIdle(Br, Snap);
+      M := Snap.Messages[Snap.MessageCount - 2];
+      CheckTrue(M.Role = mrUser, 'fallback user message');
+      CheckTrue(M.Parts[0].Kind = pkText, 'text-only fallback');
+      CheckTrue(System.Pos('[Image #9', string(M.Parts[0].Text)) = 0,
+        'orphan placeholder stripped');
+      CheckTrue(System.Pos('hi there', string(M.Parts[0].Text)) > 0,
+        'text preserved after strip');
+      for I := 0 to System.Length(M.Parts) - 1 do
+        CheckFalse(M.Parts[I].Kind = pkImage, 'no image part on failed load');
+    finally
+      Br.Free;
+    end;
+  finally
+    RemoveAll(LDir);
+  end;
+end;
+
 procedure TestRejectReentry;
 var
   Br: TRuntimeBridge;
@@ -474,6 +533,7 @@ begin
   T.Test('workspace restored bound_main (M7xD19 knife-3)', @TestWorkspaceRestored);
   T.Test('exec context drift note (M7xD19 knife-4)', @TestExecContextDriftNote);
   T.Test('async turn', @TestAsyncTurn);
+  T.Test('run request with image (k57)', @TestRunRequestWithImage);
   T.Test('reject reentry', @TestRejectReentry);
   T.Test('cancel', @TestCancel);
   T.Test('quit', @TestQuit);
