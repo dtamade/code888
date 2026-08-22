@@ -81,3 +81,22 @@ ipHalfBlock 协议（tmux 内 / 无 kitty 探测回退）下图片像素级可�
   test_render 13 绿（K55 全链路 + 缓存命中帧脏位隔离断言）。tmux E2E：
   fixture 注入 image part → /resume → 15 行 ▀ 居中色块、ANSI RGB 双命中、
   滚动稳定、干净退出。
+
+## 7. 刀 56 — 图片出站 wire（2026-08-23 收口）
+
+pkImage part → API 图像块（此前渲染面独活、provider 层断链）。
+
+- `code888.provider.adaptercommon`：`SplitImageDataUri`（data URI 拆
+  mime+载荷；mime ∈ {png,jpeg,gif,webp} fail-closed，svg 等跳过）+
+  `MessageHasEncodableImage`。
+- anthropic：pkImage 编码 `{"type":"image","source":{"type":"base64",
+  "media_type","data"}}`；openai：user 含可编码图时 content 升级多模态数组
+  （text 保序 + `image_url.url` = data URI 全串）；纯文本维持字符串零回归；
+  assistant 图片不出站（vision 输入语义，锚 grok/codex/opencode）。
+- **顺带修复既有缺口**：env 装配真 provider 从未注入 transport——assemble
+  加 `DefaultLLMTransport`（core NewH1ClientTransport，30s/10s 超时）注入。
+- 测试：test_provider 64→68 绿。tmux E2E（本地 mock OpenAI server）：
+  user 图片 part 出站 data URI 逐字节精确往返；新发文本消息 content 保持字符串。
+
+挂账：composer 输入附件入口（粘贴图片路径检测 + `[Image #N: path]` 占位符，
+锚 grok prompt_images.rs，刀 57 候选）。
