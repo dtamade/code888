@@ -417,15 +417,21 @@ type
     function EditorContent: string;
     { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
     procedure PasteToComposer(const AText: string);
+    { 刀 58：系统剪贴板位图直粘（Ctrl+V）——读图 → 落临时文件 →
+      插入 [Image #N: path] 占位符；无图/非图静默 }
+    procedure TryPasteClipboardImage;
   end;
 
 implementation
 
 uses
+  nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
+  nextpas.core.exception,
   nextpas.core.fs,
-  code888.tui.img;
+  code888.tui.img,
+  code888.tui.clipimage;
 
 constructor TuiSession.Create(const ATheme: TTuiTheme);
 begin
@@ -2352,6 +2358,15 @@ begin
     else
       Exit(ApplyAction(taScrollBottom, 0, '', AEffects));
   end;
+  { 刀 58：Ctrl+V 系统剪贴板位图直粘（终端不经 bracketed paste 传位图，
+    由外部工具回退链读取）。无论有无图都吞键——无图时放行会让 'v'
+    漏进 composer（锚 codex 对 ctrl+v 的拦截语义） }
+  if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+     (AEv.Ch = Ord('v')) then
+  begin
+    TryPasteClipboardImage;
+    Exit(0);
+  end;
   { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
     选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
     S38+3: Home/End 亦在此让位（行首/行尾）；Ctrl 组合已在上方拦截 }
@@ -2431,6 +2446,55 @@ begin
   end
   else
     FEditor.PasteText(AText);
+  SyncComposerFromEditor;
+  CloseCompletion;
+end;
+
+{ 刀 58：Ctrl+V 系统剪贴板位图 → 临时文件 → `[Image #N: path]` 占位符。
+  链路：ReadClipboardImageBytes（外部工具回退链/门测注入）→ 魔数判定 mime
+  → GetTempDir/code888-paste/paste-N.ext（首空槽，不覆盖）→ 占位符插入。
+  无图/非图/超限/落盘失败一律静默（锚 codex clipboard_paste.rs——
+  剪贴板无图空失败，不抛不重试；超限提前拒，避免占位符发送时才被剥） }
+procedure TuiSession.TryPasteClipboardImage;
+const
+  kPasteDir = 'code888-paste';
+var
+  LBytes: TBytes;
+  LMime, LExt, LDir, LPath: string;
+  LN, LNext: Integer;
+begin
+  LBytes := ReadClipboardImageBytes;
+  if System.Length(LBytes) = 0 then
+    Exit;
+  if Int64(System.Length(LBytes)) > kTuiImageMaxFileBytes then
+    Exit;
+  LMime := TuiImageMimeOfBytes(LBytes);
+  if LMime = '' then
+    Exit;
+  if LMime = 'image/jpeg' then
+    LExt := '.jpg'
+  else if LMime = 'image/gif' then
+    LExt := '.gif'
+  else if LMime = 'image/webp' then
+    LExt := '.webp'
+  else
+    LExt := '.png';
+  try
+    LDir := PathJoin2(GetTempDir, kPasteDir);
+    if not Exists(LDir) then
+      MkdirAll(LDir);
+    LN := 1;
+    while Exists(PathJoin2(LDir, 'paste-' + IntToStr(LN) + LExt)) do
+      Inc(LN);
+    LPath := PathJoin2(LDir, 'paste-' + IntToStr(LN) + LExt);
+    WriteFile(LPath, LBytes);
+  except
+    on E: ECore do
+      Exit;   { 目录/落盘故障 fail-soft：无占位符、无异常上抛 }
+  end;
+  { 序号 = composer 现有占位符数 + 1（同刀 57 路径粘贴语义） }
+  LNext := System.Length(TuiExtractImagePlaceholders(EditorContent)) + 1;
+  FEditor.PasteText(TuiImagePlaceholder(LPath, LNext));
   SyncComposerFromEditor;
   CloseCompletion;
 end;

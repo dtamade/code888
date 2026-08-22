@@ -29,6 +29,7 @@ uses
   code888.tui.scrollback,
   code888.tui.render,
   code888.tui.img,
+  code888.tui.clipimage,
   code888.tui.app,
   code888.tui.complete,
   code888.tui.input,
@@ -969,6 +970,85 @@ begin
     end;
   finally
     RemoveAll(LDir);
+  end;
+end;
+
+{ 刀 58：Ctrl+V 剪贴板位图直粘——GClipboardImageReader 注入假剪贴板，
+  零子进程验证占位符插入/序号递增/落盘字节保真/非图与空剪贴板静默 }
+var
+  GTestClipBytes: TBytes;
+
+function FakeClipboardImage: TBytes;
+begin
+  Result := GTestClipBytes;
+end;
+
+procedure TestClipboardImagePaste;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  LDir, LPath1, LPath2, LAfter: string;
+  LPng, LBack: TBytes;
+begin
+  { 真 PNG 签名头 + 载荷（过 TuiImageMimeOfBytes 魔数判定） }
+  System.SetLength(LPng, 12);
+  LPng[0] := $89; LPng[1] := Ord('P'); LPng[2] := Ord('N'); LPng[3] := Ord('G');
+  LPng[4] := $0D; LPng[5] := $0A; LPng[6] := $1A; LPng[7] := $0A;
+  LPng[8] := $00; LPng[9] := $00; LPng[10] := $01; LPng[11] := $02;
+  LDir := PathJoin2(GetTempDir, 'code888-paste');
+  if Exists(LDir) then RemoveAll(LDir);
+  try
+    Th := TuiThemeBuild(ttGrokNight);
+    GClipboardImageReader := @FakeClipboardImage;
+    try
+      GTestClipBytes := LPng;
+      Sess := TuiSession.Create(Th);
+      try
+        Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+        LPath1 := PathJoin2(LDir, 'paste-1.png');
+        CheckEqual('[Image #1: ' + LPath1 + ']', Sess.EditorContent,
+          'clipboard bitmap becomes placeholder');
+        CheckTrue(Exists(LPath1), 'pasted image landed in temp file');
+        { 字节保真：落盘内容 = 剪贴板原始字节 }
+        LBack := ReadFile(LPath1);
+        CheckEqual(12, System.Length(LBack), 'temp file byte count');
+        CheckTrue((System.Length(LBack) > 0) and (LBack[0] = $89),
+          'temp file keeps PNG magic');
+        { 第二次：序号递增，空槽推进到 paste-2 }
+        Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+        LPath2 := PathJoin2(LDir, 'paste-2.png');
+        CheckEqual('[Image #1: ' + LPath1 + '][Image #2: ' + LPath2 + ']',
+          Sess.EditorContent, 'second paste increments slot and number');
+        { 非 PNG 垃圾字节 → 静默，composer 不动 }
+        LAfter := Sess.EditorContent;
+        System.SetLength(GTestClipBytes, 4);
+        GTestClipBytes[0] := Ord('j'); GTestClipBytes[1] := Ord('u');
+        GTestClipBytes[2] := Ord('n'); GTestClipBytes[3] := Ord('k');
+        Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+        CheckEqual(LAfter, Sess.EditorContent, 'garbage clipboard silent');
+        { 空剪贴板 → 静默 }
+        System.SetLength(GTestClipBytes, 0);
+        Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+        CheckEqual(LAfter, Sess.EditorContent, 'empty clipboard silent');
+      finally
+        Sess.Free;
+      end;
+      { reader 未注入回退 → 生产链静默（门测环境无 wl-paste/xclip 图源） }
+      GClipboardImageReader := nil;
+      Sess := TuiSession.Create(Th);
+      try
+        Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+        CheckEqual('', Sess.EditorContent,
+          'nil reader falls through production chain silently');
+      finally
+        Sess.Free;
+      end;
+    finally
+      GClipboardImageReader := nil;
+    end;
+  finally
+    if Exists(LDir) then RemoveAll(LDir);
   end;
 end;
 
@@ -3827,6 +3907,7 @@ begin
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
   T.Test('paste to composer (S38+)', @TestPasteToComposer);
   T.Test('paste image path placeholder (k57)', @TestPasteImagePath);
+  T.Test('clipboard image paste (k58)', @TestClipboardImagePaste);
   T.Test('editor home/end word-move (S38+3)', @TestEditorHomeEndWordMove);
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);

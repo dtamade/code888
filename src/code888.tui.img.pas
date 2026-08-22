@@ -114,6 +114,10 @@ function TuiExtractImagePlaceholders(const AText: string): TTuiImageRefs;
   锚 grok orphan placeholder strip） }
 function TuiStripPlaceholder(const AText, APlaceholder: string): string;
 
+{ 字节魔数 → mime（png/jpeg/gif/webp）；未知/空 → ''。
+  刀 58 剪贴板位图直粘的字节判定面（与路径后缀白名单同族）。 }
+function TuiImageMimeOfBytes(const AData: TBytes): string;
+
 implementation
 
 uses
@@ -472,6 +476,31 @@ begin
       Break;
     System.Delete(Result, I, System.Length(APlaceholder));
   until False;
+end;
+
+function TuiImageMimeOfBytes(const AData: TBytes): string;
+begin
+  Result := '';
+  if System.Length(AData) < 4 then
+    Exit;
+  { PNG：89 50 4E 47 }
+  if (AData[0] = $89) and (AData[1] = $50) and (AData[2] = $4E) and
+     (AData[3] = $47) then
+    Exit('image/png');
+  { JPEG：FF D8 FF }
+  if (AData[0] = $FF) and (AData[1] = $D8) and (AData[2] = $FF) then
+    Exit('image/jpeg');
+  { GIF：'GIF8' }
+  if (AData[0] = Ord('G')) and (AData[1] = Ord('I')) and
+     (AData[2] = Ord('F')) and (AData[3] = Ord('8')) then
+    Exit('image/gif');
+  { WebP：'RIFF'....'WEBP' }
+  if (System.Length(AData) >= 12) and
+     (AData[0] = Ord('R')) and (AData[1] = Ord('I')) and
+     (AData[2] = Ord('F')) and (AData[3] = Ord('F')) and
+     (AData[8] = Ord('W')) and (AData[9] = Ord('E')) and
+     (AData[10] = Ord('B')) and (AData[11] = Ord('P')) then
+    Exit('image/webp');
 end;
 
 end.

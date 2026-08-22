@@ -305,6 +305,30 @@ begin
   CheckEqual(0, Integer(System.Length(LRefs)), 'no refs in plain text');
 end;
 
+{ ─── 刀 58：剪贴板位图直粘（字节魔数 → mime） ─── }
+
+procedure TestImageMimeOfBytes;
+var
+  LB: TBytes;
+begin
+  LB := TBytes.Create($89, $50, $4E, $47, $0D, $0A, $1A, $0A);
+  CheckEqual('image/png', TuiImageMimeOfBytes(LB), 'png magic');
+  LB := TBytes.Create($FF, $D8, $FF, $E0);
+  CheckEqual('image/jpeg', TuiImageMimeOfBytes(LB), 'jpeg magic');
+  LB := TBytes.Create(Ord('G'), Ord('I'), Ord('F'), Ord('8'), Ord('a'));
+  CheckEqual('image/gif', TuiImageMimeOfBytes(LB), 'gif magic');
+  LB := TBytes.Create(Ord('R'), Ord('I'), Ord('F'), Ord('F'), 0, 0, 0, 0,
+    Ord('W'), Ord('E'), Ord('B'), Ord('P'));
+  CheckEqual('image/webp', TuiImageMimeOfBytes(LB), 'webp magic (riff+webp)');
+  LB := TBytes.Create(Ord('R'), Ord('I'), Ord('F'), Ord('F'), 0, 0, 0, 0,
+    Ord('J'), Ord('P'), Ord('X'), Ord(' '));
+  CheckEqual('', TuiImageMimeOfBytes(LB), 'riff non-webp rejected');
+  LB := TBytes.Create(1, 2, 3, 4);
+  CheckEqual('', TuiImageMimeOfBytes(LB), 'garbage rejected');
+  SetLength(LB, 0);
+  CheckEqual('', TuiImageMimeOfBytes(LB), 'empty rejected');
+end;
+
 begin
   T := TTestSuite.Create('tui_img');
   T.Test('data URI PNG 解析', @TestDataUriPng);
@@ -321,5 +345,6 @@ begin
   T.Test('粘贴图片路径形状判定 (k57)', @TestImagePasteDetect);
   T.Test('后缀 mime 映射 (k57)', @TestImageMimeOfPath);
   T.Test('占位符构造与提取 (k57)', @TestImagePlaceholderRoundtrip);
+  T.Test('剪贴板字节魔数 (k58)', @TestImageMimeOfBytes);
   if not T.Run then Halt(1);
 end.
