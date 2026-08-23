@@ -95,6 +95,9 @@ type
     procedure FallbackCopy(const R: IReader);
     procedure Finish(const AErrMsg: string);
     function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
+    { K69：头后终端错误探测——FDone 且带错误消息（读侧见 EOF 时询问；
+      干净收束 Finish('') → False）。与 FErrMsg 同锁，先于写端封口置位 }
+    function TerminalError(out AMsg: string): Boolean;
     property SawChunk: Boolean read FSawChunk;
   end;
 
@@ -216,6 +219,53 @@ begin
   finally
     FMu.Release;
   end;
+end;
+
+{ K69：FDone 且带错误消息 = 头后传输中断（Finish 置消息先于封口，
+  读侧见 EOF 时此值已定） }
+function TSSEBridge.TerminalError(out AMsg: string): Boolean;
+begin
+  FMu.Acquire;
+  try
+    Result := FDone and (FErrMsg <> '');
+    AMsg := FErrMsg;
+  finally
+    FMu.Release;
+  end;
+end;
+
+{ K69：读侧装饰器——Read 直通管道；携带桥引用（保活 + 终端错误探测面）。
+  泵 QueryInterface ISSEErrorAware 探测能力，无装饰 = 干净 EOF 语义 }
+type
+  TSSEErrorReader = class(TInterfacedObject, IReader, ISSEErrorAware)
+  private
+    FRd: IReader;
+    FBridgeRef: IInterface;   { 保活：泵存活期桥不析构 }
+    FBridge: TSSEBridge;      { 便捷强类型（= FBridgeRef）}
+  public
+    constructor Create(const ARd: IReader; const ABridgeRef: IInterface;
+      ABridge: TSSEBridge);
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+    function TerminalError(out AMsg: string): Boolean;
+  end;
+
+constructor TSSEErrorReader.Create(const ARd: IReader;
+  const ABridgeRef: IInterface; ABridge: TSSEBridge);
+begin
+  inherited Create;
+  FRd := ARd;
+  FBridgeRef := ABridgeRef;
+  FBridge := ABridge;
+end;
+
+function TSSEErrorReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := FRd.Read(ABuf, ACount);
+end;
+
+function TSSEErrorReader.TerminalError(out AMsg: string): Boolean;
+begin
+  Result := FBridge.TerminalError(AMsg);
 end;
 
 type
@@ -443,7 +493,8 @@ begin
     Bridge := nil;
     Exit;
   end;
-  ABody := Rd;   { IPipeReader ⊂ IReader：渐进拉取面 }
+  { K69：装饰读侧——EOF 时可探测头后传输中断（桥引用随 reader 保活） }
+  ABody := TSSEErrorReader.Create(Rd, Bridge, Bridge);
   Result := True;
 end;
 

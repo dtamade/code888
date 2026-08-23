@@ -52,6 +52,15 @@ type
       out ABody: IReader; out AErr: string): Boolean;
   end;
 
+  { K69 头后中断探测：OpenSSE 读侧 reader 可选实现（QueryInterface 探测，
+    无能力 = 干净 EOF 优雅语义）。读侧见 EOF 时询问——True = 传输层在头后
+    中断（断连/超时/协议错），AMsg 带因。锚 codex ApiError::Transport 上浮：
+    断连必须以错误呈现，绝不静默定稿 }
+  ISSEErrorAware = interface
+    ['{A7C88802-0D01-4F18-9B01-C0DE888F0169}']
+    function TerminalError(out AMsg: string): Boolean;
+  end;
+
   { K63：字符串内存 reader（canned 流式响应用；逐段搬运不拷贝整串） }
   TStringLLMReader = class(TInterfacedObject, IReader)
   private

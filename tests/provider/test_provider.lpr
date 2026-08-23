@@ -3377,6 +3377,275 @@ begin
   CheckEqual(S2, ReadReaderAll(Rd), 'remainder drains after release');
 end;
 
+{ ── K69：头后传输中断——错误通道（断连必须以 sdkError 呈现，绝不静默定稿） ── }
+
+{ 断连源 fake：status 回调 + 一块正文后 raise ECore（feeder 捕获 → Finish(err)） }
+type
+  TBreakAfterChunkCore = class(TInterfacedObject, IHttpTransport)
+  public
+    function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+  end;
+
+function TBreakAfterChunkCore.RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+var
+  Opts: IHttpRequestWithOptions;
+  RO: THttpRequestOptions;
+  S: string;
+begin
+  if AReq.QueryInterface(IHttpRequestWithOptions, Opts) <> 0 then
+    Exit(NewResponse(HTTP_STATUS_OK, NewHttpHeaders, ''));
+  RO := Opts.RequestOptions;
+  if Assigned(RO.ResponseStatus) then
+    RO.ResponseStatus(HTTP_STATUS_OK);
+  if Assigned(RO.ResponseBodyChunk) then
+  begin
+    S := 'data: {"choices":[{"delta":{"content":"par"}}]}' + #10#10;
+    RO.ResponseBodyChunk(PByte(@S[1]), SizeUInt(Length(S)));
+  end;
+  raise ECore.Create('connection reset by peer');
+end;
+
+{ 错误感知断流 reader：一块 payload 后 EOF；TerminalError=True }
+type
+  TErrorAwareBreakReader = class(TInterfacedObject, IReader, ISSEErrorAware)
+  private
+    FData: string;
+    FPos: Integer;
+    FErrMsg: string;
+  public
+    constructor Create(const AData, AErrMsg: string);
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+    function TerminalError(out AMsg: string): Boolean;
+  end;
+
+constructor TErrorAwareBreakReader.Create(const AData, AErrMsg: string);
+begin
+  inherited Create;
+  FData := AData;
+  FPos := 1;
+  FErrMsg := AErrMsg;
+end;
+
+function TErrorAwareBreakReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+var
+  Avail, N: SizeInt;
+begin
+  Avail := System.Length(FData) - FPos + 1;
+  if (Avail <= 0) or (ACount = 0) then
+    Exit(0);
+  N := Avail;
+  if N > SizeInt(ACount) then
+    N := SizeInt(ACount);
+  Move(FData[FPos], ABuf, N);
+  Inc(FPos, N);
+  Result := SizeUInt(N);
+end;
+
+function TErrorAwareBreakReader.TerminalError(out AMsg: string): Boolean;
+begin
+  Result := True;
+  AMsg := FErrMsg;
+end;
+
+{ 仅活流面 fake：OpenSSE 吐注入 reader；RoundTrip 不应有调用 }
+type
+  TFakeSSEBreakTransport = class(TInterfacedObject, ILLMTransport,
+    ILLMStreamTransport)
+  private
+    FRd: IReader;
+  public
+    constructor Create(const ARd: IReader);
+    function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+    function OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
+      out ABody: IReader; out AErr: string): Boolean;
+  end;
+
+constructor TFakeSSEBreakTransport.Create(const ARd: IReader);
+begin
+  inherited Create;
+  FRd := ARd;
+end;
+
+function TFakeSSEBreakTransport.RoundTrip(
+  const Req: TLLMHttpRequest): TLLMHttpResponse;
+begin
+  raise ECore.Create('stream-only fake must not RoundTrip');
+end;
+
+function TFakeSSEBreakTransport.OpenSSE(const Req: TLLMHttpRequest;
+  out AStatus: Integer; out ABody: IReader; out AErr: string): Boolean;
+begin
+  AStatus := HTTP_STATUS_OK;
+  ABody := FRd;
+  AErr := '';
+  Result := True;
+end;
+
+{ K69①http 级：feeder 中途 raise → 读侧 EOF 后桥错误态可探测 }
+procedure TestK69OpenSSETransportBreak;
+var
+  Core: TBreakAfterChunkCore;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er, Msg: string;
+  Ok: Boolean;
+  Aware: ISSEErrorAware;
+begin
+  Core := TBreakAfterChunkCore.Create;
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  CheckTrue(Ok, 'opensse ok (headers arrived before break)');
+  CheckEqual(200, Status, 'status 200 before break');
+  { 排空到 EOF（feeder 已 Finish 封口） }
+  ReadReaderAll(Rd);
+  CheckTrue(Rd.QueryInterface(ISSEErrorAware, Aware) = 0,
+    'reader exposes terminal-error probe');
+  CheckTrue(Aware.TerminalError(Msg), 'terminal error flagged');
+  CheckTrue(Pos('connection reset', Msg) > 0, 'error msg carries cause');
+end;
+
+{ K69②openai 泵：EOF + 终端错误 → sdkError delta，不合成优雅收束 }
+procedure TestK69LiveSseBreakOpenAI;
+var
+  P: TOpenAICompatProvider;
+  Rd: TErrorAwareBreakReader;
+  ST: TFakeSSEBreakTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawErr, SawEnd: Boolean;
+begin
+  P := TOpenAICompatProvider.Create('gpt-test');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  Rd := TErrorAwareBreakReader.Create(
+    'data: {"choices":[{"delta":{"content":"par"}}]}' + #10#10,
+    'connection reset by peer');
+  ST := TFakeSSEBreakTransport.Create(Rd);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawErr := False;
+  SawEnd := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta:
+        SawText := Deltas[I].Text = 'par';
+      sdkError:
+        begin
+          SawErr := True;
+          CheckEqual('transport_error', Deltas[I].ErrorCode, 'err code');
+          CheckTrue(Pos('reset', Deltas[I].ErrorMessage) > 0, 'err msg');
+        end;
+      sdkMessageEnd:
+        SawEnd := True;
+    end;
+  CheckTrue(SawText, 'partial text delivered before break');
+  CheckTrue(SawErr, 'transport break surfaced as error delta');
+  CheckFalse(SawEnd, 'no synthesized graceful end after break');
+end;
+
+{ K69③anthropic 泵同构：EOF 缺 message_stop 且终端错误 → sdkError 非合成 end }
+procedure TestK69LiveSseBreakAnthropic;
+var
+  P: TAnthropicMessagesProvider;
+  Rd: TErrorAwareBreakReader;
+  ST: TFakeSSEBreakTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawErr, SawEnd: Boolean;
+const
+  Payload =
+    'data: {"type":"content_block_delta","index":0,' +
+    '"delta":{"type":"text_delta","text":"par"}}' + #10#10;
+begin
+  P := TAnthropicMessagesProvider.Create('claude-test');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  Rd := TErrorAwareBreakReader.Create(Payload, 'connection reset by peer');
+  ST := TFakeSSEBreakTransport.Create(Rd);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawErr := False;
+  SawEnd := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta:
+        SawText := Deltas[I].Text = 'par';
+      sdkError:
+        begin
+          SawErr := True;
+          CheckEqual('transport_error', Deltas[I].ErrorCode, 'err code');
+          CheckTrue(Pos('reset', Deltas[I].ErrorMessage) > 0, 'err msg');
+        end;
+      sdkMessageEnd:
+        SawEnd := True;
+    end;
+  CheckTrue(SawText, 'partial text delivered before break');
+  CheckTrue(SawErr, 'transport break surfaced as error delta');
+  CheckFalse(SawEnd, 'no synthesized graceful end after break');
+end;
+
+{ K69④对照：干净 EOF（无终端错误）→ 既有优雅合成收束零回归 }
+procedure TestK69CleanEofStillGraceful;
+var
+  P: TOpenAICompatProvider;
+  ST: TFakeSSEBreakTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd, SawErr: Boolean;
+begin
+  P := TOpenAICompatProvider.Create('gpt-test');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  { TStringLLMReader 无 ISSEErrorAware → 泵按无能力处理 = 优雅语义 }
+  ST := TFakeSSEBreakTransport.Create(TStringLLMReader.Create(
+    'data: {"choices":[{"delta":{"content":"ok"}}]}' + #10#10));
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := True;
+      sdkMessageEnd: SawEnd := True;
+      sdkError: SawErr := True;
+    end;
+  CheckTrue(SawText, 'text delivered');
+  CheckTrue(SawEnd, 'clean EOF synthesizes graceful end');
+  CheckFalse(SawErr, 'no error on clean eof');
+end;
+
 procedure TestK65OpenSSELiveNon200;
 { 非 200 活流路径：状态经头回调、错误 body 经 sink 进管道可排空
   （调用方状态映射已由 K63/K64 用例覆盖） }
@@ -3493,6 +3762,10 @@ begin
   T.Test('K64 buffered empty stream fails', @TestK64BufferedEmptyStreamFails);
   T.Test('K65 opensse live arrival', @TestK65OpenSSELiveArrival);
   T.Test('K65 opensse live non-200 body via sink', @TestK65OpenSSELiveNon200);
+  T.Test('K69 opensse transport break probe', @TestK69OpenSSETransportBreak);
+  T.Test('K69 live sse break openai sdkError', @TestK69LiveSseBreakOpenAI);
+  T.Test('K69 live sse break anthropic sdkError', @TestK69LiveSseBreakAnthropic);
+  T.Test('K69 clean eof still graceful', @TestK69CleanEofStillGraceful);
   if not T.Run then
     Halt(1);
 end.

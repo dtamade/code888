@@ -162,6 +162,8 @@ type
     FFinished: Boolean;
     FCancelled: Boolean;
     FCancelEmitted: Boolean;
+    { K69：头后中断探测面（nil = reader 无装饰 → 干净 EOF 优雅语义） }
+    FErrorAware: ISSEErrorAware;
     procedure FeedEvents(const Evs: TSSEventArray);
   public
     constructor Create(const AReader: IReader);
@@ -873,6 +875,9 @@ begin
   FFinished := False;
   FCancelled := False;
   FCancelEmitted := False;
+  { K69：能力探测——装饰 reader 才有头后中断语义 }
+  if AReader.QueryInterface(ISSEErrorAware, FErrorAware) <> 0 then
+    FErrorAware := nil;
 end;
 
 procedure TAnthropicLSSECompletion.FeedEvents(const Evs: TSSEventArray);
@@ -898,6 +903,7 @@ var
   Buf: array[0..4095] of Byte;
   S: string;
   N: SizeInt;
+  LErr: string;
 begin
   { Cancel 语义与 TBufferedCompletion 一致：frCancelled 收束一次 }
   if FCancelled then
@@ -926,8 +932,18 @@ begin
       FReader := nil;
       FFeeder.Finish(Evs);  { EOF 残余帧镜像 ParseSSE 语义 }
       FeedEvents(Evs);
-      FMapper.Finish;       { EOF 缺 message_stop 时合成 end（幂等） }
-      FFinished := True;
+      { K69：头后传输中断 → sdkError 收束（锚 codex Transport 上浮——
+        断连绝不静默定稿）；干净 EOF → 既有合成 end（幂等） }
+      if (FErrorAware <> nil) and FErrorAware.TerminalError(LErr) then
+      begin
+        FMapper.SynthError('transport_error', LErr);
+        FFinished := True;
+      end
+      else
+      begin
+        FMapper.Finish;       { EOF 缺 message_stop 时合成 end（幂等） }
+        FFinished := True;
+      end;
     end
     else
     begin
