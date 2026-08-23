@@ -285,12 +285,14 @@ begin
   M.SetWrapWidth(60);
   N := M.ViewportLinesFold(0, 20, Default(TScrollbackFoldOptions), V,
     Default(TTextSelection));
-  { thinking 块折叠：前 2 行（··· deep / reason）+ 摘要 '… 1 more' }
+  { thinking 块折叠：前 2 行（··· deep / reason）+ K68 摘要
+    （DurationMs 未测得 → '… Thought' 无时长回退） }
   CheckTrue(Pos('··· deep', V[0].Text) > 0, 'thinking head decorated');
   CheckTrue(V[0].LogicalLine = 0, 'thinking head logical 0');
   CheckEqual(1, V[1].LogicalLine, 'thinking second line kept');
   CheckEqual(-1, V[2].LogicalLine, 'thinking summary synthetic');
-  CheckTrue(Pos('1 more', V[2].Text) > 0, 'thinking summary text');
+  CheckTrue(Pos('… Thought（Enter 展开）', V[2].Text) > 0,
+    'thinking summary text');
   { file_write 块：头 '✎ write'（折叠 1 行）+ 结果行 }
   CheckEqual('✎ write', V[3].Text, 'file_write head decorated');
   CheckTrue(V[4].LogicalLine >= 0, 'tool result logical');
@@ -719,6 +721,119 @@ begin
   end;
 end;
 
+{ K68：定稿思考折叠头行——pkThinking 块（含粗体头 Title）>2 行默认折叠，
+  摘要行 grok 式 '… Thought for X.Xs（Enter 展开）'（时长 = part DurationMs；
+  0=未知回退 '… Thought'）；展开集命中 → 全量恢复无摘要 }
+procedure TestThinkFoldHeader;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LMsg: TMessage;
+  F: TScrollbackFoldOptions;
+  ALines: array of TScrollbackViewLine;
+  I, N: Integer;
+  Joined: string;
+begin
+  LMsg := Default(TMessage);
+  LMsg.Id := 'a1';
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkThinking;
+  LMsg.Parts[0].Text := '**Plan**'#10'l1'#10'l2'#10'l3'#10'l4';
+  LMsg.Parts[0].DurationMs := 4200;
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0] := LMsg;
+
+  M := TScrollbackModel.Create(Snap);
+  try
+    F := Default(TScrollbackFoldOptions);
+    SetLength(ALines, 64);
+    N := M.ViewportLinesFold(0, 60, F, ALines, Default(TTextSelection));
+    CheckTrue(N > 0, 'viewport produced');
+    Joined := '';
+    for I := 0 to N - 1 do
+      Joined := Joined + String(ALines[I].Text) + #10;
+    { 粗体头 Title 不豁免折叠（K67 隐患回归锚）；时长入摘要行 }
+    CheckTrue(Pos('Thought for 4.2s', Joined) > 0,
+      'folded summary shows duration');
+
+    { 展开恢复：全量行，无摘要行 }
+    F := Default(TScrollbackFoldOptions);
+    SetLength(F.Expanded, 1);
+    F.Expanded[0] := 0;
+    N := M.ViewportLinesFold(0, 60, F, ALines, Default(TTextSelection));
+    Joined := '';
+    for I := 0 to N - 1 do
+      Joined := Joined + String(ALines[I].Text) + #10;
+    CheckTrue(Pos('Thought for', Joined) = 0, 'expanded drops summary');
+    CheckTrue(Pos('l4', Joined) > 0, 'expanded shows all lines');
+  finally
+    M.Free;
+  end;
+end;
+
+{ K68：无时长回退——DurationMs=0（旧存档）→ 摘要行无时长；流式尾块 =
+  直播区豁免折叠（光标/最新内容恒可见，折叠只作用于定稿历史） }
+procedure TestThinkFoldNoDuration;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LMsg: TMessage;
+  F: TScrollbackFoldOptions;
+  ALines: array of TScrollbackViewLine;
+  I, N: Integer;
+  Joined: string;
+begin
+  LMsg := Default(TMessage);
+  LMsg.Id := 'a1';
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkThinking;
+  LMsg.Parts[0].Text := 'l1'#10'l2'#10'l3'#10'l4';
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0] := LMsg;
+
+  M := TScrollbackModel.Create(Snap);
+  try
+    F := Default(TScrollbackFoldOptions);
+    SetLength(ALines, 64);
+    N := M.ViewportLinesFold(0, 60, F, ALines, Default(TTextSelection));
+    Joined := '';
+    for I := 0 to N - 1 do
+      Joined := Joined + String(ALines[I].Text) + #10;
+    CheckTrue(Pos('… Thought（Enter 展开）', Joined) > 0,
+      'no-duration fallback summary');
+
+    { 混文本块不折叠：think + text 同块 → 全量展开（答案不被吞） }
+    LMsg.Parts[0].DurationMs := 4200;
+    SetLength(LMsg.Parts, 2);
+    LMsg.Parts[1].Kind := pkText;
+    LMsg.Parts[1].Text := 'answer line';
+    Snap.Messages[0] := LMsg;
+    M.ProjectSnapshot(Snap);
+    F := Default(TScrollbackFoldOptions);
+    N := M.ViewportLinesFold(0, 60, F, ALines, Default(TTextSelection));
+    Joined := '';
+    for I := 0 to N - 1 do
+      Joined := Joined + String(ALines[I].Text) + #10;
+    CheckTrue(Pos('Thought for', Joined) = 0, 'mixed block never folds');
+    CheckTrue(Pos('answer line', Joined) > 0, 'answer visible');
+
+    { 流式尾块（多行纯思考）同样豁免折叠 }
+    M.SetStreamTail('t1'#10't2'#10't3'#10't4', '');
+    M.ProjectSnapshot(Snap);
+    F := Default(TScrollbackFoldOptions);
+    N := M.ViewportLinesFold(0, 60, F, ALines, Default(TTextSelection));
+    Joined := '';
+    for I := 0 to N - 1 do
+      Joined := Joined + String(ALines[I].Text) + #10;
+    CheckTrue(Pos('… Thought', Joined) = 0, 'live tail exempt from fold');
+    CheckTrue(Pos('t4', Joined) > 0, 'tail content visible');
+  finally
+    M.Free;
+  end;
+end;
+
 { K66 流式尾块：SetStreamTail(AThink, AText) 非空 → 重投影追加"进行中
   assistant 块"——thinking 段 Title='thinking' 行在前、空行分隔、答案行
   '▌' 光标缀尾；增长同块替换；清空 → 恢复基线 }
@@ -811,6 +926,8 @@ begin
   T.Test('stream tail projection (K66)', @TestStreamTailProjection);
   T.Test('think header extraction (k67)', @TestThinkHeader);
   T.Test('think title finalized (k67)', @TestThinkTitleFinalized);
+  T.Test('think fold header (k68)', @TestThinkFoldHeader);
+  T.Test('think fold no duration (k68)', @TestThinkFoldNoDuration);
 
   if not T.Run then
     Halt(1);

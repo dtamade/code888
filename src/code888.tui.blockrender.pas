@@ -112,7 +112,7 @@ begin
       else
         Exit('tool');
     sbAgent:
-      if AB.Title = 'thinking' then
+      if AB.IsThink or (AB.Title = 'thinking') then
         Exit('thinking')
       else if HasMermaidFence(AB) then
         Exit('mermaid')

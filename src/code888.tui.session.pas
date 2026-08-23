@@ -2218,7 +2218,7 @@ begin
           end;
         else
           begin
-            if LBlock.Title = 'thinking' then
+            if LBlock.IsThink or (LBlock.Title = 'thinking') then
             begin
               if Result <> '' then
                 Result := Result + #10#10;

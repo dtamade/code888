@@ -104,6 +104,10 @@ type
     MermaidNodeHits: array of TMermaidNodeHit;
     RawLines: TAnsiLineArray; { 刀 38：投影源（首次 mermaid 投影时保留原始行；
       设置变更重投影从它重建——投影会替换 Lines，fence 行只有原始在）。nil = 未投影过 }
+    { K68：思考块标记——pkThinking part / 流式尾思考段投影置位。判定权威
+      （Title 自 K67 起承载粗体头提取结果，字面 'thinking' 仅旧构造兼容） }
+    IsThink: Boolean;
+    ThinkMs: Int64;  { 首段思考窗口时长 ms（part DurationMs 投影；0=未知） }
   end;
 
   { 渲染行内选中区间（列粒度，宽字符半选按字符列归并） }
@@ -282,6 +286,10 @@ const
     'thinking'）；超长截断。流式尾与定稿投影共用同一规则 → 收束无缝 }
   function StreamThinkHeader(const AThink: string): string;
 
+  { K68：思考窗口时长文案——grok format_time 锚：<60s 一位小数 'X.Xs'，
+    ≥60s 'NmSSs'；AMs<=0 → ''。纯算术避免 locale 小数点 }
+  function TuiThoughtDurationText(AMs: Int64): string;
+
 implementation
 
 uses
@@ -314,6 +322,39 @@ begin
   Result := System.Copy(AThink, P, Q - P);
   if System.Length(Result) > kMaxHeader then
     Result := System.Copy(Result, 1, kMaxHeader);
+end;
+
+{ K68：grok ThinkingBlock.format_time 锚——<60s 一位小数，≥60s 分秒连写 }
+function TuiThoughtDurationText(AMs: Int64): string;
+var
+  Secs, Tenths, Mins, Rem: Int64;
+begin
+  if AMs <= 0 then
+    Exit('');
+  Secs := AMs div 1000;
+  Tenths := (AMs mod 1000) div 100;
+  if Secs < 60 then
+    Result := IntToStr(Secs) + '.' + IntToStr(Tenths) + 's'
+  else
+  begin
+    Mins := Secs div 60;
+    Rem := Secs mod 60;
+    Result := IntToStr(Mins) + 'm' + IntToStr(Rem) + 's';
+  end;
+end;
+
+{ K68：思考块折叠摘要行（替换通用 '… N more'）——grok collapsed 头行锚。
+  有时长 '… Thought for X.Xs（Enter 展开）'；无时长回退 '… Thought'
+  （防伪值纪律：测不到的时长不显示） }
+function ThinkFoldSummaryText(const ABlock: TScrollbackBlock): string;
+var
+  LDur: string;
+begin
+  LDur := TuiThoughtDurationText(ABlock.ThinkMs);
+  if LDur <> '' then
+    Result := '… Thought for ' + LDur + '（Enter 展开）'
+  else
+    Result := '… Thought（Enter 展开）';
 end;
 
 { 连续块区间的逻辑行总数（[ABlockFrom, ABlockFrom+ACount) 内 Lines 数） }
@@ -444,7 +485,10 @@ begin
 end;
 
 { 块折叠上限（VIEWS.md §2.2 折叠列）：file_* 恒 1（头行）；thinking 恒 2；
-  sbToolResult 按选项；其余 0 = 不折叠。 }
+  sbToolResult 按选项；其余 0 = 不折叠。
+  K68：thinking 判定走纯 IsThink 标记——K67 起粗体头提取让 Title 承载
+  内容标题（回退值仍叫 'thinking'），字面判定既漏折有标题块又会误折
+  混文本块（投影对混块置 IsThink=False） }
 function FoldLimitFor(const ABlock: TScrollbackBlock;
   const AFold: TScrollbackFoldOptions): Integer;
 begin
@@ -454,7 +498,7 @@ begin
         (ABlock.Title = 'read') then
         Exit(1);
     sbAgent:
-      if ABlock.Title = 'thinking' then
+      if ABlock.IsThink then
         Exit(2);
     sbToolResult:
       if HasDiffMarkers(ABlock) then
@@ -489,7 +533,7 @@ procedure DecorateFirstSegment(const ABlock: TScrollbackBlock;
 begin
   case ABlock.Kind of
     sbAgent:
-      if ABlock.Title = 'thinking' then
+      if ABlock.IsThink then
         if System.Copy(AView.Text, 1, 3) <> '···' then
           AView.Text := '··· ' + AView.Text;
     sbToolCall:
@@ -979,6 +1023,7 @@ procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
 var
   I: Integer;
   LBlk: TScrollbackBlock;
+  LMixed: Boolean;  { K68：当前块已并入文本部分（纯思考判定，重置随 LBlk） }
 
   procedure PushBlock;
   begin
@@ -1028,6 +1073,7 @@ procedure PushImageBlock(const AImgRef: string; AKind: TScrollbackKind);
 begin
   LBlk := Default(TScrollbackBlock);
   LBlk.MessageId := AMsg.Id;
+  LMixed := False;
   case AMsg.Role of
     mrUser:
       begin
@@ -1049,6 +1095,7 @@ begin
             PushBlock;
             LBlk := Default(TScrollbackBlock);
             LBlk.MessageId := AMsg.Id;
+            LMixed := False;
             LBlk.Kind := sbToolCall;
             LBlk.Title := AMsg.Parts[I].ToolUse.Name;
             System.SetLength(LBlk.Lines, 1);
@@ -1056,17 +1103,30 @@ begin
             PushBlock;
             LBlk := Default(TScrollbackBlock);
             LBlk.MessageId := AMsg.Id;
+            LMixed := False;
             LBlk.Kind := sbAgent;
           end
           else if AMsg.Parts[I].Kind in [pkText, pkThinking] then
           begin
             { VIEWS.md §2.3：pkThinking part → 块 Title（K67：粗体头提取，
-              回退 'thinking'；与流式尾同规则）；保持 sbAgent kind }
+              回退 'thinking'；与流式尾同规则）；保持 sbAgent kind。
+              K68：IsThink 标记只落在纯思考块——块内一旦并入文本部分即
+              永久展开（折叠绝不吞答案正文）；ThinkMs 取首个思考窗口 }
             if AMsg.Parts[I].Kind = pkThinking then
             begin
               LBlk.Title := StreamThinkHeader(AMsg.Parts[I].Text);
               if LBlk.Title = '' then
                 LBlk.Title := 'thinking';
+              if not LMixed then
+              begin
+                LBlk.IsThink := True;
+                LBlk.ThinkMs := AMsg.Parts[I].DurationMs;
+              end;
+            end
+            else
+            begin
+              LMixed := True;
+              LBlk.IsThink := False;
             end;
             SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines);
           end
@@ -1140,6 +1200,8 @@ begin
       FBlocks[LCount].Title := StreamThinkHeader(FStreamThink);
       if FBlocks[LCount].Title = '' then
         FBlocks[LCount].Title := 'thinking';
+      { K68：尾块 = 直播区，豁免折叠（光标/最新内容必须可见；
+        折叠语义只作用于定稿历史块） }
     end;
     LStreamAll := FStreamThink;
     if (FStreamThink <> '') and (FStreamTail <> '') then
@@ -1470,13 +1532,17 @@ begin
       Inc(LRow);
       if LFoldThis and (LMaxRows = 0) then
       begin
-        { 折叠截断：摘要行（剩余渲染行数）+ 跳过该块剩余行 }
+        { 折叠截断：摘要行（剩余渲染行数）+ 跳过该块剩余行。
+          K68：思考块摘要走 grok 式头行（时长/回退），非 N more 计数 }
         if (LRowsLeft > 0) and (Result < System.Length(ALines)) then
         begin
           ALines[Result].BlockIndex := LBlock;
-          ALines[Result].Text := '… ' +
-            IntToStr(FBlocks[LBlock].RowCount - LFoldLimit) +
-            ' more（Enter 展开）';
+          if FBlocks[LBlock].IsThink then
+            ALines[Result].Text := ThinkFoldSummaryText(FBlocks[LBlock])
+          else
+            ALines[Result].Text := '… ' +
+              IntToStr(FBlocks[LBlock].RowCount - LFoldLimit) +
+              ' more（Enter 展开）';
           ALines[Result].Hint := blhDim;
           ALines[Result].LogicalLine := -1;
           ALines[Result].SegIdx := 0;

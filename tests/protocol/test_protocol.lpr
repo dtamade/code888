@@ -583,6 +583,25 @@ begin
   CheckEqual('r', P2.Text, 'text');
 end;
 
+{ K68：thinking part 时长——缺省 0（未知）→ 编码省略 → 解析回 0；
+  >0 编解码往返保真（旧存档/新存档双向兼容） }
+procedure TestThinkDurationCodec;
+var
+  P, P2: TPart;
+  Json, Err: string;
+begin
+  P := MakeThinkingPart('r');
+  CheckTrue(P.DurationMs = 0, 'duration defaults to 0');
+  Json := PartToJSON(P);
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'nodur part from');
+  CheckTrue(P2.DurationMs = 0, 'absent duration parses 0');
+
+  P.DurationMs := 4200;
+  Json := PartToJSON(P);
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'dur part from');
+  CheckTrue(P2.DurationMs = 4200, 'duration round-trip');
+end;
+
 { ── MOCK full turn — drives SHIPPED FoldStreamDeltas, not a test reimpl ─ }
 
 function InitDelta: TStreamDelta;
@@ -647,6 +666,44 @@ begin
   Deltas[1] := D;
   CheckFalse(FoldStreamDeltas(Deltas, 'a1', M, Err), 'open tool at end');
   CheckContains(Err, 'open tool', 'err');
+end;
+
+{ K68：FoldStreamDeltas 可选 AThinkMs 盖章首个 pkThinking part
+  （runtime 实时测量首段思考窗口；0=未知不盖章，后续 think part 不盖） }
+procedure TestFoldStampsThinkDuration;
+var
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  M: TMessage;
+  Err: string;
+begin
+  SetLength(Deltas, 4);
+  D := InitDelta;
+  D.Kind := sdkThinkingDelta;
+  D.Text := 'ponder';
+  Deltas[0] := D;
+  D := InitDelta;
+  D.Kind := sdkThinkingDelta;
+  D.Text := ' more';
+  Deltas[1] := D;
+  D := InitDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'answer';
+  Deltas[2] := D;
+  D := InitDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  Deltas[3] := D;
+
+  AssertOk(FoldStreamDeltas(Deltas, 'm1', M, Err, 4200), Err, 'fold dur');
+  CheckTrue(System.Length(M.Parts) >= 1, 'parts exist');
+  CheckEqual(Ord(pkThinking), Ord(M.Parts[0].Kind), 'first part thinking');
+  CheckTrue(M.Parts[0].DurationMs = 4200, 'duration stamped');
+  CheckTrue(M.Parts[1].DurationMs = 0, 'text part unstamped');
+
+  AssertOk(FoldStreamDeltas(Deltas, 'm2', M, Err), Err, 'fold nodur');
+  CheckTrue(M.Parts[0].DurationMs = 0, 'unknown window leaves 0');
 end;
 
 procedure TestMockFullTurn;
@@ -1105,6 +1162,8 @@ begin
   T.Test('S10 approval store overwrite', @TestApprovalStoreOverwrite);
   T.Test('S10 approval key', @TestApprovalKey);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
+  T.Test('K68 think duration codec', @TestThinkDurationCodec);
+  T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);
   T.Test('P9 duplicate empty-id start rejected', @TestDuplicateEmptyIdStartRejected);
   if not T.Run then
     Halt(1);

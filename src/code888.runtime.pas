@@ -139,9 +139,11 @@ type
     function MakeToolUseHookPayload(const AName, AInput: string): string;
     function MakeToolResultHookPayload(const AName: string;
       const ARes: TToolResult): string;
-    { M8 S16: 拉取 + 实时回调 + 收集；Fold 语义不变 }
+    { M8 S16: 拉取 + 实时回调 + 收集；Fold 语义不变。
+      K68：AThinkMs = 首段思考窗口墙钟（首 thinking delta 启动、首个其它
+      种类 delta 或流尾停表；无思考 = 0——grok 防 0.0s 假值同纪律） }
     procedure DrainCompletionObserved(const Comp: ILLMCompletion;
-      out ADeltas: specialize TArray<TStreamDelta>);
+      out ADeltas: specialize TArray<TStreamDelta>; out AThinkMs: Int64);
     { M8 S15: 从 session 组装消息；主路径与压缩重试共用 }
     function BuildMessages: TMessages;
     { M8 S15: 摘要调用 + 记录 mrSystem + 截断历史；失败返回 False }
@@ -178,16 +180,18 @@ type
     { M8 S14: 写一条带重试元数据的 session_state Inferring Event（JsonBuilder，不拼串） }
     procedure AppendRetryEvent(const E: ELLMError; AAttempt, AMax: Integer;
       ADelayMs: Int64);
-    { M8 S14: 统一推理请求：有界重试 + 失败转 Failed；False=取消停止 }
+    { M8 S14: 统一推理请求：有界重试 + 失败转 Failed；False=取消停止。
+      K68：AThinkMs = 首段思考窗口墙钟 ms（无思考/未测得 = 0） }
     function RequestCompletion(const AMessages: array of TMessage;
       const ATools: array of TToolSpec;
-      out ADeltas: specialize TArray<TStreamDelta>): Boolean;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMs: Int64): Boolean;
     { S32: subagent 专用 completion——无压缩、失败不落 session 状态；
       错误转字符串由 run_agent tool_result 承载；False=取消 }
     function SubagentCompletion(const AMessages: array of TMessage;
       const ATools: array of TToolSpec;
       out ADeltas: specialize TArray<TStreamDelta>;
-      out AErr: string): Boolean;
+      out AErr: string; out AThinkMs: Int64): Boolean;
     { S32: 执行子代理（独立消息上下文 + 工具循环）；
       AOut=结果文本/错误信息；AOk=任务结果；函数值 False=取消 }
     function RunSubagentText(const AInput: string;
@@ -636,6 +640,7 @@ var
   Asst: TMessage;
   Err: string;
   I: Integer;
+  ThinkMs: Int64;
 begin
   Result := False;
   { 收尾指令：system 级纯文本，要求总结并停止（后续无工具执行通道） }
@@ -646,14 +651,14 @@ begin
   SetLength(Msgs, FSession.MessageCount);
   for I := 0 to FSession.MessageCount - 1 do
     Msgs[I] := FSession.GetMessage(I);
-  if not RequestCompletion(Msgs, NoTools, Deltas) then
+  if not RequestCompletion(Msgs, NoTools, Deltas, ThinkMs) then
   begin
     CancelPending;
     Exit;
   end;
   if CancelPending then
     Exit;
-  if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
+  if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err, ThinkMs) then
   begin
     SetState(asFailed);
     raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
@@ -1132,23 +1137,45 @@ begin
 end;
 
 procedure TRuntime.DrainCompletionObserved(const Comp: ILLMCompletion;
-  out ADeltas: specialize TArray<TStreamDelta>);
+  out ADeltas: specialize TArray<TStreamDelta>; out AThinkMs: Int64);
 var
   D: TStreamDelta;
   N: Integer;
+  ThinkClock: TStopwatch;
+  ThinkDone: Boolean;
 begin
   ADeltas := nil;
+  AThinkMs := 0;
   if Comp = nil then
     Exit;
+  ThinkClock := TStopwatch.Create;
+  ThinkDone := False;
   N := 0;
   while Comp.NextDelta(D) do
   begin
+    { K68：思考窗口墙钟——首 thinking delta 启动；首个其它种类 delta
+      停表（后续 think 不重开，多段窗口 v1 只测首段） }
+    if D.Kind = sdkThinkingDelta then
+    begin
+      if (not ThinkClock.IsRunning) and (not ThinkDone) then
+        ThinkClock.Start;
+    end
+    else if ThinkClock.IsRunning then
+    begin
+      ThinkClock.Stop;
+      ThinkDone := True;
+    end;
     if Assigned(FStreamObserver) then
       FStreamObserver(D);
     SetLength(ADeltas, N + 1);
     ADeltas[N] := D;
     Inc(N);
   end;
+  { 流尾仍在思考 → 停表取值 }
+  if ThinkClock.IsRunning then
+    ThinkClock.Stop;
+  if ThinkDone or (ThinkClock.ElapsedMilliseconds > 0) then
+    AThinkMs := ThinkClock.ElapsedMilliseconds;
 end;
 
 function TRuntime.MakeToolUseHookPayload(const AName, AInput: string): string;
@@ -1308,6 +1335,7 @@ var
   Summary: string;
   I: Integer;
   SysMsg: TMessage;
+  ThinkMs: Int64;
 begin
   Result := False;
   try
@@ -1318,7 +1346,7 @@ begin
     Msgs[0] := MakeTextMessage(FSession.NextId('msg'), mrSystem, CCompactionPrompt);
 
     Comp := FProvider.ChatCompletion(Msgs, []);
-    DrainCompletionObserved(Comp, Deltas);
+    DrainCompletionObserved(Comp, Deltas, ThinkMs);
     if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
       Exit(False);
     Summary := '';
@@ -1426,7 +1454,8 @@ end;
 
 function TRuntime.RequestCompletion(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
-  out ADeltas: specialize TArray<TStreamDelta>): Boolean;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMs: Int64): Boolean;
 var
   Comp: ILLMCompletion;
   Attempt: Integer;
@@ -1437,6 +1466,7 @@ var
   I: Integer;
 begin
   Attempt := 0;
+  AThinkMs := 0;
   Rebuilt := False;
   while True do
   begin
@@ -1450,7 +1480,7 @@ begin
           Cur[I] := AMessages[I];
       end;
       Comp := FProvider.ChatCompletion(Cur, ATools);
-      DrainCompletionObserved(Comp, ADeltas);
+      DrainCompletionObserved(Comp, ADeltas, AThinkMs);
       Exit(True);
     except
       on E: EBudgetExhausted do
@@ -1509,7 +1539,7 @@ end;
 function TRuntime.SubagentCompletion(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
   out ADeltas: specialize TArray<TStreamDelta>;
-  out AErr: string): Boolean;
+  out AErr: string; out AThinkMs: Int64): Boolean;
 var
   Comp: ILLMCompletion;
   Attempt: Integer;
@@ -1519,6 +1549,7 @@ var
   I: Integer;
 begin
   AErr := '';
+  AThinkMs := 0;
   Attempt := 0;
   while True do
   begin
@@ -1529,7 +1560,7 @@ begin
       for I := 0 to High(AMessages) do
         Cur[I] := AMessages[I];
       Comp := FProvider.ChatCompletion(Cur, ATools);
-      DrainCompletionObserved(Comp, ADeltas);
+      DrainCompletionObserved(Comp, ADeltas, AThinkMs);
       Exit(True);
     except
       on E: EBudgetExhausted do
@@ -1590,6 +1621,7 @@ var
   SubDeltas: specialize TArray<TStreamDelta>;
   SubAsst: TMessage;
   SubErr: string;
+  SubThinkMs: Int64;
   SubCalls: TToolCallArray;
   SubParts: array of TPart;
   SubRound: Integer;
@@ -1659,7 +1691,7 @@ begin
     end;
 
   { 子代理首轮推理（流经共享观察者 → 主会话可见） }
-  if not SubagentCompletion(SubMsgs, SubTools, SubDeltas, SubErr) then
+  if not SubagentCompletion(SubMsgs, SubTools, SubDeltas, SubErr, SubThinkMs) then
   begin
     AOut := SubErr;
     if AOut = '' then
@@ -1668,7 +1700,7 @@ begin
   end;
   if CancelPending then
     Exit(False);
-  if not FoldStreamDeltas(SubDeltas, 'sa1', SubAsst, SubErr) then
+  if not FoldStreamDeltas(SubDeltas, 'sa1', SubAsst, SubErr, SubThinkMs) then
   begin
     AOut := 'run_agent: ' + SubErr;
     Exit(True);
@@ -1813,7 +1845,7 @@ begin
       Break;
 
     Inc(SubRound);
-    if not SubagentCompletion(SubMsgs, SubTools, SubDeltas, SubErr) then
+    if not SubagentCompletion(SubMsgs, SubTools, SubDeltas, SubErr, SubThinkMs) then
     begin
       AOut := SubErr;
       if AOut = '' then
@@ -1822,7 +1854,8 @@ begin
     end;
     if CancelPending then
       Exit(False);
-    if not FoldStreamDeltas(SubDeltas, 'sa' + IntToStr(SubRound + 1), SubAsst, SubErr) then
+    if not FoldStreamDeltas(SubDeltas, 'sa' + IntToStr(SubRound + 1), SubAsst,
+      SubErr, SubThinkMs) then
     begin
       AOut := 'run_agent: ' + SubErr;
       Exit(True);
@@ -1866,6 +1899,7 @@ var
   PermCtx: TPermissionContext;
   Decision: TPermissionDecision;
   ToolRes: TToolResult;
+  ThinkMs: Int64;
   Doc: IJsonDocument;
   InputVal: TJsonValue;
   FoundSpec: Boolean;
@@ -1931,7 +1965,7 @@ begin
     end;
 
   { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
-  if not RequestCompletion(Msgs, Tools, Deltas) then
+  if not RequestCompletion(Msgs, Tools, Deltas, ThinkMs) then
   begin
     { M8 S14: 取消路径——turn 自身线程落 cancelled 事件后退出 }
     CancelPending;
@@ -1941,7 +1975,7 @@ begin
   if CancelPending then
     Exit;
 
-  if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
+  if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err, ThinkMs) then
   begin
     SetState(asFailed);
     raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
@@ -2260,7 +2294,7 @@ begin
       Msgs[I] := FSession.GetMessage(I);
 
     { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
-    if not RequestCompletion(Msgs, Tools, Deltas) then
+    if not RequestCompletion(Msgs, Tools, Deltas, ThinkMs) then
     begin
       CancelPending;
       Exit;
@@ -2269,7 +2303,7 @@ begin
     if CancelPending then
       Exit;
 
-    if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
+    if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err, ThinkMs) then
     begin
       SetState(asFailed);
       raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);

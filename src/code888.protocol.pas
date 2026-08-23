@@ -109,6 +109,7 @@ type
     ToolUse: TToolCall;
     ToolResult: TToolResult;
     ImageRef: string;
+    DurationMs: Int64;  { K68：思考窗口时长（仅 pkThinking；0=未知——旧存档/无测量） }
   end;
 
   TBudget = record
@@ -331,7 +332,8 @@ function ApplyStreamDelta(var B: TAssistantBuild; const D: TStreamDelta;
 function FinishAssistantMessage(const B: TAssistantBuild; const AId: string;
   out M: TMessage; out Err: string): Boolean;
 function FoldStreamDeltas(const Deltas: array of TStreamDelta;
-  const AId: string; out M: TMessage; out Err: string): Boolean;
+  const AId: string; out M: TMessage; out Err: string;
+  AThinkMs: Int64 = 0): Boolean;
 
 { ── 编解码（经 core.json） ───────────────────────────────────────────── }
 
@@ -464,6 +466,7 @@ begin
   ClearToolCall(P.ToolUse);
   ClearToolResult(P.ToolResult);
   P.ImageRef := '';
+  P.DurationMs := 0;
 end;
 
 function JsonObjOrEmpty(const S: TOwnedJson): TOwnedJson;
@@ -1562,7 +1565,8 @@ begin
 end;
 
 function FoldStreamDeltas(const Deltas: array of TStreamDelta;
-  const AId: string; out M: TMessage; out Err: string): Boolean;
+  const AId: string; out M: TMessage; out Err: string;
+  AThinkMs: Int64 = 0): Boolean;
 var
   B: TAssistantBuild;
   I: Integer;
@@ -1572,6 +1576,15 @@ begin
     if not ApplyStreamDelta(B, Deltas[I], Err) then
       Exit(False);
   Result := FinishAssistantMessage(B, AId, M, Err);
+  { K68：首段思考窗口盖章——首个 pkThinking part（AThinkMs<=0 = 未测量，
+    不盖；后续 think part 无独立窗口，不盖） }
+  if Result and (AThinkMs > 0) then
+    for I := 0 to High(M.Parts) do
+      if M.Parts[I].Kind = pkThinking then
+      begin
+        M.Parts[I].DurationMs := AThinkMs;
+        Break;
+      end;
 end;
 
 { ── 编解码内部 ───────────────────────────────────────────────────────── }
@@ -1652,6 +1665,12 @@ begin
       begin
         B.Key('text');
         B.Str(P.Text);
+        { K68：思考时长（>0 才发——缺省键 = 旧版读取兼容） }
+        if (P.Kind = pkThinking) and (P.DurationMs > 0) then
+        begin
+          B.Key('duration_ms');
+          B.Int(P.DurationMs);
+        end;
       end;
     pkImage:
       begin
@@ -1985,7 +2004,12 @@ begin
   P.Kind := K;
   case K of
     pkText, pkThinking:
-      P.Text := ViewToStr(V.ObjectGet('text').AsStr);
+      begin
+        P.Text := ViewToStr(V.ObjectGet('text').AsStr);
+        { K68：可选时长（缺省 0 = 旧存档） }
+        if (K = pkThinking) and V.ObjectHas('duration_ms') then
+          P.DurationMs := V.ObjectGet('duration_ms').AsInt;
+      end;
     pkImage:
       begin
         if V.ObjectHas('image_ref') then
