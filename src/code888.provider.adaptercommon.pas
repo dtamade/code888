@@ -11,6 +11,8 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.io.intf,
+  nextpas.core.text.builder,
   nextpas.core.text.view,
   nextpas.core.text.conv,
   code888.protocol,
@@ -28,6 +30,9 @@ function ToolResultText(const R: TToolResult): string;
 { 累计结果中是否含 sdkError；有则回传 code/message（截断 ErrorMessage 为空时回 Code） }
 function AccHasSdkError(const Acc: TStreamDeltaArray; out Code, Msg: string): Boolean;
 
+{ K63/K64 双适配器活流共用：读尽 IReader 为文本（非 200 错误详情排空用） }
+function DrainReaderText(const R: IReader): string;
+
 { 刀 56：data URI → mime + base64 载荷（双适配器出站图像块共用）。
   要求 `data:image/<sub>;base64,<payload>` 且 mime ∈ {png,jpeg,gif,webp}
   （anthropic/openai 官方支持面）；其余（svg 等 / 非 base64 / 非 image）
@@ -42,6 +47,25 @@ implementation
 function ViewToStr(const V: TStringView): string;
 begin
   Result := V.ToString;
+end;
+
+function DrainReaderText(const R: IReader): string;
+var
+  Buf: array[0..4095] of Byte;
+  N: SizeInt;
+  B: IStringBuilder;
+begin
+  Result := '';
+  if R = nil then
+    Exit;
+  B := MakeStringBuilder(8192);
+  repeat
+    N := SizeInt(R.Read(Buf[0], SizeOf(Buf)));
+    if N <= 0 then
+      Break;
+    B.AppendView(TStringView.Create(@Buf[0], N));
+  until False;
+  Result := B.ToString;
 end;
 
 function MessageTextContent(const M: TMessage): string;

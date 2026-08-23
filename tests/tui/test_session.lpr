@@ -1277,8 +1277,10 @@ begin
       finally
         Sess.Free;
       end;
-      { reader 未注入回退 → 生产链静默（门测环境无 wl-paste/xclip 图源） }
+      { reader 未注入回退 → 生产链静默（GClipboardProdDisabled 隔离桌面
+        会话：DISPLAY 在位且剪贴板含图时 wl-paste/xclip 会真实成功） }
       GClipboardImageReader := nil;
+      GClipboardProdDisabled := True;
       Sess := TuiSession.Create(Th);
       try
         Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);

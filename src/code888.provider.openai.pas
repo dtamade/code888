@@ -1109,25 +1109,7 @@ begin
   M.Free;
 end;
 
-{ K63：读尽活 reader 为文本（非 200 错误详情用；与 http.ReadAllBody 同型） }
-function DrainReaderText(const R: IReader): string;
-var
-  Buf: array[0..4095] of Byte;
-  N: SizeInt;
-  B: IStringBuilder;
-begin
-  Result := '';
-  if R = nil then
-    Exit;
-  B := MakeStringBuilder(8192);
-  repeat
-    N := SizeInt(R.Read(Buf[0], SizeOf(Buf)));
-    if N <= 0 then
-      Break;
-    B.AppendView(TStringView.Create(@Buf[0], N));
-  until False;
-  Result := B.ToString;
-end;
+{ K64：DrainReaderText 收敛至 adaptercommon（双适配器活流共用） }
 
 constructor TOpenAICompatProvider.Create(const AModel: string);
 begin

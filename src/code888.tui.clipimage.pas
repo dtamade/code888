@@ -23,6 +23,10 @@ type
 var
   { 门测注入点；nil = 生产回退链 }
   GClipboardImageReader: TClipboardImageReadFn;
+  { 门测隔离开关：True = 生产链禁用。有桌面会话（DISPLAY=:0）且剪贴板
+    恰含图片的机器上，wl-paste/xclip 真实成功会让"nil 落穿静默"用例
+    不确定——门测置位保证确定性，生产路径不受影响 }
+  GClipboardProdDisabled: Boolean;
 
 { 读系统剪贴板图片字节；无图 / 工具不可用 / 读失败 → 空数组（不抛） }
 function ReadClipboardImageBytes: TBytes;
@@ -82,6 +86,8 @@ function ReadClipboardImageBytes: TBytes;
 begin
   if GClipboardImageReader <> nil then
     Result := GClipboardImageReader()
+  else if GClipboardProdDisabled then
+    SetLength(Result, 0)
   else
     Result := ChainRead;
 end;

@@ -66,6 +66,12 @@ begin
     Result.SetAPIKey(Key);
     { transport 注入点在具体类（基类只管 key/baseurl）；装配层类型受控 }
     (Result as TAnthropicMessagesProvider).SetTransport(DefaultLLMTransport);
+    Base := GetEnv('CODE888_CLAUDE_BASE_URL');
+    if Base <> '' then
+      Result.SetBaseURL(Base);
+    { K64 真流式开关：CODE888_CLAUDE_STREAM=1 → SSE 活流出站（边读边解） }
+    if GetEnv('CODE888_CLAUDE_STREAM') = '1' then
+      (Result as TAnthropicMessagesProvider).SetStream(True);
     Exit;
   end;
   Key := GetEnv('CODE888_OPENAI_API_KEY');

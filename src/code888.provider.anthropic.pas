@@ -106,9 +106,68 @@ procedure EnsureAnthropicMessagesRegistered(
 
 implementation
 
+uses
+  nextpas.core.http.sse,
+  nextpas.core.io.intf;
+
 const
   CDefaultMaxTokens = 4096;
   CAnthropicVersion = '2023-06-01';
+
+type
+  { K64 真流式：SSE payload → StreamDelta 单引擎（与刀 63 openai mapper 同构）。
+    ParseAnthropicSSE 与活流 TAnthropicLSSECompletion 共用，两路逐 delta 等价。
+    anthropic 协议差异（对照 openai）：usage 在 message_start/message_delta 右偏合并、
+    先于 message_stop 到达 → 无需扣帧；流尾 = message_stop 或 EOF（无 [DONE]），
+    EOF 缺 message_stop 时 Finish 合成 end；空流（无任何 delta）= 整包语义失败。
+    Handle False = 流中止（error 帧 → sdkError 已入列 / chunk json 错 → 合成 sdkError）。
+    锚三家：codex/grok-build eventsource_stream 字节流增量、opencode chunk 消费 }
+  TAnthropicStreamMapper = class
+  private
+    FCurToolId, FCurToolName: string;
+    { P8: 碎片用 Builder 累积，避免逐 chunk 字符串拼接 O(n²) }
+    FCurToolArgsB: IStringBuilder;
+    FPendingStop: TFinishReason;
+    FPendingUsage: TTokenUsage;
+    FHasPendingUsage: Boolean;
+    FAll: TStreamDeltaArray;
+    FCount, FReported: Integer;
+    FErr: string;
+    FStopped: Boolean;    { Handle False 后置位；Finish 只封口不合成 }
+    FSealed: Boolean;
+    FStreamError: Boolean;{ True=error 帧中止（整包 Result=True）；False=json 错 }
+    procedure SynthError(const ACode, AMsg: string);
+    procedure Emit(const D: TStreamDelta);
+  public
+    constructor Create;
+    { 喂一个 data payload（JSON 文本）；False = 流应中止 }
+    function Handle(const APayload: string): Boolean;
+    { EOF 收束：合成缺失 end（幂等） }
+    procedure Finish;
+    { 取走已定稿的下一个 delta；无货返回 False }
+    function TakeNext(out Delta: TStreamDelta): Boolean;
+    property Err: string read FErr;
+    property StreamError: Boolean read FStreamError;
+  end;
+
+  { K64 活流 completion：feeder+reader+mapper 泵（与刀 63 openai 泵同构；
+    差异仅 [DONE] 只跳过不封口——anthropic 协议尾是 message_stop/EOF）。
+    语义偏差（已记录）：mid-stream 错误缓冲版走 raise，活流版以 sdkError
+    delta 收束后 False——观察者可先收到部分内容再收错误。 }
+  TAnthropicLSSECompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FReader: IReader;
+    FFeeder: TSSEFeeder;
+    FMapper: TAnthropicStreamMapper;
+    FFinished: Boolean;
+    FCancelled: Boolean;
+    FCancelEmitted: Boolean;
+    procedure FeedEvents(const Evs: TSSEventArray);
+  public
+    constructor Create(const AReader: IReader);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
@@ -557,223 +616,375 @@ begin
   Result := True;
 end;
 
-function ParseAnthropicSSE(const Body: string; out Acc: TStreamDeltaArray;
-  out Err: string): Boolean;
+{ ---- K64 TAnthropicStreamMapper / TAnthropicLSSECompletion ---- }
+
+constructor TAnthropicStreamMapper.Create;
+begin
+  inherited Create;
+  FCurToolId := '';
+  FCurToolName := '';
+  FCurToolArgsB := MakeStringBuilder(256);
+  FPendingStop := frStop;
+  FPendingUsage := EmptyUsage;
+  FHasPendingUsage := False;
+  FAll := nil;
+  FCount := 0;
+  FReported := 0;
+  FErr := '';
+  FStopped := False;
+  FSealed := False;
+  FStreamError := False;
+end;
+
+procedure TAnthropicStreamMapper.Emit(const D: TStreamDelta);
+begin
+  SetLength(FAll, FCount + 1);
+  FAll[FCount] := D;
+  Inc(FCount);
+end;
+
+procedure TAnthropicStreamMapper.SynthError(const ACode, AMsg: string);
 var
-  Payloads: TSSEDataArray;
-  I, N: Integer;
+  D: TStreamDelta;
+begin
+  D := EmptyStreamDelta;
+  D.Kind := sdkError;
+  D.ErrorCode := ACode;
+  if D.ErrorCode = '' then
+    D.ErrorCode := 'anthropic_error';
+  D.ErrorMessage := AMsg;
+  if D.ErrorMessage = '' then
+    D.ErrorMessage := D.ErrorCode;
+  D.Done := True;
+  Emit(D);
+  FStopped := True;
+end;
+
+function TAnthropicStreamMapper.Handle(const APayload: string): Boolean;
+var
   Doc: IJsonDocument;
   Root, Delta, Usage, Block, Msg: TJsonValue;
-  Typ, DTyp, Frag, Stop, CurToolId, CurToolName: string;
-  { P8: 碎片用 Builder 累积，避免逐 chunk 字符串拼接 O(n²) }
-  CurToolArgsB: IStringBuilder;
-  D: TStreamDelta;
-  PendingStop: TFinishReason;
-  PendingUsage, ChunkUsage: TTokenUsage;
-  HasPendingUsage: Boolean;
+  Typ, DTyp, Frag, Stop, ErrCode, ErrMsg: string;
   ChunkOk: Boolean;
+  ChunkUsage: TTokenUsage;
+  D: TStreamDelta;
 begin
-  Result := False;
-  Err := '';
-  Acc := nil;
-  N := 0;
-  PendingStop := frStop;
-  HasPendingUsage := False;
-  PendingUsage := EmptyUsage;
-  CurToolId := '';
-  CurToolName := '';
-  CurToolArgsB := MakeStringBuilder(256);
-  Payloads := ParseSSEDataPayloads(Body);
-  for I := 0 to High(Payloads) do
+  Result := True;
+  Doc := JsonParse(APayload);
+  if Doc.HasError then
   begin
-    Doc := JsonParse(Payloads[I]);
-    if Doc.HasError then
+    FErr := 'anthropic sse json error';
+    SynthError('protocol_malformed', FErr);
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  Typ := ViewToStr(Root.ObjectGet('type').AsStr);
+  if Typ = 'message_start' then
+  begin
+    { message.usage 常带 input/cache；与 message_delta 右偏合并 }
+    Msg := Root.ObjectGet('message');
+    if Msg.IsObject then
     begin
-      Err := 'anthropic sse json error';
-      Exit;
-    end;
-    Root := Doc.Root;
-    if not Root.IsObject then
-      Continue;
-    Typ := ViewToStr(Root.ObjectGet('type').AsStr);
-    if Typ = 'message_start' then
-    begin
-      { message.usage 常带 input/cache；与 message_delta 右偏合并 }
-      Msg := Root.ObjectGet('message');
-      if Msg.IsObject then
-      begin
-        Usage := Msg.ObjectGet('usage');
-        ChunkOk := MapAnthropicUsage(Usage, ChunkUsage);
-        if ChunkOk then
-        begin
-          HasPendingUsage := MergeAnthropicUsage(PendingUsage, HasPendingUsage,
-            ChunkUsage, True, PendingUsage);
-        end;
-      end;
-    end
-    else if Typ = 'content_block_start' then
-    begin
-      Block := Root.ObjectGet('content_block');
-      if ViewToStr(Block.ObjectGet('type').AsStr) = 'tool_use' then
-      begin
-        CurToolId := ViewToStr(Block.ObjectGet('id').AsStr);
-        CurToolName := ViewToStr(Block.ObjectGet('name').AsStr);
-        CurToolArgsB.Clear;
-        D := EmptyStreamDelta;
-        D.Kind := sdkToolUseStart;
-        D.ToolId := CurToolId;
-        D.ToolName := CurToolName;
-        SetLength(Acc, N + 1);
-        Acc[N] := D;
-        Inc(N);
-      end;
-    end
-    else if Typ = 'content_block_delta' then
-    begin
-      Delta := Root.ObjectGet('delta');
-      DTyp := ViewToStr(Delta.ObjectGet('type').AsStr);
-      if DTyp = 'text_delta' then
-      begin
-        Frag := ViewToStr(Delta.ObjectGet('text').AsStr);
-        if Frag <> '' then
-        begin
-          D := EmptyStreamDelta;
-          D.Kind := sdkTextDelta;
-          D.Text := Frag;
-          SetLength(Acc, N + 1);
-          Acc[N] := D;
-          Inc(N);
-        end;
-      end
-      else if DTyp = 'thinking_delta' then
-      begin
-        Frag := ViewToStr(Delta.ObjectGet('thinking').AsStr);
-        if Frag <> '' then
-        begin
-          D := EmptyStreamDelta;
-          D.Kind := sdkThinkingDelta;
-          D.Text := Frag;
-          SetLength(Acc, N + 1);
-          Acc[N] := D;
-          Inc(N);
-        end;
-      end
-      else if DTyp = 'input_json_delta' then
-      begin
-        Frag := ViewToStr(Delta.ObjectGet('partial_json').AsStr);
-        if Frag <> '' then
-        begin
-          CurToolArgsB.AppendStr(Frag); { 累积；end 写入 ToolInput 供 Fold }
-          D := EmptyStreamDelta;
-          D.Kind := sdkToolUseDelta;
-          D.ToolId := CurToolId;
-          D.ToolName := CurToolName;
-          D.ToolArgsFrag := Frag;
-          SetLength(Acc, N + 1);
-          Acc[N] := D;
-          Inc(N);
-        end;
-      end;
-    end
-    else if Typ = 'content_block_stop' then
-    begin
-      if CurToolId <> '' then
-      begin
-        D := EmptyStreamDelta;
-        D.Kind := sdkToolUseEnd;
-        D.ToolId := CurToolId;
-        D.ToolName := CurToolName;
-        { FoldStreamDeltas 只信 ToolInput，不信 ToolArgsFrag }
-        if CurToolArgsB.Len > 0 then
-          D.ToolInput := TOwnedJson(CurToolArgsB.ToString)
-        else
-          D.ToolInput := TOwnedJson('{}');
-        SetLength(Acc, N + 1);
-        Acc[N] := D;
-        Inc(N);
-        CurToolId := '';
-        CurToolName := '';
-        CurToolArgsB.Clear;
-      end;
-    end
-    else if Typ = 'message_delta' then
-    begin
-      Delta := Root.ObjectGet('delta');
-      Stop := ViewToStr(Delta.ObjectGet('stop_reason').AsStr);
-      if Stop <> '' then
-        PendingStop := MapAnthropicStop(Stop);
-      Usage := Root.ObjectGet('usage');
+      Usage := Msg.ObjectGet('usage');
       ChunkOk := MapAnthropicUsage(Usage, ChunkUsage);
       if ChunkOk then
-        HasPendingUsage := MergeAnthropicUsage(PendingUsage, HasPendingUsage,
-          ChunkUsage, True, PendingUsage);
-    end
-    else if Typ = 'message_stop' then
-    begin
-      D := EmptyStreamDelta;
-      D.Kind := sdkMessageEnd;
-      D.FinishReason := PendingStop;
-      D.Done := True;
-      if HasPendingUsage then
       begin
-        D.HasUsage := True;
-        D.Usage := PendingUsage;
+        FHasPendingUsage := MergeAnthropicUsage(FPendingUsage, FHasPendingUsage,
+          ChunkUsage, True, FPendingUsage);
       end;
-      SetLength(Acc, N + 1);
-      Acc[N] := D;
-      Inc(N);
-    end
-    else if Typ = 'error' then
-    begin
-      { Anthropic stream error event → sdkError }
-      D := EmptyStreamDelta;
-      D.Kind := sdkError;
-      D.Done := True;
-      if Root.ObjectHas('error') then
-      begin
-        Block := Root.ObjectGet('error');
-        if Block.IsObject then
-        begin
-          D.ErrorCode := ViewToStr(Block.ObjectGet('type').AsStr);
-          D.ErrorMessage := ViewToStr(Block.ObjectGet('message').AsStr);
-        end
-        else if Block.IsStr then
-          D.ErrorMessage := ViewToStr(Block.AsStr);
-      end;
-      if D.ErrorMessage = '' then
-        D.ErrorMessage := ViewToStr(Root.ObjectGet('message').AsStr);
-      if D.ErrorCode = '' then
-        D.ErrorCode := 'anthropic_error';
-      if D.ErrorMessage = '' then
-        D.ErrorMessage := D.ErrorCode;
-      SetLength(Acc, N + 1);
-      Acc[N] := D;
-      Inc(N);
-      Err := D.ErrorMessage;
-      Result := True;
-      Exit;
     end;
-  end;
-  if N = 0 then
+  end
+  else if Typ = 'content_block_start' then
   begin
-    Err := 'anthropic sse produced no deltas';
-    Exit;
-  end;
-  if Acc[High(Acc)].Kind <> sdkMessageEnd then
+    Block := Root.ObjectGet('content_block');
+    if ViewToStr(Block.ObjectGet('type').AsStr) = 'tool_use' then
+    begin
+      FCurToolId := ViewToStr(Block.ObjectGet('id').AsStr);
+      FCurToolName := ViewToStr(Block.ObjectGet('name').AsStr);
+      FCurToolArgsB.Clear;
+      D := EmptyStreamDelta;
+      D.Kind := sdkToolUseStart;
+      D.ToolId := FCurToolId;
+      D.ToolName := FCurToolName;
+      Emit(D);
+    end;
+  end
+  else if Typ = 'content_block_delta' then
+  begin
+    Delta := Root.ObjectGet('delta');
+    DTyp := ViewToStr(Delta.ObjectGet('type').AsStr);
+    if DTyp = 'text_delta' then
+    begin
+      Frag := ViewToStr(Delta.ObjectGet('text').AsStr);
+      if Frag <> '' then
+      begin
+        D := EmptyStreamDelta;
+        D.Kind := sdkTextDelta;
+        D.Text := Frag;
+        Emit(D);
+      end;
+    end
+    else if DTyp = 'thinking_delta' then
+    begin
+      Frag := ViewToStr(Delta.ObjectGet('thinking').AsStr);
+      if Frag <> '' then
+      begin
+        D := EmptyStreamDelta;
+        D.Kind := sdkThinkingDelta;
+        D.Text := Frag;
+        Emit(D);
+      end;
+    end
+    else if DTyp = 'input_json_delta' then
+    begin
+      Frag := ViewToStr(Delta.ObjectGet('partial_json').AsStr);
+      if Frag <> '' then
+      begin
+        FCurToolArgsB.AppendStr(Frag); { 累积；end 写入 ToolInput 供 Fold }
+        D := EmptyStreamDelta;
+        D.Kind := sdkToolUseDelta;
+        D.ToolId := FCurToolId;
+        D.ToolName := FCurToolName;
+        D.ToolArgsFrag := Frag;
+        Emit(D);
+      end;
+    end;
+  end
+  else if Typ = 'content_block_stop' then
+  begin
+    if FCurToolId <> '' then
+    begin
+      D := EmptyStreamDelta;
+      D.Kind := sdkToolUseEnd;
+      D.ToolId := FCurToolId;
+      D.ToolName := FCurToolName;
+      { FoldStreamDeltas 只信 ToolInput，不信 ToolArgsFrag }
+      if FCurToolArgsB.Len > 0 then
+        D.ToolInput := TOwnedJson(FCurToolArgsB.ToString)
+      else
+        D.ToolInput := TOwnedJson('{}');
+      Emit(D);
+      FCurToolId := '';
+      FCurToolName := '';
+      FCurToolArgsB.Clear;
+    end;
+  end
+  else if Typ = 'message_delta' then
+  begin
+    Delta := Root.ObjectGet('delta');
+    Stop := ViewToStr(Delta.ObjectGet('stop_reason').AsStr);
+    if Stop <> '' then
+      FPendingStop := MapAnthropicStop(Stop);
+    Usage := Root.ObjectGet('usage');
+    ChunkOk := MapAnthropicUsage(Usage, ChunkUsage);
+    if ChunkOk then
+      FHasPendingUsage := MergeAnthropicUsage(FPendingUsage, FHasPendingUsage,
+        ChunkUsage, True, FPendingUsage);
+  end
+  else if Typ = 'message_stop' then
   begin
     D := EmptyStreamDelta;
     D.Kind := sdkMessageEnd;
-    D.FinishReason := PendingStop;
+    D.FinishReason := FPendingStop;
     D.Done := True;
-    if HasPendingUsage then
+    if FHasPendingUsage then
     begin
       D.HasUsage := True;
-      D.Usage := PendingUsage;
+      D.Usage := FPendingUsage;
     end;
+    Emit(D);
+  end
+  else if Typ = 'error' then
+  begin
+    { Anthropic stream error event → sdkError }
+    ErrCode := '';
+    ErrMsg := '';
+    if Root.ObjectHas('error') then
+    begin
+      Block := Root.ObjectGet('error');
+      if Block.IsObject then
+      begin
+        ErrCode := ViewToStr(Block.ObjectGet('type').AsStr);
+        ErrMsg := ViewToStr(Block.ObjectGet('message').AsStr);
+      end
+      else if Block.IsStr then
+        ErrMsg := ViewToStr(Block.AsStr);
+    end;
+    if ErrMsg = '' then
+      ErrMsg := ViewToStr(Root.ObjectGet('message').AsStr);
+    FErr := ErrMsg;
+    if FErr = '' then
+      FErr := ErrCode;
+    FStreamError := True;
+    SynthError(ErrCode, ErrMsg); { 兜底链与整包版一致 }
+    Exit(False);
+  end;
+end;
+
+procedure TAnthropicStreamMapper.Finish;
+var
+  D: TStreamDelta;
+begin
+  if FSealed then
+    Exit;
+  FSealed := True;
+  { 中止只封口；空流由委托层判失败（整包既有语义）。
+    anthropic usage 先于 message_stop → 无 openai 式扣帧，尾帧直接定稿。 }
+  if FStopped or (FCount = 0) then
+    Exit;
+  if FAll[FCount - 1].Kind <> sdkMessageEnd then
+  begin
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := FPendingStop;
+    D.Done := True;
+    if FHasPendingUsage then
+    begin
+      D.HasUsage := True;
+      D.Usage := FPendingUsage;
+    end;
+    Emit(D);
+  end;
+end;
+
+function TAnthropicStreamMapper.TakeNext(out Delta: TStreamDelta): Boolean;
+begin
+  if FReported < FCount then
+  begin
+    Delta := FAll[FReported];
+    Inc(FReported);
+    Result := True;
+  end
+  else
+  begin
+    Delta := EmptyStreamDelta;
+    Result := False;
+  end;
+end;
+
+constructor TAnthropicLSSECompletion.Create(const AReader: IReader);
+begin
+  inherited Create;
+  FReader := AReader;
+  FFeeder := TSSEFeeder.Create;
+  FMapper := TAnthropicStreamMapper.Create;
+  FFinished := False;
+  FCancelled := False;
+  FCancelEmitted := False;
+end;
+
+procedure TAnthropicLSSECompletion.FeedEvents(const Evs: TSSEventArray);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Evs) do
+  begin
+    { 防御一致：[DONE] 非 anthropic 协议尾（尾=message_stop/EOF），仅跳过 }
+    if IsSSEDonePayload(Evs[I].Data) then
+      Continue;
+    if not FMapper.Handle(Evs[I].Data) then
+    begin
+      FFinished := True; { 错误帧/json 错：sdkError 已入列，停止读 }
+      Break;
+    end;
+  end;
+end;
+
+function TAnthropicLSSECompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+var
+  Evs: TSSEventArray;
+  Buf: array[0..4095] of Byte;
+  S: string;
+  N: SizeInt;
+begin
+  { Cancel 语义与 TBufferedCompletion 一致：frCancelled 收束一次 }
+  if FCancelled then
+  begin
+    if FCancelEmitted then
+    begin
+      Delta := EmptyStreamDelta;
+      Exit(False);
+    end;
+    FCancelEmitted := True;
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frCancelled;
+    Delta.Done := True;
+    Exit(True);
+  end;
+
+  repeat
+    if FMapper.TakeNext(Delta) then
+      Exit(True);
+    if FFinished or (FReader = nil) then
+      Break;
+    N := SizeInt(FReader.Read(Buf[0], SizeOf(Buf)));
+    if N <= 0 then
+    begin
+      FReader := nil;
+      FFeeder.Finish(Evs);  { EOF 残余帧镜像 ParseSSE 语义 }
+      FeedEvents(Evs);
+      FMapper.Finish;       { EOF 缺 message_stop 时合成 end（幂等） }
+      FFinished := True;
+    end
+    else
+    begin
+      SetLength(S, N);
+      Move(Buf[0], S[1], N);
+      FFeeder.Feed(S, Evs);
+      FeedEvents(Evs);
+    end;
+  until False;
+  Delta := EmptyStreamDelta;
+  Result := False;
+end;
+
+procedure TAnthropicLSSECompletion.Cancel;
+begin
+  FCancelled := True;
+  FFinished := True;
+  FReader := nil;
+end;
+
+function ParseAnthropicSSE(const Body: string; out Acc: TStreamDeltaArray;
+  out Err: string): Boolean;
+var
+  M: TAnthropicStreamMapper;
+  Payloads: TSSEDataArray;
+  I, N: Integer;
+  D: TStreamDelta;
+begin
+  { K64：整包路径委托同一 mapper 引擎（与活流逐 delta 等价）。
+    error 帧 → StreamError=True（Result 保持 True，Acc 以 sdkError 收尾）；
+    chunk json 错 / 空流 → Result=False（既有语义）。 }
+  M := TAnthropicStreamMapper.Create;
+  Payloads := ParseSSEDataPayloads(Body);
+  Result := True;
+  for I := 0 to High(Payloads) do
+    if not M.Handle(Payloads[I]) then
+    begin
+      Result := M.StreamError;
+      Break;
+    end;
+  M.Finish;
+  Err := M.Err;
+  N := 0;
+  SetLength(Acc, 0);
+  while M.TakeNext(D) do
+  begin
     SetLength(Acc, N + 1);
     Acc[N] := D;
+    Inc(N);
   end;
-  Result := True;
+  M.Free;
+  if Result and (Length(Acc) = 0) then
+  begin
+    Result := False; { 空流：无任何 delta 即协议失败（既有门测锚定） }
+    if Err = '' then
+      Err := 'anthropic sse produced no deltas';
+  end;
 end;
 
 constructor TAnthropicMessagesProvider.Create(const AModel: string);
@@ -957,6 +1168,10 @@ var
   SavedStop: TStopSequences;
   SavedTopK: Integer;
   RetryMs: Int64;
+  ST: ILLMStreamTransport;
+  StStatus: Integer;
+  StReader: IReader;
+  StErr: string;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -979,6 +1194,18 @@ begin
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
+    { K64 真流式：transport 支持 OpenSSE 且开流 → 活读直通（与刀 63 openai 同构）。
+      Scripted/Mock transport 不挂 OpenSSE，自然落回缓冲路径（零回归）。
+      Retry-After：活流 v1 不转发响应头 → 取 -1（诚实缺口，见 http.OpenSSE）。 }
+    if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
+    begin
+      if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
+        raise ELLMError.CreateEx(lecTransport, StErr);
+      if StStatus <> 200 then
+        raise MapHttpStatusToLLMError(StStatus, DrainReaderText(StReader));
+      Result := TAnthropicLSSECompletion.Create(StReader);
+      Exit;
+    end;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status <> 200 then
     begin

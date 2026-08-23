@@ -3019,6 +3019,235 @@ begin
   CheckTrue(Raised, 'raised on live non-200');
 end;
 
+{ ── K64 真流式接线：anthropic 同构活流 ──────────────────────────────── }
+
+procedure TestK64LiveBufferedEquivalence;
+{ 同一 body：缓冲路径（Mock 整包）vs 活流路径（canned http OpenSSE）
+  排空 delta 序列逐项相等——mapper 单引擎端到端等价锚 }
+const
+  BodyBasic =
+    'data: {"type":"message_start","message":{"usage":{"input_tokens":7,"cache_read_input_tokens":2}}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"th"}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"He"}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"y"}}' + #10#10 +
+    'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}' + #10#10 +
+    'data: {"type":"message_stop"}' + #10#10;
+  BodyTools =
+    'data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather"}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"city\""}}' + #10#10 +
+    'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":":\"SF\"}"}}' + #10#10 +
+    'data: {"type":"content_block_stop"}' + #10#10 +
+    'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}' + #10#10 +
+    'data: {"type":"message_stop"}' + #10#10;
+
+  procedure RunPair(const ABody: string; ATag: string);
+  var
+    Mock: TMockLLMTransport;
+    CoreT: TCannedCoreHttpTransport;
+    P1, P2: TAnthropicMessagesProvider;
+    Msgs: array of TMessage;
+    Tools: array of TToolSpec;
+    D1, D2: specialize TArray<TStreamDelta>;
+  begin
+    Mock := TMockLLMTransport.Create;
+    Mock.EnqueueResponse(200, ABody, 'text/event-stream');
+    P1 := TAnthropicMessagesProvider.Create('claude-k64');
+    P1.SetAPIKey('sk');
+    P1.SetStream(True);
+    P1.SetTransport(Mock);
+
+    CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, ABody);
+    P2 := TAnthropicMessagesProvider.Create('claude-k64');
+    P2.SetAPIKey('sk');
+    P2.SetStream(True);
+    P2.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+    SetLength(Tools, 0);
+    D1 := DrainCompletion(P1.ChatCompletion(Msgs, Tools));
+    D2 := DrainCompletion(P2.ChatCompletion(Msgs, Tools));
+    CheckTrue(Length(D1) > 0, ATag + ': buffered nonempty');
+    CheckTrue(SameDeltas(D1, D2),
+      ATag + ': live == buffered (' + IntToStr(Length(D1)) + ' deltas)');
+  end;
+
+begin
+  RunPair(BodyBasic, 'basic+usage merge');
+  RunPair(BodyTools, 'tool_use block');
+end;
+
+procedure TestK64LiveIncrementalChunking;
+{ message_stop 帧切在块中间：首个 delta 吐出时未读尽全部段——边读边解证据 }
+var
+  ChunkT: TChunkedCoreHttpTransport;
+  P: TAnthropicMessagesProvider;
+  Comp: ILLMCompletion;
+  Fake: TFakeChunkReader;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+  CallsAtFirst: Integer;
+  Rest: specialize TArray<TStreamDelta>;
+  Segs: specialize TArray<string>;
+begin
+  { seg1 无空行（不完整帧）；seg2 补空行并开下一帧 }
+  SetLength(Segs, 4);
+  Segs[0] := 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}';
+  Segs[1] := #10#10 + 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}';
+  Segs[2] := #10#10;
+  Segs[3] := 'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}' + #10#10 +
+    'data: {"type":"message_stop"}' + #10#10;
+  ChunkT := TChunkedCoreHttpTransport.Create(HTTP_STATUS_OK, Segs);
+  P := TAnthropicMessagesProvider.Create('claude-k64-inc');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(ChunkT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Fake := ChunkT.LastReader as TFakeChunkReader;
+  CheckTrue(Fake <> nil, 'chunked reader installed');
+
+  CheckTrue(Comp.NextDelta(D), 'first delta available');
+  CheckEqual(Ord(sdkTextDelta), Ord(D.Kind), 'first is text');
+  CheckEqual('Hel', D.Text, 'cross-chunk frame intact');
+  CallsAtFirst := Fake.ReadCalls;
+  CheckTrue(CallsAtFirst < Length(Segs) + 1,
+    'incremental: first delta after ' + IntToStr(CallsAtFirst) +
+    ' reads, not whole body (' + IntToStr(Length(Segs)) + ' segs)');
+
+  SetLength(Rest, 0);
+  while Comp.NextDelta(D) do
+  begin
+    SetLength(Rest, Length(Rest) + 1);
+    Rest[High(Rest)] := D;
+  end;
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'lo + end remain');
+  CheckEqual('lo', Rest[0].Text, 'second text chunk');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Rest[High(Rest)].Kind), 'ends with message_end');
+  CheckTrue(Rest[High(Rest)].HasUsage, 'usage from message_delta carried');
+end;
+
+procedure TestK64LiveEofSynthesizesEnd;
+{ 无 message_stop 流尽（EOF）：feeder 冲残余帧 + mapper 合成 message_end }
+var
+  CoreT: TCannedCoreHttpTransport;
+  P: TAnthropicMessagesProvider;
+  Comp: ILLMCompletion;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+const
+  Body =
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"tail"}}' + #10#10;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, Body);
+  P := TAnthropicMessagesProvider.Create('claude-k64-eof');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+
+  CheckTrue(Comp.NextDelta(D), 'text delta delivered');
+  CheckTrue((D.Kind = sdkTextDelta) and (D.Text = 'tail'), 'tail text intact');
+
+  CheckTrue(Comp.NextDelta(D), 'synthesized end at EOF');
+  CheckEqual(Ord(sdkMessageEnd), Ord(D.Kind), 'EOF synthesizes message_end');
+  CheckTrue(D.Done, 'end is Done');
+  CheckEqual(Ord(frStop), Ord(D.FinishReason), 'frStop fallback');
+
+  CheckTrue(not Comp.NextDelta(D), 'stream closed after synthesized end');
+end;
+
+procedure TestK64LiveMidStreamError;
+{ 活流语义偏差（已记录）：错误帧不 raise，sdkError 流内收束后 False }
+var
+  CoreT: TCannedCoreHttpTransport;
+  P: TAnthropicMessagesProvider;
+  Comp: ILLMCompletion;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+const
+  Body =
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"part"}}' + #10#10 +
+    'data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}' + #10#10;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, Body);
+  P := TAnthropicMessagesProvider.Create('claude-k64-err');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools); { 不 raise（缓冲路径此处 raise） }
+
+  CheckTrue(Comp.NextDelta(D), 'partial content still delivered');
+  CheckEqual(Ord(sdkTextDelta), Ord(D.Kind), 'text first');
+  CheckEqual('part', D.Text, 'partial intact');
+
+  CheckTrue(Comp.NextDelta(D), 'error event surfaces as delta');
+  CheckEqual(Ord(sdkError), Ord(D.Kind), 'sdkError kind');
+  CheckTrue(D.Done, 'error closes stream');
+  CheckEqual('overloaded_error', D.ErrorCode, 'wire error type');
+  CheckEqual('Overloaded', D.ErrorMessage, 'wire error message');
+
+  CheckTrue(not Comp.NextDelta(D), 'stream ends after error');
+end;
+
+procedure TestK64BufferedEmptyStreamFails;
+{ 空流（无任何 delta）：整包语义保持 Result=False + 明确 Err }
+var
+  Acc: TStreamDeltaArray;
+  Err: string;
+  Ok: Boolean;
+begin
+  Ok := ParseAnthropicSSE('', Acc, Err);
+  CheckTrue(not Ok, 'empty stream fails');
+  CheckEqual('anthropic sse produced no deltas', Err, 'empty stream error text');
+end;
+
+procedure TestK64LiveNon200MapsToLLMError;
+{ 活流非 200：读尽 body 走状态映射；Retry-After 头 v1 不转发 → -1 }
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  P: TAnthropicMessagesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(500, '{"type":"error","message":"boom"}');
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  P := TAnthropicMessagesProvider.Create('claude-k64-500');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(HttpT);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecTransport), Ord(E.Code), '500 → lecTransport');
+      CheckTrue(Pos('HTTP 500', E.Message) > 0, 'status in message');
+      CheckTrue(Pos('boom', E.Message) > 0, 'body drained into message');
+      CheckEqual(Int64(-1), E.RetryAfterMs, 'live v1: no retry header');
+    end;
+  end;
+  CheckTrue(Raised, 'raised on live non-200');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -3096,6 +3325,12 @@ begin
   T.Test('K63 live mid-stream error', @TestK63LiveMidStreamError);
   T.Test('K63 live non-200 maps to LLM error', @TestK63LiveNon200MapsToLLMError);
   T.Test('K63 live EOF synthesizes end', @TestK63LiveEofSynthesizesEnd);
+  T.Test('K64 live == buffered equivalence', @TestK64LiveBufferedEquivalence);
+  T.Test('K64 live incremental chunking', @TestK64LiveIncrementalChunking);
+  T.Test('K64 live EOF synthesizes end', @TestK64LiveEofSynthesizesEnd);
+  T.Test('K64 live mid-stream error', @TestK64LiveMidStreamError);
+  T.Test('K64 live non-200 maps to LLM error', @TestK64LiveNon200MapsToLLMError);
+  T.Test('K64 buffered empty stream fails', @TestK64BufferedEmptyStreamFails);
   if not T.Run then
     Halt(1);
 end.
