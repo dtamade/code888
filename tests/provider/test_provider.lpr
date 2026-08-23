@@ -9,6 +9,7 @@ program test_provider;
 uses
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.io.intf,
   code888.protocol,
   code888.provider,
   code888.provider.fake,
@@ -24,6 +25,8 @@ uses
   code888.session,
   nextpas.core.http.base,
   nextpas.core.http.intf,
+  nextpas.core.http.headers,
+  nextpas.core.http.message,
   nextpas.core.fs,
   nextpas.core.git,
   code888.workspace.permission;
@@ -2595,6 +2598,427 @@ begin
     'no multimodal blocks for plain text');
 end;
 
+{ ── K63 真流式接线：活读 transport + openai 增量消费 ────────────────── }
+
+type
+  { 分段释放 reader：每段一次 Read 取走，ReadCalls 计数证增量泵 }
+  TFakeChunkReader = class(TInterfacedObject, IReader)
+  private
+    FSegs: specialize TArray<string>;
+    FNext: Integer;
+    FReadCalls: Integer;
+  public
+    constructor Create(const ASegs: specialize TArray<string>);
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+    property ReadCalls: Integer read FReadCalls;
+  end;
+
+  { core IHttpTransport：响应体 = 自定义分段 reader（NewResponse IReader 重载） }
+  TChunkedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
+  private
+    FStatus: THttpStatus;
+    FSegs: specialize TArray<string>;
+    FLastReader: IReader;
+  public
+    constructor Create(AStatus: THttpStatus; const ASegs: specialize TArray<string>);
+    function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+    property LastReader: IReader read FLastReader;
+  end;
+
+constructor TFakeChunkReader.Create(const ASegs: specialize TArray<string>);
+var
+  I: Integer;
+begin
+  inherited Create;
+  SetLength(FSegs, Length(ASegs));
+  for I := 0 to High(ASegs) do
+    FSegs[I] := ASegs[I];
+  FNext := 0;
+  FReadCalls := 0;
+end;
+
+function TFakeChunkReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+var
+  S: string;
+begin
+  Inc(FReadCalls);
+  Result := 0;
+  if FNext > High(FSegs) then
+    Exit;
+  S := FSegs[FNext];
+  Inc(FNext);
+  Result := SizeUInt(Length(S));
+  if (Length(S) > 0) and (SizeUInt(Length(S)) <= ACount) then
+    Move(S[1], ABuf, Length(S))
+  else
+    Result := 0; { 门测段远小于 buffer，不触此分支 }
+end;
+
+constructor TChunkedCoreHttpTransport.Create(AStatus: THttpStatus;
+  const ASegs: specialize TArray<string>);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FStatus := AStatus;
+  SetLength(FSegs, Length(ASegs));
+  for I := 0 to High(ASegs) do
+    FSegs[I] := ASegs[I];
+  FLastReader := nil;
+end;
+
+function TChunkedCoreHttpTransport.RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+begin
+  FLastReader := TFakeChunkReader.Create(FSegs);
+  Result := NewResponse(FStatus, NewHttpHeaders, FLastReader);
+end;
+
+function ReadReaderAll(const R: IReader): string;
+var
+  Buf: array[0..4095] of Byte;
+  N: SizeInt;
+  S: string;
+begin
+  Result := '';
+  if R = nil then
+    Exit;
+  repeat
+    N := SizeInt(R.Read(Buf[0], SizeOf(Buf)));
+    if N <= 0 then
+      Break;
+    SetLength(S, N);
+    Move(Buf[0], S[1], N);
+    Result := Result + S;
+  until False;
+end;
+
+function SameDeltaRec(const A, B: TStreamDelta): Boolean;
+begin
+  Result :=
+    (A.Kind = B.Kind) and (A.BlockId = B.BlockId) and (A.Text = B.Text) and
+    (A.ToolId = B.ToolId) and (A.ToolName = B.ToolName) and
+    (A.ToolIndex = B.ToolIndex) and (A.ToolArgsFrag = B.ToolArgsFrag) and
+    (A.ToolInput = B.ToolInput) and (A.FinishReason = B.FinishReason) and
+    (A.HasUsage = B.HasUsage) and (A.Done = B.Done) and
+    (A.ErrorCode = B.ErrorCode) and (A.ErrorMessage = B.ErrorMessage) and
+    (A.Usage.InputTokens = B.Usage.InputTokens) and
+    (A.Usage.OutputTokens = B.Usage.OutputTokens) and
+    (A.Usage.TotalTokens = B.Usage.TotalTokens) and
+    (A.Usage.CacheReadInputTokens = B.Usage.CacheReadInputTokens);
+end;
+
+function SameDeltas(const A, B: specialize TArray<TStreamDelta>): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if Length(A) <> Length(B) then
+    Exit;
+  for I := 0 to High(A) do
+    if not SameDeltaRec(A[I], B[I]) then
+      Exit;
+  Result := True;
+end;
+
+procedure TestK63OpenSSECanned;
+{ THttpLLMTransport 挂 ILLMStreamTransport：OpenSSE 直通 status+活体 }
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+const
+  Body = 'data: {"x":1}' + #10#10 + 'data: [DONE]' + #10#10;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, Body);
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport; { QueryInterface 命中 }
+  CheckTrue(ST <> nil, 'transport exposes ILLMStreamTransport');
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  CheckTrue(Ok, 'opensse ok: ' + Er);
+  CheckEqual(200, Status, 'status passthrough');
+  CheckTrue(Rd <> nil, 'live reader handed out');
+  CheckEqual(Body, ReadReaderAll(Rd), 'body intact via reader');
+end;
+
+procedure TestK63LiveBufferedEquivalence;
+{ 同一 body：缓冲路径（Mock 整包）vs 活流路径（canned http OpenSSE）
+  排空 delta 序列必须逐项相等——单引擎 mapper 的端到端等价锚 }
+const
+  BodyBasic =
+    'data: {"choices":[{"delta":{"content":"Hel"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"content":"lo"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' + #10#10 +
+    'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":2,"total_tokens":13}}' + #10#10 +
+    'data: [DONE]' + #10#10;
+  BodyTools =
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"get_weather","arguments":""}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_b","function":{"name":"get_time","arguments":"{\"tz\""}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":":\"SF\"}"}}]}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}' + #10#10 +
+    'data: [DONE]' + #10#10;
+
+  procedure RunPair(const ABody: string; ATag: string);
+  var
+    Mock: TMockLLMTransport;
+    CoreT: TCannedCoreHttpTransport;
+    P1, P2: TOpenAICompatProvider;
+    Msgs: array of TMessage;
+    Tools: array of TToolSpec;
+    D1, D2: specialize TArray<TStreamDelta>;
+  begin
+    Mock := TMockLLMTransport.Create;
+    Mock.EnqueueResponse(200, ABody, 'text/event-stream');
+    P1 := TOpenAICompatProvider.Create('gpt-k63');
+    P1.SetAPIKey('sk');
+    P1.SetStream(True);
+    P1.SetTransport(Mock);
+
+    CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, ABody);
+    P2 := TOpenAICompatProvider.Create('gpt-k63');
+    P2.SetAPIKey('sk');
+    P2.SetStream(True);
+    P2.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+    SetLength(Tools, 0);
+    D1 := DrainCompletion(P1.ChatCompletion(Msgs, Tools));
+    D2 := DrainCompletion(P2.ChatCompletion(Msgs, Tools));
+    CheckTrue(Length(D1) > 0, ATag + ': buffered nonempty');
+    CheckTrue(SameDeltas(D1, D2),
+      ATag + ': live == buffered (' + IntToStr(Length(D1)) + ' deltas)');
+  end;
+
+begin
+  RunPair(BodyBasic, 'basic+usage-tail');
+  RunPair(BodyTools, 'two tool buckets');
+end;
+
+procedure TestK63LiveIncrementalChunking;
+{ 帧被切在块中间：首个 delta 吐出时未读尽全部段——边读边解证据 }
+var
+  ChunkT: TChunkedCoreHttpTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Fake: TFakeChunkReader;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+  CallsAtFirst: Integer;
+  Rest: specialize TArray<TStreamDelta>;
+  Segs: specialize TArray<string>;
+begin
+  { seg1 无空行（不完整帧）；seg2 才补上空行并开第二帧 }
+  SetLength(Segs, 5);
+  Segs[0] := 'data: {"choices":[{"delta":{"content":"Hel"}}]}';
+  Segs[1] := #10#10 + 'data: {"choices":[{"delta":{"content":"lo"}}]}';
+  Segs[2] := #10#10;
+  Segs[3] := 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' + #10#10;
+  Segs[4] := 'data: [DONE]' + #10#10;
+  ChunkT := TChunkedCoreHttpTransport.Create(HTTP_STATUS_OK, Segs);
+  P := TOpenAICompatProvider.Create('gpt-k63-inc');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(ChunkT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Fake := ChunkT.LastReader as TFakeChunkReader;
+  CheckTrue(Fake <> nil, 'chunked reader installed');
+
+  CheckTrue(Comp.NextDelta(D), 'first delta available');
+  CheckEqual(Ord(sdkTextDelta), Ord(D.Kind), 'first is text');
+  CheckEqual('Hel', D.Text, 'cross-chunk frame intact');
+  CallsAtFirst := Fake.ReadCalls;
+  CheckTrue(CallsAtFirst < Length(Segs) + 1,
+    'incremental: first delta after ' + IntToStr(CallsAtFirst) +
+    ' reads, not whole body (' + IntToStr(Length(Segs)) + ' segs)');
+
+  SetLength(Rest, 0);
+  while Comp.NextDelta(D) do
+  begin
+    SetLength(Rest, Length(Rest) + 1);
+    Rest[High(Rest)] := D;
+  end;
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'lo + end remain');
+  CheckEqual('lo', Rest[0].Text, 'second text chunk');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Rest[High(Rest)].Kind), 'ends with message_end');
+end;
+
+procedure TestK63LiveUsageHoldBack;
+{ include_usage 尾包：finish 帧与 usage 包分处不同块——扣帧规则下，
+  观察者拿到的 message_end 必须已带回填 usage（与整包一致） }
+var
+  ChunkT: TChunkedCoreHttpTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Acc: specialize TArray<TStreamDelta>;
+  D: TStreamDelta;
+  I, EndCount: Integer;
+  EndD: TStreamDelta;
+  Segs: specialize TArray<string>;
+const
+  SegText = 'data: {"choices":[{"delta":{"content":"hi"}}]}' + #10#10;
+  SegFinish = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' + #10#10;
+  SegUsage = 'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":2,"total_tokens":13}}' + #10#10 +
+    'data: [DONE]' + #10#10;
+begin
+  { finish 帧单独一块：不扣帧时观察者会在此块边界收到无 usage 的 end }
+  SetLength(Segs, 3);
+  Segs[0] := SegText;
+  Segs[1] := SegFinish;
+  Segs[2] := SegUsage;
+  ChunkT := TChunkedCoreHttpTransport.Create(HTTP_STATUS_OK, Segs);
+  P := TOpenAICompatProvider.Create('gpt-k63-hold');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(ChunkT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  SetLength(Acc, 0);
+  while Comp.NextDelta(D) do
+  begin
+    SetLength(Acc, Length(Acc) + 1);
+    Acc[High(Acc)] := D;
+  end;
+  EndCount := 0;
+  EndD := EmptyStreamDelta;
+  for I := 0 to High(Acc) do
+    if Acc[I].Kind = sdkMessageEnd then
+    begin
+      Inc(EndCount);
+      EndD := Acc[I];
+    end;
+  CheckEqual(Int64(1), Int64(EndCount), 'exactly one message_end (hold-back)');
+  CheckTrue(EndD.HasUsage,
+    'include_usage backfill reached the observer (hold-back held the tail)');
+  CheckEqual(Int64(11), EndD.Usage.InputTokens, 'in');
+  CheckEqual(Int64(2), EndD.Usage.OutputTokens, 'out');
+  CheckEqual(Int64(13), EndD.Usage.TotalTokens, 'tot');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Acc[High(Acc)].Kind), 'last frame is message_end');
+end;
+
+procedure TestK63LiveEofSynthesizesEnd;
+{ 无 [DONE] 流尽（EOF）：feeder 冲残余帧 + mapper 合成 message_end }
+var
+  CoreT: TCannedCoreHttpTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+  GotText: Boolean;
+const
+  Body = 'data: {"choices":[{"delta":{"content":"tail"}}]}' + #10#10;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, Body);
+  P := TOpenAICompatProvider.Create('gpt-k63-eof');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+
+  CheckTrue(Comp.NextDelta(D), 'text delta delivered');
+  GotText := (D.Kind = sdkTextDelta) and (D.Text = 'tail');
+  CheckTrue(GotText, 'tail text intact');
+
+  CheckTrue(Comp.NextDelta(D), 'synthesized end at EOF');
+  CheckEqual(Ord(sdkMessageEnd), Ord(D.Kind), 'EOF synthesizes message_end');
+  CheckTrue(D.Done, 'end is Done');
+  CheckEqual(Ord(frStop), Ord(D.FinishReason), 'frStop fallback');
+
+  CheckTrue(not Comp.NextDelta(D), 'stream closed after synthesized end');
+end;
+
+procedure TestK63LiveMidStreamError;
+{ 活流语义偏差（已记录）：错误帧不 raise，sdkError 流内收束后 False }
+var
+  CoreT: TCannedCoreHttpTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+const
+  Body =
+    'data: {"choices":[{"delta":{"content":"partial"}}]}' + #10#10 +
+    'data: {"error":{"message":"server overloaded","type":"server_error"}}' + #10#10 +
+    'data: [DONE]' + #10#10;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, Body);
+  P := TOpenAICompatProvider.Create('gpt-k63-err');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools); { 不 raise（缓冲路径此处 raise） }
+
+  CheckTrue(Comp.NextDelta(D), 'partial content still delivered');
+  CheckEqual(Ord(sdkTextDelta), Ord(D.Kind), 'text first');
+  CheckEqual('partial', D.Text, 'partial intact');
+
+  CheckTrue(Comp.NextDelta(D), 'error frame surfaces as delta');
+  CheckEqual(Ord(sdkError), Ord(D.Kind), 'sdkError kind');
+  CheckTrue(D.Done, 'error closes stream');
+  CheckEqual('server overloaded', D.ErrorMessage, 'wire error message');
+
+  CheckTrue(not Comp.NextDelta(D), 'stream ends after error');
+end;
+
+procedure TestK63LiveNon200MapsToLLMError;
+{ 活流非 200：读尽 body 走状态映射；Retry-After 头 v1 不转发 → -1 }
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(500, '{"error":"boom"}');
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  P := TOpenAICompatProvider.Create('gpt-k63-500');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(HttpT);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecTransport), Ord(E.Code), '500 → lecTransport');
+      CheckTrue(Pos('HTTP 500', E.Message) > 0, 'status in message');
+      CheckTrue(Pos('boom', E.Message) > 0, 'body drained into message');
+      CheckEqual(Int64(-1), E.RetryAfterMs, 'live v1: no retry header');
+    end;
+  end;
+  CheckTrue(Raised, 'raised on live non-200');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -2665,6 +3089,13 @@ begin
   T.Test('Anthropic bad image uri skipped (k56)', @TestAnthropicImageBadUriSkipped);
   T.Test('OpenAI image content array (k56)', @TestOpenAIImageContentArray);
   T.Test('OpenAI text-only stays string (k56)', @TestOpenAITextOnlyStaysString);
+  T.Test('K63 transport OpenSSE canned', @TestK63OpenSSECanned);
+  T.Test('K63 live == buffered equivalence', @TestK63LiveBufferedEquivalence);
+  T.Test('K63 live incremental chunking', @TestK63LiveIncrementalChunking);
+  T.Test('K63 live usage hold-back', @TestK63LiveUsageHoldBack);
+  T.Test('K63 live mid-stream error', @TestK63LiveMidStreamError);
+  T.Test('K63 live non-200 maps to LLM error', @TestK63LiveNon200MapsToLLMError);
+  T.Test('K63 live EOF synthesizes end', @TestK63LiveEofSynthesizesEnd);
   if not T.Run then
     Halt(1);
 end.

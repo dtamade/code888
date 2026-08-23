@@ -111,6 +111,10 @@ procedure EnsureOpenAICompatRegistered(const AModel: string = 'gpt-4o-mini');
 
 implementation
 
+uses
+  nextpas.core.http.sse,
+  nextpas.core.io.intf;
+
 type
   TToolBucket = record
     Index: Integer;
@@ -122,6 +126,65 @@ type
     Ended: Boolean;
   end;
   TToolBucketArray = array of TToolBucket;
+
+type
+  { K63 真流式：SSE payload → StreamDelta 单引擎。整包 ParseOpenAISSE 与
+    活流 TOPenAILSSECompletion 共用，保证两路逐 delta 等价。
+    扣帧规则：message_end 落定后可能仍被 include_usage 尾包回填 usage，
+    Finish 定稿前 TakeNext 不吐该尾帧——活流观察者看到的 usage 与整包一致。
+    Handle False = 流中止（mid-stream error 帧 → sdkError 已入列；
+    chunk json 错 → 合成 sdkError）。中止后 Finish 只封口不合成 end，
+    与整包版 error 帧 Exit 语义对齐。
+    锚三家：codex codex-api / grok-build sampler eventsource_stream、
+    opencode tool-stream.ts 均 chunk 消费，无一家整包缓冲。 }
+  TOPenAIStreamMapper = class
+  private
+    FBuckets: TToolBucketArray;
+    FSawEnd: Boolean;
+    FPendingUsage: TTokenUsage;
+    FHasPendingUsage: Boolean;
+    FPendingFinish: TFinishReason;
+    FHasPendingFinish: Boolean;
+    FAll: TStreamDeltaArray;
+    FCount: Integer;
+    FReported: Integer;
+    FHoldTail: Boolean;   { 尾帧 message_end 暂扣待 include_usage 回填 }
+    FErr: string;
+    FStopped: Boolean;    { Handle False 后置位；Finish 不再合成 }
+    FSealed: Boolean;
+    FStreamError: Boolean;{ True=error 帧中止（整包 Result=True）；False=json 错 }
+    procedure SynthError(const ACode, AMsg: string);
+    procedure Emit(const D: TStreamDelta);
+  public
+    constructor Create;
+    { 喂一个 data payload（JSON 文本）；False = 流应中止 }
+    function Handle(const APayload: string): Boolean;
+    { EOF / [DONE] 收束：合成缺失 end、回填 usage；幂等 }
+    procedure Finish;
+    { 取走已定稿前缀的下一个 delta；无货返回 False }
+    function TakeNext(out Delta: TStreamDelta): Boolean;
+    property Err: string read FErr;
+    property StreamError: Boolean read FStreamError;
+  end;
+
+  { K63 活流 completion：feeder+reader+mapper 泵。边读边解、逐 delta 吐出；
+    Cancel 语义与 TBufferedCompletion 一致（frCancelled 收束一次）。
+    语义偏差（已记录）：mid-stream 错误缓冲版走 raise，活流版以 sdkError
+    delta 收束后 False——观察者可先收到部分内容再收错误。 }
+  TOPenAILSSECompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FReader: IReader;
+    FFeeder: TSSEFeeder;
+    FMapper: TOPenAIStreamMapper;
+    FFinished: Boolean;      { EOF / [DONE] / 错误后不再读 reader }
+    FCancelled: Boolean;
+    FCancelEmitted: Boolean;
+    procedure FeedEvents(const Evs: TSSEventArray);
+  public
+    constructor Create(const AReader: IReader);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
 
 function MessageHasToolUse(const M: TMessage): Boolean;
 var
@@ -685,205 +748,385 @@ begin
   end;
 end;
 
-function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
-  out Err: string): Boolean;
+{ ---- K63 TOPenAIStreamMapper ---- }
+
+constructor TOPenAIStreamMapper.Create;
+begin
+  inherited Create;
+  FBuckets := nil;
+  FSawEnd := False;
+  FPendingUsage := EmptyUsage;
+  FHasPendingUsage := False;
+  FPendingFinish := frStop;
+  FHasPendingFinish := False;
+  FAll := nil;
+  FCount := 0;
+  FReported := 0;
+  FHoldTail := False;
+  FErr := '';
+  FStopped := False;
+  FSealed := False;
+  FStreamError := False;
+end;
+
+procedure TOPenAIStreamMapper.Emit(const D: TStreamDelta);
+begin
+  SetLength(FAll, FCount + 1);
+  FAll[FCount] := D;
+  Inc(FCount);
+  FHoldTail := False; { 新帧入列后旧尾不再可能回填 }
+end;
+
+procedure TOPenAIStreamMapper.SynthError(const ACode, AMsg: string);
 var
-  Payloads: TSSEDataArray;
-  I, J, N, Bi, TIdx: Integer;
+  D: TStreamDelta;
+begin
+  D := EmptyStreamDelta;
+  D.Kind := sdkError;
+  D.ErrorCode := ACode;
+  if D.ErrorCode = '' then
+    D.ErrorCode := 'openai_error';
+  D.ErrorMessage := AMsg;
+  D.Done := True;
+  Emit(D);
+  FHoldTail := False; { 错误帧即流尾，立即可吐 }
+  FStopped := True;
+end;
+
+function TOPenAIStreamMapper.Handle(const APayload: string): Boolean;
+var
   Doc: IJsonDocument;
   Root, Choices, Choice, Delta, Usage, TCalls, TC, Fn: TJsonValue;
   Frag, Reason, Tid, TName, TArgs, ErrCode, ErrMsg: string;
+  J, Bi, TIdx: Integer;
   D: TStreamDelta;
-  SawEnd: Boolean;
-  Buckets: TToolBucketArray;
-  PendingUsage: TTokenUsage;
-  HasPendingUsage: Boolean;
-  PendingFinish: TFinishReason;
-  HasPendingFinish: Boolean;
   ChunkUsage: TTokenUsage;
 begin
-  Result := False;
-  Err := '';
-  Acc := nil;
-  N := 0;
-  SawEnd := False;
-  Buckets := nil;
-  HasPendingUsage := False;
-  PendingUsage := EmptyUsage;
-  HasPendingFinish := False;
-  PendingFinish := frStop;
-  Payloads := ParseSSEDataPayloads(Body);
-  for I := 0 to High(Payloads) do
+  Result := True;
+  Doc := JsonParse(APayload);
+  if Doc.HasError then
   begin
-    Doc := JsonParse(Payloads[I]);
-    if Doc.HasError then
-    begin
-      Err := 'openai sse chunk json error';
-      Exit;
-    end;
-    Root := Doc.Root;
-    if not Root.IsObject then
-      Continue;
-    { mid-stream error 帧 → sdkError（对标 opencode / 官方 error object） }
-    if ExtractOpenAIErrorFields(Root, ErrCode, ErrMsg) then
+    FErr := 'openai sse chunk json error';
+    SynthError('protocol_malformed', FErr);
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  { mid-stream error 帧 → sdkError（对标 opencode / 官方 error object） }
+  if ExtractOpenAIErrorFields(Root, ErrCode, ErrMsg) then
+  begin
+    FErr := ErrMsg;
+    if FErr = '' then
+      FErr := ErrCode;
+    FStreamError := True;
+    SynthError(ErrCode, ErrMsg);
+    Exit(False);
+  end;
+  { usage 可出现在任意 chunk（含 include_usage 尾包）；后写覆盖 }
+  Usage := Root.ObjectGet('usage');
+  if MapOpenAIUsage(Usage, ChunkUsage) then
+  begin
+    FPendingUsage := ChunkUsage;
+    FHasPendingUsage := True;
+  end;
+  Choices := Root.ObjectGet('choices');
+  if Choices.IsArray and (Choices.ArrayLen > 0) then
+  begin
+    Choice := Choices.ArrayGet(0);
+    Delta := Choice.ObjectGet('delta');
+    Frag := ViewToStr(Delta.ObjectGet('reasoning_content').AsStr);
+    if Frag <> '' then
     begin
       D := EmptyStreamDelta;
-      D.Kind := sdkError;
-      D.ErrorCode := ErrCode;
-      if D.ErrorCode = '' then
-        D.ErrorCode := 'openai_error';
-      D.ErrorMessage := ErrMsg;
-      D.Done := True;
-      SetLength(Acc, N + 1);
-      Acc[N] := D;
-      Inc(N);
-      Err := ErrMsg;
-      if Err = '' then
-        Err := ErrCode;
-      Result := True; { Acc 已含 error；调用方据此 raise / 展示 }
-      Exit;
+      D.Kind := sdkThinkingDelta;
+      D.Text := Frag;
+      Emit(D);
     end;
-    { usage 可出现在任意 chunk（含 include_usage 尾包）；后写覆盖 }
-    Usage := Root.ObjectGet('usage');
-    if MapOpenAIUsage(Usage, ChunkUsage) then
+    Frag := ViewToStr(Delta.ObjectGet('content').AsStr);
+    if Frag <> '' then
     begin
-      PendingUsage := ChunkUsage;
-      HasPendingUsage := True;
+      D := EmptyStreamDelta;
+      D.Kind := sdkTextDelta;
+      D.Text := Frag;
+      Emit(D);
     end;
-    Choices := Root.ObjectGet('choices');
-    if Choices.IsArray and (Choices.ArrayLen > 0) then
+    { tool_calls[] index buckets — 多 index 并行；拼装在适配器内，不执行 }
+    TCalls := Delta.ObjectGet('tool_calls');
+    if TCalls.IsArray then
     begin
-      Choice := Choices.ArrayGet(0);
-      Delta := Choice.ObjectGet('delta');
-      Frag := ViewToStr(Delta.ObjectGet('reasoning_content').AsStr);
-      if Frag <> '' then
+      for J := 0 to Integer(TCalls.ArrayLen) - 1 do
       begin
-        D := EmptyStreamDelta;
-        D.Kind := sdkThinkingDelta;
-        D.Text := Frag;
-        SetLength(Acc, N + 1);
-        Acc[N] := D;
-        Inc(N);
-      end;
-      Frag := ViewToStr(Delta.ObjectGet('content').AsStr);
-      if Frag <> '' then
-      begin
-        D := EmptyStreamDelta;
-        D.Kind := sdkTextDelta;
-        D.Text := Frag;
-        SetLength(Acc, N + 1);
-        Acc[N] := D;
-        Inc(N);
-      end;
-      { tool_calls[] index buckets — 多 index 并行；拼装在适配器内，不执行 }
-      TCalls := Delta.ObjectGet('tool_calls');
-      if TCalls.IsArray then
-      begin
-        for J := 0 to Integer(TCalls.ArrayLen) - 1 do
+        TC := TCalls.ArrayGet(UInt32(J));
+        if TC.ObjectHas('index') then
+          TIdx := Integer(TC.ObjectGet('index').AsInt)
+        else
+          TIdx := J;
+        Bi := FindOrAddBucket(FBuckets, TIdx);
+        Tid := ViewToStr(TC.ObjectGet('id').AsStr);
+        if Tid <> '' then
+          FBuckets[Bi].Id := Tid;
+        Fn := TC.ObjectGet('function');
+        TArgs := '';
+        if Fn.IsObject then
         begin
-          TC := TCalls.ArrayGet(UInt32(J));
-          if TC.ObjectHas('index') then
-            TIdx := Integer(TC.ObjectGet('index').AsInt)
-          else
-            TIdx := J;
-          Bi := FindOrAddBucket(Buckets, TIdx);
-          Tid := ViewToStr(TC.ObjectGet('id').AsStr);
-          if Tid <> '' then
-            Buckets[Bi].Id := Tid;
-          Fn := TC.ObjectGet('function');
-          TArgs := '';
-          if Fn.IsObject then
-          begin
-            TName := ViewToStr(Fn.ObjectGet('name').AsStr);
-            if TName <> '' then
-              Buckets[Bi].Name := TName;
-            TArgs := ViewToStr(Fn.ObjectGet('arguments').AsStr);
-            if TArgs <> '' then
-              Buckets[Bi].ArgsB.AppendStr(TArgs);
-          end;
-          if not Buckets[Bi].Started then
-          begin
-            if (Buckets[Bi].Id <> '') or (Buckets[Bi].Name <> '') then
-            begin
-              D := EmptyStreamDelta;
-              D.Kind := sdkToolUseStart;
-              D.ToolId := Buckets[Bi].Id;
-              D.ToolName := Buckets[Bi].Name;
-              D.ToolIndex := Buckets[Bi].Index;
-              SetLength(Acc, N + 1);
-              Acc[N] := D;
-              Inc(N);
-              Buckets[Bi].Started := True;
-            end;
-          end;
+          TName := ViewToStr(Fn.ObjectGet('name').AsStr);
+          if TName <> '' then
+            FBuckets[Bi].Name := TName;
+          TArgs := ViewToStr(Fn.ObjectGet('arguments').AsStr);
           if TArgs <> '' then
+            FBuckets[Bi].ArgsB.AppendStr(TArgs);
+        end;
+        if not FBuckets[Bi].Started then
+        begin
+          if (FBuckets[Bi].Id <> '') or (FBuckets[Bi].Name <> '') then
           begin
             D := EmptyStreamDelta;
-            D.Kind := sdkToolUseDelta;
-            D.ToolId := Buckets[Bi].Id;
-            D.ToolName := Buckets[Bi].Name;
-            D.ToolIndex := Buckets[Bi].Index;
-            D.ToolArgsFrag := TArgs;
-            SetLength(Acc, N + 1);
-            Acc[N] := D;
-            Inc(N);
+            D.Kind := sdkToolUseStart;
+            D.ToolId := FBuckets[Bi].Id;
+            D.ToolName := FBuckets[Bi].Name;
+            D.ToolIndex := FBuckets[Bi].Index;
+            Emit(D);
+            FBuckets[Bi].Started := True;
           end;
         end;
-      end;
-      Reason := ViewToStr(Choice.ObjectGet('finish_reason').AsStr);
-      if Reason <> '' then
-      begin
-        PendingFinish := MapOpenAIFinish(Reason);
-        HasPendingFinish := True;
-        FlushOpenToolBuckets(Acc, N, Buckets);
-        D := EmptyStreamDelta;
-        D.Kind := sdkMessageEnd;
-        D.FinishReason := PendingFinish;
-        D.Done := True;
-        if HasPendingUsage then
+        if TArgs <> '' then
         begin
-          D.HasUsage := True;
-          D.Usage := PendingUsage;
+          D := EmptyStreamDelta;
+          D.Kind := sdkToolUseDelta;
+          D.ToolId := FBuckets[Bi].Id;
+          D.ToolName := FBuckets[Bi].Name;
+          D.ToolIndex := FBuckets[Bi].Index;
+          D.ToolArgsFrag := TArgs;
+          Emit(D);
         end;
-        SetLength(Acc, N + 1);
-        Acc[N] := D;
-        Inc(N);
-        SawEnd := True;
       end;
-    end
-    else if HasPendingUsage and SawEnd and (N > 0) and
-      (Acc[N - 1].Kind = sdkMessageEnd) then
-    begin
-      { 尾包只有 usage（stream_options.include_usage）：回填 message_end }
-      Acc[N - 1].HasUsage := True;
-      Acc[N - 1].Usage := PendingUsage;
     end;
-  end;
-  if not SawEnd then
+    Reason := ViewToStr(Choice.ObjectGet('finish_reason').AsStr);
+    if Reason <> '' then
+    begin
+      FPendingFinish := MapOpenAIFinish(Reason);
+      FHasPendingFinish := True;
+      FlushOpenToolBuckets(FAll, FCount, FBuckets);
+      D := EmptyStreamDelta;
+      D.Kind := sdkMessageEnd;
+      D.FinishReason := FPendingFinish;
+      D.Done := True;
+      if FHasPendingUsage then
+      begin
+        D.HasUsage := True;
+        D.Usage := FPendingUsage;
+      end;
+      Emit(D);
+      { include_usage 尾包仍可能回填本帧 usage：暂扣待定稿 }
+      FHoldTail := True;
+      FSawEnd := True;
+    end;
+  end
+  else if FHasPendingUsage and FSawEnd and (FCount > 0) and
+    (FAll[FCount - 1].Kind = sdkMessageEnd) then
   begin
-    FlushOpenToolBuckets(Acc, N, Buckets);
+    { 尾包只有 usage（stream_options.include_usage）：回填暂扣的 message_end }
+    FAll[FCount - 1].HasUsage := True;
+    FAll[FCount - 1].Usage := FPendingUsage;
+  end;
+end;
+
+procedure TOPenAIStreamMapper.Finish;
+var
+  D: TStreamDelta;
+begin
+  if FSealed then
+    Exit;
+  FSealed := True;
+  if FStopped then
+    Exit; { 中止流不合成 end，与整包版 error 帧 Exit 语义对齐 }
+  if not FSawEnd then
+  begin
+    FlushOpenToolBuckets(FAll, FCount, FBuckets);
     D := EmptyStreamDelta;
     D.Kind := sdkMessageEnd;
-    if HasPendingFinish then
-      D.FinishReason := PendingFinish
+    if FHasPendingFinish then
+      D.FinishReason := FPendingFinish
     else
       D.FinishReason := frStop;
     D.Done := True;
-    if HasPendingUsage then
+    if FHasPendingUsage then
     begin
       D.HasUsage := True;
-      D.Usage := PendingUsage;
+      D.Usage := FPendingUsage;
     end;
+    Emit(D);
+  end
+  else if FHasPendingUsage and (FCount > 0) and (FAll[FCount - 1].Kind = sdkMessageEnd) and
+    (not FAll[FCount - 1].HasUsage) then
+  begin
+    FAll[FCount - 1].HasUsage := True;
+    FAll[FCount - 1].Usage := FPendingUsage;
+  end;
+  FHoldTail := False; { 定稿：含尾帧全部可吐 }
+end;
+
+function TOPenAIStreamMapper.TakeNext(out Delta: TStreamDelta): Boolean;
+var
+  Limit: Integer;
+begin
+  Limit := FCount;
+  if FHoldTail then
+    Dec(Limit);
+  if FReported < Limit then
+  begin
+    Delta := FAll[FReported];
+    Inc(FReported);
+    Result := True;
+  end
+  else
+  begin
+    Delta := EmptyStreamDelta;
+    Result := False;
+  end;
+end;
+
+{ ---- K63 TOPenAILSSECompletion ---- }
+
+constructor TOPenAILSSECompletion.Create(const AReader: IReader);
+begin
+  inherited Create;
+  FReader := AReader;
+  FFeeder := TSSEFeeder.Create;
+  FMapper := TOPenAIStreamMapper.Create;
+  FFinished := False;
+  FCancelled := False;
+  FCancelEmitted := False;
+end;
+
+procedure TOPenAILSSECompletion.FeedEvents(const Evs: TSSEventArray);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Evs) do
+  begin
+    if IsSSEDonePayload(Evs[I].Data) then
+    begin
+      FMapper.Finish;  { [DONE]=协议流尾：定稿，之后不再读 reader }
+      FFinished := True;
+      Break;
+    end;
+    if not FMapper.Handle(Evs[I].Data) then
+    begin
+      FFinished := True; { 错误帧/json 错：sdkError 已入列，停止读 }
+      Break;
+    end;
+  end;
+end;
+
+function TOPenAILSSECompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+var
+  Evs: TSSEventArray;
+  Buf: array[0..4095] of Byte;
+  S: string;
+  N: SizeInt;
+begin
+  { Cancel 语义与 TBufferedCompletion 一致：frCancelled 收束一次 }
+  if FCancelled then
+  begin
+    if FCancelEmitted then
+    begin
+      Delta := EmptyStreamDelta;
+      Exit(False);
+    end;
+    FCancelEmitted := True;
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frCancelled;
+    Delta.Done := True;
+    Exit(True);
+  end;
+
+  repeat
+    if FMapper.TakeNext(Delta) then
+      Exit(True);
+    if FFinished or (FReader = nil) then
+      Break;
+    N := SizeInt(FReader.Read(Buf[0], SizeOf(Buf)));
+    if N <= 0 then
+    begin
+      FReader := nil;
+      FFeeder.Finish(Evs);  { EOF 残余帧镜像 ParseSSE 语义 }
+      FeedEvents(Evs);
+      FMapper.Finish;       { 幂等；[DONE] 场景 FeedEvents 已调过 }
+      FFinished := True;
+    end
+    else
+    begin
+      SetLength(S, N);
+      Move(Buf[0], S[1], N);
+      FFeeder.Feed(S, Evs);
+      FeedEvents(Evs);
+    end;
+  until False;
+  Delta := EmptyStreamDelta;
+  Result := False;
+end;
+
+procedure TOPenAILSSECompletion.Cancel;
+begin
+  FCancelled := True;
+  FFinished := True;
+  FReader := nil;
+end;
+
+function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
+  out Err: string): Boolean;
+var
+  M: TOPenAIStreamMapper;
+  Payloads: TSSEDataArray;
+  I, N: Integer;
+  D: TStreamDelta;
+begin
+  { K63：整包路径委托同一 mapper 引擎（与活流逐 delta 等价）。
+    error 帧 → StreamError=True（Result 保持 True，Acc 以 sdkError 收尾，
+    调用方 AccHasSdkError raise）；chunk json 错 → Result=False（raise）。 }
+  M := TOPenAIStreamMapper.Create;
+  Payloads := ParseSSEDataPayloads(Body);
+  Result := True;
+  for I := 0 to High(Payloads) do
+    if not M.Handle(Payloads[I]) then
+    begin
+      Result := M.StreamError;
+      Break;
+    end;
+  M.Finish;
+  Err := M.Err;
+  N := 0;
+  SetLength(Acc, 0);
+  while M.TakeNext(D) do
+  begin
     SetLength(Acc, N + 1);
     Acc[N] := D;
-  end
-  else if HasPendingUsage and (N > 0) and (Acc[N - 1].Kind = sdkMessageEnd) and
-    (not Acc[N - 1].HasUsage) then
-  begin
-    Acc[N - 1].HasUsage := True;
-    Acc[N - 1].Usage := PendingUsage;
+    Inc(N);
   end;
-  Result := True;
+  M.Free;
+end;
+
+{ K63：读尽活 reader 为文本（非 200 错误详情用；与 http.ReadAllBody 同型） }
+function DrainReaderText(const R: IReader): string;
+var
+  Buf: array[0..4095] of Byte;
+  N: SizeInt;
+  B: IStringBuilder;
+begin
+  Result := '';
+  if R = nil then
+    Exit;
+  B := MakeStringBuilder(8192);
+  repeat
+    N := SizeInt(R.Read(Buf[0], SizeOf(Buf)));
+    if N <= 0 then
+      Break;
+    B.AppendView(TStringView.Create(@Buf[0], N));
+  until False;
+  Result := B.ToString;
 end;
 
 constructor TOpenAICompatProvider.Create(const AModel: string);
@@ -1075,6 +1318,10 @@ var
   SavedSeed: Int64;
   SavedFreq, SavedPres: Double;
   RetryMs: Int64;
+  ST: ILLMStreamTransport;
+  StStatus: Integer;
+  StReader: IReader;
+  StErr: string;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -1101,6 +1348,18 @@ begin
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
+    { K63 真流式：transport 支持 OpenSSE 且开流 → 活读直通，不经整包缓冲。
+      Scripted/Mock transport 不挂 OpenSSE，自然落回缓冲路径（既有测试零回归）。
+      Retry-After：活流 v1 不转发响应头 → 取 -1（诚实缺口，见 http.OpenSSE）。 }
+    if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
+    begin
+      if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
+        raise ELLMError.CreateEx(lecTransport, StErr);
+      if StStatus <> 200 then
+        raise MapHttpStatusToLLMError(StStatus, DrainReaderText(StReader));
+      Result := TOPenAILSSECompletion.Create(StReader);
+      Exit;
+    end;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status <> 200 then
     begin

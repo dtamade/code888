@@ -81,6 +81,9 @@ begin
     Base := GetEnv('CODE888_OPENAI_BASE_URL');
     if Base <> '' then
       Result.SetBaseURL(Base);
+    { K63 真流式开关：CODE888_OPENAI_STREAM=1 → SSE 活流出站（边读边解） }
+    if GetEnv('CODE888_OPENAI_STREAM') = '1' then
+      (Result as TOpenAICompatProvider).SetStream(True);
     Exit;
   end;
   if ProviderRegistered('fake') then

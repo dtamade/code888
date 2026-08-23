@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.io.intf,
   nextpas.core.text.conv,
   nextpas.core.time;
 
@@ -39,6 +40,26 @@ type
   ILLMTransport = interface
     ['{A7C88802-0D01-4F18-9B01-C0DE888F0101}']
     function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+  end;
+
+  { K63 真流式：SSE 活流出站面——实现方返回未读尽的响应体（IReader 逐块），
+    调用方边读边解（底座 TSSEFeeder）。OpenSSE False = 传输层失败（AErr）；
+    非 200 的状态语义由调用方处理（此时应读尽 ABody 作错误详情）。
+    锚三家：codex/grok-build eventsource_stream 字节流增量解码 }
+  ILLMStreamTransport = interface
+    ['{A7C88802-0D01-4F18-9B01-C0DE888F0163}']
+    function OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
+      out ABody: IReader; out AErr: string): Boolean;
+  end;
+
+  { K63：字符串内存 reader（canned 流式响应用；逐段搬运不拷贝整串） }
+  TStringLLMReader = class(TInterfacedObject, IReader)
+  private
+    FData: string;
+    FPos: Integer;
+  public
+    constructor Create(const AData: string);
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
   end;
 
   { 记录每次请求；按队列吐出 canned 响应（对标 wiremock / codex mock transport） }
@@ -210,6 +231,32 @@ begin
     Exit(Sec * 1000);
   end;
   { HTTP-date 形式：本模块不解析（无 SysUtils）；返回 -1 不臆造 }
+end;
+
+{ K63:TStringLLMReader —— canned SSE 的活读背板；Read 返回 0 = EOF }
+constructor TStringLLMReader.Create(const AData: string);
+begin
+  inherited Create;
+  FData := AData;
+  FPos := 1; { Pascal 字符串 1 基 }
+end;
+
+function TStringLLMReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+var
+  Remaining: Integer;
+  Take: Integer;
+begin
+  Result := 0;
+  Remaining := Length(FData) - FPos + 1;
+  if Remaining <= 0 then
+    Exit;
+  if SizeUInt(Remaining) <= ACount then
+    Take := Remaining
+  else
+    Take := Integer(ACount);
+  Move(FData[FPos], ABuf, Take);
+  Inc(FPos, Take);
+  Result := SizeUInt(Take);
 end;
 
 constructor TMockLLMTransport.Create;

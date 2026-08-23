@@ -22,14 +22,17 @@ uses
   code888.provider.transport;
 
 type
-  THttpLLMTransport = class(TInterfacedObject, ILLMTransport)
+  THttpLLMTransport = class(TInterfacedObject, ILLMTransport, ILLMStreamTransport)
   private
     FCore: IHttpTransport;
     FLastCoreUrl: string;
     FLastMethod: string;
+    function BuildRequest(const Req: TLLMHttpRequest): IHttpRequest;
   public
     constructor Create(const ACore: IHttpTransport);
     function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+    function OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
+      out ABody: IReader; out AErr: string): Boolean;
     property Core: IHttpTransport read FCore;
     property LastCoreUrl: string read FLastCoreUrl;
     property LastMethod: string read FLastMethod;
@@ -53,6 +56,29 @@ type
   end;
 
 implementation
+
+type
+  { K63:活读保活包装——持响应引用，防其析构（Destroy→Close）关掉底层流 }
+  TKeepAliveReader = class(TInterfacedObject, IReader)
+  private
+    FResp: IHttpResponse;
+    FInner: IReader;
+  public
+    constructor Create(const AResp: IHttpResponse; const AInner: IReader);
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+  end;
+
+constructor TKeepAliveReader.Create(const AResp: IHttpResponse; const AInner: IReader);
+begin
+  inherited Create;
+  FResp := AResp;
+  FInner := AInner;
+end;
+
+function TKeepAliveReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := FInner.Read(ABuf, ACount);
+end;
 
 function ReadAllBody(const ABody: IReader): string;
 var
@@ -82,23 +108,14 @@ begin
   FLastMethod := '';
 end;
 
-function THttpLLMTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+{ K63:RoundTrip / OpenSSE 共用的请求构造段抽取 }
+function THttpLLMTransport.BuildRequest(const Req: TLLMHttpRequest): IHttpRequest;
 var
   B: THttpRequestBuilder;
-  HttpReq: IHttpRequest;
-  HttpResp: IHttpResponse;
   I: Integer;
   Method: THttpMethod;
   CT: string;
 begin
-  Result := EmptyLLMResponse;
-  if FCore = nil then
-  begin
-    Result.Status := 500;
-    Result.Body := 'http transport: no IHttpTransport';
-    Result.ContentType := 'text/plain';
-    Exit;
-  end;
   if UpperCase(Req.Method) = 'GET' then
     Method := hmGet
   else
@@ -117,8 +134,24 @@ begin
     B := B.Header(Req.Headers[I].Name, Req.Headers[I].Value);
   end;
   B := B.Body(Req.Body);
-  HttpReq := B.Build;
+  Result := B.Build;
+end;
 
+function THttpLLMTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+var
+  HttpReq: IHttpRequest;
+  HttpResp: IHttpResponse;
+begin
+  Result := EmptyLLMResponse;
+  if FCore = nil then
+  begin
+    Result.Status := 500;
+    Result.Body := 'http transport: no IHttpTransport';
+    Result.ContentType := 'text/plain';
+    Exit;
+  end;
+
+  HttpReq := BuildRequest(Req);
   FLastCoreUrl := Req.URL;
   FLastMethod := Req.Method;
   try
@@ -156,6 +189,48 @@ begin
       AppendLLMHeader(Result.Headers, 'retry-after-ms',
         HttpResp.Headers.Get('retry-after-ms'));
   end;
+end;
+
+{ K63 真流式:SSE 活读——不读尽 body,IReader 直接交给调用方边读边解。
+  True 时 AStatus 可能非 200(调用方应读尽 ABody 走状态映射);
+  Retry-After 头活流 v1 不转发(上层取 -1),记为已知缺口。
+  锚三家:codex codex-api / grok-build sampler 均 eventsource_stream 字节流增量解码 }
+function THttpLLMTransport.OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
+  out ABody: IReader; out AErr: string): Boolean;
+var
+  HttpResp: IHttpResponse;
+begin
+  AStatus := 0;
+  ABody := nil;
+  AErr := '';
+  Result := False;
+  if FCore = nil then
+  begin
+    AErr := 'http transport: no IHttpTransport';
+    Exit;
+  end;
+
+  FLastCoreUrl := Req.URL;
+  FLastMethod := Req.Method;
+  try
+    HttpResp := FCore.RoundTrip(BuildRequest(Req));
+  except
+    on E: ECore do
+    begin
+      AErr := 'http transport error: ' + E.Message;
+      Exit;
+    end;
+  end;
+  if HttpResp = nil then
+  begin
+    AErr := 'http transport: nil response';
+    Exit;
+  end;
+  AStatus := Integer(HttpResp.StatusCode);
+  { 活读面:body 未读尽即交出;保活包装持响应引用,流不随 response 析构关闭。
+    头解析(含 content-type/retry)留 v2 }
+  ABody := TKeepAliveReader.Create(HttpResp, HttpResp.Body);
+  Result := True;
 end;
 
 constructor TCannedCoreHttpTransport.Create(AStatus: THttpStatus; const ABody: string);
