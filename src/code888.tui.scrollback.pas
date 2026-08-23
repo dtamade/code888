@@ -277,6 +277,11 @@ const
   function TuiIsMermaidAffordRow(const ABlock: TScrollbackBlock;
     ARow: Integer): Boolean;
 
+  { K67：thinking 块标题——首个闭合 **粗体** 段提取（codex
+    extract_first_bold 锚）；无粗体/未闭合/空 → ''（调用方回退
+    'thinking'）；超长截断。流式尾与定稿投影共用同一规则 → 收束无缝 }
+  function StreamThinkHeader(const AThink: string): string;
+
 implementation
 
 uses
@@ -286,6 +291,30 @@ uses
 
 const
   kDefaultWrapWidth = 100;
+
+{ K67：首个闭合 **粗体** 段；跨 '**' 定界，段内换行终止，48 字符截断 }
+function StreamThinkHeader(const AThink: string): string;
+const
+  kMaxHeader = 48;
+var
+  P, Q: Integer;
+begin
+  Result := '';
+  P := Pos('**', AThink);
+  if P = 0 then
+    Exit;
+  Inc(P, 2);
+  Q := P;
+  while (Q <= System.Length(AThink)) and
+        (System.Copy(AThink, Q, 2) <> '**') and
+        (AThink[Q] <> #10) do
+    Inc(Q);
+  if (Q > System.Length(AThink)) or (AThink[Q] = #10) then
+    Exit;   { 未闭合：不取（诚实回退） }
+  Result := System.Copy(AThink, P, Q - P);
+  if System.Length(Result) > kMaxHeader then
+    Result := System.Copy(Result, 1, kMaxHeader);
+end;
 
 { 连续块区间的逻辑行总数（[ABlockFrom, ABlockFrom+ACount) 内 Lines 数） }
 function LBlockLineCount(const ABlocks: array of TScrollbackBlock;
@@ -1031,10 +1060,14 @@ begin
           end
           else if AMsg.Parts[I].Kind in [pkText, pkThinking] then
           begin
-            { VIEWS.md §2.3：pkThinking part → 块 Title='thinking'
-              （保持 sbAgent kind；渲染/折叠按此特征） }
+            { VIEWS.md §2.3：pkThinking part → 块 Title（K67：粗体头提取，
+              回退 'thinking'；与流式尾同规则）；保持 sbAgent kind }
             if AMsg.Parts[I].Kind = pkThinking then
-              LBlk.Title := 'thinking';
+            begin
+              LBlk.Title := StreamThinkHeader(AMsg.Parts[I].Text);
+              if LBlk.Title = '' then
+                LBlk.Title := 'thinking';
+            end;
             SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines);
           end
           else if AMsg.Parts[I].Kind = pkImage then
@@ -1100,10 +1133,14 @@ begin
     FBlocks[LCount] := Default(TScrollbackBlock);
     FBlocks[LCount].Kind := sbAgent;
     FBlocks[LCount].MessageId := '__stream__';
-    { K66：thinking 段 Title 标识（与定稿投影 VIEWS §2.3 同约定）；
-      think 行在前、空行分隔、答案行随后，'▌' 缀组合尾 }
+    { K66：thinking 段 Title 标识（K67：粗体头提取，回退 'thinking'——
+      与定稿投影同规则）；think 行在前、空行分隔、答案行随后，'▌' 缀组合尾 }
     if FStreamThink <> '' then
-      FBlocks[LCount].Title := 'thinking';
+    begin
+      FBlocks[LCount].Title := StreamThinkHeader(FStreamThink);
+      if FBlocks[LCount].Title = '' then
+        FBlocks[LCount].Title := 'thinking';
+    end;
     LStreamAll := FStreamThink;
     if (FStreamThink <> '') and (FStreamTail <> '') then
       LStreamAll := LStreamAll + #10#10;

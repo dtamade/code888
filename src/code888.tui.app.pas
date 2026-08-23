@@ -18,6 +18,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.text.conv,   { K67：LowerCase（UI/runtime 双词表归一判定） }
   nextpas.core.tui.widget.input,
   code888.tui.layout,
   code888.tui.slash,
@@ -287,6 +288,16 @@ function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
 function TuiLatchTurnStart(ARunningNow: Boolean; var ARunningPrev: Boolean;
   ANowSec: Double; var ATurnStartedAt: Double): Boolean;
 
+{ K67：turn 活性判定——runtime 状态机词表（AgentStateToStr：Idle/Preparing/
+  Inferring/Executing/…）中非终态即 turn 在飞。此前消费侧写死 ='running'，
+  词表中无此值 → 计时锁存/turn 动画为死分支（生产永不触发）。 }
+function TuiTurnActive(const AState: string): Boolean;
+
+{ K67：状态行显示词——思考流相位期间覆盖为 'Thinking'（grok-build 活动
+  相位锚），其余透传快照态。 }
+function TuiEffectiveStateText(const ASnapState: string;
+  AThinkingPhase: Boolean): string;
+
 { 初始状态 }
 function TuiStateInit: TTuiState;
 
@@ -543,6 +554,30 @@ begin
     end;
     ARunningPrev := False;
   end;
+end;
+
+{ K67：非终态即 turn 在飞。大小写不敏感——UI 初始化词（'idle'，
+  TuiStateInit）与 runtime 快照词（'Idle'，AgentStateToStr）两套并存 }
+function TuiTurnActive(const AState: string): Boolean;
+var
+  LS: string;
+begin
+  LS := LowerCase(AState);
+  Result := (LS <> '') and
+    (LS <> 'idle') and
+    (LS <> 'cancelled') and
+    (LS <> 'failed') and
+    (LS <> 'pausedworkspace');
+end;
+
+{ K67：思考流相位覆盖显示词，其余透传 }
+function TuiEffectiveStateText(const ASnapState: string;
+  AThinkingPhase: Boolean): string;
+begin
+  if AThinkingPhase then
+    Result := 'Thinking'
+  else
+    Result := ASnapState;
 end;
 
 function TuiStateInit: TTuiState;

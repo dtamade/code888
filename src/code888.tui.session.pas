@@ -3193,7 +3193,8 @@ begin
   { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标。
     S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏） }
   LFrame := AnimFrame;
-  if FAnimEnabled and (not FScrollDrag) and (FState.Status.State = 'running') then
+  if FAnimEnabled and (not FScrollDrag) and
+     TuiTurnActive(FState.Status.State) then
   begin
     { spinner 每字符 3 字节（kSpinnerFrames UTF-8），按字符取 }
     LSpin := System.Copy(kSpinnerFrames, SpinnerFrame(LFrame) * 3 + 1, 3);
@@ -3205,11 +3206,13 @@ begin
   { 主体截断预留动画余量（spinner 4 + 呼吸 3 列），spinner 永不被砍 }
   if System.Length(LText) > LXMax - LX0 - 7 then
     LText := System.Copy(LText, 1, LXMax - LX0 - 7);
-  if FAnimEnabled and (not FScrollDrag) and (FState.Status.State = 'running') then
+  if FAnimEnabled and (not FScrollDrag) and
+     TuiTurnActive(FState.Status.State) then
     LText := LText + ' ' + LSpin;
   ABuf.SetString(LX0, ALayout.Status.Y, LText, LStyle);
   { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
-  if FAnimEnabled and (not FScrollDrag) and (FState.Status.State = 'running') then
+  if FAnimEnabled and (not FScrollDrag) and
+     TuiTurnActive(FState.Status.State) then
   begin
     LShimmer := ShimmerScan(LFrame);
     LBandPos := Trunc(LShimmer * System.Length(LText));

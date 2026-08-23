@@ -526,12 +526,14 @@ end;
 var
   T: TTestSuite;
 
-{ K66 流式尾通道：AppendStreamDelta 按 kind 分流累积（thinking/text 双通道）/
-  PollStreamTail 读回 / ClearStreamText 双清（turn 收尾同点） }
+{ K66/K67 流式尾通道：AppendStreamDelta 按 kind 分流累积（thinking/text 双
+  通道）/ PollStreamTail 读回并返回相位（最后到达的 delta 类别）/
+  ClearStreamText 双清+相位归零（turn 收尾同点） }
 procedure TestStreamTailChannel;
 var
   Br: TRuntimeBridge;
   STh, STx: string;
+  Ph: TStreamPhase;
   D: TStreamDelta;
 
   procedure Push(AKind: TStreamDeltaKind; const AText: string);
@@ -545,26 +547,30 @@ var
 begin
   Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
   try
-    Br.PollStreamTail(STh, STx);
+    Ph := Br.PollStreamTail(STh, STx);
     CheckTrue((STh = '') and (STx = ''), 'channel empty initially');
+    CheckTrue(Ph = spNone, 'phase none initially');
 
-    { thinking_delta 思考通道；文本通道不动 }
+    { thinking_delta 思考通道；文本通道不动；相位=thinking }
     Push(sdkThinkingDelta, 'th');
     Push(sdkThinkingDelta, 'ink');
-    Br.PollStreamTail(STh, STx);
+    Ph := Br.PollStreamTail(STh, STx);
     CheckEqual('think', STh, 'thinking deltas accumulated');
     CheckEqual('', STx, 'text channel untouched by thinking');
+    CheckTrue(Ph = spThinking, 'phase thinking after thinking delta');
 
-    { text_delta 文本通道；思考通道保持 }
+    { text_delta 文本通道；思考通道保持；相位切到 text }
     Push(sdkTextDelta, 'He');
     Push(sdkTextDelta, 'llo');
-    Br.PollStreamTail(STh, STx);
+    Ph := Br.PollStreamTail(STh, STx);
     CheckEqual('think', STh, 'thinking preserved across text deltas');
     CheckEqual('Hello', STx, 'text deltas accumulated');
+    CheckTrue(Ph = spText, 'phase text after text delta');
 
     Br.ClearStreamText;
-    Br.PollStreamTail(STh, STx);
+    Ph := Br.PollStreamTail(STh, STx);
     CheckTrue((STh = '') and (STx = ''), 'clear empties both channels');
+    CheckTrue(Ph = spNone, 'clear resets phase');
   finally
     Br.Free;
   end;
@@ -575,7 +581,7 @@ begin
     IntToStr(Integer(GetTickCount64 mod 1000000)));
   T := TTestSuite.Create('code888.tui.runtimeport');
   T.Test('initial mirror', @TestInitialMirror);
-  T.Test('stream tail channel (K66)', @TestStreamTailChannel);
+  T.Test('stream tail channel + phase (k67)', @TestStreamTailChannel);
   T.Test('workspace restored bound_main (M7xD19 knife-3)', @TestWorkspaceRestored);
   T.Test('exec context drift note (M7xD19 knife-4)', @TestExecContextDriftNote);
   T.Test('async turn', @TestAsyncTurn);

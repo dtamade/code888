@@ -672,6 +672,53 @@ begin
   M.Free;
 end;
 
+{ K67：thinking 块标题——首个闭合 **粗体** 段提取（codex extract_first_bold
+  锚）；无粗体/未闭合/空 → ''（调用方回退 'thinking'）；超长截断 }
+procedure TestThinkHeader;
+begin
+  CheckEqual('Plan', StreamThinkHeader('**Plan** the approach'));
+  CheckEqual('a', StreamThinkHeader('**a** then **b**'));
+  CheckEqual('', StreamThinkHeader('no bold here'));
+  CheckEqual('', StreamThinkHeader('unclosed **bold here'));
+  CheckEqual('', StreamThinkHeader(''));
+  CheckTrue(System.Length(StreamThinkHeader(
+    '**' + System.StringOfChar('x', 60) + '** tail')) <= 48,
+    'long header capped');
+end;
+
+{ K67：定稿投影 pkThinking part 同一标题规则（与流式尾一致 → 收束无缝） }
+procedure TestThinkTitleFinalized;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LMsg: TMessage;
+begin
+  LMsg := Default(TMessage);
+  LMsg.Id := 'a1';
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 2);
+  LMsg.Parts[0].Kind := pkThinking;
+  LMsg.Parts[0].Text := '**Plan** step one';
+  LMsg.Parts[1].Kind := pkText;
+  LMsg.Parts[1].Text := 'final answer';
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0] := LMsg;
+
+  M := TScrollbackModel.Create(Snap);
+  try
+    CheckEqual(1, M.BlockCount, 'single merged block');
+    CheckEqual('Plan', M.BlockAt(0).Title, 'header extracted as title');
+
+    { 无粗体 → 回退 'thinking' }
+    LMsg.Parts[0].Text := 'plain reasoning';
+    Snap.Messages[0] := LMsg;
+    M.ProjectSnapshot(Snap);
+    CheckEqual('thinking', M.BlockAt(0).Title, 'fallback title');
+  finally
+    M.Free;
+  end;
+end;
+
 { K66 流式尾块：SetStreamTail(AThink, AText) 非空 → 重投影追加"进行中
   assistant 块"——thinking 段 Title='thinking' 行在前、空行分隔、答案行
   '▌' 光标缀尾；增长同块替换；清空 → 恢复基线 }
@@ -719,6 +766,12 @@ begin
     CheckEqual('Answer' + Cursor, LBlk.Lines[2].Chars,
       'answer line cursor-terminated');
 
+    { K67：粗体头 → 尾块标题提取（与定稿同规则） }
+    M.SetStreamTail('**Planning approach** pondering', 'Answer');
+    M.ProjectSnapshot(Snap);
+    CheckEqual('Planning approach', M.BlockAt(1).Title,
+      'bold header extracted as tail title');
+
     { 追加增长（同块替换，不叠块） }
     M.SetStreamTail('', 'Hello world');
     M.ProjectSnapshot(Snap);
@@ -756,6 +809,8 @@ begin
   T.Test('mermaid afford row (K39)', @TestMermaidIsAffordRow);
   T.Test('mermaid fold projection (K47)', @TestMermaidFoldProjection);
   T.Test('stream tail projection (K66)', @TestStreamTailProjection);
+  T.Test('think header extraction (k67)', @TestThinkHeader);
+  T.Test('think title finalized (k67)', @TestThinkTitleFinalized);
 
   if not T.Run then
     Halt(1);

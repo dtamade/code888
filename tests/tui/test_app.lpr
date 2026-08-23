@@ -253,6 +253,31 @@ begin
   CheckTrue(LStart = 30, 'start re-latched');
 end;
 
+{ K67:turn 活性词表统一 + 思考相位覆盖。
+  runtime 状态机词表（AgentStateToStr）无 'running'——此前消费侧写死
+  'running' 为死分支（计时锁存/turn 动画生产环境永不触发）。
+  TuiTurnActive 以非终态判定；TuiEffectiveStateText 思考流期间显示 'Thinking' }
+procedure TestTurnActiveAndPhase;
+begin
+  CheckTrue(TuiTurnActive('Inferring'), 'inferring is active');
+  CheckTrue(TuiTurnActive('Executing'), 'executing is active');
+  CheckTrue(TuiTurnActive('Preparing'), 'preparing is active');
+  CheckTrue(TuiTurnActive('Thinking'), 'thinking phase is active');
+  CheckTrue(TuiTurnActive('Idle') = False, 'idle not active');
+  CheckTrue(TuiTurnActive('idle') = False, 'ui-init lowercase idle not active');
+  CheckTrue(TuiTurnActive('Cancelled') = False, 'cancelled not active');
+  CheckTrue(TuiTurnActive('Failed') = False, 'failed not active');
+  CheckTrue(TuiTurnActive('PausedWorkspace') = False, 'paused not active');
+  CheckTrue(TuiTurnActive('') = False, 'empty not active');
+
+  CheckEqual('Thinking', TuiEffectiveStateText('Inferring', True),
+    'thinking phase overrides display state');
+  CheckEqual('Inferring', TuiEffectiveStateText('Inferring', False),
+    'no phase passthrough snap state');
+  CheckEqual('Idle', TuiEffectiveStateText('Idle', False),
+    'idle passthrough');
+end;
+
 { Dispatch 纯函数：typing → composer 文本 + slash 模式切换 }
 procedure TestDispatchType;
 var
@@ -397,6 +422,7 @@ begin
   T.Test('status line items format (k40)', @TestStatusLineItemsFormat);
   T.Test('status line timer segment (k40)', @TestStatusLineTimer);
   T.Test('turn latch (k40)', @TestTurnLatch);
+  T.Test('turn active vocab + phase (k67)', @TestTurnActiveAndPhase);
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);

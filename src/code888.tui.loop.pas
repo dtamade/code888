@@ -152,7 +152,8 @@ begin
     其余空闲帧回拷上帧完整内容 + 清行脏标记：
     core EndFrame 的 DiffInto 走「未脏行跳过」快速路径 → 零补丁零输出，
     空闲 CPU 从全量重渲染降到一次整屏 memcpy。}
-  LNeed := FNeedRedraw or (FSession.State.Status.State = 'running') or
+  LNeed := FNeedRedraw or
+    TuiTurnActive(FSession.State.Status.State) or
     FSession.ScrollStreamActive or
     (FRenderCache = nil) or (not FReplayWanted) or
     (FRenderCache.Width <> Frame.Buffer.Width) or
@@ -304,11 +305,22 @@ var
   LOk: Boolean;
   LStream: string;
   LStreamThink: string;
+  LPhase: TStreamPhase;
 begin
   inherited OnTick;
   if FSession <> nil then
   begin
     FSession.NowSeconds := ElapsedMs / 1000.0;
+    { K67：流通道轮询前置——相位供本 tick 状态条覆盖使用
+      （尾块注入亦在本 tick 内、先于快照分支） }
+    if FBridge <> nil then
+      LPhase := FBridge.PollStreamTail(LStreamThink, LStream)
+    else
+    begin
+      LStream := '';
+      LStreamThink := '';
+      LPhase := spNone;
+    end;
     { 刀 20：滚动输入流推进（时间驱动；返回 offset 变化 → 下帧重渲）。
       流激活期间维持 16ms cadence（对齐 grok-build 重绘 cadence），
       流结束恢复自动调度（动画 33ms / 空闲 200ms）。 }
@@ -321,6 +333,18 @@ begin
       TickInterval := 16
     else if TickInterval = 16 then
       TickInterval := -1;
+    { K65/K66 流式渐进：桥通道（思考/文本双通道）变化 → session 尾块重投影
+      （tick 合流，delta 高频到达不逐次渲染）。K67：必须先于下方快照分支——
+      尾块激活（StreamTailActive 置位）与首个 delta 的版本 bump 同 tick 到达，
+      Thinking 相位覆盖要在同一拍读到已激活的尾块（后置则单帧 reasoning 窗口
+      确定性错过）；清空（turn 收尾）同路径恢复基线 }
+    if (LStream <> FLastStreamText) or (LStreamThink <> FLastStreamThink) then
+    begin
+      FSession.UpdateStreamingTail(LStreamThink, LStream);
+      FLastStreamText := LStream;
+      FLastStreamThink := LStreamThink;
+      FNeedRedraw := True;
+    end;
     if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
     begin
       FSession.SetSnapshot(Snap);
@@ -331,7 +355,10 @@ begin
       MaybeRestoreFold(Snap);
       { S25 右栏真实数据：Budge/State/会话元 → 状态条（镜像权威） }
       St := Default(TTuiStatusInfo);
-      St.State := Snap.State;
+      { K67：思考流相位覆盖显示词（'Thinking'），其余透传快照态
+        （StreamTailActive 已由本 tick 前置的尾块注入驱动，见上） }
+      St.State := TuiEffectiveStateText(Snap.State,
+        FSession.StreamTailActive and (LPhase = spThinking));
       St.SessionId := Snap.Id;
       St.Root := Snap.Root;
       St.TokensUsed := Snap.Budget.TokensUsed;
@@ -347,8 +374,9 @@ begin
       St.WorkspaceActive := WI.Active;
       St.WorkspaceNote := WI.Note;
       { 刀 40：turn 计时沿沿沿（快照沿沿沿 → 起点；timer 段消费）。
+        K67：活性判定走统一词表（原写死 'running' 为死分支——状态机无此值）。
         时钟 = 本 tick 注入 session 的 NowSeconds（同源单调钟） }
-      TuiLatchTurnStart(St.State = 'running', FStatusWasRunning,
+      TuiLatchTurnStart(TuiTurnActive(St.State), FStatusWasRunning,
         FSession.NowSeconds, FTurnStartedAt);
       St.TurnStartedAt := FTurnStartedAt;
       FSession.UpdateStatus(St);
@@ -364,19 +392,6 @@ begin
     begin
       FSession.SetOptimizeResult(LOpt, LOk);
       FNeedRedraw := True;   { S45：结果变化 → 下帧重渲 }
-    end;
-    { K65/K66 流式渐进：桥通道（思考/文本双通道）变化 → session 尾块重投影
-      （tick 合流，delta 高频到达不逐次渲染）；清空（turn 收尾）同路径恢复基线 }
-    if FBridge <> nil then
-    begin
-      FBridge.PollStreamTail(LStreamThink, LStream);
-      if (LStream <> FLastStreamText) or (LStreamThink <> FLastStreamThink) then
-      begin
-        FSession.UpdateStreamingTail(LStreamThink, LStream);
-        FLastStreamText := LStream;
-        FLastStreamThink := LStreamThink;
-        FNeedRedraw := True;
-      end;
     end;
     { S41：折叠差异落盘（每 tick 尾；只读事件不打扰） }
     SyncFoldPersist;
