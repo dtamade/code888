@@ -129,6 +129,10 @@ type
   TuiSession = class
   private
     FModel: TScrollbackModel;       { 只读投影源；owner }
+    { K65 流式渐进状态：在飞部分 assistant 文本 + 最近快照存档（注入即重投影） }
+    FStreamingText: string;
+    FHasSnap: Boolean;
+    FLastSnap: TSessionSnapshot;
     FRenderer: TScrollbackRenderer; { owner }
     FState: TTuiState;
     FTheme: TTuiTheme;
@@ -345,6 +349,12 @@ type
     procedure UpdateSide(const AExt: TTuiSideExt);
     procedure UpdateTodo(const ATodo: TTodoItemArray); { S27 待办投影注入 }
     procedure UpdatePlan(const APlan: string);          { 刀 22: plan 投影注入 }
+    { K65 流式渐进：turn 进行中的部分 assistant 文本（''=清）。
+      注入即重投影（model 尾块），不动滚动视图（用户上滚不被打断）；
+      SetSnapshot 重投影统一携带，与快照到达时序解耦 }
+    procedure UpdateStreamingText(const AText: string);
+    function StreamTailActive: Boolean;
+    function ScrollbackBlockCount: Integer;
     { 刀 23：终端图像协议（loop 每帧同步；ipKitty → 图片块像素直传，
       其余 → 元数据文本降级） }
     procedure SetImageProtocol(const AProtocol: TImageProtocol);
@@ -495,10 +505,37 @@ end;
 
 procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
 begin
+  FLastSnap := ASnap;
+  FHasSnap := True;
+  { K65：任何重投影统一携带在飞流式尾（turn 中 tool 事件等快照不丢尾块） }
+  FModel.SetStreamTail(FStreamingText);
   FModel.ProjectSnapshot(ASnap);
   FTree := TuiBuildTree(ASnap);
   FState.View.Mode := smFollow;
   FState.View.Offset := 0;
+end;
+
+{ K65 流式渐进：注入即重投影（model 尾块），不动滚动视图——
+  用户 turn 进行中上滚查看历史不被逐字上屏打断 }
+procedure TuiSession.UpdateStreamingText(const AText: string);
+begin
+  if AText = FStreamingText then
+    Exit;
+  FStreamingText := AText;
+  if not FHasSnap then
+    Exit;
+  FModel.SetStreamTail(AText);
+  FModel.ProjectSnapshot(FLastSnap);
+end;
+
+function TuiSession.StreamTailActive: Boolean;
+begin
+  Result := FStreamingText <> '';
+end;
+
+function TuiSession.ScrollbackBlockCount: Integer;
+begin
+  Result := FModel.BlockCount;
 end;
 
 procedure TuiSession.ApplyRenderMermaid(const AValue: string);

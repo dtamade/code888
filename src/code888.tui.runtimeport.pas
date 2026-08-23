@@ -75,6 +75,9 @@ type
     FMirror: TSessionSnapshot;
     FVersion: Int64;
     FSeenVersion: Int64;
+    { K65 流式文本通道：turn 线程 BridgeDelta 累积 / UI tick PollStreamText 读；
+      turn 提交清残留、FinishTurn 清空（与终态快照同点，无闪断窗口） }
+    FStreamText: string;
     FBusy: Boolean;
     FError: string;
     FQuit: Boolean;
@@ -97,6 +100,11 @@ type
     procedure RunOptimizeOnce(const AText: string);
     procedure SetOptimizeDone(const AOut: string; AOk: Boolean);
   public
+    { K65 流式文本通道（turn 线程写 / UI tick 读；锁内）。
+      仅 text_delta 入通道（thinking/tool 面留既有 UI）；版本++驱动重渲 }
+    procedure AppendStreamDelta(const ADelta: TStreamDelta);
+    function PollStreamText(out AText: string): Boolean;
+    procedure ClearStreamText;
     { 刀 8: AProfileOverride 信任档位启动确认结果（默认不覆盖=config 提取值；
       经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口） }
     constructor Create(const AHome, ARoot: string; const ACfg: TConfig = nil;
@@ -177,8 +185,9 @@ threadvar
 { 流观察者回调（TRuntime 要求全局过程，不能是方法） }
 procedure BridgeDelta(const ADelta: TStreamDelta);
 begin
+  { K65：text_delta 累积进桥流式通道（版本++驱动 UI tick 重渲→尾块渐进） }
   if GBridge <> nil then
-    GBridge.SetMirror;
+    GBridge.AppendStreamDelta(ADelta);
 end;
 
 procedure TurnTaskProc(AData: Pointer);
@@ -391,6 +400,40 @@ begin
   Inc(FVersion);
 end;
 
+{ K65：text_delta 累积进流式通道；所有 delta 保持原 BridgeDelta→SetMirror
+  镜像刷新语义（否则 turn 中状态快照陈旧，状态行冻结在 Idle） }
+procedure TRuntimeBridge.AppendStreamDelta(const ADelta: TStreamDelta);
+var
+  G: ILockGuard;
+begin
+  G := FLock.Lock;
+  if ADelta.Kind = sdkTextDelta then
+    FStreamText := FStreamText + ADelta.Text;
+  FMirror := FRuntime.GetState;
+  Inc(FVersion);
+end;
+
+function TRuntimeBridge.PollStreamText(out AText: string): Boolean;
+var
+  G: ILockGuard;
+begin
+  G := FLock.Lock;
+  AText := FStreamText;
+  Result := AText <> '';
+end;
+
+procedure TRuntimeBridge.ClearStreamText;
+var
+  G: ILockGuard;
+begin
+  G := FLock.Lock;
+  if FStreamText <> '' then
+  begin
+    FStreamText := '';
+    Inc(FVersion);
+  end;
+end;
+
 procedure TRuntimeBridge.RunTurnAsync(const AText: string);
 var
   G: ILockGuard;
@@ -471,6 +514,7 @@ procedure TRuntimeBridge.FinishTurn;
 var
   G: ILockGuard;
 begin
+  ClearStreamText;   { K65：流式尾清空与终态快照同点——同 tick 内定稿消息取代尾块 }
   SetMirror;   { 终态快照（Idle / Failed）供 UI 状态条 }
   G := FLock.Lock;
   FBusy := False;
@@ -489,6 +533,12 @@ begin
     Exit;                     { turn 进行中：忽略重入 }
   FBusy := True;
   FError := '';
+  { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联不清空方法 }
+  if FStreamText <> '' then
+  begin
+    FStreamText := '';
+    Inc(FVersion);
+  end;
   G := nil;                   { 锁内不做事，先放开再发起 }
   { 会话已在 Create 装配；turn 直接跑 }
   New(W);

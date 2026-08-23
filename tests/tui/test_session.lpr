@@ -1226,6 +1226,53 @@ begin
   Result := GTestClipBytes;
 end;
 
+{ K65 流式渐进：UpdateStreamingText 注入 → 转录尾块出现；清空恢复；
+  SetSnapshot 重投影保留在飞流式文本 }
+procedure TestStreamingTail;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  LMsg: TMessage;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  try
+    LMsg := Default(TMessage);
+    LMsg.Id := 'u1';
+    LMsg.Role := mrUser;
+    SetLength(LMsg.Parts, 1);
+    LMsg.Parts[0].Kind := pkText;
+    LMsg.Parts[0].Text := 'hi';
+    SetLength(Snap.Messages, 1);
+    Snap.Messages[0] := LMsg;
+
+    Sess.SetSnapshot(Snap);
+    CheckTrue(Sess.StreamTailActive = False, 'no tail initially');
+    CheckEqual(1, Sess.ScrollbackBlockCount, 'baseline blocks');
+
+    { 注入部分文本 → 尾块出现（不重置滚动视图语义由实现保证） }
+    Sess.UpdateStreamingText('Hel');
+    CheckTrue(Sess.StreamTailActive, 'tail active after inject');
+    CheckEqual(2, Sess.ScrollbackBlockCount, 'tail block appended');
+
+    { 增长：仍一块 }
+    Sess.UpdateStreamingText('Hello');
+    CheckEqual(2, Sess.ScrollbackBlockCount, 'growth keeps one tail block');
+
+    { 在飞期间其他快照到达（tool 事件等）→ 尾块不丢 }
+    Sess.SetSnapshot(Snap);
+    CheckEqual(2, Sess.ScrollbackBlockCount, 'snapshot reproject keeps tail');
+
+    { 清空（turn 收尾）→ 恢复基线 }
+    Sess.UpdateStreamingText('');
+    CheckTrue(Sess.StreamTailActive = False, 'tail cleared');
+    CheckEqual(1, Sess.ScrollbackBlockCount, 'baseline restored');
+  finally
+    Sess.Free;
+  end;
+end;
+
 procedure TestClipboardImagePaste;
 var
   Sess: TuiSession;
@@ -4153,6 +4200,7 @@ begin
   T.Test('paste to composer (S38+)', @TestPasteToComposer);
   T.Test('paste image path placeholder (k57)', @TestPasteImagePath);
   T.Test('clipboard image paste (k58)', @TestClipboardImagePaste);
+  T.Test('streaming tail (K65)', @TestStreamingTail);
   T.Test('editor home/end word-move (S38+3)', @TestEditorHomeEndWordMove);
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);

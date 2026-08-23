@@ -50,6 +50,7 @@ type
       buffer，不回拷下一帧会被 EndFrame 当清零输出（详见 PERFORMANCE.md §4.2）}
     FRenderCache: TBuffer;
     FNeedRedraw: Boolean;   { 输入/快照/优化结果推新 → 下帧重渲 }
+    FLastStreamText: string;  { K65：上次注入的流式文本（变化才重投影） }
     FReplayWanted: Boolean; { 缓存可安全重放（上帧无图片占位）}
     FCachedW: Integer;
     FCachedH: Integer;
@@ -300,6 +301,7 @@ var
   WI: TTuiWorkspaceInfo;
   LOpt: string;
   LOk: Boolean;
+  LStream: string;
 begin
   inherited OnTick;
   if FSession <> nil then
@@ -360,6 +362,18 @@ begin
     begin
       FSession.SetOptimizeResult(LOpt, LOk);
       FNeedRedraw := True;   { S45：结果变化 → 下帧重渲 }
+    end;
+    { K65 流式渐进：桥通道文本变化 → session 尾块重投影（tick 合流，
+      delta 高频到达不逐次渲染）；清空（turn 收尾）同路径恢复基线 }
+    if FBridge <> nil then
+    begin
+      FBridge.PollStreamText(LStream);
+      if LStream <> FLastStreamText then
+      begin
+        FSession.UpdateStreamingText(LStream);
+        FLastStreamText := LStream;
+        FNeedRedraw := True;
+      end;
     end;
     { S41：折叠差异落盘（每 tick 尾；只读事件不打扰） }
     SyncFoldPersist;

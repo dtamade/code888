@@ -672,6 +672,44 @@ begin
   M.Free;
 end;
 
+{ K65 流式尾块：SetStreamTail 非空 → 重投影追加"进行中 assistant 块"
+  （'▌' 光标尾）；清空 → 恢复基线 }
+procedure TestStreamTailProjection;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LBlk: TScrollbackBlock;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'hi');
+  M := TScrollbackModel.Create(Snap);
+  try
+    CheckEqual(1, M.BlockCount, 'baseline one block');
+
+    M.SetStreamTail('Hel');
+    M.ProjectSnapshot(Snap);
+    CheckEqual(2, M.BlockCount, 'stream tail adds block');
+    LBlk := M.BlockAt(1);
+    CheckTrue(LBlk.Kind = sbAgent, 'tail block is agent kind');
+    CheckEqual('__stream__', LBlk.MessageId, 'tail block sentinel id');
+    CheckEqual(1, System.Length(LBlk.Lines), 'single line for short tail');
+    CheckEqual('Hel' + #$E2#$96#$8C, LBlk.Lines[0].Chars, 'cursor glyph appended');
+
+    { 追加增长（同块替换，不叠块） }
+    M.SetStreamTail('Hello world');
+    M.ProjectSnapshot(Snap);
+    CheckEqual(2, M.BlockCount, 'still one tail block');
+    CheckEqual('Hello world' + #$E2#$96#$8C, M.BlockAt(1).Lines[0].Chars,
+      'tail updated');
+
+    { 清空 → 恢复基线 }
+    M.SetStreamTail('');
+    M.ProjectSnapshot(Snap);
+    CheckEqual(1, M.BlockCount, 'cleared restores baseline');
+  finally
+    M.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -692,6 +730,7 @@ begin
   T.Test('mermaid setting projection (K38)', @TestMermaidSettingProjection);
   T.Test('mermaid afford row (K39)', @TestMermaidIsAffordRow);
   T.Test('mermaid fold projection (K47)', @TestMermaidFoldProjection);
+  T.Test('stream tail projection (K65)', @TestStreamTailProjection);
 
   if not T.Run then
     Halt(1);

@@ -27,7 +27,6 @@ type
     FCore: IHttpTransport;
     FLastCoreUrl: string;
     FLastMethod: string;
-    function BuildRequest(const Req: TLLMHttpRequest): IHttpRequest;
   public
     constructor Create(const ACore: IHttpTransport);
     function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
@@ -57,27 +56,252 @@ type
 
 implementation
 
+uses
+  nextpas.core.errors,
+  nextpas.core.io.pipe,
+  nextpas.core.sync,
+  nextpas.core.platform.thread;
+
+{ ── K65 活流出站 v2 ──────────────────────────────────────────────────
+  core 客户端的活流原语是 RoundTrip 阻塞期间的推回调（ResponseBodyChunk /
+  ResponseStatus，同步派发在调用方线程）；v1 直接交 NewBodyReader 快照 =
+  全量缓冲伪活流（真 H1 面 delta 全部滞后到整流收完）。现以 sink→有界管道
+  + feeder 线程跑 RoundTrip 把推模型适配成拉式 IReader：响应头到达即放行
+  读侧，body 渐进可读。选项无视面（canned/fake transport）走快照兜底拷贝，
+  语义与缓冲路径等价。
+  锚三家：codex / grok-build eventsource_stream 字节增量、opencode chunk
+  消费；差异=进程内管道适配 core 推模型，H1 客户端 pull 化列 core 反哺候选 }
 type
-  { K63:活读保活包装——持响应引用，防其析构（Destroy→Close）关掉底层流 }
-  TKeepAliveReader = class(TInterfacedObject, IReader)
+  { SSE 桥：feeder 线程与读侧的握手点 + 块 sink。
+    所有回调都在 feeder 线程（RoundTrip 同步派发）→ 状态字段单写者；
+    读侧仅经 WaitForHeaders 握手后读取。ChunkSink 跨 llhttp cdecl 边界，
+    绝不抛出 }
+  TSSEBridge = class(TInterfacedObject)
   private
-    FResp: IHttpResponse;
-    FInner: IReader;
+    FWriter: IPipeWriter;
+    FMu: INativeMutex;
+    FCond: ICondVar;
+    FStatus: Integer;
+    FHasStatus: Boolean;
+    FDone: Boolean;
+    FErrMsg: string;
+    FSawChunk: Boolean;
   public
-    constructor Create(const AResp: IHttpResponse; const AInner: IReader);
-    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+    constructor Create(const AWriter: IPipeWriter);
+    destructor Destroy; override;
+    procedure ChunkSink(const AData: PByte; ASize: SizeUInt);
+    procedure StatusSink(const AStatus: THttpStatus);
+    procedure SetStatusIfAbsent(AStatus: Integer);
+    procedure FallbackCopy(const R: IReader);
+    procedure Finish(const AErrMsg: string);
+    function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
+    property SawChunk: Boolean read FSawChunk;
   end;
 
-constructor TKeepAliveReader.Create(const AResp: IHttpResponse; const AInner: IReader);
+constructor TSSEBridge.Create(const AWriter: IPipeWriter);
 begin
   inherited Create;
-  FResp := AResp;
-  FInner := AInner;
+  FWriter := AWriter;
+  FMu := Mutex;
+  FCond := CondVar;
 end;
 
-function TKeepAliveReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+destructor TSSEBridge.Destroy;
 begin
-  Result := FInner.Read(ABuf, ACount);
+  if FWriter <> nil then
+    FWriter.Close;   { 防呆：feeder 异常未走 Finish 时放行读侧 EOF }
+  inherited Destroy;
+end;
+
+procedure TSSEBridge.ChunkSink(const AData: PByte; ASize: SizeUInt);
+begin
+  if (AData = nil) or (ASize = 0) then
+    Exit;
+  FMu.Acquire;
+  try
+    FSawChunk := True;
+  finally
+    FMu.Release;
+  end;
+  try
+    { 有界管道满则阻塞——读侧泵推进即释放；读侧已弃时写入失败即丢弃 }
+    FWriter.Write(AData^, ASize);
+  except
+    ;   { cdecl 边界内吞异常（含读侧关闭 EIOError） }
+  end;
+end;
+
+procedure TSSEBridge.StatusSink(const AStatus: THttpStatus);
+begin
+  SetStatusIfAbsent(Integer(AStatus));
+end;
+
+procedure TSSEBridge.SetStatusIfAbsent(AStatus: Integer);
+begin
+  FMu.Acquire;
+  try
+    if not FHasStatus then
+    begin
+      FStatus := AStatus;
+      FHasStatus := True;
+      FCond.Broadcast;
+    end;
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TSSEBridge.FallbackCopy(const R: IReader);
+var
+  Buf: array[0..4095] of Byte;
+  N: SizeUInt;
+begin
+  if R = nil then
+    Exit;
+  repeat
+    N := SizeUInt(R.Read(Buf[0], SizeOf(Buf)));
+    if N = 0 then
+      Break;
+    FWriter.Write(Buf[0], N);
+  until False;
+end;
+
+procedure TSSEBridge.Finish(const AErrMsg: string);
+begin
+  FMu.Acquire;
+  try
+    FErrMsg := AErrMsg;
+    FDone := True;
+    FCond.Broadcast;
+  finally
+    FMu.Release;
+  end;
+  FWriter.Close;   { 写侧封口在广播后：读侧排空即见 EOF }
+  FWriter := nil;
+end;
+
+function TSSEBridge.WaitForHeaders(out AStatus: Integer;
+  out AErrMsg: string): Boolean;
+var
+  LIdle: Integer;
+begin
+  Result := False;
+  AStatus := 0;
+  AErrMsg := '';
+  FMu.Acquire;
+  try
+    LIdle := 0;
+    while (not FHasStatus) and (not FDone) do
+    begin
+      if not FCond.WaitTimeout(FMu, 100000000) then   { 100ms 无信号 }
+      begin
+        Inc(LIdle);
+        if LIdle >= 1200 then   { 120s 防呆上限；正常由 transport deadline 收尾 }
+          Break;
+      end
+      else
+        LIdle := 0;
+    end;
+    if FHasStatus then
+    begin
+      AStatus := FStatus;
+      Result := True;
+    end
+    else
+    begin
+      AErrMsg := FErrMsg;
+      if AErrMsg = '' then
+        AErrMsg := 'http transport: sse headers not received';
+    end;
+  finally
+    FMu.Release;
+  end;
+end;
+
+type
+  PSSEFeedArgs = ^TSSEFeedArgs;
+  TSSEFeedArgs = record
+    BridgeRef: IInterface;   { 保活桥（含管道写端）跨任务生命周期 }
+    Core: IHttpTransport;
+    HttpReq: IHttpRequest;
+    Bridge: TSSEBridge;      { 便捷强类型访问（= BridgeRef）}
+  end;
+
+{ feeder：RoundTrip 全程在此专用分离线程——sink/头回调同步落在本线程，
+  字节经有界管道流给读侧；收尾序 = 兜底拷贝 → 补状态 → 封口广播。
+  线程生命周期=任务生命周期（create+detach）：无池析构竞态
+  （TThreadPool.Destroy 只置标志不 join，per-request 池必踩已释放互斥量） }
+function SSEFeederProc(AData: Pointer): Pointer; cdecl;
+var
+  Args: PSSEFeedArgs;
+  Resp: IHttpResponse;
+  Msg: string;
+begin
+  Result := nil;
+  Args := PSSEFeedArgs(AData);
+  Resp := nil;
+  Msg := '';
+  try
+    try
+      Resp := Args^.Core.RoundTrip(Args^.HttpReq);
+      if (not Args^.Bridge.SawChunk) and (Resp.Body <> nil) then
+      begin
+        try
+          Args^.Bridge.FallbackCopy(Resp.Body);
+        except
+          on E: ECore do ;
+        end;
+      end;
+      Args^.Bridge.SetStatusIfAbsent(Integer(Resp.StatusCode));
+    except
+      on E: ECore do
+        Msg := 'http transport error: ' + E.Message;
+    end;
+    Resp := nil;
+    Args^.Bridge.Finish(Msg);
+  finally
+    Dispose(Args);
+  end;
+end;
+
+{ K63:RoundTrip / OpenSSE 共用的请求构造段抽取。ABridge 非 nil 时挂
+  活流三件套——ResponseBodyChunk 块 sink / ResponseStatus 头回调 /
+  SkipBodyBuffer（字节只进 sink、不落快照）——并把整包超时放宽为
+  SSE 长读窗口（10min；core 无 idle-read 超时前的 v1 上限，诚实缺口） }
+function BuildHttpRequest(const Req: TLLMHttpRequest;
+  const ABridge: TSSEBridge): IHttpRequest;
+var
+  B: THttpRequestBuilder;
+  I: Integer;
+  Method: THttpMethod;
+  CT: string;
+begin
+  if UpperCase(Req.Method) = 'GET' then
+    Method := hmGet
+  else
+    Method := hmPost;
+
+  CT := Req.ContentType;
+  if CT = '' then
+    CT := 'application/json';
+
+  B := THttpRequestBuilder.Create(Method, Req.URL);
+  B := B.ContentType(CT);
+  for I := 0 to High(Req.Headers) do
+  begin
+    if LowerCase(Req.Headers[I].Name) = 'content-type' then
+      Continue;
+    B := B.Header(Req.Headers[I].Name, Req.Headers[I].Value);
+  end;
+  B := B.Body(Req.Body);
+  if ABridge <> nil then
+  begin
+    B := B.ResponseBodyChunk(@ABridge.ChunkSink);
+    B := B.ResponseStatus(@ABridge.StatusSink);
+    B := B.SkipBodyBuffer;
+    B := B.Timeout(600000);
+  end;
+  Result := B.Build;
 end;
 
 function ReadAllBody(const ABody: IReader): string;
@@ -108,35 +332,6 @@ begin
   FLastMethod := '';
 end;
 
-{ K63:RoundTrip / OpenSSE 共用的请求构造段抽取 }
-function THttpLLMTransport.BuildRequest(const Req: TLLMHttpRequest): IHttpRequest;
-var
-  B: THttpRequestBuilder;
-  I: Integer;
-  Method: THttpMethod;
-  CT: string;
-begin
-  if UpperCase(Req.Method) = 'GET' then
-    Method := hmGet
-  else
-    Method := hmPost;
-
-  CT := Req.ContentType;
-  if CT = '' then
-    CT := 'application/json';
-
-  B := THttpRequestBuilder.Create(Method, Req.URL);
-  B := B.ContentType(CT);
-  for I := 0 to High(Req.Headers) do
-  begin
-    if LowerCase(Req.Headers[I].Name) = 'content-type' then
-      Continue;
-    B := B.Header(Req.Headers[I].Name, Req.Headers[I].Value);
-  end;
-  B := B.Body(Req.Body);
-  Result := B.Build;
-end;
-
 function THttpLLMTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
 var
   HttpReq: IHttpRequest;
@@ -151,7 +346,7 @@ begin
     Exit;
   end;
 
-  HttpReq := BuildRequest(Req);
+  HttpReq := BuildHttpRequest(Req, nil);
   FLastCoreUrl := Req.URL;
   FLastMethod := Req.Method;
   try
@@ -191,14 +386,22 @@ begin
   end;
 end;
 
-{ K63 真流式:SSE 活读——不读尽 body,IReader 直接交给调用方边读边解。
-  True 时 AStatus 可能非 200(调用方应读尽 ABody 走状态映射);
-  Retry-After 头活流 v1 不转发(上层取 -1),记为已知缺口。
-  锚三家:codex codex-api / grok-build sampler 均 eventsource_stream 字节流增量解码 }
+{ K63/K65 真流式：SSE 活流出站。响应头到达即返回（状态经头回调握手），
+  body 经管道 reader 渐进可读；True 时 AStatus 可能非 200（调用方应读尽
+  ABody 走状态映射）。已知缺口 v1：Retry-After 头不转发（上层取 -1）；
+  头后传输中断呈现为流 EOF（无错误通道）；读侧中途弃读依赖 pump 排空纪律。
+  锚三家：codex codex-api / grok-build sampler 均 eventsource_stream
+  字节流增量解码 }
 function THttpLLMTransport.OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
   out ABody: IReader; out AErr: string): Boolean;
 var
-  HttpResp: IHttpResponse;
+  Bridge: TSSEBridge;
+  HoldRef: IInterface;   { 主线程持引用计数至本函数退出——防 feeder 先行
+                          Dispose(Args) 把桥析构掉（类指针不计数） }
+  Rd: IPipeReader;
+  Wr: IPipeWriter;
+  Th: TPlatformThreadHandle;
+  Args: PSSEFeedArgs;
 begin
   AStatus := 0;
   ABody := nil;
@@ -212,24 +415,35 @@ begin
 
   FLastCoreUrl := Req.URL;
   FLastMethod := Req.Method;
-  try
-    HttpResp := FCore.RoundTrip(BuildRequest(Req));
-  except
-    on E: ECore do
-    begin
-      AErr := 'http transport error: ' + E.Message;
-      Exit;
-    end;
-  end;
-  if HttpResp = nil then
+
+  CreatePipe(Rd, Wr);
+  Bridge := TSSEBridge.Create(Wr);
+  HoldRef := Bridge;
+  Wr := nil;   { 写端所有权移交桥（Finish/析构封口） }
+
+  New(Args);
+  Args^.BridgeRef := Bridge;
+  Args^.Core := FCore;
+  Args^.HttpReq := BuildHttpRequest(Req, Bridge);
+  Args^.Bridge := Bridge;
+  if platform_thread_create(Th, @SSEFeederProc, Args) <> 0 then
   begin
-    AErr := 'http transport: nil response';
+    Dispose(Args);
+    AErr := 'http transport: sse feeder spawn failed';
+    Bridge.Finish(AErr);   { 封口管道，防读侧悬挂 }
+    Bridge := nil;
+    Rd := nil;
     Exit;
   end;
-  AStatus := Integer(HttpResp.StatusCode);
-  { 活读面:body 未读尽即交出;保活包装持响应引用,流不随 response 析构关闭。
-    头解析(含 content-type/retry)留 v2 }
-  ABody := TKeepAliveReader.Create(HttpResp, HttpResp.Body);
+  platform_thread_detach(Th);   { 线程随任务自灭；不 join（无人可 join） }
+
+  if not Bridge.WaitForHeaders(AStatus, AErr) then
+  begin
+    Rd := nil;   { 放弃读端：feeder 后续写入失败即丢弃 }
+    Bridge := nil;
+    Exit;
+  end;
+  ABody := Rd;   { IPipeReader ⊂ IReader：渐进拉取面 }
   Result := True;
 end;
 

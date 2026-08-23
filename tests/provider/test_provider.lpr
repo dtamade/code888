@@ -7,6 +7,7 @@ program test_provider;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,   { 线程驱动：K65 feeder 线程必需（Linux=cthreads） }
   nextpas.core.base,
   nextpas.core.test,
   nextpas.core.io.intf,
@@ -27,6 +28,7 @@ uses
   nextpas.core.http.intf,
   nextpas.core.http.headers,
   nextpas.core.http.message,
+  nextpas.core.sync,
   nextpas.core.fs,
   nextpas.core.git,
   code888.workspace.permission;
@@ -2673,6 +2675,89 @@ begin
   Result := NewResponse(FStatus, NewHttpHeaders, FLastReader);
 end;
 
+{ ── K65 活流出站：真传输面渐进到达（sink→管道 + feeder 线程） ────────── }
+
+type
+  { 选项感知 dribble transport：模拟真 H1——ResponseStatus 头回调 +
+    ResponseBodyChunk 逐块实时派发。派发到第 AGateIdx 块前停栅栏（等测试
+    放行或 5s 超时自走，红相不挂死）。IgnoreOpts=True 完全无视选项
+    （canned 同款），整包快照返回 → 驱动 fallback 拷贝路径 }
+  TDribbleCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
+  private
+    FStatus: THttpStatus;
+    FSegs: specialize TArray<string>;
+    FIgnoreOpts: Boolean;
+    FGateIdx: Integer;
+    FGate: ILatch;
+    FPastGate: Boolean;
+  public
+    constructor Create(AStatus: THttpStatus;
+      const ASegs: specialize TArray<string>; AIgnoreOpts: Boolean;
+      AGateIdx: Integer);
+    function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+    procedure Release;
+    property PastGate: Boolean read FPastGate;
+  end;
+
+constructor TDribbleCoreHttpTransport.Create(AStatus: THttpStatus;
+  const ASegs: specialize TArray<string>; AIgnoreOpts: Boolean;
+  AGateIdx: Integer);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FStatus := AStatus;
+  SetLength(FSegs, Length(ASegs));
+  for I := 0 to High(ASegs) do
+    FSegs[I] := ASegs[I];
+  FIgnoreOpts := AIgnoreOpts;
+  FGateIdx := AGateIdx;
+  FGate := Latch(1);
+  FPastGate := False;
+end;
+
+procedure TDribbleCoreHttpTransport.Release;
+begin
+  FGate.CountDown;
+end;
+
+function TDribbleCoreHttpTransport.RoundTrip(
+  const AReq: IHttpRequest): IHttpResponse;
+var
+  Opts: IHttpRequestWithOptions;
+  RO: THttpRequestOptions;
+  I: Integer;
+  S: string;
+begin
+  if FIgnoreOpts or
+     (AReq.QueryInterface(IHttpRequestWithOptions, Opts) <> 0) then
+  begin
+    S := '';
+    for I := 0 to High(FSegs) do
+      S := S + FSegs[I];
+    Exit(NewResponse(FStatus, NewHttpHeaders, S));
+  end;
+  RO := Opts.RequestOptions;
+  if Assigned(RO.ResponseStatus) then
+    RO.ResponseStatus(FStatus);
+  if Assigned(RO.ResponseBodyChunk) then
+  begin
+    for I := 0 to High(FSegs) do
+    begin
+      if I = FGateIdx then
+      begin
+        FGate.WaitTimeout(5000000000);  { 栅栏：活流实现此刻应已返回读侧 }
+        FPastGate := True;
+      end;
+      S := FSegs[I];
+      if Length(S) > 0 then
+        RO.ResponseBodyChunk(PByte(@S[1]), SizeUInt(Length(S)));
+    end;
+  end;
+  { sink 模式：body 不落快照（真 H1 SkipBodyBuffer 同款）→ Body 空 }
+  Result := NewResponse(FStatus, NewHttpHeaders, '');
+end;
+
 function ReadReaderAll(const R: IReader): string;
 var
   Buf: array[0..4095] of Byte;
@@ -2804,46 +2889,45 @@ begin
 end;
 
 procedure TestK63LiveIncrementalChunking;
-{ 帧被切在块中间：首个 delta 吐出时未读尽全部段——边读边解证据 }
+{ K65 v2：栅栏式活性——首个 delta 在源头仍被栅栏拦住时即可消费；
+  且第二帧切在块中间（mapper 跨块组帧）。读计数代理随 sink→管道
+  迁移失效，本断言是更强的端到端活性证明 }
 var
-  ChunkT: TChunkedCoreHttpTransport;
+  Core: TDribbleCoreHttpTransport;
   P: TOpenAICompatProvider;
   Comp: ILLMCompletion;
-  Fake: TFakeChunkReader;
   Msgs: array of TMessage;
   Tools: array of TToolSpec;
   D: TStreamDelta;
-  CallsAtFirst: Integer;
   Rest: specialize TArray<TStreamDelta>;
   Segs: specialize TArray<string>;
 begin
-  { seg1 无空行（不完整帧）；seg2 才补上空行并开第二帧 }
+  { seg0 完整帧 → delta 'Hel'；seg1 无空行（不完整帧，mapper 缓存半行）；
+    栅栏后 seg2 补空行 → delta 'lo'；seg3 finish；seg4 DONE }
   SetLength(Segs, 5);
-  Segs[0] := 'data: {"choices":[{"delta":{"content":"Hel"}}]}';
-  Segs[1] := #10#10 + 'data: {"choices":[{"delta":{"content":"lo"}}]}';
+  Segs[0] := 'data: {"choices":[{"delta":{"content":"Hel"}}]}' + #10#10;
+  Segs[1] := 'data: {"choices":[{"delta":{"content":"lo"}}]}';
   Segs[2] := #10#10;
   Segs[3] := 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' + #10#10;
   Segs[4] := 'data: [DONE]' + #10#10;
-  ChunkT := TChunkedCoreHttpTransport.Create(HTTP_STATUS_OK, Segs);
+  Core := TDribbleCoreHttpTransport.Create(HTTP_STATUS_OK, Segs, False, 2);
   P := TOpenAICompatProvider.Create('gpt-k63-inc');
   P.SetAPIKey('sk');
   P.SetStream(True);
-  P.SetTransport(THttpLLMTransport.Create(ChunkT as IHttpTransport));
+  P.SetTransport(THttpLLMTransport.Create(Core as IHttpTransport));
   SetLength(Msgs, 1);
   Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
   SetLength(Tools, 0);
+  { 头握手即返回：源头此刻停在栅栏前（seg2 未派发） }
   Comp := P.ChatCompletion(Msgs, Tools);
-  Fake := ChunkT.LastReader as TFakeChunkReader;
-  CheckTrue(Fake <> nil, 'chunked reader installed');
 
-  CheckTrue(Comp.NextDelta(D), 'first delta available');
+  CheckTrue(Comp.NextDelta(D), 'first delta available while source gated');
   CheckEqual(Ord(sdkTextDelta), Ord(D.Kind), 'first is text');
-  CheckEqual('Hel', D.Text, 'cross-chunk frame intact');
-  CallsAtFirst := Fake.ReadCalls;
-  CheckTrue(CallsAtFirst < Length(Segs) + 1,
-    'incremental: first delta after ' + IntToStr(CallsAtFirst) +
-    ' reads, not whole body (' + IntToStr(Length(Segs)) + ' segs)');
+  CheckEqual('Hel', D.Text, 'first frame intact');
+  CheckFalse(Core.PastGate,
+    'live: first delta consumed before source passed gate');
 
+  Core.Release;   { 放行源走完：跨块帧补齐 + finish + DONE }
   SetLength(Rest, 0);
   while Comp.NextDelta(D) do
   begin
@@ -2851,7 +2935,7 @@ begin
     Rest[High(Rest)] := D;
   end;
   CheckEqual(Int64(2), Int64(Length(Rest)), 'lo + end remain');
-  CheckEqual('lo', Rest[0].Text, 'second text chunk');
+  CheckEqual('lo', Rest[0].Text, 'cross-chunk frame intact after release');
   CheckEqual(Ord(sdkMessageEnd), Ord(Rest[High(Rest)].Kind), 'ends with message_end');
 end;
 
@@ -3078,46 +3162,43 @@ begin
 end;
 
 procedure TestK64LiveIncrementalChunking;
-{ message_stop 帧切在块中间：首个 delta 吐出时未读尽全部段——边读边解证据 }
+{ K65 v2：栅栏式活性（anthropic 同构）——首个 delta 在源头被栅栏拦住时
+  即可消费；message_stop 帧切块由栅栏后补齐路径覆盖 }
 var
-  ChunkT: TChunkedCoreHttpTransport;
+  Core: TDribbleCoreHttpTransport;
   P: TAnthropicMessagesProvider;
   Comp: ILLMCompletion;
-  Fake: TFakeChunkReader;
   Msgs: array of TMessage;
   Tools: array of TToolSpec;
   D: TStreamDelta;
-  CallsAtFirst: Integer;
   Rest: specialize TArray<TStreamDelta>;
   Segs: specialize TArray<string>;
 begin
-  { seg1 无空行（不完整帧）；seg2 补空行并开下一帧 }
+  { seg0 完整 text_delta → 'Hel'；seg1 无空行（半帧）；栅栏后 seg2 补空行
+    → 'lo'；seg3 message_delta(usage) + message_stop }
   SetLength(Segs, 4);
-  Segs[0] := 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}';
-  Segs[1] := #10#10 + 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}';
+  Segs[0] := 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}' + #10#10;
+  Segs[1] := 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}';
   Segs[2] := #10#10;
   Segs[3] := 'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}' + #10#10 +
     'data: {"type":"message_stop"}' + #10#10;
-  ChunkT := TChunkedCoreHttpTransport.Create(HTTP_STATUS_OK, Segs);
+  Core := TDribbleCoreHttpTransport.Create(HTTP_STATUS_OK, Segs, False, 2);
   P := TAnthropicMessagesProvider.Create('claude-k64-inc');
   P.SetAPIKey('sk');
   P.SetStream(True);
-  P.SetTransport(THttpLLMTransport.Create(ChunkT as IHttpTransport));
+  P.SetTransport(THttpLLMTransport.Create(Core as IHttpTransport));
   SetLength(Msgs, 1);
   Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
   SetLength(Tools, 0);
   Comp := P.ChatCompletion(Msgs, Tools);
-  Fake := ChunkT.LastReader as TFakeChunkReader;
-  CheckTrue(Fake <> nil, 'chunked reader installed');
 
-  CheckTrue(Comp.NextDelta(D), 'first delta available');
+  CheckTrue(Comp.NextDelta(D), 'first delta available while source gated');
   CheckEqual(Ord(sdkTextDelta), Ord(D.Kind), 'first is text');
-  CheckEqual('Hel', D.Text, 'cross-chunk frame intact');
-  CallsAtFirst := Fake.ReadCalls;
-  CheckTrue(CallsAtFirst < Length(Segs) + 1,
-    'incremental: first delta after ' + IntToStr(CallsAtFirst) +
-    ' reads, not whole body (' + IntToStr(Length(Segs)) + ' segs)');
+  CheckEqual('Hel', D.Text, 'first frame intact');
+  CheckFalse(Core.PastGate,
+    'live: first delta consumed before source passed gate');
 
+  Core.Release;
   SetLength(Rest, 0);
   while Comp.NextDelta(D) do
   begin
@@ -3125,7 +3206,7 @@ begin
     Rest[High(Rest)] := D;
   end;
   CheckEqual(Int64(2), Int64(Length(Rest)), 'lo + end remain');
-  CheckEqual('lo', Rest[0].Text, 'second text chunk');
+  CheckEqual('lo', Rest[0].Text, 'cross-chunk frame intact after release');
   CheckEqual(Ord(sdkMessageEnd), Ord(Rest[High(Rest)].Kind), 'ends with message_end');
   CheckTrue(Rest[High(Rest)].HasUsage, 'usage from message_delta carried');
 end;
@@ -3248,6 +3329,85 @@ begin
   CheckTrue(Raised, 'raised on live non-200');
 end;
 
+procedure TestK65OpenSSELiveArrival;
+{ 活性契约：OpenSSE 响应头即返回，body 经 reader 渐进可读。
+  返回时源头第二块尚未派发——整包缓冲实现会阻塞到整流收完，本用例红 }
+var
+  Core: TDribbleCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Segs: specialize TArray<string>;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+  Buf: array[0..63] of Byte;
+  N: SizeUInt;
+  Got: string;
+const
+  S1 = 'data: {"a":1}' + #10#10;
+  S2 = 'data: {"b":2}' + #10#10;
+begin
+  SetLength(Segs, 2);
+  Segs[0] := S1;
+  Segs[1] := S2;
+  Core := TDribbleCoreHttpTransport.Create(HTTP_STATUS_OK, Segs, False, 1);
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  CheckTrue(Ok, 'opensse ok: ' + Er);
+  CheckEqual(200, Status, 'status via headers callback');
+  CheckTrue(Rd <> nil, 'live reader handed out');
+  { 活性①：OpenSSE 已返回而源头仍停栅栏（第二块未派发） }
+  CheckFalse(Core.PastGate,
+    'OpenSSE must return before stream end, not after full body');
+  { 活性②：首块立即可读 }
+  N := Rd.Read(Buf[0], SizeUInt(SizeOf(Buf)));
+  SetLength(Got, Integer(N));
+  if N > 0 then
+    Move(Buf[0], Got[1], N);
+  CheckEqual(S1, Got, 'first chunk readable while source mid-stream');
+  { 放行源走完：余量排空到 EOF }
+  Core.Release;
+  CheckEqual(S2, ReadReaderAll(Rd), 'remainder drains after release');
+end;
+
+procedure TestK65OpenSSELiveNon200;
+{ 非 200 活流路径：状态经头回调、错误 body 经 sink 进管道可排空
+  （调用方状态映射已由 K63/K64 用例覆盖） }
+var
+  Core: TDribbleCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Segs: specialize TArray<string>;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+const
+  ErrBody = '{"error":"boom"}';
+begin
+  SetLength(Segs, 1);
+  Segs[0] := ErrBody;
+  Core := TDribbleCoreHttpTransport.Create(500, Segs, False, 1);
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  CheckTrue(Ok, 'opensse ok: ' + Er);
+  CheckEqual(500, Status, 'non-200 via headers callback');
+  CheckEqual(ErrBody, ReadReaderAll(Rd), 'error body drained via sink');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -3331,6 +3491,8 @@ begin
   T.Test('K64 live mid-stream error', @TestK64LiveMidStreamError);
   T.Test('K64 live non-200 maps to LLM error', @TestK64LiveNon200MapsToLLMError);
   T.Test('K64 buffered empty stream fails', @TestK64BufferedEmptyStreamFails);
+  T.Test('K65 opensse live arrival', @TestK65OpenSSELiveArrival);
+  T.Test('K65 opensse live non-200 body via sink', @TestK65OpenSSELiveNon200);
   if not T.Run then
     Halt(1);
 end.

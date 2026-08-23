@@ -525,11 +525,49 @@ end;
 
 var
   T: TTestSuite;
+
+{ K65 流式文本通道：AppendStreamDelta 累积 text_delta / PollStreamText 读回 /
+  ClearStreamText 清空（turn 收尾同点）；非文本 delta 不入通道 }
+procedure TestStreamTextChannel;
+var
+  Br: TRuntimeBridge;
+  S: string;
+  D: TStreamDelta;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    CheckTrue(Br.PollStreamText(S) = False, 'channel empty initially');
+
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'Hel';
+    Br.AppendStreamDelta(D);
+    D.Text := 'lo';
+    Br.AppendStreamDelta(D);
+    CheckTrue(Br.PollStreamText(S), 'channel has text');
+    CheckEqual('Hello', S, 'text deltas accumulated');
+
+    { 非文本 delta（thinking/tool）不入文本通道 }
+    D := EmptyStreamDelta;
+    D.Kind := sdkThinkingDelta;
+    D.Text := 'think';
+    Br.AppendStreamDelta(D);
+    CheckTrue(Br.PollStreamText(S), 'still has text');
+    CheckEqual('Hello', S, 'non-text delta ignored');
+
+    Br.ClearStreamText;
+    CheckTrue(Br.PollStreamText(S) = False, 'cleared channel empty');
+  finally
+    Br.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
   T := TTestSuite.Create('code888.tui.runtimeport');
   T.Test('initial mirror', @TestInitialMirror);
+  T.Test('stream text channel (K65)', @TestStreamTextChannel);
   T.Test('workspace restored bound_main (M7xD19 knife-3)', @TestWorkspaceRestored);
   T.Test('exec context drift note (M7xD19 knife-4)', @TestExecContextDriftNote);
   T.Test('async turn', @TestAsyncTurn);

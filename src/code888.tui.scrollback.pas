@@ -146,6 +146,7 @@ type
     FTotalRows: Int64;
     FWrapWidth: Integer;
     FRenderMermaid: TRenderMermaid;  { 刀 38：render_mermaid 设置（默认 rmAuto） }
+    FStreamTail: string;             { K65 流式尾文本（'' = 无） }
     FMermaidFoldKeys: array of string;  { 刀 47：整图折叠的 mermaid 源 key
       （内容指纹 = fence 体源码；session ToggleMermaidFold 维护） }
     procedure RecomputeBlockRow(ABlock: Integer);
@@ -158,6 +159,12 @@ type
 
     { 重置并投影整个快照 }
     procedure ProjectSnapshot(const ASnap: TSessionSnapshot);
+
+    { K65 流式尾：非空 = 每次投影在尾部追加"进行中 assistant 块"
+      （'▌' 光标尾，哨兵 MessageId='__stream__'）；'' = 无。
+      由 session 在 UpdateStreamingText / SetSnapshot 两路统一携带，
+      任何重投影天然保持/清除，与快照到达时序解耦 }
+    procedure SetStreamTail(const AText: string);
 
     { 流式：向末尾消息追加逻辑行（增量维护 TotalRows） }
     procedure AppendLines(AMessageId: string; const ALines: TAnsiLineArray);
@@ -1070,7 +1077,7 @@ end;
 
 procedure TScrollbackModel.ProjectSnapshot(const ASnap: TSessionSnapshot);
 var
-  I, LCount: Integer;
+  I, J, LCount, LAdded: Integer;
 begin
   FBlocks := nil;
   LCount := 0;
@@ -1081,8 +1088,38 @@ begin
     ProjectMessage(ASnap.Messages[I], FWrapWidth, FBlocks, LCount,
       TuiShowMermaidAfford(FRenderMermaid), FMermaidFoldKeys);
   end;
+  { K65 流式尾块：turn 进行中的部分 assistant 文本（'▌' 光标尾）。
+    哨兵 MessageId='__stream__'——定稿消息由快照投影自然取代 }
+  if FStreamTail <> '' then
+  begin
+    if LCount + 8 >= System.Length(FBlocks) then
+      System.SetLength(FBlocks, LCount + 32);
+    FBlocks[LCount] := Default(TScrollbackBlock);
+    FBlocks[LCount].Kind := sbAgent;
+    FBlocks[LCount].MessageId := '__stream__';
+    SplitIntoLines(FStreamTail + '▌', FBlocks[LCount].Lines);
+    System.SetLength(FBlocks[LCount].RowOffsets,
+      System.Length(FBlocks[LCount].Lines) + 1);
+    FBlocks[LCount].RowOffsets[0] := 0;
+    LAdded := 0;
+    for J := 0 to System.Length(FBlocks[LCount].Lines) - 1 do
+    begin
+      FBlocks[LCount].RowOffsets[J + 1] :=
+        FBlocks[LCount].RowOffsets[J] +
+        WrappedRowCount(FBlocks[LCount].Lines[J], FWrapWidth, False);
+      Inc(LAdded, WrappedRowCount(FBlocks[LCount].Lines[J], FWrapWidth, False));
+    end;
+    FBlocks[LCount].RowCount := LAdded;
+    Inc(LCount);
+  end;
   System.SetLength(FBlocks, LCount);
   RecomputeTotal;
+end;
+
+{ K65：存流式尾文本；重投影时机由调用方（session 两路）驱动 }
+procedure TScrollbackModel.SetStreamTail(const AText: string);
+begin
+  FStreamTail := AText;
 end;
 
 procedure TScrollbackModel.AppendLines(AMessageId: string; const ALines: TAnsiLineArray);
