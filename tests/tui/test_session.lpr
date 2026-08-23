@@ -701,6 +701,249 @@ begin
   Sess.Free;
 end;
 
+{ ── 刀 62：会话 picker 层次·可操作性·可交互性 ────────────────────── }
+
+type
+  { 删除记录器：门测注入 OnPickerDelete（FailId 命中返回 False 模拟失败） }
+  TPickerDelRec = class
+    Calls: array of string;
+    FailId: string;
+    function Del(const AId: string): Boolean;
+  end;
+
+function TPickerDelRec.Del(const AId: string): Boolean;
+begin
+  System.SetLength(Calls, System.Length(Calls) + 1);
+  Calls[System.High(Calls)] := AId;
+  Result := (FailId = '') or (AId <> FailId);
+end;
+
+{ 首个含子串的行号；无则 -1（层次顺序断言用）。
+  K62 用 RowAsString（保留空格）——针含空格（'alpha task'、'(no matches)'） }
+function PickerRowOf(ABuf: TBuffer; const ASub: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to ABuf.Height - 1 do
+    if Pos(ASub, RowAsString(ABuf, I)) > 0 then
+      Exit(I);
+end;
+
+{ K62 层次：UpdatedAt 分组头 today/yesterday/older 依序出现，
+  各会话条目落在正确组内 }
+procedure TestPickerGroups;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Metas: TSessionMetaArray;
+  HT, HY, HO, E1, E2, E3: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('groups'));
+  System.SetLength(Metas, 3);
+  Metas[0].Id := 's-new';
+  Metas[0].MessageCount := 1;
+  Metas[0].UpdatedAt := '2026-08-23T10:00:00';
+  Metas[1].Id := 's-yest';
+  Metas[1].MessageCount := 2;
+  Metas[1].UpdatedAt := '2026-08-22T09:30:00';
+  Metas[2].Id := 's-old';
+  Metas[2].MessageCount := 3;
+  Metas[2].UpdatedAt := '2026-08-10T08:00:00';
+  Sess.SetRecentPicker(Metas, '2026-08-23T12:00:00');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  HT := PickerRowOf(B, 'today');
+  HY := PickerRowOf(B, 'yesterday');
+  HO := PickerRowOf(B, 'older');
+  E1 := PickerRowOf(B, 's-new');
+  E2 := PickerRowOf(B, 's-yest');
+  E3 := PickerRowOf(B, 's-old');
+  CheckTrue(HT >= 0, 'today header rendered');
+  CheckTrue(HY > HT, 'yesterday header after today');
+  CheckTrue(HO > HY, 'older header last');
+  CheckTrue((E1 > HT) and (E1 < HY), 'today entry inside group');
+  CheckTrue((E2 > HY) and (E2 < HO), 'yesterday entry inside group');
+  CheckTrue(E3 > HO, 'older entry inside group');
+  B.Free;
+  Sess.Free;
+end;
+
+{ K62 行层次：Title 主段 + 右对齐 meta「msgs·时间」；无 Title 回退 Id }
+procedure TestPickerRowMeta;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Metas: TSessionMetaArray;
+  RS: string;
+  LI: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('rowmeta'));
+  System.SetLength(Metas, 2);
+  Metas[0].Id := 's-one';
+  Metas[0].Title := 'alpha task';
+  Metas[0].MessageCount := 4;
+  Metas[0].UpdatedAt := '2026-08-23T14:25:00';
+  Metas[1].Id := 's-two';
+  Metas[1].Title := '';
+  Metas[1].MessageCount := 9;
+  Metas[1].UpdatedAt := '2026-08-21T08:00:00';
+  Sess.SetRecentPicker(Metas, '2026-08-23T20:00:00');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LI := PickerRowOf(B, 'alpha task');
+  CheckTrue(LI >= 0, 'title row rendered');
+  if LI >= 0 then
+  begin
+    RS := RowAsString(B, LI);
+    CheckTrue(Pos('4·14:25', RS) > 0, 'meta segment msgs·time');
+  end;
+  LI := PickerRowOf(B, 's-two');
+  CheckTrue(LI >= 0, 'id fallback row rendered');
+  if LI >= 0 then
+  begin
+    RS := RowAsString(B, LI);
+    CheckTrue(Pos('9·', RS) > 0, 'meta on id-fallback row');
+  end;
+  CheckTrue(PickerRowOf(B, 'msgs=') < 0, 'legacy flat meta gone');
+  B.Free;
+  Sess.Free;
+end;
+
+{ K62 可操作性：Home/End 跳转 + 视口滚动跟随选中项 }
+procedure TestPickerScrollJump;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  Metas: TSessionMetaArray;
+  LI: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('scroll'));
+  System.SetLength(Metas, 16);
+  for LI := 0 to 15 do
+  begin
+    Metas[LI].Id := 's' + IntToStr(LI);
+    Metas[LI].MessageCount := LI + 1;
+    Metas[LI].UpdatedAt := '2026-08-23T10:00:00';
+  end;
+  Sess.SetRecentPicker(Metas, '2026-08-23T12:00:00');
+  CheckEqual(0, Sess.RecentScrollTop, 'starts at top');
+  CheckTrue(Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx) >= 0,
+    'end handled');
+  CheckEqual(15, Sess.State.RecentSel, 'end jumps last');
+  CheckTrue(Sess.RecentScrollTop > 0, 'viewport follows selection');
+  CheckTrue(Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx) >= 0,
+    'home handled');
+  CheckEqual(0, Sess.State.RecentSel, 'home jumps first');
+  CheckEqual(0, Sess.RecentScrollTop, 'home resets scroll');
+  Sess.Free;
+end;
+
+{ K62 两段式删除：首按武装不执行、再按回调摘除；失败保留并提示；
+  移动选择解除武装 }
+procedure TestPickerDeleteTwoStage;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  Metas: TSessionMetaArray;
+  Rec: TPickerDelRec;
+begin
+  Rec := TPickerDelRec.Create;
+  Rec.FailId := 's-fail';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('del'));
+  Sess.OnPickerDelete := @Rec.Del;
+  System.SetLength(Metas, 3);
+  Metas[0].Id := 's-a';
+  Metas[0].MessageCount := 1;
+  Metas[0].UpdatedAt := '2026-08-23T10:00:00';
+  Metas[1].Id := 's-b';
+  Metas[1].MessageCount := 1;
+  Metas[1].UpdatedAt := '2026-08-23T11:00:00';
+  Metas[2].Id := 's-fail';
+  Metas[2].MessageCount := 1;
+  Metas[2].UpdatedAt := '2026-08-23T12:00:00';
+  Sess.SetRecentPicker(Metas, '2026-08-23T20:00:00');
+
+  { 首按：武装提示可见，回调未执行 }
+  CheckTrue(Sess.ApplyEvent(KeyCharEvent(Ord('d'), [kmCtrl]).Key, Fx) >= 0,
+    'ctrl+d arm handled');
+  CheckEqual(0, System.Length(Rec.Calls), 'arm does not call back');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(PickerRowOf(B, 'again') >= 0, 'arm hint rendered');
+  B.Free;
+
+  { 移动选择 → 解除武装，无回调 }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(PickerRowOf(B, 'again') < 0, 'move disarms');
+  B.Free;
+  CheckEqual(0, System.Length(Rec.Calls), 'disarm does not call back');
+
+  { 再武装 + 再按：回调执行、条目摘除、picker 保持打开 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.ApplyEvent(KeyCharEvent(Ord('d'), [kmCtrl]).Key, Fx) >= 0,
+    'confirm handled');
+  CheckEqual(1, System.Length(Rec.Calls), 'confirm calls once');
+  CheckEqual('s-b', Rec.Calls[0], 'deleted selected id');
+  CheckTrue(Sess.State.RecentOpen, 'picker stays open after delete');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(PickerRowOf(B, 's-b') < 0, 'deleted entry removed from list');
+  B.Free;
+
+  { 失败路径：回调 False → 条目保留 + 瞬态 failed 提示 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('f'), []).Key, Fx);   { 过滤到 s-fail }
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), [kmCtrl]).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), [kmCtrl]).Key, Fx);
+  CheckEqual(2, System.Length(Rec.Calls), 'failed path also calls once');
+  CheckTrue(Sess.State.RecentOpen, 'picker open after failed delete');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(PickerRowOf(B, 's-fail') >= 0, 'failed entry kept');
+  CheckTrue(PickerRowOf(B, 'failed') >= 0, 'failure hint rendered');
+  B.Free;
+  { 下一按键清除瞬态提示 }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(PickerRowOf(B, 'failed') < 0, 'hint transient');
+  B.Free;
+  Sess.Free;
+  Rec.Free;
+end;
+
+{ K62 空态：过滤无匹配 → (no matches) 提示行 }
+procedure TestPickerEmptyState;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  Metas: TSessionMetaArray;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('empty'));
+  System.SetLength(Metas, 2);
+  Metas[0].Id := 's-one';
+  Metas[0].MessageCount := 4;
+  Metas[1].Id := 's-two';
+  Metas[1].MessageCount := 9;
+  Sess.SetRecentPicker(Metas, '2026-08-23T20:00:00');
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(PickerRowOf(B, '(no matches)') >= 0, 'empty state hint');
+  B.Free;
+  Sess.Free;
+end;
+
 { S33：路径补全——typing 请求目录基 → 注入 → 面板 → Tab 写入 / Esc 关 }
 procedure TestCompletionPath;
 var
@@ -3940,6 +4183,11 @@ begin
   T.Test('modal diff flow (S44)', @TestModalDiffFlow);
   T.Test('modal diff render (S44)', @TestModalDiffRender);
   T.Test('modal diff boundary (S44)', @TestModalDiffBoundary);
+  T.Test('picker time groups (K62)', @TestPickerGroups);
+  T.Test('picker row title+meta (K62)', @TestPickerRowMeta);
+  T.Test('picker scroll home/end (K62)', @TestPickerScrollJump);
+  T.Test('picker delete two-stage (K62)', @TestPickerDeleteTwoStage);
+  T.Test('picker empty state (K62)', @TestPickerEmptyState);
 
   if not T.Run then
     Halt(1);

@@ -106,6 +106,7 @@ begin
   else
     ProfileP := OrigP;
   Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, ProfileP);
+  Sess.OnPickerDelete := @Br.DeleteSessionById;   { 刀 62 两段式删除出口 }
   try
     Lp := TuiAppLoop.Create(Sess, Br, Th);
     try

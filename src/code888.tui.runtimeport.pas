@@ -119,6 +119,9 @@ type
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     { S24 会话 picker 数据：当前根下最近会话（只读磁盘；锁内短操作） }
     function ListRecent: TSessionMetaArray;
+    { K62 picker 两段式删除出口：绑定中会话与 busy 拒绝；
+      磁盘删除经 code888.session.DeleteSession }
+    function DeleteSessionById(const AId: string): Boolean;
     { S41 折叠持久化：当前绑定会话的折叠 Id 集（取回；NewBound 读一次缓存） }
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
@@ -680,6 +683,24 @@ begin
       Result[LN] := LAll[LI];
       Inc(LN);
     end;
+end;
+
+function TRuntimeBridge.DeleteSessionById(const AId: string): Boolean;
+var
+  G: ILockGuard;
+begin
+  { K62：守卫链——空 Id / 绑定中会话 / turn 中一律拒绝；
+    其余走磁盘删除（meta+events+ui 清理语义由 code888.session 定义） }
+  Result := False;
+  if AId = '' then
+    Exit;
+  if (FRuntime <> nil) and (AId = FRuntime.CurrentSessionId) then
+    Exit;
+  G := FLock.Lock;
+  if FBusy then
+    Exit;
+  G := nil;
+  Result := DeleteSession(FHome, EncodeWorkspaceKey(FRoot), AId);
 end;
 
 { S41 折叠持久化取回：当前绑定会话的折叠 Id 集（NewBound 读一次缓存；

@@ -22,6 +22,7 @@ interface
 uses
   nextpas.core.json,
   nextpas.core.json.types,
+  nextpas.core.time,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -64,6 +65,10 @@ type
     捕获载荷——core 直写 fd1 不可测，钩子为确定性单元断言唯一通道，与
     ClipboardMethod 注入同风格） }
   TCopySink = procedure(const AText: string) of object;
+
+  { 刀 62：picker 两段式删除回调——True=已删（UI 摘除条目），False=失败
+    （瞬态提示）。loop 注入桥实现；桥侧守卫绑定中会话与 busy }
+  TDeleteSessionFn = function(const AId: string): Boolean of object;
 
 { S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
   RecentTools = 由后往前扫描消息里 tool_use 的工具名，去重 ≤ kMaxRecentTools 个；
@@ -163,6 +168,13 @@ type
     FClipboardTmux: Boolean;   { 刀 53：tmux DCS 信封开关——ApplyClipboard 镜像
                               core Detect.TmuxPassthrough（TMUX 环境变量） }
     FCopySink: TCopySink;           { 刀 48：复制发射测试钩子（nil = 走 core） }
+    { 刀 62：picker 滚动视口顶（显示行序，含组头）/ 删除武装选中 / 瞬态失败
+      提示 / 注入 now（分组基准；'' = 实现内现取 core time）/ 删除回调 }
+    FRecentScrollTop: Integer;
+    FPickerNow: string;
+    FOnPickerDelete: TDeleteSessionFn;
+    FDeleteArmSel: Integer;   { 刀 62：武装中的 filtered 下标；-1 = 未武装 }
+    FDeleteFailHint: Boolean; { 刀 62：删除失败瞬态提示（下一键清除） }
     { 刀 50：复制结果瞬态 hint（状态行前插段；FCopyHintUntil = NowSeconds
       过期时刻；'' = 无。loop AdvanceCopyHint 过期翻转驱动重渲） }
     FCopyHint: string;
@@ -383,10 +395,19 @@ type
     function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
     procedure RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
-    { S24 会话 picker：注入列表并打开（loop 经 efListSessions → 桥.ListRecent） }
-    procedure SetRecentPicker(const AMetas: TSessionMetaArray);
+    { S24 会话 picker：注入列表并打开（loop 经 efListSessions → 桥.ListRecent）。
+      刀 62：ANow = 分组基准时刻（'' = 实现内现取 core time） }
+    procedure SetRecentPicker(const AMetas: TSessionMetaArray;
+      const ANow: string = '');
     procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
+    { 刀 62 内部：分组/滚动模型/两段式删除 }
+    function PickerNowIso: string;
+    function PickerDayNum(const ADatePart: string): Int64;
+    function PickerGroupOf(const AUpdatedAt: string): Integer;
+    procedure PickerDisplayModel(out ATotal, ASelRow: Integer);
+    procedure PickerEnsureVisible;
+    procedure HandlePickerDelete;
     { S33 自动补全数据注入（loop 经桥；只读镜像） }
     procedure SetCompletionDirs(const ABase: string; const ADirs: TDirEntryArray);
     procedure SetCompletionSessions(const ASessions: TSessionMetaArray);
@@ -399,6 +420,10 @@ type
     property ClipboardTmuxPassthrough: Boolean read FClipboardTmux;   { 刀 53 }
     { 刀 48：复制发射钩子（测试注入；nil = core TClipboard.Copy 真发射） }
     property CopySink: TCopySink read FCopySink write FCopySink;
+    { 刀 62：picker 两段式删除回调（nil = 无删除能力，Ctrl+D 忽略） }
+    property OnPickerDelete: TDeleteSessionFn read FOnPickerDelete write FOnPickerDelete;
+    { 刀 62：picker 视口滚动顶（显示行序，含组头；门测断言滚动跟随） }
+    property RecentScrollTop: Integer read FRecentScrollTop;
     { 刀 50：当前复制反馈 hint（'' = 无；渲染前插状态行，slmOff 除外） }
     property CopyHint: string read FCopyHint;
     { 刀 50：hint 过期翻转——恰到期清空并返回 True（loop 借此置重渲，
@@ -428,6 +453,7 @@ uses
   nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
+  nextpas.core.text.width,
   nextpas.core.exception,
   nextpas.core.fs,
   code888.tui.img,
@@ -440,6 +466,8 @@ begin
   FModel := TScrollbackModel.Create;
   FRenderer := TScrollbackRenderer.Create;
   FState := TuiStateInit;
+  FDeleteArmSel := -1;
+  FRecentScrollTop := 0;
   FEditor := TInputEditor.NewWithMaxLines(6)
     .WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface))
     .WithPlaceholder('输入消息，Enter 发送 · Shift+Enter 换行')
@@ -1312,49 +1340,113 @@ procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
   const ALayout: TTuiLayout);
 const
   kMaxRows = 12;
+  kVisRows = 10;   { 列表可见显示行（标题行之外；K62 滚动视口容量）}
 var
   LBoxW, LBoxH, LX, LY: Integer;
-  LRow, LI, LN: Integer;
-  LText, LTitle: string;
-  LIdx: Integer;
+  LRow, LI: Integer;
+  LTop, LBottom, LDisp, LPg, LG: Integer;
+  LTotal, LSelRow: Integer;
+  LIdx, LXMeta: Integer;
+  LTitle, LLeft, LMeta: string;
 begin
   if not FState.RecentOpen then
     Exit;
-  LN := System.Length(FRecentFiltered);
+  PickerDisplayModel(LTotal, LSelRow);
   LBoxW := ALayout.Scrollback.Width;
   if LBoxW > 64 then
     LBoxW := 64;
-  LBoxH := 3 + LN;              { 标题 + 列表 + 提示 }
-  if LBoxH > kMaxRows then
-    LBoxH := kMaxRows;
+  LTop := FRecentScrollTop;
+  if LTop > LTotal - kVisRows then
+    LTop := LTotal - kVisRows;
+  if LTop < 0 then
+    LTop := 0;
+  FRecentScrollTop := LTop;
+  LBottom := LTop + kVisRows - 1;
+  LBoxH := 1 + kVisRows;
   LX := ALayout.Scrollback.X +
     (ALayout.Scrollback.Width - LBoxW) div 2;  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
   if LY < ALayout.Scrollback.Y then
     LY := ALayout.Scrollback.Y;
-  LRow := LY;
-  LTitle := ' sessions [filter=' + FState.RecentFilter + '] ';
+  { 标题行三态：武装确认 / 失败瞬态 / 常规（过滤 + 计数 i/n）——锚 opencode
+    两段式删除「press again to confirm」语义 }
+  if (FDeleteArmSel >= 0) and
+    (FDeleteArmSel < System.Length(FRecentFiltered)) then
+    LTitle := ' delete ' +
+      FRecentMetas[FRecentFiltered[FDeleteArmSel]].Id +
+      '? ctrl+d again '
+  else if FDeleteFailHint then
+    LTitle := ' delete failed '
+  else if System.Length(FRecentFiltered) > 0 then
+    LTitle := ' sessions [filter=' + FState.RecentFilter + '] ' +
+      IntToStr(FState.RecentSel + 1) + '/' +
+      IntToStr(System.Length(FRecentFiltered)) + ' '
+  else
+    LTitle := ' sessions [filter=' + FState.RecentFilter + '] no match ';
   if System.Length(LTitle) > LBoxW - 2 then
     LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+  LRow := LY;
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
   Inc(LRow);
+  { 显示行模型：组头行 + 条目行；只绘 [LTop..LBottom] 窗口 }
+  LPg := -1;
+  LDisp := 0;
   for LI := 0 to System.Length(FRecentFiltered) - 1 do
   begin
-    if LRow >= ALayout.Scrollback.Bottom then
+    LG := PickerGroupOf(FRecentMetas[FRecentFiltered[LI]].UpdatedAt);
+    if LG <> LPg then
+    begin
+      if (LDisp >= LTop) and (LDisp <= LBottom) and
+        (LRow < ALayout.Scrollback.Bottom) then
+      begin
+        case LG of
+          0: LLeft := ' today';
+          1: LLeft := ' yesterday';
+          2: LLeft := ' this week';
+        else
+          LLeft := ' older';
+        end;
+        ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleDim(FTheme));
+        Inc(LRow);
+      end;
+      Inc(LDisp);
+      LPg := LG;
+    end;
+    if LDisp > LBottom then
       Break;
-    LIdx := FRecentFiltered[LI];
-    LText := FRecentMetas[LIdx].Id;
-    if FRecentMetas[LIdx].Title <> '' then
-      LText := LText + '  ' + FRecentMetas[LIdx].Title;
-    LText := LText + '  msgs=' + IntToStr(FRecentMetas[LIdx].MessageCount) +
-      '  upd=' + FRecentMetas[LIdx].UpdatedAt;
-    if System.Length(LText) > LBoxW - 4 then
-      LText := System.Copy(LText, 1, LBoxW - 4);
-    if LI = FState.RecentSel then
-      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(FTheme))
-    else
-      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleSoft(FTheme));
-    Inc(LRow);
+    if (LDisp >= LTop) and (LRow < ALayout.Scrollback.Bottom) then
+    begin
+      LIdx := FRecentFiltered[LI];
+      LMeta := IntToStr(FRecentMetas[LIdx].MessageCount) + '·';
+      if LG = 0 then
+        LMeta := LMeta + System.Copy(FRecentMetas[LIdx].UpdatedAt, 12, 5)
+      else
+        LMeta := LMeta + System.Copy(FRecentMetas[LIdx].UpdatedAt, 6, 5);
+      LXMeta := LX + 2 + (LBoxW - 4) -
+        Integer(StringDisplayWidth(LMeta));
+      LLeft := FRecentMetas[LIdx].Title;
+      if LLeft = '' then
+        LLeft := FRecentMetas[LIdx].Id;
+      while (LLeft <> '') and
+        (Integer(StringDisplayWidth(LLeft)) >
+         LBoxW - 4 - Integer(StringDisplayWidth(LMeta)) - 1) do
+        LLeft := System.Copy(LLeft, 1, System.Length(LLeft) - 1);
+      if LI = FState.RecentSel then
+      begin
+        ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleFocus(FTheme));
+        ABuf.SetString(LXMeta, LRow, LMeta, ThemeStyleSoft(FTheme));
+      end
+      else
+      begin
+        ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleText(FTheme));
+        ABuf.SetString(LXMeta, LRow, LMeta, ThemeStyleDim(FTheme));
+      end;
+      Inc(LRow);
+    end;
+    Inc(LDisp);
   end;
+  { K62 空态：过滤无匹配提示行 }
+  if System.Length(FRecentFiltered) = 0 then
+    ABuf.SetString(LX + 2, LRow, '(no matches)', ThemeStyleDim(FTheme));
 end;
 
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail） }
@@ -1401,12 +1493,16 @@ begin
   end;
 end;
 
-procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray);
+procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray;
+  const ANow: string);
 var
   LI: Integer;
 begin
   FRecentMetas := AMetas;
   FState.RecentFilter := '';
+  FPickerNow := ANow;
+  FRecentScrollTop := 0;
+  FDeleteArmSel := -1;
   { S31：默认选中第一个非空会话（新开的空会话排首但无恢复价值，
      Enter 直接跳过它到最近有历史的会话） }
   FState.RecentSel := 0;
@@ -1426,11 +1522,16 @@ var
   LI, LN: Integer;
   F: string;
 begin
-  F := FState.RecentFilter;
+  { K62：任意重过滤解除武装（两段式删除的取消路径之一） }
+  FDeleteArmSel := -1;
+  FDeleteFailHint := False;
+  F := LowerCase(FState.RecentFilter);
   LN := 0;
   System.SetLength(FRecentFiltered, 0);
   for LI := 0 to System.Length(FRecentMetas) - 1 do
-    if (F = '') or (Pos(F, FRecentMetas[LI].Id) > 0) then
+    if (F = '') or (Pos(F, LowerCase(FRecentMetas[LI].Id)) > 0) or
+      ((FRecentMetas[LI].Title <> '') and
+       (Pos(F, LowerCase(FRecentMetas[LI].Title)) > 0)) then
     begin
       System.SetLength(FRecentFiltered, LN + 1);
       FRecentFiltered[LN] := LI;
@@ -1438,6 +1539,149 @@ begin
     end;
   if FState.RecentSel >= LN then
     FState.RecentSel := 0;
+end;
+
+{ ── 刀 62：picker 层次/滚动/删除 内部 ─────────────────────────────── }
+
+function TuiSession.PickerNowIso: string;
+begin
+  if FPickerNow <> '' then
+    Result := FPickerNow
+  else
+    Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
+end;
+
+function TuiSession.PickerDayNum(const ADatePart: string): Int64;
+{ 'YYYY-MM-DD' → civil day number（days_from_civil）；坏串 → 0。
+  纯整数日差换算，供 today/yesterday/this week 分组 }
+var
+  Y, M, D, Era, Yoe, DoY, DoE: Int64;
+
+  function NumAt(AFrom, ALen: Integer): Int64;
+  var
+    I: Integer;
+  begin
+    Result := 0;
+    for I := AFrom to AFrom + ALen - 1 do
+    begin
+      if (I > Length(ADatePart)) or (ADatePart[I] < '0') or
+        (ADatePart[I] > '9') then
+        Exit(-1);
+      Result := Result * 10 + (Ord(ADatePart[I]) - Ord('0'));
+    end;
+  end;
+
+begin
+  Result := 0;
+  if Length(ADatePart) < 10 then
+    Exit;
+  Y := NumAt(1, 4);
+  M := NumAt(6, 2);
+  D := NumAt(9, 2);
+  if (Y < 1) or (M < 1) or (M > 12) or (D < 1) or (D > 31) then
+    Exit;
+  if M <= 2 then
+  begin
+    Dec(Y);
+    Inc(M, 12);
+  end;
+  Era := Y div 400;
+  Yoe := Y - Era * 400;
+  DoY := (153 * M + 2) div 5 + D - 1;
+  DoE := Yoe * 365 + Yoe div 4 - Yoe div 100 + DoY;
+  Result := Era * 146097 + DoE - 719468;
+end;
+
+function TuiSession.PickerGroupOf(const AUpdatedAt: string): Integer;
+{ 相对注入 now 的日差分组：0=today / 1=yesterday / 2=this week(≤6 天) /
+  3=older（空/坏时间戳归 older） }
+var
+  LDiff: Int64;
+begin
+  LDiff := PickerDayNum(Copy(PickerNowIso, 1, 10)) -
+    PickerDayNum(Copy(AUpdatedAt, 1, 10));
+  if PickerDayNum(Copy(AUpdatedAt, 1, 10)) = 0 then
+    Exit(3);
+  if LDiff <= 0 then
+    Result := 0
+  else if LDiff = 1 then
+    Result := 1
+  else if LDiff <= 6 then
+    Result := 2
+  else
+    Result := 3;
+end;
+
+procedure TuiSession.PickerDisplayModel(out ATotal, ASelRow: Integer);
+{ 显示行模型：每组先占一行组头，条目随后；ASelRow = 当前选中条目的
+  显示行号（滚动跟随基准） }
+var
+  LI, LG, LPg: Integer;
+begin
+  ATotal := 0;
+  ASelRow := 0;
+  LPg := -1;
+  for LI := 0 to System.Length(FRecentFiltered) - 1 do
+  begin
+    LG := PickerGroupOf(FRecentMetas[FRecentFiltered[LI]].UpdatedAt);
+    if LG <> LPg then
+    begin
+      Inc(ATotal);   { 组头行 }
+      LPg := LG;
+    end;
+    if LI = FState.RecentSel then
+      ASelRow := ATotal;
+    Inc(ATotal);
+  end;
+end;
+
+procedure TuiSession.PickerEnsureVisible;
+{ 视口滚动跟随：选中显示行出窗即平移；越界收敛 }
+var
+  LTotal, LSelRow: Integer;
+begin
+  PickerDisplayModel(LTotal, LSelRow);
+  if LSelRow < FRecentScrollTop then
+    FRecentScrollTop := LSelRow;
+  if LSelRow >= FRecentScrollTop + 10 then
+    FRecentScrollTop := LSelRow - 9;
+  if FRecentScrollTop > LTotal - 10 then
+    FRecentScrollTop := LTotal - 10;
+  if FRecentScrollTop < 0 then
+    FRecentScrollTop := 0;
+end;
+
+procedure TuiSession.HandlePickerDelete;
+{ 两段式删除：首按武装（标题行提示），再按执行回调——锚 opencode
+  「press again to confirm」；成功本地摘除重过滤，失败瞬态提示 }
+var
+  LMIdx, LI: Integer;
+  LId: string;
+begin
+  if (FState.RecentSel < 0) or
+    (FState.RecentSel >= System.Length(FRecentFiltered)) then
+    Exit;
+  if FDeleteArmSel <> FState.RecentSel then
+  begin
+    FDeleteArmSel := FState.RecentSel;
+    FDeleteFailHint := False;
+    Exit;
+  end;
+  FDeleteArmSel := -1;
+  if FOnPickerDelete = nil then
+    Exit;
+  LMIdx := FRecentFiltered[FState.RecentSel];
+  LId := FRecentMetas[LMIdx].Id;
+  if not FOnPickerDelete(LId) then
+  begin
+    FDeleteFailHint := True;
+    Exit;
+  end;
+  for LI := LMIdx to System.Length(FRecentMetas) - 2 do
+    FRecentMetas[LI] := FRecentMetas[LI + 1];
+  System.SetLength(FRecentMetas, System.Length(FRecentMetas) - 1);
+  RebuildPickerFilter;
+  PickerEnsureVisible;
 end;
 
 { S33：重建候选（无效果；供 SetCompletionDirs/Sessions 注入后重算） }
@@ -2250,14 +2494,41 @@ begin
     end;
     Exit(0);
   end;
-  { S24 会话 picker：↑↓ 选会话 / Enter 恢复选中 / Esc 关闭（其余键忽略） }
+  { S24 会话 picker：↑↓ 选会话 / Home/End 跳首尾（K62）/ Ctrl+D 两段式删除
+    （K62，锚 opencode press-again-to-confirm）/ Enter 恢复选中 / Esc 关闭 }
   if FState.RecentOpen then
   begin
     case AEv.Code of
-      kcUp: Result := ApplyAction(taRecentSelPrev,
-        System.Length(FRecentFiltered), '', AEffects);
-      kcDown: Result := ApplyAction(taRecentSelNext,
-        System.Length(FRecentFiltered), '', AEffects);
+      kcUp:
+        begin
+          FDeleteArmSel := -1;   { K62：移动解除武装 + 清瞬态提示 }
+          FDeleteFailHint := False;
+          Result := ApplyAction(taRecentSelPrev,
+            System.Length(FRecentFiltered), '', AEffects);
+          PickerEnsureVisible;
+        end;
+      kcDown:
+        begin
+          FDeleteArmSel := -1;
+          FDeleteFailHint := False;
+          Result := ApplyAction(taRecentSelNext,
+            System.Length(FRecentFiltered), '', AEffects);
+          PickerEnsureVisible;
+        end;
+      kcHome:
+        begin
+          FDeleteArmSel := -1;
+          FState.RecentSel := 0;
+          FRecentScrollTop := 0;   { Home 绝对回顶 }
+          Result := 1;
+        end;
+      kcEnd:
+        begin
+          FDeleteArmSel := -1;
+          FState.RecentSel := System.Length(FRecentFiltered) - 1;
+          PickerEnsureVisible;
+          Result := 1;
+        end;
       kcEnter:
         if (FState.RecentSel >= 0) and
           (FState.RecentSel < System.Length(FRecentFiltered)) then
@@ -2274,9 +2545,15 @@ begin
         end;
       kcChar:
         begin
-          { S26：可打印字符 → 追加过滤串（空格保留；控制符忽略） }
-          if AEv.Ch >= 32 then
+          if kmCtrl in AEv.Modifiers then
           begin
+            { K62：Ctrl+D 两段式删除；其余 Ctrl 组合忽略（不进过滤串） }
+            if AEv.Ch = Ord('d') then
+              HandlePickerDelete;
+          end
+          else if AEv.Ch >= 32 then
+          begin
+            { S26：可打印字符 → 追加过滤串（空格保留；控制符忽略） }
             FState.RecentFilter := FState.RecentFilter +
               UTF8EncodeToStr(AEv.Ch);
             RebuildPickerFilter;
