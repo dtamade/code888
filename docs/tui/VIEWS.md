@@ -65,7 +65,7 @@ procedure RegisterBlockRenderer(AKind: TScrollbackKind;
 | 渲染器 | 触发（Kind + 特征） | 视觉规范 | 折叠 |
 |--------|---------------------|----------|------|
 | text | sbAgent / sbUser | 现状（§5 表） | — |
-| thinking | sbAgent + 思考标记（Title='thinking'） | `···` 首行 Dim；内容弱化 | >2 行 |
+| thinking | sbAgent + IsThink 标记（K68：纯思考块；混文本块恒展开） | `···` 首行 Dim；内容弱化；折叠摘要 `… Thought for X.Xs（Enter 展开）`（grok collapsed 头锚；时长缺测回退 `… Thought`） | >2 行 |
 | tool | sbToolCall/sbToolResult（默认工具） | `▶ name` 头 Dim；结果 Soft | >8 行/组 |
 | diff | sbToolResult + 内容含 diff 标记 | `-` 行 DiffDel 色、`+` 行 DiffAdd 色、`@@` 行 DiffInfo；头 `▶ diff` | >8 行 |
 | file_write | sbToolCall + Title=write | `✎ write: path` 头 | 头仅 1 行 |
@@ -79,8 +79,13 @@ procedure RegisterBlockRenderer(AKind: TScrollbackKind;
   `read→file_read`、其他→''（tool 通用）。
 - diff 判定在**渲染器分发**（内容特征，不进模型）：
   结果行 `---`/`+++`/`@@` 前缀占比 ≥ 1 行且工具为 bash/git 类 → diff 渲染器。
-- 思考判定：part 类型（pkThinking，协议已有）→ 块 Title='thinking'
-  （保持 sbAgent kind，LAYOUT.md P0-1 决策不变）。
+- 思考判定：part 类型（pkThinking，协议已有）→ 块 IsThink 标记
+  （K68：折叠/装饰判定权威——Title 自 K67 起承载粗体头提取结果，
+  字面 'thinking' 仅渲染分发层旧构造兼容）；块内并入 pkText 即置回
+  False（**折叠不吞正文**——混文本块恒展开）；流式尾块 = 直播区豁免
+  折叠。时长：TPart.DurationMs（K68 协议字段，runtime 实时测量首段
+  思考窗口墙钟，0=未知不显示）。（保持 sbAgent kind，LAYOUT.md P0-1
+  决策不变）。
 
 ### 2.4 自定义块（扩展路径）
 
