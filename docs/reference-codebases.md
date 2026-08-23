@@ -185,6 +185,7 @@
 **code888 已充分吸收并文档化：**
 
 - 流式解码（刀 61）：三家均在字节流上增量 eventsource 解码、事件逐个派发（codex/grok-build 走 `eventsource_stream`，opencode chunk 消费）——core `TSSEFeeder` 增量 feed 解码对齐，`ParseSSE` 委托同引擎
+- 会话列表（刀 62）：opencode `dialog-session-list.tsx` 时间分组（Today/日期标签）+ 两段式删除确认（press again to confirm）+ rename/move 动作族——code888 兑现时间分组头与两段式删除（桥守卫绑定中会话）；rename/move 维持挂账
 
 - protocol CONTRACT：StreamDelta 完备最小集、Usage、FinishReason、ToolResult 分 kind、公开 **Make/Validate/Codec** API、**§10 三仓取舍**、opencode 事件折叠表  
 - provider：**mappings/openai-compat.md**、**mappings/anthropic-messages.md**  
