@@ -85,6 +85,9 @@ type
     FStreamThink: string;
     FStreamText: string;
     FStreamPhase: TStreamPhase;   { K67：最后到达的 delta 类别 }
+    { K71：整轮重试挂起换装——True 时下一流式 delta 先清双通道再入新文
+      （观感连续：冻结→无缝续写；不立即清屏防闪烁） }
+    FStreamPendingWipe: Boolean;
     FBusy: Boolean;
     FError: string;
     FQuit: Boolean;
@@ -112,6 +115,8 @@ type
     procedure AppendStreamDelta(const ADelta: TStreamDelta);
     function PollStreamTail(out AThink, AText: string): TStreamPhase;
     procedure ClearStreamText;
+    { K71：整轮重试前挂起换装（不清屏）；下一流式 delta 到达时原子清旧 }
+    procedure MarkStreamPendingWipe;
     { 刀 8: AProfileOverride 信任档位启动确认结果（默认不覆盖=config 提取值；
       经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口） }
     constructor Create(const AHome, ARoot: string; const ACfg: TConfig = nil;
@@ -195,6 +200,16 @@ begin
   { K65：text_delta 累积进桥流式通道（版本++驱动 UI tick 重渲→尾块渐进） }
   if GBridge <> nil then
     GBridge.AppendStreamDelta(ADelta);
+end;
+
+{ K71 整轮重试回调（turn 线程内）：不清屏——置挂起换装标志，新流首帧
+  到达时原子清旧草稿再入新文（观感连续：冻结→无缝续写；对比「立即消失」
+  无闪烁无惊扰）。最终失败仍走 FinishTurn 清尾 + Failed（诚实呈现）。
+  半截内容绝不入库（session 只记成功 Fold 的消息），绝不重复上屏 }
+procedure BridgeTurnRestart;
+begin
+  if GBridge <> nil then
+    GBridge.MarkStreamPendingWipe;
 end;
 
 procedure TurnTaskProc(AData: Pointer);
@@ -339,6 +354,8 @@ begin
   FProvider := ResolveConfiguredProvider;
   FRuntime.SetProvider(FProvider);
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
+  { K71：整轮重试回调——挂起换装（新流首帧原子替换旧草稿，观感连续） }
+  FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
   SetMirror;
   LoadUiFoldCache;   { S41：绑定时读一次 ui.json（UI 线程；单 UI 线程无需锁） }
 end;
@@ -415,6 +432,16 @@ var
   G: ILockGuard;
 begin
   G := FLock.Lock;
+  { K71：挂起换装消费——重启后首个流式 delta 到达时原子清旧草稿再入新文。
+    只对流式内容类 delta 消费（其余 kind 不动通道，标志保留待首帧） }
+  if FStreamPendingWipe and
+     ((ADelta.Kind = sdkTextDelta) or (ADelta.Kind = sdkThinkingDelta)) then
+  begin
+    FStreamText := '';
+    FStreamThink := '';
+    FStreamPhase := spNone;
+    FStreamPendingWipe := False;
+  end;
   case ADelta.Kind of
     sdkThinkingDelta:
       begin
@@ -448,11 +475,25 @@ var
 begin
   G := FLock.Lock;
   if (FStreamText <> '') or (FStreamThink <> '') or
-     (FStreamPhase <> spNone) then
+     (FStreamPhase <> spNone) or FStreamPendingWipe then
   begin
     FStreamText := '';
     FStreamThink := '';
     FStreamPhase := spNone;
+    FStreamPendingWipe := False;   { K71：清通道即撤销挂起换装 }
+    Inc(FVersion);
+  end;
+end;
+
+procedure TRuntimeBridge.MarkStreamPendingWipe;
+var
+  G: ILockGuard;
+begin
+  { K71：只置标志不清屏——旧草稿冻结在屏（观感连续），新流首帧原子换装 }
+  G := FLock.Lock;
+  if not FStreamPendingWipe then
+  begin
+    FStreamPendingWipe := True;
     Inc(FVersion);
   end;
 end;
@@ -559,11 +600,12 @@ begin
   { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联不清空方法 }
   { 锁内联清双通道（不可调 ClearStreamText——重入锁 EDEADLK，K65 教训） }
   if (FStreamText <> '') or (FStreamThink <> '') or
-     (FStreamPhase <> spNone) then
+     (FStreamPhase <> spNone) or FStreamPendingWipe then
   begin
     FStreamText := '';
     FStreamThink := '';
     FStreamPhase := spNone;
+    FStreamPendingWipe := False;
     Inc(FVersion);
   end;
   G := nil;                   { 锁内不做事，先放开再发起 }

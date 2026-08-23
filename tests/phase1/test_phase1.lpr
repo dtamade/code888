@@ -2506,6 +2506,24 @@ begin
   Result[1] := D;
 end;
 
+{ K71：头后流中断 deltas——半截文本 + transport_error，无 message_end
+  （Fold 必败，K69 链路） }
+function StreamBrokenDeltas: TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  SetLength(Result, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'par';
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkError;
+  D.ErrorCode := 'transport_error';
+  D.ErrorMessage := 'connection reset by peer';
+  Result[1] := D;
+end;
+
 procedure TestRuntimeRetryRateLimitedSucceeds;
 var
   Sess: TSession;
@@ -2552,6 +2570,118 @@ begin
 
     CheckEqual(2, Prov.CallCount, 'transport retried once then ok');
     CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ K71：头后流中断（transport_error）→ 清半截草稿整轮重试后成功——
+  半截 'par' 绝不入库，最终 assistant 只有重试产出 }
+procedure TestRuntimeStreamBreakRetriesSucceeds;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  M: TMessage;
+begin
+  Sess := TSession.Create('k71-break-retry');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(StreamBrokenDeltas);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    Rt.RunTurnText('ping');
+
+    CheckEqual(2, Prov.CallCount, 'stream break retried once then ok');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    M := Sess.GetMessage(Sess.MessageCount - 1);
+    CheckEqual(Int64(1), Int64(Length(M.Parts)), 'single part');
+    CheckTrue((M.Parts[0].Kind = pkText) and (M.Parts[0].Text = 'retry ok'),
+      'final text from retry, partial discarded');
+    CheckTrue(Pos('par', M.Parts[0].Text) = 0, 'no partial leakage');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ K71：流中断预算耗尽 → Failed 呈现，尝试数=initial+Max }
+procedure TestRuntimeStreamBreakBudgetExhausted;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Raised: Boolean;
+begin
+  Sess := TSession.Create('k71-break-budget');
+  Rt := TRuntime.Create;
+  Raised := False;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(StreamBrokenDeltas);
+    Prov.AddDeltas(StreamBrokenDeltas);
+    Prov.AddDeltas(StreamBrokenDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    try
+      Rt.RunTurnText('ping');
+    except
+      on E: ERuntimeError do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'raised after budget exhausted');
+    CheckEqual(3, Prov.CallCount, 'initial + 2 retries');
+    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'end Failed');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ K71：非 transport 类流错误（protocol_malformed）不重试——确定性
+  失败立即呈现 }
+procedure TestRuntimeStreamBreakNonTransportNotRetried;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  Bad: TStreamDeltaArray;
+  D: TStreamDelta;
+  Raised: Boolean;
+begin
+  Sess := TSession.Create('k71-malformed');
+  Rt := TRuntime.Create;
+  Raised := False;
+  try
+    Rt.BindSession(Sess, False);
+    SetLength(Bad, 1);
+    D := EmptyStreamDelta;
+    D.Kind := sdkError;
+    D.ErrorCode := 'protocol_malformed';
+    D.ErrorMessage := 'bad frame';
+    Bad[0] := D;
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(Bad);
+    Prov.AddDeltas(RetryOkDeltas);   { 不应被消费 }
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+
+    try
+      Rt.RunTurnText('ping');
+    except
+      on E: ERuntimeError do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'raised on malformed stream');
+    CheckEqual(1, Prov.CallCount, 'no retry on deterministic error');
+    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'end Failed');
   finally
     Rt.Free;
     Sess.Free;
@@ -5848,6 +5978,9 @@ begin
   T.Test('runtime hook config (M10 S5)', @TestRuntimeHookConfig);
   T.Test('runtime retry rate limited (M8 S14)', @TestRuntimeRetryRateLimitedSucceeds);
   T.Test('runtime retry transport (M8 S14)', @TestRuntimeRetryTransportSucceeds);
+  T.Test('K71 stream break retries succeeds', @TestRuntimeStreamBreakRetriesSucceeds);
+  T.Test('K71 stream break budget exhausted', @TestRuntimeStreamBreakBudgetExhausted);
+  T.Test('K71 non-transport break not retried', @TestRuntimeStreamBreakNonTransportNotRetried);
   T.Test('runtime retry context overflow no (M8 S14)', @TestRuntimeRetryContextOverflowFails);
   T.Test('runtime retry event retry-after (M8 S14)', @TestRuntimeRetryRetryAfterEvent);
   T.Test('runtime retry backoff cap event (M8 S14)', @TestRuntimeRetryBackoffCapEvent);

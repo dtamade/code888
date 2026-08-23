@@ -334,6 +334,11 @@ function FinishAssistantMessage(const B: TAssistantBuild; const AId: string;
 function FoldStreamDeltas(const Deltas: array of TStreamDelta;
   const AId: string; out M: TMessage; out Err: string;
   AThinkMs: Int64 = 0): Boolean;
+{ K71：头后流中断判定——deltas 含 transport_error 类 sdkError 即判
+  中断（K69 双泵 SynthError 收束的下游指纹）。runtime 整轮重试以此
+  为唯一判定源：确定性错误（protocol_malformed 等）绝不重试 }
+function StreamDeltasTransportBroken(
+  const ADeltas: array of TStreamDelta): Boolean;
 
 { ── 编解码（经 core.json） ───────────────────────────────────────────── }
 
@@ -1585,6 +1590,18 @@ begin
         M.Parts[I].DurationMs := AThinkMs;
         Break;
       end;
+end;
+
+function StreamDeltasTransportBroken(
+  const ADeltas: array of TStreamDelta): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(ADeltas) do
+    if (ADeltas[I].Kind = sdkError) and
+       (ADeltas[I].ErrorCode = 'transport_error') then
+      Exit(True);
 end;
 
 { ── 编解码内部 ───────────────────────────────────────────────────────── }

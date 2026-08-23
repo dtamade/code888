@@ -706,6 +706,35 @@ begin
   CheckTrue(M.Parts[0].DurationMs = 0, 'unknown window leaves 0');
 end;
 
+{ K71:deltas 含 transport_error sdkError = 头后传输中断（runtime 整轮
+  重试的判定源；其余错误码/纯文本/空序列均不判中断） }
+procedure TestStreamBreakDetect;
+var
+  Ds: array of TStreamDelta;
+  D: TStreamDelta;
+begin
+  SetLength(Ds, 0);
+  CheckFalse(StreamDeltasTransportBroken(Ds), 'empty not broken');
+
+  SetLength(Ds, 1);
+  Ds[0] := Default(TStreamDelta);
+  Ds[0].Kind := sdkTextDelta;
+  Ds[0].Text := 'par';
+  CheckFalse(StreamDeltasTransportBroken(Ds), 'plain text not broken');
+
+  SetLength(Ds, 2);
+  D := Default(TStreamDelta);
+  D.Kind := sdkError;
+  D.ErrorCode := 'transport_error';
+  D.ErrorMessage := 'connection reset by peer';
+  Ds[1] := D;
+  CheckTrue(StreamDeltasTransportBroken(Ds), 'transport_error detected');
+
+  D.ErrorCode := 'protocol_malformed';
+  Ds[1] := D;
+  CheckFalse(StreamDeltasTransportBroken(Ds), 'non-transport not broken');
+end;
+
 procedure TestMockFullTurn;
 var
   User, Asst, ToolMsg, Asst2: TMessage;
@@ -1164,6 +1193,7 @@ begin
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);
   T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);
+  T.Test('K71 stream break detect', @TestStreamBreakDetect);
   T.Test('P9 duplicate empty-id start rejected', @TestDuplicateEmptyIdStartRejected);
   if not T.Run then
     Halt(1);

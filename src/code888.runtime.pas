@@ -52,6 +52,8 @@ type
 
   { M8 S16: assistant 流式观察者——每个 delta 按到达顺序回调 }
   TAssistantStreamCallback = procedure(const ADelta: TStreamDelta);
+  { K71：整轮重试前通知（呈现层清直播尾） }
+  TRuntimeRestartCallback = procedure;
 
   { M8 ①: 输入队列项——admit 只入队落轨，promote 才对模型可见 }
   TQueuedInput = record
@@ -125,6 +127,9 @@ type
     FCompactionBudget: Integer;
     { M8 S16: assistant 流观察者；nil=不观察 }
     FStreamObserver: TAssistantStreamCallback;
+    { K71：整轮重试前通知呈现层清直播尾（半截草稿绝不静默定稿、
+      也绝不重复上屏）；nil=不通知 }
+    FTurnRestartCallback: TRuntimeRestartCallback;
     { M8 ①: 输入队列（FIFO）——admit→promote 双阶段；Cancel 保留队列 }
     FInputQueue: array of TQueuedInput;
     { M8 ④: 子代理控制面注册表（会话生命周期累计；值语义无引用） }
@@ -177,13 +182,29 @@ type
     function ProviderErrorRetryable(const E: ELLMError): Boolean;
     { M8 S14: 延迟 = RetryAfterMs（≥0 时）或 initial*2^(attempt-1)，cap max }
     function ProviderRetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
+    { K71：指数退避段（无 Retry-After 时）；ProviderRetryDelayMs 与
+      流中断重试共用单源 }
+    function BackoffMsForAttempt(AAttempt: Integer): Int64;
     { M8 S14: 写一条带重试元数据的 session_state Inferring Event（JsonBuilder，不拼串） }
     procedure AppendRetryEvent(const E: ELLMError; AAttempt, AMax: Integer;
       ADelayMs: Int64);
+    { K71：流中断整轮重试事件（与 AppendRetryEvent 同格式；无 ELLMError 可挂） }
+    procedure AppendStreamRetryEvent(const AReason: string;
+      AAttempt, AMax: Integer; ADelayMs: Int64);
     { M8 S14: 统一推理请求：有界重试 + 失败转 Failed；False=取消停止。
       K68：AThinkMs = 首段思考窗口墙钟 ms（无思考/未测得 = 0） }
     function RequestCompletion(const AMessages: array of TMessage;
       const ATools: array of TToolSpec;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMs: Int64): Boolean;
+    { K71：Request → Fold 弹性封装——头后传输中断（transport_error 流指纹）
+      清直播尾草稿后有界整轮重发（codex 整轮重试锚），确定性错误/预算尽
+      照旧 Failed+raise。True=Asst 有效；False=取消（调用方收尾退出）；
+      异常=最终失败。K70 是 provider 层头前静默恢复，本方法是 runtime 层
+      头后可见重启——两层防线互补，语义边界见各注释 }
+    function RequestAndFoldResilient(const AMessages: array of TMessage;
+      const ATools: array of TToolSpec;
+      out AAsst: TMessage;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: Int64): Boolean;
     { S32: subagent 专用 completion——无压缩、失败不落 session 状态；
@@ -247,6 +268,9 @@ type
     procedure SetCompactionBudget(AMax: Integer);
     { M8 S16: 设置 assistant 流观察者（nil=关闭） }
     procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
+    { K71：整轮重试前回调（呈现层清直播尾草稿）；nil=不通知。
+      与 SetAssistantStreamCallback 同线程语义（turn 线程内全局过程） }
+    procedure SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
     { M10 S2: 注入 hooks 注册表（不 owns；nil=关闭全部触发点） }
     procedure SetHookRegistry(AHooks: THookRegistry);
     { M8/M9: 从 TOML 配置应用编排 setter；缺失键不改（保持 setter 默认） }
@@ -497,6 +521,7 @@ begin
   FTurnCancel := nil;
   FCompactionBudget := 1;
   FStreamObserver := nil;
+  FTurnRestartCallback := nil;
 end;
 
 destructor TRuntime.Destroy;
@@ -638,7 +663,6 @@ var
   NoTools: array of TToolSpec;
   Deltas: specialize TArray<TStreamDelta>;
   Asst: TMessage;
-  Err: string;
   I: Integer;
   ThinkMs: Int64;
 begin
@@ -651,17 +675,11 @@ begin
   SetLength(Msgs, FSession.MessageCount);
   for I := 0 to FSession.MessageCount - 1 do
     Msgs[I] := FSession.GetMessage(I);
-  if not RequestCompletion(Msgs, NoTools, Deltas, ThinkMs) then
+  { K71：弹性封装（流中断整轮重试）；False=取消 }
+  if not RequestAndFoldResilient(Msgs, NoTools, Asst, Deltas, ThinkMs) then
   begin
     CancelPending;
     Exit;
-  end;
-  if CancelPending then
-    Exit;
-  if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err, ThinkMs) then
-  begin
-    SetState(asFailed);
-    raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
   end;
   FSession.RecordMessage(Asst, 'runtime');
   { M8 S11: 收尾推理也扣预算（HasUsage 才有） }
@@ -1136,6 +1154,11 @@ begin
   FStreamObserver := ACallback;
 end;
 
+procedure TRuntime.SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
+begin
+  FTurnRestartCallback := ACallback;
+end;
+
 procedure TRuntime.DrainCompletionObserved(const Comp: ILLMCompletion;
   out ADeltas: specialize TArray<TStreamDelta>; out AThinkMs: Int64);
 var
@@ -1411,6 +1434,14 @@ var
 begin
   if E.RetryAfterMs >= 0 then
     Exit(E.RetryAfterMs);
+  Result := BackoffMsForAttempt(AAttempt);
+end;
+
+function TRuntime.BackoffMsForAttempt(AAttempt: Integer): Int64;
+var
+  Delay: Int64;
+  I: Integer;
+begin
   Delay := FProviderRetryInitialDelayMs;
   for I := 1 to AAttempt - 1 do
   begin
@@ -1450,6 +1481,82 @@ begin
     B.ToString
   );
   FSession.AppendEvent(Ev);
+end;
+
+procedure TRuntime.AppendStreamRetryEvent(const AReason: string;
+  AAttempt, AMax: Integer; ADelayMs: Int64);
+var
+  B: IJsonBuilder;
+  Ev: TEvent;
+begin
+  if FSession = nil then
+    Exit;
+  { K71：与 AppendRetryEvent 同格式——消费方无差别 }
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('state'); B.Str('Inferring');
+  B.Key('retry_attempt'); B.Int(AAttempt);
+  B.Key('retry_max'); B.Int(AMax);
+  B.Key('error_code'); B.Str('transport');
+  B.Key('delay_ms'); B.Int(ADelayMs);
+  B.Key('reason'); B.Str(AReason);
+  B.EndObject;
+  Ev := MakeSessionStateEvent(
+    FSession.NextId('ev'),
+    NowTs,
+    'runtime',
+    B.ToString
+  );
+  FSession.AppendEvent(Ev);
+end;
+
+{ K71：Request → Fold 弹性封装。头后传输中断（K69 双泵 SynthError 指纹）
+  时通知呈现层（FTurnRestartCallback → 桥挂起换装）后整轮重发：
+  半截内容绝不静默定稿（K69 原则保持），也绝不重复上屏。
+  预算/退避/事件与 M8 S14 异常重试同源；取消感知退避可即时打断。
+  确定性错误（protocol_malformed 等）不进重试，照旧 Failed+raise }
+function TRuntime.RequestAndFoldResilient(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec;
+  out AAsst: TMessage;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMs: Int64): Boolean;
+var
+  Attempt: Integer;
+  Err: string;
+  DelayMs: Int64;
+begin
+  Result := False;
+  Attempt := 0;
+  while True do
+  begin
+    if not RequestCompletion(AMessages, ATools, ADeltas, AThinkMs) then
+      Exit;   { False = 取消停止（RequestCompletion 内已落 cancelled） }
+    if CancelPending then
+      Exit;
+    if FoldStreamDeltas(ADeltas, FSession.NextId('msg'), AAsst, Err, AThinkMs) then
+      Exit(True);
+    if (Attempt >= FProviderMaxRetries) or
+       (not StreamDeltasTransportBroken(ADeltas)) then
+    begin
+      SetState(asFailed);
+      raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
+    end;
+    Inc(Attempt);
+    DelayMs := BackoffMsForAttempt(Attempt);
+    AppendStreamRetryEvent(Err, Attempt, FProviderMaxRetries, DelayMs);
+    if Assigned(FTurnRestartCallback) then
+      FTurnRestartCallback();
+    { M8 S14 同款：取消优先 + 取消感知退避等待 }
+    if (FTurnCancel <> nil) and FTurnCancel.Token.IsCancelled then
+      Exit;
+    if (FTurnCancel <> nil) and (DelayMs > 0) then
+    begin
+      if DelayMs > High(Int64) div 1000000 then
+        Exit;
+      if FTurnCancel.Token.WaitCancellation(DelayMs * 1000000) then
+        Exit;
+    end;
+  end;
 end;
 
 function TRuntime.RequestCompletion(const AMessages: array of TMessage;
@@ -1964,21 +2071,13 @@ begin
       Inc(VisibleTools);
     end;
 
-  { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
-  if not RequestCompletion(Msgs, Tools, Deltas, ThinkMs) then
+  { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False。
+    K71：流中断（Fold 失败 transport 类）在封装内清草稿整轮重试 }
+  if not RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMs) then
   begin
     { M8 S14: 取消路径——turn 自身线程落 cancelled 事件后退出 }
     CancelPending;
     Exit;
-  end;
-
-  if CancelPending then
-    Exit;
-
-  if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err, ThinkMs) then
-  begin
-    SetState(asFailed);
-    raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
   end;
 
   FSession.RecordMessage(Asst, 'runtime');
@@ -2293,20 +2392,12 @@ begin
     for I := 0 to FSession.MessageCount - 1 do
       Msgs[I] := FSession.GetMessage(I);
 
-    { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False }
-    if not RequestCompletion(Msgs, Tools, Deltas, ThinkMs) then
+    { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False。
+      K71：流中断在封装内清草稿整轮重试 }
+    if not RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMs) then
     begin
       CancelPending;
       Exit;
-    end;
-
-    if CancelPending then
-      Exit;
-
-    if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err, ThinkMs) then
-    begin
-      SetState(asFailed);
-      raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
     end;
 
     FSession.RecordMessage(Asst, 'runtime');
