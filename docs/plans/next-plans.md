@@ -62,7 +62,7 @@
 3. **2 外部执行器**（✅ DONE 2026-08-15）
 4. **3 git 深化**（✅ DONE 2026-08-15：DiffEx/Blame 全链路 + bench 阈值）——队列无剩余项，下一步可走 0.2 bench 扩面（session compact / permission / config 热重载 / server 并发）
 
-5. **真流式接线**（✅ **DONE 2026-08-23 刀 63+64 双适配器全覆盖**：openai 竖切含扣帧规则 + anthropic 同构（usage 右偏合并无扣帧/message_stop 尾）+ `CODE888_OPENAI_STREAM` / `CODE888_CLAUDE_STREAM` 开关；pty E2E 延时分块 SSE 双链实证）；**余下：runtime 渐进渲染（部分 assistant 气泡逐字上屏，BridgeDelta 现仅同内容镜像刷新）**——底座增量解码器 `TSSEFeeder` 已就位（刀 61）；同族债：god-object runtime 拆分、全局可变注册表收敛
+5. **真流式接线**（✅ **DONE 2026-08-23 刀 63+64+65 全链闭环**：openai 竖切含扣帧规则 + anthropic 同构（usage 右偏合并无扣帧/message_stop 尾）+ **runtime 渐进渲染**——桥流式文本通道 + session 尾块 '▌' 逐字上屏（loop tick 合流注入）+ OpenSSE v2 真 H1 活流出站（sink→有界管道+分离线程，响应头即返回；修复刀 63 整包缓冲伪活流）；`CODE888_OPENAI_STREAM` / `CODE888_CLAUDE_STREAM` 开关；pty E2E 渐进上屏实证）；同族债：god-object runtime 拆分、全局可变注册表收敛
 6. **会话列表层次·可操作性·可交互性深化**（✅ DONE 2026-08-23 刀 62：时间分组 + 滚动视口 + 两段式删除；余下 rename/move 动作挂账，见 ROADMAP §8）
 
 > 队列以 ROADMAP §4 为权威；5/6 为 2026-08-23 新增候选。

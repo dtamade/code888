@@ -186,6 +186,7 @@
 
 - 流式解码（刀 61）：三家均在字节流上增量 eventsource 解码、事件逐个派发（codex/grok-build 走 `eventsource_stream`，opencode chunk 消费）——core `TSSEFeeder` 增量 feed 解码对齐，`ParseSSE` 委托同引擎
 - 流式接线（刀 63+64）：三家无一家整包缓冲——双适配器出站对齐：`ILLMStreamTransport.OpenSSE` 活读 + mapper 单引擎整包/活流逐 delta 等价（openai include_usage 扣帧；anthropic usage 右偏合并先于 message_stop 无扣帧），`CODE888_OPENAI_STREAM=1` / `CODE888_CLAUDE_STREAM=1` 开启
+- 流式渲染与出站活性（刀 65）：UI 锚 grok-build transcript 流式消息+'▌' 定稿替换（尾块投影、收束替换）；三家 HTTP 层均原生 pull 流（reqwest `bytes_stream` / go `io.Reader` / fetch ReadableStream），而 core H1 客户端为推模型（RoundTrip 阻塞期 ResponseBodyChunk 回调）→ code888 以进程内有界管道+分离线程适配成拉式 IReader（响应头到达即返回），H1 客户端 pull 化列 core 反哺候选
 - 会话列表（刀 62）：opencode `dialog-session-list.tsx` 时间分组（Today/日期标签）+ 两段式删除确认（press again to confirm）+ rename/move 动作族——code888 兑现时间分组头与两段式删除（桥守卫绑定中会话）；rename/move 维持挂账
 
 - protocol CONTRACT：StreamDelta 完备最小集、Usage、FinishReason、ToolResult 分 kind、公开 **Make/Validate/Codec** API、**§10 三仓取舍**、opencode 事件折叠表  
