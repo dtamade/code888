@@ -62,7 +62,7 @@
 3. **2 外部执行器**（✅ DONE 2026-08-15）
 4. **3 git 深化**（✅ DONE 2026-08-15：DiffEx/Blame 全链路 + bench 阈值）——队列无剩余项，下一步可走 0.2 bench 扩面（session compact / permission / config 热重载 / server 并发）
 
-5. **真流式接线（下一刀候选，2026-08-23 用户指示）**：transport 流式接口 + openai/anthropic 增量消费 + runtime 渐进渲染——底座增量解码器 `TSSEFeeder` 已就位（刀 61）；同族债：god-object runtime 拆分、全局可变注册表收敛
+5. **真流式接线**（**openai 竖切 ✅ DONE 2026-08-23 刀 63**：ILLMStreamTransport.OpenSSE 活读 + TOPenAIStreamMapper 单引擎等价 + include_usage 扣帧 + 活流泵 + CODE888_OPENAI_STREAM=1；pty E2E 延时分块 SSE 全链实证）；**余下：anthropic 同构活流（刀 64 挂账，ILLMStreamTransport 已就位）+ runtime 渐进渲染（部分 assistant 气泡，BridgeDelta 现仅同内容镜像刷新）**——底座增量解码器 `TSSEFeeder` 已就位（刀 61）；同族债：god-object runtime 拆分、全局可变注册表收敛
 6. **会话列表层次·可操作性·可交互性深化**（✅ DONE 2026-08-23 刀 62：时间分组 + 滚动视口 + 两段式删除；余下 rename/move 动作挂账，见 ROADMAP §8）
 
 > 队列以 ROADMAP §4 为权威；5/6 为 2026-08-23 新增候选。
