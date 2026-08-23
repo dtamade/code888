@@ -75,8 +75,10 @@ type
     FMirror: TSessionSnapshot;
     FVersion: Int64;
     FSeenVersion: Int64;
-    { K65 流式文本通道：turn 线程 BridgeDelta 累积 / UI tick PollStreamText 读；
-      turn 提交清残留、FinishTurn 清空（与终态快照同点，无闪断窗口） }
+    { K65/K66 流式尾通道：turn 线程 BridgeDelta 按 kind 分流累积（thinking/
+      text）/ UI tick PollStreamTail 读；turn 提交清残留、FinishTurn 清空
+      （与终态快照同点，无闪断窗口） }
+    FStreamThink: string;
     FStreamText: string;
     FBusy: Boolean;
     FError: string;
@@ -103,7 +105,7 @@ type
     { K65 流式文本通道（turn 线程写 / UI tick 读；锁内）。
       仅 text_delta 入通道（thinking/tool 面留既有 UI）；版本++驱动重渲 }
     procedure AppendStreamDelta(const ADelta: TStreamDelta);
-    function PollStreamText(out AText: string): Boolean;
+    procedure PollStreamTail(out AThink, AText: string);
     procedure ClearStreamText;
     { 刀 8: AProfileOverride 信任档位启动确认结果（默认不覆盖=config 提取值；
       经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口） }
@@ -400,26 +402,31 @@ begin
   Inc(FVersion);
 end;
 
-{ K65：text_delta 累积进流式通道；所有 delta 保持原 BridgeDelta→SetMirror
-  镜像刷新语义（否则 turn 中状态快照陈旧，状态行冻结在 Idle） }
+{ K65：delta 镜像刷新语义（否则 turn 中状态快照陈旧，状态行冻结在 Idle）；
+  K66：按 kind 分流——thinking_delta 入思考通道，text_delta 入文本通道，
+  其余 delta 不入通道 }
 procedure TRuntimeBridge.AppendStreamDelta(const ADelta: TStreamDelta);
 var
   G: ILockGuard;
 begin
   G := FLock.Lock;
-  if ADelta.Kind = sdkTextDelta then
-    FStreamText := FStreamText + ADelta.Text;
+  case ADelta.Kind of
+    sdkThinkingDelta:
+      FStreamThink := FStreamThink + ADelta.Text;
+    sdkTextDelta:
+      FStreamText := FStreamText + ADelta.Text;
+  end;
   FMirror := FRuntime.GetState;
   Inc(FVersion);
 end;
 
-function TRuntimeBridge.PollStreamText(out AText: string): Boolean;
+procedure TRuntimeBridge.PollStreamTail(out AThink, AText: string);
 var
   G: ILockGuard;
 begin
   G := FLock.Lock;
+  AThink := FStreamThink;
   AText := FStreamText;
-  Result := AText <> '';
 end;
 
 procedure TRuntimeBridge.ClearStreamText;
@@ -427,9 +434,10 @@ var
   G: ILockGuard;
 begin
   G := FLock.Lock;
-  if FStreamText <> '' then
+  if (FStreamText <> '') or (FStreamThink <> '') then
   begin
     FStreamText := '';
+    FStreamThink := '';
     Inc(FVersion);
   end;
 end;
@@ -534,9 +542,11 @@ begin
   FBusy := True;
   FError := '';
   { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联不清空方法 }
-  if FStreamText <> '' then
+  { 锁内联清双通道（不可调 ClearStreamText——重入锁 EDEADLK，K65 教训） }
+  if (FStreamText <> '') or (FStreamThink <> '') then
   begin
     FStreamText := '';
+    FStreamThink := '';
     Inc(FVersion);
   end;
   G := nil;                   { 锁内不做事，先放开再发起 }

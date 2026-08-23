@@ -526,37 +526,45 @@ end;
 var
   T: TTestSuite;
 
-{ K65 流式文本通道：AppendStreamDelta 累积 text_delta / PollStreamText 读回 /
-  ClearStreamText 清空（turn 收尾同点）；非文本 delta 不入通道 }
-procedure TestStreamTextChannel;
+{ K66 流式尾通道：AppendStreamDelta 按 kind 分流累积（thinking/text 双通道）/
+  PollStreamTail 读回 / ClearStreamText 双清（turn 收尾同点） }
+procedure TestStreamTailChannel;
 var
   Br: TRuntimeBridge;
-  S: string;
+  STh, STx: string;
   D: TStreamDelta;
+
+  procedure Push(AKind: TStreamDeltaKind; const AText: string);
+  begin
+    D := EmptyStreamDelta;
+    D.Kind := AKind;
+    D.Text := AText;
+    Br.AppendStreamDelta(D);
+  end;
+
 begin
   Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
   try
-    CheckTrue(Br.PollStreamText(S) = False, 'channel empty initially');
+    Br.PollStreamTail(STh, STx);
+    CheckTrue((STh = '') and (STx = ''), 'channel empty initially');
 
-    D := EmptyStreamDelta;
-    D.Kind := sdkTextDelta;
-    D.Text := 'Hel';
-    Br.AppendStreamDelta(D);
-    D.Text := 'lo';
-    Br.AppendStreamDelta(D);
-    CheckTrue(Br.PollStreamText(S), 'channel has text');
-    CheckEqual('Hello', S, 'text deltas accumulated');
+    { thinking_delta 思考通道；文本通道不动 }
+    Push(sdkThinkingDelta, 'th');
+    Push(sdkThinkingDelta, 'ink');
+    Br.PollStreamTail(STh, STx);
+    CheckEqual('think', STh, 'thinking deltas accumulated');
+    CheckEqual('', STx, 'text channel untouched by thinking');
 
-    { 非文本 delta（thinking/tool）不入文本通道 }
-    D := EmptyStreamDelta;
-    D.Kind := sdkThinkingDelta;
-    D.Text := 'think';
-    Br.AppendStreamDelta(D);
-    CheckTrue(Br.PollStreamText(S), 'still has text');
-    CheckEqual('Hello', S, 'non-text delta ignored');
+    { text_delta 文本通道；思考通道保持 }
+    Push(sdkTextDelta, 'He');
+    Push(sdkTextDelta, 'llo');
+    Br.PollStreamTail(STh, STx);
+    CheckEqual('think', STh, 'thinking preserved across text deltas');
+    CheckEqual('Hello', STx, 'text deltas accumulated');
 
     Br.ClearStreamText;
-    CheckTrue(Br.PollStreamText(S) = False, 'cleared channel empty');
+    Br.PollStreamTail(STh, STx);
+    CheckTrue((STh = '') and (STx = ''), 'clear empties both channels');
   finally
     Br.Free;
   end;
@@ -567,7 +575,7 @@ begin
     IntToStr(Integer(GetTickCount64 mod 1000000)));
   T := TTestSuite.Create('code888.tui.runtimeport');
   T.Test('initial mirror', @TestInitialMirror);
-  T.Test('stream text channel (K65)', @TestStreamTextChannel);
+  T.Test('stream tail channel (K66)', @TestStreamTailChannel);
   T.Test('workspace restored bound_main (M7xD19 knife-3)', @TestWorkspaceRestored);
   T.Test('exec context drift note (M7xD19 knife-4)', @TestExecContextDriftNote);
   T.Test('async turn', @TestAsyncTurn);

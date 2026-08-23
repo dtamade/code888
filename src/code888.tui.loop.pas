@@ -51,6 +51,7 @@ type
     FRenderCache: TBuffer;
     FNeedRedraw: Boolean;   { 输入/快照/优化结果推新 → 下帧重渲 }
     FLastStreamText: string;  { K65：上次注入的流式文本（变化才重投影） }
+    FLastStreamThink: string;  { K66：上次注入的流式思考段 }
     FReplayWanted: Boolean; { 缓存可安全重放（上帧无图片占位）}
     FCachedW: Integer;
     FCachedH: Integer;
@@ -302,6 +303,7 @@ var
   LOpt: string;
   LOk: Boolean;
   LStream: string;
+  LStreamThink: string;
 begin
   inherited OnTick;
   if FSession <> nil then
@@ -363,15 +365,16 @@ begin
       FSession.SetOptimizeResult(LOpt, LOk);
       FNeedRedraw := True;   { S45：结果变化 → 下帧重渲 }
     end;
-    { K65 流式渐进：桥通道文本变化 → session 尾块重投影（tick 合流，
-      delta 高频到达不逐次渲染）；清空（turn 收尾）同路径恢复基线 }
+    { K65/K66 流式渐进：桥通道（思考/文本双通道）变化 → session 尾块重投影
+      （tick 合流，delta 高频到达不逐次渲染）；清空（turn 收尾）同路径恢复基线 }
     if FBridge <> nil then
     begin
-      FBridge.PollStreamText(LStream);
-      if LStream <> FLastStreamText then
+      FBridge.PollStreamTail(LStreamThink, LStream);
+      if (LStream <> FLastStreamText) or (LStreamThink <> FLastStreamThink) then
       begin
-        FSession.UpdateStreamingText(LStream);
+        FSession.UpdateStreamingTail(LStreamThink, LStream);
         FLastStreamText := LStream;
+        FLastStreamThink := LStreamThink;
         FNeedRedraw := True;
       end;
     end;

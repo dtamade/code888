@@ -1226,8 +1226,8 @@ begin
   Result := GTestClipBytes;
 end;
 
-{ K65 流式渐进：UpdateStreamingText 注入 → 转录尾块出现；清空恢复；
-  SetSnapshot 重投影保留在飞流式文本 }
+{ K66 流式渐进：UpdateStreamingTail(AThink, AText) 注入 → 转录尾块出现
+  （thinking 通道同样驱动）；清空恢复；SetSnapshot 重投影保留在飞尾 }
 procedure TestStreamingTail;
 var
   Sess: TuiSession;
@@ -1251,21 +1251,23 @@ begin
     CheckTrue(Sess.StreamTailActive = False, 'no tail initially');
     CheckEqual(1, Sess.ScrollbackBlockCount, 'baseline blocks');
 
-    { 注入部分文本 → 尾块出现（不重置滚动视图语义由实现保证） }
-    Sess.UpdateStreamingText('Hel');
-    CheckTrue(Sess.StreamTailActive, 'tail active after inject');
+    { 仅 thinking → 尾块出现（思考通道独立驱动） }
+    Sess.UpdateStreamingTail('thin', '');
+    CheckTrue(Sess.StreamTailActive, 'tail active on thinking only');
     CheckEqual(2, Sess.ScrollbackBlockCount, 'tail block appended');
 
-    { 增长：仍一块 }
-    Sess.UpdateStreamingText('Hello');
+    { 文本到达：仍一块（同块替换） }
+    Sess.UpdateStreamingTail('thin', 'Hel');
     CheckEqual(2, Sess.ScrollbackBlockCount, 'growth keeps one tail block');
+    Sess.UpdateStreamingTail('thin', 'Hello');
+    CheckEqual(2, Sess.ScrollbackBlockCount, 'text growth keeps one block');
 
     { 在飞期间其他快照到达（tool 事件等）→ 尾块不丢 }
     Sess.SetSnapshot(Snap);
     CheckEqual(2, Sess.ScrollbackBlockCount, 'snapshot reproject keeps tail');
 
     { 清空（turn 收尾）→ 恢复基线 }
-    Sess.UpdateStreamingText('');
+    Sess.UpdateStreamingTail('', '');
     CheckTrue(Sess.StreamTailActive = False, 'tail cleared');
     CheckEqual(1, Sess.ScrollbackBlockCount, 'baseline restored');
   finally
@@ -4200,7 +4202,7 @@ begin
   T.Test('paste to composer (S38+)', @TestPasteToComposer);
   T.Test('paste image path placeholder (k57)', @TestPasteImagePath);
   T.Test('clipboard image paste (k58)', @TestClipboardImagePaste);
-  T.Test('streaming tail (K65)', @TestStreamingTail);
+  T.Test('streaming tail (K66)', @TestStreamingTail);
   T.Test('editor home/end word-move (S38+3)', @TestEditorHomeEndWordMove);
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);

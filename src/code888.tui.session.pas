@@ -129,7 +129,9 @@ type
   TuiSession = class
   private
     FModel: TScrollbackModel;       { 只读投影源；owner }
-    { K65 流式渐进状态：在飞部分 assistant 文本 + 最近快照存档（注入即重投影） }
+    { K65/K66 流式渐进状态：在飞部分 assistant 思考/文本 + 最近快照存档
+      （注入即重投影） }
+    FStreamingThink: string;
     FStreamingText: string;
     FHasSnap: Boolean;
     FLastSnap: TSessionSnapshot;
@@ -349,10 +351,10 @@ type
     procedure UpdateSide(const AExt: TTuiSideExt);
     procedure UpdateTodo(const ATodo: TTodoItemArray); { S27 待办投影注入 }
     procedure UpdatePlan(const APlan: string);          { 刀 22: plan 投影注入 }
-    { K65 流式渐进：turn 进行中的部分 assistant 文本（''=清）。
+    { K65/K66 流式渐进：turn 进行中的部分 assistant 思考/文本（双双 ''=清）。
       注入即重投影（model 尾块），不动滚动视图（用户上滚不被打断）；
       SetSnapshot 重投影统一携带，与快照到达时序解耦 }
-    procedure UpdateStreamingText(const AText: string);
+    procedure UpdateStreamingTail(const AThink, AText: string);
     function StreamTailActive: Boolean;
     function ScrollbackBlockCount: Integer;
     { 刀 23：终端图像协议（loop 每帧同步；ipKitty → 图片块像素直传，
@@ -507,30 +509,31 @@ procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
 begin
   FLastSnap := ASnap;
   FHasSnap := True;
-  { K65：任何重投影统一携带在飞流式尾（turn 中 tool 事件等快照不丢尾块） }
-  FModel.SetStreamTail(FStreamingText);
+  { K65/K66：任何重投影统一携带在飞流式尾（turn 中 tool 事件等快照不丢尾块） }
+  FModel.SetStreamTail(FStreamingThink, FStreamingText);
   FModel.ProjectSnapshot(ASnap);
   FTree := TuiBuildTree(ASnap);
   FState.View.Mode := smFollow;
   FState.View.Offset := 0;
 end;
 
-{ K65 流式渐进：注入即重投影（model 尾块），不动滚动视图——
-  用户 turn 进行中上滚查看历史不被逐字上屏打断 }
-procedure TuiSession.UpdateStreamingText(const AText: string);
+{ K65/K66 流式渐进：注入即重投影（model 尾块），不动滚动视图——
+  用户 turn 进行中上滚查看历史不被逐字上屏打断；双通道同值跳过 }
+procedure TuiSession.UpdateStreamingTail(const AThink, AText: string);
 begin
-  if AText = FStreamingText then
+  if (AThink = FStreamingThink) and (AText = FStreamingText) then
     Exit;
+  FStreamingThink := AThink;
   FStreamingText := AText;
   if not FHasSnap then
     Exit;
-  FModel.SetStreamTail(AText);
+  FModel.SetStreamTail(AThink, AText);
   FModel.ProjectSnapshot(FLastSnap);
 end;
 
 function TuiSession.StreamTailActive: Boolean;
 begin
-  Result := FStreamingText <> '';
+  Result := (FStreamingText <> '') or (FStreamingThink <> '');
 end;
 
 function TuiSession.ScrollbackBlockCount: Integer;

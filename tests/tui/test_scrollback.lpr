@@ -672,37 +672,62 @@ begin
   M.Free;
 end;
 
-{ K65 流式尾块：SetStreamTail 非空 → 重投影追加"进行中 assistant 块"
-  （'▌' 光标尾）；清空 → 恢复基线 }
+{ K66 流式尾块：SetStreamTail(AThink, AText) 非空 → 重投影追加"进行中
+  assistant 块"——thinking 段 Title='thinking' 行在前、空行分隔、答案行
+  '▌' 光标缀尾；增长同块替换；清空 → 恢复基线 }
 procedure TestStreamTailProjection;
 var
   Snap: TSessionSnapshot;
   M: TScrollbackModel;
   LBlk: TScrollbackBlock;
+const
+  Cursor = #$E2#$96#$8C;   { ▌ }
 begin
   AddTextMsg(Snap, 'u1', mrUser, 'hi');
   M := TScrollbackModel.Create(Snap);
   try
     CheckEqual(1, M.BlockCount, 'baseline one block');
 
-    M.SetStreamTail('Hel');
+    { 纯文本尾（K65 语义保持） }
+    M.SetStreamTail('', 'Hel');
     M.ProjectSnapshot(Snap);
     CheckEqual(2, M.BlockCount, 'stream tail adds block');
     LBlk := M.BlockAt(1);
     CheckTrue(LBlk.Kind = sbAgent, 'tail block is agent kind');
     CheckEqual('__stream__', LBlk.MessageId, 'tail block sentinel id');
     CheckEqual(1, System.Length(LBlk.Lines), 'single line for short tail');
-    CheckEqual('Hel' + #$E2#$96#$8C, LBlk.Lines[0].Chars, 'cursor glyph appended');
+    CheckEqual('Hel' + Cursor, LBlk.Lines[0].Chars, 'cursor glyph appended');
+    CheckEqual('', LBlk.Title, 'no thinking title for text-only tail');
 
-    { 追加增长（同块替换，不叠块） }
-    M.SetStreamTail('Hello world');
+    { 纯 thinking 尾：Title='thinking' + 光标缀思考段尾 }
+    M.SetStreamTail('pondering', '');
+    M.ProjectSnapshot(Snap);
+    CheckEqual(2, M.BlockCount, 'thinking-only tail adds block');
+    LBlk := M.BlockAt(1);
+    CheckEqual('thinking', LBlk.Title, 'thinking title set');
+    CheckEqual('pondering' + Cursor, LBlk.Lines[0].Chars,
+      'cursor after thinking segment');
+
+    { think+text 混合：think 行在前、空行分隔、答案行光标缀尾 }
+    M.SetStreamTail('pondering', 'Answer');
     M.ProjectSnapshot(Snap);
     CheckEqual(2, M.BlockCount, 'still one tail block');
-    CheckEqual('Hello world' + #$E2#$96#$8C, M.BlockAt(1).Lines[0].Chars,
+    LBlk := M.BlockAt(1);
+    CheckEqual('thinking', LBlk.Title, 'title persists with answer present');
+    CheckEqual('pondering', LBlk.Lines[0].Chars, 'think line first');
+    CheckEqual('', LBlk.Lines[1].Chars, 'blank separator line');
+    CheckEqual('Answer' + Cursor, LBlk.Lines[2].Chars,
+      'answer line cursor-terminated');
+
+    { 追加增长（同块替换，不叠块） }
+    M.SetStreamTail('', 'Hello world');
+    M.ProjectSnapshot(Snap);
+    CheckEqual(2, M.BlockCount, 'still one tail block');
+    CheckEqual('Hello world' + Cursor, M.BlockAt(1).Lines[0].Chars,
       'tail updated');
 
     { 清空 → 恢复基线 }
-    M.SetStreamTail('');
+    M.SetStreamTail('', '');
     M.ProjectSnapshot(Snap);
     CheckEqual(1, M.BlockCount, 'cleared restores baseline');
   finally
@@ -730,7 +755,7 @@ begin
   T.Test('mermaid setting projection (K38)', @TestMermaidSettingProjection);
   T.Test('mermaid afford row (K39)', @TestMermaidIsAffordRow);
   T.Test('mermaid fold projection (K47)', @TestMermaidFoldProjection);
-  T.Test('stream tail projection (K65)', @TestStreamTailProjection);
+  T.Test('stream tail projection (K66)', @TestStreamTailProjection);
 
   if not T.Run then
     Halt(1);
