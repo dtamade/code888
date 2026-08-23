@@ -41,6 +41,9 @@ type
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
+    { K70 活流头前重试预算与退避基准（默认 2 次 / 500ms，锚 AI SDK 默认） }
+    FMaxStreamRetries: Integer;
+    FStreamRetryBaseMs: Int64;
     function ChatURL: string;
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
@@ -62,6 +65,10 @@ type
     procedure SetPresencePenalty(AVal: Double);
     procedure SetCompletionOptions(const Options: TCompletionOptions);
     procedure SetTransport(const ATransport: ILLMTransport);
+    { K70 活流头前重试策略：AMaxRetries=额外尝试次数（0=关闭），
+      ABaseMs=指数退避基准。仅作用于 OpenSSE 发起失败与可重试状态码
+      （429/5xx）；进入泵后的头后中断绝不重试（K69 语义） }
+    procedure SetStreamRetryPolicy(AMaxRetries: Integer; ABaseMs: Int64);
     { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
     procedure ClearScriptedResponse;
@@ -113,7 +120,8 @@ implementation
 
 uses
   nextpas.core.http.sse,
-  nextpas.core.io.intf;
+  nextpas.core.io.intf,
+  nextpas.core.platform.thread;
 
 type
   TToolBucket = record
@@ -1142,6 +1150,8 @@ begin
   FFrequencyPenalty := CPenaltyUnset;
   FPresencePenalty := CPenaltyUnset;
   FTransport := nil;
+  FMaxStreamRetries := 2;
+  FStreamRetryBaseMs := 500;
   FAPIKey := '';
   FLastRequestJSON := '';
   FLastRequest := EmptyLLMRequest;
@@ -1252,6 +1262,15 @@ begin
   FTransport := ATransport;
 end;
 
+procedure TOpenAICompatProvider.SetStreamRetryPolicy(AMaxRetries: Integer;
+  ABaseMs: Int64);
+begin
+  if AMaxRetries < 0 then
+    AMaxRetries := 0;
+  FMaxStreamRetries := AMaxRetries;
+  FStreamRetryBaseMs := ABaseMs;
+end;
+
 procedure TOpenAICompatProvider.SetScriptedResponse(AStatus: Integer;
   const ABody: string);
 var
@@ -1320,6 +1339,8 @@ var
   StStatus: Integer;
   StReader: IReader;
   StErr: string;
+  LAttempt: Integer;   { K70：已用重试次数（额外尝试） }
+  LBody: string;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -1351,12 +1372,43 @@ begin
       Retry-After：活流 v1 不转发响应头 → 取 -1（诚实缺口，见 http.OpenSSE）。 }
     if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
     begin
-      if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
-        raise ELLMError.CreateEx(lecTransport, StErr);
-      if StStatus <> 200 then
-        raise MapHttpStatusToLLMError(StStatus, DrainReaderText(StReader));
-      Result := TOPenAILSSECompletion.Create(StReader);
-      Exit;
+      { K70 活流头前韧性：有界自动重试，仅限零字节交付安全域——
+        OpenSSE 发起失败（无响应头 ⟺ 读侧零字节）与可重试状态码
+        （429/5xx：错误 reader 整体丢弃，重开=全新管道零污染）。
+        进入泵后的头后中断绝不重试（K69 诚实失败语义）。
+        锚 AI SDK「no chunks sent yet」契约 / codex stream_max_retries
+        指数退避 / grok-build RetryPolicy::server 分类 }
+      LAttempt := 0;
+      while True do
+      begin
+        if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
+        begin
+          if LAttempt < FMaxStreamRetries then
+          begin
+            Inc(LAttempt);
+            StReader := nil;
+            platform_thread_sleep_ns(UInt64(
+              LLMRetryBackoffMs(LAttempt, FStreamRetryBaseMs)) * 1000000);
+            Continue;
+          end;
+          raise ELLMError.CreateEx(lecTransport, StErr);
+        end;
+        if StStatus <> 200 then
+        begin
+          LBody := DrainReaderText(StReader);
+          if (LAttempt < FMaxStreamRetries) and LLMStatusIsRetryable(StStatus) then
+          begin
+            Inc(LAttempt);
+            StReader := nil;
+            platform_thread_sleep_ns(UInt64(
+              LLMRetryBackoffMs(LAttempt, FStreamRetryBaseMs)) * 1000000);
+            Continue;
+          end;
+          raise MapHttpStatusToLLMError(StStatus, LBody);
+        end;
+        Result := TOPenAILSSECompletion.Create(StReader);
+        Exit;
+      end;
     end;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status <> 200 then

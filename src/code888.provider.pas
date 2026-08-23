@@ -133,6 +133,14 @@ function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMErr
 { ARetryAfterMs < 0 = 无；≥0 写入 ELLMError.RetryAfterMs 并拼进 Message }
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
   ARetryAfterMs: Int64): ELLMError; overload;
+{ K70 活流头前重试：可重试状态分类——429 与整个 5xx；其余 4xx 终结。
+  锚 core HttpStatusIsRetryable 语义 / grok-build RetryPolicy::server
+  （429+5xx retryable，4xx terminal）；401 认证自动刷新 v1 不做（挂账） }
+function LLMStatusIsRetryable(AStatus: Integer): Boolean;
+{ K70 指数退避：ABaseMs·2^(AAttempt-1)，单次封顶 10s（防服务端长等与
+  位移溢出）。锚 codex backoff 指数序 + MAX_CONNECTION_RETRY_DELAY 封顶；
+  jitter 防惊群对单用户 agent 价值低，v1 不做 }
+function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
 
 procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
 function ResolveProvider(const Name: string): TLLMProvider;
@@ -310,6 +318,32 @@ end;
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError;
 begin
   Result := MapHttpStatusToLLMError(AStatus, ABody, -1);
+end;
+
+function LLMStatusIsRetryable(AStatus: Integer): Boolean;
+begin
+  Result := (AStatus = 429) or
+    ((AStatus >= 500) and (AStatus <= 599));
+end;
+
+function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
+const
+  CCapMs = 10000;
+var
+  Shift, I: Integer;
+begin
+  if AAttempt < 1 then
+    AAttempt := 1;
+  if ABaseMs < 0 then
+    ABaseMs := 0;
+  Shift := AAttempt - 1;
+  if Shift > 20 then
+    Shift := 20;   { 防位移溢出；cap 兜底 }
+  Result := ABaseMs;
+  for I := 1 to Shift do
+    Result := Result * 2;
+  if Result > CCapMs then
+    Result := CCapMs;
 end;
 
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;

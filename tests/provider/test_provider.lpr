@@ -3083,6 +3083,7 @@ begin
   P := TOpenAICompatProvider.Create('gpt-k63-500');
   P.SetAPIKey('sk');
   P.SetStream(True);
+  P.SetStreamRetryPolicy(0, 0);   { 本用例测状态映射语义，不吃 K70 重试等待 }
   P.SetTransport(HttpT);
   SetLength(Msgs, 1);
   Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
@@ -3309,6 +3310,7 @@ begin
   P := TAnthropicMessagesProvider.Create('claude-k64-500');
   P.SetAPIKey('sk');
   P.SetStream(True);
+  P.SetStreamRetryPolicy(0, 0);   { 本用例测状态映射语义，不吃 K70 重试等待 }
   P.SetTransport(HttpT);
   SetLength(Msgs, 1);
   Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
@@ -3453,17 +3455,20 @@ type
     ILLMStreamTransport)
   private
     FRd: IReader;
+    FAttempts: Integer;   { K70：OpenSSE 调用计数（头后中断绝不重试断言） }
   public
     constructor Create(const ARd: IReader);
     function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
     function OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
       out ABody: IReader; out AErr: string): Boolean;
+    property Attempts: Integer read FAttempts;
   end;
 
 constructor TFakeSSEBreakTransport.Create(const ARd: IReader);
 begin
   inherited Create;
   FRd := ARd;
+  FAttempts := 0;
 end;
 
 function TFakeSSEBreakTransport.RoundTrip(
@@ -3475,6 +3480,7 @@ end;
 function TFakeSSEBreakTransport.OpenSSE(const Req: TLLMHttpRequest;
   out AStatus: Integer; out ABody: IReader; out AErr: string): Boolean;
 begin
+  Inc(FAttempts);
   AStatus := HTTP_STATUS_OK;
   ABody := FRd;
   AErr := '';
@@ -3677,6 +3683,328 @@ begin
   CheckEqual(ErrBody, ReadReaderAll(Rd), 'error body drained via sink');
 end;
 
+{ ── K70：活流头前传输韧性——有界自动重试（零字节交付铁律） ──────────── }
+
+{ 序列驱动 fake：OpenSSE 按步返回（Err<>'' = 发起失败；否则状态+body）。
+  Attempts 计数供预算/守卫断言 }
+type
+  TStepSSE = record
+    Err: string;
+    Status: Integer;
+    Body: string;
+  end;
+
+  TScriptedSSETransport = class(TInterfacedObject, ILLMTransport,
+    ILLMStreamTransport)
+  private
+    FSteps: array of TStepSSE;
+    FIdx: Integer;
+    FAttempts: Integer;
+  public
+    constructor Create;
+    procedure AddStep(const AErr: string; AStatus: Integer; const ABody: string);
+    function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+    function OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
+      out ABody: IReader; out AErr: string): Boolean;
+    property Attempts: Integer read FAttempts;
+  end;
+
+constructor TScriptedSSETransport.Create;
+begin
+  inherited Create;
+  FIdx := 0;
+  FAttempts := 0;
+end;
+
+procedure TScriptedSSETransport.AddStep(const AErr: string; AStatus: Integer;
+  const ABody: string);
+begin
+  SetLength(FSteps, Length(FSteps) + 1);
+  FSteps[High(FSteps)].Err := AErr;
+  FSteps[High(FSteps)].Status := AStatus;
+  FSteps[High(FSteps)].Body := ABody;
+end;
+
+function TScriptedSSETransport.RoundTrip(
+  const Req: TLLMHttpRequest): TLLMHttpResponse;
+begin
+  raise ECore.Create('stream-only fake must not RoundTrip');
+end;
+
+function TScriptedSSETransport.OpenSSE(const Req: TLLMHttpRequest;
+  out AStatus: Integer; out ABody: IReader; out AErr: string): Boolean;
+var
+  S: TStepSSE;
+begin
+  Inc(FAttempts);
+  if FIdx > High(FSteps) then
+    FIdx := High(FSteps);   { 步序耗尽后重复末步（预算耗尽场景） }
+  S := FSteps[FIdx];
+  Inc(FIdx);
+  AStatus := S.Status;
+  AErr := S.Err;
+  ABody := nil;
+  if S.Err <> '' then
+  begin
+    Result := False;
+    Exit;
+  end;
+  ABody := TStringLLMReader.Create(S.Body);
+  Result := True;
+end;
+
+{ K70①纯函数：可重试分类 + 指数退避序列 }
+procedure TestK70RetryPureFns;
+begin
+  CheckTrue(LLMStatusIsRetryable(429), '429 retryable');
+  CheckTrue(LLMStatusIsRetryable(500), '500 retryable');
+  CheckTrue(LLMStatusIsRetryable(503), '503 retryable');
+  CheckFalse(LLMStatusIsRetryable(200), '200 not retryable');
+  CheckFalse(LLMStatusIsRetryable(400), '400 terminal');
+  CheckFalse(LLMStatusIsRetryable(401), '401 terminal');
+  CheckFalse(LLMStatusIsRetryable(404), '404 terminal');
+  CheckEqual(Int64(100), LLMRetryBackoffMs(1, 100), 'backoff attempt1');
+  CheckEqual(Int64(200), LLMRetryBackoffMs(2, 100), 'backoff attempt2');
+  CheckEqual(Int64(400), LLMRetryBackoffMs(3, 100), 'backoff attempt3');
+  CheckEqual(Int64(10000), LLMRetryBackoffMs(10, 5000), 'backoff capped at 10s');
+  CheckEqual(Int64(0), LLMRetryBackoffMs(1, 0), 'zero base stays zero');
+end;
+
+{ K70②openai：发起失败×2 → 第 3 次成功流——自动重试后完整收束 }
+procedure TestK70FlakyRetriesOpenai;
+var
+  P: TOpenAICompatProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd, SawErr: Boolean;
+const
+  Frame = 'data: {"choices":[{"delta":{"content":"rescued"}}]}' + #10#10 +
+          'data: [DONE]' + #10#10;
+begin
+  P := TOpenAICompatProvider.Create('gpt-k70');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(3, 1);   { 快退避：门测不等待 }
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('connection reset by peer', 0, '');
+  ST.AddStep('connection timed out', 0, '');
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := Deltas[I].Text = 'rescued';
+      sdkMessageEnd: SawEnd := True;
+      sdkError: SawErr := True;
+    end;
+  CheckTrue(SawText, 'text after retry');
+  CheckTrue(SawEnd, 'graceful end after retry');
+  CheckFalse(SawErr, 'no error delta on eventual success');
+  CheckEqual(3, ST.Attempts, 'three attempts total');
+end;
+
+{ K70③anthropic 泵同构镜像 }
+procedure TestK70FlakyRetriesAnthropic;
+var
+  P: TAnthropicMessagesProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd, SawErr: Boolean;
+const
+  Frame =
+    'event: content_block_delta' + #10 +
+    'data: {"type":"content_block_delta","index":0,' +
+    '"delta":{"type":"text_delta","text":"saved"}}' + #10#10 +
+    'event: message_stop' + #10 + 'data: {"type":"message_stop"}' + #10#10;
+begin
+  P := TAnthropicMessagesProvider.Create('claude-k70');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(3, 1);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('connection reset by peer', 0, '');
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := Deltas[I].Text = 'saved';
+      sdkMessageEnd: SawEnd := True;
+      sdkError: SawErr := True;
+    end;
+  CheckTrue(SawText, 'anthropic text after retry');
+  CheckTrue(SawEnd, 'anthropic graceful end after retry');
+  CheckFalse(SawErr, 'no error delta');
+  CheckEqual(2, ST.Attempts, 'two attempts total');
+end;
+
+{ K70④openai：429 可重试状态——丢弃错误 reader 重开后成功 }
+procedure TestK70Status429RetriesOpenai;
+var
+  P: TOpenAICompatProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd: Boolean;
+const
+  ErrBody = '{"error":{"message":"rate limited"}}';
+  Frame = 'data: {"choices":[{"delta":{"content":"after429"}}]}' + #10#10 +
+          'data: [DONE]' + #10#10;
+begin
+  P := TOpenAICompatProvider.Create('gpt-k70-429');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(2, 1);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('', 429, ErrBody);
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := Deltas[I].Text = 'after429';
+      sdkMessageEnd: SawEnd := True;
+    end;
+  CheckTrue(SawText, 'text after 429 retry');
+  CheckTrue(SawEnd, 'graceful end after 429 retry');
+  CheckEqual(2, ST.Attempts, 'two attempts (first was 429)');
+end;
+
+{ K70⑤openai：400 终结——绝不重试，状态映射原样上浮 }
+procedure TestK70Status400TerminalOpenai;
+var
+  P: TOpenAICompatProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TOpenAICompatProvider.Create('gpt-k70-400');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(3, 1);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('', 400, '{"error":{"message":"bad request"}}');
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckTrue(Pos('HTTP 400', E.Message) > 0, 'status in message');
+    end;
+  end;
+  CheckTrue(Raised, 'raised on terminal 400');
+  CheckEqual(1, ST.Attempts, 'no retry on terminal status');
+end;
+
+{ K70⑥openai：预算耗尽——最后错误上浮，尝试数=Max+1 }
+procedure TestK70BudgetExhaustedOpenai;
+var
+  P: TOpenAICompatProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TOpenAICompatProvider.Create('gpt-k70-budget');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(2, 1);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('connection reset by peer', 0, '');
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecTransport), Ord(E.Code), 'budget exhausted → lecTransport');
+      CheckTrue(Pos('reset', E.Message) > 0, 'last transport error surfaced');
+    end;
+  end;
+  CheckTrue(Raised, 'raised after budget exhausted');
+  CheckEqual(3, ST.Attempts, 'initial + 2 retries');
+end;
+
+{ K70⑦零字节交付铁律：进入泵后的头后中断绝不重试（K69 语义保持） }
+procedure TestK70NoRetryAfterHeadersDelivered;
+var
+  P: TAnthropicMessagesProvider;
+  Rd: TErrorAwareBreakReader;
+  ST: TFakeSSEBreakTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawErr: Boolean;
+const
+  Payload =
+    'data: {"type":"content_block_delta","index":0,' +
+    '"delta":{"type":"text_delta","text":"par"}}' + #10#10;
+begin
+  P := TAnthropicMessagesProvider.Create('claude-k70-guard');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(3, 1);
+  Rd := TErrorAwareBreakReader.Create(Payload, 'connection reset by peer');
+  ST := TFakeSSEBreakTransport.Create(Rd);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    if Deltas[I].Kind = sdkError then
+      SawErr := True;
+  CheckTrue(SawErr, 'mid-stream break still surfaces as error');
+  CheckEqual(1, ST.Attempts, 'never retried once headers delivered');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -3766,6 +4094,13 @@ begin
   T.Test('K69 live sse break openai sdkError', @TestK69LiveSseBreakOpenAI);
   T.Test('K69 live sse break anthropic sdkError', @TestK69LiveSseBreakAnthropic);
   T.Test('K69 clean eof still graceful', @TestK69CleanEofStillGraceful);
+  T.Test('K70 retry pure fns', @TestK70RetryPureFns);
+  T.Test('K70 flaky retries openai', @TestK70FlakyRetriesOpenai);
+  T.Test('K70 flaky retries anthropic', @TestK70FlakyRetriesAnthropic);
+  T.Test('K70 status 429 retries openai', @TestK70Status429RetriesOpenai);
+  T.Test('K70 status 400 terminal openai', @TestK70Status400TerminalOpenai);
+  T.Test('K70 budget exhausted openai', @TestK70BudgetExhaustedOpenai);
+  T.Test('K70 no retry after headers delivered', @TestK70NoRetryAfterHeadersDelivered);
   if not T.Run then
     Halt(1);
 end.
