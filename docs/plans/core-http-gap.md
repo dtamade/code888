@@ -99,7 +99,7 @@ Fake 直接产出「类流」对象（内存队列 / 假 IReader / 自有 TStrea
 
 | ID | 候选 | 动机 | 建议优先级 |
 |----|------|------|------------|
-| H1 | **SSE client reader** over `IReader` | 多厂商 LLM、多项目复用；避免各业务自写易碎解析 | P0（若 Phase 2 启动前） |
+| H1 | **SSE client reader** over `IReader` | 多厂商 LLM、多项目复用；避免各业务自写易碎解析 | **解码器 DONE**：整包 `ParseSSE`（P9，core `8bac11718`）+ 增量 `TSSEFeeder`（刀 61，merge `acff5fd9d`）；余下为 IReader 便利包装（并 H3） |
 | H2 | 文档示例：长 SSE + Timeout(0) + Cancel | 降踩坑 | P1 |
 | H3 | 可选：`Send` 后按 `Content-Type: text/event-stream` 的便利包装 | 糖，非必须 | P2 |
 

@@ -62,4 +62,7 @@
 3. **2 外部执行器**（✅ DONE 2026-08-15）
 4. **3 git 深化**（✅ DONE 2026-08-15：DiffEx/Blame 全链路 + bench 阈值）——队列无剩余项，下一步可走 0.2 bench 扩面（session compact / permission / config 热重载 / server 并发）
 
-> 队列已清空；以 ROADMAP §4 为权威（当前唯一并列候选 = M11 cli 收尾）。
+5. **真流式接线（刀 62 候选，2026-08-23 用户指示）**：transport 流式接口 + openai/anthropic 增量消费 + runtime 渐进渲染——底座增量解码器 `TSSEFeeder` 已就位（刀 61）；同族债：god-object runtime 拆分、全局可变注册表收敛
+6. **会话列表层次·可操作性·可交互性深化（用户指示方向，tui 候选刀）**：列表元素层级与可互动性专项对照三家后开刀
+
+> 队列以 ROADMAP §4 为权威；5/6 为 2026-08-23 新增候选。
