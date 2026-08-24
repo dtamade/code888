@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.thread,
+  nextpas.core.agent.resilience,
   nextpas.core.process.sandbox,
   nextpas.core.fs,
   nextpas.core.git,
@@ -1611,16 +1612,10 @@ begin
     AppendStreamRetryEvent(Err, Attempt, FProviderMaxRetries, DelayMs);
     if Assigned(FTurnRestartCallback) then
       FTurnRestartCallback();
-    { M8 S14 同款：取消优先 + 取消感知退避等待 }
-    if (FTurnCancel <> nil) and FTurnCancel.Token.IsCancelled then
+    { M8 S14 同款：取消优先 + 取消感知退避等待（core WaitCancelMs 单点：
+      nil 源吸收 / 非正延迟跳过 / ms→ns 溢出守卫内建） }
+    if WaitCancelMs(FTurnCancel, DelayMs) then
       Exit;
-    if (FTurnCancel <> nil) and (DelayMs > 0) then
-    begin
-      if DelayMs > High(Int64) div 1000000 then
-        Exit;
-      if FTurnCancel.Token.WaitCancellation(DelayMs * 1000000) then
-        Exit;
-    end;
   end;
 end;
 
@@ -1705,18 +1700,10 @@ begin
     { M8 S14: 取消优先——已取消则不再调用 provider }
     if (FTurnCancel <> nil) and FTurnCancel.Token.IsCancelled then
       Exit(False);
-    { 等待退避（ms → ns，防溢出）；等待中被取消 → 返回 False 停止 }
-    if FTurnCancel <> nil then
-    begin
-      DelayMs := ProviderRetryDelayMs(E2, Attempt);
-      if DelayMs > 0 then
-      begin
-        if DelayMs > High(Int64) div 1000000 then
-          Exit(False);
-        if FTurnCancel.Token.WaitCancellation(DelayMs * 1000000) then
-          Exit(False);
-      end;
-    end;
+    { 等待退避；等待中被取消 → 返回 False 停止（core WaitCancelMs 单点） }
+    DelayMs := ProviderRetryDelayMs(E2, Attempt);
+    if WaitCancelMs(FTurnCancel, DelayMs) then
+      Exit(False);
   end;
 end;
 

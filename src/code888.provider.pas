@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.agent.resilience,
   nextpas.core.text.conv,
   code888.protocol;
 
@@ -358,11 +359,8 @@ end;
 
 function LLMClampRetryHintMs(ARetryAfterMs: Int64): Int64;
 begin
-  if ARetryAfterMs < 0 then
-    Exit(ARetryAfterMs);
-  if ARetryAfterMs > kLLMRetryCapMs then
-    Exit(kLLMRetryCapMs);
-  Result := ARetryAfterMs;
+  { K82 反哺单点：钳帽语义（负哨兵透传/超帽收敛）下沉 core ClampHintMs }
+  Result := ClampHintMs(ARetryAfterMs, kLLMRetryCapMs);
 end;
 
 function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,

@@ -344,7 +344,9 @@ function FoldStreamDeltas(const Deltas: array of TStreamDelta;
   const AThinkMsList: TInt64Array): Boolean; overload;
 { K71：头后流中断判定——deltas 含 transport_error 类 sdkError 即判
   中断（K69 双泵 SynthError 收束的下游指纹）。runtime 整轮重试以此
-  为唯一判定源：确定性错误（protocol_malformed 等）绝不重试 }
+  为唯一判定源：确定性错误（protocol_malformed 等）绝不重试。
+  K82 反哺：同构原语已下沉 core StreamHasError（枚举错误码域）；
+  本域为字符串指纹域（存档兼容），保持本地不换用 }
 function StreamDeltasTransportBroken(
   const ADeltas: array of TStreamDelta): Boolean;
 

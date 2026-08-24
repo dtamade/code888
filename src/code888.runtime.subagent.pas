@@ -22,6 +22,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.types,
   nextpas.core.thread,
+  nextpas.core.agent.resilience,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -235,7 +236,6 @@ var
   Attempt: Integer;
   DelayMs: Int64;
   RCb: TRuntimeRestartCallback;
-  CS: ICancellationSource;
 begin
   AErr := '';
   Result := soAbort;
@@ -265,16 +265,9 @@ begin
     RCb := AH.RestartCallback;
     if Assigned(RCb) then
       RCb();
-    CS := AH.TurnCancel;
-    if (CS <> nil) and CS.Token.IsCancelled then
+    { core WaitCancelMs 单点（取消优先 + 溢出守卫内建） }
+    if WaitCancelMs(AH.TurnCancel, DelayMs) then
       Exit(soAbort);
-    if (CS <> nil) and (DelayMs > 0) then
-    begin
-      if DelayMs > High(Int64) div 1000000 then
-        Exit(soAbort);
-      if CS.Token.WaitCancellation(DelayMs * 1000000) then
-        Exit(soAbort);
-    end;
   end;
 end;
 
@@ -290,7 +283,6 @@ var
   DelayMs: Int64;
   Cur: TMessageArray;
   ToolsArr: TToolSpecArray;
-  CS: ICancellationSource;
   I: Integer;
 begin
   AErr := '';
@@ -341,21 +333,10 @@ begin
       end;
     end;
     Inc(Attempt);
-    { 与主循环一致的退避重试（共享取消源） }
-    CS := AH.TurnCancel;
-    if (CS <> nil) and CS.Token.IsCancelled then
+    { 与主循环一致的退避重试（共享取消源；core WaitCancelMs 单点） }
+    DelayMs := AH.RetryDelayMs(E2, Attempt);
+    if WaitCancelMs(AH.TurnCancel, DelayMs) then
       Exit(False);
-    if CS <> nil then
-    begin
-      DelayMs := AH.RetryDelayMs(E2, Attempt);
-      if DelayMs > 0 then
-      begin
-        if DelayMs > High(Int64) div 1000000 then
-          Exit(False);
-        if CS.Token.WaitCancellation(DelayMs * 1000000) then
-          Exit(False);
-      end;
-    end;
   end;
 end;
 
