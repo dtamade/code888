@@ -149,11 +149,6 @@ type
     function MakeToolUseHookPayload(const AName, AInput: string): string;
     function MakeToolResultHookPayload(const AName: string;
       const ARes: TToolResult): string;
-    { M8 S16: 拉取 + 实时回调 + 收集；Fold 语义不变。
-      K68：AThinkMs = 首段思考窗口墙钟（首 thinking delta 启动、首个其它
-      种类 delta 或流尾停表；无思考 = 0——grok 防 0.0s 假值同纪律） }
-    procedure DrainCompletionObserved(const Comp: ILLMCompletion;
-      out ADeltas: specialize TArray<TStreamDelta>; out AThinkMs: Int64);
     { M8 S15: 从 session 组装消息；主路径与压缩重试共用 }
     function BuildMessages: TMessages;
     { M8 S15: 摘要调用 + 记录 mrSystem + 截断历史；失败返回 False }
@@ -197,11 +192,11 @@ type
     procedure AppendStreamRetryEvent(const AReason: string;
       AAttempt, AMax: Integer; ADelayMs: Int64);
     { M8 S14: 统一推理请求：有界重试 + 失败转 Failed；False=取消停止。
-      K68：AThinkMs = 首段思考窗口墙钟 ms（无思考/未测得 = 0） }
+      K73：AThinkMsList = 逐思考窗口墙钟 ms（无窗口 = nil） }
     function RequestCompletion(const AMessages: array of TMessage;
       const ATools: array of TToolSpec;
       out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: Int64): Boolean;
+      out AThinkMsList: TInt64Array): Boolean;
     { K71：Request → Fold 弹性封装——头后传输中断（transport_error 流指纹）
       清直播尾草稿后有界整轮重发（codex 整轮重试锚），确定性错误/预算尽
       照旧 Failed+raise。True=Asst 有效；False=取消（调用方收尾退出）；
@@ -211,7 +206,7 @@ type
       const ATools: array of TToolSpec;
       out AAsst: TMessage;
       out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: Int64): Boolean;
+      out AThinkMsList: TInt64Array): Boolean;
     { K72：子代理版弹性封装（SubagentCompletion → Fold）——流中断
       （transport_error 指纹）预算内整轮重发，事件/退避/重启回调与主路径
       同源；出口三态见 TSubagentOutcome。soAbort 对应既有 SubagentCompletion
@@ -221,13 +216,13 @@ type
       const ATools: array of TToolSpec;
       out AAsst: TMessage;
       out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: Int64; out AErr: string): TSubagentOutcome;
+      out AThinkMsList: TInt64Array; out AErr: string): TSubagentOutcome;
     { S32: subagent 专用 completion——无压缩、失败不落 session 状态；
       错误转字符串由 run_agent tool_result 承载；False=取消 }
     function SubagentCompletion(const AMessages: array of TMessage;
       const ATools: array of TToolSpec;
       out ADeltas: specialize TArray<TStreamDelta>;
-      out AErr: string; out AThinkMs: Int64): Boolean;
+      out AErr: string; out AThinkMsList: TInt64Array): Boolean;
     { S32: 执行子代理（独立消息上下文 + 工具循环）；
       AOut=结果文本/错误信息；AOk=任务结果；函数值 False=取消 }
     function RunSubagentText(const AInput: string;
@@ -245,6 +240,11 @@ type
     procedure SetProvider(const AProvider: TLLMProvider);
     { S tools 注入：M7 tools Phase 3 注册表注入 runtime }
     procedure SetTools(const ATools: array of TToolSpec);
+    { K73：拉取+回调+收集（public 供门测直测；主路径内部消费）。
+      AThinkMsList = 逐思考窗口墙钟 ms }
+    procedure DrainCompletionObserved(const Comp: ILLMCompletion;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMsList: TInt64Array);
     { S3 工具执行闭环：权限裁决上下文 + 工具执行上下文 }
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
@@ -679,7 +679,7 @@ var
   Deltas: specialize TArray<TStreamDelta>;
   Asst: TMessage;
   I: Integer;
-  ThinkMs: Int64;
+  ThinkMsList: TInt64Array;
 begin
   Result := False;
   { 收尾指令：system 级纯文本，要求总结并停止（后续无工具执行通道） }
@@ -691,7 +691,7 @@ begin
   for I := 0 to FSession.MessageCount - 1 do
     Msgs[I] := FSession.GetMessage(I);
   { K71：弹性封装（流中断整轮重试）；False=取消 }
-  if not RequestAndFoldResilient(Msgs, NoTools, Asst, Deltas, ThinkMs) then
+  if not RequestAndFoldResilient(Msgs, NoTools, Asst, Deltas, ThinkMsList) then
   begin
     CancelPending;
     Exit;
@@ -1175,45 +1175,53 @@ begin
 end;
 
 procedure TRuntime.DrainCompletionObserved(const Comp: ILLMCompletion;
-  out ADeltas: specialize TArray<TStreamDelta>; out AThinkMs: Int64);
+  out ADeltas: specialize TArray<TStreamDelta>; out AThinkMsList: TInt64Array);
 var
   D: TStreamDelta;
   N: Integer;
   ThinkClock: TStopwatch;
-  ThinkDone: Boolean;
+  InWindow: Boolean;
+
+  procedure CloseWindow;
+  begin
+    ThinkClock.Stop;
+    SetLength(AThinkMsList, Length(AThinkMsList) + 1);
+    AThinkMsList[High(AThinkMsList)] := ThinkClock.ElapsedMilliseconds;
+    InWindow := False;
+  end;
+
 begin
   ADeltas := nil;
-  AThinkMs := 0;
+  AThinkMsList := nil;
   if Comp = nil then
     Exit;
   ThinkClock := TStopwatch.Create;
-  ThinkDone := False;
+  InWindow := False;
   N := 0;
   while Comp.NextDelta(D) do
   begin
-    { K68：思考窗口墙钟——首 thinking delta 启动；首个其它种类 delta
-      停表（后续 think 不重开，多段窗口 v1 只测首段） }
+    { K73：多段思考窗口墙钟——每段独立计时段（thinking delta 开窗，
+      首个其它种类 delta 关窗取值；K68 单窗口的推广，旧首段语义不变） }
     if D.Kind = sdkThinkingDelta then
     begin
-      if (not ThinkClock.IsRunning) and (not ThinkDone) then
+      if not InWindow then
+      begin
+        ThinkClock.Reset;
         ThinkClock.Start;
+        InWindow := True;
+      end;
     end
-    else if ThinkClock.IsRunning then
-    begin
-      ThinkClock.Stop;
-      ThinkDone := True;
-    end;
+    else if InWindow then
+      CloseWindow;
     if Assigned(FStreamObserver) then
       FStreamObserver(D);
     SetLength(ADeltas, N + 1);
     ADeltas[N] := D;
     Inc(N);
   end;
-  { 流尾仍在思考 → 停表取值 }
-  if ThinkClock.IsRunning then
-    ThinkClock.Stop;
-  if ThinkDone or (ThinkClock.ElapsedMilliseconds > 0) then
-    AThinkMs := ThinkClock.ElapsedMilliseconds;
+  { 流尾仍在思考 → 关窗取值 }
+  if InWindow then
+    CloseWindow;
 end;
 
 function TRuntime.MakeToolUseHookPayload(const AName, AInput: string): string;
@@ -1373,7 +1381,7 @@ var
   Summary: string;
   I: Integer;
   SysMsg: TMessage;
-  ThinkMs: Int64;
+  ThinkMsList: TInt64Array;
 begin
   Result := False;
   try
@@ -1384,7 +1392,7 @@ begin
     Msgs[0] := MakeTextMessage(FSession.NextId('msg'), mrSystem, CCompactionPrompt);
 
     Comp := FProvider.ChatCompletion(Msgs, []);
-    DrainCompletionObserved(Comp, Deltas, ThinkMs);
+    DrainCompletionObserved(Comp, Deltas, ThinkMsList);
     if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
       Exit(False);
     Summary := '';
@@ -1534,7 +1542,7 @@ function TRuntime.RequestAndFoldResilient(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
   out AAsst: TMessage;
   out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMs: Int64): Boolean;
+  out AThinkMsList: TInt64Array): Boolean;
 var
   Attempt: Integer;
   Err: string;
@@ -1544,11 +1552,11 @@ begin
   Attempt := 0;
   while True do
   begin
-    if not RequestCompletion(AMessages, ATools, ADeltas, AThinkMs) then
+    if not RequestCompletion(AMessages, ATools, ADeltas, AThinkMsList) then
       Exit;   { False = 取消停止（RequestCompletion 内已落 cancelled） }
     if CancelPending then
       Exit;
-    if FoldStreamDeltas(ADeltas, FSession.NextId('msg'), AAsst, Err, AThinkMs) then
+    if FoldStreamDeltas(ADeltas, FSession.NextId('msg'), AAsst, Err, AThinkMsList) then
       Exit(True);
     if (Attempt >= FProviderMaxRetries) or
        (not StreamDeltasTransportBroken(ADeltas)) then
@@ -1581,7 +1589,7 @@ function TRuntime.SubagentResilient(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
   out AAsst: TMessage;
   out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMs: Int64; out AErr: string): TSubagentOutcome;
+  out AThinkMsList: TInt64Array; out AErr: string): TSubagentOutcome;
 var
   Attempt: Integer;
   DelayMs: Int64;
@@ -1591,11 +1599,11 @@ begin
   Attempt := 0;
   while True do
   begin
-    if not SubagentCompletion(AMessages, ATools, ADeltas, AErr, AThinkMs) then
+    if not SubagentCompletion(AMessages, ATools, ADeltas, AErr, AThinkMsList) then
       Exit(soAbort);   { 取消 / 瞬态异常预算尽（AErr 已带因） }
     if CancelPending then
       Exit(soAbort);
-    if FoldStreamDeltas(ADeltas, FSession.NextId('msg'), AAsst, AErr, AThinkMs) then
+    if FoldStreamDeltas(ADeltas, FSession.NextId('msg'), AAsst, AErr, AThinkMsList) then
       Exit(soOk);
     { 确定性 Fold 失败（malformed 等）不重试——S32 语义保持（tool_result
       错误串、主 turn 继续） }
@@ -1628,7 +1636,7 @@ end;
 function TRuntime.RequestCompletion(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
   out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMs: Int64): Boolean;
+  out AThinkMsList: TInt64Array): Boolean;
 var
   Comp: ILLMCompletion;
   Attempt: Integer;
@@ -1639,7 +1647,7 @@ var
   I: Integer;
 begin
   Attempt := 0;
-  AThinkMs := 0;
+  AThinkMsList := nil;
   Rebuilt := False;
   while True do
   begin
@@ -1653,7 +1661,7 @@ begin
           Cur[I] := AMessages[I];
       end;
       Comp := FProvider.ChatCompletion(Cur, ATools);
-      DrainCompletionObserved(Comp, ADeltas, AThinkMs);
+      DrainCompletionObserved(Comp, ADeltas, AThinkMsList);
       Exit(True);
     except
       on E: EBudgetExhausted do
@@ -1712,7 +1720,7 @@ end;
 function TRuntime.SubagentCompletion(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
   out ADeltas: specialize TArray<TStreamDelta>;
-  out AErr: string; out AThinkMs: Int64): Boolean;
+  out AErr: string; out AThinkMsList: TInt64Array): Boolean;
 var
   Comp: ILLMCompletion;
   Attempt: Integer;
@@ -1722,7 +1730,7 @@ var
   I: Integer;
 begin
   AErr := '';
-  AThinkMs := 0;
+  AThinkMsList := nil;
   Attempt := 0;
   while True do
   begin
@@ -1733,7 +1741,7 @@ begin
       for I := 0 to High(AMessages) do
         Cur[I] := AMessages[I];
       Comp := FProvider.ChatCompletion(Cur, ATools);
-      DrainCompletionObserved(Comp, ADeltas, AThinkMs);
+      DrainCompletionObserved(Comp, ADeltas, AThinkMsList);
       Exit(True);
     except
       on E: EBudgetExhausted do
@@ -1794,7 +1802,7 @@ var
   SubDeltas: specialize TArray<TStreamDelta>;
   SubAsst: TMessage;
   SubErr: string;
-  SubThinkMs: Int64;
+  SubThinkMsList: TInt64Array;
   SubCalls: TToolCallArray;
   SubParts: array of TPart;
   SubRound: Integer;
@@ -1864,7 +1872,7 @@ begin
     end;
 
   { 子代理首轮推理（流经共享观察者 → 主会话可见）。K72：流中断预算内重启 }
-  case SubagentResilient(SubMsgs, SubTools, SubAsst, SubDeltas, SubThinkMs,
+  case SubagentResilient(SubMsgs, SubTools, SubAsst, SubDeltas, SubThinkMsList,
     SubErr) of
     soAbort:
       begin
@@ -2020,7 +2028,7 @@ begin
 
     Inc(SubRound);
     { K72：流中断预算内重启 }
-    case SubagentResilient(SubMsgs, SubTools, SubAsst, SubDeltas, SubThinkMs,
+    case SubagentResilient(SubMsgs, SubTools, SubAsst, SubDeltas, SubThinkMsList,
       SubErr) of
       soAbort:
         begin
@@ -2074,7 +2082,7 @@ var
   PermCtx: TPermissionContext;
   Decision: TPermissionDecision;
   ToolRes: TToolResult;
-  ThinkMs: Int64;
+  ThinkMsList: TInt64Array;
   Doc: IJsonDocument;
   InputVal: TJsonValue;
   FoundSpec: Boolean;
@@ -2141,7 +2149,7 @@ begin
 
   { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False。
     K71：流中断（Fold 失败 transport 类）在封装内清草稿整轮重试 }
-  if not RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMs) then
+  if not RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMsList) then
   begin
     { M8 S14: 取消路径——turn 自身线程落 cancelled 事件后退出 }
     CancelPending;
@@ -2462,7 +2470,7 @@ begin
 
     { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False。
       K71：流中断在封装内清草稿整轮重试 }
-    if not RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMs) then
+    if not RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMsList) then
     begin
       CancelPending;
       Exit;

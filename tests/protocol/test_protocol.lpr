@@ -706,6 +706,67 @@ begin
   CheckTrue(M.Parts[0].DurationMs = 0, 'unknown window leaves 0');
 end;
 
+{ K73：多段思考窗口逐段盖章——第 k 个 pkThinking part 盖 List[k]；
+  列表短于 part 数余下不盖；单值重载仍只盖首窗 }
+procedure TestFoldStampsMultipleThinkDurations;
+var
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  M: TMessage;
+  Err: string;
+  L: TInt64Array;
+
+  procedure AddDelta(AKind: TStreamDeltaKind; const AText: string);
+  begin
+    SetLength(Deltas, Length(Deltas) + 1);
+    D := InitDelta;
+    D.Kind := AKind;
+    D.Text := AText;
+    if AKind = sdkMessageEnd then
+    begin
+      D.FinishReason := frStop;
+      D.Done := True;
+    end;
+    Deltas[High(Deltas)] := D;
+  end;
+
+begin
+  { think | text | think | text | think + end → 三个思考 part }
+  SetLength(Deltas, 0);
+  AddDelta(sdkThinkingDelta, 'w1');
+  AddDelta(sdkTextDelta, 'a1');
+  AddDelta(sdkThinkingDelta, 'w2');
+  AddDelta(sdkTextDelta, 'a2');
+  AddDelta(sdkThinkingDelta, 'w3');
+  AddDelta(sdkMessageEnd, '');
+
+  SetLength(L, 3);
+  L[0] := 1000; L[1] := 2000; L[2] := 3000;
+  AssertOk(FoldStreamDeltas(Deltas, 'k73a', M, Err, L), Err, 'fold multi');
+  CheckTrue(System.Length(M.Parts) = 5, 'five parts');
+  CheckEqual(Ord(pkThinking), Ord(M.Parts[0].Kind), 'p0 think');
+  CheckEqual(Ord(pkText), Ord(M.Parts[1].Kind), 'p1 text');
+  CheckEqual(Ord(pkThinking), Ord(M.Parts[2].Kind), 'p2 think');
+  CheckEqual(Ord(pkThinking), Ord(M.Parts[4].Kind), 'p4 think');
+  CheckTrue(M.Parts[0].DurationMs = 1000, 'window1 stamped');
+  CheckTrue(M.Parts[2].DurationMs = 2000, 'window2 stamped');
+  CheckTrue(M.Parts[4].DurationMs = 3000, 'window3 stamped');
+  CheckTrue(M.Parts[1].DurationMs = 0, 'text part unstamped');
+
+  { 列表短于 part 数：余下思考 part 不盖（向后兼容） }
+  SetLength(L, 1);
+  L[0] := 1500;
+  AssertOk(FoldStreamDeltas(Deltas, 'k73b', M, Err, L), Err, 'fold short');
+  CheckTrue(M.Parts[0].DurationMs = 1500, 'first stamped only');
+  CheckTrue(M.Parts[2].DurationMs = 0, 'second unstamped when list short');
+  CheckTrue(M.Parts[4].DurationMs = 0, 'third unstamped when list short');
+
+  { 单值重载 = 首窗（K68 兼容面） }
+  AssertOk(FoldStreamDeltas(Deltas, 'k73c', M, Err, 4200), Err, 'fold single');
+  CheckTrue(M.Parts[0].DurationMs = 4200, 'single stamps first only');
+  CheckTrue(M.Parts[2].DurationMs = 0, 'single leaves second unstamped');
+end;
+
 { K71:deltas 含 transport_error sdkError = 头后传输中断（runtime 整轮
   重试的判定源；其余错误码/纯文本/空序列均不判中断） }
 procedure TestStreamBreakDetect;
@@ -1193,6 +1254,7 @@ begin
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);
   T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);
+  T.Test('K73 fold stamps multi think durations', @TestFoldStampsMultipleThinkDurations);
   T.Test('K71 stream break detect', @TestStreamBreakDetect);
   T.Test('P9 duplicate empty-id start rejected', @TestDuplicateEmptyIdStartRejected);
   if not T.Run then

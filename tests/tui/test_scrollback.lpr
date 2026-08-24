@@ -708,7 +708,8 @@ begin
 
   M := TScrollbackModel.Create(Snap);
   try
-    CheckEqual(1, M.BlockCount, 'single merged block');
+    { K73：think↔text 种类切换分块——标题规则仍落首块（纯思考块） }
+    CheckEqual(2, M.BlockCount, 'split think/text blocks');
     CheckEqual('Plan', M.BlockAt(0).Title, 'header extracted as title');
 
     { 无粗体 → 回退 'thinking' }
@@ -804,7 +805,8 @@ begin
     CheckTrue(Pos('… Thought（Enter 展开）', Joined) > 0,
       'no-duration fallback summary');
 
-    { 混文本块不折叠：think + text 同块 → 全量展开（答案不被吞） }
+    { 混合消息（think + text）：K73 起分块——思考块折叠、答案居恒展开
+      文本块（不吞正文语义保留：正文全可见） }
     LMsg.Parts[0].DurationMs := 4200;
     SetLength(LMsg.Parts, 2);
     LMsg.Parts[1].Kind := pkText;
@@ -816,10 +818,12 @@ begin
     Joined := '';
     for I := 0 to N - 1 do
       Joined := Joined + String(ALines[I].Text) + #10;
-    CheckTrue(Pos('Thought for', Joined) = 0, 'mixed block never folds');
+    CheckTrue(Pos('Thought for 4.2s', Joined) > 0,
+      'pure think block folds with duration');
     CheckTrue(Pos('answer line', Joined) > 0, 'answer visible');
 
-    { 流式尾块（多行纯思考）同样豁免折叠 }
+    { 流式尾块（多行纯思考）同样豁免折叠——K73 起定稿思考块会折叠出摘要，
+      尾块豁免改由内容行全可见直证（4 行超限，若折则 t3/t4 被摘要替换） }
     M.SetStreamTail('t1'#10't2'#10't3'#10't4', '');
     M.ProjectSnapshot(Snap);
     F := Default(TScrollbackFoldOptions);
@@ -827,8 +831,81 @@ begin
     Joined := '';
     for I := 0 to N - 1 do
       Joined := Joined + String(ALines[I].Text) + #10;
-    CheckTrue(Pos('… Thought', Joined) = 0, 'live tail exempt from fold');
+    CheckTrue(Pos('t3', Joined) > 0, 'live tail exempt from fold');
     CheckTrue(Pos('t4', Joined) > 0, 'tail content visible');
+  finally
+    M.Free;
+  end;
+end;
+
+{ K73：交错 think/text 定稿消息逐段分裂——think↔text 种类切换即新块
+  （三家锚：grok ThinkingBlock / codex ReasoningSummaryCell / opencode
+  reasoning 均逐窗独立成块）；纯思考块各带 ThinkMs 可折叠出各自摘要，
+  答案居恒展开文本块（K68 不吞正文语义保留）；计数与投影一致 }
+procedure TestK73InterleavedThinkBlocks;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LMsg: TMessage;
+  F: TScrollbackFoldOptions;
+  ALines: array of TScrollbackViewLine;
+  I, N: Integer;
+  Joined: string;
+begin
+  LMsg := Default(TMessage);
+  LMsg.Id := 'a1';
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 4);
+  LMsg.Parts[0].Kind := pkThinking;
+  LMsg.Parts[0].Text := 'w1 line';
+  LMsg.Parts[0].DurationMs := 1000;
+  LMsg.Parts[1].Kind := pkText;
+  LMsg.Parts[1].Text := 'answer one';
+  LMsg.Parts[2].Kind := pkThinking;
+  LMsg.Parts[2].Text := 'w2 line';
+  LMsg.Parts[2].DurationMs := 2000;
+  LMsg.Parts[3].Kind := pkText;
+  LMsg.Parts[3].Text := 'answer two';
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0] := LMsg;
+
+  M := TScrollbackModel.Create(Snap);
+  try
+    { 种类切换即分块：think|text|think|text → 4 块 }
+    CheckEqual(4, M.BlockCount, 'split at kind switches');
+    CheckTrue(M.BlockAt(0).IsThink, 'block0 pure think');
+    CheckEqual(1000, M.BlockAt(0).ThinkMs, 'block0 window ms');
+    CheckFalse(M.BlockAt(1).IsThink, 'block1 text expanded');
+    CheckTrue(M.BlockAt(2).IsThink, 'block2 pure think');
+    CheckEqual(2000, M.BlockAt(2).ThinkMs, 'block2 window ms');
+    CheckFalse(M.BlockAt(3).IsThink, 'block3 text expanded');
+    CheckEqual(4, MessageBlockCount(LMsg), 'count matches projection');
+
+    { 折叠视图：两窗各出摘要（长文本超限才折；此处单行不折叠，
+      用展开断言验证正文全可见 + 无合并压扁） }
+    F := Default(TScrollbackFoldOptions);
+    SetLength(ALines, 64);
+    N := M.ViewportLinesFold(0, 60, F, ALines, Default(TTextSelection));
+    Joined := '';
+    for I := 0 to N - 1 do
+      Joined := Joined + String(ALines[I].Text) + #10;
+    CheckTrue(Pos('answer one', Joined) > 0, 'answer one visible');
+    CheckTrue(Pos('answer two', Joined) > 0, 'answer two visible');
+
+    { 长思考段超 2 行 → 各自折叠出时长摘要（多窗可辨） }
+    LMsg.Parts[0].Text := 'h'#10'l1'#10'l2'#10'l3'#10'l4';
+    LMsg.Parts[2].Text := 'h'#10'm1'#10'm2'#10'm3'#10'm4';
+    Snap.Messages[0] := LMsg;
+    M.ProjectSnapshot(Snap);
+    F := Default(TScrollbackFoldOptions);
+    N := M.ViewportLinesFold(0, 60, F, ALines, Default(TTextSelection));
+    Joined := '';
+    for I := 0 to N - 1 do
+      Joined := Joined + String(ALines[I].Text) + #10;
+    CheckTrue(Pos('Thought for 1.0s', Joined) > 0, 'window1 summary');
+    CheckTrue(Pos('Thought for 2.0s', Joined) > 0, 'window2 summary');
+    CheckTrue(Pos('answer one', Joined) > 0, 'folded answer one kept');
+    CheckTrue(Pos('answer two', Joined) > 0, 'folded answer two kept');
   finally
     M.Free;
   end;
@@ -928,6 +1005,7 @@ begin
   T.Test('think title finalized (k67)', @TestThinkTitleFinalized);
   T.Test('think fold header (k68)', @TestThinkFoldHeader);
   T.Test('think fold no duration (k68)', @TestThinkFoldNoDuration);
+  T.Test('k73 interleaved think blocks', @TestK73InterleavedThinkBlocks);
 
   if not T.Run then
     Halt(1);

@@ -2524,6 +2524,63 @@ begin
   Result[1] := D;
 end;
 
+{ K73：drain 多窗口测量——think/text/think/text 序列产两段独立时长
+  （K68 单窗口语义的推广：第二窗不再丢弃） }
+procedure TestK73DrainMultiThinkWindows;
+var
+  Rt: TRuntime;
+  Ds: TStreamDeltaArray;
+  D: TStreamDelta;
+  Deltas: specialize TArray<TStreamDelta>;
+  L: TInt64Array;
+begin
+  SetLength(Ds, 5);
+  D := EmptyStreamDelta;
+  D.Kind := sdkThinkingDelta;
+  D.Text := 'w1';
+  Ds[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'mid';
+  Ds[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkThinkingDelta;
+  D.Text := 'w2';
+  Ds[2] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'tail';
+  Ds[3] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  Ds[4] := D;
+
+  Rt := TRuntime.Create;
+  try
+    Rt.DrainCompletionObserved(TBufferedCompletion.Create(Ds), Deltas, L);
+    CheckEqual(2, Int64(Length(L)), 'two windows measured');
+    CheckTrue(L[0] >= 0, 'window1 non-negative');
+    CheckTrue(L[1] >= 0, 'window2 non-negative');
+  finally
+    Rt.Free;
+  end;
+
+  { 无思考流 → nil 列表 }
+  SetLength(Ds, 1);
+  Ds[0] := EmptyStreamDelta;
+  Ds[0].Kind := sdkTextDelta;
+  Ds[0].Text := 'plain';
+  Rt := TRuntime.Create;
+  try
+    Rt.DrainCompletionObserved(TBufferedCompletion.Create(Ds), Deltas, L);
+    CheckEqual(0, Int64(Length(L)), 'no think = no windows');
+  finally
+    Rt.Free;
+  end;
+end;
+
 { K72：子代理流中断弹性——主 turn 发 run_agent；子代理首次流中断
   （transport_error）→ 预算内整轮重启成功 }
 type
@@ -6200,6 +6257,7 @@ begin
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
   T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
+  T.Test('K73 drain measures multi think windows', @TestK73DrainMultiThinkWindows);
   T.Test('K72 subagent break retries succeeds', @TestK72SubagentBreakRetriesSucceeds);
   T.Test('K72 subagent break budget exhausted', @TestK72SubagentBreakBudgetExhausted);
   T.Test('K72 subagent non-transport not retried', @TestK72SubagentNonTransportNotRetried);

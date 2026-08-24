@@ -47,6 +47,8 @@ type
   TMessageRole = (mrUser, mrAssistant, mrSystem, mrTool);
   TMessagePhase = (mpNone, mpCommentary, mpFinalAnswer);
   TPartKind = (pkText, pkThinking, pkToolUse, pkToolResult, pkImage);
+  { K73：多段思考窗口时长列表（逐窗口墙钟 ms；与 part 序列按序配对） }
+  TInt64Array = array of Int64;
   TToolStatus = (tsPending, tsExecuting, tsCompleted);
   TToolResultBodyKind = (trbJson, trbText, trbError);
   TErrorStage = (esInferring, esAuthorizing, esExecuting);
@@ -331,9 +333,15 @@ function ApplyStreamDelta(var B: TAssistantBuild; const D: TStreamDelta;
   out Err: string): Boolean;
 function FinishAssistantMessage(const B: TAssistantBuild; const AId: string;
   out M: TMessage; out Err: string): Boolean;
+{ K73：多段思考窗口时长列表（逐窗口墙钟 ms；与 part 序列按序配对） }
 function FoldStreamDeltas(const Deltas: array of TStreamDelta;
   const AId: string; out M: TMessage; out Err: string;
-  AThinkMs: Int64 = 0): Boolean;
+  AThinkMs: Int64 = 0): Boolean; overload;
+{ K73：多段盖章——第 k 个 pkThinking part 盖 AThinkMsList[k]（>0 才盖；
+  列表短于 part 数 = 余下不盖，向后兼容旧存档/单值调用） }
+function FoldStreamDeltas(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string;
+  const AThinkMsList: TInt64Array): Boolean; overload;
 { K71：头后流中断判定——deltas 含 transport_error 类 sdkError 即判
   中断（K69 双泵 SynthError 收束的下游指纹）。runtime 整轮重试以此
   为唯一判定源：确定性错误（protocol_malformed 等）绝不重试 }
@@ -1388,9 +1396,19 @@ begin
 
   case D.Kind of
     sdkTextDelta:
-      B.TextAcc := B.TextAcc + D.Text;
+      begin
+        { K73：kind 切换即冲刷——think/text 交错流产独立 part 序列
+          （此前累积到收尾一次性出列，交错结构被压扁） }
+        if B.ThinkAcc <> '' then
+          FlushAccums(B);
+        B.TextAcc := B.TextAcc + D.Text;
+      end;
     sdkThinkingDelta:
-      B.ThinkAcc := B.ThinkAcc + D.Text;
+      begin
+        if B.TextAcc <> '' then
+          FlushAccums(B);
+        B.ThinkAcc := B.ThinkAcc + D.Text;
+      end;
     sdkToolUseStart:
       begin
         { 允许多 index 并行 open（同 id 重复 start 仍拒绝） }
@@ -1573,23 +1591,39 @@ function FoldStreamDeltas(const Deltas: array of TStreamDelta;
   const AId: string; out M: TMessage; out Err: string;
   AThinkMs: Int64 = 0): Boolean;
 var
+  L: TInt64Array;
+begin
+  { K73：单值 = 首窗口（K68 兼容面），委托多段盖章 }
+  SetLength(L, 1);
+  L[0] := AThinkMs;
+  Result := FoldStreamDeltas(Deltas, AId, M, Err, L);
+end;
+
+function FoldStreamDeltas(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string;
+  const AThinkMsList: TInt64Array): Boolean;
+var
   B: TAssistantBuild;
-  I: Integer;
+  I, K: Integer;
 begin
   B := InitAssistantBuild;
   for I := 0 to High(Deltas) do
     if not ApplyStreamDelta(B, Deltas[I], Err) then
       Exit(False);
   Result := FinishAssistantMessage(B, AId, M, Err);
-  { K68：首段思考窗口盖章——首个 pkThinking part（AThinkMs<=0 = 未测量，
-    不盖；后续 think part 无独立窗口，不盖） }
-  if Result and (AThinkMs > 0) then
+  { K73：多段思考窗口盖章——第 k 个 pkThinking part 盖 List[k]
+    （<=0 或越界 = 未测量，不盖） }
+  if Result then
+  begin
+    K := 0;
     for I := 0 to High(M.Parts) do
       if M.Parts[I].Kind = pkThinking then
       begin
-        M.Parts[I].DurationMs := AThinkMs;
-        Break;
+        if (K <= High(AThinkMsList)) and (AThinkMsList[K] > 0) then
+          M.Parts[I].DurationMs := AThinkMsList[K];
+        Inc(K);
       end;
+  end;
 end;
 
 function StreamDeltasTransportBroken(

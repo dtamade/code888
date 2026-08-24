@@ -964,32 +964,47 @@ begin
 end;
 
 { 块分裂规则（与 ProjectMessage 一致）：user/system/tool → 1 块（空则 0）；
-  assistant：tool_use 独立成块；text/thinking 按连续段合并——空段不产生块
-  （ProjectMessage 只 push 非空块） }
+  assistant：tool_use 独立成块；text/thinking 按连续段合并、K73 起
+  think↔text 种类切换即分段——空块不产生块（ProjectMessage 只 push 非空块） }
 function MessageBlockCount(const AMsg: TMessage): Integer;
 var
   I: Integer;
   LSegLines: Integer;
+  LHaveRun: Boolean;
+  LRunThink: Boolean;
 begin
   case AMsg.Role of
     mrAssistant:
       begin
         Result := 0;
         LSegLines := 0;
+        LHaveRun := False;
+        LRunThink := False;
         for I := 0 to System.Length(AMsg.Parts) - 1 do
           case AMsg.Parts[I].Kind of
             pkToolUse:
               begin
-                Inc(Result);                { toolcall 块（1 行，非空） }
                 if LSegLines > 0 then
-                begin
                   Inc(Result);              { tool_use 前的 agent 段 }
-                  LSegLines := 0;
-                end;
+                LSegLines := 0;
+                LHaveRun := False;
+                Inc(Result);                { toolcall 块（1 行，非空） }
               end;
             pkText, pkThinking:
-              if AMsg.Parts[I].Text <> '' then
-                Inc(LSegLines);
+              begin
+                { K73：种类切换即分段（含空 part——与投影 PushBlock 跳空一致） }
+                if LHaveRun and
+                  ((AMsg.Parts[I].Kind = pkThinking) <> LRunThink) then
+                begin
+                  if LSegLines > 0 then
+                    Inc(Result);
+                  LSegLines := 0;
+                end;
+                LHaveRun := True;
+                LRunThink := AMsg.Parts[I].Kind = pkThinking;
+                if AMsg.Parts[I].Text <> '' then
+                  Inc(LSegLines);
+              end;
             else
               ;
           end;
@@ -1024,6 +1039,7 @@ var
   I: Integer;
   LBlk: TScrollbackBlock;
   LMixed: Boolean;  { K68：当前块已并入文本部分（纯思考判定，重置随 LBlk） }
+  LRunThink: Boolean;  { K73：当前 agent 段是否思考段（种类切换分块的依据） }
 
   procedure PushBlock;
   begin
@@ -1074,6 +1090,7 @@ begin
   LBlk := Default(TScrollbackBlock);
   LBlk.MessageId := AMsg.Id;
   LMixed := False;
+  LRunThink := False;
   case AMsg.Role of
     mrUser:
       begin
@@ -1096,6 +1113,7 @@ begin
             LBlk := Default(TScrollbackBlock);
             LBlk.MessageId := AMsg.Id;
             LMixed := False;
+            LRunThink := False;
             LBlk.Kind := sbToolCall;
             LBlk.Title := AMsg.Parts[I].ToolUse.Name;
             System.SetLength(LBlk.Lines, 1);
@@ -1104,14 +1122,28 @@ begin
             LBlk := Default(TScrollbackBlock);
             LBlk.MessageId := AMsg.Id;
             LMixed := False;
+            LRunThink := False;
             LBlk.Kind := sbAgent;
           end
           else if AMsg.Parts[I].Kind in [pkText, pkThinking] then
           begin
+            { K73：think↔text 种类切换即分块——三家对照 grok ThinkingBlock /
+              codex ReasoningSummaryCell / opencode reasoning 均逐窗独立成块，
+              交错流逐段时长才可折叠可见；纯思考块保持 IsThink 可折叠，答案
+              居恒展开文本块（K68 折叠不吞正文语义保留）。PushBlock 跳空块，
+              空 part 不产生空块 }
+            if ((AMsg.Parts[I].Kind = pkThinking) <> LRunThink) then
+            begin
+              PushBlock;
+              LBlk := Default(TScrollbackBlock);
+              LBlk.MessageId := AMsg.Id;
+              LMixed := False;
+              LBlk.Kind := sbAgent;
+              LRunThink := AMsg.Parts[I].Kind = pkThinking;
+            end;
             { VIEWS.md §2.3：pkThinking part → 块 Title（K67：粗体头提取，
               回退 'thinking'；与流式尾同规则）；保持 sbAgent kind。
-              K68：IsThink 标记只落在纯思考块——块内一旦并入文本部分即
-              永久展开（折叠绝不吞答案正文）；ThinkMs 取首个思考窗口 }
+              K68：IsThink 标记只落在纯思考块；ThinkMs 取首个思考窗口 }
             if AMsg.Parts[I].Kind = pkThinking then
             begin
               LBlk.Title := StreamThinkHeader(AMsg.Parts[I].Text);
