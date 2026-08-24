@@ -2581,6 +2581,53 @@ begin
   end;
 end;
 
+{ K75：异常路径 Retry-After 同帽收敛——>cap 钳到共享帽（防服务端长窗
+  静默冻结，舒适优先）；小提示/0 值原样优先于配置退避；无提示回退
+  M8 配置退避语义保持（initial·2^(n-1) cap max） }
+procedure TestK75RetryHintClamped;
+var
+  Rt: TRuntime;
+  E: ELLMError;
+begin
+  Rt := TRuntime.Create;
+  try
+    E := ELLMError.CreateExRetry(lecRateLimited, 'HTTP 429', 999999);
+    try
+      CheckEqual(Int64(10000), Rt.ProviderRetryDelayMs(E, 1),
+        'huge hint clamped to shared cap');
+    finally
+      E.Free;
+    end;
+
+    E := ELLMError.CreateExRetry(lecRateLimited, 'HTTP 429', 1500);
+    try
+      CheckEqual(Int64(1500), Rt.ProviderRetryDelayMs(E, 3),
+        'small hint honored over backoff');
+    finally
+      E.Free;
+    end;
+
+    E := ELLMError.CreateExRetry(lecRateLimited, 'HTTP 429', 0);
+    try
+      CheckEqual(Int64(0), Rt.ProviderRetryDelayMs(E, 2),
+        'zero hint honored');
+    finally
+      E.Free;
+    end;
+
+    { 无提示 → M8 配置退避（默认 initial=2000：attempt3 = 8000） }
+    E := ELLMError.CreateEx(lecRateLimited, 'HTTP 429');
+    try
+      CheckEqual(Int64(8000), Rt.ProviderRetryDelayMs(E, 3),
+        'no hint falls back to configured backoff');
+    finally
+      E.Free;
+    end;
+  finally
+    Rt.Free;
+  end;
+end;
+
 { K72：子代理流中断弹性——主 turn 发 run_agent；子代理首次流中断
   （transport_error）→ 预算内整轮重启成功 }
 type
@@ -6258,6 +6305,7 @@ begin
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
   T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
   T.Test('K73 drain measures multi think windows', @TestK73DrainMultiThinkWindows);
+  T.Test('K75 retry hint clamped', @TestK75RetryHintClamped);
   T.Test('K72 subagent break retries succeeds', @TestK72SubagentBreakRetriesSucceeds);
   T.Test('K72 subagent break budget exhausted', @TestK72SubagentBreakBudgetExhausted);
   T.Test('K72 subagent non-transport not retried', @TestK72SubagentNonTransportNotRetried);

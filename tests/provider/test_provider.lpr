@@ -4272,6 +4272,18 @@ begin
   CheckTrue(Raised, 'raised on budget-exhausted live 429');
 end;
 
+{ K75：帽策略单一源——LLMClampRetryHintMs 是流/异常两路径共用的钳帽面；
+  LLMStreamRetryDelayMs 的提示分支与其取值一致（同策略实证） }
+procedure TestK75ClampHintPureFn;
+begin
+  CheckEqual(Int64(-1), LLMClampRetryHintMs(-1), 'absent stays absent');
+  CheckEqual(Int64(0), LLMClampRetryHintMs(0), 'zero passes');
+  CheckEqual(Int64(1500), LLMClampRetryHintMs(1500), 'small passes');
+  CheckEqual(Int64(10000), LLMClampRetryHintMs(999999), 'huge hint capped');
+  CheckEqual(LLMStreamRetryDelayMs(1, 500, 99999),
+    LLMClampRetryHintMs(99999), 'stream delay uses same clamp');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -4374,6 +4386,7 @@ begin
   T.Test('K74 no hint keeps backoff', @TestK74NoHintKeepsBackoff);
   T.Test('K74 live retry-after captured', @TestK74LiveRetryAfterCaptured);
   T.Test('K74 live 429 retry-after carried', @TestK74Live429RetryAfterCarried);
+  T.Test('K75 clamp hint pure fn', @TestK75ClampHintPureFn);
   if not T.Run then
     Halt(1);
 end.

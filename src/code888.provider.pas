@@ -141,6 +141,10 @@ function LLMStatusIsRetryable(AStatus: Integer): Boolean;
   位移溢出）。锚 codex backoff 指数序 + MAX_CONNECTION_RETRY_DELAY 封顶；
   jitter 防惊群对单用户 agent 价值低，v1 不做 }
 function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
+{ K75 帽策略单一源：提示值统一钳到 kLLMRetryCapMs（流路径延迟函数与
+  runtime 异常路径共用；<0 = 无提示原样通过）。防服务端长窗静默冻结
+  （舒适优先：>10s 窗口宁可烧预算不冻结 UI） }
+function LLMClampRetryHintMs(ARetryAfterMs: Int64): Int64;
 { K74 头前 Retry-After 尊重：提示 ≥0 优先于指数退避并与退避同帽收敛
   （防服务端长窗静默冻结）；<0 = 无提示回退计算退避。
   锚 codex err.retry_delay().unwrap_or_else(backoff) / opencode 头链 cap }
@@ -352,14 +356,21 @@ begin
     Result := kLLMRetryCapMs;
 end;
 
+function LLMClampRetryHintMs(ARetryAfterMs: Int64): Int64;
+begin
+  if ARetryAfterMs < 0 then
+    Exit(ARetryAfterMs);
+  if ARetryAfterMs > kLLMRetryCapMs then
+    Exit(kLLMRetryCapMs);
+  Result := ARetryAfterMs;
+end;
+
 function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,
   ARetryAfterMs: Int64): Int64;
 begin
   if ARetryAfterMs < 0 then
     Exit(LLMRetryBackoffMs(AAttempt, ABaseMs));
-  Result := ARetryAfterMs;
-  if Result > kLLMRetryCapMs then
-    Result := kLLMRetryCapMs;
+  Result := LLMClampRetryHintMs(ARetryAfterMs);
 end;
 
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;

@@ -180,8 +180,6 @@ type
     function CancelPending: Boolean;
     { M8 S14: 只重试瞬态错误（rate_limited / transport） }
     function ProviderErrorRetryable(const E: ELLMError): Boolean;
-    { M8 S14: 延迟 = RetryAfterMs（≥0 时）或 initial*2^(attempt-1)，cap max }
-    function ProviderRetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
     { K71：指数退避段（无 Retry-After 时）；ProviderRetryDelayMs 与
       流中断重试共用单源 }
     function BackoffMsForAttempt(AAttempt: Integer): Int64;
@@ -279,6 +277,10 @@ type
     { M8 S14: Provider 有界重试策略；0=不重试（默认 2 次 / 2s 起 / 30s 顶） }
     procedure SetProviderRetryPolicy(AMaxRetries: Integer;
       AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000);
+    { M8 S14: 延迟 = RetryAfterMs（≥0 时）或 initial*2^(attempt-1)，cap max。
+      K75：提示统一经 LLMClampRetryHintMs 钳到共享帽（>10s 钳到 10s——防
+      服务端长窗静默冻结）；提升 public 供门测直测（K73 先例） }
+    function ProviderRetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
     { M8 S15: 每 turn 上下文压缩预算；0=禁用（默认 1） }
     procedure SetCompactionBudget(AMax: Integer);
     { M8 S16: 设置 assistant 流观察者（nil=关闭） }
@@ -1451,12 +1453,11 @@ begin
 end;
 
 function TRuntime.ProviderRetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
-var
-  Delay: Int64;
-  I: Integer;
 begin
+  { K75：提示经共享钳帽（>10s 钳到 10s，防服务端长窗静默冻结）；无提示
+    回退既有配置退避（M8 语义保持：initial·2^(n-1) cap max） }
   if E.RetryAfterMs >= 0 then
-    Exit(E.RetryAfterMs);
+    Exit(LLMClampRetryHintMs(E.RetryAfterMs));
   Result := BackoffMsForAttempt(AAttempt);
 end;
 
