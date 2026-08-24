@@ -5810,6 +5810,520 @@ begin
   end;
 end;
 
+{ ── K78：子代理编排簇端口级直测（刀 78 迁出 code888.runtime 后的看守；
+   经 ISubagentHost 桩直驱编排函数，不经完整 runtime 装配） ──────────────── }
+
+type
+  { 取消令牌桩：永不取消；Wait 次数回写宿主计数 }
+  TK78FakeToken = class(TInterfacedObject, ICancellationToken)
+  private
+    FWaits: PInteger;
+  public
+    constructor Create(AWaits: PInteger);
+    function IsCancelled: Boolean;
+    procedure ThrowIfCancelled;
+    function WaitCancellation(const ATimeoutNs: Int64): Boolean;
+  end;
+
+  { 取消源桩：共享同一令牌 }
+  TK78FakeSource = class(TInterfacedObject, ICancellationSource)
+  private
+    FToken: ICancellationToken;
+  public
+    constructor Create(AToken: ICancellationToken);
+    function Token: ICancellationToken;
+    procedure Cancel;
+  end;
+
+  { 宿主端口桩：脚本化 completion 队列 + 全端口调用计数 }
+  TK78StubHost = class(TInterfacedObject, ISubagentHost)
+  private
+    FScript: array of ILLMCompletion;
+    FScriptIdx: Integer;
+    FCancelSrc: ICancellationSource;
+    FCtxOut: TPermissionContext;
+  public
+    ChatCount: Integer;
+    RetryEvents: Integer;
+    Waits: Integer;
+    DeductCalls: Integer;
+    DeductToolsSum: Integer;
+    MaxRetriesOut: Integer;
+    MaxRoundsOut: Integer;
+    BackoffMsOut: Int64;
+    ToolsOut: TToolSpecArray;
+    LastSubTools: TToolSpecArray;
+    BudgetExhaustedOut: Boolean;
+    CancelPendingOut: Boolean;
+    ConfirmAsks: Integer;
+    constructor Create;
+    destructor Destroy; override;
+    procedure PushComp(const ADeltas: array of TStreamDelta);
+    { ISubagentHost }
+    function ChatComplete(const AMessages: TMessageArray;
+      const ATools: TToolSpecArray): ILLMCompletion;
+    procedure DrainObserved(const AComp: ILLMCompletion;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMsList: TInt64Array);
+    function ProviderMaxRetries: Integer;
+    function ErrorRetryable(const E: ELLMError): Boolean;
+    function RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
+    function BackoffMs(AAttempt: Integer): Int64;
+    function TurnCancel: ICancellationSource;
+    function CancelPendingNow: Boolean;
+    procedure StreamRetryEvent(const AReason: string;
+      AAttempt, AMax: Integer; ADelayMs: Int64);
+    function RestartCallback: TRuntimeRestartCallback;
+    function NextMessageId: string;
+    function BudgetExhausted: Boolean;
+    function AllTools: TToolSpecArray;
+    function DecisionContext(const ASpec: TToolSpec;
+      const AInput: string): TPermissionContext;
+    function AcquireToolCtx: TToolContext;
+    function HasConfirmCallback: Boolean;
+    function ConfirmAsk(const AName, AReason: string;
+      out AApproved: Boolean): Boolean;
+    function ApprovalCheck(const AKey: string;
+      out AApproved: Boolean): Boolean;
+    procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    function MaxToolRounds: Integer;
+    procedure BudgetDeduct(ATokens, ATools: Int64);
+  end;
+
+constructor TK78FakeToken.Create(AWaits: PInteger);
+begin
+  inherited Create;
+  FWaits := AWaits;
+end;
+
+function TK78FakeToken.IsCancelled: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TK78FakeToken.ThrowIfCancelled;
+begin
+end;
+
+function TK78FakeToken.WaitCancellation(const ATimeoutNs: Int64): Boolean;
+begin
+  if FWaits <> nil then
+    Inc(FWaits^);
+  Result := False;
+end;
+
+constructor TK78FakeSource.Create(AToken: ICancellationToken);
+begin
+  inherited Create;
+  FToken := AToken;
+end;
+
+function TK78FakeSource.Token: ICancellationToken;
+begin
+  Result := FToken;
+end;
+
+procedure TK78FakeSource.Cancel;
+begin
+end;
+
+constructor TK78StubHost.Create;
+begin
+  inherited Create;
+  FScriptIdx := 0;
+  ChatCount := 0;
+  RetryEvents := 0;
+  Waits := 0;
+  DeductCalls := 0;
+  ConfirmAsks := 0;
+  DeductToolsSum := 0;
+  MaxRetriesOut := 3;
+  MaxRoundsOut := 5;
+  BackoffMsOut := 1;
+  BudgetExhaustedOut := False;
+  CancelPendingOut := False;
+  FCtxOut := DefaultPermissionContext;
+  FCancelSrc := TK78FakeSource.Create(TK78FakeToken.Create(@Waits));
+end;
+
+destructor TK78StubHost.Destroy;
+begin
+  FCancelSrc := nil;
+  inherited Destroy;
+end;
+
+procedure TK78StubHost.PushComp(const ADeltas: array of TStreamDelta);
+var
+  N: Integer;
+begin
+  N := Length(FScript);
+  SetLength(FScript, N + 1);
+  FScript[N] := TBufferedCompletion.Create(ADeltas);
+end;
+
+{ K78 重启通知计数——TRuntimeRestartCallback 是普通过程指针，
+  经全局函数回写（呈现层回调形状与 runtime 侧一致） }
+var
+  K78RestartCount: Integer = 0;
+
+procedure K78GlobalRestart;
+begin
+  Inc(K78RestartCount);
+end;
+
+function TK78StubHost.ChatComplete(const AMessages: TMessageArray;
+  const ATools: TToolSpecArray): ILLMCompletion;
+begin
+  Inc(ChatCount);
+  LastSubTools := Copy(ATools, 0, Length(ATools));
+  if (FScriptIdx < 0) or (FScriptIdx > High(FScript)) then
+    Exit(nil);
+  Result := FScript[FScriptIdx];
+  Inc(FScriptIdx);
+end;
+
+procedure TK78StubHost.DrainObserved(const AComp: ILLMCompletion;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMsList: TInt64Array);
+var
+  D: TStreamDelta;
+  N: Integer;
+begin
+  SetLength(ADeltas, 0);
+  AThinkMsList := nil;
+  N := 0;
+  while AComp.NextDelta(D) do
+  begin
+    SetLength(ADeltas, N + 1);
+    ADeltas[N] := D;
+    Inc(N);
+  end;
+end;
+
+function TK78StubHost.ProviderMaxRetries: Integer;
+begin
+  Result := MaxRetriesOut;
+end;
+
+function TK78StubHost.ErrorRetryable(const E: ELLMError): Boolean;
+begin
+  Result := True;
+end;
+
+function TK78StubHost.RetryDelayMs(const E: ELLMError;
+  AAttempt: Integer): Int64;
+begin
+  Result := BackoffMsOut;
+end;
+
+function TK78StubHost.BackoffMs(AAttempt: Integer): Int64;
+begin
+  Result := BackoffMsOut;
+end;
+
+function TK78StubHost.TurnCancel: ICancellationSource;
+begin
+  Result := FCancelSrc;
+end;
+
+function TK78StubHost.CancelPendingNow: Boolean;
+begin
+  Result := CancelPendingOut;
+end;
+
+procedure TK78StubHost.StreamRetryEvent(const AReason: string;
+  AAttempt, AMax: Integer; ADelayMs: Int64);
+begin
+  Inc(RetryEvents);
+end;
+
+function TK78StubHost.RestartCallback: TRuntimeRestartCallback;
+begin
+  Result := @K78GlobalRestart;
+end;
+
+function TK78StubHost.NextMessageId: string;
+begin
+  Result := 'msg-k78-' + IntToStr(ChatCount);
+end;
+
+function TK78StubHost.BudgetExhausted: Boolean;
+begin
+  Result := BudgetExhaustedOut;
+end;
+
+function TK78StubHost.AllTools: TToolSpecArray;
+begin
+  Result := Copy(ToolsOut, 0, Length(ToolsOut));
+end;
+
+function TK78StubHost.DecisionContext(const ASpec: TToolSpec;
+  const AInput: string): TPermissionContext;
+begin
+  Result := FCtxOut;
+end;
+
+function TK78StubHost.AcquireToolCtx: TToolContext;
+begin
+  Result := Default(TToolContext);
+end;
+
+function TK78StubHost.HasConfirmCallback: Boolean;
+begin
+  Result := False;
+end;
+
+function TK78StubHost.ConfirmAsk(const AName, AReason: string;
+  out AApproved: Boolean): Boolean;
+begin
+  Inc(ConfirmAsks);
+  AApproved := True;
+  Result := True;
+end;
+
+function TK78StubHost.ApprovalCheck(const AKey: string;
+  out AApproved: Boolean): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TK78StubHost.ApprovePut(const AKey: string; AApproved: Boolean);
+begin
+end;
+
+function TK78StubHost.MaxToolRounds: Integer;
+begin
+  Result := MaxRoundsOut;
+end;
+
+procedure TK78StubHost.BudgetDeduct(ATokens, ATools: Int64);
+begin
+  Inc(DeductCalls);
+  DeductToolsSum := DeductToolsSum + ATools;
+end;
+
+{ K78 deltas 辅助：文本收尾 / 工具发起 / 确定性 Fold 失败 }
+function K78TextDeltas(const ATxt: string): TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  SetLength(Result, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := ATxt;
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  Result[1] := D;
+end;
+
+function K78ToolUseDeltas(const AName, AInputJson: string): TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  SetLength(Result, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_k78';
+  D.ToolName := AName;
+  D.ToolIndex := 0;
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_k78';
+  D.ToolInput := TOwnedJson(AInputJson);
+  Result[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  Result[2] := D;
+end;
+
+function K78MalformedDeltas: TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  SetLength(Result, 1);
+  D := EmptyStreamDelta;
+  D.Kind := sdkError;
+  D.ErrorCode := 'protocol_malformed';
+  D.ErrorMessage := 'bad frame';
+  Result[0] := D;
+end;
+
+{ K78①：首轮成功直通 soOk——单次推理、零重试事件、零重启通知 }
+procedure TestK78ResilientFirstTryOk;
+var
+  H: TK78StubHost;
+  Msgs: TMessageArray;
+  Specs: TToolSpecArray;
+  Asst: TMessage;
+  Deltas: specialize TArray<TStreamDelta>;
+  ThinkMs: TInt64Array;
+  Err: string;
+  RestartBase: Integer;
+begin
+  H := TK78StubHost.Create;
+  try
+    SetLength(Specs, 0);
+    H.PushComp(K78TextDeltas('sub ok'));
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m0', mrUser, 'hi');
+    RestartBase := K78RestartCount;
+    CheckEqual(Ord(soOk), Ord(SubagentResilient(H, Msgs, Specs, Asst,
+      Deltas, ThinkMs, Err)), 'first try ok');
+    CheckEqual('sub ok', FirstTextOf([Asst]), 'assistant text folded');
+    CheckEqual(1, H.ChatCount, 'one chat call');
+    CheckEqual(0, H.RetryEvents, 'no retry events');
+    CheckEqual(RestartBase, K78RestartCount, 'no restarts');
+    CheckEqual('', Err, 'no error');
+  finally
+    H.Free;
+  end;
+end;
+
+{ K78②：确定性 Fold 失败不重试——soFoldError 出口、恰好一次推理 }
+procedure TestK78ResilientFoldErrorNoRetry;
+var
+  H: TK78StubHost;
+  Msgs: TMessageArray;
+  Specs: TToolSpecArray;
+  Asst: TMessage;
+  Deltas: specialize TArray<TStreamDelta>;
+  ThinkMs: TInt64Array;
+  Err: string;
+begin
+  H := TK78StubHost.Create;
+  try
+    SetLength(Specs, 0);
+    H.PushComp(K78MalformedDeltas);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m0', mrUser, 'hi');
+    CheckEqual(Ord(soFoldError), Ord(SubagentResilient(H, Msgs, Specs, Asst,
+      Deltas, ThinkMs, Err)), 'fold error exit');
+    CheckEqual(1, H.ChatCount, 'malformed not retried');
+    CheckContains(Err, 'bad frame');
+    CheckEqual(0, H.RetryEvents, 'no retry events on fold error');
+  finally
+    H.Free;
+  end;
+end;
+
+{ K78③：流中断预算内重启——broken→ok 收敛 soOk，事件/通知/退避各一次 }
+procedure TestK78ResilientTransportRetryThenOk;
+var
+  H: TK78StubHost;
+  Msgs: TMessageArray;
+  Specs: TToolSpecArray;
+  Asst: TMessage;
+  Deltas: specialize TArray<TStreamDelta>;
+  ThinkMs: TInt64Array;
+  Err: string;
+  RestartBase: Integer;
+begin
+  H := TK78StubHost.Create;
+  try
+    SetLength(Specs, 0);
+    H.PushComp(StreamBrokenDeltas);
+    H.PushComp(K78TextDeltas('recovered'));
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m0', mrUser, 'hi');
+    RestartBase := K78RestartCount;
+    CheckEqual(Ord(soOk), Ord(SubagentResilient(H, Msgs, Specs, Asst,
+      Deltas, ThinkMs, Err)), 'retry converges ok');
+    CheckEqual(2, H.ChatCount, 'two chat calls');
+    CheckEqual(1, H.RetryEvents, 'one stream retry event');
+    CheckEqual(RestartBase + 1, K78RestartCount, 'one restart notify');
+    CheckEqual(1, H.Waits, 'one backoff wait');
+  finally
+    H.Free;
+  end;
+end;
+
+{ K78④：无工具轮文本完成——结果聚合与占位串两态 }
+procedure TestK78RunTextNoToolsPlaceholder;
+var
+  H: TK78StubHost;
+  OutTxt: string;
+  OkFlag: Boolean;
+begin
+  H := TK78StubHost.Create;
+  try
+    { 有文本：聚合最终 assistant 文本 }
+    H.PushComp(K78TextDeltas('final report'));
+    CheckTrue(RunSubagentText(H, '{"prompt":"do it"}', OutTxt, OkFlag),
+      'completed not cancelled');
+    CheckTrue(OkFlag, 'ok flag set');
+    CheckEqual('final report', OutTxt, 'text aggregated');
+
+    { 无文本：占位串兜底 }
+    H.PushComp(K78TextDeltas(''));
+    CheckTrue(RunSubagentText(H, '{"prompt":"do it"}', OutTxt, OkFlag),
+      'second run completes');
+    CheckEqual('(subagent completed)', OutTxt, 'placeholder for empty text');
+  finally
+    H.Free;
+  end;
+end;
+
+{ K78⑤：预算闸门前置——耗尽即拒，零推理 }
+procedure TestK78RunTextBudgetGate;
+var
+  H: TK78StubHost;
+  OutTxt: string;
+  OkFlag: Boolean;
+begin
+  H := TK78StubHost.Create;
+  try
+    H.BudgetExhaustedOut := True;
+    CheckTrue(RunSubagentText(H, '{"prompt":"x"}', OutTxt, OkFlag),
+      'budget gate is a completed failure');
+    CheckFalse(OkFlag, 'not ok at budget gate');
+    CheckEqual('run_agent: budget exhausted', OutTxt, 'budget reason');
+    CheckEqual(0, H.ChatCount, 'no inference at budget gate');
+  finally
+    H.Free;
+  end;
+end;
+
+{ K78⑥：工具循环接线——未知工具裁决拒绝回填后第二轮收尾；
+   子代理可见工具剔除 run_agent；轮末预算扣减计入 }
+procedure TestK78RunTextUnknownToolLoop;
+var
+  H: TK78StubHost;
+  OutTxt: string;
+  OkFlag: Boolean;
+  I: Integer;
+  HasRunAgent: Boolean;
+begin
+  H := TK78StubHost.Create;
+  try
+    SetLength(H.ToolsOut, 2);
+    H.ToolsOut[0].Name := TOOL_RUN_AGENT;
+    H.ToolsOut[1].Name := 'read_file';
+    H.PushComp(K78ToolUseDeltas('no_such_tool', '{}'));
+    H.PushComp(K78TextDeltas('loop done'));
+    CheckTrue(RunSubagentText(H, '{"prompt":"use tools"}', OutTxt, OkFlag),
+      'tool loop completes');
+    CheckTrue(OkFlag, 'tool loop ok');
+    CheckEqual('loop done', OutTxt, 'final text after loop');
+    CheckEqual(2, H.ChatCount, 'two rounds');
+    CheckEqual(1, H.DeductCalls, 'budget deducted once per round');
+    CheckEqual(1, H.DeductToolsSum, 'one call deducted');
+    HasRunAgent := False;
+    for I := 0 to High(H.LastSubTools) do
+      if H.LastSubTools[I].Name = TOOL_RUN_AGENT then
+        HasRunAgent := True;
+    CheckFalse(HasRunAgent, 'run_agent stripped from sub tools');
+    CheckEqual(1, Length(H.LastSubTools), 'visible tools passed through');
+  finally
+    H.Free;
+  end;
+end;
+
 { ── M10 S4/S5: runtime × hooks 门档集成 ────────────────────────────────── }
 
 function GateCbBlockAll(const ACtx: THookContext): THookDecision;
@@ -6437,6 +6951,12 @@ begin
   T.Test('K72 subagent break retries succeeds', @TestK72SubagentBreakRetriesSucceeds);
   T.Test('K72 subagent break budget exhausted', @TestK72SubagentBreakBudgetExhausted);
   T.Test('K72 subagent non-transport not retried', @TestK72SubagentNonTransportNotRetried);
+  T.Test('K78 resilient first try ok', @TestK78ResilientFirstTryOk);
+  T.Test('K78 resilient fold error no retry', @TestK78ResilientFoldErrorNoRetry);
+  T.Test('K78 resilient transport retry then ok', @TestK78ResilientTransportRetryThenOk);
+  T.Test('K78 run text no tools placeholder', @TestK78RunTextNoToolsPlaceholder);
+  T.Test('K78 run text budget gate', @TestK78RunTextBudgetGate);
+  T.Test('K78 run text unknown tool loop', @TestK78RunTextUnknownToolLoop);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);
