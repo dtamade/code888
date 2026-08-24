@@ -24,7 +24,8 @@ uses
   code888.hooks,
   code888.config,
   code888.workspace.permission,
-  code888.runtime.subagent;
+  code888.runtime.subagent,
+  code888.runtime.queue;
 
 type
   TAgentState = (
@@ -58,14 +59,9 @@ type
     K72：子代理弹性封装三态，语义详见该单元 }
   TRuntimeRestartCallback = code888.runtime.subagent.TRuntimeRestartCallback;
   TSubagentOutcome = code888.runtime.subagent.TSubagentOutcome;
-
-  { M8 ①: 输入队列项——admit 只入队落轨，promote 才对模型可见 }
-  TQueuedInput = record
-    QueueId: string;
-    Text: string;
-    Msg: TMessage;
-    IsMessage: Boolean;
-  end;
+  { 刀 80：类型迁至 code888.runtime.queue（队列簇随迁）——别名保持公开名。
+    M8 ①: 输入队列项——admit 只入队落轨，promote 才对模型可见 }
+  TQueuedInput = code888.runtime.queue.TQueuedInput;
 
 const
   { M8 S15: 压缩摘要指令（固定内联，非外部 prompt 文件） }
@@ -122,8 +118,9 @@ type
     { K71：整轮重试前通知呈现层清直播尾（半截草稿绝不静默定稿、
       也绝不重复上屏）；nil=不通知 }
     FTurnRestartCallback: TRuntimeRestartCallback;
-    { M8 ①: 输入队列（FIFO）——admit→promote 双阶段；Cancel 保留队列 }
-    FInputQueue: array of TQueuedInput;
+    { 刀 80: 输入队列容器（单源 code888.runtime.queue；值语义 FIFO 簿记；
+      Cancel 保留队列语义由不清空容器承载） }
+    FQueue: TInputQueue;
     { M8 ④/刀 77: 子代理控制面登记簿（单源 code888.runtime.subagent；
       值语义条目；Id 源与时钟构造注入） }
     FSubagentReg: TSubagentRegistry;
@@ -701,6 +698,8 @@ begin
   FSubagentReg := TSubagentRegistry.Create(IdFn, NowFn);
   { 刀 78: 编排簇宿主端口适配器——一次装配，编排函数经端口访问宿主 }
   FSubHost := TRuntimeSubagentHost.Create(Self);
+  { 刀 80: 输入队列容器（簿记单源 code888.runtime.queue） }
+  FQueue := TInputQueue.Create;
 end;
 
 destructor TRuntime.Destroy;
@@ -715,6 +714,8 @@ begin
   FProvider := nil;
   FSubagentReg.Free;
   FSubagentReg := nil;
+  FQueue.Free;
+  FQueue := nil;
   inherited Destroy;
 end;
 
@@ -1139,21 +1140,21 @@ end;
 
 function TRuntime.PendingQueueCount: Integer;
 begin
-  Result := Length(FInputQueue);
+  Result := FQueue.Count;
 end;
 
 function TRuntime.AdmitTurnText(const UserText: string): string;
 var
   B: IJsonBuilder;
-  N: Integer;
+  Item: TQueuedInput;
 begin
   RequireBound;
   Result := FSession.NextId('q');
-  N := Length(FInputQueue);
-  SetLength(FInputQueue, N + 1);
-  FInputQueue[N].QueueId := Result;
-  FInputQueue[N].Text := UserText;
-  FInputQueue[N].IsMessage := False;
+  Item := Default(TQueuedInput);
+  Item.QueueId := Result;
+  Item.Text := UserText;
+  Item.IsMessage := False;
+  FQueue.Enqueue(Item);
   { 事件轨：admit 即持久（进程重启可恢复）；对本 turn 不可见 }
   B := JsonBuilder(128);
   B.BeginObject;
@@ -1167,15 +1168,15 @@ end;
 function TRuntime.AdmitTurnMessage(const UserMessage: TMessage): string;
 var
   B: IJsonBuilder;
-  N: Integer;
+  Item: TQueuedInput;
 begin
   RequireBound;
   Result := FSession.NextId('q');
-  N := Length(FInputQueue);
-  SetLength(FInputQueue, N + 1);
-  FInputQueue[N].QueueId := Result;
-  FInputQueue[N].Msg := UserMessage;
-  FInputQueue[N].IsMessage := True;
+  Item := Default(TQueuedInput);
+  Item.QueueId := Result;
+  Item.Msg := UserMessage;
+  Item.IsMessage := True;
+  FQueue.Enqueue(Item);
   { 事件轨：message 通道落完整 Message JSON（恢复时重建） }
   B := JsonBuilder(256);
   B.BeginObject;
@@ -1188,20 +1189,13 @@ end;
 
 function TRuntime.RunNextQueued: Boolean;
 var
-  N, I: Integer;
   M: TMessage;
   B: IJsonBuilder;
   Item: TQueuedInput;
 begin
   Result := False;
-  N := Length(FInputQueue);
-  if N = 0 then
+  if not FQueue.DequeueHead(Item) then
     Exit;
-  Item := FInputQueue[0];
-  { 队首 shift（赋值式——托管字段引用计数安全）；grok-build：completion 才 pop }
-  for I := 0 to N - 2 do
-    FInputQueue[I] := FInputQueue[I + 1];
-  SetLength(FInputQueue, N - 1);
 
   if Item.IsMessage then
     M := Item.Msg
@@ -1223,72 +1217,20 @@ end;
 
 procedure TRuntime.RestoreQueuedInputs;
 var
-  I, P: Integer;
-  E: TEvent;
-  Doc: IJsonDocument;
-  Root: TJsonValue;
-  Id: string;
-  Err: string;
-  Promoted: array of string;
-  Found: Boolean;
-  Item: TQueuedInput;
+  I: Integer;
+  Evs: array of TEvent;
+  Rebuilt: code888.runtime.queue.TQueuedItems;
 begin
   RequireBound;
-  { 幂等：重建前清空当前队列（重复 restore 不叠加） }
-  SetLength(FInputQueue, 0);
-  SetLength(Promoted, 0);
-  { 第一遍：收集已 promote 的 queue_id（恢复去重） }
+  { 幂等：重建前清空当前队列（重复 restore 不叠加）；纯扫描单源
+    code888.runtime.queue.RebuildQueuedInputs（刀 80） }
+  FQueue.Clear;
+  SetLength(Evs, FSession.EventCount);
   for I := 0 to FSession.EventCount - 1 do
-  begin
-    E := FSession.GetEvent(I);
-    if E.Kind <> EK_USER_MESSAGE_PROMOTED then
-      Continue;
-    if TryJsonParse(string(E.Payload), Doc) and Assigned(Doc) then
-    begin
-      Root := Doc.Root;
-      if Root.ObjectHas('id') then
-      begin
-        P := Length(Promoted);
-        SetLength(Promoted, P + 1);
-        Promoted[P] := Root.ObjectGet('id').AsStr.ToString;
-      end;
-    end;
-  end;
-  { 第二遍：queued 中未被 promote 的按事件序重建 }
-  for I := 0 to FSession.EventCount - 1 do
-  begin
-    E := FSession.GetEvent(I);
-    if E.Kind <> EK_USER_MESSAGE_QUEUED then
-      Continue;
-    if not (TryJsonParse(string(E.Payload), Doc) and Assigned(Doc)) then
-      Continue;
-    Root := Doc.Root;
-    Id := Root.ObjectGet('id').AsStr.ToString;
-    Found := False;
-    for P := 0 to High(Promoted) do
-      if Promoted[P] = Id then
-      begin
-        Found := True;
-        Break;
-      end;
-    if Found then
-      Continue;
-    Item := default(TQueuedInput);
-    Item.QueueId := Id;
-    if Root.ObjectHas('msg') then
-    begin
-      { message 通道：从事件 payload 重建完整 Message }
-      if TryMessageFromJSON(Root.ObjectGet('msg').AsStr.ToString, Item.Msg, Err) then
-        Item.IsMessage := True
-      else
-        Continue;
-    end
-    else
-      Item.Text := Root.ObjectGet('text').AsStr.ToString;
-    P := Length(FInputQueue);
-    SetLength(FInputQueue, P + 1);
-    FInputQueue[P] := Item;
-  end;
+    Evs[I] := FSession.GetEvent(I);
+  Rebuilt := RebuildQueuedInputs(Evs);
+  for I := 0 to High(Rebuilt) do
+    FQueue.Enqueue(Rebuilt[I]);
 end;
 
 procedure TRuntime.SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);

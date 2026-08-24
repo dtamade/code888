@@ -18,6 +18,7 @@ uses
   nextpas.core.time,
   nextpas.core.time.cpu,
   nextpas.core.json,
+  nextpas.core.json.builder,
   nextpas.core.json.value,
   nextpas.core.git,
   nextpas.core.git.intf,
@@ -28,6 +29,7 @@ uses
   code888.provider.fake,
   code888.runtime,
   code888.runtime.subagent,
+  code888.runtime.queue,
   code888.hooks,
   code888.tools,
   code888.config,
@@ -6381,6 +6383,93 @@ begin
     'reason roundtrip');
 end;
 
+{ ── K80：输入队列簇单源直测（刀 80 自 runtime 迁入 code888.runtime.queue；
+   TInputQueue 纯簿记 + RebuildQueuedInputs 纯重建，零注入确定性门测） ───── }
+
+procedure TestK80QueueBookkeeping;
+var
+  Q: TInputQueue;
+  It, Head: TQueuedInput;
+begin
+  Q := TInputQueue.Create;
+  try
+    CheckEqual(0, Q.Count, 'fresh queue empty');
+    CheckFalse(Q.DequeueHead(Head), 'dequeue empty false');
+
+    It := Default(TQueuedInput);
+    It.QueueId := 'q-1';
+    It.Text := 'first';
+    Q.Enqueue(It);
+    It := Default(TQueuedInput);
+    It.QueueId := 'q-2';
+    It.Text := 'second';
+    Q.Enqueue(It);
+    CheckEqual(2, Q.Count, 'two enqueued');
+
+    { FIFO：队首先出；值语义拷贝 }
+    CheckTrue(Q.DequeueHead(Head), 'first dequeue ok');
+    CheckEqual('q-1', Head.QueueId, 'FIFO head order');
+    CheckEqual(1, Q.Count, 'one left after dequeue');
+    { 出队条目为值拷贝——容器后续变动不影响已取出的副本 }
+    CheckEqual('first', Head.Text, 'dequeued copy retained');
+
+    Q.Clear;
+    CheckEqual(0, Q.Count, 'clear empties');
+    { out 契约确定化：空队列路径也初始化 AItem（不残留旧值） }
+    CheckFalse(Q.DequeueHead(Head), 'empty after clear');
+    CheckEqual('', Head.QueueId, 'empty dequeue resets item');
+  finally
+    Q.Free;
+  end;
+end;
+
+procedure TestK80RebuildFromEvents;
+var
+  Evs: array of TEvent;
+  OutItems: specialize TArray<TQueuedInput>;
+  DeepMsg: TMessage;
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  { 事件轨脚本：queued a → queued b → promoted b（跑掉）→ queued c →
+    queued d（msg 通道，JsonBuilder 组装与生产路径同源——内嵌引号转义）→
+    坏 JSON 跳过 }
+  SetLength(Evs, 6);
+  Evs[0] := MakeEvent('e0', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson('{"id":"qa","text":"a"}'));
+  Evs[1] := MakeEvent('e1', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson('{"id":"qb","text":"b"}'));
+  Evs[2] := MakeEvent('e2', 't', 'runtime', EK_USER_MESSAGE_PROMOTED,
+    TOwnedJson('{"id":"qb","msg_id":"m2"}'));
+  Evs[3] := MakeEvent('e3', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson('{"id":"qc","text":"c"}'));
+  DeepMsg := MakeTextMessage('m9', mrUser, 'deep');
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('id'); B.Str('qd');
+  B.Key('msg'); B.Str(MessageToJSON(DeepMsg));
+  B.EndObject;
+  Evs[4] := MakeEvent('e4', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson(B.ToString));
+  Evs[5] := MakeEvent('e5', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson('not json'));
+
+  OutItems := RebuildQueuedInputs(Evs);
+  CheckEqual(3, Length(OutItems), 'promoted deduped + bad skipped');
+
+  CheckEqual('qa', OutItems[0].QueueId, 'order first');
+  CheckFalse(OutItems[0].IsMessage, 'text channel flag');
+  CheckEqual('a', OutItems[0].Text, 'text channel payload');
+  CheckEqual('qc', OutItems[1].QueueId, 'order second after dedup');
+  CheckEqual('qd', OutItems[2].QueueId, 'order third msg channel');
+  CheckTrue(OutItems[2].IsMessage, 'msg channel flag');
+  CheckEqual('deep', OutItems[2].Msg.Parts[0].Text, 'message rebuilt');
+
+  { 纯函数无状态——同输入重跑幂等（restore 可重复调用语义） }
+  for I := 1 to 2 do
+    CheckEqual(3, Length(RebuildQueuedInputs(Evs)), 'rerun idempotent');
+end;
+
 { ── M10 S4/S5: runtime × hooks 门档集成 ────────────────────────────────── }
 
 function GateCbBlockAll(const ACtx: THookContext): THookDecision;
@@ -7016,6 +7105,8 @@ begin
   T.Test('K78 run text unknown tool loop', @TestK78RunTextUnknownToolLoop);
   T.Test('K79 hook payload tool builders', @TestK79HookPayloadToolBuilders);
   T.Test('K79 hook payload session budget', @TestK79HookPayloadSessionBudget);
+  T.Test('K80 queue bookkeeping', @TestK80QueueBookkeeping);
+  T.Test('K80 rebuild from events', @TestK80RebuildFromEvents);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);
