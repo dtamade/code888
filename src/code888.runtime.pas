@@ -23,7 +23,8 @@ uses
   code888.tools,
   code888.hooks,
   code888.config,
-  code888.workspace.permission;
+  code888.workspace.permission,
+  code888.runtime.subagent;
 
 type
   TAgentState = (
@@ -66,18 +67,6 @@ type
     Text: string;
     Msg: TMessage;
     IsMessage: Boolean;
-  end;
-
-  { M8 ④: 子代理句柄——值语义（不持 session/provider 引用 = 弱注册表） }
-  TSubagentState = (ssRunning, ssDone, ssFailed, ssCancelled);
-  TSubagentHandle = record
-    Id: string;
-    Prompt: string;
-    State: TSubagentState;
-    CreatedTs: string;
-    DoneTs: string;
-    Output: string;
-    Ok: Boolean;
   end;
 
 const
@@ -137,8 +126,9 @@ type
     FTurnRestartCallback: TRuntimeRestartCallback;
     { M8 ①: 输入队列（FIFO）——admit→promote 双阶段；Cancel 保留队列 }
     FInputQueue: array of TQueuedInput;
-    { M8 ④: 子代理控制面注册表（会话生命周期累计；值语义无引用） }
-    FSubagents: array of TSubagentHandle;
+    { M8 ④/刀 77: 子代理控制面登记簿（单源 code888.runtime.subagent；
+      值语义条目；Id 源与时钟构造注入） }
+    FSubagentReg: TSubagentRegistry;
     { M10 S2: hooks 注册表；nil=不触发（默认） }
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
@@ -171,6 +161,8 @@ type
     { M8 ④: 子代理句柄终态更新（cancelled/done/failed + 输出/耗时） }
     procedure RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
       AOk, ACancelled: Boolean);
+    { 刀 77: 登记簿 Id 源——经 Self 运行期解引用（BindSession 前后皆安全） }
+    function SubagentIdSource(const APrefix: string): string;
     { M8 S12: 写一条带 reason 的 session_state Failed Event }
     procedure AppendFailEvent(const AReason: string);
     { D-Deep8（刀 43）: -C 目标仓库配置状态（memo 缓存查/补；有 IO） }
@@ -510,6 +502,9 @@ begin
 end;
 
 constructor TRuntime.Create;
+var
+  IdFn: TSubagentIdFn;
+  NowFn: TSubagentNowFn;
 begin
   inherited Create;
   FSession := nil;
@@ -539,6 +534,9 @@ begin
   FCompactionBudget := 1;
   FStreamObserver := nil;
   FTurnRestartCallback := nil;
+  IdFn := @SubagentIdSource;
+  NowFn := @NowTs;
+  FSubagentReg := TSubagentRegistry.Create(IdFn, NowFn);
 end;
 
 destructor TRuntime.Destroy;
@@ -559,6 +557,8 @@ begin
     FSession.Free;
   FSession := nil;
   FProvider := nil;
+  FSubagentReg.Free;
+  FSubagentReg := nil;
   inherited Destroy;
 end;
 
@@ -746,55 +746,34 @@ end;
 
 function TRuntime.RegisterSubagentStart(const ACall: TToolCall;
   const ATs: string): Integer;
-var
-  Doc: IJsonDocument;
-  N: Integer;
 begin
-  N := Length(FSubagents);
-  SetLength(FSubagents, N + 1);
-  FSubagents[N].Id := FSession.NextId('sa');
-  FSubagents[N].State := ssRunning;
-  FSubagents[N].CreatedTs := ATs;
-  FSubagents[N].Prompt := '';
-  if TryJsonParse(string(ACall.Input), Doc) and Assigned(Doc) then
-  begin
-    if Doc.Root.IsObject and Doc.Root.ObjectGet('prompt').IsValid then
-      FSubagents[N].Prompt := Doc.Root.ObjectGet('prompt').AsStr.ToString;
-  end;
-  Result := N;
+  Result := FSubagentReg.RegisterStart(string(ACall.Input), ATs);
 end;
 
 procedure TRuntime.RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
   AOk, ACancelled: Boolean);
 begin
-  if (AIndex < 0) or (AIndex > High(FSubagents)) then
-    Exit;
-  FSubagents[AIndex].Output := AOutput;
-  FSubagents[AIndex].Ok := AOk;
-  FSubagents[AIndex].DoneTs := NowTs;
-  if ACancelled then
-    FSubagents[AIndex].State := ssCancelled
-  else if AOk then
-    FSubagents[AIndex].State := ssDone
-  else
-    FSubagents[AIndex].State := ssFailed;
+  FSubagentReg.RegisterEnd(AIndex, AOutput, AOk, ACancelled);
+end;
+
+function TRuntime.SubagentIdSource(const APrefix: string): string;
+begin
+  Result := FSession.NextId(APrefix);
 end;
 
 function TRuntime.SubagentCount: Integer;
 begin
-  Result := Length(FSubagents);
+  Result := FSubagentReg.Count;
 end;
 
 function TRuntime.GetSubagent(AIndex: Integer): TSubagentHandle;
 begin
-  Result := Default(TSubagentHandle);
-  if (AIndex >= 0) and (AIndex < Length(FSubagents)) then
-    Result := FSubagents[AIndex];
+  Result := FSubagentReg.HandleAt(AIndex);
 end;
 
 procedure TRuntime.ResetSubagents;
 begin
-  SetLength(FSubagents, 0);
+  FSubagentReg.Reset;
 end;
 
 procedure TRuntime.AppendFailEvent(const AReason: string);

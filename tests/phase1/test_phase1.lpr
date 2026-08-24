@@ -26,6 +26,7 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.runtime,
+  code888.runtime.subagent,
   code888.hooks,
   code888.tools,
   code888.config,
@@ -5682,6 +5683,133 @@ begin
   end;
 end;
 
+{ ── 刀 77: 子代理登记簿单源（code888.runtime.subagent）门测 ────────────── }
+
+type
+  { 确定性依赖源替身——Id 序号递增、时钟回放固定值 }
+  TFakeSubSources = class
+  public
+    FSeq: Integer;
+    FTs: string;
+    function NextId(const APrefix: string): string;
+    function Now: string;
+  end;
+
+function TFakeSubSources.NextId(const APrefix: string): string;
+var
+  N: string;
+begin
+  Inc(FSeq);
+  Str(FSeq, N);
+  Result := APrefix + '-' + N;
+end;
+
+function TFakeSubSources.Now: string;
+begin
+  Result := FTs;
+end;
+
+procedure TestK77RegistryLifecycle;
+var
+  Src: TFakeSubSources;
+  Reg: TSubagentRegistry;
+  H: TSubagentHandle;
+begin
+  Src := TFakeSubSources.Create;
+  Reg := TSubagentRegistry.Create(@Src.NextId, @Src.Now);
+  try
+    CheckEqual(0, Reg.RegisterStart('{"prompt":"p1"}', 't0'), 'first index');
+    CheckEqual(1, Reg.RegisterStart('not json', 't1'), 'second index');
+    CheckEqual(2, Reg.RegisterStart('{"other":1}', 't2'), 'third index');
+    CheckEqual(3, Reg.Count, 'count 3');
+
+    { id 全部来自注入源、前缀 sa、序号递增 }
+    H := Reg.HandleAt(0);
+    CheckEqual('sa-1', H.Id, 'id from source');
+    CheckEqual(Ord(ssRunning), Ord(H.State), 'start state');
+    CheckEqual('t0', H.CreatedTs, 'created ts passed through');
+    CheckEqual('p1', H.Prompt, 'prompt extracted');
+    CheckEqual('', H.Output, 'output empty at start');
+    CheckFalse(H.Ok, 'ok false at start');
+
+    { 宽松提取：坏 JSON / 缺键 → prompt 空 }
+    CheckEqual('', Reg.HandleAt(1).Prompt, 'bad json empty prompt');
+    CheckEqual('', Reg.HandleAt(2).Prompt, 'missing key empty prompt');
+
+    { 值拷贝语义：改局部副本不影响登记簿条目 }
+    H := Reg.HandleAt(0);
+    H.Prompt := 'mutated';
+    CheckEqual('p1', Reg.HandleAt(0).Prompt, 'value copy isolation');
+  finally
+    Reg.Free;
+    Src.Free;
+  end;
+end;
+
+procedure TestK77RegistryEndStates;
+var
+  Src: TFakeSubSources;
+  Reg: TSubagentRegistry;
+begin
+  Src := TFakeSubSources.Create;
+  Reg := TSubagentRegistry.Create(@Src.NextId, @Src.Now);
+  try
+    Reg.RegisterStart('{}', 't0');
+    Reg.RegisterStart('{}', 't0');
+    Reg.RegisterStart('{}', 't0');
+
+    Src.FTs := 'done-ts';
+    Reg.RegisterEnd(0, 'out-ok', True, False);
+    CheckEqual(Ord(ssDone), Ord(Reg.HandleAt(0).State), 'ok -> done');
+    CheckTrue(Reg.HandleAt(0).Ok, 'ok flag set');
+    CheckEqual('out-ok', Reg.HandleAt(0).Output, 'output stored');
+    CheckEqual('done-ts', Reg.HandleAt(0).DoneTs, 'done ts from clock');
+
+    Reg.RegisterEnd(1, '', False, False);
+    CheckEqual(Ord(ssFailed), Ord(Reg.HandleAt(1).State), 'not ok -> failed');
+
+    { cancel 优先于 ok }
+    Reg.RegisterEnd(2, 'x', True, True);
+    CheckEqual(Ord(ssCancelled), Ord(Reg.HandleAt(2).State), 'cancel wins');
+  finally
+    Reg.Free;
+    Src.Free;
+  end;
+end;
+
+procedure TestK77RegistryBoundsReset;
+var
+  Src: TFakeSubSources;
+  Reg: TSubagentRegistry;
+  H: TSubagentHandle;
+begin
+  Src := TFakeSubSources.Create;
+  Reg := TSubagentRegistry.Create(@Src.NextId, @Src.Now);
+  try
+    { 越界终态更新：静默忽略且不追加条目 }
+    Reg.RegisterEnd(-1, 'x', True, False);
+    Reg.RegisterEnd(0, 'x', True, False);
+    Reg.RegisterEnd(99, 'x', True, False);
+    CheckEqual(0, Reg.Count, 'no entries after oob end');
+
+    { 越界查询：返回空句柄 }
+    H := Reg.HandleAt(-1);
+    CheckEqual('', H.Id, 'oob handle empty id');
+    H := Reg.HandleAt(3);
+    CheckEqual('', H.Id, 'oob high handle empty id');
+
+    CheckEqual(0, Reg.RegisterStart('{}', 't'), 'index starts fresh');
+    CheckEqual(1, Reg.Count, 'one entry');
+    Reg.Reset;
+    CheckEqual(0, Reg.Count, 'reset clears');
+    CheckEqual(0, Reg.RegisterStart('{"prompt":"again"}', 't2'), 'reuse after reset');
+    CheckEqual('again', Reg.HandleAt(0).Prompt, 'fresh entry after reset');
+  finally
+    Reg.Free;
+    Src.Free;
+  end;
+end;
+
 { ── M10 S4/S5: runtime × hooks 门档集成 ────────────────────────────────── }
 
 function GateCbBlockAll(const ACtx: THookContext): THookDecision;
@@ -6333,6 +6461,9 @@ begin
   T.Test('runtime doom-loop no callback stops (M8 ③)', @TestRuntimeDoomLoopNoCallbackStops);
   T.Test('runtime subagent registry (M8 ④)', @TestRuntimeSubagentRegistry);
   T.Test('runtime subagent registry fail (M8 ④)', @TestRuntimeSubagentRegistryFail);
+  T.Test('K77 subagent registry lifecycle', @TestK77RegistryLifecycle);
+  T.Test('K77 subagent registry end states', @TestK77RegistryEndStates);
+  T.Test('K77 subagent registry bounds+reset', @TestK77RegistryBoundsReset);
   T.Test('runtime pre-tool blocked (M10 S4)', @TestRuntimePreToolBlocked);
   T.Test('runtime pre-tool blocked w/ external executor (M10 §3.2)', @TestRuntimePreToolBlockedWithExecutor);
   T.Test('runtime pre-tool stop (M10 S4)', @TestRuntimePreToolStop);
