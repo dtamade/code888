@@ -14,6 +14,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.json,
+  nextpas.core.json.builder,
   nextpas.core.text.conv,
   code888.protocol,
   code888.session;
@@ -116,6 +117,20 @@ type
   设置/清除须在无并发 Fire 的静态时刻（#3e 生命周期归 owner）。 }
 procedure SetExternalExecutor(AExecutor: THookExecutor);
 
+{ ── 刀 79: hook payload builders 单源（自 code888.runtime 迁入）──────────
+  payload JSON 字段名是 hook 消费方的 wire 契约（外部执行器跨进程解析），
+  构造必须单源防漂移；归属 hooks 域（对照 codex codex_hooks.HookPayload /
+  grok-build xai-grok-hooks event envelope——payload 定义在域内、宿主只组装；
+  弃 opencode 触发点内联字面量路线）。全部纯函数，无 registry/时钟依赖 }
+{ tool_use / tool_result 观测段：tool + input(ok/error) }
+function HookPayloadToolUse(const AToolName, AInputJson: string): string;
+function HookPayloadToolResult(const AToolName: string;
+  const ARes: TToolResult): string;
+{ session_start / session_end 共用壳段：session_id }
+function HookPayloadSessionId(const ASessionId: string): string;
+{ budget_exhausted 专属段：reason }
+function HookPayloadBudgetExhausted(const AReason: string): string;
+
 implementation
 
 var
@@ -125,6 +140,54 @@ var
 procedure SetExternalExecutor(AExecutor: THookExecutor);
 begin
   FGlobalExternalExecutor := AExecutor;
+end;
+
+function HookPayloadToolUse(const AToolName, AInputJson: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('tool'); B.Str(AToolName);
+  B.Key('input'); B.Str(AInputJson);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function HookPayloadToolResult(const AToolName: string;
+  const ARes: TToolResult): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('tool'); B.Str(AToolName);
+  B.Key('ok'); B.Bool(ARes.Ok);
+  B.Key('error'); B.Str(ARes.Error);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function HookPayloadSessionId(const ASessionId: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('session_id'); B.Str(ASessionId);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function HookPayloadBudgetExhausted(const AReason: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('reason'); B.Str(AReason);
+  B.EndObject;
+  Result := B.ToString;
 end;
 
 constructor THookRegistry.Create;

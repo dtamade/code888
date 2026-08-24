@@ -17,6 +17,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.time,
   nextpas.core.time.cpu,
+  nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.git,
   nextpas.core.git.intf,
@@ -6324,6 +6325,62 @@ begin
   end;
 end;
 
+{ ── K79：hook payload builders 单源直测（刀 79 自 runtime 迁入 code888.hooks；
+   经 JSON 回读断言字段契约，对内嵌引号转义免疫） ────────────────────────── }
+
+procedure TestK79HookPayloadToolBuilders;
+var
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  { tool_use：tool + input（input 为字符串值，内嵌引号须原样往返） }
+  CheckTrue(TryJsonParse(HookPayloadToolUse('read_file', '{"path":"a"}'), Doc)
+    and Assigned(Doc), 'tool_use payload parses');
+  CheckEqual('read_file', Doc.Root.ObjectGet('tool').AsStr.ToString,
+    'tool_use field tool');
+  CheckEqual('{"path":"a"}', Doc.Root.ObjectGet('input').AsStr.ToString,
+    'tool_use field input roundtrip');
+
+  { tool_result 成功态：tool + ok + error }
+  Res := Default(TToolResult);
+  Res.Ok := True;
+  Res.Error := '';
+  CheckTrue(TryJsonParse(HookPayloadToolResult('exec', Res), Doc)
+    and Assigned(Doc), 'tool_result payload parses');
+  CheckEqual('exec', Doc.Root.ObjectGet('tool').AsStr.ToString,
+    'tool_result field tool');
+  CheckTrue(Doc.Root.ObjectGet('ok').AsBool, 'tool_result ok true');
+  CheckEqual('', Doc.Root.ObjectGet('error').AsStr.ToString,
+    'tool_result error empty');
+
+  { tool_result 失败态 }
+  Res := Default(TToolResult);
+  Res.Ok := False;
+  Res.Error := 'boom';
+  CheckTrue(TryJsonParse(HookPayloadToolResult('exec', Res), Doc)
+    and Assigned(Doc), 'failed tool_result parses');
+  CheckFalse(Doc.Root.ObjectGet('ok').AsBool, 'tool_result ok false');
+  CheckEqual('boom', Doc.Root.ObjectGet('error').AsStr.ToString,
+    'tool_result error text');
+end;
+
+procedure TestK79HookPayloadSessionBudget;
+var
+  Doc: IJsonDocument;
+begin
+  { session_start/session_end 共用壳段：session_id }
+  CheckTrue(TryJsonParse(HookPayloadSessionId('s-1'), Doc) and Assigned(Doc),
+    'session payload parses');
+  CheckEqual('s-1', Doc.Root.ObjectGet('session_id').AsStr.ToString,
+    'session_id roundtrip');
+
+  { budget_exhausted：reason }
+  CheckTrue(TryJsonParse(HookPayloadBudgetExhausted('tokens gone'), Doc)
+    and Assigned(Doc), 'budget payload parses');
+  CheckEqual('tokens gone', Doc.Root.ObjectGet('reason').AsStr.ToString,
+    'reason roundtrip');
+end;
+
 { ── M10 S4/S5: runtime × hooks 门档集成 ────────────────────────────────── }
 
 function GateCbBlockAll(const ACtx: THookContext): THookDecision;
@@ -6957,6 +7014,8 @@ begin
   T.Test('K78 run text no tools placeholder', @TestK78RunTextNoToolsPlaceholder);
   T.Test('K78 run text budget gate', @TestK78RunTextBudgetGate);
   T.Test('K78 run text unknown tool loop', @TestK78RunTextUnknownToolLoop);
+  T.Test('K79 hook payload tool builders', @TestK79HookPayloadToolBuilders);
+  T.Test('K79 hook payload session budget', @TestK79HookPayloadSessionBudget);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);

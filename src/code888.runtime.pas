@@ -137,9 +137,8 @@ type
     procedure InjectToolContextPerTool;
     { M10 S2/S4: 触发点统一入口；nil 注册表时 no-op；返回门档聚合裁决 }
     function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
-    function MakeToolUseHookPayload(const AName, AInput: string): string;
-    function MakeToolResultHookPayload(const AName: string;
-      const ARes: TToolResult): string;
+    { 刀 79: hook payload 构造单源迁至 code888.hooks（HookPayload* 纯函数族）——
+      wire 契约字段名防漂移；本类只组装触发 }
     { M8 S15: 从 session 组装消息；主路径与压缩重试共用 }
     function BuildMessages: TMessages;
     { M8 S15: 摘要调用 + 记录 mrSystem + 截断历史；失败返回 False }
@@ -705,19 +704,11 @@ begin
 end;
 
 destructor TRuntime.Destroy;
-var
-  B: IJsonBuilder;
 begin
   if FTurnCancel <> nil then
     FTurnCancel.Cancel;
   if FSession <> nil then
-  begin
-    B := JsonBuilder(64);
-    B.BeginObject;
-    B.Key('session_id'); B.Str(FSession.Id);
-    B.EndObject;
-    FireHook(htSessionEnd, 'session_end', B.ToString);
-  end;
+    FireHook(htSessionEnd, 'session_end', HookPayloadSessionId(FSession.Id));
   if FOwnsSession and (FSession <> nil) then
     FSession.Free;
   FSession := nil;
@@ -784,11 +775,8 @@ begin
     on E: EBudgetExhausted do
     begin
       FBudgetHit := True;
-      B := JsonBuilder(64);
-      B.BeginObject;
-      B.Key('reason'); B.Str(E.Message);
-      B.EndObject;
-      FireHook(htBudgetExhausted, 'budget_exhausted', B.ToString);
+      FireHook(htBudgetExhausted, 'budget_exhausted',
+        HookPayloadBudgetExhausted(E.Message));
       Exit;
     end;
   end;
@@ -963,8 +951,6 @@ begin
 end;
 
 procedure TRuntime.BindSession(ASession: TSession; AOwnsSession: Boolean);
-var
-  B: IJsonBuilder;
 begin
   if FOwnsSession and (FSession <> nil) and (FSession <> ASession) then
     FSession.Free;
@@ -972,13 +958,8 @@ begin
   FOwnsSession := AOwnsSession;
   FState := asIdle;
   if ASession <> nil then
-  begin
-    B := JsonBuilder(64);
-    B.BeginObject;
-    B.Key('session_id'); B.Str(ASession.Id);
-    B.EndObject;
-    FireHook(htSessionStart, 'session_start', B.ToString);
-  end;
+    FireHook(htSessionStart, 'session_start',
+      HookPayloadSessionId(ASession.Id));
 end;
 
 function TRuntime.CurrentSessionId: string;
@@ -1368,32 +1349,6 @@ begin
   { 流尾仍在思考 → 关窗取值 }
   if InWindow then
     CloseWindow;
-end;
-
-function TRuntime.MakeToolUseHookPayload(const AName, AInput: string): string;
-var
-  B: IJsonBuilder;
-begin
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('tool'); B.Str(AName);
-  B.Key('input'); B.Str(AInput);
-  B.EndObject;
-  Result := B.ToString;
-end;
-
-function TRuntime.MakeToolResultHookPayload(const AName: string;
-  const ARes: TToolResult): string;
-var
-  B: IJsonBuilder;
-begin
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('tool'); B.Str(AName);
-  B.Key('ok'); B.Bool(ARes.Ok);
-  B.Key('error'); B.Str(ARes.Error);
-  B.EndObject;
-  Result := B.ToString;
 end;
 
 procedure TRuntime.ApplyConfig(const ACfg: TConfig);
@@ -2078,7 +2033,7 @@ begin
 
       { M10 S2/S4: PreToolUse 早于执行体（CONTRACT #1）——每轮 tool call 一次；
         门档裁决：Block → 注入错误 tool_result；Stop → 回合终止（hook_stop） }
-      case FireHook(htPreToolUse, 'tool_use', MakeToolUseHookPayload(
+      case FireHook(htPreToolUse, 'tool_use', HookPayloadToolUse(
         ToolCalls[I].Name, string(ToolCalls[I].Input))) of
         hfrBlocked:
           begin
@@ -2086,7 +2041,7 @@ begin
               'blocked by pre-tool hook: ' + ToolCalls[I].Name);
             Parts[I] := MakeToolResultPart(ToolRes);
             FireHook(htPostToolUse, 'tool_result',
-              MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
+              HookPayloadToolResult(ToolCalls[I].Name, ToolRes));
             Continue;
           end;
         hfrStop:
@@ -2114,7 +2069,7 @@ begin
           ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, CheckErr);
           Parts[I] := MakeToolResultPart(ToolRes);
           FireHook(htPostToolUse, 'tool_result',
-            MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
+            HookPayloadToolResult(ToolCalls[I].Name, ToolRes));
           Continue;
         end;
       end;
@@ -2160,7 +2115,7 @@ begin
           TruncateToolResult(ToolRes);
           Parts[I] := MakeToolResultPart(ToolRes);
           FireHook(htPostToolUse, 'tool_result',
-            MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
+            HookPayloadToolResult(ToolCalls[I].Name, ToolRes));
           Continue;
         end;
 
@@ -2191,7 +2146,7 @@ begin
         Parts[I] := MakeToolResultPart(ToolRes);
         { M10 S2: PostToolUse 晚于完成（串行路径） }
         FireHook(htPostToolUse, 'tool_result',
-          MakeToolResultHookPayload(ToolCalls[I].Name, ToolRes));
+          HookPayloadToolResult(ToolCalls[I].Name, ToolRes));
       end;
     end;
 
@@ -2232,7 +2187,7 @@ begin
         Parts[ExecTasks[I].CallIndex] := MakeToolResultPart(ToolRes);
         { M10 S2: PostToolUse 晚于完成（并行路径） }
         FireHook(htPostToolUse, 'tool_result',
-          MakeToolResultHookPayload(ExecTasks[I].CallId, ToolRes));
+          HookPayloadToolResult(ExecTasks[I].CallId, ToolRes));
       end;
     end;
 
