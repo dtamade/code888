@@ -45,9 +45,13 @@ type
     FLastUrl: string;
     FLastBodyLen: Integer;
     FLastAuth: string;
+    FHdrName: string;   { K74：可选注入响应头（Retry-After 门测用） }
+    FHdrValue: string;
   public
     constructor Create(AStatus: THttpStatus; const ABody: string);
     function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+    { K74：注入单个响应头（如 retry-after）；空名 = 不注入 }
+    procedure SetRetryHeader(const AName, AValue: string);
     property LastMethod: string read FLastMethod;
     property LastUrl: string read FLastUrl;
     property LastBodyLen: Integer read FLastBodyLen;
@@ -86,6 +90,7 @@ type
     FDone: Boolean;
     FErrMsg: string;
     FSawChunk: Boolean;
+    FRetryAfterMs: Int64;   { K74：响应头 Retry-After 解析值（<0 = 无） }
   public
     constructor Create(const AWriter: IPipeWriter);
     destructor Destroy; override;
@@ -98,6 +103,13 @@ type
     { K69：头后终端错误探测——FDone 且带错误消息（读侧见 EOF 时询问；
       干净收束 Finish('') → False）。与 FErrMsg 同锁，先于写端封口置位 }
     function TerminalError(out AMsg: string): Boolean;
+    { K74：feeder 收束前捕获响应头 Retry-After 解析值（RoundTrip 返回后
+      头已定；单写者 feeder 线程，锁内落值） }
+    procedure CaptureResponseMeta(const AHeaders: IHttpHeaders);
+    { K74：限时等 feeder 收束（Finish 广播）——True=已收束（头/元数据确定），
+      False=超时（降级为无提示，语义同 K70） }
+    function WaitSettled(ATimeoutMs: Integer): Boolean;
+    function RetryAfterMs: Int64;
     property SawChunk: Boolean read FSawChunk;
   end;
 
@@ -107,6 +119,7 @@ begin
   FWriter := AWriter;
   FMu := Mutex;
   FCond := CondVar;
+  FRetryAfterMs := -1;
 end;
 
 destructor TSSEBridge.Destroy;
@@ -234,10 +247,66 @@ begin
   end;
 end;
 
+{ K74：feeder 在 RoundTrip 返回后调用——响应头此时已定。解析值锁内落置；
+  无头/解析失败保持 -1（不臆造） }
+procedure TSSEBridge.CaptureResponseMeta(const AHeaders: IHttpHeaders);
+var
+  R: Int64;
+begin
+  if AHeaders = nil then
+    Exit;
+  R := ParseRetryAfterValueMs('retry-after-ms',
+    AHeaders.Get('retry-after-ms'));
+  if R < 0 then
+    R := ParseRetryAfterValueMs('retry-after', AHeaders.Get('retry-after'));
+  if R < 0 then
+    Exit;
+  FMu.Acquire;
+  try
+    FRetryAfterMs := R;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSSEBridge.WaitSettled(ATimeoutMs: Integer): Boolean;
+var
+  LWaited: Integer;
+begin
+  FMu.Acquire;
+  try
+    LWaited := 0;
+    while not FDone do
+    begin
+      if not FCond.WaitTimeout(FMu, 100000000) then   { 100ms 无信号 }
+      begin
+        Inc(LWaited);
+        if LWaited * 100 >= ATimeoutMs then
+          Break;
+      end;
+    end;
+    Result := FDone;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSSEBridge.RetryAfterMs: Int64;
+begin
+  FMu.Acquire;
+  try
+    Result := FRetryAfterMs;
+  finally
+    FMu.Release;
+  end;
+end;
+
 { K69：读侧装饰器——Read 直通管道；携带桥引用（保活 + 终端错误探测面）。
-  泵 QueryInterface ISSEErrorAware 探测能力，无装饰 = 干净 EOF 语义 }
+  泵 QueryInterface ISSEErrorAware 探测能力，无装饰 = 干净 EOF 语义。
+  K74：同对象实现 ISSERetryHint——非 200 收敛后读侧可查 Retry-After 提示 }
 type
-  TSSEErrorReader = class(TInterfacedObject, IReader, ISSEErrorAware)
+  TSSEErrorReader = class(TInterfacedObject, IReader, ISSEErrorAware,
+    ISSERetryHint)
   private
     FRd: IReader;
     FBridgeRef: IInterface;   { 保活：泵存活期桥不析构 }
@@ -247,6 +316,7 @@ type
       ABridge: TSSEBridge);
     function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
     function TerminalError(out AMsg: string): Boolean;
+    function LastRetryAfterMs: Int64;
   end;
 
 constructor TSSEErrorReader.Create(const ARd: IReader;
@@ -266,6 +336,12 @@ end;
 function TSSEErrorReader.TerminalError(out AMsg: string): Boolean;
 begin
   Result := FBridge.TerminalError(AMsg);
+end;
+
+{ K74：非 200 收敛后桥内已捕获解析值（<0 = 无头/超时降级） }
+function TSSEErrorReader.LastRetryAfterMs: Int64;
+begin
+  Result := FBridge.RetryAfterMs;
 end;
 
 type
@@ -302,6 +378,9 @@ begin
           on E: ECore do ;
         end;
       end;
+      { K74：RoundTrip 返回后响应头已定——捕获 Retry-After 解析值 }
+      if Resp <> nil then
+        Args^.Bridge.CaptureResponseMeta(Resp.Headers);
       Args^.Bridge.SetStatusIfAbsent(Integer(Resp.StatusCode));
     except
       on E: ECore do
@@ -436,14 +515,18 @@ begin
   end;
 end;
 
-{ K63/K65 真流式：SSE 活流出站。响应头到达即返回（状态经头回调握手），
+{ K63/K65 真流式：SSE 活流出站。200 响应头到达即返回（状态经头回调握手），
   body 经管道 reader 渐进可读；True 时 AStatus 可能非 200（调用方应读尽
-  ABody 走状态映射）。已知缺口 v1：Retry-After 头不转发（上层取 -1）；
-  头后传输中断呈现为流 EOF（无错误通道）；读侧中途弃读依赖 pump 排空纪律。
-  锚三家：codex codex-api / grok-build sampler 均 eventsource_stream
+  ABody 走状态映射）。K74 起：非 200 走确定性收敛（排空+限时收束），
+  Retry-After 解析值经读侧 ISSERetryHint 探测面透出。既有缺口：头后传输
+  中断呈现为流 EOF（无错误通道，K69 部分缓解）；读侧中途弃读依赖 pump
+  排空纪律。锚三家：codex codex-api / grok-build sampler 均 eventsource_stream
   字节流增量解码 }
 function THttpLLMTransport.OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
   out ABody: IReader; out AErr: string): Boolean;
+const
+  kSSEErrBodyCap = 1048576;   { K74：非 200 错误体累积上限（防病态大 body） }
+  kSSEErrSettleMs = 5000;     { K74：feeder 收束限时（超时降级为无提示） }
 var
   Bridge: TSSEBridge;
   HoldRef: IInterface;   { 主线程持引用计数至本函数退出——防 feeder 先行
@@ -452,6 +535,10 @@ var
   Wr: IPipeWriter;
   Th: TPlatformThreadHandle;
   Args: PSSEFeedArgs;
+  LBuf2: array[0..4095] of Byte;
+  LN2: SizeUInt;
+  LBld: IStringBuilder;
+  LAccBytes: SizeUInt;
 begin
   AStatus := 0;
   ABody := nil;
@@ -493,6 +580,33 @@ begin
     Bridge := nil;
     Exit;
   end;
+  if AStatus <> 200 then
+  begin
+    { K74：非 200 确定性收敛——排空管道至 EOF（防有界管道死锁），限时等
+      feeder 收束（Finish 广播后响应头已定、Retry-After 已捕获），body 以
+      缓冲 reader 返还（调用方读尽作错误详情的语义不变）。收束超时降级 =
+      无提示继续（语义同 K70）。错误体封顶防病态大 body 撑内存 }
+    LBld := MakeStringBuilder(8192);
+    LAccBytes := 0;
+    repeat
+      LN2 := Rd.Read(LBuf2[0], SizeOf(LBuf2));
+      if LN2 = 0 then
+        Break;
+      if LAccBytes < kSSEErrBodyCap then
+      begin
+        LBld.AppendView(TStringView.Create(@LBuf2[0], LN2));
+        Inc(LAccBytes, LN2);
+      end;
+    until False;
+    Bridge.WaitSettled(kSSEErrSettleMs);
+    Rd := nil;
+    { K74：缓冲 reader 也走装饰器——ISSERetryHint/ISSEErrorAware 探测面
+      在非 200 收敛路径同样可用（QI 单一出口） }
+    ABody := TSSEErrorReader.Create(
+      TStringLLMReader.Create(LBld.ToString), Bridge, Bridge);
+    Result := True;
+    Exit;
+  end;
   { K69：装饰读侧——EOF 时可探测头后传输中断（桥引用随 reader 保活） }
   ABody := TSSEErrorReader.Create(Rd, Bridge, Bridge);
   Result := True;
@@ -507,6 +621,15 @@ begin
   FLastUrl := '';
   FLastBodyLen := 0;
   FLastAuth := '';
+  FHdrName := '';
+  FHdrValue := '';
+end;
+
+{ K74：注入单个响应头（如 retry-after）；空名 = 不注入 }
+procedure TCannedCoreHttpTransport.SetRetryHeader(const AName, AValue: string);
+begin
+  FHdrName := AName;
+  FHdrValue := AValue;
 end;
 
 function TCannedCoreHttpTransport.RoundTrip(const AReq: IHttpRequest): IHttpResponse;
@@ -530,6 +653,8 @@ begin
   if AReq.Headers <> nil then
     FLastAuth := AReq.Headers.Get('authorization');
   H := NewHttpHeaders;
+  if FHdrName <> '' then
+    H.SetHeader(FHdrName, FHdrValue);
   Result := NewResponse(FStatus, H, FBody);
 end;
 

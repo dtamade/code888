@@ -22,6 +22,7 @@ uses
   code888.provider.replay,
   code888.provider.assemble,
   nextpas.core.os.env,
+  nextpas.core.platform.time,
   code888.runtime,
   code888.session,
   nextpas.core.http.base,
@@ -3069,7 +3070,7 @@ begin
 end;
 
 procedure TestK63LiveNon200MapsToLLMError;
-{ 活流非 200：读尽 body 走状态映射；Retry-After 头 v1 不转发 → -1 }
+{ 活流非 200：读尽 body 走状态映射（500 无 Retry-After 语义；429 提示见 K74 用例） }
 var
   CoreT: TCannedCoreHttpTransport;
   HttpT: THttpLLMTransport;
@@ -3296,7 +3297,7 @@ begin
 end;
 
 procedure TestK64LiveNon200MapsToLLMError;
-{ 活流非 200：读尽 body 走状态映射；Retry-After 头 v1 不转发 → -1 }
+{ 活流非 200：读尽 body 走状态映射（500 无 Retry-After 语义；429 提示见 K74 用例） }
 var
   CoreT: TCannedCoreHttpTransport;
   HttpT: THttpLLMTransport;
@@ -3686,12 +3687,27 @@ end;
 { ── K70：活流头前传输韧性——有界自动重试（零字节交付铁律） ──────────── }
 
 { 序列驱动 fake：OpenSSE 按步返回（Err<>'' = 发起失败；否则状态+body）。
-  Attempts 计数供预算/守卫断言 }
+  Attempts 计数供预算/守卫断言。K74：HintMs ≥0 时 body 以 ISSERetryHint
+  装饰 reader 返还（模拟真实桥的头捕获），并记录相邻两次调用间隔墙钟 }
 type
   TStepSSE = record
     Err: string;
     Status: Integer;
     Body: string;
+    HintMs: Int64;   { K74：Retry-After 提示（<0 = 无装饰） }
+  end;
+
+  { K74：字符串 reader + 固定 Retry-After 提示——适配器接线计时用例的
+    最小装饰物（镜像 TSSEErrorReader 的能力探测面） }
+  THintedSSEReader = class(TInterfacedObject, IReader, ISSERetryHint)
+  private
+    FData: string;
+    FPos: Integer;
+    FHintMs: Int64;
+  public
+    constructor Create(const AData: string; AHintMs: Int64);
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+    function LastRetryAfterMs: Int64;
   end;
 
   TScriptedSSETransport = class(TInterfacedObject, ILLMTransport,
@@ -3700,29 +3716,63 @@ type
     FSteps: array of TStepSSE;
     FIdx: Integer;
     FAttempts: Integer;
+    FPrevTickNs: Int64;   { K74：上次 OpenSSE 进入时刻 }
+    FLastGapMs: Int64;    { K74：相邻两次进入间隔 }
   public
     constructor Create;
-    procedure AddStep(const AErr: string; AStatus: Integer; const ABody: string);
+    procedure AddStep(const AErr: string; AStatus: Integer;
+      const ABody: string; ARetryHintMs: Int64 = -1);
     function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
     function OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
       out ABody: IReader; out AErr: string): Boolean;
     property Attempts: Integer read FAttempts;
+    property LastGapMs: Int64 read FLastGapMs;
   end;
+
+constructor THintedSSEReader.Create(const AData: string; AHintMs: Int64);
+begin
+  inherited Create;
+  FData := AData;
+  FPos := 1;
+  FHintMs := AHintMs;
+end;
+
+function THintedSSEReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+var
+  N: SizeInt;
+begin
+  N := System.Length(FData) - FPos + 1;
+  if N <= 0 then
+    Exit(SizeUInt(0));
+  if N > SizeInt(ACount) then
+    N := SizeInt(ACount);
+  Move(FData[FPos], ABuf, N);
+  Inc(FPos, N);
+  Result := SizeUInt(N);
+end;
+
+function THintedSSEReader.LastRetryAfterMs: Int64;
+begin
+  Result := FHintMs;
+end;
 
 constructor TScriptedSSETransport.Create;
 begin
   inherited Create;
   FIdx := 0;
   FAttempts := 0;
+  FPrevTickNs := -1;
+  FLastGapMs := -1;
 end;
 
 procedure TScriptedSSETransport.AddStep(const AErr: string; AStatus: Integer;
-  const ABody: string);
+  const ABody: string; ARetryHintMs: Int64);
 begin
   SetLength(FSteps, Length(FSteps) + 1);
   FSteps[High(FSteps)].Err := AErr;
   FSteps[High(FSteps)].Status := AStatus;
   FSteps[High(FSteps)].Body := ABody;
+  FSteps[High(FSteps)].HintMs := ARetryHintMs;
 end;
 
 function TScriptedSSETransport.RoundTrip(
@@ -3735,8 +3785,14 @@ function TScriptedSSETransport.OpenSSE(const Req: TLLMHttpRequest;
   out AStatus: Integer; out ABody: IReader; out AErr: string): Boolean;
 var
   S: TStepSSE;
+  LNowNs: Int64;
 begin
   Inc(FAttempts);
+  { K74：相邻调用间隔墙钟（单调 ns）——重试延迟 honored 断言用 }
+  LNowNs := Int64(platform_monotonic_ns);
+  if FPrevTickNs >= 0 then
+    FLastGapMs := (LNowNs - FPrevTickNs) div 1000000;
+  FPrevTickNs := LNowNs;
   if FIdx > High(FSteps) then
     FIdx := High(FSteps);   { 步序耗尽后重复末步（预算耗尽场景） }
   S := FSteps[FIdx];
@@ -3749,7 +3805,10 @@ begin
     Result := False;
     Exit;
   end;
-  ABody := TStringLLMReader.Create(S.Body);
+  if S.HintMs >= 0 then
+    ABody := THintedSSEReader.Create(S.Body, S.HintMs)
+  else
+    ABody := TStringLLMReader.Create(S.Body);
   Result := True;
 end;
 
@@ -4005,6 +4064,214 @@ begin
   CheckEqual(1, ST.Attempts, 'never retried once headers delivered');
 end;
 
+{ ── K74：头前 Retry-After 尊重（活流）——三家锚 codex err.retry_delay()
+  优先于 backoff / opencode 头链解析统一封顶 / grok-build retry_after_secs ── }
+
+{ K74①纯函数：提示优先 + 与退避同帽 + 无提示回退指数 }
+procedure TestK74RetryDelayPureFns;
+begin
+  { 无提示 → 与 K70 指数退避完全一致（回退语义） }
+  CheckEqual(LLMRetryBackoffMs(2, 100), LLMStreamRetryDelayMs(2, 100, -1),
+    'no hint falls back to backoff');
+  { 提示 0 = 服务端允许立即重试 → 0（不臆造等待） }
+  CheckEqual(Int64(0), LLMStreamRetryDelayMs(3, 500, 0), 'hint zero honored');
+  { 提示优先于计算退避（500·2^1=1000 < 提示 1500） }
+  CheckEqual(Int64(1500), LLMStreamRetryDelayMs(2, 500, 1500), 'hint wins');
+  { 提示超帽收敛到与退避同帽（防服务端长窗静默冻结） }
+  CheckEqual(Int64(10000), LLMStreamRetryDelayMs(1, 500, 99999), 'hint capped');
+end;
+
+{ K74②openai 接线：429+提示 250ms → 相邻两次调用间隔 ≥200ms
+  （计算退避仅 10ms，20 倍差可辨）；次打成功收束 }
+procedure TestK74RetryAfterHonoredOpenai;
+var
+  P: TOpenAICompatProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd, SawErr: Boolean;
+const
+  Frame = 'data: {"choices":[{"delta":{"content":"k74 ok"}}]}' + #10#10 +
+          'data: [DONE]' + #10#10;
+begin
+  P := TOpenAICompatProvider.Create('gpt-k74');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(2, 10);   { 计算退避 10ms « 提示 250ms }
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('', 429, '{"error":"rate limited"}', 250);
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := Deltas[I].Text = 'k74 ok';
+      sdkMessageEnd: SawEnd := True;
+      sdkError: SawErr := True;
+    end;
+  CheckTrue(SawText, 'text after hint-delayed retry');
+  CheckTrue(SawEnd, 'graceful end');
+  CheckFalse(SawErr, 'no error delta');
+  CheckEqual(2, ST.Attempts, 'two attempts total');
+  CheckTrue(ST.LastGapMs >= 200,
+    'retry-after honored (gap ms): ' + IntToStr(ST.LastGapMs));
+end;
+
+{ K74③anthropic 泵同构镜像 }
+procedure TestK74RetryAfterHonoredAnthropic;
+var
+  P: TAnthropicMessagesProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd, SawErr: Boolean;
+const
+  Frame =
+    'event: content_block_delta' + #10 +
+    'data: {"type":"content_block_delta","index":0,' +
+    '"delta":{"type":"text_delta","text":"k74 claude"}}' + #10#10 +
+    'event: message_stop' + #10 + 'data: {"type":"message_stop"}' + #10#10;
+begin
+  P := TAnthropicMessagesProvider.Create('claude-k74');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(2, 10);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('', 429, '{"type":"error","error":{"type":"rate_limit_error"}}', 300);
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := Deltas[I].Text = 'k74 claude';
+      sdkMessageEnd: SawEnd := True;
+      sdkError: SawErr := True;
+    end;
+  CheckTrue(SawText, 'text after hint-delayed retry');
+  CheckTrue(SawEnd, 'graceful end');
+  CheckFalse(SawErr, 'no error delta');
+  CheckEqual(2, ST.Attempts, 'two attempts total');
+  CheckTrue(ST.LastGapMs >= 250,
+    'retry-after honored (gap ms): ' + IntToStr(ST.LastGapMs));
+end;
+
+{ K74④负对照：无提示 → 保持计算退避（base 10ms，间隔远小于提示场景） }
+procedure TestK74NoHintKeepsBackoff;
+var
+  P: TOpenAICompatProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+const
+  Frame = 'data: {"choices":[{"delta":{"content":"plain"}}]}' + #10#10 +
+          'data: [DONE]' + #10#10;
+begin
+  P := TOpenAICompatProvider.Create('gpt-k74-neg');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(2, 10);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('', 429, '{"error":"rate limited"}');
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  DrainCompletion(Comp);
+  CheckEqual(2, ST.Attempts, 'two attempts total');
+  CheckTrue((ST.LastGapMs >= 0) and (ST.LastGapMs < 150),
+    'computed backoff kept small without hint (gap ms): ' +
+    IntToStr(ST.LastGapMs));
+end;
+
+{ K74⑤http 级捕获：真桥对 429+Retry-After 做非 200 收敛——读侧探测面
+  返回解析值（秒→毫秒） }
+procedure TestK74LiveRetryAfterCaptured;
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Hint: ISSERetryHint;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(429, '{"error":"slow down"}');
+  CoreT.SetRetryHeader('retry-after', '2');
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  CheckTrue(ST.OpenSSE(Req, Status, Rd, Er), 'opensse ok on non-200');
+  CheckEqual(429, Status, 'status surfaced');
+  CheckTrue(Rd.QueryInterface(ISSERetryHint, Hint) = 0,
+    'reader exposes retry-hint probe');
+  CheckEqual(Int64(2000), Hint.LastRetryAfterMs, 'parsed seconds to ms');
+end;
+
+{ K74⑥终败上送：预算尽 raise 携带提示（与非流式路径 ELLMError.RetryAfterMs
+  同语义）——429 + retry-after:3 → lecRateLimited + 3000ms }
+procedure TestK74Live429RetryAfterCarried;
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  CoreT := TCannedCoreHttpTransport.Create(429, '{"error":"slow down"}');
+  CoreT.SetRetryHeader('retry-after', '3');
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  P := TOpenAICompatProvider.Create('gpt-k74-carry');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(0, 0);   { 不吃等待，直测终败携带 }
+  P.SetTransport(HttpT);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecRateLimited), Ord(E.Code), '429 → lecRateLimited');
+      CheckEqual(Int64(3000), E.RetryAfterMs, 'hint carried to terminal error');
+      CheckTrue(Pos('retry_after_ms=3000', E.Message) > 0,
+        'msg hint: ' + E.Message);
+    end;
+  end;
+  CheckTrue(Raised, 'raised on budget-exhausted live 429');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -4101,6 +4368,12 @@ begin
   T.Test('K70 status 400 terminal openai', @TestK70Status400TerminalOpenai);
   T.Test('K70 budget exhausted openai', @TestK70BudgetExhaustedOpenai);
   T.Test('K70 no retry after headers delivered', @TestK70NoRetryAfterHeadersDelivered);
+  T.Test('K74 retry delay pure fns', @TestK74RetryDelayPureFns);
+  T.Test('K74 retry-after honored openai', @TestK74RetryAfterHonoredOpenai);
+  T.Test('K74 retry-after honored anthropic', @TestK74RetryAfterHonoredAnthropic);
+  T.Test('K74 no hint keeps backoff', @TestK74NoHintKeepsBackoff);
+  T.Test('K74 live retry-after captured', @TestK74LiveRetryAfterCaptured);
+  T.Test('K74 live 429 retry-after carried', @TestK74Live429RetryAfterCarried);
   if not T.Run then
     Halt(1);
 end.

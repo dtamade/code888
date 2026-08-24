@@ -61,6 +61,15 @@ type
     function TerminalError(out AMsg: string): Boolean;
   end;
 
+  { K74 头前 Retry-After 提示探测：OpenSSE 读侧 reader 可选实现
+    （QueryInterface 探测，无装饰 = -1 回退计算退避，零回归）。非 200 时
+    读侧查询最近响应的 Retry-After 解析值。锚 codex err.retry_delay() 优先 /
+    opencode 头链解析 / grok-build retry_after_secs }
+  ISSERetryHint = interface
+    ['{A7C88802-0D01-4F18-9B01-C0DE888F0174}']
+    function LastRetryAfterMs: Int64;
+  end;
+
   { K63：字符串内存 reader（canned 流式响应用；逐段搬运不拷贝整串） }
   TStringLLMReader = class(TInterfacedObject, IReader)
   private
@@ -161,6 +170,9 @@ function EmptyLLMRequest: TLLMHttpRequest;
 function EmptyLLMResponse: TLLMHttpResponse;
 { 解析 Retry-After / retry-after-ms → 毫秒；失败返回 -1（对标 opencode retryAfterMs） }
 function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64;
+{ K74：单头值解析——ms 键直读、秒键 ×1000；负值归 0；非数 / HTTP-date
+  形式返回 -1 不臆造（date 形式 v1 不做，诚实缺口同前） }
+function ParseRetryAfterValueMs(const AKey, AValue: string): Int64;
 
 implementation
 
@@ -209,37 +221,34 @@ begin
   Result.Headers := nil;
 end;
 
-function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64;
+function ParseRetryAfterValueMs(const AKey, AValue: string): Int64;
 var
-  V: string;
   Sec: Int64;
   Code: Integer;
 begin
   Result := -1;
-  { 优先 retry-after-ms（毫秒） }
-  V := FindLLMHeader(Headers, 'retry-after-ms');
-  if V <> '' then
-  begin
-    Val(V, Sec, Code);
-    if Code = 0 then
-    begin
-      if Sec < 0 then
-        Sec := 0;
-      Exit(Sec);
-    end;
-  end;
-  V := FindLLMHeader(Headers, 'retry-after');
-  if V = '' then
+  if AValue = '' then
     Exit;
-  Val(V, Sec, Code);
-  if Code = 0 then
-  begin
-    if Sec < 0 then
-      Sec := 0;
-    { HTTP Retry-After 秒 → 毫秒 }
-    Exit(Sec * 1000);
-  end;
-  { HTTP-date 形式：本模块不解析（无 SysUtils）；返回 -1 不臆造 }
+  Val(AValue, Sec, Code);
+  if Code <> 0 then
+    Exit;
+  if Sec < 0 then
+    Sec := 0;
+  if LowerCase(AKey) = 'retry-after-ms' then
+    Result := Sec
+  else
+    Result := Sec * 1000;   { HTTP Retry-After 秒 → 毫秒 }
+end;
+
+function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64;
+begin
+  { 优先 retry-after-ms（毫秒）；ms 值缺失/非数时回退 retry-after 秒 }
+  Result := ParseRetryAfterValueMs('retry-after-ms',
+    FindLLMHeader(Headers, 'retry-after-ms'));
+  if Result >= 0 then
+    Exit;
+  Result := ParseRetryAfterValueMs('retry-after',
+    FindLLMHeader(Headers, 'retry-after'));
 end;
 
 { K63:TStringLLMReader —— canned SSE 的活读背板；Read 返回 0 = EOF }

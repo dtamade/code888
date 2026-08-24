@@ -141,6 +141,11 @@ function LLMStatusIsRetryable(AStatus: Integer): Boolean;
   位移溢出）。锚 codex backoff 指数序 + MAX_CONNECTION_RETRY_DELAY 封顶；
   jitter 防惊群对单用户 agent 价值低，v1 不做 }
 function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
+{ K74 头前 Retry-After 尊重：提示 ≥0 优先于指数退避并与退避同帽收敛
+  （防服务端长窗静默冻结）；<0 = 无提示回退计算退避。
+  锚 codex err.retry_delay().unwrap_or_else(backoff) / opencode 头链 cap }
+function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,
+  ARetryAfterMs: Int64): Int64;
 
 procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
 function ResolveProvider(const Name: string): TLLMProvider;
@@ -326,9 +331,10 @@ begin
     ((AStatus >= 500) and (AStatus <= 599));
 end;
 
-function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
 const
-  CCapMs = 10000;
+  kLLMRetryCapMs = 10000;   { K70/K74 共享封顶：退避与 Retry-After 提示同帽 }
+
+function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
 var
   Shift, I: Integer;
 begin
@@ -342,8 +348,18 @@ begin
   Result := ABaseMs;
   for I := 1 to Shift do
     Result := Result * 2;
-  if Result > CCapMs then
-    Result := CCapMs;
+  if Result > kLLMRetryCapMs then
+    Result := kLLMRetryCapMs;
+end;
+
+function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,
+  ARetryAfterMs: Int64): Int64;
+begin
+  if ARetryAfterMs < 0 then
+    Exit(LLMRetryBackoffMs(AAttempt, ABaseMs));
+  Result := ARetryAfterMs;
+  if Result > kLLMRetryCapMs then
+    Result := kLLMRetryCapMs;
 end;
 
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;

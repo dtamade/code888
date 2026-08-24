@@ -1341,6 +1341,8 @@ var
   StErr: string;
   LAttempt: Integer;   { K70：已用重试次数（额外尝试） }
   LBody: string;
+  LHintMs: Int64;      { K74：Retry-After 提示（<0 = 无） }
+  LHint: ISSERetryHint;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -1369,7 +1371,8 @@ begin
     FLastRequest := Req;
     { K63 真流式：transport 支持 OpenSSE 且开流 → 活读直通，不经整包缓冲。
       Scripted/Mock transport 不挂 OpenSSE，自然落回缓冲路径（既有测试零回归）。
-      Retry-After：活流 v1 不转发响应头 → 取 -1（诚实缺口，见 http.OpenSSE）。 }
+      K74：非 200 时 Retry-After 头经读侧 ISSERetryHint 透出（http.OpenSSE
+      非 200 确定性收敛）。 }
     if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
     begin
       { K70 活流头前韧性：有界自动重试，仅限零字节交付安全域——
@@ -1396,15 +1399,21 @@ begin
         if StStatus <> 200 then
         begin
           LBody := DrainReaderText(StReader);
+          { K74：Retry-After 头提示探测（读侧能力面；无装饰 = -1 回退退避） }
+          LHintMs := -1;
+          if (StReader <> nil) and
+            (StReader.QueryInterface(ISSERetryHint, LHint) = 0) then
+            LHintMs := LHint.LastRetryAfterMs;
           if (LAttempt < FMaxStreamRetries) and LLMStatusIsRetryable(StStatus) then
           begin
             Inc(LAttempt);
             StReader := nil;
             platform_thread_sleep_ns(UInt64(
-              LLMRetryBackoffMs(LAttempt, FStreamRetryBaseMs)) * 1000000);
+              LLMStreamRetryDelayMs(LAttempt, FStreamRetryBaseMs,
+              LHintMs)) * 1000000);
             Continue;
           end;
-          raise MapHttpStatusToLLMError(StStatus, LBody);
+          raise MapHttpStatusToLLMError(StStatus, LBody, LHintMs);
         end;
         Result := TOPenAILSSECompletion.Create(StReader);
         Exit;
