@@ -54,6 +54,11 @@ type
   TAssistantStreamCallback = procedure(const ADelta: TStreamDelta);
   { K71：整轮重试前通知（呈现层清直播尾） }
   TRuntimeRestartCallback = procedure;
+  { K72：子代理弹性封装三态——soOk=AAsst 有效；soAbort=取消或瞬态
+    （transport 异常/流中断）预算尽（AErr 带因，工具失败出口）；
+    soFoldError=确定性 Fold 失败不重试（AErr 带因，tool_result 错误出口，
+    主 turn 继续——S32 既有语义保持） }
+  TSubagentOutcome = (soOk, soAbort, soFoldError);
 
   { M8 ①: 输入队列项——admit 只入队落轨，promote 才对模型可见 }
   TQueuedInput = record
@@ -207,6 +212,16 @@ type
       out AAsst: TMessage;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: Int64): Boolean;
+    { K72：子代理版弹性封装（SubagentCompletion → Fold）——流中断
+      （transport_error 指纹）预算内整轮重发，事件/退避/重启回调与主路径
+      同源；出口三态见 TSubagentOutcome。soAbort 对应既有 SubagentCompletion
+      False 语义（取消/瞬态耗尽），soFoldError 保持 S32「确定性 Fold 失败
+      转 tool_result 错误串、主 turn 继续」语义 }
+    function SubagentResilient(const AMessages: array of TMessage;
+      const ATools: array of TToolSpec;
+      out AAsst: TMessage;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMs: Int64; out AErr: string): TSubagentOutcome;
     { S32: subagent 专用 completion——无压缩、失败不落 session 状态；
       错误转字符串由 run_agent tool_result 承载；False=取消 }
     function SubagentCompletion(const AMessages: array of TMessage;
@@ -1559,6 +1574,57 @@ begin
   end;
 end;
 
+{ K72：子代理版弹性封装。与 RequestAndFoldResilient 同构——流中断重试
+  共用事件/退避/重启回调；差异仅在出口语义（S32：错误转字符串由
+  run_agent tool_result 承载，不落主 session 失败状态） }
+function TRuntime.SubagentResilient(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec;
+  out AAsst: TMessage;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMs: Int64; out AErr: string): TSubagentOutcome;
+var
+  Attempt: Integer;
+  DelayMs: Int64;
+begin
+  AErr := '';
+  Result := soAbort;
+  Attempt := 0;
+  while True do
+  begin
+    if not SubagentCompletion(AMessages, ATools, ADeltas, AErr, AThinkMs) then
+      Exit(soAbort);   { 取消 / 瞬态异常预算尽（AErr 已带因） }
+    if CancelPending then
+      Exit(soAbort);
+    if FoldStreamDeltas(ADeltas, FSession.NextId('msg'), AAsst, AErr, AThinkMs) then
+      Exit(soOk);
+    { 确定性 Fold 失败（malformed 等）不重试——S32 语义保持（tool_result
+      错误串、主 turn 继续） }
+    if not StreamDeltasTransportBroken(ADeltas) then
+      Exit(soFoldError);
+    { 流中断重试耗尽 = 瞬态传输失败 → 工具失败出口（与 M8 transport
+      异常耗尽同族；AErr 补前缀对齐 SubagentCompletion 格式） }
+    if Attempt >= FProviderMaxRetries then
+    begin
+      AErr := 'run_agent: ' + AErr;
+      Exit(soAbort);
+    end;
+    Inc(Attempt);
+    DelayMs := BackoffMsForAttempt(Attempt);
+    AppendStreamRetryEvent(AErr, Attempt, FProviderMaxRetries, DelayMs);
+    if Assigned(FTurnRestartCallback) then
+      FTurnRestartCallback();
+    if (FTurnCancel <> nil) and FTurnCancel.Token.IsCancelled then
+      Exit(soAbort);
+    if (FTurnCancel <> nil) and (DelayMs > 0) then
+    begin
+      if DelayMs > High(Int64) div 1000000 then
+        Exit(soAbort);
+      if FTurnCancel.Token.WaitCancellation(DelayMs * 1000000) then
+        Exit(soAbort);
+    end;
+  end;
+end;
+
 function TRuntime.RequestCompletion(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
   out ADeltas: specialize TArray<TStreamDelta>;
@@ -1797,20 +1863,21 @@ begin
       Inc(Cnt);
     end;
 
-  { 子代理首轮推理（流经共享观察者 → 主会话可见） }
-  if not SubagentCompletion(SubMsgs, SubTools, SubDeltas, SubErr, SubThinkMs) then
-  begin
-    AOut := SubErr;
-    if AOut = '' then
-      AOut := 'run_agent: cancelled';
-    Exit(False);
-  end;
-  if CancelPending then
-    Exit(False);
-  if not FoldStreamDeltas(SubDeltas, 'sa1', SubAsst, SubErr, SubThinkMs) then
-  begin
-    AOut := 'run_agent: ' + SubErr;
-    Exit(True);
+  { 子代理首轮推理（流经共享观察者 → 主会话可见）。K72：流中断预算内重启 }
+  case SubagentResilient(SubMsgs, SubTools, SubAsst, SubDeltas, SubThinkMs,
+    SubErr) of
+    soAbort:
+      begin
+        AOut := SubErr;
+        if AOut = '' then
+          AOut := 'run_agent: cancelled';
+        Exit(False);
+      end;
+    soFoldError:
+      begin
+        AOut := 'run_agent: ' + SubErr;
+        Exit(True);
+      end;
   end;
 
   { 子代理工具循环（串行；预算/轮次上限与主 turn 一致防失控） }
@@ -1952,20 +2019,21 @@ begin
       Break;
 
     Inc(SubRound);
-    if not SubagentCompletion(SubMsgs, SubTools, SubDeltas, SubErr, SubThinkMs) then
-    begin
-      AOut := SubErr;
-      if AOut = '' then
-        AOut := 'run_agent: cancelled';
-      Exit(False);
-    end;
-    if CancelPending then
-      Exit(False);
-    if not FoldStreamDeltas(SubDeltas, 'sa' + IntToStr(SubRound + 1), SubAsst,
-      SubErr, SubThinkMs) then
-    begin
-      AOut := 'run_agent: ' + SubErr;
-      Exit(True);
+    { K72：流中断预算内重启 }
+    case SubagentResilient(SubMsgs, SubTools, SubAsst, SubDeltas, SubThinkMs,
+      SubErr) of
+      soAbort:
+        begin
+          AOut := SubErr;
+          if AOut = '' then
+            AOut := 'run_agent: cancelled';
+          Exit(False);
+        end;
+      soFoldError:
+        begin
+          AOut := 'run_agent: ' + SubErr;
+          Exit(True);
+        end;
     end;
     SubCalls := CollectToolUses(SubAsst);
   end;

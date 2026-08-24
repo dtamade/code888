@@ -2524,6 +2524,258 @@ begin
   Result[1] := D;
 end;
 
+{ K72：子代理流中断弹性——主 turn 发 run_agent；子代理首次流中断
+  （transport_error）→ 预算内整轮重启成功 }
+type
+  TSubagentBreakProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;      { 全局调用计数（主/子共用 provider 实例） }
+    FSubCalls: Integer;       { 子代理调用数（CallCount>1 的次数） }
+    FSubScript: Integer;      { 子代理脚本步：0=broken 1=ok 2+=broken }
+    FMainFinal: string;
+    function ToolUseDeltas: TStreamDeltaArray;
+  public
+    constructor Create;
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+    property SubCalls: Integer read FSubCalls;
+    property SubScript: Integer write FSubScript;
+    property MainFinal: string write FMainFinal;
+  end;
+
+constructor TSubagentBreakProvider.Create;
+begin
+  inherited Create;
+  FCallCount := 0;
+  FSubCalls := 0;
+  FSubScript := 1;
+  FMainFinal := 'main final';
+end;
+
+procedure TSubagentBreakProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TSubagentBreakProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TSubagentBreakProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+function TSubagentBreakProvider.ToolUseDeltas: TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  SetLength(Result, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_k72';
+  D.ToolName := TOOL_RUN_AGENT;
+  D.ToolIndex := 0;
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_k72';
+  D.ToolInput := TOwnedJson('{"prompt":"sub k72"}');
+  Result[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  Result[2] := D;
+end;
+
+function TSubagentBreakProvider.ChatCompletion(
+  const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDelta;
+  Arr: TStreamDeltaArray;
+begin
+  Inc(FCallCount);
+  if FCallCount = 1 then
+    Exit(TBufferedCompletion.Create(ToolUseDeltas));   { 主 turn：发起 run_agent }
+  if Pos('sub k72', FirstTextOf(Messages)) > 0 then
+  begin
+    { 子代理请求：按脚本步返回 broken / ok / malformed }
+    Inc(FSubCalls);
+    if ((FSubScript = 0) and (FSubCalls = 1)) or (FSubScript = 9) then
+      Exit(TBufferedCompletion.Create(StreamBrokenDeltas));
+    if FSubScript < 0 then
+    begin
+      { 确定性 Fold 失败：malformed 错误 delta，无 message_end }
+      SetLength(Arr, 1);
+      D := EmptyStreamDelta;
+      D.Kind := sdkError;
+      D.ErrorCode := 'protocol_malformed';
+      D.ErrorMessage := 'bad frame';
+      Arr[0] := D;
+      Exit(TBufferedCompletion.Create(Arr));
+    end;
+    SetLength(Arr, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'subagent report: ok';
+    Arr[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    Arr[1] := D;
+    Exit(TBufferedCompletion.Create(Arr));
+  end;
+  { 主收尾 }
+  SetLength(Arr, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := FMainFinal;
+  Arr[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  Arr[1] := D;
+  Result := TBufferedCompletion.Create(Arr);
+end;
+
+function TSubagentBreakProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+{ K72 共用装配：run_agent 免确认放行（confirm 回调恒批准） }
+procedure K72AssembleRt(var Rt: TRuntime; var Sess: TSession;
+  const ATag: string; const Prov: TLLMProvider);
+var
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Store: TApprovalStore;
+begin
+  ClearTools;
+  RegisterPhase3Tools;
+  Specs := ListToolSpecs;
+  Sess := TSession.Create('k72-' + ATag, '/ws/k72-' + ATag);
+  Rt := TRuntime.Create;
+  Rt.SetTools(Specs);
+  Rt.BindSession(Sess, False);
+  Rt.SetProvider(Prov);
+  PermCtx := DefaultPermissionContext;
+  PermCtx.LogicalRoot := '/tmp';
+  PermCtx.Trusted := False;
+  Rt.SetPermissionContext(PermCtx);
+  ToolCtx.LogicalRoot := '/tmp';
+  ToolCtx.GitRepo := nil;
+  Rt.SetToolContext(ToolCtx);
+  Store := EmptyApprovalStore;
+  Rt.SetApprovalStore(Store);
+  S32ConfirmResult := True;
+  Rt.SetConfirmCallback(@S32ConfirmHandler);
+end;
+
+{ K72①：子代理流中断 → 整轮重启成功，tool_result 收到完整重试产出 }
+procedure TestK72SubagentBreakRetriesSucceeds;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TSubagentBreakProvider;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  Prov := TSubagentBreakProvider.Create;
+  Prov.SubScript := 0;   { 第 1 次子调用 broken，第 2 次 ok }
+  K72AssembleRt(Rt, Sess, 'retry', Prov);
+  try
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.RunTurnText('analyze k72');
+    CheckEqual(4, Prov.CallCount, 'main + sub broken + sub ok + main final');
+    CheckEqual(2, Prov.SubCalls, 'subagent called twice (break + retry)');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckTrue(ToolResults[0].Ok, 'run_agent tool ok after retry');
+    CheckTrue(Pos('subagent report: ok', ToolResults[0].Text) > 0,
+      'retried subagent text delivered');
+    CheckTrue(Pos('par', ToolResults[0].Text) = 0, 'no partial leakage');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+{ K72②：子代理流中断预算耗尽 → soAbort 出口，tool_result 失败带因，
+  主 turn 继续（不 Failed） }
+procedure TestK72SubagentBreakBudgetExhausted;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TSubagentBreakProvider;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  Prov := TSubagentBreakProvider.Create;
+  Prov.SubScript := 9;   { 子代理恒 broken }
+  Prov.MainFinal := 'main continued after failure';
+  K72AssembleRt(Rt, Sess, 'budget', Prov);
+  try
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.RunTurnText('analyze k72 budget');
+    CheckEqual(3, Prov.SubCalls, 'initial + 2 retries');
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckFalse(ToolResults[0].Ok, 'run_agent tool failed');
+    CheckTrue(Pos('connection reset', ToolResults[0].Error) > 0,
+      'transport reason surfaced');
+    Msg := Sess.GetMessage(3);
+    CheckTrue(Pos('main continued', Msg.Parts[0].Text) > 0,
+      'main turn continues to final');
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'main stays Idle');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+{ K72③：确定性 Fold 失败（malformed）不重试 → soFoldError 出口 =
+  S32 既有语义（tool_result 错误呈现、主 turn 继续） }
+procedure TestK72SubagentNonTransportNotRetried;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TSubagentBreakProvider;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  Prov := TSubagentBreakProvider.Create;
+  Prov.SubScript := -1;   { 走 malformed 分支：见 ChatCompletion 内 SubScript<0 }
+  K72AssembleRt(Rt, Sess, 'malformed', Prov);
+  try
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.RunTurnText('analyze k72 malformed');
+    CheckEqual(1, Prov.SubCalls, 'no retry on deterministic error');
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckFalse(ToolResults[0].Ok, 'fold error surfaces as error result');
+    CheckTrue(Pos('run_agent:', ToolResults[0].Error) > 0,
+      'error string surfaced as tool result');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+
 procedure TestRuntimeRetryRateLimitedSucceeds;
 var
   Sess: TSession;
@@ -5948,6 +6200,9 @@ begin
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
   T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
+  T.Test('K72 subagent break retries succeeds', @TestK72SubagentBreakRetriesSucceeds);
+  T.Test('K72 subagent break budget exhausted', @TestK72SubagentBreakBudgetExhausted);
+  T.Test('K72 subagent non-transport not retried', @TestK72SubagentNonTransportNotRetried);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);
