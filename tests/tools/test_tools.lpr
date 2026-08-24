@@ -88,6 +88,63 @@ begin
   ClearTools;
 end;
 
+{ ── K81：工具注册表对象收敛直测（刀 81 自裸全局数组收敛为 TToolRegistry
+   所有者单例 + 自由函数薄委托；本组直测所有者对象本身） ────────────────── }
+
+procedure TestK81RegistryObjectSemantics;
+var
+  R: TToolRegistry;
+  B: IJsonBuilder;
+  Inv1, Inv2: TToolInvoke;
+  Spec: TToolSpec;
+begin
+  R := TToolRegistry.Create;
+  try
+    CheckEqual(0, R.Count, 'fresh registry empty');
+
+    B := JsonBuilder(32);
+    B.BeginObject; B.EndObject;
+    Inv1 := @ToolReadFile;
+    Inv2 := @ToolListDir;
+
+    CheckTrue(R.RegisterCap('Probe', 'd', TOwnedJson(B.ToString), pcRead,
+      seNone, Inv1, DefaultToolCapabilities), 'register ok');
+    { 覆盖语义：同名重注册替换条目而非追加 }
+    CheckTrue(R.RegisterCap('Probe', 'd2', TOwnedJson(B.ToString), pcWrite,
+      seNone, Inv2, DefaultToolCapabilities), 're-register ok');
+    CheckEqual(1, R.Count, 'override not append');
+    CheckTrue(R.FindInvoke('Probe') = Inv2, 'invoke replaced');
+
+    CheckFalse(Assigned(R.FindInvoke('NoSuch')), 'unknown invoke nil');
+    CheckFalse(R.FindSpec('NoSuch', Spec), 'unknown spec false');
+
+    R.Clear;
+    CheckEqual(0, R.Count, 'clear empties');
+    CheckFalse(Assigned(R.FindInvoke('Probe')), 'empty after clear');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestK81SingletonDelegation;
+var
+  B: IJsonBuilder;
+  Spec: TToolSpec;
+  Probe: TToolInvoke;
+begin
+  { 自由函数 API 经默认单例薄委托——公开面零变化的证据 }
+  ClearTools;
+  B := JsonBuilder(32);
+  B.BeginObject; B.EndObject;
+  Probe := @ToolListDir;
+  CheckTrue(RegisterToolCap('k81_probe', 'd', TOwnedJson(B.ToString),
+    pcRead, seNone, Probe, DefaultToolCapabilities), 'register via free fn');
+  CheckTrue(FindToolSpec('k81_probe', Spec), 'spec found via free fn');
+  CheckTrue(FindTool('k81_probe') = Probe, 'invoke roundtrip via free fn');
+  ClearTools;
+  CheckFalse(FindToolSpec('k81_probe', Spec), 'cleared via free fn');
+end;
+
 procedure TestOverwriteSameName;
 var
   Invoke: TToolInvoke;
@@ -1304,6 +1361,8 @@ begin
 
   { 注册表 }
   T.Test('register and find', @TestRegisterFind);
+  T.Test('K81 registry object semantics', @TestK81RegistryObjectSemantics);
+  T.Test('K81 singleton delegation', @TestK81SingletonDelegation);
   T.Test('register empty name fails', @TestRegisterEmptyName);
   T.Test('register nil function fails', @TestRegisterNilFunction);
   T.Test('find unknown', @TestFindUnknown);

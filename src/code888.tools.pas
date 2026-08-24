@@ -91,6 +91,29 @@ type
     Invoke: TToolInvoke;
   end;
 
+  { 刀 81: 工具注册表所有者对象——全局可变态自裸数组收敛为显式类型
+    （对照 codex ToolRegistry 实例/opencode DI 服务/grok-build registry 模块：
+    三家均无裸全局数组）。装配期写（RegisterPhase3Tools）、运行期只读
+    （Find*/List*——S5 并行执行读安全，与既有线程语义一致）；
+    单元默认单例经自由函数薄委托暴露，公开 API 零变化 }
+  TToolRegistry = class
+  private
+    FItems: array of TToolEntry;
+  public
+    function Count: Integer;
+    { 注册条目：空名/nil invoke 拒绝、schema 校验失败拒绝；
+      同名覆盖已有条目（不追加） }
+    function RegisterCap(const AName, ADescription: string;
+      const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+      ASide: TSideEffect; AInvoke: TToolInvoke;
+      const ACapabilities: TToolCapabilities): Boolean;
+    function FindInvoke(const AName: string): TToolInvoke;
+    function FindSpec(const AName: string; out ASpec: TToolSpec): Boolean;
+    function ListNames: TStringArray;
+    function ListSpecs: TToolSpecArray;
+    procedure Clear;
+  end;
+
 { ── 注册表 ──────────────────────────────────────────────────────────────── }
 
 { 注册工具（覆盖同 name；返回 False 表示 spec 校验失败） }
@@ -222,7 +245,9 @@ implementation
 uses
   nextpas.core.text.utils;
 var
-  GRegistry: array of TToolEntry;
+  { 刀 81: 默认注册表单例——initialization 创建/finalization 释放；
+    全局可变态的单一所有者，自由函数 API 薄委托至此 }
+  GRegObj: TToolRegistry;
 
 { ── 注册表 ──────────────────────────────────────────────────────────────── }
 
@@ -234,7 +259,12 @@ begin
     AInvoke, DefaultToolCapabilities);
 end;
 
-function RegisterToolCap(const AName, ADescription: string;
+function TToolRegistry.Count: Integer;
+begin
+  Result := Length(FItems);
+end;
+
+function TToolRegistry.RegisterCap(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke;
   const ACapabilities: TToolCapabilities): Boolean;
@@ -254,29 +284,33 @@ begin
     Exit(False);
 
   { 覆盖已有 }
-  for I := 0 to High(GRegistry) do
-    if GRegistry[I].Name = AName then
+  for I := 0 to High(FItems) do
+    if FItems[I].Name = AName then
     begin
-      GRegistry[I].Spec := Spec;
-      GRegistry[I].Invoke := AInvoke;
+      FItems[I].Spec := Spec;
+      FItems[I].Invoke := AInvoke;
       Exit(True);
     end;
 
-  SetLength(GRegistry, Length(GRegistry) + 1);
-  GRegistry[High(GRegistry)].Name := AName;
-  GRegistry[High(GRegistry)].Spec := Spec;
-  GRegistry[High(GRegistry)].Invoke := AInvoke;
+  SetLength(FItems, Length(FItems) + 1);
+  FItems[High(FItems)].Name := AName;
+  FItems[High(FItems)].Spec := Spec;
+  FItems[High(FItems)].Invoke := AInvoke;
   Result := True;
 end;
 
-function FindTool(const AName: string): TToolInvoke;
-var
-  I: Integer;
+function RegisterToolCap(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AInvoke: TToolInvoke;
+  const ACapabilities: TToolCapabilities): Boolean;
 begin
-  for I := 0 to High(GRegistry) do
-    if GRegistry[I].Name = AName then
-      Exit(GRegistry[I].Invoke);
-  Result := nil;
+  Result := GRegObj.RegisterCap(AName, ADescription, AInputSchema, AClass,
+    ASide, AInvoke, ACapabilities);
+end;
+
+function FindTool(const AName: string): TToolInvoke;
+begin
+  Result := GRegObj.FindInvoke(AName);
 end;
 
 { S11: 轻量 JSON Schema 子集校验——type=object 顶层、properties{field:type}、
@@ -351,16 +385,8 @@ begin
 end;
 
 function FindToolSpec(const AName: string; out ASpec: TToolSpec): Boolean;
-var
-  I: Integer;
 begin
-  for I := 0 to High(GRegistry) do
-    if GRegistry[I].Name = AName then
-    begin
-      ASpec := GRegistry[I].Spec;
-      Exit(True);
-    end;
-  Result := False;
+  Result := GRegObj.FindSpec(AName, ASpec);
 end;
 
 function FindToolCapabilities(const AName: string;
@@ -377,26 +403,18 @@ begin
 end;
 
 function ListTools: TStringArray;
-var
-  I: Integer;
 begin
-  SetLength(Result, Length(GRegistry));
-  for I := 0 to High(GRegistry) do
-    Result[I] := GRegistry[I].Name;
+  Result := GRegObj.ListNames;
 end;
 
 function ListToolSpecs: TToolSpecArray;
-var
-  I: Integer;
 begin
-  SetLength(Result, Length(GRegistry));
-  for I := 0 to High(GRegistry) do
-    Result[I] := GRegistry[I].Spec;
+  Result := GRegObj.ListSpecs;
 end;
 
 procedure ClearTools;
 begin
-  SetLength(GRegistry, 0);
+  GRegObj.Clear;
 end;
 
 { ── 工具辅助 ────────────────────────────────────────────────────────────── }
@@ -1362,6 +1380,52 @@ begin
   ACtx.OnProgress(P);
 end;
 
+function TToolRegistry.FindInvoke(const AName: string): TToolInvoke;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FItems) do
+    if FItems[I].Name = AName then
+      Exit(FItems[I].Invoke);
+  Result := nil;
+end;
+
+function TToolRegistry.FindSpec(const AName: string; out ASpec: TToolSpec): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FItems) do
+    if FItems[I].Name = AName then
+    begin
+      ASpec := FItems[I].Spec;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function TToolRegistry.ListNames: TStringArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, Length(FItems));
+  for I := 0 to High(FItems) do
+    Result[I] := FItems[I].Name;
+end;
+
+function TToolRegistry.ListSpecs: TToolSpecArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, Length(FItems));
+  for I := 0 to High(FItems) do
+    Result[I] := FItems[I].Spec;
+end;
+
+procedure TToolRegistry.Clear;
+begin
+  SetLength(FItems, 0);
+end;
+
 { ── S9: 流式输出通道 ────────────────────────────────────────────────────── }
 
 procedure EmitStreamChunk(const ACtx: TToolContext;
@@ -1371,5 +1435,12 @@ begin
     Exit;
   ACtx.OnStream(AItem);
 end;
+
+initialization
+  GRegObj := TToolRegistry.Create;
+
+finalization
+  GRegObj.Free;
+  GRegObj := nil;
 
 end.
