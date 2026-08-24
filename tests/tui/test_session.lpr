@@ -1920,7 +1920,7 @@ begin
   Sess.Render(B);
   CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'scrollback first row');
   CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'workbench status row 23');
-  CheckTrue(Pos('idle', RowAsString(B, 23)) > 0, 'status text in workbench');
+  CheckTrue(Pos('Idle', RowAsString(B, 23)) > 0, 'status text in workbench (k76 runtime word)');
   CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer row 22');
   CheckTrue(Pos('╭', RowAsString(B, 21)) > 0, 'workbench top border');
   CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'workbench bottom border');

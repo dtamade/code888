@@ -278,6 +278,20 @@ begin
     'idle passthrough');
 end;
 
+{ K76:状态写侧单源化——UI 初始化词并入 runtime 词表（'Idle'）。
+  TuiTurnActive 大小写归一保留 = 旧档/回放的永久读侧容忍（两拼写均判） }
+procedure TestK76StateVocabSingleSource;
+begin
+  { 写侧单一词表：初始化即 runtime 词 }
+  CheckEqual('Idle', TuiStateInit.Status.State, 'init emits runtime word');
+  CheckTrue(TuiTurnActive(TuiStateInit.Status.State) = False,
+    'init word recognized inactive');
+
+  { 读侧容忍：大小写不敏感双向可辨（旧档小写活跃态仍识别为在飞） }
+  CheckTrue(TuiTurnActive('inferring'), 'lowercase active tolerated');
+  CheckTrue(TuiTurnActive('IDLE') = False, 'uppercase idle tolerated');
+end;
+
 { Dispatch 纯函数：typing → composer 文本 + slash 模式切换 }
 procedure TestDispatchType;
 var
@@ -423,6 +437,7 @@ begin
   T.Test('status line timer segment (k40)', @TestStatusLineTimer);
   T.Test('turn latch (k40)', @TestTurnLatch);
   T.Test('turn active vocab + phase (k67)', @TestTurnActiveAndPhase);
+  T.Test('k76 state vocab single source', @TestK76StateVocabSingleSource);
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);

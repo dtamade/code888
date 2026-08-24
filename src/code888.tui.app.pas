@@ -556,8 +556,9 @@ begin
   end;
 end;
 
-{ K67：非终态即 turn 在飞。大小写不敏感——UI 初始化词（'idle'，
-  TuiStateInit）与 runtime 快照词（'Idle'，AgentStateToStr）两套并存 }
+{ K67：非终态即 turn 在飞。K76：UI 初始化词已并入 runtime 词表
+  （TuiStateInit 发 'Idle'，写侧单源）；大小写归一保留 = 旧档/回放的
+  永久读侧容忍（两拼写均判，不臆造第三种词） }
 function TuiTurnActive(const AState: string): Boolean;
 var
   LS: string;
@@ -588,7 +589,9 @@ begin
   Result.Composer.Active := True;
   Result.Subview := svComposer;
   Result.Mode := tmNormal;
-  Result.Status.State := 'idle';
+  { K76：写侧单源——并入 runtime 词表（AgentStateToStr 'Idle'）；
+    读侧容忍见 TuiTurnActive }
+  Result.Status.State := 'Idle';
   Result.PanelsVisible := True;
 end;
 
