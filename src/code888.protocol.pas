@@ -32,6 +32,8 @@ const
   { M8 ③: turn 强制收尾（max_steps / doom_loop） }
   EK_TURN_FINISHED        = 'turn_finished';
   EK_SESSION_STATE        = 'session_state';
+  { K92：会话跨根迁移审计（多根模型 docs/plans/multi-root-migration.md） }
+  EK_SESSION_MOVED        = 'session_moved';
   EK_WORKSPACE_CHANGED    = 'workspace_changed';
   EK_WORKSPACE_OP_FAILED  = 'workspace_op_failed';
   { M8 ①: 输入队列 —— admit / promote 双阶段事件 }
@@ -1288,6 +1290,7 @@ begin
     (Kind = EK_BUDGET_WARNING) or
     (Kind = EK_TURN_FINISHED) or
     (Kind = EK_SESSION_STATE) or
+    (Kind = EK_SESSION_MOVED) or
     (Kind = EK_WORKSPACE_CHANGED) or
     (Kind = EK_WORKSPACE_OP_FAILED) or
     (Kind = EK_USER_MESSAGE_QUEUED) or

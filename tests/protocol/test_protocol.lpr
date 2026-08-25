@@ -50,6 +50,7 @@ begin
   CheckTrue(IsStableEventKind(EK_META_COMPACTED), 'meta_compacted');
   CheckTrue(IsStableEventKind(EK_BUDGET_UPDATED), 'budget_updated');
   CheckTrue(IsStableEventKind(EK_SESSION_STATE), 'session_state');
+  CheckTrue(IsStableEventKind(EK_SESSION_MOVED), 'session_moved (K92 move)');
   CheckTrue(IsStableEventKind(EK_WORKSPACE_CHANGED), 'workspace_changed');
   CheckTrue(IsStableEventKind(EK_WORKSPACE_OP_FAILED), 'workspace_op_failed');
   CheckTrue(IsStableEventKind(EK_USER_MESSAGE_QUEUED), 'user_message_queued (M8 queue)');

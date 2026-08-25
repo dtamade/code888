@@ -168,6 +168,9 @@ type
     { K91：项目身份懒回填出口——解析方（持 IGitManager 的装配层）触碰时
       写入并落盘；幂等同值零写；K87 锁内变更+SaveMeta（meta 变更面第八入口） }
     procedure SetProjectId(const AProjectId: string);
+    { K92：Moved 审计事件（事件轨完整性纪律同 workspace_changed）——
+      MoveSession 重键后调用；RequireWritable 拒 terminated/compact }
+    procedure RecordMoved(const AFromKey, ADstRoot: string);
     property Hidden: Boolean read FHidden write SetHiddenValue;
     property PersistDir: string read FPersistDir;
     property PersistEnabled: Boolean read FPersist;
@@ -271,6 +274,15 @@ type
     function ProjectKeys: TStringArray;
     function EntryCount: Integer;
   end;
+
+{ K92：move 域操作四件套（多根弧线用户可感第一片；opencode MoveSession 锚：
+  DestinationProjectMismatch 拒跨项目 + Moved 审计事件）。
+  守卫链：空参 False / 同键幂等 True / 注册表同项目判定 / 源桶缺失 False /
+  目标碰撞 False。重键=目录 Rename 原子改写（同文件系统）+ meta Root/
+  WorkspaceKey 换新（经 Load→字段赋值→RecordMoved→SaveMeta 单咽喉）。
+  绑定中拒绝在桥层接线（K93）——域操作保持无绑定概念 }
+function MoveSession(const AHome: string; const ARegistry: TProjectRegistry;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot: string): Boolean;
 { id 路径安全：拒空、/ \ .. 与控制字符 }
 function IsValidSessionId(const AId: string): Boolean;
 procedure RequireValidSessionId(const AId, ACtx: string);
@@ -479,6 +491,72 @@ end;
 function TProjectRegistry.EntryCount: Integer;
 begin
   Result := System.Length(FPairs);
+end;
+
+{ K92：同项目判定——存在项目键 P（含全局桶''）同时登记源与目标目录键。
+  注册表未登记的目录键一律拒（诚实语义：未声明即不可达） }
+function SameProjectPair(const ARegistry: TProjectRegistry;
+  const ASrcKey, ADstKey: string): Boolean;
+var
+  Keys: TStringArray;
+  I: Integer;
+begin
+  Result := False;
+  if ARegistry = nil then
+    Exit;
+  Keys := ARegistry.ProjectKeys;
+  for I := 0 to High(Keys) do
+    if ARegistry.Contains(Keys[I], ASrcKey) and
+       ARegistry.Contains(Keys[I], ADstKey) then
+      Exit(True);
+end;
+
+function MoveSession(const AHome: string; const ARegistry: TProjectRegistry;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot: string): Boolean;
+var
+  SrcPath, DstPath, DstKey: string;
+  S: TSession;
+begin
+  Result := False;
+  if (AHome = '') or (ASrcWorkspaceKey = '') or (ASessionId = '') or
+     (ADstRoot = '') then
+    Exit;
+  DstKey := EncodeWorkspaceKey(ADstRoot);
+  if ASrcWorkspaceKey = DstKey then
+    Exit(True);   { 同键幂等：零扰动成功 }
+  if not SameProjectPair(ARegistry, ASrcWorkspaceKey, DstKey) then
+    Exit;         { 跨项目/未登记：opencode DestinationProjectMismatch 同义 }
+  SrcPath := SessionPersistPath(AHome, ASrcWorkspaceKey, ASessionId);
+  DstPath := SessionPersistPath(AHome, DstKey, ASessionId);
+  if not IsDir(SrcPath) then
+    Exit;         { 源桶缺失 }
+  if IsDir(DstPath) or Exists(DstPath) then
+    Exit;         { 目标碰撞——不覆盖不合并 }
+  { 新键首迁时父桶尚不存在：先建 sessions/<DstKey> 再 rename（否则 ENOENT） }
+  if not IsDir(PathJoin([AHome, 'sessions', DstKey])) then
+    MkdirAll(PathJoin([AHome, 'sessions', DstKey]));
+  Rename(SrcPath, DstPath);   { 原子重键（同文件系统 rename） }
+  { meta 重写 + Moved 审计事件：Load 新位→字段赋值→RecordMoved→
+    AppendEvent 内 SaveMeta 以新身份快照（单咽喉，零裸写） }
+  try
+    S := LoadSession(AHome, DstKey, ASessionId);
+    try
+      S.Root := ADstRoot;
+      S.WorkspaceKey := DstKey;
+      try
+        S.RecordMoved(ASrcWorkspaceKey, ADstRoot);
+      except
+        on E: ESessionOpFailed do
+          ;   { 审计事件 best-effort（重键已成立；同 EmitWorkspaceChanged 纪律） }
+      end;
+    finally
+      S.Free;
+    end;
+  except
+    on E: ESessionOpFailed do
+      ;   { Load/fixup 失败不回滚 rename——磁盘真态已迁移，meta 兜底可重建 }
+  end;
+  Result := True;
 end;
 
 function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;
@@ -773,6 +851,22 @@ begin
   FProjectId := AProjectId;
   if FPersist then
     SaveMeta;
+end;
+
+procedure TSession.RecordMoved(const AFromKey, ADstRoot: string);
+var
+  Ev: TEvent;
+  B: IJsonBuilder;
+begin
+  RequireWritable('RecordMoved');
+  B := JsonBuilder(160);
+  B.BeginObject;
+  B.Key('from_key'); B.Str(AFromKey);
+  B.Key('to_key'); B.Str(FWorkspaceKey);
+  B.Key('root'); B.Str(ADstRoot);
+  B.EndObject;
+  Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_SESSION_MOVED, B.ToString);
+  AppendEvent(Ev);
 end;
 
 procedure TSession.SetHiddenValue(AHidden: Boolean);

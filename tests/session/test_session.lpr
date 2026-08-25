@@ -1667,6 +1667,109 @@ begin
   end;
 end;
 
+{ K92：move 域操作四件套——守卫链（空参/同键幂等/跨项目拒/源缺失/目标碰撞）+
+  目录原子重键 + meta 重写（Root/WorkspaceKey 换新）+ Moved 审计事件。
+  opencode 锚：DestinationProjectMismatch 拒跨项目；Moved 事件轨审计 }
+procedure TestK92MoveSessionDomain;
+var
+  Home, RepoA, SubA, RepoB, CollisionDir: string;
+  Mgr: IGitManager;
+  Reg: TProjectRegistry;
+  Roots: TStringArray;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k92-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  RepoA := PathJoin2(Home, 'repoa');
+  RepoB := PathJoin2(Home, 'repob');
+  MkdirAll(RepoA, PermDirDefault);
+  MkdirAll(RepoB, PermDirDefault);
+  SubA := PathJoin2(RepoA, 'sub');
+  MkdirAll(SubA, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    CheckTrue(Mgr.InitRepository(RepoA, False) <> nil, 'repo a created');
+    CheckTrue(Mgr.InitRepository(RepoB, False) <> nil, 'repo b created');
+
+    { 双仓各一持久会话，repoA 会话带一条消息验证事件轨随迁 }
+    S := CreatePersistedSession(Home, RepoA, 'sa1');
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'x'), 'test');
+    S.Free;
+    S := CreatePersistedSession(Home, RepoB, 'sb1');
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'y'), 'test');
+    S.Free;
+
+    SetLength(Roots, 3);
+    Roots[0] := RepoA;
+    Roots[1] := SubA;
+    Roots[2] := RepoB;
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      { 守卫链：空参 / 跨项目 / 源缺失 }
+      CheckFalse(MoveSession(Home, Reg, '', 'sa1', SubA), 'empty src key');
+      CheckFalse(MoveSession(Home, Reg, EncodeWorkspaceKey(RepoA), '',
+        SubA), 'empty id');
+      CheckFalse(MoveSession(Home, Reg, EncodeWorkspaceKey(RepoA), 'sa1',
+        ''), 'empty dst root');
+      CheckFalse(MoveSession(Home, Reg, EncodeWorkspaceKey(RepoB), 'sb1',
+        SubA), 'cross project rejected');
+      CheckFalse(MoveSession(Home, Reg, EncodeWorkspaceKey(RepoA),
+        'no-such', SubA), 'missing source');
+
+      { 同键幂等：True 且零扰动 }
+      CheckTrue(MoveSession(Home, Reg, EncodeWorkspaceKey(RepoA), 'sa1',
+        RepoA), 'same key idempotent true');
+      CheckTrue(IsDir(SessionPersistPath(Home,
+        EncodeWorkspaceKey(RepoA), 'sa1')), 'idempotent path untouched');
+
+      { Happy path：repoA → subA 同项目跨目录 }
+      CheckTrue(MoveSession(Home, Reg, EncodeWorkspaceKey(RepoA), 'sa1',
+        SubA), 'move ok');
+      CheckFalse(IsDir(SessionPersistPath(Home,
+        EncodeWorkspaceKey(RepoA), 'sa1')), 'old bucket gone');
+      CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey(SubA), 'sa1',
+        M, Err), 'meta at new key: ' + Err);
+      CheckEqual(SubA, M.Root, 'meta root rewritten');
+      CheckEqual(EncodeWorkspaceKey(SubA), M.WorkspaceKey,
+        'meta workspace key rewritten');
+      { 事件轨随迁 + Moved 审计事件在尾 }
+      CheckTrue(Pos('session_moved', ReadFileText(PathJoin2(
+        SessionPersistPath(Home, EncodeWorkspaceKey(SubA), 'sa1'),
+        'events.jsonl'))) > 0, 'moved event appended');
+      S := LoadSessionById(Home, 'sa1');
+      try
+        CheckEqual(Int64(2), Int64(S.EventCount), 'events carried (+moved)');
+        CheckEqual(Int64(1), Int64(S.MessageCount), 'messages intact');
+      finally
+        S.Free;
+      end;
+
+      { 目标碰撞：预占目标桶 → False 且源保持 }
+      CollisionDir := SessionPersistPath(Home,
+        EncodeWorkspaceKey(SubA), 'cb');
+      MkdirAll(CollisionDir, PermDirDefault);
+      S := CreatePersistedSession(Home, RepoB, 'cb');
+      S.Free;
+      CheckFalse(MoveSession(Home, Reg, EncodeWorkspaceKey(RepoB), 'cb',
+        SubA), 'collision rejected');
+      CheckTrue(IsDir(SessionPersistPath(Home,
+        EncodeWorkspaceKey(RepoB), 'cb')), 'collision source untouched');
+    finally
+      Reg.Free;
+    end;
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -1718,6 +1821,7 @@ begin
   T.Test('K90 resolve project keys', @TestK90ResolveProjectKeys);
   T.Test('K91 project registry', @TestK91ProjectRegistry);
   T.Test('K91 meta project id backfill', @TestK91MetaProjectIdBackfill);
+  T.Test('K92 move session domain', @TestK92MoveSessionDomain);
   if not T.Run then
     Halt(1);
 end.
