@@ -305,6 +305,7 @@ procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
   LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
   LEffective: TPermissionProfile;
+  LForeign: TSession;
 begin
   if FSession <> nil then
     FSession.Free;
@@ -321,7 +322,25 @@ begin
   end;
   FWorkspaceNote := '';
   FWorkspaceError := '';
-  FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
+  { K94：外桶恢复回退——显式 id 不在本桶时全域扫描（LoadSessionById 跨
+    桶取 UpdatedAt 最新）；全域亦无 → 落回 OpenOrCreate 本桶创建（既有
+    attach 语义）。事件续写随会话身份落回源桶——持久身份稳定不惊移，
+    工作树/工具 cwd 仍随当前进程根 }
+  LForeign := nil;
+  if (ASessionId <> '') and
+    not SessionExists(FHome, EncodeWorkspaceKey(FRoot), ASessionId) then
+  begin
+    try
+      LForeign := LoadSessionById(FHome, ASessionId);
+    except
+      on E: ECore do
+        LForeign := nil;   { 全域无此 id → 本桶创建原语义（含坏 id 复检） }
+    end;
+  end;
+  if LForeign <> nil then
+    FSession := LForeign
+  else
+    FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
   FRuntime := TRuntime.Create;
   FRuntime.BindSession(FSession, False);
   { M13 装配一致性：config → runtime 全链路（与 cli 对齐；TUI 此前漏接，
@@ -815,22 +834,71 @@ end;
 
 function TRuntimeBridge.ListRecent: TSessionMetaArray;
 var
-  LAll: TSessionMetaArray;
-  LI, LN: Integer;
+  LAll, LBucket, LOut: TSessionMetaArray;
+  LKeys, LDirs: TStringArray;
+  LI, LN, LP, LD: Integer;
+  LCurKey: string;
+
+  { 已选出集中是否已有此 id（K94 合并去重：排序后首见 = UpdatedAt 最新） }
+  function Seen(const AId: string): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := False;
+    for I := 0 to LN - 1 do
+      if LOut[I].Id = AId then
+        Exit(True);
+  end;
+
 begin
-  { picker 数据 = 只读磁盘快照；不在飞 turn 上跑也不侵入 turn 状态 }
-  LAll := ListSessionsRecent(FHome, EncodeWorkspaceKey(FRoot), 32, False);
-  { S35：恢复列表剔除空会话（msgs=0 无恢复价值——S30 遗留产品缺陷收尾：
-    每次启动新建的空会话曾排列表首；S31 仅默认跳过，仍显示废条目）。
-    排序保持（ListSessionsRecent 已按时间排）。picker 与补全候选同源受益 }
+  { picker 数据 = 只读磁盘快照；不在飞 turn 上跑也不侵入 turn 状态。
+    K94 多根聚合投影：注册表就位且当前根隶属项目 P 且 P 登记 >1 目录 →
+    跨 P 全部目录合并最近会话（每桶取 32 → session 域单源排序 UpdatedAt
+    降序 → 同 id 去重取最新 → 剔空（S35 语义保持）→ 帽 32）；无注册表/
+    未隶属/单目录项目 → 单桶原路径零回归。帽从「先帽后滤」改「先滤后帽」：
+    合并面不比单桶少显示条目（有意为之）。恢复侧配套外桶回退见 NewBound }
+  LCurKey := EncodeWorkspaceKey(FRoot);
+  LAll := nil;
+  LDirs := nil;
+  if FRegistry <> nil then
+  begin
+    LKeys := FRegistry.ProjectKeys;
+    for LP := 0 to System.Length(LKeys) - 1 do
+      if FRegistry.Contains(LKeys[LP], LCurKey) then
+      begin
+        LDirs := FRegistry.ListDirectories(LKeys[LP]);
+        Break;
+      end;
+    if System.Length(LDirs) > 1 then
+      for LD := 0 to System.Length(LDirs) - 1 do
+      begin
+        LBucket := ListSessionsRecent(FHome, LDirs[LD], 32, False);
+        for LI := 0 to System.Length(LBucket) - 1 do
+        begin
+          System.SetLength(LAll, System.Length(LAll) + 1);
+          LAll[System.Length(LAll) - 1] := LBucket[LI];
+        end;
+      end;
+  end;
+  if System.Length(LDirs) <= 1 then
+    LAll := ListSessionsRecent(FHome, LCurKey, 32, False)
+  else
+    SortSessionsByUpdatedDesc(LAll);
+
   LN := 0;
   for LI := 0 to High(LAll) do
-    if LAll[LI].MessageCount > 0 then
+  begin
+    { S35：剔除空会话（msgs=0 无恢复价值）；K94：同 id 去重取最新 }
+    if (LAll[LI].MessageCount > 0) and not Seen(LAll[LI].Id) then
     begin
-      System.SetLength(Result, LN + 1);
-      Result[LN] := LAll[LI];
+      System.SetLength(LOut, LN + 1);
+      LOut[LN] := LAll[LI];
       Inc(LN);
     end;
+  end;
+  if System.Length(LOut) > 32 then
+    System.SetLength(LOut, 32);
+  Result := LOut;
 end;
 
 function TRuntimeBridge.DeleteSessionById(const AId: string): Boolean;

@@ -771,6 +771,110 @@ begin
   end;
 end;
 
+{ K94：跨桶聚合列表 + 外桶恢复回退——注册表就位且当前根隶属项目 P 时，
+  picker 数据跨 P 全部登记目录合并（同 id 去重取最新、UpdatedAt 降序、
+  帽 32 与单桶一致）；恢复外桶会话经 LoadSessionById 回退（OpenOrCreate
+  只查本桶，缺回退则同 id 在当前桶分叉复制），事件续写落回源桶（持久
+  身份稳定不惊移）。无注册表/单目录项目 → 单桶原路径零变化 }
+procedure TestK94AggregateForeignResume;
+var
+  Home, RepoDir, DirA, DirB: string;
+  Mgr: IGitManager;
+  Br, BrPlain: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  S: TSession;
+  Metas: TSessionMetaArray;
+  M: TSessionMeta;
+  Err: string;
+  I: Integer;
+  FA, FB, DescOK: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k94-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  RepoDir := PathJoin2(Home, 'repo');
+  DirB := PathJoin2(RepoDir, 'lab');
+  MkdirAll(DirB, PermDirDefault);
+  Mgr := NewGitManager;
+  CheckTrue(Mgr.Initialize, 'git manager init');
+  CheckTrue(Mgr.InitRepository(RepoDir, False) <> nil, 'repo created');
+  DirA := RepoDir;
+
+  { 两桶各建一带消息会话：agg-a@仓根、agg-b@lab }
+  S := OpenOrCreateSession(Home, DirA, 'agg-a');
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+  S.Free;
+  S := OpenOrCreateSession(Home, DirB, 'agg-b');
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'y'), 'test');
+  S.Free;
+
+  { 聚合投影：桥 rooted@DirB + 注册表双目录 → 两桶并集 }
+  Br := TRuntimeBridge.Create(Home, DirB);
+  try
+    Br.SetProjectRoots(Mgr, TStringArray.Create(DirA, DirB));
+    Metas := Br.ListRecent;
+    CheckEqual(Int64(2), Int64(System.Length(Metas)),
+      'aggregated across project dirs');
+    if System.Length(Metas) = 2 then
+    begin
+      { 集合并集 + 各条身份正确 }
+      FA := (Metas[0].Id = 'agg-a') or (Metas[1].Id = 'agg-a');
+      FB := (Metas[0].Id = 'agg-b') or (Metas[1].Id = 'agg-b');
+      CheckTrue(FA and FB, 'both buckets present');
+      for I := 0 to 1 do
+        if Metas[I].Id = 'agg-a' then
+          CheckEqual(DirA, Metas[I].Root, 'root kept per origin')
+        else
+          CheckEqual(DirB, Metas[I].Root, 'root kept per origin (b)');
+      { UpdatedAt 降序自洽（排序键复用 session 域单源） }
+      DescOK := True;
+      for I := 0 to High(Metas) - 1 do
+        if Metas[I].UpdatedAt < Metas[I + 1].UpdatedAt then
+          DescOK := False;
+      CheckTrue(DescOK, 'sorted desc by updated_at');
+    end;
+
+    { 外桶恢复回退：rooted@DirB 恢复本桶 agg-b 后再验 rooted@DirA 视角 }
+    Br.ResumeSession('agg-b');
+    WaitIdle(Br, Snap);
+    CheckEqual('agg-b', Snap.Id, 'same-bucket resume bound');
+  finally
+    Br.Free;
+  end;
+
+  { 无注册表对照面：单桶原路径零回归（只回本桶 agg-b） }
+  BrPlain := TRuntimeBridge.Create(Home, DirB);
+  try
+    Metas := BrPlain.ListRecent;
+    CheckEqual(Int64(1), Int64(System.Length(Metas)), 'no registry = single bucket');
+  finally
+    BrPlain.Free;
+  end;
+
+  { 外桶恢复：rooted@DirA 恢复 lab 桶的 agg-b——经 LoadSessionById 回退，
+    不在当前桶分叉；探针 turn 事件续写落回源桶 }
+  Br := TRuntimeBridge.Create(Home, DirA);
+  try
+    Br.SetProjectRoots(Mgr, TStringArray.Create(DirA, DirB));
+    Br.ResumeSession('agg-b');
+    WaitIdle(Br, Snap);
+    CheckEqual('agg-b', Snap.Id, 'foreign resume bound');
+    Br.RunRequest('k94 probe');
+    WaitIdle(Br, Snap);
+    CheckFalse(SessionExists(Home, EncodeWorkspaceKey(DirA), 'agg-b'),
+      'no fork copy in current bucket');
+    CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey(DirB), 'agg-b', M, Err),
+      'origin meta peeked: ' + Err);
+    CheckTrue(M.EventCount >= 3, 'events appended to origin bucket');
+  finally
+    Br.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -789,6 +893,7 @@ begin
   T.Test('rename bound via exit (K85)', @TestK85RenameBound);
   T.Test('rename during busy (K87)', @TestK87RenameDuringBusy);
   T.Test('bridge move session (K93)', @TestK93BridgeMoveSession);
+  T.Test('aggregate list + foreign resume (K94)', @TestK94AggregateForeignResume);
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);
   T.Test('fold persist bridge (S41)', @TestFoldPersist);

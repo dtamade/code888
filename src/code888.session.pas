@@ -302,6 +302,8 @@ function ListSessions(const AHome, AWorkspaceKey: string;
 { 对标 grok list_sessions_recent：排序后截断前 ALimit 条；ALimit<=0 等同全量 }
 function ListSessionsRecent(const AHome, AWorkspaceKey: string;
   ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray;
+{ UpdatedAt（ISO 串）降序原位排序——K94 桥跨桶聚合合并后复用单源 }
+procedure SortSessionsByUpdatedDesc(var Arr: TSessionMetaArray);
 function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
 { D23 -s：workspace-key 下有则 Load，无则 Create（不跨桶瞎扫） }
