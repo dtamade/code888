@@ -12,6 +12,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.io.intf,
+  nextpas.core.http.client.decorator,
   nextpas.core.text.conv,
   nextpas.core.time;
 
@@ -168,10 +169,11 @@ procedure AppendLLMHeader(var Arr: TLLMHttpHeaderArray; const AName, AValue: str
 function FindLLMHeader(const Arr: TLLMHttpHeaderArray; const AName: string): string;
 function EmptyLLMRequest: TLLMHttpRequest;
 function EmptyLLMResponse: TLLMHttpResponse;
-{ 解析 Retry-After / retry-after-ms → 毫秒；失败返回 -1（对标 opencode retryAfterMs） }
+{ K86：解析 Retry-After / retry-after-ms → 毫秒；失败返回 -1（对标
+  opencode retryAfterMs）。date 形式经 core TryParseHttpDateUnix }
 function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64;
-{ K74：单头值解析——ms 键直读、秒键 ×1000；负值归 0；非数 / HTTP-date
-  形式返回 -1 不臆造（date 形式 v1 不做，诚实缺口同前） }
+{ K74→K86：单头值解析——ms 键直读、秒键 ×1000；负值归 0；非数转
+  IMF-fix HTTP-date（过期归 0 立即重试）；两者皆败返回 -1 不臆造 }
 function ParseRetryAfterValueMs(const AKey, AValue: string): Int64;
 
 implementation
@@ -223,7 +225,7 @@ end;
 
 function ParseRetryAfterValueMs(const AKey, AValue: string): Int64;
 var
-  Sec: Int64;
+  Sec, U, NowU: Int64;
   Code: Integer;
 begin
   Result := -1;
@@ -231,7 +233,21 @@ begin
     Exit;
   Val(AValue, Sec, Code);
   if Code <> 0 then
+  begin
+    { K86：非数 → IMF-fix HTTP-date（K74「date 形式 v1 不做」缺口清偿，
+      经 core TryParseHttpDateUnix 纯函数）。过期归 0=立即重试（与 core
+      TryHttpParseRetryAfterMs 同语义）；未来差值毫秒（帽在 K75 层）。
+      仅秒键生效——retry-after-ms 键的 date 形式非 HTTP 标准，不臆造 }
+    if (LowerCase(AKey) = 'retry-after') and
+       TryParseHttpDateUnix(AValue, U) then
+    begin
+      NowU := DateTimeToUnix(DateTimeUtcNow);
+      if U - NowU < 0 then
+        Exit(0);
+      Result := (U - NowU) * 1000;
+    end;
     Exit;
+  end;
   if Sec < 0 then
     Sec := 0;
   if LowerCase(AKey) = 'retry-after-ms' then

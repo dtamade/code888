@@ -3829,6 +3829,26 @@ begin
   CheckEqual(Int64(0), LLMRetryBackoffMs(1, 0), 'zero base stays zero');
 end;
 
+{ K86：Retry-After HTTP-date 分支（K74「date 形式 v1 不做」缺口清偿——
+  经 core TryParseHttpDateUnix）+ 状态判定委托 core 后的回绕防御边界 }
+procedure TestK86RetryAfterDateBranch;
+begin
+  { 回绕防御：越界 Integer 转 THttpStatus(UInt16) 前拦截，不误判 }
+  CheckFalse(LLMStatusIsRetryable(-1), 'negative guarded');
+  CheckFalse(LLMStatusIsRetryable(70000), 'beyond UInt16 guarded');
+
+  { date 形式：过去时刻 → 0（立即重试，与 core 过期归零同语义）；
+    未来远期 → 正数毫秒（transport 层不帽，帽在 K75 ClampHintMs 层） }
+  CheckEqual(Int64(0), ParseRetryAfterValueMs('retry-after',
+    'Sun, 06 Nov 1994 08:49:37 GMT'), 'past date = 0 immediate');
+  CheckTrue(ParseRetryAfterValueMs('retry-after',
+    'Fri, 01 Jan 2100 00:00:00 GMT') > 0, 'future date positive ms');
+
+  { 非数非 date 语义保持 -1 不臆造 }
+  CheckEqual(Int64(-1), ParseRetryAfterValueMs('retry-after', 'soon'),
+    'garbage stays -1');
+end;
+
 { K70②openai：发起失败×2 → 第 3 次成功流——自动重试后完整收束 }
 procedure TestK70FlakyRetriesOpenai;
 var
@@ -4374,6 +4394,7 @@ begin
   T.Test('K69 live sse break anthropic sdkError', @TestK69LiveSseBreakAnthropic);
   T.Test('K69 clean eof still graceful', @TestK69CleanEofStillGraceful);
   T.Test('K70 retry pure fns', @TestK70RetryPureFns);
+  T.Test('K86 retry-after date branch', @TestK86RetryAfterDateBranch);
   T.Test('K70 flaky retries openai', @TestK70FlakyRetriesOpenai);
   T.Test('K70 flaky retries anthropic', @TestK70FlakyRetriesAnthropic);
   T.Test('K70 status 429 retries openai', @TestK70Status429RetriesOpenai);

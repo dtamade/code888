@@ -12,6 +12,8 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.agent.resilience,
+  nextpas.core.http.base,
+  nextpas.core.http.client.decorator,
   nextpas.core.text.conv,
   code888.protocol;
 
@@ -332,8 +334,12 @@ end;
 
 function LLMStatusIsRetryable(AStatus: Integer): Boolean;
 begin
-  Result := (AStatus = 429) or
-    ((AStatus >= 500) and (AStatus <= 599));
+  { K86 单源：委托 core HttpStatusIsRetryable（decorator 导出面）——
+    消除双实现漂移（原手写 429+5xx 与 core 同语义）。回绕防御：
+    越界 Integer 转 THttpStatus(UInt16) 前拦截，负值/大值恒终结 }
+  if (AStatus < 0) or (AStatus > High(THttpStatus)) then
+    Exit(False);
+  Result := HttpStatusIsRetryable(THttpStatus(AStatus));
 end;
 
 const
