@@ -448,6 +448,93 @@ begin
   end;
 end;
 
+{ K93：桥 move 出口——注册表装配入口 + 守卫链（空参/未装配 fail-closed/
+  绑定中 v1 拒绝）+ 域操作分流；尾斜杠输入经规整后落域。
+  opencode dialog-move-session 锚（同项目目录迁移、跨项目拒） }
+procedure TestK93BridgeMoveSession;
+var
+  Home, BaseDir, RepoA, RepoB, SubA: string;
+  Mgr: IGitManager;
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+  BoundId: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k93-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  BaseDir := PathJoin2(Home, 'ws');
+  RepoA := PathJoin2(BaseDir, 'repoa');
+  SubA := PathJoin2(RepoA, 'sub');
+  RepoB := PathJoin2(BaseDir, 'repob');
+  MkdirAll(RepoA, PermDirDefault);
+  MkdirAll(RepoB, PermDirDefault);
+  Mgr := NewGitManager;
+  CheckTrue(Mgr.Initialize, 'git manager init');
+  CheckTrue(Mgr.InitRepository(RepoA, False) <> nil, 'repo a created');
+  CheckTrue(Mgr.InitRepository(RepoB, False) <> nil, 'repo b created');
+
+  { a) 未装配注册表 → fail-closed False（无 move 能力不误动磁盘） }
+  Br := TRuntimeBridge.Create(Home, '/ws/k93plain');
+  try
+    CheckFalse(Br.MoveSessionById('x', EncodeWorkspaceKey('/ws/k93plain'), '/tmp'),
+      'no registry fails closed');
+
+    { b) 空参拒绝 }
+    Br.SetProjectRoots(Mgr, TStringArray.Create('/ws/k93plain', '/ws/k93other'));
+    CheckFalse(Br.MoveSessionById('', 'k', '/tmp'), 'empty id rejected');
+    CheckFalse(Br.MoveSessionById('x', '', '/tmp'), 'empty key rejected');
+    CheckFalse(Br.MoveSessionById('x', 'k', ''), 'empty dst rejected');
+
+    { c) 绑定中会话 v1 拒绝——append 句柄随目录迁移断持久化 }
+    Br.PollSnapshot(Snap);
+    BoundId := Snap.Id;
+    CheckTrue(BoundId <> '', 'session bound');
+    CheckFalse(Br.MoveSessionById(BoundId,
+      EncodeWorkspaceKey('/ws/k93plain'), '/ws/k93other'),
+      'bound session rejected');
+
+    { d) happy path（非 git 目录同属全局桶）+ 尾斜杠输入规整：
+      会话建于 k93plain 桶 → 迁往 k93other 桶，旧桶消失新桶 meta 重写 }
+    S := OpenOrCreateSession(Home, '/ws/k93plain', 'mv1');
+    S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+    S.Free;
+    CheckTrue(Br.MoveSessionById('mv1',
+      EncodeWorkspaceKey('/ws/k93plain'), '/ws/k93other/'),
+      'move across registered dirs (trailing sep normalized)');
+    CheckFalse(IsDir(SessionPersistPath(Home,
+      EncodeWorkspaceKey('/ws/k93plain'), 'mv1')), 'old bucket gone');
+    CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey('/ws/k93other'),
+      'mv1', M, Err), 'meta peeked at new bucket: ' + Err);
+    CheckEqual('/ws/k93other', M.Root, 'meta root rewritten');
+  finally
+    Br.Free;
+  end;
+
+  { e) 跨项目拒绝——源登记于 repoA 子目录，dst=repoB 与源无共同项目键；
+    源桶保持原位（opencode DestinationProjectMismatch 同义） }
+  MkdirAll(SubA, PermDirDefault);
+  Br := TRuntimeBridge.Create(Home, SubA);
+  try
+    Br.SetProjectRoots(Mgr, TStringArray.Create(SubA));
+    S := OpenOrCreateSession(Home, SubA, 'mvx');
+    S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+    S.Free;
+    CheckFalse(Br.MoveSessionById('mvx', EncodeWorkspaceKey(SubA), RepoB),
+      'cross project rejected');
+    CheckTrue(IsDir(SessionPersistPath(Home, EncodeWorkspaceKey(SubA), 'mvx')),
+      'source intact after reject');
+  finally
+    Br.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { 8) /new：新建会话——换绑后镜像为新 id 且内容为空（S36） }
 procedure TestNewSession;
 var
@@ -701,6 +788,7 @@ begin
   T.Test('picker list', @TestListRecent);
   T.Test('rename bound via exit (K85)', @TestK85RenameBound);
   T.Test('rename during busy (K87)', @TestK87RenameDuringBusy);
+  T.Test('bridge move session (K93)', @TestK93BridgeMoveSession);
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);
   T.Test('fold persist bridge (S41)', @TestFoldPersist);

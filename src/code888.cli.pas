@@ -124,7 +124,7 @@ begin
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
     'render_mermaid', 'status_line', 'status_line_items',
-    'clipboard');
+    'session.project_roots', 'clipboard');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
@@ -160,9 +160,11 @@ begin
       R.Max := 3600000;
     end
     else if (Keys[I] = 'tools.exec_allowlist') or
-            (Keys[I] = 'tools.net_allowed_domains') then
+            (Keys[I] = 'tools.net_allowed_domains') or
+            (Keys[I] = 'session.project_roots') then
     begin
-      { S12: config 白名单键通道——Exec 命令主名 / Net 域名数组 }
+      { S12: config 白名单键通道——Exec 命令主名 / Net 域名数组;
+        K93: 多根迁移候选目录登记（launch 装配消费） }
       R := SchemaRule(Keys[I], cvStrArray);
     end
     else if Keys[I] = 'render_mermaid' then

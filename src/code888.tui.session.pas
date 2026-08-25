@@ -74,6 +74,12 @@ type
     （瞬态提示、保持输入态可重试）。loop 注入桥实现；守卫同 delete }
   TPickerRenameFn = function(const ASessionId, ANewTitle: string): Boolean of object;
 
+  { K93：picker 跨根迁移回调——收 (Id, WorkspaceKey, DstRoot) 三元组；
+    True=成功（行移出本桶列表），False=失败（瞬态提示、保持输入态可重试）。
+    路径规整归桥层单点 }
+  TPickerMoveFn = function(const ASessionId, AWorkspaceKey,
+    ADstRoot: string): Boolean of object;
+
 { S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
   RecentTools = 由后往前扫描消息里 tool_use 的工具名，去重 ≤ kMaxRecentTools 个；
   Subagents = run_agent 调用配对 tool_result（S32）。 }
@@ -190,6 +196,12 @@ type
     FRenameTarget: Integer;   { FRecentFiltered 下标 }
     FRenameFailHint: Boolean;
     FOnPickerRename: TPickerRenameFn;
+    { K93：picker 跨根迁移子模态（opencode dialog-move-session 锚；与
+      rename 模态互斥共用单行编辑器——键路先到先消费结构保证不同时活动） }
+    FMoveMode: Boolean;
+    FMoveTarget: Integer;     { FRecentMetas 下标 }
+    FMoveFailHint: Boolean;
+    FOnPickerMove: TPickerMoveFn;
     FDeleteArmSel: Integer;   { 刀 62：武装中的 filtered 下标；-1 = 未武装 }
     FDeleteFailHint: Boolean; { 刀 62：删除失败瞬态提示（下一键清除） }
     { 刀 50：复制结果瞬态 hint（状态行前插段；FCopyHintUntil = NowSeconds
@@ -445,6 +457,10 @@ type
     procedure BeginPickerRename;
     procedure EndPickerRename;
     procedure SubmitPickerRename;
+    { K93：picker 迁移子模态三段——进入（预填当前物理根）/退出/提交 }
+    procedure BeginPickerMove;
+    procedure EndPickerMove;
+    procedure SubmitPickerMove;
     { S33 自动补全数据注入（loop 经桥；只读镜像） }
     procedure SetCompletionDirs(const ABase: string; const ADirs: TDirEntryArray);
     procedure SetCompletionSessions(const ASessions: TSessionMetaArray);
@@ -464,6 +480,11 @@ type
     { K84：重命名子模态探针（门测直测面） }
     property PickerRenameMode: Boolean read FRenameMode;
     function PickerRenameText: string;
+    { K93：picker 迁移回调注入（nil = 无迁移能力，Ctrl+O 忽略） }
+    property OnPickerMove: TPickerMoveFn read FOnPickerMove write FOnPickerMove;
+    { K93：迁移子模态探针（门测直测面） }
+    property PickerMoveMode: Boolean read FMoveMode;
+    function PickerMoveText: string;
     { 刀 62：picker 视口滚动顶（显示行序，含组头；门测断言滚动跟随） }
     property RecentScrollTop: Integer read FRecentScrollTop;
     { 刀 50：当前复制反馈 hint（'' = 无；渲染前插状态行，slmOff 除外） }
@@ -543,6 +564,10 @@ begin
   FRenameMode := False;
   FRenameTarget := -1;
   FRenameFailHint := False;
+  { K93：move 子模态初值（编辑器与 rename 共用实例，模态互斥） }
+  FMoveMode := False;
+  FMoveTarget := -1;
+  FMoveFailHint := False;
   FRenameEditor := TInputEditor.NewWithMaxLines(1)
     .WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface))
     as IInputEditor;
@@ -1477,9 +1502,10 @@ begin
     (ALayout.Scrollback.Width - LBoxW) div 2;  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
   if LY < ALayout.Scrollback.Y then
     LY := ALayout.Scrollback.Y;
-  { 标题行四态：重命名输入 / 武装确认 / 失败瞬态 / 常规（过滤 + 计数 i/n）
-    ——锚 opencode 两段式删除「press again to confirm」+ DialogSessionRename；
-    K84 失败瞬态并显输入行尾（保持模式可改后重试） }
+  { 标题行态：重命名输入 / 迁移输入 / 武装确认 / 失败瞬态 / 常规（过滤 +
+    计数 i/n）——锚 opencode 两段式删除「press again to confirm」+
+    DialogSessionRename + dialog-move-session；失败瞬态并显输入行尾
+    （保持模式可改后重试） }
   if FRenameMode and (FRenameTarget >= 0) and
     (FRenameTarget < System.Length(FRecentMetas)) then
   begin
@@ -1488,6 +1514,16 @@ begin
     else
       LTitle := ' rename ';
     LTitle := LTitle + FRecentMetas[FRenameTarget].Id + ': ' +
+      string(FRenameEditor.Content) + '_';
+  end
+  else if FMoveMode and (FMoveTarget >= 0) and
+    (FMoveTarget < System.Length(FRecentMetas)) then
+  begin
+    if FMoveFailHint then
+      LTitle := ' move failed '
+    else
+      LTitle := ' move to dir ';
+    LTitle := LTitle + FRecentMetas[FMoveTarget].Id + ': ' +
       string(FRenameEditor.Content) + '_';
   end
   else if (FDeleteArmSel >= 0) and
@@ -1858,7 +1894,72 @@ begin
   PickerEnsureVisible;
 end;
 
+{ K93：进入迁移子模态——预填选中项当前物理根（改尾即得目标域；
+  opencode dialog-move-session 预填语义对应）；无能力或无效选中忽略 }
+procedure TuiSession.BeginPickerMove;
+begin
+  if (FState.RecentSel < 0) or
+    (FState.RecentSel >= System.Length(FRecentFiltered)) then
+    Exit;
+  if FOnPickerMove = nil then
+    Exit;
+  FMoveTarget := FRecentFiltered[FState.RecentSel];
+  FMoveMode := True;
+  FMoveFailHint := False;
+  FRenameEditor.ReplaceContent(
+    FRecentMetas[FMoveTarget].Root,
+    System.Length(FRecentMetas[FMoveTarget].Root));
+end;
+
+procedure TuiSession.EndPickerMove;
+begin
+  FMoveMode := False;
+  FMoveTarget := -1;
+  FMoveFailHint := False;
+end;
+
+{ K93：提交——dst 与当前 Root 相同 → 幂等温和退出零回调（域层同键幂等
+  的 UI 镜像，防误删行）；空 dst 温和拒保持输入态；回调 True 行移出本桶
+  镜像即时可见 + 退出；False 瞬态提示保持模式可改后重试 }
+procedure TuiSession.SubmitPickerMove;
+var
+  LDst, LCur: string;
+  LI: Integer;
+begin
+  if (not FMoveMode) or (FMoveTarget < 0) or
+    (FMoveTarget >= System.Length(FRecentMetas)) then
+    Exit;
+  LCur := FRecentMetas[FMoveTarget].Root;
+  LDst := string(FRenameEditor.Content);
+  if LDst = LCur then
+  begin
+    EndPickerMove;   { 同根幂等：直接退出零打扰 }
+    Exit;
+  end;
+  if LDst = '' then
+    Exit;   { 空目标不提交（预填保证非空起点，清空=用户误操作） }
+  if not FOnPickerMove(FRecentMetas[FMoveTarget].Id,
+    FRecentMetas[FMoveTarget].WorkspaceKey, LDst) then
+  begin
+    FMoveFailHint := True;
+    Exit;
+  end;
+  { 成功：条目已迁出本桶——从镜像移除并重过滤（选择越界回落由
+    RebuildPickerFilter 收敛） }
+  for LI := FMoveTarget to System.Length(FRecentMetas) - 2 do
+    FRecentMetas[LI] := FRecentMetas[LI + 1];
+  System.SetLength(FRecentMetas, System.Length(FRecentMetas) - 1);
+  EndPickerMove;
+  RebuildPickerFilter;
+  PickerEnsureVisible;
+end;
+
 function TuiSession.PickerRenameText: string;
+begin
+  Result := string(FRenameEditor.Content);
+end;
+
+function TuiSession.PickerMoveText: string;
 begin
   Result := string(FRenameEditor.Content);
 end;
@@ -2692,6 +2793,25 @@ begin
     end;
     Exit(1);
   end;
+  { K93：迁移子模态键路——与重命名同构（Esc 取消 / Enter 提交 / 其余全交
+    编辑器）；模态互斥由键路顺序保证（rename 块先行吞键） }
+  if FMoveMode then
+  begin
+    case AEv.Code of
+      kcEsc: EndPickerMove;
+      kcEnter:
+        begin
+          FDeleteArmSel := -1;
+          SubmitPickerMove;
+        end;
+      kcChar:
+        if not (kmCtrl in AEv.Modifiers) then
+          FRenameEditor.HandleKey(AEv);
+      kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
+        FRenameEditor.HandleKey(AEv);
+    end;
+    Exit(1);
+  end;
   { S24 会话 picker：↑↓ 选会话 / Home/End 跳首尾（K62）/ Ctrl+D 两段式删除
     （K62，锚 opencode press-again-to-confirm）/ Enter 恢复选中 / Esc 关闭 }
   if FState.RecentOpen then
@@ -2746,11 +2866,15 @@ begin
           if kmCtrl in AEv.Modifiers then
           begin
             { K62：Ctrl+D 两段式删除；K84：Ctrl+R 重命名子模态；
-              其余 Ctrl 组合忽略（不进过滤串） }
+              K93：Ctrl+O 跨根迁移子模态（Ctrl+M 字节 13 与 Enter 同源
+              物理不可达——core ParseSingleByte 10/13→kcEnter）；其余
+              Ctrl 组合忽略（不进过滤串） }
             if AEv.Ch = Ord('d') then
               HandlePickerDelete
             else if AEv.Ch = Ord('r') then
-              BeginPickerRename;
+              BeginPickerRename
+            else if AEv.Ch = Ord('o') then
+              BeginPickerMove;
           end
           else if AEv.Ch >= 32 then
           begin

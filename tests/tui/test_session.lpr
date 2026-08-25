@@ -3931,6 +3931,121 @@ begin
   end;
 end;
 
+{ K93：picker move 子模态——Ctrl+O 进（预填选中项当前物理根）→ 编辑 →
+  Enter 提交回调收 (Id, WorkspaceKey, DstRoot) 三元组且列表行即时移除；
+  Esc 取消零回调；失败瞬态提示保持模式可重试；同根幂等退出零回调。
+  opencode dialog-move-session 锚（同项目目录迁移）。键位注记：Ctrl+M
+  字节 13 与 Enter 同源（core ParseSingleByte 10/13→kcEnter）物理不可达，
+  O=单字节空闲且无流控语义 }
+type
+  TK93MoveCapture = class
+  public
+    Id, WKey, Dst: string;
+    Calls: Integer;
+    Ret: Boolean;
+    function Move(const AId, AWorkspaceKey, ADstRoot: string): Boolean;
+  end;
+
+function TK93MoveCapture.Move(const AId, AWorkspaceKey, ADstRoot: string): Boolean;
+begin
+  Inc(Calls);
+  Id := AId;
+  WKey := AWorkspaceKey;
+  Dst := ADstRoot;
+  Result := Ret;
+end;
+
+procedure TestK93PickerMoveModal;
+var
+  Sess: TuiSession;
+  Metas: TSessionMetaArray;
+  Fx: array[0..3] of TTuiEffect;
+  Cap: TK93MoveCapture;
+  B: TBuffer;
+  LI: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TK93MoveCapture.Create;
+  try
+    SetLength(Metas, 2);
+    Metas[0].Id := 's1';
+    Metas[0].Title := 'first';
+    Metas[0].Root := '/tmp/k93/lab';
+    Metas[0].WorkspaceKey := 'lab-key';
+    Metas[0].MessageCount := 3;
+    Metas[1].Id := 's2';
+    Metas[1].Title := 'second';
+    Metas[1].MessageCount := 1;
+    Sess.SetRecentPicker(Metas, '2026-08-25T00:00:00Z');
+    Sess.OnPickerMove := @Cap.Move;
+    Cap.Ret := True;
+
+    { Ctrl+O 进 move 子模态，编辑器预填选中项当前物理根 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.PickerMoveMode, 'move mode on');
+    CheckEqual('/tmp/k93/lab', Sess.PickerMoveText, 'prefilled root');
+
+    { 跳尾去尾段改写 + Enter 提交——回调收三元组，模式退出 }
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    for LI := 1 to 3 do
+      Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+    CheckEqual('/tmp/k93/', Sess.PickerMoveText, 'tail trimmed');
+    Sess.ApplyEvent(KeyCharEvent(Ord('m'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('i'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+    CheckEqual('/tmp/k93/main', Sess.PickerMoveText, 'edited dst');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckFalse(Sess.PickerMoveMode, 'mode off after submit');
+    CheckEqual(Int64(1), Int64(Cap.Calls), 'one callback call');
+    CheckEqual('s1', Cap.Id, 'callback id');
+    CheckEqual('lab-key', Cap.WKey, 'callback workspace key');
+    CheckEqual('/tmp/k93/main', Cap.Dst, 'callback dst root');
+
+    { 成功后行从镜像移除：渲染不再含被移条目题，其余条目保留 }
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    CheckFalse(AnyRowHas(B, 'first'), 'moved row removed from list');
+    CheckTrue(AnyRowHas(B, 'second'), 'other row kept');
+    B.Free;
+
+    { Esc 取消——无回调调用 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.PickerMoveMode, 'mode re-entered on remaining row');
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckFalse(Sess.PickerMoveMode, 'esc cancels');
+    CheckEqual(Int64(1), Int64(Cap.Calls), 'no callback on cancel');
+
+    { 失败路径：改 dst 后提交、回调 False → 瞬态提示渲染 + 保持输入态可重试 }
+    Cap.Ret := False;
+    Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.PickerMoveMode, 'stays in mode on failure');
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    CheckTrue(AnyRowHas(B, 'move'), 'fail hint rendered');
+    B.Free;
+
+    { 同根幂等：dst 与当前 Root 相同（含空 Root 预填直提）→ 温和退出零回调，
+      行保留——域层同键幂等的 UI 镜像 }
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.PickerMoveMode, 'mode entered for idempotent case');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckFalse(Sess.PickerMoveMode, 'same-root exits quietly');
+    CheckEqual(Int64(2), Int64(Cap.Calls), 'no callback on same-root');
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    CheckTrue(AnyRowHas(B, 'second'), 'row kept on same-root exit');
+    B.Free;
+  finally
+    Sess.Free;
+    Cap.Free;
+  end;
+end;
+
 { 刀 50：超上限取消——模态拷贝整条消息（超限的现实触发面：鼠标选区受
   视口宽×可见行约束天然小，整消息拷贝才可能 >kOsc52MaxBytes）→ sink 不
   调用、状态行反馈取消原因（用户以为已复制实则没有，必须可见）。 }
@@ -4385,6 +4500,7 @@ begin
   T.Test('retry note status line (K83)', @TestK83RetryNoteStatusLine);
   T.Test('preview countdown (K88)', @TestK88PreviewCountdown);
   T.Test('picker rename modal (K84)', @TestK84PickerRename);
+  T.Test('picker move modal (K93)', @TestK93PickerMoveModal);
   T.Test('copy hint cap exceeded (K50)', @TestCopyHintCapExceeded);
   T.Test('copy hint silent cases (K50)', @TestCopyHintSilentCases);
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);

@@ -34,7 +34,9 @@ function ConfirmTrustedProfile(const AProfile: TPermissionProfile;
 implementation
 
 uses
+  nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.git,
   nextpas.core.io,
   nextpas.core.text.conv,
   nextpas.core.tui.app,
@@ -72,6 +74,21 @@ var
   Lp: TuiAppLoop;
   LO: TTerminalOptions;
   OrigP, ProfileP: TPermissionProfile;
+  GM: IGitManager;
+  LRepo: string;
+  LRoots, LRootsCfg: TStringArray;
+  LN, LI: Integer;
+
+  { K93：候选根追加（去重交给 TProjectRegistry 构建期） }
+  procedure AddRoot(const R: string);
+  begin
+    if R = '' then
+      Exit;
+    System.SetLength(LRoots, LN + 1);
+    LRoots[LN] := R;
+    Inc(LN);
+  end;
+
 begin
   Th := TuiThemeBuild(AThemeId);
   Sess := TuiSession.Create(Th);
@@ -106,8 +123,28 @@ begin
   else
     ProfileP := OrigP;
   Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, ProfileP);
+  { K93：多根注册表装配——cwd + 其 git 仓根（同仓跨目录迁移开箱即用）
+    + config `session.project_roots` 显式登记（tools.exec_allowlist 同款
+    数组键通道）。管理器初始化失败 → 不装配（move fail-closed，TUI 照常） }
+  GM := NewGitManager;
+  if GM.Initialize then
+  begin
+    LN := 0;
+    SetLength(LRoots, 0);
+    AddRoot(GetCwd);
+    LRepo := GM.DiscoverRepository(GetCwd);
+    AddRoot(LRepo);
+    if ACfg <> nil then
+    begin
+      LRootsCfg := ACfg.GetStrArray('session.project_roots');
+      for LI := 0 to System.Length(LRootsCfg) - 1 do
+        AddRoot(LRootsCfg[LI]);
+    end;
+    Br.SetProjectRoots(GM, LRoots);
+  end;
   Sess.OnPickerDelete := @Br.DeleteSessionById;   { 刀 62 两段式删除出口 }
   Sess.OnPickerRename := @Br.RenameSessionById;   { K84 重命名子模态出口 }
+  Sess.OnPickerMove := @Br.MoveSessionById;       { K93 跨根迁移子模态出口 }
   try
     Lp := TuiAppLoop.Create(Sess, Br, Th);
     try

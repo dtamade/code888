@@ -22,6 +22,8 @@ uses
   nextpas.core.thread,
   nextpas.core.fs,
   nextpas.core.fs.dir,
+  nextpas.core.fs.path,
+  nextpas.core.git.intf,
   nextpas.core.errors,
   nextpas.core.encoding,
   nextpas.core.exception,
@@ -102,6 +104,9 @@ type
     { S41 折叠持久化：当前绑定会话的折叠 Id 缓存（NewBound 读一次 +
       保存后同步；loop 经 TakeFoldIds 拉取、经 SaveUiFoldState 写回） }
     FUiFoldIds: TuiFoldIdArray;
+    { K93：多根项目注册表（launch 装配一次；构建后只读=无锁安全；
+      nil=未装配 → move fail-closed False） }
+    FRegistry: TProjectRegistry;
     procedure NewBound(const ASessionId: string);
     procedure LoadUiFoldCache;
     procedure SetMirror;
@@ -145,6 +150,13 @@ type
     { K84/K85：picker 重命名出口——当前绑定会话经 runtime SetSessionTitle
       （非 busy 前提），其余磁盘 meta 改写；守卫链同 delete }
     function RenameSessionById(const AId, ANewTitle: string): Boolean;
+    { K93：多根注册表装配（launch 启动时一次；构建期解析后只读）。
+      未装配时 MoveSessionById fail-closed False }
+    procedure SetProjectRoots(const AMgr: IGitManager; const ARoots: TStringArray);
+    { K93：picker 跨根迁移出口——绑定中会话 v1 拒绝（append 句柄随目录
+      迁移断持久化）、busy/空参拒绝、未装配注册表 fail-closed；
+      其余走 code888.session.MoveSession 域操作（同项目守卫+原子重键） }
+    function MoveSessionById(const ASrcId, ASrcKey, ADstRoot: string): Boolean;
     { S41 折叠持久化：当前绑定会话的折叠 Id 集（取回；NewBound 读一次缓存） }
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
@@ -284,6 +296,7 @@ begin
   end;
   FWs.Free;
   FSession.Free;
+  FRegistry.Free;
   inherited Destroy;
 end;
 
@@ -853,6 +866,48 @@ begin
     Exit(True);
   end;
   Result := RenameSession(FHome, EncodeWorkspaceKey(FRoot), AId, ANewTitle);
+end;
+
+{ K93：迁移目标路径规整单点——trim → 绝对化（相对输入按进程 cwd 展开）
+  → 去尾分隔符（根 '/' 除外）。未登记路径由注册表 Contains 守卫拒收 }
+function NormalizeMoveDstRoot(const APath: string): string;
+begin
+  Result := FsPathAbs(Trim(APath));
+  if System.Length(Result) > 1 then
+    Result := FsPathTrimSep(Result);
+end;
+
+{ K93：多根注册表装配——launch 启动时一次；TProjectRegistry 构建期完成
+  解析+去重、构建后只读，替换语义允许测试重装 }
+procedure TRuntimeBridge.SetProjectRoots(const AMgr: IGitManager;
+  const ARoots: TStringArray);
+begin
+  FRegistry.Free;
+  FRegistry := nil;
+  FRegistry := TProjectRegistry.Create(AMgr, ARoots);
+end;
+
+function TRuntimeBridge.MoveSessionById(const ASrcId, ASrcKey,
+  ADstRoot: string): Boolean;
+var
+  G: ILockGuard;
+begin
+  { 守卫链：空参 / 未装配注册表 fail-closed / 绑定中 v1 拒绝（append 句柄
+    随目录迁移断持久化）/ turn 中拒绝（非绑定会话无在飞 turn，此守卫为
+    纵深防御，与 DeleteSessionById 同构）；其余走域操作 }
+  Result := False;
+  if (ASrcId = '') or (ASrcKey = '') or (ADstRoot = '') then
+    Exit;
+  if FRegistry = nil then
+    Exit;
+  if (FRuntime <> nil) and (ASrcId = FRuntime.CurrentSessionId) then
+    Exit;
+  G := FLock.Lock;
+  if FBusy then
+    Exit;
+  G := nil;
+  Result := MoveSession(FHome, FRegistry, ASrcKey, ASrcId,
+    NormalizeMoveDstRoot(ADstRoot));
 end;
 
 { S41 折叠持久化取回：当前绑定会话的折叠 Id 集（NewBound 读一次缓存；
