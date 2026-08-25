@@ -1283,6 +1283,37 @@ begin
   end;
 end;
 
+{ K84：会话重命名磁盘路径——meta title 原子改写（picker rename 出口）。
+  守卫：不存在/空题/危险 Id 拒；同名幂等成功；改名不动 UpdatedAt
+  （修改标题≠新活动，时间分组不跳动——最小惊讶取舍，opencode 行为对照） }
+procedure TestK84RenameSessionDisk;
+var
+  Home, WKey: string;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ren-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ren');
+  S := CreatePersistedSession(Home, '/ws/ren', 'ren1');
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+  S.Free;
+
+  CheckTrue(RenameSession(Home, WKey, 'ren1', '新标题'), 'rename ok');
+  CheckTrue(TryPeekSessionMeta(Home, WKey, 'ren1', M, Err), 'peek after rename');
+  CheckEqual('新标题', M.Title, 'title persisted');
+
+  CheckTrue(RenameSession(Home, WKey, 'ren1', '新标题'), 'same title idempotent');
+  CheckFalse(RenameSession(Home, WKey, 'nope', 'x'), 'missing session false');
+  CheckFalse(RenameSession(Home, WKey, 'ren1', ''), 'blank title false');
+  CheckFalse(RenameSession(Home, WKey, '../evil', 'x'), 'dangerous id false');
+
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 procedure TestBlankLinesInEventsSkipped;
 var
   Home, WKey, EvPath: string;
@@ -1355,6 +1386,7 @@ begin
   T.Test('D19 bind persists into meta list/fallback', @TestBindPersistInMeta);
   T.Test('FUNC hidden filtered from list', @TestHiddenFilteredFromList);
   T.Test('FUNC DeleteSession removes dir', @TestDeleteSessionRemovesDir);
+  T.Test('K84 rename session disk', @TestK84RenameSessionDisk);
   T.Test('EDGE blank lines in events skipped', @TestBlankLinesInEventsSkipped);
   if not T.Run then
     Halt(1);

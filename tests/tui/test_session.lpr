@@ -3805,6 +3805,89 @@ begin
   end;
 end;
 
+{ K84：picker 重命名——Ctrl+R 进子模态（编辑器预填当前题）→ 编辑 →
+  Enter 提交回调收 (Id, 新题) 且列表即时刷新；Esc 取消；失败瞬态提示
+  保持模式。opencode DialogSessionRename 锚（预填+confirm/cancel） }
+type
+  TK84RenameCapture = class
+  public
+    Id, Title: string;
+    Calls: Integer;
+    Ret: Boolean;
+    function Rename(const AId, ANewTitle: string): Boolean;
+  end;
+
+function TK84RenameCapture.Rename(const AId, ANewTitle: string): Boolean;
+begin
+  Inc(Calls);
+  Id := AId;
+  Title := ANewTitle;
+  Result := Ret;
+end;
+
+procedure TestK84PickerRename;
+var
+  Sess: TuiSession;
+  Metas: TSessionMetaArray;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  Cap: TK84RenameCapture;
+  B: TBuffer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Cap := TK84RenameCapture.Create;
+  try
+    SetLength(Metas, 2);
+    Metas[0].Id := 's1';
+    Metas[0].Title := 'first';
+    Metas[0].MessageCount := 3;
+    Metas[1].Id := 's2';
+    Metas[1].Title := 'second';
+    Metas[1].MessageCount := 1;
+    Sess.SetRecentPicker(Metas, '2026-08-25T00:00:00Z');
+    Sess.OnPickerRename := @Cap.Rename;
+    Cap.Ret := True;
+
+    { Ctrl+R 进 rename 子模态，编辑器预填选中项当前题 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('r'), [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.PickerRenameMode, 'rename mode on');
+    CheckEqual('first', Sess.PickerRenameText, 'prefilled title');
+
+    { End 跳尾 + 追加字符 + Enter 提交——回调收 (s1, first!)，
+      列表镜像即时更新，模式退出 }
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('!'), []).Key, Fx);
+    CheckEqual('first!', Sess.PickerRenameText, 'edited text');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckFalse(Sess.PickerRenameMode, 'mode off after submit');
+    CheckEqual(Int64(1), Int64(Cap.Calls), 'one callback call');
+    CheckEqual('s1', Cap.Id, 'callback id');
+    CheckEqual('first!', Cap.Title, 'callback new title');
+
+    { Esc 取消——无回调调用 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('r'), [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.PickerRenameMode, 'mode re-entered');
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckFalse(Sess.PickerRenameMode, 'esc cancels');
+    CheckEqual(Int64(1), Int64(Cap.Calls), 'no callback on cancel');
+
+    { 失败路径：改题后提交、回调 False → 瞬态提示渲染 + 保持输入态可重试 }
+    Cap.Ret := False;
+    Sess.ApplyEvent(KeyCharEvent(Ord('r'), [kmCtrl]).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('?'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.PickerRenameMode, 'stays in mode on failure');
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    CheckTrue(AnyRowHas(B, 'rename'), 'fail hint rendered');
+    B.Free;
+  finally
+    Sess.Free;
+    Cap.Free;
+  end;
+end;
+
 { 刀 50：超上限取消——模态拷贝整条消息（超限的现实触发面：鼠标选区受
   视口宽×可见行约束天然小，整消息拷贝才可能 >kOsc52MaxBytes）→ sink 不
   调用、状态行反馈取消原因（用户以为已复制实则没有，必须可见）。 }
@@ -4257,6 +4340,7 @@ begin
   T.Test('unmapped rows no ghost selection (K49)', @TestUnmappedRowsNoGhostSelection);
   T.Test('copy hint selection emit (K50)', @TestCopyHintSelectionEmit);
   T.Test('retry note status line (K83)', @TestK83RetryNoteStatusLine);
+  T.Test('picker rename modal (K84)', @TestK84PickerRename);
   T.Test('copy hint cap exceeded (K50)', @TestCopyHintCapExceeded);
   T.Test('copy hint silent cases (K50)', @TestCopyHintSilentCases);
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);

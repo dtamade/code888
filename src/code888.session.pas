@@ -243,6 +243,11 @@ function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: strin
 { 只读 meta，不重放 events（列表/探针） }
 function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string;
   out M: TSessionMeta; out Err: string): Boolean;
+{ K84：会话重命名磁盘路径（非绑定会话；绑定中经桥守卫拒绝）——
+  meta title 原子改写。空 title 拒（不产生空题会话）；同名幂等成功；
+  不动 UpdatedAt（修改标题≠新活动，时间分组不跳动） }
+function RenameSession(const AHome, AWorkspaceKey, ASessionId,
+  ANewTitle: string): Boolean;
 { 磁盘 events.jsonl 非空行数（不解析；探针） }
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
 { P4: 磁盘事件是否多于已加载（meta event_count 判定，小文件；meta 缺失回退行数） }
@@ -1536,6 +1541,32 @@ begin
       Exit(False);
   end;
   Result := not IsDir(Dir);
+end;
+
+function RenameSession(const AHome, AWorkspaceKey, ASessionId,
+  ANewTitle: string): Boolean;
+var
+  M: TSessionMeta;
+  Err: string;
+begin
+  Result := False;
+  if (ANewTitle = '') or (AWorkspaceKey = '') then
+    Exit;
+  if not IsValidSessionId(ASessionId) then
+    Exit;
+  if not TryPeekSessionMeta(AHome, AWorkspaceKey, ASessionId, M, Err) then
+    Exit;
+  if M.Title = ANewTitle then
+    Exit(True);
+  M.Title := ANewTitle;
+  try
+    WriteFileText(PathJoin2(SessionPersistPath(AHome, AWorkspaceKey,
+      ASessionId), 'meta.json'), MetaToJSON(M));
+  except
+    on E: ECore do
+      Exit(False);
+  end;
+  Result := True;
 end;
 
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;

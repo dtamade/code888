@@ -142,6 +142,9 @@ type
     { K62 picker 两段式删除出口：绑定中会话与 busy 拒绝；
       磁盘删除经 code888.session.DeleteSession }
     function DeleteSessionById(const AId: string): Boolean;
+    { K84：picker 重命名出口（守卫链同 delete——空 Id/空题/绑定中/busy 拒；
+      非绑定会话走磁盘 meta 改写；绑定中 rename 需 runtime 出口，挂账） }
+    function RenameSessionById(const AId, ANewTitle: string): Boolean;
     { S41 折叠持久化：当前绑定会话的折叠 Id 集（取回；NewBound 读一次缓存） }
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
@@ -833,6 +836,25 @@ begin
     Exit;
   G := nil;
   Result := DeleteSession(FHome, EncodeWorkspaceKey(FRoot), AId);
+end;
+
+function TRuntimeBridge.RenameSessionById(const AId, ANewTitle: string): Boolean;
+var
+  G: ILockGuard;
+begin
+  { K84：守卫链与 DeleteSessionById 同构（空 Id/空题/绑定中/busy）——
+    绑定中会话 meta 正被 runtime 写（P4 攒批 fsync），并发写坏风险；
+    rename 出口 v1 收敛非绑定域，绑定中挂账待 runtime SetTitle 面 }
+  Result := False;
+  if (AId = '') or (ANewTitle = '') then
+    Exit;
+  if (FRuntime <> nil) and (AId = FRuntime.CurrentSessionId) then
+    Exit;
+  G := FLock.Lock;
+  if FBusy then
+    Exit;
+  G := nil;
+  Result := RenameSession(FHome, EncodeWorkspaceKey(FRoot), AId, ANewTitle);
 end;
 
 { S41 折叠持久化取回：当前绑定会话的折叠 Id 集（NewBound 读一次缓存；
