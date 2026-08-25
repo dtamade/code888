@@ -3769,6 +3769,42 @@ begin
   Cap.Free;
 end;
 
+{ K83：retry note 投影——快照透传 + 状态行前插（slmOff 整行留白契约
+  优先）。opencode 锚：retry 为会话级 status 投影、TUI 状态行承载 }
+procedure TestK83RetryNoteStatusLine;
+var
+  Sess: TuiSession;
+  Snap: TSessionSnapshot;
+  LText: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Snap := MakeSnap('hello');
+    Snap.RetryNote := '重试 2/5 · transport · 等 3.2s';
+    Sess.SetSnapshot(Snap);
+    CheckEqual(Snap.RetryNote, Sess.RetryNote, 'note projected from snapshot');
+
+    { 组装面：note 前插最前 + 基础段仍在（默认 builtin 态） }
+    LText := Sess.StatusLinePreview;
+    CheckTrue(Pos(Snap.RetryNote, LText) = 1, 'note prepended first');
+    CheckTrue(Length(LText) > Length(Snap.RetryNote), 'base segments follow');
+
+    { 快照 note 清空 → 展示态随之消失（快照派生态零新增时钟） }
+    Snap.RetryNote := '';
+    Sess.SetSnapshot(Snap);
+    CheckEqual('', Sess.RetryNote, 'cleared via snapshot');
+    CheckTrue(Pos('重试', Sess.StatusLinePreview) = 0, 'no stale note');
+
+    { slmOff：整行留白契约优先，不出 note（CopyHint 同守卫） }
+    Snap.RetryNote := '重试 1/2 · other · 等 0.5s';
+    Sess.SetSnapshot(Snap);
+    Sess.ApplyStatusLine(slmOff, nil);
+    CheckEqual('', Sess.StatusLinePreview, 'off keeps line blank');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { 刀 50：超上限取消——模态拷贝整条消息（超限的现实触发面：鼠标选区受
   视口宽×可见行约束天然小，整消息拷贝才可能 >kOsc52MaxBytes）→ sink 不
   调用、状态行反馈取消原因（用户以为已复制实则没有，必须可见）。 }
@@ -4220,6 +4256,7 @@ begin
   T.Test('mermaid adjacent selection copy (K49)', @TestMermaidAdjacentSelectionCopy);
   T.Test('unmapped rows no ghost selection (K49)', @TestUnmappedRowsNoGhostSelection);
   T.Test('copy hint selection emit (K50)', @TestCopyHintSelectionEmit);
+  T.Test('retry note status line (K83)', @TestK83RetryNoteStatusLine);
   T.Test('copy hint cap exceeded (K50)', @TestCopyHintCapExceeded);
   T.Test('copy hint silent cases (K50)', @TestCopyHintSilentCases);
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);

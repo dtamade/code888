@@ -185,6 +185,9 @@ type
       过期时刻；'' = 无。loop AdvanceCopyHint 过期翻转驱动重渲） }
     FCopyHint: string;
     FCopyHintUntil: Double;
+    { K83：重试瞬态提示展示态（快照派生——SetSnapshot 随 ASnap.RetryNote
+      换装；''=无。无独立时钟，快照即真相） }
+    FRetryNote: string;
     FModalMermaidSource: string;    { 刀 37：mermaid affordance 单击命中的源码 }
     FModalNodeLabel: string;        { 刀 47：mermaid 节点单击命中的标签（'' = 无） }
     { 刀 44：鼠标 hover 状态（mkMoved 更新；渲染高亮消费）。
@@ -438,6 +441,8 @@ type
     property RecentScrollTop: Integer read FRecentScrollTop;
     { 刀 50：当前复制反馈 hint（'' = 无；渲染前插状态行，slmOff 除外） }
     property CopyHint: string read FCopyHint;
+    { K83：当前重试瞬态提示（快照派生态；'' = 无） }
+    property RetryNote: string read FRetryNote;
     { 刀 50：hint 过期翻转——恰到期清空并返回 True（loop 借此置重渲，
       同刀 20 AdvanceScrollStream 范式）；无 hint 或未到期返回 False }
     function AdvanceCopyHint(ANowSec: Double): Boolean;
@@ -449,6 +454,9 @@ type
     procedure ApplyStatusLine(const AMode: TStatusLineMode;
       const AItems: TStatusLineItemArray);
     function StatusLineMode: TStatusLineMode;
+    { K83：状态行文本组装单源（渲染消费 + 门测直测面；含 RetryNote/
+      CopyHint 前插段与 slmOff 留白契约） }
+    function StatusLinePreview: string;
     function StatusLineItems: TStatusLineItemArray;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
@@ -509,6 +517,8 @@ procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
 begin
   FLastSnap := ASnap;
   FHasSnap := True;
+  { K83：重试瞬态提示投影（快照派生态——新快照无 note 即消失） }
+  FRetryNote := ASnap.RetryNote;
   { K65/K66：任何重投影统一携带在飞流式尾（turn 中 tool 事件等快照不丢尾块） }
   FModel.SetStreamTail(FStreamingThink, FStreamingText);
   FModel.ProjectSnapshot(ASnap);
@@ -3148,6 +3158,21 @@ begin
   ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(FTheme));
 end;
 
+{ K83：状态行文本组装单源（RenderStatusLine 消费 + 门测直测面）。
+  刀 40：off → 空（整行留白契约，布局 rect 恒在）；builtin → 段集拼装。
+  K83：RetryNote 次前插段——快照派生态（非空即显示，无独立时钟）；
+  刀 50：CopyHint 保持最显著位（双守卫：非空 + 未过期） }
+function TuiSession.StatusLinePreview: string;
+begin
+  if FStatusMode = slmOff then
+    Exit('');
+  Result := TuiStatusLineItems(FState.Status, FStatusItems, FNowSeconds);
+  if FRetryNote <> '' then
+    Result := FRetryNote + '  ' + Result;
+  if (FCopyHint <> '') and (FNowSeconds < FCopyHintUntil) then
+    Result := FCopyHint + '  ' + Result;
+end;
+
 procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LText: string;
@@ -3160,19 +3185,7 @@ var
   LWB: Boolean;
 begin
   LWB := WorkbenchActive(ALayout);
-  { 刀 40：状态行文本由 FStatusMode/FStatusItems 决定——off → 空（整行留白，
-    布局 rect 恒在；锚 grok disabled = 行关闭）；builtin → 段集顺序拼装
-    （timer 段用 FNowSeconds 渲染时钟，事件驱动——running 时每帧重渲自然递增） }
-  if FStatusMode = slmOff then
-    LText := ''
-  else
-    LText := TuiStatusLineItems(FState.Status, FStatusItems, FNowSeconds);
-  { 刀 50：复制反馈瞬态段——前插最显著位（宽截断由下方兜底）；slmOff =
-    整行留白契约优先，不出 hint。双守卫（字段非空 + 未过期）保证 tick
-    级 Advance 与渲染自洽。 }
-  if (FStatusMode <> slmOff) and (FCopyHint <> '') and
-    (FNowSeconds < FCopyHintUntil) then
-    LText := FCopyHint + '  ' + LText;
+  LText := StatusLinePreview;
   if LWB then
   begin
     LX0 := ALayout.Workbench.X + 2;

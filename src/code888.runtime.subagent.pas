@@ -89,6 +89,9 @@ type
       ADelayMs: Int64);
     { 整轮重启前通知呈现层（nil=不通知）；调用期解引回调槽位 }
     function RestartCallback: TRuntimeRestartCallback;
+    { K83：流恢复信号——重试瞬态提示清除（deltas 交付即流已活动；
+      子代理路径主 turn 状态不迁移，须显式清防残留） }
+    procedure StreamResumed;
     { ── 会话资源 ── }
     { 下一条 assistant 消息 Id（FSession.NextId('msg') 包装）；BindSession
       可重绑，调用期解引 }
@@ -244,6 +247,8 @@ begin
   begin
     if not SubagentCompletion(AH, AMessages, ATools, ADeltas, AErr, AThinkMsList) then
       Exit(soAbort);   { 取消 / 瞬态异常预算尽（AErr 已带因） }
+    { K83：流恢复——清重试瞬态提示（幂等；首试即成时 note 本空） }
+    AH.StreamResumed;
     if AH.CancelPendingNow then
       Exit(soAbort);
     if FoldStreamDeltas(ADeltas, AH.NextMessageId, AAsst, AErr, AThinkMsList) then

@@ -5848,6 +5848,7 @@ type
   public
     ChatCount: Integer;
     RetryEvents: Integer;
+    Resumed: Integer;
     Waits: Integer;
     DeductCalls: Integer;
     DeductToolsSum: Integer;
@@ -5876,6 +5877,7 @@ type
     function CancelPendingNow: Boolean;
     procedure StreamRetryEvent(const AReason: string;
       AAttempt, AMax: Integer; ADelayMs: Int64);
+    procedure StreamResumed;
     function RestartCallback: TRuntimeRestartCallback;
     function NextMessageId: string;
     function BudgetExhausted: Boolean;
@@ -6038,6 +6040,12 @@ procedure TK78StubHost.StreamRetryEvent(const AReason: string;
   AAttempt, AMax: Integer; ADelayMs: Int64);
 begin
   Inc(RetryEvents);
+end;
+
+procedure TK78StubHost.StreamResumed;
+begin
+  { K83：恢复信号计数（编排单源调用面看守） }
+  Inc(Resumed);
 end;
 
 function TK78StubHost.RestartCallback: TRuntimeRestartCallback;
@@ -6468,6 +6476,125 @@ begin
   { 纯函数无状态——同输入重跑幂等（restore 可重复调用语义） }
   for I := 1 to 2 do
     CheckEqual(3, Length(RebuildQueuedInputs(Evs)), 'rerun idempotent');
+end;
+
+{ ── K83：重试会话事件 UI 可视化——runtime note 真源 + 快照投影 ────────── }
+{ opencode 锚：retry 为会话级 status 投影（attempt/message/next），TUI
+  状态行承载；codex 无通用呈现、grok-build 仓内无此面证据。
+  Append*/SetState 为私有过程态注入器——经 SetRetryNoteCallback 推送
+  通道做行为级断言（桥同款消费面），不提升公开面 }
+
+procedure TestK83RetryNoteText;
+begin
+  CheckEqual('重试 2/5 · transport · 等 3.2s',
+    RetryNoteText(2, 5, 'transport', 3200), 'note format seconds');
+  CheckEqual('重试 1/3 · rate_limited · 等 0.5s',
+    RetryNoteText(1, 3, 'rate_limited', 500), 'note format sub-second');
+end;
+
+var
+  K83Notes: Integer;
+  K83Last: string;
+  K83First: string;
+  K83SnapAtRestart: string;
+  K83Rt: TRuntime;
+
+procedure K83NoteSink(const ANote: string);
+begin
+  Inc(K83Notes);
+  K83Last := ANote;
+  if (ANote <> '') and (K83First = '') then
+    K83First := ANote;
+end;
+
+{ K71 重启回调时机 = AppendStreamRetryEvent 之后同步——此处抓快照即
+  「设置态投影」直证（GetState 必须带出 FRetryNote，否则 UI 永不见） }
+procedure K83RestartProbe;
+begin
+  if K83Rt <> nil then
+    K83SnapAtRestart := K83Rt.GetState.RetryNote;
+end;
+
+procedure TestK83RetryNoteErrorPath;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+begin
+  Sess := TSession.Create('sess-k83');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    Prov.AddError(lecRateLimited);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+    K83Notes := 0;
+    K83Last := '';
+    K83First := '';
+    Rt.SetRetryNoteCallback(@K83NoteSink);
+
+    Rt.RunTurnText('ping');
+
+    CheckEqual(2, Prov.CallCount, '429 retried once then ok');
+    { 重试发生时推送非空 note（attempt/code 编入；reason 不入——状态行
+      宽度纪律，完整 reason 在事件轨） }
+    CheckTrue(K83Notes >= 2, 'set + clear pushes');
+    CheckTrue(Pos('重试 1/2', K83First) > 0, 'attempt/max in note');
+    CheckTrue(Pos('rate_limited', K83First) > 0, 'code in note');
+    { turn 收束终态清除推送（''——快照派生态归零，UI 无残留） }
+    CheckEqual('', K83Last, 'cleared push at turn end');
+    CheckEqual('', Rt.GetState.RetryNote, 'snapshot clean after turn');
+    Rt.SetRetryNoteCallback(nil);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestK83RetryNoteTransportPath;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+begin
+  Sess := TSession.Create('sess-k83b');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TScriptedProvider.Create;
+    { 头后流中断指纹 deltas（K71 路径——触发重启回调；AddError 是头前
+      异常路径，无重启回调） }
+    Prov.AddDeltas(StreamBrokenDeltas);
+    Prov.AddDeltas(RetryOkDeltas);
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(2, 0, 0);
+    K83Notes := 0;
+    K83Last := '';
+    K83First := '';
+    K83SnapAtRestart := '';
+    K83Rt := Rt;
+    Rt.SetRetryNoteCallback(@K83NoteSink);
+    Rt.SetTurnRestartCallback(@K83RestartProbe);
+
+    Rt.RunTurnText('ping');
+
+    CheckEqual(2, Prov.CallCount, 'transport retried once then ok');
+    CheckTrue(K83Notes >= 2, 'set + clear pushes');
+    CheckTrue(Pos('重试 1/2', K83First) > 0, 'attempt/max in note');
+    CheckTrue(Pos('transport', K83First) > 0, 'stream break code in note');
+    { 快照投影直证：重启时机 GetState 已带出 note（断链即红） }
+    CheckTrue(Pos('重试 1/2', K83SnapAtRestart) > 0, 'snapshot carries note at restart');
+    CheckEqual('', K83Last, 'cleared at idle');
+    CheckEqual('', Rt.GetState.RetryNote, 'snapshot clean after turn');
+    K83Rt := nil;
+    Rt.SetRetryNoteCallback(nil);
+    Rt.SetTurnRestartCallback(nil);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
 end;
 
 { ── M10 S4/S5: runtime × hooks 门档集成 ────────────────────────────────── }
@@ -7107,6 +7234,9 @@ begin
   T.Test('K79 hook payload session budget', @TestK79HookPayloadSessionBudget);
   T.Test('K80 queue bookkeeping', @TestK80QueueBookkeeping);
   T.Test('K80 rebuild from events', @TestK80RebuildFromEvents);
+  T.Test('K83 retry note text', @TestK83RetryNoteText);
+  T.Test('K83 retry note error path', @TestK83RetryNoteErrorPath);
+  T.Test('K83 retry note transport path', @TestK83RetryNoteTransportPath);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);

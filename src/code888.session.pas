@@ -103,6 +103,9 @@ type
     EventCount: Integer;
     Life: TSessionLife;
     BoundWorktreeId: string;
+    { K83：重试瞬态提示（runtime 投影填充；''=无——快照派生态，
+      UI 状态行前插呈现；opencode retry-status 锚） }
+    RetryNote: string;
   end;
 
   TSession = class

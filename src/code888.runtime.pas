@@ -55,6 +55,9 @@ type
 
   { M8 S16: assistant 流式观察者——每个 delta 按到达顺序回调 }
   TAssistantStreamCallback = procedure(const ADelta: TStreamDelta);
+  { K83：重试瞬态提示推送——note 变化即推（''=清除）；呈现层借此驱动
+    镜像刷新让 UI 轮询可见（重试窗口无 delta，快照版本不会自推） }
+  TRetryNoteCallback = procedure(const ANote: string);
   { 刀 78：两类型迁至 code888.runtime.subagent（编排簇三方法随迁）——
     单元别名保持公开名不变。K71：整轮重试前通知呈现层清直播尾；
     K72：子代理弹性封装三态，语义详见该单元 }
@@ -128,6 +131,11 @@ type
     { 刀 78: 编排簇宿主端口（ISubagentHost）适配器——Create 装配一次；
       编排函数单源 code888.runtime.subagent，宿主能力经此显式注入 }
     FSubHost: ISubagentHost;
+    { K83：重试瞬态提示（''=无；Append*RetryEvent 设置、终态迁移/流恢复
+      清除；GetState 投影进快照供 UI 呈现） }
+    FRetryNote: string;
+    { K83：note 变化推送回调（呈现层驱动镜像刷新）；nil=不推 }
+    FRetryNoteCb: TRetryNoteCallback;
     { M10 S2: hooks 注册表；nil=不触发（默认） }
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
@@ -142,6 +150,8 @@ type
     { M8 S15: 摘要调用 + 记录 mrSystem + 截断历史；失败返回 False }
     function CompactionSucceed: Boolean;
     procedure SetState(const NewState: TAgentState);
+    { K83：note 单点写入（存 + 推回调；幂等无害） }
+    procedure SetRetryNote(const ANote: string);
     procedure RequireBound;
     procedure AppendStateEvent;
     { M8 S11: 扣减预算；EBudgetExhausted 视为预算耗尽不抛（由 BudgetIsExhausted 检） }
@@ -278,6 +288,8 @@ type
     { K71：整轮重试前回调（呈现层清直播尾草稿）；nil=不通知。
       与 SetAssistantStreamCallback 同线程语义（turn 线程内全局过程） }
     procedure SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
+    { K83：重试瞬态提示推送回调；nil=不推。同 turn 线程序 }
+    procedure SetRetryNoteCallback(ACallback: TRetryNoteCallback);
     { M10 S2: 注入 hooks 注册表（不 owns；nil=关闭全部触发点） }
     procedure SetHookRegistry(AHooks: THookRegistry);
     { M8/M9: 从 TOML 配置应用编排 setter；缺失键不改（保持 setter 默认） }
@@ -312,6 +324,12 @@ type
   end;
 
 function AgentStateToStr(const S: TAgentState): string;
+
+{ K83：重试瞬态提示文案单源（呈现 wire 契约——UI 状态行前插段）。
+  格式 `重试 {attempt}/{max} · {code} · 等 {d}s`（秒一位小数）；
+  reason 不入——宽度纪律，完整 reason 在会话事件轨 }
+function RetryNoteText(AAttempt, AMax: Integer; const AErrorCode: string;
+  ADelayMs: Int64): string;
 
 { M13 装配一致性：默认权限上下文工厂——默认基线 + profile 档位 + config 白名单键
   （tools.exec_allowlist / tools.net_allowed_domains）；纯数据无 IO，cli/TUI 装配共用。
@@ -388,6 +406,7 @@ type
     function CancelPendingNow: Boolean;
     procedure StreamRetryEvent(const AReason: string;
       AAttempt, AMax: Integer; ADelayMs: Int64);
+    procedure StreamResumed;
     function RestartCallback: TRuntimeRestartCallback;
     function NextMessageId: string;
     function BudgetExhausted: Boolean;
@@ -459,6 +478,13 @@ procedure TRuntimeSubagentHost.StreamRetryEvent(const AReason: string;
   AAttempt, AMax: Integer; ADelayMs: Int64);
 begin
   FRt.AppendStreamRetryEvent(AReason, AAttempt, AMax, ADelayMs);
+end;
+
+procedure TRuntimeSubagentHost.StreamResumed;
+begin
+  { K83：流恢复清提示；同单元私有可见——直接走统一入口（推回调） }
+  if FRt.FRetryNote <> '' then
+    FRt.SetRetryNote('');
 end;
 
 function TRuntimeSubagentHost.RestartCallback: TRuntimeRestartCallback;
@@ -562,6 +588,21 @@ begin
     asFailed: Result := 'Failed';
     asPausedWorkspace: Result := 'PausedWorkspace';
   end;
+end;
+
+function RetryNoteText(AAttempt, AMax: Integer; const AErrorCode: string;
+  ADelayMs: Int64): string;
+var
+  Secs, Frac: Int64;
+begin
+  { K83：呈现 wire 契约单点。delay 一位小数秒（IntToStr 拼装——
+    core facade 无浮点格式化；负值/零延迟显示 0.0s） }
+  if ADelayMs < 0 then
+    ADelayMs := 0;
+  Secs := ADelayMs div 1000;
+  Frac := (ADelayMs mod 1000) div 100;
+  Result := '重试 ' + IntToStr(AAttempt) + '/' + IntToStr(AMax) +
+    ' · ' + AErrorCode + ' · 等 ' + IntToStr(Secs) + '.' + IntToStr(Frac) + 's';
 end;
 
 function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
@@ -734,8 +775,24 @@ end;
 procedure TRuntime.SetState(const NewState: TAgentState);
 begin
   FState := NewState;
+  { K83：仅 turn 终态迁移清除重试提示（asInferring 等过程态迁移不清——
+    重试链路「设 note → SetState(asInferring) 重发」相邻发生） }
+  if (NewState in [asIdle, asCancelled, asFailed]) and (FRetryNote <> '') then
+    SetRetryNote('');
   if FSession <> nil then
     AppendStateEvent;
+end;
+
+procedure TRuntime.SetRetryNote(const ANote: string);
+begin
+  FRetryNote := ANote;
+  if FRetryNoteCb <> nil then
+    FRetryNoteCb(ANote);
+end;
+
+procedure TRuntime.SetRetryNoteCallback(ACallback: TRetryNoteCallback);
+begin
+  FRetryNoteCb := ACallback;
 end;
 
 procedure TRuntime.RequireBound;
@@ -1547,6 +1604,8 @@ begin
     B.ToString
   );
   FSession.AppendEvent(Ev);
+  { K83：瞬态提示设置 + 推送（UI 状态行呈现） }
+  SetRetryNote(RetryNoteText(AAttempt, AMax, LLMErrorCodeToStr(E.Code), ADelayMs));
 end;
 
 procedure TRuntime.AppendStreamRetryEvent(const AReason: string;
@@ -1574,6 +1633,8 @@ begin
     B.ToString
   );
   FSession.AppendEvent(Ev);
+  { K83：瞬态提示设置 + 推送（与 AppendRetryEvent 同格式同呈现） }
+  SetRetryNote(RetryNoteText(AAttempt, AMax, 'transport', ADelayMs));
 end;
 
 { K71：Request → Fold 弹性封装。头后传输中断（K69 双泵 SynthError 指纹）
@@ -1597,6 +1658,9 @@ begin
   begin
     if not RequestCompletion(AMessages, ATools, ADeltas, AThinkMsList) then
       Exit;   { False = 取消停止（RequestCompletion 内已落 cancelled） }
+    { K83：流恢复——重试提示消失（下一帧 delta 前清，避免与流式相位打架） }
+    if FRetryNote <> '' then
+      SetRetryNote('');
     if CancelPending then
       Exit;
     if FoldStreamDeltas(ADeltas, FSession.NextId('msg'), AAsst, Err, AThinkMsList) then
@@ -2249,6 +2313,8 @@ function TRuntime.GetState: TSessionSnapshot;
 begin
   RequireBound;
   Result := FSession.SnapshotOf(StateName(FState));
+  { K83：重试瞬态提示投影（runtime 过程态——session 域不知晓） }
+  Result.RetryNote := FRetryNote;
 end;
 
 function TRuntime.AgentState: TAgentState;

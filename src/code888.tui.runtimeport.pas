@@ -212,6 +212,15 @@ begin
     GBridge.MarkStreamPendingWipe;
 end;
 
+{ K83 重试瞬态提示推送（turn 线程内）：note 已写入 runtime，镜像整体
+  刷新（GetState 投影带出）+ 版本++——重试窗口无 delta，快照版本不会
+  自推，借此让 UI 下次 poll 即见（清除推 '' 同通路归零） }
+procedure BridgeRetryNote(const ANote: string);
+begin
+  if GBridge <> nil then
+    GBridge.SetMirror;
+end;
+
 procedure TurnTaskProc(AData: Pointer);
 var
   Args: PTurnArgs;
@@ -267,6 +276,7 @@ begin
     FRuntime.RequestCancel;   { 打断在飞 turn，随后等任务收尾 }
     FPool.WaitAllTimeout(10000000000);   { 10s 上限；fake 立即返回 }
     FRuntime.SetAssistantStreamCallback(nil);
+    FRuntime.SetRetryNoteCallback(nil);
     FRuntime.Free;
   end;
   FWs.Free;
@@ -285,6 +295,7 @@ begin
   if FRuntime <> nil then
   begin
     FRuntime.SetAssistantStreamCallback(nil);
+    FRuntime.SetRetryNoteCallback(nil);
     FRuntime.Free;
   end;
   if FWs <> nil then
@@ -356,6 +367,8 @@ begin
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   { K71：整轮重试回调——挂起换装（新流首帧原子替换旧草稿，观感连续） }
   FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
+  { K83：重试瞬态提示推送——镜像刷新驱动 UI 可见 }
+  FRuntime.SetRetryNoteCallback(@BridgeRetryNote);
   SetMirror;
   LoadUiFoldCache;   { S41：绑定时读一次 ui.json（UI 线程；单 UI 线程无需锁） }
 end;
