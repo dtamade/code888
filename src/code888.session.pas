@@ -91,6 +91,9 @@ type
       字段落定；非 fork 会话缺键 → 空。events 复制保留原 id/ts 可审计，
       parent 键溯源 fork 关系） }
     ParentSessionId: string;
+    { K91：项目身份懒回填（多根模型 docs/plans/multi-root-migration.md）——
+      解析方（桥/装配层持 IGitManager）在触碰时回填；旧档无键 → 空 }
+    ProjectId: string;
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -129,6 +132,8 @@ type
     FSandboxProfile: string;
     FSandboxMode: string;
     FParentSessionId: string;
+    { K91：项目身份（懒回填——解析方触碰时写入；未解析恒空） }
+    FProjectId: string;
     FSeq: Integer;
     FHidden: Boolean;
     { P4: 持久 append 句柄 + 攒批 fsync——消除每个事件 Open/Sync/Close 与每事件 fsync }
@@ -158,6 +163,11 @@ type
     property Root: string read FRoot write FRoot;
     property WorkspaceKey: string read FWorkspaceKey write FWorkspaceKey;
     property Title: string read FTitle write SetTitleValue;
+    { K91：项目归属（''=未回填/全局桶） }
+    property ProjectId: string read FProjectId;
+    { K91：项目身份懒回填出口——解析方（持 IGitManager 的装配层）触碰时
+      写入并落盘；幂等同值零写；K87 锁内变更+SaveMeta（meta 变更面第八入口） }
+    procedure SetProjectId(const AProjectId: string);
     property Hidden: Boolean read FHidden write SetHiddenValue;
     property PersistDir: string read FPersistDir;
     property PersistEnabled: Boolean read FPersist;
@@ -235,6 +245,32 @@ type
   未命中/空根/AMgr=nil → 全局桶。AMgr 注入式——门测以真实临时仓直测 }
 function ResolveProjectKeys(const AMgr: IGitManager;
   const ARoot: string): TProjectResolution;
+
+{ K91：目录登记表——K90 解析的聚合面（opencode ProjectDirectories 锚：
+  list/contains 挂项目身份下）。构建期解析+去重；构建后只读=天然线程
+  安全。config 装配接线在消费刀（K92 move / K93 picker）落，本类只收
+  候选根数组 }
+type
+  { 单元级：登记条目（项目键 × 目录键） }
+  TProjectDirPair = record
+    ProjectKey: string;
+    DirectoryKey: string;
+  end;
+
+  TProjectRegistry = class
+  private
+    FPairs: array of TProjectDirPair;
+    function IndexOfPair(const AProjectKey, ADirectoryKey: string): Integer;
+  public
+    constructor Create(const AMgr: IGitManager; const ARoots: TStringArray);
+    { 同项目跨目录成员判定（move 守卫的目标域合法性依据） }
+    function Contains(const AProjectKey, ADirectoryKey: string): Boolean;
+    { 项目内目录键集（首见序；picker 跨根呈现数据源） }
+    function ListDirectories(const AProjectKey: string): TStringArray;
+    { 登记表中全部项目键（首见序；''=全局桶） }
+    function ProjectKeys: TStringArray;
+    function EntryCount: Integer;
+  end;
 { id 路径安全：拒空、/ \ .. 与控制字符 }
 function IsValidSessionId(const AId: string): Boolean;
 procedure RequireValidSessionId(const AId, ACtx: string);
@@ -362,6 +398,87 @@ begin
   RepoRoot := AMgr.DiscoverRepository(ARoot);
   if RepoRoot <> '' then
     Result.ProjectKey := EncodeWorkspaceKey(RepoRoot);
+end;
+
+function TProjectRegistry.IndexOfPair(const AProjectKey,
+  ADirectoryKey: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FPairs) do
+    if (FPairs[I].ProjectKey = AProjectKey) and
+       (FPairs[I].DirectoryKey = ADirectoryKey) then
+      Exit(I);
+  Result := -1;
+end;
+
+constructor TProjectRegistry.Create(const AMgr: IGitManager;
+  const ARoots: TStringArray);
+var
+  I: Integer;
+  R: TProjectResolution;
+begin
+  inherited Create;
+  for I := 0 to High(ARoots) do
+  begin
+    R := ResolveProjectKeys(AMgr, ARoots[I]);
+    if IndexOfPair(R.ProjectKey, R.DirectoryKey) < 0 then
+    begin
+      SetLength(FPairs, System.Length(FPairs) + 1);
+      FPairs[High(FPairs)].ProjectKey := R.ProjectKey;
+      FPairs[High(FPairs)].DirectoryKey := R.DirectoryKey;
+    end;
+  end;
+end;
+
+function TProjectRegistry.Contains(const AProjectKey,
+  ADirectoryKey: string): Boolean;
+begin
+  Result := IndexOfPair(AProjectKey, ADirectoryKey) >= 0;
+end;
+
+function TProjectRegistry.ListDirectories(
+  const AProjectKey: string): TStringArray;
+var
+  I, N: Integer;
+begin
+  SetLength(Result, 0);
+  N := 0;
+  for I := 0 to High(FPairs) do
+    if FPairs[I].ProjectKey = AProjectKey then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := FPairs[I].DirectoryKey;
+      Inc(N);
+    end;
+end;
+
+function TProjectRegistry.ProjectKeys: TStringArray;
+var
+  I, J: Integer;
+  Found: Boolean;
+begin
+  SetLength(Result, 0);
+  for I := 0 to High(FPairs) do
+  begin
+    Found := False;
+    for J := 0 to High(Result) do
+      if Result[J] = FPairs[I].ProjectKey then
+      begin
+        Found := True;
+        Break;
+      end;
+    if not Found then
+    begin
+      SetLength(Result, System.Length(Result) + 1);
+      Result[High(Result)] := FPairs[I].ProjectKey;
+    end;
+  end;
+end;
+
+function TProjectRegistry.EntryCount: Integer;
+begin
+  Result := System.Length(FPairs);
 end;
 
 function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;
@@ -640,6 +757,20 @@ begin
   if FTitle = ATitle then
     Exit;
   FTitle := ATitle;
+  if FPersist then
+    SaveMeta;
+end;
+
+procedure TSession.SetProjectId(const AProjectId: string);
+var
+  G: ILockGuard;
+begin
+  { K91：懒回填——幂等同值零写（未解析方重复触碰不扰动 UpdatedAt）；
+    与 Title 同为 meta 变更面，K87 锁内改+落盘 }
+  G := FMu.Lock;
+  if FProjectId = AProjectId then
+    Exit;
+  FProjectId := AProjectId;
   if FPersist then
     SaveMeta;
 end;
@@ -1123,6 +1254,7 @@ begin
   M.SandboxProfile := FSandboxProfile;
   M.SandboxMode := FSandboxMode;
   M.ParentSessionId := FParentSessionId;
+  M.ProjectId := FProjectId;   { K91：懒回填面随 SaveMeta 落盘 }
   try
     WriteFileText(MetaPath, MetaToJSON(M));
   except
@@ -1157,6 +1289,8 @@ begin
   B.Key('sandbox_profile'); B.Str(M.SandboxProfile);
   B.Key('sandbox_mode'); B.Str(M.SandboxMode);
   B.Key('parent_session_id'); B.Str(M.ParentSessionId);
+  { K91：项目身份（恒写——显式 wire；读侧宽容旧档无键） }
+  B.Key('project_id'); B.Str(M.ProjectId);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -1177,6 +1311,7 @@ begin
   M.Hidden := False;
   M.BoundWorktreeId := '';
   M.ParentSessionId := '';
+  M.ProjectId := '';
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -1218,6 +1353,11 @@ begin
     M.ParentSessionId := ViewToStr(Root.ObjectGet('parent_session_id').AsStr)
   else
     M.ParentSessionId := '';
+  { K91：project_id 宽容读（旧档无键 → 空=未回填） }
+  if Root.ObjectHas('project_id') then
+    M.ProjectId := ViewToStr(Root.ObjectGet('project_id').AsStr)
+  else
+    M.ProjectId := '';
   Err := '';
   Result := True;
 end;
@@ -1268,6 +1408,7 @@ begin
       begin
         Loaded.FRoot := Meta.Root;
         Loaded.FTitle := Meta.Title;
+        Loaded.FProjectId := Meta.ProjectId;
         Loaded.FHidden := Meta.Hidden;
         if Meta.WorkspaceKey <> '' then
           Loaded.FWorkspaceKey := Meta.WorkspaceKey;

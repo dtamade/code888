@@ -1529,6 +1529,144 @@ begin
   end;
 end;
 
+{ K91：目录登记表——K90 解析的聚合面。构建后只读=天然线程安全；
+  重复根去重；跨仓 Contains 隔离；全局桶成员化 }
+procedure TestK91ProjectRegistry;
+var
+  Home, RepoA, SubA, RepoB, PlainDir: string;
+  Mgr: IGitManager;
+  Reg: TProjectRegistry;
+  Roots: TStringArray;
+  Keys, Dirs: TStringArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k91-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  RepoA := PathJoin2(Home, 'repoa');
+  RepoB := PathJoin2(Home, 'repob');
+  PlainDir := PathJoin2(Home, 'plain');
+  MkdirAll(RepoA, PermDirDefault);
+  MkdirAll(RepoB, PermDirDefault);
+  MkdirAll(PlainDir, PermDirDefault);
+  SubA := PathJoin2(RepoA, 'sub');
+  MkdirAll(SubA, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    CheckTrue(Mgr.InitRepository(RepoA, False) <> nil, 'repo a created');
+    CheckTrue(Mgr.InitRepository(RepoB, False) <> nil, 'repo b created');
+
+    SetLength(Roots, 5);
+    Roots[0] := RepoA;
+    Roots[1] := SubA;
+    Roots[2] := RepoB;
+    Roots[3] := PlainDir;
+    Roots[4] := RepoA;   { 重复根——去重看守 }
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      { 跨仓隔离边界 }
+      CheckTrue(Reg.Contains(EncodeWorkspaceKey(RepoA),
+        EncodeWorkspaceKey(SubA)), 'same project pair');
+      CheckTrue(Reg.Contains(EncodeWorkspaceKey(RepoA),
+        EncodeWorkspaceKey(RepoA)), 'self pair');
+      CheckFalse(Reg.Contains(EncodeWorkspaceKey(RepoB),
+        EncodeWorkspaceKey(SubA)), 'cross project rejected');
+      { 全局桶成员化（非 git 目录） }
+      CheckTrue(Reg.Contains('', EncodeWorkspaceKey(PlainDir)),
+        'plain dir in global bucket');
+
+      { 项目内目录集：精确 + 去重 + 序保持 }
+      Dirs := Reg.ListDirectories(EncodeWorkspaceKey(RepoA));
+      CheckEqual(Integer(2), Integer(System.Length(Dirs)), 'repoA dirs deduped');
+      CheckEqual(EncodeWorkspaceKey(RepoA), Dirs[0], 'dir order root first');
+      CheckEqual(EncodeWorkspaceKey(SubA), Dirs[1], 'dir order subdir second');
+
+      { 项目键清单：首见序 [repoA, repoB, 全局] }
+      Keys := Reg.ProjectKeys;
+      CheckEqual(Integer(3), Integer(System.Length(Keys)), 'three buckets');
+      CheckEqual(EncodeWorkspaceKey(RepoA), Keys[0], 'bucket order a');
+      CheckEqual(EncodeWorkspaceKey(RepoB), Keys[1], 'bucket order b');
+      CheckEqual('', Keys[2], 'bucket order global last');
+
+      { 未登记项目查询为空 }
+      Dirs := Reg.ListDirectories('no-such-project');
+      CheckEqual(Integer(0), Integer(System.Length(Dirs)), 'unknown project empty');
+    finally
+      Reg.Free;
+    end;
+
+    { 空注册表：零根全空 }
+    SetLength(Roots, 0);
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      CheckEqual(Integer(0), Integer(System.Length(Reg.ProjectKeys)),
+        'empty registry keys');
+      CheckFalse(Reg.Contains('', '_default'), 'empty registry contains false');
+    finally
+      Reg.Free;
+    end;
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ K91：meta.ProjectId 懒回填——写侧显式落盘、读侧宽容（旧档无键 → 空）；
+  Free+重载往返断言逼 SaveMeta 必携新字段（持久化断链即红） }
+procedure TestK91MetaProjectIdBackfill;
+var
+  Home, WKey, MetaPath: string;
+  S, Loaded: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k91-m-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/k91');
+  S := CreatePersistedSession(Home, '/ws/k91', 'k91p');
+  try
+    { 新会话缺省空——项目身份未解析不臆造 }
+    CheckEqual('', S.ProjectId, 'default empty');
+    MetaPath := PathJoin2(S.PersistDir, 'meta.json');
+    { 懒回填写入 + 即时落盘 }
+    S.SetProjectId('pk-x');
+    CheckEqual('pk-x', S.ProjectId, 'setter applied');
+    CheckTrue(TryMetaFromJSON(ReadFileText(MetaPath), M, Err),
+      'meta parses: ' + Err);
+    CheckEqual('pk-x', M.ProjectId, 'project id persisted');
+  finally
+    S.Free;
+  end;
+
+  { 重载持久 }
+  Loaded := LoadSessionById(Home, 'k91p');
+  try
+    CheckEqual('pk-x', Loaded.ProjectId, 'survives reload');
+  finally
+    Loaded.Free;
+  end;
+
+  { 旧档宽容：按 K91 前 wire 格式写字面量（无 project_id 键）→ Load 成功且为空。
+    字面量同时把旧格式钉进测试作契约存证 }
+  WriteFileText(MetaPath,
+    '{"id":"k91p","workspace_key":"' + WKey + '","root":"/ws/k91",' +
+    '"title":"","event_count":0,"message_count":0,' +
+    '"updated_at":"2026-08-25T00:00:00Z","hidden":false}');
+  Loaded := LoadSessionById(Home, 'k91p');
+  try
+    CheckEqual('', Loaded.ProjectId, 'legacy archive tolerant empty');
+    CheckEqual(Int64(0), Int64(Loaded.MessageCount), 'legacy rest intact');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -1578,6 +1716,8 @@ begin
   T.Test('K87 concurrent append+title stress', @TestK87ConcurrentAppendTitleStress);
   T.Test('K87 terminated rename raises', @TestK87RenameTerminatedRaises);
   T.Test('K90 resolve project keys', @TestK90ResolveProjectKeys);
+  T.Test('K91 project registry', @TestK91ProjectRegistry);
+  T.Test('K91 meta project id backfill', @TestK91MetaProjectIdBackfill);
   if not T.Run then
     Halt(1);
 end.
