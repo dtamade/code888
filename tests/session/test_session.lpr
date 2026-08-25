@@ -9,6 +9,7 @@ uses
   nextpas.core.thread.init,   { 线程驱动：必须在任何启线程的单元之前（Linux=cthreads） }
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.git,
   nextpas.core.test,
   nextpas.core.time,
   nextpas.core.thread,
@@ -1472,6 +1473,62 @@ begin
   end;
 end;
 
+{ K90：项目身份两级解析——真实临时 git 仓直测（AMgr 注入零全局态）。
+  opencode 锚：项目=git 仓（project.ts resolve），非 git=全局桶；
+  两层键存在证明=子目录上浮同项目身份、目录键保持物理 }
+procedure TestK90ResolveProjectKeys;
+var
+  Home, RepoDir, SubDir, PlainDir: string;
+  Mgr: IGitManager;
+  R: TProjectResolution;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k90-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  RepoDir := PathJoin2(Home, 'repo');
+  MkdirAll(RepoDir, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    CheckTrue(Mgr.InitRepository(RepoDir, False) <> nil, 'repo created');
+    SubDir := PathJoin2(RepoDir, 'sub');
+    MkdirAll(SubDir, PermDirDefault);
+
+    { 仓根自解析：项目键=物理根键 }
+    R := ResolveProjectKeys(Mgr, RepoDir);
+    CheckEqual(EncodeWorkspaceKey(RepoDir), R.ProjectKey, 'project key at root');
+    CheckEqual(R.ProjectKey, R.DirectoryKey, 'dir key mirrors at root');
+
+    { 子目录上浮：同一项目身份、不同目录键 }
+    R := ResolveProjectKeys(Mgr, SubDir);
+    CheckEqual(EncodeWorkspaceKey(RepoDir), R.ProjectKey,
+      'project key from subdir');
+    CheckEqual(EncodeWorkspaceKey(SubDir), R.DirectoryKey,
+      'dir key stays physical');
+
+    { 非 git 目录 → 全局桶（现状单根行为兼容） }
+    PlainDir := PathJoin2(Home, 'plain');
+    MkdirAll(PlainDir, PermDirDefault);
+    R := ResolveProjectKeys(Mgr, PlainDir);
+    CheckEqual('', R.ProjectKey, 'global bucket for non-git');
+    CheckEqual(EncodeWorkspaceKey(PlainDir), R.DirectoryKey, 'dir key kept');
+
+    { 空根兜底 + nil 管理器防御 }
+    R := ResolveProjectKeys(Mgr, '');
+    CheckEqual('_default', R.DirectoryKey, 'empty root fallback');
+    CheckEqual('', R.ProjectKey, 'empty root no project');
+    R := ResolveProjectKeys(nil, RepoDir);
+    CheckEqual('', R.ProjectKey, 'nil mgr global bucket');
+    CheckEqual(EncodeWorkspaceKey(RepoDir), R.DirectoryKey, 'nil mgr dir key');
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -1520,6 +1577,7 @@ begin
   T.Test('K87 interleaved meta snapshot', @TestK87InterleavedMetaSnapshot);
   T.Test('K87 concurrent append+title stress', @TestK87ConcurrentAppendTitleStress);
   T.Test('K87 terminated rename raises', @TestK87RenameTerminatedRaises);
+  T.Test('K90 resolve project keys', @TestK90ResolveProjectKeys);
   if not T.Run then
     Halt(1);
 end.

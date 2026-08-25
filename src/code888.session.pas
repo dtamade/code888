@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.encoding,
   nextpas.core.fs,
+  nextpas.core.git.intf,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
@@ -218,6 +219,22 @@ function Code888Home: string;
 function EncodeWorkspaceKey(const LogicalRoot: string): string;
 function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;
 function SessionLifeToStr(L: TSessionLife): string;
+
+{ ── K90：项目身份两级解析（多根模型地基，docs/plans/multi-root-migration.md）── }
+
+type
+  { ProjectKey=git 仓身份键（''=全局桶——非 git 目录，现状单根行为兼容）；
+    DirectoryKey=物理根键（现 WorkspaceKey 语义，恒有值） }
+  TProjectResolution = record
+    ProjectKey: string;
+    DirectoryKey: string;
+  end;
+
+{ ARoot 起 git 发现命中仓根 → ProjectKey=Encode(仓根)（opencode「项目=git 仓」
+  锚；linked worktree 经 common dir 统一归属列后续刀，待 core git 面能力盘点）；
+  未命中/空根/AMgr=nil → 全局桶。AMgr 注入式——门测以真实临时仓直测 }
+function ResolveProjectKeys(const AMgr: IGitManager;
+  const ARoot: string): TProjectResolution;
 { id 路径安全：拒空、/ \ .. 与控制字符 }
 function IsValidSessionId(const AId: string): Boolean;
 procedure RequireValidSessionId(const AId, ACtx: string);
@@ -331,6 +348,20 @@ begin
     Result := '_default'
   else
     Result := UrlEncode(LogicalRoot);
+end;
+
+function ResolveProjectKeys(const AMgr: IGitManager;
+  const ARoot: string): TProjectResolution;
+var
+  RepoRoot: string;
+begin
+  Result.DirectoryKey := EncodeWorkspaceKey(ARoot);
+  Result.ProjectKey := '';
+  if (AMgr = nil) or (ARoot = '') then
+    Exit;
+  RepoRoot := AMgr.DiscoverRepository(ARoot);
+  if RepoRoot <> '' then
+    Result.ProjectKey := EncodeWorkspaceKey(RepoRoot);
 end;
 
 function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;
