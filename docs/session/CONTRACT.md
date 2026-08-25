@@ -32,7 +32,18 @@ type SessionSnapshot = record
   budget    : Budget
   state     : AgentState
   root      : Path              // 逻辑根
+  retryNote     : string        // K83：重试瞬态提示（''=无；快照派生态）
+  retryRemainMs : Int64         // K88：倒计时窗口长度（设置时值；UI 自持衰减）
 end;
+
+type ProjectResolution = record   // K90：多根模型两级身份（docs/plans/multi-root-migration.md）
+  projectKey   : string           // git 仓身份键（''=全局桶——非 git 目录）
+  directoryKey : string           // 物理根键（=EncodeWorkspaceKey 语义，恒有值）
+end;
+
+function ResolveProjectKeys(AMgr: IGitManager; ARoot: Path): ProjectResolution;
+// K90：ARoot 起 git 发现命中仓根 → projectKey=Encode(仓根)；
+// 未命中/空根/AMgr=nil → 全局桶。AMgr 注入式。
 ```
 
 ## 3. 不变量
