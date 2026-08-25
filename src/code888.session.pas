@@ -17,6 +17,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.json.value,
   nextpas.core.platform.env,
+  nextpas.core.sync,
   nextpas.core.text.conv,
   nextpas.core.text.view,
   nextpas.core.time,
@@ -129,6 +130,11 @@ type
     { P4: 持久 append 句柄 + 攒批 fsync——消除每个事件 Open/Sync/Close 与每事件 fsync }
     FEventFile: IFile;
     FSyncPending: Integer;
+    { K87：meta 变更面串行锁（RecursiveMutex——AppendEvent→SaveMeta 嵌套）。
+      turn 线程每事件 SaveMeta 与 UI 线程改名 SetTitleValue 同文件竞态的
+      清偿；锁内 SaveMeta 读全字段 → 末写者全量快照语义。读者侧维持既有
+      容忍纪律（快照读不持锁，与刀 87 前一致） }
+    FMu: INativeMutex;
     function EventsPath: string;
     function MetaPath: string;
     procedure EnsurePersistDir;
@@ -392,6 +398,8 @@ begin
   FHidden := False;
   FEventFile := nil;
   FSyncPending := 0;
+  { K87：递归锁先于任何可触发 SaveMeta 的初始化 }
+  FMu := RecursiveMutex;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
 end;
@@ -503,10 +511,13 @@ begin
 end;
 
 procedure TSession.FlushPersist;
+var
+  G: ILockGuard;
 begin
   { P4: 显式落盘点——flush 残余事件 + 同步 meta，保证 events 先于 meta 落盘 }
   if not FPersist then
     Exit;
+  G := FMu.Lock;   { K87：析构/显式 flush 与并发追加、改名互斥 }
   if FEventFile <> nil then
   begin
     if FSyncPending > 0 then
@@ -552,8 +563,10 @@ end;
 
 procedure TSession.AppendEvent(const Ev: TEvent);
 var
+  G: ILockGuard;
   N: Integer;
 begin
+  G := FMu.Lock;   { K87：先锁后查——FLife 转变同受保护；SaveMeta 嵌套重入安全 }
   RequireWritable('AppendEvent');
   N := Length(FEvents);
   SetLength(FEvents, N + 1);
@@ -582,7 +595,14 @@ begin
 end;
 
 procedure TSession.SetTitleValue(const ATitle: string);
+var
+  G: ILockGuard;
 begin
+  { K87：锁内改题+落盘（busy rename 清偿）；RequireWritable 收紧——
+    terminated/compact 改名显式拒绝，与 AppendEvent 同契约
+    （Load/OpenOrCreate 走 FTitle 字段直赋不受影响） }
+  G := FMu.Lock;
+  RequireWritable('set title');
   if FTitle = ATitle then
     Exit;
   FTitle := ATitle;
@@ -591,7 +611,10 @@ begin
 end;
 
 procedure TSession.SetHiddenValue(AHidden: Boolean);
+var
+  G: ILockGuard;
 begin
+  G := FMu.Lock;   { K87 }
   if FHidden = AHidden then
     Exit;
   FHidden := AHidden;
@@ -600,7 +623,10 @@ begin
 end;
 
 procedure TSession.RecordExecContext(const AProfile, AMode: string);
+var
+  G: ILockGuard;
 begin
+  G := FMu.Lock;   { K87 }
   if (FSandboxProfile = AProfile) and (FSandboxMode = AMode) then
     Exit;
   FSandboxProfile := AProfile;
@@ -856,10 +882,12 @@ end;
 
 procedure TSession.Terminate;
 var
+  G: ILockGuard;
   Ev: TEvent;
   B: IJsonBuilder;
   Prev: TSessionLife;
 begin
+  G := FMu.Lock;   { K87：终止审计写 + 终态 meta 与并发改名互斥（AppendEvent/SaveMeta 重入安全） }
   if FLife = slTerminated then
     Exit;
   { 先写审计 Event（仍可写），再锁 Terminated }
@@ -1042,10 +1070,12 @@ end;
 
 procedure TSession.SaveMeta;
 var
+  G: ILockGuard;
   M: TSessionMeta;
 begin
   if not FPersist then
     Exit;
+  G := FMu.Lock;   { K87：锁内读全字段+整文件写——末写者全量快照语义 }
   EnsurePersistDir;
   M.Id := FId;
   M.WorkspaceKey := FWorkspaceKey;

@@ -839,19 +839,14 @@ begin
 end;
 
 function TRuntimeBridge.RenameSessionById(const AId, ANewTitle: string): Boolean;
-var
-  G: ILockGuard;
 begin
-  { K84/K85：守卫链（空 Id/空题/busy）+ 双路分流——当前绑定会话经
-    runtime SetSessionTitle 出口（K85；busy 时 turn 线程每事件刷
-    meta.json，同文件写竞态故拒绝），其余走磁盘 meta 改写（刀 84） }
+  { K84/K85/K87：守卫链（空 Id/空题）+ 双路分流——当前绑定会话经
+    runtime SetSessionTitle 出口；K87 起 busy 中放行（TSession 内锁
+    串行化 meta 变更面，turn 线程每事件 SaveMeta 与改名互斥，末写者
+    全量快照不回退新题），其余走磁盘 meta 改写（刀 84） }
   Result := False;
   if (AId = '') or (ANewTitle = '') then
     Exit;
-  G := FLock.Lock;
-  if FBusy then
-    Exit;
-  G := nil;
   if (FRuntime <> nil) and (AId = FRuntime.CurrentSessionId) then
   begin
     FRuntime.SetSessionTitle(ANewTitle);

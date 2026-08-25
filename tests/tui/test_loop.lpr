@@ -394,6 +394,60 @@ begin
   end;
 end;
 
+{ K87：busy 中改名放行——RunRequest 返回时 FBusy 已在桥锁内同步置位，
+  紧随改名必然命中 busy 窗口（确定性，无时序假设）；turn 后续事件
+  SaveMeta 不回退新题（TSession 内锁串行化 meta 变更面） }
+procedure TestK87RenameDuringBusy;
+var
+  Home, WKey: string;
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  M: TSessionMeta;
+  Err: string;
+  BoundId: string;
+  Metas: TSessionMetaArray;
+  I: Integer;
+  Found: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k87-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  WKey := EncodeWorkspaceKey('/ws/k87');
+  Br := TRuntimeBridge.Create(Home, '/ws/k87');
+  try
+    Br.PollSnapshot(Snap);
+    BoundId := Snap.Id;
+    CheckTrue(BoundId <> '', 'session bound');
+
+    { RunRequest 同步置 FBusy 后立即改名——旧代码此处 False（busy 拒绝） }
+    Br.RunRequest('k87 probe');
+    CheckTrue(Br.IsBusy, 'busy window entered synchronously');
+    CheckTrue(Br.RenameSessionById(BoundId, 'mid-turn-title'),
+      'rename during busy accepted (K87)');
+    WaitIdle(Br, Snap);
+    CheckFalse(Br.IsBusy, 'turn settled');
+
+    { turn 线程后续事件 SaveMeta 不回退新题（K85「不回退」的 busy 版） }
+    CheckTrue(TryPeekSessionMeta(Home, WKey, BoundId, M, Err),
+      'meta peeked after busy rename: ' + Err);
+    CheckEqual('mid-turn-title', M.Title, 'title survives busy turn');
+
+    { picker 列表镜像可见新题 }
+    Metas := Br.ListRecent;
+    Found := False;
+    for I := 0 to System.Length(Metas) - 1 do
+      if (Metas[I].Id = BoundId) and (Metas[I].Title = 'mid-turn-title') then
+        Found := True;
+    CheckTrue(Found, 'list shows renamed title');
+  finally
+    Br.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { 8) /new：新建会话——换绑后镜像为新 id 且内容为空（S36） }
 procedure TestNewSession;
 var
@@ -646,6 +700,7 @@ begin
   T.Test('resume', @TestResume);
   T.Test('picker list', @TestListRecent);
   T.Test('rename bound via exit (K85)', @TestK85RenameBound);
+  T.Test('rename during busy (K87)', @TestK87RenameDuringBusy);
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);
   T.Test('fold persist bridge (S41)', @TestFoldPersist);

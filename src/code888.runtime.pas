@@ -1034,8 +1034,8 @@ end;
 { K85：绑定会话标题出口（picker rename 当前会话路径）——RequireBound
   纪律同 RunTurn*/GetState；持久化由 TSession.SetTitleValue 承载
   （SaveMeta 落盘），非持久 session 同样工作（跳过落盘）。
-  调用方并发前提：桥侧仅在非 busy 时进入（turn 线程每事件刷 meta，
-  busy 中写入有同文件竞态——守卫在 RenameSessionById） }
+  调用方并发前提：任意时刻安全——TSession 内锁串行化 meta 变更面
+  （K87），busy 中 turn 线程每事件刷 meta 与本出口互斥 }
 procedure TRuntime.SetSessionTitle(const ATitle: string);
 begin
   RequireBound;

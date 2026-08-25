@@ -6,10 +6,12 @@ program test_session;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,   { 线程驱动：必须在任何启线程的单元之前（Linux=cthreads） }
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.test,
   nextpas.core.time,
+  nextpas.core.thread,
   code888.protocol,
   code888.session;
 
@@ -1343,6 +1345,133 @@ begin
   end;
 end;
 
+{ K87：meta 变更面串行化的地基——交错序列下「末写者全量快照」语义。
+  锁内每次 SaveMeta 读全字段，最终 meta.json 必然同时含最新题与最新
+  计数（无丢失更新/撕裂写） }
+procedure TestK87InterleavedMetaSnapshot;
+var
+  Home: string;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k87-il-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/k87', 'k87il');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'e1'), 'test');
+    S.Title := 'mid-turn-title';
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'e2'), 'test');
+    CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey('/ws/k87'),
+      'k87il', M, Err), 'meta parses: ' + Err);
+    CheckEqual('mid-turn-title', M.Title, 'latest title in snapshot');
+    CheckEqual(Int64(2), Int64(M.EventCount), 'latest event count');
+    CheckEqual(Int64(2), Int64(M.MessageCount), 'latest msg count');
+  finally
+    S.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ K87 双线程压测载荷：A=事件追加（turn 线程拓扑）、B=标题交替（UI 改名
+  拓扑）——与真实 busy rename 并发结构同构；SubmitDirect 的 AData 在
+  WaitAll 前存活（栈记录满足契约） }
+type
+  TK87Stress = record
+    S: TSession;
+    N: Integer;
+  end;
+  PK87Stress = ^TK87Stress;
+
+procedure K87AppendProc(AData: Pointer);
+var
+  D: PK87Stress absolute AData;
+  I: Integer;
+begin
+  for I := 1 to D^.N do
+    D^.S.RecordMessage(
+      MakeTextMessage(D^.S.NextId('msg'), mrUser, 'x'), 'stress');
+end;
+
+procedure K87TitleProc(AData: Pointer);
+var
+  D: PK87Stress absolute AData;
+  I: Integer;
+begin
+  for I := 1 to D^.N do
+  begin
+    if Odd(I) then
+      D^.S.Title := 'k87-a'
+    else
+      D^.S.Title := 'k87-b';
+  end;
+end;
+
+{ K87：双线程有界压测——终态断言零时序假设：join 后 meta 可解析、
+  title ∈ 写入集、计数与事件数一致（末写者全量快照） }
+procedure TestK87ConcurrentAppendTitleStress;
+var
+  Home: string;
+  S: TSession;
+  Pool: IThreadPool;
+  Data: TK87Stress;
+  M: TSessionMeta;
+  Err: string;
+const
+  NStress = 2000;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k87-st-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/k87', 'k87st');
+  Data.S := S;
+  Data.N := NStress;
+  Pool := ThreadPool(2);
+  Pool.SubmitDirect(@Data, @K87AppendProc);
+  Pool.SubmitDirect(@Data, @K87TitleProc);
+  Pool.WaitAll;
+  Pool.Shutdown;
+  Pool := nil;
+  S.Free;
+  CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey('/ws/k87'),
+    'k87st', M, Err), 'stress meta parses: ' + Err);
+  CheckTrue((M.Title = 'k87-a') or (M.Title = 'k87-b'),
+    'title from writer set');
+  CheckEqual(Int64(NStress), Int64(M.EventCount), 'event count exact');
+  CheckEqual(Int64(NStress), Int64(M.MessageCount), 'msg count exact');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ K87：守卫优先级保持——terminated 会话 rename 仍 raise（锁不改语义） }
+procedure TestK87RenameTerminatedRaises;
+var
+  Home: string;
+  S: TSession;
+  Raised: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k87-tm-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/k87', 'k87term');
+  try
+    S.Terminate;
+    Raised := False;
+    try
+      S.Title := 'nope';
+    except
+      Raised := True;
+    end;
+    CheckTrue(Raised, 'terminated rename raises');
+  finally
+    S.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -1388,6 +1517,9 @@ begin
   T.Test('FUNC DeleteSession removes dir', @TestDeleteSessionRemovesDir);
   T.Test('K84 rename session disk', @TestK84RenameSessionDisk);
   T.Test('EDGE blank lines in events skipped', @TestBlankLinesInEventsSkipped);
+  T.Test('K87 interleaved meta snapshot', @TestK87InterleavedMetaSnapshot);
+  T.Test('K87 concurrent append+title stress', @TestK87ConcurrentAppendTitleStress);
+  T.Test('K87 terminated rename raises', @TestK87RenameTerminatedRaises);
   if not T.Run then
     Halt(1);
 end.
