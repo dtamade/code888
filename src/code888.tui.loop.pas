@@ -387,6 +387,14 @@ begin
       { 刀 22: plan 投影（最近 plan 工具内容；'' = 无） }
       FSession.UpdatePlan(TuiPlanFromSnapshot(Snap));
     end;
+    { K88：倒计时 cadence——仅在活动窗口武装 250ms（流式 16ms 同款机制，
+      空闲节奏零打扰）；秒翻转沿驱动下帧重渲（差分渲染单行输出） }
+    if FSession.UpdateRetryCountdown(FSession.NowSeconds) then
+      FNeedRedraw := True;
+    if FSession.RetryCountdownActive then
+      TickInterval := 250
+    else if TickInterval = 250 then
+      TickInterval := -1;
     { S33b：优化结果轮询 → 注入（成功回填 composer） }
     if (FBridge <> nil) and FBridge.PollOptimizeResult(LOpt, LOk) then
     begin

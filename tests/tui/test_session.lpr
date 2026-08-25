@@ -3805,6 +3805,49 @@ begin
   end;
 end;
 
+{ K88：倒计时活段——结构化 remain → UI 侧衰减组装「· 等 Ns」；
+  UpdateRetryCountdown 秒翻转沿返回 True（loop 重渲依据）+ cadence
+  武装判据 RetryCountdownActive。UI 单调钟自持衰减（快照只带窗口长度，
+  免跨钟基对齐——重试窗口无快照推送，构建时折算撑不过投递间隙） }
+procedure TestK88PreviewCountdown;
+var
+  Sess: TuiSession;
+  Snap: TSessionSnapshot;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Snap := MakeSnap('hello');
+    Sess.NowSeconds := 100.0;
+    Snap.RetryNote := '重试 2/5 · transport';
+    Snap.RetryRemainMs := 3000;
+    Sess.SetSnapshot(Snap);
+    CheckTrue(Sess.RetryCountdownActive, 'active on window');
+    CheckTrue(Pos('等 3s', Sess.StatusLinePreview) > 0, 'initial tail');
+
+    { 衰减序列：翻转 True / 同秒稳态 False }
+    CheckTrue(Sess.UpdateRetryCountdown(100.5), 'flip 3→2');
+    CheckTrue(Pos('等 2s', Sess.StatusLinePreview) > 0, 'tail updated');
+    CheckFalse(Sess.UpdateRetryCountdown(100.9), 'steady within second');
+    CheckTrue(Sess.UpdateRetryCountdown(101.2), 'flip 2→1');
+    CheckTrue(Pos('等 1s', Sess.StatusLinePreview) > 0, 'tail one');
+    CheckFalse(Sess.UpdateRetryCountdown(101.9), 'steady again');
+    { 归零：负窗 clamp——尾段诚实消失，cadence 随之解除武装 }
+    CheckTrue(Sess.UpdateRetryCountdown(102.2), 'flip to zero');
+    CheckTrue(Pos('等 ', Sess.StatusLinePreview) = 0, 'no tail at zero');
+    CheckFalse(Sess.UpdateRetryCountdown(102.9), 'zero steady');
+    CheckFalse(Sess.RetryCountdownActive, 'inactive at zero remain');
+
+    { 快照清除 → 段整体消失零残留 }
+    Snap.RetryNote := '';
+    Snap.RetryRemainMs := 0;
+    Sess.SetSnapshot(Snap);
+    CheckFalse(Sess.RetryCountdownActive, 'inactive after clear');
+    CheckTrue(Pos('等 ', Sess.StatusLinePreview) = 0, 'no stale countdown');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { K84：picker 重命名——Ctrl+R 进子模态（编辑器预填当前题）→ 编辑 →
   Enter 提交回调收 (Id, 新题) 且列表即时刷新；Esc 取消；失败瞬态提示
   保持模式。opencode DialogSessionRename 锚（预填+confirm/cancel） }
@@ -4340,6 +4383,7 @@ begin
   T.Test('unmapped rows no ghost selection (K49)', @TestUnmappedRowsNoGhostSelection);
   T.Test('copy hint selection emit (K50)', @TestCopyHintSelectionEmit);
   T.Test('retry note status line (K83)', @TestK83RetryNoteStatusLine);
+  T.Test('preview countdown (K88)', @TestK88PreviewCountdown);
   T.Test('picker rename modal (K84)', @TestK84PickerRename);
   T.Test('copy hint cap exceeded (K50)', @TestCopyHintCapExceeded);
   T.Test('copy hint silent cases (K50)', @TestCopyHintSilentCases);

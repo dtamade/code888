@@ -6486,10 +6486,12 @@ end;
 
 procedure TestK83RetryNoteText;
 begin
-  CheckEqual('重试 2/5 · transport · 等 3.2s',
-    RetryNoteText(2, 5, 'transport', 3200), 'note format seconds');
-  CheckEqual('重试 1/3 · rate_limited · 等 0.5s',
-    RetryNoteText(1, 3, 'rate_limited', 500), 'note format sub-second');
+  { K88：delay 转结构化 RetryRemainMs——文案不再内嵌「等 X.Xs」，
+    呈现职责迁移 UI 活组装（StatusLinePreview） }
+  CheckEqual('重试 2/5 · transport',
+    RetryNoteText(2, 5, 'transport'), 'note format');
+  CheckEqual('重试 1/3 · rate_limited',
+    RetryNoteText(1, 3, 'rate_limited'), 'note format code');
 end;
 
 var
@@ -6591,6 +6593,50 @@ begin
     K83Rt := nil;
     Rt.SetRetryNoteCallback(nil);
     Rt.SetTurnRestartCallback(nil);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ ── K88：重试倒计时——结构化 remain + 快照投影 ────────────────────── }
+{ 三家静态呈现（codex attempt 文案/opencode retry-status/grok-build 无此面），
+  code888 结构化 RemainMs wire + UI 有界窗口活倒数首开先例 }
+
+procedure TestK88RetryRemainNow;
+begin
+  { 单调递减 }
+  CheckEqual(Int64(1700), RetryRemainNow(3000, 1000, 2300), 'decrement');
+  { 负窗 clamp 0——sleep 已过、下次推送未到的过渡瞬态诚实留白 }
+  CheckEqual(Int64(0), RetryRemainNow(3000, 1000, 9999), 'clamped at zero');
+  { 零窗恒 0 }
+  CheckEqual(Int64(0), RetryRemainNow(0, 500, 600), 'zero window');
+  { 时钟回绕防御（now<set 视为未流逝） }
+  CheckEqual(Int64(3000),
+    RetryRemainNow(3000, 2000, 1000), 'tick regression guarded');
+end;
+
+procedure TestK88SnapshotRemainProjection;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Snap: TSessionSnapshot;
+begin
+  Sess := TSession.Create('sess-k88');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    { SetRetryNote 公开面直测（K73/K75 提升先例）：note + 窗口长度入快照 }
+    Rt.SetRetryNote('重试 1/2 · transport', 3000);
+    Snap := Rt.GetState;
+    CheckEqual('重试 1/2 · transport', Snap.RetryNote, 'note projected');
+    CheckEqual(Int64(3000), Snap.RetryRemainMs,
+      'remain window projected (UI owns decay)');
+    { 清除归零断链看守——终态残留即红 }
+    Rt.SetRetryNote('', 0);
+    Snap := Rt.GetState;
+    CheckEqual('', Snap.RetryNote, 'cleared note');
+    CheckEqual(Int64(0), Snap.RetryRemainMs, 'cleared remain');
   finally
     Rt.Free;
     Sess.Free;
@@ -7267,6 +7313,8 @@ begin
   T.Test('K83 retry note text', @TestK83RetryNoteText);
   T.Test('K83 retry note error path', @TestK83RetryNoteErrorPath);
   T.Test('K83 retry note transport path', @TestK83RetryNoteTransportPath);
+  T.Test('K88 retry remain now', @TestK88RetryRemainNow);
+  T.Test('K88 snapshot remain projection', @TestK88SnapshotRemainProjection);
   T.Test('K85 set session title', @TestK85SetSessionTitle);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);

@@ -107,6 +107,9 @@ type
     { K83：重试瞬态提示（runtime 投影填充；''=无——快照派生态，
       UI 状态行前插呈现；opencode retry-status 锚） }
     RetryNote: string;
+    { K88：倒计时窗口长度 ms（设置时值；UI 侧单调钟自持衰减——
+      重试窗口无快照推送，快照仅携带初始窗长，免跨钟基对齐） }
+    RetryRemainMs: Int64;
   end;
 
   TSession = class
