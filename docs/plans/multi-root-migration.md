@@ -1,0 +1,124 @@
+# 多根模型立项书——会话跨根迁移（move）前置设计侦察
+
+> 状态：**立项侦察完成（2026-08-25 刀 89）**——三家对照深读 + code888 触点面自查 + v1 方向草案。
+> 本文档是多根/会话迁移弧线的唯一入口；后续实现刀按 §5 刀序推进并回填状态。
+
+## 0. 背景与动机
+
+K84 起 picker 会话操作弧线逐刀闭环：rename（K84 子模态→K85 绑定中→K87 busy 放行）、
+delete（K62 两段式）。唯一挂账 **move 跨根迁移**在 K84 明确拒做：「单根模型无目标域」——
+不是不想做，是缺地基。本刀补齐地基设计：code888 从单根升级为多根模型后，
+move 才有合法的源域与目标域。
+
+## 1. 三家对照（深读结论）
+
+### 1.1 opencode——同项目跨目录迁移（最完整，主锚）
+
+核心发现：**opencode 的 move 不是跨项目迁移，而是同项目内跨目录迁移**。
+
+- **项目身份 = git 仓库**。`Project.resolve(directory)`：`git.repo.discover` →
+  以 `repo.commonDirectory` 缓存 → 身份取 `remote URL ?? root ?? ID.global`
+ （project.ts:110-121）。即：一个 git 仓库（含其全部 worktree，共享 common dir）
+  = 一个 Project；非 git 目录落入 `ID.global` 全局项目。
+- **目录登记表**。`ProjectDirectories.Service`：`list/get/contains/create/remove`
+ （directories.ts:47-57），按 projectID 登记 1..N 个工作目录（主 worktree +
+  linked worktree + 子目录均可）。
+- **MoveSession 语义**（control-plane/move-session.ts，148 行小模块）：
+  1. `DestinationProjectMismatchError`——源/目标 projectID 不同**直接拒绝**
+    （跨项目 move 不存在，错误信息 "Destination directory belongs to another project"）；
+  2. 可选 `moveChanges`（git 变更随迁三段式）：
+     `git.change.capture(源)` → `git.change.apply(目标)` → 发布 `SessionEvent.Moved` →
+     `git.change.discard(源, index=preserve, untracked=remove)`；
+     三段各自失败分型：CaptureChangesError（源非 git 仓）/ ApplyChangesError
+    （目标非 git 仓或冲突）/ ResetSourceChangesError；
+  3. 无 git 变更时纯位置迁移：发布 Moved 事件携带新 directory + subdirectory 相对路径。
+
+### 1.2 codex——cwd 元数据软过滤（弱键控对照）
+
+会话记录携带 cwd 元数据；`resume_picker.rs` 提供 `cwd_filter`（All/Cwd 两态切换）。
+会话全局可见、跨 cwd 可 resume——**没有 move 概念**，因为键控是展示层过滤而非
+存储隔离。借鉴点：picker 的 cwd 过滤交互形态（若 code888 多根列表需要过滤态）。
+
+### 1.3 grok-build——无会话-工作区键控证据
+
+仓内未检索到会话按工作目录分桶或迁移机制（与其无会话 picker 一致，K84 已录）。
+诚实记录：此面无锚。
+
+## 2. code888 现状自查（单根假设清单）
+
+**存储层已多根就绪**：会话磁盘布局 `Home/sessions/<WorkspaceKey>/<SessionId>/`
+（session.pas:336-339），物理上按根分桶互不干扰。
+
+缺口全在模型与服务层：
+
+| # | 触点 | 现状 | 多根含义 |
+|---|---|---|---|
+| 1 | `EncodeWorkspaceKey(FRoot)` ×15（cli×4/session×6/runtimeport×5） | 物理根直编键 | 键需两层化：项目键+目录键 |
+| 2 | 桥 `FRoot` 单值（runtimeport:60/:266/:311） | 启动定死一物理根 | 需根注册表+当前根概念 |
+| 3 | picker `ListRecent(Home, WKey)` 单键列表 | 只见当前根会话 | 需跨键聚合/项目分组 |
+| 4 | meta.Root/WorkspaceKey 单值字段 | 无项目归属 | 增 ProjectID（旧档回填策略） |
+| 5 | `SetLogicalRoot`（git/权限绑定） | 单根绑定 | 项目级绑定（common dir） |
+| 6 | 无 move 域操作 | — | 新增（重键迁移+Moved 事件） |
+
+已有可复用地基：core `IGitManager`（worktree 发现/初始化，workspace 恢复链路
+M7×D19 在用）——项目身份解析不必新造 git 面。
+
+## 3. 设计方向（v1 草案）
+
+### 3.1 项目身份（对齐 opencode，复用 core）
+
+**项目 = git 仓库**：`ProjectKey := EncodeWorkspaceKey(gitCommonDir 或 remote 归一)`；
+无 git 根 → global 桶（现状行为完全兼容——今天的单根即「单目录全局项目」）。
+两级键：`ProjectKey/DirectoryKey`；旧档 `WorkspaceKey` 即 DirectoryKey，ProjectID
+由 meta 回填（Load 时懒解析或首次触碰时迁移，不强制一次性升级）。
+
+### 3.2 目录登记表
+
+v1 用 config 显式登记（`projects.<name>.roots = [...]`），发现式（worktree list
+自动并入）列 v2——显式先行符合「诚实语义」，自动发现留待验证。
+
+### 3.3 move v1 切片（不含 git 变更随迁）
+
+域操作 `MoveSession(Home, SrcKey, DstKey, Id)`：
+1. 守卫链：空参/同键幂等/busy 拒绝（K87 内锁已备串行化）/目标键须同项目
+   （对齐 opencode DestinationProjectMismatch，v1 拒跨项目）；
+2. 目录原子改写（`sessions/<SrcKey>/<Id>` → `sessions/<DstKey>/<Id>`）+
+   meta.Root/WorkspaceKey 重写；
+3. 事件轨追加 Moved 事件（审计完整性与 delete/terminate 同纪律）；
+4. 绑定中会话 move 后 runtime 重绑（换装观感连续，K71 素材复用）。
+
+**git 变更随迁三段式（capture→apply→discard）列 v2 可选**——依赖 core git change
+面的能力盘点（capture/apply/discard 是否齐备），另立侦察。
+
+### 3.4 picker 扩展
+
+项目分组头（现有 UpdatedAt 时间分组之上加一层）或根切换器；codex 的 All/Cwd
+过滤两态作为交互参照。
+
+## 4. 风险与开放问题
+
+- **R1 存档兼容**：旧档无 ProjectID——懒回填 vs 读侧容忍双词表（K76 先例）；
+- **R2 无 git 全局桶**：多个无 git 目录共享 ID.global 会互相可见——是否按目录
+  再隔离需定夺；
+- **R3 worktree 主从归属**：linked worktree 的项目归属经 common dir 天然成立，
+  但「主根」概念（bound_main 语义）在多根下如何呈现；
+- **R4 busy 中 move**：turn 中换绑涉及流通道迁移，v1 直接拒绝（诚实语义），
+  与 K85/K87 rename 弧线同构；
+- **Q1 目标域 UX**：picker 内选目标根的交互形态（子模态列表 vs 根切换器预选）。
+
+## 5. 分刀切片建议（刀序）
+
+| 序 | 刀 | 内容 | 验收 |
+|---|---|---|---|
+| 1 | K90 | 项目身份解析纯函数（dir→ProjectKey，git discover/global 兜底）+ 门测 | 纯函数直测 |
+| 2 | K91 | 目录登记表（config 装配 + contains/list）+ meta.ProjectID 懒回填 | session 门 |
+| 3 | K92 | move 域操作四件套（守卫/重键/Moved 事件/绑定中拒绝） | session+phase1 门 |
+| 4 | K93 | picker 跨根呈现 + move 子模态 UX | tui 门 + pty E2E |
+| 5 | v2 | git 变更随迁三段式（先立 capability 侦察） | 另立项 |
+
+## 6. 结论
+
+多根模型的正确粒度是「项目=git 仓库」（opencode 已验证该模型自洽且 move 语义
+收敛）；code888 存储层零改动即可承载，改动集中在键两层化、注册表、move 域操作
+与 picker 呈现四处，均为增量演进而非破坏性重构。建议按 §5 刀序推进，每刀独立
+闭环可交付。
