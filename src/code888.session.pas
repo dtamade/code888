@@ -243,9 +243,9 @@ function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: strin
 { 只读 meta，不重放 events（列表/探针） }
 function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string;
   out M: TSessionMeta; out Err: string): Boolean;
-{ K84：会话重命名磁盘路径（非绑定会话；绑定中经桥守卫拒绝）——
-  meta title 原子改写。空 title 拒（不产生空题会话）；同名幂等成功；
-  不动 UpdatedAt（修改标题≠新活动，时间分组不跳动） }
+{ K84：会话重命名磁盘路径（非绑定会话；当前绑定会话经桥分流走
+  runtime 出口）——meta title 原子改写。空 title 拒（不产生空题会话）；
+  同名幂等成功；不动 UpdatedAt（修改标题≠新活动，时间分组不跳动） }
 function RenameSession(const AHome, AWorkspaceKey, ASessionId,
   ANewTitle: string): Boolean;
 { 磁盘 events.jsonl 非空行数（不解析；探针） }

@@ -6597,6 +6597,36 @@ begin
   end;
 end;
 
+{ ── K85：绑定中会话重命名——runtime SetSessionTitle 公开出口 ─────────── }
+
+procedure TestK85SetSessionTitle;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Raised: Boolean;
+begin
+  Sess := TSession.Create('sess-k85');
+  Rt := TRuntime.Create;
+  try
+    { 未绑定调用 → ERuntimeError（RequireBound 纪律同 RunTurn*/GetState） }
+    Raised := False;
+    try
+      Rt.SetSessionTitle('x');
+    except
+      on E: ERuntimeError do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'unbound raises');
+
+    Rt.BindSession(Sess, False);
+    Rt.SetSessionTitle('bound title');
+    CheckEqual('bound title', Sess.Title, 'title via runtime exit');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { ── M10 S4/S5: runtime × hooks 门档集成 ────────────────────────────────── }
 
 function GateCbBlockAll(const ACtx: THookContext): THookDecision;
@@ -7237,6 +7267,7 @@ begin
   T.Test('K83 retry note text', @TestK83RetryNoteText);
   T.Test('K83 retry note error path', @TestK83RetryNoteErrorPath);
   T.Test('K83 retry note transport path', @TestK83RetryNoteTransportPath);
+  T.Test('K85 set session title', @TestK85SetSessionTitle);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);

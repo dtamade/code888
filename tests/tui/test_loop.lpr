@@ -340,6 +340,60 @@ begin
   end;
 end;
 
+{ K85：picker rename 绑定中会话路径——桥分流经 runtime SetSessionTitle
+  出口（非 busy 前提下零并发窗口），meta 落盘断言；非绑定会话仍走
+  磁盘 meta 改写路径（刀 84） }
+procedure TestK85RenameBound;
+var
+  Home, WKey: string;
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  M: TSessionMeta;
+  Err: string;
+  BoundId, OtherId: string;
+  S: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k85-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  WKey := EncodeWorkspaceKey('/ws/k85');
+  Br := TRuntimeBridge.Create(Home, '/ws/k85');
+  try
+    Br.PollSnapshot(Snap);
+    CheckFalse(Br.IsBusy, 'idle');
+    BoundId := Snap.Id;
+    CheckTrue(BoundId <> '', 'session bound');
+
+    { 绑定中改名 → runtime 出口 → meta 落盘 }
+    CheckTrue(Br.RenameSessionById(BoundId, 'bound-title'), 'bound rename ok');
+    CheckTrue(TryPeekSessionMeta(Home, WKey, BoundId, M, Err), 'meta peeked');
+    CheckEqual('bound-title', M.Title, 'bound title persisted');
+
+    { turn 后 title 不回退——若误走磁盘路径（内存 FTitle 未变），下一
+      事件 SaveMeta 会把旧题盖回去；此断言逼分流必须经 runtime 出口 }
+    Br.RunRequest('k85 probe');
+    WaitIdle(Br, Snap);
+    CheckFalse(Br.IsBusy, 'probe settled');
+    CheckTrue(TryPeekSessionMeta(Home, WKey, BoundId, M, Err), 'peek after turn');
+    CheckEqual('bound-title', M.Title, 'title survives turn (no revert)');
+
+    { 非绑定会话仍走磁盘路径：session API 直建持久会话再改名 }
+    S := OpenOrCreateSession(Home, '/ws/k85', 'other1');
+    S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+    S.Free;
+    OtherId := 'other1';
+    CheckTrue(Br.RenameSessionById(OtherId, 'other-title'), 'unbound rename ok');
+    CheckTrue(TryPeekSessionMeta(Home, WKey, OtherId, M, Err), 'other peeked');
+    CheckEqual('other-title', M.Title, 'unbound title persisted');
+  finally
+    Br.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { 8) /new：新建会话——换绑后镜像为新 id 且内容为空（S36） }
 procedure TestNewSession;
 var
@@ -591,6 +645,7 @@ begin
   T.Test('quit', @TestQuit);
   T.Test('resume', @TestResume);
   T.Test('picker list', @TestListRecent);
+  T.Test('rename bound via exit (K85)', @TestK85RenameBound);
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);
   T.Test('fold persist bridge (S41)', @TestFoldPersist);
