@@ -342,6 +342,7 @@ end;
 | `turn_finished` | turn 强制收尾（M8 ③；max_steps / doom_loop） | `{"reason": "max_steps" \| "doom_loop"}` |
 | `session_state` | 会话状态快照/标记 | 状态枚举/对象 |
 | `workspace_changed` | 工作区逻辑根等 | workspace 约定字段 |
+| `session_moved` | from_key/to_key/root | K92 多根迁移审计（docs/plans/multi-root-migration.md） |
 | `workspace_op_failed` | 工作区操作失败 | 操作名 + 恢复建议（§5） |
 | `user_message_queued` | 输入队列 admit（M8 ①） | `{"id":"<queue_id>","text":"..."}` 或 `{"id":"<queue_id>","msg":<Message JSON>}` |
 | `user_message_promoted` | 输入队列 promote（M8 ①） | `{"id":"<queue_id>","msg_id":"<message id>"}`（恢复去重锚点） |
