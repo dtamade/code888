@@ -111,7 +111,7 @@ v1 用 config 显式登记（`projects.<name>.roots = [...]`），发现式（wo
 | 序 | 刀 | 内容 | 验收 | 状态 |
 |---|---|---|---|---|
 | 1 | K90 | 项目身份解析纯函数（dir→ProjectKey，git discover/global 兜底）+ 门测 | 纯函数直测 | **✅ 2026-08-25**——`ResolveProjectKeys`/`TProjectResolution` 落地 code888.session（AMgr 注入式；真实临时仓直测含子目录上浮/非 git 全局桶/空根兜底/nil 防御；辨别①′发现断链②′目录键断链确定性红恢复；test-session 44→45）。**实现注记**：v1 项目键=发现仓根 Encode（linked worktree 经 common dir 统一归属待 core git 面 common-dir 能力盘点，见 R3） |
-| 2 | K91 | 目录登记表（config 装配 + contains/list）+ meta.ProjectID 懒回填 | session 门 | 待做 |
+| 2 | K91 | 目录登记表（config 装配 + contains/list）+ meta.ProjectID 懒回填 | session 门 | **✅ 2026-08-25**——`TProjectRegistry`（构建期解析+去重，构建后只读=天然线程安全；Contains/ListDirectories/ProjectKeys 首见序）+ `TSessionMeta.ProjectId`（写侧恒带、读侧宽容旧档无键）+ `TSession.SetProjectId`（K87 锁内第八入口，幂等同值零写）。**实现注记**：config 接线在消费刀落——本类只收候选根数组，避免 session 域反向依赖 config 单元；辨别①′解析断链②′落盘断链确定性红恢复；test-session 45→47。旧档 wire 字面量钉入测试作契约存证 |
 | 3 | K92 | move 域操作四件套（守卫/重键/Moved 事件/绑定中拒绝） | session+phase1 门 | 待做 |
 | 4 | K93 | picker 跨根呈现 + move 子模态 UX | tui 门 + pty E2E | 待做 |
 | 5 | v2 | git 变更随迁三段式（先立 capability 侦察） | 另立项 | 待做 |

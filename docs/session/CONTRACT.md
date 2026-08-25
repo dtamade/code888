@@ -44,6 +44,16 @@ end;
 function ResolveProjectKeys(AMgr: IGitManager; ARoot: Path): ProjectResolution;
 // K90：ARoot 起 git 发现命中仓根 → projectKey=Encode(仓根)；
 // 未命中/空根/AMgr=nil → 全局桶。AMgr 注入式。
+
+type ProjectRegistry = class       // K91：目录登记表（构建后只读=线程安全）
+  constructor Create(AMgr: IGitManager; ARoots: array of string)
+  function Contains(projectKey, directoryKey: string): Boolean   // move 守卫依据
+  function ListDirectories(projectKey: string): array of string  // picker 数据源
+  function ProjectKeys: array of string                          // 首见序；''=全局桶
+end;
+
+// K91 meta 扩展：SessionMeta.projectId（写侧恒带；读侧宽容旧档无键 → 空）
+// TSession.SetProjectId(v)：懒回填出口——幂等同值零写；K87 锁内变更+SaveMeta
 ```
 
 ## 3. 不变量
