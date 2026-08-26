@@ -242,8 +242,8 @@ type
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
-    FStatusMode: TStatusLineMode;   { 刀 40：状态行模式（config 注入；默认 builtin） }
-    FStatusItems: TStatusLineItemArray; { 刀 40：段集（默认 = 既有全套） }
+    { K102：状态行运行时态迁入 AState（/status reducer 真源；launch 经
+      ApplyStatusLine 注入 config 初值） }
     FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
     FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
     { S19：composer 多行编辑（core IInputEditor：undo/redo/选区/Shift+Enter 换行）。
@@ -260,8 +260,6 @@ type
       fd1 / cmExternal 管道工具）。五个复制路径（选区/模态拷贝/导出/mermaid
       源码/节点标签）全部收敛此处（单一 TClipboard 构造点）。 }
     procedure CopyToClipboard(const AText: string);
-    { 刀 50：写 hint + 过期时刻（NowSeconds 时钟；新替旧——同 grok show_toast） }
-    procedure SetCopyHint(const AHint: string);
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
       ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
       未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink；刀 47：再查
@@ -329,6 +327,12 @@ type
       AValue = canonical 词（'auto'/'on'/'off'；非法回退 auto）。 }
     procedure ApplyRenderMermaid(const AValue: string);
     function RenderMermaidMode: TRenderMermaid;
+
+    { K102：瞬态反馈前插段写点提升 public——loop 的 efStatusNote 消费入口
+      （/status 切换反馈），与刀 38 ApplyRenderMermaid 同构；复制（刀 50
+      写 hint + 过期时刻，新替旧——同 grok show_toast）、迁移部分成功
+      （K100）为既有调用方，三消费者共用同一 hint 槽。 }
+    procedure SetCopyHint(const AHint: string);
 
     { 事件 → action → reducer；返回 effects 数 }
     function ApplyEvent(const AEv: TKeyEvent;
@@ -1415,22 +1419,23 @@ begin
   FState.Todo := AInfo.Todo;
 end;
 
-{ 刀 40：状态行设置注入（launch 于 config 读键后调用；渲染消费） }
+{ 刀 40：状态行设置注入（launch 于 config 读键后调用；渲染消费）。
+  K102：落 AState（reducer /status 直改同源） }
 procedure TuiSession.ApplyStatusLine(const AMode: TStatusLineMode;
   const AItems: TStatusLineItemArray);
 begin
-  FStatusMode := AMode;
-  FStatusItems := AItems;
+  FState.StatusMode := AMode;
+  FState.StatusItems := AItems;
 end;
 
 function TuiSession.StatusLineMode: TStatusLineMode;
 begin
-  Result := FStatusMode;
+  Result := FState.StatusMode;
 end;
 
 function TuiSession.StatusLineItems: TStatusLineItemArray;
 begin
-  Result := FStatusItems;
+  Result := FState.StatusItems;
 end;
 
 procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);
@@ -3481,9 +3486,9 @@ function TuiSession.StatusLinePreview: string;
 var
   LRetry: string;
 begin
-  if FStatusMode = slmOff then
+  if FState.StatusMode = slmOff then
     Exit('');
-  Result := TuiStatusLineItems(FState.Status, FStatusItems, FNowSeconds);
+  Result := TuiStatusLineItems(FState.Status, FState.StatusItems, FNowSeconds);
   if FRetryNote <> '' then
   begin
     LRetry := FRetryNote;

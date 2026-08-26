@@ -19,6 +19,8 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.text.conv,   { K67：LowerCase（UI/runtime 双词表归一判定） }
+  nextpas.core.text.utils,  { K102：/status 段 token Trim }
+  nextpas.core.text.strings,{ K102：StringsSplit 逗号分词 }
   nextpas.core.tui.widget.input,
   code888.tui.layout,
   code888.tui.slash,
@@ -105,6 +107,22 @@ type
   end;
   TSubagentInfoArray = array of TSubagentInfo;
 
+  { 刀 40：状态行段枚举（可配置 items——锚 grok-build `xai-grok-status-line`
+  config.rs StatusLineItem：cwd/model/context/cost/turn-timer/session-name）。
+  code888 段集（canonical kebab-case，ParseStatusLineItems 精确匹配）：
+  state / session / cwd / ws / budget / timer。
+  映射：cwd≈grok cwd（root）、session≈session-name、budget≈context（token
+  用量）、timer≈turn-timer（新增；codex StatusIndicatorWidget elapsed 同源）。
+  默认 = 刀 40 前既有全套（零回归）。K102 上移至 TTuiState 之前（字段引用）。
+  }
+  TStatusLineItem = (slState, slSession, slCwd, slWs, slBudget, slTimer);
+  TStatusLineItemArray = array of TStatusLineItem;
+
+  { 状态行模式（锚 grok StatusLineType：builtin/command/disabled。
+    code888 拒绝 command——外进程每刷新拉起属授权/性能/生命周期面，挂账；
+    disabled 别名 off/none/hidden 收敛为 'off'（canonical 单拼写）。 }
+  TStatusLineMode = (slmBuiltin, slmOff);
+
   { 右栏面板数据（LAYOUT §4.3：Model/RecentTools/Subagents 派生；只读元信息） }
   TTuiSideExt = record
     Model: string;
@@ -127,6 +145,10 @@ type
     Plan: string;          { 刀 22: 最近 plan 内容（UpdatePlan 注入；''=无） }
     Side: TTuiSideExt;     { 右栏数据源（wide + PanelsVisible 才显示） }
     PanelsVisible: Boolean;{ 右栏开关（auto：wide 判定由布局承担） }
+    { K102：状态行运行时态（/status 切换真源；launch 经 ApplyStatusLine 注入
+      config 初值；items 空 = 渲染层默认全套兜底） }
+    StatusMode: TStatusLineMode;
+    StatusItems: TStatusLineItemArray;
     FoldExpanded: array of Int64;  { 展开的折叠块索引（S12；滚动焦点 Enter 切换） }
     FoldTree: array of string;    { 树级折叠根 Id 集（S22；摘要行点击展开） }
     ModalRoot: string;            { 对话模态打开的根 Id；空 = 无模态 }
@@ -187,8 +209,8 @@ type
 
   { Effect：IO 边界（唯一可调 runtime 的出口） }
   TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,
-    efResumeSession, efNewSession, efContinueRun, efQuit, efStatusRefresh,
-    efNeedDirList, efOptimizePrompt, efMermaidSetting);
+    efResumeSession, efNewSession, efContinueRun, efQuit,
+    efNeedDirList, efOptimizePrompt, efMermaidSetting, efStatusNote);
 
   TTuiEffect = record
     Kind: TTuiEffectKind;
@@ -224,26 +246,11 @@ function TuiCommandParse(const ALine: string): TTuiCommand;
 { 命令 → slash 菜单项文本 }
 function TuiCommandName(ACmd: TTuiCommand): string;
 
-type
-  { 刀 40：状态行段枚举（可配置 items——锚 grok-build `xai-grok-status-line`
-  config.rs StatusLineItem：cwd/model/context/cost/turn-timer/session-name）。
-  code888 段集（canonical kebab-case，ParseStatusLineItems 精确匹配）：
-  state / session / cwd / ws / budget / timer。
-  映射：cwd≈grok cwd（root）、session≈session-name、budget≈context（token
-  用量）、timer≈turn-timer（新增；codex StatusIndicatorWidget elapsed 同源）。
-  默认 = 刀 40 前既有全套（零回归）。 }
-  TStatusLineItem = (slState, slSession, slCwd, slWs, slBudget, slTimer);
-  TStatusLineItemArray = array of TStatusLineItem;
-
-  { 状态行模式（锚 grok StatusLineType：builtin/command/disabled。
-    code888 拒绝 command——外进程每刷新拉起属授权/性能/生命周期面，挂账；
-    disabled 别名 off/none/hidden 收敛为 'off'（canonical 单拼写）。 }
-  TStatusLineMode = (slmBuiltin, slmOff);
-
-  { 刀 48：剪贴板设置（锚 codex clipboard_copy.rs 路由 + core TClipboard
+{ 刀 48：剪贴板设置（锚 codex clipboard_copy.rs 路由 + core TClipboard
     Detect。auto = 探测（TERM/tmux/screen → cmOSC52，否则 wl-copy/xclip/…）；
     osc52/external = 显式强制（探测不可靠的环境可手动钉死）；off = 禁用
     （cmNone 静默）。映射 TClipboardMethod 在 session.ApplyClipboard。 }
+type
   TClipboardSetting = (csAuto, csOsc52, csExternal, csOff);
 
 { 解析 canonical 词（'builtin'/'off'；未知/空/大小写不符 → 回退 slmBuiltin，
@@ -252,6 +259,9 @@ function ParseStatusLineMode(const AValue: string): TStatusLineMode;
 
 { 当前模式 → canonical 字符串（'builtin'/'off'） }
 function StatusLineModeToStr(AMode: TStatusLineMode): string;
+
+{ 段 → canonical kebab 名（K102：/status 反馈拼装与合法名单提示用） }
+function StatusLineItemName(AItem: TStatusLineItem): string;
 
 { 刀 48：解析 canonical 词（'auto'/'osc52'/'external'/'off'；未知/空/大小写
   不符 → 回退 csAuto fail-safe，对齐 ParseStatusLineMode）。 }
@@ -263,6 +273,11 @@ function ClipboardSettingToStr(ASetting: TClipboardSetting): string;
 { 段清单解析（宽容，锚 grok lenient items：未知/空名跳过不报错）。
   空结果/缺省 → 默认段集（TOML 层面空数组与缺失不可区分）。 }
 function ParseStatusLineItems(const AValues: array of string): TStatusLineItemArray;
+
+{ 单段 canonical 精确判定（K102：/status 全未知前置门——与清单解析共用
+  同一名单，防漂移）。非 canonical 词 → False。 }
+function TryParseStatusLineItem(const AValue: string;
+  out AItem: TStatusLineItem): Boolean;
 
 { AItems 是否含 AItem（顺序无关；渲染/门测共用） }
 function HasStatusItem(const AItems: TStatusLineItemArray;
@@ -401,10 +416,44 @@ begin
     Result := 'builtin';
 end;
 
+function StatusLineItemName(AItem: TStatusLineItem): string;
+begin
+  case AItem of
+    slState:   Result := 'state';
+    slSession: Result := 'session';
+    slCwd:     Result := 'cwd';
+    slWs:      Result := 'ws';
+    slBudget:  Result := 'budget';
+    else       Result := 'timer';
+  end;
+end;
+
+function TryParseStatusLineItem(const AValue: string;
+  out AItem: TStatusLineItem): Boolean;
+begin
+  { canonical 精确匹配纪律（grok ascii_case_insensitive 拒，刀 40 裁决） }
+  if AValue = 'state' then
+    AItem := slState
+  else if AValue = 'session' then
+    AItem := slSession
+  else if AValue = 'cwd' then
+    AItem := slCwd
+  else if AValue = 'ws' then
+    AItem := slWs
+  else if AValue = 'budget' then
+    AItem := slBudget
+  else if AValue = 'timer' then
+    AItem := slTimer
+  else
+    Exit(False);
+  Result := True;
+end;
+
 function ParseStatusLineItems(const AValues: array of string): TStatusLineItemArray;
 var
   I: Integer;
   L: string;
+  LParsed: TStatusLineItem;
   procedure Add(AItem: TStatusLineItem);
   begin
     SetLength(Result, System.Length(Result) + 1);
@@ -415,18 +464,8 @@ begin
   for I := 0 to High(AValues) do
   begin
     L := AValues[I];
-    if L = 'state' then
-      Add(slState)
-    else if L = 'session' then
-      Add(slSession)
-    else if L = 'cwd' then
-      Add(slCwd)
-    else if L = 'ws' then
-      Add(slWs)
-    else if L = 'budget' then
-      Add(slBudget)
-    else if L = 'timer' then
-      Add(slTimer);
+    if TryParseStatusLineItem(L, LParsed) then
+      Add(LParsed);
     { 未知/空段名：宽容跳过（锚 grok lenient items，不报错） }
   end;
   if System.Length(Result) = 0 then
@@ -593,6 +632,9 @@ begin
     读侧容忍见 TuiTurnActive }
   Result.Status.State := 'Idle';
   Result.PanelsVisible := True;
+  { K102：状态行运行时态初值——builtin + 空 items（渲染层默认全套兜底；
+    launch 随后按 config 注入覆盖） }
+  Result.StatusMode := slmBuiltin;
 end;
 
 { 滚动输入流：开流/合并（纯函数；TuiDispatch 滚动分支用，ANowSec >= 0）。
@@ -711,11 +753,79 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
   procedure SlashPush(const ACmd: string; out AKeepMenu: Boolean);
   var
     LArg: string;
+    LToks: TStringArray;
+    LItems: TStatusLineItemArray;
+    LParsedTok: TStatusLineItem;
+    LNames: string;
+    LValid: Boolean;
+    LI2: Integer;
   begin
     AKeepMenu := False;
     case TuiCommandParse(ACmd) of
       tcQuit: Push(efQuit, '');
-      tcStatus: Push(efStatusRefresh, '');
+      tcStatus:
+        { K102：状态行运行时切换（挂账「交互 toggle」清偿；无参切换范式
+          对齐刀 38 /mermaid）。会话唯一真源=AState.StatusMode/Items；
+          反馈经 efStatusNote → loop SetCopyHint 状态行前插段。旧「无参=
+          RequestStatus 刷新」退役：可见性切换后快照数据即时在屏，刷新由
+          既有快照推送承担。段集宽容解析复用刀 40 ParseStatusLineItems；
+          全未知保持现段集并回合法名单。 }
+        begin
+          LArg := System.Copy(ACmd, 8, MaxInt);
+          while (System.Length(LArg) > 0) and (LArg[1] = ' ') do
+            System.Delete(LArg, 1, 1);
+          if LArg = '' then
+          begin
+            if AState.StatusMode = slmBuiltin then
+            begin
+              AState.StatusMode := slmOff;
+              Push(efStatusNote, 'status line off');
+            end
+            else
+            begin
+              AState.StatusMode := slmBuiltin;
+              Push(efStatusNote, 'status line on');
+            end;
+          end
+          else if LArg = 'off' then
+          begin
+            AState.StatusMode := slmOff;
+            Push(efStatusNote, 'status line off');
+          end
+          else if (LArg = 'on') or (LArg = 'builtin') then
+          begin
+            AState.StatusMode := slmBuiltin;
+            Push(efStatusNote, 'status line on');
+          end
+          else
+          begin
+            LToks := StringsSplit(LArg, ',', True);
+            for LI2 := 0 to System.Length(LToks) - 1 do
+              LToks[LI2] := Trim(LToks[LI2]);
+            { 全未知前置门：清单解析对空结果有「默认全套」兜底（刀 40 TOML 语义），不能当无效信号——有效性以单 token 判定为准 }
+            LValid := False;
+            for LI2 := 0 to System.Length(LToks) - 1 do
+              if TryParseStatusLineItem(LToks[LI2], LParsedTok) then
+                LValid := True;
+            if LValid then
+            begin
+              LItems := ParseStatusLineItems(LToks);
+              AState.StatusMode := slmBuiltin;
+              AState.StatusItems := LItems;
+              LNames := '';
+              for LI2 := 0 to System.Length(LItems) - 1 do
+              begin
+                if LI2 > 0 then
+                  LNames := LNames + ' ';
+                LNames := LNames + StatusLineItemName(LItems[LI2]);
+              end;
+              Push(efStatusNote, 'status: ' + LNames);
+            end
+            else
+              Push(efStatusNote, 'status: unknown segment(s) — state|' +
+                'session|cwd|ws|budget|timer');
+          end;
+        end;
       tcResume:
         { S24：`/resume`（无参）→ 会话 picker；带参直接恢复 }
         if System.Copy(ACmd, 9, MaxInt) = '' then

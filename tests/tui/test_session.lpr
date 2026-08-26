@@ -4402,6 +4402,57 @@ begin
   B.Free;
 end;
 
+{ K102：/status 运行时切换（状态行挂账「交互 toggle」清偿）——无参
+  builtin↔off 循环 + off/on 显式 + 段集显式（宽容解析锚刀 40，未知段跳过）
+  + 全未知保持现段集并提示合法名单；反馈经 efStatusNote → loop 消费
+  SetCopyHint 状态行前插段。会话为唯一真源：mode/items 迁入 AState
+  （reducer 直改，对齐刀 38 /mermaid 范式） }
+procedure TestStatusSlashToggle;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    { 无参循环：builtin → off }
+    N := Sess.ApplyAction(taSlashCommand, 0, '/status', Fx);
+    CheckTrue(N = 1, 'one effect');
+    CheckTrue(Fx[0].Kind = efStatusNote, 'effect is status note');
+    CheckTrue(Sess.StatusLineMode = slmOff, 'toggle -> off');
+    CheckTrue(Pos('off', Fx[0].Payload) > 0, 'note says off');
+    { 再无参：off → builtin；段集保持未设置（渲染层默认全套兜底） }
+    N := Sess.ApplyAction(taSlashCommand, 0, '/status', Fx);
+    CheckTrue(Sess.StatusLineMode = slmBuiltin, 'toggle back -> builtin');
+    CheckEqual(Int64(0), Int64(System.Length(Sess.StatusLineItems)),
+      'unset items stay empty (renderer full-set fallback)');
+    CheckTrue(Pos('status', Fx[0].Payload) > 0, 'note names mode');
+    { 显式 off / on }
+    Sess.ApplyAction(taSlashCommand, 0, '/status off', Fx);
+    CheckTrue(Sess.StatusLineMode = slmOff, 'explicit off');
+    Sess.ApplyAction(taSlashCommand, 0, '/status on', Fx);
+    CheckTrue(Sess.StatusLineMode = slmBuiltin, 'explicit on');
+    { 段集显式：宽容解析 + 非法段跳过 }
+    Sess.ApplyAction(taSlashCommand, 0, '/status cwd,budget', Fx);
+    CheckTrue(Sess.StatusLineMode = slmBuiltin, 'items arg -> builtin');
+    CheckEqual(Int64(2), Int64(System.Length(Sess.StatusLineItems)),
+      'two segments');
+    CheckTrue(Sess.StatusLineItems[0] = slCwd, 'first cwd');
+    CheckTrue(Sess.StatusLineItems[1] = slBudget, 'second budget');
+    Sess.ApplyAction(taSlashCommand, 0, '/status cwd,bogus,timer', Fx);
+    CheckEqual(Int64(2), Int64(System.Length(Sess.StatusLineItems)),
+      'unknown skipped');
+    CheckTrue(Sess.StatusLineItems[1] = slTimer, 'lenient keeps timer');
+    { 全未知：保持现段集 + 提示带合法名单 }
+    Sess.ApplyAction(taSlashCommand, 0, '/status bogus1,bogus2', Fx);
+    CheckEqual(Int64(2), Int64(System.Length(Sess.StatusLineItems)),
+      'all-unknown keeps items');
+    CheckTrue(Pos('state', Fx[0].Payload) > 0, 'hint lists valid names');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { 刀 40：状态行设置——ApplyStatusLine 注入 mode/items；渲染消费：
   默认 builtin + 默认段集 → '[running]' 文本在；timer 段 + TurnStartedAt +
   NowSeconds → 'timer=42s'；off → 状态行空（整行留白） }
@@ -4537,6 +4588,7 @@ begin
   T.Test('copy hint cap exceeded (K50)', @TestCopyHintCapExceeded);
   T.Test('copy hint silent cases (K50)', @TestCopyHintSilentCases);
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);
+  T.Test('status slash toggle (K102)', @TestStatusSlashToggle);
   T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);

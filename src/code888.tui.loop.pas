@@ -225,8 +225,8 @@ begin
     efNeedDirList: FSession.SetCompletionDirs(E.Payload,
       FBridge.ListDir(E.Payload));
     efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
-    efStatusRefresh: FBridge.RequestStatus;
     efMermaidSetting: FSession.ApplyRenderMermaid(E.Payload);  { 刀 38：重投影 }
+    efStatusNote: FSession.SetCopyHint(E.Payload);  { K102：切换反馈前插段 }
     efQuit:
       begin
         SyncFoldPersist;          { S41：退出前最后一次落盘（折叠可能刚变） }
