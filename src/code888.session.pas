@@ -237,15 +237,20 @@ function SessionLifeToStr(L: TSessionLife): string;
 
 type
   { ProjectKey=git 仓身份键（''=全局桶——非 git 目录，现状单根行为兼容）；
-    DirectoryKey=物理根键（现 WorkspaceKey 语义，恒有值） }
+    DirectoryKey=物理根键（现 WorkspaceKey 语义，恒有值）；
+    IdentityRoot=项目身份根物理路径（主仓根；非 git=''）。K95 起 linked
+    worktree 的 ProjectKey/IdentityRoot 经 common dir 归一到主仓 }
   TProjectResolution = record
     ProjectKey: string;
     DirectoryKey: string;
+    IdentityRoot: string;
   end;
 
-{ ARoot 起 git 发现命中仓根 → ProjectKey=Encode(仓根)（opencode「项目=git 仓」
-  锚；linked worktree 经 common dir 统一归属列后续刀，待 core git 面能力盘点）；
-  未命中/空根/AMgr=nil → 全局桶。AMgr 注入式——门测以真实临时仓直测 }
+{ ARoot 起 git 发现命中仓根 → ProjectKey=Encode(身份根)（opencode「项目=
+  git 仓」锚）；linked worktree（'.git' 为文件指向 <主仓>/.git/worktrees/
+  <name>）经 common dir 归一到主仓根（K95/R3 清偿）；submodule 等其他
+  gitfile 布局不归一（诚实语义不猜测）；未命中/空根/AMgr=nil → 全局桶。
+  AMgr 注入式——门测以真实临时仓直测 }
 function ResolveProjectKeys(const AMgr: IGitManager;
   const ARoot: string): TProjectResolution;
 
@@ -400,18 +405,70 @@ begin
     Result := UrlEncode(LogicalRoot);
 end;
 
+{ K95：linked worktree gitfile 归一（R3 清偿，opencode common-dir 锚）。
+  '.git' 为文件时读 'gitdir: <path>'；path（相对则按 gitfile 所在目录合成）
+  剥 '/worktrees/<name>' 尾 = common git dir——以 '.git' 结尾取其父为主仓
+  根、否则自身（bare）。非 gitfile / 非 worktree 布局（submodule modules
+  等）/解析失败 → ''（调用方保持 DiscoverRepository 结果） }
+function WorktreeIdentityRoot(const AGitFile: string): string;
+var
+  S, GD: string;
+  I, P: Integer;
+
+  { 子串最后出现位（0=无）；core 无 RPos 直用，倒扫单点实现 }
+  function LastPos(const ANeedle, AHaystack: string): Integer;
+  var
+    J: Integer;
+  begin
+    Result := 0;
+    for J := System.Length(AHaystack) - System.Length(ANeedle) + 1 downto 1 do
+      if Copy(AHaystack, J, System.Length(ANeedle)) = ANeedle then
+        Exit(J);
+  end;
+
+begin
+  Result := '';
+  if not IsFile(AGitFile) then
+    Exit;
+  S := Trim(ReadFileText(AGitFile));
+  if Copy(S, 1, 7) <> 'gitdir:' then
+    Exit;
+  GD := Trim(Copy(S, 8));
+  if GD = '' then
+    Exit;
+  if not PathIsAbs(GD) then
+    GD := PathJoin2(PathDir(AGitFile), GD);
+  GD := PathTrimSep(GD);
+  P := LastPos('/worktrees/', GD);
+  if (P <= 1) or (P = System.Length(GD) - System.Length('/worktrees/')) then
+    Exit;   { 无布局段 / 段后无名 }
+  GD := Copy(GD, 1, P - 1);
+  if PathBase(GD) = '.git' then
+    Result := PathDir(GD)
+  else
+    Result := GD;   { bare 主仓：common dir 即仓本身 }
+end;
+
 function ResolveProjectKeys(const AMgr: IGitManager;
   const ARoot: string): TProjectResolution;
 var
-  RepoRoot: string;
+  RepoRoot, IdentRoot: string;
 begin
   Result.DirectoryKey := EncodeWorkspaceKey(ARoot);
   Result.ProjectKey := '';
+  Result.IdentityRoot := '';
   if (AMgr = nil) or (ARoot = '') then
     Exit;
   RepoRoot := AMgr.DiscoverRepository(ARoot);
   if RepoRoot <> '' then
-    Result.ProjectKey := EncodeWorkspaceKey(RepoRoot);
+  begin
+    { K95：worktree gitfile 归一到主仓根；主仓/其他形态保持发现根 }
+    IdentRoot := WorktreeIdentityRoot(PathJoin2(RepoRoot, '.git'));
+    if IdentRoot = '' then
+      IdentRoot := RepoRoot;
+    Result.IdentityRoot := IdentRoot;
+    Result.ProjectKey := EncodeWorkspaceKey(IdentRoot);
+  end;
 end;
 
 function TProjectRegistry.IndexOfPair(const AProjectKey,

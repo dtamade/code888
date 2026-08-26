@@ -102,6 +102,10 @@ v1 用 config 显式登记（`projects.<name>.roots = [...]`），发现式（wo
   再隔离需定夺；
 - **R3 worktree 主从归属**：linked worktree 的项目归属经 common dir 天然成立，
   但「主根」概念（bound_main 语义）在多根下如何呈现；
+  **✅ 归属半边已清偿（2026-08-26 刀 95）**——worktree 项目身份经 gitfile
+  common dir 归一到主仓根（`TProjectResolution.IdentityRoot`），launch 装配
+  消费身份根实现 worktree↔主仓双向互见；「主根呈现」（picker 内主从标注）
+  属 UX 面，未做（待需求驱动）；
 - **R4 busy 中 move**：turn 中换绑涉及流通道迁移，v1 直接拒绝（诚实语义），
   与 K85/K87 rename 弧线同构；
 - **Q1 目标域 UX**：picker 内选目标根的交互形态（子模态列表 vs 根切换器预选）。
@@ -116,6 +120,7 @@ v1 用 config 显式登记（`projects.<name>.roots = [...]`），发现式（wo
 | 4 | K93 | picker 跨根呈现 + move 子模态 UX | tui 门 + pty E2E | **✅ 2026-08-25**——桥 `SetProjectRoots` 装配（cwd+仓根上浮+config `session.project_roots`）+ `MoveSessionById` 守卫链（空参/未装配 fail-closed/**绑定中 v1 拒**/busy 纵深防御）+ `NormalizeMoveDstRoot` 规整单点；picker **Ctrl+O** 子模态（预填当前物理根改尾即得目标域、同根幂等零回调、成功行移出本桶、失败瞬态保持可重试；与 rename 互斥共用编辑器）。键位注记：Ctrl+M 字节 13 与 Enter 同源物理不可达。**跨根列表呈现延期 v2（诚实记录）**——move 后行自然离场+目标根重启可见已闭环用户旅程，聚合列与发现式登记同批评估。辨别两轮红恢复（规整断链/行移除断链）；pty E2E PASS（跨根迁移端到端：桶迁移+session_moved 审计+目标根重启可见）。test_tui_session 93→94 + test_loop 18→19 |
 | 5 | K94 | 跨桶聚合列表 + 外桶恢复回退（v2 第一片） | tui 门 + pty E2E | **✅ 2026-08-25**——桥 ListRecent 注册表隶属项目 P 且 >1 目录 → 跨 P 合并最近列表（每桶 32→`SortSessionsByUpdatedDesc` 提升导出单源排序→同 id 去重取最新→剔空→帽 32；「先滤后帽」有意优于旧序）；无注册表/单目录零回归。**NewBound 恢复正确性缺陷修复**：显式 id 不在本桶 → `LoadSessionById` 全域回退（原 OpenOrCreate 只查本桶会**同 id 分叉复制**——静默数据分裂），全域无则落回本桶创建 attach 原语义；事件续写随会话身份落回源桶（不惊移）。辨别两轮红恢复（聚合断链/分叉实证）；pty E2E PASS（lab 重启聚合两行→外桶恢复→事件落回根桶源会话）。test_loop 19→20。余：git 变更随迁、common-dir 归属（R3） |
 | 5 | v2 | git 变更随迁三段式（先立 capability 侦察） | 另立项 | 待做 |
+| 6 | K95 | linked worktree common-dir 身份归属（R3 清偿） | session 门 | **✅ 2026-08-26**——`TProjectResolution` 增 `IdentityRoot`（项目身份根物理路径）；`WorktreeIdentityRoot` gitfile 解析（'.git' 为文件读 `gitdir: <path>`，相对按 gitfile 所在目录合成，剥 `/worktrees/<name>` 尾=common dir，`.git` 结尾取父/否则 bare 自身；submodule 等其他布局不归一——诚实语义）；launch 装配改消费 IdentityRoot（worktree 启动自动并入主仓根，双向互见；主仓场景行为不变）。**core 反哺判定：不做**——ffi 层无 `git_repository_commondir` 绑定，但单消费者不预沉（K82 判据），fs 字符串级解析已闭环且门测以 core 接口建仓+挂 worktree 全程无 git CLI。三家对照：opencode 主锚（身份链 remote URL ?? commonDir 缓存 ?? root commit，code888 桶键只需同机一致故取 commonDir 归一级）/codex cwd 软过滤无归一（拒）/grok-build 无证据（如实录）。辨别两轮确定性红恢复（①′归一断链②′过度归一负例红）；test-session 48→49 |
 
 ## 6. 结论
 

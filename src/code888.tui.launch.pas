@@ -75,7 +75,6 @@ var
   LO: TTerminalOptions;
   OrigP, ProfileP: TPermissionProfile;
   GM: IGitManager;
-  LRepo: string;
   LRoots, LRootsCfg: TStringArray;
   LN, LI: Integer;
 
@@ -123,17 +122,17 @@ begin
   else
     ProfileP := OrigP;
   Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, ProfileP);
-  { K93：多根注册表装配——cwd + 其 git 仓根（同仓跨目录迁移开箱即用）
-    + config `session.project_roots` 显式登记（tools.exec_allowlist 同款
-    数组键通道）。管理器初始化失败 → 不装配（move fail-closed，TUI 照常） }
+  { K93：多根注册表装配——cwd + 其 git 项目身份根（K95 起 linked worktree
+    经 common dir 归一：worktree 启动自动并入主仓根，双向互见；主仓场景
+    行为不变）+ config `session.project_roots` 显式登记（tools.exec_allowlist
+    同款数组键通道）。管理器初始化失败 → 不装配（move fail-closed，TUI 照常） }
   GM := NewGitManager;
   if GM.Initialize then
   begin
     LN := 0;
     SetLength(LRoots, 0);
     AddRoot(GetCwd);
-    LRepo := GM.DiscoverRepository(GetCwd);
-    AddRoot(LRepo);
+    AddRoot(ResolveProjectKeys(GM, GetCwd).IdentityRoot);
     if ACfg <> nil then
     begin
       LRootsCfg := ACfg.GetStrArray('session.project_roots');

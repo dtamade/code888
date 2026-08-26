@@ -1770,6 +1770,83 @@ begin
   end;
 end;
 
+{ K95：linked worktree common-dir 身份归属（R3 清偿，opencode「common
+  dir 归一」级）——worktree 不再分裂为独立项目键。core 接口建仓+挂
+  worktree 全程无 git CLI；submodule 形态负例守护诚实语义 }
+procedure TestK95WorktreeCommonDir;
+var
+  Home, RepoDir, WtDir, SubM: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  Ext: IGitWorktreeExt;
+  R, RM: TProjectResolution;
+  Reg: TProjectRegistry;
+  Roots, Dirs: TStringArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k95-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  RepoDir := PathJoin2(Home, 'main');
+  MkdirAll(RepoDir, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    Repo := Mgr.InitRepository(RepoDir, False);
+    CheckTrue(Repo <> nil, 'repo created');
+    { worktree add 需 HEAD 可挂——空树首提（unborn 分支支持） }
+    Ext := Repo as IGitWorktreeExt;
+    CheckTrue(Ext.CommitOnHead('init', 'code888', 'c8@localhost') <> '',
+      'head commit');
+    WtDir := PathJoin2(Home, 'wt');
+    CheckTrue(Ext.AddWorktree('wt', WtDir, '') <> nil, 'worktree added');
+
+    { 主仓直查不受扰（辨别②′锚：归一只作用于 gitfile 形态） }
+    RM := ResolveProjectKeys(Mgr, RepoDir);
+    CheckEqual(EncodeWorkspaceKey(RepoDir), RM.ProjectKey,
+      'main repo key unchanged');
+    CheckEqual(RepoDir, RM.IdentityRoot, 'main identity root is itself');
+
+    { worktree 归一：项目键=主仓根 / 目录键=物理根 / 身份根=主仓根 }
+    R := ResolveProjectKeys(Mgr, WtDir);
+    CheckEqual(EncodeWorkspaceKey(RepoDir), R.ProjectKey,
+      'worktree shares project key with main');
+    CheckEqual(EncodeWorkspaceKey(WtDir), R.DirectoryKey,
+      'worktree dir key stays physical');
+    CheckEqual(RepoDir, R.IdentityRoot, 'worktree identity root = main');
+
+    { 注册表层：[主仓, worktree] 同项目两目录——picker 聚合/move 守卫地基 }
+    SetLength(Roots, 2);
+    Roots[0] := RepoDir;
+    Roots[1] := WtDir;
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      Dirs := Reg.ListDirectories(RM.ProjectKey);
+      CheckEqual(Integer(2), Integer(System.Length(Dirs)),
+        'registry merges worktree into project');
+      CheckTrue(Reg.Contains(RM.ProjectKey, EncodeWorkspaceKey(WtDir)),
+        'contains worktree pair');
+    finally
+      Reg.Free;
+    end;
+
+    { submodule 形态负例：gitfile 指向非 worktrees 布局 → 保持独立键 }
+    SubM := PathJoin2(Home, 'subm');
+    MkdirAll(SubM, PermDirDefault);
+    WriteFileText(PathJoin2(SubM, '.git'),
+      'gitdir: ' + RepoDir + '/.git/modules/sub' + #10);
+    R := ResolveProjectKeys(Mgr, SubM);
+    CheckEqual(EncodeWorkspaceKey(SubM), R.ProjectKey,
+      'non-worktree gitfile stays independent');
+    CheckEqual(SubM, R.IdentityRoot, 'non-worktree identity stays local');
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -1822,6 +1899,7 @@ begin
   T.Test('K91 project registry', @TestK91ProjectRegistry);
   T.Test('K91 meta project id backfill', @TestK91MetaProjectIdBackfill);
   T.Test('K92 move session domain', @TestK92MoveSessionDomain);
+  T.Test('K95 worktree common-dir identity', @TestK95WorktreeCommonDir);
   if not T.Run then
     Halt(1);
 end.
