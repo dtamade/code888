@@ -13,6 +13,8 @@ uses
   nextpas.core.base,
   nextpas.core.encoding,
   nextpas.core.fs,
+  nextpas.core.git,
+  nextpas.core.git.base,
   nextpas.core.git.intf,
   nextpas.core.json,
   nextpas.core.json.builder,
@@ -254,6 +256,37 @@ type
 function ResolveProjectKeys(const AMgr: IGitManager;
   const ARoot: string): TProjectResolution;
 
+{ ── K98：变更随迁三段式（capture→apply→discard，
+    docs/plans/git-change-migration.md；opencode Git.change 同构）── }
+
+type
+  { capture 快照：patch 文本 + 路径清单。discard 按清单而非重扫——只清
+    capture 时点已知文件（迁移窗口期新出现的 untracked 不误删） }
+  TChangeSnapshot = record
+    Patch: string;                 { '' = 无未提交变更（纯位置迁移） }
+    TrackedPaths: TStringArray;    { 仓相对路径（CheckoutPaths 恢复用） }
+    UntrackedPaths: TStringArray;  { 仓相对路径（fs 删除用） }
+  end;
+
+{ capture：ADir 未提交变更为 unified patch。非 git 目录 / delta 无文本差
+  （二进制·typechange——hunks 空判定）/untracked 含 NUL → ESessionOpFailed
+  （Recovery=capture/capture-binary 分型）；空变更 → Patch='' 零异常。
+  scope=ADir 相对仓根路径（仓根本身='.'→全仓不过滤） }
+function CaptureChangeSnapshot(const AMgr: IGitManager;
+  const ADir: string): TChangeSnapshot;
+
+{ apply：d 守卫——snapshot 触及路径在目标侧有任何未提交状态即拒
+  (destination dirty，消「覆盖目标未提交修改」冲突域)；patch 应用失败
+  → ESessionOpFailed(apply)。空快照零操作 }
+procedure ApplyChangeSnapshot(const AMgr: IGitManager;
+  const ADir: string; const ASnap: TChangeSnapshot);
+
+{ discard：tracked 经 CheckoutPaths('HEAD') 强制恢复；untracked 按 fs 直删。
+  checkout 失败 → ESessionOpFailed(discard)——调用方语义：move 已成、
+  事后警告不回滚（opencode ResetSourceChangesError 同构）。空清单零操作 }
+procedure DiscardChangeSnapshot(const AMgr: IGitManager;
+  const ADir: string; const ASnap: TChangeSnapshot);
+
 { K91：目录登记表——K90 解析的聚合面（opencode ProjectDirectories 锚：
   list/contains 挂项目身份下）。构建期解析+去重；构建后只读=天然线程
   安全。config 装配接线在消费刀（K92 move / K93 picker）落，本类只收
@@ -413,7 +446,7 @@ end;
 function WorktreeIdentityRoot(const AGitFile: string): string;
 var
   S, GD: string;
-  I, P: Integer;
+  P: Integer;
 
   { 子串最后出现位（0=无）；core 无 RPos 直用，倒扫单点实现 }
   function LastPos(const ANeedle, AHaystack: string): Integer;
@@ -468,6 +501,236 @@ begin
       IdentRoot := RepoRoot;
     Result.IdentityRoot := IdentRoot;
     Result.ProjectKey := EncodeWorkspaceKey(IdentRoot);
+  end;
+end;
+
+{ ── K98：变更随迁三段式 ── }
+
+{ delta hunks 连缀为 unified patch 文本块（Lines 已含换行与 EOF 标记） }
+function AppendDeltaBlock(const APatch, APath: string;
+  const AFile: TGitDiffFile; AAdded, ADeleted: Boolean): string;
+var
+  I, J: Integer;
+  OldMark, NewMark: string;
+begin
+  Result := APatch + 'diff --git a/' + APath + ' b/' + APath + #10;
+  if AAdded then
+  begin
+    Result := Result + 'new file mode 100644' + #10;
+    OldMark := '/dev/null';
+    NewMark := 'b/' + APath;
+  end
+  else if ADeleted then
+  begin
+    Result := Result + 'deleted file mode 100644' + #10;
+    OldMark := 'a/' + APath;
+    NewMark := '/dev/null';
+  end
+  else
+  begin
+    OldMark := 'a/' + APath;
+    NewMark := 'b/' + APath;
+  end;
+  Result := Result + '--- ' + OldMark + #10 + '+++ ' + NewMark + #10;
+  for I := 0 to System.Length(AFile.Hunks) - 1 do
+  begin
+    { libgit2 header 自带尾部换行 }
+    Result := Result + AFile.Hunks[I].Header;
+    if Copy(AFile.Hunks[I].Header,
+        System.Length(AFile.Hunks[I].Header), 1) <> #10 then
+      Result := Result + #10;
+    for J := 0 to System.Length(AFile.Hunks[I].Lines) - 1 do
+      Result := Result + AFile.Hunks[I].Lines[J];
+  end;
+end;
+
+{ 字节流含 NUL = 二进制预筛（untracked 无 delta 面，直读判定） }
+function BytesContainNul(const ABytes: TBytes): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to System.Length(ABytes) - 1 do
+    if ABytes[I] = 0 then
+      Exit(True);
+  Result := False;
+end;
+
+function CaptureChangeSnapshot(const AMgr: IGitManager;
+  const ADir: string): TChangeSnapshot;
+var
+  RepoRoot, Scope, Rel, LPatch: string;
+  Repo: IGitRepository;
+  Ext: IGitRepositoryExt;
+  Opt: TGitDiffOptions;
+  StsFilter: TGitStatusFilter;
+  D: TGitDiff;
+  Sts: TGitStatusEntryArray;
+  AbsP: string;
+  Bytes: TBytes;
+  LStart: Integer;
+  I, J, N: Integer;
+  Added, Deleted: Boolean;
+begin
+  Result.Patch := '';
+  Result.TrackedPaths := nil;
+  Result.UntrackedPaths := nil;
+  if AMgr = nil then
+    raise ESessionOpFailed.CreateEx('capture: no git manager', 'capture');
+  RepoRoot := AMgr.DiscoverRepository(ADir);
+  if RepoRoot = '' then
+    raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture');
+  Scope := PathRelative(RepoRoot, PathTrimSep(ADir));
+  Repo := AMgr.OpenRepository(RepoRoot);
+  Ext := Repo as IGitRepositoryExt;
+
+  { tracked：HEAD→工作区+index（含 staged），pathspec 限定 scope }
+  Opt := DefaultGitDiffOptions;
+  if (Scope <> '') and (Scope <> '.') then
+  begin
+    SetLength(Opt.Paths, 1);
+    Opt.Paths[0] := Scope;
+  end;
+  D := Ext.DiffWorkingTreeEx('HEAD', Opt);
+  LPatch := '';
+  N := 0;
+  for I := 0 to System.Length(D.Files) - 1 do
+  begin
+    Rel := D.Files[I].NewPath;
+    if Rel = '' then
+      Rel := D.Files[I].OldPath;
+    { hunks 空 = 二进制/typechange 等无文本差表达 → 诚实拒绝（R2） }
+    if System.Length(D.Files[I].Hunks) = 0 then
+      raise ESessionOpFailed.CreateEx(
+        'capture: no text delta (binary/typechange?): ' + Rel,
+        'capture-binary');
+    Added := D.Files[I].Status = gdsAdded;
+    Deleted := D.Files[I].Status = gdsDeleted;
+    LPatch := AppendDeltaBlock(LPatch, Rel, D.Files[I], Added, Deleted);
+    SetLength(Result.TrackedPaths, N + 1);
+    Result.TrackedPaths[N] := Rel;
+    Inc(N);
+  end;
+
+  { untracked：StatusEntries 列举（ignored 不入 filter），scope 手动过滤；
+    逐文件字节直读构造 /dev/null 新增 hunk }
+  FillChar(StsFilter, SizeOf(StsFilter), 0);
+  StsFilter.IncludeUntracked := True;
+  Sts := Repo.StatusEntries(StsFilter);
+  for I := 0 to System.Length(Sts) - 1 do
+  begin
+    if not (gsWtNew in Sts[I].Flags) then
+      Continue;
+    if gsIgnored in Sts[I].Flags then
+      Continue;
+    Rel := Sts[I].Path;
+    if (Scope <> '.') and (Scope <> '') and
+       (Copy(Rel, 1, System.Length(Scope) + 1) <> Scope + '/') then
+      Continue;
+    AbsP := PathJoin2(RepoRoot, Rel);
+    if IsFile(AbsP) then
+    begin
+      Bytes := ReadFile(AbsP);
+      if BytesContainNul(Bytes) then
+        raise ESessionOpFailed.CreateEx(
+          'capture: binary untracked file: ' + Rel, 'capture-binary');
+      LPatch := LPatch + 'diff --git a/' + Rel + ' b/' + Rel + #10 +
+        'new file mode 100644' + #10 +
+        '--- /dev/null' + #10 + '+++ b/' + Rel + #10;
+      if System.Length(Bytes) > 0 then
+      begin
+        { 按 LF 拆行逐行 '+' 前缀（AnsiString 下字节即字符） }
+        N := 0;
+        for J := 0 to System.Length(Bytes) - 1 do
+          if Bytes[J] = 10 then
+            Inc(N);
+        if Bytes[System.Length(Bytes) - 1] <> 10 then
+          Inc(N);   { 尾残余无 LF 也算一行 }
+        LPatch := LPatch + '@@ -0,0 +1,' + IntToStr(N) + ' @@' + #10;
+        LStart := Low(Bytes);
+        for J := 0 to System.Length(Bytes) do
+          if (J = System.Length(Bytes)) or (Bytes[J] = 10) then
+          begin
+            LPatch := LPatch + '+';
+            for N := LStart to J - 1 do
+              LPatch := LPatch + Chr(Bytes[N]);
+            LPatch := LPatch + #10;
+            LStart := J + 1;
+          end;
+        if Bytes[System.Length(Bytes) - 1] <> 10 then
+          LPatch := LPatch + '\ No newline at end of file' + #10;
+      end;
+      SetLength(Result.UntrackedPaths,
+        System.Length(Result.UntrackedPaths) + 1);
+      Result.UntrackedPaths[High(Result.UntrackedPaths)] := Rel;
+    end;
+  end;
+
+  Result.Patch := LPatch;
+end;
+
+procedure ApplyChangeSnapshot(const AMgr: IGitManager;
+  const ADir: string; const ASnap: TChangeSnapshot);
+var
+  RepoRoot: string;
+  Repo: IGitRepository;
+  Ext: IGitRepositoryExt;
+  Opt: TGitStatusFilter;
+  Sts: TGitStatusEntryArray;
+  I, J: Integer;
+begin
+  if ASnap.Patch = '' then
+    Exit;
+  if AMgr = nil then
+    raise ESessionOpFailed.CreateEx('apply: no git manager', 'apply');
+  RepoRoot := AMgr.DiscoverRepository(ADir);
+  if RepoRoot = '' then
+    raise ESessionOpFailed.CreateEx('apply: not a git repository', 'apply');
+  Repo := AMgr.OpenRepository(RepoRoot);
+  Ext := Repo as IGitRepositoryExt;
+  { d 守卫：触及路径在目标侧有任何未提交/未跟踪状态即拒——干净目标上
+    patch 冲突域消失，覆盖他人修改不可能发生 }
+  FillChar(Opt, SizeOf(Opt), 0);
+  Opt.IncludeUntracked := True;
+  Sts := Repo.StatusEntries(Opt);
+  for I := 0 to System.Length(Sts) - 1 do
+    for J := 0 to High(ASnap.TrackedPaths) do
+      if Sts[I].Path = ASnap.TrackedPaths[J] then
+        raise ESessionOpFailed.CreateEx(
+          'apply: destination dirty: ' + Sts[I].Path, 'apply-dirty');
+  try
+    Ext.ApplyPatch(ASnap.Patch);
+  except
+    on E: EGitError do
+      raise ESessionOpFailed.CreateEx('apply: ' + E.Message, 'apply-conflict');
+  end;
+end;
+
+procedure DiscardChangeSnapshot(const AMgr: IGitManager;
+  const ADir: string; const ASnap: TChangeSnapshot);
+var
+  RepoRoot: string;
+  Repo: IGitRepository;
+  Ext: IGitRepositoryExt;
+  AbsP: string;
+  I: Integer;
+begin
+  if (System.Length(ASnap.TrackedPaths) = 0) and
+     (System.Length(ASnap.UntrackedPaths) = 0) then
+    Exit;
+  if AMgr = nil then
+    raise ESessionOpFailed.CreateEx('discard: no git manager', 'discard');
+  RepoRoot := AMgr.DiscoverRepository(ADir);
+  if RepoRoot = '' then
+    raise ESessionOpFailed.CreateEx('discard: not a git repository', 'discard');
+  Repo := AMgr.OpenRepository(RepoRoot);
+  Ext := Repo as IGitRepositoryExt;
+  if System.Length(ASnap.TrackedPaths) > 0 then
+    Ext.CheckoutPaths('HEAD', ASnap.TrackedPaths);
+  for I := 0 to High(ASnap.UntrackedPaths) do
+  begin
+    AbsP := PathJoin2(RepoRoot, ASnap.UntrackedPaths[I]);
+    if IsFile(AbsP) then
+      DeleteFile(AbsP);
   end;
 end;
 

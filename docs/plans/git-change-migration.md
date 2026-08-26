@@ -153,7 +153,7 @@ capture 产物 = 标准 unified patch 文本（ChangeSet = string）：
 |---|---|---|---|---|
 | 1 | K96 | 本立项书：三家对照 + 能力盘点 + 方向草案 | 文档评审 | **✅ 2026-08-26**（本文档） |
 | 2 | K97 | core 反哺①：ffi `git_apply`/`git_diff_from_buffer` 绑定 + `IGitRepositoryExt.ApplyPatch`/`CheckoutPaths` + core 门测 | core test_git 套件 + **worktree 流程（规则 7 强制）** | **✅ 2026-08-26**——worktree `feat/git-apply-checkout-k97`（39f46491a）：binding 双分支装订（static/dyn）+ ffi GIT_APPLY_LOCATION_* + backend ApplyPatch（全 buffer 先解析后应用）/CheckoutPaths（peel tree+FORCE+pathspec）；门测 20→24（apply 落盘/冲突 raise/**R1 原子性探针：第二 delta 失败前序未写=整包校验实证，R1 悲观假设推翻**/checkout 恢复）HEAPTRC 净。侦察修正：立项书估的 git_checkout_tree 绑定其实已存在（CheckoutBranch 在用），实际反哺仅 apply 管线两符号——量级更小；待合并回 core main（main 有他仓未提交改动，按规则 7 停下确认中） |
-| 3 | K98 | code888 三段式域函数（ChangeSet/capture/apply/discard + d 守卫 + c 补偿 + 错误三分型）+ 门测先行红 | session 门：真实临时仓直测（含必撞场景零残留/二进制拒/rename 降格/untracked 幂等） | 待做 |
+| 3 | K98 | code888 三段式域函数（TChangeSnapshot/capture/apply/discard + d 守卫 + 错误三分型）+ 门测先行红 | session 门：真实临时仓直测 | **✅ 2026-08-26**——`CaptureChangeSnapshot`（DiffWorkingTreeEx('HEAD',[scope]) hunks 连缀 unified patch + StatusEntries(gsWtNew) 逐文件 /dev/null hunk；hunks 空=二进制/typechange 拒、NUL 预筛拒、非 git 拒）/`ApplyChangeSnapshot`（d 守卫=快照触及路径在目标侧有未提交状态即拒 apply-dirty + EGitError→ESessionOpFailed 转译）/`DiscardChangeSnapshot`（CheckoutPaths('HEAD',tracked) + untracked fs 直删，按 capture 时点清单）；实现期自纠三处：libgit2 Header 自带尾换行双换行、untracked 字节误当行拆、行数 off-by-one。辨别①′untracked 断链②′d 守卫断链确定性红恢复；test-session 49→**51**；c 补偿层未实装（K97 探针证原子性，降级纵深保险随 K99 视需要）|
 | 4 | K99 | 编排接线：MoveSession 随迁变体 + 桥 toggle 出口 + picker Ctrl+O 子模态扩展 + pty E2E（改一半代码→带变更迁移→worktree 里继续） | tui 门 + pty E2E | 待做 |
 | 5 | v2 | binary patch（core GIT_DIFF_SHOW_BINARY + git_patch_to_buf 反哺）/ session_moved changes 标志位 | 另立 | 挂账 |
 

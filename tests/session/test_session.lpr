@@ -10,6 +10,7 @@ uses
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.git,
+  nextpas.core.process,
   nextpas.core.test,
   nextpas.core.time,
   nextpas.core.thread,
@@ -1770,6 +1771,173 @@ begin
   end;
 end;
 
+{ K98 setup：git CLI 做 stage/commit（仅测试基建；被测三段式全走 core 接口） }
+procedure K98Git(const ADir: string; const AArgs: array of string);
+begin
+  RunInChecked(LookPath('git'), AArgs, ADir);
+end;
+
+procedure K98SeedRepo(const ADir, AContent: string);
+begin
+  MkdirAll(ADir, PermDirDefault);
+  K98Git(ADir, ['init', '-q', '.']);
+  K98Git(ADir, ['config', 'user.name', 't']);
+  K98Git(ADir, ['config', 'user.email', 't@t.invalid']);
+  WriteFileText(PathJoin2(ADir, 'f.txt'), AContent);
+  K98Git(ADir, ['add', 'f.txt']);
+  K98Git(ADir, ['commit', '-q', '-m', 'seed']);
+end;
+
+{ K98：capture 拼装 + apply 落盘——tracked 改动与 untracked 新增一网打尽 }
+procedure TestK98CaptureAndApply;
+var
+  Home, SrcDir, DstDir: string;
+  Mgr: IGitManager;
+  Snap: TChangeSnapshot;
+  S: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k98-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  SrcDir := PathJoin2(Home, 'src');
+  DstDir := PathJoin2(Home, 'dst');
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    K98SeedRepo(SrcDir, 'a' + #10 + 'b' + #10 + 'c' + #10);
+    { 工作区改 tracked + 新增 untracked }
+    WriteFileText(PathJoin2(SrcDir, 'f.txt'), 'a' + #10 + 'B2' + #10 + 'c' + #10);
+    WriteFileText(PathJoin2(SrcDir, 'g.txt'), 'hello' + #10);
+
+    Snap := CaptureChangeSnapshot(Mgr, SrcDir);
+    S := Snap.Patch;
+    CheckTrue(Pos('-b', S) > 0, 'patch has removed line');
+    CheckTrue(Pos('+B2', S) > 0, 'patch has added line');
+    CheckTrue(Pos('new file mode', S) > 0, 'patch has new-file delta');
+    CheckTrue(Pos('+++ b/g.txt', S) > 0, 'patch targets untracked');
+    CheckTrue(Pos('+hello', S) > 0, 'patch has untracked content');
+    CheckEqual(Integer(1), Integer(System.Length(Snap.TrackedPaths)),
+      'tracked list');
+    CheckEqual('f.txt', Snap.TrackedPaths[0], 'tracked path rel to root');
+    CheckEqual(Integer(1), Integer(System.Length(Snap.UntrackedPaths)),
+      'untracked list');
+    CheckEqual('g.txt', Snap.UntrackedPaths[0], 'untracked path rel to root');
+
+    { 同基线干净目标仓 → apply 落盘 }
+    K98SeedRepo(DstDir, 'a' + #10 + 'b' + #10 + 'c' + #10);
+    ApplyChangeSnapshot(Mgr, DstDir, Snap);
+    S := ReadFileText(PathJoin2(DstDir, 'f.txt'));
+    CheckTrue(Pos('B2', S) > 0, 'apply rewrites tracked file');
+    S := ReadFileText(PathJoin2(DstDir, 'g.txt'));
+    CheckTrue(Pos('hello', S) > 0, 'apply creates untracked file');
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ K98：守卫与 discard——空快照/非 git/二进制拒/dirty 拒/恢复闭环 }
+procedure TestK98GuardsDiscard;
+var
+  Home, RepoDir, PlainDir, DstDir: string;
+  Mgr: IGitManager;
+  Snap, Empty: TChangeSnapshot;
+  Raised: Boolean;
+  S: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k98g-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  RepoDir := PathJoin2(Home, 'repo');
+  DstDir := PathJoin2(Home, 'dst');
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+
+    { 干净仓 → 空 patch 零异常 }
+    K98SeedRepo(RepoDir, 'base' + #10);
+    Snap := CaptureChangeSnapshot(Mgr, RepoDir);
+    CheckEqual('', Snap.Patch, 'clean repo empty patch');
+
+    { 非 git 目录 → capture 分型 }
+    PlainDir := PathJoin2(Home, 'plain');
+    MkdirAll(PlainDir, PermDirDefault);
+    Raised := False;
+    try
+      CaptureChangeSnapshot(Mgr, PlainDir);
+    except
+      on E: ESessionOpFailed do
+      begin
+        Raised := True;
+        CheckEqual('capture', E.RecoveryHint, 'non-git recovery hint');
+      end;
+    end;
+    CheckTrue(Raised, 'non-git raises');
+
+    { untracked 含 NUL → 二进制分型 }
+    WriteFileText(PathJoin2(RepoDir, 'bin.dat'), RawByteString('x'#0'y'));
+    Raised := False;
+    try
+      CaptureChangeSnapshot(Mgr, RepoDir);
+    except
+      on E: ESessionOpFailed do
+      begin
+        Raised := True;
+        CheckEqual('capture-binary', E.RecoveryHint, 'binary recovery hint');
+      end;
+    end;
+    CheckTrue(Raised, 'binary untracked raises');
+    DeleteFile(PathJoin2(RepoDir, 'bin.dat'));
+
+    { scope 过滤：会话目录=sub 时 sub 外改动不入 patch }
+    MkdirAll(PathJoin2(RepoDir, 'sub'), PermDirDefault);
+    WriteFileText(PathJoin2(PathJoin2(RepoDir, 'sub'), 'in.txt'), 'inside' + #10);
+    WriteFileText(PathJoin2(RepoDir, 'out.txt'), 'outside' + #10);
+    Snap := CaptureChangeSnapshot(Mgr, PathJoin2(RepoDir, 'sub'));
+    CheckTrue(Pos('in.txt', Snap.Patch) > 0, 'scope keeps inner file');
+    CheckTrue(Pos('out.txt', Snap.Patch) = 0, 'scope drops outer file');
+
+    { dirty 目标拒 + discard 闭环 }
+    K98SeedRepo(DstDir, 'a' + #10 + 'b' + #10 + 'c' + #10);
+    { 空 patch apply 零操作 }
+    Empty := Default(TChangeSnapshot);              { Patch='' }
+    ApplyChangeSnapshot(Mgr, DstDir, Empty);        { 不抛即过 }
+    CheckTrue(True, 'empty patch apply is no-op');
+    { dst 制造未提交状态 → capture 自身 → discard 恢复 HEAD + 删 untracked }
+    WriteFileText(PathJoin2(DstDir, 'f.txt'), 'a' + #10 + 'B2' + #10 + 'c' + #10);
+    WriteFileText(PathJoin2(DstDir, 'g.txt'), 'hello' + #10);
+    Snap := CaptureChangeSnapshot(Mgr, DstDir);
+    CheckTrue(System.Length(Snap.TrackedPaths) = 1, 'dst snapshot tracked');
+    DiscardChangeSnapshot(Mgr, DstDir, Snap);
+    S := ReadFileText(PathJoin2(DstDir, 'f.txt'));
+    CheckTrue(Pos('B2', S) = 0, 'discard restores HEAD content');
+    CheckFalse(IsFile(PathJoin2(DstDir, 'g.txt')), 'discard removes untracked');
+
+    { 再次弄脏后自迁自 = dirty 拒（d 守卫） }
+    WriteFileText(PathJoin2(DstDir, 'f.txt'), 'a' + #10 + 'B2' + #10 + 'c' + #10);
+    WriteFileText(PathJoin2(DstDir, 'g.txt'), 'hello' + #10);
+    Snap := CaptureChangeSnapshot(Mgr, DstDir);
+    Raised := False;
+    try
+      ApplyChangeSnapshot(Mgr, DstDir, Snap);
+    except
+      on E: ESessionOpFailed do
+        Raised := E.RecoveryHint = 'apply-dirty';
+    end;
+    CheckTrue(Raised, 'dirty destination rejected');
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+
 { K95：linked worktree common-dir 身份归属（R3 清偿，opencode「common
   dir 归一」级）——worktree 不再分裂为独立项目键。core 接口建仓+挂
   worktree 全程无 git CLI；submodule 形态负例守护诚实语义 }
@@ -1900,6 +2068,8 @@ begin
   T.Test('K91 meta project id backfill', @TestK91MetaProjectIdBackfill);
   T.Test('K92 move session domain', @TestK92MoveSessionDomain);
   T.Test('K95 worktree common-dir identity', @TestK95WorktreeCommonDir);
+  T.Test('K98 capture and apply', @TestK98CaptureAndApply);
+  T.Test('K98 guards and discard', @TestK98GuardsDiscard);
   if not T.Run then
     Halt(1);
 end.
