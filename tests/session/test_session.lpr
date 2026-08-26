@@ -1771,6 +1771,12 @@ begin
   end;
 end;
 
+function DirExistsSessionBucket(const AHome, AKey, AId: string): Boolean;
+begin
+  Result := IsDir(PathJoin2(PathJoin2(
+    PathJoin2(AHome, 'sessions'), AKey), AId));
+end;
+
 { K98 setup：git CLI 做 stage/commit（仅测试基建；被测三段式全走 core 接口） }
 procedure K98Git(const ADir: string; const AArgs: array of string);
 begin
@@ -2015,6 +2021,92 @@ begin
   end;
 end;
 
+{ K99：move+随迁编排端到端（域层）——主仓 dirty → 迁 linked worktree：
+  桶迁移 + 变更落位 + 源恢复三合一 }
+procedure TestK99MoveWithChanges;
+var
+  Home, MainDir, WtDir: string;
+  Mgr: IGitManager;
+  Reg: TProjectRegistry;
+  Roots: TStringArray;
+  S: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k99-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  MainDir := PathJoin2(Home, 'main');
+  MkdirAll(MainDir, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    { CLI 建仓+seed+挂 worktree（setup 基建；被测编排全走域层） }
+    K98SeedRepo(MainDir, 'a' + #10 + 'b' + #10 + 'c' + #10);
+    WtDir := PathJoin2(Home, 'wt');
+    K98Git(MainDir, ['worktree', 'add', '-q', '--detach', WtDir, 'HEAD']);
+    S := ReadFileText(PathJoin2(WtDir, 'f.txt'));
+    CheckTrue(Pos('b', S) > 0, 'worktree has seed content');
+
+    { K95 归一：[main, wt] 同项目注册表 }
+    SetLength(Roots, 2);
+    Roots[0] := MainDir;
+    Roots[1] := WtDir;
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      { 主仓会话 + 工作区弄脏 }
+      CreatePersistedSession(Home, MainDir, 'k99').Free;
+      WriteFileText(PathJoin2(MainDir, 'f.txt'),
+        'a' + #10 + 'B2' + #10 + 'c' + #10);
+      WriteFileText(PathJoin2(MainDir, 'g.txt'), 'hello' + #10);
+
+      CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
+        EncodeWorkspaceKey(MainDir), 'k99', WtDir, MainDir),
+        'orchestrated move succeeds');
+
+      { 桶迁移：dst 桶有、src 桶无 }
+      CheckTrue(DirExistsSessionBucket(Home, EncodeWorkspaceKey(WtDir), 'k99'),
+        'session bucket moved to worktree key');
+      CheckFalse(DirExistsSessionBucket(Home, EncodeWorkspaceKey(MainDir), 'k99'),
+        'no fork left in main key');
+
+      { 变更落位 worktree }
+      S := ReadFileText(PathJoin2(WtDir, 'f.txt'));
+      CheckTrue(Pos('B2', S) > 0, 'changes land in worktree');
+      CheckTrue(IsFile(PathJoin2(WtDir, 'g.txt')), 'untracked lands too');
+
+      { 源恢复 HEAD + untracked 清除 }
+      S := ReadFileText(PathJoin2(MainDir, 'f.txt'));
+      CheckTrue(Pos('B2', S) = 0, 'source restored to HEAD');
+      CheckFalse(IsFile(PathJoin2(MainDir, 'g.txt')),
+        'source untracked removed');
+
+      { 碰撞拒场景：dst 桶预置同 id → move False → 目标工作区被精确还原。
+        前置：上轮随迁让 wt 处于 dirty（变更已带入）——setup 还原干净，
+        d 守卫才放行到 move 守卫段 }
+      K98Git(WtDir, ['checkout', '--', 'f.txt']);
+      DeleteFile(PathJoin2(WtDir, 'g.txt'));
+      CreatePersistedSession(Home, WtDir, 'k99').Free;
+      WriteFileText(PathJoin2(MainDir, 'f.txt'),
+        'a' + #10 + 'B3' + #10 + 'c' + #10);
+      CheckFalse(MoveSessionWithChanges(Home, Reg, Mgr,
+        EncodeWorkspaceKey(MainDir), 'k99', WtDir, MainDir),
+        'collision move rejected');
+      S := ReadFileText(PathJoin2(WtDir, 'f.txt'));
+      CheckTrue(Pos('B3', S) = 0, 'rejected move rolls back target');
+      S := ReadFileText(PathJoin2(MainDir, 'f.txt'));
+      CheckTrue(Pos('B3', S) > 0, 'rejected move keeps source dirty');
+    finally
+      Reg.Free;
+    end;
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+
 begin
   Randomize;
   GHome := '';
@@ -2070,6 +2162,7 @@ begin
   T.Test('K95 worktree common-dir identity', @TestK95WorktreeCommonDir);
   T.Test('K98 capture and apply', @TestK98CaptureAndApply);
   T.Test('K98 guards and discard', @TestK98GuardsDiscard);
+  T.Test('K99 move with changes', @TestK99MoveWithChanges);
   if not T.Run then
     Halt(1);
 end.

@@ -321,6 +321,17 @@ type
   绑定中拒绝在桥层接线（K93）——域操作保持无绑定概念 }
 function MoveSession(const AHome: string; const ARegistry: TProjectRegistry;
   const ASrcWorkspaceKey, ASessionId, ADstRoot: string): Boolean;
+
+{ K99：move + 变更随迁编排（opencode move-session.ts 五步同构）：
+  capture(源)→apply(目标)→MoveSession(守卫+重键+Moved)→discard(源)。
+  同根幂等（src/dst 同物理路径）→ 跳过三段直走纯 move；capture/apply 失败
+  → 中止且源零扰动；move 守卫拒 → 目标侧精确回滚（d 守卫下目标 clean=
+  discard 即还原）后 False 返回；discard 源失败静默容错（move 已成不回滚
+  用户操作，可见性投影挂账）。AGit=nil 或非 git → ESessionOpFailed 分型 }
+function MoveSessionWithChanges(const AHome: string;
+  const ARegistry: TProjectRegistry; const AGit: IGitManager;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): Boolean;
+
 { id 路径安全：拒空、/ \ .. 与控制字符 }
 function IsValidSessionId(const AId: string): Boolean;
 procedure RequireValidSessionId(const AId, ACtx: string);
@@ -731,6 +742,42 @@ begin
     AbsP := PathJoin2(RepoRoot, ASnap.UntrackedPaths[I]);
     if IsFile(AbsP) then
       DeleteFile(AbsP);
+  end;
+end;
+
+function MoveSessionWithChanges(const AHome: string;
+  const ARegistry: TProjectRegistry; const AGit: IGitManager;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): Boolean;
+var
+  Snap: TChangeSnapshot;
+  SameTarget: Boolean;
+begin
+  SameTarget := PathTrimSep(PathAbs(ASrcDir)) =
+    PathTrimSep(PathAbs(ADstRoot));
+  Snap.Patch := '';
+  Snap.TrackedPaths := nil;
+  Snap.UntrackedPaths := nil;
+  if (AGit <> nil) and not SameTarget then
+    Snap := CaptureChangeSnapshot(AGit, ASrcDir);
+  { apply 失败：中止——源零扰动（discard 未执行），异常即拒上抛 }
+  if Snap.Patch <> '' then
+    ApplyChangeSnapshot(AGit, ADstRoot, Snap);
+  Result := MoveSession(AHome, ARegistry, ASrcWorkspaceKey, ASessionId,
+    ADstRoot);
+  if not Result then
+  begin
+    if Snap.Patch <> '' then
+      DiscardChangeSnapshot(AGit, ADstRoot, Snap);
+    Exit;
+  end;
+  { 最后清源：v1 静默容错——move 已成，源清理失败不回滚用户已完成操作
+    （opencode ResetSourceChangesError 事后警告语义；可见性投影挂账，
+    K83 舒适优先先例） }
+  if Snap.Patch <> '' then
+  try
+    DiscardChangeSnapshot(AGit, ASrcDir, Snap);
+  except
+    on E: EGitError do;   { fs 面不抛；git 面失败即此处 }
   end;
 end;
 

@@ -3941,17 +3941,21 @@ type
   TK93MoveCapture = class
   public
     Id, WKey, Dst: string;
+    WithChanges: Boolean;
     Calls: Integer;
     Ret: Boolean;
-    function Move(const AId, AWorkspaceKey, ADstRoot: string): Boolean;
+    function Move(const AId, AWorkspaceKey, ADstRoot: string;
+      AWithChanges: Boolean): Boolean;
   end;
 
-function TK93MoveCapture.Move(const AId, AWorkspaceKey, ADstRoot: string): Boolean;
+function TK93MoveCapture.Move(const AId, AWorkspaceKey, ADstRoot: string;
+  AWithChanges: Boolean): Boolean;
 begin
   Inc(Calls);
   Id := AId;
   WKey := AWorkspaceKey;
   Dst := ADstRoot;
+  WithChanges := AWithChanges;
   Result := Ret;
 end;
 
@@ -3995,12 +3999,20 @@ begin
     Sess.ApplyEvent(KeyCharEvent(Ord('i'), []).Key, Fx);
     Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
     CheckEqual('/tmp/k93/main', Sess.PickerMoveText, 'edited dst');
+    { K99：Ctrl+T 随迁开关——开档渲染标记、关档复位，默认提交不带变更 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('t'), [kmCtrl]).Key, Fx);
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    CheckTrue(AnyRowHas(B, 'changes(ctrl+t)'), 'toggle-on marker rendered');
+    B.Free;
+    Sess.ApplyEvent(KeyCharEvent(Ord('t'), [kmCtrl]).Key, Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
     CheckFalse(Sess.PickerMoveMode, 'mode off after submit');
     CheckEqual(Int64(1), Int64(Cap.Calls), 'one callback call');
     CheckEqual('s1', Cap.Id, 'callback id');
     CheckEqual('lab-key', Cap.WKey, 'callback workspace key');
     CheckEqual('/tmp/k93/main', Cap.Dst, 'callback dst root');
+    CheckFalse(Cap.WithChanges, 'default submit without changes');
 
     { 成功后行从镜像移除：渲染不再含被移条目题，其余条目保留 }
     B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
@@ -4021,8 +4033,10 @@ begin
     Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
     Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('t'), [kmCtrl]).Key, Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
     CheckTrue(Sess.PickerMoveMode, 'stays in mode on failure');
+    CheckTrue(Cap.WithChanges, 'with-changes flag passed through');
     B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
     Sess.Render(B);
     CheckTrue(AnyRowHas(B, 'move'), 'fail hint rendered');

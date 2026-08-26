@@ -23,6 +23,7 @@ uses
   nextpas.core.fs,
   nextpas.core.fs.dir,
   nextpas.core.fs.path,
+  nextpas.core.git,
   nextpas.core.git.intf,
   nextpas.core.errors,
   nextpas.core.encoding,
@@ -107,6 +108,7 @@ type
     { K93：多根项目注册表（launch 装配一次；构建后只读=无锁安全；
       nil=未装配 → move fail-closed False） }
     FRegistry: TProjectRegistry;
+    FGitMgr: IGitManager;   { K99：变更随迁三段式的 git 面（SetProjectRoots 装配） }
     procedure NewBound(const ASessionId: string);
     procedure LoadUiFoldCache;
     procedure SetMirror;
@@ -156,7 +158,8 @@ type
     { K93：picker 跨根迁移出口——绑定中会话 v1 拒绝（append 句柄随目录
       迁移断持久化）、busy/空参拒绝、未装配注册表 fail-closed；
       其余走 code888.session.MoveSession 域操作（同项目守卫+原子重键） }
-    function MoveSessionById(const ASrcId, ASrcKey, ADstRoot: string): Boolean;
+    function MoveSessionById(const ASrcId, ASrcKey, ADstRoot: string;
+      AWithChanges: Boolean = False): Boolean;
     { S41 折叠持久化：当前绑定会话的折叠 Id 集（取回；NewBound 读一次缓存） }
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
@@ -950,15 +953,18 @@ end;
 procedure TRuntimeBridge.SetProjectRoots(const AMgr: IGitManager;
   const ARoots: TStringArray);
 begin
+  FGitMgr := AMgr;   { K99：随迁编排复用同一管理器 }
   FRegistry.Free;
   FRegistry := nil;
   FRegistry := TProjectRegistry.Create(AMgr, ARoots);
 end;
 
 function TRuntimeBridge.MoveSessionById(const ASrcId, ASrcKey,
-  ADstRoot: string): Boolean;
+  ADstRoot: string; AWithChanges: Boolean = False): Boolean;
 var
   G: ILockGuard;
+  S: TSession;
+  LSrcDir: string;
 begin
   { 守卫链：空参 / 未装配注册表 fail-closed / 绑定中 v1 拒绝（append 句柄
     随目录迁移断持久化）/ turn 中拒绝（非绑定会话无在飞 turn，此守卫为
@@ -974,6 +980,30 @@ begin
   if FBusy then
     Exit;
   G := nil;
+  if AWithChanges and (FGitMgr <> nil) then
+  begin
+    { K99：随迁编排——源工作目录取会话 meta.Root（picker 行同源） }
+    S := LoadSessionById(FHome, ASrcId);
+    if S = nil then
+      Exit;
+    try
+      LSrcDir := S.Root;
+    finally
+      S.Free;
+    end;
+    if LSrcDir = '' then
+      Exit;
+    try
+      Result := MoveSessionWithChanges(FHome, FRegistry, FGitMgr,
+        ASrcKey, ASrcId, NormalizeMoveDstRoot(ADstRoot), LSrcDir);
+    except
+      on E: ESessionOpFailed do
+        Exit;   { 随迁失败 → picker 瞬态提示保持可重试（不炸 UI） }
+      on E: EGitError do
+        Exit;
+    end;
+    Exit;
+  end;
   Result := MoveSession(FHome, FRegistry, ASrcKey, ASrcId,
     NormalizeMoveDstRoot(ADstRoot));
 end;

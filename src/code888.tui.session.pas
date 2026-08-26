@@ -78,7 +78,7 @@ type
     True=成功（行移出本桶列表），False=失败（瞬态提示、保持输入态可重试）。
     路径规整归桥层单点 }
   TPickerMoveFn = function(const ASessionId, AWorkspaceKey,
-    ADstRoot: string): Boolean of object;
+    ADstRoot: string; AWithChanges: Boolean): Boolean of object;
 
 { S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
   RecentTools = 由后往前扫描消息里 tool_use 的工具名，去重 ≤ kMaxRecentTools 个；
@@ -199,6 +199,7 @@ type
     { K93：picker 跨根迁移子模态（opencode dialog-move-session 锚；与
       rename 模态互斥共用单行编辑器——键路先到先消费结构保证不同时活动） }
     FMoveMode: Boolean;
+    FMoveWithChanges: Boolean;   { K99：Ctrl+T 切换——随迁未提交变更 }
     FMoveTarget: Integer;     { FRecentMetas 下标 }
     FMoveFailHint: Boolean;
     FOnPickerMove: TPickerMoveFn;
@@ -1525,6 +1526,9 @@ begin
       LTitle := ' move to dir ';
     LTitle := LTitle + FRecentMetas[FMoveTarget].Id + ': ' +
       string(FRenameEditor.Content) + '_';
+    if FMoveWithChanges then
+      LTitle := LTitle + ' [x]changes(ctrl+t)';
+    { K99：关态不占标题（默认行为零提示零回归）；开态明示可再切回 }
   end
   else if (FDeleteArmSel >= 0) and
     (FDeleteArmSel < System.Length(FRecentFiltered)) then
@@ -1906,6 +1910,7 @@ begin
   FMoveTarget := FRecentFiltered[FState.RecentSel];
   FMoveMode := True;
   FMoveFailHint := False;
+  FMoveWithChanges := False;   { K99：默认关（现状行为零回归） }
   FRenameEditor.ReplaceContent(
     FRecentMetas[FMoveTarget].Root,
     System.Length(FRecentMetas[FMoveTarget].Root));
@@ -1939,7 +1944,7 @@ begin
   if LDst = '' then
     Exit;   { 空目标不提交（预填保证非空起点，清空=用户误操作） }
   if not FOnPickerMove(FRecentMetas[FMoveTarget].Id,
-    FRecentMetas[FMoveTarget].WorkspaceKey, LDst) then
+    FRecentMetas[FMoveTarget].WorkspaceKey, LDst, FMoveWithChanges) then
   begin
     FMoveFailHint := True;
     Exit;
@@ -2805,7 +2810,11 @@ begin
           SubmitPickerMove;
         end;
       kcChar:
-        if not (kmCtrl in AEv.Modifiers) then
+        if (kmCtrl in AEv.Modifiers) and (AEv.Ch = Ord('t')) then
+        begin
+          FMoveWithChanges := not FMoveWithChanges;   { K99：随迁开关 }
+        end
+        else if not (kmCtrl in AEv.Modifiers) then
           FRenameEditor.HandleKey(AEv);
       kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
         FRenameEditor.HandleKey(AEv);
