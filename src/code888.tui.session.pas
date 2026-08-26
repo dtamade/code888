@@ -76,9 +76,10 @@ type
 
   { K93：picker 跨根迁移回调——收 (Id, WorkspaceKey, DstRoot) 三元组；
     True=成功（行移出本桶列表），False=失败（瞬态提示、保持输入态可重试）。
-    路径规整归桥层单点 }
+    路径规整归桥层单点。K100 三态化：smoMovedSourceDirty=迁移已成立但源
+    清理失败——同样移出行 + 状态行瞬态提示如实告知残留 }
   TPickerMoveFn = function(const ASessionId, AWorkspaceKey,
-    ADstRoot: string; AWithChanges: Boolean): Boolean of object;
+    ADstRoot: string; AWithChanges: Boolean): TSessionMoveOutcome of object;
 
 { S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
   RecentTools = 由后往前扫描消息里 tool_use 的工具名，去重 ≤ kMaxRecentTools 个；
@@ -1929,6 +1930,7 @@ end;
 procedure TuiSession.SubmitPickerMove;
 var
   LDst, LCur: string;
+  LOutc: TSessionMoveOutcome;
   LI: Integer;
 begin
   if (not FMoveMode) or (FMoveTarget < 0) or
@@ -1943,13 +1945,18 @@ begin
   end;
   if LDst = '' then
     Exit;   { 空目标不提交（预填保证非空起点，清空=用户误操作） }
-  if not FOnPickerMove(FRecentMetas[FMoveTarget].Id,
-    FRecentMetas[FMoveTarget].WorkspaceKey, LDst, FMoveWithChanges) then
-  begin
-    FMoveFailHint := True;
-    Exit;
+  LOutc := FOnPickerMove(FRecentMetas[FMoveTarget].Id,
+    FRecentMetas[FMoveTarget].WorkspaceKey, LDst, FMoveWithChanges);
+  case LOutc of
+    smoFailed:
+      begin
+        FMoveFailHint := True;
+        Exit;
+      end;
+    smoMovedSourceDirty:
+      SetCopyHint('moved · source cleanup failed');
   end;
-  { 成功：条目已迁出本桶——从镜像移除并重过滤（选择越界回落由
+  { 成功（含部分成功）：条目已迁出本桶——从镜像移除并重过滤（选择越界回落由
     RebuildPickerFilter 收敛） }
   for LI := FMoveTarget to System.Length(FRecentMetas) - 2 do
     FRecentMetas[LI] := FRecentMetas[LI + 1];

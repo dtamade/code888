@@ -2059,7 +2059,7 @@ begin
       WriteFileText(PathJoin2(MainDir, 'g.txt'), 'hello' + #10);
 
       CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
-        EncodeWorkspaceKey(MainDir), 'k99', WtDir, MainDir),
+        EncodeWorkspaceKey(MainDir), 'k99', WtDir, MainDir) = smoMoved,
         'orchestrated move succeeds');
 
       { 桶迁移：dst 桶有、src 桶无 }
@@ -2087,13 +2087,119 @@ begin
       CreatePersistedSession(Home, WtDir, 'k99').Free;
       WriteFileText(PathJoin2(MainDir, 'f.txt'),
         'a' + #10 + 'B3' + #10 + 'c' + #10);
-      CheckFalse(MoveSessionWithChanges(Home, Reg, Mgr,
-        EncodeWorkspaceKey(MainDir), 'k99', WtDir, MainDir),
+      CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
+        EncodeWorkspaceKey(MainDir), 'k99', WtDir, MainDir) = smoFailed,
         'collision move rejected');
       S := ReadFileText(PathJoin2(WtDir, 'f.txt'));
       CheckTrue(Pos('B3', S) = 0, 'rejected move rolls back target');
       S := ReadFileText(PathJoin2(MainDir, 'f.txt'));
       CheckTrue(Pos('B3', S) > 0, 'rejected move keeps source dirty');
+    finally
+      Reg.Free;
+    end;
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+
+{ K100：随迁结果三态 + session_moved changes 审计标志（Q2 v2 落地——可选
+  字段仅真时写，缺省即 false，旧档读侧宽容）。源清理失败杠杆：untracked
+  文件所在子目录只读（Chmod 555）→ discard 的 fs 删除腿静默 False（unlink
+  需父目录写权）而 capture/复检纯读不受影响；域层 discard 后以第二次
+  capture 复检残留——对 git 面（EGitError）与 fs 面（DeleteFile 布尔）
+  失败模式同等诚实。嵌套新路径 apply 落位由探针实证（libgit2 自动建父目录） }
+procedure TestK100MoveOutcomeAndAudit;
+var
+  Home, MainDir, WtDir, Sub, Ev: string;
+  Mgr: IGitManager;
+  Reg: TProjectRegistry;
+  Roots: TStringArray;
+  S: string;
+
+  function EventsOf(const AKey, AId: string): string;
+  begin
+    Result := ReadFileText(PathJoin2(
+      SessionPersistPath(Home, AKey, AId), 'events.jsonl'));
+  end;
+
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k100-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  MainDir := PathJoin2(Home, 'main');
+  MkdirAll(MainDir, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    K98SeedRepo(MainDir, 'a' + #10 + 'b' + #10 + 'c' + #10);
+    WtDir := PathJoin2(Home, 'wt');
+    K98Git(MainDir, ['worktree', 'add', '-q', '--detach', WtDir, 'HEAD']);
+    SetLength(Roots, 2);
+    Roots[0] := MainDir;
+    Roots[1] := WtDir;
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      { 片段1：干净随迁 → smoMoved + 审计事件带 changes:true + 源净 }
+      CreatePersistedSession(Home, MainDir, 'k100').Free;
+      WriteFileText(PathJoin2(MainDir, 'f.txt'),
+        'a' + #10 + 'B2' + #10 + 'c' + #10);
+      WriteFileText(PathJoin2(MainDir, 'g.txt'), 'hello' + #10);
+      CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
+        EncodeWorkspaceKey(MainDir), 'k100', WtDir, MainDir) = smoMoved,
+        'clean migration reports smoMoved');
+      CheckTrue(DirExistsSessionBucket(Home, EncodeWorkspaceKey(WtDir), 'k100'),
+        'bucket moved');
+      S := ReadFileText(PathJoin2(WtDir, 'f.txt'));
+      CheckTrue(Pos('B2', S) > 0, 'changes landed in worktree');
+      Ev := EventsOf(EncodeWorkspaceKey(WtDir), 'k100');
+      CheckTrue(Pos('"changes":true', Ev) > 0,
+        'moved audit carries changes flag');
+      S := ReadFileText(PathJoin2(MainDir, 'f.txt'));
+      CheckTrue(Pos('B2', S) = 0, 'source restored');
+
+      { 片段2：普通 move（无随迁）→ 审计事件不带 changes 键（旧档兼容） }
+      CreatePersistedSession(Home, WtDir, 'k100b').Free;
+      K98Git(WtDir, ['checkout', '--', 'f.txt']);
+      DeleteFile(PathJoin2(WtDir, 'g.txt'));
+      CheckTrue(MoveSession(Home, Reg, EncodeWorkspaceKey(WtDir), 'k100b',
+        MainDir), 'plain move ok');
+      Ev := EventsOf(EncodeWorkspaceKey(MainDir), 'k100b');
+      CheckTrue(Pos('"changes"', Ev) = 0,
+        'plain move audit has no changes key');
+
+      { 片段3：源清理失败 → smoMovedSourceDirty；变更仍落位、桶已迁、
+        审计仍 changes:true、源残留如实保留（不谎报全好） }
+      Sub := PathJoin2(MainDir, 'sub');
+      MkdirAll(Sub, PermDirDefault);
+      CreatePersistedSession(Home, MainDir, 'k100c').Free;
+      WriteFileText(PathJoin2(MainDir, 'f.txt'),
+        'a' + #10 + 'B3' + #10 + 'c' + #10);
+      WriteFileText(PathJoin2(Sub, 'g.txt'), 'residue' + #10);
+      Chmod(Sub, TFilePermission($16D));   { 0555：删除腿必断，读取不受影响 }
+      try
+        CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
+          EncodeWorkspaceKey(MainDir), 'k100c', WtDir, MainDir) =
+          smoMovedSourceDirty,
+          'failed source cleanup reported honestly');
+      finally
+        Chmod(Sub, PermDirDefault);   { 恢复可写，teardown RemoveAll 需要 }
+      end;
+      CheckTrue(DirExistsSessionBucket(Home, EncodeWorkspaceKey(WtDir), 'k100c'),
+        'bucket moved despite residue');
+      CheckTrue(IsFile(PathJoin2(PathJoin2(WtDir, 'sub'), 'g.txt')),
+        'nested untracked landed (probe-proven parent mkdir)');
+      S := ReadFileText(PathJoin2(WtDir, 'f.txt'));
+      CheckTrue(Pos('B3', S) > 0, 'tracked change still landed');
+      CheckTrue(IsFile(PathJoin2(PathJoin2(MainDir, 'sub'), 'g.txt')),
+        'residue kept at source (no silent loss)');
+      Ev := EventsOf(EncodeWorkspaceKey(WtDir), 'k100c');
+      CheckTrue(Pos('"changes":true', Ev) > 0,
+        'partial outcome still audits changes flag');
     finally
       Reg.Free;
     end;
@@ -2163,6 +2269,8 @@ begin
   T.Test('K98 capture and apply', @TestK98CaptureAndApply);
   T.Test('K98 guards and discard', @TestK98GuardsDiscard);
   T.Test('K99 move with changes', @TestK99MoveWithChanges);
+  T.Test('K100 move outcome tri-state + moved changes audit',
+    @TestK100MoveOutcomeAndAudit);
   if not T.Run then
     Halt(1);
 end.

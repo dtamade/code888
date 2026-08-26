@@ -3942,21 +3942,21 @@ type
   public
     Id, WKey, Dst: string;
     WithChanges: Boolean;
+    Outc: TSessionMoveOutcome;
     Calls: Integer;
-    Ret: Boolean;
     function Move(const AId, AWorkspaceKey, ADstRoot: string;
-      AWithChanges: Boolean): Boolean;
+      AWithChanges: Boolean): TSessionMoveOutcome;
   end;
 
 function TK93MoveCapture.Move(const AId, AWorkspaceKey, ADstRoot: string;
-  AWithChanges: Boolean): Boolean;
+  AWithChanges: Boolean): TSessionMoveOutcome;
 begin
   Inc(Calls);
   Id := AId;
   WKey := AWorkspaceKey;
   Dst := ADstRoot;
   WithChanges := AWithChanges;
-  Result := Ret;
+  Result := Outc;
 end;
 
 procedure TestK93PickerMoveModal;
@@ -3982,7 +3982,7 @@ begin
     Metas[1].MessageCount := 1;
     Sess.SetRecentPicker(Metas, '2026-08-25T00:00:00Z');
     Sess.OnPickerMove := @Cap.Move;
-    Cap.Ret := True;
+    Cap.Outc := smoMoved;
 
     { Ctrl+O 进 move 子模态，编辑器预填选中项当前物理根 }
     Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
@@ -4028,8 +4028,8 @@ begin
     CheckFalse(Sess.PickerMoveMode, 'esc cancels');
     CheckEqual(Int64(1), Int64(Cap.Calls), 'no callback on cancel');
 
-    { 失败路径：改 dst 后提交、回调 False → 瞬态提示渲染 + 保持输入态可重试 }
-    Cap.Ret := False;
+    { 失败路径：改 dst 后提交、回调 smoFailed → 瞬态提示渲染 + 保持输入态可重试 }
+    Cap.Outc := smoFailed;
     Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
     Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
@@ -4054,6 +4054,25 @@ begin
     Sess.Render(B);
     CheckTrue(AnyRowHas(B, 'second'), 'row kept on same-root exit');
     B.Free;
+
+    { K100 部分成功：回调 smoMovedSourceDirty → 行移除（迁移已成立）+
+      状态行瞬态提示源清理失败（不谎报全好） }
+    Cap.Outc := smoMovedSourceDirty;
+    Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.PickerMoveMode, 'mode entered for partial case');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckFalse(Sess.PickerMoveMode, 'partial outcome closes modal');
+    CheckEqual(Int64(3), Int64(Cap.Calls), 'partial callback invoked');
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    CheckFalse(AnyRowHas(B, 'second'), 'row removed on partial outcome');
+    B.Free;
+    { 提示走状态行前插段——picker 覆盖层后画会盖住底部行，故按 K83
+      门测直测面断言文本而非扫屏 }
+    CheckTrue(Pos('source cleanup failed', Sess.StatusLinePreview) > 0,
+      'status hint shows residue');
   finally
     Sess.Free;
     Cap.Free;

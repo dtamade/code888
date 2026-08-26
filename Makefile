@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e
+	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes
 
 all: code888
 
@@ -220,6 +220,11 @@ check-idle-cpu: code888
 # UDS 完整握手 + shutdown 优雅关停退出码；量测 ~25s）
 check-server-e2e: code888
 	python3 scripts/check_server_e2e.py
+
+# K99/K100 — picker 变更随迁 pty E2E（迁移落位 + 源恢复 + 桶迁移 +
+# session_moved changes 审计；量测 ~40s）
+e2e-move-changes: code888
+	python3 scripts/e2e_move_changes.py
 
 help: code888
 	$(BIN_DIR)/code888 --help

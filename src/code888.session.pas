@@ -171,8 +171,11 @@ type
       写入并落盘；幂等同值零写；K87 锁内变更+SaveMeta（meta 变更面第八入口） }
     procedure SetProjectId(const AProjectId: string);
     { K92：Moved 审计事件（事件轨完整性纪律同 workspace_changed）——
-      MoveSession 重键后调用；RequireWritable 拒 terminated/compact }
-    procedure RecordMoved(const AFromKey, ADstRoot: string);
+      MoveSession 重键后调用；RequireWritable 拒 terminated/compact。
+      AWithChanges：变更随迁事实入审计（K100 Q2——可选字段仅真时写，
+      旧档缺省即 false，读侧宽容） }
+    procedure RecordMoved(const AFromKey, ADstRoot: string;
+      AWithChanges: Boolean = False);
     property Hidden: Boolean read FHidden write SetHiddenValue;
     property PersistDir: string read FPersistDir;
     property PersistEnabled: Boolean read FPersist;
@@ -313,6 +316,13 @@ type
     function EntryCount: Integer;
   end;
 
+{ K100：随迁编排结果三态。smoMoved=全成；smoMovedSourceDirty=会话已迁+
+  变更已落目标但源清理失败（残留如实保留，UI 必须提示——opencode
+  ResetSourceChangesError 事后警告同构）；smoFailed=move 守卫拒（零扰动）。
+  capture/apply 失败仍走异常（ESessionOpFailed 分型），不入枚举 }
+type
+  TSessionMoveOutcome = (smoMoved, smoMovedSourceDirty, smoFailed);
+
 { K92：move 域操作四件套（多根弧线用户可感第一片；opencode MoveSession 锚：
   DestinationProjectMismatch 拒跨项目 + Moved 审计事件）。
   守卫链：空参 False / 同键幂等 True / 注册表同项目判定 / 源桶缺失 False /
@@ -320,17 +330,20 @@ type
   WorkspaceKey 换新（经 Load→字段赋值→RecordMoved→SaveMeta 单咽喉）。
   绑定中拒绝在桥层接线（K93）——域操作保持无绑定概念 }
 function MoveSession(const AHome: string; const ARegistry: TProjectRegistry;
-  const ASrcWorkspaceKey, ASessionId, ADstRoot: string): Boolean;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot: string;
+  AWithChanges: Boolean = False): Boolean;
 
 { K99：move + 变更随迁编排（opencode move-session.ts 五步同构）：
   capture(源)→apply(目标)→MoveSession(守卫+重键+Moved)→discard(源)。
   同根幂等（src/dst 同物理路径）→ 跳过三段直走纯 move；capture/apply 失败
   → 中止且源零扰动；move 守卫拒 → 目标侧精确回滚（d 守卫下目标 clean=
-  discard 即还原）后 False 返回；discard 源失败静默容错（move 已成不回滚
-  用户操作，可见性投影挂账）。AGit=nil 或非 git → ESessionOpFailed 分型 }
+  discard 即还原）。discard 源失败不回滚已成 move，但 K100 起以第二次
+  capture 复检残留 → smoMovedSourceDirty 如实投影（对 git 面 raise 与
+  fs 面 DeleteFile 静默 False 同等诚实），不再吞成假成功。
+  AGit=nil 或非 git → ESessionOpFailed 分型 }
 function MoveSessionWithChanges(const AHome: string;
   const ARegistry: TProjectRegistry; const AGit: IGitManager;
-  const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): Boolean;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): TSessionMoveOutcome;
 
 { id 路径安全：拒空、/ \ .. 与控制字符 }
 function IsValidSessionId(const AId: string): Boolean;
@@ -747,11 +760,30 @@ end;
 
 function MoveSessionWithChanges(const AHome: string;
   const ARegistry: TProjectRegistry; const AGit: IGitManager;
-  const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): Boolean;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): TSessionMoveOutcome;
 var
   Snap: TChangeSnapshot;
-  SameTarget: Boolean;
+  SameTarget, WithChanges: Boolean;
+
+  { discard 后复检：源是否已净。复检 capture 失败按残留裁决——诚实保守
+    （对 git 面 raise 与 fs 面 DeleteFile 静默 False 同等不放过） }
+  function SourceDirty: Boolean;
+  var
+    Chk: TChangeSnapshot;
+  begin
+    try
+      Chk := CaptureChangeSnapshot(AGit, ASrcDir);
+      Result := (Chk.Patch <> '') or
+        (System.Length(Chk.TrackedPaths) > 0) or
+        (System.Length(Chk.UntrackedPaths) > 0);
+    except
+      on E: ECore do
+        Result := True;
+    end;
+  end;
+
 begin
+  Result := smoFailed;
   SameTarget := PathTrimSep(PathAbs(ASrcDir)) =
     PathTrimSep(PathAbs(ADstRoot));
   Snap.Patch := '';
@@ -759,26 +791,32 @@ begin
   Snap.UntrackedPaths := nil;
   if (AGit <> nil) and not SameTarget then
     Snap := CaptureChangeSnapshot(AGit, ASrcDir);
+  WithChanges := Snap.Patch <> '';
   { apply 失败：中止——源零扰动（discard 未执行），异常即拒上抛 }
-  if Snap.Patch <> '' then
+  if WithChanges then
     ApplyChangeSnapshot(AGit, ADstRoot, Snap);
-  Result := MoveSession(AHome, ARegistry, ASrcWorkspaceKey, ASessionId,
-    ADstRoot);
-  if not Result then
+  if not MoveSession(AHome, ARegistry, ASrcWorkspaceKey, ASessionId,
+    ADstRoot, WithChanges) then
   begin
-    if Snap.Patch <> '' then
-      DiscardChangeSnapshot(AGit, ADstRoot, Snap);
-    Exit;
+    if WithChanges then
+      DiscardChangeSnapshot(AGit, ADstRoot, Snap);   { 目标侧精确回滚 }
+    Exit;   { smoFailed：零扰动 }
   end;
-  { 最后清源：v1 静默容错——move 已成，源清理失败不回滚用户已完成操作
-    （opencode ResetSourceChangesError 事后警告语义；可见性投影挂账，
-    K83 舒适优先先例） }
-  if Snap.Patch <> '' then
-  try
-    DiscardChangeSnapshot(AGit, ASrcDir, Snap);
-  except
-    on E: EGitError do;   { fs 面不抛；git 面失败即此处 }
+  { 最后清源：move 已成绝不回滚用户操作；discard 任何失败交 SourceDirty
+    复检裁决 → smoMovedSourceDirty 如实投影（opencode ResetSourceChangesError
+    事后警告同构），残留保留在源目录不静默丢失 }
+  if WithChanges then
+  begin
+    try
+      DiscardChangeSnapshot(AGit, ASrcDir, Snap);
+    except
+      on E: ECore do
+        ;   { 残留由复检如实上报，此处吞异常只为走完投影路径 }
+    end;
+    if SourceDirty then
+      Exit(smoMovedSourceDirty);
   end;
+  Result := smoMoved;
 end;
 
 function TProjectRegistry.IndexOfPair(const AProjectKey,
@@ -881,7 +919,8 @@ begin
 end;
 
 function MoveSession(const AHome: string; const ARegistry: TProjectRegistry;
-  const ASrcWorkspaceKey, ASessionId, ADstRoot: string): Boolean;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot: string;
+  AWithChanges: Boolean): Boolean;
 var
   SrcPath, DstPath, DstKey: string;
   S: TSession;
@@ -913,7 +952,7 @@ begin
       S.Root := ADstRoot;
       S.WorkspaceKey := DstKey;
       try
-        S.RecordMoved(ASrcWorkspaceKey, ADstRoot);
+        S.RecordMoved(ASrcWorkspaceKey, ADstRoot, AWithChanges);
       except
         on E: ESessionOpFailed do
           ;   { 审计事件 best-effort（重键已成立；同 EmitWorkspaceChanged 纪律） }
@@ -1222,7 +1261,8 @@ begin
     SaveMeta;
 end;
 
-procedure TSession.RecordMoved(const AFromKey, ADstRoot: string);
+procedure TSession.RecordMoved(const AFromKey, ADstRoot: string;
+  AWithChanges: Boolean);
 var
   Ev: TEvent;
   B: IJsonBuilder;
@@ -1233,6 +1273,12 @@ begin
   B.Key('from_key'); B.Str(AFromKey);
   B.Key('to_key'); B.Str(FWorkspaceKey);
   B.Key('root'); B.Str(ADstRoot);
+  { K100：随迁事实仅真时入 wire——缺省即 false，旧档读侧宽容（Q2 裁决） }
+  if AWithChanges then
+  begin
+    B.Key('changes');
+    B.Bool(True);
+  end;
   B.EndObject;
   Ev := MakeEvent(NextId('ev'), NowTs, 'session', EK_SESSION_MOVED, B.ToString);
   AppendEvent(Ev);

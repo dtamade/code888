@@ -479,21 +479,21 @@ begin
   { a) 未装配注册表 → fail-closed False（无 move 能力不误动磁盘） }
   Br := TRuntimeBridge.Create(Home, '/ws/k93plain');
   try
-    CheckFalse(Br.MoveSessionById('x', EncodeWorkspaceKey('/ws/k93plain'), '/tmp'),
-      'no registry fails closed');
+    CheckTrue(Br.MoveSessionById('x', EncodeWorkspaceKey('/ws/k93plain'), '/tmp')
+      = smoFailed, 'no registry fails closed');
 
     { b) 空参拒绝 }
     Br.SetProjectRoots(Mgr, TStringArray.Create('/ws/k93plain', '/ws/k93other'));
-    CheckFalse(Br.MoveSessionById('', 'k', '/tmp'), 'empty id rejected');
-    CheckFalse(Br.MoveSessionById('x', '', '/tmp'), 'empty key rejected');
-    CheckFalse(Br.MoveSessionById('x', 'k', ''), 'empty dst rejected');
+    CheckTrue(Br.MoveSessionById('', 'k', '/tmp') = smoFailed, 'empty id rejected');
+    CheckTrue(Br.MoveSessionById('x', '', '/tmp') = smoFailed, 'empty key rejected');
+    CheckTrue(Br.MoveSessionById('x', 'k', '') = smoFailed, 'empty dst rejected');
 
     { c) 绑定中会话 v1 拒绝——append 句柄随目录迁移断持久化 }
     Br.PollSnapshot(Snap);
     BoundId := Snap.Id;
     CheckTrue(BoundId <> '', 'session bound');
-    CheckFalse(Br.MoveSessionById(BoundId,
-      EncodeWorkspaceKey('/ws/k93plain'), '/ws/k93other'),
+    CheckTrue(Br.MoveSessionById(BoundId,
+      EncodeWorkspaceKey('/ws/k93plain'), '/ws/k93other') = smoFailed,
       'bound session rejected');
 
     { d) happy path（非 git 目录同属全局桶）+ 尾斜杠输入规整：
@@ -502,7 +502,7 @@ begin
     S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
     S.Free;
     CheckTrue(Br.MoveSessionById('mv1',
-      EncodeWorkspaceKey('/ws/k93plain'), '/ws/k93other/'),
+      EncodeWorkspaceKey('/ws/k93plain'), '/ws/k93other/') = smoMoved,
       'move across registered dirs (trailing sep normalized)');
     CheckFalse(IsDir(SessionPersistPath(Home,
       EncodeWorkspaceKey('/ws/k93plain'), 'mv1')), 'old bucket gone');
@@ -522,8 +522,8 @@ begin
     S := OpenOrCreateSession(Home, SubA, 'mvx');
     S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
     S.Free;
-    CheckFalse(Br.MoveSessionById('mvx', EncodeWorkspaceKey(SubA), RepoB),
-      'cross project rejected');
+    CheckTrue(Br.MoveSessionById('mvx', EncodeWorkspaceKey(SubA), RepoB)
+      = smoFailed, 'cross project rejected');
     CheckTrue(IsDir(SessionPersistPath(Home, EncodeWorkspaceKey(SubA), 'mvx')),
       'source intact after reject');
   finally

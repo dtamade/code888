@@ -159,7 +159,7 @@ type
       迁移断持久化）、busy/空参拒绝、未装配注册表 fail-closed；
       其余走 code888.session.MoveSession 域操作（同项目守卫+原子重键） }
     function MoveSessionById(const ASrcId, ASrcKey, ADstRoot: string;
-      AWithChanges: Boolean = False): Boolean;
+      AWithChanges: Boolean = False): TSessionMoveOutcome;
     { S41 折叠持久化：当前绑定会话的折叠 Id 集（取回；NewBound 读一次缓存） }
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
@@ -960,7 +960,7 @@ begin
 end;
 
 function TRuntimeBridge.MoveSessionById(const ASrcId, ASrcKey,
-  ADstRoot: string; AWithChanges: Boolean = False): Boolean;
+  ADstRoot: string; AWithChanges: Boolean): TSessionMoveOutcome;
 var
   G: ILockGuard;
   S: TSession;
@@ -969,7 +969,7 @@ begin
   { 守卫链：空参 / 未装配注册表 fail-closed / 绑定中 v1 拒绝（append 句柄
     随目录迁移断持久化）/ turn 中拒绝（非绑定会话无在飞 turn，此守卫为
     纵深防御，与 DeleteSessionById 同构）；其余走域操作 }
-  Result := False;
+  Result := smoFailed;
   if (ASrcId = '') or (ASrcKey = '') or (ADstRoot = '') then
     Exit;
   if FRegistry = nil then
@@ -985,27 +985,30 @@ begin
     { K99：随迁编排——源工作目录取会话 meta.Root（picker 行同源） }
     S := LoadSessionById(FHome, ASrcId);
     if S = nil then
-      Exit;
+      Exit(smoFailed);
     try
       LSrcDir := S.Root;
     finally
       S.Free;
     end;
     if LSrcDir = '' then
-      Exit;
+      Exit(smoFailed);
     try
       Result := MoveSessionWithChanges(FHome, FRegistry, FGitMgr,
         ASrcKey, ASrcId, NormalizeMoveDstRoot(ADstRoot), LSrcDir);
     except
       on E: ESessionOpFailed do
-        Exit;   { 随迁失败 → picker 瞬态提示保持可重试（不炸 UI） }
+        Exit(smoFailed);   { 随迁失败 → picker 瞬态提示保持可重试（不炸 UI） }
       on E: EGitError do
-        Exit;
+        Exit(smoFailed);
     end;
     Exit;
   end;
-  Result := MoveSession(FHome, FRegistry, ASrcKey, ASrcId,
-    NormalizeMoveDstRoot(ADstRoot));
+  if MoveSession(FHome, FRegistry, ASrcKey, ASrcId,
+    NormalizeMoveDstRoot(ADstRoot)) then
+    Result := smoMoved
+  else
+    Result := smoFailed;
 end;
 
 { S41 折叠持久化取回：当前绑定会话的折叠 Id 集（NewBound 读一次缓存；
