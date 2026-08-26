@@ -162,7 +162,12 @@ def main() -> int:
     os.makedirs(main_repo)
     git("init", "-q", "-b", "main", ".")
     open(os.path.join(main_repo, "f.txt"), "w").write("a\nb\nc\n")
-    git("add", "f.txt")
+    # K101：提交一段确定性二进制（随迁载荷基线）
+    bin_path = os.path.join(main_repo, "logo.bin")
+    seed_bin = bytes(range(256)) * 2
+    mod_bin = bytes((255 - (i % 256)) for i in range(384))
+    open(bin_path, "wb").write(seed_bin)
+    git("add", "f.txt", "logo.bin")
     git("commit", "-q", "-m", "seed")
     git("worktree", "add", "-q", "--detach", wt, "main")
 
@@ -177,9 +182,10 @@ def main() -> int:
     s1 = "\n".join(render_screen(d1))
     assert "fake-reply" in s1, "round1 turn closed:\n" + s1[-600:]
 
-    # 弄脏 main 工作区（随迁载荷）
+    # 弄脏 main 工作区（随迁载荷：文本 + K101 二进制改写 + untracked）
     open(os.path.join(main_repo, "f.txt"), "w").write("a\nB2\nc\n")
     open(os.path.join(main_repo, "g.txt"), "w").write("hello\n")
+    open(bin_path, "wb").write(mod_bin)
 
     print("PHASE round2: picker move -> wt with Ctrl+T changes", flush=True)
     d2, marks2 = run_tui(home, main_repo, [
@@ -212,6 +218,13 @@ def main() -> int:
     assert "B2" not in mf, f"FAIL: source not restored: {mf!r}"
     assert not os.path.isfile(os.path.join(main_repo, "g.txt")), \
         "FAIL: source g.txt still present"
+
+    # K101：二进制随迁字节精确往返
+    wt_bin = open(os.path.join(wt, "logo.bin"), "rb").read()
+    assert wt_bin == mod_bin, "FAIL: binary change did not land byte-exact"
+    main_bin = open(bin_path, "rb").read()
+    assert main_bin == seed_bin, \
+        "FAIL: source binary not restored to seed bytes"
 
     # 桶迁移 + K100 迁移审计：目标桶 session_moved 带 changes:true
     sess_wt = os.path.join(home, ".code888", "sessions")

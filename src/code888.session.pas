@@ -271,10 +271,12 @@ type
     UntrackedPaths: TStringArray;  { 仓相对路径（fs 删除用） }
   end;
 
-{ capture：ADir 未提交变更为 unified patch。非 git 目录 / delta 无文本差
-  （二进制·typechange——hunks 空判定）/untracked 含 NUL → ESessionOpFailed
-  （Recovery=capture/capture-binary 分型）；空变更 → Patch='' 零异常。
-  scope=ADir 相对仓根路径（仓根本身='.'→全仓不过滤） }
+{ capture：ADir 未提交变更为 unified patch。非 git 目录 / untracked 含 NUL
+  → ESessionOpFailed（Recovery=capture/capture-binary 分型）；空变更 →
+  Patch='' 零异常。scope=ADir 相对仓根路径（仓根本身='.'→全仓不过滤）。
+  k101：tracked patch 文本单源 libgit2 打印机（WorkdirPatchText，
+  SHOW_BINARY）——二进制 delta 以 "GIT binary patch" literal 段表达可回写，
+  K98 的 hunks-空即拒面随手工拼装一并退役；untracked 二进制仍拒 }
 function CaptureChangeSnapshot(const AMgr: IGitManager;
   const ADir: string): TChangeSnapshot;
 
@@ -531,43 +533,6 @@ end;
 { ── K98：变更随迁三段式 ── }
 
 { delta hunks 连缀为 unified patch 文本块（Lines 已含换行与 EOF 标记） }
-function AppendDeltaBlock(const APatch, APath: string;
-  const AFile: TGitDiffFile; AAdded, ADeleted: Boolean): string;
-var
-  I, J: Integer;
-  OldMark, NewMark: string;
-begin
-  Result := APatch + 'diff --git a/' + APath + ' b/' + APath + #10;
-  if AAdded then
-  begin
-    Result := Result + 'new file mode 100644' + #10;
-    OldMark := '/dev/null';
-    NewMark := 'b/' + APath;
-  end
-  else if ADeleted then
-  begin
-    Result := Result + 'deleted file mode 100644' + #10;
-    OldMark := 'a/' + APath;
-    NewMark := '/dev/null';
-  end
-  else
-  begin
-    OldMark := 'a/' + APath;
-    NewMark := 'b/' + APath;
-  end;
-  Result := Result + '--- ' + OldMark + #10 + '+++ ' + NewMark + #10;
-  for I := 0 to System.Length(AFile.Hunks) - 1 do
-  begin
-    { libgit2 header 自带尾部换行 }
-    Result := Result + AFile.Hunks[I].Header;
-    if Copy(AFile.Hunks[I].Header,
-        System.Length(AFile.Hunks[I].Header), 1) <> #10 then
-      Result := Result + #10;
-    for J := 0 to System.Length(AFile.Hunks[I].Lines) - 1 do
-      Result := Result + AFile.Hunks[I].Lines[J];
-  end;
-end;
-
 { 字节流含 NUL = 二进制预筛（untracked 无 delta 面，直读判定） }
 function BytesContainNul(const ABytes: TBytes): Boolean;
 var
@@ -593,7 +558,6 @@ var
   Bytes: TBytes;
   LStart: Integer;
   I, J, N: Integer;
-  Added, Deleted: Boolean;
 begin
   Result.Patch := '';
   Result.TrackedPaths := nil;
@@ -607,8 +571,12 @@ begin
   Repo := AMgr.OpenRepository(RepoRoot);
   Ext := Repo as IGitRepositoryExt;
 
-  { tracked：HEAD→工作区+index（含 staged），pathspec 限定 scope }
+  { tracked：HEAD→工作区+index（含 staged）。路径枚举与文本双取同参——
+    路径供 d 守卫/discard 清单，patch 文本经 libgit2 打印机（k101：
+    SHOW_BINARY 下二进制 delta 出 literal 段；无 RENAMES 旗 rename 自然
+    降格 delete+add，与 v1 语义一致） }
   Opt := DefaultGitDiffOptions;
+  Opt.ShowBinary := True;
   if (Scope <> '') and (Scope <> '.') then
   begin
     SetLength(Opt.Paths, 1);
@@ -622,18 +590,11 @@ begin
     Rel := D.Files[I].NewPath;
     if Rel = '' then
       Rel := D.Files[I].OldPath;
-    { hunks 空 = 二进制/typechange 等无文本差表达 → 诚实拒绝（R2） }
-    if System.Length(D.Files[I].Hunks) = 0 then
-      raise ESessionOpFailed.CreateEx(
-        'capture: no text delta (binary/typechange?): ' + Rel,
-        'capture-binary');
-    Added := D.Files[I].Status = gdsAdded;
-    Deleted := D.Files[I].Status = gdsDeleted;
-    LPatch := AppendDeltaBlock(LPatch, Rel, D.Files[I], Added, Deleted);
     SetLength(Result.TrackedPaths, N + 1);
     Result.TrackedPaths[N] := Rel;
     Inc(N);
   end;
+  LPatch := Ext.WorkdirPatchText('HEAD', Opt.Paths, True);
 
   { untracked：StatusEntries 列举（ignored 不入 filter），scope 手动过滤；
     逐文件字节直读构造 /dev/null 新增 hunk }

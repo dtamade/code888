@@ -134,8 +134,18 @@ capture 产物 = 标准 unified patch 文本（ChangeSet = string）：
   一致（core test_git「ApplyPatch partial-failure probe」钉住该行为）。
   d 守卫（目标 clean 前置）保留——它防的是「覆盖目标未提交修改」这一语义面，
   与原子性正交；c 补偿回滚降级为纵深保险（K98 实现量减半）。
-- **R2 二进制变更**：v1 检测即拒（capture 阶段，源零扰动）；binary patch 面需
-  core 反哺 GIT_DIFF_SHOW_BINARY + git_patch_to_buf，列 v2 待需求驱动。
+- **R2 二进制变更**：~~v1 检测即拒（capture 阶段，源零扰动）；binary patch 面需
+  core 反哺 GIT_DIFF_SHOW_BINARY + git_patch_to_buf，列 v2 待需求驱动~~
+  **✅ K101 清偿（2026-08-26）**——功能上线即需求事件（随迁最显眼失败模式=
+  真实仓必有的二进制改动整体被拒）。core 反哺 worktree `feat/binary-patch-k101`
+  （9e70a87dc）+ hotfix `fix/k101-patchtext-empty`（cb1cb832c，csize_t 零差下溢
+  守卫）：GIT_DIFF_SHOW_BINARY(1<<30) + git_patch_to_buf 双分支装订 +
+  `IGitRepositoryExt.WorkdirPatchText`（逐 delta patch_from_diff→patch_to_buf
+  连缀，buf 按 size 取段）。code888 capture 的 tracked 拼装整体切换到该单源
+  ——K98 手工拼装退役（其实现期自纠过三处 bug 的问题面消除）；untracked 二
+  进制仍拒（无 delta 面，NUL 直读判定保留）；submodule 指针 delta 文本可表但
+  apply 面未验证，失败经 apply-conflict 显式上抛=诚实。往返字节精确由 core
+  门测 26→27 与 session 门测 K101 场景双向钉住；E2E 载荷加二进制改写。
 - **R3 rename/typechange delta**：TGitDiff 有 gdsRenamed/gdsTypeChange——
   unified patch 表达 rename 需 `rename from/to` 头；v1 将这两类降格为
   delete+add 双 hunk 表达（git apply 语义等效），门测固化。
@@ -155,7 +165,7 @@ capture 产物 = 标准 unified patch 文本（ChangeSet = string）：
 | 3 | K98 | code888 三段式域函数（TChangeSnapshot/capture/apply/discard + d 守卫 + 错误三分型）+ 门测先行红 | session 门：真实临时仓直测 | **✅ 2026-08-26**——`CaptureChangeSnapshot`（DiffWorkingTreeEx('HEAD',[scope]) hunks 连缀 unified patch + StatusEntries(gsWtNew) 逐文件 /dev/null hunk；hunks 空=二进制/typechange 拒、NUL 预筛拒、非 git 拒）/`ApplyChangeSnapshot`（d 守卫=快照触及路径在目标侧有未提交状态即拒 apply-dirty + EGitError→ESessionOpFailed 转译）/`DiscardChangeSnapshot`（CheckoutPaths('HEAD',tracked) + untracked fs 直删，按 capture 时点清单）；实现期自纠三处：libgit2 Header 自带尾换行双换行、untracked 字节误当行拆、行数 off-by-one。辨别①′untracked 断链②′d 守卫断链确定性红恢复；test-session 49→**51**；c 补偿层未实装（K97 探针证原子性，降级纵深保险随 K99 视需要）|
 | 4 | K99 | 编排接线：MoveSession 随迁变体 + 桥 toggle 出口 + picker Ctrl+O 子模态扩展 + pty E2E（改一半代码→带变更迁移→worktree 里继续） | tui 门 + pty E2E | **✅ 2026-08-26**——`MoveSessionWithChanges`（同目标跳三段→capture→apply→MoveSession（守卫拒→目标侧 discard 回滚）→源 discard 最后；EGitError 静默容错不回滚已成 move）；桥 `MoveSessionById` 四参随迁分支 + picker Ctrl+T toggle（标题 `[x]changes(ctrl+t)`）。E2E 揪出脚本自身 `\x14` 重复注入行（toggle 1→0 假象，产品输入层无罪）与 test-tui K93 mock 三参旧签名（补齐+新增开关断言组）；门测 test-session **52**（碰撞回滚场景：d 守卫拒二次随迁=守卫真实性实证）+ test-tui **120** + pty E2E 三轮全绿。多根 v2 收官；挂账 v2：binary patch / session_moved changes 标志位 / discard 失败可见性投影 |
 | 5 | K100 | 迁移诚实性收尾：三态投影 + session_moved changes 审计 | session/tui 门 + pty E2E | **✅ 2026-08-26**——`TSessionMoveOutcome` 三态（smoMoved/smoMovedSourceDirty/smoFailed）；残留检测 = discard 后二次 capture 复检（git 面 raise 与 fs 面 DeleteFile 布尔静默同权诚实）；RecordMoved 可选 `"changes":true` 仅真时写（旧档读侧宽容）；UI 复用 SetCopyHint 前插段投影部分成功。test-session **53** / tui-session **94** / `make e2e-move-changes` 绿（脚本收编入仓）。辨别两轮红恢复（复检短路 / 标志漏传）|
-| 6 | v2 | binary patch（core GIT_DIFF_SHOW_BINARY + git_patch_to_buf 反哺） | 另立 | 挂账待需求驱动（session_moved changes 标志位 ✅ K100 清偿；discard 失败可见性 ✅ K100 清偿） |
+| 6 | v2 | ~~binary patch（core GIT_DIFF_SHOW_BINARY + git_patch_to_buf 反哺）~~ | 另立 | **✅ K101 清偿 2026-08-26**（见 §4 R2 回填：core WorkdirPatchText 单源 + capture 切换 + untracked 二进制维持拒；session_moved changes 标志位 ✅ K100、discard 失败可见性 ✅ K100）——随迁弧线挂账全清 |
 
 ## 6. 结论
 

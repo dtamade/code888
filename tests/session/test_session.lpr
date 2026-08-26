@@ -2213,6 +2213,101 @@ begin
 end;
 
 
+{ K101：二进制变更随迁——tracked 二进制改写经 WorkdirPatchText 的
+  "GIT binary patch" literal 段落位目标，字节精确往返；源恢复 HEAD 原字节。
+  untracked 二进制维持拒绝（capture-binary 分型，见 K98 测试） }
+procedure TestK101BinaryMigration;
+var
+  Home, MainDir, WtDir: string;
+  Mgr: IGitManager;
+  Reg: TProjectRegistry;
+  Roots: TStringArray;
+  SeedBin, ModBin, GotBin: TBytes;
+  Stxt: string;
+  I: Integer;
+
+  procedure GitArgs(const AArgs: array of string);
+  begin
+    RunInChecked(LookPath('git'), AArgs, MainDir);
+  end;
+
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k101-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  MainDir := PathJoin2(Home, 'main');
+  MkdirAll(MainDir, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    K98SeedRepo(MainDir, 'a' + #10 + 'b' + #10 + 'c' + #10);
+    { 确定性二进制载荷（含 NUL 与高位字节）：先提交 SeedBin，再改写 ModBin }
+    SetLength(SeedBin, 512);
+    for I := 0 to High(SeedBin) do
+      SeedBin[I] := Byte(I mod 256);
+    SetLength(ModBin, 384);
+    for I := 0 to High(ModBin) do
+      ModBin[I] := Byte(255 - (I mod 256));
+    WriteFile(PathJoin2(MainDir, 'blob.bin'), SeedBin);
+    GitArgs(['add', 'blob.bin']);
+    GitArgs(['-c', 'user.name=k101', '-c', 'user.email=k101@localhost',
+      'commit', '-q', '-m', 'seed bin']);
+    WtDir := PathJoin2(Home, 'wt');
+    GitArgs(['worktree', 'add', '-q', '--detach', WtDir, 'HEAD']);
+
+    SetLength(Roots, 2);
+    Roots[0] := MainDir;
+    Roots[1] := WtDir;
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      CreatePersistedSession(Home, MainDir, 'k101').Free;
+      WriteFile(PathJoin2(MainDir, 'blob.bin'), ModBin);
+      WriteFileText(PathJoin2(MainDir, 'f.txt'),
+        'a' + #10 + 'B3' + #10 + 'c' + #10);
+      WriteFileText(PathJoin2(MainDir, 'g.txt'), 'hello' + #10);
+
+      CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
+        EncodeWorkspaceKey(MainDir), 'k101', WtDir, MainDir) = smoMoved,
+        'binary migration succeeds');
+
+      GotBin := ReadFile(PathJoin2(WtDir, 'blob.bin'));
+      CheckEqual(Int64(System.Length(ModBin)), Int64(System.Length(GotBin)),
+        'binary length lands exact');
+      for I := 0 to High(ModBin) do
+        if (I < System.Length(GotBin)) and (ModBin[I] <> GotBin[I]) then
+        begin
+          Check(False, 'binary byte mismatch at ' + IntToStr(I));
+          Break;
+        end;
+      Stxt := ReadFileText(PathJoin2(WtDir, 'f.txt'));
+      CheckTrue(Pos('B3', Stxt) > 0, 'text change still lands');
+      CheckTrue(IsFile(PathJoin2(WtDir, 'g.txt')), 'untracked text lands');
+
+      { 源恢复 HEAD 原始字节（非空、等于 SeedBin） }
+      GotBin := ReadFile(PathJoin2(MainDir, 'blob.bin'));
+      CheckEqual(Int64(System.Length(SeedBin)), Int64(System.Length(GotBin)),
+        'source restored to seed length');
+      for I := 0 to High(SeedBin) do
+        if (I < System.Length(GotBin)) and (SeedBin[I] <> GotBin[I]) then
+        begin
+          Check(False, 'source byte mismatch at ' + IntToStr(I));
+          Break;
+        end;
+      CheckTrue(DirExistsSessionBucket(Home, EncodeWorkspaceKey(WtDir), 'k101'),
+        'bucket moved');
+    finally
+      Reg.Free;
+    end;
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+
 begin
   Randomize;
   GHome := '';
@@ -2271,6 +2366,7 @@ begin
   T.Test('K99 move with changes', @TestK99MoveWithChanges);
   T.Test('K100 move outcome tri-state + moved changes audit',
     @TestK100MoveOutcomeAndAudit);
+  T.Test('K101 binary migration', @TestK101BinaryMigration);
   if not T.Run then
     Halt(1);
 end.
