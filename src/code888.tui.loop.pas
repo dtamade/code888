@@ -168,6 +168,9 @@ begin
     Terminal.SetLinkOverlay(FLinkOverlay);
     Exit;
   end;
+  { K104-3 D2: viewport 同步——COLUMNS/LINES 真源（Frame.Buffer 尺寸）注入 runner，重绘前同步 }
+  if FSession <> nil then
+    FSession.UpdateViewport(Frame.Buffer.Width, Frame.Buffer.Height);
   { 刀 23：终端图像协议同步（kitty → 图片块像素直传；其余降级文本）。
     必须先于 Render（Render 按 FImagePixels 决定占位/降级）。 }
   FSession.SetImageProtocol(Terminal.ImageProtocol);
@@ -386,6 +389,14 @@ begin
       FSession.UpdateTodo(TuiTodoFromSnapshot(Snap));
       { 刀 22: plan 投影（最近 plan 工具内容；'' = 无） }
       FSession.UpdatePlan(TuiPlanFromSnapshot(Snap));
+    end;
+    { K104-3 D2: pump 前同步 viewport（Frame 缓存或 TTuiState 真源 View.Width/Height） }
+    if FSession <> nil then
+    begin
+      if (FCachedW > 0) and (FCachedH > 0) then
+        FSession.UpdateViewport(FCachedW, FCachedH)
+      else
+        FSession.UpdateViewport(FSession.State.View.Width, FSession.State.View.Height);
     end;
     { K103：外进程 command 段泵（活性=StatusMode=slmBuiltin 且 items 含 slCommand 才 launch；
       slmOff/无段隐藏≠烧进程；ConsumeDisplay 变更才注入，变更驱动重渲） }

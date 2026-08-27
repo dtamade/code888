@@ -375,6 +375,17 @@ begin
   CheckTrue(System.Length(SText) <= kStatusCmdMaxBytes, 'capped to max bytes');
 end;
 
+{ K104-3 D2: COLUMNS/LINES 注入 }
+procedure TestColumnsLinesInject;
+var
+  SText, SErr: string;
+  OK: Boolean;
+begin
+  OK := StatusCmdExecute('echo $COLUMNS:$LINES', '/tmp', SText, SErr, 80, 24);
+  CheckTrue(OK, 'echo cols/lines runs');
+  CheckEqual('80:24', SText, 'env injected');
+end;
+
 { 9. 生产线程路径一发：默认 RunProc（TPlatformThreadRecord 槽）真往返 }
 procedure TestThreadRoundtrip;
 var
@@ -418,6 +429,7 @@ begin
   T.Test('real execute semantics (K103)', @TestRealExecute);
   T.Test('real capped output (K103)', @TestRealLargeOutput);
   T.Test('thread roundtrip (K103)', @TestThreadRoundtrip);
+  T.Test('COLUMNS/LINES inject (K104-3)', @TestColumnsLinesInject);
   if not T.Run then
     Halt(1);
 end.

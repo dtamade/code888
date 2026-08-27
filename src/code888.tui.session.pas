@@ -524,6 +524,7 @@ type
     function StatusLineItems: TStatusLineItemArray;
     { K103：command 段 runner 接线（launch 注入 + loop 泵 + 渲染单点） }
     procedure ConfigureStatusCommand(const ACmd, ARoot: string; AIntervalSec: Integer);
+    procedure UpdateViewport(ACols, ARows: Integer);
     procedure ApplyStatusCommandOutput(const AText: string);
     function PumpStatusCommand(ANowSec: Double): Boolean;
     property StatusRunner: TStatusCmdRunner read FStatusRunner;
@@ -1465,6 +1466,12 @@ begin
   if FStatusRunner = nil then
     FStatusRunner := TStatusCmdRunner.Create;
   FStatusRunner.Configure(ACmd, ARoot, AIntervalSec);
+end;
+
+procedure TuiSession.UpdateViewport(ACols, ARows: Integer);
+begin
+  if FStatusRunner <> nil then
+    FStatusRunner.UpdateViewport(ACols, ARows);
 end;
 
 procedure TuiSession.ApplyStatusCommandOutput(const AText: string);

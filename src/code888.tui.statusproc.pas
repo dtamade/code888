@@ -59,6 +59,10 @@ type
     FPendDone: Boolean;
     FWorkerCmd: string;
     FWorkerRoot: string;
+    FWorkerCols: Integer;
+    FWorkerRows: Integer;
+    FCols: Integer;
+    FRows: Integer;
     FRunProc: TRunProc;
     procedure AbsorbLocked(const ANowSec: Double);
     procedure SpawnRealRun;
@@ -67,6 +71,7 @@ type
     destructor Destroy; override;
     { 配置命令与会话根（子进程 cwd）；AIntervalSec 钳 1..86400（锚 grok） }
     procedure Configure(const ACmd, ARoot: string; AIntervalSec: Integer);
+    procedure UpdateViewport(ACols, ARows: Integer);
     { 注入启动钩子（不调 = 生产线程路径） }
     procedure SetRunProc(AProc: TRunProc);
     { loop tick 泵：吸收完成结果 + 到期见闲发起。AActive=False（slmOff 或
@@ -91,7 +96,7 @@ function StatusFirstLine(const AValue: string): string;
   有展示文本则 AErr 空，空输出且失败才报 'exit N'/'timed out'/'failed'。
   恒返回 True（失败进 AErr 文案）；Result 预留给未来同步化接口。 }
 function StatusCmdExecute(const ACmd, ARootDir: string;
-  out AText, AErr: string): Boolean;
+  out AText, AErr: string; ACols: Integer = 0; ARows: Integer = 0): Boolean;
 
 implementation
 
@@ -185,7 +190,7 @@ begin
 end;
 
 function StatusCmdExecute(const ACmd, ARootDir: string;
-  out AText, AErr: string): Boolean;
+  out AText, AErr: string; ACols: Integer = 0; ARows: Integer = 0): Boolean;
 var
   Out_: TProcessOutput;
   LCmd: ICommand;
@@ -205,6 +210,10 @@ begin
       .NewProcessGroup(True)                 { 超时 kill_group 全组（含孙进程） }
       .Timeout(TDuration.FromMilliseconds(kStatusCmdTimeoutMs))
       .MaxOutput(kStatusCmdMaxBytes);
+    if ACols > 0 then
+      LCmd := LCmd.EnvAdd('COLUMNS', IntToStr(ACols));
+    if ARows > 0 then
+      LCmd := LCmd.EnvAdd('LINES', IntToStr(ARows));
     if ARootDir <> '' then
       LCmd := LCmd.Dir(ARootDir);            { 空 root → 继承进程 cwd }
     Out_ := LCmd.Output;
@@ -298,6 +307,15 @@ begin
   FIntervalSec := AIntervalSec;
 end;
 
+procedure TStatusCmdRunner.UpdateViewport(ACols, ARows: Integer);
+var
+  G: ILockGuard;
+begin
+  G := FMu.Lock;
+  FCols := ACols;
+  FRows := ARows;
+end;
+
 procedure TStatusCmdRunner.SetRunProc(AProc: TRunProc);
 var
   G: ILockGuard;
@@ -319,6 +337,8 @@ begin
     FInFlight := True;
     FWorkerCmd := FCmd;
     FWorkerRoot := FRoot;
+    FWorkerCols := FCols;
+    FWorkerRows := FRows;
     if FRunProc <> nil then
     begin
       G := nil;          { 先放锁再回调——假启动可能同拍 FinishRun 重入取锁 }
@@ -384,6 +404,7 @@ var
   Tok: Integer;
   T, E: string;
   LCmd, LRoot: string;
+  LCols, LRows: Integer;
   Stop: Boolean;
   G: ILockGuard;
 begin
@@ -394,12 +415,14 @@ begin
     Stop := R.FStop;
     LCmd := R.FWorkerCmd;
     LRoot := R.FWorkerRoot;
+    LCols := R.FWorkerCols;
+    LRows := R.FWorkerRows;
     G := nil;
     if Stop then
       Break;
     T := '';
     E := '';
-    if StatusCmdExecute(LCmd, LRoot, T, E) then
+    if StatusCmdExecute(LCmd, LRoot, T, E, LCols, LRows) then
       R.FinishRun(T, E)
     else
       R.FinishRun('', 'failed');         { 在飞结果绝不因停机而吞 }

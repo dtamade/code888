@@ -111,9 +111,13 @@ begin
     LRefresh := ACfg.GetInt('status_line_refresh', 10);
     if LRefresh < 1 then LRefresh := 1 else if LRefresh > 86400 then LRefresh := 86400;
     Sess.ConfigureStatusCommand(LCmd, GetCwd, Integer(LRefresh));
+    Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
   end
   else
+  begin
     Sess.ConfigureStatusCommand('', GetCwd, 10);
+    Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
+  end;
   { 刀 48：config `clipboard`（auto/osc52/external/off）→ 复制通道设置——
     须在任何复制事件前注入（装配点即完成）；nil → auto 探测（core
     TClipboard.Detect：TERM/tmux/screen → OSC52，否则 wl-copy/xclip/…） }

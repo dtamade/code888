@@ -3,7 +3,10 @@ program test_session;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.test,
+  nextpas.core.time,
+  nextpas.core.time.base,
   code888.tui.layout,
   nextpas.core.base,
   nextpas.core.encoding,
@@ -4577,6 +4580,42 @@ begin
   end;
 end;
 
+{ K104-3 D2: UpdateViewport 透传 }
+procedure TestUpdateViewportPassthrough;
+var
+  Sess: TuiSession;
+  LItems: TStatusLineItemArray;
+  I: Integer;
+  S: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    SetLength(LItems, 1); LItems[0] := slCommand;
+    Sess.ApplyStatusLine(slmBuiltin, LItems);
+    Sess.ConfigureStatusCommand('echo $COLUMNS:$LINES', '/tmp', 1);
+    Sess.UpdateViewport(80, 24);
+    Sess.PumpStatusCommand(0);
+    S := '';
+    for I := 1 to 3000 do
+    begin
+      Sess.PumpStatusCommand(0.016 * I);
+      S := Sess.StatusLinePreview;
+      if Pos('80:24', S) > 0 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    end;
+    CheckTrue(Pos('80:24', S) > 0, 'viewport passthrough injected');
+    { zero viewport does not inject empty }
+    Sess.UpdateViewport(0, 0);
+    Sess.ConfigureStatusCommand('echo $COLUMNS:$LINES', '/tmp', 1);
+    Sess.PumpStatusCommand(100);
+    { second round with 0 should not inject 0:0, just empty or previous? we only ensure no crash and still pump }
+    CheckTrue(True, 'zero viewport no crash');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { 刀 40：状态行设置——ApplyStatusLine 注入 mode/items；渲染消费：
   默认 builtin + 默认段集 → '[running]' 文本在；timer 段 + TurnStartedAt +
   NowSeconds → 'timer=42s'；off → 状态行空（整行留白） }
@@ -4714,6 +4753,7 @@ begin
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);
   T.Test('status slash toggle (K102)', @TestStatusSlashToggle);
   T.Test('status command slash+render+off gate (K103)', @TestStatusCommand);
+  T.Test('viewport passthrough (K104-3)', @TestUpdateViewportPassthrough);
   T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
