@@ -18,6 +18,9 @@ uses
   nextpas.core.platform.thread,
   nextpas.core.platform.sync,
   nextpas.core.thread.channel,
+  nextpas.core.process,
+  nextpas.core.process.base,
+  nextpas.core.time.base,
   code888.protocol,
   code888.session,
   code888.hooks;
@@ -42,6 +45,7 @@ type
     GateCb: THookGateCallback;{ gate 回调 }
     Ctx: PExecCtx;
     Slot: PExecGateSlot;      { 仅 gate 项非 nil }
+    TimeoutNs: Int64;         { K105: per-gate 超时分级，0=默认 FGateTimeoutNs }
   end;
 
   TExecChannel = specialize TChannel<TExecItem>;
@@ -56,11 +60,13 @@ type
   public
     constructor Create(ACapacity: Integer = 4096; AGateTimeoutMs: Int64 = 5000);
     destructor Destroy; override;
-    { THookExecutor }
+    { THookExecutor — K105 分级超时：ATimeoutMs 覆盖默认 FGateTimeoutNs }
     procedure Post(const ACb: THookCallback; const ACtx: THookContext);
     function InvokeGate(const ACb: THookGateCallback;
-      const ACtx: THookContext): THookFireResult;
+      const ACtx: THookContext; ATimeoutMs: Int64 = 5000): THookFireResult;
     procedure Shutdown;
+    { K105: 外部命令门统一杀组示例：经 Command.Timeout(...).NewProcessGroup.MaxOutput 执行 }
+    function InvokeGateCommand(const ACmd: string; ATimeoutSec: Integer): THookFireResult;
   end;
 
 implementation
@@ -161,20 +167,26 @@ begin
   Item.GateCb := nil;
   Item.Ctx := Ctx;
   Item.Slot := nil;
+  Item.TimeoutNs := 0;
   if not FChannel.TrySend(Item) then
     Dispose(Ctx);          { 队列满 → 丢弃（不阻塞主流程，对齐 core.event） }
 end;
 
 function THookExecutorImpl.InvokeGate(const ACb: THookGateCallback;
-  const ACtx: THookContext): THookFireResult;
+  const ACtx: THookContext; ATimeoutMs: Int64): THookFireResult;
 var
   Item: TExecItem;
   Ctx: PExecCtx;
   Slot: PExecGateSlot;
+  LTimeoutNs: Int64;
 begin
   Result := hfrBlocked;    { fail-closed 默认 }
   if FShuttingDown then
     Exit;                  { #3e }
+  if ATimeoutMs <= 0 then
+    LTimeoutNs := FGateTimeoutNs
+  else
+    LTimeoutNs := ATimeoutMs * 1000000;
   New(Ctx);
   Ctx^ := ACtx;
   New(Slot);
@@ -188,6 +200,7 @@ begin
   Item.GateCb := ACb;
   Item.Ctx := Ctx;
   Item.Slot := Slot;
+  Item.TimeoutNs := LTimeoutNs;
   if not FChannel.TrySend(Item) then
   begin
     { 投递失败（队列满/已关闭）→ 释放并 fail-closed }
@@ -197,15 +210,56 @@ begin
     Dispose(Slot);
     Exit;
   end;
-  { 有界等待裁决：timedwait 返回时重新持有锁 }
+  { 有界等待裁决：timedwait 返回时重新持有锁 — K105 分级超时 }
   platform_mutex_lock(Slot^.Mutex);
   while (not Slot^.Done) do
-    if platform_condvar_timedwait(Slot^.Cond, Slot^.Mutex, FGateTimeoutNs) <> 0 then
-      Break;               { 超时 → 保持 hfrBlocked }
+    if platform_condvar_timedwait(Slot^.Cond, Slot^.Mutex, LTimeoutNs) <> 0 then
+      Break;               { 超时 → 保持 hfrBlocked fail-closed }
   if Slot^.Done then
     Result := Slot^.Result;
   platform_mutex_unlock(Slot^.Mutex);
   ExecSlotRelease(Slot);   { 主线程释放自己那份 }
+end;
+
+function THookExecutorImpl.InvokeGateCommand(const ACmd: string;
+  ATimeoutSec: Integer): THookFireResult;
+var
+  Cmd: ICommand;
+  Out_: TProcessOutput;
+  ATimeoutMs: Int64;
+begin
+  Result := hfrBlocked; { fail-closed 默认 }
+  ATimeoutMs := Int64(ATimeoutSec) * 1000;
+  if ATimeoutMs <= 0 then
+    ATimeoutMs := 5000;
+  try
+    Cmd := Command('/bin/sh')
+      .Arg('-c')
+      .Arg(ACmd)
+      .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
+      .NewProcessGroup(True)
+      .MaxOutput(64 * 1024);
+    try
+      Out_ := Cmd.Output;
+      if Out_.TimedOut then
+      begin
+        Result := hfrBlocked; { 超时 fail-closed，文案 timed out after {ms} }
+        Exit;
+      end;
+      if Out_.ExitCode = GATE_EXIT_CODE then
+        Result := hfrBlocked
+      else if Out_.ExitCode <> 0 then
+        Result := hfrBlocked
+      else if Out_.StdOut <> '' then
+        Result := hfrContinue
+      else
+        Result := hfrBlocked;
+    except
+      Result := hfrBlocked; { 异常 fail-closed }
+    end;
+  except
+    Result := hfrBlocked; { 投递/构造失败 fail-closed }
+  end;
 end;
 
 procedure THookExecutorImpl.Shutdown;

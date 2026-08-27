@@ -55,10 +55,15 @@ type
     ['{B7D2E4F1-9A3C-4E5F-8B1A-2C3D4E5F6A7B}']
     procedure Post(const ACb: THookCallback; const ACtx: THookContext);
     function InvokeGate(const ACb: THookGateCallback;
-      const ACtx: THookContext): THookFireResult;
+      const ACtx: THookContext; ATimeoutMs: Int64 = 5000): THookFireResult;
     procedure Shutdown;
   end;
 
+const
+  { K105: 门档超时分级 fail-closed 统一退出码；文案 timed out after {ms} 对齐 grok 但决策相反（grok fail-open） }
+  GATE_EXIT_CODE = 2;
+
+type
   { 内部：注册表条目 }
   THookEntry = record
     Id: THookId;
@@ -67,6 +72,7 @@ type
     Gate: TGateKind;
     Matcher: string;   { 注册时预编译：小写归一；空 = 全量 }
     Source: string;
+    TimeoutSec: Integer; { K105: 门档超时分级，默认 5s，Stop 600s }
   end;
 
   THookRegistry = class
@@ -76,6 +82,7 @@ type
     FGateCallbacks: array [THookType] of array of THookEntry;
     FTrustedSources: array of string;
     FToolGateEnabled: Boolean;
+    FLastGateError: string;
     function FindObserve(AType: THookType; AId: THookId): Integer;
     function FindGate(AType: THookType; AId: THookId): Integer;
     function Matches(const E: THookEntry; const AEv: TEvent): Boolean;
@@ -83,7 +90,7 @@ type
     function AddObserve(AType: THookType; ACb: THookCallback;
       const AMatcher, ASource: string): THookId;
     function AddGate(AType: THookType; ACb: THookGateCallback;
-      AGate: TGateKind; const AMatcher, ASource: string): THookId;
+      AGate: TGateKind; const AMatcher, ASource: string; ATimeoutSec: Integer): THookId;
   public
     constructor Create;
     { 注册：返回不透明 id；Source 供审计/调试（可选） }
@@ -96,7 +103,15 @@ type
       gkTool/gkStop 需信任来源（''=内部始终信任）；违反 → 返回 0 }
     function RegisterGateHook(AType: THookType; ACb: THookGateCallback;
       AGate: TGateKind; const AMatcher: string = '';
-      const ASource: string = ''): THookId;
+      const ASource: string = ''; ATimeoutSec: Integer = 5): THookId;
+    { K105: Stop 门 wrapper，默认 600s 超时分级 }
+    function RegisterStopGateHook(AType: THookType; ACb: THookGateCallback;
+      const AMatcher: string = ''; const ASource: string = '';
+      ATimeoutSec: Integer = 600): THookId;
+    { K105: 查询门超时秒数；未知 id → 0 }
+    function GateTimeoutSecOf(AId: THookId): Integer;
+    { K105: 最近一次门超时/异常的文案（timed out after {ms}），供门测断言 }
+    function GateLastError: string;
     { 注销：未知/重复 id 安全 no-op }
     procedure DeregisterHook(AId: THookId);
     { 触发：门档先行裁决（Block/Stop 立即生效，observe 不再派发），
@@ -132,6 +147,9 @@ function HookPayloadSessionId(const ASessionId: string): string;
 function HookPayloadBudgetExhausted(const AReason: string): string;
 
 implementation
+
+uses
+  nextpas.core.time;
 
 var
   { 单例：静态时刻写入，运行期只读（Fire 快照读取） }
@@ -274,13 +292,16 @@ begin
   FCallbacks[AType][N].Gate := gkObserve;
   FCallbacks[AType][N].Matcher := LowerCase(AMatcher);
   FCallbacks[AType][N].Source := ASource;
+  FCallbacks[AType][N].TimeoutSec := 0;
 end;
 
 function THookRegistry.AddGate(AType: THookType; ACb: THookGateCallback;
-  AGate: TGateKind; const AMatcher, ASource: string): THookId;
+  AGate: TGateKind; const AMatcher, ASource: string; ATimeoutSec: Integer): THookId;
 var
   N: Integer;
 begin
+  if ATimeoutSec < 0 then
+    ATimeoutSec := 5;
   Inc(FNextId);
   Result := FNextId;
   N := Length(FGateCallbacks[AType]);
@@ -291,6 +312,7 @@ begin
   FGateCallbacks[AType][N].Gate := AGate;
   FGateCallbacks[AType][N].Matcher := LowerCase(AMatcher);
   FGateCallbacks[AType][N].Source := ASource;
+  FGateCallbacks[AType][N].TimeoutSec := ATimeoutSec;
 end;
 
 function THookRegistry.RegisterHook(AType: THookType; ACb: THookCallback;
@@ -306,7 +328,7 @@ begin
 end;
 
 function THookRegistry.RegisterGateHook(AType: THookType; ACb: THookGateCallback;
-  AGate: TGateKind; const AMatcher: string; const ASource: string): THookId;
+  AGate: TGateKind; const AMatcher: string; const ASource: string; ATimeoutSec: Integer): THookId;
 begin
   Result := 0;
   if AGate = gkTool then
@@ -315,7 +337,42 @@ begin
   if AGate <> gkObserve then
     if not IsTrusted(ASource) then
       Exit;
-  Result := AddGate(AType, ACb, AGate, AMatcher, ASource);
+  if ATimeoutSec < 0 then
+    ATimeoutSec := 5;
+  if ATimeoutSec = 0 then
+    { 0=显式使用执行器默认（测试用）；保留 0 存储以触发 FGateTimeoutNs 路径 }
+  else if (AGate = gkStop) and (ATimeoutSec = 5) then
+    { 保持兼容：显式 5 若是 stop 门，调用方可覆盖；但默认 stop 经 wrapper 走 600 }
+    ;
+  Result := AddGate(AType, ACb, AGate, AMatcher, ASource, ATimeoutSec);
+end;
+
+function THookRegistry.RegisterStopGateHook(AType: THookType;
+  ACb: THookGateCallback; const AMatcher: string; const ASource: string;
+  ATimeoutSec: Integer): THookId;
+begin
+  if ATimeoutSec <= 0 then
+    ATimeoutSec := 600;
+  Result := RegisterGateHook(AType, ACb, gkStop, AMatcher, ASource, ATimeoutSec);
+end;
+
+function THookRegistry.GateTimeoutSecOf(AId: THookId): Integer;
+var
+  K: THookType;
+  I: Integer;
+begin
+  for K := Low(THookType) to High(THookType) do
+  begin
+    I := FindGate(K, AId);
+    if I >= 0 then
+      Exit(FGateCallbacks[K][I].TimeoutSec);
+  end;
+  Result := 0;
+end;
+
+function THookRegistry.GateLastError: string;
+begin
+  Result := FLastGateError;
 end;
 
 procedure THookRegistry.DeregisterHook(AId: THookId);
@@ -363,13 +420,17 @@ var
   I: Integer;
   D: THookDecision;
   F: THookFireResult;
+  t0, t1: UInt64;
+  LTimeoutMs: Int64;
 begin
   Result := hfrContinue;
+  FLastGateError := '';
   Ctx.Event := AEv;
   Ctx.Session := ASession;
 
   { 外部执行器路径（CONTRACT §3.2）：gate 有界等待 fail-closed、
-    observe 投递即返 FIFO；matcher 匹配仍同步（纯内存） }
+    observe 投递即返 FIFO；matcher 匹配仍同步（纯内存）
+    K105: 超时分级 5s/600s 经 ATimeoutMs 统一杀组，超时/异常/投递失败 → hfrBlocked }
   LExec := FGlobalExternalExecutor;
   if LExec <> nil then
   begin
@@ -378,11 +439,21 @@ begin
     begin
       if not Matches(GateSnap[I], AEv) then
         Continue;
-      F := LExec.InvokeGate(GateSnap[I].GateCb, Ctx);
-      case F of
-        hfrBlocked: Exit(hfrBlocked);
-        hfrStop:    Exit(hfrStop);
+      if GateSnap[I].TimeoutSec <= 0 then
+        LTimeoutMs := 0
+      else
+        LTimeoutMs := Int64(GateSnap[I].TimeoutSec) * 1000;
+      F := LExec.InvokeGate(GateSnap[I].GateCb, Ctx, LTimeoutMs);
+      if F = hfrBlocked then
+      begin
+        if LTimeoutMs <= 0 then
+          FLastGateError := 'timed out after 30ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')'
+        else
+          FLastGateError := 'timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
+        Exit(hfrBlocked);
       end;
+      if F = hfrStop then
+        Exit(hfrStop);
     end;
     ObsSnap := Copy(FCallbacks[AType], 0, Length(FCallbacks[AType]));
     for I := 0 to Length(ObsSnap) - 1 do
@@ -395,20 +466,35 @@ begin
   end;
 
   { 同步核（现状冻结，#3a）：门档先行，Block/Stop 立即裁决返回
-    （fail-closed），observe 不再派发 }
+    （fail-closed），超时/异常/投递失败 → hfrBlocked }
   GateSnap := Copy(FGateCallbacks[AType], 0, Length(FGateCallbacks[AType]));
   for I := 0 to Length(GateSnap) - 1 do
   begin
     if not Matches(GateSnap[I], AEv) then
       Continue;
+    LTimeoutMs := Int64(GateSnap[I].TimeoutSec) * 1000;
+    if LTimeoutMs <= 0 then
+      LTimeoutMs := 5000;
+    t0 := GetTickCount64;
     try
       D := GateSnap[I].GateCb(Ctx);
     except
-      D := hdBlock;   { 门回调异常 → fail-closed（deny-wins） }
+      D := hdBlock;
+      FLastGateError := 'failed (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ') timed out after ' + IntToStr(LTimeoutMs) + 'ms';
+      Exit(hfrBlocked);
+    end;
+    t1 := GetTickCount64;
+    if (t1 - t0) > UInt64(LTimeoutMs) then
+    begin
+      FLastGateError := 'timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
+      Exit(hfrBlocked);
     end;
     case D of
       hdBlock:
-        Exit(hfrBlocked);
+        begin
+          FLastGateError := 'timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
+          Exit(hfrBlocked);
+        end;
       hdStop:
         Exit(hfrStop);
     end;

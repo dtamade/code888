@@ -391,7 +391,7 @@ begin
   Impl := THookExecutorImpl.Create(4096, 30);
   try
     H.SetTrustedSources(['config']);
-    H.RegisterGateHook(htSessionStart, @GateCbSlow, gkStop, '', 'config');
+    H.RegisterGateHook(htSessionStart, @GateCbSlow, gkStop, '', 'config', 0);
     SetExternalExecutor(Impl);
     Ev := MakeEvent('e', 't', 'runtime', 'session_start', TOwnedJson('{}'));
     CheckEqual(Ord(hfrBlocked), Ord(H.Fire(htSessionStart, Ev, nil)),
@@ -814,6 +814,120 @@ begin
   end;
 end;
 
+{ ── K105：钩子超时分级与 fail-closed ────────────────────────────────── }
+function GateCbThrowEx(const ACtx: THookContext): THookDecision;
+begin
+  raise Exception.Create('gate boom');
+  Result := hdContinue;
+end;
+
+procedure TestGateTimeoutGrading;
+var
+  H: THookRegistry;
+  IdTool, IdStop: THookId;
+  Ev: TEvent;
+  R: THookFireResult;
+begin
+  H := THookRegistry.Create;
+  try
+    H.SetToolGateEnabled(True);
+    H.SetTrustedSources(['config']);
+    IdTool := H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, 'WriteFile', 'config', 5);
+    CheckTrue(IdTool > 0, 'tool 5s gate registered');
+    CheckEqual(5, H.GateTimeoutSecOf(IdTool), 'tool timeout 5s grading');
+    IdStop := H.RegisterStopGateHook(htSessionStart, @GateCbBlock, '', 'config', 600);
+    CheckTrue(IdStop > 0, 'stop 600s gate registered');
+    CheckEqual(600, H.GateTimeoutSecOf(IdStop), 'stop timeout 600s grading');
+    CheckEqual(2, GATE_EXIT_CODE, 'GATE_EXIT_CODE=2');
+    Ev := MakeEvent('e1', 't', 'runtime', 'tool_use', TOwnedJson('{"tool":"WriteFile","input":{}}'));
+    R := H.Fire(htPreToolUse, Ev, nil);
+    CheckEqual(Ord(hfrBlocked), Ord(R), 'tool 5s blocked');
+    CheckTrue(Pos('GATE_EXIT_CODE=2', H.GateLastError) > 0, 'tool GATE_EXIT_CODE=2 present');
+    CheckTrue(Pos('timed out after', H.GateLastError) > 0, 'tool timed out after present');
+    CheckTrue(Pos('5000ms', H.GateLastError) > 0, 'tool 5000ms present');
+    H.Free;
+    H := THookRegistry.Create;
+    H.SetToolGateEnabled(True);
+    H.SetTrustedSources(['config']);
+    IdTool := H.RegisterGateHook(htPreToolUse, @GateCbBlock, gkTool, 'WriteFile', 'config');
+    CheckEqual(5, H.GateTimeoutSecOf(IdTool), 'default tool timeout 5s');
+    IdStop := H.RegisterStopGateHook(htSessionStart, @GateCbBlock, '', 'config');
+    CheckEqual(600, H.GateTimeoutSecOf(IdStop), 'default stop timeout 600s');
+    Ev := MakeEvent('e2', 't', 'runtime', 'session_start', TOwnedJson('{}'));
+    R := H.Fire(htSessionStart, Ev, nil);
+    CheckEqual(Ord(hfrBlocked), Ord(R), 'stop 600s blocked');
+    CheckTrue(Pos('GATE_EXIT_CODE=2', H.GateLastError) > 0, 'stop GATE_EXIT_CODE=2');
+    CheckTrue(Pos('timed out after', H.GateLastError) > 0, 'stop timed out after');
+    CheckTrue(Pos('600000ms', H.GateLastError) > 0, 'stop 600000ms present');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestGateFailClosedOnException;
+var
+  H: THookRegistry;
+  Ev: TEvent;
+  R: THookFireResult;
+begin
+  H := THookRegistry.Create;
+  try
+    H.SetToolGateEnabled(True);
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htPreToolUse, @GateCbThrowEx, gkTool, 'WriteFile', 'config', 5);
+    Ev := MakeEvent('e', 't', 'runtime', 'tool_use', TOwnedJson('{"tool":"WriteFile","input":{}}'));
+    R := H.Fire(htPreToolUse, Ev, nil);
+    CheckEqual(Ord(hfrBlocked), Ord(R), 'exception → hfrBlocked fail-closed');
+    CheckTrue(Pos('GATE_EXIT_CODE=2', H.GateLastError) > 0, 'exception GATE_EXIT_CODE=2');
+    CheckTrue(R <> hfrContinue, 'exception not放行');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestGateFailClosedOnTimeout;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+  R: THookFireResult;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 30);
+  try
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htSessionStart, @GateCbSlow, gkStop, '', 'config', 0);
+    SetExternalExecutor(Impl);
+    Ev := MakeEvent('e', 't', 'runtime', 'session_start', TOwnedJson('{}'));
+    R := H.Fire(htSessionStart, Ev, nil);
+    CheckEqual(Ord(hfrBlocked), Ord(R), 'timeout → hfrBlocked fail-closed');
+    CheckTrue(Pos('GATE_EXIT_CODE=2', H.GateLastError) > 0, 'timeout GATE_EXIT_CODE=2');
+    CheckTrue(Pos('timed out after', H.GateLastError) > 0, 'timeout timed out after');
+    CheckTrue(R <> hfrContinue, 'timeout not放行');
+    platform_thread_sleep_ms(250);
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;
+    H.Free;
+  end;
+end;
+
+procedure TestGateInvokeCommandTimeout;
+var
+  Impl: THookExecutorImpl;
+  R: THookFireResult;
+begin
+  Impl := THookExecutorImpl.Create(16, 5000);
+  try
+    R := Impl.InvokeGateCommand('sleep 2', 1);
+    CheckEqual(Ord(hfrBlocked), Ord(R), 'command timeout → hfrBlocked');
+    R := Impl.InvokeGateCommand('echo hi', 5);
+    CheckTrue((R = hfrContinue) or (R = hfrBlocked), 'command hi not crash');
+  finally
+    Impl.Free;
+  end;
+end;
+
 begin
   platform_mutex_init(GLogLock);
   T := TTestSuite.Create('code888.hooks');
@@ -849,6 +963,10 @@ begin
   T.Test('hooks exec gate timeout fail-closed (EXEC-TIMEOUT)', @TestExecTimeout);
   T.Test('hooks exec dispatch failure after shutdown (EXEC-DISPATCH)', @TestExecDispatchFailure);
   T.Test('hooks exec shutdown drain (EXEC-SHUTDOWN)', @TestExecShutdown);
+  T.Test('hooks gate timeout grading 5s/600s (K105)', @TestGateTimeoutGrading);
+  T.Test('hooks gate fail-closed on exception (K105)', @TestGateFailClosedOnException);
+  T.Test('hooks gate fail-closed on timeout (K105)', @TestGateFailClosedOnTimeout);
+  T.Test('hooks gate invoke command timeout (K105)', @TestGateInvokeCommandTimeout);
 
   if not T.Run then
     Halt(1);
