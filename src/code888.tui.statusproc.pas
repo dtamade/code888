@@ -14,7 +14,6 @@ unit code888.tui.statusproc;
  *    全组击杀，含 sh 孙进程）+ Dir(root) + GIT 加固 env
  *  · 决策核注入式（SetRunProc 换假启动）确定性门测；生产=持久消费者线程
  *    （hooks.executor 同款 TChannel + TPlatformThreadRecord 单槽）
- *    薄封装：TStatusCmdRunner 透传 TSingleSlotRunner<string>
  *}
 
 interface
@@ -22,9 +21,10 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.sync,
+  nextpas.core.thread.channel,
+  nextpas.core.platform.thread,
   nextpas.core.process,
-  nextpas.core.process.base,
-  code888.hooks.runner;
+  nextpas.core.process.base;
 
 const
   { 锚 grok command.rs COMMAND_TIMEOUT=10s }
@@ -42,7 +42,10 @@ type
   TStatusCmdRunner = class
   private
     FMu: INativeMutex;
-    FRunner: specialize TSingleSlotRunner<string>;
+    FWake: specialize TChannel<Integer>;
+    FThread: TPlatformThreadRecord;
+    FThreadUp: Boolean;
+    FStop: Boolean;
     FCmd: string;
     FRoot: string;
     FIntervalSec: Integer;
@@ -64,7 +67,6 @@ type
     FRunProc: TRunProc;
     procedure AbsorbLocked(const ANowSec: Double);
     procedure SpawnRealRun;
-    procedure RunnerExec(const AValue: string);
   public
     constructor Create;
     destructor Destroy; override;
@@ -103,6 +105,8 @@ implementation
 uses
   nextpas.core.time.base,
   nextpas.core.errors;
+
+function StatusWorkerBody(AArg: Pointer): Pointer; cdecl; forward;
 
 function StatusStripEscapes(const AValue: string): string;
 var
@@ -203,9 +207,9 @@ begin
       .Stdin(stNull)
       .Stdout(stPiped)
       .Stderr(stNull)
-      .EnvAdd('GIT_OPTIONAL_LOCKS', '0')
+      .EnvAdd('GIT_OPTIONAL_LOCKS', '0')     { 锚 codex 探针 / grok pager_env }
       .EnvAdd('GIT_TERMINAL_PROMPT', '0')
-      .NewProcessGroup(True)
+      .NewProcessGroup(True)                 { 超时 kill_group 全组（含孙进程） }
       .Timeout(TDuration.FromMilliseconds(kStatusCmdTimeoutMs))
       .MaxOutput(kStatusCmdMaxBytes);
     if ACols > 0 then
@@ -213,11 +217,11 @@ begin
     if ARows > 0 then
       LCmd := LCmd.EnvAdd('LINES', IntToStr(ARows));
     if ARootDir <> '' then
-      LCmd := LCmd.Dir(ARootDir);
+      LCmd := LCmd.Dir(ARootDir);            { 空 root → 继承进程 cwd }
     Out_ := LCmd.Output;
     AText := StatusFirstLine(StatusStripEscapes(Out_.StdOut));
     if AText <> '' then
-      Exit;
+      Exit;                                  { 有输出优先于退出码（锚 grok） }
     if Out_.TimedOut or Out_.Cancelled then
       AErr := 'timed out'
     else if Out_.Status = psSignaled then
@@ -233,16 +237,18 @@ begin
         AErr := 'failed';
     end;
     on ECore: Exception do
-      AErr := 'failed';
+      AErr := 'failed';                      { spawn 失败等——文案统一 }
   end;
 end;
 
 procedure TStatusCmdRunner.AbsorbLocked(const ANowSec: Double);
 begin
+  { 前置：调用方持锁、FPendDone=True }
   FPendDone := False;
   if FPendErr <> '' then
   begin
     Inc(FFailStreak);
+    { 连败计门（锚 grok POLL_FAILURES_TO_PAINT）；无任何确认内容时首败即画 }
     if (FFailStreak >= kStatusFailPaintAfter) or (FDisplay = '') then
     begin
       FDisplay := 'cmd_err=' + FPendErr;
@@ -258,6 +264,7 @@ begin
       FDirty := True;
     end;
   end;
+  { cadence 锚 grok：interval 从运行结束起算 }
   FNextDueSec := ANowSec + FIntervalSec;
   FInFlight := False;
 end;
@@ -266,17 +273,23 @@ constructor TStatusCmdRunner.Create;
 begin
   inherited Create;
   FMu := RecursiveMutex;
-  FRunner := specialize TSingleSlotRunner<string>.Create(@RunnerExec);
+  FWake := specialize TChannel<Integer>.Create(4);
   FIntervalSec := 10;
-  FNextDueSec := 0;
+  FNextDueSec := 0;   { 首拉立即——code888 无事件触发系统，等一个 interval 才
+                        有首帧反人类；对 grok 初挂 now+interval 的有意偏离 }
 end;
 
 destructor TStatusCmdRunner.Destroy;
+var
+  G: ILockGuard;
 begin
-  if FRunner <> nil then
+  G := FMu.Lock;
+  FStop := True;
+  G := nil;
+  if FThreadUp then
   begin
-    FRunner.Free;
-    FRunner := nil;
+    FWake.TrySend(1);      { 叫醒消费循环使其观察 FStop }
+    FThread.Wait;          { join（最坏等一次在飞 exec 到超时帽） }
   end;
   inherited Destroy;
 end;
@@ -289,14 +302,11 @@ begin
   if AIntervalSec < 1 then
     AIntervalSec := 1
   else if AIntervalSec > 86400 then
-    AIntervalSec := 86400;
+    AIntervalSec := 86400;                 { 锚 grok MIN/MAX_REFRESH_INTERVAL_SECS }
   G := FMu.Lock;
   FCmd := ACmd;
   FRoot := ARoot;
   FIntervalSec := AIntervalSec;
-  G := nil;
-  if FRunner <> nil then
-    FRunner.Configure(AIntervalSec);
 end;
 
 procedure TStatusCmdRunner.UpdateViewport(ACols, ARows: Integer);
@@ -322,9 +332,6 @@ var
 begin
   G := FMu.Lock;
   FRefreshPending := True;
-  G := nil;
-  if FRunner <> nil then
-    FRunner.RequestRefresh;
 end;
 
 procedure TStatusCmdRunner.Pump(const ANowSec: Double; AActive: Boolean);
@@ -356,6 +363,7 @@ begin
       G := nil;
       SpawnRealRun;
     end;
+    FNextDueSec := ANowSec + FIntervalSec;
     Exit;
   end;
   if ANowSec >= FNextDueSec then
@@ -367,7 +375,7 @@ begin
     FWorkerRows := FRows;
     if FRunProc <> nil then
     begin
-      G := nil;
+      G := nil;          { 先放锁再回调——假启动可能同拍 FinishRun 重入取锁 }
       FRunProc(FWorkerCmd);
     end
     else
@@ -380,43 +388,21 @@ end;
 
 procedure TStatusCmdRunner.SpawnRealRun;
 begin
-  if FRunner <> nil then
-    FRunner.RequestRefresh
-  else
+  if not FThreadUp then
   begin
-    FInFlight := False;
-    FinishRun('', 'failed');
-  end;
-end;
-
-procedure TStatusCmdRunner.RunnerExec(const AValue: string);
-var
-  LCmd, LRoot: string;
-  LCols, LRows: Integer;
-  T, E: string;
-  G: ILockGuard;
-  HasProc: Boolean;
-  Proc: TRunProc;
-begin
-  G := FMu.Lock;
-  LCmd := FWorkerCmd;
-  LRoot := FWorkerRoot;
-  LCols := FWorkerCols;
-  LRows := FWorkerRows;
-  HasProc := FRunProc <> nil;
-  Proc := FRunProc;
-  G := nil;
-  if HasProc then
-  begin
-    Proc(LCmd);
-    Exit;
-  end;
-  T := '';
-  E := '';
-  if StatusCmdExecute(LCmd, LRoot, T, E, LCols, LRows) then
-    FinishRun(T, E)
+    if FThread.Spawn(@StatusWorkerBody, Self) = 0 then
+    begin
+      FThreadUp := True;
+      FWake.TrySend(1);      { 首发令牌——worker 阻塞在 Receive 等唤醒 }
+    end
+    else
+    begin
+      FInFlight := False;                { spawn 失败：如实记一次失败 }
+      FinishRun('', 'failed');
+    end;
+  end
   else
-    FinishRun('', 'failed');
+    FWake.TrySend(1);                    { 常驻消费者：投递唤醒令牌 }
 end;
 
 procedure TStatusCmdRunner.FinishRun(const AText, AErr: string);
@@ -442,6 +428,39 @@ begin
   end
   else
     AText := '';
+end;
+
+{ 常驻 worker：Receive 阻塞等唤醒令牌 → 观察停机 → 执行 → 交付。
+  FWorkerCmd/FWorkerRoot 由 Pump 在发令牌前写好，channel 往返提供次序。 }
+function StatusWorkerBody(AArg: Pointer): Pointer; cdecl;
+var
+  R: TStatusCmdRunner absolute AArg;
+  Tok: Integer;
+  T, E: string;
+  LCmd, LRoot: string;
+  LCols, LRows: Integer;
+  Stop: Boolean;
+  G: ILockGuard;
+begin
+  Result := nil;
+  while R.FWake.Receive(Tok) do
+  begin
+    G := R.FMu.Lock;
+    Stop := R.FStop;
+    LCmd := R.FWorkerCmd;
+    LRoot := R.FWorkerRoot;
+    LCols := R.FWorkerCols;
+    LRows := R.FWorkerRows;
+    G := nil;
+    if Stop then
+      Break;
+    T := '';
+    E := '';
+    if StatusCmdExecute(LCmd, LRoot, T, E, LCols, LRows) then
+      R.FinishRun(T, E)
+    else
+      R.FinishRun('', 'failed');         { 在飞结果绝不因停机而吞 }
+  end;
 end;
 
 end.

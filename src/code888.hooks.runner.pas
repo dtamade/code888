@@ -44,9 +44,6 @@ type
 
 implementation
 
-uses
-  nextpas.core.time;
-
 constructor TSingleSlotRunner.Create(AExec: TExecProc);
 begin
   inherited Create;
@@ -81,106 +78,60 @@ begin
     AIntervalSec := 86400;
   G := FMu.Lock;
   FIntervalSec := AIntervalSec;
-  SpawnLocked;
-  G := nil;
 end;
 
 procedure TSingleSlotRunner.RequestRefresh;
 var
   G: ILockGuard;
+  DoSend: Boolean;
 begin
   G := FMu.Lock;
+  DoSend := not FDirty;
   FDirty := True;
   G := nil;
-  if FWake <> nil then
+  if DoSend and (FWake <> nil) then
     FWake.TrySend(1);
 end;
 
 procedure TSingleSlotRunner.SpawnLocked;
 begin
   if FThreadUp then
-  begin
-    if FWake <> nil then
-      FWake.TrySend(1);
     Exit;
-  end;
   if FThread.Spawn(@WorkerBody, Self) = 0 then
-  begin
-    FThreadUp := True;
-    if FWake <> nil then
-      FWake.TrySend(1);
-  end
+    FThreadUp := True
   else
-    FThreadUp := False;
-end;
-
-class function TSingleSlotRunner.WorkerBody(AArg: Pointer): Pointer; cdecl;
-var
-  Self: specialize TSingleSlotRunner<T>;
-  Tok: Integer;
-  LExec: TExecProc;
-  G: ILockGuard;
-begin
-  Result := nil;
-  Self := specialize TSingleSlotRunner<T>(AArg);
-  while Self.FWake.Receive(Tok) do
   begin
-    G := Self.FMu.Lock;
-    if Self.FStop then
-    begin
-      G := nil;
-      Break;
-    end;
-    if Self.FBusy then
-    begin
-      G := nil;
-      Continue;
-    end;
-    if not Self.FDirty then
-    begin
-      // interval gate: if not dirty, check due time
-      if GetTickCount64 / 1000.0 < Self.FNextDue then
-      begin
-        G := nil;
-        Continue;
-      end;
-    end;
-    Self.FBusy := True;
-    Self.FDirty := False;
-    Self.FNextDue := GetTickCount64 / 1000.0 + Self.FIntervalSec;
-    LExec := Self.FExec;
-    G := nil;
-    try
-      if Assigned(LExec) then
-        LExec(Default(T));
-    finally
-      G := Self.FMu.Lock;
-      Self.FBusy := False;
-      Self.FDisplayDirty := True;
-      Self.FDisplay := Default(T);
-      if Self.FDirty then
-      begin
-        G := nil;
-        Self.FWake.TrySend(1);
-      end
-      else
-        G := nil;
-    end;
+    FBusy := False;
+    FDisplayDirty := True;
   end;
 end;
 
 procedure TSingleSlotRunner.Pump(ANow: Double; AActive: Boolean);
 var
   G: ILockGuard;
-  ShouldWake: Boolean;
+  LShouldRun: Boolean;
 begin
   G := FMu.Lock;
   if not AActive then
     Exit;
-  ShouldWake := FDirty or (ANow >= FNextDue);
-  if not ShouldWake then
+  if FBusy then
+  begin
+    if not FDirty then
+    begin
+      FDirty := True;
+      G := nil;
+      if FWake <> nil then
+        FWake.TrySend(1);
+    end;
     Exit;
-  FDirty := True;
+  end;
+  LShouldRun := FDirty or (ANow >= FNextDue);
+  if not LShouldRun then
+    Exit;
+  FBusy := True;
+  FDirty := False;
+  FNextDue := ANow + FIntervalSec;
+  SpawnLocked;
   G := nil;
   if FWake <> nil then
     FWake.TrySend(1);
@@ -208,7 +159,9 @@ var
 begin
   G := FMu.Lock;
   if FStop then
-    LNeedJoin := False
+  begin
+    LNeedJoin := False;
+  end
   else
   begin
     FStop := True;
@@ -228,6 +181,63 @@ begin
   G := FMu.Lock;
   FBusy := False;
   G := nil;
+end;
+
+class function TSingleSlotRunner.WorkerBody(AArg: Pointer): Pointer; cdecl;
+var
+  R: TSingleSlotRunner absolute AArg;
+  Tok: Integer;
+  Stop: Boolean;
+  Exec: TExecProc;
+  G: ILockGuard;
+  ShouldRun: Boolean;
+begin
+  Result := nil;
+  while R.FWake.Receive(Tok) do
+  begin
+    G := R.FMu.Lock;
+    Stop := R.FStop;
+    Exec := R.FExec;
+    ShouldRun := R.FBusy or R.FDirty;
+    if Stop then
+      Break;
+    if not ShouldRun then
+    begin
+      G := nil;
+      Continue;
+    end;
+    if not R.FBusy then
+    begin
+      R.FBusy := True;
+      R.FDirty := False;
+    end;
+    G := nil;
+    try
+      if Assigned(Exec) then
+        Exec(Default(T));
+    except
+    end;
+    G := R.FMu.Lock;
+    R.FBusy := False;
+    R.FDisplayDirty := True;
+    R.FDisplay := Default(T);
+    if R.FDirty then
+    begin
+      R.FBusy := True;
+      R.FDirty := False;
+      Exec := R.FExec;
+      G := nil;
+      try
+        if Assigned(Exec) then
+          Exec(Default(T));
+      except
+      end;
+      G := R.FMu.Lock;
+      R.FBusy := False;
+      R.FDisplayDirty := True;
+    end;
+    G := nil;
+  end;
 end;
 
 end.

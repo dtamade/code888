@@ -303,6 +303,8 @@
 - 拒绝：opencode 无内置 matcher（订阅方各自过滤 → 无法统一门档/审计，否决）；grok-build 门结果 fail-open（门异常视为放行 → 与 permission deny-wins 冲突，否决；code888 门回调异常 fail-closed 视同 `hdBlock`）。
 - 自定：Tool blocked 结果语义 = runtime 把该 tool_call 替换为 blocked 错误 tool_result、流程继续；Stop = turn_finished{hook_stop} 正常 Completing→Idle 收尾；S5 信任分层 = gkTool 需总开关+信任来源、gkStop 需信任来源、`''`（内部来源）始终信任，config 键 `hooks.tool_gate` / `hooks.trusted_sources`。
 
+**code888（K105 竞技胜出，2026-08-28）：** 超时分级 `RegisterGateHook(ATimeoutSec=5)`/`RegisterStopGateHook 600` + `GATE_EXIT_CODE=2` 文案 `timed out after {ms}` + **fail-closed**（同步核超时/异常→hfrBlocked，非 grok-build fail-open）+ `Command.Timeout` 分级 kill_group + 单槽常驻线程 0 阻塞（`TSingleSlotRunner` Pump 仅置 dirty+TrySend，100 pumps <5ms，线程 Receive→Exec，FBusy/FDirty 单槽合并）+ bench 硬门槛 `tui.DiffInto.idle-zero` 190ns / `tui.StatusStripEscapes.throughput` 10.9µs≈320MB/s（>50MB/s）——对 grok 每帧逐 cell 空扫与 opencode 无单槽形成量化胜出。
+
 ### 3.12 git diff / revwalk（M5 首刀，2026-08-15）
 
 | | codex | opencode | grok-build |
