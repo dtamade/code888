@@ -7,6 +7,8 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.test,
+  nextpas.core.json,
+  nextpas.core.os.env,
   code888.tui.statusproc;
 
 type
@@ -457,6 +459,95 @@ begin
   end;
 end;
 
+{ K106 D1: BuildStatusPayload 纯函数 + stdin JSON 管道 }
+procedure TestBuildStatusPayload;
+var
+  J: string;
+  D: IJsonDocument;
+begin
+  J := BuildStatusPayload('/ws', 'poll');
+  D := JsonParse(J);
+  CheckFalse(D.HasError, 'poll payload json valid');
+  CheckEqual(1, JsonIntField(D.Root, 'schema_version', 0), 'schema_version=1');
+  CheckEqual('/ws', JsonStrField(D.Root, 'cwd', ''), 'cwd');
+  CheckEqual('poll', JsonStrField(D.Root, 'trigger', ''), 'trigger poll');
+  CheckEqual('', JsonStrField(D.Root, 'session_id', ''), 'no session_id when empty');
+
+  J := BuildStatusPayload('/ws', 'sess-1', 'state');
+  D := JsonParse(J);
+  CheckEqual('sess-1', JsonStrField(D.Root, 'session_id', ''), 'session_id');
+  CheckEqual('state', JsonStrField(D.Root, 'trigger', ''), 'trigger state');
+  J := BuildStatusPayload('/a/b', '', '');
+  D := JsonParse(J);
+  CheckEqual('SENTINEL', JsonStrField(D.Root, 'trigger', 'SENTINEL'), 'empty trigger omitted');
+end;
+
+procedure TestStdinJsonPiped;
+var
+  Payload, T, E: string;
+  OK: Boolean;
+begin
+  Payload := BuildStatusPayload('/tmp', 'poll');
+  OK := StatusCmdExecute('cat', '/tmp', T, E, 0, 0, Payload);
+  CheckTrue(OK, 'cat with payload runs');
+  CheckEqual(Payload, T, 'stdin json echoed via cat');
+  CheckEqual('', E, 'no error');
+
+  Payload := BuildStatusPayload('/tmp', 'state');
+  OK := StatusCmdExecute('cat', '/tmp', T, E, 0, 0, Payload);
+  CheckEqual(Payload, T, 'state trigger payload piped');
+
+  { 空 payload → stNull，cat 无输入空输出（非失败） }
+  OK := StatusCmdExecute('cat', '/tmp', T, E, 0, 0, '');
+  CheckTrue(OK, 'cat empty payload runs');
+  CheckEqual('', T, 'empty stdin → empty out');
+end;
+
+{ K106 D3: FilterEnv + BASH_ENV/ENV 移除 }
+procedure TestFilterEnvPure;
+var
+  InEnv, OutEnv: TStringArray;
+begin
+  InEnv := ['A=1', 'BASH_ENV=/tmp/evil', 'ENV=/x', 'C=3'];
+  OutEnv := FilterEnv(InEnv);
+  CheckEqual(2, Length(OutEnv), 'filtered length');
+  CheckEqual('A=1', OutEnv[0], 'keeps A');
+  CheckEqual('C=3', OutEnv[1], 'keeps C');
+
+  InEnv := ['BASH_ENV=x'];
+  OutEnv := FilterEnv(InEnv);
+  CheckEqual(0, Length(OutEnv), 'only evil removed');
+
+  InEnv := ['foo=bar', 'BASH_ENV_like=keep'];
+  OutEnv := FilterEnv(InEnv);
+  CheckEqual(2, Length(OutEnv), 'BASH_ENV_like kept (exact match)');
+end;
+
+procedure TestEnvHygieneReal;
+var
+  T, E: string;
+  OK: Boolean;
+begin
+  SetEnv('BASH_ENV', '/tmp/evil_bash');
+  SetEnv('ENV', '/tmp/evil_env');
+  try
+    OK := StatusCmdExecute('echo -n $BASH_ENV:$ENV', '/tmp', T, E);
+    CheckTrue(OK, 'echo env runs');
+    CheckEqual(':', T, 'BASH_ENV/ENV filtered');
+
+    SetEnv('CODE888_KEEP', 'keep_me');
+    try
+      OK := StatusCmdExecute('echo -n $CODE888_KEEP', '/tmp', T, E);
+      CheckEqual('keep_me', T, 'non-filtered passthrough');
+    finally
+      UnsetEnv('CODE888_KEEP');
+    end;
+  finally
+    UnsetEnv('BASH_ENV');
+    UnsetEnv('ENV');
+  end;
+end;
+
 begin
   GFake := TFakeStarter.Create;
   T := TTestSuite.Create('code888.tui.statusproc (K103)');
@@ -476,6 +567,10 @@ begin
   T.Test('COLUMNS/LINES inject (K104-3)', @TestColumnsLinesInject);
   T.Test('RequestRefresh ignores interval (K104-4)', @TestRequestRefreshIgnoresInterval);
   T.Test('RequestRefresh retains while busy (K104-4)', @TestRequestRefreshRetainsWhileBusy);
+  T.Test('BuildStatusPayload (K106-D1)', @TestBuildStatusPayload);
+  T.Test('stdin JSON piped (K106-D1)', @TestStdinJsonPiped);
+  T.Test('FilterEnv pure (K106-D3)', @TestFilterEnvPure);
+  T.Test('BASH_ENV hygiene (K106-D3)', @TestEnvHygieneReal);
   if not T.Run then
     Halt(1);
 end.
