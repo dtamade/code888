@@ -103,83 +103,85 @@ function StatusWorkerBody(AArg: Pointer): Pointer; cdecl; forward;
 
 function StatusStripEscapes(const AValue: string): string;
 var
-  I, N: Integer;
-  B: Byte;
+  i, j, n: Integer;
+  c: Char;
+  dst: PChar;
 begin
-  Result := '';
-  N := System.Length(AValue);
-  I := 1;
-  while I <= N do
+  n := Length(AValue);
+  if n = 0 then
+    Exit('');
+  SetLength(Result, n);
+  dst := PChar(Result);
+  j := 0;
+  i := 1;
+  while i <= n do
   begin
-    B := Byte(AValue[I]);
-    if (B = 27) and (I < N) then
+    c := AValue[i];
+    if (c = #27) and (i < n) then
     begin
-      Inc(I);
-      case AValue[I] of
-        '[':  begin                { CSI：参数/中间字节直到 $40..$7E 终结符 }
-                Inc(I);
-                while (I <= N) and
-                  not (Byte(AValue[I]) in [$40..$7E]) do
-                  Inc(I);
-                Inc(I);
-              end;
-        ']':  begin                { OSC：BEL 或 ESC \ 终结 }
-                Inc(I);
-                while I <= N do
-                  if AValue[I] = #7 then
-                  begin
-                    Inc(I);
-                    Break;
-                  end
-                  else if (AValue[I] = #27) and (I < N) and
-                    (AValue[I + 1] = '\') then
-                  begin
-                    Inc(I, 2);
-                    Break;
-                  end
-                  else
-                    Inc(I);
-              end;
-        else    Inc(I);            { 单字符 ESC 序列（ESC M / ESC 7 等） }
+      case AValue[i + 1] of
+        '[': { CSI: params/intermediates until $40..$7E terminator }
+          begin
+            Inc(i, 2);
+            while (i <= n) and not (Byte(AValue[i]) in [$40..$7E]) do
+              Inc(i);
+            if i <= n then
+              Inc(i);
+            Continue;
+          end;
+        ']': { OSC: BEL or ESC \ terminator }
+          begin
+            Inc(i, 2);
+            while i <= n do
+              if AValue[i] = #7 then
+              begin
+                Inc(i);
+                Break;
+              end
+              else if (AValue[i] = #27) and (i < n) and (AValue[i + 1] = '\') then
+              begin
+                Inc(i, 2);
+                Break;
+              end
+              else
+                Inc(i);
+            Continue;
+          end;
+      else { single-char ESC sequence }
+        Inc(i, 2);
+        Continue;
       end;
-    end
-    else
-    begin
-      Result := Result + Char(B);
-      Inc(I);
     end;
+    dst[j] := c;
+    Inc(j);
+    Inc(i);
   end;
+  SetLength(Result, j);
 end;
 
 function StatusFirstLine(const AValue: string): string;
 var
-  I, N, LineStart: Integer;
-  Ch: Char;
-  HasContent: Boolean;
+  i, s, e, n: Integer;
 begin
-  Result := '';
-  N := System.Length(AValue);
-  LineStart := 1;
-  HasContent := False;
-  I := 1;
-  while I <= N do
+  n := Length(AValue);
+  i := 1;
+  while i <= n do
   begin
-    Ch := AValue[I];
-    if (Ch = #10) or (Ch = #13) then
+    s := i;
+    while (i <= n) and (AValue[i] <> #10) do
+      Inc(i);
+    e := i - 1;
+    while (e >= s) and (AValue[e] in [#13, ' ', #9]) do
+      Dec(e);
+    if e >= s then
     begin
-      if HasContent then
-      begin
-        Result := Copy(AValue, LineStart, I - LineStart);
-        Exit;
-      end;
-      LineStart := I + 1;
-    end
-    else if not (Ch in [' ', #9]) then
-      HasContent := True;          { 纯空白行不算内容 }
-    Inc(I);
+      Result := Copy(AValue, s, e - s + 1);
+      Exit;
+    end;
+    if i <= n then
+      Inc(i);
   end;
-  if HasContent then
-    Result := Copy(AValue, LineStart, N - LineStart + 1);
+  Result := '';
 end;
 
 function StatusCmdExecute(const ACmd, ARootDir: string;

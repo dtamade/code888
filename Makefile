@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes
+	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-tui
 
 all: code888
 
@@ -174,6 +174,10 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_foldpersist
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_loop tests/tui/test_loop.lpr
 	$(BIN_DIR)/test_loop
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
+	$(BIN_DIR)/test_statusproc
+
+test-statusproc: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
 	$(BIN_DIR)/test_statusproc
 

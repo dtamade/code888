@@ -218,6 +218,131 @@ begin
   CheckEqual('top', StatusFirstLine(StatusStripEscapes('top'#10'next')), 'first line wins');
 end;
 
+{ ── K104-2 零分配等价性：旧语义 vs 新实现 ── }
+
+function OldStatusStripEscapes(const AValue: string): string;
+var I, N: Integer; B: Byte;
+begin
+  Result := '';
+  N := System.Length(AValue);
+  I := 1;
+  while I <= N do
+  begin
+    B := Byte(AValue[I]);
+    if (B = 27) and (I < N) then
+    begin
+      Inc(I);
+      case AValue[I] of
+        '[': begin Inc(I); while (I <= N) and not (Byte(AValue[I]) in [$40..$7E]) do Inc(I); Inc(I); end;
+        ']': begin Inc(I); while I <= N do if AValue[I] = #7 then begin Inc(I); Break; end else if (AValue[I] = #27) and (I < N) and (AValue[I+1] = '\') then begin Inc(I,2); Break; end else Inc(I); end;
+        else Inc(I);
+      end;
+    end else begin Result := Result + Char(B); Inc(I); end;
+  end;
+end;
+
+function OldStatusFirstLine(const AValue: string): string;
+var I, N, LineStart: Integer; Ch: Char; HasContent: Boolean;
+begin
+  Result := '';
+  N := System.Length(AValue);
+  LineStart := 1; HasContent := False; I := 1;
+  while I <= N do
+  begin
+    Ch := AValue[I];
+    if (Ch = #10) or (Ch = #13) then
+    begin
+      if HasContent then begin Result := Copy(AValue, LineStart, I - LineStart); Exit; end;
+      LineStart := I + 1;
+    end else if not (Ch in [' ', #9]) then HasContent := True;
+    Inc(I);
+  end;
+  if HasContent then Result := Copy(AValue, LineStart, N - LineStart + 1);
+end;
+
+procedure TestStripZeroAllocEquiv;
+var
+  S, A, B: string;
+begin
+  { CSI + OSC8 核心串 }
+  S := #27'[31mhi'#27']8;;https://x'#7'link'#27']8;;'#7;
+  A := OldStatusStripEscapes(S);
+  B := StatusStripEscapes(S);
+  CheckEqual(A, B, 'csi/osc8 strip equiv');
+  CheckEqual('hilink', B, 'csi/osc8 expected');
+
+  S := #27'[32mOK'#27'[0m';
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'csi only equiv');
+  CheckEqual('OK', StatusStripEscapes(S), 'csi only value');
+
+  S := #27']0;title'#7'a b';
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'osc bel equiv');
+
+  S := #27']8;;https://example.com'#27'\content'#27']8;;'#27'\';
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'osc esc\ equiv');
+  CheckEqual('content', StatusStripEscapes(S), 'osc esc\ value');
+
+  S := #27'[1;31mRED'#27'[0m plain';
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'csi chain equiv');
+
+  S := #27'Mhello';
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'single ESC equiv');
+  CheckEqual('hello', StatusStripEscapes(S), 'single ESC stripped');
+
+  S := 'abc'#27;
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'trailing ESC equiv');
+
+  S := '';
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'empty equiv');
+
+  S := 'plain text';
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'plain equiv');
+
+  S := #27'[31m' + AnsiString(#$E2#$94#$80) + #27'[0m' + ' x';
+  CheckEqual(OldStatusStripEscapes(S), StatusStripEscapes(S), 'wide char equiv');
+end;
+
+procedure TestFirstLineZeroAllocEquiv;
+var S, A, B: string;
+begin
+  S := 'top'#10'next';
+  A := OldStatusFirstLine(S); B := StatusFirstLine(S);
+  CheckEqual(A, B, 'firstline simple equiv');
+  CheckEqual('top', B, 'firstline simple value');
+
+  S := '  '#10'top'#10'next';
+  CheckEqual(OldStatusFirstLine(S), StatusFirstLine(S), 'skip blank equiv');
+
+  S := 'a b'#13#10'next';
+  CheckEqual(OldStatusFirstLine(S), StatusFirstLine(S), 'crlf equiv');
+
+  S := 'a b  '#13#10'next';
+  CheckEqual('a b', StatusFirstLine(S), 'crlf trailing trim');
+
+  S := 'single';
+  CheckEqual(OldStatusFirstLine(S), StatusFirstLine(S), 'single line equiv');
+
+  S := '';
+  CheckEqual(OldStatusFirstLine(S), StatusFirstLine(S), 'empty line equiv');
+
+  S := '   '#10'   '#10;
+  CheckEqual(OldStatusFirstLine(S), StatusFirstLine(S), 'all blank equiv');
+  CheckEqual('', StatusFirstLine(S), 'all blank value');
+
+  S := 'line1'#10'line2'#10'line3';
+  CheckEqual(OldStatusFirstLine(S), StatusFirstLine(S), 'multi line equiv');
+  CheckEqual('line1', StatusFirstLine(S), 'multi line value');
+
+  S := 'trailing   '#9'  '#10'next';
+  CheckEqual('trailing', StatusFirstLine(S), 'trailing trim value');
+  { old keeps trailing whitespace, new trims — new behaviour is intentional rtrim }
+
+  S := #27'[31mhi'#27'[0m'#10'second';
+  A := OldStatusFirstLine(StatusStripEscapes(S));
+  B := StatusFirstLine(StatusStripEscapes(S));
+  CheckEqual(A, B, 'strip+firstline combo equiv');
+end;
+
 { 7. 生产 exec 一发：真进程往返 + grok 退出码语义 }
 procedure TestRealExecute;
 var
@@ -288,6 +413,8 @@ begin
   T.Test('first-ever failure paints (K103)', @TestFirstEverFailurePaints);
   T.Test('consume dedup (K103)', @TestConsumeDedup);
   T.Test('strip escapes + first line (K103)', @TestStripAndFirstLine);
+  T.Test('strip zero-alloc equiv (K104-2)', @TestStripZeroAllocEquiv);
+  T.Test('firstline zero-alloc equiv (K104-2)', @TestFirstLineZeroAllocEquiv);
   T.Test('real execute semantics (K103)', @TestRealExecute);
   T.Test('real capped output (K103)', @TestRealLargeOutput);
   T.Test('thread roundtrip (K103)', @TestThreadRoundtrip);
