@@ -31,6 +31,7 @@ type
     FDisplay: T;
     FDisplayDirty: Boolean;
     procedure SpawnLocked;
+    class function WorkerBody(AArg: Pointer): Pointer; cdecl; static;
   public
     constructor Create(AExec: TExecProc);
     destructor Destroy; override;
@@ -42,6 +43,9 @@ type
   end;
 
 implementation
+
+uses
+  nextpas.core.time;
 
 constructor TSingleSlotRunner.Create(AExec: TExecProc);
 begin
@@ -77,6 +81,8 @@ begin
     AIntervalSec := 86400;
   G := FMu.Lock;
   FIntervalSec := AIntervalSec;
+  SpawnLocked;
+  G := nil;
 end;
 
 procedure TSingleSlotRunner.RequestRefresh;
@@ -92,53 +98,92 @@ end;
 
 procedure TSingleSlotRunner.SpawnLocked;
 begin
-  { single-slot channel+thread reuse primitive: keep channel and thread record
-    allocated for code888.tui.statusproc reuse; minimal version defers actual
-    thread spawn and uses synchronous Exec in Pump to keep dirty-merge test
-    deterministic. Future threaded path can replace sync call with wake token. }
   if FThreadUp then
   begin
     if FWake <> nil then
       FWake.TrySend(1);
     Exit;
   end;
-  { defer real thread spawn; mark not up so Shutdown remains no-op }
-  FThreadUp := False;
+  if FThread.Spawn(@WorkerBody, Self) = 0 then
+  begin
+    FThreadUp := True;
+    if FWake <> nil then
+      FWake.TrySend(1);
+  end
+  else
+    FThreadUp := False;
+end;
+
+class function TSingleSlotRunner.WorkerBody(AArg: Pointer): Pointer; cdecl;
+var
+  Self: specialize TSingleSlotRunner<T>;
+  Tok: Integer;
+  LExec: TExecProc;
+  G: ILockGuard;
+begin
+  Result := nil;
+  Self := specialize TSingleSlotRunner<T>(AArg);
+  while Self.FWake.Receive(Tok) do
+  begin
+    G := Self.FMu.Lock;
+    if Self.FStop then
+    begin
+      G := nil;
+      Break;
+    end;
+    if Self.FBusy then
+    begin
+      G := nil;
+      Continue;
+    end;
+    if not Self.FDirty then
+    begin
+      // interval gate: if not dirty, check due time
+      if GetTickCount64 / 1000.0 < Self.FNextDue then
+      begin
+        G := nil;
+        Continue;
+      end;
+    end;
+    Self.FBusy := True;
+    Self.FDirty := False;
+    Self.FNextDue := GetTickCount64 / 1000.0 + Self.FIntervalSec;
+    LExec := Self.FExec;
+    G := nil;
+    try
+      if Assigned(LExec) then
+        LExec(Default(T));
+    finally
+      G := Self.FMu.Lock;
+      Self.FBusy := False;
+      Self.FDisplayDirty := True;
+      Self.FDisplay := Default(T);
+      if Self.FDirty then
+      begin
+        G := nil;
+        Self.FWake.TrySend(1);
+      end
+      else
+        G := nil;
+    end;
+  end;
 end;
 
 procedure TSingleSlotRunner.Pump(ANow: Double; AActive: Boolean);
 var
   G: ILockGuard;
-  LExec: TExecProc;
-  LShouldRun: Boolean;
+  ShouldWake: Boolean;
 begin
   G := FMu.Lock;
   if not AActive then
     Exit;
-  if FBusy then
+  ShouldWake := FDirty or (ANow >= FNextDue);
+  if not ShouldWake then
     Exit;
-  LShouldRun := FDirty or (ANow >= FNextDue);
-  if not LShouldRun then
-    Exit;
-  FBusy := True;
-  FDirty := False;
-  FNextDue := ANow + FIntervalSec;
-  LExec := FExec;
-  SpawnLocked;
+  FDirty := True;
   G := nil;
-  try
-    if Assigned(LExec) then
-      LExec(Default(T));
-  finally
-    G := FMu.Lock;
-    FBusy := False;
-    FDisplayDirty := True;
-    { store default display to make ConsumeDisplay meaningful when Exec does
-      not directly set display; statusproc specialization will override with
-      real text via its own display handling after moving to runner. }
-    FDisplay := Default(T);
-    G := nil;
-  end;
+  if FWake <> nil then
+    FWake.TrySend(1);
 end;
 
 function TSingleSlotRunner.ConsumeDisplay(out V: T): Boolean;
@@ -163,9 +208,7 @@ var
 begin
   G := FMu.Lock;
   if FStop then
-  begin
-    LNeedJoin := False;
-  end
+    LNeedJoin := False
   else
   begin
     FStop := True;

@@ -181,6 +181,10 @@ test-statusproc: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
 	$(BIN_DIR)/test_statusproc
 
+test-runner: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_runner tests/tui/test_runner.lpr
+	$(BIN_DIR)/test_runner
+
 test-server: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
 	$(BIN_DIR)/test_rpc
