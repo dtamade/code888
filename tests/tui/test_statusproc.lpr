@@ -413,6 +413,50 @@ begin
   end;
 end;
 
+procedure TestRequestRefreshIgnoresInterval;
+var
+  R: TStatusCmdRunner;
+  F: TFakeStarter;
+begin
+  F := TFakeStarter.Create;
+  R := TStatusCmdRunner.Create;
+  F.R := R; F.AutoFinish := True; F.Text := 'x';
+  R.SetRunProc(@F.Start);
+  try
+    R.Configure('echo hi', '/tmp', 100);
+    R.Pump(0, True); CheckEqual(1, F.Launches, 'first');
+    R.Pump(0.01, True); // absorb auto-finished result, NextDue=100
+    F.Launches := 0;
+    R.Pump(1, True); CheckEqual(0, F.Launches, 'interval blocks');
+    R.RequestRefresh;
+    R.Pump(1.1, True); CheckEqual(1, F.Launches, 'dirty bypasses interval');
+  finally
+    R.Free; F.Free;
+  end;
+end;
+
+procedure TestRequestRefreshRetainsWhileBusy;
+var
+  R: TStatusCmdRunner;
+  F: TFakeStarter;
+begin
+  F := TFakeStarter.Create;
+  R := TStatusCmdRunner.Create;
+  F.R := R; F.AutoFinish := False;
+  R.SetRunProc(@F.Start);
+  try
+    R.Configure('echo hi', '/tmp', 100);
+    R.Pump(0, True); CheckEqual(1, F.Launches, 'first busy');
+    // in-flight, request refresh should retain
+    R.RequestRefresh;
+    R.Pump(1, True); CheckEqual(1, F.Launches, 'busy retains');
+    R.FinishRun('x', '');
+    R.Pump(2, True); CheckEqual(2, F.Launches, 'dirty drains after busy');
+  finally
+    R.Free; F.Free;
+  end;
+end;
+
 begin
   GFake := TFakeStarter.Create;
   T := TTestSuite.Create('code888.tui.statusproc (K103)');
@@ -430,6 +474,8 @@ begin
   T.Test('real capped output (K103)', @TestRealLargeOutput);
   T.Test('thread roundtrip (K103)', @TestThreadRoundtrip);
   T.Test('COLUMNS/LINES inject (K104-3)', @TestColumnsLinesInject);
+  T.Test('RequestRefresh ignores interval (K104-4)', @TestRequestRefreshIgnoresInterval);
+  T.Test('RequestRefresh retains while busy (K104-4)', @TestRequestRefreshRetainsWhileBusy);
   if not T.Run then
     Halt(1);
 end.

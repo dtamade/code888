@@ -54,6 +54,7 @@ type
     FFailStreak: Integer;
     FDisplay: string;
     FDirty: Boolean;
+    FRefreshPending: Boolean;
     FPendText: string;
     FPendErr: string;
     FPendDone: Boolean;
@@ -77,6 +78,7 @@ type
     { loop tick 泵：吸收完成结果 + 到期见闲发起。AActive=False（slmOff 或
       items 无 slCommand）时不发起——隐藏≠继续烧进程 }
     procedure Pump(const ANowSec: Double; AActive: Boolean);
+    procedure RequestRefresh;
     { 运行完成交付（worker 线程 / 测试注入调用）；''/'' = 空输出成功 }
     procedure FinishRun(const AText, AErr: string);
     { 投影取用：显示串有变化时 True 并清脏标记（同值去重不重渲） }
@@ -324,15 +326,47 @@ begin
   FRunProc := AProc;
 end;
 
-procedure TStatusCmdRunner.Pump(const ANowSec: Double; AActive: Boolean);
+procedure TStatusCmdRunner.RequestRefresh;
 var
   G: ILockGuard;
 begin
   G := FMu.Lock;
+  FRefreshPending := True;
+end;
+
+procedure TStatusCmdRunner.Pump(const ANowSec: Double; AActive: Boolean);
+var
+  G: ILockGuard;
+  DoRefresh: Boolean;
+begin
+  G := FMu.Lock;
   if FPendDone then
     AbsorbLocked(ANowSec);
-  if AActive and (not FInFlight) and (FCmd <> '') and
-     (ANowSec >= FNextDueSec) then
+  if (not AActive) or FInFlight or (FCmd = '') then
+    Exit;
+  DoRefresh := FRefreshPending;
+  if DoRefresh then
+  begin
+    FRefreshPending := False;
+    FInFlight := True;
+    FWorkerCmd := FCmd;
+    FWorkerRoot := FRoot;
+    FWorkerCols := FCols;
+    FWorkerRows := FRows;
+    if FRunProc <> nil then
+    begin
+      G := nil;
+      FRunProc(FWorkerCmd);
+    end
+    else
+    begin
+      G := nil;
+      SpawnRealRun;
+    end;
+    FNextDueSec := ANowSec + FIntervalSec;
+    Exit;
+  end;
+  if ANowSec >= FNextDueSec then
   begin
     FInFlight := True;
     FWorkerCmd := FCmd;

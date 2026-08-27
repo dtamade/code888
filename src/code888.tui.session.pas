@@ -527,6 +527,7 @@ type
     procedure UpdateViewport(ACols, ARows: Integer);
     procedure ApplyStatusCommandOutput(const AText: string);
     function PumpStatusCommand(ANowSec: Double): Boolean;
+    procedure RequestStatusRefresh;
     property StatusRunner: TStatusCmdRunner read FStatusRunner;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
@@ -1495,6 +1496,12 @@ begin
     ApplyStatusCommandOutput(LDisp);
     Result := True;
   end;
+end;
+
+procedure TuiSession.RequestStatusRefresh;
+begin
+  if FStatusRunner <> nil then
+    FStatusRunner.RequestRefresh;
 end;
 
 procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);

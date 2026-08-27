@@ -389,6 +389,8 @@ begin
       FSession.UpdateTodo(TuiTodoFromSnapshot(Snap));
       { 刀 22: plan 投影（最近 plan 工具内容；'' = 无） }
       FSession.UpdatePlan(TuiPlanFromSnapshot(Snap));
+      { K104-4 D4: 事件驱动即刷——新快照到达即置 dirty，下 tick Pump 无视间隔（busy 时 dirty 保留） }
+      FSession.RequestStatusRefresh;
     end;
     { K104-3 D2: pump 前同步 viewport（Frame 缓存或 TTuiState 真源 View.Width/Height） }
     if FSession <> nil then
