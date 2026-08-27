@@ -77,6 +77,8 @@ var
   GM: IGitManager;
   LRoots, LRootsCfg: TStringArray;
   LN, LI: Integer;
+  LCmd: string;
+  LRefresh: Int64;
 
   { K93：候选根追加（去重交给 TProjectRegistry 构建期） }
   procedure AddRoot(const R: string);
@@ -101,6 +103,17 @@ begin
   if ACfg <> nil then
     Sess.ApplyStatusLine(ParseStatusLineMode(ACfg.GetStr('status_line')),
       ParseStatusLineItems(ACfg.GetStrArray('status_line_items')));
+  { K103：config `status_line_command` + `status_line_refresh` → 外进程状态段
+    （钳 1..86400 缺省 10s；空命令=不启用 command 段，发射受 slCommand 活性门控） }
+  if ACfg <> nil then
+  begin
+    LCmd := ACfg.GetStr('status_line_command');
+    LRefresh := ACfg.GetInt('status_line_refresh', 10);
+    if LRefresh < 1 then LRefresh := 1 else if LRefresh > 86400 then LRefresh := 86400;
+    Sess.ConfigureStatusCommand(LCmd, GetCwd, Integer(LRefresh));
+  end
+  else
+    Sess.ConfigureStatusCommand('', GetCwd, 10);
   { 刀 48：config `clipboard`（auto/osc52/external/off）→ 复制通道设置——
     须在任何复制事件前注入（装配点即完成）；nil → auto 探测（core
     TClipboard.Detect：TERM/tmux/screen → OSC52，否则 wl-copy/xclip/…） }

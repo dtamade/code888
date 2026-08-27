@@ -174,6 +174,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_foldpersist
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_loop tests/tui/test_loop.lpr
 	$(BIN_DIR)/test_loop
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
+	$(BIN_DIR)/test_statusproc
 
 test-server: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr

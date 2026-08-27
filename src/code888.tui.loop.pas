@@ -387,6 +387,10 @@ begin
       { 刀 22: plan 投影（最近 plan 工具内容；'' = 无） }
       FSession.UpdatePlan(TuiPlanFromSnapshot(Snap));
     end;
+    { K103：外进程 command 段泵（活性=StatusMode=slmBuiltin 且 items 含 slCommand 才 launch；
+      slmOff/无段隐藏≠烧进程；ConsumeDisplay 变更才注入，变更驱动重渲） }
+    if FSession.PumpStatusCommand(FSession.NowSeconds) then
+      FNeedRedraw := True;
     { K88：倒计时 cadence——仅在活动窗口武装 250ms（流式 16ms 同款机制，
       空闲节奏零打扰）；秒翻转沿驱动下帧重渲（差分渲染单行输出） }
     if FSession.UpdateRetryCountdown(FSession.NowSeconds) then

@@ -51,6 +51,7 @@ type
     WorkspaceNote: string;   { 绑定失效 note / 恢复失败 error（可为空） }
     TurnStartedAt: Double;   { 刀 40：当前 turn 起点（loop 沿沿沿 latch；
       0 = 无计时。timer 计时段用） }
+    CommandSeg: string;      { K103：command 型状态段文本（空=跳过渲染） }
   end;
 
   { Composer 编辑状态（core TInputState 粘合，含 placeholder 语义） }
@@ -115,7 +116,7 @@ type
   用量）、timer≈turn-timer（新增；codex StatusIndicatorWidget elapsed 同源）。
   默认 = 刀 40 前既有全套（零回归）。K102 上移至 TTuiState 之前（字段引用）。
   }
-  TStatusLineItem = (slState, slSession, slCwd, slWs, slBudget, slTimer);
+  TStatusLineItem = (slState, slSession, slCwd, slWs, slBudget, slTimer, slCommand);
   TStatusLineItemArray = array of TStatusLineItem;
 
   { 状态行模式（锚 grok StatusLineType：builtin/command/disabled。
@@ -424,7 +425,8 @@ begin
     slCwd:     Result := 'cwd';
     slWs:      Result := 'ws';
     slBudget:  Result := 'budget';
-    else       Result := 'timer';
+    slTimer:   Result := 'timer';
+    else       Result := 'command';
   end;
 end;
 
@@ -444,6 +446,8 @@ begin
     AItem := slBudget
   else if AValue = 'timer' then
     AItem := slTimer
+  else if AValue = 'command' then
+    AItem := slCommand
   else
     Exit(False);
   Result := True;
@@ -556,6 +560,9 @@ begin
         if (ANowSec >= 0) and (AInfo.TurnStartedAt > 0) then
           LSeg := 'timer=' + TuiFormatDuration(
             Trunc(ANowSec - AInfo.TurnStartedAt));
+      slCommand:
+        if AInfo.CommandSeg <> '' then
+          LSeg := AInfo.CommandSeg;
     end;
     if LSeg <> '' then
     begin
@@ -823,7 +830,7 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
             end
             else
               Push(efStatusNote, 'status: unknown segment(s) — state|' +
-                'session|cwd|ws|budget|timer');
+                'session|cwd|ws|budget|timer|command');
           end;
         end;
       tcResume:

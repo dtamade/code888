@@ -227,6 +227,36 @@ begin
   CheckEqual('2m 0s', TuiFormatDuration(120), 'fmt 2m 0s');
 end;
 
+{ K103：command 段——第七值 canonical 'command' + 解析 + 渲染（空跳过） + 默认零回归 }
+procedure TestStatusLineCommand;
+var
+  S: TTuiStatusInfo;
+  L: TStatusLineItemArray;
+  D: TStatusLineItemArray;
+  X: TStatusLineItem;
+begin
+  CheckEqual('command', StatusLineItemName(slCommand), 'name command');
+  CheckTrue(TryParseStatusLineItem('command', X) and (X = slCommand), 'parse command');
+  CheckFalse(TryParseStatusLineItem('Command', X), 'case-sensitive');
+  L := ParseStatusLineItems(['command', 'state']);
+  CheckEqual(2, System.Length(L), 'command ordered');
+  CheckTrue(L[0] = slCommand, 'first command');
+  CheckTrue(L[1] = slState, 'second state');
+  CheckTrue(HasStatusItem(L, slCommand), 'has command');
+  D := StatusLineItemsDefault;
+  CheckFalse(HasStatusItem(D, slCommand), 'default lacks command (zero regression)');
+  CheckEqual(5, System.Length(D), 'default still 5 (no command)');
+  S := Default(TTuiStatusInfo);
+  S.CommandSeg := 'hello-cmd';
+  CheckEqual('hello-cmd', TuiStatusLineItems(S, [slCommand]), 'command segment rendered');
+  S.CommandSeg := '';
+  CheckEqual('', TuiStatusLineItems(S, [slCommand]), 'empty command skipped');
+  S.State := 'idle';
+  S.CommandSeg := 'cmd_txt';
+  CheckTrue(Pos('cmd_txt', TuiStatusLineItems(S, [slState, slCommand])) > 0, 'command mixed order');
+  CheckEqual(TuiStatusLine(S), TuiStatusLineItems(S, D), 'default still legacy');
+end;
+
 { 刀 40：turn 计时沿沿沿——上升沿记起点、维持不变、离开清 0、再进入重记 }
 procedure TestTurnLatch;
 var
@@ -435,6 +465,7 @@ begin
   T.Test('status line items parse (k40)', @TestStatusLineItemsParse);
   T.Test('status line items format (k40)', @TestStatusLineItemsFormat);
   T.Test('status line timer segment (k40)', @TestStatusLineTimer);
+  T.Test('status line command segment (k103)', @TestStatusLineCommand);
   T.Test('turn latch (k40)', @TestTurnLatch);
   T.Test('turn active vocab + phase (k67)', @TestTurnActiveAndPhase);
   T.Test('k76 state vocab single source', @TestK76StateVocabSingleSource);

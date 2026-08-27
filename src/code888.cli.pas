@@ -124,6 +124,7 @@ begin
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
     'render_mermaid', 'status_line', 'status_line_items',
+    'status_line_command', 'status_line_refresh',
     'session.project_roots', 'clipboard');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
@@ -192,6 +193,19 @@ begin
       { 刀 40: 状态行段清单（数组；元素宽容——未知段名 TUI 层跳过，
         锚 grok lenient items，不 CLI 拦截） }
       R := SchemaRule(Keys[I], cvStrArray);
+    end
+    else if Keys[I] = 'status_line_command' then
+    begin
+      { K103：command 型状态行外进程命令（用户自配自担；空=不启用 command 段） }
+      R := SchemaRule(Keys[I], cvStr);
+    end
+    else if Keys[I] = 'status_line_refresh' then
+    begin
+      { K103：command 段刷新间隔秒（钳 1..86400，缺省 10s 锚 grok；
+        CLI 层显式坏值退出 3，TUI 层仍 fail-safe 回退 10） }
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 1;
+      R.Max := 86400;
     end
     else if Keys[I] = 'clipboard' then
     begin

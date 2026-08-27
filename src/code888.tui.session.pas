@@ -49,7 +49,8 @@ uses
   code888.tui.layout,
   code888.tui.scroll,
   code888.tui.tree,
-  code888.tui.complete;
+  code888.tui.complete,
+  code888.tui.statusproc;
 
 const
   kScrollWheelLines = 3;              { S21 滚轮一次滚动行数（SCROLL §3） }
@@ -246,6 +247,9 @@ type
       ApplyStatusLine 注入 config 初值） }
     FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
     FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
+    { K103：外进程状态段 runner（单槽持久线程 + 决策核注入式；launch 注入
+      Configure，loop 每 tick Pump 活性门 + ConsumeDisplay 变更才 Apply） }
+    FStatusRunner: TStatusCmdRunner;
     { S19：composer 多行编辑（core IInputEditor：undo/redo/选区/Shift+Enter 换行）。
       FState.Composer.Input 保留为镜像（dispatch 只读 Text/发送后清空） }
     FEditor: IInputEditor;
@@ -518,6 +522,11 @@ type
       CopyHint 前插段与 slmOff 留白契约） }
     function StatusLinePreview: string;
     function StatusLineItems: TStatusLineItemArray;
+    { K103：command 段 runner 接线（launch 注入 + loop 泵 + 渲染单点） }
+    procedure ConfigureStatusCommand(const ACmd, ARoot: string; AIntervalSec: Integer);
+    procedure ApplyStatusCommandOutput(const AText: string);
+    function PumpStatusCommand(ANowSec: Double): Boolean;
+    property StatusRunner: TStatusCmdRunner read FStatusRunner;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
     { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
@@ -591,6 +600,7 @@ end;
 
 destructor TuiSession.Destroy;
 begin
+  FStatusRunner.Free;
   FScrollCtrl.Free;
   FRenderer.Free;
   FModel.Free;
@@ -1414,8 +1424,15 @@ begin
 end;
 
 procedure TuiSession.UpdateStatus(const AInfo: TTuiStatusInfo);
+var
+  LKeep: string;
 begin
+  { K103：CommandSeg 为 runner 异步面（非快照驱动），UpdateStatus 来自
+    loop 快照分支的 St 重建（不含 CommandSeg）→ 保留既有异步段，避免
+    每快照 tick 清空已得外进程文本。 }
+  LKeep := FState.Status.CommandSeg;
   FState.Status := AInfo;
+  FState.Status.CommandSeg := LKeep;
   FState.Todo := AInfo.Todo;
 end;
 
@@ -1436,6 +1453,41 @@ end;
 function TuiSession.StatusLineItems: TStatusLineItemArray;
 begin
   Result := FState.StatusItems;
+end;
+
+{ K103：外进程 command 段 runner 接线 — launch 注入 Configure，loop 泵，
+  ConsumeDisplay 变更才 Apply（空跳过渲染单点已在 TuiStatusLineItems case 分支；
+  slmOff / 无 slCommand 隐藏≠继续烧进程由活性门保证）。 }
+
+procedure TuiSession.ConfigureStatusCommand(const ACmd, ARoot: string;
+  AIntervalSec: Integer);
+begin
+  if FStatusRunner = nil then
+    FStatusRunner := TStatusCmdRunner.Create;
+  FStatusRunner.Configure(ACmd, ARoot, AIntervalSec);
+end;
+
+procedure TuiSession.ApplyStatusCommandOutput(const AText: string);
+begin
+  FState.Status.CommandSeg := AText;
+end;
+
+function TuiSession.PumpStatusCommand(ANowSec: Double): Boolean;
+var
+  LActive: Boolean;
+  LDisp: string;
+begin
+  Result := False;
+  if FStatusRunner = nil then
+    Exit;
+  LActive := (FState.StatusMode = slmBuiltin) and
+    HasStatusItem(FState.StatusItems, slCommand);
+  FStatusRunner.Pump(ANowSec, LActive);
+  if FStatusRunner.ConsumeDisplay(LDisp) then
+  begin
+    ApplyStatusCommandOutput(LDisp);
+    Result := True;
+  end;
 end;
 
 procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);

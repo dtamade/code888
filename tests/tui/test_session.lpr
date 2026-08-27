@@ -34,7 +34,25 @@ uses
   code888.tui.complete,
   code888.tui.input,
   code888.tui.tree,
-  code888.tui.session;
+  code888.tui.session,
+  code888.tui.statusproc;
+
+type
+  TFakeK103 = class
+    Launches: Integer;
+    AutoFinish: Boolean;
+    Text: string;
+    Err: string;
+    R: TStatusCmdRunner;
+    procedure Start(const ACmd: string);
+  end;
+
+procedure TFakeK103.Start(const ACmd: string);
+begin
+  Inc(Launches);
+  if AutoFinish and (R <> nil) then
+    R.FinishRun(Text, Err);
+end;
 
 var
   T: TTestSuite;
@@ -4453,6 +4471,112 @@ begin
   end;
 end;
 
+{ K103：command 型状态行——第七段 'command' 合法（/status command token）+ 段渲染
+  （AInfo.CommandSeg 空跳过）+ TTuiStatusInfo/TTuiState 快照 CommandSeg + session
+  ApplyStatusCommandOutput + off/无段隐藏≠烧进程（活性门）+ 默认零回归。 }
+procedure TestStatusCommand;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  St: TTuiStatusInfo;
+  Fx: array[0..3] of TTuiEffect;
+  LJoined: string;
+  I: Integer;
+  LItems: TStatusLineItemArray;
+  X: TStatusLineItem;
+var
+  F: TFakeK103;
+begin
+  { 七名解析：TryParse/Name/Default 零回归 }
+  CheckEqual('command', StatusLineItemName(slCommand), 'name command');
+  CheckTrue(TryParseStatusLineItem('command', X) and (X = slCommand), 'parse command');
+  CheckFalse(TryParseStatusLineItem('Command', X), 'case-sensitive command');
+  LItems := ParseStatusLineItems(['command', 'state']);
+  CheckEqual(2, System.Length(LItems), 'parse command ordered');
+  CheckTrue(LItems[0] = slCommand, 'first command');
+  CheckTrue(HasStatusItem(LItems, slCommand), 'has command');
+  CheckFalse(HasStatusItem(StatusLineItemsDefault, slCommand), 'default lacks command');
+  CheckEqual(5, System.Length(StatusLineItemsDefault), 'default still 5');
+
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    { /status command token 合法（reducer 唯一真源，K102 范式） }
+    Sess.ApplyAction(taSlashCommand, 0, '/status command', Fx);
+    CheckTrue(Sess.StatusLineMode = slmBuiltin, 'items -> builtin');
+    CheckEqual(1, System.Length(Sess.StatusLineItems), '/status command items');
+    CheckTrue(Sess.StatusLineItems[0] = slCommand, 'single command');
+    Sess.ApplyAction(taSlashCommand, 0, '/status state,command', Fx);
+    CheckEqual(2, System.Length(Sess.StatusLineItems), 'two segs');
+    CheckTrue(Sess.StatusLineItems[1] = slCommand, 'second command');
+    { 渲染段：CommandSeg 空跳过，非空即现，顺序保持 }
+    Sess.SetSnapshot(MakeSnap('hi'));
+    St := Default(TTuiStatusInfo);
+    St.State := 'running';
+    Sess.UpdateStatus(St);
+    SetLength(LItems, 1);
+    LItems[0] := slCommand;
+    Sess.ApplyStatusLine(slmBuiltin, LItems);
+    CheckEqual('', Sess.StatusLinePreview, 'empty command skipped');
+    Sess.ApplyStatusCommandOutput('hello-cmd');
+    LJoined := Sess.StatusLinePreview;
+    CheckTrue(Pos('hello-cmd', LJoined) > 0, 'command segment rendered');
+    { 空 CommandSeg 跳过（既有渲染语义天然一致≈grok “行让出”） }
+    Sess.ApplyStatusCommandOutput('');
+    CheckEqual('', Sess.StatusLinePreview, 'empty again skipped');
+    { off 门：slmOff 隐藏≠继续烧进程（渲染层空，Pump 活性门不 launch） }
+    Sess.ApplyStatusCommandOutput('still-here');
+    Sess.ApplyStatusLine(slmOff, LItems);
+    CheckEqual('', Sess.StatusLinePreview, 'off hides command even if seg present');
+    { 默认段集零回归：未设 items 时，默认全套不含 command }
+    Sess.ApplyStatusLine(slmBuiltin, nil);
+    CheckEqual(0, System.Length(Sess.StatusLineItems), 'nil items empty (renderer fallback)');
+    CheckFalse(HasStatusItem(StatusLineItemsDefault, slCommand), 'fallback still lacks command');
+
+    { Pump 活性判定：slmOff/无 slCommand 时不 launch（隐藏≠烧进程） }
+    Sess.ApplyStatusCommandOutput('');
+    F := TFakeK103.Create;
+    try
+      Sess.ConfigureStatusCommand('echo hi', '/tmp', 1);
+      F.R := Sess.StatusRunner;
+      F.Launches := 0; F.AutoFinish := True; F.Text := 't'; F.Err := '';
+      Sess.StatusRunner.SetRunProc(@F.Start);
+      { off → 不 launch }
+      Sess.ApplyStatusLine(slmOff, LItems);
+      Sess.PumpStatusCommand(0);
+      CheckEqual(0, F.Launches, 'off no launch');
+      { 无 slCommand 段 → 不 launch }
+      SetLength(LItems, 1); LItems[0] := slState;
+      Sess.ApplyStatusLine(slmBuiltin, LItems);
+      Sess.PumpStatusCommand(1);
+      CheckEqual(0, F.Launches, 'no slCommand no launch');
+      { builtin + 含 slCommand → 首拉立即 }
+      SetLength(LItems, 1); LItems[0] := slCommand;
+      Sess.ApplyStatusLine(slmBuiltin, LItems);
+      Sess.PumpStatusCommand(2);
+      CheckEqual(1, F.Launches, 'active fires');
+      CheckEqual('', Sess.StatusLinePreview, 'not yet delivered after launch tick');
+      Sess.PumpStatusCommand(3);
+      CheckEqual('t', Sess.StatusLinePreview, 'first deliver t');
+      { 同值去重：interval 1, next due 4, launch same text, dedup keeps preview }
+      Sess.PumpStatusCommand(4);
+      CheckEqual(2, F.Launches, 'second launch same text');
+      CheckEqual('t', Sess.StatusLinePreview, 'still t before absorb second');
+      Sess.PumpStatusCommand(5);
+      CheckEqual('t', Sess.StatusLinePreview, 'same value not redelivered (dedup)');
+      { 变值再投 }
+      F.Text := 'other';
+      Sess.PumpStatusCommand(6);
+      Sess.PumpStatusCommand(7);
+      CheckTrue(Pos('other', Sess.StatusLinePreview) > 0, 'changed value updates');
+      Sess.StatusRunner.SetRunProc(nil);
+    finally
+      F.Free;
+    end;
+  finally
+    Sess.Free;
+  end;
+end;
+
 { 刀 40：状态行设置——ApplyStatusLine 注入 mode/items；渲染消费：
   默认 builtin + 默认段集 → '[running]' 文本在；timer 段 + TurnStartedAt +
   NowSeconds → 'timer=42s'；off → 状态行空（整行留白） }
@@ -4589,6 +4713,7 @@ begin
   T.Test('copy hint silent cases (K50)', @TestCopyHintSilentCases);
   T.Test('mermaid fold toggle (K47)', @TestMermaidFoldToggle);
   T.Test('status slash toggle (K102)', @TestStatusSlashToggle);
+  T.Test('status command slash+render+off gate (K103)', @TestStatusCommand);
   T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);
