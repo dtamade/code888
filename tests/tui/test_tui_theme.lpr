@@ -152,6 +152,18 @@ begin
   CheckTrue(Pos('border', LowerCase(ThemeValidate(Bad))) > 0, 'popup border msg mentions border');
 end;
 
+{ K134：Popup.Scrollbar vs Popup.Background 对比度 <3.0 → 校验报错（弹窗滚动条可辨识，WCAG 最低阈） }
+procedure TestThemeValidatePopupScrollbar;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Popup.Scrollbar := Bad.Popup.Background;
+  CheckTrue(ThemeValidate(Bad) <> '', 'popup scrollbar not readable caught');
+  CheckTrue(Pos('popup', LowerCase(ThemeValidate(Bad))) > 0, 'popup scrollbar msg mentions popup');
+  CheckTrue(Pos('scrollbar', LowerCase(ThemeValidate(Bad))) > 0, 'popup scrollbar msg mentions scrollbar');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -179,6 +191,7 @@ begin
   T.Test('theme popup readable (K131)', @TestThemeValidatePopup);
   T.Test('theme popup title readable (K132)', @TestThemeValidatePopupTitle);
   T.Test('theme popup border readable (K133)', @TestThemeValidatePopupBorder);
+  T.Test('theme popup scrollbar readable (K134)', @TestThemeValidatePopupScrollbar);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then

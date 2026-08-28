@@ -123,7 +123,7 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Rgb01($26, $24, $2F);
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
@@ -159,7 +159,7 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Rgb01($23, $28, $33);
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
@@ -195,7 +195,7 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Rgb01($2B, $25, $1D);
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
@@ -231,7 +231,7 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Rgb01($31, $32, $44);
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
@@ -267,7 +267,7 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Rgb01($2A, $2C, $3E);
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Border;
+        Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
@@ -383,13 +383,15 @@ begin
     Result := Result + 'syntax operator not readable; ';
   if ContrastRatio(T.SyntaxPalette[tkText], T.Bg) < 3.0 then
     Result := Result + 'syntax text not readable; ';
-  { 弹窗可读性：Popup.Text/Title/Border vs Popup.Background ≥3.0（模态可读底线） }
+  { 弹窗可读性：Popup.Text/Title/Border/Scrollbar vs Popup.Background ≥3.0（模态可读底线） }
   if ContrastRatio(T.Popup.Text, T.Popup.Background) < 3.0 then
     Result := Result + 'popup text not readable; ';
   if ContrastRatio(T.Popup.Title, T.Popup.Background) < 3.0 then
     Result := Result + 'popup title not readable; ';
   if ContrastRatio(T.Popup.Border, T.Popup.Background) < 3.0 then
     Result := Result + 'popup border not readable; ';
+  if ContrastRatio(T.Popup.Scrollbar, T.Popup.Background) < 3.0 then
+    Result := Result + 'popup scrollbar not readable; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
