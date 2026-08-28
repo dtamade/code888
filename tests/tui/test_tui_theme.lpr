@@ -106,6 +106,17 @@ begin
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'operator msg mentions operator');
 end;
 
+{ K130：SyntaxPalette[tkText] 与 Bg 对比度 <3.0 → 校验报错（普通文本 token 可读性，WCAG 最低阈；覆盖全 palette 完整性） }
+procedure TestThemeValidateText;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkText] := Bad.Bg; { text 与 bg 同色 → 不可读 }
+  CheckTrue(ThemeValidate(Bad) <> '', 'text not readable caught');
+  CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'text msg mentions text');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -129,6 +140,7 @@ begin
   T.Test('theme validate catches (M13 S1)', @TestThemeValidateCatches);
   T.Test('theme link readable (K128)', @TestThemeValidateLink);
   T.Test('theme operator readable (K129)', @TestThemeValidateOperator);
+  T.Test('theme text readable (K130)', @TestThemeValidateText);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
