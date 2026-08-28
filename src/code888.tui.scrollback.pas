@@ -147,6 +147,7 @@ type
   TScrollbackModel = class
   private
     FBlocks: array of TScrollbackBlock;
+    FBlockRowOffsets: array of Int64; { K114: 全局块行前缀 FBlockRowOffsets[i]=sum RowCount[0..i-1]，len=n+1，二分定位 O(log n) }
     FTotalRows: Int64;
     FWrapWidth: Integer;
     FRenderMermaid: TRenderMermaid;  { 刀 38：render_mermaid 设置（默认 rmAuto） }
@@ -871,6 +872,8 @@ begin
   inherited Create;
   FWrapWidth := kDefaultWrapWidth;
   FTotalRows := 0;
+  System.SetLength(FBlockRowOffsets, 1);
+  FBlockRowOffsets[0] := 0;
 end;
 
 constructor TScrollbackModel.Create(const ASnap: TSessionSnapshot);
@@ -961,6 +964,10 @@ begin
     RecomputeBlockRow(I);
     Inc(FTotalRows, FBlocks[I].RowCount);
   end;
+  System.SetLength(FBlockRowOffsets, System.Length(FBlocks) + 1);
+  FBlockRowOffsets[0] := 0;
+  for I := 0 to System.Length(FBlocks) - 1 do
+    FBlockRowOffsets[I + 1] := FBlockRowOffsets[I] + FBlocks[I].RowCount;
 end;
 
 { 块分裂规则（与 ProjectMessage 一致）：user/system/tool → 1 块（空则 0）；
@@ -1320,17 +1327,28 @@ begin
         NoWrapAt(FBlocks[LBlock], I - 1));
   Inc(FBlocks[LBlock].RowCount, LAdded);
   Inc(FTotalRows, LAdded);
+  { K114: 全局块行前缀增量维护——后缀重算（末块 1 步，其余 O(n-LBlock) 平移 LAdded） }
+  if System.Length(FBlockRowOffsets) <> System.Length(FBlocks) + 1 then
+    System.SetLength(FBlockRowOffsets, System.Length(FBlocks) + 1);
+  for I := LBlock + 1 to System.Length(FBlocks) do
+    FBlockRowOffsets[I] := FBlockRowOffsets[I - 1] + FBlocks[I - 1].RowCount;
 end;
 
 function TScrollbackModel.FindBlockForRow(AViewRow0: Int64;
   out ABlock, AWithinRow: Integer): Boolean;
 var
-  LRemain: Int64;
-  I: Integer;
+  LLo, LHi, LMid: Integer;
 begin
   Result := False;
   if System.Length(FBlocks) = 0 then
     Exit;
+  if (AViewRow0 < 0) then
+  begin
+    ABlock := 0;
+    AWithinRow := 0;
+    Result := True;
+    Exit;
+  end;
   if AViewRow0 >= FTotalRows then
   begin
     ABlock := System.Length(FBlocks) - 1;
@@ -1338,17 +1356,24 @@ begin
     Result := True;
     Exit;
   end;
-  LRemain := AViewRow0;
-  for I := 0 to System.Length(FBlocks) - 1 do
+  { K114: 二分 FBlockRowOffsets（前缀单调），O(log n) }
+  LLo := 0;
+  LHi := System.Length(FBlocks) - 1;
+  while LLo <= LHi do
   begin
-    if LRemain < FBlocks[I].RowCount then
+    LMid := (LLo + LHi) div 2;
+    if FBlockRowOffsets[LMid] <= AViewRow0 then
     begin
-      ABlock := I;
-      AWithinRow := LRemain;
-      Result := True;
-      Exit;
-    end;
-    Dec(LRemain, FBlocks[I].RowCount);
+      if (LMid = System.Length(FBlocks) - 1) or (FBlockRowOffsets[LMid + 1] > AViewRow0) then
+      begin
+        ABlock := LMid;
+        AWithinRow := Integer(AViewRow0 - FBlockRowOffsets[LMid]);
+        Result := True;
+        Exit;
+      end;
+      LLo := LMid + 1;
+    end else
+      LHi := LMid - 1;
   end;
   Result := False;
 end;
@@ -1655,20 +1680,17 @@ begin
   Result := -1;
 end;
 
-{ 块 → 首行显示行号（S39 定位导航）：前序块 RowCount 累加（导航按键频次，
-  O(n) 可接受；越界 → 末尾） }
+{ 块 → 首行显示行号（S39 定位导航）：K114 前缀 O(1) 查表 }
 function TScrollbackModel.BlockStartRow(ABlockIndex: Integer): Int64;
-var
-  I: Integer;
 begin
-  Result := 0;
+  if ABlockIndex <= 0 then
+    Exit(0);
   if ABlockIndex >= System.Length(FBlocks) then
-  begin
+    Exit(FTotalRows);
+  if (ABlockIndex >= 0) and (ABlockIndex < System.Length(FBlockRowOffsets)) then
+    Result := FBlockRowOffsets[ABlockIndex]
+  else
     Result := FTotalRows;
-    Exit;
-  end;
-  for I := 0 to ABlockIndex - 1 do
-    Inc(Result, FBlocks[I].RowCount);
 end;
 
 function TScrollbackModel.ViewRowToLogicalPos(AViewRow0: Int64; ARow, AX: Integer;
