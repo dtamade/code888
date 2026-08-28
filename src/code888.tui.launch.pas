@@ -99,10 +99,12 @@ begin
     Sess.ApplyRenderMermaid(ACfg.GetStr('render_mermaid'));
   { 刀 40：config `status_line`（builtin/off）+ `status_line_items`（段清单，
     宽容解析：未知段跳过、空 → 默认全套）→ 状态行设置（渲染消费；
-    锚 grok `[ui.status_line]`） }
+    锚 grok `[ui.status_line]`）
+    K108：+ `status_line_padding` 0..16/侧（钳制，锚 grok MAX_PADDING_PER_SIDE） }
   if ACfg <> nil then
     Sess.ApplyStatusLine(ParseStatusLineMode(ACfg.GetStr('status_line')),
-      ParseStatusLineItems(ACfg.GetStrArray('status_line_items')));
+      ParseStatusLineItems(ACfg.GetStrArray('status_line_items')),
+      ClampStatusPadding(ACfg.GetInt('status_line_padding', 0)));
   { K103：config `status_line_command` + `status_line_refresh` → 外进程状态段
     （钳 1..86400 缺省 10s；空命令=不启用 command 段，发射受 slCommand 活性门控） }
   if ACfg <> nil then

@@ -257,6 +257,18 @@ begin
   CheckEqual(TuiStatusLine(S), TuiStatusLineItems(S, D), 'default still legacy');
 end;
 
+{ K108：状态行 padding 钳制 0..16（锚 grok MAX_PADDING_PER_SIDE） }
+procedure TestStatusPaddingClamp;
+begin
+  CheckEqual(0, ClampStatusPadding(-1), 'negative -> 0');
+  CheckEqual(0, ClampStatusPadding(0), '0 stays 0');
+  CheckEqual(5, ClampStatusPadding(5), '5 stays 5');
+  CheckEqual(16, ClampStatusPadding(16), '16 stays 16');
+  CheckEqual(16, ClampStatusPadding(20), '20 -> 16');
+  CheckEqual(16, ClampStatusPadding(100), '100 -> 16');
+  CheckEqual(0, TuiStateInit.StatusPadding, 'init padding 0');
+end;
+
 { 刀 40：turn 计时沿沿沿——上升沿记起点、维持不变、离开清 0、再进入重记 }
 procedure TestTurnLatch;
 var
@@ -466,6 +478,7 @@ begin
   T.Test('status line items format (k40)', @TestStatusLineItemsFormat);
   T.Test('status line timer segment (k40)', @TestStatusLineTimer);
   T.Test('status line command segment (k103)', @TestStatusLineCommand);
+  T.Test('status line padding clamp (k108)', @TestStatusPaddingClamp);
   T.Test('turn latch (k40)', @TestTurnLatch);
   T.Test('turn active vocab + phase (k67)', @TestTurnActiveAndPhase);
   T.Test('k76 state vocab single source', @TestK76StateVocabSingleSource);

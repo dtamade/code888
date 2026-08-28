@@ -4616,6 +4616,55 @@ begin
   end;
 end;
 
+{ K108：状态行 padding 0..16 钳制 + 渲染两侧留白（锚 grok MAX_PADDING_PER_SIDE） }
+procedure TestStatusPaddingRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  St: TTuiStatusInfo;
+  L: TTuiLayout;
+  Y: Integer;
+  Row0, Row4: string;
+  P0, P4: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('pad'));
+  St := Default(TTuiStatusInfo);
+  St.State := 'idle';
+  Sess.UpdateStatus(St);
+  Sess.ApplyStatusLine(slmBuiltin, nil, -5);
+  CheckEqual(0, Sess.State.StatusPadding, 'pad clamp negative -> 0');
+  Sess.ApplyStatusLine(slmBuiltin, nil, 20);
+  CheckEqual(16, Sess.State.StatusPadding, 'pad clamp 20 -> 16');
+  Sess.ApplyStatusLine(slmBuiltin, nil, 0);
+  CheckEqual(0, Sess.State.StatusPadding, 'pad 0 stored');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  L := TuiLayout(100, 30, False);
+  Y := L.Status.Y;
+  Row0 := RowAsString(B, Y);
+  P0 := Pos('[idle]', Row0);
+  B.Free;
+  Sess.ApplyStatusLine(slmBuiltin, nil, 4);
+  CheckEqual(4, Sess.State.StatusPadding, 'pad 4 stored');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Row4 := RowAsString(B, Y);
+  P4 := Pos('[idle]', Row4);
+  CheckTrue(P0 > 0, 'pad0 has idle');
+  CheckTrue(P4 > 0, 'pad4 has idle');
+  CheckEqual(P0 + 4, P4, 'workbench pad shifts text by 4');
+  B.Free;
+  Sess.ApplyStatusLine(slmBuiltin, nil, 6);
+  CheckEqual(6, Sess.State.StatusPadding, 'pad 6 still');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Row4 := RowAsString(B, Y);
+  CheckTrue(Pos('[idle]', Row4) > 0, 'pad6 still renders');
+  Sess.Free;
+  B.Free;
+end;
+
 { 刀 40：状态行设置——ApplyStatusLine 注入 mode/items；渲染消费：
   默认 builtin + 默认段集 → '[running]' 文本在；timer 段 + TurnStartedAt +
   NowSeconds → 'timer=42s'；off → 状态行空（整行留白） }
@@ -4754,6 +4803,7 @@ begin
   T.Test('status slash toggle (K102)', @TestStatusSlashToggle);
   T.Test('status command slash+render+off gate (K103)', @TestStatusCommand);
   T.Test('viewport passthrough (K104-3)', @TestUpdateViewportPassthrough);
+  T.Test('status padding clamp+render (K108)', @TestStatusPaddingRender);
   T.Test('status line apply (K40)', @TestStatusLineApply);
   T.Test('key stream session end-to-end', @TestKeyStreamSession);
   T.Test('prompt completion flow (S34)', @TestPromptCompletionFlow);

@@ -150,6 +150,7 @@ type
       config 初值；items 空 = 渲染层默认全套兜底） }
     StatusMode: TStatusLineMode;
     StatusItems: TStatusLineItemArray;
+    StatusPadding: Integer;        { K108：状态行两侧留白 0..16，锚 grok MAX_PADDING_PER_SIDE }
     FoldExpanded: array of Int64;  { 展开的折叠块索引（S12；滚动焦点 Enter 切换） }
     FoldTree: array of string;    { 树级折叠根 Id 集（S22；摘要行点击展开） }
     ModalRoot: string;            { 对话模态打开的根 Id；空 = 无模态 }
@@ -270,6 +271,9 @@ function ParseClipboardSetting(const AValue: string): TClipboardSetting;
 
 { 当前设置 → canonical 字符串（'auto'/'osc52'/'external'/'off'） }
 function ClipboardSettingToStr(ASetting: TClipboardSetting): string;
+
+{ K108：状态行两侧留白钳制 0..16（锚 grok MAX_PADDING_PER_SIDE），缺省 0 }
+function ClampStatusPadding(AValue: Integer): Integer;
 
 { 段清单解析（宽容，锚 grok lenient items：未知/空名跳过不报错）。
   空结果/缺省 → 默认段集（TOML 层面空数组与缺失不可区分）。 }
@@ -407,6 +411,16 @@ begin
     csOff: Result := 'off';
     else Result := 'auto';
   end;
+end;
+
+function ClampStatusPadding(AValue: Integer): Integer;
+begin
+  if AValue < 0 then
+    Result := 0
+  else if AValue > 16 then
+    Result := 16
+  else
+    Result := AValue;
 end;
 
 function StatusLineModeToStr(AMode: TStatusLineMode): string;
@@ -642,6 +656,7 @@ begin
   { K102：状态行运行时态初值——builtin + 空 items（渲染层默认全套兜底；
     launch 随后按 config 注入覆盖） }
   Result.StatusMode := slmBuiltin;
+  Result.StatusPadding := 0;
 end;
 
 { 滚动输入流：开流/合并（纯函数；TuiDispatch 滚动分支用，ANowSec >= 0）。

@@ -514,9 +514,10 @@ type
     property NowSeconds: Double read FNowSeconds write FNowSeconds;
     { 动画开关（UX §1.1；关闭退化为静态） }
     property AnimationsEnabled: Boolean read FAnimEnabled write FAnimEnabled;
-    { 刀 40：状态行设置（config `status_line`/`status_line_items` 注入；渲染消费） }
+    { 刀 40：状态行设置（config `status_line`/`status_line_items` 注入；渲染消费）
+      K108：+ padding 0..16 钳制 }
     procedure ApplyStatusLine(const AMode: TStatusLineMode;
-      const AItems: TStatusLineItemArray);
+      const AItems: TStatusLineItemArray; APadding: Integer = 0);
     function StatusLineMode: TStatusLineMode;
     { K83：状态行文本组装单源（渲染消费 + 门测直测面；含 RetryNote/
       CopyHint 前插段与 slmOff 留白契约） }
@@ -1439,12 +1440,14 @@ begin
 end;
 
 { 刀 40：状态行设置注入（launch 于 config 读键后调用；渲染消费）。
-  K102：落 AState（reducer /status 直改同源） }
+  K102：落 AState（reducer /status 直改同源）
+  K108：+ padding 0..16 钳制（锚 grok MAX_PADDING_PER_SIDE） }
 procedure TuiSession.ApplyStatusLine(const AMode: TStatusLineMode;
-  const AItems: TStatusLineItemArray);
+  const AItems: TStatusLineItemArray; APadding: Integer);
 begin
   FState.StatusMode := AMode;
   FState.StatusItems := AItems;
+  FState.StatusPadding := ClampStatusPadding(APadding);
 end;
 
 function TuiSession.StatusLineMode: TStatusLineMode;
@@ -3576,13 +3579,15 @@ var
   LBandPos, LCol, LEnd: Integer;
   LX0, LXMax: Integer;
   LWB: Boolean;
+  LPad: Integer;
 begin
+  LPad := ClampStatusPadding(FState.StatusPadding);
   LWB := WorkbenchActive(ALayout);
   LText := StatusLinePreview;
   if LWB then
   begin
-    LX0 := ALayout.Workbench.X + 2;
-    LXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2;
+    LX0 := ALayout.Workbench.X + 2 + LPad;
+    LXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2 - LPad;
     { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底）：
       S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行 }
     ABuf.FillRect(TRect.Make(LX0, ALayout.Status.Y,
@@ -3592,10 +3597,12 @@ begin
   end
   else
   begin
-    LX0 := ALayout.Status.X;
-    LXMax := ALayout.Status.X + ALayout.Status.Width;
+    LX0 := ALayout.Status.X + LPad;
+    LXMax := ALayout.Status.X + ALayout.Status.Width - LPad;
     ABuf.ClearRect(ALayout.Status);
   end;
+  if LXMax < LX0 then
+    LXMax := LX0;
   { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标。
     S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏） }
   LFrame := AnimFrame;

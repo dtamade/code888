@@ -124,7 +124,7 @@ begin
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
     'render_mermaid', 'status_line', 'status_line_items',
-    'status_line_command', 'status_line_refresh',
+    'status_line_command', 'status_line_refresh', 'status_line_padding',
     'session.project_roots', 'clipboard');
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
@@ -206,6 +206,14 @@ begin
       R := SchemaRule(Keys[I], cvInt);
       R.Min := 1;
       R.Max := 86400;
+    end
+    else if Keys[I] = 'status_line_padding' then
+    begin
+      { K108：状态行两侧留白 0..16/侧（锚 grok MAX_PADDING_PER_SIDE=16；
+        CLI 层显式坏值退出 3，TUI 层仍 fail-safe 钳制） }
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 16;
     end
     else if Keys[I] = 'clipboard' then
     begin
