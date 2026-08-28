@@ -236,6 +236,14 @@ check-server-e2e: code888
 e2e-move-changes: code888
 	python3 scripts/e2e_move_changes.py
 
+# K123 — TUI 像素双轨（tmux 三尺寸盒角/mermaid/OSC8；量测 ~2s）
+check-tui-pixels:
+	sh scripts/check-tui-pixels.sh
+
+# K121 — 阈自适应生成器（80ms 中位数×5；量测 ~45s）
+gen-bench-thresholds: bench-tui
+	@BENCH_MIN_MS=80 $(BIN_DIR)/bench_tui 2>/dev/null | sh scripts/gen-bench-thresholds.sh
+
 help: code888
 	$(BIN_DIR)/code888 --help
 
