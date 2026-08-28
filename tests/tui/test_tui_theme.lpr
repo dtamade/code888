@@ -140,6 +140,18 @@ begin
   CheckTrue(Pos('title', LowerCase(ThemeValidate(Bad))) > 0, 'popup title msg mentions title');
 end;
 
+{ K133：Popup.Border 与 Popup.Background 对比度 <3.0 → 校验报错（弹窗边框可辨识，WCAG 最低阈） }
+procedure TestThemeValidatePopupBorder;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Popup.Border := Bad.Popup.Background; { popup border 与背景同色 → 不可辨 }
+  CheckTrue(ThemeValidate(Bad) <> '', 'popup border not readable caught');
+  CheckTrue(Pos('popup', LowerCase(ThemeValidate(Bad))) > 0, 'popup border msg mentions popup');
+  CheckTrue(Pos('border', LowerCase(ThemeValidate(Bad))) > 0, 'popup border msg mentions border');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -166,6 +178,7 @@ begin
   T.Test('theme text readable (K130)', @TestThemeValidateText);
   T.Test('theme popup readable (K131)', @TestThemeValidatePopup);
   T.Test('theme popup title readable (K132)', @TestThemeValidatePopupTitle);
+  T.Test('theme popup border readable (K133)', @TestThemeValidatePopupBorder);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
