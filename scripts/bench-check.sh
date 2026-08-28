@@ -11,12 +11,12 @@ THR="
 tui.DiffInto.single-dirty:50
 tui.DiffInto.idle-zero:1000
 tui.DiffInto.full-change:500
-tui.Buffer.SetString.full:500
-tui.Scrollback.viewport-100k:2000
+tui.Buffer.SetString.full:350
+tui.Scrollback.viewport-100k:1800
 tui.Render.stream-append:5000
 tui.Scrollback.append-throughput:-5
 tui.AnsiBackend.DrawPatches.full:1000
-tui.AnsiParse.throughput:500000
+tui.AnsiParse.throughput:350000
 tui.StatusStripEscapes.throughput:100
 protocol.MakeTextMessage:200
 runtime.RunTurn.FoldStreamDeltas:5000
