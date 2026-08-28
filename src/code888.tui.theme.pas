@@ -383,9 +383,11 @@ begin
     Result := Result + 'syntax operator not readable; ';
   if ContrastRatio(T.SyntaxPalette[tkText], T.Bg) < 3.0 then
     Result := Result + 'syntax text not readable; ';
-  { 弹窗可读性：Popup.Text vs Popup.Background ≥3.0（模态可读底线） }
+  { 弹窗可读性：Popup.Text/Title vs Popup.Background ≥3.0（模态可读底线） }
   if ContrastRatio(T.Popup.Text, T.Popup.Background) < 3.0 then
     Result := Result + 'popup text not readable; ';
+  if ContrastRatio(T.Popup.Title, T.Popup.Background) < 3.0 then
+    Result := Result + 'popup title not readable; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
