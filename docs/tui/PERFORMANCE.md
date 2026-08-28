@@ -73,6 +73,7 @@
 > 这是我们结构性优势的直接证据。
 
 > 基准硬件基线：本机（`~/projects/nextpas/core` bench 同基线）。
+> **阈自适应生成器（K121，防手工漂移）**：`BENCH_MIN_MS=80 build/bin/bench_tui | scripts/gen-bench-thresholds.sh` 按 `阈=实测中位数×5`（吞吐类 `Kops/s÷5`）生成建议阈，与现有 `280/900/5000/1000/200000/50` 4–40× 对照校验；`make bench-check` 仍以手工阈为准，生成器仅作漂移预警（`tui.Buffer.SetString.full 68→342` 等）。
 
 ### 4.2 空闲 CPU（补测闭环 ✅ 2026-08-15）
 
