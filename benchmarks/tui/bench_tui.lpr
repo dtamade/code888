@@ -239,6 +239,46 @@ begin
   ASnap.Messages[0].Parts[0].Text := LFull;
 end;
 
+procedure BenchSetStringSingleCell(const ACtx: IBenchContext);
+begin
+  GCurr.Reset;
+  GCurr.SetString(0, 20, 'x', TStyle.Default);
+  BenchBlackBoxInt64(GCurr.Length_);
+  GCurr.DirtyRows := 0;
+  ACtx.SetBytes(1);
+end;
+
+procedure BenchAnsiParseCSIOnly(const ACtx: IBenchContext);
+var L: TAnsiLineArray;
+    S: AnsiString;
+begin
+  S := StringOfChar(#27, 1) + '[1;31m' + StringOfChar('a', 100) + #27'[0m';
+  L := ParseAnsiLines(S, TStyle.Default, TAnsiParseOptions.Create);
+  BenchBlackBoxInt64(System.Length(L));
+  ACtx.SetBytes(System.Length(S));
+end;
+
+procedure BenchScrollbackViewport10k(const ACtx: IBenchContext);
+var N: Integer;
+    SmallModel: TScrollbackModel;
+    Snap: TSessionSnapshot;
+    View: array of TScrollbackViewLine;
+begin
+  SmallModel := TScrollbackModel.Create;
+  try
+    SmallModel.SetWrapWidth(BW);
+    BuildHugeSnapshot(Snap);
+    Snap.Messages[0].Parts[0].Text := Copy(Snap.Messages[0].Parts[0].Text, 1, 10000);
+    SmallModel.ProjectSnapshot(Snap);
+    SetLength(View, 40);
+    N := SmallModel.ViewportLines(0, 40, View);
+    BenchBlackBoxInt64(N);
+    ACtx.SetBytes(40 * BW);
+  finally
+    SmallModel.Free;
+  end;
+end;
+
 begin
   GText := StringOfChar('a', COLS);
   GDevNull := FileCreate('/dev/null');
@@ -289,15 +329,18 @@ begin
       .SetMinSamples(10)
       .DisableMemoryTracking
       .Add('tui.Buffer.SetString.full', @BenchSetStringFull)
+      .Add('tui.Buffer.SetString.single-cell', @BenchSetStringSingleCell)
       .Add('tui.DiffInto.full-change', @BenchDiffFullChange)
       .Add('tui.DiffInto.single-dirty', @BenchDiffSingleDirty)
       .Add('tui.DiffInto.idle-zero', @BenchDiffIdleZero)
       .Add('tui.DiffInto.multi-dirty10', @BenchDiffMultiDirty)
       .Add('tui.AnsiBackend.DrawPatches.full', @BenchDrawPatchesFull)
       .Add('tui.Scrollback.viewport-100k', @BenchScrollbackViewport)
+      .Add('tui.Scrollback.viewport-10k', @BenchScrollbackViewport10k)
       .Add('tui.Render.stream-append', @BenchStreamAppendRender)
       .Add('tui.Scrollback.append-throughput', @BenchAppendThroughput)
       .Add('tui.AnsiParse.throughput', @BenchAnsiParseThroughput)
+      .Add('tui.AnsiParse.CSI-only', @BenchAnsiParseCSIOnly)
       .Add('tui.StatusStripEscapes.throughput', @BenchStatusStripEscapes);
     GResults := GSuite.Run;
     GResults := nil;
