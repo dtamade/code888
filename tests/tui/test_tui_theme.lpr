@@ -83,6 +83,17 @@ begin
   CheckTrue(ThemeValidate(Bad) <> '', 'dim not readable caught');
 end;
 
+{ K128：Link 与 Bg 对比度 <3.0 → 校验报错（OSC8 超链接可读性，WCAG 最低可读阈） }
+procedure TestThemeValidateLink;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Link := Bad.Bg;         { link 与 bg 同色 → 不可读 }
+  CheckTrue(ThemeValidate(Bad) <> '', 'link not readable caught');
+  CheckTrue(Pos('link', LowerCase(ThemeValidate(Bad))) > 0, 'link msg mentions link');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -104,6 +115,7 @@ begin
   T.Test('theme contrast (M13 S1)', @TestThemeContrast);
   T.Test('theme validate ok (M13 S1)', @TestThemeValidateOk);
   T.Test('theme validate catches (M13 S1)', @TestThemeValidateCatches);
+  T.Test('theme link readable (K128)', @TestThemeValidateLink);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then

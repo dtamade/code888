@@ -365,6 +365,9 @@ begin
   { Dim 与 Bg 对比度 ≥ 3.0（标签可读） }
   if ContrastRatio(T.Dim, T.Bg) < 3.0 then
     Result := Result + 'dim text not readable (ratio<3.0); ';
+  { Link 与 Bg 对比度 ≥ 3.0（OSC8 超链接可读，WCAG 最低阈） }
+  if ContrastRatio(T.Link, T.Bg) < 3.0 then
+    Result := Result + 'link not readable (ratio<3.0); ';
   { 语法色极性安全（UX §2.3）：非文本 token 前景与 Bg 对比度 ≥ 3.0 }
   if ContrastRatio(T.SyntaxPalette[tkKeyword], T.Bg) < 3.0 then
     Result := Result + 'syntax keyword not readable; ';
