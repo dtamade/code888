@@ -240,6 +240,10 @@ e2e-move-changes: code888
 check-tui-pixels:
 	sh scripts/check-tui-pixels.sh
 
+# K124 — TUI resize 原子验收（tmux 80->120->200 无裁剪；量测 ~2s）
+check-tui-resize:
+	sh scripts/check-tui-resize.sh
+
 # K121 — 阈自适应生成器（80ms 中位数×5；量测 ~45s）
 gen-bench-thresholds: bench-tui
 	@BENCH_MIN_MS=80 $(BIN_DIR)/bench_tui 2>/dev/null | sh scripts/gen-bench-thresholds.sh

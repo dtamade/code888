@@ -285,7 +285,14 @@ begin
       end;
     evResize:
       begin
-        { 布局在下一帧 Render 时按 buffer 尺寸自动求值 }
+        { K124 原子事务：viewport 同步（COLUMNS/LINES 真源）+ 失败回滚防漂移 }
+        if FSession <> nil then
+        try
+          FSession.UpdateViewport(Ev.Resize.Width, Ev.Resize.Height);
+        except
+          { fail-closed：保持旧尺寸不漂移，下帧仍可渲染 }
+        end;
+        FNeedRedraw := True;
       end;
     evMouse:
       begin
