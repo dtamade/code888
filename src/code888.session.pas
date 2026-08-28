@@ -576,7 +576,6 @@ begin
     SHOW_BINARY 下二进制 delta 出 literal 段；无 RENAMES 旗 rename 自然
     降格 delete+add，与 v1 语义一致） }
   Opt := DefaultGitDiffOptions;
-  Opt.ShowBinary := True;
   if (Scope <> '') and (Scope <> '.') then
   begin
     SetLength(Opt.Paths, 1);
