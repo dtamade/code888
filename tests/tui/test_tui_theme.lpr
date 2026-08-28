@@ -175,6 +175,17 @@ begin
   CheckTrue(Pos('ok', LowerCase(ThemeValidate(Bad))) > 0, 'ok msg mentions ok');
 end;
 
+{ K136：Warn vs Bg 对比度 <3.0 → 校验报错（语义警告色可读，WCAG 最低阈） }
+procedure TestThemeValidateWarnReadable;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Warn := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'warn not readable caught');
+  CheckTrue(Pos('warn', LowerCase(ThemeValidate(Bad))) > 0, 'warn msg mentions warn');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -204,6 +215,7 @@ begin
   T.Test('theme popup border readable (K133)', @TestThemeValidatePopupBorder);
   T.Test('theme popup scrollbar readable (K134)', @TestThemeValidatePopupScrollbar);
   T.Test('theme semantic ok readable (K135)', @TestThemeValidateOkReadable);
+  T.Test('theme semantic warn readable (K136)', @TestThemeValidateWarnReadable);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
