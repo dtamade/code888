@@ -116,6 +116,13 @@ type
 
 { ── 注册表 ──────────────────────────────────────────────────────────────── }
 
+{ K122: 多实例隔离——显式创建隔离注册表（对齐 grok ToolRegistryBuilder::finalize / opencode Layer）。
+  默认单例 GRegObj 仍由自由函数薄委托，公开 API 零破坏；新实例用于 per-session / per-test 隔离，
+  消除跨会话污染（全局可变单例→显式所有者）。 }
+function CreateToolRegistry: TToolRegistry;
+function FreeToolRegistry(var AReg: TToolRegistry): Boolean;
+function RegisterPhase3ToolsTo(AReg: TToolRegistry): Boolean;
+
 { 注册工具（覆盖同 name；返回 False 表示 spec 校验失败） }
 function RegisterTool(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
@@ -250,6 +257,19 @@ var
   GRegObj: TToolRegistry;
 
 { ── 注册表 ──────────────────────────────────────────────────────────────── }
+
+function CreateToolRegistry: TToolRegistry;
+begin
+  Result := TToolRegistry.Create;
+end;
+
+function FreeToolRegistry(var AReg: TToolRegistry): Boolean;
+begin
+  if AReg = nil then Exit(False);
+  AReg.Free;
+  AReg := nil;
+  Result := True;
+end;
 
 function RegisterTool(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
@@ -1272,6 +1292,70 @@ begin
     'you work; call it again to revise.',
     TOwnedJson(B.ToString), pcPure, seSessionMeta, @ToolPlan, PlanCap) then
     Result := False;
+end;
+
+function RegisterPhase3ToolsTo(AReg: TToolRegistry): Boolean;
+var
+  B: IJsonBuilder;
+  ReadCap, ListCap, GitStatusCap, GitDiffCap: TToolCapabilities;
+  WriteCap, ExecCap, AgentCap, TodoCap, PlanCap: TToolCapabilities;
+begin
+  if AReg = nil then Exit(False);
+  Result := True;
+  ReadCap := DefaultToolCapabilities;
+  ReadCap.Parallel := True; ReadCap.IsReadOnly := True; ReadCap.Streamable := False; ReadCap.Idempotent := True;
+  ListCap := ReadCap; GitStatusCap := ReadCap; GitDiffCap := ReadCap;
+  WriteCap := DefaultToolCapabilities; WriteCap.Parallel := False; WriteCap.IsReadOnly := False; WriteCap.Idempotent := False;
+  ExecCap := DefaultToolCapabilities; ExecCap.Parallel := False; ExecCap.IsReadOnly := False; ExecCap.Idempotent := False; ExecCap.NeedsConfirm := True; ExecCap.Streamable := True;
+  AgentCap := DefaultToolCapabilities; AgentCap.Parallel := False; AgentCap.IsReadOnly := True; AgentCap.Idempotent := False; AgentCap.NeedsConfirm := True; AgentCap.Streamable := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('path'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_READFILE, 'Read a file from the logical root', TOwnedJson(B.ToString), pcRead, seFilesystem, @ToolReadFile, ReadCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject; B.EndObject;
+  if not AReg.RegisterCap(TOOL_LISTDIR, 'List directory contents', TOwnedJson(B.ToString), pcRead, seFilesystem, @ToolListDir, ListCap) then Result := False;
+  B := JsonBuilder(32);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject; B.EndObject; B.EndObject;
+  if not AReg.RegisterCap(TOOL_GITSTATUS, 'Show git repository status', TOwnedJson(B.ToString), pcRead, seFilesystem, @ToolGitStatus, GitStatusCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('ref'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject; B.EndObject;
+  if not AReg.RegisterCap(TOOL_GITDIFF, 'Show git diff', TOwnedJson(B.ToString), pcRead, seFilesystem, @ToolGitDiff, GitDiffCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('content'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('path'); B.Str('content'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_WRITEFILE, 'Write a file to the logical root', TOwnedJson(B.ToString), pcWrite, seFilesystem, @ToolWriteFile, WriteCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('command'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('cmd'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject; B.EndObject;
+  if not AReg.RegisterCap(TOOL_EXEC, 'Execute a shell command (stub)', TOwnedJson(B.ToString), pcExec, seProcess, @ToolExec, ExecCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('prompt'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('prompt'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_RUN_AGENT, 'Start a subagent that runs an independent task; the result is returned as tool output', TOwnedJson(B.ToString), pcRead, seProcess, @ToolRunAgentStub, AgentCap) then Result := False;
+  B := JsonBuilder(512);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('items'); B.BeginObject; B.Key('type'); B.Str('array'); B.Key('items'); B.BeginObject;
+  B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('content'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('status'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('content'); B.EndArray; B.EndObject; B.EndObject; B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('items'); B.EndArray; B.EndObject;
+  TodoCap := DefaultToolCapabilities; TodoCap.Parallel := False; TodoCap.IsReadOnly := False; TodoCap.Idempotent := True; TodoCap.NeedsConfirm := False;
+  if not AReg.RegisterCap(TOOL_TODO, 'Maintain the explicit task checklist (full replacement of the previous list). items: [{content, status}] with status one of pending|in_progress|completed|cancelled (default pending). Call this to break work into visible steps; the UI shows the checklist with progress.', TOwnedJson(B.ToString), pcPure, seSessionMeta, @ToolTodo, TodoCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('content'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('content'); B.EndArray; B.EndObject;
+  PlanCap := DefaultToolCapabilities; PlanCap.Parallel := False; PlanCap.IsReadOnly := False; PlanCap.Idempotent := True; PlanCap.NeedsConfirm := False;
+  if not AReg.RegisterCap(TOOL_PLAN, 'Submit the current implementation plan as a single text block (full replacement of the previous plan). The UI shows the latest plan while you work; call it again to revise.', TOwnedJson(B.ToString), pcPure, seSessionMeta, @ToolPlan, PlanCap) then Result := False;
 end;
 
 { ── 输出截断（S4） ───────────────────────────────────────────────────────── }
