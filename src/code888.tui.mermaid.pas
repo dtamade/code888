@@ -2755,7 +2755,13 @@ begin
         if G.Nodes[I].H < 5 then
           G.Nodes[I].H := 5;
         if G.Edges[E].Caption <> '' then
+        begin
+          LCapW := Integer(StringDisplayWidth(TruncateToWidth(
+            G.Edges[E].Caption, kMermaidLabelWidth)));
+          if LCapW + 2 > LLabExt[I] then
+            LLabExt[I] := LCapW + 2;   { K117 二阶段：LR 侧环标签宽度自适应，复用 self_label_w 列扩 }
           G.Nodes[I].SelfLabExt := 1;   { 刀 52：盒下标签行组框底扩 }
+        end;
       end
       else
       begin
