@@ -12,12 +12,12 @@ tui.DiffInto.single-dirty:50
 tui.DiffInto.idle-zero:1000
 tui.DiffInto.full-change:500
 tui.Buffer.SetString.full:280
-tui.Scrollback.viewport-100k:1100
+tui.Scrollback.viewport-100k:900
 tui.Render.stream-append:5000
 tui.Scrollback.append-throughput:-5
 tui.AnsiBackend.DrawPatches.full:1000
 tui.AnsiParse.throughput:200000
-tui.StatusStripEscapes.throughput:100
+tui.StatusStripEscapes.throughput:50
 protocol.MakeTextMessage:200
 runtime.RunTurn.FoldStreamDeltas:5000
 git.DiffEx.two-file:20000
