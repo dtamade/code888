@@ -911,6 +911,35 @@ begin
   end;
 end;
 
+{ K126：WrapWidth 0/负值 fail-closed → 回落默认宽度 100（稳定性：外层
+  resize 0 列或异常宽度不污染模型；视图正确回落且 WrapWidth 读值
+  不为 0）。驱动 shipped 纯逻辑 SetWrapWidth/WrapWidth/RowCount。 }
+procedure TestWrapZeroFallback;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, '一二三四五六七八九十一二三四五六七八九十');
+  M := TScrollbackModel.Create(Snap);
+  try
+    CheckEqual(100, M.WrapWidth, 'default 100');
+    CheckEqual(1, M.BlockAt(0).RowCount, 'default 1 row');
+    M.SetWrapWidth(0);
+    CheckEqual(100, M.WrapWidth, '0 clamp to 100');
+    CheckEqual(1, M.BlockAt(0).RowCount, '0 fallback still 1 row');
+    M.SetWrapWidth(-5);
+    CheckEqual(100, M.WrapWidth, 'negative clamp to 100');
+    CheckEqual(1, M.BlockAt(0).RowCount, 'negative still 1 row');
+    M.SetWrapWidth(10);
+    CheckEqual(10, M.WrapWidth, 'normal 10 keeps');
+    CheckEqual(4, M.BlockAt(0).RowCount, '10 -> 4 rows');
+    M.SetWrapWidth(10);
+    CheckEqual(10, M.WrapWidth, 'idempotent no recompute');
+  finally
+    M.Free;
+  end;
+end;
+
 { K66 流式尾块：SetStreamTail(AThink, AText) 非空 → 重投影追加"进行中
   assistant 块"——thinking 段 Title='thinking' 行在前、空行分隔、答案行
   '▌' 光标缀尾；增长同块替换；清空 → 恢复基线 }
@@ -1006,6 +1035,7 @@ begin
   T.Test('think fold header (k68)', @TestThinkFoldHeader);
   T.Test('think fold no duration (k68)', @TestThinkFoldNoDuration);
   T.Test('k73 interleaved think blocks', @TestK73InterleavedThinkBlocks);
+  T.Test('wrap zero fallback (K126)', @TestWrapZeroFallback);
 
   if not T.Run then
     Halt(1);

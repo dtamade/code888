@@ -889,6 +889,8 @@ end;
 
 procedure TScrollbackModel.SetWrapWidth(AWidth: Integer);
 begin
+  if AWidth <= 0 then
+    AWidth := kDefaultWrapWidth;
   if AWidth = FWrapWidth then
     Exit;
   FWrapWidth := AWidth;
