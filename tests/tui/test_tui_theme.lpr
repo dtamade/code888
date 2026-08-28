@@ -7,6 +7,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.tui.color,
   nextpas.core.tui.style,
+  code888.tui.syntax,
   code888.tui.theme;
 
 var
@@ -94,6 +95,17 @@ begin
   CheckTrue(Pos('link', LowerCase(ThemeValidate(Bad))) > 0, 'link msg mentions link');
 end;
 
+{ K129：SyntaxPalette[tkOperator] 与 Bg 对比度 <3.0 → 校验报错（运算符符号可读性，WCAG 最低阈） }
+procedure TestThemeValidateOperator;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkOperator] := Bad.Bg; { operator 与 bg 同色 → 不可读 }
+  CheckTrue(ThemeValidate(Bad) <> '', 'operator not readable caught');
+  CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'operator msg mentions operator');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -116,6 +128,7 @@ begin
   T.Test('theme validate ok (M13 S1)', @TestThemeValidateOk);
   T.Test('theme validate catches (M13 S1)', @TestThemeValidateCatches);
   T.Test('theme link readable (K128)', @TestThemeValidateLink);
+  T.Test('theme operator readable (K129)', @TestThemeValidateOperator);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
