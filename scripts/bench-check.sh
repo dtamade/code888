@@ -11,7 +11,7 @@ THR="
 tui.DiffInto.single-dirty:50
 tui.DiffInto.idle-zero:1000
 tui.DiffInto.full-change:500
-tui.Buffer.SetString.full:1000
+tui.Buffer.SetString.full:500
 tui.Scrollback.viewport-100k:2000
 tui.Render.stream-append:5000
 tui.Scrollback.append-throughput:-5
