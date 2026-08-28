@@ -46,7 +46,8 @@ uses
   code888.tui.app,      { 刀 40：ParseStatusLineMode/ParseStatusLineItems }
   code888.tui.session,
   code888.tui.runtimeport,
-  code888.tui.loop;
+  code888.tui.loop,
+  code888.tui.terminal;
 
 { 门测注入的回调类型签名（implementation 定义，interface 用别名声明） }
 function ConfirmTrustedProfile(const AProfile: TPermissionProfile;
@@ -79,6 +80,7 @@ var
   LN, LI: Integer;
   LCmd: string;
   LRefresh: Int64;
+  Guard: TTuiTerminalGuard;
 
   { K93：候选根追加（去重交给 TProjectRegistry 构建期） }
   procedure AddRoot(const R: string);
@@ -91,8 +93,11 @@ var
   end;
 
 begin
-  Th := TuiThemeBuild(AThemeId);
-  Sess := TuiSession.Create(Th);
+  Guard := Default(TTuiTerminalGuard);
+  Guard.Enter;
+  try
+    Th := TuiThemeBuild(AThemeId);
+    Sess := TuiSession.Create(Th);
   { 刀 38：config `render_mermaid`（auto/on/off）→ TUI 初始设置——
     须在首次快照投影（loop OnInit → PollSnapshot）前注入，启动即生效 }
   if ACfg <> nil then
@@ -176,12 +181,15 @@ begin
       Lp.Free;
     end;
   finally
-    Br.Free;
-    Sess.Free;
+      Br.Free;
+      Sess.Free;
+    end;
+    { config 消费完毕（TRuntimeBridge 各 NewBound 已读）；cli 移交后不再持有 }
+    ACfg.Free;
+    Result := 0;
+  finally
+    Guard.Leave;
   end;
-  { config 消费完毕（TRuntimeBridge 各 NewBound 已读）；cli 移交后不再持有 }
-  ACfg.Free;
-  Result := 0;
 end;
 
 end.
