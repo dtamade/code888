@@ -74,7 +74,7 @@ code888: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr
 
 # Phase 1 门测子集 — nextpas.core.test (TTestSuite + Check*)
-test-phase1: dirs check-core
+test-phase1: dirs check-core code888
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_phase1 $(TEST_DIR)/test_phase1.lpr
 	$(BIN_DIR)/test_phase1
 
