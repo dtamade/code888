@@ -117,6 +117,17 @@ begin
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'text msg mentions text');
 end;
 
+{ K131：Popup.Text 与 Popup.Background 对比度 <3.0 → 校验报错（弹窗可读性，WCAG 最低阈） }
+procedure TestThemeValidatePopup;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Popup.Text := Bad.Popup.Background; { popup text 与背景同色 → 不可读 }
+  CheckTrue(ThemeValidate(Bad) <> '', 'popup not readable caught');
+  CheckTrue(Pos('popup', LowerCase(ThemeValidate(Bad))) > 0, 'popup msg mentions popup');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -141,6 +152,7 @@ begin
   T.Test('theme link readable (K128)', @TestThemeValidateLink);
   T.Test('theme operator readable (K129)', @TestThemeValidateOperator);
   T.Test('theme text readable (K130)', @TestThemeValidateText);
+  T.Test('theme popup readable (K131)', @TestThemeValidatePopup);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
