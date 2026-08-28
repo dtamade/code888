@@ -35,6 +35,8 @@ implementation
 function TuiUcsToUtf8(ACp: LongWord): string;
 begin
   Result := '';
+  if ACp > $10FFFF then
+    Exit('?');
   if ACp < $80 then
     Result := Chr(ACp)
   else if ACp < $800 then

@@ -11,6 +11,17 @@ begin
   CheckTrue(Length(S)=4, '4byte');
 end;
 
+procedure TestUcsBeyondMax;
+var S: string;
+begin
+  S := TuiUcsToUtf8($110000);
+  CheckTrue(S = '?', '>10FFFF -> ? fail-closed');
+  S := TuiUcsToUtf8($1FFFFF);
+  CheckTrue(S = '?', 'large cp -> ?');
+  S := TuiUcsToUtf8($10FFFF);
+  CheckTrue(Length(S)=4, '10FFFF valid 4byte');
+end;
+
 procedure TestMapUnknown;
 var K: TKeyEvent; M: TTuiInputMap;
 begin
@@ -34,6 +45,7 @@ var Suite: TTestSuite;
 begin
   Suite := TTestSuite.Create('tui-input-fail-closed');
   Suite.Test('UcsSurrogate', @TestUcsSurrogate);
+  Suite.Test('UcsBeyondMax', @TestUcsBeyondMax);
   Suite.Test('MapUnknown', @TestMapUnknown);
   Suite.Test('IncompleteCtrl', @TestIncompleteCtrl);
   if not Suite.Run then Halt(1);

@@ -176,6 +176,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_loop
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
 	$(BIN_DIR)/test_statusproc
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_input tests/tui/test_input.lpr
+	$(BIN_DIR)/test_input
 
 test-statusproc: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
