@@ -354,6 +354,17 @@ begin
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'kw vs comment msg mentions keyword');
 end;
 
+{ K152：SyntaxPalette[tkString] vs SyntaxPalette[tkComment] 对比度 <2.5 → 校验报错（字符串与注释可区分，SyntaxPalette 可辨识） }
+procedure TestThemeValidateSyntaxStrVsComment;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkComment];
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax str vs comment caught');
+  CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'str vs comment msg mentions string');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -399,6 +410,7 @@ begin
   T.Test('theme thumb vs scrollbar (K149)', @TestThemeValidateThumbVsScrollbar);
   T.Test('theme text vs soft (K150)', @TestThemeValidateTextVsSoft);
   T.Test('theme syntax kw vs comment (K151)', @TestThemeValidateSyntaxKwVsComment);
+  T.Test('theme syntax str vs comment (K152)', @TestThemeValidateSyntaxStrVsComment);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
