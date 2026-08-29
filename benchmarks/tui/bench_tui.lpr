@@ -17,6 +17,7 @@ uses
   nextpas.core.bench,
   nextpas.core.bench.base,
   nextpas.core.time.base,
+  nextpas.core.text.builder,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.backend.ansi,
@@ -218,11 +219,12 @@ begin
   ACtx.SetBytes(System.Length(GAnsiDirty));
 end;
 
-{ 构建 10 万行会话快照（1000 行段 × 100，避免 O(n²) 拼接） }
+{ 构建 10 万行会话快照（1000 行段 × 100，IStringBuilder 摊还 O(1) 追加，消 O(n²)） }
 procedure BuildHugeSnapshot(var ASnap: TSessionSnapshot);
 var
   I: Integer;
-  LSeg, LFull: string;
+  LSeg: string;
+  B: IStringBuilder;
 begin
   ASnap := Default(TSessionSnapshot);
   SetLength(ASnap.Messages, 1);
@@ -230,13 +232,18 @@ begin
   ASnap.Messages[0].Role := mrAssistant;
   SetLength(ASnap.Messages[0].Parts, 1);
   ASnap.Messages[0].Parts[0].Kind := pkText;
-  LSeg := '';
+  B := MakeStringBuilder(30000);
   for I := 1 to 1000 do
-    LSeg := LSeg + 'streamed output line ' + IntToStr(I) + #10;
-  LFull := '';
+  begin
+    B.AppendStr('streamed output line ');
+    B.AppendInt(I);
+    B.AppendStr(#10);
+  end;
+  LSeg := B.ToString;
+  B := MakeStringBuilder(System.Length(LSeg) * 100 + 16);
   for I := 1 to 100 do
-    LFull := LFull + LSeg;
-  ASnap.Messages[0].Parts[0].Text := LFull;
+    B.AppendStr(LSeg);
+  ASnap.Messages[0].Parts[0].Text := B.ToString;
 end;
 
 procedure BenchSetStringSingleCell(const ACtx: IBenchContext);

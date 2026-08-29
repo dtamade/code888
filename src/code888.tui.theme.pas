@@ -166,8 +166,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Dim;
-        Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
         Result.SyntaxPalette[tkComment]  := Result.Dim;
@@ -202,8 +200,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Dim;
-        Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
         Result.SyntaxPalette[tkComment]  := Result.Dim;
@@ -238,8 +234,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Dim;
-        Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
         Result.SyntaxPalette[tkComment]  := Result.Dim;
@@ -274,8 +268,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Dim;
-        Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
         Result.SyntaxPalette[tkComment]  := Result.Dim;
@@ -310,8 +302,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.Popup.Scrollbar      := Result.Dim;
-        Result.Popup.ScrollbarThumb := Result.Primary;
         Result.SyntaxPalette[tkKeyword]  := Result.Primary;
         Result.SyntaxPalette[tkString]   := Result.Ok;
         Result.SyntaxPalette[tkComment]  := Result.Dim;
@@ -321,6 +311,9 @@ begin
         Result.SyntaxPalette[tkText]     := Result.Text;
       end;
   end;
+  { Popup 滚动条复用：5 主题统一 Dim/Primary（DRY，新增 hue 零遗漏） }
+  Result.Popup.Scrollbar := Result.Dim;
+  Result.Popup.ScrollbarThumb := Result.Primary;
 end;
 
 function ThemeStyleText(const T: TTuiTheme): TStyle;

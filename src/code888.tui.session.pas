@@ -3759,7 +3759,8 @@ begin
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
         ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl LCur.Y);
+        if LCur.Y < 64 then
+          ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl LCur.Y);
       end;
     end;
   end
@@ -3783,7 +3784,8 @@ begin
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
         ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl LCur.Y);
+        if LCur.Y < 64 then
+          ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl LCur.Y);
       end;
     end;
   end;
