@@ -197,6 +197,17 @@ begin
   CheckTrue(Pos('err', LowerCase(ThemeValidate(Bad))) > 0, 'err msg mentions err');
 end;
 
+{ K138：Info vs Bg 对比度 <3.0 → 校验报错（语义信息色可读，WCAG 最低阈） }
+procedure TestThemeValidateInfoReadable;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Info := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'info not readable caught');
+  CheckTrue(Pos('info', LowerCase(ThemeValidate(Bad))) > 0, 'info msg mentions info');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -228,6 +239,7 @@ begin
   T.Test('theme semantic ok readable (K135)', @TestThemeValidateOkReadable);
   T.Test('theme semantic warn readable (K136)', @TestThemeValidateWarnReadable);
   T.Test('theme semantic err readable (K137)', @TestThemeValidateErrReadable);
+  T.Test('theme semantic info readable (K138)', @TestThemeValidateInfoReadable);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
