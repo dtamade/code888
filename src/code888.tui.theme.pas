@@ -420,6 +420,8 @@ begin
     Result := Result + 'selection lift <1.5%; ';
   if RelativeLuminance(T.Disabled) - RelativeLuminance(T.Bg) < 0.01 then
     Result := Result + 'disabled lift <1%; ';
+  if RelativeLuminance(T.Bg) - RelativeLuminance(T.Popup.Background) < 0.003 then
+    Result := Result + 'popup background lift <0.3%; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';

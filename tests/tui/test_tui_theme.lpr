@@ -310,6 +310,17 @@ begin
   CheckTrue(Pos('disabled', LowerCase(ThemeValidate(Bad))) > 0, 'disabled msg mentions disabled');
 end;
 
+{ K148：Popup.Background vs Bg 亮度差 <0.003 → 校验报错（弹窗底悬浮可辨识，WORKBENCH 弹窗阈） }
+procedure TestThemeValidatePopupBgLift;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Popup.Background := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'popup bg lift caught');
+  CheckTrue(Pos('popup', LowerCase(ThemeValidate(Bad))) > 0, 'popup bg msg mentions popup');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -351,6 +362,7 @@ begin
   T.Test('theme hover lift (K145)', @TestThemeValidateHoverLift);
   T.Test('theme selection lift (K146)', @TestThemeValidateSelectionLift);
   T.Test('theme disabled lift (K147)', @TestThemeValidateDisabledLift);
+  T.Test('theme popup background lift (K148)', @TestThemeValidatePopupBgLift);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
