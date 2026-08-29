@@ -99,6 +99,42 @@ begin
   Result := RgbColor(R, G, B);
 end;
 
+{ 共享语义色常量（复用度：三主题共用 Warn/Err 减少重复） }
+const
+  kSharedWarnRgb: array[0..2] of Byte = ($F7, $CA, $75);
+  kSharedErrRgb: array[0..2] of Byte = ($F7, $7D, $7D);
+  kSharedOkRgb: array[0..2] of Byte = ($8A, $E6, $9A);
+
+function SharedWarn: TColor; inline;
+begin
+  Result := Rgb01(kSharedWarnRgb[0], kSharedWarnRgb[1], kSharedWarnRgb[2]);
+end;
+
+function SharedErr: TColor; inline;
+begin
+  Result := Rgb01(kSharedErrRgb[0], kSharedErrRgb[1], kSharedErrRgb[2]);
+end;
+
+function SharedOk: TColor; inline;
+begin
+  Result := Rgb01(kSharedOkRgb[0], kSharedOkRgb[1], kSharedOkRgb[2]);
+end;
+
+{ Lift 等距 helper：基于 Bg 亮度等距生成 Hover/Selection（五主题共享对比阶，高级感） }
+function Lifted(const Bg: TColor; DeltaByte: Byte): TColor; inline;
+var
+  R, G, B: Byte;
+begin
+  R := Bg.R;
+  G := Bg.G;
+  B := Bg.B;
+  { 等距提亮：每通道 +Delta，clamp 255，保证 RelativeLuminance 差值等距 }
+  if R <= 255 - DeltaByte then Inc(R, DeltaByte) else R := 255;
+  if G <= 255 - DeltaByte then Inc(G, DeltaByte) else G := 255;
+  if B <= 255 - DeltaByte then Inc(B, DeltaByte) else B := 255;
+  Result := Rgb01(R, G, B);
+end;
+
 function TuiThemeBuild(AId: TTuiThemeId): TTuiTheme;
 begin
   Result := Default(TTuiTheme);
@@ -111,9 +147,9 @@ begin
         Result.Text         := Rgb01($E6, $E1, $F5);
         Result.Soft         := Rgb01($B2, $AD, $CC);   { 提亮 0.008 → 余量≥1.10 }
         Result.Accent       := Rgb01($FF, $79, $C6);   { 品红粉，区别于 Primary }
-        Result.Ok           := Rgb01($8A, $E6, $9A);   { 提亮 +0.012 → string-number余量 }
-        Result.Warn         := Rgb01($F7, $CA, $75);   { 提亮 → 语义互区分余量 }
-        Result.Err          := Rgb01($F7, $7D, $7D);
+        Result.Ok           := SharedOk;   { 复用：提亮 +0.012 → string-number余量 }
+        Result.Warn         := SharedWarn; { 复用：提亮 → 语义互区分余量 }
+        Result.Err          := SharedErr;
         Result.Info         := Rgb01($4E, $B6, $E6);   { 加深 0.01 → type-operator余量 }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($5E, $5A, $72);
@@ -146,10 +182,10 @@ begin
         Result.Bg           := Rgb01($1A, $1D, $23);
         Result.Text         := Rgb01($E2, $E8, $F0);
         Result.Soft         := Rgb01($A8, $B8, $C8);   { 提亮 → operator余量 }
-        Result.Accent       := Rgb01($FF, $79, $C6);   { 品红，区别于 Primary： pri-acc 1.12 }
-        Result.Ok           := Rgb01($8A, $E8, $9A);   { 提亮 }
-        Result.Warn         := Rgb01($F7, $CA, $75);
-        Result.Err          := Rgb01($F7, $7D, $7D);
+        Result.Accent       := Rgb01($FF, $79, $C6);   { 品红，区别于 Primary： pri-acc 1.12 复用 }
+        Result.Ok           := SharedOk;   { 复用 }
+        Result.Warn         := SharedWarn; { 复用 }
+        Result.Err          := SharedErr;  { 复用 }
         Result.Info         := Rgb01($4A, $B4, $E6);   { 加深 }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($56, $5F, $6E);
@@ -183,9 +219,9 @@ begin
         Result.Text         := Rgb01($F2, $E7, $D8);
         Result.Soft         := Rgb01($CC, $BE, $B0);   { 提亮 }
         Result.Accent       := Rgb01($7D, $D3, $FC);   { 蓝，区别于 Primary }
-        Result.Ok           := Rgb01($8A, $E8, $9A);
-        Result.Warn         := Rgb01($F7, $CA, $75);
-        Result.Err          := Rgb01($F7, $7D, $7D);
+        Result.Ok           := SharedOk;   { 复用 }
+        Result.Warn         := SharedWarn; { 复用 }
+        Result.Err          := SharedErr;  { 复用 }
         Result.Info         := Rgb01($4E, $B6, $E6);
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($68, $5C, $4C);
@@ -365,10 +401,11 @@ const
 function ThemeValidate(const T: TTuiTheme): string;
 begin
   Result := '';
-  { Surface 对比度预留 ≥ +0.025（相对 Bg）— hard }
+  { Surface/RowFocus 基础阈（ThemeValidate 0.025/0.045 hard）与 Workbench 阈（0.060/0.030 hard）双轨：前者保最小面板可见，后者保工作台 6%/3% 分隔 }
+  { Surface 对比度预留 ≥ +0.025（相对 Bg）— hard（基础） }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) + kEps < 0.025 then
     Result := Result + 'surface contrast too low; ';
-  { RowFocus 对比度预留 ≥ +0.045 — hard }
+  { RowFocus 对比度预留 ≥ +0.045 — hard（基础） }
   if RelativeLuminance(T.RowFocus) - RelativeLuminance(T.Bg) + kEps < 0.045 then
     Result := Result + 'row-focus contrast too low; ';
   { Dim 与 Bg 对比度 ≥ 3.0（标签可读）— hard }
