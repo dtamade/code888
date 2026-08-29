@@ -178,6 +178,10 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_statusproc
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_input tests/tui/test_input.lpr
 	$(BIN_DIR)/test_input
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_runner tests/tui/test_runner.lpr
+	$(BIN_DIR)/test_runner
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr
+	$(BIN_DIR)/test_terminal
 
 test-statusproc: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
@@ -186,6 +190,10 @@ test-statusproc: dirs check-core
 test-runner: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_runner tests/tui/test_runner.lpr
 	$(BIN_DIR)/test_runner
+
+test-terminal: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr
+	$(BIN_DIR)/test_terminal
 
 test-server: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
