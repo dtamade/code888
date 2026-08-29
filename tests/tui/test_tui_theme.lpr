@@ -277,6 +277,17 @@ begin
   CheckTrue(Pos('accent', LowerCase(ThemeValidate(Bad))) > 0, 'accent msg mentions accent');
 end;
 
+{ K145：Hover vs Bg 亮度提升 <0.02 → 校验报错（悬停背景可辨识，WORKBENCH 悬浮阈） }
+procedure TestThemeValidateHoverLift;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Hover := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'hover lift caught');
+  CheckTrue(Pos('hover', LowerCase(ThemeValidate(Bad))) > 0, 'hover msg mentions hover');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -315,6 +326,7 @@ begin
   T.Test('theme primary readable (K142)', @TestThemeValidatePrimaryReadable);
   T.Test('theme secondary readable (K143)', @TestThemeValidateSecondaryReadable);
   T.Test('theme accent readable (K144)', @TestThemeValidateAccentReadable);
+  T.Test('theme hover lift (K145)', @TestThemeValidateHoverLift);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
