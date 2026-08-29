@@ -83,6 +83,7 @@ type
     FTrustedSources: array of string;
     FToolGateEnabled: Boolean;
     FLastGateError: string;
+    FLastFireTick: array[THookType] of UInt64;
     function FindObserve(AType: THookType; AId: THookId): Integer;
     function FindGate(AType: THookType; AId: THookId): Integer;
     function Matches(const E: THookEntry; const AEv: TEvent): Boolean;
@@ -215,6 +216,7 @@ begin
   FToolGateEnabled := False;
   FillChar(FCallbacks, SizeOf(FCallbacks), 0);
   FillChar(FGateCallbacks, SizeOf(FGateCallbacks), 0);
+  FillChar(FLastFireTick, SizeOf(FLastFireTick), 0);
 end;
 
 function THookRegistry.FindObserve(AType: THookType; AId: THookId): Integer;
@@ -422,11 +424,16 @@ var
   F: THookFireResult;
   t0, t1: UInt64;
   LTimeoutMs: Int64;
+  NowTick: UInt64;
+  Throttled: Boolean;
 begin
   Result := hfrContinue;
   FLastGateError := '';
   Ctx.Event := AEv;
   Ctx.Session := ASession;
+  NowTick := GetTickCount64;
+  Throttled := (FLastFireTick[AType] <> 0) and (NowTick - FLastFireTick[AType] < 10);
+  FLastFireTick[AType] := NowTick;
 
   { 外部执行器路径（CONTRACT §3.2）：gate 有界等待 fail-closed、
     observe 投递即返 FIFO；matcher 匹配仍同步（纯内存）
@@ -455,6 +462,8 @@ begin
       if F = hfrStop then
         Exit(hfrStop);
     end;
+    if Throttled then
+      Exit; { 10ms 窗内 observe 限流，gate 已裁决 }
     ObsSnap := Copy(FCallbacks[AType], 0, Length(FCallbacks[AType]));
     for I := 0 to Length(ObsSnap) - 1 do
     begin
