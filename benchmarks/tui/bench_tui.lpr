@@ -373,7 +373,7 @@ begin
       .Add('tui.AnsiParse.throughput', @BenchAnsiParseThroughput)
       .Add('tui.AnsiParse.CSI-only', @BenchAnsiParseCSIOnly)
       .Add('tui.StatusStripEscapes.throughput', @BenchStatusStripEscapes)
-      .Add('tui.ThemeValidate.throughput', @BenchThemeValidate);
+      .Add('tui.ThemeValidate.throughput', @BenchThemeValidateThroughput);
     GResults := GSuite.Run;
     GResults := nil;
   finally
