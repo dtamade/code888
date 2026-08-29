@@ -266,6 +266,17 @@ begin
   CheckTrue(Pos('secondary', LowerCase(ThemeValidate(Bad))) > 0, 'secondary msg mentions secondary');
 end;
 
+{ K144：Accent vs Bg <3.0 → 校验报错（强调色可读，WCAG 最低阈） }
+procedure TestThemeValidateAccentReadable;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Accent := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'accent not readable caught');
+  CheckTrue(Pos('accent', LowerCase(ThemeValidate(Bad))) > 0, 'accent msg mentions accent');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -303,6 +314,7 @@ begin
   T.Test('theme popup thumb readable (K141)', @TestThemeValidatePopupScrollbarThumb);
   T.Test('theme primary readable (K142)', @TestThemeValidatePrimaryReadable);
   T.Test('theme secondary readable (K143)', @TestThemeValidateSecondaryReadable);
+  T.Test('theme accent readable (K144)', @TestThemeValidateAccentReadable);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then

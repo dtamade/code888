@@ -412,6 +412,8 @@ begin
     Result := Result + 'primary not readable; ';
   if ContrastRatio(T.Secondary, T.Bg) < 3.0 then
     Result := Result + 'secondary not readable; ';
+  if ContrastRatio(T.Accent, T.Bg) < 3.0 then
+    Result := Result + 'accent not readable; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
