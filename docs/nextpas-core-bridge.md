@@ -134,14 +134,14 @@ nextpas.core.*（无 agent 语义）
 | code888 模块 | 正式依赖的 nextpas.core | 限制 / 说明 |
 |--------------|-------------------------|-------------|
 | `protocol` | 可选基础类型（如 json 表示） | **禁止** fs/git/http 业务调用；纯数据 |
-| `runtime` | （经 workspace/provider/tools，不直连） | **禁止** 直接 `fs` / `git` / `http` / `tui`；只发命令 / 调 `TLLMProvider` |
-| `session` | **`fs` + `json`**（D19 落盘） | 不持有物理树；不 chdir；**禁止** `git` / `http` / 业务 chdir |
-| `workspace` | `git` | 编排 Command/Event；cwd 所有权在此域 |
+| `runtime` | **core.fs + core.git + core.process.sandbox + core.agent.resilience**（经 workspace 门面复用 git 原语，M7×D19 K97-K101） | 只发命令 / 调 `TLLMProvider`；不直连 `http` / `tui` |
+| `session` | **`fs` + `json` + `git`（WorkdirPatchText/ApplyPatch/CheckoutPaths）+ `sync` + `platform.env`**（D19 落盘 + K97-K101 随迁） | 不持有物理树；不 chdir；**禁止** `http` / 业务 chdir |
+| `workspace` | `git` + `hooks`（Fire htWorkspaceEvent，单向扇出） | 编排 Command/Event；cwd 所有权在此域 |
 | `workspace/git` | `git` | 结构化 Status/Diff/Commit；错误门面；不直链 libgit2 |
 | `workspace/worktree` | `git`（worktree 原语） | lifecycle + isolation/apply_mode 策略在 code888 |
 | `workspace/permission` | `core.json`（纯解析；无 IO） | 只看 class，不看工具名 |
 | `tools` | 经 workspace；必要时 `http` 等 | 语义能力；不直接 git/chdir |
-| `hooks` | 可选 `async` / 调度 | 不可阻塞主流程；经 protocol Event |
+| `hooks` | `core.thread` + `core.time` + `session`（只读 Session 引用）/ `config` | 不可阻塞主流程；经 protocol Event；10ms 固定窗口限流（外部执行器 observe） |
 | `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |
 | `provider` | `http`（含 HTTP/2） | **唯一**正式出站；密钥不由 provider 持久化 |
 | `tui` | `tui` | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；通用能力强制反哺 core.tui |
@@ -321,21 +321,21 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 - [ ] focused-gate 的 TC-DEP 是否覆盖「禁止绕过 core」？  
 - [ ] 若改了 core：是否在 **nextPas** 侧按 core 规范验证，而不是只在 code888 里「能编过」？  
 - [ ] 出站是否走 §4.1 语义通道（`TLLMProvider` / Tool / …），而非新建 code888 HttpClient？  
-- [ ] runtime/cli/tui **禁止** `uses nextpas.core.http`；session 落盘 **只** `fs+json`（无 http/git）？
+- [ ] runtime/cli/tui **禁止** `uses nextpas.core.http`；session 落盘 **fs+json+git（K97-K101）+sync**（无 http）？
 
 ### 7.1 TC-DEP「禁止绕过 core」交叉表（文档层）
 
 | 模块 | 禁止旁路（gate 锚点） |
 |------|------------------------|
 | protocol | 无 fs/git/http 业务（TC-DEP-001..002） |
-| runtime | 无 fs/git/**http**/tui 直连（TC-DEP-001..003；D18） |
-| session | 无 git/chdir；落盘 **只** core.fs+json（TC-DEP-001） |
+| runtime | 无 **http**/tui 直连（TC-DEP-001..003；D18）；**允许 fs/git/process.sandbox/agent.resilience**（K97-K101 经门面复用） |
+| session | 无 http/chdir；落盘 **fs+json+git（K97-K101）+sync**（TC-DEP-001） |
 | workspace 父 | 无 libgit2 直链（TC-DEP-001） |
 | workspace/git | **只** core.git（TC-DEP-001） |
 | workspace/worktree | 不直链 libgit2（TC-DEP-001） |
 | workspace/permission | 无 libgit2 / 无 IO（TC-DEP-002） |
 | tools | 无 chdir；Fetch 实现内 core.http（TC-DEP-001/004） |
-| hooks | 无 chdir/git（TC-DEP-001..002） |
+| hooks | 无 chdir/http；**允许 session 只读**（THookContext.Session，TC-DEP-001..002） |
 | config | 无 LLM HTTP；只 core.toml（TC-DEP-002） |
 | provider | 禁平台 HTTP 库；只 core.http（TC-DEP-005）；无公开 HttpClient |
 | tui | 强制 core.tui；无 core.http（TC-DEP-001/005） |

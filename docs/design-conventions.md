@@ -65,6 +65,15 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 | 对照仓 API 形状 vs **已冻结 CONTRACT/Dn** | **CONTRACT/Dn**（改决策须显式修订） |
 | 三家互斥 | **择优**并文档化理由；默认不「三家平均糊弄」 |
 
+### 0.4 TUI 高级感量化基准（旗舰）
+
+> 根基准，真源在 `tui/WORKBENCH.md §3.4` / `tui/CONTRACT.md §5` / `tui/PERFORMANCE.md §4.1`，本节为索引。
+
+- **5 hue**：`ttGrokNight / ttObsidian / ttAtelier / ttCatppuccinMocha / ttTokyoNight`（`code888.tui.theme.pas` 单源 `TuiThemeBuild`）
+- **双轨 lift**：`Surface-Bg ≥0.025`（基础）+ `Surface-Bg ≥0.060` / `Border-Surface ≥0.030` / `RowFocus-Bg ≥0.045`（WORKBENCH §3.3 克制原则：accent 只用于边框/激活标签/选中行/光标，不铺大色块）
+- **WCAG**：`Text 7:1 / Soft 4.5:1 / Popup 3:1 / SyntaxPalette 1.01-1.15` 等硬门槛，`ThemeValidate` 统一校验
+- **57 项矩阵**：`T02 1.005-1.02 warn ×8 + T03 1.03-1.10 hard ×3 + T04 1.03/1.06/1.15 hard+1.01-1.08 warn ×17 + T05 1.01-1.08 ×4 + WCAG hard ×24 + T10 吞吐 2000µs` = **56 对比度 + 1 吞吐 = 57**；实测 `make test_tui 56/56`（对比度）+ `bench tui.ThemeValidate.throughput ≤2000µs`（吞吐）即 57 全绿
+
 ## 1. 开发信条（已锁定）
 
 1. **旗舰标准**：关键路径按一流 agent 产品做设计，不降级成脚本壳。  
