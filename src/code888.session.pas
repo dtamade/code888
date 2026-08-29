@@ -396,6 +396,9 @@ function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string;
 
 implementation
 
+uses
+  nextpas.core.collections.hashmap.swiss.str;
+
 const
   { P4: 事件攒批 fsync 阈值——每 EventSyncBatch 条才落盘一次（Reduce fsync 频次） }
   EventSyncBatch = 64;
@@ -670,7 +673,9 @@ var
   Ext: IGitRepositoryExt;
   Opt: TGitStatusFilter;
   Sts: TGitStatusEntryArray;
-  I, J: Integer;
+  I: Integer;
+  LSet: specialize TSwissTableStr<Boolean>;
+  LIsTracked: Boolean;
 begin
   if ASnap.Patch = '' then
     Exit;
@@ -682,20 +687,30 @@ begin
   Repo := AMgr.OpenRepository(RepoRoot);
   Ext := Repo as IGitRepositoryExt;
   { d 守卫：触及路径在目标侧有任何未提交/未跟踪状态即拒——干净目标上
-    patch 冲突域消失，覆盖他人修改不可能发生；同时覆盖 UntrackedPaths 落位冲突 }
+    patch 冲突域消失，覆盖他人修改不可能发生；同时覆盖 UntrackedPaths 落位冲突
+    索引化：快照路径入 SwissTable O(M) 哈希，目标侧 Sts 逐条 O(1) 查，消 O(N·M) 双重循环 }
   FillChar(Opt, SizeOf(Opt), 0);
   Opt.IncludeUntracked := True;
   Sts := Repo.StatusEntries(Opt);
-  for I := 0 to System.Length(Sts) - 1 do
-  begin
-    for J := 0 to High(ASnap.TrackedPaths) do
-      if Sts[I].Path = ASnap.TrackedPaths[J] then
-        raise ESessionOpFailed.CreateEx(
-          'apply: destination dirty: ' + Sts[I].Path, 'apply-dirty');
-    for J := 0 to High(ASnap.UntrackedPaths) do
-      if Sts[I].Path = ASnap.UntrackedPaths[J] then
-        raise ESessionOpFailed.CreateEx(
-          'apply: destination dirty (untracked): ' + Sts[I].Path, 'apply-dirty');
+  LSet := specialize TSwissTableStr<Boolean>.Create(
+    System.Length(ASnap.TrackedPaths) + System.Length(ASnap.UntrackedPaths) + 16);
+  try
+    for I := 0 to System.Length(ASnap.TrackedPaths) - 1 do
+      LSet.Put(ASnap.TrackedPaths[I], True);
+    for I := 0 to System.Length(ASnap.UntrackedPaths) - 1 do
+      LSet.Put(ASnap.UntrackedPaths[I], False);
+    for I := 0 to System.Length(Sts) - 1 do
+      if LSet.TryGetValue(Sts[I].Path, LIsTracked) then
+      begin
+        if LIsTracked then
+          raise ESessionOpFailed.CreateEx(
+            'apply: destination dirty: ' + Sts[I].Path, 'apply-dirty')
+        else
+          raise ESessionOpFailed.CreateEx(
+            'apply: destination dirty (untracked): ' + Sts[I].Path, 'apply-dirty');
+      end;
+  finally
+    LSet.Free;
   end;
   try
     Ext.ApplyPatch(ASnap.Patch);

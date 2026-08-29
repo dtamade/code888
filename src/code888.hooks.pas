@@ -490,7 +490,7 @@ begin
       D := GateSnap[I].GateCb(Ctx);
     except
       D := hdBlock;
-      FLastGateError := 'failed (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ') timed out after ' + IntToStr(LTimeoutMs) + 'ms';
+      FLastGateError := 'gate exception (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
       Exit(hfrBlocked);
     end;
     t1 := GetTickCount64;
@@ -502,7 +502,7 @@ begin
     case D of
       hdBlock:
         begin
-          FLastGateError := 'timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
+          FLastGateError := 'blocked by gate: timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
           Exit(hfrBlocked);
         end;
       hdStop:
