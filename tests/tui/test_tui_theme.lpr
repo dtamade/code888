@@ -299,6 +299,17 @@ begin
   CheckTrue(Pos('selection', LowerCase(ThemeValidate(Bad))) > 0, 'selection msg mentions selection');
 end;
 
+{ K147：Disabled vs Bg 亮度提升 <0.01 → 校验报错（禁用态可辨识，WORKBENCH 禁用阈） }
+procedure TestThemeValidateDisabledLift;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Disabled := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'disabled lift caught');
+  CheckTrue(Pos('disabled', LowerCase(ThemeValidate(Bad))) > 0, 'disabled msg mentions disabled');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -339,6 +350,7 @@ begin
   T.Test('theme accent readable (K144)', @TestThemeValidateAccentReadable);
   T.Test('theme hover lift (K145)', @TestThemeValidateHoverLift);
   T.Test('theme selection lift (K146)', @TestThemeValidateSelectionLift);
+  T.Test('theme disabled lift (K147)', @TestThemeValidateDisabledLift);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
