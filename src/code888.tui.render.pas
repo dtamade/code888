@@ -365,6 +365,11 @@ var
     end;
     Inc(LPlaceCount);
   end;
+  procedure MarkDirty(AY: Integer); inline;
+  begin
+    if AY < 64 then
+      ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl AY);
+  end;
 
 begin
   if AHeight < 0 then
@@ -548,9 +553,7 @@ begin
         end;
         { 直写绕过 SetString → 手动标脏（core DiffInto 未脏行跳过；
           MarkRowDirty 是 private，走公开 DirtyRows 位图） }
-        if LImgPlaces[I].Top + LR < 64 then
-          ABuf.DirtyRows := ABuf.DirtyRows or
-            (QWord(1) shl (LImgPlaces[I].Top + LR));
+        MarkDirty(LImgPlaces[I].Top + LR);
       end;
     end
     else
