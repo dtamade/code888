@@ -515,6 +515,30 @@ begin
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs type msg mentions type');
 end;
 
+{ K166：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkOperator] 对比度 <1.02 → 校验报错（关键字与运算符可区分，SyntaxPalette 可辨识） }
+procedure TestThemeValidateSyntaxKeywordVsOperator;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkOperator];
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax keyword vs operator caught');
+  CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs operator msg mentions keyword');
+  CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs operator msg mentions operator');
+end;
+
+{ K167：SyntaxPalette[tkNumber] vs SyntaxPalette[tkText] 对比度 <1.13 → 校验报错（数字与普通文本可区分，SyntaxPalette 可辨识） }
+procedure TestThemeValidateSyntaxNumberVsText;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkNumber] := Bad.SyntaxPalette[tkText];
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax number vs text caught');
+  CheckTrue(Pos('number', LowerCase(ThemeValidate(Bad))) > 0, 'number vs text msg mentions number');
+  CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'number vs text msg mentions text');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -574,6 +598,8 @@ begin
   T.Test('theme syntax string vs operator (K163)', @TestThemeValidateSyntaxStringVsOperator);
   T.Test('theme syntax string vs type (K164)', @TestThemeValidateSyntaxStringVsType);
   T.Test('theme syntax keyword vs type (K165)', @TestThemeValidateSyntaxKeywordVsType);
+  T.Test('theme syntax keyword vs operator (K166)', @TestThemeValidateSyntaxKeywordVsOperator);
+  T.Test('theme syntax number vs text (K167)', @TestThemeValidateSyntaxNumberVsText);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
