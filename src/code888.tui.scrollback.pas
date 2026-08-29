@@ -1293,23 +1293,22 @@ begin
     FBlocks[LBlock].RowOffsets[0] := 0;
   end;
   LAdded := 0;
-  for I := 0 to System.Length(ALines) - 1 do
+  { 批量预分配：避免每行 SetLength 的 O(n) realloc 锯齿（与 SplitIntoLines 的 2× 策略对齐） }
+  if System.Length(ALines) > 0 then
   begin
-    System.SetLength(FBlocks[LBlock].Lines, System.Length(FBlocks[LBlock].Lines) + 1);
-    FBlocks[LBlock].Lines[System.Length(FBlocks[LBlock].Lines) - 1] := ALines[I];
-    { 已投影块（RawLines 非空）：追加行同步进投影源——重投影须见新 fence }
+    I := System.Length(FBlocks[LBlock].Lines);
+    System.SetLength(FBlocks[LBlock].Lines, I + System.Length(ALines));
     if System.Length(FBlocks[LBlock].RawLines) > 0 then
+      System.SetLength(FBlocks[LBlock].RawLines, I + System.Length(ALines));
+    System.SetLength(FBlocks[LBlock].LineHints, I + System.Length(ALines));
+    for I := 0 to System.Length(ALines) - 1 do
     begin
-      System.SetLength(FBlocks[LBlock].RawLines,
-        System.Length(FBlocks[LBlock].RawLines) + 1);
-      FBlocks[LBlock].RawLines[System.Length(FBlocks[LBlock].RawLines) - 1] :=
-        ALines[I];
+      FBlocks[LBlock].Lines[System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + I] := ALines[I];
+      if System.Length(FBlocks[LBlock].RawLines) > 0 then
+        FBlocks[LBlock].RawLines[System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + I] := ALines[I];
+      FBlocks[LBlock].LineHints[System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + I] := blhNormal;
+      Inc(LAdded, WrappedRowCount(ALines[I], FWrapWidth, False));
     end;
-    { 新行 hint 同步（appended 行默认可 wrap） }
-    System.SetLength(FBlocks[LBlock].LineHints, System.Length(FBlocks[LBlock].Lines));
-    FBlocks[LBlock].LineHints[System.Length(FBlocks[LBlock].LineHints) - 1] :=
-      blhNormal;
-    Inc(LAdded, WrappedRowCount(ALines[I], FWrapWidth, False));
   end;
   { mermaid 围栏闭合 → 投影替换（行数可变化）→ 全块重算 }
   if ApplyMermaidFences(FBlocks[LBlock], TuiShowMermaidAfford(FRenderMermaid),

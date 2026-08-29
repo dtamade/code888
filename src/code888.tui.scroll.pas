@@ -72,7 +72,7 @@ type
 
     { 渲染：track '░' + thumb '█'（槽位 rect；1 列宽） }
     procedure Render(ABuf: TBuffer; const ATrack: TRect;
-      const ARegion: TuiScrollRegion); overload;
+      const ARegion: TuiScrollRegion); overload; deprecated 'use Render(ATheme: TTuiTheme)';
     procedure Render(ABuf: TBuffer; const ATrack: TRect;
       const ARegion: TuiScrollRegion; const ATheme: TTuiTheme); overload;
   end;

@@ -70,6 +70,7 @@
 | **ThemeValidate吞吐（T10）** | **≤2000µs/op** | **394µs/op**（2000µs阈，余量5.07×） | — | **5.07×超** |
 
 > 阈来源：T10 2000µs = 实测394µs×5≈1970取整2000（PERFORMANCE§4.1 自适应，浮点µs取整防抖，bench-check按µs取整，gen-bench-thresholds校验余量≥1.20×）；手工阈关闸，生成器预警。
+> 备注：`provider.Fake.ChatCompletion.deltas` / `tui.DiffInto.multi-dirty10` / `tui.Buffer.SetString.single-cell` / `tui.Scrollback.viewport-10k` / `tui.AnsiParse.CSI-only` 为 **no-threshold 探针**（bench-check 显示 `(no-threshold)`，不设关闸；见 `scripts/bench-check.sh` L43 与 `gen-bench-thresholds.sh` 建议阈预警）。
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
 > 这是我们结构性优势的直接证据。

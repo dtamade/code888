@@ -594,6 +594,9 @@ begin
     Inc(N);
   end;
   LPatch := Ext.WorkdirPatchText('HEAD', Opt.Paths, True);
+  if System.Length(LPatch) > 10 * 1024 * 1024 then
+    raise ESessionOpFailed.CreateEx(
+      'capture: tracked patch too large (>10MB)', 'capture-too-large');
 
   { untracked：StatusEntries 列举（ignored 不入 filter），scope 手动过滤；
     逐文件字节直读构造 /dev/null 新增 hunk }

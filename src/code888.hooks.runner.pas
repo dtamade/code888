@@ -125,6 +125,9 @@ begin
     end;
     Exit;
   end;
+  { ANow 来自 GetTickCount64/1000 单调源；防墙钟回拨导致长饿死：若 ANow 远小于 FNextDue 则重置 due }
+  if (FNextDue <> 0) and (ANow + FIntervalSec < FNextDue) then
+    FNextDue := ANow;
   LShouldRun := FDirty or (ANow >= FNextDue);
   if not LShouldRun then
     Exit;
