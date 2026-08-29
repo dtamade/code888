@@ -376,6 +376,17 @@ begin
   CheckTrue(Pos('number', LowerCase(ThemeValidate(Bad))) > 0, 'number vs comment msg mentions number');
 end;
 
+{ K154：SyntaxPalette[tkType] vs SyntaxPalette[tkComment] 对比度 <2.0 → 校验报错（类型与注释可区分，SyntaxPalette 可辨识） }
+procedure TestThemeValidateSyntaxTypeVsComment;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkType] := Bad.SyntaxPalette[tkComment];
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax type vs comment caught');
+  CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'type vs comment msg mentions type');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -423,6 +434,7 @@ begin
   T.Test('theme syntax kw vs comment (K151)', @TestThemeValidateSyntaxKwVsComment);
   T.Test('theme syntax str vs comment (K152)', @TestThemeValidateSyntaxStrVsComment);
   T.Test('theme syntax number vs comment (K153)', @TestThemeValidateSyntaxNumberVsComment);
+  T.Test('theme syntax type vs comment (K154)', @TestThemeValidateSyntaxTypeVsComment);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
