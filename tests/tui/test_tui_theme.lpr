@@ -232,6 +232,18 @@ begin
   CheckTrue(Pos('selected', LowerCase(ThemeValidate(Bad))) > 0, 'popup selected msg mentions selected');
 end;
 
+{ K141：Popup.ScrollbarThumb vs Popup.Background <3.0 → 校验报错（弹窗滑块可辨识，WCAG 最低阈） }
+procedure TestThemeValidatePopupScrollbarThumb;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Popup.ScrollbarThumb := Bad.Popup.Background;
+  CheckTrue(ThemeValidate(Bad) <> '', 'popup thumb not readable caught');
+  CheckTrue(Pos('popup', LowerCase(ThemeValidate(Bad))) > 0, 'popup thumb msg mentions popup');
+  CheckTrue(Pos('thumb', LowerCase(ThemeValidate(Bad))) > 0, 'popup thumb msg mentions thumb');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -266,6 +278,7 @@ begin
   T.Test('theme semantic info readable (K138)', @TestThemeValidateInfoReadable);
   T.Test('theme popup button readable (K139)', @TestThemeValidatePopupButtonNormal);
   T.Test('theme popup selected button readable (K140)', @TestThemeValidatePopupButtonSelected);
+  T.Test('theme popup thumb readable (K141)', @TestThemeValidatePopupScrollbarThumb);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
