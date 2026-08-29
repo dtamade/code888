@@ -464,6 +464,8 @@ begin
     Result := Result + 'syntax string vs text too close; ';
   if ContrastRatio(T.Primary, T.Ok) < 1.02 then
     Result := Result + 'primary vs ok too close; ';
+  if ContrastRatio(T.Ok, T.Warn) < 1.02 then
+    Result := Result + 'ok vs warn too close; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
