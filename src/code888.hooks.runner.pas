@@ -1,6 +1,7 @@
 unit code888.hooks.runner;
 
 {$I nextpas.core.settings.inc}
+{$PUSH}{$HINTS OFF}{$NOTES OFF}
 
 interface
 
@@ -231,4 +232,5 @@ begin
   end;
 end;
 
+{$POP}
 end.

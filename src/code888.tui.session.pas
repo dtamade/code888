@@ -3735,6 +3735,11 @@ var
   LCell: TCell;
   LStyle: TStyle;
   LEditorArea: TRect;
+  procedure MarkDirty(AY: Integer); inline;
+  begin
+    if AY < 64 then
+      ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl AY);
+  end;
 begin
   RenderWorkbenchFrame(ABuf, ALayout);
   if WorkbenchActive(ALayout) then
@@ -3759,8 +3764,7 @@ begin
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
         ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        if LCur.Y < 64 then
-          ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl LCur.Y);
+        MarkDirty(LCur.Y);
       end;
     end;
   end
@@ -3784,8 +3788,7 @@ begin
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
         ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        if LCur.Y < 64 then
-          ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl LCur.Y);
+        MarkDirty(LCur.Y);
       end;
     end;
   end;

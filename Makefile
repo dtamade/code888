@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-tui
+	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-tui
 
 all: code888
 
@@ -147,9 +147,9 @@ test-tui: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_scroll tests/tui/test_scroll.lpr
 	$(BIN_DIR)/test_scroll
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_selection tests/tui/test_selection.lpr
+	$(BIN_DIR)/test_selection
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tree tests/tui/test_tree.lpr
 	$(BIN_DIR)/test_tree
-	$(BIN_DIR)/test_selection
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_session tests/tui/test_session.lpr
 	$(BIN_DIR)/test_tui_session
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_sel_session tests/tui/test_sel_session.lpr
