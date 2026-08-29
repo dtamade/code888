@@ -679,18 +679,22 @@ begin
         System.Length(AView.Text) - LByteCur), ABase);
 end;
 
-{ 目标 buffer 行当前文本是否与期望一致（换 buffer/外部改写时缓存自动失效） }
+{ 目标 buffer 行当前文本是否与期望一致（换 buffer/外部改写时缓存自动失效）—零分配路径：直比 Glyph.Len/Bytes，避免 CellGlyphAsString+Copy 的每字符临时串 }
 function TScrollbackRenderer.RowTextEquals(ABuf: TBuffer; ARow: Integer;
   const AText: string): Boolean;
 var
   LPos: Integer;
+  LCell: PCell;
 begin
   if ARow >= ABuf.Height then
     Exit(False);
-  Result := True;
   for LPos := 0 to System.Length(AText) - 1 do
-    if CellGlyphAsString(ABuf.CellAt(LPos, ARow)^) <> System.Copy(AText, LPos + 1, 1) then
+  begin
+    LCell := ABuf.CellAt(LPos, ARow);
+    if (LCell^.Glyph.Len <> 1) or (LCell^.Glyph.Bytes[0] <> Byte(AText[LPos + 1])) then
       Exit(False);
+  end;
+  Result := True;
 end;
 
 end.

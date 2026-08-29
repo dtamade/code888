@@ -139,6 +139,7 @@ nextpas.core.*（无 agent 语义）
 | `workspace` | `git` + `hooks`（Fire htWorkspaceEvent，单向扇出） | 编排 Command/Event；cwd 所有权在此域 |
 | `workspace/git` | `git` | 结构化 Status/Diff/Commit；错误门面；不直链 libgit2 |
 | `workspace/worktree` | `git`（worktree 原语） | lifecycle + isolation/apply_mode 策略在 code888 |
+| `workspace/restore` | `session`（只读） + `workspace` + `workspace/git` + `worktree.store`（只读） | M7×D19 恢复语义闭环：会话→工作树逻辑根重建（见 `workspace/restore/CONTRACT.md`） |
 | `workspace/permission` | `core.json`（纯解析；无 IO） | 只看 class，不看工具名 |
 | `tools` | 经 workspace；必要时 `http` 等 | 语义能力；不直接 git/chdir |
 | `hooks` | `core.thread` + `core.time` + `session`（只读 Session 引用）/ `config` | 不可阻塞主流程；经 protocol Event；10ms 固定窗口限流（外部执行器 observe） |
@@ -333,6 +334,7 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 | workspace 父 | 无 libgit2 直链（TC-DEP-001） |
 | workspace/git | **只** core.git（TC-DEP-001） |
 | workspace/worktree | 不直链 libgit2（TC-DEP-001） |
+| workspace/restore | 只读 `session`/`worktree.store`，不创建树（TC-DEP-001） |
 | workspace/permission | 无 libgit2 / 无 IO（TC-DEP-002） |
 | tools | 无 chdir；Fetch 实现内 core.http（TC-DEP-001/004） |
 | hooks | 无 chdir/http；**允许 session 只读**（THookContext.Session，TC-DEP-001..002） |
