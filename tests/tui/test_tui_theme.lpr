@@ -387,6 +387,17 @@ begin
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'type vs comment msg mentions type');
 end;
 
+{ K155：SyntaxPalette[tkOperator] vs SyntaxPalette[tkComment] 对比度 <2.0 → 校验报错（运算符与注释可区分，SyntaxPalette 可辨识） }
+procedure TestThemeValidateSyntaxOperatorVsComment;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkOperator] := Bad.SyntaxPalette[tkComment];
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax operator vs comment caught');
+  CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'operator vs comment msg mentions operator');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -435,6 +446,7 @@ begin
   T.Test('theme syntax str vs comment (K152)', @TestThemeValidateSyntaxStrVsComment);
   T.Test('theme syntax number vs comment (K153)', @TestThemeValidateSyntaxNumberVsComment);
   T.Test('theme syntax type vs comment (K154)', @TestThemeValidateSyntaxTypeVsComment);
+  T.Test('theme syntax operator vs comment (K155)', @TestThemeValidateSyntaxOperatorVsComment);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
