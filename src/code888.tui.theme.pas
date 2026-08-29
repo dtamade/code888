@@ -121,7 +121,7 @@ begin
         Result.Popup.Border := Result.Primary;
         Result.Popup.Title  := Result.Text;
         Result.Popup.Text   := Result.Text;
-        Result.Popup.ButtonNormal   := Rgb01($26, $24, $2F);
+        Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
@@ -157,7 +157,7 @@ begin
         Result.Popup.Border := Result.Primary;
         Result.Popup.Title  := Result.Text;
         Result.Popup.Text   := Result.Text;
-        Result.Popup.ButtonNormal   := Rgb01($23, $28, $33);
+        Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
@@ -193,7 +193,7 @@ begin
         Result.Popup.Border := Result.Primary;
         Result.Popup.Title  := Result.Text;
         Result.Popup.Text   := Result.Text;
-        Result.Popup.ButtonNormal   := Rgb01($2B, $25, $1D);
+        Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
@@ -229,7 +229,7 @@ begin
         Result.Popup.Border := Result.Primary;
         Result.Popup.Title  := Result.Text;
         Result.Popup.Text   := Result.Text;
-        Result.Popup.ButtonNormal   := Rgb01($31, $32, $44);
+        Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
@@ -265,7 +265,7 @@ begin
         Result.Popup.Border := Result.Primary;
         Result.Popup.Title  := Result.Text;
         Result.Popup.Text   := Result.Text;
-        Result.Popup.ButtonNormal   := Rgb01($2A, $2C, $3E);
+        Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
         Result.Popup.Scrollbar      := Result.Dim;
         Result.Popup.ScrollbarThumb := Result.Primary;
@@ -401,6 +401,9 @@ begin
     Result := Result + 'err not readable; ';
   if ContrastRatio(T.Info, T.Bg) < 3.0 then
     Result := Result + 'info not readable; ';
+  { 弹窗按钮可辨识：Popup.ButtonNormal vs Popup.Background ≥3.0（WCAG 最低阈） }
+  if ContrastRatio(T.Popup.ButtonNormal, T.Popup.Background) < 3.0 then
+    Result := Result + 'popup button not readable; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
