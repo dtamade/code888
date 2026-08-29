@@ -332,6 +332,17 @@ begin
   CheckTrue(Pos('thumb', LowerCase(ThemeValidate(Bad))) > 0, 'thumb msg mentions thumb');
 end;
 
+{ K150：Text vs Soft 对比度 <1.15 → 校验报错（主次文字可区分，WORKBENCH 文字层级） }
+procedure TestThemeValidateTextVsSoft;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Soft := Bad.Text;
+  CheckTrue(ThemeValidate(Bad) <> '', 'text vs soft caught');
+  CheckTrue(Pos('soft', LowerCase(ThemeValidate(Bad))) > 0, 'soft msg mentions soft');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -375,6 +386,7 @@ begin
   T.Test('theme disabled lift (K147)', @TestThemeValidateDisabledLift);
   T.Test('theme popup background lift (K148)', @TestThemeValidatePopupBgLift);
   T.Test('theme thumb vs scrollbar (K149)', @TestThemeValidateThumbVsScrollbar);
+  T.Test('theme text vs soft (K150)', @TestThemeValidateTextVsSoft);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
