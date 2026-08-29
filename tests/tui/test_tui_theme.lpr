@@ -255,6 +255,17 @@ begin
   CheckTrue(Pos('primary', LowerCase(ThemeValidate(Bad))) > 0, 'primary msg mentions primary');
 end;
 
+{ K143：Secondary vs Bg <3.0 → 校验报错（次强调色可读，WCAG 最低阈） }
+procedure TestThemeValidateSecondaryReadable;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Secondary := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'secondary not readable caught');
+  CheckTrue(Pos('secondary', LowerCase(ThemeValidate(Bad))) > 0, 'secondary msg mentions secondary');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -291,6 +302,7 @@ begin
   T.Test('theme popup selected button readable (K140)', @TestThemeValidatePopupButtonSelected);
   T.Test('theme popup thumb readable (K141)', @TestThemeValidatePopupScrollbarThumb);
   T.Test('theme primary readable (K142)', @TestThemeValidatePrimaryReadable);
+  T.Test('theme secondary readable (K143)', @TestThemeValidateSecondaryReadable);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
