@@ -587,6 +587,18 @@ begin
   CheckTrue(Pos('err', LowerCase(ThemeValidate(Bad))) > 0, 'warn vs err msg mentions err');
 end;
 
+{ K172：语义色 Info vs Warn 对比度 <1.16 → 校验报错（信息与警告语义可区分） }
+procedure TestThemeValidateInfoVsWarn;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Info := Bad.Warn;
+  CheckTrue(ThemeValidate(Bad) <> '', 'info vs warn caught');
+  CheckTrue(Pos('info', LowerCase(ThemeValidate(Bad))) > 0, 'info vs warn msg mentions info');
+  CheckTrue(Pos('warn', LowerCase(ThemeValidate(Bad))) > 0, 'info vs warn msg mentions warn');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -652,6 +664,7 @@ begin
   T.Test('theme semantic primary vs ok (K169)', @TestThemeValidatePrimaryVsOk);
   T.Test('theme semantic ok vs warn (K170)', @TestThemeValidateOkVsWarn);
   T.Test('theme semantic warn vs err (K171)', @TestThemeValidateWarnVsErr);
+  T.Test('theme semantic info vs warn (K172)', @TestThemeValidateInfoVsWarn);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then

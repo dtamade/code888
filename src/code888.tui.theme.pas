@@ -468,6 +468,8 @@ begin
     Result := Result + 'ok vs warn too close; ';
   if ContrastRatio(T.Warn, T.Err) < 1.32 then
     Result := Result + 'warn vs err too close; ';
+  if ContrastRatio(T.Info, T.Warn) < 1.16 then
+    Result := Result + 'info vs warn too close; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
