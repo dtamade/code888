@@ -250,6 +250,9 @@ begin
   try
     GSuite := TBenchSuite.Create('phase1');
     GSuite
+      .SetMinDuration(TDuration.FromMilliseconds(100))
+      .SetMinSamples(10)
+      .DisableMemoryTracking
       .Add('protocol.MakeTextMessage', @BenchMakeTextMessage)
       .Add('provider.Fake.ChatCompletion.deltas', @BenchFakeChatCompletion)
       .Add('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn)
