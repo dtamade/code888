@@ -321,6 +321,17 @@ begin
   CheckTrue(Pos('popup', LowerCase(ThemeValidate(Bad))) > 0, 'popup bg msg mentions popup');
 end;
 
+{ K149：Popup.ScrollbarThumb vs Popup.Scrollbar 对比度 <1.5 → 校验报错（滑块与轨道可区分，WCAG 最低阈） }
+procedure TestThemeValidateThumbVsScrollbar;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Popup.ScrollbarThumb := Bad.Popup.Scrollbar;
+  CheckTrue(ThemeValidate(Bad) <> '', 'thumb vs scrollbar caught');
+  CheckTrue(Pos('thumb', LowerCase(ThemeValidate(Bad))) > 0, 'thumb msg mentions thumb');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -363,6 +374,7 @@ begin
   T.Test('theme selection lift (K146)', @TestThemeValidateSelectionLift);
   T.Test('theme disabled lift (K147)', @TestThemeValidateDisabledLift);
   T.Test('theme popup background lift (K148)', @TestThemeValidatePopupBgLift);
+  T.Test('theme thumb vs scrollbar (K149)', @TestThemeValidateThumbVsScrollbar);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
