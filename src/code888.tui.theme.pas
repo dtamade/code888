@@ -401,9 +401,11 @@ begin
     Result := Result + 'err not readable; ';
   if ContrastRatio(T.Info, T.Bg) < 3.0 then
     Result := Result + 'info not readable; ';
-  { 弹窗按钮可辨识：Popup.ButtonNormal vs Popup.Background ≥3.0（WCAG 最低阈） }
+  { 弹窗按钮可辨识：Popup.ButtonNormal/Selected vs Popup.Background ≥3.0（WCAG 最低阈） }
   if ContrastRatio(T.Popup.ButtonNormal, T.Popup.Background) < 3.0 then
     Result := Result + 'popup button not readable; ';
+  if ContrastRatio(T.Popup.ButtonSelected, T.Popup.Background) < 3.0 then
+    Result := Result + 'popup selected not readable; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';

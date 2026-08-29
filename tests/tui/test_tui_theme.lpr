@@ -220,6 +220,18 @@ begin
   CheckTrue(Pos('button', LowerCase(ThemeValidate(Bad))) > 0, 'popup button msg mentions button');
 end;
 
+{ K140：Popup.ButtonSelected vs Popup.Background <3.0 → 校验报错（弹窗选中按钮可辨识，WCAG 最低阈） }
+procedure TestThemeValidatePopupButtonSelected;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Popup.ButtonSelected := Bad.Popup.Background;
+  CheckTrue(ThemeValidate(Bad) <> '', 'popup selected button not readable caught');
+  CheckTrue(Pos('popup', LowerCase(ThemeValidate(Bad))) > 0, 'popup selected msg mentions popup');
+  CheckTrue(Pos('selected', LowerCase(ThemeValidate(Bad))) > 0, 'popup selected msg mentions selected');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -253,6 +265,7 @@ begin
   T.Test('theme semantic err readable (K137)', @TestThemeValidateErrReadable);
   T.Test('theme semantic info readable (K138)', @TestThemeValidateInfoReadable);
   T.Test('theme popup button readable (K139)', @TestThemeValidatePopupButtonNormal);
+  T.Test('theme popup selected button readable (K140)', @TestThemeValidatePopupButtonSelected);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
