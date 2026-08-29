@@ -28,7 +28,8 @@ uses
   code888.tui.syntax,
   code888.tui.blockrender,
   code888.tui.img,
-  code888.tui.theme;
+  code888.tui.theme,
+  code888.tui.dirty;
 
 type
   { 按块 Kind 的样式表 + 行特征样式（VIEWS.md §2.2 diff/header/note） }
@@ -365,11 +366,6 @@ var
     end;
     Inc(LPlaceCount);
   end;
-  procedure MarkDirty(AY: Integer); inline;
-  begin
-    if AY < 64 then
-      ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl AY);
-  end;
 
 begin
   if AHeight < 0 then
@@ -553,7 +549,7 @@ begin
         end;
         { 直写绕过 SetString → 手动标脏（core DiffInto 未脏行跳过；
           MarkRowDirty 是 private，走公开 DirtyRows 位图） }
-        MarkDirty(LImgPlaces[I].Top + LR);
+        TuiMarkDirty(ABuf, LImgPlaces[I].Top + LR);
       end;
     end
     else

@@ -49,6 +49,7 @@ uses
   code888.tui.layout,
   code888.tui.scroll,
   code888.tui.tree,
+  code888.tui.dirty,
   code888.tui.complete,
   code888.tui.statusproc;
 
@@ -3735,11 +3736,6 @@ var
   LCell: TCell;
   LStyle: TStyle;
   LEditorArea: TRect;
-  procedure MarkDirty(AY: Integer); inline;
-  begin
-    if AY < 64 then
-      ABuf.DirtyRows := ABuf.DirtyRows or (QWord(1) shl AY);
-  end;
 begin
   RenderWorkbenchFrame(ABuf, ALayout);
   if WorkbenchActive(ALayout) then
@@ -3764,7 +3760,7 @@ begin
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
         ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        MarkDirty(LCur.Y);
+        TuiMarkDirty(ABuf, LCur.Y);
       end;
     end;
   end
@@ -3788,7 +3784,7 @@ begin
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
         ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        MarkDirty(LCur.Y);
+        TuiMarkDirty(ABuf, LCur.Y);
       end;
     end;
   end;
