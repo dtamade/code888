@@ -551,6 +551,18 @@ begin
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'string vs text msg mentions text');
 end;
 
+{ K169：语义色 Primary vs Ok 对比度 <1.02 → 校验报错（主强调与成功语义可区分） }
+procedure TestThemeValidatePrimaryVsOk;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Primary := Bad.Ok;
+  CheckTrue(ThemeValidate(Bad) <> '', 'primary vs ok caught');
+  CheckTrue(Pos('primary', LowerCase(ThemeValidate(Bad))) > 0, 'primary vs ok msg mentions primary');
+  CheckTrue(Pos('ok', LowerCase(ThemeValidate(Bad))) > 0, 'primary vs ok msg mentions ok');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -613,6 +625,7 @@ begin
   T.Test('theme syntax keyword vs operator (K166)', @TestThemeValidateSyntaxKeywordVsOperator);
   T.Test('theme syntax number vs text (K167)', @TestThemeValidateSyntaxNumberVsText);
   T.Test('theme syntax string vs text (K168)', @TestThemeValidateSyntaxStringVsText);
+  T.Test('theme semantic primary vs ok (K169)', @TestThemeValidatePrimaryVsOk);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
