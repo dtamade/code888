@@ -614,6 +614,9 @@ begin
     if IsFile(AbsP) then
     begin
       Bytes := ReadFile(AbsP);
+      if System.Length(Bytes) > 10 * 1024 * 1024 then
+        raise ESessionOpFailed.CreateEx(
+          'capture: untracked file too large (>10MB): ' + Rel, 'capture-too-large');
       if BytesContainNul(Bytes) then
         raise ESessionOpFailed.CreateEx(
           'capture: binary untracked file: ' + Rel, 'capture-binary');
@@ -622,7 +625,7 @@ begin
         '--- /dev/null' + #10 + '+++ b/' + Rel + #10;
       if System.Length(Bytes) > 0 then
       begin
-        { 按 LF 拆行逐行 '+' 前缀（AnsiString 下字节即字符） }
+        { 按 LF 拆行逐行 '+' 前缀（AnsiString 下字节即字符）；CRLF 时去尾 \r }
         N := 0;
         for J := 0 to System.Length(Bytes) - 1 do
           if Bytes[J] = 10 then
@@ -636,7 +639,11 @@ begin
           begin
             LPatch := LPatch + '+';
             for N := LStart to J - 1 do
+            begin
+              if (N = J - 1) and (Bytes[N] = 13) and (J < System.Length(Bytes)) and (Bytes[J] = 10) then
+                Continue; // CRLF -> strip \r
               LPatch := LPatch + Chr(Bytes[N]);
+            end;
             LPatch := LPatch + #10;
             LStart := J + 1;
           end;
@@ -672,15 +679,21 @@ begin
   Repo := AMgr.OpenRepository(RepoRoot);
   Ext := Repo as IGitRepositoryExt;
   { d 守卫：触及路径在目标侧有任何未提交/未跟踪状态即拒——干净目标上
-    patch 冲突域消失，覆盖他人修改不可能发生 }
+    patch 冲突域消失，覆盖他人修改不可能发生；同时覆盖 UntrackedPaths 落位冲突 }
   FillChar(Opt, SizeOf(Opt), 0);
   Opt.IncludeUntracked := True;
   Sts := Repo.StatusEntries(Opt);
   for I := 0 to System.Length(Sts) - 1 do
+  begin
     for J := 0 to High(ASnap.TrackedPaths) do
       if Sts[I].Path = ASnap.TrackedPaths[J] then
         raise ESessionOpFailed.CreateEx(
           'apply: destination dirty: ' + Sts[I].Path, 'apply-dirty');
+    for J := 0 to High(ASnap.UntrackedPaths) do
+      if Sts[I].Path = ASnap.UntrackedPaths[J] then
+        raise ESessionOpFailed.CreateEx(
+          'apply: destination dirty (untracked): ' + Sts[I].Path, 'apply-dirty');
+  end;
   try
     Ext.ApplyPatch(ASnap.Patch);
   except

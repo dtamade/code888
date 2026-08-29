@@ -216,26 +216,14 @@ begin
       if Assigned(Exec) then
         Exec(Default(T));
     except
+      { 单回调异常隔离：不影响后续调度与显示 }
     end;
     G := R.FMu.Lock;
     R.FBusy := False;
     R.FDisplayDirty := True;
     R.FDisplay := Default(T);
-    if R.FDirty then
-    begin
-      R.FBusy := True;
-      R.FDirty := False;
-      Exec := R.FExec;
-      G := nil;
-      try
-        if Assigned(Exec) then
-          Exec(Default(T));
-      except
-      end;
-      G := R.FMu.Lock;
-      R.FBusy := False;
-      R.FDisplayDirty := True;
-    end;
+    { 若执行期间又有 RequestRefresh 置 dirty，保留 dirty 供下一轮 Receive 正常调度，
+      避免同线程立即二次执行导致的自旋/活锁；下一轮循环经 ShouldRun 正常进入。 }
     G := nil;
   end;
 end;
