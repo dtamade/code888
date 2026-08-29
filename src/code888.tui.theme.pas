@@ -444,6 +444,8 @@ begin
     Result := Result + 'syntax keyword vs text too close; ';
   if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkNumber]) < 1.15 then
     Result := Result + 'syntax type vs number too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkOperator]) < 1.01 then
+    Result := Result + 'syntax type vs operator too close; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
