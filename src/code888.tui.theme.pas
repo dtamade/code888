@@ -426,6 +426,8 @@ begin
     Result := Result + 'popup thumb vs scrollbar too close; ';
   if ContrastRatio(T.Text, T.Soft) < 1.15 then
     Result := Result + 'text vs soft too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkComment]) < 2.0 then
+    Result := Result + 'syntax keyword vs comment too close; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';

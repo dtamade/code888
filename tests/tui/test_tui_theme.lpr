@@ -343,6 +343,17 @@ begin
   CheckTrue(Pos('soft', LowerCase(ThemeValidate(Bad))) > 0, 'soft msg mentions soft');
 end;
 
+{ K151：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkComment] 对比度 <2.0 → 校验报错（关键字与注释可区分，SyntaxPalette 可辨识） }
+procedure TestThemeValidateSyntaxKwVsComment;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkComment] := Bad.SyntaxPalette[tkKeyword];
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax kw vs comment caught');
+  CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'kw vs comment msg mentions keyword');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -387,6 +398,7 @@ begin
   T.Test('theme popup background lift (K148)', @TestThemeValidatePopupBgLift);
   T.Test('theme thumb vs scrollbar (K149)', @TestThemeValidateThumbVsScrollbar);
   T.Test('theme text vs soft (K150)', @TestThemeValidateTextVsSoft);
+  T.Test('theme syntax kw vs comment (K151)', @TestThemeValidateSyntaxKwVsComment);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
