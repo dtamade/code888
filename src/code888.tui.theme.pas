@@ -450,6 +450,8 @@ begin
     Result := Result + 'syntax string vs number too close; ';
   if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkText]) < 1.06 then
     Result := Result + 'syntax type vs text too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkOperator]) < 1.15 then
+    Result := Result + 'syntax string vs operator too close; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
