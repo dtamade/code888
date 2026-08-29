@@ -416,6 +416,8 @@ begin
     Result := Result + 'accent not readable; ';
   if RelativeLuminance(T.Hover) - RelativeLuminance(T.Bg) < 0.02 then
     Result := Result + 'hover lift <2%; ';
+  if RelativeLuminance(T.Selection) - RelativeLuminance(T.Bg) < 0.015 then
+    Result := Result + 'selection lift <1.5%; ';
   { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';

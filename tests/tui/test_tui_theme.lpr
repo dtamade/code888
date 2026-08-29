@@ -288,6 +288,17 @@ begin
   CheckTrue(Pos('hover', LowerCase(ThemeValidate(Bad))) > 0, 'hover msg mentions hover');
 end;
 
+{ K146：Selection vs Bg 亮度提升 <0.015 → 校验报错（选中背景可辨识，WORKBENCH 选中阈） }
+procedure TestThemeValidateSelectionLift;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Selection := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'selection lift caught');
+  CheckTrue(Pos('selection', LowerCase(ThemeValidate(Bad))) > 0, 'selection msg mentions selection');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -327,6 +338,7 @@ begin
   T.Test('theme secondary readable (K143)', @TestThemeValidateSecondaryReadable);
   T.Test('theme accent readable (K144)', @TestThemeValidateAccentReadable);
   T.Test('theme hover lift (K145)', @TestThemeValidateHoverLift);
+  T.Test('theme selection lift (K146)', @TestThemeValidateSelectionLift);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
