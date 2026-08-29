@@ -491,6 +491,18 @@ begin
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'string vs operator msg mentions operator');
 end;
 
+{ K164：SyntaxPalette[tkString] vs SyntaxPalette[tkType] 对比度 <1.04 → 校验报错（字符串与类型可区分，SyntaxPalette 可辨识） }
+procedure TestThemeValidateSyntaxStringVsType;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkType];
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax string vs type caught');
+  CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'string vs type msg mentions string');
+  CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'string vs type msg mentions type');
+end;
+
 { Style 构建器产出核心兼容样式 }
 procedure TestThemeStyles;
 var
@@ -548,6 +560,7 @@ begin
   T.Test('theme syntax string vs number (K161)', @TestThemeValidateSyntaxStringVsNumber);
   T.Test('theme syntax type vs text (K162)', @TestThemeValidateSyntaxTypeVsText);
   T.Test('theme syntax string vs operator (K163)', @TestThemeValidateSyntaxStringVsOperator);
+  T.Test('theme syntax string vs type (K164)', @TestThemeValidateSyntaxStringVsType);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
