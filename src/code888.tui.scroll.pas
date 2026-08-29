@@ -24,7 +24,8 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.style,
   nextpas.core.tui.color,
-  nextpas.core.tui.widget.scrollbar;
+  nextpas.core.tui.widget.scrollbar,
+  code888.tui.theme;
 
 type
   { 命中结果 re-export（调用方不直接 uses core widget） }
@@ -71,7 +72,9 @@ type
 
     { 渲染：track '░' + thumb '█'（槽位 rect；1 列宽） }
     procedure Render(ABuf: TBuffer; const ATrack: TRect;
-      const ARegion: TuiScrollRegion);
+      const ARegion: TuiScrollRegion); overload;
+    procedure Render(ABuf: TBuffer; const ATrack: TRect;
+      const ARegion: TuiScrollRegion; const ATheme: TTuiTheme); overload;
   end;
 
 implementation
@@ -152,6 +155,12 @@ end;
 
 procedure TuiScrollCtrl.Render(ABuf: TBuffer; const ATrack: TRect;
   const ARegion: TuiScrollRegion);
+begin
+  Render(ABuf, ATrack, ARegion, TuiThemeBuild(ttGrokNight));
+end;
+
+procedure TuiScrollCtrl.Render(ABuf: TBuffer; const ATrack: TRect;
+  const ARegion: TuiScrollRegion; const ATheme: TTuiTheme);
 var
   LTS, LTSz, I: Integer;
   LTrackStyle, LThumbStyle: TStyle;
@@ -162,8 +171,8 @@ begin
   LTSz := ThumbSize(ARegion, ATrack.Height);
   if (LTS < 0) or (LTS + LTSz > ATrack.Height) then
     Exit;
-  LTrackStyle := TStyle.Default.WithBg(IndexedColor(236));
-  LThumbStyle := TStyle.Default.WithBg(IndexedColor(245));
+  LTrackStyle := TStyle.Default.WithBg(ATheme.Popup.Scrollbar);
+  LThumbStyle := TStyle.Default.WithBg(ATheme.Popup.ScrollbarThumb);
   for I := 0 to ATrack.Height - 1 do
     if (I < LTS) or (I >= LTS + LTSz) then
       ABuf.SetString(ATrack.X, ATrack.Y + I, '░', LTrackStyle)

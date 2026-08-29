@@ -280,21 +280,6 @@ begin
 end;
 
 { T10 — ThemeValidate 吞吐（五主题循环 TuiThemeBuild+ThemeValidate纯函数，SetMinDuration100ms+SetMinSamples10+DisableMemoryTracking 单线程，防 core.thread/init 干扰） }
-procedure BenchThemeValidate(const ACtx: IBenchContext);
-var
-  Id: TTuiThemeId;
-  T: TTuiTheme;
-  S: string;
-begin
-  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
-  begin
-    T := TuiThemeBuild(Id);
-    S := ThemeValidate(T) + ThemeValidateWarn(T);
-    BenchBlackBoxInt64(Length(S));
-  end;
-  BenchBlackBoxInt64(Ord(High(TTuiThemeId)) + 1);
-end;
-
 procedure BenchThemeValidateThroughput(const ACtx: IBenchContext);
 var
   Id: TTuiThemeId;

@@ -120,7 +120,8 @@ begin
   Result := Rgb01(kSharedOkRgb[0], kSharedOkRgb[1], kSharedOkRgb[2]);
 end;
 
-{ Lift 等距 helper：基于 Bg 亮度等距生成 Hover/Selection（五主题共享对比阶，高级感） }
+{ Lift 等距 helper：基于 Bg 亮度等距生成 Hover/Selection（五主题共享对比阶，高级感）
+  当前五主题手工校色以贴 WCAG 最小值，预留等距原语供未来第 6 hue 复用。 }
 function Lifted(const Bg: TColor; DeltaByte: Byte): TColor; inline;
 var
   R, G, B: Byte;

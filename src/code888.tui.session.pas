@@ -4646,7 +4646,7 @@ begin
     LRegion.Total := LTotal;
     LRegion.Visible := L.Scrollback.Height;
     LRegion.Offset := ViewRow0(L.Scrollback.Height);
-    FScrollCtrl.Render(ABuf, LTrack, LRegion);
+    FScrollCtrl.Render(ABuf, LTrack, LRegion, FTheme);
   end;
   RenderSide(ABuf, L);
   RenderHint(ABuf, L);

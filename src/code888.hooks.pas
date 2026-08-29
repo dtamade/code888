@@ -433,7 +433,8 @@ begin
   Ctx.Session := ASession;
   NowTick := GetTickCount64;
   Throttled := (FLastFireTick[AType] <> 0) and (NowTick - FLastFireTick[AType] < 10);
-  FLastFireTick[AType] := NowTick;
+  if not Throttled then
+    FLastFireTick[AType] := NowTick;
 
   { 外部执行器路径（CONTRACT §3.2）：gate 有界等待 fail-closed、
     observe 投递即返 FIFO；matcher 匹配仍同步（纯内存）
