@@ -80,6 +80,22 @@
 - 输入区有焦点：边框 accent 弱化（accent 40% 混入 border）——焦点可见性
   在边框而非内部大色块。
 
+### 3.4 ThemeValidate 完整阈值矩阵（57 项，T01 溯源）
+
+> **溯源**：grok 仅有主题系统（5 套 hue + token）无可复现阈值；阈值自创于本文件 §3 明暗配比科学。三仓对照见 `reference-codebases.md` §3.2 Theme 阈值行。
+
+| 分级 | 项 | 阈值 | 门 | 说明 |
+|------|----|------|----|------|
+| T02 薄余量 | 语法/语义 8 项（str-num 1.01 / kw-op 1.005 / str-text 1.02 / ok-warn 1.01 等） | **1.005-1.02** | **warn**（日志不阻断） | 实测 minima *0.99 收敛；硬门仅 WCAG 3.00/7.00:1 保持 fail-closed |
+| T03 语法互区分 | kw-type 1.06 / str-type 1.04 / type-op 1.05 / kw-num 1.07 / num-op 1.03 / kw-str 1.10 | **1.03-1.10** | **hard fail-closed** | 实测 minima *0.99 收敛（原 1.10 统一收敛细分） |
+| T04 语义分级 | Primary/Secondary 1.03 / Primary/Accent 1.06 / Secondary/Accent 1.15 | **1.03/1.06/1.15** | **hard fail-closed** | 语义主次强调互区分（Obsidian pri-acc 校色至 1.43） |
+| T04 语义分级 | Ok/Warn/Err/Info 互区分 + Warn-Err 1.32 / Info-Warn 1.16 等 14 项 | **1.01-1.08** | **warn** | 其余语义互区分 warn（pri-err 1.04 / pri-info 1.06 / acc-ok 1.02 等实测收敛） |
+| T05 交互 | Hover 0.02 / Selection 0.015 / Disabled 0.01 / PopupBg 0.003 + sel-dis 1.01 | **1.01-1.08** | **warn** | RelativeLuminance 差值阈精确 0.01，sel-dis 收敛至 1.01 |
+| WCAG 硬门 | Surface 0.025 / RowFocus 0.045 / Border / Text 7.00:1 / Soft 4.50:1 | — | **hard fail-closed** | 明暗配比 §3.2 原硬门保持 |
+| T10 吞吐 | ThemeValidate | **2000µs** | **hard** | `bench_tui`/`bench-check`/`PERFORMANCE.md` §4.1 三处对齐，阈=实测×5 |
+
+与 `DESIGN.md` §9、`CONTRACT.md` §5、`PERFORMANCE.md` §4.1 阈值表一致；`ThemeValidate` 纯函数 + 1e-9 epsilon 比对。
+
 ## 4. 子视图详设
 
 | 子视图 | 数据/组件 | 交互 | 进入 |

@@ -15,8 +15,11 @@ awk '
       # kops 在 $6
       kops=$6; thr=int(kops/5+0.5); if(thr<5) thr=5;
       printf "%s:-%d  # %.2f Kops/s *0.2\n", name, thr, kops
+    } else if (name=="tui.ThemeValidate.throughput") {
+      # T10 ThemeValidate 吞吐为 µs/op 上限（≤5.00µs），非 Kops 下限
+      printf "%s:%d  # %.2f µs/op *5\n", name, thr, per
     } else if (index(name,"throughput")>0) {
-      # 其他吞吐类若需可扩展
+      # 其他吞吐类若需可扩展（Kops/s 下限）
       kops=$6; thr=int(kops/5+0.5);
       printf "%s:-%d  # %.2f Kops/s *0.2\n", name, thr, kops
     } else {

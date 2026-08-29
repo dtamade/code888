@@ -273,7 +273,7 @@ Hidden ──(grab 把手 / 快捷键)──▶ Opening ──(TAnimator 完成)
 | `Popup.*` | 弹窗专属 8 token（双背景浮起） | — |
 
 五套：`grok-night`（品红 `#c4a0ff`）/ `obsidian`（蓝 `#7dd3fc`）/ `atelier`（暖棕 `#e0b078`）/ `catppuccin-mocha` / `tokyo-night`，`T` 循环切换。
-全部主题经 `ThemeValidate` 硬指标校验（surface/row-focus 亮度差 + dim 对比度 ≥3.0）。
+全部主题经 `ThemeValidate` **57 项完整矩阵**校验（`WORKBENCH.md` §3.2/§3.4）：WCAG 硬门 Surface 0.025/RowFocus 0.045/Dim 3.00:1/Text 7.00:1/Soft 4.50:1 fail-closed；T02 薄余量 1.005-1.02 warn（实测收敛）、T03 语法 1.03-1.10 hard（kw-type 1.06 / str-type 1.04 等）、T04 语义 Pri-Sec 1.03 Pri-Acc 1.06 其余 1.01-1.08 warn、T05 交互 1.01-1.08 warn（含 sel-dis 1.01）、T10 吞吐 2000µs（56/56 实测收敛）；硬/软分级与 `WORKBENCH.md` §3.4 / `CONTRACT.md` §5 / `PERFORMANCE.md` §4.1 一致。**溯源**：grok 仅主题系统无阈值，阈值自创于 `WORKBENCH.md` 明暗配比科学（`reference-codebases.md` §3.2 Theme 阈值行）。**三仓对照择优**：grok 方角/刷新探测（仅主题色板无阈值）vs codex streaming 增量（无主题校验）vs opencode Solid 响应式（无明暗配比数值化）— code888 择优：主题五套 hue 共享对比阶 + 57项分级阈值 + 单模块tui/nextpas.core唯一底座/pure纯函数可测。
 
 ---
 

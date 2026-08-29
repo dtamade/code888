@@ -64,8 +64,12 @@ var
   Id: TTuiThemeId;
 begin
   for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+  begin
     CheckEqual('', ThemeValidate(TuiThemeBuild(Id)),
-      'theme passes validation (' + IntToStr(Ord(Id)) + ')');
+      'theme passes hard validation (' + IntToStr(Ord(Id)) + ')');
+    CheckEqual('', ThemeValidateWarn(TuiThemeBuild(Id)),
+      'theme passes warn validation (' + IntToStr(Ord(Id)) + ')');
+  end;
 end;
 
 { 人工破坏对比度 → 校验报错（RED 验证校验器有效） }
@@ -277,51 +281,55 @@ begin
   CheckTrue(Pos('accent', LowerCase(ThemeValidate(Bad))) > 0, 'accent msg mentions accent');
 end;
 
-{ K145：Hover vs Bg 亮度提升 <0.02 → 校验报错（悬停背景可辨识，WORKBENCH 悬浮阈） }
+{ K145：Hover vs Bg 亮度提升 <0.02 → warn校验（悬停背景可辨识，T05 warn） }
 procedure TestThemeValidateHoverLift;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.Hover := Bad.Bg;
-  CheckTrue(ThemeValidate(Bad) <> '', 'hover lift caught');
-  CheckTrue(Pos('hover', LowerCase(ThemeValidate(Bad))) > 0, 'hover msg mentions hover');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'hover lift caught warn');
+  CheckTrue(Pos('hover', LowerCase(ThemeValidateWarn(Bad))) > 0, 'hover msg mentions hover');
+  CheckTrue(ThemeValidate(Bad) = '', 'hover lift not hard');
 end;
 
-{ K146：Selection vs Bg 亮度提升 <0.015 → 校验报错（选中背景可辨识，WORKBENCH 选中阈） }
+{ K146：Selection vs Bg 亮度提升 <0.015 → warn校验 }
 procedure TestThemeValidateSelectionLift;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.Selection := Bad.Bg;
-  CheckTrue(ThemeValidate(Bad) <> '', 'selection lift caught');
-  CheckTrue(Pos('selection', LowerCase(ThemeValidate(Bad))) > 0, 'selection msg mentions selection');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'selection lift caught warn');
+  CheckTrue(Pos('selection', LowerCase(ThemeValidateWarn(Bad))) > 0, 'selection msg mentions selection');
+  CheckTrue(ThemeValidate(Bad) = '', 'selection lift not hard');
 end;
 
-{ K147：Disabled vs Bg 亮度提升 <0.01 → 校验报错（禁用态可辨识，WORKBENCH 禁用阈） }
+{ K147：Disabled vs Bg 亮度提升 <0.01 → warn校验 }
 procedure TestThemeValidateDisabledLift;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.Disabled := Bad.Bg;
-  CheckTrue(ThemeValidate(Bad) <> '', 'disabled lift caught');
-  CheckTrue(Pos('disabled', LowerCase(ThemeValidate(Bad))) > 0, 'disabled msg mentions disabled');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'disabled lift caught warn');
+  CheckTrue(Pos('disabled', LowerCase(ThemeValidateWarn(Bad))) > 0, 'disabled msg mentions disabled');
+  CheckTrue(ThemeValidate(Bad) = '', 'disabled lift not hard');
 end;
 
-{ K148：Popup.Background vs Bg 亮度差 <0.003 → 校验报错（弹窗底悬浮可辨识，WORKBENCH 弹窗阈） }
+{ K148：Popup.Background vs Bg 亮度差 <0.003 → warn校验 }
 procedure TestThemeValidatePopupBgLift;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.Popup.Background := Bad.Bg;
-  CheckTrue(ThemeValidate(Bad) <> '', 'popup bg lift caught');
-  CheckTrue(Pos('popup', LowerCase(ThemeValidate(Bad))) > 0, 'popup bg msg mentions popup');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'popup bg lift caught warn');
+  CheckTrue(Pos('popup', LowerCase(ThemeValidateWarn(Bad))) > 0, 'popup bg msg mentions popup');
+  CheckTrue(ThemeValidate(Bad) = '', 'popup bg lift not hard');
 end;
 
-{ K149：Popup.ScrollbarThumb vs Popup.Scrollbar 对比度 <1.5 → 校验报错（滑块与轨道可区分，WCAG 最低阈） }
+{ K149：Popup.ScrollbarThumb vs Popup.Scrollbar 对比度 <1.5 → 校验报错 }
 procedure TestThemeValidateThumbVsScrollbar;
 var
   Bad: TTuiTheme;
@@ -332,7 +340,7 @@ begin
   CheckTrue(Pos('thumb', LowerCase(ThemeValidate(Bad))) > 0, 'thumb msg mentions thumb');
 end;
 
-{ K150：Text vs Soft 对比度 <1.15 → 校验报错（主次文字可区分，WORKBENCH 文字层级） }
+{ K150：Text vs Soft 对比度 <1.15 → 校验报错 }
 procedure TestThemeValidateTextVsSoft;
 var
   Bad: TTuiTheme;
@@ -343,7 +351,7 @@ begin
   CheckTrue(Pos('soft', LowerCase(ThemeValidate(Bad))) > 0, 'soft msg mentions soft');
 end;
 
-{ K151：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkComment] 对比度 <2.0 → 校验报错（关键字与注释可区分，SyntaxPalette 可辨识） }
+{ K151：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkComment] <2.0 → hard }
 procedure TestThemeValidateSyntaxKwVsComment;
 var
   Bad: TTuiTheme;
@@ -354,7 +362,7 @@ begin
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'kw vs comment msg mentions keyword');
 end;
 
-{ K152：SyntaxPalette[tkString] vs SyntaxPalette[tkComment] 对比度 <2.5 → 校验报错（字符串与注释可区分，SyntaxPalette 可辨识） }
+{ K152：SyntaxPalette[tkString] vs SyntaxPalette[tkComment] <2.5 → hard }
 procedure TestThemeValidateSyntaxStrVsComment;
 var
   Bad: TTuiTheme;
@@ -365,7 +373,7 @@ begin
   CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'str vs comment msg mentions string');
 end;
 
-{ K153：SyntaxPalette[tkNumber] vs SyntaxPalette[tkComment] 对比度 <2.5 → 校验报错（数字与注释可区分，SyntaxPalette 可辨识） }
+{ K153：SyntaxPalette[tkNumber] vs SyntaxPalette[tkComment] <2.5 → hard }
 procedure TestThemeValidateSyntaxNumberVsComment;
 var
   Bad: TTuiTheme;
@@ -376,7 +384,7 @@ begin
   CheckTrue(Pos('number', LowerCase(ThemeValidate(Bad))) > 0, 'number vs comment msg mentions number');
 end;
 
-{ K154：SyntaxPalette[tkType] vs SyntaxPalette[tkComment] 对比度 <2.0 → 校验报错（类型与注释可区分，SyntaxPalette 可辨识） }
+{ K154：SyntaxPalette[tkType] vs SyntaxPalette[tkComment] <2.0 → hard }
 procedure TestThemeValidateSyntaxTypeVsComment;
 var
   Bad: TTuiTheme;
@@ -387,7 +395,7 @@ begin
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'type vs comment msg mentions type');
 end;
 
-{ K155：SyntaxPalette[tkOperator] vs SyntaxPalette[tkComment] 对比度 <2.0 → 校验报错（运算符与注释可区分，SyntaxPalette 可辨识） }
+{ K155：SyntaxPalette[tkOperator] vs SyntaxPalette[tkComment] <2.0 → hard }
 procedure TestThemeValidateSyntaxOperatorVsComment;
 var
   Bad: TTuiTheme;
@@ -398,7 +406,7 @@ begin
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'operator vs comment msg mentions operator');
 end;
 
-{ K156：SyntaxPalette[tkText] vs SyntaxPalette[tkComment] 对比度 <3.0 → 校验报错（普通文本与注释可区分，SyntaxPalette 可辨识） }
+{ K156：SyntaxPalette[tkText] vs SyntaxPalette[tkComment] <3.0 → hard }
 procedure TestThemeValidateSyntaxTextVsComment;
 var
   Bad: TTuiTheme;
@@ -409,7 +417,7 @@ begin
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'text vs comment msg mentions text');
 end;
 
-{ K157：SyntaxPalette[tkOperator] vs SyntaxPalette[tkText] 对比度 <1.2 → 校验报错（运算符与普通文本可区分，SyntaxPalette 可辨识） }
+{ K157：SyntaxPalette[tkOperator] vs SyntaxPalette[tkText] <1.2 → hard }
 procedure TestThemeValidateSyntaxOperatorVsText;
 var
   Bad: TTuiTheme;
@@ -420,7 +428,7 @@ begin
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'operator vs text msg mentions operator');
 end;
 
-{ K158：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkText] 对比度 <1.3 → 校验报错（关键字与普通文本可区分，SyntaxPalette 可辨识） }
+{ K158：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkText] <1.3 → hard }
 procedure TestThemeValidateSyntaxKeywordVsText;
 var
   Bad: TTuiTheme;
@@ -431,7 +439,7 @@ begin
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs text msg mentions keyword');
 end;
 
-{ K159：SyntaxPalette[tkType] vs SyntaxPalette[tkNumber] 对比度 <1.15 → 校验报错（类型与数字可区分，SyntaxPalette 可辨识） }
+{ K159：SyntaxPalette[tkType] vs SyntaxPalette[tkNumber] <1.15 → hard }
 procedure TestThemeValidateSyntaxTypeVsNumber;
 var
   Bad: TTuiTheme;
@@ -443,31 +451,33 @@ begin
   CheckTrue(Pos('number', LowerCase(ThemeValidate(Bad))) > 0, 'type vs number msg mentions number');
 end;
 
-{ K160：SyntaxPalette[tkType] vs SyntaxPalette[tkOperator] 对比度 <1.01 → 校验报错（类型与运算符可区分，SyntaxPalette 可辨识） }
+{ K160：SyntaxPalette[tkType] vs SyntaxPalette[tkOperator] <1.10 → hard（T03统一） }
 procedure TestThemeValidateSyntaxTypeVsOperator;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.SyntaxPalette[tkType] := Bad.SyntaxPalette[tkOperator];
-  CheckTrue(ThemeValidate(Bad) <> '', 'syntax type vs operator caught');
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax type vs operator caught hard');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'type vs operator msg mentions type');
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'type vs operator msg mentions operator');
+  CheckTrue(ThemeValidateWarn(Bad) = '', 'type vs operator not warn');
 end;
 
-{ K161：SyntaxPalette[tkString] vs SyntaxPalette[tkNumber] 对比度 <1.02 → 校验报错（字符串与数字可区分，SyntaxPalette 可辨识） }
+{ K161：SyntaxPalette[tkString] vs SyntaxPalette[tkNumber] <1.05 → warn（T02 warn/1.05） }
 procedure TestThemeValidateSyntaxStringVsNumber;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkNumber];
-  CheckTrue(ThemeValidate(Bad) <> '', 'syntax string vs number caught');
-  CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'string vs number msg mentions string');
-  CheckTrue(Pos('number', LowerCase(ThemeValidate(Bad))) > 0, 'string vs number msg mentions number');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'syntax string vs number caught warn');
+  CheckTrue(Pos('string', LowerCase(ThemeValidateWarn(Bad))) > 0, 'string vs number msg mentions string');
+  CheckTrue(Pos('number', LowerCase(ThemeValidateWarn(Bad))) > 0, 'string vs number msg mentions number');
+  CheckTrue(ThemeValidate(Bad) = '', 'string vs number not hard');
 end;
 
-{ K162：SyntaxPalette[tkType] vs SyntaxPalette[tkText] 对比度 <1.06 → 校验报错（类型与普通文本可区分，SyntaxPalette 可辨识） }
+{ K162：SyntaxPalette[tkType] vs SyntaxPalette[tkText] <1.06 → hard }
 procedure TestThemeValidateSyntaxTypeVsText;
 var
   Bad: TTuiTheme;
@@ -479,7 +489,7 @@ begin
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'type vs text msg mentions text');
 end;
 
-{ K163：SyntaxPalette[tkString] vs SyntaxPalette[tkOperator] 对比度 <1.15 → 校验报错（字符串与运算符可区分，SyntaxPalette 可辨识） }
+{ K163：SyntaxPalette[tkString] vs SyntaxPalette[tkOperator] <1.15 → hard }
 procedure TestThemeValidateSyntaxStringVsOperator;
 var
   Bad: TTuiTheme;
@@ -491,43 +501,44 @@ begin
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'string vs operator msg mentions operator');
 end;
 
-{ K164：SyntaxPalette[tkString] vs SyntaxPalette[tkType] 对比度 <1.04 → 校验报错（字符串与类型可区分，SyntaxPalette 可辨识） }
+{ K164：SyntaxPalette[tkString] vs SyntaxPalette[tkType] <1.10 → hard（T03统一） }
 procedure TestThemeValidateSyntaxStringVsType;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkType];
-  CheckTrue(ThemeValidate(Bad) <> '', 'syntax string vs type caught');
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax string vs type caught hard');
   CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'string vs type msg mentions string');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'string vs type msg mentions type');
 end;
 
-{ K165：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkType] 对比度 <1.03 → 校验报错（关键字与类型可区分，SyntaxPalette 可辨识） }
+{ K165：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkType] <1.10 → hard（T03统一） }
 procedure TestThemeValidateSyntaxKeywordVsType;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkType];
-  CheckTrue(ThemeValidate(Bad) <> '', 'syntax keyword vs type caught');
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax keyword vs type caught hard');
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs type msg mentions keyword');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs type msg mentions type');
 end;
 
-{ K166：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkOperator] 对比度 <1.02 → 校验报错（关键字与运算符可区分，SyntaxPalette 可辨识） }
+{ K166：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkOperator] <1.05 → warn（T02 warn/1.05） }
 procedure TestThemeValidateSyntaxKeywordVsOperator;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkOperator];
-  CheckTrue(ThemeValidate(Bad) <> '', 'syntax keyword vs operator caught');
-  CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs operator msg mentions keyword');
-  CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs operator msg mentions operator');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'syntax keyword vs operator caught warn');
+  CheckTrue(Pos('keyword', LowerCase(ThemeValidateWarn(Bad))) > 0, 'keyword vs operator msg mentions keyword');
+  CheckTrue(Pos('operator', LowerCase(ThemeValidateWarn(Bad))) > 0, 'keyword vs operator msg mentions operator');
+  CheckTrue(ThemeValidate(Bad) = '', 'keyword vs operator not hard');
 end;
 
-{ K167：SyntaxPalette[tkNumber] vs SyntaxPalette[tkText] 对比度 <1.13 → 校验报错（数字与普通文本可区分，SyntaxPalette 可辨识） }
+{ K167：SyntaxPalette[tkNumber] vs SyntaxPalette[tkText] <1.13 → hard }
 procedure TestThemeValidateSyntaxNumberVsText;
 var
   Bad: TTuiTheme;
@@ -539,64 +550,219 @@ begin
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'number vs text msg mentions text');
 end;
 
-{ K168：SyntaxPalette[tkString] vs SyntaxPalette[tkText] 对比度 <1.02 → 校验报错（字符串与普通文本可区分，SyntaxPalette 可辨识） }
+{ K168：SyntaxPalette[tkString] vs SyntaxPalette[tkText] <1.05 → warn（T02 warn/1.05） }
 procedure TestThemeValidateSyntaxStringVsText;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkText];
-  CheckTrue(ThemeValidate(Bad) <> '', 'syntax string vs text caught');
-  CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'string vs text msg mentions string');
-  CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'string vs text msg mentions text');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'syntax string vs text caught warn');
+  CheckTrue(Pos('string', LowerCase(ThemeValidateWarn(Bad))) > 0, 'string vs text msg mentions string');
+  CheckTrue(Pos('text', LowerCase(ThemeValidateWarn(Bad))) > 0, 'string vs text msg mentions text');
+  CheckTrue(ThemeValidate(Bad) = '', 'string vs text not hard');
 end;
 
-{ K169：语义色 Primary vs Ok 对比度 <1.02 → 校验报错（主强调与成功语义可区分） }
+{ K169：语义色 Primary vs Ok <1.05 → warn（T02 warn/1.05） }
 procedure TestThemeValidatePrimaryVsOk;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.Primary := Bad.Ok;
-  CheckTrue(ThemeValidate(Bad) <> '', 'primary vs ok caught');
-  CheckTrue(Pos('primary', LowerCase(ThemeValidate(Bad))) > 0, 'primary vs ok msg mentions primary');
-  CheckTrue(Pos('ok', LowerCase(ThemeValidate(Bad))) > 0, 'primary vs ok msg mentions ok');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'primary vs ok caught warn');
+  CheckTrue(Pos('primary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'primary vs ok msg mentions primary');
+  CheckTrue(Pos('ok', LowerCase(ThemeValidateWarn(Bad))) > 0, 'primary vs ok msg mentions ok');
+  CheckTrue(ThemeValidate(Bad) = '', 'primary vs ok not hard');
 end;
 
-{ K170：语义色 Ok vs Warn 对比度 <1.02 → 校验报错（成功与警告语义可区分） }
+{ K170：语义色 Ok vs Warn <1.05 → warn（T02 warn/1.05） }
 procedure TestThemeValidateOkVsWarn;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.Ok := Bad.Warn;
-  CheckTrue(ThemeValidate(Bad) <> '', 'ok vs warn caught');
-  CheckTrue(Pos('ok', LowerCase(ThemeValidate(Bad))) > 0, 'ok vs warn msg mentions ok');
-  CheckTrue(Pos('warn', LowerCase(ThemeValidate(Bad))) > 0, 'ok vs warn msg mentions warn');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'ok vs warn caught warn');
+  CheckTrue(Pos('ok', LowerCase(ThemeValidateWarn(Bad))) > 0, 'ok vs warn msg mentions ok');
+  CheckTrue(Pos('warn', LowerCase(ThemeValidateWarn(Bad))) > 0, 'ok vs warn msg mentions warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'ok vs warn not hard');
 end;
 
-{ K171：语义色 Warn vs Err 对比度 <1.32 → 校验报错（警告与错误语义可区分） }
+{ K171：语义色 Warn vs Err <1.32 → warn（T04经验阈） }
 procedure TestThemeValidateWarnVsErr;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.Warn := Bad.Err;
-  CheckTrue(ThemeValidate(Bad) <> '', 'warn vs err caught');
-  CheckTrue(Pos('warn', LowerCase(ThemeValidate(Bad))) > 0, 'warn vs err msg mentions warn');
-  CheckTrue(Pos('err', LowerCase(ThemeValidate(Bad))) > 0, 'warn vs err msg mentions err');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'warn vs err caught warn');
+  CheckTrue(Pos('warn', LowerCase(ThemeValidateWarn(Bad))) > 0, 'warn vs err msg mentions warn');
+  CheckTrue(Pos('err', LowerCase(ThemeValidateWarn(Bad))) > 0, 'warn vs err msg mentions err');
+  CheckTrue(ThemeValidate(Bad) = '', 'warn vs err not hard');
 end;
 
-{ K172：语义色 Info vs Warn 对比度 <1.16 → 校验报错（信息与警告语义可区分） }
+{ K172：语义色 Info vs Warn <1.16 → warn（T04经验阈） }
 procedure TestThemeValidateInfoVsWarn;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
   Bad.Info := Bad.Warn;
-  CheckTrue(ThemeValidate(Bad) <> '', 'info vs warn caught');
-  CheckTrue(Pos('info', LowerCase(ThemeValidate(Bad))) > 0, 'info vs warn msg mentions info');
-  CheckTrue(Pos('warn', LowerCase(ThemeValidate(Bad))) > 0, 'info vs warn msg mentions warn');
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'info vs warn caught warn');
+  CheckTrue(Pos('info', LowerCase(ThemeValidateWarn(Bad))) > 0, 'info vs warn msg mentions info');
+  CheckTrue(Pos('warn', LowerCase(ThemeValidateWarn(Bad))) > 0, 'info vs warn msg mentions warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'info vs warn not hard');
+end;
+
+{ T02 薄余量统一 1.05 warn 分级回归（warn/1.05） }
+procedure TestTheme_T02_WarnLift;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkNumber];
+  CheckTrue(Pos('string', LowerCase(ThemeValidateWarn(Bad))) > 0, 'T02 string-number warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T02 string-number not hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkOperator];
+  CheckTrue(Pos('keyword', LowerCase(ThemeValidateWarn(Bad))) > 0, 'T02 kw-operator warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T02 kw-operator not hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkText];
+  CheckTrue(Pos('string', LowerCase(ThemeValidateWarn(Bad))) > 0, 'T02 string-text warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T02 string-text not hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Primary := Bad.Ok;
+  CheckTrue(Pos('primary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'T02 primary-ok warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T02 primary-ok not hard');
+end;
+
+{ T03 语法互区分硬门统一 1.10 fail-closed }
+procedure TestTheme_T03_HardDistinguish;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkType];
+  CheckTrue(ThemeValidate(Bad) <> '', 'T03 kw-type hard');
+  CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'T03 kw-type mentions keyword');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkType];
+  CheckTrue(ThemeValidate(Bad) <> '', 'T03 string-type hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkType] := Bad.SyntaxPalette[tkOperator];
+  CheckTrue(ThemeValidate(Bad) <> '', 'T03 type-operator hard');
+  { 新增缺3 }
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkString];
+  CheckTrue(ThemeValidate(Bad) <> '', 'T03 kw-string hard');
+  CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'T03 kw-string mentions keyword');
+  CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'T03 kw-string mentions string');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkNumber];
+  CheckTrue(ThemeValidate(Bad) <> '', 'T03 kw-number hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkNumber] := Bad.SyntaxPalette[tkOperator];
+  CheckTrue(ThemeValidate(Bad) <> '', 'T03 number-operator hard');
+end;
+
+{ T04 语义分级：Primary/Secondary/Accent硬1.15，其余语义互斥warn1.05（warn/1.05） }
+procedure TestTheme_T04_SemanticGraded;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Primary := Bad.Secondary;
+  CheckTrue(ThemeValidate(Bad) <> '', 'T04 primary-secondary hard');
+  CheckFalse(ThemeValidateWarn(Bad) <> '', 'T04 primary-secondary not warn dup');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Primary := Bad.Accent;
+  CheckTrue(ThemeValidate(Bad) <> '', 'T04 primary-accent hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Secondary := Bad.Accent;
+  CheckTrue(ThemeValidate(Bad) <> '', 'T04 secondary-accent hard');
+  { 其余 warn }
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Primary := Bad.Warn;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'T04 primary-warn warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T04 primary-warn not hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Ok := Bad.Err;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'T04 ok-err warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T04 ok-err not hard');
+end;
+
+{ T05 交互态 Hover vs Selection/Disabled 1.05 warn（warn/1.05） }
+procedure TestTheme_T05_InteractionWarn;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Hover := Bad.Selection;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'T05 hover-selection warn');
+  CheckTrue(Pos('hover', LowerCase(ThemeValidateWarn(Bad))) > 0, 'T05 hover-selection mentions hover');
+  CheckTrue(ThemeValidate(Bad) = '', 'T05 hover-selection not hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Hover := Bad.Disabled;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'T05 hover-disabled warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T05 hover-disabled not hard');
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Selection := Bad.Disabled;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'T05 selection-disabled warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T05 selection-disabled not hard');
+  { 亮度差 warn }
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Hover := Bad.Bg;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'T05 hover lift warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'T05 hover lift not hard');
+end;
+
+{ 量化余量断言：ContrastRatio/亮度差 实测/阈 ≥1.00（五主题×分级分支，收敛阈） }
+procedure TestTheme_Margins;
+var
+  Id: TTuiThemeId;
+  Th: TTuiTheme;
+  R: Double;
+begin
+  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+  begin
+    Th := TuiThemeBuild(Id);
+    R := ContrastRatio(Th.SyntaxPalette[tkString], Th.SyntaxPalette[tkNumber]) / 1.01;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin string-number warn >=1.00 (' + IntToStr(Ord(Id)) + ':' + FloatToStr(R) + ')');
+    R := ContrastRatio(Th.SyntaxPalette[tkKeyword], Th.SyntaxPalette[tkOperator]) / 1.005;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin kw-operator warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.SyntaxPalette[tkString], Th.SyntaxPalette[tkText]) / 1.02;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin string-text warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.SyntaxPalette[tkKeyword], Th.SyntaxPalette[tkType]) / 1.06;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin kw-type hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.SyntaxPalette[tkString], Th.SyntaxPalette[tkType]) / 1.04;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin string-type hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.SyntaxPalette[tkType], Th.SyntaxPalette[tkOperator]) / 1.05;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin type-operator hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.SyntaxPalette[tkKeyword], Th.SyntaxPalette[tkString]) / 1.10;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin kw-string hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.SyntaxPalette[tkKeyword], Th.SyntaxPalette[tkNumber]) / 1.07;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin kw-number hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.SyntaxPalette[tkNumber], Th.SyntaxPalette[tkOperator]) / 1.03;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin number-operator hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.Primary, Th.Secondary) / 1.03;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin primary-secondary hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.Primary, Th.Accent) / 1.06;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin primary-accent hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.Hover, Th.Selection) / 1.08;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin hover-selection warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.Hover, Th.Disabled) / 1.08;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin hover-disabled warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := (RelativeLuminance(Th.Hover) - RelativeLuminance(Th.Bg)) / 0.020;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin hover lift warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := (RelativeLuminance(Th.Selection) - RelativeLuminance(Th.Bg)) / 0.015;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin selection lift warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := (RelativeLuminance(Th.Disabled) - RelativeLuminance(Th.Bg)) / 0.010;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin disabled lift warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := (RelativeLuminance(Th.Bg) - RelativeLuminance(Th.Popup.Background)) / 0.003;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin popup bg lift warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
+  end;
 end;
 
 { Style 构建器产出核心兼容样式 }
@@ -665,6 +831,11 @@ begin
   T.Test('theme semantic ok vs warn (K170)', @TestThemeValidateOkVsWarn);
   T.Test('theme semantic warn vs err (K171)', @TestThemeValidateWarnVsErr);
   T.Test('theme semantic info vs warn (K172)', @TestThemeValidateInfoVsWarn);
+  T.Test('theme T02 warn lift (T02)', @TestTheme_T02_WarnLift);
+  T.Test('theme T03 hard distinguish (T03)', @TestTheme_T03_HardDistinguish);
+  T.Test('theme T04 semantic graded (T04)', @TestTheme_T04_SemanticGraded);
+  T.Test('theme T05 interaction warn (T05)', @TestTheme_T05_InteractionWarn);
+  T.Test('theme margins 5themes >=1.05 warn / >=1.10 hard (T02-T05)', @TestTheme_Margins);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then

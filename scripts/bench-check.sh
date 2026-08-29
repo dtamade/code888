@@ -18,6 +18,7 @@ tui.Scrollback.append-throughput:-5
 tui.AnsiBackend.DrawPatches.full:1000
 tui.AnsiParse.throughput:200000
 tui.StatusStripEscapes.throughput:50
+tui.ThemeValidate.throughput:2000
 protocol.MakeTextMessage:200
 runtime.RunTurn.FoldStreamDeltas:5000
 git.DiffEx.two-file:20000

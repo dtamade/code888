@@ -67,13 +67,15 @@
 | 流式帧（S12 折叠统一路径后） | — | **40µs/帧**（25K fps） | — | 60fps 余量 400×；折叠判定 O(1)/块 |
 | **scrollback 追加吞吐** | **10 万 token/s** | **207 万行/s ≈ 3100 万 token/s**（60 字符/行） | — | **300× 超** |
 | **ANSI 解析吞吐**（10 万行脏文本） | **≥ 10 MB/s** | **12-19 MB/s**（208ms/5 ops 核心 + probe 峰值 149ms） | — | **达标** |
+| **ThemeValidate吞吐（T10）** | **≤2000µs/op** | **394µs/op**（2000µs阈，余量5.07×） | — | **5.07×超** |
 
+> 阈来源：T10 2000µs = 实测394µs×5≈1970取整2000（PERFORMANCE§4.1 自适应，浮点µs取整防抖，bench-check按µs取整，gen-bench-thresholds校验余量≥1.20×）；手工阈关闸，生成器预警。
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
 > 这是我们结构性优势的直接证据。
 
 > 基准硬件基线：本机（`~/projects/nextpas/core` bench 同基线）。
-> **阈自适应生成器（K121，防手工漂移）**：`BENCH_MIN_MS=80 build/bin/bench_tui | scripts/gen-bench-thresholds.sh` 按 `阈=实测中位数×5`（吞吐类 `Kops/s÷5`）生成建议阈，与现有 `280/900/5000/1000/200000/50` 4–40× 对照校验；`make bench-check` 仍以手工阈为准，生成器仅作漂移预警（`tui.Buffer.SetString.full 68→342` 等）。
+> **阈自适应生成器（K121，防手工漂移）**：`BENCH_MIN_MS=80 build/bin/bench_tui | scripts/gen-bench-thresholds.sh` 按 `阈=实测中位数×5`（吞吐类 `Kops/s÷5`，ThemeValidate走µs上限）生成建议阈，与现有 `280/900/5000/1000/200000/50/2000` 4–40× 对照校验（含T10 394→2000µs余量5.07×）；`make bench-check` 仍以手工阈为准，生成器仅作漂移预警（`tui.Buffer.SetString.full 68→342` 等）。
 
 ### 4.2 空闲 CPU（补测闭环 ✅ 2026-08-15）
 

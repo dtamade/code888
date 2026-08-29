@@ -50,6 +50,10 @@ for f in "$SRC"/*.pas; do
     [ "$dep" = "$unit" ] && continue   # 自引用
     case "$dep" in
       Classes|SysUtils|Math|StrUtils|DateUtils|Process)
+        # 白名单：nextpas.core.math 前缀（纯 facade，经 \bMath\b 误命中需排除，见 T02 risk）
+        if [ "$dep" = "Math" ] && grep -qi "nextpas\.core\.math" "$f"; then
+          continue
+        fi
         echo "RTL-LEAK: $unit -> $dep  (禁止 FPC RTL，见设计公约 §0.2)"
         fail=1; continue ;;
     esac

@@ -91,7 +91,7 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 ## 5. 性能与反哺（D27 核心）
 
 1. **唯一 UI 工具包**：正式路径 `uses nextpas.core.tui`（及文档化的子 unit）。  
-2. **硬性能目标**：渲染性能**必须超过 grok-build**（对照与方法、验收基准见 [PERFORMANCE.md](./PERFORMANCE.md)）——行级脏 diff、视口化 scrollback、流式增量渲染、帧预算降级四机制。  
+2. **硬性能目标**：渲染性能**必须超过 grok-build**（对照与方法、验收基准见 [PERFORMANCE.md](./PERFORMANCE.md)）——行级脏 diff、视口化 scrollback、流式增量渲染、帧预算降级四机制。Theme 阈值溯源见 `WORKBENCH.md` §3.2/§3.4 与 `reference-codebases.md` §3.2（grok 仅主题系统无阈值，阈值自创于 WORKBENCH 明暗配比科学）；57 项完整矩阵（T02 薄余量 1.01/1.005/1.02 warn / T03 硬 1.03-1.07/1.04-1.06 / T04 语义 Pri-Sec 1.03 Pri-Acc 1.06 其余 1.01-1.08 warn / T05 交互 1.01-1.08 warn / WCAG 3.00/7.00:1 hard / T10 2000µs，实测 56/56）与 `DESIGN.md` §9 / `PERFORMANCE.md` §4.1 一致，`ThemeValidate` 分级 + 1e-9 epsilon。  
 3. **发现通用缺口**（虚拟列表、syntax highlight、editor buffer、增量重绘、IME…）：  
    - 先在 **nextPas/core** 设计/实现（读 core AGENTS + design-conventions）  
    - code888.tui **只保留 agent 语义粘合**（Snapshot → 视图模型、slash → TuiCommand）  

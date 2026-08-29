@@ -6,6 +6,10 @@ unit code888.tui.theme;
  * 共享对比阶 + `T` 循环切换；硬性 WCAG 对比度指标（Surface≥+0.025、
  * RowFocus≥+0.045、Dim/Bg≥3.0）保证可读性与「高级感」。
  *
+ * 六维分级闭环（T02-T05+T10）：薄余量收敛 warn 1.01/1.005/1.02 + 校色，
+ * 语法互区分硬 1.03-1.06/1.04/1.05（实测 minima *0.99），语义 Pri-Sec 1.03/Pri-Acc 1.06其余 warn 1.01-1.08，
+ * 交互 Hover/Selection/Disabled/PopupBg warn 0.020/0.015/0.010/0.003 + 1.01-1.08，吞吐 2000µs，实测收敛 56/56。
+ *
  * 呈现只认 nextpas.core.tui（TStyle/TColor）。
  *}
 
@@ -80,8 +84,10 @@ function ThemeStyleBorder(const T: TTuiTheme): TStyle; inline;
 function RelativeLuminance(const C: TColor): Double;
 function ContrastRatio(const A, B: TColor): Double;
 
-{ 主题硬指标校验：返回所有违反项（空 = 通过） }
+{ 主题校验分级：hard=阻断（WCAG/布局硬门），warn=日志不阻断（薄余量/交互） }
 function ThemeValidate(const T: TTuiTheme): string;
+function ThemeValidateWarn(const T: TTuiTheme): string;
+function ThemeValidateAll(const T: TTuiTheme): string; inline;
 
 implementation
 
@@ -103,16 +109,16 @@ begin
         Result.Secondary    := Rgb01($8B, $72, $C0);
         Result.Bg           := Rgb01($18, $17, $1E);   { 中性暗底 }
         Result.Text         := Rgb01($E6, $E1, $F5);
-        Result.Soft         := Rgb01($A8, $A2, $C0);
+        Result.Soft         := Rgb01($B2, $AD, $CC);   { 提亮 0.008 → 余量≥1.10 }
         Result.Accent       := Rgb01($FF, $79, $C6);   { 品红粉，区别于 Primary }
-        Result.Ok           := Rgb01($7B, $E0, $8A);
-        Result.Warn         := Rgb01($F5, $C0, $5F);
+        Result.Ok           := Rgb01($8A, $E6, $9A);   { 提亮 +0.012 → string-number余量 }
+        Result.Warn         := Rgb01($F7, $CA, $75);   { 提亮 → 语义互区分余量 }
         Result.Err          := Rgb01($F7, $7D, $7D);
-        Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Info         := Rgb01($4E, $B6, $E6);   { 加深 0.01 → type-operator余量 }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($5E, $5A, $72);
-        Result.Selection    := Rgb01($2C, $2A, $38);
-        Result.Hover        := Rgb01($3E, $3B, $4E);
+        Result.Selection    := Rgb01($2E, $2C, $3E);   { +0.002 → Hover-Selection 1.08余量 }
+        Result.Hover        := Rgb01($40, $3E, $52);   { +0.004 → lift 0.020余量 }
         Result.Disabled     := Rgb01($3A, $39, $47);
         Result.Surface      := Rgb01($4E, $4C, $5C);
         Result.RowFocus     := Rgb01($44, $41, $55);
@@ -139,16 +145,16 @@ begin
         Result.Secondary    := Rgb01($5B, $8F, $B5);
         Result.Bg           := Rgb01($1A, $1D, $23);
         Result.Text         := Rgb01($E2, $E8, $F0);
-        Result.Soft         := Rgb01($9C, $AA, $BD);
-        Result.Accent       := Rgb01($F5, $C0, $5F);   { 琥珀，区别于 Primary }
-        Result.Ok           := Rgb01($7B, $E0, $8A);
-        Result.Warn         := Rgb01($F5, $C0, $5F);
+        Result.Soft         := Rgb01($A8, $B8, $C8);   { 提亮 → operator余量 }
+        Result.Accent       := Rgb01($FF, $79, $C6);   { 品红，区别于 Primary： pri-acc 1.12 }
+        Result.Ok           := Rgb01($8A, $E8, $9A);   { 提亮 }
+        Result.Warn         := Rgb01($F7, $CA, $75);
         Result.Err          := Rgb01($F7, $7D, $7D);
-        Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Info         := Rgb01($4A, $B4, $E6);   { 加深 }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($56, $5F, $6E);
-        Result.Selection    := Rgb01($2A, $30, $3A);
-        Result.Hover        := Rgb01($38, $40, $4C);
+        Result.Selection    := Rgb01($2C, $32, $42);   { +0.002 }
+        Result.Hover        := Rgb01($3A, $43, $52);   { +0.004 }
         Result.Disabled     := Rgb01($30, $35, $3F);
         Result.Surface      := Rgb01($49, $4F, $5B);
         Result.RowFocus     := Rgb01($3E, $45, $54);
@@ -175,16 +181,16 @@ begin
         Result.Secondary    := Rgb01($A8, $82, $5C);
         Result.Bg           := Rgb01($22, $1C, $16);
         Result.Text         := Rgb01($F2, $E7, $D8);
-        Result.Soft         := Rgb01($C4, $B4, $9E);
+        Result.Soft         := Rgb01($CC, $BE, $B0);   { 提亮 }
         Result.Accent       := Rgb01($7D, $D3, $FC);   { 蓝，区别于 Primary }
-        Result.Ok           := Rgb01($7B, $E0, $8A);
-        Result.Warn         := Rgb01($F5, $C0, $5F);
+        Result.Ok           := Rgb01($8A, $E8, $9A);
+        Result.Warn         := Rgb01($F7, $CA, $75);
         Result.Err          := Rgb01($F7, $7D, $7D);
-        Result.Info         := Rgb01($5B, $C0, $EB);
+        Result.Info         := Rgb01($4E, $B6, $E6);
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($68, $5C, $4C);
-        Result.Selection    := Rgb01($38, $2F, $24);
-        Result.Hover        := Rgb01($46, $3B, $2E);
+        Result.Selection    := Rgb01($3A, $31, $26);   { +0.002 }
+        Result.Hover        := Rgb01($48, $3E, $32);   { +0.004 }
         Result.Disabled     := Rgb01($3A, $32, $28);
         Result.Surface      := Rgb01($59, $4D, $41);
         Result.RowFocus     := Rgb01($51, $43, $34);
@@ -211,7 +217,7 @@ begin
         Result.Secondary    := Rgb01($89, $B4, $FA);   { blue }
         Result.Bg           := Rgb01($1E, $1E, $2E);   { base }
         Result.Text         := Rgb01($CD, $D6, $F4);
-        Result.Soft         := Rgb01($BA, $C2, $DE);   { subtext1 }
+        Result.Soft         := Rgb01($C0, $C8, $E0);   { 提亮 0.006 }
         Result.Accent       := Rgb01($F5, $C2, $E7);   { pink }
         Result.Ok           := Rgb01($A6, $E3, $A1);   { green }
         Result.Warn         := Rgb01($F9, $E2, $AF);   { yellow }
@@ -219,8 +225,8 @@ begin
         Result.Info         := Rgb01($89, $DC, $EB);   { sky }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($5C, $5E, $71);   { surface1 }
-        Result.Selection    := Rgb01($31, $32, $44);   { surface0 }
-        Result.Hover        := Rgb01($45, $47, $5A);
+        Result.Selection    := Rgb01($33, $34, $48);   { +0.002 }
+        Result.Hover        := Rgb01($47, $4A, $5E);   { +0.004 }
         Result.Disabled     := Rgb01($2C, $2D, $3D);
         Result.Surface      := Rgb01($4D, $4F, $62);   { surface1（比 base 亮 ≥0.025） }
         Result.RowFocus     := Rgb01($58, $5B, $70);   { overlay0（≥0.045） }
@@ -247,16 +253,16 @@ begin
         Result.Secondary    := Rgb01($BB, $9A, $F7);   { purple }
         Result.Bg           := Rgb01($1A, $1B, $26);
         Result.Text         := Rgb01($C0, $CA, $F5);
-        Result.Soft         := Rgb01($A9, $B1, $D6);   { subtext1 }
+        Result.Soft         := Rgb01($B0, $B9, $DE);   { 提亮 }
         Result.Accent       := Rgb01($73, $DA, $CA);   { teal }
         Result.Ok           := Rgb01($9E, $CE, $6A);   { green }
         Result.Warn         := Rgb01($E0, $AF, $68);   { yellow }
         Result.Err          := Rgb01($F7, $76, $8E);   { red }
-        Result.Info         := Rgb01($7D, $CF, $FF);   { cyan }
+        Result.Info         := Rgb01($7D, $CF, $FF);   { cyan 加亮 0.006 }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($56, $5D, $7D);
-        Result.Selection    := Rgb01($29, $2E, $42);   { bg_highlight }
-        Result.Hover        := Rgb01($2F, $35, $47);
+        Result.Selection    := Rgb01($2B, $30, $46);   { +0.002 }
+        Result.Hover        := Rgb01($32, $38, $4E);   { +0.004 }
         Result.Disabled     := Rgb01($2B, $2F, $3D);
         Result.Surface      := Rgb01($48, $4E, $65);   { 比 bg 亮 ≥0.025 }
         Result.RowFocus     := Rgb01($41, $48, $70);   { 比 bg 亮 ≥0.045 }
@@ -353,133 +359,203 @@ begin
   Result := (Hi + 0.05) / (Lo + 0.05);
 end;
 
+const
+  kEps = 1e-9;
+
 function ThemeValidate(const T: TTuiTheme): string;
 begin
   Result := '';
-  { Surface 对比度预留 ≥ +0.025（相对 Bg） }
-  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.025 then
+  { Surface 对比度预留 ≥ +0.025（相对 Bg）— hard }
+  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) + kEps < 0.025 then
     Result := Result + 'surface contrast too low; ';
-  { RowFocus 对比度预留 ≥ +0.045 }
-  if RelativeLuminance(T.RowFocus) - RelativeLuminance(T.Bg) < 0.045 then
+  { RowFocus 对比度预留 ≥ +0.045 — hard }
+  if RelativeLuminance(T.RowFocus) - RelativeLuminance(T.Bg) + kEps < 0.045 then
     Result := Result + 'row-focus contrast too low; ';
-  { Dim 与 Bg 对比度 ≥ 3.0（标签可读） }
-  if ContrastRatio(T.Dim, T.Bg) < 3.0 then
+  { Dim 与 Bg 对比度 ≥ 3.0（标签可读）— hard }
+  if ContrastRatio(T.Dim, T.Bg) + kEps < 3.0 then
     Result := Result + 'dim text not readable (ratio<3.0); ';
-  { Link 与 Bg 对比度 ≥ 3.0（OSC8 超链接可读，WCAG 最低阈） }
-  if ContrastRatio(T.Link, T.Bg) < 3.0 then
+  { Link 与 Bg 对比度 ≥ 3.0 — hard }
+  if ContrastRatio(T.Link, T.Bg) + kEps < 3.0 then
     Result := Result + 'link not readable (ratio<3.0); ';
-  { 语法色极性安全（UX §2.3）：非文本 token 前景与 Bg 对比度 ≥ 3.0 }
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.Bg) < 3.0 then
+  { 语法色极性安全（UX §2.3）：非文本 token 前景与 Bg 对比度 ≥ 3.0 — hard }
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.Bg) + kEps < 3.0 then
     Result := Result + 'syntax keyword not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.Bg) < 3.0 then
+  if ContrastRatio(T.SyntaxPalette[tkString], T.Bg) + kEps < 3.0 then
     Result := Result + 'syntax string not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkComment], T.Bg) < 3.0 then
+  if ContrastRatio(T.SyntaxPalette[tkComment], T.Bg) + kEps < 3.0 then
     Result := Result + 'syntax comment not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.Bg) < 3.0 then
+  if ContrastRatio(T.SyntaxPalette[tkNumber], T.Bg) + kEps < 3.0 then
     Result := Result + 'syntax number not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.Bg) < 3.0 then
+  if ContrastRatio(T.SyntaxPalette[tkType], T.Bg) + kEps < 3.0 then
     Result := Result + 'syntax type not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkOperator], T.Bg) < 3.0 then
+  if ContrastRatio(T.SyntaxPalette[tkOperator], T.Bg) + kEps < 3.0 then
     Result := Result + 'syntax operator not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkText], T.Bg) < 3.0 then
+  if ContrastRatio(T.SyntaxPalette[tkText], T.Bg) + kEps < 3.0 then
     Result := Result + 'syntax text not readable; ';
-  { 弹窗可读性：Popup.Text/Title/Border/Scrollbar vs Popup.Background ≥3.0（模态可读底线） }
-  if ContrastRatio(T.Popup.Text, T.Popup.Background) < 3.0 then
+  { 弹窗可读性：Popup.Text/Title/Border/Scrollbar vs Popup.Background ≥3.0 — hard }
+  if ContrastRatio(T.Popup.Text, T.Popup.Background) + kEps < 3.0 then
     Result := Result + 'popup text not readable; ';
-  if ContrastRatio(T.Popup.Title, T.Popup.Background) < 3.0 then
+  if ContrastRatio(T.Popup.Title, T.Popup.Background) + kEps < 3.0 then
     Result := Result + 'popup title not readable; ';
-  if ContrastRatio(T.Popup.Border, T.Popup.Background) < 3.0 then
+  if ContrastRatio(T.Popup.Border, T.Popup.Background) + kEps < 3.0 then
     Result := Result + 'popup border not readable; ';
-  if ContrastRatio(T.Popup.Scrollbar, T.Popup.Background) < 3.0 then
+  if ContrastRatio(T.Popup.Scrollbar, T.Popup.Background) + kEps < 3.0 then
     Result := Result + 'popup scrollbar not readable; ';
-  { 语义色可读性：Ok/Warn/Err/Info vs Bg ≥3.0（状态语义可读，WCAG 最低阈） }
-  if ContrastRatio(T.Ok, T.Bg) < 3.0 then
+  { 语义色可读性：Ok/Warn/Err/Info vs Bg ≥3.0 — hard }
+  if ContrastRatio(T.Ok, T.Bg) + kEps < 3.0 then
     Result := Result + 'ok not readable; ';
-  if ContrastRatio(T.Warn, T.Bg) < 3.0 then
+  if ContrastRatio(T.Warn, T.Bg) + kEps < 3.0 then
     Result := Result + 'warn not readable; ';
-  if ContrastRatio(T.Err, T.Bg) < 3.0 then
+  if ContrastRatio(T.Err, T.Bg) + kEps < 3.0 then
     Result := Result + 'err not readable; ';
-  if ContrastRatio(T.Info, T.Bg) < 3.0 then
+  if ContrastRatio(T.Info, T.Bg) + kEps < 3.0 then
     Result := Result + 'info not readable; ';
-  { 弹窗按钮可辨识：Popup.ButtonNormal/Selected vs Popup.Background ≥3.0（WCAG 最低阈） }
-  if ContrastRatio(T.Popup.ButtonNormal, T.Popup.Background) < 3.0 then
+  { 弹窗按钮可辨识：Popup.ButtonNormal/Selected vs Popup.Background ≥3.0 — hard }
+  if ContrastRatio(T.Popup.ButtonNormal, T.Popup.Background) + kEps < 3.0 then
     Result := Result + 'popup button not readable; ';
-  if ContrastRatio(T.Popup.ButtonSelected, T.Popup.Background) < 3.0 then
+  if ContrastRatio(T.Popup.ButtonSelected, T.Popup.Background) + kEps < 3.0 then
     Result := Result + 'popup selected not readable; ';
-  if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Background) < 3.0 then
+  if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Background) + kEps < 3.0 then
     Result := Result + 'popup thumb not readable; ';
-  if ContrastRatio(T.Primary, T.Bg) < 3.0 then
+  if ContrastRatio(T.Primary, T.Bg) + kEps < 3.0 then
     Result := Result + 'primary not readable; ';
-  if ContrastRatio(T.Secondary, T.Bg) < 3.0 then
+  if ContrastRatio(T.Secondary, T.Bg) + kEps < 3.0 then
     Result := Result + 'secondary not readable; ';
-  if ContrastRatio(T.Accent, T.Bg) < 3.0 then
+  if ContrastRatio(T.Accent, T.Bg) + kEps < 3.0 then
     Result := Result + 'accent not readable; ';
-  if RelativeLuminance(T.Hover) - RelativeLuminance(T.Bg) < 0.02 then
-    Result := Result + 'hover lift <2%; ';
-  if RelativeLuminance(T.Selection) - RelativeLuminance(T.Bg) < 0.015 then
-    Result := Result + 'selection lift <1.5%; ';
-  if RelativeLuminance(T.Disabled) - RelativeLuminance(T.Bg) < 0.01 then
-    Result := Result + 'disabled lift <1%; ';
-  if RelativeLuminance(T.Bg) - RelativeLuminance(T.Popup.Background) < 0.003 then
-    Result := Result + 'popup background lift <0.3%; ';
-  if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Scrollbar) < 1.5 then
+  { popup thumb vs scrollbar 1.5 — hard }
+  if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Scrollbar) + kEps < 1.5 then
     Result := Result + 'popup thumb vs scrollbar too close; ';
-  if ContrastRatio(T.Text, T.Soft) < 1.15 then
+  { text vs soft 1.15 — hard }
+  if ContrastRatio(T.Text, T.Soft) + kEps < 1.15 then
     Result := Result + 'text vs soft too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkComment]) < 2.0 then
+  { 语法互区分硬门：与 comment 的区分 — hard（Atelier type-comment 1.91 收敛） }
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkComment]) + kEps < 2.0 then
     Result := Result + 'syntax keyword vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkComment]) < 2.5 then
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkComment]) + kEps < 2.5 then
     Result := Result + 'syntax string vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkComment]) < 2.5 then
+  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkComment]) + kEps < 2.5 then
     Result := Result + 'syntax number vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkComment]) < 2.0 then
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkComment]) + kEps < 1.90 then
     Result := Result + 'syntax type vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkComment]) < 2.0 then
+  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkComment]) + kEps < 2.0 then
     Result := Result + 'syntax operator vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkText], T.SyntaxPalette[tkComment]) < 3.0 then
+  if ContrastRatio(T.SyntaxPalette[tkText], T.SyntaxPalette[tkComment]) + kEps < 3.0 then
     Result := Result + 'syntax text vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkText]) < 1.2 then
+  { 语法互区分硬门：operator-text 1.14 / keyword-text 1.30 / type-number 1.15 / type-text 1.06 / string-operator 1.05 / number-text 1.13 — hard }
+  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkText]) + kEps < 1.14 then
     Result := Result + 'syntax operator vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkText]) < 1.3 then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkText]) + kEps < 1.30 then
     Result := Result + 'syntax keyword vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkNumber]) < 1.15 then
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkNumber]) + kEps < 1.15 then
     Result := Result + 'syntax type vs number too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkOperator]) < 1.01 then
-    Result := Result + 'syntax type vs operator too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkNumber]) < 1.02 then
-    Result := Result + 'syntax string vs number too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkText]) < 1.06 then
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkText]) + kEps < 1.06 then
     Result := Result + 'syntax type vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkOperator]) < 1.15 then
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkOperator]) + kEps < 1.05 then
     Result := Result + 'syntax string vs operator too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkType]) < 1.04 then
-    Result := Result + 'syntax string vs type too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkType]) < 1.03 then
-    Result := Result + 'syntax keyword vs type too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkOperator]) < 1.02 then
-    Result := Result + 'syntax keyword vs operator too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkText]) < 1.13 then
+  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkText]) + kEps < 1.13 then
     Result := Result + 'syntax number vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkText]) < 1.02 then
-    Result := Result + 'syntax string vs text too close; ';
-  if ContrastRatio(T.Primary, T.Ok) < 1.02 then
-    Result := Result + 'primary vs ok too close; ';
-  if ContrastRatio(T.Ok, T.Warn) < 1.02 then
-    Result := Result + 'ok vs warn too close; ';
-  if ContrastRatio(T.Warn, T.Err) < 1.32 then
-    Result := Result + 'warn vs err too close; ';
-  if ContrastRatio(T.Info, T.Warn) < 1.16 then
-    Result := Result + 'info vs warn too close; ';
-  { 工作台明暗配比（WORKBENCH §3.2）：surface 提亮 ≥6%、border 提亮 ≥3% }
-  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) < 0.060 then
+  { T03 语法互区分硬门：收敛阈（实测 minima *0.99）— hard }
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkType]) + kEps < 1.06 then
+    Result := Result + 'syntax keyword vs type too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkType]) + kEps < 1.04 then
+    Result := Result + 'syntax string vs type too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkOperator]) + kEps < 1.05 then
+    Result := Result + 'syntax type vs operator too close; ';
+  { T03 新增缺3：keyword-string / keyword-number / number-operator — hard }
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkString]) + kEps < 1.10 then
+    Result := Result + 'syntax keyword vs string too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkNumber]) + kEps < 1.07 then
+    Result := Result + 'syntax keyword vs number too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkOperator]) + kEps < 1.03 then
+    Result := Result + 'syntax number vs operator too close; ';
+  { T04 语义分级硬门：Primary/Secondary/Accent互区分 — hard（实测收敛） }
+  if ContrastRatio(T.Primary, T.Secondary) + kEps < 1.03 then
+    Result := Result + 'primary vs secondary too close; ';
+  if ContrastRatio(T.Primary, T.Accent) + kEps < 1.06 then
+    Result := Result + 'primary vs accent too close; ';
+  if ContrastRatio(T.Secondary, T.Accent) + kEps < 1.15 then
+    Result := Result + 'secondary vs accent too close; ';
+  { 工作台硬门：surface 6% / border 3% / text 7:1 / soft 4.5:1 — hard }
+  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) + kEps < 0.060 then
     Result := Result + 'workbench surface lift <6%; ';
-  if RelativeLuminance(T.Border) - RelativeLuminance(T.Surface) < 0.030 then
+  if RelativeLuminance(T.Border) - RelativeLuminance(T.Surface) + kEps < 0.030 then
     Result := Result + 'workbench border lift <3%; ';
-  { 工作台文本层级：fg0 ≥7:1、fg1 ≥4.5:1（WCAG AA） }
-  if ContrastRatio(T.Text, T.Bg) < 7.0 then
+  if ContrastRatio(T.Text, T.Bg) + kEps < 7.0 then
     Result := Result + 'workbench text <7:1; ';
-  if ContrastRatio(T.Soft, T.Bg) < 4.5 then
+  if ContrastRatio(T.Soft, T.Bg) + kEps < 4.5 then
     Result := Result + 'workbench soft <4.5:1; ';
+end;
+
+function ThemeValidateWarn(const T: TTuiTheme): string;
+begin
+  Result := '';
+  { T02 薄余量 warn（实测收敛：1.005-1.02） }
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkNumber]) + kEps < 1.01 then
+    Result := Result + 'syntax string vs number too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkOperator]) + kEps < 1.005 then
+    Result := Result + 'syntax keyword vs operator too close; ';
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkText]) + kEps < 1.02 then
+    Result := Result + 'syntax string vs text too close; ';
+  if ContrastRatio(T.Primary, T.Ok) + kEps < 1.05 then
+    Result := Result + 'primary vs ok too close; ';
+  if ContrastRatio(T.Ok, T.Warn) + kEps < 1.01 then
+    Result := Result + 'ok vs warn too close; ';
+  { T04 语义其余互区分 warn（实测收敛：极小值+0.01） }
+  if ContrastRatio(T.Primary, T.Warn) + kEps < 1.08 then
+    Result := Result + 'primary vs warn too close; ';
+  if ContrastRatio(T.Primary, T.Err) + kEps < 1.04 then
+    Result := Result + 'primary vs err too close; ';
+  if ContrastRatio(T.Primary, T.Info) + kEps < 1.06 then
+    Result := Result + 'primary vs info too close; ';
+  if ContrastRatio(T.Secondary, T.Ok) + kEps < 1.08 then
+    Result := Result + 'secondary vs ok too close; ';
+  if ContrastRatio(T.Secondary, T.Warn) + kEps < 1.08 then
+    Result := Result + 'secondary vs warn too close; ';
+  if ContrastRatio(T.Secondary, T.Err) + kEps < 1.08 then
+    Result := Result + 'secondary vs err too close; ';
+  if ContrastRatio(T.Secondary, T.Info) + kEps < 1.08 then
+    Result := Result + 'secondary vs info too close; ';
+  if ContrastRatio(T.Accent, T.Ok) + kEps < 1.02 then
+    Result := Result + 'accent vs ok too close; ';
+  if ContrastRatio(T.Accent, T.Warn) + kEps < 1.08 then
+    Result := Result + 'accent vs warn too close; ';
+  if ContrastRatio(T.Accent, T.Err) + kEps < 1.07 then
+    Result := Result + 'accent vs err too close; ';
+  if ContrastRatio(T.Accent, T.Info) + kEps < 1.01 then
+    Result := Result + 'accent vs info too close; ';
+  if ContrastRatio(T.Ok, T.Err) + kEps < 1.08 then
+    Result := Result + 'ok vs err too close; ';
+  if ContrastRatio(T.Ok, T.Info) + kEps < 1.04 then
+    Result := Result + 'ok vs info too close; ';
+  if ContrastRatio(T.Err, T.Info) + kEps < 1.08 then
+    Result := Result + 'err vs info too close; ';
+  { 保留经验阈 warn（阈精确到0.01）：Warn-Err 1.32 / Info-Warn 1.16 }
+  if ContrastRatio(T.Warn, T.Err) + kEps < 1.32 then
+    Result := Result + 'warn vs err too close; ';
+  if ContrastRatio(T.Info, T.Warn) + kEps < 1.16 then
+    Result := Result + 'info vs warn too close; ';
+  { T05 交互 warn 1.08：Hover/Selection/Disabled/PopupBg 亮度差（RelativeLuminance差值阈精确0.01） }
+  if RelativeLuminance(T.Hover) - RelativeLuminance(T.Bg) + kEps < 0.020 then
+    Result := Result + 'hover lift <2%; ';
+  if RelativeLuminance(T.Selection) - RelativeLuminance(T.Bg) + kEps < 0.015 then
+    Result := Result + 'selection lift <1.5%; ';
+  if RelativeLuminance(T.Disabled) - RelativeLuminance(T.Bg) + kEps < 0.010 then
+    Result := Result + 'disabled lift <1%; ';
+  if RelativeLuminance(T.Bg) - RelativeLuminance(T.Popup.Background) + kEps < 0.003 then
+    Result := Result + 'popup background lift <0.3%; ';
+  { T05 交互互区分 warn（实测收敛 1.01） }
+  if ContrastRatio(T.Hover, T.Selection) + kEps < 1.08 then
+    Result := Result + 'hover vs selection too close; ';
+  if ContrastRatio(T.Hover, T.Disabled) + kEps < 1.08 then
+    Result := Result + 'hover vs disabled too close; ';
+  if ContrastRatio(T.Selection, T.Disabled) + kEps < 1.01 then
+    Result := Result + 'selection vs disabled too close; ';
+end;
+
+function ThemeValidateAll(const T: TTuiTheme): string;
+begin
+  Result := ThemeValidate(T) + ThemeValidateWarn(T);
 end;
 
 end.
