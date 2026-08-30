@@ -35,7 +35,7 @@ const
   { 协议版本（未来格式演进判据；读侧暂不按版本分支） }
   kFoldVersion = 1;
   { 折叠根 Id 集上限（解析防御：超限截断保首） }
-  kFoldMaxCount = 512;
+  kFoldMaxCount = CODE888_FOLD_MAX_COUNT;
   { ui.json 字节帽（>1MiB 拒；桥层读前挡，这里解析二次防御） }
   kFoldMaxBytes = CODE888_FOLD_MAX_BYTES;
 

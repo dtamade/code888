@@ -402,7 +402,7 @@ uses
 
 const
   { P4: 事件攒批 fsync 阈值——每 EventSyncBatch 条才落盘一次（Reduce fsync 频次） }
-  EventSyncBatch = 64;
+  EventSyncBatch = CODE888_EVENT_SYNC_BATCH;
 
 constructor EBudgetExhausted.CreateEx(const AMsg: string; ATokens, ATools: Int64);
 begin

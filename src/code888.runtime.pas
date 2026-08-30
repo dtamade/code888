@@ -26,7 +26,8 @@ uses
   code888.config,
   code888.workspace.permission,
   code888.runtime.subagent,
-  code888.runtime.queue;
+  code888.runtime.queue,
+  code888.version;
 
 type
   TAgentState = (
@@ -74,7 +75,7 @@ const
     'discovered facts, and pending work. Omit verbose tool output unless ' +
     'still needed for the current task.';
   { D-Deep8（刀 43）: -C 目标仓库状态 memo 缓存上限（有界内存；满淘汰最旧） }
-  kGitCfgCacheCap = 16;
+  kGitCfgCacheCap = CODE888_GIT_CFG_CACHE_CAP;
 
 type
 

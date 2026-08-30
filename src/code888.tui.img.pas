@@ -21,8 +21,8 @@ uses
 const
   { 消息流图片块最大占位列/行（对齐 grok 图片块：宽 ≤ 40 列 ≈ 半屏，
     高 ≤ 24 行 ≈ 1/3 屏，防超高截图撑爆视口） }
-  kTuiImageMaxCols = 40;
-  kTuiImageMaxRows = 24;
+  kTuiImageMaxCols = CODE888_TUI_IMAGE_MAX_COLS;
+  kTuiImageMaxRows = CODE888_TUI_IMAGE_MAX_ROWS;
 
   { 刀 57：粘贴图片单文件字节上限（锚 grok placeholder 50-MB size cap） }
   kTuiImageMaxFileBytes = CODE888_TUI_IMAGE_MAX_FILE_BYTES;
