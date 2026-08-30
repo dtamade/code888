@@ -2619,11 +2619,12 @@ begin
       E.Free;
     end;
 
-    { 无提示 → M8 配置退避（默认 initial=2000：attempt3 = 8000） }
+    { 无提示 → M8 配置退避（默认 initial=2000：attempt3 = 8000，C1 叠加 0.1 jitter → [7200,8800]） }
     E := ELLMError.CreateEx(lecRateLimited, 'HTTP 429');
     try
-      CheckEqual(Int64(8000), Rt.ProviderRetryDelayMs(E, 3),
-        'no hint falls back to configured backoff');
+      CheckTrue((Rt.ProviderRetryDelayMs(E, 3) >= 7200) and
+        (Rt.ProviderRetryDelayMs(E, 3) <= 8800),
+        'no hint falls back to configured backoff with jitter');
     finally
       E.Free;
     end;

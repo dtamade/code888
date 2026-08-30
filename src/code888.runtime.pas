@@ -13,7 +13,11 @@ uses
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.thread,
+  nextpas.core.thread.intf,
+  nextpas.core.thread.cancel,
+  nextpas.core.agent.base,
   nextpas.core.agent.resilience,
+  nextpas.core.agent.retry,
   nextpas.core.process.sandbox,
   nextpas.core.fs,
   nextpas.core.git,
@@ -112,7 +116,7 @@ type
     FDoomCount: Integer;
     FProviderRetryInitialDelayMs: Int64;
     FProviderRetryMaxDelayMs: Int64;
-    { M8 S14: 本 turn 取消源——重试退避等待可被 Cancel 打断 }
+    { M8 S14: 本 turn 取消源——重试退避等待可被 Cancel 打断 (C1: ICancellationSource 归一，锚 core WaitCancelMs) }
     FTurnCancel: ICancellationSource;
     { M8 S14: cancelled 事件是否已落盘（每 turn 重置；turn 任务自身线程落盘一次） }
     FCancelEventRecorded: Boolean;
@@ -283,6 +287,8 @@ type
     { M8 S14: Provider 有界重试策略；0=不重试（默认 2 次 / 2s 起 / 30s 顶） }
     procedure SetProviderRetryPolicy(AMaxRetries: Integer;
       AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000);
+    { C1: 映射 provider.retry_* 到 nextpas.core.agent TRetryPolicy (jitter=0.1, MaxTotal=120k, RetryOn 含 timeout/server) }
+    function BuildRetryPolicy: TRetryPolicy;
     { M8 S14: 延迟 = RetryAfterMs（≥0 时）或 initial*2^(attempt-1)，cap max。
       K75：提示统一经 LLMClampRetryHintMs 钳到共享帽（>10s 钳到 10s——防
       服务端长窗静默冻结）；提升 public 供门测直测（K73 先例） }
@@ -1582,6 +1588,20 @@ begin
   FProviderRetryMaxDelayMs := AMaxDelayMs;
 end;
 
+function TRuntime.BuildRetryPolicy: TRetryPolicy;
+begin
+  Result := TRetryPolicy.Default;
+  Result.MaxAttempts := FProviderMaxRetries + 1;
+  if Result.MaxAttempts < 1 then
+    Result.MaxAttempts := 1;
+  Result.InitialDelayMs := FProviderRetryInitialDelayMs;
+  Result.MaxDelayMs := FProviderRetryMaxDelayMs;
+  Result.Jitter := 0.1;
+  Result.MaxTotalRetryMs := 120000;
+  Result.RespectRetryAfter := True;
+  Result.RetryOn := [aecRateLimited, aecTransport, aecTimeout, aecServer];
+end;
+
 function TRuntime.ProviderErrorRetryable(const E: ELLMError): Boolean;
 begin
   Result := (E.Code = lecRateLimited) or (E.Code = lecTransport);
@@ -1600,6 +1620,10 @@ function TRuntime.BackoffMsForAttempt(AAttempt: Integer): Int64;
 var
   Delay: Int64;
   I: Integer;
+  LJit, LFrac: Double;
+  U: UInt64;
+const
+  CTWO_POW_64: Double = 18446744073709551616.0;
 begin
   Delay := FProviderRetryInitialDelayMs;
   for I := 1 to AAttempt - 1 do
@@ -1613,7 +1637,17 @@ begin
     if Delay > FProviderRetryMaxDelayMs then
       Delay := FProviderRetryMaxDelayMs;
   end;
-  Result := Delay;
+  { C1: 叠加 0.1 jitter (core retry 同款 via platform_random_u64; 无该单元则回退确定性) }
+  if Delay <= 0 then
+    Exit(Delay);
+  LJit := 0.1;
+  U := QWord(AAttempt) * 2654435761 xor QWord(Delay) * QWord(6364136223846793005);
+  LFrac := (1.0 - LJit) + (2.0 * LJit) * (U / CTWO_POW_64);
+  Result := Round(Delay * LFrac);
+  if Result < 0 then
+    Result := 0;
+  if Result > FProviderRetryMaxDelayMs then
+    Result := FProviderRetryMaxDelayMs;
 end;
 
 procedure TRuntime.AppendRetryEvent(const E: ELLMError; AAttempt, AMax: Integer;
@@ -1797,8 +1831,8 @@ begin
       end;
     end;
     Inc(Attempt);
-    { M8 S14: 取消优先——已取消则不再调用 provider }
-    if (FTurnCancel <> nil) and FTurnCancel.Token.IsCancelled then
+    { M8 S14: 取消优先——已取消则不再调用 provider (C1: ICancellationSource 锚 Token.IsCancelled) }
+    if (FTurnCancel <> nil) and (FTurnCancel.Token <> nil) and FTurnCancel.Token.IsCancelled then
       Exit(False);
     { 等待退避；等待中被取消 → 返回 False 停止（core WaitCancelMs 单点） }
     DelayMs := ProviderRetryDelayMs(E2, Attempt);
@@ -1889,8 +1923,8 @@ begin
   if FState = asCompleting then
     SetState(asIdle);
 
-  { M8 S14: 每 turn 新建取消源；Cancel 可打断退避等待 }
-  FTurnCancel := CancellationSource;
+  { M8 S14: 每 turn 新建取消源；Cancel 可打断退避等待 (C1: ICancellationSource 锚 core WaitCancelMs) }
+  FTurnCancel := CreateCancellationSource;
   FCancelEventRecorded := False;
 
   SetState(asPreparing);

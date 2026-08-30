@@ -21,7 +21,7 @@ uses
   nextpas.core.base,
   nextpas.core.json,
   nextpas.core.json.types,
-  nextpas.core.thread,
+  nextpas.core.thread.intf,
   nextpas.core.agent.resilience,
   code888.protocol,
   code888.session,
@@ -79,7 +79,7 @@ type
     function RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
     function BackoffMs(AAttempt: Integer): Int64;
     { ── 取消 ── }
-    { 本 turn 取消源——每 turn 换装，调用期解引 }
+    { 本 turn 取消源——每 turn 换装，调用期解引 (C1: ICancellationSource 归一，锚 core WaitCancelMs) }
     function TurnCancel: ICancellationSource;
     { cancelled 态判定（状态机已落 cancelled 则 True） }
     function CancelPendingNow: Boolean;
