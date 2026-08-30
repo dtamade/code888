@@ -83,6 +83,21 @@ function StartLspServer(stdio: boolean): void;
 | socket 传输 | 绑定端口接受连接；daemon 可 fork/detach（Phase 3） |
 | 会话映射 | 可选：connection id → runtime 句柄；**不得**复制 session 消息轨为第二真相 |
 
+### 3.3 Superset 行数据流（2026-08-31，S16）
+
+> `server` 富化列表 `TSupersetRow`：`session` 计数源 `SessionChildSummary` + `superset.BuildSupersetRow` 纯函数，`agent` 透传，`daemon` 落 JSON。
+
+```text
+events.jsonl(首条 user + FoldStreamDeltas)
+  → code888.session.SessionChildSummary → TChildSummary{assistantLines,toolCount,failedCount,tokenSummary=FormatTokensCompact}
+  → code888.server.superset.BuildSupersetRow(80ch Utf8Truncate, lastActiveAt, workspaceKey, status)
+  → TAgentServer.HandleControlStatus / HandleStateGet(列表分支) → sessions: TSupersetRow[]
+  → SupersetRowToJson → TJsonRpcIo → 客户端（TUI 按“用户消息为父、响应四归类为子”树渲染）
+```
+
+- 单游标分页：`?cursor=base64(lastActiveAt+id)&limit=64`（`CODE888_SERVER_LIST_LIMIT=64`，`Reverse(lastActiveAt), id`），`merge_and_paginate` 按 `boundary` 截断；缺失回退 `DisplayTitle=id`。
+- 底座唯一 `nextpas.core.json` 序列化 + `nextpas.core.text.utf8.Utf8Truncate`；不新增线程（`RunAgentDaemon*` 复用 Accept 循环）。
+
 ## 4. 数据流
 
 ```mermaid
@@ -107,6 +122,8 @@ flowchart TD
         SEV
     end
 ```
+
+> Superset 行（2026-08-31 S16）：`SES -- FoldStreamDeltas/FormatTokensCompact --> SessionChildSummary -- BuildSupersetRow(80ch) --> TSupersetRow -- SupersetRowToJson --> SEV`，`control/status` 与 `state/get` 列表分支同行，单游标 `base64(lastActiveAt+id)` 分页。
 
 并发视图（M12 S11–S14）：每连接读循环不阻塞，turn 异步池任务，跨连接共享 gate/sink：
 

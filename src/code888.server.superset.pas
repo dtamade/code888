@@ -135,6 +135,7 @@ begin
     S := LoadSessionById(Code888Home, ASessId);
   except
     on E: ESessionNotFound do Exit;
+    on E: ESessionError do Exit;
     on E: ECore do Exit;
   end;
   try

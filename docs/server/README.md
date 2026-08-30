@@ -1,6 +1,6 @@
 # server/README.md
 
-> **状态**：M12 DONE（收口判定 [**CLOSEOUT-M12.md**](./CLOSEOUT-M12.md)，2026-08-17）· 门测 `make test-server` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M12 DONE（收口判定 [**CLOSEOUT-M12.md**](./CLOSEOUT-M12.md)，2026-08-17）+ **superset 行 DONE（2026-08-31 S16：`TSupersetRow/TChildSummary` 80ch + 单游标 `?cursor=base64(lastActiveAt+id)&limit=64`）** · 门测 `make test-server` · 权威 [`CONTRACT`](./CONTRACT.md) §4.3 · [`ARCHITECTURE`](./ARCHITECTURE.md) §3.3 · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/server — LSP / JSON-RPC 服务器导航（Phase 0）
 
 ## 1. 模块职责
@@ -221,9 +221,9 @@ module-registry：`server` 允许依赖 `protocol + runtime`（+ core json/proce
 
 | 文档 | 用途 |
 |------|------|
-| [CONTRACT.md](CONTRACT.md) | 公开类型、`StartLspServer`、开发契约（改代码前必读）— **实际入口以 §6 为准**（`RunLspStdioServer`/`RunAgentDaemon[Uds]`；本页 §2.3/§3.1 早期占位叙述未随实现演进） |
+| [CONTRACT.md](CONTRACT.md) | 公开类型、`StartLspServer`、开发契约（改代码前必读）— **实际入口以 §6 为准**（`RunLspStdioServer`/`RunAgentDaemon[Uds]`；本页 §2.3/§3.1 早期占位叙述未随实现演进）· **superset 行 `TSupersetRow/TChildSummary` 见 CONTRACT §4.3**（`display_title` 80ch/`childSummary`/`lastActiveAt`/`workspaceKey`/`status` + `?cursor=base64(lastActiveAt+id)&limit=64`） |
 | [CLOSEOUT-M12.md](CLOSEOUT-M12.md) | 模块收口判定（2026-08-17：必达面全闭 + 装配一致性五维度 + 挂账清零） |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 位置、数据流、时序、状态机、不变量 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 位置、数据流、时序、状态机、不变量 · **superset 数据流见 §3.3/§4**（`SessionChildSummary + BuildSupersetRow`） |
 | [tests/focused-gate.md](tests/focused-gate.md) | 编译 / 功能 / 边界 / 错误与依赖门测 |
 | [../cli/README.md](../cli/README.md) | `server lsp` 分发入口 |
 | [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | `RunTurn` / `GetState` / `Cancel` |
@@ -234,7 +234,7 @@ module-registry：`server` 允许依赖 `protocol + runtime`（+ core json/proce
 | 阶段 | 内容 | 状态 |
 |------|------|------|
 | Phase 1-2（M12 S1-S14） | stdio LSP + TCP daemon + 多客户端并发 + gate 串行 + 非阻塞控制面 | **已 DONE**（本页状态行 = M12 DONE，S14 后不再列未实现占位） |
-| Phase 3（后置刀） | daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ **UDS 控制面** + 通知订阅退订（per-connection 过滤表） | 排期 = ROADMAP §4（M12 后置刀） |
+| Phase 3（后置刀） | daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ **UDS 控制面** + 通知订阅退订（per-connection 过滤表）+ **superset 行 S16（2026-08-31）** | **已 DONE**（后置刀 2026-08-15 + superset 2026-08-31） |
 | Phase 4（后移） | schema 导出（generate-schema）；`session/load`·fork 已提前落地（刀 17 本体 / 刀 18 fork，见 CONTRACT §4.2） | 仅 schema 导出后移 |
 
 > **MCP / ACP 服务角色与进程 / PTY RPC 非本 Phase**（D24 契约边界已多次论证；需另行设计论证后再入契约）。

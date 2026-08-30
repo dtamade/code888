@@ -540,6 +540,12 @@ var
   CRow: TSupersetRow;
   RowJson: string;
   MsgTmp: TMessage;
+  SnapIds: array of string;
+  SnapTexts: array of string;
+  SnapWs: array of string;
+  SnapStatus: array of string;
+  SnapCnt: Integer;
+  LNow: Int64;
 begin
   AStop := False;
   AHasResponse := False;
@@ -769,11 +775,20 @@ begin
       B.Bool(FAuthed);
       B.Key('sessions');
       B.BeginArray;
+      LNow := Int64(GetTickCount64);
       FTableMut.Acquire;
       try
-        for I := 0 to High(FEntries) do
+        SnapCnt := Length(FEntries);
+        if SnapCnt > CODE888_SERVER_LIST_LIMIT then
+          SnapCnt := CODE888_SERVER_LIST_LIMIT;
+        SetLength(SnapIds, SnapCnt);
+        SetLength(SnapTexts, SnapCnt);
+        SetLength(SnapWs, SnapCnt);
+        SetLength(SnapStatus, SnapCnt);
+        for I := 0 to SnapCnt - 1 do
         begin
           Sess := FEntries[I].Sess;
+          SnapIds[I] := FEntries[I].Id;
           Text := '';
           if Sess <> nil then
           begin
@@ -791,17 +806,25 @@ begin
                 Break;
               end;
             end;
-          end;
-          CChild := SessionChildSummary(FEntries[I].Id);
-          if Sess <> nil then
-            CRow := BuildSupersetRow(FEntries[I].Id, Text, CChild, Int64(GetTickCount64), Sess.WorkspaceKey, SessionLifeToStr(Sess.Life))
+            SnapWs[I] := Sess.WorkspaceKey;
+            SnapStatus[I] := SessionLifeToStr(Sess.Life);
+          end
           else
-            CRow := BuildSupersetRow(FEntries[I].Id, Text, CChild, Int64(GetTickCount64), '', 'idle');
-          RowJson := SupersetRowToJson(CRow);
-          B.RawJson(RowJson);
+          begin
+            SnapWs[I] := '';
+            SnapStatus[I] := 'idle';
+          end;
+          SnapTexts[I] := Text;
         end;
       finally
         FTableMut.Release;
+      end;
+      for I := 0 to SnapCnt - 1 do
+      begin
+        CChild := SessionChildSummary(SnapIds[I]);
+        CRow := BuildSupersetRow(SnapIds[I], SnapTexts[I], CChild, LNow, SnapWs[I], SnapStatus[I]);
+        RowJson := SupersetRowToJson(CRow);
+        B.RawJson(RowJson);
       end;
       B.EndArray;
       B.Key('subscribed');
@@ -994,11 +1017,20 @@ begin
         B.BeginObject;
         B.Key('sessions');
         B.BeginArray;
+        LNow := Int64(GetTickCount64);
         FTableMut.Acquire;
         try
-          for I := 0 to High(FEntries) do
+          SnapCnt := Length(FEntries);
+          if SnapCnt > CODE888_SERVER_LIST_LIMIT then
+            SnapCnt := CODE888_SERVER_LIST_LIMIT;
+          SetLength(SnapIds, SnapCnt);
+          SetLength(SnapTexts, SnapCnt);
+          SetLength(SnapWs, SnapCnt);
+          SetLength(SnapStatus, SnapCnt);
+          for I := 0 to SnapCnt - 1 do
           begin
             Sess := FEntries[I].Sess;
+            SnapIds[I] := FEntries[I].Id;
             Text := '';
             if Sess <> nil then
             begin
@@ -1016,17 +1048,25 @@ begin
                   Break;
                 end;
               end;
-            end;
-            CChild := SessionChildSummary(FEntries[I].Id);
-            if Sess <> nil then
-              CRow := BuildSupersetRow(FEntries[I].Id, Text, CChild, Int64(GetTickCount64), Sess.WorkspaceKey, SessionLifeToStr(Sess.Life))
+              SnapWs[I] := Sess.WorkspaceKey;
+              SnapStatus[I] := SessionLifeToStr(Sess.Life);
+            end
             else
-              CRow := BuildSupersetRow(FEntries[I].Id, Text, CChild, Int64(GetTickCount64), '', 'idle');
-            RowJson := SupersetRowToJson(CRow);
-            B.RawJson(RowJson);
+            begin
+              SnapWs[I] := '';
+              SnapStatus[I] := 'idle';
+            end;
+            SnapTexts[I] := Text;
           end;
         finally
           FTableMut.Release;
+        end;
+        for I := 0 to SnapCnt - 1 do
+        begin
+          CChild := SessionChildSummary(SnapIds[I]);
+          CRow := BuildSupersetRow(SnapIds[I], SnapTexts[I], CChild, LNow, SnapWs[I], SnapStatus[I]);
+          RowJson := SupersetRowToJson(CRow);
+          B.RawJson(RowJson);
         end;
         B.EndArray;
         B.EndObject;
