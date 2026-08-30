@@ -456,30 +456,30 @@ begin
   if ContrastRatio(T.Accent, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'accent not readable; ';
   { popup thumb vs scrollbar 1.5 — hard }
-  if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Scrollbar) + kEps < 1.5 then
+  if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Scrollbar) + kEps < CODE888_TUI_THEME_POPUP_THUMB then
     Result := Result + 'popup thumb vs scrollbar too close; ';
   { text vs soft 1.15 — hard }
-  if ContrastRatio(T.Text, T.Soft) + kEps < 1.15 then
+  if ContrastRatio(T.Text, T.Soft) + kEps < CODE888_TUI_THEME_TEXT_SOFT then
     Result := Result + 'text vs soft too close; ';
   { 语法互区分硬门：与 comment 的区分 — hard（Atelier type-comment 1.91 收敛） }
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkComment]) + kEps < 2.0 then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_COMMENT then
     Result := Result + 'syntax keyword vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkComment]) + kEps < 2.5 then
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_STR_COMMENT then
     Result := Result + 'syntax string vs comment too close; ';
   if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkComment]) + kEps < 2.5 then
     Result := Result + 'syntax number vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkComment]) + kEps < 1.90 then
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_COMMENT then
     Result := Result + 'syntax type vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkComment]) + kEps < 2.0 then
+  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_COMMENT then
     Result := Result + 'syntax operator vs comment too close; ';
   if ContrastRatio(T.SyntaxPalette[tkText], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax text vs comment too close; ';
-  { 语法互区分硬门：operator-text 1.14 / keyword-text 1.30 / type-number 1.15 / type-text 1.06 / string-operator 1.05 / number-text 1.13 — hard }
-  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkText]) + kEps < 1.14 then
+  { 语法互区分硬门：operator-text 1.14 / keyword-text 1.30 / type-number 1.15 / type-text 1.06 / string-operator 1.05 / number-text 1.13 — hard；单源 CODE888_TUI_THEME_SYNTAX_* }
+  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_SYNTAX_OP_TEXT then
     Result := Result + 'syntax operator vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkText]) + kEps < 1.30 then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_TEXT then
     Result := Result + 'syntax keyword vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkNumber]) + kEps < 1.15 then
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkNumber]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_NUMBER then
     Result := Result + 'syntax type vs number too close; ';
   if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkText]) + kEps < 1.06 then
     Result := Result + 'syntax type vs text too close; ';
