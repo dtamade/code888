@@ -42,7 +42,8 @@ uses
   code888.tui.complete,
   code888.tui.foldpersist,
   code888.tui.img,
-  code888.tui.port;
+  code888.tui.port,
+  code888.version;
 
 type
   { M7×D19 刀 3：工作树恢复状态（UI 状态条展示面；bridge 每次装配后更新） }
@@ -1049,10 +1050,10 @@ begin
   end;
 end;
 
-{ S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内） }
+{ S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内；单源 CODE888_TUI_RUNTIMEPORT_MAX_ENTRIES） }
 function TRuntimeBridge.ListDir(const ABase: string): TDirEntryArray;
 const
-  kMaxEntries = 500;
+  kMaxEntries = CODE888_TUI_RUNTIMEPORT_MAX_ENTRIES;
 var
   LAll: TDirEntryArray;
   LI, LN: Integer;

@@ -12,6 +12,9 @@ unit code888.tui.syntax;
 
 interface
 
+uses
+  code888.version;
+
 type
   { token 类型（映射主题 SyntaxPalette 下标） }
   TTuiTokenKind = (
@@ -35,8 +38,8 @@ type
 const
   { 刀 39：mermaid affordance 行标签字节长（'◇ mermaid' = 3+1+7）。
     与 scrollback.kAffordRow 前缀同步——改动须两侧同改（显示列 9，
-    按钮起始列 = 9 + gap 3 = 12，见 scrollback.kAffordButtCol）。 }
-  kMermaidLabelBytes = 11;
+    按钮起始列 = 9 + gap 3 = 12，见 scrollback.kAffordButtCol；单源 CODE888_TUI_SYNTAX_MERMAID_LABEL_BYTES）。 }
+  kMermaidLabelBytes = CODE888_TUI_SYNTAX_MERMAID_LABEL_BYTES;
 
 { 围栏检测：```lang 首行 → 语言（无 → lgNone） }
 function DetectFenceLanguage(const AFirstLine: string): TLangId;

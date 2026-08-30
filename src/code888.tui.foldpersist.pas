@@ -32,8 +32,8 @@ type
   TuiFoldIdArray = array of string;
 
 const
-  { 协议版本（未来格式演进判据；读侧暂不按版本分支） }
-  kFoldVersion = 1;
+  { 协议版本（未来格式演进判据；读侧暂不按版本分支；单源 CODE888_TUI_FOLD_VERSION） }
+  kFoldVersion = CODE888_TUI_FOLD_VERSION;
   { 折叠根 Id 集上限（解析防御：超限截断保首） }
   kFoldMaxCount = CODE888_FOLD_MAX_COUNT;
   { ui.json 字节帽（>1MiB 拒；桥层读前挡，这里解析二次防御） }

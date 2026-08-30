@@ -1552,8 +1552,8 @@ end;
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
   const ALayout: TTuiLayout);
 const
-  kMaxRows = 12;
-  kVisRows = 10;   { 列表可见显示行（标题行之外；K62 滚动视口容量）}
+  kMaxRows = CODE888_TUI_PICKER_RECENT_MAX;
+  kVisRows = CODE888_TUI_PICKER_RECENT_VIS;   { 列表可见显示行（标题行之外；K62 滚动视口容量；单源 CODE888_TUI_PICKER_RECENT_VIS）}
 var
   LBoxW, LBoxH, LX, LY: Integer;
   LRow, LI: Integer;
@@ -1687,11 +1687,11 @@ begin
     ABuf.SetString(LX + 2, LRow, '(no matches)', ThemeStyleDim(FTheme));
 end;
 
-{ S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail） }
+{ S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }
 procedure TuiSession.RenderCompletion(ABuf: TBuffer;
   const ALayout: TTuiLayout);
 const
-  kMaxRows = 10;
+  kMaxRows = CODE888_TUI_PICKER_COMPLETE_MAX;
 var
   LBoxW, LBoxH, LX, LY: Integer;
   LRow, LI, LN: Integer;
@@ -3348,10 +3348,10 @@ begin
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
-  每面板最小高（标题+1 行），放不下整块隐藏；数据 = TTuiStatusInfo + TTuiSideExt }
+  每面板最小高（标题+1 行），放不下整块隐藏；数据 = TTuiStatusInfo + TTuiSideExt；单源 CODE888_TUI_PANEL_MIN_H }
 procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
 const
-  kPanelMinH = 2;
+  kPanelMinH = CODE888_TUI_PANEL_MIN_H;
 var
   LX, LY: Integer;
   LText: string;
@@ -3859,7 +3859,7 @@ const
   尾部连续隐藏——循环用 ModalActCount） }
   kActionNames: array[0..kModalActCount - 1] of string =
     ('copy', 'export', 'search', 'fold', 'close', 'locate ✗', 'diff');
-  kModalSearchMaxHits = 8;   { S43 搜索命中渲染上限（对齐 S24 picker kMaxRows 封顶范式） }
+  kModalSearchMaxHits = CODE888_TUI_MODAL_SEARCH_MAX_HITS;   { S43 搜索命中渲染上限（对齐 S24 picker kMaxRows 封顶范式；单源 CODE888_TUI_MODAL_SEARCH_MAX_HITS） }
 var
   LRoot, LSub: Integer;
   LNodes: array of Integer;

@@ -22,9 +22,9 @@ const
   kMotionMaxRows = CODE888_MOTION_MAX_ROWS;
   kMotionFps = CODE888_MOTION_FPS;
 
-  { spinner 帧序列（无真彩回退的纯字符动画） }
+  { spinner 帧序列（无真彩回退的纯字符动画；单源 CODE888_TUI_SPINNER_COUNT） }
   kSpinnerFrames = '⠋⠙⠹⠸⠼⠴⠦⠧';
-  kSpinnerCount = 8;
+  kSpinnerCount = CODE888_TUI_SPINNER_COUNT;
 
 type
   { 缓动函数表（UX.md §1.2；cos = codex shimmer 0.5(1+cos) 语义） }
