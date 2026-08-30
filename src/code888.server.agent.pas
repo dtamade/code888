@@ -50,10 +50,10 @@ type
     Text: string;
   end;
 
-{ M12 S10: 注入预算——单文件截断 + 次 turn 总预算（对照 tools MAX_TOOL_OUTPUT_BYTES） }
+{ M12 S10: 注入预算——单文件截断 + 次 turn 总预算（对照 tools 50KB；单源 CODE888_INJECT_*） }
 const
-  MAX_INJECT_BYTES_PER_FILE = 32768;   { 32 KB }
-  MAX_INJECT_BYTES_TOTAL = 131072;     { 128 KB }
+  MAX_INJECT_BYTES_PER_FILE = CODE888_INJECT_MAX_PER_FILE;
+  MAX_INJECT_BYTES_TOTAL = CODE888_INJECT_MAX_TOTAL;
 
 { M12 后置刀: 鉴权拒绝码（server error 区）}
 const

@@ -61,10 +61,15 @@ type
 implementation
 
 uses
+  code888.version,
   nextpas.core.errors,
   nextpas.core.io.pipe,
   nextpas.core.sync,
   nextpas.core.platform.thread;
+
+const
+  kSSEErrBodyCap = CODE888_SSE_ERR_BODY_CAP;   { K74：非 200 错误体累积上限；单源 }
+  kSSEErrSettleMs = CODE888_SSE_ERR_SETTLE_MS; { K74：feeder 收束限时；单源 }
 
 { ── K65 活流出站 v2 ──────────────────────────────────────────────────
   core 客户端的活流原语是 RoundTrip 阻塞期间的推回调（ResponseBodyChunk /
@@ -524,9 +529,6 @@ end;
   字节流增量解码 }
 function THttpLLMTransport.OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
   out ABody: IReader; out AErr: string): Boolean;
-const
-  kSSEErrBodyCap = 1048576;   { K74：非 200 错误体累积上限（防病态大 body） }
-  kSSEErrSettleMs = 5000;     { K74：feeder 收束限时（超时降级为无提示） }
 var
   Bridge: TSSEBridge;
   HoldRef: IInterface;   { 主线程持引用计数至本函数退出——防 feeder 先行

@@ -161,6 +161,7 @@ procedure ClearProviderRegistry;
 function DrainCompletion(const Comp: ILLMCompletion): specialize TArray<TStreamDelta>;
 
 implementation
+uses code888.version;
 
 type
   TProviderEntry = record
@@ -343,7 +344,7 @@ begin
 end;
 
 const
-  kLLMRetryCapMs = 10000;   { K70/K74 共享封顶：退避与 Retry-After 提示同帽 }
+  kLLMRetryCapMs = CODE888_LLM_RETRY_CAP_MS;   { K70/K74 共享封顶：退避与 Retry-After 提示同帽；单源 CODE888_LLM_RETRY_CAP_MS }
 
 function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
 var

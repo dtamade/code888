@@ -37,6 +37,7 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.time.base,
   code888.protocol,
+  code888.version,
   code888.workspace.git,
   code888.workspace.permission;
 
@@ -240,12 +241,12 @@ const
   TOOL_TODO       = 'todo';
   TOOL_PLAN       = 'plan';
 
-  { 输出截断阈值（对照 opencode ToolOutputStore） }
-  MAX_TOOL_OUTPUT_LINES = 2000;
-  MAX_TOOL_OUTPUT_BYTES = 51200;  { 50 KB }
-  { 刀 22: todo 条目上限 / plan 内容上限（防 agent 请求体爆炸） }
-  MAX_TODO_ITEMS = 64;
-  MAX_PLAN_CONTENT = 8192;
+  { 输出截断阈值（对照 opencode ToolOutputStore；单源 CODE888_TOOL_OUTPUT_*） }
+  MAX_TOOL_OUTPUT_LINES = CODE888_TOOL_OUTPUT_MAX_LINES;
+  MAX_TOOL_OUTPUT_BYTES = CODE888_TOOL_OUTPUT_MAX_BYTES;
+  { 刀 22: todo 条目上限 / plan 内容上限（防 agent 请求体爆炸；单源 CODE888_TODO/PLAN_*） }
+  MAX_TODO_ITEMS = CODE888_TODO_MAX_ITEMS;
+  MAX_PLAN_CONTENT = CODE888_PLAN_MAX_CHARS;
 
 implementation
 
