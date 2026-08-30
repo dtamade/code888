@@ -26,15 +26,15 @@ uses
   nextpas.core.thread.channel,
   nextpas.core.platform.thread,
   nextpas.core.process,
-  nextpas.core.process.base;
+  nextpas.core.process.base,
+  code888.version;
 
 const
-  { 锚 grok command.rs COMMAND_TIMEOUT=10s }
-  kStatusCmdTimeoutMs = 10000;
-  { 锚 grok MAX_COMMAND_OUTPUT_BYTES=64KiB }
-  kStatusCmdMaxBytes = 65536;
-  { 锚 grok POLL_FAILURES_TO_PAINT=3：poll 连败保持 last-good 的容忍窗 }
-  kStatusFailPaintAfter = 3;
+  { 锚 grok command.rs COMMAND_TIMEOUT=10s / MAX_COMMAND_OUTPUT_BYTES=64KiB / POLL_FAILURES_TO_PAINT=3
+    单源：code888.version 权威，本地别名保持调用点零改 }
+  kStatusCmdTimeoutMs = CODE888_STATUS_CMD_TIMEOUT_MS;
+  kStatusCmdMaxBytes = CODE888_STATUS_CMD_MAX_BYTES;
+  kStatusFailPaintAfter = CODE888_STATUS_CMD_FAIL_PAINT_AFTER;
 
 type
   { 启动钩子——生产=SpawnRealRun（线程槽）；测试注入假启动后手动 FinishRun。
@@ -122,8 +122,7 @@ uses
   nextpas.core.os.env,
   nextpas.core.json.builder,
   nextpas.core.io.intf,
-  nextpas.core.process.child,
-  code888.version;
+  nextpas.core.process.child;
 
 function StatusWorkerBody(AArg: Pointer): Pointer; cdecl; forward;
 
