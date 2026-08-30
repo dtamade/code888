@@ -1,7 +1,6 @@
 unit code888.hooks.runner;
 
 {$I nextpas.core.settings.inc}
-{$PUSH}{$HINTS OFF}{$NOTES OFF}
 
 interface
 
@@ -44,6 +43,10 @@ type
   end;
 
 implementation
+
+// RAII: G:=FMu.Lock lifetime manages mutex; assigned-but-never-read is intentional.
+// Narrow suppression to implementation only (interface keeps diagnostics).
+{$PUSH}{$HINTS OFF}{$NOTES OFF}
 
 constructor TSingleSlotRunner.Create(AExec: TExecProc);
 begin
