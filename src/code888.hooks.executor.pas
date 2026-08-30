@@ -23,7 +23,8 @@ uses
   nextpas.core.time.base,
   code888.protocol,
   code888.session,
-  code888.hooks;
+  code888.hooks,
+  code888.version;
 
 type
   { 投递上下文：THookContext 深拷贝堆快照（跨线程只读，#3d） }
@@ -58,12 +59,12 @@ type
     FShuttingDown: Boolean;
     FGateTimeoutNs: Int64;
   public
-    constructor Create(ACapacity: Integer = 4096; AGateTimeoutMs: Int64 = 5000);
+    constructor Create(ACapacity: Integer = CODE888_HOOKS_EXEC_CAPACITY; AGateTimeoutMs: Int64 = CODE888_HOOKS_GATE_TIMEOUT_MS);
     destructor Destroy; override;
     { THookExecutor — K105 分级超时：ATimeoutMs 覆盖默认 FGateTimeoutNs }
     procedure Post(const ACb: THookCallback; const ACtx: THookContext);
     function InvokeGate(const ACb: THookGateCallback;
-      const ACtx: THookContext; ATimeoutMs: Int64 = 5000): THookFireResult;
+      const ACtx: THookContext; ATimeoutMs: Int64 = CODE888_HOOKS_GATE_TIMEOUT_MS): THookFireResult;
     procedure Shutdown;
     { K105: 外部命令门统一杀组示例：经 Command.Timeout(...).NewProcessGroup.MaxOutput 执行 }
     function InvokeGateCommand(const ACmd: string; ATimeoutSec: Integer): THookFireResult;
@@ -231,7 +232,7 @@ begin
   Result := hfrBlocked; { fail-closed 默认 }
   ATimeoutMs := Int64(ATimeoutSec) * 1000;
   if ATimeoutMs <= 0 then
-    ATimeoutMs := 5000;
+    ATimeoutMs := CODE888_HOOKS_GATE_TIMEOUT_MS;
   try
     Cmd := Command('/bin/sh')
       .Arg('-c')

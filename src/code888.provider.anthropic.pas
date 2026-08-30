@@ -21,7 +21,8 @@ uses
   code888.provider,
   code888.provider.adaptercommon,
   code888.provider.sse,
-  code888.provider.transport;
+  code888.provider.transport,
+  code888.version;
 
 type
   TAnthropicMessagesProvider = class(TInterfacedObject, TLLMProvider)
@@ -119,7 +120,7 @@ uses
   nextpas.core.platform.thread;
 
 const
-  CDefaultMaxTokens = 4096;
+  CDefaultMaxTokens = CODE888_PROVIDER_ANTHROPIC_DEFAULT_MAX_TOKENS;
   CAnthropicVersion = '2023-06-01';
 
 type

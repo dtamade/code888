@@ -113,6 +113,11 @@ const
   CODE888_TUI_TOKENS_D2 = 1000000;
   CODE888_TUI_TOKENS_D3 = 1000000000;
   CODE888_TUI_TOKENS_D4 = Int64(1000000000000);
+  // Provider/Theme/Hooks 微阈值（复用单源：anthropic 默认 4K token / hooks 执行器 4K 容量·5s 门限 / 主题 eps 1e-9，锚 provider/ hooks/ ThemeValidate）
+  CODE888_PROVIDER_ANTHROPIC_DEFAULT_MAX_TOKENS = 4096;
+  CODE888_HOOKS_EXEC_CAPACITY = 4096;
+  CODE888_HOOKS_GATE_TIMEOUT_MS = 5000;
+  CODE888_TUI_THEME_EPS = 1e-9;
 
 function Code888VersionLine: string;
 

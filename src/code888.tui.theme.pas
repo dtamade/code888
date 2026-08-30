@@ -21,7 +21,8 @@ uses
   nextpas.core.tui.color,
   nextpas.core.tui.style,
   nextpas.core.math,
-  code888.tui.syntax;
+  code888.tui.syntax,
+  code888.version;
 
 type
   { 弹窗/模态专属 token——双背景浮起感（tui-design PopupTheme 参照） }
@@ -390,7 +391,7 @@ begin
 end;
 
 const
-  kEps = 1e-9;
+  kEps = CODE888_TUI_THEME_EPS;
 
 function ThemeValidate(const T: TTuiTheme): string;
 begin
