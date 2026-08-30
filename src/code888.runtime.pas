@@ -116,6 +116,14 @@ type
     FDoomCount: Integer;
     FProviderRetryInitialDelayMs: Int64;
     FProviderRetryMaxDelayMs: Int64;
+    { C2: 限流门控（0=禁用） }
+    FThrottleRatePerSecond: Double;
+    FThrottleBurst: Integer;
+    FThrottleMaxWaitMs: Int64;
+    { C3: 容灾链（空=单家） }
+    FFallbackProviders: TStringArray;
+    { C4: 对冲延迟（0=off，>0 显式 opt-in 双倍成本） }
+    FHedgeDelayMs: Int64;
     { M8 S14: 本 turn 取消源——重试退避等待可被 Cancel 打断 (C1: ICancellationSource 归一，锚 core WaitCancelMs) }
     FTurnCancel: ICancellationSource;
     { M8 S14: cancelled 事件是否已落盘（每 turn 重置；turn 任务自身线程落盘一次） }
@@ -755,6 +763,11 @@ begin
   FProviderMaxRetries := 2;
   FProviderRetryInitialDelayMs := 2000;
   FProviderRetryMaxDelayMs := 30000;
+  FThrottleRatePerSecond := 0; { C2: 0=禁用 }
+  FThrottleBurst := 0;
+  FThrottleMaxWaitMs := 30000;
+  FFallbackProviders := nil; { C3: 空=单家 }
+  FHedgeDelayMs := 0; { C4: 0=off }
   FDoomLoopThreshold := 0;
   FDoomCount := 0;
   FDoomLastKey := '';
@@ -1447,6 +1460,18 @@ begin
       RetryMaxD := 0;
     SetProviderRetryPolicy(Integer(RetryMax), RetryInit, RetryMaxD);
   end;
+  { C2: provider.rate_per_second / rate_burst / throttle_max_wait_ms（0=禁用） }
+  FThrottleRatePerSecond := ACfg.GetFloat('provider.rate_per_second', FThrottleRatePerSecond);
+  if ACfg.GetInt('provider.rate_burst', -1) >= 0 then
+    FThrottleBurst := Integer(ACfg.GetInt('provider.rate_burst', FThrottleBurst));
+  if ACfg.GetInt('provider.throttle_max_wait_ms', -1) >= 0 then
+    FThrottleMaxWaitMs := ACfg.GetInt('provider.throttle_max_wait_ms', FThrottleMaxWaitMs);
+  { C3: provider.fallback（string array，空=单家） }
+  if Length(ACfg.GetStrArray('provider.fallback')) > 0 then
+    FFallbackProviders := ACfg.GetStrArray('provider.fallback');
+  { C4: provider.hedge_delay_ms（0=off，双倍成本 opt-in） }
+  if ACfg.GetInt('provider.hedge_delay_ms', -1) >= 0 then
+    FHedgeDelayMs := ACfg.GetInt('provider.hedge_delay_ms', FHedgeDelayMs);
 
   { hooks.tool_gate / hooks.trusted_sources → 门档配置（M10 S4/S5；
     tool_gate 未启用则不触碰注册表；nil 注册表跳过） }

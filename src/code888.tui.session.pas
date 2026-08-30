@@ -51,16 +51,17 @@ uses
   code888.tui.tree,
   code888.tui.dirty,
   code888.tui.complete,
-  code888.tui.statusproc;
+  code888.tui.statusproc,
+  code888.version;
 
 const
-  kScrollWheelLines = 3;              { S21 滚轮一次滚动行数（SCROLL §3） }
+  kScrollWheelLines = CODE888_TUI_SCROLL_WHEEL_LINES;              { S21 滚轮一次滚动行数（SCROLL §3；单源 CODE888_TUI_SCROLL_WHEEL_LINES） }
   { 刀 48：OSC52 载荷上限（锚 codex clipboard_copy.rs OSC52_MAX_RAW_BYTES=
-    100_000——编码前拒绝防淹没终端；仅 cmOSC52 限，cmExternal 无此限） }
-  kOsc52MaxBytes = 100000;
+    100_000——编码前拒绝防淹没终端；仅 cmOSC52 限，cmExternal 无此限；单源 CODE888_TUI_OSC52_MAX_BYTES） }
+  kOsc52MaxBytes = CODE888_TUI_OSC52_MAX_BYTES;
   { 刀 50：复制反馈 hint 瞬态时长（秒；锚 grok show_toast 90 tick@30fps≈3s
-    的本地化收紧——状态行前插段为常驻行非 overlay，短驻减少占用） }
-  kCopyHintSeconds = 2.0;
+    的本地化收紧——状态行前插段为常驻行非 overlay，短驻减少占用；单源 CODE888_TUI_COPY_HINT_SEC） }
+  kCopyHintSeconds = CODE888_TUI_COPY_HINT_SEC;
 
 type
   { 刀 48：复制发射测试钩子（nil 默认 = core TClipboard.Copy 真发射；测试注入
@@ -107,7 +108,7 @@ function TuiBuildClipboard(AMethod: TClipboardMethod;
 function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
   const AEligible, ADelivered: Boolean): string;
 const
-  kMaxRecentTools = 8;
+  kMaxRecentTools = CODE888_TUI_MAX_RECENT_TOOLS;
 
 { S32：从镜像快照派生子代理列表（纯函数，可测）。
   run_agent 工具调用 → 配对同 Id 的 tool_result（同 S27 配对模式）：
@@ -115,7 +116,7 @@ const
   名称取 prompt 首行；时间用消息序号换算相对秒（消息无时间戳字段，展示级近似）。 }
 function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
 const
-  kMaxSubagents = 24;
+  kMaxSubagents = CODE888_TUI_MAX_SUBAGENTS;
 
 { S27：从镜像快照派生待办（纯函数，可测）。刀 22 起两级：
   1) 最近一次 todo 工具调用（全量替换清单）→ 显式四态清单
@@ -124,7 +125,7 @@ const
      映射为 in_progress/completed——旧「进行中工具」视图语义不变）。 }
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
 const
-  kMaxTodos = 12;
+  kMaxTodos = CODE888_TUI_MAX_TODOS;
 
 { 刀 22：从镜像快照派生最近 plan 内容（纯函数，可测）。
   扫描全部 pkToolUse 的 plan 工具调用，取最后一条的 content 字段；

@@ -13,7 +13,8 @@ interface
 uses
   nextpas.core.fs.base,
   nextpas.core.text.conv,
-  code888.tui.slash;
+  code888.tui.slash,
+  code888.version;
 
 type
   { 候选来源类别 }
@@ -265,7 +266,7 @@ end;
 procedure TuiCompletionBuildPrompt(const AFilter: string;
   var AOut: TCompletionEntryArray; var ACount: Integer);
 const
-  kMaxPrompts = 8;
+  kMaxPrompts = CODE888_TUI_COMPLETE_MAX_PROMPTS;
 var
   LPrompt: TCompletionEntryArray;
   LI: Integer;

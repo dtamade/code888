@@ -120,6 +120,9 @@ begin
     'agent.max_rounds', 'agent.token_budget', 'agent.tool_budget',
     'agent.compaction_budget', 'provider.retry_max',
     'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms',
+    'provider.rate_per_second', 'provider.rate_burst',
+    'provider.throttle_max_wait_ms', 'provider.fallback',
+    'provider.hedge_delay_ms',
     'permission.profile', 'tools.exec_timeout_ms',
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
@@ -226,6 +229,39 @@ begin
       R.Enum[1] := 'osc52';
       R.Enum[2] := 'external';
       R.Enum[3] := 'off';
+    end
+    else if Keys[I] = 'provider.rate_per_second' then
+    begin
+      { C2: 限流速率（float，0=禁用）；范围 0..1000 rps }
+      R := SchemaRule(Keys[I], cvFloat);
+      R.Min := 0;
+      R.Max := 1000;
+    end
+    else if Keys[I] = 'provider.rate_burst' then
+    begin
+      { C2: 令牌桶突发（int，默认 1）；范围 0..1000 }
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 1000;
+    end
+    else if Keys[I] = 'provider.throttle_max_wait_ms' then
+    begin
+      { C2: 限流等待上限（ms，默认 30000） }
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 120000;
+    end
+    else if Keys[I] = 'provider.fallback' then
+    begin
+      { C3: 容灾链 provider 名数组（空=单家） }
+      R := SchemaRule(Keys[I], cvStrArray);
+    end
+    else if Keys[I] = 'provider.hedge_delay_ms' then
+    begin
+      { C4: 对冲延迟（ms，0=off）；范围 0..60000，>0 显式 opt-in 双倍成本 }
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 60000;
     end
     else
     begin

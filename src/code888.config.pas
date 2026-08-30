@@ -67,6 +67,7 @@ type
     function GetStr(const AKey: string; const ADefault: string = ''): string;
     function GetInt(const AKey: string; ADefault: Int64 = 0): Int64;
     function GetBool(const AKey: string; ADefault: Boolean = False): Boolean;
+    function GetFloat(const AKey: string; ADefault: Double = 0.0): Double;
     function GetStrArray(const AKey: string): TStringArray;
     { 通用 JSON 出口 }
     function ToJson: string;
@@ -239,6 +240,11 @@ end;
 function TConfig.GetBool(const AKey: string; ADefault: Boolean): Boolean;
 begin
   Result := FCfg.GetBool(AKey, ADefault);
+end;
+
+function TConfig.GetFloat(const AKey: string; ADefault: Double): Double;
+begin
+  Result := FCfg.GetFloat(AKey, ADefault);
 end;
 
 function TConfig.GetStrArray(const AKey: string): TStringArray;

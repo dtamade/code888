@@ -233,9 +233,9 @@ const
 
   { 滚动输入流（刀 20，锚 grok-build `input/mouse.rs`）：分帧 cadence 16ms
     （对齐 grok 重绘 cadence 默认）、同向流合并 gap 80ms（对齐 grok
-    STREAM_GAP_MS=80）。单事件 ≤1 cadence 落地，连续流平滑。 }
-  kScrollFrameSec = 0.016;
-  kScrollGapSec = 0.08;
+    STREAM_GAP_MS=80）。单源 CODE888_TUI_SCROLL_FRAME/GAP_SEC。 }
+  kScrollFrameSec = CODE888_TUI_SCROLL_FRAME_SEC;
+  kScrollGapSec = CODE888_TUI_SCROLL_GAP_SEC;
 
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }

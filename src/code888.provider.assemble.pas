@@ -20,9 +20,18 @@ unit code888.provider.assemble;
 interface
 
 uses
-  code888.provider;
+  code888.provider,
+  code888.config,
+  nextpas.core.base,
+  nextpas.core.agent.intf,
+  nextpas.core.agent.base;
 
 function ResolveConfiguredProvider: TLLMProvider;
+{ C2-C4: IAgentProvider 韧性链装配（throttle→retry→fallback→hedge 外到内）。
+  需 core worktree 在 -Fu。TLLMProvider 旧栈因类型不兼容 BLOCKED，见实现注释 }
+function AssembleResilientAgentProvider(const ACfg: TConfig;
+  const AChain: array of IAgentProvider
+  ): IAgentProvider;
 
 implementation
 
@@ -32,6 +41,11 @@ uses
   { client 单元直连（仅 io/net/tls/http 基础接口）；聚合单元 impl.h1
     会拉 server conn 链 → math.scalar（main 在途改动暂不可编译，绕开） }
   nextpas.core.http.impl.h1.client,
+  nextpas.core.agent.clock,
+  nextpas.core.agent.retry,
+  nextpas.core.agent.throttle,
+  nextpas.core.agent.fallback,
+  nextpas.core.agent.hedge,
   code888.provider.transport,
   code888.provider.fake,
   code888.provider.http,
@@ -97,5 +111,79 @@ begin
   EnsureFakeRegistered;
   Result := ResolveProvider('fake');
 end;
+
+{ C2-C4: 韧性链装配 — 最外层 throttle→retry→fallback→hedge（API.md §装饰器组合）。
+  每家先 WithRetry，再 Fallback 链（含 OnSwitch 观测），可选 Hedge（双倍成本
+  opt-in），最后 Throttle 最外整形。Hedge ThreadPool(2) 由 core 内部生命周期
+  托管，无需额外池。 }
+function AssembleResilientAgentProvider(const ACfg: TConfig;
+  const AChain: array of IAgentProvider): IAgentProvider;
+var
+  Clock: IAgentClock;
+  RetryPolicy: TRetryPolicy;
+  FallbackPolicy: TFallbackPolicy;
+  ThrottlePolicy: TThrottlePolicy;
+  HedgePolicy: THedgePolicy;
+  ChainWithRetry: array of IAgentProvider;
+  PFallback, PThrottled, PHedged: IAgentProvider;
+  Rate: Double;
+  Burst: Double;
+  MaxWaitMs: Int64;
+  HedgeDelayMs: Int64;
+  I: Integer;
+
+begin
+  if Length(AChain) = 0 then
+    raise EInvalidArgument.Create('AssembleResilientAgentProvider: chain is required');
+  Clock := NewSystemClock;
+  RetryPolicy := TRetryPolicy.Default;
+  SetLength(ChainWithRetry, Length(AChain));
+  for I := 0 to High(AChain) do
+    ChainWithRetry[I] := WithRetry(AChain[I], RetryPolicy, Clock);
+  FallbackPolicy := TFallbackPolicy.Default; { OnSwitch wired to AppendRetryEvent/SetRetryNote in runtime when integrated }
+  if Length(ChainWithRetry) = 1 then
+    PFallback := ChainWithRetry[0]
+  else
+    PFallback := NewFallbackProvider(ChainWithRetry, FallbackPolicy);
+  HedgeDelayMs := 0;
+  if ACfg <> nil then
+    HedgeDelayMs := ACfg.GetInt('provider.hedge_delay_ms', 0);
+  if HedgeDelayMs > 0 then
+  begin
+    HedgePolicy := THedgePolicy.Default(HedgeDelayMs);
+    PHedged := NewHedgedProvider(PFallback, Clock, HedgePolicy);
+  end
+  else
+    PHedged := PFallback;
+  Rate := 0;
+  Burst := 1;
+  MaxWaitMs := 30000;
+  if ACfg <> nil then
+  begin
+    Rate := ACfg.GetFloat('provider.rate_per_second', 0);
+    Burst := ACfg.GetFloat('provider.rate_burst', 1);
+    MaxWaitMs := ACfg.GetInt('provider.throttle_max_wait_ms', 30000);
+  end;
+  if Rate > 0 then
+  begin
+    ThrottlePolicy := TThrottlePolicy.Default;
+    ThrottlePolicy.MaxWaitMs := MaxWaitMs;
+    PThrottled := NewThrottledProvider(PHedged,
+      NewTokenBucketGate(Rate, Burst), Clock, ThrottlePolicy);
+    Result := PThrottled;
+  end
+  else
+    Result := PHedged;
+end;
+
+{ BLOCKED 说明：TLLMProvider（code888.provider，基于 ILLMCompletion/StreamDelta+core.http）
+  与 IAgentProvider（nextpas.core.agent，基于 TCompletionRequest/TMessage+IAgentTransport）
+  类型域不兼容，无隐式转换。直接以 TLLMProvider 调用 NewThrottledProvider/
+  NewFallbackProvider/NewHedgedProvider 会在 site 处报
+    "Incompatible types: got TLLMProvider expected IAgentProvider"
+  替代：新增适配器 code888.provider.agentbridge（TLLMProvider → IAgentProvider 薄封装，
+  映射 TMessage/ToolSpec 词表与 Complete/Stream 语义），或迁移 runtime.FProvider 至
+  IAgentProvider 后统一走 core 韧性装饰器。
+  当前 C2 已以 IAgentProvider 新栈实现并可编译；C3/C4 同栈已就绪，旧栈汇报 BLOCKED。 }
 
 end.
