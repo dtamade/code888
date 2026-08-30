@@ -22,6 +22,7 @@ uses
   nextpas.core.text.utils,  { K102：/status 段 token Trim }
   nextpas.core.text.strings,{ K102：StringsSplit 逗号分词 }
   nextpas.core.tui.widget.input,
+  code888.version,
   code888.tui.layout,
   code888.tui.slash,
   code888.tui.scrollback;   { 刀 38：TRenderMermaid（render_mermaid 设置状态） }
@@ -415,10 +416,10 @@ end;
 
 function ClampStatusPadding(AValue: Integer): Integer;
 begin
-  if AValue < 0 then
-    Result := 0
-  else if AValue > 16 then
-    Result := 16
+  if AValue < CODE888_STATUS_PADDING_MIN then
+    Result := CODE888_STATUS_PADDING_MIN
+  else if AValue > CODE888_STATUS_PADDING_MAX then
+    Result := CODE888_STATUS_PADDING_MAX
   else
     Result := AValue;
 end;

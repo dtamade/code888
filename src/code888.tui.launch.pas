@@ -110,7 +110,7 @@ begin
   if ACfg <> nil then
     Sess.ApplyStatusLine(ParseStatusLineMode(ACfg.GetStr('status_line')),
       ParseStatusLineItems(ACfg.GetStrArray('status_line_items')),
-      ClampStatusPadding(ACfg.GetInt('status_line_padding', 0)));
+      ClampStatusPadding(ACfg.GetInt('status_line_padding', CODE888_STATUS_PADDING_DEFAULT)));
   { K103：config `status_line_command` + `status_line_refresh` → 外进程状态段
     （钳 1..86400 缺省 10s；空命令=不启用 command 段，发射受 slCommand 活性门控） }
   if ACfg <> nil then
@@ -123,7 +123,7 @@ begin
   end
   else
   begin
-    Sess.ConfigureStatusCommand('', GetCwd, 10);
+    Sess.ConfigureStatusCommand('', GetCwd, CODE888_INTERVAL_DEFAULT_SEC);
     Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
   end;
   { 刀 48：config `clipboard`（auto/osc52/external/off）→ 复制通道设置——

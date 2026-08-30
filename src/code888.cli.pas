@@ -212,8 +212,8 @@ begin
       { K108：状态行两侧留白 0..16/侧（锚 grok MAX_PADDING_PER_SIDE=16；
         CLI 层显式坏值退出 3，TUI 层仍 fail-safe 钳制） }
       R := SchemaRule(Keys[I], cvInt);
-      R.Min := 0;
-      R.Max := 16;
+      R.Min := CODE888_STATUS_PADDING_MIN;
+      R.Max := CODE888_STATUS_PADDING_MAX;
     end
     else if Keys[I] = 'clipboard' then
     begin
