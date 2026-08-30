@@ -76,6 +76,8 @@ function BuildSupersetRow(const ASessId, AFirstUserText: string; const AChild: T
 begin
   Result.Id := ASessId;
   Result.DisplayTitle := Utf8Truncate(AFirstUserText, CODE888_SERVER_PREVIEW_CHARS);
+  if Result.DisplayTitle = '' then
+    Result.DisplayTitle := ASessId;
   Result.ChildSummary := AChild;
   Result.LastActiveAt := ALastActiveAt;
   Result.WorkspaceKey := AWorkspaceKey;

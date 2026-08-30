@@ -1328,6 +1328,45 @@ begin
     'schema lists event kinds');
 end;
 
+procedure TestControlStatusSuperset;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V, Sess0, IdV: TJsonValue;
+  I: Integer;
+  Found: Boolean;
+  Sessions: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"superset-ctl-1","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"superset-ctl-1","text":"hello superset world"}}');
+  CheckTrue(D.Ok, 'turn ok');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/control/status"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'status ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  Sessions := Root.ObjectGet('sessions');
+  CheckTrue(Sessions.IsValid and (Sessions.Kind = jnkArray) and (Sessions.ArrayLen > 0), 'sessions array non-empty');
+  Found := False;
+  for I := 0 to Sessions.ArrayLen - 1 do
+  begin
+    Sess0 := Sessions.ArrayGet(I);
+    if Sess0.IsValid and Sess0.IsObject then
+    begin
+      IdV := Sess0.ObjectGet('id');
+      if IdV.IsValid and (IdV.Kind = jnkString) and (IdV.AsStr.ToString = 'superset-ctl-1') then
+      begin
+        Found := True;
+        Break;
+      end;
+    end;
+  end;
+  CheckTrue(Found, 'superset-ctl-1 present in sessions');
+  CheckTrue(Sess0.IsValid and Sess0.IsObject, 'target session object');
+  V := Sess0.ObjectGet('display_title');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'display_title present in superset row');
+  CheckTrue(Length(V.AsStr.ToString) > 0, 'display_title non-empty');
+  CheckTrue(Pos('hello', V.AsStr.ToString) > 0, 'display_title contains first user text');
+end;
+
 { ── M12 S13: 同 session 跨连接串行（排号门闩 + 锁内 reload）────────────── }
 
 type
@@ -1708,6 +1747,7 @@ begin
   T.Test('initialize subscribes events', @TestInitializeSubscribesEvents);
   T.Test('control ping/status/shutdown', @TestControlPingStatusShutdown);
   T.Test('server schema builds', @TestBuildServerSchema);
+  T.Test('control/status superset row', @TestControlStatusSuperset);
   if not T.Run then
     Halt(1);
   GServer.Free;

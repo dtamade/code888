@@ -161,6 +161,9 @@ function TruncateInjectText(const AText: string): string;
 
 implementation
 
+uses
+  code888.server.superset;
+
 { P6: 响应三连样板——构造 result + 回填 id（含 int id）+ 置 AHasResponse。
   agent 各方法此前 12 处重复 `MakeJsonRpcX + CopyJsonRpcId + AHasResponse:=True`，
   收敛为单一入口（行为不变，仅为消除样板）。 }
@@ -533,6 +536,10 @@ var
   BeforeMid: string;
   OutId: string;
   PrevNotifier: TAgentServer;
+  CChild: TChildSummary;
+  CRow: TSupersetRow;
+  RowJson: string;
+  MsgTmp: TMessage;
 begin
   AStop := False;
   AHasResponse := False;
@@ -754,19 +761,49 @@ begin
     end;
     if AMsg.Method = CONTROL_PREFIX + 'status' then
     begin
-      B := JsonBuilder(64);
+      B := JsonBuilder(256);
       B.BeginObject;
       B.Key('version');
       B.Str(CODE888_VERSION);
       B.Key('authed');
       B.Bool(FAuthed);
+      B.Key('sessions');
+      B.BeginArray;
       FTableMut.Acquire;
       try
-        B.Key('sessions');
-        B.Int(Length(FEntries));
+        for I := 0 to High(FEntries) do
+        begin
+          Sess := FEntries[I].Sess;
+          Text := '';
+          if Sess <> nil then
+          begin
+            for J := 0 to Sess.MessageCount - 1 do
+            begin
+              MsgTmp := Sess.GetMessage(J);
+              if MsgTmp.Role = mrUser then
+              begin
+                for K := 0 to High(MsgTmp.Parts) do
+                  if MsgTmp.Parts[K].Kind = pkText then
+                  begin
+                    Text := MsgTmp.Parts[K].Text;
+                    Break;
+                  end;
+                Break;
+              end;
+            end;
+          end;
+          CChild := SessionChildSummary(FEntries[I].Id);
+          if Sess <> nil then
+            CRow := BuildSupersetRow(FEntries[I].Id, Text, CChild, Int64(GetTickCount64), Sess.WorkspaceKey, SessionLifeToStr(Sess.Life))
+          else
+            CRow := BuildSupersetRow(FEntries[I].Id, Text, CChild, Int64(GetTickCount64), '', 'idle');
+          RowJson := SupersetRowToJson(CRow);
+          B.RawJson(RowJson);
+        end;
       finally
         FTableMut.Release;
       end;
+      B.EndArray;
       B.Key('subscribed');
       FSubMut.Acquire;
       try
@@ -951,6 +988,52 @@ begin
       SessId := IdV.AsStr.ToString;
     if SessId = '' then
     begin
+      if AMsg.Method = 'code888/state/get' then
+      begin
+        B := JsonBuilder(256);
+        B.BeginObject;
+        B.Key('sessions');
+        B.BeginArray;
+        FTableMut.Acquire;
+        try
+          for I := 0 to High(FEntries) do
+          begin
+            Sess := FEntries[I].Sess;
+            Text := '';
+            if Sess <> nil then
+            begin
+              for J := 0 to Sess.MessageCount - 1 do
+              begin
+                MsgTmp := Sess.GetMessage(J);
+                if MsgTmp.Role = mrUser then
+                begin
+                  for K := 0 to High(MsgTmp.Parts) do
+                    if MsgTmp.Parts[K].Kind = pkText then
+                    begin
+                      Text := MsgTmp.Parts[K].Text;
+                      Break;
+                    end;
+                  Break;
+                end;
+              end;
+            end;
+            CChild := SessionChildSummary(FEntries[I].Id);
+            if Sess <> nil then
+              CRow := BuildSupersetRow(FEntries[I].Id, Text, CChild, Int64(GetTickCount64), Sess.WorkspaceKey, SessionLifeToStr(Sess.Life))
+            else
+              CRow := BuildSupersetRow(FEntries[I].Id, Text, CChild, Int64(GetTickCount64), '', 'idle');
+            RowJson := SupersetRowToJson(CRow);
+            B.RawJson(RowJson);
+          end;
+        finally
+          FTableMut.Release;
+        end;
+        B.EndArray;
+        B.EndObject;
+        RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+        GAgentNotifier := PrevNotifier;
+        Exit;
+      end;
       RespondError(AMsg, JSONRPC_INVALID_PARAMS,
         'sessionId is required', AResponse, AHasResponse);
       Exit;
