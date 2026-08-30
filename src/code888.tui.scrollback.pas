@@ -17,6 +17,7 @@ unit code888.tui.scrollback;
 interface
 
 uses
+  code888.version,
   nextpas.core.base,
   nextpas.core.tui.base,
   nextpas.core.tui.style,
@@ -34,9 +35,9 @@ type
 
 const
   { 折叠阈值常量表（LAYOUT §5.1；对齐 grok group_max_visible 语义；
-    供 session/渲染层构造 TScrollbackFoldOptions） }
-  kFoldToolResultRows = 8;
-  kFoldGroupMax = 10;
+    供 session/渲染层构造 TScrollbackFoldOptions；单源 CODE888_SCROLL_*） }
+  kFoldToolResultRows = CODE888_SCROLL_FOLD_TOOL_ROWS;
+  kFoldGroupMax = CODE888_SCROLL_FOLD_GROUP_MAX;
 
 type
   { sbImage 块负载（刀 23）：data URI 解码后的字节 + 元数据 + 占位几何。
@@ -271,10 +272,10 @@ type
 
   { 刀 44：affordance 按钮常量单真源（渲染/命中/hover 高亮共用）。
     kMermaidButtonCol = 显示列 12（'◇ mermaid' 9 显示列 + gap 3；'◇'
-    3 字节显示 1 列——显示列语义，非字节 Pos）。 }
+    3 字节显示 1 列——显示列语义，非字节 Pos；单源 CODE888_SCROLL_MERMAID_BUTTON_COL）。 }
 const
   kMermaidButtonText = '[Copy Source]';
-  kMermaidButtonCol = 12;
+  kMermaidButtonCol = CODE888_SCROLL_MERMAID_BUTTON_COL;
 
   { 刀 39：affordance 行判定（块内逻辑行是 `◇ mermaid …` 交互行）。
     与 TuiMermaidAffordHit 同源（MermaidAffords 扫描）；纯函数，渲染层
@@ -299,12 +300,12 @@ uses
   nextpas.core.text.conv;
 
 const
-  kDefaultWrapWidth = 100;
+  kDefaultWrapWidth = CODE888_SCROLL_WRAP_DEFAULT;
 
 { K67：首个闭合 **粗体** 段；跨 '**' 定界，段内换行终止，48 字符截断 }
 function StreamThinkHeader(const AThink: string): string;
 const
-  kMaxHeader = 48;
+  kMaxHeader = CODE888_SCROLL_MAX_HEADER;
 var
   P, Q: Integer;
 begin

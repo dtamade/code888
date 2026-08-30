@@ -26,28 +26,29 @@ unit code888.tui.layout;
 interface
 
 uses
+  code888.version,
   nextpas.core.tui.base;
 
 const
-  { 断点常量表（LAYOUT.md §2 唯一开关；改断点 = 改常量，不动渲染代码） }
-  kWBreakNarrow = 80;       { W < 80 → narrow }
-  kPadNormal = 2;           { normal/wide 消息区左右留白 }
-  kPadNarrow = 0;
-  kSideGap = 1;             { 主列与右栏间隔 }
-  kSideMaxW = 44;           { min(W div 3, 44) }
-  kSideMinW = 24;
-  kMainMinW = 80;           { 主列下限（side 可用判定） }
-  kHShort = 16;             { H < 16 → short }
-  kHTall = 48;              { H ≥ 48 → tall }
-  kComposerH = 2;           { 常规 composer 行数（容器模式 = 输入+状态；弃用前兼容） }
-  kStatusH = 1;
-  kHintH = 1;
-  kShortMergedH = 1;        { short：状态并入 composer 行 }
-  kWorkbenchMaxH = 12;      { 工作台容器总高上限（WORKBENCH §9.3 建议 H div 3 内） }
-  kWorkbenchBorderH = 2;    { 容器顶边+底边行数 }
+  { 断点常量表（LAYOUT.md §2 唯一开关；改断点 = 改常量，不动渲染代码；单源 CODE888_LAYOUT_*） }
+  kWBreakNarrow = CODE888_LAYOUT_W_NARROW;
+  kPadNormal = CODE888_LAYOUT_PAD_NORMAL;
+  kPadNarrow = CODE888_LAYOUT_PAD_NARROW;
+  kSideGap = CODE888_LAYOUT_SIDE_GAP;
+  kSideMaxW = CODE888_LAYOUT_SIDE_MAX_W;
+  kSideMinW = CODE888_LAYOUT_SIDE_MIN_W;
+  kMainMinW = CODE888_LAYOUT_MAIN_MIN_W;
+  kHShort = CODE888_LAYOUT_H_SHORT;
+  kHTall = CODE888_LAYOUT_H_TALL;
+  kComposerH = CODE888_LAYOUT_COMPOSER_H;
+  kStatusH = CODE888_LAYOUT_STATUS_H;
+  kHintH = CODE888_LAYOUT_HINT_H;
+  kShortMergedH = CODE888_LAYOUT_SHORT_MERGED_H;
+  kWorkbenchMaxH = CODE888_LAYOUT_WORKBENCH_MAX_H;
+  kWorkbenchBorderH = CODE888_LAYOUT_WORKBENCH_BORDER_H;
   kWorkbenchFrames = kWorkbenchBorderH + kStatusH;  { 边框+状态行（非输入） }
-  kTabbarH = 1;             { S20 子视图切换条（HSep + 标签行） }
-  kSubviewMaxH = 4;         { S20 子视图内容区最大行数（slash/todo/subagents） }
+  kTabbarH = CODE888_LAYOUT_TABBAR_H;
+  kSubviewMaxH = CODE888_LAYOUT_SUBVIEW_MAX_H;
 
 type
   TTuiBreakpoint = (bpNarrow, bpNormal, bpWide);
