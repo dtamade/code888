@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-tui
+	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui
 
 all: code888
 
@@ -182,6 +182,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_runner
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr
 	$(BIN_DIR)/test_terminal
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr
+	$(BIN_DIR)/test_dirty
 
 test-statusproc: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
@@ -194,6 +196,10 @@ test-runner: dirs check-core
 test-terminal: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr
 	$(BIN_DIR)/test_terminal
+
+test-dirty: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr
+	$(BIN_DIR)/test_dirty
 
 test-server: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
