@@ -508,14 +508,14 @@ begin
     Result := Result + 'primary vs accent too close; ';
   if ContrastRatio(T.Secondary, T.Accent) + kEps < 1.15 then
     Result := Result + 'secondary vs accent too close; ';
-  { 工作台硬门：surface 6% / border 3% / text 7:1 / soft 4.5:1 — hard }
-  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) + kEps < 0.060 then
+  { 工作台硬门：surface 6% / border 3% / text 7:1 / soft 4.5:1 — hard；单源 CODE888_TUI_THEME_WORKBENCH_* }
+  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_WORKBENCH_SURFACE then
     Result := Result + 'workbench surface lift <6%; ';
-  if RelativeLuminance(T.Border) - RelativeLuminance(T.Surface) + kEps < 0.030 then
+  if RelativeLuminance(T.Border) - RelativeLuminance(T.Surface) + kEps < CODE888_TUI_THEME_WORKBENCH_BORDER then
     Result := Result + 'workbench border lift <3%; ';
-  if ContrastRatio(T.Text, T.Bg) + kEps < 7.0 then
+  if ContrastRatio(T.Text, T.Bg) + kEps < CODE888_TUI_THEME_WORKBENCH_TEXT then
     Result := Result + 'workbench text <7:1; ';
-  if ContrastRatio(T.Soft, T.Bg) + kEps < 4.5 then
+  if ContrastRatio(T.Soft, T.Bg) + kEps < CODE888_TUI_THEME_WORKBENCH_SOFT then
     Result := Result + 'workbench soft <4.5:1; ';
 end;
 

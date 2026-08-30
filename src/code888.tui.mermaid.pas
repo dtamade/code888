@@ -34,10 +34,10 @@ const
   { Canvas 上限（锚 grok 1<<21 cells） }
   kMermaidMaxCells = CODE888_MERMAID_MAX_CELLS;
 
-  { fallback 框字符 }
-  RM_FRAME_TL = '┌'; RM_FRAME_TR = '┐';
-  RM_FRAME_BL = '└'; RM_FRAME_BR = '┘';
-  RM_FRAME_H = '─'; RM_FRAME_V = '│';
+  { fallback 框字符；单源 CODE888_TUI_MERMAID_FRAME_* }
+  RM_FRAME_TL = CODE888_TUI_MERMAID_FRAME_TL; RM_FRAME_TR = CODE888_TUI_MERMAID_FRAME_TR;
+  RM_FRAME_BL = CODE888_TUI_MERMAID_FRAME_BL; RM_FRAME_BR = CODE888_TUI_MERMAID_FRAME_BR;
+  RM_FRAME_H = CODE888_TUI_MERMAID_FRAME_H; RM_FRAME_V = CODE888_TUI_MERMAID_FRAME_V;
 
 type
   { 图型判定（入口分支；刀 25 扩 class/er） }
