@@ -26,6 +26,8 @@ const
   CODE888_STATUS_CMD_TIMEOUT_MS = 10000;
   CODE888_STATUS_CMD_MAX_BYTES = 65536;
   CODE888_STATUS_CMD_FAIL_PAINT_AFTER = 3;
+  // 会话补丁/未跟踪文件 10MB 帽（复用单源：session Capture tracked/untracked 共用，防超大 patch 内存风暴）
+  CODE888_SESSION_PATCH_MAX_BYTES = 10 * 1024 * 1024;
 
 function Code888VersionLine: string;
 

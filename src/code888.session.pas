@@ -24,7 +24,8 @@ uses
   nextpas.core.text.conv,
   nextpas.core.text.view,
   nextpas.core.time,
-  code888.protocol;
+  code888.protocol,
+  code888.version;
 
 type
   { 会话生命周期（session 视角；runtime AgentState 另算） }
@@ -597,7 +598,7 @@ begin
     Inc(N);
   end;
   LPatch := Ext.WorkdirPatchText('HEAD', Opt.Paths, True);
-  if System.Length(LPatch) > 10 * 1024 * 1024 then
+  if System.Length(LPatch) > CODE888_SESSION_PATCH_MAX_BYTES then
     raise ESessionOpFailed.CreateEx(
       'capture: tracked patch too large (>10MB)', 'capture-too-large');
 
@@ -620,7 +621,7 @@ begin
     if IsFile(AbsP) then
     begin
       Bytes := ReadFile(AbsP);
-      if System.Length(Bytes) > 10 * 1024 * 1024 then
+      if System.Length(Bytes) > CODE888_SESSION_PATCH_MAX_BYTES then
         raise ESessionOpFailed.CreateEx(
           'capture: untracked file too large (>10MB): ' + Rel, 'capture-too-large');
       if BytesContainNul(Bytes) then
