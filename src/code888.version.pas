@@ -164,6 +164,9 @@ const
   CODE888_TUI_THEME_WARN_1_08 = 1.08;
   CODE888_TUI_THEME_WARN_1_16 = 1.16;
   CODE888_TUI_THEME_WARN_1_32 = 1.32;
+  // Server 富化列表单源（锚 SupersetRow 首屏占位 + single-cursor 分页）
+  CODE888_SERVER_LIST_LIMIT = 64;
+  CODE888_SERVER_PREVIEW_CHARS = 80;
   // Provider 默认模型与渲染掩码（复用单源：claude/openai 默认模型 + mermaid 掩码 1/2/4/8 + 模态动作数 7 + 框线字形，锚 assemble + Canvas Mask + TREE §3.2）
   CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
   CODE888_PROVIDER_DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
