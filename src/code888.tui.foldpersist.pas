@@ -25,7 +25,8 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.json,
-  nextpas.core.json.builder;
+  nextpas.core.json.builder,
+  code888.version;
 
 type
   TuiFoldIdArray = array of string;
@@ -36,7 +37,7 @@ const
   { 折叠根 Id 集上限（解析防御：超限截断保首） }
   kFoldMaxCount = 512;
   { ui.json 字节帽（>1MiB 拒；桥层读前挡，这里解析二次防御） }
-  kFoldMaxBytes = 1024 * 1024;
+  kFoldMaxBytes = CODE888_FOLD_MAX_BYTES;
 
 { 序列化：根 Id 集 → {"v":1,"folds":[...]}（空集 → folds:[]；跳过空串） }
 function TuiFoldIdsToJson(const AIds: array of string): string;

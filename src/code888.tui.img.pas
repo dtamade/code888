@@ -15,7 +15,8 @@ unit code888.tui.img;
 interface
 
 uses
-  nextpas.core.base;
+  nextpas.core.base,
+  code888.version;
 
 const
   { 消息流图片块最大占位列/行（对齐 grok 图片块：宽 ≤ 40 列 ≈ 半屏，
@@ -24,7 +25,7 @@ const
   kTuiImageMaxRows = 24;
 
   { 刀 57：粘贴图片单文件字节上限（锚 grok placeholder 50-MB size cap） }
-  kTuiImageMaxFileBytes = Int64(50) * 1024 * 1024;
+  kTuiImageMaxFileBytes = CODE888_TUI_IMAGE_MAX_FILE_BYTES;
 
   { 降级元数据行文案（锚 grok metadata fallback：Format/Dimensions/Size） }
   kTuiImageMetaLine = '🖼 %s %s (%s)';
@@ -206,7 +207,7 @@ end;
 function TuiImageFromDataUri(const ARef: string; out AMime: string;
   out ABytes: TBytes; out AMeta: TTuiImageMeta): Boolean;
 const
-  kMaxImageBytes = 64 * 1024 * 1024;
+  kMaxImageBytes = CODE888_TUI_IMAGE_MAX_BYTES;
   kPrefix = 'data:';
 var
   LSemi, LComma: Integer;

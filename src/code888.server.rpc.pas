@@ -16,7 +16,8 @@ uses
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.types,
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  code888.version;
 
 type
   { 消息种类：request / notification / result / error }
@@ -64,7 +65,7 @@ const
 
 { 帧头上限（防御性；8 MiB） }
 const
-  RPC_MAX_FRAME_HEADER = 8 * 1024 * 1024;
+  RPC_MAX_FRAME_HEADER = CODE888_RPC_MAX_FRAME_HEADER;
 
 function MakeJsonRpcRequest(const AId, AMethod, AParams: string): TJsonRpcMessage;
 function MakeJsonRpcNotification(const AMethod, AParams: string): TJsonRpcMessage;

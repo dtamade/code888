@@ -28,6 +28,11 @@ const
   CODE888_STATUS_CMD_FAIL_PAINT_AFTER = 3;
   // 会话补丁/未跟踪文件 10MB 帽（复用单源：session Capture tracked/untracked 共用，防超大 patch 内存风暴）
   CODE888_SESSION_PATCH_MAX_BYTES = 10 * 1024 * 1024;
+  // 文件/帧上限（复用单源：fold 1MiB / tui image 50MB/64MiB / rpc 8MiB 帧头）
+  CODE888_FOLD_MAX_BYTES = 1024 * 1024;
+  CODE888_TUI_IMAGE_MAX_FILE_BYTES = Int64(50) * 1024 * 1024;
+  CODE888_TUI_IMAGE_MAX_BYTES = 64 * 1024 * 1024;
+  CODE888_RPC_MAX_FRAME_HEADER = 8 * 1024 * 1024;
 
 function Code888VersionLine: string;
 
