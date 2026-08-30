@@ -113,11 +113,14 @@ const
   CODE888_TUI_TOKENS_D2 = 1000000;
   CODE888_TUI_TOKENS_D3 = 1000000000;
   CODE888_TUI_TOKENS_D4 = Int64(1000000000000);
-  // Provider/Theme/Hooks 微阈值（复用单源：anthropic 默认 4K token / hooks 执行器 4K 容量·5s 门限 / 主题 eps 1e-9，锚 provider/ hooks/ ThemeValidate）
+  // Provider/Theme/Hooks 微阈值（复用单源：anthropic 默认 4K token / hooks 执行器 4K 容量·5s 门限 / 主题 eps 1e-9 + surface/rowfocus/对比度，锚 provider/ hooks/ ThemeValidate）
   CODE888_PROVIDER_ANTHROPIC_DEFAULT_MAX_TOKENS = 4096;
   CODE888_HOOKS_EXEC_CAPACITY = 4096;
   CODE888_HOOKS_GATE_TIMEOUT_MS = 5000;
   CODE888_TUI_THEME_EPS = 1e-9;
+  CODE888_TUI_THEME_SURFACE_DELTA = 0.025;
+  CODE888_TUI_THEME_ROWFOCUS_DELTA = 0.045;
+  CODE888_TUI_THEME_CONTRAST_MIN = 3.0;
   // Provider 默认模型与渲染掩码（复用单源：claude/openai 默认模型 + mermaid 掩码 1/2/4/8 + 模态动作数 7，锚 assemble + Canvas Mask + TREE §3.2）
   CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
   CODE888_PROVIDER_DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
