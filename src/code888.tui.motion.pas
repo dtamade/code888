@@ -14,12 +14,13 @@ unit code888.tui.motion;
 interface
 
 uses
+  code888.version,
   nextpas.core.tui.color;
 
 const
-  { 动画预算（UX.md §1.1/§1.4） }
-  kMotionMaxRows = 8;      { 动画行数上限；超限 → 最老动画行立即定格 }
-  kMotionFps = 15;         { 帧率上限 }
+  { 动画预算（UX.md §1.1/§1.4；单源 CODE888_MOTION_*） }
+  kMotionMaxRows = CODE888_MOTION_MAX_ROWS;
+  kMotionFps = CODE888_MOTION_FPS;
 
   { spinner 帧序列（无真彩回退的纯字符动画） }
   kSpinnerFrames = '⠋⠙⠹⠸⠼⠴⠦⠧';

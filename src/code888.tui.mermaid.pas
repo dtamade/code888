@@ -18,20 +18,21 @@ unit code888.tui.mermaid;
 interface
 
 uses
-  nextpas.core.base;
+  nextpas.core.base,
+  code888.version;
 
 const
   { art 最大列宽（区块渲染器无视口宽度上下文；超限 → fallback 源码，
-    锚 grok max_width → Oversize::Width → fallback） }
-  kMermaidMaxWidth = 100;
+    锚 grok max_width → Oversize::Width → fallback；单源 CODE888_MERMAID_*） }
+  kMermaidMaxWidth = CODE888_MERMAID_MAX_WIDTH;
   { 节点标签最大显示宽 / 行数（溢出截断 + 省略，锚 grok WRAP_WIDTH/MAX_LINES） }
-  kMermaidLabelWidth = 24;
-  kMermaidLabelLines = 4;
+  kMermaidLabelWidth = CODE888_MERMAID_LABEL_WIDTH;
+  kMermaidLabelLines = CODE888_MERMAID_LABEL_LINES;
   { 解析上限（锚 grok MAX_NODES/MAX_EDGES） }
-  kMermaidMaxNodes = 128;
-  kMermaidMaxEdges = 512;
+  kMermaidMaxNodes = CODE888_MERMAID_MAX_NODES;
+  kMermaidMaxEdges = CODE888_MERMAID_MAX_EDGES;
   { Canvas 上限（锚 grok 1<<21 cells） }
-  kMermaidMaxCells = 1 shl 21;
+  kMermaidMaxCells = CODE888_MERMAID_MAX_CELLS;
 
   { fallback 框字符 }
   RM_FRAME_TL = '┌'; RM_FRAME_TR = '┐';
