@@ -466,7 +466,7 @@ begin
     Result := Result + 'syntax keyword vs comment too close; ';
   if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_STR_COMMENT then
     Result := Result + 'syntax string vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkComment]) + kEps < 2.5 then
+  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_COMMENT then
     Result := Result + 'syntax number vs comment too close; ';
   if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_COMMENT then
     Result := Result + 'syntax type vs comment too close; ';
@@ -481,32 +481,32 @@ begin
     Result := Result + 'syntax keyword vs text too close; ';
   if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkNumber]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_NUMBER then
     Result := Result + 'syntax type vs number too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkText]) + kEps < 1.06 then
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_TEXT then
     Result := Result + 'syntax type vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkOperator]) + kEps < 1.05 then
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkOperator]) + kEps < CODE888_TUI_THEME_SYNTAX_STRING_OP then
     Result := Result + 'syntax string vs operator too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkText]) + kEps < 1.13 then
+  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_TEXT then
     Result := Result + 'syntax number vs text too close; ';
-  { T03 语法互区分硬门：收敛阈（实测 minima *0.99）— hard }
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkType]) + kEps < 1.06 then
+  { T03 语法互区分硬门：收敛阈（实测 minima *0.99）— hard；单源 CODE888_TUI_THEME_SYNTAX_* }
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkType]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_TYPE then
     Result := Result + 'syntax keyword vs type too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkType]) + kEps < 1.04 then
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkType]) + kEps < CODE888_TUI_THEME_SYNTAX_STR_TYPE then
     Result := Result + 'syntax string vs type too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkOperator]) + kEps < 1.05 then
+  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkOperator]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_OP then
     Result := Result + 'syntax type vs operator too close; ';
-  { T03 新增缺3：keyword-string / keyword-number / number-operator — hard }
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkString]) + kEps < 1.10 then
+  { T03 新增缺3：keyword-string / keyword-number / number-operator — hard；单源 CODE888_TUI_THEME_SYNTAX_* }
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkString]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_STRING then
     Result := Result + 'syntax keyword vs string too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkNumber]) + kEps < 1.07 then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkNumber]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_NUMBER then
     Result := Result + 'syntax keyword vs number too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkOperator]) + kEps < 1.03 then
+  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkOperator]) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_OP then
     Result := Result + 'syntax number vs operator too close; ';
-  { T04 语义分级硬门：Primary/Secondary/Accent互区分 — hard（实测收敛） }
-  if ContrastRatio(T.Primary, T.Secondary) + kEps < 1.03 then
+  { T04 语义分级硬门：Primary/Secondary/Accent互区分 — hard（实测收敛）；单源 CODE888_TUI_THEME_SEMANTIC_* }
+  if ContrastRatio(T.Primary, T.Secondary) + kEps < CODE888_TUI_THEME_SEMANTIC_PRIMARY_SECONDARY then
     Result := Result + 'primary vs secondary too close; ';
-  if ContrastRatio(T.Primary, T.Accent) + kEps < 1.06 then
+  if ContrastRatio(T.Primary, T.Accent) + kEps < CODE888_TUI_THEME_SEMANTIC_PRIMARY_ACCENT then
     Result := Result + 'primary vs accent too close; ';
-  if ContrastRatio(T.Secondary, T.Accent) + kEps < 1.15 then
+  if ContrastRatio(T.Secondary, T.Accent) + kEps < CODE888_TUI_THEME_SEMANTIC_SECONDARY_ACCENT then
     Result := Result + 'secondary vs accent too close; ';
   { 工作台硬门：surface 6% / border 3% / text 7:1 / soft 4.5:1 — hard；单源 CODE888_TUI_THEME_WORKBENCH_* }
   if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_WORKBENCH_SURFACE then
@@ -567,21 +567,21 @@ begin
     Result := Result + 'warn vs err too close; ';
   if ContrastRatio(T.Info, T.Warn) + kEps < 1.16 then
     Result := Result + 'info vs warn too close; ';
-  { T05 交互 warn 1.08：Hover/Selection/Disabled/PopupBg 亮度差（RelativeLuminance差值阈精确0.01） }
-  if RelativeLuminance(T.Hover) - RelativeLuminance(T.Bg) + kEps < 0.020 then
+  { T05 交互 warn：Hover/Selection/Disabled/PopupBg 亮度差（单源 CODE888_TUI_THEME_*_DELTA，精确0.01） }
+  if RelativeLuminance(T.Hover) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_HOVER_DELTA then
     Result := Result + 'hover lift <2%; ';
-  if RelativeLuminance(T.Selection) - RelativeLuminance(T.Bg) + kEps < 0.015 then
+  if RelativeLuminance(T.Selection) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_SELECTION_DELTA then
     Result := Result + 'selection lift <1.5%; ';
-  if RelativeLuminance(T.Disabled) - RelativeLuminance(T.Bg) + kEps < 0.010 then
+  if RelativeLuminance(T.Disabled) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_DISABLED_DELTA then
     Result := Result + 'disabled lift <1%; ';
-  if RelativeLuminance(T.Bg) - RelativeLuminance(T.Popup.Background) + kEps < 0.003 then
+  if RelativeLuminance(T.Bg) - RelativeLuminance(T.Popup.Background) + kEps < CODE888_TUI_THEME_POPUP_BG_DELTA then
     Result := Result + 'popup background lift <0.3%; ';
-  { T05 交互互区分 warn（实测收敛 1.01） }
-  if ContrastRatio(T.Hover, T.Selection) + kEps < 1.08 then
+  { T05 交互互区分 warn（实测收敛；单源 CODE888_TUI_THEME_HOVER_SELECTION/SELECTION_DISABLED） }
+  if ContrastRatio(T.Hover, T.Selection) + kEps < CODE888_TUI_THEME_HOVER_SELECTION then
     Result := Result + 'hover vs selection too close; ';
-  if ContrastRatio(T.Hover, T.Disabled) + kEps < 1.08 then
+  if ContrastRatio(T.Hover, T.Disabled) + kEps < CODE888_TUI_THEME_HOVER_SELECTION then
     Result := Result + 'hover vs disabled too close; ';
-  if ContrastRatio(T.Selection, T.Disabled) + kEps < 1.01 then
+  if ContrastRatio(T.Selection, T.Disabled) + kEps < CODE888_TUI_THEME_SELECTION_DISABLED then
     Result := Result + 'selection vs disabled too close; ';
 end;
 
