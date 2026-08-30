@@ -28,11 +28,16 @@ type
 function Utf8Truncate(const S: string; AMaxChars: Integer): string;
 function BuildSupersetRow(const ASessId, AFirstUserText: string; const AChild: TChildSummary; ALastActiveAt: Int64; const AWorkspaceKey, AStatus: string): TSupersetRow;
 function SupersetRowToJson(const ARow: TSupersetRow): string;
+function SessionChildSummary(const ASessId: string): TChildSummary;
 
 implementation
 
 uses
-  nextpas.core.json.builder;
+  nextpas.core.base,
+  nextpas.core.json.builder,
+  code888.protocol,
+  code888.session,
+  code888.tui.tree;
 
 function Utf8Truncate(const S: string; AMaxChars: Integer): string;
 var
@@ -106,6 +111,68 @@ begin
   B.EndObject;
   B.EndObject;
   Result := B.ToString;
+end;
+
+function SessionChildSummary(const ASessId: string): TChildSummary;
+var
+  S: TSession;
+  I, J, K: Integer;
+  Total: Int64;
+  Msg: TMessage;
+  HasFailed: Boolean;
+  LText: string;
+  LLines: Integer;
+begin
+  Result.AssistantLines := 0;
+  Result.ToolCount := 0;
+  Result.FailedCount := 0;
+  Result.TokenSummary := '0';
+  if not IsValidSessionId(ASessId) then
+    Exit;
+  try
+    S := LoadSessionById(Code888Home, ASessId);
+  except
+    on E: ESessionNotFound do Exit;
+    on E: ECore do Exit;
+  end;
+  try
+    Total := 0;
+    for I := 0 to S.MessageCount - 1 do
+    begin
+      Msg := S.GetMessage(I);
+      Inc(Total, Msg.Budget.TokensUsed);
+      if Msg.Role = mrAssistant then
+      begin
+        for J := 0 to High(Msg.Parts) do
+          if Msg.Parts[J].Kind = pkText then
+          begin
+            LText := Msg.Parts[J].Text;
+            if LText <> '' then
+            begin
+              LLines := 1;
+              for K := 1 to Length(LText) do
+                if LText[K] = #10 then Inc(LLines);
+              Inc(Result.AssistantLines, LLines);
+            end;
+          end;
+        if Length(Msg.Parts) = 0 then
+          Inc(Result.AssistantLines);
+      end
+      else if Msg.Role = mrTool then
+      begin
+        Inc(Result.ToolCount);
+        HasFailed := False;
+        for J := 0 to High(Msg.Parts) do
+          if (Msg.Parts[J].Kind = pkToolResult) and (not Msg.Parts[J].ToolResult.Ok) then
+            HasFailed := True;
+        if HasFailed then
+          Inc(Result.FailedCount);
+      end;
+    end;
+    Result.TokenSummary := FormatTokensCompact(Total);
+  finally
+    S.Free;
+  end;
 end;
 
 end.

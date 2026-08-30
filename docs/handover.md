@@ -6,7 +6,7 @@
 ## 1. 现在在哪
 
 - **代码骨架 P1+P2 已竖切打通**：protocol → session → provider（含多轮 tool 原生 wire）→ runtime → cli 全链可跑
-- **模块状态**：M1–M7、M9–M13 DONE（M5 整模块 DONE 2026-08-15 DiffEx+Blame；M8 四刀收口 2026-08-14；M9 S1-S6 env overlay+GetOrigin 2026-08-15；M10 外部执行器落地 2026-08-15 CONTRACT §3.2 PREVIEW→落地 `code888.hooks.executor` 6 项 EXEC-*；M11 DONE 2026-08-15；M12 后置刀四件 2026-08-15；M13 tui DONE 收口判定 2026-08-15，佐证 tui/TREE.md §3.3、CLOSEOUT-M13.md）
+- **模块状态**：M1–M13 全线 DONE（M4 深化刀41-43 2026-08-20 门测85；M5 整模块 DONE 2026-08-15 DiffEx+Blame；M8 四刀收口 2026-08-14；M9 S1-S6 env overlay+GetOrigin 2026-08-15；M10 S1-S5+外部执行器落地 2026-08-15 CONTRACT §3.2 PREVIEW→落地 `code888.hooks.executor` 6 项 EXEC-*；M11 DONE 2026-08-15；M12 后置刀四件 2026-08-15；M13 tui DONE 收口判定 2026-08-15 + 后续深化刀24-88及41轮精耕至2026-08-30，佐证 tui/TREE.md §3.3、CLOSEOUT-M13.md，详见 ROADMAP §1.3/§8；当前无 NEXT）
 - **测试**：`make test` 全绿；套件/条目数以 ROADMAP §8 为唯一权威，此处不复制（见 ROADMAP §8）
 - **文档体系已立**：`AGENTS.md` / design-conventions / ROADMAP / 14 模块 README（含 CONTRACT）+ ARCHITECTURE（4 张 Mermaid 架构图）/ testing.md / glossary / user-guide
 
@@ -21,13 +21,13 @@
 
 ## 3. 下一刀
 
-**以 ROADMAP §1.3 / §4 为准**：当前无 NEXT 模块（M13 tui 已收口 2026-08-15，不再列为候选）；增量队列已清空（M8 四刀 / M11 cli / M10 S4-S5+外部执行器 / M5 首刀+更深语义 / M12 后置刀 / M13 tui / D29 OS sandbox / M7×D19 恢复语义闭环均已收口 2026-08-14~16，见 ROADMAP §4 / §8，不再列出）→ 无下一刀待开工，详见 ROADMAP §1.3 / §8。
+**以 ROADMAP §1.3 / §4 为准**：当前无 NEXT 模块（M13 tui 已收口 2026-08-15，不再列为候选）；增量队列已清空（M8 四刀 / M11 cli / M10 S4-S5+外部执行器 / M5 首刀+更深语义 / M12 后置刀 / M13 tui / D29 OS sandbox / M7×D19 恢复语义闭环均已收口 2026-08-14~16 + 后续41轮精耕至2026-08-30，见 ROADMAP §4 / §8，不再列出）→ 无下一刀待开工，详见 ROADMAP §1.3 / §8。
 
 ```text
 增量队列已清空（见 ROADMAP §4 / §8）：
 - M5 git 整模块 DONE（更深语义 DiffEx 参数化 + Blame 2026-08-15）
 - M11 cli DONE（2026-08-15 分发核对无桩 + 文档对齐）
-- D29 OS sandbox 已实现（2026-08-16）+ M7×D19 恢复语义闭环七刀全收口（2026-08-16）
+- D29 OS sandbox 已实现（2026-08-16）+ M7×D19 恢复语义闭环七刀全收口（2026-08-16）+ 41轮精耕至2026-08-30
 ```
 
 ## 4. 环境与约定
