@@ -118,6 +118,14 @@ const
   CODE888_HOOKS_EXEC_CAPACITY = 4096;
   CODE888_HOOKS_GATE_TIMEOUT_MS = 5000;
   CODE888_TUI_THEME_EPS = 1e-9;
+  // Provider 默认模型与渲染掩码（复用单源：claude/openai 默认模型 + mermaid 掩码 1/2/4/8 + 模态动作数 7，锚 assemble + Canvas Mask + TREE §3.2）
+  CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
+  CODE888_PROVIDER_DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+  CODE888_TUI_MERMAID_BIT_U = 1;
+  CODE888_TUI_MERMAID_BIT_D = 2;
+  CODE888_TUI_MERMAID_BIT_L = 4;
+  CODE888_TUI_MERMAID_BIT_R = 8;
+  CODE888_TUI_MODAL_ACT_COUNT = 7;
 
 function Code888VersionLine: string;
 

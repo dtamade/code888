@@ -1022,7 +1022,7 @@ begin
 end;
 
 const
-  kbU = 1; kbD = 2; kbL = 4; kbR = 8;
+  kbU = CODE888_TUI_MERMAID_BIT_U; kbD = CODE888_TUI_MERMAID_BIT_D; kbL = CODE888_TUI_MERMAID_BIT_L; kbR = CODE888_TUI_MERMAID_BIT_R;
 
 procedure DrawBox(var C: TCanvas; const AN: TMermaidNode); forward;
 

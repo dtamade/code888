@@ -24,7 +24,8 @@ uses
   code888.config,
   nextpas.core.base,
   nextpas.core.agent.intf,
-  nextpas.core.agent.base;
+  nextpas.core.agent.base,
+  code888.version;
 
 function ResolveConfiguredProvider: TLLMProvider;
 { C2-C4: IAgentProvider 韧性链装配（throttle→retry→fallback→hedge 外到内）。
@@ -74,7 +75,7 @@ begin
   begin
     Model := GetEnv('CODE888_CLAUDE_MODEL');
     if Model = '' then
-      Model := 'claude-sonnet-4-20250514';
+      Model := CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL;
     EnsureAnthropicMessagesRegistered(Model);
     Result := ResolveProvider('anthropic');
     Result.SetAPIKey(Key);
@@ -93,7 +94,7 @@ begin
   begin
     Model := GetEnv('CODE888_OPENAI_MODEL');
     if Model = '' then
-      Model := 'gpt-4o-mini';
+      Model := CODE888_PROVIDER_DEFAULT_OPENAI_MODEL;
     EnsureOpenAICompatRegistered(Model);
     Result := ResolveProvider('openai_compat');
     Result.SetAPIKey(Key);

@@ -229,7 +229,7 @@ const
   kModalActClose = 4;
   kModalActJumpFail = 5; { S39：定位子树首个失败工具（无失败/单根按尾部连续隐藏，可见时 no-op） }
   kModalActDiff = 6;     { S44：子树对比（RootCount≥2 且当前根含失败才可达（count=7）） }
-  kModalActCount = 7;
+  kModalActCount = CODE888_TUI_MODAL_ACT_COUNT;
 
   { 滚动输入流（刀 20，锚 grok-build `input/mouse.rs`）：分帧 cadence 16ms
     （对齐 grok 重绘 cadence 默认）、同向流合并 gap 80ms（对齐 grok
