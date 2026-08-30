@@ -58,7 +58,7 @@ begin
   FStop := False;
   FBusy := False;
   FDirty := False;
-  FIntervalSec := 10;
+  FIntervalSec := CODE888_INTERVAL_DEFAULT_SEC;
   FNextDue := 0;
   FExec := AExec;
   FDisplay := Default(T);

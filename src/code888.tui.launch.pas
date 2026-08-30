@@ -116,7 +116,7 @@ begin
   if ACfg <> nil then
   begin
     LCmd := ACfg.GetStr('status_line_command');
-    LRefresh := ACfg.GetInt('status_line_refresh', 10);
+    LRefresh := ACfg.GetInt('status_line_refresh', CODE888_INTERVAL_DEFAULT_SEC);
     if LRefresh < CODE888_INTERVAL_MIN_SEC then LRefresh := CODE888_INTERVAL_MIN_SEC else if LRefresh > CODE888_INTERVAL_MAX_SEC then LRefresh := CODE888_INTERVAL_MAX_SEC;
     Sess.ConfigureStatusCommand(LCmd, GetCwd, Integer(LRefresh));
     Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);

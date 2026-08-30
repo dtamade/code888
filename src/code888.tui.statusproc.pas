@@ -122,7 +122,8 @@ uses
   nextpas.core.os.env,
   nextpas.core.json.builder,
   nextpas.core.io.intf,
-  nextpas.core.process.child;
+  nextpas.core.process.child,
+  code888.version;
 
 function StatusWorkerBody(AArg: Pointer): Pointer; cdecl; forward;
 
@@ -364,7 +365,7 @@ begin
   inherited Create;
   FMu := RecursiveMutex;
   FWake := specialize TChannel<Integer>.Create(4);
-  FIntervalSec := 10;
+  FIntervalSec := CODE888_INTERVAL_DEFAULT_SEC;
   FNextDueSec := 0;
 end;
 
@@ -388,10 +389,10 @@ procedure TStatusCmdRunner.Configure(const ACmd, ARoot: string;
 var
   G: ILockGuard;
 begin
-  if AIntervalSec < 1 then
-    AIntervalSec := 1
-  else if AIntervalSec > 86400 then
-    AIntervalSec := 86400;
+  if AIntervalSec < CODE888_INTERVAL_MIN_SEC then
+    AIntervalSec := CODE888_INTERVAL_MIN_SEC
+  else if AIntervalSec > CODE888_INTERVAL_MAX_SEC then
+    AIntervalSec := CODE888_INTERVAL_MAX_SEC;
   G := FMu.Lock;
   FCmd := ACmd;
   FRoot := ARoot;
