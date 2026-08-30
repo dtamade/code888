@@ -522,50 +522,50 @@ end;
 function ThemeValidateWarn(const T: TTuiTheme): string;
 begin
   Result := '';
-  { T02 薄余量 warn（实测收敛：1.005-1.02） }
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkNumber]) + kEps < 1.01 then
+  { T02 薄余量 warn（实测收敛：1.005-1.02；单源 CODE888_TUI_THEME_WARN_*） }
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkNumber]) + kEps < CODE888_TUI_THEME_WARN_1_01 then
     Result := Result + 'syntax string vs number too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkOperator]) + kEps < 1.005 then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkOperator]) + kEps < CODE888_TUI_THEME_WARN_1_005 then
     Result := Result + 'syntax keyword vs operator too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkText]) + kEps < 1.02 then
+  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_WARN_1_02 then
     Result := Result + 'syntax string vs text too close; ';
-  if ContrastRatio(T.Primary, T.Ok) + kEps < 1.05 then
+  if ContrastRatio(T.Primary, T.Ok) + kEps < CODE888_TUI_THEME_WARN_1_05 then
     Result := Result + 'primary vs ok too close; ';
-  if ContrastRatio(T.Ok, T.Warn) + kEps < 1.01 then
+  if ContrastRatio(T.Ok, T.Warn) + kEps < CODE888_TUI_THEME_WARN_1_01 then
     Result := Result + 'ok vs warn too close; ';
-  { T04 语义其余互区分 warn（实测收敛：极小值+0.01） }
-  if ContrastRatio(T.Primary, T.Warn) + kEps < 1.08 then
+  { T04 语义其余互区分 warn（实测收敛：极小值+0.01；单源 CODE888_TUI_THEME_WARN_*） }
+  if ContrastRatio(T.Primary, T.Warn) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'primary vs warn too close; ';
-  if ContrastRatio(T.Primary, T.Err) + kEps < 1.04 then
+  if ContrastRatio(T.Primary, T.Err) + kEps < CODE888_TUI_THEME_WARN_1_04 then
     Result := Result + 'primary vs err too close; ';
-  if ContrastRatio(T.Primary, T.Info) + kEps < 1.06 then
+  if ContrastRatio(T.Primary, T.Info) + kEps < CODE888_TUI_THEME_WARN_1_06 then
     Result := Result + 'primary vs info too close; ';
-  if ContrastRatio(T.Secondary, T.Ok) + kEps < 1.08 then
+  if ContrastRatio(T.Secondary, T.Ok) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'secondary vs ok too close; ';
-  if ContrastRatio(T.Secondary, T.Warn) + kEps < 1.08 then
+  if ContrastRatio(T.Secondary, T.Warn) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'secondary vs warn too close; ';
-  if ContrastRatio(T.Secondary, T.Err) + kEps < 1.08 then
+  if ContrastRatio(T.Secondary, T.Err) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'secondary vs err too close; ';
-  if ContrastRatio(T.Secondary, T.Info) + kEps < 1.08 then
+  if ContrastRatio(T.Secondary, T.Info) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'secondary vs info too close; ';
-  if ContrastRatio(T.Accent, T.Ok) + kEps < 1.02 then
+  if ContrastRatio(T.Accent, T.Ok) + kEps < CODE888_TUI_THEME_WARN_1_02 then
     Result := Result + 'accent vs ok too close; ';
-  if ContrastRatio(T.Accent, T.Warn) + kEps < 1.08 then
+  if ContrastRatio(T.Accent, T.Warn) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'accent vs warn too close; ';
-  if ContrastRatio(T.Accent, T.Err) + kEps < 1.07 then
+  if ContrastRatio(T.Accent, T.Err) + kEps < CODE888_TUI_THEME_WARN_1_07 then
     Result := Result + 'accent vs err too close; ';
-  if ContrastRatio(T.Accent, T.Info) + kEps < 1.01 then
+  if ContrastRatio(T.Accent, T.Info) + kEps < CODE888_TUI_THEME_WARN_1_01 then
     Result := Result + 'accent vs info too close; ';
-  if ContrastRatio(T.Ok, T.Err) + kEps < 1.08 then
+  if ContrastRatio(T.Ok, T.Err) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'ok vs err too close; ';
-  if ContrastRatio(T.Ok, T.Info) + kEps < 1.04 then
+  if ContrastRatio(T.Ok, T.Info) + kEps < CODE888_TUI_THEME_WARN_1_04 then
     Result := Result + 'ok vs info too close; ';
-  if ContrastRatio(T.Err, T.Info) + kEps < 1.08 then
+  if ContrastRatio(T.Err, T.Info) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'err vs info too close; ';
-  { 保留经验阈 warn（阈精确到0.01）：Warn-Err 1.32 / Info-Warn 1.16 }
-  if ContrastRatio(T.Warn, T.Err) + kEps < 1.32 then
+  { 保留经验阈 warn（阈精确到0.01；单源 CODE888_TUI_THEME_WARN_*）：Warn-Err 1.32 / Info-Warn 1.16 }
+  if ContrastRatio(T.Warn, T.Err) + kEps < CODE888_TUI_THEME_WARN_1_32 then
     Result := Result + 'warn vs err too close; ';
-  if ContrastRatio(T.Info, T.Warn) + kEps < 1.16 then
+  if ContrastRatio(T.Info, T.Warn) + kEps < CODE888_TUI_THEME_WARN_1_16 then
     Result := Result + 'info vs warn too close; ';
   { T05 交互 warn：Hover/Selection/Disabled/PopupBg 亮度差（单源 CODE888_TUI_THEME_*_DELTA，精确0.01） }
   if RelativeLuminance(T.Hover) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_HOVER_DELTA then
