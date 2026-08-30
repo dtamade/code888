@@ -29,7 +29,8 @@ uses
   code888.tui.foldpersist,
   code888.session,
   code888.tui.link,
-  code888.tui.runtimeport;
+  code888.tui.runtimeport,
+  code888.version;
 
 type
   TuiAppLoop = class(TApp)
@@ -340,8 +341,8 @@ begin
     if FSession.AdvanceCopyHint(FSession.NowSeconds) then
       FNeedRedraw := True;
     if FSession.ScrollStreamActive then
-      TickInterval := 16
-    else if TickInterval = 16 then
+      TickInterval := CODE888_TUI_TICK_STREAM_MS
+    else if TickInterval = CODE888_TUI_TICK_STREAM_MS then
       TickInterval := -1;
     { K65/K66 流式渐进：桥通道（思考/文本双通道）变化 → session 尾块重投影
       （tick 合流，delta 高频到达不逐次渲染）。K67：必须先于下方快照分支——
@@ -416,8 +417,8 @@ begin
     if FSession.UpdateRetryCountdown(FSession.NowSeconds) then
       FNeedRedraw := True;
     if FSession.RetryCountdownActive then
-      TickInterval := 250
-    else if TickInterval = 250 then
+      TickInterval := CODE888_TUI_TICK_RETRY_MS
+    else if TickInterval = CODE888_TUI_TICK_RETRY_MS then
       TickInterval := -1;
     { S33b：优化结果轮询 → 注入（成功回填 composer） }
     if (FBridge <> nil) and FBridge.PollOptimizeResult(LOpt, LOk) then

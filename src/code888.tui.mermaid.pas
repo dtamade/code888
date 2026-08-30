@@ -2677,11 +2677,11 @@ begin
   Result := System.Length(LTracks);
 end;
 
-{ 布局：尺寸 → 坐标（TD 行式 / LR 列式）→ 画布（组盒 + 节点 + 布线） }
+{ 布局：尺寸 → 坐标（TD 行式 / LR 列式）→ 画布（组盒 + 节点 + 布线）；单源 CODE888_TUI_MERMAID_GAP_* }
 function LayoutFlowchart(var G: TMermaidGraph; var C: TCanvas): Boolean;
 const
-  kGapX = 3;   { 节点列距 }
-  kGapY = 2;   { rank 行距（垂直通道） }
+  kGapX = CODE888_TUI_MERMAID_GAP_X;   { 节点列距 }
+  kGapY = CODE888_TUI_MERMAID_GAP_Y;   { rank 行距（垂直通道） }
 var
   N, I: Integer;
   R: Integer;
@@ -4103,8 +4103,8 @@ end;
 
 function LayoutSequence(const Q: TMermaidSequence; var C: TCanvas): Boolean;
 const
-  kGap = 2;
-  kPAD = 1;
+  kGap = CODE888_TUI_MERMAID_SEQ_GAP;
+  kPAD = CODE888_TUI_MERMAID_SEQ_PAD;
 var
   N: Integer;
   I: Integer;

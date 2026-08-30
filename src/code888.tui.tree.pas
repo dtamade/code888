@@ -20,7 +20,8 @@ uses
   nextpas.core.text.unicode,
   code888.protocol,
   code888.session,
-  code888.tui.scrollback;
+  code888.tui.scrollback,
+  code888.version;
 
 type
   { 折叠根 Id 集（S41：跨快照/会话恢复；与 app.FoldTree 同构） }
@@ -160,13 +161,13 @@ begin
 end;
 
 { S42：token 紧凑展示——纯整数 half-up（就近舍入、0.5 进位），避免 FPU 平局模式
-  不确定性；仅用 nextpas.core.text.conv.IntToStr + System 原语，零 RTL、零 core 反哺 }
+  不确定性；仅用 nextpas.core.text.conv.IntToStr + System 原语，零 RTL、零 core 反哺；单源 CODE888_TUI_TOKENS_D* }
 function FormatTokensCompact(const AValue: Int64): string;
 const
-  kD1 = 1000;
-  kD2 = 1000000;
-  kD3 = 1000000000;
-  kD4 = 1000000000000;
+  kD1 = CODE888_TUI_TOKENS_D1;
+  kD2 = CODE888_TUI_TOKENS_D2;
+  kD3 = CODE888_TUI_TOKENS_D3;
+  kD4 = CODE888_TUI_TOKENS_D4;
 var
   LDiv, LV: Int64;
   LInt, LDec, LTenth: Int64;
