@@ -8,6 +8,7 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.thread.channel,
+  code888.version,
   nextpas.core.platform.thread;
 
 type
@@ -76,10 +77,10 @@ procedure TSingleSlotRunner.Configure(AIntervalSec: Integer);
 var
   G: ILockGuard;
 begin
-  if AIntervalSec < 1 then
-    AIntervalSec := 1
-  else if AIntervalSec > 86400 then
-    AIntervalSec := 86400;
+  if AIntervalSec < CODE888_INTERVAL_MIN_SEC then
+    AIntervalSec := CODE888_INTERVAL_MIN_SEC
+  else if AIntervalSec > CODE888_INTERVAL_MAX_SEC then
+    AIntervalSec := CODE888_INTERVAL_MAX_SEC;
   G := FMu.Lock;
   FIntervalSec := AIntervalSec;
 end;

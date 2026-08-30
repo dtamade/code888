@@ -204,8 +204,8 @@ begin
       { K103：command 段刷新间隔秒（钳 1..86400，缺省 10s 锚 grok；
         CLI 层显式坏值退出 3，TUI 层仍 fail-safe 回退 10） }
       R := SchemaRule(Keys[I], cvInt);
-      R.Min := 1;
-      R.Max := 86400;
+      R.Min := CODE888_INTERVAL_MIN_SEC;
+      R.Max := CODE888_INTERVAL_MAX_SEC;
     end
     else if Keys[I] = 'status_line_padding' then
     begin

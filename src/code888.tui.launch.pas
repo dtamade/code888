@@ -41,6 +41,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.tui.app,
   nextpas.core.tui.terminal,
+  code888.version,
   code888.runtime,
   code888.session,
   code888.tui.app,      { 刀 40：ParseStatusLineMode/ParseStatusLineItems }
@@ -116,7 +117,7 @@ begin
   begin
     LCmd := ACfg.GetStr('status_line_command');
     LRefresh := ACfg.GetInt('status_line_refresh', 10);
-    if LRefresh < 1 then LRefresh := 1 else if LRefresh > 86400 then LRefresh := 86400;
+    if LRefresh < CODE888_INTERVAL_MIN_SEC then LRefresh := CODE888_INTERVAL_MIN_SEC else if LRefresh > CODE888_INTERVAL_MAX_SEC then LRefresh := CODE888_INTERVAL_MAX_SEC;
     Sess.ConfigureStatusCommand(LCmd, GetCwd, Integer(LRefresh));
     Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
   end
