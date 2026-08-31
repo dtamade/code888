@@ -614,3 +614,4 @@ make test-session
 - 2026-08-31：**fix(tui) 半块 fail-closed + workflow 校验硬化** —— `tui.img` 半块渲染空/截断/非法 PNG 回落 fail-closed 防 AV + workflow verify 鲁棒（`7b3583f`）；门测 `test_tui_theme` 73/73 绿；全量 `make test 120+ + test-tui 40+ + bench-check + docs-check + check-modules` 绿（`7b3583f`）
 - 2026-08-31：**docs 同步（handover 7b3583f + ROADMAP §8 三笔流水）** —— handover 同步 fix 半块 fail-closed `7b3583f` + ROADMAP §8 三笔流水补齐（`459bb1f`）；门测 `test_tui_theme` 73/73 绿；全量 `make docs-check + check-modules` 绿（`459bb1f`）
 - 2026-08-31：**docs 同步（tui focused-gate 56→73）** —— `docs/tui/tests/focused-gate.md` 56→73 同步（`6d63ae9`）；门测 `test_tui_theme` 73/73 绿；全量 `make docs-check + check-modules` 绿（`6d63ae9`）
+- 2026-08-31：**feat(tui) 头注 56→57 收口 + docs 同步** —— theme 头注 56→57（`17b7751`）；门测 `test_tui_theme` 73/73 绿；全量 `make docs-check + check-modules` 绿（`17b7751`）
