@@ -330,6 +330,8 @@ begin
       Exit;
     on E: EIOError do
       Exit;
+    on E: Exception do
+      Exit;
   end;
   if not TuiFitImageToCells(LW, LH, AMaxCols, AMaxRows, ACols, ARows) then
     Exit;

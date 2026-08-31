@@ -166,14 +166,29 @@ let verify_res = parallel(verify_jobs);
 let verify_pass = 0;
 let verify_txt = "";
 for r in verify_res {
-    if r != () && r.success && r.output != () && r.output.passed == true {
+    if r == () || !r.success || r.output == () {
+        verify_txt += "verify slot failed (no output)\n";
+        continue;
+    }
+    if type_of(r.output) == "string" {
+        verify_txt += "FAIL: " + r.output + "\n";
+        continue;
+    }
+    let is_pass = r.output.passed == true;
+    let ev = if r.output.evidence != () { r.output.evidence.to_string() } else { r.output.to_string() };
+    let fails = r.output.failures;
+    if is_pass {
         verify_pass += 1;
-        verify_txt += r.output.evidence + "\n";
+        verify_txt += ev + "\n";
     } else {
-        if r != () && r.output != () && r.output.failures != () {
-            for f in r.output.failures { verify_txt += "FAIL: " + f + "\n"; }
+        if fails != () {
+            if type_of(fails) == "array" {
+                for f in fails { verify_txt += "FAIL: " + f.to_string() + "\n"; }
+            } else {
+                verify_txt += "FAIL: " + fails.to_string() + "\n";
+            }
         } else {
-            verify_txt += "verify slot failed\n";
+            verify_txt += "FAIL: " + ev + "\n";
         }
     }
 }
