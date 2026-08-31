@@ -540,7 +540,7 @@ begin
     Result := Result + 'primary vs err too close; ';
   if ContrastRatio(T.Primary, T.Info) + kEps < CODE888_TUI_THEME_WARN_1_06 then
     Result := Result + 'primary vs info too close; ';
-  if ContrastRatio(T.Secondary, T.Ok) + kEps < CODE888_TUI_THEME_WARN_1_08 then
+  if ContrastRatio(T.Secondary, T.Ok) + kEps < CODE888_TUI_THEME_WARN_1_03 then
     Result := Result + 'secondary vs ok too close; ';
   if ContrastRatio(T.Secondary, T.Warn) + kEps < CODE888_TUI_THEME_WARN_1_08 then
     Result := Result + 'secondary vs warn too close; ';

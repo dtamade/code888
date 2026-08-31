@@ -615,6 +615,19 @@ begin
   CheckTrue(ThemeValidate(Bad) = '', 'info vs warn not hard');
 end;
 
+{ K173：语义色 Secondary vs Ok <1.03 → warn（T04递增阶梯补齐 1.03） }
+procedure TestThemeValidateSecondaryVsOk;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Secondary := Bad.Ok;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'secondary vs ok caught warn 1.03');
+  CheckTrue(Pos('secondary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'secondary vs ok msg mentions secondary');
+  CheckTrue(Pos('ok', LowerCase(ThemeValidateWarn(Bad))) > 0, 'secondary vs ok msg mentions ok');
+  CheckTrue(ThemeValidate(Bad) = '', 'secondary vs ok not hard');
+end;
+
 { T02 薄余量统一 1.05 warn 分级回归（warn/1.05） }
 procedure TestTheme_T02_WarnLift;
 var
@@ -750,6 +763,8 @@ begin
     CheckTrue(R >= 1.00 - 1e-9, 'margin primary-secondary hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
     R := ContrastRatio(Th.Primary, Th.Accent) / 1.06;
     CheckTrue(R >= 1.00 - 1e-9, 'margin primary-accent hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
+    R := ContrastRatio(Th.Secondary, Th.Ok) / 1.03;
+    CheckTrue(R >= 1.00 - 1e-9, 'margin secondary-ok warn >=1.00 (' + IntToStr(Ord(Id)) + ':' + FloatToStr(R) + ')');
     R := ContrastRatio(Th.Hover, Th.Selection) / 1.08;
     CheckTrue(R >= 1.00 - 1e-9, 'margin hover-selection warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
     R := ContrastRatio(Th.Hover, Th.Disabled) / 1.08;
@@ -831,6 +846,7 @@ begin
   T.Test('theme semantic ok vs warn (K170)', @TestThemeValidateOkVsWarn);
   T.Test('theme semantic warn vs err (K171)', @TestThemeValidateWarnVsErr);
   T.Test('theme semantic info vs warn (K172)', @TestThemeValidateInfoVsWarn);
+  T.Test('theme semantic secondary vs ok (K173)', @TestThemeValidateSecondaryVsOk);
   T.Test('theme T02 warn lift (T02)', @TestTheme_T02_WarnLift);
   T.Test('theme T03 hard distinguish (T03)', @TestTheme_T03_HardDistinguish);
   T.Test('theme T04 semantic graded (T04)', @TestTheme_T04_SemanticGraded);
