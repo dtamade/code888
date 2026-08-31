@@ -706,6 +706,136 @@ begin
   CheckTrue(Pos('secondary vs info', LowerCase(ThemeValidate(Bad))) = 0, 'secondary vs info not hard');
 end;
 
+{ K180：语义色 Accent vs Ok <1.02 → warn（T04递增阶梯 1.02） }
+procedure TestThemeValidateAccentVsOk;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Accent := Bad.Ok;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'accent vs ok caught warn 1.02');
+  CheckTrue(Pos('accent', LowerCase(ThemeValidateWarn(Bad))) > 0, 'accent vs ok msg mentions accent');
+  CheckTrue(Pos('ok', LowerCase(ThemeValidateWarn(Bad))) > 0, 'accent vs ok msg mentions ok');
+  CheckTrue(ThemeValidate(Bad) = '', 'accent vs ok not hard');
+end;
+
+{ K181：语义色 Accent vs Warn <1.08 → warn（T04递增阶梯 1.08） }
+procedure TestThemeValidateAccentVsWarn;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Accent := Bad.Warn;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'accent vs warn caught warn 1.08');
+  CheckTrue(Pos('accent', LowerCase(ThemeValidateWarn(Bad))) > 0, 'accent vs warn msg mentions accent');
+  CheckTrue(Pos('warn', LowerCase(ThemeValidateWarn(Bad))) > 0, 'accent vs warn msg mentions warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'accent vs warn not hard');
+end;
+
+{ K182：语义色 Accent vs Err <1.07 → warn（T04递增阶梯 1.07） }
+procedure TestThemeValidateAccentVsErr;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Accent := Bad.Err;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'accent vs err caught warn 1.07');
+  CheckTrue(Pos('accent', LowerCase(ThemeValidateWarn(Bad))) > 0, 'accent vs err msg mentions accent');
+  CheckTrue(Pos('err', LowerCase(ThemeValidateWarn(Bad))) > 0, 'accent vs err msg mentions err');
+  CheckTrue(ThemeValidate(Bad) = '', 'accent vs err not hard');
+end;
+
+{ K183：语义色 Accent vs Info <1.01 → warn（T04递增阶梯 1.01） }
+procedure TestThemeValidateAccentVsInfo;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Accent := Bad.Info;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'accent vs info caught warn 1.01');
+  CheckTrue(Pos('accent', LowerCase(ThemeValidateWarn(Bad))) > 0, 'accent vs info msg mentions accent');
+  CheckTrue(Pos('info', LowerCase(ThemeValidateWarn(Bad))) > 0, 'accent vs info msg mentions info');
+  CheckTrue(ThemeValidate(Bad) = '', 'accent vs info not hard');
+end;
+
+{ K184：语义色 Ok vs Err <1.08 → warn（T04递增阶梯 1.08） }
+procedure TestThemeValidateOkVsErr;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Ok := Bad.Err;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'ok vs err caught warn 1.08');
+  CheckTrue(Pos('ok', LowerCase(ThemeValidateWarn(Bad))) > 0, 'ok vs err msg mentions ok');
+  CheckTrue(Pos('err', LowerCase(ThemeValidateWarn(Bad))) > 0, 'ok vs err msg mentions err');
+  CheckTrue(ThemeValidate(Bad) = '', 'ok vs err not hard');
+end;
+
+{ K185：语义色 Ok vs Info <1.04 → warn（T04递增阶梯 1.04） }
+procedure TestThemeValidateOkVsInfo;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Ok := Bad.Info;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'ok vs info caught warn 1.04');
+  CheckTrue(Pos('ok', LowerCase(ThemeValidateWarn(Bad))) > 0, 'ok vs info msg mentions ok');
+  CheckTrue(Pos('info', LowerCase(ThemeValidateWarn(Bad))) > 0, 'ok vs info msg mentions info');
+  CheckTrue(ThemeValidate(Bad) = '', 'ok vs info not hard');
+end;
+
+{ K186：语义色 Err vs Info <1.08 → warn（T04递增阶梯 1.08） }
+procedure TestThemeValidateErrVsInfo;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Err := Bad.Info;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'err vs info caught warn 1.08');
+  CheckTrue(Pos('err', LowerCase(ThemeValidateWarn(Bad))) > 0, 'err vs info msg mentions err');
+  CheckTrue(Pos('info', LowerCase(ThemeValidateWarn(Bad))) > 0, 'err vs info msg mentions info');
+  CheckTrue(ThemeValidate(Bad) = '', 'err vs info not hard');
+end;
+
+{ K187：交互 Hover vs Selection <1.08 → warn（T05 warn/1.08 独立） }
+procedure TestThemeValidateHoverVsSelection;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Hover := Bad.Selection;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'hover vs selection caught warn 1.08');
+  CheckTrue(Pos('hover', LowerCase(ThemeValidateWarn(Bad))) > 0, 'hover vs selection msg mentions hover');
+  CheckTrue(Pos('selection', LowerCase(ThemeValidateWarn(Bad))) > 0, 'hover vs selection msg mentions selection');
+  CheckTrue(ThemeValidate(Bad) = '', 'hover vs selection not hard');
+end;
+
+{ K188：交互 Hover vs Disabled <1.08 → warn（T05 warn/1.08 独立） }
+procedure TestThemeValidateHoverVsDisabled;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Hover := Bad.Disabled;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'hover vs disabled caught warn 1.08');
+  CheckTrue(Pos('hover', LowerCase(ThemeValidateWarn(Bad))) > 0, 'hover vs disabled msg mentions hover');
+  CheckTrue(Pos('disabled', LowerCase(ThemeValidateWarn(Bad))) > 0, 'hover vs disabled msg mentions disabled');
+  CheckTrue(ThemeValidate(Bad) = '', 'hover vs disabled not hard');
+end;
+
+{ K189：交互 Selection vs Disabled <1.01 → warn（T05 warn/1.01 独立） }
+procedure TestThemeValidateSelectionVsDisabled;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Selection := Bad.Disabled;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'selection vs disabled caught warn 1.01');
+  CheckTrue(Pos('selection', LowerCase(ThemeValidateWarn(Bad))) > 0, 'selection vs disabled msg mentions selection');
+  CheckTrue(Pos('disabled', LowerCase(ThemeValidateWarn(Bad))) > 0, 'selection vs disabled msg mentions disabled');
+  CheckTrue(ThemeValidate(Bad) = '', 'selection vs disabled not hard');
+end;
+
 { T02 薄余量统一 1.05 warn 分级回归（warn/1.05） }
 procedure TestTheme_T02_WarnLift;
 var
@@ -931,6 +1061,16 @@ begin
   T.Test('theme semantic secondary vs warn (K177)', @TestThemeValidateSecondaryVsWarn);
   T.Test('theme semantic secondary vs err (K178)', @TestThemeValidateSecondaryVsErr);
   T.Test('theme semantic secondary vs info (K179)', @TestThemeValidateSecondaryVsInfo);
+  T.Test('theme semantic accent vs ok (K180)', @TestThemeValidateAccentVsOk);
+  T.Test('theme semantic accent vs warn (K181)', @TestThemeValidateAccentVsWarn);
+  T.Test('theme semantic accent vs err (K182)', @TestThemeValidateAccentVsErr);
+  T.Test('theme semantic accent vs info (K183)', @TestThemeValidateAccentVsInfo);
+  T.Test('theme semantic ok vs err (K184)', @TestThemeValidateOkVsErr);
+  T.Test('theme semantic ok vs info (K185)', @TestThemeValidateOkVsInfo);
+  T.Test('theme semantic err vs info (K186)', @TestThemeValidateErrVsInfo);
+  T.Test('theme hover vs selection (K187)', @TestThemeValidateHoverVsSelection);
+  T.Test('theme hover vs disabled (K188)', @TestThemeValidateHoverVsDisabled);
+  T.Test('theme selection vs disabled (K189)', @TestThemeValidateSelectionVsDisabled);
   T.Test('theme T02 warn lift (T02)', @TestTheme_T02_WarnLift);
   T.Test('theme T03 hard distinguish (T03)', @TestTheme_T03_HardDistinguish);
   T.Test('theme T04 semantic graded (T04)', @TestTheme_T04_SemanticGraded);
