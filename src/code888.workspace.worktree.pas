@@ -242,6 +242,7 @@ implementation
 uses
   nextpas.core.git.base,
   nextpas.core.git.intf,
+  nextpas.core.git.libgit2.backend,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.process,

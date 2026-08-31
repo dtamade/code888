@@ -166,7 +166,7 @@ type
 procedure TCode888GitRepository.EnsureOpen;
 begin
   if FClosed then
-    raise EGitError.Create(0, 'GitRepository closed');
+    raise EGitError.Create('GitRepository closed');
 end;
 
 constructor TCode888GitRepository.Create(ACoreRepo: nextpas.core.git.IGitRepository);
@@ -336,13 +336,13 @@ begin
   if not GManager.Initialized then
   begin
     if not GManager.Initialize then
-      raise EGitError.Create(0, 'GitManager initialize failed');
+      raise EGitError.Create('GitManager initialize failed');
   end;
   if not GManager.IsRepository(APath) then
-    raise EGitError.Create(0, 'Not a git repository: ' + APath);
+    raise EGitError.Create('Not a git repository: ' + APath);
   CoreRepo := GManager.OpenRepository(APath);
   if CoreRepo = nil then
-    raise EGitError.Create(0, 'OpenRepository failed: ' + APath);
+    raise EGitError.Create('OpenRepository failed: ' + APath);
   Result := TCode888GitRepository.Create(CoreRepo);
 end;
 

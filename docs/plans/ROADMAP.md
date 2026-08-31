@@ -616,3 +616,4 @@ make test-session
 - 2026-08-31：**docs 同步（tui focused-gate 56→73）** —— `docs/tui/tests/focused-gate.md` 56→73 同步（`6d63ae9`）；门测 `test_tui_theme` 73/73 绿；全量 `make docs-check + check-modules` 绿（`6d63ae9`）
 - 2026-08-31：**feat(tui) 头注 56→57 收口 + docs 同步** —— theme 头注 56→57（`17b7751`）；门测 `test_tui_theme` 73/73 绿；全量 `make docs-check + check-modules` 绿（`17b7751`）
 - 2026-08-31：**docs 同步（handover 17b7751 + ROADMAP 57收口）** —— handover 同步头注 56→57 `17b7751`（73/73 + 57/57）+ ROADMAP §8 57流水补齐（`4d44070`）；门测 `test_tui_theme` 73/73 绿；全量 `make docs-check + check-modules` 绿（`4d44070`）
+- 2026-08-31：**docs 同步（handover 4d44070 + ROADMAP 17b7751 57收口补遗）** —— handover 同步 `4d44070` + ROADMAP §8 57流水补遗（`438c068`）；门测 `test_tui_theme` 73/73 绿；全量 `make docs-check + check-modules` 绿（`438c068`）
