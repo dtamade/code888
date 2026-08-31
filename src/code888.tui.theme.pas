@@ -8,7 +8,7 @@ unit code888.tui.theme;
  *
  * 六维分级闭环（T02-T05+T10）：薄余量收敛 warn 1.01/1.005/1.02 + 校色，
  * 语法互区分硬 1.03-1.06/1.04/1.05（实测 minima *0.99），语义 Pri-Sec 1.03/Pri-Acc 1.06其余 warn 1.01-1.08，
- * 交互 Hover/Selection/Disabled/PopupBg warn 0.020/0.015/0.010/0.003 + 1.01-1.08，吞吐 2000µs，实测收敛 56/56。
+ * 交互 Hover/Selection/Disabled/PopupBg warn 0.020/0.015/0.010/0.003 + 1.01-1.08，吞吐 2000µs，实测收敛 57/57。
  *
  * 呈现只认 nextpas.core.tui（TStyle/TColor）。
  *}
