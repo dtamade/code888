@@ -628,6 +628,84 @@ begin
   CheckTrue(ThemeValidate(Bad) = '', 'secondary vs ok not hard');
 end;
 
+{ K174：语义色 Primary vs Warn <1.08 → warn（T04递增阶梯 1.08） }
+procedure TestThemeValidatePrimaryVsWarn;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Primary := Bad.Warn;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'primary vs warn caught warn 1.08');
+  CheckTrue(Pos('primary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'primary vs warn msg mentions primary');
+  CheckTrue(Pos('warn', LowerCase(ThemeValidateWarn(Bad))) > 0, 'primary vs warn msg mentions warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'primary vs warn not hard');
+end;
+
+{ K175：语义色 Primary vs Err <1.04 → warn（T04递增阶梯 1.04） }
+procedure TestThemeValidatePrimaryVsErr;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Primary := Bad.Err;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'primary vs err caught warn 1.04');
+  CheckTrue(Pos('primary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'primary vs err msg mentions primary');
+  CheckTrue(Pos('err', LowerCase(ThemeValidateWarn(Bad))) > 0, 'primary vs err msg mentions err');
+  CheckTrue(ThemeValidate(Bad) = '', 'primary vs err not hard');
+end;
+
+{ K176：语义色 Primary vs Info <1.06 → warn（T04递增阶梯 1.06） }
+procedure TestThemeValidatePrimaryVsInfo;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Primary := Bad.Info;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'primary vs info caught warn 1.06');
+  CheckTrue(Pos('primary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'primary vs info msg mentions primary');
+  CheckTrue(Pos('info', LowerCase(ThemeValidateWarn(Bad))) > 0, 'primary vs info msg mentions info');
+  CheckTrue(Pos('primary vs info', LowerCase(ThemeValidate(Bad))) = 0, 'primary vs info not hard');
+end;
+
+{ K177：语义色 Secondary vs Warn <1.08 → warn（T04递增阶梯 1.08） }
+procedure TestThemeValidateSecondaryVsWarn;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Secondary := Bad.Warn;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'secondary vs warn caught warn 1.08');
+  CheckTrue(Pos('secondary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'secondary vs warn msg mentions secondary');
+  CheckTrue(Pos('warn', LowerCase(ThemeValidateWarn(Bad))) > 0, 'secondary vs warn msg mentions warn');
+  CheckTrue(ThemeValidate(Bad) = '', 'secondary vs warn not hard');
+end;
+
+{ K178：语义色 Secondary vs Err <1.08 → warn（T04递增阶梯 1.08） }
+procedure TestThemeValidateSecondaryVsErr;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Secondary := Bad.Err;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'secondary vs err caught warn 1.08');
+  CheckTrue(Pos('secondary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'secondary vs err msg mentions secondary');
+  CheckTrue(Pos('err', LowerCase(ThemeValidateWarn(Bad))) > 0, 'secondary vs err msg mentions err');
+  CheckTrue(Pos('secondary vs err', LowerCase(ThemeValidate(Bad))) = 0, 'secondary vs err not hard');
+end;
+
+{ K179：语义色 Secondary vs Info <1.08 → warn（T04递增阶梯 1.08） }
+procedure TestThemeValidateSecondaryVsInfo;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Secondary := Bad.Info;
+  CheckTrue(ThemeValidateWarn(Bad) <> '', 'secondary vs info caught warn 1.08');
+  CheckTrue(Pos('secondary', LowerCase(ThemeValidateWarn(Bad))) > 0, 'secondary vs info msg mentions secondary');
+  CheckTrue(Pos('info', LowerCase(ThemeValidateWarn(Bad))) > 0, 'secondary vs info msg mentions info');
+  CheckTrue(Pos('secondary vs info', LowerCase(ThemeValidate(Bad))) = 0, 'secondary vs info not hard');
+end;
+
 { T02 薄余量统一 1.05 warn 分级回归（warn/1.05） }
 procedure TestTheme_T02_WarnLift;
 var
@@ -847,6 +925,12 @@ begin
   T.Test('theme semantic warn vs err (K171)', @TestThemeValidateWarnVsErr);
   T.Test('theme semantic info vs warn (K172)', @TestThemeValidateInfoVsWarn);
   T.Test('theme semantic secondary vs ok (K173)', @TestThemeValidateSecondaryVsOk);
+  T.Test('theme semantic primary vs warn (K174)', @TestThemeValidatePrimaryVsWarn);
+  T.Test('theme semantic primary vs err (K175)', @TestThemeValidatePrimaryVsErr);
+  T.Test('theme semantic primary vs info (K176)', @TestThemeValidatePrimaryVsInfo);
+  T.Test('theme semantic secondary vs warn (K177)', @TestThemeValidateSecondaryVsWarn);
+  T.Test('theme semantic secondary vs err (K178)', @TestThemeValidateSecondaryVsErr);
+  T.Test('theme semantic secondary vs info (K179)', @TestThemeValidateSecondaryVsInfo);
   T.Test('theme T02 warn lift (T02)', @TestTheme_T02_WarnLift);
   T.Test('theme T03 hard distinguish (T03)', @TestTheme_T03_HardDistinguish);
   T.Test('theme T04 semantic graded (T04)', @TestTheme_T04_SemanticGraded);
