@@ -68,7 +68,7 @@ audit_jobs.push(#{
     capability_mode: "read-only"
 });
 audit_jobs.push(#{
-    prompt: "你是 code888 工程门禁审计员。只读侦察 Makefile、scripts/check-modules.sh、scripts/bench-check.sh、docs/nextpas-core-bridge.md。任务：1) 确认 make test 全量套件数与 test-tui 20 项是否完整，2) 确认 bench-check 阈值与 PERFORMANCE.md 对应，3) 确认 check-modules 对 FPC RTL 禁止与依赖方向的检查覆盖。输出紧凑中文事实清单，带文件:行引用。",
+    prompt: "你是 code888 工程门禁审计员。只读侦察 Makefile、scripts/check-modules.sh、scripts/bench-check.sh、docs/nextpas-core-bridge.md。任务：1) 确认 make test 全量套件数与 test-tui 26 项是否完整，2) 确认 bench-check 阈值与 PERFORMANCE.md 对应，3) 确认 check-modules 对 FPC RTL 禁止与依赖方向的检查覆盖。输出紧凑中文事实清单，带文件:行引用。",
     label: "audit:gate",
     capability_mode: "read-only"
 });
