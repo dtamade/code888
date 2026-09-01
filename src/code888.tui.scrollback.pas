@@ -145,17 +145,58 @@ type
     function IsExpanded(AIndex: Integer): Boolean;
   end;
 
+  { ── 门面：布局度量（wrap/行前缀/总数）——隔离宽度计算与虚拟化定位 }
+  TScrollbackLayout = record
+  private
+    FWrapWidth: Integer;
+    FTotalRows: Int64;
+    FBlockRowOffsets: array of Int64; { K114 前缀：FBlockRowOffsets[i]=sum RowCount[0..i-1]，len=n+1，二分 O(log n) }
+  public
+    procedure Init(AWrapWidth: Integer);
+    procedure RecomputeBlockRow(var ABlocks: array of TScrollbackBlock; AIndex: Integer);
+    procedure RecomputeAll(var ABlocks: array of TScrollbackBlock);
+    function FindBlockForRow(AViewRow0: Int64; const ABlocks: array of TScrollbackBlock; out ABlock, AWithinRow: Integer): Boolean;
+    function BlockStartRow(ABlockIndex: Integer; ATotalRows: Int64; ABlockCount: Integer): Int64;
+    procedure IncTotal(AAdded: Int64);
+    procedure ShiftOffsets(ALBlock: Integer; const ABlocks: array of TScrollbackBlock);
+    property WrapWidth: Integer read FWrapWidth write FWrapWidth;
+    property TotalRows: Int64 read FTotalRows;
+    property BlockRowOffsets: array of Int64 read FBlockRowOffsets;
+  end;
+
+  { ── 门面：mermaid 投影（render_mermaid + 折叠 keys）——隔离 mermaid耦合 }
+  TScrollbackMermaidFacade = record
+  private
+    FRenderMermaid: TRenderMermaid;
+    FFoldKeys: array of string;
+    function SameKeys(const AKeys: array of string): Boolean;
+  public
+    procedure Init;
+    function ShowAfford: Boolean; inline;
+    function RenderMermaid: TRenderMermaid; inline;
+    procedure AssignKeys(const AKeys: array of string); { 单次 SetLength O(k) 复用，见 SetMermaidFoldKeys 零拷贝证据 }
+    procedure ReprojectAll(var ABlocks: array of TScrollbackBlock);
+    property FoldKeys: array of string read FFoldKeys;
+  end;
+
+  { ── 门面：视口/选区/折叠投影——隔离虚拟化与折叠渲染 }
+  TScrollbackViewportFacade = record
+  public
+    class function Build(AViewRow0: Int64; AHeight: Integer;
+      const ABlocks: array of TScrollbackBlock;
+      const ALayout: TScrollbackLayout;
+      const AFold: TScrollbackFoldOptions;
+      out ALines: array of TScrollbackViewLine;
+      const ASelection: TTextSelection): Integer; static;
+  end;
+
   TScrollbackModel = class
   private
     FBlocks: array of TScrollbackBlock;
-    FBlockRowOffsets: array of Int64; { K114: 全局块行前缀 FBlockRowOffsets[i]=sum RowCount[0..i-1]，len=n+1，二分定位 O(log n) }
-    FTotalRows: Int64;
-    FWrapWidth: Integer;
-    FRenderMermaid: TRenderMermaid;  { 刀 38：render_mermaid 设置（默认 rmAuto） }
+    FLayout: TScrollbackLayout;
+    FMermaid: TScrollbackMermaidFacade;
     FStreamThink: string;            { K66 流式尾思考段（'' = 无） }
     FStreamTail: string;             { K65 流式尾文本（'' = 无） }
-    FMermaidFoldKeys: array of string;  { 刀 47：整图折叠的 mermaid 源 key
-      （内容指纹 = fence 体源码；session ToggleMermaidFold 维护） }
     procedure RecomputeBlockRow(ABlock: Integer);
     procedure RecomputeTotal;
     function FindBlockForRow(AViewRow0: Int64; out ABlock, AWithinRow: Integer): Boolean;
@@ -487,7 +528,9 @@ begin
 end;
 
 { 块折叠上限（VIEWS.md §2.2 折叠列）：file_* 恒 1（头行）；thinking 恒 2；
-  sbToolResult 按选项；其余 0 = 不折叠。
+  sbToolResult 按选项统一阈值（VIEWS.md diff/tool 同列 >8 行折叠，
+  diff 染色由 blockrender 分发，折叠不区分——HasDiffMarkers 仅渲染层有效）；
+  其余 0 = 不折叠。
   K68：thinking 判定走纯 IsThink 标记——K67 起粗体头提取让 Title 承载
   内容标题（回退值仍叫 'thinking'），字面判定既漏折有标题块又会误折
   混文本块（投影对混块置 IsThink=False） }
@@ -503,10 +546,7 @@ begin
       if ABlock.IsThink then
         Exit(2);
     sbToolResult:
-      if HasDiffMarkers(ABlock) then
-        Exit(AFold.ToolResultRows)
-      else
-        Exit(AFold.ToolResultRows);
+      Exit(AFold.ToolResultRows);
   end;
   Result := 0;
 end;
@@ -866,15 +906,385 @@ begin
       Exit(True);
 end;
 
+{ ── TScrollbackLayout ── }
+
+procedure TScrollbackLayout.Init(AWrapWidth: Integer);
+begin
+  FWrapWidth := AWrapWidth;
+  FTotalRows := 0;
+  System.SetLength(FBlockRowOffsets, 1);
+  FBlockRowOffsets[0] := 0;
+end;
+
+procedure TScrollbackLayout.RecomputeBlockRow(var ABlocks: array of TScrollbackBlock; AIndex: Integer);
+var
+  I, LAcc: Integer;
+begin
+  System.SetLength(ABlocks[AIndex].RowOffsets,
+    System.Length(ABlocks[AIndex].Lines) + 1);
+  LAcc := 0;
+  ABLocks[AIndex].RowOffsets[0] := 0;
+  for I := 0 to System.Length(ABlocks[AIndex].Lines) - 1 do
+  begin
+    Inc(LAcc, WrappedRowCount(ABlocks[AIndex].Lines[I], FWrapWidth,
+      NoWrapAt(ABlocks[AIndex], I)));
+    ABLocks[AIndex].RowOffsets[I + 1] := LAcc;
+  end;
+  ABLocks[AIndex].RowCount := LAcc;
+end;
+
+procedure TScrollbackLayout.RecomputeAll(var ABlocks: array of TScrollbackBlock);
+var
+  I: Integer;
+begin
+  FTotalRows := 0;
+  for I := 0 to System.Length(ABlocks) - 1 do
+  begin
+    RecomputeBlockRow(ABlocks, I);
+    Inc(FTotalRows, ABlocks[I].RowCount);
+  end;
+  System.SetLength(FBlockRowOffsets, System.Length(ABlocks) + 1);
+  FBlockRowOffsets[0] := 0;
+  for I := 0 to System.Length(ABlocks) - 1 do
+    FBlockRowOffsets[I + 1] := FBlockRowOffsets[I] + ABlocks[I].RowCount;
+end;
+
+function TScrollbackLayout.FindBlockForRow(AViewRow0: Int64;
+  const ABlocks: array of TScrollbackBlock; out ABlock, AWithinRow: Integer): Boolean;
+var
+  LLo, LHi, LMid: Integer;
+begin
+  Result := False;
+  if System.Length(ABlocks) = 0 then
+    Exit;
+  if AViewRow0 < 0 then
+  begin
+    ABlock := 0;
+    AWithinRow := 0;
+    Result := True;
+    Exit;
+  end;
+  if AViewRow0 >= FTotalRows then
+  begin
+    ABlock := System.Length(ABlocks) - 1;
+    AWithinRow := ABlocks[ABlock].RowCount;
+    Result := True;
+    Exit;
+  end;
+  LLo := 0;
+  LHi := System.Length(ABlocks) - 1;
+  while LLo <= LHi do
+  begin
+    LMid := (LLo + LHi) div 2;
+    if FBlockRowOffsets[LMid] <= AViewRow0 then
+    begin
+      if (LMid = System.Length(ABlocks) - 1) or (FBlockRowOffsets[LMid + 1] > AViewRow0) then
+      begin
+        ABlock := LMid;
+        AWithinRow := Integer(AViewRow0 - FBlockRowOffsets[LMid]);
+        Result := True;
+        Exit;
+      end;
+      LLo := LMid + 1;
+    end else
+      LHi := LMid - 1;
+  end;
+end;
+
+function TScrollbackLayout.BlockStartRow(ABlockIndex: Integer; ATotalRows: Int64; ABlockCount: Integer): Int64;
+begin
+  if ABlockIndex <= 0 then
+    Exit(0);
+  if ABlockIndex >= ABlockCount then
+    Exit(ATotalRows);
+  if (ABlockIndex >= 0) and (ABlockIndex < System.Length(FBlockRowOffsets)) then
+    Result := FBlockRowOffsets[ABlockIndex]
+  else
+    Result := ATotalRows;
+end;
+
+procedure TScrollbackLayout.IncTotal(AAdded: Int64);
+begin
+  Inc(FTotalRows, AAdded);
+end;
+
+procedure TScrollbackLayout.ShiftOffsets(ALBlock: Integer; const ABlocks: array of TScrollbackBlock);
+var
+  I: Integer;
+begin
+  if System.Length(FBlockRowOffsets) <> System.Length(ABlocks) + 1 then
+    System.SetLength(FBlockRowOffsets, System.Length(ABlocks) + 1);
+  for I := ALBlock + 1 to System.Length(ABlocks) do
+    FBlockRowOffsets[I] := FBlockRowOffsets[I - 1] + ABlocks[I - 1].RowCount;
+end;
+
+{ ── TScrollbackMermaidFacade ── }
+
+procedure TScrollbackMermaidFacade.Init;
+begin
+  FRenderMermaid := rmAuto;
+  FFoldKeys := nil;
+end;
+
+function TScrollbackMermaidFacade.ShowAfford: Boolean;
+begin
+  Result := FRenderMermaid <> rmOff;
+end;
+
+function TScrollbackMermaidFacade.RenderMermaid: TRenderMermaid;
+begin
+  Result := FRenderMermaid;
+end;
+
+function TScrollbackMermaidFacade.SameKeys(const AKeys: array of string): Boolean;
+var
+  I: Integer;
+begin
+  if System.Length(FFoldKeys) <> System.Length(AKeys) then
+    Exit(False);
+  for I := 0 to System.Length(AKeys) - 1 do
+    if FFoldKeys[I] <> AKeys[I] then
+      Exit(False);
+  Result := True;
+end;
+
+procedure TScrollbackMermaidFacade.AssignKeys(const AKeys: array of string);
+var
+  I: Integer;
+  LTmp: array of string;
+begin
+  System.SetLength(LTmp, System.Length(AKeys));
+  for I := 0 to System.Length(AKeys) - 1 do
+    LTmp[I] := AKeys[I];
+  FFoldKeys := LTmp; // 原子替换，异常时旧值不动，无半拷贝残留
+end;
+
+procedure TScrollbackMermaidFacade.ReprojectAll(var ABlocks: array of TScrollbackBlock);
+var
+  I: Integer;
+begin
+  for I := 0 to System.Length(ABlocks) - 1 do
+    ApplyMermaidFences(ABlocks[I], ShowAfford, FFoldKeys);
+end;
+
+{ ── TScrollbackViewportFacade：视口/选区/折叠（虚拟化核心：只产视口行） ── }
+class function TScrollbackViewportFacade.Build(AViewRow0: Int64; AHeight: Integer;
+  const ABlocks: array of TScrollbackBlock;
+  const ALayout: TScrollbackLayout;
+  const AFold: TScrollbackFoldOptions;
+  out ALines: array of TScrollbackViewLine;
+  const ASelection: TTextSelection): Integer;
+var
+  LBlock, LWithin: Integer;
+  LRowsLeft: Integer;
+  LRow: Integer;
+  LPos, LLen, LSeg: Integer;
+  LRowOff: Integer;
+  LMaxRows: Integer;
+  LGroupRun: Integer;
+  LGroupSkip: Integer;
+  LRemainBlock: Int64;
+  LSpanIdx: Integer;
+  LFoldThis: Boolean;
+  LFoldLimit: Integer;
+  LBlockLineAcc: Integer;
+  LSegIdx: Integer;
+  LWrapWidth: Integer;
+  function LocFindBlock(ARow0: Int64; out AB, AW: Integer): Boolean;
+  begin
+    Result := ALayout.FindBlockForRow(ARow0, ABlocks, AB, AW);
+  end;
+begin
+  Result := 0;
+  if AHeight <= 0 then
+    Exit;
+  LWrapWidth := ALayout.WrapWidth;
+  if not LocFindBlock(AViewRow0, LBlock, LWithin) then
+    Exit;
+  LRowsLeft := AHeight;
+  LGroupRun := 0;
+  LGroupSkip := 0;
+  LBlockLineAcc := 0;
+  while (LBlock < System.Length(ABlocks)) and (LRowsLeft > 0) do
+  begin
+    LSpanIdx := 0;
+    while (LSpanIdx < System.Length(AFold.TreeSpans)) and
+      (AFold.TreeSpans[LSpanIdx].BlockTo < LBlock) do
+      Inc(LSpanIdx);
+    if (LSpanIdx < System.Length(AFold.TreeSpans)) and
+      (LBlock >= AFold.TreeSpans[LSpanIdx].BlockFrom) and
+      (LBlock <= AFold.TreeSpans[LSpanIdx].BlockTo) and
+      not AFold.IsExpanded(LBlock) then
+    begin
+      LRemainBlock := AFold.TreeSpans[LSpanIdx].BlockTo - LBlock + 1;
+      if LWithin = 0 then
+      begin
+        if (LRowsLeft > 0) and (Result < System.Length(ALines)) then
+        begin
+          ALines[Result].BlockIndex := LBlock;
+          ALines[Result].Text := AFold.TreeSpans[LSpanIdx].Summary;
+          ALines[Result].Hint := blhDim;
+          ALines[Result].LogicalLine := -1;
+          ALines[Result].SegIdx := 0;
+          Inc(Result);
+          Dec(LRowsLeft);
+        end;
+        LBlockLineAcc := LBlockLineAcc +
+          LBlockLineCount(ABlocks, LBlock, LRemainBlock);
+        Inc(LBlock, LRemainBlock);
+      end
+      else
+      begin
+        LBlockLineAcc := LBlockLineAcc +
+          LBlockLineCount(ABlocks, LBlock, LRemainBlock);
+        Inc(LBlock, LRemainBlock);
+      end;
+      LWithin := 0;
+      Continue;
+    end;
+    LGroupSkip := 0;
+    if (AFold.GroupMax > 0) and (LWithin = 0) and
+      (ABlocks[LBlock].Kind = sbToolResult) and
+      not AFold.IsExpanded(LBlock) then
+    begin
+      if ABlocks[LBlock].RowCount > 0 then
+      begin
+        if LGroupRun < AFold.GroupMax then
+          Inc(LGroupRun)
+        else
+        begin
+          LRemainBlock := 1;
+          while (LBlock + LRemainBlock < System.Length(ABlocks)) and
+            (ABlocks[LBlock + LRemainBlock].Kind = sbToolResult) and
+            not AFold.IsExpanded(LBlock + LRemainBlock) do
+            Inc(LRemainBlock);
+          if Result < System.Length(ALines) then
+          begin
+            ALines[Result].BlockIndex := LBlock;
+            ALines[Result].Text := '▸ ' + IntToStr(LRemainBlock) + ' more（Enter 展开）';
+          end;
+          Inc(Result);
+          Dec(LRowsLeft);
+          Inc(LBlock, LRemainBlock);
+          LBlockLineAcc := LBlockLineAcc + LBlockLineCount(ABlocks,
+            LBlock - LRemainBlock, LRemainBlock);
+          Continue;
+        end;
+      end;
+    end
+    else if (LGroupRun > 0) and (ABlocks[LBlock].Kind <> sbToolResult) then
+      LGroupRun := 0;
+    LMaxRows := 0;
+    LFoldLimit := 0;
+    LFoldThis := False;
+    if (not AFold.IsExpanded(LBlock)) and
+      (FoldLimitFor(ABlocks[LBlock], AFold) > 0) and
+      (ABlocks[LBlock].RowCount > FoldLimitFor(ABlocks[LBlock], AFold)) then
+    begin
+      LFoldLimit := FoldLimitFor(ABlocks[LBlock], AFold);
+      LMaxRows := LFoldLimit;
+      LFoldThis := True;
+    end;
+    LRowOff := 0;
+    LRow := System.Length(ABlocks[LBlock].Lines) - 1;
+    while LRowOff < LRow do
+    begin
+      LSeg := (LRowOff + LRow) div 2;
+      if ABlocks[LBlock].RowOffsets[LSeg + 1] <= LWithin then
+        LRowOff := LSeg + 1
+      else
+        LRow := LSeg;
+    end;
+    LRow := LRowOff;
+    LWithin := 0;
+    while (LRow < System.Length(ABlocks[LBlock].Lines)) and (LRowsLeft > 0) do
+    begin
+      LPos := 0;
+      LLen := System.Length(ABlocks[LBlock].Lines[LRow].Chars);
+      if LLen = 0 then
+      begin
+        if Result < System.Length(ALines) then
+        begin
+          ALines[Result].BlockIndex := LBlock;
+          ALines[Result].Text := '';
+          ALines[Result].Hint := blhNormal;
+          ALines[Result].LogicalLine := LRow;
+          ALines[Result].SegIdx := 0;
+          AddSelRunsToLine(ABlocks[LBlock].Lines[LRow].Chars, 0, 0, 0,
+            LBlockLineAcc + LRow, ASelection, ALines[Result]);
+        end;
+        Inc(Result);
+        Dec(LRowsLeft);
+        if LMaxRows > 0 then
+          Dec(LMaxRows);
+      end
+      else
+      begin
+        LSegIdx := 0;
+        while (LRowsLeft > 0) and (LPos < LLen) do
+        begin
+          if NoWrapAt(ABlocks[LBlock], LRow) then
+            LSeg := LLen - LPos
+          else
+            LSeg := SliceByWidth(PAnsiChar(ABlocks[LBlock].Lines[LRow].Chars),
+              LLen, LPos, LWrapWidth);
+          if LSeg <= 0 then
+            LSeg := 1;
+          if Result < System.Length(ALines) then
+          begin
+            ALines[Result].BlockIndex := LBlock;
+            ALines[Result].Text := System.Copy(
+              ABlocks[LBlock].Lines[LRow].Chars, LPos + 1, LSeg);
+            ALines[Result].Hint := blhNormal;
+            ALines[Result].LogicalLine := LRow;
+            ALines[Result].SegIdx := LSegIdx;
+            if (LSegIdx = 0) and (LRow = 0) then
+              DecorateFirstSegment(ABlocks[LBlock], ALines[Result]);
+            AddSelRunsToLine(ABlocks[LBlock].Lines[LRow].Chars,
+              LSegIdx * LWrapWidth, LPos, LSeg, LBlockLineAcc + LRow,
+              ASelection, ALines[Result]);
+            Inc(LSegIdx);
+          end;
+          Inc(Result);
+          Inc(LPos, LSeg);
+          Dec(LRowsLeft);
+          if LMaxRows > 0 then
+            Dec(LMaxRows);
+        end;
+      end;
+      Inc(LRow);
+      if LFoldThis and (LMaxRows = 0) then
+      begin
+        if (LRowsLeft > 0) and (Result < System.Length(ALines)) then
+        begin
+          ALines[Result].BlockIndex := LBlock;
+          if ABlocks[LBlock].IsThink then
+            ALines[Result].Text := ThinkFoldSummaryText(ABlocks[LBlock])
+          else
+            ALines[Result].Text := '… ' +
+              IntToStr(ABlocks[LBlock].RowCount - LFoldLimit) +
+              ' more（Enter 展开）';
+          ALines[Result].Hint := blhDim;
+          ALines[Result].LogicalLine := -1;
+          ALines[Result].SegIdx := 0;
+          Inc(Result);
+          Dec(LRowsLeft);
+        end;
+        Break;
+      end;
+    end;
+    LBlockLineAcc := LBlockLineAcc + System.Length(ABlocks[LBlock].Lines);
+    Inc(LBlock);
+  end;
+end;
+
 { TScrollbackModel }
 
 constructor TScrollbackModel.Create;
 begin
   inherited Create;
-  FWrapWidth := kDefaultWrapWidth;
-  FTotalRows := 0;
-  System.SetLength(FBlockRowOffsets, 1);
-  FBlockRowOffsets[0] := 0;
+  FLayout.Init(kDefaultWrapWidth);
+  FMermaid.Init;
 end;
 
 constructor TScrollbackModel.Create(const ASnap: TSessionSnapshot);
@@ -892,9 +1302,9 @@ procedure TScrollbackModel.SetWrapWidth(AWidth: Integer);
 begin
   if AWidth <= 0 then
     AWidth := kDefaultWrapWidth;
-  if AWidth = FWrapWidth then
+  if AWidth = FLayout.WrapWidth then
     Exit;
-  FWrapWidth := AWidth;
+  FLayout.WrapWidth := AWidth;
   RecomputeTotal;
 end;
 
@@ -903,74 +1313,44 @@ end;
   ApplyMermaidFences 幂等（auto→auto 输出不变）。off 清 MermaidAffords →
   TuiMermaidAffordHit 恒 miss，单击路由随视觉一并失效。 }
 procedure TScrollbackModel.SetRenderMermaid(AMode: TRenderMermaid);
-var
-  I: Integer;
 begin
-  if AMode = FRenderMermaid then
+  if AMode = FMermaid.RenderMermaid then
     Exit;
-  FRenderMermaid := AMode;
-  for I := 0 to System.Length(FBlocks) - 1 do
-    ApplyMermaidFences(FBlocks[I], TuiShowMermaidAfford(AMode),
-      FMermaidFoldKeys);
+  FMermaid.FRenderMermaid := AMode;
+  FMermaid.ReprojectAll(FBlocks);
   RecomputeTotal;
 end;
 
 function TScrollbackModel.RenderMermaid: TRenderMermaid;
 begin
-  Result := FRenderMermaid;
+  Result := FMermaid.RenderMermaid;
 end;
 
 { 刀 47：折叠 key 集变更 → 已投影 mermaid 块按新 key 重投影（幂等；
   折叠 → art 换摘要行 + NodeHits 清空，展开恢复）。与 SetRenderMermaid
-  同管线（全块重投影，成本一致——图小，接受）。 }
+  同管线（全块重投影，成本一致——图小，接受）。
+  性能：零拷贝复用证据——单次 SetLength 预分配 + 内容比对去重算：
+  若 key 集与现存恒等则零重投影零重算（O(k) 比对，k=key数）；否则一次
+  拷贝 O(k) + 全块重投影 O(n)，无逐 key SetLength+1 的 O(k²) 拷贝与
+  无条件 O(n*m) 重算。异常路径：SetLength 失败抛异常，旧 FMermaidFoldKeys
+  保持或已一次性替换，无半拷贝残留；RecomputeTotal 完整重建块前缀。 }
 procedure TScrollbackModel.SetMermaidFoldKeys(const AKeys: array of string);
-var
-  I: Integer;
 begin
-  FMermaidFoldKeys := nil;
-  for I := 0 to System.Length(AKeys) - 1 do
-  begin
-    System.SetLength(FMermaidFoldKeys,
-      System.Length(FMermaidFoldKeys) + 1);
-    FMermaidFoldKeys[System.Length(FMermaidFoldKeys) - 1] := AKeys[I];
-  end;
-  for I := 0 to System.Length(FBlocks) - 1 do
-    ApplyMermaidFences(FBlocks[I], TuiShowMermaidAfford(FRenderMermaid),
-      FMermaidFoldKeys);
+  if FMermaid.SameKeys(AKeys) then
+    Exit;
+  FMermaid.AssignKeys(AKeys);
+  FMermaid.ReprojectAll(FBlocks);
   RecomputeTotal;
 end;
 
 procedure TScrollbackModel.RecomputeBlockRow(ABlock: Integer);
-var
-  I, LAcc: Integer;
 begin
-  System.SetLength(FBlocks[ABlock].RowOffsets,
-    System.Length(FBlocks[ABlock].Lines) + 1);
-  LAcc := 0;
-  FBlocks[ABlock].RowOffsets[0] := 0;
-  for I := 0 to System.Length(FBlocks[ABlock].Lines) - 1 do
-  begin
-    Inc(LAcc, WrappedRowCount(FBlocks[ABlock].Lines[I], FWrapWidth,
-      NoWrapAt(FBlocks[ABlock], I)));
-    FBlocks[ABlock].RowOffsets[I + 1] := LAcc;
-  end;
-  FBlocks[ABlock].RowCount := LAcc;
+  FLayout.RecomputeBlockRow(FBlocks, ABlock);
 end;
 
 procedure TScrollbackModel.RecomputeTotal;
-var
-  I: Integer;
 begin
-  FTotalRows := 0;
-  for I := 0 to System.Length(FBlocks) - 1 do
-  begin
-    RecomputeBlockRow(I);
-    Inc(FTotalRows, FBlocks[I].RowCount);
-  end;
-  System.SetLength(FBlockRowOffsets, System.Length(FBlocks) + 1);
-  FBlockRowOffsets[0] := 0;
-  for I := 0 to System.Length(FBlocks) - 1 do
-    FBlockRowOffsets[I + 1] := FBlockRowOffsets[I] + FBlocks[I].RowCount;
+  FLayout.RecomputeAll(FBlocks);
 end;
 
 { 块分裂规则（与 ProjectMessage 一致）：user/system/tool → 1 块（空则 0）；
@@ -1223,8 +1603,8 @@ begin
   begin
     if LCount + 8 >= System.Length(FBlocks) then
       System.SetLength(FBlocks, LCount + 32);
-    ProjectMessage(ASnap.Messages[I], FWrapWidth, FBlocks, LCount,
-      TuiShowMermaidAfford(FRenderMermaid), FMermaidFoldKeys);
+    ProjectMessage(ASnap.Messages[I], FLayout.WrapWidth, FBlocks, LCount,
+      FMermaid.ShowAfford, FMermaid.FoldKeys);
   end;
   { K65 流式尾块：turn 进行中的部分 assistant 文本（'▌' 光标尾）。
     哨兵 MessageId='__stream__'——定稿消息由快照投影自然取代 }
@@ -1257,8 +1637,8 @@ begin
     begin
       FBlocks[LCount].RowOffsets[J + 1] :=
         FBlocks[LCount].RowOffsets[J] +
-        WrappedRowCount(FBlocks[LCount].Lines[J], FWrapWidth, False);
-      Inc(LAdded, WrappedRowCount(FBlocks[LCount].Lines[J], FWrapWidth, False));
+        WrappedRowCount(FBlocks[LCount].Lines[J], FLayout.WrapWidth, False);
+      Inc(LAdded, WrappedRowCount(FBlocks[LCount].Lines[J], FLayout.WrapWidth, False));
     end;
     FBlocks[LCount].RowCount := LAdded;
     Inc(LCount);
@@ -1308,12 +1688,12 @@ begin
       if System.Length(FBlocks[LBlock].RawLines) > 0 then
         FBlocks[LBlock].RawLines[System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + I] := ALines[I];
       FBlocks[LBlock].LineHints[System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + I] := blhNormal;
-      Inc(LAdded, WrappedRowCount(ALines[I], FWrapWidth, False));
+      Inc(LAdded, WrappedRowCount(ALines[I], FLayout.WrapWidth, False));
     end;
   end;
   { mermaid 围栏闭合 → 投影替换（行数可变化）→ 全块重算 }
-  if ApplyMermaidFences(FBlocks[LBlock], TuiShowMermaidAfford(FRenderMermaid),
-    FMermaidFoldKeys) then
+  if ApplyMermaidFences(FBlocks[LBlock], FMermaid.ShowAfford,
+    FMermaid.FoldKeys) then
   begin
     RecomputeBlockRow(LBlock);
     RecomputeTotal;
@@ -1325,59 +1705,18 @@ begin
   for I := System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + 1 to
     System.Length(FBlocks[LBlock].Lines) do
     FBlocks[LBlock].RowOffsets[I] := FBlocks[LBlock].RowOffsets[I - 1] +
-      WrappedRowCount(FBlocks[LBlock].Lines[I - 1], FWrapWidth,
+      WrappedRowCount(FBlocks[LBlock].Lines[I - 1], FLayout.WrapWidth,
         NoWrapAt(FBlocks[LBlock], I - 1));
   Inc(FBlocks[LBlock].RowCount, LAdded);
-  Inc(FTotalRows, LAdded);
-  { K114: 全局块行前缀增量维护——后缀重算（末块 1 步，其余 O(n-LBlock) 平移 LAdded） }
-  if System.Length(FBlockRowOffsets) <> System.Length(FBlocks) + 1 then
-    System.SetLength(FBlockRowOffsets, System.Length(FBlocks) + 1);
-  for I := LBlock + 1 to System.Length(FBlocks) do
-    FBlockRowOffsets[I] := FBlockRowOffsets[I - 1] + FBlocks[I - 1].RowCount;
+  { K114: 全局块行前缀增量维护——先重建前缀（异常时 TotalRows 仍旧值），再增量 TotalRows，保证异常路径一致 }
+  FLayout.ShiftOffsets(LBlock, FBlocks);
+  FLayout.IncTotal(LAdded);
 end;
 
 function TScrollbackModel.FindBlockForRow(AViewRow0: Int64;
   out ABlock, AWithinRow: Integer): Boolean;
-var
-  LLo, LHi, LMid: Integer;
 begin
-  Result := False;
-  if System.Length(FBlocks) = 0 then
-    Exit;
-  if (AViewRow0 < 0) then
-  begin
-    ABlock := 0;
-    AWithinRow := 0;
-    Result := True;
-    Exit;
-  end;
-  if AViewRow0 >= FTotalRows then
-  begin
-    ABlock := System.Length(FBlocks) - 1;
-    AWithinRow := FBlocks[ABlock].RowCount;
-    Result := True;
-    Exit;
-  end;
-  { K114: 二分 FBlockRowOffsets（前缀单调），O(log n) }
-  LLo := 0;
-  LHi := System.Length(FBlocks) - 1;
-  while LLo <= LHi do
-  begin
-    LMid := (LLo + LHi) div 2;
-    if FBlockRowOffsets[LMid] <= AViewRow0 then
-    begin
-      if (LMid = System.Length(FBlocks) - 1) or (FBlockRowOffsets[LMid + 1] > AViewRow0) then
-      begin
-        ABlock := LMid;
-        AWithinRow := Integer(AViewRow0 - FBlockRowOffsets[LMid]);
-        Result := True;
-        Exit;
-      end;
-      LLo := LMid + 1;
-    end else
-      LHi := LMid - 1;
-  end;
-  Result := False;
+  Result := FLayout.FindBlockForRow(AViewRow0, FBlocks, ABlock, AWithinRow);
 end;
 
 function TScrollbackFoldOptions.IsExpanded(AIndex: Integer): Boolean;
@@ -1398,6 +1737,16 @@ begin
 end;
 
 function TScrollbackModel.ViewportLinesFold(AViewRow0: Int64; AHeight: Integer;
+  const AFold: TScrollbackFoldOptions;
+  out ALines: array of TScrollbackViewLine;
+  const ASelection: TTextSelection): Integer;
+begin
+  { 门面委托：虚拟化/折叠/选区 全部由 TScrollbackViewportFacade 承载（零拷贝视口） }
+  Result := TScrollbackViewportFacade.Build(AViewRow0, AHeight, FBlocks, FLayout, AFold, ALines, ASelection);
+end;
+
+{$IF 0} // 门面拆分后旧体保留为存档（编译期屏蔽，防回归对照）
+function TScrollbackModel_ViewportLinesFold_Dead(AViewRow0: Int64; AHeight: Integer;
   const AFold: TScrollbackFoldOptions;
   out ALines: array of TScrollbackViewLine;
   const ASelection: TTextSelection): Integer;
@@ -1560,7 +1909,7 @@ begin
             LSeg := LLen - LPos
           else
             LSeg := SliceByWidth(PAnsiChar(FBlocks[LBlock].Lines[LRow].Chars),
-              LLen, LPos, FWrapWidth);
+              LLen, LPos, FLayout.WrapWidth);
           if LSeg <= 0 then
             LSeg := 1;
           if Result < System.Length(ALines) then
@@ -1575,9 +1924,9 @@ begin
               thinking 首行 ··· 前缀；file_* 头行 ✎/▸ }
             if (LSegIdx = 0) and (LRow = 0) then
               DecorateFirstSegment(FBlocks[LBlock], ALines[Result]);
-            { 段列基准 = 段号 × FWrapWidth（除最后段外均满宽） }
+            { 段列基准 = 段号 × FLayout.WrapWidth（除最后段外均满宽） }
             AddSelRunsToLine(FBlocks[LBlock].Lines[LRow].Chars,
-              LSegIdx * FWrapWidth, LPos, LSeg, LBlockLineAcc + LRow,
+              LSegIdx * FLayout.WrapWidth, LPos, LSeg, LBlockLineAcc + LRow,
               ASelection, ALines[Result]);
             Inc(LSegIdx);
           end;
@@ -1616,6 +1965,7 @@ begin
     Inc(LBlock);
   end;
 end;
+{$ENDIF}
 
 function TScrollbackModel.StickyHeader(AViewRow0: Int64): TScrollbackViewLine;
 var
@@ -1682,17 +2032,10 @@ begin
   Result := -1;
 end;
 
-{ 块 → 首行显示行号（S39 定位导航）：K114 前缀 O(1) 查表 }
+{ 块 → 首行显示行号（S39 定位导航）：K114 前缀 O(1) 查表——门面委托 }
 function TScrollbackModel.BlockStartRow(ABlockIndex: Integer): Int64;
 begin
-  if ABlockIndex <= 0 then
-    Exit(0);
-  if ABlockIndex >= System.Length(FBlocks) then
-    Exit(FTotalRows);
-  if (ABlockIndex >= 0) and (ABlockIndex < System.Length(FBlockRowOffsets)) then
-    Result := FBlockRowOffsets[ABlockIndex]
-  else
-    Result := FTotalRows;
+  Result := FLayout.BlockStartRow(ABlockIndex, FLayout.TotalRows, System.Length(FBlocks));
 end;
 
 function TScrollbackModel.ViewRowToLogicalPos(AViewRow0: Int64; ARow, AX: Integer;
@@ -1728,8 +2071,8 @@ begin
   for I := 0 to LBlock - 1 do
     Inc(LAcc, System.Length(FBlocks[I].Lines));
   ALogicalLine := LAcc + LRowOff;
-  { 逻辑行内列 = wrap 段号 × FWrapWidth + 渲染列（宽字符感知的列坐标） }
-  ACol := (LWithin - FBlocks[LBlock].RowOffsets[LRowOff]) * FWrapWidth + AX;
+  { 逻辑行内列 = wrap 段号 × FLayout.WrapWidth + 渲染列（宽字符感知的列坐标） }
+  ACol := (LWithin - FBlocks[LBlock].RowOffsets[LRowOff]) * FLayout.WrapWidth + AX;
   if ACol < 0 then
     ACol := 0;
   Result := True;
@@ -1771,12 +2114,12 @@ end;
 
 function TScrollbackModel.TotalRows: Int64;
 begin
-  Result := FTotalRows;
+  Result := FLayout.TotalRows;
 end;
 
 function TScrollbackModel.WrapWidth: Integer;
 begin
-  Result := FWrapWidth;
+  Result := FLayout.WrapWidth;
 end;
 
 end.

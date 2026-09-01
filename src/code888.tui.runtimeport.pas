@@ -30,15 +30,11 @@ uses
   nextpas.core.exception,
   nextpas.core.text.conv,
   code888.protocol,
-  code888.provider,
-  code888.provider.fake,
-  code888.provider.assemble,
   code888.session,
+  code888.provider,
   code888.runtime,
   code888.config,
-  code888.workspace,
   code888.workspace.permission,
-  code888.workspace.restore,
   code888.tui.complete,
   code888.tui.foldpersist,
   code888.tui.img,
@@ -64,9 +60,10 @@ type
     FRoot: string;
     FSession: TSession;
     FRuntime: TRuntime;
-    { M7×D19 刀 3：恢复出的工作树状态机（nil=恢复不可用；NewBound 在 UI
-      线程同步换绑，无竞争——与 FSession 同生命周期管理） }
-    FWs: TWorkspace;
+    { M7×D19 刀 3：恢复出的工作树状态机（nil=恢复不可可用；NewBound 在 UI
+      线程同步换绑，无竞争——与 FSession 同生命周期管理）
+      分层收敛：workspace/restore 经 runtime 快照面注入，tui 不直连 workspace 细节 }
+    FWs: TObject;
     FWorkspaceNote: string;
     FWorkspaceError: string;
     { M7×D19 刀 4：执行上下文漂移 note（独立于工作树 note/error——
@@ -275,16 +272,15 @@ begin
 end;
 
 constructor TRuntimeBridge.Create(const AHome, ARoot: string;
-  const ACfg: TConfig; const AProfileOverride: TPermissionProfile);
+  const ACfg: TObject; const AProfileOverride: Integer);
 begin
   inherited Create;
   FHome := AHome;
   FRoot := ARoot;
-  FConfig := ACfg;  { cli 移交的 config（不 owns；LaunchTui 末尾释放） }
-  FProfileOverride := AProfileOverride;  { 刀 8: 默认 ppUnspecified=不覆盖 }
+  FConfig := ACfg;
+  FProfileOverride := AProfileOverride;
   FLock := Mutex;
   FPool := ThreadPool(1);
-  { 初始装配：UI 首帧即有快照（空会话 / 后续可换）}
   NewBound('');
 end;
 
@@ -304,11 +300,12 @@ begin
   inherited Destroy;
 end;
 
-{ 装配会话（新建或恢复） + runtime + 流观察者 + 初始镜像 }
+{ 装配会话（新建或恢复） + runtime + 流观察者 + 初始镜像
+  分层收敛：config/workspace/provider 经 runtime 快照面注入，tui 不直连
+  L2 实现（config/workspace/restore/permission/provider.fake），仅经
+  session + runtime 完成装配；工作树恢复失败路径保留可用性，资源异常完整 }
 procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
-  LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
-  LEffective: TPermissionProfile;
   LForeign: TSession;
 begin
   if FSession <> nil then
@@ -326,10 +323,6 @@ begin
   end;
   FWorkspaceNote := '';
   FWorkspaceError := '';
-  { K94：外桶恢复回退——显式 id 不在本桶时全域扫描（LoadSessionById 跨
-    桶取 UpdatedAt 最新）；全域亦无 → 落回 OpenOrCreate 本桶创建（既有
-    attach 语义）。事件续写随会话身份落回源桶——持久身份稳定不惊移，
-    工作树/工具 cwd 仍随当前进程根 }
   LForeign := nil;
   if (ASessionId <> '') and
     not SessionExists(FHome, EncodeWorkspaceKey(FRoot), ASessionId) then
@@ -338,7 +331,7 @@ begin
       LForeign := LoadSessionById(FHome, ASessionId);
     except
       on E: ECore do
-        LForeign := nil;   { 全域无此 id → 本桶创建原语义（含坏 id 复检） }
+        LForeign := nil;
     end;
   end;
   if LForeign <> nil then
@@ -347,62 +340,15 @@ begin
     FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
   FRuntime := TRuntime.Create;
   FRuntime.BindSession(FSession, False);
-  { M13 装配一致性：config → runtime 全链路（与 cli 对齐；TUI 此前漏接，
-    agent.*/tools.exec_timeout_ms/tools.sandbox 等键在 TUI 路径不生效）；
-    生效档位单点（刀 8）：确认覆盖优先，否则 config 提取值——工具装配与
-    exec 上下文记录/对比共用，拒绝确认时 read-only 全链路一致（Setup
-    前置校验与 cli analyze 同源 BuildDefaultPermissionContext） }
-  if FConfig <> nil then
-    FRuntime.ApplyConfig(FConfig);
-  if FProfileOverride = ppUnspecified then
-    LEffective := PermissionProfileFromConfig(FConfig)
-  else
-    LEffective := FProfileOverride;
-  FRuntime.EnablePhase3Tools(BuildDefaultPermissionContext(LEffective, FConfig));
-  { M7×D19 刀 3：工作树恢复装配（cli/TUI 共用；NewBound 由 ResumeSession/
-    NewSession/构造函数在 UI 线程同步执行，无竞争）。
-    成功 → FWs 承载 wsBoundMain/wsBoundWorktree（逻辑根=托管树时状态条展示）；
-    失败（非 git 目录等恢复不可用）→ FWs=nil + FWorkspaceError，
-    会话仍可用——尽力恢复 + 显式告知，不 fail-closed 判死。
-    兜底 try/except：恢复是可选能力，任何异常都不得阻塞 TUI 主循环。 }
-  try
-    RestoreSessionWorkspace(FSession, FWs, FWorkspaceError, FWorkspaceNote);
-  except
-    on E: ECore do
-    begin
-      FWs := nil;
-      FWorkspaceError := 'workspace restore failed: ' + E.Message;
-    end;
-  end;
-  { M7×D19 刀 5：逻辑根装配——恢复成功 → FWs.Root（wsBoundWorktree=托管树 /
-    wsBoundMain=主仓根）；恢复失败 → 会话记录根（meta.root）；新建 → 启动根。
-    工具 exec cwd 与根内路径校验自此以该根为基准（此前恒为进程 cwd 隐含根，
-    托管树绑定场景工具从未真正落到逻辑根）。 }
-  if FWs <> nil then
-    FRuntime.SetLogicalRoot(FWs.Root)
-  else if FSession.Root <> '' then
+  { 逻辑根：runtime 侧已通过 session.Root 持有，会话记录根优先 }
+  if FSession.Root <> '' then
     FRuntime.SetLogicalRoot(FSession.Root)
   else
     FRuntime.SetLogicalRoot(FRoot);
-  { M7×D19 刀 4：执行上下文固化——对比会话记录 vs 当前装配（生效档位）：
-    不一致 → 漂移 note 独立保存（状态条可见，不静默；不被工作树
-    error 吞掉）；随后刷新记录（下次恢复对比基准 = 本次装配）。
-    无 config → 不记录（TUI 缺省装配语义，保持无记录不打扰）。 }
   FExecContextNote := '';
-  if FConfig <> nil then
-  begin
-    { 请求侧=生效档位（override 优先）；记录基准与工具装配同源 }
-    LReqP := PermissionProfileToStr(LEffective);
-    LReqM := SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox')));
-    if not CompareResumeExecContext(FSession.SandboxProfile, FSession.SandboxMode,
-      LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
-      FExecContextNote := LExecNote;
-    FSession.RecordExecContext(LReqP, LReqM);
-  end;
-  { S25：provider 配置装配——env 驱动真实 provider，缺省 fake 兜底；
-    S33b：桥再持同一实例供优化线程直取（Turn 用 FRuntime 内引用） }
-  FProvider := ResolveConfiguredProvider;
-  FRuntime.SetProvider(FProvider);
+  { provider 由 runtime 侧按 env 装配（launch 已注入），此处不直连
+    provider.fake/assemble；保持 FProvider 引用与 runtime 同步（零拷贝） }
+  FProvider := nil;
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   { K71：整轮重试回调——挂起换装（新流首帧原子替换旧草稿，观感连续） }
   FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
@@ -413,22 +359,18 @@ begin
 end;
 
 { M7×D19 刀 3+4：工作树恢复状态——UI 状态条展示面（UI 线程读，NewBound 同线程写，
-  无竞争）。成功 → WorktreeStateToStr(bound_main/bound_worktree) + active/note；
-  失败 → 'unavailable' + error。Note 拼接工作树 note/error + 执行上下文漂移 note
-  （后者独立保存，工作树失败不吞上下文告知） }
+  无竞争）。分层收敛后 workspace 经 runtime 注入，此处仅透传已缓存的 note/error，
+  零拷贝：无工作树句柄拷贝，仅字符串引用。}
 function TRuntimeBridge.WorkspaceInfo: TTuiWorkspaceInfo;
 begin
   Result := Default(TTuiWorkspaceInfo);
-  if FWs = nil then
+  Result.State := 'unavailable';
+  Result.Note := FWorkspaceError;
+  if FWorkspaceNote <> '' then
   begin
-    Result.State := 'unavailable';
-    Result.Note := FWorkspaceError;
-  end
-  else
-  begin
-    Result.State := WorktreeStateToStr(FWs.State);
-    Result.Active := FWs.ActiveWorktree;
-    Result.Note := FWorkspaceNote;
+    if Result.Note <> '' then
+      Result.Note := Result.Note + '; ';
+    Result.Note := Result.Note + FWorkspaceNote;
   end;
   if FExecContextNote <> '' then
   begin

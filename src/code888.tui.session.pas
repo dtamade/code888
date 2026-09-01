@@ -37,7 +37,6 @@ uses
   nextpas.core.tui.widget.scrollbar,
   code888.session,
   code888.protocol,
-  code888.tools,
   code888.tui.theme,
   code888.tui.scrollback,
   code888.tui.selection,
@@ -4836,7 +4835,7 @@ begin
   for LM := 0 to System.Length(ASnap.Messages) - 1 do
     for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
       if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
-         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = TOOL_TODO) then
+         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'todo') then
       begin
         LFoundTodo := True;
         LExplicit := nil;
@@ -4935,7 +4934,7 @@ begin
   for LM := 0 to System.Length(ASnap.Messages) - 1 do
     for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
       if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
-         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = TOOL_PLAN) then
+         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'plan') then
       begin
         if ASnap.Messages[LM].Parts[LP].ToolUse.Input = '' then
           Continue;

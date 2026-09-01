@@ -1,0 +1,130 @@
+unit code888.tools.meta;
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.json.types,
+  code888.protocol,
+  code888.tools.base;
+
+function ToolRunAgentStub(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolPlan(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+implementation
+
+uses
+  nextpas.core.json.builder,
+  code888.tools.errors;
+
+function ToolRunAgentStub(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  AResult := MakeErrResultCtx(TOOL_RUN_AGENT, ACtx.LogicalRoot, AInput, 'runtime-only tool (stub guard)');
+  Exit(False);
+end;
+
+function ValidTodoStatus(const S: string): Boolean;
+begin
+  Result := (S = 'pending') or (S = 'in_progress') or (S = 'completed') or (S = 'cancelled');
+end;
+
+function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  Items: TJsonValue;
+  N, I, LCompleted: Integer;
+  Item, CV, SV: TJsonValue;
+  LContent, LStatus: string;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'input must be an object');
+    Exit(False);
+  end;
+  Items := AInput.ObjectGet('items');
+  if (not Items.IsValid) or (Items.Kind <> jnkArray) then
+  begin
+    AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'missing required field: items input=' + ToolInputSnippet(AInput));
+    Exit(False);
+  end;
+  N := Integer(Items.ArrayLen);
+  if N > MAX_TODO_ITEMS then
+  begin
+    AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'too many todo items (max ' + IntToStr(MAX_TODO_ITEMS) + ' got ' + IntToStr(N) + ')');
+    Exit(False);
+  end;
+  LCompleted := 0;
+  for I := 0 to N - 1 do
+  begin
+    Item := Items.ArrayGet(I);
+    if (not Item.IsValid) or (not Item.IsObject) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'items[' + IntToStr(I) + '] must be an object');
+      Exit(False);
+    end;
+    CV := Item.ObjectGet('content');
+    if (not CV.IsValid) or (CV.Kind <> jnkString) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'items[' + IntToStr(I) + ']: missing required field: content');
+      Exit(False);
+    end;
+    LContent := CV.AsStr.ToString;
+    if LContent = '' then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'items[' + IntToStr(I) + ']: content must not be empty');
+      Exit(False);
+    end;
+    SV := Item.ObjectGet('status');
+    if SV.IsValid and (SV.Kind = jnkString) then LStatus := SV.AsStr.ToString else LStatus := 'pending';
+    if not ValidTodoStatus(LStatus) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'items[' + IntToStr(I) + ']: invalid status "' + LStatus + '"');
+      Exit(False);
+    end;
+    if LStatus = 'completed' then Inc(LCompleted);
+  end;
+  B := JsonBuilder(64);
+  B.BeginObject; B.Key('status'); B.Str('ok'); B.Key('count'); B.Int(N); B.Key('completed'); B.Int(LCompleted); B.EndObject;
+  AResult := MakeToolResultOkText('', B.ToString);
+  Result := True;
+end;
+
+function ToolPlan(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  CV: TJsonValue;
+  LContent: string;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResultCtx(TOOL_PLAN, ACtx.LogicalRoot, AInput, 'input must be an object');
+    Exit(False);
+  end;
+  CV := AInput.ObjectGet('content');
+  if (not CV.IsValid) or (CV.Kind <> jnkString) then
+  begin
+    AResult := MakeErrResultCtx(TOOL_PLAN, ACtx.LogicalRoot, AInput, 'missing required field: content input=' + ToolInputSnippet(AInput));
+    Exit(False);
+  end;
+  LContent := CV.AsStr.ToString;
+  if LContent = '' then
+  begin
+    AResult := MakeErrResultCtx(TOOL_PLAN, ACtx.LogicalRoot, AInput, 'content must not be empty');
+    Exit(False);
+  end;
+  if Length(LContent) > MAX_PLAN_CONTENT then
+  begin
+    AResult := MakeErrResultCtx(TOOL_PLAN, ACtx.LogicalRoot, AInput, 'plan too long (max ' + IntToStr(MAX_PLAN_CONTENT) + ' got ' + IntToStr(Length(LContent)) + ')');
+    Exit(False);
+  end;
+  B := JsonBuilder(64);
+  B.BeginObject; B.Key('status'); B.Str('submitted'); B.Key('content_length'); B.Int(Length(LContent)); B.EndObject;
+  AResult := MakeToolResultOkText('', B.ToString);
+  Result := True;
+end;
+
+end.

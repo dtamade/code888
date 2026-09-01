@@ -1,0 +1,106 @@
+unit code888.tools.git;
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.json.types,
+  code888.protocol,
+  code888.tools.base;
+
+function ToolGitStatus(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolGitDiff(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+implementation
+
+uses
+  nextpas.core.base,
+  nextpas.core.json.builder,
+  nextpas.core.git,
+  code888.tools.errors;
+
+function ToolGitStatus(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  Entries: TGitStatusEntryArray;
+  I: Integer;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if ACtx.GitRepo = nil then
+  begin
+    AResult := MakeErrResultSimple(TOOL_GITSTATUS, 'no git repository attached (root=' + ACtx.LogicalRoot + ')');
+    Exit(False);
+  end;
+  try
+    Entries := ACtx.GitRepo.Status;
+    B := JsonBuilder(256);
+    B.BeginArray;
+    for I := 0 to High(Entries) do
+    begin
+      B.BeginObject;
+      B.Key('path'); B.Str(Entries[I].Path);
+      B.Key('index'); B.Str(GitStatusKindToStr(Entries[I].Index));
+      B.Key('workdir'); B.Str(GitStatusKindToStr(Entries[I].Workdir));
+      B.EndObject;
+    end;
+    B.EndArray;
+    AResult := MakeToolResultOkJson('', TOwnedJson(B.ToString));
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResultCtx(TOOL_GITSTATUS, ACtx.LogicalRoot, AInput, 'git status failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+end;
+
+function ToolGitDiff(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  RefVal: TJsonValue;
+  Ref: string;
+  Diff: TGitDiff;
+  I, J: Integer;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if ACtx.GitRepo = nil then
+  begin
+    AResult := MakeErrResultSimple(TOOL_GITDIFF, 'no git repository attached (root=' + ACtx.LogicalRoot + ')');
+    Exit(False);
+  end;
+  if AInput.IsObject then
+  begin
+    RefVal := AInput.ObjectGet('ref');
+    if (RefVal.IsValid) and (RefVal.Kind = jnkString) then Ref := RefVal.AsStr.ToString;
+  end;
+  try
+    Diff := ACtx.GitRepo.Diff(Ref);
+    B := JsonBuilder(256);
+    B.BeginArray;
+    for I := 0 to High(Diff.Hunks) do
+    begin
+      B.BeginObject;
+      B.Key('old_start'); B.Int(Diff.Hunks[I].OldStart);
+      B.Key('old_count'); B.Int(Diff.Hunks[I].OldCount);
+      B.Key('new_start'); B.Int(Diff.Hunks[I].NewStart);
+      B.Key('new_count'); B.Int(Diff.Hunks[I].NewCount);
+      B.Key('header'); B.Str(Diff.Hunks[I].Header);
+      B.Key('lines'); B.BeginArray;
+      for J := 0 to High(Diff.Hunks[I].Lines) do B.Str(Diff.Hunks[I].Lines[J]);
+      B.EndArray; B.EndObject;
+    end;
+    B.EndArray;
+    AResult := MakeToolResultOkJson('', TOwnedJson(B.ToString));
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResultCtx(TOOL_GITDIFF, ACtx.LogicalRoot, AInput, 'git diff failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+end;
+
+end.

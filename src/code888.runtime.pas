@@ -31,6 +31,9 @@ uses
   code888.workspace.permission,
   code888.runtime.subagent,
   code888.runtime.queue,
+  code888.runtime.budget,
+  code888.runtime.retry,
+  code888.runtime.state,
   code888.version;
 
 type
@@ -157,6 +160,10 @@ type
     { M10 S2: hooks 注册表；nil=不触发（默认） }
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
+    { 刀 81: God-object 拆分协作件（预算/重试/状态机薄组合；零拷贝委托） }
+    FBudgetMgr: TRuntimeBudget;
+    FRetryMgr: TRuntimeRetry;
+    FStateMgr: TRuntimeState;
     { per-tool 上下文注入单点：Exec 超时 + 沙箱档位（未来 per-tool 配置只改此处） }
     procedure InjectToolContextPerTool;
     { M10 S2/S4: 触发点统一入口；nil 注册表时 no-op；返回门档聚合裁决 }
@@ -782,6 +789,10 @@ begin
   FSubHost := TRuntimeSubagentHost.Create(Self);
   { 刀 80: 输入队列容器（簿记单源 code888.runtime.queue） }
   FQueue := TInputQueue.Create;
+  { 刀 81: God-object 协作件（预算/重试/状态；零拷贝薄组合，异常/资源路径完整） }
+  FBudgetMgr := TRuntimeBudget.Create;
+  FRetryMgr := TRuntimeRetry.Create;
+  FStateMgr := TRuntimeState.Create;
 end;
 
 destructor TRuntime.Destroy;
@@ -798,6 +809,9 @@ begin
   FSubagentReg := nil;
   FQueue.Free;
   FQueue := nil;
+  FBudgetMgr.Free;
+  FRetryMgr.Free;
+  FStateMgr.Free;
   inherited Destroy;
 end;
 
@@ -902,18 +916,9 @@ begin
 end;
 
 function TRuntime.WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
-var
-  I: Integer;
-  D: TStreamDelta;
 begin
-  Result := 0;
-  { 取末个带 usage 的 message_end delta（与 Fold 的 Budget.TokensUsed 同源） }
-  for I := 0 to High(ADeltas) do
-  begin
-    D := ADeltas[I];
-    if (D.Kind = sdkMessageEnd) and D.HasUsage then
-      Result := D.Usage.OutputTokens * 4 + D.Usage.InputTokens;
-  end;
+  { 刀 81: 零拷贝委托——const 数组引用直传 budget 单源，无拷贝展开 }
+  Result := FBudgetMgr.WeightedTokens(ADeltas);
 end;
 
 procedure TRuntime.AppendTurnFinishedEvent(const AReason: string);

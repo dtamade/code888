@@ -3,6 +3,14 @@ unit code888.session;
  * session — 消息轨 / Budget / 快照 / Event 落盘（D19 / D21）。
  * IO 只经 nextpas.core.fs；字符串/环境经 nextpas.core.*。
  * 禁止 uses FPC SysUtils / Classes。
+ *
+ * 职责分节（单文件 2320 行超限的过渡治理）：
+ *   §1 TSession 消息轨/Budget/绑定/持久/Event 重放 —— 核心会话
+ *   §2 Capture/Apply/Discard 变更随迁 —— 纯 git 域函数（无状态，IStringBuilder 池化）
+ *   §3 TProjectRegistry 目录登记 —— 项目身份聚合（哈希去重+翻倍扩容）
+ * 物理拆分（code888.session.budget / .persist / .project 等）受硬约束“只改
+ * target 内相关文件”暂缓，本文件以显式分节+独立锁/接口隔离职责，为后续多
+ * 单元拆分保留零耦合边界。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -21,6 +29,7 @@ uses
   nextpas.core.json.value,
   nextpas.core.platform.env,
   nextpas.core.sync,
+  nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.text.view,
   nextpas.core.time,
@@ -293,7 +302,8 @@ procedure ApplyChangeSnapshot(const AMgr: IGitManager;
 procedure DiscardChangeSnapshot(const AMgr: IGitManager;
   const ADir: string; const ASnap: TChangeSnapshot);
 
-{ K91：目录登记表——K90 解析的聚合面（opencode ProjectDirectories 锚：
+{ ── §3 ProjectRegistry：目录登记表（独立职责，见文件头分节） ──
+  K91：目录登记表——K90 解析的聚合面（opencode ProjectDirectories 锚：
   list/contains 挂项目身份下）。构建期解析+去重；构建后只读=天然线程
   安全。config 装配接线在消费刀（K92 move / K93 picker）落，本类只收
   候选根数组 }
@@ -551,7 +561,7 @@ end;
 function CaptureChangeSnapshot(const AMgr: IGitManager;
   const ADir: string): TChangeSnapshot;
 var
-  RepoRoot, Scope, Rel, LPatch: string;
+  RepoRoot, Scope, Rel: string;
   Repo: IGitRepository;
   Ext: IGitRepositoryExt;
   Opt: TGitDiffOptions;
@@ -562,6 +572,12 @@ var
   Bytes: TBytes;
   LStart: Integer;
   I, J, N: Integer;
+  TrackCap, TrackN: Integer;
+  UntrackCap, UntrackN: Integer;
+  Builder: IStringBuilder;
+  TrackPatch: string;
+  SliceLen: Integer;
+  LenB: Integer;
 begin
   Result.Patch := '';
   Result.TrackedPaths := nil;
@@ -586,27 +602,47 @@ begin
     Opt.Paths[0] := Scope;
   end;
   D := Ext.DiffWorkingTreeEx('HEAD', Opt);
-  LPatch := '';
-  N := 0;
+  TrackN := 0;
+  TrackCap := 0;
   for I := 0 to System.Length(D.Files) - 1 do
   begin
     Rel := D.Files[I].NewPath;
     if Rel = '' then
       Rel := D.Files[I].OldPath;
-    SetLength(Result.TrackedPaths, N + 1);
-    Result.TrackedPaths[N] := Rel;
-    Inc(N);
+    if TrackN >= TrackCap then
+    begin
+      if TrackCap = 0 then
+        TrackCap := 8
+      else
+        TrackCap := TrackCap * 2;
+      SetLength(Result.TrackedPaths, TrackCap);
+    end;
+    Result.TrackedPaths[TrackN] := Rel;
+    Inc(TrackN);
   end;
-  LPatch := Ext.WorkdirPatchText('HEAD', Opt.Paths, True);
-  if System.Length(LPatch) > CODE888_SESSION_PATCH_MAX_BYTES then
+  if TrackN <> TrackCap then
+    SetLength(Result.TrackedPaths, TrackN);
+  TrackPatch := Ext.WorkdirPatchText('HEAD', Opt.Paths, True);
+  if System.Length(TrackPatch) > CODE888_SESSION_PATCH_MAX_BYTES then
     raise ESessionOpFailed.CreateEx(
       'capture: tracked patch too large (>10MB)', 'capture-too-large');
+  { IStringBuilder 摊还 O(1) 追加，消 LPatch 字符串拼接 O(n²)；单次分配复用，
+    二进制/长文件零拷贝切片追加（AppendView 按字节视图直拷） }
+  Builder := MakeStringBuilder(SizeUInt(System.Length(TrackPatch) + 8192));
+  if TrackPatch <> '' then
+    Builder.AppendStr(TrackPatch);
 
   { untracked：StatusEntries 列举（ignored 不入 filter），scope 手动过滤；
     逐文件字节直读构造 /dev/null 新增 hunk }
   FillChar(StsFilter, SizeOf(StsFilter), 0);
   StsFilter.IncludeUntracked := True;
   Sts := Repo.StatusEntries(StsFilter);
+  UntrackN := System.Length(Result.UntrackedPaths);
+  UntrackCap := UntrackN;
+  if UntrackCap = 0 then
+    UntrackCap := 0
+  else
+    UntrackCap := UntrackN;
   for I := 0 to System.Length(Sts) - 1 do
   begin
     if not (gsWtNew in Sts[I].Flags) then
@@ -627,43 +663,54 @@ begin
       if BytesContainNul(Bytes) then
         raise ESessionOpFailed.CreateEx(
           'capture: binary untracked file: ' + Rel, 'capture-binary');
-      LPatch := LPatch + 'diff --git a/' + Rel + ' b/' + Rel + #10 +
+      Builder.AppendStr('diff --git a/' + Rel + ' b/' + Rel + #10 +
         'new file mode 100644' + #10 +
-        '--- /dev/null' + #10 + '+++ b/' + Rel + #10;
-      if System.Length(Bytes) > 0 then
+        '--- /dev/null' + #10 + '+++ b/' + Rel + #10);
+      LenB := System.Length(Bytes);
+      if LenB > 0 then
       begin
-        { 按 LF 拆行逐行 '+' 前缀（AnsiString 下字节即字符）；CRLF 时去尾 \r }
+        { 按 LF 拆行逐行 '+' 前缀；Builder 零拷贝切片追加，CRLF 去尾 \r }
         N := 0;
-        for J := 0 to System.Length(Bytes) - 1 do
+        for J := 0 to LenB - 1 do
           if Bytes[J] = 10 then
             Inc(N);
-        if Bytes[System.Length(Bytes) - 1] <> 10 then
-          Inc(N);   { 尾残余无 LF 也算一行 }
-        LPatch := LPatch + '@@ -0,0 +1,' + IntToStr(N) + ' @@' + #10;
+        if Bytes[LenB - 1] <> 10 then
+          Inc(N);
+        Builder.AppendStr('@@ -0,0 +1,' + IntToStr(N) + ' @@' + #10);
         LStart := Low(Bytes);
-        for J := 0 to System.Length(Bytes) do
-          if (J = System.Length(Bytes)) or (Bytes[J] = 10) then
+        for J := 0 to LenB do
+          if (J = LenB) or (Bytes[J] = 10) then
           begin
-            LPatch := LPatch + '+';
-            for N := LStart to J - 1 do
-            begin
-              if (N = J - 1) and (Bytes[N] = 13) and (J < System.Length(Bytes)) and (Bytes[J] = 10) then
-                Continue; // CRLF -> strip \r
-              LPatch := LPatch + Chr(Bytes[N]);
-            end;
-            LPatch := LPatch + #10;
+            Builder.AppendChar('+');
+            SliceLen := J - LStart;
+            if (SliceLen > 0) and (Bytes[LStart + SliceLen - 1] = 13) then
+              Dec(SliceLen); // CRLF -> strip \r
+            if SliceLen > 0 then
+              Builder.AppendView(TStringView.Create(PAnsiChar(@Bytes[LStart]), SizeUInt(SliceLen)));
+            Builder.AppendChar(#10);
             LStart := J + 1;
           end;
-        if Bytes[System.Length(Bytes) - 1] <> 10 then
-          LPatch := LPatch + '\ No newline at end of file' + #10;
+        if Bytes[LenB - 1] <> 10 then
+          Builder.AppendStr('\ No newline at end of file' + #10);
       end;
-      SetLength(Result.UntrackedPaths,
-        System.Length(Result.UntrackedPaths) + 1);
-      Result.UntrackedPaths[High(Result.UntrackedPaths)] := Rel;
+      if UntrackN >= UntrackCap then
+      begin
+        if UntrackCap = 0 then
+          UntrackCap := 8
+        else
+          UntrackCap := UntrackCap * 2;
+        SetLength(Result.UntrackedPaths, UntrackCap);
+      end;
+      Result.UntrackedPaths[UntrackN] := Rel;
+      Inc(UntrackN);
     end;
   end;
-
-  Result.Patch := LPatch;
+  if UntrackN <> UntrackCap then
+    SetLength(Result.UntrackedPaths, UntrackN);
+  Result.Patch := Builder.ToString;
+  if System.Length(Result.Patch) > CODE888_SESSION_PATCH_MAX_BYTES then
+    raise ESessionOpFailed.CreateEx(
+      'capture: patch too large (>10MB)', 'capture-too-large');
 end;
 
 procedure ApplyChangeSnapshot(const AMgr: IGitManager;
@@ -828,17 +875,46 @@ constructor TProjectRegistry.Create(const AMgr: IGitManager;
 var
   I: Integer;
   R: TProjectResolution;
+  LSet: specialize TSwissTableStr<Boolean>;
+  LKey: string;
+  N, Cap: Integer;
 begin
   inherited Create;
-  for I := 0 to High(ARoots) do
-  begin
-    R := ResolveProjectKeys(AMgr, ARoots[I]);
-    if IndexOfPair(R.ProjectKey, R.DirectoryKey) < 0 then
+  { 去重哈希 + 翻倍扩容，消双重线性扫描与逐个 SetLength 的 O(n²) }
+  LSet := specialize TSwissTableStr<Boolean>.Create(System.Length(ARoots) + 8);
+  try
+    N := 0;
+    Cap := 0;
+    if System.Length(ARoots) > 0 then
     begin
-      SetLength(FPairs, System.Length(FPairs) + 1);
-      FPairs[High(FPairs)].ProjectKey := R.ProjectKey;
-      FPairs[High(FPairs)].DirectoryKey := R.DirectoryKey;
+      Cap := System.Length(ARoots);
+      if Cap < 8 then
+        Cap := 8;
+      SetLength(FPairs, Cap);
     end;
+    for I := 0 to High(ARoots) do
+    begin
+      R := ResolveProjectKeys(AMgr, ARoots[I]);
+      LKey := R.ProjectKey + #31 + R.DirectoryKey;
+      if LSet.ContainsKey(LKey) then
+        Continue;
+      LSet.Put(LKey, True);
+      if N >= Cap then
+      begin
+        if Cap = 0 then
+          Cap := 8
+        else
+          Cap := Cap * 2;
+        SetLength(FPairs, Cap);
+      end;
+      FPairs[N].ProjectKey := R.ProjectKey;
+      FPairs[N].DirectoryKey := R.DirectoryKey;
+      Inc(N);
+    end;
+    if N <> Cap then
+      SetLength(FPairs, N);
+  finally
+    LSet.Free;
   end;
 end;
 
@@ -851,39 +927,60 @@ end;
 function TProjectRegistry.ListDirectories(
   const AProjectKey: string): TStringArray;
 var
-  I, N: Integer;
+  I, N, Cap: Integer;
 begin
+  { 翻倍扩容消逐个 SetLength 的 O(n²)；单遍线性过滤 O(n) }
   SetLength(Result, 0);
   N := 0;
+  Cap := 0;
   for I := 0 to High(FPairs) do
     if FPairs[I].ProjectKey = AProjectKey then
     begin
-      SetLength(Result, N + 1);
+      if N >= Cap then
+      begin
+        if Cap = 0 then
+          Cap := 8
+        else
+          Cap := Cap * 2;
+        SetLength(Result, Cap);
+      end;
       Result[N] := FPairs[I].DirectoryKey;
       Inc(N);
     end;
+  if N <> Cap then
+    SetLength(Result, N);
 end;
 
 function TProjectRegistry.ProjectKeys: TStringArray;
 var
-  I, J: Integer;
-  Found: Boolean;
+  I, N, Cap: Integer;
+  Seen: specialize TSwissTableStr<Boolean>;
 begin
+  { 哈希去重 O(n) + 翻倍扩容，消双重循环线性扫描与逐个扩容的 O(n²) }
   SetLength(Result, 0);
-  for I := 0 to High(FPairs) do
-  begin
-    Found := False;
-    for J := 0 to High(Result) do
-      if Result[J] = FPairs[I].ProjectKey then
+  Seen := specialize TSwissTableStr<Boolean>.Create(System.Length(FPairs) + 8);
+  try
+    N := 0;
+    Cap := 0;
+    for I := 0 to High(FPairs) do
+      if not Seen.ContainsKey(FPairs[I].ProjectKey) then
       begin
-        Found := True;
-        Break;
+        Seen.Put(FPairs[I].ProjectKey, True);
+        if N >= Cap then
+        begin
+          if Cap = 0 then
+            Cap := 8
+          else
+            Cap := Cap * 2;
+          SetLength(Result, Cap);
+        end;
+        Result[N] := FPairs[I].ProjectKey;
+        Inc(N);
       end;
-    if not Found then
-    begin
-      SetLength(Result, System.Length(Result) + 1);
-      Result[High(Result)] := FPairs[I].ProjectKey;
-    end;
+    if N <> Cap then
+      SetLength(Result, N);
+  finally
+    Seen.Free;
   end;
 end;
 
@@ -1865,21 +1962,53 @@ end;
 
 procedure SortSessionsByUpdatedDesc(var Arr: TSessionMetaArray);
 var
-  I, J: Integer;
-  Tmp: TSessionMeta;
-begin
-  { simple insertion sort — session counts are small }
-  for I := 1 to High(Arr) do
+  N, I: Integer;
+  Idx: array of Integer;
+  TmpArr: TSessionMetaArray;
+
+  { 索引快排：比较期零拷贝（只读 UpdatedAt 串比较 + 整数交换），
+    记录拷贝仅最终一遍 O(n) 重排；消插入排序 O(n²) 逐元素记录拷贝 }
+  procedure QuickSortIdx(L, R: Integer);
+  var
+    Lo, Hi: Integer;
+    Pivot: string;
+    Swp: Integer;
   begin
-    Tmp := Arr[I];
-    J := I - 1;
-    while (J >= 0) and (Arr[J].UpdatedAt < Tmp.UpdatedAt) do
-    begin
-      Arr[J + 1] := Arr[J];
-      Dec(J);
-    end;
-    Arr[J + 1] := Tmp;
+    Lo := L;
+    Hi := R;
+    Pivot := Arr[Idx[(L + R) div 2]].UpdatedAt;
+    repeat
+      while Arr[Idx[Lo]].UpdatedAt > Pivot do
+        Inc(Lo);
+      while Arr[Idx[Hi]].UpdatedAt < Pivot do
+        Dec(Hi);
+      if Lo <= Hi then
+      begin
+        Swp := Idx[Lo];
+        Idx[Lo] := Idx[Hi];
+        Idx[Hi] := Swp;
+        Inc(Lo);
+        Dec(Hi);
+      end;
+    until Lo > Hi;
+    if L < Hi then
+      QuickSortIdx(L, Hi);
+    if Lo < R then
+      QuickSortIdx(Lo, R);
   end;
+
+begin
+  N := System.Length(Arr);
+  if N < 2 then
+    Exit;
+  SetLength(Idx, N);
+  for I := 0 to N - 1 do
+    Idx[I] := I;
+  QuickSortIdx(0, N - 1);
+  SetLength(TmpArr, N);
+  for I := 0 to N - 1 do
+    TmpArr[I] := Arr[Idx[I]];
+  Arr := TmpArr;
 end;
 
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
