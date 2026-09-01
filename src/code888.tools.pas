@@ -82,6 +82,13 @@ const
   MAX_TOOL_OUTPUT_BYTES = code888.tools.base.MAX_TOOL_OUTPUT_BYTES;
   MAX_TODO_ITEMS = code888.tools.base.MAX_TODO_ITEMS;
   MAX_PLAN_CONTENT = code888.tools.base.MAX_PLAN_CONTENT;
+  tpStarted = code888.tools.base.tpStarted;
+  tpProgress = code888.tools.base.tpProgress;
+  tpCompleted = code888.tools.base.tpCompleted;
+  tskText = code888.tools.base.tskText;
+  tskFile = code888.tools.base.tskFile;
+  tskProgress = code888.tools.base.tskProgress;
+  tskTerminal = code888.tools.base.tskTerminal;
 
 implementation
 

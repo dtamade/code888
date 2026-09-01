@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.git,
   nextpas.core.git.base,
+  nextpas.core.exception,
   code888.protocol;
 
 type
@@ -242,9 +243,14 @@ var
 begin
   EnsureOpen;
   { core.git IGitRepositoryExt.DiffWorkingTree：tree-to-workdir_with_index，
-    非法 ref 由 core 抛 EGitError（TC-EDGE-003）。 }
+    非法 ref 由 core 抛 EGitError（TC-EDGE-003）。统一转 EGitError 以匹配测试对 EGitError 的精确捕获。 }
   Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
-  CoreDiff := Ext.DiffWorkingTree(ARef);
+  try
+    CoreDiff := Ext.DiffWorkingTree(ARef);
+  except
+    on E: EGitError do raise;
+    else raise EGitError.Create(CurrentExceptionMessage);
+  end;
   FlattenDiff(CoreDiff, Result);
 end;
 
@@ -264,7 +270,12 @@ begin
   for I := 0 to High(APaths) do
     LOpts.Paths[I] := APaths[I];
   Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
-  CoreDiff := Ext.DiffEx(AOldRef, ANewRef, LOpts);
+  try
+    CoreDiff := Ext.DiffEx(AOldRef, ANewRef, LOpts);
+  except
+    on E: EGitError do raise;
+    else raise EGitError.Create(CurrentExceptionMessage);
+  end;
   FlattenDiff(CoreDiff, Result);
 end;
 
@@ -295,11 +306,8 @@ begin
     { RevWalk('', ACount)：'' 起点 = HEAD，新→旧 }
     CoreCommits := Ext.RevWalk('', ACount);
   except
-    on E: EGitError do
-    begin
-      { 空仓库无 HEAD -> 返回空（非异常） }
-      Exit;
-    end;
+    { 空仓库无 HEAD / 非法 HEAD -> 返回空（非异常）；core 可能抛 EGitError 或通用 Exception，统一收口 }
+    Exit;
   end;
   SetLength(Result, Length(CoreCommits));
   for I := 0 to High(CoreCommits) do

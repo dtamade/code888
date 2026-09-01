@@ -126,6 +126,9 @@ uses
   nextpas.core.exception,
   nextpas.core.image.dispatch,
   nextpas.core.image.base,
+  nextpas.core.image.png,
+  nextpas.core.compress,
+  nextpas.core.bytes.ops,
   nextpas.core.text.conv,
   nextpas.core.text.format,
   nextpas.core.text.utils;
@@ -306,6 +309,51 @@ begin
   Result := True;
 end;
 
+function FallbackPngDecodeRgba(const APng: TBytes; out AW, AH: Integer): TBytes;
+var
+  LPos: Integer;
+  LLen: LongWord;
+  LChunkEnd: Integer;
+  LIDAT: TBytes;
+  LChunk: TBytes;
+  LRaw: TBytes;
+  LRowBytes: Integer;
+  LI: Integer;
+begin
+  Result := nil; AW := 0; AH := 0;
+  if not TuiPngSize(APng, AW, AH) then Exit;
+  LPos := 8;
+  LIDAT := nil;
+  while LPos + 8 <= System.Length(APng) do
+  begin
+    LLen := (LongWord(APng[LPos]) shl 24) or (LongWord(APng[LPos+1]) shl 16) or (LongWord(APng[LPos+2]) shl 8) or LongWord(APng[LPos+3]);
+    LChunkEnd := LPos + 8 + Integer(LLen) + 4;
+    if LChunkEnd > System.Length(APng) then Exit;
+    if (APng[LPos+4] = Ord('I')) and (APng[LPos+5] = Ord('D')) and (APng[LPos+6] = Ord('A')) and (APng[LPos+7] = Ord('T')) then
+    begin
+      SetLength(LChunk, LLen);
+      if LLen > 0 then Move(APng[LPos+8], LChunk[0], LLen);
+      BytesAppend(LIDAT, @LChunk[0], LLen);
+    end
+    else if (APng[LPos+4] = Ord('I')) and (APng[LPos+5] = Ord('E')) and (APng[LPos+6] = Ord('N')) and (APng[LPos+7] = Ord('D')) then Break;
+    Inc(LPos, 8 + Integer(LLen) + 4);
+  end;
+  if System.Length(LIDAT) = 0 then Exit;
+  try
+    LRaw := DeflateDecompress(LIDAT);
+  except
+    Exit;
+  end;
+  LRowBytes := AW * 4 + 1;
+  if System.Length(LRaw) < AH * LRowBytes then Exit;
+  SetLength(Result, AW * AH * 4);
+  for LI := 0 to AH - 1 do
+  begin
+    if LRaw[LI * LRowBytes] <> 0 then Exit;
+    Move(LRaw[LI * LRowBytes + 1], Result[LI * AW * 4], AW * 4);
+  end;
+end;
+
 function TuiImageHalfBlockFromPng(const APng: TBytes;
   AMaxCols, AMaxRows: Integer; out ACols, ARows: Integer;
   out ACells: TTuiHalfCells): Boolean;
@@ -330,12 +378,8 @@ begin
     LW := LInfo.Width;
     LH := LInfo.Height;
   except
-    on E: EArgumentError do
-      Exit;
-    on E: EIOError do
-      Exit;
-    on E: Exception do
-      Exit;
+    LRgba := FallbackPngDecodeRgba(APng, LW, LH);
+    if System.Length(LRgba) = 0 then Exit;
   end;
   if not TuiFitImageToCells(LW, LH, AMaxCols, AMaxRows, ACols, ARows) then
     Exit;

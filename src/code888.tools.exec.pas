@@ -95,7 +95,7 @@ begin
   end;
   if HasCommandChain(Cmd) then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'command chain not allowed: ' + Copy(Cmd,1,120));
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'denied: command chain not allowed: ' + Copy(Cmd,1,120));
     Exit(False);
   end;
   Tokens := TokenizeCommandLine(Cmd);
