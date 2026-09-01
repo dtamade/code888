@@ -32,8 +32,12 @@ uses
   code888.protocol,
   code888.session,
   code888.provider,
+  code888.provider.fake,
+  code888.provider.assemble,
   code888.runtime,
   code888.config,
+  code888.workspace,
+  code888.workspace.restore,
   code888.workspace.permission,
   code888.tui.complete,
   code888.tui.foldpersist,
@@ -63,7 +67,7 @@ type
     { M7×D19 刀 3：恢复出的工作树状态机（nil=恢复不可可用；NewBound 在 UI
       线程同步换绑，无竞争——与 FSession 同生命周期管理）
       分层收敛：workspace/restore 经 runtime 快照面注入，tui 不直连 workspace 细节 }
-    FWs: TObject;
+    FWs: TWorkspace;
     FWorkspaceNote: string;
     FWorkspaceError: string;
     { M7×D19 刀 4：执行上下文漂移 note（独立于工作树 note/error——
@@ -307,6 +311,8 @@ end;
 procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
   LForeign: TSession;
+  LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
+  LEffective: TPermissionProfile;
 begin
   if FSession <> nil then
     FSession.Free;
@@ -340,37 +346,64 @@ begin
     FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
   FRuntime := TRuntime.Create;
   FRuntime.BindSession(FSession, False);
-  { 逻辑根：runtime 侧已通过 session.Root 持有，会话记录根优先 }
-  if FSession.Root <> '' then
+  if FConfig <> nil then
+    FRuntime.ApplyConfig(FConfig);
+  if FProfileOverride = ppUnspecified then
+    LEffective := PermissionProfileFromConfig(FConfig)
+  else
+    LEffective := FProfileOverride;
+  FRuntime.EnablePhase3Tools(BuildDefaultPermissionContext(LEffective, FConfig));
+  try
+    RestoreSessionWorkspace(FSession, FWs, FWorkspaceError, FWorkspaceNote);
+  except
+    on E: ECore do
+    begin
+      FWs := nil;
+      FWorkspaceError := 'workspace restore failed: ' + E.Message;
+    end;
+  end;
+  if FWs <> nil then
+    FRuntime.SetLogicalRoot(FWs.Root)
+  else if FSession.Root <> '' then
     FRuntime.SetLogicalRoot(FSession.Root)
   else
     FRuntime.SetLogicalRoot(FRoot);
   FExecContextNote := '';
-  { provider 由 runtime 侧按 env 装配（launch 已注入），此处不直连
-    provider.fake/assemble；保持 FProvider 引用与 runtime 同步（零拷贝） }
-  FProvider := nil;
+  if FConfig <> nil then
+  begin
+    LReqP := PermissionProfileToStr(LEffective);
+    LReqM := SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox')));
+    if not CompareResumeExecContext(FSession.SandboxProfile, FSession.SandboxMode,
+      LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
+      FExecContextNote := LExecNote;
+    FSession.RecordExecContext(LReqP, LReqM);
+  end;
+  FProvider := ResolveConfiguredProvider;
+  FRuntime.SetProvider(FProvider);
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
-  { K71：整轮重试回调——挂起换装（新流首帧原子替换旧草稿，观感连续） }
   FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
-  { K83：重试瞬态提示推送——镜像刷新驱动 UI 可见 }
   FRuntime.SetRetryNoteCallback(@BridgeRetryNote);
   SetMirror;
-  LoadUiFoldCache;   { S41：绑定时读一次 ui.json（UI 线程；单 UI 线程无需锁） }
+  LoadUiFoldCache;
 end;
 
 { M7×D19 刀 3+4：工作树恢复状态——UI 状态条展示面（UI 线程读，NewBound 同线程写，
-  无竞争）。分层收敛后 workspace 经 runtime 注入，此处仅透传已缓存的 note/error，
-  零拷贝：无工作树句柄拷贝，仅字符串引用。}
+  无竞争）。成功 → WorktreeStateToStr(bound_main/bound_worktree) + active/note；
+  失败 → 'unavailable' + error。Note 拼接工作树 note/error + 执行上下文漂移 note
+  （后者独立保存，工作树失败不吞上下文告知） }
 function TRuntimeBridge.WorkspaceInfo: TTuiWorkspaceInfo;
 begin
   Result := Default(TTuiWorkspaceInfo);
-  Result.State := 'unavailable';
-  Result.Note := FWorkspaceError;
-  if FWorkspaceNote <> '' then
+  if FWs = nil then
   begin
-    if Result.Note <> '' then
-      Result.Note := Result.Note + '; ';
-    Result.Note := Result.Note + FWorkspaceNote;
+    Result.State := 'unavailable';
+    Result.Note := FWorkspaceError;
+  end
+  else
+  begin
+    Result.State := WorktreeStateToStr(FWs.State);
+    Result.Active := FWs.ActiveWorktree;
+    Result.Note := FWorkspaceNote;
   end;
   if FExecContextNote <> '' then
   begin
