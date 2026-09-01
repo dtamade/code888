@@ -27,13 +27,42 @@ uses
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
 var
   Root, P: string;
+  RealRoot, RealP, DirPart: string;
 begin
   if (ALogicalRoot = '') or (APath = '') then Exit(False);
   Root := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ALogicalRoot)));
   if Root = '' then Exit(False);
   if PathIsAbsolute(APath) then P := PathToSlash(PathNormalize(APath))
   else P := PathToSlash(PathNormalize(PathJoinN([ALogicalRoot, APath])));
-  Result := PathStartsWithRoot(Root, P);
+  if not PathStartsWithRoot(Root, P) then Exit(False);
+  // canonical check via PathRealPath (fail-closed for symlink)
+  try
+    RealRoot := PathRealPath(ALogicalRoot);
+    RealRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(RealRoot)));
+    if RealRoot = '' then RealRoot := Root;
+    if Exists(P) or IsSymlink(P) then
+    begin
+      RealP := PathRealPath(P);
+      RealP := PathToSlash(PathNormalize(RealP));
+      if not PathStartsWithRoot(RealRoot, RealP) then Exit(False);
+    end
+    else
+    begin
+      DirPart := PathDir(P);
+      if DirPart = '' then DirPart := Root;
+      if Exists(DirPart) or IsSymlink(DirPart) then
+      begin
+        RealP := PathRealPath(DirPart);
+        RealP := PathToSlash(PathNormalize(RealP + '/' + PathBase(P)));
+        RealP := PathToSlash(PathNormalize(RealP));
+        if not PathStartsWithRoot(RealRoot, RealP) then Exit(False);
+      end;
+    end;
+  except
+    on E: ECore do
+      ; // lexical fallback already passed; unresolvable stays lexical
+  end;
+  Result := True;
 end;
 
 function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;

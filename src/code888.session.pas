@@ -1138,8 +1138,9 @@ begin
     FlushPersist;
   except
     on E: ECore do
-      ;
+      ; // intentional swallow: destructor must not raise; best-effort flush
   end;
+  FEventFile := nil;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
   inherited Destroy;

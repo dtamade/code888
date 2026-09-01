@@ -650,7 +650,8 @@ begin
     D := EmptyStreamDelta;
     D.Kind := sdkThinkingDelta;
     D.Text := Content;
-    SetLength(Acc, N + 1);
+    if N = Length(Acc) then
+      if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
     Acc[N] := D;
     Inc(N);
   end;
@@ -660,7 +661,8 @@ begin
     D := EmptyStreamDelta;
     D.Kind := sdkTextDelta;
     D.Text := Content;
-    SetLength(Acc, N + 1);
+    if N = Length(Acc) then
+      if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
     Acc[N] := D;
     Inc(N);
   end;
@@ -676,7 +678,8 @@ begin
       D.ToolId := ViewToStr(TC.ObjectGet('id').AsStr);
       D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
       D.ToolIndex := J;
-      SetLength(Acc, N + 1);
+      if N = Length(Acc) then
+        if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
       Acc[N] := D;
       Inc(N);
       TArgs := ViewToStr(Fn.ObjectGet('arguments').AsStr);
@@ -688,7 +691,8 @@ begin
         D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
         D.ToolIndex := J;
         D.ToolArgsFrag := TArgs;
-        SetLength(Acc, N + 1);
+        if N = Length(Acc) then
+          if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
         Acc[N] := D;
         Inc(N);
       end;
@@ -698,7 +702,8 @@ begin
       D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
       D.ToolIndex := J;
       D.ToolInput := TOwnedJson(TArgs);
-      SetLength(Acc, N + 1);
+      if N = Length(Acc) then
+        if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
       Acc[N] := D;
       Inc(N);
     end;
@@ -711,8 +716,11 @@ begin
   Usage := Root.ObjectGet('usage');
   if MapOpenAIUsage(Usage, D.Usage) then
     D.HasUsage := True;
-  SetLength(Acc, N + 1);
+  if N = Length(Acc) then
+    if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
   Acc[N] := D;
+  Inc(N);
+  SetLength(Acc, N);
   Result := True;
 end;
 
@@ -750,7 +758,8 @@ begin
       D.ToolName := Buckets[I].Name;
       D.ToolIndex := Buckets[I].Index;
       D.ToolInput := TOwnedJson(Buckets[I].ArgsB.ToString);
-      SetLength(Acc, N + 1);
+      if N = Length(Acc) then
+        if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
       Acc[N] := D;
       Inc(N);
       Buckets[I].Ended := True;
@@ -781,7 +790,11 @@ end;
 
 procedure TOPenAIStreamMapper.Emit(const D: TStreamDelta);
 begin
-  SetLength(FAll, FCount + 1);
+  if FCount = Length(FAll) then
+    if Length(FAll) = 0 then
+      SetLength(FAll, 8)
+    else
+      SetLength(FAll, Length(FAll) * 2);
   FAll[FCount] := D;
   Inc(FCount);
   FHoldTail := False; { 新帧入列后旧尾不再可能回填 }
@@ -1126,10 +1139,12 @@ begin
   SetLength(Acc, 0);
   while M.TakeNext(D) do
   begin
-    SetLength(Acc, N + 1);
+    if N = Length(Acc) then
+      if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
     Acc[N] := D;
     Inc(N);
   end;
+  SetLength(Acc, N);
   M.Free;
 end;
 

@@ -552,7 +552,8 @@ begin
           D := EmptyStreamDelta;
           D.Kind := sdkTextDelta;
           D.Text := Text;
-          SetLength(Acc, N + 1);
+          if N = Length(Acc) then
+            if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
           Acc[N] := D;
           Inc(N);
         end;
@@ -565,7 +566,8 @@ begin
           D := EmptyStreamDelta;
           D.Kind := sdkThinkingDelta;
           D.Text := Text;
-          SetLength(Acc, N + 1);
+          if N = Length(Acc) then
+            if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
           Acc[N] := D;
           Inc(N);
         end;
@@ -576,7 +578,8 @@ begin
         D.Kind := sdkToolUseStart;
         D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
         D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
-        SetLength(Acc, N + 1);
+        if N = Length(Acc) then
+          if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
         Acc[N] := D;
         Inc(N);
         { input：对象 JsonStringify；Fold 只认 tool_use_end.ToolInput }
@@ -596,7 +599,8 @@ begin
           D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
           D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
           D.ToolArgsFrag := Text;
-          SetLength(Acc, N + 1);
+          if N = Length(Acc) then
+            if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
           Acc[N] := D;
           Inc(N);
         end;
@@ -608,7 +612,8 @@ begin
           D.ToolInput := TOwnedJson(Text)
         else
           D.ToolInput := TOwnedJson('{}');
-        SetLength(Acc, N + 1);
+        if N = Length(Acc) then
+          if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
         Acc[N] := D;
         Inc(N);
       end;
@@ -622,8 +627,11 @@ begin
   Usage := Root.ObjectGet('usage');
   if MapAnthropicUsage(Usage, D.Usage) then
     D.HasUsage := True;
-  SetLength(Acc, N + 1);
+  if N = Length(Acc) then
+    if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
   Acc[N] := D;
+  Inc(N);
+  SetLength(Acc, N);
   Result := True;
 end;
 
@@ -649,7 +657,11 @@ end;
 
 procedure TAnthropicStreamMapper.Emit(const D: TStreamDelta);
 begin
-  SetLength(FAll, FCount + 1);
+  if FCount = Length(FAll) then
+    if Length(FAll) = 0 then
+      SetLength(FAll, 8)
+    else
+      SetLength(FAll, Length(FAll) * 2);
   FAll[FCount] := D;
   Inc(FCount);
 end;
@@ -999,10 +1011,12 @@ begin
   SetLength(Acc, 0);
   while M.TakeNext(D) do
   begin
-    SetLength(Acc, N + 1);
+    if N = Length(Acc) then
+      if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
     Acc[N] := D;
     Inc(N);
   end;
+  SetLength(Acc, N);
   M.Free;
   if Result and (Length(Acc) = 0) then
   begin

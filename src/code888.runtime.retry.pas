@@ -126,7 +126,9 @@ end;
 
 function TRuntimeRetry.ErrorRetryable(const E: ELLMError): Boolean;
 begin
-  Result := (E.Code = lecRateLimited) or (E.Code = lecTransport);
+  Result := (E.Code = lecRateLimited) or (E.Code = lecTransport) or (E.RetryAfterMs >= 0);
+  if not Result then
+    Result := (Pos('timeout', LowerCase(E.Message)) > 0) or (Pos('timed out', LowerCase(E.Message)) > 0);
 end;
 
 function TRuntimeRetry.RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
@@ -148,6 +150,11 @@ begin
   Delay := FInitialDelayMs;
   for I := 1 to AAttempt - 1 do
   begin
+    if Delay > High(Int64) div 2 then
+    begin
+      Delay := FMaxDelayMs;
+      Break;
+    end;
     if Delay > FMaxDelayMs div 2 then
     begin
       Delay := FMaxDelayMs;

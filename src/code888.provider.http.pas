@@ -65,6 +65,7 @@ uses
   nextpas.core.errors,
   nextpas.core.io.pipe,
   nextpas.core.sync,
+  nextpas.core.time,
   nextpas.core.platform.thread;
 
 const
@@ -96,9 +97,11 @@ type
     FErrMsg: string;
     FSawChunk: Boolean;
     FRetryAfterMs: Int64;   { K74：响应头 Retry-After 解析值（<0 = 无） }
+    FCancelToken: IHttpCancelToken;
   public
     constructor Create(const AWriter: IPipeWriter);
     destructor Destroy; override;
+    procedure SetCancelToken(const AToken: IHttpCancelToken);
     procedure ChunkSink(const AData: PByte; ASize: SizeUInt);
     procedure StatusSink(const AStatus: THttpStatus);
     procedure SetStatusIfAbsent(AStatus: Integer);
@@ -132,6 +135,16 @@ begin
   if FWriter <> nil then
     FWriter.Close;   { 防呆：feeder 异常未走 Finish 时放行读侧 EOF }
   inherited Destroy;
+end;
+
+procedure TSSEBridge.SetCancelToken(const AToken: IHttpCancelToken);
+begin
+  FMu.Acquire;
+  try
+    FCancelToken := AToken;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TSSEBridge.ChunkSink(const AData: PByte; ASize: SizeUInt);
@@ -214,6 +227,11 @@ begin
     LIdle := 0;
     while (not FHasStatus) and (not FDone) do
     begin
+      if (FCancelToken <> nil) and FCancelToken.IsCanceled then
+      begin
+        AErrMsg := 'http transport: cancelled';
+        Break;
+      end;
       if not FCond.WaitTimeout(FMu, 100000000) then   { 100ms 无信号 }
       begin
         Inc(LIdle);
@@ -434,7 +452,9 @@ begin
     B := B.ResponseStatus(@ABridge.StatusSink);
     B := B.SkipBodyBuffer;
     B := B.Timeout(600000);
-  end;
+  end
+  else
+    B := B.Timeout(30000);
   Result := B.Build;
 end;
 
@@ -541,6 +561,7 @@ var
   LN2: SizeUInt;
   LBld: IStringBuilder;
   LAccBytes: SizeUInt;
+  LStart: UInt64;
 begin
   AStatus := 0;
   ABody := nil;
@@ -590,7 +611,10 @@ begin
       无提示继续（语义同 K70）。错误体封顶防病态大 body 撑内存 }
     LBld := MakeStringBuilder(8192);
     LAccBytes := 0;
+    LStart := GetTickCount64;
     repeat
+      if GetTickCount64 - LStart > UInt64(kSSEErrSettleMs) then
+        Break;
       LN2 := Rd.Read(LBuf2[0], SizeOf(LBuf2));
       if LN2 = 0 then
         Break;

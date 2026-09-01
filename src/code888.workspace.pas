@@ -247,6 +247,10 @@ type
 
 implementation
 
+uses
+  nextpas.core.json,
+  nextpas.core.json.builder;
+
 { ── helpers ────────────────────────────────────────────────────────────── }
 
 function ContainsNoCase(const S, Sub: string): Boolean;
@@ -464,21 +468,26 @@ end;
      超越：JSONL 逐行序列化，崩溃后 LoadEvents 回放重建状态 ────────────── }
 
 function SerializeEvent(const AEvent: TWorkspaceEvent): string;
+var
+  B: IJsonBuilder;
 begin
-  { 紧凑 key=value 格式，单行，崩溃恢复按行回放 }
-  Result := 'kind=' + WorkspaceEventKindToStr(AEvent.Kind) +
-    ';old_root=' + AEvent.OldRoot +
-    ';new_root=' + AEvent.NewRoot +
-    ';root_kind=' + RootKindToStr(AEvent.RootKind) +
-    ';phase=' + AEvent.Phase +
-    ';percent=' + IntToStr(AEvent.Percent) +
-    ';has_percent=' + BoolToStr(AEvent.HasPercent) +
-    ';wt_id=' + AEvent.WorktreeId +
-    ';wt_path=' + AEvent.WorktreePath +
-    ';base_ref=' + AEvent.BaseRef +
-    ';op_name=' + AEvent.OpName +
-    ';error=' + AEvent.Error +
-    ';recovery=' + AEvent.Recovery;
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('kind'); B.Str(WorkspaceEventKindToStr(AEvent.Kind));
+  B.Key('old_root'); B.Str(AEvent.OldRoot);
+  B.Key('new_root'); B.Str(AEvent.NewRoot);
+  B.Key('root_kind'); B.Str(RootKindToStr(AEvent.RootKind));
+  B.Key('phase'); B.Str(AEvent.Phase);
+  B.Key('percent'); B.Int(AEvent.Percent);
+  B.Key('has_percent'); B.Bool(AEvent.HasPercent);
+  B.Key('wt_id'); B.Str(AEvent.WorktreeId);
+  B.Key('wt_path'); B.Str(AEvent.WorktreePath);
+  B.Key('base_ref'); B.Str(AEvent.BaseRef);
+  B.Key('op_name'); B.Str(AEvent.OpName);
+  B.Key('error'); B.Str(AEvent.Error);
+  B.Key('recovery'); B.Str(AEvent.Recovery);
+  B.EndObject;
+  Result := B.ToString;
 end;
 
 function ExtractField(const ALine, AKey: string; out AValue: string): Boolean;
@@ -508,11 +517,45 @@ var
   S: string;
   Kind: TWorkspaceEventKind;
   RK: TRootKind;
-  I: Int64;
+  Doc: IJsonDocument;
+  Root: TJsonValue;
 begin
   Result := False;
   AEvent := Default(TWorkspaceEvent);
-
+  // new JSON format first
+  if (Length(ALine) > 0) and (ALine[1] = '{') then
+  begin
+    Doc := JsonParse(ALine);
+    if not Doc.HasError then
+    begin
+      Root := Doc.Root;
+      if Root.IsObject then
+      begin
+        if not Root.ObjectHas('kind') then Exit;
+        S := string(Root.ObjectGet('kind').AsStr.ToString);
+        if not TryStrToWorkspaceEventKind(S, Kind) then Exit;
+        AEvent.Kind := Kind;
+        if Root.ObjectHas('old_root') then AEvent.OldRoot := string(Root.ObjectGet('old_root').AsStr.ToString);
+        if Root.ObjectHas('new_root') then AEvent.NewRoot := string(Root.ObjectGet('new_root').AsStr.ToString);
+        if Root.ObjectHas('root_kind') then
+        begin
+          S := string(Root.ObjectGet('root_kind').AsStr.ToString);
+          if TryStrToRootKind(S, RK) then AEvent.RootKind := RK;
+        end;
+        if Root.ObjectHas('phase') then AEvent.Phase := string(Root.ObjectGet('phase').AsStr.ToString);
+        if Root.ObjectHas('percent') then AEvent.Percent := Integer(Root.ObjectGet('percent').AsInt);
+        if Root.ObjectHas('has_percent') then AEvent.HasPercent := Root.ObjectGet('has_percent').AsBool;
+        if Root.ObjectHas('wt_id') then AEvent.WorktreeId := string(Root.ObjectGet('wt_id').AsStr.ToString);
+        if Root.ObjectHas('wt_path') then AEvent.WorktreePath := string(Root.ObjectGet('wt_path').AsStr.ToString);
+        if Root.ObjectHas('base_ref') then AEvent.BaseRef := string(Root.ObjectGet('base_ref').AsStr.ToString);
+        if Root.ObjectHas('op_name') then AEvent.OpName := string(Root.ObjectGet('op_name').AsStr.ToString);
+        if Root.ObjectHas('error') then AEvent.Error := string(Root.ObjectGet('error').AsStr.ToString);
+        if Root.ObjectHas('recovery') then AEvent.Recovery := string(Root.ObjectGet('recovery').AsStr.ToString);
+        Exit(True);
+      end;
+    end;
+  end;
+  // legacy ';' format fallback
   if not ExtractField(ALine, 'kind', S) then
     Exit;
   if not TryStrToWorkspaceEventKind(S, Kind) then

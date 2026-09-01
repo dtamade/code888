@@ -40,10 +40,12 @@ begin
   for I := 0 to High(Evs) do
     if not IsSSEDonePayload(Evs[I].Data) then
     begin
-      SetLength(Result, N + 1);
+      if N = Length(Result) then
+        if Length(Result) = 0 then SetLength(Result, 8) else SetLength(Result, Length(Result) * 2);
       Result[N] := Evs[I].Data;
       Inc(N);
     end;
+  SetLength(Result, N);
 end;
 
 end.
