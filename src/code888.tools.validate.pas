@@ -5,6 +5,7 @@ unit code888.tools.validate;
 interface
 
 uses
+  nextpas.core.json,
   nextpas.core.json.types,
   code888.protocol;
 
@@ -13,7 +14,7 @@ function ValidateToolInput(const ASpec: TToolSpec; const AInput: TJsonValue): st
 implementation
 
 uses
-  nextpas.core.json;
+  nextpas.core.text.utils;
 
 function ValidateToolInput(const ASpec: TToolSpec; const AInput: TJsonValue): string;
 var

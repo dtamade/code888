@@ -124,7 +124,8 @@ implementation
 uses
   nextpas.core.encoding,
   nextpas.core.exception,
-  nextpas.core.image,
+  nextpas.core.image.dispatch,
+  nextpas.core.image.base,
   nextpas.core.text.conv,
   nextpas.core.text.format,
   nextpas.core.text.utils;
@@ -316,6 +317,7 @@ var
   SX, SY: Integer;
   SI, CI: Integer;
   LA: Byte;
+  LInfo: TImageInfo;
 begin
   ACols := 0;
   ARows := 0;
@@ -324,7 +326,9 @@ begin
   { core 解码器 fail-closed 抛错（签名/结构/参数）→ 边界层转 False：
     外来 data URI 可能损坏，渲染面只降级不炸 }
   try
-    LRgba := PngDecodeRgba(APng, LW, LH);
+    LRgba := ImageDecode(APng, LInfo);
+    LW := LInfo.Width;
+    LH := LInfo.Height;
   except
     on E: EArgumentError do
       Exit;

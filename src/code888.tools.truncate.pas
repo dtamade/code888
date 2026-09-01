@@ -5,6 +5,7 @@ unit code888.tools.truncate;
 interface
 
 uses
+  nextpas.core.base,
   code888.protocol,
   code888.tools.base;
 

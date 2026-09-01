@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.thread.intf,
+  code888.protocol,
   code888.session;
 
 type

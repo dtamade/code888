@@ -146,11 +146,12 @@ type
   end;
 
   { ── 门面：布局度量（wrap/行前缀/总数）——隔离宽度计算与虚拟化定位 }
+  TBlockRowOffsets = array of Int64;
   TScrollbackLayout = record
   private
     FWrapWidth: Integer;
     FTotalRows: Int64;
-    FBlockRowOffsets: array of Int64; { K114 前缀：FBlockRowOffsets[i]=sum RowCount[0..i-1]，len=n+1，二分 O(log n) }
+    FBlockRowOffsets: TBlockRowOffsets; { K114 前缀：FBlockRowOffsets[i]=sum RowCount[0..i-1]，len=n+1，二分 O(log n) }
   public
     procedure Init(AWrapWidth: Integer);
     procedure RecomputeBlockRow(var ABlocks: array of TScrollbackBlock; AIndex: Integer);
@@ -161,14 +162,15 @@ type
     procedure ShiftOffsets(ALBlock: Integer; const ABlocks: array of TScrollbackBlock);
     property WrapWidth: Integer read FWrapWidth write FWrapWidth;
     property TotalRows: Int64 read FTotalRows;
-    property BlockRowOffsets: array of Int64 read FBlockRowOffsets;
+    property BlockRowOffsets: TBlockRowOffsets read FBlockRowOffsets;
   end;
 
   { ── 门面：mermaid 投影（render_mermaid + 折叠 keys）——隔离 mermaid耦合 }
+  TFoldKeysArray = array of string;
   TScrollbackMermaidFacade = record
   private
     FRenderMermaid: TRenderMermaid;
-    FFoldKeys: array of string;
+    FFoldKeys: TFoldKeysArray;
     function SameKeys(const AKeys: array of string): Boolean;
   public
     procedure Init;
@@ -176,7 +178,7 @@ type
     function RenderMermaid: TRenderMermaid; inline;
     procedure AssignKeys(const AKeys: array of string); { 单次 SetLength O(k) 复用，见 SetMermaidFoldKeys 零拷贝证据 }
     procedure ReprojectAll(var ABlocks: array of TScrollbackBlock);
-    property FoldKeys: array of string read FFoldKeys;
+    property FoldKeys: TFoldKeysArray read FFoldKeys;
   end;
 
   { ── 门面：视口/选区/折叠投影——隔离虚拟化与折叠渲染 }

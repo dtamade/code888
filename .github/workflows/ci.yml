@@ -1,0 +1,30 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout nextPas sibling
+        run: |
+          if [ ! -d "../nextPas/core/src" ] && [ ! -d "$HOME/projects/nextPas/core/src" ]; then
+            mkdir -p ../nextPas
+            git clone --depth 1 https://github.com/nextPas/core ../nextPas/core || echo "clone skipped (private or offline)"
+          fi
+          ls -l ../nextPas/core/src/nextpas.core.base.pas 2>/dev/null || ls -l "$HOME/projects/nextPas/core/src/nextpas.core.base.pas" 2>/dev/null || echo "nextPas core not found, set NEXTPAS_CORE"
+      - name: Install FPC 3.3.1
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y fpc
+          fpc -v
+      - name: make test
+        run: make test
+      - name: make bench-check
+        run: make bench-check
+      - name: make docs-check
+        run: make docs-check
+      - name: make check-modules
+        run: make check-modules

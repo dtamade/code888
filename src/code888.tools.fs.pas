@@ -5,6 +5,7 @@ unit code888.tools.fs;
 interface
 
 uses
+  nextpas.core.json,
   nextpas.core.json.types,
   code888.protocol,
   code888.tools.base;
@@ -17,6 +18,7 @@ function ToolWriteFile(const ACtx: TToolContext; const AInput: TJsonValue; out A
 implementation
 
 uses
+  nextpas.core.exception,
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.json.builder,

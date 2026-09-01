@@ -1,0 +1,8 @@
+{
+  "provider": "replay",
+  "model": "replay",
+  "deltas": [
+    { "kind": "text_delta", "text": "hello from replay" },
+    { "kind": "message_end", "finish_reason": "stop", "done": true }
+  ]
+}

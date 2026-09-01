@@ -1,0 +1,12 @@
+{
+  "worktrees": [
+    {
+      "id": "sess-demo-1",
+      "path": ".code888/worktrees/sess-demo-1",
+      "branch": "code888/sess-demo-1",
+      "base_ref": "HEAD",
+      "state": "BoundWorktree"
+    }
+  ],
+  "managed_prefix": ".code888/worktrees/"
+}

@@ -5,6 +5,7 @@ unit code888.tools.errors;
 interface
 
 uses
+  nextpas.core.json,
   nextpas.core.json.types,
   code888.protocol,
   code888.tools.base;
@@ -26,7 +27,7 @@ var
 begin
   if not AInput.IsValid then Exit('');
   { TJsonValue 是视图，ToString 仅在需要时分配；截断复用同一串 }
-  S := AInput.ToString;
+  S := JsonStringify(AInput);
   if Length(S) > AMax then
     Result := Copy(S, 1, AMax) + '…'
   else

@@ -5,6 +5,8 @@ unit code888.tools.meta;
 interface
 
 uses
+  nextpas.core.base,
+  nextpas.core.json,
   nextpas.core.json.types,
   code888.protocol,
   code888.tools.base;

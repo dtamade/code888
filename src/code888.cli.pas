@@ -126,6 +126,7 @@ begin
     'permission.profile', 'tools.exec_timeout_ms',
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
+    'hooks.tool_gate', 'hooks.trusted_sources',
     'render_mermaid', 'status_line', 'status_line_items',
     'status_line_command', 'status_line_refresh', 'status_line_padding',
     'session.project_roots', 'clipboard');
@@ -154,6 +155,16 @@ begin
     else if Keys[I] = 'tools.sandbox_writable' then
     begin
       { D29: 沙箱可写挂载（宿主路径[=沙箱路径]；空=仅逻辑根） }
+      R := SchemaRule(Keys[I], cvStrArray);
+    end
+    else if Keys[I] = 'hooks.tool_gate' then
+    begin
+      { M10 S5: hooks 门档总开关（bool） }
+      R := SchemaRule(Keys[I], cvBool);
+    end
+    else if Keys[I] = 'hooks.trusted_sources' then
+    begin
+      { M10 S5: hooks 信任来源白名单（string array） }
       R := SchemaRule(Keys[I], cvStrArray);
     end
     else if Keys[I] = 'tools.exec_timeout_ms' then

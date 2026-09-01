@@ -5,6 +5,8 @@ unit code888.tools.exec;
 interface
 
 uses
+  nextpas.core.base,
+  nextpas.core.json,
   nextpas.core.json.types,
   code888.protocol,
   code888.tools.base;
@@ -15,7 +17,7 @@ function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResul
 implementation
 
 uses
-  nextpas.core.base,
+  nextpas.core.text.utils,
   nextpas.core.path,
   nextpas.core.process,
   nextpas.core.process.sandbox,

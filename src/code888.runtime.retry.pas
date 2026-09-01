@@ -13,7 +13,8 @@ uses
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.thread.intf,
-  nextpas.core.agent.resilience,
+  nextpas.core.agent.base.types,
+  nextpas.core.agent.retry,
   code888.protocol,
   code888.session,
   code888.provider;

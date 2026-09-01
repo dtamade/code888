@@ -9,6 +9,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.types,
   nextpas.core.process.sandbox,
+  code888.version,
   code888.protocol,
   code888.workspace.git;
 

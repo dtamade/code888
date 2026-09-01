@@ -1,0 +1,25 @@
+# sample_config.toml — minimal config fixture for docs/testing.md
+# Layers: user ~/.code888/config.toml + project .code888/config.toml
+
+[agent]
+max_rounds = 20
+token_budget = 8000
+tool_budget = 10
+
+[provider]
+retry_max = 3
+retry_initial_delay_ms = 200
+retry_max_delay_ms = 5000
+
+[permission]
+profile = "workspace"
+
+[tools]
+exec_timeout_ms = 30000
+exec_allowlist = ["ls", "cat"]
+net_allowed_domains = ["example.com"]
+sandbox = "none"
+
+[hooks]
+tool_gate = false
+trusted_sources = ["config"]

@@ -5,6 +5,8 @@ unit code888.tools.git;
 interface
 
 uses
+  nextpas.core.base,
+  nextpas.core.json,
   nextpas.core.json.types,
   code888.protocol,
   code888.tools.base;
@@ -15,9 +17,9 @@ function ToolGitDiff(const ACtx: TToolContext; const AInput: TJsonValue; out ARe
 implementation
 
 uses
-  nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.json.builder,
-  nextpas.core.git,
+  code888.workspace.git,
   code888.tools.errors;
 
 function ToolGitStatus(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;

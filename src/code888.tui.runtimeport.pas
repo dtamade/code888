@@ -272,7 +272,7 @@ begin
 end;
 
 constructor TRuntimeBridge.Create(const AHome, ARoot: string;
-  const ACfg: TObject; const AProfileOverride: Integer);
+  const ACfg: TConfig; const AProfileOverride: TPermissionProfile);
 begin
   inherited Create;
   FHome := AHome;
