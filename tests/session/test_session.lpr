@@ -66,7 +66,7 @@ var
   M: TSessionMeta;
   Raised: Boolean;
 begin
-  Home := '/tmp/code888-fork-' + IntToStr(GetTickCount64);
+  Home := GetTempDir + 'code888-fork-' + IntToStr(GetTickCount64);
   { 父：3 消息持久会话 }
   Src := TSession.Create('src', '/proj/a');
   Src.EnablePersist(Home, '');

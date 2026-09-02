@@ -40,19 +40,23 @@ core TApp.Run ──► DoPollEvent(evKey/evMouse/…)  ──► TuiSession.App
 
 ## 3. 运行时桥：TRuntimePortBridge（新件）
 
-职责（仅此一个对象跨线程）：
+职责（仅此一个对象跨线程，`code888.tui.runtimeport`）：
 
-- **持有**：`TSession` + `TRuntime` + `nextpas.core.sync.TMutex` + 停机/忙标志
-- **turn 线程**（core `ThreadPool.SubmitDirect`，代码 888 自身不建裸线程）：
-  `RunTurnText(text)`；期间 `FStreamObserver` 每 delta → 锁内 `Mirror := Runtime`
-  快照（共享数组引用，P8 语义——旧引用只读安全）+ `Version+1`
-- **UI 线程** `PollSnapshot(out Version)`：锁内 swap 出引用 + 版本号；
-  版本变了 → `TuiSession.SetSnapshot`
-- **RunRequest**：忙时静默拒绝（循环再入）；否则装配 provider + `BindSession`
-  + 提交池任务
-- **CancelRun**：`RequestCancel`（原子置态；turn 线程自检 `CancelPending` 落盘）
-- **Resume(sessionId)**：磁盘 Load + 换绑（旧 Rt 释放）
-- **失败**：turn 捕获异常 → 镜像加错误串（UI 状态条/闪线展示）
+- **持有**：`TSession` + `TRuntime` + `TProjectRegistry` + `IGitManager` + `nextpas.core.sync.TMutex` + 停机/忙/折叠缓存/重试 note
+- **NewBound(sessionId) —— 完整装配链（UI 线程同步，FBusy 守卫 + LOldSession/LOldRuntime 回滚）**：
+  1. `OpenOrCreateSession / LoadSessionById`（外桶回退：本桶无则全域 `LoadSessionById` 扫描；异常→`ECore` 静默 nil，空 id→新建）
+  2. `TRuntime.BindSession` + `ApplyConfig(FConfig)`（agent.*/provider.retry.*/runtime.* 等全键生效，nil→跳过）
+  3. `PermissionProfileFromConfig` 提取 + `EnablePhase3ToolsWithProfile`（`FProfileOverride` 优先 config，`ppUnspecified`→默认，`BuildDefaultPermissionContext` 单源）
+  4. **工作树恢复**：`FSession.Root` 空→`unavailable/no logical root`；否则 `BoundWorktreeId` 非空→`bound_worktree` + `IsGitRepoPath(Root)` 校验（非 git→`unavailable/not a git repository`，`ECore`→fail-closed）；无绑定→`IsGitRepoPath`→`bound_main`/`unavailable`
+  5. `SetLogicalRoot`（恢复成功→`FWs.Root`/`bound_worktree` 路径，失败回退 `FSession.Root`/`FRoot`；`CanonicalRoot` 经 `PathRealPath` 填充，`ECore`→空退化）
+  6. `CompareResumeExecContext` + `RecordExecContext`（`sandbox_profile`/`sandbox_mode` 双值漂移→`FExecContextNote` 独立于工作树 note，不吞告知；记录刷新为当前 config 值）
+  7. `ResolveConfiguredProvider` + `SetProvider` + `SetAssistantStreamCallback(@BridgeDelta)`/`SetTurnRestartCallback`/`SetRetryNoteCallback`（流式与重试通道装配）
+  8. `SetMirror` + `LoadUiFoldCache`（`ui.json` 一次读，`TuiTryFoldIdsFromJson` 容错，`kFoldMaxBytes` 限流）
+- **turn 线程**（core `ThreadPool.SubmitDirect`，不建裸线程）：
+  `RunTurnText/Message`；期间 `FStreamObserver` 每 delta → 锁内 `Mirror := Runtime.GetState` + 流式分流（`sdkThinkingDelta`→`FStreamThink`，`sdkTextDelta`→`FStreamText`，`FStreamPhase`） + `Version+1`
+- **UI 线程** `PollSnapshot(out Snap)` / `PollStreamTail`：锁内版本号比对，变则换出 `FMirror`/`FStream*` + `FSeenVersion` 更新 → `TuiSession.SetSnapshot` / 尾块渐进
+- **RunRequest / CancelRun / Resume / NewSession / ContinueRun / OptimizePrompt**：均 `FBusy`/`FOptBusy` 静默拒绝重入；`CancelRun`→`RequestCancel`（原子置态+打断 token，`CancelPending` 落 `session_state`）；`Resume`/`NewSession` 外层 `FBusy` 换绑守卫，`RunTurnAsync` 捕获 `ECore`/`Exception`→`FError`（`runtime error:` 前缀）并保 `FinishTurn`（`ClearStreamText`+`SetMirror`+`FBusy:=False`）
+- **失败**：turn 异常→镜像错误串（状态条/闪线）；`ListDir`/`LoadUiFoldCache`→`ECore` 静默回退；`MoveSessionById` 需 `FRegistry`/`FGitMgr` 装配检查
 
 ## 4. 镜像一致性论证（线程安全核心）
 

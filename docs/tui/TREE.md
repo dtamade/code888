@@ -175,7 +175,7 @@ end;
   （NewBound 读一次缓存，WriteAtomic 原子写，失败静默不崩）+ loop
   `MaybeRestoreFold`/`SyncFoldPersist`（会话换绑时 restore 先于同 tick sync，
   diff 指纹只写变更，efQuit 前最后落盘）。门测：test_foldpersist 9 +
-  test_tree 9 + test_session 48 + test_loop 11，全量 33 套件；smoke 轮 8.7a/b
+  test_tree 9 + test_session 48 + test_loop 11，全量 41 套件（S41 落地时 33，今 41）；smoke 轮 8.7a/b
   （SGR 鼠标折叠 → 重启 /resume 摘要「❯」免鼠标还原）真字节闭环。
   **已知边界（如实记录）**：① 崩溃窗口——折叠变更后进程若在下一
   OnTick/efQuit 前被杀则该次变更丢失（diff-sync 固有取舍）；② 并发——
