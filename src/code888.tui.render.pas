@@ -51,11 +51,12 @@ type
   private
     FCacheText: array of string;
     FCacheKind: array of TScrollbackKind;
-    FCacheRuns: array of string;
+    FCacheSelHash: array of QWord;     { 选区键哈希：零分配替代 RunsKey 字符串 }
     FCacheCount: Integer;
     FRow0: Int64;
     FFlowBlock: Integer;               { 行流缓存对应块；-1 无效 }
     FFlow: TBlockRenderLineArray;
+    FColMap: array of Integer;         { WriteRow 列映射复用池：按需扩容、行间复用 }
     { 刀 55：半块像素解码缓存（单槽按块索引；ipHalfBlock 协议时
       每帧行循环命中同一图片块不重复解码） }
     FHalfBlock: Integer;               { 已解码块索引；-1 无效 }
@@ -200,15 +201,21 @@ begin
   end;
 end;
 
-{ 选区区间键（缓存比较；区间变化必须重写该行） }
-function RunsKey(const AView: TScrollbackViewLine): string;
+{ 选区区间哈希（FNV-1a 64，无堆分配；缓存比较用，区间/数量变化必重写） }
+function SelRunsHash(const ARuns: array of TScrollbackSelRun): QWord; inline;
 var
   I: Integer;
 begin
-  Result := '';
-  for I := 0 to System.Length(AView.SelRuns) - 1 do
-    Result := Result + IntToStr(AView.SelRuns[I].ColFrom) + ',' +
-      IntToStr(AView.SelRuns[I].ColTo) + ';';
+  Result := QWord(1469598103934665603);
+  for I := 0 to System.Length(ARuns) - 1 do
+  begin
+    Result := Result xor QWord(ARuns[I].ColFrom + 146959);
+    Result := Result * QWord(1099511628211);
+    Result := Result xor QWord(ARuns[I].ColTo + 131071);
+    Result := Result * QWord(1099511628211);
+  end;
+  Result := Result xor QWord(System.Length(ARuns));
+  Result := Result * QWord(1099511628211);
 end;
 
 { 行内列数（宽字符感知；选区区间转字节切片用） }
@@ -383,7 +390,7 @@ begin
   begin
     SetLength(FCacheText, LCount);
     SetLength(FCacheKind, LCount);
-    SetLength(FCacheRuns, LCount);
+    SetLength(FCacheSelHash, LCount);
   end;
   { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）}
   LInFence := False;
@@ -486,11 +493,11 @@ begin
     if LCurrHalf then
       LSame := (ARow0 = FRow0) and (I < FCacheCount) and
         (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
-        (FCacheRuns[I] = RunsKey(LView[I]))
+        (FCacheSelHash[I] = SelRunsHash(LView[I].SelRuns))
     else
       LSame := (ARow0 = FRow0) and (I < FCacheCount) and
         (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
-        (FCacheRuns[I] = RunsKey(LView[I])) and
+        (FCacheSelHash[I] = SelRunsHash(LView[I].SelRuns)) and
         RowTextEquals(ABuf, LDstRow, LView[I].Text);
     if not LSame then
     begin
@@ -506,8 +513,8 @@ begin
         FCacheText[I] := LView[I].Text;
       if I < System.Length(FCacheKind) then
         FCacheKind[I] := LKind;
-      if I < System.Length(FCacheRuns) then
-        FCacheRuns[I] := RunsKey(LView[I]);
+      if I < System.Length(FCacheSelHash) then
+        FCacheSelHash[I] := SelRunsHash(LView[I].SelRuns);
     end;
   end;
   { 视口变矮：清掉多出的旧槽位行 }
@@ -573,7 +580,7 @@ begin
   FCacheCount := LCount;
 end;
 
-{ 基础样式段写入：有 token 流时按 token 分色（选区反色优先于语法色，UX §5）—零拷贝：视图切片+预计算列映射，避免 Copy+重复 ColumnCountOf O(n²) }
+{ 基础样式段写入：有 token 流时按 token 分色（选区反色优先于语法色，UX §5）—零拷贝：视图切片+预计算列映射，避免 Copy+重复 ColumnCountOf O(n²)；FColMap 行间复用零额外分配 }
 procedure TScrollbackRenderer.WriteRow(ABuf: TBuffer; ARow: Integer;
   const AView: TScrollbackViewLine; const ABase: TStyle;
   const ASyntax: array of TColor);
@@ -586,13 +593,12 @@ var
   LText: AnsiString;
   LLen, LPos, LWidth: Integer;
   LGR: TGraphemeResult;
-  LByteToCol: array of Integer;
   LTokByteFrom, LTokByteLen, LSegEndByte: Integer;
   function ByteToCol(AB: Integer): Integer; inline;
   begin
     if AB <= 0 then Exit(0);
     if AB >= LLen then Exit(LEnd);
-    Result := LByteToCol[AB];
+    Result := FColMap[AB];
   end;
   function ColToByte(AC: Integer): Integer; inline;
   var
@@ -604,16 +610,17 @@ var
     while Lo < Hi do
     begin
       Mid := (Lo + Hi + 1) div 2;
-      if LByteToCol[Mid] <= AC then Lo := Mid else Hi := Mid - 1;
+      if FColMap[Mid] <= AC then Lo := Mid else Hi := Mid - 1;
     end;
     Result := Lo;
   end;
 begin
   LText := AView.Text;
   LLen := System.Length(LText);
-  SetLength(LByteToCol, LLen + 1);
+  if System.Length(FColMap) < LLen + 1 then
+    SetLength(FColMap, LLen + 1);
   LPos := 0; LWidth := 0;
-  if LLen >= 0 then LByteToCol[0] := 0;
+  if LLen >= 0 then FColMap[0] := 0;
   while LPos < LLen do
   begin
     LGR := GraphemeNext(PByte(LText) + LPos, LLen - LPos);
@@ -621,7 +628,7 @@ begin
     if LGR.Width < 0 then LGR.Width := 0;
     for I := 1 to LGR.ByteLen do
       if LPos + I <= LLen then
-        LByteToCol[LPos + I] := LWidth + LGR.Width;
+        FColMap[LPos + I] := LWidth + LGR.Width;
     Inc(LPos, LGR.ByteLen);
     Inc(LWidth, LGR.Width);
   end;

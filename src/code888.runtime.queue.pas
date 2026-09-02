@@ -15,6 +15,9 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  nextpas.core.collections.hashmap.swiss.str,
   code888.protocol;
 
 type
@@ -28,14 +31,18 @@ type
 
   TQueuedItems = array of TQueuedInput;
 
-  { admit→promote 双阶段输入队列容器（值语义条目；FIFO；零 IO 零线程） }
+  { admit→promote 双阶段输入队列容器（值语义条目；FIFO；零 IO 零线程）
+    环形缓冲：Enqueue/DequeueHead 均摊 O(1)，无逐元素 shift；Grow 时批量搬运 }
   TInputQueue = class
   private
     FItems: array of TQueuedInput;
+    FHead: Integer;
+    FCount: Integer;
+    procedure Grow;
   public
     function Count: Integer;
     procedure Enqueue(const AItem: TQueuedInput);
-    { 队首 shift 取出（赋值式——托管字段引用计数安全）；空=False }
+    { 队首取出（环形 head 移动，无 O(n) 拷贝）；空=False }
     function DequeueHead(out AItem: TQueuedInput): Boolean;
     { 幂等清空（重复 restore 不叠加由调用方配合 Rebuild 使用） }
     procedure Clear;
@@ -52,102 +59,162 @@ implementation
 
 function TInputQueue.Count: Integer;
 begin
-  Result := Length(FItems);
+  Result := FCount;
+end;
+
+procedure TInputQueue.Grow;
+var
+  OldCap, NewCap, I: Integer;
+  NewItems: array of TQueuedInput;
+begin
+  OldCap := Length(FItems);
+  NewCap := OldCap * 2;
+  if NewCap < 4 then
+    NewCap := 4;
+  if NewCap < FCount + 1 then
+    NewCap := FCount + 1;
+  SetLength(NewItems, NewCap);
+  if (FCount > 0) and (OldCap > 0) then
+    for I := 0 to FCount - 1 do
+      NewItems[I] := FItems[(FHead + I) mod OldCap];
+  // 旧数组释放时自动 Finalize 重复引用；新数组持有唯一拷贝
+  FItems := NewItems;
+  FHead := 0;
 end;
 
 procedure TInputQueue.Enqueue(const AItem: TQueuedInput);
 var
-  N: Integer;
+  Tail: Integer;
 begin
-  N := Length(FItems);
-  SetLength(FItems, N + 1);
-  FItems[N] := AItem;
+  if FCount = Length(FItems) then
+    Grow;
+  Tail := (FHead + FCount) mod Length(FItems);
+  FItems[Tail] := AItem;
+  Inc(FCount);
 end;
 
 function TInputQueue.DequeueHead(out AItem: TQueuedInput): Boolean;
-var
-  N, I: Integer;
 begin
   AItem := Default(TQueuedInput);
-  N := Length(FItems);
-  if N = 0 then
+  if FCount = 0 then
     Exit(False);
-  AItem := FItems[0];
-  { 队首 shift（赋值式——托管字段引用计数安全） }
-  for I := 0 to N - 2 do
-    FItems[I] := FItems[I + 1];
-  SetLength(FItems, N - 1);
+  AItem := FItems[FHead];
+  FItems[FHead] := Default(TQueuedInput);
+  if Length(FItems) > 0 then
+    FHead := (FHead + 1) mod Length(FItems)
+  else
+    FHead := 0;
+  Dec(FCount);
+  if FCount = 0 then
+    FHead := 0;
   Result := True;
 end;
 
 procedure TInputQueue.Clear;
+var
+  I: Integer;
 begin
+  if FCount > 0 then
+  begin
+    for I := 0 to FCount - 1 do
+      FItems[(FHead + I) mod Length(FItems)] := Default(TQueuedInput);
+  end;
+  FCount := 0;
+  FHead := 0;
   SetLength(FItems, 0);
 end;
 
 function RebuildQueuedInputs(const AEvents: array of TEvent): TQueuedItems;
 var
-  I, P: Integer;
+  I: Integer;
   Doc: IJsonDocument;
-  Root: TJsonValue;
+  Root, IdVal, MsgVal: TJsonValue;
   Id: string;
   Err: string;
-  Promoted: array of string;
-  Found: Boolean;
   Item: TQueuedInput;
+  PromotedSet: specialize TSwissTableStr<Byte>;
+  WriteIdx: Integer;
+  Cap: Integer;
 begin
-  SetLength(Result, 0);
-  SetLength(Promoted, 0);
-  { 第一遍：收集已 promote 的 queue_id（恢复去重） }
-  for I := 0 to High(AEvents) do
-  begin
-    if AEvents[I].Kind <> EK_USER_MESSAGE_PROMOTED then
-      Continue;
-    if TryJsonParse(string(AEvents[I].Payload), Doc) and Assigned(Doc) then
+  // 预分配结果容量避免逐次 SetLength 重分配
+  Cap := Length(AEvents);
+  if Cap > 0 then
+    SetLength(Result, Cap)
+  else
+    SetLength(Result, 0);
+  WriteIdx := 0;
+  PromotedSet := specialize TSwissTableStr<Byte>.Create(Cap + 16);
+  try
+    { 第一遍：收集已 promote 的 queue_id——哈希 O(1) 去重 }
+    for I := 0 to High(AEvents) do
     begin
-      Root := Doc.Root;
-      if Root.ObjectHas('id') then
-      begin
-        P := Length(Promoted);
-        SetLength(Promoted, P + 1);
-        Promoted[P] := Root.ObjectGet('id').AsStr.ToString;
-      end;
-    end;
-  end;
-  { 第二遍：queued 中未被 promote 的按事件序重建 }
-  for I := 0 to High(AEvents) do
-  begin
-    if AEvents[I].Kind <> EK_USER_MESSAGE_QUEUED then
-      Continue;
-    if not (TryJsonParse(string(AEvents[I].Payload), Doc) and Assigned(Doc)) then
-      Continue;
-    Root := Doc.Root;
-    Id := Root.ObjectGet('id').AsStr.ToString;
-    Found := False;
-    for P := 0 to High(Promoted) do
-      if Promoted[P] = Id then
-      begin
-        Found := True;
-        Break;
-      end;
-    if Found then
-      Continue;
-    Item := Default(TQueuedInput);
-    Item.QueueId := Id;
-    if Root.ObjectHas('msg') then
-    begin
-      { message 通道：从事件 payload 重建完整 Message }
-      if TryMessageFromJSON(Root.ObjectGet('msg').AsStr.ToString, Item.Msg, Err) then
-        Item.IsMessage := True
-      else
+      if AEvents[I].Kind <> EK_USER_MESSAGE_PROMOTED then
         Continue;
-    end
-    else
-      Item.Text := Root.ObjectGet('text').AsStr.ToString;
-    P := Length(Result);
-    SetLength(Result, P + 1);
-    Result[P] := Item;
+      if not TryJsonParse(string(AEvents[I].Payload), Doc) or (Doc = nil) or Doc.HasError then
+        Continue;
+      Root := Doc.Root;
+      if not Root.IsObject then
+        Continue;
+      IdVal := Root.ObjectGet('id');
+      if not IdVal.IsValid or (IdVal.Kind <> jnkString) then
+        Continue;
+      Id := IdVal.AsStr.ToString;
+      PromotedSet.Put(Id, 0);
+    end;
+    { 第二遍：queued 中未被 promote 的按事件序重建——单次 TryJsonParse/事件，哈希判重 }
+    for I := 0 to High(AEvents) do
+    begin
+      if AEvents[I].Kind <> EK_USER_MESSAGE_QUEUED then
+        Continue;
+      if not TryJsonParse(string(AEvents[I].Payload), Doc) or (Doc = nil) or Doc.HasError then
+        Continue;
+      Root := Doc.Root;
+      if not Root.IsObject then
+        Continue;
+      IdVal := Root.ObjectGet('id');
+      if not IdVal.IsValid or (IdVal.Kind <> jnkString) then
+        Continue;
+      Id := IdVal.AsStr.ToString;
+      if PromotedSet.ContainsKey(Id) then
+        Continue;
+      Item := Default(TQueuedInput);
+      Item.QueueId := Id;
+      if Root.ObjectHas('msg') then
+      begin
+        MsgVal := Root.ObjectGet('msg');
+        if MsgVal.Kind = jnkString then
+        begin
+          if TryMessageFromJSON(MsgVal.AsStr.ToString, Item.Msg, Err) then
+            Item.IsMessage := True
+          else
+            Continue;
+        end
+        else if MsgVal.IsObject then
+        begin
+          // 兼容 RawJson 存储：对象直接 stringify 后解析（单次拷贝）
+          if TryMessageFromJSON(JsonStringify(MsgVal), Item.Msg, Err) then
+            Item.IsMessage := True
+          else
+            Continue;
+        end
+        else
+          Continue;
+      end
+      else
+      begin
+        IdVal := Root.ObjectGet('text');
+        if IdVal.IsValid and (IdVal.Kind = jnkString) then
+          Item.Text := IdVal.AsStr.ToString
+        else
+          Item.Text := '';
+      end;
+      Result[WriteIdx] := Item;
+      Inc(WriteIdx);
+    end;
+  finally
+    PromotedSet.Free;
   end;
+  SetLength(Result, WriteIdx);
 end;
 
 end.

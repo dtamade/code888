@@ -680,7 +680,7 @@ begin
   WriteFileText(P, 'permission.profile = "workspace"' + #10, PermDefault);
   { config workspace + override read-only（拒绝确认）→ 记录面 read-only }
   Cfg := TConfig.Create(P);
-  Br := TRuntimeBridge.Create(Home, '/ws/override', Cfg, ppReadOnly);
+  Br := TRuntimeBridge.Create(Home, '/ws/override', Cfg, PermissionProfileToStr(ppReadOnly));
   try
     Br.ResumeSession('ov1');
     CheckTrue(Br.PollSnapshot(Snap), 'override session snapshot');

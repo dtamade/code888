@@ -77,7 +77,52 @@ type
 
   { worktree lifecycle 实现：对接 IGitWorktreeExt
     S17：实现 IWorktreeLifecycle（核心三件套）+ IWorktreeRegistry（管理面）
-    S30：+ IWorktreeLifecycleExt（能力扩展） }
+    S30：+ IWorktreeLifecycleExt（能力扩展）
+    重构（SRP）：Registry / Ext 逻辑下沉至受托实现，Lifecycle 仅保留核心三件套 + 共享基础设施 }
+  TWorktreeLifecycle = class; // forward
+
+  TWorktreeRegistryImpl = class(TInterfacedObject, IWorktreeRegistry)
+  private
+    FOwner: TWorktreeLifecycle;
+  public
+    constructor Create(AOwner: TWorktreeLifecycle);
+    function ListWorktrees: TWorktreeEntryArray;
+    function FindWorktree(const AId: string; out AEntry: TWorktreeEntry): Boolean;
+    function CollectGarbage(AMaxAgeMs: UInt64;
+      AKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+    function CollectGarbageEx(ADefaultMaxAgeMs: UInt64;
+      const AMaxAgeByKind: TKindMaxAgeArray;
+      ASkipKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+    function MaybeAutoGc(AMaxAgeMs: UInt64; AThrottleMs: UInt64;
+      AKinds: array of TWorktreeKind;
+      out ACollected: TWorktreeEntryArray): Boolean;
+    function RefreshOnBoot(out AResult: TRefreshResult): Boolean;
+  end;
+
+  TWorktreeExtImpl = class(TInterfacedObject, IWorktreeLifecycleExt)
+  private
+    FOwner: TWorktreeLifecycle;
+  public
+    constructor Create(AOwner: TWorktreeLifecycle);
+    procedure SetCancelToken(const AToken: IAsyncCancellationToken);
+    function CreateSubagentWorktree(const AName, ARef, AMaterializer: string;
+      out AId, APath, ABaseRef: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function AdoptOrphan(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function SnapshotWorktree(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function RehydrateFromSnapshot(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
+    function IsEnospcError(const AMsg: string): Boolean;
+    function DiskFreeBytes(const APath: string): Int64;
+    function PruneStaleGitWorktrees: Integer;
+    function GetActiveName: string;
+    function GetActivePath: string;
+  end;
+
   TWorktreeLifecycle = class(TInterfacedObject,
     IWorktreeLifecycle, IWorktreeRegistry, IWorktreeLifecycleExt)
   private
@@ -91,28 +136,17 @@ type
     FActiveBaseRef: string;
     FStore: TWorktreeStore;
     FCancelToken: IAsyncCancellationToken;
-
-    { S1 安全：确保路径在托管目录内（防路径遍历/symlink 逃逸） }
+    FRegImpl: IWorktreeRegistry;
+    FExtImpl: IWorktreeLifecycleExt;
     function EnsureManagedBase: string;
     function IsPathInManagedBase(const APath: string): Boolean;
-
-    { S2 跨进程锁：获取/释放 .code888/worktrees/.lock }
     function AcquireLock(out ALockFile: IFile): Boolean;
-
-    { S7 CancelToken：检查取消并返回失败 }
     function CheckCancelled(const AOp: string;
       out AFailed: TWorktreeOpFailed): Boolean;
-    { S7 post-cancel：清理半成品并校验状态一致性 }
     procedure CleanupAfterCancel(const AId, APath: string);
-
-    { S3 结构化错误构造 helpers }
     function MakeFailed(const AOp, AError: string;
       ARecovery: TWorktreeRecovery = recNone): TWorktreeOpFailed;
-
-    { S6 碰撞解析：name→name-2→...→name-<uuid8> }
     function ResolveName(const AName: string): string;
-
-    { materializer 策略 }
     function MaterializeLinked(const AName, ARef: string;
       out APath, ABaseRef: string;
       out AFailed: TWorktreeOpFailed): Boolean;
@@ -122,8 +156,6 @@ type
     function MaterializeCow(const AName, ARef: string;
       out APath, ABaseRef: string;
       out AFailed: TWorktreeOpFailed): Boolean;
-
-    { S5 Remove 降级 }
     function RemoveWithLibgit2(const AId: string): Boolean;
     function RemoveWithForceRm(const APath: string): Boolean;
     function RemoveWithGitForce(const AId: string): Boolean;
@@ -137,101 +169,35 @@ type
       out AFailed: TWorktreeOpFailed): Boolean;
     function Apply(AMode: TApplyMode;
       out AFailed: TWorktreeOpFailed): Boolean;
-
-    { S7 CancelToken：注入取消令牌（nil = 不可取消） }
     procedure SetCancelToken(const AToken: IAsyncCancellationToken);
-
-    { S13 池化：子代理 worktree（不设为主 active，独立隔离）
-      对照 grok WorktreeKind::Subagent（带 TTL，独立隔离）
-      超越：主 active 机制保留，子代理 worktree 并行存在，GC 按 kind 过期 }
     function CreateSubagentWorktree(const AName, ARef, AMaterializer: string;
       out AId, APath, ABaseRef: string;
       out AFailed: TWorktreeOpFailed): Boolean;
-
-    { S13 池化：列出所有已注册 worktree（含主+子代理） }
     function ListWorktrees: TWorktreeEntryArray;
-
-    { S13 池化：查询 worktree 是否已注册 }
     function FindWorktree(const AId: string; out AEntry: TWorktreeEntry): Boolean;
-
-    { S9 GC：回收过期 worktree（按 last_accessed + kind 过滤）
-      返回被回收的条目列表；ACollected paths 可用于后续清理
-      对照 grok gc_worktrees_mgmt + auto_gc }
     function CollectGarbage(AMaxAgeMs: UInt64;
       AKinds: array of TWorktreeKind;
       out ACollected: TWorktreeEntryArray): Boolean;
-
-    { S16 per-kind TTL：按 kind 独立 max age 过期
-      对照 grok gc_worktrees + max_age_by_kind + skip_kinds
-      effective_max_age：skipKinds > maxAgeByKind[kind] > ADefaultMaxAgeMs
-      NeverExpire=True 的 kind 永不回收（如 wkManual）
-      @param ADefaultMaxAgeMs 默认 max age（kind 未在 maxAgeByKind 中）
-      @param AMaxAgeByKind 每 kind 独立 max age
-      @param ASkipKinds 跳过的 kind（优先级最高）
-      @param ACollected 返回回收的条目 }
     function CollectGarbageEx(ADefaultMaxAgeMs: UInt64;
       const AMaxAgeByKind: TKindMaxAgeArray;
       ASkipKinds: array of TWorktreeKind;
       out ACollected: TWorktreeEntryArray): Boolean;
-
-    { S15 auto_gc + 双 throttle：检查 stamp，到期跑 GC + stamp
-      对照 grok maybe_auto_gc + META_LAST_AUTO_GC_AT
-      超越：GC/rebuild 独立 stamp；GC Err 不 stamp；Ok 即使 remove_failed>0 也 stamp
-      @param AMaxAgeMs worktree 过期年龄
-      @param AThrottleMs GC 节流间隔（0 = 总是触发）
-      @param AKinds 过滤 kind（空 = 所有）
-      @param ACollected 返回回收的条目
-      @return True = 执行了 GC（无论是否回收）；False = 未到期或锁失败 }
     function MaybeAutoGc(AMaxAgeMs: UInt64; AThrottleMs: UInt64;
       AKinds: array of TWorktreeKind;
       out ACollected: TWorktreeEntryArray): Boolean;
-
-    { S18 启动对账：注册表 ↔ 磁盘 ↔ git worktree 三方对账
-      对照 grok rebuild_worktree_db + opencode refreshAfterBoot
-      1. 扫注册表，删 stale（磁盘无的条目）
-      2. 扫磁盘 orphan（注册表无的目录），报告但不删（S21 adopt）
-      3. git worktree prune 清理悬空元数据（S19 增强）
-      @param AResult 对账报告 }
     function RefreshOnBoot(out AResult: TRefreshResult): Boolean;
-
-    { S21 池化 adopt：把 orphan worktree 注册到 store
-      对照 grok adopt_orphaned_worktree
-      orphan = 磁盘有但注册表无（RefreshOnBoot 报告的 OrphanEntries）
-      adopt 后 WtKind=wkUnknown，CreatorPid=0 }
     function AdoptOrphan(const AId: string;
       out AFailed: TWorktreeOpFailed): Boolean;
-
-    { S22 Snapshot：序列化 worktree 状态到 .code888/snapshots/<id>.json
-      对照 grok snapshot_worktree
-      含 TWorktreeEntry + worktree HEAD ref + 时间戳 }
     function SnapshotWorktree(const AId: string;
       out AFailed: TWorktreeOpFailed): Boolean;
-    { S22 Rehydrate：从 snapshot 恢复 worktree 注册
-      对照 grok rehydrate_from_snapshot
-      校验 HEAD ref 一致后 Upsert 到 store }
     function RehydrateFromSnapshot(const AId: string;
       out AFailed: TWorktreeOpFailed): Boolean;
-
-    { S20 ENOSPC：检测磁盘空间不足错误
-      对照 grok ENOSPC 处理（GC 后重试） }
     function IsEnospcError(const AMsg: string): Boolean;
-    { S20 ENOSPC：检查目标目录所在磁盘可用空间（字节）
-      @return 可用字节（-1 = 无法检测） }
     function DiskFreeBytes(const APath: string): Int64;
-
-    { S24 三方合并执行：逐文件 git merge-file --diff3
-      @param AFiles \n 分隔的文件相对路径列表
-      @param ABaseRef base ref（三方合并的 base）
-      @param AWtPath worktree 绝对路径（ours 所在）
-      @param AFailed 冲突时填 Conflicts + recResolveConflicts
-      @return True=干净合并 / False=有冲突或错误 }
     function DoThreeWayMerge(const AFiles, ABaseRef, AWtPath: string;
       out AFailed: TWorktreeOpFailed): Boolean;
-
-    { S30 接口面：property 通过 GetXxx 暴露给 IWorktreeLifecycleExt }
     function GetActiveName: string;
     function GetActivePath: string;
-    { S19 接口面扩展：PruneStaleGitWorktrees 升 public }
     function PruneStaleGitWorktrees: Integer;
     property ActiveName: string read FActiveName;
     property ActivePath: string read FActivePath;
@@ -268,18 +234,649 @@ begin
   except
     FWtExt := nil;
   end;
+  FRegImpl := TWorktreeRegistryImpl.Create(Self);
+  FExtImpl := TWorktreeExtImpl.Create(Self);
 end;
 
 destructor TWorktreeLifecycle.Destroy;
 begin
+  FRegImpl := nil;
+  FExtImpl := nil;
   FStore.Free;
   inherited Destroy;
+end;
+
+{ ── 受托实现 ─────────────────────────────────────────────────────────── }
+
+constructor TWorktreeRegistryImpl.Create(AOwner: TWorktreeLifecycle);
+begin
+  inherited Create;
+  FOwner := AOwner;
+end;
+
+constructor TWorktreeExtImpl.Create(AOwner: TWorktreeLifecycle);
+begin
+  inherited Create;
+  FOwner := AOwner;
 end;
 
 { S7 CancelToken：注入取消令牌 }
 procedure TWorktreeLifecycle.SetCancelToken(const AToken: IAsyncCancellationToken);
 begin
   FCancelToken := AToken;
+end;
+
+{ ── TWorktreeRegistryImpl（GC/查询/对账）─────────────────────────────── }
+
+function TWorktreeRegistryImpl.ListWorktrees: TWorktreeEntryArray;
+begin
+  if (FOwner <> nil) and (FOwner.FStore <> nil) then
+    Result := FOwner.FStore.List
+  else
+    SetLength(Result, 0);
+end;
+
+function TWorktreeRegistryImpl.FindWorktree(const AId: string;
+  out AEntry: TWorktreeEntry): Boolean;
+begin
+  if (FOwner <> nil) and (FOwner.FStore <> nil) then
+    Result := FOwner.FStore.Find(AId, AEntry)
+  else
+  begin
+    AEntry := Default(TWorktreeEntry);
+    Result := False;
+  end;
+end;
+
+function TWorktreeRegistryImpl.CollectGarbage(AMaxAgeMs: UInt64;
+  AKinds: array of TWorktreeKind;
+  out ACollected: TWorktreeEntryArray): Boolean;
+var
+  All, Expired: TWorktreeEntryArray;
+  Failed: TWorktreeOpFailed;
+  Cwds: TStringArray;
+  ScanOk: Boolean;
+  I, J, K: Integer;
+  LockFile: IFile;
+  Now64: UInt64;
+  KindMatch: Boolean;
+  Guarded: Boolean;
+begin
+  Result := False;
+  SetLength(ACollected, 0);
+  if (FOwner = nil) or (FOwner.FStore = nil) then Exit;
+  FOwner.FStore.LogEvent('INFO', 'GC_START', '',
+    'maxAge=' + nextpas.core.text.IntToStr(Int64(AMaxAgeMs)) +
+    ' kinds=' + IntToStr(Length(AKinds)));
+  if not FOwner.AcquireLock(LockFile) then
+  begin
+    FOwner.FStore.LogEvent('ERROR', 'GC_ERROR', '', 'failed to acquire lock');
+    Exit;
+  end;
+  try
+    All := FOwner.FStore.List;
+    Now64 := GetTickCount64;
+    SetLength(Expired, Length(All));
+    K := 0;
+    for I := 0 to High(All) do
+    begin
+      KindMatch := Length(AKinds) = 0;
+      for J := 0 to High(AKinds) do
+        if All[I].WtKind = AKinds[J] then begin KindMatch := True; Break; end;
+      if KindMatch and ((Now64 - All[I].LastAccessedAt) > AMaxAgeMs) then
+      begin Expired[K] := All[I]; Inc(K); end;
+    end;
+    SetLength(Expired, K);
+    ScanOk := ScanProcCwds(Cwds);
+    J := 0;
+    for I := 0 to High(Expired) do
+    begin
+      Guarded := False;
+      if Expired[I].CreatorPid > 0 then
+        if IsProcessAlive(Expired[I].CreatorPid) then Guarded := True;
+      if not Guarded then
+      begin
+        if ScanOk and IsWorktreePathInCwds(Cwds, Expired[I].Path) then Guarded := True;
+        if not ScanOk then Guarded := True;
+      end;
+      if not Guarded then begin Expired[J] := Expired[I]; Inc(J); end;
+    end;
+    SetLength(Expired, J);
+    SetLength(ACollected, Length(Expired));
+    J := 0;
+    for I := 0 to High(Expired) do
+      if FOwner.RemoveWorktree(Expired[I].Id, Failed) then
+      begin ACollected[J] := Expired[I]; Inc(J); end;
+    SetLength(ACollected, J);
+    Result := True;
+    FOwner.FStore.LogEvent('INFO', 'GC_OK', '',
+      'expired=' + IntToStr(Length(Expired)) +
+      ' collected=' + IntToStr(Length(ACollected)));
+  finally
+    LockFile := nil;
+  end;
+end;
+
+function TWorktreeRegistryImpl.CollectGarbageEx(ADefaultMaxAgeMs: UInt64;
+  const AMaxAgeByKind: TKindMaxAgeArray;
+  ASkipKinds: array of TWorktreeKind;
+  out ACollected: TWorktreeEntryArray): Boolean;
+var
+  All, Expired: TWorktreeEntryArray;
+  Failed: TWorktreeOpFailed;
+  I, J, K: Integer;
+  LockFile: IFile;
+  Now64: UInt64;
+  EffectiveAge: UInt64;
+  NeverExpire, Skip, Guarded: Boolean;
+  Cwds: TStringArray;
+  ScanOk: Boolean;
+begin
+  Result := False;
+  SetLength(ACollected, 0);
+  if (FOwner = nil) or (FOwner.FStore = nil) then Exit;
+  if not FOwner.AcquireLock(LockFile) then Exit;
+  try
+    All := FOwner.FStore.List;
+    Now64 := GetTickCount64;
+    SetLength(Expired, Length(All));
+    K := 0;
+    for I := 0 to High(All) do
+    begin
+      Skip := False;
+      for J := 0 to High(ASkipKinds) do
+        if All[I].WtKind = ASkipKinds[J] then begin Skip := True; Break; end;
+      if Skip then Continue;
+      NeverExpire := False;
+      EffectiveAge := ADefaultMaxAgeMs;
+      for J := 0 to High(AMaxAgeByKind) do
+        if AMaxAgeByKind[J].Kind = All[I].WtKind then
+        begin
+          if AMaxAgeByKind[J].NeverExpire then NeverExpire := True
+          else EffectiveAge := AMaxAgeByKind[J].MaxAgeMs;
+          Break;
+        end;
+      if NeverExpire then Continue;
+      if (Now64 - All[I].LastAccessedAt) > EffectiveAge then
+      begin Expired[K] := All[I]; Inc(K); end;
+    end;
+    SetLength(Expired, K);
+    ScanOk := ScanProcCwds(Cwds);
+    J := 0;
+    for I := 0 to High(Expired) do
+    begin
+      Guarded := False;
+      if Expired[I].CreatorPid > 0 then
+        if IsProcessAlive(Expired[I].CreatorPid) then Guarded := True;
+      if not Guarded then
+      begin
+        if ScanOk and IsWorktreePathInCwds(Cwds, Expired[I].Path) then Guarded := True;
+        if not ScanOk then Guarded := True;
+      end;
+      if not Guarded then begin Expired[J] := Expired[I]; Inc(J); end;
+    end;
+    SetLength(Expired, J);
+    SetLength(ACollected, Length(Expired));
+    J := 0;
+    for I := 0 to High(Expired) do
+      if FOwner.RemoveWorktree(Expired[I].Id, Failed) then
+      begin ACollected[J] := Expired[I]; Inc(J); end;
+    SetLength(ACollected, J);
+    Result := True;
+  finally
+    LockFile := nil;
+  end;
+end;
+
+function TWorktreeRegistryImpl.MaybeAutoGc(AMaxAgeMs: UInt64; AThrottleMs: UInt64;
+  AKinds: array of TWorktreeKind;
+  out ACollected: TWorktreeEntryArray): Boolean;
+var
+  LastStr: string;
+  Last64, Now64: UInt64;
+begin
+  Result := False;
+  SetLength(ACollected, 0);
+  if (FOwner = nil) or (FOwner.FStore = nil) then Exit;
+  Now64 := GetTickCount64;
+  if AThrottleMs > 0 then
+  begin
+    LastStr := FOwner.FStore.GetMeta('last_auto_gc_at');
+    if Length(LastStr) > 0 then
+    begin
+      Last64 := UInt64(StrToInt64Def(LastStr, -1));
+      if (Last64 <> UInt64(-1)) and (Last64 <= Now64) and
+         ((Now64 - Last64) < AThrottleMs) then Exit;
+    end;
+  end;
+  if not CollectGarbage(AMaxAgeMs, AKinds, ACollected) then Exit;
+  FOwner.FStore.SetMeta('last_auto_gc_at', nextpas.core.text.IntToStr(Int64(Now64)));
+  FOwner.FStore.LogEvent('INFO', 'AUTO_GC', '',
+    'collected=' + IntToStr(Length(ACollected)) + ' throttle_ms=' + nextpas.core.text.IntToStr(Int64(AThrottleMs)));
+  Result := True;
+end;
+
+function TWorktreeRegistryImpl.RefreshOnBoot(out AResult: TRefreshResult): Boolean;
+var
+  Registered, Kept: TWorktreeEntryArray;
+  Orphans: TWorktreeEntryArray;
+  I, J, K: Integer;
+  LockFile: IFile;
+  WtPath: string;
+begin
+  Result := False;
+  AResult := Default(TRefreshResult);
+  if (FOwner = nil) or (FOwner.FStore = nil) then Exit;
+  FOwner.FStore.LogEvent('INFO', 'REFRESH_START', '', '');
+  if not FOwner.AcquireLock(LockFile) then
+  begin
+    FOwner.FStore.LogEvent('ERROR', 'REFRESH_ERROR', '', 'failed to acquire lock');
+    Exit;
+  end;
+  try
+    Registered := FOwner.FStore.List;
+    AResult.TotalBefore := Length(Registered);
+    SetLength(Kept, Length(Registered));
+    SetLength(AResult.StaleEntries, Length(Registered));
+    J := 0; K := 0;
+    for I := 0 to High(Registered) do
+    begin
+      WtPath := Registered[I].Path;
+      if (WtPath <> '') and DirectoryExists(WtPath) then
+      begin Kept[J] := Registered[I]; Inc(J); end
+      else begin AResult.StaleEntries[K] := Registered[I]; Inc(K); end;
+    end;
+    SetLength(Kept, J);
+    SetLength(AResult.StaleEntries, K);
+    FOwner.FStore.Save(Kept);
+    FOwner.FStore.ScanOrphans(Orphans);
+    AResult.OrphanEntries := Orphans;
+    AResult.PrunedGit := FOwner.PruneStaleGitWorktrees;
+    if AResult.PrunedGit < 0 then AResult.PrunedGit := 0;
+    AResult.TotalAfter := J;
+    FOwner.FStore.LogEvent('INFO', 'REFRESH_OK', '',
+      'before=' + IntToStr(AResult.TotalBefore) +
+      ' stale=' + IntToStr(Length(AResult.StaleEntries)) +
+      ' orphan=' + IntToStr(Length(AResult.OrphanEntries)) +
+      ' pruned_git=' + IntToStr(AResult.PrunedGit) +
+      ' after=' + IntToStr(AResult.TotalAfter));
+    Result := True;
+  finally
+    LockFile := nil;
+  end;
+end;
+
+{ ── TWorktreeExtImpl（扩展能力）───────────────────────────────────────── }
+
+procedure TWorktreeExtImpl.SetCancelToken(const AToken: IAsyncCancellationToken);
+begin
+  if FOwner <> nil then FOwner.FCancelToken := AToken;
+end;
+
+function TWorktreeExtImpl.CreateSubagentWorktree(const AName, ARef,
+  AMaterializer: string; out AId, APath, ABaseRef: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  SavedName, SavedPath, SavedBaseRef: string;
+  Entry: TWorktreeEntry;
+begin
+  Result := False;
+  if FOwner = nil then Exit;
+  SavedName := FOwner.FActiveName;
+  SavedPath := FOwner.FActivePath;
+  SavedBaseRef := FOwner.FActiveBaseRef;
+  Result := FOwner.CreateWorktree(AName, ARef, AMaterializer, AId, APath, ABaseRef, AFailed);
+  if not Result then Exit;
+  FOwner.FActiveName := SavedName;
+  FOwner.FActivePath := SavedPath;
+  FOwner.FActiveBaseRef := SavedBaseRef;
+  if FOwner.FStore <> nil then
+  begin
+    Entry.Id := AId;
+    if FOwner.FStore.Find(AId, Entry) then
+    begin
+      Entry.WtKind := wkSubagent;
+      if not FOwner.FStore.Upsert(Entry) then
+        FOwner.FStore.LogEvent('WARN', 'STORE_UPSERT_FAILED', AId, 'subagent kind update');
+    end;
+  end;
+end;
+
+function TWorktreeExtImpl.AdoptOrphan(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  WtPath: string;
+  Entry: TWorktreeEntry;
+  Existing: TWorktreeEntry;
+  LockFile: IFile;
+  BaseRef: string;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if (FOwner = nil) or (FOwner.FStore = nil) then
+  begin
+    AFailed := FOwner.MakeFailed('AdoptOrphan', 'store not available', recNone);
+    Exit;
+  end;
+  if AId = '' then
+  begin
+    AFailed := FOwner.MakeFailed('AdoptOrphan', 'orphan id required', recNone);
+    Exit;
+  end;
+  FOwner.FStore.LogEvent('INFO', 'ADOPT_START', AId, '');
+  WtPath := PathJoin([FOwner.EnsureManagedBase, AId]);
+  if not FOwner.IsPathInManagedBase(WtPath) then
+  begin
+    AFailed := FOwner.MakeFailed('AdoptOrphan',
+      'orphan path escapes managed directory: ' + WtPath, recCheckPermissions);
+    FOwner.FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
+    Exit;
+  end;
+  if not DirectoryExists(WtPath) then
+  begin
+    AFailed := FOwner.MakeFailed('AdoptOrphan', 'orphan directory not found: ' + WtPath, recNone);
+    FOwner.FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
+    Exit;
+  end;
+  if FOwner.FStore.Find(AId, Existing) then
+  begin
+    Result := True;
+    FOwner.FStore.LogEvent('INFO', 'ADOPT_SKIP', AId, 'already registered');
+    Exit;
+  end;
+  if not FOwner.AcquireLock(LockFile) then
+  begin
+    AFailed := FOwner.MakeFailed('AdoptOrphan', 'failed to acquire lock', recRetryWithForce);
+    FOwner.FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
+    Exit;
+  end;
+  try
+    BaseRef := '';
+    try BaseRef := FOwner.FRepo.HeadCommit.OIDString; except BaseRef := ''; end;
+    Entry.Id := AId;
+    Entry.Path := WtPath;
+    Entry.BaseRef := BaseRef;
+    Entry.Materializer := 'linked';
+    Entry.CreatedAt := GetTickCount64;
+    Entry.LastAccessedAt := GetTickCount64;
+    Entry.WtKind := wkUnknown;
+    Entry.CreatorPid := 0;
+    if not FOwner.FStore.Upsert(Entry) then
+    begin
+      AFailed := FOwner.MakeFailed('AdoptOrphan', 'store upsert failed for ' + AId, recRetryWithForce);
+      FOwner.FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
+    Result := True;
+    FOwner.FStore.LogEvent('INFO', 'ADOPT_OK', AId, '');
+  finally
+    LockFile := nil;
+  end;
+end;
+
+function TWorktreeExtImpl.SnapshotWorktree(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  Entry: TWorktreeEntry;
+  SnapDir, SnapPath, HeadRef: string;
+  B: IJsonBuilder;
+  Out: TProcessOutput;
+  LockFile: IFile;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if (FOwner = nil) or (FOwner.FStore = nil) then
+  begin
+    AFailed := FOwner.MakeFailed('SnapshotWorktree', 'store not available', recNone);
+    Exit;
+  end;
+  if AId = '' then
+  begin
+    AFailed := FOwner.MakeFailed('SnapshotWorktree', 'worktree id required', recNone);
+    Exit;
+  end;
+  if not FOwner.FStore.Find(AId, Entry) then
+  begin
+    AFailed := FOwner.MakeFailed('SnapshotWorktree', 'worktree not registered: ' + AId, recNone);
+    Exit;
+  end;
+  FOwner.FStore.LogEvent('INFO', 'SNAPSHOT_START', AId, '');
+  if not FOwner.AcquireLock(LockFile) then
+  begin
+    AFailed := FOwner.MakeFailed('SnapshotWorktree', 'failed to acquire lock', recRetryWithForce);
+    FOwner.FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
+    Exit;
+  end;
+  try
+    HeadRef := '';
+    try
+      Out := RunIn(GitExecutablePath, ['rev-parse', 'HEAD'], Entry.Path);
+      if Out.ExitCode = 0 then HeadRef := TextTrim(Out.Stdout);
+    except
+      on E: Exception do
+        FOwner.FStore.LogEvent('WARN', 'SNAPSHOT_HEAD_REV_PARSE_EX', AId, 'git rev-parse raised: ' + E.Message);
+    end;
+    if HeadRef = '' then
+    begin
+      AFailed := FOwner.MakeFailed('SnapshotWorktree',
+        'cannot resolve worktree HEAD (git rev-parse failed; fail-closed)', recVerifyRef);
+      FOwner.FStore.LogEvent('ERROR', 'SNAPSHOT_NO_HEAD', AId, AFailed.Error);
+      Exit;
+    end;
+    SnapDir := PathJoin([FOwner.FRepoRoot, '.code888', 'snapshots']);
+    if not DirectoryExists(SnapDir) then MkdirAll(SnapDir, PermDirDefault);
+    SnapPath := PathJoin([SnapDir, AId + '.json']);
+    try
+      B := JsonBuilder(256);
+      B.BeginObject;
+      WorktreeEntryToJson(B, Entry);
+      B.Key('head_ref'); B.Str(HeadRef);
+      B.Key('snapshot_at'); B.UInt(GetTickCount64);
+      B.EndObject;
+      WriteFileText(SnapPath, B.ToString, PermDefault);
+      Result := True;
+      FOwner.FStore.LogEvent('INFO', 'SNAPSHOT_OK', AId, 'head=' + HeadRef + ' path=' + SnapPath);
+    except
+      on E: Exception do
+      begin
+        AFailed := FOwner.MakeFailed('SnapshotWorktree', 'snapshot write failed: ' + E.Message, recNone);
+        FOwner.FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
+      end;
+    end;
+  finally
+    LockFile := nil;
+  end;
+end;
+
+function TWorktreeExtImpl.RehydrateFromSnapshot(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  SnapPath, Json, HeadRef, CurrentHead: string;
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+  Entry: TWorktreeEntry;
+  Out: TProcessOutput;
+  LockFile: IFile;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if (FOwner = nil) or (FOwner.FStore = nil) then
+  begin
+    AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'store not available', recNone);
+    Exit;
+  end;
+  if AId = '' then
+  begin
+    AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'worktree id required', recNone);
+    Exit;
+  end;
+  SnapPath := PathJoin([FOwner.FRepoRoot, '.code888', 'snapshots', AId + '.json']);
+  if not Exists(SnapPath) then
+  begin
+    AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'snapshot not found: ' + SnapPath, recNone);
+    Exit;
+  end;
+  FOwner.FStore.LogEvent('INFO', 'REHYDRATE_START', AId, '');
+  try
+    Json := ReadFileText(SnapPath);
+    if not TryJsonParse(Json, Doc) then
+    begin
+      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'snapshot parse failed', recNone);
+      FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
+    Root := Doc.Root;
+    if not Root.IsValid then Exit;
+    if not WorktreeEntryFromJson(Root, Entry) then
+    begin
+      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'snapshot entry parse failed', recNone);
+      FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
+    HeadRef := Root.ObjectGet('head_ref').AsStr.ToString;
+    if not DirectoryExists(Entry.Path) then
+    begin
+      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'worktree dir not found: ' + Entry.Path, recNone);
+      FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
+    if HeadRef <> '' then
+    begin
+      CurrentHead := '';
+      try
+        Out := RunIn(GitExecutablePath, ['rev-parse', 'HEAD'], Entry.Path);
+        if Out.ExitCode = 0 then CurrentHead := TextTrim(Out.Stdout);
+      except
+        on E: Exception do
+          FOwner.FStore.LogEvent('WARN', 'REHYDRATE_HEAD_REV_PARSE_EX', AId, 'git rev-parse raised: ' + E.Message);
+      end;
+      if CurrentHead = '' then
+      begin
+        AFailed := FOwner.MakeFailed('RehydrateFromSnapshot',
+          'cannot resolve current HEAD for verification (snapshot head=' + HeadRef + '; fail-closed)', recVerifyRef);
+        FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_NO_CURRENT_HEAD', AId, AFailed.Error);
+        Exit;
+      end;
+      if CurrentHead <> HeadRef then
+      begin
+        AFailed := FOwner.MakeFailed('RehydrateFromSnapshot',
+          'HEAD mismatch: snapshot=' + HeadRef + ' current=' + CurrentHead, recResolveConflicts);
+        FOwner.FStore.LogEvent('WARN', 'REHYDRATE_HEAD_MISMATCH', AId, AFailed.Error);
+        Exit;
+      end;
+    end
+    else
+    begin
+      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot',
+        'snapshot missing head_ref field (legacy or corrupted; fail-closed)', recNone);
+      FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_NO_SNAPSHOT_HEAD', AId, AFailed.Error);
+      Exit;
+    end;
+    if not FOwner.AcquireLock(LockFile) then
+    begin
+      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'failed to acquire lock', recRetryWithForce);
+      FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+      Exit;
+    end;
+    try
+      if not FOwner.FStore.Upsert(Entry) then
+      begin
+        AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'store upsert failed for ' + AId, recRetryWithForce);
+        FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+        Exit;
+      end;
+      Result := True;
+      FOwner.FStore.LogEvent('INFO', 'REHYDRATE_OK', AId, '');
+    finally
+      LockFile := nil;
+    end;
+  except
+    on E: Exception do
+    begin
+      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'rehydrate failed: ' + E.Message, recNone);
+      FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
+    end;
+  end;
+end;
+
+function TWorktreeExtImpl.IsEnospcError(const AMsg: string): Boolean;
+var
+  Lower: string;
+begin
+  Lower := LowerCase(AMsg);
+  Result := (Pos('no space left on device', Lower) > 0) or
+            (Pos('enospc', Lower) > 0) or
+            (Pos('disk full', Lower) > 0);
+end;
+
+function TWorktreeExtImpl.DiskFreeBytes(const APath: string): Int64;
+var
+  Out: TProcessOutput;
+  Lines: string;
+  P, StartP, Col, FieldStart: Integer;
+  NumStr: string;
+begin
+  Result := -1;
+  try
+    Out := RunIn(DfExecutablePath, ['-B1', APath], FOwner.FRepoRoot);
+    if Out.ExitCode <> 0 then Exit;
+    Lines := Out.Stdout;
+    P := Pos(#10, Lines);
+    if P = 0 then Exit;
+    StartP := P + 1;
+    P := StartP;
+    while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
+    Col := 0;
+    while P <= Length(Lines) do
+    begin
+      Inc(Col);
+      FieldStart := P;
+      while (P <= Length(Lines)) and (Lines[P] <> ' ') and (Lines[P] <> #10) do Inc(P);
+      if Col = 4 then
+      begin
+        NumStr := Copy(Lines, FieldStart, P - FieldStart);
+        Result := StrToInt64Def(NumStr, -1);
+        Exit;
+      end;
+      while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
+      if (P > Length(Lines)) or (Lines[P] = #10) then Exit;
+    end;
+  except
+  end;
+end;
+
+function TWorktreeExtImpl.PruneStaleGitWorktrees: Integer;
+var
+  DryOut, PruneOut: TProcessOutput;
+  S: string;
+  I, Count: Integer;
+begin
+  Result := -1;
+  try
+    DryOut := RunIn(GitExecutablePath, ['worktree', 'prune', '--dry-run', '-v'], FOwner.FRepoRoot);
+    if DryOut.ExitCode <> 0 then Exit;
+    Count := 0;
+    S := DryOut.Stderr;
+    for I := 1 to Length(S) do if S[I] = #10 then Inc(Count);
+    if (Length(S) > 0) and (S[Length(S)] <> #10) then Inc(Count);
+    if Count > 0 then
+    begin
+      PruneOut := RunIn(GitExecutablePath, ['worktree', 'prune'], FOwner.FRepoRoot);
+      if PruneOut.ExitCode <> 0 then Exit;
+    end;
+    Result := Count;
+  except
+  end;
+end;
+
+function TWorktreeExtImpl.GetActiveName: string;
+begin
+  if FOwner <> nil then Result := FOwner.FActiveName else Result := '';
+end;
+
+function TWorktreeExtImpl.GetActivePath: string;
+begin
+  if FOwner <> nil then Result := FOwner.FActivePath else Result := '';
 end;
 
 { S7 CancelToken：检查取消信号
@@ -982,97 +1579,19 @@ begin
 end;
 
 function TWorktreeLifecycle.PruneStaleGitWorktrees: Integer;
-var
-  DryOut, PruneOut: TProcessOutput;
-  S: string;
-  I, Count: Integer;
 begin
-  Result := -1;
-  try
-    { 1. dry-run 列出将被 prune 的 worktree（计数用）
-      git worktree prune --dry-run -v 输出在 stderr（git 习惯）
-      不带 -v 时 git 可能无输出 }
-    DryOut := RunIn(GitExecutablePath,
-      ['worktree', 'prune', '--dry-run', '-v'], FRepoRoot);
-    if DryOut.ExitCode <> 0 then
-      Exit;
-    Count := 0;
-    { git prune -v 输出在 stderr，格式 "删除 worktrees/<name>: ..." }
-    S := DryOut.Stderr;
-    for I := 1 to Length(S) do
-      if S[I] = #10 then
-        Inc(Count);
-    { 末尾无换行但有内容 → +1 }
-    if (Length(S) > 0) and (S[Length(S)] <> #10) then
-      Inc(Count);
-    { 2. 实际 prune }
-    if Count > 0 then
-    begin
-      PruneOut := RunIn(GitExecutablePath,
-        ['worktree', 'prune'], FRepoRoot);
-      if PruneOut.ExitCode <> 0 then
-        Exit;
-    end;
-    Result := Count;
-  except
-    { git CLI 不可用 }
-  end;
+  if FExtImpl <> nil then Result := FExtImpl.PruneStaleGitWorktrees else Result := -1;
 end;
 
 function TWorktreeLifecycle.IsEnospcError(const AMsg: string): Boolean;
-var
-  Lower: string;
 begin
-  { S20 ENOSPC 检测：匹配常见磁盘空间不足错误消息
-    对照 grok ENOSPC 处理 }
-  Lower := LowerCase(AMsg);
-  Result := (Pos('no space left on device', Lower) > 0) or
-            (Pos('enospc', Lower) > 0) or
-            (Pos('disk full', Lower) > 0);
+  if FExtImpl <> nil then Result := FExtImpl.IsEnospcError(AMsg)
+  else Result := False;
 end;
 
 function TWorktreeLifecycle.DiskFreeBytes(const APath: string): Int64;
-var
-  Out: TProcessOutput;
-  Lines: string;
-  P, StartP, Col, FieldStart: Integer;
-  NumStr: string;
 begin
-  Result := -1;
-  try
-    { df -B1 <path> 输出：Filesystem 1B-blocks Used Available Use% Mounted_on
-      第二行第 4 列 = Available }
-    Out := RunIn(DfExecutablePath, ['-B1', APath], FRepoRoot);
-    if Out.ExitCode <> 0 then
-      Exit;
-    Lines := Out.Stdout;
-    { 找第二行 }
-    P := Pos(#10, Lines);
-    if P = 0 then
-      Exit;
-    StartP := P + 1;
-    P := StartP;
-    { 跳过前导空格 }
-    while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
-    Col := 0;
-    while P <= Length(Lines) do
-    begin
-      Inc(Col);
-      FieldStart := P;
-      while (P <= Length(Lines)) and (Lines[P] <> ' ') and (Lines[P] <> #10) do Inc(P);
-      if Col = 4 then
-      begin
-        NumStr := Copy(Lines, FieldStart, P - FieldStart);
-        Result := StrToInt64Def(NumStr, -1);
-        Exit;
-      end;
-      while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
-      if (P > Length(Lines)) or (Lines[P] = #10) then
-        Exit;
-    end;
-  except
-    { df 不可用 }
-  end;
+  if FExtImpl <> nil then Result := FExtImpl.DiskFreeBytes(APath) else Result := -1;
 end;
 
 function TWorktreeLifecycle.DoThreeWayMerge(const AFiles, ABaseRef, AWtPath: string;
@@ -1493,679 +2012,86 @@ end;
 
 function TWorktreeLifecycle.GetActiveName: string;
 begin
-  Result := FActiveName;
+  if FExtImpl <> nil then Result := FExtImpl.GetActiveName else Result := FActiveName;
 end;
 
 function TWorktreeLifecycle.GetActivePath: string;
 begin
-  Result := FActivePath;
+  if FExtImpl <> nil then Result := FExtImpl.GetActivePath else Result := FActivePath;
 end;
 
 function TWorktreeLifecycle.CreateSubagentWorktree(const AName, ARef,
   AMaterializer: string; out AId, APath, ABaseRef: string;
   out AFailed: TWorktreeOpFailed): Boolean;
-var
-  SavedName, SavedPath, SavedBaseRef: string;
-  Entry: TWorktreeEntry;
 begin
-  { S13 池化：子代理 worktree = CreateWorktree 但不抢占主 active + WtKind=wkSubagent
-    对照 grok WorktreeKind::Subagent（独立隔离，带 TTL）
-    超越：主 active 机制保留，子代理 worktree 并行存在，GC 按 kind 过期 }
-  SavedName := FActiveName;
-  SavedPath := FActivePath;
-  SavedBaseRef := FActiveBaseRef;
-  Result := CreateWorktree(AName, ARef, AMaterializer,
-    AId, APath, ABaseRef, AFailed);
-  if not Result then
-    Exit;
-  { 恢复主 active（CreateWorktree 会设主 active，子代理不应抢占） }
-  FActiveName := SavedName;
-  FActivePath := SavedPath;
-  FActiveBaseRef := SavedBaseRef;
-  { 更新 store 条目 WtKind=wkSubagent }
-  if FStore <> nil then
-  begin
-    Entry.Id := AId;
-    if FStore.Find(AId, Entry) then
-    begin
-      Entry.WtKind := wkSubagent;
-      { S26 检查返回值 }
-      if not FStore.Upsert(Entry) then
-        FStore.LogEvent('WARN', 'STORE_UPSERT_FAILED', AId, 'subagent kind update');
-    end;
-  end;
+  if FExtImpl <> nil then Result := FExtImpl.CreateSubagentWorktree(AName, ARef, AMaterializer, AId, APath, ABaseRef, AFailed)
+  else begin Result := False; AFailed := MakeFailed('CreateSubagentWorktree', 'ext not available', recNone); end;
 end;
 
 function TWorktreeLifecycle.ListWorktrees: TWorktreeEntryArray;
 begin
-  { S13 池化：列出所有已注册 worktree（主+子代理） }
-  if FStore <> nil then
-    Result := FStore.List
-  else
-    SetLength(Result, 0);
+  if FRegImpl <> nil then Result := FRegImpl.ListWorktrees
+  else if FStore <> nil then Result := FStore.List else SetLength(Result, 0);
 end;
 
 function TWorktreeLifecycle.FindWorktree(const AId: string;
   out AEntry: TWorktreeEntry): Boolean;
 begin
-  { S13 池化：查询 worktree 是否已注册 }
-  if FStore <> nil then
-    Result := FStore.Find(AId, AEntry)
-  else
-  begin
-    AEntry := Default(TWorktreeEntry);
-    Result := False;
-  end;
+  if FRegImpl <> nil then Result := FRegImpl.FindWorktree(AId, AEntry)
+  else if FStore <> nil then Result := FStore.Find(AId, AEntry)
+  else begin AEntry := Default(TWorktreeEntry); Result := False; end;
 end;
 
 function TWorktreeLifecycle.CollectGarbage(AMaxAgeMs: UInt64;
   AKinds: array of TWorktreeKind;
   out ACollected: TWorktreeEntryArray): Boolean;
-var
-  All, Expired: TWorktreeEntryArray;
-  Failed: TWorktreeOpFailed;
-  Cwds: TStringArray;
-  ScanOk: Boolean;
-  I, J, K: Integer;
-  LockFile: IFile;
-  Now64: UInt64;
-  KindMatch: Boolean;
-  Guarded: Boolean;
 begin
-  Result := False;
-  SetLength(ACollected, 0);
-  FStore.LogEvent('INFO', 'GC_START', '',
-    'maxAge=' + nextpas.core.text.IntToStr(Int64(AMaxAgeMs)) +
-    ' kinds=' + IntToStr(Length(AKinds)));
-  { GC 需要跨进程锁，防止并发删除 }
-  if not AcquireLock(LockFile) then
-  begin
-    FStore.LogEvent('ERROR', 'GC_ERROR', '', 'failed to acquire lock');
-    Exit;
-  end;
-  try
-    All := FStore.List;
-    Now64 := GetTickCount64;
-    { 1. 筛选过期条目（P8：预分配上限 = All 数，填 K 指针，尾部截断，
-      取代逐条 SetLength 的 O(n²) 扩容） }
-    SetLength(Expired, Length(All));
-    K := 0;
-    for I := 0 to High(All) do
-    begin
-      KindMatch := Length(AKinds) = 0;
-      for J := 0 to High(AKinds) do
-        if All[I].WtKind = AKinds[J] then
-        begin
-          KindMatch := True;
-          Break;
-        end;
-      if KindMatch and ((Now64 - All[I].LastAccessedAt) > AMaxAgeMs) then
-      begin
-        Expired[K] := All[I];
-        Inc(K);
-      end;
-    end;
-    SetLength(Expired, K);
-    { 2. liveness guard：跳过创建进程仍存活的条目（对照 grok is_guarded）
-      fail-closed：探活失败视为 guarded（保守，不误删）。
-      每批只扫一次 /proc（ScanProcCwds），批内 cwd 快照复用。
-      P8: 就地紧凑（读游标 I + 写游标 J），取代 while+Move+SetLength
-      的 O(n²) 数组搬迁。 }
-    ScanOk := ScanProcCwds(Cwds);
-    J := 0;
-    for I := 0 to High(Expired) do
-    begin
-      Guarded := False;
-      if Expired[I].CreatorPid > 0 then
-      begin
-        if IsProcessAlive(Expired[I].CreatorPid) then
-          Guarded := True;
-      end;
-      if not Guarded then
-      begin
-        { pre-remove re-check：删除前确认（防 race，复用批内快照） }
-        if ScanOk and IsWorktreePathInCwds(Cwds, Expired[I].Path) then
-          Guarded := True;
-        { 扫描失败 → fail-closed 视为在用，不误删 }
-        if not ScanOk then
-          Guarded := True;
-      end;
-      if not Guarded then
-      begin
-        Expired[J] := Expired[I];
-        Inc(J);
-      end;
-    end;
-    SetLength(Expired, J);
-    { 3. 逐个 RemoveWorktree（含 store delete + 磁盘清理）；
-      P8: ACollected 预分配上限 = Expired 数，填后截断 }
-    SetLength(ACollected, Length(Expired));
-    J := 0;
-    for I := 0 to High(Expired) do
-    begin
-      if RemoveWorktree(Expired[I].Id, Failed) then
-      begin
-        ACollected[J] := Expired[I];
-        Inc(J);
-      end;
-      { 删除失败的不阻塞后续，也不回滚已删的 }
-    end;
-    SetLength(ACollected, J);
-    Result := True;
-    FStore.LogEvent('INFO', 'GC_OK', '',
-      'expired=' + IntToStr(Length(Expired)) +
-      ' collected=' + IntToStr(Length(ACollected)));
-  finally
-    LockFile := nil;
-  end;
+  if FRegImpl <> nil then Result := FRegImpl.CollectGarbage(AMaxAgeMs, AKinds, ACollected)
+  else begin Result := False; SetLength(ACollected, 0); end;
 end;
 
 function TWorktreeLifecycle.CollectGarbageEx(ADefaultMaxAgeMs: UInt64;
   const AMaxAgeByKind: TKindMaxAgeArray;
   ASkipKinds: array of TWorktreeKind;
   out ACollected: TWorktreeEntryArray): Boolean;
-var
-  All, Expired: TWorktreeEntryArray;
-  Failed: TWorktreeOpFailed;
-  I, J, K: Integer;
-  LockFile: IFile;
-  Now64: UInt64;
-  EffectiveAge: UInt64;
-  NeverExpire, Skip, Guarded: Boolean;
-  Cwds: TStringArray;
-  ScanOk: Boolean;
 begin
-  Result := False;
-  SetLength(ACollected, 0);
-  if not AcquireLock(LockFile) then
-    Exit;
-  try
-    All := FStore.List;
-    Now64 := GetTickCount64;
-    { P8: Expired 预分配上限 = All 数，填 K 指针，尾部截断 }
-    SetLength(Expired, Length(All));
-    K := 0;
-    for I := 0 to High(All) do
-    begin
-      { 1. skip_kinds 检查（最高优先级） }
-      Skip := False;
-      for J := 0 to High(ASkipKinds) do
-        if All[I].WtKind = ASkipKinds[J] then
-        begin
-          Skip := True;
-          Break;
-        end;
-      if Skip then
-        Continue;
-      { 2. effective_max_age：maxAgeByKind[kind] > default }
-      NeverExpire := False;
-      EffectiveAge := ADefaultMaxAgeMs;
-      for J := 0 to High(AMaxAgeByKind) do
-        if AMaxAgeByKind[J].Kind = All[I].WtKind then
-        begin
-          if AMaxAgeByKind[J].NeverExpire then
-            NeverExpire := True
-          else
-            EffectiveAge := AMaxAgeByKind[J].MaxAgeMs;
-          Break;
-        end;
-      if NeverExpire then
-        Continue;  { 永不过期（如 wkManual） }
-      { 3. 过期判断 }
-      if (Now64 - All[I].LastAccessedAt) > EffectiveAge then
-      begin
-        Expired[K] := All[I];
-        Inc(K);
-      end;
-    end;
-    SetLength(Expired, K);
-    { 4. liveness guard（复用 S14 语义；每批只扫一次 /proc）
-      fail-closed：扫描失败视为全部在用，不误删。
-      P8: 就地紧凑（I 读 + J 写），取代 while+Move+SetLength O(n²) }
-    ScanOk := ScanProcCwds(Cwds);
-    J := 0;
-    for I := 0 to High(Expired) do
-    begin
-      Guarded := False;
-      if Expired[I].CreatorPid > 0 then
-        if IsProcessAlive(Expired[I].CreatorPid) then
-          Guarded := True;
-      if not Guarded then
-      begin
-        if ScanOk and IsWorktreePathInCwds(Cwds, Expired[I].Path) then
-          Guarded := True;
-        if not ScanOk then
-          Guarded := True;
-      end;
-      if not Guarded then
-      begin
-        Expired[J] := Expired[I];
-        Inc(J);
-      end;
-    end;
-    SetLength(Expired, J);
-    { 5. 逐个 RemoveWorktree；P8: ACollected 预分配上限后截断 }
-    SetLength(ACollected, Length(Expired));
-    J := 0;
-    for I := 0 to High(Expired) do
-    begin
-      if RemoveWorktree(Expired[I].Id, Failed) then
-      begin
-        ACollected[J] := Expired[I];
-        Inc(J);
-      end;
-    end;
-    SetLength(ACollected, J);
-    Result := True;
-  finally
-    LockFile := nil;
-  end;
+  if FRegImpl <> nil then Result := FRegImpl.CollectGarbageEx(ADefaultMaxAgeMs, AMaxAgeByKind, ASkipKinds, ACollected)
+  else begin Result := False; SetLength(ACollected, 0); end;
 end;
 
 function TWorktreeLifecycle.MaybeAutoGc(AMaxAgeMs: UInt64; AThrottleMs: UInt64;
   AKinds: array of TWorktreeKind;
   out ACollected: TWorktreeEntryArray): Boolean;
-var
-  LastStr: string;
-  Last64, Now64: UInt64;
 begin
-  Result := False;
-  SetLength(ACollected, 0);
-  if FStore = nil then
-    Exit;
-  Now64 := GetTickCount64;
-  { 1. 检查 throttle stamp }
-  if AThrottleMs > 0 then
-  begin
-    LastStr := FStore.GetMeta('last_auto_gc_at');
-    if Length(LastStr) > 0 then
-    begin
-      Last64 := UInt64(StrToInt64Def(LastStr, -1));
-      { 未来 stamp 视为 due（防时钟 skew 永久黑屏，对照 grok is_throttled） }
-      if (Last64 <> UInt64(-1)) and (Last64 <= Now64) and
-         ((Now64 - Last64) < AThrottleMs) then
-        Exit;  { 未到期 }
-    end;
-  end;
-  { 2. 执行 GC }
-  if not CollectGarbage(AMaxAgeMs, AKinds, ACollected) then
-    Exit;  { 锁失败或错误，不 stamp }
-  { 3. stamp（GC Ok 即使 remove_failed>0 也 stamp，对照 grok 部分进度） }
-  FStore.SetMeta('last_auto_gc_at', nextpas.core.text.IntToStr(Int64(Now64)));
-  FStore.LogEvent('INFO', 'AUTO_GC', '',
-    'collected=' + IntToStr(Length(ACollected)) + ' throttle_ms=' + nextpas.core.text.IntToStr(Int64(AThrottleMs)));
-  Result := True;
+  if FRegImpl <> nil then Result := FRegImpl.MaybeAutoGc(AMaxAgeMs, AThrottleMs, AKinds, ACollected)
+  else begin Result := False; SetLength(ACollected, 0); end;
 end;
 
 function TWorktreeLifecycle.RefreshOnBoot(out AResult: TRefreshResult): Boolean;
-var
-  Registered, Kept: TWorktreeEntryArray;
-  Orphans: TWorktreeEntryArray;
-  I, J, K: Integer;
-  LockFile: IFile;
-  WtPath: string;
 begin
-  Result := False;
-  AResult := Default(TRefreshResult);
-  if FStore = nil then
-    Exit;
-  FStore.LogEvent('INFO', 'REFRESH_START', '', '');
-  if not AcquireLock(LockFile) then
-  begin
-    FStore.LogEvent('ERROR', 'REFRESH_ERROR', '', 'failed to acquire lock');
-    Exit;
-  end;
-  try
-    Registered := FStore.List;
-    AResult.TotalBefore := Length(Registered);
-    SetLength(Kept, Length(Registered));
-    { P8: StaleEntries 预分配上限 = Registered 数，填 K 指针，尾部截断 }
-    SetLength(AResult.StaleEntries, Length(Registered));
-    J := 0;
-    K := 0;
-    { 1. 清理 stale：注册表有但磁盘无 → 删条目 }
-    for I := 0 to High(Registered) do
-    begin
-      WtPath := Registered[I].Path;
-      if (WtPath <> '') and DirectoryExists(WtPath) then
-      begin
-        Kept[J] := Registered[I];
-        Inc(J);
-      end
-      else
-      begin
-        AResult.StaleEntries[K] := Registered[I];
-        Inc(K);
-      end;
-    end;
-    SetLength(Kept, J);
-    SetLength(AResult.StaleEntries, K);
-    FStore.Save(Kept);
-    { 2. 扫 orphan：磁盘有但注册表无（报告，S21 adopt） }
-    FStore.ScanOrphans(Orphans);
-    AResult.OrphanEntries := Orphans;
-    { 3. git worktree prune 清理悬空元数据（S19） }
-    AResult.PrunedGit := PruneStaleGitWorktrees;
-    if AResult.PrunedGit < 0 then
-      AResult.PrunedGit := 0;  { prune 失败不阻塞对账 }
-    AResult.TotalAfter := J;
-    FStore.LogEvent('INFO', 'REFRESH_OK', '',
-      'before=' + IntToStr(AResult.TotalBefore) +
-      ' stale=' + IntToStr(Length(AResult.StaleEntries)) +
-      ' orphan=' + IntToStr(Length(AResult.OrphanEntries)) +
-      ' pruned_git=' + IntToStr(AResult.PrunedGit) +
-      ' after=' + IntToStr(AResult.TotalAfter));
-    Result := True;
-  finally
-    LockFile := nil;
-  end;
+  if FRegImpl <> nil then Result := FRegImpl.RefreshOnBoot(AResult)
+  else begin Result := False; AResult := Default(TRefreshResult); end;
 end;
 
 function TWorktreeLifecycle.AdoptOrphan(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
-var
-  WtPath: string;
-  Entry: TWorktreeEntry;
-  Existing: TWorktreeEntry;
-  LockFile: IFile;
-  BaseRef: string;
 begin
-  Result := False;
-  AFailed := Default(TWorktreeOpFailed);
-  if FStore = nil then
-  begin
-    AFailed := MakeFailed('AdoptOrphan', 'store not available', recNone);
-    Exit;
-  end;
-  if AId = '' then
-  begin
-    AFailed := MakeFailed('AdoptOrphan', 'orphan id required', recNone);
-    Exit;
-  end;
-  FStore.LogEvent('INFO', 'ADOPT_START', AId, '');
-  { 路径安全：在托管目录内 }
-  WtPath := PathJoin([EnsureManagedBase, AId]);
-  if not IsPathInManagedBase(WtPath) then
-  begin
-    AFailed := MakeFailed('AdoptOrphan',
-      'orphan path escapes managed directory: ' + WtPath, recCheckPermissions);
-    FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
-    Exit;
-  end;
-  { 磁盘必须存在 }
-  if not DirectoryExists(WtPath) then
-  begin
-    AFailed := MakeFailed('AdoptOrphan',
-      'orphan directory not found: ' + WtPath, recNone);
-    FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
-    Exit;
-  end;
-  { 已注册 → 幂等成功 }
-  if FStore.Find(AId, Existing) then
-  begin
-    Result := True;
-    FStore.LogEvent('INFO', 'ADOPT_SKIP', AId, 'already registered');
-    Exit;
-  end;
-  if not AcquireLock(LockFile) then
-  begin
-    AFailed := MakeFailed('AdoptOrphan',
-      'failed to acquire lock', recRetryWithForce);
-    FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
-    Exit;
-  end;
-  try
-    { 获取 base_ref（worktree HEAD） }
-    BaseRef := '';
-    try
-      BaseRef := FRepo.HeadCommit.OIDString;
-    except
-      BaseRef := '';
-    end;
-    Entry.Id := AId;
-    Entry.Path := WtPath;
-    Entry.BaseRef := BaseRef;
-    Entry.Materializer := 'linked';
-    Entry.CreatedAt := GetTickCount64;
-    Entry.LastAccessedAt := GetTickCount64;
-    Entry.WtKind := wkUnknown;  { orphan 无法追溯原 kind }
-    Entry.CreatorPid := 0;      { 无法追溯原创建者 }
-    { S26 检查返回值：adopt 核心功能，失败需返回 }
-    if not FStore.Upsert(Entry) then
-    begin
-      AFailed := MakeFailed('AdoptOrphan',
-        'store upsert failed for ' + AId, recRetryWithForce);
-      FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
-      Exit;
-    end;
-    Result := True;
-    FStore.LogEvent('INFO', 'ADOPT_OK', AId, '');
-  finally
-    LockFile := nil;
-  end;
+  if FExtImpl <> nil then Result := FExtImpl.AdoptOrphan(AId, AFailed)
+  else begin Result := False; AFailed := MakeFailed('AdoptOrphan', 'ext not available', recNone); end;
 end;
 
 function TWorktreeLifecycle.SnapshotWorktree(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
-var
-  Entry: TWorktreeEntry;
-  SnapDir, SnapPath, HeadRef: string;
-  B: IJsonBuilder;
-  Out: TProcessOutput;
-  LockFile: IFile;
 begin
-  Result := False;
-  AFailed := Default(TWorktreeOpFailed);
-  if FStore = nil then
-  begin
-    AFailed := MakeFailed('SnapshotWorktree', 'store not available', recNone);
-    Exit;
-  end;
-  if AId = '' then
-  begin
-    AFailed := MakeFailed('SnapshotWorktree', 'worktree id required', recNone);
-    Exit;
-  end;
-  { 查找注册表条目 }
-  if not FStore.Find(AId, Entry) then
-  begin
-    AFailed := MakeFailed('SnapshotWorktree',
-      'worktree not registered: ' + AId, recNone);
-    Exit;
-  end;
-  FStore.LogEvent('INFO', 'SNAPSHOT_START', AId, '');
-  { S28 进程内线程安全：snapshot 与并发 Remove/GC 竞争需加锁 }
-  if not AcquireLock(LockFile) then
-  begin
-    AFailed := MakeFailed('SnapshotWorktree',
-      'failed to acquire lock', recRetryWithForce);
-    FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
-    Exit;
-  end;
-  try
-    { 获取 worktree 当前 HEAD ref
-      S34 fail-closed：git rev-parse 失败时不应写入空 HeadRef 的 snapshot
-      否则下游 Rehydrate 看到 HeadRef='' 会跳过 HEAD 校验，链式 fail-open }
-    HeadRef := '';
-    try
-      Out := RunIn(GitExecutablePath, ['rev-parse', 'HEAD'], Entry.Path);
-      if Out.ExitCode = 0 then
-        HeadRef := TextTrim(Out.Stdout);
-    except
-      on E: Exception do
-        FStore.LogEvent('WARN', 'SNAPSHOT_HEAD_REV_PARSE_EX',
-          AId, 'git rev-parse raised: ' + E.Message);
-    end;
-    if HeadRef = '' then
-    begin
-      AFailed := MakeFailed('SnapshotWorktree',
-        'cannot resolve worktree HEAD (git rev-parse failed; fail-closed)',
-        recVerifyRef);
-      FStore.LogEvent('ERROR', 'SNAPSHOT_NO_HEAD', AId, AFailed.Error);
-      Exit;
-    end;
-    { 序列化到 .code888/snapshots/<id>.json }
-    SnapDir := PathJoin([FRepoRoot, '.code888', 'snapshots']);
-    if not DirectoryExists(SnapDir) then
-    MkdirAll(SnapDir, PermDirDefault);
-  SnapPath := PathJoin([SnapDir, AId + '.json']);
-  try
-    B := JsonBuilder(256);
-    B.BeginObject;
-    WorktreeEntryToJson(B, Entry);
-    B.Key('head_ref'); B.Str(HeadRef);
-    B.Key('snapshot_at'); B.UInt(GetTickCount64);
-    B.EndObject;
-    WriteFileText(SnapPath, B.ToString, PermDefault);
-    Result := True;
-    FStore.LogEvent('INFO', 'SNAPSHOT_OK', AId,
-      'head=' + HeadRef + ' path=' + SnapPath);
-  except
-    on E: Exception do
-    begin
-      AFailed := MakeFailed('SnapshotWorktree',
-        'snapshot write failed: ' + E.Message, recNone);
-      FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
-    end;
-  end;
-  finally
-    LockFile := nil;
-  end;
+  if FExtImpl <> nil then Result := FExtImpl.SnapshotWorktree(AId, AFailed)
+  else begin Result := False; AFailed := MakeFailed('SnapshotWorktree', 'ext not available', recNone); end;
 end;
 
 function TWorktreeLifecycle.RehydrateFromSnapshot(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
-var
-  SnapPath, Json, HeadRef, CurrentHead: string;
-  Doc: IJsonDocument;
-  Root: TJsonValue;
-  Entry: TWorktreeEntry;
-  Out: TProcessOutput;
-  LockFile: IFile;
 begin
-  Result := False;
-  AFailed := Default(TWorktreeOpFailed);
-  if FStore = nil then
-  begin
-    AFailed := MakeFailed('RehydrateFromSnapshot', 'store not available', recNone);
-    Exit;
-  end;
-  if AId = '' then
-  begin
-    AFailed := MakeFailed('RehydrateFromSnapshot', 'worktree id required', recNone);
-    Exit;
-  end;
-  SnapPath := PathJoin([FRepoRoot, '.code888', 'snapshots', AId + '.json']);
-  if not Exists(SnapPath) then
-  begin
-    AFailed := MakeFailed('RehydrateFromSnapshot',
-      'snapshot not found: ' + SnapPath, recNone);
-    Exit;
-  end;
-  FStore.LogEvent('INFO', 'REHYDRATE_START', AId, '');
-  try
-    Json := ReadFileText(SnapPath);
-    if not TryJsonParse(Json, Doc) then
-    begin
-      AFailed := MakeFailed('RehydrateFromSnapshot',
-        'snapshot parse failed', recNone);
-      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
-      Exit;
-    end;
-    Root := Doc.Root;
-    if not Root.IsValid then
-      Exit;
-    if not WorktreeEntryFromJson(Root, Entry) then
-    begin
-      AFailed := MakeFailed('RehydrateFromSnapshot',
-        'snapshot entry parse failed', recNone);
-      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
-      Exit;
-    end;
-    HeadRef := Root.ObjectGet('head_ref').AsStr.ToString;
-    { 校验 worktree 磁盘存在 }
-    if not DirectoryExists(Entry.Path) then
-    begin
-      AFailed := MakeFailed('RehydrateFromSnapshot',
-        'worktree dir not found: ' + Entry.Path, recNone);
-      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
-      Exit;
-    end;
-    { 校验 HEAD ref 一致（如果 snapshot 有 head_ref）
-      S34 fail-closed：snapshot 携带 HeadRef 但当前 git rev-parse 失败时
-      不能放行（CurrentHead='' 会让 L2157 if 第一项为 False 静默跳过校验）
-      此时 rehydrate 到一个无法验证 HEAD 的 worktree 危险，应失败 }
-    if HeadRef <> '' then
-    begin
-      CurrentHead := '';
-      try
-        Out := RunIn(GitExecutablePath, ['rev-parse', 'HEAD'], Entry.Path);
-        if Out.ExitCode = 0 then
-          CurrentHead := TextTrim(Out.Stdout);
-      except
-        on E: Exception do
-          FStore.LogEvent('WARN', 'REHYDRATE_HEAD_REV_PARSE_EX',
-            AId, 'git rev-parse raised: ' + E.Message);
-      end;
-      if CurrentHead = '' then
-      begin
-        AFailed := MakeFailed('RehydrateFromSnapshot',
-          'cannot resolve current HEAD for verification (snapshot head=' +
-          HeadRef + '; fail-closed)', recVerifyRef);
-        FStore.LogEvent('ERROR', 'REHYDRATE_NO_CURRENT_HEAD', AId,
-          AFailed.Error);
-        Exit;
-      end;
-      if CurrentHead <> HeadRef then
-      begin
-        AFailed := MakeFailed('RehydrateFromSnapshot',
-          'HEAD mismatch: snapshot=' + HeadRef + ' current=' + CurrentHead,
-          recResolveConflicts);
-        FStore.LogEvent('WARN', 'REHYDRATE_HEAD_MISMATCH', AId, AFailed.Error);
-        Exit;
-      end;
-    end
-    else
-    begin
-      { snapshot 没带 HeadRef —— S34 之后写的 snapshot 必带 HeadRef，
-        旧版兼容路径：仅记 WARN 不放行（fail-closed），引导重新 snapshot }
-      AFailed := MakeFailed('RehydrateFromSnapshot',
-        'snapshot missing head_ref field (legacy or corrupted; fail-closed)',
-        recNone);
-      FStore.LogEvent('ERROR', 'REHYDRATE_NO_SNAPSHOT_HEAD', AId,
-        AFailed.Error);
-      Exit;
-    end;
-    { Upsert 到 store }
-    if not AcquireLock(LockFile) then
-    begin
-      AFailed := MakeFailed('RehydrateFromSnapshot',
-        'failed to acquire lock', recRetryWithForce);
-      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
-      Exit;
-    end;
-    try
-      { S26 检查返回值：rehydrate 核心功能，失败需返回 }
-      if not FStore.Upsert(Entry) then
-      begin
-        AFailed := MakeFailed('RehydrateFromSnapshot',
-          'store upsert failed for ' + AId, recRetryWithForce);
-        FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
-        Exit;
-      end;
-      Result := True;
-      FStore.LogEvent('INFO', 'REHYDRATE_OK', AId, '');
-    finally
-      LockFile := nil;
-    end;
-  except
-    on E: Exception do
-    begin
-      AFailed := MakeFailed('RehydrateFromSnapshot',
-        'rehydrate failed: ' + E.Message, recNone);
-      FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
-    end;
-  end;
+  if FExtImpl <> nil then Result := FExtImpl.RehydrateFromSnapshot(AId, AFailed)
+  else begin Result := False; AFailed := MakeFailed('RehydrateFromSnapshot', 'ext not available', recNone); end;
 end;
 
 end.

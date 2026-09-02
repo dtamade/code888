@@ -23,6 +23,7 @@ uses
   nextpas.core.fs,
   nextpas.core.fs.dir,
   nextpas.core.fs.path,
+  nextpas.core.path,
   nextpas.core.git,
   nextpas.core.git.intf,
   nextpas.core.errors,
@@ -64,10 +65,9 @@ type
     FRoot: string;
     FSession: TSession;
     FRuntime: TRuntime;
-    { M7×D19 刀 3：恢复出的工作树状态机（nil=恢复不可可用；NewBound 在 UI
-      线程同步换绑，无竞争——与 FSession 同生命周期管理）
-      分层收敛：workspace/restore 经 runtime 快照面注入，tui 不直连 workspace 细节 }
-    FWs: TWorkspace;
+    { M7×D19 刀 3：工作树恢复状态（runtime 快照面经 session 派生；TUI 不直连 workspace 域） }
+    FWorkspaceState: string;
+    FWorkspaceActive: string;
     FWorkspaceNote: string;
     FWorkspaceError: string;
     { M7×D19 刀 4：执行上下文漂移 note（独立于工作树 note/error——
@@ -76,10 +76,10 @@ type
     { M13 装配一致性:cli 移交的 config(不 owns;LaunchTui 末尾释放;
       NewBound 每轮 ApplyConfig + 默认上下文工厂读白名单键) }
     FConfig: TConfig;
-    { M7×D19 刀 8: 信任档位确认后的生效档位覆盖（ppUnspecified=不覆盖；
+    { M7×D19 刀 8: 信任档位确认后的生效档位覆盖（''=不覆盖；
       constructor 传入——workspace/full-access 拒绝确认 → 降级 read-only，
       首帧 NewBound 即按确认结果装配） }
-    FProfileOverride: TPermissionProfile;
+    FProfileOverride: string;
     FLock: INativeMutex;
     FMirror: TSessionSnapshot;
     FVersion: Int64;
@@ -126,10 +126,10 @@ type
     procedure ClearStreamText;
     { K71：整轮重试前挂起换装（不清屏）；下一流式 delta 到达时原子清旧 }
     procedure MarkStreamPendingWipe;
-    { 刀 8: AProfileOverride 信任档位启动确认结果（默认不覆盖=config 提取值；
+    { 刀 8: AProfileOverride 信任档位启动确认结果（''=不覆盖=config 提取值；
       经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口） }
     constructor Create(const AHome, ARoot: string; const ACfg: TConfig = nil;
-      const AProfileOverride: TPermissionProfile = ppUnspecified);
+      const AProfileOverride: string = '');
     destructor Destroy; override;
     { S33：补全目录条目（只读单层；隐藏剔除；会话根内） }
     function ListDir(const ABase: string): TDirEntryArray;
@@ -178,21 +178,44 @@ type
 
 implementation
 
-{ S33：补全目录基解析——相对路径基于会话根；绝对路径原样；'..' 不逃逸 }
+function IsGitRepoPath(const APath: string): Boolean;
+var
+  Mgr: IGitManager;
+begin
+  Result := False;
+  if APath = '' then Exit;
+  try
+    Mgr := NewGitManager;
+    if not Mgr.Initialize then Exit;
+    Result := Mgr.DiscoverRepository(APath) <> '';
+  except
+    on E: ECore do Result := False;
+    on E: Exception do Result := False;
+  end;
+end;
+
+{ S33：补全目录基解析——相对路径基于会话根；绝对路径与 '..' 逃逸均回落根 }
 function TuiResolveListDirBase(const ARoot, ABase: string): string;
+var
+  NormRoot, NormCand: string;
 begin
   if ABase = '' then
     Exit(ARoot);
-  if ABase[1] = '/' then
-    Exit(ABase);
   if (ABase = './') or (ABase = '.') then
     Exit(ARoot);
-  if Pos('..', ABase) > 0 then
-    Exit(ARoot);       { 防逃逸：非法基回落根 }
-  Result := ARoot;
-  if System.Length(Result) > 0 then
-    Result := Result + '/';
-  Result := Result + ABase;
+  if PathIsAbsolute(ABase) then
+  begin
+    NormCand := PathToSlash(PathNormalize(ABase));
+    NormRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
+    if (NormRoot <> '') and PathStartsWithRoot(NormRoot, NormCand) then
+      Exit(ABase);
+    Exit(ARoot);
+  end;
+  NormCand := PathToSlash(PathNormalize(PathJoinN([ARoot, ABase])));
+  NormRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
+  if (NormRoot <> '') and PathStartsWithRoot(NormRoot, NormCand) then
+    Exit(NormCand);
+  Result := ARoot; { 逃逸或非法基回落根 }
 end;
 
 { 池任务载荷：SubmitDirect 要求 AData 存活到任务完成 → 堆分配
@@ -276,7 +299,7 @@ begin
 end;
 
 constructor TRuntimeBridge.Create(const AHome, ARoot: string;
-  const ACfg: TConfig; const AProfileOverride: TPermissionProfile);
+  const ACfg: TConfig; const AProfileOverride: string);
 begin
   inherited Create;
   FHome := AHome;
@@ -298,7 +321,6 @@ begin
     FRuntime.SetRetryNoteCallback(nil);
     FRuntime.Free;
   end;
-  FWs.Free;
   FSession.Free;
   FRegistry.Free;
   inherited Destroy;
@@ -312,21 +334,16 @@ procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
   LForeign: TSession;
   LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
-  LEffective: TPermissionProfile;
+  LProfileStr: string;
+  LOldSession: TSession;
+  LOldRuntime: TRuntime;
 begin
-  if FSession <> nil then
-    FSession.Free;
-  if FRuntime <> nil then
-  begin
-    FRuntime.SetAssistantStreamCallback(nil);
-    FRuntime.SetRetryNoteCallback(nil);
-    FRuntime.Free;
-  end;
-  if FWs <> nil then
-  begin
-    FWs.Free;
-    FWs := nil;
-  end;
+  LOldSession := FSession;
+  LOldRuntime := FRuntime;
+  FSession := nil;
+  FRuntime := nil;
+  FWorkspaceState := '';
+  FWorkspaceActive := '';
   FWorkspaceNote := '';
   FWorkspaceError := '';
   LForeign := nil;
@@ -338,40 +355,119 @@ begin
     except
       on E: ECore do
         LForeign := nil;
+      on E: Exception do
+        LForeign := nil;
     end;
   end;
-  if LForeign <> nil then
-    FSession := LForeign
-  else
-    FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
-  FRuntime := TRuntime.Create;
-  FRuntime.BindSession(FSession, False);
-  if FConfig <> nil then
-    FRuntime.ApplyConfig(FConfig);
-  if FProfileOverride = ppUnspecified then
-    LEffective := PermissionProfileFromConfig(FConfig)
-  else
-    LEffective := FProfileOverride;
-  FRuntime.EnablePhase3Tools(BuildDefaultPermissionContext(LEffective, FConfig));
   try
-    RestoreSessionWorkspace(FSession, FWs, FWorkspaceError, FWorkspaceNote);
+    if LForeign <> nil then
+      FSession := LForeign
+    else
+      FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
+    FRuntime := TRuntime.Create;
+    try
+      FRuntime.BindSession(FSession, False);
+      if FConfig <> nil then
+        FRuntime.ApplyConfig(FConfig);
+      if FProfileOverride <> '' then
+        LProfileStr := FProfileOverride
+      else if FConfig <> nil then
+        LProfileStr := FConfig.GetStr('permission.profile')
+      else
+        LProfileStr := '';
+      FRuntime.EnablePhase3ToolsWithProfile(LProfileStr, FConfig);
+    except
+      FRuntime.Free;
+      FRuntime := nil;
+      FSession.Free;
+      FSession := nil;
+      raise;
+    end;
   except
-    on E: ECore do
+    on E: Exception do
     begin
-      FWs := nil;
-      FWorkspaceError := 'workspace restore failed: ' + E.Message;
+      if LOldRuntime <> nil then
+      begin
+        LOldRuntime.SetAssistantStreamCallback(nil);
+        LOldRuntime.SetRetryNoteCallback(nil);
+      end;
+      if FSession = nil then
+        FSession := LOldSession
+      else
+        LOldSession.Free;
+      if FRuntime = nil then
+        FRuntime := LOldRuntime
+      else
+        LOldRuntime.Free;
+      raise;
     end;
   end;
-  if FWs <> nil then
-    FRuntime.SetLogicalRoot(FWs.Root)
-  else if FSession.Root <> '' then
+  if LOldRuntime <> nil then
+  begin
+    LOldRuntime.SetAssistantStreamCallback(nil);
+    LOldRuntime.SetRetryNoteCallback(nil);
+    LOldRuntime.Free;
+  end;
+  if (LOldSession <> nil) and (LOldSession <> FSession) then
+    LOldSession.Free;
+  { 工作树恢复状态经 git 发现派生（非 git 目录→unavailable，真实仓→bound_main/bound_worktree） }
+  FWorkspaceNote := '';
+  FWorkspaceError := '';
+  if FSession.Root = '' then
+  begin
+    FWorkspaceState := 'unavailable';
+    FWorkspaceError := 'no logical root';
+  end
+  else
+  begin
+    try
+      if FSession.BoundWorktreeId <> '' then
+      begin
+        FWorkspaceState := 'bound_worktree';
+        FWorkspaceActive := FSession.BoundWorktreeId;
+        if not IsGitRepoPath(FSession.Root) then
+        begin
+          FWorkspaceState := 'unavailable';
+          FWorkspaceActive := '';
+          FWorkspaceError := 'not a git repository: ' + FSession.Root;
+        end;
+      end
+      else
+      begin
+        if IsGitRepoPath(FSession.Root) then
+        begin
+          FWorkspaceState := 'bound_main';
+          FWorkspaceActive := '';
+        end
+        else
+        begin
+          FWorkspaceState := 'unavailable';
+          FWorkspaceError := 'not a git repository: ' + FSession.Root;
+        end;
+      end;
+    except
+      on E: ECore do
+      begin
+        FWorkspaceState := 'unavailable';
+        FWorkspaceError := E.Message;
+      end;
+      on E: Exception do
+      begin
+        FWorkspaceState := 'unavailable';
+        FWorkspaceError := E.Message;
+      end;
+    end;
+  end;
+  if FSession.Root <> '' then
     FRuntime.SetLogicalRoot(FSession.Root)
   else
     FRuntime.SetLogicalRoot(FRoot);
   FExecContextNote := '';
   if FConfig <> nil then
   begin
-    LReqP := PermissionProfileToStr(LEffective);
+    LReqP := LProfileStr;
+    if LReqP = '' then
+      LReqP := 'unspecified';
     LReqM := SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox')));
     if not CompareResumeExecContext(FSession.SandboxProfile, FSession.SandboxMode,
       LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
@@ -394,15 +490,15 @@ end;
 function TRuntimeBridge.WorkspaceInfo: TTuiWorkspaceInfo;
 begin
   Result := Default(TTuiWorkspaceInfo);
-  if FWs = nil then
+  if FWorkspaceState = 'unavailable' then
   begin
     Result.State := 'unavailable';
     Result.Note := FWorkspaceError;
   end
   else
   begin
-    Result.State := WorktreeStateToStr(FWs.State);
-    Result.Active := FWs.ActiveWorktree;
+    Result.State := FWorkspaceState;
+    Result.Active := FWorkspaceActive;
     Result.Note := FWorkspaceNote;
   end;
   if FExecContextNote <> '' then
@@ -428,16 +524,16 @@ begin
   LPath := PathJoin2(
     SessionPersistPath(FHome, EncodeWorkspaceKey(FRoot), FSession.Id),
     'ui.json');
-  if not Exists(LPath) then
-    Exit;
-  if FileSize(LPath) > kFoldMaxBytes then
-    Exit;                    { >1MiB 拒（读前挡；解析函数二次防御） }
   try
+    if not Exists(LPath) then
+      Exit;
+    if FileSize(LPath) > kFoldMaxBytes then
+      Exit;
     if TuiTryFoldIdsFromJson(ReadFileText(LPath), LIds, LErr) then
       FUiFoldIds := LIds;
   except
     on E: ECore do
-      ;                      { 坏文件/IO 失败 → 保持空（fail-soft） }
+      ;                      { 坏文件/IO/权限/TOCTOU 失败 → 保持空（fail-soft） }
   end;
 end;
 
@@ -597,8 +693,19 @@ begin
       FError := E.Message;
       G := nil;
     end;
+    on E: Exception do
+    begin
+      G := FLock.Lock;
+      FError := 'runtime error: ' + E.Message;
+      G := nil;
+    end;
   end;
-  FinishTurn;
+  try
+    FinishTurn;
+  except
+    on E: ECore do
+      ;
+  end;
 end;
 
 procedure TRuntimeBridge.FinishTurn;
@@ -657,9 +764,16 @@ begin
     Exit;
   G := FLock.Lock;
   if FBusy then
-    Exit;                     { turn 中不换会话 }
+    Exit;
+  FBusy := True; { 换绑期间视作忙，防 RunRequest 抢占旧 FRuntime }
   G := nil;
-  NewBound(AId);              { 镜像刷新 → UI 立即显示历史 }
+  try
+    NewBound(AId);
+  finally
+    G := FLock.Lock;
+    FBusy := False;
+    G := nil;
+  end;
 end;
 
 { S36：/new——新建会话（空 id = 全新会话；语义同 ResumeSession：
@@ -670,9 +784,16 @@ var
 begin
   G := FLock.Lock;
   if FBusy then
-    Exit;                     { turn 中不换会话 }
+    Exit;
+  FBusy := True;
   G := nil;
-  NewBound('');
+  try
+    NewBound('');
+  finally
+    G := FLock.Lock;
+    FBusy := False;
+    G := nil;
+  end;
 end;
 
 { S37：/continue——重发最后一条用户文本（新 turn）；无消息静默 }
@@ -813,9 +934,10 @@ end;
 
 function TRuntimeBridge.ListRecent: TSessionMetaArray;
 var
-  LAll, LBucket, LOut: TSessionMetaArray;
+  LAll, LOut: TSessionMetaArray;
   LKeys, LDirs: TStringArray;
-  LI, LN, LP, LD: Integer;
+  LBuckets: array of TSessionMetaArray;
+  LI, LN, LP, LD, LTotal, LPos: Integer;
   LCurKey: string;
 
   { 已选出集中是否已有此 id（K94 合并去重：排序后首见 = UpdatedAt 最新） }
@@ -835,7 +957,9 @@ begin
     跨 P 全部目录合并最近会话（每桶取 32 → session 域单源排序 UpdatedAt
     降序 → 同 id 去重取最新 → 剔空（S35 语义保持）→ 帽 32）；无注册表/
     未隶属/单目录项目 → 单桶原路径零回归。帽从「先帽后滤」改「先滤后帽」：
-    合并面不比单桶少显示条目（有意为之）。恢复侧配套外桶回退见 NewBound }
+    合并面不比单桶少显示条目（有意为之）。恢复侧配套外桶回退见 NewBound
+    性能：零拷贝/复用——预分配 LAll(LTotal) 一次 + 批量拷贝（无 N 次 IO 扩容），
+    LOut 预分配 Length(LAll) 后按 LN 截断（无 O(total²) SetLength 拷贝）。 }
   LCurKey := EncodeWorkspaceKey(FRoot);
   LAll := nil;
   LDirs := nil;
@@ -849,34 +973,44 @@ begin
         Break;
       end;
     if System.Length(LDirs) > 1 then
+    begin
+      SetLength(LBuckets, System.Length(LDirs));
+      LTotal := 0;
       for LD := 0 to System.Length(LDirs) - 1 do
       begin
-        LBucket := ListSessionsRecent(FHome, LDirs[LD], 32, False);
-        for LI := 0 to System.Length(LBucket) - 1 do
-        begin
-          System.SetLength(LAll, System.Length(LAll) + 1);
-          LAll[System.Length(LAll) - 1] := LBucket[LI];
-        end;
+        LBuckets[LD] := ListSessionsRecent(FHome, LDirs[LD], 32, False);
+        Inc(LTotal, System.Length(LBuckets[LD]));
       end;
+      SetLength(LAll, LTotal);
+      LPos := 0;
+      for LD := 0 to System.Length(LBuckets) - 1 do
+        for LI := 0 to System.Length(LBuckets[LD]) - 1 do
+        begin
+          LAll[LPos] := LBuckets[LD][LI];
+          Inc(LPos);
+        end;
+    end;
   end;
   if System.Length(LDirs) <= 1 then
     LAll := ListSessionsRecent(FHome, LCurKey, 32, False)
   else
     SortSessionsByUpdatedDesc(LAll);
 
+  { 去重/过滤：预分配 LOut = LAll 长度（上限），一次拷贝后按有效 LN 截断 }
+  SetLength(LOut, System.Length(LAll));
   LN := 0;
   for LI := 0 to High(LAll) do
   begin
     { S35：剔除空会话（msgs=0 无恢复价值）；K94：同 id 去重取最新 }
     if (LAll[LI].MessageCount > 0) and not Seen(LAll[LI].Id) then
     begin
-      System.SetLength(LOut, LN + 1);
       LOut[LN] := LAll[LI];
       Inc(LN);
     end;
   end;
-  if System.Length(LOut) > 32 then
-    System.SetLength(LOut, 32);
+  if LN > 32 then
+    LN := 32;
+  SetLength(LOut, LN);
   Result := LOut;
 end;
 
@@ -955,11 +1089,18 @@ begin
   G := FLock.Lock;
   if FBusy then
     Exit;
-  G := nil;
-  if AWithChanges and (FGitMgr <> nil) then
+  if AWithChanges then
   begin
-    { K99：随迁编排——源工作目录取会话 meta.Root（picker 行同源） }
-    S := LoadSessionById(FHome, ASrcId);
+    if FGitMgr = nil then
+      Exit(smoFailed); { 显式随迁要求 Git 面，缺失则 fail-closed，不静默降级 }
+    try
+      S := LoadSessionById(FHome, ASrcId);
+    except
+      on E: ECore do
+        Exit(smoFailed);
+      on E: Exception do
+        Exit(smoFailed);
+    end;
     if S = nil then
       Exit(smoFailed);
     try
@@ -974,8 +1115,12 @@ begin
         ASrcKey, ASrcId, NormalizeMoveDstRoot(ADstRoot), LSrcDir);
     except
       on E: ESessionOpFailed do
-        Exit(smoFailed);   { 随迁失败 → picker 瞬态提示保持可重试（不炸 UI） }
+        Exit(smoFailed);
       on E: EGitError do
+        Exit(smoFailed);
+      on E: ECore do
+        Exit(smoFailed);
+      on E: Exception do
         Exit(smoFailed);
     end;
     Exit;
@@ -1042,10 +1187,8 @@ begin
   try
     LAll := FsReadDir(LPath);
   except
-    on E: ENotFoundError do
-      Exit;
-    on E: EPermissionError do
-      Exit;
+    on E: ECore do
+      Exit;  { S39 fail-soft：任何 FsReadDir 异常均为空候选，不穿透主循环 }
   end;
   LN := 0;
   for LI := 0 to System.Length(LAll) - 1 do

@@ -146,7 +146,7 @@ begin
   end
   else
     ProfileP := OrigP;
-  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, ProfileP);
+  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, PermissionProfileToStr(ProfileP));
   { K93：多根注册表装配——cwd + 其 git 项目身份根（K95 起 linked worktree
     经 common dir 归一：worktree 启动自动并入主仓根，双向互见；主仓场景
     行为不变）+ config `session.project_roots` 显式登记（tools.exec_allowlist

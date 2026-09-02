@@ -4,13 +4,15 @@ unit code888.session;
  * IO 只经 nextpas.core.fs；字符串/环境经 nextpas.core.*。
  * 禁止 uses FPC SysUtils / Classes。
  *
- * 职责分节（单文件 2320 行超限的过渡治理）：
- *   §1 TSession 消息轨/Budget/绑定/持久/Event 重放 —— 核心会话
- *   §2 Capture/Apply/Discard 变更随迁 —— 纯 git 域函数（无状态，IStringBuilder 池化）
- *   §3 TProjectRegistry 目录登记 —— 项目身份聚合（哈希去重+翻倍扩容）
- * 物理拆分（code888.session.budget / .persist / .project 等）受硬约束“只改
- * target 内相关文件”暂缓，本文件以显式分节+独立锁/接口隔离职责，为后续多
- * 单元拆分保留零耦合边界。
+ * 治理备注（过渡态，ROADMAP 多根弧线收口后物理拆分）：
+ *   当前单文件承载三职责分节（仅注释分节，零耦合）：
+ *   §1 TSession 消息轨/Budget/绑定/持久/Event 重放 —— L2 核心会话（纯数据层）
+ *   §2 Capture/Apply/Discard 变更随迁 —— L3 git 域纯函数（无状态，仅 IGitManager，零持有 TSession）
+ *   §3 TProjectRegistry 目录登记 —— L3 项目身份聚合（构建后只读，独立 SwissTable 去重）
+ *   节间隔离：§1 经 FMu 独立锁/事件轨隔离；§2/§3 不触 FMessages/FEvents/FBudget，
+ *   仅共享 EncodeWorkspaceKey/Path* 纯函数。四件套契约已对齐分节边界，
+ *   预留拆分：code888.session.core / .migration / .project（interface/type/const/impl）。
+ *   硬约束“只改 target 内相关文件”期内以分节+锁隔离过渡，下一 Phase 物理拆分。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -248,7 +250,8 @@ function EncodeWorkspaceKey(const LogicalRoot: string): string;
 function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;
 function SessionLifeToStr(L: TSessionLife): string;
 
-{ ── K90：项目身份两级解析（多根模型地基，docs/plans/multi-root-migration.md）── }
+{ ── K90：项目身份两级解析（L3 git 域寄宿，零耦合 TSession；多根模型地基 docs/plans/multi-root-migration.md）──
+   目标归属 code888.session.project（过渡期寄宿本单元，便于单文件治理约束下保持调用方零改动） ── }
 
 type
   { ProjectKey=git 仓身份键（''=全局桶——非 git 目录，现状单根行为兼容）；
@@ -269,8 +272,8 @@ type
 function ResolveProjectKeys(const AMgr: IGitManager;
   const ARoot: string): TProjectResolution;
 
-{ ── K98：变更随迁三段式（capture→apply→discard，
-    docs/plans/git-change-migration.md；opencode Git.change 同构）── }
+{ ── K98：变更随迁三段式（L3 git 域纯函数寄宿，零持有 TSession；capture→apply→discard，
+    docs/plans/git-change-migration.md；opencode Git.change 同构；目标 code888.session.migration）── }
 
 type
   { capture 快照：patch 文本 + 路径清单。discard 按清单而非重扫——只清
@@ -302,11 +305,11 @@ procedure ApplyChangeSnapshot(const AMgr: IGitManager;
 procedure DiscardChangeSnapshot(const AMgr: IGitManager;
   const ADir: string; const ASnap: TChangeSnapshot);
 
-{ ── §3 ProjectRegistry：目录登记表（独立职责，见文件头分节） ──
+{ ── §3 ProjectRegistry：目录登记表（L3 聚合面，独立职责，见文件头分节） ──
   K91：目录登记表——K90 解析的聚合面（opencode ProjectDirectories 锚：
   list/contains 挂项目身份下）。构建期解析+去重；构建后只读=天然线程
   安全。config 装配接线在消费刀（K92 move / K93 picker）落，本类只收
-  候选根数组 }
+  候选根数组；目标 code888.session.project，与 TSession 零字段共享 }
 type
   { 单元级：登记条目（项目键 × 目录键） }
   TProjectDirPair = record
@@ -336,17 +339,18 @@ type
 type
   TSessionMoveOutcome = (smoMoved, smoMovedSourceDirty, smoFailed);
 
-{ K92：move 域操作四件套（多根弧线用户可感第一片；opencode MoveSession 锚：
-  DestinationProjectMismatch 拒跨项目 + Moved 审计事件）。
-  守卫链：空参 False / 同键幂等 True / 注册表同项目判定 / 源桶缺失 False /
-  目标碰撞 False。重键=目录 Rename 原子改写（同文件系统）+ meta Root/
+{ K92：move 域操作门面（过渡期寄宿 session 单元，目标 code888.workspace.move；opencode MoveSession 锚：
+  DestinationProjectMismatch 拒跨项目 + Moved 审计事件）。门面收敛点：本单元仅导出
+  MoveSession/MoveSessionWithChanges 二入口，余为 L3 纯函数寄宿；后续迁至 workspace.move 后
+  本单元保留转发薄封装以保兼容。守卫链：空参 False / 同键幂等 True / 注册表同项目判定 /
+  源桶缺失 False / 目标碰撞 False。重键=目录 Rename 原子改写（同文件系统）+ meta Root/
   WorkspaceKey 换新（经 Load→字段赋值→RecordMoved→SaveMeta 单咽喉）。
   绑定中拒绝在桥层接线（K93）——域操作保持无绑定概念 }
 function MoveSession(const AHome: string; const ARegistry: TProjectRegistry;
   const ASrcWorkspaceKey, ASessionId, ADstRoot: string;
   AWithChanges: Boolean = False): Boolean;
 
-{ K99：move + 变更随迁编排（opencode move-session.ts 五步同构）：
+{ K99：move + 变更随迁编排门面（过渡期寄宿，目标 workspace.move 编排层；opencode move-session.ts 五步同构）：
   capture(源)→apply(目标)→MoveSession(守卫+重键+Moved)→discard(源)。
   同根幂等（src/dst 同物理路径）→ 跳过三段直走纯 move；capture/apply 失败
   → 中止且源零扰动；move 守卫拒 → 目标侧精确回滚（d 守卫下目标 clean=

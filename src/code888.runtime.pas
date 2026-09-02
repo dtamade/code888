@@ -65,7 +65,7 @@ type
   TAssistantStreamCallback = procedure(const ADelta: TStreamDelta);
   { K83：重试瞬态提示推送——note 变化即推（''=清除）；呈现层借此驱动
     镜像刷新让 UI 轮询可见（重试窗口无 delta，快照版本不会自推） }
-  TRetryNoteCallback = procedure(const ANote: string);
+  TRetryNoteCallback = code888.runtime.retry.TRetryNoteCb;
   { 刀 78：两类型迁至 code888.runtime.subagent（编排簇三方法随迁）——
     单元别名保持公开名不变。K71：整轮重试前通知呈现层清直播尾；
     K72：子代理弹性封装三态，语义详见该单元 }
@@ -88,11 +88,12 @@ type
 
   TRuntime = class
   private
+    // ── 门面核心绑定（会话/提供方/工具一览；零拷贝引用）────────
     FSession: TSession;
     FProvider: TLLMProvider;
-    FState: TAgentState;
     FOwnsSession: Boolean;
     FTools: array of TToolSpec;
+    // ── 执行环境（权限/工具上下文 + Git memo + 沙箱）──────────
     FPermCtx: TPermissionContext;
     FToolCtx: TToolContext;
     { D-Deep8（刀 43）: -C 目标仓库配置状态 memo 缓存（词法 CTarget → 状态；
@@ -104,33 +105,17 @@ type
       档位 bwrap 时注入 FToolCtx.Sandbox；不可用由 cli 层 fail-closed 前置拦截） }
     FSandboxMode: TSandboxMode;
     FSandboxWritable: TStringArray;
-    FMaxToolRounds: Integer;
-    FApprovalStore: TApprovalStore;
-    FConfirmCallback: TConfirmCallback;
-    FBudgetHit: Boolean;
-    { M8 ②: 预算低余量警告阈值（0=关）；剩余 ≤ 阈值发 budget_warning（每 turn 一次） }
-    FBudgetWarnThreshold: Int64;
-    FBudgetWarned: Boolean;
-    { M8 S14: Provider 有界重试策略 }
-    FProviderMaxRetries: Integer;
-    { M8 ③: doom-loop 检测——同 tool+input 连续重复达阈值 → S10 问询（0=关） }
-    FDoomLoopThreshold: Integer;
-    FDoomLastKey: string;
-    FDoomCount: Integer;
-    FProviderRetryInitialDelayMs: Int64;
-    FProviderRetryMaxDelayMs: Int64;
-    { C2: 限流门控（0=禁用） }
+    // ── 韧性/限流（C2-C4，轻量值语义）──────────────────────────
     FThrottleRatePerSecond: Double;
     FThrottleBurst: Integer;
     FThrottleMaxWaitMs: Int64;
-    { C3: 容灾链（空=单家） }
     FFallbackProviders: TStringArray;
-    { C4: 对冲延迟（0=off，>0 显式 opt-in 双倍成本） }
     FHedgeDelayMs: Int64;
-    { M8 S14: 本 turn 取消源——重试退避等待可被 Cancel 打断 (C1: ICancellationSource 归一，锚 core WaitCancelMs) }
-    FTurnCancel: ICancellationSource;
-    { M8 S14: cancelled 事件是否已落盘（每 turn 重置；turn 任务自身线程落盘一次） }
-    FCancelEventRecorded: Boolean;
+    // ── 审批/钩子/观测（轻量）────────────────────────────────
+    FApprovalStore: TApprovalStore;
+    FConfirmCallback: TConfirmCallback;
+    FHookRegistry: THookRegistry;
+    FHookSeq: Integer;
     { M8 S15: 本 turn 上下文压缩预算（0=禁用） }
     FCompactionBudget: Integer;
     { M8 S16: assistant 流观察者；nil=不观察 }
@@ -138,6 +123,7 @@ type
     { K71：整轮重试前通知呈现层清直播尾（半截草稿绝不静默定稿、
       也绝不重复上屏）；nil=不通知 }
     FTurnRestartCallback: TRuntimeRestartCallback;
+    // ── 簇委托（零拷贝薄组合，单源防漂移；预算/重试/状态已收口）─
     { 刀 80: 输入队列容器（单源 code888.runtime.queue；值语义 FIFO 簿记；
       Cancel 保留队列语义由不清空容器承载） }
     FQueue: TInputQueue;
@@ -147,19 +133,6 @@ type
     { 刀 78: 编排簇宿主端口（ISubagentHost）适配器——Create 装配一次；
       编排函数单源 code888.runtime.subagent，宿主能力经此显式注入 }
     FSubHost: ISubagentHost;
-    { K83：重试瞬态提示（''=无；Append*RetryEvent 设置、终态迁移/流恢复
-      清除；GetState 投影进快照供 UI 呈现） }
-    FRetryNote: string;
-    { K88：倒计时窗口长度（ms，设置时值）+ 设置时刻单调 tick。快照只投影
-      窗口长度——衰减所有权在 UI 单点（重试窗口无快照推送，构建时折算
-      撑不过投递间隙）；UI 以自身单调钟自持倒数 }
-    FRetryRemainMs0: Int64;
-    FRetrySetTick: UInt64;
-    { K83：note 变化推送回调（呈现层驱动镜像刷新）；nil=不推 }
-    FRetryNoteCb: TRetryNoteCallback;
-    { M10 S2: hooks 注册表；nil=不触发（默认） }
-    FHookRegistry: THookRegistry;
-    FHookSeq: Integer;
     { 刀 81: God-object 拆分协作件（预算/重试/状态机薄组合；零拷贝委托） }
     FBudgetMgr: TRuntimeBudget;
     FRetryMgr: TRuntimeRetry;
@@ -352,6 +325,8 @@ type
     procedure RequestCancel;
     function GetState: TSessionSnapshot;
     function AgentState: TAgentState;
+    { M13 TUI 分层收敛：profile 字符串 + config 经 runtime 构建权限上下文（TUI 不直连 workspace.permission） }
+    procedure EnablePhase3ToolsWithProfile(const AProfileStr: string; const ACfg: TConfig);
   end;
 
 function AgentStateToStr(const S: TAgentState): string;
@@ -482,46 +457,44 @@ end;
 
 function TRuntimeSubagentHost.ProviderMaxRetries: Integer;
 begin
-  Result := FRt.FProviderMaxRetries;
+  Result := FRt.FRetryMgr.MaxRetries;
 end;
 
 function TRuntimeSubagentHost.ErrorRetryable(const E: ELLMError): Boolean;
 begin
-  Result := FRt.ProviderErrorRetryable(E);
+  Result := FRt.FRetryMgr.ErrorRetryable(E);
 end;
 
 function TRuntimeSubagentHost.RetryDelayMs(const E: ELLMError;
   AAttempt: Integer): Int64;
 begin
-  Result := FRt.ProviderRetryDelayMs(E, AAttempt);
+  Result := FRt.FRetryMgr.RetryDelayMs(E, AAttempt);
 end;
 
 function TRuntimeSubagentHost.BackoffMs(AAttempt: Integer): Int64;
 begin
-  Result := FRt.BackoffMsForAttempt(AAttempt);
+  Result := FRt.FRetryMgr.BackoffMs(AAttempt);
 end;
 
 function TRuntimeSubagentHost.TurnCancel: ICancellationSource;
 begin
-  Result := FRt.FTurnCancel;
+  Result := FRt.FStateMgr.TurnCancel;
 end;
 
 function TRuntimeSubagentHost.CancelPendingNow: Boolean;
 begin
-  Result := FRt.CancelPending;
+  Result := FRt.FStateMgr.CancelPending;
 end;
 
 procedure TRuntimeSubagentHost.StreamRetryEvent(const AReason: string;
   AAttempt, AMax: Integer; ADelayMs: Int64);
 begin
-  FRt.AppendStreamRetryEvent(AReason, AAttempt, AMax, ADelayMs);
+  FRt.FRetryMgr.AppendStreamRetryEvent(AReason, AAttempt, AMax, ADelayMs);
 end;
 
 procedure TRuntimeSubagentHost.StreamResumed;
 begin
-  { K83：流恢复清提示；同单元私有可见——直接走统一入口（推回调） }
-  if FRt.FRetryNote <> '' then
-    FRt.SetRetryNote('', 0);
+  FRt.FRetryMgr.ClearNote;
 end;
 
 function TRuntimeSubagentHost.RestartCallback: TRuntimeRestartCallback;
@@ -536,7 +509,7 @@ end;
 
 function TRuntimeSubagentHost.BudgetExhausted: Boolean;
 begin
-  Result := FRt.FSession.BudgetIsExhausted or FRt.FBudgetHit;
+  Result := FRt.FBudgetMgr.IsExhausted;
 end;
 
 function TRuntimeSubagentHost.AllTools: TToolSpecArray;
@@ -584,12 +557,12 @@ end;
 
 function TRuntimeSubagentHost.MaxToolRounds: Integer;
 begin
-  Result := FRt.FMaxToolRounds;
+  Result := FRt.FBudgetMgr.MaxToolRounds;
 end;
 
 procedure TRuntimeSubagentHost.BudgetDeduct(ATokens, ATools: Int64);
 begin
-  FRt.DeductBudget(ATokens, ATools);
+  FRt.FBudgetMgr.Deduct(ATokens, ATools);
 end;
 
 { S5: 线程池 task 过程——只做 Invoke（纯执行），不做裁决/状态切换 }
@@ -752,7 +725,6 @@ begin
   inherited Create;
   FSession := nil;
   FProvider := nil;
-  FState := asIdle;
   FOwnsSession := False;
   FPermCtx := DefaultPermissionContext;
   FToolCtx.LogicalRoot := '';
@@ -764,21 +736,13 @@ begin
   FExecTimeoutMs := 0;
   FSandboxMode := sbmNone;  { D29: tools.sandbox 经 ApplyConfig 注入 }
   FSandboxWritable := nil;
-  FMaxToolRounds := 10;
   FApprovalStore := EmptyApprovalStore;
   FConfirmCallback := nil;
-  FProviderMaxRetries := 2;
-  FProviderRetryInitialDelayMs := 2000;
-  FProviderRetryMaxDelayMs := 30000;
   FThrottleRatePerSecond := 0; { C2: 0=禁用 }
   FThrottleBurst := 0;
   FThrottleMaxWaitMs := 30000;
   FFallbackProviders := nil; { C3: 空=单家 }
   FHedgeDelayMs := 0; { C4: 0=off }
-  FDoomLoopThreshold := 0;
-  FDoomCount := 0;
-  FDoomLastKey := '';
-  FTurnCancel := nil;
   FCompactionBudget := 1;
   FStreamObserver := nil;
   FTurnRestartCallback := nil;
@@ -789,7 +753,7 @@ begin
   FSubHost := TRuntimeSubagentHost.Create(Self);
   { 刀 80: 输入队列容器（簿记单源 code888.runtime.queue） }
   FQueue := TInputQueue.Create;
-  { 刀 81: God-object 协作件（预算/重试/状态；零拷贝薄组合，异常/资源路径完整） }
+  { 刀 81: God-object 协作件（预算/重试/状态；零拷贝委托，单源防漂移） }
   FBudgetMgr := TRuntimeBudget.Create;
   FRetryMgr := TRuntimeRetry.Create;
   FStateMgr := TRuntimeState.Create;
@@ -797,8 +761,8 @@ end;
 
 destructor TRuntime.Destroy;
 begin
-  if FTurnCancel <> nil then
-    FTurnCancel.Cancel;
+  if (FStateMgr <> nil) and (FStateMgr.TurnCancel <> nil) then
+    FStateMgr.TurnCancel.Cancel;
   if FSession <> nil then
     FireHook(htSessionEnd, 'session_end', HookPayloadSessionId(FSession.Id));
   if FOwnsSession and (FSession <> nil) then
@@ -828,29 +792,20 @@ end;
 
 procedure TRuntime.SetState(const NewState: TAgentState);
 begin
-  FState := NewState;
-  { K83：仅 turn 终态迁移清除重试提示（asInferring 等过程态迁移不清——
-    重试链路「设 note → SetState(asInferring) 重发」相邻发生） }
-  if (NewState in [asIdle, asCancelled, asFailed]) and (FRetryNote <> '') then
-    SetRetryNote('', 0);
-  if FSession <> nil then
-    AppendStateEvent;
+  { K83：仅 turn 终态迁移清除重试提示（asInferring 等过程态迁移不清） }
+  if (NewState in [asIdle, asCancelled, asFailed]) and (FRetryMgr.Note <> '') then
+    FRetryMgr.ClearNote;
+  FStateMgr.SetState(TStateEnum(Ord(NewState)));
 end;
 
 procedure TRuntime.SetRetryNote(const ANote: string; ARemainMs: Int64);
 begin
-  FRetryNote := ANote;
-  if ARemainMs < 0 then
-    ARemainMs := 0;
-  FRetryRemainMs0 := ARemainMs;
-  FRetrySetTick := GetTickCount64;
-  if FRetryNoteCb <> nil then
-    FRetryNoteCb(ANote);
+  FRetryMgr.SetNote(ANote, ARemainMs);
 end;
 
 procedure TRuntime.SetRetryNoteCallback(ACallback: TRetryNoteCallback);
 begin
-  FRetryNoteCb := ACallback;
+  FRetryMgr.SetCallback(ACallback);
 end;
 
 procedure TRuntime.RequireBound;
@@ -868,7 +823,7 @@ begin
     Exit;
   B := JsonBuilder(64);
   B.BeginObject;
-  B.Key('state'); B.Str(StateName(FState));
+  B.Key('state'); B.Str(FStateMgr.StateStr);
   B.EndObject;
   Ev := MakeSessionStateEvent(
     FSession.NextId('ev'),
@@ -881,38 +836,15 @@ end;
 
 procedure TRuntime.DeductBudget(ATokens, ATools: Int64);
 var
-  B: IJsonBuilder;
-  Remaining: Int64;
+  Hit: Boolean;
 begin
   if FSession = nil then
     Exit;
-  try
-    FSession.BudgetDeduct(ATokens, ATools);
-  except
-    on E: EBudgetExhausted do
-    begin
-      FBudgetHit := True;
-      FireHook(htBudgetExhausted, 'budget_exhausted',
-        HookPayloadBudgetExhausted(E.Message));
-      Exit;
-    end;
-  end;
-  { M8 ②: 扣减成功后低余量前置警告（每 turn 至多一次） }
-  if (FBudgetWarnThreshold > 0) and (not FBudgetWarned) then
-  begin
-    Remaining := FSession.BudgetRemainingTokens;
-    if Remaining <= FBudgetWarnThreshold then
-    begin
-      FBudgetWarned := True;
-      B := JsonBuilder(64);
-      B.BeginObject;
-      B.Key('remaining'); B.Int(Remaining);
-      B.Key('threshold'); B.Int(FBudgetWarnThreshold);
-      B.EndObject;
-      FSession.AppendEvent(MakeEvent(FSession.NextId('ev'), NowTs, 'runtime',
-        EK_BUDGET_WARNING, TOwnedJson(B.ToString)));
-    end;
-  end;
+  // 零拷贝委托：预算扣减单源 FBudgetMgr，hook 由门面补发（资源/异常路径完整）
+  Hit := FBudgetMgr.Deduct(ATokens, ATools);
+  if Hit then
+    FireHook(htBudgetExhausted, 'budget_exhausted',
+      HookPayloadBudgetExhausted('budget exhausted'));
 end;
 
 function TRuntime.WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
@@ -947,7 +879,7 @@ begin
   Result := False;
   { 收尾指令：system 级纯文本，要求总结并停止（后续无工具执行通道） }
   FSession.RecordMessage(MakeTextMessage(FSession.NextId('msg'), mrSystem,
-    'Step limit reached (' + IntToStr(FMaxToolRounds) +
+    'Step limit reached (' + IntToStr(FBudgetMgr.MaxToolRounds) +
     ' tool rounds). Stop now: summarize progress in plain text; do not request tools.'),
     'runtime');
   SetLength(Msgs, FSession.MessageCount);
@@ -975,14 +907,14 @@ begin
   if Length(ToolCalls) = 0 then
     Exit;
   Key := MakeApprovalKey(ToolCalls[0].Name, string(ToolCalls[0].Input));
-  if Key = FDoomLastKey then
-    Inc(FDoomCount)
+  if Key = FBudgetMgr.DoomLastKey then
+    FBudgetMgr.DoomCount := FBudgetMgr.DoomCount + 1
   else
   begin
-    FDoomCount := 1;
-    FDoomLastKey := Key;
+    FBudgetMgr.DoomCount := 1;
+    FBudgetMgr.DoomLastKey := Key;
   end;
-  if FDoomCount < FDoomLoopThreshold then
+  if FBudgetMgr.DoomCount < FBudgetMgr.DoomThreshold then
     Exit;
   { 达阈值：复用 S10 审批问询（继续=True / 终止=False；无回调 fail-closed 终止） }
   if (not Assigned(FConfirmCallback)) or
@@ -995,7 +927,7 @@ begin
   end;
   if ApproveOk then
   begin
-    FDoomCount := 0; { 批准继续：重新计数（每 threshold 次问询一次） }
+    FBudgetMgr.DoomCount := 0; { 批准继续：重新计数（每 threshold 次问询一次） }
     Result := True;
   end
   else
@@ -1064,7 +996,13 @@ begin
     FSession.Free;
   FSession := ASession;
   FOwnsSession := AOwnsSession;
-  FState := asIdle;
+  // 簇单源绑定（零拷贝引用，资源/异常路径完整）
+  if FBudgetMgr <> nil then
+    FBudgetMgr.BindSession(ASession);
+  if FRetryMgr <> nil then
+    FRetryMgr.BindSession(ASession);
+  if FStateMgr <> nil then
+    FStateMgr.BindSession(ASession);
   if ASession <> nil then
     FireHook(htSessionStart, 'session_start',
       HookPayloadSessionId(ASession.Id));
@@ -1193,9 +1131,7 @@ end;
 
 procedure TRuntime.SetMaxToolRounds(AMax: Integer);
 begin
-  if AMax < 0 then
-    AMax := 0;
-  FMaxToolRounds := AMax;
+  FBudgetMgr.SetMaxToolRounds(AMax);
 end;
 
 procedure TRuntime.SetSandboxMode(const AMode: TSandboxMode);
@@ -1206,24 +1142,17 @@ end;
 procedure TRuntime.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
 begin
   RequireBound;
-  FSession.InitBudget(ATokensLimit, AToolsLimit);
+  FBudgetMgr.SetBudgetLimits(ATokensLimit, AToolsLimit);
 end;
 
 procedure TRuntime.SetBudgetWarnThreshold(AThreshold: Int64);
 begin
-  if AThreshold < 0 then
-    AThreshold := 0;
-  FBudgetWarnThreshold := AThreshold;
-  FBudgetWarned := False;
+  FBudgetMgr.SetBudgetWarnThreshold(AThreshold);
 end;
 
 procedure TRuntime.SetDoomLoopThreshold(AThreshold: Integer);
 begin
-  if AThreshold < 0 then
-    AThreshold := 0;
-  FDoomLoopThreshold := AThreshold;
-  FDoomCount := 0;
-  FDoomLastKey := '';
+  FBudgetMgr.SetDoomLoopThreshold(AThreshold);
 end;
 
 procedure TRuntime.SetApprovalStore(const AStore: TApprovalStore);
@@ -1503,6 +1432,14 @@ begin
   SetPermissionContext(ACtx);
 end;
 
+procedure TRuntime.EnablePhase3ToolsWithProfile(const AProfileStr: string; const ACfg: TConfig);
+var
+  P: TPermissionProfile;
+begin
+  P := ParsePermissionProfile(AProfileStr);
+  EnablePhase3Tools(BuildDefaultPermissionContext(P, ACfg));
+end;
+
 procedure TRuntime.InjectToolContextPerTool;
 begin
   { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
@@ -1605,143 +1542,39 @@ end;
 procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;
   AInitialDelayMs: Int64; AMaxDelayMs: Int64);
 begin
-  if AMaxRetries < 0 then
-    AMaxRetries := 0;
-  if AInitialDelayMs < 0 then
-    AInitialDelayMs := 0;
-  if AMaxDelayMs < 0 then
-    AMaxDelayMs := 0;
-  if AMaxDelayMs < AInitialDelayMs then
-    AMaxDelayMs := AInitialDelayMs;
-  FProviderMaxRetries := AMaxRetries;
-  FProviderRetryInitialDelayMs := AInitialDelayMs;
-  FProviderRetryMaxDelayMs := AMaxDelayMs;
+  FRetryMgr.SetPolicy(AMaxRetries, AInitialDelayMs, AMaxDelayMs);
 end;
 
 function TRuntime.BuildRetryPolicy: TRetryPolicy;
 begin
-  Result := TRetryPolicy.Default;
-  Result.MaxAttempts := FProviderMaxRetries + 1;
-  if Result.MaxAttempts < 1 then
-    Result.MaxAttempts := 1;
-  Result.InitialDelayMs := FProviderRetryInitialDelayMs;
-  Result.MaxDelayMs := FProviderRetryMaxDelayMs;
-  Result.Jitter := 0.1;
-  Result.MaxTotalRetryMs := 120000;
-  Result.RespectRetryAfter := True;
-  Result.RetryOn := [aecRateLimited, aecTransport, aecTimeout, aecServer];
+  Result := FRetryMgr.BuildPolicy;
 end;
 
 function TRuntime.ProviderErrorRetryable(const E: ELLMError): Boolean;
 begin
-  Result := (E.Code = lecRateLimited) or (E.Code = lecTransport) or (E.RetryAfterMs >= 0);
-  if not Result then
-    Result := (Pos('timeout', LowerCase(E.Message)) > 0) or (Pos('timed out', LowerCase(E.Message)) > 0);
+  Result := FRetryMgr.ErrorRetryable(E);
 end;
 
 function TRuntime.ProviderRetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
 begin
-  { K75：提示经共享钳帽（>10s 钳到 10s，防服务端长窗静默冻结）；无提示
-    回退既有配置退避（M8 语义保持：initial·2^(n-1) cap max） }
-  if E.RetryAfterMs >= 0 then
-    Exit(LLMClampRetryHintMs(E.RetryAfterMs));
-  Result := BackoffMsForAttempt(AAttempt);
+  Result := FRetryMgr.RetryDelayMs(E, AAttempt);
 end;
 
 function TRuntime.BackoffMsForAttempt(AAttempt: Integer): Int64;
-var
-  Delay: Int64;
-  I: Integer;
-  LJit, LFrac: Double;
-  U: UInt64;
-const
-  CTWO_POW_64: Double = 18446744073709551616.0;
 begin
-  Delay := FProviderRetryInitialDelayMs;
-  for I := 1 to AAttempt - 1 do
-  begin
-    if Delay > High(Int64) div 2 then
-    begin
-      Delay := FProviderRetryMaxDelayMs;
-      Break;
-    end;
-    if Delay > FProviderRetryMaxDelayMs div 2 then
-    begin
-      Delay := FProviderRetryMaxDelayMs;
-      Break;
-    end;
-    Delay := Delay * 2;
-    if Delay > FProviderRetryMaxDelayMs then
-      Delay := FProviderRetryMaxDelayMs;
-  end;
-  { C1: 叠加 0.1 jitter (core retry 同款 via platform_random_u64; 无该单元则回退确定性) }
-  if Delay <= 0 then
-    Exit(Delay);
-  LJit := 0.1;
-  U := QWord(AAttempt) * 2654435761 xor QWord(Delay) * QWord(6364136223846793005);
-  LFrac := (1.0 - LJit) + (2.0 * LJit) * (U / CTWO_POW_64);
-  Result := Round(Delay * LFrac);
-  if Result < 0 then
-    Result := 0;
-  if Result > FProviderRetryMaxDelayMs then
-    Result := FProviderRetryMaxDelayMs;
+  Result := FRetryMgr.BackoffMs(AAttempt);
 end;
 
 procedure TRuntime.AppendRetryEvent(const E: ELLMError; AAttempt, AMax: Integer;
   ADelayMs: Int64);
-var
-  B: IJsonBuilder;
-  Ev: TEvent;
 begin
-  if FSession = nil then
-    Exit;
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('state'); B.Str('Inferring');
-  B.Key('retry_attempt'); B.Int(AAttempt);
-  B.Key('retry_max'); B.Int(AMax);
-  B.Key('error_code'); B.Str(LLMErrorCodeToStr(E.Code));
-  B.Key('delay_ms'); B.Int(ADelayMs);
-  B.Key('reason'); B.Str(E.Message);
-  B.EndObject;
-  Ev := MakeSessionStateEvent(
-    FSession.NextId('ev'),
-    NowTs,
-    'runtime',
-    B.ToString
-  );
-  FSession.AppendEvent(Ev);
-  { K83：瞬态提示设置 + 推送（UI 状态行呈现） }
-  SetRetryNote(RetryNoteText(AAttempt, AMax, LLMErrorCodeToStr(E.Code)), ADelayMs);
+  FRetryMgr.AppendRetryEvent(E, AAttempt, AMax, ADelayMs);
 end;
 
 procedure TRuntime.AppendStreamRetryEvent(const AReason: string;
   AAttempt, AMax: Integer; ADelayMs: Int64);
-var
-  B: IJsonBuilder;
-  Ev: TEvent;
 begin
-  if FSession = nil then
-    Exit;
-  { K71：与 AppendRetryEvent 同格式——消费方无差别 }
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('state'); B.Str('Inferring');
-  B.Key('retry_attempt'); B.Int(AAttempt);
-  B.Key('retry_max'); B.Int(AMax);
-  B.Key('error_code'); B.Str('transport');
-  B.Key('delay_ms'); B.Int(ADelayMs);
-  B.Key('reason'); B.Str(AReason);
-  B.EndObject;
-  Ev := MakeSessionStateEvent(
-    FSession.NextId('ev'),
-    NowTs,
-    'runtime',
-    B.ToString
-  );
-  FSession.AppendEvent(Ev);
-  { K83：瞬态提示设置 + 推送（与 AppendRetryEvent 同格式同呈现） }
-  SetRetryNote(RetryNoteText(AAttempt, AMax, 'transport'), ADelayMs);
+  FRetryMgr.AppendStreamRetryEvent(AReason, AAttempt, AMax, ADelayMs);
 end;
 
 { K71：Request → Fold 弹性封装。头后传输中断（K69 双泵 SynthError 指纹）
@@ -1766,26 +1599,25 @@ begin
     if not RequestCompletion(AMessages, ATools, ADeltas, AThinkMsList) then
       Exit;   { False = 取消停止（RequestCompletion 内已落 cancelled） }
     { K83：流恢复——重试提示消失（下一帧 delta 前清，避免与流式相位打架） }
-    if FRetryNote <> '' then
-      SetRetryNote('', 0);
+    if FRetryMgr.Note <> '' then
+      FRetryMgr.ClearNote;
     if CancelPending then
       Exit;
     if FoldStreamDeltas(ADeltas, FSession.NextId('msg'), AAsst, Err, AThinkMsList) then
       Exit(True);
-    if (Attempt >= FProviderMaxRetries) or
+    if (Attempt >= FRetryMgr.MaxRetries) or
        (not StreamDeltasTransportBroken(ADeltas)) then
     begin
       SetState(asFailed);
       raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
     end;
     Inc(Attempt);
-    DelayMs := BackoffMsForAttempt(Attempt);
-    AppendStreamRetryEvent(Err, Attempt, FProviderMaxRetries, DelayMs);
+    DelayMs := FRetryMgr.BackoffMs(Attempt);
+    FRetryMgr.AppendStreamRetryEvent(Err, Attempt, FRetryMgr.MaxRetries, DelayMs);
     if Assigned(FTurnRestartCallback) then
       FTurnRestartCallback();
-    { M8 S14 同款：取消优先 + 取消感知退避等待（core WaitCancelMs 单点：
-      nil 源吸收 / 非正延迟跳过 / ms→ns 溢出守卫内建） }
-    if WaitCancelMs(FTurnCancel, DelayMs) then
+    { M8 S14 同款：取消优先 + 取消感知退避等待（core WaitCancelMs 单点） }
+    if WaitCancelMs(FStateMgr.TurnCancel, DelayMs) then
       Exit;
   end;
 end;
@@ -1850,15 +1682,15 @@ begin
           Rebuilt := True;
           Continue;
         end;
-        if (not ProviderErrorRetryable(E)) or (Attempt >= FProviderMaxRetries) then
+        if (not FRetryMgr.ErrorRetryable(E)) or (Attempt >= FRetryMgr.MaxRetries) then
         begin
           SetState(asFailed);
           AppendFailEvent(E.Message);
           raise;
         end;
         E2 := E;
-        AppendRetryEvent(E, Attempt + 1, FProviderMaxRetries,
-          ProviderRetryDelayMs(E, Attempt + 1));
+        FRetryMgr.AppendRetryEvent(E, Attempt + 1, FRetryMgr.MaxRetries,
+          FRetryMgr.RetryDelayMs(E, Attempt + 1));
       end;
       on E: ECore do
       begin
@@ -1869,11 +1701,11 @@ begin
     end;
     Inc(Attempt);
     { M8 S14: 取消优先——已取消则不再调用 provider (C1: ICancellationSource 锚 Token.IsCancelled) }
-    if (FTurnCancel <> nil) and (FTurnCancel.Token <> nil) and FTurnCancel.Token.IsCancelled then
+    if (FStateMgr.TurnCancel <> nil) and (FStateMgr.TurnCancel.Token <> nil) and FStateMgr.TurnCancel.Token.IsCancelled then
       Exit(False);
     { 等待退避；等待中被取消 → 返回 False 停止（core WaitCancelMs 单点） }
-    DelayMs := ProviderRetryDelayMs(E2, Attempt);
-    if WaitCancelMs(FTurnCancel, DelayMs) then
+    DelayMs := FRetryMgr.RetryDelayMs(E2, Attempt);
+    if WaitCancelMs(FStateMgr.TurnCancel, DelayMs) then
       Exit(False);
   end;
 end;
@@ -1954,20 +1786,18 @@ begin
   if FProvider = nil then
     raise ERuntimeError.Create('RunTurn requires SetProvider');
 
-  if not (FState in [asIdle, asCancelled, asFailed, asCompleting]) then
-    raise ERuntimeError.Create('illegal turn from state ' + StateName(FState));
+  if not (TAgentState(Ord(FStateMgr.AgentState)) in [asIdle, asCancelled, asFailed, asCompleting]) then
+    raise ERuntimeError.Create('illegal turn from state ' + FStateMgr.StateStr);
 
-  if FState = asCompleting then
+  if TAgentState(Ord(FStateMgr.AgentState)) = asCompleting then
     SetState(asIdle);
 
   { M8 S14: 每 turn 新建取消源；Cancel 可打断退避等待 (C1: ICancellationSource 锚 core WaitCancelMs) }
-  FTurnCancel := CreateCancellationSource;
-  FCancelEventRecorded := False;
+  FStateMgr.NewTurnCancel;
 
   SetState(asPreparing);
 
-  FBudgetHit := False;
-  FBudgetWarned := False;
+  FBudgetMgr.ResetTurn;
 
   FSession.RecordMessage(UserMessage, 'runtime');
 
@@ -2010,14 +1840,14 @@ begin
   { S3: tool 执行闭环——assistant 有 tool_use 则执行并回填 tool_result }
   ToolCalls := CollectToolUses(Asst);
   Round := 0;
-  while (Length(ToolCalls) > 0) and (Round < FMaxToolRounds) and (not FBudgetHit) do
+  while (Length(ToolCalls) > 0) and (Round < FBudgetMgr.MaxToolRounds) and (not FBudgetMgr.BudgetHit) do
   begin
     if CancelPending then
       Exit;
-    if FSession.BudgetIsExhausted or FBudgetHit then
+    if FBudgetMgr.IsExhausted then
       Break;
     { M8 ③: doom-loop 检测——同 tool+input 连续重复达阈值 → S10 问询；终止则收尾 }
-    if (FDoomLoopThreshold > 0) and (not AskIfDoomLoop(ToolCalls)) then
+    if (FBudgetMgr.DoomThreshold > 0) and (not AskIfDoomLoop(ToolCalls)) then
       Break;
 
     SetState(asToolPending);
@@ -2301,7 +2131,7 @@ begin
 
     { M8 S11: 扣减本轮工具调用数 }
     DeductBudget(0, Length(ToolCalls));
-    if FBudgetHit or FSession.BudgetIsExhausted then
+    if FBudgetMgr.IsExhausted then
       Break;
 
     { 重新推理 }
@@ -2325,17 +2155,17 @@ begin
 
     { M8 S11: 扣减本轮推理 token（与主 infer 一致） }
     DeductBudget(WeightedTokens(Deltas), 0);
-    if FBudgetHit then
+    if FBudgetMgr.BudgetHit then
       Break;
 
     { M8 S13 + M8 ③: 达到步数上限——回填错误 + 强制纯文本收尾推理 }
-    if (Round >= FMaxToolRounds) and (Length(ToolCalls) > 0) then
+    if (Round >= FBudgetMgr.MaxToolRounds) and (Length(ToolCalls) > 0) then
     begin
       SetLength(Parts, Length(ToolCalls));
       for I := 0 to High(ToolCalls) do
         Parts[I] := MakeToolResultPart(
           MakeToolResultError(ToolCalls[I].Id, esExecuting,
-            'step limit reached: ' + IntToStr(FMaxToolRounds) + ' rounds'));
+            'step limit reached: ' + IntToStr(FBudgetMgr.MaxToolRounds) + ' rounds'));
       ToolMsg := Default(TMessage);
       ToolMsg.Id := FSession.NextId('msg');
       ToolMsg.Role := mrTool;
@@ -2358,81 +2188,42 @@ end;
 
 procedure TRuntime.Cancel;
 begin
-  { M8 S14: 同步路径（单线程，无并发）——打断 + 置态 + 立即落盘 }
+  { M8 S14: 同步路径（单线程，无并发）——门面薄委托至状态簇（资源/异常路径完整） }
   if FSession = nil then
   begin
-    FState := asCancelled;
+    FStateMgr.SetState(seCancelled);
     Exit;
   end;
-  if FTurnCancel <> nil then
-    FTurnCancel.Cancel;
-  FState := asCancelled;
-  FCancelEventRecorded := False;
-  CancelPending;  { 本线程安全落盘 cancelled 事件 }
+  FStateMgr.CancelSync;
   if FSession.PersistEnabled then
     FSession.FlushPersist;
 end;
 
 procedure TRuntime.RequestCancel;
 begin
-  { M8 S14: 线程安全取消——仅打断 token + 原子置 asCancelled，不写 FSession。
-    磁盘 cancelled 事件由正在跑的 turn 任务自身线程（CancelPending）落盘，
-    规避跨线程 FSession 写竞争。FState 为单枚举字段，原子读写无撕裂。 }
-  if FTurnCancel <> nil then
-    FTurnCancel.Cancel;
-  FState := asCancelled;
+  FStateMgr.RequestCancel;
 end;
 
 function TRuntime.CancelPending: Boolean;
-var
-  Ev: TEvent;
-  B: IJsonBuilder;
 begin
-  Result := FState = asCancelled;
-  if not Result then
-    Exit;
-  if FCancelEventRecorded then
-    Exit;
-  FCancelEventRecorded := True;
-  if FSession = nil then
-    Exit;
-  B := JsonBuilder(64);
-  B.BeginObject;
-  B.Key('state'); B.Str('Cancelled');
-  B.Key('reason'); B.Str('user_cancel');
-  B.EndObject;
-  Ev := MakeSessionStateEvent(
-    FSession.NextId('ev'),
-    NowTs,
-    'runtime',
-    B.ToString
-  );
-  try
-    FSession.AppendEvent(Ev);
-  except
-    on E: ESessionOpFailed do
-      { 落盘失败不吞状态；目录仍保留（D21） }
-      ;
-  end;
+  Result := FStateMgr.CancelPending;
 end;
 
 function TRuntime.GetState: TSessionSnapshot;
 begin
   RequireBound;
-  Result := FSession.SnapshotOf(StateName(FState));
-  { K83：重试瞬态提示投影（runtime 过程态——session 域不知晓） }
-  Result.RetryNote := FRetryNote;
-  { K88：窗口长度随快照带出（设置时值；UI 侧单调钟自持衰减——
-    重试窗口无快照推送，构建时折算撑不过投递间隙） }
-  if FRetryNote <> '' then
-    Result.RetryRemainMs := FRetryRemainMs0
+  Result := FSession.SnapshotOf(FStateMgr.StateStr);
+  { K83/K88：重试瞬态提示投影（runtime 过程态，单源 FRetryMgr） }
+  Result.RetryNote := FRetryMgr.Note;
+  if FRetryMgr.Note <> '' then
+    Result.RetryRemainMs := FRetryMgr.RemainMs0
   else
     Result.RetryRemainMs := 0;
 end;
 
 function TRuntime.AgentState: TAgentState;
 begin
-  Result := FState;
+  Result := TAgentState(Ord(FStateMgr.AgentState));
 end;
 
 end.

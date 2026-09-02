@@ -47,6 +47,8 @@ type
     procedure ClearNote;
     procedure SetCallback(ACb: TRetryNoteCb);
     property MaxRetries: Integer read FProviderMaxRetries;
+    property InitialDelayMs: Int64 read FInitialDelayMs;
+    property MaxDelayMs: Int64 read FMaxDelayMs;
     property Note: string read FRetryNote;
     property RemainMs0: Int64 read FRetryRemainMs0;
     property SetTick: UInt64 read FRetrySetTick;
