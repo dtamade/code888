@@ -8,6 +8,8 @@ uses
   nextpas.core.text.conv,
   nextpas.core.tui.base,
   code888.tui.app,
+  code888.tui.app.view,
+  code888.tui.app.status,
   code888.tui.layout;
 
 var
@@ -62,15 +64,15 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   St := TuiStateInit;
-  CheckEqual(0, System.Length(St.FoldExpanded), 'empty fold set');
+  CheckEqual(0, System.Length(St.Fold.Expanded), 'empty fold set');
   TuiDispatch(St, taToggleFold, 3, '', Fx);
-  CheckEqual(1, System.Length(St.FoldExpanded), 'one expanded');
-  CheckEqual(3, St.FoldExpanded[0], 'index kept');
+  CheckEqual(1, System.Length(St.Fold.Expanded), 'one expanded');
+  CheckEqual(3, St.Fold.Expanded[0], 'index kept');
   TuiDispatch(St, taToggleFold, 5, '', Fx);
-  CheckEqual(2, System.Length(St.FoldExpanded), 'two expanded');
+  CheckEqual(2, System.Length(St.Fold.Expanded), 'two expanded');
   TuiDispatch(St, taToggleFold, 3, '', Fx);
-  CheckEqual(1, System.Length(St.FoldExpanded), 'toggle off removes');
-  CheckEqual(5, St.FoldExpanded[0], 'other stays');
+  CheckEqual(1, System.Length(St.Fold.Expanded), 'toggle off removes');
+  CheckEqual(5, St.Fold.Expanded[0], 'other stays');
 end;
 
 procedure TestPanelsToggle;
@@ -266,7 +268,7 @@ begin
   CheckEqual(16, ClampStatusPadding(16), '16 stays 16');
   CheckEqual(16, ClampStatusPadding(20), '20 -> 16');
   CheckEqual(16, ClampStatusPadding(100), '100 -> 16');
-  CheckEqual(0, TuiStateInit.StatusPadding, 'init padding 0');
+  CheckEqual(0, TuiStateInit.StatusLine.Padding, 'init padding 0');
 end;
 
 { 刀 40：turn 计时沿沿沿——上升沿记起点、维持不变、离开清 0、再进入重记 }
@@ -396,12 +398,12 @@ var
   N: Integer;
 begin
   St := TuiStateInit;
-  System.SetLength(St.FoldExpanded, 2);
-  St.FoldExpanded[0] := 11;
-  St.FoldExpanded[1] := 22;
+  System.SetLength(St.Fold.Expanded, 2);
+  St.Fold.Expanded[0] := 11;
+  St.Fold.Expanded[1] := 22;
   N := TuiDispatch(St, taSlashCommand, 0, '/compact', Fx);
   CheckEqual(0, N, 'compact: no effect needed');
-  CheckTrue(System.Length(St.FoldExpanded) = 0, 'compact folds all (S37)');
+  CheckTrue(System.Length(St.Fold.Expanded) = 0, 'compact folds all (S37)');
   St := TuiStateInit;
   N := TuiDispatch(St, taSlashCommand, 0, '/help', Fx);
   CheckEqual(0, N, 'help: no effect');

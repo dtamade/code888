@@ -40,11 +40,15 @@ uses
   code888.protocol,
   code888.tui.theme,
   code888.tui.scrollback,
+  code888.tui.scrollback.types,
   code888.tui.selection,
   code888.tui.motion,
   code888.tui.slash,
   code888.tui.render,
   code888.tui.app,
+  code888.tui.app.view,
+  code888.tui.app.status,
+  code888.session.migration,
   code888.tui.input,
   code888.tui.layout,
   code888.tui.scroll,
@@ -385,7 +389,7 @@ type
       csOff → cmNone 静默。须在任何复制事件前调用（装配点即完成）。 }
     procedure ApplyClipboard(const ASetting: TClipboardSetting);
     { 刀 47：整图折叠切换（源 ∈ 折叠集 → 展开，否则折叠；写入
-      FState.MermaidFoldKeys 并注入 model 重投影）。affordance 行标签区
+      FState.Mermaid.FoldKeys 并注入 model 重投影）。affordance 行标签区
       单击入口。 }
     procedure ToggleMermaidFold(const ASource: string);
     function ModalNodes: Integer;
@@ -539,6 +543,10 @@ type
     { 刀 58：系统剪贴板位图直粘（Ctrl+V）——读图 → 落临时文件 →
       插入 [Image #N: path] 占位符；无图/非图静默 }
     procedure TryPasteClipboardImage;
+    { 刀 21/46：链接扫描封装——tui.link 扫描由 session 封装，loop 仅经
+      session 快照面访问，避免 loop 直链扫描域（分层收敛） }
+    function ScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
+      const ARoot, AHome: string; out AOverlay: TTuiLinkOverlay): Integer;
   end;
 
 implementation
@@ -551,7 +559,8 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   code888.tui.img,
-  code888.tui.clipimage;
+  code888.tui.clipimage,
+  code888.tui.link;
 
 { K88：倒计时窗口衰减纯函数——快照携带的设置时窗长按 UI 单调钟折算剩余秒；
   负窗 clamp 0（sleep 已过、下次推送未到的过渡瞬态诚实留白） }
@@ -664,7 +673,7 @@ end;
 
 function TuiSession.RenderMermaidMode: TRenderMermaid;
 begin
-  Result := FState.RenderMermaid;
+  Result := FState.Mermaid.Render;
 end;
 
 function TuiSession.AdvanceScrollStream(ANowSec: Double): Boolean;
@@ -1305,8 +1314,8 @@ var
 begin
   { 返回切换后的折叠态：先查当前 → 动作 → 反相 }
   Result := False;
-  for LI := 0 to System.Length(FState.FoldTree) - 1 do
-    if FState.FoldTree[LI] = AId then
+  for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
+    if FState.Fold.Tree[LI] = AId then
       Result := True;
   ApplyAction(taToggleTreeFold, 0, AId, Fx);
   Result := not Result;
@@ -1318,16 +1327,16 @@ var
   LI: Integer;
 begin
   Result := nil;
-  System.SetLength(Result, System.Length(FState.FoldTree));
-  for LI := 0 to System.Length(FState.FoldTree) - 1 do
-    Result[LI] := FState.FoldTree[LI];
+  System.SetLength(Result, System.Length(FState.Fold.Tree));
+  for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
+    Result[LI] := FState.Fold.Tree[LI];
 end;
 
 { S41 折叠恢复：替换语义（非合并）——按当前树过滤陈旧 Id 后整体落回；
   空输入/全陈旧 → 清空（/new 换绑后旧会话折叠不再残留） }
 procedure TuiSession.RestoreFoldIds(const AIds: array of string);
 begin
-  FState.FoldTree := FilterExistingRootIds(FTree, AIds);
+  FState.Fold.Tree := FilterExistingRootIds(FTree, AIds);
 end;
 
 function TuiSession.ModalOpenRoot(AId: string): Boolean;
@@ -1347,7 +1356,7 @@ end;
 
 function TuiSession.ModalSel: Integer;
 begin
-  Result := FState.ModalSel;
+  Result := FState.Modal.Sel;
 end;
 
 { 模态子树节点数（测试/渲染用） }
@@ -1419,8 +1428,8 @@ begin
   if (LRoot < 0) or (LRoot >= System.Length(FTree.Nodes)) then
     Exit;
   LIsFolded := False;
-  for LI := 0 to System.Length(FState.FoldTree) - 1 do
-    if FState.FoldTree[LI] = FTree.Nodes[LRoot].Id then
+  for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
+    if FState.Fold.Tree[LI] = FTree.Nodes[LRoot].Id then
       LIsFolded := True;
   if LIsFolded then
     FoldRoot(FTree.Nodes[LRoot].Id)
@@ -1438,7 +1447,6 @@ begin
   LKeep := FState.Status.CommandSeg;
   FState.Status := AInfo;
   FState.Status.CommandSeg := LKeep;
-  FState.Todo := AInfo.Todo;
 end;
 
 { 刀 40：状态行设置注入（launch 于 config 读键后调用；渲染消费）。
@@ -1447,19 +1455,19 @@ end;
 procedure TuiSession.ApplyStatusLine(const AMode: TStatusLineMode;
   const AItems: TStatusLineItemArray; APadding: Integer);
 begin
-  FState.StatusMode := AMode;
-  FState.StatusItems := AItems;
-  FState.StatusPadding := ClampStatusPadding(APadding);
+  FState.StatusLine.Mode := AMode;
+  FState.StatusLine.Items := AItems;
+  FState.StatusLine.Padding := ClampStatusPadding(APadding);
 end;
 
 function TuiSession.StatusLineMode: TStatusLineMode;
 begin
-  Result := FState.StatusMode;
+  Result := FState.StatusLine.Mode;
 end;
 
 function TuiSession.StatusLineItems: TStatusLineItemArray;
 begin
-  Result := FState.StatusItems;
+  Result := FState.StatusLine.Items;
 end;
 
 { K103：外进程 command 段 runner 接线 — launch 注入 Configure，loop 泵，
@@ -1493,8 +1501,8 @@ begin
   Result := False;
   if FStatusRunner = nil then
     Exit;
-  LActive := (FState.StatusMode = slmBuiltin) and
-    HasStatusItem(FState.StatusItems, slCommand);
+  LActive := (FState.StatusLine.Mode = slmBuiltin) and
+    HasStatusItem(FState.StatusLine.Items, slCommand);
   FStatusRunner.Pump(ANowSec, LActive);
   if FStatusRunner.ConsumeDisplay(LDisp) then
   begin
@@ -1562,7 +1570,7 @@ var
   LIdx, LXMeta: Integer;
   LTitle, LLeft, LMeta: string;
 begin
-  if not FState.RecentOpen then
+  if not FState.Recent.Open then
     Exit;
   PickerDisplayModel(LTotal, LSelRow);
   LBoxW := ALayout.Scrollback.Width;
@@ -1615,11 +1623,11 @@ begin
   else if FDeleteFailHint then
     LTitle := ' delete failed '
   else if System.Length(FRecentFiltered) > 0 then
-    LTitle := ' sessions [filter=' + FState.RecentFilter + '] ' +
-      IntToStr(FState.RecentSel + 1) + '/' +
+    LTitle := ' sessions [filter=' + FState.Recent.Filter + '] ' +
+      IntToStr(FState.Recent.Sel + 1) + '/' +
       IntToStr(System.Length(FRecentFiltered)) + ' '
   else
-    LTitle := ' sessions [filter=' + FState.RecentFilter + '] no match ';
+    LTitle := ' sessions [filter=' + FState.Recent.Filter + '] no match ';
   if System.Length(LTitle) > LBoxW - 2 then
     LTitle := System.Copy(LTitle, 1, LBoxW - 2);
   LRow := LY;
@@ -1668,7 +1676,7 @@ begin
         (Integer(StringDisplayWidth(LLeft)) >
          LBoxW - 4 - Integer(StringDisplayWidth(LMeta)) - 1) do
         LLeft := System.Copy(LLeft, 1, System.Length(LLeft) - 1);
-      if LI = FState.RecentSel then
+      if LI = FState.Recent.Sel then
       begin
         ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleFocus(FTheme));
         ABuf.SetString(LXMeta, LRow, LMeta, ThemeStyleSoft(FTheme));
@@ -1737,20 +1745,20 @@ var
   LI: Integer;
 begin
   FRecentMetas := AMetas;
-  FState.RecentFilter := '';
+  FState.Recent.Filter := '';
   FPickerNow := ANow;
   FRecentScrollTop := 0;
   FDeleteArmSel := -1;
   { S31：默认选中第一个非空会话（新开的空会话排首但无恢复价值，
      Enter 直接跳过它到最近有历史的会话） }
-  FState.RecentSel := 0;
+  FState.Recent.Sel := 0;
   for LI := 0 to System.Length(FRecentMetas) - 1 do
     if FRecentMetas[LI].MessageCount > 0 then
     begin
-      FState.RecentSel := LI;
+      FState.Recent.Sel := LI;
       Break;
     end;
-  FState.RecentOpen := System.Length(AMetas) > 0;
+  FState.Recent.Open := System.Length(AMetas) > 0;
   RebuildPickerFilter;
 end;
 
@@ -1763,7 +1771,7 @@ begin
   { K62：任意重过滤解除武装（两段式删除的取消路径之一） }
   FDeleteArmSel := -1;
   FDeleteFailHint := False;
-  F := LowerCase(FState.RecentFilter);
+  F := LowerCase(FState.Recent.Filter);
   LN := 0;
   System.SetLength(FRecentFiltered, 0);
   for LI := 0 to System.Length(FRecentMetas) - 1 do
@@ -1775,8 +1783,8 @@ begin
       FRecentFiltered[LN] := LI;
       Inc(LN);
     end;
-  if FState.RecentSel >= LN then
-    FState.RecentSel := 0;
+  if FState.Recent.Sel >= LN then
+    FState.Recent.Sel := 0;
 end;
 
 { ── 刀 62：picker 层次/滚动/删除 内部 ─────────────────────────────── }
@@ -1867,7 +1875,7 @@ begin
       Inc(ATotal);   { 组头行 }
       LPg := LG;
     end;
-    if LI = FState.RecentSel then
+    if LI = FState.Recent.Sel then
       ASelRow := ATotal;
     Inc(ATotal);
   end;
@@ -1896,19 +1904,19 @@ var
   LMIdx, LI: Integer;
   LId: string;
 begin
-  if (FState.RecentSel < 0) or
-    (FState.RecentSel >= System.Length(FRecentFiltered)) then
+  if (FState.Recent.Sel < 0) or
+    (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
     Exit;
-  if FDeleteArmSel <> FState.RecentSel then
+  if FDeleteArmSel <> FState.Recent.Sel then
   begin
-    FDeleteArmSel := FState.RecentSel;
+    FDeleteArmSel := FState.Recent.Sel;
     FDeleteFailHint := False;
     Exit;
   end;
   FDeleteArmSel := -1;
   if FOnPickerDelete = nil then
     Exit;
-  LMIdx := FRecentFiltered[FState.RecentSel];
+  LMIdx := FRecentFiltered[FState.Recent.Sel];
   LId := FRecentMetas[LMIdx].Id;
   if not FOnPickerDelete(LId) then
   begin
@@ -1926,12 +1934,12 @@ end;
   value=session()?.title 锚）；无回调能力或无效选中忽略 }
 procedure TuiSession.BeginPickerRename;
 begin
-  if (FState.RecentSel < 0) or
-    (FState.RecentSel >= System.Length(FRecentFiltered)) then
+  if (FState.Recent.Sel < 0) or
+    (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
     Exit;
   if FOnPickerRename = nil then
     Exit;
-  FRenameTarget := FRecentFiltered[FState.RecentSel];
+  FRenameTarget := FRecentFiltered[FState.Recent.Sel];
   FRenameMode := True;
   FRenameFailHint := False;
   FRenameEditor.ReplaceContent(
@@ -1979,12 +1987,12 @@ end;
   opencode dialog-move-session 预填语义对应）；无能力或无效选中忽略 }
 procedure TuiSession.BeginPickerMove;
 begin
-  if (FState.RecentSel < 0) or
-    (FState.RecentSel >= System.Length(FRecentFiltered)) then
+  if (FState.Recent.Sel < 0) or
+    (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
     Exit;
   if FOnPickerMove = nil then
     Exit;
-  FMoveTarget := FRecentFiltered[FState.RecentSel];
+  FMoveTarget := FRecentFiltered[FState.Recent.Sel];
   FMoveMode := True;
   FMoveFailHint := False;
   FMoveWithChanges := False;   { K99：默认关（现状行为零回归） }
@@ -2221,7 +2229,7 @@ begin
   Result := -1;
   for LI := 0 to System.Length(FTree.Nodes) - 1 do
     if (FTree.Nodes[LI].Kind = rkRoot) and
-      (FTree.Nodes[LI].Id = FState.ModalRoot) then
+      (FTree.Nodes[LI].Id = FState.Modal.Root) then
       Exit(LI);
 end;
 
@@ -2230,7 +2238,7 @@ end;
 function TuiSession.ModalActCount: Integer;
 begin
   Result := kModalActCount;
-  if (FState.ModalRoot = '') or
+  if (FState.Modal.Root = '') or
     (FirstFailedTool(FTree, ModalRootNode) < 0) then
     Dec(Result);
   if FTree.RootCount < 2 then
@@ -2264,7 +2272,7 @@ begin
   end;
   System.SetLength(FModalSearchHits, FTree.NodeCount);
   System.SetLength(FModalSearchHits,
-    TuiSearchTree(FTree, LRoot, FState.ModalSearch, FModalSearchHits));
+    TuiSearchTree(FTree, LRoot, FState.Modal.Search, FModalSearchHits));
 end;
 
 { S43 命中总数（缓存；测试/渲染计数） }
@@ -2287,7 +2295,7 @@ end;
 { S43 选中索引 getter（测试） }
 function TuiSession.ModalSearchSelIndex: Integer;
 begin
-  Result := FState.ModalSearchSel;
+  Result := FState.Modal.SearchSel;
 end;
 
 { S43 搜索跳转（单键原子，同构 ModalJumpToFail）：复位搜索态 → 关模态 → 滚动到
@@ -2300,17 +2308,17 @@ begin
   LHitN := System.Length(FModalSearchHits);
   if LHitN = 0 then
     Exit;
-  LSel := FState.ModalSearchSel;
+  LSel := FState.Modal.SearchSel;
   if LSel < 0 then
     LSel := 0
   else if LSel >= LHitN then
     LSel := LHitN - 1;
   LNode := FModalSearchHits[LSel];
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
-  FState.ModalSearch := '';
-  FState.ModalSearchSel := 0;
-  FState.ModalSearchOpen := False;
-  FState.ModalSel := kModalActSearch;
+  FState.Modal.Search := '';
+  FState.Modal.SearchSel := 0;
+  FState.Modal.SearchOpen := False;
+  FState.Modal.Sel := kModalActSearch;
   ApplyAction(taModalClose, 0, '', AEffects);
   ApplyAction(taScrollToRow, LRow, '', AEffects);
 end;
@@ -2326,7 +2334,7 @@ begin
   if LRoot < 0 then
   begin
     System.SetLength(FModalDiffCands, 0);
-    FState.ModalDiffSel := 0;
+    FState.Modal.DiffSel := 0;
     Exit;
   end;
   System.SetLength(FModalDiffCands, FTree.RootCount - 1);
@@ -2337,16 +2345,16 @@ begin
       FModalDiffCands[LT] := FTree.RootIndex[LI];
       Inc(LT);
     end;
-  FState.ModalDiffSel := 0;
+  FState.Modal.DiffSel := 0;
   for LI := 0 to System.Length(FTree.RootIndex) - 1 do
     if FTree.RootIndex[LI] = LRoot then
     begin
       if LI > 0 then
-        FState.ModalDiffSel := LI - 1;
+        FState.Modal.DiffSel := LI - 1;
       Break;
     end;
-  if FState.ModalDiffSel >= LT then
-    FState.ModalDiffSel := 0;
+  if FState.Modal.DiffSel >= LT then
+    FState.Modal.DiffSel := 0;
 end;
 
 { S44 按候选选中算一次差异并进结果区：空候选/游标越界 → no-op 留在 picker；
@@ -2357,15 +2365,15 @@ var
 begin
   if System.Length(FModalDiffCands) = 0 then
     Exit;
-  LTarget := FState.ModalDiffSel;
+  LTarget := FState.Modal.DiffSel;
   if (LTarget < 0) or (LTarget >= System.Length(FModalDiffCands)) then
     Exit;
   System.SetLength(FModalDiffItems, FTree.NodeCount);
   FModalDiffStats := TuiDiffSubtree(FTree, ModalRootNode,
     FModalDiffCands[LTarget], FModalDiffItems);
   System.SetLength(FModalDiffItems, FModalDiffStats.Total);
-  FState.ModalDiffResult := True;
-  FState.ModalDiffResSel := 0;
+  FState.Modal.DiffResult := True;
+  FState.Modal.DiffResSel := 0;
 end;
 
 { S44 对比跳转（同构 ModalSearchJump）：结果区选中差异步对应节点 → 复位对比态 →
@@ -2380,18 +2388,18 @@ begin
     Exit;
   if (FModalDiffStats.Dropped = 0) and (FModalDiffStats.Added = 0) then
     Exit;
-  LSel := FState.ModalDiffResSel;
+  LSel := FState.Modal.DiffResSel;
   if LSel < 0 then
     LSel := 0
   else if LSel >= LItemN then
     LSel := LItemN - 1;
   LNode := FModalDiffItems[LSel].Node;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
-  FState.ModalDiffOpen := False;
-  FState.ModalDiffResult := False;
-  FState.ModalDiffSel := 0;
-  FState.ModalDiffResSel := 0;
-  FState.ModalSel := kModalActDiff;
+  FState.Modal.DiffOpen := False;
+  FState.Modal.DiffResult := False;
+  FState.Modal.DiffSel := 0;
+  FState.Modal.DiffResSel := 0;
+  FState.Modal.Sel := kModalActDiff;
   System.SetLength(FModalDiffCands, 0);
   System.SetLength(FModalDiffItems, 0);
   ApplyAction(taModalClose, 0, '', AEffects);
@@ -2416,7 +2424,7 @@ end;
 
 function TuiSession.ModalDiffSelIndex: Integer;
 begin
-  Result := FState.ModalDiffSel;
+  Result := FState.Modal.DiffSel;
 end;
 
 function TuiSession.ModalDiffItemCount: Integer;
@@ -2431,7 +2439,7 @@ end;
 
 function TuiSession.ModalDiffResSelIndex: Integer;
 begin
-  Result := FState.ModalDiffResSel;
+  Result := FState.Modal.DiffResSel;
 end;
 
 { S39 Alt+↑/↓ 根级树导航：以视口首行所在根为当前根，跳前一/后一根
@@ -2712,23 +2720,23 @@ begin
   if ASource = '' then
     Exit;
   LFound := False;
-  for I := 0 to System.Length(FState.MermaidFoldKeys) - 1 do
-    if FState.MermaidFoldKeys[I] = ASource then
+  for I := 0 to System.Length(FState.Mermaid.FoldKeys) - 1 do
+    if FState.Mermaid.FoldKeys[I] = ASource then
     begin
-      L := FState.MermaidFoldKeys;
+      L := FState.Mermaid.FoldKeys;
       System.Delete(L, I, 1);
-      FState.MermaidFoldKeys := L;
+      FState.Mermaid.FoldKeys := L;
       LFound := True;
       Break;
     end;
   if not LFound then
   begin
-    System.SetLength(FState.MermaidFoldKeys,
-      System.Length(FState.MermaidFoldKeys) + 1);
-    FState.MermaidFoldKeys[System.Length(FState.MermaidFoldKeys) - 1] :=
+    System.SetLength(FState.Mermaid.FoldKeys,
+      System.Length(FState.Mermaid.FoldKeys) + 1);
+    FState.Mermaid.FoldKeys[System.Length(FState.Mermaid.FoldKeys) - 1] :=
       ASource;
   end;
-  FModel.SetMermaidFoldKeys(FState.MermaidFoldKeys);
+  FModel.SetMermaidFoldKeys(FState.Mermaid.FoldKeys);
 end;
 
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
@@ -2738,41 +2746,41 @@ var
   LSel: string;
 begin
   { S22 对话模态：↑↓ 选动作 / Enter 执行选中 / Esc 关闭（其余键忽略） }
-  if FState.ModalRoot <> '' then
+  if FState.Modal.Root <> '' then
   begin
     { S43 搜索子模态：字符/退格/↑↓/Enter/Esc 全在子分支消费（对齐 S26 picker
       独占输入范式；不经 TuiMapKey、不新增全局键路径） }
-    if FState.ModalSearchOpen then
+    if FState.Modal.SearchOpen then
     begin
       case AEv.Code of
         kcChar:
           if AEv.Ch >= 32 then
           begin
-            FState.ModalSearch := FState.ModalSearch +
+            FState.Modal.Search := FState.Modal.Search +
               UTF8EncodeToStr(AEv.Ch);
-            FState.ModalSearchSel := 0;
+            FState.Modal.SearchSel := 0;
             RebuildModalSearchHits;
           end
           else
             Exit(0);
         kcBackspace:
-          if FState.ModalSearch <> '' then
+          if FState.Modal.Search <> '' then
           begin
-            FState.ModalSearch := System.Copy(FState.ModalSearch, 1,
-              System.Length(FState.ModalSearch) - 1);
-            FState.ModalSearchSel := 0;
+            FState.Modal.Search := System.Copy(FState.Modal.Search, 1,
+              System.Length(FState.Modal.Search) - 1);
+            FState.Modal.SearchSel := 0;
             RebuildModalSearchHits;
           end
           else
             Exit(0);
         kcUp:
-          if FState.ModalSearchSel > 0 then
-            Dec(FState.ModalSearchSel)
+          if FState.Modal.SearchSel > 0 then
+            Dec(FState.Modal.SearchSel)
           else
             Exit(0);
         kcDown:
-          if FState.ModalSearchSel < System.Length(FModalSearchHits) - 1 then
-            Inc(FState.ModalSearchSel)
+          if FState.Modal.SearchSel < System.Length(FModalSearchHits) - 1 then
+            Inc(FState.Modal.SearchSel)
           else
             Exit(0);
         kcEnter:
@@ -2780,10 +2788,10 @@ begin
         kcEsc:
           begin
             { Esc 两段式第一段：关搜索回动作栏（选中落 search） }
-            FState.ModalSearch := '';
-            FState.ModalSearchSel := 0;
-            FState.ModalSearchOpen := False;
-            FState.ModalSel := kModalActSearch;
+            FState.Modal.Search := '';
+            FState.Modal.SearchSel := 0;
+            FState.Modal.SearchOpen := False;
+            FState.Modal.Sel := kModalActSearch;
             System.SetLength(FModalSearchHits, 0);
           end;
       else
@@ -2793,19 +2801,19 @@ begin
     end;
     { S44 对比子模态：两阶段——picker（↑↓ 选对比根 / Enter 算差异 / Esc 回动作栏）
       与 result（↑↓ 选差异步 / Enter 原子跳转 / Esc 回 picker；无差异 Enter no-op） }
-    if FState.ModalDiffOpen then
+    if FState.Modal.DiffOpen then
     begin
-      if FState.ModalDiffResult then
+      if FState.Modal.DiffResult then
       begin
         case AEv.Code of
           kcUp:
-            if FState.ModalDiffResSel > 0 then
-              Dec(FState.ModalDiffResSel)
+            if FState.Modal.DiffResSel > 0 then
+              Dec(FState.Modal.DiffResSel)
             else
               Exit(0);
           kcDown:
-            if FState.ModalDiffResSel < System.Length(FModalDiffItems) - 1 then
-              Inc(FState.ModalDiffResSel)
+            if FState.Modal.DiffResSel < System.Length(FModalDiffItems) - 1 then
+              Inc(FState.Modal.DiffResSel)
             else
               Exit(0);
           kcEnter:
@@ -2813,8 +2821,8 @@ begin
           kcEsc:
             begin
               { Esc 两段式第二段：回 picker（可重选对比根） }
-              FState.ModalDiffResult := False;
-              FState.ModalDiffResSel := 0;
+              FState.Modal.DiffResult := False;
+              FState.Modal.DiffResSel := 0;
             end;
         else
           Exit(0);
@@ -2824,13 +2832,13 @@ begin
       begin
         case AEv.Code of
           kcUp:
-            if FState.ModalDiffSel > 0 then
-              Dec(FState.ModalDiffSel)
+            if FState.Modal.DiffSel > 0 then
+              Dec(FState.Modal.DiffSel)
             else
               Exit(0);
           kcDown:
-            if FState.ModalDiffSel < System.Length(FModalDiffCands) - 1 then
-              Inc(FState.ModalDiffSel)
+            if FState.Modal.DiffSel < System.Length(FModalDiffCands) - 1 then
+              Inc(FState.Modal.DiffSel)
             else
               Exit(0);
           kcEnter:
@@ -2838,11 +2846,11 @@ begin
           kcEsc:
             begin
               { Esc 两段式第一段：关对比回动作栏（选中落 diff） }
-              FState.ModalDiffOpen := False;
-              FState.ModalDiffResult := False;
-              FState.ModalDiffSel := 0;
-              FState.ModalDiffResSel := 0;
-              FState.ModalSel := kModalActDiff;
+              FState.Modal.DiffOpen := False;
+              FState.Modal.DiffResult := False;
+              FState.Modal.DiffSel := 0;
+              FState.Modal.DiffResSel := 0;
+              FState.Modal.Sel := kModalActDiff;
               System.SetLength(FModalDiffCands, 0);
               System.SetLength(FModalDiffItems, 0);
             end;
@@ -2855,7 +2863,7 @@ begin
     case AEv.Code of
       kcUp: ApplyAction(taModalSelPrev, ModalActCount, '', AEffects);
       kcDown: ApplyAction(taModalSelNext, ModalActCount, '', AEffects);
-      kcEnter: ApplyAction(taModalAction, FState.ModalSel, '', AEffects);
+      kcEnter: ApplyAction(taModalAction, FState.Modal.Sel, '', AEffects);
       kcEsc: ApplyAction(taModalClose, 0, '', AEffects);
     else
       Exit(0);
@@ -2906,7 +2914,7 @@ begin
   end;
   { S24 会话 picker：↑↓ 选会话 / Home/End 跳首尾（K62）/ Ctrl+D 两段式删除
     （K62，锚 opencode press-again-to-confirm）/ Enter 恢复选中 / Esc 关闭 }
-  if FState.RecentOpen then
+  if FState.Recent.Open then
   begin
     case AEv.Code of
       kcUp:
@@ -2928,29 +2936,29 @@ begin
       kcHome:
         begin
           FDeleteArmSel := -1;
-          FState.RecentSel := 0;
+          FState.Recent.Sel := 0;
           FRecentScrollTop := 0;   { Home 绝对回顶 }
           Result := 1;
         end;
       kcEnd:
         begin
           FDeleteArmSel := -1;
-          FState.RecentSel := System.Length(FRecentFiltered) - 1;
+          FState.Recent.Sel := System.Length(FRecentFiltered) - 1;
           PickerEnsureVisible;
           Result := 1;
         end;
       kcEnter:
-        if (FState.RecentSel >= 0) and
-          (FState.RecentSel < System.Length(FRecentFiltered)) then
+        if (FState.Recent.Sel >= 0) and
+          (FState.Recent.Sel < System.Length(FRecentFiltered)) then
           Result := ApplyAction(taRecentAction, 0,
-            FRecentMetas[FRecentFiltered[FState.RecentSel]].Id, AEffects);
+            FRecentMetas[FRecentFiltered[FState.Recent.Sel]].Id, AEffects);
       kcEsc: Result := ApplyAction(taRecentClose, 0, '', AEffects);
       kcBackspace:
         begin
           { S26：删过滤尾字符；空串直接关闭 picker }
-          if FState.RecentFilter <> '' then
-            FState.RecentFilter := System.Copy(FState.RecentFilter, 1,
-              System.Length(FState.RecentFilter) - 1);
+          if FState.Recent.Filter <> '' then
+            FState.Recent.Filter := System.Copy(FState.Recent.Filter, 1,
+              System.Length(FState.Recent.Filter) - 1);
           RebuildPickerFilter;
         end;
       kcChar:
@@ -2971,7 +2979,7 @@ begin
           else if AEv.Ch >= 32 then
           begin
             { S26：可打印字符 → 追加过滤串（空格保留；控制符忽略） }
-            FState.RecentFilter := FState.RecentFilter +
+            FState.Recent.Filter := FState.Recent.Filter +
               UTF8EncodeToStr(AEv.Ch);
             RebuildPickerFilter;
           end;
@@ -2989,7 +2997,7 @@ begin
       kcUp: Exit(ApplyAction(taSlashPrev, SlashMatchCount, '', AEffects));
       kcDown: Exit(ApplyAction(taSlashNext, SlashMatchCount, '', AEffects));
       kcEnter:
-        if FState.SlashFilter = '' then
+        if FState.Slash.Filter = '' then
         begin
           LSel := SlashSelName;
           if LSel <> '' then
@@ -3100,15 +3108,15 @@ begin
     LSpace := Pos(' ', LFilter);
     if LSpace > 0 then
       LFilter := System.Copy(LFilter, 1, LSpace - 1);
-    FState.SlashFilter := LFilter;
-    FState.SlashSel := 0;
+    FState.Slash.Filter := LFilter;
+    FState.Slash.Sel := 0;
     FState.Mode := tmSlashMenu;
     FState.Subview := svSlash;
   end
   else
   begin
     FState.Composer.SlashMode := False;
-    FState.SlashFilter := '';
+    FState.Slash.Filter := '';
     if FState.Mode = tmSlashMenu then
       FState.Mode := tmNormal;
     if FState.Subview = svSlash then
@@ -3191,6 +3199,18 @@ begin
   FEditor.PasteText(TuiImagePlaceholder(LPath, LNext));
   SyncComposerFromEditor;
   CloseCompletion;
+end;
+
+function TuiSession.ScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
+  const ARoot, AHome: string; out AOverlay: TTuiLinkOverlay): Integer;
+begin
+  { 零拷贝扫描封装：scan 直接改 ABuf cell 样式并填 span，loop 零额外拷贝 }
+  if System.Length(AOverlay) < 64 then
+    SetLength(AOverlay, 64);
+  Result := TuiScanLinksHover(ABuf, ATheme, ARoot, AHome,
+    HoverBufferRow, HoverBufferCol, AOverlay);
+  SetLength(AOverlay, Result);
+  SetLinkSpans(AOverlay);
 end;
 
 function TuiSession.ApplyAction(AAction: TTuiAction; AArg: Int64;
@@ -3284,9 +3304,9 @@ begin
         Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
         FEditor.Clear;
         LI := 0;
-        while LI < UTF8Length('/' + FState.SlashFilter) do
+        while LI < UTF8Length('/' + FState.Slash.Filter) do
         begin
-          FEditor.InsertChar(UTF8CodePointAt('/' + FState.SlashFilter, LI));
+          FEditor.InsertChar(UTF8CodePointAt('/' + FState.Slash.Filter, LI));
           Inc(LI);
         end;
         SyncComposerFromEditor;
@@ -3306,17 +3326,17 @@ begin
   LFold := Default(TScrollbackFoldOptions);
   LFold.ToolResultRows := kFoldToolResultRows;
   LFold.GroupMax := kFoldGroupMax;
-  LFold.Expanded := FState.FoldExpanded;
+  LFold.Expanded := FState.Fold.Expanded;
   { S22 树级折叠：FoldTree（根 Id）→ 块区间 + 摘要（纯派生，不动模型） }
-  if System.Length(FState.FoldTree) > 0 then
+  if System.Length(FState.Fold.Tree) > 0 then
   begin
     LSpans := nil;
-    for LI := 0 to System.Length(FState.FoldTree) - 1 do
+    for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
     begin
       LRoot := -1;
       for LK := 0 to System.Length(FTree.Nodes) - 1 do
         if (FTree.Nodes[LK].Kind = rkRoot) and
-          (FTree.Nodes[LK].Id = FState.FoldTree[LI]) then
+          (FTree.Nodes[LK].Id = FState.Fold.Tree[LI]) then
           LRoot := LK;
       if LRoot >= 0 then
       begin
@@ -3557,9 +3577,9 @@ function TuiSession.StatusLinePreview: string;
 var
   LRetry: string;
 begin
-  if FState.StatusMode = slmOff then
+  if FState.StatusLine.Mode = slmOff then
     Exit('');
-  Result := TuiStatusLineItems(FState.Status, FState.StatusItems, FNowSeconds);
+  Result := TuiStatusLineItems(FState.Status, FState.StatusLine.Items, FNowSeconds);
   if FRetryNote <> '' then
   begin
     LRetry := FRetryNote;
@@ -3583,7 +3603,7 @@ var
   LWB: Boolean;
   LPad: Integer;
 begin
-  LPad := ClampStatusPadding(FState.StatusPadding);
+  LPad := ClampStatusPadding(FState.StatusLine.Padding);
   LWB := WorkbenchActive(ALayout);
   LText := StatusLinePreview;
   if LWB then
@@ -3805,7 +3825,7 @@ var
   LI: Integer;
 begin
   LCmds := TuiSlashCommands;
-  LFilter := FState.SlashFilter;
+  LFilter := FState.Slash.Filter;
   System.SetLength(AMatched, 0);
   System.SetLength(AGroups, 0);
   for LI := 0 to System.Length(LCmds) - 1 do
@@ -3820,7 +3840,7 @@ begin
         AGroups[System.Length(AGroups) - 1] := LCmds[LI].Group;
       end;
     end;
-  ASelIdx := FState.SlashSel;
+  ASelIdx := FState.Slash.Sel;
   if (ASelIdx >= System.Length(AMatched)) and (System.Length(AMatched) > 0) then
     ASelIdx := System.Length(AMatched) - 1;
 end;
@@ -3870,7 +3890,7 @@ var
   LS: TSubtreeStats;
   LHitN, LH: Integer;
 begin
-  if FState.ModalRoot = '' then
+  if FState.Modal.Root = '' then
     Exit;
   LRoot := ModalRootNode;
   if LRoot < 0 then
@@ -3882,7 +3902,7 @@ begin
     (ALayout.Scrollback.Width - LBoxW) div 2;
 
   { S43 搜索模式：标题/查询行/命中区/分隔/动作栏；框高与节点数解耦 }
-  if FState.ModalSearchOpen then
+  if FState.Modal.SearchOpen then
   begin
     LHitN := System.Length(FModalSearchHits);
     LH := LHitN;
@@ -3895,15 +3915,15 @@ begin
     if LY < ALayout.Scrollback.Y then
       LY := ALayout.Scrollback.Y;
     LRow := LY;
-    LTitle := ' search ' + FState.ModalRoot;
-    if FState.ModalSearch <> '' then
-      LTitle := LTitle + ' · ' + FState.ModalSearch;
+    LTitle := ' search ' + FState.Modal.Root;
+    if FState.Modal.Search <> '' then
+      LTitle := LTitle + ' · ' + FState.Modal.Search;
     if System.Length(LTitle) > LBoxW - 2 then
       LTitle := System.Copy(LTitle, 1, LBoxW - 2);
     ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
     Inc(LRow);
-    LText := '> ' + FState.ModalSearch;
-    if FState.ModalSearch <> '' then
+    LText := '> ' + FState.Modal.Search;
+    if FState.Modal.Search <> '' then
       LText := LText + ' · ' + IntToStr(LHitN) + ' 命中';
     ABuf.SetString(LX + 1, LRow, LText,
       StyleFgBg(FTheme.Dim, FTheme.Surface));
@@ -3945,7 +3965,7 @@ begin
             ' tok';
         if System.Length(LText) > LBoxW - 2 then
           LText := System.Copy(LText, 1, LBoxW - 2);
-        if FState.ModalSearchSel = LK then
+        if FState.Modal.SearchSel = LK then
           ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
         else
           ABuf.SetString(LX + 1, LRow, LText,
@@ -3969,9 +3989,9 @@ begin
   { S44 对比子模态：两阶段（picker 选对比根 → result 差异步）；框高与候选/记录
     数解耦，8 行封顶（对齐 kModalSearchMaxHits 范式）；空态占位行 'no targets'
     /'no differences' }
-  if FState.ModalDiffOpen then
+  if FState.Modal.DiffOpen then
   begin
-    if FState.ModalDiffResult then
+    if FState.Modal.DiffResult then
     begin
       LHitN := System.Length(FModalDiffItems);
       LH := LHitN;
@@ -4024,7 +4044,7 @@ begin
               ' tok';
           if System.Length(LText) > LBoxW - 2 then
             LText := System.Copy(LText, 1, LBoxW - 2);
-          if FState.ModalDiffResSel = LK then
+          if FState.Modal.DiffResSel = LK then
             ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
           else
             ABuf.SetString(LX + 1, LRow, LText,
@@ -4083,7 +4103,7 @@ begin
             LText := LText + ' · ✗';
           if System.Length(LText) > LBoxW - 2 then
             LText := System.Copy(LText, 1, LBoxW - 2);
-          if FState.ModalDiffSel = LK then
+          if FState.Modal.DiffSel = LK then
             ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
           else
             ABuf.SetString(LX + 1, LRow, LText,
@@ -4111,7 +4131,7 @@ begin
   if LY < ALayout.Scrollback.Y then
     LY := ALayout.Scrollback.Y;
   LRow := LY;
-  LTitle := ' dialog ' + FState.ModalRoot;
+  LTitle := ' dialog ' + FState.Modal.Root;
   if System.Length(LTitle) > LBoxW - 2 then
     LTitle := System.Copy(LTitle, 1, LBoxW - 2);
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
@@ -4169,7 +4189,7 @@ begin
   LText := '';
   for LK := 0 to ModalActCount - 1 do
   begin
-    if FState.ModalSel = LK then
+    if FState.Modal.Sel = LK then
       LText := LText + '[' + kActionNames[LK] + '] '
     else
       LText := LText + ' ' + kActionNames[LK] + ' ';
@@ -4197,7 +4217,7 @@ var
   LDesc: string;
 begin
   BuildSlashList(LMatched, LGroups, LSelIdx);
-  LFilter := FState.SlashFilter;
+  LFilter := FState.Slash.Filter;
   LTopRow := ALayout.Scrollback.Bottom - 3;
   if LTopRow < ALayout.Scrollback.Y then
     LTopRow := ALayout.Scrollback.Y;
@@ -4315,7 +4335,7 @@ begin
     Exit;
   end;
   BuildSlashList(LMatched, LGroups, LSelIdx);
-  LFilter := FState.SlashFilter;
+  LFilter := FState.Slash.Filter;
   { S20 内嵌：自顶向下写（filter 行 → 组头/命令 → 提示行固定最底）；
     内容超区高 → 列表顶部截断（不遮切换条/状态/消息区，WORKBENCH §5） }
   LTopRow := ALayout.Subview.Top;
@@ -4654,9 +4674,9 @@ begin
   RenderHint(ABuf, L);
   RenderStatusLine(ABuf, L);
   RenderComposer(ABuf, L);
-  if FState.ModalRoot <> '' then
+  if FState.Modal.Root <> '' then
     RenderModal(ABuf, L)
-  else if FState.RecentOpen then
+  else if FState.Recent.Open then
     RenderRecentPicker(ABuf, L)
   else if FCompletionOpen then
     RenderCompletion(ABuf, L)

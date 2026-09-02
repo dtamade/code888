@@ -10,6 +10,7 @@ uses
   code888.protocol,
   code888.tui.theme,
   code888.tui.scrollback,
+  code888.tui.scrollback.types,
   code888.tui.blockrender;
 
 var

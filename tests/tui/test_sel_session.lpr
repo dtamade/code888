@@ -20,9 +20,11 @@ uses
   code888.protocol,
   code888.tui.theme,
   code888.tui.scrollback,
+  code888.tui.scrollback.types,
   code888.tui.selection,
   code888.tui.render,
   code888.tui.app,
+  code888.tui.app.view,
   code888.tui.link,
   code888.tui.session;
 

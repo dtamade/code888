@@ -13,7 +13,26 @@ unit code888.tui.port;
 
 interface
 
+uses
+  nextpas.core.tui.buffer,
+  nextpas.core.fs.base,
+  code888.session,
+  code888.tui.foldpersist;
+
 type
+  { 快照面重导出：tui 仅经本端口访问 runtime 快照，不直连 session 域 }
+  TSessionSnapshot = code888.session.TSessionSnapshot;
+  TSessionMetaArray = code888.session.TSessionMetaArray;
+  TuiFoldIdArray = code888.tui.foldpersist.TuiFoldIdArray;
+
+  { 运行时桥快照轮询与流式通道抽象（原 TRuntimeBridge 具体方法提升至端口） }
+  TStreamPhase = (spNone, spThinking, spText);
+  TTuiWorkspaceInfo = record
+    State: string;
+    Active: string;
+    Note: string;
+  end;
+
   IRuntimePort = interface
     { 提交用户输入（Enter）→ 发起一轮 agent 运行 }
     procedure RunRequest(const AText: string);
@@ -21,13 +40,32 @@ type
     procedure CancelRun;
     { /resume <id>：恢复既有会话 }
     procedure ResumeSession(const AId: string);
+    { /new：新建会话 }
+    procedure NewSession;
+    { /continue：重发最后用户消息 }
+    procedure ContinueRun;
     { S33b：/optimize——提示词优化（provider completion 一回合，异步）
-      结果经 TRuntimeBridge.PollOptimizeResult 回注 }
+      结果经 PollOptimizeResult 回注 }
     procedure OptimizePrompt(const AText: string);
     { 刷新状态条（budget/session/state） }
     procedure RequestStatus;
     { /quit：退出 TUI }
     procedure Quit;
+    { 快照面轮询（IRuntimePort 扩展，原 TRuntimeBridge 能力经端口暴露） }
+    function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
+    function PollStreamTail(out AThink, AText: string): TStreamPhase;
+    function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
+    function ListRecent: TSessionMetaArray;
+    function ListDir(const ABase: string): TDirEntryArray;
+    function TakeFoldIds: TuiFoldIdArray;
+    procedure SaveUiFoldState(const AIds: array of string);
+    function WorkspaceInfo: TTuiWorkspaceInfo;
+    function GetSessionRoot: string;
+    function GetSessionHome: string;
+    function GetQuitRequested: Boolean;
+    property SessionRoot: string read GetSessionRoot;
+    property SessionHome: string read GetSessionHome;
+    property QuitRequested: Boolean read GetQuitRequested;
   end;
 
   { 测试桩：记录全部调用，供断言 }
@@ -42,9 +80,22 @@ type
     procedure RunRequest(const AText: string);
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
+    procedure NewSession;
+    procedure ContinueRun;
     procedure OptimizePrompt(const AText: string);
     procedure RequestStatus;
     procedure Quit;
+    function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
+    function PollStreamTail(out AThink, AText: string): TStreamPhase;
+    function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
+    function ListRecent: TSessionMetaArray;
+    function ListDir(const ABase: string): TDirEntryArray;
+    function TakeFoldIds: TuiFoldIdArray;
+    procedure SaveUiFoldState(const AIds: array of string);
+    function WorkspaceInfo: TTuiWorkspaceInfo;
+    function GetSessionRoot: string;
+    function GetSessionHome: string;
+    function GetQuitRequested: Boolean;
   end;
 
 implementation
@@ -80,6 +131,73 @@ end;
 procedure TFakeRuntimePort.Quit;
 begin
   Inc(QuitCalls);
+end;
+
+procedure TFakeRuntimePort.NewSession;
+begin
+end;
+
+procedure TFakeRuntimePort.ContinueRun;
+begin
+end;
+
+function TFakeRuntimePort.PollSnapshot(out Snap: TSessionSnapshot): Boolean;
+begin
+  Snap := Default(TSessionSnapshot);
+  Result := False;
+end;
+
+function TFakeRuntimePort.PollStreamTail(out AThink, AText: string): TStreamPhase;
+begin
+  AThink := '';
+  AText := '';
+  Result := spNone;
+end;
+
+function TFakeRuntimePort.PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
+begin
+  AText := '';
+  AOk := False;
+  Result := False;
+end;
+
+function TFakeRuntimePort.ListRecent: TSessionMetaArray;
+begin
+  Result := nil;
+end;
+
+function TFakeRuntimePort.ListDir(const ABase: string): TDirEntryArray;
+begin
+  Result := nil;
+end;
+
+function TFakeRuntimePort.TakeFoldIds: TuiFoldIdArray;
+begin
+  Result := nil;
+end;
+
+procedure TFakeRuntimePort.SaveUiFoldState(const AIds: array of string);
+begin
+end;
+
+function TFakeRuntimePort.WorkspaceInfo: TTuiWorkspaceInfo;
+begin
+  Result := Default(TTuiWorkspaceInfo);
+end;
+
+function TFakeRuntimePort.GetSessionRoot: string;
+begin
+  Result := '';
+end;
+
+function TFakeRuntimePort.GetSessionHome: string;
+begin
+  Result := '';
+end;
+
+function TFakeRuntimePort.GetQuitRequested: Boolean;
+begin
+  Result := False;
 end;
 
 end.

@@ -14,7 +14,8 @@ unit code888.tui.blockrender;
 interface
 
 uses
-  code888.tui.scrollback;
+  code888.tui.scrollback,
+  code888.tui.scrollback.types;
 
 type
   { 渲染器产出的逻辑行（未 wrap；wrap 由视口映射层完成） }

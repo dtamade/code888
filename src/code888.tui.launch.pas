@@ -45,6 +45,7 @@ uses
   code888.runtime,
   code888.session,
   code888.tui.app,      { 刀 40：ParseStatusLineMode/ParseStatusLineItems }
+  code888.tui.app.status,
   code888.tui.session,
   code888.tui.runtimeport,
   code888.tui.loop,

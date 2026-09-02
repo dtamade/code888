@@ -30,10 +30,15 @@ uses
   code888.tui.theme,
   code888.tui.motion,
   code888.tui.scrollback,
+  code888.tui.scrollback.types,
   code888.tui.render,
   code888.tui.img,
   code888.tui.clipimage,
   code888.tui.app,
+  code888.tui.app.view,
+  code888.tui.app.status,
+  code888.session.migration,
+  code888.session.core,
   code888.tui.complete,
   code888.tui.input,
   code888.tui.tree,
@@ -238,6 +243,7 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   SInfo: TTuiStatusInfo;
+  LT: TTodoItemArray;
   Fx: array[0..3] of TTuiEffect;
 begin
   Th := TuiThemeBuild(ttGrokNight);
@@ -252,13 +258,13 @@ begin
   CheckTrue(Sess.State.Subview = svTodo, 'subview todo');
   CheckTrue(Pos('暂无待办', RowText(B, 25)) > 0, 'todo empty state');
   { 注入两条 → 渲染（刀 22 四态 glyph：✓ 完成 · ▶ 进行中） }
-  SInfo.Todo := Default(TTodoItemArray);
-  System.SetLength(SInfo.Todo, 2);
-  SInfo.Todo[0].Status := 'completed';
-  SInfo.Todo[0].Content := 'feat: workbench container';
-  SInfo.Todo[1].Status := 'in_progress';
-  SInfo.Todo[1].Content := 'feat: subview tabs';
-  Sess.UpdateStatus(SInfo);
+  LT := Default(TTodoItemArray);
+  System.SetLength(LT, 2);
+  LT[0].Status := 'completed';
+  LT[0].Content := 'feat: workbench container';
+  LT[1].Status := 'in_progress';
+  LT[1].Content := 'feat: subview tabs';
+  Sess.UpdateTodo(LT);
   Sess.Render(B);
   CheckTrue(Pos('✓feat:workbenchcontainer', RowText(B, 25)) > 0,
     'todo row 1');
@@ -652,7 +658,7 @@ begin
   Metas[1].Title := '';
   Metas[1].MessageCount := 9;
   Sess.SetRecentPicker(Metas);
-  CheckTrue(Sess.State.RecentOpen, 'picker opens after injection');
+  CheckTrue(Sess.State.Recent.Open, 'picker opens after injection');
   { ↓ 切到第二条，Enter 产生 efResumeSession(s-two) 并关闭 }
   N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   CheckTrue(N >= 0, 'down handled');
@@ -660,12 +666,12 @@ begin
   CheckTrue(N = 1, 'enter emits one effect');
   CheckEqual(Ord(efResumeSession), Ord(Fx[0].Kind), 'resume effect kind');
   CheckEqual('s-two', Fx[0].Payload, 'picked second session id');
-  CheckFalse(Sess.State.RecentOpen, 'picker closed after pick');
+  CheckFalse(Sess.State.Recent.Open, 'picker closed after pick');
 { 重启 picker：Esc 关闭不恢复 }
   Sess.SetRecentPicker(Metas);
   N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckTrue(N >= 0, 'esc handled');
-  CheckFalse(Sess.State.RecentOpen, 'picker closed after esc');
+  CheckFalse(Sess.State.Recent.Open, 'picker closed after esc');
   { 渲染：picker 盒子可见（ASCII 标题，规避 CJK 空格断言） }
   Sess.SetRecentPicker(Metas);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
@@ -680,7 +686,7 @@ begin
   Metas[1].Id := 's-hist';
   Metas[1].MessageCount := 2;
   Sess.SetRecentPicker(Metas);
-  CheckEqual(1, Sess.State.RecentSel, 'default selects first non-empty');
+  CheckEqual(1, Sess.State.Recent.Sel, 'default selects first non-empty');
   N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(N = 1, 'enter emits one effect');
   CheckEqual('s-hist', Fx[0].Payload, 'entering restores non-empty session');
@@ -689,7 +695,7 @@ begin
   Metas[0].Id := 's-empty-only';
   Metas[0].MessageCount := 0;
   Sess.SetRecentPicker(Metas);
-  CheckEqual(0, Sess.State.RecentSel, 'all-empty falls back to 0');
+  CheckEqual(0, Sess.State.Recent.Sel, 'all-empty falls back to 0');
   { 还原 S24 初始数据：S26 过滤段依赖 s-one/s-two }
   System.SetLength(Metas, 2);
   Metas[0].Id := 's-one';
@@ -702,13 +708,13 @@ begin
   CheckTrue(N >= 0, 'filter char handled');
   N := Sess.ApplyEvent(KeyCharEvent(Ord('-'), []).Key, Fx);
   CheckTrue(N >= 0, 'filter char2 handled');
-  CheckEqual('s-', Sess.State.RecentFilter, 'filter string accumulated');
+  CheckEqual('s-', Sess.State.Recent.Filter, 'filter string accumulated');
   N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   CheckTrue(N >= 0, 'down on filtered handled');
   N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(N = 1, 'enter on filtered emits one effect');
   CheckEqual('s-two', Fx[0].Payload, 'filtered pick maps to s-two');
-  CheckFalse(Sess.State.RecentOpen, 'picker closed after filtered pick');
+  CheckFalse(Sess.State.Recent.Open, 'picker closed after filtered pick');
   Sess.SetRecentPicker(Metas);
   N := Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
   CheckTrue(N >= 0, 'no-match filter handled');
@@ -718,7 +724,7 @@ begin
   B.Free;
   N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckTrue(N >= 0, 'esc on no-match handled');
-  CheckFalse(Sess.State.RecentOpen, 'picker closed after esc');
+  CheckFalse(Sess.State.Recent.Open, 'picker closed after esc');
   Sess.Free;
 end;
 
@@ -854,11 +860,11 @@ begin
   CheckEqual(0, Sess.RecentScrollTop, 'starts at top');
   CheckTrue(Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx) >= 0,
     'end handled');
-  CheckEqual(15, Sess.State.RecentSel, 'end jumps last');
+  CheckEqual(15, Sess.State.Recent.Sel, 'end jumps last');
   CheckTrue(Sess.RecentScrollTop > 0, 'viewport follows selection');
   CheckTrue(Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx) >= 0,
     'home handled');
-  CheckEqual(0, Sess.State.RecentSel, 'home jumps first');
+  CheckEqual(0, Sess.State.Recent.Sel, 'home jumps first');
   CheckEqual(0, Sess.RecentScrollTop, 'home resets scroll');
   Sess.Free;
 end;
@@ -913,7 +919,7 @@ begin
     'confirm handled');
   CheckEqual(1, System.Length(Rec.Calls), 'confirm calls once');
   CheckEqual('s-b', Rec.Calls[0], 'deleted selected id');
-  CheckTrue(Sess.State.RecentOpen, 'picker stays open after delete');
+  CheckTrue(Sess.State.Recent.Open, 'picker stays open after delete');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(PickerRowOf(B, 's-b') < 0, 'deleted entry removed from list');
@@ -924,7 +930,7 @@ begin
   Sess.ApplyEvent(KeyCharEvent(Ord('d'), [kmCtrl]).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('d'), [kmCtrl]).Key, Fx);
   CheckEqual(2, System.Length(Rec.Calls), 'failed path also calls once');
-  CheckTrue(Sess.State.RecentOpen, 'picker open after failed delete');
+  CheckTrue(Sess.State.Recent.Open, 'picker open after failed delete');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(PickerRowOf(B, 's-fail') >= 0, 'failed entry kept');
@@ -2324,13 +2330,13 @@ begin
   { 键入 '/' 进入菜单态 }
   Sess.ApplyEvent(KeyCharEvent(Ord('/'), []).Key, Fx);
   CheckTrue(Sess.State.Mode = tmSlashMenu, 'slash menu open');
-  CheckTrue(Sess.State.SlashSel = 0, 'sel starts at 0');
+  CheckTrue(Sess.State.Slash.Sel = 0, 'sel starts at 0');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-  CheckTrue(Sess.State.SlashSel = 1, 'down selects next');
+  CheckTrue(Sess.State.Slash.Sel = 1, 'down selects next');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-  CheckTrue(Sess.State.SlashSel = 2, 'down again');
+  CheckTrue(Sess.State.Slash.Sel = 2, 'down again');
   Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
-  CheckTrue(Sess.State.SlashSel = 1, 'up selects prev');
+  CheckTrue(Sess.State.Slash.Sel = 1, 'up selects prev');
   { Enter 空 filter → 执行选中（SlashSel=1 → /new → efNewSession） }
   N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(N = 1, 'enter executes selection');
@@ -2580,7 +2586,7 @@ begin
   Sess.Render(B);
   Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
-  CheckEqual('u1', Sess.State.ModalRoot, 'modal opens on user block click');
+  CheckEqual('u1', Sess.State.Modal.Root, 'modal opens on user block click');
   Sess.Render(B);
   CheckTrue(Pos('dialog', AllAsString(B)) > 0, 'modal title');
   CheckTrue(Pos('u1', AllAsString(B)) > 0, 'modal title root');
@@ -2611,10 +2617,10 @@ begin
   CheckEqual(0, Sess.ModalSel, 'up selects prev action');
   K.Code := kcEnter;
   Sess.ApplyEvent(K, Fx);
-  CheckEqual('u1', Sess.State.ModalRoot, 'copy keeps modal');
+  CheckEqual('u1', Sess.State.Modal.Root, 'copy keeps modal');
   K.Code := kcEsc;
   Sess.ApplyEvent(K, Fx);
-  CheckEqual('', Sess.State.ModalRoot, 'esc closes modal');
+  CheckEqual('', Sess.State.Modal.Root, 'esc closes modal');
   Sess.Free;
   B.Free;
 end;
@@ -2642,8 +2648,8 @@ begin
   K.Code := kcEnter;
   Sess.ApplyEvent(K, Fx);
   LFound := False;
-  for LI := 0 to System.Length(Sess.State.FoldTree) - 1 do
-    if Sess.State.FoldTree[LI] = 'u1' then
+  for LI := 0 to System.Length(Sess.State.Fold.Tree) - 1 do
+    if Sess.State.Fold.Tree[LI] = 'u1' then
       LFound := True;
   CheckTrue(LFound, 'modal fold toggles FoldTree');
   Sess.Render(B);
@@ -2784,7 +2790,7 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   CheckEqual(5, Sess.ModalSel, 'down x5 selects locate');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalRoot, 'modal closed after jump');
+  CheckEqual('', Sess.State.Modal.Root, 'modal closed after jump');
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump -> fixed');
   { 失败块 = t1（块 2，首行 2）——刀 20：跳转进流分帧，断言前推进 }
   Sess.AdvanceScrollStream(1.0);
@@ -2926,19 +2932,19 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);   { 2 搜索 }
   CheckEqual(2, Sess.ModalSel, 'down x2 selects search');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckTrue(Sess.State.ModalSearchOpen, 'search open');
-  CheckEqual('u1', Sess.State.ModalRoot, 'root stays open');
+  CheckTrue(Sess.State.Modal.SearchOpen, 'search open');
+  CheckEqual('u1', Sess.State.Modal.Root, 'root stays open');
   Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
-  CheckEqual('bash', Sess.State.ModalSearch, 'query bash');
+  CheckEqual('bash', Sess.State.Modal.Search, 'query bash');
   CheckEqual(0, Sess.ModalSearchSelIndex, 'sel reset 0');
   CheckEqual(2, Sess.ModalSearchCount, 'bash 2 hits');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalRoot, 'jump closes modal');
-  CheckTrue(not Sess.State.ModalSearchOpen, 'search closed');
-  CheckEqual('', Sess.State.ModalSearch, 'query cleared');
+  CheckEqual('', Sess.State.Modal.Root, 'jump closes modal');
+  CheckTrue(not Sess.State.Modal.SearchOpen, 'search closed');
+  CheckEqual('', Sess.State.Modal.Search, 'query cleared');
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump fixed');
   { 命中 V[0]=a2（块 2 首行 2）；规格书 §3.2 原文 Offset=3 系与
     TestModalJumpFail fixture 混淆，实测为 BlockStartRow(2)=2 }
@@ -2955,16 +2961,16 @@ begin
   Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
   CheckEqual(2, Sess.State.View.Offset, 'pre no-op anchored');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('u1', Sess.State.ModalRoot, 'noop keeps root');
-  CheckTrue(Sess.State.ModalSearchOpen, 'noop keeps search open');
-  CheckEqual('zzz', Sess.State.ModalSearch, 'noop keeps query');
+  CheckEqual('u1', Sess.State.Modal.Root, 'noop keeps root');
+  CheckTrue(Sess.State.Modal.SearchOpen, 'noop keeps search open');
+  CheckEqual('zzz', Sess.State.Modal.Search, 'noop keeps query');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckTrue(not Sess.State.ModalSearchOpen, 'esc1 closes search');
-  CheckEqual('u1', Sess.State.ModalRoot, 'esc1 keeps root');
-  CheckEqual('', Sess.State.ModalSearch, 'esc1 clears query');
+  CheckTrue(not Sess.State.Modal.SearchOpen, 'esc1 closes search');
+  CheckEqual('u1', Sess.State.Modal.Root, 'esc1 keeps root');
+  CheckEqual('', Sess.State.Modal.Search, 'esc1 clears query');
   CheckEqual(2, Sess.ModalSel, 'esc1 restores search action sel');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalRoot, 'esc2 closes modal');
+  CheckEqual('', Sess.State.Modal.Root, 'esc2 closes modal');
   Sess.Free;
   B.Free;
 end;
@@ -2989,23 +2995,23 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckTrue(Sess.State.ModalSearchOpen, 'search open');
-  CheckEqual('', Sess.State.ModalSearch, 'empty query');
+  CheckTrue(Sess.State.Modal.SearchOpen, 'search open');
+  CheckEqual('', Sess.State.Modal.Search, 'empty query');
   { 空查询 Enter：no-op 零 effect }
   Fx[0].Kind := efNone;
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('u1', Sess.State.ModalRoot, 'empty enter keeps root');
-  CheckTrue(Sess.State.ModalSearchOpen, 'empty enter keeps search');
+  CheckEqual('u1', Sess.State.Modal.Root, 'empty enter keeps root');
+  CheckTrue(Sess.State.Modal.SearchOpen, 'empty enter keeps search');
   CheckEqual(Ord(efNone), Ord(Fx[0].Kind), 'empty enter zero effect');
   { 'zz' 零命中：查询累积、计数 0、Enter no-op }
   Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
-  CheckEqual('zz', Sess.State.ModalSearch, 'zz query');
+  CheckEqual('zz', Sess.State.Modal.Search, 'zz query');
   CheckEqual(0, Sess.ModalSearchCount, 'zz zero hits');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('u1', Sess.State.ModalRoot, 'zero enter keeps root');
-  CheckTrue(Sess.State.ModalSearchOpen, 'zero enter keeps search');
-  CheckEqual('zz', Sess.State.ModalSearch, 'zero enter keeps query');
+  CheckEqual('u1', Sess.State.Modal.Root, 'zero enter keeps root');
+  CheckTrue(Sess.State.Modal.SearchOpen, 'zero enter keeps search');
+  CheckEqual('zz', Sess.State.Modal.Search, 'zero enter keeps query');
   { 渲染空态（'zz' 态） }
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
@@ -3016,26 +3022,26 @@ begin
   { Backspace×2 清查询；空查询 Backspace no-op }
   Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalSearch, 'backspace clears');
+  CheckEqual('', Sess.State.Modal.Search, 'backspace clears');
   Fx[0].Kind := efNone;
   Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalSearch, 'empty backspace no-op');
-  CheckTrue(Sess.State.ModalSearchOpen, 'empty backspace keeps open');
+  CheckEqual('', Sess.State.Modal.Search, 'empty backspace no-op');
+  CheckTrue(Sess.State.Modal.SearchOpen, 'empty backspace keeps open');
   CheckEqual(Ord(efNone), Ord(Fx[0].Kind), 'empty backspace zero effect');
   { 删尾重置游标 }
   Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
-  CheckEqual('ba', Sess.State.ModalSearch, 'ba query');
+  CheckEqual('ba', Sess.State.Modal.Search, 'ba query');
   Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
-  CheckEqual('b', Sess.State.ModalSearch, 'delete tail');
+  CheckEqual('b', Sess.State.Modal.Search, 'delete tail');
   { Esc 两段 }
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckTrue(not Sess.State.ModalSearchOpen, 'esc1 search closed');
-  CheckEqual('', Sess.State.ModalSearch, 'esc1 query cleared');
+  CheckTrue(not Sess.State.Modal.SearchOpen, 'esc1 search closed');
+  CheckEqual('', Sess.State.Modal.Search, 'esc1 query cleared');
   CheckEqual(2, Sess.ModalSel, 'esc1 sel search');
-  CheckEqual('u1', Sess.State.ModalRoot, 'esc1 root stays');
+  CheckEqual('u1', Sess.State.Modal.Root, 'esc1 root stays');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalRoot, 'esc2 modal closed');
+  CheckEqual('', Sess.State.Modal.Root, 'esc2 modal closed');
   Sess.Free;
   B.Free;
   { Phase 2 隐式根：['a1续跑', bash tooluse, ok result, final '好']；
@@ -3064,15 +3070,15 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckTrue(Sess.State.ModalSearchOpen, 'implicit search open');
+  CheckTrue(Sess.State.Modal.SearchOpen, 'implicit search open');
   Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
   CheckEqual(2, Sess.ModalSearchCount, 'implicit bash 2 hits');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalRoot, 'implicit jump closes');
-  CheckTrue(not Sess.State.ModalSearchOpen, 'implicit search closed');
+  CheckEqual('', Sess.State.Modal.Root, 'implicit jump closes');
+  CheckTrue(not Sess.State.Modal.SearchOpen, 'implicit search closed');
   CheckTrue(Sess.State.View.Mode = smFixed, 'implicit fixed');
   { 命中 V[0]=a1（块 1 首行 1）→ 跳 t1？不：V[0]=Nodes[1]=a2 tooluse 块 1 }
   { 刀 20：跳转进流分帧，断言前推进 }
@@ -3086,9 +3092,9 @@ begin
   Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('a1续跑', Sess.State.ModalRoot, 'implicit zero keeps root');
-  CheckTrue(Sess.State.ModalSearchOpen, 'implicit zero keeps search');
-  CheckEqual('zz', Sess.State.ModalSearch, 'implicit zero keeps query');
+  CheckEqual('a1续跑', Sess.State.Modal.Root, 'implicit zero keeps root');
+  CheckTrue(Sess.State.Modal.SearchOpen, 'implicit zero keeps search');
+  CheckEqual('zz', Sess.State.Modal.Search, 'implicit zero keeps query');
   Sess.Free;
   B.Free;
 end;
@@ -3268,10 +3274,10 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   CheckEqual(6, Sess.ModalSel, 'down x6 selects diff');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckTrue(Sess.State.ModalDiffOpen, 'picker opens');
-  CheckTrue(not Sess.State.ModalDiffResult, 'picker stage');
-  CheckTrue(not Sess.State.ModalSearchOpen, 'picker clears search');
-  CheckEqual('u1', Sess.State.ModalRoot, 'picker keeps modal');
+  CheckTrue(Sess.State.Modal.DiffOpen, 'picker opens');
+  CheckTrue(not Sess.State.Modal.DiffResult, 'picker stage');
+  CheckTrue(not Sess.State.Modal.SearchOpen, 'picker clears search');
+  CheckEqual('u1', Sess.State.Modal.Root, 'picker keeps modal');
   { 3) 候选=RootIndex 剔除当前根 → [4]=u2；无上一根 → 首候选 0 }
   CheckEqual(1, Sess.ModalDiffCandidateCount, 'one candidate u2');
   CheckEqual(0, Sess.ModalDiffSelIndex, 'first-root fallback 0');
@@ -3288,7 +3294,7 @@ begin
   CheckTrue(Pos('再试', RowText(B, 16)) > 0, 'candidate u2 short name');
   { 6) Enter → 结果（diff 在 picker Enter 一次计算） }
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckTrue(Sess.State.ModalDiffResult, 'enter -> result');
+  CheckTrue(Sess.State.Modal.DiffResult, 'enter -> result');
   CheckEqual(1, Sess.ModalDiffItemCount, 'one record');
   ST := Sess.ModalDiffStatsGetter;
   CheckEqual(1, ST.Total, 'stats total');
@@ -3307,9 +3313,9 @@ begin
   CheckTrue(Pos('close', RowText(B, 18)) > 0, 'result close');
   { 8) Enter 选中行 0 → 原子跳（复位对比态→关模态→Offset=2） }
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalRoot, 'jump closes modal');
-  CheckTrue(not Sess.State.ModalDiffOpen, 'jump closes diff');
-  CheckTrue(not Sess.State.ModalDiffResult, 'jump closes result');
+  CheckEqual('', Sess.State.Modal.Root, 'jump closes modal');
+  CheckTrue(not Sess.State.Modal.DiffOpen, 'jump closes diff');
+  CheckTrue(not Sess.State.Modal.DiffResult, 'jump closes result');
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump fixed');
   { 刀 20：跳转进流分帧，断言前推进 }
   Sess.AdvanceScrollStream(1.0);
@@ -3324,17 +3330,17 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckTrue(Sess.State.ModalDiffResult, 'result again');
+  CheckTrue(Sess.State.Modal.DiffResult, 'result again');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckTrue(not Sess.State.ModalDiffResult, 'esc1 to picker');
+  CheckTrue(not Sess.State.Modal.DiffResult, 'esc1 to picker');
   CheckEqual(0, Sess.ModalDiffSelIndex, 'esc1 keeps sel');
-  CheckEqual('u1', Sess.State.ModalRoot, 'esc1 keeps modal');
+  CheckEqual('u1', Sess.State.Modal.Root, 'esc1 keeps modal');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckTrue(not Sess.State.ModalDiffOpen, 'esc2 diff closed');
+  CheckTrue(not Sess.State.Modal.DiffOpen, 'esc2 diff closed');
   CheckEqual(6, Sess.ModalSel, 'esc2 sel diff action');
-  CheckEqual('u1', Sess.State.ModalRoot, 'esc2 keeps modal');
+  CheckEqual('u1', Sess.State.Modal.Root, 'esc2 keeps modal');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckEqual('', Sess.State.ModalRoot, 'esc3 S22 closes modal');
+  CheckEqual('', Sess.State.Modal.Root, 'esc3 S22 closes modal');
   Sess.Free;
   B.Free;
 end;
@@ -3405,8 +3411,8 @@ begin
   { jump dim：Dropped=0 且 Added=0 → Enter no-op }
   Fx[0].Kind := efNone;
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckEqual('u1', Sess.State.ModalRoot, 'noop keeps modal');
-  CheckTrue(Sess.State.ModalDiffResult, 'noop stays result');
+  CheckEqual('u1', Sess.State.Modal.Root, 'noop keeps modal');
+  CheckTrue(Sess.State.Modal.DiffResult, 'noop stays result');
   CheckTrue(Fx[0].Kind = efNone, 'noop zero effect');
   Sess.Free;
   B.Free;
@@ -3436,12 +3442,12 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'single opens');
   Sess.ApplyAction(taModalAction, kModalActDiff, '', Fx);
-  CheckTrue(Sess.State.ModalDiffOpen, 'single diff opens');
+  CheckTrue(Sess.State.Modal.DiffOpen, 'single diff opens');
   CheckEqual(0, Sess.ModalDiffCandidateCount, 'single root zero candidates');
   Sess.Render(B);
   CheckTrue(Pos('notargets', RowText(B, 15)) > 0, 'no targets hint');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
-  CheckTrue(not Sess.State.ModalDiffResult, 'zero candidate enter no-op');
+  CheckTrue(not Sess.State.Modal.DiffResult, 'zero candidate enter no-op');
   Sess.Free;
   B.Free;
 end;
@@ -3490,7 +3496,7 @@ begin
   Sess.ApplyMouse(mkUp, mbLeft, 24, 8, 0);
   CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
     'hit last col -> source');
-  CheckEqual('', Sess.State.ModalRoot, 'no modal on affordance click');
+  CheckEqual('', Sess.State.Modal.Root, 'no modal on affordance click');
   { 越界列 / art 行不命中 }
   Sess.ApplyMouse(mkDown, mbLeft, 30, 8, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 30, 8, 0);
@@ -3530,7 +3536,7 @@ begin
   Sess.ApplyMouse(mkDown, mbLeft, 15, 0, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 15, 0, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'plain message no hit');
-  CheckEqual('', Sess.State.ModalRoot, 'plain message no modal');
+  CheckEqual('', Sess.State.Modal.Root, 'plain message no modal');
   Sess.Free;
   B.Free;
 end;
@@ -3556,7 +3562,7 @@ begin
   Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 2, 1, 0);
   CheckEqual('A', Sess.NodeCopyPayload, 'click node A copies label');
-  CheckEqual('', Sess.State.ModalRoot, 'no modal on node click');
+  CheckEqual('', Sess.State.Modal.Root, 'no modal on node click');
   Sess.ApplyMouse(mkDown, mbLeft, 0, 0, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 0, 0, 0);
   CheckEqual('A', Sess.NodeCopyPayload, 'box top border row also hit');
@@ -4633,11 +4639,11 @@ begin
   St.State := 'idle';
   Sess.UpdateStatus(St);
   Sess.ApplyStatusLine(slmBuiltin, nil, -5);
-  CheckEqual(0, Sess.State.StatusPadding, 'pad clamp negative -> 0');
+  CheckEqual(0, Sess.State.StatusLine.Padding, 'pad clamp negative -> 0');
   Sess.ApplyStatusLine(slmBuiltin, nil, 20);
-  CheckEqual(16, Sess.State.StatusPadding, 'pad clamp 20 -> 16');
+  CheckEqual(16, Sess.State.StatusLine.Padding, 'pad clamp 20 -> 16');
   Sess.ApplyStatusLine(slmBuiltin, nil, 0);
-  CheckEqual(0, Sess.State.StatusPadding, 'pad 0 stored');
+  CheckEqual(0, Sess.State.StatusLine.Padding, 'pad 0 stored');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   L := TuiLayout(100, 30, False);
@@ -4646,7 +4652,7 @@ begin
   P0 := Pos('[idle]', Row0);
   B.Free;
   Sess.ApplyStatusLine(slmBuiltin, nil, 4);
-  CheckEqual(4, Sess.State.StatusPadding, 'pad 4 stored');
+  CheckEqual(4, Sess.State.StatusLine.Padding, 'pad 4 stored');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   Row4 := RowAsString(B, Y);
@@ -4656,7 +4662,7 @@ begin
   CheckEqual(P0 + 4, P4, 'workbench pad shifts text by 4');
   B.Free;
   Sess.ApplyStatusLine(slmBuiltin, nil, 6);
-  CheckEqual(6, Sess.State.StatusPadding, 'pad 6 still');
+  CheckEqual(6, Sess.State.StatusLine.Padding, 'pad 6 still');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   Row4 := RowAsString(B, Y);

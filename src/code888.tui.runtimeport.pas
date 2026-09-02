@@ -32,6 +32,7 @@ uses
   nextpas.core.text.conv,
   code888.protocol,
   code888.session,
+  code888.session.migration,
   code888.provider,
   code888.provider.fake,
   code888.provider.assemble,
@@ -47,16 +48,10 @@ uses
   code888.version;
 
 type
-  { M7×D19 刀 3：工作树恢复状态（UI 状态条展示面；bridge 每次装配后更新） }
-  TTuiWorkspaceInfo = record
-    State: string;    { '' | bound_main | bound_worktree | unavailable }
-    Active: string;   { 绑定托管树 id（bound_worktree 时） }
-    Note: string;     { 绑定失效 note / 恢复失败 error（可为空） }
-  end;
-
-  { K67 流式相位：尾通道最后到达的 delta 类别（grok-build 活动相位锚——
-    思考流期间状态行显示 Thinking，文本流恢复透传快照态） }
-  TStreamPhase = (spNone, spThinking, spText);
+  { M7×D19 刀 3：工作树恢复状态（UI 状态条展示面；bridge 每次装配后更新）
+    快照面类型由端口统一导出，桥实现复用端口定义保证 IRuntimePort 一致 }
+  TTuiWorkspaceInfo = code888.tui.port.TTuiWorkspaceInfo;
+  TStreamPhase = code888.tui.port.TStreamPhase;
 
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRuntimePort)
@@ -174,6 +169,13 @@ type
     { 刀 21：会话根/home（OSC 8 链接检测的路径基准）}
     property SessionRoot: string read FRoot;
     property SessionHome: string read FHome;
+    { IRuntimePort 属性 getter（接口映射） }
+    function GetSessionRoot: string;
+    function GetSessionHome: string;
+    function GetQuitRequested: Boolean;
+    { 非引用计数桥：loop 持有接口 + launch 手动 Free 共存，禁用自动释放 }
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
   end;
 
 implementation
@@ -917,6 +919,34 @@ var
 begin
   G := FLock.Lock;
   FQuit := True;
+end;
+
+function TRuntimeBridge.GetSessionRoot: string;
+begin
+  Result := FRoot;
+end;
+
+function TRuntimeBridge.GetSessionHome: string;
+begin
+  Result := FHome;
+end;
+
+function TRuntimeBridge.GetQuitRequested: Boolean;
+var
+  G: ILockGuard;
+begin
+  G := FLock.Lock;
+  Result := FQuit;
+end;
+
+function TRuntimeBridge._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TRuntimeBridge._Release: LongInt; cdecl;
+begin
+  Result := -1;
 end;
 
 function TRuntimeBridge.PollSnapshot(out Snap: TSessionSnapshot): Boolean;

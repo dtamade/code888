@@ -24,6 +24,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.text.grapheme,
   code888.tui.scrollback,
+  code888.tui.scrollback.types,
   code888.tui.selection,
   code888.tui.syntax,
   code888.tui.blockrender,

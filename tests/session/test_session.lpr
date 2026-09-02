@@ -15,7 +15,9 @@ uses
   nextpas.core.time,
   nextpas.core.thread,
   code888.protocol,
-  code888.session;
+  code888.session,
+  code888.session.core,
+  code888.session.migration;
 
 var
   T: TTestSuite;

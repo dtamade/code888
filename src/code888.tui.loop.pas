@@ -27,16 +27,14 @@ uses
   code888.tui.session,
   code888.tui.app,
   code888.tui.foldpersist,
-  code888.session,
-  code888.tui.link,
-  code888.tui.runtimeport,
+  code888.tui.port,
   code888.version;
 
 type
   TuiAppLoop = class(TApp)
   private
     FSession: TuiSession;
-    FBridge: TRuntimeBridge;
+    FBridge: IRuntimePort;
     FTheme: TTuiTheme;
     { S41 折叠持久化：已恢复折叠的会话 Id（每会话只恢复一次）+ 最近
       落盘折叠集的 JSON 指纹（diff → 仅变更时写盘）}
@@ -68,17 +66,14 @@ type
     procedure HandleEvent(const Ev: TEvent); override;
     procedure OnTick; override;
   public
-    constructor Create(ASession: TuiSession; ABridge: TRuntimeBridge;
+    constructor Create(ASession: TuiSession; ABridge: IRuntimePort;
       const ATheme: TTuiTheme);
     destructor Destroy; override;
   end;
 
 implementation
 
-uses
-  code888.tui.port;
-
-constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: TRuntimeBridge;
+constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: IRuntimePort;
   const ATheme: TTuiTheme);
 begin
   inherited Create;
@@ -176,22 +171,22 @@ begin
     必须先于 Render（Render 按 FImagePixels 决定占位/降级）。 }
   FSession.SetImageProtocol(Terminal.ImageProtocol);
   FSession.Render(Frame.Buffer);
-  { 刀 21：扫描链接（URL/路径 → 样式 + span）→ 设到 Terminal。
-    样式改写发生在 Frame.Buffer 上，随缓存/ diff 自然生效。
-    刀 46：scan 带 hover 位置（buffer 绝对）——链接命中鼠标 → 加粗强调、
-    未命中剥粗（scan 每帧全量重写 = 样式单写入者）；span 注入会话供
-    事件时链接命中判定。 }
-  if Length(FLinkOverlay) < 64 then
-    SetLength(FLinkOverlay, 64);
-  if FBridge <> nil then
-    LN := TuiScanLinksHover(Frame.Buffer, FTheme, FBridge.SessionRoot,
-      FBridge.SessionHome, FSession.HoverBufferRow, FSession.HoverBufferCol,
-      FLinkOverlay)
+  { 刀 21/46：链接扫描经 session 封装（loop 不直链 link 域）；
+    样式改写在 Frame.Buffer 上，随缓存/diff 自然生效；hover 高亮由
+    session 内部 HoverBufferRow/Col 单点决定，loop 零额外拷贝 }
+  if FSession <> nil then
+  begin
+    if FBridge <> nil then
+      LN := FSession.ScanLinks(Frame.Buffer, FTheme, FBridge.SessionRoot,
+        FBridge.SessionHome, FLinkOverlay)
+    else
+      LN := FSession.ScanLinks(Frame.Buffer, FTheme, '', '', FLinkOverlay);
+  end
   else
-    LN := TuiScanLinksHover(Frame.Buffer, FTheme, '', '',
-      FSession.HoverBufferRow, FSession.HoverBufferCol, FLinkOverlay);
-  SetLength(FLinkOverlay, LN);
-  FSession.SetLinkSpans(FLinkOverlay);
+  begin
+    LN := 0;
+    SetLength(FLinkOverlay, 0);
+  end;
   Terminal.SetLinkOverlay(FLinkOverlay);
   FCachedW := Integer(Frame.Buffer.Width);
   FCachedH := Integer(Frame.Buffer.Height);
@@ -264,7 +259,7 @@ begin
           缺这些独占分支 → 必须在此优先走 ApplyEvent；
           S33 补全面板同理（↑↓/Tab/Esc 落面板，其余键在 ApplyEvent 内回落）；
           S38 slash 菜单同理（↑↓ 导航/Enter 执行选中在 ApplyEvent 语境分支） }
-        if (FSession.State.ModalRoot <> '') or FSession.State.RecentOpen or
+        if (FSession.State.Modal.Root <> '') or FSession.State.Recent.Open or
           FSession.CompletionOpen or (FSession.State.Mode = tmSlashMenu) then
           N := FSession.ApplyEvent(Ev.Key, Fx)
         else

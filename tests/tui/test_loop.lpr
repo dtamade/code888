@@ -14,9 +14,12 @@ uses
   code888.provider,
   code888.protocol,
   code888.session,
+  code888.session.core,
+  code888.session.migration,
   code888.config,
   code888.workspace.permission,
   code888.tui.foldpersist,
+  code888.tui.port,
   code888.tui.runtimeport;
 
 var

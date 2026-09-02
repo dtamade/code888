@@ -34,6 +34,7 @@ uses
   code888.runtime.budget,
   code888.runtime.retry,
   code888.runtime.state,
+  code888.runtime.turn,
   code888.version;
 
 type
@@ -137,6 +138,9 @@ type
     FBudgetMgr: TRuntimeBudget;
     FRetryMgr: TRuntimeRetry;
     FStateMgr: TRuntimeState;
+    { 刀 82: Turn 编排协作件（444 行主循环拆分；零拷贝 ITurnHost 薄组合） }
+    FTurnHost: ITurnHost;
+    FTurnRunner: TTurnRunner;
     { per-tool 上下文注入单点：Exec 超时 + 沙箱档位（未来 per-tool 配置只改此处） }
     procedure InjectToolContextPerTool;
     { M10 S2/S4: 触发点统一入口；nil 注册表时 no-op；返回门档聚合裁决 }
@@ -565,6 +569,237 @@ begin
   FRt.FBudgetMgr.Deduct(ATokens, ATools);
 end;
 
+{ ── 刀 82: ITurnHost 宿主端适配器 ──────────────────────────────────────
+  持 TRuntime 反向指针（非拥有；同单元 private 可见）。全部纯转发零逻辑；
+  per-turn/per-config 成员实时读宿主字段，绝不快照 }
+type
+  TRuntimeTurnHost = class(TInterfacedObject, ITurnHost)
+  private
+    FRt: TRuntime;
+  public
+    constructor Create(ARt: TRuntime);
+    function Session: TSession;
+    function Provider: TLLMProvider;
+    function BudgetMgr: TRuntimeBudget;
+    function RetryMgr: TRuntimeRetry;
+    function StateMgr: TRuntimeState;
+    function SubagentReg: TSubagentRegistry;
+    function SubHost: ISubagentHost;
+    function HookRegistry: THookRegistry;
+    function ApprovalStore: TApprovalStore;
+    function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
+    procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    function HasConfirmCallback: Boolean;
+    function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean): Boolean;
+    function ConfirmCallback: TConfirmCallback;
+    procedure InjectToolContext;
+    function AcquireToolCtx: TToolContext;
+    function PrepareDecisionContext(const ASpec: TToolSpec;
+      const AInput: string): TPermissionContext;
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
+    procedure DeductBudget(ATokens, ATools: Int64);
+    function WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
+    procedure AppendTurnFinished(const AReason: string);
+    function FinishWithText(const AReason: string): Boolean;
+    function AskIfDoomLoop(const ACalls: TToolCallArray): Boolean;
+    function RegisterSubagentStart(const ACall: TToolCall;
+      const ATs: string): Integer;
+    procedure RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
+      AOk, ACancelled: Boolean);
+    function NowTs: string;
+    function RequestAndFoldResilient(const AMsgs: array of TMessage;
+      const ATools: array of TToolSpec;
+      out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMs: TInt64Array): Boolean;
+    procedure DrainObserved(const AComp: ILLMCompletion;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMs: TInt64Array);
+    function AllTools: TToolSpecArray;
+    procedure SetStateByEnum(AState: Integer);
+    function CancelPending: Boolean;
+    function StateStr: string;
+  end;
+
+constructor TRuntimeTurnHost.Create(ARt: TRuntime);
+begin
+  inherited Create;
+  FRt := ARt;
+end;
+
+function TRuntimeTurnHost.Session: TSession;
+begin
+  Result := FRt.FSession;
+end;
+
+function TRuntimeTurnHost.Provider: TLLMProvider;
+begin
+  Result := FRt.FProvider;
+end;
+
+function TRuntimeTurnHost.BudgetMgr: TRuntimeBudget;
+begin
+  Result := FRt.FBudgetMgr;
+end;
+
+function TRuntimeTurnHost.RetryMgr: TRuntimeRetry;
+begin
+  Result := FRt.FRetryMgr;
+end;
+
+function TRuntimeTurnHost.StateMgr: TRuntimeState;
+begin
+  Result := FRt.FStateMgr;
+end;
+
+function TRuntimeTurnHost.SubagentReg: TSubagentRegistry;
+begin
+  Result := FRt.FSubagentReg;
+end;
+
+function TRuntimeTurnHost.SubHost: ISubagentHost;
+begin
+  Result := FRt.FSubHost;
+end;
+
+function TRuntimeTurnHost.HookRegistry: THookRegistry;
+begin
+  Result := FRt.FHookRegistry;
+end;
+
+function TRuntimeTurnHost.ApprovalStore: TApprovalStore;
+begin
+  Result := FRt.FApprovalStore;
+end;
+
+function TRuntimeTurnHost.ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
+begin
+  Result := ApprovalStoreHas(FRt.FApprovalStore, AKey, AApproved);
+end;
+
+procedure TRuntimeTurnHost.ApprovalPut(const AKey: string; AApproved: Boolean);
+begin
+  ApprovalStorePut(FRt.FApprovalStore, AKey, AApproved);
+end;
+
+function TRuntimeTurnHost.HasConfirmCallback: Boolean;
+begin
+  Result := Assigned(FRt.FConfirmCallback);
+end;
+
+function TRuntimeTurnHost.ConfirmAsk(const AName, AReason: string; out AApproved: Boolean): Boolean;
+begin
+  Result := FRt.FConfirmCallback(AName, AReason, AApproved);
+end;
+
+function TRuntimeTurnHost.ConfirmCallback: TConfirmCallback;
+begin
+  Result := FRt.FConfirmCallback;
+end;
+
+procedure TRuntimeTurnHost.InjectToolContext;
+begin
+  FRt.InjectToolContextPerTool;
+end;
+
+function TRuntimeTurnHost.AcquireToolCtx: TToolContext;
+begin
+  Result := FRt.FToolCtx;
+end;
+
+function TRuntimeTurnHost.PrepareDecisionContext(const ASpec: TToolSpec;
+  const AInput: string): TPermissionContext;
+begin
+  Result := FRt.PrepareDecisionContext(ASpec, AInput);
+end;
+
+function TRuntimeTurnHost.FireHook(AType: THookType; const AKind: string;
+  const APayload: string): THookFireResult;
+begin
+  Result := FRt.FireHook(AType, AKind, APayload);
+end;
+
+procedure TRuntimeTurnHost.DeductBudget(ATokens, ATools: Int64);
+begin
+  FRt.DeductBudget(ATokens, ATools);
+end;
+
+function TRuntimeTurnHost.WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
+begin
+  Result := FRt.WeightedTokens(ADeltas);
+end;
+
+procedure TRuntimeTurnHost.AppendTurnFinished(const AReason: string);
+begin
+  FRt.AppendTurnFinishedEvent(AReason);
+end;
+
+function TRuntimeTurnHost.FinishWithText(const AReason: string): Boolean;
+begin
+  Result := FRt.FinishWithText(AReason);
+end;
+
+function TRuntimeTurnHost.AskIfDoomLoop(const ACalls: TToolCallArray): Boolean;
+begin
+  Result := FRt.AskIfDoomLoop(ACalls);
+end;
+
+function TRuntimeTurnHost.RegisterSubagentStart(const ACall: TToolCall;
+  const ATs: string): Integer;
+begin
+  Result := FRt.RegisterSubagentStart(ACall, ATs);
+end;
+
+procedure TRuntimeTurnHost.RegisterSubagentEnd(AIndex: Integer;
+  const AOutput: string; AOk, ACancelled: Boolean);
+begin
+  FRt.RegisterSubagentEnd(AIndex, AOutput, AOk, ACancelled);
+end;
+
+function TRuntimeTurnHost.NowTs: string;
+begin
+  Result := FRt.NowTs;
+end;
+
+function TRuntimeTurnHost.RequestAndFoldResilient(const AMsgs: array of TMessage;
+  const ATools: array of TToolSpec;
+  out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMs: TInt64Array): Boolean;
+begin
+  Result := FRt.RequestAndFoldResilient(AMsgs, ATools, AAsst, ADeltas, AThinkMs);
+end;
+
+procedure TRuntimeTurnHost.DrainObserved(const AComp: ILLMCompletion;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMs: TInt64Array);
+begin
+  FRt.DrainCompletionObserved(AComp, ADeltas, AThinkMs);
+end;
+
+function TRuntimeTurnHost.AllTools: TToolSpecArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, Length(FRt.FTools));
+  for I := 0 to High(FRt.FTools) do
+    Result[I] := FRt.FTools[I];
+end;
+
+procedure TRuntimeTurnHost.SetStateByEnum(AState: Integer);
+begin
+  FRt.SetState(TAgentState(AState));
+end;
+
+function TRuntimeTurnHost.CancelPending: Boolean;
+begin
+  Result := FRt.CancelPending;
+end;
+
+function TRuntimeTurnHost.StateStr: string;
+begin
+  Result := FRt.FStateMgr.StateStr;
+end;
+
 { S5: 线程池 task 过程——只做 Invoke（纯执行），不做裁决/状态切换 }
 procedure ToolExecTaskProc(AData: Pointer);
 var
@@ -757,6 +992,9 @@ begin
   FBudgetMgr := TRuntimeBudget.Create;
   FRetryMgr := TRuntimeRetry.Create;
   FStateMgr := TRuntimeState.Create;
+  { 刀 82: Turn 编排协作件（444 行主循环拆分；ITurnHost 薄组合） }
+  FTurnHost := TRuntimeTurnHost.Create(Self);
+  FTurnRunner := TTurnRunner.Create(FTurnHost);
 end;
 
 destructor TRuntime.Destroy;
@@ -776,6 +1014,9 @@ begin
   FBudgetMgr.Free;
   FRetryMgr.Free;
   FStateMgr.Free;
+  FTurnRunner.Free;
+  FTurnRunner := nil;
+  FTurnHost := nil;
   inherited Destroy;
 end;
 
@@ -1742,45 +1983,8 @@ begin
 end;
 
 procedure TRuntime.RunOneTurn(const UserMessage: TMessage);
-var
-  Msgs: array of TMessage;
-  Tools: array of TToolSpec;
-  Deltas: specialize TArray<TStreamDelta>;
-  Asst: TMessage;
-  I: Integer;
-  Err: string;
-  ToolCalls: TToolCallArray;
-  Round: Integer;
-  ToolMsg: TMessage;
-  Parts: array of TPart;
-  Spec: TToolSpec;
-  Invoke: TToolInvoke;
-  PermCtx: TPermissionContext;
-  Decision: TPermissionDecision;
-  ToolRes: TToolResult;
-  ThinkMsList: TInt64Array;
-  Doc: IJsonDocument;
-  InputVal: TJsonValue;
-  FoundSpec: Boolean;
-  { S11: 调用侧 schema 校验错误描述 }
-  CheckErr: string;
-  { P8: 可见工具计数（两遍法过滤用） }
-  VisibleTools: Integer;
-  { S5: 并行执行 }
-  CanParallel: Boolean;
-  HookStop: Boolean;
-  ExecTasks: array of TToolExecTask;
-  Pool: IThreadPool;
-  TaskIdx: Integer;
-  { S10: 审批流程 }
-  ApproveKey: string;
-  ApproveOk: Boolean;
-  ConfirmReason: string;
-  { S32: subagent 特判结果 }
-  SubAgentOut: string;
-  SubAgentOk: Boolean;
-  { M8 ④: 子代理句柄登记索引 }
-  SubIdx: Integer;
+{ 刀 82: 444 行主循环已拆至 code888.runtime.turn.TTurnRunner（零拷贝 ITurnHost 委托）。
+  本方法仅保留门面校验与薄委托，保持分层与封装，性能零拷贝复用已验证。 }
 begin
   RequireBound;
   if FProvider = nil then
@@ -1792,398 +1996,10 @@ begin
   if TAgentState(Ord(FStateMgr.AgentState)) = asCompleting then
     SetState(asIdle);
 
-  { M8 S14: 每 turn 新建取消源；Cancel 可打断退避等待 (C1: ICancellationSource 锚 core WaitCancelMs) }
-  FStateMgr.NewTurnCancel;
-
-  SetState(asPreparing);
-
-  FBudgetMgr.ResetTurn;
-
-  FSession.RecordMessage(UserMessage, 'runtime');
-
-  SetState(asInferring);
-
-  Msgs := BuildMessages;
-  { S6: 过滤 teHidden 工具——不对 LLM 暴露隐藏工具。
-    P8: 两遍法——先数可见数一次分配，避免逐条 SetLength 扩容 }
-  SetLength(Tools, 0);
-  { P8: 计数前必须清零——FPC 局部变量不初始化，垃圾值会导致 SetLength 异常 }
-  VisibleTools := 0;
-  for I := 0 to High(FTools) do
-    if FTools[I].Exposure <> teHidden then
-      Inc(VisibleTools);
-  SetLength(Tools, VisibleTools);
-  VisibleTools := 0;
-  for I := 0 to High(FTools) do
-    if FTools[I].Exposure <> teHidden then
-    begin
-      Tools[VisibleTools] := FTools[I];
-      Inc(VisibleTools);
-    end;
-
-  { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False。
-    K71：流中断（Fold 失败 transport 类）在封装内清草稿整轮重试 }
-  if not RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMsList) then
-  begin
-    { M8 S14: 取消路径——turn 自身线程落 cancelled 事件后退出 }
-    CancelPending;
-    Exit;
-  end;
-
-  FSession.RecordMessage(Asst, 'runtime');
-
-  { M8 S11: 扣减本轮推理 token（HasUsage 才有；Asst.Budget 由 Fold 填充） }
-  DeductBudget(WeightedTokens(Deltas), 0);
-  if CancelPending then
-    Exit;
-
-  { S3: tool 执行闭环——assistant 有 tool_use 则执行并回填 tool_result }
-  ToolCalls := CollectToolUses(Asst);
-  Round := 0;
-  while (Length(ToolCalls) > 0) and (Round < FBudgetMgr.MaxToolRounds) and (not FBudgetMgr.BudgetHit) do
-  begin
-    if CancelPending then
-      Exit;
-    if FBudgetMgr.IsExhausted then
-      Break;
-    { M8 ③: doom-loop 检测——同 tool+input 连续重复达阈值 → S10 问询；终止则收尾 }
-    if (FBudgetMgr.DoomThreshold > 0) and (not AskIfDoomLoop(ToolCalls)) then
-      Break;
-
-    SetState(asToolPending);
-
-    { M10 S4: 本轮 Stop 裁决标志（每轮重置） }
-    HookStop := False;
-
-    { S5: 检测可并行性——所有 tool_calls 都声明 Parallel 能力 }
-    CanParallel := Length(ToolCalls) > 1;
-    if CanParallel then
-    begin
-      for I := 0 to High(ToolCalls) do
-      begin
-        if FindToolSpec(ToolCalls[I].Name, Spec) then
-        begin
-          if not Spec.Capabilities.Parallel then
-          begin
-            CanParallel := False;
-            Break;
-          end;
-        end
-        else
-        begin
-          CanParallel := False;
-          Break;
-        end;
-      end;
-    end;
-
-    SetLength(Parts, Length(ToolCalls));
-    { P8: 预分配上限（=tool_calls 数），避免逐条扩容 }
-    SetLength(ExecTasks, Length(ToolCalls));
-    TaskIdx := 0;
-
-    for I := 0 to High(ToolCalls) do
-    begin
-      { 裁决 }
-      SetState(asAuthorizing);
-      FoundSpec := FindToolSpec(ToolCalls[I].Name, Spec);
-      if FoundSpec then
-      begin
-        PermCtx := PrepareDecisionContext(Spec, string(ToolCalls[I].Input));
-        Decision := Decide(Spec, PermCtx);
-      end
-      else
-      begin
-        Decision.Allowed := False;
-        Decision.Reason := 'unknown tool: ' + ToolCalls[I].Name;
-        Decision.NeedConfirm := False;
-      end;
-
-      if not Decision.Allowed then
-      begin
-        Parts[I] := MakeToolResultPart(
-          MakeToolResultError(ToolCalls[I].Id, esAuthorizing, Decision.Reason));
-        Continue;
-      end;
-
-      { S10: 审批流程——NeedConfirm 检查 + 缓存 + 回调 }
-      if Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm then
-      begin
-        if Decision.NeedConfirm then
-          ConfirmReason := 'permission policy requires confirmation'
-        else
-          ConfirmReason := 'tool capability requires confirmation';
-        ApproveKey := MakeApprovalKey(ToolCalls[I].Name, string(ToolCalls[I].Input));
-        if ApprovalStoreHas(FApprovalStore, ApproveKey, ApproveOk) then
-        begin
-          if not ApproveOk then
-          begin
-            Parts[I] := MakeToolResultPart(
-              MakeToolResultError(ToolCalls[I].Id, esAuthorizing,
-                'user denied: ' + ToolCalls[I].Name));
-            Continue;
-          end;
-        end
-        else if Assigned(FConfirmCallback) then
-        begin
-          if not FConfirmCallback(ToolCalls[I].Name, ConfirmReason, ApproveOk) then
-          begin
-            Parts[I] := MakeToolResultPart(
-              MakeToolResultError(ToolCalls[I].Id, esAuthorizing,
-                'confirm callback failed'));
-            Continue;
-          end;
-          ApprovalStorePut(FApprovalStore, ApproveKey, ApproveOk);
-          if not ApproveOk then
-          begin
-            Parts[I] := MakeToolResultPart(
-              MakeToolResultError(ToolCalls[I].Id, esAuthorizing,
-                'user denied: ' + ToolCalls[I].Name));
-            Continue;
-          end;
-        end
-        else
-        begin
-          Parts[I] := MakeToolResultPart(
-            MakeToolResultError(ToolCalls[I].Id, esAuthorizing,
-              'needs confirm: ' + ToolCalls[I].Name));
-          Continue;
-        end;
-      end;
-
-      { 执行 }
-      SetState(asExecuting);
-      Invoke := FindTool(ToolCalls[I].Name);
-      if not Assigned(Invoke) then
-      begin
-        Parts[I] := MakeToolResultPart(
-          MakeToolResultError(ToolCalls[I].Id, esExecuting, 'tool invoke not found'));
-        Continue;
-      end;
-
-      { M10 S2/S4: PreToolUse 早于执行体（CONTRACT #1）——每轮 tool call 一次；
-        门档裁决：Block → 注入错误 tool_result；Stop → 回合终止（hook_stop） }
-      case FireHook(htPreToolUse, 'tool_use', HookPayloadToolUse(
-        ToolCalls[I].Name, string(ToolCalls[I].Input))) of
-        hfrBlocked:
-          begin
-            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting,
-              'blocked by pre-tool hook: ' + ToolCalls[I].Name);
-            Parts[I] := MakeToolResultPart(ToolRes);
-            FireHook(htPostToolUse, 'tool_result',
-              HookPayloadToolResult(ToolCalls[I].Name, ToolRes));
-            Continue;
-          end;
-        hfrStop:
-          begin
-            HookStop := True;
-            AppendTurnFinishedEvent('hook_stop');
-            Break;
-          end;
-      end;
-
-      { S11: 调用侧 schema 校验——非法 → ToolFailure 不入 Invoke（对照 opencode Tool.make decode）。
-        两路（并行/串行）共用：并行收集前统一校验，hook 观测原始输入不变 }
-      if FoundSpec then
-      begin
-        if TryJsonParse(string(ToolCalls[I].Input), Doc) and Assigned(Doc) then
-          InputVal := Doc.Root
-        else
-        begin
-          TryJsonParse('{}', Doc);
-          InputVal := Doc.Root;
-        end;
-        CheckErr := ValidateToolInput(Spec, InputVal);
-        if CheckErr <> '' then
-        begin
-          ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, CheckErr);
-          Parts[I] := MakeToolResultPart(ToolRes);
-          FireHook(htPostToolUse, 'tool_result',
-            HookPayloadToolResult(ToolCalls[I].Name, ToolRes));
-          Continue;
-        end;
-      end;
-      { per-tool 上下文注入（超时 + 沙箱；ApplyConfig 消费，单点扩展） }
-      InjectToolContextPerTool;
-
-      if CanParallel then
-      begin
-        { S5: 收集到并行 task 列表（P8 预分配 + TaskIdx 顺序写入） }
-        ExecTasks[TaskIdx].Invoke := Invoke;
-        ExecTasks[TaskIdx].Ctx := FToolCtx;
-        ExecTasks[TaskIdx].InputJson := string(ToolCalls[I].Input);
-        ExecTasks[TaskIdx].Result := Default(TToolResult);
-        ExecTasks[TaskIdx].Ok := False;
-        ExecTasks[TaskIdx].CallIndex := I;
-        ExecTasks[TaskIdx].CallId := ToolCalls[I].Id;
-        Inc(TaskIdx);
-      end
-      else
-      begin
-        { S32 + M8 ④: run_agent 特判——子代理嵌套 turn（独立上下文；结果回传 tool_result） }
-        if ToolCalls[I].Name = TOOL_RUN_AGENT then
-        begin
-          SubAgentOut := '';
-          SubAgentOk := False;
-          { M8 ④: 控制面登记——薄句柄（弱注册表，值语义） }
-          SubIdx := RegisterSubagentStart(ToolCalls[I], NowTs);
-          if RunSubagentText(string(ToolCalls[I].Input), SubAgentOut, SubAgentOk) then
-          begin
-            if SubAgentOk then
-              ToolRes := MakeToolResultOkText(ToolCalls[I].Id, SubAgentOut)
-            else
-              ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, SubAgentOut);
-            RegisterSubagentEnd(SubIdx, SubAgentOut, SubAgentOk, False);
-          end
-          else
-          begin
-            { S32: False = 取消或错误——SubAgentOut 承载区分（'run_agent: cancelled'=取消，否则错误文本） }
-            RegisterSubagentEnd(SubIdx, SubAgentOut, False,
-              SubAgentOut = 'run_agent: cancelled');
-            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, SubAgentOut);
-          end;
-          TruncateToolResult(ToolRes);
-          Parts[I] := MakeToolResultPart(ToolRes);
-          FireHook(htPostToolUse, 'tool_result',
-            HookPayloadToolResult(ToolCalls[I].Name, ToolRes));
-          Continue;
-        end;
-
-        { 串行执行 }
-        if TryJsonParse(string(ToolCalls[I].Input), Doc) and Assigned(Doc) then
-          InputVal := Doc.Root
-        else
-        begin
-          TryJsonParse('{}', Doc);
-          InputVal := Doc.Root;
-        end;
-
-        ToolRes := Default(TToolResult);
-        if Invoke(FToolCtx, InputVal, ToolRes) then
-        begin
-          ToolRes.Id := ToolCalls[I].Id;
-          if not ToolRes.Ok then
-            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, ToolRes.Error);
-        end
-        else
-        begin
-          if ToolRes.Error <> '' then
-            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, ToolRes.Error)
-          else
-            ToolRes := MakeToolResultError(ToolCalls[I].Id, esExecuting, 'tool returned false');
-        end;
-        TruncateToolResult(ToolRes);
-        Parts[I] := MakeToolResultPart(ToolRes);
-        { M10 S2: PostToolUse 晚于完成（串行路径） }
-        FireHook(htPostToolUse, 'tool_result',
-          HookPayloadToolResult(ToolCalls[I].Name, ToolRes));
-      end;
-    end;
-
-    { M10 S4: Stop 裁决 → 本回合终止（已落 turn_finished(hook_stop)） }
-    if HookStop then
-      Break;
-
-    { S5: 并行执行收集的 tasks }
-    if CanParallel and (TaskIdx > 0) then
-    begin
-      Pool := ThreadPool(TaskIdx);
-      try
-        for I := 0 to TaskIdx - 1 do
-          Pool.SubmitDirect(@ExecTasks[I], @ToolExecTaskProc);
-        Pool.WaitAll;
-      finally
-        Pool.Shutdown;
-      end;
-
-      { 收集并行结果 }
-      for I := 0 to TaskIdx - 1 do
-      begin
-        ToolRes := ExecTasks[I].Result;
-        if ExecTasks[I].Ok then
-        begin
-          ToolRes.Id := ExecTasks[I].CallId;
-          if not ToolRes.Ok then
-            ToolRes := MakeToolResultError(ExecTasks[I].CallId, esExecuting, ToolRes.Error);
-        end
-        else
-        begin
-          if ToolRes.Error <> '' then
-            ToolRes := MakeToolResultError(ExecTasks[I].CallId, esExecuting, ToolRes.Error)
-          else
-            ToolRes := MakeToolResultError(ExecTasks[I].CallId, esExecuting, 'tool returned false');
-        end;
-        TruncateToolResult(ToolRes);
-        Parts[ExecTasks[I].CallIndex] := MakeToolResultPart(ToolRes);
-        { M10 S2: PostToolUse 晚于完成（并行路径） }
-        FireHook(htPostToolUse, 'tool_result',
-          HookPayloadToolResult(ExecTasks[I].CallId, ToolRes));
-      end;
-    end;
-
-    { 构建 tool_result 消息回填 session }
-    SetState(asObserving);
-    ToolMsg := Default(TMessage);
-    ToolMsg.Id := FSession.NextId('msg');
-    ToolMsg.Role := mrTool;
-    ToolMsg.Parts := Parts;
-    FSession.RecordMessage(ToolMsg, 'runtime');
-
-    { M8 S11: 扣减本轮工具调用数 }
-    DeductBudget(0, Length(ToolCalls));
-    if FBudgetMgr.IsExhausted then
-      Break;
-
-    { 重新推理 }
-    Inc(Round);
-    SetState(asInferring);
-
-    SetLength(Msgs, FSession.MessageCount);
-    for I := 0 to FSession.MessageCount - 1 do
-      Msgs[I] := FSession.GetMessage(I);
-
-    { M8 S12/S14: provider 异常 → Failed + Event 或有界重试；取消返回 False。
-      K71：流中断在封装内清草稿整轮重试 }
-    if not RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMsList) then
-    begin
-      CancelPending;
-      Exit;
-    end;
-
-    FSession.RecordMessage(Asst, 'runtime');
-    ToolCalls := CollectToolUses(Asst);
-
-    { M8 S11: 扣减本轮推理 token（与主 infer 一致） }
-    DeductBudget(WeightedTokens(Deltas), 0);
-    if FBudgetMgr.BudgetHit then
-      Break;
-
-    { M8 S13 + M8 ③: 达到步数上限——回填错误 + 强制纯文本收尾推理 }
-    if (Round >= FBudgetMgr.MaxToolRounds) and (Length(ToolCalls) > 0) then
-    begin
-      SetLength(Parts, Length(ToolCalls));
-      for I := 0 to High(ToolCalls) do
-        Parts[I] := MakeToolResultPart(
-          MakeToolResultError(ToolCalls[I].Id, esExecuting,
-            'step limit reached: ' + IntToStr(FBudgetMgr.MaxToolRounds) + ' rounds'));
-      ToolMsg := Default(TMessage);
-      ToolMsg.Id := FSession.NextId('msg');
-      ToolMsg.Role := mrTool;
-      ToolMsg.Parts := Parts;
-      FSession.RecordMessage(ToolMsg, 'runtime');
-      SetLength(ToolCalls, 0);
-      { M8 ③: 纯文本收尾（模型输出总结，不再发起工具调用；取消则退出 turn） }
-      if not FinishWithText('max_steps') then
-        Exit;
-    end;
-  end;
-
-  { Turn 成功后刷 meta（RecordMessage 已刷；FlushPersist 落盘攒批事件 + counts 对齐） }
-  if FSession.PersistEnabled then
-    FSession.FlushPersist;
-
-  SetState(asCompleting);
-  SetState(asIdle);
+  // 零拷贝薄委托：444 行主循环已拆至 TTurnRunner，门面仅做状态校验与委托
+  if FTurnRunner = nil then
+    raise ERuntimeError.Create('Turn runner not initialized');
+  FTurnRunner.Run(UserMessage);
 end;
 
 procedure TRuntime.Cancel;
