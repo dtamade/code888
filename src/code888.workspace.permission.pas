@@ -14,6 +14,7 @@ uses
   nextpas.core.base,
   nextpas.core.path,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.text.conv,
   nextpas.core.text.compare,
   code888.protocol;

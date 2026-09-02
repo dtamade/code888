@@ -6,6 +6,7 @@ interface
 uses
   code888.version,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.text.utf8;
 
 type

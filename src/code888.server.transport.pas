@@ -13,6 +13,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.text.conv,
   code888.server.rpc;
 

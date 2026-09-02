@@ -4,6 +4,7 @@ program test_superset;
 uses
   nextpas.core.test,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.text.utf8,
   nextpas.core.fs,
   nextpas.core.platform.env,

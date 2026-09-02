@@ -15,6 +15,7 @@ uses
   nextpas.core.base,
   nextpas.core.json,
   nextpas.core.json.builder,
+  nextpas.core.json.value,
   nextpas.core.text.conv,
   code888.protocol,
   code888.session;

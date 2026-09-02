@@ -40,6 +40,7 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.json.builder,
   nextpas.core.time.cpu;
 
@@ -580,8 +581,9 @@ begin
         KindMatch := True;
         Break;
       end;
-    { 过期判断：last_accessed_at + maxAge < now }
-    if KindMatch and ((Now64 - Entries[I].LastAccessedAt) > AMaxAgeMs) then
+    { 过期判断：last_accessed_at + maxAge < now；未来时间戳视为未过期（防 UInt64 绕回） }
+    if KindMatch and (Entries[I].LastAccessedAt <= Now64)
+      and ((Now64 - Entries[I].LastAccessedAt) > AMaxAgeMs) then
     begin
       ACollected[J] := Entries[I];
       Inc(J);

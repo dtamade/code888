@@ -14,6 +14,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.json.builder,
   nextpas.core.json.types,
   nextpas.core.text.conv,

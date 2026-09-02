@@ -210,6 +210,7 @@ uses
   nextpas.core.git.intf,
   nextpas.core.git.libgit2.backend,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.json.builder,
   nextpas.core.process,
   nextpas.core.text,
@@ -323,7 +324,7 @@ begin
       KindMatch := Length(AKinds) = 0;
       for J := 0 to High(AKinds) do
         if All[I].WtKind = AKinds[J] then begin KindMatch := True; Break; end;
-      if KindMatch and ((Now64 - All[I].LastAccessedAt) > AMaxAgeMs) then
+      if KindMatch and (All[I].LastAccessedAt <= Now64) and ((Now64 - All[I].LastAccessedAt) > AMaxAgeMs) then
       begin Expired[K] := All[I]; Inc(K); end;
     end;
     SetLength(Expired, K);
@@ -397,7 +398,7 @@ begin
           Break;
         end;
       if NeverExpire then Continue;
-      if (Now64 - All[I].LastAccessedAt) > EffectiveAge then
+      if (All[I].LastAccessedAt <= Now64) and ((Now64 - All[I].LastAccessedAt) > EffectiveAge) then
       begin Expired[K] := All[I]; Inc(K); end;
     end;
     SetLength(Expired, K);

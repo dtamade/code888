@@ -1001,7 +1001,7 @@ begin
       E.Path := '/p'; E.BaseRef := 'r'; E.Materializer := 'linked';
       E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain;
       E.Id := 'old'; Store.Upsert(E);
-      E.Id := 'new'; E.LastAccessedAt := GetTickCount64; Store.Upsert(E);
+      E.Id := 'new'; E.LastAccessedAt := GetTickCount64 + 60000; Store.Upsert(E);
 
       { GC：回收 maxAge=1ms 以上的（"old" 过期，"new" 不过期） }
       CheckTrue(Store.CollectGarbage(1, [], Collected), 'gc ok');

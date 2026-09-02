@@ -20,6 +20,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.json.types,
   nextpas.core.thread.intf,
   nextpas.core.agent.resilience,

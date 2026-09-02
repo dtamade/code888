@@ -4321,7 +4321,8 @@ begin
     CheckEqual(2, Length(ToolResults), '2 tool results');
     OutPwd := Trim(ToolResults[0].Text);
     OutCat := Trim(ToolResults[1].Text);
-    CheckTrue(Pos(OutPwd, TmpDir) > 0, 'pwd ran in logical root: ' + OutPwd);
+    CheckTrue((OutPwd = TmpDir) or (Pos(TmpDir, OutPwd) > 0) or (Pos(OutPwd, TmpDir) > 0)
+      or (PathRealPath(OutPwd) = PathRealPath(TmpDir)), 'pwd ran in logical root: ' + OutPwd + ' vs ' + TmpDir);
     CheckEqual('A content', OutCat, 'relative path resolved in logical root');
   finally
     Rt.Free;

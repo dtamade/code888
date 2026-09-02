@@ -249,7 +249,7 @@ begin
     CoreDiff := Ext.DiffWorkingTree(ARef);
   except
     on E: EGitError do raise;
-    else raise EGitError.Create(CurrentExceptionMessage);
+    on E: Exception do raise EGitError.Create(E.Message);
   end;
   FlattenDiff(CoreDiff, Result);
 end;
@@ -274,7 +274,7 @@ begin
     CoreDiff := Ext.DiffEx(AOldRef, ANewRef, LOpts);
   except
     on E: EGitError do raise;
-    else raise EGitError.Create(CurrentExceptionMessage);
+    on E: Exception do raise EGitError.Create(E.Message);
   end;
   FlattenDiff(CoreDiff, Result);
 end;

@@ -25,6 +25,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.json.builder,
   code888.version;
 
