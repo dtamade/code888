@@ -73,7 +73,10 @@ begin
   begin
     LGR := GraphemeNext(PByte(AStr) + LI, ALen - LI);
     if (LGR.ByteLen <= 0) or (LGR.ByteLen > ALen - LI) then
+    begin
       Inc(LI);
+      Continue;
+    end;
     if (LCol > 0) and (LCol + LGR.Width > AWidth) then
       Break;
     Inc(LCol, LGR.Width);

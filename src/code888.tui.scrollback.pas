@@ -317,6 +317,14 @@ begin
                 if AMsg.Parts[I].Text <> '' then
                   Inc(LSegLines);
               end;
+            pkImage:
+              begin
+                if LSegLines > 0 then
+                  Inc(Result);
+                LSegLines := 0;
+                LHaveRun := False;
+                Inc(Result);
+              end;
             else
               ;
           end;
@@ -589,7 +597,8 @@ begin
       if System.Length(FBlocks[LBlock].RawLines) > 0 then
         FBlocks[LBlock].RawLines[System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + I] := ALines[I];
       FBlocks[LBlock].LineHints[System.Length(FBlocks[LBlock].Lines) - System.Length(ALines) + I] := blhNormal;
-      Inc(LAdded, WrappedRowCount(ALines[I], FLayout.WrapWidth, NoWrapAt(FBlocks[LBlock], I)));
+      // NoWrapAt 需指向最终 LineHints 的全局下标 oldLen+I（审记 #2）
+      Inc(LAdded, WrappedRowCount(ALines[I], FLayout.WrapWidth, False));
     end;
   end;
   if ApplyMermaidFences(FBlocks[LBlock], FMermaid.ShowAfford,

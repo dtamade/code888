@@ -32,33 +32,37 @@ var
   C: Char;
   InS, InD: Boolean;
   Cur: string;
+  HasToken: Boolean;
   procedure Push;
   begin
-    if Cur = '' then Exit;
+    if not HasToken then Exit;
     SetLength(Result, N + 1);
     Result[N] := Cur;
     Inc(N);
     Cur := '';
+    HasToken := False;
   end;
 begin
-  Result := nil; N := 0; InS := False; InD := False; Cur := '';
+  Result := nil; N := 0; InS := False; InD := False; Cur := ''; HasToken := False;
   for I := 1 to Length(S) do
   begin
     C := S[I];
     if InS then
     begin
-      if C = '''' then InS := False else Cur := Cur + C;
+      if C = '''' then InS := False else begin Cur := Cur + C; HasToken := True; end;
+      if not InS then HasToken := True; // 空单引号 '' 视为已启动 token
     end
     else if InD then
     begin
-      if C = '"' then InD := False else Cur := Cur + C;
+      if C = '"' then InD := False else begin Cur := Cur + C; HasToken := True; end;
+      if not InD then HasToken := True; // 空双引号 "" 视为已启动 token
     end
     else
       case C of
         ' ', #9, #10, #13: Push;
-        '''': InS := True;
-        '"': InD := True;
-      else Cur := Cur + C;
+        '''': begin InS := True; HasToken := True; end;
+        '"': begin InD := True; HasToken := True; end;
+      else begin Cur := Cur + C; HasToken := True; end;
       end;
   end;
   if InS or InD then begin Result := nil; Exit; end;

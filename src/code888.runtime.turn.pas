@@ -358,20 +358,29 @@ begin
     Msgs[I] := S.GetMessage(I);
   if not FHost.RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMsList) then
   begin
-    FHost.CancelPending;
+    if FHost.CancelPending then
+      FHost.SetStateByEnum(8) // asCancelled
+    else
+      FHost.SetStateByEnum(9); // asFailed
     Exit;
   end;
   S.RecordMessage(Asst, 'runtime');
   FHost.DeductBudget(FHost.WeightedTokens(Deltas), 0);
   if FHost.CancelPending then
+  begin
+    FHost.SetStateByEnum(0);
     Exit;
+  end;
   ToolCalls := CollectToolUses(Asst);
   Round := 0;
   while (Length(ToolCalls) > 0) and (Round < FHost.BudgetMgr.MaxToolRounds)
     and (not FHost.BudgetMgr.BudgetHit) do
   begin
     if FHost.CancelPending then
+    begin
+      FHost.SetStateByEnum(0);
       Exit;
+    end;
     if FHost.BudgetMgr.IsExhausted then
       Break;
     if (FHost.BudgetMgr.DoomThreshold > 0) and (not FHost.AskIfDoomLoop(ToolCalls)) then
@@ -394,7 +403,10 @@ begin
     FHost.SetStateByEnum(2); // asInferring
     if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
     begin
-      FHost.CancelPending;
+      if FHost.CancelPending then
+        FHost.SetStateByEnum(8)
+      else
+        FHost.SetStateByEnum(9);
       Exit;
     end;
     S.RecordMessage(Asst, 'runtime');

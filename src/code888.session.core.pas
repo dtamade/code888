@@ -1367,7 +1367,7 @@ begin
       if not TryMetaFromJSON(MetaText, M, Err) then
         M.UpdatedAt := '';
     end;
-    if (BestWKey = '') or (M.UpdatedAt >= BestUpdated) then
+    if (BestWKey = '') or (M.UpdatedAt > BestUpdated) then
     begin
       BestWKey := Entries[I].Name;
       BestUpdated := M.UpdatedAt;
@@ -1458,7 +1458,7 @@ begin
     Exit(False);
   MetaP := PathJoin2(Dir, 'meta.json');
   EventsP := PathJoin2(Dir, 'events.jsonl');
-  Result := Exists(MetaP) or Exists(EventsP) or IsDir(Dir);
+  Result := Exists(MetaP) or Exists(EventsP);
 end;
 
 function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession;
