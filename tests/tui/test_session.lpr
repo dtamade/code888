@@ -4939,6 +4939,118 @@ begin
   Sess.Free;
 end;
 
+{ B4：todo 子视图导航（↑↓/Home/End，空 composer 才生效；纯状态零 effect；
+  选中 ❯ / 全完成紧凑 / 溢出 +N more；composer 非空让位编辑） }
+procedure TestTodoSubviewNav;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LT: TTodoItemArray;
+  Fx: array[0..3] of TTuiEffect;
+  N, I: Integer;
+  LJoined: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  System.SetLength(LT, 3);
+  LT[0].Status := 'pending'; LT[0].Content := 'first'; LT[0].Priority := 'medium';
+  LT[1].Status := 'in_progress'; LT[1].Content := 'second'; LT[1].Priority := 'medium';
+  LT[2].Status := 'completed'; LT[2].Content := 'third'; LT[2].Priority := 'medium';
+  Sess.UpdateTodo(LT);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  CheckTrue(Sess.State.Subview = svTodo, 'in todo subview');
+  { 初选首行 }
+  CheckEqual(0, Sess.TodoSel, 'initial selection first');
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowText(B, 25)) > 0, 'marker on first row');
+  { ↓×2 到末，钳制不回绕；全程零 effect }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(0, N, 'down reports zero effects');
+  CheckEqual(1, Sess.TodoSel, 'down moves');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(2, Sess.TodoSel, 'down reaches last');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(0, N, 'down at last still zero');
+  CheckEqual(2, Sess.TodoSel, 'down clamps at last');
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowText(B, 27)) > 0, 'marker follows to third row');
+  { ↑ 回并 Home/End 首尾 }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckEqual(0, N, 'up reports zero effects');
+  CheckEqual(1, Sess.TodoSel, 'up moves');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+  CheckEqual(0, N, 'home reports zero effects');
+  CheckEqual(0, Sess.TodoSel, 'home jumps first');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+  CheckEqual(2, Sess.TodoSel, 'end jumps last');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckEqual(1, Sess.TodoSel, 'up from last');
+  Sess.Free;
+  { composer 非空 → 让位编辑，选中不动 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  Sess.UpdateTodo(LT);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taTypeChar, 0, 'x', Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(0, Sess.TodoSel, 'non-empty composer keeps selection');
+  Sess.Free;
+  { 换新清单钳制选中 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  Sess.UpdateTodo(LT);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+  CheckEqual(2, Sess.TodoSel, 'at last before shrink');
+  System.SetLength(LT, 1);
+  Sess.UpdateTodo(LT);
+  CheckEqual(0, Sess.TodoSel, 'shrink clamps selection');
+  Sess.Free;
+  { 全完成紧凑行 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  System.SetLength(LT, 2);
+  LT[0].Status := 'completed'; LT[0].Content := 'a'; LT[0].Priority := 'medium';
+  LT[1].Status := 'cancelled'; LT[1].Content := 'b'; LT[1].Priority := 'medium';
+  Sess.UpdateTodo(LT);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowText(B, I);
+  CheckTrue(Pos('全部完成', LJoined) > 0, 'all-done compact row');
+  Sess.Free;
+  { 溢出 +N more }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  System.SetLength(LT, 10);
+  for I := 0 to 9 do
+  begin
+    LT[I].Status := 'pending';
+    LT[I].Content := 'item' + IntToStr(I);
+    LT[I].Priority := 'medium';
+  end;
+  Sess.UpdateTodo(LT);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowText(B, I);
+  CheckTrue(Pos('more', LJoined) > 0, 'overflow shows more');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -5044,6 +5156,7 @@ begin
   T.Test('confirm modal keys (B3a)', @TestConfirmModalKeys);
   T.Test('confirm modal render (B3a)', @TestConfirmModalRender);
   T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
+  T.Test('todo subview nav (B4)', @TestTodoSubviewNav);
 
   if not T.Run then
     Halt(1);

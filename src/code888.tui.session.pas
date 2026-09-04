@@ -188,6 +188,9 @@ type
     FCompletionDirPending: Boolean;      { 目录基已变，待桥注入 }
     FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
     FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
+    { B4 todo 子视图选中（纯交互态，不入 reducer；UpdateTodo 后钳制；
+      跨 turn 按原索引保持，锚 grok stable_id） }
+    FTodoSel: Integer;
     { B3a confirm 模态（doom-loop/工具确认的展示态；问询真源在桥，
       此处只存展示文本 + 开关；不入 reducer） }
     FConfirmOpen: Boolean;
@@ -324,6 +327,10 @@ type
     procedure CloseCompletion;
     procedure CompletionSelNext;
     procedure CompletionSelPrev;
+    { B4 todo 选中：相对移动（钳制不回绕）/ 绝对定位（越界钳制）/ 注入后钳制 }
+    procedure TodoSelMove(ADelta: Integer);
+    procedure TodoSelSet(AIdx: Integer);
+    procedure ClampTodoSel;
     procedure ApplyCompletionSelected;
     procedure RenderCompletion(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure BuildSlashList(out AMatched: TuiCommandMetaArray;
@@ -403,6 +410,7 @@ type
     procedure ToggleMermaidFold(const ASource: string);
     function ModalNodes: Integer;
     function ModalSel: Integer;
+    function TodoSel: Integer;   { B4 todo 选中下标（测试/渲染读） }
 
     { 外部注入只读元信息（右栏数据源；dispatch 无关的展示数据） }
     procedure UpdateStatus(const AInfo: TTuiStatusInfo);
@@ -1541,6 +1549,34 @@ end;
 procedure TuiSession.UpdateTodo(const ATodo: TTodoItemArray);
 begin
   FState.Todo := ATodo;
+  ClampTodoSel;   { B4：换新清单选中钳制（跨 turn 原索引保持） }
+end;
+
+{ B4 todo 选中钳制（空清单 → 0；越界 → 首/尾） }
+procedure TuiSession.ClampTodoSel;
+begin
+  if System.Length(FState.Todo) <= 0 then
+    FTodoSel := 0
+  else if FTodoSel < 0 then
+    FTodoSel := 0
+  else if FTodoSel > System.Length(FState.Todo) - 1 then
+    FTodoSel := System.Length(FState.Todo) - 1;
+end;
+
+procedure TuiSession.TodoSelMove(ADelta: Integer);
+begin
+  TodoSelSet(FTodoSel + ADelta);
+end;
+
+procedure TuiSession.TodoSelSet(AIdx: Integer);
+begin
+  FTodoSel := AIdx;
+  ClampTodoSel;
+end;
+
+function TuiSession.TodoSel: Integer;
+begin
+  Result := FTodoSel;
 end;
 
 { 刀 22: plan 投影注入（镜像权威；'' = 无计划） }
@@ -3070,6 +3106,21 @@ begin
           Exit(0);
         end;
     end;
+  end;
+  { B4 todo 子视图导航（S33 补全面板先例：特定面板上下文优先消费方向键）。
+    svTodo + 空 composer + 无修饰键：↑↓ 移动选中，Home/End 选首尾；
+    其余一律穿透（保打字/编辑器/全局滚动零回归）。纯状态，零 effect。 }
+  if (FState.Subview = svTodo) and (FState.Composer.Input.Text = '') and
+     (AEv.Modifiers = []) and
+     (AEv.Code in [kcUp, kcDown, kcHome, kcEnd]) then
+  begin
+    case AEv.Code of
+      kcUp: TodoSelMove(-1);
+      kcDown: TodoSelMove(1);
+      kcHome: TodoSelSet(0);
+      kcEnd: TodoSelSet(MaxInt);
+    end;
+    Exit(0);
   end;
   { S39：Alt+↑/↓ 根级树导航（用户消息根之间跳转；放补全面板之后——
     面板开时 ↑↓ 家族留给面板；editor/滚动分支之前——Alt 直达根导航，
@@ -4648,6 +4699,7 @@ var
   LRow: Integer;
   LText: string;
   LStyle: TStyle;
+  LOpen, LMore: Integer;
 begin
   LRow := ALayout.Subview.Top;
   if System.Length(FState.Todo) = 0 then
@@ -4658,10 +4710,36 @@ begin
     ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
     Exit;
   end;
+  { B4：全完成紧凑（一行审计位；锚 grok minimal 全完成隐藏，code888 留一行） }
+  LOpen := 0;
+  for LI := 0 to System.Length(FState.Todo) - 1 do
+    if (FState.Todo[LI].Status = 'pending') or
+       (FState.Todo[LI].Status = 'in_progress') then
+      Inc(LOpen);
+  if LOpen = 0 then
+  begin
+    LText := '✓ 全部完成（共' + IntToStr(System.Length(FState.Todo)) + '项）';
+    if System.Length(LText) > ALayout.Subview.Width then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
+    Exit;
+  end;
+  { 溢出：末行让位 +N more（锚 grok minimal MAX_TODO_ROWS 溢出提示） }
   for LI := 0 to System.Length(FState.Todo) - 1 do
   begin
     if LRow >= ALayout.Subview.Bottom then
       Break;
+    LMore := System.Length(FState.Todo) - LI;
+    if (LMore > 1) and (LRow = ALayout.Subview.Bottom - 1) then
+    begin
+      { 末行让位溢出提示 }
+      LText := '… +' + IntToStr(LMore) + ' more';
+      if System.Length(LText) > ALayout.Subview.Width then
+        LText := System.Copy(LText, 1, ALayout.Subview.Width);
+      ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
+        ThemeStyleDim(FTheme));
+      Break;
+    end;
     LStyle := TodoLineStyle(FState.Todo[LI].Status, FTheme);
     LText := TodoMark(FState.Todo[LI].Status) +
       TodoPriorityMark(FState.Todo[LI].Priority) + ' ' +
@@ -4669,6 +4747,9 @@ begin
     if System.Length(LText) > ALayout.Subview.Width then
       LText := System.Copy(LText, 1, ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, LStyle);
+    { B4：选中行 X 列画 ❯（该列本为空，内容零位移） }
+    if LI = FTodoSel then
+      ABuf.SetString(ALayout.Subview.X, LRow, '❯', ThemeStyleFocus(FTheme));
     Inc(LRow);
   end;
 end;
