@@ -44,6 +44,7 @@ implementation
 
 uses
   nextpas.core.collections.hashmap.swiss.str,
+  nextpas.core.exception,
   nextpas.core.git,
   nextpas.core.json,
   code888.version;
@@ -343,6 +344,8 @@ var
     except
       on E: ECore do
         Result := True;
+      on E: ENextPasError do
+        Result := True;
     end;
   end;
 begin
@@ -368,6 +371,8 @@ begin
       DiscardChangeSnapshot(AGit, ASrcDir, Snap);
     except
       on E: ECore do
+        ;
+      on E: ENextPasError do
         ;
     end;
     if SourceDirty then

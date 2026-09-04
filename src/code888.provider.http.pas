@@ -63,6 +63,7 @@ implementation
 uses
   code888.version,
   nextpas.core.errors,
+  nextpas.core.exception,
   nextpas.core.io.pipe,
   nextpas.core.sync,
   nextpas.core.time,
@@ -399,6 +400,7 @@ begin
           Args^.Bridge.FallbackCopy(Resp.Body);
         except
           on E: ECore do ;
+          on E: ENextPasError do ;
         end;
       end;
       { K74：RoundTrip 返回后响应头已定——捕获 Retry-After 解析值 }
@@ -407,6 +409,8 @@ begin
       Args^.Bridge.SetStatusIfAbsent(Integer(Resp.StatusCode));
     except
       on E: ECore do
+        Msg := 'http transport error: ' + E.Message;
+      on E: ENextPasError do
         Msg := 'http transport error: ' + E.Message;
     end;
     Resp := nil;
@@ -507,6 +511,13 @@ begin
     HttpResp := FCore.RoundTrip(HttpReq);
   except
     on E: ECore do
+    begin
+      Result.Status := 0;
+      Result.Body := 'http transport error: ' + E.Message;
+      Result.ContentType := 'text/plain';
+      Exit;
+    end;
+    on E: ENextPasError do
     begin
       Result.Status := 0;
       Result.Body := 'http transport error: ' + E.Message;

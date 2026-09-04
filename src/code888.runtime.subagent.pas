@@ -19,6 +19,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
@@ -333,6 +334,11 @@ begin
       end;
       { ECore 的其他子类：传播（视为内部错误） }
       on E: ECore do
+      begin
+        AErr := 'run_agent: internal: ' + E.Message;
+        Exit(False);
+      end;
+      on E: ENextPasError do
       begin
         AErr := 'run_agent: internal: ' + E.Message;
         Exit(False);

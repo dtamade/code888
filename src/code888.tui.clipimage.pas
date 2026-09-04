@@ -60,6 +60,8 @@ begin
   except
     on E: ECore do
       SetLength(Result, 0);   { 工具不存在/管道故障 → 尝试下一链 }
+    on E: ENextPasError do
+      SetLength(Result, 0);
   end;
 end;
 

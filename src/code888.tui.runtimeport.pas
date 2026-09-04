@@ -454,6 +454,11 @@ begin
         FWorkspaceState := 'unavailable';
         FWorkspaceError := E.Message;
       end;
+      on E: ENextPasError do
+      begin
+        FWorkspaceState := 'unavailable';
+        FWorkspaceError := E.Message;
+      end;
       on E: Exception do
       begin
         FWorkspaceState := 'unavailable';
@@ -537,6 +542,8 @@ begin
   except
     on E: ECore do
       ;                      { 坏文件/IO/权限/TOCTOU 失败 → 保持空（fail-soft） }
+    on E: ENextPasError do
+      ;
   end;
 end;
 
@@ -708,6 +715,8 @@ begin
   except
     on E: ECore do
       ;
+    on E: ENextPasError do
+      ;
   end;
 end;
 
@@ -875,6 +884,11 @@ begin
     LOk := LTrace <> '';
   except
     on E: ECore do
+    begin
+      LTrace := '';
+      LOk := False;
+    end;
+    on E: ENextPasError do
     begin
       LTrace := '';
       LOk := False;
@@ -1198,6 +1212,8 @@ begin
   except
     on E: ECore do
       ;                     { 失败静默；保持旧缓存 → 下 tick 重试 }
+    on E: ENextPasError do
+      ;
   end;
 end;
 

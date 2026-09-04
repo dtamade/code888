@@ -35,6 +35,7 @@ implementation
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.json.builder,
   code888.protocol,
   code888.session,
@@ -138,6 +139,7 @@ begin
     on E: ESessionNotFound do Exit;
     on E: ESessionError do Exit;
     on E: ECore do Exit;
+    on E: ENextPasError do Exit;
   end;
   try
     Total := 0;

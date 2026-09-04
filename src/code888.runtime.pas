@@ -1765,6 +1765,8 @@ begin
   except
     on E: ECore do
       Result := False;
+    on E: ENextPasError do
+      Result := False;
   end;
 end;
 
@@ -1938,6 +1940,12 @@ begin
           FRetryMgr.RetryDelayMs(E, Attempt + 1));
       end;
       on E: ECore do
+      begin
+        SetState(asFailed);
+        AppendFailEvent(E.Message);
+        raise;
+      end;
+      on E: ENextPasError do
       begin
         SetState(asFailed);
         AppendFailEvent(E.Message);

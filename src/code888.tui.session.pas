@@ -3193,6 +3193,8 @@ begin
   except
     on E: ECore do
       Exit;   { 目录/落盘故障 fail-soft：无占位符、无异常上抛 }
+    on E: ENextPasError do
+      Exit;
   end;
   { 序号 = composer 现有占位符数 + 1（同刀 57 路径粘贴语义） }
   LNext := System.Length(TuiExtractImagePlaceholders(EditorContent)) + 1;
