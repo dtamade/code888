@@ -1319,7 +1319,10 @@ var
   Spec: TToolSpec;
 begin
   AApproved := False;
-  if FindToolSpec(AToolName, Spec) and Spec.Capabilities.IsReadOnly then
+  { B3b：plan 提案 headless 放行（无外部副作用；TUI 走模态批准） }
+  if AToolName = TOOL_PLAN then
+    AApproved := True
+  else if FindToolSpec(AToolName, Spec) and Spec.Capabilities.IsReadOnly then
     AApproved := True;
   Result := True;
 end;

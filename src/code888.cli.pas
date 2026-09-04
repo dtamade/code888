@@ -1108,6 +1108,9 @@ begin
               单点组装：默认基线 + allow/deny + profile + 白名单键） }
             Rt.EnablePhase3Tools(
               BuildAnalyzePermissionContext(AllowCls, DenyCls, EffProfileParsed, Cfg));
+            { B3b：非交互 headless plan 自动批准（提案无外部副作用，保持直接
+              执行语义；其余需确认工具仍 fail-closed。TUI 走桥模态） }
+            Rt.SetConfirmCallback(@AutoApprovePlanCallback);
             { D-Deep7: 显式信任档位需确认意图（防误配放开权限）；
               直跑无交互确认渠道，先打警告；交互确认路径留 TUI/server 层 }
             if EffProfileParsed in [ppWorkspace, ppFullAccess] then

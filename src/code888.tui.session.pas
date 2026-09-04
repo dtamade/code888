@@ -5109,12 +5109,16 @@ begin
       end;
 end;
 
-{ 刀 22：最近 plan 工具调用 content（宽容解析；最后一次覆盖） }
+{ 刀 22：最近 plan 工具调用 content（宽容解析；最后一次覆盖）。
+  B3b：配对失败结果（拒绝/执行错）的提案不展示——回退到最近成功/在飞版本；
+  无配对（在飞待批）照常展示（用户要看全文才能批）。denied 记录留事件流。 }
 function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
 var
-  LM, LP: Integer;
+  LM, LP, LQ, LR: Integer;
   LDoc: IJsonDocument;
   LCV: TJsonValue;
+  LId: string;
+  LDenied, LFound: Boolean;
 begin
   Result := '';
   for LM := 0 to System.Length(ASnap.Messages) - 1 do
@@ -5122,6 +5126,29 @@ begin
       if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
          (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'plan') then
       begin
+        { 配对同 Id 的 tool_result（同消息后部 + 后续消息；S27 同构扫描） }
+        LId := ASnap.Messages[LM].Parts[LP].ToolUse.Id;
+        LDenied := False;
+        LFound := False;
+        for LQ := LM to System.Length(ASnap.Messages) - 1 do
+        begin
+          if LFound then
+            Break;
+          for LR := 0 to System.Length(ASnap.Messages[LQ].Parts) - 1 do
+          begin
+            if (LQ = LM) and (LR <= LP) then
+              Continue;
+            if (ASnap.Messages[LQ].Parts[LR].Kind = pkToolResult) and
+               (ASnap.Messages[LQ].Parts[LR].ToolResult.Id = LId) then
+            begin
+              LDenied := not ASnap.Messages[LQ].Parts[LR].ToolResult.Ok;
+              LFound := True;
+              Break;
+            end;
+          end;
+        end;
+        if LDenied then
+          Continue;
         if ASnap.Messages[LM].Parts[LP].ToolUse.Input = '' then
           Continue;
         TryJsonParse(ASnap.Messages[LM].Parts[LP].ToolUse.Input, LDoc);

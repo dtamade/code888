@@ -1127,7 +1127,7 @@ begin
   CheckTrue(Spec.Capabilities.NeedsConfirm, 'Exec needs confirm');
   CheckTrue(Spec.Capabilities.Streamable, 'Exec streamable');
 
-  { 刀 22: 验证 todo/plan spec——pcPure/seSessionMeta + 幂等免确认 }
+  { 刀 22: 验证 todo spec——pcPure/seSessionMeta + 幂等免确认（plan 见下，B3b 起 pcMeta） }
   CheckTrue(FindToolSpec(TOOL_TODO, Spec), 'find todo spec');
   CheckEqual(Ord(pcPure), Ord(Spec.Class_), 'todo spec class pcPure');
   CheckFalse(Spec.Capabilities.Parallel, 'todo not parallel');
@@ -1136,10 +1136,12 @@ begin
   CheckFalse(Spec.Capabilities.NeedsConfirm, 'todo no confirm');
 
   CheckTrue(FindToolSpec(TOOL_PLAN, Spec), 'find plan spec');
-  CheckEqual(Ord(pcPure), Ord(Spec.Class_), 'plan spec class pcPure');
+  { B3b：plan 提案走 policy 确认（pcMeta：默认档 NeedConfirm；静态
+    NeedsConfirm 保持 False，能力面不动） }
+  CheckEqual(Ord(pcMeta), Ord(Spec.Class_), 'plan spec class pcMeta');
   CheckFalse(Spec.Capabilities.Parallel, 'plan not parallel');
   CheckTrue(Spec.Capabilities.Idempotent, 'plan idempotent');
-  CheckFalse(Spec.Capabilities.NeedsConfirm, 'plan no confirm');
+  CheckFalse(Spec.Capabilities.NeedsConfirm, 'plan no static confirm');
 
   { 未注册工具 }
   CheckFalse(FindToolSpec('NoSuchTool', Spec), 'unknown spec not found');

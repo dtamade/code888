@@ -7247,6 +7247,129 @@ begin
   end;
 end;
 
+{ B3b：plan 提案确认三态（默认档 Trusted=False → 确认通道；无回调
+  needs-confirm 落盘；批准执行 ok；拒绝记 denied；headless 自动批准仅放 plan） }
+procedure TestRuntimePlanConfirm;
+var
+  D1, D2: TStreamDeltaArray;
+  D: TStreamDelta;
+
+  procedure BuildDeltas;
+  begin
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_plan1';
+    D.ToolName := TOOL_PLAN;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_plan1';
+    D.ToolInput := TOwnedJson('{"content":"step one"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'done';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+  end;
+
+  { 一轮 plan turn；AUseCallback=False=无回调；返回 plan 配对结果断言点 }
+  procedure RunCase(AUseCallback, AApprove: Boolean; out AConfirmN: Integer;
+    out ALastTool, AErrText: string; out AOkFound: Boolean);
+  var
+    Sess: TSession;
+    Rt: TRuntime;
+    Prov: TMultiTurnProvider;
+    ToolCtx: TToolContext;
+    PermCtx: TPermissionContext;
+    MI, PI: Integer;
+    M: TMessage;
+  begin
+    AConfirmN := 0;
+    ALastTool := '';
+    AErrText := '';
+    AOkFound := False;
+    ClearTools;
+    CheckTrue(RegisterPhase3Tools, 'register phase 3');
+    Sess := TSession.Create('m8-plan-confirm');
+    Rt := TRuntime.Create;
+    try
+      BuildDeltas;
+      Prov := TMultiTurnProvider.Create(D1, D2);
+      Rt.SetTools(ListToolSpecs);
+      Rt.BindSession(Sess, False);
+      Rt.SetProvider(Prov);
+      PermCtx := DefaultPermissionContext;   { Trusted=False 默认档 }
+      Rt.SetPermissionContext(PermCtx);
+      ToolCtx := Default(TToolContext);
+      Rt.SetToolContext(ToolCtx);
+      if AUseCallback then
+      begin
+        S32ConfirmCount := 0;
+        S32ConfirmResult := AApprove;
+        S32LastToolName := '';
+        Rt.SetConfirmCallback(@S32ConfirmHandler);
+      end;
+      Rt.RunTurnText('make a plan');
+      AConfirmN := S32ConfirmCount;
+      ALastTool := S32LastToolName;
+      for MI := 0 to Sess.MessageCount - 1 do
+      begin
+        M := Sess.GetMessage(MI);
+        for PI := 0 to High(M.Parts) do
+          if (M.Parts[PI].Kind = pkToolResult) and
+             (M.Parts[PI].ToolResult.Id = 'call_plan1') then
+          begin
+            AOkFound := M.Parts[PI].ToolResult.Ok;
+            AErrText := M.Parts[PI].ToolResult.Error;
+          end;
+      end;
+    finally
+      Rt.Free;
+      Sess.Free;
+      ClearTools;
+    end;
+  end;
+
+var
+  LConfirmN: Integer;
+  LLastTool, LErr: string;
+  LOk: Boolean;
+  LApproved: Boolean;
+begin
+  { 无回调 → needs-confirm 落盘，不问询 }
+  RunCase(False, False, LConfirmN, LLastTool, LErr, LOk);
+  CheckFalse(LOk, 'no callback: plan not executed');
+  CheckTrue(Pos('needs confirm: plan', LErr) > 0, 'needs-confirm recorded');
+  { 批准 → 执行 ok，经 plan 回调 }
+  RunCase(True, True, LConfirmN, LLastTool, LErr, LOk);
+  CheckEqual(1, LConfirmN, 'approve asked once');
+  CheckEqual('plan', LLastTool, 'asked tool is plan');
+  CheckTrue(LOk, 'approved plan executed');
+  { 拒绝 → denied 落盘 }
+  RunCase(True, False, LConfirmN, LLastTool, LErr, LOk);
+  CheckEqual(1, LConfirmN, 'deny asked once');
+  CheckFalse(LOk, 'denied plan not executed');
+  CheckTrue(Pos('user denied: plan', LErr) > 0, 'denied recorded');
+  { headless 自动批准：仅 plan 放行 }
+  CheckTrue(AutoApprovePlanCallback('plan', '', LApproved), 'auto answered');
+  CheckTrue(LApproved, 'plan auto approved');
+  CheckTrue(AutoApprovePlanCallback('Exec', '', LApproved), 'auto answered');
+  CheckFalse(LApproved, 'non-plan not auto approved');
+end;
+
 begin
   { seed via tick }
   T := TTestSuite.Create('code888.phase1');
@@ -7297,6 +7420,7 @@ begin
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
   T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
+  T.Test('runtime plan confirm (B3b)', @TestRuntimePlanConfirm);
   T.Test('K73 drain measures multi think windows', @TestK73DrainMultiThinkWindows);
   T.Test('K75 retry hint clamped', @TestK75RetryHintClamped);
   T.Test('K72 subagent break retries succeeds', @TestK72SubagentBreakRetriesSucceeds);

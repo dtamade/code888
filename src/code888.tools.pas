@@ -309,7 +309,9 @@ begin
   B.Key('content'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('content'); B.EndArray; B.EndObject;
   PlanCap := DefaultToolCapabilities; PlanCap.Parallel := False; PlanCap.IsReadOnly := False; PlanCap.Idempotent := True; PlanCap.NeedsConfirm := False;
-  if not AReg.RegisterCap(TOOL_PLAN, 'Submit the current implementation plan as a single text block (full replacement of the previous plan). The UI shows the latest plan while you work; call it again to revise.', TOwnedJson(B.ToString), pcPure, seSessionMeta, @code888.tools.meta.ToolPlan, PlanCap) then Result := False;
+  { B3b：plan 提案走 policy 确认（pcMeta：默认档 NeedConfirm → TUI 模态批准，
+    workspace/full-access 免问；静态 NeedsConfirm 不动，test_tools 静态断言延续） }
+  if not AReg.RegisterCap(TOOL_PLAN, 'Submit the current implementation plan as a single text block (full replacement of the previous plan). The UI shows the latest plan while you work; call it again to revise. Submitting asks the user for approval (y/n); a denied plan is recorded but not shown, revise and submit again.', TOwnedJson(B.ToString), pcMeta, seSessionMeta, @code888.tools.meta.ToolPlan, PlanCap) then Result := False;
 end;
 
 function RegisterPhase3Tools: Boolean;

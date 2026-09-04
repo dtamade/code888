@@ -1609,6 +1609,46 @@ begin
   CheckEqual('revised', TuiPlanFromSnapshot(Snap), 'latest plan wins');
 end;
 
+{ B3b：plan 派生配对过滤（拒绝/失败不展示，回退旧批准版；在飞无配对展示） }
+procedure TestPlanFromSnapshotDenied;
+var
+  Snap: TSessionSnapshot;
+begin
+  Snap := MakeSnap('plan');
+  System.SetLength(Snap.Messages, 1);
+  { 旧批准版（ok 配对） + 新拒绝版（denied 配对）→ 回退旧版 }
+  System.SetLength(Snap.Messages[0].Parts, 4);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-p1', 'plan',
+    '{"content":"old approved"}', tsPending);
+  Snap.Messages[0].Parts[1].Kind := pkToolResult;
+  Snap.Messages[0].Parts[1].ToolResult := MakeToolResultOkText('t-p1', 'ok');
+  Snap.Messages[0].Parts[2].Kind := pkToolUse;
+  Snap.Messages[0].Parts[2].ToolUse := MakeToolCall('t-p2', 'plan',
+    '{"content":"new denied"}', tsPending);
+  Snap.Messages[0].Parts[3].Kind := pkToolResult;
+  Snap.Messages[0].Parts[3].ToolResult :=
+    MakeToolResultError('t-p2', esAuthorizing, 'user denied: plan');
+  CheckEqual('old approved', TuiPlanFromSnapshot(Snap),
+    'denied plan falls back to approved');
+  { 仅拒绝版 → 空（事件流留痕，视图隐藏） }
+  System.SetLength(Snap.Messages[0].Parts, 2);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-p2', 'plan',
+    '{"content":"new denied"}', tsPending);
+  Snap.Messages[0].Parts[1].Kind := pkToolResult;
+  Snap.Messages[0].Parts[1].ToolResult :=
+    MakeToolResultError('t-p2', esAuthorizing, 'user denied: plan');
+  CheckEqual('', TuiPlanFromSnapshot(Snap), 'only denied -> empty');
+  { 在飞（无配对）→ 展示（用户要看全文才能批） }
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-p3', 'plan',
+    '{"content":"pending review"}', tsPending);
+  CheckEqual('pending review', TuiPlanFromSnapshot(Snap),
+    'in-flight plan shown');
+end;
+
 { S32 Subagents 投影：run_agent 调用配对 tool_result → running/done/failed；
   非 run_agent 工具不参与；名称取 prompt 首行 }
 procedure TestSubagentsFromSnapshot;
@@ -4961,6 +5001,7 @@ begin
   T.Test('todo explicit snapshot (k22)', @TestTodoExplicitSnapshot);
   T.Test('todo priority snapshot (b2)', @TestTodoPrioritySnapshot);
   T.Test('plan from snapshot (k22)', @TestPlanFromSnapshot);
+  T.Test('plan denied fallback (B3b)', @TestPlanFromSnapshotDenied);
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
   T.Test('mermaid affordance copy (K37)', @TestMermaidAffordanceCopy);

@@ -307,8 +307,7 @@ type
     procedure EnablePhase3Tools(const ACtx: TPermissionContext);
     { S10: 审批存储 + 确认回调 }
     procedure SetApprovalStore(const AStore: TApprovalStore);
-    procedure SetConfirmCallback(ACallback: TConfirmCallback);
-    function GetApprovalStore: TApprovalStore;
+    procedure SetConfirmCallback(ACallback: TConfirmCallback);    function GetApprovalStore: TApprovalStore;
     { D19：Turn 中 AppendEvent 真写盘；Home 临时目录可测 }
     procedure EnableSessionPersist(const AHome, AWorkspaceKey: string);
 
@@ -356,6 +355,11 @@ function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
   坏值 → ppReadOnly fail-closed，兜底在 permission.ParsePermissionProfile）。
   cli/TUI 装配共用同一提取点；cli 先行 schema 校验（坏值退出码 3）。 }
 function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
+{ B3b：headless plan 自动批准（提案无外部副作用；CLI -C / server 非交互路径
+  保持直接执行语义；其余工具 fail-closed False。供 cli/server 装配，
+  对照 grok 无客户端放行） }
+function AutoApprovePlanCallback(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
 
 { D29: config 值 → 档位（'bwrap'→sbmBwrap；空/未知 → sbmNone fail-closed 到最保守）。
   字符串字面量唯一入口——cli schema enum 与 ApplyConfig 均经此/反向函数，
@@ -1408,6 +1412,13 @@ end;
 procedure TRuntime.SetConfirmCallback(ACallback: TConfirmCallback);
 begin
   FConfirmCallback := ACallback;
+end;
+
+function AutoApprovePlanCallback(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+begin
+  AApproved := AToolName = TOOL_PLAN;
+  Result := True;
 end;
 
 function TRuntime.GetApprovalStore: TApprovalStore;

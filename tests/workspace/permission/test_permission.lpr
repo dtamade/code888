@@ -141,6 +141,25 @@ begin
   CheckTrue(Dec.NeedConfirm, 'Meta need_confirm');
 end;
 
+{ B3b：plan 提案走 policy 确认（pcMeta 行为级）：默认档问询，
+  Trusted（workspace/full-access）免问 }
+procedure TestDecidePlanConfirm;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('plan', pcMeta, '{"content":"x"}');
+  Dec := Decide(Spec, DefaultPermissionContext);
+  CheckTrue(Dec.Allowed, 'plan allowed by default');
+  CheckTrue(Dec.NeedConfirm, 'plan needs confirm when untrusted');
+  Ctx := DefaultPermissionContext;
+  Ctx.Trusted := True;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'plan allowed when trusted');
+  CheckFalse(Dec.NeedConfirm, 'plan skips confirm when trusted');
+end;
+
 procedure TestDecideUnknown;
 var
   Spec: TToolSpec;
@@ -1582,6 +1601,7 @@ begin
   T.Test('Decide Exec', @TestDecideExec);
   T.Test('Decide Net', @TestDecideNet);
   T.Test('Decide Meta', @TestDecideMeta);
+  T.Test('Decide plan confirm (B3b)', @TestDecidePlanConfirm);
   T.Test('Decide Unknown', @TestDecideUnknown);
   T.Test('Same class different name', @TestSameClassDifferentName);
   T.Test('Exec allowlist hit', @TestExecAllowlistHit);
