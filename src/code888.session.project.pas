@@ -40,6 +40,7 @@ type
   end;
 
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
+function IsIndependentGitfileDir(const ARoot: string): Boolean;
 
 implementation
 
@@ -83,6 +84,26 @@ begin
     Result := GD;
 end;
 
+{ 非 worktree gitfile 目录（submodule 等）：自成项目身份，不并入目标仓。
+  worktree 形态由 WorktreeIdentityRoot 归一，此处仅判"独立"。 }
+function IsIndependentGitfileDir(const ARoot: string): Boolean;
+var
+  GitFile, S: string;
+begin
+  Result := False;
+  GitFile := PathJoin2(ARoot, '.git');
+  if not IsFile(GitFile) then
+    Exit;
+  if WorktreeIdentityRoot(GitFile) <> '' then
+    Exit;
+  S := Trim(ReadFileText(GitFile));
+  if Copy(S, 1, 7) <> 'gitdir:' then
+    Exit;
+  if Trim(Copy(S, 8)) = '' then
+    Exit;
+  Result := True;
+end;
+
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
 var
   RepoRoot, IdentRoot: string;
@@ -97,7 +118,10 @@ begin
   begin
     IdentRoot := WorktreeIdentityRoot(PathJoin2(RepoRoot, '.git'));
     if IdentRoot = '' then
-      IdentRoot := RepoRoot;
+      if IsIndependentGitfileDir(ARoot) then
+        IdentRoot := ARoot
+      else
+        IdentRoot := RepoRoot;
     Result.IdentityRoot := IdentRoot;
     Result.ProjectKey := EncodeWorkspaceKey(IdentRoot);
   end;

@@ -2029,6 +2029,53 @@ begin
   end;
 end;
 
+{ B1 真 submodule 独立键：有效 modules/ gitdir + gitfile → 自成项目，
+  不并入主仓（K95 设计意图兑现；对照见 session CONTRACT） }
+procedure TestK95RealSubmoduleIndependent;
+var
+  Home, MainDir, SubGitDir, SubM: string;
+  Mgr: IGitManager;
+  R: TProjectResolution;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k95sub-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
+  MainDir := PathJoin2(Home, 'main');
+  MkdirAll(MainDir, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    CheckTrue(Mgr.InitRepository(MainDir, False) <> nil, 'main repo');
+    { 真 submodule 布局：独立 gitdir（bare）+ 工作区 gitfile 指向它 }
+    SubGitDir := PathJoin2(MainDir, '.git');
+    SubGitDir := PathJoin2(SubGitDir, 'modules');
+    SubGitDir := PathJoin2(SubGitDir, 'sub');
+    MkdirAll(SubGitDir, PermDirDefault);
+    CheckTrue(Mgr.InitRepository(SubGitDir, True) <> nil, 'sub gitdir');
+    SubM := PathJoin2(Home, 'subm');
+    MkdirAll(SubM, PermDirDefault);
+    WriteFileText(PathJoin2(SubM, '.git'), 'gitdir: ' + SubGitDir + #10);
+    R := ResolveProjectKeys(Mgr, SubM);
+    CheckEqual(EncodeWorkspaceKey(SubM), R.ProjectKey,
+      'real submodule keeps independent key');
+    CheckEqual(SubM, R.IdentityRoot,
+      'real submodule identity is itself');
+    CheckEqual(EncodeWorkspaceKey(SubM), R.DirectoryKey,
+      'directory key stays physical');
+    { 主仓不受扰 }
+    R := ResolveProjectKeys(Mgr, MainDir);
+    CheckEqual(EncodeWorkspaceKey(MainDir), R.ProjectKey,
+      'main repo key unchanged by submodule');
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { K99：move+随迁编排端到端（域层）——主仓 dirty → 迁 linked worktree：
   桶迁移 + 变更落位 + 源恢复三合一 }
 procedure TestK99MoveWithChanges;
@@ -2372,6 +2419,7 @@ begin
   T.Test('K91 meta project id backfill', @TestK91MetaProjectIdBackfill);
   T.Test('K92 move session domain', @TestK92MoveSessionDomain);
   T.Test('K95 worktree common-dir identity', @TestK95WorktreeCommonDir);
+  T.Test('B1 real submodule independent key', @TestK95RealSubmoduleIndependent);
   T.Test('K98 capture and apply', @TestK98CaptureAndApply);
   T.Test('K98 guards and discard', @TestK98GuardsDiscard);
   T.Test('K99 move with changes', @TestK99MoveWithChanges);

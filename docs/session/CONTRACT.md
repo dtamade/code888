@@ -39,11 +39,17 @@ end;
 type ProjectResolution = record   // K90：多根模型两级身份（docs/plans/multi-root-migration.md）
   projectKey   : string           // git 仓身份键（''=全局桶——非 git 目录）
   directoryKey : string           // 物理根键（=EncodeWorkspaceKey 语义，恒有值）
+  identityRoot : string           // K95：项目身份根物理路径（worktree 归一主仓；''=未命中）
 end;
 
 function ResolveProjectKeys(AMgr: IGitManager; ARoot: Path): ProjectResolution;
 // K90：ARoot 起 git 发现命中仓根 → projectKey=Encode(仓根)；
 // 未命中/空根/AMgr=nil → 全局桶。AMgr 注入式。
+// K95：linked worktree 经 common-dir 归一到主仓根（identityRoot）。
+// B1 真 submodule 独立键：ARoot/.git 为非 worktrees gitfile（含 modules/ 有效目标）
+// → 不并入目标仓，自成项目（projectKey/identityRoot 取 ARoot 自身；悬空 gitfile
+// 仍按 K90 回全局桶）。对照（§0.3）：opencode 主锚（project=git 仓粒度）；
+// codex 无身份归一概念；grok-build 无键控证据——见 ROADMAP §8 K95/K98。
 
 type ProjectRegistry = class       // K91：目录登记表（构建后只读=线程安全）
   constructor Create(AMgr: IGitManager; ARoots: array of string)
