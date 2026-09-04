@@ -3,6 +3,7 @@ program test_loop;
 
 uses
   nextpas.core.thread.init,
+  nextpas.core.thread,
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.path,
@@ -878,6 +879,137 @@ begin
   end;
 end;
 
+{ B3a：confirm 通道探针（池线程阻塞 AskConfirm → 主线程应答解决） }
+type
+  PConfirmProbe = ^TConfirmProbe;
+  TConfirmProbe = record
+    Br: TRuntimeBridge;
+    Approved: Boolean;
+    Answered: Boolean;
+  end;
+
+procedure ConfirmProbeProc(AData: Pointer);
+var
+  P: PConfirmProbe;
+begin
+  P := PConfirmProbe(AData);
+  P^.Answered := P^.Br.AskConfirm('__doom_loop__', 'doom loop detected',
+    P^.Approved);
+end;
+
+procedure WaitProbe(const P: PConfirmProbe);
+var
+  I: Integer;
+begin
+  I := 0;
+  while (I < 5000) and not P^.Answered do
+  begin
+    TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    Inc(I);
+  end;
+end;
+
+procedure WaitPending(const Br: TRuntimeBridge);
+var
+  I: Integer;
+  ATool, AReason: string;
+begin
+  I := 0;
+  while (I < 5000) and not Br.PollConfirm(ATool, AReason) do
+  begin
+    TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    Inc(I);
+  end;
+end;
+
+{ B3a：confirm 批准路径——初始无待决；阻塞问询经 AnswerConfirm(True) 解决 }
+procedure TestConfirmApprove;
+var
+  Br: TRuntimeBridge;
+  ATool, AReason: string;
+  Pool: IThreadPool;
+  P: PConfirmProbe;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge-confirm');
+  try
+    CheckFalse(Br.PollConfirm(ATool, AReason), 'no pending initially');
+    Br.AnswerConfirm(True);
+    CheckFalse(Br.PollConfirm(ATool, AReason), 'answer without pending no-op');
+    Pool := ThreadPool(1);
+    New(P);
+    P^.Br := Br;
+    P^.Approved := False;
+    P^.Answered := False;
+    Pool.SubmitDirect(P, @ConfirmProbeProc);
+    WaitPending(Br);
+    CheckTrue(Br.PollConfirm(ATool, AReason), 'pending while worker blocked');
+    CheckEqual('__doom_loop__', ATool, 'tool carried');
+    CheckEqual('doom loop detected', AReason, 'reason carried');
+    Br.AnswerConfirm(True);
+    WaitProbe(P);
+    CheckTrue(P^.Answered, 'worker woken');
+    CheckTrue(P^.Approved, 'approved carried to worker');
+    CheckFalse(Br.PollConfirm(ATool, AReason), 'pending resolved');
+    Dispose(P);
+  finally
+    Br.Free;
+  end;
+end;
+
+{ B3a：CancelRun 解决待决（拒绝）——worker 按拒绝收尾，不卡池 }
+procedure TestConfirmCancelDenies;
+var
+  Br: TRuntimeBridge;
+  ATool, AReason: string;
+  Pool: IThreadPool;
+  P: PConfirmProbe;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge-confirm-cancel');
+  try
+    Pool := ThreadPool(1);
+    New(P);
+    P^.Br := Br;
+    P^.Approved := True;
+    P^.Answered := False;
+    Pool.SubmitDirect(P, @ConfirmProbeProc);
+    WaitPending(Br);
+    CheckTrue(Br.PollConfirm(ATool, AReason), 'pending while worker blocked');
+    Br.CancelRun;
+    WaitProbe(P);
+    CheckTrue(P^.Answered, 'worker woken by cancel');
+    CheckFalse(P^.Approved, 'cancel denies pending');
+    CheckFalse(Br.PollConfirm(ATool, AReason), 'pending resolved by cancel');
+    Dispose(P);
+  finally
+    Br.Free;
+  end;
+end;
+
+{ B3a：Fake 端口 confirm（无待决 → 待决 → 应答解决 + 调用记录） }
+procedure TestFakeConfirm;
+var
+  F: TFakeRuntimePort;
+  ATool, AReason: string;
+begin
+  F := TFakeRuntimePort.Create;
+  try
+    CheckFalse(F.PollConfirm(ATool, AReason), 'fake no pending initially');
+    F.FakeConfirmPending := True;
+    F.FakeConfirmTool := 'bash';
+    F.FakeConfirmReason := 'needs confirm';
+    CheckTrue(F.PollConfirm(ATool, AReason), 'fake pending');
+    CheckEqual('bash', ATool, 'fake tool');
+    CheckEqual('needs confirm', AReason, 'fake reason');
+    F.AnswerConfirm(False);
+    CheckEqual(Int64(1), Int64(System.Length(F.AnswerCalls)),
+      'answer recorded');
+    CheckFalse(F.AnswerCalls[0], 'deny recorded');
+    CheckFalse(F.PollConfirm(ATool, AReason), 'fake resolved after answer');
+  finally
+    F.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -902,6 +1034,9 @@ begin
   T.Test('fold persist bridge (S41)', @TestFoldPersist);
   T.Test('fold persist fail-soft (S41)', @TestFoldPersistFailSoft);
   T.Test('profile override all-chain (M7xD19 knife-8)', @TestProfileOverride);
+  T.Test('confirm approve channel (B3a)', @TestConfirmApprove);
+  T.Test('confirm cancel denies (B3a)', @TestConfirmCancelDenies);
+  T.Test('fake confirm port (B3a)', @TestFakeConfirm);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

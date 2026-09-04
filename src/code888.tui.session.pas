@@ -188,6 +188,11 @@ type
     FCompletionDirPending: Boolean;      { 目录基已变，待桥注入 }
     FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
     FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
+    { B3a confirm 模态（doom-loop/工具确认的展示态；问询真源在桥，
+      此处只存展示文本 + 开关；不入 reducer） }
+    FConfirmOpen: Boolean;
+    FConfirmTool: string;
+    FConfirmReason: string;
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FClipboardTmux: Boolean;   { 刀 53：tmux DCS 信封开关——ApplyClipboard 镜像
                               core Detect.TmuxPassthrough（TMUX 环境变量） }
@@ -270,6 +275,10 @@ type
       fd1 / cmExternal 管道工具）。五个复制路径（选区/模态拷贝/导出/mermaid
       源码/节点标签）全部收敛此处（单一 TClipboard 构造点）。 }
     procedure CopyToClipboard(const AText: string);
+    { B3a：confirm 应答 effect 发射（关本地模态 + 填 efAnswerConfirm；
+      AEffects 空 = 0 个 effect） }
+    function EmitConfirmAnswer(AApproved: Boolean;
+      out AEffects: array of TTuiEffect): Integer;
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
       ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
       未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink；刀 47：再查
@@ -456,6 +465,12 @@ type
     function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
     procedure RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
+    { B3a confirm 模态：loop 经桥 PollConfirm 注入待决问询（开模态/换文本） }
+    procedure SetConfirmPending(const ATool, AReason: string);
+    function ConfirmOpen: Boolean;
+    function ConfirmTool: string;
+    function ConfirmReason: string;
+    procedure RenderConfirmBox(ABuf: TBuffer; const ALayout: TTuiLayout);
     { S24 会话 picker：注入列表并打开（loop 经 efListSessions → 桥.ListRecent）。
       刀 62：ANow = 分组基准时刻（'' = 实现内现取 core time） }
     procedure SetRecentPicker(const AMetas: TSessionMetaArray;
@@ -2473,8 +2488,9 @@ begin
     Exit;
   LRow := FModel.BlockStartRow(
     FTree.Nodes[FTree.RootIndex[LTarget]].BlockFirst);
-  ApplyAction(taScrollToRow, LRow, '', AEffects);
-  Result := 1;
+  { B3a 附带：如实返回出队数（taScrollToRow 纯状态零 effect；此前硬编码 1
+    致 loop 消费未填充 Fx——Alt+↑ 真机 EAccessViolation，门禁侥幸放行） }
+  Result := ApplyAction(taScrollToRow, LRow, '', AEffects);
 end;
 
 { 块 → 拼接其所有逻辑行（行间 #10） }
@@ -2745,6 +2761,27 @@ var
   LMap: TTuiInputMap;
   LSel: string;
 begin
+  { B3a confirm 模态：worker 阻塞待应答。y/Y/Enter 批准，n/N/Esc 拒绝；
+    其余键忽略；Ctrl 组合穿透下方原有键路（Ctrl+C → taCancel → 桥
+    deny 待决 + 中断 turn，不在此吞键） }
+  if FConfirmOpen and not (kmCtrl in AEv.Modifiers) then
+  begin
+    case AEv.Code of
+      kcChar:
+        if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
+          Exit(EmitConfirmAnswer(True, AEffects))
+        else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
+          Exit(EmitConfirmAnswer(False, AEffects))
+        else
+          Exit(0);
+      kcEnter:
+        Exit(EmitConfirmAnswer(True, AEffects));
+      kcEsc:
+        Exit(EmitConfirmAnswer(False, AEffects));
+    else
+      Exit(0);
+    end;
+  end;
   { S22 对话模态：↑↓ 选动作 / Enter 执行选中 / Esc 关闭（其余键忽略） }
   if FState.Modal.Root <> '' then
   begin
@@ -2887,7 +2924,7 @@ begin
       kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
         FRenameEditor.HandleKey(AEv);
     end;
-    Exit(1);
+    Exit(0);   { B3a 附带：纯编辑器/子模态状态，零 effect（此前谎报 1） }
   end;
   { K93：迁移子模态键路——与重命名同构（Esc 取消 / Enter 提交 / 其余全交
     编辑器）；模态互斥由键路顺序保证（rename 块先行吞键） }
@@ -2910,12 +2947,16 @@ begin
       kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
         FRenameEditor.HandleKey(AEv);
     end;
-    Exit(1);
+    Exit(0);   { B3a 附带：同上，零 effect }
   end;
   { S24 会话 picker：↑↓ 选会话 / Home/End 跳首尾（K62）/ Ctrl+D 两段式删除
     （K62，锚 opencode press-again-to-confirm）/ Enter 恢复选中 / Esc 关闭 }
   if FState.Recent.Open then
   begin
+    { B3a 附带：先置零——backspace/过滤字符/无效 Enter/ Home/End 只改纯状态，
+      零 effect；此前这些路径不置 Result（Home/End 谎报 1），loop 按未定义
+      计数消费 Fx（与 S39 NavigateRoot 同类崩溃机制） }
+    Result := 0;
     case AEv.Code of
       kcUp:
         begin
@@ -2937,15 +2978,13 @@ begin
         begin
           FDeleteArmSel := -1;
           FState.Recent.Sel := 0;
-          FRecentScrollTop := 0;   { Home 绝对回顶 }
-          Result := 1;
+          FRecentScrollTop := 0;   { Home 绝对回顶；纯状态，零 effect }
         end;
       kcEnd:
         begin
           FDeleteArmSel := -1;
           FState.Recent.Sel := System.Length(FRecentFiltered) - 1;
-          PickerEnsureVisible;
-          Result := 1;
+          PickerEnsureVisible;   { 纯状态，零 effect }
         end;
       kcEnter:
         if (FState.Recent.Sel >= 0) and
@@ -3282,17 +3321,33 @@ begin
     taModalAction:
       begin
         { S22 模态动作：拷贝/导出 = IO 载荷；S39 定位失败 = 关模态+跳转；
-          折叠/关闭交 dispatch 纯状态 }
+          折叠/关闭交 dispatch 纯状态。
+          B3a 附带：全分支出队计数如实（此前 Copy/Export/Search/Diff/
+          JumpFail 不置 Result，调用方面对未定义计数值；dispatch 层对
+          Copy/Export 早有 Exit(0) 约定，此处对齐） }
         case AArg of
-          kModalActCopy: ModalCopy;
-          kModalActExport: ModalExport;
-          kModalActSearch: TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
-          kModalActJumpFail: ModalJumpToFail(AEffects);
+          kModalActCopy:
+            begin
+              ModalCopy;
+              Result := 0;
+            end;
+          kModalActExport:
+            begin
+              ModalExport;
+              Result := 0;
+            end;
+          kModalActSearch:
+            Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+          kModalActJumpFail:
+            begin
+              ModalJumpToFail(AEffects);
+              Result := 0;
+            end;
           kModalActDiff:
             begin
               { S44：开对比子模态并重建候选（dispatch 清搜索态；候选重建是
                  ModalDiffSel 唯一真源——reducer 只设兜底 0） }
-              TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+              Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
               RebuildDiffCandidates;
             end;
         else
@@ -3873,6 +3928,92 @@ end;
 
 { 窄/短档 slash 覆盖层：scrollback 底部自顶向下写
   （filter 行 → 组头/命令 → 提示行），超高截断 }
+{ B3a confirm 模态盒（worker 阻塞待应答；y/Y/Enter 批准，n/N/Esc 拒绝）。
+  居中覆盖层，画在最顶（Render 末尾）；标题 Focus 样式，正文 Dim；
+  '__doom_loop__' 展示为 'doom-loop'（协议值不变）。 }
+procedure TuiSession.RenderConfirmBox(ABuf: TBuffer; const ALayout: TTuiLayout);
+const
+  kMaxW = 56;
+var
+  LBoxW, LBoxH, LX, LY, LRow: Integer;
+  LTitle, LReason, LTool: string;
+begin
+  if not FConfirmOpen then
+    Exit;
+  LBoxW := ALayout.Scrollback.Width;
+  if LBoxW > kMaxW then
+    LBoxW := kMaxW;
+  if LBoxW < 20 then
+    LBoxW := 20;
+  LX := ALayout.Scrollback.X + (ALayout.Scrollback.Width - LBoxW) div 2;
+  if LX < ALayout.Scrollback.X then
+    LX := ALayout.Scrollback.X;
+  LBoxH := 5;
+  LY := ALayout.Scrollback.Y +
+    (ALayout.Scrollback.Height - LBoxH) div 2;
+  if LY < ALayout.Scrollback.Y then
+    LY := ALayout.Scrollback.Y;
+  LTool := FConfirmTool;
+  if LTool = '__doom_loop__' then
+    LTool := 'doom-loop';
+  LTitle := ' 确认 · ' + LTool;
+  if System.Length(LTitle) > LBoxW - 2 then
+    LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+  LReason := FConfirmReason;
+  if System.Length(LReason) > LBoxW - 2 then
+    LReason := System.Copy(LReason, 1, LBoxW - 2);
+  LRow := LY;
+  ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, LReason,
+    StyleFgBg(FTheme.Dim, FTheme.Surface));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, ' [y] 批准   [n] 拒绝 ',
+    ThemeStyleFocus(FTheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, ' Enter=批准  Esc=拒绝 ',
+    StyleFgBg(FTheme.Dim, FTheme.Surface));
+end;
+
+procedure TuiSession.SetConfirmPending(const ATool, AReason: string);
+begin
+  FConfirmOpen := True;
+  FConfirmTool := ATool;
+  FConfirmReason := AReason;
+end;
+
+function TuiSession.ConfirmOpen: Boolean;
+begin
+  Result := FConfirmOpen;
+end;
+
+function TuiSession.ConfirmTool: string;
+begin
+  Result := FConfirmTool;
+end;
+
+function TuiSession.ConfirmReason: string;
+begin
+  Result := FConfirmReason;
+end;
+
+function TuiSession.EmitConfirmAnswer(AApproved: Boolean;
+  out AEffects: array of TTuiEffect): Integer;
+begin
+  FConfirmOpen := False;
+  Result := 0;
+  if System.Length(AEffects) = 0 then
+    Exit;
+  AEffects[0].Kind := efAnswerConfirm;
+  if AApproved then
+    AEffects[0].Payload := 'approve'
+  else
+    AEffects[0].Payload := 'deny';
+  Result := 1;
+end;
+
 { S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
 procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -4696,6 +4837,8 @@ begin
   else
     RenderSlashMenu(ABuf, L);
   RenderSubview(ABuf, L);
+  if FConfirmOpen then
+    RenderConfirmBox(ABuf, L);
 end;
 
 function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;

@@ -103,6 +103,14 @@ type
     { S41 折叠持久化：当前绑定会话的折叠 Id 缓存（NewBound 读一次 +
       保存后同步；loop 经 TakeFoldIds 拉取、经 SaveUiFoldState 写回） }
     FUiFoldIds: TuiFoldIdArray;
+    { B3a confirm 通道（doom-loop/工具确认）：turn 线程阻塞事件 + 待决问询
+      （主循环 PollConfirm 开模态应答；应答/取消/退出/销毁/换绑任一解决） }
+    FConfirmEvent: IEvent;
+    FConfirmPending: Boolean;
+    FConfirmAnswered: Boolean;
+    FConfirmApproved: Boolean;
+    FConfirmTool: string;
+    FConfirmReason: string;
     { K93：多根项目注册表（launch 装配一次；构建后只读=无锁安全；
       nil=未装配 → move fail-closed False） }
     FRegistry: TProjectRegistry;
@@ -110,8 +118,9 @@ type
     procedure NewBound(const ASessionId: string);
     procedure LoadUiFoldCache;
     procedure SetMirror;
-    procedure RunTurnAsync(const AText: string);
-    procedure FinishTurn;
+    { B3a：解决待决 confirm（应答/取消/退出/销毁/换绑共用；无待决 no-op） }
+    procedure ResolvePendingConfirm(AApproved: Boolean);
+    procedure RunTurnAsync(const AText: string);    procedure FinishTurn;
     procedure RunOptimizeOnce(const AText: string);
     procedure SetOptimizeDone(const AOut: string; AOk: Boolean);
   public
@@ -142,6 +151,13 @@ type
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
     { S33b：优化结果轮询（UI 线程；有结果 → 换出并标已读） }
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
+    { B3a：confirm 问询轮询（UI 线程；True = worker 阻塞待应答） }
+    function PollConfirm(out ATool, AReason: string): Boolean;
+    { B3a：confirm 应答（UI 线程；唤醒 worker；无待决 no-op） }
+    procedure AnswerConfirm(AApproved: Boolean);
+    { B3a：confirm 阻塞问询（turn 线程经 BridgeConfirmProc；True = 已应答） }
+    function AskConfirm(const AToolName, AReason: string;
+      out AApproved: Boolean): Boolean;
     { S24 会话 picker 数据：当前根下最近会话（只读磁盘；锁内短操作） }
     function ListRecent: TSessionMetaArray;
     { K62 picker 两段式删除出口：绑定中会话与 busy 拒绝；
@@ -267,6 +283,17 @@ begin
     GBridge.SetMirror;
 end;
 
+{ B3a confirm 回调（TRuntime 要求全局过程，不能是方法；threadvar 取桥，
+  与 BridgeDelta 同模式）。nil 桥 → fail-closed 未应答（调用方按拒绝收尾） }
+function BridgeConfirmProc(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+begin
+  AApproved := False;
+  Result := False;
+  if GBridge <> nil then
+    Result := GBridge.AskConfirm(AToolName, AReason, AApproved);
+end;
+
 procedure TurnTaskProc(AData: Pointer);
 var
   Args: PTurnArgs;
@@ -311,11 +338,13 @@ begin
   FProfileOverride := AProfileOverride;
   FLock := Mutex;
   FPool := ThreadPool(1);
+  FConfirmEvent := Event(True);   { B3a：manual-reset（NewBound 前备好） }
   NewBound('');
 end;
 
 destructor TRuntimeBridge.Destroy;
 begin
+  ResolvePendingConfirm(False);   { B3a：先放行阻塞的 confirm，池任务可收尾 }
   if FRuntime <> nil then
   begin
     FRuntime.RequestCancel;   { 打断在飞 turn，随后等任务收尾 }
@@ -345,6 +374,7 @@ begin
   LOldRuntime := FRuntime;
   FSession := nil;
   FRuntime := nil;
+  ResolvePendingConfirm(False);   { B3a：换绑无在飞 turn，残留待决一律拒绝 }
   FWorkspaceState := '';
   FWorkspaceActive := '';
   FWorkspaceNote := '';
@@ -487,6 +517,7 @@ begin
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
   FRuntime.SetRetryNoteCallback(@BridgeRetryNote);
+  FRuntime.SetConfirmCallback(@BridgeConfirmProc);   { B3a：doom-loop/工具确认进模态 }
   SetMirror;
   LoadUiFoldCache;
 end;
@@ -764,6 +795,7 @@ end;
 
 procedure TRuntimeBridge.CancelRun;
 begin
+  ResolvePendingConfirm(False);   { B3a：先放行阻塞的 confirm（按拒绝收尾） }
   if FRuntime <> nil then
     FRuntime.RequestCancel;
 end;
@@ -923,6 +955,73 @@ begin
   Result := True;
 end;
 
+{ B3a：解决待决 confirm（应答/取消/退出/销毁/换绑共用；无待决 no-op） }
+procedure TRuntimeBridge.ResolvePendingConfirm(AApproved: Boolean);
+var
+  G: ILockGuard;
+begin
+  G := FLock.Lock;
+  if not FConfirmPending then
+    Exit;
+  FConfirmPending := False;
+  FConfirmAnswered := True;
+  FConfirmApproved := AApproved;
+  if FConfirmEvent <> nil then
+    FConfirmEvent.SetEvent;
+end;
+
+{ B3a：confirm 阻塞问询（turn 线程）。True = 主循环已应答；
+  False = fail-closed 未应答（重入/未装配；调用方按拒绝收尾）。
+  等待时不持 FLock（主循环应答需拿锁）；manual-reset 事件只由解决路径置位。
+  二元取舍：codex 三档 approve/edit/deny、grok 全键盘三键超出既有
+  TConfirmCallback 二元契约，取 y/n 二元（opencode 二元同构）。 }
+function TRuntimeBridge.AskConfirm(const AToolName, AReason: string;
+  out AApproved: Boolean): Boolean;
+var
+  G: ILockGuard;
+begin
+  AApproved := False;
+  Result := False;
+  G := FLock.Lock;
+  if (FConfirmEvent = nil) or FConfirmPending then
+    Exit;
+  FConfirmPending := True;
+  FConfirmAnswered := False;
+  FConfirmApproved := False;
+  FConfirmTool := AToolName;
+  FConfirmReason := AReason;
+  FConfirmEvent.Reset;
+  G := nil;
+  while True do
+  begin
+    FConfirmEvent.Wait;
+    G := FLock.Lock;
+    if FConfirmAnswered then
+    begin
+      AApproved := FConfirmApproved;
+      G := nil;
+      Result := True;
+      Exit;
+    end;
+    G := nil;
+  end;
+end;
+
+function TRuntimeBridge.PollConfirm(out ATool, AReason: string): Boolean;
+var
+  G: ILockGuard;
+begin
+  G := FLock.Lock;
+  Result := FConfirmPending;
+  ATool := FConfirmTool;
+  AReason := FConfirmReason;
+end;
+
+procedure TRuntimeBridge.AnswerConfirm(AApproved: Boolean);
+begin
+  ResolvePendingConfirm(AApproved);
+end;
+
 procedure TRuntimeBridge.RequestStatus;
 begin
   SetMirror;                  { 兜底刷新；turn 中镜像已持续更新 }
@@ -932,6 +1031,7 @@ procedure TRuntimeBridge.Quit;
 var
   G: ILockGuard;
 begin
+  ResolvePendingConfirm(False);   { B3a：退出先放行阻塞的 confirm }
   G := FLock.Lock;
   FQuit := True;
 end;

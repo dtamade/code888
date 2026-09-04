@@ -4750,6 +4750,155 @@ begin
   B.Free;
 end;
 
+{ B3a 门测：confirm 模态键位（y/Y/Enter 批准，n/N/Esc 拒绝，无关键忽略，
+  Ctrl 组合穿透与无模态同路） }
+procedure TestConfirmModalKeys;
+var
+  Sess, Ref: TuiSession;
+  Fx, FxRef: array[0..3] of TTuiEffect;
+  N, NRef, I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  CheckFalse(Sess.ConfirmOpen, 'confirm closed initially');
+  Sess.SetConfirmPending('__doom_loop__', 'doom loop detected: repeated tool bash');
+  CheckTrue(Sess.ConfirmOpen, 'confirm open after pending');
+  CheckEqual('__doom_loop__', Sess.ConfirmTool, 'tool kept as protocol value');
+  CheckEqual('doom loop detected: repeated tool bash', Sess.ConfirmReason,
+    'reason kept');
+  { 无关键忽略 }
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('q'), []).Key, Fx);
+  CheckEqual(0, N, 'unrelated key ignored');
+  CheckTrue(Sess.ConfirmOpen, 'still open after unrelated key');
+  { Ctrl+C 穿透：与无模态同路（同返回数 + 同 effect 种），模态不消费 }
+  Ref := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Ref.SetSnapshot(MakeSnap('hello tui'));
+  NRef := Ref.ApplyEvent(KeyCharEvent(Ord('c'), [kmCtrl]).Key, FxRef);
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('c'), [kmCtrl]).Key, Fx);
+  CheckEqual(NRef, N, 'ctrl+c same count with/without modal');
+  for I := 0 to N - 1 do
+    CheckTrue(Fx[I].Kind = FxRef[I].Kind, 'ctrl+c same effect kind');
+  CheckTrue(Sess.ConfirmOpen, 'still open after ctrl+c');
+  Ref.Free;
+  { Y 批准（大写） }
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('Y'), []).Key, Fx);
+  CheckEqual(1, N, 'Y answers');
+  CheckTrue(Fx[0].Kind = efAnswerConfirm, 'effect is answer-confirm');
+  CheckEqual('approve', Fx[0].Payload, 'Y approves');
+  CheckFalse(Sess.ConfirmOpen, 'closed after answer');
+  { n 拒绝 }
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+  CheckEqual(1, N, 'n answers');
+  CheckEqual('deny', Fx[0].Payload, 'n denies');
+  { Enter 批准 }
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'enter answers');
+  CheckEqual('approve', Fx[0].Payload, 'enter approves');
+  { Esc 拒绝 }
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(1, N, 'esc answers');
+  CheckEqual('deny', Fx[0].Payload, 'esc denies');
+  Sess.Free;
+end;
+
+{ B3a 门测：confirm 渲染盒（tool 哨兵展示/reason/批准拒绝键） }
+procedure TestConfirmModalRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LJoined: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.SetConfirmPending('__doom_loop__', 'doom loop detected: repeated tool bash');
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('doom-loop', LJoined) > 0, 'sentinel shown as doom-loop');
+  CheckTrue(Pos('doom loop detected', LJoined) > 0, 'reason shown');
+  { 宽字符续格打断相邻汉字子串（RowAsString 逐格拼接）→ 单字 + ASCII 键断言 }
+  CheckTrue(Pos('[y]', LJoined) > 0, 'approve key shown');
+  CheckTrue(Pos('[n]', LJoined) > 0, 'deny key shown');
+  CheckTrue(Pos('批', LJoined) > 0, 'approve label shown');
+  CheckTrue(Pos('拒', LJoined) > 0, 'deny label shown');
+  Sess.Free;
+  B.Free;
+end;
+
+{ B3a 附带回归：出队计数如实（Alt+↑ 根导航 / picker Home-End / 模态拷贝
+  均为纯状态零 effect；此前谎报致 loop 消费未填充 Fx——Alt+↑ 真机
+  EAccessViolation，冒烟 8.4a 定点崩） }
+procedure TestEffectCountIntegrity;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  Metas: TSessionMetaArray;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  L: TAnsiLineArray;
+  N, I: Integer;
+begin
+  { Alt+↑ 根导航：双根长会话，视口顶在末根 → 跳前一根，如实 0 }
+  SetLength(A, 4);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('第一');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant; A[1].Phase := mpFinalAnswer;
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeTextPart('答一');
+  A[2].Id := 'u2'; A[2].Role := mrUser;
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeTextPart('第二');
+  A[3].Id := 'a2'; A[3].Role := mrAssistant; A[3].Phase := mpFinalAnswer;
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('答二');
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 4);
+  for I := 0 to 3 do
+    S.Messages[I] := A[I];
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  L := Default(TAnsiLineArray);
+  System.SetLength(L, 30);
+  for I := 0 to 29 do
+    L[I].Chars := 'more row ' + IntToStr(I);
+  Sess.Model.AppendLines('a2', L);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcUp, [kmAlt]).Key, Fx);
+  CheckEqual(0, N, 'alt-up nav reports zero effects');
+  CheckTrue(Sess.State.View.Mode = smFixed, 'nav still jumps');
+  Sess.Free;
+  B.Free;
+  { picker Home/End：纯状态，零 effect（此前谎报 1） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('k'));
+  System.SetLength(Metas, 3);
+  for I := 0 to 2 do
+  begin
+    Metas[I].Id := 's' + IntToStr(I);
+    Metas[I].MessageCount := I + 1;
+    Metas[I].UpdatedAt := '2026-08-23T10:00:00';
+  end;
+  Sess.SetRecentPicker(Metas, '2026-08-23T12:00:00');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+  CheckEqual(0, N, 'picker end reports zero effects');
+  CheckEqual(2, Sess.State.Recent.Sel, 'end still jumps last');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+  CheckEqual(0, N, 'picker home reports zero effects');
+  CheckEqual(0, Sess.State.Recent.Sel, 'home still jumps first');
+  Sess.Free;
+  { 模态拷贝：剪贴板 IO 无出队（此前不置 Result，未定义计数） }
+  Sess := MakeTreeSession;
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opened');
+  N := Sess.ApplyAction(taModalAction, kModalActCopy, '', Fx);
+  CheckEqual(0, N, 'modal copy reports zero effects');
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -4851,6 +5000,9 @@ begin
   T.Test('picker scroll home/end (K62)', @TestPickerScrollJump);
   T.Test('picker delete two-stage (K62)', @TestPickerDeleteTwoStage);
   T.Test('picker empty state (K62)', @TestPickerEmptyState);
+  T.Test('confirm modal keys (B3a)', @TestConfirmModalKeys);
+  T.Test('confirm modal render (B3a)', @TestConfirmModalRender);
+  T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
 
   if not T.Run then
     Halt(1);

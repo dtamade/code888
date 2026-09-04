@@ -226,6 +226,7 @@ begin
     efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
     efMermaidSetting: FSession.ApplyRenderMermaid(E.Payload);  { 刀 38：重投影 }
     efStatusNote: FSession.SetCopyHint(E.Payload);  { K102：切换反馈前插段 }
+    efAnswerConfirm: FBridge.AnswerConfirm(E.Payload = 'approve');  { B3a }
     efQuit:
       begin
         SyncFoldPersist;          { S41：退出前最后一次落盘（折叠可能刚变） }
@@ -260,7 +261,8 @@ begin
           S33 补全面板同理（↑↓/Tab/Esc 落面板，其余键在 ApplyEvent 内回落）；
           S38 slash 菜单同理（↑↓ 导航/Enter 执行选中在 ApplyEvent 语境分支） }
         if (FSession.State.Modal.Root <> '') or FSession.State.Recent.Open or
-          FSession.CompletionOpen or (FSession.State.Mode = tmSlashMenu) then
+          FSession.CompletionOpen or (FSession.State.Mode = tmSlashMenu) or
+          FSession.ConfirmOpen then
           N := FSession.ApplyEvent(Ev.Key, Fx)
         else
         begin
@@ -312,6 +314,9 @@ var
   LStream: string;
   LStreamThink: string;
   LPhase: TStreamPhase;
+  LConfirmTool: string;
+  LConfirmReason: string;
+  LWasConfirm: Boolean;
 begin
   inherited OnTick;
   if FSession <> nil then
@@ -420,6 +425,15 @@ begin
     begin
       FSession.SetOptimizeResult(LOpt, LOk);
       FNeedRedraw := True;   { S45：结果变化 → 下帧重渲 }
+    end;
+    { B3a：confirm 问询轮询 → 模态（worker 阻塞待应答；上升沿重渲） }
+    if (FBridge <> nil) and
+      FBridge.PollConfirm(LConfirmTool, LConfirmReason) then
+    begin
+      LWasConfirm := FSession.ConfirmOpen;
+      FSession.SetConfirmPending(LConfirmTool, LConfirmReason);
+      if not LWasConfirm then
+        FNeedRedraw := True;
     end;
     { S41：折叠差异落盘（每 tick 尾；只读事件不打扰） }
     SyncFoldPersist;

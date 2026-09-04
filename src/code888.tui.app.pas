@@ -192,7 +192,10 @@ type
   { Effect：IO 边界（唯一可调 runtime 的出口） }
   TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,
     efResumeSession, efNewSession, efContinueRun, efQuit,
-    efNeedDirList, efOptimizePrompt, efMermaidSetting, efStatusNote);
+    efNeedDirList, efOptimizePrompt, efMermaidSetting, efStatusNote,
+    { B3a：confirm 应答（Payload 'approve' = 批准，其余 = 拒绝；末位追加，
+      既有序号不动） }
+    efAnswerConfirm);
 
   TTuiEffect = record
     Kind: TTuiEffectKind;

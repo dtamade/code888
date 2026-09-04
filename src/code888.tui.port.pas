@@ -55,6 +55,11 @@ type
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
     function PollStreamTail(out AThink, AText: string): TStreamPhase;
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
+    { B3a：confirm 问询轮询（worker 阻塞中 → 主循环开模态应答）。
+      True = 有待决问询（ATool/AReason 为展示文本） }
+    function PollConfirm(out ATool, AReason: string): Boolean;
+    { B3a：confirm 应答（主循环模态键 → worker 唤醒；无待决 = no-op） }
+    procedure AnswerConfirm(AApproved: Boolean);
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function TakeFoldIds: TuiFoldIdArray;
@@ -77,6 +82,10 @@ type
     OptimizeCalls: array of string;
     StatusCalls: Integer;
     QuitCalls: Integer;
+    AnswerCalls: array of Boolean;
+    FakeConfirmPending: Boolean;
+    FakeConfirmTool: string;
+    FakeConfirmReason: string;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
@@ -88,6 +97,8 @@ type
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
     function PollStreamTail(out AThink, AText: string): TStreamPhase;
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
+    function PollConfirm(out ATool, AReason: string): Boolean;
+    procedure AnswerConfirm(AApproved: Boolean);
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function TakeFoldIds: TuiFoldIdArray;
@@ -159,6 +170,20 @@ begin
   AText := '';
   AOk := False;
   Result := False;
+end;
+
+function TFakeRuntimePort.PollConfirm(out ATool, AReason: string): Boolean;
+begin
+  ATool := FakeConfirmTool;
+  AReason := FakeConfirmReason;
+  Result := FakeConfirmPending;
+end;
+
+procedure TFakeRuntimePort.AnswerConfirm(AApproved: Boolean);
+begin
+  System.SetLength(AnswerCalls, System.Length(AnswerCalls) + 1);
+  AnswerCalls[System.Length(AnswerCalls) - 1] := AApproved;
+  FakeConfirmPending := False;
 end;
 
 function TFakeRuntimePort.ListRecent: TSessionMetaArray;
