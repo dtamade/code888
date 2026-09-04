@@ -1209,6 +1209,36 @@ begin
   CheckFalse(Ok, 'empty content fails');
 end;
 
+{ B2：todo 优先级三档（缺省 medium；非法 fail-closed） }
+procedure TestTodoToolPriority;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{"items":[{"content":"a","priority":"high"},' +
+    '{"content":"b"},{"content":"c","priority":"low"}]}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolTodo(Ctx, Doc.Root, Result);
+  CheckTrue(Ok, 'priority ok');
+  CheckTrue(Result.Ok, 'result ok');
+end;
+
+procedure TestTodoToolBadPriority;
+var
+  Ctx: TToolContext;
+  Result: TToolResult;
+  Doc: IJsonDocument;
+  Ok: Boolean;
+begin
+  TryJsonParse('{"items":[{"content":"a","priority":"urgent"}]}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Ok := ToolTodo(Ctx, Doc.Root, Result);
+  CheckFalse(Ok, 'bad priority fails');
+  CheckTrue(Pos('invalid priority', Result.Error) > 0, 'error names priority');
+end;
+
 procedure TestTodoToolMissingItems;
 var
   Ctx: TToolContext;
@@ -1433,6 +1463,8 @@ begin
   T.Test('todo bad status', @TestTodoToolBadStatus);
   T.Test('todo missing content', @TestTodoToolMissingContent);
   T.Test('todo empty content', @TestTodoToolEmptyContent);
+  T.Test('todo priority', @TestTodoToolPriority);
+  T.Test('todo bad priority', @TestTodoToolBadPriority);
   T.Test('todo missing items', @TestTodoToolMissingItems);
   T.Test('todo too many', @TestTodoToolTooMany);
   T.Test('plan ok', @TestPlanToolOk);

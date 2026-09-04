@@ -4491,6 +4491,16 @@ begin
   end;
 end;
 
+{ todo 优先级标记（B2：模型锚 grok TodoPriority 三档；展示自定统一前后缀） }
+function TodoPriorityMark(const S: string): string;
+begin
+  case S of
+    'high': Result := '[高]';
+    'low': Result := '[低]';
+    else Result := '[中]';
+  end;
+end;
+
 procedure TuiSession.RenderTodoView(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LI: Integer;
@@ -4512,7 +4522,8 @@ begin
     if LRow >= ALayout.Subview.Bottom then
       Break;
     LStyle := TodoLineStyle(FState.Todo[LI].Status, FTheme);
-    LText := TodoMark(FState.Todo[LI].Status) + ' ' +
+    LText := TodoMark(FState.Todo[LI].Status) +
+      TodoPriorityMark(FState.Todo[LI].Priority) + ' ' +
       FState.Todo[LI].Content;
     if System.Length(LText) > ALayout.Subview.Width then
       LText := System.Copy(LText, 1, ALayout.Subview.Width);
@@ -4846,9 +4857,9 @@ var
   LFoundTodo: Boolean;
   LExplicit: TTodoItemArray;
   LDoc: IJsonDocument;
-  LItems, LItem, LCV, LSV: TJsonValue;
+  LItems, LItem, LCV, LSV, LPV: TJsonValue;
   LN, LI2: Integer;
-  LStatus: string;
+  LStatus, LPriority: string;
 begin
   Result := nil;
 
@@ -4894,6 +4905,14 @@ begin
                       LStatus := LSV.AsStr.ToString;
                   end;
                 LExplicit[System.Length(LExplicit) - 1].Status := LStatus;
+                LPV := LItem.ObjectGet('priority');
+                LPriority := 'medium';
+                if LPV.IsValid and (LPV.Kind = jnkString) then
+                  case LPV.AsStr.ToString of
+                    'high', 'low':
+                      LPriority := LPV.AsStr.ToString;
+                  end;
+                LExplicit[System.Length(LExplicit) - 1].Priority := LPriority;
               end;
             end;
           end;
@@ -4939,6 +4958,7 @@ begin
             Exit;
           System.SetLength(Result, System.Length(Result) + 1);
           Result[System.Length(Result) - 1].Status := 'in_progress';
+          Result[System.Length(Result) - 1].Priority := 'medium';
           Result[System.Length(Result) - 1].Content :=
             ASnap.Messages[LM].Parts[LP].ToolUse.Name;
         end;

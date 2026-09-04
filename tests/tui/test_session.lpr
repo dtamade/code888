@@ -257,18 +257,20 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.State.Subview = svTodo, 'subview todo');
   CheckTrue(Pos('暂无待办', RowText(B, 25)) > 0, 'todo empty state');
-  { 注入两条 → 渲染（刀 22 四态 glyph：✓ 完成 · ▶ 进行中） }
+  { 注入两条 → 渲染（刀 22 四态 glyph：✓ 完成 · ▶ 进行中；B2 优先级标记） }
   LT := Default(TTodoItemArray);
   System.SetLength(LT, 2);
   LT[0].Status := 'completed';
   LT[0].Content := 'feat: workbench container';
+  LT[0].Priority := 'high';
   LT[1].Status := 'in_progress';
   LT[1].Content := 'feat: subview tabs';
+  LT[1].Priority := 'low';
   Sess.UpdateTodo(LT);
   Sess.Render(B);
-  CheckTrue(Pos('✓feat:workbenchcontainer', RowText(B, 25)) > 0,
+  CheckTrue(Pos('✓[高]feat:workbenchcontainer', RowText(B, 25)) > 0,
     'todo row 1');
-  CheckTrue(Pos('▶feat:subviewtabs', RowText(B, 26)) > 0,
+  CheckTrue(Pos('▶[低]feat:subviewtabs', RowText(B, 26)) > 0,
     'todo row 2');
   Sess.Free;
   B.Free;
@@ -1556,6 +1558,27 @@ begin
   Todo := TuiTodoFromSnapshot(Snap);
   CheckEqual(2, System.Length(Todo), 'explicit wins over derived');
   CheckEqual('x', Todo[0].Content, 'still explicit');
+end;
+
+{ B2：todo 优先级派生（显式携带 high/low；缺省 medium；非法回落 medium） }
+procedure TestTodoPrioritySnapshot;
+var
+  Snap: TSessionSnapshot;
+  Todo: TTodoItemArray;
+begin
+  Snap := MakeSnap('todo-priority');
+  System.SetLength(Snap.Messages, 1);
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-todo', 'todo',
+    '{"items":[{"content":"a","priority":"high"},' +
+    '{"content":"b"},' +
+    '{"content":"c","priority":"bogus"}]}', tsPending);
+  Todo := TuiTodoFromSnapshot(Snap);
+  CheckEqual(3, System.Length(Todo), '3 items');
+  CheckEqual('high', Todo[0].Priority, 'high carried');
+  CheckEqual('medium', Todo[1].Priority, 'missing defaults medium');
+  CheckEqual('medium', Todo[2].Priority, 'invalid falls back medium');
 end;
 
 { 刀 22：plan 工具内容提取（无调用 '' · 单次 · 最近覆盖） }
@@ -4787,6 +4810,7 @@ begin
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
   T.Test('todo explicit snapshot (k22)', @TestTodoExplicitSnapshot);
+  T.Test('todo priority snapshot (b2)', @TestTodoPrioritySnapshot);
   T.Test('plan from snapshot (k22)', @TestPlanFromSnapshot);
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);

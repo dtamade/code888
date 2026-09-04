@@ -33,12 +33,17 @@ begin
   Result := (S = 'pending') or (S = 'in_progress') or (S = 'completed') or (S = 'cancelled');
 end;
 
+function ValidTodoPriority(const S: string): Boolean;
+begin
+  Result := (S = 'high') or (S = 'medium') or (S = 'low');
+end;
+
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 var
   Items: TJsonValue;
   N, I, LCompleted: Integer;
-  Item, CV, SV: TJsonValue;
-  LContent, LStatus: string;
+  Item, CV, SV, PV: TJsonValue;
+  LContent, LStatus, LPriority: string;
   B: IJsonBuilder;
 begin
   AResult := Default(TToolResult);
@@ -85,6 +90,13 @@ begin
     if not ValidTodoStatus(LStatus) then
     begin
       AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'items[' + IntToStr(I) + ']: invalid status "' + LStatus + '"');
+      Exit(False);
+    end;
+    PV := Item.ObjectGet('priority');
+    if PV.IsValid and (PV.Kind = jnkString) then LPriority := PV.AsStr.ToString else LPriority := 'medium';
+    if not ValidTodoPriority(LPriority) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'items[' + IntToStr(I) + ']: invalid priority "' + LPriority + '"');
       Exit(False);
     end;
     if LStatus = 'completed' then Inc(LCompleted);

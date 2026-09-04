@@ -33,10 +33,12 @@ uses
 type
   { S20 todo 条目（WORKBENCH §4：runtime 待办投影；只读展示）。
     刀 22 起状态四态：pending / in_progress / completed / cancelled
-    （显式 todo 工具清单；未配对 tool_use 派生回退映射 running/done）。 }
+    （显式 todo 工具清单；未配对 tool_use 派生回退映射 running/done）。
+    B2 起优先级三档：high / medium / low（缺省 medium；锚 grok TodoPriority）。 }
   TTodoItem = record
     Status: string;      { pending / in_progress / completed / cancelled }
     Content: string;
+    Priority: string;    { high / medium / low }
   end;
   TTodoItemArray = array of TTodoItem;
 
