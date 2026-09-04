@@ -1220,6 +1220,8 @@ begin
   except
     on E: ECore do
       Exit;  { S39 fail-soft：任何 FsReadDir 异常均为空候选，不穿透主循环 }
+    on E: ENextPasError do
+      Exit;  { 同上（新 core 异常根；c/ 不存在即此分支） }
   end;
   LN := 0;
   for LI := 0 to System.Length(LAll) - 1 do

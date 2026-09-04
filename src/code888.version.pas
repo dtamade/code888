@@ -13,7 +13,7 @@ const
   CODE888_VERSION_MINOR = 1;
   CODE888_VERSION_PATCH = 0;
   CODE888_VERSION = '0.1.0';
-  CODE888_PHASE = 'phase3';
+  CODE888_PHASE = 'phase6';
   // 区间钳制定量（复用单源：runner/launch/cli/statusproc 共用 1..86400 秒 = 1 日，缺省 10s 锚 grok）
   CODE888_INTERVAL_MIN_SEC = 1;
   CODE888_INTERVAL_MAX_SEC = 86400;
