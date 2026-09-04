@@ -384,6 +384,8 @@ function CompareResumeExecContext(const ARecProfile, ARecMode, AReqProfile,
 implementation
 
 uses
+  nextpas.core.exception,
+  nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.types;
@@ -1366,6 +1368,8 @@ begin
     FPermCtx.CanonicalRoot := PathRealPath(ARoot);
   except
     on E: ECore do
+      FPermCtx.CanonicalRoot := '';
+    on E: ENextPasError do
       FPermCtx.CanonicalRoot := '';
   end;
 end;

@@ -37,6 +37,7 @@ uses
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.git,
+  nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.io,
   nextpas.core.text.conv,
   nextpas.core.tui.app,

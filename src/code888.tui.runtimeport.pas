@@ -26,6 +26,7 @@ uses
   nextpas.core.path,
   nextpas.core.git,
   nextpas.core.git.intf,
+  nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.errors,
   nextpas.core.encoding,
   nextpas.core.exception,

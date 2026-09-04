@@ -15,6 +15,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.encoding,
+  nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.builder,
@@ -366,6 +367,8 @@ begin
   except
     on E: ECore do
       ;
+    on E: ENextPasError do
+      ;
   end;
   FEventFile := nil;
   SetLength(FMessages, 0);
@@ -454,6 +457,10 @@ begin
     end;
   except
     on E: ECore do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: append events.jsonl: ' + E.Message,
+        'Check disk space, permissions, and CODE888_HOME path');
+    on E: ENextPasError do
       raise ESessionOpFailed.CreateEx(
         'SessionOpFailed: append events.jsonl: ' + E.Message,
         'Check disk space, permissions, and CODE888_HOME path');
@@ -1062,6 +1069,10 @@ begin
       raise ESessionOpFailed.CreateEx(
         'SessionOpFailed: save meta.json: ' + E.Message,
         'Check disk permissions under session directory');
+    on E: ENextPasError do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: save meta.json: ' + E.Message,
+        'Check disk permissions under session directory');
   end;
 end;
 
@@ -1401,6 +1412,8 @@ begin
     except
       on E: ECore do
         raise ESessionOpFailed.Create('SessionOpFailed: fork read: ' + E.Message);
+      on E: ENextPasError do
+        raise ESessionOpFailed.Create('SessionOpFailed: fork read: ' + E.Message);
     end;
     Keep := 0;
     for I := 0 to High(Lines) do
@@ -1539,6 +1552,8 @@ begin
   except
     on E: ECore do
       Exit(False);
+    on E: ENextPasError do
+      Exit(False);
   end;
   Result := not IsDir(Dir);
 end;
@@ -1562,6 +1577,8 @@ begin
     WriteFileText(PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'meta.json'), MetaToJSON(M));
   except
     on E: ECore do
+      Exit(False);
+    on E: ENextPasError do
       Exit(False);
   end;
   Result := True;

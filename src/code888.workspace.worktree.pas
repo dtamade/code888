@@ -943,6 +943,34 @@ begin
   Result := FManagedBase;
 end;
 
+{ 存在性稳定规范化：存在段走 PathAbs（解析 symlink），不存在尾段原样拼接。
+  新 core PathAbs 基于 realpath，存在与否结果基不同，双边直调会误判。 }
+function ResolveGuardPath(const APath: string): string;
+var
+  P, Suffix, Base: string;
+begin
+  P := PathNormalize(APath);
+  if not PathIsAbs(P) then
+    P := PathNormalize(PathJoin([GetCwd, P]));
+  Suffix := '';
+  while (P <> '') and not Exists(P) do
+  begin
+    Base := PathBase(P);
+    if Suffix = '' then
+      Suffix := Base
+    else
+      Suffix := PathJoin([Base, Suffix]);
+    P := PathDir(P);
+    if P = '' then
+      Exit(PathNormalize(APath));
+  end;
+  if P = '' then
+    Exit(PathNormalize(APath));
+  Result := PathAbs(P);
+  if Suffix <> '' then
+    Result := PathJoin([Result, Suffix]);
+end;
+
 { S1 安全：检查路径解析后仍在托管目录内
   防护路径遍历（../../etc/passwd）和 symlink 逃逸 }
 function TWorktreeLifecycle.IsPathInManagedBase(const APath: string): Boolean;
@@ -951,10 +979,8 @@ var
 begin
   Result := False;
   Managed := EnsureManagedBase;
-  { PathAbs 解析为绝对路径（依赖 cwd，但不解析 symlink）
-    PathNormalize 清理 .. 和 . }
-  Resolved := PathAbs(PathNormalize(APath));
-  Managed := PathAbs(PathNormalize(Managed));
+  Resolved := ResolveGuardPath(APath);
+  Managed := ResolveGuardPath(Managed);
 
   { 前缀检查（复用 permission.PathStartsWithRoot：精确或带分隔符前缀） }
   if not PathStartsWithRoot(Managed, Resolved) then

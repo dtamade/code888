@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.git,
   nextpas.core.git.base,
+  nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.exception,
   code888.protocol;
 

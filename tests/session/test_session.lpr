@@ -10,6 +10,7 @@ uses
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.git,
+  nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.process,
   nextpas.core.test,
   nextpas.core.time,
@@ -1948,7 +1949,7 @@ end;
 
 { K95：linked worktree common-dir 身份归属（R3 清偿，opencode「common
   dir 归一」级）——worktree 不再分裂为独立项目键。core 接口建仓+挂
-  worktree 全程无 git CLI；submodule 形态负例守护诚实语义 }
+  worktree 全程无 git CLI；悬空 gitfile 负例（全局桶回落）守护诚实语义 }
 procedure TestK95WorktreeCommonDir;
 var
   Home, RepoDir, WtDir, SubM: string;
@@ -1962,6 +1963,7 @@ begin
   Home := PathJoin2(GetTempDir, 'code888-k95-' + IntToStr(Random(1000000)));
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
+  Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
   RepoDir := PathJoin2(Home, 'main');
   MkdirAll(RepoDir, PermDirDefault);
   Mgr := NewGitManager;
@@ -2005,15 +2007,19 @@ begin
       Reg.Free;
     end;
 
-    { submodule 形态负例：gitfile 指向非 worktrees 布局 → 保持独立键 }
+    { 悬空 gitfile 负例：目标不存在 → 发现未命中 → 全局桶（CONTRACT K90），
+      目录键保持物理，不误并入 worktree 项目 }
     SubM := PathJoin2(Home, 'subm');
     MkdirAll(SubM, PermDirDefault);
     WriteFileText(PathJoin2(SubM, '.git'),
       'gitdir: ' + RepoDir + '/.git/modules/sub' + #10);
     R := ResolveProjectKeys(Mgr, SubM);
-    CheckEqual(EncodeWorkspaceKey(SubM), R.ProjectKey,
-      'non-worktree gitfile stays independent');
-    CheckEqual(SubM, R.IdentityRoot, 'non-worktree identity stays local');
+    CheckEqual('', R.ProjectKey,
+      'dangling gitfile falls to global bucket');
+    CheckEqual('', R.IdentityRoot,
+      'dangling gitfile has no identity root');
+    CheckEqual(EncodeWorkspaceKey(SubM), R.DirectoryKey,
+      'directory key stays physical');
   finally
     Mgr.Finalize;
     try
@@ -2036,6 +2042,7 @@ begin
   Home := PathJoin2(GetTempDir, 'code888-k99-' + IntToStr(Random(1000000)));
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
+  Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
   MainDir := PathJoin2(Home, 'main');
   MkdirAll(MainDir, PermDirDefault);
   Mgr := NewGitManager;
@@ -2133,6 +2140,7 @@ begin
   Home := PathJoin2(GetTempDir, 'code888-k100-' + IntToStr(Random(1000000)));
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
+  Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
   MainDir := PathJoin2(Home, 'main');
   MkdirAll(MainDir, PermDirDefault);
   Mgr := NewGitManager;
@@ -2237,6 +2245,7 @@ begin
   Home := PathJoin2(GetTempDir, 'code888-k101-' + IntToStr(Random(1000000)));
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
+  Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
   MainDir := PathJoin2(Home, 'main');
   MkdirAll(MainDir, PermDirDefault);
   Mgr := NewGitManager;

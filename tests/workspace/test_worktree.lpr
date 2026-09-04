@@ -9,6 +9,7 @@ uses
   nextpas.core.git,
   nextpas.core.git.base,
   nextpas.core.git.intf,
+  nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.process,
   nextpas.core.test,
   nextpas.core.text,

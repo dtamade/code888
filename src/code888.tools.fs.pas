@@ -64,6 +64,8 @@ begin
   except
     on E: ECore do
       ; // lexical fallback already passed; unresolvable stays lexical
+    on E: ENextPasError do
+      ; // 同上（新 core 异常根）
   end;
   Result := True;
 end;
