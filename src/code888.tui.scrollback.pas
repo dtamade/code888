@@ -34,6 +34,7 @@ type
   private
     FBlocks: array of TScrollbackBlock;
     FLayout: TScrollbackLayout;
+    FGen: Int64;
     FMermaid: TScrollbackMermaidFacade;
     FStreamThink: string;
     FStreamTail: string;
@@ -69,6 +70,9 @@ type
     function BlockStartRow(ABlockIndex: Integer): Int64;
     function RowBlockIndex(AViewRow0: Int64): Integer;
     function BlockIndexForLogicalRow(AGlobalLogicalRow: Int64): Integer;
+    { S46 世代：全量重排（快照/换宽/mermaid 重投影/折叠键）递增；尾部追加/
+      流式文本不增（上方映射不变，滞留继续有效）。 }
+    function Generation: Int64;
   end;
 
 procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
@@ -276,7 +280,13 @@ end;
 
 procedure TScrollbackModel.RecomputeTotal;
 begin
+  Inc(FGen);
   FLayout.RecomputeAll(FBlocks);
+end;
+
+function TScrollbackModel.Generation: Int64;
+begin
+  Result := FGen;
 end;
 
 function MessageBlockCount(const AMsg: TMessage): Integer;

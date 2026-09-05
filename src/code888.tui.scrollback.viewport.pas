@@ -32,6 +32,13 @@ function FoldLimitFor(const ABlock: TScrollbackBlock;
 function HasDiffMarkers(const ABlock: TScrollbackBlock): Boolean;
 procedure DecorateFirstSegment(const ABlock: TScrollbackBlock;
   var AView: TScrollbackViewLine);
+{ S46：请求窗边框纯函数（门测直调）：顶行（header fitting 到 AWidth 显示列，
+  恰满）、底行（恰满）、上方边框行计数（命中链扣减）。 }
+function ChromeTopText(const ASummary: string; AState: TReqSpanState;
+  AWidth: Integer): string;
+function ChromeBottomText(AWidth: Integer): string;
+function ChromeRowsAbove(const ALines: array of TScrollbackViewLine;
+  ACount, ARow: Integer): Integer;
 
 implementation
 
@@ -50,6 +57,109 @@ begin
   for I := ABlockFrom to ABlockFrom + ACount - 1 do
     if (I >= 0) and (I < System.Length(ABlocks)) then
       Inc(Result, System.Length(ABlocks[I].Lines));
+end;
+
+{ S46：请求窗边框。边框行是纯视图行（LogicalLine = kChromeLogicalLine），
+  不占逻辑行、不进拷贝；命中链凭滞留末帧扣减（ChromeRowsAbove）。 }
+
+function SpanStateGlyph(AState: TReqSpanState): string;
+begin
+  case AState of
+    rsActive: Result := '●';
+    rsFailed: Result := '✗';
+  else
+    Result := '❯';
+  end;
+end;
+
+function SwapSummaryGlyph(const ASummary: string; AState: TReqSpanState): string;
+begin
+  { Summary 文式 '❯ …'（TREE §3.1）；换终态字形，缺省前插 }
+  if System.Copy(ASummary, 1, 4) = '❯ ' then
+    Result := SpanStateGlyph(AState) +
+      System.Copy(ASummary, 4, System.Length(ASummary) - 3)
+  else
+    Result := SpanStateGlyph(AState) + ' ' + ASummary;
+end;
+
+function RepeatGlyph(const AGlyph: string; ACount: Integer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to ACount do
+    Result := Result + AGlyph;
+end;
+
+function ChromeTopText(const ASummary: string; AState: TReqSpanState;
+  AWidth: Integer): string;
+var
+  LPrefix, LSuffix, LHead: string;
+  LBudget, LFill: Integer;
+begin
+  Result := '';
+  if AWidth < 12 then
+    Exit;
+  LPrefix := '╭─ ';
+  LSuffix := ' ─╮';
+  LBudget := AWidth - Integer(StringDisplayWidth(LPrefix)) -
+    Integer(StringDisplayWidth(LSuffix));
+  if LBudget < 1 then
+    Exit;
+  LHead := TruncateToWidth(SwapSummaryGlyph(ASummary, AState),
+    SizeUInt(LBudget));
+  LFill := AWidth - Integer(StringDisplayWidth(LPrefix + LHead + LSuffix));
+  if LFill < 0 then
+    LFill := 0;
+  Result := LPrefix + LHead + RepeatGlyph('─', LFill) + LSuffix;
+end;
+
+function ChromeBottomText(AWidth: Integer): string;
+begin
+  Result := '';
+  if AWidth < 2 then
+    Exit;
+  if AWidth = 2 then
+    Exit('╰╯');
+  Result := '╰' + RepeatGlyph('─', AWidth - 2) + '╯';
+end;
+
+function FindSpanAt(const ASpans: array of TTreeFoldSpan;
+  ABlock: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to System.Length(ASpans) - 1 do
+    if (ABlock >= ASpans[I].BlockFrom) and (ABlock <= ASpans[I].BlockTo) then
+      Exit(I);
+end;
+
+function ChromeRowsAbove(const ALines: array of TScrollbackViewLine;
+  ACount, ARow: Integer): Integer;
+var
+  I, LIM: Integer;
+begin
+  Result := 0;
+  if ARow <= 0 then
+    Exit;
+  LIM := ARow - 1;
+  if LIM >= ACount then
+    LIM := ACount - 1;
+  for I := 0 to LIM do
+    if ALines[I].LogicalLine = kChromeLogicalLine then
+      Inc(Result);
+end;
+
+function SpanContentRows(const ABlocks: array of TScrollbackBlock;
+  AFrom, ATo: Integer): Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := AFrom to ATo do
+    if (I >= 0) and (I < System.Length(ABlocks)) then
+      Inc(Result, ABlocks[I].RowCount);
 end;
 
 procedure AddSelRunsToLine(const AChars: AnsiString; AColBase, AByteFrom,
@@ -201,13 +311,8 @@ begin
   LBlockLineAcc := 0;
   while (LBlock < System.Length(ABlocks)) and (LRowsLeft > 0) do
   begin
-    LSpanIdx := 0;
-    while (LSpanIdx < System.Length(AFold.TreeSpans)) and
-      (AFold.TreeSpans[LSpanIdx].BlockTo < LBlock) do
-      Inc(LSpanIdx);
-    if (LSpanIdx < System.Length(AFold.TreeSpans)) and
-      (LBlock >= AFold.TreeSpans[LSpanIdx].BlockFrom) and
-      (LBlock <= AFold.TreeSpans[LSpanIdx].BlockTo) and
+    LSpanIdx := FindSpanAt(AFold.TreeSpans, LBlock);
+    if (LSpanIdx >= 0) and AFold.TreeSpans[LSpanIdx].Collapsed and
       not AFold.IsExpanded(LBlock) then
     begin
       LRemainBlock := AFold.TreeSpans[LSpanIdx].BlockTo - LBlock + 1;
@@ -235,6 +340,29 @@ begin
       end;
       LWithin := 0;
       Continue;
+    end;
+    { S46：展开 span 内容可见 → 请求窗边框，均为纯视图行（不占逻辑行、
+      不碰 LBlockLineAcc）。顶行：仅 span 顶在视口内（LWithin = 0 进 From）
+      且整窗能放下（R1：放不下时舍顶保内容+底，见跟随尾）；底行：span 尾块
+      收尾即发射（与顶是否发射无关——切断的窗只关不补顶）。 }
+    if (LSpanIdx >= 0) and not AFold.TreeSpans[LSpanIdx].Collapsed and
+      (AFold.TreeSpans[LSpanIdx].BlockTo >=
+        AFold.TreeSpans[LSpanIdx].BlockFrom) and
+      (LBlock = AFold.TreeSpans[LSpanIdx].BlockFrom) and (LWithin = 0) and
+      (LWrapWidth >= 12) and
+      (SpanContentRows(ABlocks, AFold.TreeSpans[LSpanIdx].BlockFrom,
+        AFold.TreeSpans[LSpanIdx].BlockTo) + 2 <= LRowsLeft) and
+      (LRowsLeft > 0) and (Result < System.Length(ALines)) then
+    begin
+      ALines[Result].BlockIndex := LBlock;
+      ALines[Result].Text := ChromeTopText(
+        AFold.TreeSpans[LSpanIdx].Summary,
+        AFold.TreeSpans[LSpanIdx].State, LWrapWidth);
+      ALines[Result].Hint := blhDim;
+      ALines[Result].LogicalLine := kChromeLogicalLine;
+      ALines[Result].SegIdx := 0;
+      Inc(Result);
+      Dec(LRowsLeft);
     end;
     LGroupSkip := 0;
     if (AFold.GroupMax > 0) and (LWithin = 0) and
@@ -368,6 +496,22 @@ begin
       end;
     end;
     LBlockLineAcc := LBlockLineAcc + System.Length(ABlocks[LBlock].Lines);
+    { S46：关窗（span 尾块内容收尾；顶发射与否不问——折叠/裁剪路径
+      Continue 到不了此）。 }
+    if (LSpanIdx >= 0) and not AFold.TreeSpans[LSpanIdx].Collapsed and
+      (AFold.TreeSpans[LSpanIdx].BlockTo >=
+        AFold.TreeSpans[LSpanIdx].BlockFrom) and
+      (LBlock = AFold.TreeSpans[LSpanIdx].BlockTo) and
+      (LRowsLeft > 0) and (Result < System.Length(ALines)) then
+    begin
+      ALines[Result].BlockIndex := LBlock;
+      ALines[Result].Text := ChromeBottomText(LWrapWidth);
+      ALines[Result].Hint := blhDim;
+      ALines[Result].LogicalLine := kChromeLogicalLine;
+      ALines[Result].SegIdx := 0;
+      Inc(Result);
+      Dec(LRowsLeft);
+    end;
     Inc(LBlock);
   end;
 end;

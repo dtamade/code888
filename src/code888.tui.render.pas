@@ -58,6 +58,13 @@ type
     FFlowBlock: Integer;               { 行流缓存对应块；-1 无效 }
     FFlow: TBlockRenderLineArray;
     FColMap: array of Integer;         { WriteRow 列映射复用池：按需扩容、行间复用 }
+    { S46：末帧视图行滞留（命中链扣减边框行；滚动区相对行 → LView 下标，
+      sticky 行已剔除；逐帧覆盖，无渲染则 FLastCount = 0）。 }
+    FLastView: array of TScrollbackViewLine;
+    FLastCount: Integer;
+    FLastSticky: Boolean;            { 滞留帧含 sticky 首行（下标换算用） }
+    FLastGen: Int64;                 { 滞留帧模型世代（失配即过期，不映射） }
+    FLastRow0: Int64;                { 滞留帧视口首行（滚动后失配，不映射） }
     { 刀 55：半块像素解码缓存（单槽按块索引；ipHalfBlock 协议时
       每帧行循环命中同一图片块不重复解码） }
     FHalfBlock: Integer;               { 已解码块索引；-1 无效 }
@@ -90,6 +97,20 @@ type
       const AFold: TScrollbackFoldOptions;
       const ASelection: TTextSelection; AHeight: Integer = -1;
       ATopRow: Integer = 0; AImagePixels: Boolean = False);
+
+    { S46：滚动区相对行 → 末帧映射。True = 滞留可用；AChromeBlock >= 0 命中
+      边框行（归属块，AAdjusted 无效），否则 AAdjusted = 该行减其上方边框行数。
+      世代/首行失配（滞留帧过期）→ False，走旧路径。 }
+    function MapViewRow(ARow: Integer; AGen: Int64; ARow0: Int64;
+      out AAdjusted: Integer; out AChromeBlock: Integer): Boolean;
+    { S46：作废滞留（fold 切换等非模型变更；重渲后自然刷新）。 }
+    procedure InvalidateLastView;
+    { S46：跟随收敛测量——只走行映射（不画、不碰滞留）：返回满帧短缺行数
+      （sticky 占 1 行已扣；>0 即走到模型尾，锚点过头）。调用方回扣锚点
+      至多 3 轮后只画一次（同 buffer 多次重绘会留短盖长的残边，
+      WriteRow 只画文本列不扫尾）。 }
+    function MeasureViewShortfall(AModel: TScrollbackModel; ARow0: Int64;
+      const AFold: TScrollbackFoldOptions; AHeight: Integer): Integer;
 
     procedure ClearCache;
   end;
@@ -252,6 +273,8 @@ begin
   FCacheCount := 0;
   FFlowBlock := -1;
   FHalfBlock := -1;
+  FLastCount := 0;
+  FLastRow0 := -1;
 end;
 
 destructor TScrollbackRenderer.Destroy;
@@ -264,6 +287,73 @@ begin
   FCacheCount := 0;
   FRow0 := -1;
   FHalfBlock := -1;
+  FLastCount := 0;
+  FLastRow0 := -1;
+end;
+
+function TScrollbackRenderer.MapViewRow(ARow: Integer; AGen: Int64;
+  ARow0: Int64; out AAdjusted: Integer;
+  out AChromeBlock: Integer): Boolean;
+var
+  I, LIM, LIdx: Integer;
+begin
+  Result := False;
+  AAdjusted := ARow;
+  AChromeBlock := -1;
+  { 滞留过期（模型重排后未重渲 / 滚动后首行已变）→ 不映射，走旧路径 }
+  if (AGen <> FLastGen) or (ARow0 <> FLastRow0) then
+    Exit;
+  { LView 不含 sticky 行；调用方 AY 含 sticky 行（滚动区系），先换算 }
+  LIdx := ARow;
+  if FLastSticky then
+    Dec(LIdx);
+  if (LIdx < 0) or (LIdx >= FLastCount) or
+    (LIdx >= System.Length(FLastView)) then
+    Exit;
+  if FLastView[LIdx].LogicalLine = kChromeLogicalLine then
+  begin
+    AChromeBlock := FLastView[LIdx].BlockIndex;
+    Exit(True);
+  end;
+  LIM := LIdx - 1;
+  if LIM >= FLastCount then
+    LIM := FLastCount - 1;
+  { 无边框即恒等（与旧路径逐点一致，含 sticky 既有语义）；有边框扣减其数 }
+  AAdjusted := ARow;
+  for I := 0 to LIM do
+    if FLastView[I].LogicalLine = kChromeLogicalLine then
+      Dec(AAdjusted);
+  Result := True;
+end;
+
+{ S46：fold 切换不增模型世代，滞留必须手动作废，否则同帧点击误映射 }
+procedure TScrollbackRenderer.InvalidateLastView;
+begin
+  FLastCount := 0;
+  FLastRow0 := -1;
+end;
+
+function TScrollbackRenderer.MeasureViewShortfall(AModel: TScrollbackModel;
+  ARow0: Int64; const AFold: TScrollbackFoldOptions;
+  AHeight: Integer): Integer;
+var
+  LView: array of TScrollbackViewLine;
+  LSticky: TScrollbackViewLine;
+  LFull, LCount: Integer;
+begin
+  Result := 0;
+  if AHeight <= 0 then
+    Exit;
+  LSticky := AModel.StickyHeader(ARow0);
+  LFull := AHeight - Ord(LSticky.BlockIndex >= 0);
+  if LFull <= 0 then
+    Exit;
+  SetLength(LView, LFull);
+  LCount := AModel.ViewportLinesFold(ARow0, LFull, AFold, LView,
+    Default(TTextSelection));
+  Result := LFull - LCount;
+  if Result < 0 then
+    Result := 0;
 end;
 
 procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
@@ -387,6 +477,18 @@ begin
   LCount := AHeight;
   SetLength(LView, LCount);
   LCount := AModel.ViewportLinesFold(ARow0, LCount, AFold, LView, ASelection);
+  { S46：滞留末帧（命中链用；含边框哨兵行；sticky 已在 LView 之外）。
+    使用契约：滞留 = 最后一次 painted 帧；世代/首行失配即过期回落旧路径
+    （尾部追加与流式文本不增世代，上方映射不变；fold 切换由调用方显式
+    InvalidateLastView）。 }
+  FLastCount := LCount;
+  FLastSticky := LSticky.BlockIndex >= 0;
+  FLastGen := AModel.Generation;
+  FLastRow0 := ARow0;
+  if System.Length(FLastView) < LCount then
+    System.SetLength(FLastView, LCount);
+  for I := 0 to LCount - 1 do
+    FLastView[I] := LView[I];
   if LCount > System.Length(FCacheText) then
   begin
     SetLength(FCacheText, LCount);

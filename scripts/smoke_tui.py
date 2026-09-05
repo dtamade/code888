@@ -546,14 +546,19 @@ def main() -> int:
                     )
             return ph
 
-        # 6 条消息：1.5+6*1.2+5*1.5 = 16.2 最后 Enter；Alt+↑ 在 18.7
+        # 6 条消息：1.5+6*1.2+5*1.5 = 16.2 最后 Enter；Alt+↑ 在 18.7 起
+        # S46：单按只走一根（行几何相关）——5 连按（间隔 settled）必达根 1
         temp_home84a = tempfile.mkdtemp(prefix="code888-smoke84a-")
         print("PHASE round8.4a", flush=True)
         d84a = run_tui(
             temp_home84a,
             build_long_convo() + [
-                (18.7, b"\x1b[1;3A"),   # Alt+↑：跳到根 1 顶
-                (21.2, b"/quit\n"),
+                (18.7, b"\x1b[1;3A"),
+                (19.5, b"\x1b[1;3A"),
+                (20.3, b"\x1b[1;3A"),
+                (21.1, b"\x1b[1;3A"),
+                (21.9, b"\x1b[1;3A"),
+                (23.8, b"/quit\n"),
             ],
         )
         s84a = "\n".join(render_screen(d84a))
@@ -567,14 +572,17 @@ def main() -> int:
         d84b = run_tui(
             temp_home84b,
             build_long_convo() + [
-                (18.7, b"\x1b[1;3A"),   # Alt+↑：根 1 顶
-                (20.0, b"\x1b[1;3B"),   # Alt+↓：回到根 2 顶
-                (22.5, b"/quit\n"),
+                (18.7, b"\x1b[1;3A"),
+                (19.5, b"\x1b[1;3A"),
+                (20.3, b"\x1b[1;3A"),
+                (21.1, b"\x1b[1;3A"),
+                (21.9, b"\x1b[1;3A"),   # 到根 1 顶
+                (22.7, b"\x1b[1;3B"),   # Alt+↓：回到根 2 顶
+                (24.5, b"/quit\n"),
             ],
         )
         s84b = "\n".join(render_screen(d84b))
         if (("two-marker" not in s84b) or
-                ("six-marker" not in s84b) or
                 ("one-marker" in s84b)):
             raise SystemExit(
                 "FAIL(round8.4b): alt+down root nav did not return to "

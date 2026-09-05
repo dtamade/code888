@@ -184,14 +184,51 @@ end;
   Remote grok 对照描述修正：其 cache.rs 为启动预读各 key + 按 key 一次性缓存
   + fail-soft（非『启动零阻塞』），code888 适配『会话绑定时读一次』不变。
 
-## 4. 与现有模型关系
+## 4. S46 请求窗边框（D1/D2 落地：一条请求 = 一窗）
+
+- **输入**：`FTree` 全根 spans（session 现只传折叠根 → 改传全根；`TTreeFoldSpan` +=
+  `Collapsed: Boolean` + `State: (rsDone, rsActive, rsFailed)`；viewport 凭 Collapsed 分支，
+  既有折叠摘要路径逐字保留）。session 设 State：节点 Failed → rsFailed；尾根 + turn 运行中 →
+  rsActive；余 rsDone。零块根（倒置区间）永不展框，走摘要行。
+- **边框行**：顶 `╭─ <header> ─╮`、底 `╰─ <─重复─> ─╯`，宽 = WrapWidth（CJK 列宽截断，
+  core `text.width`；header = `StateGlyph + ' ' + Summary(根, 宽-8)`，Summary 复用 §3.1 文式，
+  StateGlyph：rsDone `❯` / rsActive `●` / rsFailed `✗`）。Hint = blhDim（装饰位；
+  实际样式走边界块 kind，见下）+ LogicalLine = -2（拷贝/导出/样式路径天然跳过，
+  既有 `<0` 守卫）。header 文面 = Summary 逐字复用（含 40 字节截断既有语义，不另洗）。
+- **发射规则**：顶仅 span 顶在视口内（LWithin = 0 进 From）**且**整窗能放下
+  （R1：span 逻辑行 + 2 ≤ 剩余行；放不下舍顶保内容 + 底——跟随尾长请求仍见底）；
+  底在 span 尾块内容收尾即发射（与顶无关；折叠/裁剪路径 Continue 不到）。
+- **行归属（S4/点击链相容）**：边框行是纯视图行（LogicalLine = -2 新哨兵，与 -1 同权：
+  拷贝/导出/样式/逻辑行文本既有 `<0` 守卫天然跳过）。layout/model 逻辑行空间零改动；
+  命中链（LocateViewPos/MouseToLogical）凭 renderer 滞留末帧视图行扣减其上方边框行数，
+  命中边框行 → 边界块 + ALocal = -1（走根头点击语义：按下即开对话模态/折叠切换，
+  不起选；MouseUp 选区门控走不到，down 直达）。
+  滞留有效期 = painted 帧：模型世代失配（全量重排后未重渲：快照/换宽/mermaid
+  重投影；尾部追加与流式文本不增世代，上方映射不变）或视口首行失配（滚动后）
+  → 过期回落旧路径；fold 切换不增世代 → 三个折叠入口（ToggleFoldAtRow0/
+  FoldRoot/RestoreFoldIds）手动作废滞留（同帧点击不误映射）。调用方契约：
+  改模型必须重渲再命中（生产帧纪律）。折叠摘要行既有漂移保持现状（非本刀范围）。
+- **样式**：边框行 BlockIndex = 边界块，自动取其 kind 样式（顶=用户色系，底=尾块色系；
+  如实记录——真弱化需渲染 synthetic 行样式通道，另刀）。
+- **跟随锚点**：ViewRow0 按视图行（TotalRows + FChromeRows − FAnchorSlack − H，
+  FChromeRows = 展开 span × 2）。2E 是高估（R1 舍顶/窄屏裁剪致实际边框少）→
+  RenderViewport 跟随态逐帧收敛：MeasureViewShortfall 只走行映射（不画、不碰滞留）
+  测短缺（sticky 占行已扣），回扣锚点至多 3 轮后只画一次（同 buffer 多次重绘会
+  留短盖长残边——WriteRow 只画文本列不扫尾）；世代切换/无边框 → 余量清零。
+  smFixed offset 钳制沿用同一 LMax（含余量），不另收敛。
+- **零回归**：spans 为空 → Build 输出逐字节一致（门测钉）。
+- **三仓对照**：opencode 仅 footer expand、codex 仅 transcript expand、grok 截断 зуб——
+  三家均无请求级边框，本刀为独有面（门测钉住，不宣称超越）。
+- **非目标**：渐进弱化（D2 待定）、D5 类型渲染器、D3 全局圈（各另刀）。
+
+## 5. 与现有模型关系
 
 - S4 块流：**零改动**（前缀和/增量渲染/ViewportLines 全保留）。
 - 折叠实现：树级折叠在视口行映射处截断子树（块流行映射已有 Kind 边界，
   树提供「子树范围」更精确的边界）——不改变 TotalRows（LAYOUT.md §5.1 原则）。
 - 模态 = 覆盖层机制（VIEWS.md §4 复用）；导出/拷贝 = core TClipboard/core.io。
 
-## 5. 三仓对照与超越点
+## 6. 三仓对照与超越点
 
 | 维度 | grok | opencode | codex | 我们 |
 |------|------|----------|-------|------|
@@ -211,20 +248,26 @@ end;
 明确拒绝：改 protocol 加 ParentId 字段（破坏协议兼容/序列化面）；
 块流改造为树（S4 性能基准不回归承诺）。
 
-## 6. 切片
+## 7. 切片
 
 | 切片 | 内容 | 门测 |
 |------|------|------|
 | S22 响应树 | TuiBuildTree + 树级折叠（FoldTree/视口映射截断）+ 对话模态（子树摘要/拷贝 core TClipboard/导出 Markdown/折叠/关闭） | 归属规则（多根/续跑隐式根）、RootOf 二分、Summary、折叠渲染（1 行摘要/展开恢复）、模态动作（拷贝载荷/导出文本） |
+| S46 请求窗边框 | 一请求一窗（顶/底边框行 -2 哨兵，R1 舍顶保底，rsDone/rsActive/rsFailed 字形）+ 滞留末帧命中链（世代/首行守卫 + fold 手动作废）+ 跟随收敛（2E 高估回扣，先测后画） | 边框行数/哨兵/倒置/R1 双规则（test_tree）、MapViewRow 全分支（test_render）、跟随尾/高窗收敛/双根贴底/底边框点击/陈旧回落（test_session）、smoke 28 轮 |
 
 S22 之后逐切片落地细节见 §3.3（S39 定位/导航、S41 折叠持久化、S42 统计、S43 搜索、S44 对话对比）；全模块切片总表见 [`README.md`](README.md) §6.2（SLICES 台账）。
 
 S22 依赖 S10（会话接入）与 S13（拷贝链）；导出文件路径依赖 core.io（D27）。
 
-## 7. 未决问题
+## 8. 未决问题
 
 1. 导出格式细节：Markdown 围栏语言标记来自语法引擎检测（UX.md §2）——复用。
 2. 模态默认动作（Enter = 拷贝 or 关闭）——实现时按习惯定（建议 Enter=拷贝）。
-3. ~~FoldTree 持久化位置（会话文件 vs 本地状态）~~ **S41 定案：会话文件**
+3. 连发绝对跳转累加（S46 smoke 8.4 捞出，既有机制）：taScrollToRow 流模式按
+  `Target = Offset + (AArg - Offset)`——Offset 在流未推进时是旧值，连发多次
+  绝对跳转按旧基线累加（不链式步进）；人手按键间隔 > 流沉降，无感，
+  pty 同批连发才暴露。修法（另刀）：基线取流活跃时用 ScrollStream.Target。
+  smoke 8.4a/b 已改间隔连按，不依赖此语义。
+4. ~~FoldTree 持久化位置（会话文件 vs 本地状态）~~ **S41 定案：会话文件**
    `<home>/sessions/<ws>/<sid>/ui.json`（拒绝 codex 写回全局 config.toml——
    FoldTree 按会话分桶；拒绝 opencode 组件级 ephemeral 折叠——重启即丢）。

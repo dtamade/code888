@@ -657,6 +657,63 @@ begin
   M.Free;
 end;
 
+{ S46：滞留末帧映射——边框命中/上方扣减/世代失配/首行失配/未渲染/手动作废 }
+procedure TestChromeMapViewRow;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  F: TScrollbackFoldOptions;
+  LAdj, LChrome: Integer;
+begin
+  M := MakeModel('l1'#10'l2'#10'l3');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  { 未渲染 → 滞留无效，走旧路径 }
+  CheckTrue(not R.MapViewRow(0, M.Generation, 0, LAdj, LChrome),
+    'no frame not mapped');
+  F := Default(TScrollbackFoldOptions);
+  SetLength(F.TreeSpans, 1);
+  F.TreeSpans[0].BlockFrom := 0;
+  F.TreeSpans[0].BlockTo := 0;
+  F.TreeSpans[0].Summary := '❯ t · 1 响应';
+  F.TreeSpans[0].Collapsed := False;
+  F.TreeSpans[0].State := rsDone;
+  { 3 内容 + 顶 + 底 = 5 行（R1：5 ≤ 40 放得下） }
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F);
+  CheckTrue(R.MapViewRow(0, M.Generation, 0, LAdj, LChrome),
+    'top chrome mapped');
+  CheckEqual(0, LChrome, 'top chrome block');
+  CheckTrue(R.MapViewRow(1, M.Generation, 0, LAdj, LChrome),
+    'content row mapped');
+  CheckEqual(-1, LChrome, 'content not chrome');
+  CheckEqual(0, LAdj, 'one chrome above subtracted');
+  CheckTrue(R.MapViewRow(3, M.Generation, 0, LAdj, LChrome),
+    'last content mapped');
+  CheckEqual(2, LAdj, 'chrome above counted once');
+  CheckTrue(R.MapViewRow(4, M.Generation, 0, LAdj, LChrome),
+    'bottom chrome mapped');
+  CheckEqual(0, LChrome, 'bottom chrome block');
+  { 世代失配（全量重排后未重渲）→ 过期 }
+  CheckTrue(not R.MapViewRow(1, M.Generation + 1, 0, LAdj, LChrome),
+    'generation mismatch expired');
+  { 首行失配（滚动后）→ 过期 }
+  CheckTrue(not R.MapViewRow(1, M.Generation, 2, LAdj, LChrome),
+    'row0 mismatch expired');
+  { 越界 → 过期 }
+  CheckTrue(not R.MapViewRow(40, M.Generation, 0, LAdj, LChrome),
+    'out of frame expired');
+  { fold 切换手动作废 → 过期（同帧点击不误映射） }
+  R.InvalidateLastView;
+  CheckTrue(not R.MapViewRow(0, M.Generation, 0, LAdj, LChrome),
+    'invalidated not mapped');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui render (M13 S5)');
   T.Test('first frame (M13 S5)', @TestFirstFrame);
@@ -674,6 +731,7 @@ begin
   T.Test('image halfband (K60)', @TestImageRenderHalfBand);
   T.Test('mermaid render (K24)', @TestMermaidRender);
   T.Test('mermaid afford dim (K39)', @TestMermaidAffordDim);
+  T.Test('chrome map view row (S46)', @TestChromeMapViewRow);
 
   if not T.Run then
     Halt(1);

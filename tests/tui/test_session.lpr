@@ -347,7 +347,8 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
   Sess.Render(B);
-  CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0,
+  CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'request window top (S46)');
+  CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0,
     'scrollback not covered');
   CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer intact');
   CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'status row intact');
@@ -2008,7 +2009,8 @@ begin
   Sess.SetSnapshot(MakeSnap('hello tui'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'scrollback first row');
+  CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'request window top (S46)');
+  CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0, 'scrollback first row');
   CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'workbench status row 23');
   CheckTrue(Pos('Idle', RowAsString(B, 23)) > 0, 'status text in workbench (k76 runtime word)');
   CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer row 22');
@@ -2079,7 +2081,8 @@ begin
   Sess.SetSnapshot(MakeSnap('hello tui'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 10), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'narrow scrollback');
+  CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'request window top (S46)');
+  CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0, 'narrow scrollback');
   CheckTrue(Pos('Enter', RowAsString(B, 8)) = 0, 'no hint row on narrow');
   CheckTrue(Pos('❯', RowAsString(B, 9)) > 0, 'composer merged row 9');
   { slash 弹出：short 档（scrollback 高 9 ≥ 3）提示行 + 组列表截断显示 }
@@ -2122,12 +2125,13 @@ begin
   CheckTrue(Pos('deepseek-v4-flash', RowAsString(B, 4)) > 0, 'model shown');
   CheckTrue(Pos('Tools', RowAsString(B, 6)) > 0, 'tools panel title');
   CheckTrue(Pos('bash', RowAsString(B, 7)) > 0, 'recent tool listed');
-  CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0, 'scrollback intact');
+  CheckTrue(Pos('hello tui', RowAsString(B, 2)) > 0, 'scrollback intact');
   B.Free;
   { 窄屏（120×30，side 放不下）：无面板、主列满宽 }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('hello tui', RowAsString(B, 0)) > 0, 'narrow: full main column');
+  CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'request window top (S46)');
+  CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0, 'narrow: full main column');
   B.Free;
   { /panels 关闭 → wide 屏仍无面板 }
   Sess.ApplyAction(taTogglePanels, 0, '', Fx);
@@ -2162,15 +2166,15 @@ begin
   Sess.SetSnapshot(Snap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 20), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('r1', RowAsString(B, 0)) > 0, 'head rows shown');
-  CheckTrue(Pos('more', RowAsString(B, 8)) > 0, 'fold summary row 8');
-  CheckTrue(Pos('r10', RowAsString(B, 9)) = 0, 'tail rows hidden');
+  CheckTrue(Pos('r1', RowAsString(B, 1)) > 0, 'head rows shown');
+  CheckTrue(Pos('more', RowAsString(B, 9)) > 0, 'fold summary row 9');
+  CheckTrue(Pos('r10', RowAsString(B, 10)) = 0, 'tail rows hidden');
   { 展开视口首行块 }
   Sess.ApplyAction(taScrollTop, 0, '', Fx);
   Sess.Render(B);
   CheckTrue(Sess.ToggleFoldAtRow0, 'toggle first block');
   Sess.Render(B);
-  CheckTrue(Pos('r10', RowAsString(B, 9)) > 0, 'expanded tail rows visible');
+  CheckTrue(Pos('r10', RowAsString(B, 10)) > 0, 'expanded tail rows visible');
   Sess.Free;
   B.Free;
 end;
@@ -2189,8 +2193,39 @@ begin
   Sess.SetSnapshot(Snap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 6), TCell(CELL_EMPTY));
   Sess.Render(B);
+  { S46：跟随按视图行锚定（R1 舍顶：窗放不下保内容 + 底）+ P0-1 收敛：
+    2E 高估回扣后尾部贴底，无空白行（旧过头帧把底边框悬在第 3 行） }
+  CheckTrue(Pos('row1', RowAsString(B, 0)) > 0, 'converged head visible');
+  CheckTrue(Pos('row3', RowAsString(B, 2)) > 0, 'second tail row visible');
   CheckTrue(Pos('row4', RowAsString(B, 3)) > 0, 'tail row visible');
-  CheckTrue(Pos('row1', RowAsString(B, 0)) > 0, 'head row visible');
+  CheckTrue(Pos('╰', RowAsString(B, 4)) = 1, 'window bottom closes tail');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S46 P0-1 真收敛钉：高窗（10 行 > 视口 5）R1 舍顶 → 2E 高估 1 行；
+  无收敛时底边框悬空 + 尾行被顶掉（B3=╰/B4 空）；收敛后贴底无空行 }
+procedure TestFollowTallConverge;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  I: Integer;
+  LText: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  LText := 'r1';
+  for I := 2 to 10 do
+    LText := LText + #10'r' + IntToStr(I);
+  Snap := MakeSnap(LText);
+  Sess.SetSnapshot(Snap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 6), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('r7', RowAsString(B, 0)) > 0, 'converged head r7');
+  CheckTrue(Pos('r10', RowAsString(B, 3)) > 0, 'tail r10 visible');
+  CheckTrue(Pos('╰', RowAsString(B, 4)) = 1, 'bottom flush no blanks');
   Sess.Free;
   B.Free;
 end;
@@ -2437,9 +2472,10 @@ begin
   Sess.SetSnapshot(MakeSnap('abcdefghijklmnopqrstuvwxyz'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 12, 20), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckEqual('abcdefghijkl', System.Copy(RowAsString(B, 0), 1, 12),
+  CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'request window top (S46)');
+  CheckEqual('abcdefghijkl', System.Copy(RowAsString(B, 1), 1, 12),
     'wrap first row = first 12 cols');
-  CheckEqual('mnopqrstuvwx', System.Copy(RowAsString(B, 1), 1, 12),
+  CheckEqual('mnopqrstuvwx', System.Copy(RowAsString(B, 2), 1, 12),
     'wrap second row');
   Sess.Free;
   B.Free;
@@ -2513,6 +2549,72 @@ begin
   SetLength(Result.Messages, 6);
   for I := 0 to 5 do
     Result.Messages[I] := A[I];
+end;
+
+{ S46 P0-1 双根跟随：两窗背靠背（4 边框 + 6 内容 = 10 行满视口），
+  窗间行号无漂移，尾窗底边框贴底 }
+procedure TestFollowTwoRoots;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeJumpFailSnap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 12), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'first window opens');
+  CheckTrue(Pos('✗', RowAsString(B, 0)) > 0, 'failed glyph on first window');
+  CheckTrue(Pos('╰', RowAsString(B, 5)) = 1, 'first window closes');
+  CheckTrue(Pos('╭', RowAsString(B, 6)) = 1, 'second window opens');
+  CheckTrue(Pos('再试', RowText(B, 7)) > 0, 'second window head');
+  CheckTrue(Pos('好', RowText(B, 8)) > 0, 'second window tail');
+  CheckTrue(Pos('╰', RowAsString(B, 9)) = 1, 'second window flush bottom');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S46：底边框单击 = 根头语义（开 u1 模态，不起选；与顶边框同效） }
+procedure TestChromeBottomClick;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('╰', RowAsString(B, 6)) = 1, 'bottom chrome row');
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 6, 0);
+  Sess.ApplyMouse(mkDrag, mbLeft, 8, 7, 10);
+  Sess.ApplyMouse(mkUp, mbLeft, 8, 7, 20);
+  CheckEqual('u1', Sess.State.Modal.Root, 'bottom chrome opens root modal');
+  CheckEqual('', Sess.SelectionText, 'chrome never starts selection');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S46 P1-1：fold 切换不增世代 → 滞留手动作废；未重渲前命中走旧路径
+  （曾是边框的首行回到内容映射：不起模态、正常起选；重渲后摘要行） }
+procedure TestFoldStaleFallsBack;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'top chrome before fold');
+  Sess.FoldRoot('u1');
+  { 未重渲：旧路径（无滞留）→ 内容行起选，不开模态 }
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
+  Sess.ApplyMouse(mkDrag, mbLeft, 10, 0, 10);
+  Sess.ApplyMouse(mkUp, mbLeft, 10, 0, 20);
+  CheckEqual('', Sess.State.Modal.Root, 'stale frame opens no modal');
+  CheckTrue(Sess.SelectionText <> '', 'stale frame falls back to content');
+  { 重渲后：折叠摘要行（滞留刷新，不再是边框） }
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowText(B, 0)) > 0, 'folded summary after rerender');
+  Sess.Free;
+  B.Free;
 end;
 
 { S44 fixture：双根工具序列快照——每工具一对 (tooluse, result Ok)，尾部 final；
@@ -2633,7 +2735,7 @@ begin
   Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
   Sess.Render(B);
-  CheckTrue(Pos('❯', RowText(B, 0)) = 0, 'click summary expands');
+  CheckTrue(Pos('╭', RowText(B, 0)) = 1, 'click summary expands');
   Sess.Free;
   B.Free;
 end;
@@ -2720,7 +2822,7 @@ begin
   { [折叠] 再按 → 展开 }
   Sess.ApplyEvent(K, Fx);
   Sess.Render(B);
-  CheckTrue(Pos('❯', RowText(B, 0)) = 0, 'modal fold untoggle');
+  CheckTrue(Pos('╭', RowText(B, 0)) = 1, 'modal fold untoggle');
   Sess.Free;
   B.Free;
 end;
@@ -2884,7 +2986,8 @@ begin
   Sess.Render(B);
   LFound := False;
   for I := 0 to B.Height - 1 do
-    if Pos('响应', RowText(B, I)) > 0 then
+    { S46：跳过请求窗顶行（其 header 含『响应』计数段，非模态脚注） }
+    if (Pos('响应', RowText(B, I)) > 0) and (Pos('╭', RowText(B, I)) <> 1) then
     begin
       LFound := True;
       CheckTrue(Pos('4响应·1工具·5块', RowText(B, I)) > 0,
@@ -2927,7 +3030,8 @@ begin
   Sess.Render(B);
   LFound := False;
   for I := 0 to B.Height - 1 do
-    if Pos('响应', RowText(B, I)) > 0 then
+    { S46：跳过请求窗顶行（其 header 含『响应』计数段，非模态脚注） }
+    if (Pos('响应', RowText(B, I)) > 0) and (Pos('╭', RowText(B, I)) <> 1) then
     begin
       LFound := True;
       CheckTrue(Pos('3响应·1工具（1失败）·8.2Ktok·4块', RowText(B, I)) > 0,
@@ -3525,7 +3629,7 @@ var
   LJoined: string;
   I: Integer;
 begin
-  { 单图：8 art 行 → affordance 行 = 视口 y 8；[Copy Source] 显示列 12-24 }
+  { 单图：8 art 行 → affordance 行 = 视口 y 9（S46 请求窗顶行 +1）；[Copy Source] 显示列 12-24 }
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeSnap(
     '```mermaid'#10 +
@@ -3539,33 +3643,35 @@ begin
   CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'affordance row rendered');
   CheckTrue(Pos('[Copy Source]', LJoined) > 0, 'copy button rendered');
   { 标签列不命中（未命中 → 载荷清空）；刀 47：标签区 = 折叠切换——
-    先折叠再展开恢复（防后续按钮断言行号漂移——折叠态 affordance 行 = 1） }
-  Sess.ApplyMouse(mkDown, mbLeft, 3, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 8, 0);
+    先折叠再展开恢复（防后续按钮断言行号漂移——折叠态 affordance 行 = 2） }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 9, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'label click no hit');
-  Sess.ApplyMouse(mkDown, mbLeft, 3, 1, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 0);
+  Sess.Render(B); { S46：折叠改模型 → 重渲刷新滞留（生产帧纪律） }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 2, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 2, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'unfold label no hit');
+  Sess.Render(B); { S46：同上 }
   { [Copy Source] 首列/中列/末列命中 → 源码载荷 }
-  Sess.ApplyMouse(mkDown, mbLeft, 12, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 12, 8, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 12, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 12, 9, 0);
   CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
     'hit first col -> source');
-  Sess.ApplyMouse(mkDown, mbLeft, 18, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 18, 8, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 18, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 18, 9, 0);
   CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
     'hit mid col -> source');
-  Sess.ApplyMouse(mkDown, mbLeft, 24, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 24, 8, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 24, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 24, 9, 0);
   CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
     'hit last col -> source');
   CheckEqual('', Sess.State.Modal.Root, 'no modal on affordance click');
   { 越界列 / art 行不命中 }
-  Sess.ApplyMouse(mkDown, mbLeft, 30, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 30, 8, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 30, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 30, 9, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'beyond button no hit');
-  Sess.ApplyMouse(mkDown, mbLeft, 15, 3, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 15, 3, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 4, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 4, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'art row no hit');
   Sess.Free;
   B.Free;
@@ -3580,13 +3686,13 @@ begin
     '```'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { 图 1（TD 8 art 行）affordance = y 8；图 2（LR 4 art 行）affordance = y 12 }
-  Sess.ApplyMouse(mkDown, mbLeft, 15, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 15, 8, 0);
+  { 图 1（TD 8 art 行）affordance = y 9；图 2（LR 4 art 行）affordance = y 13 }
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 9, 0);
   CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
     'two-diagram first source');
-  Sess.ApplyMouse(mkDown, mbLeft, 15, 12, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 15, 12, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 13, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 13, 0);
   CheckEqual('flowchart LR'#10'  X --> Y'#10, Sess.MermaidCopyPayload,
     'two-diagram second source');
   Sess.Free;
@@ -3596,8 +3702,8 @@ begin
   Sess.SetSnapshot(MakeSnap('普通文本消息'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 15, 0, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 15, 0, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 1, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'plain message no hit');
   CheckEqual('', Sess.State.Modal.Root, 'plain message no modal');
   Sess.Free;
@@ -3621,35 +3727,36 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   LBlk := Sess.Model.BlockAt(0);
-  { A 盒（块内行 0..2 列 0..4）：标签行/顶边框行命中 → 复制 'A' }
-  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 2, 1, 0);
+  { A 盒（块内行 0..2 列 0..4）：标签行/顶边框行命中 → 复制 'A'（S46 +1） }
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 2, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 2, 2, 0);
   CheckEqual('A', Sess.NodeCopyPayload, 'click node A copies label');
   CheckEqual('', Sess.State.Modal.Root, 'no modal on node click');
-  Sess.ApplyMouse(mkDown, mbLeft, 0, 0, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 0, 0, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 0, 1, 0);
   CheckEqual('A', Sess.NodeCopyPayload, 'box top border row also hit');
   { B 盒（块内行 5..7）→ 复制 'B' }
-  Sess.ApplyMouse(mkDown, mbLeft, 4, 5, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 4, 5, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 4, 6, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 6, 0);
   CheckEqual('B', Sess.NodeCopyPayload, 'click node B copies label');
   { 盒外（边线行 4 列 0）→ 载荷清空 }
-  Sess.ApplyMouse(mkDown, mbLeft, 0, 4, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 0, 4, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 5, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 0, 5, 0);
   CheckEqual('', Sess.NodeCopyPayload, 'outside box no hit');
   { affordance 行（按钮区）→ 不触发节点复制 }
-  Sess.ApplyMouse(mkDown, mbLeft, 12, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 12, 8, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 12, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 12, 9, 0);
   CheckEqual('', Sess.NodeCopyPayload, 'affordance button not node');
   { 标签区单击 = 折叠切换（不复制节点/源码载荷）→ 折叠生效 }
-  Sess.ApplyMouse(mkDown, mbLeft, 3, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 8, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 9, 0);
   CheckEqual('', Sess.NodeCopyPayload, 'fold label no node copy');
   CheckEqual(2, System.Length(Sess.Model.BlockAt(0).Lines),
     'folded after label click');
-  { 折叠态：NodeHits 清空 → 节点单击不命中（载荷清空） }
-  Sess.ApplyMouse(mkDown, mbLeft, 2, 0, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 2, 0, 0);
+  { 折叠态：NodeHits 清空 → 节点单击不命中（载荷清空；重渲后点摘要行） }
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 2, 1, 0);
   CheckEqual('', Sess.NodeCopyPayload, 'folded node click no hit');
   Sess.Free;
   B.Free;
@@ -3658,8 +3765,8 @@ begin
   Sess.SetSnapshot(MakeSnap('普通文本消息'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 15, 0, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 15, 0, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 1, 0);
   CheckEqual('', Sess.NodeCopyPayload, 'plain message no node hit');
   Sess.Free;
   B.Free;
@@ -3711,20 +3818,20 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   LBlk := Sess.Model.BlockAt(0);
-  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 2, 1, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 2, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 2, 2, 0);
   CheckEqual('A', Sess.NodeCopyPayload, 'node latch A');
   CheckEqual(1, System.Length(Cap.Texts), 'node emitted once');
   CheckEqual('A', Cap.Texts[0], 'node sink payload');
   { ③ affordance 按钮 → 源码发射 }
-  Sess.ApplyMouse(mkDown, mbLeft, 12, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 12, 8, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 12, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 12, 9, 0);
   CheckEqual(2, System.Length(Cap.Texts), 'source emitted');
   CheckEqual(LBlk.MermaidAffords[0].Source, Cap.Texts[1], 'source sink payload');
   { ④ cmNone → 静默（sink 不调用；载荷 latch 仍置位） }
   Sess.ApplyClipboard(csOff);
-  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 2, 1, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 2, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 2, 2, 0);
   CheckEqual(2, System.Length(Cap.Texts), 'cmNone silent');
   CheckEqual('A', Sess.NodeCopyPayload, 'latch survives cmNone');
   Sess.Free;
@@ -3738,9 +3845,9 @@ begin
   Sess.SetSnapshot(MakeSnap('ab cd'#10'ef gh'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 2, 0, 1000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 3, 1, 1010);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1020);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 2, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 2, 1020);
   CheckEqual(1, System.Length(Cap.Texts), 'selection emitted');
   CheckEqual(Sess.SelectionText, Cap.Texts[0], 'selection sink payload');
   Sess.Free;
@@ -3830,12 +3937,12 @@ begin
   Sess.SetSnapshot(MakeSnap('ab cd'#10'ef gh'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { 拖选未释放 → 无 hint }
-  Sess.ApplyMouse(mkDown, mbLeft, 2, 0, 1000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 3, 1, 1010);
+  { 拖选未释放 → 无 hint（S46：内容行 +1） }
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 2, 1010);
   CheckEqual('', Sess.CopyHint, 'no hint before release');
   { 释放 → osc52 语义 hint（' cd'#10'ef g' = 8 字节）+ 渲染前插可见 }
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1020);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 2, 1020);
   CheckEqual('已复制 8 字节 · 请验证粘贴', Sess.CopyHint,
     'osc52 hint on release');
   { 渲染前插可见——CJK 全角尾格转空格，按约定用去空格行串（RowText）
@@ -4286,18 +4393,19 @@ begin
     CheckEqual(9, LR, 'diag view row 9 maps logical')
   else
     CheckTrue(False, 'diag view row 9 unmapped');
-  { 刀 49 诊断：hover 路径（LocateViewPos）对行 9 的映射 }
-  Sess.ApplyMouse(mkMoved, mbNone, 0, 9, 900);
-  CheckEqual(9, Sess.HoverViewRow, 'diag hover view row');
-  CheckEqual(9, Sess.HoverBufferRow, 'diag hover buffer row');
+  { 刀 49 诊断：hover 路径（LocateViewPos）对行 10 的映射 }
+  Sess.ApplyMouse(mkMoved, mbNone, 0, 10, 900);
+  CheckEqual(10, Sess.HoverViewRow, 'diag hover view row');
+  CheckEqual(10, Sess.HoverBufferRow, 'diag hover buffer row');
   { 拖选 fake-reply 行（逻辑行 9，列 0..9）→ 释放复制。
     刀 49：选区首行 ≠ 逻辑行 0 时导出曾为空（SelText 以绝对行号索引
-    相对行数组）——回归门：相邻 art 块的中段拖选必须完整导出。 }
-  Sess.ApplyMouse(mkDown, mbLeft, 0, 9, 1000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 9, 9, 1010);
+    相对行数组）——回归门：相邻 art 块的中段拖选必须完整导出。
+    S46：fake-reply 在视图行 10（窗顶行 +1）。 }
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 10, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 9, 10, 1010);
   CheckEqual('fake-reply', Sess.SelectionText,
     'adjacent row selection text visible');
-  Sess.ApplyMouse(mkUp, mbLeft, 9, 9, 1020);
+  Sess.ApplyMouse(mkUp, mbLeft, 9, 10, 1020);
   CheckEqual(1, System.Length(Cap.Texts), 'adjacent row copy emitted');
   CheckEqual('fake-reply', Cap.Texts[0], 'adjacent row sink payload');
   Sess.Free;
@@ -4341,10 +4449,10 @@ begin
   CheckEqual('', Sess.SelectionText, 'ghost selection must stay empty');
   Sess.ApplyMouse(mkUp, mbLeft, 9, 16, 1020);
   CheckEqual(0, System.Length(Cap.Texts), 'ghost selection copies nothing');
-  { 同会话内正常拖选不受污染 }
-  Sess.ApplyMouse(mkDown, mbLeft, 0, 9, 2000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 9, 9, 2010);
-  Sess.ApplyMouse(mkUp, mbLeft, 9, 9, 2020);
+  { 同会话内正常拖选不受污染（S46：fake-reply 在视图行 10） }
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 10, 2000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 9, 10, 2010);
+  Sess.ApplyMouse(mkUp, mbLeft, 9, 10, 2020);
   CheckEqual(1, System.Length(Cap.Texts), 'valid selection after ghost');
   CheckEqual('fake-reply', Cap.Texts[0], 'payload intact after ghost');
   Sess.Free;
@@ -4377,9 +4485,9 @@ begin
   for I := 0 to 29 do
     LJoined := LJoined + RowAsString(B, I);
   CheckTrue(Pos('┌───┐', LJoined) > 0, 'art visible before fold');
-  { 标签区单击（列 3，affordance 行）→ 折叠 }
-  Sess.ApplyMouse(mkDown, mbLeft, 3, LArtRowCnt, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, LArtRowCnt, 0);
+  { 标签区单击（列 3，affordance 行 + S46 窗顶行）→ 折叠 }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, LArtRowCnt + 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, LArtRowCnt + 1, 0);
   Sess.Render(B);
   CheckEqual(2, System.Length(Sess.Model.BlockAt(0).Lines),
     'folded: 1 summary + 1 affordance');
@@ -4391,17 +4499,17 @@ begin
   CheckTrue(Pos('▸', LJoined) > 0, 'fold summary visible');
   CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'folded label kept');
   CheckTrue(Pos('[Copy Source]', LJoined) > 0, 'folded button kept');
-  { 折叠态按钮区复制源码仍可用（affordance 行号已变 = 1——重取） }
+  { 折叠态按钮区复制源码仍可用（affordance 行号已变 = 1——重取；视图 +1） }
   LAffRow := Sess.Model.BlockAt(0).MermaidAffords[0].Row;
   CheckEqual(1, LAffRow, 'folded affordance row moved to 1');
-  Sess.ApplyMouse(mkDown, mbLeft, 12, LAffRow, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 12, LAffRow, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 12, LAffRow + 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 12, LAffRow + 1, 0);
   CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
     'folded copy source still works');
   CheckEqual('', Sess.NodeCopyPayload, 'fold label no node copy');
-  { 再点标签区（当前行）→ 展开恢复 }
-  Sess.ApplyMouse(mkDown, mbLeft, 3, LAffRow, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, LAffRow, 0);
+  { 再点标签区（当前行 + S46 窗顶行）→ 展开恢复 }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, LAffRow + 1, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, LAffRow + 1, 0);
   Sess.Render(B);
   CheckEqual(LArtRowCnt + 1, System.Length(Sess.Model.BlockAt(0).Lines),
     'unfolded rows restored');
@@ -4458,9 +4566,9 @@ begin
     LJoined := LJoined + RowAsString(B, I);
   CheckTrue(Pos('◇ mermaid', LJoined) = 0, 'off hides affordance row');
   CheckTrue(Pos('[Copy Source]', LJoined) = 0, 'off hides copy button');
-  { off 下单击原按钮列 → 无命中（MermaidAffords 清空） }
-  Sess.ApplyMouse(mkDown, mbLeft, 15, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 15, 8, 0);
+  { off 下单击原按钮列（S46 +1）→ 无命中（MermaidAffords 清空） }
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 9, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'off click no hit');
   { 再 /mermaid 无参 → auto：恢复 }
   N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid', Fx);
@@ -4474,8 +4582,8 @@ begin
   for I := 0 to 29 do
     LJoined := LJoined + RowAsString(B, I);
   CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'auto restores affordance row');
-  Sess.ApplyMouse(mkDown, mbLeft, 15, 8, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 15, 8, 0);
+  Sess.ApplyMouse(mkDown, mbLeft, 15, 9, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 15, 9, 0);
   CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
     'auto click hits again');
   { 带参三值：off / on（≡auto 显示）/ 非法 → auto }
@@ -5066,6 +5174,10 @@ begin
   T.Test('slash overlay (M13 S10)', @TestSlashOverlay);
   T.Test('narrow+short bands (M13 S10)', @TestNarrowShort);
   T.Test('follow tail', @TestFollowTail);
+  T.Test('follow tall converge (S46 P0-1)', @TestFollowTallConverge);
+  T.Test('follow two roots (S46 P0-1)', @TestFollowTwoRoots);
+  T.Test('chrome bottom click (S46)', @TestChromeBottomClick);
+  T.Test('fold stale falls back (S46 P1-1)', @TestFoldStaleFallsBack);
   T.Test('workbench multiline (S19)', @TestWorkbenchMultiline);
   T.Test('workbench undo/select (S19)', @TestWorkbenchUndoSelect);
   T.Test('workbench dynamic height (S19)', @TestWorkbenchDynamicHeight);

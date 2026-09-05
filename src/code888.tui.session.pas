@@ -171,6 +171,9 @@ type
     FLastDownPos: TPosition;
     FScrollCtrl: TuiScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
     FTree: TResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
+    FChromeRows: Int64;              { S46 展开 span 边框行滞留计数（跟随锚点） }
+    FAnchorSlack: Int64;             { S46 跟随收敛余量（2E 高估的回扣；逐帧收敛） }
+    FSlackGen: Int64;                { FAnchorSlack 对应模型世代（换代即清零） }
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
     FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
@@ -633,6 +636,9 @@ begin
   FHoverLinkIdx := -1;
   FHoverNodeIdx := -1;
   FScrollCtrl := TuiScrollCtrl.Create;
+  FChromeRows := 0;
+  FAnchorSlack := 0;
+  FSlackGen := -1;
 end;
 
 destructor TuiSession.Destroy;
@@ -663,6 +669,9 @@ begin
   FTree := TuiBuildTree(ASnap);
   FState.View.Mode := smFollow;
   FState.View.Offset := 0;
+  { S46：树重建 → 请求窗几何作废（跟随余量清零，滞留帧下次重渲刷新） }
+  FAnchorSlack := 0;
+  FRenderer.InvalidateLastView;
 end;
 
 { K65/K66 流式渐进：注入即重投影（model 尾块），不动滚动视图——
@@ -713,7 +722,10 @@ function TuiSession.ViewRow0(AHeight: Integer): Int64;
 var
   LMax: Int64;
 begin
-  LMax := FModel.TotalRows - AHeight;
+  { S46：跟随/钉底按视图行锚定 = 逻辑行 + 展开 span 边框行（滞留帧计数；
+    折叠摘要洞沿既有近似）− 收敛余量（2E 高估的回扣；RenderViewport 逐帧
+    收敛，见跟随锚点）。无 span 时 FChromeRows = 0，恒等旧式。 }
+  LMax := FModel.TotalRows + FChromeRows - FAnchorSlack - AHeight;
   if LMax < 0 then
     LMax := 0;
   if FState.View.Mode = smFollow then
@@ -739,10 +751,18 @@ end;
 function TuiSession.MouseToLogical(AX, AY: Integer; out APos: TPosition): Boolean;
 var
   LRow, LCol: Integer;
+  LAdj, LChrome: Integer;
 begin
   Result := False;
   if (AY < 0) or (AY >= FViewH) then
     Exit;
+  { S46：边框行不起选；其余扣减边框行数（无滞留走旧路径）。 }
+  if FRenderer.MapViewRow(AY, FModel.Generation, ViewRow0(FViewH),
+    LAdj, LChrome) then
+    if LChrome >= 0 then
+      Exit
+    else
+      AY := LAdj;
   if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, LCol) then
     Exit;
   APos := PositionMake(LCol, LRow);
@@ -776,7 +796,15 @@ procedure TuiSession.ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
 var
   LP: TPosition;
   LStart, LLen: Integer;
+  LAdj, LChrome: Integer;
 begin
+  { S46：边框行按下 = 根头语义（开模态/折叠切换），不起选 }
+  if FRenderer.MapViewRow(AY, FModel.Generation, ViewRow0(FViewH),
+    LAdj, LChrome) and (LChrome >= 0) then
+  begin
+    ModalActionAtRow(AX, AY);
+    Exit;
+  end;
   if not MouseToLogical(AX, AY, LP) then
     Exit;
   if (ANowMs - FLastClickMs < 500) and (LP.X = FLastDownPos.X) and
@@ -1192,12 +1220,26 @@ function TuiSession.LocateViewPos(AX, AY: Integer; out ABlock, ALocal,
 var
   LRow: Integer;
   LI: Integer;
+  LAdj, LChrome: Integer;
 begin
   Result := False;
   { 刀 45：视口界（与 MouseToLogical 同界）——滚动区外（工作台/状态行区）
     不映射到屏幕外内容行（防 hover/单击误中视口外行） }
   if (AY < 0) or (AY >= FViewH) then
     Exit;
+  { S46：滞留末帧扣减边框行；命中边框行 → 边界块 + ALocal = -1（根头语义）；
+    无滞留走旧路径（逐点一致）。 }
+  if FRenderer.MapViewRow(AY, FModel.Generation, ViewRow0(FViewH),
+    LAdj, LChrome) then
+    if LChrome >= 0 then
+    begin
+      ABlock := LChrome;
+      ALocal := -1;
+      ACol := AX;
+      Exit(True);
+    end
+    else
+      AY := LAdj;
   if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, ACol) then
     Exit;
   if LRow < 0 then
@@ -1301,6 +1343,9 @@ begin
   Result := LIdx >= 0;
   if Result then
     ApplyAction(taToggleFold, LIdx, '', Fx);
+  { S46：fold 切换不增模型世代 → 手动作废滞留（同帧点击不误映射）+ 锚点重收敛 }
+  FRenderer.InvalidateLastView;
+  FAnchorSlack := 0;
 end;
 
 function TuiSession.SubtreeLastBlock(ARoot: Integer): Integer;
@@ -1342,6 +1387,9 @@ begin
       Result := True;
   ApplyAction(taToggleTreeFold, 0, AId, Fx);
   Result := not Result;
+  { S46：同 ToggleFoldAtRow0（树折叠改请求窗几何） }
+  FRenderer.InvalidateLastView;
+  FAnchorSlack := 0;
 end;
 
 { S41 折叠持久化投影：拷贝 FoldTree（返回新数组；调用方修改不影响 State） }
@@ -1360,6 +1408,9 @@ end;
 procedure TuiSession.RestoreFoldIds(const AIds: array of string);
 begin
   FState.Fold.Tree := FilterExistingRootIds(FTree, AIds);
+  { S46：同 ToggleFoldAtRow0（恢复改请求窗几何） }
+  FRenderer.InvalidateLastView;
+  FAnchorSlack := 0;
 end;
 
 function TuiSession.ModalOpenRoot(AId: string): Boolean;
@@ -1445,7 +1496,9 @@ begin
   end;
   FModalMermaidSource := '';   { 未命中：载荷清空（latch = 上次单击结果） }
   FModalNodeLabel := '';       { 刀 47：节点载荷同律 }
-  if LBlk.Kind <> sbUser then
+  { S46：边框行（LLocal = -1）= 根头语义：折叠切换 / 开模态（不判块 kind，
+    上下边框同效；mermaid 命中已在 -1 守卫下 miss）。 }
+  if (LLocal <> -1) and (LBlk.Kind <> sbUser) then
     Exit;
   LRoot := FTree.RootOf(LBlock);
   if (LRoot < 0) or (LRoot >= System.Length(FTree.Nodes)) then
@@ -3427,39 +3480,91 @@ end;
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LFold: TScrollbackFoldOptions;
-  LI, LK: Integer;
-  LRoot: Integer;
+  LK: Integer;
+  LLastRoot, LW: Integer;
   LSpans: array of TTreeFoldSpan;
+  LRow0: Int64;
+  LShort, LStep, LI: Integer;
+
+  function LocFoldedRoot(const AId: string): Boolean;
+  var
+    FI: Integer;
+  begin
+    Result := False;
+    for FI := 0 to System.Length(FState.Fold.Tree) - 1 do
+      if FState.Fold.Tree[FI] = AId then
+        Exit(True);
+  end;
+
 begin
   LFold := Default(TScrollbackFoldOptions);
   LFold.ToolResultRows := kFoldToolResultRows;
   LFold.GroupMax := kFoldGroupMax;
   LFold.Expanded := FState.Fold.Expanded;
-  { S22 树级折叠：FoldTree（根 Id）→ 块区间 + 摘要（纯派生，不动模型） }
-  if System.Length(FState.Fold.Tree) > 0 then
+  { S22 树级折叠 + S46 请求窗：全根 spans（折叠根走摘要行，既有路径；
+    展开根走边框；零块根永不展框）。纯派生，不动模型。 }
+  if System.Length(FTree.Nodes) > 0 then
   begin
     LSpans := nil;
-    for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
-    begin
-      LRoot := -1;
-      for LK := 0 to System.Length(FTree.Nodes) - 1 do
-        if (FTree.Nodes[LK].Kind = rkRoot) and
-          (FTree.Nodes[LK].Id = FState.Fold.Tree[LI]) then
-          LRoot := LK;
-      if LRoot >= 0 then
+    FChromeRows := 0;
+    LLastRoot := -1;
+    for LK := 0 to System.Length(FTree.Nodes) - 1 do
+      if FTree.Nodes[LK].Kind = rkRoot then
+        LLastRoot := LK;
+    LW := ALayout.Scrollback.Width - 8;
+    if LW < 16 then
+      LW := 16;
+    for LK := 0 to System.Length(FTree.Nodes) - 1 do
+      if FTree.Nodes[LK].Kind = rkRoot then
       begin
         System.SetLength(LSpans, System.Length(LSpans) + 1);
         LSpans[System.Length(LSpans) - 1].BlockFrom :=
-          FTree.Nodes[LRoot].BlockFirst;
+          FTree.Nodes[LK].BlockFirst;
         LSpans[System.Length(LSpans) - 1].BlockTo :=
-          SubtreeLastBlock(LRoot);
+          SubtreeLastBlock(LK);
         LSpans[System.Length(LSpans) - 1].Summary :=
-          FTree.Summary(LRoot, ALayout.Scrollback.Width);
+          FTree.Summary(LK, LW);
+        LSpans[System.Length(LSpans) - 1].Collapsed :=
+          LocFoldedRoot(FTree.Nodes[LK].Id) or
+          (LSpans[System.Length(LSpans) - 1].BlockTo <
+            LSpans[System.Length(LSpans) - 1].BlockFrom);
+        if FTree.Nodes[LK].Failed then
+          LSpans[System.Length(LSpans) - 1].State := rsFailed
+        else if (LK = LLastRoot) and
+          TuiTurnActive(FState.Status.State) then
+          LSpans[System.Length(LSpans) - 1].State := rsActive
+        else
+          LSpans[System.Length(LSpans) - 1].State := rsDone;
+        { 边框行配对计数（顶+底；窄屏/裁剪的个别缺失属近似，折叠洞同类） }
+        if not LSpans[System.Length(LSpans) - 1].Collapsed then
+          Inc(FChromeRows, 2);
       end;
-    end;
     LFold.TreeSpans := LSpans;
-  end;
-  FRenderer.RenderSel(FModel, ViewRow0(ALayout.Scrollback.Height), ABuf,
+  end
+  else
+    FChromeRows := 0;
+  { S46 P0-1 跟随收敛：2E 是高估（R1 舍顶/窄屏裁剪致实际边框少），锚点
+    过头 → 尾部悬空白行。短缺 = 走到模型尾的信号：回扣锚点，至多 3 轮
+    （多窗连跳一次收敛），最后只画一次（同 buffer 多次重绘留残边）。
+    世代切换/无边框 → 余量清零。 }
+  if (FModel.Generation <> FSlackGen) or (FChromeRows = 0) then
+    FAnchorSlack := 0;
+  FSlackGen := FModel.Generation;
+  LRow0 := ViewRow0(ALayout.Scrollback.Height);
+  if FState.View.Mode = smFollow then
+    for LI := 1 to 3 do
+    begin
+      LShort := FRenderer.MeasureViewShortfall(FModel, LRow0, LFold,
+        ALayout.Scrollback.Height);
+      if (LShort <= 0) or (LRow0 <= 0) then
+        Break;
+      LStep := LShort;
+      if Int64(LStep) > LRow0 then
+        LStep := Integer(LRow0);
+      LRow0 := LRow0 - LStep;
+      FAnchorSlack := FAnchorSlack + LStep;
+    end;
+  FRenderer.RenderSel(FModel, LRow0, ABuf,
     DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y, FImagePixels);
   { 新内容指示（UX §1.3）：smFixed 且有未读行 → 视口顶行 ▼ N new }

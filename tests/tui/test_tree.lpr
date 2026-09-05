@@ -1,6 +1,7 @@
 { M13 S22 门测：消息响应树（TREE.md §1/§2/§6）——TuiBuildTree 归属规则
   （多根/隐式根/工具配对/失败标记）、RootOf 二分、SubtreeOf、Summary；
-  树级折叠视口映射（1 行摘要/展开恢复）。模态动作载荷（拷贝/导出）见
+  树级折叠视口映射（1 行摘要/展开恢复）；S46 请求窗边框（展开顶/底行/
+  哨兵/行数/倒置区间/纯函数）。模态动作载荷（拷贝/导出）见
   test_session.lpr（session 集成断言）。 }
 program test_tree;
 {$mode objfpc}{$H+}
@@ -10,10 +11,12 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
   nextpas.core.text.conv,
+  nextpas.core.text.width,
   code888.protocol,
   code888.session,
   code888.tui.scrollback,
   code888.tui.scrollback.types,
+  code888.tui.scrollback.viewport,
   code888.tui.selection,
   code888.tui.tree;
 
@@ -285,6 +288,8 @@ begin
   F.TreeSpans[0].BlockFrom := 0;
   F.TreeSpans[0].BlockTo := 6;
   F.TreeSpans[0].Summary := '❯ 请修复 bug · 4 响应（Enter 展开）';
+  F.TreeSpans[0].Collapsed := True;
+  F.TreeSpans[0].State := rsDone;
   SetLength(V, 64);
   N := M.ViewportLinesFold(0, 64, F, V, Default(TTextSelection));
   CheckEqual(1, N, 'folded viewport 1 line');
@@ -296,7 +301,132 @@ begin
   M.Free;
 end;
 
-{ S42：token 总量口径——protocol FoldStreamDeltas 主路径 TokensUsed=Input+Output（非输出侧） }
+{ S46 请求窗边框：展开 span → 顶/底边框行 + 内容；折叠/空 spans 行为不变 }
+procedure TestReqWindowChrome;
+var
+  M: TScrollbackModel;
+  F: TScrollbackFoldOptions;
+  V: array of TScrollbackViewLine;
+  N, NPlain, I, LBot: Integer;
+begin
+  M := TScrollbackModel.Create(FullSnap);
+  M.SetWrapWidth(80);
+  F := Default(TScrollbackFoldOptions);
+  SetLength(F.TreeSpans, 1);
+  F.TreeSpans[0].BlockFrom := 0;
+  F.TreeSpans[0].BlockTo := 3;
+  F.TreeSpans[0].Summary := '❯ 请修复 bug · 4 响应（Enter 展开）';
+  F.TreeSpans[0].Collapsed := False;
+  F.TreeSpans[0].State := rsFailed;
+  SetLength(V, 128);
+  N := M.ViewportLinesFold(0, 128, F, V, Default(TTextSelection));
+  CheckTrue(N > 3, 'windowed more rows than folded');
+  CheckTrue(Pos('╭', V[0].Text) = 1, 'top chrome opens');
+  CheckTrue(Pos('✗', V[0].Text) > 0, 'failed glyph swapped');
+  CheckEqual(kChromeLogicalLine, V[0].LogicalLine, 'top chrome sentinel');
+  CheckEqual(0, V[0].BlockIndex, 'top chrome block');
+  LBot := -1;
+  for I := 1 to N - 1 do
+    if (V[I].LogicalLine = kChromeLogicalLine) and (Pos('╰', V[I].Text) = 1) then
+      LBot := I;
+  CheckTrue(LBot > 0, 'bottom chrome closes');
+  CheckEqual(3, V[LBot].BlockIndex, 'bottom chrome block');
+  for I := 1 to N - 1 do
+    if I <> LBot then
+      CheckTrue(V[I].LogicalLine >= 0, 'non-chrome rows logical');
+  { 同内容无 spans → 行数恰少 2（边框零回归） }
+  F.TreeSpans := nil;
+  NPlain := M.ViewportLinesFold(0, 128, F, V, Default(TTextSelection));
+  CheckEqual(NPlain + 2, N, 'chrome adds exactly 2 rows');
+  for I := 0 to NPlain - 1 do
+    CheckTrue(V[I].LogicalLine >= 0, 'plain rows have no chrome');
+  M.Free;
+end;
+
+{ S46：倒置区间（零块根）永不展框；边框计数纯函数 }
+procedure TestReqWindowEdge;
+var
+  M: TScrollbackModel;
+  F: TScrollbackFoldOptions;
+  V: array of TScrollbackViewLine;
+  N, I: Integer;
+begin
+  M := TScrollbackModel.Create(FullSnap);
+  M.SetWrapWidth(80);
+  F := Default(TScrollbackFoldOptions);
+  SetLength(F.TreeSpans, 1);
+  F.TreeSpans[0].BlockFrom := 3;
+  F.TreeSpans[0].BlockTo := 2;
+  F.TreeSpans[0].Summary := '❯ 空';
+  F.TreeSpans[0].Collapsed := False;
+  F.TreeSpans[0].State := rsDone;
+  SetLength(V, 128);
+  N := M.ViewportLinesFold(0, 128, F, V, Default(TTextSelection));
+  for I := 0 to N - 1 do
+    CheckTrue(V[I].LogicalLine <> kChromeLogicalLine, 'inverted span no chrome');
+  CheckEqual(80, Integer(StringDisplayWidth(ChromeTopText('❯ t · 1 响应', rsDone, 80))),
+    'top chrome exact width');
+  CheckEqual(80, Integer(StringDisplayWidth(ChromeBottomText(80))),
+    'bottom chrome exact width');
+  CheckTrue(Pos('●', ChromeTopText('❯ t', rsActive, 80)) > 0, 'active glyph');
+  SetLength(V, 5);
+  V[0].LogicalLine := 0;
+  V[1].LogicalLine := kChromeLogicalLine;
+  V[2].LogicalLine := 3;
+  V[3].LogicalLine := kChromeLogicalLine;
+  V[4].LogicalLine := 5;
+  CheckEqual(0, ChromeRowsAbove(V, 5, 0), 'above row 0');
+  CheckEqual(1, ChromeRowsAbove(V, 5, 2), 'above row 2');
+  CheckEqual(2, ChromeRowsAbove(V, 5, 4), 'above row 4');
+  CheckEqual(2, ChromeRowsAbove(V, 5, 99), 'clamped row');
+  M.Free;
+end;
+
+{ S46 R1：窗放不下舍顶（小预算从顶进 → 无 ╭ 首行内容行）；
+  只关不补顶（从尾块进 → 内容 + ╰，不补 ╭） }
+procedure TestReqWindowR1Unfit;
+var
+  M: TScrollbackModel;
+  F: TScrollbackFoldOptions;
+  V: array of TScrollbackViewLine;
+  N, I: Integer;
+  LHasTop, LHasBottom: Boolean;
+begin
+  M := TScrollbackModel.Create(FullSnap);
+  M.SetWrapWidth(80);
+  F := Default(TScrollbackFoldOptions);
+  SetLength(F.TreeSpans, 1);
+  F.TreeSpans[0].BlockFrom := 0;
+  F.TreeSpans[0].BlockTo := 3;
+  F.TreeSpans[0].Summary := '❯ 请修复 bug · 4 响应（Enter 展开）';
+  F.TreeSpans[0].Collapsed := False;
+  F.TreeSpans[0].State := rsDone;
+  { 预算 2 < 内容 + 2 → 舍顶（逐字：内容行 + 2 ≤ 剩余行 不成立） }
+  SetLength(V, 2);
+  N := M.ViewportLinesFold(0, 2, F, V, Default(TTextSelection));
+  CheckEqual(2, N, 'unfit fills budget with content');
+  for I := 0 to N - 1 do
+    CheckTrue(V[I].LogicalLine >= 0, 'unfit no chrome emitted');
+  { 从尾逻辑行进（预算 3）：尾内容 + 关窗，不补顶 }
+  SetLength(V, 3);
+  N := M.ViewportLinesFold(M.TotalRows - 1, 3, F, V, Default(TTextSelection));
+  CheckTrue(N >= 2, 'tail frame has content + bottom');
+  CheckTrue(V[0].LogicalLine >= 0, 'tail first row content');
+  CheckEqual(kChromeLogicalLine, V[N - 1].LogicalLine, 'tail closes window');
+  CheckTrue(Pos('╰', V[N - 1].Text) = 1, 'tail bottom glyph');
+  LHasTop := False;
+  LHasBottom := False;
+  for I := 0 to N - 1 do
+  begin
+    if Pos('╭', V[I].Text) = 1 then
+      LHasTop := True;
+    if Pos('╰', V[I].Text) = 1 then
+      LHasBottom := True;
+  end;
+  CheckTrue(not LHasTop, 'severed window never reopens top');
+  CheckTrue(LHasBottom, 'severed window still closes');
+  M.Free;
+end;
 procedure TestTokensUsedTotal;
 var
   M: TMessage;
@@ -868,6 +998,9 @@ begin
   T.Test('filter existing root ids (S41)', @TestFilterExistingRootIds);
   T.Test('summary', @TestSummary);
   T.Test('fold viewport', @TestTreeFoldViewport);
+  T.Test('request window chrome (S46)', @TestReqWindowChrome);
+  T.Test('request window edge (S46)', @TestReqWindowEdge);
+  T.Test('request window R1 unfit (S46)', @TestReqWindowR1Unfit);
   T.Test('tokens used total (S42)', @TestTokensUsedTotal);
   T.Test('subtree stats (S42)', @TestSubtreeStats);
   T.Test('summary enriched (S42)', @TestSummaryEnriched);

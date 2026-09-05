@@ -92,9 +92,14 @@ type
     Tokens: TTuiTokenArray;
   end;
 
+  { S46 请求终态：rsDone 完成 / rsActive 尾部进行中 / rsFailed 含失败工具 }
+  TReqSpanState = (rsDone, rsActive, rsFailed);
+
   TTreeFoldSpan = record
     BlockFrom, BlockTo: Integer;
     Summary: string;
+    Collapsed: Boolean;   { S46：True=折叠走摘要行；False=展开走请求窗边框 }
+    State: TReqSpanState; { S46：请求终态（header 字形 + 未来渐进弱化依据） }
   end;
 
   TScrollbackFoldOptions = record
@@ -108,6 +113,11 @@ type
 const
   kMermaidButtonText = '[Copy Source]';
   kMermaidButtonCol = CODE888_SCROLL_MERMAID_BUTTON_COL;
+
+  { S46 边框哨兵：LogicalLine = -2 为请求窗边框行（纯视图行）。
+    <0 语义：-1 内容型合成行（摘要/'… more'，有文本归属）；
+    -2 装饰型合成行（边框，无文本归属，命中链扣减）。既有 <0 守卫全适用。 }
+  kChromeLogicalLine = -2;
 
 function TuiMermaidAffordHit(const ABlock: TScrollbackBlock;
   ARow, ACol: Integer): Integer;

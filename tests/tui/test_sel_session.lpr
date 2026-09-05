@@ -68,7 +68,7 @@ begin
   Result.SetSnapshot(S);
 end;
 
-{ 拖选：down(2,0) → drag(3,1) → up；选区文本跨行 }
+{ 拖选：down(2,1) → drag(3,2) → up；选区文本跨行（S46 窗顶行 +1） }
 procedure TestMouseDrag;
 var
   Sess: TuiSession;
@@ -77,13 +77,13 @@ begin
   Sess := MakeSession('ab cd'#10'ef gh');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 2, 0, 1000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 3, 1, 1010);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1020);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 2, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 2, 1020);
   CheckEqual(' cd'#10'ef g', Sess.SelectionText, 'drag across rows');
   { 释放后选区保留（渲染反色依赖）；再次单击新位置起新选 }
-  Sess.ApplyMouse(mkDown, mbLeft, 0, 0, 2000);
-  Sess.ApplyMouse(mkUp, mbLeft, 0, 0, 2010);
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 1, 2000);
+  Sess.ApplyMouse(mkUp, mbLeft, 0, 1, 2010);
   CheckEqual('', Sess.SelectionText, 'single click empty selection');
   B.Free;
   Sess.Free;
@@ -98,10 +98,10 @@ begin
   Sess := MakeSession('ab cd');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 3, 0, 1000);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 0, 1010);
-  Sess.ApplyMouse(mkDown, mbLeft, 3, 0, 1100);
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 0, 1110);
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 1, 1000);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1010);
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 1, 1100);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1110);
   CheckEqual('cd', Sess.SelectionText, 'double click selects word');
   B.Free;
   Sess.Free;
@@ -116,12 +116,12 @@ begin
   Sess := MakeSession('ab cd'#10'ef');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 1, 0, 1000);
-  Sess.ApplyMouse(mkUp, mbLeft, 1, 0, 1010);
-  Sess.ApplyMouse(mkDown, mbLeft, 1, 0, 1100);
-  Sess.ApplyMouse(mkUp, mbLeft, 1, 0, 1110);
-  Sess.ApplyMouse(mkDown, mbLeft, 1, 0, 1200);
-  Sess.ApplyMouse(mkUp, mbLeft, 1, 0, 1210);
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1000);
+  Sess.ApplyMouse(mkUp, mbLeft, 1, 1, 1010);
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1100);
+  Sess.ApplyMouse(mkUp, mbLeft, 1, 1, 1110);
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1200);
+  Sess.ApplyMouse(mkUp, mbLeft, 1, 1, 1210);
   CheckEqual('ab cd', Sess.SelectionText, 'triple click selects line');
   B.Free;
   Sess.Free;
@@ -134,11 +134,10 @@ var
   B: TBuffer;
   LLine, LCol: Integer;
 begin
-  Sess := MakeSession('abcdefghij klmnop');   { 16 列 → wrap 宽 10 → 段2: 'klmnop' }
-  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess := MakeSession('abcdefghij klmnop');   { 17 列 → 窄 buffer wrap 12 → 段2: 'lmnop' }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 12, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { Render 内部按 buffer 宽设 wrap；映射测试需窄 wrap → 渲染后覆盖 }
-  Sess.Model.SetWrapWidth(10);
+  { wrap 由 buffer 宽驱动（生产一致）；模型级映射断言 }
   CheckTrue(Sess.Model.ViewRowToLogicalPos(0, 0, 2, LLine, LCol),
     'row0 maps');
   CheckEqual(0, LLine, 'row0 = logical line 0');
@@ -146,11 +145,11 @@ begin
   CheckTrue(Sess.Model.ViewRowToLogicalPos(0, 1, 0, LLine, LCol),
     'row1 maps');
   CheckEqual(0, LLine, 'row1 = logical line 0 (wrap)');
-  CheckEqual(10, LCol, 'row1 col = wrap offset + 0');
-  { 跨 wrap 段拖选：段2 = ' klmnop'（列 10..16），列 12..15 = 'lmno' }
-  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 1000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 5, 1, 1010);
-  Sess.ApplyMouse(mkUp, mbLeft, 5, 1, 1020);
+  CheckEqual(12, LCol, 'row1 col = wrap offset + 0');
+  { 跨 wrap 段拖选：段2 屏列 0..4 = 逻辑 12..16，屏列 0..3 = 'lmno'（S46 视图行 +1） }
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 2, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 2, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 2, 1020);
   CheckEqual('lmno', Sess.SelectionText, 'selection on wrapped segment 2');
   B.Free;
   Sess.Free;
@@ -167,13 +166,13 @@ begin
   Sess := MakeSession('ab cd');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 3, 0, 1000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 4, 0, 1010);
-  Sess.ApplyMouse(mkUp, mbLeft, 4, 0, 1020);
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 4, 1, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 1, 1020);
   Sess.Render(B);
-  CheckTrue(ColorEquals(B.CellAt(4, 0)^.Bg, Th.Text),
+  CheckTrue(ColorEquals(B.CellAt(4, 1)^.Bg, Th.Text),
     'selected cell bg = inverted fg');
-  CheckTrue(not ColorEquals(B.CellAt(1, 0)^.Bg, Th.Text),
+  CheckTrue(not ColorEquals(B.CellAt(1, 1)^.Bg, Th.Text),
     'unselected cell bg untouched');
   B.Free;
   Sess.Free;
@@ -193,6 +192,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   LRow := Sess.Model.BlockAt(0).MermaidAffords[0].Row;
+  Inc(LRow); { S46：块内行 → 视口行（窗顶行 +1）；以下全用视口系 }
   { 初始无 hover }
   CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'no hover initially');
   CheckEqual(-1, Sess.HoverViewRow, 'no hover row initially');
@@ -222,11 +222,11 @@ begin
   C := B.CellAt(kMermaidButtonCol, LRow);
   CheckTrue(not (mbBold in C^.Modifier), 'no bold after leave');
   CheckTrue(not (mbUnderlined in C^.Modifier), 'no underline after leave');
-  { 普通行（边线行 3 列 0——刀 47：行 0 是 A 盒顶边框，已属节点 hover
+  { 普通行（边线行视口 4 列 0——块内 3 + 窗顶行；行 0 是 A 盒顶边框，已属节点 hover
     目标）与普通行间移动 → 恒 None 不重渲 }
-  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 0, 3, 5200), 'plain row no redraw');
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 0, 4, 5200), 'plain row no redraw');
   CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'plain row no target');
-  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 30, 10, 5300), 'plain move no redraw');
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 30, 11, 5300), 'plain move no redraw');
   { 重新进入 → 再次高亮（剥/加对称的往复验证） }
   CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, kMermaidButtonCol, LRow, 5400),
     're-enter requests redraw');
@@ -259,27 +259,27 @@ var
   C: PCell;
   LSrc: string;
 begin
-  { ① 拖选映射：屏幕 (0,1)→(4,2) = 视口 (0,0)→(4,1) = 逻辑行 0 列 0 →
-    行 1 列 4（选区 head 包含式——拖满两行） }
+  { ① 拖选映射：屏幕 (0,2)→(4,3) = 视口 (0,1)→(4,2) = 逻辑行 0 列 0 →
+    行 1 列 4（选区 head 包含式——拖满两行；S46 窗顶行 +1） }
   Sess := MakeSession('line0'#10'line1'#10'line2');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 50), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 0, 1, 1000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 4, 2, 1010);
-  Sess.ApplyMouse(mkUp, mbLeft, 4, 2, 1020);
+  Sess.ApplyMouse(mkDown, mbLeft, 0, 2, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 4, 3, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 3, 1020);
   CheckEqual('line0'#10'line1', Sess.SelectionText,
     'tall: screen row maps to viewport row (drag)');
   B.Free;
   Sess.Free;
 
-  { ② hover 映射：affordance 按钮视口行 LRow → 屏幕行 LRow+1；渲染高亮落
-    buffer 行 = TopPad + 视口行 = LRow+1 }
+  { ② hover 映射：affordance 按钮视口行 LRow+1 → 屏幕行 LRow+2；渲染高亮落
+    buffer 行 = TopPad + 视口行 = LRow+2（S46 窗顶行 +1） }
   Sess := MakeMermaidSession;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 50), TCell(CELL_EMPTY));
   Sess.Render(B);
-  LRow := Sess.Model.BlockAt(0).MermaidAffords[0].Row;
+  LRow := Sess.Model.BlockAt(0).MermaidAffords[0].Row + 1;
   CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, kMermaidButtonCol, LRow + 1, 5000),
-    'tall: enter button at screen row LRow+1 requests redraw');
+    'tall: enter button at screen row LRow+2 requests redraw');
   CheckEqual(Ord(htMermaidButton), Ord(Sess.HoverTarget), 'tall hover target');
   CheckEqual(LRow, Sess.HoverViewRow, 'tall hover view row');
   Sess.Render(B);
@@ -345,36 +345,36 @@ var
   B: TBuffer;
   C: PCell;
 begin
-  { URL 行 0：'see https://example.com/x now'——URL 显示列 4..24（span [4,25)） }
+  { URL 行视口 1：'see https://example.com/x now'——URL 显示列 4..24（span [4,25)；S46 +1） }
   Sess := MakeSession('see https://example.com/x now'#10'plain line');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   SimulateLoopFrame(Sess, B);
   { 初始无 hover }
   CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'link: no hover initially');
   { 进入链接（列 6）→ htLink + 重渲 }
-  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 6, 0, 5000),
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 6, 1, 5000),
     'link: enter redraws');
   CheckEqual(Ord(htLink), Ord(Sess.HoverTarget), 'link: hover target');
   { 链接内移动（同链接同行不同列）→ 不重渲 }
-  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 20, 0, 5010),
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 20, 1, 5010),
     'link: within link no redraw');
   { 渲染帧：scan 带 hover 坐标 → 命中链接加粗 }
   SimulateLoopFrame(Sess, B);
-  C := B.CellAt(4, 0);
+  C := B.CellAt(4, 1);
   CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'link: hover bold first char');
-  C := B.CellAt(20, 0);
+  C := B.CellAt(20, 1);
   CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'link: hover bold mid-span');
   { 同行离开链接（列 0 普通文本）→ htNone + 重渲；scan idle 剥粗 + 保留下划线 }
-  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 0, 0, 5100),
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 0, 1, 5100),
     'link: leave redraws');
   CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'link: plain col no target');
   SimulateLoopFrame(Sess, B);
-  C := B.CellAt(6, 0);
+  C := B.CellAt(6, 1);
   CheckTrue((C <> nil) and not (mbBold in C^.Modifier), 'link: no bold after leave');
   CheckTrue((C <> nil) and (mbUnderlined in C^.Modifier),
     'link: idle underline kept');
-  { 普通行（行 1）→ 恒 htNone 不重渲 }
-  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 5, 1, 5200),
+  { 普通行（视口 2）→ 恒 htNone 不重渲 }
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 5, 2, 5200),
     'link: plain row no redraw');
   CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'link: plain row no target');
   B.Free;
@@ -385,11 +385,11 @@ begin
   Sess := MakeSession('x https://a.co y https://b.co z');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   SimulateLoopFrame(Sess, B);
-  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 5, 1, 6000),
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 5, 2, 6000),
     'link: plain row no redraw (cross session)');
-  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 5, 0, 6010),
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 5, 1, 6010),
     'link: link-A enter redraws');
-  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 20, 0, 6020),
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 20, 1, 6020),
     'link: cross-link move redraws');
   CheckEqual(Ord(htLink), Ord(Sess.HoverTarget), 'link: cross-link keeps target');
   B.Free;
@@ -408,44 +408,44 @@ var
   LBlk: TScrollbackBlock;
   I, LBC, LBR: Integer;
 begin
-  { TD：A 盒行 0..2 列 0..4、B 盒行 5..7（上下排） }
+  { TD：A 盒视口行 1..3 列 0..4、B 盒视口行 6..8（上下排；S46 +1） }
   Sess := MakeMermaidSession;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'node: no hover initially');
   { 进入 A 盒（标签行列 2）→ htMermaidNode + 重渲 }
-  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 2, 1, 5000),
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 2, 2, 5000),
     'node: enter redraws');
   CheckEqual(Ord(htMermaidNode), Ord(Sess.HoverTarget), 'node: hover target');
   { 渲染 → A 盒（顶/标签/底行）加粗、B 盒不加粗 }
   Sess.Render(B);
-  C := B.CellAt(2, 1);
+  C := B.CellAt(2, 2);
   CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'node: A label bold');
-  C := B.CellAt(0, 0);
+  C := B.CellAt(0, 1);
   CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'node: A top row bold');
-  C := B.CellAt(2, 5);
+  C := B.CellAt(2, 6);
   CheckTrue((C <> nil) and not (mbBold in C^.Modifier), 'node: B not bold');
   { 节点内移动（同节点同行不同列）→ 不重渲 }
-  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 4, 1, 5010),
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 4, 2, 5010),
     'node: within node no redraw');
   { 节点内纵向移动（A 标签行 → A 底行）→ 行变 → 重渲（目标仍 node） }
-  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 1, 2, 5020),
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 1, 3, 5020),
     'node: within node row change redraws');
   CheckEqual(Ord(htMermaidNode), Ord(Sess.HoverTarget),
     'node: row move keeps target');
-  { 离开到边线行（行 4 列 0，盒外）→ htNone + 重渲；渲染剥粗 }
-  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 0, 4, 5100),
+  { 离开到边线行（视口 5 列 0，盒外）→ htNone + 重渲；渲染剥粗 }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 0, 5, 5100),
     'node: leave redraws');
   CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'node: outside no target');
   Sess.Render(B);
-  C := B.CellAt(2, 1);
+  C := B.CellAt(2, 2);
   CheckTrue((C <> nil) and not (mbBold in C^.Modifier),
     'node: no bold after leave');
   { 重新进入 → 再加粗（剥/加对称往复） }
-  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 2, 1, 5200),
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 2, 2, 5200),
     'node: re-enter redraws');
   Sess.Render(B);
-  C := B.CellAt(2, 1);
+  C := B.CellAt(2, 2);
   CheckTrue((C <> nil) and (mbBold in C^.Modifier), 'node: re-hover bold');
   B.Free;
   Sess.Free;
@@ -469,6 +469,7 @@ begin
       LBR := LBlk.MermaidNodeHits[I].Row;
       Break;
     end;
+  Inc(LBR); { S46：块内行 → 视口行（窗顶行 +1）；以下全用视口系 }
   CheckTrue(LBC >= 0, 'lr: B span found');
   { 进入 A（列 1，B 同行）→ 重渲 }
   CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 1, LBR, 6000),
@@ -500,11 +501,11 @@ begin
   Sess := MakeSession('alpha'#10'bravo'#10'charlie');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { 行 1 列 1 → 行 2 列 3（Head 列含端点）：'ravo'#10'char' }
-  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1000);
-  Sess.ApplyMouse(mkDrag, mbLeft, 3, 2, 1010);
+  { 视口行 2 列 1 → 行 3 列 3（Head 列含端点）：'ravo'#10'char'（S46 +1） }
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 2, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 3, 3, 1010);
   CheckEqual('ravo'#10'char', Sess.SelectionText, 'mid-session export');
-  Sess.ApplyMouse(mkUp, mbLeft, 3, 2, 1020);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 3, 1020);
   CheckEqual('ravo'#10'char', Sess.SelectionText, 'export survives release');
   B.Free;
   Sess.Free;
