@@ -1041,7 +1041,9 @@ function TWorktreeLifecycle.ResolveName(const AName: string): string;
 var
   Suffix: Integer;
   Path: string;
-  E: EGitError;
+  LNames: TStringArray;
+  LI: Integer;
+  LRegistered: Boolean;
 begin
   Result := AName;
   Suffix := 1;
@@ -1050,28 +1052,31 @@ begin
     Path := PathJoin([EnsureManagedBase, Result]);
     if not DirectoryExists(Path) then
     begin
-      { 目录不存在；检查 git worktree 注册 }
-      if FWtExt <> nil then
-      begin
-        try
-          FWtExt.LookupWorktree(Result);
-          { lookup 成功 = git 已注册，需换名 }
-        except
-          on E: EGitError do
-          begin
-            { S27 修复异常反逻辑：只在 GIT_ENOTFOUND (-3) 时视为"可用"
-              其他错误（IO/权限/仓库损坏）必须传播，否则会在已注册名上覆盖创建 }
-            if E.ErrorCode <> -3 then  { GIT_ENOTFOUND }
-              raise;
-            Exit;  { 未注册 = 可用 }
-          end;
-          on E: Exception do
-            { 非 EGitError 异常：保守 raise（不猜测语义） }
-            raise;
-        end;
-      end
-      else
+      { 目录不存在；检查 git worktree 注册。
+        B5：走 ListWorktrees 名单成员检查，不用 LookupWorktree 异常码——
+        native 后端 not-found 码为 0（继承单参构造，FErrorCode 未置），
+        唯 libgit2 给 -3（GIT_ENOTFOUND）；按码区分把后端实现细节泄漏进
+        产品（gbAuto 默认已切 native，旧检查恒假 → 异常逃逸上抛，
+        test_phase1 恢复门测定点红）。两后端 ListWorktrees 皆返回名，
+        跨后端一致，无异常契约依赖。名单不可读 → 保守视为未注册
+        （目录已确认不存在；真冲突由后继 AddWorktree 诚实失败）。 }
+      if FWtExt = nil then
         Exit;
+      try
+        LNames := FWtExt.ListWorktrees;
+      except
+        on E: Exception do
+          LNames := nil;
+      end;
+      LRegistered := False;
+      for LI := 0 to Length(LNames) - 1 do
+        if LNames[LI] = Result then
+        begin
+          LRegistered := True;
+          Break;
+        end;
+      if not LRegistered then
+        Exit;  { 未注册 = 可用 }
     end;
     Inc(Suffix);
     if Suffix > 20 then
