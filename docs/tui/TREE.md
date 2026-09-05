@@ -326,11 +326,17 @@ S22 依赖 S10（会话接入）与 S13（拷贝链）；导出文件路径依�
 
 1. 导出格式细节：Markdown 围栏语言标记来自语法引擎检测（UX.md §2）——复用。
 2. 模态默认动作（Enter = 拷贝 or 关闭）——实现时按习惯定（建议 Enter=拷贝）。
-3. 连发绝对跳转累加（S46 smoke 8.4 捞出，既有机制）：taScrollToRow 流模式按
-  `Target = Offset + (AArg - Offset)`——Offset 在流未推进时是旧值，连发多次
-  绝对跳转按旧基线累加（不链式步进）；人手按键间隔 > 流沉降，无感，
-  pty 同批连发才暴露。修法（另刀）：基线取流活跃时用 ScrollStream.Target。
-  smoke 8.4a/b 已改间隔连按，不依赖此语义。
+3. ~~连发绝对跳转累加（S46 smoke 8.4 捞出，既有机制）~~ **B2 DONE
+  （2026-09-05）**：taScrollToRow 流模式曾按 `Target = Offset + (AArg - Offset)`
+  走相对增量进流——Offset 在流未推进时是旧值，连发绝对跳转按旧基线累加
+  （ToRow 40 后 ToRow 60 得 Target=100 飞过头）。修法比原「基线取 Target」
+  建议更进一步：新增 `ViewScrollStreamToRow`（`code888.tui.app.view`，绝对
+  替换语义——直接置 Target := ARow；在位则断流取消在飞；在飞仅换目标/
+  方向并刷新输入时刻，动画时钟保持连续），dispatch 薄包装
+  `ScrollStreamToRow` 调用；相对滚动（Push）同向合并语义不动。门测
+  `scroll stream to-row burst replaces target (B2)`（连发后一次胜出 +
+  回跳当前位取消在飞；旧代码按算术必红）。smoke 8.4a/b 已改间隔连按，
+  不依赖此语义。
 4. ~~FoldTree 持久化位置（会话文件 vs 本地状态）~~ **S41 定案：会话文件**
    `<home>/sessions/<ws>/<sid>/ui.json`（拒绝 codex 写回全局 config.toml——
    FoldTree 按会话分桶；拒绝 opencode 组件级 ephemeral 折叠——重启即丢）。

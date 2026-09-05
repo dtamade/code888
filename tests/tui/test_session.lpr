@@ -608,6 +608,33 @@ begin
   Sess.Free;
 end;
 
+{ B2（S46§8.3）：连发绝对跳转——后一次替换在飞目标而非累加。
+  旧路径走相对增量进流：ToRow 40 后 ToRow 60 得 Target=40+(60-0)=100 飞过头。 }
+procedure TestScrollStreamToRowBurst;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollToRow, 40, '', Fx);
+  Sess.NowSeconds := 0.53;  { gap 0.03 < 0.08，同 burst }
+  Sess.ApplyAction(taScrollToRow, 60, '', Fx);
+  CheckTrue(Sess.State.View.Offset = 0, 'burst does not jump');
+  Sess.AdvanceScrollStream(1.0);
+  CheckEqual(60, Sess.State.View.Offset, 'burst: last jump wins');
+  CheckTrue(not Sess.ScrollStreamActive, 'burst stream ends');
+  Sess.Free;
+  { 回跳当前位 → 取消在飞，画面不动 }
+  ScrollStreamSetup(Sess, Fx);
+  Sess.ApplyAction(taScrollToRow, 40, '', Fx);
+  Sess.NowSeconds := 0.53;
+  Sess.ApplyAction(taScrollToRow, 0, '', Fx);
+  CheckTrue(not Sess.ScrollStreamActive, 'jump-to-current cancels stream');
+  Sess.AdvanceScrollStream(1.0);
+  CheckEqual(0, Sess.State.View.Offset, 'cancelled stream stays');
+  Sess.Free;
+end;
+
 { 立即动作（scrollTop/scrollBottom）断流：流激活中途打断不回走 }
 procedure TestScrollStreamInstantBreak;
 var
@@ -5376,6 +5403,7 @@ begin
   T.Test('scroll stream cap (k20)', @TestScrollStreamCap);
   T.Test('scroll stream disabled (k20)', @TestScrollStreamDisabled);
   T.Test('scroll stream to row (k20)', @TestScrollStreamToRow);
+  T.Test('scroll stream to-row burst replaces target (B2)', @TestScrollStreamToRowBurst);
   T.Test('scroll stream instant break (k20)', @TestScrollStreamInstantBreak);
   T.Test('recent picker (S24)', @TestRecentPicker);
   T.Test('completion path (S33)', @TestCompletionPath);

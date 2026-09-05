@@ -467,6 +467,12 @@ begin
   ViewScrollStreamPush(AState.View, ADelta, ANowSec);
 end;
 
+{ S46§8.3/B2：绝对行号跳转进流（替换语义，见 view 单元注释） }
+procedure ScrollStreamToRow(var AState: TTuiState; ARow: Int64; ANowSec: Double);
+begin
+  ViewScrollStreamToRow(AState.View, ARow, ANowSec);
+end;
+
 function TuiAdvanceScroll(var AState: TTuiState; ANowSec: Double): Boolean;
 begin
   Result := ViewAdvanceScroll(AState.View, ANowSec);
@@ -688,11 +694,8 @@ begin
         end
         else
         begin
-          { 滚动流模式：以当前 offset 为基准的相对增量进流（同一状态机）}
-          if AArg < 0 then
-            ScrollStreamPush(AState, -AState.View.Offset, ANowSec)
-          else
-            ScrollStreamPush(AState, AArg - AState.View.Offset, ANowSec);
+          { 滚动流模式：绝对跳转替换在飞目标（B2；相对增量进流会连发累加飞过头） }
+          ScrollStreamToRow(AState, AArg, ANowSec);
         end;
       end;
     taWrapWidth:
