@@ -220,6 +220,19 @@ end;
 - **三仓对照**：opencode 仅 footer expand、codex 仅 transcript expand、grok 截断 зуб——
   三家均无请求级边框，本刀为独有面（门测钉住，不宣称超越）。
 - **非目标**：渐进弱化（D2 待定；D5/D3 已落本文件下文）。
+- **D2 渐进弱化（本刀落地：旧窗边框弱化 + 同色系）**：
+  - **通道**：合成边框样式通道（paint 循环凭现帧 `TreeSpans` 归属：
+    非末窗 + 终态 done → 弱化；末窗/失败/进行中/无归属恒亮，D6 默认亮）。
+    弱化色 = `ToolResult`（Soft，与 D5 摘要同色系，层级语言统一）。
+  - **缓存正确性**：增量缓存以文本为键 → 并行 `FCacheDim` 列（末窗翻转文本
+    不变仍重画；门测跨帧翻转钉）。
+  - **范围**：仅边框行；内容行不动（token 调色板级弱化另刀）、sticky 不动、
+    图片块不动。窗间距留白（spacer 行）另刀（动视图行，需另立门测）。
+  - **两档非渐变**：末窗亮、旧 done 窗暗、失败/进行中恒亮。三仓对照一致：
+    codex（无年龄弱化；dim 只用于分隔符/标点/次文本；closed 只暗状态点；
+    错误恒亮）/ opencode（无年龄弱化；dim 按 kind/phase；错误 BOLD 亮；
+    chrome muted）/ grok（无年龄弱化；仅折叠态 muted；错误 hue 锁定）——
+    三家皆无按年龄渐变，本刀两档 + 失败豁免与三家惯例同构，不宣称超越。
 - **D5 类型化工具结果（本刀落地：摘要恒可见 + 原文折叠）**：
   - **穿透**：`TScrollbackBlock += ToolName`（结果块配对 `ToolUse.Name`，`Title` 保持
     原值零回归）；配对按 `ToolResult.Id` 全快照扫描（邻接假设拒绝——与
@@ -303,6 +316,7 @@ end;
 | S46 请求窗边框 | 一请求一窗（顶/底边框行 -2 哨兵，R1 舍顶保底，rsDone/rsActive/rsFailed 字形）+ 滞留末帧命中链（世代/首行守卫 + fold 手动作废）+ 跟随收敛（2E 高估回扣，先测后画） | 边框行数/哨兵/倒置/R1 双规则（test_tree）、MapViewRow 全分支（test_render）、跟随尾/高窗收敛/双根贴底/底边框点击/陈旧回落（test_session）、smoke 28 轮 |
 | D5 类型渲染器 | 结果块配对工具名 + 摘要恒首行 + trbJson 物化（9 工具摘要规则）+ 行流摘要弱化 + file_* 死分支移除 | 配对/摘要/物化/清单/fallthrough（test_scrollback 9 项）、真名分发 + 摘要弱化（test_blockrender）、ANSI/折叠/分组/会话行号余波迁移 |
 | D3 全局圈导航 | 终态单源 + 钟面 12 槽分桶 + overlay 小环 + 单击直达 + Alt+Home/End（含 S46 失败态死语义修复） | 分桶/钟面格/命中（test_tree 4 项）、可见/跳转/键位/隐藏/hover（test_session 5 项） |
+| D2 渐进弱化 | 旧窗边框弱化（合成行样式通道 + 弱化位缓存列 + D5 同色系；失败/进行中/末窗恒亮） | 旧窗暗/末窗亮/失败亮/跨帧翻转（test_render 2 项）、端到端（test_session 1 项） |
 
 S22 之后逐切片落地细节见 §3.3（S39 定位/导航、S41 折叠持久化、S42 统计、S43 搜索、S44 对话对比）；全模块切片总表见 [`README.md`](README.md) §6.2（SLICES 台账）。
 

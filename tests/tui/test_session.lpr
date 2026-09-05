@@ -2759,6 +2759,26 @@ begin
   B.Free;
 end;
 
+{ D2：旧窗边框端到端弱化（三根全 done：顶1 暗、顶3 亮） }
+procedure TestChromeDimSession;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeNavTallSnap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg,
+    DefaultRenderTheme(Th).ToolResult.Fg), 'old window chrome dimmed');
+  CheckTrue(ColorEquals(B.CellAt(0, 8)^.Fg,
+    DefaultRenderTheme(Th).User.Fg), 'latest window chrome bright');
+  Sess.Free;
+  B.Free;
+end;
+
 { S44 fixture：双根工具序列快照——每工具一对 (tooluse, result Ok)，尾部 final；
   左根 u1（下标 0）、右根下标 = 2 + 2*左工具数 }
 function MakeToolPairSnap(const ALeft, ARight: array of string): TSessionSnapshot;
@@ -5325,6 +5345,7 @@ begin
   T.Test('nav alt home end (D3)', @TestNavAltHomeEnd);
   T.Test('nav hidden single root (D3)', @TestNavHiddenSingleRoot);
   T.Test('nav hover (D3)', @TestNavHover);
+  T.Test('chrome dim session (D2)', @TestChromeDimSession);
   T.Test('workbench multiline (S19)', @TestWorkbenchMultiline);
   T.Test('workbench undo/select (S19)', @TestWorkbenchUndoSelect);
   T.Test('workbench dynamic height (S19)', @TestWorkbenchDynamicHeight);

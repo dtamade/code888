@@ -53,6 +53,7 @@ type
     FCacheText: array of string;
     FCacheKind: array of TScrollbackKind;
     FCacheSelHash: array of QWord;     { 选区键哈希：零分配替代 RunsKey 字符串 }
+    FCacheDim: array of Boolean;       { D2：边框弱化位（末窗翻转文本不变仍重画） }
     FCacheCount: Integer;
     FRow0: Int64;
     FFlowBlock: Integer;               { 行流缓存对应块；-1 无效 }
@@ -356,6 +357,24 @@ begin
     Result := 0;
 end;
 
+{ D2 合成边框样式通道：边框行归属窗判定（TreeSpans 根序，末元素即
+  最新窗）。非末窗 + 终态 done → 弱化；末窗/失败/进行中/无归属恒亮
+  （D6 默认亮）。调用方（paint 循环）以 AFold.TreeSpans 现帧为准；
+  跨帧末窗翻转由 FCacheDim 列感知（文本键不变仍重画）。 }
+function ChromeDimmed(const ASpans: array of TTreeFoldSpan;
+  ABlock: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to System.Length(ASpans) - 1 do
+    if (ABlock >= ASpans[I].BlockFrom) and (ABlock <= ASpans[I].BlockTo) then
+    begin
+      Result := (I <> System.High(ASpans)) and (ASpans[I].State = rsDone);
+      Exit;
+    end;
+end;
+
 procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
   ABuf: TBuffer; const ATheme: TRenderTheme;
   const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
@@ -376,6 +395,7 @@ var
   LKind: TScrollbackKind;
   LStyle: TStyle;
   LSame: Boolean;
+  LChromeDim: Boolean;             { D2：本行边框弱化（末窗翻转感知） }
   LSticky: TScrollbackViewLine;
   LDstRow: Integer;
   LInFence: Boolean;
@@ -494,6 +514,7 @@ begin
     SetLength(FCacheText, LCount);
     SetLength(FCacheKind, LCount);
     SetLength(FCacheSelHash, LCount);
+    SetLength(FCacheDim, LCount);
   end;
   { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）}
   LInFence := False;
@@ -593,20 +614,28 @@ begin
     { 刀 55：半块像素行豁免 RowTextEquals——buffer 真值是 ▀ 色块而非
       占位空格，文本比较恒假 → 每帧假阳性 SetString（先写空格再被
       cells 覆盖）。缓存字段相等即视为稳定，cells 由循环末每帧重画 }
+    { D2：边框弱化位进缓存键（文本/kind/选区全同但末窗翻转 → 重画） }
+    LChromeDim := (LView[I].LogicalLine = kChromeLogicalLine) and
+      ChromeDimmed(AFold.TreeSpans, LView[I].BlockIndex);
     if LCurrHalf then
       LSame := (ARow0 = FRow0) and (I < FCacheCount) and
         (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
-        (FCacheSelHash[I] = SelRunsHash(LView[I].SelRuns))
+        (FCacheSelHash[I] = SelRunsHash(LView[I].SelRuns)) and
+        (FCacheDim[I] = LChromeDim)
     else
       LSame := (ARow0 = FRow0) and (I < FCacheCount) and
         (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
         (FCacheSelHash[I] = SelRunsHash(LView[I].SelRuns)) and
+        (FCacheDim[I] = LChromeDim) and
         RowTextEquals(ABuf, LDstRow, LView[I].Text);
     if not LSame then
     begin
       LStyle := StyleForKind(ATheme, LKind);
       LStyle := StyleForHint(ATheme, LStyle, HintOf(LView[I], FlowFor(AModel,
         LView[I].BlockIndex)));
+      { D2：旧窗边框弱化（与 D5 摘要同色系 Soft，层级语言统一） }
+      if LChromeDim then
+        LStyle := ATheme.ToolResult;
       if LView[I].Lang <> lgNone then
         LView[I].Tokens := TokenizeLine(LView[I].Text, LView[I].Lang)
       else
@@ -618,6 +647,8 @@ begin
         FCacheKind[I] := LKind;
       if I < System.Length(FCacheSelHash) then
         FCacheSelHash[I] := SelRunsHash(LView[I].SelRuns);
+      if I < System.Length(FCacheDim) then
+        FCacheDim[I] := LChromeDim;
     end;
   end;
   { 视口变矮：清掉多出的旧槽位行 }

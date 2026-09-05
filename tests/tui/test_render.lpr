@@ -660,6 +660,121 @@ begin
   M.Free;
 end;
 
+{ D2 固件：双根（u1/a1/u2/a2 各 1 行文本块 0..3） }
+function MakeTwoRootModel: TScrollbackModel;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  procedure AppendMsg(const AId: string; ARole: TMessageRole; const AText: string);
+  var
+    LMsg: TMessage;
+  begin
+    LMsg := Default(TMessage);
+    LMsg.Id := AId;
+    LMsg.Role := ARole;
+    SetLength(LMsg.Parts, 1);
+    LMsg.Parts[0].Kind := pkText;
+    LMsg.Parts[0].Text := AText;
+    SetLength(Snap.Messages, System.Length(Snap.Messages) + 1);
+    Snap.Messages[System.High(Snap.Messages)] := LMsg;
+  end;
+begin
+  Snap := Default(TSessionSnapshot);
+  AppendMsg('u1', mrUser, 'first');
+  AppendMsg('a1', mrAssistant, 'reply one');
+  AppendMsg('u2', mrUser, 'second');
+  AppendMsg('a2', mrAssistant, 'reply two');
+  M := TScrollbackModel.Create(Snap);
+  M.SetWrapWidth(BW);
+  Result := M;
+end;
+
+procedure FillTwoSpans(var F: TScrollbackFoldOptions; ASecond: TReqSpanState);
+begin
+  F := Default(TScrollbackFoldOptions);
+  SetLength(F.TreeSpans, 2);
+  F.TreeSpans[0].BlockFrom := 0;
+  F.TreeSpans[0].BlockTo := 1;
+  F.TreeSpans[0].Summary := '❯ first';
+  F.TreeSpans[0].Collapsed := False;
+  F.TreeSpans[0].State := rsDone;
+  F.TreeSpans[1].BlockFrom := 2;
+  F.TreeSpans[1].BlockTo := 3;
+  F.TreeSpans[1].Summary := '❯ second';
+  F.TreeSpans[1].Collapsed := False;
+  F.TreeSpans[1].State := ASecond;
+end;
+
+{ D2：旧窗边框弱化（Soft），末窗恒亮；失败窗恒亮（D6） }
+procedure TestChromeDimOldWindow;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  F: TScrollbackFoldOptions;
+  LDim, LBright: TColor;
+begin
+  M := MakeTwoRootModel;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  LDim := DefaultRenderTheme(Th).ToolResult.Fg;
+  LBright := DefaultRenderTheme(Th).User.Fg;
+  R := TScrollbackRenderer.Create;
+  { 两窗全放下：[top1, first, reply one, bottom1, top2, second, ...] }
+  FillTwoSpans(F, rsDone);
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F);
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, LDim), 'old top dimmed');
+  CheckTrue(ColorEquals(B.CellAt(0, 3)^.Fg, LDim), 'old bottom dimmed');
+  CheckTrue(ColorEquals(B.CellAt(0, 4)^.Fg, LBright), 'latest top bright');
+  CheckTrue(ColorEquals(B.CellAt(0, 7)^.Fg, LBright) or
+    ColorEquals(B.CellAt(0, 7)^.Fg, Th.Text), 'latest bottom bright');
+  { 旧窗失败 → 恒亮（字形 ✗ 已由 S46/D3 保证，此处只钉亮度） }
+  FillTwoSpans(F, rsDone);
+  F.TreeSpans[0].State := rsFailed;
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F);
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, LBright), 'failed top bright');
+  CheckTrue(ColorEquals(B.CellAt(0, 3)^.Fg, LBright), 'failed bottom bright');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ D2：跨帧末窗翻转（文本/kind/选区全同 → 弱化位仍触发重画） }
+procedure TestChromeDimFlip;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  F: TScrollbackFoldOptions;
+  LDim, LBright: TColor;
+begin
+  M := MakeTwoRootModel;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  LDim := DefaultRenderTheme(Th).ToolResult.Fg;
+  LBright := DefaultRenderTheme(Th).User.Fg;
+  R := TScrollbackRenderer.Create;
+  { 首帧单窗（span1 即末窗 → 亮） }
+  F := Default(TScrollbackFoldOptions);
+  SetLength(F.TreeSpans, 1);
+  F.TreeSpans[0].BlockFrom := 0;
+  F.TreeSpans[0].BlockTo := 1;
+  F.TreeSpans[0].Summary := '❯ first';
+  F.TreeSpans[0].Collapsed := False;
+  F.TreeSpans[0].State := rsDone;
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F);
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, LBright), 'single window bright');
+  { 次帧新根到达（同首行同文本 → 旧顶必须翻暗） }
+  FillTwoSpans(F, rsDone);
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F);
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, LDim), 'old top flipped dim');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 { S46：滞留末帧映射——边框命中/上方扣减/世代失配/首行失配/未渲染/手动作废 }
 procedure TestChromeMapViewRow;
 var
@@ -735,6 +850,8 @@ begin
   T.Test('mermaid render (K24)', @TestMermaidRender);
   T.Test('mermaid afford dim (K39)', @TestMermaidAffordDim);
   T.Test('chrome map view row (S46)', @TestChromeMapViewRow);
+  T.Test('chrome dim old window (D2)', @TestChromeDimOldWindow);
+  T.Test('chrome dim flip (D2)', @TestChromeDimFlip);
 
   if not T.Run then
     Halt(1);
