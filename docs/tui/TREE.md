@@ -219,7 +219,7 @@ end;
 - **零回归**：spans 为空 → Build 输出逐字节一致（门测钉）。
 - **三仓对照**：opencode 仅 footer expand、codex 仅 transcript expand、grok 截断 зуб——
   三家均无请求级边框，本刀为独有面（门测钉住，不宣称超越）。
-- **非目标**：渐进弱化（D2 待定）、D5 类型渲染器、D3 全局圈（各另刀）。
+- **非目标**：渐进弱化（D2 待定；D5/D3 已落本文件下文）。
 - **D5 类型化工具结果（本刀落地：摘要恒可见 + 原文折叠）**：
   - **穿透**：`TScrollbackBlock += ToolName`（结果块配对 `ToolUse.Name`，`Title` 保持
     原值零回归）；配对按 `ToolResult.Id` 全快照扫描（邻接假设拒绝——与
@@ -243,6 +243,30 @@ end;
     拒绝藏 read 输出与五钩子分散）/ grok（label 显示键隔离改名 + 上下预览；
     拒绝纯字节帽与 schema-codegen）。调用行保持 `▶ Name`（D5 只做结果）。
   - **非目标**：Write 内容预览、plan 大纲提炼（另刀）。
+- **D3 全局圈导航（本刀落地：请求序列上的径向滚动条，单击直达）**：
+  - **数据**：根终态单源 `RootReqState`（请求窗 span 与导航环共用；子树失败 >
+    节点失败 > 尾根进行中 > Done）+ 本帧 `FRootStates` 缓存（Render 先填，
+    span 循环同读；Render 唯一入口）。附带修好 S46 死语义：根节点 Failed
+    永假（树只标 rkTool）→ 失败窗顶字形与失败 tick 此前到不了，改与
+    Summary 的 FailedTools 同源（FirstFailedTool 子树扫描，每帧 O(节点)）。
+  - **几何**：钟面 12 槽（-90° 起顺时针，Rx=4/Ry=2，9×5，纯函数
+    `BuildNavTicks`/`NavTickCell`/`NavTickAt`）；>12 根 ceil 均匀分桶，
+    桶态最重者胜（failed > active > done），跳转取桶首根（均匀可预测；
+    拒绝失败/进行中恒独立——复杂度换可预测性，另刀可提）。
+  - **呈现**：overlay 小环（滚动区右下，滚动条列 + 下边距各让 1 格；
+    非布局 rect，全尺寸布局不变式零触碰）。字形永远代表终态（`o` 完成/
+    `x` 失败/`*` 进行中），当前/hover 只加粗（失败不被当前覆盖，D6 如实）。
+    <2 根或窄小屏（<16×8）自动隐藏；显隐跃迁清渲染缓存（防残影）。
+  - **交互**：单击 tick → `JumpToRootPos`（NavigateRoot 同形：钳制 +
+    BlockStartRow + 如实 effect；零块根落其后内容行一致；行号点击时实时
+    解析，不滞留——流式只增不移根序稳定）。鼠标优先级：环 > 滚动条 >
+    选区/模态（down 只跳不置选，拖拽自然忽略）；hover 走 mkMoved 变化重渲
+    （S45 同律）。键盘：Alt+Home/End 首末根（S39 同带，不进 core 映射）。
+  - **三仓对照**：三家均无环形/缩略导航（codex 只有首尾跳与线程 picker，
+    借首尾跳惯例；opencode 只有 footer/session picker；grok 只有 sticky 头 +
+    分组折叠——已借过）：本刀为独有面，无可抄实现，门测加倍（纯逻辑 +
+    可见/跳转/键位/隐藏/hover）。
+  - **非目标**：桶内失败恒独立、双环/螺旋、拖拽 scrub（另刀）。
 
 ## 5. 与现有模型关系
 
@@ -278,6 +302,7 @@ end;
 | S22 响应树 | TuiBuildTree + 树级折叠（FoldTree/视口映射截断）+ 对话模态（子树摘要/拷贝 core TClipboard/导出 Markdown/折叠/关闭） | 归属规则（多根/续跑隐式根）、RootOf 二分、Summary、折叠渲染（1 行摘要/展开恢复）、模态动作（拷贝载荷/导出文本） |
 | S46 请求窗边框 | 一请求一窗（顶/底边框行 -2 哨兵，R1 舍顶保底，rsDone/rsActive/rsFailed 字形）+ 滞留末帧命中链（世代/首行守卫 + fold 手动作废）+ 跟随收敛（2E 高估回扣，先测后画） | 边框行数/哨兵/倒置/R1 双规则（test_tree）、MapViewRow 全分支（test_render）、跟随尾/高窗收敛/双根贴底/底边框点击/陈旧回落（test_session）、smoke 28 轮 |
 | D5 类型渲染器 | 结果块配对工具名 + 摘要恒首行 + trbJson 物化（9 工具摘要规则）+ 行流摘要弱化 + file_* 死分支移除 | 配对/摘要/物化/清单/fallthrough（test_scrollback 9 项）、真名分发 + 摘要弱化（test_blockrender）、ANSI/折叠/分组/会话行号余波迁移 |
+| D3 全局圈导航 | 终态单源 + 钟面 12 槽分桶 + overlay 小环 + 单击直达 + Alt+Home/End（含 S46 失败态死语义修复） | 分桶/钟面格/命中（test_tree 4 项）、可见/跳转/键位/隐藏/hover（test_session 5 项） |
 
 S22 之后逐切片落地细节见 §3.3（S39 定位/导航、S41 折叠持久化、S42 统计、S43 搜索、S44 对话对比）；全模块切片总表见 [`README.md`](README.md) §6.2（SLICES 台账）。
 

@@ -174,6 +174,14 @@ type
     FChromeRows: Int64;              { S46 展开 span 边框行滞留计数（跟随锚点） }
     FAnchorSlack: Int64;             { S46 跟随收敛余量（2E 高估的回扣；逐帧收敛） }
     FSlackGen: Int64;                { FAnchorSlack 对应模型世代（换代即清零） }
+    FNavVisible: Boolean;            { D3 全局圈本帧可见（overlay；…”2 根 + 尺寸门） }
+    FNavWasVisible: Boolean;         { D3 上帧可见（显隐跃迁清渲染缓存防残影） }
+    FNavRect: TRect;                 { D3 环区（鼠标同系：X=buffer 列，Y=视口行） }
+    FNavTicks: TNavTickArray;        { D3 本帧 tick 表（桶→根位；跳转实时解析行号） }
+    FNavCurrent: Integer;            { D3 当前 tick（视口首行所在桶；-1 无） }
+    FHoverNav: Integer;              { D3 hover tick（-1 无；mkMoved 变化重渲） }
+    FRootStates: array of TReqSpanState; { D3 请求窗/环终态缓存（节点下标索引；
+      UpdateNavRing 每帧填充，span 循环同读——单源；Render 唯一入口） }
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
     FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
@@ -309,6 +317,13 @@ type
     procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
     procedure ApplyMouseDrag(AX, AY: Integer);
     procedure ApplyMouseUp(ANowMs: Int64);
+    { D3 全局圈：终态单源/环状态/overlay 绘制/命中/绝对跳根 }
+    function RootReqState(ARootNode, ALastRoot: Integer): TReqSpanState;
+    procedure UpdateNavRing(const ALayout: TTuiLayout);
+    procedure PaintNavRing(ABuf: TBuffer; const ALayout: TTuiLayout);
+    function CircleTickAt(AX, AY: Integer): Integer;
+    function JumpToRootPos(APos: Integer;
+      out AEffects: array of TTuiEffect): Integer;
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSubagentRow(ABuf: TBuffer; AX, ARow, AWidth: Integer;
@@ -639,6 +654,10 @@ begin
   FChromeRows := 0;
   FAnchorSlack := 0;
   FSlackGen := -1;
+  FNavVisible := False;
+  FNavWasVisible := False;
+  FNavCurrent := -1;
+  FHoverNav := -1;
 end;
 
 destructor TuiSession.Destroy;
@@ -877,6 +896,7 @@ var
   LTarget: THoverTarget;
   LLinkIdx: Integer;
   LNodeIdx: Integer;
+  LNavTick: Integer;
 begin
   { S45 基调：外部输入默认「画面可能已变」→ 返回重渲；mkMoved 例外收紧。 }
   Result := True;
@@ -897,15 +917,18 @@ begin
   if AKind = mkMoved then
   begin
     LTarget := HoverHitAt(AX, AY, LLinkIdx, LNodeIdx);
+    LNavTick := CircleTickAt(AX, AY);
     Result := (LTarget <> FHoverTarget) or
       ((LTarget <> htNone) and (AY <> FHoverY)) or
       ((LTarget = htLink) and (LLinkIdx <> FHoverLinkIdx)) or
-      ((LTarget = htMermaidNode) and (LNodeIdx <> FHoverNodeIdx));
+      ((LTarget = htMermaidNode) and (LNodeIdx <> FHoverNodeIdx)) or
+      (LNavTick <> FHoverNav);
     FHoverTarget := LTarget;
     FHoverLinkIdx := LLinkIdx;
     FHoverNodeIdx := LNodeIdx;
     FHoverX := AX;
     FHoverY := AY;
+    FHoverNav := LNavTick;
     Exit;
   end;
   { S21 滚轮：仅滚动条活动（可滚）时生效——内容不足一屏保持 follow；
@@ -925,6 +948,14 @@ begin
   case AKind of
     mkDown:
       begin
+        { D3：环 tick 单击直达（滚动条/选区/模态之前；单击跳，拖拽仍归
+          选区/滑块——down 只跳不置选，drag 无 FSelActive 自然忽略） }
+        LNavTick := CircleTickAt(AX, AY);
+        if LNavTick >= 0 then
+        begin
+          JumpToRootPos(FNavTicks[LNavTick].FirstPos, Fx);
+          Exit;
+        end;
         { S21 优先级（§3）：滚动条槽位命中 → 滚动语义；消息区 → 选区语义。
           拖拽手柄开始会话（拖定即滚动，随 OffsetFromDragY 映射） }
         if ScrollTrackAt(AX, AY) then
@@ -3185,6 +3216,15 @@ begin
     else
       Exit(NavigateRoot(1, AEffects));
   end;
+  { D3：Alt+Home/End → 首/末请求（S39 同带；绝对跳转经 JumpToRootPos，
+    无根/单根 → 0 effect；不落 core 按键映射） }
+  if (AEv.Code in [kcHome, kcEnd]) and (kmAlt in AEv.Modifiers) then
+  begin
+    if AEv.Code = kcHome then
+      Exit(JumpToRootPos(0, AEffects))
+    else
+      Exit(JumpToRootPos(FTree.RootCount - 1, AEffects));
+  end;
   { S38：composer 空时 ↑↓ 让位消息滚动（有内容 = 多行编辑光标优先，
     core IInputEditor 恒吃 ↑↓；此处先于 editor 拦截空输入态） }
   if (AEv.Code in [kcUp, kcDown]) and (FState.Composer.Input.Text = '') then
@@ -3477,6 +3517,151 @@ begin
   end;
 end;
 
+{ D3：根终态单源（请求窗 span 与导航环共用；子树失败 > 节点失败 >
+  尾根进行中 > Done——根节点 Failed 永假（树只标 rkTool），子树扫描为准，
+  与 Summary 的 FailedTools 同源；每帧 O(节点)，Summary 同量级） }
+function TuiSession.RootReqState(ARootNode, ALastRoot: Integer): TReqSpanState;
+begin
+  if (FTree.Nodes[ARootNode].Failed) or
+    (FirstFailedTool(FTree, ARootNode) >= 0) then
+    Exit(rsFailed);
+  if (ARootNode = ALastRoot) and TuiTurnActive(FState.Status.State) then
+    Exit(rsActive);
+  Result := rsDone;
+end;
+
+{ D3：本帧导航环状态（Render 中滚动区尺寸落定后、RenderViewport 前调用；
+  行号跳转时实时解析，不滞留行号——流式尾重投影只增不移，根序稳定） }
+procedure TuiSession.UpdateNavRing(const ALayout: TTuiLayout);
+var
+  LStates: array of TReqSpanState;
+  LK, LLastRoot, LCurBlock, LRootNode, LCurPos, LI: Integer;
+begin
+  FNavVisible := False;
+  FNavTicks := nil;
+  FNavCurrent := -1;
+  { 终态缓存先行（span 循环同读，与环显隐无关） }
+  LLastRoot := -1;
+  for LK := 0 to System.Length(FTree.Nodes) - 1 do
+    if FTree.Nodes[LK].Kind = rkRoot then
+      LLastRoot := LK;
+  System.SetLength(FRootStates, System.Length(FTree.Nodes));
+  for LK := 0 to System.Length(FTree.Nodes) - 1 do
+    if FTree.Nodes[LK].Kind = rkRoot then
+      FRootStates[LK] := RootReqState(LK, LLastRoot)
+    else
+      FRootStates[LK] := rsDone;
+  if (FTree.RootCount < 2) or (ALayout.Scrollback.Width < 16) or
+    (ALayout.Scrollback.Height < 8) then
+  begin
+    FHoverNav := -1;
+    if FNavWasVisible then
+      FRenderer.ClearCache;
+    FNavWasVisible := False;
+    Exit;
+  end;
+  System.SetLength(LStates, FTree.RootCount);
+  for LI := 0 to FTree.RootCount - 1 do
+    LStates[LI] := FRootStates[FTree.RootIndex[LI]];
+  FNavTicks := BuildNavTicks(FTree.RootCount, LStates);
+  LCurBlock := BlockIndexAtRow0;
+  if LCurBlock >= 0 then
+  begin
+    LRootNode := FTree.RootOf(LCurBlock);
+    LCurPos := -1;
+    for LI := 0 to FTree.RootCount - 1 do
+      if FTree.RootIndex[LI] = LRootNode then
+      begin
+        LCurPos := LI;
+        Break;
+      end;
+    for LI := 0 to System.Length(FNavTicks) - 1 do
+      if (LCurPos >= FNavTicks[LI].FirstPos) and
+        (LCurPos <= FNavTicks[LI].LastPos) then
+      begin
+        FNavCurrent := LI;
+        Break;
+      end;
+  end;
+  FNavRect := TRect.Make(
+    ALayout.Scrollback.X + ALayout.Scrollback.Width - kNavWidth - 1,
+    ALayout.Scrollback.Height - kNavHeight - 1, kNavWidth, kNavHeight);
+  FNavVisible := True;
+  if not FNavWasVisible then
+    FRenderer.ClearCache;
+  FNavWasVisible := True;
+end;
+
+{ D3：环 overlay（RenderSel + hover 高亮之后；12 tick 各 1 格，当前加粗） }
+procedure TuiSession.PaintNavRing(ABuf: TBuffer; const ALayout: TTuiLayout);
+var
+  I, LDX, LDY: Integer;
+  LGlyph: string;
+  LStyle: TStyle;
+begin
+  if not FNavVisible then
+    Exit;
+  for I := 0 to System.Length(FNavTicks) - 1 do
+  begin
+    if not NavTickCell(I, System.Length(FNavTicks), LDX, LDY) then
+      Continue;
+    case FNavTicks[I].State of
+      rsFailed:
+        begin
+          LGlyph := 'x';
+          LStyle := StyleFg(FTheme.Err);
+        end;
+      rsActive:
+        begin
+          LGlyph := '*';
+          LStyle := StyleFg(FTheme.Ok);
+        end;
+    else
+      begin
+        LGlyph := 'o';
+        LStyle := StyleFg(FTheme.Dim);
+      end;
+    end;
+    { D3 当前/hover 只加粗——字形永远代表终态（失败不被当前覆盖） }
+    if (I = FNavCurrent) or (I = FHoverNav) then
+      LStyle.AddMod := [mbBold];
+    ABuf.SetString(FNavRect.X + LDX,
+      ALayout.Scrollback.Y + FNavRect.Y + LDY, LGlyph, LStyle);
+  end;
+end;
+
+{ D3：视口坐标 → tick（鼠标同系：X=buffer 列，Y=视口行；-1 未命中） }
+function TuiSession.CircleTickAt(AX, AY: Integer): Integer;
+begin
+  Result := -1;
+  if not FNavVisible then
+    Exit;
+  Result := NavTickAt(AX - FNavRect.X, AY - FNavRect.Y,
+    System.Length(FNavTicks));
+end;
+
+{ D3：绝对跳根（NavigateRoot 同形：钳制 + BlockStartRow + 如实 effect 数；
+  零块根（倒置区间）落其后内容行——与 Alt 导航一致） }
+function TuiSession.JumpToRootPos(APos: Integer;
+  out AEffects: array of TTuiEffect): Integer;
+var
+  LNode: Integer;
+  LRow: Int64;
+begin
+  Result := 0;
+  if FTree.RootCount = 0 then
+    Exit;
+  if APos < 0 then
+    APos := 0;
+  if APos >= FTree.RootCount then
+    APos := FTree.RootCount - 1;
+  LNode := FTree.RootIndex[APos];
+  if (LNode < 0) or (LNode >= System.Length(FTree.Nodes)) then
+    Exit;
+  LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
+  Result := ApplyAction(taScrollToRow, LRow, '', AEffects);
+end;
+
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LFold: TScrollbackFoldOptions;
@@ -3528,13 +3713,12 @@ begin
           LocFoldedRoot(FTree.Nodes[LK].Id) or
           (LSpans[System.Length(LSpans) - 1].BlockTo <
             LSpans[System.Length(LSpans) - 1].BlockFrom);
-        if FTree.Nodes[LK].Failed then
-          LSpans[System.Length(LSpans) - 1].State := rsFailed
-        else if (LK = LLastRoot) and
-          TuiTurnActive(FState.Status.State) then
-          LSpans[System.Length(LSpans) - 1].State := rsActive
+        { D3 单源：请求窗与导航环终态同推导（本帧缓存，Render 先填） }
+        if (LK >= 0) and (LK < System.Length(FRootStates)) then
+          LSpans[System.Length(LSpans) - 1].State := FRootStates[LK]
         else
-          LSpans[System.Length(LSpans) - 1].State := rsDone;
+          LSpans[System.Length(LSpans) - 1].State :=
+            RootReqState(LK, LLastRoot);
         { 边框行配对计数（顶+底；窄屏/裁剪的个别缺失属近似，折叠洞同类） }
         if not LSpans[System.Length(LSpans) - 1].Collapsed then
           Inc(FChromeRows, 2);
@@ -3578,6 +3762,8 @@ begin
   { 刀 47：mermaid 节点 hover 后置（同律；全量重写节点 span，
     剥/加对称自愈） }
   ApplyNodeHoverHighlight(ABuf, ALayout);
+  { D3：全局圈 overlay 最上（滚动区内；盖内容格，显隐跃迁已清缓存） }
+  PaintNavRing(ABuf, ALayout);
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
@@ -5001,6 +5187,8 @@ begin
   end
   else if LTotal > FLastSeenRows then
     FUnseenRows := LTotal - FLastSeenRows;
+  { D3：滚动区尺寸落定 → 本帧导航环状态（RenderViewport 前） }
+  UpdateNavRing(L);
   RenderViewport(ABuf, L);
   if FScrollbarActive then
   begin

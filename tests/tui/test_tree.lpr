@@ -427,6 +427,88 @@ begin
   CheckTrue(LHasBottom, 'severed window still closes');
   M.Free;
 end;
+
+{ D3 钟面分桶：1:1 直映；13 根 → ceil 均匀分桶 + 最重状态胜 }
+procedure TestNavTicksDirect;
+var
+  S: array of TReqSpanState;
+  V: TNavTickArray;
+begin
+  SetLength(S, 3);
+  S[0] := rsDone;
+  S[1] := rsFailed;
+  S[2] := rsActive;
+  V := BuildNavTicks(3, S);
+  CheckEqual(3, System.Length(V), 'direct mapping');
+  CheckEqual(0, V[0].FirstPos, 'pos0 first');
+  CheckEqual(0, V[0].LastPos, 'pos0 last');
+  CheckTrue(V[0].State = rsDone, 'done kept');
+  CheckTrue(V[1].State = rsFailed, 'failed kept');
+  CheckTrue(V[2].State = rsActive, 'active kept');
+  V := BuildNavTicks(0, S);
+  CheckEqual(0, System.Length(V), 'zero roots zero ticks');
+end;
+
+procedure TestNavBuckets;
+var
+  S: array of TReqSpanState;
+  V: TNavTickArray;
+  I: Integer;
+begin
+  SetLength(S, 13);
+  for I := 0 to 12 do
+    S[I] := rsDone;
+  S[5] := rsFailed;
+  S[11] := rsActive;
+  V := BuildNavTicks(13, S);
+  CheckEqual(7, System.Length(V), 'ceil buckets');
+  CheckEqual(0, V[0].FirstPos, 'bucket0 first');
+  CheckEqual(1, V[0].LastPos, 'bucket0 last');
+  CheckEqual(2, V[1].FirstPos, 'jump lands bucket head');
+  CheckEqual(12, V[6].FirstPos, 'tail bucket head');
+  CheckEqual(12, V[6].LastPos, 'tail bucket last');
+  CheckTrue(V[2].State = rsFailed, 'failed wins bucket');
+  CheckTrue(V[5].State = rsActive, 'active wins bucket');
+  CheckTrue(V[0].State = rsDone, 'pure done bucket');
+end;
+
+{ D3 钟面格：12 位互异、9×5 界内；非法输入 False }
+procedure TestNavCells;
+var
+  DX, DY: Integer;
+  I, J, LI, LJ: Integer;
+  LX: array[0..11] of Integer;
+  LY: array[0..11] of Integer;
+begin
+  for I := 0 to 11 do
+  begin
+    CheckTrue(NavTickCell(I, 12, DX, DY), 'cell valid');
+    CheckTrue((DX >= -4) and (DX <= 4), 'x bound');
+    CheckTrue((DY >= -2) and (DY <= 2), 'y bound');
+    LX[I] := DX;
+    LY[I] := DY;
+  end;
+  for I := 0 to 11 do
+    for J := I + 1 to 11 do
+      CheckTrue((LX[I] <> LX[J]) or (LY[I] <> LY[J]), 'cells distinct');
+  CheckEqual(0, LX[0], 'top tick x');
+  CheckEqual(-2, LY[0], 'top tick y');
+  CheckTrue(not NavTickCell(12, 12, DX, DY), 'tick overflow');
+  CheckTrue(not NavTickCell(0, 0, DX, DY), 'zero count');
+end;
+
+{ D3 命中：精确格直中；近格归最近；远格 -1 }
+procedure TestNavHit;
+begin
+  CheckEqual(0, NavTickAt(0, -2, 12), 'exact top');
+  CheckEqual(3, NavTickAt(4, 0, 12), 'exact right');
+  CheckEqual(6, NavTickAt(0, 2, 12), 'exact bottom');
+  CheckEqual(0, NavTickAt(0, -1, 12), 'near top');
+  CheckEqual(4, NavTickAt(3, 2, 12), 'near tie lowest index');
+  CheckEqual(-1, NavTickAt(8, 8, 12), 'far miss');
+  CheckEqual(-1, NavTickAt(-8, 0, 12), 'far left miss');
+  CheckEqual(-1, NavTickAt(0, 0, 0), 'zero count miss');
+end;
 procedure TestTokensUsedTotal;
 var
   M: TMessage;
@@ -1001,6 +1083,10 @@ begin
   T.Test('request window chrome (S46)', @TestReqWindowChrome);
   T.Test('request window edge (S46)', @TestReqWindowEdge);
   T.Test('request window R1 unfit (S46)', @TestReqWindowR1Unfit);
+  T.Test('nav ticks direct (D3)', @TestNavTicksDirect);
+  T.Test('nav buckets (D3)', @TestNavBuckets);
+  T.Test('nav cells (D3)', @TestNavCells);
+  T.Test('nav hit (D3)', @TestNavHit);
   T.Test('tokens used total (S42)', @TestTokensUsedTotal);
   T.Test('subtree stats (S42)', @TestSubtreeStats);
   T.Test('summary enriched (S42)', @TestSummaryEnriched);

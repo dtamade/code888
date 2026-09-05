@@ -2621,6 +2621,144 @@ begin
   B.Free;
 end;
 
+{ D3：环可见（失败 x + 普通 o 落右下格；当前只加粗不换字形） }
+procedure TestNavRingVisible;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeJumpFailSnap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 12), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckEqual('x', CellGlyphAsString(B.CellAt(70, 3)^), 'failed tick cell');
+  CheckEqual('o', CellGlyphAsString(B.CellAt(72, 3)^), 'done tick cell');
+  Sess.Free;
+  B.Free;
+end;
+
+{ D3 高快照：三根 + 尾根 30 行（LMax > 0，跳转可观测；同 S39 形状） }
+function MakeNavTallSnap: TSessionSnapshot;
+var
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I: Integer;
+begin
+  SetLength(A, 6);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('第一');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant; A[1].Phase := mpFinalAnswer;
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeTextPart('答一');
+  A[2].Id := 'u2'; A[2].Role := mrUser;
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeTextPart('第二');
+  A[3].Id := 'a2'; A[3].Role := mrAssistant; A[3].Phase := mpFinalAnswer;
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('答二');
+  A[4].Id := 'u3'; A[4].Role := mrUser;
+  SetLength(A[4].Parts, 1); A[4].Parts[0] := MakeTextPart('第三');
+  A[5].Id := 'a3'; A[5].Role := mrAssistant; A[5].Phase := mpFinalAnswer;
+  SetLength(A[5].Parts, 1); A[5].Parts[0] := MakeTextPart('答三');
+  S := Default(TSessionSnapshot);
+  S.Messages := A;
+  Result := S;
+end;
+
+{ D3：单击 tick 直达对应根（选区/模态不误触；100x30 环 X=90 Y=15） }
+procedure TestNavJumpClick;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  L: TAnsiLineArray;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeNavTallSnap);
+  L := Default(TAnsiLineArray);
+  System.SetLength(L, 30);
+  for I := 0 to 29 do
+    L[I].Chars := 'more row ' + IntToStr(I);
+  Sess.Model.AppendLines('a3', L);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { tick1 格（90+2，15-2）= 中根 }
+  Sess.ApplyMouse(mkDown, mbLeft, 92, 13, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 92, 13, 10);
+  CheckTrue(Sess.State.View.Mode = smFixed, 'jump fixes view');
+  CheckEqual('', Sess.State.Modal.Root, 'tick click opens no modal');
+  CheckEqual('', Sess.SelectionText, 'tick click starts no selection');
+  Sess.AdvanceScrollStream(1.0);
+  Sess.Render(B);
+  CheckTrue(Pos('第二', RowText(B, 0)) > 0, 'landed on second request');
+  Sess.Free;
+  B.Free;
+end;
+
+{ D3：Alt+Home/End 首末请求直达 }
+procedure TestNavAltHomeEnd;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  L: TAnsiLineArray;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeNavTallSnap);
+  L := Default(TAnsiLineArray);
+  System.SetLength(L, 30);
+  for I := 0 to 29 do
+    L[I].Chars := 'more row ' + IntToStr(I);
+  Sess.Model.AppendLines('a3', L);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnd, [kmAlt]).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
+  Sess.Render(B);
+  CheckTrue(Pos('第三', RowText(B, 0)) > 0, 'alt-end lands last request');
+  Sess.ApplyEvent(KeyCodeEvent(kcHome, [kmAlt]).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
+  Sess.Render(B);
+  CheckTrue(Pos('第一', RowText(B, 0)) > 0, 'alt-home lands first request');
+  Sess.Free;
+  B.Free;
+end;
+
+{ D3：单根会话无环（对应格留空） }
+procedure TestNavHiddenSingleRoot;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('solo'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 环区（21 行滚动区 → Y=15，X=90）留空 }
+  CheckEqual('', TrimRight(Copy(RowAsString(B, 15), 91, 9)), 'no ring row 1');
+  CheckEqual('', TrimRight(Copy(RowAsString(B, 17), 91, 9)), 'no ring row 2');
+  Sess.Free;
+  B.Free;
+end;
+
+{ D3：tick hover 变化才重渲（S45 同律） }
+procedure TestNavHover;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeJumpFailSnap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 12), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 70, 3, 0), 'enter tick rerenders');
+  CheckTrue(not Sess.ApplyMouse(mkMoved, mbNone, 70, 3, 10),
+    'same tick no rerender');
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 0, 0, 20), 'leave tick rerenders');
+  Sess.Free;
+  B.Free;
+end;
+
 { S44 fixture：双根工具序列快照——每工具一对 (tooluse, result Ok)，尾部 final；
   左根 u1（下标 0）、右根下标 = 2 + 2*左工具数 }
 function MakeToolPairSnap(const ALeft, ARight: array of string): TSessionSnapshot;
@@ -5182,6 +5320,11 @@ begin
   T.Test('follow two roots (S46 P0-1)', @TestFollowTwoRoots);
   T.Test('chrome bottom click (S46)', @TestChromeBottomClick);
   T.Test('fold stale falls back (S46 P1-1)', @TestFoldStaleFallsBack);
+  T.Test('nav ring visible (D3)', @TestNavRingVisible);
+  T.Test('nav jump click (D3)', @TestNavJumpClick);
+  T.Test('nav alt home end (D3)', @TestNavAltHomeEnd);
+  T.Test('nav hidden single root (D3)', @TestNavHiddenSingleRoot);
+  T.Test('nav hover (D3)', @TestNavHover);
   T.Test('workbench multiline (S19)', @TestWorkbenchMultiline);
   T.Test('workbench undo/select (S19)', @TestWorkbenchUndoSelect);
   T.Test('workbench dynamic height (S19)', @TestWorkbenchDynamicHeight);
