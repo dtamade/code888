@@ -2166,7 +2166,9 @@ begin
   Sess.SetSnapshot(Snap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 20), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('r1', RowAsString(B, 1)) > 0, 'head rows shown');
+  { D5：无配对 → 通用摘要首行（B1），原文顺延；折叠预算含摘要 }
+  CheckTrue(Pos('Tool result', RowAsString(B, 1)) > 0, 'summary head shown');
+  CheckTrue(Pos('r1', RowAsString(B, 2)) > 0, 'head rows shown');
   CheckTrue(Pos('more', RowAsString(B, 9)) > 0, 'fold summary row 9');
   CheckTrue(Pos('r10', RowAsString(B, 10)) = 0, 'tail rows hidden');
   { 展开视口首行块 }
@@ -2174,7 +2176,7 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.ToggleFoldAtRow0, 'toggle first block');
   Sess.Render(B);
-  CheckTrue(Pos('r10', RowAsString(B, 10)) > 0, 'expanded tail rows visible');
+  CheckTrue(Pos('r10', RowAsString(B, 11)) > 0, 'expanded tail rows visible');
   Sess.Free;
   B.Free;
 end;
@@ -2564,11 +2566,13 @@ begin
   Sess.Render(B);
   CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'first window opens');
   CheckTrue(Pos('✗', RowAsString(B, 0)) > 0, 'failed glyph on first window');
-  CheckTrue(Pos('╰', RowAsString(B, 5)) = 1, 'first window closes');
-  CheckTrue(Pos('╭', RowAsString(B, 6)) = 1, 'second window opens');
-  CheckTrue(Pos('再试', RowText(B, 7)) > 0, 'second window head');
-  CheckTrue(Pos('好', RowText(B, 8)) > 0, 'second window tail');
-  CheckTrue(Pos('╰', RowAsString(B, 9)) = 1, 'second window flush bottom');
+  CheckTrue(Pos('✖', RowAsString(B, 3)) = 1, 'failed tool summary row');
+  CheckTrue(Pos('失败', RowText(B, 5)) > 0, 'first window tail');
+  CheckTrue(Pos('╰', RowAsString(B, 6)) = 1, 'first window closes');
+  CheckTrue(Pos('╭', RowAsString(B, 7)) = 1, 'second window opens');
+  CheckTrue(Pos('再试', RowText(B, 8)) > 0, 'second window head');
+  CheckTrue(Pos('好', RowText(B, 9)) > 0, 'second window tail');
+  CheckTrue(Pos('╰', RowAsString(B, 10)) = 1, 'second window flush bottom');
   Sess.Free;
   B.Free;
 end;
@@ -2582,10 +2586,10 @@ begin
   Sess := MakeTreeSession;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('╰', RowAsString(B, 6)) = 1, 'bottom chrome row');
-  Sess.ApplyMouse(mkDown, mbLeft, 5, 6, 0);
-  Sess.ApplyMouse(mkDrag, mbLeft, 8, 7, 10);
-  Sess.ApplyMouse(mkUp, mbLeft, 8, 7, 20);
+  CheckTrue(Pos('╰', RowAsString(B, 7)) = 1, 'bottom chrome row');
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 7, 0);
+  Sess.ApplyMouse(mkDrag, mbLeft, 8, 8, 10);
+  Sess.ApplyMouse(mkUp, mbLeft, 8, 8, 20);
   CheckEqual('u1', Sess.State.Modal.Root, 'bottom chrome opens root modal');
   CheckEqual('', Sess.SelectionText, 'chrome never starts selection');
   Sess.Free;

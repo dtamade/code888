@@ -237,10 +237,13 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
-  { 行 3 = '-old'（行 0: --- / 1: +++ / 2: @@ / 3: -old / 4: +new） }
-  CheckTrue(ColorEquals(B.CellAt(0, 3)^.Fg, Th.Err), 'minus line err color');
-  CheckTrue(ColorEquals(B.CellAt(0, 4)^.Fg, Th.Ok), 'plus line ok color');
-  CheckTrue(ColorEquals(B.CellAt(0, 2)^.Fg, Th.Info), 'hunk line info color');
+  { D5：无配对 → 通用摘要首行（行 0），diff 行顺延 +1 }
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg,
+    DefaultRenderTheme(Th).ToolResult.Fg), 'summary dim color');
+  { 行 4 = '-old'（行 1: --- / 2: +++ / 3: @@ / 4: -old / 5: +new） }
+  CheckTrue(ColorEquals(B.CellAt(0, 4)^.Fg, Th.Err), 'minus line err color');
+  CheckTrue(ColorEquals(B.CellAt(0, 5)^.Fg, Th.Ok), 'plus line ok color');
+  CheckTrue(ColorEquals(B.CellAt(0, 3)^.Fg, Th.Info), 'hunk line info color');
   R.Free;
   B.Free;
   M.Free;

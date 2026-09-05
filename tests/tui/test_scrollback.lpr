@@ -50,6 +50,46 @@ begin
   ASnap.Messages[High(ASnap.Messages)] := LMsg;
 end;
 
+{ D5：配对调用（Name + Input，供摘要/物化） }
+procedure AddToolUse(var ASnap: TSessionSnapshot; const AId, AUseId,
+  AName, AInput: string);
+var
+  LMsg: TMessage;
+begin
+  LMsg := Default(TMessage);
+  LMsg.Id := AId;
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkToolUse;
+  LMsg.Parts[0].ToolUse.Id := AUseId;
+  LMsg.Parts[0].ToolUse.Name := AName;
+  LMsg.Parts[0].ToolUse.Input := TOwnedJson(AInput);
+  SetLength(ASnap.Messages, Length(ASnap.Messages) + 1);
+  ASnap.Messages[High(ASnap.Messages)] := LMsg;
+end;
+
+{ D5：配对结果（Id 对应调用；BodyKind/Output/Text/Error 按需） }
+procedure AddToolResult(var ASnap: TSessionSnapshot; const AId, AUseId: string;
+  AOk: Boolean; ABody: TToolResultBodyKind;
+  const AOutput, AText, AErr: string);
+var
+  LMsg: TMessage;
+begin
+  LMsg := Default(TMessage);
+  LMsg.Id := AId;
+  LMsg.Role := mrTool;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkToolResult;
+  LMsg.Parts[0].ToolResult.Id := AUseId;
+  LMsg.Parts[0].ToolResult.Ok := AOk;
+  LMsg.Parts[0].ToolResult.BodyKind := ABody;
+  LMsg.Parts[0].ToolResult.Output := TOwnedJson(AOutput);
+  LMsg.Parts[0].ToolResult.Text := AText;
+  LMsg.Parts[0].ToolResult.Error := AErr;
+  SetLength(ASnap.Messages, Length(ASnap.Messages) + 1);
+  ASnap.Messages[High(ASnap.Messages)] := LMsg;
+end;
+
 { 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
 function PngHeader(AWidth, AHeight: Integer): TBytes;
 begin
@@ -162,6 +202,160 @@ begin
   M.Free;
 end;
 
+{ D5：配对 ReadFile → 工具名穿透 + 摘要恒首行 + 原文随后 }
+procedure TestToolPairReadSummary;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolUse(Snap, 'a1', 'c-1', 'ReadFile', '{"path":"src/a.pas"}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbText, '', 'l1'#10'l2'#10'l3', '');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual(2, M.BlockCount, 'call + result blocks');
+  CheckTrue(M.BlockAt(1).Kind = sbToolResult, 'result kind');
+  CheckEqual('ReadFile', M.BlockAt(1).ToolName, 'paired tool name');
+  CheckEqual(4, System.Length(M.BlockAt(1).Lines), 'summary + 3 lines');
+  CheckEqual('Read src/a.pas · 3 lines', M.BlockAt(1).Lines[0].Chars,
+    'read summary first');
+  CheckEqual('l1', M.BlockAt(1).Lines[1].Chars, 'raw body follows');
+  M.Free;
+end;
+
+{ D5：无配对调用 → 保底原文（工具名空，块仍在） }
+procedure TestToolUnpairedFallback;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolResult(Snap, 't1', 'c-9', True, trbText, '', 'raw out', '');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual(1, M.BlockCount, 'one block');
+  CheckEqual('', M.BlockAt(0).ToolName, 'no paired name');
+  CheckEqual('Tool result', M.BlockAt(0).Lines[0].Chars, 'generic summary');
+  CheckEqual('raw out', M.BlockAt(0).Lines[1].Chars, 'raw preserved');
+  M.Free;
+end;
+
+{ D5：Exec 失败 → sbError 不变 + ✖ 摘要 + 错误原文 }
+procedure TestToolExecFailSummary;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolUse(Snap, 'a1', 'c-1', 'Exec', '{"command":"make test"}');
+  AddToolResult(Snap, 't1', 'c-1', False, trbError, '',
+    '', '[Exec] failed (exit 2): boom');
+  M := TScrollbackModel.Create(Snap);
+  CheckTrue(M.BlockAt(1).Kind = sbError, 'fail kind preserved');
+  CheckEqual('Exec', M.BlockAt(1).ToolName, 'fail keeps tool name');
+  CheckTrue(Pos('✖ Exec', M.BlockAt(1).Lines[0].Chars) = 1, 'fail summary');
+  CheckTrue(Pos('exit 2', M.BlockAt(1).Lines[0].Chars) > 0, 'exit in summary');
+  CheckTrue(Pos('boom', M.BlockAt(1).Lines[1].Chars) > 0, 'error body kept');
+  M.Free;
+end;
+
+{ D5：ListDir JSON 物化（今日空块不可见 → 摘要 + 条目行） }
+procedure TestToolListDirJson;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolUse(Snap, 'a1', 'c-1', 'ListDir', '{"path":"src"}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbJson, '["a.pas","b/"]', '', '');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual('List src · 2 entries', M.BlockAt(1).Lines[0].Chars,
+    'list summary');
+  CheckEqual(3, System.Length(M.BlockAt(1).Lines), 'summary + 2 entries');
+  CheckEqual('b/', M.BlockAt(1).Lines[2].Chars, 'dir suffix kept');
+  M.Free;
+end;
+
+{ D5：空 JSON → 仅摘要行（块存在，对齐 MessageBlockCount） }
+procedure TestToolEmptyJsonSummaryOnly;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolUse(Snap, 'a1', 'c-1', 'ListDir', '{"path":"empty"}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbJson, '[]', '', '');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual(2, M.BlockCount, 'empty result still one block');
+  CheckEqual('List empty · 0 entries', M.BlockAt(1).Lines[0].Chars,
+    'empty summary');
+  CheckEqual(1, System.Length(M.BlockAt(1).Lines), 'summary only');
+  M.Free;
+end;
+
+{ D5：GitStatus 计数 + XY 行 }
+procedure TestToolGitStatusJson;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolUse(Snap, 'a1', 'c-1', 'GitStatus', '{}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbJson,
+    '[{"path":"a.pas","index":"modified","workdir":"modified"},' +
+    '{"path":"b.pas","index":"none","workdir":"new"}]', '', '');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual('Git status · 1 modified · 1 untracked',
+    M.BlockAt(1).Lines[0].Chars, 'status summary');
+  CheckEqual('MM a.pas', M.BlockAt(1).Lines[1].Chars, 'modified row');
+  CheckEqual(' ? b.pas', M.BlockAt(1).Lines[2].Chars, 'untracked row');
+  M.Free;
+end;
+
+{ D5：GitDiff hunks + 加减计数（@@ 触发 diff 染色见分发门测） }
+procedure TestToolGitDiffJson;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolUse(Snap, 'a1', 'c-1', 'GitDiff', '{"ref":"HEAD"}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbJson,
+    '[{"old_start":1,"old_count":2,"new_start":1,"new_count":3,' +
+    '"header":"","lines":[" ctx","-old","+new1","+new2"]}]', '', '');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual('Diff HEAD · 1 hunks · +2/-1', M.BlockAt(1).Lines[0].Chars,
+    'diff summary');
+  CheckTrue(Pos('@@', M.BlockAt(1).Lines[1].Chars) = 1, 'hunk header');
+  CheckEqual('+new2', M.BlockAt(1).Lines[5].Chars, 'diff body kept');
+  M.Free;
+end;
+
+{ D5：todo 清单（Input items 为准 + 原生 blob 垫底） }
+procedure TestToolTodoChecklist;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolUse(Snap, 'a1', 'c-1', 'todo',
+    '{"items":[{"content":"a","status":"completed","priority":"high"},' +
+    '{"content":"b","status":"pending","priority":"medium"}]}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbText, '',
+    '{"status":"ok","count":2,"completed":1}', '');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual('Todo 1/2', M.BlockAt(1).Lines[0].Chars, 'todo summary');
+  CheckEqual('☑ a', M.BlockAt(1).Lines[1].Chars, 'done item');
+  CheckEqual('☐ b', M.BlockAt(1).Lines[2].Chars, 'open item');
+  CheckTrue(Pos('completed', M.BlockAt(1).Lines[3].Chars) > 0, 'raw tail kept');
+  M.Free;
+end;
+
+{ D5：未知工具名 → 名作摘要 + 原文（fallthrough） }
+procedure TestToolUnknownName;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddToolUse(Snap, 'a1', 'c-1', 'frobnicate', '{}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbText, '', 'weird out', '');
+  M := TScrollbackModel.Create(Snap);
+  CheckEqual('frobnicate', M.BlockAt(1).ToolName, 'unknown name kept');
+  CheckEqual('frobnicate', M.BlockAt(1).Lines[0].Chars, 'name as summary');
+  CheckEqual('weird out', M.BlockAt(1).Lines[1].Chars, 'raw kept');
+  M.Free;
+end;
+
 { wrap 行数：宽度 10 的宽行在窄视口拆多行；空行占 1 行 }
 procedure TestWrapRowCount;
 var
@@ -242,9 +436,11 @@ begin
   AddToolMsg(Snap, 't1', True,
     #27'[31mred'#27'[0m'#10'progress 10%'#13'progress 99%', '');
   M := TScrollbackModel.Create(Snap);
-  CheckEqual(2, M.BlockAt(0).RowCount, '\\r folded, no extra rows');
-  CheckTrue(M.BlockAt(0).Lines[0].Chars = 'red', 'sgr stripped');
-  CheckTrue(M.BlockAt(0).Lines[1].Chars = 'progress 99%', '\\r overwrite');
+  { D5：无配对 → 通用摘要首行 + ANSI 正文（行号 +1） }
+  CheckEqual(3, M.BlockAt(0).RowCount, 'summary + 2 rows');
+  CheckEqual('Tool result', M.BlockAt(0).Lines[0].Chars, 'generic summary');
+  CheckTrue(M.BlockAt(0).Lines[1].Chars = 'red', 'sgr stripped');
+  CheckTrue(M.BlockAt(0).Lines[2].Chars = 'progress 99%', '\r overwrite');
   M.Free;
 end;
 
@@ -343,13 +539,15 @@ begin
   F.ToolResultRows := 8;
   SetLength(V, 40);
   N := M.ViewportLinesFold(0, 40, F, V, Default(TTextSelection));
-  CheckEqual(9, N, '8 rows + summary');
+  { D5：摘要首行计入预算（摘要 + 7 原文 + 折叠摘要 = 9 行） }
+  CheckEqual(9, N, 'summary + 7 rows + summary');
+  CheckTrue(Pos('Tool result', V[0].Text) > 0, 'summary survives fold');
   CheckTrue(Pos('more', V[8].Text) > 0, 'summary row');
-  { 展开：全 10 行 }
+  { 展开：摘要 + 全 10 行 }
   SetLength(F.Expanded, 1);
   F.Expanded[0] := 0;
   N := M.ViewportLinesFold(0, 40, F, V, Default(TTextSelection));
-  CheckEqual(10, N, 'expanded full rows');
+  CheckEqual(11, N, 'expanded summary + full rows');
   M.Free;
   { 阈值配置：0 = 禁用 }
   Snap := Default(TSessionSnapshot);
@@ -358,8 +556,8 @@ begin
   M := TScrollbackModel.Create(Snap);
   F := Default(TScrollbackFoldOptions);
   N := M.ViewportLinesFold(0, 40, F, V, Default(TTextSelection));
-  CheckEqual(10, N, 'disabled by ToolResultRows=0');
-  LText := V[9].Text;
+  CheckEqual(11, N, 'disabled by ToolResultRows=0');
+  LText := V[10].Text;
   CheckTrue(LText = 'line10', 'full content when disabled');
   M.Free;
 end;
@@ -380,9 +578,10 @@ begin
   F.GroupMax := 10;
   SetLength(V, 40);
   N := M.ViewportLinesFold(0, 40, F, V, Default(TTextSelection));
-  CheckEqual(11, N, '10 blocks + 1 merged summary');
-  CheckTrue(Pos('more', V[10].Text) > 0, 'merged summary row');
-  CheckTrue(Pos('2 more', V[10].Text) > 0, 'summary counts 2 remaining');
+  { D5：每块 = 摘要 + 1 原文（10 块 20 行 + 合并摘要） }
+  CheckEqual(21, N, '10 blocks x2 + 1 merged summary');
+  CheckTrue(Pos('more', V[20].Text) > 0, 'merged summary row');
+  CheckTrue(Pos('2 more', V[20].Text) > 0, 'summary counts 2 remaining');
   M.Free;
 end;
 
@@ -1015,6 +1214,15 @@ begin
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
   T.Test('image blocks (K23)', @TestImageBlocks);
   T.Test('assistant toolcall split (M13 S4)', @TestAssistantToolCallSplit);
+  T.Test('tool pair read summary (D5)', @TestToolPairReadSummary);
+  T.Test('tool unpaired fallback (D5)', @TestToolUnpairedFallback);
+  T.Test('tool exec fail summary (D5)', @TestToolExecFailSummary);
+  T.Test('tool listdir json (D5)', @TestToolListDirJson);
+  T.Test('tool empty json summary only (D5)', @TestToolEmptyJsonSummaryOnly);
+  T.Test('tool gitstatus json (D5)', @TestToolGitStatusJson);
+  T.Test('tool gitdiff json (D5)', @TestToolGitDiffJson);
+  T.Test('tool todo checklist (D5)', @TestToolTodoChecklist);
+  T.Test('tool unknown name (D5)', @TestToolUnknownName);
   T.Test('wrap row count (M13 S4)', @TestWrapRowCount);
   T.Test('empty cases (M13 S4)', @TestEmptyCases);
   T.Test('viewport huge 100k (M13 S4)', @TestViewportHuge);

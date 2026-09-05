@@ -75,7 +75,8 @@ type
     function Generation: Int64;
   end;
 
-procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
+procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
+  AWrapWidth: Integer;
   var ABlocks: array of TScrollbackBlock; var ACount: Integer;
   AShowAfford: Boolean;
   const AFoldKeys: array of string);
@@ -102,7 +103,10 @@ function TuiThoughtDurationText(AMs: Int64): string;
 implementation
 
 uses
-  nextpas.core.text.width;
+  nextpas.core.text.width,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types;
 
 { Forwarded helpers — thin wrappers to .types/.viewport for backward compat }
 
@@ -360,7 +364,410 @@ begin
   end;
 end;
 
-procedure ProjectMessage(const AMsg: TMessage; AWrapWidth: Integer;
+{ D5 类型化工具结果：Id 配对 + 摘要前插 + JSON 物化。
+  摘要恒首行 → 既有折叠预算（ToolResultRows）天然保留摘要 + 头部原文；
+  trbJson 运行空块今日不可见（PushBlock 弃空），物化后顺带对齐
+  MessageBlockCount（树 span 既有 1 块假设不再漂移）。
+  工具名字面量对照 code888.tools.base 注册表（tui 不依赖 tools 模块）。 }
+
+const
+  kToolSummaryWidth = 120;      { 摘要显示列宽上限（CJK 簇边界截断 + …） }
+  kToolPreviewMaxLines = 2000;  { 物化预览行上限（对齐工具侧截断量级） }
+
+function FindPairedToolUse(const ASnap: TSessionSnapshot;
+  const AResultId: string; out AName: string;
+  out AInput: TOwnedJson): Boolean;
+var
+  I, J: Integer;
+begin
+  Result := False;
+  AName := '';
+  AInput := '';
+  if AResultId = '' then
+    Exit;
+  for I := 0 to System.Length(ASnap.Messages) - 1 do
+    for J := 0 to System.Length(ASnap.Messages[I].Parts) - 1 do
+      if (ASnap.Messages[I].Parts[J].Kind = pkToolUse) and
+        (ASnap.Messages[I].Parts[J].ToolUse.Id = AResultId) then
+      begin
+        AName := ASnap.Messages[I].Parts[J].ToolUse.Name;
+        AInput := ASnap.Messages[I].Parts[J].ToolUse.Input;
+        Exit(True);
+      end;
+end;
+
+function ToolInputStr(const AInput: TOwnedJson; const AKey: string): string;
+var
+  LDoc: IJsonDocument;
+  LRoot: TJsonValue;
+begin
+  Result := '';
+  if AInput = '' then
+    Exit;
+  LDoc := nil;
+  if not TryJsonParse(string(AInput), LDoc) then
+    Exit;
+  if (LDoc = nil) or LDoc.HasError then
+    Exit;
+  LRoot := LDoc.Root;
+  if not LRoot.IsObject then
+    Exit;
+  Result := JsonStrField(LRoot, AKey, '');
+end;
+
+{ 首句 + 列宽封顶（换行/句号截断；超宽 CJK 安全截断 + …） }
+function CapSummary(const S: string): string;
+var
+  LCut: Integer;
+begin
+  Result := S;
+  LCut := System.Pos(#10, Result);
+  if LCut > 0 then
+    Result := System.Copy(Result, 1, LCut - 1);
+  LCut := System.Pos('。', Result);
+  if LCut > 0 then
+    Result := System.Copy(Result, 1, LCut - 1);
+  if Integer(StringDisplayWidth(Result)) > kToolSummaryWidth then
+    Result := TruncateToWidth(Result, kToolSummaryWidth) + '…';
+end;
+
+function StatusGlyph(const AKind: string): Char;
+begin
+  if AKind = 'none' then Exit(' ');
+  if AKind = 'new' then Exit('?');
+  if AKind = 'modified' then Exit('M');
+  if AKind = 'deleted' then Exit('D');
+  if AKind = 'renamed' then Exit('R');
+  if AKind = 'typechange' then Exit('T');
+  if AKind = 'conflicted' then Exit('U');
+  if AKind = 'ignored' then Exit('!');
+  Result := '?';
+end;
+
+function StatusIsChanged(const AKind: string): Boolean;
+begin
+  Result := (AKind = 'modified') or (AKind = 'deleted') or
+    (AKind = 'renamed') or (AKind = 'typechange') or
+    (AKind = 'conflicted');
+end;
+
+{ 结果块正文 + 摘要：body 顺序 = 摘要语义行（物化预览/清单/原文），
+  调用方把摘要置 Lines[0]。正文超限统一截尾 + … marker。 }
+procedure BuildToolResultBody(const ARes: TToolResult; const AUseName: string;
+  const AUseInput: TOwnedJson; out ASummary: string;
+  var ABody: TAnsiLineArray);
+
+  procedure AppendLine(const S: string);
+  begin
+    System.SetLength(ABody, System.Length(ABody) + 1);
+    ABody[System.High(ABody)].Chars := S;
+  end;
+
+  procedure AppendText(const S: string);
+  var
+    LTmp: TAnsiLineArray;
+    I: Integer;
+  begin
+    LTmp := nil;
+    SplitIntoLines(S, LTmp);
+    for I := 0 to System.Length(LTmp) - 1 do
+      AppendLine(LTmp[I].Chars);
+  end;
+
+  procedure AppendParsed(const S: string);
+  var
+    LParsed: TAnsiLineArray;
+    I: Integer;
+  begin
+    if S = '' then
+      Exit;
+    LParsed := ParseAnsiLines(S, TStyle.Default, TAnsiParseOptions.Create);
+    for I := 0 to System.Length(LParsed) - 1 do
+    begin
+      System.SetLength(ABody, System.Length(ABody) + 1);
+      ABody[System.High(ABody)] := LParsed[I];
+    end;
+  end;
+
+  function InputStr(const AKey: string): string;
+  begin
+    Result := ToolInputStr(AUseInput, AKey);
+  end;
+
+  function JsonRoot(out ADoc: IJsonDocument): TJsonValue;
+  begin
+    Result := Default(TJsonValue);
+    ADoc := nil;
+    if ARes.Output = '' then
+      Exit;
+    if not TryJsonParse(string(ARes.Output), ADoc) then
+    begin
+      ADoc := nil;
+      Exit;
+    end;
+    if (ADoc = nil) or ADoc.HasError then
+    begin
+      ADoc := nil;
+      Exit;
+    end;
+    Result := ADoc.Root;
+  end;
+
+  procedure BuildListDir(const APath: string);
+  var
+    LDoc: IJsonDocument;
+    LRoot, LItem: TJsonValue;
+    I, N: Integer;
+  begin
+    LRoot := JsonRoot(LDoc);
+    N := 0;
+    if LRoot.IsArray then
+    begin
+      N := Integer(LRoot.ArrayLen);
+      for I := 0 to N - 1 do
+      begin
+        LItem := LRoot.ArrayGet(I);
+        if LItem.AsStr.ToString <> '' then
+          AppendLine(LItem.AsStr.ToString);
+      end;
+    end;
+    if APath = '' then
+      ASummary := 'List · ' + IntToStr(N) + ' entries'
+    else
+      ASummary := 'List ' + APath + ' · ' + IntToStr(N) + ' entries';
+  end;
+
+  procedure BuildGitStatus;
+  var
+    LDoc: IJsonDocument;
+    LRoot, LEntry: TJsonValue;
+    I, N, LMod, LNew: Integer;
+    LPath, LIdx, LWd: string;
+  begin
+    LRoot := JsonRoot(LDoc);
+    N := 0;
+    LMod := 0;
+    LNew := 0;
+    if LRoot.IsArray then
+    begin
+      N := Integer(LRoot.ArrayLen);
+      for I := 0 to N - 1 do
+      begin
+        LEntry := LRoot.ArrayGet(I);
+        LPath := JsonStrField(LEntry, 'path', '');
+        LIdx := JsonStrField(LEntry, 'index', 'none');
+        LWd := JsonStrField(LEntry, 'workdir', 'none');
+        if StatusIsChanged(LIdx) or StatusIsChanged(LWd) then
+          Inc(LMod);
+        if (LIdx = 'new') or (LWd = 'new') then
+          Inc(LNew);
+        AppendLine(StatusGlyph(LIdx) + StatusGlyph(LWd) + ' ' + LPath);
+      end;
+    end;
+    ASummary := 'Git status · ' + IntToStr(LMod) + ' modified · ' +
+      IntToStr(LNew) + ' untracked';
+  end;
+
+  procedure BuildGitDiff(const ARef: string);
+  var
+    LDoc: IJsonDocument;
+    LRoot, LHunk, LLine: TJsonValue;
+    I, J, H, LAdd, LDel: Integer;
+    LS: string;
+  begin
+    LRoot := JsonRoot(LDoc);
+    H := 0;
+    LAdd := 0;
+    LDel := 0;
+    if LRoot.IsArray then
+    begin
+      H := Integer(LRoot.ArrayLen);
+      for I := 0 to H - 1 do
+      begin
+        LHunk := LRoot.ArrayGet(I);
+        LS := JsonStrField(LHunk, 'header', '');
+        if LS = '' then
+          LS := '@@ -' + IntToStr(JsonIntField(LHunk, 'old_start', 0)) +
+            ',' + IntToStr(JsonIntField(LHunk, 'old_count', 0)) + ' +' +
+            IntToStr(JsonIntField(LHunk, 'new_start', 0)) + ',' +
+            IntToStr(JsonIntField(LHunk, 'new_count', 0)) + ' @@';
+        AppendLine(LS);
+        LLine := LHunk.ObjectGet('lines');
+        if LLine.IsArray then
+          for J := 0 to Integer(LLine.ArrayLen) - 1 do
+          begin
+            LS := LLine.ArrayGet(J).AsStr.ToString;
+            if (System.Copy(LS, 1, 1) = '+') and
+              (System.Copy(LS, 1, 3) <> '+++') then
+              Inc(LAdd)
+            else if (System.Copy(LS, 1, 1) = '-') and
+              (System.Copy(LS, 1, 3) <> '---') then
+              Inc(LDel);
+            AppendLine(LS);
+          end;
+      end;
+    end;
+    if ARef = '' then
+      ASummary := 'Diff · ' + IntToStr(H) + ' hunks · +' +
+        IntToStr(LAdd) + '/-' + IntToStr(LDel)
+    else
+      ASummary := 'Diff ' + ARef + ' · ' + IntToStr(H) + ' hunks · +' +
+        IntToStr(LAdd) + '/-' + IntToStr(LDel);
+  end;
+
+  procedure BuildTodo(const AInput: TOwnedJson; const ARaw: string);
+  var
+    LDoc: IJsonDocument;
+    LRoot, LItems, LItem: TJsonValue;
+    I, N, LDONE: Integer;
+    LContent, LStatus: string;
+  begin
+    LDONE := 0;
+    N := 0;
+    LDoc := nil;
+    if (AInput <> '') and TryJsonParse(string(AInput), LDoc) and
+      (LDoc <> nil) and (not LDoc.HasError) then
+    begin
+      LRoot := LDoc.Root;
+      if LRoot.IsObject then
+      begin
+        LItems := LRoot.ObjectGet('items');
+        if LItems.IsArray then
+        begin
+          N := Integer(LItems.ArrayLen);
+          for I := 0 to N - 1 do
+          begin
+            LItem := LItems.ArrayGet(I);
+            LContent := JsonStrField(LItem, 'content', '');
+            LStatus := JsonStrField(LItem, 'status', '');
+            if LStatus = 'completed' then
+            begin
+              Inc(LDONE);
+              AppendLine('☑ ' + LContent);
+            end
+            else
+              AppendLine('☐ ' + LContent);
+          end;
+        end;
+      end;
+    end;
+    ASummary := 'Todo ' + IntToStr(LDONE) + '/' + IntToStr(N);
+    if ARaw <> '' then
+      AppendText(ARaw);
+  end;
+
+  procedure BuildPlan(const AInput: TOwnedJson; const ARaw: string);
+  var
+    LContent: string;
+  begin
+    LContent := ToolInputStr(AInput, 'content');
+    ASummary := 'Plan · ' + IntToStr(System.Length(LContent)) + ' bytes';
+    if LContent <> '' then
+      AppendText(LContent);
+    if ARaw <> '' then
+      AppendText(ARaw);
+  end;
+
+var
+  LCmd, LPath, LFirst: string;
+  LTotal, LCut: Integer;
+begin
+  ABody := nil;
+  { 调用块沿旧式（Title 即真名；▶ 首行既有）；结果块未知工具保底原文 }
+  if AUseName = '' then
+  begin
+    ASummary := 'Tool result';
+    if not ARes.Ok then
+      AppendParsed(ARes.Error)
+    else if ARes.Text <> '' then
+      AppendParsed(ARes.Text);
+    Exit;
+  end;
+  if not ARes.Ok then
+  begin
+    { 失败：kind 由调用方置 sbError（样式/回归不动）；摘要 ✖ 首句 }
+    LFirst := ARes.Error;
+    LCut := System.Pos(#10, LFirst);
+    if LCut > 0 then
+      LFirst := System.Copy(LFirst, 1, LCut - 1);
+    if LFirst = '' then
+      ASummary := '✖ ' + AUseName
+    else
+      ASummary := CapSummary('✖ ' + AUseName + ' · ' + LFirst);
+    AppendParsed(ARes.Error);
+    Exit;
+  end;
+  if AUseName = 'ReadFile' then
+  begin
+    AppendParsed(ARes.Text);
+    LPath := InputStr('path');
+    if LPath = '' then
+      ASummary := 'Read · ' + IntToStr(System.Length(ABody)) + ' lines'
+    else
+      ASummary := 'Read ' + LPath + ' · ' +
+        IntToStr(System.Length(ABody)) + ' lines';
+  end
+  else if AUseName = 'WriteFile' then
+  begin
+    AppendParsed(ARes.Text);
+    LPath := InputStr('path');
+    if ARes.Text = '' then
+      ASummary := '✎ Write ' + LPath
+    else
+      ASummary := '✎ Write ' + LPath + ' · ' + CapSummary(ARes.Text);
+  end
+  else if AUseName = 'Exec' then
+  begin
+    AppendParsed(ARes.Text);
+    LCmd := InputStr('command');
+    if LCmd = '' then
+      LCmd := InputStr('cmd');
+    if System.Length(ABody) = 0 then
+      ASummary := '$ ' + LCmd
+    else
+      ASummary := '$ ' + LCmd + ' · ' +
+        IntToStr(System.Length(ABody)) + ' lines';
+    ASummary := CapSummary(ASummary);
+  end
+  else if AUseName = 'ListDir' then
+    BuildListDir(InputStr('path'))
+  else if AUseName = 'GitStatus' then
+    BuildGitStatus
+  else if AUseName = 'GitDiff' then
+    BuildGitDiff(InputStr('ref'))
+  else if AUseName = 'todo' then
+    BuildTodo(AUseInput, ARes.Text)
+  else if AUseName = 'plan' then
+    BuildPlan(AUseInput, ARes.Text)
+  else if AUseName = 'run_agent' then
+  begin
+    AppendParsed(ARes.Text);
+    LFirst := ARes.Text;
+    LCut := System.Pos(#10, LFirst);
+    if LCut > 0 then
+      LFirst := System.Copy(LFirst, 1, LCut - 1);
+    if LFirst = '' then
+      ASummary := 'Subagent'
+    else
+      ASummary := CapSummary('Subagent · ' + LFirst);
+  end
+  else
+  begin
+    AppendParsed(ARes.Text);
+    ASummary := AUseName;
+  end;
+  { 预览统一截尾（上游文本已截断；JSON 物化/清单此处封顶） }
+  LTotal := System.Length(ABody);
+  if LTotal > kToolPreviewMaxLines then
+  begin
+    System.SetLength(ABody, kToolPreviewMaxLines + 1);
+    ABody[kToolPreviewMaxLines].Chars :=
+      '… ' + IntToStr(LTotal - kToolPreviewMaxLines) + ' more lines';
+  end;
+end;
+
+procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
+  AWrapWidth: Integer;
   var ABlocks: array of TScrollbackBlock; var ACount: Integer;
   AShowAfford: Boolean;
   const AFoldKeys: array of string);
@@ -369,6 +776,11 @@ var
   LBlk: TScrollbackBlock;
   LMixed: Boolean;
   LRunThink: Boolean;
+  AMsg: TMessage;
+  LPairInput: TOwnedJson;      { D5：配对调用输入（摘要/物化用） }
+  LSummary: string;            { D5：结果摘要（恒 Lines[0]） }
+  LBody: TAnsiLineArray;       { D5：结果正文（物化/原文） }
+  LI: Integer;
 
   procedure PushBlock;
   begin
@@ -414,6 +826,7 @@ procedure PushImageBlock(const AImgRef: string; AKind: TScrollbackKind);
   end;
 
 begin
+  AMsg := ASnap.Messages[AIndex];
   LBlk := Default(TScrollbackBlock);
   LBlk.MessageId := AMsg.Id;
   LMixed := False;
@@ -498,16 +911,18 @@ begin
         begin
           if AMsg.Parts[I].Kind = pkToolResult then
           begin
+            { D5：Id 配对取工具名 + 输入（无配对保底原文）；摘要恒首行 }
             LBlk.Title := AMsg.Parts[I].ToolResult.Id;
-            if AMsg.Parts[I].ToolResult.Ok then
-              LBlk.Lines := ParseAnsiLines(AMsg.Parts[I].ToolResult.Text,
-                TStyle.Default, TAnsiParseOptions.Create)
-            else
-            begin
+            FindPairedToolUse(ASnap, AMsg.Parts[I].ToolResult.Id,
+              LBlk.ToolName, LPairInput);
+            BuildToolResultBody(AMsg.Parts[I].ToolResult, LBlk.ToolName,
+              LPairInput, LSummary, LBody);
+            if not AMsg.Parts[I].ToolResult.Ok then
               LBlk.Kind := sbError;
-              LBlk.Lines := ParseAnsiLines(AMsg.Parts[I].ToolResult.Error,
-                TStyle.Default, TAnsiParseOptions.Create);
-            end;
+            System.SetLength(LBlk.Lines, System.Length(LBody) + 1);
+            LBlk.Lines[0].Chars := LSummary;
+            for LI := 0 to System.Length(LBody) - 1 do
+              LBlk.Lines[LI + 1] := LBody[LI];
           end
           else if AMsg.Parts[I].Kind = pkText then
             LBlk.Lines := ParseAnsiLines(AMsg.Parts[I].Text, TStyle.Default,
@@ -530,7 +945,7 @@ begin
   begin
     if LCount + 8 >= System.Length(FBlocks) then
       System.SetLength(FBlocks, LCount + 32);
-    ProjectMessage(ASnap.Messages[I], FLayout.WrapWidth, FBlocks, LCount,
+    ProjectMessage(ASnap, I, FLayout.WrapWidth, FBlocks, LCount,
       FMermaid.ShowAfford, FMermaid.FoldKeys);
   end;
   if (FStreamTail <> '') or (FStreamThink <> '') then

@@ -29,15 +29,15 @@ begin
     Result.Lines[I].Chars := ALines[I];
 end;
 
-{ SubKind 判定：工具名 → file_* / tool；diff 内容特征；thinking }
+{ SubKind 判定：调用统一 tool；diff 内容特征；thinking }
 procedure TestSubKind;
 begin
-  CheckEqual('file_write',
-    SubKindOf(MakeBlock(sbToolCall, 'write', ['▶ write'])), 'write → file_write');
-  CheckEqual('file_edit',
-    SubKindOf(MakeBlock(sbToolCall, 'edit', ['▶ edit'])), 'edit → file_edit');
-  CheckEqual('file_read',
-    SubKindOf(MakeBlock(sbToolCall, 'read', ['▶ read'])), 'read → file_read');
+  CheckEqual('tool',
+    SubKindOf(MakeBlock(sbToolCall, 'WriteFile', ['▶ WriteFile'])),
+    'WriteFile call → tool');
+  CheckEqual('tool',
+    SubKindOf(MakeBlock(sbToolCall, 'ReadFile', ['▶ ReadFile'])),
+    'ReadFile call → tool');
   CheckEqual('tool',
     SubKindOf(MakeBlock(sbToolCall, 'bash', ['▶ bash'])), 'bash → tool');
   CheckEqual('text',
@@ -131,6 +131,31 @@ begin
   CheckTrue(Pos('▸ read', F[0].Text) > 0, 'file_read head');
 end;
 
+{ D5：ToolName 摘要行弱化（结果/diff 首行 Dim；无名沿旧式） }
+procedure TestToolNameSummaryDim;
+var
+  F: TBlockRenderLineArray;
+  B: TScrollbackBlock;
+begin
+  B := MakeBlock(sbToolResult, '', ['Read x · 2 lines', 'l1', 'l2']);
+  B.ToolName := 'ReadFile';
+  CheckEqual('tool', SubKindOf(B), 'typed result → tool');
+  F := RenderToolBlock(B);
+  CheckTrue(F[0].Hint = blhDim, 'typed summary dim');
+  CheckTrue(F[1].Hint = blhNormal, 'typed body normal');
+  B := MakeBlock(sbToolResult, '',
+    ['Diff HEAD · 1 hunks · +1/-0', '@@ -1,1 +1,2 @@', '+a']);
+  B.ToolName := 'GitDiff';
+  CheckEqual('diff', SubKindOf(B), 'typed markers → diff');
+  F := RenderDiffBlock(B);
+  CheckTrue(F[0].Hint = blhDim, 'diff summary dim');
+  CheckTrue(F[1].Hint = blhDiffInfo, 'hunk still colored');
+  CheckTrue(F[2].Hint = blhDiffAdd, 'added still colored');
+  B := MakeBlock(sbToolResult, '', ['Tool result', 'raw']);
+  F := RenderToolBlock(B);
+  CheckTrue(F[0].Hint = blhNormal, 'unpaired head undimmed');
+end;
+
 { 空块：空行流（text） }
 procedure TestEmpty;
 begin
@@ -165,6 +190,7 @@ begin
   T.Test('registry dispatch', @TestDispatch);
   T.Test('builtin renderers', @TestRenderers);
   T.Test('diff + file heads', @TestDiffAndFile);
+  T.Test('toolname summary dim (D5)', @TestToolNameSummaryDim);
   T.Test('empty block', @TestEmpty);
   T.Test('mermaid subkind + renderer (K24)', @TestMermaid);
 

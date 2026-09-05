@@ -104,14 +104,10 @@ function SubKindOf(const AB: TScrollbackBlock): string;
 begin
   case AB.Kind of
     sbToolCall:
-      if AB.Title = 'write' then
-        Exit('file_write')
-      else if AB.Title = 'edit' then
-        Exit('file_edit')
-      else if AB.Title = 'read' then
-        Exit('file_read')
-      else
-        Exit('tool');
+      { D5：调用行统一 'tool'（'▶ Name' 首行弱化即摘要；file_* 合成头行
+        与投影摘要重复——死分支（小写 write/edit/read，真名从未命中）
+        直接移除，渲染器过程保留供显式注册）。 }
+      Exit('tool');
     sbAgent:
       if AB.IsThink or (AB.Title = 'thinking') then
         Exit('thinking')
@@ -174,9 +170,11 @@ function RenderToolBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 var
   I: Integer;
 begin
-  { sbToolCall 首行 '▶ name' 头弱化；结果行默认（S5 按 Kind Soft） }
+  { sbToolCall 首行 '▶ name' 头弱化；D5 结果块摘要行（Lines[0]，ToolName
+    非空）同律弱化；结果行默认（S5 按 Kind Soft） }
   Result := LinesAsFlow(AB);
-  if (AB.Kind = sbToolCall) and (System.Length(Result) > 0) then
+  if (System.Length(Result) > 0) and ((AB.Kind = sbToolCall) or
+    ((AB.Kind = sbToolResult) and (AB.ToolName <> ''))) then
     Result[0].Hint := blhDim;
 end;
 
@@ -200,6 +198,9 @@ begin
     else
       Result[I].Hint := blhNormal;
   end;
+  { D5：GitDiff 物化首行是摘要（ToolName 非空）→ 弱化，其余按标记染色 }
+  if (AB.ToolName <> '') and (System.Length(Result) > 0) then
+    Result[0].Hint := blhDim;
 end;
 
 { file_*：头行 '✎ write' / '✎ edit' / '▸ read'（Header 强调） }

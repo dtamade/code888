@@ -65,6 +65,9 @@ type
     Kind: TScrollbackKind;
     MessageId: string;
     Title: string;
+    { D5：配对工具名（结果块：ToolUse.Name；空 = 未配对/非工具块）。
+      分发键 + 摘要渲染依据；Title 保持原值（调用块名/结果 Id）零回归。 }
+    ToolName: string;
     Lines: TAnsiLineArray;
     LineHints: array of TBlockLineHint;
     RowCount: Integer;

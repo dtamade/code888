@@ -220,6 +220,29 @@ end;
 - **三仓对照**：opencode 仅 footer expand、codex 仅 transcript expand、grok 截断 зуб——
   三家均无请求级边框，本刀为独有面（门测钉住，不宣称超越）。
 - **非目标**：渐进弱化（D2 待定）、D5 类型渲染器、D3 全局圈（各另刀）。
+- **D5 类型化工具结果（本刀落地：摘要恒可见 + 原文折叠）**：
+  - **穿透**：`TScrollbackBlock += ToolName`（结果块配对 `ToolUse.Name`，`Title` 保持
+    原值零回归）；配对按 `ToolResult.Id` 全快照扫描（邻接假设拒绝——与
+    `TuiSubagentsFromSnapshot` 同范式）；无配对 → 通用『Tool result』保底原文。
+  - **摘要前插**：摘要恒 `Lines[0]` → 既有折叠预算（ToolResultRows=8）天然保留
+    摘要 + 头部原文，零改动视口/折叠/块 kind。按注册表真名（`code888.tools.base`，
+    tui 不依赖 tools 模块，字面量对照）：Read `Read path · N lines` /
+    Write `✎ Write path · …` / Exec `$ cmd · N lines`（失败沿 sbError 不变，
+    `✖ Name · 首句`，exit 码已在错误串内）/ ListDir-GitStatus-GitDiff（trbJson
+    物化：条目/`XY path`/hunks + `+a/-b`，预览统一 2000 行封顶）/ todo
+    （`Todo done/total` + ☑/☐ 清单 + 原生 blob 垫底）/ plan（`Plan · N bytes` +
+    全文 + blob）/ run_agent（`Subagent · 首行`）/ 未知名 fallthrough。
+  - **染色**：行流按位——结果/diff 摘要首行 blhDim（无名沿旧式）；GitDiff 物化行
+    含 `@@` → 既有 HasDiffMarkers 自动命中 diff 染色。`file_*` 死分支（小写
+    write/edit，真名从未命中）移除——合成头行与投影摘要重复，复活反加重复行
+    （渲染器过程保留供显式注册）。
+  - **附带修复**：trbJson 空块今日不可见（PushBlock 弃空）→ 摘要保证成块，
+    对齐 MessageBlockCount（树 span 1 块假设不再漂移）；拷贝含摘要行（上下文）。
+  - **三仓对照**：codex（head+omitted+tail，摘要带 exit；拒绝 5 行预算与
+    grapheme-fudge）/ opencode（TOOL_RULES 按名分发表 + write/edit 快照代输出；
+    拒绝藏 read 输出与五钩子分散）/ grok（label 显示键隔离改名 + 上下预览；
+    拒绝纯字节帽与 schema-codegen）。调用行保持 `▶ Name`（D5 只做结果）。
+  - **非目标**：Write 内容预览、plan 大纲提炼（另刀）。
 
 ## 5. 与现有模型关系
 
@@ -254,6 +277,7 @@ end;
 |------|------|------|
 | S22 响应树 | TuiBuildTree + 树级折叠（FoldTree/视口映射截断）+ 对话模态（子树摘要/拷贝 core TClipboard/导出 Markdown/折叠/关闭） | 归属规则（多根/续跑隐式根）、RootOf 二分、Summary、折叠渲染（1 行摘要/展开恢复）、模态动作（拷贝载荷/导出文本） |
 | S46 请求窗边框 | 一请求一窗（顶/底边框行 -2 哨兵，R1 舍顶保底，rsDone/rsActive/rsFailed 字形）+ 滞留末帧命中链（世代/首行守卫 + fold 手动作废）+ 跟随收敛（2E 高估回扣，先测后画） | 边框行数/哨兵/倒置/R1 双规则（test_tree）、MapViewRow 全分支（test_render）、跟随尾/高窗收敛/双根贴底/底边框点击/陈旧回落（test_session）、smoke 28 轮 |
+| D5 类型渲染器 | 结果块配对工具名 + 摘要恒首行 + trbJson 物化（9 工具摘要规则）+ 行流摘要弱化 + file_* 死分支移除 | 配对/摘要/物化/清单/fallthrough（test_scrollback 9 项）、真名分发 + 摘要弱化（test_blockrender）、ANSI/折叠/分组/会话行号余波迁移 |
 
 S22 之后逐切片落地细节见 §3.3（S39 定位/导航、S41 折叠持久化、S42 统计、S43 搜索、S44 对话对比）；全模块切片总表见 [`README.md`](README.md) §6.2（SLICES 台账）。
 
