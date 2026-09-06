@@ -324,8 +324,23 @@ S22 依赖 S10（会话接入）与 S13（拷贝链）；导出文件路径依�
 
 ## 8. 未决问题
 
-1. 导出格式细节：Markdown 围栏语言标记来自语法引擎检测（UX.md §2）——复用。
-2. 模态默认动作（Enter = 拷贝 or 关闭）——实现时按习惯定（建议 Enter=拷贝）。
+1. ~~导出格式细节：Markdown 围栏语言标记来自语法引擎检测（UX.md §2）——复用。~~
+   **B6 DONE（2026-09-05）**：`ModalExportPayload` 工具调用围栏改
+   `'```' + LangName(DetectLanguageByTool(名, ''))`（`code888.tui.syntax`，
+   session 同层 uses 无环；调用块名取 Title、结果块配对名取 ToolName(D5)；
+   未知工具落空围栏不写假标记）。bash→` ```shell `（原 ` ```bash ` 为裸工具名），
+   输出标记恒可被 `DetectFenceLanguage` 回认（shell/diff/json/yaml/pascal/
+   python）。门测 `modal export fence language (B6)`（bash→shell + 未知→空围栏；
+   旧代码按字面必红）。
+2. ~~模态默认动作（Enter = 拷贝 or 关闭）——实现时按习惯定（建议 Enter=拷贝）。~~
+   **B6 定案（2026-09-05）：Enter = 执行当前选中，初选 = 拷贝（2026-09-05）**——
+   产品零改动（`taModalOpen` 初选 Sel=0=拷贝、`kcEnter→taModalAction(Sel)`、
+   `kcEsc→关闭` 既有行为即此语义）。三仓对照：codex `update_prompt.rs`
+   `Enter→select(highlighted)`；opencode `dialog-select.tsx submit()` 触发聚焦动作；
+   grok pager（line_viewer `Enter 确认/Esc 取消` + goto `Enter always confirms`）——
+   三家一致「Enter 确认当前选中 / Esc 取消」，无一家 Enter=关闭。门测
+   `modal enter defaults to copy (B6)` 钉住键路（新开模态 Enter 发射拷贝载荷、
+   模态不关；Esc 关闭既有覆盖）。
 3. ~~连发绝对跳转累加（S46 smoke 8.4 捞出，既有机制）~~ **B2 DONE
   （2026-09-05）**：taScrollToRow 流模式曾按 `Target = Offset + (AArg - Offset)`
   走相对增量进流——Offset 在流未推进时是旧值，连发绝对跳转按旧基线累加

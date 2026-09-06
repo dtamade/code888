@@ -3035,6 +3035,58 @@ begin
   B.Free;
 end;
 
+{ B6/§8.1：导出围栏语言标记复用语法引擎检测（UX §2.2）——bash→shell；
+  未知工具落空围栏（不写假标记）；输出标记可被 DetectFenceLanguage 回认 }
+function MakeSnapUnknownTool: TSessionSnapshot;
+var
+  A: array of TMessage;
+  C: TToolCall;
+  R: TToolResult;
+begin
+  SetLength(A, 3);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1);
+  A[0].Parts[0] := MakeTextPart('跑一下');
+  A[1].Id := 'a2'; A[1].Role := mrAssistant;
+  C := Default(TToolCall); C.Id := 'call-9'; C.Name := 'frobnicate';
+  SetLength(A[1].Parts, 1);
+  A[1].Parts[0] := MakeToolUsePart(C);
+  A[2].Id := 't1'; A[2].Role := mrTool;
+  R := Default(TToolResult); R.Id := 'call-9'; R.Ok := True;
+  R.BodyKind := trbText; R.Text := 'ok';
+  SetLength(A[2].Parts, 1);
+  A[2].Parts[0] := MakeToolResultPart(R);
+  Result := Default(TSessionSnapshot);
+  Result.Messages := A;
+end;
+
+procedure TestModalExportFenceLanguage;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  P: string;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens');
+  P := Sess.ModalExportPayload;
+  CheckTrue(Pos('```shell', P) > 0, 'bash tool -> shell fence');
+  CheckFalse(Pos('```bash', P) > 0, 'raw tool name not emitted');
+  Sess.Free;
+  B.Free;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnapUnknownTool);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'unknown-tool modal opens');
+  P := Sess.ModalExportPayload;
+  CheckFalse(Pos('```frobnicate', P) > 0, 'unknown tool -> no fake tag');
+  CheckTrue(Pos('```' + #10, P) > 0, 'unknown tool -> plain fence');
+  Sess.Free;
+  B.Free;
+end;
+
 { S39：Alt+↑/↓ 根级导航——用户消息根间跳转；边界不回绕；
   以视口首行所在根为当前根；内容高于视口（真实长会话） }
 procedure TestAltRootNav;
@@ -4055,6 +4107,35 @@ begin
   Sess.ApplyAction(taModalAction, kModalActCopy, '', Fx);
   CheckEqual(1, System.Length(Cap.Texts), 'modal copy emitted');
   CheckEqual(Sess.ModalCopyPayload, Cap.Texts[0], 'modal copy sink payload');
+  Sess.Free;
+  B.Free;
+  Cap.Free;
+end;
+
+{ B6/§8.2：新开模态 Enter = 执行初选 = 拷贝（模态不关；Esc 仍关闭已覆盖）——
+  三仓一致：codex select(highlighted) / opencode submit 聚焦动作 /
+  grok Enter 确认 + Esc 取消 }
+procedure TestModalEnterDefaultsToCopy;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  K: TKeyEvent;
+  Cap: TCopyCapture;
+begin
+  Sess := MakeTreeSession;
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens');
+  CheckEqual(0, Sess.ModalSel, 'fresh modal selects copy');
+  K := Default(TKeyEvent); K.Code := kcEnter;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual(1, System.Length(Cap.Texts), 'enter emits copy');
+  CheckEqual(Sess.ModalCopyPayload, Cap.Texts[0], 'enter copy payload');
+  CheckEqual('u1', Sess.State.Modal.Root, 'copy keeps modal');
   Sess.Free;
   B.Free;
   Cap.Free;
@@ -5355,6 +5436,7 @@ begin
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);
   T.Test('tree modal payload (S22)', @TestTreeModalPayload);
+  T.Test('modal export fence language (B6)', @TestModalExportFenceLanguage);
   T.Test('alt root nav (S39)', @TestAltRootNav);
   T.Test('modal jump fail (S39)', @TestModalJumpFail);
   T.Test('session render three band', @TestSessionRender);
@@ -5428,6 +5510,7 @@ begin
   T.Test('mermaid setting slash (K38)', @TestMermaidSettingSlash);
   T.Test('mermaid node click (K47)', @TestMermaidNodeClick);
   T.Test('clipboard emission (K48)', @TestClipboardEmission);
+  T.Test('modal enter defaults to copy (B6)', @TestModalEnterDefaultsToCopy);
   T.Test('clipboard eligible (K48)', @TestClipboardEligible);
   T.Test('clipboard dcs passthrough (K53)', @TestClipboardDcsPassthrough);
   T.Test('mermaid adjacent selection copy (K49)', @TestMermaidAdjacentSelectionCopy);

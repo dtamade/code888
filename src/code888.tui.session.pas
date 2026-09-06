@@ -44,6 +44,7 @@ uses
   code888.tui.selection,
   code888.tui.motion,
   code888.tui.slash,
+  code888.tui.syntax,
   code888.tui.render,
   code888.tui.app,
   code888.tui.app.view,
@@ -2651,6 +2652,7 @@ var
   LBlock: TScrollbackBlock;
   LOpen: Boolean;
   LRoot: Integer;
+  LTool: string;
 begin
   Result := '';
   LRoot := ModalRootNode;
@@ -2674,9 +2676,16 @@ begin
           end;
         sbToolCall:
           begin
+            { TREE§8.1：围栏语言标记复用语法引擎检测（UX §2.2）——调用块名
+              在 Title、结果块配对名在 ToolName（D5）；未知工具落空围栏，
+              不写假标记。输出标记恒可被 DetectFenceLanguage 回认
+              （shell/diff/json/yaml/pascal/python）。 }
             if Result <> '' then
               Result := Result + #10#10;
-            Result := Result + '```' + LBlock.Title;
+            LTool := LBlock.ToolName;
+            if LTool = '' then
+              LTool := LBlock.Title;
+            Result := Result + '```' + LangName(DetectLanguageByTool(LTool, ''));
             LOpen := True;
           end;
         sbToolResult:
