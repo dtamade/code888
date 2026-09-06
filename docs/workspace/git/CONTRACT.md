@@ -44,6 +44,10 @@ end;
 
 // IGitRepository：本模块对外仓库句柄（内部委托 core.git，不暴露 libgit2 指针）
 //   Diff(ARef) / DiffEx(AOldRef, ANewRef, AUnified, APaths) / Blame(APath) / Log / Status / IsClean / Close
+
+// 纯函数：core TGitStatusFlags -> 双视角分类（表序即优先级，conflicted 首位；
+//   ignored 仅 workdir 侧可见；空集 -> gskNone）
+// FlagToIndexKind(F) / FlagToWorkdirKind(F) : TGitStatusKind
 ```
 
 ## 3. 不变量

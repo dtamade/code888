@@ -72,6 +72,10 @@ function OpenRepository(const APath: string): IGitRepository;
 { 工具：TGitStatusKind -> 字符串（审计/reason） }
 function GitStatusKindToStr(K: TGitStatusKind): string;
 
+{ core 旗标 -> index/workdir 双视角分类（表序即优先级，conflicted 首位） }
+function FlagToIndexKind(F: TGitStatusFlags): TGitStatusKind;
+function FlagToWorkdirKind(F: TGitStatusFlags): TGitStatusKind;
+
 implementation
 
 var
@@ -93,42 +97,50 @@ begin
   end;
 end;
 
-{ core TGitStatusFlag -> code888 TGitStatusKind（index 侧） }
-function FlagToIndexKind(F: TGitStatusFlags): TGitStatusKind;
+type
+  TFlagKindMap = record
+    Flag: TGitStatusFlag;
+    Kind: TGitStatusKind;
+  end;
+
+const
+  IndexFlagMap: array[0..5] of TFlagKindMap = (
+    (Flag: gsConflicted; Kind: gskConflicted),
+    (Flag: gsIndexNew; Kind: gskNew),
+    (Flag: gsIndexModified; Kind: gskModified),
+    (Flag: gsIndexDeleted; Kind: gskDeleted),
+    (Flag: gsIndexRenamed; Kind: gskRenamed),
+    (Flag: gsIndexTypeChange; Kind: gskTypeChange)
+  );
+  WorkdirFlagMap: array[0..6] of TFlagKindMap = (
+    (Flag: gsConflicted; Kind: gskConflicted),
+    (Flag: gsWtNew; Kind: gskNew),
+    (Flag: gsWtModified; Kind: gskModified),
+    (Flag: gsWtDeleted; Kind: gskDeleted),
+    (Flag: gsWtRenamed; Kind: gskRenamed),
+    (Flag: gsWtTypeChange; Kind: gskTypeChange),
+    (Flag: gsIgnored; Kind: gskIgnored)
+  );
+
+function LookupFlagKind(const F: TGitStatusFlags;
+  const Map: array of TFlagKindMap): TGitStatusKind;
+var
+  I: Integer;
 begin
-  if gsConflicted in F then
-    Exit(gskConflicted);
-  if gsIndexNew in F then
-    Exit(gskNew);
-  if gsIndexModified in F then
-    Exit(gskModified);
-  if gsIndexDeleted in F then
-    Exit(gskDeleted);
-  if gsIndexRenamed in F then
-    Exit(gskRenamed);
-  if gsIndexTypeChange in F then
-    Exit(gskTypeChange);
+  for I := 0 to High(Map) do
+    if Map[I].Flag in F then
+      Exit(Map[I].Kind);
   Result := gskNone;
 end;
 
-{ core TGitStatusFlag -> code888 TGitStatusKind（workdir 侧） }
+function FlagToIndexKind(F: TGitStatusFlags): TGitStatusKind;
+begin
+  Result := LookupFlagKind(F, IndexFlagMap);
+end;
+
 function FlagToWorkdirKind(F: TGitStatusFlags): TGitStatusKind;
 begin
-  if gsConflicted in F then
-    Exit(gskConflicted);
-  if gsWtNew in F then
-    Exit(gskNew);
-  if gsWtModified in F then
-    Exit(gskModified);
-  if gsWtDeleted in F then
-    Exit(gskDeleted);
-  if gsWtRenamed in F then
-    Exit(gskRenamed);
-  if gsWtTypeChange in F then
-    Exit(gskTypeChange);
-  if gsIgnored in F then
-    Exit(gskIgnored);
-  Result := gskNone;
+  Result := LookupFlagKind(F, WorkdirFlagMap);
 end;
 
 { 日期格式化：core 暂未在 base 提供 DateTimeToStr（反哺候选）。

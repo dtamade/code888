@@ -468,6 +468,30 @@ begin
   CheckEqual(GitStatusKindToStr(gskDeleted), 'deleted', 'deleted str');
 end;
 
+procedure TestFlagToKindMatrix;
+begin
+  CheckTrue(FlagToIndexKind([gsIndexNew]) = gskNew, 'index new');
+  CheckTrue(FlagToIndexKind([gsIndexModified]) = gskModified, 'index modified');
+  CheckTrue(FlagToIndexKind([gsIndexDeleted]) = gskDeleted, 'index deleted');
+  CheckTrue(FlagToIndexKind([gsIndexRenamed]) = gskRenamed, 'index renamed');
+  CheckTrue(FlagToIndexKind([gsIndexTypeChange]) = gskTypeChange, 'index typechange');
+  CheckTrue(FlagToWorkdirKind([gsWtNew]) = gskNew, 'wt new');
+  CheckTrue(FlagToWorkdirKind([gsWtModified]) = gskModified, 'wt modified');
+  CheckTrue(FlagToWorkdirKind([gsWtDeleted]) = gskDeleted, 'wt deleted');
+  CheckTrue(FlagToWorkdirKind([gsWtRenamed]) = gskRenamed, 'wt renamed');
+  CheckTrue(FlagToWorkdirKind([gsWtTypeChange]) = gskTypeChange, 'wt typechange');
+  CheckTrue(FlagToWorkdirKind([gsIgnored]) = gskIgnored, 'wt ignored');
+  CheckTrue(FlagToIndexKind([gsConflicted, gsIndexModified]) = gskConflicted,
+    'index conflict first');
+  CheckTrue(FlagToWorkdirKind([gsConflicted, gsWtModified]) = gskConflicted,
+    'wt conflict first');
+  CheckTrue(FlagToIndexKind([gsWtModified]) = gskNone, 'index hides wt flag');
+  CheckTrue(FlagToIndexKind([gsIgnored]) = gskNone, 'index hides ignored');
+  CheckTrue(FlagToWorkdirKind([gsIndexModified]) = gskNone, 'wt hides index flag');
+  CheckTrue(FlagToIndexKind([]) = gskNone, 'index empty none');
+  CheckTrue(FlagToWorkdirKind([]) = gskNone, 'wt empty none');
+end;
+
 procedure TestOpenFilePath;
 var
   TmpFile: string;
@@ -596,6 +620,7 @@ begin
   T.Test('IsClean empty', @TestIsCleanEmpty);
   T.Test('IsNotClean', @TestIsNotClean);
   T.Test('StatusKindToStr', @TestStatusKindToStr);
+  T.Test('FlagToKind matrix', @TestFlagToKindMatrix);
   T.Test('Open file path', @TestOpenFilePath);
   T.Test('Error message non-empty', @TestErrorMessageNonEmpty);
   T.Test('DiffEx pathspec and unified', @TestDiffExOptions);
