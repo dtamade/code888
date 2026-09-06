@@ -412,6 +412,13 @@ begin
         Msg := 'http transport error: ' + E.Message;
       on E: ENextPasError do
         Msg := 'http transport error: ' + E.Message;
+      { B10 feeder 兜底：core 系之外的异类异常也必须封口（本单元禁 SysUtils，
+        on E: Exception 只认 core 系；TObject 全接 + CurrentExceptionMessage
+        取因，无消息落类名）。旧代码逃逸线程 proc → Finish 永不执行 →
+        WaitForHeaders 空转 120s 才报假因（K70 还可能再重试两次）；
+        现即时 Finish 真因，K69「绝不静默定稿」补全最后一块。 }
+      on E: TObject do
+        Msg := 'http transport error: foreign: ' + CurrentExceptionMessage;
     end;
     Resp := nil;
     Args^.Bridge.Finish(Msg);

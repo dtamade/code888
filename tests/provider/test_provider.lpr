@@ -31,6 +31,7 @@ uses
   nextpas.core.http.message,
   nextpas.core.sync,
   nextpas.core.fs,
+  SysUtils,   { B10：仅门测用通用 Exception 模拟非 core 系异常（产品路径禁 RTL） }
   nextpas.core.git,
   code888.workspace.permission;
 
@@ -3519,6 +3520,50 @@ begin
   CheckTrue(Pos('connection reset', Msg) > 0, 'error msg carries cause');
 end;
 
+{ B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
+  旧代码逃逸线程 proc → Finish 永不执行 → WaitForHeaders 空转 120s 才报假因；
+  现即时 Finish 真因。（旧代码下本用例 120s+ 才返且断言红；30s 界纯属防呆） }
+type
+  EB10Boom = class(Exception);
+  TBoomNonCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
+  public
+    function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+  end;
+
+function TBoomNonCoreHttpTransport.RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+begin
+  Result := nil;
+  raise EB10Boom.Create('boom-non-core');
+end;
+
+procedure TestB10FeederNonCoreErrorSealed;
+var
+  Core: TBoomNonCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+  T0, ElapsedMs: QWord;
+begin
+  Core := TBoomNonCoreHttpTransport.Create;
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  T0 := QWord(platform_monotonic_ns div 1000000);
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  ElapsedMs := QWord(platform_monotonic_ns div 1000000) - T0;
+  CheckFalse(Ok, 'opensse refused fast');
+  CheckTrue(ElapsedMs < 30000, 'no 120s header hang');
+  CheckTrue(Pos('foreign: EB10Boom', Er) > 0, 'foreign cause sealed, not fake reason');
+  CheckTrue(Rd = nil, 'no reader on refused open');
+end;
+
 { K69②openai 泵：EOF + 终端错误 → sdkError delta，不合成优雅收束 }
 procedure TestK69LiveSseBreakOpenAI;
 var
@@ -4703,6 +4748,7 @@ begin
   T.Test('B8 401 refresh retry anthropic', @TestB8AuthRefreshRetriesOnceAnthropic);
   T.Test('B8 401 terminal unchanged anthropic', @TestB8AuthRefreshTerminalUnchangedAnthropic);
   T.Test('B8 401 refresh stream rebuild', @TestB8AuthRefreshStreamRebuildsRequest);
+  T.Test('B10 feeder non-core error sealed', @TestB10FeederNonCoreErrorSealed);
   if not T.Run then
     Halt(1);
 end.
