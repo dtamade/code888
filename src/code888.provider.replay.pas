@@ -23,6 +23,8 @@ type
     class function FromAssistantText(const AText: string): TReplayProvider; static;
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -66,6 +68,16 @@ end;
 procedure TReplayProvider.SetAPIKey(const Key: string);
 begin
   FAPIKey := Key;
+end;
+
+{ B8：回放实现无 key 来源，恒不可刷新 }
+procedure TReplayProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TReplayProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 procedure TReplayProvider.SetBaseURL(const URL: string);

@@ -4304,6 +4304,295 @@ begin
     LLMClampRetryHintMs(99999), 'stream delay uses same clamp');
 end;
 
+{ B8 401 认证刷新：门测 env 名隔离（不碰真凭证；finally 复位） }
+const
+  kB8KeyEnv = 'CODE888_TEST_B8_KEY';
+
+{ B8 刷新原语：无名/同值/删值 → False；轮换 → True 出新值 }
+procedure TestB8TryRefreshAPIKey;
+var
+  LNew: string;
+begin
+  CheckFalse(TryRefreshAPIKey('', 'a', LNew), 'no source');
+  SetEnv(kB8KeyEnv, 'same');
+  try
+    CheckFalse(TryRefreshAPIKey(kB8KeyEnv, 'same', LNew), 'unchanged');
+    CheckEqual('same', LNew, 'unchanged keeps old');
+    CheckTrue(TryRefreshAPIKey(kB8KeyEnv, 'old', LNew), 'rotated');
+    CheckEqual('same', LNew, 'rotated yields new');
+    SetEnv(kB8KeyEnv, '');
+    CheckFalse(TryRefreshAPIKey(kB8KeyEnv, 'old', LNew), 'deleted env not refresh');
+  finally
+    SetEnv(kB8KeyEnv, '');
+  end;
+end;
+
+{ B8 openai 整包：401 → env 轮换 → 重建请求重试一次，新 key 出站 }
+procedure TestB8AuthRefreshRetriesOnceOpenAI;
+var
+  P: TOpenAICompatProvider;
+  Mock: TMockLLMTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
+begin
+  SetEnv(kB8KeyEnv, 'sk-new');
+  try
+    Mock := TMockLLMTransport.Create;
+    Mock.EnqueueResponse(401, '{"error":{"message":"bad key"}}');
+    Mock.EnqueueResponse(200,
+      '{"choices":[{"message":{"role":"assistant","content":"via-refresh"},' +
+      '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,' +
+      '"total_tokens":2}}');
+    P := TOpenAICompatProvider.Create('gpt-b8');
+    P.SetAPIKey('sk-old');
+    P.SetKeyEnvName(kB8KeyEnv);
+    P.SetStream(False);
+    P.SetTransport(Mock);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'ping');
+    SetLength(Tools, 0);
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'x', Asst, Err), 'fold: ' + Err);
+    CheckEqual('via-refresh', Asst.Parts[0].Text, 'retried text');
+    CheckEqual(Int64(2), Int64(Mock.RequestCount), 'two hops');
+    CheckEqual('Bearer sk-old',
+      FindLLMHeader(Mock.GetRequest(0).Headers, 'Authorization'), 'first old key');
+    CheckEqual('Bearer sk-new',
+      FindLLMHeader(Mock.GetRequest(1).Headers, 'Authorization'), 'second new key');
+    CheckEqual('sk-new', P.APIKey, 'key swapped');
+  finally
+    SetEnv(kB8KeyEnv, '');
+  end;
+end;
+
+{ B8 openai 整包：key 未轮换 → 终态 lecUnauthorized 点名 env，仅一跳 }
+procedure TestB8AuthRefreshTerminalUnchangedOpenAI;
+var
+  P: TOpenAICompatProvider;
+  Mock: TMockLLMTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  SetEnv(kB8KeyEnv, 'sk-same');
+  try
+    Mock := TMockLLMTransport.Create;
+    Mock.EnqueueResponse(401, '{"error":{"message":"bad key"}}');
+    P := TOpenAICompatProvider.Create('gpt-b8t');
+    P.SetAPIKey('sk-same');
+    P.SetKeyEnvName(kB8KeyEnv);
+    P.SetStream(False);
+    P.SetTransport(Mock);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'ping');
+    SetLength(Tools, 0);
+    Raised := False;
+    try
+      P.ChatCompletion(Msgs, Tools);
+    except
+      on E: ELLMError do
+      begin
+        Raised := True;
+        CheckEqual(Ord(lecUnauthorized), Ord(E.Code), '401 code');
+        CheckTrue(Pos(kB8KeyEnv, E.Message) > 0, 'names key env');
+      end;
+    end;
+    CheckTrue(Raised, '401 raised');
+    CheckEqual(Int64(1), Int64(Mock.RequestCount), 'single hop');
+  finally
+    SetEnv(kB8KeyEnv, '');
+  end;
+end;
+
+{ B8 anthropic 整包：401 → 轮换 → x-api-key 新值重试 }
+procedure TestB8AuthRefreshRetriesOnceAnthropic;
+var
+  P: TAnthropicMessagesProvider;
+  Mock: TMockLLMTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
+begin
+  SetEnv(kB8KeyEnv, 'sk-new-a');
+  try
+    Mock := TMockLLMTransport.Create;
+    Mock.EnqueueResponse(401, '{"error":{"message":"bad key"}}');
+    Mock.EnqueueResponse(200,
+      '{"content":[{"type":"text","text":"hello-b8"}],"stop_reason":"end_turn",' +
+      '"usage":{"input_tokens":1,"output_tokens":2}}');
+    P := TAnthropicMessagesProvider.Create('claude-b8');
+    P.SetAPIKey('sk-old-a');
+    P.SetKeyEnvName(kB8KeyEnv);
+    P.SetStream(False);
+    P.SetTransport(Mock);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'ping');
+    SetLength(Tools, 0);
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'x', Asst, Err), 'fold: ' + Err);
+    CheckEqual('hello-b8', Asst.Parts[0].Text, 'retried text');
+    CheckEqual(Int64(2), Int64(Mock.RequestCount), 'two hops');
+    CheckEqual('sk-old-a',
+      FindLLMHeader(Mock.GetRequest(0).Headers, 'x-api-key'), 'first old key');
+    CheckEqual('sk-new-a',
+      FindLLMHeader(Mock.GetRequest(1).Headers, 'x-api-key'), 'second new key');
+  finally
+    SetEnv(kB8KeyEnv, '');
+  end;
+end;
+
+{ B8 anthropic 整包：未轮换 → 终态点名 env }
+procedure TestB8AuthRefreshTerminalUnchangedAnthropic;
+var
+  P: TAnthropicMessagesProvider;
+  Mock: TMockLLMTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  SetEnv(kB8KeyEnv, 'sk-same-a');
+  try
+    Mock := TMockLLMTransport.Create;
+    Mock.EnqueueResponse(401, '{"error":{"message":"bad key"}}');
+    P := TAnthropicMessagesProvider.Create('claude-b8t');
+    P.SetAPIKey('sk-same-a');
+    P.SetKeyEnvName(kB8KeyEnv);
+    P.SetStream(False);
+    P.SetTransport(Mock);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'ping');
+    SetLength(Tools, 0);
+    Raised := False;
+    try
+      P.ChatCompletion(Msgs, Tools);
+    except
+      on E: ELLMError do
+      begin
+        Raised := True;
+        CheckEqual(Ord(lecUnauthorized), Ord(E.Code), '401 code');
+        CheckTrue(Pos(kB8KeyEnv, E.Message) > 0, 'names key env');
+      end;
+    end;
+    CheckTrue(Raised, '401 raised');
+    CheckEqual(Int64(1), Int64(Mock.RequestCount), 'single hop');
+  finally
+    SetEnv(kB8KeyEnv, '');
+  end;
+end;
+
+{ B8 流路径序列传输：按序吐 OpenSSE（状态 + canned 体），记录每次请求 }
+type
+  TB8SeqStreamTransport = class(TInterfacedObject, ILLMTransport, ILLMStreamTransport)
+  private
+    FRequests: array of TLLMHttpRequest;
+    FStati: array of Integer;
+    FBodies: array of string;
+    FIdx: Integer;
+  public
+    procedure Enqueue(AStatus: Integer; const ABody: string);
+    function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+    function OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
+      out ABody: IReader; out AErr: string): Boolean;
+    function RequestCount: Integer;
+    function GetRequest(Index: Integer): TLLMHttpRequest;
+  end;
+
+procedure TB8SeqStreamTransport.Enqueue(AStatus: Integer; const ABody: string);
+begin
+  SetLength(FStati, System.Length(FStati) + 1);
+  FStati[System.High(FStati)] := AStatus;
+  SetLength(FBodies, System.Length(FBodies) + 1);
+  FBodies[System.High(FBodies)] := ABody;
+end;
+
+function TB8SeqStreamTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+begin
+  SetLength(FRequests, System.Length(FRequests) + 1);
+  FRequests[System.High(FRequests)] := Req;
+  Result := EmptyLLMResponse;
+  Result.Status := 500;
+  Result.Body := 'stream-only transport';
+end;
+
+function TB8SeqStreamTransport.OpenSSE(const Req: TLLMHttpRequest;
+  out AStatus: Integer; out ABody: IReader; out AErr: string): Boolean;
+begin
+  SetLength(FRequests, System.Length(FRequests) + 1);
+  FRequests[System.High(FRequests)] := Req;
+  if FIdx > System.High(FStati) then
+  begin
+    AStatus := 500;
+    ABody := nil;
+    AErr := 'sequence exhausted';
+    Result := True;
+    Exit;
+  end;
+  AStatus := FStati[FIdx];
+  ABody := TStringLLMReader.Create(FBodies[FIdx]);
+  AErr := '';
+  Inc(FIdx);
+  Result := True;
+end;
+
+function TB8SeqStreamTransport.RequestCount: Integer;
+begin
+  Result := System.Length(FRequests);
+end;
+
+function TB8SeqStreamTransport.GetRequest(Index: Integer): TLLMHttpRequest;
+begin
+  Result := FRequests[Index];
+end;
+
+{ B8 openai 流路径：401 → 轮换 → 重建请求（新 key 出站）重试， drains 出文 }
+procedure TestB8AuthRefreshStreamRebuildsRequest;
+var
+  P: TOpenAICompatProvider;
+  Seq: TB8SeqStreamTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
+begin
+  SetEnv(kB8KeyEnv, 'sk-new-s');
+  try
+    Seq := TB8SeqStreamTransport.Create;
+    Seq.Enqueue(401, 'bad key');
+    Seq.Enqueue(200,
+      'data: {"choices":[{"delta":{"content":"hi"}}]}' + #10#10 +
+      'data: {"choices":[{"delta":{"content":"-b8"},"finish_reason":"stop"}]}' + #10#10 +
+      'data: [DONE]' + #10#10);
+    P := TOpenAICompatProvider.Create('gpt-b8s');
+    P.SetAPIKey('sk-old-s');
+    P.SetKeyEnvName(kB8KeyEnv);
+    P.SetStream(True);
+    P.SetTransport(Seq);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'ping');
+    SetLength(Tools, 0);
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'x', Asst, Err), 'fold: ' + Err);
+    CheckEqual('hi-b8', Asst.Parts[0].Text, 'streamed text');
+    CheckEqual(Int64(2), Int64(Seq.RequestCount), 'two hops');
+    CheckEqual('Bearer sk-new-s',
+      FindLLMHeader(Seq.GetRequest(1).Headers, 'Authorization'), 'rebuilt with new key');
+  finally
+    SetEnv(kB8KeyEnv, '');
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -4408,6 +4697,12 @@ begin
   T.Test('K74 live retry-after captured', @TestK74LiveRetryAfterCaptured);
   T.Test('K74 live 429 retry-after carried', @TestK74Live429RetryAfterCarried);
   T.Test('K75 clamp hint pure fn', @TestK75ClampHintPureFn);
+  T.Test('B8 refresh api key pure fn', @TestB8TryRefreshAPIKey);
+  T.Test('B8 401 refresh retry openai', @TestB8AuthRefreshRetriesOnceOpenAI);
+  T.Test('B8 401 terminal unchanged openai', @TestB8AuthRefreshTerminalUnchangedOpenAI);
+  T.Test('B8 401 refresh retry anthropic', @TestB8AuthRefreshRetriesOnceAnthropic);
+  T.Test('B8 401 terminal unchanged anthropic', @TestB8AuthRefreshTerminalUnchangedAnthropic);
+  T.Test('B8 401 refresh stream rebuild', @TestB8AuthRefreshStreamRebuildsRequest);
   if not T.Run then
     Halt(1);
 end.

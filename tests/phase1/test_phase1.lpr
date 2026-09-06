@@ -1295,6 +1295,8 @@ type
     constructor Create(AD1, AD2: array of TStreamDelta);
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -1313,6 +1315,8 @@ type
     constructor Create(AD1, AD2, AD3: array of TStreamDelta);
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -1330,6 +1334,8 @@ type
     constructor Create(AD1, AD3: array of TStreamDelta);
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -1353,6 +1359,16 @@ end;
 
 procedure TMultiTurnProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TMultiTurnProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TMultiTurnProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TMultiTurnProvider.APIKey: string;
@@ -1393,6 +1409,16 @@ end;
 
 procedure TMultiTurn3Provider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TMultiTurn3Provider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TMultiTurn3Provider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TMultiTurn3Provider.APIKey: string;
@@ -1437,6 +1463,16 @@ end;
 
 procedure TSubFailProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TSubFailProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TSubFailProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TSubFailProvider.APIKey: string;
@@ -1484,6 +1520,8 @@ type
   public
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -1496,6 +1534,16 @@ type
 
 procedure TSubagentProbeProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TSubagentProbeProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TSubagentProbeProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TSubagentProbeProvider.APIKey: string;
@@ -2330,6 +2378,8 @@ type
     constructor Create(AD: array of TStreamDelta);
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -2350,6 +2400,16 @@ end;
 
 procedure TRepeatProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TRepeatProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TRepeatProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TRepeatProvider.APIKey: string;
@@ -2379,6 +2439,8 @@ type
   public
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -2387,6 +2449,16 @@ type
 
 procedure TErrorProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TErrorProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TErrorProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TErrorProvider.APIKey: string;
@@ -2430,6 +2502,8 @@ type
     procedure AddError(ACode: TLLMErrorCode; ARetryMs: Int64 = -1);
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -2458,6 +2532,16 @@ end;
 
 procedure TScriptedProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TScriptedProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TScriptedProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 procedure TScriptedProvider.SetBaseURL(const URL: string);
@@ -2647,6 +2731,8 @@ type
     constructor Create;
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -2668,6 +2754,16 @@ end;
 
 procedure TSubagentBreakProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TSubagentBreakProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TSubagentBreakProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 procedure TSubagentBreakProvider.SetBaseURL(const URL: string);

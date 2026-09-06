@@ -28,6 +28,8 @@ type
   TAnthropicMessagesProvider = class(TInterfacedObject, TLLMProvider)
   private
     FAPIKey: string;
+    { B8：key 来源 env 名（装配层写入；空 = 无刷新源） }
+    FKeyEnvName: string;
     FBaseURL: string;
     FModel: string;
     FStream: Boolean;
@@ -47,10 +49,15 @@ type
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
     function EffectiveOptions(const Options: TCompletionOptions): TCompletionOptions;
+    { B8：终态错误单源抛出（401 点名 key env） }
+    procedure RaiseStatusError(AStatus: Integer; const ABody: string;
+      AHintMs: Int64);
   public
     constructor Create(const AModel: string = 'claude-sonnet-4-20250514');
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     procedure SetModel(const AModel: string);
     procedure SetStream(AStream: Boolean);
@@ -1042,6 +1049,7 @@ begin
   FMaxStreamRetries := 2;
   FStreamRetryBaseMs := 500;
   FAPIKey := '';
+  FKeyEnvName := '';
   FLastRequestJSON := '';
   FLastRequest := EmptyLLMRequest;
 end;
@@ -1049,6 +1057,31 @@ end;
 procedure TAnthropicMessagesProvider.SetAPIKey(const Key: string);
 begin
   FAPIKey := Key;
+end;
+
+procedure TAnthropicMessagesProvider.SetKeyEnvName(const AName: string);
+begin
+  FKeyEnvName := AName;
+end;
+
+function TAnthropicMessagesProvider.RefreshAPIKey: Boolean;
+var
+  LNew: string;
+begin
+  Result := TryRefreshAPIKey(FKeyEnvName, FAPIKey, LNew);
+  if Result then
+    FAPIKey := LNew;
+end;
+
+procedure TAnthropicMessagesProvider.RaiseStatusError(AStatus: Integer;
+  const ABody: string; AHintMs: Int64);
+var
+  LE: ELLMError;
+begin
+  LE := MapHttpStatusToLLMError(AStatus, ABody, AHintMs);
+  if (AStatus = 401) and (FKeyEnvName <> '') then
+    LE.Message := LE.Message + ' (check ' + FKeyEnvName + ')';
+  raise LE;
 end;
 
 procedure TAnthropicMessagesProvider.SetBaseURL(const URL: string);
@@ -1226,6 +1259,7 @@ var
   LBody: string;
   LHintMs: Int64;      { K74：Retry-After 提示（<0 = 无） }
   LHint: ISSERetryHint;
+  LAuthRefreshed: Boolean; { B8：本调用 401 刷新仅一次 }
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -1258,6 +1292,7 @@ begin
         （发起失败 / 429·5xx 丢弃错误 reader 重开全新管道）；进入泵后
         的头后中断绝不重试（K69 语义） }
       LAttempt := 0;
+      LAuthRefreshed := False;
       while True do
       begin
         if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
@@ -1275,6 +1310,16 @@ begin
         if StStatus <> 200 then
         begin
           LBody := DrainReaderText(StReader);
+          { B8 401 认证刷新（与 openai 同构）：首见 401 且 env 轮换出新 key →
+            重建请求立即重试一次，不占 K70 预算；未轮换 → 终态点名 env }
+          if (StStatus = 401) and (not LAuthRefreshed) and RefreshAPIKey then
+          begin
+            LAuthRefreshed := True;
+            StReader := nil;
+            Req := BuildOutbound(Messages, Tools);
+            FLastRequest := Req;
+            Continue;
+          end;
           { K74：Retry-After 头提示探测（读侧能力面；无装饰 = -1 回退退避） }
           LHintMs := -1;
           if (StReader <> nil) and
@@ -1289,17 +1334,27 @@ begin
               LHintMs)) * 1000000);
             Continue;
           end;
-          raise MapHttpStatusToLLMError(StStatus, LBody, LHintMs);
+          RaiseStatusError(StStatus, LBody, LHintMs);
         end;
         Result := TAnthropicLSSECompletion.Create(StReader);
         Exit;
       end;
     end;
     Resp := FTransport.RoundTrip(Req);
+    if Resp.Status = 401 then
+    begin
+      { B8 整包路径同语义：刷新出新 key → 重建请求再打一次（单次） }
+      if RefreshAPIKey then
+      begin
+        Req := BuildOutbound(Messages, Tools);
+        FLastRequest := Req;
+        Resp := FTransport.RoundTrip(Req);
+      end;
+    end;
     if Resp.Status <> 200 then
     begin
       RetryMs := ParseRetryAfterMs(Resp.Headers);
-      raise MapHttpStatusToLLMError(Resp.Status, Resp.Body, RetryMs);
+      RaiseStatusError(Resp.Status, Resp.Body, RetryMs);
     end;
     if FStream then
       Ok := ParseAnthropicSSE(Resp.Body, Acc, Err)

@@ -14,6 +14,7 @@ uses
   nextpas.core.agent.resilience,
   nextpas.core.http.base,
   nextpas.core.http.client.decorator,
+  nextpas.core.os.env,
   nextpas.core.text.conv,
   code888.protocol;
 
@@ -83,6 +84,14 @@ type
     procedure SetBaseURL(const URL: string);
     { S25：装配验收（env 注入后主线程可读回验证） }
     function APIKey: string;
+    { B8 401 认证刷新：key 来源 env 名（装配层写入，如 CODE888_OPENAI_API_KEY；
+      未配 = 无刷新源）。RefreshAPIKey 重读 env：值变 → 换 key 返 True
+      （调用方重建请求重试一次）；无名/无变/空值 → False（终态 401 点名 env）。
+      三仓取形：codex handle_unauthorized 单次刷新后重试（OAuth 机制拒收——
+      本仓无 OAuth 面，取其单次形）/ grok 重解凭证重试（取其 env 重读义）/
+      opencode 具名 UnauthorizedError 上浮（取其终态诚实）。假/回放实现恒 False。 }
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     { 两参保持兼容；实现侧可用实例默认 Options（SetModel/SetTemperature…） }
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -138,7 +147,7 @@ function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
   ARetryAfterMs: Int64): ELLMError; overload;
 { K70 活流头前重试：可重试状态分类——429 与整个 5xx；其余 4xx 终结。
   锚 core HttpStatusIsRetryable 语义 / grok-build RetryPolicy::server
-  （429+5xx retryable，4xx terminal）；401 认证自动刷新 v1 不做（挂账） }
+  （429+5xx retryable，4xx terminal）；401 走 B8 认证刷新（单次），不进此预算 }
 function LLMStatusIsRetryable(AStatus: Integer): Boolean;
 { K70 指数退避：ABaseMs·2^(AAttempt-1)，单次封顶 10s（防服务端长等与
   位移溢出）。锚 codex backoff 指数序 + MAX_CONNECTION_RETRY_DELAY 封顶；
@@ -153,6 +162,12 @@ function LLMClampRetryHintMs(ARetryAfterMs: Int64): Int64;
   锚 codex err.retry_delay().unwrap_or_else(backoff) / opencode 头链 cap }
 function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,
   ARetryAfterMs: Int64): Int64;
+
+{ B8 401 刷新原语（openai/anthropic 共用单源）：AKeyEnvName 为空 → False；
+  重读 env 为空或与 AOldKey 相同 → False；否则出新值返 True。空值不算刷新
+  （env 被删 = 凭证消失，重试无意义，终态点名 env 更诚实）。 }
+function TryRefreshAPIKey(const AKeyEnvName, AOldKey: string;
+  out ANewKey: string): Boolean;
 
 procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
 function ResolveProvider(const Name: string): TLLMProvider;
@@ -376,6 +391,19 @@ begin
   if ARetryAfterMs < 0 then
     Exit(LLMRetryBackoffMs(AAttempt, ABaseMs));
   Result := LLMClampRetryHintMs(ARetryAfterMs);
+end;
+
+function TryRefreshAPIKey(const AKeyEnvName, AOldKey: string;
+  out ANewKey: string): Boolean;
+begin
+  ANewKey := AOldKey;
+  Result := False;
+  if AKeyEnvName = '' then
+    Exit;
+  ANewKey := GetEnv(AKeyEnvName);
+  Result := (ANewKey <> '') and (ANewKey <> AOldKey);
+  if not Result then
+    ANewKey := AOldKey;
 end;
 
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;

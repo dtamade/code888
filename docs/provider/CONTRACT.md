@@ -110,6 +110,13 @@ type TLLMErrorCode = (
 
 映射细则见各 mappings 附录。
 
+**B8 401 认证刷新（2026-09-05）**：首见 401 且 `SetKeyEnvName` 配了来源
+→ `RefreshAPIKey` 重读 env，值变则换 key、重建请求立即重试**一次**
+（无退避、不占 K70 429/5xx 预算；流/整包两径 openai/anthropic 四位点同构）；
+未轮换 → 终态 `lecUnauthorized` 点名 key env（如 `CODE888_OPENAI_API_KEY`）。
+三仓：codex 单次刷新后重试之形（OAuth 机制拒收，本仓无 OAuth 面）/
+grok 重解凭证之 env 重读义 / opencode 具名错误之终态诚实。fake/replay 恒 False。
+
 ---
 
 ## 5. 桩与真供应商

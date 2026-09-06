@@ -120,6 +120,8 @@ type
     constructor Create;
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -136,6 +138,8 @@ type
     constructor Create;
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -180,6 +184,16 @@ end;
 
 procedure TTwoStepToolProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TTwoStepToolProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TTwoStepToolProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TTwoStepToolProvider.APIKey: string;
@@ -245,6 +259,16 @@ procedure TRepeatToolProvider.SetAPIKey(const Key: string);
 begin
 end;
 
+{ B8：测试替身无 key 来源 }
+procedure TRepeatToolProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TRepeatToolProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
 function TRepeatToolProvider.APIKey: string;
 begin
   Result := '';
@@ -290,6 +314,8 @@ type
   public
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -300,6 +326,16 @@ type
 
 procedure TRecordingProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TRecordingProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TRecordingProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TRecordingProvider.APIKey: string;
@@ -1381,6 +1417,8 @@ type
     constructor Create;
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -1413,6 +1451,16 @@ end;
 
 procedure TBlockProvider.SetAPIKey(const Key: string);
 begin
+end;
+
+{ B8：测试替身无 key 来源 }
+procedure TBlockProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TBlockProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 function TBlockProvider.APIKey: string;

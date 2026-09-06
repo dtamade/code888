@@ -34,6 +34,8 @@ type
     constructor Create(const AReplyText: string = 'fake-reply');
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
@@ -104,6 +106,16 @@ end;
 procedure TFakeProvider.SetAPIKey(const Key: string);
 begin
   FAPIKey := Key;
+end;
+
+{ B8：假实现无 key 来源，恒不可刷新 }
+procedure TFakeProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TFakeProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
 end;
 
 procedure TFakeProvider.SetBaseURL(const URL: string);

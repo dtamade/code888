@@ -79,6 +79,7 @@ begin
     EnsureAnthropicMessagesRegistered(Model);
     Result := ResolveProvider('anthropic');
     Result.SetAPIKey(Key);
+    Result.SetKeyEnvName('CODE888_CLAUDE_API_KEY');
     { transport 注入点在具体类（基类只管 key/baseurl）；装配层类型受控 }
     (Result as TAnthropicMessagesProvider).SetTransport(DefaultLLMTransport);
     Base := GetEnv('CODE888_CLAUDE_BASE_URL');
@@ -98,6 +99,7 @@ begin
     EnsureOpenAICompatRegistered(Model);
     Result := ResolveProvider('openai_compat');
     Result.SetAPIKey(Key);
+    Result.SetKeyEnvName('CODE888_OPENAI_API_KEY');
     (Result as TOpenAICompatProvider).SetTransport(DefaultLLMTransport);
     Base := GetEnv('CODE888_OPENAI_BASE_URL');
     if Base <> '' then
