@@ -18,6 +18,8 @@ uses
   code888.server.transport,
   code888.server.agent,
   code888.server.daemon,
+  code888.server.conn,
+  code888.version,
   code888.server.gate;
 
 var
@@ -251,6 +253,139 @@ begin
 end;
 
 { M12 S12: 池 worker 复用时 threadvar 重置——顺序两连接各自正常 }
+{ B11：卡死 socket——Write 首调即阻塞，直到 Shutdown/Close 中止（半开对端模拟） }
+type
+  TFakeStuckConn = class(TInterfacedObject, ITcpStream)
+  private
+    FEntered: IEvent;
+    FRelease: IEvent;
+    FShutdownCalled: Boolean;
+    FCloseCalled: Boolean;
+  public
+    constructor Create;
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+    function Write(const ABuf; const ACount: SizeUInt): SizeUInt;
+    procedure Close;
+    function LocalAddr: TNetAddress;
+    function RemoteAddr: TNetAddress;
+    procedure Shutdown;
+    procedure SetNoDelay(const AValue: Boolean);
+    procedure SetKeepAlive(const AValue: Boolean);
+    procedure SetReadDeadline(const ADeadline: TDeadline);
+    procedure SetWriteDeadline(const ADeadline: TDeadline);
+    procedure SetCancelToken(const AToken: INetCancelToken);
+    property Entered: IEvent read FEntered;
+    property ShutdownCalled: Boolean read FShutdownCalled;
+    property CloseCalled: Boolean read FCloseCalled;
+  end;
+
+constructor TFakeStuckConn.Create;
+begin
+  inherited Create;
+  FEntered := Event;
+  FRelease := Event;
+end;
+
+function TFakeStuckConn.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := 0;
+end;
+
+function TFakeStuckConn.Write(const ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := 0;
+  FEntered.SetEvent;
+  FRelease.Wait;   { Shutdown/Close 释放；释放后抛错模拟中止 }
+  raise ENetworkError.Create('stuck write aborted');
+end;
+
+procedure TFakeStuckConn.Close;
+begin
+  FCloseCalled := True;
+  FRelease.SetEvent;
+end;
+
+function TFakeStuckConn.LocalAddr: TNetAddress;
+begin
+  Result := Default(TNetAddress);
+end;
+
+function TFakeStuckConn.RemoteAddr: TNetAddress;
+begin
+  Result := Default(TNetAddress);
+end;
+
+procedure TFakeStuckConn.Shutdown;
+begin
+  FShutdownCalled := True;
+  FRelease.SetEvent;
+end;
+
+procedure TFakeStuckConn.SetNoDelay(const AValue: Boolean);
+begin
+end;
+
+procedure TFakeStuckConn.SetKeepAlive(const AValue: Boolean);
+begin
+end;
+
+procedure TFakeStuckConn.SetReadDeadline(const ADeadline: TDeadline);
+begin
+end;
+
+procedure TFakeStuckConn.SetWriteDeadline(const ADeadline: TDeadline);
+begin
+end;
+
+procedure TFakeStuckConn.SetCancelToken(const AToken: INetCancelToken);
+begin
+end;
+
+var
+  GWriterCtx: TWriterCtx;
+
+procedure RunStuckWriterTask;
+begin
+  RunConnWriter(GWriterCtx);
+end;
+
+{ B11：卡死 writer 收尾有界——一轮宽限未排空 → Shutdown 中止 Write →
+  Done 置位，全程 < 两轮宽限（旧序列无限 Wait，同一情形永挂）。
+  注：本用例必耗时一轮宽限（5s，CODE888_SERVER_WRITER_DRAIN_MS），系行使
+  超时路径的确定性代价；健康排空路径由既有 TCP 套件覆盖（毫秒级）。 }
+procedure TestDaemonStuckWriterTeardownBounded;
+var
+  Fake: TFakeStuckConn;
+  FakeIntf: ITcpStream;
+  Sink: IConnSink;
+  Done: IEvent;
+  T0, ElapsedMs: QWord;
+begin
+  Fake := TFakeStuckConn.Create;
+  FakeIntf := Fake as ITcpStream;
+  Sink := TConnSink.Create(256);
+  Done := Event;
+  GWriterCtx.Sink := Sink;
+  GWriterCtx.Conn := FakeIntf;
+  GWriterCtx.Done := Done;
+  Pool.Submit(@RunStuckWriterTask);
+  Sink.Enqueue('frame-1');
+  CheckTrue(Fake.Entered.WaitTimeout(10000000000), 'writer entered stuck Write');
+  T0 := QWord(GetTickCount64);
+  CloseConnWriter(Sink, FakeIntf, Done);
+  ElapsedMs := QWord(GetTickCount64) - T0;
+  CheckTrue(Fake.ShutdownCalled, 'stuck writer force-aborted after grace');
+  CheckTrue(Done.IsSet, 'writer exited after abort');
+  CheckTrue(ElapsedMs < 2 * QWord(CODE888_SERVER_WRITER_DRAIN_MS), 'teardown bounded');
+  GWriterCtx.Sink := nil;
+  GWriterCtx.Conn := nil;
+  GWriterCtx.Done := nil;
+  FakeIntf := nil;
+  Sink := nil;
+  Done := nil;
+  Pool.WaitAll;
+end;
+
 procedure TestDaemonPoolReuse;
 var
   C1, C2: TClient;
@@ -400,6 +535,7 @@ begin
   T.Test('reconnect served', @TestDaemonReconnect);
   T.Test('auth gate over tcp', @TestDaemonAuthGate);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
+  T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);
   if not T.Run then
     Halt(1);
   GTestGates.Free;

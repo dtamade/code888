@@ -168,6 +168,8 @@ const
   // Server 富化列表单源（锚 SupersetRow 首屏占位 + single-cursor 分页）
   CODE888_SERVER_LIST_LIMIT = 64;
   CODE888_SERVER_PREVIEW_CHARS = 80;
+  // Server 连接收尾单源（B11：writer 排空宽限；超时后放弃等待任务照常返回）
+  CODE888_SERVER_WRITER_DRAIN_MS = 5000;
   // Provider 默认模型与渲染掩码（复用单源：claude/openai 默认模型 + mermaid 掩码 1/2/4/8 + 模态动作数 7 + 框线字形，锚 assemble + Canvas Mask + TREE §3.2）
   CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
   CODE888_PROVIDER_DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';

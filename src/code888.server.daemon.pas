@@ -15,6 +15,7 @@ uses
   nextpas.core.thread,
   nextpas.core.errors,
   nextpas.core.sync,
+  code888.version,
   code888.config,
   code888.server.rpc,
   code888.server.agent,
@@ -32,6 +33,28 @@ uses
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
   const AGates: TSessionGateTable; const AAuthToken: string = '';
   const ACfg: TConfig = nil; const AToolsEnabled: Boolean = False);
+
+{ writer 线程上下文（ServeAgentConnection 内装配；公开以便门测直驱 writer） }
+type
+  PWriterCtx = ^TWriterCtx;
+  TWriterCtx = record
+    Sink: IConnSink;
+    Conn: ITcpStream;
+    Done: IEvent;
+  end;
+
+{ B11：出站 writer 循环本体（WriterThread 入口；公开供门测直驱——
+  DrainCompletionObserved 同例）。Write 失败 = socket 已死（半开对端/收尾
+  中止）→ 停写退出（旧代码逃逸线程异常）；Done 照常置位。 }
+procedure RunConnWriter(const ACtx: TWriterCtx);
+
+{ B11：连接 writer 收尾（有界排空 + 强制关闭；三仓同形：codex 断半 abort /
+  opencode 关闭限时 / grok 宽限排空后强制关）。顺序 = 停新帧 → 有界等排空
+  （健康连接毫秒级排空，响应帧完整送达；中止前置会丢弃排空中的帧，已实证）→
+  超时才中止 socket（卡在 Write 的 writer 立即失败退出）→ 再等一轮。
+  socket 已死的异常一律吞（收尾路无错可报；两轮皆超时则放弃等待）。 }
+procedure CloseConnWriter(const ASink: IConnSink; const AConn: ITcpStream;
+  const ADone: IEvent);
 
 { 常驻循环：TcpListen → Accept → ServeAgentConnection → 关连接。
   AAddr 如 '127.0.0.1'；APort=0 由系统分配。阻塞直到监听失败或
@@ -91,37 +114,76 @@ begin
     Result := GConn.Write(ABuf, ACount);
 end;
 
-{ writer 线程上下文 + 异步 turn 任务参数 }
+{ writer 线程上下文已上收接口（门测直驱）；此处仅剩异步 turn 任务参数 }
 type
-  PWriterCtx = ^TWriterCtx;
-  TWriterCtx = record
-    Sink: IConnSink;
-    Conn: ITcpStream;
-    Done: IEvent;
-  end;
-
   PTurnArgs = ^TTurnArgs;
   TTurnArgs = record
     Server: TAgentServer;
     Msg: TJsonRpcMessage;
   end;
 
-{ 每连接 writer 线程：从连接出站队列取帧写 socket；队列关闭并排空 → 退出。
-  AData 持 sink/conn/done 引用；退出时 SetEvent。 }
+{ B11：writer 排空宽限（ms；单源 CODE888_SERVER_WRITER_DRAIN_MS） }
+const
+  kWriterDrainMs = CODE888_SERVER_WRITER_DRAIN_MS;
+
+{ 每连接 writer 线程：队列关闭并排空 → 退出。AData 堆分配，退出时释放；
+  Done 置位在 RunConnWriter 内（直驱门测同语义）。 }
 procedure WriterThread(AData: Pointer);
 var
   C: PWriterCtx;
-  F: string;
 begin
   C := PWriterCtx(AData);
   try
-    while C^.Sink.RecvFrame(F) do
-      if Length(F) > 0 then
-        C^.Conn.Write(F[1], SizeUInt(Length(F)));
+    RunConnWriter(C^);
   finally
-    C^.Done.SetEvent;
     Dispose(C);
   end;
+end;
+
+procedure RunConnWriter(const ACtx: TWriterCtx);
+var
+  F: string;
+begin
+  try
+    while ACtx.Sink.RecvFrame(F) do
+      if Length(F) > 0 then
+        try
+          ACtx.Conn.Write(F[1], SizeUInt(Length(F)));
+        except
+          on E: TObject do
+          begin
+            { B11：socket 已死即停写（收尾中止/半开对端常见；旧代码逃逸异常）。
+              写线程无错可报上游——一律 Break，Done 照常置位。 }
+            Break;
+          end;
+        end;
+  finally
+    ACtx.Done.SetEvent;
+  end;
+end;
+
+procedure CloseConnWriter(const ASink: IConnSink; const AConn: ITcpStream;
+  const ADone: IEvent);
+var
+  LBoundNs: Int64;
+begin
+  LBoundNs := Int64(kWriterDrainMs) * 1000000;
+  ASink.Close;   { 停新帧；writer 排空剩余后退出 }
+  if ADone.WaitTimeout(LBoundNs) then
+    Exit;   { 优雅排空完成：健康路径与旧语义一致，不碰 socket }
+  try
+    AConn.Shutdown;   { 宽限内未排空（writer 卡死）：强制中止 }
+  except
+    on E: TObject do
+      ;   { 已死 socket 的中止失败非错（第二轮兜底在后） }
+  end;
+  try
+    AConn.Close;   { 释放句柄（与任务结束时 refcount 释放幂等） }
+  except
+    on E: TObject do
+      ;
+  end;
+  ADone.WaitTimeout(LBoundNs);   { 二轮：socket 已中止，writer 必退；超时则放弃 }
 end;
 
 procedure TurnTaskProc(AData: Pointer);
@@ -212,10 +274,7 @@ begin
         ;
     end;
     if Sink <> nil then
-    begin
-      Sink.Close;     { writer 排空剩余帧后退出 }
-      Done.Wait;      { 等 writer 写完剩余帧，避免 Conn 被提前释放 }
-    end;
+      CloseConnWriter(Sink, AConn, Done);   { B11：有界排空 + 强制关闭 }
     GConn := nil;
     GCurSink := nil;
   end;
