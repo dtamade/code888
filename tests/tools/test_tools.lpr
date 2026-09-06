@@ -242,6 +242,134 @@ begin
   CheckTrue(Pos('path', Result.Error) > 0, 'error mentions path');
 end;
 
+{ B12：超大文件有界读——只读前 MAX-64 字节 + 精确 marker（省略数 = size-kept） }
+procedure TestReadFileLargeCapped;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath, Big: string;
+  Ok: Boolean;
+const
+  kBigSize = 200000;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    SetLength(Big, kBigSize);
+    FillChar(Big[1], kBigSize, 'a');
+    FilePath := PathJoinN([TmpDir, 'big.txt']);
+    WriteFileText(FilePath, Big, PermDefault);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"big.txt"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok, 'large read ok');
+    CheckTrue(Res.Ok, 'result ok');
+    CheckTrue(Pos('...[truncated: ' +
+      IntToStr(kBigSize - (MAX_TOOL_OUTPUT_BYTES - 64)) + ' more bytes]',
+      Res.Text) > 0, 'exact marker');
+    CheckTrue(Length(Res.Text) <= MAX_TOOL_OUTPUT_BYTES, 'within cap');
+    CheckTrue(Pos('a', Res.Text) = 1, 'head content');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B12：边界——恰帽全量无 marker；帽+1 进有界路 }
+procedure TestReadFileCapBoundary;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath, S: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    SetLength(S, MAX_TOOL_OUTPUT_BYTES);
+    FillChar(S[1], MAX_TOOL_OUTPUT_BYTES, 'b');
+    FilePath := PathJoinN([TmpDir, 'exact.txt']);
+    WriteFileText(FilePath, S, PermDefault);
+    TryJsonParse('{"path":"exact.txt"}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'exact cap ok');
+    CheckEqual(S, Res.Text, 'exact cap full content');
+    SetLength(S, MAX_TOOL_OUTPUT_BYTES + 1);
+    FillChar(S[1], MAX_TOOL_OUTPUT_BYTES + 1, 'c');
+    FilePath := PathJoinN([TmpDir, 'over.txt']);
+    WriteFileText(FilePath, S, PermDefault);
+    TryJsonParse('{"path":"over.txt"}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'over cap ok');
+    CheckTrue(Pos('...[truncated: 65 more bytes]', Res.Text) > 0, 'over cap marker');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B12：二进制拒收——含 NUL 即具名拒绝（UTF-16 亦含 NUL，本工具只做 UTF-8） }
+procedure TestReadFileBinaryRefused;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    FilePath := PathJoinN([TmpDir, 'bin.dat']);
+    WriteFileText(FilePath, 'AB' + #0 + 'CD', PermDefault);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"bin.dat"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'binary refused');
+    CheckFalse(Res.Ok, 'result not ok');
+    CheckTrue(Pos('binary', Res.Error) > 0, 'error names binary');
+    CheckTrue(Pos('bin.dat', Res.Error) > 0, 'error names file');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B12：空文件——成功返空串 }
+procedure TestReadFileEmpty;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    FilePath := PathJoinN([TmpDir, 'empty.txt']);
+    WriteFileText(FilePath, '', PermDefault);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"empty.txt"}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'empty ok');
+    CheckEqual('', Res.Text, 'empty content');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
 { ── IsPathSafe 回归测试（前缀边界 bug） ─────────────────────────────────── }
 
 procedure TestReadFilePrefixBoundary;
@@ -1420,6 +1548,10 @@ begin
   T.Test('readfile ok', @TestReadFileOk);
   T.Test('readfile outside root', @TestReadFileOutsideRoot);
   T.Test('readfile missing path', @TestReadFileMissingPath);
+  T.Test('readfile large capped (B12)', @TestReadFileLargeCapped);
+  T.Test('readfile cap boundary (B12)', @TestReadFileCapBoundary);
+  T.Test('readfile binary refused (B12)', @TestReadFileBinaryRefused);
+  T.Test('readfile empty (B12)', @TestReadFileEmpty);
   T.Test('readfile prefix boundary', @TestReadFilePrefixBoundary);
   T.Test('readfile traversal escape', @TestReadFileTraversalEscape);
 

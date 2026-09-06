@@ -100,7 +100,7 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 
 | name | PermissionClass | Capabilities | Phase | 说明 |
 |------|-----------------|-------------|-------|------|
-| **ReadFile** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 读逻辑根下文件；input: path |
+| **ReadFile** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 读逻辑根下文件；input: path。B12 有界读 + 二进制拒收：`FileSize` 预检，≤ 输出帽（2000行/50KB）全读；超大只读前 MAX-64 字节 + 同格式 marker（省略数 = 精确 size-kept；64B 预留恒大于 marker 上限，下游 §5 不再二次裁字节）；含 NUL 即具名拒收（opencode BinaryFileError 之义；UTF-16 亦拒，本工具只做 UTF-8）。三仓：opencode ReadTool 主锚（50KB/2000行/分页/二进制拒）/ codex tool_output 预算为辅；offset/limit 分页属模型面 schema 变更，暂不做 |
 | **ListDir** | Read | Parallel+Idempotent+ReadOnly | **3 建议** | 列目录；可与 ReadFile 同批 |
 | **GitStatus** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 经 workspace/git 语义，不直链 git2 |
 | **GitDiff** | Read | Parallel+Idempotent+ReadOnly | **占位（非必达）** | 依赖 core.git 未绑定的 diff facade；当前返回空 hunks（显式占位，见 ROADMAP §1.3 M5），core 反哺后收口 |

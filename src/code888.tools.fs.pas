@@ -22,10 +22,12 @@ uses
   nextpas.core.exception,
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.io.intf,
   nextpas.core.json.builder,
   nextpas.core.path,
   code888.workspace.permission,
-  code888.tools.errors;
+  code888.tools.errors,
+  code888.tools.truncate;
 
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
 var
@@ -70,10 +72,33 @@ begin
   Result := True;
 end;
 
+{ B12：读文件头（超大文件有界读；常驻内存 ≤ 输出帽量级） }
+function ReadFileHead(const APath: string; AMaxBytes: SizeUInt): string;
+var
+  F: IFile;
+  N: SizeUInt;
+begin
+  Result := '';
+  if AMaxBytes = 0 then
+    Exit;
+  F := Open(APath, [fmRead]);
+  if F = nil then
+    Exit;
+  SetLength(Result, AMaxBytes);
+  N := F.Read(Result[1], AMaxBytes);
+  SetLength(Result, N);
+end;
+
 function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+const
+  { B12：marker 预留（字节）：TruncationMarker 上限 47B（15 前缀 + ≤19 位数 +
+    12 后缀 + 1 换行），取 64 恒大于 → kept + marker 恒 ≤ 输出帽，下游
+    TruncateToolResult 不再二次裁字节（行截断照常，见函数注释）。 }
+  kReadHeadReserve = 64;
 var
   PathVal: TJsonValue;
   RelPath, FullPath, Content: string;
+  LSize: Int64;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -105,7 +130,25 @@ begin
     Exit(False);
   end;
   try
-    Content := ReadFileText(FullPath);
+    { B12 有界读（opencode ReadTool 主锚；输出帽 2000行/50KB 早已同值对齐，
+      本刀只补读侧缺口）：小文件全读（旧语义零回归，常驻 ≤ 输出帽）；
+      超大文件 FileSize 预检后只读前 MAX-64 字节 + 同格式 marker
+      （省略数 = 精确 size - kept；下游 TruncateToolResult 行截断照常）。
+      NUL 首嗅拒收二进制（opencode BinaryFileError 之义；UTF-16 亦含 NUL，
+      本工具只做 UTF-8 文本）。 }
+    LSize := FileSize(FullPath);
+    if (LSize < 0) or (LSize <= MAX_TOOL_OUTPUT_BYTES) then
+      Content := ReadFileText(FullPath)
+    else
+    begin
+      Content := ReadFileHead(FullPath, SizeUInt(MAX_TOOL_OUTPUT_BYTES - kReadHeadReserve));
+      Content := Content + #10 + TruncationMarker(LSize - Length(Content));
+    end;
+    if Pos(#0, Content) > 0 then
+    begin
+      AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'binary file refused: ' + RelPath);
+      Exit(False);
+    end;
     AResult := MakeToolResultOkText('', Content);
     Result := True;
   except
