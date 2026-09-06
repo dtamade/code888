@@ -473,6 +473,19 @@ begin
   ViewScrollStreamToRow(AState.View, ARow, ANowSec);
 end;
 
+{ B14：模态子态清零单源（Open/Close 共用；Root/Sel 归属调用方——Open 置根
+  选首项，Close 清根保选中，新子态只加此处一处）。 }
+procedure ResetModalState(var AModal: TTuiModalState);
+begin
+  AModal.Search := '';
+  AModal.SearchSel := 0;
+  AModal.SearchOpen := False;
+  AModal.DiffOpen := False;
+  AModal.DiffResult := False;
+  AModal.DiffSel := 0;
+  AModal.DiffResSel := 0;
+end;
+
 function TuiAdvanceScroll(var AState: TTuiState; ANowSec: Double): Boolean;
 begin
   Result := ViewAdvanceScroll(AState.View, ANowSec);
@@ -868,24 +881,12 @@ begin
       begin
         AState.Modal.Root := AArgStr;
         AState.Modal.Sel := 0;
-        AState.Modal.Search := '';
-        AState.Modal.SearchSel := 0;
-        AState.Modal.SearchOpen := False;
-        AState.Modal.DiffOpen := False;
-        AState.Modal.DiffResult := False;
-        AState.Modal.DiffSel := 0;
-        AState.Modal.DiffResSel := 0;
+        ResetModalState(AState.Modal);
       end;
     taModalClose:
       begin
         AState.Modal.Root := '';
-        AState.Modal.Search := '';
-        AState.Modal.SearchSel := 0;
-        AState.Modal.SearchOpen := False;
-        AState.Modal.DiffOpen := False;
-        AState.Modal.DiffResult := False;
-        AState.Modal.DiffSel := 0;
-        AState.Modal.DiffResSel := 0;
+        ResetModalState(AState.Modal);
       end;
     taRecentSelNext:
       { 不回绕：默认选中第一个有历史会话（S31），回绕会把它环回空会话 }
@@ -914,9 +915,7 @@ begin
     taModalAction:
       begin
         { 0 拷贝 / 1 导出：IO 载荷在 session 层完成（这里只切纯状态） }
-        if AArg = kModalActCopy then
-          Exit(0)
-        else if AArg = kModalActExport then
+        if (AArg = kModalActCopy) or (AArg = kModalActExport) then
           Exit(0)
         else if AArg = kModalActSearch then
         begin

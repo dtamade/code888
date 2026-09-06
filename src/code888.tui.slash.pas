@@ -39,20 +39,34 @@ function TuiSlashTabComplete(const AFilter: string; const ASelect: string): stri
 implementation
 
 function TuiSlashCommands: TuiCommandMetaArray;
+{ B14：追加式构造——增删命令只加减一行 Add，无下标越界位（旧 SetLength(12)
+  硬编码下标，顺序即展示序，门测钉住 12 项全字段）。 }
+  procedure Add(const AName: string; AGroup: TuiSlashGroup;
+    const AIcon, ADesc: string);
+  var
+    L: Integer;
+  begin
+    L := System.Length(Result);
+    System.SetLength(Result, L + 1);
+    Result[L].Name := AName;
+    Result[L].Group := AGroup;
+    Result[L].Icon := AIcon;
+    Result[L].Desc := ADesc;
+  end;
 begin
-  SetLength(Result, 12);
-  Result[0].Name := '/resume';  Result[0].Group := sgSession;  Result[0].Icon := '↻';  Result[0].Desc := '续跑会话';
-  Result[1].Name := '/new';     Result[1].Group := sgSession;  Result[1].Icon := '＋';  Result[1].Desc := '新会话';
-  Result[2].Name := '/continue';Result[2].Group := sgRun;      Result[2].Icon := '▶';  Result[2].Desc := '继续';
-  Result[3].Name := '/optimize';Result[3].Group := sgRun;      Result[3].Icon := '✦';  Result[3].Desc := '优化提示词';
-  Result[4].Name := '/cancel';  Result[4].Group := sgRun;      Result[4].Icon := '✕';  Result[4].Desc := '取消';
-  Result[5].Name := '/panels';  Result[5].Group := sgView;     Result[5].Icon := '⊞';  Result[5].Desc := '面板开关';
-  Result[6].Name := '/status';  Result[6].Group := sgView;     Result[6].Icon := '⚙';  Result[6].Desc := '状态';
-  Result[7].Name := '/todo';    Result[7].Group := sgView;     Result[7].Icon := '☑';  Result[7].Desc := '待办视图';
-  Result[8].Name := '/plan';    Result[8].Group := sgView;     Result[8].Icon := '▤';  Result[8].Desc := '计划视图';
-  Result[9].Name := '/compact'; Result[9].Group := sgSettings; Result[9].Icon := '☰';  Result[9].Desc := '紧凑';
-  Result[10].Name := '/help';   Result[10].Group := sgSettings; Result[10].Icon := '?';   Result[10].Desc := '帮助';
-  Result[11].Name := '/quit';   Result[11].Group := sgSettings; Result[11].Icon := '✕';  Result[11].Desc := '退出';
+  Result := nil;
+  Add('/resume', sgSession, '↻', '续跑会话');
+  Add('/new', sgSession, '＋', '新会话');
+  Add('/continue', sgRun, '▶', '继续');
+  Add('/optimize', sgRun, '✦', '优化提示词');
+  Add('/cancel', sgRun, '✕', '取消');
+  Add('/panels', sgView, '⊞', '面板开关');
+  Add('/status', sgView, '⚙', '状态');
+  Add('/todo', sgView, '☑', '待办视图');
+  Add('/plan', sgView, '▤', '计划视图');
+  Add('/compact', sgSettings, '☰', '紧凑');
+  Add('/help', sgSettings, '?', '帮助');
+  Add('/quit', sgSettings, '✕', '退出');
 end;
 
 function TuiSlashGroupName(AGroup: TuiSlashGroup): string;
