@@ -21,7 +21,7 @@
 | `provider` | L2 | protocol；**core.http + core.json**（实现内）；**自写协议适配，无厂商 SDK** | source-contract | D18/D22/D28 |
 | `tui` | L2 | **core.tui**（建议 ext/full）；runtime **命令/快照面 only** | source-contract | D27 |
 | `cli` | L1 | runtime, tools, server（分发）；**core.process**（argv） | focused-runtime | D22/D23 |
-| `server` | L2 | protocol, runtime；传输可用 **core** json/process/net 能力 | source-contract | D24 |
+| `server` | L2 | protocol, runtime；传输可用 **core** json/process/net 能力；**+ `tui.tree` 唯一例外**：纯函数 `FormatTokensCompact` 复用（S16 tokenSummary 紧凑串；S42 家在 tui.tree，无状态无 IO，非视图耦合；B9 六维审计登记，promptlib→tui.complete 同例） | source-contract | D24 |
 | `version` | L2 | **无 code888 依赖、无 core 依赖**（纯常量单源；区间/留白/patch 帽/布局/主题 等 100+ 常量，锚 ROADMAP §2） | source-contract | 常量单源权威；被 cli/runtime/hooks/tui/server/provider/tools 等钳制/缺省值复用（2026-08-30 单源化）；禁止 IO |
 | `promptlib` | L2 | `tui.complete`（TCompletionEntry/csPrompt 产物类型，S34 候选并入）+ **core.text.utf8**（UTF-8 语言检测） | focused-runtime | 纯函数内置提示词库；TuiPromptLangOf/Candidates/Library，无 IO；双向前缀/子串匹配，前缀优先 |
 | `workspace/worktree.store` | L3 | **core.fs + core.json + core.time.cpu**（WriteAtomic/ReadFileText + JsonBuilder/Parse + GetTickCount64）+ core.text/core.exception 内部 | focused-runtime | S4 注册表持久化；.code888/worktrees.json/.log/.meta.json 原子化与跨进程锁；IWorktreeRegistry 管理面 |

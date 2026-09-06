@@ -210,6 +210,8 @@ test-server: dirs check-core
 	$(BIN_DIR)/test_agent
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_daemon $(SERVER_TEST_DIR)/test_daemon.lpr
 	$(BIN_DIR)/test_daemon
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_superset $(SERVER_TEST_DIR)/test_superset.lpr
+	$(BIN_DIR)/test_superset
 
 test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-tui test-server test-phase1
 

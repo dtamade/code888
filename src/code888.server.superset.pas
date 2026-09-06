@@ -39,6 +39,9 @@ uses
   nextpas.core.json.builder,
   code888.protocol,
   code888.session,
+  { B9 六维审计注记：唯一的 tui 方向边——纯函数 FormatTokensCompact 复用
+    （S42 家在 tui.tree；tokenSummary 紧凑串）。无状态无 IO，非视图耦合；
+    例外已登记 module-registry server 行（promptlib→tui.complete 同例）。 }
   code888.tui.tree;
 
 function Utf8Truncate(const S: string; AMaxChars: Integer): string;
