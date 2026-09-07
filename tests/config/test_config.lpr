@@ -269,6 +269,73 @@ begin
 end;
 
 
+{ 重载时坏下层：watcher 顶层已变但合并失败 → False + 旧全量合并保持 + 无回调
+  （CONTRACT 不变量 #2；Telephone pole：旧 Rebuild 先释后建，失败即 FCfg=nil
+  后续读取 AV，此用例循环内断言旧值使旧实现必红） }
+procedure TestReloadBadBaseKeepsOld;
+var
+  Base, Over: string;
+  C: TConfig;
+  I: Integer;
+  Reloaded: Boolean;
+begin
+  Base := PathJoinN(['/tmp/code888-cfg', 'layb_base.toml']);
+  Over := PathJoinN(['/tmp/code888-cfg', 'layb_over.toml']);
+  MkdirAll(PathDir(Base), PermDirDefault);
+  WriteFileText(Base, 'a = 1' + #10 + 'b = 2' + #10, PermDefault);
+  WriteFileText(Over, 'a = 9' + #10, PermDefault);
+  C := TConfig.Create([Base, Over]);
+  GReloadCount := 0;
+  try
+    C.Watch(@OnChangeCb);
+    { 先坏下层，再逐轮合法改顶层：任一轮 watcher 命中即走合并失败路径 }
+    WriteFileText(Base, 'k = [unclosed' + #10, PermDefault);
+    Reloaded := False;
+    for I := 0 to 20 do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(Over,
+        'a = 7' + #10 +
+        'extra = "changed-marker-' + IntToStr(I) + '"' + #10, PermDefault);
+      if C.CheckReload then
+      begin
+        Reloaded := True;
+        Break;
+      end;
+      { 合并失败也必须保持旧全量（旧实现此处 FCfg=nil 直接 AV） }
+      CheckEqual(Int64(9), C.GetInt('a'), 'old top kept during bad-base reload');
+      CheckEqual(Int64(2), C.GetInt('b'), 'old base kept during bad-base reload');
+    end;
+    CheckFalse(Reloaded, 'bad base never reported as reload');
+    CheckEqual(Int64(9), C.GetInt('a'), 'old top kept after bad-base reload');
+    CheckEqual(Int64(2), C.GetInt('b'), 'old base kept after bad-base reload');
+    CheckEqual(Base, C.GetOrigin('b'), 'base origin intact after bad-base reload');
+    CheckEqual(0, GReloadCount, 'no callback on bad-base reload');
+    { 阳性对照：修好下层 + 新顶层 → 重载恢复正常（证明本环境 watcher 机械有效，
+      前段非因「一次未命中」假绿） }
+    WriteFileText(Base, 'a = 1' + #10 + 'b = 2' + #10, PermDefault);
+    Reloaded := False;
+    for I := 0 to 20 do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(Over,
+        'a = 3' + #10 +
+        'extra = "recovered-marker-' + IntToStr(I) + '"' + #10, PermDefault);
+      if C.CheckReload then
+      begin
+        Reloaded := True;
+        Break;
+      end;
+    end;
+    CheckTrue(Reloaded, 'reload recovers after base fixed');
+    CheckEqual(Int64(3), C.GetInt('a'), 'new top value after recovery');
+    CheckEqual(Int64(2), C.GetInt('b'), 'base value after recovery');
+  finally
+    C.Free;
+  end;
+end;
+
+
 { M9 S3: 自动发现——存在/缺失/顺序/坏文件仍列出 }
 procedure TestDiscoverLayers;
 var
@@ -676,6 +743,7 @@ begin
   T.Test('config layers three (M9 S2)', @TestLayersThree);
   T.Test('config layers missing (M9 S2)', @TestLayersMissing);
   T.Test('config layers watch keeps base (M9 S2)', @TestLayersWatchKeepsBase);
+  T.Test('config reload bad base keeps old (M9 S2)', @TestReloadBadBaseKeepsOld);
   T.Test('config discover layers (M9 S3)', @TestDiscoverLayers);
   T.Test('schema validate ok (M9 S4)', @TestSchemaOk);
   T.Test('schema type mismatch (M9 S4)', @TestSchemaTypeMismatch);

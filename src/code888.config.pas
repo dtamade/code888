@@ -55,6 +55,9 @@ type
     { M9 S6:各文件层独立实例(GetOrigin 层来源查找/层指纹;与 FCfg 同源同序) }
     FFileLayerCfg: array of CoreTConfig;
     FOnChange: TConfigChangeEvent;
+    { watcher 命中暂存：core 先报成功（DoReload 已原位换顶层），回调必须等
+      Rebuild 全层合并成功后才发射——失败合并（坏下层）不回调（不变量 #2） }
+    FReloadNotified: Boolean;
     procedure HandleReload(ASender: CoreTConfig);
     procedure Rebuild;
     function TopLayer: string;
@@ -120,9 +123,12 @@ begin
   inherited Create;
   SetLength(FLayers, 1);
   FLayers[0] := APath;
-  FCfg := nil;
+  { FCfg 实例先行创建：Rebuild 只做原位内容替换（实例身份被 watcher 持有，
+    见 Rebuild 注释），构造失败由 RTL 自动 Destroy 兜底 }
+  FCfg := CoreTConfig.Create;
   FWatcher := nil;
   FOnChange := nil;
+  FReloadNotified := False;
   Rebuild;
 end;
 
@@ -136,9 +142,10 @@ begin
   SetLength(FLayers, Length(ALayers));
   for I := 0 to High(ALayers) do
     FLayers[I] := ALayers[I];
-  FCfg := nil;
+  FCfg := CoreTConfig.Create;
   FWatcher := nil;
   FOnChange := nil;
+  FReloadNotified := False;
   Rebuild;
 end;
 
@@ -147,31 +154,47 @@ var
   I: Integer;
   Err: string;
   LPath: string;
+  NewLayers: array of CoreTConfig;
+  NewCfg: CoreTConfig;
+  LEnvKeys: TStringArray;
 begin
-  { 各文件层独立实例先释放重建：GetOrigin 层来源查找复用（同源同序）；
-    注意：构造器中途 raise 时 RTL 会自动调 Destroy 兜底清场，失败层不在此
-    手动释放（避免二次 Free）。 }
-  for I := 0 to High(FFileLayerCfg) do
-    FFileLayerCfg[I].Free;
-  SetLength(FFileLayerCfg, Length(FLayers));
-  FCfg.Free;
-  FCfg := CoreTConfig.Create;
-  for I := 0 to High(FLayers) do
-  begin
-    FFileLayerCfg[I] := CoreTConfig.Create;
-    if not FFileLayerCfg[I].TryLoadFromFile(FLayers[I], cfToml, Err) then
+  { 原子交换：新层链全部建成后才生效；任一层失败 → 释放已建新实例、
+    旧配置原样保留（CONTRACT 不变量 #2：坏 TOML 保持旧配置）。
+    构造器中途 raise 由 RTL 自动 Destroy 兜底（FCfg 空实例 + 空层链）。
+    借 grok pager watcher「解析失败不抛、降级处理」方向，拒其「回退默认值」
+    语义（运行中 agent 静默换默认比保持旧值更危险）；codex/opencode 无热重载路径。 }
+  NewLayers := nil;
+  NewCfg := nil;
+  try
+    SetLength(NewLayers, Length(FLayers));
+    NewCfg := CoreTConfig.Create;
+    for I := 0 to High(FLayers) do
     begin
-      LPath := FLayers[I];
-      FCfg.Free;
-      FCfg := nil;
-      raise EConfigError.Create('config load failed: ' + LPath + ': ' + Err);
+      NewLayers[I] := CoreTConfig.Create;
+      if not NewLayers[I].TryLoadFromFile(FLayers[I], cfToml, Err) then
+      begin
+        LPath := FLayers[I];
+        raise EConfigError.Create('config load failed: ' + LPath + ': ' + Err);
+      end;
+      NewCfg.MergeFrom(NewLayers[I]);
     end;
-    FCfg.MergeFrom(FFileLayerCfg[I]);
+    { M9 S5: env overlay 层——core LoadFromEnv 注入（CODE888_ 前缀 + `__`
+      分段映射），位于层链最顶层、覆盖一切文件值；返回值 = env 层映射 key 集
+      （GetOrigin 'env' 判定与热重载后刷新来源） }
+    LEnvKeys := NewCfg.LoadFromEnv('CODE888_');
+    { 全链成功 → 旧层实例退役（watcher 不引用层实例，可换）；FCfg 本体只做
+      原位内容替换——watcher 持有 FCfg 实例引用，换实例即悬垂（实测） }
+    for I := 0 to High(FFileLayerCfg) do
+      FFileLayerCfg[I].Free;
+    FFileLayerCfg := NewLayers;
+    FCfg.ReplaceFrom(NewCfg);
+    FEnvKeys := LEnvKeys;
+    NewLayers := nil;
+  finally
+    for I := 0 to High(NewLayers) do
+      NewLayers[I].Free;
+    NewCfg.Free;
   end;
-  { M9 S5: env overlay 层——core LoadFromEnv 注入（CODE888_ 前缀 + `__`
-    分段映射），位于层链最顶层、覆盖一切文件值；返回值 = env 层映射 key 集
-    （GetOrigin 'env' 判定与热重载后刷新来源） }
-  FEnvKeys := FCfg.LoadFromEnv('CODE888_');
 end;
 
 function TConfig.TopLayer: string;
@@ -223,8 +246,8 @@ end;
 
 procedure TConfig.HandleReload(ASender: CoreTConfig);
 begin
-  if Assigned(FOnChange) then
-    FOnChange(Self);
+  { 只暂存命中：真正发射由 CheckReload 在 Rebuild 成功后执行 }
+  FReloadNotified := True;
 end;
 
 function TConfig.GetStr(const AKey: string; const ADefault: string): string;
@@ -268,16 +291,37 @@ begin
 end;
 
 function TConfig.CheckReload: Boolean;
+var
+  Snap: CoreTConfig;
 begin
   if FWatcher = nil then
     Exit(False);
+  { 快照当前合并态：watcher 先原位重载顶层（DoReload ReplaceFrom），后续
+    Rebuild 若因坏下层失败 → 原位恢复快照内容（实例身份不变，watcher 引用
+    持续有效），落实不变量 #2「保持旧配置」 }
+  Snap := FCfg.Clone;
   try
-    Result := FWatcher.CheckReload;
-    if Result then
-      Rebuild;  { M9 S2: 重载后重建全层 merge，保留底层值 }
-  except
-    { 坏 TOML 重载：core 抛错；保持旧配置，不回调 }
-    Result := False;
+    try
+      Result := FWatcher.CheckReload;
+      if Result then
+      begin
+        Rebuild;  { M9 S2: 重载后重建全层 merge，保留底层值 }
+        { 合并成功才发射回调（坏下层合并失败 → 静默吞掉 watcher 命中） }
+        if FReloadNotified then
+        begin
+          FReloadNotified := False;
+          if Assigned(FOnChange) then
+            FOnChange(Self);
+        end;
+      end;
+    except
+      { 坏 TOML 重载：保持旧配置，不回调 }
+      FReloadNotified := False;
+      FCfg.ReplaceFrom(Snap);
+      Result := False;
+    end;
+  finally
+    Snap.Free;
   end;
 end;
 
