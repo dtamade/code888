@@ -712,6 +712,82 @@ begin
   try RemoveAll(TmpDir); except end;
 end;
 
+{ 含引号文件名：URI 直取路径注入（旧往返恒无效致永不注入；传输层只能
+  兜 -32603，此处断言正常注入，钉住 agent 层语义） }
+procedure TestTurnQuotedUriInjects;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  TmpDir, FilePath: string;
+  Root, V: TJsonValue;
+begin
+  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  FilePath := PathJoinN([TmpDir, 'q"uote.txt']);
+  WriteFileText(FilePath, 'quoted name 43', PermDefault);
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"s9-q","root":"' + TmpDir + '"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"s9-q","text":"read","files":["file://' + TmpDir + '/q\"uote.txt"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(1, Integer(V.AsInt), 'quoted-name file injected');
+  CheckTrue(Pos('quoted name 43', Rec.LastUserText) > 0, 'quoted content reaches provider');
+  LocalServer.Free;
+  try RemoveAll(TmpDir); except end;
+end;
+
+{  hostile 内容（尾反斜杠 + 非法 UTF-8）：注入失败也不连累请求——跳过该文件，
+  turn 正常收尾（读盘竞态等抛错同路径；旧实现恒无效同样跳过，此用例钉住
+  fail-closed 语义防回退） }
+procedure TestTurnBackslashContentSkipped;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  TmpDir, FilePath: string;
+  Root, V: TJsonValue;
+begin
+  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  FilePath := PathJoinN([TmpDir, 'slash.txt']);
+  WriteFileText(FilePath, 'trail\' + #255#254#253, PermDefault);
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"s9-b","root":"' + TmpDir + '"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"s9-b","text":"read","files":["file://' + TmpDir + '/slash.txt"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(0, Integer(V.AsInt), 'backslash content skipped, request survives');
+  LocalServer.Free;
+  try RemoveAll(TmpDir); except end;
+end;
+
 procedure TestTurnSkipsMissingFile;
 var
   LocalServer: TAgentServer;
@@ -1772,6 +1848,8 @@ begin
   T.Test('turn reads disk file (M12 S9)', @TestTurnReadsDiskFile);
   T.Test('turn skips outside root (M12 S9)', @TestTurnSkipsOutsideRoot);
   T.Test('turn skips missing file (M12 S9)', @TestTurnSkipsMissingFile);
+  T.Test('turn quoted uri injects (M12 S9)', @TestTurnQuotedUriInjects);
+  T.Test('turn backslash content skipped (M12 S9)', @TestTurnBackslashContentSkipped);
   T.Test('turn injects open docs (M12 S8)', @TestTurnInjectsOpenDocuments);
   T.Test('turn skips unopened docs (M12 S8)', @TestTurnSkipsUnopenedDocs);
   T.Test('turn empty files list (M12 S8)', @TestTurnEmptyFilesList);

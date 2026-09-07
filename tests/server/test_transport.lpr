@@ -163,6 +163,27 @@ begin
   CheckEqual(9, D.Msg.IdInt, 'id preserved');
 end;
 
+{ 抛错 handler：boom 方法抛错，echo 正常（坏请求不断连接） }
+procedure RaisingHandler(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
+  var ADeferred: Boolean; const AUserData: Pointer);
+begin
+  AStop := False;
+  AHasResponse := False;
+  ADeferred := False;
+  if AMsg.Kind = rkRequest then
+  begin
+    if AMsg.Method = 'boom' then
+      raise ECore.Create('simulated handler failure');
+    if AMsg.Method = 'echo' then
+    begin
+      AResponse := MakeJsonRpcResult(AMsg.IdStr, AMsg.Params);
+      CopyJsonRpcId(AMsg, AResponse);
+      AHasResponse := True;
+    end;
+  end;
+end;
+
 procedure TestSequentialRequests;
 var
   D: TJsonRpcDecodeResult;
@@ -181,6 +202,25 @@ begin
   CheckEqual('"b"', D.Msg.Result, 'second params');
 end;
 
+procedure TestHandlerErrorIsolated;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"boom"}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"echo","params":"a"}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @RaisingHandler);
+  D := TakeResponse;
+  CheckTrue(D.Ok, 'error response decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'kind error');
+  CheckEqual(JSONRPC_INTERNAL_ERROR, D.Msg.Error.Code, 'internal error');
+  CheckEqual(1, D.Msg.IdInt, 'id preserved');
+  D := TakeResponse;
+  CheckTrue(D.Ok, 'next response ok (loop survived)');
+  CheckEqual(2, D.Msg.IdInt, 'second id');
+  CheckEqual('"a"', D.Msg.Result, 'echo works after handler error');
+end;
+
 begin
   T := TTestSuite.Create('code888 server transport (M12 S2)');
   T.Test('request roundtrip', @TestRequestRoundtrip);
@@ -190,6 +230,7 @@ begin
   T.Test('bad frame stops', @TestBadFrameStops);
   T.Test('stop request ends loop', @TestStopRequestEndsLoop);
   T.Test('sequential requests', @TestSequentialRequests);
+  T.Test('handler error isolated -32603', @TestHandlerErrorIsolated);
   if not T.Run then
     Halt(1);
 end.

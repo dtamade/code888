@@ -1136,21 +1136,30 @@ begin
             TextV.FIdx := JSON_NODE_NONE;
             if Copy(UriStr, 1, 7) = 'file://' then
             begin
-              TmpDoc := JsonParse('{"p":"' + Copy(UriStr, 8, Length(UriStr) - 7) + '"}');
-              TextV := TmpDoc.Root.ObjectGet('p');
-            end;
-            if TextV.IsValid and (TextV.Kind = jnkString) then
-            begin
-              Root := TextV.AsStr.ToString;
+              { 路径即字符串：直接取用，不经 JSON 往返（旧往返对含引号/
+                反斜杠的 URI 恒得无效值，文件永不注入） }
+              Root := Copy(UriStr, 8, Length(UriStr) - 7);
+              if Root = '' then
+                Continue;
               Snapshot := FEntries[Ent].Rt.GetState;
               if (Snapshot.Root <> '') and (Copy(Root, 1, Length(Snapshot.Root)) = Snapshot.Root)
                 and FileExists(Root) then
               begin
-                { 转义双引号后经 JSON 解析还原为字符串（含控制字符安全） }
-                TmpDoc := JsonParse(
-                  '{"t":"' + StringReplace(ReadFileText(Root), '"', '\u0022', True)
-                  + '"}');
-                TextV := TmpDoc.Root.ObjectGet('t');
+                { 内容经 JSON 往返还原；坏输入只得无效值（core 宽容解析），
+                  try 覆盖读盘竞态（文件在检查与读取之间消失/无权限）等抛错 →
+                  统一视为无效跳过注入（不连累整连接） }
+                try
+                  TmpDoc := JsonParse(
+                    '{"t":"' + StringReplace(ReadFileText(Root), '"', '\u0022', True)
+                    + '"}');
+                  TextV := TmpDoc.Root.ObjectGet('t');
+                except
+                  on E: TObject do
+                  begin
+                    TextV.FDoc := nil;
+                    TextV.FIdx := JSON_NODE_NONE;
+                  end;
+                end;
                 if not (TextV.IsValid and (TextV.Kind = jnkString)) then
                 begin
                   TextV.FDoc := nil;

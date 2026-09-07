@@ -12,6 +12,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.text.conv,
@@ -48,7 +49,9 @@ function TransportReadFrame(const AIo: TJsonRpcIo;
 procedure TransportWriteFrame(const AIo: TJsonRpcIo; const APayload: string);
 
 { 消息循环：读帧 → decode → 分派；decode 失败回 -32700（尽力取 id）；
-  handler 无响应且是 request → -32601；坏帧/EOF/stop → 返回 }
+  handler 无响应且是 request → -32601；handler 抛错 → request 回 -32603
+  （尽力带 id）/ notification 吞掉，循环继续（坏请求不断连接，锚 codex
+  按请求回 internal_error）；坏帧/EOF/stop → 返回 }
 procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler;
   const AUserData: Pointer = nil);
 
@@ -153,7 +156,24 @@ begin
     begin
       HasResp := False;
       Deferred := False;
-      AHandler(D.Msg, Resp, HasResp, Stop, Deferred, AUserData);
+      try
+        AHandler(D.Msg, Resp, HasResp, Stop, Deferred, AUserData);
+      except
+        on E: TObject do
+        begin
+          { handler 异常隔离：半执行置过的 Stop/Deferred 不继承——未完成的
+            请求不终止循环；写回失败（对端已死）则异常外抛，循环结束 }
+          Stop := False;
+          Deferred := False;
+          if D.Msg.Kind = rkRequest then
+          begin
+            Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_INTERNAL_ERROR,
+              'internal error: ' + CurrentExceptionMessage, '');
+            CopyJsonRpcId(D.Msg, Resp);
+            HasResp := True;
+          end;
+        end;
+      end;
       if D.Msg.Kind = rkRequest then
       begin
         if (not HasResp) and (not Deferred) then
