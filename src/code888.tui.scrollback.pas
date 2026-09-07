@@ -4,7 +4,7 @@ unit code888.tui.scrollback;
  * 虚拟 scrollback 视图模型（M13 S4）— 物理拆分后门面聚合。
  * 块类型/常量来自 code888.tui.scrollback.types；
  * 布局/投影/视口分别由 layout/mermaid/viewport 独立单元承载。
- * 本单元保留 Model/投影编排，单文件 <800 行，门面已物理拆分。
+ * 本单元保留 Model/投影编排（含 git 状态字形映射）。
  *}
 
 {$mode objfpc}{$H+}
@@ -99,6 +99,10 @@ function RenderMermaidToStr(AMode: TRenderMermaid): string;
 function TuiShowMermaidAfford(AMode: TRenderMermaid): Boolean;
 function StreamThinkHeader(const AThink: string): string;
 function TuiThoughtDurationText(AMs: Int64): string;
+
+{ B18：git 状态字形（表序即 kinds 全集；unknown 回 '?' 沿用旧观感，见测试） }
+function StatusGlyph(const AKind: string): Char;
+function StatusIsChanged(const AKind: string): Boolean;
 
 implementation
 
@@ -431,24 +435,43 @@ begin
     Result := TruncateToWidth(Result, kToolSummaryWidth) + '…';
 end;
 
+type
+  TStatusGlyphMap = record
+    Kind: string;
+    Glyph: Char;
+    Changed: Boolean;
+  end;
+
+const
+  StatusGlyphMap: array[0..7] of TStatusGlyphMap = (
+    (Kind: 'none'; Glyph: ' '; Changed: False),
+    (Kind: 'new'; Glyph: '?'; Changed: False),
+    (Kind: 'modified'; Glyph: 'M'; Changed: True),
+    (Kind: 'deleted'; Glyph: 'D'; Changed: True),
+    (Kind: 'renamed'; Glyph: 'R'; Changed: True),
+    (Kind: 'typechange'; Glyph: 'T'; Changed: True),
+    (Kind: 'conflicted'; Glyph: 'U'; Changed: True),
+    (Kind: 'ignored'; Glyph: '!'; Changed: False)
+  );
+
 function StatusGlyph(const AKind: string): Char;
+var
+  I: Integer;
 begin
-  if AKind = 'none' then Exit(' ');
-  if AKind = 'new' then Exit('?');
-  if AKind = 'modified' then Exit('M');
-  if AKind = 'deleted' then Exit('D');
-  if AKind = 'renamed' then Exit('R');
-  if AKind = 'typechange' then Exit('T');
-  if AKind = 'conflicted' then Exit('U');
-  if AKind = 'ignored' then Exit('!');
+  for I := 0 to High(StatusGlyphMap) do
+    if StatusGlyphMap[I].Kind = AKind then
+      Exit(StatusGlyphMap[I].Glyph);
   Result := '?';
 end;
 
 function StatusIsChanged(const AKind: string): Boolean;
+var
+  I: Integer;
 begin
-  Result := (AKind = 'modified') or (AKind = 'deleted') or
-    (AKind = 'renamed') or (AKind = 'typechange') or
-    (AKind = 'conflicted');
+  for I := 0 to High(StatusGlyphMap) do
+    if StatusGlyphMap[I].Kind = AKind then
+      Exit(StatusGlyphMap[I].Changed);
+  Result := False;
 end;
 
 { 结果块正文 + 摘要：body 顺序 = 摘要语义行（物化预览/清单/原文），

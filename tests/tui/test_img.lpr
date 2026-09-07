@@ -329,6 +329,97 @@ begin
   CheckEqual('', TuiImageMimeOfBytes(LB), 'empty rejected');
 end;
 
+{ B18：伪造块追加器（CRC 填零——fallback 不校验 CRC， ancillary 容忍） }
+procedure AppendChunkRaw(var ABytes: TBytes; const ATail: TBytes);
+var
+  P, I: Integer;
+begin
+  P := System.Length(ABytes);
+  SetLength(ABytes, P + System.Length(ATail));
+  for I := 0 to High(ATail) do
+    ABytes[P + I] := ATail[I];
+end;
+
+procedure AppendChunk(var ABytes: TBytes; ALen: LongWord; const AType: string;
+  const AData: TBytes);
+var
+  P, I: Integer;
+begin
+  P := System.Length(ABytes);
+  SetLength(ABytes, P + 12 + System.Length(AData));
+  ABytes[P] := Byte(ALen shr 24); ABytes[P + 1] := Byte(ALen shr 16);
+  ABytes[P + 2] := Byte(ALen shr 8); ABytes[P + 3] := Byte(ALen);
+  for I := 1 to 4 do
+    ABytes[P + 3 + I] := Ord(AType[I]);
+  for I := 0 to High(AData) do
+    ABytes[P + 8 + I] := AData[I];
+  ABytes[P + 8 + System.Length(AData)] := 0;
+  ABytes[P + 9 + System.Length(AData)] := 0;
+  ABytes[P + 10 + System.Length(AData)] := 0;
+  ABytes[P + 11 + System.Length(AData)] := 0;
+end;
+
+{ B18：伪造块长直拒——$FFFFFFF4（零步进冻 UI）与 $FFFFFFFF（4GB 分配） }
+procedure TestFallbackForgedChunkLen;
+var
+  LB, LRgba: TBytes;
+  LW, LH: Integer;
+  Tail: TBytes;
+begin
+  { PngHeader 只有 24 字节（IHDR 数据缺 5 字节 + CRC）：补齐成完整 IHDR
+    chunk，否则 walk 在首 chunk 即因长度不足退出，够不着伪造块 }
+  Tail := TBytes.Create(Byte(8), Byte(6), Byte(0), Byte(0), Byte(0),
+    Byte(0), Byte(0), Byte(0), Byte(0));
+  LB := PngHeader(8, 8);
+  AppendChunkRaw(LB, Tail);
+  AppendChunk(LB, LongWord($FFFFFFF4), 'XXXX', nil);
+  AppendChunk(LB, 0, 'IEND', nil);
+  LRgba := FallbackPngDecodeRgba(LB, LW, LH);
+  CheckTrue(LRgba = nil, 'hang-step len rejected fast');
+  CheckEqual(0, LW, 'dims cleared on reject');
+
+  LB := PngHeader(8, 8);
+  AppendChunkRaw(LB, Tail);
+  AppendChunk(LB, LongWord($FFFFFFFF), 'XXXX', nil);
+  AppendChunk(LB, 0, 'IEND', nil);
+  LRgba := FallbackPngDecodeRgba(LB, LW, LH);
+  CheckTrue(LRgba = nil, 'wrap-around len rejected fast');
+end;
+
+{ B18：维数双帽——65536 边与 4097 边界；4096 边放行；8×8 合法对照 }
+procedure TestFallbackInsaneDims;
+var
+  LPix, LPng, LRgba: TBytes;
+  LW, LH: Integer;
+begin
+  SetLength(LPix, 65536 * 8 * 4);
+  FillChar(LPix[0], System.Length(LPix), 0);
+  LPng := PngEncodeRgba(LPix, 65536, 8);
+  LRgba := FallbackPngDecodeRgba(LPng, LW, LH);
+  CheckTrue(LRgba = nil, '65536 side rejected');
+
+  SetLength(LPix, 4097 * 4);
+  FillChar(LPix[0], System.Length(LPix), 0);
+  LPng := PngEncodeRgba(LPix, 4097, 1);
+  LRgba := FallbackPngDecodeRgba(LPng, LW, LH);
+  CheckTrue(LRgba = nil, '4097 side rejected');
+
+  SetLength(LPix, 4096 * 4);
+  FillChar(LPix[0], System.Length(LPix), 0);
+  LPng := PngEncodeRgba(LPix, 4096, 1);
+  LRgba := FallbackPngDecodeRgba(LPng, LW, LH);
+  CheckTrue(LRgba <> nil, '4096 side allowed');
+  CheckEqual(4096, LW, 'width kept');
+  CheckEqual(1, LH, 'height kept');
+
+  SetLength(LPix, 8 * 8 * 4);
+  FillChar(LPix[0], System.Length(LPix), 0);
+  LPng := PngEncodeRgba(LPix, 8, 8);
+  LRgba := FallbackPngDecodeRgba(LPng, LW, LH);
+  CheckTrue(LRgba <> nil, '8x8 fallback decodes');
+  CheckEqual(8 * 8 * 4, System.Length(LRgba), 'rgba size exact');
+end;
+
 begin
   T := TTestSuite.Create('tui_img');
   T.Test('data URI PNG 解析', @TestDataUriPng);
@@ -346,5 +437,7 @@ begin
   T.Test('后缀 mime 映射 (k57)', @TestImageMimeOfPath);
   T.Test('占位符构造与提取 (k57)', @TestImagePlaceholderRoundtrip);
   T.Test('剪贴板字节魔数 (k58)', @TestImageMimeOfBytes);
+  T.Test('兜底伪造块长直拒 (B18)', @TestFallbackForgedChunkLen);
+  T.Test('兜底维数双帽 (B18)', @TestFallbackInsaneDims);
   if not T.Run then Halt(1);
 end.

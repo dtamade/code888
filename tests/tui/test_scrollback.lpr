@@ -1209,6 +1209,29 @@ begin
   end;
 end;
 
+{ B18：状态字形全矩阵（unknown 回 '?' 沿用旧观感，见实现注释） }
+procedure TestStatusGlyphMatrix;
+begin
+  CheckTrue(StatusGlyph('none') = ' ', 'none blank');
+  CheckTrue(StatusGlyph('new') = '?', 'new ask');
+  CheckTrue(StatusGlyph('modified') = 'M', 'modified');
+  CheckTrue(StatusGlyph('deleted') = 'D', 'deleted');
+  CheckTrue(StatusGlyph('renamed') = 'R', 'renamed');
+  CheckTrue(StatusGlyph('typechange') = 'T', 'typechange');
+  CheckTrue(StatusGlyph('conflicted') = 'U', 'conflicted');
+  CheckTrue(StatusGlyph('ignored') = '!', 'ignored');
+  CheckTrue(StatusGlyph('bogus') = '?', 'unknown fallback');
+  CheckFalse(StatusIsChanged('none'), 'none calm');
+  CheckFalse(StatusIsChanged('new'), 'new not changed');
+  CheckFalse(StatusIsChanged('ignored'), 'ignored not changed');
+  CheckFalse(StatusIsChanged('bogus'), 'unknown not changed');
+  CheckTrue(StatusIsChanged('modified'), 'modified changed');
+  CheckTrue(StatusIsChanged('deleted'), 'deleted changed');
+  CheckTrue(StatusIsChanged('renamed'), 'renamed changed');
+  CheckTrue(StatusIsChanged('typechange'), 'typechange changed');
+  CheckTrue(StatusIsChanged('conflicted'), 'conflicted changed');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -1245,6 +1268,7 @@ begin
   T.Test('think fold no duration (k68)', @TestThinkFoldNoDuration);
   T.Test('k73 interleaved think blocks', @TestK73InterleavedThinkBlocks);
   T.Test('wrap zero fallback (K126)', @TestWrapZeroFallback);
+  T.Test('status glyph matrix (B18)', @TestStatusGlyphMatrix);
 
   if not T.Run then
     Halt(1);
