@@ -311,6 +311,7 @@ type
   private
     FLastUserText: string;
     FCallCount: Integer;
+    FRaiseChat: Boolean;
   public
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
@@ -322,6 +323,8 @@ type
     function GetModels: specialize TArray<TLLMModel>;
     property LastUserText: string read FLastUserText;
     property CallCount: Integer read FCallCount;
+    { 置 True → ChatCompletion 抛错（异步 turn 兜底门测） }
+    property RaiseOnChat: Boolean read FRaiseChat write FRaiseChat;
   end;
 
 procedure TRecordingProvider.SetAPIKey(const Key: string);
@@ -355,6 +358,8 @@ var
   S: string;
 begin
   Inc(FCallCount);
+  if FRaiseChat then
+    raise ECore.Create('simulated provider failure');
   S := '';
   for I := 0 to High(Messages) do
     if (Messages[I].Role = mrUser) and (Length(Messages[I].Parts) > 0) then
@@ -1829,6 +1834,66 @@ begin
   end;
 end;
 
+{ 异步 turn 兜底：provider 抛错 → RunTurnAsync 经 sink 回 -32603（带 id），
+  而非静默吞掉（旧实现异常逃逸到池 worker，core 池只吞 core 系记 stderr，
+  客户端永远等不到响应）。同步直调，无时序依赖。 }
+procedure TestAsyncTurnErrorResponds;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Rec: TRecordingProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has, Stop: Boolean;
+  F, Payload: string;
+  Fatal: Boolean;
+  LPos: Integer;
+  D: TJsonRpcDecodeResult;
+  I: Integer;
+begin
+  Home := '/tmp/code888-agent-asyncerr-' + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Rec := TRecordingProvider.Create;
+  Rec.RaiseOnChat := True;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Rec);
+  try
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"ae-1","root":"/tmp"}}');
+    Stop := False;
+    Server.Handle(DR.Msg, R, Has, Stop);
+    CheckTrue(Has, 'session created');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"ae-1","text":"boom"}}');
+    Server.RunTurnAsync(DR.Msg);
+    { 跳过事件帧，直至 turn 响应（create 的 session_start 先入 sink；
+      sink 运载整帧，需 TryReadFrame 剥帧头再解码） }
+    D.ErrorCode := -1;
+    for I := 0 to 60 do
+    begin
+      if not Sink.RecvFrameTimeout(F, 500000000) then
+        Break;
+      LPos := 1;
+      if not TryReadFrame(F, LPos, Payload, Fatal) then
+        Continue;
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind in [rkResult, rkError]) then
+        Break;
+      D.ErrorCode := -1;
+    end;
+    CheckTrue(D.ErrorCode <> -1, 'async error response delivered via sink');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'error kind');
+    CheckEqual(JSONRPC_INTERNAL_ERROR, D.Msg.Error.Code, 'internal error');
+    CheckEqual(2, D.Msg.IdInt, 'id preserved');
+  finally
+    Server.Free;
+    Gates.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create('/tmp/code888-agent-test');
@@ -1862,6 +1927,7 @@ begin
   T.Test('turn/cancel idempotent (M12 S6)', @TestTurnCancelIdempotent);
    T.Test('same-session serialized across servers (M12 S13)', @TestSameSessionSerialized);
    T.Test('non-blocking cancel during turn (M12 S14)', @TestNonBlockingCancel);
+  T.Test('async turn error responds -32603 (M12 S14)', @TestAsyncTurnErrorResponds);
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
   T.Test('server profile assembly (M13xD7 knife-9)', @TestServerProfileAssembly);

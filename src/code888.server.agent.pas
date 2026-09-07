@@ -13,6 +13,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.value,
@@ -1291,12 +1292,33 @@ begin
   try
     HasResp := False;
     Stop := False;
-    Handle(AMsg, AResponse, HasResp, Stop);
-    if HasResp and (FSink <> nil) then
-    begin
-      F := FramePayload(EncodeJsonRpcMessage(AResponse));
-      if Length(F) > 0 then
-        FSink.Enqueue(F);
+    try
+      Handle(AMsg, AResponse, HasResp, Stop);
+      if HasResp and (FSink <> nil) then
+      begin
+        F := FramePayload(EncodeJsonRpcMessage(AResponse));
+        if Length(F) > 0 then
+          FSink.Enqueue(F);
+      end;
+    except
+      on E: TObject do
+      begin
+        { 异步边界兜底：Handle 仅转 ERuntimeError 为 -32603，其余错误
+          （provider/IO 等）外抛 → 此处给客户端一个 -32603 交代。同步路径
+          由 RunJsonRpcLoop 兜底；此处无 loop，必须自兜，否则客户端静默挂死、
+          非 core 系异常还会杀死池 worker（core 池只吞 core 系记 stderr）。 }
+        if FSink <> nil then
+        begin
+          RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
+            'turn failed: ' + CurrentExceptionMessage, AResponse, HasResp);
+          if HasResp then
+          begin
+            F := FramePayload(EncodeJsonRpcMessage(AResponse));
+            if Length(F) > 0 then
+              FSink.Enqueue(F);
+          end;
+        end;
+      end;
     end;
   finally
     GAgentNotifier := Prev;
