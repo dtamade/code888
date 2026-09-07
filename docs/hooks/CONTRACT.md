@@ -83,7 +83,7 @@ end;
 procedure SetExternalExecutor(AExecutor: THookExecutor);
 ```
 
-不变量 #3a-#3e 已并入 §4 #3（2026-08-15 落地修订）。内置参考实现 `THookExecutorImpl`（`code888.hooks.executor`）：专用消费者线程保 FIFO + 有界任务队列 + gate 有界等待裁决（超时/异常/投递失败 → `hfrBlocked` fail-closed）+ Shutdown 排空后 join。设计详文见 [EXECUTOR.md](./EXECUTOR.md)。
+不变量 #3a-#3e 已并入 §4 #3（2026-08-15 落地修订）。内置参考实现 `THookExecutorImpl`（`code888.hooks.executor`）：专用消费者线程保 FIFO + 有界任务队列 + gate 有界等待裁决（超时/异常/投递失败 → `hfrBlocked` fail-closed）+ Shutdown 排空后 join。设计详文见 [EXECUTOR.md](./EXECUTOR.md)。B21 加固：构造容量 `<1` 抛错、构造超时 `≤0` 回落默认、荒谬等待（溢出域）不投递直接拒绝。
 
 激活条件（实现本小节时须全部满足，2026-08-15 已达成）：
 

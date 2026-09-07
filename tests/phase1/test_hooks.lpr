@@ -12,6 +12,7 @@ uses
   nextpas.core.test,
   nextpas.core.platform.thread,
   nextpas.core.platform.sync,
+  nextpas.core.errors,
   code888.protocol,
   code888.session,
   code888.hooks,
@@ -29,6 +30,7 @@ var
   GSeq: Integer;
   GPreMark: Integer;
   GExecMark: Integer;
+  GGateRan: Boolean;
 
 procedure Log(const S: string);
 var
@@ -453,6 +455,93 @@ begin
     SetExternalExecutor(nil);
     Impl := nil;   { 接口计数归零 → 自动 Free（destructor 内 Shutdown） }
     H.Free;
+  end;
+end;
+
+{ EXEC-CAPACITY：容量 <1 构造期拒绝（无缓冲 TrySend 需握手等待，
+  observe 投递即返 #3b 将被违反；构造期 fail-fast） }
+function GateCbMarkRan(const ACtx: THookContext): THookDecision;
+begin
+  GGateRan := True;
+  Result := hdContinue;
+end;
+
+procedure TestExecCapacityValidation;
+var
+  Impl: THookExecutor;
+  Raised: Boolean;
+begin
+  Raised := False;
+  try
+    Impl := THookExecutorImpl.Create(0, 5000);
+    Impl := nil;
+  except
+    on E: EInvalidOperationError do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'zero capacity raises');
+  Raised := False;
+  try
+    Impl := THookExecutorImpl.Create(-4, 5000);
+    Impl := nil;
+  except
+    on E: EInvalidOperationError do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'negative capacity raises');
+  Impl := THookExecutorImpl.Create(1, 5000);
+  Impl := nil;
+end;
+
+{ EXEC-GATE-OVERFLOW：荒谬超时（High(Int64)ms）→ 直接 fail-closed 且永不投递
+  （Shutdown 排空后回调仍未跑，证明队列为空；旧实现溢出为负→立即超时但已投递） }
+procedure TestExecGateOverflowFailclosed;
+var
+  Impl: THookExecutor;
+  Ctx: THookContext;
+begin
+  Impl := THookExecutorImpl.Create(8, 5000);
+  try
+    Ctx := Default(THookContext);
+    GGateRan := False;
+    CheckEqual(Ord(hfrBlocked),
+      Ord(Impl.InvokeGate(@GateCbMarkRan, Ctx, High(Int64))),
+      'absurd timeout → immediate fail-closed');
+    Impl.Shutdown;   { 排空：若已投递，此处必跑 }
+    CheckTrue(not GGateRan, 'overflow gate never queued');
+  finally
+    Impl := nil;
+  end;
+end;
+
+{ EXEC-CREATE-TIMEOUT-DEFAULT：构造超时 ≤0 → 回落默认 5000ms（门立即裁决
+  Continue；旧实现存 0/负默认，门恒立即超时） }
+procedure TestExecCreateTimeoutDefault;
+var
+  Impl: THookExecutor;
+  Ctx: THookContext;
+begin
+  Impl := THookExecutorImpl.Create(8, 0);
+  try
+    Ctx := Default(THookContext);
+    GGateRan := False;
+    CheckEqual(Ord(hfrContinue),
+      Ord(Impl.InvokeGate(@GateCbMarkRan, Ctx, 0)),
+      'zero create timeout falls back to default');
+    CheckTrue(GGateRan, 'gate ran within default timeout');
+  finally
+    Impl := nil;
+  end;
+  Impl := THookExecutorImpl.Create(8, -100);
+  try
+    Ctx := Default(THookContext);
+    GGateRan := False;
+    CheckEqual(Ord(hfrContinue),
+      Ord(Impl.InvokeGate(@GateCbMarkRan, Ctx, -100)),
+      'negative create timeout falls back to default');
+    CheckTrue(GGateRan, 'gate ran within default timeout (negative)');
+  finally
+    Impl := nil;
   end;
 end;
 
@@ -963,6 +1052,9 @@ begin
   T.Test('hooks exec gate timeout fail-closed (EXEC-TIMEOUT)', @TestExecTimeout);
   T.Test('hooks exec dispatch failure after shutdown (EXEC-DISPATCH)', @TestExecDispatchFailure);
   T.Test('hooks exec shutdown drain (EXEC-SHUTDOWN)', @TestExecShutdown);
+  T.Test('hooks exec capacity validation (EXEC-CAPACITY)', @TestExecCapacityValidation);
+  T.Test('hooks exec gate overflow fail-closed (EXEC-GATE-OVERFLOW)', @TestExecGateOverflowFailclosed);
+  T.Test('hooks exec create timeout default (EXEC-TIMEOUT-DEFAULT)', @TestExecCreateTimeoutDefault);
   T.Test('hooks gate timeout grading 5s/600s (K105)', @TestGateTimeoutGrading);
   T.Test('hooks gate fail-closed on exception (K105)', @TestGateFailClosedOnException);
   T.Test('hooks gate fail-closed on timeout (K105)', @TestGateFailClosedOnTimeout);

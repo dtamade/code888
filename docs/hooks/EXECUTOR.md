@@ -53,6 +53,8 @@ THookExecutorImpl
   - **超时 / 队列满（投递失败）/ 执行体抛异常 → `hdBlock`（fail-closed，对齐同步核 deny-wins）**。
   - **超时竞态**：超时返回后消费者可能尚未执行该 gate 项——响应槽用**引用计数**（主线程+消费者各持 1），最后释放者销毁；超时后主线程释放自己那份即返回，消费者稍后写槽并释放，无 use-after-free。
 - **Shutdown**：置终止标志 → 关闭 FIFO（唤醒消费者）→ join 消费者线程 → 返回。须在**无在途 Fire 的静态时刻**调用（契约 #3e owner 责任）；`SetExternalExecutor(nil)` 或 `Shutdown` 后 `TrySend` 失败 → observe 丢弃、gate `hdBlock`（#3e fail-closed 兜底）。
+- **构造校验（B21）**：容量 `<1` 构造期抛错（无缓冲 `TrySend` 需握手等待，违 #3b 投递即返）；构造超时 `≤0` 回落默认 5000ms。
+- **荒谬超时（B21）**：`InvokeGate` 等待 `>High(Int64) div 1000000`ms（毫秒转纳秒必溢出）→ 不投递直接 `hdBlock`（fail-closed）。
 
 ### 并发边界（对应 #3d 跨线程只读）
 

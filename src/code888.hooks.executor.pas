@@ -141,8 +141,16 @@ end;
 constructor THookExecutorImpl.Create(ACapacity: Integer; AGateTimeoutMs: Int64);
 begin
   inherited Create;
+  { 无缓冲通道的 TrySend 需与接收方握手等待——observe 投递即返契约（#3b）
+    要求永不阻塞，故容量必须 ≥1；构造期显式拒绝胜过静默退化无缓冲 }
+  if ACapacity < 1 then
+    raise EInvalidOperationError.Create('hook executor: capacity must be >= 1');
   FChannel := TExecChannel.Create(ACapacity);
   FShuttingDown := False;
+  { 非正默认超时 → 回落常量（与 InvokeGate 的 ATimeoutMs<=0 取默认同约定，
+    避免 0/负默认造成门恒立即超时） }
+  if AGateTimeoutMs <= 0 then
+    AGateTimeoutMs := CODE888_HOOKS_GATE_TIMEOUT_MS;
   FGateTimeoutNs := AGateTimeoutMs * 1000000;   { ms → ns }
   if FThread.Spawn(@HookExecutorWorker, Self) <> 0 then
     raise EInvalidOperationError.Create('hook executor: worker thread spawn failed');
@@ -186,6 +194,8 @@ begin
     Exit;                  { #3e }
   if ATimeoutMs <= 0 then
     LTimeoutNs := FGateTimeoutNs
+  else if ATimeoutMs > High(Int64) div 1000000 then
+    Exit                  { 荒谬等待（>292M 年）→ 直接 fail-closed，不做溢出乘法 }
   else
     LTimeoutNs := ATimeoutMs * 1000000;
   New(Ctx);
@@ -268,7 +278,10 @@ begin
   if FShuttingDown then
     Exit;
   FShuttingDown := True;
-  FChannel.Close;          { 唤醒消费者：Receive 返回 False → 线程退出 }
+  { 构造期校验抛错时 RTL 调 Destroy：FChannel 仍 nil，跳过 Close；
+    FThread 未 Spawn 时 Handle=nil，Wait 直接返回错误码 }
+  if FChannel <> nil then
+    FChannel.Close;          { 唤醒消费者：Receive 返回 False → 线程退出 }
   FThread.Wait;            { join }
 end;
 
