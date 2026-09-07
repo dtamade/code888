@@ -370,6 +370,318 @@ begin
   end;
 end;
 
+{ B16：空文件 + 具名分页 → 成功返空串 }
+procedure TestReadFilePageEmpty;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    FilePath := PathJoinN([TmpDir, 'empty.txt']);
+    WriteFileText(FilePath, '', PermDefault);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"empty.txt","offset":1,"limit":5}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'empty page ok');
+    CheckEqual('', Res.Text, 'empty page content');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：十行灯塔夹具（无收尾换行，兼覆无 LF 尾行规则） }
+function MakePageFixture(const ADir: string): string;
+var
+  I: Integer;
+  S: string;
+begin
+  S := '';
+  for I := 1 to 10 do
+  begin
+    if I > 1 then
+      S := S + #10;
+    S := S + 'l' + IntToStr(I);
+  end;
+  Result := PathJoinN([ADir, 'page.txt']);
+  WriteFileText(Result, S, PermDefault);
+end;
+
+{ B16：窗读——offset=3 limit=4 取 3-6 行 + 续读脚注（含总数） }
+procedure TestReadFilePageWindow;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    MakePageFixture(TmpDir);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"page.txt","offset":3,"limit":4}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'page ok');
+    CheckEqual('l3' + #10 + 'l4' + #10 + 'l5' + #10 + 'l6' + #10 +
+      '(Showing lines 3-6 of 10. Use offset=7 to continue.)',
+      Res.Text, 'page content + footer');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：尾窗——余下全纳 + 终局脚注 }
+procedure TestReadFilePageTail;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    MakePageFixture(TmpDir);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"page.txt","offset":9,"limit":10}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'tail ok');
+    CheckEqual('l9' + #10 + 'l10' + #10 + '(End of file - total 10 lines)',
+      Res.Text, 'tail content + footer');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：无 limit——offset 起直读到尾 }
+procedure TestReadFilePageNoLimit;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    MakePageFixture(TmpDir);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"page.txt","offset":8}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'no-limit ok');
+    CheckEqual('l8' + #10 + 'l9' + #10 + 'l10' + #10 +
+      '(End of file - total 10 lines)', Res.Text, 'no-limit content');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：offset 越界——具名失败并报总数 }
+procedure TestReadFilePageOutOfRange;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    MakePageFixture(TmpDir);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"page.txt","offset":11,"limit":5}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'out of range fails');
+    CheckFalse(Res.Ok, 'result not ok');
+    CheckTrue(Pos('offset 11', Res.Error) > 0, 'error names offset');
+    CheckTrue(Pos('10 lines', Res.Error) > 0, 'error names total');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：非法分页参数——fail-closed（零/字符串/小数） }
+procedure TestReadFilePageInvalid;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir: string;
+
+  function TryPage(const AJson, AMark: string): string;
+  begin
+    TryJsonParse(AJson, Doc);
+    Input := Doc.Root;
+    CheckFalse(ToolReadFile(Ctx, Input, Res), 'fails: ' + AMark);
+    Result := Res.Error;
+  end;
+
+begin
+  TmpDir := MakeTmpDir;
+  try
+    MakePageFixture(TmpDir);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    CheckTrue(Pos('offset', TryPage('{"path":"page.txt","offset":0}', 'offset 0')) > 0,
+      'offset 0 names offset');
+    CheckTrue(Pos('limit', TryPage('{"path":"page.txt","limit":0}', 'limit 0')) > 0,
+      'limit 0 names limit');
+    CheckTrue(Pos('integer', TryPage('{"path":"page.txt","offset":"3"}', 'offset str')) > 0,
+      'offset str wants integer');
+    CheckTrue(Pos('integer', TryPage('{"path":"page.txt","limit":2.5}', 'limit real')) > 0,
+      'limit real wants integer');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：默认路零回归——无参数即 B12 字节语义，无分页脚注 }
+procedure TestReadFilePageLegacyUntouched;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir: string;
+  Ok: Boolean;
+  I: Integer;
+  Raw: string;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    MakePageFixture(TmpDir);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"page.txt"}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'legacy ok');
+    Raw := '';
+    for I := 1 to 10 do
+    begin
+      if I > 1 then
+        Raw := Raw + #10;
+      Raw := Raw + 'l' + IntToStr(I);
+    end;
+    CheckEqual(Raw, Res.Text, 'legacy exact content');
+    CheckTrue(Pos('Showing lines', Res.Text) = 0, 'no page footer');
+    CheckTrue(Pos('End of file', Res.Text) = 0, 'no eof footer');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：二进制——NUL 在窗内拒收；仅跳过区含 NUL 则放行（嗅 served 窗） }
+procedure TestReadFilePageBinary;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    FilePath := PathJoinN([TmpDir, 'bin2.dat']);
+    WriteFileText(FilePath, 'A' + #0 + 'B' + #10 + 'clean2' + #10 + 'clean3', PermDefault);
+    TryJsonParse('{"path":"bin2.dat","offset":1,"limit":1}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'NUL in window refused');
+    CheckTrue(Pos('binary', Res.Error) > 0, 'error names binary');
+    TryJsonParse('{"path":"bin2.dat","offset":2,"limit":2}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'clean window served');
+    CheckEqual('clean2' + #10 + 'clean3' + #10 + '(End of file - total 3 lines)',
+      Res.Text, 'clean window content');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：超长单行——首行截断服务 + capped 脚注（总数未知，不报 of） }
+procedure TestReadFilePageByteCap;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath, Big: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    SetLength(Big, 200000);
+    FillChar(Big[1], 200000, 'a');
+    FilePath := PathJoinN([TmpDir, 'longline.txt']);
+    WriteFileText(FilePath, Big, PermDefault);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"longline.txt","offset":1,"limit":5}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'capped page ok');
+    CheckTrue(Length(Res.Text) <= MAX_TOOL_OUTPUT_BYTES, 'within cap');
+    CheckTrue(Pos('(Output capped at ' + IntToStr(MAX_TOOL_OUTPUT_BYTES) +
+      ' bytes. Showing lines 1-1. Use offset=2 to continue.)', Res.Text) > 0,
+      'cut footer');
+    CheckTrue(Pos(' of ', Res.Text) = 0, 'no total when capped');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ B16：CRLF 无损——CR 保留拼回 }
+procedure TestReadFilePageCrlf;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    FilePath := PathJoinN([TmpDir, 'crlf.txt']);
+    WriteFileText(FilePath, 'a' + #13 + #10 + 'b' + #13 + #10 + 'c', PermDefault);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"crlf.txt","offset":2,"limit":2}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckTrue(Ok and Res.Ok, 'crlf ok');
+    CheckEqual('b' + #13 + #10 + 'c' + #10 + '(End of file - total 3 lines)',
+      Res.Text, 'crlf lossless');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
 { ── IsPathSafe 回归测试（前缀边界 bug） ─────────────────────────────────── }
 
 procedure TestReadFilePrefixBoundary;
@@ -1037,6 +1349,48 @@ begin
   CheckEqual('', ValidateToolInput(Spec, Val), 'null allowed');
 end;
 
+{ B16：注册 schema——offset/limit 可选整数，path 仍唯一必填；S11 放行分页输入 }
+procedure TestReadFileSchemaPaging;
+var
+  Spec: TToolSpec;
+  SchemaDoc, ValDoc: IJsonDocument;
+  Root, Props, Req, T: TJsonValue;
+  I: Integer;
+  HasPath: Boolean;
+begin
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'register phase3');
+    CheckTrue(FindToolSpec('ReadFile', Spec), 'readfile spec found');
+    CheckTrue(TryJsonParse(string(Spec.Input), SchemaDoc), 'schema parses');
+    CheckTrue(Assigned(SchemaDoc), 'schema doc');
+    Root := SchemaDoc.Root;
+    Props := Root.ObjectGet('properties');
+    CheckTrue(Props.IsValid and Props.IsObject, 'has properties');
+    T := Props.ObjectGet('offset');
+    CheckTrue(T.IsValid and T.IsObject, 'has offset');
+    CheckEqual('integer', T.ObjectGet('type').AsStr.ToString, 'offset integer');
+    T := Props.ObjectGet('limit');
+    CheckTrue(T.IsValid and T.IsObject, 'has limit');
+    CheckEqual('integer', T.ObjectGet('type').AsStr.ToString, 'limit integer');
+    Req := Root.ObjectGet('required');
+    CheckTrue(Req.IsValid and Req.IsArray, 'has required');
+    HasPath := False;
+    for I := 0 to Req.ArrayLen - 1 do
+      if Req.ArrayGet(I).AsStr.ToString = 'path' then
+        HasPath := True;
+    CheckTrue(HasPath, 'path still required');
+    CheckEqual('', ValidateToolInput(Spec,
+      ParseInputValue('{"path":"a","offset":2,"limit":5}', ValDoc)),
+      'paged input passes S11');
+    CheckTrue(Pos('integer', ValidateToolInput(Spec,
+      ParseInputValue('{"path":"a","offset":"x"}', ValDoc))) > 0,
+      'S11 rejects str offset');
+  finally
+    ClearTools;
+  end;
+end;
+
 { ── S12: per-tool Exec 超时 ────────────────────────────────────────────── }
 
 { ── D29: Exec OS 沙箱（bwrap 不可用环境 skip） ─────────────────────────── }
@@ -1552,6 +1906,17 @@ begin
   T.Test('readfile cap boundary (B12)', @TestReadFileCapBoundary);
   T.Test('readfile binary refused (B12)', @TestReadFileBinaryRefused);
   T.Test('readfile empty (B12)', @TestReadFileEmpty);
+  T.Test('readfile page empty (B16)', @TestReadFilePageEmpty);
+  T.Test('readfile page window (B16)', @TestReadFilePageWindow);
+  T.Test('readfile page tail (B16)', @TestReadFilePageTail);
+  T.Test('readfile page no limit (B16)', @TestReadFilePageNoLimit);
+  T.Test('readfile page out of range (B16)', @TestReadFilePageOutOfRange);
+  T.Test('readfile page invalid params (B16)', @TestReadFilePageInvalid);
+  T.Test('readfile legacy untouched (B16)', @TestReadFilePageLegacyUntouched);
+  T.Test('readfile page binary (B16)', @TestReadFilePageBinary);
+  T.Test('readfile page byte cap (B16)', @TestReadFilePageByteCap);
+  T.Test('readfile page crlf (B16)', @TestReadFilePageCrlf);
+  T.Test('readfile schema paging (B16)', @TestReadFileSchemaPaging);
   T.Test('readfile prefix boundary', @TestReadFilePrefixBoundary);
   T.Test('readfile traversal escape', @TestReadFileTraversalEscape);
 

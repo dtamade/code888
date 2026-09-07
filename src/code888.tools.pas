@@ -262,9 +262,14 @@ begin
   WriteCap := DefaultToolCapabilities; WriteCap.Parallel := False; WriteCap.IsReadOnly := False; WriteCap.Idempotent := False;
   ExecCap := DefaultToolCapabilities; ExecCap.Parallel := False; ExecCap.IsReadOnly := False; ExecCap.Idempotent := False; ExecCap.NeedsConfirm := True; ExecCap.Streamable := True;
   AgentCap := DefaultToolCapabilities; AgentCap.Parallel := False; AgentCap.IsReadOnly := True; AgentCap.Idempotent := False; AgentCap.NeedsConfirm := True; AgentCap.Streamable := False;
-  B := JsonBuilder(128);
+  B := JsonBuilder(256);
   B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
-  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('offset'); B.BeginObject; B.Key('type'); B.Str('integer');
+  B.Key('description'); B.Str('1-indexed first line (default 1)'); B.EndObject;
+  B.Key('limit'); B.BeginObject; B.Key('type'); B.Str('integer');
+  B.Key('description'); B.Str('max lines to return (default: to end of file)'); B.EndObject;
+  B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('path'); B.EndArray; B.EndObject;
   if not AReg.RegisterCap(TOOL_READFILE, 'Read a file from the logical root', TOwnedJson(B.ToString), pcRead, seFilesystem, @code888.tools.fs.ToolReadFile, ReadCap) then Result := False;
   B := JsonBuilder(128);

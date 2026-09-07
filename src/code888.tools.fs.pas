@@ -89,6 +89,185 @@ begin
   SetLength(Result, N);
 end;
 
+{ B16：分页参数（缺失/null → 缺省；非整数直拒，交 S11 后再守一次直接 Invoke 路） }
+function ReadPageParam(const AInput: TJsonValue; const AName: string;
+  ADefault: Int64; out AValue: Int64; out AErr: string): Boolean;
+var
+  V: TJsonValue;
+begin
+  V := AInput.ObjectGet(AName);
+  if (not V.IsValid) or (V.Kind = jnkNull) then
+  begin
+    AValue := ADefault;
+    AErr := '';
+    Exit(True);
+  end;
+  if V.Kind <> jnkInt then
+  begin
+    AErr := AName + ' must be an integer';
+    Exit(False);
+  end;
+  AValue := V.AsInt;
+  AErr := '';
+  Result := True;
+end;
+
+{ B16：行分页流式读（offset 1 起；分块 64KB，常驻 ≤ chunk + 页帽；
+  LF 分行、CR 保留拼回无损；无 LF 收尾非空算一行。跳过区/计数区不攒
+  字节，超长行常驻有界。NUL 由调用方嗅 served 页。） }
+function ReadFilePage(const APath: string; AOffset, ALimit: Int64;
+  out ATotalLines: Int64; out AEOF, AByteCapped: Boolean;
+  out AFirstLine, ALastLine: Int64): string;
+const
+  kChunk = 65536;
+var
+  F: IFile;
+  Buf, Carry, Page, Piece: string;
+  N: SizeUInt;
+  P, Q: SizeUInt;
+  LineNo, Collected, PageBytes, Budget, Need: Int64;
+  PageFull, Stop, TailPending: Boolean;
+
+  procedure CompleteLine(const ALine: string);
+  var
+    Take: Int64;
+  begin
+    if (LineNo < AOffset) or PageFull then
+    begin
+      Inc(LineNo);
+      Exit;
+    end;
+    Need := Length(ALine);
+    if Collected > 0 then
+      Inc(Need);
+    if PageBytes + Need > Budget then
+    begin
+      if Collected = 0 then
+      begin
+        Take := Budget - PageBytes;
+        Page := Page + Copy(ALine, 1, Take);
+        PageBytes := Budget;
+        Inc(Collected);
+        AFirstLine := LineNo;
+        ALastLine := LineNo;
+      end;
+      AByteCapped := True;
+      Stop := True;
+      Inc(LineNo);
+      Exit;
+    end;
+    if Collected > 0 then
+      Page := Page + #10;
+    Page := Page + ALine;
+    PageBytes := PageBytes + Need;
+    Inc(Collected);
+    if Collected = 1 then
+      AFirstLine := LineNo;
+    ALastLine := LineNo;
+    Inc(LineNo);
+    if (ALimit <> -1) and (Collected >= ALimit) then
+      PageFull := True;
+  end;
+
+begin
+  Result := '';
+  Page := '';
+  Carry := '';
+  LineNo := 1;
+  Collected := 0;
+  PageBytes := 0;
+  Budget := Int64(MAX_TOOL_OUTPUT_BYTES) - 128;
+  ATotalLines := -1;
+  AEOF := False;
+  AByteCapped := False;
+  AFirstLine := 0;
+  ALastLine := 0;
+  PageFull := False;
+  Stop := False;
+  TailPending := False;
+  F := Open(APath, [fmRead]);
+  if F = nil then
+  begin
+    AEOF := True;
+    ATotalLines := 0;
+    Exit;
+  end;
+  SetLength(Buf, kChunk);
+  repeat
+    N := F.Read(Buf[1], kChunk);
+    P := 1;
+    while (P <= N) and (not Stop) do
+    begin
+      Q := P;
+      while (Q <= N) and (Buf[Q] <> #10) do
+        Inc(Q);
+      if Q <= N then
+      begin
+        { 行闭合：跳过区/计数区只计行号，不攒字节 }
+        if (LineNo < AOffset) or PageFull then
+          CompleteLine('')
+        else
+        begin
+          Piece := Copy(Buf, P, Q - P);
+          Carry := Carry + Piece;
+          CompleteLine(Carry);
+        end;
+        Carry := '';
+        TailPending := False;
+        P := Q + 1;
+      end
+      else
+      begin
+        Piece := Copy(Buf, P, N - P + 1);
+        if Piece <> '' then
+          TailPending := True;
+        if (LineNo < AOffset) or PageFull then
+        begin
+          { 行跨块但无需内容：丢弃 }
+        end
+        else if (Collected = 0) and (Length(Carry) + Length(Piece) >= Budget) then
+        begin
+          { 首行即超页帽：截断服务一行并封口（B12 头部截断同义） }
+          Carry := Copy(Carry + Piece, 1, Budget);
+          CompleteLine(Carry);
+          Carry := '';
+          TailPending := False;
+        end
+        else
+          Carry := Carry + Piece;
+        P := N + 1;
+      end;
+    end;
+    if Stop then
+      Break;
+    if N < kChunk then
+    begin
+      AEOF := True;
+      Break;
+    end;
+  until False;
+  if AEOF and (not Stop) then
+  begin
+    if Carry <> '' then
+    begin
+      if (LineNo < AOffset) or PageFull then
+        Inc(LineNo)
+      else
+        CompleteLine(Carry);
+      Carry := '';
+      TailPending := False;
+    end
+    else if TailPending then
+    begin
+      { 跳过区/计数区丢弃的无 LF 尾行：存在但未计数 }
+      Inc(LineNo);
+      TailPending := False;
+    end;
+    ATotalLines := LineNo - 1;
+  end;
+  Result := Page;
+end;
+
 function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 const
   { B12：marker 预留（字节）：TruncationMarker 上限 47B（15 前缀 + ≤19 位数 +
@@ -99,6 +278,11 @@ var
   PathVal: TJsonValue;
   RelPath, FullPath, Content: string;
   LSize: Int64;
+  LOffset, LLimit: Int64;
+  ParamErr: string;
+  Page: string;
+  TotalLines, FirstLine, LastLine: Int64;
+  ReachedEOF, ByteCapped: Boolean;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -129,7 +313,66 @@ begin
     AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'file not found: ' + RelPath);
     Exit(False);
   end;
+  { B16 行分页（opencode ReadTool 主锚；codex 模型面无分页为辅证保留默认路；
+    grok 字节区间拒于模型面——模型按行思考，本工具只做 UTF-8 文本）：
+    缺省 offset=1、无 limit → B12 原路逐字节等价；任一参数具名 → 行窗路。 }
+  if not ReadPageParam(AInput, 'offset', 1, LOffset, ParamErr) then
+  begin
+    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, ParamErr + ': ' + RelPath);
+    Exit(False);
+  end;
+  if not ReadPageParam(AInput, 'limit', -1, LLimit, ParamErr) then
+  begin
+    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, ParamErr + ': ' + RelPath);
+    Exit(False);
+  end;
+  if LOffset < 1 then
+  begin
+    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'offset must be >= 1 (1-indexed): ' + RelPath);
+    Exit(False);
+  end;
+  if (LLimit <> -1) and (LLimit < 1) then
+  begin
+    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'limit must be >= 1: ' + RelPath);
+    Exit(False);
+  end;
   try
+    if (LOffset > 1) or (LLimit <> -1) then
+    begin
+      Page := ReadFilePage(FullPath, LOffset, LLimit, TotalLines, ReachedEOF,
+        ByteCapped, FirstLine, LastLine);
+      if Pos(#0, Page) > 0 then
+      begin
+        AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'binary file refused: ' + RelPath);
+        Exit(False);
+      end;
+      if FirstLine = 0 then
+      begin
+        if ReachedEOF and (TotalLines = 0) and (LOffset = 1) then
+          Content := ''
+        else
+        begin
+          AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput,
+            'offset ' + IntToStr(LOffset) + ' is out of range for this file (' +
+            IntToStr(TotalLines) + ' lines): ' + RelPath);
+          Exit(False);
+        end;
+      end
+      else if ByteCapped then
+        Content := Page + #10 + '(Output capped at ' +
+          IntToStr(MAX_TOOL_OUTPUT_BYTES) + ' bytes. Showing lines ' +
+          IntToStr(FirstLine) + '-' + IntToStr(LastLine) + '. Use offset=' +
+          IntToStr(LastLine + 1) + ' to continue.)'
+      else if TotalLines > LastLine then
+        Content := Page + #10 + '(Showing lines ' + IntToStr(FirstLine) + '-' +
+          IntToStr(LastLine) + ' of ' + IntToStr(TotalLines) + '. Use offset=' +
+          IntToStr(LastLine + 1) + ' to continue.)'
+      else
+        Content := Page + #10 + '(End of file - total ' + IntToStr(TotalLines) + ' lines)';
+      AResult := MakeToolResultOkText('', Content);
+      Result := True;
+      Exit;
+    end;
     { B12 有界读（opencode ReadTool 主锚；输出帽 2000行/50KB 早已同值对齐，
       本刀只补读侧缺口）：小文件全读（旧语义零回归，常驻 ≤ 输出帽）；
       超大文件 FileSize 预检后只读前 MAX-64 字节 + 同格式 marker
