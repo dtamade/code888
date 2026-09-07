@@ -325,7 +325,7 @@ function TWorktreeStore.ParseJson(const AJson: string;
 var
   Doc: IJsonDocument;
   Root, Wts, Wt, VerVal: TJsonValue;
-  I, N: UInt32;
+  I, N, J: UInt32;
   Entry: TWorktreeEntry;
   SchemaVer: Int64;
 begin
@@ -350,15 +350,21 @@ begin
   N := Wts.ArrayLen;
   if N = 0 then
     Exit(True);  { 空数组 = 合法空注册表 }
+  { 坏条目压实：解析失败的槽位直接丢弃（fail-closed 落地），不留默认空条目 }
   SetLength(AEntries, N);
+  J := 0;
   for I := 0 to N - 1 do
   begin
     Wt := Wts.ArrayGet(I);
     if not Wt.IsValid then
       Continue;
     if WorktreeEntryFromJson(Wt, Entry) then
-      AEntries[I] := Entry;
+    begin
+      AEntries[J] := Entry;
+      Inc(J);
+    end;
   end;
+  SetLength(AEntries, J);
   Result := True;
 end;
 

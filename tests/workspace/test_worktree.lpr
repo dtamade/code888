@@ -631,6 +631,51 @@ begin
   end;
 end;
 
+{ 损坏条目压实：坏条目/缺字段条目被剔除，好条目保留，Load 照常 True
+  （CONTRACT：任一核心字段缺失 → False（fail-closed）；旧实现忽略 False，
+  坏槽位留默认空条目污染列表） }
+procedure TestStoreCorruptEntriesCompacted;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  Entries: TWorktreeEntryArray;
+  I: Integer;
+  SawGood: Boolean;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      MkdirAll(PathDir(Store.StorePath), PermDirDefault);
+      WriteFileText(Store.StorePath,
+        '{"version":1,"worktrees":[' +
+        '{"id":"good","path":"/x/good","base_ref":"b","materializer":"linked",' +
+        '"created_at":100,"last_accessed_at":200,"kind":"main","creator_pid":0},' +
+        '{"id":"","path":"","base_ref":"","materializer":"",' +
+        '"created_at":0,"last_accessed_at":0,"kind":"bogus-kind","creator_pid":0},' +
+        '{"nonsense":true}' +
+        ']}', PermDefault);
+      CheckTrue(Store.Load(Entries), 'load with corrupt entries still ok');
+      CheckEqual(1, Length(Entries), 'corrupt entries compacted out');
+      SawGood := False;
+      for I := 0 to High(Entries) do
+      begin
+        CheckTrue(Entries[I].Id <> '', 'no phantom empty entry');
+        if Entries[I].Id = 'good' then
+        begin
+          SawGood := True;
+          CheckEqual('/x/good', Entries[I].Path, 'good entry intact');
+        end;
+      end;
+      CheckTrue(SawGood, 'good entry kept');
+    finally
+      Store.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 procedure TestStoreRebuildFromDisk;
 var
   RepoDir: string;
@@ -1990,6 +2035,7 @@ begin
   T.Test('lifecycle ext interface (S30)', @TestLifecycleExtInterface);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
+  T.Test('store corrupt entries compacted (S4)', @TestStoreCorruptEntriesCompacted);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
   T.Test('cancel before create (S7)', @TestCancelBeforeCreate);
   T.Test('cancel post materialize (S7)', @TestCancelPostMaterialize);

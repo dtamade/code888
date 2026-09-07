@@ -93,7 +93,9 @@ end;
   Load/Save/Upsert/Delete/Find/List/Touch + RebuildFromDisk 兜底恢复。
   CreateWorktree 成功 → Upsert；RemoveWorktree 成功 → Delete。
   对照 opencode SQLite ~/.project-directories / grok SQLite ~/.grok/worktrees.db。
-  超越：托管在仓库内（.code888/），自包含不依赖家目录；disk-scan 兜底
+  超越：托管在仓库内（.code888/），自包含不依赖家目录；disk-scan 兜底。
+  **B24 加固**：`ParseJson` 坏条目压实——解析失败槽位直接丢弃（此前留默认空
+  条目污染列表；对照 SQLite 行级完整性粒度：坏行隔离、好行保留、Load 照常成功）。
 - **CancelToken（S7）**：`SetCancelToken(IAsyncCancellationToken)` 注入；
   CreateWorktree/RemoveWorktree/Apply 关键阶段 `CheckCancelled`；
   post-materialize cancel 检测（grok 亮点：builder Ok 但 token trip 仍清理）；
