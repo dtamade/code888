@@ -268,14 +268,17 @@ procedure TuiCompletionBuildPrompt(const AFilter: string;
 const
   kMaxPrompts = CODE888_TUI_COMPLETE_MAX_PROMPTS;
 var
-  LPrompt: TCompletionEntryArray;
+  LPrompt: TPromptCandidateArray;
   LI: Integer;
 begin
   LPrompt := TuiPromptCandidates(AFilter, TuiPromptLangOf(AFilter),
     kMaxPrompts);
   for LI := 0 to High(LPrompt) do
   begin
-    AOut[ACount] := LPrompt[LI];
+    { promptlib 中性候选 → 补全面板条目（Source 归属在此标定） }
+    AOut[ACount].Source := csPrompt;
+    AOut[ACount].Text := LPrompt[LI].Text;
+    AOut[ACount].Detail := LPrompt[LI].Detail;
     Inc(ACount);
   end;
 end;

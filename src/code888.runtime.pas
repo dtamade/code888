@@ -67,11 +67,9 @@ type
   { K83：重试瞬态提示推送——note 变化即推（''=清除）；呈现层借此驱动
     镜像刷新让 UI 轮询可见（重试窗口无 delta，快照版本不会自推） }
   TRetryNoteCallback = code888.runtime.retry.TRetryNoteCb;
-  { 刀 78：两类型迁至 code888.runtime.subagent（编排簇三方法随迁）——
-    单元别名保持公开名不变。K71：整轮重试前通知呈现层清直播尾；
-    K72：子代理弹性封装三态，语义详见该单元 }
+  { 刀 78/刀 83：子代理编排单源 code888.runtime.subagent——三方法实现已迁出，
+    本单元仅保留重启通知回调别名（转交端口用）；K71 语义详见该单元 }
   TRuntimeRestartCallback = code888.runtime.subagent.TRuntimeRestartCallback;
-  TSubagentOutcome = code888.runtime.subagent.TSubagentOutcome;
   { 刀 80：类型迁至 code888.runtime.queue（队列簇随迁）——别名保持公开名。
     M8 ①: 输入队列项——admit 只入队落轨，promote 才对模型可见 }
   TQueuedInput = code888.runtime.queue.TQueuedInput;
@@ -149,6 +147,10 @@ type
       wire 契约字段名防漂移；本类只组装触发 }
     { M8 S15: 从 session 组装消息；主路径与压缩重试共用 }
     function BuildMessages: TMessages;
+    { 单次分配头插：AHead 置 [0]，其余直填会话消息（无逐元后移） }
+    function BuildMessagesWithHead(const AHead: TMessage): TMessages;
+    { 文本段单次分配拼接（一次 SetLength + 单遍填充，无累加重分配） }
+    function ConcatTextParts(const AParts: array of TPart): string;
     { M8 S15: 摘要调用 + 记录 mrSystem + 截断历史；失败返回 False }
     function CompactionSucceed: Boolean;
     procedure SetState(const NewState: TAgentState);
@@ -205,29 +207,8 @@ type
       out AAsst: TMessage;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMsList: TInt64Array): Boolean;
-    { K72：子代理版弹性封装（SubagentCompletion → Fold）——流中断
-      （transport_error 指纹）预算内整轮重发，事件/退避/重启回调与主路径
-      同源；出口三态见 TSubagentOutcome。soAbort 对应既有 SubagentCompletion
-      False 语义（取消/瞬态耗尽），soFoldError 保持 S32「确定性 Fold 失败
-      转 tool_result 错误串、主 turn 继续」语义 }
-    function SubagentResilient(const AMessages: array of TMessage;
-      const ATools: array of TToolSpec;
-      out AAsst: TMessage;
-      out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMsList: TInt64Array; out AErr: string): TSubagentOutcome;
-    { S32: subagent 专用 completion——无压缩、失败不落 session 状态；
-      错误转字符串由 run_agent tool_result 承载；False=取消 }
-    function SubagentCompletion(const AMessages: array of TMessage;
-      const ATools: array of TToolSpec;
-      out ADeltas: specialize TArray<TStreamDelta>;
-      out AErr: string; out AThinkMsList: TInt64Array): Boolean;
-    { S32: 执行子代理（独立消息上下文 + 工具循环）；
-      AOut=结果文本/错误信息；AOk=任务结果；函数值 False=取消 }
-    function RunSubagentText(const AInput: string;
-      out AOut: string; out AOk: Boolean): Boolean;
     { M8 ①: 对给定 user message 跑一轮（promote 后的执行核心） }
     procedure RunOneTurn(const UserMessage: TMessage);
-    function StateName(const S: TAgentState): string;
     function NowTs: string;
   public
     constructor Create;
@@ -395,18 +376,6 @@ uses
   nextpas.core.json.types;
 
 type
-  { S5: 并行工具执行 task 数据 }
-  PToolExecTask = ^TToolExecTask;
-  TToolExecTask = record
-    Invoke: TToolInvoke;
-    Ctx: TToolContext;
-    InputJson: string;
-    Result: TToolResult;
-    Ok: Boolean;
-    CallIndex: Integer;
-    CallId: string;
-  end;
-
   { ── 刀 78: ISubagentHost 宿主端适配器 ──────────────────────────────────
     持 TRuntime 反向指针（非拥有；同单元 private 可见）。全部纯转发零逻辑；
     per-turn/per-config 成员实时读宿主字段，绝不快照 }
@@ -585,19 +554,13 @@ type
   public
     constructor Create(ARt: TRuntime);
     function Session: TSession;
-    function Provider: TLLMProvider;
     function BudgetMgr: TRuntimeBudget;
-    function RetryMgr: TRuntimeRetry;
     function StateMgr: TRuntimeState;
-    function SubagentReg: TSubagentRegistry;
     function SubHost: ISubagentHost;
-    function HookRegistry: THookRegistry;
-    function ApprovalStore: TApprovalStore;
     function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean): Boolean;
-    function ConfirmCallback: TConfirmCallback;
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
     function PrepareDecisionContext(const ASpec: TToolSpec;
@@ -618,13 +581,9 @@ type
       const ATools: array of TToolSpec;
       out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array): Boolean;
-    procedure DrainObserved(const AComp: ILLMCompletion;
-      out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: TInt64Array);
     function AllTools: TToolSpecArray;
     procedure SetStateByEnum(AState: Integer);
     function CancelPending: Boolean;
-    function StateStr: string;
   end;
 
 constructor TRuntimeTurnHost.Create(ARt: TRuntime);
@@ -638,19 +597,9 @@ begin
   Result := FRt.FSession;
 end;
 
-function TRuntimeTurnHost.Provider: TLLMProvider;
-begin
-  Result := FRt.FProvider;
-end;
-
 function TRuntimeTurnHost.BudgetMgr: TRuntimeBudget;
 begin
   Result := FRt.FBudgetMgr;
-end;
-
-function TRuntimeTurnHost.RetryMgr: TRuntimeRetry;
-begin
-  Result := FRt.FRetryMgr;
 end;
 
 function TRuntimeTurnHost.StateMgr: TRuntimeState;
@@ -658,24 +607,9 @@ begin
   Result := FRt.FStateMgr;
 end;
 
-function TRuntimeTurnHost.SubagentReg: TSubagentRegistry;
-begin
-  Result := FRt.FSubagentReg;
-end;
-
 function TRuntimeTurnHost.SubHost: ISubagentHost;
 begin
   Result := FRt.FSubHost;
-end;
-
-function TRuntimeTurnHost.HookRegistry: THookRegistry;
-begin
-  Result := FRt.FHookRegistry;
-end;
-
-function TRuntimeTurnHost.ApprovalStore: TApprovalStore;
-begin
-  Result := FRt.FApprovalStore;
 end;
 
 function TRuntimeTurnHost.ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
@@ -696,11 +630,6 @@ end;
 function TRuntimeTurnHost.ConfirmAsk(const AName, AReason: string; out AApproved: Boolean): Boolean;
 begin
   Result := FRt.FConfirmCallback(AName, AReason, AApproved);
-end;
-
-function TRuntimeTurnHost.ConfirmCallback: TConfirmCallback;
-begin
-  Result := FRt.FConfirmCallback;
 end;
 
 procedure TRuntimeTurnHost.InjectToolContext;
@@ -775,20 +704,10 @@ begin
   Result := FRt.RequestAndFoldResilient(AMsgs, ATools, AAsst, ADeltas, AThinkMs);
 end;
 
-procedure TRuntimeTurnHost.DrainObserved(const AComp: ILLMCompletion;
-  out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMs: TInt64Array);
-begin
-  FRt.DrainCompletionObserved(AComp, ADeltas, AThinkMs);
-end;
-
 function TRuntimeTurnHost.AllTools: TToolSpecArray;
-var
-  I: Integer;
 begin
-  SetLength(Result, Length(FRt.FTools));
-  for I := 0 to High(FRt.FTools) do
-    Result[I] := FRt.FTools[I];
+  { 单次分配整拷（Copy 承载托管类型 AddRef，无逐元循环） }
+  Result := Copy(FRt.FTools, 0, Length(FRt.FTools));
 end;
 
 procedure TRuntimeTurnHost.SetStateByEnum(AState: Integer);
@@ -799,29 +718,6 @@ end;
 function TRuntimeTurnHost.CancelPending: Boolean;
 begin
   Result := FRt.CancelPending;
-end;
-
-function TRuntimeTurnHost.StateStr: string;
-begin
-  Result := FRt.FStateMgr.StateStr;
-end;
-
-{ S5: 线程池 task 过程——只做 Invoke（纯执行），不做裁决/状态切换 }
-procedure ToolExecTaskProc(AData: Pointer);
-var
-  Task: PToolExecTask;
-  Doc: IJsonDocument;
-  InputVal: TJsonValue;
-begin
-  Task := PToolExecTask(AData);
-  if TryJsonParse(Task^.InputJson, Doc) and Assigned(Doc) then
-    InputVal := Doc.Root
-  else
-  begin
-    TryJsonParse('{}', Doc);
-    InputVal := Doc.Root;
-  end;
-  Task^.Ok := Task^.Invoke(Task^.Ctx, InputVal, Task^.Result);
 end;
 
 function AgentStateToStr(const S: TAgentState): string;
@@ -1024,11 +920,6 @@ begin
   FTurnRunner := nil;
   FTurnHost := nil;
   inherited Destroy;
-end;
-
-function TRuntime.StateName(const S: TAgentState): string;
-begin
-  Result := AgentStateToStr(S);
 end;
 
 function TRuntime.NowTs: string;
@@ -1550,7 +1441,7 @@ procedure TRuntime.DrainCompletionObserved(const Comp: ILLMCompletion;
   out ADeltas: specialize TArray<TStreamDelta>; out AThinkMsList: TInt64Array);
 var
   D: TStreamDelta;
-  N: Integer;
+  N, Cap: Integer;
   ThinkClock: TStopwatch;
   InWindow: Boolean;
 
@@ -1570,6 +1461,7 @@ begin
   ThinkClock := TStopwatch.Create;
   InWindow := False;
   N := 0;
+  Cap := 0;
   while Comp.NextDelta(D) do
   begin
     { K73：多段思考窗口墙钟——每段独立计时段（thinking delta 开窗，
@@ -1587,10 +1479,19 @@ begin
       CloseWindow;
     if Assigned(FStreamObserver) then
       FStreamObserver(D);
-    SetLength(ADeltas, N + 1);
+    { 几何扩容：均摊 O(1) 追加，复用既有数组（无逐 delta 重分配） }
+    if N = Cap then
+    begin
+      if Cap < 16 then
+        Cap := 16
+      else
+        Cap := Cap * 2;
+      SetLength(ADeltas, Cap);
+    end;
     ADeltas[N] := D;
     Inc(N);
   end;
+  SetLength(ADeltas, N);
   { 流尾仍在思考 → 关窗取值 }
   if InWindow then
     CloseWindow;
@@ -1745,26 +1646,20 @@ var
   Asst: TMessage;
   Err: string;
   Summary: string;
-  I: Integer;
   SysMsg: TMessage;
   ThinkMsList: TInt64Array;
 begin
   Result := False;
   try
-    Msgs := BuildMessages;
-    SetLength(Msgs, Length(Msgs) + 1);
-    for I := Length(Msgs) - 1 downto 1 do
-      Msgs[I] := Msgs[I - 1];
-    Msgs[0] := MakeTextMessage(FSession.NextId('msg'), mrSystem, CCompactionPrompt);
-
+    { 单次分配头插：压缩指令置 [0]，会话消息直填其后（无 O(n) 后移） }
+    SysMsg := MakeTextMessage(FSession.NextId('msg'), mrSystem, CCompactionPrompt);
+    Msgs := BuildMessagesWithHead(SysMsg);
     Comp := FProvider.ChatCompletion(Msgs, []);
     DrainCompletionObserved(Comp, Deltas, ThinkMsList);
     if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
       Exit(False);
-    Summary := '';
-    for I := 0 to High(Asst.Parts) do
-      if Asst.Parts[I].Kind = pkText then
-        Summary := Summary + Asst.Parts[I].Text;
+    { 单次分配拼接：各文本段一次成串（无 O(n²) 累加） }
+    Summary := ConcatTextParts(Asst.Parts);
     if Summary = '' then
       Exit(False);
 
@@ -1795,6 +1690,38 @@ begin
   SetLength(Result, FSession.MessageCount);
   for I := 0 to FSession.MessageCount - 1 do
     Result[I] := FSession.GetMessage(I);
+end;
+
+function TRuntime.BuildMessagesWithHead(const AHead: TMessage): TMessages;
+var
+  I: Integer;
+begin
+  SetLength(Result, FSession.MessageCount + 1);
+  Result[0] := AHead;
+  for I := 0 to FSession.MessageCount - 1 do
+    Result[I + 1] := FSession.GetMessage(I);
+end;
+
+function TRuntime.ConcatTextParts(const AParts: array of TPart): string;
+var
+  I, J, Total, Pos, L: Integer;
+begin
+  Total := 0;
+  for I := 0 to High(AParts) do
+    if AParts[I].Kind = pkText then
+      Inc(Total, Length(AParts[I].Text));
+  SetLength(Result, Total);
+  Pos := 1;
+  for I := 0 to High(AParts) do
+    if AParts[I].Kind = pkText then
+    begin
+      L := Length(AParts[I].Text);
+      for J := 1 to L do
+      begin
+        Result[Pos] := AParts[I].Text[J];
+        Inc(Pos);
+      end;
+    end;
 end;
 
 procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;
@@ -1880,18 +1807,6 @@ begin
   end;
 end;
 
-{ K72：子代理版弹性封装——刀 78 起逻辑单源 code888.runtime.subagent，
-  本方法为薄委托（签名保持；宿主能力经 FSubHost 端口适配器注入） }
-function TRuntime.SubagentResilient(const AMessages: array of TMessage;
-  const ATools: array of TToolSpec;
-  out AAsst: TMessage;
-  out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMsList: TInt64Array; out AErr: string): TSubagentOutcome;
-begin
-  Result := code888.runtime.subagent.SubagentResilient(FSubHost, AMessages,
-    ATools, AAsst, ADeltas, AThinkMsList, AErr);
-end;
-
 function TRuntime.RequestCompletion(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
   out ADeltas: specialize TArray<TStreamDelta>;
@@ -1903,7 +1818,6 @@ var
   DelayMs: Int64;
   Cur: TMessages;
   Rebuilt: Boolean;
-  I: Integer;
 begin
   Attempt := 0;
   AThinkMsList := nil;
@@ -1911,15 +1825,14 @@ begin
   while True do
   begin
     try
+      { 零拷贝：open array 直传 provider（无逐元复制）；仅压缩重建分配 }
       if Rebuilt then
-        Cur := BuildMessages
-      else
       begin
-        SetLength(Cur, Length(AMessages));
-        for I := 0 to High(AMessages) do
-          Cur[I] := AMessages[I];
-      end;
-      Comp := FProvider.ChatCompletion(Cur, ATools);
+        Cur := BuildMessages;
+        Comp := FProvider.ChatCompletion(Cur, ATools);
+      end
+      else
+        Comp := FProvider.ChatCompletion(AMessages, ATools);
       DrainCompletionObserved(Comp, ADeltas, AThinkMsList);
       Exit(True);
     except
@@ -1972,29 +1885,6 @@ begin
     if WaitCancelMs(FStateMgr.TurnCancel, DelayMs) then
       Exit(False);
   end;
-end;
-
-{ S32: subagent 专用 completion——刀 78 起逻辑单源 code888.runtime.subagent，
-  本方法为薄委托（签名保持；无压缩、失败不落 session 状态） }
-function TRuntime.SubagentCompletion(const AMessages: array of TMessage;
-  const ATools: array of TToolSpec;
-  out ADeltas: specialize TArray<TStreamDelta>;
-  out AErr: string; out AThinkMsList: TInt64Array): Boolean;
-begin
-  Result := code888.runtime.subagent.SubagentCompletion(FSubHost, AMessages,
-    ATools, ADeltas, AErr, AThinkMsList);
-end;
-
-{ ── S32: subagent（run_agent 工具后端） ────────────────────────────────── }
-
-{ S32: 执行子代理（独立消息上下文 + 工具循环）——刀 78 起逻辑单源
-  code888.runtime.subagent，本方法为薄委托（签名保持；AOk=任务结果，
-  函数值 False=取消） }
-function TRuntime.RunSubagentText(const AInput: string;
-  out AOut: string; out AOk: Boolean): Boolean;
-begin
-  Result := code888.runtime.subagent.RunSubagentText(FSubHost, AInput,
-    AOut, AOk);
 end;
 
 procedure TRuntime.RunTurnMessage(const UserMessage: TMessage);

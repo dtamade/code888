@@ -34,7 +34,7 @@ uses
   code888.workspace,
   code888.workspace.restore,
   code888.tui.launch,
-  code888.tui.theme,
+  code888.tui.facade,
   nextpas.core.platform.console;
 
 type

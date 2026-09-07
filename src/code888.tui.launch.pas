@@ -13,7 +13,7 @@ interface
 
 uses
   code888.config,
-  code888.tui.theme,
+  code888.tui.facade,
   code888.workspace.permission;
 
 type
@@ -44,13 +44,7 @@ uses
   nextpas.core.tui.terminal,
   code888.version,
   code888.runtime,
-  code888.session,
-  code888.tui.app,      { 刀 40：ParseStatusLineMode/ParseStatusLineItems }
-  code888.tui.app.status,
-  code888.tui.session,
-  code888.tui.runtimeport,
-  code888.tui.loop,
-  code888.tui.terminal;
+  code888.session;
 
 { 门测注入的回调类型签名（implementation 定义，interface 用别名声明） }
 function ConfirmTrustedProfile(const AProfile: TPermissionProfile;

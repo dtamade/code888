@@ -33,20 +33,10 @@ uses
   nextpas.core.text.conv,
   code888.protocol,
   code888.session,
-  code888.session.migration,
   code888.provider,
-  code888.provider.fake,
-  code888.provider.assemble,
   code888.runtime,
   code888.config,
-  code888.workspace,
-  code888.workspace.restore,
-  code888.workspace.permission,
-  code888.tui.complete,
-  code888.tui.foldpersist,
-  code888.tui.img,
-  code888.tui.port,
-  code888.version;
+  code888.tui.port;
 
 type
   { M7×D19 刀 3：工作树恢复状态（UI 状态条展示面；bridge 每次装配后更新）
@@ -196,6 +186,19 @@ type
   end;
 
 implementation
+
+uses
+  { 体-only 实现依赖收敛于此：接口仅见域门面 + 端口，单向分层 }
+  code888.session.migration,
+  code888.provider.fake,
+  code888.provider.assemble,
+  code888.workspace,
+  code888.workspace.restore,
+  code888.workspace.permission,
+  code888.tui.complete,
+  code888.tui.foldpersist,
+  code888.tui.img,
+  code888.version;
 
 function IsGitRepoPath(const APath: string): Boolean;
 var

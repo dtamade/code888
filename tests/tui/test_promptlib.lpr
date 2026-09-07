@@ -6,7 +6,6 @@ program test_promptlib;
 
 uses
   nextpas.core.test,
-  code888.tui.complete,
   code888.promptlib;
 
 var
@@ -32,7 +31,7 @@ end;
 { 1 字意图词触发（用户场景：输入「行」→ 唯一 refactor 提示） }
 procedure TestSingleChar;
 var
-  R: TCompletionEntryArray;
+  R: TPromptCandidateArray;
   LI: Integer;
   LHit: Boolean;
 begin
@@ -44,14 +43,13 @@ begin
       LHit := True;
   CheckTrue(LHit, '行 -> refactor prompt');
   CheckTrue(System.Length(R) = 1, '行 resolves uniquely to refactor');
-  CheckTrue(R[0].Source = csPrompt, 'prompt source');
   CheckTrue(System.Length(R[0].Text) > 0, 'prompt text non-empty');
 end;
 
 { 前缀优先于子串；同桶按词库声明序 }
 procedure TestOrdering;
 var
-  R: TCompletionEntryArray;
+  R: TPromptCandidateArray;
 begin
   { '重' 前缀命中「重构…」（refactor zh）——check 它排在子串命中之前 }
   R := TuiPromptCandidates('重', plZh, 8);
@@ -62,7 +60,7 @@ end;
 { S35 双向匹配：输入可长于关键词（意图词 + 助词/补充文本仍命中） }
 procedure TestBidirectional;
 var
-  R: TCompletionEntryArray;
+  R: TPromptCandidateArray;
   LI: Integer;
   LHit: Boolean;
 begin
@@ -94,14 +92,14 @@ end;
 { 子串命中 / 无命中空 / 上限截断 / 语言隔离 / en 阈值 }
 procedure TestEdge;
 var
-  R: TCompletionEntryArray;
+  R: TPromptCandidateArray;
   LI: Integer;
 begin
   { 子串：'试' 命中「调试…」（zh debug：调试/失败/错误/修复——'试' 前缀） }
   R := TuiPromptCandidates('试', plZh, 8);
   CheckTrue(System.Length(R) > 0, '子串/前缀 hit');
   for LI := 0 to High(R) do
-    CheckTrue(R[LI].Source = csPrompt, 'all prompt source');
+    CheckTrue(System.Length(R[LI].Text) > 0, 'all hits have text');
 
   { 无命中 → 空 }
   R := TuiPromptCandidates('zzzz', plEn, 8);

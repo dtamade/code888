@@ -32,19 +32,13 @@ type
   ITurnHost = interface
     ['{D4A9F3E1-8C3A-4B2D-9E11-88888888A101}']
     function Session: TSession;
-    function Provider: TLLMProvider;
     function BudgetMgr: TRuntimeBudget;
-    function RetryMgr: TRuntimeRetry;
     function StateMgr: TRuntimeState;
-    function SubagentReg: TSubagentRegistry;
     function SubHost: ISubagentHost;
-    function HookRegistry: THookRegistry;
-    function ApprovalStore: TApprovalStore;
     function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean): Boolean;
-    function ConfirmCallback: TConfirmCallback;
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
     function PrepareDecisionContext(const ASpec: TToolSpec;
@@ -65,13 +59,9 @@ type
       const ATools: array of TToolSpec;
       out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array): Boolean;
-    procedure DrainObserved(const AComp: ILLMCompletion;
-      out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: TInt64Array);
     function AllTools: TToolSpecArray;
     procedure SetStateByEnum(AState: Integer);
     function CancelPending: Boolean;
-    function StateStr: string;
   end;
 
   TPartArray = array of TPart;

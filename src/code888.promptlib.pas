@@ -17,11 +17,17 @@ unit code888.promptlib;
 interface
 
 uses
-  nextpas.core.text.utf8,
-  code888.tui.complete;
+  nextpas.core.text.utf8;
 
 type
   TPromptLang = (plEn, plZh, plJa);
+
+  { 中性候选（无 TUI 依赖；TUI 侧映射为 TCompletionEntry/csPrompt） }
+  TPromptCandidate = record
+    Text: string;                { 补全写入文本 }
+    Detail: string;              { 右侧元信息 }
+  end;
+  TPromptCandidateArray = array of TPromptCandidate;
 
   { 内置提示词条目（v1 词库见 docs/plans/prompt-library.md §4） }
   TTuiPromptEntry = record
@@ -38,8 +44,9 @@ type
   function TuiPromptLangOf(const AFilter: string): TPromptLang;
 
 { 候选构建：当前语言词库内 关键词子串匹配（前缀优先）→ 排序 → 截断 }
+{ 中性结果；TUI 补全面板侧映射为 TCompletionEntry（Source := csPrompt） }
 function TuiPromptCandidates(const AFilter: string; ALang: TPromptLang;
-  AMax: Integer): TCompletionEntryArray;
+  AMax: Integer): TPromptCandidateArray;
 
 { 内置词库（v1：en/zh/ja × 8 意图；测试可只读） }
 function TuiPromptLibrary: TTuiPromptEntryArray;
@@ -213,7 +220,7 @@ end;
   前缀双向（输入以意图词开头 = 意图词是输入前缀）优先于子串 }
 
 function TuiPromptCandidates(const AFilter: string; ALang: TPromptLang;
-  AMax: Integer): TCompletionEntryArray;
+  AMax: Integer): TPromptCandidateArray;
 var
   LLib: TTuiPromptEntryArray;
   LI, LK: Integer;
@@ -262,13 +269,11 @@ begin
   System.SetLength(Result, LPC + LSC);
   for LI := 0 to LPC - 1 do
   begin
-    Result[LI].Source := csPrompt;
     Result[LI].Text := LLib[LPrefix[LI]].Text;
     Result[LI].Detail := LLib[LPrefix[LI]].Hint;
   end;
   for LI := 0 to LSC - 1 do
   begin
-    Result[LPC + LI].Source := csPrompt;
     Result[LPC + LI].Text := LLib[LSub[LI]].Text;
     Result[LPC + LI].Detail := LLib[LSub[LI]].Hint;
   end;

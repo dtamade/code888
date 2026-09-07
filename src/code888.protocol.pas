@@ -315,12 +315,21 @@ type
   TAssistantBuild = record
     TextAcc: string;
     ThinkAcc: string;
+    { 分段累积：delta 只追加分段，Flush 时一次定长拼接（O(total)） }
+    TextSegs: array of string;
+    TextSegCount: Integer;
+    TextTotal: Integer;
+    ThinkSegs: array of string;
+    ThinkSegCount: Integer;
+    ThinkTotal: Integer;
     ToolParts: array of TPart;
+    ToolPartCount: Integer; { 有效前缀长；Length = 容量（倍增） }
     { 单 open 镜像（兼容旧读法）；并行 tool 以 OpenTools[] 为准 }
     OpenTool: TToolCall;
     HasOpenTool: Boolean;
     { 多 index 并行 tool_use（OpenAI tool_calls[] 交错 start） }
     OpenTools: array of TToolCall;
+    OpenToolCount: Integer; { 有效前缀长；Length = 容量（倍增） }
     FinishReason: TFinishReason;
     Usage: TTokenUsage;
     HasUsage: Boolean;
@@ -1245,8 +1254,12 @@ begin
   N := 0;
   for I := 0 to High(M.Parts) do
     if M.Parts[I].Kind = pkToolUse then
+      Inc(N);
+  SetLength(Result, N);
+  N := 0;
+  for I := 0 to High(M.Parts) do
+    if M.Parts[I].Kind = pkToolUse then
     begin
-      SetLength(Result, N + 1);
       Result[N] := M.Parts[I].ToolUse;
       Inc(N);
     end;
@@ -1260,8 +1273,12 @@ begin
   N := 0;
   for I := 0 to High(M.Parts) do
     if M.Parts[I].Kind = pkToolResult then
+      Inc(N);
+  SetLength(Result, N);
+  N := 0;
+  for I := 0 to High(M.Parts) do
+    if M.Parts[I].Kind = pkToolResult then
     begin
-      SetLength(Result, N + 1);
       Result[N] := M.Parts[I].ToolResult;
       Inc(N);
     end;
@@ -1299,17 +1316,163 @@ end;
 
 { ── 流式折叠 ─────────────────────────────────────────────────────────── }
 
+{ 容量倍增：均摊 O(1) 追加；零拷贝证据=复用已有容量，仅耗尽时 doubling }
+function BuildNextCap(AOldCap, ANeed: Integer): Integer;
+begin
+  Result := AOldCap * 2;
+  if Result < 4 then
+    Result := 4;
+  if Result < ANeed then
+    Result := ANeed;
+end;
+
+procedure EnsureTextSegCap(var B: TAssistantBuild; ANeed: Integer);
+begin
+  if Length(B.TextSegs) < ANeed then
+    SetLength(B.TextSegs, BuildNextCap(Length(B.TextSegs), ANeed));
+end;
+
+procedure EnsureThinkSegCap(var B: TAssistantBuild; ANeed: Integer);
+begin
+  if Length(B.ThinkSegs) < ANeed then
+    SetLength(B.ThinkSegs, BuildNextCap(Length(B.ThinkSegs), ANeed));
+end;
+
+procedure EnsurePartCap(var B: TAssistantBuild; ANeed: Integer);
+begin
+  if Length(B.ToolParts) < ANeed then
+    SetLength(B.ToolParts, BuildNextCap(Length(B.ToolParts), ANeed));
+end;
+
+procedure EnsureOpenCap(var B: TAssistantBuild; ANeed: Integer);
+begin
+  if Length(B.OpenTools) < ANeed then
+    SetLength(B.OpenTools, BuildNextCap(Length(B.OpenTools), ANeed));
+end;
+
+{ 分段追加：delta 文本只存引用，不做全串拷贝 }
+procedure AppendTextSeg(var B: TAssistantBuild; const S: string);
+begin
+  if S = '' then
+    Exit;
+  EnsureTextSegCap(B, B.TextSegCount + 1);
+  B.TextSegs[B.TextSegCount] := S;
+  Inc(B.TextSegCount);
+  Inc(B.TextTotal, Length(S));
+end;
+
+procedure AppendThinkSeg(var B: TAssistantBuild; const S: string);
+begin
+  if S = '' then
+    Exit;
+  EnsureThinkSegCap(B, B.ThinkSegCount + 1);
+  B.ThinkSegs[B.ThinkSegCount] := S;
+  Inc(B.ThinkSegCount);
+  Inc(B.ThinkTotal, Length(S));
+end;
+
+function HasTextSegs(const B: TAssistantBuild): Boolean;
+begin
+  Result := (B.TextSegCount > 0) or (B.TextAcc <> '');
+end;
+
+function HasThinkSegs(const B: TAssistantBuild): Boolean;
+begin
+  Result := (B.ThinkSegCount > 0) or (B.ThinkAcc <> '');
+end;
+
+{ 一次定长拼接：单次 SetLength + Move（O(total)，无逐 delta 全串拷贝） }
+function JoinSegs(const Segs: array of string; ACount, ATotal: Integer;
+  const Legacy: string): string;
+var
+  I, L, Off: Integer;
+begin
+  if (ACount = 0) and (Legacy = '') then
+    Exit('');
+  if (ACount = 0) then
+    Exit(Legacy);
+  if (Legacy <> '') then
+  begin
+    ATotal := ATotal + Length(Legacy);
+  end;
+  SetLength(Result, ATotal);
+  Off := 0;
+  if Legacy <> '' then
+  begin
+    L := Length(Legacy);
+    Move(Legacy[1], Result[Off + 1], L * SizeOf(Char));
+    Off := L;
+  end;
+  for I := 0 to ACount - 1 do
+  begin
+    L := Length(Segs[I]);
+    if L = 0 then
+      Continue;
+    Move(Segs[I][1], Result[Off + 1], L * SizeOf(Char));
+    Inc(Off, L);
+  end;
+end;
+
+function TakeTextAcc(var B: TAssistantBuild): string;
+var
+  I: Integer;
+begin
+  Result := JoinSegs(B.TextSegs, B.TextSegCount, B.TextTotal, B.TextAcc);
+  for I := 0 to B.TextSegCount - 1 do
+    B.TextSegs[I] := '';
+  B.TextSegCount := 0;
+  B.TextTotal := 0;
+  B.TextAcc := '';
+end;
+
+function TakeThinkAcc(var B: TAssistantBuild): string;
+var
+  I: Integer;
+begin
+  Result := JoinSegs(B.ThinkSegs, B.ThinkSegCount, B.ThinkTotal, B.ThinkAcc);
+  for I := 0 to B.ThinkSegCount - 1 do
+    B.ThinkSegs[I] := '';
+  B.ThinkSegCount := 0;
+  B.ThinkTotal := 0;
+  B.ThinkAcc := '';
+end;
+
+function PeekTextAcc(const B: TAssistantBuild): string;
+begin
+  Result := JoinSegs(B.TextSegs, B.TextSegCount, B.TextTotal, B.TextAcc);
+end;
+
+function PeekThinkAcc(const B: TAssistantBuild): string;
+begin
+  Result := JoinSegs(B.ThinkSegs, B.ThinkSegCount, B.ThinkTotal, B.ThinkAcc);
+end;
+
+procedure AppendToolPart(var B: TAssistantBuild; const P: TPart);
+begin
+  EnsurePartCap(B, B.ToolPartCount + 1);
+  B.ToolParts[B.ToolPartCount] := P;
+  Inc(B.ToolPartCount);
+end;
+
 function InitAssistantBuild: TAssistantBuild;
 begin
   Result.TextAcc := '';
   Result.ThinkAcc := '';
+  SetLength(Result.TextSegs, 0);
+  Result.TextSegCount := 0;
+  Result.TextTotal := 0;
+  SetLength(Result.ThinkSegs, 0);
+  Result.ThinkSegCount := 0;
+  Result.ThinkTotal := 0;
   SetLength(Result.ToolParts, 0);
+  Result.ToolPartCount := 0;
   Result.OpenTool.Id := '';
   Result.OpenTool.Name := '';
   Result.OpenTool.Input := '';
   Result.OpenTool.Status := tsPending;
   Result.HasOpenTool := False;
   SetLength(Result.OpenTools, 0);
+  Result.OpenToolCount := 0;
   Result.FinishReason := frUnknown;
   Result.Usage := EmptyUsage;
   Result.HasUsage := False;
@@ -1326,12 +1489,12 @@ begin
   Result := -1;
   if AId <> '' then
   begin
-    for I := 0 to High(B.OpenTools) do
+    for I := 0 to B.OpenToolCount - 1 do
       if B.OpenTools[I].Id = AId then
         Exit(I);
   end;
   { 无 id 时：仅当恰好一个 open 可消歧 }
-  if (AId = '') and (Length(B.OpenTools) = 1) then
+  if (AId = '') and (B.OpenToolCount = 1) then
     Result := 0;
 end;
 
@@ -1339,7 +1502,7 @@ procedure SyncOpenToolMirror(var B: TAssistantBuild);
 var
   N: Integer;
 begin
-  N := Length(B.OpenTools);
+  N := B.OpenToolCount;
   B.HasOpenTool := N > 0;
   if N > 0 then
     B.OpenTool := B.OpenTools[N - 1]
@@ -1356,32 +1519,29 @@ procedure RemoveOpenToolAt(var B: TAssistantBuild; AIndex: Integer);
 var
   I, N: Integer;
 begin
-  N := Length(B.OpenTools);
+  N := B.OpenToolCount;
   if (AIndex < 0) or (AIndex >= N) then
     Exit;
   for I := AIndex to N - 2 do
     B.OpenTools[I] := B.OpenTools[I + 1];
-  SetLength(B.OpenTools, N - 1);
+  Dec(B.OpenToolCount);
+  ClearToolCall(B.OpenTools[B.OpenToolCount]);
   SyncOpenToolMirror(B);
 end;
 
 procedure FlushAccums(var B: TAssistantBuild);
 var
-  N: Integer;
+  S: string;
 begin
-  if B.ThinkAcc <> '' then
+  if HasThinkSegs(B) then
   begin
-    N := Length(B.ToolParts);
-    SetLength(B.ToolParts, N + 1);
-    B.ToolParts[N] := MakeThinkingPart(B.ThinkAcc);
-    B.ThinkAcc := '';
+    S := TakeThinkAcc(B);
+    AppendToolPart(B, MakeThinkingPart(S));
   end;
-  if B.TextAcc <> '' then
+  if HasTextSegs(B) then
   begin
-    N := Length(B.ToolParts);
-    SetLength(B.ToolParts, N + 1);
-    B.ToolParts[N] := MakeTextPart(B.TextAcc);
-    B.TextAcc := '';
+    S := TakeTextAcc(B);
+    AppendToolPart(B, MakeTextPart(S));
   end;
 end;
 
@@ -1404,15 +1564,15 @@ begin
       begin
         { K73：kind 切换即冲刷——think/text 交错流产独立 part 序列
           （此前累积到收尾一次性出列，交错结构被压扁） }
-        if B.ThinkAcc <> '' then
+        if HasThinkSegs(B) then
           FlushAccums(B);
-        B.TextAcc := B.TextAcc + D.Text;
+        AppendTextSeg(B, D.Text);
       end;
     sdkThinkingDelta:
       begin
-        if B.TextAcc <> '' then
+        if HasTextSegs(B) then
           FlushAccums(B);
-        B.ThinkAcc := B.ThinkAcc + D.Text;
+        AppendThinkSeg(B, D.Text);
       end;
     sdkToolUseStart:
       begin
@@ -1425,16 +1585,17 @@ begin
         { P9: 空 id start 同判——FindOpenToolIndex 无 id 时仅在恰好一个 open
           时返回 0（无法消歧），须显式扫描空 id 重复（混合 [t1]+空 id 合法） }
         if D.ToolId = '' then
-          for I := 0 to High(B.OpenTools) do
+          for I := 0 to B.OpenToolCount - 1 do
             if B.OpenTools[I].Id = '' then
             begin
               Err := 'ApplyStreamDelta: duplicate tool_use_start id';
               Exit(False);
             end;
-        if Length(B.OpenTools) = 0 then
+        if B.OpenToolCount = 0 then
           FlushAccums(B); { 首个 tool 前冲刷 text/thinking }
-        N := Length(B.OpenTools);
-        SetLength(B.OpenTools, N + 1);
+        EnsureOpenCap(B, B.OpenToolCount + 1);
+        N := B.OpenToolCount;
+        Inc(B.OpenToolCount);
         B.OpenTools[N].Id := D.ToolId;
         B.OpenTools[N].Name := D.ToolName;
         B.OpenTools[N].Input := JSON_EMPTY_OBJECT;
@@ -1479,9 +1640,7 @@ begin
         Call.Status := tsPending;
         if not ValidateToolCall(Call, Err) then
           Exit(False);
-        N := Length(B.ToolParts);
-        SetLength(B.ToolParts, N + 1);
-        B.ToolParts[N] := MakeToolUsePart(Call);
+        AppendToolPart(B, MakeToolUsePart(Call));
         if Oi >= 0 then
           RemoveOpenToolAt(B, Oi)
         else
@@ -1492,7 +1651,7 @@ begin
       end;
     sdkMessageEnd:
       begin
-        if Length(B.OpenTools) > 0 then
+        if B.OpenToolCount > 0 then
         begin
           Err := 'ApplyStreamDelta: message_end with open tool_use';
           Exit(False);
@@ -1555,22 +1714,22 @@ begin
     Exit(False);
   end;
 
-  { ToolParts already holds stream-ordered parts (text/thinking/tool) }
-  SetLength(Parts, Length(B.ToolParts));
-  for I := 0 to High(B.ToolParts) do
+  { ToolParts 有效前缀为流式顺序（容量 Length >= 计数 ToolPartCount） }
+  SetLength(Parts, B.ToolPartCount);
+  for I := 0 to B.ToolPartCount - 1 do
     Parts[I] := B.ToolParts[I];
   { residual accums should be empty after message_end FlushAccums }
-  if B.ThinkAcc <> '' then
+  if HasThinkSegs(B) then
   begin
     N := Length(Parts);
     SetLength(Parts, N + 1);
-    Parts[N] := MakeThinkingPart(B.ThinkAcc);
+    Parts[N] := MakeThinkingPart(PeekThinkAcc(B));
   end;
-  if B.TextAcc <> '' then
+  if HasTextSegs(B) then
   begin
     N := Length(Parts);
     SetLength(Parts, N + 1);
-    Parts[N] := MakeTextPart(B.TextAcc);
+    Parts[N] := MakeTextPart(PeekTextAcc(B));
   end;
 
   M := MakeMessage(AId, mrAssistant, Parts);
@@ -1584,7 +1743,7 @@ begin
   begin
     M.Budget.TokensUsed := B.Usage.InputTokens + B.Usage.OutputTokens;
     M.Budget.TokensLimit := 0;
-    M.Budget.ToolsUsed := Length(B.ToolParts);
+    M.Budget.ToolsUsed := B.ToolPartCount;
     M.Budget.ToolsLimit := 0;
   end;
   if not ValidateMessage(M, Err) then
@@ -1940,29 +2099,55 @@ begin
 end;
 
 function ParseBudget(const V: TJsonValue; out Bud: TBudget): Boolean;
+var
+  F: TJsonValue;
 begin
   Bud := EmptyBudget;
   if not V.IsObject then
     Exit(True);
-  Bud.TokensUsed := V.ObjectGet('tokens_used').AsInt;
-  Bud.TokensLimit := V.ObjectGet('tokens_limit').AsInt;
-  Bud.ToolsUsed := V.ObjectGet('tools_used').AsInt;
-  Bud.ToolsLimit := V.ObjectGet('tools_limit').AsInt;
+  F := V.ObjectGet('tokens_used');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    Bud.TokensUsed := F.AsInt;
+  F := V.ObjectGet('tokens_limit');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    Bud.TokensLimit := F.AsInt;
+  F := V.ObjectGet('tools_used');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    Bud.ToolsUsed := F.AsInt;
+  F := V.ObjectGet('tools_limit');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    Bud.ToolsLimit := F.AsInt;
   Result := True;
 end;
 
 function ParseUsage(const V: TJsonValue; out U: TTokenUsage): Boolean;
+var
+  F: TJsonValue;
 begin
   U := EmptyUsage;
   if not V.IsObject then
     Exit(True);
-  U.InputTokens := V.ObjectGet('input_tokens').AsInt;
-  U.OutputTokens := V.ObjectGet('output_tokens').AsInt;
-  U.TotalTokens := V.ObjectGet('total_tokens').AsInt;
-  U.NonCachedInputTokens := V.ObjectGet('non_cached_input_tokens').AsInt;
-  U.CacheReadInputTokens := V.ObjectGet('cache_read_input_tokens').AsInt;
-  U.CacheWriteInputTokens := V.ObjectGet('cache_write_input_tokens').AsInt;
-  U.ReasoningTokens := V.ObjectGet('reasoning_tokens').AsInt;
+  F := V.ObjectGet('input_tokens');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    U.InputTokens := F.AsInt;
+  F := V.ObjectGet('output_tokens');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    U.OutputTokens := F.AsInt;
+  F := V.ObjectGet('total_tokens');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    U.TotalTokens := F.AsInt;
+  F := V.ObjectGet('non_cached_input_tokens');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    U.NonCachedInputTokens := F.AsInt;
+  F := V.ObjectGet('cache_read_input_tokens');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    U.CacheReadInputTokens := F.AsInt;
+  F := V.ObjectGet('cache_write_input_tokens');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    U.CacheWriteInputTokens := F.AsInt;
+  F := V.ObjectGet('reasoning_tokens');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    U.ReasoningTokens := F.AsInt;
   Result := True;
 end;
 
