@@ -573,6 +573,14 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['--format', 'json', 'doctor'])), 'doctor json flag any position -> 0');
 end;
 
+{ B25: doctor 二进制检查 CWD 无关——运行中路径恒存在，缺失路径恒不在 }
+procedure TestCliDoctorBinaryPresent;
+begin
+  CheckTrue(DoctorBinaryPresent(ParamStr(0)), 'running binary present');
+  CheckTrue(not DoctorBinaryPresent('/definitely/missing/code888-no-such-binary'),
+    'missing path absent');
+end;
+
 procedure TestCliM11Completion;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['completion', 'bash'])), 'completion bash -> 0');
@@ -7496,6 +7504,7 @@ begin
   T.Test('runtime permission profile from config (M13/D-Deep7)', @TestPermissionProfileFromConfig);
   T.Test('cli restore session workspace (M7xD19 knife-1)', @TestRestoreSessionWorkspace);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
+  T.Test('cli doctor binary present (B25)', @TestCliDoctorBinaryPresent);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);

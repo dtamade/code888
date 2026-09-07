@@ -83,6 +83,8 @@ function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 { D19: session list 纯格式化——JSON 裸数组（逐条复用 session.MetaToJSON，
   零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 {"items":[...]}）}
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
+{ M11 doctor: 运行中二进制存在性判定（CWD 无关；对照 codex 安装检查，拒 opencode 无 doctor 面） }
+function DoctorBinaryPresent(const AExePath: string): Boolean;
 { M12 S2: server lsp --stdio;AToolsEnabled = --tools(开 server 工具面 S5) }
 function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
@@ -383,6 +385,11 @@ begin
     Result := Result + MetaToJSON(AList[I]);
   end;
   Result := Result + ']';
+end;
+
+function DoctorBinaryPresent(const AExePath: string): Boolean;
+begin
+  Result := FileExists(AExePath);
 end;
 
 { M7×D19 恢复语义闭环（刀 1+2+3）：恢复报告——成功打印 attached/bound 行（附绑定失效
@@ -1353,14 +1360,14 @@ begin
         DCount := 0;
         SetLength(Diag, 6);
 
-        { 1. 构建产物（严重：缺失 → 退出 4） }
+        { 1. 运行中二进制存在性（CWD 无关；相对路径假阴性修） }
         DIdx := DCount;
         Inc(DCount);
         Diag[DIdx].Name := 'build binary';
-        Diag[DIdx].Ok := FileExists('build/bin/code888');
+        Diag[DIdx].Ok := DoctorBinaryPresent(ParamStr(0));
         Diag[DIdx].Severe := True;
         if not Diag[DIdx].Ok then
-          Diag[DIdx].Detail := 'build/bin/code888 not found (run make)';
+          Diag[DIdx].Detail := 'running binary not found: ' + ParamStr(0);
 
         { 2. core 路径（构建期信息；运行时不强制） }
         DIdx := DCount;
