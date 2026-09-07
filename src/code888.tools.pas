@@ -66,6 +66,7 @@ function TruncationMarker(const AOmitted: Integer): string;
 procedure EmitToolProgress(const ACtx: TToolContext; AKind: TToolProgressKind; const AToolName, AMsg: string; APercent: Integer = -1);
 procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 function TokenizeCommandLine(const S: string): TStringArray;
+function ResolveExecTimeoutMs(AConfiguredMs: Int64): Int64;
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
 
 const
@@ -216,6 +217,11 @@ end;
 function TokenizeCommandLine(const S: string): TStringArray;
 begin
   Result := code888.tools.exec.TokenizeCommandLine(S);
+end;
+
+function ResolveExecTimeoutMs(AConfiguredMs: Int64): Int64;
+begin
+  Result := code888.tools.exec.ResolveExecTimeoutMs(AConfiguredMs);
 end;
 
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;

@@ -15,6 +15,7 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.test,
   nextpas.core.time.cpu,
+  code888.version,
   code888.protocol,
   code888.tools,
   code888.workspace.git;
@@ -1477,6 +1478,58 @@ begin
   CheckTrue(Pos('timed out', R.Error) > 0, 'error mentions timed out');
 end;
 
+{ B17：超时归一纯函数——<=0 落默认，超帽钳帽，其余直通 }
+procedure TestExecTimeoutResolve;
+begin
+  CheckEqual(CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS, ResolveExecTimeoutMs(0),
+    'zero resolves to default');
+  CheckEqual(CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS, ResolveExecTimeoutMs(-5),
+    'negative resolves to default');
+  CheckEqual(Int64(5000), ResolveExecTimeoutMs(5000), 'explicit passes through');
+  CheckEqual(CODE888_TOOL_EXEC_MAX_TIMEOUT_MS, ResolveExecTimeoutMs(99999999),
+    'over cap clamps to max');
+end;
+
+{ B17：默认路有界可用——ExecTimeoutMs=0 走默认超时，快命令成功 }
+procedure TestExecDefaultTimeoutBounded;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  R: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.ExecTimeoutMs := 0;
+  Val := ParseInputValue('{"command":"echo default-bounded"}', Doc);
+  CheckTrue(ToolExec(Ctx, Val, R), 'default timeout path runs');
+  CheckTrue(R.Ok, 'result ok');
+  CheckTrue(Pos('default-bounded', R.Text) > 0, 'stdout captured');
+end;
+
+procedure RaisingStreamHandler(const AItem: TToolStreamItem);
+begin
+  raise Exception.Create('stream boom');
+end;
+
+{ B17：流回调抛错被收拢——落 tool_result，不逃逸杀 turn }
+procedure TestExecStreamRaiseContained;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  R: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.OnStream := @RaisingStreamHandler;
+  Val := ParseInputValue('{"command":"echo hi"}', Doc);
+  CheckFalse(ToolExec(Ctx, Val, R), 'raising stream fails the call');
+  CheckFalse(R.Ok, 'result not ok');
+  CheckTrue(Pos('exec failed', R.Error) > 0, 'error names exec failed');
+  CheckTrue(Pos('stream boom', R.Error) > 0, 'cause surfaced');
+end;
+
 procedure TestTruncateShortText;
 var
   R: TToolResult;
@@ -1993,6 +2046,9 @@ begin
 
   { S12: per-tool Exec 超时 }
   T.Test('exec timeout kills long run', @TestExecTimeoutKills);
+  T.Test('exec timeout resolve (B17)', @TestExecTimeoutResolve);
+  T.Test('exec default timeout bounded (B17)', @TestExecDefaultTimeoutBounded);
+  T.Test('exec stream raise contained (B17)', @TestExecStreamRaiseContained);
 
   { D29: Exec OS 沙箱（bwrap 不可用环境 skip） }
   T.Test('exec sandboxed runs', @TestExecSandboxedRun);

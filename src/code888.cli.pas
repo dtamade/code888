@@ -169,10 +169,10 @@ begin
     end
     else if Keys[I] = 'tools.exec_timeout_ms' then
     begin
-      { S12: Exec 单次执行超时（毫秒；0=core 默认） }
+      { S12: Exec 单次执行超时（毫秒；0=内建默认 2min，见 CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS） }
       R := SchemaRule(Keys[I], cvInt);
       R.Min := 0;
-      R.Max := 3600000;
+      R.Max := CODE888_TOOL_EXEC_MAX_TIMEOUT_MS;
     end
     else if (Keys[I] = 'tools.exec_allowlist') or
             (Keys[I] = 'tools.net_allowed_domains') or

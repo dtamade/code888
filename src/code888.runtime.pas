@@ -100,7 +100,7 @@ type
     { D-Deep8（刀 43）: -C 目标仓库配置状态 memo 缓存（词法 CTarget → 状态；
       上限 kGitCfgCacheCap，满则淘汰最旧——按命令填充决策上下文前查/补） }
     FGitCfgCache: TGitTargetStatusArray;
-    { S12: Exec 工具单次超时（ms；0=core 默认；ApplyConfig 读 tools.exec_timeout_ms） }
+    { S12: Exec 工具单次超时（ms；0=内建默认 2min；ApplyConfig 读 tools.exec_timeout_ms） }
     FExecTimeoutMs: Int64;
     { D29: Exec 沙箱档位 + 可写挂载（ApplyConfig 读 tools.sandbox / tools.sandbox_writable；
       档位 bwrap 时注入 FToolCtx.Sandbox；不可用由 cli 层 fail-closed 前置拦截） }
@@ -1672,7 +1672,7 @@ begin
       FHookRegistry.SetTrustedSources(ACfg.GetStrArray('hooks.trusted_sources'));
     end;
 
-  { S12: tools.exec_timeout_ms → Exec 工具超时（0/未配置=core 默认） }
+  { S12: tools.exec_timeout_ms → Exec 工具超时（0/未配置=内建默认 2min） }
   FExecTimeoutMs := ACfg.GetInt('tools.exec_timeout_ms', 0);
 
   { D29: tools.sandbox → Exec 沙箱档位（none 缺省；bwrap 档位由 cli 层
@@ -1698,7 +1698,7 @@ end;
 
 procedure TRuntime.InjectToolContextPerTool;
 begin
-  { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=core 默认） }
+  { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=内建默认 2min） }
   FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
 
   { D29: tools.sandbox → 沙箱规格注入（bwrap 档位）；缺省 none → 零规格

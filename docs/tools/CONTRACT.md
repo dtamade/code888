@@ -250,8 +250,9 @@ Runtime 编排（`code888.runtime`）：
 
 ### 10.2 per-tool 参数化（S12，2026-08-15 落地）
 
-- `TToolContext.ExecTimeoutMs`：Exec 单次执行超时（毫秒；0=core 默认）→ `ToolExec` 用 `RunInTimeout`
+- `TToolContext.ExecTimeoutMs`：Exec 单次执行超时（毫秒；<=0=内建默认 `CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS`=120000·2min，旧“0=core 默认”无实现——core `RunIn` 本无超时；B17 归一后恒走 `RunInTimeout`，无无界执行）→ `ToolExec` 用 `RunInTimeout`；超帽（`CODE888_TOOL_EXEC_MAX_TIMEOUT_MS`=3600000，与 cli schema 上限同源）钳回帽内。取值锚：codex 10s 默认过期偏短（构建/测试跑不够）不取，opencode 2min 可配默认主锚；显式配置仍优先。三仓：codex `DEFAULT_EXEC_COMMAND_TIMEOUT_MS` / opencode `bashDefaultTimeoutMs ?? 2min` / grok 全门分级超时——三家皆恒有界，无无限执行。
 - config 键（cli schema 校验）：`tools.exec_timeout_ms`（0..3600000）、`tools.exec_allowlist`（Exec 命令主名）、`tools.net_allowed_domains`（Net 域名）
+- 异常收拢（B17）：`ToolExec` 除 `EProcessError` 具名分支外加 `TObject` 兜底（B10 先例，`CurrentExceptionMessage` 取因）——spawn 块与 `OnStream` 投递皆在保护内；异类异常落 `tool_result`（`exec failed: foreign: …`）而非杀 turn（daemon 池 worker 无 except、`TurnTaskProc` 仅 finally，逃逸=丢 worker + 客户端悬挂）
 - 接线：`runtime.ApplyConfig` 读 `tools.exec_timeout_ms` → 每轮工具调用注入 `FToolCtx.ExecTimeoutMs`；cli `analyze --tools` 组装点把两个白名单键读入 `PermissionContext.ExecAllowlist/NetAllowlist`（空=全 deny 不变）
 - 白名单**不**进工具层（工具无此语境；对照 code888 工具/权限分离，见 permission CONTRACT）
 
