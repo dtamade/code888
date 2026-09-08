@@ -513,6 +513,12 @@ type
     procedure BeginPickerMove;
     procedure EndPickerMove;
     procedure SubmitPickerMove;
+    { picker 子模态参数化单源（rename/move 共用：守卫/映射/预填/提交前检） }
+    procedure EnterPickerSubmodal(AMove: Boolean);
+    procedure ExitPickerSubmodal(AMove: Boolean);
+    function PreparePickerSubmit(AMove: Boolean; out ATarget: Integer;
+      out ACur, ANew: string): Boolean;
+    function PickerEditTextCommon: string;
     { S33 自动补全数据注入（loop 经桥；只读镜像） }
     procedure SetCompletionDirs(const ABase: string; const ADirs: TDirEntryArray);
     procedure SetCompletionSessions(const ASessions: TSessionMetaArray);
@@ -615,6 +621,62 @@ begin
   if Rem < 0 then
     Rem := 0;
   Result := Integer(Rem div 1000);
+end;
+
+{ 浮层盒几何单源（RenderConfirmBox/RenderModal/RenderRecentPicker/
+  RenderCompletion 共用）：宽钳制 Min(ScrollW,AMaxW[,AMinW]) + X 居中；
+  CenterBox = Y 居中，BottomBox = Y 底锚 Bottom-H-1；均钳制不越上缘 }
+procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
+  out ABoxW, AX: Integer);
+begin
+  ABoxW := ALayout.Scrollback.Width;
+  if ABoxW > AMaxW then
+    ABoxW := AMaxW;
+  if ABoxW < AMinW then
+    ABoxW := AMinW;
+  AX := ALayout.Scrollback.X + (ALayout.Scrollback.Width - ABoxW) div 2;
+  if AX < ALayout.Scrollback.X then
+    AX := ALayout.Scrollback.X;
+end;
+
+function CenterBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
+  AMinW: Integer = 0): TRect;
+var
+  LBoxW, LX, LY: Integer;
+begin
+  BoxWidthX(ALayout, AMaxW, AMinW, LBoxW, LX);
+  LY := ALayout.Scrollback.Y +
+    (ALayout.Scrollback.Height - ABoxH) div 2;
+  if LY < ALayout.Scrollback.Y then
+    LY := ALayout.Scrollback.Y;
+  Result := TRect.Make(LX, LY, LBoxW, ABoxH);
+end;
+
+function BottomBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
+  AMinW: Integer = 0): TRect;
+var
+  LBoxW, LX, LY: Integer;
+begin
+  BoxWidthX(ALayout, AMaxW, AMinW, LBoxW, LX);
+  LY := ALayout.Scrollback.Bottom - ABoxH - 1;
+  if LY < ALayout.Scrollback.Y then
+    LY := ALayout.Scrollback.Y;
+  Result := TRect.Make(LX, LY, LBoxW, ABoxH);
+end;
+
+{ 显示宽截断单源（复用 core TruncateToWidth；一次测量一次拷贝） }
+function ClipToWidth(const S: string; AWidth: Integer): string;
+begin
+  if (S = '') or (AWidth <= 0) then
+  begin
+    if AWidth <= 0 then
+      Exit('');
+    Exit(S);
+  end;
+  if Integer(StringDisplayWidth(S)) > AWidth then
+    Result := TruncateToWidth(S, AWidth)
+  else
+    Result := S;
 end;
 
 constructor TuiSession.Create(const ATheme: TTuiTheme);
@@ -1706,13 +1768,17 @@ var
   LTotal, LSelRow: Integer;
   LIdx, LXMeta: Integer;
   LTitle, LLeft, LMeta: string;
+  LBox: TRect;
+  LMetaW, LBudget: Integer;
 begin
   if not FState.Recent.Open then
     Exit;
   PickerDisplayModel(LTotal, LSelRow);
-  LBoxW := ALayout.Scrollback.Width;
-  if LBoxW > 64 then
-    LBoxW := 64;
+  LBoxH := 1 + kVisRows;
+  LBox := BottomBox(ALayout, 64, LBoxH);
+  LBoxW := LBox.Width;
+  LX := LBox.X;
+  LY := LBox.Y;
   LTop := FRecentScrollTop;
   if LTop > LTotal - kVisRows then
     LTop := LTotal - kVisRows;
@@ -1720,11 +1786,6 @@ begin
     LTop := 0;
   FRecentScrollTop := LTop;
   LBottom := LTop + kVisRows - 1;
-  LBoxH := 1 + kVisRows;
-  LX := ALayout.Scrollback.X +
-    (ALayout.Scrollback.Width - LBoxW) div 2;  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
-  if LY < ALayout.Scrollback.Y then
-    LY := ALayout.Scrollback.Y;
   { 标题行态：重命名输入 / 迁移输入 / 武装确认 / 失败瞬态 / 常规（过滤 +
     计数 i/n）——锚 opencode 两段式删除「press again to confirm」+
     DialogSessionRename + dialog-move-session；失败瞬态并显输入行尾
@@ -1765,8 +1826,7 @@ begin
       IntToStr(System.Length(FRecentFiltered)) + ' '
   else
     LTitle := ' sessions [filter=' + FState.Recent.Filter + '] no match ';
-  if System.Length(LTitle) > LBoxW - 2 then
-    LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+  LTitle := ClipToWidth(LTitle, LBoxW - 2);
   LRow := LY;
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
   Inc(LRow);
@@ -1804,15 +1864,14 @@ begin
         LMeta := LMeta + System.Copy(FRecentMetas[LIdx].UpdatedAt, 12, 5)
       else
         LMeta := LMeta + System.Copy(FRecentMetas[LIdx].UpdatedAt, 6, 5);
-      LXMeta := LX + 2 + (LBoxW - 4) -
-        Integer(StringDisplayWidth(LMeta));
       LLeft := FRecentMetas[LIdx].Title;
       if LLeft = '' then
         LLeft := FRecentMetas[LIdx].Id;
-      while (LLeft <> '') and
-        (Integer(StringDisplayWidth(LLeft)) >
-         LBoxW - 4 - Integer(StringDisplayWidth(LMeta)) - 1) do
-        LLeft := System.Copy(LLeft, 1, System.Length(LLeft) - 1);
+      { 单次显示宽截断：Meta 宽缓存一次，零重复测量，复用单源 ClipToWidth }
+      LMetaW := Integer(StringDisplayWidth(LMeta));
+      LXMeta := LX + 2 + (LBoxW - 4) - LMetaW;
+      LBudget := LBoxW - 4 - LMetaW - 1;
+      LLeft := ClipToWidth(LLeft, LBudget);
       if LI = FState.Recent.Sel then
       begin
         ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleFocus(FTheme));
@@ -1841,21 +1900,18 @@ var
   LBoxW, LBoxH, LX, LY: Integer;
   LRow, LI, LN: Integer;
   LText: string;
+  LBox: TRect;
 begin
   if not FCompletionOpen then
     Exit;
   LN := System.Length(FCompletionEntries);
-  LBoxW := ALayout.Scrollback.Width;
-  if LBoxW > 64 then
-    LBoxW := 64;
   LBoxH := 3 + LN;
   if LBoxH > kMaxRows then
     LBoxH := kMaxRows;
-  LX := ALayout.Scrollback.X +
-    (ALayout.Scrollback.Width - LBoxW) div 2;
-  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
-  if LY < ALayout.Scrollback.Y then
-    LY := ALayout.Scrollback.Y;
+  LBox := BottomBox(ALayout, 64, LBoxH);
+  LBoxW := LBox.Width;
+  LX := LBox.X;
+  LY := LBox.Y;
   LRow := LY;
   ABuf.SetString(LX + 1, LRow, ' completion ', ThemeStyleFocus(FTheme));
   Inc(LRow);
@@ -1866,8 +1922,7 @@ begin
     LText := FCompletionEntries[LI].Text;
     if FCompletionEntries[LI].Detail <> '' then
       LText := LText + '  ' + FCompletionEntries[LI].Detail;
-    if System.Length(LText) > LBoxW - 4 then
-      LText := System.Copy(LText, 1, LBoxW - 4);
+    LText := ClipToWidth(LText, LBoxW - 4);
     if LI = FCompletionSel then
       ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(FTheme))
     else
@@ -2067,28 +2122,120 @@ begin
   PickerEnsureVisible;
 end;
 
-{ K84：进入重命名子模态——编辑器预填选中项当前题（opencode DialogPrompt
-  value=session()?.title 锚）；无回调能力或无效选中忽略 }
-procedure TuiSession.BeginPickerRename;
+{ picker 子模态参数化单源（rename/move 守卫/映射/预填/提交前检共用） }
+procedure TuiSession.EnterPickerSubmodal(AMove: Boolean);
+var
+  LTarget: Integer;
+  LSeed: string;
 begin
   if (FState.Recent.Sel < 0) or
     (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
     Exit;
-  if FOnPickerRename = nil then
+  if AMove then
+  begin
+    if FOnPickerMove = nil then
+      Exit;
+  end
+  else if FOnPickerRename = nil then
     Exit;
-  FRenameTarget := FRecentFiltered[FState.Recent.Sel];
-  FRenameMode := True;
-  FRenameFailHint := False;
-  FRenameEditor.ReplaceContent(
-    FRecentMetas[FRenameTarget].Title,
-    System.Length(FRecentMetas[FRenameTarget].Title));
+  LTarget := FRecentFiltered[FState.Recent.Sel];
+  if AMove then
+  begin
+    FMoveTarget := LTarget;
+    FMoveMode := True;
+    FMoveFailHint := False;
+    FMoveWithChanges := False;
+    LSeed := FRecentMetas[LTarget].Root;
+  end
+  else
+  begin
+    FRenameTarget := LTarget;
+    FRenameMode := True;
+    FRenameFailHint := False;
+    LSeed := FRecentMetas[LTarget].Title;
+  end;
+  FRenameEditor.ReplaceContent(LSeed, System.Length(LSeed));
+end;
+
+procedure TuiSession.ExitPickerSubmodal(AMove: Boolean);
+begin
+  if AMove then
+  begin
+    FMoveMode := False;
+    FMoveTarget := -1;
+    FMoveFailHint := False;
+  end
+  else
+  begin
+    FRenameMode := False;
+    FRenameTarget := -1;
+    FRenameFailHint := False;
+  end;
+end;
+
+function TuiSession.PickerEditTextCommon: string;
+begin
+  Result := string(FRenameEditor.Content);
+end;
+
+{ 提交前检单源：越界守卫/空值温和拒/同值幂等退出；True=可调回调 }
+function TuiSession.PreparePickerSubmit(AMove: Boolean; out ATarget: Integer;
+  out ACur, ANew: string): Boolean;
+begin
+  Result := False;
+  ATarget := -1;
+  ACur := '';
+  ANew := '';
+  if AMove then
+  begin
+    if (not FMoveMode) or (FMoveTarget < 0) or
+      (FMoveTarget >= System.Length(FRecentMetas)) then
+      Exit;
+    ATarget := FMoveTarget;
+    ACur := FRecentMetas[ATarget].Root;
+  end
+  else
+  begin
+    if (not FRenameMode) or (FRenameTarget < 0) or
+      (FRenameTarget >= System.Length(FRecentMetas)) then
+      Exit;
+    ATarget := FRenameTarget;
+    ACur := FRecentMetas[ATarget].Title;
+  end;
+  ANew := string(FRenameEditor.Content);
+  if AMove then
+  begin
+    if ANew = ACur then
+    begin
+      ExitPickerSubmodal(True);
+      Exit;
+    end;
+    if ANew = '' then
+      Exit;
+  end
+  else
+  begin
+    if ANew = '' then
+      Exit;
+    if ANew = ACur then
+    begin
+      ExitPickerSubmodal(False);
+      Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+{ K84：进入重命名子模态——编辑器预填选中项当前题（opencode DialogPrompt
+  value=session()?.title 锚）；无回调能力或无效选中忽略 }
+procedure TuiSession.BeginPickerRename;
+begin
+  EnterPickerSubmodal(False);
 end;
 
 procedure TuiSession.EndPickerRename;
 begin
-  FRenameMode := False;
-  FRenameTarget := -1;
-  FRenameFailHint := False;
+  ExitPickerSubmodal(False);
 end;
 
 { K84：提交——空题温和拒（保持输入态不闪退）；回调 True 更新列表镜像
@@ -2096,26 +2243,17 @@ end;
 procedure TuiSession.SubmitPickerRename;
 var
   LNew, LCur: string;
+  LTarget: Integer;
 begin
-  if (not FRenameMode) or (FRenameTarget < 0) or
-    (FRenameTarget >= System.Length(FRecentMetas)) then
+  if not PreparePickerSubmit(False, LTarget, LCur, LNew) then
     Exit;
-  LCur := FRecentMetas[FRenameTarget].Title;
-  LNew := FRenameEditor.Content;
-  if LNew = '' then
-    Exit;   { 空题不提交（预填保证非空起点，清空=用户误操作） }
-  if LNew = LCur then
-  begin
-    EndPickerRename;   { 同名幂等：直接退出零打扰 }
-    Exit;
-  end;
-  if not FOnPickerRename(FRecentMetas[FRenameTarget].Id, LNew) then
+  if not FOnPickerRename(FRecentMetas[LTarget].Id, LNew) then
   begin
     FRenameFailHint := True;
     Exit;
   end;
-  FRecentMetas[FRenameTarget].Title := LNew;
-  EndPickerRename;
+  FRecentMetas[LTarget].Title := LNew;
+  ExitPickerSubmodal(False);
   RebuildPickerFilter;
   PickerEnsureVisible;
 end;
@@ -2124,25 +2262,12 @@ end;
   opencode dialog-move-session 预填语义对应）；无能力或无效选中忽略 }
 procedure TuiSession.BeginPickerMove;
 begin
-  if (FState.Recent.Sel < 0) or
-    (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
-    Exit;
-  if FOnPickerMove = nil then
-    Exit;
-  FMoveTarget := FRecentFiltered[FState.Recent.Sel];
-  FMoveMode := True;
-  FMoveFailHint := False;
-  FMoveWithChanges := False;   { K99：默认关（现状行为零回归） }
-  FRenameEditor.ReplaceContent(
-    FRecentMetas[FMoveTarget].Root,
-    System.Length(FRecentMetas[FMoveTarget].Root));
+  EnterPickerSubmodal(True);
 end;
 
 procedure TuiSession.EndPickerMove;
 begin
-  FMoveMode := False;
-  FMoveTarget := -1;
-  FMoveFailHint := False;
+  ExitPickerSubmodal(True);
 end;
 
 { K93：提交——dst 与当前 Root 相同 → 幂等温和退出零回调（域层同键幂等
@@ -2152,22 +2277,12 @@ procedure TuiSession.SubmitPickerMove;
 var
   LDst, LCur: string;
   LOutc: TSessionMoveOutcome;
-  LI: Integer;
+  LI, LTarget: Integer;
 begin
-  if (not FMoveMode) or (FMoveTarget < 0) or
-    (FMoveTarget >= System.Length(FRecentMetas)) then
+  if not PreparePickerSubmit(True, LTarget, LCur, LDst) then
     Exit;
-  LCur := FRecentMetas[FMoveTarget].Root;
-  LDst := string(FRenameEditor.Content);
-  if LDst = LCur then
-  begin
-    EndPickerMove;   { 同根幂等：直接退出零打扰 }
-    Exit;
-  end;
-  if LDst = '' then
-    Exit;   { 空目标不提交（预填保证非空起点，清空=用户误操作） }
-  LOutc := FOnPickerMove(FRecentMetas[FMoveTarget].Id,
-    FRecentMetas[FMoveTarget].WorkspaceKey, LDst, FMoveWithChanges);
+  LOutc := FOnPickerMove(FRecentMetas[LTarget].Id,
+    FRecentMetas[LTarget].WorkspaceKey, LDst, FMoveWithChanges);
   case LOutc of
     smoFailed:
       begin
@@ -2179,22 +2294,22 @@ begin
   end;
   { 成功（含部分成功）：条目已迁出本桶——从镜像移除并重过滤（选择越界回落由
     RebuildPickerFilter 收敛） }
-  for LI := FMoveTarget to System.Length(FRecentMetas) - 2 do
+  for LI := LTarget to System.Length(FRecentMetas) - 2 do
     FRecentMetas[LI] := FRecentMetas[LI + 1];
   System.SetLength(FRecentMetas, System.Length(FRecentMetas) - 1);
-  EndPickerMove;
+  ExitPickerSubmodal(True);
   RebuildPickerFilter;
   PickerEnsureVisible;
 end;
 
 function TuiSession.PickerRenameText: string;
 begin
-  Result := string(FRenameEditor.Content);
+  Result := PickerEditTextCommon;
 end;
 
 function TuiSession.PickerMoveText: string;
 begin
-  Result := string(FRenameEditor.Content);
+  Result := PickerEditTextCommon;
 end;
 
 { S33：重建候选（无效果；供 SetCompletionDirs/Sessions 注入后重算） }
@@ -4289,31 +4404,22 @@ const
 var
   LBoxW, LBoxH, LX, LY, LRow: Integer;
   LTitle, LReason, LTool: string;
+  LBox: TRect;
 begin
   if not FConfirmOpen then
     Exit;
-  LBoxW := ALayout.Scrollback.Width;
-  if LBoxW > kMaxW then
-    LBoxW := kMaxW;
-  if LBoxW < 20 then
-    LBoxW := 20;
-  LX := ALayout.Scrollback.X + (ALayout.Scrollback.Width - LBoxW) div 2;
-  if LX < ALayout.Scrollback.X then
-    LX := ALayout.Scrollback.X;
   LBoxH := 5;
-  LY := ALayout.Scrollback.Y +
-    (ALayout.Scrollback.Height - LBoxH) div 2;
-  if LY < ALayout.Scrollback.Y then
-    LY := ALayout.Scrollback.Y;
+  LBox := CenterBox(ALayout, kMaxW, LBoxH, 20);
+  LBoxW := LBox.Width;
+  LX := LBox.X;
+  LY := LBox.Y;
   LTool := FConfirmTool;
   if LTool = '__doom_loop__' then
     LTool := 'doom-loop';
   LTitle := ' 确认 · ' + LTool;
-  if System.Length(LTitle) > LBoxW - 2 then
-    LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+  LTitle := ClipToWidth(LTitle, LBoxW - 2);
   LReason := FConfirmReason;
-  if System.Length(LReason) > LBoxW - 2 then
-    LReason := System.Copy(LReason, 1, LBoxW - 2);
+  LReason := ClipToWidth(LReason, LBoxW - 2);
   LRow := LY;
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
   Inc(LRow);
@@ -4390,11 +4496,7 @@ begin
   LRoot := ModalRootNode;
   if LRoot < 0 then
     Exit;
-  LBoxW := ALayout.Scrollback.Width;
-  if LBoxW > 56 then
-    LBoxW := 56;
-  LX := ALayout.Scrollback.X +
-    (ALayout.Scrollback.Width - LBoxW) div 2;
+  BoxWidthX(ALayout, 56, 0, LBoxW, LX);
 
   { S43 搜索模式：标题/查询行/命中区/分隔/动作栏；框高与节点数解耦 }
   if FState.Modal.SearchOpen then
@@ -4406,15 +4508,13 @@ begin
     if LH < 1 then
       LH := 1;   { 0 命中 → 'no matches' 空态占位行 }
     LBoxH := 4 + LH;
-    LY := ALayout.Scrollback.Bottom - LBoxH - 1;
-    if LY < ALayout.Scrollback.Y then
-      LY := ALayout.Scrollback.Y;
+    LY := BottomBox(ALayout, 56, LBoxH).Y;
     LRow := LY;
     LTitle := ' search ' + FState.Modal.Root;
     if FState.Modal.Search <> '' then
       LTitle := LTitle + ' · ' + FState.Modal.Search;
     if System.Length(LTitle) > LBoxW - 2 then
-      LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+      LTitle := ClipToWidth(LTitle, LBoxW - 2);
     ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
     Inc(LRow);
     LText := '> ' + FState.Modal.Search;
@@ -4441,7 +4541,7 @@ begin
               LText := '❯ ' + FModel.BlockAt(
                 FTree.Nodes[FModalSearchHits[LK]].BlockFirst).Lines[0].Chars;
               if System.Length(LText) > LBoxW - 2 then
-                LText := System.Copy(LText, 1, LBoxW - 2);
+                LText := ClipToWidth(LText, LBoxW - 2);
             end;
           rkTool:
             begin
@@ -4459,7 +4559,7 @@ begin
             FormatTokensCompact(FTree.Nodes[FModalSearchHits[LK]].TokensUsed) +
             ' tok';
         if System.Length(LText) > LBoxW - 2 then
-          LText := System.Copy(LText, 1, LBoxW - 2);
+          LText := ClipToWidth(LText, LBoxW - 2);
         if FState.Modal.SearchSel = LK then
           ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
         else
@@ -4501,7 +4601,7 @@ begin
       LRow := LY;
       LTitle := ' diff 左 ⇄ 右';
       if System.Length(LTitle) > LBoxW - 2 then
-        LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+        LTitle := ClipToWidth(LTitle, LBoxW - 2);
       ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
       Inc(LRow);
       LText := IntToStr(FModalDiffStats.Total) + ' 步';
@@ -4538,7 +4638,7 @@ begin
               FormatTokensCompact(FTree.Nodes[FModalDiffItems[LK].Node].TokensUsed) +
               ' tok';
           if System.Length(LText) > LBoxW - 2 then
-            LText := System.Copy(LText, 1, LBoxW - 2);
+            LText := ClipToWidth(LText, LBoxW - 2);
           if FState.Modal.DiffResSel = LK then
             ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
           else
@@ -4572,7 +4672,7 @@ begin
       LRow := LY;
       LTitle := ' diff · 选择对比根';
       if System.Length(LTitle) > LBoxW - 2 then
-        LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+        LTitle := ClipToWidth(LTitle, LBoxW - 2);
       ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
       Inc(LRow);
       if LHitN = 0 then
@@ -4597,7 +4697,7 @@ begin
           if LS.FailedTools > 0 then
             LText := LText + ' · ✗';
           if System.Length(LText) > LBoxW - 2 then
-            LText := System.Copy(LText, 1, LBoxW - 2);
+            LText := ClipToWidth(LText, LBoxW - 2);
           if FState.Modal.DiffSel = LK then
             ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
           else
@@ -4622,13 +4722,11 @@ begin
   SetLength(LNodes, FTree.NodeCount);
   LSub := FTree.SubtreeOf(LRoot, LNodes);
   LBoxH := LSub + 4;                        { 标题 + 节点 + 统计脚注 + 分隔 + 动作 }
-  LY := ALayout.Scrollback.Bottom - LBoxH - 1;
-  if LY < ALayout.Scrollback.Y then
-    LY := ALayout.Scrollback.Y;
+  LY := BottomBox(ALayout, 56, LBoxH).Y;
   LRow := LY;
   LTitle := ' dialog ' + FState.Modal.Root;
   if System.Length(LTitle) > LBoxW - 2 then
-    LTitle := System.Copy(LTitle, 1, LBoxW - 2);
+    LTitle := ClipToWidth(LTitle, LBoxW - 2);
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
   Inc(LRow);
   for LI := 0 to LSub - 1 do
@@ -4641,7 +4739,7 @@ begin
           LText := '❯ ' + FModel.BlockAt(
             FTree.Nodes[LNodes[LI]].BlockFirst).Lines[0].Chars;
           if System.Length(LText) > LBoxW - 2 then
-            LText := System.Copy(LText, 1, LBoxW - 2);
+            LText := ClipToWidth(LText, LBoxW - 2);
         end;
       rkTool:
         begin
@@ -4658,7 +4756,7 @@ begin
       LText := LText + ' · ' +
         FormatTokensCompact(FTree.Nodes[LNodes[LI]].TokensUsed) + ' tok';
     if System.Length(LText) > LBoxW - 2 then
-      LText := System.Copy(LText, 1, LBoxW - 2);
+      LText := ClipToWidth(LText, LBoxW - 2);
     ABuf.SetString(LX + 1, LRow, LText,
       StyleFgBg(FTheme.Dim, FTheme.Surface));
     Inc(LRow);
@@ -4690,7 +4788,7 @@ begin
       LText := LText + ' ' + kActionNames[LK] + ' ';
   end;
   if System.Length(LText) > LBoxW - 2 then
-    LText := System.Copy(LText, 1, LBoxW - 2);
+    LText := ClipToWidth(LText, LBoxW - 2);
   ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
 end;
 
@@ -5295,84 +5393,106 @@ begin
     Result := System.Copy(Result, 1, LPos - 1);
 end;
 
-{ S32: run_agent 调用 → 子代理条目（S27 配对模式） }
+{ S32: run_agent 调用 → 子代理条目（S27 配对模式）。
+  单遍收集 + Id 索引配对 + 预分配：先计数预分配 Run/Res 数组，一遍填入，
+  再对 Run 查 Res 小表（R×Res，免 N+1 全消息重扫）；Result 一次预分配按序填。 }
 function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
 var
-  LM, LP, LI, LXA, LXB, LN: Integer;
-  LId: string;
-  LMarked: array of Boolean;
+  LM, LP, LI, LN, LRunN, LResN, LCap, LFill: Integer;
+  LRunMsg: array of Integer;
+  LRunInput: array of string;
+  LRunId: array of string;
+  LResId: array of string;
+  LResOk: array of Boolean;
+  LResMsg: array of Integer;
+  LFound: Boolean;
+  LOk: Boolean;
+  LFoundMsg: Integer;
   LOwner: TSubagentInfo;
 begin
   Result := nil;
-  LN := 0;
-  { 第一遍：登记每个 run_agent 调用 + 配对标记 }
+  LRunN := 0;
+  LResN := 0;
   for LM := 0 to System.Length(ASnap.Messages) - 1 do
     for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+    begin
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
+        (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
+        Inc(LRunN);
+      if ASnap.Messages[LM].Parts[LP].Kind = pkToolResult then
+        Inc(LResN);
+    end;
+  if LRunN = 0 then
+    Exit;
+  System.SetLength(LRunMsg, LRunN);
+  System.SetLength(LRunInput, LRunN);
+  System.SetLength(LRunId, LRunN);
+  System.SetLength(LResId, LResN);
+  System.SetLength(LResOk, LResN);
+  System.SetLength(LResMsg, LResN);
+  LRunN := 0;
+  LResN := 0;
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+    begin
       if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
       begin
-        LId := ASnap.Messages[LM].Parts[LP].ToolUse.Id;
-        System.SetLength(LMarked, System.Length(LMarked) + 1);
-        LMarked[System.Length(LMarked) - 1] := True;
-        for LI := LM to System.Length(ASnap.Messages) - 1 do
-          if LI = LM then
-            for LXA := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
-              if (ASnap.Messages[LI].Parts[LXA].Kind = pkToolResult) and
-                (ASnap.Messages[LI].Parts[LXA].ToolResult.Id = LId) then
-                LMarked[System.Length(LMarked) - 1] := False
-          else
-            for LXB := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
-              if (ASnap.Messages[LI].Parts[LXB].Kind = pkToolResult) and
-                (ASnap.Messages[LI].Parts[LXB].ToolResult.Id = LId) then
-                LMarked[System.Length(LMarked) - 1] := False;
+        LRunMsg[LRunN] := LM;
+        LRunInput[LRunN] := string(ASnap.Messages[LM].Parts[LP].ToolUse.Input);
+        LRunId[LRunN] := ASnap.Messages[LM].Parts[LP].ToolUse.Id;
+        Inc(LRunN);
       end;
-  { 第二遍：重新扫描，登记条目 }
-  LN := 0;
-  for LM := 0 to System.Length(ASnap.Messages) - 1 do
-    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
-      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
-        (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
+      if ASnap.Messages[LM].Parts[LP].Kind = pkToolResult then
       begin
-        if (System.Length(LMarked) > LN) and LMarked[LN] then
-          LOwner.Status := ssRunning
-        else
-        begin
-          { 找配对 result 的 ok 标志（约定：done） }
-          LOwner.Status := ssDone;
-          for LI := LM to System.Length(ASnap.Messages) - 1 do
-            if LI = LM then
-              for LXA := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
-                if (ASnap.Messages[LI].Parts[LXA].Kind = pkToolResult) and
-                  (ASnap.Messages[LI].Parts[LXA].ToolResult.Id =
-                    ASnap.Messages[LM].Parts[LP].ToolUse.Id) then
-                  if not ASnap.Messages[LI].Parts[LXA].ToolResult.Ok then
-                    LOwner.Status := ssFailed
-            else
-              for LXB := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
-                if (ASnap.Messages[LI].Parts[LXB].Kind = pkToolResult) and
-                  (ASnap.Messages[LI].Parts[LXB].ToolResult.Id =
-                    ASnap.Messages[LM].Parts[LP].ToolUse.Id) then
-                  if not ASnap.Messages[LI].Parts[LXB].ToolResult.Ok then
-                    LOwner.Status := ssFailed;
-        end;
-        LOwner.Id := 'subagent-' + IntToStr(LN + 1);
-        LOwner.Name := SubagentPromptFirstLine(
-          string(ASnap.Messages[LM].Parts[LP].ToolUse.Input));
-        if LOwner.Name = '' then
-          LOwner.Name := '(task)';
-        { 消息无时间戳：序号换算相对秒（展示级近似） }
-        LOwner.StartedAt := LM * 0.5;
-        if LOwner.Status = ssRunning then
-          LOwner.DoneAt := 0
-        else
-          LOwner.DoneAt := LI * 0.5;
-        LOwner.TokensUsed := 0;
-        if System.Length(Result) >= kMaxSubagents then
-          Exit;
-        System.SetLength(Result, System.Length(Result) + 1);
-        Result[System.Length(Result) - 1] := LOwner;
-        Inc(LN);
+        LResId[LResN] := ASnap.Messages[LM].Parts[LP].ToolResult.Id;
+        LResOk[LResN] := ASnap.Messages[LM].Parts[LP].ToolResult.Ok;
+        LResMsg[LResN] := LM;
+        Inc(LResN);
       end;
+    end;
+  LCap := LRunN;
+  if LCap > kMaxSubagents then
+    LCap := kMaxSubagents;
+  System.SetLength(Result, LCap);
+  LFill := 0;
+  for LN := 0 to LRunN - 1 do
+  begin
+    if LFill >= kMaxSubagents then
+      Break;
+    LFound := False;
+    LOk := True;
+    LFoundMsg := LRunMsg[LN];
+    for LI := 0 to LResN - 1 do
+      if LResId[LI] = LRunId[LN] then
+      begin
+        if not LFound then
+          LFoundMsg := LResMsg[LI];
+        LFound := True;
+        if not LResOk[LI] then
+          LOk := False;
+      end;
+    if not LFound then
+      LOwner.Status := ssRunning
+    else if LOk then
+      LOwner.Status := ssDone
+    else
+      LOwner.Status := ssFailed;
+    LOwner.Id := 'subagent-' + IntToStr(LN + 1);
+    LOwner.Name := SubagentPromptFirstLine(LRunInput[LN]);
+    if LOwner.Name = '' then
+      LOwner.Name := '(task)';
+    LOwner.StartedAt := LRunMsg[LN] * 0.5;
+    if LOwner.Status = ssRunning then
+      LOwner.DoneAt := 0
+    else
+      LOwner.DoneAt := LFoundMsg * 0.5;
+    LOwner.TokensUsed := 0;
+    Result[LFill] := LOwner;
+    Inc(LFill);
+  end;
+  if LFill < LCap then
+    System.SetLength(Result, LFill);
 end;
 
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;

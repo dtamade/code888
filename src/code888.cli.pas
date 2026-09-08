@@ -15,6 +15,7 @@ uses
   nextpas.core.fs,
   nextpas.core.path,
   nextpas.core.process.sandbox,
+  nextpas.core.text.builder,
   code888.version,
   code888.session,
   code888.protocol,
@@ -353,38 +354,78 @@ end;
 function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 var
   I: Integer;
+  B: IStringBuilder;
+  LCap: SizeUInt;
   LBind: string;
 begin
-  Result := '';
+  if Length(AList) = 0 then
+    Exit('');
+  { 按总长预分配：字段和 + 行固定开销 52 + 换行分隔 }
+  LCap := 0;
+  for I := 0 to High(AList) do
+  begin
+    if AList[I].BoundWorktreeId = '' then
+      LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].UpdatedAt) +
+        Length(AList[I].Title) + 53)
+    else
+      LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].UpdatedAt) +
+        Length(AList[I].BoundWorktreeId) + Length(AList[I].Title) + 52);
+  end;
+  B := MakeStringBuilder(TBufEstimateWithMin(
+    TBufEstimateForJoin(LCap, SizeUInt(Length(AList)), 1)));
   for I := 0 to High(AList) do
   begin
     if I > 0 then
-      Result := Result + #10;
+      B.AppendChar(#10);
     LBind := AList[I].BoundWorktreeId;
     if LBind = '' then
       LBind := '-';
-    Result := Result + AList[I].Id + '  ' + AList[I].UpdatedAt +
-      '  msgs=' + IntToStr(AList[I].MessageCount) +
-      '  events=' + IntToStr(AList[I].EventCount) +
-      '  bound=' + LBind;
+    B.AppendStr(AList[I].Id);
+    B.AppendStr('  ');
+    B.AppendStr(AList[I].UpdatedAt);
+    B.AppendStr('  msgs=');
+    B.AppendInt(AList[I].MessageCount);
+    B.AppendStr('  events=');
+    B.AppendInt(AList[I].EventCount);
+    B.AppendStr('  bound=');
+    B.AppendStr(LBind);
     if AList[I].Title <> '' then
-      Result := Result + '  ' + AList[I].Title;
+    begin
+      B.AppendStr('  ');
+      B.AppendStr(AList[I].Title);
+    end;
   end;
+  Result := B.ToString;
 end;
 
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
 var
   I: Integer;
+  B: IStringBuilder;
+  LCap: SizeUInt;
 begin
-  Result := '[';
+  if Length(AList) = 0 then
+    Exit('[]');
+  { 按总长预分配：字段和 + 单条 JSON 键/标点开销 256 + 逗号分隔 + 首尾括号 }
+  LCap := 0;
+  for I := 0 to High(AList) do
+    LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].WorkspaceKey) +
+      Length(AList[I].Root) + Length(AList[I].Title) + Length(AList[I].UpdatedAt) +
+      Length(AList[I].BoundWorktreeId) + Length(AList[I].SandboxProfile) +
+      Length(AList[I].SandboxMode) + Length(AList[I].ParentSessionId) +
+      Length(AList[I].ProjectId) + 256);
+  B := MakeStringBuilder(TBufEstimateWithMin(
+    TBufEstimateForJoin(LCap, SizeUInt(Length(AList)), 1) + 2));
+  B.AppendChar('[');
   for I := 0 to High(AList) do
   begin
     if I > 0 then
-      Result := Result + ',';
+      B.AppendChar(',');
     { 逐条复用 session.MetaToJSON（含 bound_worktree_id；单条 codec 唯一实现） }
-    Result := Result + MetaToJSON(AList[I]);
+    B.AppendStr(MetaToJSON(AList[I]));
   end;
-  Result := Result + ']';
+  B.AppendChar(']');
+  Result := B.ToString;
 end;
 
 function DoctorBinaryPresent(const AExePath: string): Boolean;

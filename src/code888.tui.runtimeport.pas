@@ -187,15 +187,14 @@ type
 implementation
 
 uses
-  { 体-only 实现依赖收敛于此：接口仅见域门面 + 端口，单向分层 }
-  code888.session.migration,
-  code888.provider.fake,
+  { 体-only 实现依赖收敛于此：TUI 仅快照面/只读——session 门面只读装配
+    （迁移经门面透传，不直连 migration 子域）、workspace.git 发现包装
+    （状态条展示，不直连 workspace 写路径/restore lifecycle/permission 裁决）、
+    provider.assemble 装配点（env→provider，不直连 fake 注册细节）、
+    tui.img 占位符纯函数（不直连 complete 补全实现）。 }
+  code888.session.migration, { 迁移枚举值经别名不透传，值标识符需本单元直连 }
   code888.provider.assemble,
-  code888.workspace,
   code888.workspace.git,
-  code888.workspace.restore,
-  code888.workspace.permission,
-  code888.tui.complete,
   code888.tui.foldpersist,
   code888.tui.img,
   code888.version;
@@ -204,6 +203,17 @@ uses
 function IsGitRepoPath(const APath: string): Boolean; inline;
 begin
   Result := GitIsRepository(APath);
+end;
+
+{ 词法根内判定（permission.PathStartsWithRoot 纯谓词的装配点内联：
+  TUI 不直连 permission 裁决域；输入已归一，仅前缀比对，无 IO 无异常） }
+function TuiPathWithinRoot(const ARoot, APath: string): Boolean; inline;
+var
+  R, P: string;
+begin
+  R := ExcludeTrailingPathDelimiter(PathToSlash(ARoot));
+  P := PathToSlash(APath);
+  Result := (P = R) or (Pos(R + '/', P) = 1);
 end;
 
 { S33：补全目录基解析——相对路径基于会话根；绝对路径与 '..' 逃逸均回落根 }
@@ -219,13 +229,13 @@ begin
   begin
     NormCand := PathToSlash(PathNormalize(ABase));
     NormRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
-    if (NormRoot <> '') and PathStartsWithRoot(NormRoot, NormCand) then
+    if (NormRoot <> '') and TuiPathWithinRoot(NormRoot, NormCand) then
       Exit(ABase);
     Exit(ARoot);
   end;
   NormCand := PathToSlash(PathNormalize(PathJoinN([ARoot, ABase])));
   NormRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
-  if (NormRoot <> '') and PathStartsWithRoot(NormRoot, NormCand) then
+  if (NormRoot <> '') and TuiPathWithinRoot(NormRoot, NormCand) then
     Exit(NormCand);
   Result := ARoot; { 逃逸或非法基回落根 }
 end;

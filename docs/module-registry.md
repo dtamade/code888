@@ -32,7 +32,7 @@
 - 凡 **IO / 网络 / 终端 / git / 配置解析**：一律 `nextpas.core.*`，禁止旁路。  
 - **libgit2 / 平台 HTTP / raw termios 主路径**：只存在于 core 内部，code888 不直链。  
 - codex / opencode / grok-build：**不**出现在本表（设计对照见 [`reference-codebases.md`](./reference-codebases.md)，非依赖）。
-- `version` / `promptlib` / `workspace/worktree.store` / `workspace/worktree.util`：已补登记（对应 `src/code888.version.pas` / `code888.promptlib.pas` / `code888.workspace.worktree.store.pas` / `code888.workspace.worktree.util.pas` 5 个 src 单元去重后 4 门面，含 `worktree.store` 内部 text/conv 辅依赖）；`docs/<module>/` 四件套（README/CONTRACT/ARCHITECTURE/tests）尚缺，待按 `design-conventions.md §6` 补齐前以本表 + 源码注释为权威。
+- `version` / `promptlib` / `workspace/worktree.store` / `workspace/worktree.util`：已补登记（对应 `src/code888.version.pas` / `src/code888.promptlib.pas` / `src/code888.workspace.worktree.store.pas` / `src/code888.workspace.worktree.util.pas` 共 4 门面）；`docs/version/`、`docs/promptlib/`、`docs/workspace/worktree.store/`、`docs/workspace/worktree.util/` 四件套（README/CONTRACT/ARCHITECTURE/tests）尚缺，待按 `design-conventions.md §6` 补齐前以本表 + 对应源码单元头注释为权威（父 `docs/workspace/worktree/` 仅作背景，不替代本行契约）。
 - 本表层级编号（L1 表层 → L2 域层 → L3 子域）与 `scripts/check-modules.sh` 内 `layer()` 数字（0 protocol → 4 表层）编号相反、方向一致（均为朝内）；行为判定以脚本 exit code 为准。
 
 ## 2. 核心不变量

@@ -3,10 +3,11 @@ unit code888.tui.port;
 {**
  * M13 S8 — TUI ↔ runtime 边界端口（依赖反转）。
  *
- * TUI 核心（session/loop）只依赖本接口，不 uses 任何 runtime/session/
- * workspace 单元：门测注入 Fake 实现；真接线只在装配点（cli main）。
- * 符合 CONTRACT §6 不变量 2/3（TUI 不得直接访问 workspace/git/provider；
- * Agent 写路径只经 runtime）。
+ * TUI 核心（session/loop）经本接口与 runtime 交互，不直连 runtime/
+ * workspace 写路径：门测注入 Fake 实现；真接线只在装配点（cli main）。
+ * 快照面为 session.core 只读镜像的零拷贝别名（单源，不经 session 门面/
+ * migration/project）；符合 CONTRACT §6 不变量 2/3（TUI 不得直接访问
+ * workspace/git/provider；Agent 写路径只经 runtime）。
  *}
 
 {$mode objfpc}{$H+}
@@ -16,13 +17,13 @@ interface
 uses
   nextpas.core.tui.buffer,
   nextpas.core.fs.base,
-  code888.session,
+  code888.session.core,
   code888.tui.foldpersist;
 
 type
-  { 快照面重导出：tui 仅经本端口访问 runtime 快照，不直连 session 域 }
-  TSessionSnapshot = code888.session.TSessionSnapshot;
-  TSessionMetaArray = code888.session.TSessionMetaArray;
+  { 快照面：session.core 只读镜像的零拷贝别名（单源；不经 session 门面） }
+  TSessionSnapshot = code888.session.core.TSessionSnapshot;
+  TSessionMetaArray = code888.session.core.TSessionMetaArray;
   TuiFoldIdArray = code888.tui.foldpersist.TuiFoldIdArray;
 
   { 运行时桥快照轮询与流式通道抽象（原 TRuntimeBridge 具体方法提升至端口） }
