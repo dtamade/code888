@@ -539,7 +539,7 @@ procedure TAgentServer.Handle(const AMsg: TJsonRpcMessage;
 var
   P: TJsonValue;
   IdV, RootV, TextV, Idx: TJsonValue;
-  SessId, Root, Text, UriStr: string;
+  SessId, Root, Text, UriStr, WtId: string;
   Injected, InjectedBytes, DocIdx: Integer;
   TmpDoc: IJsonDocument;
   Snapshot: TSessionSnapshot;
@@ -906,13 +906,40 @@ begin
     RootV := P.ObjectGet('root');
     if RootV.IsValid and (RootV.Kind = jnkString) then
       Root := RootV.AsStr.ToString;
+    { S-worktree: 可选直绑（对齐 TSession.BindWorktree 语义；缺省空=不绑，
+      幂等复用不改既有绑定）。 }
+    WtId := '';
+    IdV := P.ObjectGet('worktree_id');
+    if IdV.IsValid and (IdV.Kind = jnkString) then
+      WtId := IdV.AsStr.ToString;
     if SessId = '' then
       SessId := 'srv-' + IntToStr(GetTickCount64 mod 1000000);
     { M12 S13: create 也过门闩——并发 create 同 session 的磁盘写竞争串行化 }
     if FGates <> nil then
       FGates.Acquire(SessId);
     try
-      CreateOrGet(SessId, Root);
+      Ent := CreateOrGet(SessId, Root);
+      if WtId <> '' then
+      begin
+        try
+          if FEntries[Ent].Sess.BoundWorktreeId <> WtId then
+            FEntries[Ent].Sess.BindWorktree(WtId);
+        except
+          on E: EInvalidArgument do
+          begin
+            RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+              E.Message, AResponse, AHasResponse);
+            Exit;
+          end;
+          on E: ESessionError do
+          begin
+            RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+              E.Message, AResponse, AHasResponse);
+            Exit;
+          end;
+        end;
+      end;
+      WtId := FEntries[Ent].Sess.BoundWorktreeId;
     finally
       if FGates <> nil then
         FGates.Release(SessId);
@@ -921,6 +948,8 @@ begin
     B.BeginObject;
     B.Key('id');
     B.Str(SessId);
+    B.Key('bound_worktree_id');
+    B.Str(WtId);
     B.EndObject;
     RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
     Exit;
@@ -1021,7 +1050,9 @@ begin
   end;
 
   if (AMsg.Method = 'code888/turn/run') or (AMsg.Method = 'code888/turn/cancel') or
-     (AMsg.Method = 'code888/state/get') then
+     (AMsg.Method = 'code888/state/get') or
+     (AMsg.Method = 'code888/session/bind') or
+     (AMsg.Method = 'code888/session/unbind') then
   begin
     SessId := '';
     IdV := P.ObjectGet('sessionId');
@@ -1124,6 +1155,78 @@ begin
         FEntries[Ent].Rt.Cancel;
       RespondResult(AMsg, 'null', AResponse, AHasResponse);
       GAgentNotifier := PrevNotifier;
+      Exit;
+    end;
+
+    { S-worktree: 显式绑定——已存在 worktree ID 记入 session（事件轨持久，
+      CLI/TUI RestoreSessionWorkspace 共享恢复；冲突/非法 → -32602）。 }
+    if AMsg.Method = 'code888/session/bind' then
+    begin
+      WtId := '';
+      IdV := P.ObjectGet('worktree_id');
+      if IdV.IsValid and (IdV.Kind = jnkString) then
+        WtId := IdV.AsStr.ToString;
+      if WtId = '' then
+      begin
+        RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+          'worktree_id is required', AResponse, AHasResponse);
+        Exit;
+      end;
+      if FGates <> nil then
+        FGates.Acquire(SessId);
+      try
+        try
+          if FEntries[Ent].Sess.BoundWorktreeId <> WtId then
+            FEntries[Ent].Sess.BindWorktree(WtId);
+        except
+          on E: EInvalidArgument do
+          begin
+            RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+              E.Message, AResponse, AHasResponse);
+            Exit;
+          end;
+          on E: ESessionError do
+          begin
+            RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+              E.Message, AResponse, AHasResponse);
+            Exit;
+          end;
+        end;
+        WtId := FEntries[Ent].Sess.BoundWorktreeId;
+      finally
+        if FGates <> nil then
+          FGates.Release(SessId);
+      end;
+      B := JsonBuilder(32);
+      B.BeginObject;
+      B.Key('id');
+      B.Str(SessId);
+      B.Key('bound_worktree_id');
+      B.Str(WtId);
+      B.EndObject;
+      RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+      Exit;
+    end;
+
+    { S-worktree: 显式解绑（无绑定时幂等成功；terminated 会话静默保持）。 }
+    if AMsg.Method = 'code888/session/unbind' then
+    begin
+      if FGates <> nil then
+        FGates.Acquire(SessId);
+      try
+        FEntries[Ent].Sess.UnbindWorktree;
+      finally
+        if FGates <> nil then
+          FGates.Release(SessId);
+      end;
+      B := JsonBuilder(32);
+      B.BeginObject;
+      B.Key('id');
+      B.Str(SessId);
+      B.Key('bound_worktree_id');
+      B.Str('');
+      B.EndObject;
+      RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
       Exit;
     end;
 
@@ -1308,6 +1411,8 @@ begin
     B.Int(Snapshot.EventCount);
     B.Key('state');
     B.Str(Snapshot.State);
+    B.Key('bound_worktree_id');
+    B.Str(Snapshot.BoundWorktreeId);
     B.EndObject;
     RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
     GAgentNotifier := PrevNotifier;

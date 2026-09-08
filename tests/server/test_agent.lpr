@@ -1894,6 +1894,87 @@ begin
   end;
 end;
 
+{ server 会话工作树绑定（S-worktree）：create 可带 worktree_id 直绑；
+  bind/unbind 显式读写绑定；state/get 可观测 bound_worktree_id。
+  三仓对照：codex thread/start cwd + runtimeWorkspaceRoots（绝对路径多根替换）/
+  opencode session GlobalInfo directory 必填（目录即会话身份）/
+  grok ResumeSessionInWorktreeRequest{session_id,source_cwd,copy_mode,...} 显式
+  worktree resume。code888 取舍：保持单逻辑根（root 即 codex cwd/opencode
+  directory），绑定仅记 worktree ID（workspace 生命周期仍归 workspace 模块，
+  server 不建树；拒 codex 多根替换/opencode projectID/grok copy machinery）。 }
+procedure TestSessionCreateWithWorktreeId;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-wt-1","root":"/tmp","worktree_id":"wt-1"}}');
+  CheckTrue(D.Ok, 'create with worktree ok: ' + D.ErrorMessage);
+  CheckTrue(D.Msg.Kind = rkResult, 'kind result');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('bound_worktree_id');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'result exposes bound_worktree_id');
+  CheckEqual('wt-1', V.AsStr.ToString, 'bound id echoed');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/state/get","params":{"sessionId":"srv-wt-1"}}');
+  CheckTrue(D.Ok, 'state ok: ' + D.ErrorMessage);
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('bound_worktree_id');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'state exposes bound_worktree_id');
+  CheckEqual('wt-1', V.AsStr.ToString, 'state bound id');
+end;
+
+procedure TestSessionBindUnbindRoundtrip;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-wt-2","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/session/bind","params":{"sessionId":"srv-wt-2","worktree_id":"wt-2"}}');
+  CheckTrue(D.Ok, 'bind ok: ' + D.ErrorMessage);
+  CheckTrue(D.Msg.Kind = rkResult, 'bind kind result');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('bound_worktree_id');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'bind result exposes bound id');
+  CheckEqual('wt-2', V.AsStr.ToString, 'bind id echoed');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/state/get","params":{"sessionId":"srv-wt-2"}}');
+  CheckTrue(D.Ok, 'state ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('bound_worktree_id');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'state shows bound id');
+  CheckEqual('wt-2', V.AsStr.ToString, 'state bound id');
+  D := RunOne('{"jsonrpc":"2.0","id":4,"method":"code888/session/unbind","params":{"sessionId":"srv-wt-2"}}');
+  CheckTrue(D.Ok, 'unbind ok: ' + D.ErrorMessage);
+  CheckTrue(D.Msg.Kind = rkResult, 'unbind kind result');
+  D := RunOne('{"jsonrpc":"2.0","id":5,"method":"code888/state/get","params":{"sessionId":"srv-wt-2"}}');
+  CheckTrue(D.Ok, 'state ok after unbind');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('bound_worktree_id');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'state exposes bound id after unbind');
+  CheckEqual('', V.AsStr.ToString, 'unbound empty');
+end;
+
+procedure TestSessionBindErrors;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/bind","params":{"sessionId":"srv-wt-nope","worktree_id":"wt-x"}}');
+  CheckTrue(D.Ok, 'error decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'unknown session -> error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'unknown session -32602');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"srv-wt-err","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/session/bind","params":{"sessionId":"srv-wt-err"}}');
+  CheckTrue(D.Ok, 'error decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'missing worktree_id -> error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'missing worktree_id -32602');
+  D := RunOne('{"jsonrpc":"2.0","id":4,"method":"code888/session/bind","params":{"sessionId":"srv-wt-err","worktree_id":"wt-a"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first bind ok');
+  D := RunOne('{"jsonrpc":"2.0","id":5,"method":"code888/session/bind","params":{"sessionId":"srv-wt-err","worktree_id":"wt-b"}}');
+  CheckTrue(D.Ok, 'error decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'conflicting bind -> error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'conflict -32602');
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create('/tmp/code888-agent-test');
@@ -1941,6 +2022,9 @@ begin
   T.Test('control ping/status/shutdown', @TestControlPingStatusShutdown);
   T.Test('server schema builds', @TestBuildServerSchema);
   T.Test('control/status superset row', @TestControlStatusSuperset);
+  T.Test('session create with worktree_id (S-worktree)', @TestSessionCreateWithWorktreeId);
+  T.Test('session bind/unbind roundtrip (S-worktree)', @TestSessionBindUnbindRoundtrip);
+  T.Test('session bind errors -32602 (S-worktree)', @TestSessionBindErrors);
   if not T.Run then
     Halt(1);
   GServer.Free;
