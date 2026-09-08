@@ -169,16 +169,22 @@ begin
   Result := False;
 end;
 
-{ 追加一个 token（跳过空区间） }
-procedure AddToken(var A: TTuiTokenArray; AFrom, ALen: Integer;
+{ 追加一个 token（跳过空区间；容量倍增均摊 O(1)，调用方收尾定长。
+  关键字表 ≤16 项，线性扫描快于哈希，刻意不用哈希） }
+procedure AddToken(var A: TTuiTokenArray; var AN: Integer; AFrom, ALen: Integer;
   AKind: TTuiTokenKind);
 begin
   if ALen <= 0 then
     Exit;
-  SetLength(A, System.Length(A) + 1);
-  A[High(A)].ByteFrom := AFrom;
-  A[High(A)].ByteLen := ALen;
-  A[High(A)].Kind := AKind;
+  if AN = System.Length(A) then
+    if System.Length(A) = 0 then
+      SetLength(A, 8)
+    else
+      SetLength(A, System.Length(A) * 2);
+  A[AN].ByteFrom := AFrom;
+  A[AN].ByteLen := ALen;
+  A[AN].Kind := AKind;
+  Inc(AN);
 end;
 
 { 词字符（ASCII 字母数字下划线） }
@@ -191,7 +197,7 @@ end;
 { 通用扫描：逐字节分类 → token（单引号/双引号字符串、注释、数字、词、操作符） }
 function TokenizeLine(const ALine: string; ALang: TLangId): TTuiTokenArray;
 var
-  LPos, LLen: Integer;
+  LPos, LLen, LN: Integer;
   LStart: Integer;
   LCh: AnsiChar;
   LWord: string;
@@ -200,15 +206,17 @@ var
   LCommentCh: Char;
 begin
   SetLength(Result, 0);
+  LN := 0;
   { 刀 39：mermaid affordance 行弱化（锚 grok mermaid_content.rs 标签
     gray_dim / media.rs paint_diagram_affordances 前景）——'◇ mermaid'
     标签 → tkComment（主题 Dim），gap + [Copy Source] → tkText（块基础色）。
     Lang 由 render.RenderSel 按 TuiIsMermaidAffordRow 授予。 }
   if ALang = lgMermaidQuiet then
   begin
-    AddToken(Result, 0, kMermaidLabelBytes, tkComment);
-    AddToken(Result, kMermaidLabelBytes, System.Length(ALine) - kMermaidLabelBytes,
+    AddToken(Result, LN, 0, kMermaidLabelBytes, tkComment);
+    AddToken(Result, LN, kMermaidLabelBytes, System.Length(ALine) - kMermaidLabelBytes,
       tkText);
+    SetLength(Result, LN);
     Exit;
   end;
   LLen := System.Length(ALine);
@@ -227,7 +235,8 @@ begin
     end;
     if LCommentCh <> #0 then
     begin
-      AddToken(Result, LPos - 1, LLen - LPos + 1, tkComment);
+      AddToken(Result, LN, LPos - 1, LLen - LPos + 1, tkComment);
+      SetLength(Result, LN);
       Exit;
     end;
     { 字符串（单/双引号；Pascal 单引号） }
@@ -244,7 +253,7 @@ begin
       end;
       if LPos <= LLen then
         Inc(LPos);
-      AddToken(Result, LStart - 1, LPos - LStart, tkString);
+      AddToken(Result, LN, LStart - 1, LPos - LStart, tkString);
       Continue;
     end;
     { 数字 }
@@ -253,7 +262,7 @@ begin
       LStart := LPos;
       while (LPos <= LLen) and IsWordCh(ALine[LPos]) do
         Inc(LPos);
-      AddToken(Result, LStart - 1, LPos - LStart, tkNumber);
+      AddToken(Result, LN, LStart - 1, LPos - LStart, tkNumber);
       Continue;
     end;
     { 词（关键字/类型） }
@@ -270,7 +279,7 @@ begin
         LKind := tkType
       else
         LKind := tkText;
-      AddToken(Result, LStart - 1, LPos - LStart, LKind);
+      AddToken(Result, LN, LStart - 1, LPos - LStart, LKind);
       Continue;
     end;
     { 操作符（紧凑标点串；Pascal := 等） }
@@ -288,7 +297,7 @@ begin
          (ALine[LPos] = '%') or (ALine[LPos] = '^') or (ALine[LPos] = '@') or
          (ALine[LPos] = '$')) do
         Inc(LPos);
-      AddToken(Result, LStart - 1, LPos - LStart, tkOperator);
+      AddToken(Result, LN, LStart - 1, LPos - LStart, tkOperator);
       Continue;
     end;
     { 其他（空白/标点）→ 文本，逐个聚拢 }
@@ -302,8 +311,9 @@ begin
       (ALine[LPos] <> '%') and (ALine[LPos] <> '^') and (ALine[LPos] <> '@') and
       (ALine[LPos] <> '$') and not ((ALine[LPos] >= '0') and (ALine[LPos] <= '9')) do
       Inc(LPos);
-    AddToken(Result, LStart - 1, LPos - LStart, tkText);
+    AddToken(Result, LN, LStart - 1, LPos - LStart, tkText);
   end;
+  SetLength(Result, LN);
 end;
 
 end.

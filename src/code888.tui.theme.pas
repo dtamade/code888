@@ -394,66 +394,88 @@ const
   kEps = CODE888_TUI_THEME_EPS;
 
 function ThemeValidate(const T: TTuiTheme): string;
+var
+  LBg, LPopupBg: Double;
+  { 同基准对比缓存版（Bg/PopupBg 亮度各算一次；公式与 ContrastRatio 同构） }
+  function RatioCached(const A: TColor; ACached: Double): Double;
+  var
+    LA, Hi, Lo: Double;
+  begin
+    LA := RelativeLuminance(A);
+    if LA >= ACached then
+    begin
+      Hi := LA;
+      Lo := ACached;
+    end
+    else
+    begin
+      Hi := ACached;
+      Lo := LA;
+    end;
+    Result := (Hi + 0.05) / (Lo + 0.05);
+  end;
 begin
   Result := '';
+  LBg := RelativeLuminance(T.Bg);
+  LPopupBg := RelativeLuminance(T.Popup.Background);
   { Surface/RowFocus 基础阈（ThemeValidate 0.025/0.045 hard）与 Workbench 阈（0.060/0.030 hard）双轨：前者保最小面板可见，后者保工作台 6%/3% 分隔 }
   { Surface 对比度预留 ≥ +0.025（相对 Bg）— hard（基础；单源 CODE888_TUI_THEME_SURFACE_DELTA） }
-  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_SURFACE_DELTA then
+  if RelativeLuminance(T.Surface) - LBg + kEps < CODE888_TUI_THEME_SURFACE_DELTA then
     Result := Result + 'surface contrast too low; ';
   { RowFocus 对比度预留 ≥ +0.045 — hard（基础；单源 CODE888_TUI_THEME_ROWFOCUS_DELTA） }
-  if RelativeLuminance(T.RowFocus) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_ROWFOCUS_DELTA then
+  if RelativeLuminance(T.RowFocus) - LBg + kEps < CODE888_TUI_THEME_ROWFOCUS_DELTA then
     Result := Result + 'row-focus contrast too low; ';
   { Dim 与 Bg 对比度 ≥ 3.0（标签可读）— hard }
-  if ContrastRatio(T.Dim, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Dim, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'dim text not readable (ratio<3.0); ';
   { Link 与 Bg 对比度 ≥ 3.0 — hard }
-  if ContrastRatio(T.Link, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Link, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'link not readable (ratio<3.0); ';
   { 语法色极性安全（UX §2.3）：非文本 token 前景与 Bg 对比度 ≥ 3.0 — hard }
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkKeyword], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax keyword not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkString], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax string not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkComment], T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkComment], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax comment not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkNumber], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax number not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkType], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax type not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkOperator], T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkOperator], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax operator not readable; ';
-  if ContrastRatio(T.SyntaxPalette[tkText], T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkText], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax text not readable; ';
   { 弹窗可读性：Popup.Text/Title/Border/Scrollbar vs Popup.Background ≥3.0 — hard }
-  if ContrastRatio(T.Popup.Text, T.Popup.Background) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Popup.Text, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'popup text not readable; ';
-  if ContrastRatio(T.Popup.Title, T.Popup.Background) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Popup.Title, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'popup title not readable; ';
-  if ContrastRatio(T.Popup.Border, T.Popup.Background) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Popup.Border, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'popup border not readable; ';
-  if ContrastRatio(T.Popup.Scrollbar, T.Popup.Background) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Popup.Scrollbar, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'popup scrollbar not readable; ';
   { 语义色可读性：Ok/Warn/Err/Info vs Bg ≥3.0 — hard }
-  if ContrastRatio(T.Ok, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Ok, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'ok not readable; ';
-  if ContrastRatio(T.Warn, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Warn, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'warn not readable; ';
-  if ContrastRatio(T.Err, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Err, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'err not readable; ';
-  if ContrastRatio(T.Info, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Info, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'info not readable; ';
   { 弹窗按钮可辨识：Popup.ButtonNormal/Selected vs Popup.Background ≥3.0 — hard }
-  if ContrastRatio(T.Popup.ButtonNormal, T.Popup.Background) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Popup.ButtonNormal, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'popup button not readable; ';
-  if ContrastRatio(T.Popup.ButtonSelected, T.Popup.Background) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Popup.ButtonSelected, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'popup selected not readable; ';
-  if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Background) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Popup.ScrollbarThumb, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'popup thumb not readable; ';
-  if ContrastRatio(T.Primary, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Primary, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'primary not readable; ';
-  if ContrastRatio(T.Secondary, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Secondary, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'secondary not readable; ';
-  if ContrastRatio(T.Accent, T.Bg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.Accent, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'accent not readable; ';
   { popup thumb vs scrollbar 1.5 — hard }
   if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Scrollbar) + kEps < CODE888_TUI_THEME_POPUP_THUMB then
@@ -509,13 +531,13 @@ begin
   if ContrastRatio(T.Secondary, T.Accent) + kEps < CODE888_TUI_THEME_SEMANTIC_SECONDARY_ACCENT then
     Result := Result + 'secondary vs accent too close; ';
   { 工作台硬门：surface 6% / border 3% / text 7:1 / soft 4.5:1 — hard；单源 CODE888_TUI_THEME_WORKBENCH_* }
-  if RelativeLuminance(T.Surface) - RelativeLuminance(T.Bg) + kEps < CODE888_TUI_THEME_WORKBENCH_SURFACE then
+  if RelativeLuminance(T.Surface) - LBg + kEps < CODE888_TUI_THEME_WORKBENCH_SURFACE then
     Result := Result + 'workbench surface lift <6%; ';
   if RelativeLuminance(T.Border) - RelativeLuminance(T.Surface) + kEps < CODE888_TUI_THEME_WORKBENCH_BORDER then
     Result := Result + 'workbench border lift <3%; ';
-  if ContrastRatio(T.Text, T.Bg) + kEps < CODE888_TUI_THEME_WORKBENCH_TEXT then
+  if RatioCached(T.Text, LBg) + kEps < CODE888_TUI_THEME_WORKBENCH_TEXT then
     Result := Result + 'workbench text <7:1; ';
-  if ContrastRatio(T.Soft, T.Bg) + kEps < CODE888_TUI_THEME_WORKBENCH_SOFT then
+  if RatioCached(T.Soft, LBg) + kEps < CODE888_TUI_THEME_WORKBENCH_SOFT then
     Result := Result + 'workbench soft <4.5:1; ';
 end;
 

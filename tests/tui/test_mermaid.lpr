@@ -7,6 +7,7 @@ program test_mermaid;
 
 uses
   nextpas.core.test,
+  nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.text.width,
   code888.tui.mermaid;
@@ -1489,6 +1490,38 @@ begin
   CheckTrue(Pos('┼', LJoined) = 0, 'outer-into-inner: 无母线');
 end;
 
+{ 分行单源：中间空行保留、末换行丢弃、无换行尾收、空串零行 }
+procedure TestSplitSrcLines;
+var
+  L: TStringArray;
+begin
+  L := SplitSrcLines('');
+  CheckEqual(0, Length(L), 'empty → 0 lines');
+  L := SplitSrcLines('abc');
+  CheckEqual(1, Length(L), 'no newline → 1');
+  CheckEqual('abc', L[0], 'tail kept');
+  L := SplitSrcLines('a'#10'b'#10);
+  CheckEqual(2, Length(L), 'trailing newline dropped');
+  CheckEqual('a', L[0], 'first');
+  CheckEqual('b', L[1], 'second');
+  L := SplitSrcLines('a'#10#10'b');
+  CheckEqual(3, Length(L), 'blank middle kept');
+  CheckEqual('', L[1], 'blank is empty');
+  L := SplitSrcLines('  '#10'x');
+  CheckEqual(2, Length(L), 'whitespace-only head kept');
+  CheckEqual('  ', L[0], 'head verbatim');
+end;
+
+{ 实体表：常用集解码、未知原样、空串零长 }
+procedure TestDecodeEntities;
+begin
+  CheckEqual('a&b<c>d"e''f g', DecodeEntities(
+    'a&amp;b&lt;c&gt;d&quot;e&#39;f&nbsp;g'), 'full table');
+  CheckEqual('&unknown; &', DecodeEntities('&unknown; &'), 'unknown kept');
+  CheckEqual('', DecodeEntities(''), 'empty → empty');
+  CheckEqual('plain', DecodeEntities('plain'), 'no entity passthrough');
+end;
+
 begin
   T := TTestSuite.Create('tui mermaid (k29)');
   T.Test('kind of', @TestKindOf);
@@ -1519,6 +1552,8 @@ begin
   T.Test('oversize', @TestOversize);
   T.Test('empty', @TestEmpty);
   T.Test('chinese width', @TestChineseWidth);
+  T.Test('split lines single-pass', @TestSplitSrcLines);
+  T.Test('decode entities table', @TestDecodeEntities);
 
   if not T.Run then
     Halt(1);

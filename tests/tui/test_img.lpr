@@ -7,6 +7,7 @@ uses
   nextpas.core.test,
   nextpas.core.encoding,
   nextpas.core.base,
+  nextpas.core.checksum.crc32,
   nextpas.core.checksum.fnv64,
   nextpas.core.image.png,
   code888.tui.img;
@@ -393,17 +394,68 @@ begin
     'wrap-around len rejected fast');
 end;
 
+{ 超帽 PNG 伪造（测试固件构造器，非产品路径）：signature + IHDR
+  （任意宽高） + 空 IDAT + IEND；块 CRC 与 core 编码器同算法
+  （Crc32Update 标准值语义，单次/链式等价）。解码侧行为由门测断言，
+  本函数只负责字节合法性 }
+function ForgeWidePng(AWidth, AHeight: Integer): TBytes;
+var
+  B: TBytes;
+  N: Integer;
+  procedure PutByte(V: Byte);
+  begin
+    if N = Length(B) then
+      if Length(B) = 0 then SetLength(B, 64) else SetLength(B, Length(B) * 2);
+    B[N] := V;
+    Inc(N);
+  end;
+  procedure PutBe32(V: LongWord);
+  begin
+    PutByte(Byte(V shr 24)); PutByte(Byte((V shr 16) and $FF));
+    PutByte(Byte((V shr 8) and $FF)); PutByte(Byte(V and $FF));
+  end;
+  procedure PutType4(C1, C2, C3, C4: Char);
+  begin
+    PutByte(Byte(Ord(C1))); PutByte(Byte(Ord(C2)));
+    PutByte(Byte(Ord(C3))); PutByte(Byte(Ord(C4)));
+  end;
+  procedure PutCrc(ALen: LongWord);
+  begin
+    { CRC 输入 = 类型 4 字节 + 数据，恰为末尾 ALen + 4 字节连续区 }
+    PutBe32(Crc32Update(0, @B[N - Integer(ALen) - 4], SizeUInt(ALen) + 4));
+  end;
+begin
+  B := nil;
+  N := 0;
+  PutByte($89); PutByte($50); PutByte($4E); PutByte($47);
+  PutByte($0D); PutByte($0A); PutByte($1A); PutByte($0A);
+  PutBe32(13);
+  PutType4('I', 'H', 'D', 'R');
+  PutBe32(LongWord(AWidth)); PutBe32(LongWord(AHeight));
+  PutByte(8); PutByte(2); PutByte(0); PutByte(0); PutByte(0);
+  PutCrc(13);
+  PutBe32(0);
+  PutType4('I', 'D', 'A', 'T');
+  PutCrc(0);
+  PutBe32(0);
+  PutType4('I', 'E', 'N', 'D');
+  PutCrc(0);
+  SetLength(B, N);
+  Result := B;
+end;
+
 { 限参维数双帽（旧 B18 兜底测试移植到 shipped 路径）：合法大图走主解码器
-  （core 默认帽），超 core 默认帽的合法图与坏 CRC 图走限参形态同帽拒绝 }
+  （core 默认帽），超 core 默认帽的合法图与坏 CRC 图走限参形态同帽拒绝。
+  超帽固件手工伪造：编码器侧 core 后加 16384 默认帽，65536 宽已无法经
+  PngEncodeRgba 构造；IHDR/空 IDAT/IEND 的 CRC 经 core crc32 单源计算，
+  解码侧 shipped 路径不变（主解码拒 → 限参重试拒 → False） }
 procedure TestLimitedInsaneDims;
 var
   LPix, LPng: TBytes;
   LC, LR: Integer;
   LCells: TTuiHalfCells;
 begin
-  SetLength(LPix, 65536 * 8 * 4);
-  FillChar(LPix[0], System.Length(LPix), 0);
-  LPng := PngEncodeRgba(LPix, 65536, 8);
+  LPng := ForgeWidePng(65536, 8);
   CheckFalse(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
     '65536 side rejected');
 

@@ -84,11 +84,14 @@ end;
 
 function RepeatGlyph(const AGlyph: string; ACount: Integer): string;
 var
-  I: Integer;
+  LG, I: Integer;
 begin
-  Result := '';
-  for I := 1 to ACount do
-    Result := Result + AGlyph;
+  LG := System.Length(AGlyph);
+  if (ACount <= 0) or (LG = 0) then
+    Exit('');
+  SetLength(Result, LG * ACount);
+  for I := 0 to ACount - 1 do
+    Move(AGlyph[1], Result[I * LG + 1], LG);
 end;
 
 function ChromeTopText(const ASummary: string; AState: TReqSpanState;

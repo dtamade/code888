@@ -164,6 +164,13 @@ function TuiMermaidRender(const ASrc: string): TMermaidArt;
 { 图型判定（块渲染器探测用：首行（去空白）匹配三种图型声明） }
 function TuiMermaidKindOf(const ALine: string): TMermaidKind;
 
+{ 单遍按行切分（#10 分隔；中间空行保留；末段仅非空收。6 处分行单源） }
+function SplitSrcLines(const S: string): TStringArray;
+
+{ 极小 HTML 实体解码（&amp; &lt; &gt; &quot; &#39; &nbsp;，其余原样；
+  输出预分配单遍填充） }
+function DecodeEntities(const S: string): string;
+
 implementation
 
 uses
@@ -195,30 +202,35 @@ begin
     Result := System.Copy(S, L, R - L + 1);
 end;
 
-{ 重复字符串 N 次（框线为多字节 UTF-8 字符，按整串重复） }
+{ 重复字符串 N 次（框线为多字节 UTF-8 字符，按整串重复；一次预分配 + Move 填充） }
 function DupeStr(const S: string; N: Integer): string;
 var
-  I: Integer;
+  LS, I: Integer;
 begin
-  Result := '';
-  for I := 1 to N do
-    Result := Result + S;
+  LS := System.Length(S);
+  if (N <= 0) or (LS = 0) then
+    Exit('');
+  SetLength(Result, LS * N);
+  for I := 0 to N - 1 do
+    Move(S[1], Result[I * LS + 1], LS);
 end;
 
-{ 按显示宽左对齐补空格（多字节安全：超宽截断到 N 列，不足补空格） }
+{ 按显示宽左对齐补空格（多字节安全：超宽截断到 N 列，不足补空格；一次预分配） }
 function PadRightWidth(const S: string; N: Integer): string;
 var
-  LCols: Integer;
-  I: Integer;
+  LCols, LPad, LBytes: Integer;
 begin
   LCols := Integer(StringDisplayWidth(S));
   if LCols >= N then
     Result := TruncateToWidth(S, N)
   else
   begin
-    Result := S;
-    for I := LCols + 1 to N do
-      Result := Result + ' ';
+    LPad := N - LCols;
+    LBytes := System.Length(S);
+    SetLength(Result, LBytes + LPad);
+    if LBytes > 0 then
+      Move(S[1], Result[1], LBytes);
+    FillChar(Result[LBytes + 1], LPad, ' ');
   end;
 end;
 
@@ -239,45 +251,89 @@ begin
 end;
 
 { 极小 HTML 实体解码（&amp; &lt; &gt; &quot; &#39; &nbsp;）——mermaid 标签
-  常用；其余原样保留（锚 grok decode_html_entities 但只做常用集） }
+  常用；其余原样保留（锚 grok decode_html_entities 但只做常用集）。
+  输出按输入长一次预分配、下标单遍填充（解码只缩短不增长）。 }
 function DecodeEntities(const S: string): string;
 var
-  I: Integer;
+  I, O, L: Integer;
 begin
-  Result := '';
+  L := System.Length(S);
+  SetLength(Result, L);
+  O := 0;
   I := 1;
-  while I <= System.Length(S) do
+  while I <= L do
   begin
     if S[I] = '&' then
     begin
       if System.Copy(S, I, 5) = '&amp;' then
       begin
-        Result := Result + '&'; Inc(I, 5); Continue;
+        Inc(O); Result[O] := '&'; Inc(I, 5); Continue;
       end
       else if System.Copy(S, I, 4) = '&lt;' then
       begin
-        Result := Result + '<'; Inc(I, 4); Continue;
+        Inc(O); Result[O] := '<'; Inc(I, 4); Continue;
       end
       else if System.Copy(S, I, 4) = '&gt;' then
       begin
-        Result := Result + '>'; Inc(I, 4); Continue;
+        Inc(O); Result[O] := '>'; Inc(I, 4); Continue;
       end
       else if System.Copy(S, I, 6) = '&quot;' then
       begin
-        Result := Result + '"'; Inc(I, 6); Continue;
+        Inc(O); Result[O] := '"'; Inc(I, 6); Continue;
       end
       else if System.Copy(S, I, 5) = '&#39;' then
       begin
-        Result := Result + ''''; Inc(I, 5); Continue;
+        Inc(O); Result[O] := ''''; Inc(I, 5); Continue;
       end
       else if System.Copy(S, I, 6) = '&nbsp;' then
       begin
-        Result := Result + ' '; Inc(I, 6); Continue;
+        Inc(O); Result[O] := ' '; Inc(I, 6); Continue;
       end;
     end;
-    Result := Result + S[I];
+    Inc(O); Result[O] := S[I];
     Inc(I);
   end;
+  SetLength(Result, O);
+end;
+
+{ 单遍按行切分（#10 分隔；中间空行保留为 ''；末段仅 Trim 非空才收；
+  与旧 Copy+Delete 头删逐行语义一致。容量倍增，均摊 O(1)/行） }
+function SplitSrcLines(const S: string): TStringArray;
+var
+  I, Start, N, Cap: Integer;
+  Tail: string;
+  procedure Push(const ALine: string);
+  begin
+    if N = Cap then
+    begin
+      if Cap = 0 then
+        Cap := 8
+      else
+        Cap := Cap * 2;
+      SetLength(Result, Cap);
+    end;
+    Result[N] := ALine;
+    Inc(N);
+  end;
+begin
+  Result := nil;
+  N := 0;
+  Cap := 0;
+  Start := 1;
+  I := 1;
+  while I <= System.Length(S) do
+  begin
+    if S[I] = #10 then
+    begin
+      Push(System.Copy(S, Start, I - Start));
+      Start := I + 1;
+    end;
+    Inc(I);
+  end;
+  Tail := System.Copy(S, Start, System.Length(S) - Start + 1);
+  if TrimStr(Tail) <> '' then
+    Push(Tail);
+  SetLength(Result, N);
 end;
 
 { 队首空白剔除 + 剥行内注释（%% 到行尾——mermaid 注释） }
@@ -301,29 +357,9 @@ function FallbackArt(const ASrc: string; ATooWide: Boolean): TMermaidArt;
 var
   L: array of string;
   I, J: Integer;
-  LSrc: string;
 begin
   { 源按行切 }
-  LSrc := ASrc;
-  SetLength(L, 0);
-  I := 1;
-  while I <= System.Length(LSrc) do
-  begin
-    if LSrc[I] = #10 then
-    begin
-      SetLength(L, System.Length(L) + 1);
-      L[High(L)] := System.Copy(LSrc, 1, I - 1);
-      System.Delete(LSrc, 1, I);
-      I := 1;
-      Continue;
-    end;
-    Inc(I);
-  end;
-  if TrimStr(LSrc) <> '' then
-  begin
-    SetLength(L, System.Length(L) + 1);
-    L[High(L)] := LSrc;
-  end;
+  L := SplitSrcLines(ASrc);
   Result.OK := False;
   Result.TooWide := ATooWide;
   if ATooWide then
@@ -785,7 +821,6 @@ var
   LR: string;
   LStmts: array of string;
   LK: Integer;
-  LSrc: string;
   LDirW: string;
   LSubStack: array of Integer;
   LCurGroup: Integer;
@@ -800,26 +835,7 @@ begin
   SetLength(LSubStack, 0);
   LCurGroup := -1;
   { 分行 }
-  LSrc := ASrc;
-  SetLength(LLines, 0);
-  LI := 1;
-  while LI <= System.Length(LSrc) do
-  begin
-    if LSrc[LI] = #10 then
-    begin
-      SetLength(LLines, System.Length(LLines) + 1);
-      LLines[High(LLines)] := System.Copy(LSrc, 1, LI - 1);
-      System.Delete(LSrc, 1, LI);
-      LI := 1;
-      Continue;
-    end;
-    Inc(LI);
-  end;
-  if TrimStr(LSrc) <> '' then
-  begin
-    SetLength(LLines, System.Length(LLines) + 1);
-    LLines[High(LLines)] := LSrc;
-  end;
+  LLines := SplitSrcLines(ASrc);
   for LI := 0 to System.Length(LLines) - 1 do
   begin
     LST := StripComment(LLines[LI]);
@@ -3474,32 +3490,12 @@ var
   LN: Integer;
   LSubTmp: string;
   LDirW: string;
-  LSrc: string;
 begin
   G := Default(TMermaidGraph);
   G.Dir := mdLR;   { classDiagram 默认横向（锚 mermaid 官方） }
   LCur := -1;      { -1 = 块外 }
   { 分行 }
-  LSrc := ASrc;
-  SetLength(LLines, 0);
-  LI := 1;
-  while LI <= System.Length(LSrc) do
-  begin
-    if LSrc[LI] = #10 then
-    begin
-      SetLength(LLines, System.Length(LLines) + 1);
-      LLines[High(LLines)] := System.Copy(LSrc, 1, LI - 1);
-      System.Delete(LSrc, 1, LI);
-      LI := 1;
-      Continue;
-    end;
-    Inc(LI);
-  end;
-  if TrimStr(LSrc) <> '' then
-  begin
-    SetLength(LLines, System.Length(LLines) + 1);
-    LLines[High(LLines)] := LSrc;
-  end;
+  LLines := SplitSrcLines(ASrc);
   for LI := 0 to System.Length(LLines) - 1 do
   begin
     LST := StripComment(TrimStr(LLines[LI]));
@@ -3648,33 +3644,13 @@ var
   LName, LShow: string;
   LSubTmp: string;
   LDirW: string;
-  LSrc: string;
   LFoundOp: Boolean;
 begin
   G := Default(TMermaidGraph);
   G.Dir := mdLR;   { erDiagram 默认横向（锚 mermaid 官方） }
   LCur := -1;
   { 分行 }
-  LSrc := ASrc;
-  SetLength(LLines, 0);
-  LI := 1;
-  while LI <= System.Length(LSrc) do
-  begin
-    if LSrc[LI] = #10 then
-    begin
-      SetLength(LLines, System.Length(LLines) + 1);
-      LLines[High(LLines)] := System.Copy(LSrc, 1, LI - 1);
-      System.Delete(LSrc, 1, LI);
-      LI := 1;
-      Continue;
-    end;
-    Inc(LI);
-  end;
-  if TrimStr(LSrc) <> '' then
-  begin
-    SetLength(LLines, System.Length(LLines) + 1);
-    LLines[High(LLines)] := LSrc;
-  end;
+  LLines := SplitSrcLines(ASrc);
   for LI := 0 to System.Length(LLines) - 1 do
   begin
     LST := StripComment(TrimStr(LLines[LI]));
@@ -3841,30 +3817,10 @@ var
   LCaption: string;
   LArrow: Integer;
   LColon: Integer;
-  LSrc: string;
 begin
   G := Default(TMermaidGraph);
   { 分行 }
-  LSrc := ASrc;
-  SetLength(LLines, 0);
-  LI := 1;
-  while LI <= System.Length(LSrc) do
-  begin
-    if LSrc[LI] = #10 then
-    begin
-      SetLength(LLines, System.Length(LLines) + 1);
-      LLines[High(LLines)] := System.Copy(LSrc, 1, LI - 1);
-      System.Delete(LSrc, 1, LI);
-      LI := 1;
-      Continue;
-    end;
-    Inc(LI);
-  end;
-  if TrimStr(LSrc) <> '' then
-  begin
-    SetLength(LLines, System.Length(LLines) + 1);
-    LLines[High(LLines)] := LSrc;
-  end;
+  LLines := SplitSrcLines(ASrc);
   for LI := 0 to System.Length(LLines) - 1 do
   begin
     LST := StripComment(TrimStr(LLines[LI]));
@@ -3949,30 +3905,10 @@ var
   LAnchor: TMermaidSeqAnchor;
   LId1, LId2: string;
   LP2, LText2: string;
-  LSrc: string;
   LPos: Integer;
 begin
   { 分行 }
-  LSrc := ASrc;
-  SetLength(LLines, 0);
-  LI := 1;
-  while LI <= System.Length(LSrc) do
-  begin
-    if LSrc[LI] = #10 then
-    begin
-      SetLength(LLines, System.Length(LLines) + 1);
-      LLines[High(LLines)] := System.Copy(LSrc, 1, LI - 1);
-      System.Delete(LSrc, 1, LI);
-      LI := 1;
-      Continue;
-    end;
-    Inc(LI);
-  end;
-  if TrimStr(LSrc) <> '' then
-  begin
-    SetLength(LLines, System.Length(LLines) + 1);
-    LLines[High(LLines)] := LSrc;
-  end;
+  LLines := SplitSrcLines(ASrc);
   for LI := 0 to System.Length(LLines) - 1 do
   begin
     LST := StripComment(TrimStr(LLines[LI]));
