@@ -5296,6 +5296,27 @@ begin
   B.Free;
 end;
 
+{ B78: efAnswerConfirm 载荷编解码契约直测（B69 单源解析 ConfirmFeedbackOf，
+  发射见 EmitConfirmAnswer：approve → 'approve'；deny+理由 → 'deny'#10'理由'；
+  空理由退化裸 'deny'）。拒因直达模型，解析错位即模型盲改重提——端到端
+  modal 键位用例抓不住错位类（空理由/裸拒绝/approve 串味），此处钉死。 }
+procedure TestConfirmFeedbackParse;
+begin
+  CheckEqual('', ConfirmFeedbackOf(''), 'empty payload');
+  CheckEqual('', ConfirmFeedbackOf('approve'), 'approve carries none');
+  CheckEqual('', ConfirmFeedbackOf('deny'), 'bare deny, no feedback');
+  CheckEqual('too vague', ConfirmFeedbackOf('deny' + #10 + 'too vague'),
+    'feedback verbatim');
+  CheckEqual('', ConfirmFeedbackOf('deny' + #10), 'deny+newline, still none');
+  CheckEqual('a' + #10 + 'b', ConfirmFeedbackOf('deny' + #10 + 'a' + #10 + 'b'),
+    'multiline feedback kept whole');
+  CheckEqual('太含糊，加步骤', ConfirmFeedbackOf('deny' + #10 + '太含糊，加步骤'),
+    'utf8 feedback byte-verbatim');
+  CheckEqual('', ConfirmFeedbackOf('denyX'), 'near-prefix not deny');
+  CheckEqual('', ConfirmFeedbackOf('xdeny' + #10 + 'y'), 'head-anchored');
+  CheckEqual('', ConfirmFeedbackOf('DENY' + #10 + 'y'), 'case-sensitive');
+end;
+
 { B3a 附带回归：出队计数如实（Alt+↑ 根导航 / picker Home-End / 模态拷贝
   均为纯状态零 effect；此前谎报致 loop 消费未填充 Fx——Alt+↑ 真机
   EAccessViolation，冒烟 8.4a 定点崩） }
@@ -5594,6 +5615,7 @@ begin
   T.Test('confirm modal keys (B3a)', @TestConfirmModalKeys);
   T.Test('confirm modal render (B3a)', @TestConfirmModalRender);
   T.Test('confirm feedback render (B69)', @TestConfirmFeedbackRender);
+  T.Test('confirm feedback parse contract (B78)', @TestConfirmFeedbackParse);
   T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
   T.Test('todo subview nav (B4)', @TestTodoSubviewNav);
 
