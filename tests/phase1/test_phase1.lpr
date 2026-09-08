@@ -1778,6 +1778,258 @@ begin
   Result := True;
 end;
 
+{ B62 痛点探针共享状态（子流排空开始事件 + 已排空计数；排空在 turn 线程，
+  主线程在 Done join 后读） }
+var
+  GSubDrainStarted: IEvent;
+  GSubDrained: Integer;
+
+type
+  TSubDrainCompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FLeft: Integer;
+    FEndSent: Boolean;
+  public
+    constructor Create(ADeltas: Integer);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
+
+  { 主调返 run_agent tool_use，子调慢排空（400×5ms），收尾返终文本 }
+  TSubDrainCancelProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+  public
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
+  PSubDrainCancelTask = ^TSubDrainCancelTask;
+  TSubDrainCancelTask = record
+    Rt: TRuntime;
+    Done: IEvent;
+  end;
+
+constructor TSubDrainCompletion.Create(ADeltas: Integer);
+begin
+  inherited Create;
+  FLeft := ADeltas;
+  FEndSent := False;
+end;
+
+function TSubDrainCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  if Assigned(GSubDrainStarted) then
+    GSubDrainStarted.SetEvent;
+  if FLeft > 0 then
+  begin
+    Dec(FLeft);
+    Inc(GSubDrained);
+    MsSleep(5);
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkTextDelta;
+    Delta.Text := 'x';
+    Exit(True);
+  end;
+  if not FEndSent then
+  begin
+    FEndSent := True;
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frStop;
+    Delta.Done := True;
+    Exit(True);
+  end;
+  Delta := EmptyStreamDelta;
+  Result := False;
+end;
+
+procedure TSubDrainCompletion.Cancel;
+begin
+end;
+
+procedure TSubDrainCancelProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TSubDrainCancelProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TSubDrainCancelProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TSubDrainCancelProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TSubDrainCancelProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TSubDrainCancelProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+begin
+  Inc(FCallCount);
+  if FCallCount = 1 then
+  begin
+    { 主 turn：run_agent tool_use }
+    SetLength(D, 3);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkToolUseStart;
+    D[0].ToolId := 'call_sub';
+    D[0].ToolName := TOOL_RUN_AGENT;
+    D[0].ToolIndex := 0;
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkToolUseEnd;
+    D[1].ToolId := 'call_sub';
+    D[1].ToolInput := TOwnedJson('{"prompt":"sub task"}');
+    D[2] := EmptyStreamDelta;
+    D[2].Kind := sdkMessageEnd;
+    D[2].FinishReason := frToolCalls;
+    D[2].Done := True;
+    Result := TBufferedCompletion.Create(D);
+  end
+  else if FCallCount = 2 then
+    { 子代理：慢排空 }
+    Result := TSubDrainCompletion.Create(400)
+  else
+  begin
+    { 主 turn 收尾 }
+    SetLength(D, 2);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkTextDelta;
+    D[0].Text := 'main final';
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkMessageEnd;
+    D[1].FinishReason := frStop;
+    D[1].Done := True;
+    Result := TBufferedCompletion.Create(D);
+  end;
+end;
+
+function TSubDrainCancelProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+procedure SubDrainCancelTurnProc(AData: Pointer);
+var
+  Task: PSubDrainCancelTask;
+begin
+  Task := PSubDrainCancelTask(AData);
+  try
+    Task^.Rt.RunTurnText('slow sub please');
+  except
+    on E: ECore do
+      { 取消路径不抛；若抛则 Done 仍置位避免测试挂死（M8 S14 同例） }
+      ;
+  end;
+  Task^.Done.SetEvent;
+end;
+
+{ B62 痛点回归：主 turn 取消必须打断子代理排空（与 B61 主排空同构；
+  锚 codex ShutdownFirst / grok Effect::Quit / opencode SSE abort）。
+  修前子排空吃满自然时长且以 soOk 收尾，修后 ECancelAbort 收敛 soAbort，
+  tool_result 带 cancelled，主 turn 继续收尾。 }
+procedure TestRuntimeSubagentCancelMidDrain;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TSubDrainCancelProvider;
+  Store: TApprovalStore;
+  Task: TSubDrainCancelTask;
+  Pool: IThreadPool;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  T0, T1: UInt64;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-subcancel-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-subcancel-home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/subcancel');
+  Sess := TSession.Create('subcancel-sess', '/ws/subcancel');
+  Rt := TRuntime.Create;
+  try
+    Prov := TSubDrainCancelProvider.Create;
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    { run_agent 需确认 → 批准（S32 同例） }
+    Store := EmptyApprovalStore;
+    Rt.SetApprovalStore(Store);
+    S32ConfirmCount := 0;
+    S32ConfirmResult := True;
+    Rt.SetConfirmCallback(@S32ConfirmHandler);
+
+    Rt.EnableSessionPersist(Home, WKey);
+
+    GSubDrained := 0;
+    GSubDrainStarted := Event(False);
+    Pool := ThreadPool(1);
+    Task.Rt := Rt;
+    Task.Done := Event(True);
+    Pool.SubmitDirect(@Task, @SubDrainCancelTurnProc);
+
+    { 等子流排空开始（5s 超时兜底），再取消 }
+    CheckTrue(GSubDrainStarted.WaitTimeout(5 * Int64(1000000000)), 'sub drain started');
+    T0 := GetTickCount64;
+    Rt.RequestCancel;
+    CheckTrue(Task.Done.WaitTimeout(5 * Int64(1000000000)), 'turn ended after cancel');
+    T1 := GetTickCount64;
+    CheckTrue(T1 - T0 < 1000, 'sub drain aborted fast, ms=' +
+      IntToStr(T1 - T0));
+    CheckTrue(GSubDrained < 100, 'sub drain cut short, n=' +
+      IntToStr(GSubDrained));
+    CheckEqual(3, Prov.CallCount, 'main tool + sub + main final');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    { soAbort → AOk=False：取消文本在 Error 面（协议：Ok=false 用 Error） }
+    CheckFalse(ToolResults[0].Ok, 'aborted result not ok');
+    CheckTrue(Pos('cancelled', ToolResults[0].Error) > 0,
+      'tool error reports cancel, got=' +
+      Copy(ToolResults[0].Error, 1, 120));
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
 procedure TestRuntimeSubagentFlow;
 var
   Home, WKey, TmpDir: string;
@@ -7525,6 +7777,7 @@ begin
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
   T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
+  T.Test('runtime subagent cancel mid drain (B62)', @TestRuntimeSubagentCancelMidDrain);
   T.Test('runtime plan confirm (B3b)', @TestRuntimePlanConfirm);
   T.Test('K73 drain measures multi think windows', @TestK73DrainMultiThinkWindows);
   T.Test('K75 retry hint clamped', @TestK75RetryHintClamped);

@@ -311,6 +311,16 @@ begin
       AH.DrainObserved(Comp, ADeltas, AThinkMsList);
       Exit(True);
     except
+      { B62：排空打断（主 turn 取消在子流内）→ soAbort（S32 取消出口；
+        EAbort 门与 ECore/ENextPasError 无交集，首捕获优先级显式） }
+      on E: EAbort do
+      begin
+        if AH.CancelPendingNow then
+          AErr := 'run_agent: cancelled'
+        else
+          AErr := 'run_agent: aborted: ' + E.Message;
+        Exit(False);
+      end;
       on E: EBudgetExhausted do
       begin
         AErr := 'run_agent: budget exhausted: ' + E.Message;

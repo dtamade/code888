@@ -429,7 +429,9 @@ procedure TRuntimeSubagentHost.DrainObserved(const AComp: ILLMCompletion;
   out ADeltas: specialize TArray<TStreamDelta>;
   out AThinkMsList: TInt64Array);
 begin
-  FRt.DrainCompletionObserved(AComp, ADeltas, AThinkMsList);
+  { B62：子排空与主排空同令牌（主 turn 取消打断子流； ECancelAbort 由
+    SubagentCompletion 首捕获收敛 soAbort） }
+  FRt.DrainCompletionObserved(AComp, ADeltas, AThinkMsList, True);
 end;
 
 function TRuntimeSubagentHost.ProviderMaxRetries: Integer;
