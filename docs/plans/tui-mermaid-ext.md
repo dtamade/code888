@@ -80,3 +80,10 @@
   首轮含一次中和写法自纠（`if False then Exit(True)` 死代码非中和，
   改 `if True then` 恒真）。pty E2E：mock 回复携带缺陷源码 fence →
   TUI 渲染 → 屏面 inner 框完整定位、D 位于框外。
+## 7. 刀 60 — pie 饼图终端 art（2026-09-08 收口）
+
+- **动机**：grok `third_party/mermaid-to-svg` 全图型引擎（pie/gantt/gitGraph/journey/…）量级过重（JS→SVG→PNG 栈 + 子进程隔离渲染），code888 不引入；pie 语义简单（标签:值列表），终端条形 art 可诚实表达，选为首个非盒绘图型扩展。
+- **设计**：`TMermaidKind` 加 `mkPie` + `TMermaidPie{Title,ShowData,Slices,Total}`；`ParsePie` 复刻 grok `parse_pie_diagram`（`pie [showData]` 声明、`title`、`%%` 注释、`"Label" : value` 经 core `TryStrToFloat`、total<=0/零切片/非法行/负值/超解析上限→False；声明词大小写不敏感为超集，只把落框变 art）；`BuildPieRows`（标题行 + 切片行 `标签  bar  百分比 [值]`，源码序，bar 宽 24（`█/░`，>0 至少 1 格），百分比一位小数整数拼串；超 `kMermaidMaxWidth`→False 走 TooWide 落源）；分发 `mkPie` 分支（解析失败→源码框，超宽→TooWide）；NodeHits 空（聚合文本行无节点盒，序列图空 G 同例）。
+- **三家对照**：grok 饼片按值降序、图例保序——终端取源码序保可预测（有意偏离，类型注释）；codex/opencode 无渲染（拒）。
+- **测试**：test_mermaid 30→**31**（TestKindOf 加 3 判定；新 TestPie：1:1 双片 50.0% + bar、标题/showData 值、5 路非法落框；TestFallbackOther 夹具 pie→gantt——pie 不再落框）；辨别一轮红恢复（百分比除数变异→红）。
+- **剩余**：gantt/journey/gitGraph/mindmap 等仍源码落框；PNG/Open Image 挂账不变（需引擎）。

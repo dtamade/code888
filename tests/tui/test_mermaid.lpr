@@ -38,6 +38,9 @@ begin
   CheckTrue(TuiMermaidKindOf('classDiagram-v2') = mkClass,
     'classDiagram-v2 → mkClass');
   CheckTrue(TuiMermaidKindOf('erDiagram') = mkEr, 'erDiagram → mkEr');
+  CheckTrue(TuiMermaidKindOf('pie') = mkPie, 'pie → mkPie');
+  CheckTrue(TuiMermaidKindOf('pie showData') = mkPie, 'pie showData → mkPie');
+  CheckTrue(TuiMermaidKindOf('  pie title 占比') = mkPie, 'pie leading space ok');
   CheckTrue(TuiMermaidKindOf('  graph TD') = mkGraph, 'leading space ok');
   CheckTrue(TuiMermaidKindOf('') = mkOther, 'empty → mkOther');
 end;
@@ -185,13 +188,13 @@ begin
   CheckTrue(Pos('授权推进', LJoined) > 0, 'transition label');
 end;
 
-{ 非支持图型（pie 等） → fallback（OK=False，行=源码+框） }
+{ 非支持图型（gantt 等） → fallback（OK=False，行=源码+框） }
 procedure TestFallbackOther;
 var
   A: TMermaidArt;
 begin
-  A := TuiMermaidRender('pie showData'#10'  "两刀" : 40');
-  CheckTrue(not A.OK, 'pie fallback');
+  A := TuiMermaidRender('gantt'#10'  title 排期'#10'  section 甲'#10'  任务 :a1, 2024-01-01, 1d');
+  CheckTrue(not A.OK, 'gantt fallback');
   CheckTrue(System.Length(A.Rows) >= 2, 'fallback rows');
   if System.Length(A.Rows) > 0 then
     CheckEqual('┌', System.Copy(A.Rows[0], 1, 3), 'fallback box top-left');
@@ -1512,6 +1515,43 @@ begin
   CheckEqual('  ', L[0], 'head verbatim');
 end;
 
+{ 刀 60：pie 饼图终端 art——标题行 + 切片行（标签/bar/百分比/showData 值）；
+  非法源（零切片/坏值/零总值/无冒号/负值）→ fallback }
+procedure TestPie;
+var
+  A: TMermaidArt;
+begin
+  { 基本两切片 1:1 → 各 50.0%，源码序 }
+  A := TuiMermaidRender('pie'#10'  "A" : 1'#10'  "B" : 1');
+  CheckTrue(A.OK, 'pie ok');
+  CheckTrue(not A.TooWide, 'pie not too wide');
+  CheckEqual(2, System.Length(A.Rows), 'pie two rows');
+  CheckTrue(System.Pos('A', A.Rows[0]) > 0, 'first row label A');
+  CheckTrue(System.Pos('50.0%', A.Rows[0]) > 0, 'first row 50.0%');
+  CheckTrue(System.Pos('█', A.Rows[0]) > 0, 'first row bar');
+  CheckTrue(System.Pos('B', A.Rows[1]) > 0, 'second row label B');
+  CheckTrue(System.Pos('50.0%', A.Rows[1]) > 0, 'second row 50.0%');
+  { 标题 + showData 值 }
+  A := TuiMermaidRender('pie showData'#10'  title 两刀'#10'  "两刀" : 40'#10'  "三刀" : 60');
+  CheckTrue(A.OK, 'pie title ok');
+  CheckEqual(3, System.Length(A.Rows), 'pie title + two rows');
+  CheckEqual('两刀', A.Rows[0], 'pie title row');
+  CheckTrue(System.Pos('40.0%', A.Rows[1]) > 0, 'pie 40.0%');
+  CheckTrue(System.Pos('(40)', A.Rows[1]) > 0, 'pie showData value');
+  CheckTrue(System.Pos('60.0%', A.Rows[2]) > 0, 'pie 60.0%');
+  { 非法源 → fallback }
+  A := TuiMermaidRender('pie'#10'  title 空图');
+  CheckTrue(not A.OK, 'pie no slices fallback');
+  A := TuiMermaidRender('pie'#10'  "A" : xx');
+  CheckTrue(not A.OK, 'pie bad value fallback');
+  A := TuiMermaidRender('pie'#10'  "A" : 0');
+  CheckTrue(not A.OK, 'pie zero total fallback');
+  A := TuiMermaidRender('pie'#10'  "A" 42');
+  CheckTrue(not A.OK, 'pie no colon fallback');
+  A := TuiMermaidRender('pie'#10'  "A" : -5'#10'  "B" : 10');
+  CheckTrue(not A.OK, 'pie negative fallback');
+end;
+
 { 实体表：常用集解码、未知原样、空串零长 }
 procedure TestDecodeEntities;
 begin
@@ -1549,6 +1589,7 @@ begin
   T.Test('self loop side lr/rl (K51)', @TestSelfLoopSide);
   T.Test('self loop label in group (K52)', @TestSelfLoopLabelGroup);
   T.Test('fallback other', @TestFallbackOther);
+  T.Test('pie (K60)', @TestPie);
   T.Test('oversize', @TestOversize);
   T.Test('empty', @TestEmpty);
   T.Test('chinese width', @TestChineseWidth);

@@ -4,8 +4,8 @@ unit code888.tui.mermaid;
  * 刀 24 — 消息流 mermaid 渲染面：` ```mermaid ` 围栏 → Unicode 盒绘图
  * art（纯函数，无 IO、无状态、禁 RTL）。
  *
- * 图型范围（锚 grok-build xai-grok-markdown mermaid.rs 首版）：
- *   graph/flowchart、sequenceDiagram、stateDiagram；
+ * 图型范围（锚 grok-build xai-grok-markdown mermaid.rs 首版 + 刀 25/刀 60 扩展）：
+ *   graph/flowchart、sequenceDiagram、stateDiagram、classDiagram、erDiagram、pie；
  * 不支持的图型 / 解析失败 / 超限 → 源码落框 fallback（锚 grok）。
  * 盒绘图按内部 kMermaidMaxWidth 渲染，超宽 → TooWide（调用方降级）。
  *
@@ -40,8 +40,8 @@ const
   RM_FRAME_H = CODE888_TUI_MERMAID_FRAME_H; RM_FRAME_V = CODE888_TUI_MERMAID_FRAME_V;
 
 type
-  { 图型判定（入口分支；刀 25 扩 class/er） }
-  TMermaidKind = (mkGraph, mkSequence, mkState, mkClass, mkEr, mkOther);
+  { 图型判定（入口分支；刀 25 扩 class/er；刀 60 扩 pie） }
+  TMermaidKind = (mkGraph, mkSequence, mkState, mkClass, mkEr, mkPie, mkOther);
 
   { 节点形状（锚 grok Shape + NodeExtra 子集） }
   TMermaidShape = (msBox, msRound, msDiamond, msCompartment);
@@ -132,6 +132,20 @@ type
     Items: array of TMermaidSeqItem;
   end;
 
+  { pie 图切片（锚 grok mermaid-to-svg pie_diagram.rs 解析语义子集） }
+  TMermaidPieSlice = record
+    Caption: string;
+    Value: Double;
+  end;
+
+  { pie 图：标题 + 切片（源码序；总值 Total） }
+  TMermaidPie = record
+    Title: string;
+    ShowData: Boolean;
+    Slices: array of TMermaidPieSlice;
+    Total: Double;
+  end;
+
   { 节点命中 span（刀 47）：某节点盒的一行（画布坐标——art 行 1:1 投影为
     块内逻辑行/显示列，故 Row = 块内行、[ColFrom, ColTo) = 盒内列区间）。
     NodeIdx = 图内节点下标；Caption = 节点标签（点击复制载荷）。
@@ -161,7 +175,7 @@ function CollectNodeHits(const G: TMermaidGraph): TNodeHitArray;
   TooWide=True → art.Rows 为超宽提示框 + 源。 }
 function TuiMermaidRender(const ASrc: string): TMermaidArt;
 
-{ 图型判定（块渲染器探测用：首行（去空白）匹配三种图型声明） }
+{ 图型判定（块渲染器探测用：首行（去空白）匹配各图型声明） }
 function TuiMermaidKindOf(const ALine: string): TMermaidKind;
 
 { 单遍按行切分（#10 分隔；中间空行保留；末段仅非空收。6 处分行单源） }
@@ -411,6 +425,9 @@ begin
     Exit(mkClass);
   if (LW = 'erdiagram') or (System.Copy(LW, 1, 9) = 'erdiagram') then
     Exit(mkEr);
+  { 刀 60：pie（`pie [showData]`；声明词大小写不敏感，锚 grok 超集） }
+  if (LW = 'pie') or (System.Copy(LW, 1, 4) = 'pie ') then
+    Exit(mkPie);
   Result := mkOther;
 end;
 
@@ -4188,6 +4205,141 @@ begin
   Result := True;
 end;
 
+{ ── 解析/渲染：pie ──────────────────────────────────────────────────── }
+
+{ pie 源解析（锚 grok mermaid-to-svg pie_diagram.rs parse 语义子集）：
+  首个有效行须为 `pie [showData]`；`title ...` 可选标题；`%%` 整行注释；
+  切片 `"Label" : value`（标签引号可选，值走 core TryStrToFloat）。
+  宽容侧：声明词/showData/title 大小写不敏感（grok 大小写敏感，此处只把
+  落框变成 art，不把 art 变成落框）；负值拒绝（终端条形无法诚实表达）。
+  total<=0 / 零切片 / 非法行 / 超解析上限 → False（调用方源码落框）。 }
+function ParsePie(const ASrc: string; out P: TMermaidPie): Boolean;
+var
+  LLines: TStringArray;
+  I, J, LC: Integer;
+  LLine, LTok, LRest, LLabel, LValStr: string;
+  LValue: Double;
+begin
+  P := Default(TMermaidPie);
+  Result := False;
+  LLines := SplitSrcLines(ASrc);
+  I := 0;
+  while I < System.Length(LLines) do
+  begin
+    LLine := TrimStr(LLines[I]);
+    if (LLine <> '') and (System.Copy(LLine, 1, 2) <> '%%') then
+      Break;
+    Inc(I);
+  end;
+  if I >= System.Length(LLines) then
+    Exit;
+  { 声明行首 token 须为 pie }
+  J := 1;
+  while (J <= System.Length(LLine)) and not IsSpace(LLine[J]) do Inc(J);
+  if LowerStr(System.Copy(LLine, 1, J - 1)) <> 'pie' then
+    Exit;
+  LRest := TrimStr(System.Copy(LLine, J, System.Length(LLine) - J + 1));
+  while LRest <> '' do
+  begin
+    J := 1;
+    while (J <= System.Length(LRest)) and not IsSpace(LRest[J]) do Inc(J);
+    LTok := LowerStr(System.Copy(LRest, 1, J - 1));
+    if LTok = 'showdata' then
+      P.ShowData := True;
+    LRest := TrimStr(System.Copy(LRest, J, System.Length(LRest) - J + 1));
+  end;
+  Inc(I);
+  while I < System.Length(LLines) do
+  begin
+    LLine := TrimStr(LLines[I]);
+    Inc(I);
+    if (LLine = '') or (System.Copy(LLine, 1, 2) = '%%') then
+      Continue;
+    if LowerStr(System.Copy(LLine, 1, 6)) = 'title ' then
+    begin
+      LLine := TrimStr(System.Copy(LLine, 7, System.Length(LLine) - 6));
+      if LLine <> '' then
+        P.Title := LLine;
+      Continue;
+    end;
+    LC := System.Pos(':', LLine);
+    if LC <= 0 then
+      Exit;
+    LLabel := TrimStr(System.Copy(LLine, 1, LC - 1));
+    if (System.Length(LLabel) >= 2) and (LLabel[1] = '"') and
+      (LLabel[System.Length(LLabel)] = '"') then
+      LLabel := System.Copy(LLabel, 2, System.Length(LLabel) - 2);
+    LValStr := TrimStr(System.Copy(LLine, LC + 1, System.Length(LLine) - LC));
+    if not TryStrToFloat(LValStr, LValue) then
+      Exit;
+    if LValue < 0 then
+      Exit;
+    if System.Length(P.Slices) >= kMermaidMaxNodes then
+      Exit;
+    SetLength(P.Slices, System.Length(P.Slices) + 1);
+    P.Slices[System.Length(P.Slices) - 1].Caption := LLabel;
+    P.Slices[System.Length(P.Slices) - 1].Value := LValue;
+    P.Total := P.Total + LValue;
+  end;
+  if System.Length(P.Slices) = 0 then
+    Exit;
+  if P.Total <= 0 then
+    Exit;
+  Result := True;
+end;
+
+{ pie art 行：可选标题 + 每切片一行 `标签  bar  百分比 [值]`（源码序；
+  grok 引擎饼片按值降序、图例保序——终端取源码序保可预测，注释见类型）。
+  bar 宽 kPieBarMax 按占比四舍五入、>0 切片至少 1 格，余段 ░ 补齐等宽；
+  百分比一位小数（整数十分位 tenth 拼串，不引入浮点格式化依赖）。
+  任一行超 kMermaidMaxWidth → False（调用方 TooWide 落源）。 }
+function BuildPieRows(const P: TMermaidPie; out ARows: TStringArray): Boolean;
+const
+  kPieBarMax = 24;
+var
+  I, LW, LFull, LTenth: Integer;
+  LCap, LBar, LPct, LRow: string;
+begin
+  Result := False;
+  SetLength(ARows, 0);
+  if (P.Total <= 0) or (System.Length(P.Slices) = 0) then
+    Exit;
+  LW := 0;
+  for I := 0 to System.Length(P.Slices) - 1 do
+  begin
+    LCap := TruncateToWidth(P.Slices[I].Caption, kMermaidLabelWidth);
+    if Integer(StringDisplayWidth(LCap)) > LW then
+      LW := Integer(StringDisplayWidth(LCap));
+  end;
+  for I := 0 to System.Length(P.Slices) - 1 do
+  begin
+    LFull := Integer(System.Round(P.Slices[I].Value / P.Total * kPieBarMax));
+    if (P.Slices[I].Value > 0) and (LFull <= 0) then
+      LFull := 1;
+    if LFull > kPieBarMax then
+      LFull := kPieBarMax;
+    LBar := DupeStr('█', LFull) + DupeStr('░', kPieBarMax - LFull);
+    LTenth := Integer(System.Round(P.Slices[I].Value / P.Total * 1000));
+    LPct := IntToStr(LTenth div 10) + '.' + IntToStr(LTenth mod 10) + '%';
+    LCap := TruncateToWidth(P.Slices[I].Caption, kMermaidLabelWidth);
+    LRow := PadRightWidth(LCap, LW) + '  ' + LBar + ' ' + LPct;
+    if P.ShowData then
+      LRow := LRow + ' (' + FloatToStr(P.Slices[I].Value) + ')';
+    if Integer(StringDisplayWidth(LRow)) > kMermaidMaxWidth then
+      Exit;
+    SetLength(ARows, System.Length(ARows) + 1);
+    ARows[System.Length(ARows) - 1] := LRow;
+  end;
+  if P.Title <> '' then
+  begin
+    SetLength(ARows, System.Length(ARows) + 1);
+    for I := System.Length(ARows) - 1 downto 1 do
+      ARows[I] := ARows[I - 1];
+    ARows[0] := TruncateToWidth(P.Title, kMermaidMaxWidth);
+  end;
+  Result := True;
+end;
+
 { ── 渲染入口 ───────────────────────────────────────────────────────── }
 
 function TuiMermaidRender(const ASrc: string): TMermaidArt;
@@ -4195,6 +4347,7 @@ var
   LKind: TMermaidKind;
   G: TMermaidGraph;
   Q: TMermaidSequence;
+  LPie: TMermaidPie;
   C: TCanvas;
   LLines: array of string;
   I: Integer;
@@ -4283,6 +4436,17 @@ begin
         Result.OK := True;
         Result.Rows := LLines;
         Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
+      end;
+    mkPie:
+      begin
+        LPie := Default(TMermaidPie);
+        if not ParsePie(ASrc, LPie) then
+          Exit(FallbackArt(ASrc, False));
+        if not BuildPieRows(LPie, LLines) then
+          Exit(FallbackArt(ASrc, True));
+        Result.OK := True;
+        Result.Rows := LLines;
+        { 命中 span：饼行为聚合文本行，无节点盒 → 空（序列图空 G 同例） }
       end;
     else
       Result := FallbackArt(ASrc, False);
