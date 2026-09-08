@@ -14,8 +14,7 @@ uses
   nextpas.core.git,
   nextpas.core.git.base,
   nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
-  nextpas.core.exception,
-  code888.protocol;
+  nextpas.core.exception;
 
 type
   { code888 约定的状态分类（index / workdir 双视角） }
@@ -68,6 +67,14 @@ type
 
 { 打开仓库；非 git 路径 / 不存在 -> EGitError }
 function OpenRepository(const APath: string): IGitRepository;
+
+{ 只读发现面（tui 装配点等经本包装查询仓库身份，不直连 core.git）：
+  GitDiscoverRepository = 向上查找 .git，命中返回仓库根，否则 ''；
+  GitIsRepository = 该路径是否在仓库内（含 worktree）。
+  初始化失败等 core 异常一律收敛为 False/''（fail-closed 由调用方按
+  unavailable 处理），不抛。 }
+function GitDiscoverRepository(const AStartPath: string): string;
+function GitIsRepository(const APath: string): Boolean;
 
 { 工具：TGitStatusKind -> 字符串（审计/reason） }
 function GitStatusKindToStr(K: TGitStatusKind): string;
@@ -351,20 +358,51 @@ end;
 function OpenRepository(const APath: string): IGitRepository;
 var
   CoreRepo: nextpas.core.git.IGitRepository;
-begin
-  if GManager = nil then
-    GManager := NewGitManager;
-  if not GManager.Initialized then
+
+  procedure EnsureManager;
   begin
-    if not GManager.Initialize then
-      raise EGitError.Create('GitManager initialize failed');
+    if GManager = nil then
+      GManager := NewGitManager;
+    if not GManager.Initialized then
+    begin
+      if not GManager.Initialize then
+        raise EGitError.Create('GitManager initialize failed');
+    end;
   end;
+
+begin
+  EnsureManager;
   if not GManager.IsRepository(APath) then
     raise EGitError.Create('Not a git repository: ' + APath);
   CoreRepo := GManager.OpenRepository(APath);
   if CoreRepo = nil then
     raise EGitError.Create('OpenRepository failed: ' + APath);
   Result := TCode888GitRepository.Create(CoreRepo);
+end;
+
+function GitDiscoverRepository(const AStartPath: string): string;
+begin
+  Result := '';
+  if AStartPath = '' then
+    Exit;
+  try
+    if GManager = nil then
+      GManager := NewGitManager;
+    if not GManager.Initialized then
+      if not GManager.Initialize then
+        Exit;
+    Result := GManager.DiscoverRepository(AStartPath);
+  except
+    on E: ECore do
+      Result := '';
+    on E: Exception do
+      Result := '';
+  end;
+end;
+
+function GitIsRepository(const APath: string): Boolean;
+begin
+  Result := GitDiscoverRepository(APath) <> '';
 end;
 
 initialization

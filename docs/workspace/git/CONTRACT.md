@@ -6,7 +6,11 @@
 ## 1. 模块职责
 
 向 agent 域暴露 **结构化** Status / Diff / Commit 等只读语义。  
-实现 **只** `uses nextpas.core.git`（及其公开 facade），把 core 能力收成 code888 约定类型与错误。
+实现 `uses`（穷举，2026-09-08 收敛）：`nextpas.core.git`（门面）+
+`nextpas.core.git.base`（状态/差异类型）+ `nextpas.core.git.libgit2`
+（**仅** factory 注册 `initialization`，无直接 FFI 调用）+
+`nextpas.core.base` / `nextpas.core.exception`（基础/错误）；
+**不** `uses` 其它 code888 单元（纯底座，protocol 亦无依赖）。
 
 **不负责**：libgit2 FFI、进程 `git` CLI 主路径（若 core 提供 CLI fallback，仍经 core，不经本模块再开旁路）。
 
@@ -48,11 +52,17 @@ end;
 // 纯函数：core TGitStatusFlags -> 双视角分类（表序即优先级，conflicted 首位；
 //   ignored 仅 workdir 侧可见；空集 -> gskNone）
 // FlagToIndexKind(F) / FlagToWorkdirKind(F) : TGitStatusKind
+
+// 只读发现面（tui 装配点等经本包装查仓库身份，不直连 core.git）：
+// GitDiscoverRepository(AStartPath) : string
+//   向上查找 .git，命中返回仓库根，否则 ''（空入参/初始化失败/core 异常 → ''，不抛）。
+// GitIsRepository(APath) : Boolean
+//   Discover 非空即真（含 worktree）；语义 = core IsRepository 的 fail-closed 包装。
 ```
 
 ## 3. 不变量
 
-1. **只通过 nextpas.core.git** 访问仓库；禁止本模块 `uses` libgit2 / 直接 spawn git 当正式路径  
+1. **只通过 nextpas.core.git 系**访问仓库（§1 穷举表）；禁止本模块 `uses` libgit2 直接调用 / 直接 spawn git 当正式路径  
 2. 对外句柄关闭后不可再用  
 3. Commit id 为约定十六进制字符串（与 core 对齐）  
 4. 改前读本 CONTRACT + bridge  

@@ -598,6 +598,36 @@ begin
   end;
 end;
 
+procedure TestGitDiscoverFindsRepo;
+var
+  RepoPath: string;
+begin
+  RepoPath := MakeFixtureRepo;
+  try
+    CheckTrue(GitDiscoverRepository(RepoPath) <> '', 'discover hits inside repo');
+    CheckTrue(GitIsRepository(RepoPath), 'is-repository true inside repo');
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+procedure TestGitDiscoverNonRepo;
+var
+  TmpDir: string;
+begin
+  TmpDir := PathJoin([GetTempDir, 'code888_git_plainsub']);
+  MkdirAll(TmpDir, PermDirDefault);
+  try
+    CheckEqual('', GitDiscoverRepository(TmpDir), 'discover misses outside repo');
+    CheckFalse(GitIsRepository(TmpDir), 'is-repository false outside repo');
+    CheckFalse(GitIsRepository(''), 'is-repository false on empty');
+    CheckFalse(GitIsRepository('/tmp/code888_nonexistent_xyz_9999'),
+      'is-repository false on missing path');
+  finally
+    RemoveAll(TmpDir);
+  end;
+end;
+
 begin
   GFixtureSeq := 0;
   T := TTestSuite.Create('code888.workspace.git');
@@ -625,6 +655,8 @@ begin
   T.Test('Error message non-empty', @TestErrorMessageNonEmpty);
   T.Test('DiffEx pathspec and unified', @TestDiffExOptions);
   T.Test('Blame file', @TestBlameFile);
+  T.Test('Discover finds repo', @TestGitDiscoverFindsRepo);
+  T.Test('Discover non-repo fail-closed', @TestGitDiscoverNonRepo);
   if not T.Run then
     Halt(1);
 end.
