@@ -4863,6 +4863,84 @@ begin
   CheckTrue(ResolveProvider('openai_responses') <> nil, 'resolvable');
 end;
 
+{ 精修：done 直达无前序也必须先有 start（start/end 配对不变量） }
+procedure TestResponsesDoneOnlyStartEnd;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  I: Integer;
+  StartIdx, EndIdx: Integer;
+begin
+  Body :=
+    'data: {"type":"response.output_item.done","item":{"type":"function_call",' +
+    '"id":"fc_9","call_id":"call_9","name":"w",' +
+    '"arguments":"{}"}}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":' +
+    '{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse: ' + Err);
+  StartIdx := -1;
+  EndIdx := -1;
+  for I := 0 to High(Acc) do
+  begin
+    if Acc[I].Kind = sdkToolUseStart then
+      StartIdx := I;
+    if Acc[I].Kind = sdkToolUseEnd then
+      EndIdx := I;
+  end;
+  CheckTrue(StartIdx >= 0, 'start synthesized');
+  CheckTrue(EndIdx > StartIdx, 'end after start');
+  CheckEqual('call_9', Acc[StartIdx].ToolId, 'start id');
+end;
+
+{ 精修：采样选项透传（三适配器面 uniformity） }
+procedure TestResponsesSamplingOptions;
+var
+  P: TResponsesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Opts: TCompletionOptions;
+begin
+  P := TResponsesProvider.Create('gpt-test');
+  try
+    P.SetScriptedResponse(200,
+      '{"output":[],"usage":{"input_tokens":0,"output_tokens":0,' +
+      '"total_tokens":0}}');
+    Opts := DefaultCompletionOptions;
+    Opts.TopP := 0.5;
+    Opts.Stop := MakeStopSequences('halt');
+    Opts.Seed := 7;
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+    SetLength(Tools, 0);
+    P.ChatCompletionOpts(Msgs, Tools, Opts);
+    CheckTrue(Pos('"top_p"', P.LastRequestJSON) > 0, 'top_p sent');
+    CheckTrue(Pos('"stop"', P.LastRequestJSON) > 0, 'stop sent');
+    CheckTrue(Pos('"seed"', P.LastRequestJSON) > 0, 'seed sent');
+    CheckTrue(Pos('halt', P.LastRequestJSON) > 0, 'stop value');
+  finally
+  end;
+end;
+
+{ 精修：usage 明细（cached/reasoning，缺失保持 0） }
+procedure TestResponsesUsageBreakdown;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+begin
+  Body :=
+    '{"output":[],"usage":{"input_tokens":10,"output_tokens":4,' +
+    '"total_tokens":14,' +
+    '"input_token_details":{"cached_tokens":3},' +
+    '"output_token_details":{"reasoning_tokens":2}}}';
+  CheckTrue(ParseResponsesNonStream(Body, Acc, Err), 'parse: ' + Err);
+  CheckTrue(Acc[High(Acc)].HasUsage, 'usage');
+  CheckEqual(Int64(3), Acc[High(Acc)].Usage.CacheReadInputTokens, 'cached');
+  CheckEqual(Int64(7), Acc[High(Acc)].Usage.NonCachedInputTokens, 'noncached');
+  CheckEqual(Int64(2), Acc[High(Acc)].Usage.ReasoningTokens, 'reasoning');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -4983,6 +5061,9 @@ begin
   T.Test('Responses provider scripted', @TestResponsesProviderScripted);
   T.Test('Responses unauthorized', @TestResponsesUnauthorized);
   T.Test('Responses registered', @TestResponsesRegistered);
+  T.Test('Responses done-only start end', @TestResponsesDoneOnlyStartEnd);
+  T.Test('Responses sampling options', @TestResponsesSamplingOptions);
+  T.Test('Responses usage breakdown', @TestResponsesUsageBreakdown);
   if not T.Run then
     Halt(1);
 end.

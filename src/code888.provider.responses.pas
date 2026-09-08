@@ -19,6 +19,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.json.value,
   nextpas.core.text,
+  nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.text.view,
   code888.protocol,
@@ -39,6 +40,11 @@ type
     FTemperature: Double;
     FMaxTokens: Integer;
     FToolChoice: TToolChoice;
+    FTopP: Double;
+    FStop: TStopSequences;
+    FSeed: Int64;
+    FFrequencyPenalty: Double;
+    FPresencePenalty: Double;
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
@@ -60,12 +66,22 @@ type
     procedure SetTemperature(ATemp: Double);
     procedure SetMaxTokens(AMax: Integer);
     procedure SetToolChoice(const AChoice: TToolChoice);
+    procedure SetTopP(ATopP: Double);
+    procedure SetStop(const AStop: TStopSequences);
+    procedure SetSeed(ASeed: Int64);
+    procedure SetFrequencyPenalty(AVal: Double);
+    procedure SetPresencePenalty(AVal: Double);
+    procedure SetCompletionOptions(const Options: TCompletionOptions);
+    function EffectiveOptions(const Options: TCompletionOptions): TCompletionOptions;
     procedure SetTransport(const ATransport: ILLMTransport);
     { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
     procedure ClearScriptedResponse;
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
+    function ChatCompletionOpts(const Messages: array of TMessage;
+      const Tools: array of TToolSpec;
+      const Options: TCompletionOptions): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
     property LastRequestJSON: string read FLastRequestJSON;
     property LastRequest: TLLMHttpRequest read FLastRequest;
@@ -85,6 +101,12 @@ function BuildResponsesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice): string; overload;
+function BuildResponsesRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences; ASeed: Int64;
+  AFrequencyPenalty, APresencePenalty: Double): string; overload;
 { 入站非流式：response.output[] → deltas（text/function_call + usage + end） }
 function ParseResponsesNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
@@ -97,12 +119,13 @@ procedure EnsureResponsesRegistered(const AModel: string = 'gpt-4o-mini');
 implementation
 
 type
-  { 流式 function_call 碎片桶（按 item id 聚合 arguments；name/call_id 后到补齐） }
+  { 流式 function_call 碎片桶（按 item id 聚合 arguments；name/call_id 后到补齐；
+    碎片经 Builder 累积，避免逐 chunk 字符串拼接 O(n²)，对齐 chat 适配 P8） }
   TRespToolBucket = record
     ItemId: string;
     CallId: string;
     Name: string;
-    Args: string;
+    ArgsB: IStringBuilder;
     Index: Integer;
     Started: Boolean;
     Ended: Boolean;
@@ -131,7 +154,7 @@ begin
   Buckets[Result].ItemId := AItemId;
   Buckets[Result].CallId := '';
   Buckets[Result].Name := '';
-  Buckets[Result].Args := '';
+  Buckets[Result].ArgsB := MakeStringBuilder(256);
   Buckets[Result].Index := Result;
   Buckets[Result].Started := False;
   Buckets[Result].Ended := False;
@@ -166,14 +189,17 @@ begin
     D.ToolId := B.ItemId;
   D.ToolName := B.Name;
   D.ToolIndex := B.Index;
-  if B.Args <> '' then
-    D.ToolInput := TOwnedJson(B.Args)
+  if B.ArgsB.ToString <> '' then
+    D.ToolInput := TOwnedJson(B.ArgsB.ToString)
   else
     D.ToolInput := TOwnedJson('{}');
   AccPush(Acc, N, D);
 end;
 
 function MapResponsesUsage(const Usage: TJsonValue; out U: TTokenUsage): Boolean;
+var
+  Details: TJsonValue;
+  Cached, Reasoning: Int64;
 begin
   Result := False;
   U := EmptyUsage;
@@ -184,6 +210,30 @@ begin
   U.TotalTokens := Usage.ObjectGet('total_tokens').AsInt;
   if U.TotalTokens = 0 then
     U.TotalTokens := U.InputTokens + U.OutputTokens;
+  { 明细对齐 chat 适配（缺失保持 0，不臆造）：input_token_details.cached_tokens、
+    output_token_details.reasoning_tokens }
+  if Usage.ObjectHas('input_token_details') then
+  begin
+    Details := Usage.ObjectGet('input_token_details');
+    if Details.IsObject and Details.ObjectHas('cached_tokens') then
+    begin
+      Cached := Details.ObjectGet('cached_tokens').AsInt;
+      U.CacheReadInputTokens := Cached;
+      if U.InputTokens >= Cached then
+        U.NonCachedInputTokens := U.InputTokens - Cached
+      else
+        U.NonCachedInputTokens := 0;
+    end;
+  end;
+  if Usage.ObjectHas('output_token_details') then
+  begin
+    Details := Usage.ObjectGet('output_token_details');
+    if Details.IsObject and Details.ObjectHas('reasoning_tokens') then
+    begin
+      Reasoning := Details.ObjectGet('reasoning_tokens').AsInt;
+      U.ReasoningTokens := Reasoning;
+    end;
+  end;
   Result := True;
 end;
 
@@ -213,6 +263,18 @@ function BuildResponsesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice): string;
+begin
+  Result := BuildResponsesRequestJSON(Messages, Tools, AModel, AStream,
+    ATemperature, AMaxTokens, AToolChoice, CTopPUnset, nil,
+    CSeedUnset, CPenaltyUnset, CPenaltyUnset);
+end;
+
+function BuildResponsesRequestJSON(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
+  const AToolChoice: TToolChoice; ATopP: Double;
+  const AStop: TStopSequences; ASeed: Int64;
+  AFrequencyPenalty, APresencePenalty: Double): string;
 var
   B: IJsonBuilder;
   I, J: Integer;
@@ -230,6 +292,30 @@ begin
   if AMaxTokens > 0 then
   begin
     B.Key('max_output_tokens'); B.Int(AMaxTokens);
+  end;
+  if TopPIsSet(ATopP) then
+  begin
+    B.Key('top_p'); B.Float(ATopP);
+  end;
+  if Length(AStop) > 0 then
+  begin
+    B.Key('stop');
+    B.BeginArray;
+    for I := 0 to High(AStop) do
+      B.Str(AStop[I]);
+    B.EndArray;
+  end;
+  if SeedIsSet(ASeed) then
+  begin
+    B.Key('seed'); B.Int(ASeed);
+  end;
+  if PenaltyIsSet(AFrequencyPenalty) then
+  begin
+    B.Key('frequency_penalty'); B.Float(AFrequencyPenalty);
+  end;
+  if PenaltyIsSet(APresencePenalty) then
+  begin
+    B.Key('presence_penalty'); B.Float(APresencePenalty);
   end;
   WriteResponsesToolChoice(B, AToolChoice);
   B.Key('input');
@@ -631,7 +717,7 @@ begin
         Buckets[BIdx].Started := True;
         EmitStart(Acc, N, Buckets[BIdx]);
       end;
-      Buckets[BIdx].Args := Buckets[BIdx].Args + Frag;
+      Buckets[BIdx].ArgsB.AppendStr(Frag);
       D := EmptyStreamDelta;
       D.Kind := sdkToolUseDelta;
       if Buckets[BIdx].CallId <> '' then
@@ -663,9 +749,9 @@ begin
         if Nm <> '' then
           Buckets[BIdx].Name := Nm;
         Frag := ViewToStr(Item.ObjectGet('arguments').AsStr);
-        if (Frag <> '') and (Buckets[BIdx].Args = '') then
+        if (Frag <> '') and (Buckets[BIdx].ArgsB.ToString = '') then
         begin
-          Buckets[BIdx].Args := Frag;
+          Buckets[BIdx].ArgsB.AppendStr(Frag);
           D := EmptyStreamDelta;
           D.Kind := sdkToolUseDelta;
           if Buckets[BIdx].CallId <> '' then
@@ -676,6 +762,12 @@ begin
           D.ToolIndex := Buckets[BIdx].Index;
           D.ToolArgsFrag := Frag;
           AccPush(Acc, N, D);
+        end;
+        if not Buckets[BIdx].Started then
+        begin
+          { done 直达（无 added/delta 前序）也先有 start：start/end 配对不变量 }
+          Buckets[BIdx].Started := True;
+          EmitStart(Acc, N, Buckets[BIdx]);
         end;
         if not Buckets[BIdx].Ended then
         begin
@@ -794,6 +886,11 @@ begin
   FTemperature := CTempUnset;
   FMaxTokens := 0;
   FToolChoice := UnsetToolChoice;
+  FTopP := CTopPUnset;
+  FStop := nil;
+  FSeed := CSeedUnset;
+  FFrequencyPenalty := CPenaltyUnset;
+  FPresencePenalty := CPenaltyUnset;
   FTransport := nil;
   FAPIKey := '';
   FKeyEnvName := '';
@@ -866,6 +963,71 @@ begin
   FToolChoice := AChoice;
 end;
 
+procedure TResponsesProvider.SetTopP(ATopP: Double);
+begin
+  FTopP := ATopP;
+end;
+
+procedure TResponsesProvider.SetStop(const AStop: TStopSequences);
+begin
+  FStop := AStop;
+end;
+
+procedure TResponsesProvider.SetSeed(ASeed: Int64);
+begin
+  FSeed := ASeed;
+end;
+
+procedure TResponsesProvider.SetFrequencyPenalty(AVal: Double);
+begin
+  FFrequencyPenalty := AVal;
+end;
+
+procedure TResponsesProvider.SetPresencePenalty(AVal: Double);
+begin
+  FPresencePenalty := AVal;
+end;
+
+procedure TResponsesProvider.SetCompletionOptions(const Options: TCompletionOptions);
+begin
+  if Options.Model <> '' then
+    FModel := Options.Model;
+  FTemperature := Options.Temperature;
+  FMaxTokens := Options.MaxTokens;
+  if ToolChoiceIsSet(Options.ToolChoice) then
+    FToolChoice := Options.ToolChoice;
+  FTopP := Options.TopP;
+  if Length(Options.Stop) > 0 then
+    FStop := Options.Stop;
+  FSeed := Options.Seed;
+  FFrequencyPenalty := Options.FrequencyPenalty;
+  FPresencePenalty := Options.PresencePenalty;
+end;
+
+function TResponsesProvider.EffectiveOptions(
+  const Options: TCompletionOptions): TCompletionOptions;
+begin
+  Result := Options;
+  if Result.Model = '' then
+    Result.Model := FModel;
+  if not TemperatureIsSet(Result.Temperature) then
+    Result.Temperature := FTemperature;
+  if Result.MaxTokens <= 0 then
+    Result.MaxTokens := FMaxTokens;
+  if not ToolChoiceIsSet(Result.ToolChoice) then
+    Result.ToolChoice := FToolChoice;
+  if not TopPIsSet(Result.TopP) then
+    Result.TopP := FTopP;
+  if Length(Result.Stop) = 0 then
+    Result.Stop := FStop;
+  if not SeedIsSet(Result.Seed) then
+    Result.Seed := FSeed;
+  if not PenaltyIsSet(Result.FrequencyPenalty) then
+    Result.FrequencyPenalty := FFrequencyPenalty;
+  if not PenaltyIsSet(Result.PresencePenalty) then
+    Result.PresencePenalty := FPresencePenalty;
+end;
+
 procedure TResponsesProvider.SetTransport(const ATransport: ILLMTransport);
 begin
   FTransport := ATransport;
@@ -896,7 +1058,8 @@ begin
   Result.URL := ResponsesURL;
   Result.ContentType := 'application/json';
   Result.Body := BuildResponsesRequestJSON(Messages, Tools, FModel, FStream,
-    FTemperature, FMaxTokens, FToolChoice);
+    FTemperature, FMaxTokens, FToolChoice, FTopP, FStop,
+    FSeed, FFrequencyPenalty, FPresencePenalty);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
@@ -905,44 +1068,91 @@ end;
 
 function TResponsesProvider.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
+end;
+
+function TResponsesProvider.ChatCompletionOpts(const Messages: array of TMessage;
+  const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion;
 var
   Acc: TStreamDeltaArray;
   Err, ECode, EMsg: string;
   Ok: Boolean;
   Req: TLLMHttpRequest;
   Resp: TLLMHttpResponse;
+  Eff: TCompletionOptions;
+  SavedModel: string;
+  SavedTemp: Double;
+  SavedMax: Integer;
+  SavedChoice: TToolChoice;
+  SavedTopP: Double;
+  SavedStop: TStopSequences;
+  SavedSeed: Int64;
+  SavedFreq, SavedPres: Double;
   RetryMs: Int64;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
       'openai_responses: no transport; SetTransport or SetScriptedResponse');
-  Req := BuildOutbound(Messages, Tools);
-  FLastRequest := Req;
-  Resp := FTransport.RoundTrip(Req);
-  if Resp.Status = 401 then
-  begin
-    { B8 整包路径：刷新出新 key → 重建请求再打一次；幂等单次 }
-    if RefreshAPIKey then
+  Eff := EffectiveOptions(Options);
+  SavedModel := FModel;
+  SavedTemp := FTemperature;
+  SavedMax := FMaxTokens;
+  SavedChoice := FToolChoice;
+  SavedTopP := FTopP;
+  SavedStop := FStop;
+  SavedSeed := FSeed;
+  SavedFreq := FFrequencyPenalty;
+  SavedPres := FPresencePenalty;
+  FModel := Eff.Model;
+  FTemperature := Eff.Temperature;
+  FMaxTokens := Eff.MaxTokens;
+  FToolChoice := Eff.ToolChoice;
+  FTopP := Eff.TopP;
+  FStop := Eff.Stop;
+  FSeed := Eff.Seed;
+  FFrequencyPenalty := Eff.FrequencyPenalty;
+  FPresencePenalty := Eff.PresencePenalty;
+  try
+    Req := BuildOutbound(Messages, Tools);
+    FLastRequest := Req;
+    Resp := FTransport.RoundTrip(Req);
+    if Resp.Status = 401 then
     begin
-      Req := BuildOutbound(Messages, Tools);
-      FLastRequest := Req;
-      Resp := FTransport.RoundTrip(Req);
+      { B8 整包路径：刷新出新 key → 重建请求再打一次；幂等单次 }
+      if RefreshAPIKey then
+      begin
+        Req := BuildOutbound(Messages, Tools);
+        FLastRequest := Req;
+        Resp := FTransport.RoundTrip(Req);
+      end;
     end;
+    if Resp.Status <> 200 then
+    begin
+      RetryMs := ParseRetryAfterMs(Resp.Headers);
+      RaiseStatusError(Resp.Status, Resp.Body, RetryMs);
+    end;
+    if FStream then
+      Ok := ParseResponsesSSE(Resp.Body, Acc, Err)
+    else
+      Ok := ParseResponsesNonStream(Resp.Body, Acc, Err);
+    if not Ok then
+      raise ELLMError.CreateEx(lecProtocolMalformed, Err);
+    if AccHasSdkError(Acc, ECode, EMsg) then
+      raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
+    Result := TBufferedCompletion.Create(Acc);
+  finally
+    FModel := SavedModel;
+    FTemperature := SavedTemp;
+    FMaxTokens := SavedMax;
+    FToolChoice := SavedChoice;
+    FTopP := SavedTopP;
+    FStop := SavedStop;
+    FSeed := SavedSeed;
+    FFrequencyPenalty := SavedFreq;
+    FPresencePenalty := SavedPres;
   end;
-  if Resp.Status <> 200 then
-  begin
-    RetryMs := ParseRetryAfterMs(Resp.Headers);
-    RaiseStatusError(Resp.Status, Resp.Body, RetryMs);
-  end;
-  if FStream then
-    Ok := ParseResponsesSSE(Resp.Body, Acc, Err)
-  else
-    Ok := ParseResponsesNonStream(Resp.Body, Acc, Err);
-  if not Ok then
-    raise ELLMError.CreateEx(lecProtocolMalformed, Err);
-  if AccHasSdkError(Acc, ECode, EMsg) then
-    raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
-  Result := TBufferedCompletion.Create(Acc);
 end;
 
 function TResponsesProvider.GetModels: specialize TArray<TLLMModel>;

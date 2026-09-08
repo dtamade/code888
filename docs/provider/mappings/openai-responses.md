@@ -23,6 +23,7 @@
 | `stream` | 流式路径 true |
 | `temperature` | Options；unset 省略 |
 | `max_output_tokens` | Options.MaxTokens；`>0` 才上送（注意键名非 `max_tokens`） |
+| `top_p` / `stop` / `seed` / `frequency_penalty` / `presence_penalty` | Options；unset/空省略（与 chat 适配同面） |
 | `tool_choice` | `TToolChoice`：auto/none/required 字面；named→`{type:function,name}`；**unset 省略** |
 | `input` | protocol 轮次 → 输入项数组（见下） |
 | `tools` | TToolSpec → `{type:function,name,description?,parameters}` |
@@ -68,7 +69,7 @@
 | `response.reasoning_summary_text.delta{delta}` | `sdkThinkingDelta`（空跳过） |
 | `response.output_item.added{item:function_call}` | `sdkToolUseStart`（`ToolId`=call_id，无则 item id） |
 | `response.function_call_arguments.delta{item_id,delta}` | 累积 + `sdkToolUseDelta`（首帧前补 start） |
-| `response.output_item.done{item:function_call}` | 未累积过的 arguments 补 delta + `sdkToolUseEnd`（`ToolInput`） |
+| `response.output_item.done{item:function_call}` | 未累积过的 arguments 补 delta + `sdkToolUseEnd`（`ToolInput`）；无前序 added/delta 时先补 start（start/end 配对不变量） |
 | `response.completed{response.usage}` | usage 回填 + `sdkMessageEnd`（有工具→`frToolCalls` 否则 `frStop`） |
 | `response.incomplete` | `sdkMessageEnd`（`frLength`） |
 | `response.failed{response.error}` / `response.error{error}` | `sdkError`（`responses_error`，`Done`） |
@@ -79,7 +80,9 @@
 ### 2.3 usage
 
 `response.usage`：`input_tokens/output_tokens/total_tokens` 直取；
-`total=0` → in+out 求和（不对 breakdown 臆造，与 chat 适配同纪律）。
+`total=0` → in+out 求和；明细 `input_token_details.cached_tokens` /
+`output_token_details.reasoning_tokens` guarded 回填（缺失保持 0，
+不对 breakdown 臆造，与 chat 适配同纪律）。碎片经 Builder 累积（P8）。
 
 ## 3. 三仓对照结论
 
