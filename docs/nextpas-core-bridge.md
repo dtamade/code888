@@ -134,7 +134,7 @@ nextpas.core.*（无 agent 语义）
 | code888 模块 | 正式依赖的 nextpas.core | 限制 / 说明 |
 |--------------|-------------------------|-------------|
 | `protocol` | 可选基础类型（如 json 表示） | **禁止** fs/git/http 业务调用；纯数据 |
-| `runtime` | **core.fs + core.git + core.process.sandbox + core.agent.resilience**（经 workspace 门面复用 git 原语，M7×D19 K97-K101） | 只发命令 / 调 `TLLMProvider`；不直连 `http` / `tui` |
+| `runtime` | **core.fs + core.git + core.process.sandbox + core.agent.resilience + core.thread.intf**（经 workspace 门面复用 git 原语，M7×D19 K97-K101；per-tool 取消令牌经 `ICancellationToken` 注入工具上下文，B65） | 只发命令 / 调 `TLLMProvider`；不直连 `http` / `tui` |
 | `session` | **`fs` + `json` + `git`（WorkdirPatchText/ApplyPatch/CheckoutPaths）+ `sync` + `platform.env`**（D19 落盘 + K97-K101 随迁） | 不持有物理树；不 chdir；**禁止** `http` / 业务 chdir |
 | `workspace` | `git` + `hooks`（Fire htWorkspaceEvent，单向扇出） | 编排 Command/Event；cwd 所有权在此域 |
 | `workspace/git` | `git`（+ `git.base` 类型 + `git.libgit2` 仅 factory 注册；零其它 code888 依赖） | 结构化 Status/Diff/Commit/Blame/Log + 只读发现面；错误门面；不直调 libgit2 FFI |
@@ -142,7 +142,7 @@ nextpas.core.*（无 agent 语义）
 | `workspace/worktree.util` | `platform.random`（OS 熵播种）+ `math.random`（TRandomGen 拉伸） | 短随机串（碰撞后缀）；禁自研 RNG/熵源；不依赖 crypto |
 | `workspace/restore` | `session`（只读） + `workspace` + `workspace/git` + `worktree.store`（只读） | M7×D19 恢复语义闭环：会话→工作树逻辑根重建（见 `workspace/restore/CONTRACT.md`） |
 | `workspace/permission` | `core.json`（纯解析；无 IO） | 只看 class，不看工具名 |
-| `tools` | 经 workspace；必要时 `http` 等 | 语义能力；不直接 git/chdir |
+| `tools` | 经 workspace；必要时 `http` 等；**exec 取消经 `core.async.cancellation`（turn 同步令牌→`IAsyncCancellationToken` 桥，直达 `TChild` Kill）+ `core.thread.intf`（`TToolContext.Cancel`，B65）** | 语义能力；不直接 git/chdir |
 | `hooks` | `core.thread` + `core.time` + `session`（只读 Session 引用）/ `config` | 不可阻塞主流程；经 protocol Event；10ms 固定窗口限流（外部执行器 observe） |
 | `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |
 | `provider` | `http`（含 HTTP/2；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配） | **唯一**正式出站；密钥不由 provider 持久化 |

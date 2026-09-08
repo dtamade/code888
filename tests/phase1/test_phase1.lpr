@@ -5121,6 +5121,139 @@ begin
   end;
 end;
 
+{ B65：turn 中途取消直达 Exec Kill（端到端）：sleep 15 跑在池线程，
+  主线程 +200ms RequestCancel；spawn 前拒收/中途 Kill 两条取消路径都收敛
+  为取消错，且 turn 中止（对照 opencode shell abort；断言与取消到达时序
+  无关：取消早到走拒收、晚到走 Kill）。注：第二轮 provider 调用或已发出，
+  但排空打断（B61 AAbortOnCancel 语义）→ 无文本落盘、无进一步工具执行。 }
+type
+  PExecCancelTask = ^TExecCancelTask;
+  TExecCancelTask = record
+    Rt: TRuntime;
+    Done: IEvent;
+  end;
+
+procedure ExecCancelTurnProc(AData: Pointer);
+var
+  Task: PExecCancelTask;
+begin
+  Task := PExecCancelTask(AData);
+  try
+    Task^.Rt.RunTurnText('run sleep');
+  except
+    on E: ECore do
+      { 取消路径不抛；若抛则 Done 仍置位避免测试挂死（M8 S14 同例） }
+      ;
+  end;
+  Task^.Done.SetEvent;
+end;
+
+procedure TestRuntimeExecCancelMidRun;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Task: TExecCancelTask;
+  Pool: IThreadPool;
+  Delay: IEvent;
+  T0, T1: UInt64;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  { 第一轮 Exec tool_use（sleep 15；取消后中止，第二轮 text 不应被消费） }
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_1';
+  D.ToolName := TOOL_EXEC;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_1';
+  D.ToolInput := TOwnedJson('{"command":"sleep 15"}');
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'finished';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+
+  Prov := TMultiTurnProvider.Create(D1, D2);
+
+  Sess := TSession.Create('b65-exec-cancel');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    SetLength(PermCtx.ExecAllowlist, 1);
+    PermCtx.ExecAllowlist[0] := 'sleep';
+    Rt.SetPermissionContext(PermCtx);
+    { Exec 能力声明 NeedsConfirm=true；测试用默认放行回调（S12 同例） }
+    S10ConfirmResult := True;
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    Pool := ThreadPool(1);
+    Task.Rt := Rt;
+    Task.Done := Event(True);
+    Pool.SubmitDirect(@Task, @ExecCancelTurnProc);
+
+    { +200ms 再取消：spawn 已发生走 Kill，未发生走 spawn 拒收 }
+    Delay := Event(False);
+    Delay.WaitTimeout(200 * Int64(1000000));
+    T0 := GetTickCount64;
+    Rt.RequestCancel;
+    { Done 25s：变异红（接线被掐断）跑满 sleep 15，超时必须大于它，否则
+      主线程先行释放 Rt，池线程回写悬垂（M2 实测 AV）。绿时约 1ms 即返。 }
+    CheckTrue(Task.Done.WaitTimeout(25 * Int64(1000000000)), 'turn ended after cancel');
+    T1 := GetTickCount64;
+    CheckTrue(T1 - T0 < 5000, 'no 15s wait, ms=' + IntToStr(T1 - T0));
+
+    { turn 中止：第二轮排空打断（调用已发出但无落盘），取消错落在
+      tool_result，状态 Cancelled }
+    CheckEqual(2, Prov.CallCount, 'rounds started (2nd drain aborted)');
+    CheckEqual(3, Sess.MessageCount, '3 messages');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'cancelled exec not ok');
+    CheckTrue(Pos('cancel', ToolResults[0].Error) > 0,
+      'tool result mentions cancel: ' + Copy(ToolResults[0].Error, 1, 120));
+    CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'state Cancelled');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { S11: 调用侧 schema 校验——类型不符的输入不入 Invoke（runtime 集成）。
   用 WriteFile：path 在根内（permission 放行）+ content 类型错（schema 拦截） }
 procedure TestRuntimeInvalidToolInput;
@@ -7981,6 +8114,7 @@ begin
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);
+  T.Test('runtime exec cancel mid-run kills (B65)', @TestRuntimeExecCancelMidRun);
   T.Test('runtime sandbox mode parse single point (D29)', @TestSandboxModeParse);
   T.Test('runtime exec context compare (M7xD19 knife-4)', @TestCompareResumeExecContext);
   T.Test('runtime logical root assembly (M7xD19 knife-5)', @TestLogicalRootAssembly);

@@ -14,6 +14,9 @@ uses
   nextpas.core.process,
   nextpas.core.process.sandbox,
   nextpas.core.test,
+  nextpas.core.text.conv,
+  nextpas.core.thread.cancel,
+  nextpas.core.thread.intf,
   nextpas.core.time.cpu,
   code888.version,
   code888.protocol,
@@ -1478,6 +1481,32 @@ begin
   CheckTrue(Pos('timed out', R.Error) > 0, 'error mentions timed out');
 end;
 
+{ B65：exec 取消——预取消令牌直达 Kill 通道（spawn 前拒收 + 快返取消错；
+  无线程确定性：取消先于执行到达） }
+procedure TestExecCancelledToken;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  R: TToolResult;
+  CS: ICancellationSource;
+  T0, T1: UInt64;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  CS := CreateCancellationSource;
+  CS.Cancel;
+  Ctx.Cancel := CS.Token;
+  Val := ParseInputValue('{"command":"sleep 30"}', Doc);
+  T0 := GetTickCount64;
+  CheckFalse(ToolExec(Ctx, Val, R), 'cancelled exec fails fast');
+  T1 := GetTickCount64;
+  CheckFalse(R.Ok, 'result not ok');
+  CheckTrue(Pos('cancel', R.Error) > 0, 'error mentions cancel, got=' +
+    Copy(R.Error, 1, 120));
+  CheckTrue(T1 - T0 < 5000, 'no 30s wait, ms=' + IntToStr(T1 - T0));
+end;
+
 { B17：超时归一纯函数——<=0 落默认，超帽钳帽，其余直通 }
 procedure TestExecTimeoutResolve;
 begin
@@ -2082,6 +2111,7 @@ begin
 
   { S12: per-tool Exec 超时 }
   T.Test('exec timeout kills long run', @TestExecTimeoutKills);
+  T.Test('exec cancelled token fails fast (B65)', @TestExecCancelledToken);
   T.Test('exec timeout resolve (B17)', @TestExecTimeoutResolve);
   T.Test('exec default timeout bounded (B17)', @TestExecDefaultTimeoutBounded);
   T.Test('exec stream raise contained (B17)', @TestExecStreamRaiseContained);

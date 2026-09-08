@@ -16,6 +16,7 @@ uses
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.process.sandbox,
+  nextpas.core.thread.intf,
   nextpas.core.fs,
   nextpas.core.git,
   nextpas.core.text.conv,
@@ -54,7 +55,7 @@ type
     procedure ApplySandboxConfig(AUseBwrap: Boolean;
       const AWritable: TStringArray; AExecTimeoutMs: Int64);
     procedure ApplyHookConfig(const ACfg: TConfig);
-    procedure InjectToolContextPerTool;
+    procedure InjectToolContextPerTool(const ACancel: ICancellationToken);
     function GitTargetStatusFor(const ALexical: string): TGitConfigStatus;
     function PrepareDecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
@@ -248,9 +249,11 @@ begin
     end;
 end;
 
-procedure TRuntimeEnv.InjectToolContextPerTool;
+procedure TRuntimeEnv.InjectToolContextPerTool(const ACancel: ICancellationToken);
 begin
   FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
+  { 本 turn 取消令牌直达工具上下文（Exec 取消 Kill 通道；nil = 旧语义） }
+  FToolCtx.Cancel := ACancel;
   if FUseBwrap then
   begin
     FToolCtx.Sandbox := DefaultSandboxSpec;

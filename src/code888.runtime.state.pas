@@ -165,7 +165,14 @@ var
   Ev: TEvent;
   B: IJsonBuilder;
 begin
-  Result := FState = seCancelled;
+  { 令牌直查（M8 S14 C1 同式）：turn 中途的 SetState 转移会覆盖 seCancelled，
+    仅读 FState 会在“取消落在工具执行段”时误判为未取消（B65 实测：exec 被
+    Kill 后 turn 照常 asObserving/asInferring 转移，ReInfer 打断处按
+    CancelPending 落 asFailed）。令牌同 turn 内只置位不清除，跨 turn 由
+    NewTurnCancel 重建，故稳定。 }
+  Result := (FState = seCancelled) or
+    ((FTurnCancel <> nil) and (FTurnCancel.Token <> nil) and
+     FTurnCancel.Token.IsCancelled);
   if not Result then Exit;
   if FCancelEventRecorded then Exit;
   FCancelEventRecorded := True;

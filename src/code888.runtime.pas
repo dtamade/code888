@@ -1443,9 +1443,14 @@ begin
 end;
 
 procedure TRuntime.InjectToolContextPerTool;
+var
+  LCancel: ICancellationToken;
 begin
   { S12/D29: per-tool 注入单源 env 簇（超时 + 沙箱规格） }
-  FEnv.InjectToolContextPerTool;
+  LCancel := nil;
+  if (FStateMgr.TurnCancel <> nil) and (FStateMgr.TurnCancel.Token <> nil) then
+    LCancel := FStateMgr.TurnCancel.Token;
+  FEnv.InjectToolContextPerTool(LCancel);
 end;
 
 function TRuntime.GetToolLogicalRoot: string;

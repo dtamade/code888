@@ -24,14 +24,138 @@ function ResolveExecTimeoutMs(AConfiguredMs: Int64): Int64;
 implementation
 
 uses
+  nextpas.core.async.cancellation,
   nextpas.core.exception,
   nextpas.core.text.utils,
   nextpas.core.path,
   nextpas.core.process,
   nextpas.core.process.sandbox,
+  nextpas.core.thread.intf,
   nextpas.core.time.base,
   code888.workspace.permission,
   code888.tools.errors;
+
+type
+  { turn 同步取消令牌 → TChild 异步令牌桥（tools 私有；唯一消费者 TChild
+    仅轮询 IsCancelled）。Cancel 置本地位（源令牌不可反向取消）；
+    OnCancel 在已取消时即调，否则登记（源侧切换只经轮询可见，不另起
+    观察线程）；子令牌共享源、本地位独立；Detach 无父链可摘（no-op）。 }
+  TTurnCancelAdapter = class(TInterfacedObject, IAsyncCancellationToken)
+  private
+    FSrc: ICancellationToken;
+    FLocal: Boolean;
+    FCbs: array of TCancelCallback;
+    FCtxs: array of Pointer;
+  public
+    constructor Create(const ASrc: ICancellationToken);
+    procedure Cancel;
+    function IsCancelled: Boolean;
+    procedure OnCancel(ACallback: TCancelCallback; AContext: Pointer = nil);
+    procedure RemoveOnCancel(ACallback: TCancelCallback; AContext: Pointer = nil);
+    function CreateChildToken: IAsyncCancellationToken;
+    procedure DetachFromParent;
+    function WaitForCancel(ATimeoutMs: UInt32 = 0): Boolean;
+  end;
+
+constructor TTurnCancelAdapter.Create(const ASrc: ICancellationToken);
+begin
+  inherited Create;
+  FSrc := ASrc;
+end;
+
+procedure TTurnCancelAdapter.Cancel;
+var
+  I: Integer;
+begin
+  FLocal := True;
+  for I := 0 to High(FCbs) do
+    FCbs[I](FCtxs[I]);
+  SetLength(FCbs, 0);
+  SetLength(FCtxs, 0);
+end;
+
+function TTurnCancelAdapter.IsCancelled: Boolean;
+begin
+  Result := FLocal or ((FSrc <> nil) and FSrc.IsCancelled);
+end;
+
+procedure TTurnCancelAdapter.OnCancel(ACallback: TCancelCallback; AContext: Pointer);
+begin
+  if IsCancelled then
+  begin
+    ACallback(AContext);
+    Exit;
+  end;
+  SetLength(FCbs, Length(FCbs) + 1);
+  SetLength(FCtxs, Length(FCtxs) + 1);
+  FCbs[High(FCbs)] := ACallback;
+  FCtxs[High(FCtxs)] := AContext;
+end;
+
+procedure TTurnCancelAdapter.RemoveOnCancel(ACallback: TCancelCallback; AContext: Pointer);
+var
+  I, J: Integer;
+begin
+  for I := High(FCbs) downto 0 do
+    if (FCbs[I] = ACallback) and (FCtxs[I] = AContext) then
+    begin
+      for J := I to High(FCbs) - 1 do
+      begin
+        FCbs[J] := FCbs[J + 1];
+        FCtxs[J] := FCtxs[J + 1];
+      end;
+      SetLength(FCbs, Length(FCbs) - 1);
+      SetLength(FCtxs, Length(FCtxs) - 1);
+    end;
+end;
+
+function TTurnCancelAdapter.CreateChildToken: IAsyncCancellationToken;
+begin
+  Result := TTurnCancelAdapter.Create(FSrc);
+end;
+
+procedure TTurnCancelAdapter.DetachFromParent;
+begin
+  { 无父侧注册表（子只共享源引用），摘链 no-op（幂等安全） }
+end;
+
+function TTurnCancelAdapter.WaitForCancel(ATimeoutMs: UInt32): Boolean;
+begin
+  if FLocal then
+    Exit(True);
+  if FSrc = nil then
+    Exit(False);
+  if ATimeoutMs = 0 then
+  begin
+    { 无限等待：源事件 100ms 切片轮询（无 sleep 门面需求；当前无调用方，
+      仅补接口语义正确，TChild 只轮询 IsCancelled） }
+    while not IsCancelled do
+      FSrc.WaitCancellation(100000000);
+    Result := True;
+  end
+  else
+    Result := IsCancelled or FSrc.WaitCancellation(Int64(ATimeoutMs) * 1000000);
+end;
+
+{ Exec 执行单点（超时 + 可选取消）：Cancel=nil 走旧 RunInTimeout；
+  非 nil 经 TCommand 取消通道（取消即 Kill，对照 opencode shell abort）。
+  超时/输出帽与旧路径逐项一致（Timeout + 64MiB MaxOutput）。 }
+function ExecRun(const AExePath: string; const AArgs: TStringArray;
+  const ACtx: TToolContext; ATimeoutMs: Int64): TProcessOutput;
+var
+  LAdapter: IAsyncCancellationToken;
+begin
+  if ACtx.Cancel = nil then
+    Result := RunInTimeout(AExePath, AArgs, ACtx.LogicalRoot,
+      TDuration.FromMilliseconds(ATimeoutMs))
+  else
+  begin
+    LAdapter := TTurnCancelAdapter.Create(ACtx.Cancel);
+    Result := Command(AExePath).Args(AArgs).Dir(ACtx.LogicalRoot)
+      .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
+      .MaxOutput(cProcessDefaultMaxOutput).CancelToken(LAdapter).Output;
+  end;
+end;
 
 function TokenizeCommandLine(const S: string): TStringArray;
 var
@@ -151,10 +275,10 @@ begin
         Exit(False);
       end;
       WrappedArgs := BuildBwrapCommand(ACtx.Sandbox, ExePath, Args);
-      Out := RunInTimeout(BwrapPath, WrappedArgs, ACtx.LogicalRoot, TDuration.FromMilliseconds(LTimeoutMs));
+      Out := ExecRun(BwrapPath, WrappedArgs, ACtx, LTimeoutMs);
     end
     else
-      Out := RunInTimeout(ExePath, Args, ACtx.LogicalRoot, TDuration.FromMilliseconds(LTimeoutMs));
+      Out := ExecRun(ExePath, Args, ACtx, LTimeoutMs);
     if Assigned(ACtx.OnStream) and (Out.StdOut <> '') then
     begin
       Item.Kind := tskText; Item.Text := Out.StdOut;
@@ -163,6 +287,13 @@ begin
   except
     on E: EProcessError do
     begin
+      { spawn 前拒收抛 EProcessError（core 原文带 cancelled）：令牌已取消即
+        归一为取消错，与中途 Kill 的 Cancelled 映射一致 }
+      if (ACtx.Cancel <> nil) and ACtx.Cancel.IsCancelled then
+      begin
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'cancelled');
+        Exit(False);
+      end;
       AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: ' + E.Message);
       Exit(False);
     end;
@@ -179,6 +310,12 @@ begin
       AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: foreign: ' + CurrentExceptionMessage);
       Exit(False);
     end;
+  end;
+  if Out.Cancelled then
+  begin
+    { 取消优先于超时（同 ms 竞争时用户意图为准；对照 opencode abort 盖超时） }
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'cancelled');
+    Exit(False);
   end;
   if Out.TimedOut then
   begin

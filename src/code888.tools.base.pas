@@ -9,6 +9,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.types,
   nextpas.core.process.sandbox,
+  nextpas.core.thread.intf,
   code888.version,
   code888.protocol,
   code888.workspace.git;
@@ -44,6 +45,9 @@ type
     OnStream: TToolStreamCallback;
     ExecTimeoutMs: Int64;
     Sandbox: TSandboxSpec;
+    { turn 取消令牌（nil = 无取消源，走旧 RunInTimeout 语义；非 nil 时 Exec
+      经 TCommand 取消通道，取消即 Kill。对照 opencode shell abort 信号） }
+    Cancel: ICancellationToken;
   end;
 
   TToolInvoke = function(const ACtx: TToolContext;
