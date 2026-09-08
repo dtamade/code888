@@ -1,0 +1,28 @@
+PHASE round1
+PHASE round2
+PHASE round3
+PHASE round4
+PHASE round4b
+PHASE round5-pre
+PHASE round5
+PHASE round6-zh
+PHASE round6-en
+PHASE round6-ja
+PHASE round7.5
+PHASE round7.8
+PHASE round7
+PHASE round8.0
+PHASE round7.9
+PHASE round8.1
+PHASE round8.2
+PHASE round8.3
+PHASE round8.4a
+PHASE round8.4b
+PHASE round8.5
+PHASE round8.6a
+PHASE round8.6b
+PHASE round8.7a
+PHASE round8.7b
+PHASE round8.8
+SMOKE OK: round1 dialogue + round2 resume history + round3 path autocomplete + round4 /optimize backfill + round4b one-step undo + round5 SS3 arrows + round6 prompt completion (zh/en/ja) + round7 /new + round7.5 /help menu + round7.8 arrow-select + round7.9 bracketed paste + round8.0 delete/word-delete + round8.1 home/end + round8.2 ctrl+delete + round8.3 ctrl+left-word + round8.4a/b alt+up/down root nav (6-msg convo) + round8.5 path-completion fail-soft + round8.6a multiline-composer up caret + round8.6b empty-composer up scroll + round8.7a/b SGR-mouse fold + restore (S41) + round8.8 SGR-mouse subtree search + jump (S43) (clean exits on 1-3,5-7)
+smoke=0
