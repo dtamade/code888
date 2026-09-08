@@ -51,10 +51,6 @@ function TuiImageFromDataUri(const ARef: string; out AMime: string;
   渲染面只认 PNG（kitty f=100 直传）；其余格式降级文本。 }
 function TuiPngSize(const ABytes: TBytes; out AW, AH: Integer): Boolean;
 
-{ B18：兜底 RGBA 解码（主解码器拒收后的 fail-soft 路；空/损坏/炸弹输入 → nil，
-  不抛）。直测入口（B15 先例）。 }
-function FallbackPngDecodeRgba(const APng: TBytes; out AW, AH: Integer): TBytes;
-
 { 像素 → cell 占位尺寸（锚 grok fit_image_to_cells：cell 宽高比 0.5——
   先按最大列适配，行超限再按最大行收窄；非法输入退化 1×1）。
   返回 False = 输入非法（宽/高 ≤ 0）。 }
@@ -132,8 +128,6 @@ uses
   nextpas.core.image.dispatch,
   nextpas.core.image.base,
   nextpas.core.image.png,
-  nextpas.core.compress,
-  nextpas.core.bytes.ops,
   nextpas.core.text.conv,
   nextpas.core.text.format,
   nextpas.core.text.utils;
@@ -305,81 +299,12 @@ begin
   Result := True;
 end;
 
-function FallbackPngDecodeRgba(const APng: TBytes; out AW, AH: Integer): TBytes;
+{ UI 线程炸弹封口（外来字节先限维再解码；三仓一致：codex 2048/6000 边、
+    grok 2000 边 + 2.4M 像素区）：边 ≤ 4096（4K 截图可用）且面积 ≤ 16M 像素。
+    由 core PngDecodeRgbaWithLimits 单源执行，本单元只定策略值。 }
 const
-  { B18 炸弹封口（UI 线程解码外来字节；先限维再解码三仓一致：
-    codex 2048/6000 边、grok 2000 边 + 2.4M 像素区）。
-    边 ≤ 4096（4K 截图可用）且面积 ≤ 16M 像素（RGBA 期望 ≤ 64MB，
-    与输入帽同量级；主解码器先行，合法大图不走此路）。 }
-  kPngMaxSide = 4096;
-  kPngMaxPixels: Int64 = 16777216;
-var
-  LPos: Integer;
-  LLen: LongWord;
-  LRemain: LongWord;
-  LChunkEnd: Integer;
-  LIDAT: TBytes;
-  LChunk: TBytes;
-  LRaw: TBytes;
-  LRowBytes: Integer;
-  LExpected: Integer;
-  LI: Integer;
-
-  { 失败单点：nil + 清零维数，不留半态（调用方仅凭长度判失败，但未来
-    调用方不应看到 stale 维数；过滤器中道拒收亦清掉已解行） }
-  procedure Fail;
-  begin
-    Result := nil; AW := 0; AH := 0;
-  end;
-
-begin
-  Result := nil; AW := 0; AH := 0;
-  if not TuiPngSize(APng, AW, AH) then Exit;
-  if (AW <= 0) or (AH <= 0) or (AW > kPngMaxSide) or (AH > kPngMaxSide) then
-  begin Fail; Exit; end;
-  if Int64(AW) * Int64(AH) > kPngMaxPixels then
-  begin Fail; Exit; end;
-  { 32 位域前置：后继 Integer(LLen) 与 LPos 步进恒安全 }
-  if System.Length(APng) > High(Integer) then begin Fail; Exit; end;
-  LRowBytes := AW * 4 + 1;
-  LExpected := AH * LRowBytes;
-  LPos := 8;
-  LIDAT := nil;
-  while LPos + 8 <= System.Length(APng) do
-  begin
-    LLen := (LongWord(APng[LPos]) shl 24) or (LongWord(APng[LPos+1]) shl 16) or (LongWord(APng[LPos+2]) shl 8) or LongWord(APng[LPos+3]);
-    { LongWord 域先验：块数据不得超出剩余字节。旧代码直接 Integer(LLen)——
-      伪造 LLen ≥ $80000000 回绕为负：小 LChunkEnd 骗过越界检查（4GB
-      SetLength）或零/负步进原地踏步（零字节输入即冻 UI）。此处 LLen ≤
-      剩余 < 2^31，Integer() 与 +12 步进恒正。 }
-    LRemain := LongWord(System.Length(APng) - (LPos + 8));
-    if LLen > LRemain then begin Fail; Exit; end;
-    LChunkEnd := LPos + 8 + Integer(LLen) + 4;
-    if LChunkEnd > System.Length(APng) then begin Fail; Exit; end;
-    if (APng[LPos+4] = Ord('I')) and (APng[LPos+5] = Ord('D')) and (APng[LPos+6] = Ord('A')) and (APng[LPos+7] = Ord('T')) then
-    begin
-      SetLength(LChunk, LLen);
-      if LLen > 0 then Move(APng[LPos+8], LChunk[0], LLen);
-      BytesAppend(LIDAT, @LChunk[0], LLen);
-    end
-    else if (APng[LPos+4] = Ord('I')) and (APng[LPos+5] = Ord('E')) and (APng[LPos+6] = Ord('N')) and (APng[LPos+7] = Ord('D')) then Break;
-    Inc(LPos, 8 + Integer(LLen) + 4);
-  end;
-  if System.Length(LIDAT) = 0 then begin Fail; Exit; end;
-  try
-    { 期望值封顶（core 默认 256MB 太松）；超限 raise 由既有 except 吞没 }
-    LRaw := DeflateDecompressWithMaxOutputSize(LIDAT, SizeUInt(LExpected));
-  except
-    Fail; Exit;
-  end;
-  if System.Length(LRaw) < LExpected then begin Fail; Exit; end;
-  SetLength(Result, LExpected - AH);
-  for LI := 0 to AH - 1 do
-  begin
-    if LRaw[LI * LRowBytes] <> 0 then begin Fail; Exit; end;
-    Move(LRaw[LI * LRowBytes + 1], Result[LI * AW * 4], AW * 4);
-  end;
-end;
+  kTuiPngMaxSide = 4096;
+  kTuiPngMaxPixels: Int64 = 16777216;
 
 function TuiImageHalfBlockFromPng(const APng: TBytes;
   AMaxCols, AMaxRows: Integer; out ACols, ARows: Integer;
@@ -405,7 +330,15 @@ begin
     LW := LInfo.Width;
     LH := LInfo.Height;
   except
-    LRgba := FallbackPngDecodeRgba(APng, LW, LH);
+    { 第二实现已删除：同函数 core 限参形态承接炸弹封口（与旧兜底同帽）；
+      抛错（含 CRC 不容忍——旧兜底曾放行坏 CRC，现 fail-closed 收紧）→
+      降级 False，不炸 }
+    try
+      LRgba := PngDecodeRgbaWithLimits(APng, LW, LH,
+        kTuiPngMaxSide, kTuiPngMaxPixels);
+    except
+      Exit;
+    end;
     if System.Length(LRgba) = 0 then Exit;
   end;
   if not TuiFitImageToCells(LW, LH, AMaxCols, AMaxRows, ACols, ARows) then

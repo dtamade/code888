@@ -333,7 +333,7 @@ begin
   CheckEqual('', TuiImageMimeOfBytes(LB), 'empty rejected');
 end;
 
-{ B18：伪造块追加器（CRC 填零——fallback 不校验 CRC， ancillary 容忍） }
+{ 伪造块追加器（CRC 填零——core 解码器逐块验 CRC，零 CRC 即拒） }
 procedure AppendChunkRaw(var ABytes: TBytes; const ATail: TBytes);
 var
   P, I: Integer;
@@ -363,11 +363,14 @@ begin
   ABytes[P + 11 + System.Length(AData)] := 0;
 end;
 
-{ B18：伪造块长直拒——$FFFFFFF4（零步进冻 UI）与 $FFFFFFFF（4GB 分配） }
-procedure TestFallbackForgedChunkLen;
+{ 限参伪造块长直拒（旧 B18 兜底测试移植）：零 CRC 伪造块经主解码 CRC 拒收后，
+  core 限参形态同样拒收 → 半块降级 False（旧兜底不验 CRC 曾在此处行为不同，
+  现 fail-closed 收紧；零步进/回绕输入仍快速拒绝不冻 UI） }
+procedure TestLimitedForgedChunkLen;
 var
-  LB, LRgba: TBytes;
-  LW, LH: Integer;
+  LB: TBytes;
+  LC, LR: Integer;
+  LCells: TTuiHalfCells;
   Tail: TBytes;
 begin
   { PngHeader 只有 24 字节（IHDR 数据缺 5 字节 + CRC）：补齐成完整 IHDR
@@ -378,50 +381,52 @@ begin
   AppendChunkRaw(LB, Tail);
   AppendChunk(LB, LongWord($FFFFFFF4), 'XXXX', nil);
   AppendChunk(LB, 0, 'IEND', nil);
-  LRgba := FallbackPngDecodeRgba(LB, LW, LH);
-  CheckTrue(LRgba = nil, 'hang-step len rejected fast');
-  CheckEqual(0, LW, 'dims cleared on reject');
+  CheckFalse(TuiImageHalfBlockFromPng(LB, 40, 24, LC, LR, LCells),
+    'hang-step len rejected fast');
+  CheckEqual(0, LC, 'dims cleared on reject');
 
   LB := PngHeader(8, 8);
   AppendChunkRaw(LB, Tail);
   AppendChunk(LB, LongWord($FFFFFFFF), 'XXXX', nil);
   AppendChunk(LB, 0, 'IEND', nil);
-  LRgba := FallbackPngDecodeRgba(LB, LW, LH);
-  CheckTrue(LRgba = nil, 'wrap-around len rejected fast');
+  CheckFalse(TuiImageHalfBlockFromPng(LB, 40, 24, LC, LR, LCells),
+    'wrap-around len rejected fast');
 end;
 
-{ B18：维数双帽——65536 边与 4097 边界；4096 边放行；8×8 合法对照 }
-procedure TestFallbackInsaneDims;
+{ 限参维数双帽（旧 B18 兜底测试移植到 shipped 路径）：合法大图走主解码器
+  （core 默认帽），超 core 默认帽的合法图与坏 CRC 图走限参形态同帽拒绝 }
+procedure TestLimitedInsaneDims;
 var
-  LPix, LPng, LRgba: TBytes;
-  LW, LH: Integer;
+  LPix, LPng: TBytes;
+  LC, LR: Integer;
+  LCells: TTuiHalfCells;
 begin
   SetLength(LPix, 65536 * 8 * 4);
   FillChar(LPix[0], System.Length(LPix), 0);
   LPng := PngEncodeRgba(LPix, 65536, 8);
-  LRgba := FallbackPngDecodeRgba(LPng, LW, LH);
-  CheckTrue(LRgba = nil, '65536 side rejected');
+  CheckFalse(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
+    '65536 side rejected');
 
+  { 4097 边合法图：主解码器放行（core 默认帽 16384），半块正常渲染——
+    旧测试直调兜底曾拒（兜底 4096 帽），shipped 路径行为以主解码器为准 }
   SetLength(LPix, 4097 * 4);
   FillChar(LPix[0], System.Length(LPix), 0);
   LPng := PngEncodeRgba(LPix, 4097, 1);
-  LRgba := FallbackPngDecodeRgba(LPng, LW, LH);
-  CheckTrue(LRgba = nil, '4097 side rejected');
+  CheckTrue(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
+    '4097 side allowed via main decoder');
 
   SetLength(LPix, 4096 * 4);
   FillChar(LPix[0], System.Length(LPix), 0);
   LPng := PngEncodeRgba(LPix, 4096, 1);
-  LRgba := FallbackPngDecodeRgba(LPng, LW, LH);
-  CheckTrue(LRgba <> nil, '4096 side allowed');
-  CheckEqual(4096, LW, 'width kept');
-  CheckEqual(1, LH, 'height kept');
+  CheckTrue(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
+    '4096 side allowed');
+  CheckEqual(40, LC, 'scaled to max cols');
 
   SetLength(LPix, 8 * 8 * 4);
   FillChar(LPix[0], System.Length(LPix), 0);
   LPng := PngEncodeRgba(LPix, 8, 8);
-  LRgba := FallbackPngDecodeRgba(LPng, LW, LH);
-  CheckTrue(LRgba <> nil, '8x8 fallback decodes');
-  CheckEqual(8 * 8 * 4, System.Length(LRgba), 'rgba size exact');
+  CheckTrue(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
+    '8x8 decodes');
 end;
 
 begin
@@ -441,7 +446,7 @@ begin
   T.Test('后缀 mime 映射 (k57)', @TestImageMimeOfPath);
   T.Test('占位符构造与提取 (k57)', @TestImagePlaceholderRoundtrip);
   T.Test('剪贴板字节魔数 (k58)', @TestImageMimeOfBytes);
-  T.Test('兜底伪造块长直拒 (B18)', @TestFallbackForgedChunkLen);
-  T.Test('兜底维数双帽 (B18)', @TestFallbackInsaneDims);
+  T.Test('限参伪造块长直拒', @TestLimitedForgedChunkLen);
+  T.Test('限参维数双帽', @TestLimitedInsaneDims);
   if not T.Run then Halt(1);
 end.

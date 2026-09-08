@@ -243,6 +243,7 @@ module-registry：`tui` 允许依赖 `nextpas.core.tui`；实现阶段可只读 
 | [SLICES.md](SLICES.md) | 台账 | M13 切片台账（S1–S44 按落点分组） |
 | [tests/focused-gate.md](tests/focused-gate.md) | 门测 | 45 规范用例（含 **TC-D27-***） |
 | [CLOSEOUT-M13.md](CLOSEOUT-M13.md) | 进程存档 | M13 收口报告（非权威；权威 = ROADMAP §1.3/§8） |
+| [SUBTREE-CLOSEOUT.md](SUBTREE-CLOSEOUT.md) | 可追溯 | S42/S43/S44 规格—评审—门测对应索引 |
 | [../archive/tui/DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md) | 历史 | 曾对照 grok-build 的 UX 附录（非依赖） |
 | [../archive/tui/LAYOUT-REVIEW.md](../archive/tui/LAYOUT-REVIEW.md) | 历史 | LAYOUT v1 审查记录（P0 已并入 LAYOUT.md v2） |
 | [../session/CONTRACT.md](../session/CONTRACT.md) | 外链 | Snapshot / ListSessions（picker） |
