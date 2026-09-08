@@ -376,6 +376,51 @@ begin
   end;
 end;
 
+{ B79: server 信任档位提示文案契约——nil/read-only/非法值静默，
+  workspace/full-access 出警告原文（与 analyze 文案同源；新信任档位漏进
+  集合即红，防静默放行） }
+procedure TestTrustedServerProfileWarning;
+var
+  Cfg: TConfig;
+  CfgPath: string;
+  procedure LoadProfile(const AValue: string);
+  begin
+    CfgPath := PathJoinN(['/tmp/code888-cfg', 'trusted-warn.toml']);
+    WriteFileText(CfgPath,
+      '[permission]' + #10 +
+      'profile = "' + AValue + '"' + #10, PermDefault);
+    Cfg := TConfig.Create(CfgPath);
+  end;
+begin
+  CheckEqual('', TrustedServerProfileWarning(nil), 'nil silent');
+  LoadProfile('read-only');
+  try
+    CheckEqual('', TrustedServerProfileWarning(Cfg), 'read-only silent');
+  finally
+    Cfg.Free;
+  end;
+  LoadProfile('workspace');
+  try
+    CheckEqual('warning: permission.profile=workspace（信任档位已启用：write/meta 免确认）',
+      TrustedServerProfileWarning(Cfg), 'workspace warns verbatim');
+  finally
+    Cfg.Free;
+  end;
+  LoadProfile('full-access');
+  try
+    CheckEqual('warning: permission.profile=full-access（信任档位已启用：write/meta 免确认）',
+      TrustedServerProfileWarning(Cfg), 'full-access warns verbatim');
+  finally
+    Cfg.Free;
+  end;
+  LoadProfile('bogus');
+  try
+    CheckEqual('', TrustedServerProfileWarning(Cfg), 'illegal fail-closed silent');
+  finally
+    Cfg.Free;
+  end;
+end;
+
 { M7×D19 恢复语义闭环(刀 1+2):会话 → 工作树恢复装配。
   ① 真实 git 仓库 attach 成功 → wsBoundMain + 逻辑根；② root 空 → 明确报错；
   ③ 非 git 目录 → attach failed（EGitError 通道）；
@@ -8269,6 +8314,7 @@ begin
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
   T.Test('runtime default perm ctx factory (M13 assemble)', @TestBuildDefaultPermissionContext);
   T.Test('runtime permission profile from config (M13/D-Deep7)', @TestPermissionProfileFromConfig);
+  T.Test('server trusted profile warning (B79)', @TestTrustedServerProfileWarning);
   T.Test('cli restore session workspace (M7xD19 knife-1)', @TestRestoreSessionWorkspace);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli doctor binary present (B25)', @TestCliDoctorBinaryPresent);

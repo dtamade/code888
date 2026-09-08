@@ -88,6 +88,10 @@ function StrToUInt16Safe(const S: string): UInt16;
 { M13×D-Deep7 刀 9: server 直跑档位告知（无交互确认渠道，对齐 analyze
   warning 文案；信任档位在 server 工具装配/开工具时直接生效） }
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
+{ B79 server 信任档位提示文案纯源（WarnTrustedServerProfile 的可测核：
+  nil/未启用/read-only/非法值 → ''；workspace/full-access → 警告原文。
+  非法值经 PermissionProfileFromConfig fail-closed 到 read-only，故恒静默） }
+function TrustedServerProfileWarning(const ACfg: TConfig): string;
 
 implementation
 
@@ -1557,14 +1561,24 @@ end;
   warning 文案；信任档位在 server 工具装配（开工具时）直接生效 }
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
 var
+  LWarn: string;
+begin
+  LWarn := TrustedServerProfileWarning(ACfg);
+  if LWarn <> '' then
+    WriteLn(StdErr, LWarn);
+end;
+
+function TrustedServerProfileWarning(const ACfg: TConfig): string;
+var
   P: TPermissionProfile;
 begin
+  Result := '';
   if ACfg = nil then
     Exit;
   P := PermissionProfileFromConfig(ACfg);
   if P in [ppWorkspace, ppFullAccess] then
-    WriteLn(StdErr, 'warning: permission.profile=' + PermissionProfileToStr(P) +
-      '（信任档位已启用：write/meta 免确认）');
+    Result := 'warning: permission.profile=' + PermissionProfileToStr(P) +
+      '（信任档位已启用：write/meta 免确认）';
 end;
 
 { server stdio 经统一门面；cli 符号保留作兼容转发。 }
