@@ -79,6 +79,7 @@ end;
 - `BudgetExhausted` 必须包含剩余 token 和工具数  
 - `SessionOpFailed` 必须包含恢复建议  
 - `SessionNotFound` / `SessionCorrupt`：resume 找不到或 JSONL 无法解析时，须可区分  
+- `MoveSession` 改名后重键失败 fail-closed（B27）：`LoadSession` 抛错（含 `ESessionCorrupt`）→ 回滚改名并返 `False`，源桶零损伤，不向调用方逃逸；仅审计记账（`RecordMoved`）失败维持 `True`（搬迁本身已完成）。门测 `B27 corrupt move rolls back` 锁定  
 
 ## 5. 开发契约
 

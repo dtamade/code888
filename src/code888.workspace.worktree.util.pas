@@ -18,12 +18,14 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.math.random,
   nextpas.core.os.env,
-  nextpas.core.process,
-  nextpas.core.time.cpu;
+  nextpas.core.platform.random,
+  nextpas.core.process;
 
 { 生成 8 位随机十六进制后缀（grok auto_label 思路）
-  不依赖 crypto，用 GetTickCount64 + 进程 PID 混合 }
+  熵源：core platform.random（OS 熵）播种 + math.random TRandomGen 拉伸；
+  不依赖 crypto；旧 tick 混合在同 tick 下可碰撞（worktree 后缀要求唯一），已删 }
 function RandomHex8: string;
 
 { S14 liveness：扫描一次 /proc，收集所有进程 cwd 绝对路径。
@@ -58,19 +60,13 @@ function RandomHex8: string;
 const
   HexChars: array[0..15] of Char = '0123456789abcdef';
 var
-  Seed: UInt64;
+  G: TRandomGen;
   I: Integer;
 begin
-  Seed := GetTickCount64;
-  { 混入第二次采样增加熵 }
-  Seed := Seed xor (GetTickCount64 shl 7);
+  G := TRandomGen.Init(platform_random_u64);
   SetLength(Result, 8);
   for I := 1 to 8 do
-  begin
-    Result[I] := HexChars[Seed and $F];
-    Seed := Seed xor (Seed shr 5);
-    Seed := Seed * UInt64(1103515245) + UInt64(12345);
-  end;
+    Result[I] := HexChars[G.NextIntRange(0, 15)];
 end;
 
 function ScanProcCwds(out ACwds: TStringArray): Boolean;

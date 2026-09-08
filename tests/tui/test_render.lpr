@@ -5,6 +5,7 @@ program test_render;
 uses
   nextpas.core.test,
   nextpas.core.base,
+  nextpas.core.checksum.fnv64,
   nextpas.core.encoding,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
@@ -832,6 +833,25 @@ begin
   M.Free;
 end;
 
+{ 选区哈希 core 单源：空=偏移值（core 空输入语义）；确定性；区间/数量变化必重写 }
+procedure TestSelRunsHash;
+var
+  A, B: array of TScrollbackSelRun;
+begin
+  SetLength(A, 0);
+  CheckTrue(SelRunsHash(A) = QWord(FNV1A64_OFFSET), 'empty is core offset');
+  SetLength(A, 2);
+  A[0].ColFrom := 3; A[0].ColTo := 9;
+  A[1].ColFrom := 0; A[1].ColTo := 20;
+  CheckTrue(SelRunsHash(A) = SelRunsHash(A), 'deterministic');
+  B := Copy(A, 0, Length(A));
+  B[1].ColTo := 21;
+  CheckTrue(SelRunsHash(A) <> SelRunsHash(B), 'col change rewrites');
+  B := Copy(A, 0, Length(A));
+  SetLength(B, 1);
+  CheckTrue(SelRunsHash(A) <> SelRunsHash(B), 'count change rewrites');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui render (M13 S5)');
   T.Test('first frame (M13 S5)', @TestFirstFrame);
@@ -852,6 +872,7 @@ begin
   T.Test('chrome map view row (S46)', @TestChromeMapViewRow);
   T.Test('chrome dim old window (D2)', @TestChromeDimOldWindow);
   T.Test('chrome dim flip (D2)', @TestChromeDimFlip);
+  T.Test('sel runs hash core single-source', @TestSelRunsHash);
 
   if not T.Run then
     Halt(1);

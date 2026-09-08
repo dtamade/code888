@@ -19,13 +19,13 @@
 | `hooks` | L2 | protocol, **session（THookContext.Session 只读引用，M10 S2）** + **config（来源/信任键，M10 S5）**；**core.thread（外部执行器调度单元，M10 §3.2）+ core.time（10ms 固定窗口限流）** | focused-runtime | 不可阻塞；外部执行器已过本表审查（调度单元=core.thread 同步原语，见 [hooks/EXECUTOR.md](./hooks/EXECUTOR.md)） |
 | `config` | L2 | protocol 约定；**core.toml**（+ core.fs.watch） | focused-runtime | D9 |
 | `provider` | L2 | protocol；**core.http + core.json**（实现内；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配，不做协议逻辑）；**自写协议适配，无厂商 SDK**（openai_compat / anthropic_messages / openai_responses） | source-contract | D18/D22/D28 |
-| `tui` | L2 | **core.tui**（建议 ext/full）；runtime **命令/快照面 only** + `session` 只读 + `workspace.restore` 只读恢复 + `workspace/git` 发现包装；装配点 `fs/path` 只读（cwd/home/项目根输入） | source-contract | D27 |
+| `tui` | L2 | **core.tui**（建议 ext/full）；runtime **命令/快照面 only** + `session` 只读 + `workspace.restore` 只读恢复 + `workspace/git` 发现包装；装配点 `fs/path` 只读（cwd/home/项目根输入）+ **`core.checksum.fnv64`**（选区/图片指纹，见 bridge §4） | source-contract | D27 |
 | `cli` | L1 | runtime, tools, server（分发）；**core.process**（argv/沙箱）+ **core.fs/path/console**（config 发现只读 + 文本输出） | focused-runtime | D22/D23 |
 | `server` | L2 | protocol, runtime（池化多实例执行 turn）；传输可用 **core** json/process/net 能力；工具面仅 `--tools` 装配；**+ `tui.tree` 唯一例外**：纯函数 `FormatTokensCompact` 复用（S16 tokenSummary 紧凑串；S42 家在 tui.tree，无状态无 IO，非视图耦合；B9 六维审计登记，promptlib→tui.complete 同例） | source-contract | D24 |
 | `version` | L2 | **无 code888 依赖、无 core 依赖**（纯常量单源；区间/留白/patch 帽/布局/主题 等 100+ 常量，锚 ROADMAP §2） | source-contract | 常量单源权威；被 cli/runtime/hooks/tui/server/provider/tools 等钳制/缺省值复用（2026-08-30 单源化）；禁止 IO |
 | `promptlib` | L2 | `tui.complete`（TCompletionEntry/csPrompt 产物类型，S34 候选并入）+ **core.text.utf8**（UTF-8 语言检测） | focused-runtime | 纯函数内置提示词库；TuiPromptLangOf/Candidates/Library，无 IO；双向前缀/子串匹配，前缀优先 |
 | `workspace/worktree.store` | L3 | **core.fs + core.json + core.time.cpu**（WriteAtomic/ReadFileText + JsonBuilder/Parse + GetTickCount64）+ core.text/core.exception 内部 | focused-runtime | S4 注册表持久化；.code888/worktrees.json/.log/.meta.json 原子化与跨进程锁；IWorktreeRegistry 管理面 |
-| `workspace/worktree.util` | L3 | **core.fs + core.os.env + core.process + core.time.cpu**（ReadDir/Readlink/TryLookPath/GetTickCount64） | focused-runtime | 纯工具函数（P7 拆分）；RandomHex8/ScanProcCwds/IsWorktreePathInCwds/ResolveToolPath，无状态 |
+| `workspace/worktree.util` | L3 | **core.fs + core.os.env + core.process + core.platform.random + core.math.random**（ReadDir/Readlink/TryLookPath + OS 熵播种 + TRandomGen；禁自研 RNG/熵源） | focused-runtime | 纯工具函数（P7 拆分）；RandomHex8/ScanProcCwds/IsWorktreePathInCwds/ResolveToolPath，无状态 |
 
 **脚注**
 
@@ -33,6 +33,7 @@
 - **libgit2 / 平台 HTTP / raw termios 主路径**：只存在于 core 内部，code888 不直链。  
 - codex / opencode / grok-build：**不**出现在本表（设计对照见 [`reference-codebases.md`](./reference-codebases.md)，非依赖）。
 - `version` / `promptlib` / `workspace/worktree.store` / `workspace/worktree.util`：已补登记（对应 `src/code888.version.pas` / `code888.promptlib.pas` / `code888.workspace.worktree.store.pas` / `code888.workspace.worktree.util.pas` 5 个 src 单元去重后 4 门面，含 `worktree.store` 内部 text/conv 辅依赖）；`docs/<module>/` 四件套（README/CONTRACT/ARCHITECTURE/tests）尚缺，待按 `design-conventions.md §6` 补齐前以本表 + 源码注释为权威。
+- 本表层级编号（L1 表层 → L2 域层 → L3 子域）与 `scripts/check-modules.sh` 内 `layer()` 数字（0 protocol → 4 表层）编号相反、方向一致（均为朝内）；行为判定以脚本 exit code 为准。
 
 ## 2. 核心不变量
 

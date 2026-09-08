@@ -125,7 +125,14 @@ function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyl
 { 反色：交换前景/背景（选区/命中高亮用） }
 function StyleInverted(const A: TStyle): TStyle;
 
+{ 选区区间哈希（纯函数；行选区缓存键。实现委托 core checksum.fnv64
+  增量步进，零堆分配；仅缓存比较用，值不落盘不跨进程比较） }
+function SelRunsHash(const ARuns: array of TScrollbackSelRun): QWord;
+
 implementation
+
+uses
+  nextpas.core.checksum.fnv64;
 
 function DefaultRenderTheme(const T: TTuiTheme): TRenderTheme;
 begin
@@ -224,21 +231,23 @@ begin
   end;
 end;
 
-{ 选区区间哈希（FNV-1a 64，无堆分配；缓存比较用，区间/数量变化必重写） }
-function SelRunsHash(const ARuns: array of TScrollbackSelRun): QWord; inline;
+{ 选区区间哈希（委托 core checksum.fnv64 单源；空数组返回偏移值，
+  语义同 core；区间/数量变化必重写——门测 TestSelRunsHash 锁定） }
+function SelRunsHash(const ARuns: array of TScrollbackSelRun): QWord;
 var
   I: Integer;
+  N: SizeInt;
 begin
-  Result := QWord(1469598103934665603);
+  Result := FNV1A64_OFFSET;
+  if System.Length(ARuns) = 0 then
+    Exit; { 空输入返回偏移值，语义同 core Fnv1a64OfBytes(nil) }
   for I := 0 to System.Length(ARuns) - 1 do
   begin
-    Result := Result xor QWord(ARuns[I].ColFrom + 146959);
-    Result := Result * QWord(1099511628211);
-    Result := Result xor QWord(ARuns[I].ColTo + 131071);
-    Result := Result * QWord(1099511628211);
+    Result := Fnv1a64Update(Result, @ARuns[I].ColFrom, SizeOf(ARuns[I].ColFrom));
+    Result := Fnv1a64Update(Result, @ARuns[I].ColTo, SizeOf(ARuns[I].ColTo));
   end;
-  Result := Result xor QWord(System.Length(ARuns));
-  Result := Result * QWord(1099511628211);
+  N := System.Length(ARuns);
+  Result := Fnv1a64Update(Result, @N, SizeOf(N));
 end;
 
 { 行内列数（宽字符感知；选区区间转字节切片用） }

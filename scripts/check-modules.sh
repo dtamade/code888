@@ -14,7 +14,9 @@ ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 SRC="$ROOT/src"
 fail=0
 
-# 分层（与 module-registry 对齐；数字仅表序，同层互用合法）
+# 分层（与 module-registry 对齐；数字仅表序，同层互用合法。
+# 注：本函数数字（0 protocol → 4 表层）与 registry 表 L1/L2/L3 编号相反、
+# 方向一致（均为依赖朝内）；行为判定以本脚本 exit code 为准）
 layer() {
   case "$1" in
     code888.protocol*)                       echo 0 ;;

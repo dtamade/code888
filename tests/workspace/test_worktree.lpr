@@ -16,7 +16,8 @@ uses
   nextpas.core.time.cpu,
   code888.workspace,
   code888.workspace.worktree,
-  code888.workspace.worktree.store;
+  code888.workspace.worktree.store,
+  code888.workspace.worktree.util;
 
 var
   T: TTestSuite;
@@ -1989,6 +1990,27 @@ end;
 
 { ── 主程序 ─────────────────────────────────────────────────────────────── }
 
+{ 随机后缀 core 熵源：8 位小写 hex；千次无碰撞（旧 tick 混合同 tick 下必撞） }
+procedure TestRandomHex8;
+var
+  I, J: Integer;
+  S: string;
+  Seen: array of string;
+begin
+  SetLength(Seen, 0);
+  for I := 1 to 1000 do
+  begin
+    S := RandomHex8;
+    CheckEqual(8, Length(S), 'shape 8');
+    for J := 1 to 8 do
+      CheckTrue(S[J] in ['0'..'9', 'a'..'f'], 'lower hex');
+    for J := 0 to High(Seen) do
+      CheckTrue(Seen[J] <> S, 'unique #' + IntToStr(I));
+    SetLength(Seen, Length(Seen) + 1);
+    Seen[High(Seen)] := S;
+  end;
+end;
+
 begin
   GFixtureSeq := 0;
   GAttachCallCount := 0;
@@ -2045,6 +2067,7 @@ begin
   T.Test('store scan orphans (S9)', @TestStoreScanOrphans);
   T.Test('store log event (S10)', @TestStoreLogEvent);
   T.Test('workspace integration', @TestWorkspaceIntegration);
+  T.Test('random hex8 shape and uniqueness', @TestRandomHex8);
   if not T.Run then
     Halt(1);
 end.
