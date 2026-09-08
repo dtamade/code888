@@ -44,6 +44,6 @@
 ## 5. 挂账（后续候选）
 
 1. classDiagram / erDiagram / subgraph 分组 / LR 布局
-2. PNG 渲染（需外部引擎/解码器能力）
+2. ~~PNG 渲染~~（❌ B72 NO-GO 归档，见 tui-mermaid-ext.md §8.1）
 3. affordance 行（Open/Copy——link_opener 机制落地后）
 4. 图上 hover/点击交互

@@ -1552,6 +1552,76 @@ begin
   CheckTrue(not A.OK, 'pie negative fallback');
 end;
 
+{ B72 — 组内双反向边行为锁定：同组双环母线沿 K29 端头贴组缘设计，
+  同组同行两端头同格叠合为一 ◀（边身份由各自母线标签承载，无碰撞）。
+  锁：渲染成功、两标签可见且不相交、组框首尾完整、母线头存在。 }
+procedure TestSameGroupTwoCycle;
+var
+  A: TMermaidArt;
+  LRow1, LCol1, LRow2, LCol2: Integer;
+  LJoined: string;
+  I: Integer;
+begin
+  A := TuiMermaidRender(
+    'graph TD'#10 +
+    '  subgraph g'#10 +
+    '    A -->|ab| B'#10 + '    B --> A'#10 +
+    '    C -->|cd| D'#10 + '    D --> C'#10 +
+    '  end');
+  CheckTrue(A.OK, 'in-group two-cycle ok');
+  CheckTrue(FindLabel(A, 'ab', LRow1, LCol1), 'ab found');
+  CheckTrue(FindLabel(A, 'cd', LRow2, LCol2), 'cd found');
+  if FindLabel(A, 'ab', LRow1, LCol1) and
+     FindLabel(A, 'cd', LRow2, LCol2) then
+    CheckTrue(LabelsDisjoint(LRow1, LCol1, 2, LRow2, LCol2, 2),
+      'ab/cd disjoint (edge identity kept)');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('◀', LJoined) > 0, 'bus heads present');
+  CheckTrue(System.Length(A.Rows) > 0, 'rows non-empty');
+  if System.Length(A.Rows) > 0 then
+    CheckTrue(Pos('└', A.Rows[System.Length(A.Rows) - 1]) > 0,
+      'last row group bottom');
+end;
+
+{ B72 — RL 组内自环方向空白补齐（TestSelfLoopInGroup 仅 TD/LR/BT）：
+  左侧环 ╭─┤/╰▶ 落组框内，组框完整。 }
+procedure TestSelfLoopInGroupRL;
+var
+  A: TMermaidArt;
+  LJoined: string;
+  I, LLoopRow, LLast: Integer;
+begin
+  A := TuiMermaidRender(
+    'flowchart RL'#10 +
+    '  subgraph g'#10 +
+    '    A --> A'#10 +
+    '  end');
+  CheckTrue(A.OK, 'rl self-loop in group ok');
+  LJoined := '';
+  for I := 0 to System.Length(A.Rows) - 1 do
+    LJoined := LJoined + A.Rows[I] + #10;
+  CheckTrue(Pos('╭─┤', LJoined) > 0, 'rl group loop side exit ╭─┤');
+  CheckTrue(Pos('╰▶', LJoined) > 0, 'rl group loop head ╰▶');
+  LLast := System.Length(A.Rows) - 1;
+  CheckTrue(LLast > 0, 'rows non-empty');
+  if LLast > 0 then
+    CheckTrue(Pos('└', A.Rows[LLast]) > 0, 'last row group bottom');
+  LLoopRow := -1;
+  for I := 0 to LLast do
+    if Pos('╰▶', A.Rows[I]) > 0 then
+      LLoopRow := I;
+  CheckTrue((LLoopRow > 0) and (LLoopRow < LLast),
+    'loop row strictly inside group frame');
+  { 组框左线完整：环行首 3 字节仍为组框 │（环严格在框内；
+    组框让位中和 → 环覆盖框线，首字节变环字形即红） }
+  for I := 0 to LLast do
+    if (Pos('╭─┤', A.Rows[I]) > 0) or (Pos('╰▶', A.Rows[I]) > 0) then
+      CheckTrue(Copy(A.Rows[I], 1, 3) = '│',
+        'loop row starts with group frame │');
+end;
+
 { 实体表：常用集解码、未知原样、空串零长 }
 procedure TestDecodeEntities;
 begin
@@ -1588,6 +1658,8 @@ begin
   T.Test('self loop in group', @TestSelfLoopInGroup);
   T.Test('self loop side lr/rl (K51)', @TestSelfLoopSide);
   T.Test('self loop label in group (K52)', @TestSelfLoopLabelGroup);
+  T.Test('same-group two-cycle (B72)', @TestSameGroupTwoCycle);
+  T.Test('self-loop in group RL (B72)', @TestSelfLoopInGroupRL);
   T.Test('fallback other', @TestFallbackOther);
   T.Test('pie (K60)', @TestPie);
   T.Test('oversize', @TestOversize);

@@ -149,7 +149,7 @@ Ctrl+V 读系统剪贴板位图 → 占位符 → 图文消息（复用刀 56/57
   落盘字节逐字节相等 → Enter → mock OpenAI 收 image_url data URI、
   base64 解码与原 PNG 一致 → 回复渲染闭环。
 
-挂账：无新增；延续 Open Image / Copy Image Path、source-crop、video overlay。
+挂账：无新增；~~Open Image / Copy Image Path~~（❌ B72 NO-GO 归档，见 tui-mermaid-ext.md §8.1）；延续 source-crop、video overlay。
 
 ## 10. 刀 60 — 图片块局部放置 source-crop（2026-08-23 收口）
 

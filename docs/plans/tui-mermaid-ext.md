@@ -46,8 +46,8 @@
 
 1. ~~全局 rank + 收缩盒布局下**外层直连节点可能几何落入内层组包围盒**~~（✅ **刀 59 聚类重叠消解**：布局后 `ResolveClusterOverlaps` 组子树刚体平移——外来节点盒/异组框与本组框矩形相交时，整簇沿平移轴（TD/BT 纵轴下移、LR/RL 横轴右移）推离至脱离；最深组优先、迭代至不动点、画布按实际最大缘+根框边距重算；不动列分配与 barycenter 序，既有几何零扰动。grok build_scope 整簇定位为设计期规避，code888 为渲染期后处理近似——语义等价：组永不被外来节点视觉侵占；er PK-FK 结构化 / class 交互语法已**平账**：grok 亦文本/亦跳过）
 2. ~~自环边~~（✅ 刀 27）；~~反向边多母线分层~~（✅ 刀 28，grok assign_tracks 区间染色落定）；~~跨组·同组反向组合~~（✅ 刀 29：IsBackEdge 判定统一 + 端头组缘外扩）；~~反向边标签碰撞~~（✅ 刀 31：BusLaneSpans 层间距 = max(1, 层内最大标签宽+1)，母线列/行按槽位累计偏移，相邻母线同位 ≥2 字符标签不重叠）；~~同母线多标签同位互撞~~（✅ 刀 32：同位标签按 E 序错行 TD/BT / 错列 LR/RL，标签第二遍头后统一画——共干线第二条重画母线线不覆盖同位标签）；~~自环 + subgraph 组合~~（✅ 刀 30：LExtra 写回节点 + GroupRect 组框让位 + 画布纵向扩，绕行区 ╰╯/╭╮ 不穿组框）；~~跨类别标签同位紧贴~~（✅ 刀 35：根因非跨类别——'in' 实为反向边母线标签，与 'back' 相邻母线同位碰撞，层间距改右邻层宽语义后 ≥1 列净空；门测 'in'/'back' 严格间隔断言 + x/longlabel 判别用例）；~~LR/RL 自环右侧/左侧化~~（✅ 刀 51：侧环分支 `├─╮`/`◀`·`╭─┤`/`╰▶` + RL 右移垫宽 + GroupRect 方向扩 + LSideLab 标签补行；mermaid JS 语义对齐，tmux E2E 双向实证）
-3. PNG 渲染（需外部引擎/解码器能力）
-4. ~~affordance 行~~（✅ 刀 37：[Copy Source] 落地——art 末行 `◇ mermaid   [Copy Source]` + 单击复制 fence 源码，core TClipboard cmOSC52/cmExternal 通道；数据面 MermaidAffords + 纯函数 TuiMermaidAffordHit 显示列判定）；**~~render_mermaid auto/on/off 设置~~**（✅ 刀 38：config 键 `render_mermaid`（cli schema 枚举校验、坏值退出码 3）+ `/mermaid [auto|on|off]` 命令（无参 auto↔off 切换）+ `TTuiState.RenderMermaid` + `efMermaidSetting` → `SetRenderMermaid` 全块重投影（RawLines 投影源：首次投影保留原始行、off 清 MermaidAffords 防命中残留、AppendLines 同步追加）；off = 纯 art（锚 grok mermaid_display SourceOnly））；**~~`◇` 标签弱化样式~~**（✅ 刀 39：syntax `lgMermaidQuiet` 令牌（'◇ mermaid' → tkComment = 主题 Dim，gap+按钮 → tkText 块基础色）+ `TuiIsMermaidAffordRow` + render Lang 授予——锚 grok `mermaid_content.rs` 标签 gray_dim / `media.rs` paint_diagram_affordances，走 token 染色管线，无样式元数据耦合）；剩余：**Open Image / Copy Image Path**（grok 三按钮之二——需 PNG 引擎/mermaid-to-svg 等价物）
+3. ~~PNG 渲染~~（❌ B72 NO-GO 归档，见 §8.1——grok 全套 JS→SVG→PNG＋子进程隔离量级不符；盒绘 art 即终态呈现）
+4. ~~affordance 行~~（✅ 刀 37：[Copy Source] 落地——art 末行 `◇ mermaid   [Copy Source]` + 单击复制 fence 源码，core TClipboard cmOSC52/cmExternal 通道；数据面 MermaidAffords + 纯函数 TuiMermaidAffordHit 显示列判定）；**~~render_mermaid auto/on/off 设置~~**（✅ 刀 38：config 键 `render_mermaid`（cli schema 枚举校验、坏值退出码 3）+ `/mermaid [auto|on|off]` 命令（无参 auto↔off 切换）+ `TTuiState.RenderMermaid` + `efMermaidSetting` → `SetRenderMermaid` 全块重投影（RawLines 投影源：首次投影保留原始行、off 清 MermaidAffords 防命中残留、AppendLines 同步追加）；off = 纯 art（锚 grok mermaid_display SourceOnly））；**~~`◇` 标签弱化样式~~**（✅ 刀 39：syntax `lgMermaidQuiet` 令牌（'◇ mermaid' → tkComment = 主题 Dim，gap+按钮 → tkText 块基础色）+ `TuiIsMermaidAffordRow` + render Lang 授予——锚 grok `mermaid_content.rs` 标签 gray_dim / `media.rs` paint_diagram_affordances，走 token 染色管线，无样式元数据耦合）；剩余：~~Open Image / Copy Image Path~~（❌ B72 NO-GO 归档，见 §8.1；affordance 永久 [Copy Source] 单按钮）
 5. 图上 hover/点击交互；sequence 激活条（与 grok 一致仅 skip）
 
 ## 6. 刀 59 — 聚类重叠消解（2026-08-23 收口）
@@ -87,3 +87,23 @@
 - **三家对照**：grok 饼片按值降序、图例保序——终端取源码序保可预测（有意偏离，类型注释）；codex/opencode 无渲染（拒）。
 - **测试**：test_mermaid 30→**31**（TestKindOf 加 3 判定；新 TestPie：1:1 双片 50.0% + bar、标题/showData 值、5 路非法落框；TestFallbackOther 夹具 pie→gantt——pie 不再落框）；辨别一轮红恢复（百分比除数变异→红）。
 - **剩余**：gantt/journey/gitGraph/mindmap 等仍源码落框；PNG/Open Image 挂账不变（需引擎）。
+
+## 8. B72 — PNG 导出 NO-GO 正式裁决 + 几何尾项归档（2026-09-09 收口）
+
+### 8.1 PNG 导出 / Open Image / Copy Image Path：NO-GO（归档，不再占队列）
+
+- **裁决**：mermaid 图转位图导出（PNG 渲染 + affordance 行 `[Open Image]` / `[Copy Image Path]` 两个按钮）**正式不做**，从挂账队列移除。affordance 行永久保持 `[Copy Source]` 单按钮（刀 37 现状即终态）。
+- **三家对照实证（2026-09-09 复核）**：
+  - grok：`third_party/mermaid-to-svg/`（Node mermaid-cli 栈）+ `crates/codegen/xai-grok-mermaid/src/{mmdc,pure,raster,engine,subprocess}.rs`（`subprocess.rs`：pager 自 re-exec 短命子进程隔离渲染单图）+ `mermaid_content.rs` 三按钮 `AFFORDANCE_OPEN/COPY_PATH/COPY_SOURCE`（注释：Open 系按钮为 PNG 锐度走 `Open`）。即 PNG = JS 向量引擎 + 光栅化 + 子进程隔离 + 磁盘缓存，全套缺一不可。
+  - codex：tui 无 mermaid 渲染（拒）。
+  - opencode：src 无 mermaid 面（拒）。
+- **否决理由**：① 引入 Node 运行时 + mermaid-cli 等价物违背 Pascal 单底座（nextpas.core）与零重依赖纪律（对标刀 60 pie 决策：同一引擎因量级被拒）；② 终端图片已有两条诚实像素路径（kitty f=100 直传 + 半块 ▀ 降级，刀 23/54/55），mermaid 盒绘 art 本身即终端原生呈现，位图导出无独立用户价值支撑引擎代价；③ 区分：core `PngDecodeRgba`（刀 54）是既有 PNG 字节解码，不等于“mermaid 向量图 → PNG 光栅化”（需布局 + 字体 + 光栅，grok 用 resvg + 内嵌字体）。
+- **后果**：affordance 数据面 `TMermaidAffordance` 不扩展按钮字段；`kAffordRow` 文案冻结；后续提 PNG/Open 系需求直接引用本节关闭，不再立项。
+
+### 8.2 几何尾项归档 DONE（零产品代码改动，探针 + 锁定回归）
+
+- **反向边标签碰撞（评估 #5a）**：刀 31/32/35 已修，回归网 `TestBackEdgeLabelSpacing`（四向两环/三环列区间互斥）+ `TestSharedLaneLabels`（同母线同位错行/错列）+ `TestAdjacentLaneWidths`（x/longlabel 严格间隔）+ `TestMixedComposition` 全绿。B72 探针：TD 三环长标签（alpha/beta/gamma）各自母线 disjoint、RL 双环长标签分行——无碰撞。
+- **自环 + subgraph 组合（评估 #5b）**：刀 30/51/52 已修，回归网 `TestSelfLoopInGroup`（TD/LR/BT）+ `TestSelfLoopLabelGroup`（四向带标签）+ `TestMixedComposition` 全绿。B72 探针：嵌套组内自环框线完整、组内反向边标签 disjoint。
+- **同组双环端头叠合（探针新发现，接受不修）**：TD 同组双环两反向边端头按 K29 故意设计同落组缘同格（`BackAnchorGroup` 同组回退 `GroupOf`，对照基线无组版 4 端头 → 组版叠合为 2），视觉无碰撞；边身份由各自母线标签承载（disjoint 已断言），无信息丢失。改盒缘锚定会 regress K29 `││◀` 断言，故归档为已知接受行为，`TestSameGroupTwoCycle` 锁定（标签可见 + 互斥 + 组框首尾完整 + 母线头存在）。
+- **RL 组内自环（真方向空白）**：`TestSelfLoopInGroup` 仅 TD/LR/BT，B72 补 `TestSelfLoopInGroupRL`（╭─┤/╰▶ + 组框左线完整 + 环行严格框内）；辨别：`GroupRect` mdRL 让位臂中和 → 仅本用例红（出口字形被框覆盖消失）→ 恢复绿。
+- 门测 test_mermaid 31→**33**；探针程序与输出存实现草稿（throwaway，不入库）。
