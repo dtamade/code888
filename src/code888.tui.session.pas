@@ -130,6 +130,9 @@ const
   扫描全部 pkToolUse 的 plan 工具调用，取最后一条的 content 字段；
   从未调用过 → ''（视图空态）。 }
 function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
+{ B69：efAnswerConfirm 载荷解析单源（发射见 EmitConfirmAnswer）：
+  'approve' → ''；'deny' → ''；'deny'#10'feedback' → feedback }
+function ConfirmFeedbackOf(const APayload: string): string;
 
 type
   TuiSlashGroupArray = array of TuiSlashGroup;
@@ -202,6 +205,10 @@ type
     FConfirmOpen: Boolean;
     FConfirmTool: string;
     FConfirmReason: string;
+    { B69：拒绝理由输入态（n 进入；Enter 提交附理由 / Esc 空拒绝；
+      纯展示态，不入 reducer） }
+    FConfirmFeedbackMode: Boolean;
+    FConfirmFeedback: string;
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FClipboardTmux: Boolean;   { 刀 53：tmux DCS 信封开关——ApplyClipboard 镜像
                               core Detect.TmuxPassthrough（TMUX 环境变量） }
@@ -287,6 +294,9 @@ type
     { B3a：confirm 应答 effect 发射（关本地模态 + 填 efAnswerConfirm；
       AEffects 空 = 0 个 effect） }
     function EmitConfirmAnswer(AApproved: Boolean;
+      out AEffects: array of TTuiEffect): Integer;
+    { B69：拒绝理由提交（Enter：截断 cap + 去首尾空；空理由退化裸拒绝） }
+    function SubmitConfirmDeny(
       out AEffects: array of TTuiEffect): Integer;
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
       ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
@@ -611,6 +621,10 @@ uses
   code888.tui.img,
   code888.tui.clipimage,
   code888.tui.link;
+
+const
+  { B69：拒绝理由输入 cap（字节；CJK 按 3 字节/字折算约 66 字） }
+  kConfirmFeedbackMax = 200;
 
 { K88：倒计时窗口衰减纯函数——快照携带的设置时窗长按 UI 单调钟折算剩余秒；
   负窗 clamp 0（sleep 已过、下次推送未到的过渡瞬态诚实留白） }
@@ -3012,12 +3026,49 @@ begin
     deny 待决 + 中断 turn，不在此吞键） }
   if FConfirmOpen and not (kmCtrl in AEv.Modifiers) then
   begin
+    { B69：拒绝理由输入态（n 进入；字符累积/退格删/Enter 提交/Esc 空拒绝） }
+    if FConfirmFeedbackMode then
+    begin
+      case AEv.Code of
+        kcChar:
+          begin
+            { S43 搜索框同构：可显示字符 UTF-8 累积，200 字节 cap }
+            if AEv.Ch >= 32 then
+            begin
+              if System.Length(FConfirmFeedback) < kConfirmFeedbackMax then
+                FConfirmFeedback := FConfirmFeedback +
+                  UTF8EncodeToStr(AEv.Ch);
+            end;
+            Exit(0);
+          end;
+        kcBackspace:
+          begin
+            if System.Length(FConfirmFeedback) > 0 then
+              FConfirmFeedback := System.Copy(FConfirmFeedback, 1,
+                System.Length(FConfirmFeedback) - 1);
+            Exit(0);
+          end;
+        kcEnter:
+          Exit(SubmitConfirmDeny(AEffects));
+        kcEsc:
+          begin
+            FConfirmFeedback := '';
+            Exit(EmitConfirmAnswer(False, AEffects));
+          end;
+      else
+        Exit(0);
+      end;
+    end;
     case AEv.Code of
       kcChar:
         if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
           Exit(EmitConfirmAnswer(True, AEffects))
         else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
-          Exit(EmitConfirmAnswer(False, AEffects))
+        begin
+          FConfirmFeedbackMode := True;
+          FConfirmFeedback := '';
+          Exit(0);
+        end
         else
           Exit(0);
       kcEnter:
@@ -4429,7 +4480,17 @@ begin
   Inc(LRow);
   ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
   Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, ' [y] 批准   [n] 拒绝 ',
+  if FConfirmFeedbackMode then
+  begin
+    ABuf.SetString(LX + 1, LRow,
+      ClipToWidth('> ' + FConfirmFeedback + '_', LBoxW - 2),
+      ThemeStyleFocus(FTheme));
+    Inc(LRow);
+    ABuf.SetString(LX + 1, LRow, ' Enter=提交拒绝  Esc=直接拒绝 ',
+      StyleFgBg(FTheme.Dim, FTheme.Surface));
+    Exit;
+  end;
+  ABuf.SetString(LX + 1, LRow, ' [y] 批准   [n] 拒绝(附理由) ',
     ThemeStyleFocus(FTheme));
   Inc(LRow);
   ABuf.SetString(LX + 1, LRow, ' Enter=批准  Esc=拒绝 ',
@@ -4441,6 +4502,8 @@ begin
   FConfirmOpen := True;
   FConfirmTool := ATool;
   FConfirmReason := AReason;
+  FConfirmFeedbackMode := False;
+  FConfirmFeedback := '';
 end;
 
 function TuiSession.ConfirmOpen: Boolean;
@@ -4458,19 +4521,40 @@ begin
   Result := FConfirmReason;
 end;
 
+function ConfirmFeedbackOf(const APayload: string): string;
+const
+  DenyHead = 'deny' + #10;
+begin
+  if Pos(DenyHead, APayload) = 1 then
+    Result := Copy(APayload, System.Length(DenyHead) + 1, MaxInt)
+  else
+    Result := '';
+end;
+
 function TuiSession.EmitConfirmAnswer(AApproved: Boolean;
   out AEffects: array of TTuiEffect): Integer;
 begin
   FConfirmOpen := False;
+  FConfirmFeedbackMode := False;
   Result := 0;
   if System.Length(AEffects) = 0 then
     Exit;
   AEffects[0].Kind := efAnswerConfirm;
   if AApproved then
     AEffects[0].Payload := 'approve'
+  else if FConfirmFeedback <> '' then
+    AEffects[0].Payload := 'deny' + #10 + FConfirmFeedback
   else
     AEffects[0].Payload := 'deny';
   Result := 1;
+end;
+
+{ B69：拒绝理由提交（Enter）：截断 200 列 cap + 去首尾空；空理由退化裸拒绝 }
+function TuiSession.SubmitConfirmDeny(
+  out AEffects: array of TTuiEffect): Integer;
+begin
+  FConfirmFeedback := Trim(Copy(FConfirmFeedback, 1, kConfirmFeedbackMax));
+  Result := EmitConfirmAnswer(False, AEffects);
 end;
 
 { S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，

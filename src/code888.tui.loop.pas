@@ -226,7 +226,8 @@ begin
     efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
     efMermaidSetting: FSession.ApplyRenderMermaid(E.Payload);  { 刀 38：重投影 }
     efStatusNote: FSession.SetCopyHint(E.Payload);  { K102：切换反馈前插段 }
-    efAnswerConfirm: FBridge.AnswerConfirm(E.Payload = 'approve');  { B3a }
+    efAnswerConfirm: FBridge.AnswerConfirm(E.Payload = 'approve',
+      ConfirmFeedbackOf(E.Payload));  { B3a + B69 拒因 }
     efQuit:
       begin
         SyncFoldPersist;          { S41：退出前最后一次落盘（折叠可能刚变） }

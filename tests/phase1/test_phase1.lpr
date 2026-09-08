@@ -1790,13 +1790,15 @@ var
   S32ConfirmCount: Integer;
   S32ConfirmResult: Boolean;
   S32LastToolName: string;
+  S32Feedback: string;
 
 function S32ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
   Inc(S32ConfirmCount);
   S32LastToolName := AToolName;
   AApproved := S32ConfirmResult;
+  AFeedback := S32Feedback;
   Result := True;
 end;
 
@@ -2239,18 +2241,20 @@ var
   S10ConfirmResult: Boolean;
 
 function S10ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
   Inc(S10ConfirmCount);
   S10LastToolName := AToolName;
   S10LastReason := AReason;
   AApproved := S10ConfirmResult;
+  AFeedback := '';
   Result := True;
 end;
 
 function S10ConfirmFailHandler(const AToolName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
+  AFeedback := '';
   Result := False;
 end;
 
@@ -6694,7 +6698,7 @@ type
     function AcquireToolCtx: TToolContext;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean): Boolean;
+      out AApproved: Boolean; out AFeedback: string): Boolean;
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
@@ -6892,10 +6896,11 @@ begin
 end;
 
 function TK78StubHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
   Inc(ConfirmAsks);
   AApproved := True;
+  AFeedback := '';
   Result := True;
 end;
 
@@ -8093,7 +8098,8 @@ var
   { 一轮 plan turn；AUseCallback=False=无回调；返回 plan 配对结果断言点 }
   procedure RunCase(AUseCallback, AApprove: Boolean; out AConfirmN: Integer;
     out ALastTool, AErrText: string; out AOkFound: Boolean;
-    out AApprovedN: Integer);
+    out AApprovedN: Integer; out ADeniedN: Integer;
+    const AFeedback: string = '');
   var
     Sess: TSession;
     Rt: TRuntime;
@@ -8108,6 +8114,7 @@ var
     AErrText := '';
     AOkFound := False;
     AApprovedN := 0;
+    ADeniedN := 0;
     ClearTools;
     CheckTrue(RegisterPhase3Tools, 'register phase 3');
     Sess := TSession.Create('m8-plan-confirm');
@@ -8126,6 +8133,7 @@ var
       begin
         S32ConfirmCount := 0;
         S32ConfirmResult := AApprove;
+        S32Feedback := AFeedback;
         S32LastToolName := '';
         Rt.SetConfirmCallback(@S32ConfirmHandler);
       end;
@@ -8145,9 +8153,15 @@ var
       end;
       { B68：批准审计——仅交互式批准落 plan_approved（含本次 call id） }
       for EI := 0 to Sess.EventCount - 1 do
+      begin
         if (Sess.GetEvent(EI).Kind = EK_PLAN_APPROVED) and
            (Pos('call_plan1', string(Sess.GetEvent(EI).Payload)) > 0) then
           Inc(AApprovedN);
+        { B69：拒绝审计——拒因落 plan_denied（含本次 call id） }
+        if (Sess.GetEvent(EI).Kind = EK_PLAN_DENIED) and
+           (Pos('call_plan1', string(Sess.GetEvent(EI).Payload)) > 0) then
+          Inc(ADeniedN);
+      end;
     finally
       Rt.Free;
       Sess.Free;
@@ -8161,28 +8175,42 @@ var
   LOk: Boolean;
   LApproved: Boolean;
   LApprovedN: Integer;
+  LDeniedN: Integer;
 begin
   { 无回调 → needs-confirm 落盘，不问询 }
-  RunCase(False, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN);
+  RunCase(False, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN,
+    LDeniedN);
   CheckFalse(LOk, 'no callback: plan not executed');
   CheckTrue(Pos('needs confirm: plan', LErr) > 0, 'needs-confirm recorded');
   CheckEqual(0, LApprovedN, 'no callback: no approval audit');
+  CheckEqual(0, LDeniedN, 'no callback: no deny audit');
   { 批准 → 执行 ok，经 plan 回调 }
-  RunCase(True, True, LConfirmN, LLastTool, LErr, LOk, LApprovedN);
+  RunCase(True, True, LConfirmN, LLastTool, LErr, LOk, LApprovedN,
+    LDeniedN);
   CheckEqual(1, LConfirmN, 'approve asked once');
   CheckEqual('plan', LLastTool, 'asked tool is plan');
   CheckTrue(LOk, 'approved plan executed');
   CheckEqual(1, LApprovedN, 'interactive approval audited once');
+  CheckEqual(0, LDeniedN, 'approve leaves no deny audit');
   { 拒绝 → denied 落盘 }
-  RunCase(True, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN);
+  RunCase(True, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN,
+    LDeniedN);
   CheckEqual(1, LConfirmN, 'deny asked once');
   CheckFalse(LOk, 'denied plan not executed');
   CheckTrue(Pos('user denied: plan', LErr) > 0, 'denied recorded');
   CheckEqual(0, LApprovedN, 'deny leaves no approval audit');
+  CheckEqual(1, LDeniedN, 'bare deny audited once');
+  { B69：拒绝附理由 → 拒因进错误文面 + 拒绝审计 }
+  RunCase(True, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN,
+    LDeniedN, 'too vague');
+  CheckFalse(LOk, 'feedback deny not executed');
+  CheckTrue(Pos('user denied: plan (feedback: too vague)', LErr) > 0,
+    'feedback reaches model verbatim');
+  CheckEqual(1, LDeniedN, 'feedback deny audited once');
   { headless 自动批准：仅 plan 放行 }
-  CheckTrue(AutoApprovePlanCallback('plan', '', LApproved), 'auto answered');
+  CheckTrue(AutoApprovePlanCallback('plan', '', LApproved, LErr), 'auto answered');
   CheckTrue(LApproved, 'plan auto approved');
-  CheckTrue(AutoApprovePlanCallback('Exec', '', LApproved), 'auto answered');
+  CheckTrue(AutoApprovePlanCallback('Exec', '', LApproved, LErr), 'auto answered');
   CheckFalse(LApproved, 'non-plan not auto approved');
 end;
 

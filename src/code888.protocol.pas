@@ -37,6 +37,9 @@ const
   { B68：plan 交互式批准审计（仅用户经确认通道批准落盘；headless 自动
     批准与拒绝不记，保证审计 = 人工批准轨） }
   EK_PLAN_APPROVED        = 'plan_approved';
+  { B69：plan 交互式拒绝审计（含用户拒因，与批准轨对称；无回调/headless
+    路径不记） }
+  EK_PLAN_DENIED          = 'plan_denied';
   EK_WORKSPACE_CHANGED    = 'workspace_changed';
   EK_WORKSPACE_OP_FAILED  = 'workspace_op_failed';
   { M8 ①: 输入队列 —— admit / promote 双阶段事件 }
@@ -232,10 +235,11 @@ function ApprovalStorePut(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean;
 function EmptyApprovalStore: TApprovalStore;
 
-{ S10: 审批回调——由上层提供，返回用户决策 }
+{ S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
+  时经 AFeedback 回传（''=无理由；批准/静默实现恒置 ''） }
 type
   TConfirmCallback = function(const AToolName, AReason: string;
-    out AApproved: Boolean): Boolean;
+    out AApproved: Boolean; out AFeedback: string): Boolean;
 
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;

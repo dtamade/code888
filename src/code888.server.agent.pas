@@ -157,7 +157,7 @@ procedure AgentHookCallback(const ACtx: THookContext);
 
 { M12 S5: 默认审批——只读工具自动放行（非交互 server 语义） }
 function DefaultServerConfirm(const AToolName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 
 { M12 S10: 注入单文件截断（32 KB 上限 + 截断标记） }
 function TruncateInjectText(const AText: string): string;
@@ -1390,10 +1390,11 @@ end;
 
 { 默认审批：只读工具自动放行，其余拒绝（非交互 server 语义） }
 function DefaultServerConfirm(const AToolName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 var
   Spec: TToolSpec;
 begin
+  AFeedback := '';
   AApproved := False;
   { B3b：plan 提案 headless 放行（无外部副作用；TUI 走模态批准） }
   if AToolName = TOOL_PLAN then

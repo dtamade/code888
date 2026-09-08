@@ -145,6 +145,9 @@ function HookPayloadToolResult(const AToolName: string;
   const ARes: TToolResult): string;
 { session_start / session_end 共用壳段：session_id }
 function HookPayloadSessionId(const ASessionId: string): string;
+{ B69：拒绝错误文面单源（主 turn/子代理双消费防漂移）：无理由保持
+  'user denied: <tool>' 旧文面逐字；有理由追加 ' (feedback: <text>)' }
+function ConfirmDenyMessage(const AToolName, AFeedback: string): string;
 { budget_exhausted 专属段：reason }
 function HookPayloadBudgetExhausted(const AReason: string): string;
 
@@ -197,6 +200,13 @@ begin
   B.Key('session_id'); B.Str(ASessionId);
   B.EndObject;
   Result := B.ToString;
+end;
+
+function ConfirmDenyMessage(const AToolName, AFeedback: string): string;
+begin
+  Result := 'user denied: ' + AToolName;
+  if AFeedback <> '' then
+    Result := Result + ' (feedback: ' + AFeedback + ')';
 end;
 
 function HookPayloadBudgetExhausted(const AReason: string): string;

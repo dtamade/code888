@@ -1027,6 +1027,7 @@ type
     Br: TRuntimeBridge;
     Approved: Boolean;
     Answered: Boolean;
+    Feedback: string;
   end;
 
 procedure ConfirmProbeProc(AData: Pointer);
@@ -1034,8 +1035,9 @@ var
   P: PConfirmProbe;
 begin
   P := PConfirmProbe(AData);
+  P^.Feedback := '';
   P^.Answered := P^.Br.AskConfirm('__doom_loop__', 'doom loop detected',
-    P^.Approved);
+    P^.Approved, P^.Feedback);
 end;
 
 procedure WaitProbe(const P: PConfirmProbe);
@@ -1074,7 +1076,7 @@ begin
   Br := TRuntimeBridge.Create(GHome, '/ws/bridge-confirm');
   try
     CheckFalse(Br.PollConfirm(ATool, AReason), 'no pending initially');
-    Br.AnswerConfirm(True);
+    Br.AnswerConfirm(True, '');
     CheckFalse(Br.PollConfirm(ATool, AReason), 'answer without pending no-op');
     Pool := ThreadPool(1);
     New(P);
@@ -1086,10 +1088,42 @@ begin
     CheckTrue(Br.PollConfirm(ATool, AReason), 'pending while worker blocked');
     CheckEqual('__doom_loop__', ATool, 'tool carried');
     CheckEqual('doom loop detected', AReason, 'reason carried');
-    Br.AnswerConfirm(True);
+    Br.AnswerConfirm(True, 'looks good');
     WaitProbe(P);
     CheckTrue(P^.Answered, 'worker woken');
     CheckTrue(P^.Approved, 'approved carried to worker');
+    CheckEqual('', P^.Feedback, 'approve carries no feedback');
+    CheckFalse(Br.PollConfirm(ATool, AReason), 'pending resolved');
+    Dispose(P);
+  finally
+    Br.Free;
+  end;
+end;
+
+{ B69：deny 附理由穿透桥（worker 收到 Approved=False + 反理由原文） }
+procedure TestConfirmDenyFeedbackCarries;
+var
+  Br: TRuntimeBridge;
+  ATool, AReason: string;
+  Pool: IThreadPool;
+  P: PConfirmProbe;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge-confirm-feedback');
+  try
+    Pool := ThreadPool(1);
+    New(P);
+    P^.Br := Br;
+    P^.Approved := True;
+    P^.Answered := False;
+    P^.Feedback := '';
+    Pool.SubmitDirect(P, @ConfirmProbeProc);
+    WaitPending(Br);
+    CheckTrue(Br.PollConfirm(ATool, AReason), 'pending while worker blocked');
+    Br.AnswerConfirm(False, 'too vague, add steps');
+    WaitProbe(P);
+    CheckTrue(P^.Answered, 'worker woken');
+    CheckFalse(P^.Approved, 'deny carried to worker');
+    CheckEqual('too vague, add steps', P^.Feedback, 'feedback verbatim');
     CheckFalse(Br.PollConfirm(ATool, AReason), 'pending resolved');
     Dispose(P);
   finally
@@ -1141,10 +1175,11 @@ begin
     CheckTrue(F.PollConfirm(ATool, AReason), 'fake pending');
     CheckEqual('bash', ATool, 'fake tool');
     CheckEqual('needs confirm', AReason, 'fake reason');
-    F.AnswerConfirm(False);
+    F.AnswerConfirm(False, 'too risky');
     CheckEqual(Int64(1), Int64(System.Length(F.AnswerCalls)),
       'answer recorded');
     CheckFalse(F.AnswerCalls[0], 'deny recorded');
+    CheckEqual('too risky', F.AnswerFeedbacks[0], 'feedback recorded');
     CheckFalse(F.PollConfirm(ATool, AReason), 'fake resolved after answer');
   finally
     F.Free;
@@ -1177,6 +1212,7 @@ begin
   T.Test('fold persist fail-soft (S41)', @TestFoldPersistFailSoft);
   T.Test('profile override all-chain (M7xD19 knife-8)', @TestProfileOverride);
   T.Test('confirm approve channel (B3a)', @TestConfirmApprove);
+  T.Test('confirm deny feedback carries (B69)', @TestConfirmDenyFeedbackCarries);
   T.Test('confirm cancel denies (B3a)', @TestConfirmCancelDenies);
   T.Test('fake confirm port (B3a)', @TestFakeConfirm);
   if not T.Run then

@@ -111,7 +111,7 @@ type
     function HasConfirmCallback: Boolean;
     { 确认回调询问；False=回调本身失败 }
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean): Boolean;
+      out AApproved: Boolean; out AFeedback: string): Boolean;
     { 审批存储查/写（runtime 持有存储，var 变异经端口包装） }
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
@@ -168,6 +168,9 @@ function RunSubagentText(const AH: ISubagentHost; const AInput: string;
   out AOut: string; out AOk: Boolean): Boolean;
 
 implementation
+
+uses
+  code888.hooks;
 
 constructor TSubagentRegistry.Create(AIdFn: TSubagentIdFn; ANowFn: TSubagentNowFn);
 begin
@@ -392,6 +395,7 @@ var
   ApproveKey: string;
   ApproveOk: Boolean;
   ConfirmReason: string;
+  ConfirmFeedback: string;
   ToolRes: TToolResult;
   PromptVal: TJsonValue;
   MsgIdx: Integer;
@@ -516,7 +520,9 @@ begin
         end
         else if AH.HasConfirmCallback then
         begin
-          if not AH.ConfirmAsk(SubCalls[I].Name, ConfirmReason, ApproveOk) then
+          ConfirmFeedback := '';
+          if not AH.ConfirmAsk(SubCalls[I].Name, ConfirmReason, ApproveOk,
+            ConfirmFeedback) then
           begin
             SubParts[I] := MakeToolResultPart(
               MakeToolResultError(SubCalls[I].Id, esAuthorizing,
@@ -528,7 +534,7 @@ begin
           begin
             SubParts[I] := MakeToolResultPart(
               MakeToolResultError(SubCalls[I].Id, esAuthorizing,
-                'user denied: ' + SubCalls[I].Name));
+                ConfirmDenyMessage(SubCalls[I].Name, ConfirmFeedback)));
             Continue;
           end;
         end

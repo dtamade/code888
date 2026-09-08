@@ -97,8 +97,9 @@ type
     { B3a：confirm 问询轮询（worker 阻塞中 → 主循环开模态应答）。
       True = 有待决问询（ATool/AReason 为展示文本） }
     function PollConfirm(out ATool, AReason: string): Boolean;
-    { B3a：confirm 应答（主循环模态键 → worker 唤醒；无待决 = no-op） }
-    procedure AnswerConfirm(AApproved: Boolean);
+    { B3a：confirm 应答（主循环模态键 → worker 唤醒；无待决 = no-op）。
+      B69：拒绝可附理由经 AFeedback 回传（''=无理由） }
+    procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function TakeFoldIds: TuiFoldIdArray;
@@ -122,6 +123,7 @@ type
     StatusCalls: Integer;
     QuitCalls: Integer;
     AnswerCalls: array of Boolean;
+    AnswerFeedbacks: array of string;
     FakeConfirmPending: Boolean;
     FakeConfirmTool: string;
     FakeConfirmReason: string;
@@ -137,7 +139,7 @@ type
     function PollStreamTail(out AThink, AText: string): TStreamPhase;
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     function PollConfirm(out ATool, AReason: string): Boolean;
-    procedure AnswerConfirm(AApproved: Boolean);
+    procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function TakeFoldIds: TuiFoldIdArray;
@@ -218,10 +220,13 @@ begin
   Result := FakeConfirmPending;
 end;
 
-procedure TFakeRuntimePort.AnswerConfirm(AApproved: Boolean);
+procedure TFakeRuntimePort.AnswerConfirm(AApproved: Boolean;
+  const AFeedback: string);
 begin
   System.SetLength(AnswerCalls, System.Length(AnswerCalls) + 1);
   AnswerCalls[System.Length(AnswerCalls) - 1] := AApproved;
+  System.SetLength(AnswerFeedbacks, System.Length(AnswerFeedbacks) + 1);
+  AnswerFeedbacks[System.Length(AnswerFeedbacks) - 1] := AFeedback;
   FakeConfirmPending := False;
 end;
 

@@ -5169,8 +5169,9 @@ begin
   B.Free;
 end;
 
-{ B3a 门测：confirm 模态键位（y/Y/Enter 批准，n/N/Esc 拒绝，无关键忽略，
-  Ctrl 组合穿透与无模态同路） }
+{ B3a 门测：confirm 模态键位（y/Y/Enter 批准，Esc 拒绝，无关键忽略，
+  Ctrl 组合穿透与无模态同路）+ B69：n 进拒绝理由输入态（字符累积/退格/
+  Enter 提交附理由/Esc 空拒绝） }
 procedure TestConfirmModalKeys;
 var
   Sess, Ref: TuiSession;
@@ -5205,11 +5206,30 @@ begin
   CheckTrue(Fx[0].Kind = efAnswerConfirm, 'effect is answer-confirm');
   CheckEqual('approve', Fx[0].Payload, 'Y approves');
   CheckFalse(Sess.ConfirmOpen, 'closed after answer');
-  { n 拒绝 }
+  { B69：n 进理由输入态（不立即应答）→ 打字 → Enter 提交附理由 }
   Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
   N := Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
-  CheckEqual(1, N, 'n answers');
-  CheckEqual('deny', Fx[0].Payload, 'n denies');
+  CheckEqual(0, N, 'n opens feedback input, no effect yet');
+  CheckTrue(Sess.ConfirmOpen, 'still open in feedback input');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('o'), []).Key, Fx);
+  CheckEqual(0, N, 'typing emits no effect');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('k'), []).Key, Fx);
+  CheckEqual(0, N, 'typing emits no effect');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'enter submits deny');
+  CheckTrue(Fx[0].Kind = efAnswerConfirm, 'effect is answer-confirm');
+  CheckEqual('deny' + #10 + 'ok', Fx[0].Payload, 'feedback rides payload');
+  CheckFalse(Sess.ConfirmOpen, 'closed after submit');
+  { B69：输入态退格删字 + Esc 空拒绝 }
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('y'), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+  CheckEqual(0, N, 'backspace emits no effect');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(1, N, 'esc answers');
+  CheckEqual('deny', Fx[0].Payload, 'esc in input means bare deny');
   { Enter 批准 }
   Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
   N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
@@ -5246,6 +5266,32 @@ begin
   CheckTrue(Pos('[n]', LJoined) > 0, 'deny key shown');
   CheckTrue(Pos('批', LJoined) > 0, 'approve label shown');
   CheckTrue(Pos('拒', LJoined) > 0, 'deny label shown');
+  Sess.Free;
+  B.Free;
+end;
+
+{ B69 门测：confirm 理由输入态渲染（n 进入后输入行 + 提交提示） }
+procedure TestConfirmFeedbackRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  LJoined: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('o'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('k'), []).Key, Fx);
+  Sess.Render(B);
+  LJoined := '';
+  for I := 0 to 29 do
+    LJoined := LJoined + RowAsString(B, I);
+  CheckTrue(Pos('> ok', LJoined) > 0, 'feedback input line shown');
+  CheckTrue(Pos('Esc', LJoined) > 0, 'submit hint shown');
   Sess.Free;
   B.Free;
 end;
@@ -5547,6 +5593,7 @@ begin
   T.Test('picker empty state (K62)', @TestPickerEmptyState);
   T.Test('confirm modal keys (B3a)', @TestConfirmModalKeys);
   T.Test('confirm modal render (B3a)', @TestConfirmModalRender);
+  T.Test('confirm feedback render (B69)', @TestConfirmFeedbackRender);
   T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
   T.Test('todo subview nav (B4)', @TestTodoSubviewNav);
 

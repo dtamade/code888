@@ -339,7 +339,7 @@ function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
   保持直接执行语义；其余工具 fail-closed False。供 cli/server 装配，
   对照 grok 无客户端放行） }
 function AutoApprovePlanCallback(const AToolName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 
 { D29: config 值 → 档位（'bwrap'→sbmBwrap；空/未知 → sbmNone fail-closed 到最保守）。
   字符串字面量唯一入口——cli schema enum 与 ApplyConfig 均经此/反向函数，
@@ -405,7 +405,7 @@ type
     function AcquireToolCtx: TToolContext;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean): Boolean;
+      out AApproved: Boolean; out AFeedback: string): Boolean;
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
@@ -518,9 +518,9 @@ begin
 end;
 
 function TRuntimeSubagentHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
-  Result := FRt.FConfirmCallback(AName, AReason, AApproved);
+  Result := FRt.FConfirmCallback(AName, AReason, AApproved, AFeedback);
 end;
 
 function TRuntimeSubagentHost.ApprovalCheck(const AKey: string;
@@ -560,7 +560,8 @@ type
     function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
     function HasConfirmCallback: Boolean;
-    function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean): Boolean;
+    function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean;
+      out AFeedback: string): Boolean;
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
     function PrepareDecisionContext(const ASpec: TToolSpec;
@@ -627,9 +628,9 @@ begin
   Result := Assigned(FRt.FConfirmCallback);
 end;
 
-function TRuntimeTurnHost.ConfirmAsk(const AName, AReason: string; out AApproved: Boolean): Boolean;
+function TRuntimeTurnHost.ConfirmAsk(const AName, AReason: string; out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
-  Result := FRt.FConfirmCallback(AName, AReason, AApproved);
+  Result := FRt.FConfirmCallback(AName, AReason, AApproved, AFeedback);
 end;
 
 procedure TRuntimeTurnHost.InjectToolContext;
@@ -958,6 +959,7 @@ function TRuntime.AskIfDoomLoop(const ToolCalls: TToolCallArray): Boolean;
 var
   Key: string;
   ApproveOk: Boolean;
+  DoomFeedback: string;
 begin
   Result := True;
   if Length(ToolCalls) = 0 then
@@ -973,9 +975,11 @@ begin
   if FBudgetMgr.DoomCount < FBudgetMgr.DoomThreshold then
     Exit;
   { 达阈值：复用 S10 审批问询（继续=True / 终止=False；无回调 fail-closed 终止） }
+  DoomFeedback := '';
   if (not Assigned(FConfirmCallback)) or
      (not FConfirmCallback('__doom_loop__',
-       'doom loop detected: repeated tool ' + ToolCalls[0].Name, ApproveOk)) then
+       'doom loop detected: repeated tool ' + ToolCalls[0].Name, ApproveOk,
+       DoomFeedback)) then
   begin
     AppendTurnFinishedEvent('doom_loop');
     Result := False;
@@ -1152,9 +1156,10 @@ begin
 end;
 
 function AutoApprovePlanCallback(const AToolName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
   AApproved := AToolName = TOOL_PLAN;
+  AFeedback := '';
   Result := True;
 end;
 

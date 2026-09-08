@@ -38,7 +38,8 @@ type
     function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
     function HasConfirmCallback: Boolean;
-    function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean): Boolean;
+    function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean;
+      out AFeedback: string): Boolean;
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
     function PrepareDecisionContext(const ASpec: TToolSpec;
@@ -131,6 +132,7 @@ var
   ApproveKey: string;
   ApproveOk: Boolean;
   ConfirmReason: string;
+  ConfirmFeedback: string;
   EvB: IJsonBuilder;
   Ev: TEvent;
   SubIdx: Integer;
@@ -174,7 +176,9 @@ begin
     end
     else if FHost.HasConfirmCallback then
     begin
-      if not FHost.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk) then
+      ConfirmFeedback := '';
+      if not FHost.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk,
+        ConfirmFeedback) then
       begin
         APart := MakeToolResultPart(
           MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
@@ -184,7 +188,21 @@ begin
       if not ApproveOk then
       begin
         APart := MakeToolResultPart(
-          MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+          MakeToolResultError(ACall.Id, esAuthorizing,
+            ConfirmDenyMessage(ACall.Name, ConfirmFeedback)));
+        { B69：plan 交互式拒绝审计（含拒因，与 B68 批准轨对称） }
+        if ACall.Name = TOOL_PLAN then
+        begin
+          EvB := JsonBuilder(128);
+          EvB.BeginObject;
+          EvB.Key('call_id'); EvB.Str(ACall.Id);
+          EvB.Key('tool'); EvB.Str(ACall.Name);
+          EvB.Key('feedback'); EvB.Str(ConfirmFeedback);
+          EvB.EndObject;
+          Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
+            EK_PLAN_DENIED, EvB.ToString);
+          FHost.Session.AppendEvent(Ev);
+        end;
         Exit(True);
       end;
       { B68：plan 交互式批准审计——用户经确认通道批准才落盘（store 重放/
