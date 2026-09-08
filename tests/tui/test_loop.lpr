@@ -680,7 +680,22 @@ begin
   end;
 end;
 
-{ 8) /new：新建会话——换绑后镜像为新 id 且内容为空（S36） }
+{ B80: 迁移目标规整单源直测（K93 NormalizeMoveDstRoot 接口暴露后首钉：
+  去尾分隔符/去首尾空/根保持/相对按进程 cwd 落绝对。空串由调用方前置
+  守卫拒收，此处不定空串语义。相对断言只钉性质不定字面，防 cwd 漂移） }
+procedure TestNormalizeMoveDstRoot;
+var
+  LRel: string;
+begin
+  CheckEqual('/a/b', NormalizeMoveDstRoot('/a/b/'), 'trailing sep trimmed');
+  CheckEqual('/a/b', NormalizeMoveDstRoot('  /a/b  '), 'surrounding blank trimmed');
+  CheckEqual('/', NormalizeMoveDstRoot('/'), 'root kept, not emptied');
+  CheckEqual('/a/b', NormalizeMoveDstRoot('/a/b'), 'plain absolute stable');
+  LRel := NormalizeMoveDstRoot('rel/path');
+  CheckTrue(PathIsAbsolute(LRel), 'relative anchored absolute');
+  CheckTrue(Copy(LRel, System.Length(LRel) - 7, 8) = 'rel/path',
+    'relative tail kept');
+end;
 procedure TestNewSession;
 var
   Br: TRuntimeBridge;
@@ -1205,6 +1220,7 @@ begin
   T.Test('rename bound via exit (K85)', @TestK85RenameBound);
   T.Test('rename during busy (K87)', @TestK87RenameDuringBusy);
   T.Test('bridge move session (K93)', @TestK93BridgeMoveSession);
+  T.Test('normalize move dst root (B80)', @TestNormalizeMoveDstRoot);
   T.Test('aggregate list + foreign resume (K94)', @TestK94AggregateForeignResume);
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);

@@ -191,6 +191,11 @@ type
     function _Release: LongInt; cdecl;
   end;
 
+{ B80 迁移目标路径规整单点（K93 实现，见 implementation：
+  trim → 绝对化 → 去尾分隔符；调用方空参前置守卫）。
+  接口暴露仅供门测直驱契约，生产调用仍走 MoveSessionById。 }
+function NormalizeMoveDstRoot(const APath: string): string;
+
 implementation
 
 uses
