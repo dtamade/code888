@@ -603,6 +603,33 @@ begin
     Diag[4].Severe, 'rest non-severe');
 end;
 
+{ B77: doctor 行文案——fail 只给严重项，非严重缺失走 warn（B64 狼来了延续） }
+procedure TestCliDoctorRowText;
+var
+  Item: TDiagItem;
+begin
+  Item.Name := 'build binary';
+  Item.Detail := '';
+  Item.Ok := True;
+  Item.Severe := True;
+  CheckEqual('ok:   build binary', DoctorRowText(Item), 'ok row');
+  Item.Ok := False;
+  Item.Detail := 'running binary not found: /x';
+  CheckEqual('fail: build binary — running binary not found: /x',
+    DoctorRowText(Item), 'severe missing is fail');
+  Item.Name := 'openai key';
+  Item.Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
+  Item.Severe := False;
+  CheckTrue(Pos('warn: openai key', DoctorRowText(Item)) = 1,
+    'non-severe missing is warn');
+  CheckTrue(Pos('fake provider ok', DoctorRowText(Item)) > 0,
+    'warn keeps detail');
+  Item.Name := 'user config';
+  Item.Detail := '/h/config.toml not found (optional)';
+  CheckTrue(Pos('warn: user config', DoctorRowText(Item)) = 1,
+    'optional missing is warn');
+end;
+
 procedure TestCliM11Completion;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['completion', 'bash'])), 'completion bash -> 0');
@@ -8246,6 +8273,7 @@ begin
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli doctor binary present (B25)', @TestCliDoctorBinaryPresent);
   T.Test('cli doctor diag rows (B64)', @TestCliDoctorDiag);
+  T.Test('cli doctor row wording (B77)', @TestCliDoctorRowText);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);

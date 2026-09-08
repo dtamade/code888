@@ -76,6 +76,10 @@ type
   end;
   TDiagItemArray = array of TDiagItem;
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
+{ B77 doctor 行文案（M11 自检面文本分支单源）：Ok → 'ok:'；!Ok 且严重 →
+  'fail:'（驱动退出码 4）；!Ok 非严重 → 'warn:'（fake 默认/可选缺失不喊 fail，
+  对齐 B64 去狼来了口径）。纯函数可直测。 }
+function DoctorRowText(const AItem: TDiagItem): string;
 { M12 S2: server lsp --stdio;AToolsEnabled = --tools(开 server 工具面 S5) }
 function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
@@ -462,6 +466,18 @@ begin
   Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
   if not Result[4].Ok then
     Result[4].Detail := PathJoinN([ACwd, '.code888', 'config.toml']) + ' not found (optional)';
+end;
+
+function DoctorRowText(const AItem: TDiagItem): string;
+begin
+  if AItem.Ok then
+    Exit('ok:   ' + AItem.Name);
+  if AItem.Severe then
+    Result := 'fail: ' + AItem.Name
+  else
+    Result := 'warn: ' + AItem.Name;
+  if AItem.Detail <> '' then
+    Result := Result + ' — ' + AItem.Detail;
 end;
 
 { M7×D19 恢复语义闭环（刀 1+2+3）：恢复报告——成功打印 attached/bound 行（附绑定失效
@@ -1455,17 +1471,7 @@ begin
         else
         begin
           for DIdx := 0 to DCount - 1 do
-          begin
-            if Diag[DIdx].Ok then
-              Write('ok:   ', Diag[DIdx].Name)
-            else
-            begin
-              Write('fail: ', Diag[DIdx].Name);
-              if Diag[DIdx].Detail <> '' then
-                Write(' — ', Diag[DIdx].Detail);
-            end;
-            WriteLn;
-          end;
+            WriteLn(DoctorRowText(Diag[DIdx]));
         end;
         Drc := 0;
         for DIdx := 0 to DCount - 1 do
