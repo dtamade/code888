@@ -231,6 +231,27 @@ begin
   CheckEqual(ExecCommandPrincipal('/usr/bin/git status'), 'git', 'principal helper');
 end;
 
+{ B26：裁决主名与执行 argv[0] 对齐（引号感知；与 TokenizeCommandLine 同语义） }
+procedure TestExecQuotedPrincipal;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  CheckEqual(ExecCommandPrincipal('"git" status'), 'git', 'double-quoted principal');
+  CheckEqual(ExecCommandPrincipal('''ls'' -la'), 'ls', 'single-quoted principal');
+  CheckEqual(ExecCommandPrincipal('"/usr/bin/git" status'), 'git', 'quoted path base');
+  CheckEqual(ExecCommandPrincipal('"git'), '', 'unbalanced quote denies');
+  CheckEqual(ExecCommandPrincipal('""'), '', 'empty quotes deny');
+  { Decide 侧：引用命令命中 allowlist（与执行侧一致放行） }
+  Spec := MakeSpec('Exec', pcExec, '"git" status');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'git';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'quoted command allowlisted by executed name');
+end;
+
 procedure TestExecNameNotAllowlistKey;
 var
   Spec: TToolSpec;
@@ -1611,6 +1632,7 @@ begin
   T.Test('Allow/Deny conflict denies (M11)', @TestAllowDenyConflictDenyWins);
   T.Test('Allow class scoped to class (M11)', @TestAllowClassScopedToClass);
   T.Test('Exec path command principal', @TestExecPathCommandPrincipal);
+  T.Test('Exec quoted principal (B26)', @TestExecQuotedPrincipal);
   T.Test('Exec name not allowlist key', @TestExecNameNotAllowlistKey);
   T.Test('Exec empty command', @TestExecEmptyCommand);
   T.Test('Exec command from JSON', @TestExecCommandFromJson);

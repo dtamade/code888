@@ -433,20 +433,51 @@ function ExecCommandPrincipal(const Input: string): string;
 var
   S: string;
   I: Integer;
+  InS, InD: Boolean;
+  Cur: string;
 begin
+  { B26：与 ToolExec 的 TokenizeCommandLine 同语义取首 token（引号感知）——
+    旧实现按空白硬切，`"git" status` 得主名 `"git"`（执行侧 argv[0] 却是 git），
+    裁决与执行分叉（allowlist 误拒合法引用命令）。未闭合引号 → ''（执行侧
+    整行非法，两侧一致 fail-closed）。 }
   S := Trim(Input);
   if S = '' then
     Exit('');
-  { 首 token：空白分隔 }
-  I := 1;
-  while (I <= Length(S)) and not (S[I] in [' ', #9, #10, #13]) do
-    Inc(I);
-  S := Copy(S, 1, I - 1);
-  { 含路径时取 base（/usr/bin/ls → ls） }
-  if (Pos('/', S) > 0) or (Pos('\', S) > 0) then
-    Result := PathBase(S)
+  InS := False;
+  InD := False;
+  Cur := '';
+  for I := 1 to Length(S) do
+  begin
+    if InS then
+    begin
+      if S[I] = '''' then
+        InS := False
+      else
+        Cur := Cur + S[I];
+    end
+    else if InD then
+    begin
+      if S[I] = '"' then
+        InD := False
+      else
+        Cur := Cur + S[I];
+    end
+    else if S[I] = '''' then
+      InS := True
+    else if S[I] = '"' then
+      InD := True
+    else if S[I] in [' ', #9, #10, #13] then
+      Break
+    else
+      Cur := Cur + S[I];
+  end;
+  if InS or InD then
+    Exit('');
+  { 含路径时取 base（/usr/bin/ls → ls；"..." 已在扫描期剥除） }
+  if (Pos('/', Cur) > 0) or (Pos('\', Cur) > 0) then
+    Result := PathBase(Cur)
   else
-    Result := S;
+    Result := Cur;
 end;
 
 { ---- D-Deep8: git 风险门（锚 grok exec_risk.rs + codex #39524） ---- }
