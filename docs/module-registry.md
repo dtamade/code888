@@ -11,17 +11,17 @@
 | `runtime` | L2 | protocol, session, workspace（及经其的 tools/permission/provider **接口**）；**core.fs + core.git + core.process.sandbox + core.agent.resilience**（M7×D19 变更随迁：capture/apply 经 IGitRepositoryExt，复用 workspace/git 原语） | focused-runtime | 持有 Session（D21） |
 | `session` | L2 | protocol；落盘 **core.fs + core.json** + **core.git（WorkdirPatchText/ApplyPatch/CheckoutPaths，K97-K101 随迁）** + **core.sync + core.platform.env**；**编译上不 depends runtime 实现**（由 runtime 持有/调用） | source-contract | D19 |
 | `workspace` | L2 | protocol, **core.path** + **hooks（Fire htWorkspaceEvent）**; workspace/git\|worktree\|permission | source-contract | 编排层纯逻辑；IO 经 IWorktreeLifecycle/TAttachFunc 注入；hooks 为事件扇出（workspace→hooks 单向） |
-| `workspace/git` | L3 | **core.git only**（不直链 libgit2；M5+ DiffEx 参数化 / Blame 均走 `IGitRepositoryExt`） | focused-runtime | D11 |
+| `workspace/git` | L3 | **core.git + git.base（类型）+ git.libgit2（仅 factory 注册）**；零其它 code888 依赖 | source-contract | D11；+ 只读发现面 `GitDiscoverRepository/GitIsRepository`（tui 状态条经此查身份） |
 | `workspace/worktree` | L3 | **core.git**, workspace 门面；**core.process**（L2 patch / 三方合并 / copy materializer / remove 兜底的 git CLI 主路径，D11「CLI 仅 core 内 fallback」在 worktree 的登记例外） | source-contract | D26 |
 | `workspace/restore` | L3 | session（绑定/逻辑根只读）, workspace, workspace/git（OpenRepository 适配）, workspace/worktree.store（注册表只读） | source-contract | M7×D19 恢复语义闭环：会话 → 工作树恢复装配（cli/TUI 共用；2026-08-16） |
 | `workspace/permission` | L3 | protocol（PermissionClass）, **core.json**（纯解析，无 IO） | focused-runtime | 无 IO |
 | `tools` | L2 | protocol, workspace；Fetch 等 **实现内 core.http** | focused-runtime | D25 |
 | `hooks` | L2 | protocol, **session（THookContext.Session 只读引用，M10 S2）** + **config（来源/信任键，M10 S5）**；**core.thread（外部执行器调度单元，M10 §3.2）+ core.time（10ms 固定窗口限流）** | focused-runtime | 不可阻塞；外部执行器已过本表审查（调度单元=core.thread 同步原语，见 [hooks/EXECUTOR.md](./hooks/EXECUTOR.md)） |
 | `config` | L2 | protocol 约定；**core.toml**（+ core.fs.watch） | focused-runtime | D9 |
-| `provider` | L2 | protocol；**core.http + core.json**（实现内）；**自写协议适配，无厂商 SDK** | source-contract | D18/D22/D28 |
-| `tui` | L2 | **core.tui**（建议 ext/full）；runtime **命令/快照面 only** | source-contract | D27 |
-| `cli` | L1 | runtime, tools, server（分发）；**core.process**（argv） | focused-runtime | D22/D23 |
-| `server` | L2 | protocol, runtime；传输可用 **core** json/process/net 能力；**+ `tui.tree` 唯一例外**：纯函数 `FormatTokensCompact` 复用（S16 tokenSummary 紧凑串；S42 家在 tui.tree，无状态无 IO，非视图耦合；B9 六维审计登记，promptlib→tui.complete 同例） | source-contract | D24 |
+| `provider` | L2 | protocol；**core.http + core.json**（实现内；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配，不做协议逻辑）；**自写协议适配，无厂商 SDK** | source-contract | D18/D22/D28 |
+| `tui` | L2 | **core.tui**（建议 ext/full）；runtime **命令/快照面 only** + `session` 只读 + `workspace.restore` 只读恢复 + `workspace/git` 发现包装；装配点 `fs/path` 只读（cwd/home/项目根输入） | source-contract | D27 |
+| `cli` | L1 | runtime, tools, server（分发）；**core.process**（argv/沙箱）+ **core.fs/path/console**（config 发现只读 + 文本输出） | focused-runtime | D22/D23 |
+| `server` | L2 | protocol, runtime（池化多实例执行 turn）；传输可用 **core** json/process/net 能力；工具面仅 `--tools` 装配；**+ `tui.tree` 唯一例外**：纯函数 `FormatTokensCompact` 复用（S16 tokenSummary 紧凑串；S42 家在 tui.tree，无状态无 IO，非视图耦合；B9 六维审计登记，promptlib→tui.complete 同例） | source-contract | D24 |
 | `version` | L2 | **无 code888 依赖、无 core 依赖**（纯常量单源；区间/留白/patch 帽/布局/主题 等 100+ 常量，锚 ROADMAP §2） | source-contract | 常量单源权威；被 cli/runtime/hooks/tui/server/provider/tools 等钳制/缺省值复用（2026-08-30 单源化）；禁止 IO |
 | `promptlib` | L2 | `tui.complete`（TCompletionEntry/csPrompt 产物类型，S34 候选并入）+ **core.text.utf8**（UTF-8 语言检测） | focused-runtime | 纯函数内置提示词库；TuiPromptLangOf/Candidates/Library，无 IO；双向前缀/子串匹配，前缀优先 |
 | `workspace/worktree.store` | L3 | **core.fs + core.json + core.time.cpu**（WriteAtomic/ReadFileText + JsonBuilder/Parse + GetTickCount64）+ core.text/core.exception 内部 | focused-runtime | S4 注册表持久化；.code888/worktrees.json/.log/.meta.json 原子化与跨进程锁；IWorktreeRegistry 管理面 |

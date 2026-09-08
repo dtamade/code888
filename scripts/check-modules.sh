@@ -4,6 +4,9 @@
 #   1. 依赖朝内 —— 低层单元不得 uses 高层单元（分层见 layer()，与 module-registry 对齐）
 #   2. code888.protocol 是纯数据底座 —— 不得依赖任何其它 code888 单元
 #   3. 禁止 FPC RTL 单元 —— Classes/SysUtils/Math/StrUtils/DateUtils/Process 不得出现在 uses
+#   4. core 门面 TC-DEP —— http 仅 provider；git.libgit2 注册不入 cli/tui/server；
+#      git 不入 protocol/config/hooks/cli/server/tools/permission；
+#      core.tui 仅 tui；fs 不入 protocol/permission（见 core_denied()，与 bridge §7.1 对齐）
 # 用法: scripts/check-modules.sh [repo-root]  (默认取脚本所在目录的上级)
 set -u
 
@@ -34,8 +37,42 @@ deps() {
       for (i = 1; i <= n; i++) { sub(/\/\/.*$/, "", lines[i]); print lines[i] }
     }
   ' "$1" \
-    | grep -oE "code888\.[a-z.]+|\b(Classes|SysUtils|Math|StrUtils|DateUtils|Process)\b" \
+    | grep -oE "code888\.[a-z.]+|nextpas\.core\.[a-z0-9.]+|\b(Classes|SysUtils|Math|StrUtils|DateUtils|Process)\b" \
     | sort -u
+}
+
+# TC-DEP core 门面 allowlist（bridge §4/§7.1 可执行版；改 uses 先改本文与注册表）
+# core_denied: 回 0 = 命中禁止（调用方报错），回非 0 = 允许
+core_denied() {
+  unit="$1"; dep="$2"
+  case "$dep" in
+    nextpas.core.http*)
+      # 出站唯一 provider（D18；tools Fetch 落地时再开白名单）
+      case "$unit" in code888.provider*) return 1 ;; esac
+      return 0 ;;
+    nextpas.core.git.libgit2*)
+      # factory 注册归 workspace.git / runtime / worktree / session 侧持有；
+      # cli/tui/server 不得直链注册
+      case "$unit" in
+        code888.cli*|code888.tui*|code888.server*) return 0 ;;
+      esac
+      return 1 ;;
+    nextpas.core.git*)
+      case "$unit" in
+        code888.protocol|code888.config|code888.hooks*|code888.cli*|\
+        code888.server*|code888.tools*|code888.workspace.permission) return 0 ;;
+      esac
+      return 1 ;;
+    nextpas.core.tui*)
+      case "$unit" in code888.tui*) return 1 ;; esac
+      return 0 ;;
+    nextpas.core.fs*)
+      case "$unit" in
+        code888.protocol|code888.workspace.permission) return 0 ;;
+      esac
+      return 1 ;;
+    *) return 1 ;;
+  esac
 }
 
 for f in "$SRC"/*.pas; do
@@ -49,6 +86,12 @@ for f in "$SRC"/*.pas; do
   for dep in $(deps "$f"); do
     [ "$dep" = "$unit" ] && continue   # 自引用
     case "$dep" in
+      nextpas.core.*)
+        if core_denied "$unit" "$dep"; then
+          echo "CORE-DEP: $unit -> $dep 越权（bridge §4/§7.1 登记外 core 门面）"
+          fail=1
+        fi
+        continue ;;
       Classes|SysUtils|Math|StrUtils|DateUtils|Process)
         # 白名单：nextpas.core.math 前缀（纯 facade，经 \bMath\b 误命中需排除，见 T02 risk）
         if [ "$dep" = "Math" ] && grep -qi "nextpas\.core\.math" "$f"; then
@@ -74,6 +117,6 @@ for f in "$SRC"/*.pas; do
 done
 
 if [ "$fail" -eq 0 ]; then
-  echo "check-modules: $(ls "$SRC"/*.pas | wc -l | tr -d ' ') 单元依赖方向朝内、RTL 干净"
+  echo "check-modules: $(ls "$SRC"/*.pas | wc -l | tr -d ' ') 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛"
 fi
 exit "$fail"

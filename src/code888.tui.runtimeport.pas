@@ -26,7 +26,6 @@ uses
   nextpas.core.path,
   nextpas.core.git,
   nextpas.core.git.intf,
-  nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.errors,
   nextpas.core.encoding,
   nextpas.core.exception,
@@ -193,6 +192,7 @@ uses
   code888.provider.fake,
   code888.provider.assemble,
   code888.workspace,
+  code888.workspace.git,
   code888.workspace.restore,
   code888.workspace.permission,
   code888.tui.complete,
@@ -200,20 +200,10 @@ uses
   code888.tui.img,
   code888.version;
 
-function IsGitRepoPath(const APath: string): Boolean;
-var
-  Mgr: IGitManager;
+{ 仓库身份判定经 workspace/git 薄包装（本单元不直连 core.git 做发现） }
+function IsGitRepoPath(const APath: string): Boolean; inline;
 begin
-  Result := False;
-  if APath = '' then Exit;
-  try
-    Mgr := NewGitManager;
-    if not Mgr.Initialize then Exit;
-    Result := Mgr.DiscoverRepository(APath) <> '';
-  except
-    on E: ECore do Result := False;
-    on E: Exception do Result := False;
-  end;
+  Result := GitIsRepository(APath);
 end;
 
 { S33：补全目录基解析——相对路径基于会话根；绝对路径与 '..' 逃逸均回落根 }

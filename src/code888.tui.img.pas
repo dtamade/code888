@@ -61,7 +61,7 @@ function FallbackPngDecodeRgba(const APng: TBytes; out AW, AH: Integer): TBytes;
 function TuiFitImageToCells(AImgW, AImgH, AMaxCols, AMaxRows: Integer;
   out ACols, ARows: Integer): Boolean;
 
-{ FNV-1a 64 指纹；空数据返回 0 }
+{ FNV-1a 64 指纹（委托 core checksum.fnv64 单源；空数据返回偏移值） }
 function TuiImageHash64(const ABytes: TBytes): QWord;
 
 { 字节数 human 化（grok format_bytes：B / KB / MB，保留 1 位小数） }
@@ -128,6 +128,7 @@ implementation
 uses
   nextpas.core.encoding,
   nextpas.core.exception,
+  nextpas.core.checksum.fnv64,
   nextpas.core.image.dispatch,
   nextpas.core.image.base,
   nextpas.core.image.png,
@@ -180,18 +181,9 @@ begin
 end;
 
 function TuiImageHash64(const ABytes: TBytes): QWord;
-const
-  FNVOffset: QWord = QWord($CBF29CE484222325);
-  FNVPrim: QWord = QWord($100000001B3);
-var
-  I: Integer;
 begin
-  Result := FNVOffset;
-  for I := 0 to System.Length(ABytes) - 1 do
-  begin
-    Result := Result xor ABytes[I];
-    Result := Result * FNVPrim;
-  end;
+  { 内容指纹 = 通用 FNV-1a 64（core 反哺单源；空/nil → 偏移值语义同 core） }
+  Result := Fnv1a64OfBytes(ABytes);
 end;
 
 function TuiFormatBytes(const AByteCount: Integer): string;

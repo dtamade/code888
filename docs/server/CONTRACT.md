@@ -7,7 +7,8 @@
 
 将编辑器（VSCode 等）经 **LSP / JSON-RPC** 接入 agent：翻译为对 **runtime** 的调用（BindSession / RunTurn* / Cancel / GetState），推送进度与诊断类通知。
 
-**不做**：直接 git/workspace 语义、不执行工具、不持有第二套 HttpClient、不替代 cli 解析 argv。
+**不做**：直连 git/workspace 语义、不持有第二套 HttpClient、不替代 cli 解析 argv。
+工具执行只发生在 `--tools` 显式开启后的 runtime 装配内（S5），默认关闭。
 
 ## 1.5 实现状态
 
@@ -182,7 +183,9 @@ function BuildServerSchema: string;      // 静态 JSON Schema（S15）
 
 ## 7. 不变量
 
-1. server **只翻译**，不执行 tools/git
+1. server 经 **runtime 池**执行 turn（每 session 独立 runtime 实例，S3/S13），
+   工具面仅由 `--tools` 显式装配（`RegisterPhase3Tools` + 档位同源权限上下文，S5）；
+   不直连 git/fs 业务、不自建 HttpClient、不替代 cli 解析 argv
 2. 不 `uses` 业务 fs/git 替代 workspace
 3. 出站 LLM 不经 server 直连；经 runtime → TLLMProvider（D18）
 4. 多 Session 必须按 sessionId 隔离

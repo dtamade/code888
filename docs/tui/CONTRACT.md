@@ -11,8 +11,8 @@
 
 | 路径 | 职责 | 禁止 |
 |------|------|------|
-| **Agent 路径** | 只经 **runtime**：`GetState` 渲染、`RunTurn*` / `Cancel` / 会话旗标语义 | 直接改 `Session.messages`；直连 workspace/git/http |
-| **呈现路径** | 只经 **`nextpas.core.tui`** 门面做布局、控件、代码视图、编辑缓冲、重绘 | 自造第二套 TUI 框架；绕过 core 直操 termios 作为正式路径 |
+| **Agent 路径** | 只经 **runtime**：`GetState` 渲染、`RunTurn*` / `Cancel` / 会话旗标语义；会话装配经 `session` 只读 + `workspace.restore` 只读恢复 + `workspace.git` 发现包装（`GitIsRepository`，状态条展示面） | 直接改 `Session.messages`；直连 workspace 写路径 / provider HTTP / git 写路径 |
+| **呈现路径** | 只经 **`nextpas.core.tui`** 门面做布局、控件、代码视图、编辑缓冲、重绘（装配点 `tui.launch` 允许 `core.fs/path` 只读取 cwd/home/项目根输入 + `core.git` 类型经包装发现） | 自造第二套 TUI 框架；绕过 core 直操 termios 作为正式路径 |
 
 **性能目标（产品意图，D27）**：代码块渲染、长会话滚动、编辑器向交互（光标/选区/多行编辑）须可接受；缺口优先 **增强 nextpas.core.tui 并反哺**，再在 code888.tui 做薄适配。
 
@@ -101,7 +101,7 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 ## 6. 不变量
 
 1. TUI 必须使用 `nextpas.core.tui` 门面（D10 / D27）  
-2. TUI **不得**直接访问 workspace / git / provider HTTP  
+2. TUI **不得**直连 provider HTTP、自建 git 写路径、在 Turn 中持有可写 Session 所有权；仓库身份查询走 `workspace.git` 包装（D21）  
 3. Agent 写路径只经 runtime（D21）  
 4. 通用呈现/编辑能力缺口 **必须反哺** core.tui（D3 / D27）  
 5. 改前读本 CONTRACT  

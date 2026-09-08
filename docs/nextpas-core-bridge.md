@@ -137,17 +137,17 @@ nextpas.core.*（无 agent 语义）
 | `runtime` | **core.fs + core.git + core.process.sandbox + core.agent.resilience**（经 workspace 门面复用 git 原语，M7×D19 K97-K101） | 只发命令 / 调 `TLLMProvider`；不直连 `http` / `tui` |
 | `session` | **`fs` + `json` + `git`（WorkdirPatchText/ApplyPatch/CheckoutPaths）+ `sync` + `platform.env`**（D19 落盘 + K97-K101 随迁） | 不持有物理树；不 chdir；**禁止** `http` / 业务 chdir |
 | `workspace` | `git` + `hooks`（Fire htWorkspaceEvent，单向扇出） | 编排 Command/Event；cwd 所有权在此域 |
-| `workspace/git` | `git` | 结构化 Status/Diff/Commit；错误门面；不直链 libgit2 |
+| `workspace/git` | `git`（+ `git.base` 类型 + `git.libgit2` 仅 factory 注册；零其它 code888 依赖） | 结构化 Status/Diff/Commit/Blame/Log + 只读发现面；错误门面；不直调 libgit2 FFI |
 | `workspace/worktree` | `git`（worktree 原语） | lifecycle + isolation/apply_mode 策略在 code888 |
 | `workspace/restore` | `session`（只读） + `workspace` + `workspace/git` + `worktree.store`（只读） | M7×D19 恢复语义闭环：会话→工作树逻辑根重建（见 `workspace/restore/CONTRACT.md`） |
 | `workspace/permission` | `core.json`（纯解析；无 IO） | 只看 class，不看工具名 |
 | `tools` | 经 workspace；必要时 `http` 等 | 语义能力；不直接 git/chdir |
 | `hooks` | `core.thread` + `core.time` + `session`（只读 Session 引用）/ `config` | 不可阻塞主流程；经 protocol Event；10ms 固定窗口限流（外部执行器 observe） |
 | `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |
-| `provider` | `http`（含 HTTP/2） | **唯一**正式出站；密钥不由 provider 持久化 |
-| `tui` | `tui` | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；通用能力强制反哺 core.tui |
-| `cli` | `process`（argv 等） | **禁止** 直接 fs/git/http/tui |
-| `server` | `json` / `process` / 必要 net | 只翻译 LSP/RPC；不执行 agent 语义 |
+| `provider` | `http`（含 HTTP/2；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配） | **唯一**正式出站；密钥不由 provider 持久化 |
+| `tui` | `tui` + `workspace/git` 发现包装 + `session` 只读 + `checksum.fnv64`（图片指纹；装配点 `fs/path` 只读输入） | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；仓库身份经包装查；通用能力强制反哺 core.tui |
+| `cli` | `process`（argv/沙箱）+ `fs`/`path`（config 发现只读）+ `platform.console`（文本输出） | 分发经 runtime/server/`tui.launch`；**禁止**直连 git/http、写 Session |
+| `server` | `json` / `process` / 必要 net | 经 runtime 池执行 turn（S3/S13）；工具面仅 `--tools` 装配（S5）；无 tools 业务直连 |
 
 **登记新增依赖**：先改 `module-registry.md` 与本文对照表，再改代码。
 
@@ -332,17 +332,17 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 | runtime | 无 **http**/tui 直连（TC-DEP-001..003；D18）；**允许 fs/git/process.sandbox/agent.resilience**（K97-K101 经门面复用） |
 | session | 无 http/chdir；落盘 **fs+json+git（K97-K101）+sync**（TC-DEP-001） |
 | workspace 父 | 无 libgit2 直链（TC-DEP-001） |
-| workspace/git | **只** core.git（TC-DEP-001） |
-| workspace/worktree | 不直链 libgit2（TC-DEP-001） |
+| workspace/git | **只** core.git 系（§4 穷举；TC-DEP-001） |
+| workspace/worktree | 不直调 libgit2 FFI（TC-DEP-001） |
 | workspace/restore | 只读 `session`/`worktree.store`，不创建树（TC-DEP-001） |
 | workspace/permission | 无 libgit2 / 无 IO（TC-DEP-002） |
 | tools | 无 chdir；Fetch 实现内 core.http（TC-DEP-001/004） |
 | hooks | 无 chdir/http；**允许 session 只读**（THookContext.Session，TC-DEP-001..002） |
 | config | 无 LLM HTTP；只 core.toml（TC-DEP-002） |
-| provider | 禁平台 HTTP 库；只 core.http（TC-DEP-005）；无公开 HttpClient |
-| tui | 强制 core.tui；无 core.http（TC-DEP-001/005） |
-| cli | 只 core.process；无 fs/git/http/tui（TC-DEP-003） |
-| server | core 仅通用 I/O；无 tools 业务（TC-DEP-002..003） |
+| provider | 禁平台 HTTP 库；core.http + 装配允许 `http.impl.h1.client` 传输工厂（TC-DEP-005）；无公开 HttpClient |
+| tui | 强制 core.tui；无 core.http；git 身份经 `workspace/git` 包装（TC-DEP-001/005） |
+| cli | core.process + fs/path/console 只读输出（TC-DEP-003）；无 git/http/Session 写 |
+| server | core 仅通用 I/O；经 runtime 池执行（S3/S13），工具面仅 `--tools` 装配（TC-DEP-002..003） |
 
 实现期：上述用例在对应 `tests/focused-gate.md` 中为 **P1 依赖门**；与 registry / 本表冲突时以上游为准并回写 gate。
 ---

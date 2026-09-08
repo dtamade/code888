@@ -7,6 +7,7 @@ uses
   nextpas.core.test,
   nextpas.core.encoding,
   nextpas.core.base,
+  nextpas.core.checksum.fnv64,
   nextpas.core.image.png,
   code888.tui.img;
 
@@ -140,6 +141,9 @@ begin
     '不同数据指纹不同');
   CheckEqual(QWord(QWord($CBF29CE484222325)), QWord(TuiImageHash64(nil)),
     '空数据指纹 = FNV offset basis');
+  { 反哺委托：与 core 直调同值（第二实现已删除的 wiring 证明） }
+  CheckTrue(TuiImageHash64(LB) = Fnv1a64OfBytes(LB), '指纹委托 core 单源');
+  CheckTrue(TuiImageHash64(nil) = FNV1A64_OFFSET, '空指纹 = core 偏移值');
   CheckEqual('0 B', TuiFormatBytes(0), '0 B');
   CheckEqual('1023 B', TuiFormatBytes(1023), '1023 B');
   CheckEqual('1.0 KB', TuiFormatBytes(1024), '1.0 KB');

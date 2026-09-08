@@ -6,7 +6,8 @@
 ## 1. 模块职责
 
 将 `argv` 解析为 `CliCommand`（及参数），分发到 runtime / server 或直接输出（version/help）。
-**禁止**：直接 git、业务 fs、持有 Session 写消息轨、直连 HTTP/LLM。
+**禁止**：直连 git、Session 写消息轨、直连 HTTP/LLM；`fs/path/console`
+仅用于 config 发现只读、doctor 存在性只读与文本输出。
 
 ## 2. 公开类型
 
@@ -101,7 +102,10 @@ analyze 执行时：
 ## 8. 开发契约
 
 - 改前读本 CONTRACT
-- 仅 `nextpas.core.process` 级参数读取（及帮助输出）；禁止 cli 直连 fs/git/http/tui 作为业务路径（**豁免**：`tui` 子命令经 tui 模块 launch 装配 `LaunchTui`，不经 cli 实现 UI 业务）
+- core 出站（穷举，2026-09-08 收敛）：`core.process`（argv/沙箱判定）+
+  `core.fs/path`（config 自动发现只读 + doctor 二进制存在性只读）+
+  `core.platform.console`（帮助/错误输出）；分发经 runtime / server / `tui.launch`
+  装配；禁止 cli 直连 git/http、持有 Session 写消息轨、直连 LLM
 - 子命令扩展：先改枚举与帮助，再分发
 - 会话旗标变更：同步 D23 与 session 列表/最近序定义（`meta.json` 的 updated 时间）
 
