@@ -1017,6 +1017,21 @@ begin
   end;
 end;
 
+{ B81: 拒绝错误文面单源直测（B69 ConfirmDenyMessage，主 turn/子代理双消费：
+  空理由保持旧文面逐字逐字节；有理由追加 ' (feedback: <text>)' 原文；
+  本层不做 trim（归 SubmitConfirmDeny），不断言空工具名语义） }
+procedure TestConfirmDenyMessage;
+begin
+  CheckEqual('user denied: plan', ConfirmDenyMessage('plan', ''),
+    'bare keeps legacy verbatim');
+  CheckEqual('user denied: plan (feedback: too vague)',
+    ConfirmDenyMessage('plan', 'too vague'), 'feedback appended verbatim');
+  CheckEqual('user denied: Write (feedback:   x  )',
+    ConfirmDenyMessage('Write', '  x  '), 'no trim at this layer');
+  CheckEqual('user denied: Bash (feedback: no)',
+    ConfirmDenyMessage('Bash', 'no'), 'shape shared across tools');
+end;
+
 begin
   platform_mutex_init(GLogLock);
   T := TTestSuite.Create('code888.hooks');
@@ -1059,6 +1074,7 @@ begin
   T.Test('hooks gate fail-closed on exception (K105)', @TestGateFailClosedOnException);
   T.Test('hooks gate fail-closed on timeout (K105)', @TestGateFailClosedOnTimeout);
   T.Test('hooks gate invoke command timeout (K105)', @TestGateInvokeCommandTimeout);
+  T.Test('hooks confirm deny message single source (B81)', @TestConfirmDenyMessage);
 
   if not T.Run then
     Halt(1);
