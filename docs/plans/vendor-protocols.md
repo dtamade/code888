@@ -29,7 +29,7 @@ runtime → TLLMProvider
 | `fake` / `replay` | （无网） | — | 是 | 是 | **1 必达** | TC-D22-* |
 | `openai_compat` | OpenAI **Chat Completions** | `/v1/chat/completions` | SSE | 一次 POST | **2 必达** | [mappings/openai-compat.md](../provider/mappings/openai-compat.md) · TC-D28 |
 | `openai_compat` + BaseURL | 任意 **OpenAI 兼容**网关 | 同上（相对 BaseURL） | 同上 | 同上 | 2（同一实现） | 同上 · TC-D28-011 |
-| `openai_responses` | OpenAI **Responses** | `/v1/responses` | 事件流 | 是 | 2.x，**不挡** P2 | 后补映射文 |
+| `openai_responses` | OpenAI **Responses** | `/v1/responses` | 事件流 | 是 | 2.x，**不挡** P2 | ✅ 2026-09-08 落地（`code888.provider.responses` + test_provider 10 项；见 provider CONTRACT §5） |
 | `anthropic_messages` | Anthropic **Messages** | `/v1/messages` | 官方 stream | 是 | **2 必达** | [mappings/anthropic-messages.md](../provider/mappings/anthropic-messages.md) · TC-D28 |
 | `gemini` | generateContent 等 | 后登记 | 是 | 是 | 后移 | — |
 | `grok` / xAI | 专用或 **走 openai_compat** | 优先兼容端点 | 是 | 是 | 后移 | — |

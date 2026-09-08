@@ -19,6 +19,7 @@ uses
   code888.provider.http,
   code888.provider.openai,
   code888.provider.anthropic,
+  code888.provider.responses,
   code888.provider.replay,
   code888.provider.assemble,
   nextpas.core.os.env,
@@ -4638,6 +4639,230 @@ begin
   end;
 end;
 
+{ ─── openai_responses 适配器（D28 后补；脚本化 wire，无公网） ─── }
+
+procedure TestResponsesOutboundShape;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  J: string;
+begin
+  SetLength(Msgs, 2);
+  Msgs[0] := MakeTextMessage('s1', mrSystem, 'be brief');
+  Msgs[1] := MakeTextMessage('m1', mrUser, 'hi-resp');
+  SetLength(Tools, 0);
+  J := BuildResponsesRequestJSON(Msgs, Tools, 'gpt-test', False,
+    CTempUnset, 0);
+  CheckTrue(Pos('"model"', J) > 0, 'has model');
+  CheckTrue(Pos('"input"', J) > 0, 'has input');
+  CheckTrue(Pos('input_text', J) > 0, 'text part typed');
+  CheckTrue(Pos('hi-resp', J) > 0, 'user text');
+  CheckTrue(Pos('be brief', J) > 0, 'system kept');
+  CheckTrue(Pos('"stream"', J) > 0, 'stream flag present');
+end;
+
+procedure TestResponsesOutboundTools;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  J: string;
+begin
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'weather?');
+  SetLength(Tools, 1);
+  Tools[0] := MakeToolSpec('get_weather', 'weather',
+    TOwnedJson('{"type":"object"}'), pcRead, seNone);
+  J := BuildResponsesRequestJSON(Msgs, Tools, 'gpt-test', True,
+    CTempUnset, 0);
+  CheckTrue(Pos('"tools"', J) > 0, 'has tools');
+  CheckTrue(Pos('get_weather', J) > 0, 'tool name');
+  CheckTrue(Pos('"type":"function"', J) > 0, 'function shape');
+end;
+
+procedure TestResponsesNonStreamParse;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+begin
+  Body :=
+    '{"id":"resp_1","output":[' +
+    '{"type":"message","content":[{"type":"output_text","text":"hello-resp"}]},' +
+    '{"type":"function_call","call_id":"call_1","name":"get_weather",' +
+    '"arguments":"{\"city\":\"x\"}"}],' +
+    '"usage":{"input_tokens":4,"output_tokens":5,"total_tokens":9}}';
+  CheckTrue(ParseResponsesNonStream(Body, Acc, Err), 'parse: ' + Err);
+  CheckEqual(Int64(5), Int64(Length(Acc)), 'text+start+delta+end+end');
+  CheckEqual(Ord(sdkTextDelta), Ord(Acc[0].Kind), 'text kind');
+  CheckEqual('hello-resp', Acc[0].Text, 'text');
+  CheckEqual(Ord(sdkToolUseStart), Ord(Acc[1].Kind), 'start');
+  CheckEqual('call_1', Acc[1].ToolId, 'call id');
+  CheckEqual('get_weather', Acc[1].ToolName, 'tool name');
+  CheckEqual(Ord(sdkToolUseEnd), Ord(Acc[3].Kind), 'end');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Acc[4].Kind), 'end msg');
+  CheckEqual(Ord(frToolCalls), Ord(Acc[4].FinishReason), 'tool finish');
+  CheckTrue(Acc[4].HasUsage, 'usage');
+  CheckEqual(Int64(4), Acc[4].Usage.InputTokens, 'in');
+  CheckEqual(Int64(5), Acc[4].Usage.OutputTokens, 'out');
+  CheckEqual(Int64(9), Acc[4].Usage.TotalTokens, 'total');
+end;
+
+procedure TestResponsesSSETextParse;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+begin
+  Body :=
+    'data: {"type":"response.output_text.delta","delta":"he"}' + #10#10 +
+    'data: {"type":"response.output_text.delta","delta":"llo"}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":' +
+    '{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse: ' + Err);
+  CheckEqual(Int64(3), Int64(Length(Acc)), 'two chunks+end');
+  CheckEqual('he', Acc[0].Text, 'chunk1');
+  CheckEqual('llo', Acc[1].Text, 'chunk2');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Acc[2].Kind), 'ends');
+  CheckEqual(Ord(frStop), Ord(Acc[2].FinishReason), 'stop');
+  CheckTrue(Acc[2].HasUsage, 'usage');
+  CheckEqual(Int64(3), Acc[2].Usage.TotalTokens, 'total');
+end;
+
+procedure TestResponsesSSEToolParse;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  I: Integer;
+  SawStart, SawEnd: Boolean;
+begin
+  Body :=
+    'data: {"type":"response.output_item.added","item":{"type":"function_call",' +
+    '"id":"fc_1","call_id":"call_1","name":"get_weather"}}' + #10#10 +
+    'data: {"type":"response.function_call_arguments.delta","item_id":"fc_1",' +
+    '"delta":"{\"city\":"}' + #10#10 +
+    'data: {"type":"response.output_item.done","item":{"type":"function_call",' +
+    '"id":"fc_1","call_id":"call_1","name":"get_weather",' +
+    '"arguments":"{\"city\":\"x\"}"}}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":' +
+    '{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse: ' + Err);
+  SawStart := False;
+  SawEnd := False;
+  for I := 0 to High(Acc) do
+  begin
+    if Acc[I].Kind = sdkToolUseStart then
+    begin
+      SawStart := True;
+      CheckEqual('call_1', Acc[I].ToolId, 'start call id');
+      CheckEqual('get_weather', Acc[I].ToolName, 'start name');
+    end;
+    if Acc[I].Kind = sdkToolUseEnd then
+    begin
+      SawEnd := True;
+      CheckTrue(Pos('city', string(Acc[I].ToolInput)) > 0, 'args kept');
+    end;
+  end;
+  CheckTrue(SawStart, 'saw start');
+  CheckTrue(SawEnd, 'saw end');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Acc[High(Acc)].Kind), 'ends');
+  CheckEqual(Ord(frToolCalls), Ord(Acc[High(Acc)].FinishReason), 'tool finish');
+end;
+
+procedure TestResponsesSSEFailed;
+var
+  P: TResponsesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TResponsesProvider.Create('gpt-test');
+  P.SetStream(True);
+  P.SetScriptedResponse(200,
+    'data: {"type":"response.failed","response":{"error":' +
+    '{"message":"boom"}}}' + #10#10);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecProtocolMalformed), Ord(E.Code), 'failed maps malformed');
+      CheckTrue(Pos('boom', E.Message) > 0, 'message kept');
+    end;
+  end;
+  CheckTrue(Raised, 'failed raised');
+end;
+
+procedure TestResponsesProviderScripted;
+var
+  P: TResponsesProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  P := TResponsesProvider.Create('gpt-test');
+  try
+    P.SetAPIKey('sk-test');
+    P.SetStream(False);
+    P.SetScriptedResponse(200,
+      '{"output":[{"type":"message","content":[{"type":"output_text",' +
+      '"text":"from-resp"}]}],"usage":{"input_tokens":1,"output_tokens":2,' +
+      '"total_tokens":3}}');
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+    SetLength(Tools, 0);
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'a1', Asst, Err), 'fold: ' + Err);
+    CheckEqual('from-resp', Asst.Parts[0].Text, 'folded');
+    CheckTrue(Pos('/v1/responses', P.LastRequest.URL) > 0, 'responses path');
+    CheckTrue(Pos('"input"', P.LastRequestJSON) > 0, 'req has input');
+  finally
+  end;
+end;
+
+procedure TestResponsesUnauthorized;
+var
+  P: TResponsesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TResponsesProvider.Create;
+  P.SetKeyEnvName('CODE888_OPENAI_API_KEY');
+  P.SetScriptedResponse(401, '{"error":"nope"}');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecUnauthorized), Ord(E.Code), '401 code');
+      CheckTrue(Pos('CODE888_OPENAI_API_KEY', E.Message) > 0, 'env named');
+    end;
+  end;
+  CheckTrue(Raised, '401 raised');
+end;
+
+procedure TestResponsesRegistered;
+begin
+  EnsureResponsesRegistered('gpt-test');
+  CheckTrue(ProviderRegistered('openai_responses'), 'registered');
+  CheckTrue(ResolveProvider('openai_responses') <> nil, 'resolvable');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -4749,6 +4974,15 @@ begin
   T.Test('B8 401 terminal unchanged anthropic', @TestB8AuthRefreshTerminalUnchangedAnthropic);
   T.Test('B8 401 refresh stream rebuild', @TestB8AuthRefreshStreamRebuildsRequest);
   T.Test('B10 feeder non-core error sealed', @TestB10FeederNonCoreErrorSealed);
+  T.Test('Responses outbound shape', @TestResponsesOutboundShape);
+  T.Test('Responses outbound tools', @TestResponsesOutboundTools);
+  T.Test('Responses non-stream parse', @TestResponsesNonStreamParse);
+  T.Test('Responses SSE text parse', @TestResponsesSSETextParse);
+  T.Test('Responses SSE tool parse', @TestResponsesSSEToolParse);
+  T.Test('Responses SSE failed', @TestResponsesSSEFailed);
+  T.Test('Responses provider scripted', @TestResponsesProviderScripted);
+  T.Test('Responses unauthorized', @TestResponsesUnauthorized);
+  T.Test('Responses registered', @TestResponsesRegistered);
   if not T.Run then
     Halt(1);
 end.

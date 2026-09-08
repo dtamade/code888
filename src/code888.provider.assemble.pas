@@ -47,11 +47,13 @@ uses
   nextpas.core.agent.throttle,
   nextpas.core.agent.fallback,
   nextpas.core.agent.hedge,
+  nextpas.core.text.conv,
   code888.provider.transport,
   code888.provider.fake,
   code888.provider.http,
   code888.provider.anthropic,
-  code888.provider.openai;
+  code888.provider.openai,
+  code888.provider.responses;
 
 { 刀 56：env 装配的真 provider 注入生产 H1 transport——修复既有缺口
   （此前 env 配 KEY 后 provider 无 transport 必失败，真 HTTP 出站不可达；
@@ -68,7 +70,7 @@ end;
 
 function ResolveConfiguredProvider: TLLMProvider;
 var
-  Key, Model, Base: string;
+  Key, Model, Base, Want: string;
 begin
   Key := GetEnv('CODE888_CLAUDE_API_KEY');
   if Key <> '' then
@@ -96,6 +98,20 @@ begin
     Model := GetEnv('CODE888_OPENAI_MODEL');
     if Model = '' then
       Model := CODE888_PROVIDER_DEFAULT_OPENAI_MODEL;
+    { Responses 形态显式 opt-in（同套 key/base/model env，无新密钥面） }
+    Want := GetEnv('CODE888_PROVIDER');
+    if LowerCase(Want) = 'openai_responses' then
+    begin
+      EnsureResponsesRegistered(Model);
+      Result := ResolveProvider('openai_responses');
+      Result.SetAPIKey(Key);
+      Result.SetKeyEnvName('CODE888_OPENAI_API_KEY');
+      (Result as TResponsesProvider).SetTransport(DefaultLLMTransport);
+      Base := GetEnv('CODE888_OPENAI_BASE_URL');
+      if Base <> '' then
+        Result.SetBaseURL(Base);
+      Exit;
+    end;
     EnsureOpenAICompatRegistered(Model);
     Result := ResolveProvider('openai_compat');
     Result.SetAPIKey(Key);
