@@ -1975,6 +1975,149 @@ begin
   CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'conflict -32602');
 end;
 
+{ S-identity: server 显式身份旗标（对齐 cli 刀 7 + grok resume 显式校验）。
+  create/turn 可带 profile/sandbox；有记录 + 显式 drift → -32602 双值错误；
+  无记录首显式 = 首创身份；omit 维跟记录；非法枚举 → -32602；
+  config 派生值无显式时自动固化（对齐 TUI NewBound）。 }
+procedure TestSessionCreateExplicitIdentity;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-idem-1","root":"/tmp","profile":"workspace","sandbox":"none"}}');
+  CheckTrue(D.Ok, 'create with identity ok: ' + D.ErrorMessage);
+  CheckTrue(D.Msg.Kind = rkResult, 'kind result');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/state/get","params":{"sessionId":"srv-idem-1"}}');
+  CheckTrue(D.Ok, 'state ok: ' + D.ErrorMessage);
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('sandbox_profile');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'state exposes sandbox_profile');
+  CheckEqual('workspace', V.AsStr.ToString, 'profile recorded');
+  V := Root.ObjectGet('sandbox_mode');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'state exposes sandbox_mode');
+  CheckEqual('none', V.AsStr.ToString, 'mode recorded');
+end;
+
+procedure TestSessionExplicitIdentityMismatch;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-idem-2","root":"/tmp","profile":"workspace"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first identity ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"srv-idem-2","root":"/tmp","profile":"read-only"}}');
+  CheckTrue(D.Ok, 'error decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'drift -> error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'drift -32602');
+  CheckTrue(Length(D.Msg.Error.Message) > 0, 'message carries reason');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/session/create","params":{"id":"srv-idem-2","root":"/tmp","profile":"workspace"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'record intact after reject');
+end;
+
+procedure TestSessionExplicitIdentityValidation;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-idem-3","root":"/tmp","profile":"boss"}}');
+  CheckTrue(D.Ok, 'error decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'illegal profile -> error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'illegal profile -32602');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"srv-idem-3","root":"/tmp","sandbox":"fast"}}');
+  CheckTrue(D.Ok, 'error decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'illegal sandbox -> error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'illegal sandbox -32602');
+end;
+
+procedure TestSessionExplicitIdentityPartial;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-idem-6","root":"/tmp","profile":"workspace"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'profile-only first identity ok: ' + D.ErrorMessage);
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"srv-idem-6","root":"/tmp","sandbox":"none"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'omit profile follows record: ' + D.ErrorMessage);
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/state/get","params":{"sessionId":"srv-idem-6"}}');
+  CheckTrue(D.Ok, 'state ok: ' + D.ErrorMessage);
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('sandbox_profile');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'profile recorded');
+  CheckEqual('workspace', V.AsStr.ToString, 'profile value');
+  V := Root.ObjectGet('sandbox_mode');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'mode kept');
+  CheckEqual('none', V.AsStr.ToString, 'mode value');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/state/get","params":{"sessionId":"srv-idem-6"}}');
+  CheckTrue(D.Ok, 'state ok: ' + D.ErrorMessage);
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('sandbox_profile');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'profile recorded');
+  CheckEqual('workspace', V.AsStr.ToString, 'profile value');
+  V := Root.ObjectGet('sandbox_mode');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'mode kept');
+  CheckEqual('none', V.AsStr.ToString, 'mode value');
+end;
+
+procedure TestTurnExplicitIdentity;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-idem-5","root":"/tmp","profile":"workspace","sandbox":"none"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"srv-idem-5","text":"hi","profile":"read-only"}}');
+  CheckTrue(D.Ok, 'error decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'turn drift -> error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'turn drift -32602');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/turn/run","params":{"sessionId":"srv-idem-5","text":"hi","profile":"workspace"}}');
+  CheckTrue(D.Ok, 'turn match ok: ' + D.ErrorMessage);
+  CheckTrue(D.Msg.Kind = rkResult, 'turn match kind result');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('assistant');
+  CheckTrue(V.IsValid and (V.Kind = jnkString), 'assistant text');
+end;
+
+procedure TestSessionConfigAutoRecord;
+var
+  LocalServer: TAgentServer;
+  Cfg: TConfig;
+  P: string;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  P := PathJoin2(GetTempDir, 'code888-siderec.toml');
+  WriteFileText(P, 'permission.profile = "workspace"' + #10, PermDefault);
+  Cfg := TConfig.Create(P);
+  LocalServer := TAgentServer.Create('/tmp/code888-siderec-' +
+    IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
+  try
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"siderec-1","root":"/tmp"}}');
+    { 事件直写进同一缓冲：首帧可能为 session_start 通知，跳到结果帧
+     （对齐 TestSessionLoad 只断言 D.Ok 的同因） }
+    while D.Ok and (D.Msg.Kind = rkNotification) do
+      D := TakeResponse;
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok: ' + D.ErrorMessage +
+      ' kind=' + IntToStr(Ord(D.Msg.Kind)) + ' code=' + IntToStr(D.Msg.Error.Code) +
+      ' msg=' + D.Msg.Error.Message);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/state/get","params":{"sessionId":"siderec-1"}}');
+    CheckTrue(D.Ok, 'state ok: ' + D.ErrorMessage);
+    Root := JsonParse(D.Msg.Result).Root;
+    V := Root.ObjectGet('sandbox_profile');
+    CheckTrue(V.IsValid and (V.Kind = jnkString), 'config-derived profile recorded');
+    CheckEqual('workspace', V.AsStr.ToString, 'profile from config');
+    V := Root.ObjectGet('sandbox_mode');
+    CheckTrue(V.IsValid and (V.Kind = jnkString), 'config-derived mode recorded');
+    CheckEqual('none', V.AsStr.ToString, 'mode defaults none');
+  finally
+    LocalServer.Free;
+    Cfg.Free;
+  end;
+  try
+    DeleteFile(P);
+  except
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create('/tmp/code888-agent-test');
@@ -2025,6 +2168,12 @@ begin
   T.Test('session create with worktree_id (S-worktree)', @TestSessionCreateWithWorktreeId);
   T.Test('session bind/unbind roundtrip (S-worktree)', @TestSessionBindUnbindRoundtrip);
   T.Test('session bind errors -32602 (S-worktree)', @TestSessionBindErrors);
+  T.Test('session create explicit identity (S-identity)', @TestSessionCreateExplicitIdentity);
+  T.Test('session explicit identity mismatch -32602 (S-identity)', @TestSessionExplicitIdentityMismatch);
+  T.Test('session explicit identity validation -32602 (S-identity)', @TestSessionExplicitIdentityValidation);
+  T.Test('session explicit identity partial (S-identity)', @TestSessionExplicitIdentityPartial);
+  T.Test('turn explicit identity (S-identity)', @TestTurnExplicitIdentity);
+  T.Test('session config auto record (S-identity)', @TestSessionConfigAutoRecord);
   if not T.Run then
     Halt(1);
   GServer.Free;

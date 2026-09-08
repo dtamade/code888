@@ -73,10 +73,10 @@ begin
   { 鉴权 }
   WriteMethod(B, 'code888/auth', ['token']);
   { 会话 }
-  WriteMethod(B, 'code888/session/create', ['id', 'root', 'worktree_id']);
+  WriteMethod(B, 'code888/session/create', ['id', 'root', 'worktree_id', 'profile', 'sandbox']);
   WriteMethod(B, 'code888/session/bind', ['sessionId', 'worktree_id']);
   WriteMethod(B, 'code888/session/unbind', ['sessionId']);
-  WriteMethod(B, 'code888/turn/run', ['sessionId', 'text', 'files']);
+  WriteMethod(B, 'code888/turn/run', ['sessionId', 'text', 'files', 'profile', 'sandbox']);
   WriteMethod(B, 'code888/turn/cancel', ['sessionId']);
   WriteMethod(B, 'code888/state/get', ['sessionId']);
   { 文档 }

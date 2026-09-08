@@ -109,11 +109,22 @@ type
     procedure RemoveDocument(const AUri: string);
     function FindUnlocked(const AId: string): TAgentEntryHandle;
     function Find(const AId: string): TAgentEntryHandle;
-    function CreateOrGet(const AId, ARoot: string): TAgentEntryHandle;
+    function CreateOrGet(const AId, ARoot: string;
+      AExplicitIdentity: Boolean = False): TAgentEntryHandle;
     function EnsureProvider: TLLMProvider;
     procedure ApplyEntryTools(const AEntry: TAgentEntryHandle);
-    procedure BindEntry(const AEntry: TAgentEntryHandle);
-    procedure ReloadEntry(const AEntry: TAgentEntryHandle);
+    procedure BindEntry(const AEntry: TAgentEntryHandle;
+      AExplicitIdentity: Boolean = False);
+    procedure ReloadEntry(const AEntry: TAgentEntryHandle;
+      AExplicitIdentity: Boolean = False);
+    { S-identity: 显式身份比对/记录/装配（对齐 cli 刀 7 + grok resume 显式校验）。
+      无显式 → True（BindEntry 已自动固化 config 派生值）。
+      有显式 → 有记录则比对（omit 维跟记录；drift 填 ADetail，False；
+      拒收不写记录），通过后部分更新记录 + 显式维真实装配。
+      必须在 FGates 内调用（与 ReloadEntry/turn 串行）。 }
+    function ApplyExplicitIdentity(const AEntry: TAgentEntryHandle;
+      const ASessId, AProfile, ASandbox: string;
+      out ADetail: string): Boolean;
   public
     { AWriteFn = 事件推送写端；nil = 不推送。
       AGates = 跨连接 session 门闩表（M12 S13 同 session 串行）；nil = 不互斥。
@@ -174,10 +185,66 @@ uses
   nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.time,
+  nextpas.core.process.sandbox,
   code888.protocol,
   code888.tools,
   code888.provider.fake,
   code888.server.superset;
+
+{ S-identity: 显式身份参数解析 + 严格枚举校验（对齐 cli 刀 7 字面量：
+  profile ∈ read-only|workspace|full-access，sandbox ∈ none|bwrap；
+  非法/缺 bwrap 环境 → AErr，False；不做 fail-closed 降级）。
+  非 string 类型视为非法（显式请求必须可读）。 }
+function ParseIdentityParams(const P: TJsonValue;
+  out AProfile, ASandbox, AErr: string): Boolean;
+var
+  V: TJsonValue;
+begin
+  AProfile := '';
+  ASandbox := '';
+  AErr := '';
+  Result := False;
+  if P.ObjectHas('profile') then
+  begin
+    V := P.ObjectGet('profile');
+    if not (V.IsValid and (V.Kind = jnkString)) then
+    begin
+      AErr := 'profile must be read-only|workspace|full-access';
+      Exit;
+    end;
+    AProfile := V.AsStr.ToString;
+    if (AProfile <> 'read-only') and (AProfile <> 'workspace') and
+       (AProfile <> 'full-access') then
+    begin
+      AErr := 'profile must be read-only|workspace|full-access';
+      Exit;
+    end;
+  end;
+  if P.ObjectHas('sandbox') then
+  begin
+    V := P.ObjectGet('sandbox');
+    if not (V.IsValid and (V.Kind = jnkString)) then
+    begin
+      AErr := 'sandbox must be none|bwrap';
+      Exit;
+    end;
+    ASandbox := V.AsStr.ToString;
+    if (ASandbox <> 'none') and (ASandbox <> 'bwrap') then
+    begin
+      AErr := 'sandbox must be none|bwrap';
+      Exit;
+    end;
+  end;
+  { D29 fail-closed：显式 bwrap 无环境即拒（对齐 cli 刀 7，不静默降级；
+    grok 落 off 为已否决反例）。 }
+  if (ASandbox = 'bwrap') and not BwrapAvailable then
+  begin
+    AErr := 'sandbox=bwrap requires bubblewrap ' +
+      '(bwrap not found or sandboxing unavailable in this environment)';
+    Exit;
+  end;
+  Result := True;
+end;
 
 { P6: 响应三连样板——构造 result + 回填 id（含 int id）+ 置 AHasResponse。
   agent 各方法此前 12 处重复 `MakeJsonRpcX + CopyJsonRpcId + AHasResponse:=True`，
@@ -434,7 +501,8 @@ begin
   end;
 end;
 
-function TAgentServer.CreateOrGet(const AId, ARoot: string): TAgentEntryHandle;
+function TAgentServer.CreateOrGet(const AId, ARoot: string;
+  AExplicitIdentity: Boolean): TAgentEntryHandle;
 var
   N: Integer;
   Sess: TSession;
@@ -456,7 +524,7 @@ begin
     FEntries[N].FSess := Sess;
     FEntries[N].FRt := Rt;
     FEntries[N].FLoadedEvents := Sess.EventCount;
-    BindEntry(N);
+    BindEntry(N, AExplicitIdentity);
     Result := N;
   finally
     FTableMut.Release;
@@ -466,7 +534,8 @@ end;
 { M12 S13: 绑定入口公共过程（hooks 注册 + tools 装配 + BindSession）。
   顺序关键：先 SetHookRegistry 再 BindSession，否则 session_start 丢失
   （FireHook 遇 nil 静默）。通知帧先于 create 响应——同写顺序。 }
-procedure TAgentServer.BindEntry(const AEntry: TAgentEntryHandle);
+procedure TAgentServer.BindEntry(const AEntry: TAgentEntryHandle;
+  AExplicitIdentity: Boolean);
 begin
   FEntries[AEntry].FHooks := THookRegistry.Create;
   FEntries[AEntry].Hooks.RegisterHook(htPreToolUse, @AgentHookCallback, 'agent-server');
@@ -488,11 +557,18 @@ begin
   if FEntries[AEntry].Sess.Root <> '' then
     FEntries[AEntry].Rt.SetLogicalRoot(FEntries[AEntry].Sess.Root);
   ApplyEntryTools(AEntry);
+  { S-identity: config 派生执行上下文自动固化（对齐 TUI NewBound/刀 4；
+    显式请求在途时跳过——调用方比对后部分更新，拒收不写记录）。 }
+  if (not AExplicitIdentity) and (FConfig <> nil) then
+    FEntries[AEntry].Sess.RecordExecContext(
+      PermissionProfileToStr(PermissionProfileFromConfig(FConfig)),
+      SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox', 'none'))));
 end;
 
 { M12 S13: 从磁盘重建入口（reload）——旧 Sess/Rt/Hooks 释放后换新并重绑定。
   必须在 FGates.Acquire 后调用（与其它连接串行）。 }
-procedure TAgentServer.ReloadEntry(const AEntry: TAgentEntryHandle);
+procedure TAgentServer.ReloadEntry(const AEntry: TAgentEntryHandle;
+  AExplicitIdentity: Boolean);
 var
   Sess: TSession;
   Rt: TRuntime;
@@ -510,10 +586,64 @@ begin
     FEntries[AEntry].FSess := Sess;
     FEntries[AEntry].FRt := Rt;
     FEntries[AEntry].FLoadedEvents := Sess.EventCount;
-    BindEntry(AEntry);
+    BindEntry(AEntry, AExplicitIdentity);
   finally
     FTableMut.Release;
   end;
+end;
+
+{ S-identity: 显式身份比对/记录/装配（对齐 cli 刀 7：仅校验显式维，
+  omit 维跟记录；拒绝错误含 requested/recorded 双值，对齐 grok resume；
+  部分更新 + 显式维真实装配）。必须在 FGates 内调用。 }
+function TAgentServer.ApplyExplicitIdentity(const AEntry: TAgentEntryHandle;
+  const ASessId, AProfile, ASandbox: string; out ADetail: string): Boolean;
+var
+  Sess: TSession;
+  RecP, RecM, ReqP, ReqM, RecT, ReqT, Note: string;
+begin
+  ADetail := '';
+  Result := True;
+  if (AProfile = '') and (ASandbox = '') then
+    Exit(True);
+  Sess := FEntries[AEntry].Sess;
+  if (Sess.SandboxProfile <> '') or (Sess.SandboxMode <> '') then
+  begin
+    RecP := Sess.SandboxProfile;
+    if RecP = '' then
+      RecP := 'unspecified';
+    RecM := Sess.SandboxMode;
+    if RecM = '' then
+      RecM := 'none';
+    ReqP := AProfile;
+    if ReqP = '' then
+      ReqP := RecP;
+    ReqM := ASandbox;
+    if ReqM = '' then
+      ReqM := RecM;
+    if not CompareResumeExecContext(RecP, RecM, ReqP, ReqM, RecT, ReqT, Note) then
+    begin
+      ADetail := 'exec context mismatch: requested ' + ReqT + ' but session ' +
+        ASessId + ' recorded ' + RecT +
+        '; omit profile/sandbox to follow the recorded identity, or create a fresh session';
+      Exit(False);
+    end;
+  end;
+  { 部分更新：仅显式维写入，omit 维保留现值（无记录首显式 = 首创身份） }
+  RecP := Sess.SandboxProfile;
+  RecM := Sess.SandboxMode;
+  if AProfile <> '' then
+    RecP := AProfile;
+  if ASandbox <> '' then
+    RecM := ASandbox;
+  Sess.RecordExecContext(RecP, RecM);
+  { 显式声明 = 真实装配：档位重建权限上下文（含白名单键，同 ApplyEntryTools
+    形状），沙箱直注运行时；枚举已严格校验，Parse 为精确映射。 }
+  if AProfile <> '' then
+    FEntries[AEntry].Rt.SetPermissionContext(
+      BuildDefaultPermissionContext(ParsePermissionProfile(AProfile), FConfig));
+  if ASandbox <> '' then
+    FEntries[AEntry].Rt.SetSandboxMode(ParseSandboxMode(ASandbox));
+  Result := True;
 end;
 
 function TAgentServer.EnsureProvider: TLLMProvider;
@@ -540,6 +670,7 @@ var
   P: TJsonValue;
   IdV, RootV, TextV, Idx: TJsonValue;
   SessId, Root, Text, UriStr, WtId: string;
+  ReqProfile, ReqSandbox, IdErr: string;
   Injected, InjectedBytes, DocIdx: Integer;
   TmpDoc: IJsonDocument;
   Snapshot: TSessionSnapshot;
@@ -912,13 +1043,26 @@ begin
     IdV := P.ObjectGet('worktree_id');
     if IdV.IsValid and (IdV.Kind = jnkString) then
       WtId := IdV.AsStr.ToString;
+    { S-identity: 显式身份参数（对齐 cli 刀 7 字面量；先验后锁，非法不进门闩） }
+    if not ParseIdentityParams(P, ReqProfile, ReqSandbox, IdErr) then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+      Exit;
+    end;
     if SessId = '' then
       SessId := 'srv-' + IntToStr(GetTickCount64 mod 1000000);
     { M12 S13: create 也过门闩——并发 create 同 session 的磁盘写竞争串行化 }
     if FGates <> nil then
       FGates.Acquire(SessId);
     try
-      Ent := CreateOrGet(SessId, Root);
+      Ent := CreateOrGet(SessId, Root, (ReqProfile <> '') or (ReqSandbox <> ''));
+      { S-identity: 显式比对/记录/装配（拒收不写记录、不绑工作树） }
+      if ((ReqProfile <> '') or (ReqSandbox <> '')) and
+         (not ApplyExplicitIdentity(Ent, SessId, ReqProfile, ReqSandbox, IdErr)) then
+      begin
+        RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+        Exit;
+      end;
       if WtId <> '' then
       begin
         try
@@ -1236,6 +1380,12 @@ begin
       TextV := P.ObjectGet('text');
       if TextV.IsValid and (TextV.Kind = jnkString) then
         Text := TextV.AsStr.ToString;
+      { S-identity: turn 携带显式身份（执行点拒绝面；先验后锁） }
+      if not ParseIdentityParams(P, ReqProfile, ReqSandbox, IdErr) then
+      begin
+        RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+        Exit;
+      end;
       { M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过 }
       Injected := 0;
       InjectedBytes := 0;
@@ -1354,7 +1504,14 @@ begin
       try
         if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
           FEntries[Ent].LoadedEvents) then
-          ReloadEntry(Ent);
+          ReloadEntry(Ent, (ReqProfile <> '') or (ReqSandbox <> ''));
+        { S-identity: 重载后比对（拒收不跑 turn、不写记录） }
+        if ((ReqProfile <> '') or (ReqSandbox <> '')) and
+           (not ApplyExplicitIdentity(Ent, SessId, ReqProfile, ReqSandbox, IdErr)) then
+        begin
+          RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+          Exit;
+        end;
         try
           FEntries[Ent].Rt.SetProvider(EnsureProvider);
           FEntries[Ent].Rt.RunTurnText(Text);
@@ -1413,6 +1570,10 @@ begin
     B.Str(Snapshot.State);
     B.Key('bound_worktree_id');
     B.Str(Snapshot.BoundWorktreeId);
+    B.Key('sandbox_profile');
+    B.Str(FEntries[Ent].Sess.SandboxProfile);
+    B.Key('sandbox_mode');
+    B.Str(FEntries[Ent].Sess.SandboxMode);
     B.EndObject;
     RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
     GAgentNotifier := PrevNotifier;
