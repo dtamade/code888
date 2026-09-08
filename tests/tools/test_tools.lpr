@@ -1684,6 +1684,41 @@ begin
   ClearTools;
 end;
 
+{ Completeness: shipped tool surface carries no stub wording — Exec is a
+  real implementation and run_agent direct calls fail closed via the turn
+  runtime guard (not a placeholder). }
+procedure TestPhase3NoStubWording;
+var
+  Spec: TToolSpec;
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  Ok: Boolean;
+begin
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'register phase 3 tools');
+    CheckTrue(FindToolSpec(TOOL_EXEC, Spec), 'find Exec spec');
+    CheckTrue(Spec.Description <> '', 'exec description present');
+    CheckTrue(Pos('stub', Spec.Description) = 0, 'exec description has no stub marker');
+    CheckTrue(Pos('Stub', Spec.Description) = 0, 'exec description has no Stub marker');
+    CheckTrue(FindToolSpec(TOOL_RUN_AGENT, Spec), 'find run_agent spec');
+    CheckTrue(Pos('stub', Spec.Description) = 0, 'run_agent description has no stub marker');
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := '/tmp';
+    TryJsonParse('{"prompt":"probe"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Ok := ToolRunAgentGuard(Ctx, Doc.Root, Res);
+    CheckFalse(Ok, 'run_agent direct call fails closed');
+    CheckFalse(Res.Ok, 'result not ok');
+    CheckTrue(Pos('runtime', Res.Error) > 0, 'guard names the turn runtime');
+    CheckTrue(Pos('stub', Res.Error) = 0, 'guard error has no stub marker');
+    CheckTrue(Pos('Stub', Res.Error) = 0, 'guard error has no Stub marker');
+  finally
+    ClearTools;
+  end;
+end;
+
 { ── 刀 22: todo / plan 工具执行 ───────────────────────────────────────── }
 
 { 每用例自持 IJsonDocument（Doc.Root 与 Doc 同生命周期，防悬垂） }
@@ -2009,6 +2044,7 @@ begin
 
   { RegisterPhase3Tools }
   T.Test('register phase 3 tools', @TestRegisterPhase3Tools);
+  T.Test('phase3 surface has no stub wording', @TestPhase3NoStubWording);
 
   { 刀 22: todo / plan 工具执行 }
   T.Test('todo ok', @TestTodoToolOk);

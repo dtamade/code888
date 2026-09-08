@@ -12,7 +12,7 @@ uses
   code888.protocol,
   code888.tools.base;
 
-function ToolRunAgentStub(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolRunAgentGuard(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolPlan(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
@@ -22,9 +22,10 @@ uses
   nextpas.core.json.builder,
   code888.tools.errors;
 
-function ToolRunAgentStub(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolRunAgentGuard(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 begin
-  AResult := MakeErrResultCtx(TOOL_RUN_AGENT, ACtx.LogicalRoot, AInput, 'runtime-only tool (stub guard)');
+  { Direct calls fail closed; the turn runtime intercepts run_agent before dispatch. }
+  AResult := MakeErrResultCtx(TOOL_RUN_AGENT, ACtx.LogicalRoot, AInput, 'runtime-only tool (handled by turn runtime)');
   Exit(False);
 end;
 

@@ -57,7 +57,7 @@ function ToolGitStatus(const ACtx: TToolContext; const AInput: TJsonValue; out A
 function ToolGitDiff(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolWriteFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
-function ToolRunAgentStub(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolRunAgentGuard(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolPlan(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function RegisterPhase3Tools: Boolean;
@@ -199,9 +199,9 @@ begin
   Result := code888.tools.exec.ToolExec(ACtx, AInput, AResult);
 end;
 
-function ToolRunAgentStub(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolRunAgentGuard(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 begin
-  Result := code888.tools.meta.ToolRunAgentStub(ACtx, AInput, AResult);
+  Result := code888.tools.meta.ToolRunAgentGuard(ACtx, AInput, AResult);
 end;
 
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
@@ -299,12 +299,12 @@ begin
   B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
   B.Key('command'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
   B.Key('cmd'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject; B.EndObject;
-  if not AReg.RegisterCap(TOOL_EXEC, 'Execute a shell command (stub)', TOwnedJson(B.ToString), pcExec, seProcess, @code888.tools.exec.ToolExec, ExecCap) then Result := False;
+  if not AReg.RegisterCap(TOOL_EXEC, 'Execute a shell command', TOwnedJson(B.ToString), pcExec, seProcess, @code888.tools.exec.ToolExec, ExecCap) then Result := False;
   B := JsonBuilder(128);
   B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
   B.Key('prompt'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('prompt'); B.EndArray; B.EndObject;
-  if not AReg.RegisterCap(TOOL_RUN_AGENT, 'Start a subagent that runs an independent task; the result is returned as tool output', TOwnedJson(B.ToString), pcRead, seProcess, @code888.tools.meta.ToolRunAgentStub, AgentCap) then Result := False;
+  if not AReg.RegisterCap(TOOL_RUN_AGENT, 'Start a subagent that runs an independent task; the result is returned as tool output', TOwnedJson(B.ToString), pcRead, seProcess, @code888.tools.meta.ToolRunAgentGuard, AgentCap) then Result := False;
   B := JsonBuilder(512);
   B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
   B.Key('items'); B.BeginObject; B.Key('type'); B.Str('array'); B.Key('items'); B.BeginObject;
