@@ -5317,6 +5317,46 @@ begin
   CheckEqual('', ConfirmFeedbackOf('DENY' + #10 + 'y'), 'case-sensitive');
 end;
 
+{ B82: 拒因提交归一化直测（SubmitConfirmDeny：去首尾空/纯空退化裸拒绝/
+  200 字节 cap 端到端；B69 链最后一处无钉逻辑，走真实 ApplyEvent 键路） }
+procedure TestConfirmDenySubmitNormalize;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  N, I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  { 首尾空 strip 后附载 }
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord(' '), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('o'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('k'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord(' '), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'enter submits deny');
+  CheckEqual('deny' + #10 + 'ok', Fx[0].Payload, 'surrounding blank trimmed');
+  { 纯空退化裸拒绝（不断出 'deny'#10'   ' 污模型） }
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord(' '), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord(' '), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'enter submits blank deny');
+  CheckEqual('deny', Fx[0].Payload, 'blank-only degrades to bare deny');
+  { 200 字节 cap 端到端（键入 250 生效 200） }
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+  for I := 1 to 250 do
+    Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'enter submits capped deny');
+  CheckEqual(200, System.Length(ConfirmFeedbackOf(Fx[0].Payload)),
+    'feedback capped at 200 bytes');
+  Sess.Free;
+end;
+
 { B3a 附带回归：出队计数如实（Alt+↑ 根导航 / picker Home-End / 模态拷贝
   均为纯状态零 effect；此前谎报致 loop 消费未填充 Fx——Alt+↑ 真机
   EAccessViolation，冒烟 8.4a 定点崩） }
@@ -5616,6 +5656,7 @@ begin
   T.Test('confirm modal render (B3a)', @TestConfirmModalRender);
   T.Test('confirm feedback render (B69)', @TestConfirmFeedbackRender);
   T.Test('confirm feedback parse contract (B78)', @TestConfirmFeedbackParse);
+  T.Test('confirm deny submit normalize (B82)', @TestConfirmDenySubmitNormalize);
   T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
   T.Test('todo subview nav (B4)', @TestTodoSubviewNav);
 
