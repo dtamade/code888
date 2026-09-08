@@ -284,6 +284,19 @@ begin
       Exit(True);
 end;
 
+{ B27 回滚改名（尽力；失败静默，调用方仍按未搬迁处理） }
+procedure RollbackMoveDir(const ADstPath, ASrcPath: string);
+begin
+  try
+    Rename(ADstPath, ASrcPath);
+  except
+    on E: ECore do
+      ;
+    on E: Exception do
+      ;
+  end;
+end;
+
 function MoveSession(const AHome: string; const ARegistry: TProjectRegistry;
   const ASrcWorkspaceKey, ASessionId, ADstRoot: string; AWithChanges: Boolean): Boolean;
 var
@@ -307,23 +320,36 @@ begin
   if not IsDir(PathJoin([AHome, 'sessions', DstKey])) then
     MkdirAll(PathJoin([AHome, 'sessions', DstKey]));
   Rename(SrcPath, DstPath);
+  { B27：改名后重键失败的原子性——旧代码只吞 ESessionOpFailed 并恒返 True：
+    LoadSession 遇损坏会话（ESessionCorrupt，非 OpFailed 子类）直接逃逸，
+    目录已搬、元数据未改、调用方按异常处理 = 半搬迁。现区分：
+    加载失败（无法验证）→ 回滚改名返 False（源零损伤 fail-closed）；
+    仅审计记账失败 → 维持 True（搬迁本身已完成）。 }
   try
     S := LoadSession(AHome, DstKey, ASessionId);
-    try
-      S.Root := ADstRoot;
-      S.WorkspaceKey := DstKey;
-      try
-        S.RecordMoved(ASrcWorkspaceKey, ADstRoot, AWithChanges);
-      except
-        on E: ESessionOpFailed do
-          ;
-      end;
-    finally
-      S.Free;
-    end;
   except
-    on E: ESessionOpFailed do
-      ;
+    on E: ECore do
+    begin
+      RollbackMoveDir(DstPath, SrcPath);
+      Exit;
+    end;
+    on E: ENextPasError do
+    begin
+      RollbackMoveDir(DstPath, SrcPath);
+      Exit;
+    end;
+  end;
+  try
+    S.Root := ADstRoot;
+    S.WorkspaceKey := DstKey;
+    try
+      S.RecordMoved(ASrcWorkspaceKey, ADstRoot, AWithChanges);
+    except
+      on E: ESessionError do
+        ;
+    end;
+  finally
+    S.Free;
   end;
   Result := True;
 end;

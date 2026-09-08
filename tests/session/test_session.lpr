@@ -1780,6 +1780,61 @@ begin
     PathJoin2(AHome, 'sessions'), AKey), AId));
 end;
 
+{ B27：改名后重键失败必须回滚（损坏会话搬迁返 False，源桶 intact、目标桶未建，
+  且不抛异常——旧逻辑 ESessionCorrupt 直接逃逸致半搬迁） }
+procedure TestB27MoveCorruptRollsBack;
+var
+  Home, RepoA, SubA, RepoB, SrcBucket, DstBucket, EvPath: string;
+  Mgr: IGitManager;
+  Reg: TProjectRegistry;
+  Roots: TStringArray;
+  S: TSession;
+  Moved: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-b27-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  RepoA := PathJoin2(Home, 'repoa');
+  RepoB := PathJoin2(Home, 'repob');
+  SubA := PathJoin2(RepoA, 'sub');
+  MkdirAll(SubA, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    CheckTrue(Mgr.InitRepository(RepoA, False) <> nil, 'repo a created');
+    CheckTrue(Mgr.InitRepository(RepoB, False) <> nil, 'repo b created');
+    S := CreatePersistedSession(Home, RepoA, 'sa1');
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'x'), 'test');
+    SrcBucket := S.PersistDir;
+    S.Free;
+    { 损坏事件轨：LoadSession 必报 ESessionCorrupt }
+    EvPath := PathJoin2(SrcBucket, 'events.jsonl');
+    WriteFileText(EvPath, ReadFileText(EvPath) + '{not-json' + #10);
+    SetLength(Roots, 3);
+    Roots[0] := RepoA;
+    Roots[1] := SubA;
+    Roots[2] := RepoB;
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      Moved := MoveSession(Home, Reg, EncodeWorkspaceKey(RepoA), 'sa1', SubA);
+      CheckFalse(Moved, 'corrupt move returns False');
+      DstBucket := SessionPersistPath(Home, EncodeWorkspaceKey(SubA), 'sa1');
+      CheckTrue(IsDir(SrcBucket), 'source bucket rolled back');
+      CheckFalse(IsDir(DstBucket) or Exists(DstBucket), 'no dest residue');
+      CheckTrue(Pos('{not-json', ReadFileText(
+        PathJoin2(SrcBucket, 'events.jsonl'))) > 0, 'source content intact');
+    finally
+      Reg.Free;
+    end;
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { K98 setup：git CLI 做 stage/commit（仅测试基建；被测三段式全走 core 接口） }
 procedure K98Git(const ADir: string; const AArgs: array of string);
 begin
@@ -2418,6 +2473,7 @@ begin
   T.Test('K91 project registry', @TestK91ProjectRegistry);
   T.Test('K91 meta project id backfill', @TestK91MetaProjectIdBackfill);
   T.Test('K92 move session domain', @TestK92MoveSessionDomain);
+  T.Test('B27 corrupt move rolls back', @TestB27MoveCorruptRollsBack);
   T.Test('K95 worktree common-dir identity', @TestK95WorktreeCommonDir);
   T.Test('B1 real submodule independent key', @TestK95RealSubmoduleIndependent);
   T.Test('K98 capture and apply', @TestK98CaptureAndApply);
