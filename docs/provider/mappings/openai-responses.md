@@ -93,4 +93,9 @@
 | grok-build | `crates/` 内无 Responses 端点与增量文本流先例（仅遥测 SSE） | N/A，如实记录无借用 |
 
 装配：`CODE888_PROVIDER=openai_responses` 显式 opt-in（复用 openai key 系
-env，无新密钥面）；活流 OpenSSE 直通以后再开（chat 适配 K63 先例）。
+env，无新密钥面）；活流 OpenSSE 直通已落地（单引擎 `TResponsesStreamMapper` +
+泵 `TResponsesLSSECompletion`，对齐 chat K63 / anthropic K64；等价门测
+`Responses live buffered equivalence` + 活性 `Responses live incremental
+chunking`）。有意未移植：K70 有界自动重试（本 provider 无重试预算面，
+OpenSSE 发起失败直接 transport 错）；K69 中断探测与 K74 Retry-After
+提示随传输装饰器免费获得，与另两适配器同语义。

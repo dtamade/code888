@@ -4,7 +4,9 @@ unit code888.provider.responses;
  * 自写协议适配，无厂商 SDK；JSON 经 nextpas.core.json；传输只见 ILLMTransport 缝。
  * v1 范围：出站 input/tools/tool_choice/max_output_tokens + temperature；
  * 入站非流式 response.output + 流式 SSE（output_text/reasoning/function_call/
- * completed/incomplete/failed）。活流 OpenSSE 直通以后再开（对齐 chat 适配 K63）。
+ * completed/incomplete/failed）。流式单引擎 TResponsesStreamMapper：
+ * 整包 ParseResponsesSSE 与活流 TResponsesLSSECompletion 共用，
+ * 两路逐 delta 等价（对齐 chat K63 / anthropic K64）。
  * 门测：脚本化响应体（无公网）；编解码往返 → StreamDelta。
  * 禁止 uses FPC SysUtils / Classes。
  *}
@@ -15,6 +17,8 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.http.sse,
+  nextpas.core.io.intf,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
@@ -29,6 +33,75 @@ uses
   code888.provider.transport;
 
 type
+  { 流式 function_call 碎片桶（按 item id 聚合 arguments；name/call_id 后到补齐；
+    碎片经 Builder 累积，避免逐 chunk 字符串拼接 O(n²)，对齐 chat 适配 P8） }
+  TRespToolBucket = record
+    ItemId: string;
+    CallId: string;
+    Name: string;
+    ArgsB: IStringBuilder;
+    Index: Integer;
+    Started: Boolean;
+    Ended: Boolean;
+  end;
+  TRespToolBucketArray = array of TRespToolBucket;
+
+  { 真流式：SSE payload → StreamDelta 单引擎（与 chat/anthropic mapper 同构，
+    差异仅协议语义）。
+    整包 ParseResponsesSSE 与活流 TResponsesLSSECompletion 共用，
+    保证两路逐 delta 等价。
+    responses 协议差异（对照 chat）：usage 随 response.completed 原子到达，
+    无 include_usage 尾包回填 → 无需扣帧（TakeNext 即产即吐）；
+    流尾 = completed/incomplete/failed 或 EOF（无 [DONE]），
+    EOF 未见终态时 Finish 合成 frUnknown end（与旧整包语义一致）；
+    整包 Result 恒 True（error 帧/bad chunk 均以 sdkError 入列，
+    调用方 AccHasSdkError 上浮——旧语义，原样保留，故无 StreamError 面）。
+    Handle False = 流中止（failed/error 帧或 chunk json 错 → sdkError 已入列）。
+    锚三家：codex/grok-build eventsource_stream 字节流增量、
+    opencode chunk 消费，无一家整包缓冲。 }
+  TResponsesStreamMapper = class
+  private
+    FBuckets: TRespToolBucketArray;
+    FSawEnd: Boolean;
+    FSawTool: Boolean;
+    FAll: TStreamDeltaArray;
+    FCount: Integer;
+    FReported: Integer;
+    FStopped: Boolean;    { Handle False 后置位；Finish 只封口不合成 }
+    FSealed: Boolean;
+    { K69 头后中断合成错误帧（transport_error；与另两适配器同码） }
+    procedure SynthError(const ACode, AMsg: string);
+  public
+    constructor Create;
+    { 喂一个 data payload（JSON 文本）；False = 流应中止 }
+    function Handle(const APayload: string): Boolean;
+    { EOF 收束：合成缺失 end（幂等；中止流只封口） }
+    procedure Finish;
+    { 取走已定稿的下一个 delta；无货返回 False }
+    function TakeNext(out Delta: TStreamDelta): Boolean;
+  end;
+
+  { 活流 completion：feeder+reader+mapper 泵（与 anthropic K64 泵同构；
+    [DONE] 非 responses 协议尾，仅跳过）。
+    语义偏差（已记录）：mid-stream 错误缓冲版走 raise，活流版以 sdkError
+    delta 收束后 False——观察者可先收到部分内容再收错误。 }
+  TResponsesLSSECompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FReader: IReader;
+    FFeeder: TSSEFeeder;
+    FMapper: TResponsesStreamMapper;
+    FFinished: Boolean;
+    FCancelled: Boolean;
+    FCancelEmitted: Boolean;
+    { K69：头后中断探测面（nil = reader 无装饰 → 干净 EOF 优雅语义） }
+    FErrorAware: ISSEErrorAware;
+    procedure FeedEvents(const Evs: TSSEventArray);
+  public
+    constructor Create(const AReader: IReader);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
+
   TResponsesProvider = class(TInterfacedObject, TLLMProvider)
   private
     FAPIKey: string;
@@ -117,20 +190,6 @@ function ParseResponsesSSE(const Body: string; out Acc: TStreamDeltaArray;
 procedure EnsureResponsesRegistered(const AModel: string = 'gpt-4o-mini');
 
 implementation
-
-type
-  { 流式 function_call 碎片桶（按 item id 聚合 arguments；name/call_id 后到补齐；
-    碎片经 Builder 累积，避免逐 chunk 字符串拼接 O(n²)，对齐 chat 适配 P8） }
-  TRespToolBucket = record
-    ItemId: string;
-    CallId: string;
-    Name: string;
-    ArgsB: IStringBuilder;
-    Index: Integer;
-    Started: Boolean;
-    Ended: Boolean;
-  end;
-  TRespToolBucketArray = array of TRespToolBucket;
 
 procedure AccPush(var Acc: TStreamDeltaArray; var N: Integer;
   const D: TStreamDelta);
@@ -622,10 +681,20 @@ begin
   Result := True;
 end;
 
-{ 单个 SSE data 载荷 → deltas；False = 流中止（sdkError 已入列） }
-function HandleResponsesPayload(const APayload: string;
-  var Buckets: TRespToolBucketArray; var Acc: TStreamDeltaArray;
-  var N: Integer; var SawEnd, SawTool: Boolean): Boolean;
+constructor TResponsesStreamMapper.Create;
+begin
+  inherited Create;
+  FBuckets := nil;
+  FSawEnd := False;
+  FSawTool := False;
+  FAll := nil;
+  FCount := 0;
+  FReported := 0;
+  FStopped := False;
+  FSealed := False;
+end;
+
+function TResponsesStreamMapper.Handle(const APayload: string): Boolean;
 var
   Doc: IJsonDocument;
   Root, Item, Usage, Rsp, E: TJsonValue;
@@ -634,6 +703,8 @@ var
   D: TStreamDelta;
 begin
   Result := False;
+  if FSawEnd or FStopped then
+    Exit(True); { 终态后残余帧忽略（整包版 Break 等价） }
   Doc := JsonParse(APayload);
   if Doc.HasError then
   begin
@@ -642,7 +713,9 @@ begin
     D.ErrorCode := 'responses_error';
     D.ErrorMessage := 'responses: bad stream json';
     D.Done := True;
-    AccPush(Acc, N, D);
+    AccPush(FAll, FCount, D);
+    FStopped := True;
+    FSawEnd := True;
     Exit;
   end;
   Root := Doc.Root;
@@ -653,7 +726,9 @@ begin
     D.ErrorCode := 'responses_error';
     D.ErrorMessage := 'responses: stream payload must be an object';
     D.Done := True;
-    AccPush(Acc, N, D);
+    AccPush(FAll, FCount, D);
+    FStopped := True;
+    FSawEnd := True;
     Exit;
   end;
   Typ := ViewToStr(Root.ObjectGet('type').AsStr);
@@ -665,7 +740,7 @@ begin
       D := EmptyStreamDelta;
       D.Kind := sdkTextDelta;
       D.Text := Frag;
-      AccPush(Acc, N, D);
+      AccPush(FAll, FCount, D);
     end;
   end
   else if Typ = 'response.reasoning_summary_text.delta' then
@@ -676,7 +751,7 @@ begin
       D := EmptyStreamDelta;
       D.Kind := sdkThinkingDelta;
       D.Text := Frag;
-      AccPush(Acc, N, D);
+      AccPush(FAll, FCount, D);
     end;
   end
   else if Typ = 'response.output_item.added' then
@@ -690,17 +765,17 @@ begin
         Id := ViewToStr(Item.ObjectGet('call_id').AsStr);
       if Id <> '' then
       begin
-        BIdx := FindOrAddBucket(Buckets, Id);
+        BIdx := FindOrAddBucket(FBuckets, Id);
         Cid := ViewToStr(Item.ObjectGet('call_id').AsStr);
         if Cid <> '' then
-          Buckets[BIdx].CallId := Cid;
+          FBuckets[BIdx].CallId := Cid;
         Nm := ViewToStr(Item.ObjectGet('name').AsStr);
         if Nm <> '' then
-          Buckets[BIdx].Name := Nm;
-        if not Buckets[BIdx].Started then
+          FBuckets[BIdx].Name := Nm;
+        if not FBuckets[BIdx].Started then
         begin
-          Buckets[BIdx].Started := True;
-          EmitStart(Acc, N, Buckets[BIdx]);
+          FBuckets[BIdx].Started := True;
+          EmitStart(FAll, FCount, FBuckets[BIdx]);
         end;
       end;
     end;
@@ -711,23 +786,23 @@ begin
     Frag := ViewToStr(Root.ObjectGet('delta').AsStr);
     if (Id <> '') and (Frag <> '') then
     begin
-      BIdx := FindOrAddBucket(Buckets, Id);
-      if not Buckets[BIdx].Started then
+      BIdx := FindOrAddBucket(FBuckets, Id);
+      if not FBuckets[BIdx].Started then
       begin
-        Buckets[BIdx].Started := True;
-        EmitStart(Acc, N, Buckets[BIdx]);
+        FBuckets[BIdx].Started := True;
+        EmitStart(FAll, FCount, FBuckets[BIdx]);
       end;
-      Buckets[BIdx].ArgsB.AppendStr(Frag);
+      FBuckets[BIdx].ArgsB.AppendStr(Frag);
       D := EmptyStreamDelta;
       D.Kind := sdkToolUseDelta;
-      if Buckets[BIdx].CallId <> '' then
-        D.ToolId := Buckets[BIdx].CallId
+      if FBuckets[BIdx].CallId <> '' then
+        D.ToolId := FBuckets[BIdx].CallId
       else
-        D.ToolId := Buckets[BIdx].ItemId;
-      D.ToolName := Buckets[BIdx].Name;
-      D.ToolIndex := Buckets[BIdx].Index;
+        D.ToolId := FBuckets[BIdx].ItemId;
+      D.ToolName := FBuckets[BIdx].Name;
+      D.ToolIndex := FBuckets[BIdx].Index;
       D.ToolArgsFrag := Frag;
-      AccPush(Acc, N, D);
+      AccPush(FAll, FCount, D);
     end;
   end
   else if Typ = 'response.output_item.done' then
@@ -741,39 +816,39 @@ begin
         Id := ViewToStr(Item.ObjectGet('call_id').AsStr);
       if Id <> '' then
       begin
-        BIdx := FindOrAddBucket(Buckets, Id);
+        BIdx := FindOrAddBucket(FBuckets, Id);
         Cid := ViewToStr(Item.ObjectGet('call_id').AsStr);
         if Cid <> '' then
-          Buckets[BIdx].CallId := Cid;
+          FBuckets[BIdx].CallId := Cid;
         Nm := ViewToStr(Item.ObjectGet('name').AsStr);
         if Nm <> '' then
-          Buckets[BIdx].Name := Nm;
+          FBuckets[BIdx].Name := Nm;
         Frag := ViewToStr(Item.ObjectGet('arguments').AsStr);
-        if (Frag <> '') and (Buckets[BIdx].ArgsB.ToString = '') then
+        if (Frag <> '') and (FBuckets[BIdx].ArgsB.ToString = '') then
         begin
-          Buckets[BIdx].ArgsB.AppendStr(Frag);
+          FBuckets[BIdx].ArgsB.AppendStr(Frag);
           D := EmptyStreamDelta;
           D.Kind := sdkToolUseDelta;
-          if Buckets[BIdx].CallId <> '' then
-            D.ToolId := Buckets[BIdx].CallId
+          if FBuckets[BIdx].CallId <> '' then
+            D.ToolId := FBuckets[BIdx].CallId
           else
-            D.ToolId := Buckets[BIdx].ItemId;
-          D.ToolName := Buckets[BIdx].Name;
-          D.ToolIndex := Buckets[BIdx].Index;
+            D.ToolId := FBuckets[BIdx].ItemId;
+          D.ToolName := FBuckets[BIdx].Name;
+          D.ToolIndex := FBuckets[BIdx].Index;
           D.ToolArgsFrag := Frag;
-          AccPush(Acc, N, D);
+          AccPush(FAll, FCount, D);
         end;
-        if not Buckets[BIdx].Started then
+        if not FBuckets[BIdx].Started then
         begin
           { done 直达（无 added/delta 前序）也先有 start：start/end 配对不变量 }
-          Buckets[BIdx].Started := True;
-          EmitStart(Acc, N, Buckets[BIdx]);
+          FBuckets[BIdx].Started := True;
+          EmitStart(FAll, FCount, FBuckets[BIdx]);
         end;
-        if not Buckets[BIdx].Ended then
+        if not FBuckets[BIdx].Ended then
         begin
-          Buckets[BIdx].Ended := True;
-          SawTool := True;
-          EmitEnd(Acc, N, Buckets[BIdx]);
+          FBuckets[BIdx].Ended := True;
+          FSawTool := True;
+          EmitEnd(FAll, FCount, FBuckets[BIdx]);
         end;
       end;
     end;
@@ -785,7 +860,7 @@ begin
     D.Kind := sdkMessageEnd;
     if Typ = 'response.incomplete' then
       D.FinishReason := frLength
-    else if SawTool then
+    else if FSawTool then
       D.FinishReason := frToolCalls
     else
       D.FinishReason := frStop;
@@ -796,8 +871,8 @@ begin
       if MapResponsesUsage(Usage, D.Usage) then
         D.HasUsage := True;
     end;
-    AccPush(Acc, N, D);
-    SawEnd := True;
+    AccPush(FAll, FCount, D);
+    FSawEnd := True;
   end
   else if (Typ = 'response.failed') or (Typ = 'response.error') then
   begin
@@ -827,54 +902,191 @@ begin
     else
       D.ErrorMessage := 'responses failed';
     D.Done := True;
-    AccPush(Acc, N, D);
-    SawEnd := True;
+    AccPush(FAll, FCount, D);
+    FSawEnd := True;
+    FStopped := True;
     Exit;
   end;
   { response.created 等其余事件忽略（无 delta 语义） }
   Result := True;
 end;
 
-function ParseResponsesSSE(const Body: string; out Acc: TStreamDeltaArray;
-  out Err: string): Boolean;
+procedure TResponsesStreamMapper.SynthError(const ACode, AMsg: string);
 var
-  Payloads: TSSEDataArray;
-  Buckets: TRespToolBucketArray;
-  I, N: Integer;
   D: TStreamDelta;
-  SawEnd, SawTool: Boolean;
 begin
-  Result := False;
-  Acc := nil;
-  Err := '';
-  N := 0;
-  Buckets := nil;
-  SawEnd := False;
-  SawTool := False;
-  Payloads := ParseSSEDataPayloads(Body);
-  for I := 0 to High(Payloads) do
-  begin
-    if not HandleResponsesPayload(Payloads[I], Buckets, Acc, N,
-      SawEnd, SawTool) then
-    begin
-      SetLength(Acc, N);
-      Result := True;
-      Exit;
-    end;
-    if SawEnd then
-      Break;
-  end;
-  if not SawEnd then
+  D := EmptyStreamDelta;
+  D.Kind := sdkError;
+  D.ErrorCode := ACode;
+  if D.ErrorCode = '' then
+    D.ErrorCode := 'responses_error';
+  D.ErrorMessage := AMsg;
+  D.Done := True;
+  AccPush(FAll, FCount, D);
+  FStopped := True;
+  FSawEnd := True;
+end;
+
+procedure TResponsesStreamMapper.Finish;
+var
+  D: TStreamDelta;
+begin
+  if FSealed then
+    Exit;
+  FSealed := True;
+  if FStopped then
+    Exit; { 中止流不合成 end，与整包版 error 帧 Exit 语义对齐 }
+  if not FSawEnd then
   begin
     { 未见终态即 EOF：合成收尾（截断流诚实呈现，不断连） }
     D := EmptyStreamDelta;
     D.Kind := sdkMessageEnd;
     D.FinishReason := frUnknown;
     D.Done := True;
-    AccPush(Acc, N, D);
+    AccPush(FAll, FCount, D);
+    FSawEnd := True;
   end;
-  SetLength(Acc, N);
+end;
+
+function TResponsesStreamMapper.TakeNext(out Delta: TStreamDelta): Boolean;
+begin
+  { usage 随 completed 原子到达、无尾包回填 → 即产即吐，无需扣帧 }
+  if FReported < FCount then
+  begin
+    Delta := FAll[FReported];
+    Inc(FReported);
+    Result := True;
+  end
+  else
+  begin
+    Delta := EmptyStreamDelta;
+    Result := False;
+  end;
+end;
+
+constructor TResponsesLSSECompletion.Create(const AReader: IReader);
+begin
+  inherited Create;
+  FReader := AReader;
+  FFeeder := TSSEFeeder.Create;
+  FMapper := TResponsesStreamMapper.Create;
+  FFinished := False;
+  FCancelled := False;
+  FCancelEmitted := False;
+  { K69：能力探测——装饰 reader 才有头后中断语义 }
+  if AReader.QueryInterface(ISSEErrorAware, FErrorAware) <> 0 then
+    FErrorAware := nil;
+end;
+
+procedure TResponsesLSSECompletion.FeedEvents(const Evs: TSSEventArray);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Evs) do
+  begin
+    { 防御一致：[DONE] 非 responses 协议尾（尾=completed/EOF），仅跳过 }
+    if IsSSEDonePayload(Evs[I].Data) then
+      Continue;
+    if not FMapper.Handle(Evs[I].Data) then
+    begin
+      FFinished := True; { 错误帧/json 错：sdkError 已入列，停止读 }
+      Break;
+    end;
+  end;
+end;
+
+function TResponsesLSSECompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+var
+  Evs: TSSEventArray;
+  Buf: array[0..4095] of Byte;
+  S: string;
+  N: SizeInt;
+  LErr: string;
+begin
+  { Cancel 语义与 TBufferedCompletion 一致：frCancelled 收束一次 }
+  if FCancelled then
+  begin
+    if FCancelEmitted then
+    begin
+      Delta := EmptyStreamDelta;
+      Exit(False);
+    end;
+    FCancelEmitted := True;
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frCancelled;
+    Delta.Done := True;
+    Exit(True);
+  end;
+
+  repeat
+    if FMapper.TakeNext(Delta) then
+      Exit(True);
+    if FFinished or (FReader = nil) then
+      Break;
+    N := SizeInt(FReader.Read(Buf[0], SizeOf(Buf)));
+    if N <= 0 then
+    begin
+      FReader := nil;
+      FFeeder.Finish(Evs);  { EOF 残余帧镜像 ParseSSE 语义 }
+      FeedEvents(Evs);
+      { K69：头后传输中断 → sdkError 收束（锚 codex Transport 上浮——
+        断连绝不静默定稿）；干净 EOF → 既有合成 end（幂等） }
+      if (FErrorAware <> nil) and FErrorAware.TerminalError(LErr) then
+      begin
+        FMapper.SynthError('transport_error', LErr);
+        FFinished := True;
+      end
+      else
+      begin
+        FMapper.Finish;       { 幂等；completed 场景已定稿 }
+        FFinished := True;
+      end;
+    end
+    else
+    begin
+      SetLength(S, N);
+      Move(Buf[0], S[1], N);
+      FFeeder.Feed(S, Evs);
+      FeedEvents(Evs);
+    end;
+  until False;
+  Delta := EmptyStreamDelta;
+  Result := False;
+end;
+
+procedure TResponsesLSSECompletion.Cancel;
+begin
+  FCancelled := True;
+  FFinished := True;
+  FReader := nil;
+end;
+
+function ParseResponsesSSE(const Body: string; out Acc: TStreamDeltaArray;
+  out Err: string): Boolean;
+var
+  M: TResponsesStreamMapper;
+  Payloads: TSSEDataArray;
+  I, N: Integer;
+  D: TStreamDelta;
+begin
+  { 整包路径委托同一 mapper 引擎（与活流逐 delta 等价）。
+    旧语义原样保留：Result 恒 True（error 帧/bad chunk 均以 sdkError
+    入列，调用方 AccHasSdkError 上浮）；未见终态合成 frUnknown end。 }
+  M := TResponsesStreamMapper.Create;
+  Payloads := ParseSSEDataPayloads(Body);
   Result := True;
+  for I := 0 to High(Payloads) do
+    if not M.Handle(Payloads[I]) then
+      Break;
+  M.Finish;
+  Err := '';
+  N := 0;
+  SetLength(Acc, 0);
+  while M.TakeNext(D) do
+    AccPush(Acc, N, D);
+  SetLength(Acc, N);
+  M.Free;
 end;
 
 constructor TResponsesProvider.Create(const AModel: string);
@@ -1091,6 +1303,12 @@ var
   SavedSeed: Int64;
   SavedFreq, SavedPres: Double;
   RetryMs: Int64;
+  ST: ILLMStreamTransport;
+  StStatus: Integer;
+  StReader: IReader;
+  StErr, LBody: string;
+  LHintMs: Int64;
+  LHint: ISSERetryHint;
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -1117,6 +1335,37 @@ begin
   try
     Req := BuildOutbound(Messages, Tools);
     FLastRequest := Req;
+    { 活流 OpenSSE 直通（对齐 chat K63 / anthropic K64）：transport 挂
+      ILLMStreamTransport 且开流 → 活读泵，不经整包缓冲。Scripted/Mock
+      不挂该缝，自然落回缓冲路径（既有门测零回归）。
+      未移植项（已记录）：K70 有界自动重试——本 provider 无重试预算面，
+      OpenSSE 发起失败直接 transport 错；头后中断走 K69 sdkError 语义。 }
+    if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
+    begin
+      if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
+        raise ELLMError.CreateEx(lecTransport, StErr);
+      { B8 活流 401：env 轮换出新 key → 重建请求单次重试（无退避非拥塞）；
+        未轮换 → 终态点名 env（RaiseStatusError 内缀 env 名） }
+      if (StStatus = 401) and RefreshAPIKey then
+      begin
+        Req := BuildOutbound(Messages, Tools);
+        FLastRequest := Req;
+        if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
+          raise ELLMError.CreateEx(lecTransport, StErr);
+      end;
+      if StStatus <> 200 then
+      begin
+        LBody := DrainReaderText(StReader);
+        { K74：Retry-After 头提示探测（读侧能力面；无装饰 = -1 回退） }
+        LHintMs := -1;
+        if (StReader <> nil) and
+          (StReader.QueryInterface(ISSERetryHint, LHint) = 0) then
+          LHintMs := LHint.LastRetryAfterMs;
+        RaiseStatusError(StStatus, LBody, LHintMs);
+      end;
+      Result := TResponsesLSSECompletion.Create(StReader);
+      Exit;
+    end;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status = 401 then
     begin

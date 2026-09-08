@@ -4941,6 +4941,145 @@ begin
   CheckEqual(Int64(2), Acc[High(Acc)].Usage.ReasoningTokens, 'reasoning');
 end;
 
+procedure TestResponsesLiveBufferedEquivalence;
+{ 同一 body：缓冲路径（Mock 整包）vs 活流路径（canned http OpenSSE）
+  排空 delta 序列必须逐项相等——单引擎 mapper 的端到端等价锚 }
+const
+  BodyText =
+    'data: {"type":"response.output_text.delta","delta":"Hel"}' + #10#10 +
+    'data: {"type":"response.reasoning_summary_text.delta","delta":"think"}' + #10#10 +
+    'data: {"type":"response.output_text.delta","delta":"lo"}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":10,' +
+    '"output_tokens":4,"total_tokens":14,' +
+    '"input_token_details":{"cached_tokens":3},' +
+    '"output_token_details":{"reasoning_tokens":2}}}}' + #10#10;
+  BodyTools =
+    'data: {"type":"response.output_item.added","item":{"type":"function_call",' +
+    '"id":"fc_1","call_id":"call_1","name":"get_weather"}}' + #10#10 +
+    'data: {"type":"response.function_call_arguments.delta","item_id":"fc_1",' +
+    '"delta":"{\"city\":"}' + #10#10 +
+    'data: {"type":"response.function_call_arguments.delta","item_id":"fc_1",' +
+    '"delta":"\"SF\"}"}' + #10#10 +
+    'data: {"type":"response.output_item.done","item":{"type":"function_call",' +
+    '"id":"fc_1","call_id":"call_1","name":"get_weather",' +
+    '"arguments":"{\"city\":\"SF\"}"}}' + #10#10 +
+    'data: {"type":"response.output_item.done","item":{"type":"function_call",' +
+    '"id":"fc_2","call_id":"call_2","name":"get_time","arguments":"{}"}}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":' +
+    '{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}' + #10#10;
+  BodyTrunc =
+    'data: {"type":"response.output_text.delta","delta":"par"}' + #10#10 +
+    'data: {"type":"response.output_text.delta","delta":"tial"}' + #10#10;
+
+  procedure RunPair(const ABody: string; ATag: string);
+  var
+    Mock: TMockLLMTransport;
+    CoreT: TCannedCoreHttpTransport;
+    P1, P2: TResponsesProvider;
+    Msgs: array of TMessage;
+    Tools: array of TToolSpec;
+    D1, D2: specialize TArray<TStreamDelta>;
+  begin
+    Mock := TMockLLMTransport.Create;
+    Mock.EnqueueResponse(200, ABody, 'text/event-stream');
+    P1 := TResponsesProvider.Create('gpt-live');
+    P1.SetAPIKey('sk');
+    P1.SetStream(True);
+    P1.SetTransport(Mock);
+
+    CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, ABody);
+    P2 := TResponsesProvider.Create('gpt-live');
+    P2.SetAPIKey('sk');
+    P2.SetStream(True);
+    P2.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+    SetLength(Tools, 0);
+    D1 := DrainCompletion(P1.ChatCompletion(Msgs, Tools));
+    D2 := DrainCompletion(P2.ChatCompletion(Msgs, Tools));
+    CheckTrue(Length(D1) > 0, ATag + ': buffered nonempty');
+    CheckTrue(SameDeltas(D1, D2),
+      ATag + ': live == buffered (' + IntToStr(Length(D1)) + ' deltas)');
+  end;
+
+var
+  TruncLive: specialize TArray<TStreamDelta>;
+  Mock: TMockLLMTransport;
+  CoreT: TCannedCoreHttpTransport;
+  P: TResponsesProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+begin
+  RunPair(BodyText, 'text+reasoning+usage');
+  RunPair(BodyTools, 'tool buckets + done-only pairing');
+  RunPair(BodyTrunc, 'truncated synth end');
+  { 截断流经活流泵也必须合成 frUnknown 收尾（Finish 在两引擎同语义） }
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200, BodyTrunc, 'text/event-stream');
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, BodyTrunc);
+  P := TResponsesProvider.Create('gpt-live');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  TruncLive := DrainCompletion(P.ChatCompletion(Msgs, Tools));
+  CheckEqual(Ord(sdkMessageEnd), Ord(TruncLive[High(TruncLive)].Kind), 'synth end');
+  CheckEqual(Ord(frUnknown), Ord(TruncLive[High(TruncLive)].FinishReason), 'unknown');
+end;
+
+procedure TestResponsesLiveIncrementalChunking;
+{ 栅栏式活性——首个 delta 在源头仍被栅栏拦住时即可消费；
+  且第二帧切在块中间（mapper 跨块组帧）。与 K65 同款端到端活性证明 }
+var
+  Core: TDribbleCoreHttpTransport;
+  P: TResponsesProvider;
+  Comp: ILLMCompletion;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+  Rest: specialize TArray<TStreamDelta>;
+  Segs: specialize TArray<string>;
+begin
+  SetLength(Segs, 4);
+  Segs[0] := 'data: {"type":"response.output_text.delta","delta":"Hel"}' + #10#10;
+  Segs[1] := 'data: {"type":"response.output_text.delta","delta":"lo"';
+  Segs[2] := '}' + #10#10;
+  Segs[3] := 'data: {"type":"response.completed","response":{"usage":' +
+    '{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}' + #10#10;
+  Core := TDribbleCoreHttpTransport.Create(HTTP_STATUS_OK, Segs, False, 2);
+  P := TResponsesProvider.Create('gpt-live-inc');
+  P.SetAPIKey('sk');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(Core as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  { 头握手即返回：源头此刻停在栅栏前（seg2 未派发） }
+  Comp := P.ChatCompletion(Msgs, Tools);
+
+  CheckTrue(Comp.NextDelta(D), 'first delta available while source gated');
+  CheckEqual(Ord(sdkTextDelta), Ord(D.Kind), 'first is text');
+  CheckEqual('Hel', D.Text, 'first frame intact');
+  CheckFalse(Core.PastGate,
+    'live: first delta consumed before source passed gate');
+
+  Core.Release;   { 放行源走完：跨块帧补齐 + completed }
+  SetLength(Rest, 0);
+  while Comp.NextDelta(D) do
+  begin
+    SetLength(Rest, Length(Rest) + 1);
+    Rest[High(Rest)] := D;
+  end;
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'lo + end remain');
+  CheckEqual('lo', Rest[0].Text, 'cross-chunk frame intact after release');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Rest[High(Rest)].Kind), 'ends with message_end');
+  CheckTrue(Rest[High(Rest)].HasUsage, 'usage atomic with end');
+  CheckEqual(Int64(3), Rest[High(Rest)].Usage.TotalTokens, 'total');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -5064,6 +5203,8 @@ begin
   T.Test('Responses done-only start end', @TestResponsesDoneOnlyStartEnd);
   T.Test('Responses sampling options', @TestResponsesSamplingOptions);
   T.Test('Responses usage breakdown', @TestResponsesUsageBreakdown);
+  T.Test('Responses live buffered equivalence', @TestResponsesLiveBufferedEquivalence);
+  T.Test('Responses live incremental chunking', @TestResponsesLiveIncrementalChunking);
   if not T.Run then
     Halt(1);
 end.
