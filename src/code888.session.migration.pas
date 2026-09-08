@@ -44,6 +44,7 @@ implementation
 
 uses
   nextpas.core.collections.hashmap.swiss.str,
+  nextpas.core.encoding,
   nextpas.core.exception,
   nextpas.core.git,
   nextpas.core.json,
@@ -57,6 +58,39 @@ begin
     if ABytes[I] = 0 then
       Exit(True);
   Result := False;
+end;
+
+const
+  { 二进制随迁段标记（单模块兜底，对齐 codex 全量内容思想）：
+    native 后端 DiffWorkingTree 按行比对，二进制双端 nil 直接跳过，
+    生产 TUI（native）因此丢二进制；测试（libgit2）不丢。
+    此处对 Status 漏网的二进制改写追加全量 base64 段，Apply 直接落盘，
+    文本仍走 core patch；超限与 capture-binary 语义不变。 }
+  CBinPatchMark = 'GIT binary patch code888-v1 ';
+  CBinDeleteMark = 'GIT binary delete code888-v1';
+
+function TrackedContains(const APaths: TStringArray; const APath: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to System.Length(APaths) - 1 do
+    if APaths[I] = APath then
+      Exit(True);
+  Result := False;
+end;
+
+procedure TrackedAdd(var APaths: TStringArray; var AN, ACap: Integer; const APath: string);
+begin
+  if AN >= ACap then
+  begin
+    if ACap = 0 then
+      ACap := 8
+    else
+      ACap := ACap * 2;
+    SetLength(APaths, ACap);
+  end;
+  APaths[AN] := APath;
+  Inc(AN);
 end;
 
 function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot;
@@ -78,6 +112,10 @@ var
   TrackPatch: string;
   SliceLen: Integer;
   LenB: Integer;
+  Sts2: TGitStatusEntryArray;
+  F2: TGitStatusFilter;
+  B64: string;
+  BI, BK: Integer;
 begin
   Result.Patch := '';
   Result.TrackedPaths := nil;
@@ -123,6 +161,54 @@ begin
   Builder := MakeStringBuilder(SizeUInt(System.Length(TrackPatch) + 8192));
   if TrackPatch <> '' then
     Builder.AppendStr(TrackPatch);
+  TrackCap := System.Length(Result.TrackedPaths);
+  TrackN := TrackCap;
+  FillChar(F2, SizeOf(F2), 0);
+  F2.IncludeUntracked := False;
+  Sts2 := Repo.StatusEntries(F2);
+  for I := 0 to System.Length(Sts2) - 1 do
+  begin
+    if gsIgnored in Sts2[I].Flags then
+      Continue;
+    if not (gsWtModified in Sts2[I].Flags) and not (gsWtDeleted in Sts2[I].Flags) and
+      not (gsWtTypeChange in Sts2[I].Flags) then
+      Continue;
+    Rel := Sts2[I].Path;
+    if (Scope <> '.') and (Scope <> '') and (Copy(Rel, 1, System.Length(Scope) + 1) <> Scope + '/') then
+      Continue;
+    if TrackedContains(Result.TrackedPaths, Rel) then
+      Continue;
+    AbsP := PathJoin2(RepoRoot, Rel);
+    if IsFile(AbsP) then
+    begin
+      Bytes := ReadFile(AbsP);
+      if System.Length(Bytes) > CODE888_SESSION_PATCH_MAX_BYTES then
+        raise ESessionOpFailed.CreateEx('capture: tracked file too large (>10MB): ' + Rel, 'capture-too-large');
+      if not BytesContainNul(Bytes) then
+        Continue;
+      B64 := Base64Encode(Bytes);
+      Builder.AppendStr('diff --git a/' + Rel + ' b/' + Rel + #10 + '--- a/' + Rel + #10 + '+++ b/' + Rel + #10 +
+        CBinPatchMark + IntToStr(System.Length(Bytes)) + ' ' + IntToStr(System.Length(B64)) + #10);
+      BI := 1;
+      while BI <= System.Length(B64) do
+      begin
+        BK := BI + 64 - 1;
+        if BK > System.Length(B64) then
+          BK := System.Length(B64);
+        Builder.AppendStr(Copy(B64, BI, BK - BI + 1) + #10);
+        BI := BK + 1;
+      end;
+      TrackedAdd(Result.TrackedPaths, TrackN, TrackCap, Rel);
+    end
+    else
+    begin
+      Builder.AppendStr('diff --git a/' + Rel + ' b/' + Rel + #10 + '--- a/' + Rel + #10 + '+++ /dev/null' + #10 +
+        CBinDeleteMark + #10);
+      TrackedAdd(Result.TrackedPaths, TrackN, TrackCap, Rel);
+    end;
+  end;
+  if TrackN <> TrackCap then
+    SetLength(Result.TrackedPaths, TrackN);
   FillChar(StsFilter, SizeOf(StsFilter), 0);
   StsFilter.IncludeUntracked := True;
   Sts := Repo.StatusEntries(StsFilter);
@@ -197,14 +283,24 @@ end;
 
 procedure ApplyChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot);
 var
-  RepoRoot: string;
+  RepoRoot, WorkRoot, Rel, B64Acc, Line, BPath: string;
   Repo: IGitRepository;
   Ext: IGitRepositoryExt;
   Opt: TGitStatusFilter;
   Sts: TGitStatusEntryArray;
-  I: Integer;
+  I, J, K, SPos: Integer;
   LSet: specialize TSwissTableStr<Boolean>;
   LIsTracked: Boolean;
+  Lines: TStringArray;
+  LCap, LCnt, LStart: Integer;
+  Txt: IStringBuilder;
+  TextPatch: string;
+  BinPaths: TStringArray;
+  BinB64s: TStringArray;
+  BinDel: array of Boolean;
+  BinN, BinCap: Integer;
+  FullP: string;
+  Raw: TBytes;
 begin
   if ASnap.Patch = '' then
     Exit;
@@ -235,8 +331,115 @@ begin
   finally
     LSet.Free;
   end;
+  LCnt := 0;
+  LCap := 0;
+  LStart := 1;
+  for I := 1 to System.Length(ASnap.Patch) + 1 do
+    if (I > System.Length(ASnap.Patch)) or (ASnap.Patch[I] = #10) then
+    begin
+      Line := Copy(ASnap.Patch, LStart, I - LStart);
+      if (System.Length(Line) > 0) and (Line[System.Length(Line)] = #13) then
+        SetLength(Line, System.Length(Line) - 1);
+      if LCnt >= LCap then
+      begin
+        if LCap = 0 then
+          LCap := 64
+        else
+          LCap := LCap * 2;
+        SetLength(Lines, LCap);
+      end;
+      Lines[LCnt] := Line;
+      Inc(LCnt);
+      LStart := I + 1;
+    end;
+  SetLength(Lines, LCnt);
+  Txt := MakeStringBuilder(SizeUInt(System.Length(ASnap.Patch) + 64));
+  BinN := 0;
+  BinCap := 0;
+  I := 0;
+  while I < LCnt do
+  begin
+    if (Pos('diff --git ', Lines[I]) = 1) and (I + 3 < LCnt) then
+    begin
+      if (Pos(CBinPatchMark, Lines[I + 3]) = 1) or (Pos(CBinDeleteMark, Lines[I + 3]) = 1) then
+      begin
+        SPos := Pos(' b/', Lines[I]);
+        if SPos > 0 then
+          BPath := Copy(Lines[I], SPos + 3, 1000000)
+        else
+          BPath := '';
+        if BinN >= BinCap then
+        begin
+          if BinCap = 0 then
+            BinCap := 4
+          else
+            BinCap := BinCap * 2;
+          SetLength(BinPaths, BinCap);
+          SetLength(BinB64s, BinCap);
+          SetLength(BinDel, BinCap);
+        end;
+        BinPaths[BinN] := BPath;
+        if Pos(CBinDeleteMark, Lines[I + 3]) = 1 then
+        begin
+          BinB64s[BinN] := '';
+          BinDel[BinN] := True;
+          Inc(BinN);
+          I := I + 4;
+          Continue;
+        end;
+        B64Acc := '';
+        J := I + 4;
+        while (J < LCnt) and (Pos('diff --git ', Lines[J]) <> 1) do
+        begin
+          B64Acc := B64Acc + Lines[J];
+          Inc(J);
+        end;
+        BinB64s[BinN] := B64Acc;
+        BinDel[BinN] := False;
+        Inc(BinN);
+        I := J;
+        Continue;
+      end;
+    end;
+    Txt.AppendStr(Lines[I] + #10);
+    Inc(I);
+  end;
+  TextPatch := Txt.ToString;
+  if Repo.WorkDir <> '' then
+    WorkRoot := Repo.WorkDir
+  else
+    WorkRoot := ADir;
+  for K := 0 to BinN - 1 do
+  begin
+    Rel := BinPaths[K];
+    if Rel = '' then
+      Continue;
+    FullP := PathJoin2(WorkRoot, Rel);
+    if BinDel[K] then
+    begin
+      if IsFile(FullP) then
+        DeleteFile(FullP);
+      Continue;
+    end;
+    try
+      Raw := Base64Decode(BinB64s[K]);
+    except
+      on E: Exception do
+        raise ESessionOpFailed.CreateEx('apply: binary section corrupt: ' + Rel, 'apply-conflict');
+    end;
+    if System.Length(Raw) > CODE888_SESSION_PATCH_MAX_BYTES then
+      raise ESessionOpFailed.CreateEx('apply: binary too large: ' + Rel, 'apply-conflict');
+    try
+      MkdirAll(PathDir(FullP), PermDirDefault);
+      WriteFile(FullP, Raw);
+    except
+      on E: Exception do
+        raise ESessionOpFailed.CreateEx('apply: binary write failed: ' + Rel, 'apply-conflict');
+    end;
+  end;
+  if TextPatch <> '' then
   try
-    Ext.ApplyPatch(ASnap.Patch);
+    Ext.ApplyPatch(TextPatch);
   except
     on E: EGitError do
       raise ESessionOpFailed.CreateEx('apply: ' + E.Message, 'apply-conflict');

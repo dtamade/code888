@@ -10,6 +10,7 @@ uses
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.git,
+  nextpas.core.git.factory,
   nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.process,
   nextpas.core.test,
@@ -2325,9 +2326,6 @@ begin
 end;
 
 
-{ K101：二进制变更随迁——tracked 二进制改写经 WorkdirPatchText 的
-  "GIT binary patch" literal 段落位目标，字节精确往返；源恢复 HEAD 原字节。
-  untracked 二进制维持拒绝（capture-binary 分型，见 K98 测试） }
 procedure TestK101BinaryMigration;
 var
   Home, MainDir, WtDir: string;
@@ -2420,6 +2418,81 @@ begin
   end;
 end;
 
+{ K101n：原生后端二进制随迁回归——生产 TUI 用 native，
+  其 DiffWorkingTree 按行比对会丢二进制（双端 nil 跳过）。
+  session.migration 须经 Status 兜底全量 base64 段往返；
+  此测试不用 libgit2，与 K101 同载荷、字节精确。 }
+procedure TestK101NativeBinaryMigration;
+var
+  Home, MainDir, WtDir: string;
+  Mgr: IGitManager;
+  Reg: TProjectRegistry;
+  Roots: TStringArray;
+  SeedBin, ModBin, GotBin: TBytes;
+  I: Integer;
+  procedure GitArgs(const AArgs: array of string);
+  begin
+    RunInChecked(LookPath('git'), AArgs, MainDir);
+  end;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k101n-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  Home := PathRealPath(Home);
+  MainDir := PathJoin2(Home, 'main');
+  MkdirAll(MainDir, PermDirDefault);
+  Mgr := NewNativeGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    K98SeedRepo(MainDir, 'a' + #10 + 'b' + #10 + 'c' + #10);
+    SetLength(SeedBin, 512);
+    for I := 0 to High(SeedBin) do
+      SeedBin[I] := Byte(I mod 256);
+    SetLength(ModBin, 384);
+    for I := 0 to High(ModBin) do
+      ModBin[I] := Byte(255 - (I mod 256));
+    WriteFile(PathJoin2(MainDir, 'blob.bin'), SeedBin);
+    GitArgs(['add', 'blob.bin']);
+    GitArgs(['-c', 'user.name=k101n', '-c', 'user.email=k101n@localhost',
+      'commit', '-q', '-m', 'seed bin']);
+    WtDir := PathJoin2(Home, 'wt');
+    GitArgs(['worktree', 'add', '-q', '--detach', WtDir, 'HEAD']);
+    SetLength(Roots, 2);
+    Roots[0] := MainDir;
+    Roots[1] := WtDir;
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      CreatePersistedSession(Home, MainDir, 'k101n').Free;
+      WriteFile(PathJoin2(MainDir, 'blob.bin'), ModBin);
+      WriteFileText(PathJoin2(MainDir, 'f.txt'),
+        'a' + #10 + 'B3' + #10 + 'c' + #10);
+      CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
+        EncodeWorkspaceKey(MainDir), 'k101n', WtDir, MainDir) = smoMoved,
+        'native binary migration succeeds');
+      GotBin := ReadFile(PathJoin2(WtDir, 'blob.bin'));
+      CheckEqual(Int64(System.Length(ModBin)), Int64(System.Length(GotBin)),
+        'native binary length lands exact');
+      for I := 0 to High(ModBin) do
+        if (I < System.Length(GotBin)) and (ModBin[I] <> GotBin[I]) then
+        begin
+          Check(False, 'native binary byte mismatch at ' + IntToStr(I));
+          Break;
+        end;
+      GotBin := ReadFile(PathJoin2(MainDir, 'blob.bin'));
+      CheckEqual(Int64(System.Length(SeedBin)), Int64(System.Length(GotBin)),
+        'native source restored to seed length');
+    finally
+      Reg.Free;
+    end;
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 
 begin
   Randomize;
@@ -2482,6 +2555,7 @@ begin
   T.Test('K100 move outcome tri-state + moved changes audit',
     @TestK100MoveOutcomeAndAudit);
   T.Test('K101 binary migration', @TestK101BinaryMigration);
+  T.Test('K101 native binary migration', @TestK101NativeBinaryMigration);
   if not T.Run then
     Halt(1);
 end.
