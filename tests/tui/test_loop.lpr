@@ -25,6 +25,104 @@ uses
 
 var
   GHome: string;
+  { quit-mid-turn 回归探针共享状态（慢排空 fake 写，主线程在池 join 后读） }
+  GSlowTotal, GSlowDrained: Integer;
+  GSlowStarted: Boolean;
+
+type
+  { 慢排空 completion：每文本 delta 睡 5ms（400 个 ≈ 2s 自然排空），
+    供 turn 在飞判定 + teardown 时长断言 }
+  TSlowDrainCompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FLeft: Integer;
+    FEndSent: Boolean;
+  public
+    constructor Create(ADeltas: Integer);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
+
+  TSlowDrainProvider = class(TInterfacedObject, TLLMProvider)
+  public
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+constructor TSlowDrainCompletion.Create(ADeltas: Integer);
+begin
+  inherited Create;
+  FLeft := ADeltas;
+  FEndSent := False;
+end;
+
+function TSlowDrainCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  GSlowStarted := True;
+  if FLeft > 0 then
+  begin
+    Dec(FLeft);
+    Inc(GSlowDrained);
+    MsSleep(5);
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkTextDelta;
+    Delta.Text := 'x';
+    Exit(True);
+  end;
+  if not FEndSent then
+  begin
+    FEndSent := True;
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frStop;
+    Delta.Done := True;
+    Exit(True);
+  end;
+  Delta := EmptyStreamDelta;
+  Result := False;
+end;
+
+procedure TSlowDrainCompletion.Cancel;
+begin
+end;
+
+procedure TSlowDrainProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TSlowDrainProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TSlowDrainProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TSlowDrainProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TSlowDrainProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+function TSlowDrainProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Result := TSlowDrainCompletion.Create(GSlowTotal);
+end;
+
+function TSlowDrainProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
 
 procedure CleanHome;
 begin
@@ -278,6 +376,49 @@ begin
     CheckTrue(Br.QuitRequested, 'quit set after Quit');
   finally
     Br.Free;
+  end;
+end;
+
+{ 痛点回归：quit-mid-turn 必须先取消再等（锚 codex ShutdownFirst 先关
+  thread 再有界等；grok Effect::Quit 退循环即取消在飞；opencode SSE abort）。
+  慢排空 fake（400 文本 delta × 5ms ≈ 2s 自然排空）：turn 在飞时 Quit + Free；
+  修前 Destroy 吃满自然排空（上限 10s），修后取消即时打断。 }
+procedure TestQuitCancelsRunningTurn;
+var
+  Br: TRuntimeBridge;
+  LPrevFake: TLLMProvider;
+  T0, T1: UInt64;
+  I: Integer;
+begin
+  GSlowTotal := 400;
+  GSlowDrained := 0;
+  GSlowStarted := False;
+  { 注册表 swap：EnsureFakeRegistered 是 ensure 语义（已存在直接返回），
+    故此处显式保存原 fake（RegisterProvider 同名覆盖），finally 原样装回，
+    不污染后继用例（红态初版曾漏恢复致 resume 连带变红）。 }
+  LPrevFake := ResolveProvider('fake');
+  RegisterProvider('fake', TSlowDrainProvider.Create);
+  try
+    Br := TRuntimeBridge.Create(GHome, '/ws/quitcancel');
+    Br.RunRequest('slow drain please');
+    I := 0;
+    while (I < 5000) and not GSlowStarted do
+    begin
+      MsSleep(1);
+      Inc(I);
+    end;
+    CheckTrue(GSlowStarted, 'turn draining before quit');
+    Br.Quit;
+    CheckTrue(Br.QuitRequested, 'quit flag set');
+    T0 := GetTickCount64;
+    Br.Free;
+    T1 := GetTickCount64;
+    CheckTrue(T1 - T0 < 1000, 'teardown fast after quit, ms=' +
+      IntToStr(T1 - T0));
+    CheckTrue(GSlowDrained < 100, 'drain aborted early, n=' +
+      IntToStr(GSlowDrained));
+  finally
+    RegisterProvider('fake', LPrevFake);
   end;
 end;
 
@@ -1023,6 +1164,7 @@ begin
   T.Test('reject reentry', @TestRejectReentry);
   T.Test('cancel', @TestCancel);
   T.Test('quit', @TestQuit);
+  T.Test('quit cancels running turn', @TestQuitCancelsRunningTurn);
   T.Test('resume', @TestResume);
   T.Test('picker list', @TestListRecent);
   T.Test('rename bound via exit (K85)', @TestK85RenameBound);

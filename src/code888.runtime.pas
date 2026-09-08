@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.time,
   nextpas.core.thread,
   nextpas.core.thread.intf,
@@ -60,6 +61,11 @@ type
   );
 
   ERuntimeError = class(ECore);
+
+  { 排空中取消打断（quit/Ctrl+C 落在单次长 completion 内时）：drain 循环内
+    抛、RequestCompletion 唯一捕获点收敛为既有取消停止（Exit(False)）。
+    挂 EAbort 门下（而非 ECore/ENextPasError），沿途既有处理器零误捕。 }
+  ECancelAbort = class(EAbort);
 
   TMessages = array of TMessage;
 
@@ -213,10 +219,12 @@ type
     { S tools 注入：M7 tools Phase 3 注册表注入 runtime }
     procedure SetTools(const ATools: array of TToolSpec);
     { K73：拉取+回调+收集（public 供门测直测；主路径内部消费）。
-      AThinkMsList = 逐思考窗口墙钟 ms }
+      AThinkMsList = 逐思考窗口墙钟 ms；
+      AAbortOnCancel = True 时每 delta 查取消令牌并抛 ECancelAbort（仅主轮询
+      RequestCompletion 置位；子代理/压缩排空保持旧语义，见注释） }
     procedure DrainCompletionObserved(const Comp: ILLMCompletion;
       out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMsList: TInt64Array);
+      out AThinkMsList: TInt64Array; AAbortOnCancel: Boolean = False);
     { S3 工具执行闭环：权限裁决上下文 + 工具执行上下文 }
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
@@ -360,7 +368,6 @@ function CompareResumeExecContext(const ARecProfile, ARecMode, AReqProfile,
 implementation
 
 uses
-  nextpas.core.exception,
   nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.json,
   nextpas.core.json.builder,
@@ -1275,7 +1282,8 @@ begin
 end;
 
 procedure TRuntime.DrainCompletionObserved(const Comp: ILLMCompletion;
-  out ADeltas: specialize TArray<TStreamDelta>; out AThinkMsList: TInt64Array);
+  out ADeltas: specialize TArray<TStreamDelta>; out AThinkMsList: TInt64Array;
+  AAbortOnCancel: Boolean = False);
 var
   D: TStreamDelta;
   N, Cap: Integer;
@@ -1301,6 +1309,12 @@ begin
   Cap := 0;
   while Comp.NextDelta(D) do
   begin
+    { 排空打断：取消令牌已置位即抛 ECancelAbort（部分 ADeltas 丢弃不 fold，
+      调用方走取消停止；M8 S14 C1 令牌直查式，不读带副作用的状态机） }
+    if AAbortOnCancel and (FStateMgr.TurnCancel <> nil) and
+      (FStateMgr.TurnCancel.Token <> nil) and
+      FStateMgr.TurnCancel.Token.IsCancelled then
+      raise ECancelAbort.Create('DrainCompletionObserved: turn cancelled');
     { K73：多段思考窗口墙钟——每段独立计时段（thinking delta 开窗，
       首个其它种类 delta 关窗取值；K68 单窗口的推广，旧首段语义不变） }
     if D.Kind = sdkThinkingDelta then
@@ -1655,7 +1669,12 @@ begin
       end
       else
         Comp := FProvider.ChatCompletion(AMessages, ATools);
-      DrainCompletionObserved(Comp, ADeltas, AThinkMsList);
+      try
+        DrainCompletionObserved(Comp, ADeltas, AThinkMsList, True);
+      except
+        on E: ECancelAbort do
+          Exit(False);   { 取消停止：令牌仍置位，调用方按 CancelPending 落 asCancelled }
+      end;
       Exit(True);
     except
       on E: EBudgetExhausted do
