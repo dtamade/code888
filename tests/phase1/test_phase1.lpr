@@ -8092,20 +8092,22 @@ var
 
   { 一轮 plan turn；AUseCallback=False=无回调；返回 plan 配对结果断言点 }
   procedure RunCase(AUseCallback, AApprove: Boolean; out AConfirmN: Integer;
-    out ALastTool, AErrText: string; out AOkFound: Boolean);
+    out ALastTool, AErrText: string; out AOkFound: Boolean;
+    out AApprovedN: Integer);
   var
     Sess: TSession;
     Rt: TRuntime;
     Prov: TMultiTurnProvider;
     ToolCtx: TToolContext;
     PermCtx: TPermissionContext;
-    MI, PI: Integer;
+    MI, PI, EI: Integer;
     M: TMessage;
   begin
     AConfirmN := 0;
     ALastTool := '';
     AErrText := '';
     AOkFound := False;
+    AApprovedN := 0;
     ClearTools;
     CheckTrue(RegisterPhase3Tools, 'register phase 3');
     Sess := TSession.Create('m8-plan-confirm');
@@ -8141,6 +8143,11 @@ var
             AErrText := M.Parts[PI].ToolResult.Error;
           end;
       end;
+      { B68：批准审计——仅交互式批准落 plan_approved（含本次 call id） }
+      for EI := 0 to Sess.EventCount - 1 do
+        if (Sess.GetEvent(EI).Kind = EK_PLAN_APPROVED) and
+           (Pos('call_plan1', string(Sess.GetEvent(EI).Payload)) > 0) then
+          Inc(AApprovedN);
     finally
       Rt.Free;
       Sess.Free;
@@ -8153,21 +8160,25 @@ var
   LLastTool, LErr: string;
   LOk: Boolean;
   LApproved: Boolean;
+  LApprovedN: Integer;
 begin
   { 无回调 → needs-confirm 落盘，不问询 }
-  RunCase(False, False, LConfirmN, LLastTool, LErr, LOk);
+  RunCase(False, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN);
   CheckFalse(LOk, 'no callback: plan not executed');
   CheckTrue(Pos('needs confirm: plan', LErr) > 0, 'needs-confirm recorded');
+  CheckEqual(0, LApprovedN, 'no callback: no approval audit');
   { 批准 → 执行 ok，经 plan 回调 }
-  RunCase(True, True, LConfirmN, LLastTool, LErr, LOk);
+  RunCase(True, True, LConfirmN, LLastTool, LErr, LOk, LApprovedN);
   CheckEqual(1, LConfirmN, 'approve asked once');
   CheckEqual('plan', LLastTool, 'asked tool is plan');
   CheckTrue(LOk, 'approved plan executed');
+  CheckEqual(1, LApprovedN, 'interactive approval audited once');
   { 拒绝 → denied 落盘 }
-  RunCase(True, False, LConfirmN, LLastTool, LErr, LOk);
+  RunCase(True, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN);
   CheckEqual(1, LConfirmN, 'deny asked once');
   CheckFalse(LOk, 'denied plan not executed');
   CheckTrue(Pos('user denied: plan', LErr) > 0, 'denied recorded');
+  CheckEqual(0, LApprovedN, 'deny leaves no approval audit');
   { headless 自动批准：仅 plan 放行 }
   CheckTrue(AutoApprovePlanCallback('plan', '', LApproved), 'auto answered');
   CheckTrue(LApproved, 'plan auto approved');

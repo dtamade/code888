@@ -34,6 +34,9 @@ const
   EK_SESSION_STATE        = 'session_state';
   { K92：会话跨根迁移审计（多根模型 docs/plans/multi-root-migration.md） }
   EK_SESSION_MOVED        = 'session_moved';
+  { B68：plan 交互式批准审计（仅用户经确认通道批准落盘；headless 自动
+    批准与拒绝不记，保证审计 = 人工批准轨） }
+  EK_PLAN_APPROVED        = 'plan_approved';
   EK_WORKSPACE_CHANGED    = 'workspace_changed';
   EK_WORKSPACE_OP_FAILED  = 'workspace_op_failed';
   { M8 ①: 输入队列 —— admit / promote 双阶段事件 }

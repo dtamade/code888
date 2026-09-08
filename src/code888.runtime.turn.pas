@@ -131,6 +131,8 @@ var
   ApproveKey: string;
   ApproveOk: Boolean;
   ConfirmReason: string;
+  EvB: IJsonBuilder;
+  Ev: TEvent;
   SubIdx: Integer;
   SubOut: string;
   SubOk: Boolean;
@@ -184,6 +186,19 @@ begin
         APart := MakeToolResultPart(
           MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
         Exit(True);
+      end;
+      { B68：plan 交互式批准审计——用户经确认通道批准才落盘（store 重放/
+        headless 自动批准不记）；拒绝/无回调分支不记，审计恒等于人工批准轨 }
+      if ACall.Name = TOOL_PLAN then
+      begin
+        EvB := JsonBuilder(64);
+        EvB.BeginObject;
+        EvB.Key('call_id'); EvB.Str(ACall.Id);
+        EvB.Key('tool'); EvB.Str(ACall.Name);
+        EvB.EndObject;
+        Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
+          EK_PLAN_APPROVED, EvB.ToString);
+        FHost.Session.AppendEvent(Ev);
       end;
     end
     else
