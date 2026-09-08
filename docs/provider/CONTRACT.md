@@ -126,10 +126,7 @@ grok 重解凭证之 env 重读义 / opencode 具名错误之终态诚实。fake
 | fake / replay | D22；产出完备 StreamDelta |
 | openai_compat | D28；附录 [mappings/openai-compat.md](./mappings/openai-compat.md) |
 | anthropic_messages | D28；附录 [mappings/anthropic-messages.md](./mappings/anthropic-messages.md) |
-| openai_responses | D28 后补（2026-09-08 落地）：`/v1/responses` 自写映射
-  （input/function_call/function_call_output 进；output_text/reasoning/
-  function_call/completed/failed 出）；装配经 `CODE888_PROVIDER=openai_responses`
-  显式 opt-in（复用 openai key 系 env）；无厂商 SDK |
+| openai_responses | D28 后补（2026-09-08 落地）：附录 [mappings/openai-responses.md](./mappings/openai-responses.md)；装配经 `CODE888_PROVIDER=openai_responses` 显式 opt-in（复用 openai key 系 env）；无厂商 SDK |
 
 Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默认 CI。
 

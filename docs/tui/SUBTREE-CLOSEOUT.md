@@ -24,10 +24,25 @@
 
 ## 3. S44 对话对比
 
-- 规格：`TREE.md §3.3`「对话对比」行（`TuiDiffSubtree` 纯函数：双根 rkTool
-  序列精确对比 + LCS DP + >1e6 降级近似 + 两阶段子模态；跨会话对比为文档占位）。
-- 评审：8 项已知设计缺口在实施增量内清零（`CLOSEOUT-M13.md` S44 小节；
-  三仓对照：codex TurnDiff / opencode 两段式 picker / grok 无对应面）。
+- 规格：`TREE.md §3.3`「对话对比」行（`TuiDiffSubtree` 纯函数：会话内双根
+  rkTool 序列 `(ToolName, Ok)` 精确对比 + 公共前后缀 + LCS DP + >1e6 降级近似
+  + 两阶段子模态 picker→result；跨会话对比 = 文档占位）。
+- 评审 8 缺口（`subtree-diff-spec` 工作流 `ISSUES` 清单）逐条落点核实
+  （2026-09-08，直读源码）：
+  1. 入口索引 → `kModalActDiff = 6` 末尾追加（`tui.app.pas:213`），
+     `kModalActCount=7`，既有索引零触碰。
+  2. 对象选择 → 对比子模态候选根选择器（`FModalDiffCands`/
+     `RebuildDiffCandidates`，与 S43 搜索子模态同构）。
+  3. 算法口径 → `TuiDiffSubtree`（`tui.tree.pas:664`），两侧 rkTool 块序
+     序列 LCS（`TuiDiffItem/TuiDiffStats` 记录数组）。
+  4. 结果展示 → 结果记录视图 + 统计行 + `=/−/+ ▸` 步骤行（`session.pas`
+     `ModalDiffResSelIndex` 结果选中）。
+  5. 边界 → 无失败藏、单根藏；无差异空态 `'no differences'`
+    （`session.pas:4486/4519`），空/无差异跳转 no-op。
+  6. 对比面 → 仅 rkTool 序列 `(ToolName, Ok)`，与 S43 搜索面刻意区分。
+  7. 范围 → 会话内双根；跨会话 = 文档占位（TREE §3.3 行内声明）。
+  8. 三仓对照 → TREE 行内对照表（codex TurnDiff / opencode 两段式 picker
+     借形 / grok 无对应面 → 差异化定位）。
 - 门测：`test_tree` + `test_session`（落地时计数见 TREE 行：
   test_tree 21 + test_session 57，含降级与模态边界用例）。
 

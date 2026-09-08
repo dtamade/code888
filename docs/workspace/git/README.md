@@ -1,6 +1,6 @@
 # workspace/git/README.md
 
-> **状态**：M5 DONE（Status）/ Diff·Log 占位（非 DONE） · 门测 `make test-git` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../../plans/ROADMAP.md`](../../plans/ROADMAP.md) §1.3
+> **状态**：M5 DONE（Status + Diff·Log 首刀收口：DiffEx 参数化 + Blame） · 门测 `make test-git` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../../plans/ROADMAP.md`](../../plans/ROADMAP.md) §1.3
 > code888/workspace/git — **nextpas.core.git 之上**的结构化 Git 语义（Phase 0）  
 > **D11**：不直链 libgit2；句柄与绑定只在 core.git 内。
 
