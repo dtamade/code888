@@ -46,16 +46,18 @@ loop OnTick ──▶ Runner.Pump(NowSec, Active)          ← 到期且闲→la
 - 门测：假 exec 注入（interval 门/in-flight 跳过/off 不launch/失败计门/变更去重）
   + 真 `/bin/sh -c echo` 往返一发（facade 接线实证）
 
-## 2. 挂账
+## 2. NO-GO 归档（D1–D4 DONE，D5/D6 不做）
 
-| # | 项 | 触发条件 |
-|---|---|---|
-| D1 | stdin JSON payload（schema_version=1） | 有脚本生态需求 |
-| D2 | COLUMNS/LINES 注入 | resize 事件面立项同批 |
-| D3 | BASH_ENV/ENV 移除 | core EnvMode 增 Overlay+Remove 面 |
-| D4 | 事件驱动触发（turn 结束即刷） | 快照推送带 turn 边界事件时 |
-| D5 | watchdog/superseded 槽位机 | 多命令段/多实例出现 |
-| D6 | 来源限制（远程配置剥离） | 远程配置面立项 |
+> 现状（2026-09-09 D73 收口）：D1 stdin JSON（刀 106）/ D2 COLUMNS/LINES（刀 104）/ D3 BASH_ENV/ENV 移除（刀 106）/ D4 事件驱动即刷（刀 104）均已兑现；D5/D6 + wire/capability 正式 NO-GO，触发条件见下表，本文件即归档家。
+
+| # | 项 | 状态 | 触发条件 |
+|---|---|---|---|
+| D1 | stdin JSON payload（schema_version=1） | ✅ DONE（刀 106） | — |
+| D2 | COLUMNS/LINES 注入 | ✅ DONE（刀 104） | — |
+| D3 | BASH_ENV/ENV 移除 | ✅ DONE（刀 106） | — |
+| D4 | 事件驱动触发（turn 结束即刷） | ✅ DONE（刀 104） | — |
+| D5 | watchdog/superseded 槽位机 | ❌ NO-GO | 多命令段/多实例出现 |
+| D6 | 来源限制（远程配置剥离） | ❌ NO-GO | 远程配置面立项 |
 
 ## 3. 验收
 

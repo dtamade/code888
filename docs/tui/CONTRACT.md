@@ -75,7 +75,7 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 | **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/…（表可实现期扩展） | → `TuiCommand` → runtime/session |
 | **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API |
 | Dispatch 模型 | Action → 同步 UI 状态 + Effects；Effect 才调 runtime | 可单测、无 IO |
-| 状态行 command 段 | `status_line_command` 外进程 `/bin/sh -c`（stdin JSON `schema_version=1+cwd+trigger poll/state` 管道写，`BASH_ENV/ENV` 过滤后 `Env` 替换 + `GIT_OPTIONAL_LOCKS=0`/`GIT_TERMINAL_PROMPT=0`/`COLUMNS/LINES`，`NewProcessGroup` 超时 10s `MaxOutput` 64KiB，首行裁剪 `StatusStripEscapes/FirstLine`，`slCommand` 活性门 + 端锚间隔 + 失败 3 门，K106 已兑现 D1/D3，D5/D6 有意挂账） | `code888.tui.statusproc` + `core.process` |
+| 状态行 command 段 | `status_line_command` 外进程 `/bin/sh -c`（stdin JSON `schema_version=1+cwd+trigger poll/state` 管道写，`BASH_ENV/ENV` 过滤后 `Env` 替换 + `GIT_OPTIONAL_LOCKS=0`/`GIT_TERMINAL_PROMPT=0`/`COLUMNS/LINES`，`NewProcessGroup` 超时 10s `MaxOutput` 64KiB，首行裁剪 `StatusStripEscapes/FirstLine`，`slCommand` 活性门 + 端锚间隔 + 失败 3 门，D1/D2/D3/D4 已兑现（刀 104/106），D5/D6 + wire/capability NO-GO（见 status-command-draft §2）） | `code888.tui.statusproc` + `core.process` |
 
 实现可分 **P6a→P6b→P6c**；**目标面以本表 + 本 CONTRACT 为准**。
 

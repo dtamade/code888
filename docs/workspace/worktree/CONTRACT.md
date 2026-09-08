@@ -86,6 +86,7 @@ end;
   capture-first 顺序：先删文件再 prune 元数据。对照 opencode git worktree remove --force / grok btrfs delete + fallback
 - **碰撞解析（S6）**：name→name-2→...→name-20→name-<uuid8>（超阈值随机后缀）
   在 lock 内 double-check。对照 grok resolve_label_collision + auto_label fallback
+- **可用性判定（B5，永久）**：`ResolveName` 走 `ListWorktrees` 名单成员检查，不用 `LookupWorktree` 异常码——native/libgit2 未命中码曾不一致（core 已对齐 `GitErrorNotFound=-3`，见 ROADMAP B5），名单检查跨后端一致故永久保留不回退（双保险）；名单不可读保守视为未注册，真冲突由后继 `AddWorktree` 诚实失败。
 
 ## 5c. 持久化与取消（S4/S7 强化）
 

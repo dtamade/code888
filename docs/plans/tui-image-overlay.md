@@ -26,11 +26,11 @@
 - **D5 降级**：非 kitty 协议（sixel/half-block）或非 PNG/非法 data URI → 首行元数据文本 `🖼 PNG WxH (size)` + 其余空行（`blockrender` 注册 `image` 内置块）。
 - **D6 元数据解析**：data URI 头解析 mime + base64 解码（core `encoding.Base64Decode`，非法字节抛 core `EConvertError` → 安全拒绝）；PNG 尺寸从 IHDR 读（纯字节解析，不引入解码器）；指纹 FNV-1a 64 位（core 槽位 hash 去重层再用）。
 
-### 2.1 不做的（挂账）
+### 2.1 不做的（归档，见 §11 NO-GO 裁决）
 
-- **video**：无媒体源（grok `video_overlay.rs` 仅播放器 chrome + 视频流传输），挂账。
+- **video**：❌ NO-GO 归档（见 §11：无媒体源，grok `video_overlay.rs` 仅播放器 chrome）。
 - ~~source-crop~~：刀 60 兑现（见 §10），不再挂账。
-- **JPEG 转换**：core 无编码器，终端不保证解 JPEG（kitty 协议本身支持其他格式，按数据 URI mime 透传即可，无需转换），挂账。
+- **JPEG 转换**：❌ NO-GO 归档（见 §11：kitty f=100 按 mime 透传，终端自解码，无需转换；core 无编码器）。
 - **UI 输入附件入口**：需 IO/剪贴板能力，挂账。
 
 ## 3. 模块改动
@@ -56,8 +56,8 @@
 
 1. UI 输入附件入口（IO/剪贴板能力）（刀 57/58 兑现）
 2. ~~source-crop 平滑滚动（部分可见块局部放置）~~（刀 60 兑现，见 §10）
-3. JPEG/其他格式终端不支持的转换路径
-4. video overlay（需媒体源）
+3. ~~JPEG/其他格式终端不支持的转换路径~~（❌ NO-GO 归档，见 §11）
+4. ~~video overlay（需媒体源）~~（❌ NO-GO 归档，见 §11）
 
 ## 6. 刀 54/55 — 半块像素降级渲染（2026-08-23 收口）
 
@@ -149,7 +149,7 @@ Ctrl+V 读系统剪贴板位图 → 占位符 → 图文消息（复用刀 56/57
   落盘字节逐字节相等 → Enter → mock OpenAI 收 image_url data URI、
   base64 解码与原 PNG 一致 → 回复渲染闭环。
 
-挂账：无新增；~~Open Image / Copy Image Path~~（❌ B72 NO-GO 归档，见 tui-mermaid-ext.md §8.1）；延续 source-crop、video overlay。
+挂账：无新增；~~Open Image / Copy Image Path~~（❌ B72 NO-GO 归档，见 tui-mermaid-ext.md §8.1）；延续 source-crop、~~video overlay~~（❌ NO-GO，见 §11.1）。
 
 ## 10. 刀 60 — 图片块局部放置 source-crop（2026-08-23 收口）
 
@@ -180,4 +180,22 @@ place 自带 crop 能力；codex/opencode 无终端图形放置拒）。
 - pty E2E：20 行矮终端 < FitRows(24) 强制部分可见 → place 流断言
   `w=8 且 h<400` 裁剪帧与 `y>0` 上端裁形态双 PASS。
 
-挂账：无新增；source-crop 清项；延续 Open Image / Copy Image Path、mermaid art PNG 渲染、video overlay。
+挂账：无新增；source-crop 清项；延续 Open Image / Copy Image Path、mermaid art PNG 渲染（❌ B72 NO-GO，见 tui-mermaid-ext.md §8.1）、video overlay（❌ NO-GO，见 §11）。
+
+## 11. D73 — video overlay / JPEG 转换 NO-GO 正式裁决（2026-09-09 收口）
+
+### 11.1 video overlay：NO-GO（归档，不再占队列）
+
+- **裁决**：终端视频叠加层**正式不做**，从挂账队列移除。
+- **三家对照实证**：
+  - grok：`render/video_overlay.rs` 与 `image_overlay.rs` 同模式 kitty 图形序列，实为播放器 chrome（gboom 彩蛋同模式），需视频媒体源持续供帧。
+  - codex：消息流无图片渲染（sixel 仅宠物彩蛋），无视频面（拒）。
+  - opencode：附件模型只有静态 attachment，无视频叠加面（拒）。
+- **否决理由**：code888 消息流无视频媒体源（pkImage 只有静态 data URI；剪贴板/粘贴入口均为位图），播放器 chrome 无承载内容；kitty 序列逐帧推视频与滚动稳定/槽位限流语义冲突。
+- **后果**：后续提 video 需求直接引用本节关闭；若未来出现会话内视频媒体源，先立项媒体源再重议本节。
+
+### 11.2 JPEG/其他格式转换路径：NO-GO（归档，不再占队列）
+
+- **裁决**：终端不支持格式的转码路径**正式不做**。kitty `f=100` 按 data URI mime 透传原始字节、终端自解码即终态语义。
+- **证据**：core 无图像编码器（只在刀 54 反哺最小面 `PngDecodeRgba` 解码器，且为降级显示用，不等于编码转码）；`code888.tui.img` 白名单与出站 `SplitImageDataUri` 同为 {png,jpeg,gif,webp} fail-closed（`src/code888.tui.img.pas`、`src/code888.provider.adaptercommon.pas`）；非 PNG/非 kitty 走元数据行降级（D5）+ 半块 ▀ 像素降级（刀 54/55），tmux 内已兑现可见性。
+- **后果**：JPEG 即按 `image/jpeg` 透传（test_img JPEG 降级用例钉住 kitty 不可直传即降级）；转码需求直接引用本节关闭，不再立项。
