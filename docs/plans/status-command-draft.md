@@ -1,5 +1,8 @@
 # K103 立项：command 型状态行（状态行域收官刀）
 
+> 裁决（2026-09-08）：**已落地转正**——实现为 `code888.tui.statusproc`
+> + launch 装配接线 + config 键通道，本文件转档案保留设计过程。
+
 > 三家对照（2026-08-26，三探查代理深读）：grok-build 唯一有 `type=command`；
 > codex 无用户 command 型（内置 git/gh 探针先例）；opencode 无（formatter
 > 输出丢弃、插件槽位是进程内 JS）。

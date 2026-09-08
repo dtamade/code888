@@ -7,6 +7,9 @@
 > config CONTRACT S5/S6 由「方向」升「已落地」。offline 挂靠：Phase 1+（`CODE888_HOME`）·
 > Phase 2（供应商 key）· Phase 3+（D29 sandbox 等），见 [`ROADMAP.md`](./ROADMAP.md)。
 > provider **只** `SetAPIKey` 内存注入（不落盘）。
+>
+> 裁决（2026-09-08）：**已落地转正**——S5 env overlay + S6 来源溯源 +
+> 前缀漂移关闭（`CODE888_<VENDOR>_*`）均已实现，本文件转档案保留契约过程。
 
 ## 1. 变量名约定（强制）
 

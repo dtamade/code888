@@ -3,6 +3,10 @@
 > 状态：**立项侦察完成（2026-08-26 刀 96）**——三家对照深读 + core 能力盘点 +
 > code888 触点面自查 + v1 方向草案。本文档是变更随迁弧线的唯一入口；
 > 后续实现刀按 §5 刀序推进并回填状态。
+>
+> 裁决（2026-09-08）：**已落地转正**——实现为 `session.migration`
+> 三段式（capture/apply/discard 经 core `WorkdirPatchText/ApplyPatch`）+
+> `MoveSessionWithChanges` + e2e-move-changes.py，本文件转档案保留设计过程。
 > 上游依赖：多根模型（[multi-root-migration.md](./multi-root-migration.md)，K90–K95 已收官）
 > ——move 只在同项目内发生，变更随迁是其可选增强，不是跨项目通道。
 
