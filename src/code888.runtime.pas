@@ -29,6 +29,7 @@ uses
   code888.hooks,
   code888.config,
   code888.workspace.permission,
+  code888.runtime.env,
   code888.runtime.subagent,
   code888.runtime.queue,
   code888.runtime.budget,
@@ -92,18 +93,8 @@ type
     FProvider: TLLMProvider;
     FOwnsSession: Boolean;
     FTools: array of TToolSpec;
-    // ── 执行环境（权限/工具上下文 + Git memo + 沙箱）──────────
-    FPermCtx: TPermissionContext;
-    FToolCtx: TToolContext;
-    { D-Deep8（刀 43）: -C 目标仓库配置状态 memo 缓存（词法 CTarget → 状态；
-      上限 kGitCfgCacheCap，满则淘汰最旧——按命令填充决策上下文前查/补） }
-    FGitCfgCache: TGitTargetStatusArray;
-    { S12: Exec 工具单次超时（ms；0=内建默认 2min；ApplyConfig 读 tools.exec_timeout_ms） }
-    FExecTimeoutMs: Int64;
-    { D29: Exec 沙箱档位 + 可写挂载（ApplyConfig 读 tools.sandbox / tools.sandbox_writable；
-      档位 bwrap 时注入 FToolCtx.Sandbox；不可用由 cli 层 fail-closed 前置拦截） }
-    FSandboxMode: TSandboxMode;
-    FSandboxWritable: TStringArray;
+    // ── 执行环境（权限/工具上下文 + Git memo + 沙箱 + 钩子；单源 env 簇）─
+    FEnv: TRuntimeEnv;
     // ── 韧性/限流（C2-C4，轻量值语义）──────────────────────────
     FThrottleRatePerSecond: Double;
     FThrottleBurst: Integer;
@@ -113,8 +104,6 @@ type
     // ── 审批/钩子/观测（轻量）────────────────────────────────
     FApprovalStore: TApprovalStore;
     FConfirmCallback: TConfirmCallback;
-    FHookRegistry: THookRegistry;
-    FHookSeq: Integer;
     { M8 S15: 本 turn 上下文压缩预算（0=禁用） }
     FCompactionBudget: Integer;
     { M8 S16: assistant 流观察者；nil=不观察 }
@@ -141,6 +130,9 @@ type
     FTurnRunner: TTurnRunner;
     { per-tool 上下文注入单点：Exec 超时 + 沙箱档位（未来 per-tool 配置只改此处） }
     procedure InjectToolContextPerTool;
+    function GetToolLogicalRoot: string;
+    function GetPermissionCanonicalRoot: string;
+    function GetPermissionGitConfigStatus: TGitConfigStatus;
     { M10 S2/S4: 触发点统一入口；nil 注册表时 no-op；返回门档聚合裁决 }
     function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
     { 刀 79: hook payload 构造单源迁至 code888.hooks（HookPayload* 纯函数族）——
@@ -229,7 +221,7 @@ type
     { S3 工具执行闭环：权限裁决上下文 + 工具执行上下文 }
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
-    { D-Deep8（刀 43）: 逐命令权限裁决上下文——FPermCtx 基线 + CallInput；
+    { D-Deep8（刀 43）: 逐命令权限裁决上下文——env 基线 + CallInput；
       git 命令带 -C 目标时用目标仓库配置状态填充 GitTargetStatuses（memo 缓存，
       有 IO；permission 保持纯）。主循环与子代理循环共用单点。 }
     function PrepareDecisionContext(const ASpec: TToolSpec;
@@ -239,13 +231,13 @@ type
       analyze/新建 = 会话根。EnablePhase3Tools 后调用覆盖默认空根。 }
     procedure SetLogicalRoot(const ARoot: string);
     { M7×D19 刀 5：当前工具逻辑根（可观测/测试/诊断） }
-    property ToolLogicalRoot: string read FToolCtx.LogicalRoot;
+    property ToolLogicalRoot: string read GetToolLogicalRoot;
     { M7×D19 刀 6：逻辑根 canonical 基准（realpath 填充；空=纯 lexical
       退化。符号链接双拼写防护的可观测/测试/诊断） }
-    property PermissionCanonicalRoot: string read FPermCtx.CanonicalRoot;
+    property PermissionCanonicalRoot: string read GetPermissionCanonicalRoot;
     { 刀 42：环境仓库配置扫描结果（可观测/测试/诊断；SetPermissionContext 未显式
       指定时由 hook 对会话根扫描填充 gcsClean/gcsRisky）}
-    property PermissionGitConfigStatus: TGitConfigStatus read FPermCtx.GitConfigStatus;
+    property PermissionGitConfigStatus: TGitConfigStatus read GetPermissionGitConfigStatus;
     { M7×D19 刀 7：显式 Exec 沙箱档位注入（显式身份旗标 --sandbox 覆写
       ApplyConfig 的 config 值；InjectToolContextPerTool 消费，保证「显式
       声明 = 真实装配」） }
@@ -509,7 +501,7 @@ end;
 function TRuntimeSubagentHost.AcquireToolCtx: TToolContext;
 begin
   FRt.InjectToolContextPerTool;
-  Result := FRt.FToolCtx;
+  Result := FRt.FEnv.GetToolCtx;
 end;
 
 function TRuntimeSubagentHost.HasConfirmCallback: Boolean;
@@ -639,7 +631,7 @@ end;
 
 function TRuntimeTurnHost.AcquireToolCtx: TToolContext;
 begin
-  Result := FRt.FToolCtx;
+  Result := FRt.FEnv.GetToolCtx;
 end;
 
 function TRuntimeTurnHost.PrepareDecisionContext(const ASpec: TToolSpec;
@@ -760,22 +752,13 @@ end;
 function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
   const ACfg: TConfig): TPermissionContext;
 begin
-  Result := DefaultPermissionContext;
-  Result.Profile := AProfile;
-  { 白名单键通道——Exec 命令主名 / Net 域名（空=全 deny 不变）；config 缺省不改 }
-  if ACfg <> nil then
-  begin
-    Result.ExecAllowlist := ACfg.GetStrArray('tools.exec_allowlist');
-    Result.NetAllowlist := ACfg.GetStrArray('tools.net_allowed_domains');
-  end;
+  { M13 装配一致性：工厂单源 env 簇（零拷贝记录共享） }
+  Result := code888.runtime.env.BuildDefaultPermissionContext(AProfile, ACfg);
 end;
 
 function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
 begin
-  if ACfg = nil then
-    Result := ppUnspecified
-  else
-    Result := ParsePermissionProfile(ACfg.GetStr('permission.profile'));
+  Result := code888.runtime.env.PermissionProfileFromConfig(ACfg);
 end;
 
 function ParseSandboxMode(const AValue: string): TSandboxMode;
@@ -796,62 +779,16 @@ begin
 end;
 
 function ScanGitRepoConfigStatus(const ARoot: string): TGitConfigStatus;
-var
-  Mgr: IGitManager;
-  Repo: IGitRepository;
-  Ext: IGitRepositoryExt;
-  Entries: TGitConfigEntryArray;
-  LRepoPath: string;
-  I: Integer;
 begin
-  if Trim(ARoot) = '' then
-    Exit(gcsUnknown);
-  try
-    Mgr := NewGitManager;
-    if not Mgr.Initialize then
-      Exit(gcsRisky);
-    LRepoPath := Mgr.DiscoverRepository(ARoot);
-    if LRepoPath = '' then
-      Exit(gcsClean);   { 非 git 目录 → 无仓库 → 无风险（锚 grok discover 未命中 = false）}
-    Repo := Mgr.OpenRepository(LRepoPath);
-    if Repo = nil then
-      Exit(gcsRisky);   { 发现命中但打开失败 → 其他错误 fail-closed }
-    Ext := Repo as IGitRepositoryExt;
-    Entries := Ext.ConfigEntries;
-    for I := 0 to High(Entries) do
-      if GitConfigEntryIsExecRisk(Entries[I].Name, Entries[I].Value) then
-        Exit(gcsRisky);
-    Result := gcsClean;
-  except
-    { 任何异常（EGitError 等）→ fail-closed 按有风险 }
-    Result := gcsRisky;
-  end;
-end;
-
-{ M7×D19 刀 4：执行上下文展示文本（对比/报错双值共用） }
-function ExecContextText(const AProfile, AMode: string): string;
-begin
-  Result := 'sandbox_profile=' + AProfile + ' sandbox_mode=' + AMode;
+  { D-Deep8（刀 42）：扫描单源 env 簇（有 IO，fail-closed） }
+  Result := code888.runtime.env.ScanGitRepoConfigStatus(ARoot);
 end;
 
 function CompareResumeExecContext(const ARecProfile, ARecMode, AReqProfile,
   AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
 begin
-  ARecText := ExecContextText(ARecProfile, ARecMode);
-  AReqText := ExecContextText(AReqProfile, AReqMode);
-  { 无记录（旧会话/从未装配）→ 不校验、不打扰 }
-  if (ARecProfile = '') and (ARecMode = '') then
-  begin
-    ANote := '';
-    Result := True;
-    Exit;
-  end;
-  Result := (ARecProfile = AReqProfile) and (ARecMode = AReqMode);
-  if Result then
-    ANote := ''
-  else
-    ANote := 'session ' + ARecText + '; current config ' + AReqText +
-      '; using current (exec context migrated)';
+  Result := code888.runtime.env.CompareResumeExecContext(ARecProfile, ARecMode,
+    AReqProfile, AReqMode, ARecText, AReqText, ANote);
 end;
 
 constructor TRuntime.Create;
@@ -863,16 +800,7 @@ begin
   FSession := nil;
   FProvider := nil;
   FOwnsSession := False;
-  FPermCtx := DefaultPermissionContext;
-  FToolCtx.LogicalRoot := '';
-  FToolCtx.GitRepo := nil;
-  FToolCtx.OnProgress := nil;
-  FToolCtx.OnStream := nil;
-  FToolCtx.ExecTimeoutMs := 0;  { S12: tools.exec_timeout_ms 经 ApplyConfig 注入 }
-  FToolCtx.Sandbox := Default(TSandboxSpec);  { D29: 零规格=不包装 }
-  FExecTimeoutMs := 0;
-  FSandboxMode := sbmNone;  { D29: tools.sandbox 经 ApplyConfig 注入 }
-  FSandboxWritable := nil;
+  FEnv := TRuntimeEnv.Create;
   FApprovalStore := EmptyApprovalStore;
   FConfirmCallback := nil;
   FThrottleRatePerSecond := 0; { C2: 0=禁用 }
@@ -909,6 +837,8 @@ begin
     FSession.Free;
   FSession := nil;
   FProvider := nil;
+  FEnv.Free;
+  FEnv := nil;
   FSubagentReg.Free;
   FSubagentReg := nil;
   FQueue.Free;
@@ -1135,6 +1065,8 @@ begin
   FSession := ASession;
   FOwnsSession := AOwnsSession;
   // 簇单源绑定（零拷贝引用，资源/异常路径完整）
+  if FEnv <> nil then
+    FEnv.BindSession(ASession);
   if FBudgetMgr <> nil then
     FBudgetMgr.BindSession(ASession);
   if FRetryMgr <> nil then
@@ -1181,92 +1113,31 @@ end;
 
 procedure TRuntime.SetPermissionContext(const ACtx: TPermissionContext);
 begin
-  FPermCtx := ACtx;
-  { D-Deep8（刀 42）：环境仓库配置风险单点补扫描——三入口（cli/TUI/server）
-    都经此注入；session 根即扫描目标；调用方已显式填 gcsClean/gcsRisky 则尊重
-    （gcsUnknown = 未扫描/未显式 → 由本钩子补）。有 IO 的上下文，permission 纯。 }
-  if (FPermCtx.GitConfigStatus = gcsUnknown) and (FSession <> nil) and
-    (Trim(FSession.Root) <> '') then
-    FPermCtx.GitConfigStatus := ScanGitRepoConfigStatus(FSession.Root);
+  { D-Deep8（刀 42）：补扫描单源 env 簇；permission 保持纯 }
+  FEnv.SetPermissionContext(ACtx);
 end;
 
 procedure TRuntime.SetToolContext(const ACtx: TToolContext);
 begin
-  FToolCtx := ACtx;
+  FEnv.SetToolContext(ACtx);
 end;
 
-{ D-Deep8（刀 43）: -C 目标仓库配置状态（memo）——词法 CTarget 为键；
-  绝对目标原样、相对目标按逻辑根解析（无逻辑根回退会话根）；
-  缓存命中即返，miss 扫描一次后入缓存（上限 kGitCfgCacheCap 淘汰最旧）。 }
 function TRuntime.GitTargetStatusFor(const ALexical: string): TGitConfigStatus;
-var
-  I: Integer;
-  Base, Root: string;
 begin
-  for I := 0 to High(FGitCfgCache) do
-    if FGitCfgCache[I].Target = ALexical then
-      Exit(FGitCfgCache[I].Status);
-  Base := FToolCtx.LogicalRoot;
-  if Trim(Base) = '' then
-    Base := FSession.Root;
-  if (Length(ALexical) > 0) and (ALexical[1] = '/') then
-    Root := ALexical
-  else if Trim(Base) <> '' then
-    Root := Base + '/' + ALexical
-  else
-    Root := ALexical;
-  Result := ScanGitRepoConfigStatus(Root);
-  if Length(FGitCfgCache) >= kGitCfgCacheCap then
-  begin
-    { 满：左移淘汰最旧（有界内存，勿用无限增长） }
-    for I := 1 to High(FGitCfgCache) do
-      FGitCfgCache[I - 1] := FGitCfgCache[I];
-    SetLength(FGitCfgCache, kGitCfgCacheCap);
-  end
-  else
-    SetLength(FGitCfgCache, Length(FGitCfgCache) + 1);
-  FGitCfgCache[High(FGitCfgCache)].Target := ALexical;
-  FGitCfgCache[High(FGitCfgCache)].Status := Result;
+  { D-Deep8（刀 43）: memo 查/补单源 env 簇（有 IO） }
+  Result := FEnv.GitTargetStatusFor(ALexical);
 end;
 
-{ D-Deep8（刀 43）: 逐命令裁决上下文单点——主循环/子代理循环共用。
-  CallInput 注入后，git 命令的 -C 目标仓库状态经 memo 扫描确保入缓存，
-  再把整表共享给裁决（GitTargetStatus 纯查表只读；缓存只经 SetLength 变更，
-  不原地改写共享数组——规避动态数组元素写 COW 语义歧义）。 }
 function TRuntime.PrepareDecisionContext(const ASpec: TToolSpec;
   const AInput: string): TPermissionContext;
-var
-  Info: TGitCommandInfo;
-  Source: string;
 begin
-  Result := FPermCtx;
-  Result.CallInput := AInput;
-  Source := ExecInputCandidate(ASpec, Result);
-  Info := GitCommandInfo(Source);
-  if Info.CTarget <> '' then
-  begin
-    { 确保目标状态已入缓存（查/补；有 IO），整表共享给裁决 }
-    GitTargetStatusFor(Info.CTarget);
-    Result.GitTargetStatuses := FGitCfgCache;
-  end;
+  { D-Deep8（刀 43）: 逐命令裁决上下文单源 env 簇；主/子代理循环共用 }
+  Result := FEnv.PrepareDecisionContext(ASpec, AInput);
 end;
 
 procedure TRuntime.SetLogicalRoot(const ARoot: string);
 begin
-  FPermCtx.LogicalRoot := ARoot;
-  FToolCtx.LogicalRoot := ARoot;
-  { CanonicalRoot = realpath(逻辑根)：符号链接双拼写防护基准（D-Deep6），
-    由 permission.CheckPath 消费；解析失败（根不存在/环）或空根 → 空值，
-    退化为纯 lexical 校验，与历史行为一致 }
-  FPermCtx.CanonicalRoot := '';
-  try
-    FPermCtx.CanonicalRoot := PathRealPath(ARoot);
-  except
-    on E: ECore do
-      FPermCtx.CanonicalRoot := '';
-    on E: ENextPasError do
-      FPermCtx.CanonicalRoot := '';
-  end;
+  FEnv.SetLogicalRoot(ARoot);
 end;
 
 procedure TRuntime.SetMaxToolRounds(AMax: Integer);
@@ -1276,7 +1147,7 @@ end;
 
 procedure TRuntime.SetSandboxMode(const AMode: TSandboxMode);
 begin
-  FSandboxMode := AMode;
+  FEnv.SetSandboxBwrap(AMode = sbmBwrap);
 end;
 
 procedure TRuntime.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
@@ -1564,22 +1435,14 @@ begin
   if ACfg.GetInt('provider.hedge_delay_ms', -1) >= 0 then
     FHedgeDelayMs := ACfg.GetInt('provider.hedge_delay_ms', FHedgeDelayMs);
 
-  { hooks.tool_gate / hooks.trusted_sources → 门档配置（M10 S4/S5；
-    tool_gate 未启用则不触碰注册表；nil 注册表跳过） }
-  if FHookRegistry <> nil then
-    if ACfg.GetBool('hooks.tool_gate', False) then
-    begin
-      FHookRegistry.SetToolGateEnabled(True);
-      FHookRegistry.SetTrustedSources(ACfg.GetStrArray('hooks.trusted_sources'));
-    end;
+  { hooks.tool_gate / hooks.trusted_sources → 门档配置单源 env 簇 }
+  FEnv.ApplyHookConfig(ACfg);
 
-  { S12: tools.exec_timeout_ms → Exec 工具超时（0/未配置=内建默认 2min） }
-  FExecTimeoutMs := ACfg.GetInt('tools.exec_timeout_ms', 0);
-
-  { D29: tools.sandbox → Exec 沙箱档位（none 缺省；bwrap 档位由 cli 层
-    前置校验 BwrapAvailable，fail-closed）；tools.sandbox_writable → 可写挂载 }
-  FSandboxMode := ParseSandboxMode(ACfg.GetStr('tools.sandbox', 'none'));
-  FSandboxWritable := ACfg.GetStrArray('tools.sandbox_writable');
+  { S12/D29: 超时 + 沙箱档位 + 可写挂载单源 env 簇 }
+  FEnv.ApplySandboxConfig(
+    ParseSandboxMode(ACfg.GetStr('tools.sandbox', 'none')) = sbmBwrap,
+    ACfg.GetStrArray('tools.sandbox_writable'),
+    ACfg.GetInt('tools.exec_timeout_ms', 0));
 end;
 
 procedure TRuntime.EnablePhase3Tools(const ACtx: TPermissionContext);
@@ -1599,43 +1462,36 @@ end;
 
 procedure TRuntime.InjectToolContextPerTool;
 begin
-  { S12: per-tool 超时注入（ApplyConfig tools.exec_timeout_ms；0=内建默认 2min） }
-  FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
+  { S12/D29: per-tool 注入单源 env 簇（超时 + 沙箱规格） }
+  FEnv.InjectToolContextPerTool;
+end;
 
-  { D29: tools.sandbox → 沙箱规格注入（bwrap 档位）；缺省 none → 零规格
-    （ToolExec 跳过包装，默认行为不变，零冲击）。
-    逻辑根非空且未显式配 tools.sandbox_writable → 仅挂逻辑根（可写工作区）；
-    沙箱外路径不可写由只读根 + 显式挂载清单保证。 }
-  if FSandboxMode = sbmBwrap then
-  begin
-    FToolCtx.Sandbox := DefaultSandboxSpec;
-    if Length(FSandboxWritable) > 0 then
-      FToolCtx.Sandbox.Writable := FSandboxWritable
-    else if FToolCtx.LogicalRoot <> '' then
-    begin
-      SetLength(FToolCtx.Sandbox.Writable, 1);
-      FToolCtx.Sandbox.Writable[0] := FToolCtx.LogicalRoot;
-    end;
-  end
-  else
-    FToolCtx.Sandbox := Default(TSandboxSpec);
+function TRuntime.GetToolLogicalRoot: string;
+begin
+  Result := FEnv.ToolLogicalRoot;
+end;
+
+function TRuntime.GetPermissionCanonicalRoot: string;
+begin
+  Result := FEnv.PermissionCanonicalRoot;
+end;
+
+function TRuntime.GetPermissionGitConfigStatus: TGitConfigStatus;
+begin
+  Result := FEnv.PermissionGitConfigStatus;
 end;
 
 procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);
 begin
-  FHookRegistry := AHooks;
+  FEnv.SetHookRegistry(AHooks);
 end;
 
 function TRuntime.FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
-var
-  Ev: TEvent;
 begin
   Result := hfrContinue;
-  if FHookRegistry = nil then
+  if FEnv = nil then
     Exit;
-  Inc(FHookSeq);
-  Ev := MakeEvent('h' + IntToStr(FHookSeq), NowTs, 'runtime', AKind, APayload);
-  Result := FHookRegistry.Fire(AType, Ev, FSession);
+  Result := FEnv.FireHook(AType, AKind, APayload);
 end;
 
 function TRuntime.CompactionSucceed: Boolean;

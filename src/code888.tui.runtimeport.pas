@@ -105,6 +105,13 @@ type
     FRegistry: TProjectRegistry;
     FGitMgr: IGitManager;   { K99：变更随迁三段式的 git 面（SetProjectRoots 装配） }
     procedure NewBound(const ASessionId: string);
+    { 装配 seam：env→provider 唯一触点（实现直连 provider.assemble 收敛于此，
+      其余装配/镜像代码不触 env/注册表细节）；workspace.git 发现唯一触点见
+      RefreshWorkspaceView（状态条只读，不触写路径/restore/裁决） }
+    function AssembleBridgeProvider: TLLMProvider;
+    { 会话恢复/装配与镜像分离：NewBound 只做会话+runtime 装配编排，
+      工作树只读派生收敛于此（唯一触达 IsGitRepoPath/workspace.git） }
+    procedure RefreshWorkspaceView;
     procedure LoadUiFoldCache;
     procedure SetMirror;
     { B3a：解决待决 confirm（应答/取消/退出/销毁/换绑共用；无待决 no-op） }
@@ -187,10 +194,12 @@ type
 implementation
 
 uses
-  { 体-only 实现依赖收敛于此：TUI 仅快照面/只读——session 门面只读装配
-    （迁移经门面透传，不直连 migration 子域）、workspace.git 发现包装
-    （状态条展示，不直连 workspace 写路径/restore lifecycle/permission 裁决）、
-    provider.assemble 装配点（env→provider，不直连 fake 注册细节）、
+  { 体-only 实现依赖收敛于此（端口隔离 seam）：
+    session 门面只读装配 + migration  outcome 枚举（值标识符不经门面透传，
+    编排经门面 MoveSession/MoveSessionWithChanges）；
+    provider.assemble 唯一触点 AssembleBridgeProvider（env→provider，
+    不直连 fake 注册细节）；workspace.git 唯一触点 RefreshWorkspaceView
+    经 IsGitRepoPath（状态条只读发现，不直连写路径/restore/permission 裁决）；
     tui.img 占位符纯函数（不直连 complete 补全实现）。 }
   code888.session.migration, { 迁移枚举值经别名不透传，值标识符需本单元直连 }
   code888.provider.assemble,
@@ -361,10 +370,79 @@ begin
   inherited Destroy;
 end;
 
+{ 装配 seam：env→provider 唯一触点（本单元直连 provider.assemble 收敛于此；
+  调用方 NewBound 只收 TLLMProvider 接口，不读 env/注册表；异常由调用方按
+  装配失败路径处理，此处不吞错；无堆外资源，零拷贝返回接口引用） }
+function TRuntimeBridge.AssembleBridgeProvider: TLLMProvider;
+begin
+  Result := ResolveConfiguredProvider;
+end;
+
+{ 工作树只读派生 seam：workspace.git 唯一触点（经 IsGitRepoPath 薄包装，
+  不直连 core.git；只读 FSession.Root/BoundWorktreeId → FWorkspace*；
+  失败一律 unavailable+error（fail-closed，可用性保留）；无 IO 抛穿透，
+  ECore/ENextPasError/Exception 全收敛；零拷贝字段赋值，无快照拷贝） }
+procedure TRuntimeBridge.RefreshWorkspaceView;
+begin
+  FWorkspaceNote := '';
+  FWorkspaceError := '';
+  if FSession.Root = '' then
+  begin
+    FWorkspaceState := 'unavailable';
+    FWorkspaceActive := '';
+    FWorkspaceError := 'no logical root';
+    Exit;
+  end;
+  try
+    if FSession.BoundWorktreeId <> '' then
+    begin
+      FWorkspaceState := 'bound_worktree';
+      FWorkspaceActive := FSession.BoundWorktreeId;
+      if not IsGitRepoPath(FSession.Root) then
+      begin
+        FWorkspaceState := 'unavailable';
+        FWorkspaceActive := '';
+        FWorkspaceError := 'not a git repository: ' + FSession.Root;
+      end;
+    end
+    else
+    begin
+      if IsGitRepoPath(FSession.Root) then
+      begin
+        FWorkspaceState := 'bound_main';
+        FWorkspaceActive := '';
+      end
+      else
+      begin
+        FWorkspaceState := 'unavailable';
+        FWorkspaceError := 'not a git repository: ' + FSession.Root;
+      end;
+    end;
+  except
+    on E: ECore do
+    begin
+      FWorkspaceState := 'unavailable';
+      FWorkspaceError := E.Message;
+    end;
+    on E: ENextPasError do
+    begin
+      FWorkspaceState := 'unavailable';
+      FWorkspaceError := E.Message;
+    end;
+    on E: Exception do
+    begin
+      FWorkspaceState := 'unavailable';
+      FWorkspaceError := E.Message;
+    end;
+  end;
+end;
+
 { 装配会话（新建或恢复） + runtime + 流观察者 + 初始镜像
   分层收敛：config/workspace/provider 经 runtime 快照面注入，tui 不直连
   L2 实现（config/workspace/restore/permission/provider.fake），仅经
-  session + runtime 完成装配；工作树恢复失败路径保留可用性，资源异常完整 }
+  session + runtime 完成装配；会话恢复/装配编排居此，工作树只读派生交
+  RefreshWorkspaceView，provider 装配交 AssembleBridgeProvider，镜像刷新
+  交 SetMirror（职责分离，不集于一体）；失败路径保留可用性，资源异常完整 }
 procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
   LForeign: TSession;
@@ -446,59 +524,10 @@ begin
   end;
   if (LOldSession <> nil) and (LOldSession <> FSession) then
     LOldSession.Free;
-  { 工作树恢复状态经 git 发现派生（非 git 目录→unavailable，真实仓→bound_main/bound_worktree） }
-  FWorkspaceNote := '';
-  FWorkspaceError := '';
-  if FSession.Root = '' then
-  begin
-    FWorkspaceState := 'unavailable';
-    FWorkspaceError := 'no logical root';
-  end
-  else
-  begin
-    try
-      if FSession.BoundWorktreeId <> '' then
-      begin
-        FWorkspaceState := 'bound_worktree';
-        FWorkspaceActive := FSession.BoundWorktreeId;
-        if not IsGitRepoPath(FSession.Root) then
-        begin
-          FWorkspaceState := 'unavailable';
-          FWorkspaceActive := '';
-          FWorkspaceError := 'not a git repository: ' + FSession.Root;
-        end;
-      end
-      else
-      begin
-        if IsGitRepoPath(FSession.Root) then
-        begin
-          FWorkspaceState := 'bound_main';
-          FWorkspaceActive := '';
-        end
-        else
-        begin
-          FWorkspaceState := 'unavailable';
-          FWorkspaceError := 'not a git repository: ' + FSession.Root;
-        end;
-      end;
-    except
-      on E: ECore do
-      begin
-        FWorkspaceState := 'unavailable';
-        FWorkspaceError := E.Message;
-      end;
-      on E: ENextPasError do
-      begin
-        FWorkspaceState := 'unavailable';
-        FWorkspaceError := E.Message;
-      end;
-      on E: Exception do
-      begin
-        FWorkspaceState := 'unavailable';
-        FWorkspaceError := E.Message;
-      end;
-    end;
-  end;
+  { 会话恢复/装配与只读派生分离：git 发现经 RefreshWorkspaceView 唯一触点 }
+  FWorkspaceState := '';
+  FWorkspaceActive := '';
+  RefreshWorkspaceView;
   if FSession.Root <> '' then
     FRuntime.SetLogicalRoot(FSession.Root)
   else
@@ -515,7 +544,7 @@ begin
       FExecContextNote := LExecNote;
     FSession.RecordExecContext(LReqP, LReqM);
   end;
-  FProvider := ResolveConfiguredProvider;
+  FProvider := AssembleBridgeProvider;
   FRuntime.SetProvider(FProvider);
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
@@ -974,14 +1003,22 @@ begin
 end;
 
 { B3a：confirm 阻塞问询（turn 线程）。True = 主循环已应答；
-  False = fail-closed 未应答（重入/未装配；调用方按拒绝收尾）。
+  False = fail-closed 未应答（重入/未装配/退出/超时；调用方按拒绝收尾）。
   等待时不持 FLock（主循环应答需拿锁）；manual-reset 事件只由解决路径置位。
+  有界等待：WaitTimeout 切片（10ms 起指数退避至 100ms 帽）+ 120s 总超时
+  fail-closed；每片复查 Answered/Quit（防 Reset/解决竞态丢唤醒，Quit 先行
+  即使事件未置位亦放行）；无堆分配、零拷贝（栈上标量 + 锁守卫复用）。
   二元取舍：codex 三档 approve/edit/deny、grok 全键盘三键超出既有
   TConfirmCallback 二元契约，取 y/n 二元（opencode 二元同构）。 }
 function TRuntimeBridge.AskConfirm(const AToolName, AReason: string;
   out AApproved: Boolean): Boolean;
+const
+  kSliceMsInit = 10;
+  kSliceMsMax = 100;
+  kMaxWaitMs = 120000;
 var
   G: ILockGuard;
+  LSliceMs, LElapsedMs: Int64;
 begin
   AApproved := False;
   Result := False;
@@ -994,10 +1031,22 @@ begin
   FConfirmTool := AToolName;
   FConfirmReason := AReason;
   FConfirmEvent.Reset;
+  if FQuit then
+  begin
+    FConfirmPending := False;
+    FConfirmAnswered := True;
+    FConfirmApproved := False;
+    G := nil;
+    if FConfirmEvent <> nil then
+      FConfirmEvent.SetEvent;
+    Exit(False);
+  end;
   G := nil;
+  LSliceMs := kSliceMsInit;
+  LElapsedMs := 0;
   while True do
   begin
-    FConfirmEvent.Wait;
+    FConfirmEvent.WaitTimeout(LSliceMs * 1000000);
     G := FLock.Lock;
     if FConfirmAnswered then
     begin
@@ -1006,7 +1055,27 @@ begin
       Result := True;
       Exit;
     end;
+    if FQuit then
+    begin
+      FConfirmPending := False;
+      FConfirmAnswered := True;
+      FConfirmApproved := False;
+      G := nil;
+      Exit(False);
+    end;
     G := nil;
+    Inc(LElapsedMs, LSliceMs);
+    if LElapsedMs >= kMaxWaitMs then
+    begin
+      ResolvePendingConfirm(False);
+      Exit(False);
+    end;
+    if LSliceMs < kSliceMsMax then
+    begin
+      LSliceMs := LSliceMs * 2;
+      if LSliceMs > kSliceMsMax then
+        LSliceMs := kSliceMsMax;
+    end;
   end;
 end;
 

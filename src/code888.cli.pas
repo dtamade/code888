@@ -9,34 +9,11 @@ unit code888.cli;
 
 interface
 
+{ 公开面仅依赖契约类型单元；装配细节下沉 implementation。 }
 uses
-  nextpas.core.base,
-  nextpas.core.errors,
-  nextpas.core.fs,
-  nextpas.core.path,
-  nextpas.core.process.sandbox,
-  nextpas.core.text.builder,
-  code888.version,
-  code888.session,
-  code888.protocol,
   code888.config,
-  code888.provider,
-  code888.provider.fake,
-  code888.runtime,
-  code888.tools,
-  code888.workspace.permission,
-  code888.server.rpc,
-  code888.server.transport,
-  code888.server.agent,
-  code888.server.gate,
-  code888.server.daemon,
-  code888.server.auth,
-  code888.server.schema,
-  code888.workspace,
-  code888.workspace.restore,
-  code888.tui.launch,
-  code888.tui.facade,
-  nextpas.core.platform.console;
+  code888.session,
+  code888.workspace.permission;
 
 type
   TCliCommand = (
@@ -96,6 +73,34 @@ function StrToUInt16Safe(const S: string): UInt16;
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
 
 implementation
+
+{ 装配实现依赖：参数解析/权限/各 surface 装配仅本节可见。
+  server 对外经 daemon/auth/schema；rpc/transport/agent/gate 仅 stdio 分支直连用。 }
+uses
+  nextpas.core.base,
+  nextpas.core.errors,
+  nextpas.core.fs,
+  nextpas.core.path,
+  nextpas.core.process.sandbox,
+  nextpas.core.text.builder,
+  nextpas.core.platform.console,
+  code888.version,
+  code888.protocol,
+  code888.provider,
+  code888.provider.fake,
+  code888.runtime,
+  code888.tools,
+  code888.server.rpc,
+  code888.server.transport,
+  code888.server.agent,
+  code888.server.gate,
+  code888.server.daemon,
+  code888.server.auth,
+  code888.server.schema,
+  code888.workspace,
+  code888.workspace.restore,
+  code888.tui.launch,
+  code888.tui.facade;
 
 type
   TDiagItem = record

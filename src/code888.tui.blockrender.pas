@@ -14,7 +14,6 @@ unit code888.tui.blockrender;
 interface
 
 uses
-  code888.tui.scrollback,
   code888.tui.scrollback.types;
 
 type
@@ -59,7 +58,8 @@ function RenderMermaidBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 implementation
 
 uses
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  code888.tui.scrollback.viewport;
 
 type
   TBlockRendererEntry = record
@@ -86,6 +86,12 @@ begin
       Exit(True);
   end;
   Result := False;
+end;
+
+{ diff 特征判定单源 viewport.HasDiffMarkers（本单元仅 types，不自研第二实现） }
+function HasDiffMarkers(const AB: TScrollbackBlock): Boolean;
+begin
+  Result := code888.tui.scrollback.viewport.HasDiffMarkers(AB);
 end;
 
 procedure RegisterBlockRenderer(AKind: TScrollbackKind;
