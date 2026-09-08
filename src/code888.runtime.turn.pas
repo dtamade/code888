@@ -380,7 +380,7 @@ begin
     ExecuteBatch(ToolCalls, Parts, HookStop);
     if HookStop then
       Break;
-    FHost.SetStateByEnum(7); // asObserving
+    FHost.SetStateByEnum(6); // asObserving
     ToolMsg := Default(TMessage);
     ToolMsg.Id := S.NextId('msg');
     ToolMsg.Role := mrTool;
@@ -423,7 +423,7 @@ begin
   end;
   if S.PersistEnabled then
     S.FlushPersist;
-  FHost.SetStateByEnum(8); // asCompleting
+  FHost.SetStateByEnum(7); // asCompleting
   FHost.SetStateByEnum(0); // asIdle
 end;
 

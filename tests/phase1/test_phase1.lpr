@@ -5254,6 +5254,110 @@ begin
   end;
 end;
 
+{ B66：正常收尾的状态轨——工具段记 Observing、尾段记 Completing 后 Idle，
+  全程无 Cancelled（turn.pas 序数与注释错位 +1 的回归网；Completing/Cancelled
+  在事件流里必须可区分，对照 codex TurnComplete/TurnAborted 分事件）。 }
+procedure TestRuntimeTurnCompletionStates;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  I, P, NCancel, NObserve: Integer;
+  States, Pay, S: string;
+  Ev: TEvent;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  { 第一轮 Exec tool_use（sleep 0 即返）；第二轮 text 收尾 }
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_1';
+  D.ToolName := TOOL_EXEC;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_1';
+  D.ToolInput := TOwnedJson('{"command":"sleep 0"}');
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'done';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+
+  Prov := TMultiTurnProvider.Create(D1, D2);
+
+  Sess := TSession.Create('b66-turn-states');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    SetLength(PermCtx.ExecAllowlist, 1);
+    PermCtx.ExecAllowlist[0] := 'sleep';
+    Rt.SetPermissionContext(PermCtx);
+    { Exec 能力声明 NeedsConfirm=true；测试用默认放行回调（S12 同例） }
+    S10ConfirmResult := True;
+    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('run sleep');
+
+    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'final state Idle');
+    CheckEqual(4, Sess.MessageCount, '4 messages');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+
+    NCancel := 0; NObserve := 0; States := '';
+    for I := 0 to Sess.EventCount - 1 do
+    begin
+      Ev := Sess.GetEvent(I);
+      if Ev.Kind <> EK_SESSION_STATE then Continue;
+      Pay := string(Ev.Payload);
+      P := Pos('"state":"', Pay);
+      if P = 0 then Continue;
+      S := Copy(Pay, P + 9, 64);
+      S := Copy(S, 1, Pos('"', S) - 1);
+      States := States + S + '|';
+      if S = 'Cancelled' then Inc(NCancel);
+      if S = 'Observing' then Inc(NObserve);
+    end;
+    CheckEqual(0, NCancel, 'no spurious Cancelled, seq=' + Copy(States, 1, 200));
+    CheckTrue(NObserve > 0, 'Observing recorded while tools run, seq=' + Copy(States, 1, 200));
+    CheckTrue(Pos('Completing|Idle|', States) > 0,
+      'tail is Completing then Idle, seq=' + Copy(States, 1, 200));
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { S11: 调用侧 schema 校验——类型不符的输入不入 Invoke（runtime 集成）。
   用 WriteFile：path 在根内（permission 放行）+ content 类型错（schema 拦截） }
 procedure TestRuntimeInvalidToolInput;
@@ -8115,6 +8219,7 @@ begin
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);
   T.Test('runtime exec cancel mid-run kills (B65)', @TestRuntimeExecCancelMidRun);
+  T.Test('runtime turn completion states (B66)', @TestRuntimeTurnCompletionStates);
   T.Test('runtime sandbox mode parse single point (D29)', @TestSandboxModeParse);
   T.Test('runtime exec context compare (M7xD19 knife-4)', @TestCompareResumeExecContext);
   T.Test('runtime logical root assembly (M7xD19 knife-5)', @TestLogicalRootAssembly);
