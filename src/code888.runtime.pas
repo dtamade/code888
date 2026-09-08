@@ -1493,7 +1493,12 @@ begin
     SysMsg := MakeTextMessage(FSession.NextId('msg'), mrSystem, CCompactionPrompt);
     Msgs := BuildMessagesWithHead(SysMsg);
     Comp := FProvider.ChatCompletion(Msgs, []);
-    DrainCompletionObserved(Comp, Deltas, ThinkMsList);
+    try
+      DrainCompletionObserved(Comp, Deltas, ThinkMsList, True);
+    except
+      on E: ECancelAbort do
+        Exit(False);   { B63：摘要排空中取消——半截不 fold，调用方按 CancelPending 落 asCancelled }
+    end;
     if not FoldStreamDeltas(Deltas, FSession.NextId('msg'), Asst, Err) then
       Exit(False);
     { 单次分配拼接：各文本段一次成串（无 O(n²) 累加） }
@@ -1689,6 +1694,9 @@ begin
           Dec(FCompactionBudget);
           if not CompactionSucceed then
           begin
+            { B63：摘要排空中取消——取消停止不断言失败（外层按 CancelPending 落 asCancelled） }
+            if CancelPending then
+              Exit(False);
             SetState(asFailed);
             AppendFailEvent(E.Message);
             raise;

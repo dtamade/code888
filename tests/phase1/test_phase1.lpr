@@ -3897,6 +3897,196 @@ begin
   end;
 end;
 
+{ B63 痛点探针共享状态（摘要慢排空开始事件 + 已排空计数） }
+var
+  GCompactDrainStarted: IEvent;
+  GCompactDrained: Integer;
+
+type
+  TCompactDrainCompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FLeft: Integer;
+    FEndSent: Boolean;
+  public
+    constructor Create(ADeltas: Integer);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
+
+  { call1 抛 overflow，call2 摘要慢排空（400×5ms），call3+ 收尾终文本 }
+  TCompactCancelProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+  public
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    property CallCount: Integer read FCallCount;
+  end;
+
+  PCompactCancelTask = ^TCompactCancelTask;
+  TCompactCancelTask = record
+    Rt: TRuntime;
+    Done: IEvent;
+  end;
+
+constructor TCompactDrainCompletion.Create(ADeltas: Integer);
+begin
+  inherited Create;
+  FLeft := ADeltas;
+  FEndSent := False;
+end;
+
+function TCompactDrainCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  if Assigned(GCompactDrainStarted) then
+    GCompactDrainStarted.SetEvent;
+  if FLeft > 0 then
+  begin
+    Dec(FLeft);
+    Inc(GCompactDrained);
+    MsSleep(5);
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkTextDelta;
+    Delta.Text := 's';
+    Exit(True);
+  end;
+  if not FEndSent then
+  begin
+    FEndSent := True;
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frStop;
+    Delta.Done := True;
+    Exit(True);
+  end;
+  Delta := EmptyStreamDelta;
+  Result := False;
+end;
+
+procedure TCompactDrainCompletion.Cancel;
+begin
+end;
+
+procedure TCompactCancelProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TCompactCancelProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TCompactCancelProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TCompactCancelProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TCompactCancelProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TCompactCancelProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+begin
+  Inc(FCallCount);
+  if FCallCount = 1 then
+    raise ELLMError.CreateEx(lecContextOverflow, 'context full');
+  if FCallCount = 2 then
+  begin
+    Result := TCompactDrainCompletion.Create(400);
+    Exit;
+  end;
+  SetLength(D, 2);
+  D[0] := EmptyStreamDelta;
+  D[0].Kind := sdkTextDelta;
+  D[0].Text := 'retry ok';
+  D[1] := EmptyStreamDelta;
+  D[1].Kind := sdkMessageEnd;
+  D[1].FinishReason := frStop;
+  D[1].Done := True;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+function TCompactCancelProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+procedure CompactCancelTurnProc(AData: Pointer);
+var
+  Task: PCompactCancelTask;
+begin
+  Task := PCompactCancelTask(AData);
+  try
+    Task^.Rt.RunTurnText('ping');
+  except
+    on E: ECore do
+      { 取消路径不抛；若抛则 Done 仍置位避免测试挂死（M8 S14 同例） }
+      ;
+  end;
+  Task^.Done.SetEvent;
+end;
+
+{ B63 痛点回归：压缩摘要排空中取消必须即时打断（B61/B62 三部曲收官；
+  锚 codex ShutdownFirst / grok Effect::Quit / opencode SSE abort，压缩层无
+  独立取消语义公开证据，沿用通用取消传导结论）。
+  修前摘要吃满自然时长后照常压缩重发（3 次 provider 调用），修后打断即停
+  （2 次调用、无压缩、中止态）。 }
+procedure TestRuntimeCompactionCancelMidSummary;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TCompactCancelProvider;
+  Task: TCompactCancelTask;
+  Pool: IThreadPool;
+  T0, T1: UInt64;
+begin
+  Sess := TSession.Create('m8-compact-cancel');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Prov := TCompactCancelProvider.Create;
+    Rt.SetProvider(Prov);
+    Rt.SetProviderRetryPolicy(0, 0, 0);
+
+    GCompactDrained := 0;
+    GCompactDrainStarted := Event(False);
+    Pool := ThreadPool(1);
+    Task.Rt := Rt;
+    Task.Done := Event(True);
+    Pool.SubmitDirect(@Task, @CompactCancelTurnProc);
+
+    { 等摘要排空开始（5s 超时兜底），再取消 }
+    CheckTrue(GCompactDrainStarted.WaitTimeout(5 * Int64(1000000000)), 'summary drain started');
+    T0 := GetTickCount64;
+    Rt.RequestCancel;
+    CheckTrue(Task.Done.WaitTimeout(5 * Int64(1000000000)), 'turn ended after cancel');
+    T1 := GetTickCount64;
+    CheckTrue(T1 - T0 < 1000, 'summary drain aborted fast, ms=' +
+      IntToStr(T1 - T0));
+    CheckTrue(GCompactDrained < 100, 'summary drain cut short, n=' +
+      IntToStr(GCompactDrained));
+    { 修后：摘要中止→取消停止，无压缩重发（修前 3 次调用） }
+    CheckEqual(2, Prov.CallCount, 'overflow + aborted summary, no re-infer');
+    CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'state Cancelled');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { M8 S16: 流式观察者——全局收集 delta 序列 }
 var
   GObservedKinds: array of TStreamDeltaKind;
@@ -7846,6 +8036,7 @@ begin
   T.Test('runtime compaction succeeds (M8 S15)', @TestRuntimeCompactionSucceeds);
   T.Test('runtime compaction exhausted (M8 S15)', @TestRuntimeCompactionExhausted);
   T.Test('runtime compaction summary fails (M8 S15)', @TestRuntimeCompactionSummaryFails);
+  T.Test('runtime compaction cancel mid summary (B63)', @TestRuntimeCompactionCancelMidSummary);
   T.Test('runtime stream observer main (M8 S16)', @TestRuntimeStreamObserverMain);
   T.Test('runtime stream observer re-infer (M8 S16)', @TestRuntimeStreamObserverReInfer);
   T.Test('runtime stream observer compaction (M8 S16)', @TestRuntimeStreamObserverCompaction);
