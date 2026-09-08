@@ -315,7 +315,7 @@ hover 语义（刀 44）：core `TTerminalOptions` 默认 `tmMouseFull`（DECSET
 MermaidFoldKeys` 存内容指纹（fence 源串，**不持久化**——resume 全展开）→
 `SetMermaidFoldKeys` 全块重投影为 1 行摘要 `◇ mermaid   ▸ N 行`（N = art 行数）+ 原
 affordance 行；节点单击 → 复制 Caption（刀 37 剪贴板通道同款 latch，`NodeCopyPayload`
-供测试；发布层 `Detect` 接线挂账——当前 cmNone 静默）。
+供测试；发布层 `Detect` 已接线：`ApplyClipboard` 调 `TClipboard.Detect`，launch 启动装配，统一出口 `CopyToClipboard` 全路径收敛）
 
 坐标约定（刀 45）：终端鼠标事件 = 屏幕绝对 0-based（core SGR 1-based → 0-based）。
 `TuiSession.ApplyMouse` 入口按滚动区屏幕首行（`Scrollback.Y`，tall TopPad=1 否则 0）

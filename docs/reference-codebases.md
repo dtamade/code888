@@ -79,7 +79,7 @@
 - **拒绝错误含 requested/source 双值**（grok error 文案：`Cannot resume with persona 'X': source used Y`）。
 - 校验顺序：type 先于 persona。
 - **code888 落地对照（2026-08-16，M7×D19 刀 7，cli `--profile`/`--sandbox`）**：硬校验面 = `sandbox_profile`+`sandbox_mode`（任一显式请求维度 drift → 退出 1，`error: exec context mismatch: requested <req> but session <id> recorded <rec>` 双值 + hint）；**仅显式请求校验**（omit 维度跟随会话记录，不校验——对齐 grok persona `requested_persona=None` 恒合法）；**语义归一化**（`''`≡`none`/`unspecified` 词面等价不误拒，防「补显式 none 被词面拒」摩擦）；拒绝不改写记录；无记录首显式请求=首创身份。否决点：codex/opencode 无执行上下文身份面（session 无 profile/sandbox 概念），无对照价值——本实现走 grok 线。
-- → code888 刀 4 映射：`sandbox_profile`/`sandbox_mode` 双档位为执行上下文「身份」；记录进 meta；恢复时对比 config（隐式请求面）→ **告知不拒绝**（config 变更=用户全局意图，非 per-call 身份覆写）；**显式请求面**（未来旗标）≠ 记录 → 拒绝（双值错误，当前无触发入口挂账）。
+- → code888 刀 4 映射：`sandbox_profile`/`sandbox_mode` 双档位为执行上下文「身份」；记录进 meta；恢复时对比 config（隐式请求面）→ **告知不拒绝**（config 变更=用户全局意图，非 per-call 身份覆写）；**显式请求面**（cli `--profile`/`--sandbox` 刀 7 + server `profile`/`sandbox` 参数 B71）≠ 记录 → 拒绝（双值错误，触发面已兑现：`TestCliExecIdentityFlags` + B71 六用例）。
 
 ### 3.2 TUI / composer / slash
 
@@ -208,7 +208,7 @@
 - 重试呈现谱系（刀 88）：codex TUI 静态重试文案（attempt 计数，无倒计时）；opencode retry-status 静态投影（session 级 status，K83 已锚）；grok-build 无此面；code888 结构化 RetryRemainMs wire + UI 单调钟自持衰减 + 有界窗口 250ms cadence（复用流式 16ms TickInterval 机制）秒翻转沿驱动差分单行重渲——活倒数「等 3s→2s→1s」三家首例。择优落地：拒绝全局定时器与 UI 跨钟基对齐；窗长随快照投影、衰减所有权归 UI 单点（重试窗口无快照推送，构建时折算撑不过投递间隙）；延迟从文案内嵌升级结构化字段=wire 卫生演进（RetryNoteText 单点去尾，golden 同步更新）
 - 多根/会话迁移谱系（刀 89）：opencode 最完整——项目身份=git 仓三级解析（`project.ts resolve` common dir 缓存→remote→root，无 git=ID.global）+ ProjectDirectories 登记表（list/get/contains/create/remove 挂 projectID）+ MoveSession 同项目跨目录（跨项目 DestinationProjectMismatch 拒；可选 git 变更 capture→apply→discard 三段式随迁，失败分型 Capture/Apply/ResetSource）；codex cwd 元数据软过滤（resume_picker All/Cwd 两态切换，键控在展示层无 move）；grok-build 无证据。code888 磁盘分桶天然多根就绪（sessions/<key>/<id>），立项对齐 opencode 项目粒度、config 显式登记先行——详 docs/plans/multi-root-migration.md
 - 流式 thinking 展示（刀 66/67/68）：三家分野——grok-build thinking_delta 流入滚动区独立开放块（换类关闭）+ 'Thinking…' 状态相位（tracker 活动优先级）+ 定稿 ThinkingBlock 三态折叠（Collapsed='Thought for Xs' 头行、Truncated 默认、Expanded；时长 live 本地钟/replay 服务端 elapsed，防 0.0s 假值）；codex 不进 transcript，累积抽首个 `**粗体**` 作状态微光头、收束提交弱化斜体摘要体（无时长）；opencode 设置门控+首个 markdown 标题作节标题。code888 取 grok-build「流入尾区」形状+与定稿投影连续（同块 Title）；刀 67 续借两家：grok-build 状态相位（`TStreamPhase` + `TuiEffectiveStateText` 覆盖 '[Thinking]'）与 codex 头提取（`StreamThinkHeader` 首个闭合粗体、流式尾/定稿投影同规则收束无缝）；刀 68 落地 grok-build 折叠语义：TPart.DurationMs + runtime 秒表实测首段思考窗口，纯思考块折叠 'Thought for X.Xs'（混文本块恒展开不吞正文——对 grok collapsed-only 的择优修正），缺测回退 '… Thought' 同防伪值纪律
-- 会话列表（刀 62）：opencode `dialog-session-list.tsx` 时间分组（Today/日期标签）+ 两段式删除确认（press again to confirm）+ rename/move 动作族——code888 兑现时间分组头与两段式删除（桥守卫绑定中会话）；rename/move 维持挂账
+- 会话列表（刀 62）：opencode `dialog-session-list.tsx` 时间分组（Today/日期标签）+ 两段式删除确认（press again to confirm）+ rename/move 动作族——code888 兑现时间分组头与两段式删除（桥守卫绑定中会话）；rename/move 已兑现（K84/K85/K87 重命名 + K93 跨根迁移：`TestK84RenameSessionDisk`/`TestK84PickerRename`/`TestK92MoveSessionDomain` 全绿）
 
 - protocol CONTRACT：StreamDelta 完备最小集、Usage、FinishReason、ToolResult 分 kind、公开 **Make/Validate/Codec** API、**§10 三仓取舍**、opencode 事件折叠表  
 - provider：**mappings/openai-compat.md**、**mappings/anthropic-messages.md**  
