@@ -43,6 +43,9 @@ type
     constructor Create;
     procedure BindSession(ASession: TSession);
     procedure SetState(const NewState: TStateEnum; AOnRetryClear: TProcedure = nil);
+    { 事件单源：turn_finished / Failed 落轨（门面薄委托；nil 会话 no-op） }
+    procedure AppendTurnFinished(const AReason: string);
+    procedure AppendFail(const AReason: string);
     function CancelPending: Boolean;
     procedure RequestCancel;
     procedure CancelSync;
@@ -120,6 +123,41 @@ begin
     Ev := MakeSessionStateEvent(FSession.NextId('ev'), NowTs, 'runtime', B.ToString);
     FSession.AppendEvent(Ev);
   end;
+end;
+
+procedure TRuntimeState.AppendTurnFinished(const AReason: string);
+var
+  B: IJsonBuilder;
+begin
+  if FSession = nil then
+    Exit;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('reason'); B.Str(AReason);
+  B.EndObject;
+  FSession.AppendEvent(MakeEvent(FSession.NextId('ev'), NowTs, 'runtime',
+    EK_TURN_FINISHED, TOwnedJson(B.ToString)));
+end;
+
+procedure TRuntimeState.AppendFail(const AReason: string);
+var
+  Ev: TEvent;
+  B: IJsonBuilder;
+begin
+  if FSession = nil then
+    Exit;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('state'); B.Str('Failed');
+  B.Key('reason'); B.Str(AReason);
+  B.EndObject;
+  Ev := MakeSessionStateEvent(
+    FSession.NextId('ev'),
+    NowTs,
+    'runtime',
+    B.ToString
+  );
+  FSession.AppendEvent(Ev);
 end;
 
 function TRuntimeState.CancelPending: Boolean;

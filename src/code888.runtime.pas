@@ -147,7 +147,6 @@ type
     function CompactionSucceed: Boolean;
     procedure SetState(const NewState: TAgentState);
     procedure RequireBound;
-    procedure AppendStateEvent;
     { M8 S11: 扣减预算；EBudgetExhausted 视为预算耗尽不抛（由 BudgetIsExhausted 检） }
     procedure DeductBudget(ATokens, ATools: Int64);
     { M8 ②: 从本推理 deltas 提取加权 token 数（output×4 + input×1；无 usage 则 0） }
@@ -648,17 +647,22 @@ end;
 
 procedure TRuntimeTurnHost.DeductBudget(ATokens, ATools: Int64);
 begin
-  FRt.DeductBudget(ATokens, ATools);
+  { 直达预算单源 + 环境 hook（零拷贝；与门面协调同源，不经门面二次转发） }
+  if FRt.FBudgetMgr.Deduct(ATokens, ATools) then
+    FRt.FireHook(htBudgetExhausted, 'budget_exhausted',
+      HookPayloadBudgetExhausted('budget exhausted'));
 end;
 
 function TRuntimeTurnHost.WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
 begin
-  Result := FRt.WeightedTokens(ADeltas);
+  { 直达预算单源（const 引用零拷贝，不经门面二次转发） }
+  Result := FRt.FBudgetMgr.WeightedTokens(ADeltas);
 end;
 
 procedure TRuntimeTurnHost.AppendTurnFinished(const AReason: string);
 begin
-  FRt.AppendTurnFinishedEvent(AReason);
+  { 直达状态事件单源（不经门面二次转发） }
+  FRt.FStateMgr.AppendTurnFinished(AReason);
 end;
 
 function TRuntimeTurnHost.FinishWithText(const AReason: string): Boolean;
@@ -674,13 +678,14 @@ end;
 function TRuntimeTurnHost.RegisterSubagentStart(const ACall: TToolCall;
   const ATs: string): Integer;
 begin
-  Result := FRt.RegisterSubagentStart(ACall, ATs);
+  { 直达登记簿单源（值语义条目；不经门面二次转发） }
+  Result := FRt.FSubagentReg.RegisterStart(string(ACall.Input), ATs);
 end;
 
 procedure TRuntimeTurnHost.RegisterSubagentEnd(AIndex: Integer;
   const AOutput: string; AOk, ACancelled: Boolean);
 begin
-  FRt.RegisterSubagentEnd(AIndex, AOutput, AOk, ACancelled);
+  FRt.FSubagentReg.RegisterEnd(AIndex, AOutput, AOk, ACancelled);
 end;
 
 function TRuntimeTurnHost.NowTs: string;
@@ -882,33 +887,13 @@ begin
     raise ERuntimeError.Create('RunTurn*/GetState requires BindSession first');
 end;
 
-procedure TRuntime.AppendStateEvent;
-var
-  Ev: TEvent;
-  B: IJsonBuilder;
-begin
-  if FSession = nil then
-    Exit;
-  B := JsonBuilder(64);
-  B.BeginObject;
-  B.Key('state'); B.Str(FStateMgr.StateStr);
-  B.EndObject;
-  Ev := MakeSessionStateEvent(
-    FSession.NextId('ev'),
-    NowTs,
-    'runtime',
-    B.ToString
-  );
-  FSession.AppendEvent(Ev);
-end;
-
 procedure TRuntime.DeductBudget(ATokens, ATools: Int64);
 var
   Hit: Boolean;
 begin
   if FSession = nil then
     Exit;
-  // 零拷贝委托：预算扣减单源 FBudgetMgr，hook 由门面补发（资源/异常路径完整）
+  // 薄协调：预算扣减单源 FBudgetMgr，hook 经环境单源补发（零拷贝，无业务逻辑）
   Hit := FBudgetMgr.Deduct(ATokens, ATools);
   if Hit then
     FireHook(htBudgetExhausted, 'budget_exhausted',
@@ -917,22 +902,16 @@ end;
 
 function TRuntime.WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
 begin
-  { 刀 81: 零拷贝委托——const 数组引用直传 budget 单源，无拷贝展开 }
+  { 薄委托：const 数组引用直传 budget 单源，无拷贝展开 }
   Result := FBudgetMgr.WeightedTokens(ADeltas);
 end;
 
 procedure TRuntime.AppendTurnFinishedEvent(const AReason: string);
-var
-  B: IJsonBuilder;
 begin
-  if FSession = nil then
+  { 薄委托：turn_finished 事件单源 FStateMgr（JSON 组装已下沉） }
+  if FStateMgr = nil then
     Exit;
-  B := JsonBuilder(64);
-  B.BeginObject;
-  B.Key('reason'); B.Str(AReason);
-  B.EndObject;
-  FSession.AppendEvent(MakeEvent(FSession.NextId('ev'), NowTs, 'runtime',
-    EK_TURN_FINISHED, TOwnedJson(B.ToString)));
+  FStateMgr.AppendTurnFinished(AReason);
 end;
 
 function TRuntime.FinishWithText(const AReason: string): Boolean;
@@ -1038,24 +1017,11 @@ begin
 end;
 
 procedure TRuntime.AppendFailEvent(const AReason: string);
-var
-  Ev: TEvent;
-  B: IJsonBuilder;
 begin
-  if FSession = nil then
+  { 薄委托：Failed 事件单源 FStateMgr（JSON 组装已下沉） }
+  if FStateMgr = nil then
     Exit;
-  B := JsonBuilder(64);
-  B.BeginObject;
-  B.Key('state'); B.Str('Failed');
-  B.Key('reason'); B.Str(AReason);
-  B.EndObject;
-  Ev := MakeSessionStateEvent(
-    FSession.NextId('ev'),
-    NowTs,
-    'runtime',
-    B.ToString
-  );
-  FSession.AppendEvent(Ev);
+  FStateMgr.AppendFail(AReason);
 end;
 
 procedure TRuntime.BindSession(ASession: TSession; AOwnsSession: Boolean);

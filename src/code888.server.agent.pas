@@ -13,38 +13,39 @@ interface
 
 uses
   nextpas.core.base,
-  nextpas.core.exception,
-  nextpas.core.fs,
-  nextpas.core.json,
-  nextpas.core.json.value,
-  nextpas.core.json.builder,
-  nextpas.core.json.types,
-  nextpas.core.text.conv,
-  nextpas.core.time,
   nextpas.core.sync,
   code888.server.rpc,
   code888.server.transport,
   code888.server.gate,
   code888.server.conn,
-  code888.protocol,
   code888.version,
   code888.hooks,
   code888.session,
   code888.config,
   code888.runtime,
-  code888.tools,
   code888.workspace.permission,
-  code888.provider,
-  code888.provider.fake;
+  code888.provider;
+  { 接口仅留签名必需：实现体专用移实现段（exception/fs/json*/text.conv/time/
+    protocol/tools/provider.fake），降扇入，守分层 }
 
 type
+  { 池记录封装：字段仅本单元可见，外部经只读访问器读取，禁直写池实例 }
   TAgentEntry = record
-    Id: string;
-    Sess: TSession;
-    Rt: TRuntime;
-    Hooks: THookRegistry;
-    LoadedEvents: Integer;   { M12 S13: 本实例已从磁盘加载的事件数（reload 判定） }
+  private
+    FId: string;
+    FSess: TSession;
+    FRt: TRuntime;
+    FHooks: THookRegistry;
+    FLoadedEvents: Integer;   { M12 S13: 本实例已从磁盘加载的事件数（reload 判定） }
+  public
+    property Id: string read FId;
+    property Sess: TSession read FSess;
+    property Rt: TRuntime read FRt;
+    property Hooks: THookRegistry read FHooks;
+    property LoadedEvents: Integer read FLoadedEvents;
   end;
+  { 池内实例不透明句柄：FEntries 下标，经私有访问器操作，禁外部直改 }
+  TAgentEntryHandle = Integer;
 
   { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义） }
   TOpenDocument = record
@@ -106,13 +107,13 @@ type
     procedure RegisterDocument(const AUri, AText: string);
     procedure UpdateDocument(const AUri, AText: string);
     procedure RemoveDocument(const AUri: string);
-    function FindUnlocked(const AId: string): Integer;
-    function Find(const AId: string): Integer;
-    function CreateOrGet(const AId, ARoot: string): Integer;
+    function FindUnlocked(const AId: string): TAgentEntryHandle;
+    function Find(const AId: string): TAgentEntryHandle;
+    function CreateOrGet(const AId, ARoot: string): TAgentEntryHandle;
     function EnsureProvider: TLLMProvider;
-    procedure ApplyEntryTools(const AEntry: Integer);
-    procedure BindEntry(const AEntry: Integer);
-    procedure ReloadEntry(const AEntry: Integer);
+    procedure ApplyEntryTools(const AEntry: TAgentEntryHandle);
+    procedure BindEntry(const AEntry: TAgentEntryHandle);
+    procedure ReloadEntry(const AEntry: TAgentEntryHandle);
   public
     { AWriteFn = 事件推送写端；nil = 不推送。
       AGates = 跨连接 session 门闩表（M12 S13 同 session 串行）；nil = 不互斥。
@@ -164,6 +165,18 @@ function TruncateInjectText(const AText: string): string;
 implementation
 
 uses
+  nextpas.core.exception,
+  nextpas.core.fs,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.builder,
+  nextpas.core.json.types,
+  nextpas.core.text.builder,
+  nextpas.core.text.conv,
+  nextpas.core.time,
+  code888.protocol,
+  code888.tools,
+  code888.provider.fake,
   code888.server.superset;
 
 { P6: 响应三连样板——构造 result + 回填 id（含 int id）+ 置 AHasResponse。
@@ -356,7 +369,7 @@ begin
   FProviderOverride := AProvider;
 end;
 
-procedure TAgentServer.ApplyEntryTools(const AEntry: Integer);
+procedure TAgentServer.ApplyEntryTools(const AEntry: TAgentEntryHandle);
 begin
   if FToolsEnabled then
   begin
@@ -401,7 +414,7 @@ begin
   inherited Destroy;
 end;
 
-function TAgentServer.FindUnlocked(const AId: string): Integer;
+function TAgentServer.FindUnlocked(const AId: string): TAgentEntryHandle;
 var
   I: Integer;
 begin
@@ -411,7 +424,7 @@ begin
       Exit(I);
 end;
 
-function TAgentServer.Find(const AId: string): Integer;
+function TAgentServer.Find(const AId: string): TAgentEntryHandle;
 begin
   FTableMut.Acquire;
   try
@@ -421,7 +434,7 @@ begin
   end;
 end;
 
-function TAgentServer.CreateOrGet(const AId, ARoot: string): Integer;
+function TAgentServer.CreateOrGet(const AId, ARoot: string): TAgentEntryHandle;
 var
   N: Integer;
   Sess: TSession;
@@ -439,10 +452,10 @@ begin
     Rt := TRuntime.Create;
     N := Length(FEntries);
     SetLength(FEntries, N + 1);
-    FEntries[N].Id := AId;
-    FEntries[N].Sess := Sess;
-    FEntries[N].Rt := Rt;
-    FEntries[N].LoadedEvents := Sess.EventCount;
+    FEntries[N].FId := AId;
+    FEntries[N].FSess := Sess;
+    FEntries[N].FRt := Rt;
+    FEntries[N].FLoadedEvents := Sess.EventCount;
     BindEntry(N);
     Result := N;
   finally
@@ -453,9 +466,9 @@ end;
 { M12 S13: 绑定入口公共过程（hooks 注册 + tools 装配 + BindSession）。
   顺序关键：先 SetHookRegistry 再 BindSession，否则 session_start 丢失
   （FireHook 遇 nil 静默）。通知帧先于 create 响应——同写顺序。 }
-procedure TAgentServer.BindEntry(const AEntry: Integer);
+procedure TAgentServer.BindEntry(const AEntry: TAgentEntryHandle);
 begin
-  FEntries[AEntry].Hooks := THookRegistry.Create;
+  FEntries[AEntry].FHooks := THookRegistry.Create;
   FEntries[AEntry].Hooks.RegisterHook(htPreToolUse, @AgentHookCallback, 'agent-server');
   FEntries[AEntry].Hooks.RegisterHook(htPostToolUse, @AgentHookCallback, 'agent-server');
   FEntries[AEntry].Hooks.RegisterHook(htSessionStart, @AgentHookCallback, 'agent-server');
@@ -479,7 +492,7 @@ end;
 
 { M12 S13: 从磁盘重建入口（reload）——旧 Sess/Rt/Hooks 释放后换新并重绑定。
   必须在 FGates.Acquire 后调用（与其它连接串行）。 }
-procedure TAgentServer.ReloadEntry(const AEntry: Integer);
+procedure TAgentServer.ReloadEntry(const AEntry: TAgentEntryHandle);
 var
   Sess: TSession;
   Rt: TRuntime;
@@ -494,9 +507,9 @@ begin
     FEntries[AEntry].Rt.Free;
     FEntries[AEntry].Sess.Free;
     FEntries[AEntry].Hooks.Free;
-    FEntries[AEntry].Sess := Sess;
-    FEntries[AEntry].Rt := Rt;
-    FEntries[AEntry].LoadedEvents := Sess.EventCount;
+    FEntries[AEntry].FSess := Sess;
+    FEntries[AEntry].FRt := Rt;
+    FEntries[AEntry].FLoadedEvents := Sess.EventCount;
     BindEntry(AEntry);
   finally
     FTableMut.Release;
@@ -531,6 +544,9 @@ var
   TmpDoc: IJsonDocument;
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
+  InjB: IStringBuilder;
+  FileText, FragText: string;
+  FileLen, DocLen: Integer;
   I, J, K, Ent: Integer;
   N: Integer;
   Sess: TSession;
@@ -959,10 +975,10 @@ begin
             Rt := TRuntime.Create;
             N := Length(FEntries);
             SetLength(FEntries, N + 1);
-            FEntries[N].Id := OutId;
-            FEntries[N].Sess := Sess;
-            FEntries[N].Rt := Rt;
-            FEntries[N].LoadedEvents := Sess.EventCount;
+            FEntries[N].FId := OutId;
+            FEntries[N].FSess := Sess;
+            FEntries[N].FRt := Rt;
+            FEntries[N].FLoadedEvents := Sess.EventCount;
             BindEntry(N);
           end;
         finally
@@ -1120,6 +1136,7 @@ begin
       { M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过 }
       Injected := 0;
       InjectedBytes := 0;
+      InjB := nil;
       IdV := P.ObjectGet('files');
       if IdV.IsValid and (IdV.Kind = jnkArray) then
       begin
@@ -1174,14 +1191,27 @@ begin
               end;
               if TextV.IsValid and (TextV.Kind = jnkString) then
               begin
-                if InjectedBytes + Length(TextV.AsStr.ToString) > MAX_INJECT_BYTES_TOTAL then
+                { 单次转换缓存文本与长度，复用于预算/截断/计数，免重复 AsStr }
+                FileText := TextV.AsStr.ToString;
+                FileLen := Length(FileText);
+                if InjectedBytes + FileLen > MAX_INJECT_BYTES_TOTAL then
                   Break;
+                FragText := TruncateInjectText(FileText);
+                if InjB = nil then
+                begin
+                  InjB := MakeStringBuilder(SizeUInt(Length(Text) +
+                    MAX_INJECT_BYTES_TOTAL + 1024));
+                  InjB.AppendStr(Text);
+                end;
                 if Injected > 0 then
-                  Text := Text + #13#10;
-                Text := Text + '<file uri="' + UriStr + '">' +
-                  TruncateInjectText(TextV.AsStr.ToString) + '</file>';
+                  InjB.AppendStr(#13#10);
+                InjB.AppendStr('<file uri="');
+                InjB.AppendStr(UriStr);
+                InjB.AppendStr('">');
+                InjB.AppendStr(FragText);
+                InjB.AppendStr('</file>');
                 Inc(Injected);
-                Inc(InjectedBytes, Length(TextV.AsStr.ToString));
+                Inc(InjectedBytes, FileLen);
               end;
             end;
             Continue;
@@ -1189,15 +1219,30 @@ begin
           { P9: 锁内重读——FindDoc 与使用之间 didClose 可能已移除该文档（跳过注入）}
           if not GetOpenDocText(UriStr, Root) then
             Continue;
-          if InjectedBytes + Length(Root) > MAX_INJECT_BYTES_TOTAL then
+          { 缓存长度复用于预算与计数，Builder 摊还追加消 O(n2) }
+          DocLen := Length(Root);
+          if InjectedBytes + DocLen > MAX_INJECT_BYTES_TOTAL then
             Break;
+          FragText := TruncateInjectText(Root);
+          if InjB = nil then
+          begin
+            InjB := MakeStringBuilder(SizeUInt(Length(Text) +
+              MAX_INJECT_BYTES_TOTAL + 1024));
+            InjB.AppendStr(Text);
+          end;
           if Injected > 0 then
-            Text := Text + #13#10;
-          Text := Text + '<file uri="' + UriStr + '">' +
-            TruncateInjectText(Root) + '</file>';
+            InjB.AppendStr(#13#10);
+          InjB.AppendStr('<file uri="');
+          InjB.AppendStr(UriStr);
+          InjB.AppendStr('">');
+          InjB.AppendStr(FragText);
+          InjB.AppendStr('</file>');
           Inc(Injected);
-          Inc(InjectedBytes, Length(Root));
+          Inc(InjectedBytes, DocLen);
         end;
+        { 一次拼接回填；零注入时 InjB=nil，Text 零拷贝保持原样 }
+        if InjB <> nil then
+          Text := InjB.ToString;
       end;
       { M12 S13: turn 过门闩（同 session 跨连接全局 FIFO 串行）+ 锁内 reload：
         磁盘事件数 > 本实例已加载 → 重建入口（后到者看到先到者结果）。 }

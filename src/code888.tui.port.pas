@@ -34,6 +34,44 @@ type
     Note: string;
   end;
 
+  { 动作单源：input 纯键位映射与 app Dispatch 同向依赖本端口，
+    打破 input→app 高层引用（零运行时成本，枚举序保持稳定） }
+  TTuiAction = (
+    taNone,
+    taAppendUser,
+    taAppendAgent,
+    taAppendTool,
+    taScrollTop,
+    taScrollBottom,
+    taScrollBy,
+    taScrollToRow,
+    taWrapWidth,
+    taLayout,
+    taTypeChar,
+    taBackspace,
+    taComposerMove,
+    taEnter,
+    taCancel,
+    taEscape,
+    taTogglePanels,
+    taToggleFold,
+    taSlashNext,
+    taSlashPrev,
+    taSlashTab,
+    taSlashCommand,
+    taSubviewNext,
+    taToggleTreeFold,
+    taModalOpen,
+    taModalClose,
+    taModalSelNext,
+    taModalSelPrev,
+    taModalAction,
+    taRecentSelNext,
+    taRecentSelPrev,
+    taRecentClose,
+    taRecentAction
+  );
+
   IRuntimePort = interface
     { 提交用户输入（Enter）→ 发起一轮 agent 运行 }
     procedure RunRequest(const AText: string);

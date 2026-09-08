@@ -28,7 +28,8 @@ uses
   code888.tui.scrollback,
   code888.tui.scrollback.types,
   code888.tui.app.status,
-  code888.tui.app.view;
+  code888.tui.app.view,
+  code888.tui.port;
 
 type
   { S20 todo 条目（WORKBENCH §4：runtime 待办投影；只读展示）。
@@ -152,42 +153,8 @@ type
     Mermaid: TTuiMermaidState;
   end;
 
-  { 动作：同步状态转换 + 出队 Effects }
-  TTuiAction = (
-    taNone,            { 映射未命中（默认） }
-    taAppendUser,       { 用户文本入 scrollback（不含 composer） }
-    taAppendAgent,      { 流式：assistant 文本入模型 }
-    taAppendTool,       { 工具结果入模型 }
-    taScrollTop,
-    taScrollBottom,     { 回到末尾跟随 }
-    taScrollBy,         { 相对滚动（行数） }
-    taScrollToRow,      { 绝对定位（行号；S39 树导航/失败跳转） }
-    taWrapWidth,        { 终端宽度变化 → 重新布局 }
-    taLayout,           { 终端尺寸变化 → 重新布局 }
-    taTypeChar,         { composer 输入字符 }
-    taBackspace,
-    taComposerMove,     { 光标左右 }
-    taEnter,            { 提交 composer }
-    taCancel,           { 取消当前运行 }
-    taEscape,           { Esc：退出 slash 模式 / 清空 composer }
-    taTogglePanels,     { 右栏开/关（/panels） }
-    taToggleFold,       { 折叠块展开/收起（AArg = 块索引） }
-    taSlashNext,        { slash 菜单：下一条（AArg = 匹配总数） }
-    taSlashPrev,        { slash 菜单：上一条（AArg = 匹配总数） }
-    taSlashTab,         { slash 菜单：Tab 补全选中命令名（AArgStr = 选中名） }
-    taSlashCommand,     { 执行 slash 命令（已选定） }
-    taSubviewNext,      { S20 切换条：下一个子视图（Tab 循环） }
-    taToggleTreeFold,   { 树级折叠切换（AArgStr = 根 Id；S22） }
-    taModalOpen,        { 打开对话模态（AArgStr = 根 Id；S22） }
-    taModalClose,       { 关闭对话模态 }
-    taModalSelNext,     { 模态动作选择：下一条（AArg = 动作数） }
-    taModalSelPrev,     { 模态动作选择：上一条（AArg = 动作数） }
-    taModalAction       { 执行模态选中动作（AArg = 动作索引；拷贝/导出 IO 在 session 层） },
-    taRecentSelNext,    { 会话 picker：下一条（AArg = 列表数） }
-    taRecentSelPrev,    { 会话 picker：上一条（AArg = 列表数） }
-    taRecentClose,      { 会话 picker：关闭 }
-    taRecentAction      { 会话 picker：恢复选中会话（AArg = 选中索引） }
-  );
+  { 动作单源复用 port 定义（零拷贝别名；成员语义见 git 历史本位置原注释） }
+  TTuiAction = code888.tui.port.TTuiAction;
 
   { Effect：IO 边界（唯一可调 runtime 的出口） }
   TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,

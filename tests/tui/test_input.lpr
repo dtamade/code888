@@ -1,6 +1,6 @@
 program test_input;
 {$mode objfpc}{$H+}
-uses nextpas.core.test, nextpas.core.tui.event, code888.tui.input, code888.tui.app;
+uses nextpas.core.test, nextpas.core.tui.event, code888.tui.port, code888.tui.input, code888.tui.app;
 
 procedure TestUcsSurrogate;
 var S: string;

@@ -13,7 +13,7 @@ interface
 
 uses
   nextpas.core.tui.event,
-  code888.tui.app;
+  code888.tui.port;
 
 type
   { 桥结果：action + 携带值（滚动量/文本） }

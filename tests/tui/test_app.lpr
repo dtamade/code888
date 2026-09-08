@@ -8,6 +8,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.tui.base,
   code888.tui.app,
+  code888.tui.port,
   code888.tui.app.view,
   code888.tui.app.status,
   code888.tui.layout;

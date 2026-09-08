@@ -17,19 +17,15 @@ unit code888.tui.runtimeport;
 interface
 
 uses
+  { 接口声明仅需门面 + 端口 + 同步/线程/目录条目/git 句柄；
+    fs/path/git 实现、errors/encoding/exception/text.conv 均为体-only，
+    已下沉至 implementation（收敛 interface 直连面，IRuntimePort 为唯一消费缝） }
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.thread,
-  nextpas.core.fs,
+  nextpas.core.fs.base, { ListDir 签名公开 TDirEntryArray，接口必需 }
   nextpas.core.fs.dir,
-  nextpas.core.fs.path,
-  nextpas.core.path,
-  nextpas.core.git,
   nextpas.core.git.intf,
-  nextpas.core.errors,
-  nextpas.core.encoding,
-  nextpas.core.exception,
-  nextpas.core.text.conv,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -151,7 +147,8 @@ type
     function PollConfirm(out ATool, AReason: string): Boolean;
     { B3a：confirm 应答（UI 线程；唤醒 worker；无待决 no-op） }
     procedure AnswerConfirm(AApproved: Boolean);
-    { B3a：confirm 阻塞问询（turn 线程经 BridgeConfirmProc；True = 已应答） }
+    { B3a：confirm 阻塞问询（turn 线程经 BridgeConfirmProc；True = 已应答。
+      门测经本缝直驱问询路径，不得下沉 private） }
     function AskConfirm(const AToolName, AReason: string;
       out AApproved: Boolean): Boolean;
     { S24 会话 picker 数据：当前根下最近会话（只读磁盘；锁内短操作） }
@@ -195,23 +192,37 @@ implementation
 
 uses
   { 体-only 实现依赖收敛于此（端口隔离 seam）：
-    session 门面只读装配 + migration  outcome 枚举（值标识符不经门面透传，
-    编排经门面 MoveSession/MoveSessionWithChanges）；
-    provider.assemble 唯一触点 AssembleBridgeProvider（env→provider，
-    不直连 fake 注册细节）；workspace.git 唯一触点 RefreshWorkspaceView
-    经 IsGitRepoPath（状态条只读发现，不直连写路径/restore/permission 裁决）；
-    tui.img 占位符纯函数（不直连 complete 补全实现）。 }
-  code888.session.migration, { 迁移枚举值经别名不透传，值标识符需本单元直连 }
+    会话/迁移一律经 code888.session 门面（TSessionMoveOutcome 值标识符 +
+    MoveSession/MoveSessionWithChanges 编排均经门面透传，不直连
+    session.migration 子域）；provider.assemble 唯一触点
+    AssembleBridgeProvider（env→provider，不直连 fake 注册细节）；
+    workspace.git 唯一触点 RefreshWorkspaceView 经 IsGitRepoPath
+    （状态条只读发现，不直连写路径/restore/permission 裁决）；
+    tui.img 占位符纯函数（不直连 complete 补全实现）。
+    nextpas.core.* 实现面（fs/path/git/errors/encoding/exception/text）
+    均为体-only，已由 interface 下沉至此。
+    例外：code888.session.migration 必须直连——Pascal 枚举值标识符
+    不经类型别名透传（门面仅透传类型与函数），去 uses 即 12 处未定义。 }
+  nextpas.core.fs,
+  nextpas.core.fs.path,
+  nextpas.core.path,
+  nextpas.core.git,
+  nextpas.core.errors,
+  nextpas.core.encoding,
+  nextpas.core.exception,
+  nextpas.core.text.conv,
+  code888.session.migration,
   code888.provider.assemble,
   code888.workspace.git,
   code888.tui.foldpersist,
   code888.tui.img,
   code888.version;
 
-{ 仓库身份判定经 workspace/git 薄包装（本单元不直连 core.git 做发现） }
+{ 仓库身份判定经 workspace/git 薄包装（本单元不直连 core.git 做发现；
+  唯一触达 workspace.git，调用点限定 RefreshWorkspaceView 只读派生） }
 function IsGitRepoPath(const APath: string): Boolean; inline;
 begin
-  Result := GitIsRepository(APath);
+  Result := code888.workspace.git.GitIsRepository(APath);
 end;
 
 { 词法根内判定（permission.PathStartsWithRoot 纯谓词的装配点内联：
