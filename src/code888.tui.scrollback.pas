@@ -13,21 +13,15 @@ unit code888.tui.scrollback;
 interface
 
 uses
-  code888.version,
   nextpas.core.base,
   nextpas.core.tui.base,
-  nextpas.core.tui.style,
   nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
-  code888.tui.img,
   code888.tui.selection,
-  code888.tui.syntax,
-  code888.tui.mermaid,
   code888.tui.scrollback.types,
   code888.tui.scrollback.layout,
-  code888.tui.scrollback.mermaid,
-  code888.tui.scrollback.viewport;
+  code888.tui.scrollback.mermaid;
 
 type
   TScrollbackModel = class
@@ -107,10 +101,14 @@ function StatusIsChanged(const AKind: string): Boolean;
 implementation
 
 uses
+  code888.version,
+  nextpas.core.tui.style,
   nextpas.core.text.width,
   nextpas.core.json,
   nextpas.core.json.value,
-  nextpas.core.json.types;
+  nextpas.core.json.types,
+  code888.tui.img,
+  code888.tui.scrollback.viewport;
 
 { Forwarded helpers — thin wrappers to .types/.viewport for backward compat }
 
@@ -215,17 +213,6 @@ begin
   end
   else
     System.SetLength(ALines, LCount);
-end;
-
-function LBlockLineCount(const ABlocks: array of TScrollbackBlock;
-  ABlockFrom, ACount: Integer): Integer;
-var
-  I: Integer;
-begin
-  Result := 0;
-  for I := ABlockFrom to ABlockFrom + ACount - 1 do
-    if (I >= 0) and (I < System.Length(ABlocks)) then
-      Inc(Result, System.Length(ABlocks[I].Lines));
 end;
 
 { TScrollbackModel }
@@ -1120,26 +1107,19 @@ end;
 function TScrollbackModel.BlockIndexForLogicalRow(
   AGlobalLogicalRow: Int64): Integer;
 var
-  LLo, LHi, LMid: Integer;
-  LAcc: Int64;
+  I: Integer;
+  LAcc, LNext: Int64;
 begin
   Result := -1;
-  if (AGlobalLogicalRow < 0) or
-    (AGlobalLogicalRow >= LBlockLineCount(FBlocks, 0, System.Length(FBlocks))) then
+  if (AGlobalLogicalRow < 0) or (System.Length(FBlocks) = 0) then
     Exit;
-  LLo := 0;
-  LHi := System.Length(FBlocks) - 1;
-  while LLo <= LHi do
+  LAcc := 0;
+  for I := 0 to System.Length(FBlocks) - 1 do
   begin
-    LMid := (LLo + LHi) div 2;
-    LAcc := LBlockLineCount(FBlocks, 0, LMid);
-    if LAcc <= AGlobalLogicalRow then
-    begin
-      Result := LMid;
-      LLo := LMid + 1;
-    end
-    else
-      LHi := LMid - 1;
+    LNext := LAcc + System.Length(FBlocks[I].Lines);
+    if AGlobalLogicalRow < LNext then
+      Exit(I);
+    LAcc := LNext;
   end;
 end;
 

@@ -107,36 +107,49 @@ type
 
   TSession = class
   private
+    { 身份/展示 }
     FId: string;
     FRoot: string;
     FWorkspaceKey: string;
     FTitle: string;
-    FPersistDir: string;
-    FPersist: Boolean;
+    { 消息轨 }
     FMessages: array of TMessage;
+    { Event 轨 + 重放游标（增量缓存：已消费物理行/字节） }
     FEvents: array of TEvent;
+    FLoadedLines: Integer;
+    FLoadedSize: Int64;
+    { Budget }
     FBudget: TSessionBudget;
+    { 生命周期 }
     FLife: TSessionLife;
+    { 工作树绑定/执行上下文/归属 }
     FBoundWorktreeId: string;
     FSandboxProfile: string;
     FSandboxMode: string;
     FParentSessionId: string;
     FProjectId: string;
-    FSeq: Integer;
-    FHidden: Boolean;
+    { 持久 }
+    FPersistDir: string;
+    FPersist: Boolean;
     FEventFile: IFile;
     FSyncPending: Integer;
+    { 杂项 }
+    FSeq: Integer;
+    FHidden: Boolean;
     FMu: INativeMutex;
+    { 消息轨 }
+    function CloneMessage(const M: TMessage): TMessage;
+    procedure SetTitleValue(const ATitle: string);
+    procedure SetHiddenValue(AHidden: Boolean);
+    { 持久 }
     function EventsPath: string;
     function MetaPath: string;
     procedure EnsurePersistDir;
     procedure EnsureEventFile;
-    procedure PersistEventLine(const Ev: TEvent);
+    function PersistEventLine(const Ev: TEvent): Int64;
     procedure RequireWritable(const Op: string);
     function NowTs: string;
-    function CloneMessage(const M: TMessage): TMessage;
-    procedure SetTitleValue(const ATitle: string);
-    procedure SetHiddenValue(AHidden: Boolean);
+    { 工作树绑定 }
     procedure EmitWorkspaceChanged(const AOp, AWorktreeId: string);
   public
     constructor Create(const AId: string; const ARoot: string = '');
@@ -163,6 +176,7 @@ type
     procedure DisablePersist;
     procedure FlushPersist;
 
+    { 消息轨 }
     procedure AppendMessage(const Msg: TMessage);
     procedure AppendEvent(const Ev: TEvent);
     procedure RecordMessage(const Msg: TMessage; const ASource: string = 'session');
@@ -173,6 +187,7 @@ type
     function SnapshotOf(const StateName: string): TSessionSnapshot;
     function NextId(const Prefix: string): string;
 
+    { Budget }
     procedure InitBudget(ATokensLimit, AToolsLimit: Int64);
     function BudgetRemainingTokens: Int64;
     function BudgetRemainingTools: Int64;
@@ -182,10 +197,12 @@ type
     procedure BudgetAtomicRelease;
     procedure BudgetDeduct(ATokens, ATools: Int64);
 
+    { 工作树绑定 }
     procedure BindWorktree(const AWorktreeId: string);
     procedure UnbindWorktree;
-
     procedure RecordExecContext(const AProfile, AMode: string);
+
+    { 生命周期/重放/持久 }
     procedure Compact(AKeepLast: Integer);
     procedure Terminate;
     function LoadEventsFromDisk: Integer;
@@ -227,6 +244,43 @@ implementation
 
 const
   EventSyncBatch = CODE888_EVENT_SYNC_BATCH;
+
+{ Budget 纯规则：无 TSession 状态，TSession 方法仅委托，保持 Budget 职责内聚 }
+function BudgetTokensRemainingOf(const B: TSessionBudget): Int64; inline;
+begin
+  if B.TokensLimit <= 0 then
+    Exit(High(Int64) div 4);
+  Result := B.TokensLimit - B.TokensUsed - B.TokensReserved;
+  if Result < 0 then
+    Result := 0;
+end;
+
+function BudgetToolsRemainingOf(const B: TSessionBudget): Int64; inline;
+begin
+  if B.ToolsLimit <= 0 then
+    Exit(High(Int64) div 4);
+  Result := B.ToolsLimit - B.ToolsUsed - B.ToolsReserved;
+  if Result < 0 then
+    Result := 0;
+end;
+
+procedure CheckBudgetFit(const B: TSessionBudget; ATokens, ATools: Int64);
+var
+  RT, RL: Int64;
+begin
+  RT := BudgetTokensRemainingOf(B);
+  RL := BudgetToolsRemainingOf(B);
+  if (B.TokensLimit > 0) and (ATokens > RT) then
+    raise EBudgetExhausted.CreateEx('BudgetExhausted: tokens', RT, RL);
+  if (B.ToolsLimit > 0) and (ATools > RL) then
+    raise EBudgetExhausted.CreateEx('BudgetExhausted: tools', RT, RL);
+end;
+
+{ 空行判定零拷贝：view 切片无 Trim 拷贝分配，复用 text.view 单源 }
+function IsBlankEventLine(const S: string): Boolean; inline;
+begin
+  Result := TStringView.FromStr(S).Trim.IsEmpty;
+end;
 
 constructor EBudgetExhausted.CreateEx(const AMsg: string; ATokens, ATools: Int64);
 begin
@@ -355,6 +409,8 @@ begin
   FHidden := False;
   FEventFile := nil;
   FSyncPending := 0;
+  FLoadedLines := 0;
+  FLoadedSize := 0;
   FMu := RecursiveMutex;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
@@ -430,12 +486,13 @@ begin
       'Wait for Compact to finish');
 end;
 
-procedure TSession.PersistEventLine(const Ev: TEvent);
+function TSession.PersistEventLine(const Ev: TEvent): Int64;
 var
   Bytes: TBytes;
   L: Integer;
   S: string;
 begin
+  Result := 0;
   if not FPersist then
     Exit;
   S := EventToJSON(Ev) + #10;
@@ -455,6 +512,7 @@ begin
       FEventFile.Sync;
       FSyncPending := 0;
     end;
+    Result := L;
   except
     on E: ECore do
       raise ESessionOpFailed.CreateEx(
@@ -520,13 +578,19 @@ procedure TSession.AppendEvent(const Ev: TEvent);
 var
   G: ILockGuard;
   N: Integer;
+  Written: Int64;
 begin
   G := FMu.Lock;
   RequireWritable('AppendEvent');
   N := Length(FEvents);
   SetLength(FEvents, N + 1);
   FEvents[N] := Ev;
-  PersistEventLine(Ev);
+  Written := PersistEventLine(Ev);
+  if (FPersist) and (Written > 0) then
+  begin
+    Inc(FLoadedLines);
+    Inc(FLoadedSize, Written);
+  end;
   if FPersist then
     SaveMeta;
   if FLife = slIdle then
@@ -688,20 +752,12 @@ end;
 
 function TSession.BudgetRemainingTokens: Int64;
 begin
-  if FBudget.TokensLimit <= 0 then
-    Exit(High(Int64) div 4);
-  Result := FBudget.TokensLimit - FBudget.TokensUsed - FBudget.TokensReserved;
-  if Result < 0 then
-    Result := 0;
+  Result := BudgetTokensRemainingOf(FBudget);
 end;
 
 function TSession.BudgetRemainingTools: Int64;
 begin
-  if FBudget.ToolsLimit <= 0 then
-    Exit(High(Int64) div 4);
-  Result := FBudget.ToolsLimit - FBudget.ToolsUsed - FBudget.ToolsReserved;
-  if Result < 0 then
-    Result := 0;
+  Result := BudgetToolsRemainingOf(FBudget);
 end;
 
 function TSession.BudgetIsExhausted: Boolean;
@@ -714,17 +770,10 @@ begin
 end;
 
 procedure TSession.BudgetReserve(ATokens, ATools: Int64);
-var
-  RT, RL: Int64;
 begin
   if (ATokens < 0) or (ATools < 0) then
     raise EInvalidArgument.Create('BudgetReserve: negative');
-  RT := BudgetRemainingTokens;
-  RL := BudgetRemainingTools;
-  if (FBudget.TokensLimit > 0) and (ATokens > RT) then
-    raise EBudgetExhausted.CreateEx('BudgetExhausted: tokens', RT, RL);
-  if (FBudget.ToolsLimit > 0) and (ATools > RL) then
-    raise EBudgetExhausted.CreateEx('BudgetExhausted: tools', RT, RL);
+  CheckBudgetFit(FBudget, ATokens, ATools);
   Inc(FBudget.TokensReserved, ATokens);
   Inc(FBudget.ToolsReserved, ATools);
 end;
@@ -766,17 +815,10 @@ begin
 end;
 
 procedure TSession.BudgetDeduct(ATokens, ATools: Int64);
-var
-  RT, RL: Int64;
 begin
   if (ATokens < 0) or (ATools < 0) then
     raise EInvalidArgument.Create('BudgetDeduct: negative');
-  RT := BudgetRemainingTokens;
-  RL := BudgetRemainingTools;
-  if (FBudget.TokensLimit > 0) and (ATokens > RT) then
-    raise EBudgetExhausted.CreateEx('BudgetExhausted: tokens', RT, RL);
-  if (FBudget.ToolsLimit > 0) and (ATools > RL) then
-    raise EBudgetExhausted.CreateEx('BudgetExhausted: tools', RT, RL);
+  CheckBudgetFit(FBudget, ATokens, ATools);
   Inc(FBudget.TokensUsed, ATokens);
   Inc(FBudget.ToolsUsed, ATools);
 end;
@@ -949,35 +991,77 @@ end;
 function TSession.LoadEventsFromDisk: Integer;
 var
   Lines: TStringArray;
-  I, N, LineNo, Capacity: Integer;
+  I, N, LineNo, Cap, StartIdx, EntryN: Integer;
   Ev: TEvent;
   Err: string;
+  Sz: Int64;
+  RD: IFile;
+  P: string;
+  WasShrunk: Boolean;
 begin
   Result := 0;
   if (not FPersist) or (FPersistDir = '') then
     Exit;
-  if not Exists(EventsPath) then
+  P := EventsPath;
+  if not Exists(P) then
     Exit;
-  Lines := ReadFileLines(EventsPath);
-  Capacity := 0;
-  for I := 0 to High(Lines) do
-    if Trim(Lines[I]) <> '' then
-      Inc(Capacity);
-  N := Length(FEvents);
-  if Capacity > 0 then
-    SetLength(FEvents, N + Capacity);
-  for I := 0 to High(Lines) do
-  begin
-    LineNo := I + 1;
-    if Trim(Lines[I]) = '' then
-      Continue;
-    if not TryEventFromJSON(Lines[I], Ev, Err) then
-      raise ESessionCorrupt.CreateAtLine(
-        'SessionCorrupt: bad event JSON: ' + Err, LineNo);
-    FEvents[N] := Ev;
-    Inc(N);
-    Inc(Result);
+  RD := Open(P, [fmRead]);
+  try
+    Sz := RD.Size;
+  finally
+    RD := nil;
   end;
+  if Sz = FLoadedSize then
+    Exit;
+  WasShrunk := Sz < FLoadedSize;
+  Lines := ReadFileLines(P);
+  if WasShrunk or (FLoadedLines > Length(Lines)) then
+  begin
+    SetLength(FEvents, 0);
+    FLoadedLines := 0;
+    FLoadedSize := 0;
+  end;
+  StartIdx := FLoadedLines;
+  if StartIdx > High(Lines) then
+  begin
+    FLoadedLines := Length(Lines);
+    FLoadedSize := Sz;
+    Exit;
+  end;
+  N := Length(FEvents);
+  EntryN := N;
+  Cap := N;
+  try
+    for I := StartIdx to High(Lines) do
+    begin
+      LineNo := I + 1;
+      if IsBlankEventLine(Lines[I]) then
+        Continue;
+      if not TryEventFromJSON(Lines[I], Ev, Err) then
+        raise ESessionCorrupt.CreateAtLine(
+          'SessionCorrupt: bad event JSON: ' + Err, LineNo);
+      if N = Cap then
+      begin
+        if Cap = 0 then
+          Cap := 8
+        else
+          Cap := Cap * 2;
+        SetLength(FEvents, Cap);
+      end;
+      FEvents[N] := Ev;
+      Inc(N);
+      Inc(Result);
+    end;
+  except
+    SetLength(FEvents, EntryN);
+    raise;
+  end;
+  if Cap <> N then
+    SetLength(FEvents, N);
+  FLoadedLines := Length(Lines);
+  FLoadedSize := Sz;
+  if FSeq < Length(FEvents) then
+    FSeq := Length(FEvents);
 end;
 
 procedure TSession.RebuildMessagesFromEvents;

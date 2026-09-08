@@ -43,7 +43,7 @@ const
   JSON_EMPTY_OBJECT = '{}';
 
 type
-  { Owned JSON 文本（对象/数组/标量均可）。空串 = 未设置。 }
+  { Owned JSON 文本（对象/数组/标量均可）。空串 = 未设置；赋值即引用持有，须经 IsValidOwnedJson 门控。 }
   TOwnedJson = type string;
 
   TMessageRole = (mrUser, mrAssistant, mrSystem, mrTool);
@@ -244,7 +244,7 @@ function ValidateOwnedJson(const S: TOwnedJson; out Err: string): Boolean;
 
 function PartKindToStr(K: TPartKind): string;
 function TryStrToPartKind(const S: string; out K: TPartKind): Boolean;
-function PartKindName(const K: TPartKind): string; { 别名 }
+function PartKindName(const K: TPartKind): string; { 别名：新代码用 PartKindToStr }
 
 function RoleToStr(R: TMessageRole): string;
 function TryStrToRole(const S: string; out R: TMessageRole): Boolean;
@@ -295,6 +295,7 @@ function ValidateToolCall(const C: TToolCall; out Err: string): Boolean;
 function ValidateToolResult(const R: TToolResult; out Err: string): Boolean;
 function ValidateToolSpec(const S: TToolSpec; out Err: string): Boolean;
 function ValidateStreamDelta(const D: TStreamDelta; out Err: string): Boolean;
+{ 软检：False 仅告警，不拒载消息路径。 }
 function ValidateUsageSoft(const U: TTokenUsage; out Warn: string): Boolean;
 
 { ── 派生 ─────────────────────────────────────────────────────────────── }
@@ -312,6 +313,7 @@ function IsStableEventKind(const Kind: string): Boolean;
   Fake provider / 门测 / runtime 必须走同一条路径（禁止测试内重实现）。
 }
 type
+  { 累加器：只经 Init/Apply/Finish 操作，不直写字段。 }
   TAssistantBuild = record
     TextAcc: string;
     ThinkAcc: string;
@@ -1241,6 +1243,22 @@ begin
       Warn := Warn + 'input breakdown sum != InputTokens';
       Result := False;
     end;
+  end;
+  if (U.InputTokens < 0) or (U.OutputTokens < 0) or (U.TotalTokens < 0) or
+     (U.ReasoningTokens < 0) then
+  begin
+    if Warn <> '' then
+      Warn := Warn + '; ';
+    Warn := Warn + 'negative token count';
+    Result := False;
+  end;
+  if (U.TotalTokens <> 0) and
+     (U.TotalTokens <> U.InputTokens + U.OutputTokens) then
+  begin
+    if Warn <> '' then
+      Warn := Warn + '; ';
+    Warn := Warn + 'total != input+output';
+    Result := False;
   end;
 end;
 

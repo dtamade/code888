@@ -74,8 +74,7 @@ procedure WarnTrustedServerProfile(const ACfg: TConfig);
 
 implementation
 
-{ 装配实现依赖：参数解析/权限/各 surface 装配仅本节可见。
-  server 对外经 daemon/auth/schema；rpc/transport/agent/gate 仅 stdio 分支直连用。 }
+{ 装配实现依赖：server 经统一门面进入，不直连子单元。 }
 uses
   nextpas.core.base,
   nextpas.core.errors,
@@ -83,20 +82,13 @@ uses
   nextpas.core.path,
   nextpas.core.process.sandbox,
   nextpas.core.text.builder,
-  nextpas.core.platform.console,
   code888.version,
   code888.protocol,
   code888.provider,
   code888.provider.fake,
   code888.runtime,
   code888.tools,
-  code888.server.rpc,
-  code888.server.transport,
-  code888.server.agent,
-  code888.server.gate,
-  code888.server.daemon,
-  code888.server.auth,
-  code888.server.schema,
+  code888.server.facade,
   code888.workspace,
   code888.workspace.restore,
   code888.tui.launch,
@@ -1568,21 +1560,6 @@ begin
   Result := UInt16(V);
 end;
 
-{ 产品传输：fd 0 / fd 1 }
-function CliStdinRead(var ABuf; const ACount: SizeUInt): SizeUInt;
-begin
-  Result := SizeUInt(platform_console_read(0, @ABuf, Integer(ACount)));
-  if Result = SizeUInt(Int32(-1)) then
-    Result := 0;
-end;
-
-function CliStdoutWrite(const ABuf; const ACount: SizeUInt): SizeUInt;
-begin
-  Result := SizeUInt(platform_console_write(1, @ABuf, Integer(ACount)));
-  if Result = SizeUInt(Int32(-1)) then
-    Result := 0;
-end;
-
 { M13×D-Deep7 刀 9: server 直跑档位告知——无交互确认渠道，对齐 analyze
   warning 文案；信任档位在 server 工具装配（开工具时）直接生效 }
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
@@ -1597,25 +1574,10 @@ begin
       '（信任档位已启用：write/meta 免确认）');
 end;
 
+{ server stdio 经统一门面；cli 符号保留作兼容转发。 }
 function RunLspStdioServer(const ACfg: TConfig; const AToolsEnabled: Boolean): Integer;
-var
-  Server: TAgentServer;
-  Gates: TSessionGateTable;
 begin
-  { M12 S3: code888/* 方法 + 标准 LSP 生命周期。
-    M12 S13: 进程级门闩表（stdio 单服务器也统一语义） }
-  Gates := TSessionGateTable.Create;
-  Server := TAgentServer.Create(Code888Home, @CliStdoutWrite, Gates, nil, '', ACfg);
-  if AToolsEnabled then
-    Server.SetToolsEnabled(True);   { M12 S5: --tools 开 server 工具面 }
-  try
-    RunJsonRpcLoop(MakeJsonRpcIo(@CliStdinRead, @CliStdoutWrite),
-      @AgentHandlerProc, Server);
-  finally
-    Server.Free;
-    Gates.Free;
-  end;
-  Result := 0;
+  Result := code888.server.facade.RunLspStdioServer(ACfg, AToolsEnabled);
 end;
 
 end.
