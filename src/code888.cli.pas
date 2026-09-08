@@ -63,6 +63,19 @@ function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
 { M11 doctor: 运行中二进制存在性判定（CWD 无关；对照 codex 安装检查，拒 opencode 无 doctor 面） }
 function DoctorBinaryPresent(const AExePath: string): Boolean;
+{ B64 doctor 行装配（M11 自检面；可直测）：运行中二进制 / 供应商密钥存在性 /
+  config 层链。刻意不含 core 路径行——core 静态链接，NEXTPAS_CORE 只在构建
+  期有意义，运行时恒 fail 是狼来了噪音（删前实测）。调用方传运行期真实
+  路径（AExePath=ParamStr(0) 等），测试传固定夹具路径。 }
+type
+  TDiagItem = record
+    Name: string;
+    Detail: string;
+    Ok: Boolean;
+    Severe: Boolean;  { 严重项：fail 时驱动退出码 4；非严重项仅提示 }
+  end;
+  TDiagItemArray = array of TDiagItem;
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
 { M12 S2: server lsp --stdio;AToolsEnabled = --tools(开 server 工具面 S5) }
 function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
@@ -93,14 +106,6 @@ uses
   code888.workspace.restore,
   code888.tui.launch,
   code888.tui.facade;
-
-type
-  TDiagItem = record
-    Name: string;
-    Detail: string;
-    Ok: Boolean;
-    Severe: Boolean;  { 严重项：fail 时驱动退出码 4；非严重项仅提示 }
-  end;
 
 { M12 后置刀: 回环地址判定（IPv4/IPv6 字面量 + localhost；鉴权豁免依据）}
 function IsLoopbackAddress(const AAddr: string): Boolean;
@@ -428,6 +433,35 @@ end;
 function DoctorBinaryPresent(const AExePath: string): Boolean;
 begin
   Result := FileExists(AExePath);
+end;
+
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
+begin
+  SetLength(Result, 5);
+  { 1. 运行中二进制存在性（CWD 无关；相对路径假阴性修） }
+  Result[0].Name := 'build binary';
+  Result[0].Ok := DoctorBinaryPresent(AExePath);
+  Result[0].Severe := True;
+  if not Result[0].Ok then
+    Result[0].Detail := 'running binary not found: ' + AExePath;
+  { 2/3. 供应商密钥（仅报存在性，不打印值；fake 默认无需） }
+  Result[1].Name := 'openai key';
+  Result[1].Ok := GetEnv('CODE888_OPENAI_API_KEY') <> '';
+  if not Result[1].Ok then
+    Result[1].Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
+  Result[2].Name := 'claude key';
+  Result[2].Ok := GetEnv('CODE888_CLAUDE_API_KEY') <> '';
+  if not Result[2].Ok then
+    Result[2].Detail := 'CODE888_CLAUDE_API_KEY not set (fake provider ok)';
+  { 4/5. config 层链：用户级 + 项目级存在性（坏 TOML 由 --config 路径的退出码 3 覆盖） }
+  Result[3].Name := 'user config';
+  Result[3].Ok := FileExists(PathJoinN([AHome, 'config.toml']));
+  if not Result[3].Ok then
+    Result[3].Detail := PathJoinN([AHome, 'config.toml']) + ' not found (optional)';
+  Result[4].Name := 'project config';
+  Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
+  if not Result[4].Ok then
+    Result[4].Detail := PathJoinN([ACwd, '.code888', 'config.toml']) + ' not found (optional)';
 end;
 
 { M7×D19 恢复语义闭环（刀 1+2+3）：恢复报告——成功打印 attached/bound 行（附绑定失效
@@ -1394,56 +1428,9 @@ begin
       end;
     ccDoctor:
       begin
-        { M11: 环境自检——构建产物 / core 路径 / 密钥存在性 / config 层链；发现问题 → 4 }
-        DCount := 0;
-        SetLength(Diag, 6);
-
-        { 1. 运行中二进制存在性（CWD 无关；相对路径假阴性修） }
-        DIdx := DCount;
-        Inc(DCount);
-        Diag[DIdx].Name := 'build binary';
-        Diag[DIdx].Ok := DoctorBinaryPresent(ParamStr(0));
-        Diag[DIdx].Severe := True;
-        if not Diag[DIdx].Ok then
-          Diag[DIdx].Detail := 'running binary not found: ' + ParamStr(0);
-
-        { 2. core 路径（构建期信息；运行时不强制） }
-        DIdx := DCount;
-        Inc(DCount);
-        Diag[DIdx].Name := 'core path';
-        Diag[DIdx].Ok := GetEnv('NEXTPAS_CORE') <> '';
-        if not Diag[DIdx].Ok then
-          Diag[DIdx].Detail := 'NEXTPAS_CORE not set (build-time only)';
-
-        { 3. 供应商密钥（仅报存在性，不打印值；fake 默认无需） }
-        DIdx := DCount;
-        Inc(DCount);
-        Diag[DIdx].Name := 'openai key';
-        Diag[DIdx].Ok := GetEnv('CODE888_OPENAI_API_KEY') <> '';
-        if not Diag[DIdx].Ok then
-          Diag[DIdx].Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
-        DIdx := DCount;
-        Inc(DCount);
-        Diag[DIdx].Name := 'claude key';
-        Diag[DIdx].Ok := GetEnv('CODE888_CLAUDE_API_KEY') <> '';
-        if not Diag[DIdx].Ok then
-          Diag[DIdx].Detail := 'CODE888_CLAUDE_API_KEY not set (fake provider ok)';
-
-        { 4. config 层链：用户级 + 项目级存在性（坏 TOML 由 --config 路径的退出码 3 覆盖） }
-        DIdx := DCount;
-        Inc(DCount);
-        Diag[DIdx].Name := 'user config';
-        DKey := PathJoinN([Code888Home, 'config.toml']);
-        Diag[DIdx].Ok := FileExists(DKey);
-        if not Diag[DIdx].Ok then
-          Diag[DIdx].Detail := DKey + ' not found (optional)';
-        DIdx := DCount;
-        Inc(DCount);
-        Diag[DIdx].Name := 'project config';
-        DKey := PathJoinN([GetCwd, '.code888', 'config.toml']);
-        Diag[DIdx].Ok := FileExists(DKey);
-        if not Diag[DIdx].Ok then
-          Diag[DIdx].Detail := DKey + ' not found (optional)';
+        { M11: 环境自检——构建产物 / 密钥存在性 / config 层链；发现问题 → 4 }
+        Diag := BuildDoctorDiag(ParamStr(0), Code888Home, GetCwd);
+        DCount := System.Length(Diag);
 
         if Fmt = 'json' then
         begin

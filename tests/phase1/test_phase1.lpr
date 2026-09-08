@@ -581,6 +581,28 @@ begin
     'missing path absent');
 end;
 
+{ B64: doctor 行装配——无 core path 噪音行（静态链接下运行时恒 fail），
+  5 行固定顺序，二进制行严重性保持 }
+procedure TestCliDoctorDiag;
+var
+  Diag: TDiagItemArray;
+  I: Integer;
+begin
+  Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
+  CheckEqual(5, Length(Diag), 'five rows, no core path row');
+  CheckEqual('build binary', Diag[0].Name, 'row 1 binary');
+  CheckEqual('openai key', Diag[1].Name, 'row 2 openai');
+  CheckEqual('claude key', Diag[2].Name, 'row 3 claude');
+  CheckEqual('user config', Diag[3].Name, 'row 4 user config');
+  CheckEqual('project config', Diag[4].Name, 'row 5 project config');
+  for I := 0 to High(Diag) do
+    CheckTrue(Diag[I].Name <> 'core path', 'no core path noise');
+  CheckTrue(Diag[0].Ok, 'running binary ok');
+  CheckTrue(Diag[0].Severe, 'binary stays severe');
+  CheckFalse(Diag[1].Severe or Diag[2].Severe or Diag[3].Severe or
+    Diag[4].Severe, 'rest non-severe');
+end;
+
 procedure TestCliM11Completion;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['completion', 'bash'])), 'completion bash -> 0');
@@ -7947,6 +7969,7 @@ begin
   T.Test('cli restore session workspace (M7xD19 knife-1)', @TestRestoreSessionWorkspace);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli doctor binary present (B25)', @TestCliDoctorBinaryPresent);
+  T.Test('cli doctor diag rows (B64)', @TestCliDoctorDiag);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);
