@@ -68,9 +68,9 @@ end;
 | 模式 | 启动方式 | 连接模型 | 适用场景 |
 |------|----------|----------|----------|
 | stdio | `code888 server lsp --stdio` | 单进程、stdin/stdout 一条连接 | VSCode 插件默认；进程生命周期与编辑器扩展宿主绑定 |
-| socket / daemon | `code888 server lsp --port N --daemon` | 监听端口，多客户端可连 | 多窗口共享、调试、远程 |
+| daemon | `code888 server daemon [--addr 127.0.0.1] [--port N] [--uds <path>]` | 监听端口或 UDS，多客户端可连 | 多窗口共享、调试、远程 |
 
-`StartLspServer(stdio: boolean)`：`stdio = true` 读写标准流；`stdio = false` 进入监听路径（端口与 daemon 细节由 cli 透传参数与配置决定）。
+实际入口以 [`CONTRACT.md`](./CONTRACT.md) §6 为准：`RunLspStdioServer`（stdio）/ `RunAgentDaemon`（TCP）/ `RunAgentDaemonUds`（UDS）。
 
 ### 2.4 协议翻译边界
 
@@ -88,10 +88,18 @@ runtime/session Event ──wrap──► ServerEvent ──► LSP Notification
 
 | 入口 | 签名 | 说明 |
 |------|------|------|
-| 启动 | `StartLspServer(stdio: boolean): void` | 阻塞式服务循环；stdio 或监听路径 |
+| stdio | `RunLspStdioServer` | 阻塞式 stdio 服务循环；`cli ccServerLsp --stdio` 路径 |
+| daemon | `RunAgentDaemon` / `RunAgentDaemonUds` | TCP 或 UDS 监听循环；`cli ccServerDaemon` 路径 |
 
 ```pascal
-function StartLspServer(stdio: boolean): void
+function RunLspStdioServer(const ACfg: TConfig = nil;
+  const AToolsEnabled: Boolean = False): Integer;
+procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
+  const AAuthToken: string = ''; const ACfg: TConfig = nil;
+  const AToolsEnabled: Boolean = False);
+procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
+  const AAuthToken: string = ''; const ACfg: TConfig = nil;
+  const AToolsEnabled: Boolean = False);
 ```
 
 生命周期：启动 → 握手（`initialize` / `initialized`）→ 请求循环 → 关闭（`shutdown` / `exit`）。
@@ -112,15 +120,20 @@ end;
 
 完整契约、开发约束见 **[CONTRACT.md](CONTRACT.md)**。架构、时序与不变量见 **[ARCHITECTURE.md](ARCHITECTURE.md)**。
 
-### 3.3 建议 unit 布局（Phase 1+）
+### 3.3 实际 unit 布局（与 `src/code888.server.*.pas` 一致）
 
 ```
 src/
-├── code888.server.main.pas      # StartLspServer 入口
-├── code888.server.transport.pas # stdio / socket 传输
+├── code888.server.facade.pas     # RunLspStdioServer / RunAgentDaemon[Uds] 装配入口
+├── code888.server.transport.pas # stdio 传输与消息循环
 ├── code888.server.rpc.pas       # JSON-RPC 帧编解码
-├── code888.server.handlers.pas  # method → ServerCommand 路由
-└── code888.server.events.pas    # ServerEvent 推送
+├── code888.server.agent.pas     # method → runtime 路由与 session 池
+├── code888.server.daemon.pas    # TCP/UDS Accept 循环与优雅关停
+├── code888.server.gate.pas      # 同 session 跨连接串行门闩
+├── code888.server.auth.pas      # daemon 鉴权 token 解析
+├── code888.server.schema.pas    # 静态 JSON Schema 导出
+├── code888.server.superset.pas  # superset 行与分页
+└── code888.server.conn.pas      # 连接出站队列与 writer 线程
 ```
 
 ## 4. 典型用法
@@ -135,19 +148,19 @@ code888 server lsp --stdio
 ### 4.2 CLI 启动 daemon
 
 ```bash
-code888 server lsp --port 9999 --daemon
-# 多编辑器实例可连接同一 daemon
+code888 server daemon --addr 127.0.0.1 --port 9999
+# 多编辑器实例可连接同一 daemon；另可用 --uds <path> 走 UDS 控制面
 ```
 
 ### 4.3 程序内启动
 
 ```pascal
 uses
-  code888.server.main;
+  code888.server.facade;
 
 begin
-  // stdio = True：VSCode 子进程模式
-  StartLspServer(True);
+  // VSCode 子进程模式经 cli ccServerLsp 进入 RunLspStdioServer
+  RunLspStdioServer(nil, False);
 end.
 ```
 
@@ -194,7 +207,7 @@ end;
 |--------|------|------|
 | `runtime` | → 调用 | 投递 `ServerCommand`；消费状态/事件以回推客户端 |
 | `protocol` | → 类型 | 载荷语义对齐 `Message` / `Part` / `Event`（不实现协议行为） |
-| `cli` | ← 被启动 | `server lsp` 子命令委托 `StartLspServer` |
+| `cli` | ← 被启动 | `server lsp --stdio` 进 `RunLspStdioServer`；`server daemon` 进 `RunAgentDaemon[Uds]`；`server schema` 导出静态 schema |
 | `nextpas.core` | → 基础 | JSON、进程 I/O、socket 等通用能力；可反哺 |
 
 ### 5.2 禁止依赖 / 禁止行为
@@ -207,7 +220,7 @@ end;
 ### 5.3 依赖方向图
 
 ```
-cli ──DispatchServerLsp──► server ──ServerCommand──► runtime
+cli ──server lsp/daemon/schema──► server ──ServerCommand──► runtime
                               │                         │
                               │◄──── events / snapshot ─┘
                               │
@@ -221,7 +234,7 @@ module-registry：`server` 允许依赖 `protocol + runtime`（+ core json/proce
 
 | 文档 | 用途 |
 |------|------|
-| [CONTRACT.md](CONTRACT.md) | 公开类型、`StartLspServer`、开发契约（改代码前必读）— **实际入口以 §6 为准**（`RunLspStdioServer`/`RunAgentDaemon[Uds]`；本页 §2.3/§3.1 早期占位叙述未随实现演进）· **superset 行 `TSupersetRow/TChildSummary` 见 CONTRACT §4.3**（`display_title` 80ch/`childSummary`/`lastActiveAt`/`workspaceKey`/`status` + `?cursor=base64(lastActiveAt+id)&limit=64`） |
+| [CONTRACT.md](CONTRACT.md) | 公开入口、开发契约（改代码前必读）— **实际入口以 §6 为准**（`RunLspStdioServer`/`RunAgentDaemon[Uds]`）· **superset 行 `TSupersetRow/TChildSummary` 见 CONTRACT §4.3**（`display_title` 80ch/`childSummary`/`lastActiveAt`/`workspaceKey`/`status` + `?cursor=base64(lastActiveAt+id)&limit=64`） |
 | [CLOSEOUT-M12.md](CLOSEOUT-M12.md) | 模块收口判定（2026-08-17：必达面全闭 + 装配一致性五维度 + 挂账清零） |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 位置、数据流、时序、状态机、不变量 · **superset 数据流见 §3.3/§4**（`SessionChildSummary + BuildSupersetRow`） |
 | [tests/focused-gate.md](tests/focused-gate.md) | 编译 / 功能 / 边界 / 错误与依赖门测 |
@@ -235,7 +248,7 @@ module-registry：`server` 允许依赖 `protocol + runtime`（+ core json/proce
 |------|------|------|
 | Phase 1-2（M12 S1-S14） | stdio LSP + TCP daemon + 多客户端并发 + gate 串行 + 非阻塞控制面 | **已 DONE**（本页状态行 = M12 DONE，S14 后不再列未实现占位） |
 | Phase 3（后置刀） | daemon 鉴权（127.0.0.1 默认 + env 密码或首启 secret）+ **UDS 控制面** + 通知订阅退订（per-connection 过滤表）+ **superset 行 S16（2026-08-31）** | **已 DONE**（后置刀 2026-08-15 + superset 2026-08-31） |
-| Phase 4（后移） | schema 导出（generate-schema）；`session/load`·fork 已提前落地（刀 17 本体 / 刀 18 fork，见 CONTRACT §4.2） | 仅 schema 导出后移 |
+| Phase 4 | schema 导出已 DONE（S15 静态 `BuildServerSchema` + `server schema`）；`session/load`·fork 已 DONE（刀 17 本体 / 刀 18 fork，见 CONTRACT §4.2） | 已 DONE |
 
 > **MCP / ACP 服务角色与进程 / PTY RPC 非本 Phase**（D24 契约边界已多次论证；需另行设计论证后再入契约）。
 
