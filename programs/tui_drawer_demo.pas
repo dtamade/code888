@@ -74,7 +74,6 @@ var
   B: TBuffer;
   W, H, DH, DrawerH, I: Integer;
   Line: string;
-  st: TStyle;
 const
   SP = #32;
 begin
