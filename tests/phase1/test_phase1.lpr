@@ -675,6 +675,23 @@ begin
     'optional missing is warn');
 end;
 
+procedure TestStrToUInt16Safe;
+begin
+  { B94：daemon 端口安全解析——合法直通 + 非法归零（永不抛异常） }
+  CheckEqual(0, StrToUInt16Safe(''), 'empty is 0');
+  CheckEqual(0, StrToUInt16Safe('abc'), 'nondigit is 0');
+  CheckEqual(0, StrToUInt16Safe('12a4'), 'mixed is 0');
+  CheckEqual(0, StrToUInt16Safe('-1'), 'sign is 0');
+  CheckEqual(0, StrToUInt16Safe(' 80'), 'blank is 0');
+  CheckEqual(80, StrToUInt16Safe('80'), 'plain port');
+  CheckEqual(8080, StrToUInt16Safe('8080'), 'four digits');
+  CheckEqual(65535, StrToUInt16Safe('65535'), 'max port');
+  CheckEqual(0, StrToUInt16Safe('65536'), 'over max is 0');
+  CheckEqual(0, StrToUInt16Safe('9999999999'), 'long overflow is 0');
+  CheckEqual(7, StrToUInt16Safe('007'), 'leading zeros value');
+  CheckEqual(7, StrToUInt16Safe('7'), 'single digit');
+end;
+
 procedure TestCliM11Completion;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['completion', 'bash'])), 'completion bash -> 0');
@@ -8869,6 +8886,7 @@ begin
   T.Test('cli doctor binary present (B25)', @TestCliDoctorBinaryPresent);
   T.Test('cli doctor diag rows (B64)', @TestCliDoctorDiag);
   T.Test('cli doctor row wording (B77)', @TestCliDoctorRowText);
+  T.Test('cli safe port parse (B94)', @TestStrToUInt16Safe);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);
