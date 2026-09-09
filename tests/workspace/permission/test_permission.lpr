@@ -820,6 +820,24 @@ begin
     TStringArray.Create('.git')), 'empty miss');
 end;
 
+{ ==== Exec 命令链七操作符直测（B96）：e2e 只覆 &&/|/;/>, ||/$()/反引号
+  三腿零覆盖——删其一全仓仍绿，属 fail-closed 实蚀风险。门有两处生产调用
+  （Decide + ToolExec 纵深），直钉字面行为。 ==== }
+
+procedure TestHasCommandChainOperators;
+begin
+  CheckTrue(HasCommandChain('ls && rm -rf /'), '&& is chain');
+  CheckTrue(HasCommandChain('ls || rm'), '|| is chain');
+  CheckTrue(HasCommandChain('ls;rm'), '; is chain');
+  CheckTrue(HasCommandChain('ls | grep x'), '| is chain');
+  CheckTrue(HasCommandChain('echo $(whoami)'), '$() is chain');
+  CheckTrue(HasCommandChain('echo `whoami`'), 'backtick is chain');
+  CheckTrue(HasCommandChain('echo x > /tmp/f'), '> is chain');
+  CheckTrue(not HasCommandChain('ls -la /tmp'), 'plain passes');
+  CheckTrue(not HasCommandChain('git status'), 'git plain passes');
+  CheckTrue(not HasCommandChain(''), 'empty passes');
+end;
+
 { ==== Net endpoint port/scheme 区分（D-Deep5） ==== }
 
 procedure TestNetEndpointExtraction;
@@ -1661,6 +1679,7 @@ begin
   T.Test('Exec pipe chain denied', @TestExecChainPipeDenied);
   T.Test('Exec semicolon chain denied', @TestExecChainSemicolonDenied);
   T.Test('Exec redirect denied', @TestExecRedirectDenied);
+  T.Test('Chain operators direct (B96)', @TestHasCommandChainOperators);
   T.Test('Exec deny overrides allow', @TestExecDenyOverridesAllow);
   T.Test('Net deny overrides allow', @TestNetDenyOverridesAllow);
   T.Test('JSON escaped path', @TestJsonEscapedPath);
