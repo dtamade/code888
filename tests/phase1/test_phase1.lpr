@@ -17,6 +17,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.time,
   nextpas.core.time.cpu,
+  nextpas.core.async.cancellation,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
@@ -7633,6 +7634,45 @@ begin
   end;
 end;
 
+{ B128：plan 审批审计载荷直测（主 turn/子代理双消费单源；字段漂移即审计失联）。
+  解析断言防键序/转义偶合。 }
+procedure TestPlanAuditPayloadShapes;
+var
+  Doc: IJsonDocument;
+begin
+  CheckTrue(TryJsonParse(PlanAuditPayload('c1', 'plan', '', True), Doc),
+    'approved parses');
+  CheckEqual('c1', Doc.Root.ObjectGet('call_id').AsStr.ToString, 'call_id kept');
+  CheckEqual('plan', Doc.Root.ObjectGet('tool').AsStr.ToString, 'tool kept');
+  CheckFalse(Doc.Root.ObjectGet('feedback').IsValid, 'approved omits feedback');
+
+  CheckTrue(TryJsonParse(PlanAuditPayload('c2', 'plan', 'too vague', False), Doc),
+    'denied parses');
+  CheckEqual('c2', Doc.Root.ObjectGet('call_id').AsStr.ToString, 'denied call_id');
+  CheckEqual('too vague', Doc.Root.ObjectGet('feedback').AsStr.ToString,
+    'denied feedback verbatim');
+end;
+
+{ B128：turn 取消异步视图工厂直测（B117 语义：nil 源/空令牌 → nil，
+  旧空语义不变；非空给视图且初始未取消）。 }
+procedure TestAsyncTurnCancelLegs;
+var
+  Src: ICancellationSource;
+  Tok: IAsyncCancellationToken;
+  Waits: Integer;
+  FakeTok: TK78FakeToken;
+begin
+  CheckTrue(AsyncTurnCancel(nil) = nil, 'nil source -> nil token');
+  Src := TK78FakeSource.Create(nil);
+  CheckTrue(AsyncTurnCancel(Src) = nil, 'nil inner token -> nil');
+  Waits := 0;
+  FakeTok := TK78FakeToken.Create(@Waits);
+  Src := TK78FakeSource.Create(FakeTok);
+  Tok := AsyncTurnCancel(Src);
+  CheckTrue(Tok <> nil, 'live token -> view');
+  CheckFalse(Tok.IsCancelled, 'view not cancelled initially');
+end;
+
 { K78⑤：预算闸门前置——耗尽即拒，零推理 }
 procedure TestK78RunTextBudgetGate;
 var
@@ -8952,6 +8992,8 @@ begin
   T.Test('K78 resilient transport retry then ok', @TestK78ResilientTransportRetryThenOk);
   T.Test('K78 run text no tools placeholder', @TestK78RunTextNoToolsPlaceholder);
   T.Test('K78 run text budget gate', @TestK78RunTextBudgetGate);
+  T.Test('subagent plan audit payload shapes (B128)', @TestPlanAuditPayloadShapes);
+  T.Test('subagent async turn cancel legs (B128)', @TestAsyncTurnCancelLegs);
   T.Test('K78 run text unknown tool loop', @TestK78RunTextUnknownToolLoop);
   T.Test('K79 hook payload tool builders', @TestK79HookPayloadToolBuilders);
   T.Test('K79 hook payload session budget', @TestK79HookPayloadSessionBudget);
