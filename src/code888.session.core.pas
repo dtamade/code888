@@ -233,6 +233,10 @@ function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession;
 function NewSessionId: string;
 function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
 function EmptySessionBudget: TSessionBudget;
+{ Budget 纯规则（B102 起公开以便门测直驱，实现零改动；TSession 方法仅委托） }
+function BudgetTokensRemainingOf(const B: TSessionBudget): Int64;
+function BudgetToolsRemainingOf(const B: TSessionBudget): Int64;
+procedure CheckBudgetFit(const B: TSessionBudget; ATokens, ATools: Int64);
 function MetaToJSON(const M: TSessionMeta): string;
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
 function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out M: TSessionMeta; out Err: string): Boolean;

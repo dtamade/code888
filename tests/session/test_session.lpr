@@ -162,6 +162,43 @@ begin
   end;
 end;
 
+{ ==== Budget 纯规则直测（B102）：不限额哨兵/限额-已用-预留/零钳位/精确吻合
+  静默/超支抛错且错误携带剩余量。TSession 方法只委托，规则本身零直驱。 ==== }
+
+procedure TestBudgetPureRules;
+var
+  B: TSessionBudget;
+  Raised: Boolean;
+begin
+  B := EmptySessionBudget;
+  CheckEqual(High(Int64) div 4, BudgetTokensRemainingOf(B), 'unlimited tokens');
+  CheckEqual(High(Int64) div 4, BudgetToolsRemainingOf(B), 'unlimited tools');
+  CheckBudgetFit(B, High(Int64) div 8, High(Int64) div 8);
+  B.TokensLimit := 100;
+  B.TokensUsed := 30;
+  B.TokensReserved := 20;
+  B.ToolsLimit := 5;
+  B.ToolsUsed := 1;
+  B.ToolsReserved := 1;
+  CheckEqual(Int64(50), BudgetTokensRemainingOf(B), 'tokens limit-used-reserved');
+  CheckEqual(Int64(3), BudgetToolsRemainingOf(B), 'tools limit-used-reserved');
+  CheckBudgetFit(B, 50, 3);
+  B.TokensUsed := 90;
+  CheckEqual(Int64(0), BudgetTokensRemainingOf(B), 'clamped at zero');
+  Raised := False;
+  try
+    CheckBudgetFit(B, 1, 0);
+  except
+    on Ex: EBudgetExhausted do
+    begin
+      Raised := True;
+      CheckEqual(Int64(0), Ex.RemainingTokens, 'err carries tokens');
+      CheckEqual(Int64(3), Ex.RemainingTools, 'err carries tools');
+    end;
+  end;
+  CheckTrue(Raised, 'over-clamp raises');
+end;
+
 procedure TestBudgetReserveCommitRelease;
 var
   S: TSession;
@@ -2540,6 +2577,7 @@ begin
   T.Test('FUNC fork to branch point (M12 §4.2 knife-18)', @TestForkSession);
   T.Test('INV snapshot immutable', @TestSnapshotImmutableDeep);
   T.Test('FUNC budget reserve/commit/release', @TestBudgetReserveCommitRelease);
+  T.Test('FUNC budget pure rules (B102)', @TestBudgetPureRules);
   T.Test('EDGE budget negative rejected', @TestBudgetRejectNegative);
   T.Test('FUNC bind one active', @TestBindOneActive);
   T.Test('FUNC compact meta event', @TestCompactMeta);
