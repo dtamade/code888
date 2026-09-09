@@ -176,7 +176,7 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
 - **CountEventLinesOnDisk**：磁盘非空行探针  
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
-- `ListSessions` / `ListSessionsRecent`：扫 `meta.json`，按 `updated_at` **降序**；limit 截断（对标 grok recent）  
+- `ListSessions` / `ListSessionsRecent`：扫 `meta.json`，按 `updated_at` **降序**；limit 截断（对标 grok recent）；`limit<=0` = 不限（返回全量降序，B105 落字）  
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
 - **D21**：runtime `RecordMessage` 主路径；Turn 成功 → SaveMeta；**Cancel → `session_state`（reason=user_cancel）+ SaveMeta**，**不**删目录  
 

@@ -1107,6 +1107,54 @@ begin
   end;
 end;
 
+{ ==== Recent 非正 limit 语义直测（B105）：limit<=0 = 不限，返回全量降序
+  （此前契约未写、门测未覆；调用方现行皆传正数，行为零变化）。 ==== }
+
+procedure TestListSessionsRecentNonPositiveLimit;
+var
+  Home, WKey: string;
+  S: TSession;
+  M: TSessionMeta;
+  I: Integer;
+  Top: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-lim0-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/lim0');
+  for I := 1 to 3 do
+  begin
+    S := CreatePersistedSession(Home, '/ws/lim0', 'zero-' + IntToStr(I));
+    S.Free;
+  end;
+  M.WorkspaceKey := WKey;
+  M.Root := '/ws/lim0';
+  M.Title := '';
+  M.EventCount := 0;
+  M.MessageCount := 0;
+  M.Hidden := False;
+  M.Id := 'zero-1';
+  M.UpdatedAt := '2026-01-01T00:00:01';
+  WriteFileText(PathJoin2(SessionPersistPath(Home, WKey, 'zero-1'), 'meta.json'),
+    MetaToJSON(M));
+  M.Id := 'zero-2';
+  M.UpdatedAt := '2026-01-01T00:00:02';
+  WriteFileText(PathJoin2(SessionPersistPath(Home, WKey, 'zero-2'), 'meta.json'),
+    MetaToJSON(M));
+  M.Id := 'zero-3';
+  M.UpdatedAt := '2026-01-01T00:00:03';
+  WriteFileText(PathJoin2(SessionPersistPath(Home, WKey, 'zero-3'), 'meta.json'),
+    MetaToJSON(M));
+  Top := ListSessionsRecent(Home, WKey, 0);
+  CheckEqual(Int64(3), Int64(Length(Top)), 'limit 0 returns all');
+  CheckEqual('zero-3', Top[0].Id, 'still newest first');
+  Top := ListSessionsRecent(Home, WKey, -1);
+  CheckEqual(Int64(3), Int64(Length(Top)), 'negative returns all');
+  CheckEqual('zero-3', Top[0].Id, 'negative still ordered');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 procedure TestFindRecentFlipsOnAppend;
 { 耐久 append 刷新 meta 后，FindRecent 应跟活动走（强制不等 stamps 避免同秒） }
 var
@@ -2627,6 +2675,7 @@ begin
   T.Test('FUNC budget reserve/commit/release', @TestBudgetReserveCommitRelease);
   T.Test('FUNC budget pure rules (B102)', @TestBudgetPureRules);
   T.Test('FUNC sort by updated desc (B103)', @TestSortSessionsByUpdatedDesc);
+  T.Test('FUNC recent non-positive limit (B105)', @TestListSessionsRecentNonPositiveLimit);
   T.Test('EDGE budget negative rejected', @TestBudgetRejectNegative);
   T.Test('FUNC bind one active', @TestBindOneActive);
   T.Test('FUNC compact meta event', @TestCompactMeta);
