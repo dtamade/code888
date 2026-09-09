@@ -1384,6 +1384,28 @@ begin
   CheckEqual('', Feedback, 'deny feedback empty');
 end;
 
+procedure TestTruncateInjectText;
+var
+  S, R: string;
+  I: Integer;
+begin
+  { B92：注入单文件截断——cap 内直通 + 超限留头部 + 省略字节标记 }
+  CheckEqual('hello', TruncateInjectText('hello'), 'short passthrough');
+  CheckEqual('', TruncateInjectText(''), 'empty passthrough');
+  S := '';
+  for I := 1 to MAX_INJECT_BYTES_PER_FILE do
+    S := S + 'x';
+  CheckEqual(S, TruncateInjectText(S), 'exact cap passthrough');
+  S := S + 'y';
+  R := TruncateInjectText(S);
+  CheckEqual(MAX_INJECT_BYTES_PER_FILE + Length('...[truncated: 1 more bytes]'),
+    Length(R), 'cap+1 total length');
+  CheckTrue(Copy(R, 1, MAX_INJECT_BYTES_PER_FILE) =
+    Copy(S, 1, MAX_INJECT_BYTES_PER_FILE), 'cap+1 keeps head');
+  CheckEqual('...[truncated: 1 more bytes]',
+    Copy(R, MAX_INJECT_BYTES_PER_FILE + 1, Length(R)), 'cap+1 marker');
+end;
+
 procedure TestEventFilteringWhiteList;
 var
   LocalServer: TAgentServer;
@@ -2205,6 +2227,7 @@ begin
   T.Test('auth happy path', @TestAuthHappyPath);
   T.Test('constant-time token compare (M12 auth)', @TestConstantTimeStrEq);
   T.Test('default server confirm policy (M12 S5)', @TestDefaultServerConfirm);
+  T.Test('inject truncation cap+marker (M12 S10)', @TestTruncateInjectText);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);
   T.Test('initialize subscribes events', @TestInitializeSubscribesEvents);
   T.Test('control ping/status/shutdown', @TestControlPingStatusShutdown);
