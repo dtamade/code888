@@ -2214,6 +2214,226 @@ begin
   end;
 end;
 
+{ B85: 子代理拒因探针（主 run_agent 批准、子内 plan 附理由拒绝；
+  子重问时录下 tool_result 错误文面） }
+type
+  TB85SubDenyProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+    FRanAgent: Boolean;
+  public
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+var
+  B85ConfirmN: Integer;
+  B85DeniedErr: string;
+
+procedure TB85SubDenyProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TB85SubDenyProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TB85SubDenyProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TB85SubDenyProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TB85SubDenyProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TB85SubDenyProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+function TB85SubDenyProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  MI, PI: Integer;
+  LHasResult: Boolean;
+begin
+  Inc(FCallCount);
+  if Pos(TOOL_RUN_AGENT, ToolNamesJoined(Tools)) > 0 then
+  begin
+    { 主 turn：首轮 run_agent tool_use，其后收尾文本 }
+    if not FRanAgent then
+    begin
+      FRanAgent := True;
+      SetLength(D, 3);
+      D[0] := EmptyStreamDelta;
+      D[0].Kind := sdkToolUseStart;
+      D[0].ToolId := 'call_b85sub';
+      D[0].ToolName := TOOL_RUN_AGENT;
+      D[0].ToolIndex := 0;
+      D[1] := EmptyStreamDelta;
+      D[1].Kind := sdkToolUseEnd;
+      D[1].ToolId := 'call_b85sub';
+      D[1].ToolInput := TOwnedJson('{"prompt":"sub task"}');
+      D[2] := EmptyStreamDelta;
+      D[2].Kind := sdkMessageEnd;
+      D[2].FinishReason := frToolCalls;
+      D[2].Done := True;
+    end
+    else
+    begin
+      SetLength(D, 2);
+      D[0] := EmptyStreamDelta;
+      D[0].Kind := sdkTextDelta;
+      D[0].Text := 'main final';
+      D[1] := EmptyStreamDelta;
+      D[1].Kind := sdkMessageEnd;
+      D[1].FinishReason := frStop;
+      D[1].Done := True;
+    end;
+  end
+  else
+  begin
+    { 子代理：已有 tool_result → 录错收尾；否则 plan tool_use 待拒 }
+    LHasResult := False;
+    for MI := 0 to High(Messages) do
+      for PI := 0 to High(Messages[MI].Parts) do
+        if Messages[MI].Parts[PI].Kind = pkToolResult then
+        begin
+          LHasResult := True;
+          if B85DeniedErr = '' then
+            B85DeniedErr := Messages[MI].Parts[PI].ToolResult.Error;
+        end;
+    if LHasResult then
+    begin
+      SetLength(D, 2);
+      D[0] := EmptyStreamDelta;
+      D[0].Kind := sdkTextDelta;
+      D[0].Text := 'sub done';
+      D[1] := EmptyStreamDelta;
+      D[1].Kind := sdkMessageEnd;
+      D[1].FinishReason := frStop;
+      D[1].Done := True;
+    end
+    else
+    begin
+      SetLength(D, 3);
+      D[0] := EmptyStreamDelta;
+      D[0].Kind := sdkToolUseStart;
+      D[0].ToolId := 'call_b85plan';
+      D[0].ToolName := TOOL_PLAN;
+      D[0].ToolIndex := 0;
+      D[1] := EmptyStreamDelta;
+      D[1].Kind := sdkToolUseEnd;
+      D[1].ToolId := 'call_b85plan';
+      D[1].ToolInput := TOwnedJson('{"content":"step one"}');
+      D[2] := EmptyStreamDelta;
+      D[2].Kind := sdkMessageEnd;
+      D[2].FinishReason := frToolCalls;
+      D[2].Done := True;
+    end;
+  end;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+function B85ConfirmHandler(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
+begin
+  Inc(B85ConfirmN);
+  if AToolName = TOOL_RUN_AGENT then
+  begin
+    AApproved := True;
+    AFeedback := '';
+  end
+  else
+  begin
+    AApproved := False;
+    AFeedback := 'too vague';
+  end;
+  Result := True;
+end;
+
+{ B85: 子代理内工具拒绝附理由直达子模型（runtime.subagent 第二消费点，
+  此前零集成覆盖：主 turn 拒因由 B69 钉，子路径无人走） }
+procedure TestRuntimeSubagentDenyFeedback;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TB85SubDenyProvider;
+  MI, PI: Integer;
+  LFinal: string;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-b85-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-b85-home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/b85');
+  Sess := TSession.Create('b85-sess', '/ws/b85');
+  Rt := TRuntime.Create;
+  try
+    Prov := TB85SubDenyProvider.Create;
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    B85ConfirmN := 0;
+    B85DeniedErr := '';
+    Rt.SetApprovalStore(EmptyApprovalStore);
+    Rt.SetConfirmCallback(@B85ConfirmHandler);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('analyze repo');
+
+    { 子内 plan 被拒，拒因原文进子模型视野（阶段前缀见 MakeToolResultError） }
+    CheckEqual('[Authorizing] user denied: plan (feedback: too vague)',
+      B85DeniedErr, 'sub deny carries feedback');
+    { run_agent 批准 + plan 拒绝各问一次 }
+    CheckEqual(2, B85ConfirmN, 'run_agent approved, plan denied');
+    { 子拒绝未卡死主流程：收尾文本落盘 }
+    LFinal := '';
+    for MI := 0 to Sess.MessageCount - 1 do
+      for PI := 0 to High(Sess.GetMessage(MI).Parts) do
+        if Sess.GetMessage(MI).Parts[PI].Kind = pkText then
+          LFinal := LFinal + Sess.GetMessage(MI).Parts[PI].Text;
+    CheckTrue(Pos('main final', LFinal) > 0, 'main turn completes');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
 procedure TestRuntimeToolPermissionDenied;
 var
   Home, WKey, TmpDir: string;
@@ -8342,6 +8562,7 @@ begin
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
   T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
+  T.Test('runtime subagent deny feedback (B85)', @TestRuntimeSubagentDenyFeedback);
   T.Test('runtime subagent cancel mid drain (B62)', @TestRuntimeSubagentCancelMidDrain);
   T.Test('runtime plan confirm (B3b)', @TestRuntimePlanConfirm);
   T.Test('K73 drain measures multi think windows', @TestK73DrainMultiThinkWindows);
