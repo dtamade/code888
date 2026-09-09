@@ -10,26 +10,11 @@ uses
   nextpas.core.checksum.crc32,
   nextpas.core.checksum.fnv64,
   nextpas.core.image.png,
-  code888.tui.img;
+  code888.tui.img,
+  tuitest.pngheader;
 
 var
   T: TTestSuite;
-
-{ 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
-function PngHeader(AWidth, AHeight: Integer): TBytes;
-begin
-  Result := nil;
-  SetLength(Result, 24);
-  Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
-  Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
-  Result[8] := 0; Result[9] := 0; Result[10] := 0; Result[11] := 13;
-  Result[12] := Ord('I'); Result[13] := Ord('H'); Result[14] := Ord('D');
-  Result[15] := Ord('R');
-  Result[16] := (AWidth shr 24) and $FF; Result[17] := (AWidth shr 16) and $FF;
-  Result[18] := (AWidth shr 8) and $FF; Result[19] := AWidth and $FF;
-  Result[20] := (AHeight shr 24) and $FF; Result[21] := (AHeight shr 16) and $FF;
-  Result[22] := (AHeight shr 8) and $FF; Result[23] := AHeight and $FF;
-end;
 
 function DataUri(const ABytes: TBytes): string;
 begin
@@ -43,7 +28,7 @@ var
   LMeta: TTuiImageMeta;
   LURI: string;
 begin
-  LB := PngHeader(20, 10);
+  LB := TestPngHeader(20, 10);
   { 先存拼串再传：避免「表达式实参 + out 同源变量」触发 FPC 求值顺序
     陷阱（out 清零先于表达式求值 → base64 读到空数据） }
   LURI := DataUri(LB);
@@ -95,7 +80,7 @@ var
   LB: TBytes;
   LW, LH: Integer;
 begin
-  LB := PngHeader(640, 480);
+  LB := TestPngHeader(640, 480);
   CheckTrue(TuiPngSize(LB, LW, LH), 'PNG 头尺寸解析成功');
   CheckEqual(640, LW, '宽 640');
   CheckEqual(480, LH, '高 480');
@@ -104,7 +89,7 @@ begin
   CheckFalse(TuiPngSize(LB, LW, LH), '非 PNG 签名应拒绝');
   SetLength(LB, 10);
   CheckFalse(TuiPngSize(LB, LW, LH), '不足长度应拒绝');
-  LB := PngHeader(0, 10);
+  LB := TestPngHeader(0, 10);
   CheckFalse(TuiPngSize(LB, LW, LH), '零宽应拒绝');
 end;
 
@@ -381,7 +366,7 @@ begin
     chunk，否则 walk 在首 chunk 即因长度不足退出，够不着伪造块 }
   Tail := TBytes.Create(Byte(8), Byte(6), Byte(0), Byte(0), Byte(0),
     Byte(0), Byte(0), Byte(0), Byte(0));
-  LB := PngHeader(8, 8);
+  LB := TestPngHeader(8, 8);
   AppendChunkRaw(LB, Tail);
   AppendChunk(LB, LongWord($FFFFFFF4), 'XXXX', nil);
   AppendChunk(LB, 0, 'IEND', nil);
@@ -389,7 +374,7 @@ begin
     'hang-step len rejected fast');
   CheckEqual(0, LC, 'dims cleared on reject');
 
-  LB := PngHeader(8, 8);
+  LB := TestPngHeader(8, 8);
   AppendChunkRaw(LB, Tail);
   AppendChunk(LB, LongWord($FFFFFFFF), 'XXXX', nil);
   AppendChunk(LB, 0, 'IEND', nil);

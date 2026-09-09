@@ -23,7 +23,8 @@ uses
   code888.tui.render,
   code888.tui.img,
   code888.tui.selection,
-  code888.tui.syntax;
+  code888.tui.syntax,
+  tuitest.pngheader;
 
 var
   T: TTestSuite;
@@ -47,22 +48,6 @@ begin
   M := TScrollbackModel.Create(Snap);
   M.SetWrapWidth(BW);
   Result := M;
-end;
-
-{ 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
-function PngHeader(AWidth, AHeight: Integer): TBytes;
-begin
-  Result := nil;
-  SetLength(Result, 24);
-  Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
-  Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
-  Result[8] := 0; Result[9] := 0; Result[10] := 0; Result[11] := 13;
-  Result[12] := Ord('I'); Result[13] := Ord('H'); Result[14] := Ord('D');
-  Result[15] := Ord('R');
-  Result[16] := (AWidth shr 24) and $FF; Result[17] := (AWidth shr 16) and $FF;
-  Result[18] := (AWidth shr 8) and $FF; Result[19] := AWidth and $FF;
-  Result[20] := (AHeight shr 24) and $FF; Result[21] := (AHeight shr 16) and $FF;
-  Result[22] := (AHeight shr 8) and $FF; Result[23] := AHeight and $FF;
 end;
 
 { 刀 23：图片消息 → 模型（mrUser + pkImage 单 part） }
@@ -341,7 +326,7 @@ var
   LRow: string;
   I: Integer;
 begin
-  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(1, 1));
   M := MakeImageModel(LURI);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
@@ -375,7 +360,7 @@ var
   P: TImagePlacement;
   I: Integer;
 begin
-  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(1, 1));
   M := MakeImageModel(LURI);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
@@ -413,7 +398,7 @@ var
   P: TImagePlacement;
   LFitRows, LExpH: Integer;
 begin
-  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(8, 400));
+  LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(8, 400));
   M := MakeImageModel(LURI);
   LFitRows := M.BlockAt(0).Image.FitRows;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
@@ -447,7 +432,7 @@ var
   P: TImagePlacement;
   LFitRows: Integer;
 begin
-  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(8, 400));
+  LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(8, 400));
   M := MakeImageModel(LURI);
   LFitRows := M.BlockAt(0).Image.FitRows;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);

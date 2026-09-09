@@ -12,7 +12,8 @@ uses
   code888.session,
   code888.tui.scrollback,
   code888.tui.scrollback.types,
-  code888.tui.selection;
+  code888.tui.selection,
+  tuitest.pngheader;
 
 var
   T: TTestSuite;
@@ -90,22 +91,6 @@ begin
   ASnap.Messages[High(ASnap.Messages)] := LMsg;
 end;
 
-{ 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
-function PngHeader(AWidth, AHeight: Integer): TBytes;
-begin
-  Result := nil;
-  SetLength(Result, 24);
-  Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
-  Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
-  Result[8] := 0; Result[9] := 0; Result[10] := 0; Result[11] := 13;
-  Result[12] := Ord('I'); Result[13] := Ord('H'); Result[14] := Ord('D');
-  Result[15] := Ord('R');
-  Result[16] := (AWidth shr 24) and $FF; Result[17] := (AWidth shr 16) and $FF;
-  Result[18] := (AWidth shr 8) and $FF; Result[19] := AWidth and $FF;
-  Result[20] := (AHeight shr 24) and $FF; Result[21] := (AHeight shr 16) and $FF;
-  Result[22] := (AHeight shr 8) and $FF; Result[23] := AHeight and $FF;
-end;
-
 procedure AddImageMsg(var ASnap: TSessionSnapshot; AId: string;
   ARole: TMessageRole; const ARef: string);
 var
@@ -130,7 +115,7 @@ var
   LURI: string;
 begin
   { 1×1 PNG → fit(40, 20)：cell 宽高比 0.5，宽 1 高 1 时列宽比 2 }
-  LURI := 'data:image/png;base64,' + Base64Encode(PngHeader(1, 1));
+  LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(1, 1));
   AddImageMsg(Snap, 'i1', mrUser, LURI);
   M := TScrollbackModel.Create(Snap);
   CheckEqual(1, M.BlockCount, '1 block');
