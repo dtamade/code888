@@ -18,6 +18,7 @@ var
 { 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
 function PngHeader(AWidth, AHeight: Integer): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 24);
   Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
   Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
@@ -133,6 +134,7 @@ procedure TestHashAndBytes;
 var
   LB: TBytes;
   LHash1, LHash2: QWord;
+  HashOf: function(const AData: TBytes): QWord;
 begin
   LB := TBytes.Create(1, 2, 3, 4, 5);
   LHash1 := TuiImageHash64(LB);
@@ -140,10 +142,11 @@ begin
   CheckTrue(LHash1 = LHash2, '同数据指纹稳定');
   CheckTrue(LHash1 <> TuiImageHash64(TBytes.Create(1, 2, 3, 4, 6)),
     '不同数据指纹不同');
-  CheckEqual(QWord(QWord($CBF29CE484222325)), QWord(TuiImageHash64(nil)),
-    '空数据指纹 = FNV offset basis');
-  { 反哺委托：与 core 直调同值（第二实现已删除的 wiring 证明） }
-  CheckTrue(TuiImageHash64(LB) = Fnv1a64OfBytes(LB), '指纹委托 core 单源');
+  { 反哺委托：与 core 直调同值（第二实现已删除的 wiring 证明）；
+    间接调用：core Fnv1a64OfBytes 为 inline，直调展开点报
+    Fnv1a64Update 未内联 note（B119 同例，语义等价） }
+  HashOf := @Fnv1a64OfBytes;
+  CheckTrue(TuiImageHash64(LB) = HashOf(LB), '指纹委托 core 单源');
   CheckTrue(TuiImageHash64(nil) = FNV1A64_OFFSET, '空指纹 = core 偏移值');
   CheckEqual('0 B', TuiFormatBytes(0), '0 B');
   CheckEqual('1023 B', TuiFormatBytes(1023), '1023 B');
