@@ -4292,6 +4292,21 @@ end;
   bar 宽 kPieBarMax 按占比四舍五入、>0 切片至少 1 格，余段 ░ 补齐等宽；
   百分比一位小数（整数十分位 tenth 拼串，不引入浮点格式化依赖）。
   任一行超 kMermaidMaxWidth → False（调用方 TooWide 落源）。 }
+{ pie 单行组装。 }
+function FormatPieRow(const ACap: string; AWidth: Integer; const ABar, APct: string;
+  AShowData: Boolean; AValue: Double): string;
+var
+  ToStr: function(const AValue: Double): string;
+begin
+  Result := PadRightWidth(ACap, AWidth) + '  ' + ABar + ' ' + APct;
+  if AShowData then
+  begin
+    { 间接调用：core FloatToStr 为 inline，其内嵌 BytesCopy 在直接展开点报 note }
+    ToStr := @FloatToStr;
+    Result := Result + ' (' + ToStr(AValue) + ')';
+  end;
+end;
+
 function BuildPieRows(const P: TMermaidPie; out ARows: TStringArray): Boolean;
 const
   kPieBarMax = 24;
@@ -4321,9 +4336,7 @@ begin
     LTenth := Integer(System.Round(P.Slices[I].Value / P.Total * 1000));
     LPct := IntToStr(LTenth div 10) + '.' + IntToStr(LTenth mod 10) + '%';
     LCap := TruncateToWidth(P.Slices[I].Caption, kMermaidLabelWidth);
-    LRow := PadRightWidth(LCap, LW) + '  ' + LBar + ' ' + LPct;
-    if P.ShowData then
-      LRow := LRow + ' (' + FloatToStr(P.Slices[I].Value) + ')';
+    LRow := FormatPieRow(LCap, LW, LBar, LPct, P.ShowData, P.Slices[I].Value);
     if Integer(StringDisplayWidth(LRow)) > kMermaidMaxWidth then
       Exit;
     SetLength(ARows, System.Length(ARows) + 1);
