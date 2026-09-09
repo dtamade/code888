@@ -909,6 +909,44 @@ begin
   CheckTrue(Raised, 'create rejects slash id');
 end;
 
+procedure TestRequireValidSessionId;
+var
+  Raised: Boolean;
+  Msg: string;
+begin
+  { B93：门面 Require 直契约——合法静默通过；非法抛 EInvalidArgument 且
+    文面携带调用方 ctx（LoadSession 与 Create 共用一条，丢 ctx 即失定位） }
+  Raised := False;
+  try
+    RequireValidSessionId('s-ok-1', 'ProbeCtx');
+  except
+    Raised := True;
+  end;
+  CheckTrue(not Raised, 'valid id passes silently');
+  Raised := False;
+  Msg := '';
+  try
+    RequireValidSessionId('evil/id', 'LoadSession');
+  except
+    on E: EInvalidArgument do
+    begin
+      Raised := True;
+      Msg := E.Message;
+    end;
+  end;
+  CheckTrue(Raised, 'slash id raises');
+  CheckTrue(Pos('LoadSession', Msg) > 0, 'message carries ctx');
+  CheckTrue(Pos('invalid session id', Msg) > 0, 'message names cause');
+  Raised := False;
+  try
+    RequireValidSessionId('', 'Session.Create');
+  except
+    on E: EInvalidArgument do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'empty id raises');
+end;
+
 procedure TestRecordMessageAtomic;
 var
   Home, WKey: string;
@@ -2524,6 +2562,7 @@ begin
   T.Test('D23 open or create + title seed', @TestOpenOrCreateAndTitleSeed);
   T.Test('FUNC NewSessionId shape', @TestNewSessionIdShape);
   T.Test('EDGE reject dangerous session id', @TestRejectDangerousSessionId);
+  T.Test('EDGE require valid session id raises with ctx', @TestRequireValidSessionId);
   T.Test('FUNC RecordMessage atomic', @TestRecordMessageAtomic);
   T.Test('FUNC ListSessionsRecent limit', @TestListSessionsRecentLimit);
   T.Test('FUNC FindRecent flips on append', @TestFindRecentFlipsOnAppend);
