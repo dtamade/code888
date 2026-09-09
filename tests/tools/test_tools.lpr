@@ -21,6 +21,7 @@ uses
   code888.version,
   code888.protocol,
   code888.tools,
+  code888.tools.errors,
   code888.workspace.git;
 
 var
@@ -1603,6 +1604,65 @@ begin
   CheckTrue(Pos('line 2001', R.Text) = 0, 'drops 2001st line');
 end;
 
+{ B104：错误/截断口径直测——marker 原文与 server 注入 marker 同形（分叉即
+  模型侧口径漂移）；snippet 短直通/恰帽直通/超长截断+省略号/非法空串；
+  MakeToolErr 空段省略、四段全形。 }
+
+procedure TestTruncationMarkerText;
+begin
+  CheckEqual('...[truncated: 1 more bytes]', TruncationMarker(1), 'one byte');
+  CheckEqual('...[truncated: 0 more bytes]', TruncationMarker(0), 'zero');
+  CheckEqual('...[truncated: 64 more bytes]', TruncationMarker(64), 'bytes');
+end;
+
+procedure TestToolInputSnippet;
+var
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  S: string;
+begin
+  Val := ParseInputValue('{"command":"echo hi"}', Doc);
+  S := ToolInputSnippet(Val);
+  CheckTrue((Pos('"command"', S) > 0) and (Pos('echo hi', S) > 0), 'short kept');
+  CheckTrue(Pos('…', S) = 0, 'short no ellipsis');
+  Val := ParseInputValue('{"command":"' + StringOfChar('x', 200) + '"}', Doc);
+  S := ToolInputSnippet(Val, 120);
+  CheckEqual(Int64(123), Int64(Length(S)), 'cut to cap+ellipsis');
+  CheckEqual('…', Copy(S, Length(S) - 2, 3), 'ends with ellipsis');
+  Val := ParseInputValue('{"a":"b"}', Doc);
+  S := ToolInputSnippet(Val, Length(JsonStringify(Val)));
+  CheckEqual(JsonStringify(Val), S, 'exact cap full string');
+  CheckTrue(Pos('…', S) = 0, 'exact cap no ellipsis');
+  Val := ParseInputValue('{bad json', Doc);
+  CheckEqual('', ToolInputSnippet(Val), 'invalid empty');
+end;
+
+procedure TestMakeToolErrText;
+begin
+  CheckEqual('[Exec] boom (root=/ws) input={...}',
+    MakeToolErr('Exec', '/ws', '{...}', 'boom'), 'full shape');
+  CheckEqual('boom', MakeToolErr('', '', '', 'boom'), 'bare message');
+  CheckEqual('[Exec] boom', MakeToolErr('Exec', '', '', 'boom'), 'tool only');
+  CheckEqual('boom (root=/ws)', MakeToolErr('', '/ws', '', 'boom'),
+    'root only');
+end;
+
+{ B104：非法输入进 Exec 必须落干净错误而非崩溃（守卫自身的 IsObject
+  在空 doc 上即 AV；修后经 snippet fail-closed 通道返回）。 }
+procedure TestExecInvalidInputCleanError;
+var
+  Ctx: TToolContext;
+  Val: TJsonValue;
+  R: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Val := Default(TJsonValue);
+  CheckFalse(ToolExec(Ctx, Val, R), 'invalid input fails the call');
+  CheckFalse(R.Ok, 'result not ok');
+  CheckTrue(Pos('input must be an object', R.Error) > 0, 'names the cause');
+end;
+
 procedure TestTruncateLongLines;
 var
   R: TToolResult;
@@ -2095,6 +2155,10 @@ begin
 
   { 输出截断 S4 }
   T.Test('truncate short text', @TestTruncateShortText);
+  T.Test('truncation marker text (B104)', @TestTruncationMarkerText);
+  T.Test('tool input snippet (B104)', @TestToolInputSnippet);
+  T.Test('tool error text (B104)', @TestMakeToolErrText);
+  T.Test('exec invalid input clean error (B104)', @TestExecInvalidInputCleanError);
   T.Test('truncate exact max lines (B99)', @TestTruncateExactMaxLinesUntouched);
   T.Test('truncate over max lines marker (B99)', @TestTruncateOverMaxLinesMarker);
   T.Test('truncate long lines', @TestTruncateLongLines);

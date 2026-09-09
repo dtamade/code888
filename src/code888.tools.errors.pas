@@ -25,9 +25,19 @@ function ToolInputSnippet(const AInput: TJsonValue; AMax: Integer): string;
 var
   S: string;
 begin
-  if not AInput.IsValid then Exit('');
-  { TJsonValue 是视图，ToString 仅在需要时分配；截断复用同一串 }
-  S := JsonStringify(AInput);
+  { B104：错误文面构造永不抛异常（B17 同哲学：落 tool_result，不杀 turn）。
+    Default(TJsonValue) 的 FIdx=0 而 NONE=$FFFFFFFF，IsValid 误报 True，
+    后续 JsonStringify 解空 doc 即 AV——此处收拢为 ''，不动 core。
+    注：AV 是 SysUtils 系异类异常，core 系 Exception 接不住，故 TObject
+    全接（B17 在 ToolExec 同款写法）。 }
+  try
+    if not AInput.IsValid then Exit('');
+    { TJsonValue 是视图，ToString 仅在需要时分配；截断复用同一串 }
+    S := JsonStringify(AInput);
+  except
+    on E: TObject do
+      Exit('');
+  end;
   if Length(S) > AMax then
     Result := Copy(S, 1, AMax) + '…'
   else

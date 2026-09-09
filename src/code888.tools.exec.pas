@@ -220,9 +220,19 @@ var
   LTimeoutMs: Int64;
   Out: TProcessOutput;
   Item: TToolStreamItem;
+  InputIsObj: Boolean;
 begin
   AResult := Default(TToolResult);
-  if not AInput.IsObject then
+  { B104：守卫自身 fail-closed——空 doc 上 IsObject 即 AV（Kind 直解引用），
+    此处收拢为 False，走干净 'must be an object' 错误（snippet 通道已同期
+    fail-closed），不杀 turn。 }
+  try
+    InputIsObj := AInput.IsObject;
+  except
+    on E: TObject do
+      InputIsObj := False;
+  end;
+  if not InputIsObj then
   begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'input must be an object');
     Exit(False);

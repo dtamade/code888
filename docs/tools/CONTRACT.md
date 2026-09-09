@@ -260,6 +260,7 @@ Runtime 编排（`code888.runtime`）：
 
 - `ToolResult.error` 含阶段（与 protocol 一致）
 - 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke
+- 非法输入 fail-closed（B104）：`Default(TJsonValue)` 的 `IsValid` 误报（core `NONE=$FFFFFFFF`），`IsObject`/`JsonStringify` 直解空 doc 即 AV——`ToolExec` 守卫与 `ToolInputSnippet` 以 `TObject` 收拢，落干净错误结果（`input must be an object`）而非杀 turn；core 侧根因（`Kind` 未判 NONE）未动，有 IO/解析层（turn/subagent）先行消毒故生产路径行为不变
 - Exec 非白名单：拒绝且可测
 - 输出超过 50KB / 2000 行：截断带 marker（S4）
 
