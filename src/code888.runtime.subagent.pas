@@ -116,6 +116,10 @@ type
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    { B86：计划审批审计直通（载荷与主 turn B68/B69 同形，见 PlanAuditPayload；
+      仅交互式 plan 批准/拒绝调用，存储重放不记——规则同 B68） }
+    procedure AuditPlanDecision(const ACallId, AToolName: string;
+      AApproved: Boolean; const AFeedback: string);
     { ── 预算 ── }
     function MaxToolRounds: Integer;
     { 与主 turn 一致的预算扣减（子代理消耗计入全局） }
@@ -167,10 +171,37 @@ function SubagentCompletion(const AH: ISubagentHost;
 function RunSubagentText(const AH: ISubagentHost; const AInput: string;
   out AOut: string; out AOk: Boolean): Boolean;
 
+{ B86：计划审批审计载荷单源（主 turn B68/B69 与子代理编排三消费：
+  批准 → {call_id, tool}；拒绝 → {call_id, tool, feedback}。
+  字段序与既有落盘形状逐字节一致，转调方只换构造不换文面） }
+function PlanAuditPayload(const ACallId, AToolName, AFeedback: string;
+  AApproved: Boolean): string;
+
 implementation
 
 uses
+  nextpas.core.json.builder,
   code888.hooks;
+
+function PlanAuditPayload(const ACallId, AToolName, AFeedback: string;
+  AApproved: Boolean): string;
+var
+  B: IJsonBuilder;
+begin
+  if AApproved then
+    B := JsonBuilder(64)
+  else
+    B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('call_id'); B.Str(ACallId);
+  B.Key('tool'); B.Str(AToolName);
+  if not AApproved then
+  begin
+    B.Key('feedback'); B.Str(AFeedback);
+  end;
+  B.EndObject;
+  Result := B.ToString;
+end;
 
 constructor TSubagentRegistry.Create(AIdFn: TSubagentIdFn; ANowFn: TSubagentNowFn);
 begin
@@ -535,8 +566,16 @@ begin
             SubParts[I] := MakeToolResultPart(
               MakeToolResultError(SubCalls[I].Id, esAuthorizing,
                 ConfirmDenyMessage(SubCalls[I].Name, ConfirmFeedback)));
+            { B86: 子内 plan 交互式拒绝审计（与主 turn B69 同形） }
+            if SubCalls[I].Name = TOOL_PLAN then
+              AH.AuditPlanDecision(SubCalls[I].Id, SubCalls[I].Name,
+                False, ConfirmFeedback);
             Continue;
           end;
+          { B86: 子内 plan 交互式批准审计（与主 turn B68 同形；
+            存储重放不记——规则同 B68） }
+          if SubCalls[I].Name = TOOL_PLAN then
+            AH.AuditPlanDecision(SubCalls[I].Id, SubCalls[I].Name, True, '');
         end
         else
         begin

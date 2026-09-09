@@ -133,7 +133,6 @@ var
   ApproveOk: Boolean;
   ConfirmReason: string;
   ConfirmFeedback: string;
-  EvB: IJsonBuilder;
   Ev: TEvent;
   SubIdx: Integer;
   SubOut: string;
@@ -190,32 +189,24 @@ begin
         APart := MakeToolResultPart(
           MakeToolResultError(ACall.Id, esAuthorizing,
             ConfirmDenyMessage(ACall.Name, ConfirmFeedback)));
-        { B69：plan 交互式拒绝审计（含拒因，与 B68 批准轨对称） }
+        { B69：plan 交互式拒绝审计（含拒因，与 B68 批准轨对称；
+          B86 起载荷单源 PlanAuditPayload，文面不变） }
         if ACall.Name = TOOL_PLAN then
         begin
-          EvB := JsonBuilder(128);
-          EvB.BeginObject;
-          EvB.Key('call_id'); EvB.Str(ACall.Id);
-          EvB.Key('tool'); EvB.Str(ACall.Name);
-          EvB.Key('feedback'); EvB.Str(ConfirmFeedback);
-          EvB.EndObject;
           Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
-            EK_PLAN_DENIED, EvB.ToString);
+            EK_PLAN_DENIED, PlanAuditPayload(ACall.Id, ACall.Name,
+            ConfirmFeedback, False));
           FHost.Session.AppendEvent(Ev);
         end;
         Exit(True);
       end;
       { B68：plan 交互式批准审计——用户经确认通道批准才落盘（store 重放/
-        headless 自动批准不记）；拒绝/无回调分支不记，审计恒等于人工批准轨 }
+        headless 自动批准不记）；拒绝/无回调分支不记，审计恒等于人工批准轨；
+        B86 起载荷单源 PlanAuditPayload，文面不变 }
       if ACall.Name = TOOL_PLAN then
       begin
-        EvB := JsonBuilder(64);
-        EvB.BeginObject;
-        EvB.Key('call_id'); EvB.Str(ACall.Id);
-        EvB.Key('tool'); EvB.Str(ACall.Name);
-        EvB.EndObject;
         Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
-          EK_PLAN_APPROVED, EvB.ToString);
+          EK_PLAN_APPROVED, PlanAuditPayload(ACall.Id, ACall.Name, '', True));
         FHost.Session.AppendEvent(Ev);
       end;
     end

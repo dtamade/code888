@@ -409,6 +409,8 @@ type
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    procedure AuditPlanDecision(const ACallId, AToolName: string;
+      AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
     procedure BudgetDeduct(ATokens, ATools: Int64);
   end;
@@ -532,6 +534,22 @@ end;
 procedure TRuntimeSubagentHost.ApprovePut(const AKey: string; AApproved: Boolean);
 begin
   ApprovalStorePut(FRt.FApprovalStore, AKey, AApproved);
+end;
+
+procedure TRuntimeSubagentHost.AuditPlanDecision(const ACallId, AToolName: string;
+  AApproved: Boolean; const AFeedback: string);
+var
+  LKind: string;
+begin
+  { B86: 子内 plan 审批审计直通（载荷单源 PlanAuditPayload，与主 turn
+    B68/B69 落盘形状一致；事件 Id/时钟取主会话，与主 turn 同源） }
+  if AApproved then
+    LKind := EK_PLAN_APPROVED
+  else
+    LKind := EK_PLAN_DENIED;
+  FRt.FSession.AppendEvent(MakeEvent(FRt.FSession.NextId('ev'), FRt.NowTs,
+    'runtime', LKind, PlanAuditPayload(ACallId, AToolName, AFeedback,
+    AApproved)));
 end;
 
 function TRuntimeSubagentHost.MaxToolRounds: Integer;

@@ -2235,6 +2235,7 @@ type
 var
   B85ConfirmN: Integer;
   B85DeniedErr: string;
+  B85PlanApproved: Boolean;
 
 procedure TB85SubDenyProvider.SetAPIKey(const Key: string);
 begin
@@ -2359,8 +2360,11 @@ begin
   end
   else
   begin
-    AApproved := False;
-    AFeedback := 'too vague';
+    AApproved := B85PlanApproved;
+    if B85PlanApproved then
+      AFeedback := ''
+    else
+      AFeedback := 'too vague';
   end;
   Result := True;
 end;
@@ -2378,6 +2382,7 @@ var
   Prov: TB85SubDenyProvider;
   MI, PI: Integer;
   LFinal: string;
+  EI, LApprovedN, LDeniedN: Integer;
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
@@ -2407,6 +2412,7 @@ begin
 
     B85ConfirmN := 0;
     B85DeniedErr := '';
+    B85PlanApproved := False;
     Rt.SetApprovalStore(EmptyApprovalStore);
     Rt.SetConfirmCallback(@B85ConfirmHandler);
 
@@ -2418,7 +2424,101 @@ begin
       B85DeniedErr, 'sub deny carries feedback');
     { run_agent 批准 + plan 拒绝各问一次 }
     CheckEqual(2, B85ConfirmN, 'run_agent approved, plan denied');
+    { B86: 子内 plan 拒绝落 plan_denied 审计（与主 turn B69 同形） }
+    LApprovedN := 0;
+    LDeniedN := 0;
+    for EI := 0 to Sess.EventCount - 1 do
+    begin
+      if (Sess.GetEvent(EI).Kind = EK_PLAN_APPROVED) and
+         (Pos('call_b85plan', string(Sess.GetEvent(EI).Payload)) > 0) then
+        Inc(LApprovedN);
+      if (Sess.GetEvent(EI).Kind = EK_PLAN_DENIED) and
+         (Pos('call_b85plan', string(Sess.GetEvent(EI).Payload)) > 0) then
+        Inc(LDeniedN);
+    end;
+    CheckEqual(1, LDeniedN, 'sub plan deny audited once');
+    CheckEqual(0, LApprovedN, 'deny leaves no approval audit');
     { 子拒绝未卡死主流程：收尾文本落盘 }
+    LFinal := '';
+    for MI := 0 to Sess.MessageCount - 1 do
+      for PI := 0 to High(Sess.GetMessage(MI).Parts) do
+        if Sess.GetMessage(MI).Parts[PI].Kind = pkText then
+          LFinal := LFinal + Sess.GetMessage(MI).Parts[PI].Text;
+    CheckTrue(Pos('main final', LFinal) > 0, 'main turn completes');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+{ B86: 子内 plan 批准落 plan_approved 审计（与主 turn B68 同形；
+  存储重放不记的规则同 B68，此处只走交互式回调） }
+procedure TestRuntimeSubagentPlanAudit;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TB85SubDenyProvider;
+  MI, PI, EI, LApprovedN, LDeniedN: Integer;
+  LFinal: string;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := '/tmp/code888-b86-' + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-b86-home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/b86');
+  Sess := TSession.Create('b86-sess', '/ws/b86');
+  Rt := TRuntime.Create;
+  try
+    Prov := TB85SubDenyProvider.Create;
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.SetToolContext(ToolCtx);
+
+    B85ConfirmN := 0;
+    B85DeniedErr := '';
+    B85PlanApproved := True;
+    Rt.SetApprovalStore(EmptyApprovalStore);
+    Rt.SetConfirmCallback(@B85ConfirmHandler);
+
+    Rt.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('analyze repo');
+
+    { run_agent 批准 + plan 批准各问一次 }
+    CheckEqual(2, B85ConfirmN, 'run_agent and plan asked');
+    LApprovedN := 0;
+    LDeniedN := 0;
+    for EI := 0 to Sess.EventCount - 1 do
+    begin
+      if (Sess.GetEvent(EI).Kind = EK_PLAN_APPROVED) and
+         (Pos('call_b85plan', string(Sess.GetEvent(EI).Payload)) > 0) then
+        Inc(LApprovedN);
+      if (Sess.GetEvent(EI).Kind = EK_PLAN_DENIED) and
+         (Pos('call_b85plan', string(Sess.GetEvent(EI).Payload)) > 0) then
+        Inc(LDeniedN);
+    end;
+    CheckEqual(1, LApprovedN, 'sub plan approval audited once');
+    CheckEqual(0, LDeniedN, 'approve leaves no deny audit');
+    { 子批准执行未卡死主流程：收尾文本落盘 }
     LFinal := '';
     for MI := 0 to Sess.MessageCount - 1 do
       for PI := 0 to High(Sess.GetMessage(MI).Parts) do
@@ -6994,6 +7094,8 @@ type
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    procedure AuditPlanDecision(const ACallId, AToolName: string;
+      AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
     procedure BudgetDeduct(ATokens, ATools: Int64);
   end;
@@ -7203,6 +7305,11 @@ begin
 end;
 
 procedure TK78StubHost.ApprovePut(const AKey: string; AApproved: Boolean);
+begin
+end;
+
+procedure TK78StubHost.AuditPlanDecision(const ACallId, AToolName: string;
+  AApproved: Boolean; const AFeedback: string);
 begin
 end;
 
@@ -8563,6 +8670,7 @@ begin
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
   T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
   T.Test('runtime subagent deny feedback (B85)', @TestRuntimeSubagentDenyFeedback);
+  T.Test('runtime subagent plan audit (B86)', @TestRuntimeSubagentPlanAudit);
   T.Test('runtime subagent cancel mid drain (B62)', @TestRuntimeSubagentCancelMidDrain);
   T.Test('runtime plan confirm (B3b)', @TestRuntimePlanConfirm);
   T.Test('K73 drain measures multi think windows', @TestK73DrainMultiThinkWindows);
