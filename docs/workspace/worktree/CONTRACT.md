@@ -239,9 +239,12 @@ end;
 - 改前读本 CONTRACT
 - 补丁只在现有模块里加字段/方法，绝不跨模块塞逻辑
 - 核心能力若在 nextpas.core 更合适，必须反哺
-- 反哺候选（B159 登记）：core libgit2 `AddWorktree` 忽略 `ARef`（nil opts；
-  native 后端校验）——待 core worktree 流程补齐分支创建语义；当前产品边界
-  `MaterializeLinked` ref 预校验兜底，后端对齐后可退役该预校验
+- 反哺候选（B159 登记，B160 落地分支待合）：core libgit2 `AddWorktree` 忽略 `ARef`
+  （nil opts；native 后端校验）——分支 `backfeed/libgit2-addworktree-ref`
+ （`3f2b7744c`：revparse+peel 定 commit、缺失建分支、经 `git_worktree_add_options`
+  传入；core 门测 `test_git` 21/0 + `test_git_pure_manager` 18/0）；
+  core main 工作树有 sevenz 未提交改动，按规不合，待确认后合入；
+  当前产品边界 `MaterializeLinked` ref 预校验兜底保持，后端对齐合入后可退役
 
 ---
 
