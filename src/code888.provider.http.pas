@@ -83,11 +83,20 @@ const
   锚三家：codex / grok-build eventsource_stream 字节增量、opencode chunk
   消费；差异=进程内管道适配 core 推模型，H1 客户端 pull 化列 core 反哺候选 }
 type
+  { SSE 桥持有接口：OpenSSE 经此持有桥引用（方法调用即 use，
+    引用计数保活跨线程交接与提前退出，无需额外持有变量） }
+  ISSEBridge = interface
+    ['{E7B21C40-9D3F-4A6B-8C1D-5F0A9B2C4D6E}']
+    procedure Finish(const AErrMsg: string);
+    function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
+    function WaitSettled(ATimeoutMs: Integer): Boolean;
+  end;
+
   { SSE 桥：feeder 线程与读侧的握手点 + 块 sink。
     所有回调都在 feeder 线程（RoundTrip 同步派发）→ 状态字段单写者；
     读侧仅经 WaitForHeaders 握手后读取。ChunkSink 跨 llhttp cdecl 边界，
     绝不抛出 }
-  TSSEBridge = class(TInterfacedObject)
+  TSSEBridge = class(TInterfacedObject, ISSEBridge)
   private
     FWriter: IPipeWriter;
     FMu: INativeMutex;
@@ -568,9 +577,7 @@ end;
 function THttpLLMTransport.OpenSSE(const Req: TLLMHttpRequest; out AStatus: Integer;
   out ABody: IReader; out AErr: string): Boolean;
 var
-  Bridge: TSSEBridge;
-  HoldRef: IInterface;   { 主线程持引用计数至本函数退出——防 feeder 先行
-                          Dispose(Args) 把桥析构掉（类指针不计数） }
+  Bridge: ISSEBridge;
   Rd: IPipeReader;
   Wr: IPipeWriter;
   Th: TPlatformThreadHandle;
@@ -596,14 +603,13 @@ begin
 
   CreatePipe(Rd, Wr);
   Bridge := TSSEBridge.Create(Wr);
-  HoldRef := Bridge;
   Wr := nil;   { 写端所有权移交桥（Finish/析构封口） }
 
   New(Args);
   Args^.BridgeRef := Bridge;
   Args^.Core := FCore;
-  Args^.HttpReq := BuildHttpRequest(Req, Bridge);
-  Args^.Bridge := Bridge;
+  Args^.HttpReq := BuildHttpRequest(Req, Bridge as TSSEBridge);
+  Args^.Bridge := Bridge as TSSEBridge;
   if platform_thread_create(Th, @SSEFeederProc, Args) <> 0 then
   begin
     Dispose(Args);
@@ -647,12 +653,12 @@ begin
     { K74：缓冲 reader 也走装饰器——ISSERetryHint/ISSEErrorAware 探测面
       在非 200 收敛路径同样可用（QI 单一出口） }
     ABody := TSSEErrorReader.Create(
-      TStringLLMReader.Create(LBld.ToString), Bridge, Bridge);
+      TStringLLMReader.Create(LBld.ToString), Bridge, Bridge as TSSEBridge);
     Result := True;
     Exit;
   end;
   { K69：装饰读侧——EOF 时可探测头后传输中断（桥引用随 reader 保活） }
-  ABody := TSSEErrorReader.Create(Rd, Bridge, Bridge);
+  ABody := TSSEErrorReader.Create(Rd, Bridge, Bridge as TSSEBridge);
   Result := True;
 end;
 

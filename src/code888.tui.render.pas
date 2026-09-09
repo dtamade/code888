@@ -165,7 +165,8 @@ end;
   kitty=PlaceImageEncoded 源带裁剪、ipHalfBlock=直写可见带 ▀ 色块 cell） }
 const
   { ▀ U+2580 UPPER HALF BLOCK（UTF-8 三字节）；fg=上像素 bg=下像素。
-    须保持 Byte 数组类型布局（untyped 形参按字节读）。 }
+    须保持 Byte 数组类型布局（untyped 形参按字节读）。
+    布局断言见半块放置点（元素类型/数量一变即错位）。 }
   HalfBlockGlyph: array[0..2] of Byte = ($E2, $96, $80);
 
 type
@@ -690,6 +691,7 @@ begin
           if LCellPtr = nil then
             Continue;
           { ▀ U+2580（UTF-8 三字节）；fg=上像素 bg=下像素 }
+          Assert(System.Length(HalfBlockGlyph) = 3);
           CellSetSymbolBytes(LCellPtr^, HalfBlockGlyph, 3, 1);
           with LImgPlaces[I].Cells[((LImgPlaces[I].Band0 + LR) *
             LImgPlaces[I].Cols) + LC] do

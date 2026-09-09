@@ -18,6 +18,7 @@ unit code888.runtime.subagent;
 interface
 
 uses
+  nextpas.core.async.cancellation,
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.json,
@@ -30,6 +31,30 @@ uses
   code888.provider,
   code888.tools,
   code888.workspace.permission;
+
+type
+  { turn 旧取消源 → 异步令牌视图（C10 重载迁移桥；tools.exec 同款反向镜像，
+    归 runtime 侧以避 tools 依赖倒置）。Cancel 置本地位（源不可反向取消）；
+    源侧切换只经轮询可见（WaitCancelMs 分片语义不变）。 }
+  TTurnCancelAsyncView = class(TInterfacedObject, IAsyncCancellationToken)
+  private
+    FSrc: ICancellationToken;
+    FLocal: Boolean;
+    FCbs: array of TCancelCallback;
+    FCtxs: array of Pointer;
+  public
+    constructor Create(const ASrc: ICancellationToken);
+    procedure Cancel;
+    function IsCancelled: Boolean;
+    procedure OnCancel(ACallback: TCancelCallback; AContext: Pointer = nil);
+    procedure RemoveOnCancel(ACallback: TCancelCallback; AContext: Pointer = nil);
+    function CreateChildToken: IAsyncCancellationToken;
+    procedure DetachFromParent;
+    function WaitForCancel(ATimeoutMs: UInt32 = 0): Boolean;
+  end;
+
+{ 旧源转异步视图（nil 源/token → nil 令牌；WaitCancelMs 空等价 False 不变） }
+function AsyncTurnCancel(const ASource: ICancellationSource): IAsyncCancellationToken;
 
 type
   TSubagentState = (ssRunning, ssDone, ssFailed, ssCancelled);
@@ -183,6 +208,92 @@ uses
   nextpas.core.json.builder,
   code888.hooks;
 
+constructor TTurnCancelAsyncView.Create(const ASrc: ICancellationToken);
+begin
+  inherited Create;
+  FSrc := ASrc;
+end;
+
+procedure TTurnCancelAsyncView.Cancel;
+var
+  I: Integer;
+begin
+  FLocal := True;
+  for I := 0 to High(FCbs) do
+    FCbs[I](FCtxs[I]);
+  SetLength(FCbs, 0);
+  SetLength(FCtxs, 0);
+end;
+
+function TTurnCancelAsyncView.IsCancelled: Boolean;
+begin
+  Result := FLocal or ((FSrc <> nil) and FSrc.IsCancelled);
+end;
+
+procedure TTurnCancelAsyncView.OnCancel(ACallback: TCancelCallback; AContext: Pointer);
+begin
+  if IsCancelled then
+  begin
+    ACallback(AContext);
+    Exit;
+  end;
+  SetLength(FCbs, Length(FCbs) + 1);
+  SetLength(FCtxs, Length(FCtxs) + 1);
+  FCbs[High(FCbs)] := ACallback;
+  FCtxs[High(FCtxs)] := AContext;
+end;
+
+procedure TTurnCancelAsyncView.RemoveOnCancel(ACallback: TCancelCallback; AContext: Pointer);
+var
+  I, J: Integer;
+begin
+  for I := High(FCbs) downto 0 do
+    if (FCbs[I] = ACallback) and (FCtxs[I] = AContext) then
+    begin
+      for J := I to High(FCbs) - 1 do
+      begin
+        FCbs[J] := FCbs[J + 1];
+        FCtxs[J] := FCtxs[J + 1];
+      end;
+      SetLength(FCbs, Length(FCbs) - 1);
+      SetLength(FCtxs, Length(FCtxs) - 1);
+    end;
+end;
+
+function TTurnCancelAsyncView.CreateChildToken: IAsyncCancellationToken;
+begin
+  Result := TTurnCancelAsyncView.Create(FSrc);
+end;
+
+procedure TTurnCancelAsyncView.DetachFromParent;
+begin
+  { 无父侧注册表（子只共享源引用），摘链 no-op（幂等安全） }
+end;
+
+function TTurnCancelAsyncView.WaitForCancel(ATimeoutMs: UInt32): Boolean;
+begin
+  if FLocal then
+    Exit(True);
+  if FSrc = nil then
+    Exit(False);
+  if ATimeoutMs = 0 then
+  begin
+    while not IsCancelled do
+      FSrc.WaitCancellation(100000000);
+    Result := True;
+  end
+  else
+    Result := IsCancelled or FSrc.WaitCancellation(Int64(ATimeoutMs) * 1000000);
+end;
+
+function AsyncTurnCancel(const ASource: ICancellationSource): IAsyncCancellationToken;
+begin
+  Result := nil;
+  if (ASource = nil) or (ASource.Token = nil) then
+    Exit;
+  Result := TTurnCancelAsyncView.Create(ASource.Token);
+end;
+
 function PlanAuditPayload(const ACallId, AToolName, AFeedback: string;
   AApproved: Boolean): string;
 var
@@ -306,8 +417,8 @@ begin
     RCb := AH.RestartCallback;
     if Assigned(RCb) then
       RCb();
-    { core WaitCancelMs 单点（取消优先 + 溢出守卫内建） }
-    if WaitCancelMs(AH.TurnCancel, DelayMs) then
+    { core WaitCancelMs 单点（取消优先 + 溢出守卫内建；C10 异步重载） }
+    if WaitCancelMs(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
       Exit(soAbort);
   end;
 end;
@@ -389,9 +500,9 @@ begin
       end;
     end;
     Inc(Attempt);
-    { 与主循环一致的退避重试（共享取消源；core WaitCancelMs 单点） }
+    { 与主循环一致的退避重试（共享取消源；C10 异步重载） }
     DelayMs := AH.RetryDelayMs(E2, Attempt);
-    if WaitCancelMs(AH.TurnCancel, DelayMs) then
+    if WaitCancelMs(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
       Exit(False);
   end;
 end;

@@ -1676,8 +1676,8 @@ begin
     FRetryMgr.AppendStreamRetryEvent(Err, Attempt, FRetryMgr.MaxRetries, DelayMs);
     if Assigned(FTurnRestartCallback) then
       FTurnRestartCallback();
-    { M8 S14 同款：取消优先 + 取消感知退避等待（core WaitCancelMs 单点） }
-    if WaitCancelMs(FStateMgr.TurnCancel, DelayMs) then
+    { M8 S14 同款：取消优先 + 取消感知退避等待（C10 异步重载） }
+    if WaitCancelMs(AsyncTurnCancel(FStateMgr.TurnCancel), DelayMs) then
       Exit;
   end;
 end;
@@ -1763,9 +1763,9 @@ begin
     { M8 S14: 取消优先——已取消则不再调用 provider (C1: ICancellationSource 锚 Token.IsCancelled) }
     if (FStateMgr.TurnCancel <> nil) and (FStateMgr.TurnCancel.Token <> nil) and FStateMgr.TurnCancel.Token.IsCancelled then
       Exit(False);
-    { 等待退避；等待中被取消 → 返回 False 停止（core WaitCancelMs 单点） }
+    { 等待退避；等待中被取消 → 返回 False 停止（C10 异步重载） }
     DelayMs := FRetryMgr.RetryDelayMs(E2, Attempt);
-    if WaitCancelMs(FStateMgr.TurnCancel, DelayMs) then
+    if WaitCancelMs(AsyncTurnCancel(FStateMgr.TurnCancel), DelayMs) then
       Exit(False);
   end;
 end;
