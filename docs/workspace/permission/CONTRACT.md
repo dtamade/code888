@@ -69,7 +69,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 
 | class | 白名单 / 路径键 | 来源 | 规则 |
 |-------|-----------------|------|------|
-| **Exec** | 命令**主名** | `Spec.Input` 优先，空则 `call_input`；支持 JSON `command`/`cmd` | 首 token；含路径取 base（`/usr/bin/git` → `git`）。**禁止**用 `Spec.Name` 作白名单键（D25 工具名恒为 `Exec`）。**命令链 fail-closed**：含 `&&`/`\|\|`/`;`/`\|`/`$()`/反引号/`>` → deny（不拆解每段） |
+| **Exec** | 命令**主名** | `Spec.Input` 优先，空则 `call_input`；支持 JSON `command`/`cmd` | 首 token；含路径取 base（`/usr/bin/git` → `git`）。**禁止**用 `Spec.Name` 作白名单键（D25 工具名恒为 `Exec`）。**命令链 fail-closed**：含 `&`/`;`/`|`/`$()`/反引号/`>` → deny（不拆解每段；`&` 蕴含 `&&`、`|` 蕴含 `||`，后台执行 `A & B` 亦链式） |
 | **Net** | **endpoint** | `call_input` 优先，空则 `Spec.Input`；支持 JSON `url` | 解析 scheme/host/port（非查询串子串）；allow 条目 host 精确或子域后缀（宽松）；deny 条目支持 `host`/`host:port`/`scheme://host[:port]` 精确匹配（对照 grok allow/deny 异构匹配） |
 | **Read/Write** | path | `call_input.path` 优先，否则非空 `Spec.Input` | 空 path / 空 schema → **deny**；根内检查防前缀攻击（`/work/proj-evil` ⊈ `/work/proj`） |
 | **Write** | — | — | 另需 `trusted=true`（严于 Read） |

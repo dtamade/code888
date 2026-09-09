@@ -419,12 +419,13 @@ end;
 { ---- Exec ---- }
 
 { 检测 shell 元字符链；fail-closed：有链即 deny（不拆解每段）。
-  覆盖 &&、||、;、|、$()、反引号、重定向 > ——
+  覆盖 &（后台执行 A & B 亦链式）、;、|、$()、反引号、重定向 > ——
+  单字符腿蕴含 && 与 ||（含 && 必含 &，含 || 必含 |），不再单列双字符腿。
   复杂命令统一拒，用户需拆成多次调用或显式批准。 }
 function HasCommandChain(const Input: string): Boolean;
 begin
-  Result := (Pos('&&', Input) > 0) or (Pos('||', Input) > 0) or
-    (Pos(';', Input) > 0) or (Pos('|', Input) > 0) or
+  Result := (Pos('&', Input) > 0) or (Pos('|', Input) > 0) or
+    (Pos(';', Input) > 0) or
     (Pos('$(', Input) > 0) or (Pos('`', Input) > 0) or
     (Pos('>', Input) > 0);
 end;
@@ -993,7 +994,7 @@ begin
   { 命令主名来自 Input/CallInput（D25 工具名恒为 Exec）。
     绝不把 Spec.Name 当白名单键——裁决不看工具名。 }
   Source := ExecInputCandidate(Spec, Ctx);
-  { 命令链 fail-closed：含 &&/||/;/|/$()/`/ > → 拒（不拆解每段） }
+  { 命令链 fail-closed：含 &/;/|/$()/`/ > → 拒（不拆解每段；& 蕴含 &&） }
   if HasCommandChain(Source) then
     Result := Denied(Spec, 'Exec', 'command chain not allowed: ' + Source)
   else

@@ -820,9 +820,9 @@ begin
     TStringArray.Create('.git')), 'empty miss');
 end;
 
-{ ==== Exec 命令链七操作符直测（B96）：e2e 只覆 &&/|/;/>, ||/$()/反引号
-  三腿零覆盖——删其一全仓仍绿，属 fail-closed 实蚀风险。门有两处生产调用
-  （Decide + ToolExec 纵深），直钉字面行为。 ==== }
+{ ==== Exec 命令链直测（B96/B97）：门拒含 &/;/|/$()/反引号/> 的输入
+  （& 蕴含 &&、| 蕴含 ||，双字符经单字符腿拒绝）；B97 前单 & 后台链
+  （A & B）漏过为 fail-open 真缺口，现与余下腿同钉。 ==== }
 
 procedure TestHasCommandChainOperators;
 begin
@@ -833,6 +833,8 @@ begin
   CheckTrue(HasCommandChain('echo $(whoami)'), '$() is chain');
   CheckTrue(HasCommandChain('echo `whoami`'), 'backtick is chain');
   CheckTrue(HasCommandChain('echo x > /tmp/f'), '> is chain');
+  CheckTrue(HasCommandChain('ls & rm'), '& background is chain');
+  CheckTrue(HasCommandChain('sleep 5 & echo done'), '& trailing is chain');
   CheckTrue(not HasCommandChain('ls -la /tmp'), 'plain passes');
   CheckTrue(not HasCommandChain('git status'), 'git plain passes');
   CheckTrue(not HasCommandChain(''), 'empty passes');

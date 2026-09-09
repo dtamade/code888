@@ -280,7 +280,7 @@
 
 | 主题 | 门测要点 |
 |------|----------|
-| 命令链 fail-closed（D-Deep1） | `&&`/`\|\|`/`;`/`\|`/`>`/`$()`/反引号 → deny，即使首段在 allowlist |
+| 命令链 fail-closed（D-Deep1） | `&`/`;`/`\|`/`>`/`$()`/反引号 → deny，即使首段在 allowlist（`&` 蕴含 `&&`） |
 | deny 优先于 allow（D-Deep2） | `exec_denylist`/`net_denylist` 命中即拒，与 allowlist 无关 |
 | JSON 经 core.json（D-Deep3） | 转义引号正确提取；非字符串 path → deny；`call_input` 优先于 `Spec.Input` |
 
