@@ -56,6 +56,7 @@ end;
 { 注册表分发：未命中 → 默认；注册后命中；(Kind,'') 通配 }
 function CustomRender(const AB: TScrollbackBlock): TBlockRenderLineArray;
 begin
+  Result := nil;
   SetLength(Result, 1);
   Result[0].Text := 'custom:' + AB.Title;
   Result[0].Hint := blhHeader;
@@ -167,7 +168,6 @@ end;
 { 刀 24 mermaid：围栏 → subkind；渲染器透传模型行 + 保留 blhNoWrap hint }
 procedure TestMermaid;
 var
-  F: TBlockRenderLineArray;
   B: TScrollbackBlock;
 begin
   B := MakeBlock(sbAgent, '', ['pre', '```mermaid', 'graph TD',
