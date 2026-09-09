@@ -227,9 +227,11 @@ bench-tui: dirs check-core
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_tui
 
 # 性能回归门（0.1；先编译 bench；阈值见 scripts/bench-check.sh，依据 PERFORMANCE.md §4.1）
+# 门采样窗 300ms（B123：100ms 窗内 82ms 级调度毛刺即误报；300ms 稀释 3×，
+# 代价约 +40s；独立长跑仍可用 BENCH_MIN_MS=1000 覆盖——旋钮现已真实生效）。
 bench-check: bench-phase1 bench-tui
-	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),100) $(BIN_DIR)/bench_phase1 2>/dev/null | sh scripts/bench-check.sh
-	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),100) $(BIN_DIR)/bench_tui 2>/dev/null | sh scripts/bench-check.sh
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) $(BIN_DIR)/bench_phase1 2>/dev/null | sh scripts/bench-check.sh
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) $(BIN_DIR)/bench_tui 2>/dev/null | sh scripts/bench-check.sh
 
 bench: bench-phase1 bench-tui
 

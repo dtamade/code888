@@ -9,6 +9,9 @@ set -u
 # 断言表：用例名子串 → 上限（µs/op）。负值 = 下限（Kops/s）。
 # 阈值依据：5 轮实测最值 ×5（证据 bench-raw-*-r[1-5].log），
 # 相对实测最差值保留 ≥4× 余量，挡结构性回归而不因本机抖动误报。
+# FoldStreamDeltas 例外 2500（B123）：1632 在共享机负载下已误报（2000.00；
+# 负载实测 644–859，10ms 窗口下 stddev 爆 10–70×）——2500 = 事件值 +25%，
+# 相对典型值仍挡 ≥7× 结构性回归，相对最坏观测噪声有 2.9× 余量。
 THR="
 tui.DiffInto.single-dirty:10
 tui.DiffInto.idle-zero:1
@@ -22,7 +25,7 @@ tui.AnsiParse.throughput:-0.043
 tui.StatusStripEscapes.throughput:50
 tui.ThemeValidate.throughput:1480
 protocol.MakeTextMessage:200
-runtime.RunTurn.FoldStreamDeltas:1632
+runtime.RunTurn.FoldStreamDeltas:2500
 git.DiffEx.two-file:12700
 git.Blame.small:12650
 session.Compact.1000-msgs:18500

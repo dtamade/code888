@@ -240,6 +240,18 @@ begin
   ACtx.SetBytes(200 * 96);
 end;
 
+{ 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
+  缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
+function BenchMinDuration: TDuration;
+var
+  Ms: Int64;
+begin
+  if TryStrToInt64(GetEnvironmentVariable('BENCH_MIN_MS'), Ms) and (Ms >= 1) then
+    Result := TDuration.FromMilliseconds(Ms)
+  else
+    Result := TDuration.FromMilliseconds(100);
+end;
+
 begin
   ClearProviderRegistry;
   GFake := TFakeProvider.Create('bench-reply');
@@ -250,7 +262,7 @@ begin
   try
     GSuite := TBenchSuite.Create('phase1');
     GSuite
-      .SetMinDuration(TDuration.FromMilliseconds(100))
+      .SetMinDuration(BenchMinDuration)
       .SetMinSamples(10)
       .DisableMemoryTracking
       .Add('protocol.MakeTextMessage', @BenchMakeTextMessage)

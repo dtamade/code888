@@ -303,6 +303,18 @@ begin
   ACtx.SetBytes(5);
 end;
 
+{ 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
+  缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
+function BenchMinDuration: TDuration;
+var
+  Ms: Int64;
+begin
+  if TryStrToInt64(GetEnvironmentVariable('BENCH_MIN_MS'), Ms) and (Ms >= 1) then
+    Result := TDuration.FromMilliseconds(Ms)
+  else
+    Result := TDuration.FromMilliseconds(100);
+end;
+
 begin
   GText := StringOfChar('a', COLS);
   GDevNull := FileCreate('/dev/null');
@@ -349,7 +361,7 @@ begin
   try
     GSuite := TBenchSuite.Create('tui-render');
     GSuite
-      .SetMinDuration(TDuration.FromMilliseconds(100))
+      .SetMinDuration(BenchMinDuration)
       .SetMinSamples(10)
       .DisableMemoryTracking
       .Add('tui.Buffer.SetString.full', @BenchSetStringFull)
