@@ -9,6 +9,9 @@ program test_hooks;
 uses
   nextpas.core.thread.init,   { 线程驱动：必须在任何启线程的单元之前（Linux=cthreads） }
   nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.json.types,
+  nextpas.core.json.value,
   nextpas.core.test,
   nextpas.core.platform.thread,
   nextpas.core.platform.sync,
@@ -1032,6 +1035,42 @@ begin
     ConfirmDenyMessage('Bash', 'no'), 'shape shared across tools');
 end;
 
+{ B122：payload wire 形状直测（纯函数；派发门测手写字面量，
+  构造侧字段漂移无钉——外部执行器跨进程按字段解析）。 }
+procedure TestHookPayloadWireShapes;
+var
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  CheckTrue(TryJsonParse(HookPayloadToolUse('WriteFile', '{"path":"a"}'), Doc),
+    'tool_use parses');
+  CheckEqual('WriteFile', Doc.Root.ObjectGet('tool').AsStr.ToString, 'tool_use.tool');
+  CheckEqual('{"path":"a"}', Doc.Root.ObjectGet('input').AsStr.ToString,
+    'tool_use.input embedded as string');
+
+  Res := Default(TToolResult);
+  Res.Ok := True;
+  CheckTrue(TryJsonParse(HookPayloadToolResult('ReadFile', Res), Doc),
+    'tool_result parses');
+  CheckEqual('ReadFile', Doc.Root.ObjectGet('tool').AsStr.ToString, 'tool_result.tool');
+  CheckTrue(Doc.Root.ObjectGet('ok').AsBool, 'tool_result.ok true');
+  CheckEqual('', Doc.Root.ObjectGet('error').AsStr.ToString, 'tool_result.error empty');
+  Res.Ok := False;
+  Res.Error := 'boom';
+  CheckTrue(TryJsonParse(HookPayloadToolResult('ReadFile', Res), Doc),
+    'tool_result err parses');
+  CheckTrue(not Doc.Root.ObjectGet('ok').AsBool, 'tool_result.ok false');
+  CheckEqual('boom', Doc.Root.ObjectGet('error').AsStr.ToString, 'tool_result.error kept');
+
+  CheckTrue(TryJsonParse(HookPayloadSessionId('s1'), Doc), 'session_id parses');
+  CheckEqual('s1', Doc.Root.ObjectGet('session_id').AsStr.ToString, 'session_id field');
+
+  CheckTrue(TryJsonParse(HookPayloadBudgetExhausted('budget exhausted'), Doc),
+    'budget parses');
+  CheckEqual('budget exhausted', Doc.Root.ObjectGet('reason').AsStr.ToString,
+    'budget reason field');
+end;
+
 begin
   platform_mutex_init(GLogLock);
   T := TTestSuite.Create('code888.hooks');
@@ -1075,6 +1114,7 @@ begin
   T.Test('hooks gate fail-closed on timeout (K105)', @TestGateFailClosedOnTimeout);
   T.Test('hooks gate invoke command timeout (K105)', @TestGateInvokeCommandTimeout);
   T.Test('hooks confirm deny message single source (B81)', @TestConfirmDenyMessage);
+  T.Test('hooks payload wire shapes (B122)', @TestHookPayloadWireShapes);
 
   if not T.Run then
     Halt(1);
