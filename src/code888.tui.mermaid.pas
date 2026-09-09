@@ -431,83 +431,11 @@ begin
   Result := mkOther;
 end;
 
-{ 行尾 Token 读出一个字符（含引号包裹） }
-function ReadToken(const S: string; var APos: Integer): string;
-var
-  LQuote: Char;
-begin
-  Result := '';
-  while (APos <= System.Length(S)) and IsSpace(S[APos]) do Inc(APos);
-  if APos > System.Length(S) then Exit;
-  LQuote := #0;
-  if (S[APos] = '"') or (S[APos] = '''') then
-  begin
-    LQuote := S[APos];
-    Inc(APos);
-  end;
-  while APos <= System.Length(S) do
-  begin
-    if LQuote <> #0 then
-    begin
-      if S[APos] = LQuote then
-      begin
-        Inc(APos);
-        Exit;
-      end;
-      Result := Result + S[APos];
-      Inc(APos);
-    end
-    else
-    begin
-      if (S[APos] = ' ') or (S[APos] = #9) or (S[APos] = '[') then
-        Exit;
-      Result := Result + S[APos];
-      Inc(APos);
-    end;
-  end;
-end;
-
 { 节点 id 读入（字母数字 _ -） }
 function IsIdChar(C: Char): Boolean; inline;
 begin
   Result := ((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or
     ((C >= '0') and (C <= '9')) or (C = '_') or (C = '-');
-end;
-
-function ParseParenLabel(const S: string; var APos: Integer): string;
-var
-  LDepth: Integer;
-  C: Char;
-begin
-  Result := '';
-  LDepth := 1;
-  while (APos <= System.Length(S)) and (LDepth > 0) do
-  begin
-    C := S[APos];
-    if C = '(' then Inc(LDepth)
-    else if C = ')' then
-    begin
-      Dec(LDepth);
-      if LDepth = 0 then Break;
-    end;
-    Result := Result + C;
-    Inc(APos);
-  end;
-  Inc(APos);
-  Result := DecodeEntities(TrimStr(Result));
-end;
-
-{ ShapeType 判定（锚 grok read_shape：([...]) 方/圆角、(...)/((...)) 圆） }
-function ShapeOf(const S: string): TMermaidShape;
-begin
-  if (S = '[(') or (S = '([') or (S = '[') then
-    Result := msBox
-  else if (S = '((') or (S = '(') or (S = ')') then
-    Result := msRound
-  else if (S = '{') or (S = '}') then
-    Result := msDiamond
-  else
-    Result := msBox;
 end;
 
 { 节点声明解析：id［label］ / id（label） / id（（label）） / id｛label｝ / id（纯 id）
@@ -587,16 +515,6 @@ begin
   ALabel := '';
   AShape := msBox;
   Result := I;
-end;
-
-function LineKindOf(const SOp: string): TMermaidLineKind;
-begin
-  if (SOp = '-.') or (SOp = '-.->') then
-    Result := mlDashed
-  else if (SOp = '==>') or (SOp = '==') then
-    Result := mlThick
-  else
-    Result := mlSolid;
 end;
 
 { 线型是否渲染为点线（flowchart `-.->` 语义即点线；er/class 关系
@@ -3878,15 +3796,6 @@ begin
 end;
 
 { ── sequence 解析 ──────────────────────────────────────────────────── }
-
-{ sequence 关键词判定（participant/actor/loop/alt/...）——不支持的
-  block 关键字整行跳过（首刀只画消息/note/分割线，锚 grok SeqItem 子集） }
-function SeqKeyword(const S: string): string;
-var
-  LR: string;
-begin
-  Result := LowerStr(FirstWord(S, LR));
-end;
 
 function SeqParticipant(var Q: TMermaidSequence; const AId: string;
   const ALabel: string): Integer;

@@ -252,13 +252,6 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.builder;
 
-{ ── helpers ────────────────────────────────────────────────────────────── }
-
-function ContainsNoCase(const S, Sub: string): Boolean;
-begin
-  Result := Pos(Sub, LowerCase(S)) > 0;
-end;
-
 { ── 枚举编解码 ─────────────────────────────────────────────────────────── }
 
 function WorktreeStateToStr(S: TWorktreeState): string;

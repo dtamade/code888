@@ -254,7 +254,7 @@ begin
       Out_ := Cmd.Output;
       if Out_.TimedOut then
       begin
-        Result := hfrBlocked; { 超时 fail-closed，文案 timed out after {ms} }
+        Result := hfrBlocked; { 超时 fail-closed，文案 timed out after N ms }
         Exit;
       end;
       if Out_.ExitCode = GATE_EXIT_CODE then
