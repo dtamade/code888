@@ -77,6 +77,8 @@ function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoad
 
 // —— project 门面 ——
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;
+function IsIndependentGitfileDir(const ARoot: string): Boolean; inline;
+function WorktreeIdentityRoot(const AGitFile: string): string; inline;
 
 // —— migration 门面 ——
 function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot; inline;
@@ -218,6 +220,16 @@ end;
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
 begin
   Result := code888.session.project.ResolveProjectKeys(AMgr, ARoot);
+end;
+
+function IsIndependentGitfileDir(const ARoot: string): Boolean;
+begin
+  Result := code888.session.project.IsIndependentGitfileDir(ARoot);
+end;
+
+function WorktreeIdentityRoot(const AGitFile: string): string;
+begin
+  Result := code888.session.project.WorktreeIdentityRoot(AGitFile);
 end;
 
 function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot;

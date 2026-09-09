@@ -2665,6 +2665,65 @@ begin
 end;
 
 
+{ B125：worktree 身份归一解析直测（gitfile 形态分支全仓零引用——
+  误判即会话桶错挂项目键；纯文件 crafts，无需真 git）。 }
+procedure TestWorktreeIdentityParsing;
+var
+  Home, Main, Wt, Sub, Plain: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-wtident-' + IntToStr(Random(1000000)));
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  Main := PathJoin2(Home, 'main');
+  Wt := PathJoin2(Home, 'wt');
+  Sub := PathJoin2(Home, 'sub');
+  Plain := PathJoin2(Home, 'plain');
+  MkdirAll(PathJoin2(Main, '.git'), PermDirDefault);
+  MkdirAll(Wt, PermDirDefault);
+  MkdirAll(Sub, PermDirDefault);
+  MkdirAll(Plain, PermDirDefault);
+  try
+    { 标准链接 worktree：gitdir 指主仓 .git/worktrees/<名> }
+    WriteFileText(PathJoin2(Wt, '.git'),
+      'gitdir: ' + PathJoin2(PathJoin2(Main, '.git'), PathJoin2('worktrees', 'wt')) + #10);
+    CheckEqual(Main, WorktreeIdentityRoot(PathJoin2(Wt, '.git')),
+      'linked worktree resolves main root');
+    CheckFalse(IsIndependentGitfileDir(Wt), 'linked worktree not independent');
+
+    { 尾斜杠容忍（无换行亦可） }
+    WriteFileText(PathJoin2(Wt, '.git'),
+      'gitdir: ' + PathJoin2(PathJoin2(Main, '.git'), PathJoin2('worktrees', 'wt')) + '/');
+    CheckEqual(Main, WorktreeIdentityRoot(PathJoin2(Wt, '.git')),
+      'trailing sep tolerated');
+
+    { 空 gitdir 与退化标记守卫 }
+    WriteFileText(PathJoin2(Wt, '.git'), 'gitdir:');
+    CheckEqual('', WorktreeIdentityRoot(PathJoin2(Wt, '.git')), 'empty gitdir no identity');
+    WriteFileText(PathJoin2(Wt, '.git'), 'gitdir: /a/worktrees/');
+    CheckEqual('', WorktreeIdentityRoot(PathJoin2(Wt, '.git')),
+      'trailing marker guard no identity');
+
+    { submodule 形态：无标记 → 无归一根，但自成独立身份 }
+    WriteFileText(PathJoin2(Sub, '.git'), 'gitdir: ../.git/modules/sub');
+    CheckEqual('', WorktreeIdentityRoot(PathJoin2(Sub, '.git')),
+      'submodule has no identity root');
+    CheckTrue(IsIndependentGitfileDir(Sub), 'submodule gitfile independent');
+
+    { 非 gitdir 内容与缺失、真目录 }
+    WriteFileText(PathJoin2(Plain, '.git'), '[core]'#10#9'repositoryformatversion = 0'#10);
+    CheckEqual('', WorktreeIdentityRoot(PathJoin2(Plain, '.git')),
+      'non-gitdir no identity');
+    CheckFalse(IsIndependentGitfileDir(Plain), 'non-gitdir not independent');
+    CheckEqual('', WorktreeIdentityRoot(PathJoin2(Home, 'nogit')),
+      'missing file no identity');
+    CheckFalse(IsIndependentGitfileDir(Main), 'real .git dir not gitfile');
+    CheckFalse(IsIndependentGitfileDir(Home), 'bare dir not gitfile');
+  finally
+    RemoveAll(Home);
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -2731,6 +2790,7 @@ begin
     @TestK100MoveOutcomeAndAudit);
   T.Test('K101 binary migration', @TestK101BinaryMigration);
   T.Test('K101 native binary migration', @TestK101NativeBinaryMigration);
+  T.Test('worktree identity parsing (B125)', @TestWorktreeIdentityParsing);
   if not T.Run then
     Halt(1);
 end.

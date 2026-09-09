@@ -41,6 +41,8 @@ type
 
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
 function IsIndependentGitfileDir(const ARoot: string): Boolean;
+{ worktree 主根归一（B125 门测直驱；实现零改动） }
+function WorktreeIdentityRoot(const AGitFile: string): string;
 
 implementation
 
