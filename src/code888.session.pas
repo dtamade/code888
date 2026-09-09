@@ -7,6 +7,7 @@ unit code888.session;
  *   - code888.session.project    → TProjectRegistry/Resolve（L3 聚合）
  * 本单元仅薄转发，保持调用方零改动；新代码优先直用子域单元。
  * 性能/资源/异常语义由子域单元承载，本门面零拷贝透传。
+ * B113 决议：薄转发全部保留（cli/tui/runtime 经此门面消费，直连子域违背分层）。
  *}
 
 {$I nextpas.core.settings.inc}

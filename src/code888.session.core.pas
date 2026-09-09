@@ -530,21 +530,23 @@ begin
 end;
 
 procedure TSession.FlushPersist;
-var
-  G: ILockGuard;
 begin
   if not FPersist then
     Exit;
-  G := FMu.Lock;
-  if FEventFile <> nil then
-  begin
-    if FSyncPending > 0 then
+  FMu.Acquire;
+  try
+    if FEventFile <> nil then
     begin
-      FEventFile.Sync;
-      FSyncPending := 0;
+      if FSyncPending > 0 then
+      begin
+        FEventFile.Sync;
+        FSyncPending := 0;
+      end;
     end;
+    SaveMeta;
+  finally
+    FMu.Release;
   end;
-  SaveMeta;
 end;
 
 procedure TSession.AppendMessage(const Msg: TMessage);
@@ -580,25 +582,28 @@ end;
 
 procedure TSession.AppendEvent(const Ev: TEvent);
 var
-  G: ILockGuard;
   N: Integer;
   Written: Int64;
 begin
-  G := FMu.Lock;
-  RequireWritable('AppendEvent');
-  N := Length(FEvents);
-  SetLength(FEvents, N + 1);
-  FEvents[N] := Ev;
-  Written := PersistEventLine(Ev);
-  if (FPersist) and (Written > 0) then
-  begin
-    Inc(FLoadedLines);
-    Inc(FLoadedSize, Written);
+  FMu.Acquire;
+  try
+    RequireWritable('AppendEvent');
+    N := Length(FEvents);
+    SetLength(FEvents, N + 1);
+    FEvents[N] := Ev;
+    Written := PersistEventLine(Ev);
+    if (FPersist) and (Written > 0) then
+    begin
+      Inc(FLoadedLines);
+      Inc(FLoadedSize, Written);
+    end;
+    if FPersist then
+      SaveMeta;
+    if FLife = slIdle then
+      FLife := slActive;
+  finally
+    FMu.Release;
   end;
-  if FPersist then
-    SaveMeta;
-  if FLife = slIdle then
-    FLife := slActive;
 end;
 
 procedure TSession.RecordMessage(const Msg: TMessage; const ASource: string);
@@ -617,28 +622,32 @@ begin
 end;
 
 procedure TSession.SetTitleValue(const ATitle: string);
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  RequireWritable('set title');
-  if FTitle = ATitle then
-    Exit;
-  FTitle := ATitle;
-  if FPersist then
-    SaveMeta;
+  FMu.Acquire;
+  try
+    RequireWritable('set title');
+    if FTitle = ATitle then
+      Exit;
+    FTitle := ATitle;
+    if FPersist then
+      SaveMeta;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TSession.SetProjectId(const AProjectId: string);
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  if FProjectId = AProjectId then
-    Exit;
-  FProjectId := AProjectId;
-  if FPersist then
-    SaveMeta;
+  FMu.Acquire;
+  try
+    if FProjectId = AProjectId then
+      Exit;
+    FProjectId := AProjectId;
+    if FPersist then
+      SaveMeta;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TSession.RecordMoved(const AFromKey, ADstRoot: string; AWithChanges: Boolean);
@@ -663,28 +672,32 @@ begin
 end;
 
 procedure TSession.SetHiddenValue(AHidden: Boolean);
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  if FHidden = AHidden then
-    Exit;
-  FHidden := AHidden;
-  if FPersist then
-    SaveMeta;
+  FMu.Acquire;
+  try
+    if FHidden = AHidden then
+      Exit;
+    FHidden := AHidden;
+    if FPersist then
+      SaveMeta;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TSession.RecordExecContext(const AProfile, AMode: string);
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  if (FSandboxProfile = AProfile) and (FSandboxMode = AMode) then
-    Exit;
-  FSandboxProfile := AProfile;
-  FSandboxMode := AMode;
-  if FPersist then
-    SaveMeta;
+  FMu.Acquire;
+  try
+    if (FSandboxProfile = AProfile) and (FSandboxMode = AMode) then
+      Exit;
+    FSandboxProfile := AProfile;
+    FSandboxMode := AMode;
+    if FPersist then
+      SaveMeta;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TSession.EmitWorkspaceChanged(const AOp, AWorktreeId: string);
@@ -906,32 +919,35 @@ end;
 
 procedure TSession.Terminate;
 var
-  G: ILockGuard;
   Ev: TEvent;
   B: IJsonBuilder;
   Prev: TSessionLife;
 begin
-  G := FMu.Lock;
-  if FLife = slTerminated then
-    Exit;
-  Prev := FLife;
-  if Prev = slCompacting then
-    FLife := slActive;
-  B := JsonBuilder(64);
-  B.BeginObject;
-  B.Key('state'); B.Str('Terminated');
-  B.Key('reason'); B.Str('session_terminate');
-  B.EndObject;
-  Ev := MakeSessionStateEvent(NextId('ev'), NowTs, 'session', B.ToString);
+  FMu.Acquire;
   try
-    AppendEvent(Ev);
-  except
-    on E: ESessionOpFailed do
-      ;
+    if FLife = slTerminated then
+      Exit;
+    Prev := FLife;
+    if Prev = slCompacting then
+      FLife := slActive;
+    B := JsonBuilder(64);
+    B.BeginObject;
+    B.Key('state'); B.Str('Terminated');
+    B.Key('reason'); B.Str('session_terminate');
+    B.EndObject;
+    Ev := MakeSessionStateEvent(NextId('ev'), NowTs, 'session', B.ToString);
+    try
+      AppendEvent(Ev);
+    except
+      on E: ESessionOpFailed do
+        ;
+    end;
+    FLife := slTerminated;
+    if FPersist then
+      SaveMeta;
+  finally
+    FMu.Release;
   end;
-  FLife := slTerminated;
-  if FPersist then
-    SaveMeta;
 end;
 
 procedure TSession.ApplyLifeFromEvents;
@@ -1130,37 +1146,40 @@ end;
 
 procedure TSession.SaveMeta;
 var
-  G: ILockGuard;
   M: TSessionMeta;
 begin
   if not FPersist then
     Exit;
-  G := FMu.Lock;
-  EnsurePersistDir;
-  M.Id := FId;
-  M.WorkspaceKey := FWorkspaceKey;
-  M.Root := FRoot;
-  M.Title := FTitle;
-  M.EventCount := Length(FEvents);
-  M.MessageCount := Length(FMessages);
-  M.UpdatedAt := NowTs;
-  M.Hidden := FHidden;
-  M.BoundWorktreeId := FBoundWorktreeId;
-  M.SandboxProfile := FSandboxProfile;
-  M.SandboxMode := FSandboxMode;
-  M.ParentSessionId := FParentSessionId;
-  M.ProjectId := FProjectId;
+  FMu.Acquire;
   try
-    WriteFileText(MetaPath, MetaToJSON(M));
-  except
-    on E: ECore do
-      raise ESessionOpFailed.CreateEx(
-        'SessionOpFailed: save meta.json: ' + E.Message,
-        'Check disk permissions under session directory');
-    on E: ENextPasError do
-      raise ESessionOpFailed.CreateEx(
-        'SessionOpFailed: save meta.json: ' + E.Message,
-        'Check disk permissions under session directory');
+    EnsurePersistDir;
+    M.Id := FId;
+    M.WorkspaceKey := FWorkspaceKey;
+    M.Root := FRoot;
+    M.Title := FTitle;
+    M.EventCount := Length(FEvents);
+    M.MessageCount := Length(FMessages);
+    M.UpdatedAt := NowTs;
+    M.Hidden := FHidden;
+    M.BoundWorktreeId := FBoundWorktreeId;
+    M.SandboxProfile := FSandboxProfile;
+    M.SandboxMode := FSandboxMode;
+    M.ParentSessionId := FParentSessionId;
+    M.ProjectId := FProjectId;
+    try
+      WriteFileText(MetaPath, MetaToJSON(M));
+    except
+      on E: ECore do
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: save meta.json: ' + E.Message,
+          'Check disk permissions under session directory');
+      on E: ENextPasError do
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: save meta.json: ' + E.Message,
+          'Check disk permissions under session directory');
+    end;
+  finally
+    FMu.Release;
   end;
 end;
 

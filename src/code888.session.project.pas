@@ -192,7 +192,7 @@ function TProjectRegistry.ListDirectories(const AProjectKey: string): TStringArr
 var
   I, N, Cap: Integer;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   N := 0;
   Cap := 0;
   for I := 0 to High(FPairs) do
@@ -218,7 +218,7 @@ var
   I, N, Cap: Integer;
   Seen: specialize TSwissTableStr<Boolean>;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   Seen := specialize TSwissTableStr<Boolean>.Create(System.Length(FPairs) + 8);
   try
     N := 0;
