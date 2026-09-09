@@ -1096,6 +1096,7 @@ function TWorktreeLifecycle.MaterializeLinked(const AName, ARef: string;
 var
   Wt: IGitWorktree;
   FullPath: string;
+  Out: TProcessOutput;
 begin
   Result := False;
   APath := '';
@@ -1119,6 +1120,30 @@ begin
       'worktree path escapes managed directory: ' + FullPath,
       recCheckPermissions);
     Exit;
+  end;
+
+  { B159 ref 预校验：libgit2 后端 AddWorktree 传 nil opts 静默丢 ARef，
+    坏 ref 会落 HEAD 成功（copy/cow 经 git checkout 本就 fail-closed）。
+    后端间不一致，产品边界统一 fail-closed（recVerifyRef），此时尚无落盘物，
+    无需清理。校验经 git CLI（与 copy/cow 同一可执行单点）。 }
+  if Trim(ARef) <> '' then
+  begin
+    try
+      Out := RunIn(GitExecutablePath,
+        ['rev-parse', '--verify', Trim(ARef) + '^{commit}'], FRepoRoot);
+      if (Out.ExitCode <> 0) or (TextTrim(Out.Stdout) = '') then
+      begin
+        AFailed := MakeFailed('CreateWorktree',
+          'cannot resolve ref "' + ARef + '"', recVerifyRef);
+        FStore.LogEvent('ERROR', 'CREATE_BAD_REF', AName, AFailed.Error);
+        Exit;
+      end;
+    except
+      AFailed := MakeFailed('CreateWorktree',
+        'cannot resolve ref "' + ARef + '"', recVerifyRef);
+      FStore.LogEvent('ERROR', 'CREATE_BAD_REF', AName, AFailed.Error);
+      Exit;
+    end;
   end;
 
   try

@@ -147,6 +147,12 @@
 |------|------|
 | name='' Create | OpFailed |
 
+**TC-EDGE-008**：linked 坏 ref 预校验（B159）
+
+| 输入 | 预期 |
+|------|------|
+| linked + 不可解析 ref | OpFailed + `recVerifyRef`；无落盘残留（libgit2 后端静默落 HEAD，产品边界统一 fail-closed） |
+
 **TC-EDGE-007**：Remove 不存在 id
 
 | 输入 | 预期 |

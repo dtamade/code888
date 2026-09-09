@@ -125,6 +125,32 @@ begin
   end;
 end;
 
+{ B159 red: linked 坏 ref 必须 fail-closed（libgit2 后端静默落 HEAD） }
+procedure TestCreateLinkedBadRef;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager;
+    Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    CheckFalse(LC.CreateWorktree('badref', 'nope-nope', 'linked',
+      Id, Path, BaseRef, Failed), 'bad ref rejected');
+    CheckTrue(Failed.Recovery = recVerifyRef, 'recovery is verify_ref');
+    CheckFalse(DirectoryExists(PathJoin([RepoDir, '.code888', 'worktrees', 'badref'])),
+      'no residue after rejected ref');
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 procedure TestCreateAutoMaterializer;
 var
   RepoDir: string;
@@ -2002,6 +2028,7 @@ begin
   T := TTestSuite.Create('code888.workspace.worktree');
   T.Test('compile types', @TestCompileTypes);
   T.Test('create worktree', @TestCreateWorktree);
+  T.Test('create linked bad ref rejected (B159)', @TestCreateLinkedBadRef);
   T.Test('create auto materializer', @TestCreateAutoMaterializer);
   T.Test('create empty materializer', @TestCreateEmptyMaterializer);
   T.Test('create copy materializer', @TestCreateCopyMaterializer);

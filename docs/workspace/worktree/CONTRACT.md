@@ -239,6 +239,9 @@ end;
 - 改前读本 CONTRACT
 - 补丁只在现有模块里加字段/方法，绝不跨模块塞逻辑
 - 核心能力若在 nextpas.core 更合适，必须反哺
+- 反哺候选（B159 登记）：core libgit2 `AddWorktree` 忽略 `ARef`（nil opts；
+  native 后端校验）——待 core worktree 流程补齐分支创建语义；当前产品边界
+  `MaterializeLinked` ref 预校验兜底，后端对齐后可退役该预校验
 
 ---
 

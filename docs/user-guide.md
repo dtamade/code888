@@ -25,7 +25,7 @@ make code888            # 产物 build/bin/code888
 | `code888 doctor` | **环境自检**：core 路径 / 构建 / 密钥 / config 层链诊断；`--format json` 输出 schema 化 |
 | `code888 completion bash|zsh` | **shell 补全脚本生成** |
 | `code888 worktree list` | **托管树列表**：cwd 所在仓库 `.code888/worktrees/` 注册表，`id  path` 逐行（v1 仅 plain；树内启动自动归一主仓） |
-| `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **建托管树**：缺省 `--materializer auto`（=linked）；重名自动加后缀；打印 `created <id> <path>` |
+| `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **建托管树**：缺省 `--materializer auto`（=linked）；重名自动加后缀；打印 `created <id> <path>`；坏 ref → 退出 2 |
 | `code888 worktree remove <id>` | **删托管树**：未知 id → 退出 1；打印 `removed <id>` |
 
 ### 2.1 会话旗标（全局，互斥，可与子命令组合）
