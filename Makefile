@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui
+	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui release-check
 
 all: code888
 
@@ -268,6 +268,10 @@ gen-bench-thresholds: bench-tui
 
 help: code888
 	$(BIN_DIR)/code888 --help
+
+# 发布验收常驻门：可复现入口构建 + version/--help 双跑一致 + 模块门 + 安装路径冒烟
+release-check: code888
+	sh scripts/release-check.sh
 
 clean:
 	rm -rf $(BUILD)
