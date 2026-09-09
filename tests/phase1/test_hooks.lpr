@@ -256,7 +256,6 @@ end;
 procedure TestGateTrustPolicy;
 var
   H: THookRegistry;
-  Ev: TEvent;
 begin
   H := THookRegistry.Create;
   try
@@ -493,6 +492,7 @@ begin
   end;
   CheckTrue(Raised, 'negative capacity raises');
   Impl := THookExecutorImpl.Create(1, 5000);
+  CheckTrue(Impl <> nil, 'valid capacity constructs');
   Impl := nil;
 end;
 
@@ -811,14 +811,14 @@ end;
 procedure TestReregister;
 var
   H: THookRegistry;
-  I1, I2: THookId;
+  I1: THookId;
 begin
   ClearObserved;
   H := THookRegistry.Create;
   try
     I1 := H.RegisterHook(htPreToolUse, @CbA, 'a');
     H.DeregisterHook(I1);
-    I2 := H.RegisterHook(htPreToolUse, @CbB, 'b');
+    H.RegisterHook(htPreToolUse, @CbB, 'b');
     H.Fire(htPreToolUse, MakeEvent('e', 't', 'test', 'tool_use', '{}'), nil);
     CheckEqual(1, Length(GLog), 'only new fires');
     CheckEqual('B', LogJoined, 'new callback runs');
