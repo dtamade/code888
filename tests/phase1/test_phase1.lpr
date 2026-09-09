@@ -2236,6 +2236,7 @@ var
   B85ConfirmN: Integer;
   B85DeniedErr: string;
   B85PlanApproved: Boolean;
+  B87FailCallback: Boolean;
 
 procedure TB85SubDenyProvider.SetAPIKey(const Key: string);
 begin
@@ -2353,6 +2354,9 @@ function B85ConfirmHandler(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
   Inc(B85ConfirmN);
+  { B87: 仅 plan 可配回调失败（run_agent 恒放行，否则主路先塌） }
+  if B87FailCallback and (AToolName <> TOOL_RUN_AGENT) then
+    Exit(False);
   if AToolName = TOOL_RUN_AGENT then
   begin
     AApproved := True;
@@ -2532,6 +2536,101 @@ begin
     try RemoveAll(Home); except end;
     try RemoveAll(TmpDir); except end;
   end;
+end;
+
+{ B87: 子代理确认梯子三终端分支（与主 turn 同形，主路径由 B69/S10 钉，
+  子路径此前零覆盖：存储重放拒绝保持裸文不再问／回调失败独立错误面／
+  无回调 needs-confirm。B85 探针复用：子 plan 调用 + 首错录制） }
+procedure TestRuntimeSubagentConfirmLadder;
+
+  procedure RunCase(const ATag: string; ASeedPlanDeny, AFailCallback,
+    ANoCallback, ASeedAgentApprove: Boolean; const AWantErr: string;
+    AWantAsks: Integer);
+  var
+    Home, WKey, TmpDir: string;
+    Sess: TSession;
+    Rt: TRuntime;
+    Specs: TToolSpecArray;
+    PermCtx: TPermissionContext;
+    ToolCtx: TToolContext;
+    Prov: TB85SubDenyProvider;
+    Store: TApprovalStore;
+    MI, PI: Integer;
+    LFinal: string;
+  begin
+    ClearTools;
+    CheckTrue(RegisterPhase3Tools, 'register phase 3: ' + ATag);
+    Specs := ListToolSpecs;
+
+    TmpDir := '/tmp/code888-b87-' + ATag + '-' + IntToStr(GetTickCount64);
+    MkdirAll(TmpDir, PermDirDefault);
+    Home := PathJoinN([GetTempDir, 'code888-b87-home-' + ATag + '-' +
+      IntToStr(GetTickCount64 mod 1000000)]);
+    WKey := EncodeWorkspaceKey('/ws/b87');
+    Sess := TSession.Create('b87-sess', '/ws/b87');
+    Rt := TRuntime.Create;
+    try
+      Prov := TB85SubDenyProvider.Create;
+
+      Rt.SetTools(Specs);
+      Rt.BindSession(Sess, False);
+      Rt.SetProvider(Prov);
+
+      PermCtx := DefaultPermissionContext;
+      PermCtx.LogicalRoot := TmpDir;
+      PermCtx.Trusted := False;
+      Rt.SetPermissionContext(PermCtx);
+
+      ToolCtx.LogicalRoot := TmpDir;
+      ToolCtx.GitRepo := nil;
+      Rt.SetToolContext(ToolCtx);
+
+      Store := EmptyApprovalStore;
+      if ASeedPlanDeny then
+        ApprovalStorePut(Store,
+          MakeApprovalKey(TOOL_PLAN, '{"content":"step one"}'), False);
+      if ASeedAgentApprove then
+        ApprovalStorePut(Store,
+          MakeApprovalKey(TOOL_RUN_AGENT, '{"prompt":"sub task"}'), True);
+      Rt.SetApprovalStore(Store);
+
+      B85ConfirmN := 0;
+      B85DeniedErr := '';
+      B85PlanApproved := False;
+      B87FailCallback := AFailCallback;
+      if not ANoCallback then
+        Rt.SetConfirmCallback(@B85ConfirmHandler);
+
+      Rt.EnableSessionPersist(Home, WKey);
+      Rt.RunTurnText('analyze repo');
+
+      CheckEqual(AWantErr, B85DeniedErr, ATag + ': sub error text');
+      CheckEqual(AWantAsks, B85ConfirmN, ATag + ': asks');
+      LFinal := '';
+      for MI := 0 to Sess.MessageCount - 1 do
+        for PI := 0 to High(Sess.GetMessage(MI).Parts) do
+          if Sess.GetMessage(MI).Parts[PI].Kind = pkText then
+            LFinal := LFinal + Sess.GetMessage(MI).Parts[PI].Text;
+      CheckTrue(Pos('main final', LFinal) > 0, ATag + ': main turn completes');
+    finally
+      Rt.Free;
+      Sess.Free;
+      ClearTools;
+      try RemoveAll(Home); except end;
+      try RemoveAll(TmpDir); except end;
+    end;
+  end;
+
+begin
+  { 存储重放拒绝保持裸文且不再问 plan（仅 run_agent 问一次） }
+  RunCase('store-deny', True, False, False, False,
+    '[Authorizing] user denied: plan', 1);
+  { 回调失败独立错误面 }
+  RunCase('callback-fail', False, True, False, False,
+    '[Authorizing] confirm callback failed', 2);
+  { 无回调（run_agent 走存储批准）→ needs-confirm }
+  RunCase('no-callback', False, False, True, True,
+    '[Authorizing] needs confirm: plan', 0);
 end;
 
 procedure TestRuntimeToolPermissionDenied;
@@ -8671,6 +8770,7 @@ begin
   T.Test('runtime subagent nested turn (S32)', @TestRuntimeSubagentFlow);
   T.Test('runtime subagent deny feedback (B85)', @TestRuntimeSubagentDenyFeedback);
   T.Test('runtime subagent plan audit (B86)', @TestRuntimeSubagentPlanAudit);
+  T.Test('runtime subagent confirm ladder (B87)', @TestRuntimeSubagentConfirmLadder);
   T.Test('runtime subagent cancel mid drain (B62)', @TestRuntimeSubagentCancelMidDrain);
   T.Test('runtime plan confirm (B3b)', @TestRuntimePlanConfirm);
   T.Test('K73 drain measures multi think windows', @TestK73DrainMultiThinkWindows);
