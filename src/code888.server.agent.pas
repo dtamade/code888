@@ -1114,7 +1114,7 @@ begin
       fork）：按 id load，不存在则错（对齐 D23 -r 严格语义与 codex
       thread/resume）；选项 beforeMessageId → fork——复制父历史到分支点
       （含）为新会话（新 id 自动生成，对齐 create 缺 id 语义），响应
-      {id,parent}；幂等——池内已有直接复用；root 以磁盘记录为准 }
+      (id,parent)；幂等——池内已有直接复用；root 以磁盘记录为准 }
     SessId := '';
     IdV := P.ObjectGet('id');
     if IdV.IsValid and (IdV.Kind = jnkString) then

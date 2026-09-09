@@ -246,7 +246,7 @@ end;
 
 function TTwoStepToolProvider.GetModels: specialize TArray<TLLMModel>;
 begin
-  SetLength(Result, 0);
+  Result := nil; { 空数组：等价 SetLength 0，消 managed-result 未初始化 warning }
 end;
 
 constructor TRepeatToolProvider.Create;
@@ -302,7 +302,7 @@ end;
 
 function TRepeatToolProvider.GetModels: specialize TArray<TLLMModel>;
 begin
-  SetLength(Result, 0);
+  Result := nil; { 空数组：等价 SetLength 0，消 managed-result 未初始化 warning }
 end;
 
 type
@@ -377,7 +377,7 @@ end;
 
 function TRecordingProvider.GetModels: specialize TArray<TLLMModel>;
 begin
-  SetLength(Result, 0);
+  Result := nil; { 空数组：等价 SetLength 0，消 managed-result 未初始化 warning }
 end;
 
 { 请求 → 响应记录 }
@@ -831,7 +831,7 @@ var
   LocalServer: TAgentServer;
   Rec: TRecordingProvider;
   D: TJsonRpcDecodeResult;
-  Big, Payload: string;
+  Big: string;
   I: Integer;
   Root, V: TJsonValue;
 begin
@@ -869,7 +869,7 @@ var
   LocalServer: TAgentServer;
   Rec: TRecordingProvider;
   D: TJsonRpcDecodeResult;
-  Big, Payload: string;
+  Big: string;
   I: Integer;
   Root, V: TJsonValue;
 begin
@@ -1239,7 +1239,7 @@ begin
     end;
   end;
   CheckTrue(Mid <> '', 'turn produced a message id');
-  { fork 在 Mid → 新会话（响应 {id,parent}），新会话可继续 turn。
+  { fork 在 Mid → 新会话（响应 (id,parent)），新会话可继续 turn。
     带写端 server 绑定新会话时 session_start 事件帧先于响应帧
     （对齐 create 语义，见 TestSessionStartEventPushed）}
   ResetMemIo(FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/load",' +
@@ -1963,7 +1963,7 @@ end;
   bind/unbind 显式读写绑定；state/get 可观测 bound_worktree_id。
   三仓对照：codex thread/start cwd + runtimeWorkspaceRoots（绝对路径多根替换）/
   opencode session GlobalInfo directory 必填（目录即会话身份）/
-  grok ResumeSessionInWorktreeRequest{session_id,source_cwd,copy_mode,...} 显式
+  grok ResumeSessionInWorktreeRequest(session_id, source_cwd, copy_mode, …) 显式
   worktree resume。code888 取舍：保持单逻辑根（root 即 codex cwd/opencode
   directory），绑定仅记 worktree ID（workspace 生命周期仍归 workspace 模块，
   server 不建树；拒 codex 多根替换/opencode projectID/grok copy machinery）。 }
