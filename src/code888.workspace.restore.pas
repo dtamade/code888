@@ -34,7 +34,8 @@ function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
   out AError, ANote: string): Boolean;
 
 { B154: worktree CLI 装配——cwd 所在仓库的 lifecycle（cli/TUI 共用装配点）。
-  成功 → ALifecycle 就绪（调用方负责 Free），ARepoRoot=发现到的仓库根；
+  成功 → ALifecycle 就绪（调用方负责 Free），ARepoRoot=主仓根
+  （B158：树内启动经 `GitMainRoot` common-dir 归一，注册表只在主仓一份）；
   失败 → False + AError（空路径 / 非 git 目录 / 打开失败）。
   cli 不直连 core.git（check-modules 门禁），manager 由 workspace.git 单例持有。 }
 function OpenWorktreeLifecycle(const AStartPath: string;
@@ -146,7 +147,7 @@ begin
     AError := 'empty start path';
     Exit;
   end;
-  ARepoRoot := GitDiscoverRepository(AStartPath);
+  ARepoRoot := GitMainRoot(AStartPath);
   if ARepoRoot = '' then
   begin
     AError := 'not a git repository: ' + AStartPath;

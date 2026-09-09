@@ -56,6 +56,7 @@ end;
 6. **L1+L2 同为 Phase4 必达**（D26）
 7. isolation 默认 none；create 时可选 worktree 隔离；Subagent 默认 none
 8. 托管 `.code888/worktrees/<id>/`（D14）；materializer 默认 auto，linked 优先
+  （B158：linked 树内启动经 `GitMainRoot` common-dir 归一主仓，注册表只在主仓一份）
 9. **路径遍历/symlink 逃逸防护（S1）**：所有路径必须校验在托管目录内
 10. **跨进程 advisory lock（S2）**：Create/Remove 操作前获取 `.code888/worktrees/.lock`
 11. **结构化错误（S3）**：lifecycle 方法返回 TWorktreeOpFailed（含 recovery 枚举 + conflict[]）

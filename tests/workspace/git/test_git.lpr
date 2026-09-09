@@ -627,6 +627,27 @@ begin
   end;
 end;
 
+{ B158: 主仓根归一——主仓自返、linked 树回主仓、非仓回空 }
+procedure TestGitMainRoot;
+var
+  RepoPath, WtPath: string;
+begin
+  RepoPath := MakeChangedRepo;
+  try
+    CheckEqual(RepoPath, GitMainRoot(RepoPath), 'main root returns itself');
+    WtPath := PathJoin([GetTempDir, 'code888_gitwt_' + IntToStr(GFixtureSeq)]);
+    GitOk(RepoPath, ['worktree', 'add', '--detach', WtPath, 'HEAD']);
+    try
+      CheckEqual(RepoPath, GitMainRoot(WtPath), 'linked worktree resolves to main root');
+    finally
+      GitOk(RepoPath, ['worktree', 'remove', '--force', WtPath]);
+    end;
+    CheckEqual('', GitMainRoot('/tmp/code888_nonexistent_xyz_9999'), 'non-repo empty');
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
 begin
   GFixtureSeq := 0;
   T := TTestSuite.Create('code888.workspace.git');
@@ -656,6 +677,7 @@ begin
   T.Test('Blame file', @TestBlameFile);
   T.Test('Discover finds repo', @TestGitDiscoverFindsRepo);
   T.Test('Discover non-repo fail-closed', @TestGitDiscoverNonRepo);
+  T.Test('Main root normalization (B158)', @TestGitMainRoot);
   if not T.Run then
     Halt(1);
 end.

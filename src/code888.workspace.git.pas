@@ -81,6 +81,12 @@ function OpenCoreRepository(const APath: string): nextpas.core.git.IGitRepositor
 function GitDiscoverRepository(const AStartPath: string): string;
 function GitIsRepository(const APath: string): Boolean;
 
+{ B158: 主仓根归一——linked worktree 内启动时经 `git rev-parse --git-common-dir`
+  回到主仓根（托管注册表只在主仓一份；在树内 list/create/remove 否则落空/嵌套）。
+  失败/统一目录尾段非 .git（bare/子模块等）→ fail-soft 回发现根。
+  对照 TUI K95 common dir 归一（`ResolveProjectKeys.IdentityRoot`），cli 经工厂复用。 }
+function GitMainRoot(const AStartPath: string): string;
+
 { 工具：TGitStatusKind -> 字符串（审计/reason） }
 function GitStatusKindToStr(K: TGitStatusKind): string;
 
@@ -89,6 +95,12 @@ function FlagToIndexKind(F: TGitStatusFlags): TGitStatusKind;
 function FlagToWorkdirKind(F: TGitStatusFlags): TGitStatusKind;
 
 implementation
+
+uses
+  nextpas.core.path,
+  nextpas.core.process,
+  nextpas.core.text,
+  code888.workspace.worktree.util;
 
 var
   GManager: IGitManager;
@@ -418,6 +430,37 @@ end;
 function GitIsRepository(const APath: string): Boolean;
 begin
   Result := GitDiscoverRepository(APath) <> '';
+end;
+
+function GitMainRoot(const AStartPath: string): string;
+var
+  Found, Raw, CommonAbs: string;
+  Out: TProcessOutput;
+begin
+  Found := GitDiscoverRepository(AStartPath);
+  Result := Found;
+  if Found = '' then
+    Exit;
+  try
+    { git CLI 兜底路径与 worktree 物化一致（copy/cow/remove 同款 git 可执行单点） }
+    Out := RunIn(GitExecutablePath, ['rev-parse', '--git-common-dir'], Found);
+    if Out.ExitCode <> 0 then
+      Exit;
+    Raw := TextTrim(Out.Stdout);
+    if Raw = '' then
+      Exit;
+    { 相对输出（主仓内 `.git`）以执行目录 Found 为基准 absolutize }
+    if PathIsAbs(Raw) then
+      CommonAbs := Raw
+    else
+      CommonAbs := PathJoinN([Found, Raw]);
+    { 统一 gitdir 尾段为 .git → 上收一层得主仓根；
+      其余（bare/子模块 admin 等）保持发现根 fail-soft }
+    if PathBase(CommonAbs) = '.git' then
+      Result := PathDir(CommonAbs);
+  except
+    { 探测失败不阻塞：注册表按发现根读写（B158 前行为） }
+  end;
 end;
 
 initialization

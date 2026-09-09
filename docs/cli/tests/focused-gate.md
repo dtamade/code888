@@ -174,6 +174,12 @@
 |------|------|
 | 非 git 目录 cwd 下 `RunCli(['worktree', 'list'/'create','x'/'remove','x'])` | 全 1（装配单点统一失败面，不透 lifecycle） |
 
+**TC-FUNC-021**：`worktree` 树内启动归一主仓（B158）
+
+| 输入 | 预期 |
+|------|------|
+| 托管树内 cwd 下 `OpenWorktreeLifecycle` / `GitMainRoot` | 根=主仓根（common-dir 归一；`list` 可见全表，`create` 落主仓注册表）；主仓自返；非仓回空 |
+
 ---
 
 ## 3. 边界测试
@@ -351,12 +357,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 20 | P0 |
+| 核心功能 | TC-FUNC | 21 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **48** | — |
+| **合计** | — | **49** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

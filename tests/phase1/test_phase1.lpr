@@ -696,6 +696,51 @@ begin
   RemoveAll(Dir);
 end;
 
+{ B158 red: 树内启动归一主仓——工厂根应为首次发现的主仓根，而非托管树自身
+  （实现前 Root=托管树路径，断言红） }
+procedure TestWorktreeCliInsideWorktree;
+var
+  RepoPath, WtPath, OldCwd, Root, Err: string;
+  Mgr: IGitManager;
+  Repo: nextpas.core.git.intf.IGitRepository;
+  WtExt: IGitWorktreeExt;
+  B: TBytes;
+  LC: TWorktreeLifecycle;
+begin
+  RepoPath := PathJoinN([GetTempDir, 'code888_wtin_' +
+    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  if Exists(RepoPath) then RemoveAll(RepoPath);
+  MkdirAll(RepoPath, PermDirDefault);
+  Mgr := NewGitManager;
+  Mgr.Initialize;
+  Repo := Mgr.InitRepository(RepoPath, False);
+  SetLength(B, 4);
+  B[0] := Ord('s'); B[1] := Ord('e'); B[2] := Ord('e'); B[3] := Ord('d');
+  WriteFile(PathJoin2(RepoPath, 'seed.txt'), B);
+  RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], RepoPath);
+  RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], RepoPath);
+  RunIn('/usr/bin/git', ['add', 'seed.txt'], RepoPath);
+  WtExt := Repo as IGitWorktreeExt;
+  WtExt.CommitOnHead('seed', 'code888 Tester', 'code888@example.invalid');
+  Repo := nil;
+  OldCwd := GetCwd;
+  CheckTrue(SetCurrentDir(RepoPath), 'chdir fixture repo');
+  try
+    CheckEqual(Int64(0), Int64(RunCli(['worktree', 'create', 'inner'])), 'create -> 0');
+    WtPath := PathJoinN([RepoPath, '.code888', 'worktrees', 'inner']);
+    CheckTrue(SetCurrentDir(WtPath), 'chdir into worktree');
+    CheckTrue(OpenWorktreeLifecycle(GetCwd, LC, Root, Err), 'factory ok: ' + Err);
+    try
+      CheckEqual(RepoPath, Root, 'root normalized to main repo');
+    finally
+      LC.Free;
+    end;
+  finally
+    SetCurrentDir(OldCwd);
+  end;
+  RemoveAll(RepoPath);
+end;
+
 { B154: worktree 端到端——真仓内 list/create/remove 全 0，
   未知 id 删除 fail-closed → 1（实现前未知命令红） }
 procedure TestWorktreeCliE2E;
@@ -9077,6 +9122,7 @@ begin
   T.Test('cli worktree pure format (B154)', @TestWorktreeCliPure);
   T.Test('cli worktree non-repo fail-closed (B155)', @TestWorktreeCliNonRepo);
   T.Test('cli worktree e2e (B154)', @TestWorktreeCliE2E);
+  T.Test('cli worktree in-tree root (B158)', @TestWorktreeCliInsideWorktree);
   T.Test('runtime default perm ctx factory (M13 assemble)', @TestBuildDefaultPermissionContext);
   T.Test('runtime permission profile from config (M13/D-Deep7)', @TestPermissionProfileFromConfig);
   T.Test('server trusted profile warning (B79)', @TestTrustedServerProfileWarning);
