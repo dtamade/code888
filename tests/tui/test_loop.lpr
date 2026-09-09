@@ -7,6 +7,7 @@ uses
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.path,
+  nextpas.core.process,
   nextpas.core.test,
   nextpas.core.time,
   nextpas.core.time.base,
@@ -680,6 +681,85 @@ begin
   end;
 end;
 
+{ B83: 桥随迁编排直测（MoveSessionById AWithChanges=True 腿，
+  此前零直驱：全部 6 处调用皆默认 False。干净树走域随迁 smoMoved +
+  桶迁移 + meta 重写；未知会话装载失败 fail-closed 无异常逃逸；
+  跨项目随迁拒绝且源保持。脏搬运本身由 K99/K100 在域层钉，
+  此处只钉桥接线——会话装载/目标规整/结果映射） }
+procedure TestK93BridgeMoveWithChanges;
+var
+  Home, BaseDir, RepoA, RepoB, SubA, SubB: string;
+  Mgr: IGitManager;
+  Br: TRuntimeBridge;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-k93chg-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  BaseDir := PathJoin2(Home, 'ws');
+  RepoA := PathJoin2(BaseDir, 'repoa');
+  RepoB := PathJoin2(BaseDir, 'repob');
+  SubA := PathJoin2(RepoA, 'a');
+  SubB := PathJoin2(RepoA, 'b');
+  MkdirAll(RepoA, PermDirDefault);
+  MkdirAll(RepoB, PermDirDefault);
+  Mgr := NewGitManager;
+  CheckTrue(Mgr.Initialize, 'git manager init');
+  { 随迁域快照要求可解 HEAD（K99 同理）：CLI 种子提交各一，空仓不测 }
+  RunInChecked(LookPath('git'), ['init', '-q', '.'], RepoA);
+  RunInChecked(LookPath('git'), ['config', 'user.name', 't'], RepoA);
+  RunInChecked(LookPath('git'), ['config', 'user.email', 't@t.invalid'], RepoA);
+  WriteFileText(PathJoin2(RepoA, 'f.txt'), 'a' + #10);
+  RunInChecked(LookPath('git'), ['add', 'f.txt'], RepoA);
+  RunInChecked(LookPath('git'), ['commit', '-q', '-m', 'seed'], RepoA);
+  RunInChecked(LookPath('git'), ['init', '-q', '.'], RepoB);
+  RunInChecked(LookPath('git'), ['config', 'user.name', 't'], RepoB);
+  RunInChecked(LookPath('git'), ['config', 'user.email', 't@t.invalid'], RepoB);
+  WriteFileText(PathJoin2(RepoB, 'f.txt'), 'a' + #10);
+  RunInChecked(LookPath('git'), ['add', 'f.txt'], RepoB);
+  RunInChecked(LookPath('git'), ['commit', '-q', '-m', 'seed'], RepoB);
+  MkdirAll(SubA, PermDirDefault);
+  MkdirAll(SubB, PermDirDefault);
+
+  { 桥绑无关目录，被迁会话永不撞在绑会话守卫 }
+  Br := TRuntimeBridge.Create(Home, RepoB);
+  try
+    Br.SetProjectRoots(Mgr, TStringArray.Create(SubA, SubB));
+    { a) 干净树随迁：同项目 a→b（尾斜杠顺带桥规整） }
+    S := OpenOrCreateSession(Home, SubA, 'mvchg');
+    S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+    S.Free;
+    CheckTrue(Br.MoveSessionById('mvchg',
+      EncodeWorkspaceKey(SubA), SubB + '/', True) = smoMoved,
+      'clean with-changes move reports smoMoved');
+    CheckFalse(IsDir(SessionPersistPath(Home,
+      EncodeWorkspaceKey(SubA), 'mvchg')), 'old bucket gone');
+    CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey(SubB),
+      'mvchg', M, Err), 'meta peeked at new bucket: ' + Err);
+    CheckEqual(SubB, M.Root, 'meta root rewritten normalized');
+    { b) 未知会话 fail-closed（装载失败无异常逃逸） }
+    CheckTrue(Br.MoveSessionById('ghost-zzz',
+      EncodeWorkspaceKey(SubA), SubB, True) = smoFailed,
+      'unknown session fails closed');
+    { c) 跨项目随迁拒绝且源保持 }
+    S := OpenOrCreateSession(Home, SubA, 'mvchg2');
+    S.RecordMessage(MakeTextMessage('m', mrUser, 'y'), 'test');
+    S.Free;
+    CheckTrue(Br.MoveSessionById('mvchg2', EncodeWorkspaceKey(SubA),
+      RepoB, True) = smoFailed, 'cross project with-changes rejected');
+    CheckTrue(IsDir(SessionPersistPath(Home, EncodeWorkspaceKey(SubA), 'mvchg2')),
+      'source intact after reject');
+  finally
+    Br.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { B80: 迁移目标规整单源直测（K93 NormalizeMoveDstRoot 接口暴露后首钉：
   去尾分隔符/去首尾空/根保持/相对按进程 cwd 落绝对。空串由调用方前置
   守卫拒收，此处不定空串语义。相对断言只钉性质不定字面，防 cwd 漂移） }
@@ -1220,6 +1300,7 @@ begin
   T.Test('rename bound via exit (K85)', @TestK85RenameBound);
   T.Test('rename during busy (K87)', @TestK87RenameDuringBusy);
   T.Test('bridge move session (K93)', @TestK93BridgeMoveSession);
+  T.Test('bridge move with changes (B83)', @TestK93BridgeMoveWithChanges);
   T.Test('normalize move dst root (B80)', @TestNormalizeMoveDstRoot);
   T.Test('aggregate list + foreign resume (K94)', @TestK94AggregateForeignResume);
   T.Test('new session', @TestNewSession);
