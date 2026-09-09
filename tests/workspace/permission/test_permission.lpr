@@ -6,6 +6,7 @@ uses
   nextpas.core.base,
   nextpas.core.test,
   code888.protocol,
+  code888.tools.exec,
   code888.workspace.permission;
 
 var
@@ -250,6 +251,41 @@ begin
   Ctx.ExecAllowlist[0] := 'git';
   Dec := Decide(Spec, Ctx);
   CheckTrue(Dec.Allowed, 'quoted command allowlisted by executed name');
+end;
+
+{ B127：裁决主名 ≡ 执行 argv[0] 跨单元 parity（B26 前提；permission 内联
+  扫描 vs tools.exec 分词器——分层禁环引故副本保留，此处把同义钉死；
+  双引号/路径取 base 等价类逐字面钉，不用推导式防同义重述）。 }
+procedure CheckPrincipalParity(const AInput: string; ATokenCount: Integer;
+  const AFirst, APrincipal: string);
+var
+  Toks: TStringArray;
+begin
+  Toks := TokenizeCommandLine(AInput);
+  CheckEqual(ATokenCount, Length(Toks), 'token count: ' + AInput);
+  if ATokenCount > 0 then
+    CheckEqual(AFirst, Toks[0], 'argv[0]: ' + AInput);
+  CheckEqual(APrincipal, ExecCommandPrincipal(AInput), 'principal: ' + AInput);
+end;
+
+procedure TestPrincipalTokenizerParity;
+begin
+  CheckPrincipalParity('git status', 2, 'git', 'git');
+  CheckPrincipalParity('/usr/bin/git status', 2, '/usr/bin/git', 'git');
+  CheckPrincipalParity('"git" status', 2, 'git', 'git');
+  CheckPrincipalParity('''ls'' -la', 2, 'ls', 'ls');
+  CheckPrincipalParity('"/usr/bin/git" status', 2, '/usr/bin/git', 'git');
+  CheckPrincipalParity('''/bin/echo'' hi', 2, '/bin/echo', 'echo');
+  CheckPrincipalParity('a"b c"d rest', 2, 'ab cd', 'ab cd');
+  CheckPrincipalParity('ec"ho" x', 2, 'echo', 'echo');
+  CheckPrincipalParity('  git   status  ', 2, 'git', 'git');
+  CheckPrincipalParity('git'#9'status', 2, 'git', 'git');
+  CheckPrincipalParity('echo "unclosed rest', 0, '', '');
+  CheckPrincipalParity('"git', 0, '', '');
+  CheckPrincipalParity('""', 1, '', '');
+  CheckPrincipalParity(#39#39' echo', 2, '', '');
+  CheckPrincipalParity('', 0, '', '');
+  CheckPrincipalParity('   ', 0, '', '');
 end;
 
 procedure TestExecNameNotAllowlistKey;
@@ -1717,6 +1753,7 @@ begin
   T.Test('Allow class scoped to class (M11)', @TestAllowClassScopedToClass);
   T.Test('Exec path command principal', @TestExecPathCommandPrincipal);
   T.Test('Exec quoted principal (B26)', @TestExecQuotedPrincipal);
+  T.Test('principal argv0 parity (B127)', @TestPrincipalTokenizerParity);
   T.Test('Exec name not allowlist key', @TestExecNameNotAllowlistKey);
   T.Test('Exec empty command', @TestExecEmptyCommand);
   T.Test('Exec command from JSON', @TestExecCommandFromJson);

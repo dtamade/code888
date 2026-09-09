@@ -439,18 +439,20 @@ function ExecCommandPrincipal(const Input: string): string;
 var
   S: string;
   I: Integer;
-  InS, InD: Boolean;
+  InS, InD, SawSpace: Boolean;
   Cur: string;
 begin
   { B26：与 ToolExec 的 TokenizeCommandLine 同语义取首 token（引号感知）——
     旧实现按空白硬切，`"git" status` 得主名 `"git"`（执行侧 argv[0] 却是 git），
     裁决与执行分叉（allowlist 误拒合法引用命令）。未闭合引号 → ''（执行侧
-    整行非法，两侧一致 fail-closed）。 }
+    整行非法，两侧一致 fail-closed；须整行扫描——首空格即 Break 会漏看
+    后续未闭合引号，`echo "unclosed` 即误判主名 echo）。 }
   S := Trim(Input);
   if S = '' then
     Exit('');
   InS := False;
   InD := False;
+  SawSpace := False;
   Cur := '';
   for I := 1 to Length(S) do
   begin
@@ -458,14 +460,14 @@ begin
     begin
       if S[I] = '''' then
         InS := False
-      else
+      else if not SawSpace then
         Cur := Cur + S[I];
     end
     else if InD then
     begin
       if S[I] = '"' then
         InD := False
-      else
+      else if not SawSpace then
         Cur := Cur + S[I];
     end
     else if S[I] = '''' then
@@ -473,8 +475,8 @@ begin
     else if S[I] = '"' then
       InD := True
     else if S[I] in [' ', #9, #10, #13] then
-      Break
-    else
+      SawSpace := True
+    else if not SawSpace then
       Cur := Cur + S[I];
   end;
   if InS or InD then
