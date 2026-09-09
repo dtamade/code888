@@ -59,7 +59,7 @@ function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
 { D19: session list 纯格式化——plain 多行文本（含 bound_worktree_id）}
 function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 { D19: session list 纯格式化——JSON 裸数组（逐条复用 session.MetaToJSON，
-  零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 {"items":[...]}）}
+  零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 ("items":[...])）}
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
 { M11 doctor: 运行中二进制存在性判定（CWD 无关；对照 codex 安装检查，拒 opencode 无 doctor 面） }
 function DoctorBinaryPresent(const AExePath: string): Boolean;
@@ -160,6 +160,7 @@ begin
     'render_mermaid', 'status_line', 'status_line_items',
     'status_line_command', 'status_line_refresh', 'status_line_padding',
     'session.project_roots', 'clipboard');
+  Result := nil;
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
@@ -462,6 +463,7 @@ end;
 
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
 begin
+  Result := nil;
   SetLength(Result, 5);
   { 1. 运行中二进制存在性（CWD 无关；相对路径假阴性修） }
   Result[0].Name := 'build binary';
@@ -1533,7 +1535,7 @@ begin
     ccSessionList:
       begin
         { D19: 当前 workspace-key 会话列表（含绑定缓存 bound_worktree_id；
-          --format json 对齐 doctor 的 {"items":[...]} 封装；plain 逐行） }
+          --format json 对齐 doctor 的 ("items":[...]) 封装；plain 逐行） }
         Home := Code888Home;
         WKey := EncodeWorkspaceKey(GetCwd);
         List := ListSessions(Home, WKey);

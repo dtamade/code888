@@ -8,7 +8,6 @@ program code888;
 uses
   nextpas.core.thread.init,
   SysUtils,
-  nextpas.core.base,
   code888.cli;
 
 var
@@ -16,13 +15,6 @@ var
   I: Integer;
   Code: Integer;
 begin
-  { 触达 core facade，确认 unit path（S0） }
-  if NEXTPAS_CORE_VERSION = '' then
-  begin
-    WriteLn(StdErr, 'error: nextpas.core not linked');
-    Halt(2);
-  end;
-
   SetLength(Args, ParamCount);
   for I := 1 to ParamCount do
     Args[I - 1] := ParamStr(I);
