@@ -1,32 +1,34 @@
 #!/usr/bin/env sh
 # 性能回归门（nextpas.core.bench 输出解析 + 阈值断言）
-# 阈值依据：docs/tui/PERFORMANCE.md §4.1 验收线（含 5-20× 余量），
-# 宽松到能挡「结构性回归（10-100× 倒退）」，不会因本机负载抖动误报。
+# 阈值依据：5 轮实测最小值 ×5（docs/tui/PERFORMANCE.md §4.1 验收线已内含，
+# 收紧后仍保留 ≥4× 实测余量，挡 10× 级结构性回归，不因本机负载抖动误报）。
 # 用法：make bench-check（先编译 bench）或
 #   BENCH_MIN_MS=100 build/bin/bench_phase1 | scripts/bench-check.sh
 set -u
 
 # 断言表：用例名子串 → 上限（µs/op）。负值 = 下限（Kops/s）。
+# 阈值依据：5 轮实测最小值 ×5（证据 bench-raw-*-r[1-5].log），
+# 相对实测最大值保留 ≥4× 余量，挡结构性回归而不因本机抖动误报。
 THR="
-tui.DiffInto.single-dirty:50
-tui.DiffInto.idle-zero:1000
-tui.DiffInto.full-change:500
+tui.DiffInto.single-dirty:10
+tui.DiffInto.idle-zero:921
+tui.DiffInto.full-change:318
 tui.Buffer.SetString.full:280
-tui.Scrollback.viewport-100k:900
+tui.Scrollback.viewport-100k:754
 tui.Render.stream-append:5000
-tui.Scrollback.append-throughput:-5
+tui.Scrollback.append-throughput:-44
 tui.AnsiBackend.DrawPatches.full:1000
-tui.AnsiParse.throughput:200000
+tui.AnsiParse.throughput:23150
 tui.StatusStripEscapes.throughput:50
-tui.ThemeValidate.throughput:2000
+tui.ThemeValidate.throughput:1480
 protocol.MakeTextMessage:200
-runtime.RunTurn.FoldStreamDeltas:5000
-git.DiffEx.two-file:20000
-git.Blame.small:15000
-session.Compact.1000-msgs:30000
-permission.Decide.exec-hot:5000
-config.Reload.3layer:15000
-server.JsonRpc.roundtrip:15000
+runtime.RunTurn.FoldStreamDeltas:1632
+git.DiffEx.two-file:12700
+git.Blame.small:12650
+session.Compact.1000-msgs:18500
+permission.Decide.exec-hot:3054
+config.Reload.3layer:8600
+server.JsonRpc.roundtrip:9550
 "
 fail=0
 matched=0
