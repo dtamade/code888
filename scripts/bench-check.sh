@@ -32,6 +32,16 @@ session.Compact.1000-msgs:18500
 permission.Decide.exec-hot:3054
 config.Reload.3layer:8600
 server.JsonRpc.roundtrip:9550
+# B134：5 个无阈值项补齐（此前 no-threshold 即放行，结构性回归不可见）。
+# 依据：300ms 门窗 5 轮最差值 ×5（证据 b134-phase1/tui-r[1-5].log + b131 门窗样本）：
+# deltas 最差 110.20→550；single-cell 最差 9.89→50；multi-dirty10 最差 42.55→215；
+# viewport-10k 最差 4.98ms→25000（轮均值 3.97–4.98，±11%，5× 余量）；
+# CSI-only 最差 6.86→35。相对最差值余量 5.0×，挡 ≥10× 级结构性回归。
+provider.Fake.ChatCompletion.deltas:550
+tui.Buffer.SetString.single-cell:50
+tui.DiffInto.multi-dirty10:215
+tui.Scrollback.viewport-10k:25000
+tui.AnsiParse.CSI-only:35
 "
 fail=0
 matched=0
