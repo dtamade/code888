@@ -219,6 +219,9 @@ type
     FHookRegistry: THookRegistry;
     FHookSeq: Integer;
     procedure Emit(const AEvent: TWorkspaceEvent);
+    { S31 进度事件：lifecycle 驱动分支起止发射 0%/完成 100%；
+      同步调用无中间百分比；失败走 OpFailed 终结、无 DONE }
+    procedure EmitProgress(const APhase: string; APercent: Integer);
     procedure Fail(const AOp, AError, ARecovery: string); overload;
     procedure Fail(const AFailed: TWorktreeOpFailed); overload;
     function RootKind: TRootKind;
@@ -809,6 +812,11 @@ begin
   end;
 end;
 
+procedure TWorkspace.EmitProgress(const APhase: string; APercent: Integer);
+begin
+  Emit(MakeWorktreeProgressEvent(APhase, APercent));
+end;
+
 { TWorktreeOpFailed }
 
 function TWorktreeOpFailed.Format: string;
@@ -922,6 +930,7 @@ begin
         FState := wsCreatingWT;
         if FLifecycle <> nil then
         begin
+          EmitProgress(OpName, 0);
           Ok := FLifecycle.CreateWorktree(ACmd.Name, ACmd.Ref,
             ACmd.Materializer, Id, WtPath, BaseRef, Failed);
           if Ok then
@@ -930,6 +939,7 @@ begin
             FPendingWtPath := WtPath;
             FPendingWtBaseRef := BaseRef;
             { CreatingWT 保持，等待 BindWorktree }
+            EmitProgress(OpName, 100);
             Emit(MakeWorktreeReadyEvent(Id, WtPath, BaseRef));
             Result := True;
           end
@@ -990,6 +1000,7 @@ begin
         FState := wsApplying;
         if FLifecycle <> nil then
         begin
+          EmitProgress(OpName, 0);
           Ok := FLifecycle.Apply(ACmd.ApplyMode, Failed);
           if Ok then
           begin
@@ -998,6 +1009,7 @@ begin
               FState := wsBoundWorktree
             else
               FState := wsBoundMain;
+            EmitProgress(OpName, 100);
             Emit(MakeApplyCompletedEvent);
             Result := True;
           end
@@ -1044,6 +1056,7 @@ begin
         FState := wsRemoving;
         if FLifecycle <> nil then
         begin
+          EmitProgress(OpName, 0);
           Ok := FLifecycle.RemoveWorktree(FActiveWorktree, Failed);
           if Ok then
           begin
@@ -1051,6 +1064,7 @@ begin
             FActiveWorktree := '';
             FRoot := FGitRoot;
             { Gone -> BoundMain（回主，ARCHITECTURE §6） }
+            EmitProgress(OpName, 100);
             Emit(MakeRootChangedEvent('', FRoot, rkMain));
             FState := wsBoundMain;
             Result := True;

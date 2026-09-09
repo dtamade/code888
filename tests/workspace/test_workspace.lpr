@@ -586,6 +586,12 @@ begin
     CheckEqual(LC.LastCreateMat, 'linked', 'materializer passed');
     CheckTrue(WS.State = wsCreatingWT, 'state creating_wt');
     WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
+    CheckEqual(0, E.Percent, 'start 0');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, 'progress done');
+    CheckEqual(100, E.Percent, 'done 100');
+    WS.PopEvent(E);
     CheckTrue(E.Kind = wekWorktreeReady, 'ready event');
     CheckEqual(E.WorktreeId, 'wt-mock-1', 'wt id');
 
@@ -698,6 +704,12 @@ begin
     CheckTrue(LC.LastApplyMode = amCommits, 'apply mode passed');
     CheckTrue(WS.State = wsBoundWorktree, 'back to bound_worktree');
     WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
+    CheckEqual(0, E.Percent, 'start 0');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, 'progress done');
+    CheckEqual(100, E.Percent, 'done 100');
+    WS.PopEvent(E);
     CheckTrue(E.Kind = wekApplyCompleted, 'apply completed event');
   finally
     WS.Free;
@@ -727,6 +739,9 @@ begin
     CheckFalse(Ok, 'apply fails');
     CheckTrue(WS.State = wsNeedsResolve, 'state needs_resolve');
     WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
+    CheckEqual(0, E.Percent, 'start 0');
+    WS.PopEvent(E);
     CheckTrue(E.Kind = wekApplyNeedsResolve, 'apply needs resolve event');
   finally
     WS.Free;
@@ -754,6 +769,9 @@ begin
     Ok := WS.Dispatch(MakeApplyCommand(amCommits));
     CheckFalse(Ok, 'apply fails');
     CheckTrue(WS.State = wsBoundWorktree, 'back to bound_worktree');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
+    CheckEqual(0, E.Percent, 'start 0');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed event');
     CheckTrue(Pos('disk full', E.Error) > 0, 'error has detail');
@@ -784,6 +802,133 @@ begin
     CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
     CheckEqual(WS.ActiveWorktree, '', 'active wt cleared');
     CheckEqual(WS.Root, '/repo', 'root back to git root');
+  finally
+    WS.Free;
+  end;
+end;
+
+{ S31 进度事件：lifecycle 驱动三分支（create/apply/remove）起止发射
+  起止相位（0%）与完成相位（100%）；失败走 OpFailed 终结、无 DONE }
+procedure TestWorktreeProgressCreate;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.ClearEvents;
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    CheckTrue(Ok, 'create ok');
+    CheckEqual(3, WS.EventCount, 'progress start + done + ready');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, '1st: progress start');
+    CheckEqual('CreateWorktree', E.Phase, 'start phase');
+    CheckEqual(0, E.Percent, 'start percent');
+    CheckTrue(E.HasPercent, 'start has percent');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, '2nd: progress done');
+    CheckEqual('CreateWorktree', E.Phase, 'done phase');
+    CheckEqual(100, E.Percent, 'done percent');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeReady, '3rd: ready');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestWorktreeProgressApply;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    WS.ClearEvents;
+    Ok := WS.Dispatch(MakeApplyCommand(amCommits));
+    CheckTrue(Ok, 'apply ok');
+    CheckEqual(3, WS.EventCount, 'progress start + done + completed');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, '1st: progress start');
+    CheckEqual('Apply', E.Phase, 'start phase');
+    CheckEqual(0, E.Percent, 'start percent');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, '2nd: progress done');
+    CheckEqual(100, E.Percent, 'done percent');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekApplyCompleted, '3rd: completed');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestWorktreeProgressRemove;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
+    WS.ClearEvents;
+    Ok := WS.Dispatch(MakeRemoveWorktreeCommand);
+    CheckTrue(Ok, 'remove ok');
+    CheckEqual(3, WS.EventCount, 'progress start + done + root changed');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, '1st: progress start');
+    CheckEqual('RemoveWorktree', E.Phase, 'start phase');
+    CheckEqual(0, E.Percent, 'start percent');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, '2nd: progress done');
+    CheckEqual(100, E.Percent, 'done percent');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekRootChanged, '3rd: root changed');
+  finally
+    WS.Free;
+  end;
+end;
+
+procedure TestWorktreeProgressFailure;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  Ok: Boolean;
+  E: TWorkspaceEvent;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  LC.CreateResult := False;
+  LC.CreateError := 'boom';
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    WS.ClearEvents;
+    Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
+    CheckFalse(Ok, 'create fails');
+    CheckEqual(2, WS.EventCount, 'progress start + op failed, no done');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, '1st: progress start');
+    CheckEqual(0, E.Percent, 'start percent');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeOpFailed, '2nd: op failed closes arc');
+    CheckTrue(Pos('boom', E.Error) > 0, 'error detail kept');
   finally
     WS.Free;
   end;
@@ -1162,12 +1307,14 @@ begin
     Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
     CheckFalse(Ok, 'create raises->dispatch fails');
     CheckTrue(WS.State = wsBoundMain, 'state rolled back to bound_main');
-CheckTrue(WS.EventCount > 0, 'has event');
-  { 跳过 attach 成功事件（wekAttached），取 op failed }
-  if WS.EventCount > 1 then
+    CheckEqual(3, WS.EventCount, 'attached + progress start + op failed');
     WS.PopEvent(E);
-  WS.PopEvent(E);
-  CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed event');
+    CheckTrue(E.Kind = wekAttached, 'attached event');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeProgress, 'progress start before raise');
+    CheckEqual(0, E.Percent, 'start 0');
+    WS.PopEvent(E);
+    CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed event');
     CheckTrue(Pos('CreateWorktree', E.OpName) > 0,
       'opname mentions op: ' + E.OpName);
     CheckTrue(Pos('mock create error', E.Error) > 0,
@@ -1265,6 +1412,10 @@ begin
   T.Test('apply conflict -> needs_resolve', @TestApplyConflict);
   T.Test('apply error -> op_failed', @TestApplyError);
   T.Test('remove worktree', @TestRemoveWorktree);
+  T.Test('progress create start/done (S31)', @TestWorktreeProgressCreate);
+  T.Test('progress apply start/done (S31)', @TestWorktreeProgressApply);
+  T.Test('progress remove start/done (S31)', @TestWorktreeProgressRemove);
+  T.Test('progress failure no done (S31)', @TestWorktreeProgressFailure);
   T.Test('syncdirty disabled (D26)', @TestSyncDirtyDisabled);
   T.Test('refresh status', @TestRefreshStatus);
 

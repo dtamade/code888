@@ -879,8 +879,13 @@ begin
       CheckTrue(Ok, 'create worktree');
       CheckTrue(WS.State = wsCreatingWT, 'creating_wt');
 
-      WS.PopEvent(E);
-      WS.PopEvent(E);
+      WS.PopEvent(E); { attached }
+      WS.PopEvent(E); { progress start }
+      CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
+      WS.PopEvent(E); { progress done }
+      CheckTrue(E.Kind = wekWorktreeProgress, 'progress done');
+      WS.PopEvent(E); { ready }
+      CheckTrue(E.Kind = wekWorktreeReady, 'ready event');
       Ok := WS.Dispatch(MakeBindWorktreeCommand(E.WorktreeId));
       CheckTrue(Ok, 'bind');
       CheckTrue(WS.State = wsBoundWorktree, 'bound_worktree');
