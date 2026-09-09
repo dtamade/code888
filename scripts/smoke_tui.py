@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """code888 TUI 真终端冒烟（S29/S30）。
 
-用法: python3 scripts/smoke_tui.py [--timeout N] [--home DIR]
+用法: python3 scripts/smoke_tui.py [--home DIR]
+
+全量 28 轮约需 240s（2026-09-09 实测 234s）：外层 timeout 不得低于 300s，
+120s 必在 round8.2 附近被杀（exit 124），属 harness 上限不足，非产品挂起。
 
 在 PTY 里启动 `code888 tui`（默认 fake provider，零网络），
 验证端到端闭环：
