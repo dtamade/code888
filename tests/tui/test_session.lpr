@@ -83,6 +83,7 @@ end;
 { 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
 function PngHeader(AWidth, AHeight: Integer): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 24);
   Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
   Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
@@ -153,8 +154,6 @@ var
   Ext: TTuiSideExt;
   Sub: TSubagentInfo;
   R: string;
-  L: TAnsiLineArray;
-  LL: Integer;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -368,7 +367,6 @@ var
   Sess: TuiSession;
   B: TBuffer;
   Th: TTuiTheme;
-  Fx: array[0..3] of TTuiEffect;
   L: TAnsiLineArray;
   I: Integer;
 begin
@@ -407,7 +405,6 @@ var
   Sess: TuiSession;
   B: TBuffer;
   Th: TTuiTheme;
-  Fx: array[0..3] of TTuiEffect;
   L: TAnsiLineArray;
   I: Integer;
   LTrack: Integer;
@@ -1972,7 +1969,6 @@ var
   Fx: array[0..3] of TTuiEffect;
   R: string;
   L: TAnsiLineArray;
-  LL: Integer;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -2063,7 +2059,6 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   Fx: array[0..3] of TTuiEffect;
-  R0, R1: string;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -2076,8 +2071,6 @@ begin
   { 输入 '/' → 分组列表弹出层盖 scrollback 底部（提示 24/组头 23/命令 22 起） }
   Sess.ApplyAction(taTypeChar, 0, '/', Fx);
   Sess.Render(B);
-  R0 := RowAsString(B, 26);
-  R1 := RowAsString(B, 27);
   CheckTrue(Pos('resume', RowAsString(B, 27)) > 0, 'overlay lists commands');
   CheckTrue(Pos('/', RowAsString(B, 26)) = 0, 'group header row (no slash)');
   CheckTrue(Pos('Esc', RowAsString(B, 28)) > 0, 'overlay hint row');
@@ -2670,7 +2663,6 @@ function MakeNavTallSnap: TSessionSnapshot;
 var
   A: array of TMessage;
   S: TSessionSnapshot;
-  I: Integer;
 begin
   SetLength(A, 6);
   A[0].Id := 'u1'; A[0].Role := mrUser;
@@ -3625,7 +3617,7 @@ end;
 
 { ── S44 子树对比（对比子模态 picker → 结果视图）─────────────────────── }
 
-{ S44：ModalActCount 值域 {7,6,5}——失败双根 7 / 无失败双根 6（尾部连续隐藏
+{ S44：ModalActCount 值域 7/6/5——失败双根 7 / 无失败双根 6（尾部连续隐藏
   只藏 diff、locate@5 可见 no-op）/ 单根无失败 5（两开关全隐） }
 procedure TestModalActCountDomain;
 var
@@ -3959,7 +3951,6 @@ procedure TestMermaidNodeClick;
 var
   Sess: TuiSession;
   B: TBuffer;
-  LBlk: TScrollbackBlock;
 begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeSnap(
@@ -3968,7 +3959,6 @@ begin
     '```'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  LBlk := Sess.Model.BlockAt(0);
   { A 盒（块内行 0..2 列 0..4）：标签行/顶边框行命中 → 复制 'A'（S46 +1） }
   Sess.ApplyMouse(mkDown, mbLeft, 2, 2, 0);
   Sess.ApplyMouse(mkUp, mbLeft, 2, 2, 0);
@@ -4340,7 +4330,6 @@ procedure TestK84PickerRename;
 var
   Sess: TuiSession;
   Metas: TSessionMetaArray;
-  K: TKeyEvent;
   Fx: array[0..3] of TTuiEffect;
   Cap: TK84RenameCapture;
   B: TBuffer;
@@ -4928,11 +4917,9 @@ end;
 procedure TestStatusCommand;
 var
   Sess: TuiSession;
-  B: TBuffer;
   St: TTuiStatusInfo;
   Fx: array[0..3] of TTuiEffect;
   LJoined: string;
-  I: Integer;
   LItems: TStatusLineItemArray;
   X: TStatusLineItem;
 var

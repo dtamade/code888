@@ -650,7 +650,7 @@ end;
 
 procedure TestNowTsRealIsoOnDisk;
 var
-  Home, WKey, MetaPath, MetaText, Ts: string;
+  Home, MetaPath, MetaText, Ts: string;
   S: TSession;
   M: TSessionMeta;
   Err: string;
@@ -659,7 +659,6 @@ var
   OkShape: Boolean;
 begin
   Home := PathJoin2(GetTempDir, 'code888-ts-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
-  WKey := EncodeWorkspaceKey('/ws/ts');
   S := CreatePersistedSession(Home, '/ws/ts', 'ts1');
   S.SaveMeta;
   MetaPath := PathJoin2(S.PersistDir, 'meta.json');
@@ -726,13 +725,12 @@ end;
 
 procedure TestAppendReadonlyFails;
 var
-  Home, WKey, Dir: string;
+  Home, Dir: string;
   S: TSession;
   Raised: Boolean;
   Ev: TEvent;
 begin
   Home := PathJoin2(GetTempDir, 'code888-ro-' + IntToStr(Random(1000000)));
-  WKey := EncodeWorkspaceKey('/ws/ro');
   S := CreatePersistedSession(Home, '/ws/ro', 'ro1');
   Dir := S.PersistDir;
   { make dir read-only so append fails }
@@ -832,13 +830,12 @@ end;
 procedure TestMetaUpdatesOnAppend;
 { durable AppendEvent 必须刷新 meta.json 的 event_count / updated_at }
 var
-  Home, WKey, MetaPath, Meta1, Meta2: string;
+  Home, MetaPath, Meta1, Meta2: string;
   S: TSession;
   M1, M2: TSessionMeta;
   Err: string;
 begin
   Home := PathJoin2(GetTempDir, 'code888-meta-app-' + IntToStr(Random(1000000)));
-  WKey := EncodeWorkspaceKey('/ws/meta-app');
   S := CreatePersistedSession(Home, '/ws/meta-app', 'meta-app-1');
   MetaPath := PathJoin2(S.PersistDir, 'meta.json');
   Meta1 := ReadFileText(MetaPath);
@@ -1232,13 +1229,12 @@ end;
 
 procedure TestSetTitleFlushesMeta;
 var
-  Home, WKey: string;
+  Home: string;
   S: TSession;
   M: TSessionMeta;
   Err: string;
 begin
   Home := PathJoin2(GetTempDir, 'code888-title-' + IntToStr(Random(1000000)));
-  WKey := EncodeWorkspaceKey('/ws/title');
   S := CreatePersistedSession(Home, '/ws/title', 't1');
   S.Title := 'explicit-title';
   CheckTrue(TryMetaFromJSON(ReadFileText(PathJoin2(S.PersistDir, 'meta.json')),
