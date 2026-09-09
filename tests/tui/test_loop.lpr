@@ -821,6 +821,23 @@ begin
   CheckTrue(Copy(LRel, System.Length(LRel) - 7, 8) = 'rel/path',
     'relative tail kept');
 end;
+
+{ B106：词法根内副本 parity 直测——与 permission.PathStartsWithRoot 同语义
+  （B98 退化根 fail-closed）；副本今日仍是旧体，空根两腿先红后随同步变绿。 }
+procedure TestTuiPathWithinRoot;
+begin
+  CheckTrue(TuiPathWithinRoot('/work/proj', '/work/proj'), 'exact root');
+  CheckTrue(TuiPathWithinRoot('/work/proj', '/work/proj/a'), 'subpath');
+  CheckTrue(TuiPathWithinRoot('/', '/'), 'fs root self');
+  CheckTrue(not TuiPathWithinRoot('/', '/etc/passwd'), 'fs root denies');
+  CheckTrue(not TuiPathWithinRoot('/work/proj', '/work/proj-evil'),
+    'sibling denied');
+  CheckTrue(not TuiPathWithinRoot('', '/etc/passwd'),
+    'empty root denies absolute');
+  CheckTrue(not TuiPathWithinRoot('', 'relative'),
+    'empty root denies relative');
+  CheckTrue(TuiPathWithinRoot('', ''), 'empty identity');
+end;
 procedure TestNewSession;
 var
   Br: TRuntimeBridge;
@@ -1348,6 +1365,7 @@ begin
   T.Test('bridge move with changes (B83)', @TestK93BridgeMoveWithChanges);
   T.Test('bridge delete guards (B84)', @TestBridgeDeleteSessionGuards);
   T.Test('normalize move dst root (B80)', @TestNormalizeMoveDstRoot);
+  T.Test('path within root parity (B106)', @TestTuiPathWithinRoot);
   T.Test('aggregate list + foreign resume (K94)', @TestK94AggregateForeignResume);
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);

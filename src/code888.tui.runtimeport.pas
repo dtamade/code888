@@ -196,6 +196,12 @@ type
   接口暴露仅供门测直驱契约，生产调用仍走 MoveSessionById。 }
 function NormalizeMoveDstRoot(const APath: string): string;
 
+{ B106 词法根内判定内联副本（见 implementation：permission 原语的装配点
+  内联，TUI 不直连 permission 裁决域）。
+  接口暴露仅供门测直驱 parity 契约（与 PathStartsWithRoot 同语义：退化根
+  fail-closed；改原语必须同步改副本，反之亦然）。 }
+function TuiPathWithinRoot(const ARoot, APath: string): Boolean;
+
 implementation
 
 uses
@@ -234,13 +240,19 @@ begin
 end;
 
 { 词法根内判定（permission.PathStartsWithRoot 纯谓词的装配点内联：
-  TUI 不直连 permission 裁决域；输入已归一，仅前缀比对，无 IO 无异常） }
+  TUI 不直连 permission 裁决域；输入已归一，仅前缀比对，无 IO 无异常。
+  B106：与原语同语义（退化根 fail-closed：空根仅空对空，'/' 根仅自等）；
+  改原语必须同步改此处 parity 测试，反之亦然。） }
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean; inline;
 var
   R, P: string;
 begin
   R := ExcludeTrailingPathDelimiter(PathToSlash(ARoot));
   P := PathToSlash(APath);
+  if R = '' then
+    Exit(P = '');
+  if R = '/' then
+    Exit(P = '/');
   Result := (P = R) or (Pos(R + '/', P) = 1);
 end;
 
