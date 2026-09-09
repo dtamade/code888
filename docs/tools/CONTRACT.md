@@ -133,7 +133,7 @@ const
 procedure TruncateToolResult(var AResult: TToolResult);
 ```
 
-- `trbText`：行数 + 字节双重截断。先截行，再截字节，各加 marker。
+- `trbText`：行数 + 字节双重截断。先截行，再截字节，各加 marker。行数按 POSIX（末尾换行不另计一行；恰帽全量无 marker，帽+1 如实标记）。
 - `trbJson`：字节截断后降级为 `trbText`（JSON 截断后不合法）。
 - `trbError`：不截断（错误信息完整保留）。
 

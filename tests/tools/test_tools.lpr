@@ -1569,6 +1569,40 @@ begin
   CheckEqual(Ord(trbText), Ord(R.BodyKind), 'still trbText');
 end;
 
+{ B99：行帽边界——恰 MAX 行（换行结尾）全量无 marker；旧 CountLines 把末尾
+  换行多计一行致误截并谎报 '1 more lines' }
+procedure TestTruncateExactMaxLinesUntouched;
+var
+  R: TToolResult;
+  Big: string;
+  I: Integer;
+begin
+  Big := '';
+  for I := 1 to MAX_TOOL_OUTPUT_LINES do
+    Big := Big + 'line ' + IntToStr(I) + #10;
+  R := MakeToolResultOkText('', Big);
+  TruncateToolResult(R);
+  CheckEqual(Big, R.Text, 'exact max lines full content');
+  CheckTrue(Pos('truncated', R.Text) = 0, 'no bogus marker');
+end;
+
+{ B99：行帽+1——2001 行截断并如实标记 '1 more lines'（锁修复方向） }
+procedure TestTruncateOverMaxLinesMarker;
+var
+  R: TToolResult;
+  Big: string;
+  I: Integer;
+begin
+  Big := '';
+  for I := 1 to MAX_TOOL_OUTPUT_LINES + 1 do
+    Big := Big + 'line ' + IntToStr(I) + #10;
+  R := MakeToolResultOkText('', Big);
+  TruncateToolResult(R);
+  CheckTrue(Pos('...[truncated: 1 more lines]', R.Text) > 0, 'exact marker');
+  CheckTrue(Pos('line 2000' + #10, R.Text) > 0, 'keeps 2000 lines');
+  CheckTrue(Pos('line 2001', R.Text) = 0, 'drops 2001st line');
+end;
+
 procedure TestTruncateLongLines;
 var
   R: TToolResult;
@@ -2061,6 +2095,8 @@ begin
 
   { 输出截断 S4 }
   T.Test('truncate short text', @TestTruncateShortText);
+  T.Test('truncate exact max lines (B99)', @TestTruncateExactMaxLinesUntouched);
+  T.Test('truncate over max lines marker (B99)', @TestTruncateOverMaxLinesMarker);
   T.Test('truncate long lines', @TestTruncateLongLines);
   T.Test('truncate large bytes', @TestTruncateLargeBytes);
   T.Test('truncate json degrades', @TestTruncateJsonDegrades);

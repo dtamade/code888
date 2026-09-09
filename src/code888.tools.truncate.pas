@@ -14,13 +14,16 @@ function TruncationMarker(const AOmitted: Integer): string;
 
 implementation
 
+{ POSIX 行数：'' → 0；否则换行符个数，末尾无换行再加一（末尾换行不
+  另起空行——旧实现恒多计一行，致恰帽误截与谎报 marker）。 }
 function CountLines(const S: string): Integer;
 var
   I: Integer;
 begin
   if S = '' then Exit(0);
-  Result := 1;
+  Result := 0;
   for I := 1 to Length(S) do if S[I] = #10 then Inc(Result);
+  if S[Length(S)] <> #10 then Inc(Result);
 end;
 
 function FindLineEnd(const S: string; AMaxLines: Integer): Integer;
