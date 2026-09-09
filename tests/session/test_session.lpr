@@ -199,6 +199,54 @@ begin
   CheckTrue(Raised, 'over-clamp raises');
 end;
 
+{ ==== 会话更新序直测（B103）：空/单安全；乱序输入按 UpdatedAt 降序；
+  同戳终止且值序列确定（不定稳定位，只钉值序）；-c/列表取首即最新。 ==== }
+
+procedure TestSortSessionsByUpdatedDesc;
+var
+  Arr: TSessionMetaArray;
+begin
+  SetLength(Arr, 0);
+  SortSessionsByUpdatedDesc(Arr);
+  CheckEqual(Int64(0), Int64(Length(Arr)), 'empty safe');
+  SetLength(Arr, 1);
+  Arr[0].Id := 'only';
+  Arr[0].UpdatedAt := '2026-01-01T00:00:01';
+  SortSessionsByUpdatedDesc(Arr);
+  CheckEqual('only', Arr[0].Id, 'single kept');
+  SetLength(Arr, 5);
+  Arr[0].Id := 'c';
+  Arr[0].UpdatedAt := '2026-01-01T00:00:03';
+  Arr[1].Id := 'a';
+  Arr[1].UpdatedAt := '2026-01-01T00:00:01';
+  Arr[2].Id := 'e';
+  Arr[2].UpdatedAt := '2026-01-01T00:00:05';
+  Arr[3].Id := 'b';
+  Arr[3].UpdatedAt := '2026-01-01T00:00:02';
+  Arr[4].Id := 'd';
+  Arr[4].UpdatedAt := '2026-01-01T00:00:04';
+  SortSessionsByUpdatedDesc(Arr);
+  CheckEqual('e', Arr[0].Id, 'first newest');
+  CheckEqual('d', Arr[1].Id, 'second');
+  CheckEqual('c', Arr[2].Id, 'third');
+  CheckEqual('b', Arr[3].Id, 'fourth');
+  CheckEqual('a', Arr[4].Id, 'last oldest');
+  SetLength(Arr, 4);
+  Arr[0].Id := 'x1';
+  Arr[0].UpdatedAt := '2026-01-01T00:00:03';
+  Arr[1].Id := 'y1';
+  Arr[1].UpdatedAt := '2026-01-01T00:00:01';
+  Arr[2].Id := 'x2';
+  Arr[2].UpdatedAt := '2026-01-01T00:00:03';
+  Arr[3].Id := 'y2';
+  Arr[3].UpdatedAt := '2026-01-01T00:00:01';
+  SortSessionsByUpdatedDesc(Arr);
+  CheckEqual('2026-01-01T00:00:03', Arr[0].UpdatedAt, 'dup head');
+  CheckEqual('2026-01-01T00:00:03', Arr[1].UpdatedAt, 'dup head2');
+  CheckEqual('2026-01-01T00:00:01', Arr[2].UpdatedAt, 'dup tail');
+  CheckEqual('2026-01-01T00:00:01', Arr[3].UpdatedAt, 'dup tail2');
+end;
+
 procedure TestBudgetReserveCommitRelease;
 var
   S: TSession;
@@ -2578,6 +2626,7 @@ begin
   T.Test('INV snapshot immutable', @TestSnapshotImmutableDeep);
   T.Test('FUNC budget reserve/commit/release', @TestBudgetReserveCommitRelease);
   T.Test('FUNC budget pure rules (B102)', @TestBudgetPureRules);
+  T.Test('FUNC sort by updated desc (B103)', @TestSortSessionsByUpdatedDesc);
   T.Test('EDGE budget negative rejected', @TestBudgetRejectNegative);
   T.Test('FUNC bind one active', @TestBindOneActive);
   T.Test('FUNC compact meta event', @TestCompactMeta);
