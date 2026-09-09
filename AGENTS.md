@@ -12,6 +12,8 @@
    底层能力 100% 来自 **nextpas.core.**（http / io / json / fs 等 facade）  
    **禁止**引用 FPC RTL（Classes.TStream、SysUtils、System. 等）作为 app 代码路径；**只** `uses nextpas.core.io.*`、`nextpas.core.json.*` 等 facade。  
    stream_adapter 存在于 core 内；code888 不得作为公开依赖使用。  
+   core 缺能力时**不许**回退 RTL——走第 7 条反哺补齐（新 facade 或新模块均可）。  
+   code888 内沉淀的通用能力（解析 / 算法 / 容器）应抽成 nextpas.core 新模块，保持项目层薄；每轮打磨顺带审视一次。  
    → [`docs/nextpas-core-bridge.md`](docs/nextpas-core-bridge.md)
 
 3. **设计方法论：多仓对照 · 择优（强制）**  
