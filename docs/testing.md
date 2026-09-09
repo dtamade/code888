@@ -1,6 +1,6 @@
 # testing.md — code888 测试体系
 
-> 门测入口 `make test`（全绿：**41 个测试二进制 / 13 门测目标**）；通过条目数
+> 门测入口 `make test`（全绿：**42 个测试二进制 / 13 门测目标**）；通过条目数
 > 唯一记录 = [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字
 > （计数法见 [`design-conventions.md`](./design-conventions.md) §6.3）。
 > 测试框架唯一来源：`nextpas.core.test`（禁止手写第二套框架）。
