@@ -93,6 +93,7 @@ end;
 { 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
 function PngHeader(AWidth, AHeight: Integer): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 24);
   Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
   Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;
@@ -482,6 +483,7 @@ begin
   M.SetWrapWidth(60);
   N := M.ViewportLinesFold(0, 20, Default(TScrollbackFoldOptions), V,
     Default(TTextSelection));
+  CheckEqual(6, N, 'thinking 3 + write head + result summary + body');
   { thinking 块折叠：前 2 行（··· deep / reason）+ K68 摘要
     （DurationMs 未测得 → '… Thought' 无时长回退） }
   CheckTrue(Pos('··· deep', V[0].Text) > 0, 'thinking head decorated');
