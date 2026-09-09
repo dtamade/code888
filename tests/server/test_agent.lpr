@@ -1359,6 +1359,31 @@ begin
   CheckTrue(not ConstantTimeStrEq('sekret-token', ''), 'nonempty vs empty');
 end;
 
+procedure TestDefaultServerConfirm;
+var
+  Approved: Boolean;
+  Feedback: string;
+begin
+  { B91：server 缺省审批——plan 特例放行 + 只读放行 + 写操作拒绝 }
+  CheckTrue(DefaultServerConfirm(TOOL_PLAN, 'reason', Approved, Feedback),
+    'plan returns True');
+  CheckTrue(Approved, 'plan headless approved');
+  CheckEqual('', Feedback, 'plan feedback empty');
+  CheckTrue(DefaultServerConfirm(TOOL_READFILE, 'reason', Approved, Feedback),
+    'readonly returns True');
+  CheckTrue(Approved, 'readonly approved');
+  CheckTrue(DefaultServerConfirm(TOOL_WRITEFILE, 'reason', Approved, Feedback),
+    'write returns True');
+  CheckTrue(not Approved, 'write not approved');
+  CheckTrue(DefaultServerConfirm(TOOL_EXEC, 'reason', Approved, Feedback),
+    'exec returns True');
+  CheckTrue(not Approved, 'exec not approved');
+  CheckTrue(DefaultServerConfirm('NoSuchTool', 'reason', Approved, Feedback),
+    'unknown returns True');
+  CheckTrue(not Approved, 'unknown not approved');
+  CheckEqual('', Feedback, 'deny feedback empty');
+end;
+
 procedure TestEventFilteringWhiteList;
 var
   LocalServer: TAgentServer;
@@ -2179,6 +2204,7 @@ begin
   T.Test('auth required before other methods', @TestAuthRequiredBeforeOtherMethods);
   T.Test('auth happy path', @TestAuthHappyPath);
   T.Test('constant-time token compare (M12 auth)', @TestConstantTimeStrEq);
+  T.Test('default server confirm policy (M12 S5)', @TestDefaultServerConfirm);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);
   T.Test('initialize subscribes events', @TestInitializeSubscribesEvents);
   T.Test('control ping/status/shutdown', @TestControlPingStatusShutdown);
