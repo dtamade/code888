@@ -630,7 +630,7 @@ var
   FoldErr: string;
   FoundTool: Boolean;
 begin
-  { partial_json 拼接 {"a": + 9} → {"a":9}（Fold 校验合法 JSON） }
+  { partial_json 两段拼接成合法 JSON（Fold 校验） }
   Body :=
     'data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather"}}' + #10#10 +
     'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"a\":"}}' + #10#10 +
@@ -664,7 +664,7 @@ begin
   CheckEqual(Int64(1), Int64(Ends), 'end');
   CheckEqual('{"a":9}', EndInput, 'joined ToolInput on end');
   CheckEqual(Ord(frToolCalls), Ord(Acc[High(Acc)].FinishReason), 'tool_use fr');
-  { Fold 门：ToolInput 进入 message，非 {} }
+  { Fold 门：ToolInput 进入 message，非空对象 }
   CheckTrue(FoldStreamDeltas(Acc, 'fold-an', Asst, FoldErr), 'fold: ' + FoldErr);
   FoundTool := False;
   for I := 0 to High(Asst.Parts) do
@@ -780,7 +780,7 @@ begin
   CheckTrue(Pos('"role":"tool"', Body) > 0, 'role tool');
   CheckTrue(Pos('sunny 72F', Body) > 0, 'result content');
   CheckTrue(Pos('"type":"function"', Body) > 0, 'function type');
-  { arguments 经 B.Str 转义后形如 {\"city\":\"SF\"} }
+  { arguments 经 B.Str 转义后含转义引号 }
   CheckTrue(Pos('city', Body) > 0, 'args city key present');
   CheckTrue(Pos('SF', Body) > 0, 'args city value');
   CheckTrue(Pos('"arguments"', Body) > 0, 'arguments string field');
@@ -1118,7 +1118,7 @@ var
   IdA, IdB, InA, InB: string;
   FoundA, FoundB: Boolean;
 begin
-  { arguments 碎片拼接成合法 JSON：{"n":1} / {"n":2} }
+  { arguments 碎片拼接成合法 JSON（两路 n 为 1/2） }
   Body :=
     'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a",' +
     '"type":"function","function":{"name":"read_a","arguments":"{\"n\":"}}]}}]}' + #10#10 +
@@ -1591,7 +1591,6 @@ var
   P: TAnthropicMessagesProvider;
   Msgs: array of TMessage;
   Tools: array of TToolSpec;
-  Comp: ILLMCompletion;
   Body: string;
   Opts: TCompletionOptions;
 begin
@@ -1609,7 +1608,7 @@ begin
   P.SetTransport(Mock);
   Opts := CompletionOptions('claude-tc', CTempUnset, 512);
   Opts.ToolChoice := ToolChoiceRequired; { → type:any }
-  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  P.ChatCompletionOpts(Msgs, Tools, Opts);
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"tool_choice"', Body) > 0, 'tool_choice present');
   CheckTrue(Pos('"type":"any"', Body) > 0, 'required→any');
@@ -1619,7 +1618,7 @@ begin
     '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
   P.SetTransport(Mock);
   Opts.ToolChoice := ToolChoiceAuto;
-  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  P.ChatCompletionOpts(Msgs, Tools, Opts);
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"type":"auto"', Body) > 0, 'auto');
 
@@ -1628,7 +1627,7 @@ begin
     '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
   P.SetTransport(Mock);
   Opts.ToolChoice := ToolChoiceNone;
-  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  P.ChatCompletionOpts(Msgs, Tools, Opts);
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"type":"none"', Body) > 0, 'none');
 
@@ -1637,7 +1636,7 @@ begin
     '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
   P.SetTransport(Mock);
   Opts.ToolChoice := ToolChoiceNamed('search');
-  Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+  P.ChatCompletionOpts(Msgs, Tools, Opts);
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"type":"tool"', Body) > 0, 'named type tool');
   CheckTrue(Pos('"name":"search"', Body) > 0, 'named name');
@@ -1879,7 +1878,6 @@ var
   P: TAnthropicMessagesProvider;
   Msgs: array of TMessage;
   Tools: array of TToolSpec;
-  Comp: ILLMCompletion;
   URL: string;
 begin
   SetLength(Msgs, 1);
@@ -1893,7 +1891,7 @@ begin
   P.SetStream(False);
   P.SetBaseURL('https://proxy.example.com');
   P.SetTransport(Mock);
-  Comp := P.ChatCompletion(Msgs, Tools);
+  P.ChatCompletion(Msgs, Tools);
   URL := Mock.LastRequest.URL;
   CheckEqual('https://proxy.example.com/v1/messages', URL, 'custom base');
 
@@ -1902,7 +1900,7 @@ begin
     '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
   P.SetBaseURL('https://proxy.example.com/');
   P.SetTransport(Mock);
-  Comp := P.ChatCompletion(Msgs, Tools);
+  P.ChatCompletion(Msgs, Tools);
   URL := Mock.LastRequest.URL;
   CheckEqual('https://proxy.example.com/v1/messages', URL, 'trailing slash');
 end;
@@ -2078,7 +2076,6 @@ var
   Tools: array of TToolSpec;
   Hdrs: TLLMHttpHeaderArray;
   Raised: Boolean;
-  E: ELLMError;
 begin
   Hdrs := nil;
   AppendLLMHeader(Hdrs, 'Retry-After', '5');
@@ -2091,14 +2088,12 @@ begin
   Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
   SetLength(Tools, 0);
   Raised := False;
-  E := nil;
   try
     P.ChatCompletion(Msgs, Tools);
   except
     on Ex: ELLMError do
     begin
       Raised := True;
-      E := Ex;
       CheckEqual(Ord(lecRateLimited), Ord(Ex.Code), '429 code');
       CheckEqual(Int64(5000), Ex.RetryAfterMs, 'retry 5s → 5000ms');
       CheckTrue(Pos('retry_after_ms=5000', Ex.Message) > 0, 'msg hint: ' + Ex.Message);
@@ -3477,6 +3472,7 @@ end;
 function TFakeSSEBreakTransport.RoundTrip(
   const Req: TLLMHttpRequest): TLLMHttpResponse;
 begin
+  Result := EmptyLLMResponse;
   raise ECore.Create('stream-only fake must not RoundTrip');
 end;
 
@@ -3606,6 +3602,8 @@ begin
         end;
       sdkMessageEnd:
         SawEnd := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
     end;
   CheckTrue(SawText, 'partial text delivered before break');
   CheckTrue(SawErr, 'transport break surfaced as error delta');
@@ -3655,6 +3653,8 @@ begin
         end;
       sdkMessageEnd:
         SawEnd := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
     end;
   CheckTrue(SawText, 'partial text delivered before break');
   CheckTrue(SawErr, 'transport break surfaced as error delta');
@@ -3693,6 +3693,8 @@ begin
       sdkTextDelta: SawText := True;
       sdkMessageEnd: SawEnd := True;
       sdkError: SawErr := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
     end;
   CheckTrue(SawText, 'text delivered');
   CheckTrue(SawEnd, 'clean EOF synthesizes graceful end');
@@ -3824,6 +3826,7 @@ end;
 function TScriptedSSETransport.RoundTrip(
   const Req: TLLMHttpRequest): TLLMHttpResponse;
 begin
+  Result := EmptyLLMResponse;
   raise ECore.Create('stream-only fake must not RoundTrip');
 end;
 
@@ -3932,6 +3935,8 @@ begin
       sdkTextDelta: SawText := Deltas[I].Text = 'rescued';
       sdkMessageEnd: SawEnd := True;
       sdkError: SawErr := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
     end;
   CheckTrue(SawText, 'text after retry');
   CheckTrue(SawEnd, 'graceful end after retry');
@@ -3978,6 +3983,8 @@ begin
       sdkTextDelta: SawText := Deltas[I].Text = 'saved';
       sdkMessageEnd: SawEnd := True;
       sdkError: SawErr := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
     end;
   CheckTrue(SawText, 'anthropic text after retry');
   CheckTrue(SawEnd, 'anthropic graceful end after retry');
@@ -4020,6 +4027,8 @@ begin
     case Deltas[I].Kind of
       sdkTextDelta: SawText := Deltas[I].Text = 'after429';
       sdkMessageEnd: SawEnd := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
     end;
   CheckTrue(SawText, 'text after 429 retry');
   CheckTrue(SawEnd, 'graceful end after 429 retry');
@@ -4184,6 +4193,8 @@ begin
       sdkTextDelta: SawText := Deltas[I].Text = 'k74 ok';
       sdkMessageEnd: SawEnd := True;
       sdkError: SawErr := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
     end;
   CheckTrue(SawText, 'text after hint-delayed retry');
   CheckTrue(SawEnd, 'graceful end');
@@ -4232,6 +4243,8 @@ begin
       sdkTextDelta: SawText := Deltas[I].Text = 'k74 claude';
       sdkMessageEnd: SawEnd := True;
       sdkError: SawErr := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
     end;
   CheckTrue(SawText, 'text after hint-delayed retry');
   CheckTrue(SawEnd, 'graceful end');
