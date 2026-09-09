@@ -1905,6 +1905,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse(
     '{"items":[{"content":"a","status":"pending"},{"content":"b"},' +
     '{"content":"c","status":"completed"}]}', Doc);
@@ -1923,6 +1924,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{"items":[{"content":"a","status":"flying"}]}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolTodo(Ctx, Doc.Root, Result);
@@ -1937,6 +1939,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{"items":[{"status":"pending"}]}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolTodo(Ctx, Doc.Root, Result);
@@ -1951,6 +1954,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{"items":[{"content":""}]}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolTodo(Ctx, Doc.Root, Result);
@@ -1965,6 +1969,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{"items":[{"content":"a","priority":"high"},' +
     '{"content":"b"},{"content":"c","priority":"low"}]}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
@@ -1980,6 +1985,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{"items":[{"content":"a","priority":"urgent"}]}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolTodo(Ctx, Doc.Root, Result);
@@ -1994,6 +2000,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{"nope":1}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolTodo(Ctx, Doc.Root, Result);
@@ -2010,6 +2017,7 @@ var
   LItems: string;
   I: Integer;
 begin
+  Ctx := Default(TToolContext);
   LItems := '';
   for I := 0 to MAX_TODO_ITEMS do
   begin
@@ -2031,6 +2039,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{"content":"1. read\\n2. write"}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolPlan(Ctx, Doc.Root, Result);
@@ -2046,6 +2055,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolPlan(Ctx, Doc.Root, Result);
@@ -2060,6 +2070,7 @@ var
   Doc: IJsonDocument;
   Ok: Boolean;
 begin
+  Ctx := Default(TToolContext);
   TryJsonParse('{"content":""}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolPlan(Ctx, Doc.Root, Result);
@@ -2074,6 +2085,7 @@ var
   Ok: Boolean;
   LContent: string;
 begin
+  Ctx := Default(TToolContext);
   LContent := StringOfChar('x', MAX_PLAN_CONTENT + 1);
   TryJsonParse('{"content":"' + LContent + '"}', Doc);
   CheckTrue(Assigned(Doc), 'parse ok');
