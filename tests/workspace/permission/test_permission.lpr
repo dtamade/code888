@@ -840,6 +840,45 @@ begin
   CheckTrue(not HasCommandChain(''), 'empty passes');
 end;
 
+{ ==== Net 条目三形状直测（B101）：host 裸条目不限端口/协议、host:port 精确、
+  scheme://host[:port] 全形状；条目带路径/斜杠按 host 判定（复制粘贴 URL
+  不得静默永不命中——deny 侧此前为 fail-open 方向）。 ==== }
+
+procedure TestNetEndpointMatchesEntry;
+var
+  Ep: TNetEndpoint;
+begin
+  Ep := NetEndpointFromInput('https://example.com:8443/path');
+  CheckTrue(NetEndpointMatchesEntry(Ep, 'example.com'),
+    'bare host matches any port');
+  CheckTrue(NetEndpointMatchesEntry(Ep, 'https://example.com:8443'),
+    'full shape matches');
+  CheckTrue(NetEndpointMatchesEntry(Ep, 'https://example.com'),
+    'scheme+host matches any port');
+  CheckTrue(not NetEndpointMatchesEntry(Ep, 'example.com:443'),
+    'port mismatch');
+  CheckTrue(not NetEndpointMatchesEntry(Ep, 'http://example.com:8443'),
+    'scheme mismatch');
+  CheckTrue(not NetEndpointMatchesEntry(Ep, 'other.com'), 'other host');
+  Ep := NetEndpointFromInput('https://api.example.com/x');
+  CheckTrue(NetEndpointMatchesEntry(Ep, 'example.com'), 'subdomain');
+  Ep := NetEndpointFromInput('https://evilexample.com/x');
+  CheckTrue(not NetEndpointMatchesEntry(Ep, 'example.com'),
+    'dot boundary');
+  Ep := NetEndpointFromInput('https://EXAMPLE.COM/x');
+  CheckTrue(NetEndpointMatchesEntry(Ep, 'Example.COM'), 'case insensitive');
+  Ep.Scheme := '';
+  Ep.Host := '';
+  Ep.Port := '';
+  CheckTrue(not NetEndpointMatchesEntry(Ep, 'example.com'), 'empty ep');
+  Ep := NetEndpointFromInput('https://evil.com/x');
+  CheckTrue(not NetEndpointMatchesEntry(Ep, ''), 'empty entry');
+  CheckTrue(NetEndpointMatchesEntry(Ep, 'https://evil.com/x'),
+    'entry path tolerated');
+  CheckTrue(NetEndpointMatchesEntry(Ep, 'evil.com/'),
+    'entry slash tolerated');
+end;
+
 { ==== 根内判定原语直测（B98）：精确/分隔符前缀通过；兄弟前缀与退化根拒绝。
   退化根（空串、`/`）一律 fail-closed（仅 `/` 自等于自身），不依赖平台
   修剪语义；B97 式先红后绿钉住。 ==== }
@@ -1722,6 +1761,7 @@ begin
   T.Test('Net endpoint extraction', @TestNetEndpointExtraction);
   T.Test('Net deny port-specific', @TestNetDenyPortSpecific);
   T.Test('Net deny scheme-specific', @TestNetDenySchemeSpecific);
+  T.Test('Net endpoint entry shapes (B101)', @TestNetEndpointMatchesEntry);
   T.Test('Net allow host-only backward compat', @TestNetAllowHostOnlyBackwardCompat);
   T.Test('Net deny host-only catches all ports', @TestNetDenyHostOnlyCatchesAllPorts);
   T.Test('Net reason has endpoint', @TestNetReasonHasEndpoint);

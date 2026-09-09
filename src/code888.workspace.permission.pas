@@ -853,6 +853,7 @@ end;
   - 条目含 scheme://：要求 scheme+host 都匹配
   - 条目含 :port（无 scheme）：要求 host+port 都匹配
   - 条目仅 host：host 精确或子域（宽松，与 allow 同语义）
+  - 条目带路径/查询/片段：仅 host[:port] 参与判定（B101）
   对照 grok allow/deny 异构匹配：deny 精确防 fail-open。 }
 function NetEndpointMatchesEntry(const Ep: TNetEndpoint; const Entry: string): Boolean;
 var
@@ -873,6 +874,15 @@ begin
     EScheme := LowerCase(Copy(E, 1, Slashes - 1));
     EHost := Copy(E, Slashes + 3, MaxInt);
   end;
+  { 去路径/查询/片段：条目写成 URL 形态时仅 host[:port] 参与判定（复制粘贴
+    URL 常见；此前带路径条目永不命中，deny 侧为 fail-open 方向）。 }
+  Colon := Pos('/', EHost);
+  if Colon = 0 then
+    Colon := Pos('?', EHost);
+  if Colon = 0 then
+    Colon := Pos('#', EHost);
+  if Colon > 0 then
+    EHost := Copy(EHost, 1, Colon - 1);
   Colon := Pos(':', EHost);
   if Colon > 0 then
   begin
