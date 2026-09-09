@@ -1,6 +1,6 @@
 # cli/README.md
 
-> **状态**：M11 收口（2026-08-15：收口点 `--format`/`--allow·--deny`/doctor/completion 全 DONE，分发全真跑，见 ROADMAP §1.3/§8） · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M11 收口（2026-08-15：收口点 `--format`/`--allow·--deny`/doctor/completion 全 DONE，分发全真跑，见 ROADMAP §1.3/§8）+ B154 worktree 入口（2026-09-10：`worktree list|create|remove`，见 CONTRACT §4） · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/cli — 用户入口层（Phase 0）
 
 ## 1. 模块职责
@@ -17,7 +17,7 @@ cli 是 code888 的**用户入口层**，位于五平面架构的最顶层（Sur
 - **错误处理**：捕获解析错误，输出友好提示并返回正确的退出码
 - **退出码规范**：统一管理进程退出码（0 = 成功，1 = 用法错误，2 = 运行时错误）
 
-**禁止**：cli 直接调用 git、直接读写文件、直接管理 agent 状态、直接操作 worktree。
+**禁止**：cli 直接调用 git、直接读写文件、直接管理 agent 状态；worktree 操作只经 `workspace.restore` 工厂装配 lifecycle，不直连 `core.git`。
 
 ## 2. 核心概念
 
@@ -41,6 +41,10 @@ type
     ccSessionId,     // -s <id>：OpenOrCreateSession
     ccDoctor,        // code888 doctor（M11：环境自检，退出 4）
     ccCompletion,    // code888 completion <shell>（M11：补全脚本，退出 5）
+    ccSessionList,    // code888 session list（D19：当前 workspace 会话列表）
+    ccWorktreeList,   // code888 worktree list（B154：cwd 仓库托管树列表）
+    ccWorktreeCreate, // code888 worktree create <name> [--ref][--materializer]（B154）
+    ccWorktreeRemove, // code888 worktree remove <id>（B154）
     ccUnknown        // 未知子命令 → 退出 1
   );
 ```
@@ -64,9 +68,11 @@ function RunCli(args: array of string): int;
 5. 匹配 `server daemon` → 返回 `ccServerDaemon`（TCP JSON-RPC daemon）
 6. 匹配 `server schema` → 返回 `ccServerSchema`（静态 JSON Schema 输出）
 7. 匹配 `doctor` / `completion` → 运维子命令（环境自检 / shell 补全脚本）
-8. 匹配 `version` → 返回 `ccVersion`
-9. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
-10. 无法匹配 → 输出错误信息，返回 1
+8. 匹配 `session list` → 返回 `ccSessionList`（D19：当前 workspace-key 会话列表）
+9. 匹配 `worktree list|create|remove` → 返回 `ccWorktreeList`/`ccWorktreeCreate`/`ccWorktreeRemove`（B154：cwd 仓库托管树；参数语义各分支严格校验）
+10. 匹配 `version` → 返回 `ccVersion`
+11. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
+12. 无法匹配 → 输出错误信息，返回 1
 
 ### 2.3 命令分发模型
 

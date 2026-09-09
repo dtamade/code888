@@ -156,6 +156,24 @@
 |------|------|
 | `RunCli(['completion', 'bash'])` | 输出补全脚本，退出 0；`RunCli(['completion', 'fish'])`（不支持 shell）→ 退出 5 |
 
+**TC-FUNC-018**：`worktree` 解析（B154）
+
+| 输入 | 预期 |
+|------|------|
+| `ParseCliCommand(['worktree', 'list'/'create','feat'/'remove','feat'])` | 返回 0 且命令枚举为 `ccWorktreeList`/`ccWorktreeCreate`/`ccWorktreeRemove`（Rest 携带 name/id）；未知子命令与裸 `worktree` → 1 |
+
+**TC-FUNC-019**：`worktree` 真仓端到端（B154）
+
+| 输入 | 预期 |
+|------|------|
+| 真仓 cwd 下 `RunCli(['worktree', 'list'/'create','feat'/'remove','feat'])` | 全 0（`created <id> <path>` / `id  path` 行 / `removed <id>`）；`remove ghost` 未知 id → 1 |
+
+**TC-FUNC-020**：`worktree` 非仓 fail-closed（B155）
+
+| 输入 | 预期 |
+|------|------|
+| 非 git 目录 cwd 下 `RunCli(['worktree', 'list'/'create','x'/'remove','x'])` | 全 1（装配单点统一失败面，不透 lifecycle） |
+
 ---
 
 ## 3. 边界测试
@@ -344,8 +362,8 @@
 
 | 来源条款 | 覆盖用例 |
 |----------|----------|
-| CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012 |
-| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-ERR-005..007 |
+| CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012, TC-FUNC-018 |
+| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..020, TC-ERR-005..007 |
 | CONTRACT §4 `--format` / `--allow` / `--deny` / `--output-last-message` | TC-FUNC-014/015 |
 | CONTRACT §4 `doctor` / `completion` 运维子命令 | TC-FUNC-016/017 |
 | CONTRACT §5 退出码 4/5 档（3=config 冻结） | TC-FUNC-016/017 |

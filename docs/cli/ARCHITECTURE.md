@@ -132,15 +132,23 @@ flowchart LR
     G -->|是| H[收集 lsp 参数]
     G -->|否| I[输出错误 → exit 1]
     D -->|doctor / completion| P[收集运维子命令参数]
+    D -->|session| S{第二个参数 = list?}
+    S -->|是| T[收集 session list 参数]
+    S -->|否| I
+    D -->|worktree| W{第二个参数 = list/create/remove?}
+    W -->|是| X[收集 worktree 子命令参数]
+    W -->|否| I
     D -->|未知| I
     F --> J[返回 TCliCommand.Analyze]
     H --> K[返回 TCliCommand.ServerLsp]
     P --> Q[返回 TCliCommand.Doctor / Completion]
+    T --> R[返回 TCliCommand.SessionList]
+    X --> Y[返回 TCliCommand.WorktreeList / Create / Remove]
 ```
 
 ### 4.3 非交互输出格式层与入口标签（M11 深化）
 
-- **非交互输出格式层**：analyze / doctor 的 `--format plain|json|jsonl` 统一经「输出格式层」装配——plain = 人类可读（末条 assistant / 诊断文本）；json / jsonl = 事件流（复用 protocol 编解码，零新协议）。cli 只做格式适配，不解析 protocol 类型语义。
+- **非交互输出格式层**：analyze / doctor 的 `--format plain|json|jsonl` 统一经「输出格式层」装配——plain = 人类可读（末条 assistant / 诊断文本）；json / jsonl = 事件流（复用 protocol 编解码，零新协议）。cli 只做格式适配，不解析 protocol 类型语义。worktree v1 仅 plain（显式 json/jsonl 直接拒绝，不进格式层）。
 - **入口标签分类**：各入口（analyze / lsp / daemon / tui / doctor）日志与错误走**独立标签**（`cli.analyze` / `cli.lsp` / `cli.daemon` / `cli.tui` / `cli.doctor`），互不串扰；非交互入口 stdout 只输出业务载荷，诊断进 stderr——保「cli 无业务副作用」纪律的可观测性（自创超越点：三家 CLI 无同等入口级分层）。
 
 ## 5. 邻模块交界
