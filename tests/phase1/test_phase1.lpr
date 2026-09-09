@@ -692,6 +692,22 @@ begin
   CheckEqual(7, StrToUInt16Safe('7'), 'single digit');
 end;
 
+procedure TestIsLoopbackAddress;
+begin
+  { B100：回环判定——127/8 + localhost + ::1 为回环；其余 False。
+    旧实现仅认 127.0.0.1 字面量，127.0.0.2 等回环段地址被误判（daemon
+    启动提示行误报；S15 鉴权无 loopback 豁免，故仅提示影响）。 }
+  CheckTrue(IsLoopbackAddress('127.0.0.1'), 'ipv4 loopback');
+  CheckTrue(IsLoopbackAddress('127.0.0.2'), 'loopback range');
+  CheckTrue(IsLoopbackAddress('127.1'), 'short loopback');
+  CheckTrue(IsLoopbackAddress('localhost'), 'localhost');
+  CheckTrue(IsLoopbackAddress('::1'), 'ipv6 loopback');
+  CheckTrue(not IsLoopbackAddress('0.0.0.0'), 'all-interfaces');
+  CheckTrue(not IsLoopbackAddress('192.168.1.1'), 'lan');
+  CheckTrue(not IsLoopbackAddress('example.com'), 'public host');
+  CheckTrue(not IsLoopbackAddress(''), 'empty');
+end;
+
 procedure TestCliM11Completion;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['completion', 'bash'])), 'completion bash -> 0');
@@ -8887,6 +8903,7 @@ begin
   T.Test('cli doctor diag rows (B64)', @TestCliDoctorDiag);
   T.Test('cli doctor row wording (B77)', @TestCliDoctorRowText);
   T.Test('cli safe port parse (B94)', @TestStrToUInt16Safe);
+  T.Test('cli loopback address (B100)', @TestIsLoopbackAddress);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);

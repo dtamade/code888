@@ -85,6 +85,9 @@ function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
 { M12 S11: 端口解析（全数字 → UInt16；非法/越界 → 0）}
 function StrToUInt16Safe(const S: string): UInt16;
+{ M12 后置刀：回环地址判定（127/8 + ::1 + localhost；门测直驱 B100，实现见
+  implementation 段——仅驱动 daemon 启动提示行；S15 鉴权无 loopback 豁免） }
+function IsLoopbackAddress(const AAddr: string): Boolean;
 { M13×D-Deep7 刀 9: server 直跑档位告知（无交互确认渠道，对齐 analyze
   warning 文案；信任档位在 server 工具装配/开工具时直接生效） }
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
@@ -115,10 +118,11 @@ uses
   code888.tui.launch,
   code888.tui.facade;
 
-{ M12 后置刀: 回环地址判定（IPv4/IPv6 字面量 + localhost；鉴权豁免依据）}
+{ M12 后置刀回环判定实现（B100：127/8 前缀覆盖 .1 之外的回环段；调用点提示行语义不变）}
 function IsLoopbackAddress(const AAddr: string): Boolean;
 begin
-  Result := (AAddr = '127.0.0.1') or (AAddr = 'localhost') or (AAddr = '::1');
+  Result := (Copy(AAddr, 1, 4) = '127.') or (AAddr = 'localhost') or
+    (AAddr = '::1');
 end;
 
 { M9 S4: cli 已知配置键 schema（值校验：类型/范围/枚举） }
