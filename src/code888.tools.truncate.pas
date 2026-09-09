@@ -54,22 +54,34 @@ procedure TruncateToolResult(var AResult: TToolResult);
 var
   Text, Marker: string;
   TotalLines, CutPos, OmittedLines, OmittedBytes: Integer;
+  OrigLen, HeadLen, OrigKept: Integer;
 begin
   case AResult.BodyKind of
     trbText:
       begin
         Text := AResult.Text; { 零拷贝复用：仅引用，Copy 时才分配 }
+        OrigLen := Length(Text);
+        HeadLen := OrigLen;
         TotalLines := CountLines(Text);
         if TotalLines > MAX_TOOL_OUTPUT_LINES then
         begin
           CutPos := FindLineEnd(Text, MAX_TOOL_OUTPUT_LINES);
           OmittedLines := TotalLines - MAX_TOOL_OUTPUT_LINES;
           Text := Copy(Text, 1, CutPos);
+          HeadLen := Length(Text);
           Text := Text + '...[truncated: ' + IntToStr(OmittedLines) + ' more lines]' + #10;
         end;
         if Length(Text) > MAX_TOOL_OUTPUT_BYTES then
         begin
-          OmittedBytes := Length(Text) - MAX_TOOL_OUTPUT_BYTES;
+          { B107：字节省略数以原文计——终文前 51200B 含行 marker 时 marker
+            字节不计入省略（单帽路径 HeadLen=OrigLen，公式退化为旧式，
+            行为零变化；行 marker 把将将帽下顶过帽时，省略数恰为被截行尾
+            字节，诚实）。 }
+          if HeadLen > MAX_TOOL_OUTPUT_BYTES then
+            OrigKept := MAX_TOOL_OUTPUT_BYTES
+          else
+            OrigKept := HeadLen;
+          OmittedBytes := OrigLen - OrigKept;
           Text := Copy(Text, 1, MAX_TOOL_OUTPUT_BYTES);
           Text := Text + #10 + TruncationMarker(OmittedBytes);
         end;

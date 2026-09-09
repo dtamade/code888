@@ -1663,6 +1663,28 @@ begin
   CheckTrue(Pos('input must be an object', R.Error) > 0, 'names the cause');
 end;
 
+{ B107：双帽同触发口径——先行后字节，字节省略数以原文字节计（不含行
+  marker；旧实现把行 marker 字节也算进省略数，谎报）。2500 行×41B 原文
+  102500B：行帽留 2000 行（82000B）+ 行 marker，字节帽留 51200B 原文，
+  省略 102500-51200=51300B；行 marker 被字节帽切掉。 }
+procedure TestTruncateDoubleCapHonestCount;
+var
+  R: TToolResult;
+  Big: string;
+  I: Integer;
+begin
+  Big := '';
+  for I := 1 to 2500 do
+    Big := Big + StringOfChar('y', 40) + #10;
+  CheckEqual(Int64(102500), Int64(Length(Big)), 'fixture size');
+  R := MakeToolResultOkText('', Big);
+  TruncateToolResult(R);
+  CheckTrue(Pos('...[truncated: 51300 more bytes]', R.Text) > 0,
+    'bytes omitted counts original');
+  CheckTrue(Pos('more lines', R.Text) = 0, 'lines marker cut by bytes cap');
+  CheckTrue(Length(R.Text) < Length(Big), 'smaller than original');
+end;
+
 procedure TestTruncateLongLines;
 var
   R: TToolResult;
@@ -2161,6 +2183,7 @@ begin
   T.Test('exec invalid input clean error (B104)', @TestExecInvalidInputCleanError);
   T.Test('truncate exact max lines (B99)', @TestTruncateExactMaxLinesUntouched);
   T.Test('truncate over max lines marker (B99)', @TestTruncateOverMaxLinesMarker);
+  T.Test('truncate double cap honest count (B107)', @TestTruncateDoubleCapHonestCount);
   T.Test('truncate long lines', @TestTruncateLongLines);
   T.Test('truncate large bytes', @TestTruncateLargeBytes);
   T.Test('truncate json degrades', @TestTruncateJsonDegrades);
