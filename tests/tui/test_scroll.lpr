@@ -9,6 +9,7 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
   nextpas.core.tui.widget.scrollbar,
+  code888.tui.theme,
   code888.tui.scroll;
 
 function Region(ATotal: Int64; AVisible: Integer; AOffset: Int64): TuiScrollRegion;
@@ -92,10 +93,10 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 10, 5), TCell(CELL_EMPTY));
   T := TRect.Make(9, 0, 1, 5);
   { 不可滚 → 不渲染（track 列保持空） }
-  C.Render(B, T, Region(5, 5, 0));
+  C.Render(B, T, Region(5, 5, 0), TuiThemeBuild(ttGrokNight));
   CheckTrue(Pos('█', B.RowAsString(0)) = 0, 'hidden renders nothing');
   { 可滚 → 槽位列有 thumb 字符 }
-  C.Render(B, T, Region(50, 5, 0));
+  C.Render(B, T, Region(50, 5, 0), TuiThemeBuild(ttGrokNight));
   CheckTrue(Pos('█', B.RowAsString(0)) > 0, 'track drawn');
   B.Free;
 end;
