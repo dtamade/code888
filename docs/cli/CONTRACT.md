@@ -54,6 +54,9 @@ procedure PrintHelp;
 | `code888 tui` | **真跑（M13 S23）**：解析 `tui` → `ccTui` → `LaunchTui(ttGrokNight)`（装配 `code888.tui.launch`，真终端主循环，`/quit` 或 Ctrl+C 退出 0）；`-r/-c/-s` 会话旗标仅解析不传递（ccTui 分支不接收 SessMode/SessId） |
 | `code888 doctor` | **运维子命令（M11 深化）**：环境自检（core 路径 / 构建 / 密钥存在性 / config 层链），输出诊断；`--format json` 同 analyze 复用；发现环境问题 → 退出 **4** |
 | `code888 completion` | **运维子命令（M11 深化）**：shell 补全脚本生成（bash/zsh）；不支持 shell → 退出 **5** |
+| `code888 worktree list` | **真跑（B154）**：`OpenWorktreeLifecycle(GetCwd)`（cwd 所在仓库；非仓库 → **1**）→ `ListWorktrees` → `id  path` 逐行 plain；`--format json/jsonl` 显式拒绝 → **1**（v1 仅 plain） |
+| `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **真跑（B154）**：无名/未知选项/非法 materializer → **1**；`CreateWorktree` 成功打印 `created <id> <path>`（重名经 S6 碰撞解析落定，原样告知）→ **0**，失败打印 `TWorktreeOpFailed.Format` → **2** |
+| `code888 worktree remove <id>` | **真跑（B154）**：缺 id → **1**；`FindWorktree` 未命中 → **1**（lifecycle 侧未知 id 幂等成功，不可直透）；成功打印 `removed <id>` → **0**，失败 → **2** |
 | 未知子命令 | 退出 **1** |
 | 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2** |
 

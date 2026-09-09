@@ -24,6 +24,9 @@ make code888            # 产物 build/bin/code888
 | `code888 server schema [--out <path>]` | 输出 JSON-RPC JSON Schema；`--out` 指定文件（写后打印路径），缺省打印到 stdout |
 | `code888 doctor` | **环境自检**：core 路径 / 构建 / 密钥 / config 层链诊断；`--format json` 输出 schema 化 |
 | `code888 completion bash|zsh` | **shell 补全脚本生成** |
+| `code888 worktree list` | **托管树列表**：cwd 所在仓库 `.code888/worktrees/` 注册表，`id  path` 逐行（v1 仅 plain） |
+| `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **建托管树**：缺省 `--materializer auto`（=linked）；重名自动加后缀；打印 `created <id> <path>` |
+| `code888 worktree remove <id>` | **删托管树**：未知 id → 退出 1；打印 `removed <id>` |
 
 ### 2.1 会话旗标（全局，互斥，可与子命令组合）
 
@@ -37,7 +40,7 @@ make code888            # 产物 build/bin/code888
 
 - `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
 - `--tools`：装配 Phase 3 工具集（analyze 与 `server lsp`/`server daemon` 用；exec 仍受白名单裁决）
-- `--format plain|json|jsonl`：非交互输出格式（analyze/doctor；json 系复用 protocol 编解码）
+- `--format plain|json|jsonl`：非交互输出格式（analyze/doctor；json 系复用 protocol 编解码；worktree v1 仅 plain，显式传 json/jsonl → 退出 1）
 - `--allow/--deny <class…>`：权限规则参数（映射 PermissionClass；空 = 全拒不变）
 - `--output-last-message`：只打印末条 assistant
 - `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）

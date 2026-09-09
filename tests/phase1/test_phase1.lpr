@@ -24,6 +24,7 @@ uses
   nextpas.core.git,
   nextpas.core.git.intf,
   nextpas.core.process,
+  nextpas.core.system.sysutils,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -38,6 +39,7 @@ uses
   code888.workspace,
   code888.workspace.git,
   code888.workspace.worktree,
+  code888.workspace.worktree.store,
   code888.workspace.restore,
   code888.cli,
   code888.tui.launch,
@@ -609,6 +611,107 @@ begin
   CheckTrue(Cmd = ccSessionList, 'session list parsed');
   CheckEqual(Int64(1), Int64(
     ParseCliCommand(['session', 'foo'], Cmd, Rest, Mode, Id)), 'unknown subcommand');
+end;
+
+{ B154: worktree 命令解析——list/create/remove 应解析成功（实现前 rc=1 红） }
+procedure TestWorktreeCliParse;
+var
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Id: string;
+begin
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['worktree', 'list'], Cmd, Rest, Mode, Id)), 'worktree list parses');
+  CheckTrue(Cmd = ccWorktreeList, 'list cmd enum');
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['worktree', 'create', 'feat'], Cmd, Rest, Mode, Id)), 'worktree create parses');
+  CheckTrue(Cmd = ccWorktreeCreate, 'create cmd enum');
+  CheckEqual(Int64(1), Int64(Length(Rest)), 'create rest len');
+  CheckEqual('feat', Rest[0], 'create rest name');
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['worktree', 'remove', 'feat'], Cmd, Rest, Mode, Id)), 'worktree remove parses');
+  CheckTrue(Cmd = ccWorktreeRemove, 'remove cmd enum');
+  CheckEqual(Int64(1), Int64(Length(Rest)), 'remove rest len');
+  CheckEqual('feat', Rest[0], 'remove rest id');
+  Cmd := ccHelp;
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['worktree', 'frobnicate'], Cmd, Rest, Mode, Id)), 'worktree unknown subcommand');
+  Cmd := ccHelp;
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['worktree'], Cmd, Rest, Mode, Id)), 'bare worktree rejected');
+end;
+
+{ B154: worktree 纯函数——plain 格式化 + materializer 词面校验 }
+procedure TestWorktreeCliPure;
+var
+  Arr: TWorktreeEntryArray;
+  E: TWorktreeEntry;
+  M: string;
+begin
+  SetLength(Arr, 0);
+  CheckEqual('', WorktreeEntriesToPlain(Arr), 'plain empty list');
+  SetLength(Arr, 2);
+  E := Default(TWorktreeEntry);
+  E.Id := 'feat';
+  E.Path := '/repo/.code888/worktrees/feat';
+  Arr[0] := E;
+  E := Default(TWorktreeEntry);
+  E.Id := 'fix';
+  E.Path := '/repo/.code888/worktrees/fix';
+  Arr[1] := E;
+  CheckEqual('feat  /repo/.code888/worktrees/feat' + #10 +
+    'fix  /repo/.code888/worktrees/fix',
+    WorktreeEntriesToPlain(Arr), 'plain two rows');
+  CheckTrue(ParseWorktreeMaterializer('', M) and (M = 'auto'), 'empty defaults auto');
+  CheckTrue(ParseWorktreeMaterializer('linked', M) and (M = 'linked'), 'linked ok');
+  CheckTrue(ParseWorktreeMaterializer('copy', M) and (M = 'copy'), 'copy ok');
+  CheckTrue(ParseWorktreeMaterializer('cow', M) and (M = 'cow'), 'cow ok');
+  CheckTrue(ParseWorktreeMaterializer('auto', M) and (M = 'auto'), 'auto ok');
+  CheckFalse(ParseWorktreeMaterializer('bogus', M), 'bogus rejected');
+end;
+
+{ B154: worktree 端到端——真仓内 list/create/remove 全 0，
+  未知 id 删除 fail-closed → 1（实现前未知命令红） }
+procedure TestWorktreeCliE2E;
+var
+  RepoPath, OldCwd: string;
+  Mgr: IGitManager;
+  Repo: nextpas.core.git.intf.IGitRepository;
+  WtExt: IGitWorktreeExt;
+  B: TBytes;
+begin
+  RepoPath := PathJoinN([GetTempDir, 'code888_wtcli_' +
+    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  if Exists(RepoPath) then RemoveAll(RepoPath);
+  MkdirAll(RepoPath, PermDirDefault);
+  Mgr := NewGitManager;
+  Mgr.Initialize;
+  Repo := Mgr.InitRepository(RepoPath, False);
+  SetLength(B, 4);
+  B[0] := Ord('s'); B[1] := Ord('e'); B[2] := Ord('e'); B[3] := Ord('d');
+  WriteFile(PathJoin2(RepoPath, 'seed.txt'), B);
+  RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], RepoPath);
+  RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], RepoPath);
+  RunIn('/usr/bin/git', ['add', 'seed.txt'], RepoPath);
+  WtExt := Repo as IGitWorktreeExt;
+  WtExt.CommitOnHead('seed', 'code888 Tester', 'code888@example.invalid');
+  Repo := nil;
+  OldCwd := GetCwd;
+  CheckTrue(SetCurrentDir(RepoPath), 'chdir fixture repo');
+  try
+    CheckEqual(Int64(0), Int64(RunCli(['worktree', 'list'])), 'list -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['worktree', 'create', 'feat'])), 'create -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['worktree', 'list'])), 'list after create -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['worktree', 'remove', 'feat'])), 'remove -> 0');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'remove', 'ghost'])), 'remove unknown id -> 1');
+  finally
+    SetCurrentDir(OldCwd);
+  end;
+  RemoveAll(RepoPath);
 end;
 
 procedure TestCliM11Doctor;
@@ -8948,6 +9051,9 @@ begin
   T.Test('cli --allow/--deny (M11)', @TestCliM11AllowDeny);
   T.Test('cli build analyze perm ctx single point (M11/D-Deep7)', @TestBuildAnalyzePermissionContext);
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
+  T.Test('cli worktree parse (B154)', @TestWorktreeCliParse);
+  T.Test('cli worktree pure format (B154)', @TestWorktreeCliPure);
+  T.Test('cli worktree e2e (B154)', @TestWorktreeCliE2E);
   T.Test('runtime default perm ctx factory (M13 assemble)', @TestBuildDefaultPermissionContext);
   T.Test('runtime permission profile from config (M13/D-Deep7)', @TestPermissionProfileFromConfig);
   T.Test('server trusted profile warning (B79)', @TestTrustedServerProfileWarning);

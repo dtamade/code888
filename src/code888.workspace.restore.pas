@@ -11,6 +11,8 @@ unit code888.workspace.restore;
  *   - 绑定失效 → 保持主仓根 + ANote 显式告知（不静默）；不改退出码语义
  *   - 恢复失败（root 空 / 非 git / git 打开失败）→ False + AError，不改变会话本身
  *   - 不执行 worktree op：只需 TWorktreeStore 只读查询，不注入完整 lifecycle
+ *   - B154：OpenWorktreeLifecycle 为 worktree CLI 提供 cwd 所在仓库的
+ *     lifecycle（同层装配；manager 生命周期由 workspace.git 单例持有）
  *
  * 依赖方向：workspace 域 L3（layer 2）；uses session(L1)/workspace 等 ≤2 层，合规。
  *}
@@ -21,7 +23,8 @@ interface
 
 uses
   code888.session,
-  code888.workspace;
+  code888.workspace,
+  code888.workspace.worktree;
 
 { 会话 → 工作树恢复装配。
   成功 → Ws 就绪（wsBoundMain；绑定存活 → wsBoundWorktree + 逻辑根=托管树路径），
@@ -29,6 +32,13 @@ uses
   失败 → False + AError（root 空 / 非 git / git 打开失败）。 }
 function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
   out AError, ANote: string): Boolean;
+
+{ B154: worktree CLI 装配——cwd 所在仓库的 lifecycle（cli/TUI 共用装配点）。
+  成功 → ALifecycle 就绪（调用方负责 Free），ARepoRoot=发现到的仓库根；
+  失败 → False + AError（空路径 / 非 git 目录 / 打开失败）。
+  cli 不直连 core.git（check-modules 门禁），manager 由 workspace.git 单例持有。 }
+function OpenWorktreeLifecycle(const AStartPath: string;
+  out ALifecycle: TWorktreeLifecycle; out ARepoRoot, AError: string): Boolean;
 
 implementation
 
@@ -119,6 +129,40 @@ begin
       Store.Free;
     end;
   end;
+  Result := True;
+end;
+
+function OpenWorktreeLifecycle(const AStartPath: string;
+  out ALifecycle: TWorktreeLifecycle; out ARepoRoot, AError: string): Boolean;
+var
+  CoreRepo: nextpas.core.git.IGitRepository;
+begin
+  Result := False;
+  ALifecycle := nil;
+  ARepoRoot := '';
+  AError := '';
+  if AStartPath = '' then
+  begin
+    AError := 'empty start path';
+    Exit;
+  end;
+  ARepoRoot := GitDiscoverRepository(AStartPath);
+  if ARepoRoot = '' then
+  begin
+    AError := 'not a git repository: ' + AStartPath;
+    Exit;
+  end;
+  try
+    CoreRepo := OpenCoreRepository(ARepoRoot);
+  except
+    on E: EGitError do
+    begin
+      AError := E.Message;
+      Exit;
+    end;
+  end;
+  { 仓库句柄由 lifecycle 接口引用持有；单例 manager 进程期有效 }
+  ALifecycle := TWorktreeLifecycle.Create(CoreRepo, ARepoRoot);
   Result := True;
 end;
 

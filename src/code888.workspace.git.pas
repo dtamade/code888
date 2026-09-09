@@ -68,6 +68,11 @@ type
 { 打开仓库；非 git 路径 / 不存在 -> EGitError }
 function OpenRepository(const APath: string): IGitRepository;
 
+{ B154: lifecycle 装配用 core 原生句柄（单例 GManager 持有，进程期有效）。
+  非 git 路径 / 不存在 / 打开失败 -> EGitError（与 OpenRepository 同口径）。
+  cli 不得直连 core.git（check-modules 门禁），经 workspace.restore 工厂消费。 }
+function OpenCoreRepository(const APath: string): nextpas.core.git.IGitRepository;
+
 { 只读发现面（tui 装配点等经本包装查询仓库身份，不直连 core.git）：
   GitDiscoverRepository = 向上查找 .git，命中返回仓库根，否则 ''；
   GitIsRepository = 该路径是否在仓库内（含 worktree）。
@@ -87,6 +92,19 @@ implementation
 
 var
   GManager: IGitManager;
+
+{ 单例装配（B154：OpenRepository 内嵌过程上提，core 句柄出口复用同一单例；
+  进程期持有，lifecycle 接口引用仓库期间 manager 不释放） }
+procedure EnsureManager;
+begin
+  if GManager = nil then
+    GManager := NewGitManager;
+  if not GManager.Initialized then
+  begin
+    if not GManager.Initialize then
+      raise EGitError.Create('GitManager initialize failed');
+  end;
+end;
 
 function GitStatusKindToStr(K: TGitStatusKind): string;
 begin
@@ -357,18 +375,6 @@ end;
 function OpenRepository(const APath: string): IGitRepository;
 var
   CoreRepo: nextpas.core.git.IGitRepository;
-
-  procedure EnsureManager;
-  begin
-    if GManager = nil then
-      GManager := NewGitManager;
-    if not GManager.Initialized then
-    begin
-      if not GManager.Initialize then
-        raise EGitError.Create('GitManager initialize failed');
-    end;
-  end;
-
 begin
   EnsureManager;
   if not GManager.IsRepository(APath) then
@@ -377,6 +383,16 @@ begin
   if CoreRepo = nil then
     raise EGitError.Create('OpenRepository failed: ' + APath);
   Result := TCode888GitRepository.Create(CoreRepo);
+end;
+
+function OpenCoreRepository(const APath: string): nextpas.core.git.IGitRepository;
+begin
+  EnsureManager;
+  if not GManager.IsRepository(APath) then
+    raise EGitError.Create('Not a git repository: ' + APath);
+  Result := GManager.OpenRepository(APath);
+  if Result = nil then
+    raise EGitError.Create('OpenRepository failed: ' + APath);
 end;
 
 function GitDiscoverRepository(const AStartPath: string): string;

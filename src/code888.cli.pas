@@ -13,7 +13,8 @@ interface
 uses
   code888.config,
   code888.session,
-  code888.workspace.permission;
+  code888.workspace.permission,
+  code888.workspace.worktree.store;
 
 type
   TCliCommand = (
@@ -31,6 +32,9 @@ type
     ccDoctor,      { M11: 环境自检 }
     ccCompletion,  { M11: shell 补全生成 }
     ccSessionList,  { D19: session list——当前 workspace 会话列表（含绑定缓存） }
+    ccWorktreeList,    { B154: worktree list——cwd 所在仓库的托管树列表 }
+    ccWorktreeCreate,  { B154: worktree create <name> [--ref] [--materializer] }
+    ccWorktreeRemove,  { B154: worktree remove <id> }
     ccUnknown
   );
 
@@ -61,6 +65,12 @@ function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 { D19: session list 纯格式化——JSON 裸数组（逐条复用 session.MetaToJSON，
   零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 ("items":[...])）}
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
+{ B154: worktree list 纯格式化——plain 多行 `id  path`（对齐 session list 口径；
+  空表 → ''，调用方 WriteLn 落空行） }
+function WorktreeEntriesToPlain(const AList: TWorktreeEntryArray): string;
+{ B154: materializer 词面校验——'' 归一 auto；linked|copy|cow|auto → True；
+  其余 → False（M 置 auto）。lifecycle 侧未知值仍 fail-closed 兜底。 }
+function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
 { M11 doctor: 运行中二进制存在性判定（CWD 无关；对照 codex 安装检查，拒 opencode 无 doctor 面） }
 function DoctorBinaryPresent(const AExePath: string): Boolean;
 { B64 doctor 行装配（M11 自检面；可直测）：运行中二进制 / 供应商密钥存在性 /
@@ -116,6 +126,7 @@ uses
   code888.server.facade,
   code888.workspace,
   code888.workspace.restore,
+  code888.workspace.worktree,
   code888.tui.launch,
   code888.tui.facade;
 
@@ -340,6 +351,10 @@ begin
   WriteLn('  analyze <prompt…>  Run a single analysis turn (uses session store)');
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  session list     List sessions under the current workspace');
+  WriteLn('  worktree list    List managed worktrees under the current repository');
+  WriteLn('  worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]');
+  WriteLn('                   Create a managed worktree (.code888/worktrees/)');
+  WriteLn('  worktree remove <id>  Remove a managed worktree');
   WriteLn('  completion <shell>  Generate shell completion (bash|zsh)');
   WriteLn('  server lsp       LSP server over stdio (--stdio; --tools enables built-in tool surface)');
   WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]);');
@@ -348,7 +363,7 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze/doctor/session list)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze/doctor/session list; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');
@@ -465,6 +480,49 @@ end;
 function DoctorBinaryPresent(const AExePath: string): Boolean;
 begin
   Result := FileExists(AExePath);
+end;
+
+function WorktreeEntriesToPlain(const AList: TWorktreeEntryArray): string;
+var
+  I: Integer;
+  B: IStringBuilder;
+  LCap: SizeUInt;
+begin
+  if Length(AList) = 0 then
+    Exit('');
+  { 按总长预分配：字段和 + 行固定开销 2（双空格分隔）+ 换行分隔 }
+  LCap := 0;
+  for I := 0 to High(AList) do
+    LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].Path) + 2);
+  B := MakeStringBuilder(TBufEstimateWithMin(
+    TBufEstimateForJoin(LCap, SizeUInt(Length(AList)), 1)));
+  for I := 0 to High(AList) do
+  begin
+    if I > 0 then
+      B.AppendChar(#10);
+    B.AppendStr(AList[I].Id);
+    B.AppendStr('  ');
+    B.AppendStr(AList[I].Path);
+  end;
+  Result := B.ToString;
+end;
+
+function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
+begin
+  Result := True;
+  if (S = '') or (S = 'auto') then
+    M := 'auto'
+  else if S = 'linked' then
+    M := 'linked'
+  else if S = 'copy' then
+    M := 'copy'
+  else if S = 'cow' then
+    M := 'cow'
+  else
+  begin
+    M := 'auto';
+    Result := False;
+  end;
 end;
 
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
@@ -723,6 +781,41 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'worktree' then
+  begin
+    { B154: worktree list|create|remove——cwd 所在仓库的托管树（无 --repo 旗标，
+      对齐 session list 的 cwd 分桶口径）；参数语义由各分支严格校验 }
+    if (PCount >= 2) and (Positional[1] = 'list') then
+    begin
+      Cmd := ccWorktreeList;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'create') then
+    begin
+      Cmd := ccWorktreeCreate;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'remove') then
+    begin
+      Cmd := ccWorktreeRemove;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
 
   { bare -r/-c/-s already handled; unknown positional with session flag → usage }
   if (SessMode = csmResume) or (SessMode = csmContinue) or
@@ -775,6 +868,13 @@ var
   Msg: TMessage;
   K: Integer;
   List: TSessionMetaArray;  { D19: session list 输出 }
+  { B154: worktree 分支装配（工厂 lifecycle 短周期持有，分支内 Free） }
+  WtLC: TWorktreeLifecycle;
+  WtEntries: TWorktreeEntryArray;
+  WtEntry: TWorktreeEntry;
+  WtFailed: TWorktreeOpFailed;
+  WtRoot, WtErr, WtName, WtRef, WtMat, WtId, WtPath, WtBase: string;
+  WI: Integer;
   { M11: --format / --allow / --deny }
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
@@ -1006,6 +1106,15 @@ begin
   if (Cmd <> ccAnalyze) and ((ReqProfile <> '') or (ReqSandbox <> '')) then
   begin
     WriteLn(StdErr, 'error: --profile/--sandbox only valid with analyze');
+    Exit(1);
+  end;
+
+  { B154: worktree v1 仅 plain 输出——显式 --format json/jsonl 直接拒绝，
+    不静默忽略（fail-closed，与 --profile 误用门同口径） }
+  if (Cmd in [ccWorktreeList, ccWorktreeCreate, ccWorktreeRemove]) and
+    (Fmt <> 'plain') then
+  begin
+    WriteLn(StdErr, 'error: worktree only supports --format plain in v1');
     Exit(1);
   end;
 
@@ -1523,7 +1632,7 @@ begin
         begin
           WriteLn('_code888_completion() {');
           WriteLn('    local cur="${COMP_WORDS[COMP_CWORD]}"');
-          WriteLn('    COMPREPLY=( $(compgen -W "version help analyze session tui server doctor completion');
+          WriteLn('    COMPREPLY=( $(compgen -W "version help analyze session worktree tui server doctor completion');
           WriteLn('        -r -c -s --config --tools --format --allow --deny --profile --sandbox" -- "$cur") )');
           WriteLn('}');
           WriteLn('complete -F _code888_completion code888');
@@ -1532,7 +1641,7 @@ begin
         if Shell = 'zsh' then
         begin
           WriteLn('#compdef code888');
-          WriteLn('_arguments ''1:command:(version help analyze session tui server doctor completion)''');
+          WriteLn('_arguments ''1:command:(version help analyze session worktree tui server doctor completion)''');
           Exit(0);
         end;
         WriteLn(StdErr, 'error: completion unsupported shell: ', Shell);
@@ -1550,6 +1659,130 @@ begin
         else
           WriteLn(SessionMetaToPlain(List));
         Exit(0);
+      end;
+    ccWorktreeList:
+      begin
+        { B154: cwd 所在仓库的托管树列表（`id  path` 逐行；空表落空行，
+          齐 session list 口径）；非仓库 cwd → 1 }
+        if not OpenWorktreeLifecycle(GetCwd, WtLC, WtRoot, WtErr) then
+        begin
+          WriteLn(StdErr, 'error: worktree: ', WtErr);
+          Exit(1);
+        end;
+        try
+          WtEntries := WtLC.ListWorktrees;
+          WriteLn(WorktreeEntriesToPlain(WtEntries));
+        finally
+          WtLC.Free;
+        end;
+        Exit(0);
+      end;
+    ccWorktreeCreate:
+      begin
+        { B154: `worktree create <name> [--ref <ref>] [--materializer m]`——
+          单 name 位置参数（lifecycle 要求非空名，自动命名另议）；
+          未知 -- 选项/重复 name/m缺失 → 1；lifecycle 失败 → 2 }
+        WtName := '';
+        WtRef := '';
+        WtMat := 'auto';
+        WI := 0;
+        while WI < Length(Rest) do
+        begin
+          if Rest[WI] = '--ref' then
+          begin
+            if WI + 1 >= Length(Rest) then
+            begin
+              WriteLn(StdErr, 'error: worktree create --ref requires a value');
+              Exit(1);
+            end;
+            Inc(WI);
+            WtRef := Rest[WI];
+          end
+          else if Rest[WI] = '--materializer' then
+          begin
+            if WI + 1 >= Length(Rest) then
+            begin
+              WriteLn(StdErr, 'error: worktree create --materializer requires a value (linked|copy|cow|auto)');
+              Exit(1);
+            end;
+            Inc(WI);
+            if not ParseWorktreeMaterializer(Rest[WI], WtMat) then
+            begin
+              WriteLn(StdErr, 'error: worktree create --materializer must be linked|copy|cow|auto');
+              Exit(1);
+            end;
+          end
+          else if (Length(Rest[WI]) >= 2) and (Copy(Rest[WI], 1, 2) = '--') then
+          begin
+            WriteLn(StdErr, 'error: worktree create unknown option: ' + Rest[WI]);
+            Exit(1);
+          end
+          else
+          begin
+            if WtName <> '' then
+            begin
+              WriteLn(StdErr, 'error: worktree create takes a single name');
+              Exit(1);
+            end;
+            WtName := Rest[WI];
+          end;
+          Inc(WI);
+        end;
+        if WtName = '' then
+        begin
+          WriteLn(StdErr, 'error: worktree create requires a name');
+          Exit(1);
+        end;
+        if not OpenWorktreeLifecycle(GetCwd, WtLC, WtRoot, WtErr) then
+        begin
+          WriteLn(StdErr, 'error: worktree: ', WtErr);
+          Exit(1);
+        end;
+        try
+          if WtLC.CreateWorktree(WtName, WtRef, WtMat, WtId, WtPath, WtBase,
+            WtFailed) then
+          begin
+            { 碰撞解析后 Id 为实际落定名，原样告知 }
+            WriteLn('created ', WtId, ' ', WtPath);
+            Exit(0);
+          end;
+          WriteLn(StdErr, 'error: worktree create: ', WtFailed.Format);
+          Exit(2);
+        finally
+          WtLC.Free;
+        end;
+      end;
+    ccWorktreeRemove:
+      begin
+        { B154: `worktree remove <id>`——未知 id fail-closed → 1
+          （lifecycle 侧未知 id 幂等成功，不可直透，否则误报成功） }
+        if Length(Rest) <> 1 then
+        begin
+          WriteLn(StdErr, 'error: worktree remove requires a worktree id');
+          Exit(1);
+        end;
+        WtName := Rest[0];
+        if not OpenWorktreeLifecycle(GetCwd, WtLC, WtRoot, WtErr) then
+        begin
+          WriteLn(StdErr, 'error: worktree: ', WtErr);
+          Exit(1);
+        end;
+        try
+          if not WtLC.FindWorktree(WtName, WtEntry) then
+          begin
+            WriteLn(StdErr, 'error: unknown worktree id: ', WtName);
+            Exit(1);
+          end;
+          if WtLC.RemoveWorktree(WtName, WtFailed) then
+          begin
+            WriteLn('removed ', WtName);
+            Exit(0);
+          end;
+          WriteLn(StdErr, 'error: worktree remove: ', WtFailed.Format);
+          Exit(2);
+        finally
+          WtLC.Free;
+        end;
       end;
     ccUnknown:
       begin
