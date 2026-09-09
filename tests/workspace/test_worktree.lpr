@@ -53,7 +53,6 @@ var
   Repo: IGitRepository;
   Ext: IGitWorktreeExt;
   B: TBytes;
-  O: TProcessOutput;
 begin
   Inc(GFixtureSeq);
   Result := PathJoin([GetTempDir, 'code888_wt_' + IntToStr(GFixtureSeq)]);
@@ -68,9 +67,9 @@ begin
   B[0] := Ord('s'); B[1] := Ord('e'); B[2] := Ord('d'); B[3] := Ord('!');
   WriteFile(PathJoin([Result, 'seed.txt']), B);
 
-  O := RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], Result);
-  O := RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], Result);
-  O := RunIn('/usr/bin/git', ['add', 'seed.txt'], Result);
+  RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], Result);
+  RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], Result);
+  RunIn('/usr/bin/git', ['add', 'seed.txt'], Result);
 
   Ext := Repo as IGitWorktreeExt;
   Ext.CommitOnHead('seed', 'code888 Tester', 'code888@example.invalid');
@@ -515,7 +514,6 @@ var
   LC: TWorktreeLifecycle;
   Id, Path, BaseRef: string;
   Failed: TWorktreeOpFailed;
-  Out: TProcessOutput;
   PatchContent: string;
 begin
   { S11 L2 patch：在 worktree 里做变更并 commit，Apply(amPatch) 生成 patch 文件 }
@@ -1314,8 +1312,6 @@ var
   Mgr: IGitManager;
   Repo: IGitRepository;
   LC: TWorktreeLifecycle;
-  Id, Path_, BaseRef: string;
-  Failed: TWorktreeOpFailed;
   Collected: TWorktreeEntryArray;
   Store: TWorktreeStore;
   Stamp: string;
@@ -1678,7 +1674,6 @@ var
   Failed: TWorktreeOpFailed;
   Res: TRefreshResult;
   Entry: TWorktreeEntry;
-  WtPath: string;
 begin
   { S21 池化 adopt：
     1. 创建 worktree → 从注册表删除（模拟 orphan：磁盘有注册表无）
@@ -1844,7 +1839,6 @@ var
   LC: TWorktreeLifecycle;
   Id, Path_, BaseRef: string;
   Failed: TWorktreeOpFailed;
-  Out: TProcessOutput;
 begin
   { S23 三方合并：
     创建 worktree → 提交变更 → Apply(amThreeWay) }
@@ -1859,8 +1853,8 @@ begin
 
       { 在 worktree 中提交变更 }
       WriteFileText(PathJoin([Path_, 'newfile.txt']), 'content', PermDefault);
-      Out := RunIn('/usr/bin/git', ['add', '-A'], Path_);
-      Out := RunIn('/usr/bin/git', ['commit', '-qm', 'change'], Path_);
+      RunIn('/usr/bin/git', ['add', '-A'], Path_);
+      RunIn('/usr/bin/git', ['commit', '-qm', 'change'], Path_);
 
       { Apply amThreeWay：应成功（有变更） }
       CheckTrue(LC.Apply(amThreeWay, Failed), 'three-way apply: ' + Failed.Error);
@@ -1883,8 +1877,6 @@ var
   LC: TWorktreeLifecycle;
   Id, Path_, BaseRef: string;
   Failed: TWorktreeOpFailed;
-  Out: TProcessOutput;
-  ConflictPath, MergedContent: string;
 begin
   { S24 三方合并冲突场景：
     构造 ours != theirs 的场景，使 git merge-file 报告冲突
@@ -1907,8 +1899,8 @@ begin
     try
       { 主仓库先提交新文件 newfile.txt = "BASE" }
       WriteFileText(PathJoin([RepoDir, 'newfile.txt']), 'BASE' + #10, PermDefault);
-      Out := RunIn('/usr/bin/git', ['add', '-A'], RepoDir);
-      Out := RunIn('/usr/bin/git', ['commit', '-qm', 'base'], RepoDir);
+      RunIn('/usr/bin/git', ['add', '-A'], RepoDir);
+      RunIn('/usr/bin/git', ['commit', '-qm', 'base'], RepoDir);
 
       { 创建 worktree（此时 BaseRef = 主仓库最新 HEAD） }
       CheckTrue(LC.CreateWorktree('conflict-wt', '', 'linked',
@@ -1916,8 +1908,8 @@ begin
 
       { worktree 提交修改 newfile.txt = "WT THEIRS" }
       WriteFileText(PathJoin([Path_, 'newfile.txt']), 'WT THEIRS' + #10, PermDefault);
-      Out := RunIn('/usr/bin/git', ['add', '-A'], Path_);
-      Out := RunIn('/usr/bin/git', ['commit', '-qm', 'wt change'], Path_);
+      RunIn('/usr/bin/git', ['add', '-A'], Path_);
+      RunIn('/usr/bin/git', ['commit', '-qm', 'wt change'], Path_);
 
       { 再次修改 working file 为完全不同内容（ours） }
       WriteFileText(PathJoin([Path_, 'newfile.txt']), 'WT OURS' + #10, PermDefault);
