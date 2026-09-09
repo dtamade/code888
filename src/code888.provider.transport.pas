@@ -164,7 +164,6 @@ type
     property Clock: ILLMClock read FClock;
   end;
 
-function MakeLLMHeader(const AName, AValue: string): TLLMHttpHeader;
 procedure AppendLLMHeader(var Arr: TLLMHttpHeaderArray; const AName, AValue: string);
 function FindLLMHeader(const Arr: TLLMHttpHeaderArray; const AName: string): string;
 function EmptyLLMRequest: TLLMHttpRequest;
@@ -177,12 +176,6 @@ function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64;
 function ParseRetryAfterValueMs(const AKey, AValue: string): Int64;
 
 implementation
-
-function MakeLLMHeader(const AName, AValue: string): TLLMHttpHeader;
-begin
-  Result.Name := AName;
-  Result.Value := AValue;
-end;
 
 procedure AppendLLMHeader(var Arr: TLLMHttpHeaderArray; const AName, AValue: string);
 var

@@ -42,5 +42,6 @@
 
 - **M5 git 已收口**：Diff/Log 首刀（core merge `5f41c2e7c`，21 门测绿）+ 更深语义（DiffEx 参数化 / Blame，core merge `49c82282b` + `51b489a72`，23 门测绿，bench 含 git 用例与阈值）
 - `asPausedWorkspace` 状态枚举占位，未接线（workspace 突变协作恢复，将来）
+- `MakeWorktreeProgressEvent` 失联：worktree CONTRACT（`docs/workspace/worktree/CONTRACT.md` §发射路径）要求父层消费 LogEvent 后经此发射，但全仓零调用（B150 普查浮出）；接线属产品变更，待立项
 - 文档引链：改文件名/标题后跑 `make docs-check`
 - 三个对照仓只读参考，**不** `uses`

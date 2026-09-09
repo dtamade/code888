@@ -199,9 +199,6 @@ function MakeWorktreeOpFailedEvent(const AOp, AError,
 function MakeApplyCompletedEvent: TWorkspaceEvent;
 function MakeApplyNeedsResolveEvent: TWorkspaceEvent;
 
-{ ── Snapshot ───────────────────────────────────────────────────────────── }
-function EmptySnapshot: TWorkspaceSnapshot;
-
 { ── TWorkspace: workspace 父模块编排器 ─────────────────────────────────── }
 type
   TWorkspace = class(TObject)
@@ -761,20 +758,6 @@ end;
 function MakeApplyNeedsResolveEvent: TWorkspaceEvent;
 begin
   Result := InitEvent(wekApplyNeedsResolve);
-end;
-
-{ ── Snapshot ───────────────────────────────────────────────────────────── }
-
-function EmptySnapshot: TWorkspaceSnapshot;
-begin
-  Result.Root := '';
-  Result.GitRoot := '';
-  Result.State := wsDetached;
-  Result.Trust := tlUntrusted;
-  Result.ActiveWorktree := '';
-  Result.PendingWtId := '';
-  Result.PendingWtPath := '';
-  Result.PendingWtBaseRef := '';
 end;
 
 { ── TWorkspace ─────────────────────────────────────────────────────────── }
