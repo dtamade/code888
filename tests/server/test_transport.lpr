@@ -8,49 +8,13 @@ uses
   nextpas.core.json,
   nextpas.core.test,
   code888.server.rpc,
-  code888.server.transport;
+  code888.server.transport,
+  srvtest.memio;
 
 var
   T: TTestSuite;
 
-{ 内存传输缓冲：客户视角（发送→服务器，服务器响应→回收） }
-var
-  GInBuf: string;   { 服务器将读取的输入 }
-  GOutBuf: string;  { 服务器写出的输出 }
-  GInPos: Integer;
-  GOutPos: Integer;
-
-function MemRead(var ABuf; const ACount: SizeUInt): SizeUInt;
-var
-  N: SizeUInt;
-begin
-  N := ACount;
-  if (GInPos - 1 + N) > SizeUInt(Length(GInBuf)) then
-    N := Length(GInBuf) - (GInPos - 1);
-  Move(GInBuf[GInPos], ABuf, N);
-  Inc(GInPos, Integer(N));
-  Result := N;
-end;
-
-function MemWrite(const ABuf; const ACount: SizeUInt): SizeUInt;
-var
-  I: Integer;
-  P: PByte;
-begin
-  SetLength(GOutBuf, Length(GOutBuf) + Integer(ACount));
-  P := PByte(@ABuf);
-  for I := 0 to Integer(ACount) - 1 do
-    GOutBuf[Length(GOutBuf) - Integer(ACount) + I + 1] := AnsiChar(P[I]);
-  Result := ACount;
-end;
-
-procedure ResetMemIo(const AInput: string);
-begin
-  GInBuf := AInput;
-  GOutBuf := '';
-  GInPos := 1;
-  GOutPos := 1;
-end;
+{ 内存传输夹具见 srvtest.memio（与 test_agent 共用）。 }
 
 { 服务端 handler：echo 请求；未知 → 无响应（loop 兜底 -32601）}
 procedure EchoHandler(const AMsg: TJsonRpcMessage;

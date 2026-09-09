@@ -31,51 +31,15 @@ uses
   code888.session,
   code888.protocol,
   code888.provider,
-  code888.tools;
+  code888.tools,
+  srvtest.memio;
 
 var
   T: TTestSuite;
   GServer: TAgentServer;
   GEventServer: TAgentServer;
 
-{ 内存传输缓冲 }
-var
-  GInBuf: string;
-  GOutBuf: string;
-  GInPos: Integer;
-  GOutPos: Integer;
-
-function MemRead(var ABuf; const ACount: SizeUInt): SizeUInt;
-var
-  N: SizeUInt;
-begin
-  N := ACount;
-  if (GInPos - 1 + N) > SizeUInt(Length(GInBuf)) then
-    N := Length(GInBuf) - (GInPos - 1);
-  Move(GInBuf[GInPos], ABuf, N);
-  Inc(GInPos, Integer(N));
-  Result := N;
-end;
-
-function MemWrite(const ABuf; const ACount: SizeUInt): SizeUInt;
-var
-  I: Integer;
-  P: PByte;
-begin
-  SetLength(GOutBuf, Length(GOutBuf) + Integer(ACount));
-  P := PByte(@ABuf);
-  for I := 0 to Integer(ACount) - 1 do
-    GOutBuf[Length(GOutBuf) - Integer(ACount) + I + 1] := AnsiChar(P[I]);
-  Result := ACount;
-end;
-
-procedure ResetMemIo(const AInput: string);
-begin
-  GInBuf := AInput;
-  GOutBuf := '';
-  GInPos := 1;
-  GOutPos := 1;
-end;
+{ 内存传输夹具见 srvtest.memio（与 test_transport 共用）。 }
 
 function TakeResponse: TJsonRpcDecodeResult;
 var
