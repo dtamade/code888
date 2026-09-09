@@ -602,6 +602,18 @@ begin
     ' sandbox_mode=', Sess.SandboxMode);
 end;
 
+{ B155: worktree 分支装配单点——cwd 仓库 lifecycle 获取 + 失败面输出。
+  成功 → True（调用方 try-finally Free）；失败 → 已打印 `error: worktree: …`，
+  返回 False（调用方 Exit(1)）。收敛三分支重复 5 行 + 消灭只写 WtRoot。 }
+function RequireWorktreeLifecycle(out ALC: TWorktreeLifecycle): Boolean;
+var
+  Root, Err: string;
+begin
+  Result := OpenWorktreeLifecycle(GetCwd, ALC, Root, Err);
+  if not Result then
+    WriteLn(StdErr, 'error: worktree: ', Err);
+end;
+
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   out Rest: TCliStringArray; out SessMode: TCliSessionMode;
   out SessId: string): Integer;
@@ -873,7 +885,7 @@ var
   WtEntries: TWorktreeEntryArray;
   WtEntry: TWorktreeEntry;
   WtFailed: TWorktreeOpFailed;
-  WtRoot, WtErr, WtName, WtRef, WtMat, WtId, WtPath, WtBase: string;
+  WtName, WtRef, WtMat, WtId, WtPath, WtBase: string;
   WI: Integer;
   { M11: --format / --allow / --deny }
   Fmt: string;
@@ -1664,11 +1676,8 @@ begin
       begin
         { B154: cwd 所在仓库的托管树列表（`id  path` 逐行；空表落空行，
           齐 session list 口径）；非仓库 cwd → 1 }
-        if not OpenWorktreeLifecycle(GetCwd, WtLC, WtRoot, WtErr) then
-        begin
-          WriteLn(StdErr, 'error: worktree: ', WtErr);
+        if not RequireWorktreeLifecycle(WtLC) then
           Exit(1);
-        end;
         try
           WtEntries := WtLC.ListWorktrees;
           WriteLn(WorktreeEntriesToPlain(WtEntries));
@@ -1733,11 +1742,8 @@ begin
           WriteLn(StdErr, 'error: worktree create requires a name');
           Exit(1);
         end;
-        if not OpenWorktreeLifecycle(GetCwd, WtLC, WtRoot, WtErr) then
-        begin
-          WriteLn(StdErr, 'error: worktree: ', WtErr);
+        if not RequireWorktreeLifecycle(WtLC) then
           Exit(1);
-        end;
         try
           if WtLC.CreateWorktree(WtName, WtRef, WtMat, WtId, WtPath, WtBase,
             WtFailed) then
@@ -1762,11 +1768,8 @@ begin
           Exit(1);
         end;
         WtName := Rest[0];
-        if not OpenWorktreeLifecycle(GetCwd, WtLC, WtRoot, WtErr) then
-        begin
-          WriteLn(StdErr, 'error: worktree: ', WtErr);
+        if not RequireWorktreeLifecycle(WtLC) then
           Exit(1);
-        end;
         try
           if not WtLC.FindWorktree(WtName, WtEntry) then
           begin

@@ -674,6 +674,28 @@ begin
   CheckFalse(ParseWorktreeMaterializer('bogus', M), 'bogus rejected');
 end;
 
+{ B155: 非仓库 cwd 下 worktree 命令 fail-closed → 1（装配收敛的行为钉；
+  收敛前后行为一致，防重构丢失败面） }
+procedure TestWorktreeCliNonRepo;
+var
+  Dir, OldCwd: string;
+begin
+  Dir := PathJoinN([GetTempDir, 'code888_wtnonrepo_' +
+    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  if Exists(Dir) then RemoveAll(Dir);
+  MkdirAll(Dir, PermDirDefault);
+  OldCwd := GetCwd;
+  CheckTrue(SetCurrentDir(Dir), 'chdir non-repo dir');
+  try
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'list'])), 'non-repo list -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'create', 'x'])), 'non-repo create -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'remove', 'x'])), 'non-repo remove -> 1');
+  finally
+    SetCurrentDir(OldCwd);
+  end;
+  RemoveAll(Dir);
+end;
+
 { B154: worktree 端到端——真仓内 list/create/remove 全 0，
   未知 id 删除 fail-closed → 1（实现前未知命令红） }
 procedure TestWorktreeCliE2E;
@@ -9053,6 +9075,7 @@ begin
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
   T.Test('cli worktree parse (B154)', @TestWorktreeCliParse);
   T.Test('cli worktree pure format (B154)', @TestWorktreeCliPure);
+  T.Test('cli worktree non-repo fail-closed (B155)', @TestWorktreeCliNonRepo);
   T.Test('cli worktree e2e (B154)', @TestWorktreeCliE2E);
   T.Test('runtime default perm ctx factory (M13 assemble)', @TestBuildDefaultPermissionContext);
   T.Test('runtime permission profile from config (M13/D-Deep7)', @TestPermissionProfileFromConfig);
