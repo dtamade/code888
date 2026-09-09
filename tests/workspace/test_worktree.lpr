@@ -17,7 +17,8 @@ uses
   code888.workspace,
   code888.workspace.worktree,
   code888.workspace.worktree.store,
-  code888.workspace.worktree.util;
+  code888.workspace.worktree.util,
+  wstest.attach;
 
 var
   T: TTestSuite;
@@ -30,21 +31,6 @@ var
 begin
   LOut := RunIn('/usr/bin/git', AArgs, ADir);
   CheckEqual(0, LOut.ExitCode, 'git ' + AArgs[0] + ': ' + LOut.StdErr);
-end;
-
-{ MockAttach handler }
-var
-  GAttachCallCount: Integer;
-  GAttachResult: Boolean;
-  GAttachError: string;
-
-function MockAttach(const APath: string; out ARoot: string;
-  out AError: string): Boolean;
-begin
-  Inc(GAttachCallCount);
-  ARoot := APath;
-  AError := GAttachError;
-  Result := GAttachResult;
 end;
 
 function MakeFixtureRepo: string;

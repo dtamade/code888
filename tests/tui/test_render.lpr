@@ -24,7 +24,8 @@ uses
   code888.tui.img,
   code888.tui.selection,
   code888.tui.syntax,
-  tuitest.pngheader;
+  tuitest.pngheader,
+  tuitest.rowasstring;
 
 var
   T: TTestSuite;
@@ -66,15 +67,6 @@ begin
   M := TScrollbackModel.Create(Snap);
   M.SetWrapWidth(40);
   Result := M;
-end;
-
-function RowAsString(ABuf: TBuffer; AY: Integer): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to ABuf.Width - 1 do
-    Result := Result + CellGlyphAsString(ABuf.CellAt(I, AY)^);
 end;
 
 { 首帧：全部视口行写入 buffer }

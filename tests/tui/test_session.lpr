@@ -45,7 +45,8 @@ uses
   code888.tui.tree,
   code888.tui.session,
   code888.tui.statusproc,
-  tuitest.pngheader;
+  tuitest.pngheader,
+  tuitest.rowasstring;
 
 type
   TFakeK103 = class
@@ -94,15 +95,6 @@ begin
   S.Messages[0].Parts[0].Kind := pkImage;
   S.Messages[0].Parts[0].ImageRef := ARef;
   Result := S;
-end;
-
-function RowAsString(ABuf: TBuffer; AY: Integer): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to ABuf.Width - 1 do
-    Result := Result + CellGlyphAsString(ABuf.CellAt(I, AY)^);
 end;
 
 { 去空格版行串（全角字符的 Skip 尾格会转空格，含全角文本的连续子串

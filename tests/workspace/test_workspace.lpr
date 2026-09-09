@@ -8,7 +8,8 @@ uses
   nextpas.core.test,
   code888.protocol,
   code888.hooks,
-  code888.workspace;
+  code888.workspace,
+  wstest.attach;
 
 var
   T: TTestSuite;
@@ -149,21 +150,6 @@ begin
   AFailed.Recovery := ApplyRecovery;
   SetLength(AFailed.Conflicts, 0);
   Result := ApplyResult;
-end;
-
-{ ── mock attach handler ────────────────────────────────────────────────── }
-var
-  GAttachCallCount: Integer;
-  GAttachResult: Boolean;
-  GAttachError: string;
-
-function MockAttach(const APath: string; out ARoot: string;
-  out AError: string): Boolean;
-begin
-  Inc(GAttachCallCount);
-  ARoot := APath;
-  AError := GAttachError;
-  Result := GAttachResult;
 end;
 
 { ── 枚举编解码 ────────────────────────────────────────────────────────── }
