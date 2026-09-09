@@ -8557,6 +8557,129 @@ end;
 
 { B3b：plan 提案确认三态（默认档 Trusted=False → 确认通道；无回调
   needs-confirm 落盘；批准执行 ok；拒绝记 denied；headless 自动批准仅放 plan） }
+{ B88: 主 turn 确认梯子探针状态（回调失败可配；B85 探针只录错）。
+  与 S32/B85 全局隔离——回调失败开关自有，不碰共享回调 }
+var
+  B88ConfirmN: Integer;
+  B88DeniedErr: string;
+  B88FailCallback: Boolean;
+
+function B88ConfirmHandler(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
+begin
+  Inc(B88ConfirmN);
+  if B88FailCallback then
+    Exit(False);
+  AApproved := False;
+  AFeedback := '';
+  Result := True;
+end;
+
+{ B88: 主 turn 确认梯子两终端分支（存储重放拒绝裸文／回调失败独立错误面；
+  无回调分支由 B69 既有用例钉，此处不重复。B87 子路径的完整三段成对） }
+procedure TestRuntimeMainConfirmLadder;
+
+  procedure RunCase(const ATag: string; ASeedDeny, AFailCallback: Boolean;
+    const AWantErr: string; AWantAsks: Integer);
+  var
+    Sess: TSession;
+    Rt: TRuntime;
+    Prov: TMultiTurnProvider;
+    ToolCtx: TToolContext;
+    PermCtx: TPermissionContext;
+    Store: TApprovalStore;
+    D1, D2: TStreamDeltaArray;
+    D: TStreamDelta;
+    MI, PI, EI: Integer;
+    M: TMessage;
+    LApprovedN, LDeniedN: Integer;
+  begin
+    ClearTools;
+    CheckTrue(RegisterPhase3Tools, 'register phase 3: ' + ATag);
+    Sess := TSession.Create('m8-plan-ladder');
+    Rt := TRuntime.Create;
+    try
+      SetLength(D1, 3);
+      D := EmptyStreamDelta;
+      D.Kind := sdkToolUseStart;
+      D.ToolId := 'call_b88plan';
+      D.ToolName := TOOL_PLAN;
+      D.ToolIndex := 0;
+      D1[0] := D;
+      D := EmptyStreamDelta;
+      D.Kind := sdkToolUseEnd;
+      D.ToolId := 'call_b88plan';
+      D.ToolInput := TOwnedJson('{"content":"step one"}');
+      D1[1] := D;
+      D := EmptyStreamDelta;
+      D.Kind := sdkMessageEnd;
+      D.FinishReason := frToolCalls;
+      D.Done := True;
+      D1[2] := D;
+      SetLength(D2, 2);
+      D := EmptyStreamDelta;
+      D.Kind := sdkTextDelta;
+      D.Text := 'done';
+      D2[0] := D;
+      D := EmptyStreamDelta;
+      D.Kind := sdkMessageEnd;
+      D.FinishReason := frStop;
+      D.Done := True;
+      D2[1] := D;
+      Prov := TMultiTurnProvider.Create(D1, D2);
+      Rt.SetTools(ListToolSpecs);
+      Rt.BindSession(Sess, False);
+      Rt.SetProvider(Prov);
+      PermCtx := DefaultPermissionContext;   { Trusted=False 默认档 }
+      Rt.SetPermissionContext(PermCtx);
+      ToolCtx := Default(TToolContext);
+      Rt.SetToolContext(ToolCtx);
+      Store := EmptyApprovalStore;
+      if ASeedDeny then
+        ApprovalStorePut(Store,
+          MakeApprovalKey(TOOL_PLAN, '{"content":"step one"}'), False);
+      Rt.SetApprovalStore(Store);
+      B88ConfirmN := 0;
+      B88DeniedErr := '';
+      B88FailCallback := AFailCallback;
+      Rt.SetConfirmCallback(@B88ConfirmHandler);
+      Rt.RunTurnText('make a plan');
+      for MI := 0 to Sess.MessageCount - 1 do
+      begin
+        M := Sess.GetMessage(MI);
+        for PI := 0 to High(M.Parts) do
+          if (M.Parts[PI].Kind = pkToolResult) and
+             (M.Parts[PI].ToolResult.Id = 'call_b88plan') then
+            B88DeniedErr := M.Parts[PI].ToolResult.Error;
+      end;
+      CheckEqual(AWantErr, B88DeniedErr, ATag + ': main error text');
+      CheckEqual(AWantAsks, B88ConfirmN, ATag + ': asks');
+      LApprovedN := 0;
+      LDeniedN := 0;
+      for EI := 0 to Sess.EventCount - 1 do
+      begin
+        if (Sess.GetEvent(EI).Kind = EK_PLAN_APPROVED) and
+           (Pos('call_b88plan', string(Sess.GetEvent(EI).Payload)) > 0) then
+          Inc(LApprovedN);
+        if (Sess.GetEvent(EI).Kind = EK_PLAN_DENIED) and
+           (Pos('call_b88plan', string(Sess.GetEvent(EI).Payload)) > 0) then
+          Inc(LDeniedN);
+      end;
+      CheckEqual(0, LApprovedN + LDeniedN, ATag + ': terminal branch leaves no audit');
+    finally
+      Rt.Free;
+      Sess.Free;
+      ClearTools;
+    end;
+  end;
+
+begin
+  { 存储重放拒绝保持裸文且不再问 }
+  RunCase('store-deny', True, False, '[Authorizing] user denied: plan', 0);
+  { 回调失败独立错误面 }
+  RunCase('callback-fail', False, True, '[Authorizing] confirm callback failed', 1);
+end;
+
 procedure TestRuntimePlanConfirm;
 var
   D1, D2: TStreamDeltaArray;
@@ -8773,6 +8896,7 @@ begin
   T.Test('runtime subagent confirm ladder (B87)', @TestRuntimeSubagentConfirmLadder);
   T.Test('runtime subagent cancel mid drain (B62)', @TestRuntimeSubagentCancelMidDrain);
   T.Test('runtime plan confirm (B3b)', @TestRuntimePlanConfirm);
+  T.Test('runtime main confirm ladder (B88)', @TestRuntimeMainConfirmLadder);
   T.Test('K73 drain measures multi think windows', @TestK73DrainMultiThinkWindows);
   T.Test('K75 retry hint clamped', @TestK75RetryHintClamped);
   T.Test('K72 subagent break retries succeeds', @TestK72SubagentBreakRetriesSucceeds);
