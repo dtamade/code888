@@ -16,10 +16,10 @@ unit code888.workspace.worktree.store;
  *   - WriteAtomic 原子写入（core.fs），崩溃不损坏
  *
  * JSON schema（version 1）：
- *   {
+ *   (
  *     "version": 1,
  *     "worktrees": [
- *       {
+ *       (
  *         "id": "feat",
  *         "path": "/repo/.code888/worktrees/feat",
  *         "base_ref": "abc123...",
@@ -27,9 +27,9 @@ unit code888.workspace.worktree.store;
  *         "created_at": 1234567890,
  *         "last_accessed_at": 1234567890,
  *         "kind": "main"
- *       }
+ *       )
  *     ]
- *   }
+ *   )
  *}
 {$I nextpas.core.settings.inc}
 

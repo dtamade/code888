@@ -61,7 +61,7 @@ type
   end;
 
 const
-  { K105: 门档超时分级 fail-closed 统一退出码；文案 timed out after {ms} 对齐 grok 但决策相反（grok fail-open） }
+  { K105: 门档超时分级 fail-closed 统一退出码；文案 timed out after (ms) 对齐 grok 但决策相反（grok fail-open） }
   GATE_EXIT_CODE = 2;
 
 type
@@ -112,7 +112,7 @@ type
       ATimeoutSec: Integer = 600): THookId;
     { K105: 查询门超时秒数；未知 id → 0 }
     function GateTimeoutSecOf(AId: THookId): Integer;
-    { K105: 最近一次门超时/异常的文案（timed out after {ms}），供门测断言 }
+    { K105: 最近一次门超时/异常的文案（timed out after (ms)），供门测断言 }
     function GateLastError: string;
     { 注销：未知/重复 id 安全 no-op }
     procedure DeregisterHook(AId: THookId);
@@ -511,6 +511,7 @@ begin
       Exit(hfrBlocked);
     end;
     case D of
+      hdContinue: ; { 门放行 → 下方 observe 派发 }
       hdBlock:
         begin
           FLastGateError := 'blocked by gate: timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';

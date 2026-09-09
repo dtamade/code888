@@ -257,7 +257,7 @@ begin
       B.Str(AStop[I]);
     B.EndArray;
   end;
-  { tool_choice：auto→{type:auto}；required→any；none→{type:none}；named→tool }
+  { tool_choice：auto→(type:auto)；required→any；none→(type:none)；named→tool }
   if ToolChoiceIsSet(AToolChoice) then
   begin
     B.Key('tool_choice');

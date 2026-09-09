@@ -52,7 +52,7 @@ end;
 
 procedure TruncateToolResult(var AResult: TToolResult);
 var
-  Text, Marker: string;
+  Text: string;
   TotalLines, CutPos, OmittedLines, OmittedBytes: Integer;
   OrigLen, HeadLen, OrigKept: Integer;
 begin

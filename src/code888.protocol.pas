@@ -529,6 +529,7 @@ end;
 
 function MakeTextPart(const AText: string): TPart;
 begin
+  Result := Default(TPart);
   ClearPartPayload(Result);
   Result.Kind := pkText;
   Result.Text := AText;
@@ -536,6 +537,7 @@ end;
 
 function MakeThinkingPart(const AText: string): TPart;
 begin
+  Result := Default(TPart);
   ClearPartPayload(Result);
   Result.Kind := pkThinking;
   Result.Text := AText;
@@ -543,6 +545,7 @@ end;
 
 function MakeImagePart(const AImageRef: string): TPart;
 begin
+  Result := Default(TPart);
   ClearPartPayload(Result);
   Result.Kind := pkImage;
   Result.ImageRef := AImageRef;
@@ -550,6 +553,7 @@ end;
 
 function MakeToolUsePart(const ACall: TToolCall): TPart;
 begin
+  Result := Default(TPart);
   ClearPartPayload(Result);
   Result.Kind := pkToolUse;
   Result.ToolUse := ACall;
@@ -559,6 +563,7 @@ end;
 
 function MakeToolResultPart(const ARes: TToolResult): TPart;
 begin
+  Result := Default(TPart);
   ClearPartPayload(Result);
   Result.Kind := pkToolResult;
   Result.ToolResult := ARes;

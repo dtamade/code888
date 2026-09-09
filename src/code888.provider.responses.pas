@@ -296,7 +296,7 @@ begin
   Result := True;
 end;
 
-{ tool_choice：unset 省略；auto/none/required 字面；named → {type:function,name} }
+{ tool_choice：unset 省略；auto/none/required 字面；named → (type:function,name) }
 procedure WriteResponsesToolChoice(B: IJsonBuilder; const AChoice: TToolChoice);
 begin
   if not ToolChoiceIsSet(AChoice) then

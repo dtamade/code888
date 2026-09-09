@@ -211,8 +211,6 @@ begin
     ppReadOnly: Result := 'read-only';
     ppWorkspace: Result := 'workspace';
     ppFullAccess: Result := 'full-access';
-  else
-    Result := 'unknown';
   end;
 end;
 
@@ -398,7 +396,7 @@ function IsProtectedMetadataPath(const APath: string;
   const ProtectedNames: TStringArray): Boolean;
 var
   SlashPath, Seg: string;
-  I, J, Start, Stop: Integer;
+  J, Start, Stop: Integer;
 begin
   Result := False;
   if (APath = '') or (Length(ProtectedNames) = 0) then
@@ -775,13 +773,13 @@ end;
 { ---- Net ---- }
 
 { 从 CallInput 提取 scheme/host/port 三元组。
-  支持格式：scheme://host:port/path、host:port、JSON {"url":"..."}。
+  支持格式：scheme://host:port/path、host:port、JSON ("url":"...")。
   解析失败 -> Host=''。
-  对照 codex HostApprovalKey{host,protocol,port}。 }
+  对照 codex HostApprovalKey(host,protocol,port)。 }
 function NetEndpointFromInput(const CallInput: string): TNetEndpoint;
 var
   S, H, Sch: string;
-  I, Start, Stop, Colon: Integer;
+  I, Start, Stop: Integer;
 begin
   Result.Scheme := '';
   Result.Host := '';

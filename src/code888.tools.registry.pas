@@ -126,6 +126,7 @@ function TToolRegistry.ListNames: TStringArray;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, Length(FItems));
   for I := 0 to High(FItems) do Result[I] := FItems[I].Name;
 end;
@@ -134,6 +135,7 @@ function TToolRegistry.ListSpecs: TToolSpecArray;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, Length(FItems));
   for I := 0 to High(FItems) do Result[I] := FItems[I].Spec;
 end;

@@ -34,7 +34,7 @@ function AccHasSdkError(const Acc: TStreamDeltaArray; out Code, Msg: string): Bo
 function DrainReaderText(const R: IReader): string;
 
 { 刀 56：data URI → mime + base64 载荷（双适配器出站图像块共用）。
-  要求 `data:image/<sub>;base64,<payload>` 且 mime ∈ {png,jpeg,gif,webp}
+  要求 `data:image/<sub>;base64,<payload>` 且 mime ∈ (png,jpeg,gif,webp)
   （anthropic/openai 官方支持面）；其余（svg 等 / 非 base64 / 非 image）
   fail-closed False，调用方跳过该 part。AMime 规范小写。 }
 function SplitImageDataUri(const ARef: string; out AMime, AB64: string): Boolean;

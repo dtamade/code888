@@ -99,8 +99,6 @@ begin
     gskTypeChange: Result := 'typechange';
     gskConflicted: Result := 'conflicted';
     gskIgnored: Result := 'ignored';
-    else
-      Result := 'unknown';
   end;
 end;
 
@@ -226,6 +224,7 @@ begin
   Filter.WorkingTreeOnly := False;
   Filter.IndexOnly := False;
   CoreEntries := FCoreRepo.StatusEntries(Filter);
+  Result := nil;
   SetLength(Result, Length(CoreEntries));
   for I := 0 to High(CoreEntries) do
   begin
@@ -318,7 +317,7 @@ var
   C: TGitCommit;
 begin
   EnsureOpen;
-  SetLength(Result, 0);
+  Result := nil;
   if ACount <= 0 then
     Exit;
   Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
