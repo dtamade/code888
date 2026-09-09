@@ -708,6 +708,14 @@ begin
   CheckTrue(not IsLoopbackAddress('127.example.com'), '127 prefix hostname');
   CheckTrue(not IsLoopbackAddress('127.'), 'degenerate prefix');
   CheckTrue(not IsLoopbackAddress(''), 'empty');
+  { B110：IPv4 映射回环 + 大小写 localhost（提示行口径；S15 仍无豁免）。 }
+  CheckTrue(IsLoopbackAddress('::ffff:127.0.0.1'), 'mapped loopback');
+  CheckTrue(IsLoopbackAddress('::FFFF:127.0.0.2'), 'mapped upper hex');
+  CheckTrue(IsLoopbackAddress('LOCALHOST'), 'localhost upper');
+  CheckTrue(IsLoopbackAddress('LocalHost'), 'localhost mixed');
+  CheckTrue(not IsLoopbackAddress('::ffff:192.168.1.1'), 'mapped non-loopback');
+  CheckTrue(not IsLoopbackAddress('::ffff:'), 'mapped empty tail');
+  CheckTrue(not IsLoopbackAddress('::ffff:127.example.com'), 'mapped hostname');
 end;
 
 procedure TestCliM11Completion;

@@ -106,6 +106,7 @@ uses
   nextpas.core.path,
   nextpas.core.process.sandbox,
   nextpas.core.text.builder,
+  nextpas.core.text.conv,
   code888.version,
   code888.protocol,
   code888.provider,
@@ -119,21 +120,26 @@ uses
   code888.tui.facade;
 
 { M12 后置刀回环判定实现（B100：127/8 前缀 + 余部非空全数字/点，拒主机名
-  与退化前缀；调用点提示行语义不变）}
+  与退化前缀；B110：全小写归一（LOCALHOST + ::FFFF: 上缀）+ ::ffff: 映射
+  剥缀后复用同一 127/8 检查；调用点提示行语义不变）}
 function IsLoopbackAddress(const AAddr: string): Boolean;
 var
   I: Integer;
+  L: string;
 begin
-  Result := (AAddr = 'localhost') or (AAddr = '::1');
+  L := LowerCase(AAddr);
+  Result := (L = 'localhost') or (L = '::1');
   if Result then
     Exit;
+  if Copy(L, 1, 7) = '::ffff:' then
+    L := Copy(L, 8, Length(L) - 7);
   Result := False;
-  if Copy(AAddr, 1, 4) <> '127.' then
+  if Copy(L, 1, 4) <> '127.' then
     Exit;
-  if Length(AAddr) <= 4 then
+  if Length(L) <= 4 then
     Exit;
-  for I := 5 to Length(AAddr) do
-    if not (AAddr[I] in ['0'..'9', '.']) then
+  for I := 5 to Length(L) do
+    if not (L[I] in ['0'..'9', '.']) then
       Exit;
   Result := True;
 end;
