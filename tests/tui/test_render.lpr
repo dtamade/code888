@@ -52,6 +52,7 @@ end;
 { 最小 PNG 头（签名 + IHDR：宽 AWidth 高 AHeight）}
 function PngHeader(AWidth, AHeight: Integer): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 24);
   Result[0] := $89; Result[1] := $50; Result[2] := $4E; Result[3] := $47;
   Result[4] := $0D; Result[5] := $0A; Result[6] := $1A; Result[7] := $0A;

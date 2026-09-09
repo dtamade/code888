@@ -1,6 +1,6 @@
 { M13 S41 门测：折叠持久化纯函数（code888.tui.foldpersist）——
   序列化/反序列化往返、CJK 与引号转义、坏 JSON/非数组容错、去重、
-  512 上限、>1MiB 拒。协议：ui.json = {"v":1,"folds":["<root-id>",...]} }
+  512 上限、>1MiB 拒。协议：ui.json 含 v=1 与 folds 根 id 数组 }
 program test_foldpersist;
 
 {$mode objfpc}{$H+}

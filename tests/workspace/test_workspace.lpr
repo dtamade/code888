@@ -1112,6 +1112,7 @@ begin
     finally
       WS.Free;
     end;
+    CheckTrue(LCRef <> nil, 'lifecycle held across workspaces');
   finally
     H.Free;
   end;
