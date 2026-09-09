@@ -439,11 +439,11 @@ var
   WtFailed: TWorktreeOpFailed;
   Home, WKey, Ts: string;
   B: TBytes;
-  O: TProcessOutput;
   Sess: TSession;
   Ws: TWorkspace;
   Err, Note: string;
 begin
+  Seq := Integer(GetTickCount64 mod 1000000);
   { ① 真实 git 仓库（空仓库即可：OpenRepository 只要求 IsRepository） }
   Inc(Seq);
   RepoPath := PathJoinN([GetTempDir, 'code888_restore_' + IntToStr(Seq)]);
@@ -497,9 +497,9 @@ begin
   SetLength(B, 4);
   B[0] := Ord('s'); B[1] := Ord('e'); B[2] := Ord('e'); B[3] := Ord('d');
   WriteFile(PathJoin2(RepoPath, 'seed.txt'), B);
-  O := RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], RepoPath);
-  O := RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], RepoPath);
-  O := RunIn('/usr/bin/git', ['add', 'seed.txt'], RepoPath);
+  RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], RepoPath);
+  RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], RepoPath);
+  RunIn('/usr/bin/git', ['add', 'seed.txt'], RepoPath);
   WtExt := Repo as IGitWorktreeExt;
   WtExt.CommitOnHead('seed', 'code888 Tester', 'code888@example.invalid');
   LC := TWorktreeLifecycle.Create(Repo, RepoPath);
@@ -1734,7 +1734,6 @@ function TSubagentProbeProvider.ChatCompletion(
   const Tools: array of TToolSpec): ILLMCompletion;
 var
   D: TStreamDeltaArray;
-  I: Integer;
 begin
   Inc(FCallCount);
   if FCallCount = 1 then
@@ -1802,7 +1801,6 @@ var
   Prov: TMultiTurnProvider;
   D1, D2: array of TStreamDelta;
   D: TStreamDelta;
-  I: Integer;
   Msg: TMessage;
   ToolResults: TToolResultArray;
 begin
@@ -2182,7 +2180,6 @@ var
   Msg: TMessage;
   ToolResults: TToolResultArray;
   Store: TApprovalStore;
-  Dummy: Boolean;
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
@@ -3294,6 +3291,7 @@ end;
 function TErrorProvider.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
 begin
+  Result := nil;
   raise ELLMError.CreateEx(lecOther, 'provider boom');
 end;
 
@@ -3403,6 +3401,7 @@ function RetryOkDeltas: TStreamDeltaArray;
 var
   D: TStreamDelta;
 begin
+  Result := nil;
   SetLength(Result, 2);
   D := EmptyStreamDelta;
   D.Kind := sdkTextDelta;
@@ -3421,6 +3420,7 @@ function StreamBrokenDeltas: TStreamDeltaArray;
 var
   D: TStreamDelta;
 begin
+  Result := nil;
   SetLength(Result, 2);
   D := EmptyStreamDelta;
   D.Kind := sdkTextDelta;
@@ -3600,6 +3600,7 @@ function TSubagentBreakProvider.ToolUseDeltas: TStreamDeltaArray;
 var
   D: TStreamDelta;
 begin
+  Result := nil;
   SetLength(Result, 3);
   D := EmptyStreamDelta;
   D.Kind := sdkToolUseStart;
@@ -4295,6 +4296,7 @@ function SummaryOkDeltas: TStreamDeltaArray;
 var
   D: TStreamDelta;
 begin
+  Result := nil;
   SetLength(Result, 2);
   D := EmptyStreamDelta;
   D.Kind := sdkTextDelta;
@@ -5114,7 +5116,6 @@ var
   Rt: TRuntime;
   Prov: TScriptedProvider;
   H: THookRegistry;
-  Specs: array of TToolSpec;
   D1, D2: array of TStreamDelta;
   D: TStreamDelta;
   TmpDir: string;
@@ -7472,6 +7473,7 @@ function K78TextDeltas(const ATxt: string): TStreamDeltaArray;
 var
   D: TStreamDelta;
 begin
+  Result := nil;
   SetLength(Result, 2);
   D := EmptyStreamDelta;
   D.Kind := sdkTextDelta;
@@ -7488,6 +7490,7 @@ function K78ToolUseDeltas(const AName, AInputJson: string): TStreamDeltaArray;
 var
   D: TStreamDelta;
 begin
+  Result := nil;
   SetLength(Result, 3);
   D := EmptyStreamDelta;
   D.Kind := sdkToolUseStart;
@@ -7511,6 +7514,7 @@ function K78MalformedDeltas: TStreamDeltaArray;
 var
   D: TStreamDelta;
 begin
+  Result := nil;
   SetLength(Result, 1);
   D := EmptyStreamDelta;
   D.Kind := sdkError;
