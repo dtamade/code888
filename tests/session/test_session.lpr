@@ -25,15 +25,6 @@ var
   T: TTestSuite;
   GHome: string;
 
-procedure CleanHome;
-begin
-  if (GHome <> '') and IsDir(GHome) then
-  try
-    RemoveAll(GHome);
-  except
-  end;
-end;
-
 procedure TestCreateAndAppend;
 var
   S: TSession;
