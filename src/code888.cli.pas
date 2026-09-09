@@ -1714,6 +1714,11 @@ begin
               Exit(1);
             end;
             Inc(WI);
+            if Rest[WI] = '' then
+            begin
+              WriteLn(StdErr, 'error: worktree create --ref requires a non-empty value');
+              Exit(1);
+            end;
             WtRef := Rest[WI];
             WtRefSeen := True;
           end
@@ -1730,6 +1735,11 @@ begin
               Exit(1);
             end;
             Inc(WI);
+            if Rest[WI] = '' then
+            begin
+              WriteLn(StdErr, 'error: worktree create --materializer requires a non-empty value (linked|copy|cow|auto)');
+              Exit(1);
+            end;
             if not ParseWorktreeMaterializer(Rest[WI], WtMat) then
             begin
               WriteLn(StdErr, 'error: worktree create --materializer must be linked|copy|cow|auto');

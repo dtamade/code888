@@ -781,6 +781,12 @@ begin
       '--ref', 'HEAD', '--ref', 'HEAD'])), 'dup --ref -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['worktree', 'create', 'dupmat',
       '--materializer', 'copy', '--materializer', 'copy'])), 'dup --materializer -> 1');
+    { B162 red: explicit empty --ref/--materializer must be strict usage errors
+      (indistinguishable from omitted = silent default is the bug) }
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'create', 'emptyref',
+      '--ref', ''])), 'empty --ref -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'create', 'emptymat',
+      '--materializer', ''])), 'empty --materializer -> 1');
   finally
     SetCurrentDir(OldCwd);
   end;
