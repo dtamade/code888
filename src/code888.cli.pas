@@ -887,6 +887,8 @@ var
   WtFailed: TWorktreeOpFailed;
   WtName, WtRef, WtMat, WtId, WtPath, WtBase: string;
   WI: Integer;
+  { B161: worktree create 重复旗标 strict 拒绝（--profile 先例） }
+  WtRefSeen, WtMatSeen: Boolean;
   { M11: --format / --allow / --deny }
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
@@ -1694,11 +1696,18 @@ begin
         WtName := '';
         WtRef := '';
         WtMat := 'auto';
+        WtRefSeen := False;
+        WtMatSeen := False;
         WI := 0;
         while WI < Length(Rest) do
         begin
           if Rest[WI] = '--ref' then
           begin
+            if WtRefSeen then
+            begin
+              WriteLn(StdErr, 'error: worktree create duplicate --ref');
+              Exit(1);
+            end;
             if WI + 1 >= Length(Rest) then
             begin
               WriteLn(StdErr, 'error: worktree create --ref requires a value');
@@ -1706,9 +1715,15 @@ begin
             end;
             Inc(WI);
             WtRef := Rest[WI];
+            WtRefSeen := True;
           end
           else if Rest[WI] = '--materializer' then
           begin
+            if WtMatSeen then
+            begin
+              WriteLn(StdErr, 'error: worktree create duplicate --materializer');
+              Exit(1);
+            end;
             if WI + 1 >= Length(Rest) then
             begin
               WriteLn(StdErr, 'error: worktree create --materializer requires a value (linked|copy|cow|auto)');
@@ -1720,6 +1735,7 @@ begin
               WriteLn(StdErr, 'error: worktree create --materializer must be linked|copy|cow|auto');
               Exit(1);
             end;
+            WtMatSeen := True;
           end
           else if (Length(Rest[WI]) >= 2) and (Copy(Rest[WI], 1, 2) = '--') then
           begin

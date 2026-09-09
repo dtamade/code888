@@ -775,6 +775,12 @@ begin
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'list'])), 'list after create -> 0');
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'remove', 'feat'])), 'remove -> 0');
     CheckEqual(Int64(1), Int64(RunCli(['worktree', 'remove', 'ghost'])), 'remove unknown id -> 1');
+    { B161 red: duplicate --ref/--materializer must be strict usage errors
+      (knife-7 --profile precedent); last-wins silently is the bug }
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'create', 'dupref',
+      '--ref', 'HEAD', '--ref', 'HEAD'])), 'dup --ref -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'create', 'dupmat',
+      '--materializer', 'copy', '--materializer', 'copy'])), 'dup --materializer -> 1');
   finally
     SetCurrentDir(OldCwd);
   end;

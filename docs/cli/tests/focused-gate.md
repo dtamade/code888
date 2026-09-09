@@ -180,6 +180,12 @@
 |------|------|
 | 托管树内 cwd 下 `OpenWorktreeLifecycle` / `GitMainRoot` | 根=主仓根（common-dir 归一；`list` 可见全表，`create` 落主仓注册表）；主仓自返；非仓回空 |
 
+**TC-FUNC-022**：`worktree create` 重复旗标 strict 拒绝（B161）
+
+| 输入 | 预期 |
+|------|------|
+| 真仓 cwd 下 `RunCli(['worktree','create','x','--ref','HEAD','--ref','HEAD'])` / `--materializer` 重复 | 全 1（对齐 `--profile` 先例；last-wins 静默覆盖是 bug） |
+
 ---
 
 ## 3. 边界测试
@@ -357,19 +363,19 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 21 | P0 |
+| 核心功能 | TC-FUNC | 22 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **49** | — |
+| **合计** | — | **50** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |
 |----------|----------|
 | CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012, TC-FUNC-018 |
-| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..020, TC-ERR-005..007 |
+| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..022, TC-ERR-005..007 |
 | CONTRACT §4 `--format` / `--allow` / `--deny` / `--output-last-message` | TC-FUNC-014/015 |
 | CONTRACT §4 `doctor` / `completion` 运维子命令 | TC-FUNC-016/017 |
 | CONTRACT §5 退出码 4/5 档（3=config 冻结） | TC-FUNC-016/017 |
