@@ -175,9 +175,13 @@ begin
 end;
 
 function TuiImageHash64(const ABytes: TBytes): QWord;
+var
+  HashOf: function(const AData: TBytes): QWord;
 begin
   { 内容指纹 = 通用 FNV-1a 64（core 反哺单源；空/nil → 偏移值语义同 core） }
-  Result := Fnv1a64OfBytes(ABytes);
+  { 间接调用：core Fnv1a64OfBytes 为 inline，其内嵌 Fnv1a64Update 在直接展开点报 note }
+  HashOf := @Fnv1a64OfBytes;
+  Result := HashOf(ABytes);
 end;
 
 function TuiFormatBytes(const AByteCount: Integer): string;
