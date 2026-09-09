@@ -760,6 +760,51 @@ begin
   end;
 end;
 
+{ B84: 桥删除守卫链直测（DeleteSessionById，K62 两段式删除生产出口
+  launch.pas:164，此前 tests 零引用：空 Id 拒收/在绑会话拒删（防运行时
+  持有句柄被删盘）/未知 Id 返 False 不抛/普通会话真删且桶消失。
+  busy 中拒属同 FBusy 模式（与 MoveSessionById 同锁），需在飞 turn
+  方可驱动，此处不定时竞态，不钉） }
+procedure TestBridgeDeleteSessionGuards;
+var
+  Home: string;
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  S: TSession;
+  BoundId: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-del-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  Br := TRuntimeBridge.Create(Home, '/ws/delguard');
+  try
+    { a) 空 Id 拒收 }
+    CheckFalse(Br.DeleteSessionById(''), 'empty id rejected');
+    { b) 在绑会话拒删且桶保持 }
+    Br.PollSnapshot(Snap);
+    BoundId := Snap.Id;
+    CheckTrue(BoundId <> '', 'session bound');
+    CheckFalse(Br.DeleteSessionById(BoundId), 'bound session kept');
+    CheckTrue(IsDir(SessionPersistPath(Home,
+      EncodeWorkspaceKey('/ws/delguard'), BoundId)), 'bound bucket intact');
+    { c) 未知 Id 返 False 不抛 }
+    CheckFalse(Br.DeleteSessionById('ghost-zzz'), 'unknown id false');
+    { d) 普通会话真删且桶消失 }
+    S := OpenOrCreateSession(Home, '/ws/delguard', 'todel');
+    S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+    S.Free;
+    CheckTrue(Br.DeleteSessionById('todel'), 'plain session deleted');
+    CheckFalse(IsDir(SessionPersistPath(Home,
+      EncodeWorkspaceKey('/ws/delguard'), 'todel')), 'bucket gone');
+  finally
+    Br.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { B80: 迁移目标规整单源直测（K93 NormalizeMoveDstRoot 接口暴露后首钉：
   去尾分隔符/去首尾空/根保持/相对按进程 cwd 落绝对。空串由调用方前置
   守卫拒收，此处不定空串语义。相对断言只钉性质不定字面，防 cwd 漂移） }
@@ -1301,6 +1346,7 @@ begin
   T.Test('rename during busy (K87)', @TestK87RenameDuringBusy);
   T.Test('bridge move session (K93)', @TestK93BridgeMoveSession);
   T.Test('bridge move with changes (B83)', @TestK93BridgeMoveWithChanges);
+  T.Test('bridge delete guards (B84)', @TestBridgeDeleteSessionGuards);
   T.Test('normalize move dst root (B80)', @TestNormalizeMoveDstRoot);
   T.Test('aggregate list + foreign resume (K94)', @TestK94AggregateForeignResume);
   T.Test('new session', @TestNewSession);
