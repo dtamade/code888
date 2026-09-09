@@ -118,11 +118,24 @@ uses
   code888.tui.launch,
   code888.tui.facade;
 
-{ M12 后置刀回环判定实现（B100：127/8 前缀覆盖 .1 之外的回环段；调用点提示行语义不变）}
+{ M12 后置刀回环判定实现（B100：127/8 前缀 + 余部非空全数字/点，拒主机名
+  与退化前缀；调用点提示行语义不变）}
 function IsLoopbackAddress(const AAddr: string): Boolean;
+var
+  I: Integer;
 begin
-  Result := (Copy(AAddr, 1, 4) = '127.') or (AAddr = 'localhost') or
-    (AAddr = '::1');
+  Result := (AAddr = 'localhost') or (AAddr = '::1');
+  if Result then
+    Exit;
+  Result := False;
+  if Copy(AAddr, 1, 4) <> '127.' then
+    Exit;
+  if Length(AAddr) <= 4 then
+    Exit;
+  for I := 5 to Length(AAddr) do
+    if not (AAddr[I] in ['0'..'9', '.']) then
+      Exit;
+  Result := True;
 end;
 
 { M9 S4: cli 已知配置键 schema（值校验：类型/范围/枚举） }

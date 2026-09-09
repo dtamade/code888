@@ -705,6 +705,8 @@ begin
   CheckTrue(not IsLoopbackAddress('0.0.0.0'), 'all-interfaces');
   CheckTrue(not IsLoopbackAddress('192.168.1.1'), 'lan');
   CheckTrue(not IsLoopbackAddress('example.com'), 'public host');
+  CheckTrue(not IsLoopbackAddress('127.example.com'), '127 prefix hostname');
+  CheckTrue(not IsLoopbackAddress('127.'), 'degenerate prefix');
   CheckTrue(not IsLoopbackAddress(''), 'empty');
 end;
 
