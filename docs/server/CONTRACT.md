@@ -178,6 +178,10 @@ procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AToolsEnabled: Boolean = False);           // UDS 控制面（S15）
 function ResolveServerToken(const AHome: string): string;  // env → server.auth 0600 → 首启生成（S15）
 function BuildServerSchema: string;      // 静态 JSON Schema（S15）
+{ S-identity: 显式身份参数解析 + 严格枚举校验（B71 门，B95 起公开以便门测直驱，
+  实现零改动；create/turn 双入口共用 fail-closed 门） }
+function ParseIdentityParams(const P: TJsonValue;
+  out AProfile, ASandbox, AErr: string): Boolean;  // profile∈read-only|workspace|full-access/sandbox∈none|bwrap；非法枚举/非 string/缺 bwrap 环境 → AErr+False
 // SessionPool 为模块内架构组件；对外经 JSON-RPC 暴露，不强制 Pascal 导出
 ```
 
