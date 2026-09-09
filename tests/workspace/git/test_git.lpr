@@ -21,15 +21,13 @@ var
 function MakeFixtureRepo: string;
 var
   Mgr: IGitManager;
-  Repo: nextpas.core.git.IGitRepository;
 begin
   Inc(GFixtureSeq);
   Result := PathJoin([GetTempDir, 'code888_git_' + IntToStr(GFixtureSeq)]);
   MkdirAll(Result, PermDirDefault);
   Mgr := NewGitManager;
   Mgr.Initialize;
-  Repo := Mgr.InitRepository(Result, False);
-  Repo := nil;
+  Mgr.InitRepository(Result, False);
 end;
 
 { git CLI 助手（仅测试夹具用，模块正式路径仍只走 nextpas.core.git） }
@@ -95,6 +93,9 @@ begin
   SetLength(D.Hunks, 0);
   C.Id := '0123456789abcdef0123456789abcdef01234567';
   C.Message := 'msg'; C.Author := 'a'; C.Date := '';
+  CheckTrue(E.Path = 'x', 'status path roundtrip');
+  CheckTrue((E.Index = gskNone) and (E.Workdir = gskNew), 'status sides');
+  CheckTrue(Length(D.Hunks) = 0, 'empty diff no hunks');
   CheckTrue(Length(C.Id) = 40, 'commit id 40 chars');
   CheckTrue(Ord(gskConflicted) > Ord(gskNone), 'enum range');
 end;
@@ -344,14 +345,13 @@ var
   RepoPath: string;
   Repo: IGitRepository;
   Raised: Boolean;
-  D: TGitDiff;
 begin
   { TC-EDGE-003：Diff 非法 ref -> EGitError（core 透传） }
   RepoPath := MakeChangedRepo;
   try
     Repo := OpenRepository(RepoPath);
     try
-      D := Repo.Diff('not-a-ref-xyz');
+      Repo.Diff('not-a-ref-xyz');
       Raised := False;
     except
       on E: EGitError do
@@ -392,14 +392,13 @@ var
   RepoPath: string;
   Repo: IGitRepository;
   Raised: Boolean;
-  D: TGitDiff;
 begin
   RepoPath := MakeFixtureRepo;
   try
     Repo := OpenRepository(RepoPath);
     Repo.Close;
     try
-      D := Repo.Diff('HEAD');
+      Repo.Diff('HEAD');
       Raised := False;
     except
       on E: EGitError do
