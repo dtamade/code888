@@ -173,6 +173,10 @@ function DefaultServerConfirm(const AToolName, AReason: string;
 { M12 S10: 注入单文件截断（32 KB 上限 + 截断标记） }
 function TruncateInjectText(const AText: string): string;
 
+{ M12 后置刀: 常量时间字符串比较（防 timing side-channel；门测直驱，
+  实现见 implementation 段——异或累加无早退，长度差亦计入）。 }
+function ConstantTimeStrEq(const A, B: string): Boolean;
+
 implementation
 
 uses

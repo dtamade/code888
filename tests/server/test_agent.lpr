@@ -1341,6 +1341,24 @@ begin
   LocalServer.Free;
 end;
 
+procedure TestConstantTimeStrEq;
+begin
+  { B90：鉴权 token 比较直测——真值表钉死，含长度差两腿（短/长方向各一） }
+  CheckTrue(ConstantTimeStrEq('sekret-token', 'sekret-token'), 'equal');
+  CheckTrue(ConstantTimeStrEq('', ''), 'both empty');
+  CheckTrue(not ConstantTimeStrEq('sekret-token', 'sekret-toxen'),
+    'same length one byte differs');
+  CheckTrue(not ConstantTimeStrEq('aX', 'bX'), 'first byte differs last same');
+  CheckTrue(not ConstantTimeStrEq('Sekret-token', 'sekret-token'),
+    'case differs');
+  CheckTrue(not ConstantTimeStrEq('sekret', 'sekret-token'),
+    'short vs long');
+  CheckTrue(not ConstantTimeStrEq('sekret-token', 'sekret'),
+    'long vs short');
+  CheckTrue(not ConstantTimeStrEq('', 'sekret-token'), 'empty vs nonempty');
+  CheckTrue(not ConstantTimeStrEq('sekret-token', ''), 'nonempty vs empty');
+end;
+
 procedure TestEventFilteringWhiteList;
 var
   LocalServer: TAgentServer;
@@ -2160,6 +2178,7 @@ begin
   T.Test('session fork branch (M12 §4.2 knife-18)', @TestSessionFork);
   T.Test('auth required before other methods', @TestAuthRequiredBeforeOtherMethods);
   T.Test('auth happy path', @TestAuthHappyPath);
+  T.Test('constant-time token compare (M12 auth)', @TestConstantTimeStrEq);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);
   T.Test('initialize subscribes events', @TestInitializeSubscribesEvents);
   T.Test('control ping/status/shutdown', @TestControlPingStatusShutdown);
