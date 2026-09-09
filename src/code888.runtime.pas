@@ -315,7 +315,7 @@ type
 function AgentStateToStr(const S: TAgentState): string;
 
 { K83：重试瞬态提示文案单源（呈现 wire 契约——UI 状态行前插段）。
-  格式 `重试 {attempt}/{max} · {code}`；K88 起 delay 不再内嵌文案——
+  格式 `重试 (attempt)/(max) · (code)`；K88 起 delay 不再内嵌文案——
   转结构化 RetryRemainMs 随快照投影，呈现职责迁移 UI 活组装；
   reason 不入——宽度纪律，完整 reason 在会话事件轨 }
 function RetryNoteText(AAttempt, AMax: Integer;
@@ -497,6 +497,7 @@ function TRuntimeSubagentHost.AllTools: TToolSpecArray;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, Length(FRt.FTools));
   for I := 0 to High(FRt.FTools) do
     Result[I] := FRt.FTools[I];
@@ -952,6 +953,7 @@ var
   ThinkMsList: TInt64Array;
 begin
   Result := False;
+  NoTools := nil; { 纯文本收尾：零工具通道（显式空，非未初始化） }
   { 收尾指令：system 级纯文本，要求总结并停止（后续无工具执行通道） }
   FSession.RecordMessage(MakeTextMessage(FSession.NextId('msg'), mrSystem,
     'Step limit reached (' + IntToStr(FBudgetMgr.MaxToolRounds) +
@@ -1558,6 +1560,7 @@ function TRuntime.BuildMessages: TMessages;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, FSession.MessageCount);
   for I := 0 to FSession.MessageCount - 1 do
     Result[I] := FSession.GetMessage(I);
@@ -1567,6 +1570,7 @@ function TRuntime.BuildMessagesWithHead(const AHead: TMessage): TMessages;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, FSession.MessageCount + 1);
   Result[0] := AHead;
   for I := 0 to FSession.MessageCount - 1 do

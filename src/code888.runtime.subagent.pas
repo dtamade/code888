@@ -172,7 +172,7 @@ function RunSubagentText(const AH: ISubagentHost; const AInput: string;
   out AOut: string; out AOk: Boolean): Boolean;
 
 { B86：计划审批审计载荷单源（主 turn B68/B69 与子代理编排三消费：
-  批准 → {call_id, tool}；拒绝 → {call_id, tool, feedback}。
+  批准 → (call_id, tool)；拒绝 → (call_id, tool, feedback)。
   字段序与既有落盘形状逐字节一致，转调方只换构造不换文面） }
 function PlanAuditPayload(const ACallId, AToolName, AFeedback: string;
   AApproved: Boolean): string;
@@ -484,6 +484,7 @@ begin
   { 子代理首轮推理（流经共享观察者 → 主会话可见）。K72：流中断预算内重启 }
   case SubagentResilient(AH, SubMsgs, SubTools, SubAsst, SubDeltas,
     SubThinkMsList, SubErr) of
+    soOk: ; { 首轮推理成功 → 下方工具循环 }
     soAbort:
       begin
         AOut := SubErr;
@@ -650,6 +651,7 @@ begin
     { K72：流中断预算内重启 }
     case SubagentResilient(AH, SubMsgs, SubTools, SubAsst, SubDeltas,
       SubThinkMsList, SubErr) of
+      soOk: ; { 本轮推理成功 → 下方工具调用收集 }
       soAbort:
         begin
           AOut := SubErr;

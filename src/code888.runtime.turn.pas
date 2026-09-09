@@ -226,6 +226,7 @@ begin
   end;
   case FHost.FireHook(htPreToolUse, 'tool_use',
     HookPayloadToolUse(ACall.Name, string(ACall.Input))) of
+    hfrContinue: ; { 门放行 → 下方正常调用 }
     hfrBlocked:
       begin
         ToolRes := MakeToolResultError(ACall.Id, esExecuting,

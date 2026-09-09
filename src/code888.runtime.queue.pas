@@ -138,10 +138,9 @@ var
 begin
   // 预分配结果容量避免逐次 SetLength 重分配
   Cap := Length(AEvents);
+  Result := nil;
   if Cap > 0 then
-    SetLength(Result, Cap)
-  else
-    SetLength(Result, 0);
+    SetLength(Result, Cap);
   WriteIdx := 0;
   PromotedSet := specialize TSwissTableStr<Byte>.Create(Cap + 16);
   try
