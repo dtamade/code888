@@ -129,6 +129,24 @@ begin
   CheckTrue(System.Length(TuiPromptLibrary) = 24, 'library has 24 entries');
 end;
 
+{ B126：匹配原语直测（大小写折叠/双向/码点计数全仓零引用——
+  大写输入静默无候选即用户可见回归，e2e 全小写无钉）。 }
+procedure TestMatchPrimitives;
+begin
+  CheckTrue(TuiPromptIsSubstr('EX', 'explain the code'), 'upper filter fwd');
+  CheckTrue(TuiPromptIsSubstr('EXPLAIN THE CODE', 'ex'), 'upper keyword rev');
+  CheckTrue(TuiPromptIsSubstr('Explain', 'EXPLAIN'), 'mixed case both ways');
+  CheckFalse(TuiPromptIsSubstr('zzz', 'explain'), 'no hit false');
+  CheckTrue(TuiPromptIsPrefix('EX', 'explain'), 'upper prefix fwd');
+  CheckTrue(TuiPromptIsPrefix('explain', 'EX'), 'upper prefix rev');
+  CheckFalse(TuiPromptIsPrefix('xpl', 'explain'), 'mid substr not prefix');
+  CheckFalse(TuiPromptIsPrefix('zzz', 'explain'), 'prefix no hit false');
+  CheckEqual(Int64(3), Int64(TuiPromptCharCount('abc')), 'ascii count');
+  CheckEqual(Int64(1), Int64(TuiPromptCharCount('行')), 'cjk one codepoint');
+  CheckEqual(Int64(3), Int64(TuiPromptCharCount('a行b')), 'mixed count');
+  CheckEqual(Int64(0), Int64(TuiPromptCharCount('')), 'empty zero');
+end;
+
 begin
   T := TTestSuite.Create('tui prompt library (S34)');
   T.Test('lang detect', @TestLang);
@@ -136,6 +154,7 @@ begin
   T.Test('prefix ordering', @TestOrdering);
   T.Test('bidirectional match', @TestBidirectional);
   T.Test('edge cases', @TestEdge);
+  T.Test('match primitives case/codepoint (B126)', @TestMatchPrimitives);
   if not T.Run then
     Halt(1);
 end.

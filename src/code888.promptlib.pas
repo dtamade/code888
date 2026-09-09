@@ -51,6 +51,12 @@ function TuiPromptCandidates(const AFilter: string; ALang: TPromptLang;
 { 内置词库（v1：en/zh/ja × 8 意图；测试可只读） }
 function TuiPromptLibrary: TTuiPromptEntryArray;
 
+{ 匹配原语（B126 门测直驱；实现零改动）：大小写不敏感双向子串/前缀，
+  CharCount 按 UTF-8 码点计（续字节 $80 掩码跳过）。 }
+function TuiPromptIsSubstr(const AFilter, AKeyword: string): Boolean;
+function TuiPromptIsPrefix(const AFilter, AKeyword: string): Boolean;
+function TuiPromptCharCount(const AFilter: string): Integer;
+
 implementation
 
 { ── 内置词库（v1） ──────────────────────────────────────────────────────── }
