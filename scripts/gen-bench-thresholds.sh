@@ -5,24 +5,17 @@
 set -eu
 awk '
   $3=="iters" {
-    name=$1; per=$4; unit=$5;
-    if (unit=="ms/op") per=per*1000;
-    # 自适应：阈 = per * 5（5× 余量，与现有 4-40× 对齐，取下整）
-    thr=int(per*5+0.5);
-    # 下限类（Kops/s）反向：thr = kops /5
-    # 仅对吞吐类做下限
-    if (name=="tui.Scrollback.append-throughput") {
-      # kops 在 $6
-      kops=$6; thr=int(kops/5+0.5); if(thr<5) thr=5;
-      printf "%s:-%d  # %.2f Kops/s *0.2\n", name, thr, kops
-    } else if (name=="tui.ThemeValidate.throughput") {
-      # T10 ThemeValidate 吞吐为 µs/op 上限（≤5.00µs），非 Kops 下限
-      printf "%s:%d  # %.2f µs/op *5\n", name, thr, per
-    } else if (index(name,"throughput")>0) {
-      # 其他吞吐类若需可扩展（Kops/s 下限）
-      kops=$6; thr=int(kops/5+0.5);
-      printf "%s:-%d  # %.2f Kops/s *0.2\n", name, thr, kops
+    name=$1; per=$4; perunit=$5; rate=$6; rateunit=$7;
+    # 上限一律折算 µs/op（ns/ms/op 归一），下限一律折算 Kops/s
+    # （ops/s÷1000，Mops/s×1000），与 bench-check.sh 同口径。
+    if (perunit=="ns/op") per=per/1000; else if (perunit=="ms/op") per=per*1000;
+    if (rateunit=="ops/s") rate=rate/1000; else if (rateunit=="Mops/s") rate=rate*1000;
+    # 自适应：上限阈 = per * 5，下限阈 = rate / 5
+    thr=int(per*5+0.5); if (thr<1) thr=1;
+    kth=rate/5;
+    if (index(name,"throughput")>0 && name!="tui.ThemeValidate.throughput" && name!="tui.StatusStripEscapes.throughput") {
+      printf "%s:-%.3f  # %.3f Kops/s *0.2\n", name, kth, rate
     } else {
-      printf "%s:%d  # %.2f µs/op *5\n", name, thr, per
+      printf "%s:%d  # %.3f µs/op *5\n", name, thr, per
     }
   }'

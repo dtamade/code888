@@ -7,18 +7,18 @@
 set -u
 
 # 断言表：用例名子串 → 上限（µs/op）。负值 = 下限（Kops/s）。
-# 阈值依据：5 轮实测最小值 ×5（证据 bench-raw-*-r[1-5].log），
-# 相对实测最大值保留 ≥4× 余量，挡结构性回归而不因本机抖动误报。
+# 阈值依据：5 轮实测最值 ×5（证据 bench-raw-*-r[1-5].log），
+# 相对实测最差值保留 ≥4× 余量，挡结构性回归而不因本机抖动误报。
 THR="
 tui.DiffInto.single-dirty:10
-tui.DiffInto.idle-zero:921
+tui.DiffInto.idle-zero:1
 tui.DiffInto.full-change:318
 tui.Buffer.SetString.full:280
 tui.Scrollback.viewport-100k:754
 tui.Render.stream-append:5000
-tui.Scrollback.append-throughput:-44
+tui.Scrollback.append-throughput:-0.044
 tui.AnsiBackend.DrawPatches.full:1000
-tui.AnsiParse.throughput:23150
+tui.AnsiParse.throughput:-0.043
 tui.StatusStripEscapes.throughput:50
 tui.ThemeValidate.throughput:1480
 protocol.MakeTextMessage:200
@@ -33,16 +33,25 @@ server.JsonRpc.roundtrip:9550
 fail=0
 matched=0
 
-# 行格式:  name  N iters  X.XX µs/op  Y Kops/s  Z stddev
-#          name  N iters  X.XX ms/op   Y ops/s   Z stddev
+# 行格式:  name  N iters  X.XX <ns|µs|ms>/op  Y <ops|Kops|Mops>/s  Z stddev
+# 上限一律折算为 µs/op 比较，下限一律折算为 Kops/s 比较。
 parse_and_check() {
-  name=$1; per=$2; unit=$3; kops=$4
+  name=$1; per=$2; perunit=$3; rate=$4; rateunit=$5
   [ -z "$per" ] && return
-  if [ "$unit" = "ms/op" ]; then us=$(awk "BEGIN{printf \"%.0f\", $per*1000}"); else us=$per; fi
+  case "$perunit" in
+    ns/op) us=$(awk "BEGIN{printf \"%.3f\", $per/1000}") ;;
+    ms/op) us=$(awk "BEGIN{printf \"%.0f\", $per*1000}") ;;
+    *) us=$per ;;
+  esac
+  case "$rateunit" in
+    ops/s) kops=$(awk "BEGIN{printf \"%.3f\", $rate/1000}") ;;
+    Mops/s) kops=$(awk "BEGIN{printf \"%.0f\", $rate*1000}") ;;
+    *) kops=$rate ;;
+  esac
   # 找到断言（-F 固定串，避免用例名里的 . 被当正则）
   thr=$(printf '%s\n' "$THR" | grep -F "$name:" | cut -d: -f2 | head -1)
   if [ -z "$thr" ]; then
-    printf '  %-40s %10.2f %-5s (no-threshold)\n' "$name" "$per" "$unit"
+    printf '  %-40s %10.2f %-5s (no-threshold)\n' "$name" "$per" "$perunit"
     return
   fi
   matched=1
@@ -67,9 +76,9 @@ parse_and_check() {
 
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-awk 'NF>=7 && $3=="iters" { print $1, $4, $5, $6 }' > "$tmp"
-while read -r name per unit kops; do
-  parse_and_check "$name" "$per" "$unit" "$kops"
+awk 'NF>=7 && $3=="iters" { print $1, $4, $5, $6, $7 }' > "$tmp"
+while read -r name per perunit rate rateunit; do
+  parse_and_check "$name" "$per" "$perunit" "$rate" "$rateunit"
 done < "$tmp"
 
 if [ "$fail" -ne 0 ]; then
