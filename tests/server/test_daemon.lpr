@@ -4,6 +4,8 @@ program test_daemon;
 uses
   nextpas.core.thread.init,
   nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.os.env,
   nextpas.core.net,
   nextpas.core.test,
   nextpas.core.thread,
@@ -20,6 +22,7 @@ uses
   code888.server.daemon,
   code888.server.conn,
   code888.version,
+  code888.server.auth,
   code888.server.gate;
 
 var
@@ -520,6 +523,87 @@ begin
   CheckTrue(GUdsDone.WaitTimeout(5000000000), 'uds daemon loop exited after shutdown');
 end;
 
+{ B124：daemon token 解析直测（安全关键：env 优先/0600 强制/空拒收/首启落盘，
+  全仓零引用——鉴权回归即绕过或锁死；product 侧 fail-closed 分支）。 }
+function AuthIsHex(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(S) > 0;
+  for I := 1 to Length(S) do
+    if not (S[I] in ['0'..'9', 'a'..'f', 'A'..'F']) then
+      Exit(False);
+end;
+
+procedure TestResolveServerToken;
+var
+  Home, P, OldPw, T1, T2: string;
+  Info: TFileInfo;
+  Raised: Boolean;
+begin
+  OldPw := GetEnv('CODE888_SERVER_PASSWORD');
+  Home := '/tmp/code888-test-server-auth';
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home);
+  try
+    { env 优先于文件 + 去空白 }
+    WriteFileText(Home + '/server.auth', 'filetok');
+    Chmod(Home + '/server.auth', TFilePermission(PermOwnerRead or PermOwnerWrite));
+    SetEnv('CODE888_SERVER_PASSWORD', '  envtok  ');
+    CheckEqual('envtok', ResolveServerToken(Home), 'env wins over file, trimmed');
+
+    { 0600 文件直通 + 去空白 }
+    SetEnv('CODE888_SERVER_PASSWORD', '');
+    WriteFileText(Home + '/server.auth', '  filetok  ');
+    Chmod(Home + '/server.auth', TFilePermission(PermOwnerRead or PermOwnerWrite));
+    CheckEqual('filetok', ResolveServerToken(Home), '0600 file content, trimmed');
+
+    { 组可读即拒收（fail-closed） }
+    Chmod(Home + '/server.auth', TFilePermission(PermOwnerRead or PermOwnerWrite or PermGroupRead));
+    Raised := False;
+    try
+      ResolveServerToken(Home);
+    except
+      on E: EInvalidArgument do Raised := True;
+    end;
+    CheckTrue(Raised, 'loose 0640 raises');
+
+    { 空文件拒收 }
+    WriteFileText(Home + '/server.auth', '   ');
+    Chmod(Home + '/server.auth', TFilePermission(PermOwnerRead or PermOwnerWrite));
+    Raised := False;
+    try
+      ResolveServerToken(Home);
+    except
+      on E: EInvalidArgument do Raised := True;
+    end;
+    CheckTrue(Raised, 'blank file raises');
+
+    { 首启：生成 64 hex 落盘严格 0600，二次调用同一值 }
+    if Exists(Home + '/server.auth') then
+      Remove(Home + '/server.auth');
+    T1 := ResolveServerToken(Home);
+    CheckEqual(64, Length(T1), 'generated 64 hex chars');
+    CheckTrue(AuthIsHex(T1), 'generated lowercase hex');
+    CheckTrue(Exists(Home + '/server.auth'), 'token file created');
+    Info := Stat(Home + '/server.auth');
+    CheckEqual(Int64(PermOwnerRead or PermOwnerWrite), Int64(Info.Permission and $1FF),
+      'token file strict 0600');
+    T2 := ResolveServerToken(Home);
+    CheckEqual(T1, T2, 'second call reuses persisted token');
+
+    { 随机源两次输出不同 }
+    CheckTrue(RandomHexToken <> RandomHexToken, 'two tokens differ');
+    P := RandomHexToken;
+    CheckEqual(64, Length(P), 'random token 64 chars');
+    CheckTrue(AuthIsHex(P), 'random token hex');
+  finally
+    SetEnv('CODE888_SERVER_PASSWORD', OldPw);
+    RemoveAll(Home);
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -536,6 +620,7 @@ begin
   T.Test('auth gate over tcp', @TestDaemonAuthGate);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);
+  T.Test('server token resolve edges (B124)', @TestResolveServerToken);
   if not T.Run then
     Halt(1);
   GTestGates.Free;

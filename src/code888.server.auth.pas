@@ -21,6 +21,8 @@ uses
 { 解析 daemon 鉴权 token（见文件头注释）。失败（随机源不可用 / 权限不符）
   抛 EInvalidOperation / EInvalidArgument。 }
 function ResolveServerToken(const AHome: string): string;
+{ 32B 安全随机 hex（B124 门测直驱；实现零改动） }
+function RandomHexToken: string;
 
 implementation
 
