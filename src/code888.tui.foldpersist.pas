@@ -3,7 +3,7 @@ unit code888.tui.foldpersist;
 {**
  * M13 S41 — 折叠持久化纯函数：FoldTree（根消息 Id 集）↔ ui.json。
  *
- * 协议：{"v":1,"folds":["<root-id>",...]}（与 events.jsonl/meta.json
+ * 协议：("v":1,"folds":["<root-id>",...])（与 events.jsonl/meta.json
  * 同会话目录；D19 持久化目录契约）。
  *
  * 反序列化容错（对齐 TryMetaFromJSON 姿势 + 两顶新增帽）：
@@ -40,7 +40,7 @@ const
   { ui.json 字节帽（>1MiB 拒；桥层读前挡，这里解析二次防御） }
   kFoldMaxBytes = CODE888_FOLD_MAX_BYTES;
 
-{ 序列化：根 Id 集 → {"v":1,"folds":[...]}（空集 → folds:[]；跳过空串） }
+{ 序列化：根 Id 集 → ("v":1,"folds":[...])（空集 → folds:[]；跳过空串） }
 function TuiFoldIdsToJson(const AIds: array of string): string;
 
 { 反序列化：容错解析（见单元头）。返回 True = 合法 JSON 且根为对象；

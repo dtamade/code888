@@ -177,6 +177,7 @@ end;
 
 function StatusLineItemsDefault: TStatusLineItemArray;
 begin
+  Result := nil;
   SetLength(Result, 5);
   Result[0] := slState;
   Result[1] := slSession;

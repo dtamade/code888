@@ -158,14 +158,14 @@ begin
     sbError: Result := ATheme.Error;
     sbSystem: Result := ATheme.System;
     sbImage: Result := ATheme.Agent;
-    else Result := ATheme.Agent;
   end;
 end;
 
 { 图片放置候选（sbImage 块可见行带收集；循环末统一放置：
   kitty=PlaceImageEncoded 源带裁剪、ipHalfBlock=直写可见带 ▀ 色块 cell） }
 const
-  { ▀ U+2580 UPPER HALF BLOCK（UTF-8 三字节）；fg=上像素 bg=下像素 }
+  { ▀ U+2580 UPPER HALF BLOCK（UTF-8 三字节）；fg=上像素 bg=下像素。
+    须保持 Byte 数组类型布局（untyped 形参按字节读）。 }
   HalfBlockGlyph: array[0..2] of Byte = ($E2, $96, $80);
 
 type
@@ -193,7 +193,7 @@ var
 begin
   if (ABlock < 0) or (ABlock >= AModel.BlockCount) then
   begin
-    SetLength(Result, 0);
+    Result := nil;
     Exit;
   end;
   if FFlowBlock <> ABlock then
@@ -689,6 +689,7 @@ begin
           LCellPtr := ABuf.CellAt(LX + LC, LImgPlaces[I].Top + LR);
           if LCellPtr = nil then
             Continue;
+          { ▀ U+2580（UTF-8 三字节）；fg=上像素 bg=下像素 }
           CellSetSymbolBytes(LCellPtr^, HalfBlockGlyph, 3, 1);
           with LImgPlaces[I].Cells[((LImgPlaces[I].Band0 + LR) *
             LImgPlaces[I].Cols) + LC] do

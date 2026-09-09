@@ -7,6 +7,7 @@ interface
 type
   TTuiTerminalGuard = object
     FEntered: Boolean;
+    constructor Init;
     procedure Enter;
     procedure Leave;
     destructor Done;
@@ -16,6 +17,11 @@ implementation
 
 uses
   nextpas.core.tui.terminal;
+
+constructor TTuiTerminalGuard.Init;
+begin
+  FEntered := False;
+end;
 
 procedure TTuiTerminalGuard.Enter;
 begin

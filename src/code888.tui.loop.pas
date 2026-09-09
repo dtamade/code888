@@ -138,7 +138,6 @@ end;
 procedure TuiAppLoop.Render(var Frame: TFrame);
 var
   LNeed: Boolean;
-  LN: Integer;
 begin
   { S45 空闲帧重放：重渲染只发生在「画面可能变了」——
     (1) 外部输入（HandleEvent 置位 FNeedRedraw）
@@ -177,16 +176,13 @@ begin
   if FSession <> nil then
   begin
     if FBridge <> nil then
-      LN := FSession.ScanLinks(Frame.Buffer, FTheme, FBridge.SessionRoot,
+      FSession.ScanLinks(Frame.Buffer, FTheme, FBridge.SessionRoot,
         FBridge.SessionHome, FLinkOverlay)
     else
-      LN := FSession.ScanLinks(Frame.Buffer, FTheme, '', '', FLinkOverlay);
+      FSession.ScanLinks(Frame.Buffer, FTheme, '', '', FLinkOverlay);
   end
   else
-  begin
-    LN := 0;
     SetLength(FLinkOverlay, 0);
-  end;
   Terminal.SetLinkOverlay(FLinkOverlay);
   FCachedW := Integer(Frame.Buffer.Width);
   FCachedH := Integer(Frame.Buffer.Height);
@@ -302,6 +298,7 @@ begin
           Integer(Ev.Mouse.X), Integer(Ev.Mouse.Y), Int64(ElapsedMs)) then
           FNeedRedraw := True;
       end;
+    evNone, evFocus: ; { 无输入/焦点事件不改变重绘判定（沿用上方过滤值） }
   end;
 end;
 

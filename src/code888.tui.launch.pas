@@ -89,7 +89,7 @@ var
   end;
 
 begin
-  Guard := Default(TTuiTerminalGuard);
+  Guard.Init;
   Guard.Enter;
   try
     Th := TuiThemeBuild(AThemeId);

@@ -429,7 +429,7 @@ var
   I, J, K, LClose, LNum: Integer;
   LNumStr, LPath: string;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   I := 1;
   while I <= System.Length(AText) - System.Length(kHead) + 1 do
   begin

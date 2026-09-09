@@ -369,12 +369,13 @@ begin
 end;
 
 destructor TStatusCmdRunner.Destroy;
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  FStop := True;
-  G := nil;
+  FMu.Acquire;
+  try
+    FStop := True;
+  finally
+    FMu.Release;
+  end;
   if FThreadUp then
   begin
     FWake.TrySend(1);
@@ -385,101 +386,103 @@ end;
 
 procedure TStatusCmdRunner.Configure(const ACmd, ARoot: string;
   AIntervalSec: Integer);
-var
-  G: ILockGuard;
 begin
   if AIntervalSec < CODE888_INTERVAL_MIN_SEC then
     AIntervalSec := CODE888_INTERVAL_MIN_SEC
   else if AIntervalSec > CODE888_INTERVAL_MAX_SEC then
     AIntervalSec := CODE888_INTERVAL_MAX_SEC;
-  G := FMu.Lock;
-  FCmd := ACmd;
-  FRoot := ARoot;
-  FIntervalSec := AIntervalSec;
+  FMu.Acquire;
+  try
+    FCmd := ACmd;
+    FRoot := ARoot;
+    FIntervalSec := AIntervalSec;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TStatusCmdRunner.UpdateViewport(ACols, ARows: Integer);
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  FCols := ACols;
-  FRows := ARows;
+  FMu.Acquire;
+  try
+    FCols := ACols;
+    FRows := ARows;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TStatusCmdRunner.SetRunProc(AProc: TRunProc);
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  FRunProc := AProc;
+  FMu.Acquire;
+  try
+    FRunProc := AProc;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TStatusCmdRunner.RequestRefresh;
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  FRefreshPending := True;
+  FMu.Acquire;
+  try
+    FRefreshPending := True;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TStatusCmdRunner.Pump(const ANowSec: Double; AActive: Boolean);
 var
-  G: ILockGuard;
   DoRefresh: Boolean;
+  NeedRun: Boolean;
   LTrigger: string;
   LPayload: string;
 begin
-  G := FMu.Lock;
-  if FPendDone then
-    AbsorbLocked(ANowSec);
-  if (not AActive) or FInFlight or (FCmd = '') then
-    Exit;
-  DoRefresh := FRefreshPending;
-  if DoRefresh then
-  begin
-    FRefreshPending := False;
-    FInFlight := True;
-    FWorkerCmd := FCmd;
-    FWorkerRoot := FRoot;
-    FWorkerCols := FCols;
-    FWorkerRows := FRows;
-    LTrigger := 'state';
-    LPayload := BuildStatusPayload(FRoot, LTrigger);
-    FWorkerPayload := LPayload;
-    if FRunProc <> nil then
+  NeedRun := False;
+  FMu.Acquire;
+  try
+    if FPendDone then
+      AbsorbLocked(ANowSec);
+    if (not AActive) or FInFlight or (FCmd = '') then
+      Exit;
+    DoRefresh := FRefreshPending;
+    if DoRefresh then
     begin
-      G := nil;
-      FRunProc(FWorkerCmd);
+      FRefreshPending := False;
+      FInFlight := True;
+      FWorkerCmd := FCmd;
+      FWorkerRoot := FRoot;
+      FWorkerCols := FCols;
+      FWorkerRows := FRows;
+      LTrigger := 'state';
+      LPayload := BuildStatusPayload(FRoot, LTrigger);
+      FWorkerPayload := LPayload;
+      NeedRun := True;
     end
-    else
+    else if ANowSec >= FNextDueSec then
     begin
-      G := nil;
-      SpawnRealRun;
+      FInFlight := True;
+      FWorkerCmd := FCmd;
+      FWorkerRoot := FRoot;
+      FWorkerCols := FCols;
+      FWorkerRows := FRows;
+      LTrigger := 'poll';
+      LPayload := BuildStatusPayload(FRoot, LTrigger);
+      FWorkerPayload := LPayload;
+      NeedRun := True;
     end;
-    FNextDueSec := ANowSec + FIntervalSec;
-    Exit;
+  finally
+    FMu.Release;
   end;
-  if ANowSec >= FNextDueSec then
+  if NeedRun then
   begin
-    FInFlight := True;
-    FWorkerCmd := FCmd;
-    FWorkerRoot := FRoot;
-    FWorkerCols := FCols;
-    FWorkerRows := FRows;
-    LTrigger := 'poll';
-    LPayload := BuildStatusPayload(FRoot, LTrigger);
-    FWorkerPayload := LPayload;
     if FRunProc <> nil then
-    begin
-      G := nil;
-      FRunProc(FWorkerCmd);
-    end
+      FRunProc(FWorkerCmd)
     else
-    begin
-      G := nil;
       SpawnRealRun;
-    end;
+    if DoRefresh then
+      FNextDueSec := ANowSec + FIntervalSec;
   end;
 end;
 
@@ -503,28 +506,32 @@ begin
 end;
 
 procedure TStatusCmdRunner.FinishRun(const AText, AErr: string);
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  FPendText := AText;
-  FPendErr := AErr;
-  FPendDone := True;
+  FMu.Acquire;
+  try
+    FPendText := AText;
+    FPendErr := AErr;
+    FPendDone := True;
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TStatusCmdRunner.ConsumeDisplay(out AText: string): Boolean;
-var
-  G: ILockGuard;
 begin
-  G := FMu.Lock;
-  Result := FDirty;
-  if FDirty then
-  begin
-    AText := FDisplay;
-    FDirty := False;
-  end
-  else
-    AText := '';
+  FMu.Acquire;
+  try
+    Result := FDirty;
+    if FDirty then
+    begin
+      AText := FDisplay;
+      FDirty := False;
+    end
+    else
+      AText := '';
+  finally
+    FMu.Release;
+  end;
 end;
 
 function StatusWorkerBody(AArg: Pointer): Pointer; cdecl;
@@ -535,19 +542,21 @@ var
   LCmd, LRoot, LPayload: string;
   LCols, LRows: Integer;
   Stop: Boolean;
-  G: ILockGuard;
 begin
   Result := nil;
   while R.FWake.Receive(Tok) do
   begin
-    G := R.FMu.Lock;
-    Stop := R.FStop;
-    LCmd := R.FWorkerCmd;
-    LRoot := R.FWorkerRoot;
-    LCols := R.FWorkerCols;
-    LRows := R.FWorkerRows;
-    LPayload := R.FWorkerPayload;
-    G := nil;
+    R.FMu.Acquire;
+    try
+      Stop := R.FStop;
+      LCmd := R.FWorkerCmd;
+      LRoot := R.FWorkerRoot;
+      LCols := R.FWorkerCols;
+      LRows := R.FWorkerRows;
+      LPayload := R.FWorkerPayload;
+    finally
+      R.FMu.Release;
+    end;
     if Stop then
       Break;
     T := '';

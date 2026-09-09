@@ -43,6 +43,7 @@ var
   LLen: Integer;
 begin
   LLen := System.Length(S);
+  Result := nil;
   SetLength(Result, LLen);
   if LLen > 0 then
     System.Move(S[1], Result[0], LLen);
@@ -52,22 +53,22 @@ function TryCapture(const ABin: string; const AArgs: array of string): TBytes;
 var
   Outp: TProcessOutput;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   try
     Outp := Run(ABin, AArgs);
     if ProcessSucceeded(Outp) then
       Result := StrToBytes(Outp.StdOut);
   except
     on E: ECore do
-      SetLength(Result, 0);   { 工具不存在/管道故障 → 尝试下一链 }
+      Result := nil;   { 工具不存在/管道故障 → 尝试下一链 }
     on E: ENextPasError do
-      SetLength(Result, 0);
+      Result := nil;
   end;
 end;
 
 function ChainRead: TBytes;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   { Wayland：wl-paste 按类型取 }
   Result := TryCapture('wl-paste', ['-t', 'image/png']);
   if System.Length(Result) > 0 then

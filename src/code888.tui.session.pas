@@ -1070,6 +1070,8 @@ begin
           Exit;
         ApplyMouseUp(ANowMs);
       end;
+    mkMoved, mkScrollUp, mkScrollDown: ;
+      { 移动由 hover 路径处理；滚轮在上方 scrollbar/active 分流已处理 }
   end;
 end;
 
@@ -1563,7 +1565,6 @@ procedure TuiSession.ModalActionAtRow(AX, AY: Integer);
 var
   LBlock, LRoot: Integer;
   LI: Integer;
-  Fx: array[0..3] of TTuiEffect;
   LIsFolded: Boolean;
   LLocal: Integer;
   LAff: Integer;
@@ -2299,6 +2300,7 @@ begin
   LOutc := FOnPickerMove(FRecentMetas[LTarget].Id,
     FRecentMetas[LTarget].WorkspaceKey, LDst, FMoveWithChanges);
   case LOutc of
+    smoMoved: ; { 整迁成功 → 下方成功路径（镜像移除重过滤） }
     smoFailed:
       begin
         FMoveFailHint := True;
@@ -2343,6 +2345,7 @@ begin
   if LL = 0 then
     Exit;
   case LKind of
+    ckNone: ; { 空 token → 保持旧候选（下方 FCompletionOpen 照旧） }
     ckCommand:
       begin
         LFilter := System.Copy(LText, LS + 1, LL - 1);
@@ -2433,7 +2436,7 @@ procedure TuiSession.ApplyCompletionSelected;
 var
   LText, LNew: string;
   LKind: TCompletionKind;
-  LS, LL, LI: Integer;
+  LS, LL: Integer;
   LNewCaret: Integer;
 begin
   if not FCompletionOpen or
@@ -3220,6 +3223,8 @@ begin
           FRenameEditor.HandleKey(AEv);
       kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
         FRenameEditor.HandleKey(AEv);
+    else
+      ; { 其余键交后续共享键路 }
     end;
     Exit(0);   { B3a 附带：纯编辑器/子模态状态，零 effect（此前谎报 1） }
   end;
@@ -3243,6 +3248,8 @@ begin
           FRenameEditor.HandleKey(AEv);
       kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
         FRenameEditor.HandleKey(AEv);
+    else
+      ; { 其余键交后续共享键路 }
     end;
     Exit(0);   { B3a 附带：同上，零 effect }
   end;
@@ -3339,6 +3346,8 @@ begin
           if LSel <> '' then
             Exit(ApplyAction(taSlashCommand, 0, LSel, AEffects));
         end;
+    else
+      ; { 其余键交补全/编辑器键路 }
     end;
   end;
   { S33：自动补全面板开时 ↑↓/Tab/Esc 先落面板（普通模式；须在 FEditor
@@ -3366,6 +3375,8 @@ begin
           CloseCompletion;
           Exit(0);
         end;
+    else
+      ; { 其余键交 todo/编辑器键路 }
     end;
   end;
   { B4 todo 子视图导航（S33 补全面板先例：特定面板上下文优先消费方向键）。
@@ -3380,6 +3391,8 @@ begin
       kcDown: TodoSelMove(1);
       kcHome: TodoSelSet(0);
       kcEnd: TodoSelSet(MaxInt);
+    else
+      ; { 上方 in 谓词已限四键；其余不可达 }
     end;
     Exit(0);
   end;
@@ -3566,9 +3579,9 @@ end;
 function TuiSession.ScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
   const ARoot, AHome: string; out AOverlay: TTuiLinkOverlay): Integer;
 begin
-  { 零拷贝扫描封装：scan 直接改 ABuf cell 样式并填 span，loop 零额外拷贝 }
-  if System.Length(AOverlay) < 64 then
-    SetLength(AOverlay, 64);
+  { 零拷贝扫描封装：scan 直接改 ABuf cell 样式并填 span，loop 零额外拷贝。
+    out 形参入口恒 nil（FPC 托管 out 初始化），容量复用不成立，直设 64。 }
+  SetLength(AOverlay, 64);
   Result := TuiScanLinksHover(ABuf, ATheme, ARoot, AHome,
     HoverBufferRow, HoverBufferCol, AOverlay);
   SetLength(AOverlay, Result);
@@ -4174,7 +4187,7 @@ var
   LStyle: TStyle;
   LSpin: string;
   LShimmer: Single;
-  LBandPos, LCol, LEnd: Integer;
+  LBandPos, LEnd: Integer;
   LX0, LXMax: Integer;
   LWB: Boolean;
   LPad: Integer;
@@ -4331,7 +4344,6 @@ procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   LCur: TPosition;
   LCell: TCell;
-  LStyle: TStyle;
   LEditorArea: TRect;
 begin
   RenderWorkbenchFrame(ABuf, ALayout);
@@ -4350,7 +4362,6 @@ begin
     LCur := FEditor.CursorScreenPos(LEditorArea);
     if (LCur.X < LEditorArea.Right) and (LCur.Y < LEditorArea.Bottom) then
     begin
-      LStyle := StyleFgBg(FTheme.Primary, FTheme.Text);
       if LCur.X < ABuf.Width then
       begin
         LCell := ABuf.CellAt(LCur.X, LCur.Y)^;
@@ -4374,7 +4385,6 @@ begin
     if (LCur.X < ALayout.Composer.X + ALayout.Composer.Width) and
       (LCur.Y = ALayout.Composer.Y) then
     begin
-      LStyle := StyleFgBg(FTheme.Primary, FTheme.Text);
       if LCur.X < ABuf.Width then
       begin
         LCell := ABuf.CellAt(LCur.X, LCur.Y)^;
@@ -4994,7 +5004,7 @@ var
   LMatched: array of TuiCommandMeta;
   LGroups: array of TuiSlashGroup;
   LI, LK: Integer;
-  LRow, LRowBase, LTopRow, LHintRow: Integer;
+  LRowBase, LTopRow, LHintRow: Integer;
   LText: string;
   LStyle: TStyle;
   LGroup: TuiSlashGroup;
@@ -5598,6 +5608,7 @@ begin
   { 第一级：最近一次 todo 工具调用（全量替换清单）→ 显式四态。
     历史调用忽略（清单以最新为准）；从未调用过 → 回退派生。 }
   LFoundTodo := False;
+  LInFlight := nil;
   for LM := 0 to System.Length(ASnap.Messages) - 1 do
     for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
       if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and

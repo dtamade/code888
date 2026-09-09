@@ -56,7 +56,7 @@ type
 
   { subgraph 分组（刀 25：单层；顶层组盒 = 组内节点包围盒扩边距 + 标题行。
     刀 36：嵌套——Parent 组链 + GroupRect 递归含子组框，锚 grok
-    Group{parent} + group_chain/endpoint 分歧语义） }
+    Group(parent) + group_chain/endpoint 分歧语义） }
   TMermaidGroup = record
     Id: string;
     Caption: string;
@@ -1629,7 +1629,6 @@ var
   LOrder: array of Integer;   { 组下标，深度降序 }
   LRl, LRr, LRt, LRb: Integer;
   LOl, LOr, LOt, LOb: Integer;
-  LChain: TGroupChain;
 
   function NodeInSubtree(ANode, AGroup: Integer): Boolean;
   var

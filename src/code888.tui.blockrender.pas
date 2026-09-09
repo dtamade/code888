@@ -130,8 +130,6 @@ begin
       Exit('image');
     sbUser, sbSystem, sbError:
       Exit('text');
-    else
-      Exit('text');
   end;
 end;
 
@@ -140,6 +138,7 @@ function LinesAsFlow(const AB: TScrollbackBlock): TBlockRenderLineArray;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, System.Length(AB.Lines));
   for I := 0 to System.Length(AB.Lines) - 1 do
   begin
@@ -158,6 +157,7 @@ var
   I: Integer;
 begin
   { 首行 ··· 标记（Note）；内容弱化 }
+  Result := nil;
   SetLength(Result, System.Length(AB.Lines));
   for I := 0 to System.Length(AB.Lines) - 1 do
   begin
@@ -173,8 +173,6 @@ begin
 end;
 
 function RenderToolBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
-var
-  I: Integer;
 begin
   { sbToolCall 首行 '▶ name' 头弱化；D5 结果块摘要行（Lines[0]，ToolName
     非空）同律弱化；结果行默认（S5 按 Kind Soft） }
@@ -190,6 +188,7 @@ var
   LLine: string;
 begin
   { 逐行特征染色（'▶ diff' 头行由渲染层合成行提供，S17 高亮切片） }
+  Result := nil;
   SetLength(Result, System.Length(AB.Lines));
   for I := 0 to System.Length(AB.Lines) - 1 do
   begin
@@ -220,6 +219,7 @@ begin
     LHead := '▸ read'
   else
     LHead := '✎ ' + AB.Title;
+  Result := nil;
   SetLength(Result, System.Length(AB.Lines) + 1);
   Result[0].Text := LHead;
   Result[0].Hint := blhHeader;
@@ -251,6 +251,7 @@ function RenderMermaidBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, System.Length(AB.Lines));
   for I := 0 to System.Length(AB.Lines) - 1 do
   begin

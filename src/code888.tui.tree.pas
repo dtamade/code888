@@ -387,7 +387,7 @@ const
 var
   LMsg, LSegs, LFull, LS: string;
   LStats: TSubtreeStats;
-  LInt, LLimit: Integer;
+  LLimit: Integer;
 begin
   if (ARoot < 0) or (ARoot >= System.Length(Nodes)) then
     Exit('');
@@ -465,7 +465,6 @@ var
   LCur: Integer;
   LCalls: array of TToolCallPair;
   LCallN: Integer;
-  LImplicit: Boolean;
   LUse: TToolResultArray;
   LCallId: string;
   LHasSeg: Boolean;
@@ -474,7 +473,6 @@ begin
   Result := Default(TResponseTree);
   LBlock := 0;
   LCur := -1;
-  LImplicit := False;
   System.SetLength(LCalls, System.Length(ASnap.Messages) * 8);
   LCallN := LCollectToolCalls(ASnap, LCalls);
 
@@ -552,7 +550,6 @@ begin
     else if LCur < 0 then
     begin
       { 快照以响应开头 → 合成隐式根（不占块，显示「… 续」） }
-      LImplicit := True;
       LCur := System.Length(Result.Nodes);
       System.SetLength(Result.Nodes, LCur + 1);
       Result.Nodes[LCur].Id := LNode.Id;
@@ -666,7 +663,7 @@ function TuiDiffSubtree(const ATree: TResponseTree; ALeft, ARight: Integer;
 var
   L, R: array of Integer;   { 两侧 rkTool 节点下标序列（块序） }
   LOut: array of TuiDiffItem;  { 收集段（逆序），末尾反转写 V }
-  LN, RN, K, LI, RJ: Integer;
+  LN, RN, K, LI: Integer;
   I, J, NI, NJ, LW, W, LC: Integer;
   DP: array of Int32;
   LProd: Int64;

@@ -610,6 +610,7 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
           AState.Composer.SlashMode := True;
           AState.Mode := tmSlashMenu;
         end;
+      tcUnknown: ; { 未知命令无动作（解析层已兜底） }
     end;
   end;
 
@@ -940,6 +941,7 @@ begin
           end;
         end;
       end;
+    taNone: ; { 无动作 }
   end;
 end;
 

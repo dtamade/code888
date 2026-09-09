@@ -10,7 +10,7 @@ procedure TestGuardPair;
 var
   G: TTuiTerminalGuard;
 begin
-  G := Default(TTuiTerminalGuard);
+  G.Init;
   CheckFalse(G.FEntered, 'initial not entered');
   G.Enter;
   CheckTrue(G.FEntered, 'entered after Enter');
@@ -28,7 +28,7 @@ procedure TestGuardException;
 var
   G: TTuiTerminalGuard;
 begin
-  G := Default(TTuiTerminalGuard);
+  G.Init;
   G.Enter;
   CheckTrue(G.FEntered, 'entered before exception');
   try
@@ -38,7 +38,7 @@ begin
   end;
   CheckFalse(G.FEntered, 'left on exception via finally Leave');
   // Done auto-leaves if still entered
-  G := Default(TTuiTerminalGuard);
+  G.Init;
   G.Enter;
   CheckTrue(G.FEntered, 'entered again');
   G.Done;

@@ -239,6 +239,8 @@ begin
         Exit(2);
     sbToolResult:
       Exit(AFold.ToolResultRows);
+  else
+    ; { 其余块类无行数帽 → 0 }
   end;
   Result := 0;
 end;
@@ -272,6 +274,8 @@ begin
         AView.Text := '✎ ' + ABlock.Title
       else if ABlock.Title = 'read' then
         AView.Text := '▸ read';
+  else
+    ; { 其余块类首段无装饰 }
   end;
 end;
 
@@ -289,7 +293,6 @@ var
   LRowOff: Integer;
   LMaxRows: Integer;
   LGroupRun: Integer;
-  LGroupSkip: Integer;
   LRemainBlock: Int64;
   LSpanIdx: Integer;
   LFoldThis: Boolean;
@@ -310,7 +313,6 @@ begin
     Exit;
   LRowsLeft := AHeight;
   LGroupRun := 0;
-  LGroupSkip := 0;
   LBlockLineAcc := 0;
   while (LBlock < System.Length(ABlocks)) and (LRowsLeft > 0) do
   begin
@@ -367,7 +369,6 @@ begin
       Inc(Result);
       Dec(LRowsLeft);
     end;
-    LGroupSkip := 0;
     if (AFold.GroupMax > 0) and (LWithin = 0) and
       (ABlocks[LBlock].Kind = sbToolResult) and
       not AFold.IsExpanded(LBlock) then

@@ -290,8 +290,10 @@ var
   LCount: Integer;
 begin
   LCount := 0;
+  Result := nil;
   SetLength(Result, 64);
   case AKind of
+    ckNone: ; { 无补全种类 → 空候选 }
     ckCommand:
       TuiCompletionBuildCommand(AKind, AFilter, ACommands, Result, LCount);
     ckPath:

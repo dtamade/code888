@@ -613,7 +613,7 @@ begin
 end;
 
 { S41：读当前绑定会话 ui.json → FUiFoldIds 缓存（协议
-  {"v":1,"folds":[...]}；与 events.jsonl/meta.json 同目录同构）。
+  ("v":1,"folds":[...])；与 events.jsonl/meta.json 同目录同构）。
   不存在/坏文件/>1MiB → 空缓存（fail-soft：全展开语义）；IO 异常静默。 }
 procedure TRuntimeBridge.LoadUiFoldCache;
 var
@@ -644,22 +644,23 @@ end;
 
 { 镜像刷新：turn 线程 / 装配线程调用；锁内整体赋值防撕裂 }
 procedure TRuntimeBridge.SetMirror;
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
-  FMirror := FRuntime.GetState;
-  Inc(FVersion);
+  FLock.Acquire;
+  try
+    FMirror := FRuntime.GetState;
+    Inc(FVersion);
+  finally
+    FLock.Release;
+  end;
 end;
 
 { K65：delta 镜像刷新语义（否则 turn 中状态快照陈旧，状态行冻结在 Idle）；
   K66：按 kind 分流——thinking_delta 入思考通道，text_delta 入文本通道，
   其余 delta 不入通道 }
 procedure TRuntimeBridge.AppendStreamDelta(const ADelta: TStreamDelta);
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
+  FLock.Acquire;
+  try
   { K71：挂起换装消费——重启后首个流式 delta 到达时原子清旧草稿再入新文。
     只对流式内容类 delta 消费（其余 kind 不动通道，标志保留待首帧） }
   if FStreamPendingWipe and
@@ -681,58 +682,67 @@ begin
         FStreamText := FStreamText + ADelta.Text;
         FStreamPhase := spText;
       end;
+  else
+    ; { 其余 kind 不入通道（K66 分流之上已过滤标志消费） }
   end;
   FMirror := FRuntime.GetState;
   Inc(FVersion);
+  finally
+    FLock.Release;
+  end;
 end;
 
 function TRuntimeBridge.PollStreamTail(out AThink,
   AText: string): TStreamPhase;
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
-  AThink := FStreamThink;
-  AText := FStreamText;
-  Result := FStreamPhase;
+  FLock.Acquire;
+  try
+    AThink := FStreamThink;
+    AText := FStreamText;
+    Result := FStreamPhase;
+  finally
+    FLock.Release;
+  end;
 end;
 
 procedure TRuntimeBridge.ClearStreamText;
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
-  if (FStreamText <> '') or (FStreamThink <> '') or
-     (FStreamPhase <> spNone) or FStreamPendingWipe then
-  begin
-    FStreamText := '';
-    FStreamThink := '';
-    FStreamPhase := spNone;
-    FStreamPendingWipe := False;   { K71：清通道即撤销挂起换装 }
-    Inc(FVersion);
+  FLock.Acquire;
+  try
+    if (FStreamText <> '') or (FStreamThink <> '') or
+       (FStreamPhase <> spNone) or FStreamPendingWipe then
+    begin
+      FStreamText := '';
+      FStreamThink := '';
+      FStreamPhase := spNone;
+      FStreamPendingWipe := False;   { K71：清通道即撤销挂起换装 }
+      Inc(FVersion);
+    end;
+  finally
+    FLock.Release;
   end;
 end;
 
 procedure TRuntimeBridge.MarkStreamPendingWipe;
-var
-  G: ILockGuard;
 begin
   { K71：只置标志不清屏——旧草稿冻结在屏（观感连续），新流首帧原子换装 }
-  G := FLock.Lock;
-  if not FStreamPendingWipe then
-  begin
-    FStreamPendingWipe := True;
-    Inc(FVersion);
+  FLock.Acquire;
+  try
+    if not FStreamPendingWipe then
+    begin
+      FStreamPendingWipe := True;
+      Inc(FVersion);
+    end;
+  finally
+    FLock.Release;
   end;
 end;
 
 procedure TRuntimeBridge.RunTurnAsync(const AText: string);
 var
-  G: ILockGuard;
   Refs: TTuiImageRefs;
   Msg: TMessage;
-  LText, LUri, LMime: string;
-  LBytes: TBytes;
+  LText, LUri: string;
   I, LKept: Integer;
 
   { 单个占位符附件读取 → data URI；失败 False（调用方剥占位符） }
@@ -794,15 +804,21 @@ begin
   except
     on E: ECore do
     begin
-      G := FLock.Lock;
-      FError := E.Message;
-      G := nil;
+      FLock.Acquire;
+      try
+        FError := E.Message;
+      finally
+        FLock.Release;
+      end;
     end;
     on E: Exception do
     begin
-      G := FLock.Lock;
-      FError := 'runtime error: ' + E.Message;
-      G := nil;
+      FLock.Acquire;
+      try
+        FError := 'runtime error: ' + E.Message;
+      finally
+        FLock.Release;
+      end;
     end;
   end;
   try
@@ -816,40 +832,43 @@ begin
 end;
 
 procedure TRuntimeBridge.FinishTurn;
-var
-  G: ILockGuard;
 begin
   ClearStreamText;   { K65：流式尾清空与终态快照同点——同 tick 内定稿消息取代尾块 }
   SetMirror;   { 终态快照（Idle / Failed）供 UI 状态条 }
-  G := FLock.Lock;
-  FBusy := False;
-  G := nil;
+  FLock.Acquire;
+  try
+    FBusy := False;
+  finally
+    FLock.Release;
+  end;
 end;
 
 procedure TRuntimeBridge.RunRequest(const AText: string);
 var
-  G: ILockGuard;
   W: PTurnArgs;
 begin
   if AText = '' then
     Exit;
-  G := FLock.Lock;
-  if FBusy then
-    Exit;                     { turn 进行中：忽略重入 }
-  FBusy := True;
-  FError := '';
-  { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联不清空方法 }
-  { 锁内联清双通道（不可调 ClearStreamText——重入锁 EDEADLK，K65 教训） }
-  if (FStreamText <> '') or (FStreamThink <> '') or
-     (FStreamPhase <> spNone) or FStreamPendingWipe then
-  begin
-    FStreamText := '';
-    FStreamThink := '';
-    FStreamPhase := spNone;
-    FStreamPendingWipe := False;
-    Inc(FVersion);
+  FLock.Acquire;
+  try
+    if FBusy then
+      Exit;                     { turn 进行中：忽略重入 }
+    FBusy := True;
+    FError := '';
+    { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联不清空方法 }
+    { 锁内联清双通道（不可调 ClearStreamText——重入锁 EDEADLK，K65 教训） }
+    if (FStreamText <> '') or (FStreamThink <> '') or
+       (FStreamPhase <> spNone) or FStreamPendingWipe then
+    begin
+      FStreamText := '';
+      FStreamThink := '';
+      FStreamPhase := spNone;
+      FStreamPendingWipe := False;
+      Inc(FVersion);
+    end;
+  finally
+    FLock.Release;              { 锁内不做事，先放开再发起 }
   end;
-  G := nil;                   { 锁内不做事，先放开再发起 }
   { 会话已在 Create 装配；turn 直接跑 }
   New(W);
   W^.Bridge := Self;
@@ -865,42 +884,50 @@ begin
 end;
 
 procedure TRuntimeBridge.ResumeSession(const AId: string);
-var
-  G: ILockGuard;
 begin
   if AId = '' then
     Exit;
-  G := FLock.Lock;
-  if FBusy then
-    Exit;
-  FBusy := True; { 换绑期间视作忙，防 RunRequest 抢占旧 FRuntime }
-  G := nil;
+  FLock.Acquire;
+  try
+    if FBusy then
+      Exit;
+    FBusy := True; { 换绑期间视作忙，防 RunRequest 抢占旧 FRuntime }
+  finally
+    FLock.Release;
+  end;
   try
     NewBound(AId);
   finally
-    G := FLock.Lock;
-    FBusy := False;
-    G := nil;
+    FLock.Acquire;
+    try
+      FBusy := False;
+    finally
+      FLock.Release;
+    end;
   end;
 end;
 
 { S36：/new——新建会话（空 id = 全新会话；语义同 ResumeSession：
   turn 中不换；换绑后镜像刷新 → UI 空会话 + 新 id） }
 procedure TRuntimeBridge.NewSession;
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
-  if FBusy then
-    Exit;
-  FBusy := True;
-  G := nil;
+  FLock.Acquire;
+  try
+    if FBusy then
+      Exit;
+    FBusy := True;
+  finally
+    FLock.Release;
+  end;
   try
     NewBound('');
   finally
-    G := FLock.Lock;
-    FBusy := False;
-    G := nil;
+    FLock.Acquire;
+    try
+      FBusy := False;
+    finally
+      FLock.Release;
+    end;
   end;
 end;
 
@@ -934,18 +961,20 @@ end;
   与 turn 并行（fake 立即返回；真实 provider 各走各的连接）。 }
 procedure TRuntimeBridge.OptimizePrompt(const AText: string);
 var
-  G: ILockGuard;
   P: POptArgs;
 begin
   if AText = '' then
     Exit;
-  G := FLock.Lock;
-  if FOptBusy then
-    Exit;                     { 上次优化未回：忽略重入 }
-  FOptBusy := True;
-  FOptOk := False;
-  FOptResult := '';
-  G := nil;
+  FLock.Acquire;
+  try
+    if FOptBusy then
+      Exit;                     { 上次优化未回：忽略重入 }
+    FOptBusy := True;
+    FOptOk := False;
+    FOptResult := '';
+  finally
+    FLock.Release;
+  end;
   New(P);
   P^.Bridge := Self;
   P^.Text := AText;
@@ -994,46 +1023,51 @@ begin
 end;
 
 procedure TRuntimeBridge.SetOptimizeDone(const AOut: string; AOk: Boolean);
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
-  FOptResult := AOut;
-  FOptOk := AOk;
-  Inc(FOptVersion);
-  FOptBusy := False;
+  FLock.Acquire;
+  try
+    FOptResult := AOut;
+    FOptOk := AOk;
+    Inc(FOptVersion);
+    FOptBusy := False;
+  finally
+    FLock.Release;
+  end;
 end;
 
 function TRuntimeBridge.PollOptimizeResult(out AText: string;
   out AOk: Boolean): Boolean;
-var
-  G: ILockGuard;
 begin
   Result := False;
-  G := FLock.Lock;
-  if FOptVersion = FOptSeenVersion then
-    Exit;
-  AText := FOptResult;
-  AOk := FOptOk;
-  FOptSeenVersion := FOptVersion;
-  Result := True;
+  FLock.Acquire;
+  try
+    if FOptVersion = FOptSeenVersion then
+      Exit;
+    AText := FOptResult;
+    AOk := FOptOk;
+    FOptSeenVersion := FOptVersion;
+    Result := True;
+  finally
+    FLock.Release;
+  end;
 end;
-
 { B3a：解决待决 confirm（应答/取消/退出/销毁/换绑共用；无待决 no-op） }
 procedure TRuntimeBridge.ResolvePendingConfirm(AApproved: Boolean;
   const AFeedback: string);
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
-  if not FConfirmPending then
-    Exit;
-  FConfirmPending := False;
-  FConfirmAnswered := True;
-  FConfirmApproved := AApproved;
-  FConfirmFeedback := AFeedback;
-  if FConfirmEvent <> nil then
-    FConfirmEvent.SetEvent;
+  FLock.Acquire;
+  try
+    if not FConfirmPending then
+      Exit;
+    FConfirmPending := False;
+    FConfirmAnswered := True;
+    FConfirmApproved := AApproved;
+    FConfirmFeedback := AFeedback;
+    if FConfirmEvent <> nil then
+      FConfirmEvent.SetEvent;
+  finally
+    FLock.Release;
+  end;
 end;
 
 { B3a：confirm 阻塞问询（turn 线程）。True = 主循环已应答；
@@ -1051,56 +1085,58 @@ const
   kSliceMsMax = 100;
   kMaxWaitMs = 120000;
 var
-  G: ILockGuard;
   LSliceMs, LElapsedMs: Int64;
 begin
   AApproved := False;
   AFeedback := '';
   Result := False;
-  G := FLock.Lock;
-  if (FConfirmEvent = nil) or FConfirmPending then
-    Exit;
-  FConfirmPending := True;
-  FConfirmAnswered := False;
-  FConfirmApproved := False;
-  FConfirmFeedback := '';
-  FConfirmTool := AToolName;
-  FConfirmReason := AReason;
-  FConfirmEvent.Reset;
-  if FQuit then
-  begin
-    FConfirmPending := False;
-    FConfirmAnswered := True;
-    FConfirmApproved := False;
-    G := nil;
-    if FConfirmEvent <> nil then
-      FConfirmEvent.SetEvent;
-    Exit(False);
-  end;
-  G := nil;
-  LSliceMs := kSliceMsInit;
-  LElapsedMs := 0;
-  while True do
-  begin
-    FConfirmEvent.WaitTimeout(LSliceMs * 1000000);
-    G := FLock.Lock;
-    if FConfirmAnswered then
-    begin
-      AApproved := FConfirmApproved;
-      AFeedback := FConfirmFeedback;
-      G := nil;
-      Result := True;
+  FLock.Acquire;
+  try
+    if (FConfirmEvent = nil) or FConfirmPending then
       Exit;
-    end;
+    FConfirmPending := True;
+    FConfirmAnswered := False;
+    FConfirmApproved := False;
+    FConfirmFeedback := '';
+    FConfirmTool := AToolName;
+    FConfirmReason := AReason;
+    FConfirmEvent.Reset;
     if FQuit then
     begin
       FConfirmPending := False;
       FConfirmAnswered := True;
       FConfirmApproved := False;
-      G := nil;
+      if FConfirmEvent <> nil then
+        FConfirmEvent.SetEvent;
       Exit(False);
     end;
-    G := nil;
+  finally
+    FLock.Release;
+  end;
+  LSliceMs := kSliceMsInit;
+  LElapsedMs := 0;
+  while True do
+  begin
+    FConfirmEvent.WaitTimeout(LSliceMs * 1000000);
+    FLock.Acquire;
+    try
+      if FConfirmAnswered then
+      begin
+        AApproved := FConfirmApproved;
+        AFeedback := FConfirmFeedback;
+        Result := True;
+        Exit;
+      end;
+      if FQuit then
+      begin
+        FConfirmPending := False;
+        FConfirmAnswered := True;
+        FConfirmApproved := False;
+        Exit(False);
+      end;
+    finally
+      FLock.Release;
+    end;
     Inc(LElapsedMs, LSliceMs);
     if LElapsedMs >= kMaxWaitMs then
     begin
@@ -1117,13 +1153,15 @@ begin
 end;
 
 function TRuntimeBridge.PollConfirm(out ATool, AReason: string): Boolean;
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
-  Result := FConfirmPending;
-  ATool := FConfirmTool;
-  AReason := FConfirmReason;
+  FLock.Acquire;
+  try
+    Result := FConfirmPending;
+    ATool := FConfirmTool;
+    AReason := FConfirmReason;
+  finally
+    FLock.Release;
+  end;
 end;
 
 procedure TRuntimeBridge.AnswerConfirm(AApproved: Boolean;
@@ -1142,12 +1180,14 @@ begin
 end;
 
 procedure TRuntimeBridge.Quit;
-var
-  G: ILockGuard;
 begin
   ResolvePendingConfirm(False, '');   { B3a：退出先放行阻塞的 confirm }
-  G := FLock.Lock;
-  FQuit := True;
+  FLock.Acquire;
+  try
+    FQuit := True;
+  finally
+    FLock.Release;
+  end;
 end;
 
 function TRuntimeBridge.GetSessionRoot: string;
@@ -1161,11 +1201,13 @@ begin
 end;
 
 function TRuntimeBridge.GetQuitRequested: Boolean;
-var
-  G: ILockGuard;
 begin
-  G := FLock.Lock;
-  Result := FQuit;
+  FLock.Acquire;
+  try
+    Result := FQuit;
+  finally
+    FLock.Release;
+  end;
 end;
 
 function TRuntimeBridge._AddRef: LongInt; cdecl;
@@ -1179,16 +1221,18 @@ begin
 end;
 
 function TRuntimeBridge.PollSnapshot(out Snap: TSessionSnapshot): Boolean;
-var
-  G: ILockGuard;
 begin
   Result := False;
-  G := FLock.Lock;
-  if FVersion = FSeenVersion then
-    Exit;
-  Snap := FMirror;
-  FSeenVersion := FVersion;
-  Result := True;
+  FLock.Acquire;
+  try
+    if FVersion = FSeenVersion then
+      Exit;
+    Snap := FMirror;
+    FSeenVersion := FVersion;
+    Result := True;
+  finally
+    FLock.Release;
+  end;
 end;
 
 function TRuntimeBridge.ListRecent: TSessionMetaArray;
@@ -1274,8 +1318,6 @@ begin
 end;
 
 function TRuntimeBridge.DeleteSessionById(const AId: string): Boolean;
-var
-  G: ILockGuard;
 begin
   { K62：守卫链——空 Id / 绑定中会话 / turn 中一律拒绝；
     其余走磁盘删除（meta+events+ui 清理语义由 code888.session 定义） }
@@ -1284,10 +1326,13 @@ begin
     Exit;
   if (FRuntime <> nil) and (AId = FRuntime.CurrentSessionId) then
     Exit;
-  G := FLock.Lock;
-  if FBusy then
-    Exit;
-  G := nil;
+  FLock.Acquire;
+  try
+    if FBusy then
+      Exit;
+  finally
+    FLock.Release;
+  end;
   Result := DeleteSession(FHome, EncodeWorkspaceKey(FRoot), AId);
 end;
 
@@ -1331,7 +1376,6 @@ end;
 function TRuntimeBridge.MoveSessionById(const ASrcId, ASrcKey,
   ADstRoot: string; AWithChanges: Boolean): TSessionMoveOutcome;
 var
-  G: ILockGuard;
   S: TSession;
   LSrcDir: string;
 begin
@@ -1345,50 +1389,54 @@ begin
     Exit;
   if (FRuntime <> nil) and (ASrcId = FRuntime.CurrentSessionId) then
     Exit;
-  G := FLock.Lock;
-  if FBusy then
-    Exit;
-  if AWithChanges then
-  begin
-    if FGitMgr = nil then
-      Exit(smoFailed); { 显式随迁要求 Git 面，缺失则 fail-closed，不静默降级 }
-    try
-      S := LoadSessionById(FHome, ASrcId);
-    except
-      on E: ECore do
+  FLock.Acquire;
+  try
+    if FBusy then
+      Exit;
+    if AWithChanges then
+    begin
+      if FGitMgr = nil then
+        Exit(smoFailed); { 显式随迁要求 Git 面，缺失则 fail-closed，不静默降级 }
+      try
+        S := LoadSessionById(FHome, ASrcId);
+      except
+        on E: ECore do
+          Exit(smoFailed);
+        on E: Exception do
+          Exit(smoFailed);
+      end;
+      if S = nil then
         Exit(smoFailed);
-      on E: Exception do
+      try
+        LSrcDir := S.Root;
+      finally
+        S.Free;
+      end;
+      if LSrcDir = '' then
         Exit(smoFailed);
+      try
+        Result := MoveSessionWithChanges(FHome, FRegistry, FGitMgr,
+          ASrcKey, ASrcId, NormalizeMoveDstRoot(ADstRoot), LSrcDir);
+      except
+        on E: ESessionOpFailed do
+          Exit(smoFailed);
+        on E: EGitError do
+          Exit(smoFailed);
+        on E: ECore do
+          Exit(smoFailed);
+        on E: Exception do
+          Exit(smoFailed);
+      end;
+      Exit;
     end;
-    if S = nil then
-      Exit(smoFailed);
-    try
-      LSrcDir := S.Root;
-    finally
-      S.Free;
-    end;
-    if LSrcDir = '' then
-      Exit(smoFailed);
-    try
-      Result := MoveSessionWithChanges(FHome, FRegistry, FGitMgr,
-        ASrcKey, ASrcId, NormalizeMoveDstRoot(ADstRoot), LSrcDir);
-    except
-      on E: ESessionOpFailed do
-        Exit(smoFailed);
-      on E: EGitError do
-        Exit(smoFailed);
-      on E: ECore do
-        Exit(smoFailed);
-      on E: Exception do
-        Exit(smoFailed);
-    end;
-    Exit;
+    if MoveSession(FHome, FRegistry, ASrcKey, ASrcId,
+      NormalizeMoveDstRoot(ADstRoot)) then
+      Result := smoMoved
+    else
+      Result := smoFailed;
+  finally
+    FLock.Release;
   end;
-  if MoveSession(FHome, FRegistry, ASrcKey, ASrcId,
-    NormalizeMoveDstRoot(ADstRoot)) then
-    Result := smoMoved
-  else
-    Result := smoFailed;
 end;
 
 { S41 折叠持久化取回：当前绑定会话的折叠 Id 集（NewBound 读一次缓存；

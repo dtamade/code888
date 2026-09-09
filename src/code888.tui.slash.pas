@@ -71,12 +71,12 @@ end;
 
 function TuiSlashGroupName(AGroup: TuiSlashGroup): string;
 begin
+  { 全枚举覆盖无 else：新增组员即编译提示补齐 }
   case AGroup of
     sgSession: Result := '会话';
     sgRun: Result := '运行';
     sgView: Result := '视图';
     sgSettings: Result := '设置';
-    else Result := '';
   end;
 end;
 

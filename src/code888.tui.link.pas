@@ -194,7 +194,7 @@ function TuiScanLinksHover(var ABuf: TBuffer; const ATheme: TTuiTheme;
 var
   LRow, LI, LN, LPos, LE: Integer;
   LW, LH: Integer;
-  LAreaY, LY, LColStart, LColEnd: Word;
+  LAreaY, LY: Word;
   LRowText: string;
   LColOf: array of Integer;      { 文本索引(0-based) → buffer 列 }
   LWidths: array of Byte;        { 文本索引 → cell 显示宽 }

@@ -165,6 +165,8 @@ begin
       for I := 0 to High(LPythonKeys) do
         if AWord = LPythonKeys[I] then
           Exit(True);
+  else
+    ; { 其余语言无关键字表 → False }
   end;
   Result := False;
 end;
@@ -205,7 +207,7 @@ var
   LInStr: AnsiChar;
   LCommentCh: Char;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   LN := 0;
   { 刀 39：mermaid affordance 行弱化（锚 grok mermaid_content.rs 标签
     gray_dim / media.rs paint_diagram_affordances 前景）——'◇ mermaid'
@@ -232,6 +234,8 @@ begin
       lgPascal:
         if (LCh = '/') and (LPos < LLen) and (ALine[LPos + 1] = '/') then
           LCommentCh := '/';
+    else
+      ; { 其余语言无行注释符 }
     end;
     if LCommentCh <> #0 then
     begin
