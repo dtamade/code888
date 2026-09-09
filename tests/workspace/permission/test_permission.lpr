@@ -840,6 +840,31 @@ begin
   CheckTrue(not HasCommandChain(''), 'empty passes');
 end;
 
+{ ==== 根内判定原语直测（B98）：精确/分隔符前缀通过；兄弟前缀与退化根拒绝。
+  退化根（空串、`/`）一律 fail-closed（仅 `/` 自等于自身），不依赖平台
+  修剪语义；B97 式先红后绿钉住。 ==== }
+
+procedure TestPathStartsWithRoot;
+begin
+  CheckTrue(PathStartsWithRoot('/work/proj', '/work/proj'), 'exact root');
+  CheckTrue(PathStartsWithRoot('/work/proj', '/work/proj/a/b'), 'subpath');
+  CheckTrue(PathStartsWithRoot('/work/proj/', '/work/proj/a'),
+    'trailing slash root');
+  CheckTrue(PathStartsWithRoot('/', '/'), 'fs root self identity');
+  CheckTrue(not PathStartsWithRoot('/', '/etc/passwd'),
+    'fs root denies subpaths');
+  CheckTrue(not PathStartsWithRoot('/work/proj', '/work/proj-evil'),
+    'sibling prefix denied');
+  CheckTrue(not PathStartsWithRoot('/work/proj', '/other'), 'outside denied');
+  CheckTrue(not PathStartsWithRoot('/work/proj', 'relative'),
+    'relative denied');
+  CheckTrue(not PathStartsWithRoot('', '/etc/passwd'),
+    'empty root denies absolute');
+  CheckTrue(not PathStartsWithRoot('', 'relative'),
+    'empty root denies relative');
+  CheckTrue(PathStartsWithRoot('', ''), 'empty identity');
+end;
+
 { ==== Net endpoint port/scheme 区分（D-Deep5） ==== }
 
 procedure TestNetEndpointExtraction;
@@ -1682,6 +1707,7 @@ begin
   T.Test('Exec semicolon chain denied', @TestExecChainSemicolonDenied);
   T.Test('Exec redirect denied', @TestExecRedirectDenied);
   T.Test('Chain operators direct (B96)', @TestHasCommandChainOperators);
+  T.Test('Path within root primitive (B98)', @TestPathStartsWithRoot);
   T.Test('Exec deny overrides allow', @TestExecDenyOverridesAllow);
   T.Test('Net deny overrides allow', @TestNetDenyOverridesAllow);
   T.Test('JSON escaped path', @TestJsonEscapedPath);

@@ -328,13 +328,20 @@ end;
 
 { ---- path ---- }
 
-{ 内部：单次前缀检查（normalized 或 canonical 拼写） }
+{ 内部：单次前缀检查（normalized 或 canonical 拼写）。
+  退化根 fail-closed：空根仅空对空（此前空根+绝对路径因 R='' 使
+  Pos('/', P)=1 而误判根内，各调用点虽自带守卫，仍下沉到原语）；
+  '/' 根仅自等于自身（平台修剪保留根斜杠，不展开为全盘覆盖）。 }
 function PathStartsWithRoot(const ARoot, APath: string): Boolean;
 var
   R, P: string;
 begin
   R := ExcludeTrailingPathDelimiter(PathToSlash(ARoot));
   P := PathToSlash(APath);
+  if R = '' then
+    Exit(P = '');
+  if R = '/' then
+    Exit(P = '/');
   Result := (P = R) or (Pos(R + '/', P) = 1);
 end;
 
