@@ -248,6 +248,7 @@ begin
   LIn[1] := 'u1';
   LGot := FilterExistingRootIds(TR, LIn);
   CheckEqual(1, System.Length(LGot), 'empty string dropped');
+  LEmpty := nil;
   LGot := FilterExistingRootIds(TR, LEmpty);
   CheckEqual(0, System.Length(LGot), 'empty input yields empty');
   { 隐式根：仅 assistant 消息 → 合成根 Id = 消息 Id，可被保留 }
@@ -476,7 +477,7 @@ end;
 procedure TestNavCells;
 var
   DX, DY: Integer;
-  I, J, LI, LJ: Integer;
+  I, J: Integer;
   LX: array[0..11] of Integer;
   LY: array[0..11] of Integer;
 begin
