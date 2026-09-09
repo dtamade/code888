@@ -2040,6 +2040,49 @@ begin
   CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'conflict -32602');
 end;
 
+{ S-identity 门直测（B95）：合法直通 + 非法枚举/非 string 类型 fail-closed。
+  e2e 只覆两种非法 string（boss/fast），类型混淆腿（profile:7/sandbox:true）
+  与错误原文零直钉——门一松则非法身份静默入 ApplyExplicitIdentity。 }
+procedure TestParseIdentityParams;
+var
+  P: TJsonValue;
+  Prof, Sand, Err: string;
+begin
+  P := JsonParse('{}').Root;
+  CheckTrue(ParseIdentityParams(P, Prof, Sand, Err), 'empty params accepted');
+  CheckEqual('', Prof, 'empty profile out');
+  CheckEqual('', Sand, 'empty sandbox out');
+  CheckEqual('', Err, 'empty err out');
+  P := JsonParse('{"profile":"workspace"}').Root;
+  CheckTrue(ParseIdentityParams(P, Prof, Sand, Err), 'workspace accepted');
+  CheckEqual('workspace', Prof, 'profile out');
+  CheckEqual('', Sand, 'sandbox default empty');
+  P := JsonParse('{"profile":"full-access","sandbox":"none"}').Root;
+  CheckTrue(ParseIdentityParams(P, Prof, Sand, Err),
+    'full-access+none accepted');
+  CheckEqual('full-access', Prof, 'full-access out');
+  CheckEqual('none', Sand, 'none out');
+  CheckEqual('', Err, 'valid err empty');
+  P := JsonParse('{"profile":"boss"}').Root;
+  CheckTrue(not ParseIdentityParams(P, Prof, Sand, Err),
+    'bad profile rejected');
+  CheckEqual('profile must be read-only|workspace|full-access', Err,
+    'profile err text');
+  P := JsonParse('{"sandbox":"fast"}').Root;
+  CheckTrue(not ParseIdentityParams(P, Prof, Sand, Err),
+    'bad sandbox rejected');
+  CheckEqual('sandbox must be none|bwrap', Err, 'sandbox err text');
+  P := JsonParse('{"profile":7}').Root;
+  CheckTrue(not ParseIdentityParams(P, Prof, Sand, Err),
+    'non-string profile rejected');
+  CheckEqual('profile must be read-only|workspace|full-access', Err,
+    'non-string profile err');
+  P := JsonParse('{"sandbox":true}').Root;
+  CheckTrue(not ParseIdentityParams(P, Prof, Sand, Err),
+    'non-string sandbox rejected');
+  CheckEqual('sandbox must be none|bwrap', Err, 'non-string sandbox err');
+end;
+
 { S-identity: server 显式身份旗标（对齐 cli 刀 7 + grok resume 显式校验）。
   create/turn 可带 profile/sandbox；有记录 + 显式 drift → -32602 双值错误；
   无记录首显式 = 首创身份；omit 维跟记录；非法枚举 → -32602；
@@ -2241,6 +2284,7 @@ begin
   T.Test('session explicit identity validation -32602 (S-identity)', @TestSessionExplicitIdentityValidation);
   T.Test('session explicit identity partial (S-identity)', @TestSessionExplicitIdentityPartial);
   T.Test('turn explicit identity (S-identity)', @TestTurnExplicitIdentity);
+  T.Test('identity params gate direct (S-identity)', @TestParseIdentityParams);
   T.Test('session config auto record (S-identity)', @TestSessionConfigAutoRecord);
   if not T.Run then
     Halt(1);

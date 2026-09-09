@@ -14,6 +14,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.sync,
+  nextpas.core.json.types,
   code888.server.rpc,
   code888.server.transport,
   code888.server.gate,
@@ -25,8 +26,8 @@ uses
   code888.runtime,
   code888.workspace.permission,
   code888.provider;
-  { 接口仅留签名必需：实现体专用移实现段（exception/fs/json*/text.conv/time/
-    protocol/tools/provider.fake），降扇入，守分层 }
+  { 接口仅留签名必需：实现体专用移实现段（exception/fs/json+builder/value/
+    text.conv/time/protocol/tools/provider.fake），降扇入，守分层 }
 
 type
   { 池记录封装：字段仅本单元可见，外部经只读访问器读取，禁直写池实例 }
@@ -177,6 +178,11 @@ function TruncateInjectText(const AText: string): string;
   实现见 implementation 段——异或累加无早退，长度差亦计入）。 }
 function ConstantTimeStrEq(const A, B: string): Boolean;
 
+{ S-identity: 显式身份参数解析 + 严格枚举校验（门测直驱 B95；
+  实现见 implementation 段——create/turn 双入口共用 fail-closed 门）。 }
+function ParseIdentityParams(const P: TJsonValue;
+  out AProfile, ASandbox, AErr: string): Boolean;
+
 implementation
 
 uses
@@ -185,7 +191,6 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.builder,
-  nextpas.core.json.types,
   nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.time,
