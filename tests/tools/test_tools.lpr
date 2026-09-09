@@ -1032,6 +1032,37 @@ begin
   CheckTrue(Pos('invalid', Result.Error) > 0, 'mentions invalid');
 end;
 
+{ B121：分词器引号/分隔边（纯函数直测；e2e 只覆单引号组与未闭合拒收，
+  双引号组/空引号/token 内引号/制表换行分隔无钉）。 }
+procedure CheckTokens(const AInput: string; const AExpected: array of string);
+var
+  Got: TStringArray;
+  I: Integer;
+begin
+  Got := TokenizeCommandLine(AInput);
+  CheckEqual(Length(AExpected), Length(Got), 'token count: ' + AInput);
+  for I := 0 to High(AExpected) do
+    CheckEqual(AExpected[I], Got[I], 'token[' + IntToStr(I) + ']: ' + AInput);
+end;
+
+procedure TestTokenizeQuoteEdges;
+begin
+  CheckTokens('echo hello', ['echo', 'hello']);
+  CheckTokens('  echo   hi  ', ['echo', 'hi']);
+  CheckTokens('echo a'#9'b', ['echo', 'a', 'b']);
+  CheckTokens('echo a'#10'b', ['echo', 'a', 'b']);
+  CheckTokens('echo "hello world"', ['echo', 'hello world']);
+  CheckTokens('echo ''hello exec''', ['echo', 'hello exec']);
+  CheckTokens('echo ''''', ['echo', '']);
+  CheckTokens('echo ""', ['echo', '']);
+  CheckTokens('echo a"b c"d', ['echo', 'ab cd']);
+  CheckTokens('echo "a"b', ['echo', 'ab']);
+  CheckTokens('echo "unclosed', []);
+  CheckTokens('echo ''unclosed', []);
+  CheckTokens('', []);
+  CheckTokens('   ', []);
+end;
+
 { ── S7: 工具进度流式测试 ──────────────────────────────────────────────────── }
 
 var
@@ -2174,6 +2205,7 @@ begin
   T.Test('exec runs and captures stdout', @TestExecRunOk);
   T.Test('exec non-zero exit surfaces code', @TestExecRunFail);
   T.Test('exec unclosed quote rejected', @TestExecUnclosedQuote);
+  T.Test('exec tokenize quote edges (B121)', @TestTokenizeQuoteEdges);
 
   { 输出截断 S4 }
   T.Test('truncate short text', @TestTruncateShortText);
