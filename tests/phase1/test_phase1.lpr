@@ -994,6 +994,32 @@ begin
   end;
 end;
 
+{ B168 red: session-open IO 失败必须 fail-closed 干净退出 2，而不是未处理
+  异常 backtrace（B165 同类；崩溃面仅 OpenOrCreate 写路径 analyze/-s，
+  读路径 -r/-c 早已 fail-closed 不动） }
+procedure TestCliSessionBadHome;
+var
+  Dir: string;
+  NameAnsi, BlockerAnsi: AnsiString;
+begin
+  Dir := PathJoinN(['/tmp/code888-cfg', 'blkd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Dir, PermDirDefault);
+  WriteFileText(PathJoinN([Dir, 'blocker']), 'not a dir' + #10, PermDefault);
+  NameAnsi := 'CODE888_HOME';
+  BlockerAnsi := AnsiString(PathJoinN([Dir, 'blocker']));
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(BlockerAnsi));
+  try
+    CheckEqual(Int64(2), Int64(RunCli(['analyze', 'hi'])), 'analyze bad home -> 2');
+    CheckEqual(Int64(2), Int64(RunCli(['-s', 'x'])), 'session-id bad home -> 2');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Dir);
+    except
+    end;
+  end;
+end;
+
 { 刀 38：render_mermaid 键 schema——三值合法（auto/on/off）通过；非法枚举 /
   类型不符 → 退出码 3（CLI 层提前拦截） }
 procedure TestCliRenderMermaidSchema;
@@ -9203,6 +9229,7 @@ begin
   T.Test('cli daemon options strict (B164)', @TestParseServerDaemonOptions);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
+  T.Test('cli session bad home fail-closed (B168)', @TestCliSessionBadHome);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);
   T.Test('cli status_line schema (K40)', @TestCliStatusLineSchema);
   T.Test('cli clipboard schema (K48)', @TestCliClipboardSchema);

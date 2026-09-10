@@ -47,7 +47,7 @@ procedure PrintHelp;
 |------|----------------|
 | `code888 version` | **必达**：打印版本，退出 0 |
 | `code888 --help` / 无参 | **必达**：帮助文本，退出 0（或无参打印帮助，与实现一致但须文档化） |
-| `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → **`--format plain|json|jsonl`**（缺省 plain = 打印末条 assistant 文本；json/jsonl = 事件流，复用 protocol 编解码，**M11 深化**）→ **0**；`ERuntimeError` → **1**；session corrupt → **2**；`--tools`（任意位置）装配 `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（exec 保持 Phase 3 拒绝桩）；**`--allow/--deny <class…>`**（M11 深化：映射 PermissionClass；空 = 全拒不变）；**`--output-last-message`**（非交互只打印末条 assistant） |
+| `code888 analyze <prompt…>` | **真跑（M11）**：`<prompt…>` 空格拼接；无参数 → **1**；绑定固定 session `cli-analyze`（OpenOrCreateSession）→ provider 注册表解析（空表 `EnsureFakeRegistered` 兜底，零网络）→ `RunTurnText` → **`--format plain|json|jsonl`**（缺省 plain = 打印末条 assistant 文本；json/jsonl = 事件流，复用 protocol 编解码，**M11 深化**）→ **0**；`ERuntimeError` → **1**；session corrupt → **2**；建会话 IO 失败（home 不可写等）→ **2**（B168 fail-closed，无 backtrace）；`--tools`（任意位置）装配 `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `SetPermissionContext(DefaultPermissionContext)`（exec 保持 Phase 3 拒绝桩）；**`--allow/--deny <class…>`**（M11 深化：映射 PermissionClass；空 = 全拒不变）；**`--output-last-message`**（非交互只打印末条 assistant） |
 | `code888 server lsp …` | **真跑（M12 S2）**：`--stdio` → `RunLspStdioServer`（LSP initialize/initialized/shutdown/exit + `code888/*` 扩展经 AgentServer）；无 `--stdio` → 退出 **1**（提示需 --stdio）；`--tools`（任意位置）开工具面 S5（刀 13：`SetToolsEnabled` + 档位同源权限上下文，config 信任档位 warning 仅在 `--tools` 时打） |
 | `code888 server daemon …` | **真跑（M12 S11）**：TCP JSON-RPC daemon；`--addr 127.0.0.1`（缺省）/ `--port N`（缺省 0 系统分配）/ `--uds <path>`（UDS 控制面，S15）；`--tools` 开工具面（刀 13，同 lsp 语义）；无效 flag/port → 退出 **1**；重复 `--addr`/`--port`/`--uds` → **1**，显式空 `--addr`/`--uds` → **1**（B164 strict，对齐 B161–B163 `--profile` 先例；纯解析 `ParseServerDaemonOptions` 直测）；`--uds` 与 `--addr`/`--port` 同传 → **1**（B167：UDS 分支恒胜，addr/port 静默变死旗标） |
 | `code888 server schema …` | **真跑（M12 后置刀）**：静态 JSON Schema 输出（`code888.server.schema` + cli `server schema [--out file]`）；无效 flag → **1**；重复 `--out`/显式空 `--out` → **1**（B163 strict，对齐 B161/B162 `--profile` 先例）；`--out` 落盘失败 → **2**（B165 fail-closed，无 backtrace） |
@@ -58,7 +58,7 @@ procedure PrintHelp;
 | `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **真跑（B154）**：无名/未知选项/非法 materializer → **1**；`CreateWorktree` 成功打印 `created <id> <path>`（重名经 S6 碰撞解析落定，原样告知）→ **0**，失败打印 `TWorktreeOpFailed.Format` → **2**；坏 ref → **2**（B159 linked 预校验 `recVerifyRef`）；重复 `--ref`/`--materializer` → **1**（B161 strict，对齐 `--profile` 先例）；显式空 `--ref`/`--materializer` → **1**（B162 strict，与缺省 auto 区分，`ParseWorktreeMaterializer('')→auto` 仅限缺省路径） |
 | `code888 worktree remove <id>` | **真跑（B154）**：缺 id → **1**；`FindWorktree` 未命中 → **1**（lifecycle 侧未知 id 幂等成功，不可直透）；成功打印 `removed <id>` → **0**，失败 → **2** |
 | 未知子命令 | 退出 **1** |
-| 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2** |
+| 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2**；`-s`/analyze 建会话 IO 失败 → **2**（B168 fail-closed） |
 
 空壳编译须能链接到约定 unit path（`nextPas/core` 经 Makefile/配置，**不写死**家目录绝对路径）。
 

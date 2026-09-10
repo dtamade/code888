@@ -1253,6 +1253,12 @@ begin
             WriteLn(StdErr, 'error: session: ', E.Message);
             Exit(1);
           end;
+          { B168 fail-closed: home 不可写等 IO 失败干净退出 2，不抛 backtrace }
+          on E: Exception do
+          begin
+            WriteLn(StdErr, 'error: session: ', E.Message);
+            Exit(2);
+          end;
         end;
         try
           WriteLn('session ', Sess.Id, ' messages=', Sess.MessageCount,
@@ -1293,6 +1299,12 @@ begin
           begin
             WriteLn(StdErr, 'error: session: ', E.Message);
             Exit(1);
+          end;
+          { B168 fail-closed: home 不可写等 IO 失败干净退出 2，不抛 backtrace }
+          on E: Exception do
+          begin
+            WriteLn(StdErr, 'error: session: ', E.Message);
+            Exit(2);
           end;
         end;
         { provider：注册表有则用；空表 fake 兜底（零网络默认） }
