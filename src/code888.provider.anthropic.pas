@@ -20,6 +20,7 @@ uses
   code888.protocol,
   code888.provider,
   code888.provider.adaptercommon,
+  code888.provider.coremapping,
   code888.provider.sse,
   code888.provider.transport,
   code888.version;
@@ -520,126 +521,10 @@ end;
 
 function ParseAnthropicNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
-var
-  Doc: IJsonDocument;
-  Root, Content, Block, Usage: TJsonValue;
-  I: UInt32;
-  N: Integer;
-  Typ, Text, Stop: string;
-  D: TStreamDelta;
 begin
-  Result := False;
-  Err := '';
-  Acc := nil;
-  N := 0;
-  Doc := JsonParse(Body);
-  if Doc.HasError then
-  begin
-    Err := 'anthropic json parse error';
-    Exit;
-  end;
-  Root := Doc.Root;
-  if not Root.IsObject then
-  begin
-    Err := 'anthropic root not object';
-    Exit;
-  end;
-  Content := Root.ObjectGet('content');
-  if Content.IsArray then
-  begin
-    for I := 0 to Content.ArrayLen - 1 do
-    begin
-      Block := Content.ArrayGet(I);
-      Typ := ViewToStr(Block.ObjectGet('type').AsStr);
-      if Typ = 'text' then
-      begin
-        Text := ViewToStr(Block.ObjectGet('text').AsStr);
-        if Text <> '' then
-        begin
-          D := EmptyStreamDelta;
-          D.Kind := sdkTextDelta;
-          D.Text := Text;
-          if N = Length(Acc) then
-            if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-          Acc[N] := D;
-          Inc(N);
-        end;
-      end
-      else if Typ = 'thinking' then
-      begin
-        Text := ViewToStr(Block.ObjectGet('thinking').AsStr);
-        if Text <> '' then
-        begin
-          D := EmptyStreamDelta;
-          D.Kind := sdkThinkingDelta;
-          D.Text := Text;
-          if N = Length(Acc) then
-            if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-          Acc[N] := D;
-          Inc(N);
-        end;
-      end
-      else if Typ = 'tool_use' then
-      begin
-        D := EmptyStreamDelta;
-        D.Kind := sdkToolUseStart;
-        D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
-        D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
-        if N = Length(Acc) then
-          if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-        Acc[N] := D;
-        Inc(N);
-        { input：对象 JsonStringify；Fold 只认 tool_use_end.ToolInput }
-        Text := '';
-        if Block.ObjectHas('input') then
-        begin
-          if Block.ObjectGet('input').IsStr then
-            Text := ViewToStr(Block.ObjectGet('input').AsStr)
-          else if Block.ObjectGet('input').IsObject or Block.ObjectGet('input').IsArray then
-            Text := JsonStringify(Block.ObjectGet('input'))
-          else
-            Text := ViewToStr(Block.ObjectGet('input').AsStr);
-          if Text = '' then
-            Text := '{}';
-          D := EmptyStreamDelta;
-          D.Kind := sdkToolUseDelta;
-          D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
-          D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
-          D.ToolArgsFrag := Text;
-          if N = Length(Acc) then
-            if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-          Acc[N] := D;
-          Inc(N);
-        end;
-        D := EmptyStreamDelta;
-        D.Kind := sdkToolUseEnd;
-        D.ToolId := ViewToStr(Block.ObjectGet('id').AsStr);
-        D.ToolName := ViewToStr(Block.ObjectGet('name').AsStr);
-        if Text <> '' then
-          D.ToolInput := TOwnedJson(Text)
-        else
-          D.ToolInput := TOwnedJson('{}');
-        if N = Length(Acc) then
-          if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-        Acc[N] := D;
-        Inc(N);
-      end;
-    end;
-  end;
-  Stop := ViewToStr(Root.ObjectGet('stop_reason').AsStr);
-  D := EmptyStreamDelta;
-  D.Kind := sdkMessageEnd;
-  D.FinishReason := MapAnthropicStop(Stop);
-  D.Done := True;
-  Usage := Root.ObjectGet('usage');
-  if MapAnthropicUsage(Usage, D.Usage) then
-    D.HasUsage := True;
-  if N = Length(Acc) then
-    if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-  Acc[N] := D;
-  Inc(N);
-  SetLength(Acc, N);
-  Result := True;
+  { 成功体：core 编解码单一真相源（R3a），经桥转 delta；
+    违例转短 Err fail-closed（缺 content/坏块/错信封不再空帧 True）。 }
+  Result := CoreDecodeAnthropicNonStream(Body, Acc, Err);
 end;
 
 { ---- K64 TAnthropicStreamMapper / TAnthropicLSSECompletion ---- }

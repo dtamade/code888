@@ -17,7 +17,10 @@ interface
 uses
   nextpas.core.agent.base, { core 值侧一律单元全限定；裸名归 code888 词表 }
   nextpas.core.agent.client.openai.decode,
+  nextpas.core.agent.client.anthropic.decode,
   nextpas.core.exception,
+  nextpas.core.json,
+  nextpas.core.json.value,
   code888.protocol,
   code888.provider;
 
@@ -50,6 +53,19 @@ procedure CoreMessageToCode888NonStreamDeltas(
   error 信封预检（其 sdkError 形与现形一致）。 }
 function CoreDecodeOpenAINonStream(const ABody: string;
   out Acc: TStreamDeltaArray; out Err: string): Boolean;
+{ core usage → code888 usage（anthropic 家系：input 腿即非缓存部分，
+  Input = 三腿和，与旧 MapAnthropicUsage 同口径；Total 取顶层和；
+  anthropic 不拆 reasoning，恒 0）。 }
+procedure CoreAnthropicUsageToCode888Usage(
+  const ACore: nextpas.core.agent.base.TTokenUsage;
+  out AUsage: TTokenUsage; out AHasUsage: Boolean);
+{ core Anthropic 非流解码一站式（R3a）：成功体走 core 单一真相源；
+  协议违例转 False + 短 Err（fail-closed，不抛）。
+  收敛差：缺 stop_reason 不再读 stop；refusal 进 contentfilter；
+  thinking 签名无 code888 载体，舍去（与现形剥离一致）；
+  usage 缺键即无用量（空对象按 core 未知口径，亦无用量）。 }
+function CoreDecodeAnthropicNonStream(const ABody: string;
+  out Acc: TStreamDeltaArray; out Err: string): Boolean;
 
 implementation
 
@@ -70,18 +86,17 @@ begin
   end;
 end;
 
+function KnownOrZero(AValue: Int64): Int64;
+begin
+  if AValue = nextpas.core.agent.base.CUsageUnknown then
+    Result := 0
+  else
+    Result := AValue;
+end;
+
 procedure CoreUsageToCode888Usage(
   const ACore: nextpas.core.agent.base.TTokenUsage;
   out AUsage: TTokenUsage; out AHasUsage: Boolean);
-
-  function KnownOrZero(AValue: Int64): Int64;
-  begin
-    if AValue = nextpas.core.agent.base.CUsageUnknown then
-      Result := 0
-    else
-      Result := AValue;
-  end;
-
 begin
   AHasUsage := ACore.Known;
   AUsage.InputTokens := KnownOrZero(ACore.InputTokens);
@@ -96,6 +111,21 @@ begin
     (ACore.InputTokens >= ACore.CacheReadInputTokens) then
     AUsage.NonCachedInputTokens :=
       ACore.InputTokens - ACore.CacheReadInputTokens;
+end;
+
+procedure CoreAnthropicUsageToCode888Usage(
+  const ACore: nextpas.core.agent.base.TTokenUsage;
+  out AUsage: TTokenUsage; out AHasUsage: Boolean);
+begin
+  AHasUsage := ACore.Known;
+  AUsage.NonCachedInputTokens := KnownOrZero(ACore.InputTokens);
+  AUsage.CacheReadInputTokens := KnownOrZero(ACore.CacheReadInputTokens);
+  AUsage.CacheWriteInputTokens := KnownOrZero(ACore.CacheWriteInputTokens);
+  AUsage.InputTokens := AUsage.NonCachedInputTokens +
+    AUsage.CacheReadInputTokens + AUsage.CacheWriteInputTokens;
+  AUsage.OutputTokens := KnownOrZero(ACore.OutputTokens);
+  AUsage.TotalTokens := AUsage.InputTokens + AUsage.OutputTokens;
+  AUsage.ReasoningTokens := 0;
 end;
 
 function CoreErrorToLLMCode(
@@ -121,14 +151,12 @@ begin
   end;
 end;
 
-procedure CoreMessageToCode888NonStreamDeltas(
-  const ACore: nextpas.core.agent.base.TMessage;
-  out Acc: TStreamDeltaArray);
+procedure AppendCorePartsDeltas(
+  const AParts: nextpas.core.agent.base.TPartArray;
+  var Acc: TStreamDeltaArray; var N: Integer);
 var
-  I, J, N: Integer;
+  I, J: Integer;
   D: TStreamDelta;
-  U: TTokenUsage;
-  HasU: Boolean;
 
   procedure Push(const AD: TStreamDelta);
   begin
@@ -139,64 +167,87 @@ var
   end;
 
 begin
-  Acc := nil;
-  N := 0;
-  for I := 0 to High(ACore.Parts) do
-    if (ACore.Parts[I].Kind = nextpas.core.agent.base.pkThinking) and
-      (ACore.Parts[I].Text <> '') then
+  for I := 0 to High(AParts) do
+    if (AParts[I].Kind = nextpas.core.agent.base.pkThinking) and
+      (AParts[I].Text <> '') then
     begin
       D := EmptyStreamDelta;
       D.Kind := sdkThinkingDelta;
-      D.Text := ACore.Parts[I].Text;
+      D.Text := AParts[I].Text;
       Push(D);
     end;
-  for I := 0 to High(ACore.Parts) do
-    if (ACore.Parts[I].Kind = nextpas.core.agent.base.pkText) and
-      (ACore.Parts[I].Text <> '') then
+  for I := 0 to High(AParts) do
+    if (AParts[I].Kind = nextpas.core.agent.base.pkText) and
+      (AParts[I].Text <> '') then
     begin
       D := EmptyStreamDelta;
       D.Kind := sdkTextDelta;
-      D.Text := ACore.Parts[I].Text;
+      D.Text := AParts[I].Text;
       Push(D);
     end;
   J := 0;
-  for I := 0 to High(ACore.Parts) do
-    if ACore.Parts[I].Kind = nextpas.core.agent.base.pkToolCall then
+  for I := 0 to High(AParts) do
+    if AParts[I].Kind = nextpas.core.agent.base.pkToolCall then
     begin
       D := EmptyStreamDelta;
       D.Kind := sdkToolUseStart;
-      D.ToolId := ACore.Parts[I].ToolCallId;
-      D.ToolName := ACore.Parts[I].ToolName;
+      D.ToolId := AParts[I].ToolCallId;
+      D.ToolName := AParts[I].ToolName;
       D.ToolIndex := J;
       Push(D);
-      if ACore.Parts[I].ArgumentsJson <> '' then
+      if AParts[I].ArgumentsJson <> '' then
       begin
         D := EmptyStreamDelta;
         D.Kind := sdkToolUseDelta;
-        D.ToolId := ACore.Parts[I].ToolCallId;
-        D.ToolName := ACore.Parts[I].ToolName;
+        D.ToolId := AParts[I].ToolCallId;
+        D.ToolName := AParts[I].ToolName;
         D.ToolIndex := J;
-        D.ToolArgsFrag := ACore.Parts[I].ArgumentsJson;
+        D.ToolArgsFrag := AParts[I].ArgumentsJson;
         Push(D);
       end;
       D := EmptyStreamDelta;
       D.Kind := sdkToolUseEnd;
-      D.ToolId := ACore.Parts[I].ToolCallId;
-      D.ToolName := ACore.Parts[I].ToolName;
+      D.ToolId := AParts[I].ToolCallId;
+      D.ToolName := AParts[I].ToolName;
       D.ToolIndex := J;
-      D.ToolInput := TOwnedJson(ACore.Parts[I].ArgumentsJson);
+      D.ToolInput := TOwnedJson(AParts[I].ArgumentsJson);
       Push(D);
       Inc(J);
     end;
+end;
+
+procedure CloseNonStreamDeltas(var Acc: TStreamDeltaArray; var N: Integer;
+  AFinish: TFinishReason; const AU: TTokenUsage; AHasU: Boolean);
+var
+  D: TStreamDelta;
+begin
   D := EmptyStreamDelta;
   D.Kind := sdkMessageEnd;
-  D.FinishReason := CoreFinishToCode888Finish(ACore.FinishReason);
+  D.FinishReason := AFinish;
   D.Done := True;
-  CoreUsageToCode888Usage(ACore.Usage, U, HasU);
-  D.Usage := U;
-  D.HasUsage := HasU;
-  Push(D);
+  D.Usage := AU;
+  D.HasUsage := AHasU;
+  if N = Length(Acc) then
+    if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
+  Acc[N] := D;
+  Inc(N);
   SetLength(Acc, N);
+end;
+
+procedure CoreMessageToCode888NonStreamDeltas(
+  const ACore: nextpas.core.agent.base.TMessage;
+  out Acc: TStreamDeltaArray);
+var
+  N: Integer;
+  U: TTokenUsage;
+  HasU: Boolean;
+begin
+  Acc := nil;
+  N := 0;
+  AppendCorePartsDeltas(ACore.Parts, Acc, N);
+  CoreUsageToCode888Usage(ACore.Usage, U, HasU);
+  CloseNonStreamDeltas(Acc, N, CoreFinishToCode888Finish(ACore.FinishReason),
+    U, HasU);
 end;
 
 function CoreDecodeOpenAINonStream(const ABody: string;
@@ -217,6 +268,40 @@ begin
     end;
   end;
   CoreMessageToCode888NonStreamDeltas(CoreMsg, Acc);
+  Result := True;
+end;
+
+function CoreDecodeAnthropicNonStream(const ABody: string;
+  out Acc: TStreamDeltaArray; out Err: string): Boolean;
+var
+  CoreMsg: nextpas.core.agent.base.TMessage;
+  Doc: IJsonDocument;
+  U: TTokenUsage;
+  HasU: Boolean;
+  N: Integer;
+  UsagePresent: Boolean;
+begin
+  Result := False;
+  Err := '';
+  Acc := nil;
+  try
+    { core 缺 usage 键时 Usage 落全零（读作 Known），须以原文有无为准 }
+    Doc := JsonParse(ABody);
+    UsagePresent := (not Doc.HasError) and Doc.Root.IsObject and
+      Doc.Root.Get('usage').IsObject;
+    nextpas.core.agent.client.anthropic.decode.DecodeAnthropicResponse(ABody, CoreMsg);
+  except
+    on E: Exception do
+    begin
+      Err := 'anthropic invalid response: ' + E.Message;
+      Exit;
+    end;
+  end;
+  N := 0;
+  AppendCorePartsDeltas(CoreMsg.Parts, Acc, N);
+  CoreAnthropicUsageToCode888Usage(CoreMsg.Usage, U, HasU);
+  CloseNonStreamDeltas(Acc, N, CoreFinishToCode888Finish(CoreMsg.FinishReason),
+    U, HasU and UsagePresent);
   Result := True;
 end;
 

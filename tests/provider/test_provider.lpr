@@ -202,6 +202,21 @@ begin
   CheckEqual(Int64(0), EndD.Usage.ReasoningTokens, 'no invent reasoning');
 end;
 
+procedure TestAnthropicNonStreamMissingStopIsUnknown;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+begin
+  { 缺 stop_reason 不得读作 stop（与 core 编解码同源；R3 缺 finish 同族） }
+  Body :=
+    '{"content":[{"type":"text","text":"hello-a"}],' +
+    '"usage":{"input_tokens":1,"output_tokens":2}}';
+  CheckTrue(ParseAnthropicNonStream(Body, Acc, Err), 'parse: ' + Err);
+  CheckEqual(Ord(frUnknown), Ord(Acc[High(Acc)].FinishReason),
+    'missing stop→unknown');
+end;
+
 procedure TestAnthropicSSE;
 var
   Body: string;
@@ -5285,6 +5300,7 @@ begin
   T.Test('OpenAI provider scripted', @TestOpenAIProviderScripted);
   T.Test('OpenAI 401 unauthorized', @TestOpenAIUnauthorized);
   T.Test('Anthropic non-stream parse', @TestAnthropicNonStream);
+  T.Test('Anthropic non-stream missing stop', @TestAnthropicNonStreamMissingStopIsUnknown);
   T.Test('Anthropic SSE parse', @TestAnthropicSSE);
   T.Test('Anthropic provider scripted', @TestAnthropicProviderScripted);
   T.Test('Registry dual adapters', @TestRegistryDualAdapters);
