@@ -76,6 +76,10 @@ begin
   WriteMethod(B, 'code888/session/create', ['id', 'root', 'worktree_id', 'profile', 'sandbox']);
   WriteMethod(B, 'code888/session/bind', ['sessionId', 'worktree_id']);
   WriteMethod(B, 'code888/session/unbind', ['sessionId']);
+  { B185: 补刀 17 load + 刀 18 fork（agent 已分发、CONTRACT §31 +
+    方法表承诺；此前静态 schema 漏行，客户端代码生成失真）。
+    参数对齐 agent 冻结语义：id 必填，beforeMessageId 可选 fork。 }
+  WriteMethod(B, 'code888/session/load', ['id', 'beforeMessageId']);
   WriteMethod(B, 'code888/turn/run', ['sessionId', 'text', 'files', 'profile', 'sandbox']);
   WriteMethod(B, 'code888/turn/cancel', ['sessionId']);
   WriteMethod(B, 'code888/state/get', ['sessionId']);

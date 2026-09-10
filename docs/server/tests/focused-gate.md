@@ -104,6 +104,12 @@
 |------|------|
 | 模拟 `DispatchServerLsp(--stdio)` | 最终调用 `StartLspServer(True)` |
 
+**TC-FUNC-010**：静态 schema 覆盖已分发方法（B185）
+
+| 输入 | 预期 |
+|------|------|
+| `BuildServerSchema` 输出全文 | 含全部 11 个 agent 分发方法（含 `code888/session/load` + fork 参数 `beforeMessageId`；实现前 load 缺行，客户端代码生成失真；`pain-red.log` 方法集 diff 取证） |
+
 ---
 
 ## 3. 边界测试
@@ -239,14 +245,14 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 4 | P0 |
-| 核心功能 | TC-FUNC | 9 | P0 |
+| 核心功能 | TC-FUNC | 10 | P0 |
 | 边界测试 | TC-EDGE | 7 | P1 |
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **32** | — |
+| **合计** | — | **33** | — |
 
-> **口径注记**：合计 32 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 4 个二进制套件（test_agent 29 / test_rpc 9 / test_daemon 7 / test_transport 7，条目数见 ROADMAP §8）。两者不混算。
+> **口径注记**：合计 33 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 9 / test_transport 8 / test_agent 57 / test_daemon 11 / test_superset 4，B185 实测；条目数见 ROADMAP §8）。两者不混算。
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

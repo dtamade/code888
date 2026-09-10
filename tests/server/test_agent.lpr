@@ -450,6 +450,29 @@ begin
   CheckEqual(JSONRPC_METHOD_NOT_FOUND, D.Msg.Error.Code, '-32601');
 end;
 
+{ B185 red: 静态 schema 漏掉 agent 已分发的 `code888/session/load`
+  （刀 17 load + 刀 18 fork；server CONTRACT §31 + 方法表承诺）。
+  schema 是客户端代码生成的唯一依据，漂移即契约失真。修后 schema
+  覆盖全部 11 个 agent 分发方法；本测试钉住全集防复发。 }
+procedure TestSchemaCoversDispatchedMethods;
+var
+  S: string;
+begin
+  S := BuildServerSchema;
+  CheckTrue(Pos('code888/auth', S) > 0, 'schema has auth');
+  CheckTrue(Pos('code888/session/create', S) > 0, 'schema has create');
+  CheckTrue(Pos('code888/session/load', S) > 0, 'schema has load');
+  CheckTrue(Pos('beforeMessageId', S) > 0, 'schema has fork param');
+  CheckTrue(Pos('code888/session/bind', S) > 0, 'schema has bind');
+  CheckTrue(Pos('code888/session/unbind', S) > 0, 'schema has unbind');
+  CheckTrue(Pos('code888/turn/run', S) > 0, 'schema has turn/run');
+  CheckTrue(Pos('code888/turn/cancel', S) > 0, 'schema has turn/cancel');
+  CheckTrue(Pos('code888/state/get', S) > 0, 'schema has state/get');
+  CheckTrue(Pos('code888/documents', S) > 0, 'schema has documents');
+  CheckTrue(Pos('code888/event/subscribe', S) > 0, 'schema has subscribe');
+  CheckTrue(Pos('code888/event/unsubscribe', S) > 0, 'schema has unsubscribe');
+end;
+
 procedure TestMultiTurnAccumulates;
 var
   D: TJsonRpcDecodeResult;
@@ -2201,6 +2224,7 @@ begin
   T.Test('turn unknown session -32602', @TestTurnRunUnknownSession);
   T.Test('state get', @TestStateGet);
   T.Test('unknown method -32601', @TestUnknownMethod);
+  T.Test('schema covers dispatched methods (B185)', @TestSchemaCoversDispatchedMethods);
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
