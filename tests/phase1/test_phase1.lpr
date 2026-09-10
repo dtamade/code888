@@ -1075,6 +1075,23 @@ begin
     AAddr, APort, AUds, AErr), 'empty --uds rejected');
   CheckFalse(ParseServerDaemonOptions(['--port', 'nope'],
     AAddr, APort, AUds, AErr), 'bad --port rejected');
+  { B183 red: 显式 --port 0 ≡ 缺省 0（B174 explicit==default 放行先例；
+    同 parser 显式缺省 --addr 照放）。实现前 StrToUInt16Safe 把 '0'
+    与垃圾同归 0，一律 invalid 红。daemon 本体阻塞不可 e2e，
+    纯函数直测（B164 先例）；真二进制复探覆盖起服务。 }
+  CheckTrue(ParseServerDaemonOptions(['--port', '0'],
+    AAddr, APort, AUds, AErr) and (APort = 0), 'explicit --port 0 allowed');
+  CheckTrue(ParseServerDaemonOptions(['--port', '00'],
+    AAddr, APort, AUds, AErr) and (APort = 0), 'all-zero --port allowed');
+  { pin：垃圾仍拒（空/字母/越界/负号/空格；'nope' 腿已在上） }
+  CheckFalse(ParseServerDaemonOptions(['--port', ''],
+    AAddr, APort, AUds, AErr), 'empty --port rejected');
+  CheckFalse(ParseServerDaemonOptions(['--port', 'abc'],
+    AAddr, APort, AUds, AErr), 'alpha --port rejected');
+  CheckFalse(ParseServerDaemonOptions(['--port', '65536'],
+    AAddr, APort, AUds, AErr), 'overflow --port rejected');
+  CheckFalse(ParseServerDaemonOptions(['--port', '-1'],
+    AAddr, APort, AUds, AErr), 'negative --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--bogus'],
     AAddr, APort, AUds, AErr), 'unknown option rejected');
   { B167 red: --uds with --addr/--port leaves addr/port silently dead

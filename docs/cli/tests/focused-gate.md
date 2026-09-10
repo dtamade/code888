@@ -215,6 +215,7 @@
 | 输入 | 预期 |
 |------|------|
 | `ParseServerDaemonOptions` 直测（daemon 本体阻塞不可 e2e）：`--port a --port b` / `--addr a --addr b` / `--uds a --uds b` / `--addr ''` / `--uds ''` | 全 False（对齐 B161–B163 先例；重复 last-wins 会静默绑错地址/端口）；缺省 `127.0.0.1/0/''`、显式合法值、坏 port、未知选项行为不变 |
+| `ParseServerDaemonOptions` 直测：`--port 0` / `--port 00` | 全 True 且 port=0（B183：显式零 ≡ 缺省 0，B174 explicit==default 放行先例；此前 `StrToUInt16Safe` 把 `'0'` 与垃圾同归 0 一律 invalid；空/字母/越界/负号仍 False；真二进制复探 `--port 0` 由 1 转起服务） |
 
 **TC-FUNC-028**：`server daemon --uds` 与 `--addr`/`--port` 互斥（B167）
 

@@ -2221,8 +2221,8 @@ end;
 function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
   out APort: UInt16; out AUds, AErr: string): Boolean;
 var
-  I: Integer;
-  AddrSeen, PortSeen, UdsSeen: Boolean;
+  I, J: Integer;
+  AddrSeen, PortSeen, UdsSeen, ZeroOK: Boolean;
 begin
   AAddr := '127.0.0.1';
   APort := 0;
@@ -2270,10 +2270,21 @@ begin
       end;
       Inc(I);
       APort := StrToUInt16Safe(ARest[I]);
+      { B183: 显式 --port 0 ≡ 缺省 0（B174 explicit==default 放行先例；
+        同 parser 显式缺省 --addr 照放）。StrToUInt16Safe 把 '0' 与
+        垃圾（空/字母/越界/负号/空格）同归 0，故零值时再看词面：
+        非空全 '0' 串即显式零，放行；其余仍 invalid。 }
       if APort = 0 then
       begin
-        AErr := '--port invalid';
-        Exit;
+        ZeroOK := ARest[I] <> '';
+        for J := 1 to Length(ARest[I]) do
+          if ARest[I][J] <> '0' then
+            ZeroOK := False;
+        if not ZeroOK then
+        begin
+          AErr := '--port invalid';
+          Exit;
+        end;
       end;
       PortSeen := True;
     end
