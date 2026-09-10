@@ -1199,6 +1199,23 @@ begin
     Exit(1);
   end;
 
+  { B176: --tools/--allow/--deny 承诺域——permission 装配面（knife-7
+    --profile/--sandbox + B174 --format 同族）。AllowCls/DenyCls 唯一消费点是
+    analyze 的 BuildAnalyzePermissionContext；ToolsWanted 只被 analyze +
+    server lsp/daemon 消费；域外静默忽略是同类 bug（用户以为权限覆写生效
+    其实没有；最锋利一腿：daemon 带被忽略权限旗标照常起服务）。
+    用法错误先于副作用，与 B174 门相邻。 }
+  if ((AllowCls <> []) or (DenyCls <> [])) and (Cmd <> ccAnalyze) then
+  begin
+    WriteLn(StdErr, 'error: --allow/--deny is only supported by analyze');
+    Exit(1);
+  end;
+  if ToolsWanted and not (Cmd in [ccAnalyze, ccServerLsp, ccServerDaemon]) then
+  begin
+    WriteLn(StdErr, 'error: --tools is only supported by analyze, server lsp and server daemon');
+    Exit(1);
+  end;
+
   { B154: worktree v1 仅 plain 输出——显式 --format json/jsonl 直接拒绝，
     不静默忽略（fail-closed，与 --profile 误用门同口径） }
   if (Cmd in [ccWorktreeList, ccWorktreeCreate, ccWorktreeRemove,

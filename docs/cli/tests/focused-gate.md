@@ -271,6 +271,14 @@
 |------|------|
 | `RunCli(['analyze','foo','--format','json','--format','jsonl'])` | 返回 1（last-wins 静默吞首值是 bug；`--profile`/`--config`/`--ref`/`--mode` strict-dup 同族最后残留；Fmt 缺省 plain 故专用布尔守卫，同值重复亦拒） |
 
+**TC-FUNC-036**：`--tools`/`--allow`/`--deny` 承诺域（B176）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['version','--tools'])` / `['doctor','--tools']` / `['session','list','--tools']` / `['completion','bash','--tools']` / `['server','schema','--tools']` / `['version','--allow','exec']` / 隔离 HOME `['-s','b176tools','--tools']` / `['-s','b176tools','--deny','net']` / 真仓 `['worktree','list','--tools']` | 全 1（knife-7 `--profile`/`--sandbox` + B174 `--format` 同族：AllowCls/DenyCls 唯一消费点是 analyze，ToolsWanted 只被 analyze + server lsp/daemon 消费；实现前全 0 红） |
+| 真二进制（隔离 HOME）：`tui --tools` / `server daemon --allow exec`（5s 超时）/ `server lsp --stdio --allow exec` | 全 1 + 域错误（门测内阻塞不可跑；实现前 daemon 带被忽略权限旗标照常起服务、tui→2、lsp→0） |
+| 回归：`analyze --tools` / `analyze --allow exec` 仍 0，`server daemon --tools` 仍照常服务 | 承诺域内零改 |
+
 ---
 
 ## 3. 边界测试
@@ -448,12 +456,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 35 | P0 |
+| 核心功能 | TC-FUNC | 36 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **63** | — |
+| **合计** | — | **64** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

@@ -322,6 +322,40 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['--allow', 'exec', 'analyze', 'x'])), 'allow exec -> 0');
   CheckEqual(Int64(0), Int64(RunCli(['analyze', 'x', '--deny', 'net'])), 'deny net -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'x', '--allow'])), 'missing allow class -> 1');
+  { B176 red: --allow/--deny 只被 analyze 消费（BuildAnalyzePermissionContext
+    唯一调用点），--tools 只被 analyze + server lsp/daemon 消费；域外静默忽略
+    是 knife-7（--profile/--sandbox）/B174（--format）同类 bug。
+    实现前以下全 0 红；阻塞命令（tui/lsp/daemon）门测内不可跑，
+    以二进制复探覆盖（daemon 带被忽略权限旗标照常起服务是最锋利一腿） }
+  CheckEqual(Int64(1), Int64(RunCli(['version', '--allow', 'exec'])), 'allow outside analyze -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['version', '--tools'])), 'tools outside scope -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['doctor', '--tools'])), 'doctor tools -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['session', 'list', '--tools'])), 'session list tools -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['completion', 'bash', '--tools'])), 'completion tools -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--tools'])), 'schema tools -> 1');
+end;
+
+{ B176: 会话旗标族同门（隔离 HOME 零残留；-s 新建会话路径） }
+procedure TestCliToolsScopeSession;
+var
+  ToolHome: string;
+  ToolNameAnsi, ToolHomeAnsi: AnsiString;
+begin
+  ToolHome := PathJoinN(['/tmp/code888-cfg', 'tool-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(ToolHome, PermDirDefault);
+  ToolNameAnsi := 'CODE888_HOME';
+  ToolHomeAnsi := AnsiString(ToolHome);
+  platform_env_set(PAnsiChar(ToolNameAnsi), PAnsiChar(ToolHomeAnsi));
+  try
+    CheckEqual(Int64(1), Int64(RunCli(['-s', 'b176tools', '--tools'])), 'session-id tools -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['-s', 'b176tools', '--deny', 'net'])), 'session-id deny -> 1');
+  finally
+    platform_env_unset(PAnsiChar(ToolNameAnsi));
+    try
+      RemoveAll(ToolHome);
+    except
+    end;
+  end;
 end;
 
 { M11 S2/D-Deep7: BuildAnalyzePermissionContext 纯函数——默认基线 + allow/deny +
@@ -845,6 +879,8 @@ begin
     { B173 red: worktree list takes no positionals; trailing junk silently
       ignored (B169 fixed-arity family; session list junk -> 1 precedent) }
     CheckEqual(Int64(1), Int64(RunCli(['worktree', 'list', 'junk'])), 'list junk -> 1');
+    { B176 red: worktree 不消费 --tools（静默忽略同族） }
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'list', '--tools'])), 'list tools -> 1');
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'create', 'feat'])), 'create -> 0');
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'list'])), 'list after create -> 0');
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'remove', 'feat'])), 'remove -> 0');
@@ -9366,6 +9402,7 @@ begin
   T.Test('cli --config flag (M11)', @TestCliConfigFlag);
   T.Test('cli --format (M11)', @TestCliM11Format);
   T.Test('cli --allow/--deny (M11)', @TestCliM11AllowDeny);
+  T.Test('cli tools scope session flags (B176)', @TestCliToolsScopeSession);
   T.Test('cli build analyze perm ctx single point (M11/D-Deep7)', @TestBuildAnalyzePermissionContext);
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
   T.Test('cli worktree parse (B154)', @TestWorktreeCliParse);
