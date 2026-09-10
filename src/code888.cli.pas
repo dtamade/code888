@@ -139,7 +139,6 @@ uses
   code888.protocol,
   code888.provider,
   code888.provider.assemble,
-  code888.provider.fake,
   code888.runtime,
   code888.tools,
   code888.server.facade,
@@ -962,6 +961,8 @@ var
   ReqProfile, ReqSandbox: string;
   { B186: 显式模型供应商（--provider 词面；''=缺省 fake 兜底） }
   ReqProvider: string;
+  { B188: 生效供应商规范名（显式规范化 / 继承会话记录 / 缺省 fake） }
+  EffProviderName: string;
   { B187: 显式空与缺省不可区分（B162 同族）——ReqProvider 缺省 '' 故必须
     专用布尔守卫（B175 FmtSeen 同例），否则 `--provider ''` 静默按缺省跑 }
   ProvSeen: Boolean;
@@ -1614,22 +1615,31 @@ begin
             end;
           end;
         end;
-        { B186: 显式命名装配——未知名/缺 key fail-closed 退出 1（不喂模型）；
-          缺省保持 fake 兜底零行为差 }
-        Prov := nil;
-        if ReqProvider = '' then
-        try
-          Prov := ResolveProvider('fake');
-        except
-          on E: EInvalidArgument do
-          begin
-            EnsureFakeRegistered('fake-reply');
-            Prov := ResolveProvider('fake');
-          end;
-        end
+        { B188: 生效 provider——显式命名优先（规范化）；omit 则继承会话记录
+          （同会话续跑不断模型；未记录会话缺省 fake，零行为差）。
+          显式与记录冲突 → fail-closed 拒绝（knife-7 双值拒绝面同族：
+          静默切模型烧钱/降质；B186 只记不防的残余）。
+          用法错误先于副作用（会话已消解但 turn 未起，无副作用）。 }
+        if ProvSeen then
+          EffProviderName := CanonicalProviderName(ReqProvider)
+        else if Sess.ProviderName <> '' then
+          EffProviderName := Sess.ProviderName
         else
+          EffProviderName := 'fake';
+        if ProvSeen and (Sess.ProviderName <> '') and
+          (EffProviderName <> Sess.ProviderName) then
+        begin
+          WriteLn(StdErr, 'error: provider mismatch: requested ' + ReqProvider +
+            ' but session ' + Sess.Id + ' recorded ' + Sess.ProviderName);
+          WriteLn(StdErr, 'hint: omit --provider to continue on ' +
+            Sess.ProviderName + ', or start a fresh session (new workspace / -s)');
+          Exit(1);
+        end;
+        { B186: 显式命名装配——未知名/缺 key fail-closed 退出 1（不喂模型）；
+          缺省经同一命名装配走 fake（Ensure 语义，已注册则沿用，零行为差） }
+        Prov := nil;
         try
-          Prov := ResolveNamedProvider(ReqProvider);
+          Prov := ResolveNamedProvider(EffProviderName);
         except
           on E: EInvalidArgument do
           begin
@@ -1747,6 +1757,9 @@ begin
             else if Cfg <> nil then
               Sess.RecordExecContext(PermissionProfileToStr(EffProfileParsed),
                 EffSandboxStr);
+            { B188: provider 记录（与执行上下文同 try 共 B171 边界：IO 失败 → 2；
+              变化才落盘平时早退；omit 继承亦重记等值，早退零 IO） }
+            Sess.RecordProvider(EffProviderName);
             { M7×D19 刀 5：逻辑根 = 会话根（analyze 以进程 cwd 为逻辑根；
             工具 exec cwd/根内路径校验自此以该根为基准，与现状语义等同） }
             Rt.SetLogicalRoot(GetCwd);

@@ -2194,6 +2194,21 @@ begin
   EnsureFakeRegistered;
 end;
 
+{ B188: 请求名词 → 规范名（漂移对比单源；大小写归一 + 别名折叠；
+  未知名原样小写返回，由 ResolveNamedProvider 报 known 表） }
+procedure TestCanonicalProviderName;
+begin
+  CheckEqual('anthropic', CanonicalProviderName('claude'), 'claude alias');
+  CheckEqual('anthropic', CanonicalProviderName('ANTHROPIC_MESSAGES'), 'case fold');
+  CheckEqual('anthropic', CanonicalProviderName('anthropic'), 'canonical stable');
+  CheckEqual('openai_compat', CanonicalProviderName('openai'), 'openai alias');
+  CheckEqual('openai_compat', CanonicalProviderName('OpenAI_Compat'), 'case fold');
+  CheckEqual('openai_responses', CanonicalProviderName('openai_responses'), 'responses stable');
+  CheckEqual('fake', CanonicalProviderName('FAKE'), 'fake fold');
+  CheckEqual('replay', CanonicalProviderName('replay'), 'replay stable');
+  CheckEqual('bogus', CanonicalProviderName('bogus'), 'unknown passthrough');
+end;
+
 { ── 刀 42：环境仓库配置扫描（D-Deep8 下半场）────────────────────────────── }
 
 { 在 AParent 下建临时 git 仓库；失败返回 '' }
@@ -5218,6 +5233,7 @@ begin
   T.Test('Responses usage breakdown', @TestResponsesUsageBreakdown);
   T.Test('Responses live buffered equivalence', @TestResponsesLiveBufferedEquivalence);
   T.Test('Responses live incremental chunking', @TestResponsesLiveIncrementalChunking);
+  T.Test('B188 canonical provider name', @TestCanonicalProviderName);
   if not T.Run then
     Halt(1);
 end.

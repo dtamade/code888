@@ -44,7 +44,7 @@ make code888            # 产物 build/bin/code888
 - `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/session list 仅 plain|json，jsonl → 退出 1；worktree v1 仅 plain，显式传 json/jsonl → 退出 1；其余命令带非 plain `--format` → 退出 1；重复 `--format` → 退出 1）
 - `--allow/--deny <class…>`：权限规则参数（仅 analyze 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
 - `--output-last-message`：只打印末条 assistant（B177：解析即剥离，plain 缺省本就只打末条；analyze 外带旗 → 退出 1）
-- `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；仅 analyze 消费，缺省 fake；未知名/缺 key/显式空 → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量）
+- `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；仅 analyze 消费，缺省 fake；未知名/缺 key/显式空 → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量；B188：生效名记入会话，同会话续跑（`-c`/`-r`/`-s`）omit 即继承不断模型，显式与记录冲突 → 退出 1）
 - `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）
 
 ## 3. 退出码

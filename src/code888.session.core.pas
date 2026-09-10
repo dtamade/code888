@@ -85,6 +85,7 @@ type
     BoundWorktreeId: string;
     SandboxProfile: string;
     SandboxMode: string;
+    ProviderName: string;
     ParentSessionId: string;
     ProjectId: string;
   end;
@@ -126,6 +127,7 @@ type
     FBoundWorktreeId: string;
     FSandboxProfile: string;
     FSandboxMode: string;
+    FProviderName: string;
     FParentSessionId: string;
     FProjectId: string;
     { 持久 }
@@ -170,6 +172,7 @@ type
     property ParentSessionId: string read FParentSessionId write FParentSessionId;
     property SandboxProfile: string read FSandboxProfile;
     property SandboxMode: string read FSandboxMode;
+    property ProviderName: string read FProviderName;
     property Budget: TSessionBudget read FBudget;
 
     procedure EnablePersist(const AHome, AWorkspaceKey: string);
@@ -201,6 +204,7 @@ type
     procedure BindWorktree(const AWorktreeId: string);
     procedure UnbindWorktree;
     procedure RecordExecContext(const AProfile, AMode: string);
+    procedure RecordProvider(const AName: string);
 
     { 生命周期/重放/持久 }
     procedure Compact(AKeepLast: Integer);
@@ -700,6 +704,22 @@ begin
   end;
 end;
 
+{ B188: provider 记录（knife-7 RecordExecContext 同形：变化才落盘，
+  平时早退；非持久会话静默；旧 meta 缺键读回 ''=未记录） }
+procedure TSession.RecordProvider(const AName: string);
+begin
+  FMu.Acquire;
+  try
+    if FProviderName = AName then
+      Exit;
+    FProviderName := AName;
+    if FPersist then
+      SaveMeta;
+  finally
+    FMu.Release;
+  end;
+end;
+
 procedure TSession.EmitWorkspaceChanged(const AOp, AWorktreeId: string);
 var
   Ev: TEvent;
@@ -1164,6 +1184,7 @@ begin
     M.BoundWorktreeId := FBoundWorktreeId;
     M.SandboxProfile := FSandboxProfile;
     M.SandboxMode := FSandboxMode;
+    M.ProviderName := FProviderName;
     M.ParentSessionId := FParentSessionId;
     M.ProjectId := FProjectId;
     try
@@ -1205,6 +1226,7 @@ begin
   B.Key('bound_worktree_id'); B.Str(M.BoundWorktreeId);
   B.Key('sandbox_profile'); B.Str(M.SandboxProfile);
   B.Key('sandbox_mode'); B.Str(M.SandboxMode);
+  B.Key('provider_name'); B.Str(M.ProviderName);
   B.Key('parent_session_id'); B.Str(M.ParentSessionId);
   B.Key('project_id'); B.Str(M.ProjectId);
   B.EndObject;
@@ -1262,6 +1284,10 @@ begin
     M.SandboxMode := ViewToStr(Root.ObjectGet('sandbox_mode').AsStr)
   else
     M.SandboxMode := '';
+  if Root.ObjectHas('provider_name') then
+    M.ProviderName := ViewToStr(Root.ObjectGet('provider_name').AsStr)
+  else
+    M.ProviderName := '';
   if Root.ObjectHas('parent_session_id') then
     M.ParentSessionId := ViewToStr(Root.ObjectGet('parent_session_id').AsStr)
   else
@@ -1363,6 +1389,7 @@ begin
       Loaded.FBoundWorktreeId := Meta.BoundWorktreeId;
     Loaded.FSandboxProfile := Meta.SandboxProfile;
     Loaded.FSandboxMode := Meta.SandboxMode;
+    Loaded.FProviderName := Meta.ProviderName;
     Loaded.FParentSessionId := Meta.ParentSessionId;
   except
     Loaded.Free;

@@ -596,6 +596,46 @@ begin
   end;
 end;
 
+{ B188: provider 记录持久化——RecordProvider → meta 落盘 → ListSessions 带出 +
+  LoadSession 读回；初始 ''=未记录（旧 meta 缺键兼容） }
+procedure TestProviderNamePersist;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  List: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-prov-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  WKey := EncodeWorkspaceKey('/ws/prov');
+  S := CreatePersistedSession(Home, '/ws/prov', 'pv1');
+  try
+    CheckEqual('', S.ProviderName, 'no record initially');
+    S.RecordProvider('replay');
+    CheckEqual('replay', S.ProviderName, 'recorded in memory');
+    S.RecordProvider('replay');
+    CheckEqual('replay', S.ProviderName, 're-record same early-exits');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+
+  List := ListSessions(Home, WKey);
+  CheckTrue(Length(List) >= 1, 'list has session');
+  CheckEqual('replay', List[0].ProviderName, 'list carries provider');
+
+  Loaded := LoadSession(Home, WKey, 'pv1');
+  try
+    CheckEqual('replay', Loaded.ProviderName, 'loaded provider');
+  finally
+    Loaded.Free;
+  end;
+
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 procedure TestListRecentOrder;
 var
   Home, WKey, DirOld, DirNew: string;
@@ -2734,6 +2774,7 @@ begin
   T.Test('CODEC meta json', @TestMetaCodecRoundTrip);
   T.Test('M7xD19 knife-4 exec context persist', @TestExecContextPersist);
   T.Test('M7xD19 knife-4 exec context non-persist', @TestExecContextNonPersist);
+  T.Test('B188 provider name persist', @TestProviderNamePersist);
   T.Test('FUNC list recent order', @TestListRecentOrder);
   T.Test('FUNC NowTs real ISO on disk', @TestNowTsRealIsoOnDisk);
   T.Test('ERR corrupt line number', @TestCorruptLineNumber);

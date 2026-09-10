@@ -1606,6 +1606,54 @@ begin
   end;
 end;
 
+{ B188 red: 会话 provider 漂移——`--provider replay` 开局后 `-c` 续跑静默切 fake
+ （同会话两条 assistant 回复分属两家；真供应商下烧钱/降质零提示）。
+  修后：记录 + omit 继承 + 显式漂移拒绝（knife-7 执行上下文同族）。 }
+procedure TestCliAnalyzeProviderDrift;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+  Msg: TMessage;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'provd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    { replay 开局 → 0，记录 replay }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'first', '--provider', 'replay'])), 'replay turn -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckEqual('replay', Sess.ProviderName, 'provider recorded');
+      Msg := Sess.GetMessage(Sess.MessageCount - 1);
+      CheckEqual('replay-reply', Msg.Parts[0].Text, 'first turn on replay');
+    finally
+      Sess.Free;
+    end;
+    { omit 续跑 → 继承 replay（此前静默切 fake 给 fake-reply） }
+    CheckEqual(Int64(0), Int64(RunCli(['-c', 'analyze', 'second'])), 'resume inherits -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      Msg := Sess.GetMessage(Sess.MessageCount - 1);
+      CheckEqual('replay-reply', Msg.Parts[0].Text, 'resumed turn still on replay');
+    finally
+      Sess.Free;
+    end;
+    { 显式漂移 → 1（用法错误先于副作用：turn 未起） }
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'third', '--provider', 'fake'])), 'drift -> 1');
+    { 同值显式 → 0（记录一致放行） }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'fourth', '--provider', 'replay'])), 'same -> 0');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { B181 red: `analyze --help` 跑 turn 不烧帮助——各命令 `--help` 要么拒绝
   （doctor/server/worktree → 1，completion → 5）要么直达 help，唯
   analyze 把 `"--help"` 当 prompt 跑 turn 烧一次模型调用（生产即真实
@@ -9846,6 +9894,7 @@ begin
   T.Test('cli session flag scope (B179)', @TestCliSessionFlagScope);
   T.Test('cli analyze rejects foreign flags (B180)', @TestCliAnalyzeRejectsForeignFlags);
   T.Test('cli analyze provider (B186)', @TestCliAnalyzeProvider);
+  T.Test('cli analyze provider drift (B188)', @TestCliAnalyzeProviderDrift);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);

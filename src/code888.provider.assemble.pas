@@ -33,6 +33,9 @@ function ResolveConfiguredProvider: TLLMProvider;
   真 provider 缺 key → EInvalidArgument（点名缺失 env，不落运行时鉴权失败）；
   fake/replay 零密钥直装。 }
 function ResolveNamedProvider(const AName: string): TLLMProvider;
+{ B188: 请求名词 → 注册表规范名（小写归一 + 别名折叠；未知名原样小写返回，
+  由 ResolveNamedProvider 报 known 表）。纯函数，漂移对比单源。 }
+function CanonicalProviderName(const AName: string): string;
 { C2-C4: IAgentProvider 韧性链装配（throttle→retry→fallback→hedge 外到内）。
   需 core worktree 在 -Fu。TLLMProvider 旧栈因类型不兼容 BLOCKED，见实现注释 }
 function AssembleResilientAgentProvider(const ACfg: TConfig;
@@ -158,12 +161,23 @@ begin
   Result := True;
 end;
 
+{ B188: 请求名词 → 注册表规范名（B186 别名表单源；纯函数，漂移对比用） }
+function CanonicalProviderName(const AName: string): string;
+begin
+  Result := LowerCase(AName);
+  if (Result = 'anthropic_messages') or (Result = 'claude') then
+    Exit('anthropic');
+  if Result = 'openai' then
+    Exit('openai_compat');
+end;
+
 function ResolveNamedProvider(const AName: string): TLLMProvider;
 var
   Key: string;
   P: TLLMProvider;
 begin
-  Key := LowerCase(AName);
+  { B188: 别名判定收敛 CanonicalProviderName 单源（原三处并列改一处） }
+  Key := CanonicalProviderName(AName);
   { B183 先例：显式缺省值 ≡ 缺省（fake/replay 零密钥直装） }
   if Key = 'fake' then
   begin
@@ -175,14 +189,14 @@ begin
     EnsureReplayRegistered;
     Exit(ResolveProvider('replay'));
   end;
-  if (Key = 'anthropic') or (Key = 'anthropic_messages') or (Key = 'claude') then
+  if Key = 'anthropic' then
   begin
     if not TryAssembleAnthropic(P) then
       raise EInvalidArgument.Create('provider "' + AName +
         '" requires CODE888_CLAUDE_API_KEY');
     Exit(P);
   end;
-  if (Key = 'openai') or (Key = 'openai_compat') then
+  if Key = 'openai_compat' then
   begin
     if not TryAssembleOpenAI(P, False) then
       raise EInvalidArgument.Create('provider "' + AName +
