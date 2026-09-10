@@ -275,6 +275,9 @@ end;
 
 { M11: --format / --allow / --deny / doctor / completion（三仓对照修订后契约） }
 procedure TestCliM11Format;
+var
+  FmtHome: string;
+  FmtNameAnsi, FmtHomeAnsi: AnsiString;
 begin
   { --format json / jsonl：退出 0；非法值 → 1 }
   CheckEqual(Int64(0), Int64(RunCli(['analyze', 'foo', '--format', 'json'])), 'analyze --format json -> 0');
@@ -282,6 +285,28 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['--format', 'plain', 'analyze', 'foo'])), 'analyze --format plain -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format', 'yaml'])), 'bad format -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format'])), 'missing format value -> 1');
+  { B174 red: --format 在承诺域（analyze 全档/doctor·session-list plain|json/
+    worktree 仅 plain，见 help --format 行）之外静默忽略（B154/B166 同族）。
+    实现前以下全 0 红；阻塞命令（tui/lsp/daemon）门测内不可跑，以二进制
+    复探覆盖（daemon 带被忽略旗标照常起服务是最锋利一腿） }
+  CheckEqual(Int64(1), Int64(RunCli(['version', '--format', 'json'])), 'version format -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['completion', 'bash', '--format', 'json'])), 'completion format -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--format', 'json'])), 'schema format -> 1');
+  { 会话旗标族同门（隔离 HOME 零残留；-s 新建会话路径） }
+  FmtHome := PathJoinN(['/tmp/code888-cfg', 'fmt-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(FmtHome, PermDirDefault);
+  FmtNameAnsi := 'CODE888_HOME';
+  FmtHomeAnsi := AnsiString(FmtHome);
+  platform_env_set(PAnsiChar(FmtNameAnsi), PAnsiChar(FmtHomeAnsi));
+  try
+    CheckEqual(Int64(1), Int64(RunCli(['-s', 'b174fmt', '--format', 'json'])), 'session-id format -> 1');
+  finally
+    platform_env_unset(PAnsiChar(FmtNameAnsi));
+    try
+      RemoveAll(FmtHome);
+    except
+    end;
+  end;
 end;
 
 procedure TestCliM11AllowDeny;

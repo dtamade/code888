@@ -1174,6 +1174,19 @@ begin
     Exit(1);
   end;
 
+  { B174: --format 承诺域——help --format 行只承诺 analyze（全档）/
+    doctor·session list（plain|json）/worktree（仅 plain）；域外命令静默忽略
+    是 B154/B166 同类 bug（最锋利一腿：daemon 带被忽略旗标照常起服务，
+    监听套接字副作用）。用法错误先于一切副作用，门放分发最前；
+    显式 plain 与缺省无观测差，按 B154 口径放行；help 元命令不动。 }
+  if (Cmd in [ccVersion, ccTui, ccCompletion, ccServerLsp, ccServerDaemon,
+    ccServerSchema, ccResume, ccContinue, ccSessionId]) and
+    (Fmt <> 'plain') then
+  begin
+    WriteLn(StdErr, 'error: --format is only supported by analyze, doctor, session list and worktree');
+    Exit(1);
+  end;
+
   { B154: worktree v1 仅 plain 输出——显式 --format json/jsonl 直接拒绝，
     不静默忽略（fail-closed，与 --profile 误用门同口径） }
   if (Cmd in [ccWorktreeList, ccWorktreeCreate, ccWorktreeRemove,

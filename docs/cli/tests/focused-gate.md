@@ -257,6 +257,14 @@
 | `ParseWorktreeApplyMode` 直测：`''→commits`/四词面/`bogus` | 前五 True（含缺省归一），末 False（词面单源 codec） |
 | lifecycle 直测：新鲜实例 `BindWorktree('feat')` / `BindWorktree('ghost')` | 前 True（active 恢复），后 False（未知绑定成功即误报） |
 
+**TC-FUNC-034**：`--format` 承诺域外直接拒绝（B174）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['version','--format','json'])` / `['completion','bash','--format','json']` / `['server','schema','--format','json']` / 隔离 HOME `['-s','b174fmt','--format','json']` | 全 1（B154/B166 同族：承诺域外静默忽略是 bug；实现前全 0 红） |
+| 真二进制（隔离 HOME）：`tui --format json` / `server daemon --format json`（5s 超时）/ `server lsp --stdio --format json` | 全 1 + 格式域错误（门测内阻塞不可跑；实现前 tui→2 环境错掩盖用法错、daemon→124 照常起服务、lsp→0 照常服务——daemon 监听套接字副作用是最锋利一腿） |
+| 回归：`analyze --format jsonl` / `doctor --format json` | 仍 0（承诺域内零改） |
+
 ---
 
 ## 3. 边界测试
@@ -434,12 +442,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 33 | P0 |
+| 核心功能 | TC-FUNC | 34 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **61** | — |
+| **合计** | — | **62** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
