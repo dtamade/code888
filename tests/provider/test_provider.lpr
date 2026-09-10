@@ -2325,6 +2325,87 @@ begin
     nextpas.core.agent.base.MessageText(M), 'fallback recovers');
 end;
 
+{ R4 收官：韧性链装配 fail-closed（空链拒绝）+ 单成员直通（桥进链可完成）。
+  生产切桥延期中（b153-0），本两腿钉住“桥可进链、链装配就绪”，切桥条件
+  （重试去重产品决策）未到前运行时装配保持直连，见 TestProductionStaysDirect。 }
+procedure TestResilientChainRequiresMembers;
+var
+  Chain: array of IAgentProvider;
+  Raised: Boolean;
+begin
+  SetLength(Chain, 0);
+  Raised := False;
+  try
+    AssembleResilientAgentProvider(nil, Chain);
+  except
+    on E: EInvalidArgument do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'empty chain rejected');
+end;
+
+procedure TestResilientChainSinglePassthrough;
+var
+  P: TResponsesProvider;
+  Chain: array of IAgentProvider;
+  F: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+begin
+  { 脚本化内层经桥进单成员链（nil 配置 = 无 hedge/throttle）：WithRetry
+    成功腿直通，文本一致 }
+  P := TResponsesProvider.Create('gpt-chain');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"output":[{"type":"message","content":[{"type":"output_text",' +
+    '"text":"chained"}]}],"usage":{"input_tokens":1,"output_tokens":1,' +
+    '"total_tokens":2}}');
+  SetLength(Chain, 1);
+  Chain[0] := BridgeLLMProvider(P, 'chain');
+  F := AssembleResilientAgentProvider(nil, Chain);
+  CheckTrue(F <> nil, 'chain assembled');
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-chain')
+    .WithUserText('hi');
+  M := F.Complete(Req);
+  CheckEqual('chained',
+    nextpas.core.agent.base.MessageText(M), 'chain passthrough');
+end;
+
+{ R4 收官：生产装配保持直连（切桥延期钉）。干净 env 下默认装配返回 fake
+  TLLMProvider 本体（非 core 链包装），切桥需用户推翻 b153-0 + 重试去重
+  决策后显式改装配点；静默改道即本腿变红。 }
+procedure TestProductionStaysDirect;
+var
+  OldKey, OldModel, OldOk, OldOm, OldOb, OldProv: string;
+  P: TLLMProvider;
+begin
+  OldKey := GetEnv('CODE888_CLAUDE_API_KEY');
+  OldModel := GetEnv('CODE888_CLAUDE_MODEL');
+  OldOk := GetEnv('CODE888_OPENAI_API_KEY');
+  OldOm := GetEnv('CODE888_OPENAI_MODEL');
+  OldOb := GetEnv('CODE888_OPENAI_BASE_URL');
+  OldProv := GetEnv('CODE888_PROVIDER');
+  SetEnv('CODE888_CLAUDE_API_KEY', '');
+  SetEnv('CODE888_CLAUDE_MODEL', '');
+  SetEnv('CODE888_OPENAI_API_KEY', '');
+  SetEnv('CODE888_OPENAI_MODEL', '');
+  SetEnv('CODE888_OPENAI_BASE_URL', '');
+  UnsetEnv('CODE888_PROVIDER');
+  ClearProviderRegistry;
+  P := ResolveConfiguredProvider;
+  CheckEqual('fake', ConfiguredProviderName, 'clean env names fake');
+  CheckTrue(P is TFakeProvider, 'production assembly stays direct');
+  SetEnv('CODE888_CLAUDE_API_KEY', OldKey);
+  SetEnv('CODE888_CLAUDE_MODEL', OldModel);
+  SetEnv('CODE888_OPENAI_API_KEY', OldOk);
+  SetEnv('CODE888_OPENAI_MODEL', OldOm);
+  SetEnv('CODE888_OPENAI_BASE_URL', OldOb);
+  if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
+  else SetEnv('CODE888_PROVIDER', OldProv);
+  ClearProviderRegistry;
+  EnsureFakeRegistered;
+end;
+
 procedure Test429RetryAfterHeader;
 var
   Mock: TMockLLMTransport;
@@ -5621,6 +5702,9 @@ begin
   T.Test('Agent bridge error mapping', @TestAgentBridgeErrorMapping);
   T.Test('Agent bridge cancel parity', @TestAgentBridgeCancelParity);
   T.Test('Agent bridge fallback consumption', @TestAgentBridgeFallbackConsumption);
+  T.Test('Resilient chain requires members', @TestResilientChainRequiresMembers);
+  T.Test('Resilient chain single passthrough', @TestResilientChainSinglePassthrough);
+  T.Test('Production assembly stays direct', @TestProductionStaysDirect);
   T.Test('429 Retry-After header', @Test429RetryAfterHeader);
   T.Test('429 without Retry-After', @Test429WithoutRetryAfter);
   T.Test('configured provider (S25)', @TestConfiguredProvider);
