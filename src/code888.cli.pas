@@ -114,6 +114,10 @@ function ParseServerDaemonOptions(const ARest: array of string; out AAddr: strin
   --materializer/--mode/--stdio 精确词面 → True（各有所属命令；
   其余含 `--` 的自然语言 prompt → False，不误伤）。纯函数可直测。 }
 function IsAnalyzeForeignFlag(const A: string): Boolean;
+{ B191: bash 补全词表单源（completion 分支与门测共用；新增全局/域内旗标时
+  同步此表，`TestCliCompletionWords` 逐词钉住，防 B177/B186 式遗漏）。
+  纯函数可直测。 }
+function CompletionBashWords: string;
 { B189: 恢复报告行纯源（ReportExecContext 的可测核：profile/mode/provider
   三者全空 → '' 调用方静默；否则单行三字段。B188 记录的 provider 可见化，
   resume/continue/session-id 三分支共用）。纯函数可直测。 }
@@ -2043,8 +2047,8 @@ begin
         begin
           WriteLn('_code888_completion() {');
           WriteLn('    local cur="${COMP_WORDS[COMP_CWORD]}"');
-          WriteLn('    COMPREPLY=( $(compgen -W "version help analyze session worktree tui server doctor completion');
-          WriteLn('        -r -c -s --config --tools --format --allow --deny --profile --sandbox" -- "$cur") )');
+          WriteLn('    COMPREPLY=( $(compgen -W "' + CompletionBashWords +
+            '" -- "$cur") )');
           WriteLn('}');
           WriteLn('complete -F _code888_completion code888');
           Exit(0);
@@ -2433,6 +2437,15 @@ begin
     Exit;
   end;
   Result := True;
+end;
+
+{ B191: bash 补全词表单源实现（见 interface 注释） }
+function CompletionBashWords: string;
+begin
+  Result := 'version help analyze session worktree tui server doctor completion ' +
+    '-r -c -s --resume --continue --session-id --config --tools --format ' +
+    '--allow --deny --profile --sandbox --provider --output-last-message ' +
+    '--stdio --out --addr --port --uds --ref --materializer --mode';
 end;
 
 { B180: 见 interface 段注释——精确词面八旗标；大小写敏感（CLI 词面

@@ -1674,6 +1674,31 @@ begin
     ExecContextReportText('workspace', 'bwrap', 'openai_compat'), 'all three');
 end;
 
+{ B191 red: bash 补全词表过期——`completion bash` 的 compgen 词表缺 13 个已接受
+  旗标（pain-red.log 取证；本轮新 `--provider` 亦不可补全）。
+  修后抽纯函数 `CompletionBashWords` 单源 + 逐词钉住。 }
+procedure TestCliCompletionWords;
+var
+  W: string;
+begin
+  W := ' ' + CompletionBashWords + ' ';
+  CheckTrue(Pos(' --provider ', W) > 0, 'completes --provider');
+  CheckTrue(Pos(' --output-last-message ', W) > 0, 'completes --output-last-message');
+  CheckTrue(Pos(' --stdio ', W) > 0, 'completes --stdio');
+  CheckTrue(Pos(' --out ', W) > 0, 'completes --out');
+  CheckTrue(Pos(' --addr ', W) > 0, 'completes --addr');
+  CheckTrue(Pos(' --port ', W) > 0, 'completes --port');
+  CheckTrue(Pos(' --uds ', W) > 0, 'completes --uds');
+  CheckTrue(Pos(' --ref ', W) > 0, 'completes --ref');
+  CheckTrue(Pos(' --materializer ', W) > 0, 'completes --materializer');
+  CheckTrue(Pos(' --mode ', W) > 0, 'completes --mode');
+  CheckTrue(Pos(' --resume ', W) > 0, 'completes --resume');
+  CheckTrue(Pos(' --continue ', W) > 0, 'completes --continue');
+  CheckTrue(Pos(' --session-id ', W) > 0, 'completes --session-id');
+  CheckTrue(Pos(' --profile ', W) > 0, 'keeps --profile');
+  CheckTrue(Pos(' analyze ', W) > 0, 'keeps commands');
+end;
+
 { B181 red: `analyze --help` 跑 turn 不烧帮助——各命令 `--help` 要么拒绝
   （doctor/server/worktree → 1，completion → 5）要么直达 help，唯
   analyze 把 `"--help"` 当 prompt 跑 turn 烧一次模型调用（生产即真实
@@ -9916,6 +9941,7 @@ begin
   T.Test('cli analyze provider (B186)', @TestCliAnalyzeProvider);
   T.Test('cli analyze provider drift (B188)', @TestCliAnalyzeProviderDrift);
   T.Test('cli exec context report text (B189)', @TestCliExecContextReportText);
+  T.Test('cli completion words (B191)', @TestCliCompletionWords);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);
