@@ -116,8 +116,16 @@ function ParseServerDaemonOptions(const ARest: array of string; out AAddr: strin
 function IsAnalyzeForeignFlag(const A: string): Boolean;
 { B191: bash 补全词表单源（completion 分支与门测共用；新增全局/域内旗标时
   同步此表，`TestCliCompletionWords` 逐词钉住，防 B177/B186 式遗漏）。
+  B192: 拆命令/选项双单源（bash 输出 = 二者空格拼接，零变化；zsh 首位置
+  命令 spec + 选项 bare optspec 共用同源，防双表漂移）。
   纯函数可直测。 }
+function CompletionCommandWords: string;
+function CompletionOptionWords: string;
 function CompletionBashWords: string;
+{ B192: zsh 补全全文纯源（`#compdef` + `_arguments`：首位置命令 spec 沿用旧形；
+  选项逐词 bare optspec（手册 zshcompsys 最简 optspec 形 `'-foo'`，无参旗标
+  正适用；B191 词表零遗漏）。纯函数可直测，分支只 WriteLn。 }
+function CompletionZshText: string;
 { B189: 恢复报告行纯源（ReportExecContext 的可测核：profile/mode/provider
   三者全空 → '' 调用方静默；否则单行三字段。B188 记录的 provider 可见化，
   resume/continue/session-id 三分支共用）。纯函数可直测。 }
@@ -144,6 +152,7 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.text.builder,
   nextpas.core.text.conv,
+  nextpas.core.text,
   code888.version,
   code888.protocol,
   code888.provider,
@@ -2055,8 +2064,8 @@ begin
         end;
         if Shell = 'zsh' then
         begin
-          WriteLn('#compdef code888');
-          WriteLn('_arguments ''1:command:(version help analyze session worktree tui server doctor completion)''');
+          { B192: 全文经 CompletionZshText 单源（命令 spec + 选项 bare optspec） }
+          WriteLn(CompletionZshText);
           Exit(0);
         end;
         WriteLn(StdErr, 'error: completion unsupported shell: ', Shell);
@@ -2439,13 +2448,44 @@ begin
   Result := True;
 end;
 
-{ B191: bash 补全词表单源实现（见 interface 注释） }
-function CompletionBashWords: string;
+{ B191/B192 补全词表实现（见 interface 注释）：命令与选项各一字面单源 }
+function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor completion ' +
-    '-r -c -s --resume --continue --session-id --config --tools --format ' +
+  Result := 'version help analyze session worktree tui server doctor completion';
+end;
+
+function CompletionOptionWords: string;
+begin
+  Result := '-r -c -s --resume --continue --session-id --config --tools --format ' +
     '--allow --deny --profile --sandbox --provider --output-last-message ' +
     '--stdio --out --addr --port --uds --ref --materializer --mode';
+end;
+
+function CompletionBashWords: string;
+begin
+  Result := CompletionCommandWords + ' ' + CompletionOptionWords;
+end;
+
+{ B192: zsh 全文组装（选项词 TextSplit 逐词加单引号 bare optspec；续行末 `\`，
+  末行无续行符；行间换行内嵌，尾部换行由调用方 WriteLn 落，与旧两 WriteLn
+  同形无尾空行） }
+function CompletionZshText: string;
+var
+  Words: TStringArray;
+  B: IStringBuilder;
+  I: Integer;
+begin
+  B := MakeStringBuilder;
+  B.AppendStr('#compdef code888');
+  B.AppendStr(#10'_arguments ''1:command:(' + CompletionCommandWords + ')'' \');
+  Words := TextSplit(CompletionOptionWords, ' ');
+  for I := 0 to High(Words) do
+  begin
+    B.AppendStr(#10'  ''' + Words[I] + '''');
+    if I < High(Words) then
+      B.AppendStr(' \');
+  end;
+  Result := B.ToString;
 end;
 
 { B180: 见 interface 段注释——精确词面八旗标；大小写敏感（CLI 词面

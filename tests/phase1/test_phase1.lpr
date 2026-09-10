@@ -1699,6 +1699,40 @@ begin
   CheckTrue(Pos(' analyze ', W) > 0, 'keeps commands');
 end;
 
+{ B192 red: zsh 补全零旗标——`completion zsh` 只有首位置命令 spec，
+  22 个选项词不可补全（pain-red.log 取证；bash B191 已闭环）。
+  修后命令/选项双单源 + zsh 全文纯函数，直测钉住。 }
+procedure TestCliCompletionZsh;
+var
+  Z: string;
+begin
+  CheckTrue(Pos('version', CompletionCommandWords) > 0, 'commands have version');
+  CheckTrue(Pos('completion', CompletionCommandWords) > 0, 'commands have completion');
+  CheckTrue(Pos('--provider', CompletionOptionWords) > 0, 'options have provider');
+  CheckTrue(Pos('--mode', CompletionOptionWords) > 0, 'options have mode');
+  CheckEqual(CompletionCommandWords + ' ' + CompletionOptionWords,
+    CompletionBashWords, 'bash is join of sources');
+  Z := CompletionZshText;
+  CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
+  CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
+  CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
+  CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
+  CheckTrue(Pos('''--out''', Z) > 0, 'zsh completes --out');
+  CheckTrue(Pos('''--addr''', Z) > 0, 'zsh completes --addr');
+  CheckTrue(Pos('''--port''', Z) > 0, 'zsh completes --port');
+  CheckTrue(Pos('''--uds''', Z) > 0, 'zsh completes --uds');
+  CheckTrue(Pos('''--ref''', Z) > 0, 'zsh completes --ref');
+  CheckTrue(Pos('''--materializer''', Z) > 0, 'zsh completes --materializer');
+  CheckTrue(Pos('''--mode''', Z) > 0, 'zsh completes --mode');
+  CheckTrue(Pos('''--resume''', Z) > 0, 'zsh completes --resume');
+  CheckTrue(Pos('''--continue''', Z) > 0, 'zsh completes --continue');
+  CheckTrue(Pos('''--session-id''', Z) > 0, 'zsh completes --session-id');
+  CheckTrue(Pos('''-r''', Z) > 0, 'zsh completes -r');
+  CheckTrue(Pos('''--profile''', Z) > 0, 'zsh keeps --profile');
+end;
+
 { B181 red: `analyze --help` 跑 turn 不烧帮助——各命令 `--help` 要么拒绝
   （doctor/server/worktree → 1，completion → 5）要么直达 help，唯
   analyze 把 `"--help"` 当 prompt 跑 turn 烧一次模型调用（生产即真实
@@ -9942,6 +9976,7 @@ begin
   T.Test('cli analyze provider drift (B188)', @TestCliAnalyzeProviderDrift);
   T.Test('cli exec context report text (B189)', @TestCliExecContextReportText);
   T.Test('cli completion words (B191)', @TestCliCompletionWords);
+  T.Test('cli completion zsh (B192)', @TestCliCompletionZsh);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);
