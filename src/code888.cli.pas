@@ -1568,12 +1568,24 @@ begin
         begin
           if Rest[I] = '--out' then
           begin
+            { B163 strict: repeat --out last-wins silently is a bug (B161
+              precedent); explicit empty masquerades as stdout default (B162) }
+            if SchemaOut <> '' then
+            begin
+              WriteLn(StdErr, 'error: server schema duplicate --out');
+              Exit(1);
+            end;
             if I + 1 >= Length(Rest) then
             begin
               WriteLn(StdErr, 'error: server schema --out requires a path');
               Exit(1);
             end;
             Inc(I);
+            if Rest[I] = '' then
+            begin
+              WriteLn(StdErr, 'error: server schema --out requires a non-empty path');
+              Exit(1);
+            end;
             SchemaOut := Rest[I];
           end
           else

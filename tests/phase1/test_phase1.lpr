@@ -237,6 +237,13 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['server', 'schema', '--out',
     '/tmp/code888-schema-test.json'])), 'server schema --out -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--bad'])), 'server schema unknown option -> 1');
+  { B163 red: duplicate / explicit-empty --out must be strict usage errors
+    (B161/B162 precedent); last-wins / empty-as-stdout silently is the bug }
+  CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--out',
+    '/tmp/code888-schema-dup1.json', '--out',
+    '/tmp/code888-schema-dup2.json'])), 'server schema dup --out -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--out', ''])),
+    'server schema empty --out -> 1');
 end;
 
 { M11: --config 旗标：加载校验 + 退出码 3 }
