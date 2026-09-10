@@ -659,6 +659,12 @@ begin
   CheckEqual(Int64(1), Int64(Length(Rest)), 'remove rest len');
   CheckEqual('feat', Rest[0], 'remove rest id');
   Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['worktree', 'apply', 'feat'], Cmd, Rest, Mode, Id)), 'worktree apply parses');
+  CheckTrue(Cmd = ccWorktreeApply, 'apply cmd enum');
+  CheckEqual(Int64(1), Int64(Length(Rest)), 'apply rest len');
+  CheckEqual('feat', Rest[0], 'apply rest id');
+  Cmd := ccHelp;
   CheckEqual(Int64(1), Int64(
     ParseCliCommand(['worktree', 'frobnicate'], Cmd, Rest, Mode, Id)), 'worktree unknown subcommand');
   Cmd := ccHelp;
@@ -695,6 +701,20 @@ begin
   CheckFalse(ParseWorktreeMaterializer('bogus', M), 'bogus rejected');
 end;
 
+{ B172: apply mode 纯函数——'' 归一 commits（CONTRACT L1 为主）；
+  四词面直通 codec 单源；坏词面拒绝 }
+procedure TestWorktreeApplyModePure;
+var
+  AM: TApplyMode;
+begin
+  CheckTrue(ParseWorktreeApplyMode('', AM) and (AM = amCommits), 'empty defaults commits');
+  CheckTrue(ParseWorktreeApplyMode('commits', AM) and (AM = amCommits), 'commits ok');
+  CheckTrue(ParseWorktreeApplyMode('patch', AM) and (AM = amPatch), 'patch ok');
+  CheckTrue(ParseWorktreeApplyMode('dirty', AM) and (AM = amDirty), 'dirty ok');
+  CheckTrue(ParseWorktreeApplyMode('three_way', AM) and (AM = amThreeWay), 'three_way ok');
+  CheckFalse(ParseWorktreeApplyMode('bogus', AM), 'bogus rejected');
+end;
+
 { B155: 非仓库 cwd 下 worktree 命令 fail-closed → 1（装配收敛的行为钉；
   收敛前后行为一致，防重构丢失败面） }
 procedure TestWorktreeCliNonRepo;
@@ -711,6 +731,7 @@ begin
     CheckEqual(Int64(1), Int64(RunCli(['worktree', 'list'])), 'non-repo list -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['worktree', 'create', 'x'])), 'non-repo create -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['worktree', 'remove', 'x'])), 'non-repo remove -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply', 'x'])), 'non-repo apply -> 1');
   finally
     SetCurrentDir(OldCwd);
   end;
@@ -766,7 +787,7 @@ end;
   未知 id 删除 fail-closed → 1（实现前未知命令红） }
 procedure TestWorktreeCliE2E;
 var
-  RepoPath, OldCwd: string;
+  RepoPath, OldCwd, WtApplyPath, WtPatchPath: string;
   Mgr: IGitManager;
   Repo: nextpas.core.git.intf.IGitRepository;
   WtExt: IGitWorktreeExt;
@@ -808,6 +829,33 @@ begin
       '--ref', ''])), 'empty --ref -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['worktree', 'create', 'emptymat',
       '--materializer', ''])), 'empty --materializer -> 1');
+    { B172 red: lifecycle 三件套之 apply 无 CLI 面（未知子命令红）——create 后
+      新进程 active 为空，apply <id> 经 Find + Bind 寻回注册项再 Apply }
+    CheckEqual(Int64(0), Int64(RunCli(['worktree', 'create', 'appfeat'])), 'apply-e2e create -> 0');
+    WtApplyPath := PathJoinN([RepoPath, '.code888', 'worktrees', 'appfeat']);
+    WriteFileText(PathJoinN([WtApplyPath, 'applied.txt']), 'v1' + #10, PermDefault);
+    RunIn('/usr/bin/git', ['add', 'applied.txt'], WtApplyPath);
+    CheckEqual(Int64(0), Int64(RunCli(['worktree', 'apply', 'appfeat'])), 'apply commits -> 0');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply', 'ghost'])), 'apply unknown id -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply'])), 'apply missing id -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply', 'appfeat', 'extra'])), 'apply extra id -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply', 'appfeat', '--mode', 'bogus'])), 'apply bad mode -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply', 'appfeat', '--mode'])), 'apply mode missing value -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply', 'appfeat', '--mode', ''])), 'apply empty mode -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply', 'appfeat', '--mode', 'patch', '--mode', 'patch'])), 'apply dup mode -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'apply', 'appfeat', '--bogus'])), 'apply unknown option -> 1');
+    { dirty 透传 lifecycle 诚实禁用失败（CLI 不复制策略）→ 2 }
+    CheckEqual(Int64(2), Int64(RunCli(['worktree', 'apply', 'appfeat', '--mode', 'dirty'])), 'apply dirty disabled -> 2');
+    { patch 模式：相对 base_ref 的已提交变更落盘 .code888/patches/<id>.patch }
+    RunIn('/usr/bin/git', ['config', 'user.name', 'code888 Tester'], WtApplyPath);
+    RunIn('/usr/bin/git', ['config', 'user.email', 'code888@example.invalid'], WtApplyPath);
+    WriteFileText(PathJoinN([WtApplyPath, 'patched.txt']), 'v2' + #10, PermDefault);
+    RunIn('/usr/bin/git', ['add', 'patched.txt'], WtApplyPath);
+    RunIn('/usr/bin/git', ['commit', '-m', 'p change'], WtApplyPath);
+    CheckEqual(Int64(0), Int64(RunCli(['worktree', 'apply', 'appfeat', '--mode', 'patch'])), 'apply patch -> 0');
+    WtPatchPath := PathJoinN([RepoPath, '.code888', 'patches', 'appfeat.patch']);
+    CheckTrue(Exists(WtPatchPath), 'patch file created');
+    CheckTrue(Pos('patched.txt', ReadFileText(WtPatchPath)) > 0, 'patch contains changed file');
   finally
     SetCurrentDir(OldCwd);
   end;
@@ -9290,6 +9338,7 @@ begin
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
   T.Test('cli worktree parse (B154)', @TestWorktreeCliParse);
   T.Test('cli worktree pure format (B154)', @TestWorktreeCliPure);
+  T.Test('cli worktree apply mode pure (B172)', @TestWorktreeApplyModePure);
   T.Test('cli worktree non-repo fail-closed (B155)', @TestWorktreeCliNonRepo);
   T.Test('cli worktree e2e (B154)', @TestWorktreeCliE2E);
   T.Test('cli worktree in-tree root (B158)', @TestWorktreeCliInsideWorktree);

@@ -169,6 +169,12 @@ type
       out AFailed: TWorktreeOpFailed): Boolean;
     function Apply(AMode: TApplyMode;
       out AFailed: TWorktreeOpFailed): Boolean;
+    { B172: 跨进程绑定——新鲜实例的 active 为空（create 的进程内副作用带不出
+      进程），从注册表恢复指定 id 的 active（CLI `worktree apply <id>` 前置）。
+      未知 id → False（调用方 fail-closed，与 remove 的未知幂等不同：绑定
+      不存在的东西成功即误报）。 }
+    function BindWorktree(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
     procedure SetCancelToken(const AToken: IAsyncCancellationToken);
     function CreateSubagentWorktree(const AName, ARef, AMaterializer: string;
       out AId, APath, ABaseRef: string;
@@ -1889,6 +1895,29 @@ begin
   finally
     LockFile := nil;
   end;
+end;
+
+function TWorktreeLifecycle.BindWorktree(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  Entry: TWorktreeEntry;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if not FindWorktree(AId, Entry) then
+  begin
+    AFailed := MakeFailed('BindWorktree', 'unknown worktree id: ' + AId);
+    FStore.LogEvent('WARN', 'BIND_UNKNOWN', AId, '');
+    Exit;
+  end;
+  FActiveName := Entry.Id;
+  FActivePath := Entry.Path;
+  FActiveBaseRef := Entry.BaseRef;
+  { S26 检查返回值：Touch 失败记 WARN 不阻塞（绑定已落定，GC 时钟容忍旧值） }
+  if (FStore <> nil) and not FStore.Touch(AId) then
+    FStore.LogEvent('WARN', 'STORE_TOUCH_FAILED', AId, 'post bind');
+  FStore.LogEvent('INFO', 'BIND_OK', AId, '');
+  Result := True;
 end;
 
 function TWorktreeLifecycle.Apply(AMode: TApplyMode;

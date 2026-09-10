@@ -585,6 +585,47 @@ begin
   end;
 end;
 
+{ B172 red: 跨进程 apply 需先绑定——新鲜 lifecycle 的 active 为空，
+  BindWorktree(id) 从注册表恢复 active（create 的进程内副作用带不出进程）。
+  实现前符号未定义编译红 }
+procedure TestBindWorktreeFromStore;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC, LC2: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      CheckTrue(LC.CreateWorktree('feat', '', 'linked',
+        Id, Path, BaseRef, Failed), 'create: ' + Failed.Error);
+    finally
+      LC.Free;
+    end;
+    { 新鲜实例模拟新进程：active 为空 }
+    LC2 := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      CheckEqual('', LC2.GetActiveName, 'fresh instance has no active');
+      CheckTrue(LC2.BindWorktree('feat', Failed),
+        'bind registered id: ' + Failed.Error);
+      CheckEqual('feat', LC2.GetActiveName, 'active name restored');
+      CheckTrue(LC2.GetActivePath <> '', 'active path restored');
+      CheckFalse(LC2.BindWorktree('ghost', Failed), 'bind unknown fails');
+      CheckTrue(Pos('ghost', Failed.Error) > 0, 'error names the id');
+    finally
+      LC2.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── S4 持久化层 ────────────────────────────────────────────────────────── }
 
 procedure TestStoreCreateLoad;
@@ -2066,6 +2107,7 @@ begin
   T.Test('three-way merge conflict (S24)', @TestThreeWayMergeConflict);
   T.Test('lifecycle ext interface (S30)', @TestLifecycleExtInterface);
   T.Test('apply L3 dirty disabled (S3 recovery)', @TestApplyL3DirtyDisabled);
+  T.Test('bind worktree from store (B172)', @TestBindWorktreeFromStore);
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store corrupt entries compacted (S4)', @TestStoreCorruptEntriesCompacted);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);

@@ -13,6 +13,7 @@ interface
 uses
   code888.config,
   code888.session,
+  code888.workspace,
   code888.workspace.permission,
   code888.workspace.worktree.store;
 
@@ -35,6 +36,7 @@ type
     ccWorktreeList,    { B154: worktree list——cwd 所在仓库的托管树列表 }
     ccWorktreeCreate,  { B154: worktree create <name> [--ref] [--materializer] }
     ccWorktreeRemove,  { B154: worktree remove <id> }
+    ccWorktreeApply,   { B172: worktree apply <id> [--mode] }
     ccUnknown
   );
 
@@ -71,6 +73,11 @@ function WorktreeEntriesToPlain(const AList: TWorktreeEntryArray): string;
 { B154: materializer 词面校验——'' 归一 auto；linked|copy|cow|auto → True；
   其余 → False（M 置 auto）。lifecycle 侧未知值仍 fail-closed 兜底。 }
 function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
+{ B172: apply mode 词面校验——'' 归一 commits（CONTRACT L1 为主）；
+  commits|patch|dirty|three_way → True（词面单源 TryStrToApplyMode）；
+  其余 → False（M 置 commits）。dirty 透传 lifecycle 诚实禁用失败，
+  CLI 不复制策略。 }
+function ParseWorktreeApplyMode(const S: string; out M: TApplyMode): Boolean;
 { M11 doctor: 运行中二进制存在性判定（CWD 无关；对照 codex 安装检查，拒 opencode 无 doctor 面） }
 function DoctorBinaryPresent(const AExePath: string): Boolean;
 { B64 doctor 行装配（M11 自检面；可直测）：运行中二进制 / 供应商密钥存在性 /
@@ -131,7 +138,6 @@ uses
   code888.runtime,
   code888.tools,
   code888.server.facade,
-  code888.workspace,
   code888.workspace.restore,
   code888.workspace.worktree,
   code888.tui.launch,
@@ -362,6 +368,8 @@ begin
   WriteLn('  worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]');
   WriteLn('                   Create a managed worktree (.code888/worktrees/)');
   WriteLn('  worktree remove <id>  Remove a managed worktree');
+  WriteLn('  worktree apply <id> [--mode commits|patch|dirty|three_way]');
+  WriteLn('                   Apply a managed worktree (default commits)');
   WriteLn('  completion <shell>  Generate shell completion (bash|zsh)');
   WriteLn('  server lsp       LSP server over stdio (--stdio; --tools enables built-in tool surface)');
   WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]; --uds exclusive);');
@@ -530,6 +538,18 @@ begin
     M := 'auto';
     Result := False;
   end;
+end;
+
+function ParseWorktreeApplyMode(const S: string; out M: TApplyMode): Boolean;
+begin
+  if S = '' then
+  begin
+    M := amCommits;
+    Exit(True);
+  end;
+  Result := TryStrToApplyMode(S, M);
+  if not Result then
+    M := amCommits;
 end;
 
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
@@ -841,6 +861,15 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'apply') then
+    begin
+      Cmd := ccWorktreeApply;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -908,6 +937,9 @@ var
   WI: Integer;
   { B161: worktree create 重复旗标 strict 拒绝（--profile 先例） }
   WtRefSeen, WtMatSeen: Boolean;
+  { B172: worktree apply 模式（缺省 commits；strict 同族） }
+  WtMode: TApplyMode;
+  WtModeSeen: Boolean;
   { M11: --format / --allow / --deny }
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
@@ -1144,7 +1176,8 @@ begin
 
   { B154: worktree v1 仅 plain 输出——显式 --format json/jsonl 直接拒绝，
     不静默忽略（fail-closed，与 --profile 误用门同口径） }
-  if (Cmd in [ccWorktreeList, ccWorktreeCreate, ccWorktreeRemove]) and
+  if (Cmd in [ccWorktreeList, ccWorktreeCreate, ccWorktreeRemove,
+    ccWorktreeApply]) and
     (Fmt <> 'plain') then
   begin
     WriteLn(StdErr, 'error: worktree only supports --format plain in v1');
@@ -1881,6 +1914,90 @@ begin
             Exit(0);
           end;
           WriteLn(StdErr, 'error: worktree remove: ', WtFailed.Format);
+          Exit(2);
+        finally
+          WtLC.Free;
+        end;
+      end;
+    ccWorktreeApply:
+      begin
+        { B172: `worktree apply <id> [--mode m]`——lifecycle 三件套补齐 CLI 面。
+          新鲜进程 active 为空，先 Find（未知 id → 1，齐 remove 口径）再
+          Bind（注册表恢复 active）后 Apply；缺省 commits（CONTRACT L1 为主）；
+          dirty 透传 lifecycle 诚实禁用失败（CLI 不复制策略）；
+          未知 -- 选项/重复 --mode/空值/坏词面/缺 id/多 id → 1；
+          lifecycle 失败 → 2 }
+        WtName := '';
+        WtMode := amCommits;
+        WtModeSeen := False;
+        WI := 0;
+        while WI < Length(Rest) do
+        begin
+          if Rest[WI] = '--mode' then
+          begin
+            if WtModeSeen then
+            begin
+              WriteLn(StdErr, 'error: worktree apply duplicate --mode');
+              Exit(1);
+            end;
+            if WI + 1 >= Length(Rest) then
+            begin
+              WriteLn(StdErr, 'error: worktree apply --mode requires a value (commits|patch|dirty|three_way)');
+              Exit(1);
+            end;
+            Inc(WI);
+            if Rest[WI] = '' then
+            begin
+              WriteLn(StdErr, 'error: worktree apply --mode requires a non-empty value (commits|patch|dirty|three_way)');
+              Exit(1);
+            end;
+            if not ParseWorktreeApplyMode(Rest[WI], WtMode) then
+            begin
+              WriteLn(StdErr, 'error: worktree apply --mode must be commits|patch|dirty|three_way');
+              Exit(1);
+            end;
+            WtModeSeen := True;
+          end
+          else if (Length(Rest[WI]) >= 2) and (Copy(Rest[WI], 1, 2) = '--') then
+          begin
+            WriteLn(StdErr, 'error: worktree apply unknown option: ' + Rest[WI]);
+            Exit(1);
+          end
+          else
+          begin
+            if WtName <> '' then
+            begin
+              WriteLn(StdErr, 'error: worktree apply takes a single id');
+              Exit(1);
+            end;
+            WtName := Rest[WI];
+          end;
+          Inc(WI);
+        end;
+        if WtName = '' then
+        begin
+          WriteLn(StdErr, 'error: worktree apply requires a worktree id');
+          Exit(1);
+        end;
+        if not RequireWorktreeLifecycle(WtLC) then
+          Exit(1);
+        try
+          if not WtLC.FindWorktree(WtName, WtEntry) then
+          begin
+            WriteLn(StdErr, 'error: unknown worktree id: ', WtName);
+            Exit(1);
+          end;
+          if not WtLC.BindWorktree(WtName, WtFailed) then
+          begin
+            WriteLn(StdErr, 'error: worktree apply: ', WtFailed.Format);
+            Exit(2);
+          end;
+          if WtLC.Apply(WtMode, WtFailed) then
+          begin
+            WriteLn('applied ', WtName, ' ', ApplyModeToStr(WtMode));
+            Exit(0);
+          end;
+          WriteLn(StdErr, 'error: worktree apply: ', WtFailed.Format);
           Exit(2);
         finally
           WtLC.Free;

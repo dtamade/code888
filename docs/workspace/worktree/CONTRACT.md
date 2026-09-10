@@ -6,6 +6,9 @@
 ## 1. 模块职责
 
 管理 worktree lifecycle（create/apply/remove/list + 策略 + isolation）。
+CLI 面（B172）：`worktree apply <id> [--mode commits|patch|dirty|three_way]`
+经 Find + `BindWorktree`（新鲜进程 active 为空，从注册表恢复指定 id 的
+active；未知 id 绑定失败）后 `Apply`；缺省 commits（L1 为主）。
 
 ## 2. 公开状态
 

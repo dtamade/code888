@@ -246,6 +246,17 @@
 |------|------|
 | 首轮 `RunCli(['analyze','hello'])` 建会话成功后将会话目录及 `events.jsonl`/`meta.json` chmod 只读，第二轮 `RunCli(['analyze','hi'])` | 返回 2 + `error: session: …`（open 成功、turn 内盘写 `RecordExecContext`/`SaveMeta` 与 `RunTurnText`/`AppendEvent` 必败；未处理 `ESessionOpFailed` + backtrace 即 bug；`ERuntimeError` 仍 → 1 不动） |
 
+**TC-FUNC-033**：`worktree apply` 三件套补齐（B172）
+
+| 输入 | 预期 |
+|------|------|
+| 真仓 `RunCli(['worktree','create','appfeat'])` 后 stage 变更，`RunCli(['worktree','apply','appfeat'])` | 返回 0 + `applied appfeat commits`（新鲜进程 active 为空，Find + Bind 寻回注册项；实现前未知子命令红） |
+| `RunCli(['worktree','apply','ghost'])` / 缺 id / 多 id / 未知选项 / 重复 `--mode` / 缺值 / 显式空 / 坏词面 | 全 1（B161–B164 strict 同族；未知 id 文案齐 remove 口径） |
+| `RunCli(['worktree','apply','appfeat','--mode','dirty'])` | 返回 2（透传 lifecycle 诚实禁用失败，CLI 不复制策略） |
+| 提交相对 base 的变更后 `RunCli(['worktree','apply','appfeat','--mode','patch'])` | 返回 0 + `.code888/patches/appfeat.patch` 落盘含变更文件 |
+| `ParseWorktreeApplyMode` 直测：`''→commits`/四词面/`bogus` | 前五 True（含缺省归一），末 False（词面单源 codec） |
+| lifecycle 直测：新鲜实例 `BindWorktree('feat')` / `BindWorktree('ghost')` | 前 True（active 恢复），后 False（未知绑定成功即误报） |
+
 ---
 
 ## 3. 边界测试
@@ -423,12 +434,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 32 | P0 |
+| 核心功能 | TC-FUNC | 33 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **60** | — |
+| **合计** | — | **61** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
