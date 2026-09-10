@@ -1572,6 +1572,9 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider', 'bogus'])), 'unknown -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider'])), 'missing value -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider', 'fake', '--provider', 'fake'])), 'dup -> 1');
+  { B187 red: 显式空与缺省不可区分（B162 同族）——当前静默按缺省跑 turn rc=0，
+    修后 `error: --provider requires a non-empty value` → 1 }
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider', ''])), 'explicit empty -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['doctor', '--provider', 'fake'])), 'scope -> 1');
   { 会话腿：隔离 HOME；显式 fake ≡ 缺省跑 turn 且 prompt 干净 }
   Home := PathJoinN(['/tmp/code888-cfg', 'prov-' + IntToStr(GetTickCount64 mod 1000000)]);

@@ -962,6 +962,9 @@ var
   ReqProfile, ReqSandbox: string;
   { B186: 显式模型供应商（--provider 词面；''=缺省 fake 兜底） }
   ReqProvider: string;
+  { B187: 显式空与缺省不可区分（B162 同族）——ReqProvider 缺省 '' 故必须
+    专用布尔守卫（B175 FmtSeen 同例），否则 `--provider ''` 静默按缺省跑 }
+  ProvSeen: Boolean;
   { M7×D19 刀 7: analyze 生效档位/对比（Effective 值 + 拒绝面输出） }
   EffProfileParsed: TPermissionProfile;
   EffSandboxStr: string;
@@ -990,6 +993,7 @@ begin
   ReqProfile := '';
   ReqSandbox := '';
   ReqProvider := '';
+  ProvSeen := False;
   SetLength(CfgArgs, 0);
   I := 0;
   while I <= High(Args) do
@@ -1103,7 +1107,9 @@ begin
       ReqSandbox := Args[I];
     end
     { B186: 显式模型供应商（analyze 唯一消费；--profile/--sandbox 同款
-      缺值/重复 strict 拒绝；值合法性由命名装配 fail-closed，见 analyze 分支） }
+      缺值/重复 strict 拒绝；值合法性由命名装配 fail-closed，见 analyze 分支）。
+      B187: 显式空 strict 拒绝（B162 --ref/--materializer 同族：空与缺省不可
+      区分，静默按缺省跑是 bug；B175 FmtSeen 同例用专用布尔守卫） }
     else if A = '--provider' then
     begin
       if I >= High(Args) then
@@ -1112,12 +1118,18 @@ begin
         Exit(1);
       end;
       Inc(I);
-      if ReqProvider <> '' then
+      if ProvSeen then
       begin
         WriteLn(StdErr, 'error: duplicate --provider');
         Exit(1);
       end;
+      if Args[I] = '' then
+      begin
+        WriteLn(StdErr, 'error: --provider requires a non-empty value');
+        Exit(1);
+      end;
       ReqProvider := Args[I];
+      ProvSeen := True;
     end
     else if A = '--config' then
     begin
@@ -1257,8 +1269,9 @@ begin
 
   { B186: --provider 承诺域——命名装配面（B176 --tools/--allow/--deny 同族）。
     唯一消费点是 analyze 的命名装配；域外静默忽略是同类 bug
-    （用户以为指定模型生效其实跑 fake）。用法错误先于副作用。 }
-  if (ReqProvider <> '') and (Cmd <> ccAnalyze) then
+    （用户以为指定模型生效其实跑 fake）。用法错误先于副作用。
+    B187: 守卫改 ProvSeen（显式空亦属“携带”，B162 同族）。 }
+  if ProvSeen and (Cmd <> ccAnalyze) then
   begin
     WriteLn(StdErr, 'error: --provider is only supported by analyze');
     Exit(1);
