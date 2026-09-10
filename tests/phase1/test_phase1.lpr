@@ -1654,6 +1654,20 @@ begin
   end;
 end;
 
+{ B189 red: 恢复报告看不见已记录 provider——ReportExecContext 只打 profile/mode
+  （pain-red.log 真二进制取证；3 调用点 0 测试）。
+  修后抽纯函数 ExecContextReportText（三者全空静默，否则单行三字段）+ 直测。 }
+procedure TestCliExecContextReportText;
+begin
+  CheckEqual('', ExecContextReportText('', '', ''), 'all empty silent');
+  CheckEqual('exec_context sandbox_profile=read-only sandbox_mode= provider=replay',
+    ExecContextReportText('read-only', '', 'replay'), 'profile+provider');
+  CheckEqual('exec_context sandbox_profile= sandbox_mode= provider=fake',
+    ExecContextReportText('', '', 'fake'), 'provider only');
+  CheckEqual('exec_context sandbox_profile=workspace sandbox_mode=bwrap provider=openai_compat',
+    ExecContextReportText('workspace', 'bwrap', 'openai_compat'), 'all three');
+end;
+
 { B181 red: `analyze --help` 跑 turn 不烧帮助——各命令 `--help` 要么拒绝
   （doctor/server/worktree → 1，completion → 5）要么直达 help，唯
   analyze 把 `"--help"` 当 prompt 跑 turn 烧一次模型调用（生产即真实
@@ -9895,6 +9909,7 @@ begin
   T.Test('cli analyze rejects foreign flags (B180)', @TestCliAnalyzeRejectsForeignFlags);
   T.Test('cli analyze provider (B186)', @TestCliAnalyzeProvider);
   T.Test('cli analyze provider drift (B188)', @TestCliAnalyzeProviderDrift);
+  T.Test('cli exec context report text (B189)', @TestCliExecContextReportText);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);

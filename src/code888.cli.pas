@@ -113,6 +113,10 @@ function ParseServerDaemonOptions(const ARest: array of string; out AAddr: strin
   --materializer/--mode/--stdio 精确词面 → True（各有所属命令；
   其余含 `--` 的自然语言 prompt → False，不误伤）。纯函数可直测。 }
 function IsAnalyzeForeignFlag(const A: string): Boolean;
+{ B189: 恢复报告行纯源（ReportExecContext 的可测核：profile/mode/provider
+  三者全空 → '' 调用方静默；否则单行三字段。B188 记录的 provider 可见化，
+  resume/continue/session-id 三分支共用）。纯函数可直测。 }
+function ExecContextReportText(const AProfile, AMode, AProvider: string): string;
 { M12 后置刀：回环地址判定（127/8 + ::1 + localhost；门测直驱 B100，实现见
   implementation 段——仅驱动 daemon 启动提示行；S15 鉴权无 loopback 豁免） }
 function IsLoopbackAddress(const AAddr: string): Boolean;
@@ -627,12 +631,23 @@ begin
 end;
 
 { M7×D19 刀 4：执行上下文报告——记录非空时打印会话上次装配的权限/沙箱档位 }
-procedure ReportExecContext(const Sess: TSession);
+{ B189: 恢复报告行纯源实现（见 interface 注释） }
+function ExecContextReportText(const AProfile, AMode, AProvider: string): string;
 begin
-  if (Sess.SandboxProfile = '') and (Sess.SandboxMode = '') then
-    Exit;
-  WriteLn('exec_context ', 'sandbox_profile=', Sess.SandboxProfile,
-    ' sandbox_mode=', Sess.SandboxMode);
+  if (AProfile = '') and (AMode = '') and (AProvider = '') then
+    Exit('');
+  Result := 'exec_context sandbox_profile=' + AProfile +
+    ' sandbox_mode=' + AMode + ' provider=' + AProvider;
+end;
+
+procedure ReportExecContext(const Sess: TSession);
+var
+  Line: string;
+begin
+  Line := ExecContextReportText(Sess.SandboxProfile, Sess.SandboxMode,
+    Sess.ProviderName);
+  if Line <> '' then
+    WriteLn(Line);
 end;
 
 { B155: worktree 分支装配单点——cwd 仓库 lifecycle 获取 + 失败面输出。

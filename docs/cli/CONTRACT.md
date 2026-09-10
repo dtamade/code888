@@ -63,7 +63,7 @@ procedure PrintHelp;
 | `--provider` 承诺域（B186） | 命名装配面（B176 同族）。唯一消费点是 analyze；域外带旗 → **1**（静默忽略使用户以为指定模型生效其实跑 fake）；缺值/重复 → **1**（`--profile`/`--format` 同族）；显式空 → **1**（B187：空与缺省不可区分，B162 同族，专用布尔守卫）；用法错误先于副作用 |
 | 未知子命令 | 退出 **1** |
 | 定长命令多余位置参数（version/tui/server lsp/doctor/session list/completion 多余位） | 退出 **1**（B169 fail-closed：无位置参数语义的命令吞尾巴是 bug） |
-| 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2**；`-s`/analyze 建会话 IO 失败 → **2**（B168 fail-closed） |
+| 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2**；`-s`/analyze 建会话 IO 失败 → **2**（B168 fail-closed）；恢复报告行 `exec_context sandbox_profile=<p> sandbox_mode=<m> provider=<v>`（B189：三者全空静默；B188 记录的 provider 可见化；纯源 `ExecContextReportText` 直测） |
 
 空壳编译须能链接到约定 unit path（`nextPas/core` 经 Makefile/配置，**不写死**家目录绝对路径）。
 
