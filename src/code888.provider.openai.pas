@@ -20,6 +20,7 @@ uses
   code888.protocol,
   code888.provider,
   code888.provider.adaptercommon,
+  code888.provider.coremapping,
   code888.provider.sse,
   code888.provider.transport;
 
@@ -603,15 +604,13 @@ function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 var
   Doc: IJsonDocument;
-  Root, Choices, Choice, Msg, Usage, TC, Fn: TJsonValue;
-  Content, Reason, TArgs, ErrCode, ErrMsg: string;
+  Root: TJsonValue;
   D: TStreamDelta;
-  N, J: Integer;
+  ErrCode, ErrMsg: string;
 begin
   Result := False;
   Err := '';
   Acc := nil;
-  N := 0;
   Doc := JsonParse(Body);
   if Doc.HasError then
   begin
@@ -642,93 +641,8 @@ begin
     Result := True;
     Exit;
   end;
-  Choices := Root.ObjectGet('choices');
-  if (not Choices.IsArray) or (Choices.ArrayLen = 0) then
-  begin
-    Err := 'openai missing choices';
-    Exit;
-  end;
-  Choice := Choices.ArrayGet(0);
-  Msg := Choice.ObjectGet('message');
-  { reasoning_content → thinking_delta（先于 text；对标 opencode / mappings） }
-  Content := ViewToStr(Msg.ObjectGet('reasoning_content').AsStr);
-  if Content <> '' then
-  begin
-    D := EmptyStreamDelta;
-    D.Kind := sdkThinkingDelta;
-    D.Text := Content;
-    if N = Length(Acc) then
-      if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-    Acc[N] := D;
-    Inc(N);
-  end;
-  Content := ViewToStr(Msg.ObjectGet('content').AsStr);
-  if Content <> '' then
-  begin
-    D := EmptyStreamDelta;
-    D.Kind := sdkTextDelta;
-    D.Text := Content;
-    if N = Length(Acc) then
-      if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-    Acc[N] := D;
-    Inc(N);
-  end;
-  { non-stream tool_calls → start + delta + end（不执行） }
-  if Msg.ObjectGet('tool_calls').IsArray then
-  begin
-    for J := 0 to Integer(Msg.ObjectGet('tool_calls').ArrayLen) - 1 do
-    begin
-      TC := Msg.ObjectGet('tool_calls').ArrayGet(UInt32(J));
-      Fn := TC.ObjectGet('function');
-      D := EmptyStreamDelta;
-      D.Kind := sdkToolUseStart;
-      D.ToolId := ViewToStr(TC.ObjectGet('id').AsStr);
-      D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
-      D.ToolIndex := J;
-      if N = Length(Acc) then
-        if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-      Acc[N] := D;
-      Inc(N);
-      TArgs := ViewToStr(Fn.ObjectGet('arguments').AsStr);
-      if TArgs <> '' then
-      begin
-        D := EmptyStreamDelta;
-        D.Kind := sdkToolUseDelta;
-        D.ToolId := ViewToStr(TC.ObjectGet('id').AsStr);
-        D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
-        D.ToolIndex := J;
-        D.ToolArgsFrag := TArgs;
-        if N = Length(Acc) then
-          if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-        Acc[N] := D;
-        Inc(N);
-      end;
-      D := EmptyStreamDelta;
-      D.Kind := sdkToolUseEnd;
-      D.ToolId := ViewToStr(TC.ObjectGet('id').AsStr);
-      D.ToolName := ViewToStr(Fn.ObjectGet('name').AsStr);
-      D.ToolIndex := J;
-      D.ToolInput := TOwnedJson(TArgs);
-      if N = Length(Acc) then
-        if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-      Acc[N] := D;
-      Inc(N);
-    end;
-  end;
-  Reason := ViewToStr(Choice.ObjectGet('finish_reason').AsStr);
-  D := EmptyStreamDelta;
-  D.Kind := sdkMessageEnd;
-  D.FinishReason := MapOpenAIFinish(Reason);
-  D.Done := True;
-  Usage := Root.ObjectGet('usage');
-  if MapOpenAIUsage(Usage, D.Usage) then
-    D.HasUsage := True;
-  if N = Length(Acc) then
-    if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-  Acc[N] := D;
-  Inc(N);
-  SetLength(Acc, N);
-  Result := True;
+  { 成功体：core 编解码单一真相源（R3），经桥转 delta }
+  Result := CoreDecodeOpenAINonStream(Body, Acc, Err);
 end;
 
 function FindOrAddBucket(var Buckets: TToolBucketArray; AIndex: Integer): Integer;

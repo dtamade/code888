@@ -709,6 +709,25 @@ begin
   CheckEqual(Int64(1), Int64(Ends), 'end');
 end;
 
+procedure TestOpenAINonStreamStopWithToolsIsToolCalls;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+begin
+  { stop + tool_calls：终态须收敛为 tool_calls（与 core 编解码同源），
+    否则下游按终态决策是否执行工具会漏执行 }
+  Body :=
+    '{"choices":[{"message":{"role":"assistant","content":null,' +
+    '"tool_calls":[{"id":"call_st","type":"function",' +
+    '"function":{"name":"echo","arguments":"{}"}}]},' +
+    '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,' +
+    '"completion_tokens":2,"total_tokens":3}}';
+  CheckTrue(ParseOpenAINonStream(Body, Acc, Err), 'parse: ' + Err);
+  CheckEqual(Ord(frToolCalls), Ord(Acc[High(Acc)].FinishReason),
+    'stop+tools→tool_calls');
+end;
+
 procedure TestReplayProvider;
 var
   P: TReplayProvider;
@@ -2302,9 +2321,22 @@ begin
   CheckEqual(Int64(1), U.InputTokens, 'input');
   CheckEqual(Int64(2), U.OutputTokens, 'output');
   CheckEqual(Int64(0), U.CacheReadInputTokens, 'unknown collapses zero');
-  CheckEqual(Int64(3), U.TotalTokens, 'total saturating sum');
+  CheckEqual(Int64(3), U.TotalTokens, 'total top legs only');
+  { breakdown 系子集：cached/reasoning 已含于 input/output，总和不另加 }
+  CU.InputTokens := 100;
+  CU.OutputTokens := 40;
+  CU.CacheReadInputTokens := 30;
+  CU.ReasoningTokens := 8;
+  CoreUsageToCode888Usage(CU, U, HasU);
+  CheckTrue(HasU, 'breakdown has usage');
+  CheckEqual(Int64(140), U.TotalTokens, 'total excludes subset legs');
+  CheckEqual(Int64(70), U.NonCachedInputTokens, 'non-cached derived');
+  CheckEqual(Int64(8), U.ReasoningTokens, 'reasoning kept');
   CU.InputTokens := nextpas.core.agent.base.CUsageUnknown;
   CU.OutputTokens := nextpas.core.agent.base.CUsageUnknown;
+  CU.CacheReadInputTokens := nextpas.core.agent.base.CUsageUnknown;
+  CU.CacheWriteInputTokens := nextpas.core.agent.base.CUsageUnknown;
+  CU.ReasoningTokens := nextpas.core.agent.base.CUsageUnknown;
   CoreUsageToCode888Usage(CU, U, HasU);
   CheckFalse(HasU, 'all unknown no usage');
   CheckEqual(Int64(0), U.TotalTokens, 'unknown total zero');
@@ -5269,6 +5301,7 @@ begin
   T.Test('Stream idle timeout observable', @TestStreamIdleTimeoutObservable);
   T.Test('Anthropic tool_use stream no exec', @TestAnthropicToolUseStreamNoExec);
   T.Test('OpenAI non-stream tool_use', @TestOpenAINonStreamToolUse);
+  T.Test('OpenAI non-stream stop+tools end', @TestOpenAINonStreamStopWithToolsIsToolCalls);
   T.Test('Replay provider zero-net', @TestReplayProvider);
   T.Test('OpenAI outbound multi-turn tools', @TestOpenAIOutboundMultiTurnTools);
   T.Test('OpenAI outbound parallel tool results', @TestOpenAIOutboundParallelToolResults);
