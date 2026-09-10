@@ -658,6 +658,7 @@ begin
   M.MessageCount := 2;
   M.UpdatedAt := '2026-08-16T00:00:00Z';
   M.BoundWorktreeId := 'wt-a';
+  M.ProviderName := 'replay';
   Arr[0] := M;
   M := Default(TSessionMeta);
   M.Id := 's2';
@@ -668,6 +669,7 @@ begin
   M.MessageCount := 0;
   M.UpdatedAt := '2026-08-15T00:00:00Z';
   M.BoundWorktreeId := '';
+  M.ProviderName := '';
   Arr[1] := M;
 
   Plain := SessionMetaToPlain(Arr);
@@ -675,6 +677,10 @@ begin
   CheckTrue(Pos('bound=wt-a', Plain) > 0, 'plain has bound');
   CheckTrue(Pos('bound=-', Plain) > 0, 'plain empty bound dash');
   CheckTrue(Pos('t1', Plain) > 0, 'plain has title');
+  { B190: 明文行带 provider 列（B188 记录的人眼可见化收官：JSON/报告已有，
+    缺省明文面此前无列；空记录落 '-'，bound 空值同口径） }
+  CheckTrue(Pos('provider=replay', Plain) > 0, 'plain has provider');
+  CheckTrue(Pos('provider=-', Plain) > 0, 'plain empty provider dash');
 
   Json := SessionMetaToJSON(Arr);
   CheckTrue(Pos('"bound_worktree_id":"wt-a"', Json) > 0, 'json bound');

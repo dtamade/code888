@@ -106,7 +106,7 @@ analyze 执行时：
 2. 按 D23 选择 Load / 新建 / continue（当前实现：`OpenOrCreateSession`）
 3. `runtime.BindSession` → `RunTurnText`（当前实现：`SetTools([])` 纯对话，工具注入留后续刀）
 4. 不在 cli 内改 `Session.messages`
-5. provider：一律经 `ResolveNamedProvider`（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；未知名 → **1**；真 provider 缺 key → **1** 并点名缺失 env；`fake`/`replay` 零密钥直装，Ensure 语义已注册则沿用；显式 `fake` ≡ 缺省，B183 先例）；B188 会话连续性：生效名 = 显式规范名（`CanonicalProviderName` 别名折叠）/ omit 则继承会话记录 / 未记录缺省 fake——显式与记录冲突 → **1**（`provider mismatch` + omit 继续提示，knife-7 双值拒绝同族）；每 turn `RecordProvider` 重记（变化才落盘，B171 边界 IO 失败 → **2**）
+5. provider：一律经 `ResolveNamedProvider`（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；未知名 → **1**；真 provider 缺 key → **1** 并点名缺失 env；`fake`/`replay` 零密钥直装，Ensure 语义已注册则沿用；显式 `fake` ≡ 缺省，B183 先例）；B188 会话连续性：生效名 = 显式规范名（`CanonicalProviderName` 别名折叠）/ omit 则继承会话记录 / 未记录缺省 fake——显式与记录冲突 → **1**（`provider mismatch` + omit 继续提示，knife-7 双值拒绝同族）；每 turn `RecordProvider` 重记（变化才落盘，B171 边界 IO 失败 → **2**）；可见面三处：`session list --format json` 的 `provider_name` 键 + 恢复报告行（B189）+ 明文 list 的 `provider=` 列（B190，空记录落 `-`）
 
 ## 8. 开发契约
 

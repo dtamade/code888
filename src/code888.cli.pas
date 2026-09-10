@@ -62,7 +62,8 @@ function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   tools.net_allowed_domains）；纯数据无 IO，可单测。 }
 function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
-{ D19: session list 纯格式化——plain 多行文本（含 bound_worktree_id）}
+{ D19: session list 纯格式化——plain 多行文本（含 bound_worktree_id；
+  B190 增 provider 列，空记录落 '-'）}
 function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 { D19: session list 纯格式化——JSON 裸数组（逐条复用 session.MetaToJSON，
   零新 codec）；items 封装由输出层决定（cli 对齐 doctor 的 ("items":[...])）}
@@ -431,6 +432,8 @@ var
   B: IStringBuilder;
   LCap: SizeUInt;
   LBind: string;
+  { B190: provider 列（B188 记录的人眼可见化收官；空记录落 '-'） }
+  LProv: string;
 begin
   if Length(AList) = 0 then
     Exit('');
@@ -440,10 +443,11 @@ begin
   begin
     if AList[I].BoundWorktreeId = '' then
       LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].UpdatedAt) +
-        Length(AList[I].Title) + 53)
+        Length(AList[I].Title) + Length(AList[I].ProviderName) + 65)
     else
       LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].UpdatedAt) +
-        Length(AList[I].BoundWorktreeId) + Length(AList[I].Title) + 52);
+        Length(AList[I].BoundWorktreeId) + Length(AList[I].Title) +
+        Length(AList[I].ProviderName) + 64);
   end;
   B := MakeStringBuilder(TBufEstimateWithMin(
     TBufEstimateForJoin(LCap, SizeUInt(Length(AList)), 1)));
@@ -454,6 +458,9 @@ begin
     LBind := AList[I].BoundWorktreeId;
     if LBind = '' then
       LBind := '-';
+    LProv := AList[I].ProviderName;
+    if LProv = '' then
+      LProv := '-';
     B.AppendStr(AList[I].Id);
     B.AppendStr('  ');
     B.AppendStr(AList[I].UpdatedAt);
@@ -463,6 +470,8 @@ begin
     B.AppendInt(AList[I].EventCount);
     B.AppendStr('  bound=');
     B.AppendStr(LBind);
+    B.AppendStr('  provider=');
+    B.AppendStr(LProv);
     if AList[I].Title <> '' then
     begin
       B.AppendStr('  ');
