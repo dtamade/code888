@@ -229,6 +229,9 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['--help'])), 'help -> 0');
   CheckEqual(Int64(0), Int64(RunCli([])), 'no args help -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['no-such-cmd'])), 'unknown -> 1');
+  { B169 red: fixed-arity version takes no positionals; trailing junk
+    silently ignored is the bug }
+  CheckEqual(Int64(1), Int64(RunCli(['version', 'junk'])), 'version junk -> 1');
   CheckEqual(Int64(0), Int64(RunCli(['analyze', 'foo'])), 'analyze -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'lsp'])), 'server lsp requires a transport flag -> 1');
   { M12 后置刀: schema 静态生成不读 stdin——退出码必须 0（刀 14 修复：
@@ -626,6 +629,9 @@ begin
     cover only plain/JSON); silently rendering plain is the bug }
   CheckEqual(Int64(1), Int64(RunCli(['session', 'list', '--format', 'jsonl'])),
     'session list jsonl -> 1');
+  { B169 red: session list takes no positionals; trailing junk silently ignored }
+  CheckEqual(Int64(1), Int64(RunCli(['session', 'list', 'junk'])),
+    'session list junk -> 1');
 end;
 
 { B154: worktree 命令解析——list/create/remove 应解析成功（实现前 rc=1 红） }
@@ -817,6 +823,8 @@ begin
   { B166 red: --format jsonl has no doctor semantics (CONTRACT promises only
     plain|json); silently rendering plain is the bug (B154 worktree precedent) }
   CheckEqual(Int64(1), Int64(RunCli(['doctor', '--format', 'jsonl'])), 'doctor jsonl -> 1');
+  { B169 red: doctor takes no positionals; trailing junk silently ignored }
+  CheckEqual(Int64(1), Int64(RunCli(['doctor', 'junk'])), 'doctor junk -> 1');
 end;
 
 { B25: doctor 二进制检查 CWD 无关——运行中路径恒存在，缺失路径恒不在 }
@@ -962,6 +970,9 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['completion', 'zsh'])), 'completion zsh -> 0');
   CheckEqual(Int64(5), Int64(RunCli(['completion', 'fish'])), 'completion unsupported -> 5');
   CheckEqual(Int64(1), Int64(RunCli(['completion'])), 'completion missing shell -> 1');
+  { B169 red: completion takes exactly one shell; extras silently ignored }
+  CheckEqual(Int64(1), Int64(RunCli(['completion', 'bash', 'extra'])),
+    'completion extra -> 1');
 end;
 
 { M9 S3: 无 --config 旗标时自动发现用户级配置 }

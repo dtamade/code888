@@ -712,11 +712,21 @@ begin
   if (A = 'version') or (A = '--version') or (A = '-V') then
   begin
     Cmd := ccVersion;
+    { B169: 尾巴透传（定长门在 RunCli 统一判；parser 不丢信息） }
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
     Exit;
   end;
   if A = 'tui' then
   begin
     Cmd := ccTui;
+    { B169: 尾巴透传（同上；tui 本体阻塞，门测覆 RunCli 层判） }
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
     Exit;
   end;
   if (A = 'help') or (A = '--help') or (A = '-h') then
@@ -1151,6 +1161,28 @@ begin
   if (Cmd = ccSessionList) and (Fmt = 'jsonl') then
   begin
     WriteLn(StdErr, 'error: session list only supports --format plain|json');
+    Exit(1);
+  end;
+
+  { B169: 定长命令吞尾巴——无位置参数语义的命令静默忽略多余参数
+    （打错的子命令/旗标被吞，服务还照起；fail-closed 同 B161–B166 口径）。
+    server lsp/tui 同门但本体阻塞不可 e2e，由同门直测 + 二进制复探覆盖。 }
+  if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor, ccSessionList]) and
+    (Length(Rest) > 0) then
+  begin
+    case Cmd of
+      ccVersion: WriteLn(StdErr, 'error: version takes no arguments');
+      ccTui: WriteLn(StdErr, 'error: tui takes no arguments');
+      ccServerLsp: WriteLn(StdErr, 'error: server lsp takes no arguments');
+      ccDoctor: WriteLn(StdErr, 'error: doctor takes no arguments');
+    else
+      WriteLn(StdErr, 'error: session list takes no arguments');
+    end;
+    Exit(1);
+  end;
+  if (Cmd = ccCompletion) and (Length(Rest) > 1) then
+  begin
+    WriteLn(StdErr, 'error: completion takes a single shell (bash|zsh)');
     Exit(1);
   end;
 

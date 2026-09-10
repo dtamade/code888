@@ -58,6 +58,7 @@ procedure PrintHelp;
 | `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **真跑（B154）**：无名/未知选项/非法 materializer → **1**；`CreateWorktree` 成功打印 `created <id> <path>`（重名经 S6 碰撞解析落定，原样告知）→ **0**，失败打印 `TWorktreeOpFailed.Format` → **2**；坏 ref → **2**（B159 linked 预校验 `recVerifyRef`）；重复 `--ref`/`--materializer` → **1**（B161 strict，对齐 `--profile` 先例）；显式空 `--ref`/`--materializer` → **1**（B162 strict，与缺省 auto 区分，`ParseWorktreeMaterializer('')→auto` 仅限缺省路径） |
 | `code888 worktree remove <id>` | **真跑（B154）**：缺 id → **1**；`FindWorktree` 未命中 → **1**（lifecycle 侧未知 id 幂等成功，不可直透）；成功打印 `removed <id>` → **0**，失败 → **2** |
 | 未知子命令 | 退出 **1** |
+| 定长命令多余位置参数（version/tui/server lsp/doctor/session list/completion 多余位） | 退出 **1**（B169 fail-closed：无位置参数语义的命令吞尾巴是 bug） |
 | 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2**；`-s`/analyze 建会话 IO 失败 → **2**（B168 fail-closed） |
 
 空壳编译须能链接到约定 unit path（`nextPas/core` 经 Makefile/配置，**不写死**家目录绝对路径）。
