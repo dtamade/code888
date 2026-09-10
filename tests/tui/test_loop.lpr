@@ -257,6 +257,34 @@ begin
   end;
 end;
 
+{ B196: provider 装配三 env 存取单点（本文件双消费者共用；新增装配输入
+  只改此处两过程，不再逐用例补隔离——TestConfiguredProvider 漏
+  CODE888_PROVIDER 即先例）。 }
+type
+  TProviderEnvSaved = record
+    Claude, OpenAI, Prov: string;
+  end;
+
+procedure SaveProviderEnv(out ASaved: TProviderEnvSaved);
+begin
+  ASaved.Claude := GetEnv('CODE888_CLAUDE_API_KEY');
+  ASaved.OpenAI := GetEnv('CODE888_OPENAI_API_KEY');
+  ASaved.Prov := GetEnv('CODE888_PROVIDER');
+  UnsetEnv('CODE888_CLAUDE_API_KEY');
+  UnsetEnv('CODE888_OPENAI_API_KEY');
+  UnsetEnv('CODE888_PROVIDER');
+end;
+
+procedure RestoreProviderEnv(const ASaved: TProviderEnvSaved);
+begin
+  if ASaved.Claude = '' then UnsetEnv('CODE888_CLAUDE_API_KEY')
+  else SetEnv('CODE888_CLAUDE_API_KEY', ASaved.Claude);
+  if ASaved.OpenAI = '' then UnsetEnv('CODE888_OPENAI_API_KEY')
+  else SetEnv('CODE888_OPENAI_API_KEY', ASaved.OpenAI);
+  if ASaved.Prov = '' then UnsetEnv('CODE888_PROVIDER')
+  else SetEnv('CODE888_PROVIDER', ASaved.Prov);
+end;
+
 { B193: TUI 装配的 provider 必须落盘记录——否则 CLI `session list`
   provider 列对 TUI 会话恒 '-'（B190 可见性断裂），且 CLI `-s` 继承把
   TUI 会话当未记录回落 fake（B188 漂移保护被绕过）。 }
@@ -265,15 +293,10 @@ var
   Br: TRuntimeBridge;
   Snap: TSessionSnapshot;
   Home: string;
-  OldClaude, OldOpenAI, OldProv: string;
+  SavedEnv: TProviderEnvSaved;
   List: TSessionMetaArray;
 begin
-  OldClaude := GetEnv('CODE888_CLAUDE_API_KEY');
-  OldOpenAI := GetEnv('CODE888_OPENAI_API_KEY');
-  OldProv := GetEnv('CODE888_PROVIDER');
-  UnsetEnv('CODE888_CLAUDE_API_KEY');
-  UnsetEnv('CODE888_OPENAI_API_KEY');
-  UnsetEnv('CODE888_PROVIDER');
+  SaveProviderEnv(SavedEnv);
   Home := PathJoin2(GetTempDir, 'code888-bridge-provrec');
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
@@ -290,12 +313,7 @@ begin
     CheckTrue(Length(List) >= 1, 'session listed');
     CheckEqual('fake', List[0].ProviderName, 'tui bound session records fake');
   finally
-    if OldClaude = '' then UnsetEnv('CODE888_CLAUDE_API_KEY')
-    else SetEnv('CODE888_CLAUDE_API_KEY', OldClaude);
-    if OldOpenAI = '' then UnsetEnv('CODE888_OPENAI_API_KEY')
-    else SetEnv('CODE888_OPENAI_API_KEY', OldOpenAI);
-    if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
-    else SetEnv('CODE888_PROVIDER', OldProv);
+    RestoreProviderEnv(SavedEnv);
     try
       RemoveAll(Home);
     except
@@ -310,16 +328,11 @@ procedure TestProviderDriftNote;
 var
   Br: TRuntimeBridge;
   Home: string;
-  OldClaude, OldOpenAI, OldProv: string;
+  SavedEnv: TProviderEnvSaved;
   Rec, Sess: TSession;
   WI: TTuiWorkspaceInfo;
 begin
-  OldClaude := GetEnv('CODE888_CLAUDE_API_KEY');
-  OldOpenAI := GetEnv('CODE888_OPENAI_API_KEY');
-  OldProv := GetEnv('CODE888_PROVIDER');
-  UnsetEnv('CODE888_CLAUDE_API_KEY');
-  UnsetEnv('CODE888_OPENAI_API_KEY');
-  UnsetEnv('CODE888_PROVIDER');
+  SaveProviderEnv(SavedEnv);
   Home := PathJoin2(GetTempDir, 'code888-bridge-provdrift');
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
@@ -347,12 +360,7 @@ begin
       Br.Free;
     end;
   finally
-    if OldClaude = '' then UnsetEnv('CODE888_CLAUDE_API_KEY')
-    else SetEnv('CODE888_CLAUDE_API_KEY', OldClaude);
-    if OldOpenAI = '' then UnsetEnv('CODE888_OPENAI_API_KEY')
-    else SetEnv('CODE888_OPENAI_API_KEY', OldOpenAI);
-    if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
-    else SetEnv('CODE888_PROVIDER', OldProv);
+    RestoreProviderEnv(SavedEnv);
     try
       RemoveAll(Home);
     except

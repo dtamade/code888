@@ -2151,7 +2151,7 @@ end;
 procedure TestConfiguredProvider;
 var
   P: TLLMProvider;
-  OldKey, OldModel, OldOk, OldOm, OldOb: string;
+  OldKey, OldModel, OldOk, OldOm, OldOb, OldProv: string;
   Prov: TLLMProvider;
 begin
   { 未设任何 env → fake 兜底（零网络默认） }
@@ -2160,11 +2160,15 @@ begin
   OldOk := GetEnv('CODE888_OPENAI_API_KEY');
   OldOm := GetEnv('CODE888_OPENAI_MODEL');
   OldOb := GetEnv('CODE888_OPENAI_BASE_URL');
+  OldProv := GetEnv('CODE888_PROVIDER');
   SetEnv('CODE888_CLAUDE_API_KEY', '');
   SetEnv('CODE888_CLAUDE_MODEL', '');
   SetEnv('CODE888_OPENAI_API_KEY', '');
   SetEnv('CODE888_OPENAI_MODEL', '');
   SetEnv('CODE888_OPENAI_BASE_URL', '');
+  { B196: 第六个装配输入 CODE888_PROVIDER 同步隔离——此前漏控，
+    环境残留 openai_responses 即翻转 openai 腿（pain-red.log 实证红） }
+  UnsetEnv('CODE888_PROVIDER');
   ClearProviderRegistry;
   P := ResolveConfiguredProvider;
   Check(ProviderRegistered('fake'), 'fake registered as fallback');
@@ -2190,6 +2194,8 @@ begin
   SetEnv('CODE888_OPENAI_API_KEY', OldOk);
   SetEnv('CODE888_OPENAI_MODEL', OldOm);
   SetEnv('CODE888_OPENAI_BASE_URL', OldOb);
+  if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
+  else SetEnv('CODE888_PROVIDER', OldProv);
   ClearProviderRegistry;
   EnsureFakeRegistered;
 end;
