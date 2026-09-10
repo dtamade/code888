@@ -1448,6 +1448,15 @@ begin
           PrintHelp;
           Exit(0);
         end;
+        { B182: 精确单例 --version/-V → 打版本（B181 同卵双生：别处
+          --version 要么拒绝要么本就是 version，唯 analyze 烧 turn；
+          输出复用 ccVersion 同源 Code888VersionLine，不复制词面；
+          多词照旧跑 turn，置会话消解前，无会话副作用）。 }
+        if (Length(Rest) = 1) and ((Rest[0] = '--version') or (Rest[0] = '-V')) then
+        begin
+          WriteLn(Code888VersionLine);
+          Exit(0);
+        end;
         Prompt := '';
         for K := 0 to High(Rest) do
         begin

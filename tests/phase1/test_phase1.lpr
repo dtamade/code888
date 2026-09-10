@@ -1587,6 +1587,53 @@ begin
   end;
 end;
 
+{ B182 red: `analyze --version`/`-V` 跑 turn 不打版本——B181 同卵双生：
+  别处 `--version` 要么拒绝（version/doctor/server → 1）要么本就是
+  version，唯 analyze 把 `"--version"` 当 prompt 烧模型调用
+  （pain-red.log 真二进制取证）。修后精确单例 → 打版本 → 0 且无
+  会话副作用；多词照旧跑 turn。 }
+procedure TestCliAnalyzeVersionSingleton;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+  MissingCliAnalyze: Boolean;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'aver-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    { 单例 --version/-V → 0 且不建会话（实现前跑 turn 落盘） }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '--version'])), '--version -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '-V'])), '-V -> 0');
+    MissingCliAnalyze := False;
+    try
+      Sess := LoadSessionById(Home, 'cli-analyze');
+      Sess.Free;
+    except
+      on E: ESessionNotFound do
+        MissingCliAnalyze := True;
+    end;
+    CheckTrue(MissingCliAnalyze, 'no session on version');
+    { pin：多词含 version 照旧跑 turn }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'what', 'version'])), 'what version -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckTrue(Sess.MessageCount >= 2, 'what version ran a turn');
+    finally
+      Sess.Free;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { M11: analyze 真跑——消息落盘 + 退出码 }
 procedure TestCliAnalyzeRuns;
 var
@@ -9683,6 +9730,7 @@ begin
   T.Test('cli session flag scope (B179)', @TestCliSessionFlagScope);
   T.Test('cli analyze rejects foreign flags (B180)', @TestCliAnalyzeRejectsForeignFlags);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
+  T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);

@@ -324,6 +324,13 @@
 | 隔离 HOME `RunCli(['analyze','--help'])` / `(['analyze','-h'])` | 全 0 且 `cli-analyze` 不存在（实现前跑 turn 落盘 prompt `"--help"`，烧一次模型调用；`pain-red.log` 真二进制取证；各命令 `--help` 要么拒绝要么直达 help，analyze 是最后 holdout） |
 | 隔离 HOME `RunCli(['analyze','help','me'])` 后读 `cli-analyze` | 返回 0 且 turn 落盘（多词照旧跑 turn，不误伤合法 prompt） |
 
+**TC-FUNC-042**：analyze 精确单例 `--version`/`-V` 打印版本（B182）
+
+| 输入 | 预期 |
+|------|------|
+| 隔离 HOME `RunCli(['analyze','--version'])` / `(['analyze','-V'])` | 全 0 且 `cli-analyze` 不存在（实现前跑 turn 落盘 prompt `"--version"`/`"-V"`，烧一次模型调用；`pain-red.log` 真二进制取证；别处 `--version` 要么拒绝要么本就是 version，B181 同卵双生） |
+| 隔离 HOME `RunCli(['analyze','what','version'])` 后读 `cli-analyze` | 返回 0 且 turn 落盘（多词照旧跑 turn） |
+
 ---
 
 ## 3. 边界测试
@@ -501,12 +508,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 41 | P0 |
+| 核心功能 | TC-FUNC | 42 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **69** | — |
+| **合计** | — | **70** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
