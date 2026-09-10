@@ -29,6 +29,7 @@ uses
   code888.protocol,
   code888.provider,
   code888.provider.adaptercommon,
+  code888.provider.coremapping,
   code888.provider.sse,
   code888.provider.transport;
 
@@ -270,7 +271,7 @@ begin
   if U.TotalTokens = 0 then
     U.TotalTokens := U.InputTokens + U.OutputTokens;
   { 明细对齐 chat 适配（缺失保持 0，不臆造）：input_token_details.cached_tokens、
-    output_token_details.reasoning_tokens }
+    output_token_details.reasoning_tokens；仅流式路径使用，非流式走桥 }
   if Usage.ObjectHas('input_token_details') then
   begin
     Details := Usage.ObjectGet('input_token_details');
@@ -556,16 +557,12 @@ function ParseResponsesNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 var
   Doc: IJsonDocument;
-  Root, Out, Item, Content, Part, Usage, E: TJsonValue;
-  I, J, N: Integer;
+  Root, E: TJsonValue;
   D: TStreamDelta;
-  Kind, Txt: string;
-  SawTool: Boolean;
 begin
   Result := False;
   Acc := nil;
   Err := '';
-  N := 0;
   Doc := JsonParse(Body);
   if Doc.HasError then
   begin
@@ -595,90 +592,14 @@ begin
     if D.ErrorMessage = '' then
       D.ErrorMessage := 'responses error';
     D.Done := True;
-    AccPush(Acc, N, D);
-    SetLength(Acc, N);
+    SetLength(Acc, 1);
+    Acc[0] := D;
+    Err := D.ErrorMessage;
     Result := True;
     Exit;
   end;
-  SawTool := False;
-  Out := Root.ObjectGet('output');
-  if Out.IsArray then
-  begin
-    for I := 0 to Integer(Out.ArrayLen) - 1 do
-    begin
-      Item := Out.ArrayGet(UInt32(I));
-      if not Item.IsObject then
-        Continue;
-      Kind := ViewToStr(Item.ObjectGet('type').AsStr);
-      if Kind = 'message' then
-      begin
-        Content := Item.ObjectGet('content');
-        if not Content.IsArray then
-          Continue;
-        for J := 0 to Integer(Content.ArrayLen) - 1 do
-        begin
-          Part := Content.ArrayGet(UInt32(J));
-          if not Part.IsObject then
-            Continue;
-          Txt := '';
-          if ViewToStr(Part.ObjectGet('type').AsStr) = 'output_text' then
-            Txt := ViewToStr(Part.ObjectGet('text').AsStr)
-          else if ViewToStr(Part.ObjectGet('type').AsStr) = 'refusal' then
-            Txt := ViewToStr(Part.ObjectGet('refusal').AsStr);
-          if Txt = '' then
-            Continue;
-          D := EmptyStreamDelta;
-          D.Kind := sdkTextDelta;
-          D.Text := Txt;
-          AccPush(Acc, N, D);
-        end;
-      end
-      else if Kind = 'function_call' then
-      begin
-        SawTool := True;
-        D := EmptyStreamDelta;
-        D.Kind := sdkToolUseStart;
-        D.ToolId := ViewToStr(Item.ObjectGet('call_id').AsStr);
-        D.ToolName := ViewToStr(Item.ObjectGet('name').AsStr);
-        D.ToolIndex := I;
-        AccPush(Acc, N, D);
-        Txt := ViewToStr(Item.ObjectGet('arguments').AsStr);
-        if Txt <> '' then
-        begin
-          D := EmptyStreamDelta;
-          D.Kind := sdkToolUseDelta;
-          D.ToolId := ViewToStr(Item.ObjectGet('call_id').AsStr);
-          D.ToolName := ViewToStr(Item.ObjectGet('name').AsStr);
-          D.ToolIndex := I;
-          D.ToolArgsFrag := Txt;
-          AccPush(Acc, N, D);
-        end;
-        D := EmptyStreamDelta;
-        D.Kind := sdkToolUseEnd;
-        D.ToolId := ViewToStr(Item.ObjectGet('call_id').AsStr);
-        D.ToolName := ViewToStr(Item.ObjectGet('name').AsStr);
-        D.ToolIndex := I;
-        if Txt <> '' then
-          D.ToolInput := TOwnedJson(Txt)
-        else
-          D.ToolInput := TOwnedJson('{}');
-        AccPush(Acc, N, D);
-      end;
-    end;
-  end;
-  D := EmptyStreamDelta;
-  D.Kind := sdkMessageEnd;
-  if SawTool then
-    D.FinishReason := frToolCalls
-  else
-    D.FinishReason := frStop;
-  D.Done := True;
-  Usage := Root.ObjectGet('usage');
-  if MapResponsesUsage(Usage, D.Usage) then
-    D.HasUsage := True;
-  AccPush(Acc, N, D);
-  SetLength(Acc, N);
-  Result := True;
+  { 成功体：core 编解码单一真相源（R3b），经桥转 delta }
+  Result := CoreDecodeResponsesNonStream(Body, Acc, Err);
 end;
 
 constructor TResponsesStreamMapper.Create;

@@ -4918,6 +4918,22 @@ begin
   CheckEqual(Int64(9), Acc[4].Usage.TotalTokens, 'total');
 end;
 
+procedure TestResponsesNonStreamIncompleteIsLength;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+begin
+  { status incomplete 不得读作 stop（截断即长度终态，与 core 同源） }
+  Body :=
+    '{"output":[{"type":"message","content":[' +
+    '{"type":"output_text","text":"part"}]}],"status":"incomplete",' +
+    '"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}';
+  CheckTrue(ParseResponsesNonStream(Body, Acc, Err), 'parse: ' + Err);
+  CheckEqual(Ord(frLength), Ord(Acc[High(Acc)].FinishReason),
+    'incomplete→length');
+end;
+
 procedure TestResponsesSSETextParse;
 var
   Body: string;
@@ -5407,6 +5423,7 @@ begin
   T.Test('Responses outbound shape', @TestResponsesOutboundShape);
   T.Test('Responses outbound tools', @TestResponsesOutboundTools);
   T.Test('Responses non-stream parse', @TestResponsesNonStreamParse);
+  T.Test('Responses non-stream incomplete', @TestResponsesNonStreamIncompleteIsLength);
   T.Test('Responses SSE text parse', @TestResponsesSSETextParse);
   T.Test('Responses SSE tool parse', @TestResponsesSSEToolParse);
   T.Test('Responses SSE failed', @TestResponsesSSEFailed);

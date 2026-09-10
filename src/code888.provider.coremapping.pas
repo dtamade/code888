@@ -18,6 +18,7 @@ uses
   nextpas.core.agent.base, { core 值侧一律单元全限定；裸名归 code888 词表 }
   nextpas.core.agent.client.openai.decode,
   nextpas.core.agent.client.anthropic.decode,
+  nextpas.core.agent.client.openai.responses.decode,
   nextpas.core.exception,
   nextpas.core.json,
   nextpas.core.json.value,
@@ -65,6 +66,14 @@ procedure CoreAnthropicUsageToCode888Usage(
   thinking 签名无 code888 载体，舍去（与现形剥离一致）；
   usage 缺键即无用量（空对象按 core 未知口径，亦无用量）。 }
 function CoreDecodeAnthropicNonStream(const ABody: string;
+  out Acc: TStreamDeltaArray; out Err: string): Boolean;
+{ core Responses 非流解码一站式（R3b）：成功体走 core 单一真相源；
+  协议违例转 False + 短 Err（fail-closed，不抛）。
+  收敛差：incomplete 进 length（旧误读 stop）；refusal 按 core 口径舍去
+  （无 code888 载体，随 ExtraJson 舍）；reasoning 摘要透出 thinking；
+  工具序号改工具序（旧取 output 下标）；无 input 的 tool_call 违例。
+  用量明细覆盖见 OverlayResponsesUsageDetails。 }
+function CoreDecodeResponsesNonStream(const ABody: string;
   out Acc: TStreamDeltaArray; out Err: string): Boolean;
 
 implementation
@@ -271,24 +280,68 @@ begin
   Result := True;
 end;
 
+function UsageObjectPresent(const ABody: string): Boolean;
+var
+  Doc: IJsonDocument;
+begin
+  Doc := JsonParse(ABody);
+  Result := (not Doc.HasError) and Doc.Root.IsObject and
+    Doc.Root.Get('usage').IsObject;
+end;
+
+{ Responses 用量明细覆盖（单数键）：core FillUsageResponses 误读复数键，
+  修好前由桥按厂商形状补齐；只填命中的腿（CUsageUnknown 语义保持）。
+  AUsagePresent 回原文 usage 键有无（缺键即无用量的另一半判定）。 }
+procedure OverlayResponsesUsageDetails(const ABody: string;
+  var AUsage: nextpas.core.agent.base.TTokenUsage;
+  out AFound, AUsagePresent: Boolean);
+var
+  Doc: IJsonDocument;
+  LU, LD, LV: TJsonValue;
+begin
+  AFound := False;
+  AUsagePresent := False;
+  Doc := JsonParse(ABody);
+  if Doc.HasError or (not Doc.Root.IsObject) then
+    Exit;
+  LU := Doc.Root.Get('usage');
+  if not LU.IsObject then
+    Exit;
+  AUsagePresent := True;
+  LD := LU.Get('input_token_details');
+  if LD.IsObject then
+  begin
+    LV := LD.Get('cached_tokens');
+    if LV.IsInt then
+    begin
+      AUsage.CacheReadInputTokens := LV.AsInt;
+      AFound := True;
+    end;
+  end;
+  LD := LU.Get('output_token_details');
+  if LD.IsObject then
+  begin
+    LV := LD.Get('reasoning_tokens');
+    if LV.IsInt then
+    begin
+      AUsage.ReasoningTokens := LV.AsInt;
+      AFound := True;
+    end;
+  end;
+end;
+
 function CoreDecodeAnthropicNonStream(const ABody: string;
   out Acc: TStreamDeltaArray; out Err: string): Boolean;
 var
   CoreMsg: nextpas.core.agent.base.TMessage;
-  Doc: IJsonDocument;
   U: TTokenUsage;
   HasU: Boolean;
   N: Integer;
-  UsagePresent: Boolean;
 begin
   Result := False;
   Err := '';
   Acc := nil;
   try
-    { core 缺 usage 键时 Usage 落全零（读作 Known），须以原文有无为准 }
-    Doc := JsonParse(ABody);
-    UsagePresent := (not Doc.HasError) and Doc.Root.IsObject and
-      Doc.Root.Get('usage').IsObject;
     nextpas.core.agent.client.anthropic.decode.DecodeAnthropicResponse(ABody, CoreMsg);
   except
     on E: Exception do
@@ -301,7 +354,38 @@ begin
   AppendCorePartsDeltas(CoreMsg.Parts, Acc, N);
   CoreAnthropicUsageToCode888Usage(CoreMsg.Usage, U, HasU);
   CloseNonStreamDeltas(Acc, N, CoreFinishToCode888Finish(CoreMsg.FinishReason),
-    U, HasU and UsagePresent);
+    U, HasU and UsageObjectPresent(ABody));
+  Result := True;
+end;
+
+function CoreDecodeResponsesNonStream(const ABody: string;
+  out Acc: TStreamDeltaArray; out Err: string): Boolean;
+var
+  CoreMsg: nextpas.core.agent.base.TMessage;
+  CoreU: nextpas.core.agent.base.TTokenUsage;
+  U: TTokenUsage;
+  HasU, OverlayFound, UsagePresent: Boolean;
+  N: Integer;
+begin
+  Result := False;
+  Err := '';
+  Acc := nil;
+  try
+    nextpas.core.agent.client.openai.responses.decode.DecodeResponsesResponse(ABody, CoreMsg);
+  except
+    on E: Exception do
+    begin
+      Err := 'responses invalid response: ' + E.Message;
+      Exit;
+    end;
+  end;
+  CoreU := CoreMsg.Usage;
+  OverlayResponsesUsageDetails(ABody, CoreU, OverlayFound, UsagePresent);
+  CoreUsageToCode888Usage(CoreU, U, HasU);
+  N := 0;
+  AppendCorePartsDeltas(CoreMsg.Parts, Acc, N);
+  CloseNonStreamDeltas(Acc, N, CoreFinishToCode888Finish(CoreMsg.FinishReason),
+    U, (HasU or OverlayFound) and UsagePresent);
   Result := True;
 end;
 
