@@ -1380,6 +1380,89 @@ begin
   end;
 end;
 
+{ B178 red: 会话旗标与 analyze 组合被静默吞掉——CONTRACT §6 +
+  user-guide 承诺 `-s demo analyze …` 落命名会话，实则 turn 进
+  cli-analyze、demo 从未建盘（pain-red.log 真二进制取证）。
+  修后 analyze 按 SessMode 消解会话（-s 有则载无则建；-r 仅载；
+  -c 续最近），缺省照旧 cli-analyze。 }
+procedure TestCliAnalyzeHonorsSessionFlags;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+  Msg: TMessage;
+  N1: Integer;
+  MissingCliAnalyze: Boolean;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'sfa-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    { -s 命名会话：turn 落 demo，不碰 cli-analyze }
+    CheckEqual(Int64(0), Int64(RunCli(['-s', 'demo', 'analyze', 'hi'])), '-s analyze -> 0');
+    Sess := LoadSessionById(Home, 'demo');
+    try
+      CheckTrue(Sess.MessageCount >= 2, 'demo has turn');
+      Msg := Sess.GetMessage(0);
+      CheckEqual(Ord(mrUser), Ord(Msg.Role), 'demo first is user');
+      CheckTrue(Length(Msg.Parts) >= 1, 'demo user has parts');
+      CheckEqual('hi', Msg.Parts[0].Text, 'demo first prompt');
+      N1 := Sess.MessageCount;
+    finally
+      Sess.Free;
+    end;
+    MissingCliAnalyze := False;
+    try
+      Sess := LoadSessionById(Home, 'cli-analyze');
+      Sess.Free;
+    except
+      on E: ESessionNotFound do
+        MissingCliAnalyze := True;
+    end;
+    CheckTrue(MissingCliAnalyze, 'cli-analyze untouched');
+    { -r 已存在会话：续跑累积（单 turn = user + assistant 两条） }
+    CheckEqual(Int64(0), Int64(RunCli(['-r', 'demo', 'analyze', 'again'])), '-r analyze -> 0');
+    Sess := LoadSessionById(Home, 'demo');
+    try
+      CheckEqual(Int64(N1 + 2), Int64(Sess.MessageCount), 'demo accumulates');
+    finally
+      Sess.Free;
+    end;
+    { -r 不存在 → 1（对齐 ccResume 口径） }
+    CheckEqual(Int64(1), Int64(RunCli(['-r', 'ghost', 'analyze', 'hi'])), '-r missing -> 1');
+    { -c 续最近：落 demo }
+    CheckEqual(Int64(0), Int64(RunCli(['-c', 'analyze', 'yo'])), '-c analyze -> 0');
+    Sess := LoadSessionById(Home, 'demo');
+    try
+      CheckEqual(Int64(N1 + 4), Int64(Sess.MessageCount), '-c lands in recent');
+    finally
+      Sess.Free;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+  { 空仓 -c → 1（FindRecent 无命中，对齐 ccContinue 口径） }
+  Home := PathJoinN(['/tmp/code888-cfg', 'sfae-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    CheckEqual(Int64(1), Int64(RunCli(['-c', 'analyze', 'hi'])), '-c empty -> 1');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { M11: analyze 真跑——消息落盘 + 退出码 }
 procedure TestCliAnalyzeRuns;
 var
@@ -9472,6 +9555,7 @@ begin
   T.Test('cli clipboard schema (K48)', @TestCliClipboardSchema);
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('cli output-last-message stripped (B177)', @TestCliOutputLastMessageStripped);
+  T.Test('cli analyze honors session flags (B178)', @TestCliAnalyzeHonorsSessionFlags);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);

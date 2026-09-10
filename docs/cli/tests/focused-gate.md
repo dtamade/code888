@@ -287,6 +287,17 @@
 | 隔离 HOME `RunCli(['-s','b176tools','--output-last-message'])` | 返回 1（B176 门扩展同域；实现前 `-s` 族无视 Rest 新建成功 → 0） |
 | `RunCli(['version','--output-last-message'])` | 返回 1（实现前 B169 位置参数门 → 1；提取后仍 → 1，pin 提取未意外放行） |
 
+**TC-FUNC-038**：analyze 按会话旗标消解会话（B178）
+
+| 输入 | 预期 |
+|------|------|
+| 隔离 HOME `RunCli(['-s','demo','analyze','hi'])` 后读 `demo` 会话 | 返回 0；首条用户消息文本为 `hi`，`cli-analyze` 不存在（实现前 turn 进 `cli-analyze`、`demo` 从未建盘——CONTRACT §6 + user-guide 多轮工作流被静默破坏；真二进制取证 `pain-red.log`） |
+| 同 HOME `RunCli(['-r','demo','analyze','again'])` 后读 `demo` | 返回 0；消息数 +2 累积（实现前 → 0 但进 `cli-analyze`） |
+| 同 HOME `RunCli(['-r','ghost','analyze','hi'])` | 返回 1 `session not found`（对齐 ccResume；实现前 → 0 静默进 `cli-analyze`） |
+| 同 HOME `RunCli(['-c','analyze','yo'])` 后读 `demo` | 返回 0；消息数再 +2（落最近会话；实现前 → 0 进 `cli-analyze`） |
+| 空 HOME `RunCli(['-c','analyze','hi'])` | 返回 1 `no recent session`（对齐 ccContinue） |
+| 回归：无旗标 `analyze hi` 仍进 `cli-analyze` → 0 | 缺省路径零改 |
+
 ---
 
 ## 3. 边界测试
@@ -464,12 +475,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 37 | P0 |
+| 核心功能 | TC-FUNC | 38 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **65** | — |
+| **合计** | — | **66** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

@@ -1408,24 +1408,92 @@ begin
         end;
         Home := Code888Home;
         WKey := EncodeWorkspaceKey(GetCwd);
-        try
-          Sess := OpenOrCreateSession(Home, GetCwd, 'cli-analyze');
-        except
-          on E: ESessionCorrupt do
-          begin
-            WriteLn(StdErr, 'error: session corrupt: ', E.Message);
-            Exit(2);
-          end;
-          on E: ESessionError do
-          begin
-            WriteLn(StdErr, 'error: session: ', E.Message);
-            Exit(1);
-          end;
-          { B168 fail-closed: home 不可写等 IO 失败干净退出 2，不抛 backtrace }
-          on E: Exception do
-          begin
-            WriteLn(StdErr, 'error: session: ', E.Message);
-            Exit(2);
+        { B178: 会话旗标组合（CONTRACT §6 + user-guide 多轮工作流）——
+          analyze 按 SessMode 消解会话，缺省照旧 cli-analyze。
+          各模式口径与 ccResume/ccContinue/ccSessionId 同源（同码同文案，
+          不发明语义；analyze 不打印 resumed/continued 行，输出契约
+          只含 turn 结果）。此前 SessMode 被 analyze 分支静默吞掉，
+          `-s demo analyze …` 的 turn 全进 cli-analyze（跨会话污染）。 }
+        case SessMode of
+          csmSessionId:
+            try
+              Sess := OpenOrCreateSession(Home, GetCwd, SessId);
+            except
+              on E: ESessionCorrupt do
+              begin
+                WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+                Exit(2);
+              end;
+              on E: ESessionError do
+              begin
+                WriteLn(StdErr, 'error: session: ', E.Message);
+                Exit(1);
+              end;
+              { B168 fail-closed: home 不可写等 IO 失败干净退出 2 }
+              on E: Exception do
+              begin
+                WriteLn(StdErr, 'error: session: ', E.Message);
+                Exit(2);
+              end;
+            end;
+          csmResume:
+            try
+              Sess := LoadSessionById(Home, SessId);
+            except
+              on E: ESessionNotFound do
+              begin
+                WriteLn(StdErr, 'error: session not found: ', SessId);
+                Exit(1);
+              end;
+              on E: ESessionCorrupt do
+              begin
+                WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+                Exit(2);
+              end;
+            end;
+          csmContinue:
+            begin
+              Recent := FindRecentSessionId(Home, WKey);
+              if Recent = '' then
+              begin
+                WriteLn(StdErr, 'error: no recent session under workspace');
+                Exit(1);
+              end;
+              try
+                Sess := LoadSession(Home, WKey, Recent);
+              except
+                on E: ESessionNotFound do
+                begin
+                  WriteLn(StdErr, 'error: session not found: ', Recent);
+                  Exit(1);
+                end;
+                on E: ESessionCorrupt do
+                begin
+                  WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+                  Exit(2);
+                end;
+              end;
+            end;
+        else
+          try
+            Sess := OpenOrCreateSession(Home, GetCwd, 'cli-analyze');
+          except
+            on E: ESessionCorrupt do
+            begin
+              WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+              Exit(2);
+            end;
+            on E: ESessionError do
+            begin
+              WriteLn(StdErr, 'error: session: ', E.Message);
+              Exit(1);
+            end;
+            { B168 fail-closed: home 不可写等 IO 失败干净退出 2，不抛 backtrace }
+            on E: Exception do
+            begin
+              WriteLn(StdErr, 'error: session: ', E.Message);
+              Exit(2);
+            end;
           end;
         end;
         { provider：注册表有则用；空表 fake 兜底（零网络默认） }
