@@ -228,6 +228,12 @@
 |------|------|
 | `RunCli(['version','junk'])` / `['doctor','junk']` / `['session','list','junk']` / `['completion','bash','extra']` | 全 1（无位置参数语义的命令吞尾巴是 bug；`server lsp`/`tui` 同门但本体阻塞不可 e2e，由同门直测 + 二进制复探覆盖；`version`/`tui` 解析层透传尾巴，分发层统一判） |
 
+**TC-FUNC-031**：干净 `tui` 无可用终端 fail-closed（B170，探针覆盖）
+
+| 输入 | 预期 |
+|------|------|
+| 真二进制 `tui </dev/null`（管道）/ pty-stdout + null-stdin | 全 2 无 backtrace（管道：`error: tui requires a terminal`；残余进入失败：core 原文 `error: tui: …`）。无单测直驱：`RunCli(['tui'])` 在真终端下会阻塞挂住门测，故以双探针 + pty 烟雾（真终端回归）为证；守卫在拥有模块 `tui.launch`（cli 只透传码） |
+
 **TC-FUNC-029**：建会话 IO 失败 fail-closed（B168）
 
 | 输入 | 预期 |
@@ -411,19 +417,19 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 30 | P0 |
+| 核心功能 | TC-FUNC | 31 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **58** | — |
+| **合计** | — | **59** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |
 |----------|----------|
 | CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012, TC-FUNC-018 |
-| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..030, TC-ERR-005..007 |
+| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..031, TC-ERR-005..007 |
 | CONTRACT §4 `--format` / `--allow` / `--deny` / `--output-last-message` | TC-FUNC-014/015/027 |
 | CONTRACT §4 `doctor` / `completion` 运维子命令 | TC-FUNC-016/017 |
 | CONTRACT §5 退出码 4/5 档（3=config 冻结） | TC-FUNC-016/017 |

@@ -38,8 +38,10 @@ uses
   nextpas.core.fs,
   nextpas.core.git,
   nextpas.core.io,
+  nextpas.core.platform.console,
   nextpas.core.text.conv,
   nextpas.core.tui.app,
+  nextpas.core.tui.error,
   nextpas.core.tui.terminal,
   code888.version,
   code888.runtime,
@@ -77,6 +79,10 @@ var
   LCmd: string;
   LRefresh: Int64;
   Guard: TTuiTerminalGuard;
+  { B170: 后端进入失败记录（clean-tui 无可用终端等；窄捕 ETuiBackend，
+    非常见 bug 仍抛 backtrace；正常收尾后统一判，不扰释放顺序） }
+  LEnterFailed: Boolean;
+  LEnterErr: string;
 
   { K93：候选根追加（去重交给 TProjectRegistry 构建期） }
   procedure AddRoot(const R: string);
@@ -89,6 +95,17 @@ var
   end;
 
 begin
+  { B170 fail-closed: stdout 非终端直接干净退出 2，不进装配（装配含会话
+    落盘与 stdin 交互确认，无终端下全是副作用噪音）；ACfg 所有权随早退
+    释放（Free nil-safe）。stdin 坏等残余进入失败由 Lp.Run 侧窄捕兜底。 }
+  if not platform_console_is_terminal(STDOUT_FD) then
+  begin
+    WriteLn(StdErr, 'error: tui requires a terminal (stdout is not a TTY)');
+    ACfg.Free;
+    Exit(2);
+  end;
+  LEnterFailed := False;
+  LEnterErr := '';
   Guard.Init;
   Guard.Enter;
   try
@@ -172,7 +189,17 @@ begin
       LO := Lp.TerminalOptions;
       LO.BracketedPaste := True;
       Lp.TerminalOptions := LO;
-      Lp.Run;
+      try
+        Lp.Run;
+      except
+        { B170 兜底：stdout 是终端但进入仍失败（如 stdin 不可 raw 化）——
+          干净退出 2，词面沿用 core 原文不臆造；释放顺序照常走完再判 }
+        on E: ETuiBackend do
+        begin
+          LEnterFailed := True;
+          LEnterErr := E.Message;
+        end;
+      end;
     finally
       Lp.Free;
     end;
@@ -182,6 +209,11 @@ begin
     end;
     { config 消费完毕（TRuntimeBridge 各 NewBound 已读）；cli 移交后不再持有 }
     ACfg.Free;
+    if LEnterFailed then
+    begin
+      WriteLn(StdErr, 'error: tui: ', LEnterErr);
+      Exit(2);
+    end;
     Result := 0;
   finally
     Guard.Leave;
