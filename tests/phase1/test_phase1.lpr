@@ -1651,6 +1651,56 @@ begin
   end;
 end;
 
+{ B184 red: `analyze ''` 空 prompt 跑完整 turn——`analyze` 缺参数 → 1，
+  但显式空串/全空白照跑 turn 烧模型调用（生产即真实 LLM 花费；
+  pain-red.log 真二进制取证，会话用户文本为 `""`/`"   "`）。
+  B162 显式空同族：缺失拒绝处，显式空亦须拒绝。修后拼装 prompt
+  为空或全空白 → 1 且无会话副作用。 }
+procedure TestCliAnalyzeEmptyPrompt;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+  Msg: TMessage;
+  MissingCliAnalyze: Boolean;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'aep-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    { 空/空白 prompt → 1（实现前跑 turn → 0） }
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', ''])), 'empty prompt -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', '   '])), 'blank prompt -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', '', ''])), 'double empty -> 1');
+    MissingCliAnalyze := False;
+    try
+      Sess := LoadSessionById(Home, 'cli-analyze');
+      Sess.Free;
+    except
+      on E: ESessionNotFound do
+        MissingCliAnalyze := True;
+    end;
+    CheckTrue(MissingCliAnalyze, 'no session on empty prompt');
+    { pin：正常 prompt 照跑且原样入盘 }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'hi'])), 'normal prompt -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      Msg := Sess.GetMessage(0);
+      CheckEqual('hi', Msg.Parts[0].Text, 'prompt intact');
+    finally
+      Sess.Free;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { M11: analyze 真跑——消息落盘 + 退出码 }
 procedure TestCliAnalyzeRuns;
 var
@@ -9748,6 +9798,7 @@ begin
   T.Test('cli analyze rejects foreign flags (B180)', @TestCliAnalyzeRejectsForeignFlags);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
+  T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);

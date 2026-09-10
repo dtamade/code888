@@ -911,6 +911,8 @@ var
   Err: TStringArray;
   { M11: analyze 真跑 }
   Prompt: string;
+  { B184: 拼装 prompt 空白判定（B162 显式空同族） }
+  PromptBlank: Boolean;
   ToolsWanted: Boolean;
   { M12 S2: server lsp 传输旗标 }
   LspStdio: Boolean;
@@ -1463,6 +1465,19 @@ begin
           if K > 0 then
             Prompt := Prompt + ' ';
           Prompt := Prompt + Rest[K];
+        end;
+        { B184: 空/全空白 prompt 拒绝（B162 显式空同族）——`analyze`
+          缺参数 → 1，但 `analyze ''` 跑完整 turn 烧模型调用（空白串
+          同理）。拼装后判空（' ' 及以下控制空白全算空，不引入新
+          依赖）；置会话消解前，无会话副作用。 }
+        PromptBlank := True;
+        for K := 1 to Length(Prompt) do
+          if Prompt[K] > ' ' then
+            PromptBlank := False;
+        if PromptBlank then
+        begin
+          WriteLn(StdErr, 'error: analyze requires a non-empty prompt');
+          Exit(1);
         end;
         Home := Code888Home;
         WKey := EncodeWorkspaceKey(GetCwd);
