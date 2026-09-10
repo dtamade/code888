@@ -62,7 +62,7 @@ make code888            # 产物 build/bin/code888
 
 - **会话** = 一个 agent 对话的持久化跟踪，落盘在 `<CODE888_HOME>/sessions/<workspace-key>/<id>/`（默认 `~/.code888`）。权威数据 = `events.jsonl`（一行一事件）。
 - **workspace-key** = 工作区逻辑根的编码，决定会话分桶；`-c` 按它找最近会话。
-- **默认 provider 是 fake**（本地脚本回复，零网络、零成本）——跑通全流程用，不接真 LLM。`analyze --provider anthropic|openai` 切真供应商（需对应 `CODE888_*_API_KEY`，缺 key → 退出 1）。
+- **默认 provider 是 fake**（本地脚本回复，零网络、零成本）——跑通全流程用，不接真 LLM。`analyze --provider anthropic|openai` 切真供应商（需对应 `CODE888_*_API_KEY`，缺 key → 退出 1）。TUI 按同样 env 规则自动装配（B193：生效名记入会话，env 变化后重进在状态条给 drift 告知）。
 - **工具默认关闭**（analyze / server 均以 `--tools` 打开）；Exec 为受控例外，须白名单（配置语境），默认空 = 全拒。
 
 ## 5. 快速上手

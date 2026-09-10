@@ -2209,6 +2209,56 @@ begin
   CheckEqual('bogus', CanonicalProviderName('bogus'), 'unknown passthrough');
 end;
 
+{ B193: ConfiguredProviderName 判定腿（ResolveConfiguredProvider 判定谓词镜像：
+  claude key → anthropic；openai key → compat（responses opt-in）；皆无 → fake；
+  anthropic 优先。env 用后复原，不污染其余门测。） }
+procedure TestConfiguredProviderName;
+var
+  OldClaude, OldOpenAI, OldProv: string;
+begin
+  OldClaude := GetEnv('CODE888_CLAUDE_API_KEY');
+  OldOpenAI := GetEnv('CODE888_OPENAI_API_KEY');
+  OldProv := GetEnv('CODE888_PROVIDER');
+  try
+    UnsetEnv('CODE888_CLAUDE_API_KEY');
+    UnsetEnv('CODE888_OPENAI_API_KEY');
+    UnsetEnv('CODE888_PROVIDER');
+    CheckEqual('fake', ConfiguredProviderName, 'no keys fake');
+    SetEnv('CODE888_OPENAI_API_KEY', 'k');
+    CheckEqual('openai_compat', ConfiguredProviderName, 'openai key compat');
+    SetEnv('CODE888_PROVIDER', 'openai_responses');
+    CheckEqual('openai_responses', ConfiguredProviderName, 'responses opt-in');
+    SetEnv('CODE888_CLAUDE_API_KEY', 'k');
+    CheckEqual('anthropic', ConfiguredProviderName, 'anthropic precedence');
+    UnsetEnv('CODE888_OPENAI_API_KEY');
+    UnsetEnv('CODE888_PROVIDER');
+    CheckEqual('anthropic', ConfiguredProviderName, 'claude key alone');
+  finally
+    if OldClaude = '' then UnsetEnv('CODE888_CLAUDE_API_KEY')
+    else SetEnv('CODE888_CLAUDE_API_KEY', OldClaude);
+    if OldOpenAI = '' then UnsetEnv('CODE888_OPENAI_API_KEY')
+    else SetEnv('CODE888_OPENAI_API_KEY', OldOpenAI);
+    if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
+    else SetEnv('CODE888_PROVIDER', OldProv);
+  end;
+end;
+
+{ B193: CompareResumeProvider 三腿（未记录恒一致；一致无 note；漂移 False +
+  双值 migrated note，执行上下文 note 同形）。 }
+procedure TestCompareResumeProvider;
+var
+  Note: string;
+begin
+  CheckTrue(CompareResumeProvider('', 'fake', Note), 'unrecorded consistent');
+  CheckEqual('', Note, 'unrecorded no note');
+  CheckTrue(CompareResumeProvider('fake', 'fake', Note), 'same consistent');
+  CheckEqual('', Note, 'same no note');
+  CheckFalse(CompareResumeProvider('anthropic', 'fake', Note), 'drift rejected');
+  CheckTrue(Pos('provider=anthropic', Note) > 0, 'drift names session side');
+  CheckTrue(Pos('provider=fake', Note) > 0, 'drift names current side');
+  CheckTrue(Pos('migrated', Note) > 0, 'drift migrated marker');
+end;
+
 { ── 刀 42：环境仓库配置扫描（D-Deep8 下半场）────────────────────────────── }
 
 { 在 AParent 下建临时 git 仓库；失败返回 '' }
@@ -5234,6 +5284,8 @@ begin
   T.Test('Responses live buffered equivalence', @TestResponsesLiveBufferedEquivalence);
   T.Test('Responses live incremental chunking', @TestResponsesLiveIncrementalChunking);
   T.Test('B188 canonical provider name', @TestCanonicalProviderName);
+  T.Test('B193 configured provider name', @TestConfiguredProviderName);
+  T.Test('B193 compare resume provider', @TestCompareResumeProvider);
   if not T.Run then
     Halt(1);
 end.

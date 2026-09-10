@@ -12,8 +12,10 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.text.conv,
+  nextpas.core.os.env,
   nextpas.core.git,
   code888.provider,
+  code888.provider.assemble,
   code888.protocol,
   code888.session,
   code888.session.core,
@@ -252,6 +254,109 @@ begin
     RemoveAll(Home);
     DeleteFile(P);
   except
+  end;
+end;
+
+{ B193: TUI 装配的 provider 必须落盘记录——否则 CLI `session list`
+  provider 列对 TUI 会话恒 '-'（B190 可见性断裂），且 CLI `-s` 继承把
+  TUI 会话当未记录回落 fake（B188 漂移保护被绕过）。 }
+procedure TestProviderRecordedOnBound;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  Home: string;
+  OldClaude, OldOpenAI, OldProv: string;
+  List: TSessionMetaArray;
+begin
+  OldClaude := GetEnv('CODE888_CLAUDE_API_KEY');
+  OldOpenAI := GetEnv('CODE888_OPENAI_API_KEY');
+  OldProv := GetEnv('CODE888_PROVIDER');
+  UnsetEnv('CODE888_CLAUDE_API_KEY');
+  UnsetEnv('CODE888_OPENAI_API_KEY');
+  UnsetEnv('CODE888_PROVIDER');
+  Home := PathJoin2(GetTempDir, 'code888-bridge-provrec');
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  try
+    Br := TRuntimeBridge.Create(Home, '/ws/provrec');
+    try
+      Br.RunRequest('hello provider');
+      WaitIdle(Br, Snap);
+      CheckTrue(Snap.MessageCount >= 2, 'user + assistant folded');
+    finally
+      Br.Free;
+    end;
+    List := ListSessions(Home, EncodeWorkspaceKey('/ws/provrec'));
+    CheckTrue(Length(List) >= 1, 'session listed');
+    CheckEqual('fake', List[0].ProviderName, 'tui bound session records fake');
+  finally
+    if OldClaude = '' then UnsetEnv('CODE888_CLAUDE_API_KEY')
+    else SetEnv('CODE888_CLAUDE_API_KEY', OldClaude);
+    if OldOpenAI = '' then UnsetEnv('CODE888_OPENAI_API_KEY')
+    else SetEnv('CODE888_OPENAI_API_KEY', OldOpenAI);
+    if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
+    else SetEnv('CODE888_PROVIDER', OldProv);
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ B193: 会话记录 anthropic + 当前 env 无 key（effective fake）→ resume 显示
+  provider 漂移 note（M7×D19 执行上下文 note 同形：warn-and-adopt），且记录
+  刷新为本次生效值。 }
+procedure TestProviderDriftNote;
+var
+  Br: TRuntimeBridge;
+  Home: string;
+  OldClaude, OldOpenAI, OldProv: string;
+  Rec, Sess: TSession;
+  WI: TTuiWorkspaceInfo;
+begin
+  OldClaude := GetEnv('CODE888_CLAUDE_API_KEY');
+  OldOpenAI := GetEnv('CODE888_OPENAI_API_KEY');
+  OldProv := GetEnv('CODE888_PROVIDER');
+  UnsetEnv('CODE888_CLAUDE_API_KEY');
+  UnsetEnv('CODE888_OPENAI_API_KEY');
+  UnsetEnv('CODE888_PROVIDER');
+  Home := PathJoin2(GetTempDir, 'code888-bridge-provdrift');
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  try
+    Rec := CreatePersistedSession(Home, '/ws/provdrift', 'pv1');
+    try
+      Rec.RecordProvider('anthropic');
+    finally
+      Rec.Free;
+    end;
+    Br := TRuntimeBridge.Create(Home, '/ws/provdrift');
+    try
+      Br.ResumeSession('pv1');
+      WI := Br.WorkspaceInfo;
+      CheckTrue(Pos('provider=anthropic', WI.Note) > 0, 'drift names session side');
+      CheckTrue(Pos('provider=fake', WI.Note) > 0, 'drift names current side');
+      CheckTrue(Pos('migrated', WI.Note) > 0, 'drift migrated marker');
+      Sess := LoadSession(Home, EncodeWorkspaceKey('/ws/provdrift'), 'pv1');
+      try
+        CheckEqual('fake', Sess.ProviderName, 'record refreshed to current');
+      finally
+        Sess.Free;
+      end;
+    finally
+      Br.Free;
+    end;
+  finally
+    if OldClaude = '' then UnsetEnv('CODE888_CLAUDE_API_KEY')
+    else SetEnv('CODE888_CLAUDE_API_KEY', OldClaude);
+    if OldOpenAI = '' then UnsetEnv('CODE888_OPENAI_API_KEY')
+    else SetEnv('CODE888_OPENAI_API_KEY', OldOpenAI);
+    if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
+    else SetEnv('CODE888_PROVIDER', OldProv);
+    try
+      RemoveAll(Home);
+    except
+    end;
   end;
 end;
 
@@ -1351,6 +1456,8 @@ begin
   T.Test('stream tail channel + phase (k67)', @TestStreamTailChannel);
   T.Test('workspace restored bound_main (M7xD19 knife-3)', @TestWorkspaceRestored);
   T.Test('exec context drift note (M7xD19 knife-4)', @TestExecContextDriftNote);
+  T.Test('provider recorded on bound (B193)', @TestProviderRecordedOnBound);
+  T.Test('provider drift note (B193)', @TestProviderDriftNote);
   T.Test('async turn', @TestAsyncTurn);
   T.Test('run request with image (k57)', @TestRunRequestWithImage);
   T.Test('reject reentry', @TestRejectReentry);

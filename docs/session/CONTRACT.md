@@ -123,7 +123,9 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
   #   装配点 RecordExecContext 刷新；Load 读回；键缺失=无记录（不校验不打扰）
   # ★ provider_name（2026-09-10 落定，B188）：生效供应商规范名（`CanonicalProviderName`
   #   别名折叠后）；meta 键，events 无事件流；装配点 RecordProvider 刷新（变化才落盘）；
-  #   Load 读回；键缺失=无记录（omit 继承时视为空→缺省 fake）；cli analyze 漂移对比数据源
+  #   Load 读回；键缺失=无记录（omit 继承时视为空→缺省 fake）；cli analyze 漂移对比数据源；
+  #   TUI NewBound 同源记录（B193：生效名取 `ConfiguredProviderName`，warn-and-adopt +
+  #   状态条 drift note，不拒绑）
 ```
 
 | 段 | 含义 |

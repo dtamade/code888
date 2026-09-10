@@ -36,6 +36,14 @@ function ResolveNamedProvider(const AName: string): TLLMProvider;
 { B188: 请求名词 → 注册表规范名（小写归一 + 别名折叠；未知名原样小写返回，
   由 ResolveNamedProvider 报 known 表）。纯函数，漂移对比单源。 }
 function CanonicalProviderName(const AName: string): string;
+{ B193: 当前 env 配置对应的规范 provider 名（ResolveConfiguredProvider 的
+  判定谓词镜像：key 有无 + openai_responses opt-in；不构造实例，无副作用。
+  TUI 记录/漂移对比用；两处判定并列，改装配优先级必须同步改此处，反之亦然。） }
+function ConfiguredProviderName: string;
+{ B193: 会话记录 vs 当前生效 provider 对比（CompareResumeExecContext 同形：
+  未记录 '' → 恒一致不打扰；一致 → True 空 note；漂移 → False + 双值 note，
+  warn-and-adopt 由调用方记录/展示）。 }
+function CompareResumeProvider(const ARec, AReq: string; out ANote: string): Boolean;
 { C2-C4: IAgentProvider 韧性链装配（throttle→retry→fallback→hedge 外到内）。
   需 core worktree 在 -Fu。TLLMProvider 旧栈因类型不兼容 BLOCKED，见实现注释 }
 function AssembleResilientAgentProvider(const ACfg: TConfig;
@@ -169,6 +177,39 @@ begin
     Exit('anthropic');
   if Result = 'openai' then
     Exit('openai_compat');
+end;
+
+{ B193: 判定谓词与 ResolveConfiguredProvider 同序（anthropic key → openai key
+  （responses opt-in） → fake）；只读 env，不注册不构造。 }
+function ConfiguredProviderName: string;
+begin
+  if GetEnv('CODE888_CLAUDE_API_KEY') <> '' then
+    Exit('anthropic');
+  if GetEnv('CODE888_OPENAI_API_KEY') <> '' then
+  begin
+    if LowerCase(GetEnv('CODE888_PROVIDER')) = 'openai_responses' then
+      Exit('openai_responses');
+    Exit('openai_compat');
+  end;
+  Result := 'fake';
+end;
+
+{ B193: 未记录 '' 恒一致（向后兼容旧会话）；漂移 note 与执行上下文 note 同形
+  （session 双值 + using current + migrated 标记），由调用方拼入展示面。 }
+function CompareResumeProvider(const ARec, AReq: string; out ANote: string): Boolean;
+begin
+  if ARec = '' then
+  begin
+    ANote := '';
+    Result := True;
+    Exit;
+  end;
+  Result := ARec = AReq;
+  if Result then
+    ANote := ''
+  else
+    ANote := 'session provider=' + ARec + '; current config provider=' + AReq +
+      '; using current (provider migrated)';
 end;
 
 function ResolveNamedProvider(const AName: string): TLLMProvider;

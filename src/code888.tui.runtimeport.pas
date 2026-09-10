@@ -479,6 +479,7 @@ procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
   LForeign: TSession;
   LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
+  LEffProv, LProvNote: string;
   LProfileStr: string;
   LOldSession: TSession;
   LOldRuntime: TRuntime;
@@ -578,6 +579,16 @@ begin
   end;
   FProvider := AssembleBridgeProvider;
   FRuntime.SetProvider(FProvider);
+  { B193: 生效 provider 记录 + 漂移告知（B188 CLI 面同族；TUI 无显式旗标，
+    取 warn-and-adopt（执行上下文 note 同形），不拒绑；未记录恒一致） }
+  LEffProv := ConfiguredProviderName;
+  if not CompareResumeProvider(FSession.ProviderName, LEffProv, LProvNote) then
+  begin
+    if FExecContextNote <> '' then
+      FExecContextNote := FExecContextNote + '; ';
+    FExecContextNote := FExecContextNote + LProvNote;
+  end;
+  FSession.RecordProvider(LEffProv);
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
   FRuntime.SetRetryNoteCallback(@BridgeRetryNote);
