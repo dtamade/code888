@@ -226,7 +226,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| `RunCli(['version','junk'])` / `['doctor','junk']` / `['session','list','junk']` / `['completion','bash','extra']` | 全 1（无位置参数语义的命令吞尾巴是 bug；`server lsp`/`tui` 同门但本体阻塞不可 e2e，由同门直测 + 二进制复探覆盖；`version`/`tui` 解析层透传尾巴，分发层统一判） |
+| `RunCli(['version','junk'])` / `['doctor','junk']` / `['session','list','junk']` / `['completion','bash','extra']` / `['worktree','list','junk']` | 全 1（无位置参数语义的命令吞尾巴是 bug；`server lsp`/`tui` 同门但本体阻塞不可 e2e，由同门直测 + 二进制复探覆盖；`version`/`tui` 解析层透传尾巴，分发层统一判；B173 收敛 `worktree list`——B154 切 Rest 从不检查，create/remove/apply 消费位置参数不在门内） |
 
 **TC-FUNC-031**：干净 `tui` 无可用终端 fail-closed（B170，探针覆盖）
 

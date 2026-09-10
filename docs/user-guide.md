@@ -24,7 +24,7 @@ make code888            # 产物 build/bin/code888
 | `code888 server schema [--out <path>]` | 输出 JSON-RPC JSON Schema；`--out` 指定文件（写后打印路径），缺省打印到 stdout；重复 `--out`/显式空值 → 退出 1；落盘失败 → 退出 2（无 backtrace） |
 | `code888 doctor` | **环境自检**：core 路径 / 构建 / 密钥 / config 层链诊断；`--format json` 输出 schema 化 |
 | `code888 completion bash|zsh` | **shell 补全脚本生成** |
-| `code888 worktree list` | **托管树列表**：cwd 所在仓库 `.code888/worktrees/` 注册表，`id  path` 逐行（v1 仅 plain；树内启动自动归一主仓） |
+| `code888 worktree list` | **托管树列表**：cwd 所在仓库 `.code888/worktrees/` 注册表，`id  path` 逐行（v1 仅 plain；树内启动自动归一主仓；多余位置参数 → 退出 1） |
 | `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **建托管树**：缺省 `--materializer auto`（=linked）；重名自动加后缀；打印 `created <id> <path>`；坏 ref → 退出 2；重复 `--ref`/`--materializer` → 退出 1；显式空值 → 退出 1（与缺省 auto 区分） |
 | `code888 worktree remove <id>` | **删托管树**：未知 id → 退出 1；打印 `removed <id>` |
 | `code888 worktree apply <id> [--mode commits\|patch\|dirty\|three_way]` | **应用托管树**：缺省 `commits`（ worktree 内 staged 变更提交）；`patch` 落盘 `.code888/patches/<id>.patch`；`dirty` 默认禁用 → 退出 2（附启用提示）；未知 id → 退出 1；重复 `--mode`/显式空值/坏词面 → 退出 1；v1 仅 plain |

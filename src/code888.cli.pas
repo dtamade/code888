@@ -1199,8 +1199,11 @@ begin
 
   { B169: 定长命令吞尾巴——无位置参数语义的命令静默忽略多余参数
     （打错的子命令/旗标被吞，服务还照起；fail-closed 同 B161–B166 口径）。
-    server lsp/tui 同门但本体阻塞不可 e2e，由同门直测 + 二进制复探覆盖。 }
-  if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor, ccSessionList]) and
+    server lsp/tui 同门但本体阻塞不可 e2e，由同门直测 + 二进制复探覆盖。
+    B173: worktree list 同门（B154 切 Rest 从不检查，尾巴静默吞；
+    create/remove/apply 消费位置参数，不在门内）。 }
+  if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor, ccSessionList,
+    ccWorktreeList]) and
     (Length(Rest) > 0) then
   begin
     case Cmd of
@@ -1208,6 +1211,7 @@ begin
       ccTui: WriteLn(StdErr, 'error: tui takes no arguments');
       ccServerLsp: WriteLn(StdErr, 'error: server lsp takes no arguments');
       ccDoctor: WriteLn(StdErr, 'error: doctor takes no arguments');
+      ccWorktreeList: WriteLn(StdErr, 'error: worktree list takes no arguments');
     else
       WriteLn(StdErr, 'error: session list takes no arguments');
     end;

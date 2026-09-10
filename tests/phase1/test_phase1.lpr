@@ -813,6 +813,9 @@ begin
   CheckTrue(SetCurrentDir(RepoPath), 'chdir fixture repo');
   try
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'list'])), 'list -> 0');
+    { B173 red: worktree list takes no positionals; trailing junk silently
+      ignored (B169 fixed-arity family; session list junk -> 1 precedent) }
+    CheckEqual(Int64(1), Int64(RunCli(['worktree', 'list', 'junk'])), 'list junk -> 1');
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'create', 'feat'])), 'create -> 0');
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'list'])), 'list after create -> 0');
     CheckEqual(Int64(0), Int64(RunCli(['worktree', 'remove', 'feat'])), 'remove -> 0');
