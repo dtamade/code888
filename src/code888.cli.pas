@@ -1000,6 +1000,9 @@ var
   ReqProvider: string;
   { B188: 生效供应商规范名（显式规范化 / 继承会话记录 / 缺省 fake） }
   EffProviderName: string;
+  { B195: 漂移对比弃用 note（CLI 拒绝面自有 mismatch+hint 文案与退出 1，
+    只借 CompareResumeProvider 的判定谓词，未记录规则与相等性单源） }
+  ProvDriftNote: string;
   { B187: 显式空与缺省不可区分（B162 同族）——ReqProvider 缺省 '' 故必须
     专用布尔守卫（B175 FmtSeen 同例），否则 `--provider ''` 静默按缺省跑 }
   ProvSeen: Boolean;
@@ -1663,8 +1666,11 @@ begin
           EffProviderName := Sess.ProviderName
         else
           EffProviderName := 'fake';
-        if ProvSeen and (Sess.ProviderName <> '') and
-          (EffProviderName <> Sess.ProviderName) then
+        { B195: 漂移判定收敛 CompareResumeProvider 单源（B188 内联三条件合一；
+          未记录规则与相等性只此一处；CLI 拒绝面文案与退出 1 不变，
+          note 弃用——warn-and-adopt 措辞归 TUI 展示面） }
+        if ProvSeen and not CompareResumeProvider(Sess.ProviderName,
+          EffProviderName, ProvDriftNote) then
         begin
           WriteLn(StdErr, 'error: provider mismatch: requested ' + ReqProvider +
             ' but session ' + Sess.Id + ' recorded ' + Sess.ProviderName);
