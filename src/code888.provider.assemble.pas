@@ -36,9 +36,9 @@ function ResolveNamedProvider(const AName: string): TLLMProvider;
 { B188: 请求名词 → 注册表规范名（小写归一 + 别名折叠；未知名原样小写返回，
   由 ResolveNamedProvider 报 known 表）。纯函数，漂移对比单源。 }
 function CanonicalProviderName(const AName: string): string;
-{ B193: 当前 env 配置对应的规范 provider 名（ResolveConfiguredProvider 的
-  判定谓词镜像：key 有无 + openai_responses opt-in；不构造实例，无副作用。
-  TUI 记录/漂移对比用；两处判定并列，改装配优先级必须同步改此处，反之亦然。） }
+{ B193: 当前 env 配置对应的规范 provider 名（默认装配的判定单源：
+  anthropic key → openai key（responses opt-in）→ fake；只读 env，
+  不构造实例。TUI 记录/漂移对比与默认装配共用此判定，改优先级只改一处。） }
 function ConfiguredProviderName: string;
 { B193: 会话记录 vs 当前生效 provider 对比（CompareResumeExecContext 同形：
   未记录 '' → 恒一致不打扰；一致 → True 空 note；漂移 → False + 双值 note，
@@ -90,18 +90,14 @@ begin
 end;
 
 function ResolveConfiguredProvider: TLLMProvider;
-var
-  P: TLLMProvider;
 begin
-  { B186: family 装配块抽 TryAssemble*（与命名装配同源；行为零变化） }
-  if TryAssembleAnthropic(P) then
-    Exit(P);
-  if TryAssembleOpenAI(P, LowerCase(GetEnv('CODE888_PROVIDER')) = 'openai_responses') then
-    Exit(P);
-  if ProviderRegistered('fake') then
-    Exit(ResolveProvider('fake'));
-  EnsureFakeRegistered;
-  Result := ResolveProvider('fake');
+  { B194: 判定单源收敛 ConfiguredProviderName（B193 并列谓词合一）——默认装配
+    即命名装配按当前配置名直装；命名腿与 TryAssemble* 同块同序（B186），
+    改优先级只改 ConfiguredProviderName 一处，不可能再出现“装配 A、记录 B”
+    的分叉。逐腿等价：fake（Ensure 幂等，早退分支语义不变）/ anthropic /
+    openai_compat / openai_responses（含 CODE888_PROVIDER opt-in 条件逐字同），
+    由 TestConfiguredProvider 三腿 + TestConfiguredProviderName 五腿共钉。 }
+  Result := ResolveNamedProvider(ConfiguredProviderName);
 end;
 
 { B186: family 装配单源（默认装配与命名装配共用；缺 key → False，
@@ -179,7 +175,7 @@ begin
     Exit('openai_compat');
 end;
 
-{ B193: 判定谓词与 ResolveConfiguredProvider 同序（anthropic key → openai key
+{ B193: 判定单源（B194 起为默认装配唯一判定点；anthropic key → openai key
   （responses opt-in） → fake）；只读 env，不注册不构造。 }
 function ConfiguredProviderName: string;
 begin
