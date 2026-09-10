@@ -308,6 +308,15 @@
 | `RunCli(['-s','foo','server','lsp','--stdio'])` | 返回 1（同门；实现前起 stdio 服务） |
 | 回归：`-s foo version` / `help` → 0，裸 `-s foo` → 0，`-s demo analyze hi` → 0 | 契约明示忽略与合法组合零改（tui 豁免只由真二进制复探覆盖，门测内阻塞不直驱） |
 
+**TC-FUNC-040**：analyze 拒绝外域旗标（B180）
+
+| 输入 | 预期 |
+|------|------|
+| 隔离 HOME `RunCli(['analyze','hi','--out','f'])` / `--addr` / `--port` / `--uds` / `--ref` / `--materializer` / `--mode`（各带值）| 全 1 单行 `is not supported by analyze`（实现前全 0，原样拼进 prompt 喂模型；`pain-red.log` 真二进制取证） |
+| 隔离 HOME `RunCli(['analyze','hi','--stdio'])` | 返回 1（实现前 → 0，旗标被全局提取后静默丢弃） |
+| 拒绝后读 `cli-analyze` 会话 | 不存在（用法错误先于副作用） |
+| 隔离 HOME `RunCli(['analyze','use --verbose please'])` 后读首条用户消息 | 返回 0，文本原样（精确词面匹配，合法含 `--` prompt 不误伤） |
+
 ---
 
 ## 3. 边界测试
@@ -485,12 +494,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 39 | P0 |
+| 核心功能 | TC-FUNC | 40 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **67** | — |
+| **合计** | — | **68** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

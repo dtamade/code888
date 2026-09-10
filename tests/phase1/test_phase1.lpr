@@ -1484,6 +1484,62 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['-s', 'foo', 'server', 'lsp', '--stdio'])), '-s lsp -> 1');
 end;
 
+{ B180 red: 其他命令的旗标进 analyze——未被全局提取循环剥离的
+  （--out/--addr/--port/--uds/--ref/--materializer/--mode）原样拼进
+  prompt 喂模型；被提取的 --stdio 则静默丢弃零效果（pain-red.log
+  真二进制取证，全 rc=0）。修后 analyze 遇外域旗标精确词面 → 1
+  fail-closed；合法含 `--` 的自然语言 prompt 不受影响。 }
+procedure TestCliAnalyzeRejectsForeignFlags;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+  Msg: TMessage;
+  MissingCliAnalyze: Boolean;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'aff-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    { 外域旗标 → 1（实现前全 0：前七个污染 prompt，--stdio 静默丢） }
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--out', 'f'])), '--out -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--addr', '127.0.0.1'])), '--addr -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--port', '1234'])), '--port -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--uds', '/tmp/x.sock'])), '--uds -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--ref', 'main'])), '--ref -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--materializer', 'copy'])), '--materializer -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--mode', 'patch'])), '--mode -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--stdio'])), '--stdio -> 1');
+    { 用法错误先于副作用：拒绝未建任何会话 }
+    MissingCliAnalyze := False;
+    try
+      Sess := LoadSessionById(Home, 'cli-analyze');
+      Sess.Free;
+    except
+      on E: ESessionNotFound do
+        MissingCliAnalyze := True;
+    end;
+    CheckTrue(MissingCliAnalyze, 'no session on rejection');
+    { pin：合法含 `--` 的自然语言 prompt 照跑且原样入盘 }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'use --verbose please'])), 'dashes prompt -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      Msg := Sess.GetMessage(0);
+      CheckEqual('use --verbose please', Msg.Parts[0].Text, 'prompt intact');
+    finally
+      Sess.Free;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { M11: analyze 真跑——消息落盘 + 退出码 }
 procedure TestCliAnalyzeRuns;
 var
@@ -9578,6 +9634,7 @@ begin
   T.Test('cli output-last-message stripped (B177)', @TestCliOutputLastMessageStripped);
   T.Test('cli analyze honors session flags (B178)', @TestCliAnalyzeHonorsSessionFlags);
   T.Test('cli session flag scope (B179)', @TestCliSessionFlagScope);
+  T.Test('cli analyze rejects foreign flags (B180)', @TestCliAnalyzeRejectsForeignFlags);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);

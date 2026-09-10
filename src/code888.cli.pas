@@ -109,6 +109,10 @@ function StrToUInt16Safe(const S: string): UInt16;
   daemon 本体阻塞不可 e2e，纯函数直测；分支侧只剩打印+Exit(1)。 }
 function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
   out APort: UInt16; out AUds, AErr: string): Boolean;
+{ B180: analyze 外域旗标纯判定——--out/--addr/--port/--uds/--ref/
+  --materializer/--mode/--stdio 精确词面 → True（各有所属命令；
+  其余含 `--` 的自然语言 prompt → False，不误伤）。纯函数可直测。 }
+function IsAnalyzeForeignFlag(const A: string): Boolean;
 { M12 后置刀：回环地址判定（127/8 + ::1 + localhost；门测直驱 B100，实现见
   implementation 段——仅驱动 daemon 启动提示行；S15 鉴权无 loopback 豁免） }
 function IsLoopbackAddress(const AAddr: string): Boolean;
@@ -1239,6 +1243,28 @@ begin
     Exit(1);
   end;
 
+  { B180: analyze 外域旗标门——其他命令的旗标进 analyze：未被全局提取
+    循环剥离的（--out/--addr/--port/--uds/--ref/--materializer/--mode）
+    原样拼进 prompt 喂模型，被提取的 --stdio 则静默丢弃零效果
+    （pain-red.log 真二进制取证，全 rc=0）。精确词面匹配
+    （IsAnalyzeForeignFlag 纯函数；合法含 `--` 的自然语言 prompt
+    不受影响）。用法错误先于副作用，与 B179 门相邻。 }
+  if Cmd = ccAnalyze then
+  begin
+    { --stdio 被全局提取循环提前剥离（Rest 里见不到），走布尔量同门。 }
+    if LspStdio then
+    begin
+      WriteLn(StdErr, 'error: --out/--addr/--port/--uds/--ref/--materializer/--mode/--stdio is not supported by analyze');
+      Exit(1);
+    end;
+    for I := 0 to High(Rest) do
+      if IsAnalyzeForeignFlag(Rest[I]) then
+      begin
+        WriteLn(StdErr, 'error: --out/--addr/--port/--uds/--ref/--materializer/--mode/--stdio is not supported by analyze');
+        Exit(1);
+      end;
+  end;
+
   { B154: worktree v1 仅 plain 输出——显式 --format json/jsonl 直接拒绝，
     不静默忽略（fail-closed，与 --profile 误用门同口径） }
   if (Cmd in [ccWorktreeList, ccWorktreeCreate, ccWorktreeRemove,
@@ -2268,6 +2294,15 @@ begin
     Exit;
   end;
   Result := True;
+end;
+
+{ B180: 见 interface 段注释——精确词面八旗标；大小写敏感（CLI 词面
+  全小写，B161–B164 strict 同族：近似拼写不归一化）。 }
+function IsAnalyzeForeignFlag(const A: string): Boolean;
+begin
+  Result := (A = '--out') or (A = '--addr') or (A = '--port') or
+    (A = '--uds') or (A = '--ref') or (A = '--materializer') or
+    (A = '--mode') or (A = '--stdio');
 end;
 
 { M13×D-Deep7 刀 9: server 直跑档位告知——无交互确认渠道，对齐 analyze
