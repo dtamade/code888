@@ -240,6 +240,12 @@
 |------|------|
 | `CODE888_HOME` 指向文件（建会话写盘必败）时 `RunCli(['analyze','hi'])` / `RunCli(['-s','x'])` | 全 2 + `error: session: …`（无未处理异常 backtrace；rc=217 崩溃是 bug；读路径 `-r` 早已 fail-closed 不动） |
 
+**TC-FUNC-032**：turn 内会话持久 IO 失败 fail-closed（B171）
+
+| 输入 | 预期 |
+|------|------|
+| 首轮 `RunCli(['analyze','hello'])` 建会话成功后将会话目录及 `events.jsonl`/`meta.json` chmod 只读，第二轮 `RunCli(['analyze','hi'])` | 返回 2 + `error: session: …`（open 成功、turn 内盘写 `RecordExecContext`/`SaveMeta` 与 `RunTurnText`/`AppendEvent` 必败；未处理 `ESessionOpFailed` + backtrace 即 bug；`ERuntimeError` 仍 → 1 不动） |
+
 ---
 
 ## 3. 边界测试
@@ -417,12 +423,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 31 | P0 |
+| 核心功能 | TC-FUNC | 32 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **59** | — |
+| **合计** | — | **60** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

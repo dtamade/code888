@@ -1437,26 +1437,32 @@ begin
             InjectToolContextPerTool 按此注入 Exec 包装） }
           if ReqSandbox <> '' then
             Rt.SetSandboxMode(ParseSandboxMode(ReqSandbox));
-          { M7×D19 刀 4/7：执行上下文固化——显式旗标 = 部分更新
+          { B171 fail-closed：open 之后、turn 之中全部会话盘写共用同一边界——
+            RecordExecContext/SaveMeta（身份变化才落盘，平时早退）与
+            RunTurnText/AdmitTurnText/AppendEvent（逐 turn 追写 events.jsonl）
+            的 IO 失败（ESessionOpFailed 等）干净退出 2，不抛 backtrace
+            （B168 只守住 open 点；契约 §5「运行时错误」→ 2；
+            ERuntimeError 仍为 turn 失败 → 1） }
+          try
+            { M7×D19 刀 4/7：执行上下文固化——显式旗标 = 部分更新
             （仅请求维度写入，omit 维度保留会话现值=首创/沿用）；
             无旗标保持每次刷新现状（analyze 续跑语义） }
-          if (ReqProfile <> '') or (ReqSandbox <> '') then
-          begin
-            RecText := Sess.SandboxProfile;
-            ReqText := Sess.SandboxMode;
-            if ReqProfile <> '' then
-              RecText := ReqProfile;
-            if ReqSandbox <> '' then
-              ReqText := ReqSandbox;
-            Sess.RecordExecContext(RecText, ReqText);
-          end
-          else if Cfg <> nil then
-            Sess.RecordExecContext(PermissionProfileToStr(EffProfileParsed),
-              EffSandboxStr);
-          { M7×D19 刀 5：逻辑根 = 会话根（analyze 以进程 cwd 为逻辑根；
+            if (ReqProfile <> '') or (ReqSandbox <> '') then
+            begin
+              RecText := Sess.SandboxProfile;
+              ReqText := Sess.SandboxMode;
+              if ReqProfile <> '' then
+                RecText := ReqProfile;
+              if ReqSandbox <> '' then
+                ReqText := ReqSandbox;
+              Sess.RecordExecContext(RecText, ReqText);
+            end
+            else if Cfg <> nil then
+              Sess.RecordExecContext(PermissionProfileToStr(EffProfileParsed),
+                EffSandboxStr);
+            { M7×D19 刀 5：逻辑根 = 会话根（analyze 以进程 cwd 为逻辑根；
             工具 exec cwd/根内路径校验自此以该根为基准，与现状语义等同） }
-          Rt.SetLogicalRoot(GetCwd);
-          try
+            Rt.SetLogicalRoot(GetCwd);
             Rt.RunTurnText(Prompt);
             if Fmt = 'plain' then
             begin
@@ -1496,6 +1502,23 @@ begin
             begin
               WriteLn(StdErr, 'error: turn failed: ', E.Message);
               Exit(1);
+            end;
+            { B171：turn 内会话盘写 IO（上之两腿）→ 2（B168 open 点同口径；
+              ESessionCorrupt 单列以对齐 open 点文案） }
+            on E: ESessionCorrupt do
+            begin
+              WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+              Exit(2);
+            end;
+            on E: ESessionError do
+            begin
+              WriteLn(StdErr, 'error: session: ', E.Message);
+              Exit(2);
+            end;
+            on E: Exception do
+            begin
+              WriteLn(StdErr, 'error: session: ', E.Message);
+              Exit(2);
             end;
           end;
         finally

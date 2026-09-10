@@ -1031,6 +1031,72 @@ begin
   end;
 end;
 
+{ B171 red: turn 内会话持久 IO 失败必须 fail-closed 干净退出 2，而不是未处理
+  异常 backtrace（B168 只守住 open 点；RecordExecContext/SaveMeta 与
+  RunTurnText/AppendEvent 的盘写在 open 之后，inner except 仅接 ERuntimeError）。
+  手法：先真跑一轮建会话，再将会话目录 chmod 只读 → 第二轮 open 成功、
+  turn 内盘写必败（对照 session 门测 TestAppendReadonlyFails 同手法） }
+procedure TestCliAnalyzeMidTurnPersistFailClosed;
+var
+  Home, WKey, PDir: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  procedure MakeReadOnly;
+  begin
+    { 目录去写（禁新建）+ 存量文件去写（禁追写/截断）：open 成功、
+      turn 内盘写必败。目录留 x 以保证遍历/IsDir 正常 }
+    try
+      Chmod(PDir, TFilePermission(PermOwnerRead or PermOwnerExec));
+    except
+    end;
+    try
+      Chmod(PathJoin2(PDir, 'events.jsonl'), TFilePermission(PermOwnerRead));
+    except
+    end;
+    try
+      Chmod(PathJoin2(PDir, 'meta.json'), TFilePermission(PermOwnerRead));
+    except
+    end;
+  end;
+  procedure MakeWritable;
+  begin
+    try
+      Chmod(PDir, PermDirDefault);
+    except
+    end;
+    try
+      Chmod(PathJoin2(PDir, 'events.jsonl'), PermDefault);
+    except
+    end;
+    try
+      Chmod(PathJoin2(PDir, 'meta.json'), PermDefault);
+    except
+    end;
+  end;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'anlmid-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'hello'])), 'first turn -> 0');
+    WKey := EncodeWorkspaceKey(GetCwd);
+    PDir := SessionPersistPath(Home, WKey, 'cli-analyze');
+    MakeReadOnly;
+    try
+      CheckEqual(Int64(2), Int64(RunCli(['analyze', 'hi'])), 'mid-turn persist -> 2');
+    finally
+      MakeWritable;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { 刀 38：render_mermaid 键 schema——三值合法（auto/on/off）通过；非法枚举 /
   类型不符 → 退出码 3（CLI 层提前拦截） }
 procedure TestCliRenderMermaidSchema;
@@ -9241,6 +9307,7 @@ begin
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli session bad home fail-closed (B168)', @TestCliSessionBadHome);
+  T.Test('cli analyze mid-turn persist fail-closed (B171)', @TestCliAnalyzeMidTurnPersistFailClosed);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);
   T.Test('cli status_line schema (K40)', @TestCliStatusLineSchema);
   T.Test('cli clipboard schema (K48)', @TestCliClipboardSchema);
