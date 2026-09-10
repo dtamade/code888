@@ -17,6 +17,7 @@ interface
 
 uses
   nextpas.core.agent.base, { core 词表一律单元全限定；裸名归 code888 域模型 }
+  nextpas.core.base, { EInvalidArgument：fail-closed 守卫，非 RTL }
   nextpas.core.agent.client.common.wire, { WireFloatIsFinite：与旧装配同谓词 }
   nextpas.core.json.builder, { ExtraJson 逃生舱装配：与旧装配同写器 }
   code888.protocol,
@@ -66,6 +67,10 @@ function NewChatCoreRequest(const AMessages: array of TMessage;
   校验归一，旧出站 verbatim））。 }
 function MapAnthropicMessages(const AMsgs: array of TMessage
   ): nextpas.core.agent.base.TMessageArray;
+{ 域角色 → core 角色（全函数：四值逐一按名直通 + 未知 loud 拒绝；
+  system 抽顶层/tool 落 user 由编码器处置）。 }
+function MapAnthropicRole(const ARole: TMessageRole
+  ): nextpas.core.agent.base.TMessageRole;
 { 组装 core anthropic 请求记录（max_tokens 必填：未设位补缺省，旧出站同口径；
   top_k 经 ExtraJson 逃生舱透传（core 主线改写后一等字段取消；本缝只调非
   count 入口，旧“count 下省略”规则天然成立）；none 由编码器收敛为 omit
@@ -603,6 +608,25 @@ begin
   end;
 end;
 
+function MapAnthropicRole(const ARole: TMessageRole
+  ): nextpas.core.agent.base.TMessageRole;
+begin
+  { if 链 + 末端 raise（不用 case：四臂 case 后 else 触发 Unreachable 告警，
+    去 else 又退回静默归零；if 链无此两难）——缺任一臂，其测试腿必定变红
+    （无零值巧合可乘）；未知输入 loud 拒绝（静默归零即 core.mrSystem 特权位）。 }
+  if ARole = mrUser then
+    Result := nextpas.core.agent.base.mrUser
+  else if ARole = mrAssistant then
+    Result := nextpas.core.agent.base.mrAssistant
+  else if ARole = mrSystem then
+    Result := nextpas.core.agent.base.mrSystem
+  else if ARole = mrTool then
+    Result := nextpas.core.agent.base.mrTool
+  else
+    raise nextpas.core.base.EInvalidArgument.Create(
+      'MapAnthropicRole: unknown role');
+end;
+
 function MapAnthropicMessages(const AMsgs: array of TMessage
   ): nextpas.core.agent.base.TMessageArray;
 var
@@ -632,13 +656,7 @@ begin
     else
       begin
         C := Default(nextpas.core.agent.base.TMessage);
-        case AMsgs[I].Role of
-          mrUser: C.Role := nextpas.core.agent.base.mrUser;
-          mrAssistant: C.Role := nextpas.core.agent.base.mrAssistant;
-          mrTool: C.Role := nextpas.core.agent.base.mrTool;
-          { mrSystem 走外层分支，此臂仅穷尽 case 消警告 + 防外层改动后静默归零 }
-          mrSystem: C.Role := nextpas.core.agent.base.mrSystem;
-        end;
+        C.Role := MapAnthropicRole(AMsgs[I].Role);
         LKept := False;
         for J := 0 to High(AMsgs[I].Parts) do
           PushAnthropicPart(C.Parts, AMsgs[I], J, LKept);

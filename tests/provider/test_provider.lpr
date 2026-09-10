@@ -29,6 +29,7 @@ uses
   code888.provider.replay,
   code888.provider.assemble,
   code888.provider.coremapping, { B198 R1 值词汇桥 }
+  code888.provider.reqmapping, { 角色映射纯函数直测 }
   code888.provider.agentbridge, { R4 门面桥 }
   nextpas.core.os.env,
   nextpas.core.platform.time,
@@ -2208,6 +2209,33 @@ begin
   CheckTrue(Pos('ans-part', J) > 0, 'assistant kept');
   CheckTrue(Pos('tool-out', J) > 0, 'tool result kept');
   CheckTrue(Pos('tool_result', J) > 0, 'tool lands tool_result');
+end;
+
+{ 角色映射全函数：四角色按名直通，缺臂即 system 静默落 user（core/domain
+  两边同名枚举序不同，永不 Ord()，逐值断言）。 }
+procedure TestAnthropicRoleTotal;
+var
+  LBad: Integer;
+  Raised: Boolean;
+begin
+  CheckTrue(MapAnthropicRole(mrUser) = nextpas.core.agent.base.mrUser,
+    'user maps user');
+  CheckTrue(MapAnthropicRole(mrAssistant) = nextpas.core.agent.base.mrAssistant,
+    'assistant maps assistant');
+  CheckTrue(MapAnthropicRole(mrSystem) = nextpas.core.agent.base.mrSystem,
+    'system maps system');
+  CheckTrue(MapAnthropicRole(mrTool) = nextpas.core.agent.base.mrTool,
+    'tool maps tool');
+  Raised := False;
+  { 越界值经变量构造（常量写法触发编译期 range 警告）：合法枚举最大值+1 }
+  LBad := Ord(High(TMessageRole)) + 1;
+  try
+    MapAnthropicRole(TMessageRole(LBad));
+  except
+    on E: nextpas.core.base.EInvalidArgument do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'out-of-range role fail-closed');
 end;
 
 { R4：门面桥（TLLMProvider → core IAgentProvider，经 BLOCKED 注记单源）。
@@ -5727,6 +5755,7 @@ begin
   T.Test('Anthropic top_k wire', @TestAnthropicTopKWire);
   T.Test('Anthropic encode delegation', @TestAnthropicEncodeDelegation);
   T.Test('Anthropic role partition', @TestAnthropicRolePartition);
+  T.Test('Anthropic role total', @TestAnthropicRoleTotal);
   T.Test('Agent bridge complete parity', @TestAgentBridgeCompleteParity);
   T.Test('Agent bridge stream parity', @TestAgentBridgeStreamParity);
   T.Test('Agent bridge error mapping', @TestAgentBridgeErrorMapping);
