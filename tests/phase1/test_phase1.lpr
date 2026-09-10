@@ -622,6 +622,10 @@ begin
   CheckTrue(Cmd = ccSessionList, 'session list parsed');
   CheckEqual(Int64(1), Int64(
     ParseCliCommand(['session', 'foo'], Cmd, Rest, Mode, Id)), 'unknown subcommand');
+  { B166 red: --format jsonl has no session-list semantics (pure formatters
+    cover only plain/JSON); silently rendering plain is the bug }
+  CheckEqual(Int64(1), Int64(RunCli(['session', 'list', '--format', 'jsonl'])),
+    'session list jsonl -> 1');
 end;
 
 { B154: worktree 命令解析——list/create/remove 应解析成功（实现前 rc=1 红） }
@@ -810,6 +814,9 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['doctor'])), 'doctor -> 0');
   CheckEqual(Int64(0), Int64(RunCli(['doctor', '--format', 'json'])), 'doctor json -> 0');
   CheckEqual(Int64(0), Int64(RunCli(['--format', 'json', 'doctor'])), 'doctor json flag any position -> 0');
+  { B166 red: --format jsonl has no doctor semantics (CONTRACT promises only
+    plain|json); silently rendering plain is the bug (B154 worktree precedent) }
+  CheckEqual(Int64(1), Int64(RunCli(['doctor', '--format', 'jsonl'])), 'doctor jsonl -> 1');
 end;
 
 { B25: doctor 二进制检查 CWD 无关——运行中路径恒存在，缺失路径恒不在 }

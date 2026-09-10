@@ -204,6 +204,12 @@
 |------|------|
 | `RunCli(['server','schema','--out','/nonexistent-dir-xyz/x.json'])` | 退出 2 + `error: server schema: …`（无未处理异常 backtrace；rc=217 崩溃是 bug） |
 
+**TC-FUNC-027**：`doctor` / `session list --format jsonl` fail-closed（B166）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['doctor','--format','jsonl'])` / `RunCli(['session','list','--format','jsonl'])` | 全 1（两命令无 jsonl 语义，纯格式化只覆 plain/JSON；静默打 plain 是 B154 同类 bug；help 按命令分档如实标注） |
+
 **TC-FUNC-025**：`server daemon` 选项重复/显式空 strict 拒绝（B164）
 
 | 输入 | 预期 |
@@ -387,20 +393,20 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 26 | P0 |
+| 核心功能 | TC-FUNC | 27 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **54** | — |
+| **合计** | — | **55** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |
 |----------|----------|
 | CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012, TC-FUNC-018 |
-| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..026, TC-ERR-005..007 |
-| CONTRACT §4 `--format` / `--allow` / `--deny` / `--output-last-message` | TC-FUNC-014/015 |
+| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..027, TC-ERR-005..007 |
+| CONTRACT §4 `--format` / `--allow` / `--deny` / `--output-last-message` | TC-FUNC-014/015/027 |
 | CONTRACT §4 `doctor` / `completion` 运维子命令 | TC-FUNC-016/017 |
 | CONTRACT §5 退出码 4/5 档（3=config 冻结） | TC-FUNC-016/017 |
 | ARCHITECTURE §4 解析与分发数据流 | TC-FUNC-001..009, TC-EDGE-001..009 |

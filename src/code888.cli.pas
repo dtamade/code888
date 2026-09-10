@@ -370,7 +370,7 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze/doctor/session list; worktree: plain only)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');
@@ -1138,6 +1138,19 @@ begin
     (Fmt <> 'plain') then
   begin
     WriteLn(StdErr, 'error: worktree only supports --format plain in v1');
+    Exit(1);
+  end;
+
+  { B166: doctor / session list 无 jsonl 语义（纯格式化只覆 plain/JSON，
+    无消费者无规格）——静默打 plain 是 B154 同类 bug，直接拒绝 }
+  if (Cmd = ccDoctor) and (Fmt = 'jsonl') then
+  begin
+    WriteLn(StdErr, 'error: doctor only supports --format plain|json');
+    Exit(1);
+  end;
+  if (Cmd = ccSessionList) and (Fmt = 'jsonl') then
+  begin
+    WriteLn(StdErr, 'error: session list only supports --format plain|json');
     Exit(1);
   end;
 

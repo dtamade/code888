@@ -40,7 +40,7 @@ make code888            # 产物 build/bin/code888
 
 - `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
 - `--tools`：装配 Phase 3 工具集（analyze 与 `server lsp`/`server daemon` 用；exec 仍受白名单裁决）
-- `--format plain|json|jsonl`：非交互输出格式（analyze/doctor；json 系复用 protocol 编解码；worktree v1 仅 plain，显式传 json/jsonl → 退出 1）
+- `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/session list 仅 plain|json，jsonl → 退出 1；worktree v1 仅 plain，显式传 json/jsonl → 退出 1）
 - `--allow/--deny <class…>`：权限规则参数（映射 PermissionClass；空 = 全拒不变）
 - `--output-last-message`：只打印末条 assistant
 - `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）
