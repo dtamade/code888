@@ -10,9 +10,10 @@ unit code888.provider.openai;
 interface
 
 uses
+  nextpas.core.agent.base,
+  nextpas.core.agent.client.openai.encode,
   nextpas.core.base,
   nextpas.core.json,
-  nextpas.core.json.builder,
   nextpas.core.json.value,
   nextpas.core.text,
   nextpas.core.text.conv,
@@ -21,6 +22,7 @@ uses
   code888.provider,
   code888.provider.adaptercommon,
   code888.provider.coremapping,
+  code888.provider.reqmapping,
   code888.provider.sse,
   code888.provider.transport;
 
@@ -204,16 +206,6 @@ type
     procedure Cancel;
   end;
 
-function MessageHasToolUse(const M: TMessage): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 0 to High(M.Parts) do
-    if M.Parts[I].Kind = pkToolUse then
-      Exit(True);
-end;
-
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer): string;
@@ -250,266 +242,17 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences; ASeed: Int64;
   AFrequencyPenalty, APresencePenalty: Double): string;
-{ 对照 opencode openai-chat：
-  - tool_calls / tool_call_id 原生 wire
-  - temperature / max_tokens / top_p / stop / seed / penalties 仅在设置时上送
-  - stream 时 stream_options.include_usage=true
-  - tool_choice：auto|none|required|named；unset 省略 }
+{ R3d：域模型经 reqmapping 译为 core 请求记录，JSON 装配归 core 编码器
+  （penalties/thinking 经反哺位保住；stream 全家 true-only 非流省略；
+  system 由编码器合并去重单条首发；o1/o3/gpt-5 前缀改 max_completion_tokens） }
 var
-  B: IJsonBuilder;
-  I, J: Integer;
-  Role, Text, Args, Think: string;
-  LMime, LB64: string;
-  EmittedTool: Boolean;
+  Req: nextpas.core.agent.base.TCompletionRequest;
 begin
-  B := JsonBuilder(1024);
-  B.BeginObject;
-  B.Key('model'); B.Str(AModel);
-  B.Key('stream'); B.Bool(AStream);
-  if AStream then
-  begin
-    B.Key('stream_options');
-    B.BeginObject;
-    B.Key('include_usage'); B.Bool(True);
-    B.EndObject;
-  end;
-  if TemperatureIsSet(ATemperature) then
-  begin
-    B.Key('temperature'); B.Float(ATemperature);
-  end;
-  if AMaxTokens > 0 then
-  begin
-    B.Key('max_tokens'); B.Int(AMaxTokens);
-  end;
-  if TopPIsSet(ATopP) then
-  begin
-    B.Key('top_p'); B.Float(ATopP);
-  end;
-  if Length(AStop) > 0 then
-  begin
-    B.Key('stop');
-    B.BeginArray;
-    for I := 0 to High(AStop) do
-      B.Str(AStop[I]);
-    B.EndArray;
-  end;
-  if SeedIsSet(ASeed) then
-  begin
-    B.Key('seed'); B.Int(ASeed);
-  end;
-  if PenaltyIsSet(AFrequencyPenalty) then
-  begin
-    B.Key('frequency_penalty'); B.Float(AFrequencyPenalty);
-  end;
-  if PenaltyIsSet(APresencePenalty) then
-  begin
-    B.Key('presence_penalty'); B.Float(APresencePenalty);
-  end;
-  if ToolChoiceIsSet(AToolChoice) then
-  begin
-    B.Key('tool_choice');
-    case AToolChoice.Kind of
-      tckAuto: B.Str('auto');
-      tckNone: B.Str('none');
-      tckRequired: B.Str('required');
-      tckNamed:
-        begin
-          B.BeginObject;
-          B.Key('type'); B.Str('function');
-          B.Key('function');
-          B.BeginObject;
-          B.Key('name'); B.Str(AToolChoice.Name);
-          B.EndObject;
-          B.EndObject;
-        end;
-    else
-      { tckUnset 已排除 }
-    end;
-  end;
-  B.Key('messages');
-  B.BeginArray;
-  for I := 0 to High(Messages) do
-  begin
-    case Messages[I].Role of
-      mrUser: Role := 'user';
-      mrAssistant: Role := 'assistant';
-      mrSystem: Role := 'system';
-      mrTool: Role := 'tool';
-    end;
-
-    if Messages[I].Role = mrTool then
-    begin
-      { 一条 protocol tool 消息可含多个 result → 拆成多条 wire tool 消息 }
-      EmittedTool := False;
-      for J := 0 to High(Messages[I].Parts) do
-        if Messages[I].Parts[J].Kind = pkToolResult then
-        begin
-          B.BeginObject;
-          B.Key('role'); B.Str('tool');
-          B.Key('tool_call_id'); B.Str(Messages[I].Parts[J].ToolResult.Id);
-          B.Key('content');
-          B.Str(ToolResultText(Messages[I].Parts[J].ToolResult));
-          B.EndObject;
-          EmittedTool := True;
-        end;
-      if not EmittedTool then
-      begin
-        { 无 tool_result part 时仍发 role=tool，避免静默丢轮次 }
-        B.BeginObject;
-        B.Key('role'); B.Str('tool');
-        B.Key('tool_call_id'); B.Str('');
-        B.Key('content'); B.Str(MessageTextContent(Messages[I]));
-        B.EndObject;
-      end;
-    end
-    else if MessageHasToolUse(Messages[I]) and (Messages[I].Role = mrAssistant) then
-    begin
-      { assistant：text content + tool_calls[]（原生 wire，非纯文本糊弄） }
-      B.BeginObject;
-      B.Key('role'); B.Str('assistant');
-      Text := MessageTextContent(Messages[I]);
-      if Text <> '' then
-      begin
-        B.Key('content'); B.Str(Text);
-      end
-      else
-      begin
-        B.Key('content'); B.Null;
-      end;
-      { pkThinking → reasoning_content（兼容网关；无则省略） }
-      Think := '';
-      for J := 0 to High(Messages[I].Parts) do
-        if Messages[I].Parts[J].Kind = pkThinking then
-        begin
-          if Think <> '' then
-            Think := Think + #10;
-          Think := Think + Messages[I].Parts[J].Text;
-        end;
-      if Think <> '' then
-      begin
-        B.Key('reasoning_content'); B.Str(Think);
-      end;
-      B.Key('tool_calls');
-      B.BeginArray;
-      for J := 0 to High(Messages[I].Parts) do
-        if Messages[I].Parts[J].Kind = pkToolUse then
-        begin
-          B.BeginObject;
-          B.Key('id'); B.Str(Messages[I].Parts[J].ToolUse.Id);
-          B.Key('type'); B.Str('function');
-          B.Key('function');
-          B.BeginObject;
-          B.Key('name'); B.Str(Messages[I].Parts[J].ToolUse.Name);
-          Args := string(Messages[I].Parts[J].ToolUse.Input);
-          if Args = '' then
-            Args := '{}';
-          B.Key('arguments'); B.Str(Args); { OpenAI 要求 arguments 为 JSON 字符串 }
-          B.EndObject;
-          B.EndObject;
-        end;
-      B.EndArray;
-      B.EndObject;
-    end
-    else if (Messages[I].Role = mrAssistant) then
-    begin
-      B.BeginObject;
-      B.Key('role'); B.Str('assistant');
-      Text := MessageTextContent(Messages[I]);
-      B.Key('content'); B.Str(Text);
-      Think := '';
-      for J := 0 to High(Messages[I].Parts) do
-        if Messages[I].Parts[J].Kind = pkThinking then
-        begin
-          if Think <> '' then
-            Think := Think + #10;
-          Think := Think + Messages[I].Parts[J].Text;
-        end;
-      if Think <> '' then
-      begin
-        B.Key('reasoning_content'); B.Str(Think);
-      end;
-      B.EndObject;
-    end
-    else
-    begin
-      { 刀 56：user 含可编码图片 part → content 升级多模态数组
-        （text 块保序 + image_url data URI 全串）；纯文本维持字符串
-        （零回归锚）。白名单外图 part 走纯文本分支自然跳过 }
-      if MessageHasEncodableImage(Messages[I]) then
-      begin
-        B.BeginObject;
-        B.Key('role'); B.Str(Role);
-        B.Key('content');
-        B.BeginArray;
-        for J := 0 to High(Messages[I].Parts) do
-        begin
-          if Messages[I].Parts[J].Kind = pkText then
-          begin
-            Text := Messages[I].Parts[J].Text;
-            if Text <> '' then
-            begin
-              B.BeginObject;
-              B.Key('type'); B.Str('text');
-              B.Key('text'); B.Str(Text);
-              B.EndObject;
-            end;
-          end
-          else if (Messages[I].Parts[J].Kind = pkImage) and
-                  SplitImageDataUri(Messages[I].Parts[J].ImageRef, LMime, LB64) then
-          begin
-            B.BeginObject;
-            B.Key('type'); B.Str('image_url');
-            B.Key('image_url');
-            B.BeginObject;
-            { data URI 全串直传（OpenAI 兼容网关原生支持） }
-            B.Key('url'); B.Str(Messages[I].Parts[J].ImageRef);
-            B.EndObject;
-            B.EndObject;
-          end;
-        end;
-        B.EndArray;
-        B.EndObject;
-      end
-      else
-      begin
-        B.BeginObject;
-        B.Key('role'); B.Str(Role);
-        B.Key('content'); B.Str(MessageTextContent(Messages[I]));
-        B.EndObject;
-      end;
-    end;
-  end;
-  B.EndArray;
-  if Length(Tools) > 0 then
-  begin
-    B.Key('tools');
-    B.BeginArray;
-    for I := 0 to High(Tools) do
-    begin
-      B.BeginObject;
-      B.Key('type'); B.Str('function');
-      B.Key('function');
-      B.BeginObject;
-      B.Key('name'); B.Str(Tools[I].Name);
-      if Tools[I].Description <> '' then
-      begin
-        B.Key('description'); B.Str(Tools[I].Description);
-      end;
-      if string(Tools[I].Input) <> '' then
-      begin
-        B.Key('parameters'); B.RawJson(string(Tools[I].Input));
-      end
-      else
-      begin
-        B.Key('parameters'); B.RawJson('{}');
-      end;
-      B.EndObject;
-      B.EndObject;
-    end;
-    B.EndArray;
-  end;
-  B.EndObject;
-  Result := B.ToString;
+  Req := NewChatCoreRequest(Messages, Tools, AModel, ATemperature,
+    ATopP, AMaxTokens, ASeed, AFrequencyPenalty, APresencePenalty,
+    AStop, AToolChoice);
+  Result := nextpas.core.agent.client.openai.encode.EncodeOpenAIRequest(
+    Req, AStream);
 end;
 
 function MapOpenAIFinish(const S: string): TFinishReason;

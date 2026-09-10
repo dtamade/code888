@@ -6,7 +6,12 @@
 > 对照：opencode `packages/llm/src/protocols/openai-chat.ts` / `openai-compatible-chat.ts`；  
 > grok-build `xai-grok-sampling-types`（`ChatCompletionChunk` / `ToolCallDelta`）。
 
-**范围：** `/v1/chat/completions`（`stream:true|false`）。Responses API 另文，不挡 P2。
+**范围：** `/v1/chat/completions`（`stream:true` 仅流式上送，非流省略）。Responses API 另文，不挡 P2。
+
+**R3d（2026-09-10）：** 出站 JSON 装配委托 core `EncodeOpenAIRequest`
+单一真相源（域模型经 `code888.provider.reqmapping` 译为 core 请求记录；
+`penalties`/`reasoning_content` 经核心反哺位保住；system 由编码器合并去重
+单条首发；o1/o3/gpt-5 前缀改 `max_completion_tokens`）。
 
 ---
 
@@ -17,9 +22,9 @@
 | wire 字段 | 来源 |
 |-----------|------|
 | `model` | `TCompletionOptions.Model`（或实例 SetModel） |
-| `stream` | 实现选择；流式路径 true |
+| `stream` | 流式路径 `true`；非流省略（core 全家 true-only） |
 | `temperature` | Options.Temperature；**`CTempUnset`（&lt;0）则省略**，勿臆造 |
-| `max_tokens` | Options.MaxTokens；**0 则省略** |
+| `max_tokens` | Options.MaxTokens；**0 则省略**（o1/o3/gpt-5 前缀改 `max_completion_tokens`，core Q-O1） |
 | `top_p` | Options.TopP；**`CTopPUnset` 则省略** |
 | `stop` | Options.Stop；**非空则 string 数组**（单/多统一数组形） |
 | `seed` | Options.Seed；**`CSeedUnset` 则省略** |
@@ -36,7 +41,7 @@
 | `Role=user` + parts text/image | `role:user`，`content` 为 string 或 content parts 数组 |
 | `Role=assistant` + text/thinking/tool_use | `role:assistant`；text→content；**thinking→`reasoning_content`**（已实现）；tool_use→`tool_calls[]` |
 | `Role=tool` + tool_result | `role:tool`，`tool_call_id`=Result.Id，`content`=结果文本/JSON 串 |
-| `Role=system` + text | `role:system`，`content` 文本 |
+| `Role=system` + text | 首条单 `role:system`（多条合并去重，core §0 确定性规则） |
 
 **多 part 文本：** 按 parts 顺序拼接，中间 `\n`（与常见 chat 习惯一致）。
 

@@ -1,9 +1,11 @@
 {**
- * R3c: code888 域模型 → core.agent 请求词表翻译（responses encode 首刀载体）。
+ * R3c/R3d: code888 域模型 → core.agent 请求词表翻译（encode 委托共用载体）。
  *
  * 纯映射，无 IO、无协议逻辑；按名映射，永不 Ord() 直转——两边同名枚举
  * 序不同（role/part/toolchoice 皆然），直转即静默错位。
  * 有损腿见各函数注释；JSON 装配归 core 编码器，本单元只备请求记录。
+ * responses 与 chat 两家消息形不同（空消息取舍/思考去留），故各备其一，
+ * 工具与选项映射两家共用。
  * 禁止 uses FPC RTL。
  *}
 
@@ -37,6 +39,19 @@ function NewResponsesCoreRequest(const AMessages: array of TMessage;
   const ATools: array of TToolSpec; const AModel: string;
   ATemperature, ATopP: Double; AMaxTokens: Integer; ASeed: Int64;
   const AToolChoice: TToolChoice
+  ): nextpas.core.agent.base.TCompletionRequest;
+{ code888 消息组 → core 消息组（chat 家系：system 合并由 core 编码器去重，
+  空 system 丢弃；user/assistant 空文本保留空串（旧出站恒发 content）；
+  thinking 预合并（#10 连）单段透传（core 以 reasoning_content 回显，
+  多段直连）；tool 无结果时合成空占位（旧出站同形不断轮次））。 }
+function MapChatMessages(const AMsgs: array of TMessage
+  ): nextpas.core.agent.base.TMessageArray;
+{ 组装 core chat 请求记录（哨兵门控同 responses；penalties 经 R3d 反哺位透传）。 }
+function NewChatCoreRequest(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec; const AModel: string;
+  ATemperature, ATopP: Double; AMaxTokens: Integer; ASeed: Int64;
+  AFrequencyPenalty, APresencePenalty: Double;
+  const AStop: TStopSequences; const AToolChoice: TToolChoice
   ): nextpas.core.agent.base.TCompletionRequest;
 
 implementation
@@ -251,6 +266,207 @@ begin
     Result.MaxTokens := AMaxTokens;
   if SeedIsSet(ASeed) then
     Result.Seed := ASeed;
+  MapResponsesToolChoice(AToolChoice, LMode, LName);
+  Result.ToolChoice := LMode;
+  Result.ToolChoiceName := LName;
+end;
+
+function MapChatUser(const AMsg: TMessage
+  ): nextpas.core.agent.base.TMessage;
+var
+  I: Integer;
+  P: nextpas.core.agent.base.TPart;
+  LMime, LB64: string;
+  LHasImage: Boolean;
+begin
+  Result := Default(nextpas.core.agent.base.TMessage);
+  Result.Role := nextpas.core.agent.base.mrUser;
+  Result.Parts := nil;
+  LHasImage := False;
+  for I := 0 to High(AMsg.Parts) do
+    if (AMsg.Parts[I].Kind = pkImage) and
+      SplitImageDataUri(AMsg.Parts[I].ImageRef, LMime, LB64) then
+    begin
+      LHasImage := True;
+      Break;
+    end;
+  if LHasImage then
+  begin
+    { 图文混排：逐 part 保序（空文本/不可编码图跳过；旧多模态分支同口径） }
+    for I := 0 to High(AMsg.Parts) do
+    begin
+      if (AMsg.Parts[I].Kind = pkText) and (AMsg.Parts[I].Text <> '') then
+      begin
+        P := Default(nextpas.core.agent.base.TPart);
+        P.Kind := nextpas.core.agent.base.pkText;
+        P.Text := AMsg.Parts[I].Text;
+        PushPart(Result.Parts, P);
+      end
+      else if (AMsg.Parts[I].Kind = pkImage) and
+        SplitImageDataUri(AMsg.Parts[I].ImageRef, LMime, LB64) then
+      begin
+        P := Default(nextpas.core.agent.base.TPart);
+        P.Kind := nextpas.core.agent.base.pkImage;
+        P.ImageUrl := AMsg.Parts[I].ImageRef;
+        PushPart(Result.Parts, P);
+      end;
+    end;
+  end;
+  if not LHasImage then
+  begin
+    { 纯文本恒发 content（空亦发空串，旧出站同形） }
+    P := Default(nextpas.core.agent.base.TPart);
+    P.Kind := nextpas.core.agent.base.pkText;
+    P.Text := MessageTextContent(AMsg);
+    PushPart(Result.Parts, P);
+  end;
+end;
+
+function MapChatAssistant(const AMsg: TMessage
+  ): nextpas.core.agent.base.TMessage;
+var
+  I: Integer;
+  P: nextpas.core.agent.base.TPart;
+  LArgs, LThink: string;
+begin
+  Result := Default(nextpas.core.agent.base.TMessage);
+  Result.Role := nextpas.core.agent.base.mrAssistant;
+  Result.Parts := nil;
+  { 文本恒占一段（空亦占，旧 content 空串/null 由编码器按工具位决） }
+  P := Default(nextpas.core.agent.base.TPart);
+  P.Kind := nextpas.core.agent.base.pkText;
+  P.Text := MessageTextContent(AMsg);
+  PushPart(Result.Parts, P);
+  { 思考预合并单段透传（core 以 reasoning_content 回显；多段直连备用） }
+  LThink := '';
+  for I := 0 to High(AMsg.Parts) do
+    if AMsg.Parts[I].Kind = pkThinking then
+    begin
+      if LThink <> '' then
+        LThink := LThink + #10;
+      LThink := LThink + AMsg.Parts[I].Text;
+    end;
+  if LThink <> '' then
+  begin
+    P := Default(nextpas.core.agent.base.TPart);
+    P.Kind := nextpas.core.agent.base.pkThinking;
+    P.Text := LThink;
+    PushPart(Result.Parts, P);
+  end;
+  for I := 0 to High(AMsg.Parts) do
+    if AMsg.Parts[I].Kind = pkToolUse then
+    begin
+      LArgs := string(AMsg.Parts[I].ToolUse.Input);
+      if LArgs = '' then
+        LArgs := '{}';
+      P := Default(nextpas.core.agent.base.TPart);
+      P.Kind := nextpas.core.agent.base.pkToolCall;
+      P.ToolCallId := AMsg.Parts[I].ToolUse.Id;
+      P.ToolName := AMsg.Parts[I].ToolUse.Name;
+      P.ArgumentsJson :=
+        nextpas.core.agent.base.TJsonText(LArgs);
+      PushPart(Result.Parts, P);
+    end;
+end;
+
+function MapChatTool(const AMsg: TMessage
+  ): nextpas.core.agent.base.TMessage;
+var
+  I: Integer;
+  P: nextpas.core.agent.base.TPart;
+begin
+  Result := Default(nextpas.core.agent.base.TMessage);
+  Result.Role := nextpas.core.agent.base.mrTool;
+  Result.Parts := nil;
+  for I := 0 to High(AMsg.Parts) do
+    if AMsg.Parts[I].Kind = pkToolResult then
+    begin
+      P := Default(nextpas.core.agent.base.TPart);
+      P.Kind := nextpas.core.agent.base.pkToolResult;
+      P.ToolCallId := AMsg.Parts[I].ToolResult.Id;
+      P.ResultJson := nextpas.core.agent.base.TJsonText(
+        ToolResultText(AMsg.Parts[I].ToolResult));
+      P.IsError := not AMsg.Parts[I].ToolResult.Ok;
+      PushPart(Result.Parts, P);
+    end;
+  if Length(Result.Parts) = 0 then
+  begin
+    { 无结果占位（旧出站空 id 断轮续发同形，不断轮次） }
+    P := Default(nextpas.core.agent.base.TPart);
+    P.Kind := nextpas.core.agent.base.pkToolResult;
+    P.ToolCallId := '';
+    P.ResultJson := nextpas.core.agent.base.TJsonText(
+      MessageTextContent(AMsg));
+    PushPart(Result.Parts, P);
+  end;
+end;
+
+function MapChatMessages(const AMsgs: array of TMessage
+  ): nextpas.core.agent.base.TMessageArray;
+var
+  I: Integer;
+  C: nextpas.core.agent.base.TMessage;
+  P: nextpas.core.agent.base.TPart;
+  LText: string;
+begin
+  Result := nil;
+  for I := 0 to High(AMsgs) do
+  begin
+    case AMsgs[I].Role of
+      mrSystem:
+        begin
+          LText := MessageTextContent(AMsgs[I]);
+          if LText = '' then
+            Continue;
+          C := Default(nextpas.core.agent.base.TMessage);
+          C.Role := nextpas.core.agent.base.mrSystem;
+          P := Default(nextpas.core.agent.base.TPart);
+          P.Kind := nextpas.core.agent.base.pkText;
+          P.Text := LText;
+          SetLength(C.Parts, 1);
+          C.Parts[0] := P;
+        end;
+      mrUser:
+        C := MapChatUser(AMsgs[I]);
+      mrAssistant:
+        C := MapChatAssistant(AMsgs[I]);
+      mrTool:
+        C := MapChatTool(AMsgs[I]);
+    end;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := C;
+  end;
+end;
+
+function NewChatCoreRequest(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec; const AModel: string;
+  ATemperature, ATopP: Double; AMaxTokens: Integer; ASeed: Int64;
+  AFrequencyPenalty, APresencePenalty: Double;
+  const AStop: TStopSequences; const AToolChoice: TToolChoice
+  ): nextpas.core.agent.base.TCompletionRequest;
+var
+  LMode: nextpas.core.agent.base.TToolChoiceMode;
+  LName: string;
+  I: Integer;
+begin
+  Result := nextpas.core.agent.base.TCompletionRequest.New(AModel);
+  Result.Messages := MapChatMessages(AMessages);
+  Result.Tools := MapResponsesTools(ATools);
+  if TemperatureIsSet(ATemperature) then
+    Result.Temperature := ATemperature;
+  if TopPIsSet(ATopP) then
+    Result.TopP := ATopP;
+  if AMaxTokens > 0 then
+    Result.MaxTokens := AMaxTokens;
+  if SeedIsSet(ASeed) then
+    Result.Seed := ASeed;
+  if PenaltyIsSet(AFrequencyPenalty) then
+    Result.FrequencyPenalty := AFrequencyPenalty;
+  if PenaltyIsSet(APresencePenalty) then
+    Result.PresencePenalty := APresencePenalty;
+  SetLength(Result.StopSequences, Length(AStop));
+  for I := 0 to High(AStop) do
+    Result.StopSequences[I] := AStop[I];
   MapResponsesToolChoice(AToolChoice, LMode, LName);
   Result.ToolChoice := LMode;
   Result.ToolChoiceName := LName;

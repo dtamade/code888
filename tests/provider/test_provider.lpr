@@ -373,7 +373,8 @@ begin
   Req := Mock.LastRequest;
   CheckEqual('POST', Req.Method, 'method');
   CheckTrue(Pos('/chat/completions', Req.URL) > 0, 'url path');
-  CheckTrue(Pos('"stream":false', Req.Body) > 0, 'stream false');
+  { R3d：core 全家 stream:true-only，非流省略（服务端缺省即非流） }
+  CheckTrue(Pos('"stream":false', Req.Body) = 0, 'non-stream omits flag');
   CheckTrue(Pos('ping-oa', Req.Body) > 0, 'user in body');
   CheckTrue(Pos('gpt-mock', Req.Body) > 0, 'model in body');
   CheckEqual('Bearer sk-secret', FindLLMHeader(Req.Headers, 'Authorization'),
@@ -2066,6 +2067,44 @@ begin
   CheckTrue(Pos('"seed"', Body) = 0, 'no invent seed');
   CheckTrue(Pos('"frequency_penalty"', Body) = 0, 'no invent freq');
   CheckTrue(Pos('"presence_penalty"', Body) = 0, 'no invent pres');
+end;
+
+{ R3d：chat 出站委托 core 编码（penalties/thinking 经反哺保住；
+  stream:false 省略、system 合并单条；对照 opencode 同形） }
+procedure TestOpenAIChatEncodeDelegation;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Parts: array of TPart;
+  J, Rest: string;
+  N, P: Integer;
+begin
+  SetLength(Msgs, 3);
+  Msgs[0] := MakeTextMessage('s1', mrSystem, 'sys-a');
+  Msgs[1] := MakeTextMessage('s2', mrSystem, 'sys-b');
+  SetLength(Parts, 2);
+  Parts[0] := MakeThinkingPart('plan-a');
+  Parts[1] := MakeTextPart('answer');
+  Msgs[2] := MakeMessage('a1', mrAssistant, Parts);
+  SetLength(Tools, 0);
+  J := BuildOpenAIChatRequestJSON(Msgs, Tools, 'gpt-4o', False,
+    CTempUnset, 0, UnsetToolChoice, CTopPUnset, nil, CSeedUnset, 0.5, 0.25);
+  CheckTrue(Pos('"frequency_penalty"', J) > 0, 'penalties kept via backfeed');
+  CheckTrue(Pos('"reasoning_content"', J) > 0, 'thinking kept via backfeed');
+  CheckTrue(Pos('plan-a', J) > 0, 'thinking text kept');
+  CheckTrue(Pos('"stream":false', J) = 0, 'non-stream omits flag');
+  N := 0;
+  Rest := J;
+  repeat
+    P := Pos('"role":"system"', Rest);
+    if P = 0 then
+      Break;
+    Inc(N);
+    Delete(Rest, 1, P);
+  until False;
+  CheckEqual(Int64(1), Int64(N), 'system merged to one');
+  CheckTrue(Pos('sys-a', J) > 0, 'sys-a kept');
+  CheckTrue(Pos('sys-b', J) > 0, 'sys-b kept');
 end;
 
 procedure TestAnthropicTopKWire;
@@ -5393,6 +5432,7 @@ begin
   T.Test('Registry reregister overwrites', @TestRegistryReregisterOverwrites);
   T.Test('Empty tools omits tools array', @TestEmptyToolsOmitsToolsArray);
   T.Test('OpenAI sampling extras wire', @TestOpenAISamplingExtrasWire);
+  T.Test('OpenAI chat encode delegation', @TestOpenAIChatEncodeDelegation);
   T.Test('Anthropic top_k wire', @TestAnthropicTopKWire);
   T.Test('429 Retry-After header', @Test429RetryAfterHeader);
   T.Test('429 without Retry-After', @Test429WithoutRetryAfter);
