@@ -908,6 +908,37 @@ begin
   CheckTrue(not IsLoopbackAddress('::ffff:127.example.com'), 'mapped hostname');
 end;
 
+{ B164 red: daemon 选项纯解析必须 strict——重复 last-wins 静默绑错端口/
+  地址是真 bug（daemon 本体阻塞不可 e2e，纯函数直测；B161/B162 先例） }
+procedure TestParseServerDaemonOptions;
+var
+  AAddr, AUds, AErr: string;
+  APort: UInt16;
+begin
+  CheckTrue(ParseServerDaemonOptions([], AAddr, APort, AUds, AErr)
+    and (AAddr = '127.0.0.1') and (APort = 0) and (AUds = ''),
+    'defaults: loopback + ephemeral port, no uds');
+  CheckTrue(ParseServerDaemonOptions(['--addr', '0.0.0.0', '--port', '8080'],
+    AAddr, APort, AUds, AErr) and (AAddr = '0.0.0.0') and (APort = 8080),
+    'explicit addr+port pass through');
+  CheckTrue(ParseServerDaemonOptions(['--uds', '/tmp/x.sock'],
+    AAddr, APort, AUds, AErr) and (AUds = '/tmp/x.sock'), 'uds passes through');
+  CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--port', '9090'],
+    AAddr, APort, AUds, AErr), 'dup --port rejected');
+  CheckFalse(ParseServerDaemonOptions(['--addr', 'a', '--addr', 'b'],
+    AAddr, APort, AUds, AErr), 'dup --addr rejected');
+  CheckFalse(ParseServerDaemonOptions(['--uds', 'a', '--uds', 'b'],
+    AAddr, APort, AUds, AErr), 'dup --uds rejected');
+  CheckFalse(ParseServerDaemonOptions(['--addr', ''],
+    AAddr, APort, AUds, AErr), 'empty --addr rejected');
+  CheckFalse(ParseServerDaemonOptions(['--uds', ''],
+    AAddr, APort, AUds, AErr), 'empty --uds rejected');
+  CheckFalse(ParseServerDaemonOptions(['--port', 'nope'],
+    AAddr, APort, AUds, AErr), 'bad --port rejected');
+  CheckFalse(ParseServerDaemonOptions(['--bogus'],
+    AAddr, APort, AUds, AErr), 'unknown option rejected');
+end;
+
 procedure TestCliM11Completion;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['completion', 'bash'])), 'completion bash -> 0');
@@ -9152,6 +9183,7 @@ begin
   T.Test('cli doctor row wording (B77)', @TestCliDoctorRowText);
   T.Test('cli safe port parse (B94)', @TestStrToUInt16Safe);
   T.Test('cli loopback address (B100)', @TestIsLoopbackAddress);
+  T.Test('cli daemon options strict (B164)', @TestParseServerDaemonOptions);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);

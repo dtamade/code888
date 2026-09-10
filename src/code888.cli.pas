@@ -95,6 +95,13 @@ function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
 { M12 S11: 端口解析（全数字 → UInt16；非法/越界 → 0）}
 function StrToUInt16Safe(const S: string): UInt16;
+{ B164: server daemon 选项纯解析——缺省 addr=127.0.0.1/port=0/uds=''；
+  重复 --addr/--port/--uds → False（B161 先例，防笔误绑错端口）；
+  显式空 --addr/--uds → False（B162 先例，与缺省不可区分是 bug）；
+  缺值/未知选项/非法 port → False（词面与分支旧文案逐字对齐）。
+  daemon 本体阻塞不可 e2e，纯函数直测；分支侧只剩打印+Exit(1)。 }
+function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
+  out APort: UInt16; out AUds, AErr: string): Boolean;
 { M12 后置刀：回环地址判定（127/8 + ::1 + localhost；门测直驱 B100，实现见
   implementation 段——仅驱动 daemon 启动提示行；S15 鉴权无 loopback 豁免） }
 function IsLoopbackAddress(const AAddr: string): Boolean;
@@ -870,6 +877,8 @@ var
   { M12 后置刀: UDS 控制面路径 + 鉴权 token }
   DUds: string;
   DToken: string;
+  { B164: daemon 纯解析错误词（分支打印 `error: server daemon ` + 此后缀） }
+  DErr: string;
   { M12 后置刀: --uds 父目录权限校验 + server schema --out }
   DDir: string;
   DInfo: TFileInfo;
@@ -1464,50 +1473,11 @@ begin
         DPort := 0;
         DUds := '';
         DToken := '';
-        I := 0;
-        while I < Length(Rest) do
+        { B164: 选项解析收敛到纯函数（重复/显式空 strict；词面逐字对齐旧分支） }
+        if not ParseServerDaemonOptions(Rest, DAddr, DPort, DUds, DErr) then
         begin
-          if Rest[I] = '--addr' then
-          begin
-            if I + 1 >= Length(Rest) then
-            begin
-              WriteLn(StdErr, 'error: server daemon --addr requires a value');
-              Exit(1);
-            end;
-            Inc(I);
-            DAddr := Rest[I];
-          end
-          else if Rest[I] = '--port' then
-          begin
-            if I + 1 >= Length(Rest) then
-            begin
-              WriteLn(StdErr, 'error: server daemon --port requires a value');
-              Exit(1);
-            end;
-            Inc(I);
-            DPort := StrToUInt16Safe(Rest[I]);
-            if DPort = 0 then
-            begin
-              WriteLn(StdErr, 'error: server daemon --port invalid');
-              Exit(1);
-            end;
-          end
-          else if Rest[I] = '--uds' then
-          begin
-            if I + 1 >= Length(Rest) then
-            begin
-              WriteLn(StdErr, 'error: server daemon --uds requires a path');
-              Exit(1);
-            end;
-            Inc(I);
-            DUds := Rest[I];
-          end
-          else
-          begin
-            WriteLn(StdErr, 'error: server daemon unknown option: ' + Rest[I]);
-            Exit(1);
-          end;
-          Inc(I);
+          WriteLn(StdErr, 'error: server daemon ', DErr);
+          Exit(1);
         end;
         { 鉴权 token 解析（env → file → 首启生成）；失败 = 配置错误 → 拒启 }
         try
@@ -1854,6 +1824,98 @@ begin
       Exit;
   end;
   Result := UInt16(V);
+end;
+
+{ B164: daemon 选项纯解析实现（分支旧循环逐行搬运 + Seen 守卫；错误词面
+  保持分支旧文案 `error: server daemon ` 后缀原样，调用方只加前缀打印） }
+function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
+  out APort: UInt16; out AUds, AErr: string): Boolean;
+var
+  I: Integer;
+  AddrSeen, PortSeen, UdsSeen: Boolean;
+begin
+  AAddr := '127.0.0.1';
+  APort := 0;
+  AUds := '';
+  AErr := '';
+  AddrSeen := False;
+  PortSeen := False;
+  UdsSeen := False;
+  Result := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--addr' then
+    begin
+      if AddrSeen then
+      begin
+        AErr := 'duplicate --addr';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--addr requires a value';
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := '--addr requires a non-empty value';
+        Exit;
+      end;
+      AAddr := ARest[I];
+      AddrSeen := True;
+    end
+    else if ARest[I] = '--port' then
+    begin
+      if PortSeen then
+      begin
+        AErr := 'duplicate --port';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--port requires a value';
+        Exit;
+      end;
+      Inc(I);
+      APort := StrToUInt16Safe(ARest[I]);
+      if APort = 0 then
+      begin
+        AErr := '--port invalid';
+        Exit;
+      end;
+      PortSeen := True;
+    end
+    else if ARest[I] = '--uds' then
+    begin
+      if UdsSeen then
+      begin
+        AErr := 'duplicate --uds';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--uds requires a path';
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := '--uds requires a non-empty path';
+        Exit;
+      end;
+      AUds := ARest[I];
+      UdsSeen := True;
+    end
+    else
+    begin
+      AErr := 'unknown option: ' + ARest[I];
+      Exit;
+    end;
+    Inc(I);
+  end;
+  Result := True;
 end;
 
 { M13×D-Deep7 刀 9: server 直跑档位告知——无交互确认渠道，对齐 analyze
