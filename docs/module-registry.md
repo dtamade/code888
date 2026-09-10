@@ -18,7 +18,7 @@
 | `tools` | L2 | protocol, workspace；Fetch 等 **实现内 core.http**；**exec 取消经 core.async.cancellation（令牌桥直达 TChild Kill）+ core.thread.intf（TToolContext.Cancel，B65）** | focused-runtime | D25 |
 | `hooks` | L2 | protocol, **session（THookContext.Session 只读引用，M10 S2）** + **config（来源/信任键，M10 S5）**；**core.thread（外部执行器调度单元，M10 §3.2）+ core.time（10ms 固定窗口限流）** | focused-runtime | 不可阻塞；外部执行器已过本表审查（调度单元=core.thread 同步原语，见 [hooks/EXECUTOR.md](./hooks/EXECUTOR.md)） |
 | `config` | L2 | protocol 约定；**core.toml**（+ core.fs.watch） | focused-runtime | D9 |
-| `provider` | L2 | protocol；**core.http + core.json**（实现内；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配，不做协议逻辑）；**自写协议适配，无厂商 SDK**（openai_compat / anthropic_messages / openai_responses） | source-contract | D18/D22/D28 |
+| `provider` | L2 | protocol；**core.http + core.json**（实现内；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配，不做协议逻辑）；**core.agent.base**（R1 值词汇桥 `provider.coremapping`：finish/usage/error 纯映射，不做协议逻辑）；**自写协议适配，无厂商 SDK**（openai_compat / anthropic_messages / openai_responses） | source-contract | D18/D22/D28 |
 | `tui` | L2 | **core.tui**（建议 ext/full）；runtime **命令/快照面 only** + `session` 只读 + `workspace.restore` 只读恢复 + `workspace/git` 发现包装；装配点 `fs/path` 只读（cwd/home/项目根输入）+ **`core.checksum.fnv64`**（选区/图片指纹，见 bridge §4） | source-contract | D27 |
 | `cli` | L1 | runtime, tools, server（分发）；**core.process**（argv/沙箱）+ **core.fs/path/console**（config 发现只读 + 文本输出） | focused-runtime | D22/D23 |
 | `server` | L2 | protocol, runtime（池化多实例执行 turn）；传输可用 **core** json/process/net 能力；工具面仅 `--tools` 装配；**+ `tui.tree` 唯一例外**：纯函数 `FormatTokensCompact` 复用（S16 tokenSummary 紧凑串；S42 家在 tui.tree，无状态无 IO，非视图耦合；B9 六维审计登记，promptlib→tui.complete 同例） | source-contract | D24 |

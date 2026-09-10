@@ -11,6 +11,8 @@ uses
   nextpas.core.base,
   nextpas.core.test,
   nextpas.core.io.intf,
+  nextpas.core.agent.base, { B198: core 值侧显式全限定引用；置 code888.* 之前，
+    裸名仍归 code888 词表（后 win），core 侧一律单元全限定 }
   code888.protocol,
   code888.provider,
   code888.provider.fake,
@@ -22,6 +24,7 @@ uses
   code888.provider.responses,
   code888.provider.replay,
   code888.provider.assemble,
+  code888.provider.coremapping, { B198 R1 值词汇桥 }
   nextpas.core.os.env,
   nextpas.core.platform.time,
   code888.runtime,
@@ -2263,6 +2266,83 @@ begin
   CheckTrue(Pos('provider=anthropic', Note) > 0, 'drift names session side');
   CheckTrue(Pos('provider=fake', Note) > 0, 'drift names current side');
   CheckTrue(Pos('migrated', Note) > 0, 'drift migrated marker');
+end;
+
+{ B198 R1: core 值词汇桥（终端 shaping 三件：finish/usage/error）。
+  按名映射，永不 Ord() 直转——两边同名枚举序不同
+  （role/fr/kind 皆然，见 pain-red 类型对照），直转即静默错位。 }
+procedure TestCoreMappingFinish;
+begin
+  CheckEqual(Ord(code888.protocol.frUnknown),
+    Ord(CoreFinishToCode888Finish(nextpas.core.agent.base.frNone)), 'none->unknown');
+  CheckEqual(Ord(code888.protocol.frStop),
+    Ord(CoreFinishToCode888Finish(nextpas.core.agent.base.frStop)), 'stop');
+  CheckEqual(Ord(code888.protocol.frLength),
+    Ord(CoreFinishToCode888Finish(nextpas.core.agent.base.frLength)), 'length');
+  CheckEqual(Ord(code888.protocol.frToolCalls),
+    Ord(CoreFinishToCode888Finish(nextpas.core.agent.base.frToolCalls)), 'toolcalls');
+  CheckEqual(Ord(code888.protocol.frContentFilter),
+    Ord(CoreFinishToCode888Finish(nextpas.core.agent.base.frContentFilter)), 'filter');
+end;
+
+procedure TestCoreMappingUsage;
+var
+  CU: nextpas.core.agent.base.TTokenUsage;
+  U: TTokenUsage;
+  HasU: Boolean;
+begin
+  CU := Default(nextpas.core.agent.base.TTokenUsage);
+  CU.InputTokens := 1;
+  CU.OutputTokens := 2;
+  CU.CacheReadInputTokens := nextpas.core.agent.base.CUsageUnknown;
+  CU.CacheWriteInputTokens := nextpas.core.agent.base.CUsageUnknown;
+  CU.ReasoningTokens := nextpas.core.agent.base.CUsageUnknown;
+  CoreUsageToCode888Usage(CU, U, HasU);
+  CheckTrue(HasU, 'known has usage');
+  CheckEqual(Int64(1), U.InputTokens, 'input');
+  CheckEqual(Int64(2), U.OutputTokens, 'output');
+  CheckEqual(Int64(0), U.CacheReadInputTokens, 'unknown collapses zero');
+  CheckEqual(Int64(3), U.TotalTokens, 'total saturating sum');
+  CU.InputTokens := nextpas.core.agent.base.CUsageUnknown;
+  CU.OutputTokens := nextpas.core.agent.base.CUsageUnknown;
+  CoreUsageToCode888Usage(CU, U, HasU);
+  CheckFalse(HasU, 'all unknown no usage');
+  CheckEqual(Int64(0), U.TotalTokens, 'unknown total zero');
+end;
+
+procedure TestCoreMappingError;
+begin
+  CheckEqual(Ord(lecUnauthorized),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecAuthentication)), 'auth');
+  CheckEqual(Ord(lecRateLimited),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecRateLimited)), 'rate');
+  CheckEqual(Ord(lecContextOverflow),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecContextOverflow)), 'overflow');
+  CheckEqual(Ord(lecProtocolMalformed),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecProtocol)), 'protocol');
+  CheckEqual(Ord(lecCancelled),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecCancelled)), 'cancel');
+  CheckEqual(Ord(lecTransport),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecTransport)), 'transport');
+  CheckEqual(Ord(lecTransport),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecTimeout)), 'timeout folds');
+  CheckEqual(Ord(lecTransport),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecServer)), 'server folds');
+  { 有损腿（code888 无对应码，显式钉住不静默漂移）：invalid/notfound/config/
+    toolfailed/budget/none 全落 other；调用方以 sdkError Kind 为前置，
+    aecNone 永不进本函数 }
+  CheckEqual(Ord(lecOther),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecInvalidRequest)), 'invalid');
+  CheckEqual(Ord(lecOther),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecNotFound)), 'notfound');
+  CheckEqual(Ord(lecOther),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecConfig)), 'config');
+  CheckEqual(Ord(lecOther),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecToolFailed)), 'toolfail');
+  CheckEqual(Ord(lecOther),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecBudgetExhausted)), 'budget');
+  CheckEqual(Ord(lecOther),
+    Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecNone)), 'none totality');
 end;
 
 { ── 刀 42：环境仓库配置扫描（D-Deep8 下半场）────────────────────────────── }
@@ -5292,6 +5372,9 @@ begin
   T.Test('B188 canonical provider name', @TestCanonicalProviderName);
   T.Test('B193 configured provider name', @TestConfiguredProviderName);
   T.Test('B193 compare resume provider', @TestCompareResumeProvider);
+  T.Test('B198 core mapping finish', @TestCoreMappingFinish);
+  T.Test('B198 core mapping usage', @TestCoreMappingUsage);
+  T.Test('B198 core mapping error', @TestCoreMappingError);
   if not T.Run then
     Halt(1);
 end.
