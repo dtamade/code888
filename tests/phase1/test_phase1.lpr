@@ -244,6 +244,10 @@ begin
     '/tmp/code888-schema-dup2.json'])), 'server schema dup --out -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--out', ''])),
     'server schema empty --out -> 1');
+  { B165 red: unwritable --out must fail closed with a clean error exit,
+    not an unhandled core exception + backtrace (rc=217) }
+  CheckEqual(Int64(2), Int64(RunCli(['server', 'schema', '--out',
+    '/nonexistent-dir-xyz/b165-schema.json'])), 'server schema bad --out -> 2');
 end;
 
 { M11: --config 旗标：加载校验 + 退出码 3 }

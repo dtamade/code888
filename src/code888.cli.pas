@@ -1568,7 +1568,18 @@ begin
         SchemaText := BuildServerSchema;
         if SchemaOut <> '' then
         begin
-          WriteFileText(SchemaOut, SchemaText);
+          { B165 fail-closed: unwritable path must be a clean error exit,
+            not an unhandled core exception + backtrace (daemon auth
+            ResolveServerToken branch precedent: `on E: Exception`) }
+          try
+            WriteFileText(SchemaOut, SchemaText);
+          except
+            on E: Exception do
+            begin
+              WriteLn(StdErr, 'error: server schema: ', E.Message);
+              Exit(2);
+            end;
+          end;
           WriteLn('wrote ' + SchemaOut);
         end
         else
