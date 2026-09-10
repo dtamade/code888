@@ -414,7 +414,8 @@ begin
   CheckTrue(Pos('/v1/messages', Req.URL) > 0, 'messages path');
   CheckTrue(Pos('"max_tokens":2048', Req.Body) > 0, 'max_tokens');
   CheckTrue(Pos('sys-line', Req.Body) > 0, 'system lifted');
-  CheckTrue(Pos('"stream":false', Req.Body) > 0, 'stream false');
+  { R3e：core 全家 stream:true-only，非流省略（服务端缺省即非流） }
+  CheckTrue(Pos('"stream":false', Req.Body) = 0, 'non-stream omits flag');
   CheckEqual('ak-secret', FindLLMHeader(Req.Headers, 'x-api-key'), 'x-api-key');
   CheckTrue(FindLLMHeader(Req.Headers, 'anthropic-version') <> '', 'version hdr');
 end;
@@ -1667,7 +1668,10 @@ begin
   Opts.ToolChoice := ToolChoiceNone;
   P.ChatCompletionOpts(Msgs, Tools, Opts);
   Body := Mock.LastRequest.Body;
-  CheckTrue(Pos('"type":"none"', Body) > 0, 'none');
+  { R3e：none 收敛为 omit tools+choice（opencode 同形； outcome 等价，
+    模型无工具可调）；旧 `{type:none}` 不再上送 }
+  CheckTrue(Pos('"tools"', Body) = 0, 'none omits tools');
+  CheckTrue(Pos('tool_choice', Body) = 0, 'none omits choice');
 
   Mock := TMockLLMTransport.Create;
   Mock.EnqueueResponse(200,
@@ -2142,6 +2146,31 @@ begin
   Comp := P.ChatCompletion(Msgs, Tools);
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"top_k"', Body) = 0, 'no invent top_k');
+end;
+
+{ R3e：anthropic 出站委托 core 编码（top_k 经反哺保住；none 改 omit
+  tools+choice；stream 省略；对照 opencode 同形） }
+procedure TestAnthropicEncodeDelegation;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  J: string;
+begin
+  SetLength(Msgs, 2);
+  Msgs[0] := MakeTextMessage('s1', mrSystem, 'sys-a');
+  Msgs[1] := MakeTextMessage('m1', mrUser, 'hi-ant');
+  SetLength(Tools, 1);
+  Tools[0] := MakeToolSpec('search', 's',
+    TOwnedJson('{"type":"object"}'), pcRead, seNone);
+  J := BuildAnthropicMessagesRequestJSON(Msgs, Tools, 'claude-x', 256,
+    False, CTempUnset, UnsetToolChoice, CTopPUnset, nil, 5);
+  CheckTrue(Pos('"top_k":5', J) > 0, 'top_k kept via backfeed');
+  CheckTrue(Pos('sys-a', J) > 0, 'system kept');
+  CheckTrue(Pos('"stream":false', J) = 0, 'non-stream omits flag');
+  J := BuildAnthropicMessagesRequestJSON(Msgs, Tools, 'claude-x', 256,
+    False, CTempUnset, ToolChoiceNone, CTopPUnset, nil, 0);
+  CheckTrue(Pos('"tools"', J) = 0, 'none omits tools');
+  CheckTrue(Pos('tool_choice', J) = 0, 'none omits choice');
 end;
 
 procedure Test429RetryAfterHeader;
@@ -5434,6 +5463,7 @@ begin
   T.Test('OpenAI sampling extras wire', @TestOpenAISamplingExtrasWire);
   T.Test('OpenAI chat encode delegation', @TestOpenAIChatEncodeDelegation);
   T.Test('Anthropic top_k wire', @TestAnthropicTopKWire);
+  T.Test('Anthropic encode delegation', @TestAnthropicEncodeDelegation);
   T.Test('429 Retry-After header', @Test429RetryAfterHeader);
   T.Test('429 without Retry-After', @Test429WithoutRetryAfter);
   T.Test('configured provider (S25)', @TestConfiguredProvider);

@@ -19,7 +19,8 @@ uses
   nextpas.core.agent.base, { core 词表一律单元全限定；裸名归 code888 域模型 }
   code888.protocol,
   code888.provider,
-  code888.provider.adaptercommon;
+  code888.provider.adaptercommon,
+  code888.provider.anthropic;
 
 { code888 消息组 → core 消息组（role 按名；空消息丢弃：旧出站同口径跳过）。
   文本以 MessageTextContent 口径合并（多段换行连，与旧单 input_text 一致）；
@@ -51,6 +52,21 @@ function NewChatCoreRequest(const AMessages: array of TMessage;
   const ATools: array of TToolSpec; const AModel: string;
   ATemperature, ATopP: Double; AMaxTokens: Integer; ASeed: Int64;
   AFrequencyPenalty, APresencePenalty: Double;
+  const AStop: TStopSequences; const AToolChoice: TToolChoice
+  ): nextpas.core.agent.base.TCompletionRequest;
+{ code888 消息组 → core 消息组（anthropic 家系：role 直通（mrTool 由编码器
+  落 user）；空文本跳过；不可编码图跳过（http(s) URL 透传，厂商原生支持，
+  旧出站静默丢弃，意图增益）；错位 part（user 内 thinking/toolcall、
+  assistant 内 image/result）透传由编码器 fail-closed（旧出站容忍发怪线，
+  从严）；空消息合成空文本占位（旧出站同形）；工具参数原样透传（编码器
+  校验归一，旧出站 verbatim））。 }
+function MapAnthropicMessages(const AMsgs: array of TMessage
+  ): nextpas.core.agent.base.TMessageArray;
+{ 组装 core anthropic 请求记录（max_tokens 必填：未设位补缺省，旧出站同口径；
+  top_k 经 R3e 反哺位透传；none 由编码器收敛为 omit tools+choice）。 }
+function NewAnthropicCoreRequest(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec; const AModel: string;
+  AMaxTokens: Integer; ATemperature, ATopP: Double; ATopK: Integer;
   const AStop: TStopSequences; const AToolChoice: TToolChoice
   ): nextpas.core.agent.base.TCompletionRequest;
 
@@ -464,6 +480,155 @@ begin
     Result.FrequencyPenalty := AFrequencyPenalty;
   if PenaltyIsSet(APresencePenalty) then
     Result.PresencePenalty := APresencePenalty;
+  SetLength(Result.StopSequences, Length(AStop));
+  for I := 0 to High(AStop) do
+    Result.StopSequences[I] := AStop[I];
+  MapResponsesToolChoice(AToolChoice, LMode, LName);
+  Result.ToolChoice := LMode;
+  Result.ToolChoiceName := LName;
+end;
+
+function IsHttpImageRef(const ARef: string): Boolean;
+begin
+  Result := (System.Copy(ARef, 1, 7) = 'http://') or
+    (System.Copy(ARef, 1, 8) = 'https://');
+end;
+
+procedure PushAnthropicPart(var AParts: nextpas.core.agent.base.TPartArray;
+  const AMsg: TMessage; I: Integer; var AKept: Boolean);
+var
+  P: nextpas.core.agent.base.TPart;
+  LMime, LB64, LArgs: string;
+begin
+  case AMsg.Parts[I].Kind of
+    pkText:
+      if AMsg.Parts[I].Text <> '' then
+      begin
+        P := Default(nextpas.core.agent.base.TPart);
+        P.Kind := nextpas.core.agent.base.pkText;
+        P.Text := AMsg.Parts[I].Text;
+        PushPart(AParts, P);
+        AKept := True;
+      end;
+    pkThinking:
+      if AMsg.Parts[I].Text <> '' then
+      begin
+        P := Default(nextpas.core.agent.base.TPart);
+        P.Kind := nextpas.core.agent.base.pkThinking;
+        P.Text := AMsg.Parts[I].Text;
+        PushPart(AParts, P);
+        AKept := True;
+      end;
+    pkToolUse:
+      begin
+        LArgs := string(AMsg.Parts[I].ToolUse.Input);
+        P := Default(nextpas.core.agent.base.TPart);
+        P.Kind := nextpas.core.agent.base.pkToolCall;
+        P.ToolCallId := AMsg.Parts[I].ToolUse.Id;
+        P.ToolName := AMsg.Parts[I].ToolUse.Name;
+        P.ArgumentsJson :=
+          nextpas.core.agent.base.TJsonText(LArgs);
+        PushPart(AParts, P);
+        AKept := True;
+      end;
+    pkToolResult:
+      begin
+        P := Default(nextpas.core.agent.base.TPart);
+        P.Kind := nextpas.core.agent.base.pkToolResult;
+        P.ToolCallId := AMsg.Parts[I].ToolResult.Id;
+        P.ResultJson := nextpas.core.agent.base.TJsonText(
+          ToolResultText(AMsg.Parts[I].ToolResult));
+        P.IsError := not AMsg.Parts[I].ToolResult.Ok;
+        PushPart(AParts, P);
+        AKept := True;
+      end;
+    pkImage:
+      if SplitImageDataUri(AMsg.Parts[I].ImageRef, LMime, LB64) or
+        IsHttpImageRef(AMsg.Parts[I].ImageRef) then
+      begin
+        P := Default(nextpas.core.agent.base.TPart);
+        P.Kind := nextpas.core.agent.base.pkImage;
+        P.ImageUrl := AMsg.Parts[I].ImageRef;
+        PushPart(AParts, P);
+        AKept := True;
+      end;
+  end;
+end;
+
+function MapAnthropicMessages(const AMsgs: array of TMessage
+  ): nextpas.core.agent.base.TMessageArray;
+var
+  I, J: Integer;
+  C: nextpas.core.agent.base.TMessage;
+  P: nextpas.core.agent.base.TPart;
+  LText: string;
+  LKept: Boolean;
+begin
+  Result := nil;
+  for I := 0 to High(AMsgs) do
+  begin
+    case AMsgs[I].Role of
+      mrSystem:
+        begin
+          LText := MessageTextContent(AMsgs[I]);
+          if LText = '' then
+            Continue;
+          C := Default(nextpas.core.agent.base.TMessage);
+          C.Role := nextpas.core.agent.base.mrSystem;
+          P := Default(nextpas.core.agent.base.TPart);
+          P.Kind := nextpas.core.agent.base.pkText;
+          P.Text := LText;
+          SetLength(C.Parts, 1);
+          C.Parts[0] := P;
+        end;
+    else
+      begin
+        C := Default(nextpas.core.agent.base.TMessage);
+        case AMsgs[I].Role of
+          mrUser: C.Role := nextpas.core.agent.base.mrUser;
+          mrAssistant: C.Role := nextpas.core.agent.base.mrAssistant;
+          mrTool: C.Role := nextpas.core.agent.base.mrTool;
+        end;
+        LKept := False;
+        for J := 0 to High(AMsgs[I].Parts) do
+          PushAnthropicPart(C.Parts, AMsgs[I], J, LKept);
+        if not LKept then
+        begin
+          P := Default(nextpas.core.agent.base.TPart);
+          P.Kind := nextpas.core.agent.base.pkText;
+          P.Text := '';
+          PushPart(C.Parts, P);
+        end;
+      end;
+    end;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := C;
+  end;
+end;
+
+function NewAnthropicCoreRequest(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec; const AModel: string;
+  AMaxTokens: Integer; ATemperature, ATopP: Double; ATopK: Integer;
+  const AStop: TStopSequences; const AToolChoice: TToolChoice
+  ): nextpas.core.agent.base.TCompletionRequest;
+var
+  LMode: nextpas.core.agent.base.TToolChoiceMode;
+  LName: string;
+  I: Integer;
+begin
+  Result := nextpas.core.agent.base.TCompletionRequest.New(AModel);
+  Result.Messages := MapAnthropicMessages(AMessages);
+  Result.Tools := MapResponsesTools(ATools);
+  if AMaxTokens > 0 then
+    Result.MaxTokens := AMaxTokens
+  else
+    Result.MaxTokens := CDefaultMaxTokens;
+  if TemperatureIsSet(ATemperature) then
+    Result.Temperature := ATemperature;
+  if TopPIsSet(ATopP) then
+    Result.TopP := ATopP;
+  if ATopK > 0 then
+    Result.TopK := ATopK;
   SetLength(Result.StopSequences, Length(AStop));
   for I := 0 to High(AStop) do
     Result.StopSequences[I] := AStop[I];

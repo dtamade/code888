@@ -5,7 +5,12 @@
 > 门面：[../CONTRACT.md](../CONTRACT.md)  
 > 对照：opencode `packages/llm/src/protocols/anthropic-messages.ts`；官方 Messages + stream events。
 
-**范围：** `POST /v1/messages`（`stream:true|false`）。  
+**范围：** `POST /v1/messages`（`stream:true` 仅流式上送，非流省略）。
+
+**R3e（2026-09-10）：** 出站 JSON 装配委托 core `EncodeAnthropicRequest`
+单一真相源（域模型经 `code888.provider.reqmapping` 译为 core 请求记录；
+`top_k` 经核心反哺位保住；`none` 收敛为 omit tools+choice；错位 part 由
+编码器 fail-closed；工具参数/scheme 由编码器校验归一）。  
 **禁止**把 Claude 假装成 OpenAI chat/completions 糊弄（D28）。
 
 ---
@@ -18,7 +23,7 @@
 |------|------|
 | `model` | Options.Model |
 | `max_tokens` | **必填**（Anthropic 要求）；Options.MaxTokens≤0 时用适配器默认（须文档常量，如 4096） |
-| `stream` | 流式路径 true |
+| `stream` | 流式路径 `true`；非流省略（core 全家 true-only） |
 | `temperature` | Options；可省略 |
 | `top_p` | Options.TopP；unset 省略 |
 | `top_k` | Options.TopK；**≤0 省略** |
@@ -26,7 +31,7 @@
 | `system` | 所有 `Role=system` 的 text parts 拼接；或单条 system |
 | `messages` | 仅 user/assistant/tool 轮次（见下） |
 | `tools` | TToolSpec → Anthropic tools 格式 |
-| `tool_choice` | `TToolChoice`：auto→`{type:auto}`；required→`{type:any}`；none→`{type:none}`；named→`{type:tool,name}`；**unset 省略** |
+| `tool_choice` | `TToolChoice`：auto→`{type:auto}`；required→`{type:any}`；named→`{type:tool,name}`；**unset 省略**；none→省略 tools+choice（opencode 同形，结果等价） |
 
 **Header（适配器私有）：** `x-api-key`、`anthropic-version`（实现钉版本号）。
 

@@ -10,9 +10,10 @@ unit code888.provider.anthropic;
 interface
 
 uses
+  nextpas.core.agent.base,
+  nextpas.core.agent.client.anthropic.encode,
   nextpas.core.base,
   nextpas.core.json,
-  nextpas.core.json.builder,
   nextpas.core.json.value,
   nextpas.core.text,
   nextpas.core.text.conv,
@@ -120,15 +121,20 @@ function ParseAnthropicSSE(const Body: string; out Acc: TStreamDeltaArray;
 procedure EnsureAnthropicMessagesRegistered(
   const AModel: string = 'claude-sonnet-4-20250514');
 
+const
+  { Anthropic max_tokens 必填：未设位静默缺省（core 编码器 fail-fast，
+    翻译层补齐，旧出站同口径） }
+  CDefaultMaxTokens = CODE888_PROVIDER_ANTHROPIC_DEFAULT_MAX_TOKENS;
+
 implementation
 
 uses
   nextpas.core.http.sse,
   nextpas.core.io.intf,
-  nextpas.core.platform.thread;
+  nextpas.core.platform.thread,
+  code888.provider.reqmapping;
 
 const
-  CDefaultMaxTokens = CODE888_PROVIDER_ANTHROPIC_DEFAULT_MAX_TOKENS;
   CAnthropicVersion = '2023-06-01';
 
 type
@@ -220,212 +226,16 @@ function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
   AMaxTokens: Integer; AStream: Boolean; ATemperature: Double;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences; ATopK: Integer): string;
+{ R3e：域模型经 reqmapping 译为 core 请求记录，JSON 装配归 core 编码器
+  （top_k 经反哺位保住；none 收敛为 omit tools+choice；stream 全家
+  true-only 非流省略；system 由编码器合并去重；max_tokens 未设位补缺省） }
 var
-  B: IJsonBuilder;
-  I, J: Integer;
-  SysAcc, Role, Args, Txt: string;
-  LMime, LB64: string;
-  MaxT: Integer;
-  WroteBlock: Boolean;
+  Req: nextpas.core.agent.base.TCompletionRequest;
 begin
-  if AMaxTokens <= 0 then
-    MaxT := CDefaultMaxTokens
-  else
-    MaxT := AMaxTokens;
-  SysAcc := '';
-  B := JsonBuilder(1024);
-  B.BeginObject;
-  B.Key('model'); B.Str(AModel);
-  B.Key('max_tokens'); B.Int(MaxT); { Anthropic 必填 }
-  B.Key('stream'); B.Bool(AStream);
-  if TemperatureIsSet(ATemperature) then
-  begin
-    B.Key('temperature'); B.Float(ATemperature);
-  end;
-  if TopPIsSet(ATopP) then
-  begin
-    B.Key('top_p'); B.Float(ATopP);
-  end;
-  if ATopK > 0 then
-  begin
-    B.Key('top_k'); B.Int(ATopK);
-  end;
-  if Length(AStop) > 0 then
-  begin
-    B.Key('stop_sequences');
-    B.BeginArray;
-    for I := 0 to High(AStop) do
-      B.Str(AStop[I]);
-    B.EndArray;
-  end;
-  { tool_choice：auto→(type:auto)；required→any；none→(type:none)；named→tool }
-  if ToolChoiceIsSet(AToolChoice) then
-  begin
-    B.Key('tool_choice');
-    B.BeginObject;
-    case AToolChoice.Kind of
-      tckAuto:
-        begin
-          B.Key('type'); B.Str('auto');
-        end;
-      tckNone:
-        begin
-          B.Key('type'); B.Str('none');
-        end;
-      tckRequired:
-        begin
-          B.Key('type'); B.Str('any');
-        end;
-      tckNamed:
-        begin
-          B.Key('type'); B.Str('tool');
-          B.Key('name'); B.Str(AToolChoice.Name);
-        end;
-    else
-      B.Key('type'); B.Str('auto');
-    end;
-    B.EndObject;
-  end;
-  B.Key('messages');
-  B.BeginArray;
-  for I := 0 to High(Messages) do
-  begin
-    if Messages[I].Role = mrSystem then
-    begin
-      if SysAcc <> '' then
-        SysAcc := SysAcc + #10;
-      SysAcc := SysAcc + MessageTextContent(Messages[I]);
-      Continue;
-    end;
-    { Anthropic：tool_result 必须在 user content 块；mrTool → role=user }
-    case Messages[I].Role of
-      mrUser: Role := 'user';
-      mrAssistant: Role := 'assistant';
-      mrTool: Role := 'user';
-    else
-      Role := 'user';
-    end;
-    B.BeginObject;
-    B.Key('role'); B.Str(Role);
-    B.Key('content');
-    B.BeginArray;
-    WroteBlock := False;
-    for J := 0 to High(Messages[I].Parts) do
-    begin
-      case Messages[I].Parts[J].Kind of
-        pkText:
-          begin
-            Txt := Messages[I].Parts[J].Text;
-            if Txt <> '' then
-            begin
-              B.BeginObject;
-              B.Key('type'); B.Str('text');
-              B.Key('text'); B.Str(Txt);
-              B.EndObject;
-              WroteBlock := True;
-            end;
-          end;
-        pkThinking:
-          begin
-            { 原生 thinking 块（对标 opencode anthropic-messages）；签名/budget 产品面后移 }
-            Txt := Messages[I].Parts[J].Text;
-            if Txt <> '' then
-            begin
-              B.BeginObject;
-              B.Key('type'); B.Str('thinking');
-              B.Key('thinking'); B.Str(Txt);
-              B.EndObject;
-              WroteBlock := True;
-            end;
-          end;
-        pkToolUse:
-          begin
-            { assistant tool_use content block }
-            B.BeginObject;
-            B.Key('type'); B.Str('tool_use');
-            B.Key('id'); B.Str(Messages[I].Parts[J].ToolUse.Id);
-            B.Key('name'); B.Str(Messages[I].Parts[J].ToolUse.Name);
-            Args := string(Messages[I].Parts[J].ToolUse.Input);
-            if Args = '' then
-              Args := '{}';
-            B.Key('input'); B.RawJson(Args);
-            B.EndObject;
-            WroteBlock := True;
-          end;
-        pkToolResult:
-          begin
-            { user tool_result content block（Messages 原生） }
-            B.BeginObject;
-            B.Key('type'); B.Str('tool_result');
-            B.Key('tool_use_id'); B.Str(Messages[I].Parts[J].ToolResult.Id);
-            B.Key('content'); B.Str(ToolResultText(Messages[I].Parts[J].ToolResult));
-            if not Messages[I].Parts[J].ToolResult.Ok then
-            begin
-              B.Key('is_error'); B.Bool(True);
-            end;
-            B.EndObject;
-            WroteBlock := True;
-          end;
-        pkImage:
-          begin
-            { 刀 56：base64 image block（data URI 拆 mime+载荷；白名单外跳过） }
-            if SplitImageDataUri(Messages[I].Parts[J].ImageRef, LMime, LB64) then
-            begin
-              B.BeginObject;
-              B.Key('type'); B.Str('image');
-              B.Key('source');
-              B.BeginObject;
-              B.Key('type'); B.Str('base64');
-              B.Key('media_type'); B.Str(LMime);
-              B.Key('data'); B.Str(LB64);
-              B.EndObject;
-              B.EndObject;
-              WroteBlock := True;
-            end;
-          end;
-      end;
-    end;
-    if not WroteBlock then
-    begin
-      B.BeginObject;
-      B.Key('type'); B.Str('text');
-      B.Key('text'); B.Str('');
-      B.EndObject;
-    end;
-    B.EndArray;
-    B.EndObject;
-  end;
-  B.EndArray;
-  if SysAcc <> '' then
-  begin
-    B.Key('system'); B.Str(SysAcc);
-  end;
-  if Length(Tools) > 0 then
-  begin
-    B.Key('tools');
-    B.BeginArray;
-    for I := 0 to High(Tools) do
-    begin
-      B.BeginObject;
-      B.Key('name'); B.Str(Tools[I].Name);
-      if Tools[I].Description <> '' then
-      begin
-        B.Key('description'); B.Str(Tools[I].Description);
-      end;
-      if string(Tools[I].Input) <> '' then
-      begin
-        B.Key('input_schema'); B.RawJson(string(Tools[I].Input));
-      end
-      else
-      begin
-        B.Key('input_schema'); B.RawJson('{"type":"object","properties":{}}');
-      end;
-      B.EndObject;
-    end;
-    B.EndArray;
-  end;
-  B.EndObject;
-  Result := B.ToString;
+  Req := NewAnthropicCoreRequest(Messages, Tools, AModel, AMaxTokens,
+    ATemperature, ATopP, ATopK, AStop, AToolChoice);
+  Result := nextpas.core.agent.client.anthropic.encode.EncodeAnthropicRequest(
+    Req, AStream);
 end;
 
 function MapAnthropicStop(const S: string): TFinishReason;
