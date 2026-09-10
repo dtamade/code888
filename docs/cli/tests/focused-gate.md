@@ -298,6 +298,16 @@
 | 空 HOME `RunCli(['-c','analyze','hi'])` | 返回 1 `no recent session`（对齐 ccContinue） |
 | 回归：无旗标 `analyze hi` 仍进 `cli-analyze` → 0 | 缺省路径零改 |
 
+**TC-FUNC-039**：`-r`/`-c`/`-s` 承诺域收敛（B179）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['-s','foo','doctor'])` / `session list` / `completion bash` / `worktree list` | 全 1 单行 `-r/-c/-s is only supported by analyze`（实现前全 0 照跑，旗标零效果） |
+| `RunCli(['-r','foo','server','schema'])` / `(['-c','server','schema'])` | 全 1（同上） |
+| `RunCli(['-s','foo','server','daemon','--port','18799'])`（门测内阻塞不可跑服务；只断言即时拒绝） | 返回 1（实现前起服务阻塞；真二进制复探：124 SERVING → 1） |
+| `RunCli(['-s','foo','server','lsp','--stdio'])` | 返回 1（同门；实现前起 stdio 服务） |
+| 回归：`-s foo version` / `help` → 0，裸 `-s foo` → 0，`-s demo analyze hi` → 0 | 契约明示忽略与合法组合零改（tui 豁免只由真二进制复探覆盖，门测内阻塞不直驱） |
+
 ---
 
 ## 3. 边界测试
@@ -475,12 +485,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 38 | P0 |
+| 核心功能 | TC-FUNC | 39 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **66** | — |
+| **合计** | — | **67** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

@@ -1226,6 +1226,19 @@ begin
     Exit(1);
   end;
 
+  { B179: -r/-c/-s 承诺域——会话旗标面（B178 消费 analyze + B174/B176
+    同族）。SessMode 唯一消费点是 analyze 的会话消解（B178）与裸
+    -r/-c/-s 自消费分支；version/help/tui 的忽略系契约明示（§6 + tui
+    行），其余命令带旗静默吞掉是同类 bug（用户以为会话生效其实没有；
+    最锋利一腿：`-s foo server daemon` 带死旗标照常起服务监听）。
+    用法错误先于副作用，与 B176 门相邻。 }
+  if (SessMode <> csmNone) and not (Cmd in [ccAnalyze, ccResume, ccContinue,
+    ccSessionId, ccVersion, ccHelp, ccTui]) then
+  begin
+    WriteLn(StdErr, 'error: -r/-c/-s is only supported by analyze');
+    Exit(1);
+  end;
+
   { B154: worktree v1 仅 plain 输出——显式 --format json/jsonl 直接拒绝，
     不静默忽略（fail-closed，与 --profile 误用门同口径） }
   if (Cmd in [ccWorktreeList, ccWorktreeCreate, ccWorktreeRemove,

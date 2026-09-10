@@ -93,6 +93,7 @@ procedure PrintHelp;
 2. 均未给出：对需要会话的子命令 → **新建**随机（或 UUIDv7）`session-id`。
 3. 分桶始终用当前 Workspace **逻辑根** 的 `workspace-key`（D19），不用易变进程 cwd。
 4. 按标题模糊匹配等 **后移**（非 D23）。
+5. `-r`/`-c`/`-s` 承诺域（B179：B174 `--format` + B176 `--tools` 同族）：唯一消费点是 analyze 的会话消解（B178）与裸旗标自消费分支；`version`/`help`/`tui` 的忽略系本契约明示；其余命令（doctor/session list/completion/worktree/server lsp·daemon·schema）带旗 → **1**（静默吞旗是 bug；最锋利一腿：`-s foo server daemon` 带死旗标照常起服务监听）。
 
 路径解析委托 `session.LoadSession` / 新建 + `SaveMeta`；cli **不**手写 jsonl。
 

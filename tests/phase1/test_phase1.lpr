@@ -1463,6 +1463,27 @@ begin
   end;
 end;
 
+{ B179 red: 会话旗标与非 analyze 命令组合被静默吞掉（B174/B176/B178
+  同族）。`-s foo doctor` 等照跑、旗标零效果；最锋利一腿：
+  `-s foo server daemon` 直接起服务（pain-red.log 真二进制取证 rc=124）。
+  修后除 analyze（B178 消费）/裸旗标（自消费）/version·help·tui
+  （契约明示忽略）外，带 SessMode 进其他命令 → 1 fail-closed。 }
+procedure TestCliSessionFlagScope;
+begin
+  { 域外组合 → 1（实现前 doctor/session-list/completion/worktree/
+    schema 全 0 照跑，daemon 起服务） }
+  CheckEqual(Int64(1), Int64(RunCli(['-s', 'foo', 'doctor'])), '-s doctor -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['-s', 'foo', 'session', 'list'])), '-s session list -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['-s', 'foo', 'completion', 'bash'])), '-s completion -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['-s', 'foo', 'worktree', 'list'])), '-s worktree list -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['-r', 'foo', 'server', 'schema'])), '-r schema -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['-c', 'server', 'schema'])), '-c schema -> 1');
+  { daemon 腿：门未立时该调用起服务阻塞门测，故只断言即时拒绝；
+    起服务与否由真二进制复探覆盖（124 → 1） }
+  CheckEqual(Int64(1), Int64(RunCli(['-s', 'foo', 'server', 'daemon', '--port', '18799'])), '-s daemon -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['-s', 'foo', 'server', 'lsp', '--stdio'])), '-s lsp -> 1');
+end;
+
 { M11: analyze 真跑——消息落盘 + 退出码 }
 procedure TestCliAnalyzeRuns;
 var
@@ -9556,6 +9577,7 @@ begin
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('cli output-last-message stripped (B177)', @TestCliOutputLastMessageStripped);
   T.Test('cli analyze honors session flags (B178)', @TestCliAnalyzeHonorsSessionFlags);
+  T.Test('cli session flag scope (B179)', @TestCliSessionFlagScope);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
