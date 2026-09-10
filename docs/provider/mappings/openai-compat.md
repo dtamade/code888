@@ -10,7 +10,9 @@
 
 **R3d（2026-09-10）：** 出站 JSON 装配委托 core `EncodeOpenAIRequest`
 单一真相源（域模型经 `code888.provider.reqmapping` 译为 core 请求记录；
-`penalties`/`reasoning_content` 经核心反哺位保住；system 由编码器合并去重
+`penalties` 经 `ExtraJson` 逃生舱透传（2026-09-11 core 主线改写后一等字段
+取消，同一 Float 写器/同一谓词，线值一致，键位尾部）、`reasoning_content`
+回显仍在；system 由编码器合并去重
 单条首发；o1/o3/gpt-5 前缀改 `max_completion_tokens`）。
 
 ---

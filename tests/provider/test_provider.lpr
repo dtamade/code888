@@ -2099,6 +2099,8 @@ begin
   J := BuildOpenAIChatRequestJSON(Msgs, Tools, 'gpt-4o', False,
     CTempUnset, 0, UnsetToolChoice, CTopPUnset, nil, CSeedUnset, 0.5, 0.25);
   CheckTrue(Pos('"frequency_penalty"', J) > 0, 'penalties kept via backfeed');
+  CheckTrue(Pos('"frequency_penalty":0.5', J) > 0, 'penalty value exact');
+  CheckTrue(Pos('"presence_penalty":0.25', J) > 0, 'penalty value exact');
   CheckTrue(Pos('"reasoning_content"', J) > 0, 'thinking kept via backfeed');
   CheckTrue(Pos('plan-a', J) > 0, 'thinking text kept');
   CheckTrue(Pos('"stream":false', J) = 0, 'non-stream omits flag');
