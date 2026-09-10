@@ -216,6 +216,12 @@
 |------|------|
 | `ParseServerDaemonOptions` 直测（daemon 本体阻塞不可 e2e）：`--port a --port b` / `--addr a --addr b` / `--uds a --uds b` / `--addr ''` / `--uds ''` | 全 False（对齐 B161–B163 先例；重复 last-wins 会静默绑错地址/端口）；缺省 `127.0.0.1/0/''`、显式合法值、坏 port、未知选项行为不变 |
 
+**TC-FUNC-028**：`server daemon --uds` 与 `--addr`/`--port` 互斥（B167）
+
+| 输入 | 预期 |
+|------|------|
+| `ParseServerDaemonOptions` 直测：`--uds x --addr y` / `--port n --uds x` | 全 False（UDS 分支恒胜，addr/port 静默变死旗标是 bug；fail-closed 同 B161–B166 口径） |
+
 ---
 
 ## 3. 边界测试
@@ -393,19 +399,19 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 27 | P0 |
+| 核心功能 | TC-FUNC | 28 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **55** | — |
+| **合计** | — | **56** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |
 |----------|----------|
 | CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012, TC-FUNC-018 |
-| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..027, TC-ERR-005..007 |
+| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..028, TC-ERR-005..007 |
 | CONTRACT §4 `--format` / `--allow` / `--deny` / `--output-last-message` | TC-FUNC-014/015/027 |
 | CONTRACT §4 `doctor` / `completion` 运维子命令 | TC-FUNC-016/017 |
 | CONTRACT §5 退出码 4/5 档（3=config 冻结） | TC-FUNC-016/017 |

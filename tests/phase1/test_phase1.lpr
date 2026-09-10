@@ -948,6 +948,12 @@ begin
     AAddr, APort, AUds, AErr), 'bad --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--bogus'],
     AAddr, APort, AUds, AErr), 'unknown option rejected');
+  { B167 red: --uds with --addr/--port leaves addr/port silently dead
+    (UDS branch wins); contradictory combo must be a usage error }
+  CheckFalse(ParseServerDaemonOptions(['--uds', '/tmp/a.sock', '--addr', '0.0.0.0'],
+    AAddr, APort, AUds, AErr), 'uds+addr rejected');
+  CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--uds', '/tmp/a.sock'],
+    AAddr, APort, AUds, AErr), 'uds+port rejected');
 end;
 
 procedure TestCliM11Completion;

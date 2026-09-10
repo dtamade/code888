@@ -364,7 +364,7 @@ begin
   WriteLn('  worktree remove <id>  Remove a managed worktree');
   WriteLn('  completion <shell>  Generate shell completion (bash|zsh)');
   WriteLn('  server lsp       LSP server over stdio (--stdio; --tools enables built-in tool surface)');
-  WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]);');
+  WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]; --uds exclusive);');
   WriteLn('                   auth: CODE888_SERVER_PASSWORD / home server.auth (0600)');
   WriteLn('                   --tools enables built-in tool surface');
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
@@ -1938,6 +1938,13 @@ begin
       Exit;
     end;
     Inc(I);
+  end;
+  { B167: --uds wins the branch unconditionally, leaving --addr/--port
+    silently dead — contradictory combo is a usage error (fail-closed) }
+  if (AUds <> '') and (AddrSeen or PortSeen) then
+  begin
+    AErr := '--uds cannot be combined with --addr/--port';
+    Exit;
   end;
   Result := True;
 end;
