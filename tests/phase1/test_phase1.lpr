@@ -1540,6 +1540,53 @@ begin
   end;
 end;
 
+{ B181 red: `analyze --help` 跑 turn 不烧帮助——各命令 `--help` 要么拒绝
+  （doctor/server/worktree → 1，completion → 5）要么直达 help，唯
+  analyze 把 `"--help"` 当 prompt 跑 turn 烧一次模型调用（生产即真实
+  LLM 花费；pain-red.log 真二进制取证 rc=0 且会话落盘）。修后精确单例
+  `--help`/`-h` → 打印帮助 → 0 且无会话副作用；多词照旧跑 turn。 }
+procedure TestCliAnalyzeHelpSingleton;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+  MissingCliAnalyze: Boolean;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'ahlp-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    { 单例 --help/-h → 0 且不建会话（实现前跑 turn 落盘 prompt "--help"） }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '--help'])), '--help -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '-h'])), '-h -> 0');
+    MissingCliAnalyze := False;
+    try
+      Sess := LoadSessionById(Home, 'cli-analyze');
+      Sess.Free;
+    except
+      on E: ESessionNotFound do
+        MissingCliAnalyze := True;
+    end;
+    CheckTrue(MissingCliAnalyze, 'no session on help');
+    { pin：多词含 help 照旧跑 turn（不误伤合法 prompt） }
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'help', 'me'])), 'help me -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckTrue(Sess.MessageCount >= 2, 'help me ran a turn');
+    finally
+      Sess.Free;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { M11: analyze 真跑——消息落盘 + 退出码 }
 procedure TestCliAnalyzeRuns;
 var
@@ -9635,6 +9682,7 @@ begin
   T.Test('cli analyze honors session flags (B178)', @TestCliAnalyzeHonorsSessionFlags);
   T.Test('cli session flag scope (B179)', @TestCliSessionFlagScope);
   T.Test('cli analyze rejects foreign flags (B180)', @TestCliAnalyzeRejectsForeignFlags);
+  T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);

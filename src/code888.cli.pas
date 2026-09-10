@@ -1438,6 +1438,16 @@ begin
           WriteLn(StdErr, 'error: analyze requires a prompt');
           Exit(1);
         end;
+        { B181: 精确单例 --help/-h → 打印帮助（各命令 --help 要么拒绝
+          要么直达 help，唯 analyze 把 `"--help"` 当 prompt 跑 turn 烧
+          模型调用；B175 同款最后 holdout 收官）。仅精确单例，多词
+          （`analyze --help foo`/`help me`）照旧跑 turn，不误伤合法
+          prompt；置会话消解前，故无会话副作用，`-s` 组合亦直达 0。 }
+        if (Length(Rest) = 1) and ((Rest[0] = '--help') or (Rest[0] = '-h')) then
+        begin
+          PrintHelp;
+          Exit(0);
+        end;
         Prompt := '';
         for K := 0 to High(Rest) do
         begin
