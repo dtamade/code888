@@ -1674,7 +1674,7 @@ begin
   P.ChatCompletionOpts(Msgs, Tools, Opts);
   Body := Mock.LastRequest.Body;
   { R3e：none 收敛为 omit tools+choice（opencode 同形； outcome 等价，
-    模型无工具可调）；旧 `{type:none}` 不再上送 }
+    模型无工具可调）；旧 type:none 对象形不再上送 }
   CheckTrue(Pos('"tools"', Body) = 0, 'none omits tools');
   CheckTrue(Pos('tool_choice', Body) = 0, 'none omits choice');
 
@@ -2180,6 +2180,36 @@ begin
   CheckTrue(Pos('tool_choice', J) = 0, 'none omits choice');
 end;
 
+{ 角色分区别针：四角色经真实装配入口，system 抽顶层、user/assistant 直通、
+  tool 落 user + tool_result；内层 case 穷尽（mrSystem 防御臂）后此分区别
+  随外层改动而静默错位。 }
+procedure TestAnthropicRolePartition;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Parts: array of TPart;
+  Res: TToolResult;
+  J: string;
+begin
+  SetLength(Msgs, 4);
+  Msgs[0] := MakeTextMessage('s1', mrSystem, 'sys-part');
+  Msgs[1] := MakeTextMessage('u1', mrUser, 'hi-part');
+  Msgs[2] := MakeTextMessage('a1', mrAssistant, 'ans-part');
+  Res := MakeToolResultOkText('call_p1', 'tool-out');
+  SetLength(Parts, 1);
+  Parts[0] := MakeToolResultPart(Res);
+  Msgs[3] := MakeMessage('t1', mrTool, Parts);
+  SetLength(Tools, 0);
+  J := BuildAnthropicMessagesRequestJSON(Msgs, Tools, 'claude-x', 256,
+    False, CTempUnset, UnsetToolChoice, CTopPUnset, nil, 0);
+  CheckTrue(Pos('sys-part', J) > 0, 'system kept');
+  CheckTrue(Pos('"system"', J) > 0, 'system top-level');
+  CheckTrue(Pos('hi-part', J) > 0, 'user kept');
+  CheckTrue(Pos('ans-part', J) > 0, 'assistant kept');
+  CheckTrue(Pos('tool-out', J) > 0, 'tool result kept');
+  CheckTrue(Pos('tool_result', J) > 0, 'tool lands tool_result');
+end;
+
 { R4：门面桥（TLLMProvider → core IAgentProvider，经 BLOCKED 注记单源）。
   以脚本化 responses provider 为内层，桥上行为与直调一致；
   降级消费以一败一成双脚本 provider 经 core fallback 兑现。 }
@@ -2251,7 +2281,6 @@ var
   P: TResponsesProvider;
   B: IAgentProvider;
   Req: nextpas.core.agent.base.TCompletionRequest;
-  M: nextpas.core.agent.base.TMessage;
   Raised: Boolean;
 begin
   P := TResponsesProvider.Create('gpt-test');
@@ -2261,7 +2290,7 @@ begin
     .WithUserText('hi');
   Raised := False;
   try
-    M := B.Complete(Req);
+    B.Complete(Req);
   except
     on E: EAgentError do
     begin
@@ -5697,6 +5726,7 @@ begin
   T.Test('OpenAI chat encode delegation', @TestOpenAIChatEncodeDelegation);
   T.Test('Anthropic top_k wire', @TestAnthropicTopKWire);
   T.Test('Anthropic encode delegation', @TestAnthropicEncodeDelegation);
+  T.Test('Anthropic role partition', @TestAnthropicRolePartition);
   T.Test('Agent bridge complete parity', @TestAgentBridgeCompleteParity);
   T.Test('Agent bridge stream parity', @TestAgentBridgeStreamParity);
   T.Test('Agent bridge error mapping', @TestAgentBridgeErrorMapping);

@@ -636,6 +636,8 @@ begin
           mrUser: C.Role := nextpas.core.agent.base.mrUser;
           mrAssistant: C.Role := nextpas.core.agent.base.mrAssistant;
           mrTool: C.Role := nextpas.core.agent.base.mrTool;
+          { mrSystem 走外层分支，此臂仅穷尽 case 消警告 + 防外层改动后静默归零 }
+          mrSystem: C.Role := nextpas.core.agent.base.mrSystem;
         end;
         LKept := False;
         for J := 0 to High(AMsgs[I].Parts) do
