@@ -28,6 +28,11 @@ uses
   code888.version;
 
 function ResolveConfiguredProvider: TLLMProvider;
+{ B186: `--provider <name>` 显式命名装配（analyze 唯一消费）。
+  已配置 family 直装；未知名 → EInvalidArgument（known 表）；
+  真 provider 缺 key → EInvalidArgument（点名缺失 env，不落运行时鉴权失败）；
+  fake/replay 零密钥直装。 }
+function ResolveNamedProvider(const AName: string): TLLMProvider;
 { C2-C4: IAgentProvider 韧性链装配（throttle→retry→fallback→hedge 外到内）。
   需 core worktree 在 -Fu。TLLMProvider 旧栈因类型不兼容 BLOCKED，见实现注释 }
 function AssembleResilientAgentProvider(const ACfg: TConfig;
@@ -50,10 +55,15 @@ uses
   nextpas.core.text.conv,
   code888.provider.transport,
   code888.provider.fake,
+  code888.provider.replay,
   code888.provider.http,
   code888.provider.anthropic,
   code888.provider.openai,
   code888.provider.responses;
+
+{ B186 前向：family 装配单源（定义在后，默认与命名装配共用） }
+function TryAssembleAnthropic(out AProv: TLLMProvider): Boolean; forward;
+function TryAssembleOpenAI(out AProv: TLLMProvider; AResponses: Boolean): Boolean; forward;
 
 { 刀 56：env 装配的真 provider 注入生产 H1 transport——修复既有缺口
   （此前 env 配 KEY 后 provider 无 transport 必失败，真 HTTP 出站不可达；
@@ -70,65 +80,124 @@ end;
 
 function ResolveConfiguredProvider: TLLMProvider;
 var
-  Key, Model, Base, Want: string;
+  P: TLLMProvider;
 begin
-  Key := GetEnv('CODE888_CLAUDE_API_KEY');
-  if Key <> '' then
-  begin
-    Model := GetEnv('CODE888_CLAUDE_MODEL');
-    if Model = '' then
-      Model := CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL;
-    EnsureAnthropicMessagesRegistered(Model);
-    Result := ResolveProvider('anthropic');
-    Result.SetAPIKey(Key);
-    Result.SetKeyEnvName('CODE888_CLAUDE_API_KEY');
-    { transport 注入点在具体类（基类只管 key/baseurl）；装配层类型受控 }
-    (Result as TAnthropicMessagesProvider).SetTransport(DefaultLLMTransport);
-    Base := GetEnv('CODE888_CLAUDE_BASE_URL');
-    if Base <> '' then
-      Result.SetBaseURL(Base);
-    { K64 真流式开关：CODE888_CLAUDE_STREAM=1 → SSE 活流出站（边读边解） }
-    if GetEnv('CODE888_CLAUDE_STREAM') = '1' then
-      (Result as TAnthropicMessagesProvider).SetStream(True);
-    Exit;
-  end;
-  Key := GetEnv('CODE888_OPENAI_API_KEY');
-  if Key <> '' then
-  begin
-    Model := GetEnv('CODE888_OPENAI_MODEL');
-    if Model = '' then
-      Model := CODE888_PROVIDER_DEFAULT_OPENAI_MODEL;
-    { Responses 形态显式 opt-in（同套 key/base/model env，无新密钥面） }
-    Want := GetEnv('CODE888_PROVIDER');
-    if LowerCase(Want) = 'openai_responses' then
-    begin
-      EnsureResponsesRegistered(Model);
-      Result := ResolveProvider('openai_responses');
-      Result.SetAPIKey(Key);
-      Result.SetKeyEnvName('CODE888_OPENAI_API_KEY');
-      (Result as TResponsesProvider).SetTransport(DefaultLLMTransport);
-      Base := GetEnv('CODE888_OPENAI_BASE_URL');
-      if Base <> '' then
-        Result.SetBaseURL(Base);
-      Exit;
-    end;
-    EnsureOpenAICompatRegistered(Model);
-    Result := ResolveProvider('openai_compat');
-    Result.SetAPIKey(Key);
-    Result.SetKeyEnvName('CODE888_OPENAI_API_KEY');
-    (Result as TOpenAICompatProvider).SetTransport(DefaultLLMTransport);
-    Base := GetEnv('CODE888_OPENAI_BASE_URL');
-    if Base <> '' then
-      Result.SetBaseURL(Base);
-    { K63 真流式开关：CODE888_OPENAI_STREAM=1 → SSE 活流出站（边读边解） }
-    if GetEnv('CODE888_OPENAI_STREAM') = '1' then
-      (Result as TOpenAICompatProvider).SetStream(True);
-    Exit;
-  end;
+  { B186: family 装配块抽 TryAssemble*（与命名装配同源；行为零变化） }
+  if TryAssembleAnthropic(P) then
+    Exit(P);
+  if TryAssembleOpenAI(P, LowerCase(GetEnv('CODE888_PROVIDER')) = 'openai_responses') then
+    Exit(P);
   if ProviderRegistered('fake') then
     Exit(ResolveProvider('fake'));
   EnsureFakeRegistered;
   Result := ResolveProvider('fake');
+end;
+
+{ B186: family 装配单源（默认装配与命名装配共用；缺 key → False，
+  由调用方定 fail-open（默认）或 fail-closed（命名，点名 env）） }
+function TryAssembleAnthropic(out AProv: TLLMProvider): Boolean;
+var
+  Key, Model, Base: string;
+begin
+  Key := GetEnv('CODE888_CLAUDE_API_KEY');
+  if Key = '' then
+    Exit(False);
+  Model := GetEnv('CODE888_CLAUDE_MODEL');
+  if Model = '' then
+    Model := CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL;
+  EnsureAnthropicMessagesRegistered(Model);
+  AProv := ResolveProvider('anthropic');
+  AProv.SetAPIKey(Key);
+  AProv.SetKeyEnvName('CODE888_CLAUDE_API_KEY');
+  { transport 注入点在具体类（基类只管 key/baseurl）；装配层类型受控 }
+  (AProv as TAnthropicMessagesProvider).SetTransport(DefaultLLMTransport);
+  Base := GetEnv('CODE888_CLAUDE_BASE_URL');
+  if Base <> '' then
+    AProv.SetBaseURL(Base);
+  { K64 真流式开关：CODE888_CLAUDE_STREAM=1 → SSE 活流出站（边读边解） }
+  if GetEnv('CODE888_CLAUDE_STREAM') = '1' then
+    (AProv as TAnthropicMessagesProvider).SetStream(True);
+  Result := True;
+end;
+
+{ B186: AResponses=True 强制 responses；False 强制 compat（显式命名压过
+  CODE888_PROVIDER opt-in；默认装配仍传 opt-in 判定，行为零变化） }
+function TryAssembleOpenAI(out AProv: TLLMProvider; AResponses: Boolean): Boolean;
+var
+  Key, Model, Base: string;
+begin
+  Key := GetEnv('CODE888_OPENAI_API_KEY');
+  if Key = '' then
+    Exit(False);
+  Model := GetEnv('CODE888_OPENAI_MODEL');
+  if Model = '' then
+    Model := CODE888_PROVIDER_DEFAULT_OPENAI_MODEL;
+  if AResponses then
+  begin
+    EnsureResponsesRegistered(Model);
+    AProv := ResolveProvider('openai_responses');
+    AProv.SetAPIKey(Key);
+    AProv.SetKeyEnvName('CODE888_OPENAI_API_KEY');
+    (AProv as TResponsesProvider).SetTransport(DefaultLLMTransport);
+    Base := GetEnv('CODE888_OPENAI_BASE_URL');
+    if Base <> '' then
+      AProv.SetBaseURL(Base);
+    Exit(True);
+  end;
+  EnsureOpenAICompatRegistered(Model);
+  AProv := ResolveProvider('openai_compat');
+  AProv.SetAPIKey(Key);
+  AProv.SetKeyEnvName('CODE888_OPENAI_API_KEY');
+  (AProv as TOpenAICompatProvider).SetTransport(DefaultLLMTransport);
+  Base := GetEnv('CODE888_OPENAI_BASE_URL');
+  if Base <> '' then
+    AProv.SetBaseURL(Base);
+  { K63 真流式开关：CODE888_OPENAI_STREAM=1 → SSE 活流出站（边读边解） }
+  if GetEnv('CODE888_OPENAI_STREAM') = '1' then
+    (AProv as TOpenAICompatProvider).SetStream(True);
+  Result := True;
+end;
+
+function ResolveNamedProvider(const AName: string): TLLMProvider;
+var
+  Key: string;
+  P: TLLMProvider;
+begin
+  Key := LowerCase(AName);
+  { B183 先例：显式缺省值 ≡ 缺省（fake/replay 零密钥直装） }
+  if Key = 'fake' then
+  begin
+    EnsureFakeRegistered;
+    Exit(ResolveProvider('fake'));
+  end;
+  if Key = 'replay' then
+  begin
+    EnsureReplayRegistered;
+    Exit(ResolveProvider('replay'));
+  end;
+  if (Key = 'anthropic') or (Key = 'anthropic_messages') or (Key = 'claude') then
+  begin
+    if not TryAssembleAnthropic(P) then
+      raise EInvalidArgument.Create('provider "' + AName +
+        '" requires CODE888_CLAUDE_API_KEY');
+    Exit(P);
+  end;
+  if (Key = 'openai') or (Key = 'openai_compat') then
+  begin
+    if not TryAssembleOpenAI(P, False) then
+      raise EInvalidArgument.Create('provider "' + AName +
+        '" requires CODE888_OPENAI_API_KEY');
+    Exit(P);
+  end;
+  if Key = 'openai_responses' then
+  begin
+    if not TryAssembleOpenAI(P, True) then
+      raise EInvalidArgument.Create('provider "' + AName +
+        '" requires CODE888_OPENAI_API_KEY');
+    Exit(P);
+  end;
+  raise EInvalidArgument.Create('unknown provider "' + AName +
+    '" (known: fake|anthropic|openai|openai_compat|openai_responses|replay)');
 end;
 
 { C2-C4: 韧性链装配 — 最外层 throttle→retry→fallback→hedge（API.md §装饰器组合）。

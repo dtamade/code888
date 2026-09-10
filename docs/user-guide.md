@@ -17,7 +17,7 @@ make code888            # 产物 build/bin/code888
 |------|------|
 | `code888 version` | 打印版本退出 |
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
-| `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message` |
+| `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools`、`--provider <name>` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message` |
 | `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/quit` 退出回 0）；无可用终端 → 退出 2 |
 | `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1；`--tools` 开内置工具面 |
 | `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown）；`--tools` 开内置工具面；重复 `--addr`/`--port`/`--uds` 或显式空 `--addr`/`--uds` → 退出 1；`--uds` 与 `--addr`/`--port` 同传 → 退出 1（UDS 恒胜，addr/port 会静默失效） |
@@ -44,6 +44,7 @@ make code888            # 产物 build/bin/code888
 - `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/session list 仅 plain|json，jsonl → 退出 1；worktree v1 仅 plain，显式传 json/jsonl → 退出 1；其余命令带非 plain `--format` → 退出 1；重复 `--format` → 退出 1）
 - `--allow/--deny <class…>`：权限规则参数（仅 analyze 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
 - `--output-last-message`：只打印末条 assistant（B177：解析即剥离，plain 缺省本就只打末条；analyze 外带旗 → 退出 1）
+- `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；仅 analyze 消费，缺省 fake；未知名/缺 key → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量）
 - `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）
 
 ## 3. 退出码
@@ -61,7 +62,7 @@ make code888            # 产物 build/bin/code888
 
 - **会话** = 一个 agent 对话的持久化跟踪，落盘在 `<CODE888_HOME>/sessions/<workspace-key>/<id>/`（默认 `~/.code888`）。权威数据 = `events.jsonl`（一行一事件）。
 - **workspace-key** = 工作区逻辑根的编码，决定会话分桶；`-c` 按它找最近会话。
-- **默认 provider 是 fake**（本地脚本回复，零网络、零成本）——跑通全流程用，不接真 LLM。
+- **默认 provider 是 fake**（本地脚本回复，零网络、零成本）——跑通全流程用，不接真 LLM。`analyze --provider anthropic|openai` 切真供应商（需对应 `CODE888_*_API_KEY`，缺 key → 退出 1）。
 - **工具默认关闭**（analyze / server 均以 `--tools` 打开）；Exec 为受控例外，须白名单（配置语境），默认空 = 全拒。
 
 ## 5. 快速上手

@@ -128,6 +128,8 @@ grok 重解凭证之 env 重读义 / opencode 具名错误之终态诚实。fake
 | anthropic_messages | D28；附录 [mappings/anthropic-messages.md](./mappings/anthropic-messages.md) |
 | openai_responses | D28 后补（2026-09-08 落地）：附录 [mappings/openai-responses.md](./mappings/openai-responses.md)；装配经 `CODE888_PROVIDER=openai_responses` 显式 opt-in（复用 openai key 系 env）；无厂商 SDK |
 
+**B186 命名装配（2026-09-10）**：`ResolveNamedProvider(name)`（`code888.provider.assemble`）——`--provider` 显式选择单源。`fake`/`replay` 零密钥直装；`anthropic`（含别名 `anthropic_messages`/`claude`）、`openai`/`openai_compat`、`openai_responses` 走 `TryAssembleAnthropic`/`TryAssembleOpenAI`（与 `ResolveConfiguredProvider` 同源同块；显式命名压过 `CODE888_PROVIDER` opt-in）；未知名/缺 key → `EInvalidArgument`（点名 known 表/缺失 env）。
+
 Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默认 CI。
 
 ---

@@ -138,6 +138,7 @@ uses
   code888.version,
   code888.protocol,
   code888.provider,
+  code888.provider.assemble,
   code888.provider.fake,
   code888.runtime,
   code888.tools,
@@ -387,6 +388,8 @@ begin
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');
   WriteLn('  --sandbox <s>              Explicit sandbox identity (none|bwrap; analyze only, same check)');
+  WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|');
+  WriteLn('                             openai_responses|replay; analyze only, default fake)');
   WriteLn;
   WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error | 4 doctor env problem | 5 completion unsupported');
 end;
@@ -957,6 +960,8 @@ var
   PCls: TPermissionClass;
   { M7×D19 刀 7: 显式身份旗标（--profile/--sandbox 词面；''=未请求） }
   ReqProfile, ReqSandbox: string;
+  { B186: 显式模型供应商（--provider 词面；''=缺省 fake 兜底） }
+  ReqProvider: string;
   { M7×D19 刀 7: analyze 生效档位/对比（Effective 值 + 拒绝面输出） }
   EffProfileParsed: TPermissionProfile;
   EffSandboxStr: string;
@@ -984,6 +989,7 @@ begin
   OutputLastMessage := False;
   ReqProfile := '';
   ReqSandbox := '';
+  ReqProvider := '';
   SetLength(CfgArgs, 0);
   I := 0;
   while I <= High(Args) do
@@ -1095,6 +1101,23 @@ begin
         Exit(1);
       end;
       ReqSandbox := Args[I];
+    end
+    { B186: 显式模型供应商（analyze 唯一消费；--profile/--sandbox 同款
+      缺值/重复 strict 拒绝；值合法性由命名装配 fail-closed，见 analyze 分支） }
+    else if A = '--provider' then
+    begin
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --provider requires a value');
+        Exit(1);
+      end;
+      Inc(I);
+      if ReqProvider <> '' then
+      begin
+        WriteLn(StdErr, 'error: duplicate --provider');
+        Exit(1);
+      end;
+      ReqProvider := Args[I];
     end
     else if A = '--config' then
     begin
@@ -1229,6 +1252,15 @@ begin
   if ToolsWanted and not (Cmd in [ccAnalyze, ccServerLsp, ccServerDaemon]) then
   begin
     WriteLn(StdErr, 'error: --tools is only supported by analyze, server lsp and server daemon');
+    Exit(1);
+  end;
+
+  { B186: --provider 承诺域——命名装配面（B176 --tools/--allow/--deny 同族）。
+    唯一消费点是 analyze 的命名装配；域外静默忽略是同类 bug
+    （用户以为指定模型生效其实跑 fake）。用法错误先于副作用。 }
+  if (ReqProvider <> '') and (Cmd <> ccAnalyze) then
+  begin
+    WriteLn(StdErr, 'error: --provider is only supported by analyze');
     Exit(1);
   end;
 
@@ -1569,8 +1601,10 @@ begin
             end;
           end;
         end;
-        { provider：注册表有则用；空表 fake 兜底（零网络默认） }
+        { B186: 显式命名装配——未知名/缺 key fail-closed 退出 1（不喂模型）；
+          缺省保持 fake 兜底零行为差 }
         Prov := nil;
+        if ReqProvider = '' then
         try
           Prov := ResolveProvider('fake');
         except
@@ -1578,6 +1612,16 @@ begin
           begin
             EnsureFakeRegistered('fake-reply');
             Prov := ResolveProvider('fake');
+          end;
+        end
+        else
+        try
+          Prov := ResolveNamedProvider(ReqProvider);
+        except
+          on E: EInvalidArgument do
+          begin
+            WriteLn(StdErr, 'error: --provider ', E.Message);
+            Exit(1);
           end;
         end;
         Rt := TRuntime.Create;

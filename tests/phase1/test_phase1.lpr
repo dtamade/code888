@@ -1557,6 +1557,52 @@ begin
   end;
 end;
 
+{ B186 red: `--provider` 无消费者——未知名/缺值/重复/域外全 rc=0 喂模型，
+  显式 fake 与缺省不可区分（pain-red.log 真二进制取证）。
+  修后 analyze 唯一消费：未知名/缺 key → 1；显式 fake ≡ 缺省（B183 先例）。 }
+procedure TestCliAnalyzeProvider;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  KeyAnsi, KeyVal: AnsiString;
+  Sess: TSession;
+  Msg: TMessage;
+begin
+  { 纯门腿：用法错误先于副作用，无需隔离 HOME }
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider', 'bogus'])), 'unknown -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider'])), 'missing value -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider', 'fake', '--provider', 'fake'])), 'dup -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['doctor', '--provider', 'fake'])), 'scope -> 1');
+  { 会话腿：隔离 HOME；显式 fake ≡ 缺省跑 turn 且 prompt 干净 }
+  Home := PathJoinN(['/tmp/code888-cfg', 'prov-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  { 缺 key 腿：保存并清空，保证断言与环境无关 }
+  KeyAnsi := 'CODE888_CLAUDE_API_KEY';
+  KeyVal := platform_env_get_str(KeyAnsi);
+  platform_env_set(PAnsiChar(KeyAnsi), PAnsiChar(AnsiString('')));
+  try
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider', 'anthropic'])), 'no key -> 1');
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'hi', '--provider', 'fake'])), 'explicit fake -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      Msg := Sess.GetMessage(0);
+      CheckEqual('hi', Msg.Parts[0].Text, 'prompt intact');
+    finally
+      Sess.Free;
+    end;
+  finally
+    platform_env_set(PAnsiChar(KeyAnsi), PAnsiChar(KeyVal));
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { B181 red: `analyze --help` 跑 turn 不烧帮助——各命令 `--help` 要么拒绝
   （doctor/server/worktree → 1，completion → 5）要么直达 help，唯
   analyze 把 `"--help"` 当 prompt 跑 turn 烧一次模型调用（生产即真实
@@ -9796,6 +9842,7 @@ begin
   T.Test('cli analyze honors session flags (B178)', @TestCliAnalyzeHonorsSessionFlags);
   T.Test('cli session flag scope (B179)', @TestCliSessionFlagScope);
   T.Test('cli analyze rejects foreign flags (B180)', @TestCliAnalyzeRejectsForeignFlags);
+  T.Test('cli analyze provider (B186)', @TestCliAnalyzeProvider);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);
