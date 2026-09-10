@@ -4866,10 +4866,13 @@ begin
     CTempUnset, 0);
   CheckTrue(Pos('"model"', J) > 0, 'has model');
   CheckTrue(Pos('"input"', J) > 0, 'has input');
-  CheckTrue(Pos('input_text', J) > 0, 'text part typed');
+  { R3c：core 对纯文本 user 用字符串 content 速记（与单 input_text 等价，
+    服务端同义）；图文混排仍为类型化数组 }
   CheckTrue(Pos('hi-resp', J) > 0, 'user text');
   CheckTrue(Pos('be brief', J) > 0, 'system kept');
-  CheckTrue(Pos('"stream"', J) > 0, 'stream flag present');
+  { R3c：core 全家 stream:true-only，非流省略（服务端缺省即非流；
+    对照 opencode/codex 同惯例） }
+  CheckTrue(Pos('"stream"', J) = 0, 'non-stream omits flag');
 end;
 
 procedure TestResponsesOutboundTools;
@@ -5142,9 +5145,10 @@ begin
     SetLength(Tools, 0);
     P.ChatCompletionOpts(Msgs, Tools, Opts);
     CheckTrue(Pos('"top_p"', P.LastRequestJSON) > 0, 'top_p sent');
-    CheckTrue(Pos('"stop"', P.LastRequestJSON) > 0, 'stop sent');
+    { R3c：stop 系 chat 专用线位，responses 路径不上送（对照 codex/opencode
+      皆无；旧出站误发，见 TestResponsesEncodeOmitsChatOnlyKnobs） }
+    CheckTrue(Pos('"stop"', P.LastRequestJSON) = 0, 'stop absent');
     CheckTrue(Pos('"seed"', P.LastRequestJSON) > 0, 'seed sent');
-    CheckTrue(Pos('halt', P.LastRequestJSON) > 0, 'stop value');
   finally
   end;
 end;
@@ -5166,6 +5170,27 @@ begin
   CheckEqual(Int64(3), Acc[High(Acc)].Usage.CacheReadInputTokens, 'cached');
   CheckEqual(Int64(7), Acc[High(Acc)].Usage.NonCachedInputTokens, 'noncached');
   CheckEqual(Int64(2), Acc[High(Acc)].Usage.ReasoningTokens, 'reasoning');
+end;
+
+{ R3c：responses 出站只发本家参数（chat 专用 stop/penalties 不上送；
+  system 走顶层 instructions，不再占 input 项；两家对照 codex/opencode） }
+procedure TestResponsesEncodeOmitsChatOnlyKnobs;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  J: string;
+begin
+  SetLength(Msgs, 2);
+  Msgs[0] := MakeTextMessage('s1', mrSystem, 'be brief');
+  Msgs[1] := MakeTextMessage('m1', mrUser, 'hi-resp');
+  SetLength(Tools, 0);
+  J := BuildResponsesRequestJSON(Msgs, Tools, 'gpt-test', False,
+    CTempUnset, 0, UnsetToolChoice, CTopPUnset, MakeStopSequences('halt'),
+    CSeedUnset, 0.1, 0.2);
+  CheckTrue(Pos('"stop"', J) = 0, 'stop absent on responses path');
+  CheckTrue(Pos('penalty', J) = 0, 'penalties absent on responses path');
+  CheckTrue(Pos('"instructions"', J) > 0, 'system merged to instructions');
+  CheckTrue(Pos('be brief', J) > 0, 'system text kept');
 end;
 
 procedure TestResponsesLiveBufferedEquivalence;
@@ -5432,6 +5457,7 @@ begin
   T.Test('Responses registered', @TestResponsesRegistered);
   T.Test('Responses done-only start end', @TestResponsesDoneOnlyStartEnd);
   T.Test('Responses sampling options', @TestResponsesSamplingOptions);
+  T.Test('Responses encode omits chat-only knobs', @TestResponsesEncodeOmitsChatOnlyKnobs);
   T.Test('Responses usage breakdown', @TestResponsesUsageBreakdown);
   T.Test('Responses live buffered equivalence', @TestResponsesLiveBufferedEquivalence);
   T.Test('Responses live incremental chunking', @TestResponsesLiveIncrementalChunking);

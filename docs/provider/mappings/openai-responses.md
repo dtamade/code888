@@ -7,9 +7,13 @@
 > opencode `packages/core/src/github-copilot/responses/openai-responses-language-model.ts`
 >（zod 事件分派）；grok-build 无 Responses/增量文本流先例（N/A，见 §3）。
 
-**范围：** `POST /v1/responses`（`stream:true|false`）。
+**范围：** `POST /v1/responses`（`stream:true` 仅流式上送，非流省略）。
 **禁止**把 Responses 假装成 chat/completions 糊弄（D28）：input/output
 项形态、事件名、usage 键名均按 Responses 线格式，不复用 chat 字段。
+
+**R3c（2026-09-10）：** 出站 JSON 装配委托 core `EncodeResponsesRequest`
+单一真相源（域模型经 `code888.provider.reqmapping` 译为 core 请求记录；
+`stop`/penalties 旧出站误发，本轮起不上送；system 改走顶层 `instructions`）。
 
 ---
 
@@ -20,10 +24,11 @@
 | wire | 来源 |
 |------|------|
 | `model` | Options.Model（实例默认经 `SetModel`） |
-| `stream` | 流式路径 true |
+| `stream` | 流式路径 `true`；非流省略（core 全家 true-only，服务端缺省即非流） |
 | `temperature` | Options；unset 省略 |
 | `max_output_tokens` | Options.MaxTokens；`>0` 才上送（注意键名非 `max_tokens`） |
-| `top_p` / `stop` / `seed` / `frequency_penalty` / `presence_penalty` | Options；unset/空省略（与 chat 适配同面） |
+| `top_p` / `seed` | Options；unset 省略（`stop`/penalties 系 chat 专用线位，R3c 起不上送） |
+| `instructions` | system 文本合并（core 去重拼接；input 内不再重复 system 项） |
 | `tool_choice` | `TToolChoice`：auto/none/required 字面；named→`{type:function,name}`；**unset 省略** |
 | `input` | protocol 轮次 → 输入项数组（见下） |
 | `tools` | TToolSpec → `{type:function,name,description?,parameters}` |
@@ -34,10 +39,10 @@
 
 | protocol 序列 | wire 输入项 |
 |---------------|-------------|
-| system 文本 | `{role:system, content:[{type:input_text,text}]}`（空文本跳过） |
-| user 文本 | `{role:user, content:[{type:input_text,text}]}`（空文本跳过） |
+| system 文本 | 顶层 `instructions`（R3c；空文本跳过，input 内无 system 项） |
+| user 文本 | `{role:user, content:"text"}` 字符串速记（与单 `input_text` 等义；空文本跳过） |
 | user 含可编码图 | 保序多模态：文本→`input_text`，图片→`input_image{image_url: data URI 全串}` |
-| assistant 文本/thinking | `{role:assistant, content:[{type:output_text,text}]}`（thinking 并入文本不断轮次；Responses 无 reasoning_content 输入位） |
+| assistant 文本 | `{role:assistant, content:[{type:output_text,text}]}`（多段按换行合并；thinking 不回喂，Responses 无 reasoning 输入位） |
 | assistant pkToolUse | `{type:function_call, call_id, name, arguments}`（空参→`{}`） |
 | mrTool pkToolResult | `{type:function_call_output, call_id, output}`（逐 result 一项） |
 

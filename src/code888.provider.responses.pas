@@ -16,11 +16,12 @@ unit code888.provider.responses;
 interface
 
 uses
+  nextpas.core.agent.base,
+  nextpas.core.agent.client.openai.responses.encode,
   nextpas.core.base,
   nextpas.core.http.sse,
   nextpas.core.io.intf,
   nextpas.core.json,
-  nextpas.core.json.builder,
   nextpas.core.json.value,
   nextpas.core.text,
   nextpas.core.text.builder,
@@ -30,6 +31,7 @@ uses
   code888.provider,
   code888.provider.adaptercommon,
   code888.provider.coremapping,
+  code888.provider.reqmapping,
   code888.provider.sse,
   code888.provider.transport;
 
@@ -164,9 +166,9 @@ type
     property Transport: ILLMTransport read FTransport;
   end;
 
-{ 出站：TMessage[] → Responses request JSON（input + tools + tool_choice；
-  system 进 role=system 输入项；工具调用/结果分别落 function_call /
-  function_call_output 输入项） }
+{ 出站：TMessage[] → Responses request JSON（R3c 起委托 core 编码单一真相源；
+  system 进顶层 instructions；stop/penalties 形参残留但不上送——Responses
+  无此线位，两家对照 codex/opencode 亦不发） }
 function BuildResponsesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double = CTempUnset;
@@ -297,28 +299,6 @@ begin
   Result := True;
 end;
 
-{ tool_choice：unset 省略；auto/none/required 字面；named → (type:function,name) }
-procedure WriteResponsesToolChoice(B: IJsonBuilder; const AChoice: TToolChoice);
-begin
-  if not ToolChoiceIsSet(AChoice) then
-    Exit;
-  B.Key('tool_choice');
-  case AChoice.Kind of
-    tckAuto: B.Str('auto');
-    tckNone: B.Str('none');
-    tckRequired: B.Str('required');
-    tckNamed:
-      begin
-        B.BeginObject;
-        B.Key('type'); B.Str('function');
-        B.Key('name'); B.Str(AChoice.Name);
-        B.EndObject;
-      end;
-  else
-    { tckUnset 已排除 }
-  end;
-end;
-
 function BuildResponsesRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
@@ -336,210 +316,14 @@ function BuildResponsesRequestJSON(const Messages: array of TMessage;
   const AStop: TStopSequences; ASeed: Int64;
   AFrequencyPenalty, APresencePenalty: Double): string;
 var
-  B: IJsonBuilder;
-  I, J: Integer;
-  Text, Args, Think: string;
-  LMime, LB64: string;
+  Req: nextpas.core.agent.base.TCompletionRequest;
 begin
-  B := JsonBuilder(1024);
-  B.BeginObject;
-  B.Key('model'); B.Str(AModel);
-  B.Key('stream'); B.Bool(AStream);
-  if TemperatureIsSet(ATemperature) then
-  begin
-    B.Key('temperature'); B.Float(ATemperature);
-  end;
-  if AMaxTokens > 0 then
-  begin
-    B.Key('max_output_tokens'); B.Int(AMaxTokens);
-  end;
-  if TopPIsSet(ATopP) then
-  begin
-    B.Key('top_p'); B.Float(ATopP);
-  end;
-  if Length(AStop) > 0 then
-  begin
-    B.Key('stop');
-    B.BeginArray;
-    for I := 0 to High(AStop) do
-      B.Str(AStop[I]);
-    B.EndArray;
-  end;
-  if SeedIsSet(ASeed) then
-  begin
-    B.Key('seed'); B.Int(ASeed);
-  end;
-  if PenaltyIsSet(AFrequencyPenalty) then
-  begin
-    B.Key('frequency_penalty'); B.Float(AFrequencyPenalty);
-  end;
-  if PenaltyIsSet(APresencePenalty) then
-  begin
-    B.Key('presence_penalty'); B.Float(APresencePenalty);
-  end;
-  WriteResponsesToolChoice(B, AToolChoice);
-  B.Key('input');
-  B.BeginArray;
-  for I := 0 to High(Messages) do
-  begin
-    case Messages[I].Role of
-      mrSystem:
-        begin
-          Text := MessageTextContent(Messages[I]);
-          if Text = '' then
-            Continue;
-          B.BeginObject;
-          B.Key('role'); B.Str('system');
-          B.Key('content');
-          B.BeginArray;
-          B.BeginObject;
-          B.Key('type'); B.Str('input_text');
-          B.Key('text'); B.Str(Text);
-          B.EndObject;
-          B.EndArray;
-          B.EndObject;
-        end;
-      mrTool:
-        begin
-          { tool 结果 → function_call_output（逐 result 一项） }
-          for J := 0 to High(Messages[I].Parts) do
-            if Messages[I].Parts[J].Kind = pkToolResult then
-            begin
-              B.BeginObject;
-              B.Key('type'); B.Str('function_call_output');
-              B.Key('call_id'); B.Str(Messages[I].Parts[J].ToolResult.Id);
-              B.Key('output');
-              B.Str(ToolResultText(Messages[I].Parts[J].ToolResult));
-              B.EndObject;
-            end;
-        end;
-      mrAssistant:
-        begin
-          { 文本历史 → assistant output_text；thinking 随文（Responses 无
-            reasoning_content 输入位，文本合并不断轮次） }
-          Text := MessageTextContent(Messages[I]);
-          Think := '';
-          for J := 0 to High(Messages[I].Parts) do
-            if Messages[I].Parts[J].Kind = pkThinking then
-            begin
-              if Think <> '' then
-                Think := Think + #10;
-              Think := Think + Messages[I].Parts[J].Text;
-            end;
-          if Think <> '' then
-          begin
-            if Text <> '' then
-              Text := Think + #10 + Text
-            else
-              Text := Think;
-          end;
-          if Text <> '' then
-          begin
-            B.BeginObject;
-            B.Key('role'); B.Str('assistant');
-            B.Key('content');
-            B.BeginArray;
-            B.BeginObject;
-            B.Key('type'); B.Str('output_text');
-            B.Key('text'); B.Str(Text);
-            B.EndObject;
-            B.EndArray;
-            B.EndObject;
-          end;
-          { 工具调用 → function_call 输入项（原生 wire，非纯文本糊弄） }
-          for J := 0 to High(Messages[I].Parts) do
-            if Messages[I].Parts[J].Kind = pkToolUse then
-            begin
-              Args := string(Messages[I].Parts[J].ToolUse.Input);
-              if Args = '' then
-                Args := '{}';
-              B.BeginObject;
-              B.Key('type'); B.Str('function_call');
-              B.Key('call_id'); B.Str(Messages[I].Parts[J].ToolUse.Id);
-              B.Key('name'); B.Str(Messages[I].Parts[J].ToolUse.Name);
-              B.Key('arguments'); B.Str(Args);
-              B.EndObject;
-            end;
-        end;
-    else
-      { mrUser：文本 input_text；可编码图片升级 input_image（保序） }
-      if MessageHasEncodableImage(Messages[I]) then
-      begin
-        B.BeginObject;
-        B.Key('role'); B.Str('user');
-        B.Key('content');
-        B.BeginArray;
-        for J := 0 to High(Messages[I].Parts) do
-        begin
-          if Messages[I].Parts[J].Kind = pkText then
-          begin
-            Text := Messages[I].Parts[J].Text;
-            if Text <> '' then
-            begin
-              B.BeginObject;
-              B.Key('type'); B.Str('input_text');
-              B.Key('text'); B.Str(Text);
-              B.EndObject;
-            end;
-          end
-          else if (Messages[I].Parts[J].Kind = pkImage) and
-                  SplitImageDataUri(Messages[I].Parts[J].ImageRef, LMime, LB64) then
-          begin
-            B.BeginObject;
-            B.Key('type'); B.Str('input_image');
-            B.Key('image_url'); B.Str(Messages[I].Parts[J].ImageRef);
-            B.EndObject;
-          end;
-        end;
-        B.EndArray;
-        B.EndObject;
-      end
-      else
-      begin
-        Text := MessageTextContent(Messages[I]);
-        if Text = '' then
-          Continue;
-        B.BeginObject;
-        B.Key('role'); B.Str('user');
-        B.Key('content');
-        B.BeginArray;
-        B.BeginObject;
-        B.Key('type'); B.Str('input_text');
-        B.Key('text'); B.Str(Text);
-        B.EndObject;
-        B.EndArray;
-        B.EndObject;
-      end;
-    end;
-  end;
-  B.EndArray;
-  if Length(Tools) > 0 then
-  begin
-    B.Key('tools');
-    B.BeginArray;
-    for I := 0 to High(Tools) do
-    begin
-      B.BeginObject;
-      B.Key('type'); B.Str('function');
-      B.Key('name'); B.Str(Tools[I].Name);
-      if Tools[I].Description <> '' then
-      begin
-        B.Key('description'); B.Str(Tools[I].Description);
-      end;
-      if string(Tools[I].Input) <> '' then
-      begin
-        B.Key('parameters'); B.RawJson(string(Tools[I].Input));
-      end
-      else
-      begin
-        B.Key('parameters'); B.RawJson('{}');
-      end;
-      B.EndObject;
-    end;
-    B.EndArray;
-  end;
-  B.EndObject;
-  Result := B.ToString;
+  { R3c：域模型经 reqmapping 译为 core 请求记录，JSON 装配归 core 编码器；
+    AStop/penalties 残留（TCompletionOptions 共用签名），本家无此线位不上送 }
+  Req := NewResponsesCoreRequest(Messages, Tools, AModel, ATemperature,
+    ATopP, AMaxTokens, ASeed, AToolChoice);
+  Result := nextpas.core.agent.client.openai.responses.encode.EncodeResponsesRequest(
+    Req, AStream);
 end;
 
 function BuildResponsesRequestJSON(const Messages: array of TMessage;
