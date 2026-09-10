@@ -1,0 +1,561 @@
+{**
+ * R4 门面桥：code888 TLLMProvider 薄封装为 core IAgentProvider。
+ *
+ * 兑现 assemble.pas BLOCKED 注记的替代方向（旧栈进 core 韧性装饰器）。
+ * 纯接缝：请求词表 core→域翻译；delta 逐项按名转码（两边同名枚举序不同，
+ * 永不 Ord() 直转）；取消经 Cancel 直达；重试/退避归调用方叠装的 core
+ * 装饰器，本单元不自重试（与 core 禁 provider 自重试同律）。
+ * 错误只译 ELLMError（非 ELLMError 原样上抛，不替不理解的异常编故事；
+ * fallback 只接 EAgentError——编程 bug 不触发降级，诚实）。
+ * 有损腿见各函数注释；运行时装配不动（生产切换待重试去重产品决策）。
+ * 禁止 uses FPC RTL。
+ *}
+
+{$mode objfpc}{$H+}
+
+unit code888.provider.agentbridge;
+
+interface
+
+uses
+  nextpas.core.async.cancellation,
+  nextpas.core.agent.intf,
+  nextpas.core.agent.base,
+  nextpas.core.agent.errors,
+  nextpas.core.agent.fold, { 仅供全限定引用；裸名一律域词表 }
+  code888.provider;
+
+{ 内层 code888 provider 经桥进入 core 装饰器链（fallback/hedge/
+  throttle/retry）。AName 为桥在链中的归因名。 }
+function BridgeLLMProvider(const AInner: TLLMProvider;
+  const AName: string): IAgentProvider;
+
+implementation
+
+uses
+  code888.provider.adaptercommon,
+  code888.protocol; { 实现体仅见域词表；core 一律全限定，杜绝同名串位 }
+
+type
+  TDomainMessageArray = array of code888.protocol.TMessage;
+
+  TBridgeCompletion = class(TInterfacedObject, IAgentCompletion)
+  private
+    FInner: ILLMCompletion;
+    FName: string;
+    FSeen: nextpas.core.agent.base.TStreamDeltaArray;
+    FPending: nextpas.core.agent.base.TStreamDeltaArray;
+    FArgsSent: array of Boolean;
+    FCancelled: Boolean;
+    FError: nextpas.core.agent.base.TAgentErrorInfo;
+    FHasError: Boolean;
+    procedure Emit(const D: nextpas.core.agent.base.TStreamDelta);
+    function TakePending(out D: nextpas.core.agent.base.TStreamDelta): Boolean;
+    procedure ForwardEnd(const S: TStreamDelta);
+  public
+    constructor Create(const AInner: ILLMCompletion; const AName: string);
+    function NextDelta(out ADelta: nextpas.core.agent.base.TStreamDelta): Boolean;
+    procedure Cancel;
+    function GetCancelled: Boolean;
+    function GetMessage: nextpas.core.agent.base.TMessage;
+    function GetUsage: nextpas.core.agent.base.TTokenUsage;
+  end;
+
+  TBridgeProvider = class(TInterfacedObject, IAgentProvider)
+  private
+    FInner: TLLMProvider;
+    FName: string;
+    function InvokeInner(const AMsgs: array of code888.protocol.TMessage;
+      const ATools: array of code888.protocol.TToolSpec;
+      const AOpts: TCompletionOptions): ILLMCompletion;
+  public
+    constructor Create(const AInner: TLLMProvider; const AName: string);
+    function GetName: string;
+    function Complete(const AReq: nextpas.core.agent.base.TCompletionRequest
+      ): nextpas.core.agent.base.TMessage; overload;
+    function Complete(const AReq: nextpas.core.agent.base.TCompletionRequest;
+      const AToken: IAsyncCancellationToken
+      ): nextpas.core.agent.base.TMessage; overload;
+    function Stream(const AReq: nextpas.core.agent.base.TCompletionRequest
+      ): IAgentCompletion; overload;
+    function Stream(const AReq: nextpas.core.agent.base.TCompletionRequest;
+      const AToken: IAsyncCancellationToken): IAgentCompletion; overload;
+  end;
+
+function BridgeLLMProvider(const AInner: TLLMProvider;
+  const AName: string): IAgentProvider;
+begin
+  Result := TBridgeProvider.Create(AInner, AName);
+end;
+
+{ ---- 错误：ELLMError → EAgentError（码按名，消息与 retry 透传） ---- }
+
+function LLMCodeToAgent(ACode: TLLMErrorCode
+  ): nextpas.core.agent.base.TAgentErrorCode;
+begin
+  case ACode of
+    lecUnauthorized: Result := nextpas.core.agent.base.aecAuthentication;
+    lecRateLimited: Result := nextpas.core.agent.base.aecRateLimited;
+    lecContextOverflow: Result := nextpas.core.agent.base.aecContextOverflow;
+    lecProtocolMalformed: Result := nextpas.core.agent.base.aecProtocol;
+    lecTransport: Result := nextpas.core.agent.base.aecTransport;
+    lecCancelled: Result := nextpas.core.agent.base.aecCancelled;
+  else
+    { lecOther 多为余下 4xx 终端错（5xx/429/401 各有其位），落不可重试
+      客户端错；原文透传供诊断 }
+    Result := nextpas.core.agent.base.aecInvalidRequest;
+  end;
+end;
+
+function LLMErrorToAgent(const E: ELLMError; const AProvider: string
+  ): nextpas.core.agent.errors.EAgentError;
+begin
+  if E.Code = lecCancelled then
+    raise nextpas.core.agent.errors.EAgentCancelled.Create;
+  Result := nextpas.core.agent.errors.EAgentError.CreateUpstream(LLMCodeToAgent(E.Code), AProvider,
+    E.Message, '', '', E.RetryAfterMs);
+end;
+
+{ ---- 请求：core 请求记录 → 域消息/工具/选项 ---- }
+
+function CorePartToDomain(const P: nextpas.core.agent.base.TPart): code888.protocol.TPart;
+var
+  C: code888.protocol.TToolCall;
+  R: code888.protocol.TToolResult;
+begin
+  { case 标签须为裸常量，core 枚举一律单元全限定故走 if 链 }
+  if P.Kind = nextpas.core.agent.base.pkText then
+    Result := MakeTextPart(P.Text)
+  else if P.Kind = nextpas.core.agent.base.pkThinking then
+    Result := MakeThinkingPart(P.Text)
+  else if P.Kind = nextpas.core.agent.base.pkImage then
+    Result := MakeImagePart(P.ImageUrl)
+  else if P.Kind = nextpas.core.agent.base.pkToolCall then
+  begin
+    C.Id := P.ToolCallId;
+    C.Name := P.ToolName;
+    C.Input := TOwnedJson(P.ArgumentsJson);
+    C.Status := tsCompleted;
+    Result := MakeToolUsePart(C);
+  end
+  else
+  begin
+    { pkToolResult：Ok/体种按 IsError 还原（ToolResultText 往返恒等） }
+    R.Id := P.ToolCallId;
+    R.Ok := not P.IsError;
+    if P.IsError then
+    begin
+      R.BodyKind := trbError;
+      R.Error := string(P.ResultJson);
+    end
+    else
+    begin
+      R.BodyKind := trbJson;
+      R.Output := TOwnedJson(P.ResultJson);
+    end;
+    Result := MakeToolResultPart(R);
+  end;
+end;
+
+function CoreRoleToDomain(ARole: nextpas.core.agent.base.TMessageRole
+  ): code888.protocol.TMessageRole;
+begin
+  if ARole = nextpas.core.agent.base.mrUser then
+    Result := mrUser
+  else if ARole = nextpas.core.agent.base.mrAssistant then
+    Result := mrAssistant
+  else if ARole = nextpas.core.agent.base.mrSystem then
+    Result := mrSystem
+  else
+    Result := mrTool;
+end;
+
+procedure CoreRequestToDomain(const AReq: nextpas.core.agent.base.TCompletionRequest;
+  out AMsgs: TDomainMessageArray; out ATools: code888.protocol.TToolSpecArray;
+  out AOpts: TCompletionOptions);
+var
+  I, J: Integer;
+  Parts: array of code888.protocol.TPart;
+begin
+  AOpts := DefaultCompletionOptions;
+  AOpts.Model := AReq.Model;
+  if (AReq.Temperature <> nextpas.core.agent.base.CTemperatureUnset) then
+    AOpts.Temperature := AReq.Temperature;
+  if AReq.MaxTokens > High(Integer) then
+    AOpts.MaxTokens := High(Integer)
+  else if AReq.MaxTokens > 0 then
+    AOpts.MaxTokens := Integer(AReq.MaxTokens);
+  if (AReq.TopP <> nextpas.core.agent.base.CTopPUnset) then
+    AOpts.TopP := AReq.TopP;
+  AOpts.Seed := AReq.Seed;
+  if AReq.FrequencyPenalty <> nextpas.core.agent.base.CPenaltyUnset then
+    AOpts.FrequencyPenalty := AReq.FrequencyPenalty;
+  if AReq.PresencePenalty <> nextpas.core.agent.base.CPenaltyUnset then
+    AOpts.PresencePenalty := AReq.PresencePenalty;
+  AOpts.TopK := 0;
+  if AReq.TopK > 0 then
+    AOpts.TopK := Integer(AReq.TopK);
+  SetLength(AOpts.Stop, Length(AReq.StopSequences));
+  for I := 0 to High(AReq.StopSequences) do
+    AOpts.Stop[I] := AReq.StopSequences[I];
+  if AReq.ToolChoice = nextpas.core.agent.base.tcmAuto then
+    AOpts.ToolChoice := ToolChoiceAuto
+  else if AReq.ToolChoice = nextpas.core.agent.base.tcmNone then
+    AOpts.ToolChoice := ToolChoiceNone
+  else if AReq.ToolChoice = nextpas.core.agent.base.tcmRequired then
+    AOpts.ToolChoice := ToolChoiceRequired
+  else if AReq.ToolChoice = nextpas.core.agent.base.tcmNamed then
+    AOpts.ToolChoice := ToolChoiceNamed(AReq.ToolChoiceName)
+  else
+    AOpts.ToolChoice := UnsetToolChoice;
+  { System 无选项载体，前置 system 消息（编码器合并，零语义差）；
+    Thinking/ReasoningEffort/ResponseSchema/PreviousResponseID/
+    ParallelToolCalls/CacheControl/ExtraJson/IdempotencyKey 无域载体，
+    舍去（各家编码本就忽略或单列，不影响文本/工具主干） }
+  SetLength(AMsgs, 0);
+  if AReq.System <> '' then
+  begin
+    SetLength(AMsgs, 1);
+    AMsgs[0] := MakeTextMessage('', code888.protocol.mrSystem, AReq.System);
+  end;
+  for I := 0 to High(AReq.Messages) do
+  begin
+    SetLength(Parts, Length(AReq.Messages[I].Parts));
+    for J := 0 to High(AReq.Messages[I].Parts) do
+      Parts[J] := CorePartToDomain(AReq.Messages[I].Parts[J]);
+    SetLength(AMsgs, Length(AMsgs) + 1);
+    AMsgs[High(AMsgs)] :=
+      MakeMessage(AReq.Messages[I].Id,
+        CoreRoleToDomain(AReq.Messages[I].Role), Parts);
+  end;
+  SetLength(ATools, Length(AReq.Tools));
+  for I := 0 to High(AReq.Tools) do
+    ATools[I] := MakeToolSpec(AReq.Tools[I].Name,
+      AReq.Tools[I].Description,
+      TOwnedJson(string(AReq.Tools[I].ParametersJson)), pcPure, seNone);
+end;
+
+{ ---- 增量：域 delta → core 增量（按名逐项） ---- }
+
+procedure PushSeen(var AArr: nextpas.core.agent.base.TStreamDeltaArray;
+  const D: nextpas.core.agent.base.TStreamDelta);
+begin
+  SetLength(AArr, Length(AArr) + 1);
+  AArr[High(AArr)] := D;
+end;
+
+function MapFinish(AF: code888.protocol.TFinishReason
+  ): nextpas.core.agent.base.TFinishReason;
+begin
+  if AF = code888.protocol.frStop then
+    Result := nextpas.core.agent.base.frStop
+  else if AF = code888.protocol.frLength then
+    Result := nextpas.core.agent.base.frLength
+  else if AF = code888.protocol.frToolCalls then
+    Result := nextpas.core.agent.base.frToolCalls
+  else if AF = code888.protocol.frContentFilter then
+    Result := nextpas.core.agent.base.frContentFilter
+  else
+  begin
+    { frError/frCancelled/frUnknown 无 core 对应位；取消走 Cancel 通道，
+      其余落 frNone（fold 仅终态标记） }
+    Result := nextpas.core.agent.base.frNone;
+  end;
+end;
+
+procedure MapUsage(const AU: code888.protocol.TTokenUsage; AHas: Boolean;
+  out CU: nextpas.core.agent.base.TTokenUsage);
+begin
+  if not AHas then
+  begin
+    nextpas.core.agent.base.AgentInitUsageUnknown(CU);
+    Exit;
+  end;
+  CU := Default(nextpas.core.agent.base.TTokenUsage);
+  CU.InputTokens := AU.InputTokens;
+  CU.OutputTokens := AU.OutputTokens;
+  CU.CacheReadInputTokens := AU.CacheReadInputTokens;
+  CU.CacheWriteInputTokens := AU.CacheWriteInputTokens;
+  CU.ReasoningTokens := AU.ReasoningTokens;
+end;
+
+constructor TBridgeCompletion.Create(const AInner: ILLMCompletion;
+  const AName: string);
+begin
+  inherited Create;
+  FInner := AInner;
+  FName := AName;
+  FSeen := nil;
+  FPending := nil;
+  FArgsSent := nil;
+  FCancelled := False;
+  FHasError := False;
+end;
+
+procedure TBridgeCompletion.Emit(
+  const D: nextpas.core.agent.base.TStreamDelta);
+begin
+  PushSeen(FSeen, D);
+  PushSeen(FPending, D);
+end;
+
+function TBridgeCompletion.TakePending(
+  out D: nextpas.core.agent.base.TStreamDelta): Boolean;
+var
+  I: Integer;
+begin
+  if Length(FPending) = 0 then
+    Exit(False);
+  D := FPending[0];
+  for I := 1 to High(FPending) do
+    FPending[I - 1] := FPending[I];
+  SetLength(FPending, Length(FPending) - 1);
+  Result := True;
+end;
+
+procedure TBridgeCompletion.ForwardEnd(const S: code888.protocol.TStreamDelta);
+var
+  D: nextpas.core.agent.base.TStreamDelta;
+  LArgs: string;
+begin
+  { 工具 end：无前序碎片时补发终参（空参补空对象，旧 end 全量同形），
+    否则纯 end 标记（碎片即全文，防双计） }
+  if (S.ToolIndex >= 0) and
+    ((S.ToolIndex >= Length(FArgsSent)) or (not FArgsSent[S.ToolIndex])) then
+  begin
+    LArgs := string(S.ToolInput);
+    if LArgs = '' then
+      LArgs := '{}';
+    D := Default(nextpas.core.agent.base.TStreamDelta);
+    D.Kind := nextpas.core.agent.base.sdkToolCallDelta;
+    D.ToolIndex := S.ToolIndex;
+    D.ToolCallId := S.ToolId;
+    D.ToolName := S.ToolName;
+    D.ArgumentsDelta := LArgs;
+    Emit(D);
+  end;
+  D := Default(nextpas.core.agent.base.TStreamDelta);
+  D.Kind := nextpas.core.agent.base.sdkToolCallEnd;
+  D.ToolIndex := S.ToolIndex;
+  D.ToolCallId := S.ToolId;
+  D.ToolName := S.ToolName;
+  Emit(D);
+end;
+
+function TBridgeCompletion.NextDelta(
+  out ADelta: nextpas.core.agent.base.TStreamDelta): Boolean;
+var
+  S: code888.protocol.TStreamDelta;
+  D: nextpas.core.agent.base.TStreamDelta;
+begin
+  if FCancelled then
+    Exit(False);
+  if TakePending(ADelta) then
+    Exit(True);
+  if not FInner.NextDelta(S) then
+    Exit(False);
+  { S.Kind 分支须用域枚举全限定比对（case 标签不接受点式常量） }
+  if (S.Kind = code888.protocol.sdkTextDelta) or
+    (S.Kind = code888.protocol.sdkThinkingDelta) then
+  begin
+    D := Default(nextpas.core.agent.base.TStreamDelta);
+    if S.Kind = code888.protocol.sdkTextDelta then
+      D.Kind := nextpas.core.agent.base.sdkTextDelta
+    else
+      D.Kind := nextpas.core.agent.base.sdkThinkingDelta;
+    D.ToolIndex := -1;
+    D.TextDelta := S.Text;
+    Emit(D);
+  end
+  else if S.Kind = code888.protocol.sdkToolUseStart then
+  begin
+    D := Default(nextpas.core.agent.base.TStreamDelta);
+    D.Kind := nextpas.core.agent.base.sdkToolCallStart;
+    D.ToolIndex := S.ToolIndex;
+    D.ToolCallId := S.ToolId;
+    D.ToolName := S.ToolName;
+    Emit(D);
+  end
+  else if S.Kind = code888.protocol.sdkToolUseDelta then
+  begin
+    D := Default(nextpas.core.agent.base.TStreamDelta);
+    D.Kind := nextpas.core.agent.base.sdkToolCallDelta;
+    D.ToolIndex := S.ToolIndex;
+    D.ToolCallId := S.ToolId;
+    D.ToolName := S.ToolName;
+    D.ArgumentsDelta := S.ToolArgsFrag;
+    Emit(D);
+    if S.ToolIndex >= 0 then
+    begin
+      if S.ToolIndex >= Length(FArgsSent) then
+        SetLength(FArgsSent, S.ToolIndex + 1);
+      FArgsSent[S.ToolIndex] := True;
+    end;
+  end
+  else if S.Kind = code888.protocol.sdkToolUseEnd then
+    ForwardEnd(S)
+  else if S.Kind = code888.protocol.sdkMessageEnd then
+  begin
+    D := Default(nextpas.core.agent.base.TStreamDelta);
+    D.Kind := nextpas.core.agent.base.sdkFinish;
+    D.ToolIndex := -1;
+    D.FinishReason := MapFinish(S.FinishReason);
+    Emit(D);
+    D := Default(nextpas.core.agent.base.TStreamDelta);
+    D.Kind := nextpas.core.agent.base.sdkUsage;
+    D.ToolIndex := -1;
+    MapUsage(S.Usage, S.HasUsage, D.Usage);
+    Emit(D);
+  end
+  else if S.Kind = code888.protocol.sdkError then
+  begin
+    D := Default(nextpas.core.agent.base.TStreamDelta);
+    D.Kind := nextpas.core.agent.base.sdkError;
+    D.ToolIndex := -1;
+    if S.ErrorCode = 'transport_error' then
+      D.Error.Code := nextpas.core.agent.base.aecTransport
+    else if System.Pos('cancel', S.ErrorCode) > 0 then
+      D.Error.Code := nextpas.core.agent.base.aecCancelled
+    else
+      D.Error.Code := nextpas.core.agent.base.aecProtocol;
+    D.Error.Message := S.ErrorMessage;
+    D.Error.Retryable :=
+      nextpas.core.agent.errors.IsRetryable(D.Error.Code);
+    D.Error.RetryAfterMs :=
+      nextpas.core.agent.base.CRetryAfterUnknown;
+    FError := D.Error;
+    FHasError := True;
+    Emit(D);
+  end;
+  Result := TakePending(ADelta);
+end;
+
+procedure TBridgeCompletion.Cancel;
+begin
+  FCancelled := True;
+  FInner.Cancel;
+end;
+
+function TBridgeCompletion.GetCancelled: Boolean;
+begin
+  Result := FCancelled;
+end;
+
+function TBridgeCompletion.GetMessage: nextpas.core.agent.base.TMessage;
+begin
+  { 中途错误在终局上抛（core IAgentCompletion 契约）；否则 fold 定稿 }
+  if FHasError then
+    raise nextpas.core.agent.errors.EAgentError.CreateLocal(FError.Code, FError.Message);
+  nextpas.core.agent.fold.FoldDeltas(FSeen, Result);
+end;
+
+function TBridgeCompletion.GetUsage: nextpas.core.agent.base.TTokenUsage;
+var
+  I: Integer;
+begin
+  for I := High(FSeen) downto 0 do
+    if FSeen[I].Kind = nextpas.core.agent.base.sdkUsage then
+      Exit(FSeen[I].Usage);
+  nextpas.core.agent.base.AgentInitUsageUnknown(Result);
+end;
+
+{ ---- 提供者桥 ---- }
+
+constructor TBridgeProvider.Create(const AInner: TLLMProvider;
+  const AName: string);
+begin
+  inherited Create;
+  FInner := AInner;
+  FName := AName;
+end;
+
+function TBridgeProvider.GetName: string;
+begin
+  Result := FName;
+end;
+
+function TBridgeProvider.InvokeInner(const AMsgs: array of TMessage;
+  const ATools: array of TToolSpec;
+  const AOpts: TCompletionOptions): ILLMCompletion;
+var
+  LOpts: ILLMProviderOpts;
+begin
+  if FInner.QueryInterface(ILLMProviderOpts, LOpts) = 0 then
+    Result := LOpts.ChatCompletionOpts(AMsgs, ATools, AOpts)
+  else
+    Result := FInner.ChatCompletion(AMsgs, ATools);
+end;
+
+function TBridgeProvider.Complete(
+  const AReq: nextpas.core.agent.base.TCompletionRequest
+  ): nextpas.core.agent.base.TMessage;
+begin
+  Result := Complete(AReq, nil);
+end;
+
+function TBridgeProvider.Complete(
+  const AReq: nextpas.core.agent.base.TCompletionRequest;
+  const AToken: IAsyncCancellationToken
+  ): nextpas.core.agent.base.TMessage;
+var
+  Msgs: TDomainMessageArray;
+  Tools: code888.protocol.TToolSpecArray;
+  Opts: TCompletionOptions;
+  Inner: ILLMCompletion;
+  Acc: nextpas.core.agent.base.TStreamDeltaArray;
+  D: nextpas.core.agent.base.TStreamDelta;
+  Bridge: TBridgeCompletion;
+begin
+  if (AToken <> nil) and AToken.IsCancelled then
+    raise nextpas.core.agent.errors.EAgentCancelled.Create;
+  CoreRequestToDomain(AReq, Msgs, Tools, Opts);
+  try
+    Inner := InvokeInner(Msgs, Tools, Opts);
+  except
+    on E: ELLMError do
+      raise LLMErrorToAgent(E, FName);
+  end;
+  { 整包排空：sdkError 帧转异常上抛（fold 跳过会静默吞错）；余量经 fold 定稿 }
+  Bridge := TBridgeCompletion.Create(Inner, FName);
+  try
+    Acc := nil;
+    while Bridge.NextDelta(D) do
+    begin
+      if D.Kind = nextpas.core.agent.base.sdkError then
+        raise nextpas.core.agent.errors.EAgentError.CreateLocal(D.Error.Code, D.Error.Message);
+      PushSeen(Acc, D);
+    end;
+    nextpas.core.agent.fold.FoldDeltas(Acc, Result);
+  finally
+    Bridge.Free;
+  end;
+end;
+
+function TBridgeProvider.Stream(
+  const AReq: nextpas.core.agent.base.TCompletionRequest): IAgentCompletion;
+begin
+  Result := Stream(AReq, nil);
+end;
+
+function TBridgeProvider.Stream(
+  const AReq: nextpas.core.agent.base.TCompletionRequest;
+  const AToken: IAsyncCancellationToken): IAgentCompletion;
+var
+  Msgs: TDomainMessageArray;
+  Tools: code888.protocol.TToolSpecArray;
+  Opts: TCompletionOptions;
+  Inner: ILLMCompletion;
+begin
+  if (AToken <> nil) and AToken.IsCancelled then
+    raise nextpas.core.agent.errors.EAgentCancelled.Create;
+  CoreRequestToDomain(AReq, Msgs, Tools, Opts);
+  try
+    Inner := InvokeInner(Msgs, Tools, Opts);
+  except
+    on E: ELLMError do
+      raise LLMErrorToAgent(E, FName);
+  end;
+  Result := TBridgeCompletion.Create(Inner, FName);
+end;
+
+end.

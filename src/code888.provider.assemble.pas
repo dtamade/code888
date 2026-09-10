@@ -315,14 +315,13 @@ begin
     Result := PHedged;
 end;
 
-{ BLOCKED 说明：TLLMProvider（code888.provider，基于 ILLMCompletion/StreamDelta+core.http）
+{ R4 桥接说明：TLLMProvider（code888.provider，基于 ILLMCompletion/StreamDelta+core.http）
   与 IAgentProvider（nextpas.core.agent，基于 TCompletionRequest/TMessage+IAgentTransport）
-  类型域不兼容，无隐式转换。直接以 TLLMProvider 调用 NewThrottledProvider/
-  NewFallbackProvider/NewHedgedProvider 会在 site 处报
-    "Incompatible types: got TLLMProvider expected IAgentProvider"
-  替代：新增适配器 code888.provider.agentbridge（TLLMProvider → IAgentProvider 薄封装，
-  映射 TMessage/ToolSpec 词表与 Complete/Stream 语义），或迁移 runtime.FProvider 至
-  IAgentProvider 后统一走 core 韧性装饰器。
-  当前 C2 已以 IAgentProvider 新栈实现并可编译；C3/C4 同栈已就绪，旧栈汇报 BLOCKED。 }
+  类型域不兼容，无隐式转换。跨域经 code888.provider.agentbridge 薄封装
+  （TLLMProvider → IAgentProvider：请求词表翻译 + delta 逐项转码 + 错误映射 +
+  取消直达；门测经 core fallback 兑现切换），再叠 core 韧性装饰器。
+  运行时装配不动（生产切换待重试去重产品决策，adoption §3），OnSwitch 观测
+  按既有注释待集成时接入 AppendRetryEvent/SetRetryNote。
+  当前 C2 已以 IAgentProvider 新栈实现并可编译；C3/C4 同栈已就绪，旧栈经桥可用。 }
 
 end.

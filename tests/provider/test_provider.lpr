@@ -13,6 +13,10 @@ uses
   nextpas.core.io.intf,
   nextpas.core.agent.base, { B198: core 值侧显式全限定引用；置 code888.* 之前，
     裸名仍归 code888 词表（后 win），core 侧一律单元全限定 }
+  nextpas.core.agent.intf,
+  nextpas.core.agent.errors,
+  nextpas.core.agent.fold,
+  nextpas.core.agent.fallback,
   code888.protocol,
   code888.provider,
   code888.provider.fake,
@@ -25,6 +29,7 @@ uses
   code888.provider.replay,
   code888.provider.assemble,
   code888.provider.coremapping, { B198 R1 值词汇桥 }
+  code888.provider.agentbridge, { R4 门面桥 }
   nextpas.core.os.env,
   nextpas.core.platform.time,
   code888.runtime,
@@ -2171,6 +2176,151 @@ begin
     False, CTempUnset, ToolChoiceNone, CTopPUnset, nil, 0);
   CheckTrue(Pos('"tools"', J) = 0, 'none omits tools');
   CheckTrue(Pos('tool_choice', J) = 0, 'none omits choice');
+end;
+
+{ R4：门面桥（TLLMProvider → core IAgentProvider，经 BLOCKED 注记单源）。
+  以脚本化 responses provider 为内层，桥上行为与直调一致；
+  降级消费以一败一成双脚本 provider 经 core fallback 兑现。 }
+procedure TestAgentBridgeCompleteParity;
+var
+  P: TResponsesProvider;
+  B: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+begin
+  P := TResponsesProvider.Create('gpt-test');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"output":[{"type":"message","content":[{"type":"output_text",' +
+    '"text":"via-bridge"}]}],"usage":{"input_tokens":3,"output_tokens":4,' +
+    '"total_tokens":7}}');
+  B := BridgeLLMProvider(P, 'bridge-test');
+  CheckEqual('bridge-test', B.GetName, 'name');
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-test')
+    .WithUserText('hi');
+  M := B.Complete(Req);
+  CheckEqual('via-bridge',
+    nextpas.core.agent.base.MessageText(M), 'text round-trips');
+  CheckTrue(M.Usage.Known, 'usage known');
+  CheckEqual(Int64(3), M.Usage.InputTokens, 'usage in');
+  CheckEqual(Int64(4), M.Usage.OutputTokens, 'usage out');
+end;
+
+procedure TestAgentBridgeStreamParity;
+var
+  P: TResponsesProvider;
+  B: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  C: IAgentCompletion;
+  D: nextpas.core.agent.base.TStreamDelta;
+  SawText, SawFinish, SawUsage: Boolean;
+begin
+  P := TResponsesProvider.Create('gpt-test');
+  P.SetStream(True);
+  P.SetScriptedResponse(200,
+    'data: {"type":"response.output_text.delta","delta":"he"}' + #10#10 +
+    'data: {"type":"response.output_text.delta","delta":"llo"}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":' +
+    '{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}' + #10#10);
+  B := BridgeLLMProvider(P, 'bridge-stream');
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-test')
+    .WithUserText('hi');
+  C := B.Stream(Req);
+  SawText := False;
+  SawFinish := False;
+  SawUsage := False;
+  while C.NextDelta(D) do
+  begin
+    if D.Kind = nextpas.core.agent.base.sdkTextDelta then
+      SawText := SawText or (D.TextDelta <> '');
+    if D.Kind = nextpas.core.agent.base.sdkFinish then
+      SawFinish := True;
+    if D.Kind = nextpas.core.agent.base.sdkUsage then
+      SawUsage := True;
+  end;
+  CheckTrue(SawText, 'text streams');
+  CheckTrue(SawFinish, 'finish arrives');
+  CheckTrue(SawUsage, 'usage arrives');
+  CheckTrue(C.GetUsage.Known, 'terminal usage known');
+end;
+
+procedure TestAgentBridgeErrorMapping;
+var
+  P: TResponsesProvider;
+  B: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+  Raised: Boolean;
+begin
+  P := TResponsesProvider.Create('gpt-test');
+  P.SetScriptedResponse(401, '{"error":"nope"}');
+  B := BridgeLLMProvider(P, 'bridge-err');
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-test')
+    .WithUserText('hi');
+  Raised := False;
+  try
+    M := B.Complete(Req);
+  except
+    on E: EAgentError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(nextpas.core.agent.base.aecAuthentication),
+        Ord(E.ErrorCode), '401 maps authentication');
+    end;
+  end;
+  CheckTrue(Raised, 'error raised');
+end;
+
+procedure TestAgentBridgeCancelParity;
+var
+  P: TResponsesProvider;
+  B: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  C: IAgentCompletion;
+  D: nextpas.core.agent.base.TStreamDelta;
+begin
+  P := TResponsesProvider.Create('gpt-test');
+  P.SetStream(True);
+  P.SetScriptedResponse(200,
+    'data: {"type":"response.output_text.delta","delta":"he"}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":' +
+    '{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}' + #10#10);
+  B := BridgeLLMProvider(P, 'bridge-cancel');
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-test')
+    .WithUserText('hi');
+  C := B.Stream(Req);
+  C.Cancel;
+  CheckTrue(not C.NextDelta(D), 'cancelled stream ends');
+  CheckTrue(C.GetCancelled, 'cancel reported');
+end;
+
+procedure TestAgentBridgeFallbackConsumption;
+var
+  PBad, PGood: TResponsesProvider;
+  Chain: array of IAgentProvider;
+  F: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+begin
+  { 首家 500 可重试错，次家 200 成功：fallback 经桥切换 }
+  PBad := TResponsesProvider.Create('gpt-bad');
+  PBad.SetStream(False);
+  PBad.SetScriptedResponse(500, 'boom');
+  PGood := TResponsesProvider.Create('gpt-good');
+  PGood.SetStream(False);
+  PGood.SetScriptedResponse(200,
+    '{"output":[{"type":"message","content":[{"type":"output_text",' +
+    '"text":"recovered"}]}],"usage":{"input_tokens":1,"output_tokens":1,' +
+    '"total_tokens":2}}');
+  SetLength(Chain, 2);
+  Chain[0] := BridgeLLMProvider(PBad, 'bad');
+  Chain[1] := BridgeLLMProvider(PGood, 'good');
+  F := NewFallbackProvider(Chain, TFallbackPolicy.Default);
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-good')
+    .WithUserText('hi');
+  M := F.Complete(Req);
+  CheckEqual('recovered',
+    nextpas.core.agent.base.MessageText(M), 'fallback recovers');
 end;
 
 procedure Test429RetryAfterHeader;
@@ -5464,6 +5614,11 @@ begin
   T.Test('OpenAI chat encode delegation', @TestOpenAIChatEncodeDelegation);
   T.Test('Anthropic top_k wire', @TestAnthropicTopKWire);
   T.Test('Anthropic encode delegation', @TestAnthropicEncodeDelegation);
+  T.Test('Agent bridge complete parity', @TestAgentBridgeCompleteParity);
+  T.Test('Agent bridge stream parity', @TestAgentBridgeStreamParity);
+  T.Test('Agent bridge error mapping', @TestAgentBridgeErrorMapping);
+  T.Test('Agent bridge cancel parity', @TestAgentBridgeCancelParity);
+  T.Test('Agent bridge fallback consumption', @TestAgentBridgeFallbackConsumption);
   T.Test('429 Retry-After header', @Test429RetryAfterHeader);
   T.Test('429 without Retry-After', @Test429WithoutRetryAfter);
   T.Test('configured provider (S25)', @TestConfiguredProvider);

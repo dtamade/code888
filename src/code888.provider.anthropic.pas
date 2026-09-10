@@ -27,7 +27,7 @@ uses
   code888.version;
 
 type
-  TAnthropicMessagesProvider = class(TInterfacedObject, TLLMProvider)
+  TAnthropicMessagesProvider = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts)
   private
     FAPIKey: string;
     { B8：key 来源 env 名（装配层写入；空 = 无刷新源） }

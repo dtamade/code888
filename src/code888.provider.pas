@@ -113,6 +113,15 @@ type
     procedure Cancel;
   end;
 
+  { R4：具选项 completion 能力面（三真适配器实现；门面桥经 Supports 探测，
+    缺席回落两参形，旧实现零改动） }
+  ILLMProviderOpts = interface
+    ['{A7C88801-0D22-4F18-9B02-C0DE888F0003}']
+    function ChatCompletionOpts(const Messages: array of TMessage;
+      const Tools: array of TToolSpec;
+      const Options: TCompletionOptions): ILLMCompletion;
+  end;
+
 const
   { Temperature/TopP 未设置哨兵：不上送字段（勿臆造 0/1） }
   CTempUnset = -1.0;
