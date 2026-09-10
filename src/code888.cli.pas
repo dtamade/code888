@@ -940,6 +940,9 @@ var
   { B172: worktree apply 模式（缺省 commits；strict 同族） }
   WtMode: TApplyMode;
   WtModeSeen: Boolean;
+  { B175: 全局 --format 重复 strict 拒绝（--profile/--config/--ref/--mode 同族；
+    Fmt 缺省 plain 故必须专用布尔，值比对漏判显式 plain 重复） }
+  FmtSeen: Boolean;
   { M11: --format / --allow / --deny }
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
@@ -967,6 +970,7 @@ begin
   ToolsWanted := False;
   LspStdio := False;
   Fmt := 'plain';
+  FmtSeen := False;
   AllowCls := [];
   DenyCls := [];
   ReqProfile := '';
@@ -982,6 +986,13 @@ begin
       LspStdio := True
     else if A = '--format' then
     begin
+      { B175: 重复 --format 直接拒绝（last-wins 静默吞首值是 bug，
+        --profile/--config 同款 `error: duplicate --x` 文案） }
+      if FmtSeen then
+      begin
+        WriteLn(StdErr, 'error: duplicate --format');
+        Exit(1);
+      end;
       if I >= High(Args) then
       begin
         WriteLn(StdErr, 'error: --format requires a value');
@@ -989,6 +1000,7 @@ begin
       end;
       Inc(I);
       Fmt := Args[I];
+      FmtSeen := True;
       if (Fmt <> 'plain') and (Fmt <> 'json') and (Fmt <> 'jsonl') then
       begin
         WriteLn(StdErr, 'error: --format must be plain|json|jsonl');

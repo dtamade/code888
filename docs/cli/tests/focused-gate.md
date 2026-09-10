@@ -265,6 +265,12 @@
 | 真二进制（隔离 HOME）：`tui --format json` / `server daemon --format json`（5s 超时）/ `server lsp --stdio --format json` | 全 1 + 格式域错误（门测内阻塞不可跑；实现前 tui→2 环境错掩盖用法错、daemon→124 照常起服务、lsp→0 照常服务——daemon 监听套接字副作用是最锋利一腿） |
 | 回归：`analyze --format jsonl` / `doctor --format json` | 仍 0（承诺域内零改） |
 
+**TC-FUNC-035**：重复 `--format` 直接拒绝（B175）
+
+| 输入 | 预期 |
+|------|------|
+| `RunCli(['analyze','foo','--format','json','--format','jsonl'])` | 返回 1（last-wins 静默吞首值是 bug；`--profile`/`--config`/`--ref`/`--mode` strict-dup 同族最后残留；Fmt 缺省 plain 故专用布尔守卫，同值重复亦拒） |
+
 ---
 
 ## 3. 边界测试
@@ -442,12 +448,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 34 | P0 |
+| 核心功能 | TC-FUNC | 35 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **62** | — |
+| **合计** | — | **63** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

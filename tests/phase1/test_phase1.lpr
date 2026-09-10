@@ -285,6 +285,10 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['--format', 'plain', 'analyze', 'foo'])), 'analyze --format plain -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format', 'yaml'])), 'bad format -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format'])), 'missing format value -> 1');
+  { B175 red: duplicate --format must be a strict usage error (last-wins
+    silently drops the first; --profile/--config/--ref/--mode strict-dup
+    family precedent, global --format is the last holdout) }
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format', 'json', '--format', 'jsonl'])), 'dup format -> 1');
   { B174 red: --format 在承诺域（analyze 全档/doctor·session-list plain|json/
     worktree 仅 plain，见 help --format 行）之外静默忽略（B154/B166 同族）。
     实现前以下全 0 红；阻塞命令（tui/lsp/daemon）门测内不可跑，以二进制
