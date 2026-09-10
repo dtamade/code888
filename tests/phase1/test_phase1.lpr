@@ -285,6 +285,9 @@ begin
   CheckEqual(Int64(0), Int64(RunCli(['--format', 'plain', 'analyze', 'foo'])), 'analyze --format plain -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format', 'yaml'])), 'bad format -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'foo', '--format'])), 'missing format value -> 1');
+  { B177 pin: 提取后 version 仍 → 1（实现前 B169 位置参数门 → 1；
+    提取不得意外放行） }
+  CheckEqual(Int64(1), Int64(RunCli(['version', '--output-last-message'])), 'version output-last-message -> 1');
   { B175 red: duplicate --format must be a strict usage error (last-wins
     silently drops the first; --profile/--config/--ref/--mode strict-dup
     family precedent, global --format is the last holdout) }
@@ -349,6 +352,8 @@ begin
   try
     CheckEqual(Int64(1), Int64(RunCli(['-s', 'b176tools', '--tools'])), 'session-id tools -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['-s', 'b176tools', '--deny', 'net'])), 'session-id deny -> 1');
+    { B177 red: -s 族无视 Rest（实现前带旗新建成功 → 0 红） }
+    CheckEqual(Int64(1), Int64(RunCli(['-s', 'b176tools', '--output-last-message'])), 'session-id output-last-message -> 1');
   finally
     platform_env_unset(PAnsiChar(ToolNameAnsi));
     try
@@ -1330,6 +1335,42 @@ begin
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'clipboard = 12' + #10, PermDefault);
     CheckEqual(Int64(3), Int64(RunCli(['version'])), 'wrong type -> 3');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ B177 red: 文档化但零实现——--output-last-message 被拼进 prompt 喂给模型
+  （实现前首条用户消息为 'hi --output-last-message' 红）。修后剥离；
+  承诺语义恰为 plain 缺省（纯剥离零行为差，K82 不发明语义） }
+procedure TestCliOutputLastMessageStripped;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+  Msg: TMessage;
+begin
+  Home := PathJoinN(['/tmp/code888-cfg', 'olm-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', 'hi', '--output-last-message'])), 'analyze runs -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckTrue(Sess.MessageCount >= 1, 'has messages');
+      Msg := Sess.GetMessage(0);
+      CheckEqual(Ord(mrUser), Ord(Msg.Role), 'first is user');
+      CheckTrue(Length(Msg.Parts) >= 1, 'user has parts');
+      CheckEqual('hi', Msg.Parts[0].Text, 'prompt not polluted');
+    finally
+      Sess.Free;
+    end;
   finally
     platform_env_unset(PAnsiChar(NameAnsi));
     try
@@ -9430,6 +9471,7 @@ begin
   T.Test('cli status_line schema (K40)', @TestCliStatusLineSchema);
   T.Test('cli clipboard schema (K48)', @TestCliClipboardSchema);
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
+  T.Test('cli output-last-message stripped (B177)', @TestCliOutputLastMessageStripped);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);

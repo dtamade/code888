@@ -946,6 +946,8 @@ var
   { M11: --format / --allow / --deny }
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
+  { B177: 文档化输出旗标（纯剥离，见提取点注释） }
+  OutputLastMessage: Boolean;
   PCls: TPermissionClass;
   { M7×D19 刀 7: 显式身份旗标（--profile/--sandbox 词面；''=未请求） }
   ReqProfile, ReqSandbox: string;
@@ -973,6 +975,7 @@ begin
   FmtSeen := False;
   AllowCls := [];
   DenyCls := [];
+  OutputLastMessage := False;
   ReqProfile := '';
   ReqSandbox := '';
   SetLength(CfgArgs, 0);
@@ -1037,6 +1040,12 @@ begin
       end;
       DenyCls := DenyCls + [PCls];
     end
+    { B177: 文档化但零实现——提取即剥离（analyze prompt 不再被污染）。
+      承诺语义“只打印末条”恰为 plain 缺省行为，故纯剥离零行为差（K82 不发明
+      语义）；布尔幂等，重复无害（--tools/--stdio 同例，无需 Seen）；
+      域外由 B176 门拒绝（与 --allow/--deny 同域）。 }
+    else if A = '--output-last-message' then
+      OutputLastMessage := True
     else if A = '--profile' then
     begin
       { M7×D19 刀 7: 显式执行上下文身份（档位）——严格枚举校验
@@ -1205,9 +1214,10 @@ begin
     server lsp/daemon 消费；域外静默忽略是同类 bug（用户以为权限覆写生效
     其实没有；最锋利一腿：daemon 带被忽略权限旗标照常起服务）。
     用法错误先于副作用，与 B174 门相邻。 }
-  if ((AllowCls <> []) or (DenyCls <> [])) and (Cmd <> ccAnalyze) then
+  if ((AllowCls <> []) or (DenyCls <> []) or OutputLastMessage) and
+    (Cmd <> ccAnalyze) then
   begin
-    WriteLn(StdErr, 'error: --allow/--deny is only supported by analyze');
+    WriteLn(StdErr, 'error: --allow/--deny/--output-last-message is only supported by analyze');
     Exit(1);
   end;
   if ToolsWanted and not (Cmd in [ccAnalyze, ccServerLsp, ccServerDaemon]) then

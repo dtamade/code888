@@ -279,6 +279,14 @@
 | 真二进制（隔离 HOME）：`tui --tools` / `server daemon --allow exec`（5s 超时）/ `server lsp --stdio --allow exec` | 全 1 + 域错误（门测内阻塞不可跑；实现前 daemon 带被忽略权限旗标照常起服务、tui→2、lsp→0） |
 | 回归：`analyze --tools` / `analyze --allow exec` 仍 0，`server daemon --tools` 仍照常服务 | 承诺域内零改 |
 
+**TC-FUNC-037**：`--output-last-message` 解析剥离（B177）
+
+| 输入 | 预期 |
+|------|------|
+| 隔离 HOME `RunCli(['analyze','hi','--output-last-message'])` 后读 `cli-analyze` 会话首条用户消息 | 文本为 `hi`（实现前 `'hi --output-last-message'`——文档化旗标零实现，被拼进 prompt 喂模型；承诺语义恰为 plain 缺省，纯剥离零行为差） |
+| 隔离 HOME `RunCli(['-s','b176tools','--output-last-message'])` | 返回 1（B176 门扩展同域；实现前 `-s` 族无视 Rest 新建成功 → 0） |
+| `RunCli(['version','--output-last-message'])` | 返回 1（实现前 B169 位置参数门 → 1；提取后仍 → 1，pin 提取未意外放行） |
+
 ---
 
 ## 3. 边界测试
@@ -456,12 +464,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 36 | P0 |
+| 核心功能 | TC-FUNC | 37 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **64** | — |
+| **合计** | — | **65** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
