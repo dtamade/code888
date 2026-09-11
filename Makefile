@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version release-check
+	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract release-check
 
 all: code888
 
@@ -226,7 +226,12 @@ test-version: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_version $(ROOT)/tests/version/test_version.lpr
 	$(BIN_DIR)/test_version
 
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-tui test-server test-phase1 test-version
+# promptlib 常量词库契约门测（tui 消费侧 test_promptlib 之外）
+test-promptlib-contract: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_promptlib_contract $(ROOT)/tests/promptlib/test_promptlib_contract.lpr
+	$(BIN_DIR)/test_promptlib_contract
+
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000

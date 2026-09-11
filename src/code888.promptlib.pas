@@ -3,6 +3,10 @@ unit code888.promptlib;
 {**
  * M13 S34 — 内置提示词补全库（纯函数 + 内置数据，无 IO）。
  *
+ * 契约见 docs/promptlib/{README,CONTRACT,ARCHITECTURE,tests/focused-gate}，
+ * 门测 tests/promptlib（make test-promptlib-contract），消费侧 tests/tui/test_promptlib。
+ * 设计源 docs/plans/prompt-library.md（词库规范 §3：keywords 3–6 个/条）。
+ *
  * 输入联想：键入意图词（如「重构」「行」）→ 从内置多语言词库匹配
  * 任务提示模板 → 候选列表（由补全面板呈现，Tab 采纳）。
  * 语言：按输入文本扫描第一处非 ASCII 文字判定（CJK→zh / 假名→ja /
@@ -108,7 +112,7 @@ begin
   Add(plZh, '解释这段代码在做什么：', '✧ 解释', 'explain',
     ['解释', '说明', '讲讲']);
   Add(plJa, 'このコードを説明して：', '✧ explain', 'explain',
-    ['説明', '何']);
+    ['説明', '何', '解説']);
 
   { refactor }
   Add(plEn, 'Refactor this code, keeping behavior unchanged: ',
@@ -116,7 +120,7 @@ begin
   Add(plZh, '重构这段代码，保持行为不变：', '✧ 重构', 'refactor',
     ['重构', '重写', '整理', '行']);
   Add(plJa, 'このコードをリファクタして（振る舞いを変えない）：',
-    '✧ refactor', 'refactor', ['リファクタ', '整理']);
+    '✧ refactor', 'refactor', ['リファクタ', '整理', '書き換え']);
 
   { debug }
   Add(plEn, 'Find why this fails and fix it: ', '✧ debug', 'debug',
@@ -132,7 +136,7 @@ begin
   Add(plZh, '补测试覆盖边界情况：', '✧ 测试', 'test',
     ['测试', '用例', '单测']);
   Add(plJa, 'エッジケースをカバーするテストを書いて：', '✧ test', 'test',
-    ['テスト', '単体']);
+    ['テスト', '単体', 'カバレッジ']);
 
   { doc }
   Add(plEn, 'Document the usage and design: ', '✧ doc', 'doc',
@@ -140,15 +144,15 @@ begin
   Add(plZh, '写文档说明用途与设计：', '✧ 文档', 'doc',
     ['文档', '写文档', '说明']);
   Add(plJa, '使い方と設計をドキュメント化して：', '✧ doc', 'doc',
-    ['ドキュメント', '使い方']);
+    ['ドキュメント', '使い方', '文書化']);
 
   { review }
   Add(plEn, 'Review this code for defects: ', '✧ review', 'review',
-    ['review', 'audit']);
+    ['review', 'audit', 'inspect']);
   Add(plZh, '审查这段代码的问题：', '✧ 审查', 'review',
     ['审查', '评审', '检查']);
   Add(plJa, 'このコードをレビューして：', '✧ review', 'review',
-    ['レビュー', '検査']);
+    ['レビュー', '検査', '点検']);
 
   { summarize }
   Add(plEn, 'Summarize this session and give next steps: ', '✧ summary',
@@ -156,7 +160,7 @@ begin
   Add(plZh, '总结本次会话并给出下一步：', '✧ 总结', 'summarize',
     ['总结', '概括', '汇总']);
   Add(plJa, 'このセッションを要約して次の一手を：', '✧ summary',
-    'summarize', ['要約', 'まとめ']);
+    'summarize', ['要約', 'まとめ', '概要']);
 
   FPromptLibrary := Result;
 end;

@@ -58,6 +58,7 @@
 | cli | [`cli/`](./cli/) | **D22**, **D23** |
 | server | [`server/`](./server/) | **D24** |
 | version | [`version/`](./version/) | 纯常量单源；Truth source-contract |
+| promptlib | [`promptlib/`](./promptlib/) | 内置提示词库；Truth source-contract |
 
 ## 权威优先级
 
