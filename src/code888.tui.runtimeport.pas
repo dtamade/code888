@@ -1,7 +1,9 @@
 unit code888.tui.runtimeport;
 
 {**
- * M13 S23 — TRuntimeBridge：IRuntimePort 真实现。
+ * M13 S23 — TRuntimeBridge：IRuntimePort 真实现（薄编排门面）。
+ * 内聚分组下沉 cells（快照/流尾/confirm/折叠/多根/优化/工作区值面）；
+ * 桥内仅持锁编排 + 会话装配 + 守卫链，不自建磁盘语义。
  *
  * UI 主循环与池任务线程通过「快照镜像」交换数据（docs/tui/EVENTLOOP.md §3-4）：
  *   - turn 线程：每收到流式 delta → SetMirror（锁内换快照引用 + 版本 +1）
@@ -28,10 +30,9 @@ uses
   nextpas.core.git.intf,
   code888.protocol,
   code888.session,
-  code888.provider,
   code888.runtime,
-  code888.config,
-  code888.tui.port;
+  code888.tui.port,
+  code888.tui.runtimeport.cells;
 
 type
   { M7×D19 刀 3：工作树恢复状态（UI 状态条展示面；bridge 每次装配后更新）
@@ -46,75 +47,44 @@ type
     FRoot: string;
     FSession: TSession;
     FRuntime: TRuntime;
-    { M7×D19 刀 3：工作树恢复状态（runtime 快照面经 session 派生；TUI 不直连 workspace 域） }
-    FWorkspaceState: string;
-    FWorkspaceActive: string;
-    FWorkspaceNote: string;
-    FWorkspaceError: string;
-    { M7×D19 刀 4：执行上下文漂移 note（独立于工作树 note/error——
-      工作树失败路径不得吞掉上下文告知） }
-    FExecContextNote: string;
-    { M13 装配一致性:cli 移交的 config(不 owns;LaunchTui 末尾释放;
-      NewBound 每轮 ApplyConfig + 默认上下文工厂读白名单键) }
-    FConfig: TConfig;
+    { 工作区分组 cell（M7×D19 刀 3+4：派生面收敛于 cells.TWorkspaceView） }
+    FWork: TWorkspaceView;
+    { 装配 config 不透明引用（不 owns；经 runtime 门面消费，零拷贝引用） }
+    FConfig: TObject;
     { M7×D19 刀 8: 信任档位确认后的生效档位覆盖（''=不覆盖；
       constructor 传入——workspace/full-access 拒绝确认 → 降级 read-only，
       首帧 NewBound 即按确认结果装配） }
     FProfileOverride: string;
     FLock: INativeMutex;
-    FMirror: TSessionSnapshot;
-    FVersion: Int64;
-    FSeenVersion: Int64;
-    { K65/K66 流式尾通道：turn 线程 BridgeDelta 按 kind 分流累积（thinking/
-      text）/ UI tick PollStreamTail 读；turn 提交清残留、FinishTurn 清空
-      （与终态快照同点，无闪断窗口） }
-    FStreamThink: string;
-    FStreamText: string;
-    FStreamPhase: TStreamPhase;   { K67：最后到达的 delta 类别 }
-    { K71：整轮重试挂起换装——True 时下一流式 delta 先清双通道再入新文
-      （观感连续：冻结→无缝续写；不立即清屏防闪烁） }
-    FStreamPendingWipe: Boolean;
+    { 快照镜像 + 流尾分组（cells：锁内换引用 + 版本++；零拷贝） }
+    FMirror: TSnapshotMirror;
+    FStream: TStreamTail;
     FBusy: Boolean;
     FError: string;
     FQuit: Boolean;
     FPool: IThreadPool;
-    { S33b：优化轻量通道（不占 turn；独立防重入 + 结果版本队列） }
-    FProvider: TLLMProvider;
-    FOptBusy: Boolean;
-    FOptResult: string;
-    FOptOk: Boolean;
-    FOptVersion: Int64;
-    FOptSeenVersion: Int64;
-    { S41 折叠持久化：当前绑定会话的折叠 Id 缓存（NewBound 读一次 +
-      保存后同步；loop 经 TakeFoldIds 拉取、经 SaveUiFoldState 写回） }
-    FUiFoldIds: TuiFoldIdArray;
-    { B3a confirm 通道（doom-loop/工具确认）：turn 线程阻塞事件 + 待决问询
-      （主循环 PollConfirm 开模态应答；应答/取消/退出/销毁/换绑任一解决） }
+    { 优化通道分组（S33b：独立版本队列，不占 turn 锁；provider 由 runtime 持有） }
+    FOpt: TOptCell;
+    { 折叠分组（S41：NewBound 读一次 + 写回同步） }
+    FFold: TFoldCache;
+    { confirm 值面分组（B3a：事件句柄留桥内，问询值面交 cells） }
     FConfirmEvent: IEvent;
-    FConfirmPending: Boolean;
-    FConfirmAnswered: Boolean;
-    FConfirmApproved: Boolean;
-    FConfirmFeedback: string;
-    FConfirmTool: string;
-    FConfirmReason: string;
+    FConfirm: TConfirmBox;
     { K93：多根项目注册表（launch 装配一次；构建后只读=无锁安全；
       nil=未装配 → move fail-closed False） }
     FRegistry: TProjectRegistry;
     FGitMgr: IGitManager;   { K99：变更随迁三段式的 git 面（SetProjectRoots 装配） }
+    { Seams: NewBound/LoadUiFoldCache/SetMirror = binding + mirror;
+      ResolvePendingConfirm/RunTurnAsync/FinishTurn = turn;
+      RunOptimizeOnce/SetOptimizeDone = optimize; heavy logic lives in
+      same-unit Bridge* free functions + cells, bridge methods only orchestrate. }
     procedure NewBound(const ASessionId: string);
-    { 装配 seam：env→provider 唯一触点（实现直连 provider.assemble 收敛于此，
-      其余装配/镜像代码不触 env/注册表细节）；workspace.git 发现唯一触点见
-      RefreshWorkspaceView（状态条只读，不触写路径/restore/裁决） }
-    function AssembleBridgeProvider: TLLMProvider;
-    { 会话恢复/装配与镜像分离：NewBound 只做会话+runtime 装配编排，
-      工作树只读派生收敛于此（唯一触达 IsGitRepoPath/workspace.git） }
-    procedure RefreshWorkspaceView;
     procedure LoadUiFoldCache;
     procedure SetMirror;
-    { B3a：解决待决 confirm（应答/取消/退出/销毁/换绑共用；无待决 no-op） }
     procedure ResolvePendingConfirm(AApproved: Boolean;
       const AFeedback: string);
-    procedure RunTurnAsync(const AText: string);    procedure FinishTurn;
+    procedure RunTurnAsync(const AText: string);
+    procedure FinishTurn;
     procedure RunOptimizeOnce(const AText: string);
     procedure SetOptimizeDone(const AOut: string; AOk: Boolean);
   public
@@ -127,7 +97,7 @@ type
     procedure MarkStreamPendingWipe;
     { 刀 8: AProfileOverride 信任档位启动确认结果（''=不覆盖=config 提取值；
       经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口） }
-    constructor Create(const AHome, ARoot: string; const ACfg: TConfig = nil;
+    constructor Create(const AHome, ARoot: string; const ACfg: TObject = nil;
       const AProfileOverride: string = '');
     destructor Destroy; override;
     { S33：补全目录条目（只读单层；隐藏剔除；会话根内） }
@@ -196,27 +166,16 @@ type
   接口暴露仅供门测直驱契约，生产调用仍走 MoveSessionById。 }
 function NormalizeMoveDstRoot(const APath: string): string;
 
-{ B106 词法根内判定内联副本（见 implementation：permission 原语的装配点
-  内联，TUI 不直连 permission 裁决域）。
-  接口暴露仅供门测直驱 parity 契约（与 PathStartsWithRoot 同语义：退化根
-  fail-closed；改原语必须同步改副本，反之亦然）。 }
+{ 词法根内判定经 cells 本地单源（core.path 纯串；门测 parity 面）。 }
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean;
 
 implementation
 
 uses
-  { 体-only 实现依赖收敛于此（端口隔离 seam）：
-    会话/迁移一律经 code888.session 门面（TSessionMoveOutcome 值标识符 +
-    MoveSession/MoveSessionWithChanges 编排均经门面透传，不直连
-    session.migration 子域）；provider.assemble 唯一触点
-    AssembleBridgeProvider（env→provider，不直连 fake 注册细节）；
-    workspace.git 唯一触点 RefreshWorkspaceView 经 IsGitRepoPath
-    （状态条只读发现，不直连写路径/restore/permission 裁决）；
-    tui.img 占位符纯函数（不直连 complete 补全实现）。
-    nextpas.core.* 实现面（fs/path/git/errors/encoding/exception/text）
-    均为体-only，已由 interface 下沉至此。
-    例外：code888.session.migration 必须直连——Pascal 枚举值标识符
-    不经类型别名透传（门面仅透传类型与函数），去 uses 即 12 处未定义。 }
+  { 体-only 依赖收敛于此（接口仅门面 + 端口）：
+    TUI 仅经 runtime 命令/快照面 + session 门面装配（registry）；
+    配置/装配/对比/优化一律经 runtime 门面，迁移经 session 门面，
+    工作区派生/折叠/路径经 cells，体内不直连 provider/env/permission/foldpersist。 }
   nextpas.core.fs,
   nextpas.core.fs.path,
   nextpas.core.path,
@@ -225,59 +184,19 @@ uses
   nextpas.core.encoding,
   nextpas.core.exception,
   nextpas.core.text.conv,
-  code888.session.migration,
-  code888.provider.assemble,
-  code888.workspace.git,
-  code888.tui.foldpersist,
   code888.tui.img,
   code888.version;
 
-{ 仓库身份判定经 workspace/git 薄包装（本单元不直连 core.git 做发现；
-  唯一触达 workspace.git，调用点限定 RefreshWorkspaceView 只读派生） }
-function IsGitRepoPath(const APath: string): Boolean; inline;
-begin
-  Result := code888.workspace.git.GitIsRepository(APath);
-end;
-
-{ 词法根内判定（permission.PathStartsWithRoot 纯谓词的装配点内联：
-  TUI 不直连 permission 裁决域；输入已归一，仅前缀比对，无 IO 无异常。
-  B106：与原语同语义（退化根 fail-closed：空根仅空对空，'/' 根仅自等）；
-  改原语必须同步改此处 parity 测试，反之亦然。） }
+{ 词法根内判定经 cells 本地单源（core.path 纯串；inline 零开销，无 IO 无异常）。 }
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean; inline;
-var
-  R, P: string;
 begin
-  R := ExcludeTrailingPathDelimiter(PathToSlash(ARoot));
-  P := PathToSlash(APath);
-  if R = '' then
-    Exit(P = '');
-  if R = '/' then
-    Exit(P = '/');
-  Result := (P = R) or (Pos(R + '/', P) = 1);
+  Result := CellPathWithinRoot(ARoot, APath);
 end;
 
-{ S33：补全目录基解析——相对路径基于会话根；绝对路径与 '..' 逃逸均回落根 }
+{ S33：补全目录基解析经 cells（相对按会话根；绝对/逃逸回落根；零拷贝透传） }
 function TuiResolveListDirBase(const ARoot, ABase: string): string;
-var
-  NormRoot, NormCand: string;
 begin
-  if ABase = '' then
-    Exit(ARoot);
-  if (ABase = './') or (ABase = '.') then
-    Exit(ARoot);
-  if PathIsAbsolute(ABase) then
-  begin
-    NormCand := PathToSlash(PathNormalize(ABase));
-    NormRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
-    if (NormRoot <> '') and TuiPathWithinRoot(NormRoot, NormCand) then
-      Exit(ABase);
-    Exit(ARoot);
-  end;
-  NormCand := PathToSlash(PathNormalize(PathJoinN([ARoot, ABase])));
-  NormRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
-  if (NormRoot <> '') and TuiPathWithinRoot(NormRoot, NormCand) then
-    Exit(NormCand);
-  Result := ARoot; { 逃逸或非法基回落根 }
+  Result := CellResolveListDirBase(ARoot, ABase);
 end;
 
 { 池任务载荷：SubmitDirect 要求 AData 存活到任务完成 → 堆分配
@@ -372,8 +291,186 @@ begin
   end;
 end;
 
+{ 并发守卫 seam（巨类瘦身：换绑/删除的 FBusy 锁样板收敛于此；
+  与 RunRequest/MoveSessionById 内持锁临界区同语义——短锁只读/置位，
+  不在锁内做 IO；零拷贝、无堆分配；异常路径锁必释放） }
+function BridgeIsBusy(ABridge: TRuntimeBridge): Boolean;
+begin
+  ABridge.FLock.Acquire;
+  try
+    Result := ABridge.FBusy;
+  finally
+    ABridge.FLock.Release;
+  end;
+end;
+
+function BridgeTryEnterBusy(ABridge: TRuntimeBridge): Boolean;
+begin
+  ABridge.FLock.Acquire;
+  try
+    if ABridge.FBusy then
+      Exit(False);
+    ABridge.FBusy := True;
+    Result := True;
+  finally
+    ABridge.FLock.Release;
+  end;
+end;
+
+procedure BridgeLeaveBusy(ABridge: TRuntimeBridge);
+begin
+  ABridge.FLock.Acquire;
+  try
+    ABridge.FBusy := False;
+  finally
+    ABridge.FLock.Release;
+  end;
+end;
+
+{ ── 上帝类瘦身 seam：重逻辑下沉同单元自由函数，桥方法仅编排 + 委托 ── }
+
+function BridgeAcquireBoundSession(const AHome, ARoot, ASessionId: string): TSession;
+var
+  LForeign: TSession;
+begin
+  LForeign := nil;
+  if (ASessionId <> '') and
+    not SessionExists(AHome, EncodeWorkspaceKey(ARoot), ASessionId) then
+  begin
+    try
+      LForeign := LoadSessionById(AHome, ASessionId);
+    except
+      on E: ECore do
+        LForeign := nil;
+      on E: Exception do
+        LForeign := nil;
+    end;
+  end;
+  if LForeign <> nil then
+    Exit(LForeign);
+  Result := OpenOrCreateSession(AHome, ARoot, ASessionId);
+end;
+
+procedure BridgeRefreshBoundWorkspace(ABridge: TRuntimeBridge; const AProfileStr: string);
+var
+  LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
+  LEffProv, LProvNote: string;
+begin
+  ABridge.FWork.State := '';
+  ABridge.FWork.Active := '';
+  WorkspaceRefresh(ABridge.FWork, ABridge.FSession.Root, ABridge.FSession.BoundWorktreeId);
+  if ABridge.FSession.Root <> '' then
+    ABridge.FRuntime.SetLogicalRoot(ABridge.FSession.Root)
+  else
+    ABridge.FRuntime.SetLogicalRoot(ABridge.FRoot);
+  ABridge.FWork.ExecNote := '';
+  if ABridge.FRuntime.BridgeExecRequest(ABridge.FConfig, AProfileStr, LReqP, LReqM) then
+  begin
+    if not ABridge.FRuntime.BridgeCompareExec(ABridge.FSession.SandboxProfile,
+      ABridge.FSession.SandboxMode, LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
+      ABridge.FWork.ExecNote := LExecNote;
+    ABridge.FSession.RecordExecContext(LReqP, LReqM);
+  end;
+  ABridge.FRuntime.BridgeInstallProvider;
+  LEffProv := ABridge.FRuntime.BridgeProviderName;
+  if not ABridge.FRuntime.BridgeCompareProvider(ABridge.FSession.ProviderName, LProvNote) then
+  begin
+    if ABridge.FWork.ExecNote <> '' then
+      ABridge.FWork.ExecNote := ABridge.FWork.ExecNote + '; ';
+    ABridge.FWork.ExecNote := ABridge.FWork.ExecNote + LProvNote;
+  end;
+  ABridge.FSession.RecordProvider(LEffProv);
+end;
+
+function BridgeLastUserText(ASession: TSession): string;
+var
+  LI, LP: Integer;
+  M: TMessage;
+begin
+  Result := '';
+  if ASession = nil then
+    Exit;
+  for LI := ASession.MessageCount - 1 downto 0 do
+  begin
+    M := ASession.GetMessage(LI);
+    if M.Role <> mrUser then
+      Continue;
+    for LP := 0 to High(M.Parts) do
+      if M.Parts[LP].Kind = pkText then
+        Result := Result + M.Parts[LP].Text;
+    if Result <> '' then
+      Break;
+  end;
+end;
+
+function BridgeMoveWithChangesOutcome(const AHome: string; AReg: TProjectRegistry;
+  AGit: IGitManager; const ASrcKey, ASrcId, ADstRoot, ASrcDir: string): TSessionMoveOutcome;
+begin
+  Result := smoFailed;
+  try
+    Result := MoveSessionWithChanges(AHome, AReg, AGit, ASrcKey, ASrcId, ADstRoot, ASrcDir);
+  except
+    on E: ESessionOpFailed do
+      Exit(smoFailed);
+    on E: EGitError do
+      Exit(smoFailed);
+    on E: ECore do
+      Exit(smoFailed);
+    on E: Exception do
+      Exit(smoFailed);
+  end;
+end;
+
+function BridgeAwaitConfirm(ABridge: TRuntimeBridge; out AApproved: Boolean;
+  out AFeedback: string): Boolean;
+const
+  kSliceMsInit = 10;
+  kSliceMsMax = 100;
+  kMaxWaitMs = 120000;
+var
+  LSliceMs, LElapsedMs: Int64;
+begin
+  AApproved := False;
+  AFeedback := '';
+  Result := False;
+  LSliceMs := kSliceMsInit;
+  LElapsedMs := 0;
+  while True do
+  begin
+    ABridge.FConfirmEvent.WaitTimeout(LSliceMs * 1000000);
+    ABridge.FLock.Acquire;
+    try
+      if ABridge.FConfirm.Answered then
+      begin
+        ConfirmTakeAnswer(ABridge.FConfirm, AApproved, AFeedback);
+        Result := True;
+        Exit;
+      end;
+      if ABridge.FQuit then
+      begin
+        ConfirmResolve(ABridge.FConfirm, False, '');
+        Exit(False);
+      end;
+    finally
+      ABridge.FLock.Release;
+    end;
+    Inc(LElapsedMs, LSliceMs);
+    if LElapsedMs >= kMaxWaitMs then
+    begin
+      ABridge.ResolvePendingConfirm(False, '');
+      Exit(False);
+    end;
+    if LSliceMs < kSliceMsMax then
+    begin
+      LSliceMs := LSliceMs * 2;
+      if LSliceMs > kSliceMsMax then
+        LSliceMs := kSliceMsMax;
+    end;
+  end;
+end;
+
 constructor TRuntimeBridge.Create(const AHome, ARoot: string;
-  const ACfg: TConfig; const AProfileOverride: string);
+  const ACfg: TObject; const AProfileOverride: string);
 begin
   inherited Create;
   FHome := AHome;
@@ -402,84 +499,15 @@ begin
   inherited Destroy;
 end;
 
-{ 装配 seam：env→provider 唯一触点（本单元直连 provider.assemble 收敛于此；
-  调用方 NewBound 只收 TLLMProvider 接口，不读 env/注册表；异常由调用方按
-  装配失败路径处理，此处不吞错；无堆外资源，零拷贝返回接口引用） }
-function TRuntimeBridge.AssembleBridgeProvider: TLLMProvider;
-begin
-  Result := ResolveConfiguredProvider;
-end;
-
-{ 工作树只读派生 seam：workspace.git 唯一触点（经 IsGitRepoPath 薄包装，
-  不直连 core.git；只读 FSession.Root/BoundWorktreeId → FWorkspace*；
-  失败一律 unavailable+error（fail-closed，可用性保留）；无 IO 抛穿透，
-  ECore/ENextPasError/Exception 全收敛；零拷贝字段赋值，无快照拷贝） }
-procedure TRuntimeBridge.RefreshWorkspaceView;
-begin
-  FWorkspaceNote := '';
-  FWorkspaceError := '';
-  if FSession.Root = '' then
-  begin
-    FWorkspaceState := 'unavailable';
-    FWorkspaceActive := '';
-    FWorkspaceError := 'no logical root';
-    Exit;
-  end;
-  try
-    if FSession.BoundWorktreeId <> '' then
-    begin
-      FWorkspaceState := 'bound_worktree';
-      FWorkspaceActive := FSession.BoundWorktreeId;
-      if not IsGitRepoPath(FSession.Root) then
-      begin
-        FWorkspaceState := 'unavailable';
-        FWorkspaceActive := '';
-        FWorkspaceError := 'not a git repository: ' + FSession.Root;
-      end;
-    end
-    else
-    begin
-      if IsGitRepoPath(FSession.Root) then
-      begin
-        FWorkspaceState := 'bound_main';
-        FWorkspaceActive := '';
-      end
-      else
-      begin
-        FWorkspaceState := 'unavailable';
-        FWorkspaceError := 'not a git repository: ' + FSession.Root;
-      end;
-    end;
-  except
-    on E: ECore do
-    begin
-      FWorkspaceState := 'unavailable';
-      FWorkspaceError := E.Message;
-    end;
-    on E: ENextPasError do
-    begin
-      FWorkspaceState := 'unavailable';
-      FWorkspaceError := E.Message;
-    end;
-    on E: Exception do
-    begin
-      FWorkspaceState := 'unavailable';
-      FWorkspaceError := E.Message;
-    end;
-  end;
-end;
+{ ── bridge装配 seam（工作区/折叠经 cells，装配对比经 runtime 门面；不碰会话磁盘操作） ── }
 
 { 装配会话（新建或恢复） + runtime + 流观察者 + 初始镜像
-  分层收敛：config/workspace/provider 经 runtime 快照面注入，tui 不直连
-  L2 实现（config/workspace/restore/permission/provider.fake），仅经
-  session + runtime 完成装配；会话恢复/装配编排居此，工作树只读派生交
-  RefreshWorkspaceView，provider 装配交 AssembleBridgeProvider，镜像刷新
-  交 SetMirror（职责分离，不集于一体）；失败路径保留可用性，资源异常完整 }
+  分层收敛：config/provider/执行上下文经 runtime 命令面注入，工作区/折叠
+  只读派生经 cells，tui 不直连 L2 实现，仅经 session + runtime 完成装配；
+  工作树派生交 cells.WorkspaceRefresh，provider 装配/对比交 runtime 门面，
+  镜像刷新交 SetMirror（职责分离）；失败路径保留可用性，资源异常完整 }
 procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
-  LForeign: TSession;
-  LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
-  LEffProv, LProvNote: string;
   LProfileStr: string;
   LOldSession: TSession;
   LOldRuntime: TRuntime;
@@ -489,40 +517,16 @@ begin
   FSession := nil;
   FRuntime := nil;
   ResolvePendingConfirm(False, '');   { B3a：换绑无在飞 turn，残留待决一律拒绝 }
-  FWorkspaceState := '';
-  FWorkspaceActive := '';
-  FWorkspaceNote := '';
-  FWorkspaceError := '';
-  LForeign := nil;
-  if (ASessionId <> '') and
-    not SessionExists(FHome, EncodeWorkspaceKey(FRoot), ASessionId) then
-  begin
-    try
-      LForeign := LoadSessionById(FHome, ASessionId);
-    except
-      on E: ECore do
-        LForeign := nil;
-      on E: Exception do
-        LForeign := nil;
-    end;
-  end;
+  FWork.State := '';
+  FWork.Active := '';
+  FWork.Note := '';
+  FWork.Error := '';
   try
-    if LForeign <> nil then
-      FSession := LForeign
-    else
-      FSession := OpenOrCreateSession(FHome, FRoot, ASessionId);
+    FSession := BridgeAcquireBoundSession(FHome, FRoot, ASessionId);
     FRuntime := TRuntime.Create;
     try
       FRuntime.BindSession(FSession, False);
-      if FConfig <> nil then
-        FRuntime.ApplyConfig(FConfig);
-      if FProfileOverride <> '' then
-        LProfileStr := FProfileOverride
-      else if FConfig <> nil then
-        LProfileStr := FConfig.GetStr('permission.profile')
-      else
-        LProfileStr := '';
-      FRuntime.EnablePhase3ToolsWithProfile(LProfileStr, FConfig);
+      FRuntime.ConfigureBridge(FConfig, FProfileOverride, LProfileStr);
     except
       FRuntime.Free;
       FRuntime := nil;
@@ -557,38 +561,11 @@ begin
   end;
   if (LOldSession <> nil) and (LOldSession <> FSession) then
     LOldSession.Free;
-  { 会话恢复/装配与只读派生分离：git 发现经 RefreshWorkspaceView 唯一触点 }
-  FWorkspaceState := '';
-  FWorkspaceActive := '';
-  RefreshWorkspaceView;
-  if FSession.Root <> '' then
-    FRuntime.SetLogicalRoot(FSession.Root)
-  else
-    FRuntime.SetLogicalRoot(FRoot);
-  FExecContextNote := '';
-  if FConfig <> nil then
-  begin
-    LReqP := LProfileStr;
-    if LReqP = '' then
-      LReqP := 'unspecified';
-    LReqM := SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox')));
-    if not CompareResumeExecContext(FSession.SandboxProfile, FSession.SandboxMode,
-      LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
-      FExecContextNote := LExecNote;
-    FSession.RecordExecContext(LReqP, LReqM);
-  end;
-  FProvider := AssembleBridgeProvider;
-  FRuntime.SetProvider(FProvider);
+  { 会话恢复/装配与只读派生分离：仓库身份经 cells.WorkspaceRefresh
+  （core fs 探测，不触 workspace/git 域） }
+  BridgeRefreshBoundWorkspace(Self, LProfileStr);
   { B193: 生效 provider 记录 + 漂移告知（B188 CLI 面同族；TUI 无显式旗标，
     取 warn-and-adopt（执行上下文 note 同形），不拒绑；未记录恒一致） }
-  LEffProv := ConfiguredProviderName;
-  if not CompareResumeProvider(FSession.ProviderName, LEffProv, LProvNote) then
-  begin
-    if FExecContextNote <> '' then
-      FExecContextNote := FExecContextNote + '; ';
-    FExecContextNote := FExecContextNote + LProvNote;
-  end;
-  FSession.RecordProvider(LEffProv);
   FRuntime.SetAssistantStreamCallback(@BridgeDelta);
   FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
   FRuntime.SetRetryNoteCallback(@BridgeRetryNote);
@@ -603,54 +580,18 @@ end;
   （后者独立保存，工作树失败不吞上下文告知） }
 function TRuntimeBridge.WorkspaceInfo: TTuiWorkspaceInfo;
 begin
-  Result := Default(TTuiWorkspaceInfo);
-  if FWorkspaceState = 'unavailable' then
-  begin
-    Result.State := 'unavailable';
-    Result.Note := FWorkspaceError;
-  end
-  else
-  begin
-    Result.State := FWorkspaceState;
-    Result.Active := FWorkspaceActive;
-    Result.Note := FWorkspaceNote;
-  end;
-  if FExecContextNote <> '' then
-  begin
-    if Result.Note <> '' then
-      Result.Note := Result.Note + '; ';
-    Result.Note := Result.Note + FExecContextNote;
-  end;
+  Result := WorkspaceViewToInfo(FWork);
 end;
 
-{ S41：读当前绑定会话 ui.json → FUiFoldIds 缓存（协议
-  ("v":1,"folds":[...])；与 events.jsonl/meta.json 同目录同构）。
-  不存在/坏文件/>1MiB → 空缓存（fail-soft：全展开语义）；IO 异常静默。 }
+{ S41：读当前绑定会话 ui.json → FFold 缓存经 cells（不存在/坏文件/超帽 → 空；fail-soft）。 }
 procedure TRuntimeBridge.LoadUiFoldCache;
-var
-  LPath: string;
-  LIds: TuiFoldIdArray;
-  LErr: string;
 begin
-  FUiFoldIds := nil;
   if FSession = nil then
+  begin
+    FoldClear(FFold);
     Exit;
-  LPath := PathJoin2(
-    SessionPersistPath(FHome, EncodeWorkspaceKey(FRoot), FSession.Id),
-    'ui.json');
-  try
-    if not Exists(LPath) then
-      Exit;
-    if FileSize(LPath) > kFoldMaxBytes then
-      Exit;
-    if TuiTryFoldIdsFromJson(ReadFileText(LPath), LIds, LErr) then
-      FUiFoldIds := LIds;
-  except
-    on E: ECore do
-      ;                      { 坏文件/IO/权限/TOCTOU 失败 → 保持空（fail-soft） }
-    on E: ENextPasError do
-      ;
   end;
+  FoldCacheLoad(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id);
 end;
 
 { 镜像刷新：turn 线程 / 装配线程调用；锁内整体赋值防撕裂 }
@@ -658,8 +599,7 @@ procedure TRuntimeBridge.SetMirror;
 begin
   FLock.Acquire;
   try
-    FMirror := FRuntime.GetState;
-    Inc(FVersion);
+    SnapshotStore(FMirror, FRuntime.GetState);
   finally
     FLock.Release;
   end;
@@ -672,32 +612,8 @@ procedure TRuntimeBridge.AppendStreamDelta(const ADelta: TStreamDelta);
 begin
   FLock.Acquire;
   try
-  { K71：挂起换装消费——重启后首个流式 delta 到达时原子清旧草稿再入新文。
-    只对流式内容类 delta 消费（其余 kind 不动通道，标志保留待首帧） }
-  if FStreamPendingWipe and
-     ((ADelta.Kind = sdkTextDelta) or (ADelta.Kind = sdkThinkingDelta)) then
-  begin
-    FStreamText := '';
-    FStreamThink := '';
-    FStreamPhase := spNone;
-    FStreamPendingWipe := False;
-  end;
-  case ADelta.Kind of
-    sdkThinkingDelta:
-      begin
-        FStreamThink := FStreamThink + ADelta.Text;
-        FStreamPhase := spThinking;
-      end;
-    sdkTextDelta:
-      begin
-        FStreamText := FStreamText + ADelta.Text;
-        FStreamPhase := spText;
-      end;
-  else
-    ; { 其余 kind 不入通道（K66 分流之上已过滤标志消费） }
-  end;
-  FMirror := FRuntime.GetState;
-  Inc(FVersion);
+    StreamTailAppend(FStream, ADelta);
+    SnapshotStore(FMirror, FRuntime.GetState);
   finally
     FLock.Release;
   end;
@@ -708,9 +624,7 @@ function TRuntimeBridge.PollStreamTail(out AThink,
 begin
   FLock.Acquire;
   try
-    AThink := FStreamThink;
-    AText := FStreamText;
-    Result := FStreamPhase;
+    StreamTailRead(FStream, AThink, AText, Result);
   finally
     FLock.Release;
   end;
@@ -720,15 +634,8 @@ procedure TRuntimeBridge.ClearStreamText;
 begin
   FLock.Acquire;
   try
-    if (FStreamText <> '') or (FStreamThink <> '') or
-       (FStreamPhase <> spNone) or FStreamPendingWipe then
-    begin
-      FStreamText := '';
-      FStreamThink := '';
-      FStreamPhase := spNone;
-      FStreamPendingWipe := False;   { K71：清通道即撤销挂起换装 }
-      Inc(FVersion);
-    end;
+    if StreamTailClearDirty(FStream) then
+      Inc(FMirror.Version);
   finally
     FLock.Release;
   end;
@@ -739,11 +646,8 @@ begin
   { K71：只置标志不清屏——旧草稿冻结在屏（观感连续），新流首帧原子换装 }
   FLock.Acquire;
   try
-    if not FStreamPendingWipe then
-    begin
-      FStreamPendingWipe := True;
-      Inc(FVersion);
-    end;
+    if StreamTailMarkWipe(FStream) then
+      Inc(FMirror.Version);
   finally
     FLock.Release;
   end;
@@ -866,17 +770,10 @@ begin
       Exit;                     { turn 进行中：忽略重入 }
     FBusy := True;
     FError := '';
-    { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联不清空方法 }
+    { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联 helper }
     { 锁内联清双通道（不可调 ClearStreamText——重入锁 EDEADLK，K65 教训） }
-    if (FStreamText <> '') or (FStreamThink <> '') or
-       (FStreamPhase <> spNone) or FStreamPendingWipe then
-    begin
-      FStreamText := '';
-      FStreamThink := '';
-      FStreamPhase := spNone;
-      FStreamPendingWipe := False;
-      Inc(FVersion);
-    end;
+    if StreamTailClearDirty(FStream) then
+      Inc(FMirror.Version);
   finally
     FLock.Release;              { 锁内不做事，先放开再发起 }
   end;
@@ -898,23 +795,13 @@ procedure TRuntimeBridge.ResumeSession(const AId: string);
 begin
   if AId = '' then
     Exit;
-  FLock.Acquire;
-  try
-    if FBusy then
-      Exit;
-    FBusy := True; { 换绑期间视作忙，防 RunRequest 抢占旧 FRuntime }
-  finally
-    FLock.Release;
-  end;
+  { 换绑期间视作忙，防 RunRequest 抢占旧 FRuntime（与 NewSession 同 seam） }
+  if not BridgeTryEnterBusy(Self) then
+    Exit;
   try
     NewBound(AId);
   finally
-    FLock.Acquire;
-    try
-      FBusy := False;
-    finally
-      FLock.Release;
-    end;
+    BridgeLeaveBusy(Self);
   end;
 end;
 
@@ -922,47 +809,23 @@ end;
   turn 中不换；换绑后镜像刷新 → UI 空会话 + 新 id） }
 procedure TRuntimeBridge.NewSession;
 begin
-  FLock.Acquire;
-  try
-    if FBusy then
-      Exit;
-    FBusy := True;
-  finally
-    FLock.Release;
-  end;
+  if not BridgeTryEnterBusy(Self) then
+    Exit;
   try
     NewBound('');
   finally
-    FLock.Acquire;
-    try
-      FBusy := False;
-    finally
-      FLock.Release;
-    end;
+    BridgeLeaveBusy(Self);
   end;
 end;
 
 { S37：/continue——重发最后一条用户文本（新 turn）；无消息静默 }
 procedure TRuntimeBridge.ContinueRun;
 var
-  LI, LP: Integer;
   LText: string;
-  M: TMessage;
 begin
   if FSession = nil then
     Exit;
-  LText := '';
-  for LI := FSession.MessageCount - 1 downto 0 do
-  begin
-    M := FSession.GetMessage(LI);
-    if M.Role <> mrUser then
-      Continue;
-    for LP := 0 to High(M.Parts) do
-      if M.Parts[LP].Kind = pkText then
-        LText := LText + M.Parts[LP].Text;
-    if LText <> '' then
-      Break;
-  end;
+  LText := BridgeLastUserText(FSession);
   if LText <> '' then
     RunRequest(LText);
 end;
@@ -978,11 +841,8 @@ begin
     Exit;
   FLock.Acquire;
   try
-    if FOptBusy then
+    if not OptBegin(FOpt) then
       Exit;                     { 上次优化未回：忽略重入 }
-    FOptBusy := True;
-    FOptOk := False;
-    FOptResult := '';
   finally
     FLock.Release;
   end;
@@ -996,35 +856,21 @@ procedure TRuntimeBridge.RunOptimizeOnce(const AText: string);
 var
   LOk: Boolean;
   LTrace: string;
-  C: ILLMCompletion;
-  D: specialize TArray<TStreamDelta>;
-  LI: Integer;
 begin
-  if FProvider = nil then
+  { 优化单回合经 runtime 门面（provider 由 runtime 持有；fail-soft 无抛穿透）。 }
+  LOk := False;
+  LTrace := '';
+  if FRuntime = nil then
   begin
     SetOptimizeDone('', False);
     Exit;
   end;
-  LOk := False;
-  LTrace := '';
   try
-    C := FProvider.ChatCompletion(
-      [MakeTextMessage('opt', mrSystem,
-         '你是提示词优化器。把用户输入改写为更清晰、具体、可执行的提示词，' +
-         '只输出优化后的文本本身，不要解释。'),
-       MakeTextMessage('opt', mrUser, AText)], []);
-    D := DrainCompletion(C);
-    for LI := 0 to System.Length(D) - 1 do
-      if D[LI].Kind = sdkTextDelta then
-        LTrace := LTrace + D[LI].Text;
-    LOk := LTrace <> '';
-  except
-    on E: ECore do
-    begin
+    LOk := FRuntime.BridgeOptimizeOnce(AText, LTrace);
+    if not LOk then
       LTrace := '';
-      LOk := False;
-    end;
-    on E: ENextPasError do
+  except
+    on E: Exception do
     begin
       LTrace := '';
       LOk := False;
@@ -1037,10 +883,7 @@ procedure TRuntimeBridge.SetOptimizeDone(const AOut: string; AOk: Boolean);
 begin
   FLock.Acquire;
   try
-    FOptResult := AOut;
-    FOptOk := AOk;
-    Inc(FOptVersion);
-    FOptBusy := False;
+    OptDone(FOpt, AOut, AOk);
   finally
     FLock.Release;
   end;
@@ -1052,12 +895,7 @@ begin
   Result := False;
   FLock.Acquire;
   try
-    if FOptVersion = FOptSeenVersion then
-      Exit;
-    AText := FOptResult;
-    AOk := FOptOk;
-    FOptSeenVersion := FOptVersion;
-    Result := True;
+    Result := OptPoll(FOpt, AText, AOk);
   finally
     FLock.Release;
   end;
@@ -1065,16 +903,13 @@ end;
 { B3a：解决待决 confirm（应答/取消/退出/销毁/换绑共用；无待决 no-op） }
 procedure TRuntimeBridge.ResolvePendingConfirm(AApproved: Boolean;
   const AFeedback: string);
+var
+  Had: Boolean;
 begin
   FLock.Acquire;
   try
-    if not FConfirmPending then
-      Exit;
-    FConfirmPending := False;
-    FConfirmAnswered := True;
-    FConfirmApproved := AApproved;
-    FConfirmFeedback := AFeedback;
-    if FConfirmEvent <> nil then
+    Had := ConfirmResolve(FConfirm, AApproved, AFeedback);
+    if Had and (FConfirmEvent <> nil) then
       FConfirmEvent.SetEvent;
   finally
     FLock.Release;
@@ -1091,32 +926,18 @@ end;
   TConfirmCallback 二元契约，取 y/n 二元（opencode 二元同构）。 }
 function TRuntimeBridge.AskConfirm(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string): Boolean;
-const
-  kSliceMsInit = 10;
-  kSliceMsMax = 100;
-  kMaxWaitMs = 120000;
-var
-  LSliceMs, LElapsedMs: Int64;
 begin
   AApproved := False;
   AFeedback := '';
   Result := False;
   FLock.Acquire;
   try
-    if (FConfirmEvent = nil) or FConfirmPending then
+    if (FConfirmEvent = nil) or not ConfirmBegin(FConfirm, AToolName, AReason) then
       Exit;
-    FConfirmPending := True;
-    FConfirmAnswered := False;
-    FConfirmApproved := False;
-    FConfirmFeedback := '';
-    FConfirmTool := AToolName;
-    FConfirmReason := AReason;
     FConfirmEvent.Reset;
     if FQuit then
     begin
-      FConfirmPending := False;
-      FConfirmAnswered := True;
-      FConfirmApproved := False;
+      ConfirmResolve(FConfirm, False, '');
       if FConfirmEvent <> nil then
         FConfirmEvent.SetEvent;
       Exit(False);
@@ -1124,52 +945,14 @@ begin
   finally
     FLock.Release;
   end;
-  LSliceMs := kSliceMsInit;
-  LElapsedMs := 0;
-  while True do
-  begin
-    FConfirmEvent.WaitTimeout(LSliceMs * 1000000);
-    FLock.Acquire;
-    try
-      if FConfirmAnswered then
-      begin
-        AApproved := FConfirmApproved;
-        AFeedback := FConfirmFeedback;
-        Result := True;
-        Exit;
-      end;
-      if FQuit then
-      begin
-        FConfirmPending := False;
-        FConfirmAnswered := True;
-        FConfirmApproved := False;
-        Exit(False);
-      end;
-    finally
-      FLock.Release;
-    end;
-    Inc(LElapsedMs, LSliceMs);
-    if LElapsedMs >= kMaxWaitMs then
-    begin
-      ResolvePendingConfirm(False, '');
-      Exit(False);
-    end;
-    if LSliceMs < kSliceMsMax then
-    begin
-      LSliceMs := LSliceMs * 2;
-      if LSliceMs > kSliceMsMax then
-        LSliceMs := kSliceMsMax;
-    end;
-  end;
+  Result := BridgeAwaitConfirm(Self, AApproved, AFeedback);
 end;
 
 function TRuntimeBridge.PollConfirm(out ATool, AReason: string): Boolean;
 begin
   FLock.Acquire;
   try
-    Result := FConfirmPending;
-    ATool := FConfirmTool;
-    AReason := FConfirmReason;
+    ConfirmPollCopy(FConfirm, ATool, AReason, Result);
   finally
     FLock.Release;
   end;
@@ -1236,96 +1019,18 @@ begin
   Result := False;
   FLock.Acquire;
   try
-    if FVersion = FSeenVersion then
-      Exit;
-    Snap := FMirror;
-    FSeenVersion := FVersion;
-    Result := True;
+    Result := SnapshotPoll(FMirror, Snap);
   finally
     FLock.Release;
   end;
 end;
 
+{ ── 会话操作 seam（只经 session 门面：最近/删除/改名/迁移/折叠/目录；
+  磁盘语义由 code888.session 定义，桥内仅守卫链 + 委托，不自建持久化） ── }
 function TRuntimeBridge.ListRecent: TSessionMetaArray;
-var
-  LAll, LOut: TSessionMetaArray;
-  LKeys, LDirs: TStringArray;
-  LBuckets: array of TSessionMetaArray;
-  LI, LN, LP, LD, LTotal, LPos: Integer;
-  LCurKey: string;
-
-  { 已选出集中是否已有此 id（K94 合并去重：排序后首见 = UpdatedAt 最新） }
-  function Seen(const AId: string): Boolean;
-  var
-    I: Integer;
-  begin
-    Result := False;
-    for I := 0 to LN - 1 do
-      if LOut[I].Id = AId then
-        Exit(True);
-  end;
-
 begin
-  { picker 数据 = 只读磁盘快照；不在飞 turn 上跑也不侵入 turn 状态。
-    K94 多根聚合投影：注册表就位且当前根隶属项目 P 且 P 登记 >1 目录 →
-    跨 P 全部目录合并最近会话（每桶取 32 → session 域单源排序 UpdatedAt
-    降序 → 同 id 去重取最新 → 剔空（S35 语义保持）→ 帽 32）；无注册表/
-    未隶属/单目录项目 → 单桶原路径零回归。帽从「先帽后滤」改「先滤后帽」：
-    合并面不比单桶少显示条目（有意为之）。恢复侧配套外桶回退见 NewBound
-    性能：零拷贝/复用——预分配 LAll(LTotal) 一次 + 批量拷贝（无 N 次 IO 扩容），
-    LOut 预分配 Length(LAll) 后按 LN 截断（无 O(total²) SetLength 拷贝）。 }
-  LCurKey := EncodeWorkspaceKey(FRoot);
-  LAll := nil;
-  LDirs := nil;
-  if FRegistry <> nil then
-  begin
-    LKeys := FRegistry.ProjectKeys;
-    for LP := 0 to System.Length(LKeys) - 1 do
-      if FRegistry.Contains(LKeys[LP], LCurKey) then
-      begin
-        LDirs := FRegistry.ListDirectories(LKeys[LP]);
-        Break;
-      end;
-    if System.Length(LDirs) > 1 then
-    begin
-      SetLength(LBuckets, System.Length(LDirs));
-      LTotal := 0;
-      for LD := 0 to System.Length(LDirs) - 1 do
-      begin
-        LBuckets[LD] := ListSessionsRecent(FHome, LDirs[LD], 32, False);
-        Inc(LTotal, System.Length(LBuckets[LD]));
-      end;
-      SetLength(LAll, LTotal);
-      LPos := 0;
-      for LD := 0 to System.Length(LBuckets) - 1 do
-        for LI := 0 to System.Length(LBuckets[LD]) - 1 do
-        begin
-          LAll[LPos] := LBuckets[LD][LI];
-          Inc(LPos);
-        end;
-    end;
-  end;
-  if System.Length(LDirs) <= 1 then
-    LAll := ListSessionsRecent(FHome, LCurKey, 32, False)
-  else
-    SortSessionsByUpdatedDesc(LAll);
-
-  { 去重/过滤：预分配 LOut = LAll 长度（上限），一次拷贝后按有效 LN 截断 }
-  SetLength(LOut, System.Length(LAll));
-  LN := 0;
-  for LI := 0 to High(LAll) do
-  begin
-    { S35：剔除空会话（msgs=0 无恢复价值）；K94：同 id 去重取最新 }
-    if (LAll[LI].MessageCount > 0) and not Seen(LAll[LI].Id) then
-    begin
-      LOut[LN] := LAll[LI];
-      Inc(LN);
-    end;
-  end;
-  if LN > 32 then
-    LN := 32;
-  SetLength(LOut, LN);
-  Result := LOut;
+  { picker 数据 = 只读磁盘快照；多根聚合投影交 cells（注册表只读借用）。 }
+  Result := CollectRecentMetas(FHome, EncodeWorkspaceKey(FRoot), FRegistry);
 end;
 
 function TRuntimeBridge.DeleteSessionById(const AId: string): Boolean;
@@ -1337,13 +1042,8 @@ begin
     Exit;
   if (FRuntime <> nil) and (AId = FRuntime.CurrentSessionId) then
     Exit;
-  FLock.Acquire;
-  try
-    if FBusy then
-      Exit;
-  finally
-    FLock.Release;
-  end;
+  if BridgeIsBusy(Self) then
+    Exit;
   Result := DeleteSession(FHome, EncodeWorkspaceKey(FRoot), AId);
 end;
 
@@ -1364,13 +1064,10 @@ begin
   Result := RenameSession(FHome, EncodeWorkspaceKey(FRoot), AId, ANewTitle);
 end;
 
-{ K93：迁移目标路径规整单点——trim → 绝对化（相对输入按进程 cwd 展开）
-  → 去尾分隔符（根 '/' 除外）。未登记路径由注册表 Contains 守卫拒收 }
+{ K93：迁移目标路径规整经 cells 单点（trim→绝对化→去尾分隔符；门测直驱契约）。 }
 function NormalizeMoveDstRoot(const APath: string): string;
 begin
-  Result := FsPathAbs(Trim(APath));
-  if System.Length(Result) > 1 then
-    Result := FsPathTrimSep(Result);
+  Result := CellNormalizeMoveDstRoot(APath);
 end;
 
 { K93：多根注册表装配——launch 启动时一次；TProjectRegistry 构建期完成
@@ -1425,19 +1122,8 @@ begin
       end;
       if LSrcDir = '' then
         Exit(smoFailed);
-      try
-        Result := MoveSessionWithChanges(FHome, FRegistry, FGitMgr,
-          ASrcKey, ASrcId, NormalizeMoveDstRoot(ADstRoot), LSrcDir);
-      except
-        on E: ESessionOpFailed do
-          Exit(smoFailed);
-        on E: EGitError do
-          Exit(smoFailed);
-        on E: ECore do
-          Exit(smoFailed);
-        on E: Exception do
-          Exit(smoFailed);
-      end;
+      Result := BridgeMoveWithChangesOutcome(FHome, FRegistry, FGitMgr,
+        ASrcKey, ASrcId, NormalizeMoveDstRoot(ADstRoot), LSrcDir);
       Exit;
     end;
     if MoveSession(FHome, FRegistry, ASrcKey, ASrcId,
@@ -1453,41 +1139,16 @@ end;
 { S41 折叠持久化取回：当前绑定会话的折叠 Id 集（NewBound 读一次缓存；
   UI 线程直读，无需锁；返回拷贝防外部改写缓存） }
 function TRuntimeBridge.TakeFoldIds: TuiFoldIdArray;
-var
-  LI: Integer;
 begin
-  Result := nil;
-  System.SetLength(Result, System.Length(FUiFoldIds));
-  for LI := 0 to System.Length(FUiFoldIds) - 1 do
-    Result[LI] := FUiFoldIds[LI];
+  Result := FoldTakeCopy(FFold);
 end;
 
-{ S41 折叠持久化写回：FoldTree → 当前绑定会话 ui.json。
-  WriteAtomic 原子写 + 目录保底 MkdirAll；失败静默（无日志通道，
-  WARN 语义）不崩 UI——下一 tick diff 仍会再试（幂等重试）。
-  写成功后同步缓存 = 盘上内容，后续 diff 不再重复写。 }
+{ S41 折叠持久化写回经 cells（原子写；失败静默不崩；幂等重试）。 }
 procedure TRuntimeBridge.SaveUiFoldState(const AIds: array of string);
-var
-  LDir, LPath: string;
-  LI: Integer;
 begin
   if FSession = nil then
     Exit;
-  LDir := SessionPersistPath(FHome, EncodeWorkspaceKey(FRoot), FSession.Id);
-  LPath := PathJoin2(LDir, 'ui.json');
-  try
-    MkdirAll(LDir);
-    WriteAtomic(LPath, StringToUTF8Bytes(TuiFoldIdsToJson(AIds)));
-    FUiFoldIds := nil;
-    System.SetLength(FUiFoldIds, System.Length(AIds));
-    for LI := 0 to System.Length(AIds) - 1 do
-      FUiFoldIds[LI] := AIds[LI];
-  except
-    on E: ECore do
-      ;                     { 失败静默；保持旧缓存 → 下 tick 重试 }
-    on E: ENextPasError do
-      ;
-  end;
+  FoldCacheSave(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id, AIds);
 end;
 
 { S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内；单源 CODE888_TUI_RUNTIMEPORT_MAX_ENTRIES） }

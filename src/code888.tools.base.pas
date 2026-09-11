@@ -11,8 +11,7 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.thread.intf,
   code888.version,
-  code888.protocol,
-  code888.workspace.git;
+  code888.protocol;
 
 type
   TToolProgressKind = (tpStarted, tpProgress, tpCompleted);
@@ -38,9 +37,35 @@ type
   end;
   TToolStreamCallback = procedure(const AItem: TToolStreamItem);
 
+  { git 端口（tools 拥有；workspace 经适配供给，不反向依赖） }
+  TToolGitStatusKind = (tgskNone, tgskNew, tgskModified, tgskDeleted,
+    tgskRenamed, tgskTypeChange, tgskConflicted, tgskIgnored);
+  TToolGitStatusEntry = record
+    Path: string;
+    Index: TToolGitStatusKind;
+    Workdir: TToolGitStatusKind;
+  end;
+  TToolGitStatusEntries = array of TToolGitStatusEntry;
+  TToolGitDiffHunk = record
+    OldStart: Integer;
+    OldCount: Integer;
+    NewStart: Integer;
+    NewCount: Integer;
+    Header: string;
+    Lines: TStringArray;
+  end;
+  TToolGitDiff = record
+    Hunks: array of TToolGitDiffHunk;
+  end;
+  IToolGitRepository = interface
+    ['{7F3A9B1C-4D2E-4A5F-8C6D-1E2F3A4B5C6D}']
+    function Status: TToolGitStatusEntries;
+    function Diff(const ARef: string): TToolGitDiff;
+  end;
+
   TToolContext = record
     LogicalRoot: string;
-    GitRepo: IGitRepository;
+    GitRepo: IToolGitRepository;
     OnProgress: TToolProgressCallback;
     OnStream: TToolStreamCallback;
     ExecTimeoutMs: Int64;
@@ -58,6 +83,8 @@ type
     Spec: TToolSpec;
     Invoke: TToolInvoke;
   end;
+
+function ToolGitStatusKindToStr(K: TToolGitStatusKind): string;
 
 const
   TOOL_READFILE   = 'ReadFile';
@@ -78,5 +105,19 @@ const
   MAX_PLAN_CONTENT = CODE888_PLAN_MAX_CHARS;
 
 implementation
+
+function ToolGitStatusKindToStr(K: TToolGitStatusKind): string;
+begin
+  case K of
+    tgskNone: Result := 'none';
+    tgskNew: Result := 'new';
+    tgskModified: Result := 'modified';
+    tgskDeleted: Result := 'deleted';
+    tgskRenamed: Result := 'renamed';
+    tgskTypeChange: Result := 'typechange';
+    tgskConflicted: Result := 'conflicted';
+    tgskIgnored: Result := 'ignored';
+  end;
+end;
 
 end.

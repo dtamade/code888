@@ -240,6 +240,8 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 **改代码前**：必须先读对应模块的 CONTRACT。
 
+**改依赖后**：凡动 `uses`（增/删/拆分单元）必须先 `make code888` 全量编译通过；删转发/改门面签名须先 grep 全仓调用方；改动面有门测覆盖须跑对应 `make test-*`（门面/运行时改动跑全量 `make test`）。FPC 实测三则（多轮断构建教训）：枚举值标识符不随类型别名透传（门面常量不可做默认参数值与 case 标签，须直连原单元）；同一单元不得同时出现在 interface 与 implementation 的 uses；open array 形参禁 `SetLength`（须具名动态数组类型）；全限定 `Unit.X` 引用须该单元在 uses。
+
 ### 6.1 实现依赖 vs 设计对照（两套强制，不同职责）
 
 | 类型 | 权威 | 何时强制 | 禁止 |

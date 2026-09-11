@@ -1,0 +1,1261 @@
+unit code888.tui.scrollback.projection;
+
+{**
+ * Scrollback 投影门面（物理拆分 §5）：快照→块纯投影 + 增量指纹缓存 + 流尾 + 逻辑行映射。
+ * 单一职责：消息投影与快照装配；行度量委托 layout，行渲染在 viewport，本单元不做渲染
+ * （解增量投影与渲染耦合；Model 仅做编排委托）。
+ * 零拷贝：块/行前缀复用（串引用计数+1），单次 SetLength 批量预分配；ToolUse 索引二分复用。
+ * 资源：托管数组异常自动终结；缓存仅成功后更新，失败滞旧下次重走全量（路径完整）。
+ *}
+
+{$mode objfpc}{$H+}
+{$modeswitch advancedrecords}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.tui.base,
+  nextpas.core.tui.ansi.parse,
+  code888.protocol,
+  code888.session,
+  code888.tui.scrollback.types,
+  code888.tui.scrollback.layout,
+  code888.tui.scrollback.mermaid;
+
+procedure SplitIntoLines(const AText: string; var ALines: TAnsiLineArray);
+function MessageBlockCount(const AMsg: TMessage): Integer;
+function StatusGlyph(const AKind: string): Char;
+function StatusIsChanged(const AKind: string): Boolean;
+procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
+  AWrapWidth: Integer;
+  var ABlocks: TScrollbackBlockArray; var ACount: Integer;
+  AShowAfford: Boolean;
+  const AFoldKeys: array of string);
+
+type
+  { 增量投影缓存：已投影消息 Id 前缀 + 内容指纹 + 每消息块数 + 配置指纹。
+    前缀命中（Id 与指纹双等）则后缀增量复用；同 id 内容变更即失配回退全量。
+    字符串赋值仅引用计数+1（零字符拷贝）；单次 SetLength 前缀保留。 }
+  TScrollbackProjCache = record
+  private
+    FIds: array of string;
+    FHash: array of QWord;
+    FMsgBlocks: array of Integer;
+    FWrap: Integer;
+    FAfford: Boolean;
+    FFoldKeys: array of string;
+  public
+    function HasCache: Boolean;
+    function Count: Integer;
+    function IsCfgDirty(AWrap: Integer; AShowAfford: Boolean;
+      const AFoldKeys: array of string): Boolean;
+    function KeepPrefix(const ASnap: TSessionSnapshot): Integer;
+    function KeepBlockCount(AKeep: Integer): Integer;
+    procedure RememberFull(const ASnap: TSessionSnapshot; AWrap: Integer;
+      AShowAfford: Boolean; const AFoldKeys: array of string);
+    procedure ExtendSuffix(const ASnap: TSessionSnapshot; AKeep: Integer;
+      const ANewCnt: array of Integer);
+    procedure SetBlockCount(AIndex, AValue: Integer);
+    procedure Clear;
+  end;
+
+function ScrollbackMessageHash(const AMsg: TMessage): QWord;
+
+{ 快照装配：脏检查 + messageId 前缀增量复用 + 流尾单块重建。
+  投影经 ProjectMessageIndexed（快照级 ToolUse 索引批内复用）；
+  行度量经 ALayout（单次 WrappedRowCount）；行渲染在 viewport，本单元不做。 }
+procedure ScrollbackBuildSnapshot(const ASnap: TSessionSnapshot;
+  var ABlocks: TScrollbackBlockArray; var ALayout: TScrollbackLayout;
+  var AMermaid: TScrollbackMermaidFacade; var AProj: TScrollbackProjCache;
+  const AThink, ATail: string; var AGen: Int64);
+
+{ 逻辑行映射（低频显式跳转：拷贝/命中）：视口定位走 layout 二分 O(log n)，
+  此处仅逻辑行↔块单遍 O(n)；零拷贝（索引运算，无行复制）。 }
+function ScrollbackLogicalBase(const ABlocks: array of TScrollbackBlock;
+  ABlock: Integer): Int64;
+function ScrollbackBlockForLogical(const ABlocks: array of TScrollbackBlock;
+  AGlobalLogicalRow: Int64): Integer;
+function ScrollbackLogicalText(const ABlocks: array of TScrollbackBlock;
+  ALogicalLine: Integer): string;
+function ScrollbackLogicalCount(const ABlocks: array of TScrollbackBlock): Integer;
+function ScrollbackViewToLogical(const ABlocks: array of TScrollbackBlock;
+  var ALayout: TScrollbackLayout; AViewRow0: Int64; ARow, AX: Integer;
+  out ALogicalLine, ACol: Integer): Boolean;
+
+implementation
+
+uses
+  nextpas.core.checksum.fnv64,
+  nextpas.core.tui.style,
+  nextpas.core.text.width,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  code888.version,
+  code888.tui.img;
+
+procedure SplitIntoLines(const AText: string; var ALines: TAnsiLineArray);
+var
+  P, Q: Integer;
+  LSeg: string;
+  LCount, LCap: Integer;
+begin
+  LCount := System.Length(ALines);
+  LCap := LCount;
+  P := 1;
+  while P <= System.Length(AText) do
+  begin
+    Q := P;
+    while (Q <= System.Length(AText)) and (AText[Q] <> #10) do
+      Inc(Q);
+    LSeg := System.Copy(AText, P, Q - P);
+    if (System.Length(LSeg) > 0) and (LSeg[System.Length(LSeg)] = #13) then
+      System.Delete(LSeg, System.Length(LSeg), 1);
+    if LCount >= LCap then
+    begin
+      LCap := LCap * 2 + 16;
+      System.SetLength(ALines, LCap);
+    end;
+    ALines[LCount].Chars := LSeg;
+    Inc(LCount);
+    P := Q + 1;
+  end;
+  if LCount = 0 then
+  begin
+    System.SetLength(ALines, 1);
+    ALines[0].Chars := '';
+  end
+  else
+    System.SetLength(ALines, LCount);
+end;
+
+function MessageBlockCount(const AMsg: TMessage): Integer;
+var
+  I: Integer;
+  LSegLines: Integer;
+  LHaveRun: Boolean;
+  LRunThink: Boolean;
+begin
+  case AMsg.Role of
+    mrAssistant:
+      begin
+        Result := 0;
+        LSegLines := 0;
+        LHaveRun := False;
+        LRunThink := False;
+        for I := 0 to System.Length(AMsg.Parts) - 1 do
+          case AMsg.Parts[I].Kind of
+            pkToolUse:
+              begin
+                if LSegLines > 0 then
+                  Inc(Result);
+                LSegLines := 0;
+                LHaveRun := False;
+                Inc(Result);
+              end;
+            pkText, pkThinking:
+              begin
+                if LHaveRun and
+                  ((AMsg.Parts[I].Kind = pkThinking) <> LRunThink) then
+                begin
+                  if LSegLines > 0 then
+                    Inc(Result);
+                  LSegLines := 0;
+                end;
+                LHaveRun := True;
+                LRunThink := AMsg.Parts[I].Kind = pkThinking;
+                if AMsg.Parts[I].Text <> '' then
+                  Inc(LSegLines);
+              end;
+            pkImage:
+              begin
+                if LSegLines > 0 then
+                  Inc(Result);
+                LSegLines := 0;
+                LHaveRun := False;
+                Inc(Result);
+              end;
+            else
+              ;
+          end;
+        if LSegLines > 0 then
+          Inc(Result);
+      end;
+    else
+      begin
+        Result := 0;
+        for I := 0 to System.Length(AMsg.Parts) - 1 do
+          case AMsg.Parts[I].Kind of
+            pkText, pkThinking:
+              if AMsg.Parts[I].Text <> '' then
+                Result := 1;
+            pkImage:
+              Result := 1;
+            pkToolResult:
+              Result := 1;
+            else
+              ;
+          end;
+      end;
+  end;
+end;
+
+{ D5 类型化工具结果：Id 配对 + 摘要前插 + JSON 物化。
+  摘要恒首行 → 既有折叠预算天然保留摘要 + 头部原文。
+  工具名字面量对照 code888.tools.base 注册表（tui 不依赖 tools 模块）。 }
+
+const
+  kToolSummaryWidth = 120;
+  kToolPreviewMaxLines = 2000;
+
+type
+  TToolUseEntry = record
+    Id: string;
+    Name: string;
+    Input: TOwnedJson;
+  end;
+  TToolUseIndex = array of TToolUseEntry;
+
+{ 快照级 ToolUse Id 索引：单次扫描常驻批量复用。
+  字符串赋值仅引用计数+1（零字符拷贝）；排序交换引用，二分零拷贝；
+  托管数组异常自动终结（路径完整）。 }
+procedure SortToolUseIndex(var AIndex: TToolUseIndex);
+  procedure QuickSort(L, R: Integer);
+  var
+    I, J: Integer;
+    P: string;
+    T: TToolUseEntry;
+  begin
+    I := L; J := R; P := AIndex[(L + R) div 2].Id;
+    repeat
+      while AIndex[I].Id < P do Inc(I);
+      while AIndex[J].Id > P do Dec(J);
+      if I <= J then
+      begin
+        T := AIndex[I]; AIndex[I] := AIndex[J]; AIndex[J] := T;
+        Inc(I); Dec(J);
+      end;
+    until I > J;
+    if L < J then QuickSort(L, J);
+    if I < R then QuickSort(I, R);
+  end;
+begin
+  if System.Length(AIndex) > 1 then
+    QuickSort(0, System.Length(AIndex) - 1);
+end;
+
+procedure BuildToolUseIndex(const ASnap: TSessionSnapshot;
+  out AIndex: TToolUseIndex);
+var
+  I, J, C, Cap: Integer;
+begin
+  AIndex := nil;
+  C := 0; Cap := 0;
+  for I := 0 to System.Length(ASnap.Messages) - 1 do
+    for J := 0 to System.Length(ASnap.Messages[I].Parts) - 1 do
+      if ASnap.Messages[I].Parts[J].Kind = pkToolUse then
+      begin
+        if ASnap.Messages[I].Parts[J].ToolUse.Id = '' then
+          Continue;
+        if C >= Cap then
+        begin
+          if Cap = 0 then Cap := 16 else Cap := Cap * 2;
+          System.SetLength(AIndex, Cap);
+        end;
+        AIndex[C].Id := ASnap.Messages[I].Parts[J].ToolUse.Id;
+        AIndex[C].Name := ASnap.Messages[I].Parts[J].ToolUse.Name;
+        AIndex[C].Input := ASnap.Messages[I].Parts[J].ToolUse.Input;
+        Inc(C);
+      end;
+  System.SetLength(AIndex, C);
+  SortToolUseIndex(AIndex);
+end;
+
+function FindInToolUseIndex(const AIndex: TToolUseIndex;
+  const AResultId: string; out AName: string;
+  out AInput: TOwnedJson): Boolean;
+var
+  L, R, M: Integer;
+begin
+  Result := False;
+  AName := '';
+  AInput := '';
+  if AResultId = '' then
+    Exit;
+  L := 0; R := System.Length(AIndex) - 1;
+  while L <= R do
+  begin
+    M := (L + R) div 2;
+    if AIndex[M].Id = AResultId then
+    begin
+      AName := AIndex[M].Name;
+      AInput := AIndex[M].Input;
+      Exit(True);
+    end
+    else if AIndex[M].Id < AResultId then
+      L := M + 1
+    else
+      R := M - 1;
+  end;
+end;
+
+function SnapMsgHasToolResult(const AMsg: TMessage): Boolean;
+var
+  K: Integer;
+begin
+  for K := 0 to System.Length(AMsg.Parts) - 1 do
+    if AMsg.Parts[K].Kind = pkToolResult then
+      Exit(True);
+  Result := False;
+end;
+
+function ToolInputStr(const AInput: TOwnedJson; const AKey: string): string;
+var
+  LDoc: IJsonDocument;
+  LRoot: TJsonValue;
+begin
+  Result := '';
+  if AInput = '' then
+    Exit;
+  LDoc := nil;
+  if not TryJsonParse(string(AInput), LDoc) then
+    Exit;
+  if (LDoc = nil) or LDoc.HasError then
+    Exit;
+  LRoot := LDoc.Root;
+  if not LRoot.IsObject then
+    Exit;
+  Result := JsonStrField(LRoot, AKey, '');
+end;
+
+function CapSummary(const S: string): string;
+var
+  LCut: Integer;
+begin
+  Result := S;
+  LCut := System.Pos(#10, Result);
+  if LCut > 0 then
+    Result := System.Copy(Result, 1, LCut - 1);
+  LCut := System.Pos('。', Result);
+  if LCut > 0 then
+    Result := System.Copy(Result, 1, LCut - 1);
+  if Integer(StringDisplayWidth(Result)) > kToolSummaryWidth then
+    Result := TruncateToWidth(Result, kToolSummaryWidth) + '…';
+end;
+
+type
+  TStatusGlyphMap = record
+    Kind: string;
+    Glyph: Char;
+    Changed: Boolean;
+  end;
+
+const
+  StatusGlyphMap: array[0..7] of TStatusGlyphMap = (
+    (Kind: 'none'; Glyph: ' '; Changed: False),
+    (Kind: 'new'; Glyph: '?'; Changed: False),
+    (Kind: 'modified'; Glyph: 'M'; Changed: True),
+    (Kind: 'deleted'; Glyph: 'D'; Changed: True),
+    (Kind: 'renamed'; Glyph: 'R'; Changed: True),
+    (Kind: 'typechange'; Glyph: 'T'; Changed: True),
+    (Kind: 'conflicted'; Glyph: 'U'; Changed: True),
+    (Kind: 'ignored'; Glyph: '!'; Changed: False)
+  );
+
+function StatusGlyph(const AKind: string): Char;
+var
+  I: Integer;
+begin
+  for I := 0 to High(StatusGlyphMap) do
+    if StatusGlyphMap[I].Kind = AKind then
+      Exit(StatusGlyphMap[I].Glyph);
+  Result := '?';
+end;
+
+function StatusIsChanged(const AKind: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(StatusGlyphMap) do
+    if StatusGlyphMap[I].Kind = AKind then
+      Exit(StatusGlyphMap[I].Changed);
+  Result := False;
+end;
+
+procedure BuildToolResultBody(const ARes: TToolResult; const AUseName: string;
+  const AUseInput: TOwnedJson; out ASummary: string;
+  var ABody: TAnsiLineArray);
+
+  procedure AppendText(const S: string);
+  var
+    LTmp: TAnsiLineArray;
+    I, LBase: Integer;
+  begin
+    LTmp := nil;
+    SplitIntoLines(S, LTmp);
+    if System.Length(LTmp) = 0 then
+      Exit;
+    LBase := System.Length(ABody);
+    System.SetLength(ABody, LBase + System.Length(LTmp));
+    for I := 0 to System.Length(LTmp) - 1 do
+      ABody[LBase + I].Chars := LTmp[I].Chars;
+  end;
+
+  procedure AppendParsed(const S: string);
+  var
+    LParsed: TAnsiLineArray;
+    I, LBase: Integer;
+  begin
+    if S = '' then
+      Exit;
+    LParsed := ParseAnsiLines(S, TStyle.Default, TAnsiParseOptions.Create);
+    if System.Length(LParsed) = 0 then
+      Exit;
+    LBase := System.Length(ABody);
+    System.SetLength(ABody, LBase + System.Length(LParsed));
+    for I := 0 to System.Length(LParsed) - 1 do
+      ABody[LBase + I] := LParsed[I];
+  end;
+
+  function InputStr(const AKey: string): string;
+  begin
+    Result := ToolInputStr(AUseInput, AKey);
+  end;
+
+  function JsonRoot(out ADoc: IJsonDocument): TJsonValue;
+  begin
+    Result := Default(TJsonValue);
+    ADoc := nil;
+    if ARes.Output = '' then
+      Exit;
+    if not TryJsonParse(string(ARes.Output), ADoc) then
+    begin
+      ADoc := nil;
+      Exit;
+    end;
+    if (ADoc = nil) or ADoc.HasError then
+    begin
+      ADoc := nil;
+      Exit;
+    end;
+    Result := ADoc.Root;
+  end;
+
+  procedure BuildListDir(const APath: string);
+  var
+    LDoc: IJsonDocument;
+    LRoot, LItem: TJsonValue;
+    I, N, LBase, LCount: Integer;
+    LS: string;
+  begin
+    LRoot := JsonRoot(LDoc);
+    N := 0;
+    if LRoot.IsArray then
+    begin
+      N := Integer(LRoot.ArrayLen);
+      if N > 0 then
+      begin
+        LBase := System.Length(ABody);
+        System.SetLength(ABody, LBase + N);
+        LCount := 0;
+        for I := 0 to N - 1 do
+        begin
+          LItem := LRoot.ArrayGet(I);
+          LS := LItem.AsStr.ToString;
+          if LS <> '' then
+          begin
+            ABody[LBase + LCount].Chars := LS;
+            Inc(LCount);
+          end;
+        end;
+        if LCount <> N then
+          System.SetLength(ABody, LBase + LCount);
+      end;
+    end;
+    if APath = '' then
+      ASummary := 'List · ' + IntToStr(N) + ' entries'
+    else
+      ASummary := 'List ' + APath + ' · ' + IntToStr(N) + ' entries';
+  end;
+
+  procedure BuildGitStatus;
+  var
+    LDoc: IJsonDocument;
+    LRoot, LEntry: TJsonValue;
+    I, N, LMod, LNew, LBase: Integer;
+    LPath, LIdx, LWd: string;
+  begin
+    LRoot := JsonRoot(LDoc);
+    N := 0;
+    LMod := 0;
+    LNew := 0;
+    if LRoot.IsArray then
+    begin
+      N := Integer(LRoot.ArrayLen);
+      if N > 0 then
+      begin
+        LBase := System.Length(ABody);
+        System.SetLength(ABody, LBase + N);
+        for I := 0 to N - 1 do
+        begin
+          LEntry := LRoot.ArrayGet(I);
+          LPath := JsonStrField(LEntry, 'path', '');
+          LIdx := JsonStrField(LEntry, 'index', 'none');
+          LWd := JsonStrField(LEntry, 'workdir', 'none');
+          if StatusIsChanged(LIdx) or StatusIsChanged(LWd) then
+            Inc(LMod);
+          if (LIdx = 'new') or (LWd = 'new') then
+            Inc(LNew);
+          ABody[LBase + I].Chars :=
+            StatusGlyph(LIdx) + StatusGlyph(LWd) + ' ' + LPath;
+        end;
+      end;
+    end;
+    ASummary := 'Git status · ' + IntToStr(LMod) + ' modified · ' +
+      IntToStr(LNew) + ' untracked';
+  end;
+
+  procedure BuildGitDiff(const ARef: string);
+  var
+    LDoc: IJsonDocument;
+    LRoot, LHunk, LLine: TJsonValue;
+    I, J, H, LAdd, LDel, LBase, LNeed, LAt: Integer;
+    LS: string;
+  begin
+    LRoot := JsonRoot(LDoc);
+    H := 0;
+    LAdd := 0;
+    LDel := 0;
+    if LRoot.IsArray then
+    begin
+      H := Integer(LRoot.ArrayLen);
+      for I := 0 to H - 1 do
+      begin
+        LHunk := LRoot.ArrayGet(I);
+        LS := JsonStrField(LHunk, 'header', '');
+        if LS = '' then
+          LS := '@@ -' + IntToStr(JsonIntField(LHunk, 'old_start', 0)) +
+            ',' + IntToStr(JsonIntField(LHunk, 'old_count', 0)) + ' +' +
+            IntToStr(JsonIntField(LHunk, 'new_start', 0)) + ',' +
+            IntToStr(JsonIntField(LHunk, 'new_count', 0)) + ' @@';
+        LLine := LHunk.ObjectGet('lines');
+        if LLine.IsArray then
+          LNeed := 1 + Integer(LLine.ArrayLen)
+        else
+          LNeed := 1;
+        LBase := System.Length(ABody);
+        System.SetLength(ABody, LBase + LNeed);
+        ABody[LBase].Chars := LS;
+        LAt := 1;
+        if LLine.IsArray then
+          for J := 0 to Integer(LLine.ArrayLen) - 1 do
+          begin
+            LS := LLine.ArrayGet(J).AsStr.ToString;
+            if (System.Copy(LS, 1, 1) = '+') and
+              (System.Copy(LS, 1, 3) <> '+++') then
+              Inc(LAdd)
+            else if (System.Copy(LS, 1, 1) = '-') and
+              (System.Copy(LS, 1, 3) <> '---') then
+              Inc(LDel);
+            ABody[LBase + LAt].Chars := LS;
+            Inc(LAt);
+          end;
+      end;
+    end;
+    if ARef = '' then
+      ASummary := 'Diff · ' + IntToStr(H) + ' hunks · +' +
+        IntToStr(LAdd) + '/-' + IntToStr(LDel)
+    else
+      ASummary := 'Diff ' + ARef + ' · ' + IntToStr(H) + ' hunks · +' +
+        IntToStr(LAdd) + '/-' + IntToStr(LDel);
+  end;
+
+  procedure BuildTodo(const AInput: TOwnedJson; const ARaw: string);
+  var
+    LDoc: IJsonDocument;
+    LRoot, LItems, LItem: TJsonValue;
+    I, N, LDONE, LBase: Integer;
+    LContent, LStatus: string;
+  begin
+    LDONE := 0;
+    N := 0;
+    LDoc := nil;
+    if (AInput <> '') and TryJsonParse(string(AInput), LDoc) and
+      (LDoc <> nil) and (not LDoc.HasError) then
+    begin
+      LRoot := LDoc.Root;
+      if LRoot.IsObject then
+      begin
+        LItems := LRoot.ObjectGet('items');
+        if LItems.IsArray then
+        begin
+          N := Integer(LItems.ArrayLen);
+          if N > 0 then
+          begin
+            LBase := System.Length(ABody);
+            System.SetLength(ABody, LBase + N);
+            for I := 0 to N - 1 do
+            begin
+              LItem := LItems.ArrayGet(I);
+              LContent := JsonStrField(LItem, 'content', '');
+              LStatus := JsonStrField(LItem, 'status', '');
+              if LStatus = 'completed' then
+              begin
+                Inc(LDONE);
+                ABody[LBase + I].Chars := '☑ ' + LContent;
+              end
+              else
+                ABody[LBase + I].Chars := '☐ ' + LContent;
+            end;
+          end;
+        end;
+      end;
+    end;
+    ASummary := 'Todo ' + IntToStr(LDONE) + '/' + IntToStr(N);
+    if ARaw <> '' then
+      AppendText(ARaw);
+  end;
+
+  procedure BuildPlan(const AInput: TOwnedJson; const ARaw: string);
+  var
+    LContent: string;
+  begin
+    LContent := ToolInputStr(AInput, 'content');
+    ASummary := 'Plan · ' + IntToStr(System.Length(LContent)) + ' bytes';
+    if LContent <> '' then
+      AppendText(LContent);
+    if ARaw <> '' then
+      AppendText(ARaw);
+  end;
+
+var
+  LCmd, LPath, LFirst: string;
+  LTotal, LCut: Integer;
+begin
+  ABody := nil;
+  if AUseName = '' then
+  begin
+    ASummary := 'Tool result';
+    if not ARes.Ok then
+      AppendParsed(ARes.Error)
+    else if ARes.Text <> '' then
+      AppendParsed(ARes.Text);
+    Exit;
+  end;
+  if not ARes.Ok then
+  begin
+    LFirst := ARes.Error;
+    LCut := System.Pos(#10, LFirst);
+    if LCut > 0 then
+      LFirst := System.Copy(LFirst, 1, LCut - 1);
+    if LFirst = '' then
+      ASummary := '✖ ' + AUseName
+    else
+      ASummary := CapSummary('✖ ' + AUseName + ' · ' + LFirst);
+    AppendParsed(ARes.Error);
+    Exit;
+  end;
+  if AUseName = 'ReadFile' then
+  begin
+    AppendParsed(ARes.Text);
+    LPath := InputStr('path');
+    if LPath = '' then
+      ASummary := 'Read · ' + IntToStr(System.Length(ABody)) + ' lines'
+    else
+      ASummary := 'Read ' + LPath + ' · ' +
+        IntToStr(System.Length(ABody)) + ' lines';
+  end
+  else if AUseName = 'WriteFile' then
+  begin
+    AppendParsed(ARes.Text);
+    LPath := InputStr('path');
+    if ARes.Text = '' then
+      ASummary := '✎ Write ' + LPath
+    else
+      ASummary := '✎ Write ' + LPath + ' · ' + CapSummary(ARes.Text);
+  end
+  else if AUseName = 'Exec' then
+  begin
+    AppendParsed(ARes.Text);
+    LCmd := InputStr('command');
+    if LCmd = '' then
+      LCmd := InputStr('cmd');
+    if System.Length(ABody) = 0 then
+      ASummary := '$ ' + LCmd
+    else
+      ASummary := '$ ' + LCmd + ' · ' +
+        IntToStr(System.Length(ABody)) + ' lines';
+    ASummary := CapSummary(ASummary);
+  end
+  else if AUseName = 'ListDir' then
+    BuildListDir(InputStr('path'))
+  else if AUseName = 'GitStatus' then
+    BuildGitStatus
+  else if AUseName = 'GitDiff' then
+    BuildGitDiff(InputStr('ref'))
+  else if AUseName = 'todo' then
+    BuildTodo(AUseInput, ARes.Text)
+  else if AUseName = 'plan' then
+    BuildPlan(AUseInput, ARes.Text)
+  else if AUseName = 'run_agent' then
+  begin
+    AppendParsed(ARes.Text);
+    LFirst := ARes.Text;
+    LCut := System.Pos(#10, LFirst);
+    if LCut > 0 then
+      LFirst := System.Copy(LFirst, 1, LCut - 1);
+    if LFirst = '' then
+      ASummary := 'Subagent'
+    else
+      ASummary := CapSummary('Subagent · ' + LFirst);
+  end
+  else
+  begin
+    AppendParsed(ARes.Text);
+    ASummary := AUseName;
+  end;
+  LTotal := System.Length(ABody);
+  if LTotal > kToolPreviewMaxLines then
+  begin
+    System.SetLength(ABody, kToolPreviewMaxLines + 1);
+    ABody[kToolPreviewMaxLines].Chars :=
+      '… ' + IntToStr(LTotal - kToolPreviewMaxLines) + ' more lines';
+  end;
+end;
+
+procedure ProjectMessageIndexed(const ASnap: TSessionSnapshot; AIndex: Integer;
+  AWrapWidth: Integer;
+  var ABlocks: TScrollbackBlockArray; var ACount: Integer;
+  AShowAfford: Boolean;
+  const AFoldKeys: array of string;
+  const AToolIndex: TToolUseIndex);
+var
+  I: Integer;
+  LBlk: TScrollbackBlock;
+  LMixed: Boolean;
+  LRunThink: Boolean;
+  AMsg: TMessage;
+  LPairInput: TOwnedJson;
+  LSummary: string;
+  LBody: TAnsiLineArray;
+  LI: Integer;
+
+  procedure EnsureBlockCap(ANeed: Integer);
+  begin
+    if ANeed <= System.Length(ABlocks) then
+      Exit;
+    System.SetLength(ABlocks, ANeed + 8);
+  end;
+
+  procedure PushBlock;
+  begin
+    if System.Length(LBlk.Lines) = 0 then
+      Exit;
+    EnsureBlockCap(ACount + 1);
+    ABlocks[ACount] := LBlk;
+    Inc(ACount);
+  end;
+
+procedure PushImageBlock(const AImgRef: string; AKind: TScrollbackKind);
+  var
+    LImg: TScrollbackImage;
+    LRow: Integer;
+  begin
+    PushBlock;
+    LBlk := Default(TScrollbackBlock);
+    LBlk.MessageId := AMsg.Id;
+    LBlk.Kind := sbImage;
+    LImg := Default(TScrollbackImage);
+    LImg.Ref := AImgRef;
+    if TuiImageFromDataUri(AImgRef, LImg.Meta.Mime, LImg.Bytes, LImg.Meta)
+      and LImg.Meta.Valid then
+    begin
+      TuiFitImageToCells(LImg.Meta.Width, LImg.Meta.Height,
+        kTuiImageMaxCols, kTuiImageMaxRows, LImg.FitCols, LImg.FitRows);
+      System.SetLength(LBlk.Lines, LImg.FitRows);
+      for LRow := 0 to LImg.FitRows - 1 do
+        LBlk.Lines[LRow].Chars := '';
+    end
+    else
+    begin
+      LImg.FitCols := 0;
+      LImg.FitRows := 1;
+      System.SetLength(LBlk.Lines, 1);
+      LBlk.Lines[0].Chars := '';
+    end;
+    LBlk.Image := LImg;
+    PushBlock;
+    LBlk := Default(TScrollbackBlock);
+    LBlk.MessageId := AMsg.Id;
+    LBlk.Kind := AKind;
+  end;
+
+begin
+  AMsg := ASnap.Messages[AIndex];
+  LBlk := Default(TScrollbackBlock);
+  LBlk.MessageId := AMsg.Id;
+  LMixed := False;
+  LRunThink := False;
+  case AMsg.Role of
+    mrUser:
+      begin
+        LBlk.Kind := sbUser;
+        for I := 0 to System.Length(AMsg.Parts) - 1 do
+          if AMsg.Parts[I].Kind = pkText then
+            SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines)
+          else if AMsg.Parts[I].Kind = pkImage then
+            PushImageBlock(AMsg.Parts[I].ImageRef, sbUser);
+      end;
+    mrAssistant:
+      begin
+        LBlk.Kind := sbAgent;
+        for I := 0 to System.Length(AMsg.Parts) - 1 do
+        begin
+          if AMsg.Parts[I].Kind = pkToolUse then
+          begin
+            PushBlock;
+            LBlk := Default(TScrollbackBlock);
+            LBlk.MessageId := AMsg.Id;
+            LMixed := False;
+            LRunThink := False;
+            LBlk.Kind := sbToolCall;
+            LBlk.Title := AMsg.Parts[I].ToolUse.Name;
+            System.SetLength(LBlk.Lines, 1);
+            LBlk.Lines[0].Chars := '▶ ' + AMsg.Parts[I].ToolUse.Name;
+            PushBlock;
+            LBlk := Default(TScrollbackBlock);
+            LBlk.MessageId := AMsg.Id;
+            LMixed := False;
+            LRunThink := False;
+            LBlk.Kind := sbAgent;
+          end
+          else if AMsg.Parts[I].Kind in [pkText, pkThinking] then
+          begin
+            if ((AMsg.Parts[I].Kind = pkThinking) <> LRunThink) then
+            begin
+              PushBlock;
+              LBlk := Default(TScrollbackBlock);
+              LBlk.MessageId := AMsg.Id;
+              LMixed := False;
+              LBlk.Kind := sbAgent;
+              LRunThink := AMsg.Parts[I].Kind = pkThinking;
+            end;
+            if AMsg.Parts[I].Kind = pkThinking then
+            begin
+              LBlk.Title := StreamThinkHeader(AMsg.Parts[I].Text);
+              if LBlk.Title = '' then
+                LBlk.Title := 'thinking';
+              if not LMixed then
+              begin
+                LBlk.IsThink := True;
+                LBlk.ThinkMs := AMsg.Parts[I].DurationMs;
+              end;
+            end
+            else
+            begin
+              LMixed := True;
+              LBlk.IsThink := False;
+            end;
+            SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines);
+          end
+          else if AMsg.Parts[I].Kind = pkImage then
+            PushImageBlock(AMsg.Parts[I].ImageRef, sbAgent);
+        end;
+      end;
+    mrSystem:
+      begin
+        LBlk.Kind := sbSystem;
+        for I := 0 to System.Length(AMsg.Parts) - 1 do
+          if AMsg.Parts[I].Kind = pkText then
+            SplitIntoLines(AMsg.Parts[I].Text, LBlk.Lines);
+      end;
+    mrTool:
+      begin
+        LBlk.Kind := sbToolResult;
+        for I := 0 to System.Length(AMsg.Parts) - 1 do
+        begin
+          if AMsg.Parts[I].Kind = pkToolResult then
+          begin
+            LBlk.Title := AMsg.Parts[I].ToolResult.Id;
+            FindInToolUseIndex(AToolIndex, AMsg.Parts[I].ToolResult.Id,
+              LBlk.ToolName, LPairInput);
+            BuildToolResultBody(AMsg.Parts[I].ToolResult, LBlk.ToolName,
+              LPairInput, LSummary, LBody);
+            if not AMsg.Parts[I].ToolResult.Ok then
+              LBlk.Kind := sbError;
+            System.SetLength(LBlk.Lines, System.Length(LBody) + 1);
+            LBlk.Lines[0].Chars := LSummary;
+            for LI := 0 to System.Length(LBody) - 1 do
+              LBlk.Lines[LI + 1] := LBody[LI];
+          end
+          else if AMsg.Parts[I].Kind = pkText then
+            LBlk.Lines := ParseAnsiLines(AMsg.Parts[I].Text, TStyle.Default,
+              TAnsiParseOptions.Create);
+        end;
+      end;
+  end;
+  ApplyMermaidFences(LBlk, AShowAfford, AFoldKeys);
+  PushBlock;
+end;
+
+procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
+  AWrapWidth: Integer;
+  var ABlocks: TScrollbackBlockArray; var ACount: Integer;
+  AShowAfford: Boolean;
+  const AFoldKeys: array of string);
+var
+  LIdx: TToolUseIndex;
+begin
+  LIdx := nil;
+  if SnapMsgHasToolResult(ASnap.Messages[AIndex]) then
+    BuildToolUseIndex(ASnap, LIdx);
+  ProjectMessageIndexed(ASnap, AIndex, AWrapWidth, ABlocks, ACount,
+    AShowAfford, AFoldKeys, LIdx);
+end;
+
+function ScrollbackMessageHash(const AMsg: TMessage): QWord;
+var
+  J, LK, LN: Integer;
+  LD: Int64;
+begin
+  Result := FNV1A64_OFFSET;
+  LN := System.Length(AMsg.Parts);
+  Result := Fnv1a64Update(Result, @LN, SizeOf(LN));
+  for J := 0 to LN - 1 do
+  begin
+    LK := Ord(AMsg.Parts[J].Kind);
+    Result := Fnv1a64Update(Result, @LK, SizeOf(LK));
+    if AMsg.Parts[J].Text <> '' then
+      Result := Fnv1a64Update(Result, @AMsg.Parts[J].Text[1],
+        System.Length(AMsg.Parts[J].Text) * SizeOf(Char));
+    LD := AMsg.Parts[J].DurationMs;
+    Result := Fnv1a64Update(Result, @LD, SizeOf(LD));
+  end;
+end;
+
+function TScrollbackProjCache.HasCache: Boolean;
+begin
+  Result := System.Length(FIds) > 0;
+end;
+
+function TScrollbackProjCache.Count: Integer;
+begin
+  Result := System.Length(FIds);
+end;
+
+function TScrollbackProjCache.IsCfgDirty(AWrap: Integer; AShowAfford: Boolean;
+  const AFoldKeys: array of string): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  if System.Length(FIds) = 0 then
+    Exit;
+  if FWrap <> AWrap then
+    Exit;
+  if FAfford <> AShowAfford then
+    Exit;
+  if System.Length(FFoldKeys) <> System.Length(AFoldKeys) then
+    Exit;
+  for I := 0 to System.Length(AFoldKeys) - 1 do
+    if FFoldKeys[I] <> AFoldKeys[I] then
+      Exit;
+  Result := False;
+end;
+
+function TScrollbackProjCache.KeepPrefix(const ASnap: TSessionSnapshot): Integer;
+var
+  J, LTop: Integer;
+begin
+  LTop := System.Length(ASnap.Messages);
+  if LTop > System.Length(FIds) then
+    LTop := System.Length(FIds);
+  for J := 0 to LTop - 1 do
+    if (ASnap.Messages[J].Id <> FIds[J]) or
+      (ScrollbackMessageHash(ASnap.Messages[J]) <> FHash[J]) then
+      Exit(J);
+  Result := LTop;
+end;
+
+function TScrollbackProjCache.KeepBlockCount(AKeep: Integer): Integer;
+var
+  J: Integer;
+begin
+  Result := 0;
+  for J := 0 to AKeep - 1 do
+    Inc(Result, FMsgBlocks[J]);
+end;
+
+procedure TScrollbackProjCache.RememberFull(const ASnap: TSessionSnapshot;
+  AWrap: Integer; AShowAfford: Boolean; const AFoldKeys: array of string);
+var
+  J: Integer;
+begin
+  System.SetLength(FIds, System.Length(ASnap.Messages));
+  System.SetLength(FHash, System.Length(ASnap.Messages));
+  System.SetLength(FMsgBlocks, System.Length(ASnap.Messages));
+  for J := 0 to System.Length(ASnap.Messages) - 1 do
+    FIds[J] := ASnap.Messages[J].Id;
+  for J := 0 to System.Length(ASnap.Messages) - 1 do
+    FHash[J] := ScrollbackMessageHash(ASnap.Messages[J]);
+  FWrap := AWrap;
+  FAfford := AShowAfford;
+  System.SetLength(FFoldKeys, System.Length(AFoldKeys));
+  for J := 0 to System.Length(AFoldKeys) - 1 do
+    FFoldKeys[J] := AFoldKeys[J];
+end;
+
+procedure TScrollbackProjCache.ExtendSuffix(const ASnap: TSessionSnapshot;
+  AKeep: Integer; const ANewCnt: array of Integer);
+var
+  I: Integer;
+begin
+  if System.Length(ASnap.Messages) <= AKeep then
+    Exit;
+  System.SetLength(FIds, System.Length(ASnap.Messages));
+  System.SetLength(FHash, System.Length(ASnap.Messages));
+  System.SetLength(FMsgBlocks, System.Length(ASnap.Messages));
+  for I := AKeep to System.Length(ASnap.Messages) - 1 do
+  begin
+    FIds[I] := ASnap.Messages[I].Id;
+    FHash[I] := ScrollbackMessageHash(ASnap.Messages[I]);
+    FMsgBlocks[I] := ANewCnt[I - AKeep];
+  end;
+end;
+
+procedure TScrollbackProjCache.SetBlockCount(AIndex, AValue: Integer);
+begin
+  FMsgBlocks[AIndex] := AValue;
+end;
+
+procedure TScrollbackProjCache.Clear;
+begin
+  FIds := nil;
+  FHash := nil;
+  FMsgBlocks := nil;
+  FFoldKeys := nil;
+  FWrap := 0;
+  FAfford := False;
+end;
+
+procedure ScrollbackBuildSnapshot(const ASnap: TSessionSnapshot;
+  var ABlocks: TScrollbackBlockArray; var ALayout: TScrollbackLayout;
+  var AMermaid: TScrollbackMermaidFacade; var AProj: TScrollbackProjCache;
+  const AThink, ATail: string; var AGen: Int64);
+var
+  I, LCount, LBefore, LKeep, LKeepBlocks, LFirstNew, LAddedRows, K, LB: Integer;
+  LStreamAll: string;
+  LNewCnt: array of Integer;
+  LToolIndex: TToolUseIndex;
+  LToolBuilt: Boolean;
+
+  procedure EnsureToolIndex;
+  begin
+    if LToolBuilt then
+      Exit;
+    BuildToolUseIndex(ASnap, LToolIndex);
+    LToolBuilt := True;
+  end;
+
+  procedure BuildStreamOnly(var ABlk: TScrollbackBlock);
+  begin
+    ABlk := Default(TScrollbackBlock);
+    ABlk.Kind := sbAgent;
+    ABlk.MessageId := '__stream__';
+    if AThink <> '' then
+    begin
+      ABlk.Title := StreamThinkHeader(AThink);
+      if ABlk.Title = '' then
+        ABlk.Title := 'thinking';
+    end;
+    LStreamAll := AThink;
+    if (AThink <> '') and (ATail <> '') then
+      LStreamAll := LStreamAll + #10#10;
+    SplitIntoLines(LStreamAll + ATail + '▌', ABlk.Lines);
+  end;
+
+begin
+  LToolIndex := nil;
+  LToolBuilt := False;
+  if AProj.HasCache and
+    (not AProj.IsCfgDirty(ALayout.WrapWidth, AMermaid.ShowAfford, AMermaid.FoldKeys)) and
+    (System.Length(ASnap.Messages) >= AProj.Count) then
+  begin
+    LKeep := AProj.KeepPrefix(ASnap);
+    if LKeep = AProj.Count then
+    begin
+      if (System.Length(ABlocks) > 0) and
+        (ABlocks[System.Length(ABlocks) - 1].MessageId = '__stream__') then
+      begin
+        ALayout.IncTotal(-Int64(ABlocks[System.Length(ABlocks) - 1].RowCount));
+        ABlocks[System.Length(ABlocks) - 1] := Default(TScrollbackBlock);
+        System.SetLength(ABlocks, System.Length(ABlocks) - 1);
+      end;
+      LKeepBlocks := AProj.KeepBlockCount(LKeep);
+      if LKeepBlocks = System.Length(ABlocks) then
+      begin
+        LCount := System.Length(ABlocks);
+        LFirstNew := LCount;
+        LAddedRows := 0;
+        K := System.Length(ASnap.Messages) - LKeep;
+        System.SetLength(LNewCnt, K);
+        for LB := 0 to K - 1 do
+          LNewCnt[LB] := 0;
+        for I := LKeep to System.Length(ASnap.Messages) - 1 do
+        begin
+          if LCount + 8 >= System.Length(ABlocks) then
+            System.SetLength(ABlocks, LCount + 32);
+          LBefore := LCount;
+          if SnapMsgHasToolResult(ASnap.Messages[I]) then
+            EnsureToolIndex;
+          ProjectMessageIndexed(ASnap, I, ALayout.WrapWidth, ABlocks, LCount,
+            AMermaid.ShowAfford, AMermaid.FoldKeys, LToolIndex);
+          LNewCnt[I - LKeep] := LCount - LBefore;
+          for LB := LBefore to LCount - 1 do
+          begin
+            ALayout.RecomputeBlockRow(ABlocks, LB);
+            Inc(LAddedRows, Int64(ABlocks[LB].RowCount));
+          end;
+        end;
+        if (ATail <> '') or (AThink <> '') then
+        begin
+          if LCount + 8 >= System.Length(ABlocks) then
+            System.SetLength(ABlocks, LCount + 32);
+          BuildStreamOnly(ABlocks[LCount]);
+          ALayout.RecomputeBlockRow(ABlocks, LCount);
+          Inc(LAddedRows, Int64(ABlocks[LCount].RowCount));
+          Inc(LCount);
+        end;
+        System.SetLength(ABlocks, LCount);
+        ALayout.ShiftOffsets(LFirstNew, ABlocks);
+        ALayout.IncTotal(LAddedRows);
+        Inc(AGen);
+        AProj.ExtendSuffix(ASnap, LKeep, LNewCnt);
+        Exit;
+      end;
+    end;
+  end;
+  ABlocks := nil;
+  LCount := 0;
+  AProj.RememberFull(ASnap, ALayout.WrapWidth, AMermaid.ShowAfford, AMermaid.FoldKeys);
+  for I := 0 to System.Length(ASnap.Messages) - 1 do
+  begin
+    if LCount + 8 >= System.Length(ABlocks) then
+      System.SetLength(ABlocks, LCount + 32);
+    LBefore := LCount;
+    if SnapMsgHasToolResult(ASnap.Messages[I]) then
+      EnsureToolIndex;
+    ProjectMessageIndexed(ASnap, I, ALayout.WrapWidth, ABlocks, LCount,
+      AMermaid.ShowAfford, AMermaid.FoldKeys, LToolIndex);
+    AProj.SetBlockCount(I, LCount - LBefore);
+  end;
+  if (ATail <> '') or (AThink <> '') then
+  begin
+    if LCount + 8 >= System.Length(ABlocks) then
+      System.SetLength(ABlocks, LCount + 32);
+    BuildStreamOnly(ABlocks[LCount]);
+    Inc(LCount);
+  end;
+  System.SetLength(ABlocks, LCount);
+  Inc(AGen);
+  ALayout.RecomputeAll(ABlocks);
+end;
+
+function ScrollbackLogicalBase(const ABlocks: array of TScrollbackBlock;
+  ABlock: Integer): Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if ABlock < 0 then
+    Exit(0);
+  if ABlock > System.Length(ABlocks) then
+    ABlock := System.Length(ABlocks);
+  for I := 0 to ABlock - 1 do
+    Inc(Result, System.Length(ABlocks[I].Lines));
+end;
+
+function ScrollbackBlockForLogical(const ABlocks: array of TScrollbackBlock;
+  AGlobalLogicalRow: Int64): Integer;
+var
+  I: Integer;
+  LAcc, LNext: Int64;
+begin
+  Result := -1;
+  if (AGlobalLogicalRow < 0) or (System.Length(ABlocks) = 0) then
+    Exit;
+  LAcc := 0;
+  for I := 0 to System.Length(ABlocks) - 1 do
+  begin
+    LNext := LAcc + System.Length(ABlocks[I].Lines);
+    if AGlobalLogicalRow < LNext then
+      Exit(I);
+    LAcc := LNext;
+  end;
+end;
+
+function ScrollbackLogicalText(const ABlocks: array of TScrollbackBlock;
+  ALogicalLine: Integer): string;
+var
+  LAcc: Int64;
+  I: Integer;
+begin
+  Result := '';
+  if (ALogicalLine < 0) or (System.Length(ABlocks) = 0) then
+    Exit;
+  LAcc := 0;
+  for I := 0 to System.Length(ABlocks) - 1 do
+  begin
+    if ALogicalLine < LAcc + System.Length(ABlocks[I].Lines) then
+    begin
+      Result := ABlocks[I].Lines[ALogicalLine - LAcc].Chars;
+      Exit;
+    end;
+    Inc(LAcc, System.Length(ABlocks[I].Lines));
+  end;
+end;
+
+function ScrollbackLogicalCount(const ABlocks: array of TScrollbackBlock): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to System.Length(ABlocks) - 1 do
+    Inc(Result, System.Length(ABlocks[I].Lines));
+end;
+
+function ScrollbackViewToLogical(const ABlocks: array of TScrollbackBlock;
+  var ALayout: TScrollbackLayout; AViewRow0: Int64; ARow, AX: Integer;
+  out ALogicalLine, ACol: Integer): Boolean;
+var
+  LBlock, LWithin: Integer;
+  LRowOff, LRow, LSeg: Integer;
+begin
+  Result := False;
+  ALogicalLine := -1;
+  ACol := 0;
+  if ARow < 0 then
+    Exit;
+  if not ALayout.FindBlockForRow(AViewRow0 + ARow, ABlocks, LBlock, LWithin) then
+    Exit;
+  if LWithin >= ABlocks[LBlock].RowCount then
+    Exit;
+  LRowOff := 0;
+  LRow := System.Length(ABlocks[LBlock].Lines) - 1;
+  while LRowOff < LRow do
+  begin
+    LSeg := (LRowOff + LRow) div 2;
+    if ABlocks[LBlock].RowOffsets[LSeg + 1] <= LWithin then
+      LRowOff := LSeg + 1
+    else
+      LRow := LSeg;
+  end;
+  ALogicalLine := ScrollbackLogicalBase(ABlocks, LBlock) + LRowOff;
+  ACol := (LWithin - ABlocks[LBlock].RowOffsets[LRowOff]) * ALayout.WrapWidth + AX;
+  if ACol < 0 then
+    ACol := 0;
+  Result := True;
+end;
+
+end.

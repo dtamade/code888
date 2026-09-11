@@ -155,7 +155,7 @@ type
     与整包版 error 帧 Exit 语义对齐。
     锚三家：codex codex-api / grok-build sampler eventsource_stream、
     opencode tool-stream.ts 均 chunk 消费，无一家整包缓冲。 }
-  TOPenAIStreamMapper = class
+  TOPenAIStreamMapper = class(TSSEDeltaMapperBase)
   private
     FBuckets: TToolBucketArray;
     FSawEnd: Boolean;
@@ -171,16 +171,16 @@ type
     FStopped: Boolean;    { Handle False 后置位；Finish 不再合成 }
     FSealed: Boolean;
     FStreamError: Boolean;{ True=error 帧中止（整包 Result=True）；False=json 错 }
-    procedure SynthError(const ACode, AMsg: string);
     procedure Emit(const D: TStreamDelta);
   public
     constructor Create;
     { 喂一个 data payload（JSON 文本）；False = 流应中止 }
-    function Handle(const APayload: string): Boolean;
+    function Handle(const APayload: string): Boolean; override;
     { EOF / [DONE] 收束：合成缺失 end、回填 usage；幂等 }
-    procedure Finish;
+    procedure Finish; override;
     { 取走已定稿前缀的下一个 delta；无货返回 False }
-    function TakeNext(out Delta: TStreamDelta): Boolean;
+    function TakeNext(out Delta: TStreamDelta): Boolean; override;
+    procedure SynthError(const ACode, AMsg: string); override;
     property Err: string read FErr;
     property StreamError: Boolean read FStreamError;
   end;
@@ -189,40 +189,68 @@ type
     Cancel 语义与 TBufferedCompletion 一致（frCancelled 收束一次）。
     语义偏差（已记录）：mid-stream 错误缓冲版走 raise，活流版以 sdkError
     delta 收束后 False——观察者可先收到部分内容再收错误。 }
-  TOPenAILSSECompletion = class(TInterfacedObject, ILLMCompletion)
-  private
-    FReader: IReader;
-    FFeeder: TSSEFeeder;
-    FMapper: TOPenAIStreamMapper;
-    FFinished: Boolean;      { EOF / [DONE] / 错误后不再读 reader }
-    FCancelled: Boolean;
-    FCancelEmitted: Boolean;
-    { K69：头后中断探测面（nil = reader 无装饰 → 干净 EOF 优雅语义） }
-    FErrorAware: ISSEErrorAware;
-    procedure FeedEvents(const Evs: TSSEventArray);
+  TOPenAILSSECompletion = class(TLSSECompletion)
   public
-    constructor Create(const AReader: IReader);
-    function NextDelta(out Delta: TStreamDelta): Boolean;
-    procedure Cancel;
+    constructor Create(const AReader: IReader); reintroduce;
   end;
+
+{ 流累积器单源 8x2 追加（Emit/Flush/ParseSSE 三处共用；与
+  anthropic/responses mapper 同形，跨仓收敛备忘：协议分支仍各家私有，
+  仅队列增长在此单源；const D 零拷贝入列，仅记录移动） }
+procedure AccPushOpenAIDelta(var Acc: TStreamDeltaArray; var N: Integer;
+  const D: TStreamDelta);
+begin
+  if N = Length(Acc) then
+    if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
+  Acc[N] := D;
+  Inc(N);
+end;
+
+{ Build* 单一入口：TCompletionOptions 为唯一 Options 记录（const 零拷贝；
+  公开 4x overload 仅组装 Options 直达此处，不再链式转发） }
+function BuildOpenAIChatRequestJSONCore(const Messages: array of TMessage;
+  const Tools: array of TToolSpec; const AModel: string;
+  AStream: Boolean; const Options: TCompletionOptions): string;
+{ R3d：域模型经 reqmapping 译为 core 请求记录，JSON 装配归 core 编码器
+  （penalties/thinking 经反哺位保住；stream 全家 true-only 非流省略；
+  system 由编码器合并去重单条首发；o1/o3/gpt-5 前缀改 max_completion_tokens） }
+var
+  Req: nextpas.core.agent.base.TCompletionRequest;
+begin
+  Req := NewChatCoreRequest(Messages, Tools, AModel, Options.Temperature,
+    Options.TopP, Options.MaxTokens, Options.Seed,
+    Options.FrequencyPenalty, Options.PresencePenalty,
+    Options.Stop, Options.ToolChoice);
+  Result := nextpas.core.agent.client.openai.encode.EncodeOpenAIRequest(
+    Req, AStream);
+end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer): string;
+var
+  Opts: TCompletionOptions;
 begin
-  Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
-    ATemperature, AMaxTokens, UnsetToolChoice, CTopPUnset, nil,
-    CSeedUnset, CPenaltyUnset, CPenaltyUnset);
+  Opts := DefaultCompletionOptions;
+  Opts.Temperature := ATemperature;
+  Opts.MaxTokens := AMaxTokens;
+  Result := BuildOpenAIChatRequestJSONCore(Messages, Tools, AModel,
+    AStream, Opts);
 end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const Tools: array of TToolSpec; const AModel: string;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice): string;
+var
+  Opts: TCompletionOptions;
 begin
-  Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
-    ATemperature, AMaxTokens, AToolChoice, CTopPUnset, nil,
-    CSeedUnset, CPenaltyUnset, CPenaltyUnset);
+  Opts := DefaultCompletionOptions;
+  Opts.Temperature := ATemperature;
+  Opts.MaxTokens := AMaxTokens;
+  Opts.ToolChoice := AToolChoice;
+  Result := BuildOpenAIChatRequestJSONCore(Messages, Tools, AModel,
+    AStream, Opts);
 end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
@@ -230,10 +258,17 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences): string;
+var
+  Opts: TCompletionOptions;
 begin
-  Result := BuildOpenAIChatRequestJSON(Messages, Tools, AModel, AStream,
-    ATemperature, AMaxTokens, AToolChoice, ATopP, AStop,
-    CSeedUnset, CPenaltyUnset, CPenaltyUnset);
+  Opts := DefaultCompletionOptions;
+  Opts.Temperature := ATemperature;
+  Opts.MaxTokens := AMaxTokens;
+  Opts.ToolChoice := AToolChoice;
+  Opts.TopP := ATopP;
+  Opts.Stop := AStop;
+  Result := BuildOpenAIChatRequestJSONCore(Messages, Tools, AModel,
+    AStream, Opts);
 end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
@@ -242,17 +277,20 @@ function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences; ASeed: Int64;
   AFrequencyPenalty, APresencePenalty: Double): string;
-{ R3d：域模型经 reqmapping 译为 core 请求记录，JSON 装配归 core 编码器
-  （penalties/thinking 经反哺位保住；stream 全家 true-only 非流省略；
-  system 由编码器合并去重单条首发；o1/o3/gpt-5 前缀改 max_completion_tokens） }
 var
-  Req: nextpas.core.agent.base.TCompletionRequest;
+  Opts: TCompletionOptions;
 begin
-  Req := NewChatCoreRequest(Messages, Tools, AModel, ATemperature,
-    ATopP, AMaxTokens, ASeed, AFrequencyPenalty, APresencePenalty,
-    AStop, AToolChoice);
-  Result := nextpas.core.agent.client.openai.encode.EncodeOpenAIRequest(
-    Req, AStream);
+  Opts := DefaultCompletionOptions;
+  Opts.Temperature := ATemperature;
+  Opts.MaxTokens := AMaxTokens;
+  Opts.ToolChoice := AToolChoice;
+  Opts.TopP := ATopP;
+  Opts.Stop := AStop;
+  Opts.Seed := ASeed;
+  Opts.FrequencyPenalty := AFrequencyPenalty;
+  Opts.PresencePenalty := APresencePenalty;
+  Result := BuildOpenAIChatRequestJSONCore(Messages, Tools, AModel,
+    AStream, Opts);
 end;
 
 function MapOpenAIFinish(const S: string): TFinishReason;
@@ -422,10 +460,7 @@ begin
       D.ToolName := Buckets[I].Name;
       D.ToolIndex := Buckets[I].Index;
       D.ToolInput := TOwnedJson(Buckets[I].ArgsB.ToString);
-      if N = Length(Acc) then
-        if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-      Acc[N] := D;
-      Inc(N);
+      AccPushOpenAIDelta(Acc, N, D);
       Buckets[I].Ended := True;
     end;
   end;
@@ -454,13 +489,7 @@ end;
 
 procedure TOPenAIStreamMapper.Emit(const D: TStreamDelta);
 begin
-  if FCount = Length(FAll) then
-    if Length(FAll) = 0 then
-      SetLength(FAll, 8)
-    else
-      SetLength(FAll, Length(FAll) * 2);
-  FAll[FCount] := D;
-  Inc(FCount);
+  AccPushOpenAIDelta(FAll, FCount, D);
   FHoldTail := False; { 新帧入列后旧尾不再可能回填 }
 end;
 
@@ -677,104 +706,11 @@ end;
 { ---- K63 TOPenAILSSECompletion ---- }
 
 constructor TOPenAILSSECompletion.Create(const AReader: IReader);
-begin
-  inherited Create;
-  FReader := AReader;
-  FFeeder := TSSEFeeder.Create;
-  FMapper := TOPenAIStreamMapper.Create;
-  FFinished := False;
-  FCancelled := False;
-  FCancelEmitted := False;
-  { K69：能力探测——装饰 reader 才有头后中断语义 }
-  if AReader.QueryInterface(ISSEErrorAware, FErrorAware) <> 0 then
-    FErrorAware := nil;
-end;
-
-procedure TOPenAILSSECompletion.FeedEvents(const Evs: TSSEventArray);
 var
-  I: Integer;
+  M: TOPenAIStreamMapper;
 begin
-  for I := 0 to High(Evs) do
-  begin
-    if IsSSEDonePayload(Evs[I].Data) then
-    begin
-      FMapper.Finish;  { [DONE]=协议流尾：定稿，之后不再读 reader }
-      FFinished := True;
-      Break;
-    end;
-    if not FMapper.Handle(Evs[I].Data) then
-    begin
-      FFinished := True; { 错误帧/json 错：sdkError 已入列，停止读 }
-      Break;
-    end;
-  end;
-end;
-
-function TOPenAILSSECompletion.NextDelta(out Delta: TStreamDelta): Boolean;
-var
-  Evs: TSSEventArray;
-  Buf: array[0..4095] of Byte;
-  S: string;
-  N: SizeInt;
-  LErr: string;
-begin
-  { Cancel 语义与 TBufferedCompletion 一致：frCancelled 收束一次 }
-  if FCancelled then
-  begin
-    if FCancelEmitted then
-    begin
-      Delta := EmptyStreamDelta;
-      Exit(False);
-    end;
-    FCancelEmitted := True;
-    Delta := EmptyStreamDelta;
-    Delta.Kind := sdkMessageEnd;
-    Delta.FinishReason := frCancelled;
-    Delta.Done := True;
-    Exit(True);
-  end;
-
-  repeat
-    if FMapper.TakeNext(Delta) then
-      Exit(True);
-    if FFinished or (FReader = nil) then
-      Break;
-    N := SizeInt(FReader.Read(Buf[0], SizeOf(Buf)));
-    if N <= 0 then
-    begin
-      FReader := nil;
-      FFeeder.Finish(Evs);  { EOF 残余帧镜像 ParseSSE 语义 }
-      FeedEvents(Evs);
-      { K69：头后传输中断 → sdkError 收束（锚 codex Transport 上浮——
-        断连绝不静默定稿）；干净 EOF → 既有优雅合成收束 }
-      if (FErrorAware <> nil) and FErrorAware.TerminalError(LErr) then
-      begin
-        FMapper.SynthError('transport_error', LErr);
-        FFinished := True;
-      end
-      else
-      begin
-        FMapper.Finish;       { 幂等；[DONE] 场景 FeedEvents 已调过 }
-        FFinished := True;
-      end;
-    end
-    else
-    begin
-      SetLength(S, N);
-      Move(Buf[0], S[1], N);
-      FFeeder.Feed(S, Evs);
-      FeedEvents(Evs);
-    end;
-  until False;
-  Delta := EmptyStreamDelta;
-  Result := False;
-end;
-
-procedure TOPenAILSSECompletion.Cancel;
-begin
-  FCancelled := True;
-  FFinished := True;
-  FReader := nil;
+  M := TOPenAIStreamMapper.Create;
+  inherited Create(AReader, M, sseDoneTerminate);
 end;
 
 function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
@@ -789,27 +725,25 @@ begin
     error 帧 → StreamError=True（Result 保持 True，Acc 以 sdkError 收尾，
     调用方 AccHasSdkError raise）；chunk json 错 → Result=False（raise）。 }
   M := TOPenAIStreamMapper.Create;
-  Payloads := ParseSSEDataPayloads(Body);
-  Result := True;
-  for I := 0 to High(Payloads) do
-    if not M.Handle(Payloads[I]) then
-    begin
-      Result := M.StreamError;
-      Break;
-    end;
-  M.Finish;
-  Err := M.Err;
-  N := 0;
-  SetLength(Acc, 0);
-  while M.TakeNext(D) do
-  begin
-    if N = Length(Acc) then
-      if Length(Acc) = 0 then SetLength(Acc, 8) else SetLength(Acc, Length(Acc) * 2);
-    Acc[N] := D;
-    Inc(N);
+  try
+    Payloads := ParseSSEDataPayloads(Body);
+    Result := True;
+    for I := 0 to High(Payloads) do
+      if not M.Handle(Payloads[I]) then
+      begin
+        Result := M.StreamError;
+        Break;
+      end;
+    M.Finish;
+    Err := M.Err;
+    N := 0;
+    SetLength(Acc, 0);
+    while M.TakeNext(D) do
+      AccPushOpenAIDelta(Acc, N, D);
+    SetLength(Acc, N);
+  finally
+    M.Free;
   end;
-  SetLength(Acc, N);
-  M.Free;
 end;
 
 { K64：DrainReaderText 收敛至 adaptercommon（双适配器活流共用） }

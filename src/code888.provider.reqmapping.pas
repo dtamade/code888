@@ -23,7 +23,7 @@ uses
   code888.protocol,
   code888.provider,
   code888.provider.adaptercommon,
-  code888.provider.anthropic;
+  code888.version;
 
 { code888 消息组 → core 消息组（role 按名；空消息丢弃：旧出站同口径跳过）。
   文本以 MessageTextContent 口径合并（多段换行连，与旧单 input_text 一致）；
@@ -82,6 +82,11 @@ function NewAnthropicCoreRequest(const AMessages: array of TMessage;
   ): nextpas.core.agent.base.TCompletionRequest;
 
 implementation
+
+{ Anthropic max_tokens 缺省（旧出站同口径；与具体适配器同源 code888.version，
+  共享映射不再直引具体适配器解耦）。 }
+const
+  CDefaultMaxTokens = CODE888_PROVIDER_ANTHROPIC_DEFAULT_MAX_TOKENS;
 
 { 采样旋钮经 ExtraJson 逃生舱注入（core 精简后无一等字段；同一写器，
   同一哨兵/有限谓词，线值与旧一等位逐字节一致；未设位 ExtraJson 留空）。 }

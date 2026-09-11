@@ -23,9 +23,6 @@ uses
   nextpas.core.text.strings,
   nextpas.core.tui.widget.input,
   code888.version,
-  code888.tui.layout,
-  code888.tui.slash,
-  code888.tui.scrollback,
   code888.tui.scrollback.types,
   code888.tui.app.status,
   code888.tui.app.view,
@@ -43,16 +40,7 @@ type
   end;
   TTodoItemArray = array of TTodoItem;
 
-  { Re-export: 状态条与视图域已拆分至子单元（零拷贝复用） }
-  TTuiStatusInfo = code888.tui.app.status.TTuiStatusInfo;
-  TStatusLineItem = code888.tui.app.status.TStatusLineItem;
-  TStatusLineItemArray = code888.tui.app.status.TStatusLineItemArray;
-  TStatusLineMode = code888.tui.app.status.TStatusLineMode;
-  TClipboardSetting = code888.tui.app.status.TClipboardSetting;
-  TTuiScrollMode = code888.tui.app.view.TTuiScrollMode;
-  TTuiScrollStream = code888.tui.app.view.TTuiScrollStream;
-  TTuiViewState = code888.tui.app.view.TTuiViewState;
-
+  { 状态条/视图类型经 uses 直用子单元，无重导出 }
   { Composer 编辑状态（core TInputState 粘合，含 placeholder 语义） }
   TTuiComposer = record
     Input: TInputState;
@@ -153,9 +141,7 @@ type
     Mermaid: TTuiMermaidState;
   end;
 
-  { 动作单源复用 port 定义（零拷贝别名；成员语义见 git 历史本位置原注释） }
-  TTuiAction = code888.tui.port.TTuiAction;
-
+  { 动作单源为 port（经 uses 可见，无重导出） }
   { Effect：IO 边界（唯一可调 runtime 的出口） }
   TTuiEffectKind = (efNone, efRunRequest, efCancelRun, efListSessions,
     efResumeSession, efNewSession, efContinueRun, efQuit,
@@ -198,68 +184,7 @@ function TuiCommandParse(const ALine: string): TTuiCommand;
 { 命令 → slash 菜单项文本 }
 function TuiCommandName(ACmd: TTuiCommand): string;
 
-{ 解析 canonical 词（'builtin'/'off'；未知/空/大小写不符 → 回退 slmBuiltin，
-  fail-safe 默认，对齐 ParseRenderMermaid） }
-function ParseStatusLineMode(const AValue: string): TStatusLineMode;
-
-{ 当前模式 → canonical 字符串（'builtin'/'off'） }
-function StatusLineModeToStr(AMode: TStatusLineMode): string;
-
-{ 段 → canonical kebab 名（K102：/status 反馈拼装与合法名单提示用） }
-function StatusLineItemName(AItem: TStatusLineItem): string;
-
-{ 刀 48：解析 canonical 词（'auto'/'osc52'/'external'/'off'；未知/空/大小写
-  不符 → 回退 csAuto fail-safe，对齐 ParseStatusLineMode）。 }
-function ParseClipboardSetting(const AValue: string): TClipboardSetting;
-
-{ 当前设置 → canonical 字符串（'auto'/'osc52'/'external'/'off'） }
-function ClipboardSettingToStr(ASetting: TClipboardSetting): string;
-
-{ K108：状态行两侧留白钳制 0..16（锚 grok MAX_PADDING_PER_SIDE），缺省 0 }
-function ClampStatusPadding(AValue: Integer): Integer;
-
-{ 段清单解析（宽容，锚 grok lenient items：未知/空名跳过不报错）。
-  空结果/缺省 → 默认段集（TOML 层面空数组与缺失不可区分）。 }
-function ParseStatusLineItems(const AValues: array of string): TStatusLineItemArray;
-
-{ 单段 canonical 精确判定（K102：/status 全未知前置门——与清单解析共用
-  同一名单，防漂移）。非 canonical 词 → False。 }
-function TryParseStatusLineItem(const AValue: string;
-  out AItem: TStatusLineItem): Boolean;
-
-{ AItems 是否含 AItem（顺序无关；渲染/门测共用） }
-function HasStatusItem(const AItems: TStatusLineItemArray;
-  AItem: TStatusLineItem): Boolean;
-
-{ 默认段集（刀 40 前固定文本；零回归保证） }
-function StatusLineItemsDefault: TStatusLineItemArray;
-
-{ 秒 → 紧凑人读（0s / 59s / 1m 3s；timer 段用，与 session.FormatDuration
-  同语义；codex fmt_elapsed_compact 到小时——code888 保留既有分粒度） }
-function TuiFormatDuration(ASeconds: Int64): string;
-
-{ 状态条文本（默认段集；刀 40 前固定输出，零回归） }
-function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
-
-{ 刀 40：按段集顺序拼状态条（可配置 items；timer 段需 ANowSec ≥ 0 且
-  AInfo.TurnStartedAt > 0——loop 注入递增时钟，事件驱动，默认不排定时器） }
-function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
-  const AItems: TStatusLineItemArray; ANowSec: Double = -1): string;
-
-{ 刀 40：turn 计时沿沿沿——running 上升沿 → ATurnStartedAt := ANowSec；
-  离开 running → 清 0；维持不变。返回起点是否变化（loop 每快照 tick 调用）。 }
-function TuiLatchTurnStart(ARunningNow: Boolean; var ARunningPrev: Boolean;
-  ANowSec: Double; var ATurnStartedAt: Double): Boolean;
-
-{ K67：turn 活性判定——runtime 状态机词表（AgentStateToStr：Idle/Preparing/
-  Inferring/Executing/…）中非终态即 turn 在飞。此前消费侧写死 ='running'，
-  词表中无此值 → 计时锁存/turn 动画为死分支（生产永不触发）。 }
-function TuiTurnActive(const AState: string): Boolean;
-
-{ K67：状态行显示词——思考流相位期间覆盖为 'Thinking'（grok-build 活动
-  相位锚），其余透传快照态。 }
-function TuiEffectiveStateText(const ASnapState: string;
-  AThinkingPhase: Boolean): string;
+{ 状态条/剪贴板/计时单源见状态域单元（经 uses 直用） }
 
 { 初始状态 }
 function TuiStateInit: TTuiState;
@@ -326,91 +251,7 @@ begin
   end;
 end;
 
-{ 薄门面：状态域实现已下沉至 code888.tui.app.status（零拷贝复用） }
-function ParseStatusLineMode(const AValue: string): TStatusLineMode;
-begin
-  Result := code888.tui.app.status.ParseStatusLineMode(AValue);
-end;
-
-function ParseClipboardSetting(const AValue: string): TClipboardSetting;
-begin
-  Result := code888.tui.app.status.ParseClipboardSetting(AValue);
-end;
-
-function ClipboardSettingToStr(ASetting: TClipboardSetting): string;
-begin
-  Result := code888.tui.app.status.ClipboardSettingToStr(ASetting);
-end;
-
-function ClampStatusPadding(AValue: Integer): Integer;
-begin
-  Result := code888.tui.app.status.ClampStatusPadding(AValue);
-end;
-
-function StatusLineModeToStr(AMode: TStatusLineMode): string;
-begin
-  Result := code888.tui.app.status.StatusLineModeToStr(AMode);
-end;
-
-function StatusLineItemName(AItem: TStatusLineItem): string;
-begin
-  Result := code888.tui.app.status.StatusLineItemName(AItem);
-end;
-
-function TryParseStatusLineItem(const AValue: string;
-  out AItem: TStatusLineItem): Boolean;
-begin
-  Result := code888.tui.app.status.TryParseStatusLineItem(AValue, AItem);
-end;
-
-function ParseStatusLineItems(const AValues: array of string): TStatusLineItemArray;
-begin
-  Result := code888.tui.app.status.ParseStatusLineItems(AValues);
-end;
-
-function HasStatusItem(const AItems: TStatusLineItemArray;
-  AItem: TStatusLineItem): Boolean;
-begin
-  Result := code888.tui.app.status.HasStatusItem(AItems, AItem);
-end;
-
-function StatusLineItemsDefault: TStatusLineItemArray;
-begin
-  Result := code888.tui.app.status.StatusLineItemsDefault;
-end;
-
-function TuiFormatDuration(ASeconds: Int64): string;
-begin
-  Result := code888.tui.app.status.TuiFormatDuration(ASeconds);
-end;
-
-function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
-  const AItems: TStatusLineItemArray; ANowSec: Double): string;
-begin
-  Result := code888.tui.app.status.TuiStatusLineItems(AInfo, AItems, ANowSec);
-end;
-
-function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
-begin
-  Result := code888.tui.app.status.TuiStatusLine(AInfo);
-end;
-
-function TuiLatchTurnStart(ARunningNow: Boolean; var ARunningPrev: Boolean;
-  ANowSec: Double; var ATurnStartedAt: Double): Boolean;
-begin
-  Result := code888.tui.app.status.TuiLatchTurnStart(ARunningNow, ARunningPrev, ANowSec, ATurnStartedAt);
-end;
-
-function TuiTurnActive(const AState: string): Boolean;
-begin
-  Result := code888.tui.app.status.TuiTurnActive(AState);
-end;
-
-function TuiEffectiveStateText(const ASnapState: string;
-  AThinkingPhase: Boolean): string;
-begin
-  Result := code888.tui.app.status.TuiEffectiveStateText(ASnapState, AThinkingPhase);
-end;
+{ 状态域封装经 uses 直用（无本单元转发） }
 
 function TuiStateInit: TTuiState;
 begin
@@ -428,17 +269,7 @@ begin
   Result.StatusLine.Padding := 0;
 end;
 
-{ 滚动域已下沉至 view 单元；此处薄包装保持 API 稳定 }
-procedure ScrollStreamPush(var AState: TTuiState; ADelta: Int64; ANowSec: Double);
-begin
-  ViewScrollStreamPush(AState.View, ADelta, ANowSec);
-end;
-
-{ S46§8.3/B2：绝对行号跳转进流（替换语义，见 view 单元注释） }
-procedure ScrollStreamToRow(var AState: TTuiState; ARow: Int64; ANowSec: Double);
-begin
-  ViewScrollStreamToRow(AState.View, ARow, ANowSec);
-end;
+{ 滚动推进委托视图域（无本单元包装；值语义） }
 
 { B14：模态子态清零单源（Open/Close 共用；Root/Sel 归属调用方——Open 置根
   选首项，Close 清根保选中，新子态只加此处一处）。 }
@@ -657,7 +488,7 @@ begin
               Inc(AState.View.Offset, AArg);
           end
           else
-            ScrollStreamPush(AState, AArg, ANowSec);
+            ViewScrollStreamPush(AState.View, AArg, ANowSec);
         end;
       end;
     taScrollToRow:
@@ -676,7 +507,7 @@ begin
         else
         begin
           { 滚动流模式：绝对跳转替换在飞目标（B2；相对增量进流会连发累加飞过头） }
-          ScrollStreamToRow(AState, AArg, ANowSec);
+          ViewScrollStreamToRow(AState.View, AArg, ANowSec);
         end;
       end;
     taWrapWidth:

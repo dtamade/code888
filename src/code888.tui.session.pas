@@ -43,9 +43,14 @@ uses
   code888.tui.selection,
   code888.tui.slash,
   code888.tui.render,
-  { interface 经 app 门面复用 view/status 重导出类型，不直连子单元 }
+  { 分层：会话类型一律经 session 门面（含 migration 类型/枚举重导出，
+    B113 门面唯一入口，实现节亦不直连 migration）；
+    TTuiState 经 app，计时/视图经 app.status/app.view，动作/快照别名经 port。
+    layout/scroll/tree/complete/statusproc 为叶类型窄导入
+    （app/port 未重导出，签名必需）。 }
   code888.tui.app,
-  code888.session.migration,
+  code888.tui.app.status,
+  code888.tui.port,
   code888.tui.layout,
   code888.tui.scroll,
   code888.tui.tree,
@@ -144,6 +149,12 @@ type
 
   TuiSession = class
   private
+    { Facet 分区（组合根契约）：本类仅持 Model/Renderer/State owner 引用并做
+      事件→dispatch→渲染装配，不新增状态/逻辑；新增一律归 facet 单元。
+      分区：渲染(view)/输入·补全/picker/剪贴板/hover·mermaid/树/模态。
+      纯逻辑单源委托：picker 分组→session.picker，折叠查询→session.mermaid，
+      几何/截断→session.view，复制策略→session.clipboard。
+      公开面仅暴露装配必需签名，不透出 facet 内部状态。 }
     FModel: TScrollbackModel;       { 只读投影源；owner }
     { K65/K66 流式渐进状态：在飞部分 assistant 思考/文本 + 最近快照存档
       （注入即重投影） }
@@ -183,6 +194,9 @@ type
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
     FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
+    { S26 picker 小写列缓存（与 FRecentMetas 等长；每行每键击复用，零重复分配） }
+    FRecentLowerIds: array of string;
+    FRecentLowerTitles: array of string;
     FModalSearchHits: array of Integer; { S43 搜索命中节点下标缓存（查询变更重建） }
     FModalDiffCands: array of Integer;   { S44 对比候选根下标（动作打开时重建） }
     FModalDiffItems: array of TuiDiffItem; { S44 对比结果记录（选中后一次计算） }
@@ -333,7 +347,6 @@ type
     procedure RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderSubagentRow(ABuf: TBuffer; AX, ARow, AWidth: Integer;
       const ASub: TSubagentInfo);
-    function FormatDuration(ASeconds: Int64): string;
     procedure RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
     function WorkbenchActive(const ALayout: TTuiLayout): Boolean;
@@ -364,6 +377,8 @@ type
     procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TTuiLayout);
     function WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
       const AName: string; const AHits: array of Integer): Integer;
+    { S26 picker 小写列缓存重建（FRecentMetas 全量变更后调用；等长同步） }
+    procedure RebuildPickerLowerCache;
   public
     constructor Create(const ATheme: TTuiTheme);
     destructor Destroy; override;
@@ -614,13 +629,15 @@ uses
   code888.tui.motion,
   code888.tui.syntax,
   code888.tui.app.view,
-  code888.tui.app.status,
   code888.tui.input,
-  code888.tui.port,
   code888.tui.dirty,
   code888.tui.img,
   code888.tui.clipimage,
-  code888.tui.link;
+  code888.tui.link,
+  code888.tui.session.clipboard,
+  code888.tui.session.picker,
+  code888.tui.session.mermaid,
+  code888.tui.session.view;
 
 const
   { B69：拒绝理由输入 cap（字节；CJK 按 3 字节/字折算约 66 字） }
@@ -638,61 +655,7 @@ begin
   Result := Integer(Rem div 1000);
 end;
 
-{ 浮层盒几何单源（RenderConfirmBox/RenderModal/RenderRecentPicker/
-  RenderCompletion 共用）：宽钳制 Min(ScrollW,AMaxW[,AMinW]) + X 居中；
-  CenterBox = Y 居中，BottomBox = Y 底锚 Bottom-H-1；均钳制不越上缘 }
-procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
-  out ABoxW, AX: Integer);
-begin
-  ABoxW := ALayout.Scrollback.Width;
-  if ABoxW > AMaxW then
-    ABoxW := AMaxW;
-  if ABoxW < AMinW then
-    ABoxW := AMinW;
-  AX := ALayout.Scrollback.X + (ALayout.Scrollback.Width - ABoxW) div 2;
-  if AX < ALayout.Scrollback.X then
-    AX := ALayout.Scrollback.X;
-end;
-
-function CenterBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
-  AMinW: Integer = 0): TRect;
-var
-  LBoxW, LX, LY: Integer;
-begin
-  BoxWidthX(ALayout, AMaxW, AMinW, LBoxW, LX);
-  LY := ALayout.Scrollback.Y +
-    (ALayout.Scrollback.Height - ABoxH) div 2;
-  if LY < ALayout.Scrollback.Y then
-    LY := ALayout.Scrollback.Y;
-  Result := TRect.Make(LX, LY, LBoxW, ABoxH);
-end;
-
-function BottomBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
-  AMinW: Integer = 0): TRect;
-var
-  LBoxW, LX, LY: Integer;
-begin
-  BoxWidthX(ALayout, AMaxW, AMinW, LBoxW, LX);
-  LY := ALayout.Scrollback.Bottom - ABoxH - 1;
-  if LY < ALayout.Scrollback.Y then
-    LY := ALayout.Scrollback.Y;
-  Result := TRect.Make(LX, LY, LBoxW, ABoxH);
-end;
-
-{ 显示宽截断单源（复用 core TruncateToWidth；一次测量一次拷贝） }
-function ClipToWidth(const S: string; AWidth: Integer): string;
-begin
-  if (S = '') or (AWidth <= 0) then
-  begin
-    if AWidth <= 0 then
-      Exit('');
-    Exit(S);
-  end;
-  if Integer(StringDisplayWidth(S)) > AWidth then
-    Result := TruncateToWidth(S, AWidth)
-  else
-    Result := S;
-end;
+{ 浮层几何/截断单源见 code888.tui.session.view（渲染 facet 剥离）。 }
 
 constructor TuiSession.Create(const ATheme: TTuiTheme);
 begin
@@ -1947,12 +1910,26 @@ begin
   end;
 end;
 
+procedure TuiSession.RebuildPickerLowerCache;
+var
+  LI: Integer;
+begin
+  System.SetLength(FRecentLowerIds, System.Length(FRecentMetas));
+  System.SetLength(FRecentLowerTitles, System.Length(FRecentMetas));
+  for LI := 0 to System.Length(FRecentMetas) - 1 do
+  begin
+    FRecentLowerIds[LI] := LowerCase(FRecentMetas[LI].Id);
+    FRecentLowerTitles[LI] := LowerCase(FRecentMetas[LI].Title);
+  end;
+end;
+
 procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray;
   const ANow: string);
 var
   LI: Integer;
 begin
   FRecentMetas := AMetas;
+  RebuildPickerLowerCache;
   FState.Recent.Filter := '';
   FPickerNow := ANow;
   FRecentScrollTop := 0;
@@ -1973,24 +1950,48 @@ end;
 { S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0 }
 procedure TuiSession.RebuildPickerFilter;
 var
-  LI, LN: Integer;
+  LI, LN, LCap: Integer;
   F: string;
 begin
   { K62：任意重过滤解除武装（两段式删除的取消路径之一） }
   FDeleteArmSel := -1;
   FDeleteFailHint := False;
+  { 小写列失步自愈（等长不变量；异常路径重建后继续） }
+  if System.Length(FRecentLowerIds) <> System.Length(FRecentMetas) then
+    RebuildPickerLowerCache;
   F := LowerCase(FState.Recent.Filter);
   LN := 0;
-  System.SetLength(FRecentFiltered, 0);
-  for LI := 0 to System.Length(FRecentMetas) - 1 do
-    if (F = '') or (Pos(F, LowerCase(FRecentMetas[LI].Id)) > 0) or
-      ((FRecentMetas[LI].Title <> '') and
-       (Pos(F, LowerCase(FRecentMetas[LI].Title)) > 0)) then
+  LCap := System.Length(FRecentFiltered);
+  if F = '' then
+  begin
+    { 空过滤全量直填（单次分配） }
+    System.SetLength(FRecentFiltered, System.Length(FRecentMetas));
+    for LI := 0 to System.Length(FRecentMetas) - 1 do
     begin
-      System.SetLength(FRecentFiltered, LN + 1);
       FRecentFiltered[LN] := LI;
       Inc(LN);
     end;
+  end
+  else
+  begin
+    { 非空按小写列命中；容量指数扩容 + 存量复用（命中数<存量零分配） }
+    for LI := 0 to System.Length(FRecentMetas) - 1 do
+      if code888.tui.session.picker.TuiPickerRowMatches(
+        FRecentLowerIds[LI], FRecentLowerTitles[LI], F) then
+      begin
+        if LN >= LCap then
+        begin
+          if LCap < 4 then
+            LCap := 4
+          else
+            LCap := LCap * 2;
+          System.SetLength(FRecentFiltered, LCap);
+        end;
+        FRecentFiltered[LN] := LI;
+        Inc(LN);
+      end;
+    System.SetLength(FRecentFiltered, LN);
+  end;
   if FState.Recent.Sel >= LN then
     FState.Recent.Sel := 0;
 end;
@@ -2006,64 +2007,15 @@ begin
 end;
 
 function TuiSession.PickerDayNum(const ADatePart: string): Int64;
-{ 'YYYY-MM-DD' → civil day number（days_from_civil）；坏串 → 0。
-  纯整数日差换算，供 today/yesterday/this week 分组 }
-var
-  Y, M, D, Era, Yoe, DoY, DoE: Int64;
-
-  function NumAt(AFrom, ALen: Integer): Int64;
-  var
-    I: Integer;
-  begin
-    Result := 0;
-    for I := AFrom to AFrom + ALen - 1 do
-    begin
-      if (I > Length(ADatePart)) or (ADatePart[I] < '0') or
-        (ADatePart[I] > '9') then
-        Exit(-1);
-      Result := Result * 10 + (Ord(ADatePart[I]) - Ord('0'));
-    end;
-  end;
-
+{ 实现见 code888.tui.session.picker（纯整数换算 facet）。 }
 begin
-  Result := 0;
-  if Length(ADatePart) < 10 then
-    Exit;
-  Y := NumAt(1, 4);
-  M := NumAt(6, 2);
-  D := NumAt(9, 2);
-  if (Y < 1) or (M < 1) or (M > 12) or (D < 1) or (D > 31) then
-    Exit;
-  if M <= 2 then
-  begin
-    Dec(Y);
-    Inc(M, 12);
-  end;
-  Era := Y div 400;
-  Yoe := Y - Era * 400;
-  DoY := (153 * M + 2) div 5 + D - 1;
-  DoE := Yoe * 365 + Yoe div 4 - Yoe div 100 + DoY;
-  Result := Era * 146097 + DoE - 719468;
+  Result := code888.tui.session.picker.TuiPickerDayNum(ADatePart);
 end;
 
 function TuiSession.PickerGroupOf(const AUpdatedAt: string): Integer;
-{ 相对注入 now 的日差分组：0=today / 1=yesterday / 2=this week(≤6 天) /
-  3=older（空/坏时间戳归 older） }
-var
-  LDiff: Int64;
+{ 实现见 code888.tui.session.picker（相对分组 facet）。 }
 begin
-  LDiff := PickerDayNum(Copy(PickerNowIso, 1, 10)) -
-    PickerDayNum(Copy(AUpdatedAt, 1, 10));
-  if PickerDayNum(Copy(AUpdatedAt, 1, 10)) = 0 then
-    Exit(3);
-  if LDiff <= 0 then
-    Result := 0
-  else if LDiff = 1 then
-    Result := 1
-  else if LDiff <= 6 then
-    Result := 2
-  else
-    Result := 3;
+  Result := code888.tui.session.picker.TuiPickerGroupOf(PickerNowIso, AUpdatedAt);
 end;
 
 procedure TuiSession.PickerDisplayModel(out ATotal, ASelRow: Integer);
@@ -2132,8 +2084,22 @@ begin
     Exit;
   end;
   for LI := LMIdx to System.Length(FRecentMetas) - 2 do
+  begin
     FRecentMetas[LI] := FRecentMetas[LI + 1];
+    if (LI >= 0) and (LI + 1 < System.Length(FRecentLowerIds)) then
+    begin
+      FRecentLowerIds[LI] := FRecentLowerIds[LI + 1];
+      FRecentLowerTitles[LI] := FRecentLowerTitles[LI + 1];
+    end;
+  end;
   System.SetLength(FRecentMetas, System.Length(FRecentMetas) - 1);
+  if System.Length(FRecentLowerIds) = System.Length(FRecentMetas) + 1 then
+  begin
+    System.SetLength(FRecentLowerIds, System.Length(FRecentMetas));
+    System.SetLength(FRecentLowerTitles, System.Length(FRecentMetas));
+  end
+  else
+    RebuildPickerLowerCache;
   RebuildPickerFilter;
   PickerEnsureVisible;
 end;
@@ -2269,6 +2235,10 @@ begin
     Exit;
   end;
   FRecentMetas[LTarget].Title := LNew;
+  if (LTarget >= 0) and (LTarget < System.Length(FRecentLowerTitles)) then
+    FRecentLowerTitles[LTarget] := LowerCase(LNew)
+  else
+    RebuildPickerLowerCache;
   ExitPickerSubmodal(False);
   RebuildPickerFilter;
   PickerEnsureVisible;
@@ -2299,21 +2269,35 @@ begin
     Exit;
   LOutc := FOnPickerMove(FRecentMetas[LTarget].Id,
     FRecentMetas[LTarget].WorkspaceKey, LDst, FMoveWithChanges);
-  case LOutc of
-    smoMoved: ; { 整迁成功 → 下方成功路径（镜像移除重过滤） }
-    smoFailed:
-      begin
-        FMoveFailHint := True;
-        Exit;
-      end;
-    smoMovedSourceDirty:
-      SetCopyHint('moved · source cleanup failed');
-  end;
+  { B113：经 session 门面取迁移结果（实现节不直连 migration；等值比较，
+    无拷贝，异常路径不变） }
+  if LOutc = code888.session.smoFailed then
+  begin
+    FMoveFailHint := True;
+    Exit;
+  end
+  else if LOutc = code888.session.smoMovedSourceDirty then
+    SetCopyHint('moved · source cleanup failed');
+  { smoMoved → 下方成功路径（镜像移除重过滤） }
   { 成功（含部分成功）：条目已迁出本桶——从镜像移除并重过滤（选择越界回落由
     RebuildPickerFilter 收敛） }
   for LI := LTarget to System.Length(FRecentMetas) - 2 do
+  begin
     FRecentMetas[LI] := FRecentMetas[LI + 1];
+    if (LI >= 0) and (LI + 1 < System.Length(FRecentLowerIds)) then
+    begin
+      FRecentLowerIds[LI] := FRecentLowerIds[LI + 1];
+      FRecentLowerTitles[LI] := FRecentLowerTitles[LI + 1];
+    end;
+  end;
   System.SetLength(FRecentMetas, System.Length(FRecentMetas) - 1);
+  if System.Length(FRecentLowerIds) = System.Length(FRecentMetas) + 1 then
+  begin
+    System.SetLength(FRecentLowerIds, System.Length(FRecentMetas));
+    System.SetLength(FRecentLowerTitles, System.Length(FRecentMetas));
+  end
+  else
+    RebuildPickerLowerCache;
   ExitPickerSubmodal(True);
   RebuildPickerFilter;
   PickerEnsureVisible;
@@ -2849,37 +2833,17 @@ begin
     Result := Result + #10 + '```';
 end;
 
-{ 刀 48：载荷是否可复制（cmNone 恒不可；cmOSC52 受 kOsc52MaxBytes 上限——
-  锚 codex OSC52_MAX_RAW_BYTES；cmExternal 不限）。CopyToClipboard 出口判定。 }
+{ 刀 48：单源转发（实现见 code888.tui.session.clipboard）。 }
 function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
 begin
-  case AMethod of
-    cmOSC52: Result := (AText <> '') and (Length(AText) <= kOsc52MaxBytes);
-    cmExternal: Result := AText <> '';
-    else Result := False;
-  end;
+  Result := code888.tui.session.clipboard.TuiClipboardEligible(AMethod, AText);
 end;
 
-{ 刀 50：复制反馈文案——见接口区契约注释。 }
+{ 刀 50：单源转发（实现见 code888.tui.session.clipboard）。 }
 function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
   const AEligible, ADelivered: Boolean): string;
 begin
-  if AText = '' then
-    Exit('');
-  if not AEligible then
-  begin
-    if AMethod = cmNone then
-      Exit('');
-    { 不合格且非 cmNone → 唯一剩余原因 = cmOSC52 超上限 }
-    Exit('已取消：超 ' + IntToStr(kOsc52MaxBytes) + ' 字节上限');
-  end;
-  if not ADelivered then
-    Exit('复制失败');
-  if AMethod = cmOSC52 then
-    Result := '已复制 ' + IntToStr(System.Length(AText)) +
-      ' 字节 · 请验证粘贴'
-  else
-    Result := '✓ 已复制 ' + IntToStr(System.Length(AText)) + ' 字节';
+  Result := code888.tui.session.clipboard.TuiCopyHintText(AMethod, AText, AEligible, ADelivered);
 end;
 
 { 刀 50：hint 写入——新替旧（同 grok show_toast），过期时刻 = NowSeconds
@@ -2898,13 +2862,11 @@ begin
     FCopyHint := '';
 end;
 
-{ 刀 53：core record 构造单点 }
+{ 刀 53：单源转发（实现见 code888.tui.session.clipboard）。 }
 function TuiBuildClipboard(AMethod: TClipboardMethod;
   ATmuxPassthrough: Boolean): TClipboard;
 begin
-  Result := Default(TClipboard);
-  Result.Method := AMethod;
-  Result.TmuxPassthrough := ATmuxPassthrough;
+  Result := code888.tui.session.clipboard.TuiBuildClipboard(AMethod, ATmuxPassthrough);
 end;
 
 { 统一复制出口：载荷不合格（空 / cmNone / cmOSC52 超 kOsc52MaxBytes）→
@@ -2935,19 +2897,11 @@ end;
   TERM_PROGRAM/TERM 判 OSC52 支持（iTerm/kitty/alacritty/WezTerm/tmux/screen），
   否则 wl-copy/xclip/xsel/pbcopy 管道；探测失败 → cmNone 静默） }
 procedure TuiSession.ApplyClipboard(const ASetting: TClipboardSetting);
-var
-  LDetect: TClipboard;
 begin
-  { Detect 一次取全量（Method + TmuxPassthrough）——显式 osc52 在 tmux 内
-    同样需要 DCS 信封穿透，开关独立于 setting 选择（刀 53） }
-  LDetect := TClipboard.Detect;
-  case ASetting of
-    csOsc52: FClipboard := cmOSC52;
-    csExternal: FClipboard := cmExternal;
-    csOff: FClipboard := cmNone;
-    else FClipboard := LDetect.Method;
-  end;
-  FClipboardTmux := LDetect.TmuxPassthrough;
+  { 单源委托（实现见 code888.tui.session.clipboard）：一次 Detect，
+    零拷贝 out 参数，无资源持有。 }
+  code888.tui.session.clipboard.TuiResolveClipboardSetting(ASetting,
+    FClipboard, FClipboardTmux);
 end;
 
 { 拷贝动作：载荷 → TClipboard（cmNone 忽略） }
@@ -2998,17 +2952,21 @@ var
 begin
   if ASource = '' then
     Exit;
-  LFound := False;
-  for I := 0 to System.Length(FState.Mermaid.FoldKeys) - 1 do
-    if FState.Mermaid.FoldKeys[I] = ASource then
-    begin
-      L := FState.Mermaid.FoldKeys;
-      System.Delete(L, I, 1);
-      FState.Mermaid.FoldKeys := L;
-      LFound := True;
-      Break;
-    end;
-  if not LFound then
+  { 命中查询委托 mermaid facet（const 开放数组零拷贝）；变更仍由持有者执行。 }
+  LFound := code888.tui.session.mermaid.TuiMermaidFoldContains(
+    FState.Mermaid.FoldKeys, ASource);
+  if LFound then
+  begin
+    for I := 0 to System.Length(FState.Mermaid.FoldKeys) - 1 do
+      if FState.Mermaid.FoldKeys[I] = ASource then
+      begin
+        L := FState.Mermaid.FoldKeys;
+        System.Delete(L, I, 1);
+        FState.Mermaid.FoldKeys := L;
+        Break;
+      end;
+  end
+  else
   begin
     System.SetLength(FState.Mermaid.FoldKeys,
       System.Length(FState.Mermaid.FoldKeys) + 1);
@@ -4096,7 +4054,7 @@ begin
     LElapsed := Trunc(ASub.DoneAt - ASub.StartedAt);
   if LElapsed < 0 then
     LElapsed := 0;
-  LDur := FormatDuration(LElapsed);
+  LDur := TuiFormatDuration(LElapsed);
   { 名称截断留出状态点 + 耗时（≥6 列） }
   LMaxName := AWidth - System.Length(LDur) - 2;
   if LMaxName < 1 then
@@ -4113,11 +4071,7 @@ begin
   Result := Trunc(FNowSeconds * kMotionFps);
 end;
 
-{ 秒 → '42s' / '1m 3s'（共用 app 级 TuiFormatDuration，timer 计时段同源） }
-function TuiSession.FormatDuration(ASeconds: Int64): string;
-begin
-  Result := TuiFormatDuration(ASeconds);
-end;
+{ 时长直调 app 级 TuiFormatDuration（timer 同源，零拷贝值语义） }
 
 procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
 var

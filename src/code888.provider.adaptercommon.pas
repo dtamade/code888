@@ -11,15 +11,49 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.http.sse,
   nextpas.core.io.intf,
   nextpas.core.text.builder,
   nextpas.core.text.view,
   nextpas.core.text.conv,
   code888.protocol,
-  code888.provider;
+  code888.provider,
+  code888.provider.transport;
 
 type
   TStreamDeltaArray = code888.provider.TStreamDeltaArray;
+
+  { SSE 活流 mapper 抽象：三适配器单引擎共用泵契约 }
+  TSSEDeltaMapperBase = class
+  public
+    function Handle(const APayload: string): Boolean; virtual; abstract;
+    procedure Finish; virtual; abstract;
+    function TakeNext(out Delta: TStreamDelta): Boolean; virtual; abstract;
+    procedure SynthError(const ACode, AMsg: string); virtual; abstract;
+  end;
+
+  { [DONE] 策略：openai 协议尾=Terminate；anthropic/responses 仅跳过=Skip }
+  TSSEDonePolicy = (sseDoneSkip, sseDoneTerminate);
+
+  { SSE 活流泵单源：feeder+reader+mapper 边读边解逐 delta 吐出 }
+  TLSSECompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FReader: IReader;
+    FFeeder: TSSEFeeder;
+    FMapper: TSSEDeltaMapperBase;
+    FDonePolicy: TSSEDonePolicy;
+    FFinished: Boolean;
+    FCancelled: Boolean;
+    FCancelEmitted: Boolean;
+    FErrorAware: ISSEErrorAware;
+    procedure FeedEvents(const Evs: TSSEventArray);
+  public
+    constructor Create(const AReader: IReader;
+      const AMapper: TSSEDeltaMapperBase; ADonePolicy: TSSEDonePolicy);
+    destructor Destroy; override;
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
 
 { TStringView → string（core.text.view 便利别名） }
 function ViewToStr(const V: TStringView): string;
@@ -43,6 +77,9 @@ function SplitImageDataUri(const ARef: string; out AMime, AB64: string): Boolean
 function MessageHasEncodableImage(const M: TMessage): Boolean;
 
 implementation
+
+uses
+  code888.provider.sse;
 
 function ViewToStr(const V: TStringView): string;
 begin
@@ -156,6 +193,125 @@ begin
     if M.Parts[I].Kind = pkImage then
       if SplitImageDataUri(M.Parts[I].ImageRef, LMime, LB64) then
         Exit(True);
+end;
+
+constructor TLSSECompletion.Create(const AReader: IReader;
+  const AMapper: TSSEDeltaMapperBase; ADonePolicy: TSSEDonePolicy);
+begin
+  inherited Create;
+  FMapper := AMapper;
+  FDonePolicy := ADonePolicy;
+  FFinished := False;
+  FCancelled := False;
+  FCancelEmitted := False;
+  try
+    FFeeder := TSSEFeeder.Create;
+  except
+    FMapper.Free;
+    FMapper := nil;
+    raise;
+  end;
+  FReader := AReader;
+  if (AReader <> nil) and
+    (AReader.QueryInterface(ISSEErrorAware, FErrorAware) <> 0) then
+    FErrorAware := nil;
+end;
+
+destructor TLSSECompletion.Destroy;
+begin
+  FReader := nil;
+  FErrorAware := nil;
+  FMapper.Free;
+  FFeeder.Free;
+  inherited;
+end;
+
+procedure TLSSECompletion.FeedEvents(const Evs: TSSEventArray);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Evs) do
+  begin
+    if IsSSEDonePayload(Evs[I].Data) then
+    begin
+      if FDonePolicy = sseDoneTerminate then
+      begin
+        FMapper.Finish;
+        FFinished := True;
+        Break;
+      end;
+      Continue;
+    end;
+    if not FMapper.Handle(Evs[I].Data) then
+    begin
+      FFinished := True;
+      Break;
+    end;
+  end;
+end;
+
+function TLSSECompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+var
+  Evs: TSSEventArray;
+  Buf: array[0..4095] of Byte;
+  S: string;
+  N: SizeInt;
+  LErr: string;
+begin
+  if FCancelled then
+  begin
+    if FCancelEmitted then
+    begin
+      Delta := EmptyStreamDelta;
+      Exit(False);
+    end;
+    FCancelEmitted := True;
+    Delta := EmptyStreamDelta;
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frCancelled;
+    Delta.Done := True;
+    Exit(True);
+  end;
+
+  repeat
+    if FMapper.TakeNext(Delta) then
+      Exit(True);
+    if FFinished or (FReader = nil) then
+      Break;
+    N := SizeInt(FReader.Read(Buf[0], SizeOf(Buf)));
+    if N <= 0 then
+    begin
+      FReader := nil;
+      FFeeder.Finish(Evs);
+      FeedEvents(Evs);
+      if (FErrorAware <> nil) and FErrorAware.TerminalError(LErr) then
+      begin
+        FMapper.SynthError('transport_error', LErr);
+        FFinished := True;
+      end
+      else
+      begin
+        FMapper.Finish;
+        FFinished := True;
+      end;
+    end
+    else
+    begin
+      SetLength(S, N);
+      Move(Buf[0], S[1], N);
+      FFeeder.Feed(S, Evs);
+      FeedEvents(Evs);
+    end;
+  until False;
+  Delta := EmptyStreamDelta;
+  Result := False;
+end;
+
+procedure TLSSECompletion.Cancel;
+begin
+  FCancelled := True;
+  FFinished := True;
+  FReader := nil;
 end;
 
 end.

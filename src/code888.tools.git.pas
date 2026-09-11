@@ -20,12 +20,11 @@ implementation
 uses
   nextpas.core.exception,
   nextpas.core.json.builder,
-  code888.workspace.git,
   code888.tools.errors;
 
 function ToolGitStatus(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 var
-  Entries: TGitStatusEntryArray;
+  Entries: TToolGitStatusEntries;
   I: Integer;
   B: IJsonBuilder;
 begin
@@ -43,8 +42,8 @@ begin
     begin
       B.BeginObject;
       B.Key('path'); B.Str(Entries[I].Path);
-      B.Key('index'); B.Str(GitStatusKindToStr(Entries[I].Index));
-      B.Key('workdir'); B.Str(GitStatusKindToStr(Entries[I].Workdir));
+      B.Key('index'); B.Str(ToolGitStatusKindToStr(Entries[I].Index));
+      B.Key('workdir'); B.Str(ToolGitStatusKindToStr(Entries[I].Workdir));
       B.EndObject;
     end;
     B.EndArray;
@@ -63,7 +62,7 @@ function ToolGitDiff(const ACtx: TToolContext; const AInput: TJsonValue; out ARe
 var
   RefVal: TJsonValue;
   Ref: string;
-  Diff: TGitDiff;
+  Diff: TToolGitDiff;
   I, J: Integer;
   B: IJsonBuilder;
 begin

@@ -22,6 +22,8 @@ uses
   code888.session,
   code888.tui.scrollback,
   code888.tui.scrollback.types,
+  code888.tui.tree.nav,
+  code888.tui.tree.tokens,
   code888.version;
 
 type
@@ -123,23 +125,17 @@ function SubtreeStats(const ATree: TResponseTree; ARoot: Integer): TSubtreeStats
   分级 K/M/B/T、后缀大写；999999 → '1000K' 属预期进位；负值钳 0） }
 function FormatTokensCompact(const AValue: Int64): string;
 
-{ D3 全局圈导航纯逻辑：根序列 → 环 tick（钟面 12 位；超限均匀分桶，
-  桶内最重状态 failed > active > done；跳转取桶首根）。
-  环几何：Rx=4/Ry=2（cell；行高约 2 倍列宽，视觉正圆），9×5。
-  命中：精确格优先，否则最近（平方 ≤2），否则 -1。 }
+{ D3 全局圈导航纯逻辑单源见 code888.tui.tree.nav（本单元仅复用别名） }
 const
-  kNavMaxTicks = 12;
-  kNavRadiusX = 4;
-  kNavRadiusY = 2;
-  kNavWidth = 9;
-  kNavHeight = 5;
+  kNavMaxTicks = code888.tui.tree.nav.kNavMaxTicks;
+  kNavRadiusX = code888.tui.tree.nav.kNavRadiusX;
+  kNavRadiusY = code888.tui.tree.nav.kNavRadiusY;
+  kNavWidth = code888.tui.tree.nav.kNavWidth;
+  kNavHeight = code888.tui.tree.nav.kNavHeight;
 
 type
-  TNavTick = record
-    FirstPos, LastPos: Integer;  { RootIndex 位区间（1:1 时相等） }
-    State: TReqSpanState;        { 桶内最重状态 }
-  end;
-  TNavTickArray = array of TNavTick;
+  TNavTick = code888.tui.tree.nav.TNavTick;
+  TNavTickArray = code888.tui.tree.nav.TNavTickArray;
 
 function BuildNavTicks(ARootCount: Integer;
   const AStates: array of TReqSpanState): TNavTickArray;
@@ -184,198 +180,27 @@ begin
   end;
 end;
 
-{ S42：token 紧凑展示——纯整数 half-up（就近舍入、0.5 进位），避免 FPU 平局模式
-  不确定性；仅用 nextpas.core.text.conv.IntToStr + System 原语，零 RTL、零 core 反哺；单源 CODE888_TUI_TOKENS_D* }
+{ S42 单源见 code888.tui.tree.tokens（本包装保持既有调用面） }
 function FormatTokensCompact(const AValue: Int64): string;
-const
-  kD1 = CODE888_TUI_TOKENS_D1;
-  kD2 = CODE888_TUI_TOKENS_D2;
-  kD3 = CODE888_TUI_TOKENS_D3;
-  kD4 = CODE888_TUI_TOKENS_D4;
-var
-  LDiv, LV: Int64;
-  LInt, LDec, LTenth: Int64;
-  LSuffix: string;
 begin
-  if AValue <= 0 then
-    Exit('0');
-  if AValue < kD1 then
-    Exit(IntToStr(AValue));
-  LSuffix := 'K';
-  LDiv := kD1;
-  if AValue >= kD4 then
-  begin
-    LSuffix := 'T';
-    LDiv := kD4;
-  end
-  else if AValue >= kD3 then
-  begin
-    LSuffix := 'B';
-    LDiv := kD3;
-  end
-  else if AValue >= kD2 then
-  begin
-    LSuffix := 'M';
-    LDiv := kD2;
-  end;
-  { 小数位：值 ≥ 100*LDiv→0 位；≥10*LDiv→1 位；否则 2 位 }
-  if AValue >= 100 * LDiv then
-    LV := (AValue + (LDiv div 2)) div LDiv
-  else if AValue >= 10 * LDiv then
-    LV := (AValue * 10 + (LDiv div 2)) div LDiv
-  else
-    LV := (AValue * 100 + (LDiv div 2)) div LDiv;
-  { LV 现在带 d 位小数（d=0/1/2）的整数；拆整数与小数部分 }
-  case LDiv of
-    kD2, kD3, kD4:
-      if AValue < 100 * LDiv then
-      begin
-        { d=1（值 [10,100)*LDiv） 或 d=2（值 <10*LDiv） }
-        if AValue < 10 * LDiv then
-        begin
-          LInt := LV div 100;
-          LDec := LV mod 100;
-          LTenth := LDec mod 10;
-          if LTenth = 0 then
-            LDec := LDec div 10;
-          Result := IntToStr(LInt);
-          if LDec <> 0 then
-          begin
-            { 保持 2 位小数时 LDec<10 须左补零（closeout issue 1：1050→'1.05K'） }
-            if (LTenth <> 0) and (LDec < 10) then
-              Result := Result + '.0' + IntToStr(LDec)
-            else
-              Result := Result + '.' + IntToStr(LDec);
-          end;
-        end
-        else
-        begin
-          LInt := LV div 10;
-          LDec := LV mod 10;
-          Result := IntToStr(LInt);
-          if LDec <> 0 then
-            Result := Result + '.' + IntToStr(LDec);
-        end;
-      end
-      else
-        Result := IntToStr(LV);
-    else
-      { LDiv = kD1（值 [1000,1e6)），同 0-2 位逻辑 }
-      if AValue >= 100 * LDiv then
-        Result := IntToStr(LV)
-      else if AValue >= 10 * LDiv then
-      begin
-        LInt := LV div 10;
-        LDec := LV mod 10;
-        Result := IntToStr(LInt);
-        if LDec <> 0 then
-          Result := Result + '.' + IntToStr(LDec);
-      end
-      else
-      begin
-        LInt := LV div 100;
-        LDec := LV mod 100;
-        LTenth := LDec mod 10;
-        if LTenth = 0 then
-          LDec := LDec div 10;
-        Result := IntToStr(LInt);
-        if LDec <> 0 then
-        begin
-          { 保持 2 位小数时 LDec<10 须左补零（closeout issue 1：1050→'1.05K'） }
-          if (LTenth <> 0) and (LDec < 10) then
-            Result := Result + '.0' + IntToStr(LDec)
-          else
-            Result := Result + '.' + IntToStr(LDec);
-        end;
-      end;
-  end;
-  Result := Result + LSuffix;
+  Result := code888.tui.tree.tokens.FormatTokensCompact(AValue);
 end;
 
-{ D3：钟面分桶（1:1 直映；超限 ceil 均匀分桶，桶态最重者胜）+
-  参数钟面格（-90° 起顺时针；Rx=4/Ry=2）+ 最近命中 }
+{ D3 单源见 code888.tui.tree.nav（本包装保持既有调用面） }
 function BuildNavTicks(ARootCount: Integer;
   const AStates: array of TReqSpanState): TNavTickArray;
-var
-  I, J, N, LSize, LFirst, LLast: Integer;
-  LState: TReqSpanState;
 begin
-  Result := nil;
-  if ARootCount <= 0 then
-    Exit;
-  if ARootCount <= kNavMaxTicks then
-    N := ARootCount
-  else
-  begin
-    LSize := (ARootCount + kNavMaxTicks - 1) div kNavMaxTicks;
-    N := (ARootCount + LSize - 1) div LSize;
-  end;
-  System.SetLength(Result, N);
-  for I := 0 to N - 1 do
-  begin
-    if ARootCount <= kNavMaxTicks then
-    begin
-      LFirst := I;
-      LLast := I;
-    end
-    else
-    begin
-      LFirst := I * LSize;
-      LLast := LFirst + LSize - 1;
-      if LLast >= ARootCount then
-        LLast := ARootCount - 1;
-    end;
-    LState := rsDone;
-    for J := LFirst to LLast do
-      if (J >= 0) and (J < System.Length(AStates)) then
-        if AStates[J] = rsFailed then
-          LState := rsFailed
-        else if (AStates[J] = rsActive) and (LState <> rsFailed) then
-          LState := rsActive;
-    Result[I].FirstPos := LFirst;
-    Result[I].LastPos := LLast;
-    Result[I].State := LState;
-  end;
+  Result := code888.tui.tree.nav.BuildNavTicks(ARootCount, AStates);
 end;
 
 function NavTickCell(ATick, ACount: Integer; out ADX, ADY: Integer): Boolean;
-var
-  LAng: Extended;
 begin
-  Result := False;
-  ADX := 0;
-  ADY := 0;
-  if (ACount <= 0) or (ATick < 0) or (ATick >= ACount) then
-    Exit;
-  LAng := -Pi / 2 + ATick * Pi / 6;
-  ADX := Round(kNavRadiusX * Cos(LAng));
-  ADY := Round(kNavRadiusY * Sin(LAng));
-  Result := True;
+  Result := code888.tui.tree.nav.NavTickCell(ATick, ACount, ADX, ADY);
 end;
 
 function NavTickAt(ADX, ADY, ACount: Integer): Integer;
-var
-  I, LDX, LDY, LD2, LBest: Integer;
 begin
-  Result := -1;
-  if ACount <= 0 then
-    Exit;
-  LBest := MaxInt;
-  for I := 0 to ACount - 1 do
-  begin
-    if not NavTickCell(I, ACount, LDX, LDY) then
-      Continue;
-    if (LDX = ADX) and (LDY = ADY) then
-      Exit(I);
-    LD2 := (LDX - ADX) * (LDX - ADX) + (LDY - ADY) * (LDY - ADY);
-    if LD2 < LBest then
-    begin
-      LBest := LD2;
-      Result := I;
-    end;
-  end;
-  if LBest > 2 then
-    Result := -1;
+  Result := code888.tui.tree.nav.NavTickAt(ADX, ADY, ACount);
 end;
 
 { 折叠摘要（1 行）：❯ <用户首行> · N 响应 · K 工具 · F✗ · M tok（Enter 展开）。

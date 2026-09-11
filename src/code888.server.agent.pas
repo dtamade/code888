@@ -15,6 +15,7 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.json.types,
+  nextpas.core.json.builder, { 接口签名需 IJsonBuilder（AppendSupersetRows），不下沉 }
   code888.server.rpc,
   code888.server.transport,
   code888.server.gate,
@@ -26,8 +27,8 @@ uses
   code888.runtime,
   code888.workspace.permission,
   code888.provider;
-  { 接口仅留签名必需：实现体专用移实现段（exception/fs/json+builder/value/
-    text.conv/time/protocol/tools/provider.fake），降扇入，守分层 }
+  { 接口仅留签名必需：实现体专用移实现段（exception/fs/json+value/
+    text.conv/time/protocol/tools/provider.assemble），builder 留接口（签名需 IJsonBuilder） }
 
 type
   { 池记录封装：字段仅本单元可见，外部经只读访问器读取，禁直写池实例 }
@@ -126,6 +127,59 @@ type
     function ApplyExplicitIdentity(const AEntry: TAgentEntryHandle;
       const ASessId, AProfile, ASandbox: string;
       out ADetail: string): Boolean;
+    { Handle 分派子过程：各分支限单一职责，Handle 仅做种类/鉴权/分派 }
+    function GetParams(const AMsg: TJsonRpcMessage;
+      out TmpDoc: IJsonDocument): TJsonValue;
+    function HandleNotification(const AMsg: TJsonRpcMessage;
+      var AStop: Boolean): Boolean;
+    function HandleInitialize(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+    function HandleAuth(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
+    function HandleEventSub(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
+    function HandleControl(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      var AStop: Boolean): Boolean;
+    function HandleDocuments(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+    function HandleSessionCreate(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
+    function HandleSessionLoad(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
+    function HandleSessionScoped(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
+    { M12 S8: files 注入拼装（开文档/磁盘回退 + 双预算截断；零注入零拷贝） }
+    function BuildInjectedText(const P: TJsonValue;
+      const Ent: TAgentEntryHandle; const BaseText: string;
+      out Injected: Integer): string;
+    function HandleTurnRun(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
+    function HandleTurnCancel(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const Ent: TAgentEntryHandle): Boolean;
+    function HandleSessionBind(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
+    function HandleSessionUnbind(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+    function HandleStateGet(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+    procedure SnapshotSessions(out SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
+      out SnapCnt: Integer);
+    procedure AppendSupersetRows(const B: IJsonBuilder;
+      const SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
+      const SnapCnt: Integer; const LNow: Int64);
   public
     { AWriteFn = 事件推送写端；nil = 不推送。
       AGates = 跨连接 session 门闩表（M12 S13 同 session 串行）；nil = 不互斥。
@@ -141,7 +195,7 @@ type
     procedure RunTurnAsync(const AMsg: TJsonRpcMessage);
     { M12 S7: 文档注册表（D24 VSCode 查询）}
     function DocumentCount: Integer;
-    { M12 S5: 工具装配开关（默认关；开 → RegisterPhase3Tools + ListToolSpecs + 默认权限）}
+    { M12 S5: 工具装配开关（默认关；开 → 经 Rt.EnablePhase3Tools 装配 + 默认权限）}
     procedure SetToolsEnabled(const AValue: Boolean);
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
@@ -190,14 +244,14 @@ uses
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.value,
-  nextpas.core.json.builder,
   nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.time,
   nextpas.core.process.sandbox,
   code888.protocol,
   code888.tools,
-  code888.provider.fake,
+  code888.provider.assemble,
+  code888.runtime.env,
   code888.server.superset;
 
 { S-identity: 显式身份参数解析 + 严格枚举校验（对齐 cli 刀 7 字面量：
@@ -430,14 +484,13 @@ end;
 
 function TAgentServer.PermissionProfile: TPermissionProfile;
 begin
-  Result := PermissionProfileFromConfig(FConfig);
+  Result := code888.runtime.env.PermissionProfileFromConfig(FConfig);
 end;
 
 procedure TAgentServer.SetToolsEnabled(const AValue: Boolean);
 begin
+  { 注册由 ApplyEntryTools 经 Rt.EnablePhase3Tools 完成，此处仅记开关 }
   FToolsEnabled := AValue;
-  if FToolsEnabled then
-    RegisterPhase3Tools;
 end;
 
 procedure TAgentServer.SetProviderOverride(const AProvider: TLLMProvider);
@@ -453,9 +506,8 @@ begin
       （nil → ppUnspecified，与旧 DefaultPermissionContext 行为等价）+ 白名单
       键；server 无交互渠道，档位直接生效（对齐 cli 直跑语义，warning 由
       cli 启动层打一次） }
-    FEntries[AEntry].Rt.SetTools(ListToolSpecs);
-    FEntries[AEntry].Rt.SetPermissionContext(
-      BuildDefaultPermissionContext(PermissionProfileFromConfig(FConfig), FConfig));
+    FEntries[AEntry].Rt.EnablePhase3Tools(
+      code888.runtime.env.BuildDefaultPermissionContext(code888.runtime.env.PermissionProfileFromConfig(FConfig), FConfig));
     FEntries[AEntry].Rt.SetConfirmCallback(@DefaultServerConfirm);
   end
   else
@@ -570,7 +622,7 @@ begin
     显式请求在途时跳过——调用方比对后部分更新，拒收不写记录）。 }
   if (not AExplicitIdentity) and (FConfig <> nil) then
     FEntries[AEntry].Sess.RecordExecContext(
-      PermissionProfileToStr(PermissionProfileFromConfig(FConfig)),
+      PermissionProfileToStr(code888.runtime.env.PermissionProfileFromConfig(FConfig)),
       SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox', 'none'))));
 end;
 
@@ -629,7 +681,7 @@ begin
     ReqM := ASandbox;
     if ReqM = '' then
       ReqM := RecM;
-    if not CompareResumeExecContext(RecP, RecM, ReqP, ReqM, RecT, ReqT, Note) then
+    if not code888.runtime.env.CompareResumeExecContext(RecP, RecM, ReqP, ReqM, RecT, ReqT, Note) then
     begin
       ADetail := 'exec context mismatch: requested ' + ReqT + ' but session ' +
         ASessId + ' recorded ' + RecT +
@@ -649,7 +701,7 @@ begin
     形状），沙箱直注运行时；枚举已严格校验，Parse 为精确映射。 }
   if AProfile <> '' then
     FEntries[AEntry].Rt.SetPermissionContext(
-      BuildDefaultPermissionContext(ParsePermissionProfile(AProfile), FConfig));
+      code888.runtime.env.BuildDefaultPermissionContext(ParsePermissionProfile(AProfile), FConfig));
   if ASandbox <> '' then
     FEntries[AEntry].Rt.SetSandboxMode(ParseSandboxMode(ASandbox));
   Result := True;
@@ -659,230 +711,186 @@ function TAgentServer.EnsureProvider: TLLMProvider;
 begin
   if FProviderOverride <> nil then
     Exit(FProviderOverride);
-  Result := nil;
-  try
-    Result := ResolveProvider('fake');
-  except
-    on E: EInvalidArgument do
-    begin
-      EnsureFakeRegistered('fake-reply');
-      Result := ResolveProvider('fake');
-    end;
-  end;
+  { fake 兜底经装配点收口，与 cli 缺省一致 }
+  Result := ResolveNamedProvider('fake');
 end;
 
-{ ── 方法翻译 ───────────────────────────────────────────────────────────── }
-
-procedure TAgentServer.Handle(const AMsg: TJsonRpcMessage;
-  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
-var
-  P: TJsonValue;
-  IdV, RootV, TextV, Idx: TJsonValue;
-  SessId, Root, Text, UriStr, WtId: string;
-  ReqProfile, ReqSandbox, IdErr: string;
-  Injected, InjectedBytes, DocIdx: Integer;
-  TmpDoc: IJsonDocument;
-  Snapshot: TSessionSnapshot;
-  B: IJsonBuilder;
-  InjB: IStringBuilder;
-  FileText, FragText: string;
-  FileLen, DocLen: Integer;
-  I, J, K, Ent: Integer;
-  N: Integer;
-  Sess: TSession;
-  Rt: TRuntime;
-  BeforeMid: string;
-  OutId: string;
-  PrevNotifier: TAgentServer;
-  CChild: TChildSummary;
-  CRow: TSupersetRow;
-  RowJson: string;
-  MsgTmp: TMessage;
-  SnapIds: array of string;
-  SnapTexts: array of string;
-  SnapWs: array of string;
-  SnapStatus: array of string;
-  SnapCnt: Integer;
-  LNow: Int64;
+{ Handle 子分派：Params 复用解码期文档，免二次解析（P8d 零拷贝） }
+function TAgentServer.GetParams(const AMsg: TJsonRpcMessage;
+  out TmpDoc: IJsonDocument): TJsonValue;
 begin
-  AStop := False;
-  AHasResponse := False;
-  { M12 S4: 单线程处理中实例即通知器（多实例测试/多服务器共存不串扰） }
-  PrevNotifier := GAgentNotifier;
-  GAgentNotifier := Self;
-  if AMsg.Kind = rkNotification then
-  begin
-    if AMsg.Method = 'exit' then
-    begin
-      AStop := True;
-      Exit;
-    end;
-    { M12 S7: LSP 文档通知——坏 uri 静默忽略（通知无响应）}
-    if (AMsg.Method = 'textDocument/didOpen') or
-       (AMsg.Method = 'textDocument/didChange') or
-       (AMsg.Method = 'textDocument/didClose') then
-    begin
-      { P8d: 复用解码期已解析文档（根为整条消息，params 是其子对象），
-        免二次解析；手工构造消息（ParamsDoc=nil）解析 params 文本本身 }
-      if AMsg.ParamsDoc <> nil then
-      begin
-        TmpDoc := AMsg.ParamsDoc;
-        P := TmpDoc.Root.ObjectGet('params');
-      end
-      else
-      begin
-        TmpDoc := JsonParse(AMsg.Params);
-        P := TmpDoc.Root;
-      end;
-      IdV := P.ObjectGet('textDocument');
-      if IdV.IsValid then
-      begin
-        Idx := IdV.ObjectGet('uri');
-        if Idx.IsValid and (Idx.Kind = jnkString) then
-        begin
-          Root := Idx.AsStr.ToString;
-          if AMsg.Method = 'textDocument/didOpen' then
-          begin
-            Idx := IdV.ObjectGet('text');
-            if Idx.IsValid and (Idx.Kind = jnkString) then
-              RegisterDocument(Root, Idx.AsStr.ToString);
-          end
-          else if AMsg.Method = 'textDocument/didChange' then
-          begin
-            { LSP: contentChanges 与 textDocument 平级（params 顶层） }
-            Idx := P.ObjectGet('contentChanges');
-            if Idx.IsValid and (Idx.Kind = jnkArray) and (Idx.ArrayLen > 0) then
-            begin
-              Idx := Idx.ArrayGet(Idx.ArrayLen - 1);
-              TextV := Idx.ObjectGet('text');
-              if TextV.IsValid and (TextV.Kind = jnkString) then
-                UpdateDocument(Root, TextV.AsStr.ToString);
-            end;
-          end
-          else
-            RemoveDocument(Root);
-        end;
-      end;
-      Exit;
-    end;
-    Exit;
-  end;
-  if AMsg.Kind <> rkRequest then
-    Exit;
-
-  { M12 后置刀: 鉴权——设了 token 的连接必须先经 code888/auth 放行（除 auth 外
-    任何方法未鉴权即拒绝 -32001；含 initialize）。未设 token = 内部/测试直连。 }
-  if (FAuthToken <> '') and (not FAuthed) and (AMsg.Method <> 'code888/auth') then
-  begin
-    RespondError(AMsg, JSONRPC_UNAUTHORIZED,
-      'unauthorized: call code888/auth first', AResponse, AHasResponse);
-    GAgentNotifier := PrevNotifier;
-    Exit;
-  end;
-
-  if AMsg.Method = 'initialize' then
-  begin
-    { M12 后置刀: 客户端可在 initialize 声明初始事件订阅（白名单 kinds；
-      缺省 = 全收，向后兼容）。复用解码期 params 文档（免二次解析）。
-      专用递归锁：事件过滤（池线程）并发读 FSubKinds。 }
-    FSubMut.Acquire;
-    try
-      FSubKinds := [];
-      if AMsg.ParamsDoc <> nil then
-      begin
-        TmpDoc := AMsg.ParamsDoc;
-        P := TmpDoc.Root.ObjectGet('params');
-      end
-      else
-      begin
-        TmpDoc := JsonParse(AMsg.Params);
-        P := TmpDoc.Root;
-      end;
-      IdV := P.ObjectGet('code888_events');
-      if IdV.IsValid and (IdV.Kind = jnkArray) then
-        for I := 0 to IdV.ArrayLen - 1 do
-        begin
-          Idx := IdV.ArrayGet(I);
-          if Idx.IsValid and (Idx.Kind = jnkString) then
-          begin
-            SetLength(FSubKinds, Length(FSubKinds) + 1);
-            FSubKinds[High(FSubKinds)] := Idx.AsStr.ToString;
-          end;
-        end;
-    finally
-      FSubMut.Release;
-    end;
-    RespondResult(AMsg,
-      '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2}}}',
-      AResponse, AHasResponse);
-    Exit;
-  end;
-  if AMsg.Method = 'shutdown' then
-  begin
-    RespondResult(AMsg, 'null', AResponse, AHasResponse);
-    AStop := True;
-    Exit;
-  end;
-
-  { P8d: 复用解码期已解析文档（根为整条消息，params 是其子对象），
-    免二次解析；手工构造消息（ParamsDoc=nil）解析 params 文本本身 }
   if AMsg.ParamsDoc <> nil then
   begin
     TmpDoc := AMsg.ParamsDoc;
-    P := TmpDoc.Root.ObjectGet('params');
+    Result := TmpDoc.Root.ObjectGet('params');
   end
   else
   begin
     TmpDoc := JsonParse(AMsg.Params);
-    P := TmpDoc.Root;
+    Result := TmpDoc.Root;
   end;
+end;
 
-  { M12 后置刀: 鉴权握手——常量时间比较防时序侧信道。token 错误（含
-    未启鉴权连接调用本方法）统一 -32001，不泄露服务端配置状态。 }
-  if AMsg.Method = 'code888/auth' then
+{ LSP/通知面：exit + didOpen/didChange/didClose；通知恒无响应 }
+function TAgentServer.HandleNotification(const AMsg: TJsonRpcMessage;
+  var AStop: Boolean): Boolean;
+var
+  P: TJsonValue;
+  IdV, Idx, TextV: TJsonValue;
+  TmpDoc: IJsonDocument;
+  Root: string;
+begin
+  Result := False;
+  if AMsg.Kind <> rkNotification then
+    Exit;
+  Result := True;
+  if AMsg.Method = 'exit' then
   begin
-    IdV := P.ObjectGet('token');
-    if IdV.IsValid and (IdV.Kind = jnkString)
-      and ConstantTimeStrEq(IdV.AsStr.ToString, FAuthToken) then
-    begin
-      FAuthed := True;
-      RespondResult(AMsg, 'null', AResponse, AHasResponse);
-    end
-    else
-      RespondError(AMsg, JSONRPC_UNAUTHORIZED, 'invalid token',
-        AResponse, AHasResponse);
-    GAgentNotifier := PrevNotifier;
+    AStop := True;
     Exit;
   end;
+  if (AMsg.Method = 'textDocument/didOpen') or
+     (AMsg.Method = 'textDocument/didChange') or
+     (AMsg.Method = 'textDocument/didClose') then
+  begin
+    TmpDoc := nil;
+    P := GetParams(AMsg, TmpDoc);
+    IdV := P.ObjectGet('textDocument');
+    if IdV.IsValid then
+    begin
+      Idx := IdV.ObjectGet('uri');
+      if Idx.IsValid and (Idx.Kind = jnkString) then
+      begin
+        Root := Idx.AsStr.ToString;
+        if AMsg.Method = 'textDocument/didOpen' then
+        begin
+          Idx := IdV.ObjectGet('text');
+          if Idx.IsValid and (Idx.Kind = jnkString) then
+            RegisterDocument(Root, Idx.AsStr.ToString);
+        end
+        else if AMsg.Method = 'textDocument/didChange' then
+        begin
+          Idx := P.ObjectGet('contentChanges');
+          if Idx.IsValid and (Idx.Kind = jnkArray) and (Idx.ArrayLen > 0) then
+          begin
+            Idx := Idx.ArrayGet(Idx.ArrayLen - 1);
+            TextV := Idx.ObjectGet('text');
+            if TextV.IsValid and (TextV.Kind = jnkString) then
+              UpdateDocument(Root, TextV.AsStr.ToString);
+          end;
+        end
+        else
+          RemoveDocument(Root);
+      end;
+    end;
+  end;
+end;
 
-  { M12 后置刀: 事件订阅（per-connection 白名单；缺省全收）。subscribe =
-    覆盖式白名单（空数组恢复全收）；unsubscribe = 移出给定 kinds
-    （空/缺省 = 清空恢复全收）。专用递归锁：池线程 EmitEvent 并发读。 }
+function TAgentServer.HandleInitialize(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+var
+  P: TJsonValue;
+  IdV, Idx: TJsonValue;
+  TmpDoc: IJsonDocument;
+  I, N: Integer;
+begin
+  Result := False;
+  if AMsg.Method <> 'initialize' then
+    Exit;
+  Result := True;
+  FSubMut.Acquire;
+  try
+    FSubKinds := [];
+    TmpDoc := nil;
+    P := GetParams(AMsg, TmpDoc);
+    IdV := P.ObjectGet('code888_events');
+    if IdV.IsValid and (IdV.Kind = jnkArray) then
+    begin
+      { 一次预分配 + 下标填充，尾部一次截断，无逐元扩容搬移 }
+      SetLength(FSubKinds, IdV.ArrayLen);
+      N := 0;
+      for I := 0 to IdV.ArrayLen - 1 do
+      begin
+        Idx := IdV.ArrayGet(I);
+        if Idx.IsValid and (Idx.Kind = jnkString) then
+        begin
+          FSubKinds[N] := Idx.AsStr.ToString;
+          Inc(N);
+        end;
+      end;
+      SetLength(FSubKinds, N);
+    end;
+  finally
+    FSubMut.Release;
+  end;
+  RespondResult(AMsg,
+    '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2}}}',
+    AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleAuth(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  IdV: TJsonValue;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/auth' then
+    Exit;
+  Result := True;
+  IdV := P.ObjectGet('token');
+  if IdV.IsValid and (IdV.Kind = jnkString)
+    and ConstantTimeStrEq(IdV.AsStr.ToString, FAuthToken) then
+  begin
+    FAuthed := True;
+    RespondResult(AMsg, 'null', AResponse, AHasResponse);
+  end
+  else
+    RespondError(AMsg, JSONRPC_UNAUTHORIZED, 'invalid token',
+      AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleEventSub(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  IdV, Idx: TJsonValue;
+  I, J, N: Integer;
+  Kind: string;
+begin
+  Result := False;
   if AMsg.Method = 'code888/event/subscribe' then
   begin
+    Result := True;
     FSubMut.Acquire;
     try
       FSubKinds := [];
       IdV := P.ObjectGet('kinds');
       if IdV.IsValid and (IdV.Kind = jnkArray) then
+      begin
+        { 一次预分配 + 下标填充，尾部一次截断，无逐元扩容搬移 }
+        SetLength(FSubKinds, IdV.ArrayLen);
+        N := 0;
         for I := 0 to IdV.ArrayLen - 1 do
         begin
           Idx := IdV.ArrayGet(I);
           if Idx.IsValid and (Idx.Kind = jnkString) then
           begin
-            SetLength(FSubKinds, Length(FSubKinds) + 1);
-            FSubKinds[High(FSubKinds)] := Idx.AsStr.ToString;
+            FSubKinds[N] := Idx.AsStr.ToString;
+            Inc(N);
           end;
         end;
+        SetLength(FSubKinds, N);
+      end;
     finally
       FSubMut.Release;
     end;
     RespondResult(AMsg, 'null', AResponse, AHasResponse);
-    GAgentNotifier := PrevNotifier;
     Exit;
   end;
   if AMsg.Method = 'code888/event/unsubscribe' then
   begin
+    Result := True;
     FSubMut.Acquire;
     try
       IdV := P.ObjectGet('kinds');
@@ -892,11 +900,12 @@ begin
           Idx := IdV.ArrayGet(I);
           if not (Idx.IsValid and (Idx.Kind = jnkString)) then
             Continue;
+          { 单次转换复用；无序集合交换删除 O(1)，成员语义不变 }
+          Kind := Idx.AsStr.ToString;
           for J := 0 to High(FSubKinds) do
-            if FSubKinds[J] = Idx.AsStr.ToString then
+            if FSubKinds[J] = Kind then
             begin
-              for K := J to High(FSubKinds) - 1 do
-                FSubKinds[K] := FSubKinds[K + 1];
+              FSubKinds[J] := FSubKinds[High(FSubKinds)];
               SetLength(FSubKinds, Length(FSubKinds) - 1);
               Break;
             end;
@@ -907,590 +916,524 @@ begin
       FSubMut.Release;
     end;
     RespondResult(AMsg, 'null', AResponse, AHasResponse);
-    GAgentNotifier := PrevNotifier;
-    Exit;
   end;
+end;
 
-  { M12 后置刀: 控制面（UDS 控制套接字主要承载）。ping = 保活/可达性；
-    status = 版本 + 鉴权态 + session 数 + 订阅态；shutdown = 停 Accept
-    （daemon 层响应后置停止标志并唤醒 Accept 循环）。未知 control/*
-    回落 loop 兜底 -32601。 }
-  if Copy(AMsg.Method, 1, Length(CONTROL_PREFIX)) = CONTROL_PREFIX then
-  begin
-    if AMsg.Method = CONTROL_PREFIX + 'ping' then
+{ session 快照：锁内复制 id/首条 user 文本/workspace/life，上限截断 }
+procedure TAgentServer.SnapshotSessions(out SnapIds, SnapTexts, SnapWs,
+  SnapStatus: TStringArray; out SnapCnt: Integer);
+var
+  I, J, K: Integer;
+  Sess: TSession;
+  MsgTmp: TMessage;
+  Text: string;
+begin
+  FTableMut.Acquire;
+  try
+    SnapCnt := Length(FEntries);
+    if SnapCnt > CODE888_SERVER_LIST_LIMIT then
+      SnapCnt := CODE888_SERVER_LIST_LIMIT;
+    SetLength(SnapIds, SnapCnt);
+    SetLength(SnapTexts, SnapCnt);
+    SetLength(SnapWs, SnapCnt);
+    SetLength(SnapStatus, SnapCnt);
+    for I := 0 to SnapCnt - 1 do
     begin
-      RespondResult(AMsg, '"pong"', AResponse, AHasResponse);
-      GAgentNotifier := PrevNotifier;
-      Exit;
-    end;
-    if AMsg.Method = CONTROL_PREFIX + 'status' then
-    begin
-      B := JsonBuilder(256);
-      B.BeginObject;
-      B.Key('version');
-      B.Str(CODE888_VERSION);
-      B.Key('authed');
-      B.Bool(FAuthed);
-      B.Key('sessions');
-      B.BeginArray;
-      LNow := Int64(GetTickCount64);
-      FTableMut.Acquire;
-      try
-        SnapCnt := Length(FEntries);
-        if SnapCnt > CODE888_SERVER_LIST_LIMIT then
-          SnapCnt := CODE888_SERVER_LIST_LIMIT;
-        SetLength(SnapIds, SnapCnt);
-        SetLength(SnapTexts, SnapCnt);
-        SetLength(SnapWs, SnapCnt);
-        SetLength(SnapStatus, SnapCnt);
-        for I := 0 to SnapCnt - 1 do
+      Sess := FEntries[I].Sess;
+      SnapIds[I] := FEntries[I].Id;
+      Text := '';
+      if Sess <> nil then
+      begin
+        for J := 0 to Sess.MessageCount - 1 do
         begin
-          Sess := FEntries[I].Sess;
-          SnapIds[I] := FEntries[I].Id;
-          Text := '';
-          if Sess <> nil then
+          MsgTmp := Sess.GetMessage(J);
+          if MsgTmp.Role = mrUser then
           begin
-            for J := 0 to Sess.MessageCount - 1 do
-            begin
-              MsgTmp := Sess.GetMessage(J);
-              if MsgTmp.Role = mrUser then
+            for K := 0 to High(MsgTmp.Parts) do
+              if MsgTmp.Parts[K].Kind = pkText then
               begin
-                for K := 0 to High(MsgTmp.Parts) do
-                  if MsgTmp.Parts[K].Kind = pkText then
-                  begin
-                    Text := MsgTmp.Parts[K].Text;
-                    Break;
-                  end;
+                Text := MsgTmp.Parts[K].Text;
                 Break;
               end;
-            end;
-            SnapWs[I] := Sess.WorkspaceKey;
-            SnapStatus[I] := SessionLifeToStr(Sess.Life);
-          end
-          else
-          begin
-            SnapWs[I] := '';
-            SnapStatus[I] := 'idle';
+            Break;
           end;
-          SnapTexts[I] := Text;
         end;
-      finally
-        FTableMut.Release;
-      end;
-      for I := 0 to SnapCnt - 1 do
+        SnapWs[I] := Sess.WorkspaceKey;
+        SnapStatus[I] := SessionLifeToStr(Sess.Life);
+      end
+      else
       begin
-        CChild := SessionChildSummary(SnapIds[I]);
-        CRow := BuildSupersetRow(SnapIds[I], SnapTexts[I], CChild, LNow, SnapWs[I], SnapStatus[I]);
-        RowJson := SupersetRowToJson(CRow);
-        B.RawJson(RowJson);
+        SnapWs[I] := '';
+        SnapStatus[I] := 'idle';
       end;
-      B.EndArray;
-      B.Key('subscribed');
-      FSubMut.Acquire;
-      try
-        B.Bool(Length(FSubKinds) > 0);
-      finally
-        FSubMut.Release;
-      end;
-      B.EndObject;
-      RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
-      GAgentNotifier := PrevNotifier;
-      Exit;
+      SnapTexts[I] := Text;
     end;
-    if AMsg.Method = CONTROL_PREFIX + 'shutdown' then
-    begin
-      RespondResult(AMsg, 'null', AResponse, AHasResponse);
-      AStop := True;
-      GAgentNotifier := PrevNotifier;
-      Exit;
-    end;
-    GAgentNotifier := PrevNotifier;
+  finally
+    FTableMut.Release;
+  end;
+end;
+
+procedure TAgentServer.AppendSupersetRows(const B: IJsonBuilder;
+  const SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
+  const SnapCnt: Integer; const LNow: Int64);
+var
+  I: Integer;
+  CChild: TChildSummary;
+  CRow: TSupersetRow;
+begin
+  for I := 0 to SnapCnt - 1 do
+  begin
+    CChild := SessionChildSummary(SnapIds[I]);
+    CRow := BuildSupersetRow(SnapIds[I], SnapTexts[I], CChild, LNow,
+      SnapWs[I], SnapStatus[I]);
+    B.RawJson(SupersetRowToJson(CRow));
+  end;
+end;
+
+function TAgentServer.HandleControl(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  var AStop: Boolean): Boolean;
+var
+  B: IJsonBuilder;
+  SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
+  SnapCnt: Integer;
+  LNow: Int64;
+begin
+  Result := False;
+  if Copy(AMsg.Method, 1, Length(CONTROL_PREFIX)) <> CONTROL_PREFIX then
+    Exit;
+  Result := True;
+  if AMsg.Method = CONTROL_PREFIX + 'ping' then
+  begin
+    RespondResult(AMsg, '"pong"', AResponse, AHasResponse);
     Exit;
   end;
-
-  if AMsg.Method = 'code888/documents' then
+  if AMsg.Method = CONTROL_PREFIX + 'status' then
   begin
-    B := JsonBuilder(64);
+    B := JsonBuilder(256);
     B.BeginObject;
-    B.Key('documents');
+    B.Key('version');
+    B.Str(CODE888_VERSION);
+    B.Key('authed');
+    B.Bool(FAuthed);
+    B.Key('sessions');
     B.BeginArray;
-    { P9: 锁内遍历——turn（池线程）files 注入并发读写 FOpenDocs }
-    FTableMut.Acquire;
-    try
-      for I := 0 to High(FOpenDocs) do
-      begin
-        B.BeginObject;
-        B.Key('uri');
-        B.Str(FOpenDocs[I].Uri);
-        B.Key('length');
-        B.Int(Length(FOpenDocs[I].Text));
-        B.EndObject;
-      end;
-    finally
-      FTableMut.Release;
-    end;
+    LNow := Int64(GetTickCount64);
+    SnapshotSessions(SnapIds, SnapTexts, SnapWs, SnapStatus, SnapCnt);
+    AppendSupersetRows(B, SnapIds, SnapTexts, SnapWs, SnapStatus, SnapCnt, LNow);
     B.EndArray;
+    B.Key('subscribed');
+    FSubMut.Acquire;
+    try
+      B.Bool(Length(FSubKinds) > 0);
+    finally
+      FSubMut.Release;
+    end;
     B.EndObject;
     RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
-    GAgentNotifier := PrevNotifier;
     Exit;
   end;
-
-  if AMsg.Method = 'code888/session/create' then
+  if AMsg.Method = CONTROL_PREFIX + 'shutdown' then
   begin
-    SessId := '';
-    IdV := P.ObjectGet('id');
-    if IdV.IsValid and (IdV.Kind = jnkString) then
-      SessId := IdV.AsStr.ToString;
-    Root := '';
-    RootV := P.ObjectGet('root');
-    if RootV.IsValid and (RootV.Kind = jnkString) then
-      Root := RootV.AsStr.ToString;
-    { S-worktree: 可选直绑（对齐 TSession.BindWorktree 语义；缺省空=不绑，
-      幂等复用不改既有绑定）。 }
-    WtId := '';
-    IdV := P.ObjectGet('worktree_id');
-    if IdV.IsValid and (IdV.Kind = jnkString) then
-      WtId := IdV.AsStr.ToString;
-    { S-identity: 显式身份参数（对齐 cli 刀 7 字面量；先验后锁，非法不进门闩） }
-    if not ParseIdentityParams(P, ReqProfile, ReqSandbox, IdErr) then
+    RespondResult(AMsg, 'null', AResponse, AHasResponse);
+    AStop := True;
+  end;
+end;
+
+function TAgentServer.HandleDocuments(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+var
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/documents' then
+    Exit;
+  Result := True;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('documents');
+  B.BeginArray;
+  FTableMut.Acquire;
+  try
+    for I := 0 to High(FOpenDocs) do
+    begin
+      B.BeginObject;
+      B.Key('uri');
+      B.Str(FOpenDocs[I].Uri);
+      B.Key('length');
+      B.Int(Length(FOpenDocs[I].Text));
+      B.EndObject;
+    end;
+  finally
+    FTableMut.Release;
+  end;
+  B.EndArray;
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleSessionCreate(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  IdV, RootV: TJsonValue;
+  SessId, Root, WtId: string;
+  ReqProfile, ReqSandbox, IdErr: string;
+  Ent: Integer;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/session/create' then
+    Exit;
+  Result := True;
+  SessId := '';
+  IdV := P.ObjectGet('id');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    SessId := IdV.AsStr.ToString;
+  Root := '';
+  RootV := P.ObjectGet('root');
+  if RootV.IsValid and (RootV.Kind = jnkString) then
+    Root := RootV.AsStr.ToString;
+  WtId := '';
+  IdV := P.ObjectGet('worktree_id');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    WtId := IdV.AsStr.ToString;
+  if not ParseIdentityParams(P, ReqProfile, ReqSandbox, IdErr) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+    Exit;
+  end;
+  if SessId = '' then
+    SessId := 'srv-' + IntToStr(GetTickCount64 mod 1000000);
+  if FGates <> nil then
+    FGates.Acquire(SessId);
+  try
+    Ent := CreateOrGet(SessId, Root, (ReqProfile <> '') or (ReqSandbox <> ''));
+    if ((ReqProfile <> '') or (ReqSandbox <> '')) and
+       (not ApplyExplicitIdentity(Ent, SessId, ReqProfile, ReqSandbox, IdErr)) then
     begin
       RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
       Exit;
     end;
-    if SessId = '' then
-      SessId := 'srv-' + IntToStr(GetTickCount64 mod 1000000);
-    { M12 S13: create 也过门闩——并发 create 同 session 的磁盘写竞争串行化 }
-    if FGates <> nil then
-      FGates.Acquire(SessId);
-    try
-      Ent := CreateOrGet(SessId, Root, (ReqProfile <> '') or (ReqSandbox <> ''));
-      { S-identity: 显式比对/记录/装配（拒收不写记录、不绑工作树） }
-      if ((ReqProfile <> '') or (ReqSandbox <> '')) and
-         (not ApplyExplicitIdentity(Ent, SessId, ReqProfile, ReqSandbox, IdErr)) then
-      begin
-        RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
-        Exit;
-      end;
-      if WtId <> '' then
-      begin
-        try
-          if FEntries[Ent].Sess.BoundWorktreeId <> WtId then
-            FEntries[Ent].Sess.BindWorktree(WtId);
-        except
-          on E: EInvalidArgument do
-          begin
-            RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-              E.Message, AResponse, AHasResponse);
-            Exit;
-          end;
-          on E: ESessionError do
-          begin
-            RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-              E.Message, AResponse, AHasResponse);
-            Exit;
-          end;
-        end;
-      end;
-      WtId := FEntries[Ent].Sess.BoundWorktreeId;
-    finally
-      if FGates <> nil then
-        FGates.Release(SessId);
-    end;
-    B := JsonBuilder(32);
-    B.BeginObject;
-    B.Key('id');
-    B.Str(SessId);
-    B.Key('bound_worktree_id');
-    B.Str(WtId);
-    B.EndObject;
-    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
-    Exit;
-  end;
-
-  if AMsg.Method = 'code888/session/load' then
-  begin
-    { M12 后置刀 §4.2 冻结语义（2026-08-14 升格，刀 17 落本体 / 刀 18 落
-      fork）：按 id load，不存在则错（对齐 D23 -r 严格语义与 codex
-      thread/resume）；选项 beforeMessageId → fork——复制父历史到分支点
-      （含）为新会话（新 id 自动生成，对齐 create 缺 id 语义），响应
-      (id,parent)；幂等——池内已有直接复用；root 以磁盘记录为准 }
-    SessId := '';
-    IdV := P.ObjectGet('id');
-    if IdV.IsValid and (IdV.Kind = jnkString) then
-      SessId := IdV.AsStr.ToString;
-    if SessId = '' then
+    if WtId <> '' then
     begin
-      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-        'id is required', AResponse, AHasResponse);
-      GAgentNotifier := PrevNotifier;
-      Exit;
-    end;
-    BeforeMid := '';
-    IdV := P.ObjectGet('beforeMessageId');
-    if IdV.IsValid and (IdV.Kind = jnkString) then
-      BeforeMid := IdV.AsStr.ToString;
-    { 过门闩（对齐 create）：并发 load/create 同 session 磁盘竞争串行化 }
-    if FGates <> nil then
-      FGates.Acquire(SessId);
-    try
       try
-        { P9 同 CreateOrGet：整体持表锁（SetLength 扩容重分配数组，与其它
-          线程的 FindUnlocked/ReloadEntry 竞争）；fork 生成新 id 不冲突 }
-        FTableMut.Acquire;
-        try
-          OutId := SessId;
-          if BeforeMid <> '' then
-          begin
-            { 刀 18: fork 请求总是生成新会话副本——幂等只适用于纯 load，
-              父会话即使已在池内也要 fork（每次都是新分支）}
-            Sess := ForkSession(FHome, SessId, BeforeMid);
-            OutId := Sess.Id;
-            N := -1;
-          end
-          else
-            N := FindUnlocked(OutId);
-          if N < 0 then
-          begin
-            if BeforeMid = '' then
-              Sess := LoadSessionById(FHome, SessId);
-            Rt := TRuntime.Create;
-            N := Length(FEntries);
-            SetLength(FEntries, N + 1);
-            FEntries[N].FId := OutId;
-            FEntries[N].FSess := Sess;
-            FEntries[N].FRt := Rt;
-            FEntries[N].FLoadedEvents := Sess.EventCount;
-            BindEntry(N);
-          end;
-        finally
-          FTableMut.Release;
-        end;
+        if FEntries[Ent].Sess.BoundWorktreeId <> WtId then
+          FEntries[Ent].Sess.BindWorktree(WtId);
       except
-        on E: ESessionNotFound do
+        on E: EInvalidArgument do
         begin
           RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-            'unknown session: ' + SessId, AResponse, AHasResponse);
-          GAgentNotifier := PrevNotifier;
+            E.Message, AResponse, AHasResponse);
           Exit;
         end;
         on E: ESessionError do
         begin
-          { Corrupt/OpFailed（含 fork 分支点缺失）——文案即因，码对齐
-            unknown session（客户端统一按 -32602 处理，重试 create） }
           RespondError(AMsg, JSONRPC_INVALID_PARAMS,
             E.Message, AResponse, AHasResponse);
-          GAgentNotifier := PrevNotifier;
           Exit;
         end;
       end;
-    finally
-      if FGates <> nil then
-        FGates.Release(SessId);
     end;
-    B := JsonBuilder(32);
-    B.BeginObject;
-    B.Key('id');
-    B.Str(OutId);
-    if BeforeMid <> '' then
-    begin
-      B.Key('parent');
-      B.Str(SessId);
-    end;
-    B.EndObject;
-    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+    WtId := FEntries[Ent].Sess.BoundWorktreeId;
+  finally
+    if FGates <> nil then
+      FGates.Release(SessId);
+  end;
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('id');
+  B.Str(SessId);
+  B.Key('bound_worktree_id');
+  B.Str(WtId);
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleSessionLoad(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  IdV: TJsonValue;
+  SessId, BeforeMid, OutId: string;
+  N: Integer;
+  Sess: TSession;
+  Rt: TRuntime;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/session/load' then
+    Exit;
+  Result := True;
+  SessId := '';
+  IdV := P.ObjectGet('id');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    SessId := IdV.AsStr.ToString;
+  if SessId = '' then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'id is required', AResponse, AHasResponse);
     Exit;
   end;
-
-  if (AMsg.Method = 'code888/turn/run') or (AMsg.Method = 'code888/turn/cancel') or
-     (AMsg.Method = 'code888/state/get') or
-     (AMsg.Method = 'code888/session/bind') or
-     (AMsg.Method = 'code888/session/unbind') then
-  begin
-    SessId := '';
-    IdV := P.ObjectGet('sessionId');
-    if IdV.IsValid and (IdV.Kind = jnkString) then
-      SessId := IdV.AsStr.ToString;
-    if SessId = '' then
-    begin
-      if AMsg.Method = 'code888/state/get' then
-      begin
-        B := JsonBuilder(256);
-        B.BeginObject;
-        B.Key('sessions');
-        B.BeginArray;
-        LNow := Int64(GetTickCount64);
-        FTableMut.Acquire;
-        try
-          SnapCnt := Length(FEntries);
-          if SnapCnt > CODE888_SERVER_LIST_LIMIT then
-            SnapCnt := CODE888_SERVER_LIST_LIMIT;
-          SetLength(SnapIds, SnapCnt);
-          SetLength(SnapTexts, SnapCnt);
-          SetLength(SnapWs, SnapCnt);
-          SetLength(SnapStatus, SnapCnt);
-          for I := 0 to SnapCnt - 1 do
-          begin
-            Sess := FEntries[I].Sess;
-            SnapIds[I] := FEntries[I].Id;
-            Text := '';
-            if Sess <> nil then
-            begin
-              for J := 0 to Sess.MessageCount - 1 do
-              begin
-                MsgTmp := Sess.GetMessage(J);
-                if MsgTmp.Role = mrUser then
-                begin
-                  for K := 0 to High(MsgTmp.Parts) do
-                    if MsgTmp.Parts[K].Kind = pkText then
-                    begin
-                      Text := MsgTmp.Parts[K].Text;
-                      Break;
-                    end;
-                  Break;
-                end;
-              end;
-              SnapWs[I] := Sess.WorkspaceKey;
-              SnapStatus[I] := SessionLifeToStr(Sess.Life);
-            end
-            else
-            begin
-              SnapWs[I] := '';
-              SnapStatus[I] := 'idle';
-            end;
-            SnapTexts[I] := Text;
-          end;
-        finally
-          FTableMut.Release;
-        end;
-        for I := 0 to SnapCnt - 1 do
+  BeforeMid := '';
+  IdV := P.ObjectGet('beforeMessageId');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    BeforeMid := IdV.AsStr.ToString;
+  if FGates <> nil then
+    FGates.Acquire(SessId);
+  try
+    try
+      FTableMut.Acquire;
+      try
+        OutId := SessId;
+        if BeforeMid <> '' then
         begin
-          CChild := SessionChildSummary(SnapIds[I]);
-          CRow := BuildSupersetRow(SnapIds[I], SnapTexts[I], CChild, LNow, SnapWs[I], SnapStatus[I]);
-          RowJson := SupersetRowToJson(CRow);
-          B.RawJson(RowJson);
+          Sess := ForkSession(FHome, SessId, BeforeMid);
+          OutId := Sess.Id;
+          N := -1;
+        end
+        else
+          N := FindUnlocked(OutId);
+        if N < 0 then
+        begin
+          if BeforeMid = '' then
+            Sess := LoadSessionById(FHome, SessId);
+          Rt := TRuntime.Create;
+          N := Length(FEntries);
+          SetLength(FEntries, N + 1);
+          FEntries[N].FId := OutId;
+          FEntries[N].FSess := Sess;
+          FEntries[N].FRt := Rt;
+          FEntries[N].FLoadedEvents := Sess.EventCount;
+          BindEntry(N);
         end;
-        B.EndArray;
-        B.EndObject;
-        RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
-        GAgentNotifier := PrevNotifier;
-        Exit;
+      finally
+        FTableMut.Release;
       end;
-      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-        'sessionId is required', AResponse, AHasResponse);
-      Exit;
-    end;
-    Ent := Find(SessId);
-    if Ent < 0 then
-    begin
-      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-        'unknown session: ' + SessId, AResponse, AHasResponse);
-      Exit;
-    end;
-
-    if AMsg.Method = 'code888/turn/cancel' then
-    begin
-      { M12 S6: 幂等取消——标记 + 写 session_state 事件（M8 S14 语义）。
-        M12 S14: 异步模式（turn 在池任务线程）用线程安全 RequestCancel——
-        只打断 token + 原子置 asCancelled，磁盘事件由 turn 任务落盘，规避跨线程写。
-        P9: 表锁内访问 FEntries[Ent].Rt——池线程可能在 gate 内 ReloadEntry
-        （替换 Rt 并 Free 旧实例），gate 外读取会拿到悬垂 class 引用。 }
-      if FSink <> nil then
-      begin
-        FTableMut.Acquire;
-        try
-          FEntries[Ent].Rt.RequestCancel;
-        finally
-          FTableMut.Release;
-        end;
-      end
-      else
-        FEntries[Ent].Rt.Cancel;
-      RespondResult(AMsg, 'null', AResponse, AHasResponse);
-      GAgentNotifier := PrevNotifier;
-      Exit;
-    end;
-
-    { S-worktree: 显式绑定——已存在 worktree ID 记入 session（事件轨持久，
-      CLI/TUI RestoreSessionWorkspace 共享恢复；冲突/非法 → -32602）。 }
-    if AMsg.Method = 'code888/session/bind' then
-    begin
-      WtId := '';
-      IdV := P.ObjectGet('worktree_id');
-      if IdV.IsValid and (IdV.Kind = jnkString) then
-        WtId := IdV.AsStr.ToString;
-      if WtId = '' then
+    except
+      on E: ESessionNotFound do
       begin
         RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-          'worktree_id is required', AResponse, AHasResponse);
+          'unknown session: ' + SessId, AResponse, AHasResponse);
         Exit;
       end;
-      if FGates <> nil then
-        FGates.Acquire(SessId);
-      try
-        try
-          if FEntries[Ent].Sess.BoundWorktreeId <> WtId then
-            FEntries[Ent].Sess.BindWorktree(WtId);
-        except
-          on E: EInvalidArgument do
-          begin
-            RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-              E.Message, AResponse, AHasResponse);
-            Exit;
-          end;
-          on E: ESessionError do
-          begin
-            RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-              E.Message, AResponse, AHasResponse);
-            Exit;
-          end;
-        end;
-        WtId := FEntries[Ent].Sess.BoundWorktreeId;
-      finally
-        if FGates <> nil then
-          FGates.Release(SessId);
-      end;
-      B := JsonBuilder(32);
-      B.BeginObject;
-      B.Key('id');
-      B.Str(SessId);
-      B.Key('bound_worktree_id');
-      B.Str(WtId);
-      B.EndObject;
-      RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
-      Exit;
-    end;
-
-    { S-worktree: 显式解绑（无绑定时幂等成功；terminated 会话静默保持）。 }
-    if AMsg.Method = 'code888/session/unbind' then
-    begin
-      if FGates <> nil then
-        FGates.Acquire(SessId);
-      try
-        FEntries[Ent].Sess.UnbindWorktree;
-      finally
-        if FGates <> nil then
-          FGates.Release(SessId);
-      end;
-      B := JsonBuilder(32);
-      B.BeginObject;
-      B.Key('id');
-      B.Str(SessId);
-      B.Key('bound_worktree_id');
-      B.Str('');
-      B.EndObject;
-      RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
-      Exit;
-    end;
-
-    if AMsg.Method = 'code888/turn/run' then
-    begin
-      Text := '';
-      TextV := P.ObjectGet('text');
-      if TextV.IsValid and (TextV.Kind = jnkString) then
-        Text := TextV.AsStr.ToString;
-      { S-identity: turn 携带显式身份（执行点拒绝面；先验后锁） }
-      if not ParseIdentityParams(P, ReqProfile, ReqSandbox, IdErr) then
+      on E: ESessionError do
       begin
-        RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+        RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+          E.Message, AResponse, AHasResponse);
         Exit;
       end;
-      { M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过 }
-      Injected := 0;
-      InjectedBytes := 0;
-      InjB := nil;
-      IdV := P.ObjectGet('files');
-      if IdV.IsValid and (IdV.Kind = jnkArray) then
+    end;
+  finally
+    if FGates <> nil then
+      FGates.Release(SessId);
+  end;
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('id');
+  B.Str(OutId);
+  if BeforeMid <> '' then
+  begin
+    B.Key('parent');
+    B.Str(SessId);
+  end;
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleTurnCancel(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const Ent: TAgentEntryHandle): Boolean;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/turn/cancel' then
+    Exit;
+  Result := True;
+  if FSink <> nil then
+  begin
+    FTableMut.Acquire;
+    try
+      FEntries[Ent].Rt.RequestCancel;
+    finally
+      FTableMut.Release;
+    end;
+  end
+  else
+    FEntries[Ent].Rt.Cancel;
+  RespondResult(AMsg, 'null', AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleSessionBind(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  IdV: TJsonValue;
+  WtId: string;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/session/bind' then
+    Exit;
+  Result := True;
+  WtId := '';
+  IdV := P.ObjectGet('worktree_id');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    WtId := IdV.AsStr.ToString;
+  if WtId = '' then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'worktree_id is required', AResponse, AHasResponse);
+    Exit;
+  end;
+  if FGates <> nil then
+    FGates.Acquire(SessId);
+  try
+    try
+      if FEntries[Ent].Sess.BoundWorktreeId <> WtId then
+        FEntries[Ent].Sess.BindWorktree(WtId);
+    except
+      on E: EInvalidArgument do
       begin
-        for I := 0 to IdV.ArrayLen - 1 do
+        RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+          E.Message, AResponse, AHasResponse);
+        Exit;
+      end;
+      on E: ESessionError do
+      begin
+        RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+          E.Message, AResponse, AHasResponse);
+        Exit;
+      end;
+    end;
+    WtId := FEntries[Ent].Sess.BoundWorktreeId;
+  finally
+    if FGates <> nil then
+      FGates.Release(SessId);
+  end;
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('id');
+  B.Str(SessId);
+  B.Key('bound_worktree_id');
+  B.Str(WtId);
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleSessionUnbind(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+var
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/session/unbind' then
+    Exit;
+  Result := True;
+  if FGates <> nil then
+    FGates.Acquire(SessId);
+  try
+    FEntries[Ent].Sess.UnbindWorktree;
+  finally
+    if FGates <> nil then
+      FGates.Release(SessId);
+  end;
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('id');
+  B.Str(SessId);
+  B.Key('bound_worktree_id');
+  B.Str('');
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
+{ M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过。
+  开文档经 GetOpenDocText 锁内重读（didClose 并发安全）；未打开走磁盘回退
+  （仅 root 内 file://）；单文件 32KB 截断 + 次 turn 总预算封顶；
+  零注入时 Result 即 BaseText（零拷贝），否则 Builder 摊还追加。 }
+function TAgentServer.BuildInjectedText(const P: TJsonValue;
+  const Ent: TAgentEntryHandle; const BaseText: string;
+  out Injected: Integer): string;
+var
+  IdV, TextV, Idx: TJsonValue;
+  TmpDoc: IJsonDocument;
+  Snapshot: TSessionSnapshot;
+  InjB: IStringBuilder;
+  UriStr, PathStr, DocText, FragText, FileText: string;
+  InjectedBytes, DocIdx, FileLen, DocLen, I: Integer;
+begin
+  Injected := 0;
+  InjectedBytes := 0;
+  InjB := nil;
+  Result := BaseText;
+  IdV := P.ObjectGet('files');
+  if not (IdV.IsValid and (IdV.Kind = jnkArray)) then
+    Exit;
+  for I := 0 to IdV.ArrayLen - 1 do
+  begin
+    Idx := IdV.ArrayGet(I);
+    if not (Idx.IsValid and (Idx.Kind = jnkString)) then
+      Continue;
+    UriStr := Idx.AsStr.ToString;
+    DocIdx := FindDoc(UriStr);
+    if DocIdx < 0 then
+    begin
+      { M12 S9: 未打开文档 → 磁盘回退（仅 root 内；file:// 解析）}
+      TextV.FDoc := nil;
+      TextV.FIdx := JSON_NODE_NONE;
+      if Copy(UriStr, 1, 7) = 'file://' then
+      begin
+        { 路径即字符串：直接取用，不经 JSON 往返（旧往返对含引号/
+          反斜杠的 URI 恒得无效值，文件永不注入） }
+        PathStr := Copy(UriStr, 8, Length(UriStr) - 7);
+        if PathStr = '' then
+          Continue;
+        Snapshot := FEntries[Ent].Rt.GetState;
+        if (Snapshot.Root <> '') and (Copy(PathStr, 1, Length(Snapshot.Root)) = Snapshot.Root)
+          and FileExists(PathStr) then
         begin
-          Idx := IdV.ArrayGet(I);
-          if not (Idx.IsValid and (Idx.Kind = jnkString)) then
-            Continue;
-          UriStr := Idx.AsStr.ToString;
-          DocIdx := FindDoc(UriStr);
-          if DocIdx < 0 then
+          { 内容经 JSON 往返还原；坏输入只得无效值（core 宽容解析），
+            try 覆盖读盘竞态（文件在检查与读取之间消失/无权限）等抛错 →
+            统一视为无效跳过注入（不连累整连接） }
+          try
+            TmpDoc := JsonParse(
+              '{"t":"' + StringReplace(ReadFileText(PathStr), '"', #$5C + 'u0022', True)
+              + '"}');
+            TextV := TmpDoc.Root.ObjectGet('t');
+          except
+            on E: TObject do
+            begin
+              TextV.FDoc := nil;
+              TextV.FIdx := JSON_NODE_NONE;
+            end;
+          end;
+          if not (TextV.IsValid and (TextV.Kind = jnkString)) then
           begin
-            { M12 S9: 未打开文档 → 磁盘回退（仅 root 内；file:// 解析）}
             TextV.FDoc := nil;
             TextV.FIdx := JSON_NODE_NONE;
-            if Copy(UriStr, 1, 7) = 'file://' then
-            begin
-              { 路径即字符串：直接取用，不经 JSON 往返（旧往返对含引号/
-                反斜杠的 URI 恒得无效值，文件永不注入） }
-              Root := Copy(UriStr, 8, Length(UriStr) - 7);
-              if Root = '' then
-                Continue;
-              Snapshot := FEntries[Ent].Rt.GetState;
-              if (Snapshot.Root <> '') and (Copy(Root, 1, Length(Snapshot.Root)) = Snapshot.Root)
-                and FileExists(Root) then
-              begin
-                { 内容经 JSON 往返还原；坏输入只得无效值（core 宽容解析），
-                  try 覆盖读盘竞态（文件在检查与读取之间消失/无权限）等抛错 →
-                  统一视为无效跳过注入（不连累整连接） }
-                try
-                  TmpDoc := JsonParse(
-                    '{"t":"' + StringReplace(ReadFileText(Root), '"', '\u0022', True)
-                    + '"}');
-                  TextV := TmpDoc.Root.ObjectGet('t');
-                except
-                  on E: TObject do
-                  begin
-                    TextV.FDoc := nil;
-                    TextV.FIdx := JSON_NODE_NONE;
-                  end;
-                end;
-                if not (TextV.IsValid and (TextV.Kind = jnkString)) then
-                begin
-                  TextV.FDoc := nil;
-                  TextV.FIdx := JSON_NODE_NONE;
-                end;
-              end
-              else
-              begin
-                TextV.FDoc := nil;
-                TextV.FIdx := JSON_NODE_NONE;
-              end;
-              if TextV.IsValid and (TextV.Kind = jnkString) then
-              begin
-                { 单次转换缓存文本与长度，复用于预算/截断/计数，免重复 AsStr }
-                FileText := TextV.AsStr.ToString;
-                FileLen := Length(FileText);
-                if InjectedBytes + FileLen > MAX_INJECT_BYTES_TOTAL then
-                  Break;
-                FragText := TruncateInjectText(FileText);
-                if InjB = nil then
-                begin
-                  InjB := MakeStringBuilder(SizeUInt(Length(Text) +
-                    MAX_INJECT_BYTES_TOTAL + 1024));
-                  InjB.AppendStr(Text);
-                end;
-                if Injected > 0 then
-                  InjB.AppendStr(#13#10);
-                InjB.AppendStr('<file uri="');
-                InjB.AppendStr(UriStr);
-                InjB.AppendStr('">');
-                InjB.AppendStr(FragText);
-                InjB.AppendStr('</file>');
-                Inc(Injected);
-                Inc(InjectedBytes, FileLen);
-              end;
-            end;
-            Continue;
           end;
-          { P9: 锁内重读——FindDoc 与使用之间 didClose 可能已移除该文档（跳过注入）}
-          if not GetOpenDocText(UriStr, Root) then
-            Continue;
-          { 缓存长度复用于预算与计数，Builder 摊还追加消 O(n2) }
-          DocLen := Length(Root);
-          if InjectedBytes + DocLen > MAX_INJECT_BYTES_TOTAL then
+        end
+        else
+        begin
+          TextV.FDoc := nil;
+          TextV.FIdx := JSON_NODE_NONE;
+        end;
+        if TextV.IsValid and (TextV.Kind = jnkString) then
+        begin
+          { 单次转换缓存文本与长度，复用于预算/截断/计数，免重复 AsStr }
+          FileText := TextV.AsStr.ToString;
+          FileLen := Length(FileText);
+          if InjectedBytes + FileLen > MAX_INJECT_BYTES_TOTAL then
             Break;
-          FragText := TruncateInjectText(Root);
+          FragText := TruncateInjectText(FileText);
           if InjB = nil then
           begin
-            InjB := MakeStringBuilder(SizeUInt(Length(Text) +
+            InjB := MakeStringBuilder(SizeUInt(Length(Result) +
               MAX_INJECT_BYTES_TOTAL + 1024));
-            InjB.AppendStr(Text);
+            InjB.AppendStr(Result);
           end;
           if Injected > 0 then
             InjB.AppendStr(#13#10);
@@ -1500,97 +1443,259 @@ begin
           InjB.AppendStr(FragText);
           InjB.AppendStr('</file>');
           Inc(Injected);
-          Inc(InjectedBytes, DocLen);
+          Inc(InjectedBytes, FileLen);
         end;
-        { 一次拼接回填；零注入时 InjB=nil，Text 零拷贝保持原样 }
-        if InjB <> nil then
-          Text := InjB.ToString;
       end;
-      { M12 S13: turn 过门闩（同 session 跨连接全局 FIFO 串行）+ 锁内 reload：
-        磁盘事件数 > 本实例已加载 → 重建入口（后到者看到先到者结果）。 }
-      if FGates <> nil then
-        FGates.Acquire(SessId);
-      try
-        if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
-          FEntries[Ent].LoadedEvents) then
-          ReloadEntry(Ent, (ReqProfile <> '') or (ReqSandbox <> ''));
-        { S-identity: 重载后比对（拒收不跑 turn、不写记录） }
-        if ((ReqProfile <> '') or (ReqSandbox <> '')) and
-           (not ApplyExplicitIdentity(Ent, SessId, ReqProfile, ReqSandbox, IdErr)) then
-        begin
-          RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
-          Exit;
-        end;
-        try
-          FEntries[Ent].Rt.SetProvider(EnsureProvider);
-          FEntries[Ent].Rt.RunTurnText(Text);
-        except
-          on E: ERuntimeError do
-          begin
-            RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
-              'turn failed: ' + E.Message, AResponse, AHasResponse);
-            Exit;
-          end;
-        end;
-      finally
-        if FGates <> nil then
-          FGates.Release(SessId);
+      Continue;
+    end;
+    { P9: 锁内重读——FindDoc 与使用之间 didClose 可能已移除该文档（跳过注入）}
+    if not GetOpenDocText(UriStr, DocText) then
+      Continue;
+    { 缓存长度复用于预算与计数，Builder 摊还追加消 O(n2) }
+    DocLen := Length(DocText);
+    if InjectedBytes + DocLen > MAX_INJECT_BYTES_TOTAL then
+      Break;
+    FragText := TruncateInjectText(DocText);
+    if InjB = nil then
+    begin
+      InjB := MakeStringBuilder(SizeUInt(Length(Result) +
+        MAX_INJECT_BYTES_TOTAL + 1024));
+      InjB.AppendStr(Result);
+    end;
+    if Injected > 0 then
+      InjB.AppendStr(#13#10);
+    InjB.AppendStr('<file uri="');
+    InjB.AppendStr(UriStr);
+    InjB.AppendStr('">');
+    InjB.AppendStr(FragText);
+    InjB.AppendStr('</file>');
+    Inc(Injected);
+    Inc(InjectedBytes, DocLen);
+  end;
+  { 一次拼接回填；零注入时 InjB=nil，Result 零拷贝保持 BaseText }
+  if InjB <> nil then
+    Result := InjB.ToString;
+end;
+
+function TAgentServer.HandleTurnRun(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  TextV: TJsonValue;
+  Snapshot: TSessionSnapshot;
+  B: IJsonBuilder;
+  Text: string;
+  ReqProfile, ReqSandbox, IdErr: string;
+  Injected, I: Integer;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/turn/run' then
+    Exit;
+  Result := True;
+  Text := '';
+  TextV := P.ObjectGet('text');
+  if TextV.IsValid and (TextV.Kind = jnkString) then
+    Text := TextV.AsStr.ToString;
+  if not ParseIdentityParams(P, ReqProfile, ReqSandbox, IdErr) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+    Exit;
+  end;
+  { M12 S8: files 注入拼装外包（零注入时原文零拷贝返回） }
+  Text := BuildInjectedText(P, Ent, Text, Injected);
+  if FGates <> nil then
+    FGates.Acquire(SessId);
+  try
+    if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
+      FEntries[Ent].LoadedEvents) then
+      ReloadEntry(Ent, (ReqProfile <> '') or (ReqSandbox <> ''));
+    if ((ReqProfile <> '') or (ReqSandbox <> '')) and
+       (not ApplyExplicitIdentity(Ent, SessId, ReqProfile, ReqSandbox, IdErr)) then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+      Exit;
+    end;
+    try
+      FEntries[Ent].Rt.SetProvider(EnsureProvider);
+      FEntries[Ent].Rt.RunTurnText(Text);
+    except
+      on E: ERuntimeError do
+      begin
+        RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
+          'turn failed: ' + E.Message, AResponse, AHasResponse);
+        Exit;
       end;
-      { 响应 = 最后一条 assistant 消息文本 }
-      Snapshot := FEntries[Ent].Rt.GetState;
-      B := JsonBuilder(32);
+    end;
+  finally
+    if FGates <> nil then
+      FGates.Release(SessId);
+  end;
+  Snapshot := FEntries[Ent].Rt.GetState;
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('assistant');
+  Text := '';
+  for I := Snapshot.MessageCount - 1 downto 0 do
+    if Snapshot.Messages[I].Role = mrAssistant then
+    begin
+      Text := Snapshot.Messages[I].Parts[0].Text;
+      Break;
+    end;
+  B.Str(Text);
+  B.Key('injected');
+  B.Int(Injected);
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleStateGet(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+var
+  Snapshot: TSessionSnapshot;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/state/get' then
+    Exit;
+  Result := True;
+  if FSink <> nil then
+    FGates.Acquire(SessId);
+  try
+    Snapshot := FEntries[Ent].Rt.GetState;
+  finally
+    if FSink <> nil then
+      FGates.Release(SessId);
+  end;
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('id');
+  B.Str(SessId);
+  B.Key('messages');
+  B.Int(Snapshot.MessageCount);
+  B.Key('events');
+  B.Int(Snapshot.EventCount);
+  B.Key('state');
+  B.Str(Snapshot.State);
+  B.Key('bound_worktree_id');
+  B.Str(Snapshot.BoundWorktreeId);
+  B.Key('sandbox_profile');
+  B.Str(FEntries[Ent].Sess.SandboxProfile);
+  B.Key('sandbox_mode');
+  B.Str(FEntries[Ent].Sess.SandboxMode);
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleSessionScoped(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  IdV: TJsonValue;
+  SessId: string;
+  Ent: TAgentEntryHandle;
+  B: IJsonBuilder;
+  SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
+  SnapCnt: Integer;
+  LNow: Int64;
+begin
+  Result := False;
+  if (AMsg.Method <> 'code888/turn/run') and (AMsg.Method <> 'code888/turn/cancel') and
+     (AMsg.Method <> 'code888/state/get') and
+     (AMsg.Method <> 'code888/session/bind') and
+     (AMsg.Method <> 'code888/session/unbind') then
+    Exit;
+  Result := True;
+  SessId := '';
+  IdV := P.ObjectGet('sessionId');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    SessId := IdV.AsStr.ToString;
+  if SessId = '' then
+  begin
+    if AMsg.Method = 'code888/state/get' then
+    begin
+      B := JsonBuilder(256);
       B.BeginObject;
-      B.Key('assistant');
-      Text := '';
-      for I := Snapshot.MessageCount - 1 downto 0 do
-        if Snapshot.Messages[I].Role = mrAssistant then
-        begin
-          Text := Snapshot.Messages[I].Parts[0].Text;
-          Break;
-        end;
-      B.Str(Text);
-      B.Key('injected');
-      B.Int(Injected);
+      B.Key('sessions');
+      B.BeginArray;
+      LNow := Int64(GetTickCount64);
+      SnapshotSessions(SnapIds, SnapTexts, SnapWs, SnapStatus, SnapCnt);
+      AppendSupersetRows(B, SnapIds, SnapTexts, SnapWs, SnapStatus, SnapCnt, LNow);
+      B.EndArray;
       B.EndObject;
       RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
       Exit;
     end;
-
-    { state/get }
-    { M12 S14: 异步模式（turn 在池任务线程）→ 过门闩取稳定快照（与 turn 串行），
-      避免跨线程读 Rt 半途状态；同步模式单线程直接读。 }
-    if FSink <> nil then
-      FGates.Acquire(SessId);
-    try
-      Snapshot := FEntries[Ent].Rt.GetState;
-    finally
-      if FSink <> nil then
-        FGates.Release(SessId);
-    end;
-    B := JsonBuilder(32);
-    B.BeginObject;
-    B.Key('id');
-    B.Str(SessId);
-    B.Key('messages');
-    B.Int(Snapshot.MessageCount);
-    B.Key('events');
-    B.Int(Snapshot.EventCount);
-    B.Key('state');
-    B.Str(Snapshot.State);
-    B.Key('bound_worktree_id');
-    B.Str(Snapshot.BoundWorktreeId);
-    B.Key('sandbox_profile');
-    B.Str(FEntries[Ent].Sess.SandboxProfile);
-    B.Key('sandbox_mode');
-    B.Str(FEntries[Ent].Sess.SandboxMode);
-    B.EndObject;
-    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
-    GAgentNotifier := PrevNotifier;
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'sessionId is required', AResponse, AHasResponse);
     Exit;
   end;
+  Ent := Find(SessId);
+  if Ent < 0 then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'unknown session: ' + SessId, AResponse, AHasResponse);
+    Exit;
+  end;
+  if HandleTurnCancel(AMsg, AResponse, AHasResponse, Ent) then
+    Exit;
+  if HandleSessionBind(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
+    Exit;
+  if HandleSessionUnbind(AMsg, AResponse, AHasResponse, SessId, Ent) then
+    Exit;
+  if HandleTurnRun(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
+    Exit;
+  if HandleStateGet(AMsg, AResponse, AHasResponse, SessId, Ent) then
+    Exit;
+end;
 
-  { 未知方法：无响应 → loop 兜底 -32601 }
-  GAgentNotifier := PrevNotifier;
+procedure TAgentServer.Handle(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
+var
+  P: TJsonValue;
+  TmpDoc: IJsonDocument;
+  PrevNotifier: TAgentServer;
+begin
+  AStop := False;
+  AHasResponse := False;
+  { M12 S4: 单线程处理中实例即通知器（多实例测试/多服务器共存不串扰） }
+  PrevNotifier := GAgentNotifier;
+  GAgentNotifier := Self;
+  try
+    if HandleNotification(AMsg, AStop) then Exit;
+    if AMsg.Kind <> rkRequest then Exit;
+    { M12 后置刀: 鉴权——设了 token 的连接必须先经 code888/auth 放行（除 auth 外
+      任何方法未鉴权即拒绝 -32001；含 initialize）。未设 token = 内部/测试直连。 }
+    if (FAuthToken <> '') and (not FAuthed) and (AMsg.Method <> 'code888/auth') then
+    begin
+      RespondError(AMsg, JSONRPC_UNAUTHORIZED,
+        'unauthorized: call code888/auth first', AResponse, AHasResponse);
+      Exit;
+    end;
+    if HandleInitialize(AMsg, AResponse, AHasResponse) then Exit;
+    if AMsg.Method = 'shutdown' then
+    begin
+      RespondResult(AMsg, 'null', AResponse, AHasResponse);
+      AStop := True;
+      Exit;
+    end;
+    { P8d: 复用解码期已解析文档（根为整条消息，params 是其子对象），
+      免二次解析；手工构造消息（ParamsDoc=nil）解析 params 文本本身。
+      TmpDoc 在本方法持有，P 零拷贝引用其 params 子对象。 }
+    TmpDoc := nil;
+    P := GetParams(AMsg, TmpDoc);
+    if HandleAuth(AMsg, AResponse, AHasResponse, P) then Exit;
+    if HandleEventSub(AMsg, AResponse, AHasResponse, P) then Exit;
+    if HandleControl(AMsg, AResponse, AHasResponse, AStop) then Exit;
+    if HandleDocuments(AMsg, AResponse, AHasResponse) then Exit;
+    if HandleSessionCreate(AMsg, AResponse, AHasResponse, P) then Exit;
+    if HandleSessionLoad(AMsg, AResponse, AHasResponse, P) then Exit;
+    if HandleSessionScoped(AMsg, AResponse, AHasResponse, P) then Exit;
+    { 未知方法：无响应 → loop 兜底 -32601 }
+  finally
+    GAgentNotifier := PrevNotifier;
+  end;
 end;
 
 { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。

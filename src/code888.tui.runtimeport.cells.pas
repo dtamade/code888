@@ -1,0 +1,598 @@
+unit code888.tui.runtimeport.cells;
+
+{**
+ * M13 S23 cells — TRuntimeBridge 内聚分组（快照/流尾/confirm/折叠/多根/优化/工作区）。
+ * 纯值记录 + 无锁 helper（调用方持桥锁）；字符串/数组经 const/var 透传零拷贝。
+ * 磁盘语义仍由 code888.session 定义，本单元仅聚合投影与状态机。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.base,
+  code888.protocol,
+  code888.session,
+  code888.tui.port,
+  code888.tui.foldpersist;
+
+type
+  { 快照镜像 cell（turn/UI 线程经桥锁交换；赋值即引用换出零拷贝） }
+  TSnapshotMirror = record
+    Snap: TSessionSnapshot;
+    Version: Int64;
+    Seen: Int64;
+  end;
+
+  { 流式尾 cell（K65/K66/K71：thinking/text 双通道 + 挂起换装标志） }
+  TStreamTail = record
+    Think: string;
+    Text: string;
+    Phase: TStreamPhase;
+    PendingWipe: Boolean;
+  end;
+
+  { confirm 状态盒（B3a：事件句柄留桥内，本盒仅待决问询值面） }
+  TConfirmBox = record
+    Pending: Boolean;
+    Answered: Boolean;
+    Approved: Boolean;
+    Feedback: string;
+    Tool: string;
+    Reason: string;
+  end;
+
+  { 工作区只读视图（M7xD19 刀 3+4：工作树派生 + 执行上下文 note 独立） }
+  TWorkspaceView = record
+    State: string;
+    Active: string;
+    Note: string;
+    Error: string;
+    ExecNote: string;
+  end;
+
+  { 优化结果 cell（S33b：不占 turn 锁的独立版本队列） }
+  TOptCell = record
+    Busy: Boolean;
+    Ok: Boolean;
+    Result: string;
+    Version: Int64;
+    Seen: Int64;
+  end;
+
+  { 折叠 Id 缓存 cell（S41：NewBound 读一次 + 写回同步） }
+  TFoldCache = record
+    Ids: TuiFoldIdArray;
+  end;
+
+{ 快照：整体赋值 + 版本++（调用方已持锁） }
+procedure SnapshotStore(var M: TSnapshotMirror; const ASnap: TSessionSnapshot); inline;
+{ 快照：版本推新即换出并标已读（True）；无推新 False }
+function SnapshotPoll(var M: TSnapshotMirror; out ASnap: TSessionSnapshot): Boolean; inline;
+
+{ 流尾：挂起换装消费 + 按 kind 分流；thinking/text 外 kind 不入通道 }
+procedure StreamTailAppend(var S: TStreamTail; const ADelta: TStreamDelta);
+{ 流尾：脏即清并报 True（调用方版本++）；干净 False }
+function StreamTailClearDirty(var S: TStreamTail): Boolean;
+{ 流尾：置挂起换装（不清屏）；已置 False，未置 True（调用方版本++） }
+function StreamTailMarkWipe(var S: TStreamTail): Boolean;
+{ 流尾：读出双通道（out 字符串引用递增零拷贝） }
+procedure StreamTailRead(const S: TStreamTail; out AThink, AText: string;
+  out APhase: TStreamPhase); inline;
+
+{ confirm：无待决即建单并报 True；重入 False }
+function ConfirmBegin(var C: TConfirmBox; const ATool, AReason: string): Boolean;
+{ confirm：有待决即解决并报 True；无待决 False（no-op） }
+function ConfirmResolve(var C: TConfirmBox; AApproved: Boolean;
+  const AFeedback: string): Boolean;
+{ confirm：拷贝展示文本 + 待决态（调用方已持锁） }
+procedure ConfirmPollCopy(const C: TConfirmBox; out ATool, AReason: string;
+  out APending: Boolean); inline;
+{ confirm：取回答面（AskConfirm 唤醒路径；调用方已持锁） }
+procedure ConfirmTakeAnswer(const C: TConfirmBox; out AApproved: Boolean;
+  out AFeedback: string); inline;
+
+{ 工作区：值面 → 状态条展示（unavailable 取 Error；ExecNote 独立拼接） }
+function WorkspaceViewToInfo(const V: TWorkspaceView): TTuiWorkspaceInfo;
+
+{ 优化：空闲即置忙并报 True；忙中重入 False }
+function OptBegin(var O: TOptCell): Boolean;
+{ 优化：回注结果 + 版本++ + 解忙 }
+procedure OptDone(var O: TOptCell; const AOut: string; AOk: Boolean);
+{ 优化：有推新即换出并标已读（True）；无推新 False }
+function OptPoll(var O: TOptCell; out AText: string; out AOk: Boolean): Boolean;
+
+{ 折叠：返回拷贝（防外部改写缓存；串引用零拷贝） }
+function FoldTakeCopy(const C: TFoldCache): TuiFoldIdArray;
+{ 折叠：精确重配并同步缓存（调用方落盘成功后） }
+procedure FoldReplace(var C: TFoldCache; const AIds: array of string);
+{ 折叠：清空缓存（NewBound/无绑定起点） }
+procedure FoldClear(var C: TFoldCache); inline;
+
+{ 多根最近聚合（K94：注册表就位且当前根隶属多目录项目 → 跨目录合并；
+  否则单桶；单源排序 + 同 id 去重取最新 + 剔空 + 先滤后帽 32） }
+function CollectRecentMetas(const AHome, ACurKey: string;
+  ARegistry: TProjectRegistry): TSessionMetaArray;
+
+{ 工作区只读派生下沉（桥仅持锁编排；.git 向上探测经 core fs，不触 workspace/git 域） }
+function CellIsGitRepoPath(const APath: string): Boolean;
+procedure WorkspaceRefresh(var V: TWorkspaceView; const ARoot, ABoundId: string);
+
+{ 折叠 JSON 经本缝（桥不直连 foldpersist；const/var 透传零拷贝） }
+function FoldIdsToJson(const AIds: array of string): string;
+function FoldTryIdsFromJson(const AJson: string; out AIds: TuiFoldIdArray;
+  out AErr: string): Boolean;
+{ 折叠盘缓存下沉（读一次/原子写；fail-soft，无抛穿透） }
+procedure FoldCacheLoad(var C: TFoldCache; const AHome, AKey, ASessId: string);
+procedure FoldCacheSave(var C: TFoldCache; const AHome, AKey, ASessId: string;
+  const AIds: array of string);
+
+{ 词法根内判定本地单源（core.path 纯串；不触 workspace.permission） }
+function CellPathWithinRoot(const ARoot, APath: string): Boolean; inline;
+{ 补全基解析下沉（相对按会话根；绝对/逃逸回落根） }
+function CellResolveListDirBase(const ARoot, ABase: string): string;
+{ 迁移目标规整下沉（trim→绝对化→去尾分隔符） }
+function CellNormalizeMoveDstRoot(const APath: string): string;
+
+implementation
+
+uses
+  nextpas.core.fs,
+  nextpas.core.fs.path,
+  nextpas.core.path,
+  nextpas.core.errors,
+  nextpas.core.exception,
+  nextpas.core.encoding,
+  nextpas.core.text.conv;
+
+procedure SnapshotStore(var M: TSnapshotMirror; const ASnap: TSessionSnapshot); inline;
+begin
+  M.Snap := ASnap;
+  Inc(M.Version);
+end;
+
+function SnapshotPoll(var M: TSnapshotMirror; out ASnap: TSessionSnapshot): Boolean; inline;
+begin
+  Result := False;
+  if M.Version = M.Seen then
+    Exit;
+  ASnap := M.Snap;
+  M.Seen := M.Version;
+  Result := True;
+end;
+
+procedure StreamTailAppend(var S: TStreamTail; const ADelta: TStreamDelta);
+begin
+  if S.PendingWipe and
+     ((ADelta.Kind = sdkTextDelta) or (ADelta.Kind = sdkThinkingDelta)) then
+  begin
+    S.Text := '';
+    S.Think := '';
+    S.Phase := spNone;
+    S.PendingWipe := False;
+  end;
+  case ADelta.Kind of
+    sdkThinkingDelta:
+      begin
+        S.Think := S.Think + ADelta.Text;
+        S.Phase := spThinking;
+      end;
+    sdkTextDelta:
+      begin
+        S.Text := S.Text + ADelta.Text;
+        S.Phase := spText;
+      end;
+  end;
+end;
+
+function StreamTailClearDirty(var S: TStreamTail): Boolean;
+begin
+  Result := (S.Text <> '') or (S.Think <> '') or
+    (S.Phase <> spNone) or S.PendingWipe;
+  if not Result then
+    Exit;
+  S.Text := '';
+  S.Think := '';
+  S.Phase := spNone;
+  S.PendingWipe := False;
+end;
+
+function StreamTailMarkWipe(var S: TStreamTail): Boolean;
+begin
+  Result := not S.PendingWipe;
+  if Result then
+    S.PendingWipe := True;
+end;
+
+procedure StreamTailRead(const S: TStreamTail; out AThink, AText: string;
+  out APhase: TStreamPhase); inline;
+begin
+  AThink := S.Think;
+  AText := S.Text;
+  APhase := S.Phase;
+end;
+
+function ConfirmBegin(var C: TConfirmBox; const ATool, AReason: string): Boolean;
+begin
+  if C.Pending then
+    Exit(False);
+  C.Pending := True;
+  C.Answered := False;
+  C.Approved := False;
+  C.Feedback := '';
+  C.Tool := ATool;
+  C.Reason := AReason;
+  Result := True;
+end;
+
+function ConfirmResolve(var C: TConfirmBox; AApproved: Boolean;
+  const AFeedback: string): Boolean;
+begin
+  if not C.Pending then
+    Exit(False);
+  C.Pending := False;
+  C.Answered := True;
+  C.Approved := AApproved;
+  C.Feedback := AFeedback;
+  Result := True;
+end;
+
+procedure ConfirmPollCopy(const C: TConfirmBox; out ATool, AReason: string;
+  out APending: Boolean); inline;
+begin
+  APending := C.Pending;
+  ATool := C.Tool;
+  AReason := C.Reason;
+end;
+
+procedure ConfirmTakeAnswer(const C: TConfirmBox; out AApproved: Boolean;
+  out AFeedback: string); inline;
+begin
+  AApproved := C.Approved;
+  AFeedback := C.Feedback;
+end;
+
+function WorkspaceViewToInfo(const V: TWorkspaceView): TTuiWorkspaceInfo;
+begin
+  Result := Default(TTuiWorkspaceInfo);
+  if V.State = 'unavailable' then
+  begin
+    Result.State := 'unavailable';
+    Result.Note := V.Error;
+  end
+  else
+  begin
+    Result.State := V.State;
+    Result.Active := V.Active;
+    Result.Note := V.Note;
+  end;
+  if V.ExecNote <> '' then
+  begin
+    if Result.Note <> '' then
+      Result.Note := Result.Note + '; ';
+    Result.Note := Result.Note + V.ExecNote;
+  end;
+end;
+
+function OptBegin(var O: TOptCell): Boolean;
+begin
+  if O.Busy then
+    Exit(False);
+  O.Busy := True;
+  O.Ok := False;
+  O.Result := '';
+  Result := True;
+end;
+
+procedure OptDone(var O: TOptCell; const AOut: string; AOk: Boolean);
+begin
+  O.Result := AOut;
+  O.Ok := AOk;
+  Inc(O.Version);
+  O.Busy := False;
+end;
+
+function OptPoll(var O: TOptCell; out AText: string; out AOk: Boolean): Boolean;
+begin
+  Result := False;
+  if O.Version = O.Seen then
+    Exit;
+  AText := O.Result;
+  AOk := O.Ok;
+  O.Seen := O.Version;
+  Result := True;
+end;
+
+function FoldTakeCopy(const C: TFoldCache): TuiFoldIdArray;
+var
+  LI: Integer;
+begin
+  Result := nil;
+  System.SetLength(Result, System.Length(C.Ids));
+  for LI := 0 to System.Length(C.Ids) - 1 do
+    Result[LI] := C.Ids[LI];
+end;
+
+procedure FoldReplace(var C: TFoldCache; const AIds: array of string);
+var
+  LI: Integer;
+begin
+  C.Ids := nil;
+  System.SetLength(C.Ids, System.Length(AIds));
+  for LI := 0 to System.Length(AIds) - 1 do
+    C.Ids[LI] := AIds[LI];
+end;
+
+procedure FoldClear(var C: TFoldCache); inline;
+begin
+  C.Ids := nil;
+end;
+
+function CollectRecentMetas(const AHome, ACurKey: string;
+  ARegistry: TProjectRegistry): TSessionMetaArray;
+var
+  LAll, LOut: TSessionMetaArray;
+  LKeys, LDirs: TStringArray;
+  LBuckets: array of TSessionMetaArray;
+  LI, LN, LP, LD, LTotal, LPos: Integer;
+
+  function Seen(const AId: string): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := False;
+    for I := 0 to LN - 1 do
+      if LOut[I].Id = AId then
+        Exit(True);
+  end;
+
+begin
+  LAll := nil;
+  LDirs := nil;
+  if ARegistry <> nil then
+  begin
+    LKeys := ARegistry.ProjectKeys;
+    for LP := 0 to System.Length(LKeys) - 1 do
+      if ARegistry.Contains(LKeys[LP], ACurKey) then
+      begin
+        LDirs := ARegistry.ListDirectories(LKeys[LP]);
+        Break;
+      end;
+    if System.Length(LDirs) > 1 then
+    begin
+      SetLength(LBuckets, System.Length(LDirs));
+      LTotal := 0;
+      for LD := 0 to System.Length(LDirs) - 1 do
+      begin
+        LBuckets[LD] := ListSessionsRecent(AHome, LDirs[LD], 32, False);
+        Inc(LTotal, System.Length(LBuckets[LD]));
+      end;
+      SetLength(LAll, LTotal);
+      LPos := 0;
+      for LD := 0 to System.Length(LBuckets) - 1 do
+        for LI := 0 to System.Length(LBuckets[LD]) - 1 do
+        begin
+          LAll[LPos] := LBuckets[LD][LI];
+          Inc(LPos);
+        end;
+    end;
+  end;
+  if System.Length(LDirs) <= 1 then
+    LAll := ListSessionsRecent(AHome, ACurKey, 32, False)
+  else
+    SortSessionsByUpdatedDesc(LAll);
+  SetLength(LOut, System.Length(LAll));
+  LN := 0;
+  for LI := 0 to High(LAll) do
+  begin
+    if (LAll[LI].MessageCount > 0) and not Seen(LAll[LI].Id) then
+    begin
+      LOut[LN] := LAll[LI];
+      Inc(LN);
+    end;
+  end;
+  if LN > 32 then
+    LN := 32;
+  SetLength(LOut, LN);
+  Result := LOut;
+end;
+
+{ core fs 向上探测 `.git`（文件或目录均命中；有界 64 层；失败 False） }
+function CellIsGitRepoPath(const APath: string): Boolean;
+var
+  Cur, Cand: string;
+  I, J, K: Integer;
+begin
+  Result := False;
+  try
+    Cur := ExcludeTrailingPathDelimiter(PathToSlash(APath));
+    if Cur = '' then
+      Exit(False);
+    for I := 0 to 64 do
+    begin
+      Cand := PathJoin2(Cur, '.git');
+      try
+        if Exists(Cand) then
+          Exit(True);
+      except
+        Exit(False);
+      end;
+      try
+        if FileExists(Cand) then
+          Exit(True);
+      except
+        Exit(False);
+      end;
+      K := 0;
+      for J := 1 to System.Length(Cur) do
+        if Cur[J] = '/' then
+          K := J;
+      if K <= 1 then
+        Exit(False);
+      Cur := Copy(Cur, 1, K - 1);
+    end;
+  except
+    Result := False;
+  end;
+end;
+
+{ 工作树只读派生（fail-closed unavailable；异常全收敛；零拷贝赋值） }
+procedure WorkspaceRefresh(var V: TWorkspaceView; const ARoot, ABoundId: string);
+begin
+  V.Note := '';
+  V.Error := '';
+  if ARoot = '' then
+  begin
+    V.State := 'unavailable';
+    V.Active := '';
+    V.Error := 'no logical root';
+    Exit;
+  end;
+  try
+    if ABoundId <> '' then
+    begin
+      V.State := 'bound_worktree';
+      V.Active := ABoundId;
+      if not CellIsGitRepoPath(ARoot) then
+      begin
+        V.State := 'unavailable';
+        V.Active := '';
+        V.Error := 'not a git repository: ' + ARoot;
+      end;
+    end
+    else
+    begin
+      if CellIsGitRepoPath(ARoot) then
+      begin
+        V.State := 'bound_main';
+        V.Active := '';
+      end
+      else
+      begin
+        V.State := 'unavailable';
+        V.Error := 'not a git repository: ' + ARoot;
+      end;
+    end;
+  except
+    on E: ECore do
+    begin
+      V.State := 'unavailable';
+      V.Error := E.Message;
+    end;
+    on E: ENextPasError do
+    begin
+      V.State := 'unavailable';
+      V.Error := E.Message;
+    end;
+    on E: Exception do
+    begin
+      V.State := 'unavailable';
+      V.Error := E.Message;
+    end;
+  end;
+end;
+
+function FoldIdsToJson(const AIds: array of string): string;
+begin
+  Result := TuiFoldIdsToJson(AIds);
+end;
+
+function FoldTryIdsFromJson(const AJson: string; out AIds: TuiFoldIdArray;
+  out AErr: string): Boolean;
+begin
+  Result := TuiTryFoldIdsFromJson(AJson, AIds, AErr);
+end;
+
+{ 读绑定会话 ui.json → 缓存（不存在/坏文件/超帽 → 空；fail-soft） }
+procedure FoldCacheLoad(var C: TFoldCache; const AHome, AKey, ASessId: string);
+var
+  LPath: string;
+  LIds: TuiFoldIdArray;
+  LErr: string;
+begin
+  FoldClear(C);
+  if ASessId = '' then
+    Exit;
+  LPath := PathJoin2(SessionPersistPath(AHome, AKey, ASessId), 'ui.json');
+  try
+    if not Exists(LPath) then
+      Exit;
+    if FileSize(LPath) > kFoldMaxBytes then
+      Exit;
+    if TuiTryFoldIdsFromJson(ReadFileText(LPath), LIds, LErr) then
+      FoldReplace(C, LIds);
+  except
+    on E: ECore do
+      ;
+    on E: ENextPasError do
+      ;
+  end;
+end;
+
+{ 缓存 → ui.json 原子写（失败静默；成功同步缓存；幂等重试） }
+procedure FoldCacheSave(var C: TFoldCache; const AHome, AKey, ASessId: string;
+  const AIds: array of string);
+var
+  LDir, LPath: string;
+begin
+  if ASessId = '' then
+    Exit;
+  LDir := SessionPersistPath(AHome, AKey, ASessId);
+  LPath := PathJoin2(LDir, 'ui.json');
+  try
+    MkdirAll(LDir);
+    WriteAtomic(LPath, StringToUTF8Bytes(TuiFoldIdsToJson(AIds)));
+    FoldReplace(C, AIds);
+  except
+    on E: ECore do
+      ;
+    on E: ENextPasError do
+      ;
+  end;
+end;
+
+function CellPathWithinRoot(const ARoot, APath: string): Boolean; inline;
+var
+  R, P: string;
+begin
+  R := ExcludeTrailingPathDelimiter(PathToSlash(ARoot));
+  P := PathToSlash(APath);
+  if R = '' then
+    Exit(P = '');
+  if R = '/' then
+    Exit(P = '/');
+  Result := (P = R) or (Pos(R + '/', P) = 1);
+end;
+
+function CellResolveListDirBase(const ARoot, ABase: string): string;
+var
+  NormRoot, NormCand: string;
+begin
+  if ABase = '' then
+    Exit(ARoot);
+  if (ABase = './') or (ABase = '.') then
+    Exit(ARoot);
+  if PathIsAbsolute(ABase) then
+  begin
+    NormCand := PathToSlash(PathNormalize(ABase));
+    NormRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
+    if (NormRoot <> '') and CellPathWithinRoot(NormRoot, NormCand) then
+      Exit(ABase);
+    Exit(ARoot);
+  end;
+  NormCand := PathToSlash(PathNormalize(PathJoinN([ARoot, ABase])));
+  NormRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
+  if (NormRoot <> '') and CellPathWithinRoot(NormRoot, NormCand) then
+    Exit(NormCand);
+  Result := ARoot;
+end;
+
+function CellNormalizeMoveDstRoot(const APath: string): string;
+begin
+  Result := FsPathAbs(Trim(APath));
+  if System.Length(Result) > 1 then
+    Result := FsPathTrimSep(Result);
+end;
+
+end.

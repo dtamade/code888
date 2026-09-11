@@ -149,39 +149,51 @@ end;
 
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
 var
-  LLo, LHi, LMid, LCol: Integer;
+  LPos, LWidth, LLen: Integer;
+  LGR: TGraphemeResult;
 begin
   Result := 0;
   if (ACol <= 0) or (System.Length(S) = 0) then
     Exit;
-  { 二分：ColWidthUpTo 单调不减 }
-  LLo := 0;
-  LHi := System.Length(S);
-  while LLo < LHi do
+  { 单遍线性：逐 grapheme 累宽，宽超限即停（与二分语义等价，结果恒落 grapheme 边界） }
+  LLen := System.Length(S);
+  LPos := 0;
+  LWidth := 0;
+  while LPos < LLen do
   begin
-    LMid := (LLo + LHi + 1) div 2;
-    LCol := ColWidthUpToLocal(S, LMid);
-    if LCol <= ACol then
-      LLo := LMid
-    else
-      LHi := LMid - 1;
+    LGR := GraphemeNext(PByte(S) + LPos, LLen - LPos);
+    if LGR.ByteLen <= 0 then
+      Break;
+    if LWidth + LGR.Width > ACol then
+      Break;
+    Inc(LPos, LGR.ByteLen);
+    Inc(LWidth, LGR.Width);
   end;
-  Result := LLo;
+  Result := LPos;
 end;
 
 function SelText(const ALines: array of string; const ASel: TTextSelection): string;
 var
   LSel: TTextSelection;
-  LI, LY: Integer;
-  LStart, LLen: Integer;
+  LI, LY, LIter: Integer;
+  LStart, LLen, LSlice, LTotal, LDest, LLineLen: Integer;
   LLine: string;
+  LStarts: array of Integer;
+  LSlices: array of Integer;
 begin
   Result := '';
   if not ASel.Active then
     Exit;
   LSel := SelNormalize(ASel);
   { LI = ALines 相对下标；LY = 绝对逻辑行（ALines[0] ↔ Anchor.Y 行）。
-    数组长于选区跨度时在 Head 行截断。 }
+    数组长于选区跨度时在 Head 行截断。单次 SetLength 预分配 + Move 填充，
+    行边界缓存复用（填充遍不重算 BytePos）。 }
+  if System.High(ALines) < 0 then
+    Exit;
+  System.SetLength(LStarts, System.Length(ALines));
+  System.SetLength(LSlices, System.Length(ALines));
+  LIter := 0;
+  LTotal := 0;
   for LI := 0 to System.High(ALines) do
   begin
     LY := LSel.Anchor.Y + LI;
@@ -196,10 +208,42 @@ begin
       LLen := BytePosForCol(LLine, LSel.Head.X) - LStart + 1
     else
       LLen := System.Length(LLine) - LStart;
+    LSlice := 0;
     if LLen > 0 then
-      Result := Result + System.Copy(LLine, LStart + 1, LLen);
+    begin
+      LLineLen := System.Length(LLine);
+      if LStart < LLineLen then
+      begin
+        LSlice := LLen;
+        if LSlice > LLineLen - LStart then
+          LSlice := LLineLen - LStart;
+      end;
+    end;
+    LStarts[LIter] := LStart;
+    LSlices[LIter] := LSlice;
+    Inc(LTotal, LSlice);
     if LY < LSel.Head.Y then
-      Result := Result + #10;
+      Inc(LTotal);
+    Inc(LIter);
+  end;
+  if (LIter = 0) or (LTotal = 0) then
+    Exit;
+  System.SetLength(Result, LTotal);
+  LDest := 0;
+  for LI := 0 to LIter - 1 do
+  begin
+    LSlice := LSlices[LI];
+    if LSlice > 0 then
+    begin
+      LLine := ALines[LI];
+      System.Move(LLine[1 + LStarts[LI]], Result[1 + LDest], LSlice);
+      Inc(LDest, LSlice);
+    end;
+    if LSel.Anchor.Y + LI < LSel.Head.Y then
+    begin
+      Result[1 + LDest] := #10;
+      Inc(LDest);
+    end;
   end;
 end;
 

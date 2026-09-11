@@ -24,7 +24,8 @@ uses
   code888.workspace.permission,
   code888.tui.foldpersist,
   code888.tui.port,
-  code888.tui.runtimeport;
+  code888.tui.runtimeport,
+  tuitest.fakeport;
 
 var
   GHome: string;

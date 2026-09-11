@@ -68,6 +68,9 @@ procedure TestTokenSummary_Compact;
 begin
   CheckEqual('1.5K', FormatTokensCompact(1500), '1500 -> 1.5K compact');
   CheckEqual('1.5K', FormatTokensCompact(1500), 'reuse compact');
+  { 本地实现与 tui.tree 同语义（S42 half-up）：边界进位钉住 }
+  CheckEqual('1.05K', FormatTokensCompact(1050), '1050 -> 1.05K');
+  CheckEqual('1000K', FormatTokensCompact(999999), '999999 -> 1000K carry');
 end;
 
 procedure TestSessionChildSummary;

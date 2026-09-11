@@ -62,7 +62,7 @@ type
     Handle False = 流中止（failed/error 帧或 chunk json 错 → sdkError 已入列）。
     锚三家：codex/grok-build eventsource_stream 字节流增量、
     opencode chunk 消费，无一家整包缓冲。 }
-  TResponsesStreamMapper = class
+  TResponsesStreamMapper = class(TSSEDeltaMapperBase)
   private
     FBuckets: TRespToolBucketArray;
     FSawEnd: Boolean;
@@ -72,37 +72,25 @@ type
     FReported: Integer;
     FStopped: Boolean;    { Handle False 后置位；Finish 只封口不合成 }
     FSealed: Boolean;
-    { K69 头后中断合成错误帧（transport_error；与另两适配器同码） }
-    procedure SynthError(const ACode, AMsg: string);
   public
     constructor Create;
     { 喂一个 data payload（JSON 文本）；False = 流应中止 }
-    function Handle(const APayload: string): Boolean;
+    function Handle(const APayload: string): Boolean; override;
     { EOF 收束：合成缺失 end（幂等；中止流只封口） }
-    procedure Finish;
+    procedure Finish; override;
     { 取走已定稿的下一个 delta；无货返回 False }
-    function TakeNext(out Delta: TStreamDelta): Boolean;
+    function TakeNext(out Delta: TStreamDelta): Boolean; override;
+    { K69 头后中断合成错误帧（transport_error；与另两适配器同码） }
+    procedure SynthError(const ACode, AMsg: string); override;
   end;
 
   { 活流 completion：feeder+reader+mapper 泵（与 anthropic K64 泵同构；
     [DONE] 非 responses 协议尾，仅跳过）。
     语义偏差（已记录）：mid-stream 错误缓冲版走 raise，活流版以 sdkError
     delta 收束后 False——观察者可先收到部分内容再收错误。 }
-  TResponsesLSSECompletion = class(TInterfacedObject, ILLMCompletion)
-  private
-    FReader: IReader;
-    FFeeder: TSSEFeeder;
-    FMapper: TResponsesStreamMapper;
-    FFinished: Boolean;
-    FCancelled: Boolean;
-    FCancelEmitted: Boolean;
-    { K69：头后中断探测面（nil = reader 无装饰 → 干净 EOF 优雅语义） }
-    FErrorAware: ISSEErrorAware;
-    procedure FeedEvents(const Evs: TSSEventArray);
+  TResponsesLSSECompletion = class(TLSSECompletion)
   public
-    constructor Create(const AReader: IReader);
-    function NextDelta(out Delta: TStreamDelta): Boolean;
-    procedure Cancel;
+    constructor Create(const AReader: IReader); reintroduce;
   end;
 
   TResponsesProvider = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts)
@@ -670,101 +658,11 @@ begin
 end;
 
 constructor TResponsesLSSECompletion.Create(const AReader: IReader);
-begin
-  inherited Create;
-  FReader := AReader;
-  FFeeder := TSSEFeeder.Create;
-  FMapper := TResponsesStreamMapper.Create;
-  FFinished := False;
-  FCancelled := False;
-  FCancelEmitted := False;
-  { K69：能力探测——装饰 reader 才有头后中断语义 }
-  if AReader.QueryInterface(ISSEErrorAware, FErrorAware) <> 0 then
-    FErrorAware := nil;
-end;
-
-procedure TResponsesLSSECompletion.FeedEvents(const Evs: TSSEventArray);
 var
-  I: Integer;
+  M: TResponsesStreamMapper;
 begin
-  for I := 0 to High(Evs) do
-  begin
-    { 防御一致：[DONE] 非 responses 协议尾（尾=completed/EOF），仅跳过 }
-    if IsSSEDonePayload(Evs[I].Data) then
-      Continue;
-    if not FMapper.Handle(Evs[I].Data) then
-    begin
-      FFinished := True; { 错误帧/json 错：sdkError 已入列，停止读 }
-      Break;
-    end;
-  end;
-end;
-
-function TResponsesLSSECompletion.NextDelta(out Delta: TStreamDelta): Boolean;
-var
-  Evs: TSSEventArray;
-  Buf: array[0..4095] of Byte;
-  S: string;
-  N: SizeInt;
-  LErr: string;
-begin
-  { Cancel 语义与 TBufferedCompletion 一致：frCancelled 收束一次 }
-  if FCancelled then
-  begin
-    if FCancelEmitted then
-    begin
-      Delta := EmptyStreamDelta;
-      Exit(False);
-    end;
-    FCancelEmitted := True;
-    Delta := EmptyStreamDelta;
-    Delta.Kind := sdkMessageEnd;
-    Delta.FinishReason := frCancelled;
-    Delta.Done := True;
-    Exit(True);
-  end;
-
-  repeat
-    if FMapper.TakeNext(Delta) then
-      Exit(True);
-    if FFinished or (FReader = nil) then
-      Break;
-    N := SizeInt(FReader.Read(Buf[0], SizeOf(Buf)));
-    if N <= 0 then
-    begin
-      FReader := nil;
-      FFeeder.Finish(Evs);  { EOF 残余帧镜像 ParseSSE 语义 }
-      FeedEvents(Evs);
-      { K69：头后传输中断 → sdkError 收束（锚 codex Transport 上浮——
-        断连绝不静默定稿）；干净 EOF → 既有合成 end（幂等） }
-      if (FErrorAware <> nil) and FErrorAware.TerminalError(LErr) then
-      begin
-        FMapper.SynthError('transport_error', LErr);
-        FFinished := True;
-      end
-      else
-      begin
-        FMapper.Finish;       { 幂等；completed 场景已定稿 }
-        FFinished := True;
-      end;
-    end
-    else
-    begin
-      SetLength(S, N);
-      Move(Buf[0], S[1], N);
-      FFeeder.Feed(S, Evs);
-      FeedEvents(Evs);
-    end;
-  until False;
-  Delta := EmptyStreamDelta;
-  Result := False;
-end;
-
-procedure TResponsesLSSECompletion.Cancel;
-begin
-  FCancelled := True;
-  FFinished := True;
-  FReader := nil;
+  M := TResponsesStreamMapper.Create;
+  inherited Create(AReader, M, sseDoneSkip);
 end;
 
 function ParseResponsesSSE(const Body: string; out Acc: TStreamDeltaArray;

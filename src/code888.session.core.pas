@@ -478,8 +478,36 @@ end;
 
 procedure TSession.DisablePersist;
 begin
-  FPersist := False;
-  FEventFile := nil;
+  FMu.Acquire;
+  try
+    try
+      try
+        if FPersist then
+          FlushPersist;
+      finally
+        FPersist := False;
+        FEventFile := nil;
+        FSyncPending := 0;
+      end;
+    except
+      on E: ESessionOpFailed do
+        raise;
+      on E: ECore do
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: disable persist sync: ' + E.Message,
+          'Check disk space, permissions, and CODE888_HOME path');
+      on E: ENextPasError do
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: disable persist sync: ' + E.Message,
+          'Check disk space, permissions, and CODE888_HOME path');
+      on E: TObject do
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: disable persist sync foreign: ' + CurrentExceptionMessage,
+          'Check disk space, permissions, and CODE888_HOME path');
+    end;
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TSession.RequireWritable(const Op: string);
@@ -503,8 +531,8 @@ begin
   Result := 0;
   if not FPersist then
     Exit;
-  S := EventToJSON(Ev) + #10;
   try
+    S := EventToJSON(Ev) + #10;
     EnsureEventFile;
     if FEventFile = nil then
       Exit;
@@ -522,6 +550,8 @@ begin
     end;
     Result := L;
   except
+    on E: ESessionOpFailed do
+      raise;
     on E: ECore do
       raise ESessionOpFailed.CreateEx(
         'SessionOpFailed: append events.jsonl: ' + E.Message,
@@ -529,6 +559,10 @@ begin
     on E: ENextPasError do
       raise ESessionOpFailed.CreateEx(
         'SessionOpFailed: append events.jsonl: ' + E.Message,
+        'Check disk space, permissions, and CODE888_HOME path');
+    on E: TObject do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: append events.jsonl foreign: ' + CurrentExceptionMessage,
         'Check disk space, permissions, and CODE888_HOME path');
   end;
 end;

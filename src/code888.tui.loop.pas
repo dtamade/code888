@@ -73,6 +73,9 @@ type
 
 implementation
 
+uses
+  code888.tui.app.status; { turn 谓词/计时单源（app.pas 薄转发已删，直调实现） }
+
 constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: IRuntimePort;
   const ATheme: TTuiTheme);
 begin

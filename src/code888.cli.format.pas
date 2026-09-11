@@ -1,0 +1,235 @@
+unit code888.cli.format;
+{**
+ * CLI 输出单源：session/worktree 纯格式化 + doctor 行文案 + 补全词表 + 执行上下文报告 + 帮助文本。
+ * 纯数据无 IO（PrintHelp 除外）；零拷贝：预分配 builder + 引用共享，无逐元复制。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  code888.session,
+  code888.workspace.worktree.store,
+  code888.cli.types;
+
+function SessionMetaToPlain(const AList: TSessionMetaArray): string;
+function SessionMetaToJSON(const AList: TSessionMetaArray): string;
+function WorktreeEntriesToPlain(const AList: TWorktreeEntryArray): string;
+function DoctorRowText(const AItem: TDiagItem): string;
+function CompletionCommandWords: string;
+function CompletionOptionWords: string;
+function CompletionBashWords: string;
+function CompletionZshText: string;
+function ExecContextReportText(const AProfile, AMode, AProvider: string): string;
+procedure PrintHelp;
+
+implementation
+
+uses
+  nextpas.core.base,
+  nextpas.core.text.builder,
+  nextpas.core.text;
+
+function SessionMetaToPlain(const AList: TSessionMetaArray): string;
+var
+  I: Integer;
+  B: IStringBuilder;
+  LCap: SizeUInt;
+  LBind: string;
+  LProv: string;
+begin
+  if Length(AList) = 0 then
+    Exit('');
+  LCap := 0;
+  for I := 0 to High(AList) do
+  begin
+    if AList[I].BoundWorktreeId = '' then
+      LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].UpdatedAt) +
+        Length(AList[I].Title) + Length(AList[I].ProviderName) + 65)
+    else
+      LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].UpdatedAt) +
+        Length(AList[I].BoundWorktreeId) + Length(AList[I].Title) +
+        Length(AList[I].ProviderName) + 64);
+  end;
+  B := MakeStringBuilder(TBufEstimateWithMin(
+    TBufEstimateForJoin(LCap, SizeUInt(Length(AList)), 1)));
+  for I := 0 to High(AList) do
+  begin
+    if I > 0 then
+      B.AppendChar(#10);
+    LBind := AList[I].BoundWorktreeId;
+    if LBind = '' then
+      LBind := '-';
+    LProv := AList[I].ProviderName;
+    if LProv = '' then
+      LProv := '-';
+    B.AppendStr(AList[I].Id);
+    B.AppendStr('  ');
+    B.AppendStr(AList[I].UpdatedAt);
+    B.AppendStr('  msgs=');
+    B.AppendInt(AList[I].MessageCount);
+    B.AppendStr('  events=');
+    B.AppendInt(AList[I].EventCount);
+    B.AppendStr('  bound=');
+    B.AppendStr(LBind);
+    B.AppendStr('  provider=');
+    B.AppendStr(LProv);
+    if AList[I].Title <> '' then
+    begin
+      B.AppendStr('  ');
+      B.AppendStr(AList[I].Title);
+    end;
+  end;
+  Result := B.ToString;
+end;
+
+function SessionMetaToJSON(const AList: TSessionMetaArray): string;
+var
+  I: Integer;
+  B: IStringBuilder;
+  LCap: SizeUInt;
+begin
+  if Length(AList) = 0 then
+    Exit('[]');
+  LCap := 0;
+  for I := 0 to High(AList) do
+    LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].WorkspaceKey) +
+      Length(AList[I].Root) + Length(AList[I].Title) + Length(AList[I].UpdatedAt) +
+      Length(AList[I].BoundWorktreeId) + Length(AList[I].SandboxProfile) +
+      Length(AList[I].SandboxMode) + Length(AList[I].ParentSessionId) +
+      Length(AList[I].ProjectId) + 256);
+  B := MakeStringBuilder(TBufEstimateWithMin(
+    TBufEstimateForJoin(LCap, SizeUInt(Length(AList)), 1) + 2));
+  B.AppendChar('[');
+  for I := 0 to High(AList) do
+  begin
+    if I > 0 then
+      B.AppendChar(',');
+    B.AppendStr(MetaToJSON(AList[I]));
+  end;
+  B.AppendChar(']');
+  Result := B.ToString;
+end;
+
+function WorktreeEntriesToPlain(const AList: TWorktreeEntryArray): string;
+var
+  I: Integer;
+  B: IStringBuilder;
+  LCap: SizeUInt;
+begin
+  if Length(AList) = 0 then
+    Exit('');
+  LCap := 0;
+  for I := 0 to High(AList) do
+    LCap := LCap + SizeUInt(Length(AList[I].Id) + Length(AList[I].Path) + 2);
+  B := MakeStringBuilder(TBufEstimateWithMin(
+    TBufEstimateForJoin(LCap, SizeUInt(Length(AList)), 1)));
+  for I := 0 to High(AList) do
+  begin
+    if I > 0 then
+      B.AppendChar(#10);
+    B.AppendStr(AList[I].Id);
+    B.AppendStr('  ');
+    B.AppendStr(AList[I].Path);
+  end;
+  Result := B.ToString;
+end;
+
+function DoctorRowText(const AItem: TDiagItem): string;
+begin
+  if AItem.Ok then
+    Exit('ok:   ' + AItem.Name);
+  if AItem.Severe then
+    Result := 'fail: ' + AItem.Name
+  else
+    Result := 'warn: ' + AItem.Name;
+  if AItem.Detail <> '' then
+    Result := Result + ' — ' + AItem.Detail;
+end;
+
+function CompletionCommandWords: string;
+begin
+  Result := 'version help analyze session worktree tui server doctor completion';
+end;
+
+function CompletionOptionWords: string;
+begin
+  Result := '-r -c -s --resume --continue --session-id --config --tools --format ' +
+    '--allow --deny --profile --sandbox --provider --output-last-message ' +
+    '--stdio --out --addr --port --uds --ref --materializer --mode';
+end;
+
+function CompletionBashWords: string;
+begin
+  Result := CompletionCommandWords + ' ' + CompletionOptionWords;
+end;
+
+function CompletionZshText: string;
+var
+  Words: TStringArray;
+  B: IStringBuilder;
+  I: Integer;
+begin
+  B := MakeStringBuilder;
+  B.AppendStr('#compdef code888');
+  B.AppendStr(#10'_arguments ''1:command:(' + CompletionCommandWords + ')'' \');
+  Words := TextSplit(CompletionOptionWords, ' ');
+  for I := 0 to High(Words) do
+  begin
+    B.AppendStr(#10'  ''' + Words[I] + '''');
+    if I < High(Words) then
+      B.AppendStr(' \');
+  end;
+  Result := B.ToString;
+end;
+
+function ExecContextReportText(const AProfile, AMode, AProvider: string): string;
+begin
+  if (AProfile = '') and (AMode = '') and (AProvider = '') then
+    Exit('');
+  Result := 'exec_context sandbox_profile=' + AProfile +
+    ' sandbox_mode=' + AMode + ' provider=' + AProvider;
+end;
+
+procedure PrintHelp;
+begin
+  WriteLn('Usage: code888 [session-flags] <command> [options]');
+  WriteLn;
+  WriteLn('Session flags (D23, mutually exclusive):');
+  WriteLn('  -r, --resume <id>   Load existing session; missing → exit 1; corrupt → 2');
+  WriteLn('  -c, --continue      Resume most recent under workspace-key; empty → 1; corrupt → 2');
+  WriteLn('  -s, --session-id <id>  Load existing or create id under workspace-key');
+  WriteLn;
+  WriteLn('Commands:');
+  WriteLn('  version          Print version and exit');
+  WriteLn('  help, --help     Show this help');
+  WriteLn('  analyze <prompt…>  Run a single analysis turn (uses session store)');
+  WriteLn('  doctor           Environment self-check (--format json)');
+  WriteLn('  session list     List sessions under the current workspace');
+  WriteLn('  worktree list    List managed worktrees under the current repository');
+  WriteLn('  worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]');
+  WriteLn('                   Create a managed worktree (.code888/worktrees/)');
+  WriteLn('  worktree remove <id>  Remove a managed worktree');
+  WriteLn('  worktree apply <id> [--mode commits|patch|dirty|three_way]');
+  WriteLn('                   Apply a managed worktree (default commits)');
+  WriteLn('  completion <shell>  Generate shell completion (bash|zsh)');
+  WriteLn('  server lsp       LSP server over stdio (--stdio; --tools enables built-in tool surface)');
+  WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]; --uds exclusive);');
+  WriteLn('                   auth: CODE888_SERVER_PASSWORD / home server.auth (0600)');
+  WriteLn('                   --tools enables built-in tool surface');
+  WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
+  WriteLn;
+  WriteLn('Options:');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list: plain|json; worktree: plain only)');
+  WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
+  WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
+  WriteLn('                             mismatch with session record -> reject)');
+  WriteLn('  --sandbox <s>              Explicit sandbox identity (none|bwrap; analyze only, same check)');
+  WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|');
+  WriteLn('                             openai_responses|replay; analyze only, default fake)');
+  WriteLn;
+  WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error | 4 doctor env problem | 5 completion unsupported');
+end;
+
+end.

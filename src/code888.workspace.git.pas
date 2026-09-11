@@ -81,8 +81,9 @@ function OpenCoreRepository(const APath: string): nextpas.core.git.IGitRepositor
 function GitDiscoverRepository(const AStartPath: string): string;
 function GitIsRepository(const APath: string): Boolean;
 
-{ B158: 主仓根归一——linked worktree 内启动时经 `git rev-parse --git-common-dir`
-  回到主仓根（托管注册表只在主仓一份；在树内 list/create/remove 否则落空/嵌套）。
+{ B158: 主仓根归一——linked worktree 内启动时经 core.git 仓库 Path（gitdir 内
+  `/worktrees/` 段）回到主仓根（托管注册表只在主仓一份；在树内 list/create/remove
+  否则落空/嵌套），不 spawn git，不依赖其它 code888 单元。
   失败/统一目录尾段非 .git（bare/子模块等）→ fail-soft 回发现根。
   对照 TUI K95 common dir 归一（`ResolveProjectKeys.IdentityRoot`），cli 经工厂复用。 }
 function GitMainRoot(const AStartPath: string): string;
@@ -442,7 +443,9 @@ begin
   if Found = '' then
     Exit;
   try
-    { git CLI 兜底路径与 worktree 物化一致（copy/cow/remove 同款 git 可执行单点） }
+    { git CLI 兜底路径与 worktree 物化一致（copy/cow/remove 同款 git 可执行单点）；
+      linked worktree 须 common-dir 语义，core 句柄 Path 不透传 gitdir 间接层，
+      纯 Path 解析在此断裂（B158 回归实证），故保留 CLI }
     Out := RunIn(GitExecutablePath, ['rev-parse', '--git-common-dir'], Found);
     if Out.ExitCode <> 0 then
       Exit;

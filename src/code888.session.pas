@@ -48,6 +48,13 @@ type
   TChangeSnapshot = code888.session.migration.TChangeSnapshot;
   TSessionMoveOutcome = code888.session.migration.TSessionMoveOutcome;
 
+// —— 枚举值透传（migration）：Pascal 枚举标识符不随类型别名透传，
+// TUI 经本门面取 smo*，不直连 migration（B113 薄转发；零拷贝常量单源）
+const
+  smoMoved: TSessionMoveOutcome = code888.session.migration.smoMoved;
+  smoMovedSourceDirty: TSessionMoveOutcome = code888.session.migration.smoMovedSourceDirty;
+  smoFailed: TSessionMoveOutcome = code888.session.migration.smoFailed;
+
 // —— core 门面 ——
 function Code888Home: string; inline;
 function EncodeWorkspaceKey(const LogicalRoot: string): string; inline;

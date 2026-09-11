@@ -6,6 +6,10 @@ unit code888.protocol;
  * JSON 宿主：nextpas.core.json（Parse + Builder）。
  * 域内「JSON 值」用 TOwnedJson（owned 文本）持有——core 的 TJsonValue 是
  * 借用视图，不能安全长期存在 record 里（比误存指针更正确）。
+ * 内部分层单向：types → construct → enum/validate/derive → fold → codec。
+ * 校验子域（Validate*）与应用子域（Apply*/Finish/Fold/盖章）单向依赖：
+ * 应用入口先经 ValidateStreamDelta 门控，不内嵌校验规则。
+ * codec 仅实现节内部复用；新增编解码走 CONTRACT §7 新单元。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -1576,11 +1580,120 @@ begin
   end;
 end;
 
+{ ── 应用子域：按 kind 分派的小过程（var/const 原位操作，无拷贝） ── }
+
+function ApplyToolUseStart(var B: TAssistantBuild; const D: TStreamDelta;
+  out Err: string): Boolean;
+var
+  N, I: Integer;
+begin
+  { 允许多 index 并行 open（同 id 重复 start 仍拒绝） }
+  if (D.ToolId <> '') and (FindOpenToolIndex(B, D.ToolId) >= 0) then
+  begin
+    Err := 'ApplyStreamDelta: duplicate tool_use_start id';
+    Exit(False);
+  end;
+  { P9: 空 id start 同判——FindOpenToolIndex 无 id 时仅在恰好一个 open
+    时返回 0（无法消歧），须显式扫描空 id 重复（混合 [t1]+空 id 合法） }
+  if D.ToolId = '' then
+    for I := 0 to B.OpenToolCount - 1 do
+      if B.OpenTools[I].Id = '' then
+      begin
+        Err := 'ApplyStreamDelta: duplicate tool_use_start id';
+        Exit(False);
+      end;
+  if B.OpenToolCount = 0 then
+    FlushAccums(B); { 首个 tool 前冲刷 text/thinking }
+  EnsureOpenCap(B, B.OpenToolCount + 1);
+  N := B.OpenToolCount;
+  Inc(B.OpenToolCount);
+  B.OpenTools[N].Id := D.ToolId;
+  B.OpenTools[N].Name := D.ToolName;
+  B.OpenTools[N].Input := JSON_EMPTY_OBJECT;
+  B.OpenTools[N].Status := tsPending;
+  SyncOpenToolMirror(B);
+  Err := '';
+  Result := True;
+end;
+
+function ApplyToolUseEnd(var B: TAssistantBuild; const D: TStreamDelta;
+  out Err: string): Boolean;
+var
+  Oi: Integer;
+  Call: TToolCall;
+begin
+  Oi := FindOpenToolIndex(B, D.ToolId);
+  Call.Id := D.ToolId;
+  if D.ToolName <> '' then
+    Call.Name := D.ToolName
+  else if Oi >= 0 then
+    Call.Name := B.OpenTools[Oi].Name
+  else if B.HasOpenTool then
+    Call.Name := B.OpenTool.Name
+  else
+    Call.Name := '';
+  if Call.Name = '' then
+  begin
+    Err := 'ApplyStreamDelta: tool_use_end missing name';
+    Exit(False);
+  end;
+  if D.ToolInput <> '' then
+    Call.Input := D.ToolInput
+  else
+    Call.Input := JSON_EMPTY_OBJECT;
+  Call.Status := tsPending;
+  if not ValidateToolCall(Call, Err) then
+    Exit(False);
+  AppendToolPart(B, MakeToolUsePart(Call));
+  if Oi >= 0 then
+    RemoveOpenToolAt(B, Oi)
+  else
+  begin
+    { end 无匹配 open：仍接受 part（容错）；清空镜像若已空 }
+    SyncOpenToolMirror(B);
+  end;
+  Err := '';
+  Result := True;
+end;
+
+function ApplyMessageEnd(var B: TAssistantBuild; const D: TStreamDelta;
+  out Err: string): Boolean;
+begin
+  if B.OpenToolCount > 0 then
+  begin
+    Err := 'ApplyStreamDelta: message_end with open tool_use';
+    Exit(False);
+  end;
+  FlushAccums(B);
+  B.FinishReason := D.FinishReason;
+  B.HasUsage := D.HasUsage;
+  if D.HasUsage then
+    B.Usage := D.Usage
+  else
+    B.Usage := EmptyUsage;
+  B.Done := True;
+  Err := '';
+  Result := True;
+end;
+
+function ApplyErrorDelta(var B: TAssistantBuild; const D: TStreamDelta;
+  out Err: string): Boolean;
+begin
+  B.Failed := True;
+  B.Done := True;
+  B.ErrorCode := D.ErrorCode;
+  B.ErrorMessage := D.ErrorMessage;
+  if B.ErrorMessage = '' then
+    B.ErrorMessage := D.ErrorCode;
+  Err := B.ErrorMessage;
+  Result := False;
+end;
+
+{ 应用子域分发：终端态门控 + 校验门控后按 kind 委派，不含规则细节 }
 function ApplyStreamDelta(var B: TAssistantBuild; const D: TStreamDelta;
   out Err: string): Boolean;
 var
-  N, Oi, I: Integer;
-  Call: TToolCall;
+  Oi: Integer;
 begin
   if B.Done or B.Failed then
   begin
@@ -1606,33 +1719,8 @@ begin
         AppendThinkSeg(B, D.Text);
       end;
     sdkToolUseStart:
-      begin
-        { 允许多 index 并行 open（同 id 重复 start 仍拒绝） }
-        if (D.ToolId <> '') and (FindOpenToolIndex(B, D.ToolId) >= 0) then
-        begin
-          Err := 'ApplyStreamDelta: duplicate tool_use_start id';
-          Exit(False);
-        end;
-        { P9: 空 id start 同判——FindOpenToolIndex 无 id 时仅在恰好一个 open
-          时返回 0（无法消歧），须显式扫描空 id 重复（混合 [t1]+空 id 合法） }
-        if D.ToolId = '' then
-          for I := 0 to B.OpenToolCount - 1 do
-            if B.OpenTools[I].Id = '' then
-            begin
-              Err := 'ApplyStreamDelta: duplicate tool_use_start id';
-              Exit(False);
-            end;
-        if B.OpenToolCount = 0 then
-          FlushAccums(B); { 首个 tool 前冲刷 text/thinking }
-        EnsureOpenCap(B, B.OpenToolCount + 1);
-        N := B.OpenToolCount;
-        Inc(B.OpenToolCount);
-        B.OpenTools[N].Id := D.ToolId;
-        B.OpenTools[N].Name := D.ToolName;
-        B.OpenTools[N].Input := JSON_EMPTY_OBJECT;
-        B.OpenTools[N].Status := tsPending;
-        SyncOpenToolMirror(B);
-      end;
+      if not ApplyToolUseStart(B, D, Err) then
+        Exit(False);
     sdkToolUseDelta:
       begin
         Oi := FindOpenToolIndex(B, D.ToolId);
@@ -1648,65 +1736,14 @@ begin
         { fragments are provider-private; domain trusts tool_use_end.ToolInput }
       end;
     sdkToolUseEnd:
-      begin
-        Oi := FindOpenToolIndex(B, D.ToolId);
-        Call.Id := D.ToolId;
-        if D.ToolName <> '' then
-          Call.Name := D.ToolName
-        else if Oi >= 0 then
-          Call.Name := B.OpenTools[Oi].Name
-        else if B.HasOpenTool then
-          Call.Name := B.OpenTool.Name
-        else
-          Call.Name := '';
-        if Call.Name = '' then
-        begin
-          Err := 'ApplyStreamDelta: tool_use_end missing name';
-          Exit(False);
-        end;
-        if D.ToolInput <> '' then
-          Call.Input := D.ToolInput
-        else
-          Call.Input := JSON_EMPTY_OBJECT;
-        Call.Status := tsPending;
-        if not ValidateToolCall(Call, Err) then
-          Exit(False);
-        AppendToolPart(B, MakeToolUsePart(Call));
-        if Oi >= 0 then
-          RemoveOpenToolAt(B, Oi)
-        else
-        begin
-          { end 无匹配 open：仍接受 part（容错）；清空镜像若已空 }
-          SyncOpenToolMirror(B);
-        end;
-      end;
-    sdkMessageEnd:
-      begin
-        if B.OpenToolCount > 0 then
-        begin
-          Err := 'ApplyStreamDelta: message_end with open tool_use';
-          Exit(False);
-        end;
-        FlushAccums(B);
-        B.FinishReason := D.FinishReason;
-        B.HasUsage := D.HasUsage;
-        if D.HasUsage then
-          B.Usage := D.Usage
-        else
-          B.Usage := EmptyUsage;
-        B.Done := True;
-      end;
-    sdkError:
-      begin
-        B.Failed := True;
-        B.Done := True;
-        B.ErrorCode := D.ErrorCode;
-        B.ErrorMessage := D.ErrorMessage;
-        if B.ErrorMessage = '' then
-          B.ErrorMessage := D.ErrorCode;
-        Err := B.ErrorMessage;
+      if not ApplyToolUseEnd(B, D, Err) then
         Exit(False);
-      end;
+    sdkMessageEnd:
+      if not ApplyMessageEnd(B, D, Err) then
+        Exit(False);
+    sdkError:
+      if not ApplyErrorDelta(B, D, Err) then
+        Exit(False);
   end;
   Err := '';
   Result := True;
@@ -1794,12 +1831,28 @@ begin
   Result := FoldStreamDeltas(Deltas, AId, M, Err, L);
 end;
 
+{ K73 盖章子域：Fold/Build 完成后独立步骤，不混入 Apply/Finish }
+procedure StampThinkingDurations(var M: TMessage;
+  const AThinkMsList: TInt64Array);
+var
+  I, K: Integer;
+begin
+  K := 0;
+  for I := 0 to High(M.Parts) do
+    if M.Parts[I].Kind = pkThinking then
+    begin
+      if (K <= High(AThinkMsList)) and (AThinkMsList[K] > 0) then
+        M.Parts[I].DurationMs := AThinkMsList[K];
+      Inc(K);
+    end;
+end;
+
 function FoldStreamDeltas(const Deltas: array of TStreamDelta;
   const AId: string; out M: TMessage; out Err: string;
   const AThinkMsList: TInt64Array): Boolean;
 var
   B: TAssistantBuild;
-  I, K: Integer;
+  I: Integer;
 begin
   B := InitAssistantBuild;
   for I := 0 to High(Deltas) do
@@ -1809,16 +1862,7 @@ begin
   { K73：多段思考窗口盖章——第 k 个 pkThinking part 盖 List[k]
     （<=0 或越界 = 未测量，不盖） }
   if Result then
-  begin
-    K := 0;
-    for I := 0 to High(M.Parts) do
-      if M.Parts[I].Kind = pkThinking then
-      begin
-        if (K <= High(AThinkMsList)) and (AThinkMsList[K] > 0) then
-          M.Parts[I].DurationMs := AThinkMsList[K];
-        Inc(K);
-      end;
-  end;
+    StampThinkingDurations(M, AThinkMsList);
 end;
 
 function StreamDeltasTransportBroken(
@@ -1860,13 +1904,19 @@ begin
   Result := True;
 end;
 
-function ToolCallToBuilder(B: IJsonBuilder; const C: TToolCall): Boolean;
+{ codec 内部复用：ToolCall 字段发射单点，Part/Call 共用防漂移 }
+procedure EmitToolCallFields(B: IJsonBuilder; const C: TToolCall);
 begin
-  B.BeginObject;
   B.Key('id'); B.Str(C.Id);
   B.Key('name'); B.Str(C.Name);
   B.Key('input'); B.RawJson(RawOrEmptyObject(C.Input));
   B.Key('status'); B.Str(ToolStatusToStr(C.Status));
+end;
+
+function ToolCallToBuilder(B: IJsonBuilder; const C: TToolCall): Boolean;
+begin
+  B.BeginObject;
+  EmitToolCallFields(B, C);
   B.EndObject;
   Result := True;
 end;
@@ -1925,10 +1975,7 @@ begin
       end;
     pkToolUse:
       begin
-        B.Key('id'); B.Str(P.ToolUse.Id);
-        B.Key('name'); B.Str(P.ToolUse.Name);
-        B.Key('input'); B.RawJson(RawOrEmptyObject(P.ToolUse.Input));
-        B.Key('status'); B.Str(ToolStatusToStr(P.ToolUse.Status));
+        EmitToolCallFields(B, P.ToolUse);
       end;
     pkToolResult:
       begin

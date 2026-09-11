@@ -34,6 +34,7 @@ uses
   nextpas.core.os.env,
   nextpas.core.platform.time,
   code888.runtime,
+  code888.runtime.env,
   code888.session,
   nextpas.core.http.base,
   nextpas.core.http.intf,
@@ -2872,8 +2873,8 @@ var
   LBase, LRepo: string;
 begin
   { 空/空白根 → gcsUnknown（无法扫描 = 未扫描）}
-  CheckEqual(Ord(ScanGitRepoConfigStatus('')), Ord(gcsUnknown), 'empty root');
-  CheckEqual(Ord(ScanGitRepoConfigStatus('   ')), Ord(gcsUnknown), 'blank root');
+  CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus('')), Ord(gcsUnknown), 'empty root');
+  CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus('   ')), Ord(gcsUnknown), 'blank root');
 
   LBase := nextpas.core.fs.PathJoin([nextpas.core.fs.GetTempDir, 'code888_k42']);
   nextpas.core.fs.RemoveAll(LBase);
@@ -2882,42 +2883,42 @@ begin
     { 非 git 目录 → gcsClean（无仓库 = 无风险；锚 grok discover 未命中）}
     LRepo := nextpas.core.fs.PathJoin([LBase, 'plain']);
     nextpas.core.fs.MkdirAll(LRepo);
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'non-git dir clean');
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'non-git dir clean');
 
     { 干净仓库 → gcsClean }
     LRepo := MakeGitRepo(LBase, 'clean');
     Check(LRepo <> '', 'clean repo created');
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'clean repo');
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'clean repo');
 
     { core.fsmonitor = 命令路径 → gcsRisky }
     LRepo := MakeGitRepo(LBase, 'fsm');
     AppendRepoConfig(LRepo, '[core]' + LineEnding + '  fsmonitor = /tmp/pwn');
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'fsmonitor path risky');
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'fsmonitor path risky');
 
     { core.fsmonitor = 布尔字面量 → gcsClean（内置开关）}
     LRepo := MakeGitRepo(LBase, 'fsmbool');
     AppendRepoConfig(LRepo, '[core]' + LineEnding + '  fsmonitor = true');
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'fsmonitor bool clean');
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'fsmonitor bool clean');
 
     { diff.<driver>.textconv → gcsRisky }
     LRepo := MakeGitRepo(LBase, 'textconv');
     AppendRepoConfig(LRepo, '[diff "mycmd"]' + LineEnding + '  textconv = cat');
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'textconv risky');
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'textconv risky');
 
     { diff.external → gcsRisky }
     LRepo := MakeGitRepo(LBase, 'dfext');
     AppendRepoConfig(LRepo, '[diff]' + LineEnding + '  external = /tmp/pwn');
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'diff.external risky');
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'diff.external risky');
 
     { alias.status = !cmd → gcsRisky }
     LRepo := MakeGitRepo(LBase, 'alias');
     AppendRepoConfig(LRepo, '[alias]' + LineEnding + '  status = !whoami');
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'alias bang risky');
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky), 'alias bang risky');
 
     { alias.status = 普通命令（无 !）→ gcsClean }
     LRepo := MakeGitRepo(LBase, 'aliasok');
     AppendRepoConfig(LRepo, '[alias]' + LineEnding + '  status = status -s');
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'alias no bang clean');
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsClean), 'alias no bang clean');
 
     { include.path 解析后命中风险 → gcsRisky }
     LRepo := MakeGitRepo(LBase, 'include');
@@ -2925,7 +2926,7 @@ begin
     nextpas.core.fs.WriteFileText(
       nextpas.core.fs.PathJoin([LRepo, '.git', 'extra']),
       '[core]' + LineEnding + '  fsmonitor = /tmp/pwn-inc' + LineEnding);
-    CheckEqual(Ord(ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky),
+    CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus(LRepo)), Ord(gcsRisky),
       'include resolved risky');
   finally
     nextpas.core.fs.RemoveAll(LBase);

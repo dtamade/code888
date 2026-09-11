@@ -27,9 +27,8 @@ uses
   nextpas.core.thread.intf,
   nextpas.core.agent.resilience,
   code888.protocol,
-  code888.session,
   code888.provider,
-  code888.tools,
+  code888.tools.base,
   code888.workspace.permission;
 
 type
@@ -202,11 +201,19 @@ function RunSubagentText(const AH: ISubagentHost; const AInput: string;
 function PlanAuditPayload(const ACallId, AToolName, AFeedback: string;
   AApproved: Boolean): string;
 
+{ 审批+执行前置单源（与 turn.pas RunOneToolCall 同语义；turn 待迁入防双轨漂移） }
+function SubagentConfirmReason(ANeedPolicy: Boolean): string;
+function SubagentInvokeNotFoundPart(const ACall: TToolCall): TPart;
+{ True=已决断（APart 已填，调用方 Continue），False=放行执行 }
+function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
+  const ASpec: TToolSpec; const ADecision: TPermissionDecision;
+  out APart: TPart): Boolean;
+
 implementation
 
 uses
   nextpas.core.json.builder,
-  code888.hooks;
+  code888.tools;
 
 constructor TTurnCancelAsyncView.Create(const ASrc: ICancellationToken);
 begin
@@ -277,13 +284,8 @@ begin
   if FSrc = nil then
     Exit(False);
   if ATimeoutMs = 0 then
-  begin
-    while not IsCancelled do
-      FSrc.WaitCancellation(100000000);
-    Result := True;
-  end
-  else
-    Result := IsCancelled or FSrc.WaitCancellation(Int64(ATimeoutMs) * 1000000);
+    Exit(IsCancelled);
+  Result := IsCancelled or FSrc.WaitCancellation(Int64(ATimeoutMs) * 1000000);
 end;
 
 function AsyncTurnCancel(const ASource: ICancellationSource): IAsyncCancellationToken;
@@ -466,11 +468,6 @@ begin
           AErr := 'run_agent: aborted: ' + E.Message;
         Exit(False);
       end;
-      on E: EBudgetExhausted do
-      begin
-        AErr := 'run_agent: budget exhausted: ' + E.Message;
-        Exit(False);
-      end;
       on E: ELLMError do
       begin
         { S32: 子代理不做上下文压缩（嵌套上下文由调用方控制）；
@@ -487,10 +484,13 @@ begin
         end;
         E2 := E;
       end;
-      { ECore 的其他子类：传播（视为内部错误） }
+      { 预算耗尽经宿主端口判定，不直连 session 域 }
       on E: ECore do
       begin
-        AErr := 'run_agent: internal: ' + E.Message;
+        if AH.BudgetExhausted then
+          AErr := 'run_agent: budget exhausted: ' + E.Message
+        else
+          AErr := 'run_agent: internal: ' + E.Message;
         Exit(False);
       end;
       on E: ENextPasError do
@@ -508,6 +508,78 @@ begin
 end;
 
 { ── S32: subagent（run_agent 工具后端） ────────────────────────────────── }
+
+function SubagentConfirmReason(ANeedPolicy: Boolean): string;
+begin
+  if ANeedPolicy then
+    Result := 'permission policy requires confirmation'
+  else
+    Result := 'tool capability requires confirmation';
+end;
+
+function SubagentInvokeNotFoundPart(const ACall: TToolCall): TPart;
+begin
+  Result := MakeToolResultPart(
+    MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
+end;
+
+{ B69/B81 文面镜像：与 hooks.ConfirmDenyMessage 逐字一致，本层不 trim }
+function SubagentDenyText(const AToolName, AFeedback: string): string;
+begin
+  Result := 'user denied: ' + AToolName;
+  if AFeedback <> '' then
+    Result := Result + ' (feedback: ' + AFeedback + ')';
+end;
+
+function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
+  const ASpec: TToolSpec; const ADecision: TPermissionDecision;
+  out APart: TPart): Boolean;
+var
+  ConfirmReason, ApproveKey, ConfirmFeedback: string;
+  ApproveOk: Boolean;
+begin
+  Result := False;
+  if not (ADecision.NeedConfirm or ASpec.Capabilities.NeedsConfirm) then
+    Exit(False);
+  ConfirmReason := SubagentConfirmReason(ADecision.NeedConfirm);
+  ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
+  if AH.ApprovalCheck(ApproveKey, ApproveOk) then
+  begin
+    if not ApproveOk then
+    begin
+      APart := MakeToolResultPart(
+        MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+      Exit(True);
+    end;
+    Exit(False);
+  end;
+  if not AH.HasConfirmCallback then
+  begin
+    APart := MakeToolResultPart(
+      MakeToolResultError(ACall.Id, esAuthorizing, 'needs confirm: ' + ACall.Name));
+    Exit(True);
+  end;
+  ConfirmFeedback := '';
+  if not AH.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk, ConfirmFeedback) then
+  begin
+    APart := MakeToolResultPart(
+      MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
+    Exit(True);
+  end;
+  AH.ApprovePut(ApproveKey, ApproveOk);
+  if not ApproveOk then
+  begin
+    APart := MakeToolResultPart(
+      MakeToolResultError(ACall.Id, esAuthorizing,
+        SubagentDenyText(ACall.Name, ConfirmFeedback)));
+    if ACall.Name = TOOL_PLAN then
+      AH.AuditPlanDecision(ACall.Id, ACall.Name, False, ConfirmFeedback);
+    Exit(True);
+  end;
+  if ACall.Name = TOOL_PLAN then
+    AH.AuditPlanDecision(ACall.Id, ACall.Name, True, '');
+  Result := False;
+end;
 
 function RunSubagentText(const AH: ISubagentHost; const AInput: string;
   out AOut: string; out AOk: Boolean): Boolean;
@@ -534,10 +606,6 @@ var
   InputVal: TJsonValue;
   { S11: 调用侧 schema 校验错误描述 }
   CheckErr: string;
-  ApproveKey: string;
-  ApproveOk: Boolean;
-  ConfirmReason: string;
-  ConfirmFeedback: string;
   ToolRes: TToolResult;
   PromptVal: TJsonValue;
   MsgIdx: Integer;
@@ -643,67 +711,15 @@ begin
         Continue;
       end;
 
-      { 审批：共享 approval store + confirm callback }
-      if Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm then
-      begin
-        if Decision.NeedConfirm then
-          ConfirmReason := 'permission policy requires confirmation'
-        else
-          ConfirmReason := 'tool capability requires confirmation';
-        ApproveKey := MakeApprovalKey(SubCalls[I].Name, string(SubCalls[I].Input));
-        if AH.ApprovalCheck(ApproveKey, ApproveOk) then
-        begin
-          if not ApproveOk then
-          begin
-            SubParts[I] := MakeToolResultPart(
-              MakeToolResultError(SubCalls[I].Id, esAuthorizing,
-                'user denied: ' + SubCalls[I].Name));
-            Continue;
-          end;
-        end
-        else if AH.HasConfirmCallback then
-        begin
-          ConfirmFeedback := '';
-          if not AH.ConfirmAsk(SubCalls[I].Name, ConfirmReason, ApproveOk,
-            ConfirmFeedback) then
-          begin
-            SubParts[I] := MakeToolResultPart(
-              MakeToolResultError(SubCalls[I].Id, esAuthorizing,
-                'confirm callback failed'));
-            Continue;
-          end;
-          AH.ApprovePut(ApproveKey, ApproveOk);
-          if not ApproveOk then
-          begin
-            SubParts[I] := MakeToolResultPart(
-              MakeToolResultError(SubCalls[I].Id, esAuthorizing,
-                ConfirmDenyMessage(SubCalls[I].Name, ConfirmFeedback)));
-            { B86: 子内 plan 交互式拒绝审计（与主 turn B69 同形） }
-            if SubCalls[I].Name = TOOL_PLAN then
-              AH.AuditPlanDecision(SubCalls[I].Id, SubCalls[I].Name,
-                False, ConfirmFeedback);
-            Continue;
-          end;
-          { B86: 子内 plan 交互式批准审计（与主 turn B68 同形；
-            存储重放不记——规则同 B68） }
-          if SubCalls[I].Name = TOOL_PLAN then
-            AH.AuditPlanDecision(SubCalls[I].Id, SubCalls[I].Name, True, '');
-        end
-        else
-        begin
-          SubParts[I] := MakeToolResultPart(
-            MakeToolResultError(SubCalls[I].Id, esAuthorizing,
-              'needs confirm: ' + SubCalls[I].Name));
-          Continue;
-        end;
-      end;
+      { 审批：共享单源 SubagentAuthorizeCall（与主 turn 同语义，含 plan 审计） }
+      if SubagentAuthorizeCall(AH, SubCalls[I], Spec, Decision, SubParts[I]) then
+        Continue;
 
       { 执行（串行；run_agent 已剔除，无嵌套） }
       Invoke := FindTool(SubCalls[I].Name);
       if not Assigned(Invoke) then
       begin
-        SubParts[I] := MakeToolResultPart(
-          MakeToolResultError(SubCalls[I].Id, esExecuting, 'tool invoke not found'));
+        SubParts[I] := SubagentInvokeNotFoundPart(SubCalls[I]);
         Continue;
       end;
       if TryJsonParse(string(SubCalls[I].Input), Doc2) and Assigned(Doc2) then

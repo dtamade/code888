@@ -37,12 +37,9 @@ uses
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.json.builder,
+  nextpas.core.text.conv,
   code888.protocol,
-  code888.session,
-  { B9 六维审计注记：唯一的 tui 方向边——纯函数 FormatTokensCompact 复用
-    （S42 家在 tui.tree；tokenSummary 紧凑串）。无状态无 IO，非视图耦合；
-    例外已登记 module-registry server 行（promptlib→tui.complete 同例）。 }
-  code888.tui.tree;
+  code888.session;
 
 function Utf8Truncate(const S: string; AMaxChars: Integer): string;
 var
@@ -118,6 +115,107 @@ begin
   B.EndObject;
   B.EndObject;
   Result := B.ToString;
+end;
+
+{ token 紧凑串本地纯函数（与 tui.tree 同语义，无跨层边） }
+function FormatTokensCompact(const AValue: Int64): string;
+const
+  kD1 = CODE888_TUI_TOKENS_D1;
+  kD2 = CODE888_TUI_TOKENS_D2;
+  kD3 = CODE888_TUI_TOKENS_D3;
+  kD4 = CODE888_TUI_TOKENS_D4;
+var
+  LDiv, LV: Int64;
+  LInt, LDec, LTenth: Int64;
+  LSuffix: string;
+begin
+  if AValue <= 0 then
+    Exit('0');
+  if AValue < kD1 then
+    Exit(IntToStr(AValue));
+  LSuffix := 'K';
+  LDiv := kD1;
+  if AValue >= kD4 then
+  begin
+    LSuffix := 'T';
+    LDiv := kD4;
+  end
+  else if AValue >= kD3 then
+  begin
+    LSuffix := 'B';
+    LDiv := kD3;
+  end
+  else if AValue >= kD2 then
+  begin
+    LSuffix := 'M';
+    LDiv := kD2;
+  end;
+  if AValue >= 100 * LDiv then
+    LV := (AValue + (LDiv div 2)) div LDiv
+  else if AValue >= 10 * LDiv then
+    LV := (AValue * 10 + (LDiv div 2)) div LDiv
+  else
+    LV := (AValue * 100 + (LDiv div 2)) div LDiv;
+  case LDiv of
+    kD2, kD3, kD4:
+      if AValue < 100 * LDiv then
+      begin
+        if AValue < 10 * LDiv then
+        begin
+          LInt := LV div 100;
+          LDec := LV mod 100;
+          LTenth := LDec mod 10;
+          if LTenth = 0 then
+            LDec := LDec div 10;
+          Result := IntToStr(LInt);
+          if LDec <> 0 then
+          begin
+            if (LTenth <> 0) and (LDec < 10) then
+              Result := Result + '.0' + IntToStr(LDec)
+            else
+              Result := Result + '.' + IntToStr(LDec);
+          end;
+        end
+        else
+        begin
+          LInt := LV div 10;
+          LDec := LV mod 10;
+          Result := IntToStr(LInt);
+          if LDec <> 0 then
+            Result := Result + '.' + IntToStr(LDec);
+        end;
+      end
+      else
+        Result := IntToStr(LV);
+    else
+      if AValue >= 100 * LDiv then
+        Result := IntToStr(LV)
+      else if AValue >= 10 * LDiv then
+      begin
+        LInt := LV div 10;
+        LDec := LV mod 10;
+        Result := IntToStr(LInt);
+        if LDec <> 0 then
+          Result := Result + '.' + IntToStr(LDec);
+      end
+      else
+      begin
+        LInt := LV div 100;
+        LDec := LV mod 100;
+        LTenth := LDec mod 10;
+        if LTenth = 0 then
+          LDec := LDec div 10;
+        Result := IntToStr(LInt);
+        if LDec <> 0 then
+        begin
+          if (LTenth <> 0) and (LDec < 10) then
+            Result := Result + '.0' + IntToStr(LDec)
+          else
+            Result := Result + '.' + IntToStr(LDec);
+        end;
+      end;
+  end;
+  Result := Result + LSuffix;
 end;
 
 function SessionChildSummary(const ASessId: string): TChildSummary;

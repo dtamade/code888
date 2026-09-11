@@ -30,6 +30,7 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.runtime,
+  code888.runtime.env,
   code888.runtime.subagent,
   code888.runtime.queue,
   code888.hooks,
@@ -414,7 +415,7 @@ var
   CfgPath: string;
 begin
   { 无 config：默认基线 + profile 透传 }
-  C := BuildDefaultPermissionContext(ppReadOnly, nil);
+  C := code888.runtime.env.BuildDefaultPermissionContext(ppReadOnly, nil);
   CheckTrue(C.Profile = ppReadOnly, 'profile read-only');
   CheckTrue(C.AllowClasses = [], 'allow empty');
   CheckEqual(Int64(0), Int64(Length(C.ExecAllowlist)), 'allowlist empty (nil config)');
@@ -428,7 +429,7 @@ begin
     'exec_allowlist = ["git"]' + #10, PermDefault);
   Cfg := TConfig.Create(CfgPath);
   try
-    C := BuildDefaultPermissionContext(ppUnspecified, Cfg);
+    C := code888.runtime.env.BuildDefaultPermissionContext(ppUnspecified, Cfg);
     CheckEqual(Int64(1), Int64(Length(C.ExecAllowlist)), 'allowlist from config');
     CheckEqual('git', C.ExecAllowlist[0], 'allowlist value');
   finally
@@ -4462,7 +4463,7 @@ begin
 
   Rt := TRuntime.Create;
   try
-    Rt.DrainCompletionObserved(TBufferedCompletion.Create(Ds), Deltas, L);
+    TRuntimeTestHook.Drain(Rt, TBufferedCompletion.Create(Ds), Deltas, L);
     CheckEqual(2, Int64(Length(L)), 'two windows measured');
     CheckTrue(L[0] >= 0, 'window1 non-negative');
     CheckTrue(L[1] >= 0, 'window2 non-negative');
@@ -4477,7 +4478,7 @@ begin
   Ds[0].Text := 'plain';
   Rt := TRuntime.Create;
   try
-    Rt.DrainCompletionObserved(TBufferedCompletion.Create(Ds), Deltas, L);
+    TRuntimeTestHook.Drain(Rt, TBufferedCompletion.Create(Ds), Deltas, L);
     CheckEqual(0, Int64(Length(L)), 'no think = no windows');
   finally
     Rt.Free;
@@ -4496,7 +4497,7 @@ begin
   try
     E := ELLMError.CreateExRetry(lecRateLimited, 'HTTP 429', 999999);
     try
-      CheckEqual(Int64(10000), Rt.ProviderRetryDelayMs(E, 1),
+      CheckEqual(Int64(10000), TRuntimeTestHook.RetryDelay(Rt, E, 1),
         'huge hint clamped to shared cap');
     finally
       E.Free;
@@ -4504,7 +4505,7 @@ begin
 
     E := ELLMError.CreateExRetry(lecRateLimited, 'HTTP 429', 1500);
     try
-      CheckEqual(Int64(1500), Rt.ProviderRetryDelayMs(E, 3),
+      CheckEqual(Int64(1500), TRuntimeTestHook.RetryDelay(Rt, E, 3),
         'small hint honored over backoff');
     finally
       E.Free;
@@ -4512,7 +4513,7 @@ begin
 
     E := ELLMError.CreateExRetry(lecRateLimited, 'HTTP 429', 0);
     try
-      CheckEqual(Int64(0), Rt.ProviderRetryDelayMs(E, 2),
+      CheckEqual(Int64(0), TRuntimeTestHook.RetryDelay(Rt, E, 2),
         'zero hint honored');
     finally
       E.Free;
@@ -4521,8 +4522,8 @@ begin
     { 无提示 → M8 配置退避（默认 initial=2000：attempt3 = 8000，C1 叠加 0.1 jitter → [7200,8800]） }
     E := ELLMError.CreateEx(lecRateLimited, 'HTTP 429');
     try
-      CheckTrue((Rt.ProviderRetryDelayMs(E, 3) >= 7200) and
-        (Rt.ProviderRetryDelayMs(E, 3) <= 8800),
+      CheckTrue((TRuntimeTestHook.RetryDelay(Rt, E, 3) >= 7200) and
+        (TRuntimeTestHook.RetryDelay(Rt, E, 3) <= 8800),
         'no hint falls back to configured backoff with jitter');
     finally
       E.Free;
@@ -6300,12 +6301,12 @@ var
   RecTxt, ReqTxt, Note: string;
   Eq: Boolean;
 begin
-  Eq := CompareResumeExecContext('read-only', 'bwrap', 'read-only', 'bwrap',
+  Eq := code888.runtime.env.CompareResumeExecContext('read-only', 'bwrap', 'read-only', 'bwrap',
     RecTxt, ReqTxt, Note);
   Check(Eq, 'identical context matches');
   CheckEqual('', Note, 'match yields no note');
 
-  Eq := CompareResumeExecContext('read-only', 'bwrap', 'workspace', 'none',
+  Eq := code888.runtime.env.CompareResumeExecContext('read-only', 'bwrap', 'workspace', 'none',
     RecTxt, ReqTxt, Note);
   Check(not Eq, 'drift detected');
   CheckTrue(Pos('sandbox_profile=read-only', RecTxt) > 0, 'rec text has profile');
@@ -6316,7 +6317,7 @@ begin
   CheckTrue(Pos('session', Note) > 0, 'note names session side');
   CheckTrue(Pos('migrated', Note) > 0, 'note names migration');
 
-  Eq := CompareResumeExecContext('', '', 'workspace', 'none',
+  Eq := code888.runtime.env.CompareResumeExecContext('', '', 'workspace', 'none',
     RecTxt, ReqTxt, Note);
   Check(Eq, 'no record → match (no validation)');
   CheckEqual('', Note, 'no record yields no note');
@@ -7873,7 +7874,7 @@ var
   PermCtx: TPermissionContext;
   D1, D2, D3: TStreamDeltaArray;
   D: TStreamDelta;
-  H: TSubagentHandle;
+  H: code888.runtime.TSubagentHandle;
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
@@ -7958,7 +7959,7 @@ var
   PermCtx: TPermissionContext;
   D1, D3: TStreamDeltaArray;
   D: TStreamDelta;
-  H: TSubagentHandle;
+  H: code888.runtime.TSubagentHandle;
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
@@ -9017,14 +9018,14 @@ begin
   Rt := TRuntime.Create;
   try
     Rt.BindSession(Sess, False);
-    { SetRetryNote 公开面直测（K73/K75 提升先例）：note + 窗口长度入快照 }
-    Rt.SetRetryNote('重试 1/2 · transport', 3000);
+    { K88 note 投影（经 TestHook 友元写入）：note + 窗口长度入快照 }
+    TRuntimeTestHook.SetNote(Rt, '重试 1/2 · transport', 3000);
     Snap := Rt.GetState;
     CheckEqual('重试 1/2 · transport', Snap.RetryNote, 'note projected');
     CheckEqual(Int64(3000), Snap.RetryRemainMs,
       'remain window projected (UI owns decay)');
     { 清除归零断链看守——终态残留即红 }
-    Rt.SetRetryNote('', 0);
+    TRuntimeTestHook.SetNote(Rt, '', 0);
     Snap := Rt.GetState;
     CheckEqual('', Snap.RetryNote, 'cleared note');
     CheckEqual(Int64(0), Snap.RetryRemainMs, 'cleared remain');

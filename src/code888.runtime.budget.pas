@@ -24,6 +24,7 @@ type
     FBudgetWarnThreshold: Int64;
     FBudgetWarned: Boolean;
     FMaxToolRounds: Integer;
+    FCompactionBudget: Integer;
     FDoomLoopThreshold: Integer;
     FDoomCount: Integer;
     FDoomLastKey: string;
@@ -33,6 +34,9 @@ type
     procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
     procedure SetBudgetWarnThreshold(AThreshold: Int64);
     procedure SetMaxToolRounds(AMax: Integer);
+    procedure SetCompactionBudget(AMax: Integer);
+    function CompactionBudget: Integer;
+    procedure DecCompactionBudget;
     procedure SetDoomLoopThreshold(AThreshold: Integer);
     { 零拷贝：ADeltas const 数组引用，不复制 deltas }
     function WeightedTokens(const ADeltas: array of TStreamDelta): Int64;
@@ -58,6 +62,7 @@ constructor TRuntimeBudget.Create;
 begin
   inherited Create;
   FMaxToolRounds := 10;
+  FCompactionBudget := 1;
   FBudgetHit := False;
   FBudgetWarnThreshold := 0;
   FBudgetWarned := False;
@@ -91,6 +96,23 @@ begin
   if AMax < 0 then
     AMax := 0;
   FMaxToolRounds := AMax;
+end;
+
+procedure TRuntimeBudget.SetCompactionBudget(AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  FCompactionBudget := AMax;
+end;
+
+function TRuntimeBudget.CompactionBudget: Integer;
+begin
+  Result := FCompactionBudget;
+end;
+
+procedure TRuntimeBudget.DecCompactionBudget;
+begin
+  Dec(FCompactionBudget);
 end;
 
 procedure TRuntimeBudget.SetDoomLoopThreshold(AThreshold: Integer);

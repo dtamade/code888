@@ -5,8 +5,8 @@ unit code888.tui.port;
  *
  * TUI 核心（session/loop）经本接口与 runtime 交互，不直连 runtime/
  * workspace 写路径：门测注入 Fake 实现；真接线只在装配点（cli main）。
- * 快照面为 session.core 只读镜像的零拷贝别名（单源，不经 session 门面/
- * migration/project）；符合 CONTRACT §6 不变量 2/3（TUI 不得直接访问
+ * 快照面为 session 门面只读镜像的零拷贝别名（单源，经 session 门面透传 core/
+ * 不直连 migration/project）；符合 CONTRACT §6 不变量 2/3（TUI 不得直接访问
  * workspace/git/provider；Agent 写路径只经 runtime）。
  *}
 
@@ -17,13 +17,13 @@ interface
 uses
   nextpas.core.tui.buffer,
   nextpas.core.fs.base,
-  code888.session.core,
+  code888.session,
   code888.tui.foldpersist;
 
 type
-  { 快照面：session.core 只读镜像的零拷贝别名（单源；不经 session 门面） }
-  TSessionSnapshot = code888.session.core.TSessionSnapshot;
-  TSessionMetaArray = code888.session.core.TSessionMetaArray;
+  { 快照面：session 门面只读镜像的零拷贝别名（单源；经 session 门面透传 core） }
+  TSessionSnapshot = code888.session.TSessionSnapshot;
+  TSessionMetaArray = code888.session.TSessionMetaArray;
   TuiFoldIdArray = code888.tui.foldpersist.TuiFoldIdArray;
 
   { 运行时桥快照轮询与流式通道抽象（原 TRuntimeBridge 具体方法提升至端口） }
@@ -113,160 +113,6 @@ type
     property QuitRequested: Boolean read GetQuitRequested;
   end;
 
-  { 测试桩：记录全部调用，供断言 }
-  TFakeRuntimePort = class(TInterfacedObject, IRuntimePort)
-  public
-    RunCalls: array of string;
-    CancelCalls: Integer;
-    ResumeCalls: array of string;
-    OptimizeCalls: array of string;
-    StatusCalls: Integer;
-    QuitCalls: Integer;
-    AnswerCalls: array of Boolean;
-    AnswerFeedbacks: array of string;
-    FakeConfirmPending: Boolean;
-    FakeConfirmTool: string;
-    FakeConfirmReason: string;
-    procedure RunRequest(const AText: string);
-    procedure CancelRun;
-    procedure ResumeSession(const AId: string);
-    procedure NewSession;
-    procedure ContinueRun;
-    procedure OptimizePrompt(const AText: string);
-    procedure RequestStatus;
-    procedure Quit;
-    function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
-    function PollStreamTail(out AThink, AText: string): TStreamPhase;
-    function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
-    function PollConfirm(out ATool, AReason: string): Boolean;
-    procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
-    function ListRecent: TSessionMetaArray;
-    function ListDir(const ABase: string): TDirEntryArray;
-    function TakeFoldIds: TuiFoldIdArray;
-    procedure SaveUiFoldState(const AIds: array of string);
-    function WorkspaceInfo: TTuiWorkspaceInfo;
-    function GetSessionRoot: string;
-    function GetSessionHome: string;
-    function GetQuitRequested: Boolean;
-  end;
-
 implementation
-
-procedure TFakeRuntimePort.RunRequest(const AText: string);
-begin
-  System.SetLength(RunCalls, System.Length(RunCalls) + 1);
-  RunCalls[System.Length(RunCalls) - 1] := AText;
-end;
-
-procedure TFakeRuntimePort.CancelRun;
-begin
-  Inc(CancelCalls);
-end;
-
-procedure TFakeRuntimePort.ResumeSession(const AId: string);
-begin
-  System.SetLength(ResumeCalls, System.Length(ResumeCalls) + 1);
-  ResumeCalls[System.Length(ResumeCalls) - 1] := AId;
-end;
-
-procedure TFakeRuntimePort.RequestStatus;
-begin
-  Inc(StatusCalls);
-end;
-
-procedure TFakeRuntimePort.OptimizePrompt(const AText: string);
-begin
-  System.SetLength(OptimizeCalls, System.Length(OptimizeCalls) + 1);
-  OptimizeCalls[System.Length(OptimizeCalls) - 1] := AText;
-end;
-
-procedure TFakeRuntimePort.Quit;
-begin
-  Inc(QuitCalls);
-end;
-
-procedure TFakeRuntimePort.NewSession;
-begin
-end;
-
-procedure TFakeRuntimePort.ContinueRun;
-begin
-end;
-
-function TFakeRuntimePort.PollSnapshot(out Snap: TSessionSnapshot): Boolean;
-begin
-  Snap := Default(TSessionSnapshot);
-  Result := False;
-end;
-
-function TFakeRuntimePort.PollStreamTail(out AThink, AText: string): TStreamPhase;
-begin
-  AThink := '';
-  AText := '';
-  Result := spNone;
-end;
-
-function TFakeRuntimePort.PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
-begin
-  AText := '';
-  AOk := False;
-  Result := False;
-end;
-
-function TFakeRuntimePort.PollConfirm(out ATool, AReason: string): Boolean;
-begin
-  ATool := FakeConfirmTool;
-  AReason := FakeConfirmReason;
-  Result := FakeConfirmPending;
-end;
-
-procedure TFakeRuntimePort.AnswerConfirm(AApproved: Boolean;
-  const AFeedback: string);
-begin
-  System.SetLength(AnswerCalls, System.Length(AnswerCalls) + 1);
-  AnswerCalls[System.Length(AnswerCalls) - 1] := AApproved;
-  System.SetLength(AnswerFeedbacks, System.Length(AnswerFeedbacks) + 1);
-  AnswerFeedbacks[System.Length(AnswerFeedbacks) - 1] := AFeedback;
-  FakeConfirmPending := False;
-end;
-
-function TFakeRuntimePort.ListRecent: TSessionMetaArray;
-begin
-  Result := nil;
-end;
-
-function TFakeRuntimePort.ListDir(const ABase: string): TDirEntryArray;
-begin
-  Result := nil;
-end;
-
-function TFakeRuntimePort.TakeFoldIds: TuiFoldIdArray;
-begin
-  Result := nil;
-end;
-
-procedure TFakeRuntimePort.SaveUiFoldState(const AIds: array of string);
-begin
-end;
-
-function TFakeRuntimePort.WorkspaceInfo: TTuiWorkspaceInfo;
-begin
-  Result := Default(TTuiWorkspaceInfo);
-end;
-
-function TFakeRuntimePort.GetSessionRoot: string;
-begin
-  Result := '';
-end;
-
-function TFakeRuntimePort.GetSessionHome: string;
-begin
-  Result := '';
-end;
-
-function TFakeRuntimePort.GetQuitRequested: Boolean;
-begin
-  Result := False;
-end;
 
 end.

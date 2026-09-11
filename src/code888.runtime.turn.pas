@@ -18,15 +18,12 @@ uses
   nextpas.core.thread.intf,
   code888.protocol,
   code888.session,
-  code888.provider,
-  code888.tools,
+  code888.tools.base,
   code888.workspace.permission,
   code888.hooks,
   code888.runtime.budget,
-  code888.runtime.retry,
   code888.runtime.state,
-  code888.runtime.subagent,
-  code888.runtime.queue;
+  code888.runtime.subagent;
 
 type
   ITurnHost = interface
@@ -88,7 +85,10 @@ uses
   nextpas.core.time,
   nextpas.core.thread,
   nextpas.core.json,
-  nextpas.core.json.builder;
+  nextpas.core.json.builder,
+  code888.tools.registry,
+  code888.tools.validate,
+  code888.tools.truncate;
 
 constructor TTurnRunner.Create(AHost: ITurnHost);
 begin
@@ -139,7 +139,7 @@ var
   SubOk: Boolean;
 begin
   Result := True;
-  FoundSpec := FindToolSpec(ACall.Name, Spec);
+  FoundSpec := RegistryFindSpec(ACall.Name, Spec);
   if FoundSpec then
   begin
     PermCtx := FHost.PrepareDecisionContext(Spec, string(ACall.Input));
@@ -217,7 +217,7 @@ begin
       Exit(True);
     end;
   end;
-  Invoke := FindTool(ACall.Name);
+  Invoke := RegistryFindInvoke(ACall.Name);
   if not Assigned(Invoke) then
   begin
     APart := MakeToolResultPart(

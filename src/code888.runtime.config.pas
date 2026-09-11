@@ -1,0 +1,74 @@
+unit code888.runtime.config;
+{**
+ * runtime config 簇（TOML 编排 setter 单源，零拷贝直调协作件）。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  code888.config,
+  code888.runtime.env,
+  code888.runtime.budget,
+  code888.runtime.retry;
+
+{ 从 TOML 应用编排 setter（nil 配置 no-op） }
+procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
+  AEnv: TRuntimeEnv; const ACfg: TConfig);
+
+implementation
+
+procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
+  AEnv: TRuntimeEnv; const ACfg: TConfig);
+var
+  MaxRounds: Int64;
+  TokBudget, ToolBudget: Int64;
+  WarnTok: Int64;
+  DoomT: Int64;
+  CompMax: Int64;
+  RetryMax: Int64;
+  RetryInit, RetryMaxD: Int64;
+  RetrySet: Boolean;
+begin
+  if ACfg = nil then
+    Exit;
+  MaxRounds := ACfg.GetInt('agent.max_rounds', -1);
+  if MaxRounds >= 0 then
+    ABudget.SetMaxToolRounds(Integer(MaxRounds));
+  TokBudget := ACfg.GetInt('agent.token_budget', 0);
+  ToolBudget := ACfg.GetInt('agent.tool_budget', 0);
+  if (TokBudget > 0) or (ToolBudget > 0) then
+    ABudget.SetBudgetLimits(TokBudget, ToolBudget);
+  WarnTok := ACfg.GetInt('agent.budget_warn_threshold', -1);
+  if WarnTok >= 0 then
+    ABudget.SetBudgetWarnThreshold(WarnTok);
+  DoomT := ACfg.GetInt('runtime.doom_loop_threshold', -1);
+  if DoomT >= 0 then
+    ABudget.SetDoomLoopThreshold(Integer(DoomT));
+  CompMax := ACfg.GetInt('agent.compaction_budget', -1);
+  if CompMax >= 0 then
+    ABudget.SetCompactionBudget(Integer(CompMax));
+  RetryMax := ACfg.GetInt('provider.retry_max', -1);
+  RetryInit := ACfg.GetInt('provider.retry_initial_delay_ms', -1);
+  RetryMaxD := ACfg.GetInt('provider.retry_max_delay_ms', -1);
+  RetrySet := (RetryMax >= 0) or (RetryInit >= 0) or (RetryMaxD >= 0);
+  if RetrySet then
+  begin
+    if RetryMax < 0 then
+      RetryMax := 0;
+    if RetryInit < 0 then
+      RetryInit := 0;
+    if RetryMaxD < 0 then
+      RetryMaxD := 0;
+    ARetry.SetPolicy(Integer(RetryMax), RetryInit, RetryMaxD);
+  end;
+  AEnv.ApplyHookConfig(ACfg);
+  AEnv.ApplySandboxConfig(
+    ACfg.GetStr('tools.sandbox', 'none') = 'bwrap',
+    ACfg.GetStrArray('tools.sandbox_writable'),
+    ACfg.GetInt('tools.exec_timeout_ms', 0));
+end;
+
+end.

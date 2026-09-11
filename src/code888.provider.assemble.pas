@@ -21,7 +21,6 @@ interface
 
 uses
   code888.provider,
-  code888.config,
   nextpas.core.base,
   nextpas.core.agent.intf,
   nextpas.core.agent.base,
@@ -46,7 +45,15 @@ function ConfiguredProviderName: string;
 function CompareResumeProvider(const ARec, AReq: string; out ANote: string): Boolean;
 { C2-C4: IAgentProvider 韧性链装配（throttle→retry→fallback→hedge 外到内）。
   需 core worktree 在 -Fu。TLLMProvider 旧栈因类型不兼容 BLOCKED，见实现注释 }
-function AssembleResilientAgentProvider(const ACfg: TConfig;
+type
+  { 韧性调参抽象（provider→config 反向禁入：高层以适配器注入，本单元零 code888.config 依赖；nil = 关闭 hedge/throttle） }
+  IResilienceTuning = interface
+    ['{A7C88801-0D22-4F18-9B01-C0DE888F0004}']
+    function GetInt(const AKey: string; ADefault: Int64): Int64;
+    function GetFloat(const AKey: string; ADefault: Double): Double;
+  end;
+
+function AssembleResilientAgentProvider(const ACfg: IResilienceTuning;
   const AChain: array of IAgentProvider
   ): IAgentProvider;
 
@@ -255,7 +262,7 @@ end;
   每家先 WithRetry，再 Fallback 链（含 OnSwitch 观测），可选 Hedge（双倍成本
   opt-in），最后 Throttle 最外整形。Hedge ThreadPool(2) 由 core 内部生命周期
   托管，无需额外池。 }
-function AssembleResilientAgentProvider(const ACfg: TConfig;
+function AssembleResilientAgentProvider(const ACfg: IResilienceTuning;
   const AChain: array of IAgentProvider): IAgentProvider;
 var
   Clock: IAgentClock;

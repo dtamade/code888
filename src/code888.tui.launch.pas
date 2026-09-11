@@ -13,7 +13,7 @@ interface
 
 uses
   code888.config,
-  code888.tui.facade,
+  code888.tui.theme,
   code888.workspace.permission;
 
 type
@@ -45,7 +45,13 @@ uses
   nextpas.core.tui.terminal,
   code888.version,
   code888.runtime,
-  code888.session;
+  code888.tui.app.status,
+  code888.tui.port,
+  code888.tui.session,
+  code888.session,
+  code888.tui.runtimeport,
+  code888.tui.loop,
+  code888.tui.terminal;
 
 { 门测注入的回调类型签名（implementation 定义，interface 用别名声明） }
 function ConfirmTrustedProfile(const AProfile: TPermissionProfile;
@@ -70,6 +76,7 @@ var
   Th: TTuiTheme;
   Sess: TuiSession;
   Br: TRuntimeBridge;
+  BrPort: IRuntimePort;
   Lp: TuiAppLoop;
   LO: TTerminalOptions;
   OrigP, ProfileP: TPermissionProfile;
@@ -159,6 +166,7 @@ begin
   else
     ProfileP := OrigP;
   Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, PermissionProfileToStr(ProfileP));
+  BrPort := Br;
   { K93：多根注册表装配——cwd + 其 git 项目身份根（K95 起 linked worktree
     经 common dir 归一：worktree 启动自动并入主仓根，双向互见；主仓场景
     行为不变）+ config `session.project_roots` 显式登记（tools.exec_allowlist
@@ -182,7 +190,7 @@ begin
   Sess.OnPickerRename := @Br.RenameSessionById;   { K84 重命名子模态出口 }
   Sess.OnPickerMove := @Br.MoveSessionById;       { K93 跨根迁移子模态出口 }
   try
-    Lp := TuiAppLoop.Create(Sess, Br, Th);
+    Lp := TuiAppLoop.Create(Sess, BrPort, Th);
     try
       { S38+：请求 DECSET 2004 bracketed paste——终端粘贴整包落地
         （core 默认 off；开启后粘贴不再逐字符触发快捷键） }
@@ -205,6 +213,7 @@ begin
     end;
   finally
       Br.Free;
+      BrPort := nil;
       Sess.Free;
     end;
     { config 消费完毕（TRuntimeBridge 各 NewBound 已读）；cli 移交后不再持有 }

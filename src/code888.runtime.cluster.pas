@@ -1,0 +1,653 @@
+unit code888.runtime.cluster;
+{**
+ * runtime 内部聚合簇（门面瘦身：runtime.pas 不再直连子单元）。
+ * TRuntimeCluster 原置 runtime.pas 实现部，现迁此单源；
+ * 对外仅暴露公开类型（protocol/session/provider/tools/hooks/config/
+ * workspace.permission + core facade），内部子单元（env/budget/state/
+ * ops/turn/hosts/inbox/queue/retry/request/subagent/config/assemble）
+ * 收敛于本单元实现部，守分层与封装。
+ * 引用零拷贝：协作件对象引用共享，无逐元复制；open array 直传。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.exception,
+  nextpas.core.time,
+  nextpas.core.thread.intf,
+  nextpas.core.agent.base,
+  nextpas.core.agent.resilience,
+  nextpas.core.agent.retry,
+  code888.protocol,
+  code888.session,
+  code888.provider,
+  code888.tools,
+  code888.hooks,
+  code888.config,
+  code888.workspace.permission,
+  code888.runtime.env,
+  code888.runtime.budget,
+  code888.runtime.state,
+  code888.runtime.ops,
+  code888.runtime.turn,
+  code888.runtime.hosts,
+  code888.runtime.inbox,
+  code888.runtime.config,
+  code888.runtime.queue,
+  code888.runtime.retry,
+  code888.runtime.request,
+  code888.runtime.subagent;
+
+type
+  { 簇回调本地形（与公开门面同签名，兼容赋值无拷贝） }
+  TClusterIdFn = function(const APrefix: string): string of object;
+  TClusterNowFn = function: string of object;
+  TClusterRetryNoteCb = procedure(const ANote: string);
+  TClusterRestartCb = procedure;
+  TClusterStreamCb = procedure(const ADelta: TStreamDelta);
+
+  { 内部请求失败转义（request.ERuntimeError → 本类型，门面再转公开 ERuntimeError） }
+  EClusterRuntimeError = class(ECore);
+
+  { 簇持有人（实现部聚合；引用共享无拷贝） }
+  TRuntimeCluster = class
+  private
+    FCEnv: TRuntimeEnv;
+    FCQueue: TInputQueue;
+    FCSubReg: TSubagentRegistry;
+    FCSubHost: ISubagentHost;
+    FCBudget: TRuntimeBudget;
+    FCRetry: TRuntimeRetry;
+    FCState: TRuntimeState;
+    FCOps: TRuntimeOpsBridge;
+    FCTurnHost: ITurnHost;
+    FCTurnRunner: TTurnRunner;
+    FCRequestHost: IRequestHost;
+    FCRequestRunner: TRequestRunner;
+  public
+    constructor Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
+    destructor Destroy; override;
+    procedure BindSession(ASession: TSession);
+    function GetToolLogicalRoot: string;
+    function GetPermissionCanonicalRoot: string;
+    function GetPermissionGitConfigStatus: TGitConfigStatus;
+    procedure SetStateOrd(ANewStateOrd: Integer);
+    function GetStateOrd: Integer;
+    function GetStateStr: string;
+    procedure CancelTurnToken;
+    procedure CancelSync;
+    procedure RequestCancel;
+    function CancelPending: Boolean;
+    procedure SetRetryCallback(ACb: TClusterRetryNoteCb);
+    procedure SetObserver(ACb: TClusterStreamCb);
+    procedure SetRestart(ACb: TClusterRestartCb);
+    function RetryNote: string;
+    function RetryRemain0: Int64;
+    procedure ClearRetryNote;
+    procedure SetRetryNote(const ANote: string; ARemainMs: Int64);
+    function RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
+    procedure SetRetryPolicy(AMaxRetries: Integer; AInitMs, AMaxMs: Int64);
+    function BuildRetryPolicy: TRetryPolicy;
+    procedure SetMaxToolRounds(AMax: Integer);
+    procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
+    procedure SetBudgetWarnThreshold(AThreshold: Int64);
+    procedure SetDoomLoopThreshold(AThreshold: Integer);
+    procedure SetCompactionBudget(AMax: Integer);
+    procedure SetProvider(const AProvider: TLLMProvider);
+    procedure SetTools(const ATools: array of TToolSpec);
+    procedure SetPermissionContext(const ACtx: TPermissionContext);
+    procedure SetToolContext(const ACtx: TToolContext);
+    function PrepareDecisionContext(const ASpec: TToolSpec;
+      const AInput: string): TPermissionContext;
+    procedure SetLogicalRoot(const ARoot: string);
+    procedure SetSandboxBwrap(AUse: Boolean);
+    procedure SetHookRegistry(AHooks: THookRegistry);
+    function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
+    procedure SetApproval(const AStore: TApprovalStore);
+    function GetApproval: TApprovalStore;
+    procedure SetConfirm(ACallback: TConfirmCallback);
+    function QueueCount: Integer;
+    function AdmitText(ASession: TSession; const AUserText, ANowTs: string): string;
+    function AdmitMessage(ASession: TSession; const AUserMessage: TMessage;
+      const ANowTs: string): string;
+    function TryTakeHead(ASession: TSession; const ANowTs: string;
+      out AMsg: TMessage; out AQueueId: string): Boolean;
+    procedure RestoreQueue(ASession: TSession);
+    function SubagentCount: Integer;
+    procedure SubagentAt(AIndex: Integer; out AId, APrompt, ACreatedTs,
+      ADoneTs, AOutput: string; out AStateOrd: Integer; out AOk: Boolean);
+    procedure ResetSubagents;
+    procedure ApplyConfig(const ACfg: TConfig);
+    procedure EnableWithProfile(const AProfileStr: string; const ACfg: TConfig);
+    procedure ConfigureBridge(const ACfgObj: TObject;
+      const AProfileOverride: string; out AEffectiveProfile: string);
+    function CreateBridgeProvider: TLLMProvider;
+    function BridgeProviderName: string;
+    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean;
+    function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile,
+      AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
+    procedure DrainObserved(const Comp: ILLMCompletion;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMs: TInt64Array; AAbortOnCancel: Boolean = False);
+    procedure RunTurn(const AUserMessage: TMessage);
+  end;
+
+implementation
+
+uses
+  code888.provider.assemble;
+
+const
+  CClusterCompactionPrompt =
+    'Summarize the conversation so far. Keep the user goal, decisions, ' +
+    'discovered facts, and pending work. Omit verbose tool output unless ' +
+    'still needed for the current task.';
+
+constructor TRuntimeCluster.Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
+var
+  LShared: THostShared;
+  LOpsHeld: Boolean;
+  LId: TSubagentIdFn;
+  LNow: TSubagentNowFn;
+begin
+  inherited Create;
+  LOpsHeld := False;
+  { 同签名 of object 类型直接复用（引用拷贝，无包装） }
+  LId := TSubagentIdFn(AIdFn);
+  LNow := TSubagentNowFn(ANowFn);
+  FCEnv := TRuntimeEnv.Create;
+  try
+    FCSubReg := TSubagentRegistry.Create(LId, LNow);
+    FCQueue := TInputQueue.Create;
+    FCBudget := TRuntimeBudget.Create;
+    FCRetry := TRuntimeRetry.Create;
+    FCState := TRuntimeState.Create;
+    LShared.Retry := FCRetry;
+    LShared.State := FCState;
+    LShared.Budget := FCBudget;
+    LShared.Env := FCEnv;
+    LShared.SubReg := FCSubReg;
+    FCOps := TRuntimeOpsBridge.Create(FCEnv, FCState, FCBudget, FCRetry, nil, CClusterCompactionPrompt);
+    FCSubHost := TRuntimeSubagentHost.Create(LShared, FCOps as ISubagentOps);
+    LOpsHeld := True;
+    FCTurnHost := TRuntimeTurnHost.Create(LShared, FCSubHost, FCOps as ITurnOps);
+    FCTurnRunner := TTurnRunner.Create(FCTurnHost);
+    FCRequestHost := TRuntimeRequestHost.Create(LShared, FCOps as IRequestOps);
+    FCRequestRunner := TRequestRunner.Create(FCRequestHost);
+    FCOps.BindRequest(FCRequestRunner);
+  except
+    FCRequestRunner.Free;
+    FCRequestRunner := nil;
+    FCRequestHost := nil;
+    FCTurnRunner.Free;
+    FCTurnRunner := nil;
+    FCTurnHost := nil;
+    FCSubHost := nil;
+    if LOpsHeld then
+      FCOps := nil
+    else
+    begin
+      FCOps.Free;
+      FCOps := nil;
+    end;
+    FCState.Free;
+    FCState := nil;
+    FCRetry.Free;
+    FCRetry := nil;
+    FCBudget.Free;
+    FCBudget := nil;
+    FCQueue.Free;
+    FCQueue := nil;
+    FCSubReg.Free;
+    FCSubReg := nil;
+    FCEnv.Free;
+    FCEnv := nil;
+    raise;
+  end;
+end;
+
+destructor TRuntimeCluster.Destroy;
+begin
+  if (FCState <> nil) and (FCState.TurnCancel <> nil) then
+    FCState.TurnCancel.Cancel;
+  FCRequestRunner.Free;
+  FCRequestRunner := nil;
+  FCRequestHost := nil;
+  FCTurnRunner.Free;
+  FCTurnRunner := nil;
+  FCTurnHost := nil;
+  FCSubHost := nil;
+  FCOps := nil;
+  FCState.Free;
+  FCState := nil;
+  FCRetry.Free;
+  FCRetry := nil;
+  FCBudget.Free;
+  FCBudget := nil;
+  FCQueue.Free;
+  FCQueue := nil;
+  FCSubReg.Free;
+  FCSubReg := nil;
+  FCEnv.Free;
+  FCEnv := nil;
+  inherited Destroy;
+end;
+
+procedure TRuntimeCluster.BindSession(ASession: TSession);
+begin
+  if FCEnv <> nil then
+    FCEnv.BindSession(ASession);
+  if FCBudget <> nil then
+    FCBudget.BindSession(ASession);
+  if FCRetry <> nil then
+    FCRetry.BindSession(ASession);
+  if FCState <> nil then
+    FCState.BindSession(ASession);
+  if FCOps <> nil then
+    FCOps.BindSession(ASession);
+end;
+
+function TRuntimeCluster.GetToolLogicalRoot: string;
+begin
+  if FCEnv <> nil then
+    Result := FCEnv.ToolLogicalRoot
+  else
+    Result := '';
+end;
+
+function TRuntimeCluster.GetPermissionCanonicalRoot: string;
+begin
+  if FCEnv <> nil then
+    Result := FCEnv.PermissionCanonicalRoot
+  else
+    Result := '';
+end;
+
+function TRuntimeCluster.GetPermissionGitConfigStatus: TGitConfigStatus;
+begin
+  if FCEnv <> nil then
+    Result := FCEnv.PermissionGitConfigStatus
+  else
+    Result := gcsUnknown;
+end;
+
+procedure TRuntimeCluster.SetStateOrd(ANewStateOrd: Integer);
+var
+  E: TStateEnum;
+begin
+  { 终态清瞬态提示（与原 SetState 同语义，序值域守卫） }
+  if (FCRetry <> nil) and (FCRetry.Note <> '') and
+     ((ANewStateOrd = Ord(seIdle)) or (ANewStateOrd = Ord(seCancelled)) or
+      (ANewStateOrd = Ord(seFailed))) then
+    FCRetry.ClearNote;
+  if FCState = nil then
+    Exit;
+  if (ANewStateOrd < Ord(Low(TStateEnum))) or (ANewStateOrd > Ord(High(TStateEnum))) then
+    Exit;
+  E := TStateEnum(ANewStateOrd);
+  FCState.SetState(E);
+end;
+
+function TRuntimeCluster.GetStateOrd: Integer;
+begin
+  if FCState <> nil then
+    Result := Ord(FCState.AgentState)
+  else
+    Result := Ord(seIdle);
+end;
+
+function TRuntimeCluster.GetStateStr: string;
+begin
+  if FCState <> nil then
+    Result := FCState.StateStr
+  else
+    Result := 'Idle';
+end;
+
+procedure TRuntimeCluster.CancelTurnToken;
+begin
+  if (FCState <> nil) and (FCState.TurnCancel <> nil) then
+    FCState.TurnCancel.Cancel;
+end;
+
+procedure TRuntimeCluster.CancelSync;
+begin
+  if FCState <> nil then
+    FCState.CancelSync;
+end;
+
+procedure TRuntimeCluster.RequestCancel;
+begin
+  if FCState <> nil then
+    FCState.RequestCancel;
+end;
+
+function TRuntimeCluster.CancelPending: Boolean;
+begin
+  if FCState <> nil then
+    Result := FCState.CancelPending
+  else
+    Result := False;
+end;
+
+procedure TRuntimeCluster.SetRetryCallback(ACb: TClusterRetryNoteCb);
+begin
+  if FCRetry = nil then
+    Exit;
+  FCRetry.SetCallback(TRetryNoteCb(ACb));
+end;
+
+procedure TRuntimeCluster.SetObserver(ACb: TClusterStreamCb);
+begin
+  if FCOps = nil then
+    Exit;
+  FCOps.SetObserver(TOpsStreamCallback(ACb));
+end;
+
+procedure TRuntimeCluster.SetRestart(ACb: TClusterRestartCb);
+begin
+  if FCOps = nil then
+    Exit;
+  FCOps.SetRestart(TRuntimeRestartCallback(ACb));
+end;
+
+function TRuntimeCluster.RetryNote: string;
+begin
+  if FCRetry <> nil then
+    Result := FCRetry.Note
+  else
+    Result := '';
+end;
+
+function TRuntimeCluster.RetryRemain0: Int64;
+begin
+  if FCRetry <> nil then
+    Result := FCRetry.RemainMs0
+  else
+    Result := 0;
+end;
+
+procedure TRuntimeCluster.ClearRetryNote;
+begin
+  if FCRetry <> nil then
+    FCRetry.ClearNote;
+end;
+
+procedure TRuntimeCluster.SetRetryNote(const ANote: string; ARemainMs: Int64);
+begin
+  if FCRetry <> nil then
+    FCRetry.SetNote(ANote, ARemainMs);
+end;
+
+function TRuntimeCluster.RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
+begin
+  Result := FCRetry.RetryDelayMs(E, AAttempt);
+end;
+
+procedure TRuntimeCluster.SetRetryPolicy(AMaxRetries: Integer; AInitMs, AMaxMs: Int64);
+begin
+  if FCRetry <> nil then
+    FCRetry.SetPolicy(AMaxRetries, AInitMs, AMaxMs);
+end;
+
+function TRuntimeCluster.BuildRetryPolicy: TRetryPolicy;
+begin
+  Result := FCRetry.BuildPolicy;
+end;
+
+procedure TRuntimeCluster.SetMaxToolRounds(AMax: Integer);
+begin
+  if FCBudget <> nil then
+    FCBudget.SetMaxToolRounds(AMax);
+end;
+
+procedure TRuntimeCluster.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
+begin
+  if FCBudget <> nil then
+    FCBudget.SetBudgetLimits(ATokensLimit, AToolsLimit);
+end;
+
+procedure TRuntimeCluster.SetBudgetWarnThreshold(AThreshold: Int64);
+begin
+  if FCBudget <> nil then
+    FCBudget.SetBudgetWarnThreshold(AThreshold);
+end;
+
+procedure TRuntimeCluster.SetDoomLoopThreshold(AThreshold: Integer);
+begin
+  if FCBudget <> nil then
+    FCBudget.SetDoomLoopThreshold(AThreshold);
+end;
+
+procedure TRuntimeCluster.SetCompactionBudget(AMax: Integer);
+begin
+  if FCBudget <> nil then
+    FCBudget.SetCompactionBudget(AMax);
+end;
+
+procedure TRuntimeCluster.SetProvider(const AProvider: TLLMProvider);
+begin
+  if FCOps <> nil then
+    FCOps.SetProvider(AProvider);
+end;
+
+procedure TRuntimeCluster.SetTools(const ATools: array of TToolSpec);
+begin
+  if FCOps <> nil then
+    FCOps.SetTools(ATools);
+end;
+
+procedure TRuntimeCluster.SetPermissionContext(const ACtx: TPermissionContext);
+begin
+  if FCEnv <> nil then
+    FCEnv.SetPermissionContext(ACtx);
+end;
+
+procedure TRuntimeCluster.SetToolContext(const ACtx: TToolContext);
+begin
+  if FCEnv <> nil then
+    FCEnv.SetToolContext(ACtx);
+end;
+
+function TRuntimeCluster.PrepareDecisionContext(const ASpec: TToolSpec;
+  const AInput: string): TPermissionContext;
+begin
+  Result := FCEnv.PrepareDecisionContext(ASpec, AInput);
+end;
+
+procedure TRuntimeCluster.SetLogicalRoot(const ARoot: string);
+begin
+  if FCEnv <> nil then
+    FCEnv.SetLogicalRoot(ARoot);
+end;
+
+procedure TRuntimeCluster.SetSandboxBwrap(AUse: Boolean);
+begin
+  if FCEnv <> nil then
+    FCEnv.SetSandboxBwrap(AUse);
+end;
+
+procedure TRuntimeCluster.SetHookRegistry(AHooks: THookRegistry);
+begin
+  if FCEnv <> nil then
+    FCEnv.SetHookRegistry(AHooks);
+end;
+
+function TRuntimeCluster.FireHook(AType: THookType; const AKind,
+  APayload: string): THookFireResult;
+begin
+  Result := hfrContinue;
+  if FCEnv = nil then
+    Exit;
+  Result := FCEnv.FireHook(AType, AKind, APayload);
+end;
+
+procedure TRuntimeCluster.SetApproval(const AStore: TApprovalStore);
+begin
+  if FCOps <> nil then
+    FCOps.SetApproval(AStore);
+end;
+
+function TRuntimeCluster.GetApproval: TApprovalStore;
+begin
+  if FCOps <> nil then
+    Result := FCOps.GetApproval
+  else
+    Result := EmptyApprovalStore;
+end;
+
+procedure TRuntimeCluster.SetConfirm(ACallback: TConfirmCallback);
+begin
+  if FCOps <> nil then
+    FCOps.SetConfirm(ACallback);
+end;
+
+function TRuntimeCluster.QueueCount: Integer;
+begin
+  if FCQueue <> nil then
+    Result := FCQueue.Count
+  else
+    Result := 0;
+end;
+
+function TRuntimeCluster.AdmitText(ASession: TSession; const AUserText,
+  ANowTs: string): string;
+begin
+  Result := InboxAdmitText(FCQueue, ASession, AUserText, ANowTs);
+end;
+
+function TRuntimeCluster.AdmitMessage(ASession: TSession;
+  const AUserMessage: TMessage; const ANowTs: string): string;
+begin
+  Result := InboxAdmitMessage(FCQueue, ASession, AUserMessage, ANowTs);
+end;
+
+function TRuntimeCluster.TryTakeHead(ASession: TSession; const ANowTs: string;
+  out AMsg: TMessage; out AQueueId: string): Boolean;
+begin
+  Result := InboxTryTakeHead(FCQueue, ASession, ANowTs, AMsg, AQueueId);
+end;
+
+procedure TRuntimeCluster.RestoreQueue(ASession: TSession);
+begin
+  InboxRestore(FCQueue, ASession);
+end;
+
+function TRuntimeCluster.SubagentCount: Integer;
+begin
+  if FCSubReg <> nil then
+    Result := FCSubReg.Count
+  else
+    Result := 0;
+end;
+
+procedure TRuntimeCluster.SubagentAt(AIndex: Integer; out AId, APrompt,
+  ACreatedTs, ADoneTs, AOutput: string; out AStateOrd: Integer; out AOk: Boolean);
+var
+  H: TSubagentHandle;
+begin
+  AId := '';
+  APrompt := '';
+  ACreatedTs := '';
+  ADoneTs := '';
+  AOutput := '';
+  AStateOrd := 0;
+  AOk := False;
+  if FCSubReg = nil then
+    Exit;
+  H := FCSubReg.HandleAt(AIndex);
+  AId := H.Id;
+  APrompt := H.Prompt;
+  ACreatedTs := H.CreatedTs;
+  ADoneTs := H.DoneTs;
+  AOutput := H.Output;
+  AStateOrd := Ord(H.State);
+  AOk := H.Ok;
+end;
+
+procedure TRuntimeCluster.ResetSubagents;
+begin
+  if FCSubReg <> nil then
+    FCSubReg.Reset;
+end;
+
+procedure TRuntimeCluster.ApplyConfig(const ACfg: TConfig);
+begin
+  ApplyRuntimeConfig(FCBudget, FCRetry, FCEnv, ACfg);
+end;
+
+procedure TRuntimeCluster.EnableWithProfile(const AProfileStr: string;
+  const ACfg: TConfig);
+var
+  P: TPermissionProfile;
+begin
+  P := ParsePermissionProfile(AProfileStr);
+  RegisterPhase3Tools;
+  SetTools(ListToolSpecs);
+  SetPermissionContext(BuildDefaultPermissionContext(P, ACfg));
+end;
+
+procedure TRuntimeCluster.ConfigureBridge(const ACfgObj: TObject;
+  const AProfileOverride: string; out AEffectiveProfile: string);
+var
+  LCfg: TConfig;
+begin
+  LCfg := TConfig(ACfgObj);
+  if LCfg <> nil then
+    ApplyConfig(LCfg);
+  if AProfileOverride <> '' then
+    AEffectiveProfile := AProfileOverride
+  else if LCfg <> nil then
+    AEffectiveProfile := LCfg.GetStr('permission.profile')
+  else
+    AEffectiveProfile := '';
+  EnableWithProfile(AEffectiveProfile, LCfg);
+end;
+
+function TRuntimeCluster.CreateBridgeProvider: TLLMProvider;
+begin
+  Result := code888.provider.assemble.ResolveConfiguredProvider;
+end;
+
+function TRuntimeCluster.BridgeProviderName: string;
+begin
+  Result := code888.provider.assemble.ConfiguredProviderName;
+end;
+
+function TRuntimeCluster.BridgeCompareProvider(const ARec: string;
+  out ANote: string): Boolean;
+begin
+  Result := code888.provider.assemble.CompareResumeProvider(ARec,
+    code888.provider.assemble.ConfiguredProviderName, ANote);
+end;
+
+function TRuntimeCluster.BridgeCompareExec(const ARecProfile, ARecMode,
+  AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
+begin
+  Result := CompareResumeExecContext(ARecProfile, ARecMode, AReqProfile,
+    AReqMode, ARecText, AReqText, ANote);
+end;
+
+procedure TRuntimeCluster.DrainObserved(const Comp: ILLMCompletion;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMs: TInt64Array; AAbortOnCancel: Boolean);
+begin
+  FCRequestRunner.DrainCompletionObserved(Comp, ADeltas, AThinkMs, AAbortOnCancel);
+end;
+
+procedure TRuntimeCluster.RunTurn(const AUserMessage: TMessage);
+begin
+  if FCTurnRunner = nil then
+    raise EClusterRuntimeError.Create('Turn runner not initialized');
+  try
+    FCTurnRunner.Run(AUserMessage);
+  except
+    on E: ERuntimeError do
+      raise EClusterRuntimeError.Create(E.Message);
+  end;
+end;
+
+end.

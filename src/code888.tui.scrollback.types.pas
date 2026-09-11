@@ -80,6 +80,9 @@ type
     ThinkMs: Int64;
   end;
 
+  { 可增长块表（ProjectMessage 内 EnsureBlockCap 需 SetLength，开放数组参数不允许）。 }
+  TScrollbackBlockArray = array of TScrollbackBlock;
+
   TScrollbackSelRun = record
     ColFrom, ColTo: Integer;
   end;

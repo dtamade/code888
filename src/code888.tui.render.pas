@@ -30,7 +30,8 @@ uses
   code888.tui.blockrender,
   code888.tui.img,
   code888.tui.theme,
-  code888.tui.dirty;
+  code888.tui.dirty,
+  code888.tui.render.row;
 
 type
   { 按块 Kind 的样式表 + 行特征样式（VIEWS.md §2.2 diff/header/note） }
@@ -58,7 +59,7 @@ type
     FRow0: Int64;
     FFlowBlock: Integer;               { 行流缓存对应块；-1 无效 }
     FFlow: TBlockRenderLineArray;
-    FColMap: array of Integer;         { WriteRow 列映射复用池：按需扩容、行间复用 }
+    FColMap: TColMapArray;         { WriteRow 列映射复用池：按需扩容、行间复用 }
     { S46：末帧视图行滞留（命中链扣减边框行；滚动区相对行 → LView 下标，
       sticky 行已剔除；逐帧覆盖，无渲染则 FLastCount = 0）。 }
     FLastView: array of TScrollbackViewLine;
@@ -269,12 +270,10 @@ begin
   end;
 end;
 
-{ 反色：交换前景/背景（unset 保留原值，视觉可接受） }
+{ 反色：交换前景/背景（单源 render.row） }
 function StyleInverted(const A: TStyle): TStyle;
 begin
-  Result := A;
-  Result.Fg := A.Bg;
-  Result.Bg := A.Fg;
+  Result := RenderRowInvertStyle(A);
 end;
 
 constructor TScrollbackRenderer.Create;
@@ -726,162 +725,12 @@ begin
   FCacheCount := LCount;
 end;
 
-{ 基础样式段写入：有 token 流时按 token 分色（选区反色优先于语法色，UX §5）—零拷贝：视图切片+预计算列映射，避免 Copy+重复 ColumnCountOf O(n²)；FColMap 行间复用零额外分配 }
+{ 行拼装与装饰委托 render.row（FColMap 行间复用、只扩不缩，稳态零分配） }
 procedure TScrollbackRenderer.WriteRow(ABuf: TBuffer; ARow: Integer;
   const AView: TScrollbackViewLine; const ABase: TStyle;
   const ASyntax: array of TColor);
-var
-  I, LCol, LColTo, LByteCur, LByteTo: Integer;
-  LRun: TScrollbackSelRun;
-  LTokI, LTokFrom, LTokTo: Integer;
-  LStyle: TStyle;
-  LEnd: Integer;
-  LText: AnsiString;
-  LLen, LPos, LWidth: Integer;
-  LGR: TGraphemeResult;
-  LTokByteFrom, LTokByteLen, LSegEndByte: Integer;
-  function ByteToCol(AB: Integer): Integer; inline;
-  begin
-    if AB <= 0 then Exit(0);
-    if AB >= LLen then Exit(LEnd);
-    Result := FColMap[AB];
-  end;
-  function ColToByte(AC: Integer): Integer; inline;
-  var
-    Lo, Hi, Mid: Integer;
-  begin
-    if AC <= 0 then Exit(0);
-    if AC >= LEnd then Exit(LLen);
-    Lo := 0; Hi := LLen;
-    while Lo < Hi do
-    begin
-      Mid := (Lo + Hi + 1) div 2;
-      if FColMap[Mid] <= AC then Lo := Mid else Hi := Mid - 1;
-    end;
-    Result := Lo;
-  end;
 begin
-  LText := AView.Text;
-  LLen := System.Length(LText);
-  if System.Length(FColMap) < LLen + 1 then
-    SetLength(FColMap, LLen + 1);
-  LPos := 0; LWidth := 0;
-  if LLen >= 0 then FColMap[0] := 0;
-  while LPos < LLen do
-  begin
-    LGR := GraphemeNext(PByte(LText) + LPos, LLen - LPos);
-    if LGR.ByteLen <= 0 then LGR.ByteLen := 1;
-    if LGR.Width < 0 then LGR.Width := 0;
-    for I := 1 to LGR.ByteLen do
-      if LPos + I <= LLen then
-        FColMap[LPos + I] := LWidth + LGR.Width;
-    Inc(LPos, LGR.ByteLen);
-    Inc(LWidth, LGR.Width);
-  end;
-  LEnd := LWidth;
-  if System.Length(AView.SelRuns) = 0 then
-  begin
-    LByteCur := 0;
-    LTokI := 0;
-    LCol := 0;
-    while LCol < LEnd do
-    begin
-      while LTokI < System.Length(AView.Tokens) do
-      begin
-        LTokByteFrom := AView.Tokens[LTokI].ByteFrom;
-        LTokByteLen := AView.Tokens[LTokI].ByteLen;
-        if LTokByteFrom < 0 then LTokByteFrom := 0;
-        if LTokByteFrom > LLen then LTokByteFrom := LLen;
-        if LTokByteLen < 0 then LTokByteLen := 0;
-        if LTokByteFrom + LTokByteLen > LLen then LTokByteLen := LLen - LTokByteFrom;
-        LTokTo := ByteToCol(LTokByteFrom + LTokByteLen);
-        if LTokTo > LCol then Break;
-        Inc(LTokI);
-      end;
-      if LTokI >= System.Length(AView.Tokens) then
-      begin
-        if LByteCur < LLen then
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
-        Break;
-      end;
-      LTokByteFrom := AView.Tokens[LTokI].ByteFrom;
-      LTokByteLen := AView.Tokens[LTokI].ByteLen;
-      if LTokByteFrom < 0 then LTokByteFrom := 0;
-      if LTokByteFrom > LLen then LTokByteFrom := LLen;
-      if LTokByteLen < 0 then LTokByteLen := 0;
-      if LTokByteFrom + LTokByteLen > LLen then LTokByteLen := LLen - LTokByteFrom;
-      LTokFrom := ByteToCol(LTokByteFrom);
-      LTokTo := ByteToCol(LTokByteFrom + LTokByteLen);
-      if LTokFrom >= LEnd then
-      begin
-        if LByteCur < LLen then
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
-        Break;
-      end;
-      if LTokFrom > LCol then
-      begin
-        LByteTo := LTokByteFrom;
-        if LByteTo > LByteCur then
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, ABase);
-        LCol := LTokFrom;
-        LByteCur := LByteTo;
-      end;
-      if LTokTo > LEnd then LTokTo := LEnd;
-      LSegEndByte := LTokByteFrom + LTokByteLen;
-      if LSegEndByte > LLen then LSegEndByte := LLen;
-      if LTokFrom < LCol then
-      begin
-        // 续段：已在 token 内，LByteCur 已对齐 LCol
-        if LSegEndByte > LByteCur then
-        begin
-          if AView.Tokens[LTokI].Kind = tkText then LStyle := ABase
-          else begin LStyle := ABase; if Ord(AView.Tokens[LTokI].Kind) < System.Length(ASyntax) then LStyle.Fg := ASyntax[Ord(AView.Tokens[LTokI].Kind)]; end;
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LSegEndByte - LByteCur, MaxInt, LStyle);
-        end;
-        LCol := LTokTo;
-        LByteCur := LSegEndByte;
-      end
-      else
-      begin
-        if LSegEndByte > LByteCur then
-        begin
-          if AView.Tokens[LTokI].Kind = tkText then LStyle := ABase
-          else begin LStyle := ABase; if Ord(AView.Tokens[LTokI].Kind) < System.Length(ASyntax) then LStyle.Fg := ASyntax[Ord(AView.Tokens[LTokI].Kind)]; end;
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LSegEndByte - LByteCur, MaxInt, LStyle);
-        end;
-        LCol := LTokTo;
-        LByteCur := LSegEndByte;
-      end;
-      Inc(LTokI);
-    end;
-    Exit;
-  end;
-  LCol := 0;
-  LByteCur := 0;
-  for I := 0 to System.Length(AView.SelRuns) - 1 do
-  begin
-    LRun := AView.SelRuns[I];
-    if LRun.ColFrom > LCol then
-    begin
-      LByteTo := ColToByte(LRun.ColFrom);
-      if LByteTo > LByteCur then
-        ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, ABase);
-      LCol := LRun.ColFrom;
-      LByteCur := LByteTo;
-      if LCol >= LEnd then Break;
-    end;
-    LColTo := LRun.ColTo;
-    if LColTo > LEnd then LColTo := LEnd;
-    LByteTo := ColToByte(LColTo);
-    if LByteTo > LByteCur then
-      ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, StyleInverted(ABase));
-    LCol := LColTo;
-    LByteCur := LByteTo;
-    if LCol >= LEnd then Break;
-  end;
-  if LCol < LEnd then
-    if LByteCur < LLen then
-      ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
+  RenderRow(ABuf, ARow, AView, ABase, ASyntax, FColMap);
 end;
 
 { 目标 buffer 行当前文本是否与期望一致（换 buffer/外部改写时缓存自动失效）—零分配路径：直比 Glyph.Len/Bytes，避免 CellGlyphAsString+Copy 的每字符临时串 }

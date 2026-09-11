@@ -1,0 +1,465 @@
+unit code888.cli.parse;
+{**
+ * CLI 解析单源：会话旗标收敛 + 端口/daemon/worktree/回环/外域旗标纯判定。
+ * 纯函数无 IO（daemon 本体阻塞不可 e2e，直测此层）；零拷贝：const 入参 + out 回填。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  code888.workspace,
+  code888.cli.types;
+
+function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
+  const AHasValue: Boolean; var ACurMode: TCliSessionMode; var ASessId: string): Boolean;
+function StrToUInt16Safe(const S: string): UInt16;
+function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
+  out APort: UInt16; out AUds, AErr: string): Boolean;
+function IsAnalyzeForeignFlag(const A: string): Boolean;
+function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
+function ParseWorktreeApplyMode(const S: string; out M: TApplyMode): Boolean;
+function IsLoopbackAddress(const AAddr: string): Boolean;
+function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
+  out Rest: TCliStringArray; out SessMode: TCliSessionMode;
+  out SessId: string): Integer;
+
+implementation
+
+uses
+  nextpas.core.text.conv;
+
+function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
+  const AHasValue: Boolean; var ACurMode: TCliSessionMode; var ASessId: string): Boolean;
+begin
+  Result := False;
+  if ACurMode <> csmNone then
+    Exit;
+  if AHasValue then
+  begin
+    if AValue = '' then
+      Exit;
+    ASessId := AValue;
+  end;
+  ACurMode := AMode;
+  Result := True;
+end;
+
+function StrToUInt16Safe(const S: string): UInt16;
+var
+  I, V: Integer;
+begin
+  Result := 0;
+  if S = '' then
+    Exit;
+  V := 0;
+  for I := 1 to Length(S) do
+  begin
+    if (S[I] < '0') or (S[I] > '9') then
+      Exit;
+    V := V * 10 + (Ord(S[I]) - Ord('0'));
+    if V > 65535 then
+      Exit;
+  end;
+  Result := UInt16(V);
+end;
+
+function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
+  out APort: UInt16; out AUds, AErr: string): Boolean;
+var
+  I, J: Integer;
+  AddrSeen, PortSeen, UdsSeen, ZeroOK: Boolean;
+begin
+  AAddr := '127.0.0.1';
+  APort := 0;
+  AUds := '';
+  AErr := '';
+  AddrSeen := False;
+  PortSeen := False;
+  UdsSeen := False;
+  Result := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--addr' then
+    begin
+      if AddrSeen then
+      begin
+        AErr := 'duplicate --addr';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--addr requires a value';
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := '--addr requires a non-empty value';
+        Exit;
+      end;
+      AAddr := ARest[I];
+      AddrSeen := True;
+    end
+    else if ARest[I] = '--port' then
+    begin
+      if PortSeen then
+      begin
+        AErr := 'duplicate --port';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--port requires a value';
+        Exit;
+      end;
+      Inc(I);
+      APort := StrToUInt16Safe(ARest[I]);
+      if APort = 0 then
+      begin
+        ZeroOK := ARest[I] <> '';
+        for J := 1 to Length(ARest[I]) do
+          if ARest[I][J] <> '0' then
+            ZeroOK := False;
+        if not ZeroOK then
+        begin
+          AErr := '--port invalid';
+          Exit;
+        end;
+      end;
+      PortSeen := True;
+    end
+    else if ARest[I] = '--uds' then
+    begin
+      if UdsSeen then
+      begin
+        AErr := 'duplicate --uds';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--uds requires a path';
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := '--uds requires a non-empty path';
+        Exit;
+      end;
+      AUds := ARest[I];
+      UdsSeen := True;
+    end
+    else
+    begin
+      AErr := 'unknown option: ' + ARest[I];
+      Exit;
+    end;
+    Inc(I);
+  end;
+  if (AUds <> '') and (AddrSeen or PortSeen) then
+  begin
+    AErr := '--uds cannot be combined with --addr/--port';
+    Exit;
+  end;
+  Result := True;
+end;
+
+function IsAnalyzeForeignFlag(const A: string): Boolean;
+begin
+  Result := (A = '--out') or (A = '--addr') or (A = '--port') or
+    (A = '--uds') or (A = '--ref') or (A = '--materializer') or
+    (A = '--mode') or (A = '--stdio');
+end;
+
+function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
+begin
+  Result := True;
+  if (S = '') or (S = 'auto') then
+    M := 'auto'
+  else if S = 'linked' then
+    M := 'linked'
+  else if S = 'copy' then
+    M := 'copy'
+  else if S = 'cow' then
+    M := 'cow'
+  else
+  begin
+    M := 'auto';
+    Result := False;
+  end;
+end;
+
+function ParseWorktreeApplyMode(const S: string; out M: TApplyMode): Boolean;
+begin
+  if S = '' then
+  begin
+    M := amCommits;
+    Exit(True);
+  end;
+  Result := TryStrToApplyMode(S, M);
+  if not Result then
+    M := amCommits;
+end;
+
+function IsLoopbackAddress(const AAddr: string): Boolean;
+var
+  I: Integer;
+  L: string;
+begin
+  L := LowerCase(AAddr);
+  Result := (L = 'localhost') or (L = '::1');
+  if Result then
+    Exit;
+  if Copy(L, 1, 7) = '::ffff:' then
+    L := Copy(L, 8, Length(L) - 7);
+  Result := False;
+  if Copy(L, 1, 4) <> '127.' then
+    Exit;
+  if Length(L) <= 4 then
+    Exit;
+  for I := 5 to Length(L) do
+    if not (L[I] in ['0'..'9', '.']) then
+      Exit;
+  Result := True;
+end;
+
+function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
+  out Rest: TCliStringArray; out SessMode: TCliSessionMode;
+  out SessId: string): Integer;
+var
+  I, N: Integer;
+  A: string;
+  Positional: TCliStringArray;
+  PCount: Integer;
+begin
+  Cmd := ccNone;
+  SetLength(Rest, 0);
+  SessMode := csmNone;
+  SessId := '';
+  Result := 0;
+  SetLength(Positional, 0);
+  PCount := 0;
+  I := 0;
+  while I <= High(Args) do
+  begin
+    A := Args[I];
+    if (A = '-r') or (A = '--resume') then
+    begin
+      if I >= High(Args) then
+      begin
+        Result := 1;
+        Exit;
+      end;
+      Inc(I);
+      if not SetSessionMode(csmResume, Args[I], True, SessMode, SessId) then
+      begin
+        Result := 1;
+        Exit;
+      end;
+    end
+    else if (A = '-c') or (A = '--continue') then
+    begin
+      if not SetSessionMode(csmContinue, '', False, SessMode, SessId) then
+      begin
+        Result := 1;
+        Exit;
+      end;
+    end
+    else if (A = '-s') or (A = '--session-id') then
+    begin
+      if I >= High(Args) then
+      begin
+        Result := 1;
+        Exit;
+      end;
+      Inc(I);
+      if not SetSessionMode(csmSessionId, Args[I], True, SessMode, SessId) then
+      begin
+        Result := 1;
+        Exit;
+      end;
+    end
+    else
+    begin
+      SetLength(Positional, PCount + 1);
+      Positional[PCount] := A;
+      Inc(PCount);
+    end;
+    Inc(I);
+  end;
+  if PCount = 0 then
+  begin
+    if SessMode = csmResume then
+    begin
+      Cmd := ccResume;
+      Exit;
+    end;
+    if SessMode = csmContinue then
+    begin
+      Cmd := ccContinue;
+      Exit;
+    end;
+    if SessMode = csmSessionId then
+    begin
+      Cmd := ccSessionId;
+      Exit;
+    end;
+    Cmd := ccHelp;
+    Exit;
+  end;
+  A := Positional[0];
+  if (A = 'version') or (A = '--version') or (A = '-V') then
+  begin
+    Cmd := ccVersion;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
+  if A = 'tui' then
+  begin
+    Cmd := ccTui;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
+  if (A = 'help') or (A = '--help') or (A = '-h') then
+  begin
+    Cmd := ccHelp;
+    Exit;
+  end;
+  if A = 'analyze' then
+  begin
+    Cmd := ccAnalyze;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
+  if A = 'doctor' then
+  begin
+    Cmd := ccDoctor;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
+  if A = 'completion' then
+  begin
+    Cmd := ccCompletion;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
+  if A = 'server' then
+  begin
+    if (PCount >= 2) and (Positional[1] = 'lsp') then
+    begin
+      Cmd := ccServerLsp;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'daemon') then
+    begin
+      Cmd := ccServerDaemon;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'schema') then
+    begin
+      Cmd := ccServerSchema;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
+  if A = 'session' then
+  begin
+    if (PCount >= 2) and (Positional[1] = 'list') then
+    begin
+      Cmd := ccSessionList;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
+  if A = 'worktree' then
+  begin
+    if (PCount >= 2) and (Positional[1] = 'list') then
+    begin
+      Cmd := ccWorktreeList;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'create') then
+    begin
+      Cmd := ccWorktreeCreate;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'remove') then
+    begin
+      Cmd := ccWorktreeRemove;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'apply') then
+    begin
+      Cmd := ccWorktreeApply;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
+  if (SessMode = csmResume) or (SessMode = csmContinue) or
+    (SessMode = csmSessionId) then
+  begin
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
+  Cmd := ccUnknown;
+  Result := 1;
+end;
+
+end.
