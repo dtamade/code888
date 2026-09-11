@@ -29,9 +29,10 @@ function GitExecutablePath / DfExecutablePath: string;
 ## 4. 错误契约
 
 - `ScanProcCwds=False`：平台不支持（非 Linux）或扫描失败/空扫描 → 调用方 fail-closed，**禁止**当作“无人在用”。
-- 已知上游缺陷（2026-09-11 实证）：core `platform_file_readlink` 取 lstat size 作长度，
-  `/proc` 符号链接 size 恒 0 → `Readlink` 回空串致扫描恒空；本模块空扫描转 False 熔断在位，
-  core 修复（反哺候选，须走 worktree 流程）后此分支自然不再触发。
+- 已知上游缺陷已反哺修复（2026-09-11 实证 + 合入）：core `platform_file_readlink` 取 lstat size，
+  `/proc` 符号链接 size 恒 0 → `Readlink` 回空串致扫描恒空；core 合入 `583fbc5158`
+ （size 0 时实读，结果长度为准；小缓冲/单字节契约不变，core 门测 57/0）。
+  本模块空扫描转 False 熔断保留为纵深（成功恒非空不变量）。
 - `ResolveToolPath` 全失败不抛异常，回 `AName` 让 exec 层报错（信息含工具名）。
 
 ## 5. 变更政策
