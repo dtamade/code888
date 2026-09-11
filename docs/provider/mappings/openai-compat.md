@@ -10,8 +10,8 @@
 
 **R3d（2026-09-10）+ 一等字段回归（2026-09-11）：** 出站 JSON 装配委托 core `EncodeOpenAIRequest`
 单一真相源（域模型经 `code888.provider.reqmapping` 译为 core 请求记录；
-`penalties` 现直赋一等字段（R3d 反哺已回归 core；`ExtraJson` 跳过表滞留曾致
-静默丢失，见 ROADMAP 2026-09-11 条）、`reasoning_content`
+`penalties` 经 `ExtraJson` 逃生舱透传（core 精简后无一等字段；`InjectPenaltyExtra`
+同写器/同谓词，门测值断言钉住线值一致）、`reasoning_content`
 回显仍在；system 由编码器合并去重
 单条首发；o1/o3/gpt-5 前缀改 `max_completion_tokens`）。
 
