@@ -189,6 +189,11 @@ var
   LHits: array[0..15] of Integer;
 begin
   for LI := 0 to System.Length(ACommands) - 1 do
+  begin
+    { 输出有界：面板至多取 PICKER_COMPLETE_MAX，64 槽写满即停（防堆越界；
+      命令表序即分组序，截断保序） }
+    if ACount >= System.Length(AOut) then
+      Break;
     if TuiSlashMatch(AFilter, ACommands[LI].Name, LHits) then
     begin
       AOut[ACount].Source := csCommand;
@@ -196,6 +201,7 @@ begin
       AOut[ACount].Detail := ACommands[LI].Icon + ' ' + ACommands[LI].Desc;
       Inc(ACount);
     end;
+  end;
 end;
 
 procedure TuiCompletionBuildPath(const AFilter: string;
@@ -206,6 +212,9 @@ var
 begin
   for LI := 0 to System.Length(ADirs) - 1 do
   begin
+    { 前缀腿先行：写满即停，保前缀优先 }
+    if ACount >= System.Length(AOut) then
+      Break;
     if TuiIsPrefix(AFilter, ADirs[LI].Name) then
     begin
       AOut[ACount].Source := csPath;
@@ -222,6 +231,9 @@ begin
   end;
   for LI := 0 to System.Length(ADirs) - 1 do
   begin
+    { 子串腿兜底：前缀腿已占满时整腿跳过 }
+    if ACount >= System.Length(AOut) then
+      Break;
     if (not TuiIsPrefix(AFilter, ADirs[LI].Name)) and
       TuiIsSubstring(AFilter, ADirs[LI].Name) then
     begin
@@ -247,6 +259,9 @@ var
 begin
   for LI := 0 to System.Length(ASessions) - 1 do
   begin
+    { 会话数无界：写满即停（输入序=最近更新序，截断保新） }
+    if ACount >= System.Length(AOut) then
+      Break;
     { Id 或标题任一前缀命中（标题前加空格避免与 Id 粘连） }
     if TuiIsPrefix(AFilter, ASessions[LI].Id) or
       ((ASessions[LI].Title <> '') and
@@ -275,6 +290,9 @@ begin
     kMaxPrompts);
   for LI := 0 to High(LPrompt) do
   begin
+    { 提示词已按 kMaxPrompts 截断；此检为纵深（与上三腿同契约） }
+    if ACount >= System.Length(AOut) then
+      Break;
     { promptlib 中性候选 → 补全面板条目（Source 归属在此标定） }
     AOut[ACount].Source := csPrompt;
     AOut[ACount].Text := LPrompt[LI].Text;
@@ -291,6 +309,8 @@ var
 begin
   LCount := 0;
   Result := nil;
+  { 输出槽 64：面板至多取 PICKER_COMPLETE_MAX（10）；各 Build 腿写满即停，
+    堆越界不可能（TC-EDGE-008）。截断保序：前缀腿/表序/新序在前。 }
   SetLength(Result, 64);
   case AKind of
     ckNone: ; { 无补全种类 → 空候选 }

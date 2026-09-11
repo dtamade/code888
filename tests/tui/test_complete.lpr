@@ -6,6 +6,7 @@ program test_complete;
 
 uses
   nextpas.core.test,
+  nextpas.core.text.conv,
   code888.tui.complete,
   code888.tui.slash;
 
@@ -163,6 +164,25 @@ begin
   CheckTrue(System.Length(R) = 0, 'no prompt hit -> empty');
 end;
 
+{ 输出有界：200 命中只取 64 槽（旧代码堆越界；前缀腿优先保留） }
+procedure TestBuildPathBounded;
+var
+  R: TCompletionEntryArray;
+  Dirs: TDirEntryArray;
+  LI: Integer;
+begin
+  SetLength(Dirs, 200);
+  for LI := 0 to 199 do
+  begin
+    Dirs[LI].Name := 'doc_file_' + IntToStr(LI) + '.md';
+    Dirs[LI].IsDir := False;
+  end;
+  Dirs[0].Name := 'doc_prefix.md';
+  R := TuiCompletionBuild(ckPath, 'doc', EmptyCmds, Dirs, EmptySess);
+  CheckTrue(System.Length(R) = 64, 'capped at 64 slots');
+  CheckTrue(System.Pos('doc_prefix', R[0].Text) > 0, 'prefix leg first');
+end;
+
 { 补全写出：覆盖 token；caret 落在补全尾 }
 procedure TestApply;
 var
@@ -192,6 +212,7 @@ begin
   T.Test('path candidates', @TestBuildPath);
   T.Test('session candidates', @TestBuildSession);
   T.Test('prompt candidates merged (S34)', @TestBuildPrompt);
+  T.Test('path output bounded', @TestBuildPathBounded);
   T.Test('apply overwrite', @TestApply);
   if not T.Run then
     Halt(1);

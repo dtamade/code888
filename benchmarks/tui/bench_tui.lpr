@@ -30,7 +30,9 @@ uses
   code888.tui.scrollback.types,
   code888.tui.theme,
   code888.tui.render,
-  code888.tui.statusproc;
+  code888.tui.statusproc,
+  code888.tui.complete,
+  code888.tui.slash;
 
 var
   GPrev, GCurr: TBuffer;
@@ -51,6 +53,9 @@ var
   GStreamLines: TAnsiLineArray;
   GStreamSeed: TAnsiLineArray;
   GStreamChunk: Int64;
+  GCDirs: TDirEntryArray;
+  GCCmds: TuiCommandMetaArray;
+  GCSess: TSessionEntryArray;
   GAnsiDirty: AnsiString;
   LAnsi: AnsiString;
   GStripSample: string;
@@ -288,6 +293,33 @@ begin
 end;
 
 { T10 — ThemeValidate 吞吐（五主题循环 TuiThemeBuild+ThemeValidate纯函数，SetMinDuration100ms+SetMinSamples10+DisableMemoryTracking 单线程，防 core.thread/init 干扰） }
+{ 补全路径过滤：2000 条目 × filter 'doc'（每击键真实成本；
+  前缀+子串双腿，子串腿逐候选 LowerCase filter 的优化靶） }
+procedure BenchCompletePathFilter(const ACtx: IBenchContext);
+var
+  Out_: TCompletionEntryArray;
+  I: Integer;
+begin
+  { 数据集建一次：每轮只测过滤本身，否则 2000 串分配淹没测量 }
+  if System.Length(GCDirs) = 0 then
+  begin
+    SetLength(GCDirs, 2000);
+    for I := 0 to 1999 do
+    begin
+      case I mod 4 of
+        0: GCDirs[I].Name := 'document_' + IntToStr(I) + '.md';
+        1: GCDirs[I].Name := 'Dockerfile.' + IntToStr(I);
+        2: GCDirs[I].Name := 'src/module_' + IntToStr(I) + '.pas';
+        else GCDirs[I].Name := 'random_file_' + IntToStr(I) + '.txt';
+      end;
+      GCDirs[I].IsDir := (I mod 7 = 0);
+    end;
+    SetLength(GCCmds, 0);
+    SetLength(GCSess, 0);
+  end;
+  Out_ := TuiCompletionBuild(ckPath, 'doc', GCCmds, GCDirs, GCSess);
+  BenchBlackBoxInt64(Length(Out_));
+end;
 procedure BenchThemeValidateThroughput(const ACtx: IBenchContext);
 var
   Id: TTuiThemeId;
@@ -378,7 +410,8 @@ begin
       .Add('tui.AnsiParse.throughput', @BenchAnsiParseThroughput)
       .Add('tui.AnsiParse.CSI-only', @BenchAnsiParseCSIOnly)
       .Add('tui.StatusStripEscapes.throughput', @BenchStatusStripEscapes)
-      .Add('tui.ThemeValidate.throughput', @BenchThemeValidateThroughput);
+      .Add('tui.ThemeValidate.throughput', @BenchThemeValidateThroughput)
+      .Add('tui.Complete.path-filter-2k', @BenchCompletePathFilter);
     GResults := GSuite.Run;
     GResults := nil;
   finally
