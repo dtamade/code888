@@ -1,0 +1,141 @@
+{ version 四件套门测：纯常量单源 pin（值漂移即红）+ 不变量
+  （区间有序/正数/千级步进）。零 IO，零 RTL。 }
+program test_version;
+{$mode objfpc}{$H+}
+uses
+  nextpas.core.test,
+  code888.version;
+
+procedure TestIdentity;
+begin
+  CheckEqual('code888', CODE888_NAME, 'product name');
+  CheckEqual('0.1.0', CODE888_VERSION, 'version string');
+  CheckEqual('phase6', CODE888_PHASE, 'phase tag');
+  CheckEqual('code888 0.1.0 (phase6)', Code888VersionLine, 'version line');
+end;
+
+procedure TestIntervalClamp;
+begin
+  CheckTrue(CODE888_INTERVAL_MIN_SEC = 1, 'interval min 1s');
+  CheckTrue(CODE888_INTERVAL_DEFAULT_SEC = 10, 'interval default 10s');
+  CheckTrue(CODE888_INTERVAL_MAX_SEC = 86400, 'interval max 1 day');
+  CheckTrue((CODE888_INTERVAL_MIN_SEC <= CODE888_INTERVAL_DEFAULT_SEC) and
+    (CODE888_INTERVAL_DEFAULT_SEC <= CODE888_INTERVAL_MAX_SEC),
+    'interval min<=default<=max');
+end;
+
+procedure TestStatusPadding;
+begin
+  CheckTrue(CODE888_STATUS_PADDING_MIN = 0, 'padding min 0');
+  CheckTrue(CODE888_STATUS_PADDING_DEFAULT = 0, 'padding default 0');
+  CheckTrue(CODE888_STATUS_PADDING_MAX = 16, 'padding max 16');
+end;
+
+procedure TestStatusCmd;
+begin
+  CheckTrue(CODE888_STATUS_CMD_TIMEOUT_MS = 10000, 'cmd timeout 10s');
+  CheckTrue(CODE888_STATUS_CMD_MAX_BYTES = 65536, 'cmd output cap 64KiB');
+  CheckTrue(CODE888_STATUS_CMD_FAIL_PAINT_AFTER = 3, 'fail paint after 3');
+end;
+
+procedure TestSizeCaps;
+begin
+  CheckTrue(CODE888_SESSION_PATCH_MAX_BYTES = 10 * 1024 * 1024, 'patch 10MB');
+  CheckTrue(CODE888_FOLD_MAX_BYTES = 1024 * 1024, 'fold 1MiB');
+  CheckTrue(CODE888_TUI_IMAGE_MAX_FILE_BYTES = Int64(50) * 1024 * 1024, 'paste 50MB');
+  CheckTrue(CODE888_TUI_IMAGE_MAX_BYTES = 64 * 1024 * 1024, 'image 64MiB');
+  CheckTrue(CODE888_RPC_MAX_FRAME_HEADER = 8 * 1024 * 1024, 'frame header 8MiB');
+  CheckTrue(CODE888_EVENT_SYNC_BATCH = 64, 'event batch 64');
+  CheckTrue(CODE888_FOLD_MAX_COUNT = 512, 'fold max 512');
+end;
+
+procedure TestToolInject;
+begin
+  CheckTrue(CODE888_TOOL_OUTPUT_MAX_LINES = 2000, 'tool lines 2000');
+  CheckTrue(CODE888_TOOL_OUTPUT_MAX_BYTES = 51200, 'tool bytes 50KiB');
+  CheckTrue(CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS = 120000, 'exec default 2min');
+  CheckTrue(CODE888_TOOL_EXEC_MAX_TIMEOUT_MS = 3600000, 'exec max 1h');
+  CheckTrue(CODE888_TODO_MAX_ITEMS = 64, 'todo 64');
+  CheckTrue(CODE888_PLAN_MAX_CHARS = 8192, 'plan 8K chars');
+  CheckTrue(CODE888_INJECT_MAX_PER_FILE = 32768, 'inject per-file 32KiB');
+  CheckTrue(CODE888_INJECT_MAX_TOTAL = 131072, 'inject total 128KiB');
+  CheckTrue(CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS <= CODE888_TOOL_EXEC_MAX_TIMEOUT_MS,
+    'exec default<=max');
+end;
+
+procedure TestResilience;
+begin
+  CheckTrue(CODE888_LLM_RETRY_CAP_MS = 10000, 'retry cap 10s');
+  CheckTrue(CODE888_SSE_ERR_BODY_CAP = 1048576, 'sse err body 1MiB');
+  CheckTrue(CODE888_SSE_ERR_SETTLE_MS = 5000, 'sse settle 5s');
+end;
+
+procedure TestMermaidMotion;
+begin
+  CheckTrue(CODE888_MERMAID_MAX_WIDTH = 100, 'mermaid width 100');
+  CheckTrue(CODE888_MERMAID_MAX_NODES = 128, 'mermaid nodes 128');
+  CheckTrue(CODE888_MERMAID_MAX_EDGES = 512, 'mermaid edges 512');
+  CheckTrue(CODE888_MOTION_MAX_ROWS = 8, 'motion 8 rows');
+  CheckTrue(CODE888_MOTION_FPS = 15, 'motion 15fps');
+end;
+
+procedure TestScrollTick;
+begin
+  CheckTrue(CODE888_TUI_SCROLL_WHEEL_LINES = 3, 'wheel 3 lines');
+  CheckTrue(CODE888_TUI_COPY_HINT_SEC = 2.0, 'copy hint 2s');
+  CheckTrue(CODE888_TUI_MAX_TODOS = 12, 'tui todos 12');
+  CheckTrue(CODE888_TUI_TICK_STREAM_MS = 16, 'stream tick 16ms');
+  CheckTrue(CODE888_TUI_TICK_RETRY_MS = 250, 'retry tick 250ms');
+  CheckTrue(CODE888_TUI_PICKER_RECENT_MAX = 12, 'picker recent 12');
+  CheckTrue(CODE888_TUI_FOLD_VERSION = 1, 'fold version 1');
+end;
+
+procedure TestTokenDivisors;
+begin
+  CheckTrue(CODE888_TUI_TOKENS_D1 = 1000, 'thousands');
+  CheckTrue(CODE888_TUI_TOKENS_D2 = 1000000, 'millions');
+  CheckTrue(CODE888_TUI_TOKENS_D3 = 1000000000, 'billions');
+  CheckTrue((CODE888_TUI_TOKENS_D2 = 1000 * CODE888_TUI_TOKENS_D1) and
+    (CODE888_TUI_TOKENS_D3 = 1000 * CODE888_TUI_TOKENS_D2) and
+    (CODE888_TUI_TOKENS_D4 = 1000 * Int64(CODE888_TUI_TOKENS_D3)),
+    'divisors step 1000x');
+end;
+
+procedure TestProviderServer;
+begin
+  CheckEqual('claude-sonnet-4-20250514', CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL,
+    'default claude model');
+  CheckEqual('gpt-4o-mini', CODE888_PROVIDER_DEFAULT_OPENAI_MODEL,
+    'default openai model');
+  CheckTrue(CODE888_SERVER_LIST_LIMIT = 64, 'list limit 64');
+  CheckTrue(CODE888_SERVER_PREVIEW_CHARS = 80, 'preview 80 chars');
+  CheckTrue(CODE888_SERVER_WRITER_DRAIN_MS = 5000, 'writer drain 5s');
+end;
+
+procedure TestThemeModal;
+begin
+  CheckTrue(CODE888_TUI_THEME_EPS = 1e-9, 'theme eps');
+  CheckTrue(CODE888_TUI_THEME_CONTRAST_MIN = 3.0, 'contrast floor 3.0');
+  CheckTrue(CODE888_TUI_MODAL_ACT_COUNT = 7, 'modal actions 7');
+  CheckEqual('┌', CODE888_TUI_MERMAID_FRAME_TL, 'frame TL');
+  CheckEqual('─', CODE888_TUI_MERMAID_FRAME_H, 'frame H');
+end;
+
+var
+  T: TTestSuite;
+begin
+  T := TTestSuite.Create('code888 version pins');
+  T.Test('identity', @TestIdentity);
+  T.Test('interval clamp', @TestIntervalClamp);
+  T.Test('status padding', @TestStatusPadding);
+  T.Test('status cmd', @TestStatusCmd);
+  T.Test('size caps', @TestSizeCaps);
+  T.Test('tool inject', @TestToolInject);
+  T.Test('resilience', @TestResilience);
+  T.Test('mermaid motion', @TestMermaidMotion);
+  T.Test('scroll tick', @TestScrollTick);
+  T.Test('token divisors', @TestTokenDivisors);
+  T.Test('provider server', @TestProviderServer);
+  T.Test('theme modal', @TestThemeModal);
+  if not T.Run then Halt(1);
+end.

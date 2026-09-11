@@ -2,11 +2,9 @@ unit code888.version;
 {**
  * code888 版本常量（产品 Phase 表见 docs/plans/ROADMAP.md §2）。
  *
- * Truth 待定（四件套缺失）：docs/version/{README,CONTRACT,ARCHITECTURE,tests}+
- * tests/version 门测尚缺，见 docs/module-registry.md version 行与脚注；本单元头
- * 注释仅为临时参考，不替代 CONTRACT，四件套补齐并门测绿前不作契约权威、不升格。
- * 纯常量单源，无 code888/core 依赖，禁止 IO；既有 uses 方（cli/runtime/hooks/tui/
- * server/provider/tools）视为临时 pin，冻结新增依赖方（新增 uses 须先补齐四件套）。
+ * Truth source-contract：契约见 docs/version/{README,CONTRACT,ARCHITECTURE,
+ * tests/focused-gate}，门测 tests/version（make test-version）。
+ * 纯常量单源，无 code888/core 依赖，禁止 IO；改值先改 pin（见 CONTRACT §5）。
  *}
 
 {$mode objfpc}{$H+}

@@ -1,0 +1,69 @@
+# focused-gate.md
+
+> code888/version — 单元门测试
+
+## 目标
+
+钉住纯常量单源的值与不变量：任何常量漂移必须当场变红。覆盖 [CONTRACT.md](../CONTRACT.md) §3 全部不变量。
+
+本门确保：
+
+- 身份三件套与版本行组装一致
+- 各家族代表值与源码一致（漂移即红，已用变异体验证辨别力）
+- `MIN<=DEFAULT<=MAX` 有序与千级步进恒成立
+
+## 前置条件
+
+- FPC 工具链可用；`nextpas.core.test` 可用
+- 已阅读 `CONTRACT.md` §2–§5
+
+---
+
+## 1. 编译测试
+
+**TC-COMPILE-001**：version 单元独立编译
+
+| 输入 | 预期 |
+|------|------|
+| 编译 `code888.version` | 成功，无错误 |
+
+**TC-COMPILE-002**：零依赖
+
+| 输入 | 预期 |
+|------|------|
+| 检查 `uses` | 无 code888 / core 引用（`check-modules` layer 1 佐证） |
+
+---
+
+## 2. Pin 测试（`make test-version` 12 条目）
+
+| 条目 | 钉住内容 | 对应 CONTRACT |
+|------|----------|---------------|
+| identity | 名/版本/阶段/版本行 | §2 |
+| interval clamp | 1/10/86400 + 有序 | §3.4 |
+| status padding | 0/0/16 | §2 |
+| status cmd | 10s/64KiB/3 次 | §2 |
+| size caps | patch/fold/image/rpc/batch 等 | §2 |
+| tool inject | 行数/字节/exec/todo/plan/注入 + 默认<=上限 | §3.4 |
+| resilience | 重试帽/SSE 体帽/收敛 | §2 |
+| mermaid motion | 宽/节点/边/行/fps | §2 |
+| scroll tick | 滚轮/提示/todo/节拍/picker/折叠版 | §2 |
+| token divisors | D1..D4 + 1000x 步进 | §3.4 |
+| provider server | 默认模型/列表/预览/排空 | §2 |
+| theme modal | eps/对比度下限/动作数/框线字形 | §2 |
+
+---
+
+## 3. 错误与边界
+
+本模块无错误路径（CONTRACT §4）。边界即不变量：零/负值不得出现在容量帽（当前全为正，`size caps` 覆盖）。
+
+## 4. 不变量门
+
+- 有序性与步进由 `interval clamp` / `tool inject` / `token divisors` 直接断言。
+- 线程安全与无状态由构造保证（无变量），不单设用例。
+
+## 5. 依赖门
+
+- `check-modules`：version 不引用任何 code888/core。
+- 新增常量无 pin 即门测不完整（CONTRACT §5）。

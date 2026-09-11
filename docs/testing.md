@@ -1,6 +1,6 @@
 # testing.md — code888 测试体系
 
-> 门测入口 `make test`（全绿：**42 个测试二进制 / 13 门测目标**）；通过条目数
+> 门测入口 `make test`（全绿：**43 个测试二进制 / 14 门测目标**）；通过条目数
 > 唯一记录 = [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字
 > （计数法见 [`design-conventions.md`](./design-conventions.md) §6.3）。
 > 测试框架唯一来源：`nextpas.core.test`（禁止手写第二套框架）。
@@ -34,6 +34,7 @@ make test-server   # server 门测（rpc/transport/agent/daemon）
 | test-config | test_config | 配置加载/合并/默认值 |
 | test-tui | test_theme / test_scrollback / test_render / test_layout / test_scroll / test_selection / test_tree / test_session / test_sel_session / test_blockrender / test_motion / test_syntax / test_slash / test_complete / test_promptlib / test_app / test_foldpersist / test_loop | TUI：主题/渲染/布局/滚动/树/会话/子视图/动效/语法/补全/slash/工作台等 |
 | test-server | test_rpc / test_transport / test_agent / test_daemon | JSON-RPC 路由/transport 帧/方法处理与错误映射/daemon 生命周期 |
+| test-version | test_version | 常量单源 pin：身份/区间/容量/渲染/阈值 + 有序步进不变量 |
 
 ## 3. 断言风格
 

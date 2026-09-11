@@ -57,6 +57,7 @@
 | tui | [`tui/`](./tui/) | D10, **D27**；专题 15 文件分类索引见 `tui/README.md` §6（活跃/历史/进程存档） |
 | cli | [`cli/`](./cli/) | **D22**, **D23** |
 | server | [`server/`](./server/) | **D24** |
+| version | [`version/`](./version/) | 纯常量单源；Truth source-contract |
 
 ## 权威优先级
 
