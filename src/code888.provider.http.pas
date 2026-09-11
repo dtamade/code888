@@ -108,8 +108,10 @@ type
     FSawChunk: Boolean;
     FRetryAfterMs: Int64;   { K74：响应头 Retry-After 解析值（<0 = 无） }
     FCancelToken: IHttpCancelToken;
+    FLastActivityMs: UInt64; { idle 看门狗：最近块/头/建桥时刻 }
+    FIdleLimitMs: Int64;     { idle 看门狗：超此毫秒无活动即终端错误 }
   public
-    constructor Create(const AWriter: IPipeWriter);
+    constructor Create(const AWriter: IPipeWriter; AIdleLimitMs: Int64);
     destructor Destroy; override;
     procedure SetCancelToken(const AToken: IHttpCancelToken);
     procedure ChunkSink(const AData: PByte; ASize: SizeUInt);
@@ -124,6 +126,11 @@ type
     { K74：feeder 收束前捕获响应头 Retry-After 解析值（RoundTrip 返回后
       头已定；单写者 feeder 线程，锁内落值） }
     procedure CaptureResponseMeta(const AHeaders: IHttpHeaders);
+    { idle 看门狗：原子判定+取因（不封口；调用方 Finish 幂等收尾）。
+      看门狗与 feeder 谁先 Finish 谁定因：看门狗先封口再 Cancel，
+      feeder 后续 Finish 为空操作，终端因恒为 idle。 }
+    function TryFireIdleTimeout(out AMsg: string): Boolean;
+    function IsDone: Boolean;
     { K74：限时等 feeder 收束（Finish 广播）——True=已收束（头/元数据确定），
       False=超时（降级为无提示，语义同 K70） }
     function WaitSettled(ATimeoutMs: Integer): Boolean;
@@ -131,13 +138,18 @@ type
     property SawChunk: Boolean read FSawChunk;
   end;
 
-constructor TSSEBridge.Create(const AWriter: IPipeWriter);
+constructor TSSEBridge.Create(const AWriter: IPipeWriter; AIdleLimitMs: Int64);
 begin
   inherited Create;
   FWriter := AWriter;
   FMu := Mutex;
   FCond := CondVar;
   FRetryAfterMs := -1;
+  FLastActivityMs := GetTickCount64;
+  if AIdleLimitMs > 0 then
+    FIdleLimitMs := AIdleLimitMs
+  else
+    FIdleLimitMs := CODE888_SSE_IDLE_TIMEOUT_MS;
 end;
 
 destructor TSSEBridge.Destroy;
@@ -158,18 +170,24 @@ begin
 end;
 
 procedure TSSEBridge.ChunkSink(const AData: PByte; ASize: SizeUInt);
+var
+  LWriter: IPipeWriter;
 begin
   if (AData = nil) or (ASize = 0) then
     Exit;
   FMu.Acquire;
   try
     FSawChunk := True;
+    FLastActivityMs := GetTickCount64;
+    LWriter := FWriter;   { 接口引用续命：Finish 并发封口也不悬垂 }
   finally
     FMu.Release;
   end;
+  if LWriter = nil then
+    Exit;   { Finish 后到达的块：已定稿，丢弃（取消竞态同理） }
   try
     { 有界管道满则阻塞——读侧泵推进即释放；读侧已弃时写入失败即丢弃 }
-    FWriter.Write(AData^, ASize);
+    LWriter.Write(AData^, ASize);
   except
     ;   { cdecl 边界内吞异常（含读侧关闭 EIOError） }
   end;
@@ -184,6 +202,7 @@ procedure TSSEBridge.SetStatusIfAbsent(AStatus: Integer);
 begin
   FMu.Acquire;
   try
+    FLastActivityMs := GetTickCount64;   { 头到达亦为进展 }
     if not FHasStatus then
     begin
       FStatus := AStatus;
@@ -211,17 +230,48 @@ begin
 end;
 
 procedure TSSEBridge.Finish(const AErrMsg: string);
+var
+  LWriter: IPipeWriter;
 begin
+  LWriter := nil;
   FMu.Acquire;
   try
+    if FDone then
+      Exit;   { 幂等：看门狗与 feeder 竞态只首个定因 }
     FErrMsg := AErrMsg;
     FDone := True;
     FCond.Broadcast;
+    LWriter := FWriter;
+    FWriter := nil;
   finally
     FMu.Release;
   end;
-  FWriter.Close;   { 写侧封口在广播后：读侧排空即见 EOF }
-  FWriter := nil;
+  if LWriter <> nil then
+    LWriter.Close;   { 写侧封口在广播后：读侧排空即见 EOF }
+end;
+
+function TSSEBridge.TryFireIdleTimeout(out AMsg: string): Boolean;
+begin
+  FMu.Acquire;
+  try
+    Result := (not FDone) and
+      (GetTickCount64 - FLastActivityMs >= UInt64(FIdleLimitMs));
+    if Result then
+      AMsg := 'http transport error: sse idle timeout (no chunk for ' +
+        IntToStr(FIdleLimitMs) + ' ms)';
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSSEBridge.IsDone: Boolean;
+begin
+  FMu.Acquire;
+  try
+    Result := FDone;
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TSSEBridge.WaitForHeaders(out AStatus: Integer;
@@ -386,6 +436,45 @@ type
     Bridge: TSSEBridge;      { 便捷强类型访问（= BridgeRef）}
   end;
 
+{ SSE idle 看门狗（与 feeder 并行的分离线程）：100ms 切片查桥；
+  超限 → 先 Finish 定 idle 因，再 Cancel 令牌放 feeder 线程（core 读侧
+  短切片轮询中止），后到的 feeder Finish 为空操作。收束即退，无泄漏。 }
+type
+  PIdleWatchArgs = ^TIdleWatchArgs;
+  TIdleWatchArgs = record
+    BridgeRef: IInterface;   { 保活桥跨线程生命周期 }
+    Bridge: TSSEBridge;
+    Token: IHttpCancelToken;
+  end;
+
+function SSEIdleWatchProc(AData: Pointer): Pointer; cdecl;
+var
+  Args: PIdleWatchArgs;
+  Msg: string;
+begin
+  Result := nil;
+  Args := PIdleWatchArgs(AData);
+  try
+    while not Args^.Bridge.IsDone do
+    begin
+      platform_thread_sleep_ns(100 * 1000000);
+      if Args^.Bridge.TryFireIdleTimeout(Msg) then
+      begin
+        Args^.Bridge.Finish(Msg);
+        if Args^.Token <> nil then
+          try
+            Args^.Token.Cancel;
+          except
+            on E: TObject do ;   { 分离线程不逃逸；feeder 侧自有封口 }
+          end;
+        Break;
+      end;
+    end;
+  finally
+    Dispose(Args);
+  end;
+end;
+
 { feeder：RoundTrip 全程在此专用分离线程——sink/头回调同步落在本线程，
   字节经有界管道流给读侧；收尾序 = 兜底拷贝 → 补状态 → 封口广播。
   线程生命周期=任务生命周期（create+detach）：无池析构竞态
@@ -445,9 +534,10 @@ end;
 { K63:RoundTrip / OpenSSE 共用的请求构造段抽取。ABridge 非 nil 时挂
   活流三件套——ResponseBodyChunk 块 sink / ResponseStatus 头回调 /
   SkipBodyBuffer（字节只进 sink、不落快照）——并把整包超时放宽为
-  SSE 长读窗口（10min；core 无 idle-read 超时前的 v1 上限，诚实缺口） }
+  SSE 长读窗口（10min 总上限；idle 由桥看门狗另行看守，见 OpenSSE）。
+  AToken 非 nil 时挂取消令牌（看门狗 idle/fire 与 WaitForHeaders 取消共用）。 }
 function BuildHttpRequest(const Req: TLLMHttpRequest;
-  const ABridge: TSSEBridge): IHttpRequest;
+  const ABridge: TSSEBridge; const AToken: IHttpCancelToken): IHttpRequest;
 var
   B: THttpRequestBuilder;
   I: Integer;
@@ -472,6 +562,8 @@ begin
     B := B.Header(Req.Headers[I].Name, Req.Headers[I].Value);
   end;
   B := B.Body(Req.Body);
+  if AToken <> nil then
+    B := B.CancelToken(AToken);
   if ABridge <> nil then
   begin
     B := B.ResponseBodyChunk(@ABridge.ChunkSink);
@@ -526,7 +618,7 @@ begin
     Exit;
   end;
 
-  HttpReq := BuildHttpRequest(Req, nil);
+  HttpReq := BuildHttpRequest(Req, nil, nil);
   FLastCoreUrl := Req.URL;
   FLastMethod := Req.Method;
   try
@@ -588,6 +680,9 @@ var
   Wr: IPipeWriter;
   Th: TPlatformThreadHandle;
   Args: PSSEFeedArgs;
+  Token: IHttpCancelToken;
+  WArgs: PIdleWatchArgs;
+  WTh: TPlatformThreadHandle;
   LBuf2: array[0..4095] of Byte;
   LN2: SizeUInt;
   LBld: IStringBuilder;
@@ -608,13 +703,15 @@ begin
   FLastMethod := Req.Method;
 
   CreatePipe(Rd, Wr);
-  Bridge := TSSEBridge.Create(Wr);
+  Bridge := TSSEBridge.Create(Wr, Req.IdleTimeoutMs);
   Wr := nil;   { 写端所有权移交桥（Finish/析构封口） }
 
+  Token := NewHttpCancelToken;
+  (Bridge as TSSEBridge).SetCancelToken(Token);
   New(Args);
   Args^.BridgeRef := Bridge;
   Args^.Core := FCore;
-  Args^.HttpReq := BuildHttpRequest(Req, Bridge as TSSEBridge);
+  Args^.HttpReq := BuildHttpRequest(Req, Bridge as TSSEBridge, Token);
   Args^.Bridge := Bridge as TSSEBridge;
   if platform_thread_create(Th, @SSEFeederProc, Args) <> 0 then
   begin
@@ -626,6 +723,19 @@ begin
     Exit;
   end;
   platform_thread_detach(Th);   { 线程随任务自灭；不 join（无人可 join） }
+  { idle 看门狗与 feeder 并行：超限先 Finish 定 idle 因再 Cancel 放行 feeder。
+    看门狗起不来也不阻塞开流（10min 总上限仍在，注释记一笔）。 }
+  New(WArgs);
+  WArgs^.BridgeRef := Bridge;
+  WArgs^.Bridge := Bridge as TSSEBridge;
+  WArgs^.Token := Token;
+  if platform_thread_create(WTh, @SSEIdleWatchProc, WArgs) <> 0 then
+  begin
+    Dispose(WArgs);
+    { 无看门狗降级：总超时仍兜底，idle 挂死风险回退到 v1 语义 }
+  end
+  else
+    platform_thread_detach(WTh);
 
   if not Bridge.WaitForHeaders(AStatus, AErr) then
   begin

@@ -55,6 +55,8 @@ const
   CODE888_LLM_RETRY_CAP_MS = 10000;
   CODE888_SSE_ERR_BODY_CAP = 1048576;
   CODE888_SSE_ERR_SETTLE_MS = 5000;
+  // SSE idle 看门狗：超此毫秒无块即终端错误（缺省；总 10min 上限内，防滴流挂死）
+  CODE888_SSE_IDLE_TIMEOUT_MS = 120000;
   // mermaid/动效渲染预算（复用单源：mermaid 100×24×4/128/512/2M，motion 8行/15fps 锚 grok）
   CODE888_MERMAID_MAX_WIDTH = 100;
   CODE888_MERMAID_LABEL_WIDTH = 24;

@@ -236,6 +236,12 @@
 |------|------|
 | RoundTrip 200 成功 + 无 SSE 块 + 体读半途抛错 | 终端错误（`fallback copy` 带因），绝不 200 空文本成功 |
 
+**TC-ERR-009**：SSE idle 超时（2026-09-11）
+
+| 输入 | 预期 |
+|------|------|
+| 首块后源头停滞超 `IdleTimeoutMs` | 看门狗先 Finish 定 idle 因再 Cancel 放行 feeder；终端错误带 idle 因，不等 10min 总超时 |
+
 ### 4.2 不变量
 
 **TC-INV-001**：密钥不落盘

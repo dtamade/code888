@@ -16,7 +16,7 @@ version 是全仓**魔法数字的唯一出处**：产品标识、区间钳制�
 | 状态行 | `CODE888_STATUS_*` | 两侧留白、外进程执行上限、输出帽、失败绘制门限 |
 | 容量 | `CODE888_*_MAX_BYTES/_MAX_COUNT/_BATCH` | patch 10MB、fold 1MiB、帧头 8MiB、事件攒批 64 等 |
 | 工具/注入 | `CODE888_TOOL_*/TODO/PLAN/INJECT_*` | 工具输出 2000 行/50KB、exec 默认 2min 上限 1h、todo 64、plan 8192 字 |
-| 韧性 | `CODE888_LLM_RETRY_CAP_MS`、`CODE888_SSE_*` | 重试 10s 帽、SSE 错误体 1MiB/5s 收敛 |
+| 韧性 | `CODE888_LLM_RETRY_CAP_MS`、`CODE888_SSE_*` | 重试 10s 帽、SSE 错误体 1MiB/5s 收敛、idle 120s 看门狗 |
 | 渲染 | `CODE888_MERMAID_*/MOTION_*/LAYOUT_*/SCROLL_*/TICK_*/TOKENS_D*` | mermaid/动效/布局/滚动节拍/token 千分位 |
 | 阈值 | `CODE888_PROVIDER_*/HOOKS_*/THEME_*` | 默认模型、hooks 容量/门限、主题对比度与细粒度双轨 |
 | 服务端 | `CODE888_SERVER_*` | 列表 64、预览 80 字、writer 排空 5s |

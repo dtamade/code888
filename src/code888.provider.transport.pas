@@ -29,6 +29,7 @@ type
     Headers: TLLMHttpHeaderArray;
     Body: string;
     ContentType: string;
+    IdleTimeoutMs: Int64; { SSE idle 看门狗：超此毫秒无块即终端错误；0 = 缺省常量 }
   end;
 
   TLLMHttpResponse = record
@@ -206,6 +207,7 @@ begin
   Result.Headers := nil;
   Result.Body := '';
   Result.ContentType := '';
+  Result.IdleTimeoutMs := 0;
 end;
 
 function EmptyLLMResponse: TLLMHttpResponse;

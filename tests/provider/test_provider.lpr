@@ -4240,6 +4240,43 @@ begin
   CheckTrue(Pos('body read failed', Msg) > 0, 'error carries copy cause');
 end;
 
+{ SSE idle 看门狗：首块后源头停栅栏超 IdleTimeout → 终端错误带 idle 因，
+  绝不等满 10min 总超时。旧代码无看门狗：栅栏 5s 自放后干净收束，
+  TerminalError=False（本用例红约 5s）。 }
+procedure TestSSEIdleTimeoutSurfacesError;
+var
+  Core: TDribbleCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Segs: specialize TArray<string>;
+  Status: Integer;
+  Rd: IReader;
+  Er, Msg: string;
+  Ok: Boolean;
+  Aware: ISSEErrorAware;
+begin
+  SetLength(Segs, 2);
+  Segs[0] := 'data: {"choices":[{"delta":{"content":"head"}}]}' + #10#10;
+  Segs[1] := 'data: {"choices":[{"delta":{"content":"tail"}}]}' + #10#10;
+  Core := TDribbleCoreHttpTransport.Create(HTTP_STATUS_OK, Segs, False, 1);
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Req.IdleTimeoutMs := 600;
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  CheckTrue(Ok, 'opensse ok: ' + Er);
+  CheckEqual(200, Status, 'status via headers callback');
+  ReadReaderAll(Rd);
+  CheckTrue(Rd.QueryInterface(ISSEErrorAware, Aware) = 0,
+    'reader exposes terminal-error probe');
+  CheckTrue(Aware.TerminalError(Msg), 'idle timeout flagged');
+  CheckTrue(Pos('idle', Msg) > 0, 'error carries idle cause');
+end;
+
 { B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
   旧代码逃逸线程 proc → Finish 永不执行 → WaitForHeaders 空转 120s 才报假因；
   现即时 Finish 真因。（旧代码下本用例 120s+ 才返且断言红；30s 界纯属防呆） }
@@ -5983,6 +6020,7 @@ begin
   T.Test('K65 opensse live non-200 body via sink', @TestK65OpenSSELiveNon200);
   T.Test('K69 opensse transport break probe', @TestK69OpenSSETransportBreak);
   T.Test('fallback copy failure surfaces error', @TestFallbackCopyFailureSurfacesError);
+  T.Test('sse idle timeout surfaces error', @TestSSEIdleTimeoutSurfacesError);
   T.Test('K69 live sse break openai sdkError', @TestK69LiveSseBreakOpenAI);
   T.Test('K69 live sse break anthropic sdkError', @TestK69LiveSseBreakAnthropic);
   T.Test('K69 clean eof still graceful', @TestK69CleanEofStillGraceful);

@@ -68,6 +68,7 @@ begin
   CheckTrue(CODE888_LLM_RETRY_CAP_MS = 10000, 'retry cap 10s');
   CheckTrue(CODE888_SSE_ERR_BODY_CAP = 1048576, 'sse err body 1MiB');
   CheckTrue(CODE888_SSE_ERR_SETTLE_MS = 5000, 'sse settle 5s');
+  CheckTrue(CODE888_SSE_IDLE_TIMEOUT_MS = 120000, 'sse idle 120s');
 end;
 
 procedure TestMermaidMotion;
