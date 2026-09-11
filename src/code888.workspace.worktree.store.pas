@@ -3,6 +3,9 @@ unit code888.workspace.worktree.store;
 {**
  * workspace/worktree/store — worktree 注册表持久化（S4）
  *
+ * 契约见 docs/workspace/worktree.store 下 README/CONTRACT/ARCHITECTURE/tests 四件套，
+ * 门测 tests/workspace/worktree.store（make test-worktree-store），集成见 tests/workspace/test_worktree。
+ *
  * 三仓对照：
  *   codex：无 worktree 持久化
  *   opencode：SQLite（~/.project-directories）+ refreshAfterBoot 扫描
@@ -260,7 +263,8 @@ begin
 end;
 
 { 解析单条 entry：与 WorktreeEntryToJson 字段一一对应。
-  任一核心字段缺失时返回 False（fail-closed）。
+  身份字段 id/path 皆空时返回 False（fail-closed，压实掉幽灵条目）；
+  其余缺失字段走缺省（kind 未知→wkMain，数字→0），保证旧文件可读；
   kind 未知时默认 wkMain（与旧 BuildJson/ParseJson 行为一致）。 }
 function WorktreeEntryFromJson(const V: TJsonValue; out E: TWorktreeEntry): Boolean;
 var

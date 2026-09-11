@@ -50,6 +50,7 @@
 | └ git | [`workspace/git/`](./workspace/git/) | D11 |
 | └ worktree | [`workspace/worktree/`](./workspace/worktree/) | D12–D14, **D26** |
 | └ worktree.util | [`workspace/worktree.util/`](./workspace/worktree.util/) | 无状态工具函数；Truth source-contract |
+| └ worktree.store | [`workspace/worktree.store/`](./workspace/worktree.store/) | 注册表持久化；Truth source-contract |
 | └ permission | [`workspace/permission/`](./workspace/permission/) | D6, D25 |
 | tools | [`tools/`](./tools/) | D2, **D25** |
 | hooks | [`hooks/`](./hooks/) | 扩展点 |

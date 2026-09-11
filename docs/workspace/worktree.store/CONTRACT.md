@@ -1,0 +1,50 @@
+# worktree.store CONTRACT.md
+
+> code888/workspace.worktree.store — 注册表持久化契约（L3，S4）
+> Truth **source-contract**。
+
+## 1. 模块职责
+
+`.code888/` 内自包含持久化：注册表读写、disk-scan 重建、按 kind GC、orphan 扫描、
+结构化日志、meta KV、快照/恢复、三方对账。崩溃不损坏（WriteAtomic），坏条目压实（Load 照常 True）。
+
+## 2. 公开表面
+
+```pascal
+const WORKTREE_STORE_SCHEMA_VERSION = 1;
+type TWorktreeKind = (wkUnknown, wkMain, wkSubagent, wkFork, wkManual);
+type TWorktreeEntry = record Id, Path, BaseRef, Materializer: string;
+  CreatedAt, LastAccessedAt: UInt64; WtKind: TWorktreeKind; CreatorPid: Int32; end;
+type TKindMaxAge / TRefreshResult / TWorktreeSnapshot = ...;  // 见源码
+type TWorktreeStore = class ... // Load/Save/Upsert/Delete/Find/List/Touch/
+//  RebuildFromDisk/CollectGarbage(+Ex)/ScanOrphans/LogEvent/GetMeta/SetMeta
+type IWorktreeRegistry = interface ... // List/Find/GC/GCEx/MaybeAutoGc/RefreshOnBoot
+```
+
+## 3. 不变量
+
+1. **版本门**：JSON 无 version 或 version ≠ 1 → `Load` False（迁移靠版本号，不静默兼容）。
+2. **坏条目压实**：id/path 皆空 → 剔除，`Load` 仍 True（好条目不受牵连）。
+3. **缺省宽容**：其余缺失字段走缺省（kind 未知→wkMain，数字→0），旧文件可读。
+4. **原子写**：`Save` 经 WriteAtomic（临时文件 + rename），半写不可见。
+5. **meta 缺键**：`GetMeta` 缺键/坏文件 → `''`，不抛异常。
+6. **失败语义**：`Load`/`Save` 异常 → 记 WARN 日志 + False（S35：caller 看返回值，不吞无声）。
+7. **GC 安全**：`Touch` miss → False；liveness 判定由调用方经 `worktree.util` 扫描（空扫描 False 熔断见 util CONTRACT §4）。
+
+## 4. 编解码契约
+
+- `WorktreeEntryToJson`/`WorktreeEntryFromJson` 共用 8 核心字段映射（id/path/base_ref/
+  materializer/created_at/last_accessed_at/kind/creator_pid），注册表与快照同一份代码，禁三处漂移。
+- kind 编解码全表往返；未知串 → False（out 置 wkUnknown）。
+
+## 5. 变更政策
+
+- 加字段：schema 版本必升 + 旧版读路径（缺省宽容）+ 双向往返 pin。
+- 改 GC/对账语义 → 先改门测再改实现；`test_worktree` 集成侧同步跑。
+- 删 API 前全仓 grep 零引用。
+
+## 6. 升格记录
+
+- 2026-09-11：四件套补齐 + `make test-worktree-store` 5/5 绿 → Truth 由待定升格为
+  source-contract；附带修正 `WorktreeEntryFromJson` 头注释夸大（“任一字段缺失 False”
+  实为“id/path 皆空 False”，实现正确，注释错，已改注释 + 门测钉真实契约）。

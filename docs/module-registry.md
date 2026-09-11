@@ -24,7 +24,7 @@
 | `server` | L2 | protocol, runtime（池化多实例执行 turn）；传输可用 **core** json/process/net 能力；工具面仅 `--tools` 装配；tokenSummary 紧凑串为 superset 本地纯函数（与 tui.tree `FormatTokensCompact` 同语义，`test_superset` 边界钉住；无跨层边） | source-contract | D24 |
 | `version` | L2 | **无 code888 依赖、无 core 依赖**（纯常量单源；区间/留白/patch 帽/布局/主题 等 100+ 常量，锚 ROADMAP §2） | source-contract | 目标常量单源；四件套与门测已补齐（2026-09-11，`make test-version` 12/12）；禁止 IO；改值先改 pin（见 version CONTRACT §5） |
 | `promptlib` | L2 | **core.text.utf8**（UTF-8 语言检测）only；**禁止**依赖 `tui.complete`（TCompletionEntry/csPrompt 映射由 tui 侧消费本模块中性候选，方向为 tui→promptlib） | source-contract | 纯函数内置提示词库；四件套与门测已补齐（2026-09-11，`make test-promptlib-contract` 6/6；消费侧 `test_promptlib` 另在 tui）；附带补齐 6 词条 keywords 至规范下限 |
-| `workspace/worktree.store` | L3 | **core.fs + core.json + core.time.cpu**（WriteAtomic/ReadFileText + JsonBuilder/Parse + GetTickCount64）+ core.text/core.exception 内部 | 待定（四件套缺失） | 目标 S4 注册表持久化；.code888/worktrees.json/.log/.meta.json 原子化与跨进程锁；IWorktreeRegistry 管理面；已被 workspace/worktree + workspace/restore + cli 引用（既有 pin 暂存，禁止新增依赖方）；四件套补齐并门测绿前不作契约权威、不升格 |
+| `workspace/worktree.store` | L3 | **core.fs + core.json + core.time.cpu**（WriteAtomic/ReadFileText + JsonBuilder/Parse + GetTickCount64）+ core.text/core.exception 内部 | source-contract | S4 注册表持久化；.code888/worktrees.json/.log/.meta.json 原子化与跨进程锁；IWorktreeRegistry 管理面；四件套与门测已补齐（2026-09-11，`make test-worktree-store` 5/5；集成 `test_worktree` 53 条目保留） |
 | `workspace/worktree.util` | L3 | **core.fs + core.os.env + core.process + core.platform.random + core.math.random**（ReadDir/Readlink/TryLookPath + OS 熵播种 + TRandomGen；禁自研 RNG/熵源） | source-contract | 纯工具函数（P7 拆分）；RandomHex8/ScanProcCwds/IsWorktreePathInCwds/ResolveToolPath，无状态；四件套与门测已补齐（2026-09-11，`make test-worktree-util` 5/5）；空扫描转 False 熔断（core readlink 取 `/proc` 长度恒 0，见 CONTRACT §4，反哺候选） |
 
 **脚注**
@@ -32,7 +32,6 @@
 - 凡 **IO / 网络 / 终端 / git / 配置解析**：一律 `nextpas.core.*`，禁止旁路。  
 - **libgit2 / 平台 HTTP / raw termios 主路径**：只存在于 core 内部，code888 不直链。  
 - codex / opencode / grok-build：**不**出现在本表（设计对照见 [`reference-codebases.md`](./reference-codebases.md)，非依赖）。
-- `workspace/worktree.store`：仅有源码门面，已补登记（对应 `src/code888.workspace.worktree.store.pas`）；`docs/workspace/worktree.store/` 四件套（README/CONTRACT/ARCHITECTURE/tests）尚缺，`tests/workspace/worktree.store/` 亦缺；在按 `design-conventions.md §6` 补齐并门测绿前，该四行 Truth 一律为待定、不作契约权威、不授予 `source-contract`/`focused-runtime`，允许依赖列仅为现状登记；待定期间冻结新增依赖方（新增 `uses` 须先补齐四件套并升格 Truth），既有依赖方视为临时 pin、不得扩大调用面；对应源码单元头注释仅为临时参考，不替代 CONTRACT（父 `docs/workspace/worktree/` 仅作背景，不替代本行契约）。
 - 本表层级编号（L1 表层 → L2 域层 → L3 子域）与 `scripts/check-modules.sh` 内 `layer()` 数字（0 protocol → 4 表层）编号相反、方向一致（均为朝内）；行为判定以脚本 exit code 为准。
 
 ## 2. 核心不变量
