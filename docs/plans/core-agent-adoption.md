@@ -53,8 +53,10 @@ core 已证伪弱于 code888 处（反哺候选）：chat 编码丢 `pkThinking`
 4. **R4 facade 桥**：`IAgentProvider → TLLMProvider` 适配器，吃掉 hedge/throttle/fallback/usage-sink；`OnSwitch → retry 事件` TODO（assemble.pas:282）此时兑现。
 5. **R5 登记**：module-registry provider 行 + bridge §4/§244 + provider CONTRACT 同步。
 
-## 6. 本轮未决（需后续产品确认）
+## 6. 产品决策（2026-09-12 已决三项，余两项未评估不动）
 
-- server provider 策略（fake-only 改动牵涉真实费用，B195 已延期）。
-- 错误串拼写迁移（持久化 retry 事件的旧拼写兼容窗）。
-- env 命名空间（`CODE888_*` 与 `NEXTPAS_AGENT_*` 并存还是收敛）。
+- 退役适配器 → **维持薄壳**：壳装运行时语义（key/401 刷新、会话绑定），core 无状态客户端无此物；删壳≠删需求。重审条件：401 刷新进 core + 第二个消费者验证。
+- 生产切桥 → **维持直装**（`TestProductionStaysDirect` 继续钉死）：桥带 hedge（重复请求 = 真费用）、fallback（换模型 = 行为变更）。重审条件：影子流量成本对比取证。
+- server provider 策略 → **维持 fake-only**（B195 延期维持）：放开=花真钱，需预算上限/开关/审计先行。
+- 错误串拼写迁移（持久化 retry 事件的旧拼写兼容窗）：未评估，保持未决。
+- env 命名空间（`CODE888_*` 与 `NEXTPAS_AGENT_*` 并存还是收敛）：未评估，保持未决。
