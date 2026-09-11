@@ -188,8 +188,8 @@ begin
   if (AReq.TopP <> nextpas.core.agent.base.CTopPUnset) then
     AOpts.TopP := AReq.TopP;
   AOpts.Seed := AReq.Seed;
-  { penalties/top_k 随 core 主线改写失去一等字段，现走 ExtraJson；本桥按
-    既有“无域载体舍去”口径不回译（core 链内无生产者，回译即死代码；
+  { penalties/top_k 一等字段已回归 core（R3d/R3e 反哺），本桥仍按既有
+    “无域载体舍去”口径不回译（core 链内无生产者，回译即死代码；
     缺省哨兵/TopK 0 由 DefaultCompletionOptions 给出）。 }
   AOpts.TopK := 0;
   SetLength(AOpts.Stop, Length(AReq.StopSequences));

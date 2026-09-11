@@ -7,10 +7,11 @@
 
 **范围：** `POST /v1/messages`（`stream:true` 仅流式上送，非流省略）。
 
-**R3e（2026-09-10）：** 出站 JSON 装配委托 core `EncodeAnthropicRequest`
+**R3e（2026-09-10）+ 一等字段回归（2026-09-11）：** 出站 JSON 装配委托 core `EncodeAnthropicRequest`
 单一真相源（域模型经 `code888.provider.reqmapping` 译为 core 请求记录；
-`top_k` 经 `ExtraJson` 逃生舱透传（2026-09-11 core 主线改写后一等字段取消，
-同一 Int 写器，线值一致；本缝只调非 count 入口，旧“count 下省略”成立）；
+`top_k` 现直赋一等字段（R3e 反哺已回归 core；`ExtraJson` 跳过表滞留曾致
+静默丢失，见 ROADMAP 2026-09-11 条；本缝只调非 count 入口，
+旧“count 下省略”成立）；
 `none` 收敛为 omit tools+choice；错位 part 由
 编码器 fail-closed；工具参数/scheme 由编码器校验归一）。  
 **禁止**把 Claude 假装成 OpenAI chat/completions 糊弄（D28）。

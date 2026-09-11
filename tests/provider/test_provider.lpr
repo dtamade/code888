@@ -157,6 +157,7 @@ begin
   finally
     { interface ref held by registry? not registered here }
   end;
+  P.Free;
 end;
 
 procedure TestOpenAIUnauthorized;
@@ -182,6 +183,7 @@ begin
     end;
   end;
   CheckTrue(Raised, '401 raised');
+  P.Free;
 end;
 
 procedure TestAnthropicNonStream;
@@ -267,6 +269,7 @@ begin
   CheckEqual('from-claude', Asst.Parts[0].Text, 'text');
   CheckTrue(Pos('be brief', P.LastRequestJSON) > 0, 'system extracted');
   CheckTrue(Pos('max_tokens', P.LastRequestJSON) > 0, 'max_tokens required');
+  P.Free;
 end;
 
 procedure TestRegistryDualAdapters;
@@ -345,6 +348,7 @@ begin
     end;
   end;
   CheckTrue(Raised, '429 raised');
+  P.Free;
 end;
 
 procedure TestMockTransportRecordsOpenAIOutbound;
@@ -385,6 +389,7 @@ begin
   CheckTrue(Pos('gpt-mock', Req.Body) > 0, 'model in body');
   CheckEqual('Bearer sk-secret', FindLLMHeader(Req.Headers, 'Authorization'),
     'auth header');
+  P.Free;
 end;
 
 procedure TestMockTransportRecordsAnthropicOutbound;
@@ -424,6 +429,7 @@ begin
   CheckTrue(Pos('"stream":false', Req.Body) = 0, 'non-stream omits flag');
   CheckEqual('ak-secret', FindLLMHeader(Req.Headers, 'x-api-key'), 'x-api-key');
   CheckTrue(FindLLMHeader(Req.Headers, 'anthropic-version') <> '', 'version hdr');
+  P.Free;
 end;
 
 procedure TestMockTransportSSEBothVendors;
@@ -468,6 +474,8 @@ begin
   CheckTrue(FoldStreamDeltas(Deltas, 'b', Asst, Err), 'an fold');
   CheckEqual('an-s', Asst.Parts[0].Text, 'an sse text');
   CheckTrue(Pos('"stream":true', Mock.LastRequest.Body) > 0, 'an stream true');
+  PA.Free;
+  PO.Free;
 end;
 
 procedure TestCompletionCancelStopsContent;
@@ -570,6 +578,7 @@ begin
   CheckTrue(P.LastRequest.URL <> '', 'request built before hop');
   CheckTrue(Pos('/chat/completions', P.LastRequest.URL) > 0, 'url set');
   CheckTrue(Pos('q', P.LastRequest.Body) > 0, 'body built');
+  P.Free;
 end;
 
 procedure TestHttpBackedTransportViaCannedCore;
@@ -605,6 +614,7 @@ begin
   CheckTrue(CoreT.LastBodyLen > 0, 'core saw body len');
   CheckTrue(Pos('Bearer sk-http', CoreT.LastAuth) > 0, 'auth reached core');
   CheckTrue(Pos('core-path', P.LastRequest.Body) > 0, 'llm req body');
+  P.Free;
 end;
 
 procedure TestStreamIdleTimeoutObservable;
@@ -643,6 +653,7 @@ begin
     end;
   end;
   CheckTrue(Raised, 'idle raised after real elapsed budget');
+  P.Free;
 end;
 
 procedure TestAnthropicToolUseStreamNoExec;
@@ -773,6 +784,7 @@ begin
   CheckTrue(FoldStreamDeltas(Deltas, 'r', Asst, Err), 'fold');
   CheckEqual('replay-hi', Asst.Parts[0].Text, 'text');
   ClearProviderRegistry;
+  P.Free;
 end;
 
 procedure TestOpenAIOutboundMultiTurnTools;
@@ -846,6 +858,7 @@ begin
       Inc(Pos0);
   end;
   CheckEqual(Int64(1), Int64(NToolRoles), 'one tool role message');
+  P.Free;
 end;
 
 procedure TestOpenAIOutboundParallelToolResults;
@@ -903,6 +916,7 @@ begin
   CheckEqual(Int64(2), Int64(NToolRoles), 'two separate tool messages');
   CheckTrue(Pos('"tool_call_id":"call_a"', Body) > 0, 'tool_call_id a');
   CheckTrue(Pos('"tool_call_id":"call_b"', Body) > 0, 'tool_call_id b');
+  P.Free;
 end;
 
 procedure TestAnthropicOutboundMultiTurnTools;
@@ -956,6 +970,7 @@ begin
   CheckTrue(Pos('"role":"tool"', Body) = 0, 'no openai-style tool role');
   CheckTrue(Pos('"city"', Body) > 0, 'input city');
   CheckTrue(Pos('NYC', Body) > 0, 'input NYC');
+  P.Free;
 end;
 
 procedure TestAnthropicOutboundToolResultError;
@@ -995,6 +1010,7 @@ begin
   CheckTrue(Pos('"is_error":true', Body) > 0, 'is_error true');
   CheckTrue(Pos('"tool_use_id":"toolu_e"', Body) > 0, 'id');
   CheckTrue(Pos('disk full', Body) > 0, 'error text');
+  P.Free;
 end;
 
 procedure TestOpenAIUsageNonStreamDetails;
@@ -1032,6 +1048,7 @@ begin
   CheckEqual(Int64(70), EndD.Usage.NonCachedInputTokens, 'non-cached');
   CheckEqual(Int64(8), EndD.Usage.ReasoningTokens, 'reasoning');
   CheckEqual(Int64(0), EndD.Usage.CacheWriteInputTokens, 'no invent cache write');
+  P.Free;
 end;
 
 procedure TestOpenAIUsageStreamPending;
@@ -1071,6 +1088,7 @@ begin
   CheckEqual(Int64(4), EndD.Usage.CacheReadInputTokens, 'cached');
   CheckEqual(Int64(7), EndD.Usage.NonCachedInputTokens, 'noncached');
   CheckTrue(Pos('"stream":true', Mock.LastRequest.Body) > 0, 'outbound stream true');
+  P.Free;
 end;
 
 procedure TestAnthropicUsageCacheFields;
@@ -1106,6 +1124,7 @@ begin
   CheckEqual(Int64(10), EndD.Usage.OutputTokens, 'out');
   CheckEqual(Int64(85), EndD.Usage.TotalTokens, 'total');
   CheckEqual(Int64(0), EndD.Usage.ReasoningTokens, 'no invent reasoning');
+  P.Free;
 end;
 
 procedure TestAnthropicUsageStreamMerge;
@@ -1146,6 +1165,7 @@ begin
   CheckEqual(Int64(3), EndD.Usage.OutputTokens, 'output from delta');
   CheckEqual(Int64(0), EndD.Usage.ReasoningTokens, 'no invent reasoning');
   CheckTrue(Pos('"stream":true', Mock.LastRequest.Body) > 0, 'outbound stream');
+  P.Free;
 end;
 
 procedure TestOpenAIMultiIndexToolStream;
@@ -1233,6 +1253,7 @@ begin
       end;
     end;
   CheckTrue(FoundA and FoundB, 'both tool parts after fold');
+  P.Free;
 end;
 
 procedure TestContextOverflow400;
@@ -1260,6 +1281,7 @@ begin
     end;
   end;
   CheckTrue(Raised, '400 context raised');
+  P.Free;
 end;
 
 procedure TestProtocolMalformedBody;
@@ -1286,6 +1308,7 @@ begin
     end;
   end;
   CheckTrue(Raised, 'malformed raised (not silent empty)');
+  P.Free;
 end;
 
 procedure TestAuthHeadersRecorded;
@@ -1327,6 +1350,8 @@ begin
   Ver := FindLLMHeader(Mock.LastRequest.Headers, 'anthropic-version');
   CheckEqual('sk-ant-secret', Key, 'anthropic key');
   CheckTrue(Ver <> '', 'anthropic-version present');
+  PA.Free;
+  PO.Free;
 end;
 
 procedure TestOpenAIGenerationOptionsWire;
@@ -1357,6 +1382,7 @@ begin
   CheckTrue(Pos('"temperature"', Body) > 0, 'temperature key');
   CheckTrue(Pos('0.7', Body) > 0, 'temperature value');
   CheckTrue(Pos('"max_tokens":128', Body) > 0, 'max_tokens');
+  P.Free;
 end;
 
 procedure TestOpenAIOptionsUnsetOmitsTemp;
@@ -1385,6 +1411,7 @@ begin
   CheckTrue(Pos('"model":"gpt-bare"', Body) > 0, 'model');
   CheckTrue(Pos('"temperature"', Body) = 0, 'no invent temperature');
   CheckTrue(Pos('"max_tokens"', Body) = 0, 'no invent max_tokens');
+  P.Free;
 end;
 
 procedure TestAnthropicGenerationOptionsWire;
@@ -1418,6 +1445,7 @@ begin
   Mock := TMockLLMTransport.Create;
   Mock.EnqueueResponse(200,
     '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P.Free;
   P := TAnthropicMessagesProvider.Create('claude-def');
   P.SetStream(False);
   P.SetTransport(Mock);
@@ -1425,6 +1453,7 @@ begin
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"max_tokens":', Body) > 0, 'default max_tokens always present');
   CheckTrue(Pos('"temperature"', Body) = 0, 'no invent temp on default');
+  P.Free;
 end;
 
 procedure TestOpenAIReasoningContentNonStream;
@@ -1476,6 +1505,7 @@ begin
   CheckTrue(Length(Asst.Parts) >= 2, 'parts');
   CheckEqual(Ord(pkThinking), Ord(Asst.Parts[0].Kind), 'fold thinking part');
   CheckEqual('let me think', Asst.Parts[0].Text, 'fold think text');
+  P.Free;
 end;
 
 procedure TestOpenAIReasoningContentStream;
@@ -1510,6 +1540,7 @@ begin
     if Acc[I].Kind = sdkThinkingDelta then
       ThinkAcc := ThinkAcc + Acc[I].Text;
   CheckEqual('step-one', ThinkAcc, 'stream reasoning joined');
+  P.Free;
 end;
 
 procedure TestAnthropicOutboundThinkingBlock;
@@ -1545,6 +1576,7 @@ begin
   CheckTrue(Pos('visible', Body) > 0, 'visible text');
   { 不得把 thinking 仅糊成 text 而无 thinking 类型 }
   CheckTrue(Pos('"thinking"', Body) > 0, 'thinking key');
+  P.Free;
 end;
 
 procedure TestOpenAIToolChoiceWire;
@@ -1604,6 +1636,7 @@ begin
   CheckTrue(Pos('"tool_choice"', Body) > 0, 'named key');
   CheckTrue(Pos('"type":"function"', Body) > 0, 'function type in choice');
   CheckTrue(Pos('"name":"get_weather"', Body) > 0, 'named tool');
+  P.Free;
 end;
 
 procedure TestOpenAIToolChoiceUnsetOmits;
@@ -1628,6 +1661,7 @@ begin
   CheckTrue(Comp <> nil, 'comp');
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"tool_choice"', Body) = 0, 'unset omits tool_choice');
+  P.Free;
 end;
 
 procedure TestAnthropicToolChoiceWire;
@@ -1688,6 +1722,7 @@ begin
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"type":"tool"', Body) > 0, 'named type tool');
   CheckTrue(Pos('"name":"search"', Body) > 0, 'named name');
+  P.Free;
 end;
 
 procedure TestOpenAIStreamIncludeUsage;
@@ -1715,6 +1750,7 @@ begin
   CheckTrue(Pos('"stream":true', Body) > 0, 'stream');
   CheckTrue(Pos('"stream_options"', Body) > 0, 'stream_options');
   CheckTrue(Pos('"include_usage":true', Body) > 0, 'include_usage');
+  P.Free;
 end;
 
 procedure TestOpenAIMidStreamError;
@@ -1751,6 +1787,7 @@ begin
   end;
   CheckTrue(Raised, 'raised on mid-stream error');
   CheckTrue(Pos('server overloaded', Msg) > 0, 'wire message: ' + Msg);
+  P.Free;
 end;
 
 procedure TestAnthropicMidStreamError;
@@ -1787,6 +1824,7 @@ begin
   end;
   CheckTrue(Raised, 'raised');
   CheckTrue(Pos('Anthropic overloaded', Msg) > 0, 'wire msg: ' + Msg);
+  P.Free;
 end;
 
 procedure TestOpenAIStopAndTopPWire;
@@ -1824,6 +1862,7 @@ begin
   Mock := TMockLLMTransport.Create;
   Mock.EnqueueResponse(200,
     '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P.Free;
   P := TOpenAICompatProvider.Create('gpt-nostop');
   P.SetStream(False);
   P.SetTransport(Mock);
@@ -1831,6 +1870,7 @@ begin
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"top_p"', Body) = 0, 'no invent top_p');
   CheckTrue(Pos('"stop"', Body) = 0, 'no invent stop');
+  P.Free;
 end;
 
 procedure TestAnthropicStopAndTopPWire;
@@ -1866,6 +1906,7 @@ begin
   Mock := TMockLLMTransport.Create;
   Mock.EnqueueResponse(200,
     '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P.Free;
   P := TAnthropicMessagesProvider.Create('claude-ns');
   P.SetStream(False);
   P.SetTransport(Mock);
@@ -1873,6 +1914,7 @@ begin
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"top_p"', Body) = 0, 'no invent top_p');
   CheckTrue(Pos('"stop_sequences"', Body) = 0, 'no invent stop_sequences');
+  P.Free;
 end;
 
 procedure TestOpenAIBaseURLGateway;
@@ -1918,6 +1960,7 @@ begin
   URL := Mock.LastRequest.URL;
   CheckTrue(Pos('/chat/completions', URL) > 0, 'default path');
   CheckTrue(Pos('api.openai.com', URL) > 0, 'default host');
+  P.Free;
 end;
 
 procedure TestAnthropicBaseURLGateway;
@@ -1951,6 +1994,7 @@ begin
   P.ChatCompletion(Msgs, Tools);
   URL := Mock.LastRequest.URL;
   CheckEqual('https://proxy.example.com/v1/messages', URL, 'trailing slash');
+  P.Free;
 end;
 
 procedure TestGetModelsDualAdapters;
@@ -1969,6 +2013,8 @@ begin
   MA := PA.GetModels;
   CheckTrue(Length(MA) >= 1, 'anthropic models len');
   CheckEqual('claude-models', MA[0].Id, 'anthropic model id');
+  PA.Free;
+  PO.Free;
 end;
 
 procedure TestRegistryResolveUnknown;
@@ -2032,6 +2078,7 @@ begin
   CheckTrue(Comp <> nil, 'comp');
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"tools"', Body) = 0, 'empty tools omits tools array');
+  P.Free;
 end;
 
 procedure TestOpenAISamplingExtrasWire;
@@ -2069,6 +2116,7 @@ begin
   Mock := TMockLLMTransport.Create;
   Mock.EnqueueResponse(200,
     '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  P.Free;
   P := TOpenAICompatProvider.Create('gpt-nosamp');
   P.SetStream(False);
   P.SetTransport(Mock);
@@ -2077,6 +2125,7 @@ begin
   CheckTrue(Pos('"seed"', Body) = 0, 'no invent seed');
   CheckTrue(Pos('"frequency_penalty"', Body) = 0, 'no invent freq');
   CheckTrue(Pos('"presence_penalty"', Body) = 0, 'no invent pres');
+  P.Free;
 end;
 
 { R3d：chat 出站委托 core 编码（penalties/thinking 经反哺保住；
@@ -2148,12 +2197,14 @@ begin
   Mock := TMockLLMTransport.Create;
   Mock.EnqueueResponse(200,
     '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}');
+  P.Free;
   P := TAnthropicMessagesProvider.Create('claude-notopk');
   P.SetStream(False);
   P.SetTransport(Mock);
   Comp := P.ChatCompletion(Msgs, Tools);
   Body := Mock.LastRequest.Body;
   CheckTrue(Pos('"top_k"', Body) = 0, 'no invent top_k');
+  P.Free;
 end;
 
 { R3e：anthropic 出站委托 core 编码（top_k 经反哺保住；none 改 omit
@@ -2512,6 +2563,7 @@ begin
     end;
   end;
   CheckTrue(Raised, 'raised ms form');
+  P.Free;
 end;
 
 procedure Test429WithoutRetryAfter;
@@ -2539,6 +2591,7 @@ begin
     end;
   end;
   CheckTrue(Raised, 'raised bare 429');
+  P.Free;
 end;
 
 { S25: 装配点——无 env → fake 兜底；CODE888_CLAUDE_API_KEY → anthropic + key 注入；
@@ -3058,6 +3111,7 @@ begin
   CheckTrue(Pos('"data":"aGVsbG8="', P.LastRequestJSON) > 0,
     'anthropic data payload stripped of uri header');
   CheckTrue(Pos('看图', P.LastRequestJSON) > 0, 'text block kept');
+  P.Free;
 end;
 
 procedure TestAnthropicImageBadUriSkipped;
@@ -3092,6 +3146,7 @@ begin
   CheckTrue(Pos('"type":"image/svg+xml"', P.LastRequestJSON) = 0,
     'no svg media type');
   CheckTrue(Pos('hi', P.LastRequestJSON) > 0, 'text still sent');
+  P.Free;
 end;
 
 procedure TestOpenAIImageContentArray;
@@ -3123,6 +3178,7 @@ begin
     'openai full data uri preserved');
   CheckTrue(Pos('"type":"text"', P.LastRequestJSON) > 0,
     'openai text block in array');
+  P.Free;
 end;
 
 procedure TestOpenAITextOnlyStaysString;
@@ -3152,6 +3208,7 @@ begin
     'content stays a JSON string when no image parts');
   CheckTrue(Pos('"image_url"', P.LastRequestJSON) = 0,
     'no multimodal blocks for plain text');
+  P.Free;
 end;
 
 { ── K63 真流式接线：活读 transport + openai 增量消费 ────────────────── }
@@ -3435,6 +3492,8 @@ const
     CheckTrue(Length(D1) > 0, ATag + ': buffered nonempty');
     CheckTrue(SameDeltas(D1, D2),
       ATag + ': live == buffered (' + IntToStr(Length(D1)) + ' deltas)');
+    P1.Free;
+    P2.Free;
   end;
 
 begin
@@ -3491,6 +3550,7 @@ begin
   CheckEqual(Int64(2), Int64(Length(Rest)), 'lo + end remain');
   CheckEqual('lo', Rest[0].Text, 'cross-chunk frame intact after release');
   CheckEqual(Ord(sdkMessageEnd), Ord(Rest[High(Rest)].Kind), 'ends with message_end');
+  P.Free;
 end;
 
 procedure TestK63LiveUsageHoldBack;
@@ -3548,6 +3608,7 @@ begin
   CheckEqual(Int64(2), EndD.Usage.OutputTokens, 'out');
   CheckEqual(Int64(13), EndD.Usage.TotalTokens, 'tot');
   CheckEqual(Ord(sdkMessageEnd), Ord(Acc[High(Acc)].Kind), 'last frame is message_end');
+  P.Free;
 end;
 
 procedure TestK63LiveEofSynthesizesEnd;
@@ -3583,6 +3644,7 @@ begin
   CheckEqual(Ord(frStop), Ord(D.FinishReason), 'frStop fallback');
 
   CheckTrue(not Comp.NextDelta(D), 'stream closed after synthesized end');
+  P.Free;
 end;
 
 procedure TestK63LiveMidStreamError;
@@ -3620,6 +3682,7 @@ begin
   CheckEqual('server overloaded', D.ErrorMessage, 'wire error message');
 
   CheckTrue(not Comp.NextDelta(D), 'stream ends after error');
+  P.Free;
 end;
 
 procedure TestK63LiveNon200MapsToLLMError;
@@ -3656,6 +3719,7 @@ begin
     end;
   end;
   CheckTrue(Raised, 'raised on live non-200');
+  P.Free;
 end;
 
 { ── K64 真流式接线：anthropic 同构活流 ──────────────────────────────── }
@@ -3709,6 +3773,8 @@ const
     CheckTrue(Length(D1) > 0, ATag + ': buffered nonempty');
     CheckTrue(SameDeltas(D1, D2),
       ATag + ': live == buffered (' + IntToStr(Length(D1)) + ' deltas)');
+    P1.Free;
+    P2.Free;
   end;
 
 begin
@@ -3764,6 +3830,7 @@ begin
   CheckEqual('lo', Rest[0].Text, 'cross-chunk frame intact after release');
   CheckEqual(Ord(sdkMessageEnd), Ord(Rest[High(Rest)].Kind), 'ends with message_end');
   CheckTrue(Rest[High(Rest)].HasUsage, 'usage from message_delta carried');
+  P.Free;
 end;
 
 procedure TestK64LiveEofSynthesizesEnd;
@@ -3798,6 +3865,7 @@ begin
   CheckEqual(Ord(frStop), Ord(D.FinishReason), 'frStop fallback');
 
   CheckTrue(not Comp.NextDelta(D), 'stream closed after synthesized end');
+  P.Free;
 end;
 
 procedure TestK64LiveMidStreamError;
@@ -3835,6 +3903,7 @@ begin
   CheckEqual('Overloaded', D.ErrorMessage, 'wire error message');
 
   CheckTrue(not Comp.NextDelta(D), 'stream ends after error');
+  P.Free;
 end;
 
 procedure TestK64BufferedEmptyStreamFails;
@@ -3883,6 +3952,7 @@ begin
     end;
   end;
   CheckTrue(Raised, 'raised on live non-200');
+  P.Free;
 end;
 
 procedure TestK65OpenSSELiveArrival;
@@ -4164,6 +4234,7 @@ begin
   CheckTrue(SawText, 'partial text delivered before break');
   CheckTrue(SawErr, 'transport break surfaced as error delta');
   CheckFalse(SawEnd, 'no synthesized graceful end after break');
+  P.Free;
 end;
 
 { K69③anthropic 泵同构：EOF 缺 message_stop 且终端错误 → sdkError 非合成 end }
@@ -4215,6 +4286,7 @@ begin
   CheckTrue(SawText, 'partial text delivered before break');
   CheckTrue(SawErr, 'transport break surfaced as error delta');
   CheckFalse(SawEnd, 'no synthesized graceful end after break');
+  P.Free;
 end;
 
 { K69④对照：干净 EOF（无终端错误）→ 既有优雅合成收束零回归 }
@@ -4255,6 +4327,7 @@ begin
   CheckTrue(SawText, 'text delivered');
   CheckTrue(SawEnd, 'clean EOF synthesizes graceful end');
   CheckFalse(SawErr, 'no error on clean eof');
+  P.Free;
 end;
 
 procedure TestK65OpenSSELiveNon200;
@@ -4498,6 +4571,7 @@ begin
   CheckTrue(SawEnd, 'graceful end after retry');
   CheckFalse(SawErr, 'no error delta on eventual success');
   CheckEqual(3, ST.Attempts, 'three attempts total');
+  P.Free;
 end;
 
 { K70③anthropic 泵同构镜像 }
@@ -4546,6 +4620,7 @@ begin
   CheckTrue(SawEnd, 'anthropic graceful end after retry');
   CheckFalse(SawErr, 'no error delta');
   CheckEqual(2, ST.Attempts, 'two attempts total');
+  P.Free;
 end;
 
 { K70④openai：429 可重试状态——丢弃错误 reader 重开后成功 }
@@ -4589,6 +4664,7 @@ begin
   CheckTrue(SawText, 'text after 429 retry');
   CheckTrue(SawEnd, 'graceful end after 429 retry');
   CheckEqual(2, ST.Attempts, 'two attempts (first was 429)');
+  P.Free;
 end;
 
 { K70⑤openai：400 终结——绝不重试，状态映射原样上浮 }
@@ -4622,6 +4698,7 @@ begin
   end;
   CheckTrue(Raised, 'raised on terminal 400');
   CheckEqual(1, ST.Attempts, 'no retry on terminal status');
+  P.Free;
 end;
 
 { K70⑥openai：预算耗尽——最后错误上浮，尝试数=Max+1 }
@@ -4656,6 +4733,7 @@ begin
   end;
   CheckTrue(Raised, 'raised after budget exhausted');
   CheckEqual(3, ST.Attempts, 'initial + 2 retries');
+  P.Free;
 end;
 
 { K70⑦零字节交付铁律：进入泵后的头后中断绝不重试（K69 语义保持） }
@@ -4693,6 +4771,7 @@ begin
       SawErr := True;
   CheckTrue(SawErr, 'mid-stream break still surfaces as error');
   CheckEqual(1, ST.Attempts, 'never retried once headers delivered');
+  P.Free;
 end;
 
 { ── K74：头前 Retry-After 尊重（活流）——三家锚 codex err.retry_delay()
@@ -4758,6 +4837,7 @@ begin
   CheckEqual(2, ST.Attempts, 'two attempts total');
   CheckTrue(ST.LastGapMs >= 200,
     'retry-after honored (gap ms): ' + IntToStr(ST.LastGapMs));
+  P.Free;
 end;
 
 { K74③anthropic 泵同构镜像 }
@@ -4808,6 +4888,7 @@ begin
   CheckEqual(2, ST.Attempts, 'two attempts total');
   CheckTrue(ST.LastGapMs >= 250,
     'retry-after honored (gap ms): ' + IntToStr(ST.LastGapMs));
+  P.Free;
 end;
 
 { K74④负对照：无提示 → 保持计算退避（base 10ms，间隔远小于提示场景） }
@@ -4839,6 +4920,7 @@ begin
   CheckTrue((ST.LastGapMs >= 0) and (ST.LastGapMs < 150),
     'computed backoff kept small without hint (gap ms): ' +
     IntToStr(ST.LastGapMs));
+  P.Free;
 end;
 
 { K74⑤http 级捕获：真桥对 429+Retry-After 做非 200 收敛——读侧探测面
@@ -4905,6 +4987,7 @@ begin
     end;
   end;
   CheckTrue(Raised, 'raised on budget-exhausted live 429');
+  P.Free;
 end;
 
 { K75：帽策略单一源——LLMClampRetryHintMs 是流/异常两路径共用的钳帽面；
@@ -4983,6 +5066,7 @@ begin
   finally
     SetEnv(kB8KeyEnv, '');
   end;
+  P.Free;
 end;
 
 { B8 openai 整包：key 未轮换 → 终态 lecUnauthorized 点名 env，仅一跳 }
@@ -5022,6 +5106,7 @@ begin
   finally
     SetEnv(kB8KeyEnv, '');
   end;
+  P.Free;
 end;
 
 { B8 anthropic 整包：401 → 轮换 → x-api-key 新值重试 }
@@ -5063,6 +5148,7 @@ begin
   finally
     SetEnv(kB8KeyEnv, '');
   end;
+  P.Free;
 end;
 
 { B8 anthropic 整包：未轮换 → 终态点名 env }
@@ -5102,6 +5188,7 @@ begin
   finally
     SetEnv(kB8KeyEnv, '');
   end;
+  P.Free;
 end;
 
 { B8 流路径序列传输：按序吐 OpenSSE（状态 + canned 体），记录每次请求 }
@@ -5206,6 +5293,7 @@ begin
   finally
     SetEnv(kB8KeyEnv, '');
   end;
+  P.Free;
 end;
 
 { ─── openai_responses 适配器（D28 后补；脚本化 wire，无公网） ─── }
@@ -5384,6 +5472,7 @@ begin
     end;
   end;
   CheckTrue(Raised, 'failed raised');
+  P.Free;
 end;
 
 procedure TestResponsesProviderScripted;
@@ -5415,6 +5504,7 @@ begin
     CheckTrue(Pos('"input"', P.LastRequestJSON) > 0, 'req has input');
   finally
   end;
+  P.Free;
 end;
 
 procedure TestResponsesUnauthorized;
@@ -5442,6 +5532,7 @@ begin
     end;
   end;
   CheckTrue(Raised, '401 raised');
+  P.Free;
 end;
 
 procedure TestResponsesRegistered;
@@ -5509,6 +5600,7 @@ begin
     CheckTrue(Pos('"seed"', P.LastRequestJSON) > 0, 'seed sent');
   finally
   end;
+  P.Free;
 end;
 
 { 精修：usage 明细（cached/reasoning，缺失保持 0） }
@@ -5611,11 +5703,12 @@ const
     CheckTrue(Length(D1) > 0, ATag + ': buffered nonempty');
     CheckTrue(SameDeltas(D1, D2),
       ATag + ': live == buffered (' + IntToStr(Length(D1)) + ' deltas)');
+    P1.Free;
+    P2.Free;
   end;
 
 var
   TruncLive: specialize TArray<TStreamDelta>;
-  Mock: TMockLLMTransport;
   CoreT: TCannedCoreHttpTransport;
   P: TResponsesProvider;
   Msgs: array of TMessage;
@@ -5625,8 +5718,6 @@ begin
   RunPair(BodyTools, 'tool buckets + done-only pairing');
   RunPair(BodyTrunc, 'truncated synth end');
   { 截断流经活流泵也必须合成 frUnknown 收尾（Finish 在两引擎同语义） }
-  Mock := TMockLLMTransport.Create;
-  Mock.EnqueueResponse(200, BodyTrunc, 'text/event-stream');
   CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK, BodyTrunc);
   P := TResponsesProvider.Create('gpt-live');
   P.SetAPIKey('sk');
@@ -5638,6 +5729,7 @@ begin
   TruncLive := DrainCompletion(P.ChatCompletion(Msgs, Tools));
   CheckEqual(Ord(sdkMessageEnd), Ord(TruncLive[High(TruncLive)].Kind), 'synth end');
   CheckEqual(Ord(frUnknown), Ord(TruncLive[High(TruncLive)].FinishReason), 'unknown');
+  P.Free;
 end;
 
 procedure TestResponsesLiveIncrementalChunking;
@@ -5688,6 +5780,7 @@ begin
   CheckEqual(Ord(sdkMessageEnd), Ord(Rest[High(Rest)].Kind), 'ends with message_end');
   CheckTrue(Rest[High(Rest)].HasUsage, 'usage atomic with end');
   CheckEqual(Int64(3), Rest[High(Rest)].Usage.TotalTokens, 'total');
+  P.Free;
 end;
 
 begin
