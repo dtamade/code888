@@ -37,11 +37,13 @@ core 已证伪弱于 code888 处（反哺候选）：chat 编码丢 `pkThinking`
 
 ## 4. 反哺队列（core 不好/不正确 → worktree 回填，再复用）
 
-1. chat 编码保留 `pkThinking`（`reasoning_content` 回显）：正确性缺口，多轮推理历史折损。
-2. 流解码 mid-stream error 包终端化：正确性缺口，静默吞错。
-3. penalties/`reasoning_effort` 等缺失 knob：能力缺口（按需）。
-4. `GetModels` 模型列表面：能力缺口（code888 CONTRACT 承诺面，需先有才能退役适配器）。
-5. `top_k`（anthropic）：code888 独有调参，core `TCompletionRequest` 无位。
+> 落地状态（2026-09-11 实测）：1/2/3/5 已合入主树在位；4 无消费方，延期。
+
+1. chat 编码保留 `pkThinking`（`reasoning_content` 回显）：~~正确性缺口~~已落地（core openai.encode 在位）。
+2. 流解码 mid-stream error 包终端化：~~正确性缺口~~已落地（R2 合入 `78d563c405`；三家解码器 `sdkError` 在位）。
+3. penalties/`reasoning_effort` 等缺失 knob：~~能力缺口~~已落地（一等字段在位，历经两轮拉锯现行稳定）。
+4. `GetModels` 模型列表面：延期——code888 侧实现只回显配置模型且全仓零消费者（2026-09-11 实测），无人消费前不建真 `/models` 拉取。
+5. `top_k`（anthropic）：~~code888 独有调参~~已落地（一等字段在位）。
 
 ## 5. 落地顺序
 
