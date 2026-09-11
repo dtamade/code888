@@ -2289,6 +2289,46 @@ begin
   CheckTrue(Raised, 'out-of-range role fail-closed');
 end;
 
+{ 一等字段直赋：NewChatCoreRequest 把 penalties 写入 core 一等字段，
+  未设位保持 New() 哨兵不上送；回退 ExtraJson 即本用例变红。 }
+procedure TestFirstClassPenaltyFieldsDirect;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+begin
+  SetLength(Msgs, 0);
+  SetLength(Tools, 0);
+  Req := NewChatCoreRequest(Msgs, Tools, 'm', CTempUnset, CTopPUnset, 0,
+    CSeedUnset, 0.5, 0.25, nil, UnsetToolChoice);
+  CheckTrue(Req.FrequencyPenalty = 0.5, 'freq first-class');
+  CheckTrue(Req.PresencePenalty = 0.25, 'pres first-class');
+  Req := NewChatCoreRequest(Msgs, Tools, 'm', CTempUnset, CTopPUnset, 0,
+    CSeedUnset, CPenaltyUnset, CPenaltyUnset, nil, UnsetToolChoice);
+  CheckTrue(Req.FrequencyPenalty = nextpas.core.agent.base.CPenaltyUnset,
+    'freq unset keeps sentinel');
+  CheckTrue(Req.PresencePenalty = nextpas.core.agent.base.CPenaltyUnset,
+    'pres unset keeps sentinel');
+end;
+
+{ 一等字段直赋：NewAnthropicCoreRequest 把 top_k 写入 core 一等字段，
+  0 保持缺省不上送；回退 ExtraJson 即本用例变红。 }
+procedure TestFirstClassTopKDirect;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+begin
+  SetLength(Msgs, 0);
+  SetLength(Tools, 0);
+  Req := NewAnthropicCoreRequest(Msgs, Tools, 'm', 256, CTempUnset,
+    CTopPUnset, 40, nil, UnsetToolChoice);
+  CheckEqual(Int64(40), Req.TopK, 'topk first-class');
+  Req := NewAnthropicCoreRequest(Msgs, Tools, 'm', 256, CTempUnset,
+    CTopPUnset, 0, nil, UnsetToolChoice);
+  CheckEqual(Int64(0), Req.TopK, 'topk unset keeps default');
+end;
+
 { R4：门面桥（TLLMProvider → core IAgentProvider，经 BLOCKED 注记单源）。
   以脚本化 responses provider 为内层，桥上行为与直调一致；
   降级消费以一败一成双脚本 provider 经 core fallback 兑现。 }
@@ -5849,6 +5889,8 @@ begin
   T.Test('Anthropic encode delegation', @TestAnthropicEncodeDelegation);
   T.Test('Anthropic role partition', @TestAnthropicRolePartition);
   T.Test('Anthropic role total', @TestAnthropicRoleTotal);
+  T.Test('First-class penalty fields direct', @TestFirstClassPenaltyFieldsDirect);
+  T.Test('First-class top_k direct', @TestFirstClassTopKDirect);
   T.Test('Agent bridge complete parity', @TestAgentBridgeCompleteParity);
   T.Test('Agent bridge stream parity', @TestAgentBridgeStreamParity);
   T.Test('Agent bridge error mapping', @TestAgentBridgeErrorMapping);
