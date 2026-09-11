@@ -33,7 +33,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract release-check
+	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util release-check
 
 all: code888
 
@@ -231,7 +231,12 @@ test-promptlib-contract: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_promptlib_contract $(ROOT)/tests/promptlib/test_promptlib_contract.lpr
 	$(BIN_DIR)/test_promptlib_contract
 
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract
+# worktree.util 无状态工具函数契约门测
+test-worktree-util: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_util $(WS_TEST_DIR)/worktree.util/test_worktree_util.lpr
+	$(BIN_DIR)/test_worktree_util
+
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000

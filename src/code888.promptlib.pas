@@ -3,7 +3,7 @@ unit code888.promptlib;
 {**
  * M13 S34 — 内置提示词补全库（纯函数 + 内置数据，无 IO）。
  *
- * 契约见 docs/promptlib/{README,CONTRACT,ARCHITECTURE,tests/focused-gate}，
+ * 契约见 docs/promptlib 下 README/CONTRACT/ARCHITECTURE/tests 四件套，
  * 门测 tests/promptlib（make test-promptlib-contract），消费侧 tests/tui/test_promptlib。
  * 设计源 docs/plans/prompt-library.md（词库规范 §3：keywords 3–6 个/条）。
  *

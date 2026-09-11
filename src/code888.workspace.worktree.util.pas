@@ -3,6 +3,9 @@ unit code888.workspace.worktree.util;
 {**
  * workspace/worktree/util — 无状态工具函数（P7 从 worktree.pas god-unit 拆出）
  *
+ * 契约见 docs/workspace/worktree.util 下 README/CONTRACT/ARCHITECTURE/tests 四件套，
+ * 门测 tests/workspace/worktree.util（make test-worktree-util）。
+ *
  * 仅存放与 lifecycle/store 状态无关的纯函数：
  *   - RandomHex8        碰撞后缀（grok auto_label 思路）
  *   - ScanProcCwds      一次性扫描 /proc 收集全部进程 cwd（GC 每批扫一次）
@@ -107,6 +110,13 @@ begin
     Result := True;
   except
     { 扫描失败 → fail-closed（调用方视为全部在用，不误删） }
+    Result := False;
+  end;
+  { 空扫描不可能（至少 self/init 存在）：core readlink 在 /proc 符号链接上
+    取 lstat size 作长度恒得 0（2026-09-11 探针实证：N=0），视同扫描失败，
+    fail-closed，防 GC 误删在用 worktree；core 修好后此分支自然不再触发 }
+  if Result and (Length(ACwds) = 0) then
+  begin
     Result := False;
   end;
   {$ELSE}
