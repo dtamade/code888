@@ -4184,6 +4184,62 @@ begin
   CheckTrue(Pos('connection reset', Msg) > 0, 'error msg carries cause');
 end;
 
+{ fallback 拷贝失败必须落终端错误，绝不能静默空成功。
+  场景：RoundTrip 成功 200 + 无 SSE 块（SawChunk=false）+ 体读半途失败。
+  旧代码内层吞 ECore → Finish('') → 200 空文本成功。 }
+type
+  TFailBodyReader = class(TInterfacedObject, IReader)
+  public
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+  end;
+
+function TFailBodyReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := 0;
+  raise ECore.Create('body read failed mid-stream');
+end;
+
+type
+  TFailBodyCore = class(TInterfacedObject, IHttpTransport)
+  public
+    function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+  end;
+
+function TFailBodyCore.RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+begin
+  { 无视选项：无 chunk 派发 → SawChunk=false，走 fallback 拷贝 }
+  Result := NewResponse(HTTP_STATUS_OK, NewHttpHeaders, TFailBodyReader.Create);
+end;
+
+procedure TestFallbackCopyFailureSurfacesError;
+var
+  Core: TFailBodyCore;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er, Msg: string;
+  Ok: Boolean;
+  Aware: ISSEErrorAware;
+begin
+  Core := TFailBodyCore.Create;
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  CheckTrue(Ok, 'opensse ok: ' + Er);
+  CheckEqual(200, Status, 'status 200');
+  ReadReaderAll(Rd);
+  CheckTrue(Rd.QueryInterface(ISSEErrorAware, Aware) = 0,
+    'reader exposes terminal-error probe');
+  CheckTrue(Aware.TerminalError(Msg), 'fallback copy failure flagged');
+  CheckTrue(Pos('body read failed', Msg) > 0, 'error carries copy cause');
+end;
+
 { B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
   旧代码逃逸线程 proc → Finish 永不执行 → WaitForHeaders 空转 120s 才报假因；
   现即时 Finish 真因。（旧代码下本用例 120s+ 才返且断言红；30s 界纯属防呆） }
@@ -5926,6 +5982,7 @@ begin
   T.Test('K65 opensse live arrival', @TestK65OpenSSELiveArrival);
   T.Test('K65 opensse live non-200 body via sink', @TestK65OpenSSELiveNon200);
   T.Test('K69 opensse transport break probe', @TestK69OpenSSETransportBreak);
+  T.Test('fallback copy failure surfaces error', @TestFallbackCopyFailureSurfacesError);
   T.Test('K69 live sse break openai sdkError', @TestK69LiveSseBreakOpenAI);
   T.Test('K69 live sse break anthropic sdkError', @TestK69LiveSseBreakAnthropic);
   T.Test('K69 clean eof still graceful', @TestK69CleanEofStillGraceful);

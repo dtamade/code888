@@ -408,8 +408,14 @@ begin
         try
           Args^.Bridge.FallbackCopy(Resp.Body);
         except
-          on E: ECore do ;
-          on E: ENextPasError do ;
+          { 拷贝失败 = 体读半途中断：必须落错误定稿，绝不能 200 空文本成功
+           （K69 最后一块）。异类同样封口（B10：feeder 线程不逃逸）。 }
+          on E: ECore do
+            Msg := 'http transport error: fallback copy: ' + E.Message;
+          on E: ENextPasError do
+            Msg := 'http transport error: fallback copy: ' + E.Message;
+          on E: TObject do
+            Msg := 'http transport error: fallback copy foreign: ' + CurrentExceptionMessage;
         end;
       end;
       { K74：RoundTrip 返回后响应头已定——捕获 Retry-After 解析值 }
