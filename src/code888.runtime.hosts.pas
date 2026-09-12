@@ -175,6 +175,8 @@ type
       const ATs: string): Integer;
     procedure RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
       AOk, ACancelled: Boolean);
+    { Wave 2 刀 6：team 并行扇出读登记簿 }
+    function SubagentRegistry: TSubagentRegistry;
     function NowTs: string;
     function RequestAndFoldResilient(const AMsgs: array of TMessage;
       const ATools: array of TToolSpec;
@@ -464,6 +466,12 @@ procedure TRuntimeTurnHost.RegisterSubagentEnd(AIndex: Integer;
   const AOutput: string; AOk, ACancelled: Boolean);
 begin
   FShared.SubReg.RegisterEnd(AIndex, AOutput, AOk, ACancelled);
+end;
+
+{ Wave 2 刀 6：team 并行扇出读登记簿 }
+function TRuntimeTurnHost.SubagentRegistry: TSubagentRegistry;
+begin
+  Result := FShared.SubReg;
 end;
 
 function TRuntimeTurnHost.NowTs: string;

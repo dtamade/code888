@@ -119,6 +119,47 @@ function GetState: SessionSnapshot;
 > protocol 稳定集 +1。对照 codex TurnInputMode（借路由语义，拒 mailbox 跨会话）
 > + opencode 保留语义 + grok 取消三态。
 
+### 3.2 子代理团队（Wave 2 刀 6）
+
+> 对照：codex multi_agents（借成员生存期语义）+ grok coordinator（借共享
+> 账户记账）；拒跨会话 mailbox（成员只归属本 team，`SendMessage` 越界/
+> 空文本/已结束一律 False）。
+
+- **输入键**（`run_agent` JSON，validator 只校验已知键、附加键直通，故
+  schema 文面暂不声明——tools 模块触碰留待刀 15 一并补齐）：
+  `fork_turns`（`none` 默认/非法回落 | `all` | `recent:N`，N 上限
+  `kForkMaxMsgs = 50`）+ `max_rounds`（>0 生效，否则宿主默认）。
+  解析与种子装配为纯函数（`ParseForkTurns` / `BuildSubagentSeedMessages`；
+  继承前缀重编 `sactx` 序号 id 防碰撞，末尾 prompt 恒为 `sa0`）。
+- **`RunSubagentOpts`**：`RunSubagentText` = 默认 opts 薄包装（行为逐行一致）。
+  `Parent` 为 fork 源快照（调用期引用、运行内只读）；`Mailbox` 轮次边界
+  取用并重推理（陈旧调用跳过，与刀 5 同重定向语义）；`Cancel` 为成员级
+  interrupt（与宿主取消或关系；退避后补轮询截停，不再补一次推理）；
+  `AllowConfirm = False` 时 `NeedConfirm` 直接决断拒绝（worker 线程永不弹
+  确认，fail-closed）。预算继承 = 共享账户实扣 + `max_rounds` 单成员轮次帽。
+- **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
+  `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
+  登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
+  语义一致；超时 False）→ `Interrupt`（-1=全部，唤醒成员等待）→
+  `SendMessage` / `PendingMessages`（晚到留盒可观测）→ `MemberResult`
+ （按装配序回填，与完成序无关，确定性）。结果收敛：done / failed /
+  cancelled（取消文面恒为 `run_agent: cancelled`，与串行映射同义）；
+  登记簿经 `RegisterEnd` 落终态（cancelled > done > failed 保持）。
+  析构先 `Shutdown`（调用方应先 `WaitAll`，否则阻塞至成员退出）。
+- **turn 接线**：纯 `run_agent` 批（>1）自动 team 扇出；混合批/单条保持
+  串行。`PrepareToolCall` 为执行前置单源（Decide→确认→Invoke 存在性→
+  pre-hook→schema 校验，自 `RunOneToolCall` 逐行迁入，串行仅换调用不换
+  语义）；前置在 turn 线程逐条先行（含交互式确认，安全），成员内确认
+  fail-closed——与串行单 `run_agent`（turn 线程可确认）语义差异在此，
+  属并行固有约束。装配失败（超帽）逐条串行回落（确认经 store 幂等）。
+- **线程安全契约**：provider 须线程安全（内置 HTTP 系按调用隔离）；
+  session 加锁（`NextId`/`AppendEvent`/`RecordMessage`）；登记簿加锁；
+  预算/重试事件/审批读写经 team 锁；stream observer 并发回调由 TUI 桥
+  锁串行（`TRuntimeBridge.AppendStreamDelta`）。`run_agent` 的
+  `AgentCap.Parallel = False` 元数据暂未翻转（tools 模块触碰，同上留待后刀）。
+- 门测：`tests/runtime/test_team.lpr` **15 用例**（纯函数 3 + opts 5 +
+  调度 5 + turn 接线 2；并行重叠以 300ms 睡眠/550ms 线证明）。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

@@ -52,6 +52,8 @@ type
       const ATs: string): Integer;
     procedure RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
       AOk, ACancelled: Boolean);
+    { Wave 2 刀 6：team 并行扇出读登记簿（值语义句柄保持） }
+    function SubagentRegistry: TSubagentRegistry;
     function NowTs: string;
     function RequestAndFoldResilient(const AMsgs: array of TMessage;
       const ATools: array of TToolSpec;
@@ -73,6 +75,14 @@ type
       var AHookStop: Boolean): Boolean;
     procedure ExecuteBatch(const ACalls: TToolCallArray;
       out AParts: TPartArray; var AHookStop: Boolean);
+    { Wave 2 刀 6：执行前置单源（串行/team 共用，见实现注释） }
+    function PrepareToolCall(const ACall: TToolCall; out ASpec: TToolSpec;
+      out AInvoke: TToolInvoke; out APart: TPart;
+      var AHookStop: Boolean): Boolean;
+    function AllRunAgentCalls(const ACalls: TToolCallArray): Boolean;
+    procedure ExecuteAgentTeam(const ACalls: TToolCallArray;
+      out AParts: TPartArray; var AHookStop: Boolean);
+    procedure SnapshotParentMsgs(out AParent: TMessageArray);
     function ReInfer(const ATools: array of TToolSpec;
       out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array): Boolean;
@@ -119,15 +129,18 @@ begin
   Result := Cnt;
 end;
 
-function TTurnRunner.RunOneToolCall(const ACall: TToolCall;
-  out APart: TPart; var AHookStop: Boolean): Boolean;
+{ 刀 6：执行前置单源（串行 RunOneToolCall / team ExecuteAgentTeam 共用）：
+  Decide → 确认 → Invoke 存在性 → pre-hook → schema 校验。
+  Result=True=可执行（ASpec/AInvoke 有效）；False=已决断（APart 已填；
+  AHookStop=True 时调用方按停止处理）。自 RunOneToolCall 逐行迁入，
+  判定序与文面逐字一致，串行路径仅换调用不换语义。 }
+function TTurnRunner.PrepareToolCall(const ACall: TToolCall;
+  out ASpec: TToolSpec; out AInvoke: TToolInvoke; out APart: TPart;
+  var AHookStop: Boolean): Boolean;
 var
-  Spec: TToolSpec;
   FoundSpec: Boolean;
   PermCtx: TPermissionContext;
   Decision: TPermissionDecision;
-  Invoke: TToolInvoke;
-  ToolRes: TToolResult;
   Doc: IJsonDocument;
   InputVal: TJsonValue;
   CheckErr: string;
@@ -136,16 +149,14 @@ var
   ConfirmReason: string;
   ConfirmFeedback: string;
   Ev: TEvent;
-  SubIdx: Integer;
-  SubOut: string;
-  SubOk: Boolean;
+  ToolRes: TToolResult;
 begin
-  Result := True;
-  FoundSpec := RegistryFindSpec(ACall.Name, Spec);
+  Result := False;
+  FoundSpec := RegistryFindSpec(ACall.Name, ASpec);
   if FoundSpec then
   begin
-    PermCtx := FHost.PrepareDecisionContext(Spec, string(ACall.Input));
-    Decision := Decide(Spec, PermCtx);
+    PermCtx := FHost.PrepareDecisionContext(ASpec, string(ACall.Input));
+    Decision := Decide(ASpec, PermCtx);
   end
   else
   begin
@@ -157,9 +168,9 @@ begin
   begin
     APart := MakeToolResultPart(
       MakeToolResultError(ACall.Id, esAuthorizing, Decision.Reason));
-    Exit(True);
+    Exit(False);
   end;
-  if Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm then
+  if Decision.NeedConfirm or ASpec.Capabilities.NeedsConfirm then
   begin
     if Decision.NeedConfirm then
       ConfirmReason := 'permission policy requires confirmation'
@@ -172,7 +183,7 @@ begin
       begin
         APart := MakeToolResultPart(
           MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
-        Exit(True);
+        Exit(False);
       end;
     end
     else if FHost.HasConfirmCallback then
@@ -183,7 +194,7 @@ begin
       begin
         APart := MakeToolResultPart(
           MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
-        Exit(True);
+        Exit(False);
       end;
       FHost.ApprovalPut(ApproveKey, ApproveOk);
       if not ApproveOk then
@@ -200,11 +211,11 @@ begin
             ConfirmFeedback, False));
           FHost.Session.AppendEvent(Ev);
         end;
-        Exit(True);
+        Exit(False);
       end;
       { B68：plan 交互式批准审计——用户经确认通道批准才落盘（store 重放/
         headless 自动批准不记）；拒绝/无回调分支不记，审计恒等于人工批准轨；
-        B86 起载荷单源 PlanAuditPayload，文面不变 }
+        B86 起载荷单源 PlanAuditPayload，文面不变） }
       if ACall.Name = TOOL_PLAN then
       begin
         Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
@@ -216,15 +227,15 @@ begin
     begin
       APart := MakeToolResultPart(
         MakeToolResultError(ACall.Id, esAuthorizing, 'needs confirm: ' + ACall.Name));
-      Exit(True);
+      Exit(False);
     end;
   end;
-  Invoke := RegistryFindInvoke(ACall.Name);
-  if not Assigned(Invoke) then
+  AInvoke := RegistryFindInvoke(ACall.Name);
+  if not Assigned(AInvoke) then
   begin
     APart := MakeToolResultPart(
       MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
-    Exit(True);
+    Exit(False);
   end;
   case FHost.FireHook(htPreToolUse, 'tool_use',
     HookPayloadToolUse(ACall.Name, string(ACall.Input))) of
@@ -236,7 +247,7 @@ begin
         APart := MakeToolResultPart(ToolRes);
         FHost.FireHook(htPostToolUse, 'tool_result',
           HookPayloadToolResult(ACall.Name, ToolRes));
-        Exit(True);
+        Exit(False);
       end;
     hfrStop:
       begin
@@ -254,22 +265,45 @@ begin
       TryJsonParse('{}', Doc);
       InputVal := Doc.Root;
     end;
-    CheckErr := ValidateToolInput(Spec, InputVal);
+    CheckErr := ValidateToolInput(ASpec, InputVal);
     if CheckErr <> '' then
     begin
       ToolRes := MakeToolResultError(ACall.Id, esExecuting, CheckErr);
       APart := MakeToolResultPart(ToolRes);
       FHost.FireHook(htPostToolUse, 'tool_result',
         HookPayloadToolResult(ACall.Name, ToolRes));
-      Exit(True);
+      Exit(False);
     end;
   end;
+  Result := True;
+end;
+
+function TTurnRunner.RunOneToolCall(const ACall: TToolCall;
+  out APart: TPart; var AHookStop: Boolean): Boolean;
+var
+  Spec: TToolSpec;
+  Invoke: TToolInvoke;
+  ToolRes: TToolResult;
+  Doc: IJsonDocument;
+  InputVal: TJsonValue;
+  SubIdx: Integer;
+  SubOut: string;
+  SubOk: Boolean;
+  ParentMsgs: TMessageArray;
+  SubOpts: TSubagentRunOpts;
+begin
+  if not PrepareToolCall(ACall, Spec, Invoke, APart, AHookStop) then
+    Exit(not AHookStop);
   FHost.InjectToolContext;
   if ACall.Name = TOOL_RUN_AGENT then
   begin
     SubIdx := FHost.RegisterSubagentStart(ACall, FHost.NowTs);
-    if code888.runtime.subagent.RunSubagentText(FHost.SubHost,
-      string(ACall.Input), SubOut, SubOk) then
+    { 刀 6：fork 源快照（引用拷贝；sfNone 时忽略，成本可忽略） }
+    SnapshotParentMsgs(ParentMsgs);
+    SubOpts := DefaultSubagentRunOpts;
+    SubOpts.Parent := ParentMsgs;
+    if code888.runtime.subagent.RunSubagentOpts(FHost.SubHost,
+      string(ACall.Input), SubOpts, SubOut, SubOk) then
     begin
       if SubOk then
         ToolRes := MakeToolResultOkText(ACall.Id, SubOut)
@@ -316,15 +350,132 @@ begin
   Result := True;
 end;
 
+procedure TTurnRunner.SnapshotParentMsgs(out AParent: TMessageArray);
+var
+  S: TSession;
+  I: Integer;
+begin
+  AParent := nil;
+  S := FHost.Session;
+  if S = nil then
+    Exit;
+  SetLength(AParent, S.MessageCount);
+  for I := 0 to S.MessageCount - 1 do
+    AParent[I] := S.GetMessage(I);
+end;
+
+function TTurnRunner.AllRunAgentCalls(const ACalls: TToolCallArray): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(ACalls) > 1;
+  if not Result then
+    Exit;
+  for I := 0 to High(ACalls) do
+    if ACalls[I].Name <> TOOL_RUN_AGENT then
+      Exit(False);
+end;
+
+{ 刀 6：纯 run_agent 批并行扇出。前置（Decide/确认/pre-hook/校验）逐条
+  走 PrepareToolCall 单源（turn 线程，确认通道安全）；存活者进 team 并行，
+  结果按装配序回填（与完成序无关，确定性）；超帽装配失败逐条串行回落。
+  混合批保持串行（正确性优先）。成员内确认 fail-closed（team 决断拒绝），
+  与串行单 run_agent 的可确认语义差异见 runtime CONTRACT §3.2。 }
+procedure TTurnRunner.ExecuteAgentTeam(const ACalls: TToolCallArray;
+  out AParts: TPartArray; var AHookStop: Boolean);
+var
+  Team: TSubagentTeam;
+  Inputs: array of string;
+  Parent: TMessageArray;
+  Surv: array of Integer;
+  I, N: Integer;
+  StopHit: Boolean;
+  Spec: TToolSpec;
+  Invoke: TToolInvoke;
+  OutTxt: string;
+  Ok: Boolean;
+  St: TSubagentTeamState;
+  ToolRes: TToolResult;
+begin
+  AHookStop := False;
+  SetLength(AParts, Length(ACalls));
+  SetLength(Surv, Length(ACalls));
+  N := 0;
+  StopHit := False;
+  for I := 0 to High(ACalls) do
+  begin
+    if not PrepareToolCall(ACalls[I], Spec, Invoke, AParts[I], AHookStop) then
+    begin
+      if AHookStop then
+      begin
+        StopHit := True;
+        Break;
+      end;
+      Continue;
+    end;
+    Surv[N] := I;
+    Inc(N);
+  end;
+  if StopHit then
+    Exit;
+  if N = 0 then
+    Exit;
+  SnapshotParentMsgs(Parent);
+  FHost.InjectToolContext;
+  SetLength(Inputs, N);
+  for I := 0 to N - 1 do
+    Inputs[I] := string(ACalls[Surv[I]].Input);
+  Team := TSubagentTeam.Create(FHost.SubHost, FHost.SubagentRegistry, N);
+  try
+    if not Team.Spawn(Inputs, Parent, FHost.NowTs) then
+    begin
+      { 超帽回落：逐条串行（前置跑过第二遍；确认经 store 幂等，hook 为通知） }
+      for I := 0 to N - 1 do
+      begin
+        if not RunOneToolCall(ACalls[Surv[I]], AParts[Surv[I]], AHookStop) then
+          Break;
+        if AHookStop then
+          Break;
+      end;
+      Exit;
+    end;
+    Team.WaitAll(-1);
+    for I := 0 to N - 1 do
+    begin
+      if Team.MemberResult(I, OutTxt, Ok, St) then
+      begin
+        if Ok then
+          ToolRes := MakeToolResultOkText(ACalls[Surv[I]].Id, OutTxt)
+        else
+          ToolRes := MakeToolResultError(ACalls[Surv[I]].Id, esExecuting,
+            OutTxt);
+      end
+      else
+        ToolRes := MakeToolResultError(ACalls[Surv[I]].Id, esExecuting,
+          'team member missing');
+      TruncateToolResult(ToolRes);
+      AParts[Surv[I]] := MakeToolResultPart(ToolRes);
+      FHost.FireHook(htPostToolUse, 'tool_result',
+        HookPayloadToolResult(ACalls[Surv[I]].Name, ToolRes));
+    end;
+  finally
+    Team.Free;
+  end;
+end;
+
 procedure TTurnRunner.ExecuteBatch(const ACalls: TToolCallArray;
   out AParts: TPartArray; var AHookStop: Boolean);
 var
   I: Integer;
 begin
-  // 串行执行（零拷贝 Input 引用，复用预算/hook 单源）。
-  // 并行路径保留为增量：当前以串行保障 blocked/schema 校验完整性
-  // （正确性优先；线程池资源路径 WaitAll/Shutdown 已在上一片验证，
-  // 后续可恢复 CanParallel 检测与池化，降低回归风险）。
+  { 刀 6：纯 run_agent 批（>1）并行扇出；混合批保持串行（正确性优先）。
+    前置判定逐条单源复用，混合批 blocked/schema 校验完整性不变。 }
+  if AllRunAgentCalls(ACalls) then
+  begin
+    ExecuteAgentTeam(ACalls, AParts, AHookStop);
+    Exit;
+  end;
+  { 串行执行（零拷贝 Input 引用，复用预算/hook 单源） }
   SetLength(AParts, Length(ACalls));
   for I := 0 to High(ACalls) do
   begin

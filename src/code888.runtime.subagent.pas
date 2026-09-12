@@ -24,10 +24,12 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.sync,
   nextpas.core.thread.intf,
   nextpas.core.agent.resilience,
   code888.protocol,
   code888.provider,
+  code888.runtime.steer,
   code888.tools.base,
   code888.workspace.permission;
 
@@ -156,8 +158,11 @@ type
     FIdFn: TSubagentIdFn;
     FNowFn: TSubagentNowFn;
     FItems: array of TSubagentHandle;
+    { Wave 2 刀 6：team worker 并发 RegisterStart/End，加锁 }
+    FMu: INativeMutex;
   public
     constructor Create(AIdFn: TSubagentIdFn; ANowFn: TSubagentNowFn);
+    destructor Destroy; override;
     { 追加 ssRunning 条目并返回索引；prompt 从 input-json 宽松提取
       （坏 JSON/缺键/非对象根=空串） }
     function RegisterStart(const AInputJson, ATs: string): Integer;
@@ -195,6 +200,116 @@ function SubagentCompletion(const AH: ISubagentHost;
 function RunSubagentText(const AH: ISubagentHost; const AInput: string;
   out AOut: string; out AOk: Boolean): Boolean;
 
+{ Wave 2 刀 6：子代理团队（对照 codex multi_agents 生存期 + grok coordinator
+  记账；借并行扇出/wait 中断语义，拒跨会话 mailbox——成员只归属本 team）。
+  fork_turns 上下文继承（none/all/recent:N）+ max_rounds 轮次帽均走
+  run_agent 输入 JSON（validator 只校验已知键，附加键直通）；Parent 为
+  fork 源快照（调用期引用，运行内只读，sfNone 时忽略）。
+  Mailbox 在成员轮次边界取用并重推理（与刀 5 steer 同语义：陈旧调用跳过）；
+  Cancel 为成员级 interrupt 通道（与宿主取消或关系，任一触发即停）；
+  AllowConfirm=False 时 NeedConfirm 直接决断拒绝（team 并行 fail-closed，
+  worker 线程永不弹 TUI 确认）。
+  预算继承 = 共享账户实扣（经宿主 BudgetDeduct）+ max_rounds 单成员轮次帽。 }
+const
+  { fork 上下文继承上限（防 all 爆窗） }
+  kForkMaxMsgs = 50;
+  { 单 team 成员上限（与 steer 盒 cap 同量级） }
+  kTeamMaxMembers = 8;
+  { bare 'recent' 缺 N 时的默认条数 }
+  kForkDefaultRecent = 5;
+
+type
+  TSubagentFork = (sfNone, sfRecent, sfAll);
+
+{ 解析 fork_turns：'none'（默认；非法回落）| 'all' | 'recent:N'（N>0，
+  上限 kForkMaxMsgs；bare 'recent' 取默认条数） }
+procedure ParseForkTurns(const S: string; out AMode: TSubagentFork;
+  out AN: Integer);
+{ 种子消息装配（纯函数）：继承上下文只读前缀（重编 sactx 序号 id 防碰撞）
+  + 末尾 user prompt（id 'sa0'） }
+function BuildSubagentSeedMessages(const APrompt: string;
+  const AParent: array of TMessage; AMode: TSubagentFork;
+  AN: Integer): TMessageArray;
+
+type
+  TSubagentRunOpts = record
+    Parent: TMessageArray;
+    MaxRounds: Integer;      { 0=宿主默认（JSON max_rounds 优先于本字段） }
+    Mailbox: TSteerBox;      { nil=无消息通道 }
+    Cancel: ICancellationToken; { nil=仅宿主取消 }
+    AllowConfirm: Boolean;
+  end;
+
+function DefaultSubagentRunOpts: TSubagentRunOpts;
+{ 完整入口（RunSubagentText = 默认 opts 薄包装，行为逐行一致） }
+function RunSubagentOpts(const AH: ISubagentHost; const AInput: string;
+  const AOpts: TSubagentRunOpts; out AOut: string; out AOk: Boolean): Boolean;
+
+type
+  TSubagentTeamState = (tsRunning, tsDone, tsFailed, tsCancelled);
+
+  { 前向：成员上下文持有 team 反向引用（team 析构先 Shutdown，无悬垂） }
+  TSubagentTeam = class;
+
+  PTeamMemberCtx = ^TTeamMemberCtx;
+  { 成员上下文（team 拥有；worker 只读引用 + 结果回填经 team 锁） }
+  TTeamMemberCtx = record
+    Team: TSubagentTeam;
+    Index: Integer;
+    InputJson: string;
+    Parent: TMessageArray;
+    Mailbox: TSteerBox;
+    CancelTok: ICancellationToken;
+    Host: ISubagentHost;
+    RegIdx: Integer;
+  end;
+
+  { team 一次性装配（Spawn 单次；成员结果按装配序确定性回填，与完成序无关） }
+  TSubagentTeam = class
+  private
+    FHost: ISubagentHost;
+    FReg: TSubagentRegistry;
+    FMu: INativeMutex;
+    FPool: IThreadPool;
+    FCount: Integer;
+    FSpawned: Boolean;
+    FInputs: array of string;
+    FParents: array of TMessageArray;
+    FRegIdx: array of Integer;
+    FBoxes: array of TSteerBox;
+    FSrcs: array of ICancellationSource;
+    FCtxs: array of PTeamMemberCtx;
+    FDone: array of Boolean;
+    FOuts: array of string;
+    Foks: array of Boolean;
+    FStates: array of TSubagentTeamState;
+    FMsgSeq: array of Integer;
+    function LockedAllDone: Boolean;
+  public
+    constructor Create(AHost: ISubagentHost; AReg: TSubagentRegistry;
+      AWorkerCount: Integer = 0);
+    destructor Destroy; override;
+    { 装配并起跑；False=空表/超帽/重复 Spawn（无副作用） }
+    function Spawn(const AInputs: array of string;
+      const AParent: array of TMessage; const ANowTs: string): Boolean;
+    function MemberCount: Integer;
+    { 等待全部结束；ATimeoutMs<0=无限（与串行语义一致）；True=全部结束 }
+    function WaitAll(ATimeoutMs: Int64): Boolean;
+    { 中断成员（-1=全部；越界忽略）；wake 成员等待 }
+    procedure Interrupt(AIndex: Integer = -1);
+    { 向运行中成员发消息（轮次边界消费；在途晚到则留盒）；
+      False=越界/空文本/成员已结束 }
+    function SendMessage(AIndex: Integer; const AText: string): Boolean;
+    { 成员盒内未消费消息数（-1=越界） }
+    function PendingMessages(AIndex: Integer): Integer;
+    { 成员结果（False=越界/未结束；值拷贝） }
+    function MemberResult(AIndex: Integer; out AOut: string; out AOk: Boolean;
+      out AState: TSubagentTeamState): Boolean;
+    { worker 回填（仅 worker 调用） }
+    procedure FinishMember(AIndex: Integer; const AOut: string; AOk: Boolean;
+      AState: TSubagentTeamState);
+  end;
+
 { B86：计划审批审计载荷单源（主 turn B68/B69 与子代理编排三消费：
   批准 → (call_id, tool)；拒绝 → (call_id, tool, feedback)。
   字段序与既有落盘形状逐字节一致，转调方只换构造不换文面） }
@@ -213,6 +328,8 @@ implementation
 
 uses
   nextpas.core.json.builder,
+  nextpas.core.text.conv,
+  nextpas.core.thread,
   code888.tools;
 
 constructor TTurnCancelAsyncView.Create(const ASrc: ICancellationToken);
@@ -319,8 +436,15 @@ end;
 constructor TSubagentRegistry.Create(AIdFn: TSubagentIdFn; ANowFn: TSubagentNowFn);
 begin
   inherited Create;
+  FMu := Mutex;
   FIdFn := AIdFn;
   FNowFn := ANowFn;
+end;
+
+destructor TSubagentRegistry.Destroy;
+begin
+  FMu := nil;
+  inherited Destroy;
 end;
 
 function TSubagentRegistry.RegisterStart(const AInputJson, ATs: string): Integer;
@@ -328,51 +452,76 @@ var
   Doc: IJsonDocument;
   N: Integer;
 begin
-  N := Length(FItems);
-  SetLength(FItems, N + 1);
-  FItems[N].Id := FIdFn('sa');
-  FItems[N].State := ssRunning;
-  FItems[N].CreatedTs := ATs;
-  FItems[N].Prompt := '';
-  if TryJsonParse(AInputJson, Doc) and Assigned(Doc) then
-  begin
-    if Doc.Root.IsObject and Doc.Root.ObjectGet('prompt').IsValid then
-      FItems[N].Prompt := Doc.Root.ObjectGet('prompt').AsStr.ToString;
+  FMu.Acquire;
+  try
+    N := Length(FItems);
+    SetLength(FItems, N + 1);
+    FItems[N].Id := FIdFn('sa');
+    FItems[N].State := ssRunning;
+    FItems[N].CreatedTs := ATs;
+    FItems[N].Prompt := '';
+    if TryJsonParse(AInputJson, Doc) and Assigned(Doc) then
+    begin
+      if Doc.Root.IsObject and Doc.Root.ObjectGet('prompt').IsValid then
+        FItems[N].Prompt := Doc.Root.ObjectGet('prompt').AsStr.ToString;
+    end;
+    Result := N;
+  finally
+    FMu.Release;
   end;
-  Result := N;
 end;
 
 procedure TSubagentRegistry.RegisterEnd(AIndex: Integer; const AOutput: string;
   AOk, ACancelled: Boolean);
 begin
-  if (AIndex < 0) or (AIndex > High(FItems)) then
-    Exit;
-  FItems[AIndex].Output := AOutput;
-  FItems[AIndex].Ok := AOk;
-  FItems[AIndex].DoneTs := FNowFn();
-  if ACancelled then
-    FItems[AIndex].State := ssCancelled
-  else if AOk then
-    FItems[AIndex].State := ssDone
-  else
-    FItems[AIndex].State := ssFailed;
+  FMu.Acquire;
+  try
+    if (AIndex < 0) or (AIndex > High(FItems)) then
+      Exit;
+    FItems[AIndex].Output := AOutput;
+    FItems[AIndex].Ok := AOk;
+    FItems[AIndex].DoneTs := FNowFn();
+    if ACancelled then
+      FItems[AIndex].State := ssCancelled
+    else if AOk then
+      FItems[AIndex].State := ssDone
+    else
+      FItems[AIndex].State := ssFailed;
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TSubagentRegistry.Count: Integer;
 begin
-  Result := Length(FItems);
+  FMu.Acquire;
+  try
+    Result := Length(FItems);
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TSubagentRegistry.HandleAt(AIndex: Integer): TSubagentHandle;
 begin
   Result := Default(TSubagentHandle);
-  if (AIndex >= 0) and (AIndex < Length(FItems)) then
-    Result := FItems[AIndex];
+  FMu.Acquire;
+  try
+    if (AIndex >= 0) and (AIndex < Length(FItems)) then
+      Result := FItems[AIndex];
+  finally
+    FMu.Release;
+  end;
 end;
 
 procedure TSubagentRegistry.Reset;
 begin
-  SetLength(FItems, 0);
+  FMu.Acquire;
+  try
+    SetLength(FItems, 0);
+  finally
+    FMu.Release;
+  end;
 end;
 
 { K72：子代理版弹性封装。与 RequestAndFoldResilient 同构——流中断重试
@@ -419,8 +568,11 @@ begin
     RCb := AH.RestartCallback;
     if Assigned(RCb) then
       RCb();
-    { core WaitCancelMs 单点（取消优先 + 溢出守卫内建；C10 异步重载） }
+    { 与主循环一致的退避等待可被成员 interrupt 即时打断（宿主取消
+      经等待源；成员级 interrupt 经下行轮询——退避后不再补一次推理） }
     if WaitCancelMs(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
+      Exit(soAbort);
+    if AH.CancelPendingNow then
       Exit(soAbort);
   end;
 end;
@@ -500,14 +652,108 @@ begin
       end;
     end;
     Inc(Attempt);
-    { 与主循环一致的退避重试（共享取消源；C10 异步重载） }
+    { 与主循环一致的退避重试（共享取消源；C10 异步重载）；
+      退避后补轮询：成员 interrupt 不进等待源，此处截停不再补一次调用 }
     DelayMs := AH.RetryDelayMs(E2, Attempt);
     if WaitCancelMs(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
+      Exit(False);
+    if AH.CancelPendingNow then
       Exit(False);
   end;
 end;
 
-{ ── S32: subagent（run_agent 工具后端） ────────────────────────────────── }
+{ ── Wave 2 刀 6: fork 解析 + 种子装配 ──────────────────────────────────── }
+
+procedure ParseForkTurns(const S: string; out AMode: TSubagentFork;
+  out AN: Integer);
+var
+  T, NStr: string;
+  N64: Int64;
+begin
+  AMode := sfNone;
+  AN := 0;
+  T := LowerCase(Trim(S));
+  if T = 'all' then
+  begin
+    AMode := sfAll;
+    Exit;
+  end;
+  if T = 'recent' then
+  begin
+    AMode := sfRecent;
+    AN := kForkDefaultRecent;
+    Exit;
+  end;
+  if (Copy(T, 1, 7) = 'recent:') then
+  begin
+    NStr := Trim(Copy(T, 8, Length(T) - 7));
+    if TryStrToInt(NStr, N64) and (N64 > 0) then
+    begin
+      AMode := sfRecent;
+      if N64 > kForkMaxMsgs then
+        AN := kForkMaxMsgs
+      else
+        AN := Integer(N64);
+    end;
+  end;
+end;
+
+function BuildSubagentSeedMessages(const APrompt: string;
+  const AParent: array of TMessage; AMode: TSubagentFork;
+  AN: Integer): TMessageArray;
+var
+  Take, Start, I: Integer;
+begin
+  Result := nil;
+  Take := 0;
+  Start := 0;
+  case AMode of
+    sfAll:
+      begin
+        Take := Length(AParent);
+        if Take > kForkMaxMsgs then
+          Take := kForkMaxMsgs;
+        Start := Length(AParent) - Take;
+      end;
+    sfRecent:
+      begin
+        Take := AN;
+        if Take <= 0 then
+          Take := 0
+        else if Take > kForkMaxMsgs then
+          Take := kForkMaxMsgs;
+        if Take > Length(AParent) then
+          Take := Length(AParent);
+        Start := Length(AParent) - Take;
+      end;
+  end;
+  SetLength(Result, Take + 1);
+  for I := 0 to Take - 1 do
+  begin
+    Result[I] := AParent[Start + I];
+    Result[I].Id := 'sactx' + IntToStr(I);
+  end;
+  Result[Take] := MakeTextMessage('sa0', mrUser, APrompt);
+end;
+
+function DefaultSubagentRunOpts: TSubagentRunOpts;
+begin
+  Result := Default(TSubagentRunOpts);
+  Result.AllowConfirm := True;
+end;
+
+function SubagentCancelFired(const AH: ISubagentHost;
+  const AOpts: TSubagentRunOpts): Boolean;
+begin
+  Result := AH.CancelPendingNow or
+    ((AOpts.Cancel <> nil) and AOpts.Cancel.IsCancelled);
+end;
+
+function RunSubagentText(const AH: ISubagentHost; const AInput: string;
+  out AOut: string; out AOk: Boolean): Boolean;
+begin
+  Result := RunSubagentOpts(AH, AInput, DefaultSubagentRunOpts, AOut, AOk);
+end;
 
 function SubagentConfirmReason(ANeedPolicy: Boolean): string;
 begin
@@ -581,8 +827,8 @@ begin
   Result := False;
 end;
 
-function RunSubagentText(const AH: ISubagentHost; const AInput: string;
-  out AOut: string; out AOk: Boolean): Boolean;
+function RunSubagentOpts(const AH: ISubagentHost; const AInput: string;
+  const AOpts: TSubagentRunOpts; out AOut: string; out AOk: Boolean): Boolean;
 var
   Doc, Doc2: IJsonDocument;
   Prompt: string;
@@ -608,8 +854,16 @@ var
   CheckErr: string;
   ToolRes: TToolResult;
   PromptVal: TJsonValue;
+  ForkVal: TJsonValue;
+  MaxRoundsVal: TJsonValue;
   MsgIdx: Integer;
   Idx: Integer;
+  ForkMode: TSubagentFork;
+  ForkN: Integer;
+  EffMaxRounds: Integer;
+  MailItem: TSteerItem;
+  MailMsg: TMessage;
+  MailDrained: Boolean;
 begin
   Result := True;
   AOk := False;
@@ -640,9 +894,26 @@ begin
     Exit(True);
   end;
 
-  { 子代理上下文：单条 user(prompt)；独立于主 session }
-  SetLength(SubMsgs, 1);
-  SubMsgs[0] := MakeTextMessage('sa0', mrUser, Prompt);
+  { 刀 6：fork_turns / max_rounds 输入键（缺省=独立上下文/宿主默认轮次） }
+  ForkMode := sfNone;
+  ForkN := 0;
+  EffMaxRounds := AOpts.MaxRounds;
+  if Doc.Root.IsObject then
+  begin
+    ForkVal := Doc.Root.ObjectGet('fork_turns');
+    if ForkVal.IsValid and (ForkVal.Kind = jnkString) then
+      ParseForkTurns(ForkVal.AsStr.ToString, ForkMode, ForkN);
+    MaxRoundsVal := Doc.Root.ObjectGet('max_rounds');
+    if MaxRoundsVal.IsValid and
+      ((MaxRoundsVal.Kind = jnkInt) or (MaxRoundsVal.Kind = jnkReal)) then
+      if MaxRoundsVal.AsInt > 0 then
+        EffMaxRounds := Integer(MaxRoundsVal.AsInt);
+  end;
+  if EffMaxRounds <= 0 then
+    EffMaxRounds := AH.MaxToolRounds;
+
+  { 子代理上下文：fork 继承前缀（只读）+ prompt；sfNone=单条 user }
+  SubMsgs := BuildSubagentSeedMessages(Prompt, AOpts.Parent, ForkMode, ForkN);
 
   { 子代理可见工具 = 主可见工具剔除 run_agent（深度 1，禁止孙代嵌套） }
   AllTs := AH.AllTools;
@@ -667,7 +938,7 @@ begin
     soAbort:
       begin
         AOut := SubErr;
-        if AOut = '' then
+        if (AOut = '') or SubagentCancelFired(AH, AOpts) then
           AOut := 'run_agent: cancelled';
         Exit(False);
       end;
@@ -681,12 +952,52 @@ begin
   { 子代理工具循环（串行；预算/轮次上限与主 turn 一致防失控） }
   SubCalls := CollectToolUses(SubAsst);
   SubRound := 0;
-  while (Length(SubCalls) > 0) and (SubRound < AH.MaxToolRounds) do
+  while (Length(SubCalls) > 0) and (SubRound < EffMaxRounds) do
   begin
-    if AH.CancelPendingNow then
+    if SubagentCancelFired(AH, AOpts) then
+    begin
+      AOut := 'run_agent: cancelled';
       Exit(False);
+    end;
     if AH.BudgetExhausted then
       Break;
+
+    { 刀 6：mailbox 轮次边界取用——有消息即并入上下文并重推理，
+      陈旧 SubCalls 本轮不再执行（与刀 5 steer 同重定向语义） }
+    MailDrained := False;
+    if AOpts.Mailbox <> nil then
+    begin
+      while AOpts.Mailbox.TakePending(MailItem) do
+      begin
+        MailMsg := MakeTextMessage('sam' + IntToStr(Length(SubMsgs)), mrUser,
+          MailItem.Text);
+        MsgIdx := Length(SubMsgs);
+        SetLength(SubMsgs, MsgIdx + 1);
+        SubMsgs[MsgIdx] := MailMsg;
+        MailDrained := True;
+      end;
+    end;
+    if MailDrained then
+    begin
+      case SubagentResilient(AH, SubMsgs, SubTools, SubAsst, SubDeltas,
+        SubThinkMsList, SubErr) of
+        soOk: ; { 取用后重推理成功 → 下方重收集 }
+        soAbort:
+          begin
+            AOut := SubErr;
+            if (AOut = '') or SubagentCancelFired(AH, AOpts) then
+              AOut := 'run_agent: cancelled';
+            Exit(False);
+          end;
+        soFoldError:
+          begin
+            AOut := 'run_agent: ' + SubErr;
+            Exit(True);
+          end;
+      end;
+      SubCalls := CollectToolUses(SubAsst);
+      Continue;
+    end;
 
     SetLength(SubParts, Length(SubCalls));
     for I := 0 to High(SubCalls) do
@@ -708,6 +1019,15 @@ begin
       begin
         SubParts[I] := MakeToolResultPart(
           MakeToolResultError(SubCalls[I].Id, esAuthorizing, Decision.Reason));
+        Continue;
+      end;
+
+      { 刀 6：team 并行 fail-closed——worker 线程永不弹确认 }
+      if (not AOpts.AllowConfirm) and
+        (Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm) then
+      begin
+        SubParts[I] := MakeToolResultPart(MakeToolResultError(SubCalls[I].Id,
+          esAuthorizing, 'team: confirm unavailable in parallel run'));
         Continue;
       end;
 
@@ -804,6 +1124,503 @@ begin
     AOut := '(subagent completed)';
   AOk := True;
   Result := True;
+end;
+
+{ ── Wave 2 刀 6: team 成员宿主 + 并行调度 ──────────────────────────────── }
+
+type
+  { 成员窄宿主：共享态加锁委托；取消=宿主或成员源；确认恒 fail-closed }
+  TTeamMemberHost = class(TInterfacedObject, ISubagentHost)
+  private
+    FBase: ISubagentHost;
+    FLock: INativeMutex;
+    FOwnSrc: ICancellationSource;
+    FAllowConfirm: Boolean;
+  public
+    constructor Create(ABase: ISubagentHost; ALock: INativeMutex;
+      AOwnSrc: ICancellationSource; AAllowConfirm: Boolean);
+    function ChatComplete(const AMessages: TMessageArray;
+      const ATools: TToolSpecArray): ILLMCompletion;
+    procedure DrainObserved(const AComp: ILLMCompletion;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMsList: TInt64Array);
+    function ProviderMaxRetries: Integer;
+    function ErrorRetryable(const E: ELLMError): Boolean;
+    function RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
+    function BackoffMs(AAttempt: Integer): Int64;
+    function TurnCancel: ICancellationSource;
+    function CancelPendingNow: Boolean;
+    procedure StreamRetryEvent(const AReason: string;
+      AAttempt, AMax: Integer; ADelayMs: Int64);
+    procedure StreamResumed;
+    function RestartCallback: TRuntimeRestartCallback;
+    function NextMessageId: string;
+    function BudgetExhausted: Boolean;
+    function AllTools: TToolSpecArray;
+    function DecisionContext(const ASpec: TToolSpec;
+      const AInput: string): TPermissionContext;
+    function AcquireToolCtx: TToolContext;
+    function HasConfirmCallback: Boolean;
+    function ConfirmAsk(const AName, AReason: string;
+      out AApproved: Boolean; out AFeedback: string): Boolean;
+    function ApprovalCheck(const AKey: string;
+      out AApproved: Boolean): Boolean;
+    procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    procedure AuditPlanDecision(const ACallId, AToolName: string;
+      AApproved: Boolean; const AFeedback: string);
+    function MaxToolRounds: Integer;
+    procedure BudgetDeduct(ATokens, ATools: Int64);
+  end;
+
+constructor TTeamMemberHost.Create(ABase: ISubagentHost; ALock: INativeMutex;
+  AOwnSrc: ICancellationSource; AAllowConfirm: Boolean);
+begin
+  inherited Create;
+  FBase := ABase;
+  FLock := ALock;
+  FOwnSrc := AOwnSrc;
+  FAllowConfirm := AAllowConfirm;
+end;
+
+function TTeamMemberHost.ChatComplete(const AMessages: TMessageArray;
+  const ATools: TToolSpecArray): ILLMCompletion;
+begin
+  { 推理并发：provider 须线程安全（内置 HTTP 系按调用隔离；测试替身自加锁） }
+  Result := FBase.ChatComplete(AMessages, ATools);
+end;
+
+procedure TTeamMemberHost.DrainObserved(const AComp: ILLMCompletion;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMsList: TInt64Array);
+begin
+  FBase.DrainObserved(AComp, ADeltas, AThinkMsList);
+end;
+
+function TTeamMemberHost.ProviderMaxRetries: Integer;
+begin
+  Result := FBase.ProviderMaxRetries;
+end;
+
+function TTeamMemberHost.ErrorRetryable(const E: ELLMError): Boolean;
+begin
+  Result := FBase.ErrorRetryable(E);
+end;
+
+function TTeamMemberHost.RetryDelayMs(const E: ELLMError;
+  AAttempt: Integer): Int64;
+begin
+  Result := FBase.RetryDelayMs(E, AAttempt);
+end;
+
+function TTeamMemberHost.BackoffMs(AAttempt: Integer): Int64;
+begin
+  Result := FBase.BackoffMs(AAttempt);
+end;
+
+function TTeamMemberHost.TurnCancel: ICancellationSource;
+begin
+  { 成员等待只听成员源（Interrupt 即时唤醒）；宿主取消经 CancelPendingNow
+    轮询（迭代边界 + 退避后截停，有界延迟，见 RunSubagentOpts） }
+  Result := FOwnSrc;
+end;
+
+function TTeamMemberHost.CancelPendingNow: Boolean;
+begin
+  Result := FBase.CancelPendingNow or
+    ((FOwnSrc <> nil) and (FOwnSrc.Token <> nil) and
+    FOwnSrc.Token.IsCancelled);
+end;
+
+procedure TTeamMemberHost.StreamRetryEvent(const AReason: string;
+  AAttempt, AMax: Integer; ADelayMs: Int64);
+begin
+  FLock.Acquire;
+  try
+    FBase.StreamRetryEvent(AReason, AAttempt, AMax, ADelayMs);
+  finally
+    FLock.Release;
+  end;
+end;
+
+procedure TTeamMemberHost.StreamResumed;
+begin
+  FLock.Acquire;
+  try
+    FBase.StreamResumed;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TTeamMemberHost.RestartCallback: TRuntimeRestartCallback;
+begin
+  Result := FBase.RestartCallback;
+end;
+
+function TTeamMemberHost.NextMessageId: string;
+begin
+  Result := FBase.NextMessageId;
+end;
+
+function TTeamMemberHost.BudgetExhausted: Boolean;
+begin
+  FLock.Acquire;
+  try
+    Result := FBase.BudgetExhausted;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TTeamMemberHost.AllTools: TToolSpecArray;
+begin
+  Result := FBase.AllTools;
+end;
+
+function TTeamMemberHost.DecisionContext(const ASpec: TToolSpec;
+  const AInput: string): TPermissionContext;
+begin
+  Result := FBase.DecisionContext(ASpec, AInput);
+end;
+
+function TTeamMemberHost.AcquireToolCtx: TToolContext;
+begin
+  Result := FBase.AcquireToolCtx;
+end;
+
+function TTeamMemberHost.HasConfirmCallback: Boolean;
+begin
+  Result := FAllowConfirm and FBase.HasConfirmCallback;
+end;
+
+function TTeamMemberHost.ConfirmAsk(const AName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
+begin
+  if not FAllowConfirm then
+  begin
+    { worker 线程永不弹 TUI 确认：已决断拒绝（fail-closed） }
+    AApproved := False;
+    AFeedback := 'team: confirm unavailable in parallel run';
+    Exit(True);
+  end;
+  Result := FBase.ConfirmAsk(AName, AReason, AApproved, AFeedback);
+end;
+
+function TTeamMemberHost.ApprovalCheck(const AKey: string;
+  out AApproved: Boolean): Boolean;
+begin
+  FLock.Acquire;
+  try
+    Result := FBase.ApprovalCheck(AKey, AApproved);
+  finally
+    FLock.Release;
+  end;
+end;
+
+procedure TTeamMemberHost.ApprovePut(const AKey: string; AApproved: Boolean);
+begin
+  FLock.Acquire;
+  try
+    FBase.ApprovePut(AKey, AApproved);
+  finally
+    FLock.Release;
+  end;
+end;
+
+procedure TTeamMemberHost.AuditPlanDecision(const ACallId, AToolName: string;
+  AApproved: Boolean; const AFeedback: string);
+begin
+  FLock.Acquire;
+  try
+    FBase.AuditPlanDecision(ACallId, AToolName, AApproved, AFeedback);
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TTeamMemberHost.MaxToolRounds: Integer;
+begin
+  Result := FBase.MaxToolRounds;
+end;
+
+procedure TTeamMemberHost.BudgetDeduct(ATokens, ATools: Int64);
+begin
+  { 记账单源：成员消耗计入共享账户（grok coordinator 记账对照） }
+  FLock.Acquire;
+  try
+    FBase.BudgetDeduct(ATokens, ATools);
+  finally
+    FLock.Release;
+  end;
+end;
+
+procedure TeamWorkerProc(AData: Pointer);
+var
+  C: PTeamMemberCtx;
+  Opts: TSubagentRunOpts;
+  OutTxt: string;
+  Ok, Completed: Boolean;
+  St: TSubagentTeamState;
+begin
+  C := PTeamMemberCtx(AData);
+  try
+    Opts := DefaultSubagentRunOpts;
+    Opts.Parent := C^.Parent;
+    Opts.Mailbox := C^.Mailbox;
+    Opts.Cancel := C^.CancelTok;
+    Opts.AllowConfirm := False;
+    try
+      Completed := RunSubagentOpts(C^.Host, C^.InputJson, Opts, OutTxt, Ok);
+      if Completed then
+      begin
+        if Ok then
+          St := tsDone
+        else
+          St := tsFailed;
+      end
+      else
+      begin
+        if OutTxt = '' then
+          OutTxt := 'run_agent: cancelled';
+        if SubagentCancelFired(C^.Host, Opts) then
+          St := tsCancelled
+        else
+          St := tsFailed;
+      end;
+    except
+      on E: EAbort do
+      begin
+        OutTxt := 'run_agent: cancelled';
+        Ok := False;
+        St := tsCancelled;
+      end;
+      on E: Exception do
+      begin
+        OutTxt := 'team member failed: ' + E.Message;
+        Ok := False;
+        St := tsFailed;
+      end;
+    end;
+    C^.Team.FinishMember(C^.Index, OutTxt, Ok, St);
+  except
+    { 池 worker 禁抛：FinishMember 不抛；最后防线静默 }
+  end;
+end;
+
+constructor TSubagentTeam.Create(AHost: ISubagentHost;
+  AReg: TSubagentRegistry; AWorkerCount: Integer);
+begin
+  inherited Create;
+  FHost := AHost;
+  FReg := AReg;
+  FMu := Mutex;
+  if AWorkerCount <= 0 then
+    AWorkerCount := 4;
+  FPool := ThreadPool(AWorkerCount);
+end;
+
+destructor TSubagentTeam.Destroy;
+var
+  I: Integer;
+begin
+  { 调用方应先 WaitAll；此处 Shutdown 兜底阻塞至成员退出 }
+  if FPool <> nil then
+    FPool.Shutdown;
+  FPool := nil;
+  for I := 0 to High(FBoxes) do
+    FBoxes[I].Free;
+  for I := 0 to High(FCtxs) do
+    Dispose(FCtxs[I]);
+  FHost := nil;
+  FMu := nil;
+  inherited Destroy;
+end;
+
+function TSubagentTeam.Spawn(const AInputs: array of string;
+  const AParent: array of TMessage; const ANowTs: string): Boolean;
+var
+  I, J: Integer;
+  Box: TSteerBox;
+  Src: ICancellationSource;
+  MH: TTeamMemberHost;
+  Ctx: PTeamMemberCtx;
+begin
+  Result := False;
+  if FSpawned then
+    Exit;
+  if (Length(AInputs) = 0) or (Length(AInputs) > kTeamMaxMembers) then
+    Exit;
+  FCount := Length(AInputs);
+  SetLength(FInputs, FCount);
+  SetLength(FParents, FCount);
+  SetLength(FRegIdx, FCount);
+  SetLength(FBoxes, FCount);
+  SetLength(FSrcs, FCount);
+  SetLength(FCtxs, FCount);
+  SetLength(FDone, FCount);
+  SetLength(FOuts, FCount);
+  SetLength(FOks, FCount);
+  SetLength(FStates, FCount);
+  SetLength(FMsgSeq, FCount);
+  for I := 0 to FCount - 1 do
+  begin
+    FInputs[I] := AInputs[I];
+    SetLength(FParents[I], Length(AParent));
+    for J := 0 to High(AParent) do
+      FParents[I][J] := AParent[J];
+    FRegIdx[I] := FReg.RegisterStart(AInputs[I], ANowTs);
+    Box := TSteerBox.Create;
+    FBoxes[I] := Box;
+    Src := CancellationSource();
+    FSrcs[I] := Src;
+    MH := TTeamMemberHost.Create(FHost, FMu, Src, False);
+    New(Ctx);
+    Ctx^.Team := Self;
+    Ctx^.Index := I;
+    Ctx^.InputJson := AInputs[I];
+    Ctx^.Parent := FParents[I];
+    Ctx^.Mailbox := Box;
+    Ctx^.CancelTok := Src.Token;
+    Ctx^.Host := MH;
+    Ctx^.RegIdx := FRegIdx[I];
+    FCtxs[I] := Ctx;
+    FStates[I] := tsRunning;
+  end;
+  for I := 0 to FCount - 1 do
+    FPool.SubmitDirect(FCtxs[I], @TeamWorkerProc);
+  FSpawned := True;
+  Result := True;
+end;
+
+function TSubagentTeam.MemberCount: Integer;
+begin
+  Result := FCount;
+end;
+
+function TSubagentTeam.LockedAllDone: Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  for I := 0 to FCount - 1 do
+    if not FDone[I] then
+      Exit(False);
+end;
+
+function TSubagentTeam.WaitAll(ATimeoutMs: Int64): Boolean;
+begin
+  Result := False;
+  if not FSpawned then
+    Exit;
+  if ATimeoutMs < 0 then
+  begin
+    FPool.WaitAll;
+    Result := True;
+    Exit;
+  end;
+  Result := FPool.WaitAllTimeout(ATimeoutMs * 1000000);
+end;
+
+procedure TSubagentTeam.Interrupt(AIndex: Integer);
+var
+  I: Integer;
+begin
+  FMu.Acquire;
+  try
+    if AIndex < 0 then
+    begin
+      for I := 0 to High(FSrcs) do
+        if FSrcs[I] <> nil then
+          FSrcs[I].Cancel;
+    end
+    else if (AIndex <= High(FSrcs)) and (FSrcs[AIndex] <> nil) then
+      FSrcs[AIndex].Cancel;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSubagentTeam.SendMessage(AIndex: Integer;
+  const AText: string): Boolean;
+var
+  Item: TSteerItem;
+begin
+  Result := False;
+  if Trim(AText) = '' then
+    Exit;
+  FMu.Acquire;
+  try
+    if (AIndex < 0) or (AIndex > High(FBoxes)) then
+      Exit;
+    if FDone[AIndex] then
+      Exit;
+    Inc(FMsgSeq[AIndex]);
+    Item := MakeSteerItem('tm' + IntToStr(AIndex) + '-' +
+      IntToStr(FMsgSeq[AIndex]), AText, stCurrent);
+    FBoxes[AIndex].Submit(Item);
+    Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSubagentTeam.PendingMessages(AIndex: Integer): Integer;
+begin
+  Result := -1;
+  FMu.Acquire;
+  try
+    if (AIndex < 0) or (AIndex > High(FBoxes)) then
+      Exit;
+    Result := FBoxes[AIndex].PendingCount;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSubagentTeam.MemberResult(AIndex: Integer; out AOut: string;
+  out AOk: Boolean; out AState: TSubagentTeamState): Boolean;
+begin
+  Result := False;
+  AOut := '';
+  AOk := False;
+  AState := tsRunning;
+  FMu.Acquire;
+  try
+    if (AIndex < 0) or (AIndex > High(FDone)) then
+      Exit;
+    if not FDone[AIndex] then
+      Exit;
+    AOut := FOuts[AIndex];
+    AOk := FOks[AIndex];
+    AState := FStates[AIndex];
+    Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TSubagentTeam.FinishMember(AIndex: Integer; const AOut: string;
+  AOk: Boolean; AState: TSubagentTeamState);
+var
+  Cancelled: Boolean;
+begin
+  FMu.Acquire;
+  try
+    if (AIndex < 0) or (AIndex > High(FDone)) then
+      Exit;
+    if FDone[AIndex] then
+      Exit;
+    FOuts[AIndex] := AOut;
+    FOks[AIndex] := AOk;
+    FStates[AIndex] := AState;
+    FDone[AIndex] := True;
+    Cancelled := AState = tsCancelled;
+  finally
+    FMu.Release;
+  end;
+  { 登记簿自加锁；锁外调用防交叉持有 }
+  if (AIndex >= 0) and (AIndex <= High(FCtxs)) then
+    FReg.RegisterEnd(FCtxs[AIndex]^.RegIdx, AOut, AOk, Cancelled);
 end;
 
 end.
