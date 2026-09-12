@@ -98,23 +98,23 @@ python3 scripts/smoke_tui.py  # 真 TTY 冒烟（含 Esc/review 回归轮）
 ```
 
 - 任一红：停下一刀，先修门禁（core 缺陷就地修，不在 code888 侧绕过）。
-- bench 新增：steer 帧延迟 + prune 吞吐两条护栏在 gap 计划 §4 只有立项、**尚未进 `bench-check`**，列为 §5 P1 残留，落地时阈值进 `bench-check` 才算闭环。
+- bench 护栏 ✅ 已闭环（2026-09-13）：steer 帧延迟 + prune 规划吞吐阈值行已进 `bench-check`（见 §5 P1），`make bench-check` 全绿即放行标准。
 - TUI 像素/布局回归：`scripts/check-tui-pixels.sh`、`check-tui-resize.sh` 按需跑，不常驻全量。
 
 ## 5. 残留与非目标（诚实边界，不欠账）
 
-**P1 跟进（性能护栏，未闭环）：**
+**P1 跟进（2026-09-13 goal 已闭环）：**
 
-- bench 护栏：steer 帧延迟 + prune 吞吐两条（gap 计划 §4 立项，阈值未进 `bench-check`）；闭环标准 = 阈值行进 `bench-check` 且全绿。
+- bench 护栏 ✅ DONE：`runtime.Steer.submit-drain`（Submit→TakePending 2000 往返/轮）+ `runtime.Compact.prune-plan`（`PlanCompaction` 500 消息×3/轮）两用例进 `benchmarks/phase1/bench_phase1.lpr`；阈值行进 `bench-check.sh`（200ms 门窗 5 轮最差值×5：steer 最差 1.07ms→5350，prune 最差 1.35ms→6750；证据 `bench-phase1-r[1-5].log`），`make bench-check` 全绿无 no-threshold。
 
-**P2 跟进（非 Wave 挂账，有触发条件才做）：**
+**P2 跟进（2026-09-13 goal 收口；未满足项保留触发条件原文）：**
 
-- 刀 1：CLI `permission rules` 输出面接线（函数已备，接线后移）。
-- 刀 6：`AgentCap.Parallel` 文面翻转与 tools 触碰刀补齐（行为已 fail-closed，先行为后文面）。
-- 刀 11：真语言服务器端到端（fake 已绿，真服务器待环境）。
-- 刀 12：`CompactionProvider` 的 CLI 装配位（路由槽已留；原定 Wave 4 装配未落地，转 P2，装配按需）。
-- 刀 16：MCP 命令源恒空（预留位已钉 `CommandsForRoot`，有 MCP 才填）；IDE 上下文消费注入 turn（收/查已冻，注入后移）。
-- 会话规模：全量扫 meta 在会话量大时转索引（opencode 项目登记为对照锚，触发条件 = 启动扫描可感知变慢）。
+- 刀 1 ✅ DONE：CLI `permission rules` 输出面接线（`ccPermissionRules` + M11 `--allow/--deny` 透传 + `--format`/定长/会话旗标三门对齐 B169/B174/B179；门测 3，见 cli/CONTRACT）。
+- 刀 6 ⏳ 未做：`AgentCap.Parallel` 文面翻转与 tools 触碰刀补齐（行为已 fail-closed，先行为后文面）——触发条件“tools 触碰刀”未发生；且 `.Parallel` 当前无调度消费者，翻转文面证明不了任何行为，不做 theater 翻转。触发条件原文保留。
+- 刀 11 ✅ 可用（验证闭环）：真语言服务器端到端（fake 已绿，真服务器待环境）——默认即真 stdio 传输（fake 只注入测试）；2026-09-13 持真 clangd 实测 `workspace_symbols` + `documentSymbol`（`helper` 回显）双绿，证据见 goal scratch `lsp-real.log`；提交套件保持 fake hermetic（无 clangd 机器上 `make test` 不得红）。
+- 刀 12 ✅ DONE：`CompactionProvider` 的 CLI 装配位（路由槽已留；原定 Wave 4 装配未落地，转 P2，装配按需）——`model.small_provider` 配置键 + analyze 装配（坏名 fail-closed 1）+ 门测；槽位语义由既有 `TestCompactionProviderSplit` 覆盖。
+- 刀 16：MCP 命令源恒空（预留位已钉 `CommandsForRoot`，有 MCP 才填）⏳ 未做，触发条件“有 MCP”未满足，原文保留；IDE 上下文消费注入 turn（收/查已冻，注入后移）✅ DONE（`BuildIdeInjectedText` + 响应 `ide_injected` 计数 + 门测 2，prompt 实物经 `LastUserText` 断言；见 server/CONTRACT）。
+- 会话规模 ⏳ 未做：全量扫 meta 在会话量大时转索引（opencode 项目登记为对照锚，触发条件 = 启动扫描可感知变慢）——2026-09-13 实测真机 4 桶全量扫描 0.01–0.58s，无可感知变慢，触发条件未满足，原文保留（证据 goal scratch `session-scan.log`）。
 
 **非目标（触发条件出现另立专项）：** 语音链路与多媒体生成、云 hub 与公网 relay、75+ provider 全量自研、SQLite、完整 IDE 插件本体、video overlay。
 

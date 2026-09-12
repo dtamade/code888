@@ -147,7 +147,7 @@ nextpas.core.*（无 agent 语义）
 | `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |
 | `provider` | `http`（含 HTTP/2；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配）+ `agent.base`（R1 值词汇桥 `provider.coremapping`：finish/usage/error 纯映射，不做协议逻辑）+ `agent.client.openai.decode`（R3 openai 非流成功体委托）+ `agent.client.anthropic.decode`（R3a anthropic 非流成功体委托，用量家系口径不变）+ `agent.client.openai.responses.decode`（R3b responses 非流成功体委托，用量明细桥覆盖）+ `agent.client.openai.responses.encode`（R3c responses 出站委托，域模型经 `provider.reqmapping` 纯翻译）+ `agent.client.openai.encode`（R3d chat 出站委托；`reasoning_content` 回显保留，penalties 经 `reqmapping.InjectPenaltyExtra` 走 `ExtraJson` 逃生舱透传——core 精简后无一等字段）+ `agent.client.anthropic.encode`（R3e anthropic 出站委托；`top_k` 经 `reqmapping.InjectTopKExtra` 走 `ExtraJson` 逃生舱透传）+ `agent.intf/errors/fold/fallback`（R4 门面桥 `provider.agentbridge` 薄封装，旧栈经桥进韧性装饰器；运行时装配不动） | **唯一**正式出站；密钥不由 provider 持久化 |
 | `tui` | `tui` + `workspace/git` 发现包装 + `session` 只读 + `checksum.fnv64`（图片指纹/投影输入指纹；装配点 `fs/path` 只读输入）+ `core.git`（review 恢复经包装取仓 + ApplyPatch reverse，刀 13）+ `core.text.conv`（review/keybinds 纯函数） | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；仓库身份经包装查；通用能力强制反哺 core.tui |
-| `cli` | `process`（argv/沙箱）+ `fs`/`path`（config 发现只读）+ `platform.console`（文本输出） | 分发经 runtime/server/`tui.launch`；**禁止**直连 git/http、写 Session |
+| `cli` | `process`（argv/沙箱）+ `fs`/`path`（config 发现只读）+ `platform.console`（文本输出）+ provider（assemble/routing 命名装配，P2 刀 12）+ workspace.permission（M11 装配 + rules 导出，P2 刀 1） | 分发经 runtime/server/`tui.launch`；**禁止**直连 git/http、写 Session |
 | `server` | `json` / `process` / 必要 net | 经 runtime 池执行 turn（S3/S13）；工具面仅 `--tools` 装配（S5）；无 tools 业务直连 |
 
 **登记新增依赖**：先改 `module-registry.md` 与本文对照表，再改代码。
