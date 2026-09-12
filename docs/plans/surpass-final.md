@@ -15,7 +15,7 @@
 | 权限 | opencode pattern 规则 last-match-wins | pattern 规则 + 枚举档位双层：档位 fail-closed 打底，规则在其上收紧（放宽不得突破档位底线：allow 不得放宽 read-only），**可审计导出**（D33） |
 | compaction | opencode 三旋钮 + 插件钩子 | 三旋钮 + 预算 + 自动续跑 + 压缩前后 hooks，**每次压缩落决策事件**（保留哪几 turns、为什么，D34） |
 | review | codex review 线程 + Guardian 复核 | 高风险命令执行前第二模型复核（默认开、可配关），拒绝 fail-closed；文件补丁审批结论与 diff 同屏（刀 13），命令复核结论落工具结果可审计（D35） |
-| checkpoint | grok 多域联合回滚 + hunk 身份 | 按需开的每 prompt 多域检查点（默认关；HEAD/index/脏文件联合）+ 回滚 marker 可重放 + 归档分桶（拒 SQLite 不变） |
+| checkpoint | grok session RewindPoint/GetRewindPoints + workspace FileRewind（双域 rewind 点）+ hunk 身份（xai-hunk-tracker） | 按需开的每 prompt 多域检查点（默认关；HEAD/index/脏文件联合）+ 回滚 marker 可重放 + 归档分桶（拒 SQLite 不变） |
 | 渲染性能 | code888 已超 grok（打字帧微秒级） | 保持领先 + 护栏常驻回归：`bench-check` 红即拦，不接受“感觉变慢” |
 
 ## 1. 三仓对照结论（借什么 / 拒什么，一句话版）
@@ -26,13 +26,13 @@
 - 工具：借 opencode grep/glob/question/apply_patch 单工具形状；**拒**进程 CLI 主路径（走 core facade）、动态插件发现（D25 语义工具为主）。
 - plan：借 opencode 只读 plan agent + plan_exit 问询 + codex Guardian 设防义；**拒**本地策略表复核（走 provider 第二模型）。
 - compaction：借 opencode 旋钮 + codex 预算；**拒**远端压缩两遍、百分比阈值（无窗口概念）。
-- checkpoint：借 grok 联合语义 + codex user-turn 定界 + rollback/archive；**拒** SQLite 索引（events.jsonl 单一真源不动）。
+- checkpoint：借 grok rewind 点语义（session `RewindPoint`/`GetRewindPoints` + workspace `rewind_to`/`FileRewind`）+ codex user-turn 定界 + rollback/archive；**拒** SQLite 索引（events.jsonl 单一真源不动）。
 - LSP：借 opencode 单工具形；**超**其工具面 diagnostics 缺位（已核：opencode `tool/lsp.ts` 无 diagnostic，code888 独立 `LspDiagnostics` 回注块）。
 - 权限：借 opencode 规则形状；**拒**其纯规则无档位（档位保留作底，fail-closed）。
 - SDK：借 codex 类型化 schema + 取消信号 + 有序事件义；**拒** spawn-CLI 传输（本仓连 daemon/stdio）。
-- 分享导出：借 opencode 打标脱敏 + 三态名义；**拒** part-schema 耦合 + 云 relay。
-- 模型路由：借 opencode variant/分流义；**拒** cost 表自研（75+ 走泛接入点，不自研）。
-- 交互：借 codex 四键 + hunk toggle + unified 义；**拒**执行审批同模态、Esc 直杀（D36 写死 modal > 任务 > composer）。
+- 分享导出：借 opencode 分享（`share_url` 发布）义；三态（manual/auto/disabled）与脱敏打标（secret 键/`Bearer`/PEM 整块→`[redacted]`）为 code888 自定（已核：opencode share 为 URL 结构、无三态、无导出脱敏）；**拒** part-schema 耦合 + 云 relay。
+- 模型路由：借 opencode variant/分流义；**拒** cost 表自研（多 provider 走泛接入点 `BuildCompatProvider`，不自研）。
+- 交互：借 codex `diff_render` 逐 hunk 分块渲染义（diffy::Hunk）+ unified 差分格式；hunk 级 toggle（`rkToggle`）与 ReviewKey 决策机为 code888 自有；**拒**执行审批同模态、Esc 直杀（D36 写死 modal > 任务 > composer）。
 
 ## 2. 18 刀收口矩阵（Wave 即依赖序，单模块单刀）
 
@@ -80,10 +80,10 @@
 ## 3. 六维最佳形态（每刀通查，落地检查单）
 
 1. **模块化**：新逻辑只进新单元，门面薄转发；`uses` 增删先改 `module-registry.md` + bridge §4，再跑 `make code888` 全量编译；删转发/改签名先 grep 全仓调用方。
-2. **性能**：检索/回注/压缩路径先定 bench 上限再实现；`bench-check` 红即拦；单槽常驻 0 阻塞（先例见 statusproc/hooks CONTRACT，阈值以 `bench-check` 为准）；拒绝全局定时器秒级重渲（重试窗口有界差分先例：窗长随快照投影、衰减归 UI 单点）。
+2. **性能**：检索/回注/压缩路径先定 bench 上限再实现；`bench-check` 红即拦；单槽常驻 0 阻塞（实现先例见 `code888.hooks.runner.TSingleSlotRunner`，阈值以 `bench-check` 为准）；拒绝全局定时器秒级重渲（重试窗口有界差分先例：窗长随快照投影、衰减归 UI 单点）。
 3. **高级感**：审批/diff/steer 三处零闪烁零消失（K71 语义继承：旧草稿冻结 + 新流首帧原子替换）；affordance 标签弱化、按钮 hover、状态行瞬态 hint 走既有 token/状态行通道，不另起 overlay。
-4. **复用度**：预算/队列/规则三件套跨刀复用，禁第二套 glob/第二套 http/第二套截断；`ReadFileHead`、单槽 runner、帽策略单源（`LLMClampRetryHintMs` 先例）优先复用；已验实例：jobs 复用 `TSubagentTeam` 单成员（确认 fail-closed、共享记账）、session 门面别名 `TCheckpointManager` 薄转发、`ReadFileHead` 由 search/patch 共用（tools.fs 单源）。
-5. **稳定性**：全部 fail-closed（规则缺省、压缩失败保旧窗、后台崩溃回注错误、门回调异常视同 block、非法推送 -32602、link 分享恒拒给理由）；`initialization/finalization` 显式生命周期；锁序单向（gate→table 先例），专用递归锁隔离回调重入。
+4. **复用度**：预算/队列/规则三件套跨刀复用，禁第二套 glob/第二套 http/第二套截断；帽策略单源（`LLMClampRetryHintMs` 先例）优先复用；已验实例：jobs 复用 `TSubagentTeam` 单成员（确认 fail-closed、共享记账）、session 门面别名 `TCheckpointManager` 薄转发、`tools.fs` 单源（search 复用 `ReadFileHead`，patch 复用 `ReadFileText`）。
+5. **稳定性**：全部 fail-closed（规则缺省、压缩失败保旧窗、后台崩溃回注错误、门回调异常视同 block、非法推送 -32602、link 分享恒拒给理由）；`initialization/finalization` 显式生命周期；锁分层（gate 门闩 + table 互斥，`FSubMut` 隔离回调重入）。
 6. **完整性**：DoD = 门测数 + 真 TTY/冒烟 + 文档三件（CONTRACT/ARCH/ROADMAP §8 登记）；辨别红（先写红再复绿）+ pty/tmux E2E 字节级实证优先于截图。
 
 ## 4. 防退化门禁（常驻，不接受口头绿）
