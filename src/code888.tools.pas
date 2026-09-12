@@ -64,6 +64,8 @@ function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue; out AResul
 function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolQuestion(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolLsp(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolLspDiagnostics(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function RegisterPhase3Tools: Boolean;
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
@@ -111,7 +113,8 @@ uses
   code888.tools.meta,
   code888.tools.search,
   code888.tools.question,
-  code888.tools.patch;
+  code888.tools.patch,
+  code888.tools.lsp;
 
 function CreateToolRegistry: TToolRegistry;
 begin
@@ -243,6 +246,16 @@ end;
 function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 begin
   Result := code888.tools.patch.ToolApplyPatch(ACtx, AInput, AResult);
+end;
+
+function ToolLsp(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.lsp.ToolLsp(ACtx, AInput, AResult);
+end;
+
+function ToolLspDiagnostics(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.lsp.ToolLspDiagnostics(ACtx, AInput, AResult);
 end;
 
 function TokenizeCommandLine(const S: string): TStringArray;
@@ -394,6 +407,28 @@ begin
   B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('patch'); B.EndArray; B.EndObject;
   if not AReg.RegisterCap(TOOL_APPLYPATCH, 'Apply a unified diff to files under the logical root (exact match, no fuzz; supports create/modify/delete; dry_run validates only)', TOwnedJson(B.ToString), pcWrite, seFilesystem, @code888.tools.patch.ToolApplyPatch, WriteCap) then Result := False;
+  B := JsonBuilder(512);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('operation'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('symbols|workspace_symbols|definition|references|callers|callees (required)'); B.EndObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('file path under the logical root (required; selects the language server)'); B.EndObject;
+  B.Key('line'); B.BeginObject; B.Key('type'); B.Str('integer');
+  B.Key('description'); B.Str('1-based line (position ops, default 1)'); B.EndObject;
+  B.Key('character'); B.BeginObject; B.Key('type'); B.Str('integer');
+  B.Key('description'); B.Str('1-based character (position ops, default 1)'); B.EndObject;
+  B.Key('query'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('workspace_symbols filter (default all)'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('operation'); B.Str('path'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_LSP, 'Query a language server (symbols, definitions, references, callers/callees); read-only code intelligence', TOwnedJson(B.ToString), pcRead, seFilesystem, @code888.tools.lsp.ToolLsp, ReadCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('file path under the logical root (required)'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('path'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_LSPDIAGNOSTICS, 'Get language-server diagnostics for a file as a <diagnostics> block for context reinjection', TOwnedJson(B.ToString), pcRead, seFilesystem, @code888.tools.lsp.ToolLspDiagnostics, ReadCap) then Result := False;
 end;
 
 function RegisterPhase3Tools: Boolean;

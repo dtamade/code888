@@ -108,6 +108,8 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 | **Glob** | Read | Parallel+Idempotent+ReadOnly | **Wave 1 刀 2** | 递归 glob（`**` 跨层，core.fs.glob `FsGlob` 委托）；点段统一过滤；结果帽 + marker |
 | **Question** | Meta | NeedsConfirm 经 policy（静态 False，同 Plan 范式） | **Wave 1 刀 3** | 单轮多问题（header/options/单多选，8 题/12 选项帽）；严格校验 + 规范答案 JSON；作答经 `TQuestionProvider` 注入（TUI 模态），无 provider headless 拒绝并记入结果 |
 | **ApplyPatch** | Write | 串行（Write） | **Wave 1 刀 4** | unified diff 解析 + 应用 + dry_run；精确匹配无 fuzz；新建/修改/删除；逐文件 IsPathSafe；32 文件/1MB 补丁帽；纯核 Parse/ApplyToLines 无 IO 直测 |
+| **Lsp** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | 单工具 + operation 枚举（symbols/workspace_symbols/definition/references/callers/callees）；stdio JSON-RPC 直连语言服务器（Content-Length 成帧；didOpen 先行）；5 主流内置 + 候选回退（40+ 全表后移）；50 项帽 + marker |
+| **LspDiagnostics** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | `textDocument/diagnostic` 拉取（3.17；不支持具名失败）→ `<diagnostics path>` 回注块（干净 `(clean)`）；didOpen 全文 1MB 帽 |
 | **WriteFile** | Write | 全部 false | **3 必达** | 写逻辑根下文件；策略串行（D6） |
 | **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单 |
 | **FetchUrl** | Net | 待定 | **名已冻结 / 实现后移** | 经 core.http 实现内使用；非 Phase3 必达 |
@@ -260,9 +262,30 @@ Runtime 编排（`code888.runtime`）：
 - 接线：`runtime.ApplyConfig` 读 `tools.exec_timeout_ms` → 每轮工具调用注入 `FToolCtx.ExecTimeoutMs`；cli `analyze --tools` 组装点把两个白名单键读入 `PermissionContext.ExecAllowlist/NetAllowlist`（空=全 deny 不变）
 - 白名单**不**进工具层（工具无此语境；对照 code888 工具/权限分离，见 permission CONTRACT）
 
-## 11. 错误契约
+## 10.3 LSP 感知（Wave 3 刀 11，对照 opencode lsp 工具）
 
-- `ToolResult.error` 含阶段（与 protocol 一致）
+- **形状**：单 `Lsp` 工具 + operation 枚举（借 opencode 形）+ 独立
+  `LspDiagnostics`（opencode 无 diagnostics 工具面——本仓超越：显式
+  `<diagnostics>` 回注块）。hover/implementation 后移（非本刀请求面）。
+- **传输**：stdio JSON-RPC（`ILspTransport` 端口；实传子进程管道，
+  `Content-Length` 成帧，64MB 帧帽；通知/服务器端请求跳过，上限 100）。
+  请求同步阻塞读（服务器活着必回包；退出即 EOF 失败；**无超时**——
+  悬挂服务器卡 turn，调用方配可信服务器）。
+- **会话**：`TLspManager` 按语言+根懒起（initialize + initialized 握手；
+  文档操作先 didOpen 全文，1MB 帽；`Shutdown` 杀树）。候选回退
+  （首个 PATH 可达；测试 factory 注入跳过探测）。默认全局懒单例
+  （`ResetDefaultLspManager` 测试复位）。
+- **服务器表**：内置 5（python[pylsp→pyright]/typescript/rust-analyzer/
+  gopls/clangd；40+ 全表后移）+ `TryParseLspServers` JSON 配置
+  （tools 内自校验：name/command/languages 必需，fallbacks 可选；
+  不碰 config 模块）。
+- **诊断**：`textDocument/diagnostic` 拉取（3.17；不支持具名失败）；
+  块恒带包装，干净体 `(clean)`；severity 1/2/3/4 → error/warning/info/hint。
+- 门测：`tests/tools/test_tools.lpr` **+15**（成帧×3/词表/映射/符号/
+  位置/调用/诊断拉取+块/空块/默认表/配置往返 + fake 传输 symbols/
+  definition/diagnostics）。
+
+## 11. 错误契约- `ToolResult.error` 含阶段（与 protocol 一致）
 - 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke
 - 非法输入 fail-closed（B104）：`Default(TJsonValue)` 的 `IsValid` 误报（core `NONE=$FFFFFFFF`），`IsObject`/`JsonStringify` 直解空 doc 即 AV——`ToolExec` 守卫与 `ToolInputSnippet` 以 `TObject` 收拢，落干净错误结果（`input must be an object`）而非杀 turn；core 侧根因（`Kind` 未判 NONE）未动，有 IO/解析层（turn/subagent）先行消毒故生产路径行为不变
 - Exec 非白名单：拒绝且可测

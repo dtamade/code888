@@ -22,6 +22,7 @@ uses
   code888.protocol,
   code888.tools,
   code888.tools.errors,
+  code888.tools.lsp,
   code888.tools.search,
   code888.tools.question,
   code888.tools.patch,
@@ -1800,10 +1801,10 @@ begin
     TOOL_READFILE, TOOL_LISTDIR, TOOL_GITSTATUS,
     TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT,
     TOOL_TODO, TOOL_PLAN, TOOL_GREP, TOOL_GLOB, TOOL_QUESTION,
-    TOOL_APPLYPATCH);
+    TOOL_APPLYPATCH, TOOL_LSP, TOOL_LSPDIAGNOSTICS);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '13 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '15 tools registered');
 
   for I := 0 to High(Expected) do
   begin
@@ -2832,6 +2833,342 @@ begin
   end;
 end;
 
+{ ── Wave 3 刀 11：LSP 感知 ─────────────────────────────────────────────── }
+
+procedure TestLspFrameEncode;
+begin
+  CheckEqual('Content-Length: 2'#13#10#13#10'{}', LspFrameEncode('{}'),
+    'header');
+end;
+
+procedure TestLspFrameDecodeSplit;
+var
+  Buf, Body: string;
+begin
+  Buf := 'Content-Length: 7'#13#10#13#10'{"a"';
+  CheckFalse(LspFrameDecode(Buf, Body), 'partial waits');
+  Buf := Buf + ':1}trail';
+  CheckTrue(LspFrameDecode(Buf, Body), 'full decodes');
+  CheckEqual('{"a":1}', Body, 'body');
+  CheckEqual('trail', Buf, 'remainder kept');
+end;
+
+procedure TestLspFrameRejectsHuge;
+var
+  Buf, Body: string;
+begin
+  Buf := 'Content-Length: 999999999'#13#10#13#10'{}';
+  CheckFalse(LspFrameDecode(Buf, Body), 'huge rejected');
+end;
+
+procedure TestLspOpNames;
+var
+  Op: TLspOperation;
+begin
+  CheckTrue(LspOperationFromStr('symbols', Op), 'symbols');
+  CheckTrue(Op = lopSymbols, 'enum');
+  CheckTrue(LspOperationFromStr('callers', Op), 'callers');
+  CheckTrue(LspOperationFromStr('callees', Op), 'callees');
+  CheckFalse(LspOperationFromStr('hover', Op), 'hover deferred');
+  CheckEqual('references', LspOperationToStr(lopReferences), 'to str');
+end;
+
+procedure TestLspLangMap;
+begin
+  CheckEqual('python', LspLanguageForFile('a.py'), 'py');
+  CheckEqual('typescript', LspLanguageForFile('b.tsx'), 'tsx');
+  CheckEqual('rust', LspLanguageForFile('c.rs'), 'rs');
+  CheckEqual('go', LspLanguageForFile('d.go'), 'go');
+  CheckEqual('c', LspLanguageForFile('e.cpp'), 'cpp');
+  CheckEqual('', LspLanguageForFile('f.md'), 'md none');
+end;
+
+procedure TestLspSymbolsDocInfo;
+var
+  Syms: TLspSymbolArray;
+  OutText: string;
+begin
+  CheckTrue(LspParseSymbols(
+    '[{"name":"foo","kind":12,"selectionRange":{"start":{"line":9,"character":4}},' +
+    '"children":[{"name":"bar","kind":6,"selectionRange":{"start":{"line":11,"character":8}}}]},' +
+    '{"name":"Cls","kind":5,"location":{"uri":"file:///r/a.py","range":{"start":{"line":1,"character":0}}}}]',
+    Syms), 'parse');
+  CheckEqual(Int64(3), Int64(Length(Syms)), 'three');
+  CheckEqual('foo', Syms[0].Name, 'parent');
+  CheckEqual(Int64(10), Int64(Syms[0].Line), '1-based');
+  CheckEqual('foo.bar', Syms[1].Name, 'flattened');
+  CheckEqual(Int64(12), Int64(Syms[1].Line), 'child line');
+  CheckEqual('file:///r/a.py', Syms[2].Uri, 'info uri');
+  OutText := FormatLspSymbols(Syms, False);
+  CheckTrue(Pos('foo.bar', OutText) > 0, 'formatted');
+end;
+
+procedure TestLspLocationsMixed;
+var
+  Locs: TLspLocationArray;
+  OutText: string;
+begin
+  CheckTrue(LspParseLocations(
+    '[[{"uri":"file:///r/b.py","range":{"start":{"line":4,"character":1}}},' +
+    '{"targetUri":"file:///r/c.py","targetRange":{"start":{"line":0,"character":0}}}]]',
+    Locs), 'parse');
+  CheckEqual(Int64(2), Int64(Length(Locs)), 'two');
+  CheckEqual(Int64(5), Int64(Locs[0].Line), 'loc line');
+  CheckEqual(Int64(2), Int64(Locs[0].Character), 'loc char');
+  CheckEqual(Int64(1), Int64(Locs[1].Line), 'link line');
+  OutText := FormatLspLocations('references', Locs, False);
+  CheckTrue(Pos('/r/b.py:5:2', OutText) > 0, 'formatted');
+end;
+
+procedure TestLspCallsInOut;
+var
+  Calls: TLspCallArray;
+  OutText: string;
+begin
+  CheckTrue(LspParseCalls(
+    '[{"from":{"name":"caller1","uri":"file:///r/d.py","range":{"start":{"line":7,"character":2}}},"fromRanges":[]}]',
+    True, Calls), 'in parse');
+  CheckEqual(Int64(1), Int64(Length(Calls)), 'one caller');
+  CheckEqual('caller1', Calls[0].Name, 'caller name');
+  CheckTrue(LspParseCalls(
+    '[{"to":{"name":"callee1","uri":"file:///r/e.py","selectionRange":{"start":{"line":3,"character":0}}}}]',
+    False, Calls), 'out parse');
+  CheckEqual('callee1', Calls[0].Name, 'callee name');
+  OutText := FormatLspCalls('callers', Calls, False);
+  CheckTrue(Pos('callee1', OutText) > 0, 'formatted');
+end;
+
+procedure TestLspDiagnosticsPull;
+var
+  Diags: TLspDiagnosticArray;
+  B: string;
+begin
+  CheckTrue(LspParseDiagnostics(
+    '{"items":[{"range":{"start":{"line":2,"character":5}},"severity":1,"message":"boom"},' +
+    '{"range":{"start":{"line":0,"character":0}},"message":"note"}]}',
+    Diags), 'parse');
+  CheckEqual(Int64(2), Int64(Length(Diags)), 'two');
+  CheckEqual(Int64(1), Int64(Diags[0].Severity), 'severity kept');
+  CheckEqual(Int64(3), Int64(Diags[1].Severity), 'default info');
+  B := FormatDiagnosticsBlock('a.py', Diags);
+  CheckTrue(Pos('<diagnostics path="a.py">', B) > 0, 'open tag');
+  CheckTrue(Pos('a.py:3:6 [error] boom', B) > 0, 'item line');
+  CheckTrue(Pos('</diagnostics>', B) > 0, 'close tag');
+end;
+
+procedure TestLspDiagBlockClean;
+var
+  Diags: TLspDiagnosticArray;
+begin
+  SetLength(Diags, 0);
+  CheckTrue(Pos('(clean)', FormatDiagnosticsBlock('a.py', Diags)) > 0,
+    'clean marker');
+end;
+
+procedure TestLspDefaultsFive;
+var
+  Specs: TLspServerSpecArray;
+  Names: string;
+  I: Integer;
+begin
+  Specs := DefaultLspServers;
+  CheckEqual(Int64(5), Int64(Length(Specs)), 'five servers');
+  Names := '';
+  for I := 0 to High(Specs) do
+  begin
+    Names := Names + Specs[I].Name + ';';
+    CheckTrue(Specs[I].Enabled, 'enabled');
+    CheckTrue(Length(Specs[I].Candidates) > 0, 'candidate');
+    CheckTrue(Length(Specs[I].Languages) > 0, 'language');
+  end;
+  CheckTrue(Pos('python;', Names) > 0, 'python');
+  CheckTrue(Pos('typescript;', Names) > 0, 'typescript');
+  CheckTrue(Pos('rust;', Names) > 0, 'rust');
+  CheckTrue(Pos('go;', Names) > 0, 'go');
+  CheckTrue(Pos('clangd;', Names) > 0, 'clangd');
+end;
+
+procedure TestLspConfigRoundtrip;
+var
+  Specs, Back: TLspServerSpecArray;
+  J, Err: string;
+begin
+  J := LspServersToJson(DefaultLspServers);
+  CheckTrue(TryParseLspServers(J, Back, Err), 'roundtrip: ' + Err);
+  CheckEqual(Int64(5), Int64(Length(Back)), 'five back');
+  CheckEqual('python', Back[0].Name, 'name kept');
+  CheckEqual(Int64(2), Int64(Length(Back[0].Candidates)), 'fallback kept');
+  CheckFalse(TryParseLspServers('{}', Back, Err), 'missing rejected');
+  CheckFalse(TryParseLspServers('{"servers":[{"name":"x"}]}', Back, Err),
+    'incomplete rejected');
+end;
+
+type
+  TFakeLspTransport = class(TInterfacedObject, ILspTransport)
+  public
+    DidOpenSeen: Boolean;
+    DidOpenUri: string;
+    constructor Create;
+    function Start(out Err: string): Boolean;
+    procedure Stop;
+    function IsRunning: Boolean;
+    function Request(const AMethod, AParamsJson: string;
+      out AResultJson: string; out Err: string): Boolean;
+    procedure Notify(const AMethod, AParamsJson: string);
+  end;
+
+constructor TFakeLspTransport.Create;
+begin
+  inherited Create;
+end;
+
+function TFakeLspTransport.Start(out Err: string): Boolean;
+begin
+  Err := '';
+  Result := True;
+end;
+
+procedure TFakeLspTransport.Stop;
+begin
+end;
+
+function TFakeLspTransport.IsRunning: Boolean;
+begin
+  Result := True;
+end;
+
+function TFakeLspTransport.Request(const AMethod, AParamsJson: string;
+  out AResultJson: string; out Err: string): Boolean;
+begin
+  Result := True;
+  Err := '';
+  if AMethod = 'initialize' then
+    AResultJson := '{"capabilities":{}}'
+  else if AMethod = 'textDocument/documentSymbol' then
+    AResultJson :=
+      '[{"name":"fn","kind":12,"selectionRange":{"start":{"line":3,"character":0}}}]'
+  else if AMethod = 'textDocument/definition' then
+    AResultJson :=
+      '[{"uri":"file:///r/decl.py","range":{"start":{"line":1,"character":2}}}]'
+  else if AMethod = 'textDocument/prepareCallHierarchy' then
+    AResultJson :=
+      '[{"name":"fn","uri":"file:///r/a.py","range":{"start":{"line":3,"character":0}}}]'
+  else if AMethod = 'callHierarchy/incomingCalls' then
+    AResultJson :=
+      '[{"from":{"name":"top","uri":"file:///r/t.py","range":{"start":{"line":0,"character":0}}}}]'
+  else if AMethod = 'textDocument/diagnostic' then
+    AResultJson :=
+      '{"items":[{"range":{"start":{"line":0,"character":0}},"severity":2,"message":"wobble"}]}'
+  else
+  begin
+    Err := 'fake: unknown method ' + AMethod;
+    Result := False;
+  end;
+end;
+
+procedure TFakeLspTransport.Notify(const AMethod, AParamsJson: string);
+begin
+  if AMethod = 'textDocument/didOpen' then
+  begin
+    DidOpenSeen := True;
+    DidOpenUri := AParamsJson;
+  end;
+end;
+
+function FakeLspFactory(const AExe: string; const AArgs: TStringArray;
+  const ARoot: string): ILspTransport;
+begin
+  Result := TFakeLspTransport.Create;
+end;
+
+procedure LspFakeCtx(out Ctx: TToolContext; out Root: string);
+begin
+  Root := MakeTmpDir;
+  WriteFileText(PathJoinN([Root, 'a.py']), 'def fn(): pass'#10, PermDefault);
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := Root;
+end;
+
+procedure TestLspManagerSymbolsFake;
+var
+  Ctx: TToolContext;
+  Root: string;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  LspFakeCtx(Ctx, Root);
+  try
+    SetLspTransportFactory(@FakeLspFactory);
+    try
+      TryJsonParse('{"operation":"symbols","path":"a.py"}', Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolLsp(Ctx, Input, Res), 'tool ok');
+      CheckTrue(Res.Ok, 'result ok');
+      CheckTrue(Pos('fn', string(Res.Text)) > 0, 'symbol out');
+    finally
+      ResetDefaultLspManager;
+      SetLspTransportFactory(nil);
+    end;
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestLspManagerDefinitionFake;
+var
+  Ctx: TToolContext;
+  Root: string;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  LspFakeCtx(Ctx, Root);
+  try
+    SetLspTransportFactory(@FakeLspFactory);
+    try
+      TryJsonParse(
+        '{"operation":"definition","path":"a.py","line":4,"character":1}',
+        Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolLsp(Ctx, Input, Res), 'tool ok');
+      CheckTrue(Pos('/r/decl.py:2:3', string(Res.Text)) > 0, 'loc out');
+    finally
+      ResetDefaultLspManager;
+      SetLspTransportFactory(nil);
+    end;
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestLspManagerDiagnosticsFake;
+var
+  Ctx: TToolContext;
+  Root: string;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  LspFakeCtx(Ctx, Root);
+  try
+    SetLspTransportFactory(@FakeLspFactory);
+    try
+      TryJsonParse('{"path":"a.py"}', Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolLspDiagnostics(Ctx, Input, Res), 'tool ok');
+      CheckTrue(Pos('<diagnostics path="a.py">', string(Res.Text)) > 0,
+        'block');
+      CheckTrue(Pos('[warning] wobble', string(Res.Text)) > 0, 'item');
+    finally
+      ResetDefaultLspManager;
+      SetLspTransportFactory(nil);
+    end;
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
 { ── 主程序 ──────────────────────────────────────────────────────────────── }
 
 begin
@@ -2994,6 +3331,23 @@ begin
   { D29: Exec OS 沙箱（bwrap 不可用环境 skip） }
   T.Test('exec sandboxed runs', @TestExecSandboxedRun);
   T.Test('exec sandboxed write outside root rejected', @TestExecSandboxedWriteOutsideRoot);
+
+  { Wave 3 刀 11：LSP 感知 }
+  T.Test('lsp frame encode', @TestLspFrameEncode);
+  T.Test('lsp frame decode split', @TestLspFrameDecodeSplit);
+  T.Test('lsp frame rejects huge', @TestLspFrameRejectsHuge);
+  T.Test('lsp op names', @TestLspOpNames);
+  T.Test('lsp lang map', @TestLspLangMap);
+  T.Test('lsp symbols doc+info', @TestLspSymbolsDocInfo);
+  T.Test('lsp locations mixed', @TestLspLocationsMixed);
+  T.Test('lsp calls in/out', @TestLspCallsInOut);
+  T.Test('lsp diagnostics pull', @TestLspDiagnosticsPull);
+  T.Test('lsp diag block clean', @TestLspDiagBlockClean);
+  T.Test('lsp defaults five', @TestLspDefaultsFive);
+  T.Test('lsp config roundtrip', @TestLspConfigRoundtrip);
+  T.Test('lsp manager symbols via fake', @TestLspManagerSymbolsFake);
+  T.Test('lsp manager definition via fake', @TestLspManagerDefinitionFake);
+  T.Test('lsp manager diagnostics via fake', @TestLspManagerDiagnosticsFake);
 
   if not T.Run then
     Halt(1);
