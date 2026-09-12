@@ -70,3 +70,7 @@
 8. **完整性挂账清零 K120**（✅ **DONE 2026-08-28 刀 120**：D5 watchdog 四态机 Idle/Running/Superseded/Abandoned + 30s watchdog 属多命令段/多实例纵深保险，单槽 `TSingleSlotRunner` timeout 10s 已覆盖单命令单槽主路径——三仓对照 grok `status_config.rs` 多段模型 vs codex pending 布尔 vs 单槽布尔，择优挂账并文档化触发条件；D6 来源限制远程补丁剥离 `ui.status_line` 仅远程配置面立项时触发，code888 无远程面——三家共识用户自配自担，维持挂账 + fail-closed 原则诚实记录；详见 `specs/2026-08-28-status-line-completeness-design.md` + `reference-codebases §3.2 状态行行 wire/capability/D5/D6 有意挂账`）
 
 > 队列以 ROADMAP §4 为权威；5/6 为 2026-08-23 新增候选；K120 后队列空，下一刀待 ROADMAP §4 新立项。
+
+## 11. 追赶与超越队列（2026-09-12 新立项）
+
+三仓重对照（codex #40523 / opencode / grok-build 7d67dea）差距清单落盘：[surpass-gap-plan.md](./surpass-gap-plan.md)——Wave 1 裁决与工具地基（D6 pattern 规则、检索/反问/补丁工具）→ Wave 2 循环与并发（steer、子代理 v2、后台任务、插话）→ Wave 3 上下文与记忆（压缩预算化、检查点、LSP、模型路由）→ Wave 4 交互与分发（Esc 三段、Plan 闭环、Skills、扩展面、SDK 使能、分享导出）。开工顺序即文件 §3 刀序，每刀 single-module + 门测 + ROADMAP §8 登记。
