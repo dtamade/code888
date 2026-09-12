@@ -20,6 +20,8 @@ uses
   code888.server.transport,
   code888.server.gate,
   code888.server.conn,
+  code888.server.ide,
+  code888.server.commands,
   code888.version,
   code888.hooks,
   code888.session,
@@ -92,6 +94,9 @@ type
     FTableMut: INativeMutex;
     FEntries: array of TAgentEntry;
     FOpenDocs: array of TOpenDocument;
+    { Wave 4 刀 16：IDE 上下文（最近一次推送；server 级，与 FOpenDocs 同锁；
+      消费注入 turn 后移，本刀只收验存回） }
+    FIdeContext: TIdeContext;
     { M12 后置刀: 鉴权 token（空 = 不鉴权，仅测试/内部直连）+ 已鉴权标记。
       事件订阅过滤表（空 = 全收；非空 = 只收表内 kind，per-connection 私有）。 }
     FAuthToken: string;
@@ -144,6 +149,15 @@ type
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       var AStop: Boolean): Boolean;
     function HandleDocuments(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+    { Wave 4 刀 16：扩展面三方法（commands 三源合并 + IDE 上下文收/查） }
+    function HandleCommandsList(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
+    function HandleIdeContext(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
+    function HandleIdeContextGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
     function HandleSessionCreate(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
@@ -1074,6 +1088,74 @@ begin
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
 
+{ Wave 4 刀 16：扩展面三方法实现 }
+
+function TAgentServer.HandleCommandsList(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  RootV: TJsonValue;
+  Root: string;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/commands/list' then
+    Exit;
+  Result := True;
+  Root := '';
+  if P.IsValid and P.IsObject then
+  begin
+    RootV := P.ObjectGet('root');
+    if RootV.IsValid and (RootV.Kind = jnkString) then
+      Root := RootV.AsStr.ToString;
+  end;
+  RespondResult(AMsg, CommandsToJson(CommandsForRoot(Root)),
+    AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleIdeContext(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  Ctx: TIdeContext;
+  Err: string;
+begin
+  Result := False;
+  if AMsg.Method <> METHOD_IDE_CONTEXT then
+    Exit;
+  Result := True;
+  if not ParseIdeContext(P, Ctx, Err) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse);
+    Exit;
+  end;
+  { server 级最近推送（FOpenDocs 同锁；消费注入 turn 后移） }
+  FTableMut.Acquire;
+  try
+    FIdeContext := Ctx;
+  finally
+    FTableMut.Release;
+  end;
+  RespondResult(AMsg, '{"ok":true}', AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleIdeContextGet(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+var
+  Ctx: TIdeContext;
+begin
+  Result := False;
+  if AMsg.Method <> METHOD_IDE_CONTEXT_GET then
+    Exit;
+  Result := True;
+  FTableMut.Acquire;
+  try
+    Ctx := FIdeContext;
+  finally
+    FTableMut.Release;
+  end;
+  RespondResult(AMsg, IdeContextToJson(Ctx), AResponse, AHasResponse);
+end;
+
 function TAgentServer.HandleSessionCreate(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue): Boolean;
@@ -1698,6 +1780,11 @@ begin
     if HandleEventSub(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleControl(AMsg, AResponse, AHasResponse, AStop) then Exit;
     if HandleDocuments(AMsg, AResponse, AHasResponse) then Exit;
+    { Wave 4 刀 16：扩展面（commands 三源合并 + IDE 上下文收/查；Freeze
+      协议面，消费注入 turn 后移） }
+    if HandleCommandsList(AMsg, AResponse, AHasResponse, P) then Exit;
+    if HandleIdeContext(AMsg, AResponse, AHasResponse, P) then Exit;
+    if HandleIdeContextGet(AMsg, AResponse, AHasResponse) then Exit;
     if HandleSessionCreate(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleSessionLoad(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleSessionScoped(AMsg, AResponse, AHasResponse, P) then Exit;

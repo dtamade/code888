@@ -87,6 +87,12 @@ begin
   WriteMethod(B, 'textDocument/didOpen', ['textDocument']);
   WriteMethod(B, 'textDocument/didChange', ['textDocument', 'contentChanges']);
   WriteMethod(B, 'textDocument/didClose', ['textDocument']);
+  { Wave 4 刀 16：扩展面 Freeze（命令三源合并 + IDE 上下文收/查；
+    扩展本体仓外实现，仓内只冻协议形） }
+  WriteMethod(B, 'code888/commands/list', ['root']);
+  WriteMethod(B, 'code888/ide/context',
+    ['selections', 'openTabs', 'activeTab']);
+  WriteMethod(B, 'code888/ide/context/get', []);
   { 事件订阅（per-connection）}
   WriteMethod(B, 'code888/event/subscribe', ['kinds']);
   WriteMethod(B, 'code888/event/unsubscribe', ['kinds']);

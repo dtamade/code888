@@ -47,6 +47,7 @@ uses
   code888.runtime,
   code888.tui.app.status,
   code888.tui.port,
+  code888.tui.keybinds,
   code888.tui.session,
   code888.session,
   code888.tui.runtimeport,
@@ -85,6 +86,8 @@ var
   LN, LI: Integer;
   LCmd: string;
   LRefresh: Int64;
+  LBinds: TKeybindMap;
+  LKbAct: TKeybindAction;
   Guard: TTuiTerminalGuard;
   { B170: 后端进入失败记录（clean-tui 无可用终端等；窄捕 ETuiBackend，
     非常见 bug 仍抛 backtrace；正常收尾后统一判，不扰释放顺序） }
@@ -152,6 +155,14 @@ begin
     Sess.ApplyClipboard(ParseClipboardSetting(ACfg.GetStr('clipboard')))
   else
     Sess.ApplyClipboard(csAuto);
+  { Wave 4 刀 16：config `keybinds.<动作>`（cancel/subview_next/scroll_top/
+    scroll_bottom；未知动作/非法键值静默跳过沿默认；nil=默认表） }
+  LBinds := DefaultKeybinds;
+  if ACfg <> nil then
+    for LKbAct := Low(TKeybindAction) to High(TKeybindAction) do
+      TrySetKeybind(LBinds, KeybindActionName(LKbAct),
+        ACfg.GetStr('keybinds.' + KeybindActionName(LKbAct), ''));
+  Sess.SetKeybinds(LBinds);
   { M7×D19 刀 8: 信任档位启动确认（进 TUI 前，终端正常模式）——
     workspace/full-access 需 y/N 确认；拒绝/EOF → 降级 read-only 注入 bridge }
   OrigP := PermissionProfileFromConfig(ACfg);

@@ -104,6 +104,9 @@ LSP/JSON-RPC 请求
 | 请求 | `code888/control/ping` | 保活/可达性 → `"pong"` |
 | 请求 | `code888/control/status` | `{version, authed, sessions, subscribed}` |
 | 请求 | `code888/control/shutdown` | 优雅关停：响应 null + 停止 Accept（存量连接自然结束） |
+| 请求 | `code888/commands/list` | **扩展面 Freeze（Wave 4 刀 16）**：三源合并命令表 `{commands:[{name,description,source}]}`，可选 `root`（有则叠加该根 skills，无则纯内置）；优先级 builtin > skill > mcp，同名先胜静默去重，256 上限；MCP prompts 预留（现恒空） |
+| 请求 | `code888/ide/context` | **扩展面 Freeze（Wave 4 刀 16）**：IDE 单向推送 selection/tab 引用 `{selections:[{path,startLine,startChar,endLine,endChar}],openTabs:[...],activeTab}`；全可选键，path 必需 + 行列 ≥1 整数，否则 -32602；成功 `{"ok":true}`（server 级存最近一次，消费注入 turn 后移，扩展本体仓外实现） |
+| 请求 | `code888/ide/context/get` | **扩展面 Freeze（Wave 4 刀 16）**：查询最近一次推送（未推送过 = 空上下文） |
 | 通知 | `code888/progress` | 可选：阶段/百分比 |
 
 具体 JSON schema 实现期可细表；**不得**去掉 sessionId 路由键（池模式）。
@@ -208,6 +211,24 @@ function ParseIdentityParams(const P: TJsonValue;
 - 补丁不跨模块塞 agent 逻辑
 - 通用 JSON-RPC/传输反哺 core
 - truth level：本契约升格后 registry 可标 `source-contract` / `focused-runtime`
+
+## 9.1 扩展面 Freeze（Wave 4 刀 16，对照 opencode command/keybinds/ide）
+
+- **命令三源合并**：新单元 `code888.server.commands`（`BuiltinCommands`
+  内置 14 项与 TUI slash 表同源镜像 + `DiscoverSkills` 项目优先 skill +
+  MCP prompts 预留现恒空；`MergeCommands` 优先级 builtin > skill > mcp，
+  同名先胜静默去重，256 上限，skill 以 `/<name>` 落盘；`CommandsForRoot`
+  一键装配 + `CommandsToJson` 体）。借三源合并义；拒文件命令执行体——
+  skill 经 skill 工具按需加载，不注册第二执行面。
+- **IDE 上下文协议**：新单元 `code888.server.ide`（`METHOD_IDE_CONTEXT/GET`
+  常量；`ParseIdeContext` 纯解析 fail-closed；`IdeContextToJson` 查询体；
+  `TAgentServer.FIdeContext` 存最近一次推送，与 `FOpenDocs` 同 `FTableMut`
+  锁；消费注入 turn 后移，扩展本体仓外实现）。借 selection/tab 引用义；
+  拒双向控制面——单向推送 + 查询，执行面不开放。
+- 方法表见 §4.2；schema 同步三行（客户端代码生成依据）。
+- 门测：`test_agent` **+7**（合并顺序/来源×1 + 内建胜冲突×1 + 预留空×1 +
+  列表内置/RPC×1 + 列表带技能/RPC×1 + 非法推送×1 + 推送查询往返×1）+
+  schema 断言 **+3** → **64** 绿。
 
 ## 10. 相关文档
 

@@ -24,6 +24,7 @@ uses
   nextpas.core.tui.app,
   code888.tui.theme,
   code888.tui.input,
+  code888.tui.keybinds,
   code888.tui.session,
   code888.tui.app,
   code888.tui.foldpersist,
@@ -277,7 +278,8 @@ begin
           N := FSession.ApplyEvent(Ev.Key, Fx)
         else
         begin
-          LMap := TuiMapKey(Ev.Key, FSession.State.View.Height);
+          LMap := TuiMapKeyBinds(Ev.Key, FSession.State.View.Height,
+            FSession.Keybinds);
           if LMap.Handled then
             N := FSession.ApplyAction(LMap.Action, LMap.Arg, LMap.ArgStr, Fx)
           else

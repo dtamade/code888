@@ -28,6 +28,9 @@ uses
   code888.server.gate,
   code888.server.conn,
   code888.server.schema,
+  code888.server.commands,
+  code888.server.ide,
+  code888.tools.skill,
   code888.session,
   code888.protocol,
   code888.provider,
@@ -471,6 +474,183 @@ begin
   CheckTrue(Pos('code888/documents', S) > 0, 'schema has documents');
   CheckTrue(Pos('code888/event/subscribe', S) > 0, 'schema has subscribe');
   CheckTrue(Pos('code888/event/unsubscribe', S) > 0, 'schema has unsubscribe');
+  { Wave 4 刀 16：扩展面 Freeze 三方法（agent 已分发；客户端代码生成依据） }
+  CheckTrue(Pos('code888/commands/list', S) > 0, 'schema has commands/list');
+  CheckTrue(Pos('code888/ide/context', S) > 0, 'schema has ide/context');
+  CheckTrue(Pos('code888/ide/context/get', S) > 0, 'schema has ide/context/get');
+end;
+
+{ ── Wave 4 刀 16：扩展面（命令三源合并 + IDE 上下文收/查） ───────────── }
+
+function K16Skill(const AName, ADesc: string): TSkillMeta;
+begin
+  Result := Default(TSkillMeta);
+  Result.Name := AName;
+  Result.Description := ADesc;
+end;
+
+function K16Mcp(const AName, ADesc: string): TMcpPrompt;
+begin
+  Result.Name := AName;
+  Result.Description := ADesc;
+end;
+
+function K16Builtin(const AName, ADesc: string): TExtCommand;
+begin
+  Result.Name := AName;
+  Result.Description := ADesc;
+  Result.Source := csBuiltin;
+end;
+
+{ 三源合并：builtin 先、skill 次、mcp 末，来源标记逐项正确 }
+procedure TestMergeCommandsOrderSources;
+var
+  B: array of TExtCommand;
+  S: array of TSkillMeta;
+  M: array of TMcpPrompt;
+  R: TExtCommandArray;
+begin
+  SetLength(B, 1);
+  B[0] := K16Builtin('/b', 'bee');
+  SetLength(S, 1);
+  S[0] := K16Skill('s1', 'ess');
+  SetLength(M, 1);
+  M[0] := K16Mcp('m1', 'emm');
+  R := MergeCommands(B, S, M);
+  CheckEqual(Int64(3), Int64(Length(R)), 'three sources merge');
+  CheckEqual('/b', R[0].Name, 'builtin first');
+  CheckTrue(R[0].Source = csBuiltin, 'builtin source');
+  CheckEqual('/s1', R[1].Name, 'skill second');
+  CheckTrue(R[1].Source = csSkill, 'skill source');
+  CheckEqual('/m1', R[2].Name, 'mcp last');
+  CheckTrue(R[2].Source = csMcp, 'mcp source');
+end;
+
+{ 同名冲突：builtin 胜（skill/mcp 同名静默去重，先胜者留） }
+procedure TestMergeBuiltinWinsClash;
+var
+  B: array of TExtCommand;
+  S: array of TSkillMeta;
+  M: array of TMcpPrompt;
+  R: TExtCommandArray;
+begin
+  SetLength(B, 1);
+  B[0] := K16Builtin('/quit', '退出');
+  SetLength(S, 1);
+  S[0] := K16Skill('quit', 'skill quit');
+  SetLength(M, 1);
+  M[0] := K16Mcp('quit', 'mcp quit');
+  R := MergeCommands(B, S, M);
+  CheckEqual(Int64(1), Int64(Length(R)), 'clash deduped');
+  CheckEqual('/quit', R[0].Name, 'name kept');
+  CheckTrue(R[0].Source = csBuiltin, 'builtin wins');
+  CheckEqual('退出', R[0].Description, 'builtin desc kept');
+end;
+
+{ MCP 预留空：无 root 时装配结果恒等于内置词表（全 builtin 源） }
+procedure TestCommandsForRootReservedEmpty;
+var
+  R, B: TExtCommandArray;
+  I: Integer;
+  HasQuit, HasReview: Boolean;
+begin
+  R := CommandsForRoot('');
+  B := BuiltinCommands;
+  CheckEqual(Int64(Length(B)), Int64(Length(R)), 'empty root = builtins');
+  CheckTrue(Length(R) > 0, 'builtins non-empty');
+  HasQuit := False;
+  HasReview := False;
+  for I := 0 to High(R) do
+  begin
+    CheckEqual(B[I].Name, R[I].Name, 'builtin order kept');
+    CheckTrue(R[I].Source = csBuiltin, 'all builtin source');
+    if R[I].Name = '/quit' then HasQuit := True;
+    if R[I].Name = '/review' then HasReview := True;
+  end;
+  CheckTrue(HasQuit, 'has /quit');
+  CheckTrue(HasReview, 'has /review');
+end;
+
+{ commands/list 内置面：无参即回内置词表（含 /quit + builtin 源标记） }
+procedure TestCommandsListBuiltin;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/commands/list"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'commands/list ok');
+  CheckTrue(Pos('/quit', D.Msg.Result) > 0, 'lists /quit');
+  CheckTrue(Pos('builtin', D.Msg.Result) > 0, 'marks builtin source');
+end;
+
+var
+  K16Seq: Integer = 0;
+
+function K16TmpRoot: string;
+begin
+  Inc(K16Seq);
+  Result := '/tmp/code888-k16-' + IntToStr(GetTickCount64) +
+    '-' + IntToStr(K16Seq);
+  MkdirAll(Result, PermDirDefault);
+end;
+
+procedure K16WriteSkill(const ARoot, AName, ADesc: string);
+var
+  D: string;
+begin
+  D := PathJoinN([ARoot, '.code888', 'skills', AName]);
+  MkdirAll(D, PermDirDefault);
+  WriteFileText(PathJoinN([D, SKILL_FILE]),
+    '---'#10'name: ' + AName + #10'description: ' + ADesc + #10'---'#10#10'Body.'#10,
+    PermDefault);
+end;
+
+{ commands/list 技能面：root 下 skill 以 /<name> + skill 源出现 }
+procedure TestCommandsListWithSkill;
+var
+  D: TJsonRpcDecodeResult;
+  Root: string;
+begin
+  Root := K16TmpRoot;
+  try
+    K16WriteSkill(Root, 'reviewer', 'reviews code');
+    D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/commands/list",' +
+      '"params":{"root":"' + Root + '"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'commands/list with root ok');
+    CheckTrue(Pos('/reviewer', D.Msg.Result) > 0, 'lists /reviewer');
+    CheckTrue(Pos('skill', D.Msg.Result) > 0, 'marks skill source');
+    CheckTrue(Pos('/quit', D.Msg.Result) > 0, 'builtins kept alongside');
+  finally
+    try RemoveAll(Root); except end;
+  end;
+end;
+
+{ ide/context 非法推送：行号 0（<1）→ -32602，不落存储 }
+procedure TestIdeContextInvalid;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/ide/context",' +
+    '"params":{"selections":[{"path":"/a.pas","startLine":0,' +
+    '"startChar":1,"endLine":2,"endChar":3}]}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'invalid ide push errors');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'invalid ide push -32602');
+end;
+
+{ ide 上下文往返：推送合法选择集 + 活动页，查询原样返回 }
+procedure TestIdeContextRoundtrip;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/ide/context",' +
+    '"params":{"selections":[{"path":"/a.pas","startLine":1,' +
+    '"startChar":1,"endLine":2,"endChar":3}],"openTabs":["/a.pas"],' +
+    '"activeTab":"/a.pas"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ide push ok');
+  CheckTrue(Pos('"ok":true', D.Msg.Result) > 0, 'push acks ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/ide/context/get"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ide get ok');
+  CheckTrue(Pos('/a.pas', D.Msg.Result) > 0, 'roundtrip keeps path');
+  CheckTrue(Pos('"activeTab":"/a.pas"', D.Msg.Result) > 0, 'roundtrip keeps activeTab');
 end;
 
 procedure TestMultiTurnAccumulates;
@@ -2225,6 +2405,13 @@ begin
   T.Test('state get', @TestStateGet);
   T.Test('unknown method -32601', @TestUnknownMethod);
   T.Test('schema covers dispatched methods (B185)', @TestSchemaCoversDispatchedMethods);
+  T.Test('merge order+sources (k16)', @TestMergeCommandsOrderSources);
+  T.Test('merge builtin wins clash (k16)', @TestMergeBuiltinWinsClash);
+  T.Test('commands root reserved-empty (k16)', @TestCommandsForRootReservedEmpty);
+  T.Test('commands/list builtin (k16)', @TestCommandsListBuiltin);
+  T.Test('commands/list with skill (k16)', @TestCommandsListWithSkill);
+  T.Test('ide/context invalid -32602 (k16)', @TestIdeContextInvalid);
+  T.Test('ide/context roundtrip (k16)', @TestIdeContextRoundtrip);
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);

@@ -53,6 +53,7 @@ uses
   code888.tui.app.status,
   code888.tui.escape,
   code888.tui.review,
+  code888.tui.keybinds,
   code888.tui.port,
   code888.tui.layout,
   code888.tui.scroll,
@@ -286,6 +287,9 @@ type
                                   事件时链接命中判定——滞后一帧自校正） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
+    { Wave 4 刀 16：全局键位表（默认=DefaultKeybinds；launch 经 SetKeybinds
+      注入 config；ApplyEvent 尾 + loop 快道经 TuiMapKeyBinds 查询） }
+    FKeybinds: TKeybindMap;
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
     { K102：状态行运行时态迁入 AState（/status reducer 真源；launch 经
       ApplyStatusLine 注入 config 初值） }
@@ -550,6 +554,9 @@ type
     { Wave 4 刀 13：transcript 预览（选中驱动加载 + id 缓存；测试直调） }
     procedure SetSessionHome(const AHome: string);
     procedure SetWorkRoot(const ARoot: string);
+    { Wave 4 刀 16：全局键位表注入（launch 装配；默认 DefaultKeybinds） }
+    procedure SetKeybinds(const ABinds: TKeybindMap);
+    function Keybinds: TKeybindMap;
     procedure RefreshTranscriptPreview;
     function RecentPreviewRows: TStringArray;
     { 刀 62 内部：分组/滚动模型/两段式删除 }
@@ -716,6 +723,7 @@ begin
     as IInputEditor;
   FClipboard := cmNone;
   FAnimEnabled := True;
+  FKeybinds := DefaultKeybinds;
   FImagePixels := False;
   FHoverX := -1;
   FHoverY := -1;
@@ -1933,6 +1941,16 @@ end;
 procedure TuiSession.SetWorkRoot(const ARoot: string);
 begin
   FWorkRoot := ARoot;
+end;
+
+procedure TuiSession.SetKeybinds(const ABinds: TKeybindMap);
+begin
+  FKeybinds := ABinds;
+end;
+
+function TuiSession.Keybinds: TKeybindMap;
+begin
+  Result := FKeybinds;
 end;
 
 function TuiSession.SelectedRecentId: string;
@@ -3755,7 +3773,7 @@ begin
       Exit(ApplyAction(taSlashTab, 0, LSel, AEffects));
     Exit(0);
   end;
-  LMap := TuiMapKey(AEv, FViewH);
+  LMap := TuiMapKeyBinds(AEv, FViewH, FKeybinds);
   if not LMap.Handled then
     Exit(0);
   Result := ApplyAction(LMap.Action, LMap.Arg, LMap.ArgStr, AEffects);
