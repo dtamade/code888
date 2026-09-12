@@ -191,6 +191,28 @@ function GetState: SessionSnapshot;
   additive，系 protocol CONTRACT §2.9.1 明示的扩类流程；knife 5 的
   `user_message_steered` 表行一并补齐）。
 
+### 3.4 插话与取消三态（Wave 2 刀 8）
+
+> 对照：grok turn.rs（借取消三态语义）。
+
+- **插话**（`TRuntime.Interject` → 簇 `InterjectText`）：独立中断盒
+  （复用 `TSteerBox` 有界 FIFO 形；空文本拒收）+ `user_message_interjected`
+  审计事件（`{id, target:interrupt, text}`）。steer 是轮次边界重定向；
+  插话还在批首/批间抢占——`ExecuteBatch` 串行循环每调用前
+  取用：命中即落盘用户消息，剩余调用全部标 `interrupted by user interject`
+  错误（附 post-hook），不再执行，调用方照常组 tool 消息 + 重推理。
+  team 路径只在起跑前边界拦截（在途 team 跑满全程，不可抢占）；
+  在途单工具/单成员执行不可抢占（批粒度，诚实边界）。
+- **取消三态**（`TTurnCancelPreference`，protocol 共享枚举；默认
+  `cpAlwaysStop` = 现行语义零变化）：`cpAlwaysContinue` 时 `Cancel` /
+  `RequestCancel` 均为无操作；`cpAsk` 经确认通道
+  （`__cancel__` / `cancel current turn`，批准=停）——无通道时
+  fail-closed=停。成员/team/jobs 经既有 `CancelPendingNow` 轮询感知
+  宿主取消（传播矩阵：stop  fan-out 中止，continue 全员无感）。
+- 门测：`tests/runtime/test_interject.lpr` **7 用例**（批中/批首抢占/
+  空拒收 + ask 拒绝放行/批准停止/continue 无视/显式 stop）；
+  protocol 稳定集 +1。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

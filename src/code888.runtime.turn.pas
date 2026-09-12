@@ -59,6 +59,8 @@ type
     function JobRegistry: TJobRegistry;
     { Wave 2 刀 7：后台完成项取用并落会话消息；无新完成=False }
     function DrainJobs(out AMsg: TMessage): Boolean;
+    { Wave 2 刀 8：插话取用并落会话消息；空=False }
+    function DrainInterject(out AMsg: TMessage): Boolean;
     function NowTs: string;
     function RequestAndFoldResilient(const AMsgs: array of TMessage;
       const ATools: array of TToolSpec;
@@ -421,6 +423,7 @@ var
   St: TSubagentTeamState;
   JobId: string;
   JobErr: string;
+  IjMsg: TMessage;
   ToolRes: TToolResult;
 begin
   AHookStop := False;
@@ -476,6 +479,21 @@ begin
   end;
   if FgN = 0 then
     Exit;
+  { 刀 8：起跑前插话检查——在途 team 跑满全程不抢占，边界处拦截并标记 }
+  if FHost.DrainInterject(IjMsg) then
+  begin
+    FHost.Session.RecordMessage(IjMsg, 'runtime');
+    for I := 0 to FgN - 1 do
+    begin
+      ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
+        'interrupted by user interject');
+      TruncateToolResult(ToolRes);
+      AParts[Fg[I]] := MakeToolResultPart(ToolRes);
+      FHost.FireHook(htPostToolUse, 'tool_result',
+        HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
+    end;
+    Exit;
+  end;
   SetLength(Inputs, FgN);
   for I := 0 to FgN - 1 do
     Inputs[I] := string(ACalls[Fg[I]].Input);
@@ -520,7 +538,9 @@ end;
 procedure TTurnRunner.ExecuteBatch(const ACalls: TToolCallArray;
   out AParts: TPartArray; var AHookStop: Boolean);
 var
-  I: Integer;
+  I, J: Integer;
+  IjMsg: TMessage;
+  ToolRes: TToolResult;
 begin
   { 刀 6：纯 run_agent 批（>1）并行扇出；混合批保持串行（正确性优先）。
     前置判定逐条单源复用，混合批 blocked/schema 校验完整性不变。 }
@@ -533,6 +553,22 @@ begin
   SetLength(AParts, Length(ACalls));
   for I := 0 to High(ACalls) do
   begin
+    { 刀 8：插话抢占——批首/批间取用并落盘；剩余调用标记中断不再执行
+      （调用方照常组 tool 消息 + 重推理，插话已在上下文中） }
+    if FHost.DrainInterject(IjMsg) then
+    begin
+      FHost.Session.RecordMessage(IjMsg, 'runtime');
+      for J := I to High(ACalls) do
+      begin
+        ToolRes := MakeToolResultError(ACalls[J].Id, esExecuting,
+          'interrupted by user interject');
+        TruncateToolResult(ToolRes);
+        AParts[J] := MakeToolResultPart(ToolRes);
+        FHost.FireHook(htPostToolUse, 'tool_result',
+          HookPayloadToolResult(ACalls[J].Name, ToolRes));
+      end;
+      Break;
+    end;
     if not RunOneToolCall(ACalls[I], AParts[I], AHookStop) then
       Break;
     if AHookStop then

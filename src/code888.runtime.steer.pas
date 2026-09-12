@@ -63,6 +63,9 @@ function MakeSteerItem(const AId, AText: string;
 { 提交审计事件 {id, target, text}（意图落轨；消息本体取用时另行落盘） }
 procedure AppendSteeredEvent(ASession: TSession; const AItem: TSteerItem;
   const ANowTs: string);
+{ Wave 2 刀 8：插话审计事件（抢占意图落轨；本体取用时 RecordMessage 落盘） }
+procedure AppendInterjectedEvent(ASession: TSession; const AItem: TSteerItem;
+  const ANowTs: string);
 { 取用：队首出盒 + 构造 user 消息 + RecordMessage 落盘；空=False }
 function DrainSteerToSession(ABox: TSteerBox; ASession: TSession;
   const ANowTs: string; out AMsg: TMessage): Boolean;
@@ -199,6 +202,21 @@ begin
   B.EndObject;
   ASession.AppendEvent(MakeEvent(ASession.NextId('e'), ANowTs, 'runtime',
     EK_USER_MESSAGE_STEERED, TOwnedJson(B.ToString)));
+end;
+
+procedure AppendInterjectedEvent(ASession: TSession; const AItem: TSteerItem;
+  const ANowTs: string);
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('id'); B.Str(AItem.Id);
+  B.Key('target'); B.Str('interrupt');
+  B.Key('text'); B.Str(AItem.Text);
+  B.EndObject;
+  ASession.AppendEvent(MakeEvent(ASession.NextId('e'), ANowTs, 'runtime',
+    EK_USER_MESSAGE_INTERJECTED, TOwnedJson(B.ToString)));
 end;
 
 function DrainSteerToSession(ABox: TSteerBox; ASession: TSession;

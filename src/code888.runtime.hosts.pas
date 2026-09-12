@@ -43,6 +43,7 @@ type
     SubReg: TSubagentRegistry;
     Steer: TSteerBox;
     JobReg: TJobRegistry;
+    Interject: TSteerBox;
   end;
 
   { 子代理宿主组合口（TRuntime 私有实现，调用期解引） }
@@ -183,7 +184,8 @@ type
     function JobRegistry: TJobRegistry;
     { Wave 2 刀 7：后台完成项取用并落会话消息；无新完成=False }
     function DrainJobs(out AMsg: TMessage): Boolean;
-    function NowTs: string;
+    { Wave 2 刀 8：插话取用并落会话消息；空=False }
+    function DrainInterject(out AMsg: TMessage): Boolean;    function NowTs: string;
     function RequestAndFoldResilient(const AMsgs: array of TMessage;
       const ATools: array of TToolSpec;
       out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
@@ -491,6 +493,13 @@ begin
   AMsg := Default(TMessage);
   Result := (FShared.JobReg <> nil) and
     FShared.JobReg.DrainFinished(FOps.GetSession, NowTs, AMsg);
+end;
+
+function TRuntimeTurnHost.DrainInterject(out AMsg: TMessage): Boolean;
+begin
+  AMsg := Default(TMessage);
+  Result := (FShared.Interject <> nil) and
+    DrainSteerToSession(FShared.Interject, FOps.GetSession, NowTs, AMsg);
 end;
 
 function TRuntimeTurnHost.NowTs: string;

@@ -349,6 +349,7 @@ end;
 | `user_message_steered` | steer 意图审计（Wave 2 刀 5；消息本体另行 RecordMessage） | `{"id":"<steer_id>","target":"current"\|"next","text":"..."}` |
 | `job_started` | 后台任务启动（Wave 2 刀 7，D32） | `{"id":"<job_id>","ok":true,"state":"running","output":"<prompt>"}` |
 | `job_finished` | 后台任务完成（Wave 2 刀 7，D32；output 截帽） | `{"id":"<job_id>","ok":Bool,"state":"done"\|"failed"\|"cancelled","output":"..."}` |
+| `user_message_interjected` | 插话抢占审计（Wave 2 刀 8；本体另行 RecordMessage） | `{"id":"<ij_id>","target":"interrupt","text":"..."}` |
 
 **扩展：** 新 kind 必须改本文 + focused-gate + 消费方；**禁止**实现私自发明主路径 kind。  
 **未知 kind（读侧）：** session 可保留原始行（前向兼容）或按策略跳过并记警告——**写入侧** P0 只许上表。

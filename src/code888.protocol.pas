@@ -54,6 +54,8 @@ const
   { Wave 2 刀 7: 后台任务生命周期（D32：结果回注事件轨，拒内存态结果） }
   EK_JOB_STARTED  = 'job_started';
   EK_JOB_FINISHED = 'job_finished';
+  { Wave 2 刀 8: 插话抢占审计（轮次边界重定向 + 批内中断；本体 RecordMessage） }
+  EK_USER_MESSAGE_INTERJECTED = 'user_message_interjected';
 
   JSON_EMPTY_OBJECT = '{}';
 
@@ -71,6 +73,8 @@ type
   TErrorStage = (esInferring, esAuthorizing, esExecuting);
   TSideEffect = (seNone, seFilesystem, seProcess, seNetwork, seSessionMeta);
   TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
+  { Wave 2 刀 8：取消三态偏好（对照 grok turn.rs；默认 AlwaysStop=现行语义） }
+  TTurnCancelPreference = (cpAlwaysStop, cpAlwaysContinue, cpAsk);
   { S6: 工具暴露度（对照 codex ToolExposure） }
   TToolExposure = (teDirect, teDeferred, teHidden);
 
@@ -1354,6 +1358,7 @@ begin
     (Kind = EK_USER_MESSAGE_STEERED) or
     (Kind = EK_JOB_STARTED) or
     (Kind = EK_JOB_FINISHED) or
+    (Kind = EK_USER_MESSAGE_INTERJECTED) or
     (Kind = EK_PLAN_APPROVED) or
     (Kind = EK_PLAN_DENIED);
 end;

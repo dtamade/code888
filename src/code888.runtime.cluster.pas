@@ -60,7 +60,9 @@ type
     FCEnv: TRuntimeEnv;
     FCQueue: TInputQueue;
     FCSteer: TSteerBox;
+    FCInterject: TSteerBox;
     FCJobReg: TJobRegistry;
+    FCancelPref: TTurnCancelPreference;
     FCSubReg: TSubagentRegistry;
     FCSubHost: ISubagentHost;
     FCBudget: TRuntimeBudget;
@@ -122,6 +124,13 @@ type
     function SteerText(ASession: TSession; const AUserText, ANowTs: string;
       ATarget: TSteerTarget): string;
     function SteerBox: TSteerBox;
+    { Wave 2 刀 8：插话提交（进中断盒 + 审计事件；空文本拒收） }
+    function InterjectText(ASession: TSession; const AUserText,
+      ANowTs: string): string;
+    { Wave 2 刀 8：取消三态（默认 cpAlwaysStop；ask 经确认通道） }
+    procedure SetCancelPreference(APref: TTurnCancelPreference);
+    function CancelPreference: TTurnCancelPreference;
+    function CancelAllowedByPreference: Boolean;
     { Wave 2 刀 7：后台任务面（TUI/观测 + 测试；启动只经 run_agent 分发） }
     function BackgroundJobCount: Integer;
     function BackgroundJobAt(AIndex: Integer; out AId: string;
@@ -183,6 +192,7 @@ begin
     FCSubReg := TSubagentRegistry.Create(LId, LNow);
     FCQueue := TInputQueue.Create;
     FCSteer := TSteerBox.Create;
+    FCInterject := TSteerBox.Create;
     FCBudget := TRuntimeBudget.Create;
     FCRetry := TRuntimeRetry.Create;
     FCState := TRuntimeState.Create;
@@ -198,6 +208,7 @@ begin
     { Wave 2 刀 7：jobs 注册表（持子代理宿主 + 登记簿；turn 宿主快照前装配） }
     FCJobReg := TJobRegistry.Create(FCSubHost, FCSubReg);
     LShared.JobReg := FCJobReg;
+    LShared.Interject := FCInterject;
     FCTurnHost := TRuntimeTurnHost.Create(LShared, FCSubHost, FCOps as ITurnOps);
     FCTurnRunner := TTurnRunner.Create(FCTurnHost);
     FCRequestHost := TRuntimeRequestHost.Create(LShared, FCOps as IRequestOps);
@@ -228,6 +239,8 @@ begin
     FCQueue := nil;
     FCSteer.Free;
     FCSteer := nil;
+    FCInterject.Free;
+    FCInterject := nil;
     FCJobReg.Free;
     FCJobReg := nil;
     FCSubReg.Free;
@@ -263,6 +276,8 @@ begin
   { Wave 2 刀 7：先停 jobs（中断成员）再释登记簿/协作件 }
   FCJobReg.Free;
   FCJobReg := nil;
+  FCInterject.Free;
+  FCInterject := nil;
   FCSubReg.Free;
   FCSubReg := nil;
   FCEnv.Free;
@@ -577,6 +592,52 @@ end;
 function TRuntimeCluster.SteerBox: TSteerBox;
 begin
   Result := FCSteer;
+end;
+
+function TRuntimeCluster.InterjectText(ASession: TSession;
+  const AUserText, ANowTs: string): string;
+var
+  Item: TSteerItem;
+begin
+  if Trim(AUserText) = '' then
+    raise EClusterRuntimeError.Create('interject text must not be blank');
+  Result := ASession.NextId('ij');
+  Item := MakeSteerItem(Result, AUserText, stCurrent);
+  FCInterject.Submit(Item);
+  AppendInterjectedEvent(ASession, Item, ANowTs);
+end;
+
+procedure TRuntimeCluster.SetCancelPreference(APref: TTurnCancelPreference);
+begin
+  FCancelPref := APref;
+end;
+
+function TRuntimeCluster.CancelPreference: TTurnCancelPreference;
+begin
+  Result := FCancelPref;
+end;
+
+function TRuntimeCluster.CancelAllowedByPreference: Boolean;
+var
+  Approved: Boolean;
+  Feedback: string;
+begin
+  case FCancelPref of
+    cpAlwaysContinue:
+      Exit(False);
+    cpAsk:
+      begin
+        { 无确认通道 fail-closed=停（取消默认生效）；有通道则问用户 }
+        if (FCOps = nil) or (not FCOps.HasConfirm) then
+          Exit(True);
+        if not FCOps.AskConfirm('__cancel__', 'cancel current turn',
+          Approved, Feedback) then
+          Exit(True);
+        Result := Approved;
+      end;
+  else
+    Result := True;
+  end;
 end;
 
 function TRuntimeCluster.BackgroundJobCount: Integer;

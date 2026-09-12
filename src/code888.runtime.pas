@@ -175,6 +175,11 @@ type
     function CancelBackgroundJob(const AId: string): Boolean;
     function PromoteBackgroundJob(const AId: string; out AOut: string;
       out AOk: Boolean): Boolean;
+    { Wave 2 刀 8：插话（抢占意图；轮次边界重定向 + 批内中断剩余调用） }
+    function Interject(const UserText: string): string;
+    { Wave 2 刀 8：取消三态（默认 cpAlwaysStop；ask 经确认通道） }
+    procedure SetCancelPreference(APref: TTurnCancelPreference);
+    function CancelPreference: TTurnCancelPreference;
     procedure RestoreQueuedInputs;
     { M8 ④: 子代理控制面——句柄查询（TUI 面板/观测用；值拷贝） }
     function SubagentCount: Integer;
@@ -593,6 +598,27 @@ begin
     NowTs, AOut, AOk);
 end;
 
+function TRuntime.Interject(const UserText: string): string;
+begin
+  RequireBound;
+  Result := TRuntimeCluster(FCluster).InterjectText(FSession, UserText,
+    NowTs);
+end;
+
+procedure TRuntime.SetCancelPreference(APref: TTurnCancelPreference);
+begin
+  if FCluster = nil then
+    Exit;
+  TRuntimeCluster(FCluster).SetCancelPreference(APref);
+end;
+
+function TRuntime.CancelPreference: TTurnCancelPreference;
+begin
+  if FCluster = nil then
+    Exit(cpAlwaysStop);
+  Result := TRuntimeCluster(FCluster).CancelPreference;
+end;
+
 function TRuntime.RunNextQueued: Boolean;
 var
   M: TMessage;
@@ -836,6 +862,9 @@ begin
     TRuntimeCluster(FCluster).SetStateOrd(Ord(asCancelled));
     Exit;
   end;
+  { 刀 8：取消三态门（continue=无操作；ask=确认通道，默认停） }
+  if not TRuntimeCluster(FCluster).CancelAllowedByPreference then
+    Exit;
   TRuntimeCluster(FCluster).CancelSync;
   if FSession.PersistEnabled then
     FSession.FlushPersist;
@@ -843,6 +872,8 @@ end;
 
 procedure TRuntime.RequestCancel;
 begin
+  if not TRuntimeCluster(FCluster).CancelAllowedByPreference then
+    Exit;
   TRuntimeCluster(FCluster).RequestCancel;
 end;
 
