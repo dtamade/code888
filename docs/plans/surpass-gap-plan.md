@@ -1,7 +1,8 @@
-# 追赶与超越计划（catchup-and-surpass，draft）
+# 追赶与超越计划（catchup-and-surpass，分刀收口记录）
 
 > 对照登记：design-conventions §7（新增 D31–D36 见 §2）· reference-codebases §3 全主题（codex #40523 / opencode packages / grok-build SOURCE_REV 7d67dea，2026-09-12 三仓实证）· 本计划是差距反思的落地文件。
-> 预研日期：2026-09-12。本文件先钉死超越定义、分刀排期与验收；实现按刀收口，每刀完成后更新本文件 + ROADMAP §8。**纪律**：一次主攻一个模块（ROADMAP §1.2），每刀 single-module + `tests/<module>` + 三仓对照短表。
+> 状态：**全 18 刀已收口（2026-09-12，Wave 1–4 DONE，见 §3 + ROADMAP §8）**；验收口径与防退化契约以 [`surpass-final.md`](./surpass-final.md)（FINAL）为准，本文件保留分刀明细备查。
+> 预研日期：2026-09-12。本文件先钉死超越定义、分刀排期与验收；实现按刀收口，每刀完成后更新本文件 + ROADMAP §8。**纪律**：一次主攻一个模块（ROADMAP §1.2），每刀 single-module + `tests/<module>` + 三仓对照短表（跨模块刀 14/16/18 适用 FINAL §2 薄装配豁免）。
 
 ## 0. 超越定义（可测量的“超越”，不是口号）
 
