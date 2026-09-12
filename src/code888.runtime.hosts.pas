@@ -169,9 +169,21 @@ type
     function RestoreTracked(const AHeadOid: string; out AErr: string): Boolean;
   end;
 
-  { ITurnHost 宿主端适配器（同上） }
-  TRuntimeTurnHost = class(TInterfacedObject, code888.runtime.turn.ITurnHost)
+  { Wave 4 刀 14 (D35)：provider 直连命令复核器（第二模型通道的生产实现：
+    同一 provider 上独立 reviewer prompt 单回合问答；verdict 保守解析见
+    tools.exec ParseReviewVerdict；异常/空回一律 False 交调用方 fail-closed。
+    不同物理模型由装配点绑定便宜 variant 兑现，本类只管“第二次问”。) }
+  TProviderCommandReviewer = class(TInterfacedObject)
   private
+    FProvider: TLLMProvider;
+  public
+    constructor Create(const AProvider: TLLMProvider);
+    { TCommandReviewFunc 具名实现（env 经方法指针持有，本实例由 env keeper 保活） }
+    function ReviewCommand(const ACmd: string; out AApproved: Boolean): Boolean;
+  end;
+
+  { ITurnHost 宿主端适配器（同上） }
+  TRuntimeTurnHost = class(TInterfacedObject, code888.runtime.turn.ITurnHost)  private
     FShared: THostShared;
     FSubHost: ISubagentHost;
     FOps: ITurnOps;
@@ -253,7 +265,9 @@ uses
   nextpas.core.git,
   nextpas.core.git.base,
   nextpas.core.git.libgit2,
-  nextpas.core.path;
+  nextpas.core.path,
+  nextpas.core.text.conv,
+  code888.tools.exec;
 
 { TRuntimeCheckpointHost }
 
@@ -534,6 +548,61 @@ begin
   inherited Create;
   FShared := AShared;
   FOps := AOops;
+end;
+
+{ Wave 4 刀 14 (D35)：第二模型复核单回合（同步排空，4KB 截帽；空回/异常
+  一律 False，调用方 fail-closed；verdict 保守解析见 ParseReviewVerdict） }
+constructor TProviderCommandReviewer.Create(const AProvider: TLLMProvider);
+begin
+  inherited Create;
+  FProvider := AProvider;
+end;
+
+function TProviderCommandReviewer.ReviewCommand(const ACmd: string;
+  out AApproved: Boolean): Boolean;
+const
+  kMaxChars = 4096;
+var
+  Msgs: TMessageArray;
+  Tools: TToolSpecArray;
+  Comp: ILLMCompletion;
+  D: TStreamDelta;
+  Txt: string;
+begin
+  Result := False;
+  AApproved := False;
+  if (FProvider = nil) or (Trim(ACmd) = '') then
+    Exit;
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('review-0', mrUser,
+    'You are a shell command safety reviewer. Reply with APPROVE on the ' +
+    'first line only if the command is safe to run in a developer sandbox, ' +
+    'otherwise reply REJECT with a one-line reason. Command: ' + ACmd);
+  SetLength(Tools, 0);
+  try
+    { 实例默认 Options（MaxTokens 走适配器缺省；reviewer 文本短，4KB 截帽兜底） }
+    Comp := FProvider.ChatCompletion(Msgs, Tools);
+    if Comp = nil then
+      Exit;
+    Txt := '';
+    while Comp.NextDelta(D) do
+    begin
+      if D.Text <> '' then
+        Txt := Txt + D.Text;
+      if Length(Txt) >= kMaxChars then
+        Break;
+    end;
+    if Txt = '' then
+      Exit;
+    AApproved := ParseReviewVerdict(Txt);
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AApproved := False;
+      Result := False;
+    end;
+  end;
 end;
 
 function TRuntimeSubagentHost.ChatComplete(const AMessages: TMessageArray;

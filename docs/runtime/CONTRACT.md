@@ -245,6 +245,24 @@ function GetState: SessionSnapshot;
   默认旋钮 + 自动触发/默认关/否决/后钩 + 溢出旋钮/分流 + 剪枝开/关 +
   摘要中取消）。
 
+### 3.6 Plan 闭环（Wave 4 刀 14，D35）
+
+> 对照：opencode plan mode（借只读 + plans 落笔例外）+
+> codex Guardian（借高风险设防义；拒本地策略表，走第二模型）——
+> 实现不 `uses` 对照仓。
+
+- **plan 只读**：`TSubagentRunOpts.PlanMode`（JSON `mode:"plan"` 优先；
+  team 成员各自输入自带）→ 工具循环裁决后执行纯门（预批准不豁免）。
+- **plan_exit 审计**：`TOOL_PLAN_EXIT` 确认决断沿 `TOOL_PLAN` 轨记
+  `plan_approved/plan_denied`（名区分；turn/子代理两处）。
+- **D35 第二模型复核**：`TProviderCommandReviewer`（provider 直连独立
+  reviewer prompt 单回合；4KB 截帽；空回/异常 False）→
+  `cluster.SetProvider` 落定即绑 env 通道（keeper 保活）；
+  `TRuntimeEnv` 默认开（`tools.review_high_risk` TOML 可配关；
+  `SetToolContext` 全量替换模板时调用方自带）。
+- 门测：`tests/runtime/test_plan.lpr` **5 用例**（缺省关/写拒/对照行/
+  只读行/键形；D35 门与 verdict 见 tools 侧 +9）。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

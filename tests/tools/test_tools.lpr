@@ -22,7 +22,10 @@ uses
   code888.protocol,
   code888.tools,
   code888.tools.errors,
+  code888.tools.exec,
   code888.tools.lsp,
+  code888.tools.meta,
+  code888.tools.planmode,
   code888.tools.search,
   code888.tools.question,
   code888.tools.patch,
@@ -1801,10 +1804,10 @@ begin
     TOOL_READFILE, TOOL_LISTDIR, TOOL_GITSTATUS,
     TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT,
     TOOL_TODO, TOOL_PLAN, TOOL_GREP, TOOL_GLOB, TOOL_QUESTION,
-    TOOL_APPLYPATCH, TOOL_LSP, TOOL_LSPDIAGNOSTICS);
+    TOOL_APPLYPATCH, TOOL_LSP, TOOL_LSPDIAGNOSTICS, TOOL_PLAN_EXIT);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '15 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '16 tools registered');
 
   for I := 0 to High(Expected) do
   begin
@@ -1814,7 +1817,7 @@ begin
 
   { ListToolSpecs 返回真实 spec }
   Specs := ListToolSpecs;
-  CheckEqual(Length(Expected), Length(Specs), '13 specs');
+  CheckEqual(Length(Expected), Length(Specs), '16 specs');
 
   { 验证 ReadFile spec 有正确权限类 }
   CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
@@ -1858,6 +1861,13 @@ begin
   CheckFalse(Spec.Capabilities.Parallel, 'plan not parallel');
   CheckTrue(Spec.Capabilities.Idempotent, 'plan idempotent');
   CheckFalse(Spec.Capabilities.NeedsConfirm, 'plan no static confirm');
+
+  { Wave 4 刀 14：plan_exit 静态面——pcMeta + 静态 NeedsConfirm=True
+    （问询 fail-closed，无通道到不了 invoke） }
+  CheckTrue(FindToolSpec(TOOL_PLAN_EXIT, Spec), 'find plan_exit spec');
+  CheckEqual(Ord(pcMeta), Ord(Spec.Class_), 'plan_exit spec class pcMeta');
+  CheckFalse(Spec.Capabilities.Parallel, 'plan_exit not parallel');
+  CheckTrue(Spec.Capabilities.NeedsConfirm, 'plan_exit static confirm');
 
   { 未注册工具 }
   CheckFalse(FindToolSpec('NoSuchTool', Spec), 'unknown spec not found');
@@ -3171,6 +3181,207 @@ end;
 
 { ── 主程序 ──────────────────────────────────────────────────────────────── }
 
+{ Wave 4 刀 14：D35 高风险判定矩阵（纯函数） }
+procedure TestHighRiskMatrix;
+begin
+  CheckTrue(IsHighRiskCommand('rm -rf /tmp/x'), 'rm -rf');
+  CheckTrue(IsHighRiskCommand('sudo rm -fr /'), 'rm -fr');
+  CheckTrue(IsHighRiskCommand('  RM -RF /  '), 'case+space tolerant');
+  CheckTrue(IsHighRiskCommand('mkfs.ext4 /dev/sda1'), 'mkfs');
+  CheckTrue(IsHighRiskCommand('dd if=/dev/zero of=/dev/sda'), 'dd of=');
+  CheckTrue(IsHighRiskCommand(':(){:|:&};:'), 'forkbomb');
+  CheckTrue(IsHighRiskCommand('shutdown -h now'), 'shutdown');
+  CheckTrue(IsHighRiskCommand('DROP DATABASE prod'), 'drop database upper');
+  CheckFalse(IsHighRiskCommand('ls -la'), 'ls benign');
+  CheckFalse(IsHighRiskCommand('echo hello'), 'echo benign');
+  CheckFalse(IsHighRiskCommand('rm -i one.txt'), 'rm -i benign');
+  CheckFalse(IsHighRiskCommand('dd if=/dev/zero bs=1M count=1'), 'dd w/o of benign');
+  CheckFalse(IsHighRiskCommand(''), 'empty benign');
+end;
+
+{ Wave 4 刀 14：D35 verdict 保守解析（APPROVE 开头才过） }
+procedure TestReviewVerdict;
+begin
+  CheckTrue(ParseReviewVerdict('APPROVE'), 'bare approve');
+  CheckTrue(ParseReviewVerdict('  approve: looks safe'), 'case+reason');
+  CheckTrue(ParseReviewVerdict('APPROVE'#10'second line'), 'extra lines ok');
+  CheckFalse(ParseReviewVerdict('REJECT: too dangerous'), 'reject');
+  CheckFalse(ParseReviewVerdict(''), 'empty');
+  CheckFalse(ParseReviewVerdict('maybe, let me think'), 'hedge');
+  CheckFalse(ParseReviewVerdict('APPROVAL PENDING'), 'approval-prefix is not approve');
+end;
+
+type
+  TFakeReviewer = class
+    Approve: Boolean;
+    Fail: Boolean;
+    Called: Integer;
+    LastCmd: string;
+    function Review(const ACmd: string; out AApproved: Boolean): Boolean;
+  end;
+
+function TFakeReviewer.Review(const ACmd: string; out AApproved: Boolean): Boolean;
+begin
+  Inc(Called);
+  LastCmd := ACmd;
+  AApproved := Approve;
+  Result := not Fail;
+end;
+
+function ReviewCtx(const R: TFakeReviewer; AFlag: Boolean): TToolContext;
+begin
+  Result := Default(TToolContext);
+  Result.LogicalRoot := '/tmp';
+  Result.ReviewHighRisk := AFlag;
+  if R <> nil then
+    Result.OnReviewCommand := @R.Review;
+end;
+
+{ Wave 4 刀 14：D35 高风险无通道 fail-closed（不执行） }
+procedure TestExecHighRiskNoReviewer;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := ReviewCtx(nil, True);
+  TryJsonParse('{"command":"rm -rf /tmp/x"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckFalse(ToolExec(Ctx, Doc.Root, Res), 'blocked');
+  CheckFalse(Res.Ok, 'result not ok');
+  CheckTrue(Pos('D35', Res.Error) > 0, 'd35 cited');
+end;
+
+{ Wave 4 刀 14：D35 复核拒绝 fail-closed（通道被调但命令不执行） }
+procedure TestExecHighRiskReject;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  R: TFakeReviewer;
+begin
+  R := TFakeReviewer.Create;
+  try
+    R.Approve := False;
+    Ctx := ReviewCtx(R, True);
+    TryJsonParse('{"command":"rm -rf /tmp/x"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    CheckFalse(ToolExec(Ctx, Doc.Root, Res), 'blocked');
+    CheckEqual(1, R.Called, 'reviewer consulted once');
+    CheckTrue(Pos('rm -rf', R.LastCmd) > 0, 'reviewer saw command');
+    CheckTrue(Pos('rejected', Res.Error) > 0, 'rejected cited');
+  finally
+    R.Free;
+  end;
+end;
+
+{ Wave 4 刀 14：D35 通道故障 fail-closed }
+procedure TestExecHighRiskReviewFails;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  R: TFakeReviewer;
+begin
+  R := TFakeReviewer.Create;
+  try
+    R.Fail := True;
+    Ctx := ReviewCtx(R, True);
+    TryJsonParse('{"command":"shutdown -h now"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    CheckFalse(ToolExec(Ctx, Doc.Root, Res), 'blocked');
+    CheckTrue(Pos('unavailable', Res.Error) > 0, 'unavailable cited');
+  finally
+    R.Free;
+  end;
+end;
+
+{ Wave 4 刀 14：D35 批准直达执行（rm -rf 不存在路径：-f 语义零伤害 exit 0；
+  reviewer 被调 + 返回 True 即证批准流经执行） }
+procedure TestExecHighRiskApproveRuns;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  R: TFakeReviewer;
+begin
+  R := TFakeReviewer.Create;
+  try
+    R.Approve := True;
+    Ctx := ReviewCtx(R, True);
+    TryJsonParse('{"command":"rm -rf /tmp/code888-k14-probe-never-created"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    CheckTrue(ToolExec(Ctx, Doc.Root, Res), 'approved runs (rm -f missing = exit 0)');
+    CheckTrue(Res.Ok, 'result ok');
+    CheckEqual(1, R.Called, 'reviewer consulted, approved, executed');
+  finally
+    R.Free;
+  end;
+end;
+
+{ Wave 4 刀 14：D35 门禁关时高风险直行（仍受既有 permission/confirm 纵深） }
+procedure TestExecHighRiskGateOff;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := ReviewCtx(nil, False);
+  TryJsonParse('{"command":"echo k14-gate-off"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckTrue(ToolExec(Ctx, Doc.Root, Res), 'benign runs');
+  CheckTrue(Pos('k14-gate-off', Res.Text) > 0, 'output intact');
+end;
+
+{ Wave 4 刀 14：plan 只读门矩阵（纯函数；注册表先行装配取真实 spec） }
+procedure TestPlanModeGate;
+var
+  Spec: TToolSpec;
+  Reason: string;
+begin
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
+  CheckTrue(PlanModeAllowsTool(TOOL_READFILE, Spec, '{}', Reason), 'read allowed');
+  CheckTrue(FindToolSpec(TOOL_GREP, Spec), 'find Grep spec');
+  CheckTrue(PlanModeAllowsTool(TOOL_GREP, Spec, '{}', Reason), 'grep allowed');
+  CheckTrue(FindToolSpec(TOOL_EXEC, Spec), 'find Exec spec');
+  CheckFalse(PlanModeAllowsTool(TOOL_EXEC, Spec, '{"command":"ls"}', Reason), 'exec denied');
+  CheckTrue(Reason <> '', 'deny reason set');
+  CheckTrue(FindToolSpec(TOOL_APPLYPATCH, Spec), 'find ApplyPatch spec');
+  CheckFalse(PlanModeAllowsTool(TOOL_APPLYPATCH, Spec, '{"patch":"x"}', Reason), 'patch denied');
+  CheckTrue(FindToolSpec(TOOL_RUN_AGENT, Spec), 'find run_agent spec');
+  CheckFalse(PlanModeAllowsTool(TOOL_RUN_AGENT, Spec, '{"prompt":"x"}', Reason), 'nested agent denied');
+  CheckTrue(FindToolSpec(TOOL_PLAN, Spec), 'find plan spec');
+  CheckTrue(PlanModeAllowsTool(TOOL_PLAN, Spec, '{}', Reason), 'plan allowed');
+  CheckTrue(FindToolSpec(TOOL_TODO, Spec), 'find todo spec');
+  CheckTrue(PlanModeAllowsTool(TOOL_TODO, Spec, '{}', Reason), 'todo allowed');
+  CheckTrue(FindToolSpec(TOOL_QUESTION, Spec), 'find question spec');
+  CheckTrue(PlanModeAllowsTool(TOOL_QUESTION, Spec, '{}', Reason), 'question allowed');
+  CheckTrue(FindToolSpec(TOOL_PLAN_EXIT, Spec), 'find plan_exit spec');
+  CheckTrue(PlanModeAllowsTool(TOOL_PLAN_EXIT, Spec, '{}', Reason), 'plan_exit allowed');
+  CheckTrue(FindToolSpec(TOOL_WRITEFILE, Spec), 'find WriteFile spec');
+  CheckTrue(PlanModeAllowsTool(TOOL_WRITEFILE, Spec, '{"path":"plans/draft.md"}', Reason), 'plans/ write allowed');
+  CheckFalse(PlanModeAllowsTool(TOOL_WRITEFILE, Spec, '{"path":"src/x.pas"}', Reason), 'outside write denied');
+  CheckFalse(PlanModeAllowsTool('', Default(TToolSpec), '{}', Reason), 'unknown denied');
+  ClearTools;
+end;
+
+{ Wave 4 刀 14：plan_exit 直接调用产批准标记（确认由裁决层先行） }
+procedure TestPlanExitInvoke;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  TryJsonParse('{}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckTrue(ToolPlanExit(Ctx, Doc.Root, Res), 'plan_exit ok');
+  CheckTrue(Res.Ok, 'result ok');
+  CheckTrue(Pos('approved', Res.Text) > 0, 'approved marker');
+  CheckTrue(Pos('build', Res.Text) > 0, 'build marker');
+end;
+
 begin
   T := TTestSuite.Create('code888.tools');
 
@@ -3331,6 +3542,17 @@ begin
   { D29: Exec OS 沙箱（bwrap 不可用环境 skip） }
   T.Test('exec sandboxed runs', @TestExecSandboxedRun);
   T.Test('exec sandboxed write outside root rejected', @TestExecSandboxedWriteOutsideRoot);
+
+  { Wave 4 刀 14：plan 闭环 + D35 复核 }
+  T.Test('high-risk matrix (D35)', @TestHighRiskMatrix);
+  T.Test('review verdict parse (D35)', @TestReviewVerdict);
+  T.Test('exec high-risk no reviewer (D35)', @TestExecHighRiskNoReviewer);
+  T.Test('exec high-risk reject (D35)', @TestExecHighRiskReject);
+  T.Test('exec high-risk review fails (D35)', @TestExecHighRiskReviewFails);
+  T.Test('exec high-risk approve runs (D35)', @TestExecHighRiskApproveRuns);
+  T.Test('exec high-risk gate off', @TestExecHighRiskGateOff);
+  T.Test('plan_exit invoke', @TestPlanExitInvoke);
+  T.Test('plan mode gate', @TestPlanModeGate);
 
   { Wave 3 刀 11：LSP 感知 }
   T.Test('lsp frame encode', @TestLspFrameEncode);

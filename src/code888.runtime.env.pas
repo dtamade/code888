@@ -23,6 +23,7 @@ uses
   code888.protocol,
   code888.session,
   code888.tools,
+  code888.tools.base,
   code888.hooks,
   code888.config,
   code888.workspace.permission,
@@ -36,6 +37,7 @@ type
     FSession: TSession;
     FPermCtx: TPermissionContext;
     FToolCtx: TToolContext;
+    FReviewKeeper: IInterface;  { D35 复核器保活（方法指针悬垂防线） }
     FGitCfgCache: TGitTargetStatusArray;
     FExecTimeoutMs: Int64;
     FUseBwrap: Boolean;
@@ -52,6 +54,11 @@ type
     procedure SetSandboxBwrap(AUse: Boolean);
     procedure SetExecTimeout(AMs: Int64);
     procedure SetSandboxWritable(const AValue: TStringArray);
+    { Wave 4 刀 14 (D35)：高风险复核总开关（默认开；关=高风险直行，仍受
+      permission/confirm 纵深约束）+ 复核通道注入（keeper 保活） }
+    procedure SetReviewHighRisk(AOn: Boolean);
+    procedure SetCommandReviewer(const AKeeper: IInterface;
+      const AFunc: TCommandReviewFunc);
     procedure ApplySandboxConfig(AUseBwrap: Boolean;
       const AWritable: TStringArray; AExecTimeoutMs: Int64);
     procedure ApplyHookConfig(const ACfg: TConfig);
@@ -171,6 +178,10 @@ begin
   FToolCtx.OnStream := nil;
   FToolCtx.ExecTimeoutMs := 0;
   FToolCtx.Sandbox := Default(TSandboxSpec);
+  { D35 默认开：生产 env 恒带复核门；测试/按需经 SetReviewHighRisk 关 }
+  FToolCtx.ReviewHighRisk := True;
+  FToolCtx.OnReviewCommand := nil;
+  FReviewKeeper := nil;
   FExecTimeoutMs := 0;
   FUseBwrap := False;
   FSandboxWritable := nil;
@@ -229,6 +240,19 @@ end;
 procedure TRuntimeEnv.SetSandboxWritable(const AValue: TStringArray);
 begin
   FSandboxWritable := AValue;
+end;
+
+procedure TRuntimeEnv.SetReviewHighRisk(AOn: Boolean);
+begin
+  { 模板单源：门禁读 FToolCtx，setter 只写一处 }
+  FToolCtx.ReviewHighRisk := AOn;
+end;
+
+procedure TRuntimeEnv.SetCommandReviewer(const AKeeper: IInterface;
+  const AFunc: TCommandReviewFunc);
+begin
+  FReviewKeeper := AKeeper;
+  FToolCtx.OnReviewCommand := AFunc;
 end;
 
 procedure TRuntimeEnv.ApplySandboxConfig(AUseBwrap: Boolean;

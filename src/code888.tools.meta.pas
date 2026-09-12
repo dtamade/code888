@@ -15,6 +15,10 @@ uses
 function ToolRunAgentGuard(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolPlan(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+{ Wave 4 刀 14：plan_exit——plan 完工问询切 build。静态 NeedsConfirm（注册侧）：
+  用户批准 = 同意切 build（返回 approved 标记，agent 据此收尾）；
+  拒绝/无通道由裁决层 fail-closed，本函数只产标记文本。 }
+function ToolPlanExit(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
 implementation
 
@@ -139,6 +143,24 @@ begin
   end;
   B := JsonBuilder(64);
   B.BeginObject; B.Key('status'); B.Str('submitted'); B.Key('content_length'); B.Int(Length(LContent)); B.EndObject;
+  AResult := MakeToolResultOkText('', B.ToString);
+  Result := True;
+end;
+
+function ToolPlanExit(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  B: IJsonBuilder;
+begin
+  { 到此即已过确认（裁决层 NeedsConfirm 先行；无通道 fail-closed 到不了）。
+    只产批准标记：plan 定稿 + 用户同意切 build。 }
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResultCtx(TOOL_PLAN_EXIT, ACtx.LogicalRoot, AInput, 'input must be an object');
+    Exit(False);
+  end;
+  B := JsonBuilder(32);
+  B.BeginObject; B.Key('status'); B.Str('approved'); B.Key('mode'); B.Str('build'); B.EndObject;
   AResult := MakeToolResultOkText('', B.ToString);
   Result := True;
 end;

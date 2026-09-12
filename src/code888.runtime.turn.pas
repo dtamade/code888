@@ -211,7 +211,7 @@ begin
             ConfirmDenyMessage(ACall.Name, ConfirmFeedback)));
         { B69：plan 交互式拒绝审计（含拒因，与 B68 批准轨对称；
           B86 起载荷单源 PlanAuditPayload，文面不变） }
-        if ACall.Name = TOOL_PLAN then
+        if ((ACall.Name = TOOL_PLAN) or (ACall.Name = TOOL_PLAN_EXIT)) then
         begin
           Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
             EK_PLAN_DENIED, PlanAuditPayload(ACall.Id, ACall.Name,
@@ -223,7 +223,7 @@ begin
       { B68：plan 交互式批准审计——用户经确认通道批准才落盘（store 重放/
         headless 自动批准不记）；拒绝/无回调分支不记，审计恒等于人工批准轨；
         B86 起载荷单源 PlanAuditPayload，文面不变） }
-      if ACall.Name = TOOL_PLAN then
+      if ((ACall.Name = TOOL_PLAN) or (ACall.Name = TOOL_PLAN_EXIT)) then
       begin
         Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
           EK_PLAN_APPROVED, PlanAuditPayload(ACall.Id, ACall.Name, '', True));

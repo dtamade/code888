@@ -37,6 +37,12 @@ type
   end;
   TToolStreamCallback = procedure(const AItem: TToolStreamItem);
 
+  { Wave 4 刀 14 (D35)：高风险命令第二模型复核通道。True=复核完成
+    （AApproved 为 verdict）；False=通道故障（调用方 fail-closed 拒绝）。
+    实现由装配点经 env 注入（provider 复核见 runtime.hosts）。 }
+  TCommandReviewFunc = function(const ACmd: string;
+    out AApproved: Boolean): Boolean of object;
+
   { git 端口（tools 拥有；workspace 经适配供给，不反向依赖） }
   TToolGitStatusKind = (tgskNone, tgskNew, tgskModified, tgskDeleted,
     tgskRenamed, tgskTypeChange, tgskConflicted, tgskIgnored);
@@ -73,6 +79,11 @@ type
     { turn 取消令牌（nil = 无取消源，走旧 RunInTimeout 语义；非 nil 时 Exec
       经 TCommand 取消通道，取消即 Kill。对照 opencode shell abort 信号） }
     Cancel: ICancellationToken;
+    { Wave 4 刀 14 (D35)：高风险命令先过第二模型复核（False=门禁关闭；
+      生产 env 置 True，TOML tools.review_high_risk 可配关） }
+    ReviewHighRisk: Boolean;
+    { D35 复核通道（nil=无通道；门禁开且高风险时 nil 即 fail-closed 拒绝） }
+    OnReviewCommand: TCommandReviewFunc;
   end;
 
   TToolInvoke = function(const ACtx: TToolContext;
@@ -96,6 +107,7 @@ const
   TOOL_RUN_AGENT  = 'run_agent';
   TOOL_TODO       = 'todo';
   TOOL_PLAN       = 'plan';
+  TOOL_PLAN_EXIT  = 'plan_exit';
   TOOL_GREP       = 'Grep';
   TOOL_GLOB       = 'Glob';
   TOOL_QUESTION   = 'Question';

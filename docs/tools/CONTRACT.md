@@ -111,7 +111,8 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 | **Lsp** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | 单工具 + operation 枚举（symbols/workspace_symbols/definition/references/callers/callees）；stdio JSON-RPC 直连语言服务器（Content-Length 成帧；didOpen 先行）；5 主流内置 + 候选回退（40+ 全表后移）；50 项帽 + marker |
 | **LspDiagnostics** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | `textDocument/diagnostic` 拉取（3.17；不支持具名失败）→ `<diagnostics path>` 回注块（干净 `(clean)`）；didOpen 全文 1MB 帽 |
 | **WriteFile** | Write | 全部 false | **3 必达** | 写逻辑根下文件；策略串行（D6） |
-| **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单 |
+| **plan_exit** | Meta | 静态 NeedsConfirm=True | **Wave 4 刀 14** | plan 完工问询切 build（批准=切 build 标记；拒绝/无通道由裁决层 fail-closed；审计沿 plan 轨名区分；plan 只读模式放行） |
+| **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单；**Wave 4 刀 14 (D35)**：高风险命令（rm -rf 系/mkfs/dd 落盘/fork 炸弹/关机重启/drop database）先过第二模型复核（`ReviewHighRisk` 门 + `OnReviewCommand` 通道；无通道/故障/ verdict 不过一律 fail-closed；verdict 保守 `APPROVE` 开头；`tools.review_high_risk` 可配关，默认开） |
 | **FetchUrl** | Net | 待定 | **名已冻结 / 实现后移** | 经 core.http 实现内使用；非 Phase3 必达 |
 | WorktreeCreate / Apply 等 | Meta 或专用 | 待定 | **后移** | 优先走 WorkspaceCommand，不一定暴露为 LLM Tool |
 
@@ -284,6 +285,19 @@ Runtime 编排（`code888.runtime`）：
 - 门测：`tests/tools/test_tools.lpr` **+15**（成帧×3/词表/映射/符号/
   位置/调用/诊断拉取+块/空块/默认表/配置往返 + fake 传输 symbols/
   definition/diagnostics）。
+
+## 10.4 Plan 闭环（Wave 4 刀 14，对照 opencode plan mode + codex Guardian）
+
+- **plan 只读模式**：`run_agent mode:"plan"`（JSON 键，未知回落；`TSubagentRunOpts.PlanMode`
+  直设同效；team 成员各自输入自带）→ 纯门 `PlanModeAllowsTool`（新单元
+  `code888.tools.planmode`）：只读工具 + plan/todo/question/plan_exit 放行；
+  `WriteFile` 仅 `plans/` 下放行；Exec/ApplyPatch/run_agent 嵌套一律拒绝
+  （裁决后、确认前执行，预批准不豁免）。
+- **plan_exit**：见 §4.1（问询语义由静态 NeedsConfirm 兑现）。
+- **D35**：见 Exec 行（对照 Guardian 设防义；拒其本地策略表——复核走第二模型）。
+- 门测：`test_tools` **+9**（判定矩阵/verdict/无通道/拒绝/故障/批准执行/门禁关/
+  plan_exit 调用/只读门矩阵）+ `test-runtime/test_plan` **5**（缺省关/写拒/
+  对照行/只读行/键形）。
 
 ## 11. 错误契约- `ToolResult.error` 含阶段（与 protocol 一致）
 - 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke

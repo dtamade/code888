@@ -69,6 +69,9 @@ begin
     ACfg.GetStr('tools.sandbox', 'none') = 'bwrap',
     ACfg.GetStrArray('tools.sandbox_writable'),
     ACfg.GetInt('tools.exec_timeout_ms', 0));
+  { Wave 4 刀 14 (D35)：高风险复核总开关（默认开；关=高风险直行，
+    仍受 permission/confirm 纵深约束） }
+  AEnv.SetReviewHighRisk(ACfg.GetBool('tools.review_high_risk', True));
 end;
 
 end.

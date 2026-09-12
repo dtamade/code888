@@ -238,6 +238,9 @@ type
     Mailbox: TSteerBox;      { nil=无消息通道 }
     Cancel: ICancellationToken; { nil=仅宿主取消 }
     AllowConfirm: Boolean;
+    { Wave 4 刀 14：plan 只读模式（JSON mode:"plan" 优先于本字段；写工具
+      仅 plans/ 落笔，其余一律拒，见 tools.planmode 纯门） }
+    PlanMode: Boolean;
   end;
 
 function DefaultSubagentRunOpts: TSubagentRunOpts;
@@ -330,7 +333,8 @@ uses
   nextpas.core.json.builder,
   nextpas.core.text.conv,
   nextpas.core.thread,
-  code888.tools;
+  code888.tools,
+  code888.tools.planmode;
 
 constructor TTurnCancelAsyncView.Create(const ASrc: ICancellationToken);
 begin
@@ -740,6 +744,7 @@ function DefaultSubagentRunOpts: TSubagentRunOpts;
 begin
   Result := Default(TSubagentRunOpts);
   Result.AllowConfirm := True;
+  Result.PlanMode := False;
 end;
 
 function SubagentCancelFired(const AH: ISubagentHost;
@@ -818,11 +823,11 @@ begin
     APart := MakeToolResultPart(
       MakeToolResultError(ACall.Id, esAuthorizing,
         SubagentDenyText(ACall.Name, ConfirmFeedback)));
-    if ACall.Name = TOOL_PLAN then
+    if ((ACall.Name = TOOL_PLAN) or (ACall.Name = TOOL_PLAN_EXIT)) then
       AH.AuditPlanDecision(ACall.Id, ACall.Name, False, ConfirmFeedback);
     Exit(True);
   end;
-  if ACall.Name = TOOL_PLAN then
+  if ((ACall.Name = TOOL_PLAN) or (ACall.Name = TOOL_PLAN_EXIT)) then
     AH.AuditPlanDecision(ACall.Id, ACall.Name, True, '');
   Result := False;
 end;
@@ -856,11 +861,14 @@ var
   PromptVal: TJsonValue;
   ForkVal: TJsonValue;
   MaxRoundsVal: TJsonValue;
+  ModeVal: TJsonValue;
   MsgIdx: Integer;
   Idx: Integer;
   ForkMode: TSubagentFork;
   ForkN: Integer;
   EffMaxRounds: Integer;
+  EffPlanMode: Boolean;
+  PlanDeny: string;
   MailItem: TSteerItem;
   MailMsg: TMessage;
   MailDrained: Boolean;
@@ -898,8 +906,13 @@ begin
   ForkMode := sfNone;
   ForkN := 0;
   EffMaxRounds := AOpts.MaxRounds;
+  { Wave 4 刀 14：mode 输入键（'plan'=只读 plan 代理；缺省/非法=False） }
+  EffPlanMode := AOpts.PlanMode;
   if Doc.Root.IsObject then
   begin
+    ModeVal := Doc.Root.ObjectGet('mode');
+    if ModeVal.IsValid and (ModeVal.Kind = jnkString) then
+      EffPlanMode := LowerCase(ModeVal.AsStr.ToString) = 'plan';
     ForkVal := Doc.Root.ObjectGet('fork_turns');
     if ForkVal.IsValid and (ForkVal.Kind = jnkString) then
       ParseForkTurns(ForkVal.AsStr.ToString, ForkMode, ForkN);
@@ -1019,6 +1032,17 @@ begin
       begin
         SubParts[I] := MakeToolResultPart(
           MakeToolResultError(SubCalls[I].Id, esAuthorizing, Decision.Reason));
+        Continue;
+      end;
+
+      { Wave 4 刀 14：plan 只读门（裁决之后、确认之前——plan 内写即拒，
+        纵使用户预批准也不放行；team 成员同门，输入 mode 自带） }
+      if EffPlanMode and FoundSpec and
+        not PlanModeAllowsTool(SubCalls[I].Name, Spec,
+          string(SubCalls[I].Input), PlanDeny) then
+      begin
+        SubParts[I] := MakeToolResultPart(
+          MakeToolResultError(SubCalls[I].Id, esAuthorizing, PlanDeny));
         Continue;
       end;
 

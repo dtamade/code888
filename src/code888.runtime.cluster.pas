@@ -519,9 +519,18 @@ begin
 end;
 
 procedure TRuntimeCluster.SetProvider(const AProvider: TLLMProvider);
+var
+  Reviewer: TProviderCommandReviewer;
 begin
   if FCOps <> nil then
     FCOps.SetProvider(AProvider);
+  { Wave 4 刀 14 (D35)：provider 落定即绑第二模型复核通道（env keeper 保活；
+    无 provider（nil/装配前）不断旧通道，缺通道高风险 fail-closed）。 }
+  if (FCEnv <> nil) and (AProvider <> nil) then
+  begin
+    Reviewer := TProviderCommandReviewer.Create(AProvider);
+    FCEnv.SetCommandReviewer(Reviewer, @Reviewer.ReviewCommand);
+  end;
 end;
 
 procedure TRuntimeCluster.SetTools(const ATools: array of TToolSpec);

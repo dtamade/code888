@@ -15,6 +15,15 @@ uses
 function TokenizeCommandLine(const S: string): TStringArray;
 function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
+{ Wave 4 刀 14 (D35)：高风险命令判定（纯函数；小写子串匹配，v1 模式集：
+  rm -rf 系 / mkfs / dd 落盘 / fork 炸弹 / 关机重启 / drop database）。
+  命中即须第二模型复核，不过审不执行。 }
+function IsHighRiskCommand(const ACmd: string): Boolean;
+
+{ D35 复核 verdict 解析（纯函数；保守：去空白转大写后以 APPROVE 开头
+  才算通过，其余一律拒绝，空串拒绝）。 }
+function ParseReviewVerdict(const AText: string): Boolean;
+
 { B17：exec 超时归一（纯函数，可直测）：<=0 → 内建默认（CODE888_TOOL_EXEC_
   DEFAULT_TIMEOUT_MS；旧“0=core 默认”无实现——core RunIn 本无超时）；
   超帽（CODE888_TOOL_EXEC_MAX_TIMEOUT_MS）钳回帽内（直接 Invoke 绕过
@@ -210,6 +219,30 @@ begin
     Result := AConfiguredMs;
 end;
 
+function IsHighRiskCommand(const ACmd: string): Boolean;
+var
+  L: string;
+begin
+  L := LowerCase(Trim(ACmd));
+  Result :=
+    (Pos('rm -rf', L) > 0) or (Pos('rm -fr', L) > 0) or
+    (Pos('rm -r /', L) > 0) or (Pos('rm --recursive', L) > 0) or
+    (Pos('mkfs', L) > 0) or
+    ((Pos('dd ', L) > 0) and (Pos('of=', L) > 0)) or
+    (Pos(':(){:|:&};:', L) > 0) or
+    (Pos('shutdown', L) > 0) or (Pos('poweroff', L) > 0) or
+    (Pos('reboot', L) > 0) or
+    (Pos('drop database', L) > 0);
+end;
+
+function ParseReviewVerdict(const AText: string): Boolean;
+var
+  L: string;
+begin
+  L := UpperCase(Trim(AText));
+  Result := Copy(L, 1, Length('APPROVE')) = 'APPROVE';
+end;
+
 function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 var
   CmdVal: TJsonValue;
@@ -218,6 +251,7 @@ var
   BwrapPath: string;
   I: Integer;
   LTimeoutMs: Int64;
+  LReviewOk: Boolean;
   Out: TProcessOutput;
   Item: TToolStreamItem;
   InputIsObj: Boolean;
@@ -249,6 +283,39 @@ begin
   begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'missing command');
     Exit(False);
+  end;
+  { Wave 4 刀 14 (D35)：高风险命令第二模型复核（默认开，TOML 可配关；
+    无通道/通道故障/ verdict 不过一律 fail-closed 拒绝，不执行）。 }
+  if ACtx.ReviewHighRisk and IsHighRiskCommand(Cmd) then
+  begin
+    if not Assigned(ACtx.OnReviewCommand) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+        'denied: high-risk command needs reviewer, none bound (D35): ' + Copy(Cmd, 1, 120));
+      Exit(False);
+    end;
+    LReviewOk := False;
+    try
+      if not ACtx.OnReviewCommand(Cmd, LReviewOk) then
+      begin
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+          'denied: command reviewer unavailable (D35): ' + Copy(Cmd, 1, 120));
+        Exit(False);
+      end;
+    except
+      on E: Exception do
+      begin
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+          'denied: command reviewer failed (D35): ' + E.Message);
+        Exit(False);
+      end;
+    end;
+    if not LReviewOk then
+    begin
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+        'denied: command rejected by reviewer (D35): ' + Copy(Cmd, 1, 120));
+      Exit(False);
+    end;
   end;
   if HasCommandChain(Cmd) then
   begin

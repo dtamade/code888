@@ -60,6 +60,7 @@ function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResul
 function ToolRunAgentGuard(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolPlan(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolPlanExit(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolQuestion(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
@@ -85,6 +86,7 @@ const
   TOOL_RUN_AGENT  = code888.tools.base.TOOL_RUN_AGENT;
   TOOL_TODO       = code888.tools.base.TOOL_TODO;
   TOOL_PLAN       = code888.tools.base.TOOL_PLAN;
+  TOOL_PLAN_EXIT  = code888.tools.base.TOOL_PLAN_EXIT;
   TOOL_GREP       = code888.tools.base.TOOL_GREP;
   TOOL_GLOB       = code888.tools.base.TOOL_GLOB;
   TOOL_QUESTION   = code888.tools.base.TOOL_QUESTION;
@@ -228,6 +230,11 @@ begin
   Result := code888.tools.meta.ToolPlan(ACtx, AInput, AResult);
 end;
 
+function ToolPlanExit(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.meta.ToolPlanExit(ACtx, AInput, AResult);
+end;
+
 function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 begin
   Result := code888.tools.search.ToolGrep(ACtx, AInput, AResult);
@@ -303,6 +310,7 @@ var
   B: IJsonBuilder;
   ReadCap, ListCap, GitStatusCap, GitDiffCap: TToolCapabilities;
   WriteCap, ExecCap, AgentCap, TodoCap, PlanCap: TToolCapabilities;
+  PlanExitCap: TToolCapabilities;
 begin
   if AReg = nil then Exit(False);
   Result := True;
@@ -367,6 +375,14 @@ begin
   { B3b：plan 提案走 policy 确认（pcMeta：默认档 NeedConfirm → TUI 模态批准，
     workspace/full-access 免问；静态 NeedsConfirm 不动，test_tools 静态断言延续） }
   if not AReg.RegisterCap(TOOL_PLAN, 'Submit the current implementation plan as a single text block (full replacement of the previous plan). The UI shows the latest plan while you work; call it again to revise. Submitting asks the user for approval (y/n); a denied plan is recorded but not shown, revise and submit again.', TOwnedJson(B.ToString), pcMeta, seSessionMeta, @code888.tools.meta.ToolPlan, PlanCap) then Result := False;
+  { Wave 4 刀 14：plan_exit——plan 完工问询切 build。静态 NeedsConfirm=True：
+    无确认通道（headless 无回调）直接 fail-closed 拒绝；plan 只读模式放行
+    （planmode 门）；审计沿 TOOL_PLAN 轨（名区分）。 }
+  PlanExitCap := PlanCap;
+  PlanExitCap.NeedsConfirm := True;
+  B := JsonBuilder(64);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject; B.EndObject; B.EndObject;
+  if not AReg.RegisterCap(TOOL_PLAN_EXIT, 'Signal the implementation plan is final and ask the user to switch to build mode. The user approves (plan done, start building) or denies (keep planning) via the confirmation channel.', TOwnedJson(B.ToString), pcMeta, seSessionMeta, @code888.tools.meta.ToolPlanExit, PlanExitCap) then Result := False;
   B := JsonBuilder(256);
   B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
   B.Key('pattern'); B.BeginObject; B.Key('type'); B.Str('string');
