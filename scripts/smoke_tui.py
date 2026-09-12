@@ -3,7 +3,7 @@
 
 用法: python3 scripts/smoke_tui.py [--home DIR]
 
-全量 28 轮约需 240s（2026-09-09 实测 234s）：外层 timeout 不得低于 300s，
+全量 32 轮约需 280s（2026-09-09 实测 234s/28 轮）：外层 timeout 不得低于 340s，
 120s 必在 round8.2 附近被杀（exit 124），属 harness 上限不足，非产品挂起。
 
 在 PTY 里启动 `code888 tui`（默认 fake provider，零网络），
@@ -720,6 +720,93 @@ def main() -> int:
                 "FAIL(round8.8): subtree search jump did not land\n"
                 "--- screen ---\n" + s88
             )
+        # 轮 8.9：D36 slash 菜单 Esc 关菜单保输入——'/' 开菜单 → Esc →
+        # 'quit\n' 拼成 '/quit' 直接退出。旧「清空」语义（或菜单根本没开
+        # 导致 Esc 走 composer 清空）下 'quit' 会当聊天提交 → 回显出现即红。
+        temp_home89 = tempfile.mkdtemp(prefix="code888-smoke89-")
+        print("PHASE round8.9", flush=True)
+        d89 = run_tui(
+            temp_home89,
+            [
+                (1.5, b"/"),
+                (3.0, b"\x1b"),
+                (4.0, b"quit\n"),
+            ],
+        )
+        s89 = "\n".join(render_screen(d89))
+        if args.reply in s89:
+            raise SystemExit(
+                "FAIL(round8.9): slash esc did not keep '/' "
+                "(quit sent as chat)\n--- screen ---\n" + s89
+            )
+        # 轮 8.10：干净 idle 下裸 Esc = no-op——TUI 存活且后续输入正常
+        # （回显出现证明既没杀任务也没打坏 composer）。
+        temp_home810 = tempfile.mkdtemp(prefix="code888-smoke810-")
+        print("PHASE round8.10", flush=True)
+        d810 = run_tui(
+            temp_home810,
+            [
+                (1.5, b"\x1b"),
+                (2.5, b"hi after esc\n"),
+                (8.0, b"/quit\n"),
+            ],
+        )
+        s810 = "\n".join(render_screen(d810))
+        if (args.reply not in s810) or ("hi after esc" not in s810):
+            raise SystemExit(
+                "FAIL(round8.10): idle esc broke the session\n"
+                "--- screen ---\n" + s810
+            )
+        # 轮 8.11：/review 开复核 overlay（真仓真 diff）→ Esc 中止 →
+        # 标题出现证明打开；干净退出证明 Esc 关了 overlay（键路被吞则
+        # /quit 到不了 dispatch，探针失败会被 SIGKILL 判红）。
+        temp_home811 = tempfile.mkdtemp(prefix="code888-smoke811-")
+        print("PHASE round8.11", flush=True)
+        d811 = run_tui(
+            temp_home811,
+            [
+                (1.5, b"/review\n"),
+                (4.0, b"\x1b"),
+                (5.0, b"/quit\n"),
+            ],
+        )
+        s811 = "\n".join(render_screen(d811))
+        if " review (y accept" not in s811:
+            raise SystemExit(
+                "FAIL(round8.11): review overlay did not open\n"
+                "--- screen ---\n" + s811
+            )
+        # 轮 8.12：/review → n 拒绝关闭（默认全接受 = 零恢复）→ 干净退出；
+        # 前后 worktree 快照一致证明复核零误伤（恢复路径空转）。
+        import subprocess as _sp
+
+        _before = _sp.run(
+            ["git", "status", "--porcelain"], capture_output=True, text=True
+        ).stdout
+        temp_home812 = tempfile.mkdtemp(prefix="code888-smoke812-")
+        print("PHASE round8.12", flush=True)
+        d812 = run_tui(
+            temp_home812,
+            [
+                (1.5, b"/review\n"),
+                (4.0, b"n"),
+                (5.0, b"/quit\n"),
+            ],
+        )
+        s812 = "\n".join(render_screen(d812))
+        _after = _sp.run(
+            ["git", "status", "--porcelain"], capture_output=True, text=True
+        ).stdout
+        if " review (y accept" not in s812:
+            raise SystemExit(
+                "FAIL(round8.12): review overlay did not open\n"
+                "--- screen ---\n" + s812
+            )
+        if _before != _after:
+            raise SystemExit(
+                "FAIL(round8.12): review reject mutated the worktree\n"
+                "--- before ---\n" + _before + "--- after ---\n" + _after
+            )
         print(
             "SMOKE OK: round1 dialogue + round2 resume history + round3 path "
             "autocomplete + round4 /optimize backfill + round4b one-step undo "
@@ -733,6 +820,10 @@ def main() -> int:
             "+ round8.6b empty-composer up scroll "
             "+ round8.7a/b SGR-mouse fold + restore (S41) "
             "+ round8.8 SGR-mouse subtree search + jump (S43) "
+            "+ round8.9 slash esc keeps input (D36) "
+            "+ round8.10 idle esc no-op "
+            "+ round8.11 /review open + esc abort "
+            "+ round8.12 /review reject + worktree intact "
             "(clean exits on 1-3,5-7)"
         )
         return 0
@@ -763,6 +854,14 @@ def main() -> int:
             shutil.rmtree(temp_home86b, ignore_errors=True)
         if "temp_home87" in dir():
             shutil.rmtree(temp_home87, ignore_errors=True)
+        if "temp_home89" in dir():
+            shutil.rmtree(temp_home89, ignore_errors=True)
+        if "temp_home810" in dir():
+            shutil.rmtree(temp_home810, ignore_errors=True)
+        if "temp_home811" in dir():
+            shutil.rmtree(temp_home811, ignore_errors=True)
+        if "temp_home812" in dir():
+            shutil.rmtree(temp_home812, ignore_errors=True)
         if temp_home:
             shutil.rmtree(temp_home, ignore_errors=True)
 

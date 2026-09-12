@@ -69,7 +69,7 @@
 
 ### Wave 4 —— 交互与分发（体验封顶）
 
-- **刀 13（tui）：Esc 三段 + 审批视图**。D36 路由写死 + diff 审批 overlay（unified；接受/会话接受/拒绝/中止四键）+ resume transcript 预览 + hunk 接受/拒绝（接刀 10）。对照 codex bottom_pane/diff_render。门测：`test_tui` +20，真 TTY 冒烟 +4 轮。
+- **刀 13（tui）：Esc 三段 + 审批视图** ✅ **DONE 2026-09-12**：新单元 `code888.tui.escape`（`ResolveEscapeTarget` modal>task>composer>none 纯决策；confirm 门例外文档化）+ 新单元 `code888.tui.review`（`ReviewOpen/ReviewKey/ReviewReversePatch/ReviewRenderRows/ReviewTranscriptPreview` 纯状态机；关闭性决策未接受 hunks 经 core `ApplyPatch(reverse)` 恢复，默认全接受=零恢复；`kReviewMaxRows=400` 行帽）+ `efReviewOpen`/`/review`（slash 表 13→14）+ loop 注入（SessionHome/WorkRoot，换绑重注）+ 会话接受记忆。对照 codex bottom_pane/diff_render（借四键+hunk toggle+unified 义；拒执行审批同模态/拒 Esc 直杀）。门测：新 `tests/tui/test_review.lpr` **21 用例** + `test_app` +4（modal>task>composer>none 分层）+ `test_session` esc-slash 保输入改写 + slash 表 14 钉住；真 TTY 冒烟 +4 轮（8.9 slash-Esc 保输入 / 8.10 idle-Esc no-op / 8.11 review-Esc 中止 / 8.12 review-n 拒绝 + worktree 零误伤）。DoD：弹窗开着按 Esc 不杀任务 + 复核拒绝不改 worktree（门测/冒烟断言绿）。D36 落地 design-conventions §7 + tui CONTRACT §4.1。附带门禁修复（非本刀，独立提交）：core 精简掉 penalties/top_k 一等字段后 `fix(provider)`循先例切回 ExtraJson（`test_provider` 159 绿）。
 - **刀 14（tools/runtime）：Plan 闭环**。只读 plan agent（edit 全 deny，plans 目录除外）+ `plan_exit` 问询切 build + 高风险命令第二模型复核（D35，可配关）。对照 opencode plan mode + codex Guardian。门测 +14。
 - **刀 15（tools，新单元 tools.skill + promptlib 扩展）：Skills**。SKILL.md 磁盘发现（项目/全局）+ skill 按需加载工具 + 分级 subagent（explore 只读）。persona 目录管理面后移。 subunit 对照 opencode skill + codex skills。门测 +12。
 - **刀 16（server + tui）：扩展面**。命令三源合并（内置 + skill + MCP prompts 预留）+ keybind 配置 + IDE 上下文协议（selection/tab 引用经 server；扩展本体 TS 实现在本仓外，仓内只出协议面 Freeze）。对照 opencode command/keybinds/ide。门测 +10。

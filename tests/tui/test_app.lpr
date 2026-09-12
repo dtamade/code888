@@ -354,6 +354,68 @@ begin
   CheckEqual('hi/', St.Composer.Input.Text, 'slash appended');
 end;
 
+{ Wave 4 刀 13 (D36)：Esc 写死顺序 modal > task > composer > none }
+procedure TestEscapeModalOverTask;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  St.Status.State := 'running';
+  TuiDispatch(St, taTypeChar, 0, 'x', Fx);
+  St.Composer.SlashMode := True;
+  St.Mode := tmSlashMenu;
+  N := TuiDispatch(St, taEscape, 0, '', Fx);
+  CheckEqual(0, N, 'modal esc: no effect');
+  CheckFalse(St.Composer.SlashMode, 'slash menu closed');
+  CheckTrue(St.Status.State = 'running', 'task untouched by modal esc');
+end;
+
+procedure TestEscapeTaskOverComposer;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  St.Status.State := 'running';
+  TuiDispatch(St, taTypeChar, 0, 'do not lose?', Fx);
+  N := TuiDispatch(St, taEscape, 0, '', Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efCancelRun), 'task esc cancels run');
+  CheckTrue(St.Composer.Input.Text <> '', 'composer kept on task esc');
+end;
+
+procedure TestEscapeComposerAndNone;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  St.Status.State := 'idle';
+  TuiDispatch(St, taTypeChar, 0, 'scratch', Fx);
+  N := TuiDispatch(St, taEscape, 0, '', Fx);
+  CheckEqual(0, N, 'composer esc: no effect');
+  CheckEqual('', St.Composer.Input.Text, 'composer cleared');
+  N := TuiDispatch(St, taEscape, 0, '', Fx);
+  CheckEqual(0, N, 'clean idle esc: no-op');
+end;
+
+{ Wave 4 刀 13：/review 解析 + effect }
+procedure TestReviewSlash;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  CheckTrue(TuiCommandParse('/review') = tcReview, 'review parsed');
+  CheckEqual('/review', TuiCommandName(tcReview), 'review name');
+  St := TuiStateInit;
+  N := TuiDispatch(St, taSlashCommand, 0, '/review', Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efReviewOpen), 'review effect');
+end;
+
 { Dispatch：Enter 出队 run effect，composer 清空 }
 procedure TestEnterDispatch;
 var
@@ -488,6 +550,10 @@ begin
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);
+  T.Test('escape modal over task (wave4 knife13)', @TestEscapeModalOverTask);
+  T.Test('escape task over composer (wave4 knife13)', @TestEscapeTaskOverComposer);
+  T.Test('escape composer and none (wave4 knife13)', @TestEscapeComposerAndNone);
+  T.Test('review slash (wave4 knife13)', @TestReviewSlash);
   T.Test('slash help/compact (M13 S37)', @TestSlashHelpCompact);
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);

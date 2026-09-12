@@ -106,6 +106,13 @@ begin
     FSession.SetSnapshot(Snap);
     MaybeRestoreFold(Snap);
   end;
+  { Wave 4 刀 13：loop 注入——session 家目录（transcript 预览源）与工作根
+    （复核 diff 仓发现起点）；桥属性只读，注入失败留空=无预览/非仓态 }
+  if FBridge <> nil then
+  begin
+    FSession.SetSessionHome(FBridge.SessionHome);
+    FSession.SetWorkRoot(FBridge.SessionRoot);
+  end;
 end;
 
 { S41：会话 Id 变化 → 从桥缓存取回折叠并恢复（每会话只恢复一次）。
@@ -118,6 +125,9 @@ begin
   if ASnap.Id = FBoundSessionId then
     Exit;
   FBoundSessionId := ASnap.Id;
+  { Wave 4 刀 13：换绑即重注（/resume 跨根后预览/diff 起点同步新根） }
+  FSession.SetSessionHome(FBridge.SessionHome);
+  FSession.SetWorkRoot(FBridge.SessionRoot);
   FSession.RestoreFoldIds(FBridge.TakeFoldIds);
   FSyncedFoldJson := TuiFoldIdsToJson(FSession.FoldTreeIds);
 end;
@@ -225,6 +235,7 @@ begin
     efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
     efMermaidSetting: FSession.ApplyRenderMermaid(E.Payload);  { 刀 38：重投影 }
     efStatusNote: FSession.SetCopyHint(E.Payload);  { K102：切换反馈前插段 }
+    efReviewOpen: FSession.OpenReviewDiff;  { Wave 4 刀 13：/review 开复核 }
     efAnswerConfirm: FBridge.AnswerConfirm(E.Payload = 'approve',
       ConfirmFeedbackOf(E.Payload));  { B3a + B69 拒因 }
     efQuit:

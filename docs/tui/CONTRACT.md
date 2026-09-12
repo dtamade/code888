@@ -75,6 +75,8 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 | **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/…（表可实现期扩展） | → `TuiCommand` → runtime/session |
 | **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API |
 | Dispatch 模型 | Action → 同步 UI 状态 + Effects；Effect 才调 runtime | 可单测、无 IO |
+| **Esc 路由（D36）** | 写死顺序 modal > 运行中任务 > composer > 无操作；`ResolveEscapeTarget` 纯决策，confirm 门 Esc=拒绝在其分支先行消费不到路由；slash 菜单属可消解模态（Esc 关菜单保输入） | `code888.tui.escape` + app dispatch（对照 codex bottom_pane：借 modal-优先逐层义；拒其 Esc 直杀进程） |
+| **/review 变更复核** | `efReviewOpen` → `OpenReviewDiff`（core `DiffWorkingTree('HEAD')` 文件分组）；unified overlay + y 接受 / s 会话接受（本会话免问）/ n 拒绝 / Esc 中止；关闭性决策对未接受 hunks 经 core `ApplyPatch(reverse)` 恢复（默认全接受=零恢复）；transcript 预览经 `LoadSessionById` 尾部行 | `code888.tui.review`（纯状态机）+ session 装配（对照 codex diff_render：借四键+hunk toggle+unified 义；拒其与执行审批同模态） |
 | 状态行 command 段 | `status_line_command` 外进程 `/bin/sh -c`（stdin JSON `schema_version=1+cwd+trigger poll/state` 管道写，`BASH_ENV/ENV` 过滤后 `Env` 替换 + `GIT_OPTIONAL_LOCKS=0`/`GIT_TERMINAL_PROMPT=0`/`COLUMNS/LINES`，`NewProcessGroup` 超时 10s `MaxOutput` 64KiB，首行裁剪 `StatusStripEscapes/FirstLine`，`slCommand` 活性门 + 端锚间隔 + 失败 3 门，D1/D2/D3/D4 已兑现（刀 104/106），D5/D6 + wire/capability NO-GO（见 status-command-draft §2）） | `code888.tui.statusproc` + `core.process` |
 
 实现可分 **P6a→P6b→P6c**；**目标面以本表 + 本 CONTRACT 为准**。

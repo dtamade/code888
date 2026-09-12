@@ -26,6 +26,7 @@ uses
   code888.tui.scrollback.types,
   code888.tui.app.status,
   code888.tui.app.view,
+  code888.tui.escape,
   code888.tui.port;
 
 type
@@ -148,7 +149,9 @@ type
     efNeedDirList, efOptimizePrompt, efMermaidSetting, efStatusNote,
     { B3a：confirm 应答（Payload 'approve' = 批准，其余 = 拒绝；末位追加，
       既有序号不动） }
-    efAnswerConfirm);
+    efAnswerConfirm,
+    { Wave 4 刀 13：/review 开变更复核 overlay（loop 侧直调 OpenReviewDiff） }
+    efReviewOpen);
 
   TTuiEffect = record
     Kind: TTuiEffectKind;
@@ -176,7 +179,7 @@ type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
-    tcMermaid);
+    tcMermaid, tcReview);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -228,7 +231,8 @@ begin
   else if LName = 'optimize' then Result := tcOptimize
   else if LName = 'todo' then Result := tcTodo
   else if LName = 'plan' then Result := tcPlan
-  else if LName = 'mermaid' then Result := tcMermaid;
+  else if LName = 'mermaid' then Result := tcMermaid
+  else if LName = 'review' then Result := tcReview;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -247,6 +251,7 @@ begin
     tcTodo: Result := '/todo';
     tcPlan: Result := '/plan';
     tcMermaid: Result := '/mermaid [auto|on|off]';
+    tcReview: Result := '/review';
     else Result := 'unknown';
   end;
 end;
@@ -431,6 +436,10 @@ function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
             AState.Mermaid.Render := ParseRenderMermaid(LArg);
           Push(efMermaidSetting, RenderMermaidToStr(AState.Mermaid.Render));
         end;
+      tcReview:
+        { Wave 4 刀 13：/review 开变更复核 overlay（effect 经 loop 直调
+          OpenReviewDiff；session-accept 记忆命中时只开空态提示行） }
+        Push(efReviewOpen, '');
       tcHelp:
         { S37：打开命令菜单（slash 菜单即帮助中心；保持菜单态不清空） }
         begin
@@ -449,6 +458,7 @@ var
   LFound: Boolean;
   LI: Integer;
   LKeepMenu: Boolean;
+  LEsc: TEscapeState;
 
 begin
   LFound := False;
@@ -605,14 +615,28 @@ begin
       Push(efCancelRun, '');
     taEscape:
       begin
-        if AState.Composer.SlashMode then
-        begin
-          AState.Composer.SlashMode := False;
-          AState.Mode := tmNormal;
+        { D36 写死顺序经纯函数（modal > task > composer；确认门 Esc=拒绝
+          在 session 确认分支内先行消费，不到此处） }
+        LEsc.ModalOpen := AState.Composer.SlashMode;
+        LEsc.TaskActive := TuiTurnActive(AState.Status.State);
+        LEsc.ComposerDirty := (AState.Composer.Input.Text <> '') or
+          (AState.Subview <> svComposer);
+        case ResolveEscapeTarget(LEsc) of
+          etModal:
+          begin
+            AState.Composer.SlashMode := False;
+            AState.Mode := tmNormal;
+          end;
+          etTask:
+            Push(efCancelRun, '');
+          etComposer:
+          begin
+            AState.Composer.Input := TInputState.Empty;
+            if AState.Subview <> svComposer then
+              AState.Subview := svComposer;
+          end;
+          etNone: ;
         end;
-        AState.Composer.Input := TInputState.Empty;
-        if AState.Subview <> svComposer then
-          AState.Subview := svComposer;
       end;
     taTogglePanels:
       AState.PanelsVisible := not AState.PanelsVisible;

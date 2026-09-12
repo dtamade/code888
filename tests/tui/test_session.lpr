@@ -2456,7 +2456,8 @@ begin
   CheckTrue(Sess.State.Composer.SlashMode, 'slash on');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckFalse(Sess.State.Composer.SlashMode, 'slash off');
-  CheckEqual('', Sess.State.Composer.Input.Text, 'composer cleared');
+  { D36：slash 菜单为可消解模态——Esc 只关菜单，保留已输 '/' 可继续打字 }
+  CheckEqual('/', Sess.State.Composer.Input.Text, 'composer kept');
   Sess.Free;
 end;
 

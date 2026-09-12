@@ -20,6 +20,7 @@ unit code888.tui.session;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
@@ -50,6 +51,8 @@ uses
     （app/port 未重导出，签名必需）。 }
   code888.tui.app,
   code888.tui.app.status,
+  code888.tui.escape,
+  code888.tui.review,
   code888.tui.port,
   code888.tui.layout,
   code888.tui.scroll,
@@ -288,6 +291,15 @@ type
       ApplyStatusLine 注入 config 初值） }
     FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
     FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
+    { Wave 4 刀 13：变更复核 overlay（diff 审批四键 + hunk 选择；
+      数据经 workspace git 现取；恢复经 core ApplyPatch(reverse)） }
+    FReview: TReviewState;
+    FReviewSessionAccept: Boolean; { 本会话记住免问（session-accept 置位） }
+    { Wave 4 刀 13：resume transcript 预览（picker 选中驱动；id 缓存） }
+    FSessionHome: string;          { loop 注入（''=无预览） }
+    FWorkRoot: string;             { loop 注入（复核 diff 的仓发现起点） }
+    FPreviewId: string;
+    FPreviewLines: TStringArray;
     { K103：外进程状态段 runner（单槽持久线程 + 决策核注入式；launch 注入
       Configure，loop 每 tick Pump 活性门 + ConsumeDisplay 变更才 Apply） }
     FStatusRunner: TStatusCmdRunner;
@@ -523,6 +535,23 @@ type
       const ANow: string = '');
     procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
+    { Wave 4 刀 13：变更复核 overlay（/review 开；y/s/n/Esc + j/k/space；
+      恢复经 core ApplyPatch(reverse)，失败行内消息驻留） }
+    procedure OpenReviewDiff;
+    procedure CloseReview;
+    function ReviewOpen: Boolean;
+    function ReviewRowCount: Integer; { 测试：当前 overlay 行数 }
+    function ReviewKeyEvent(AKey: TReviewKey;
+      out AEffects: array of TTuiEffect): Integer;
+    function ApplyReviewDecision(
+      out AEffects: array of TTuiEffect): Integer;
+    function SelectedRecentId: string;
+    procedure RenderReviewOverlay(ABuf: TBuffer; const ALayout: TTuiLayout);
+    { Wave 4 刀 13：transcript 预览（选中驱动加载 + id 缓存；测试直调） }
+    procedure SetSessionHome(const AHome: string);
+    procedure SetWorkRoot(const ARoot: string);
+    procedure RefreshTranscriptPreview;
+    function RecentPreviewRows: TStringArray;
     { 刀 62 内部：分组/滚动模型/两段式删除 }
     function PickerNowIso: string;
     function PickerDayNum(const ADatePart: string): Int64;
@@ -619,13 +648,15 @@ type
 implementation
 
 uses
-  nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
   nextpas.core.text.width,
   nextpas.core.exception,
   nextpas.core.fs,
+  nextpas.core.git.intf,
+  nextpas.core.git.base,
   code888.protocol,
+  code888.workspace.git,
   code888.tui.motion,
   code888.tui.syntax,
   code888.tui.app.view,
@@ -1753,7 +1784,14 @@ begin
   if not FState.Recent.Open then
     Exit;
   PickerDisplayModel(LTotal, LSelRow);
+  { Wave 4 刀 13：预览行预留（缓存行 + 分隔行，上限 7） }
   LBoxH := 1 + kVisRows;
+  if System.Length(FPreviewLines) > 0 then
+  begin
+    LBoxH := LBoxH + System.Length(FPreviewLines) + 1;
+    if LBoxH > ALayout.Scrollback.Height - 2 then
+      LBoxH := ALayout.Scrollback.Height - 2;
+  end;
   LBox := BottomBox(ALayout, 64, LBoxH);
   LBoxW := LBox.Width;
   LX := LBox.X;
@@ -1868,6 +1906,259 @@ begin
   { K62 空态：过滤无匹配提示行 }
   if System.Length(FRecentFiltered) = 0 then
     ABuf.SetString(LX + 2, LRow, '(no matches)', ThemeStyleDim(FTheme));
+  { Wave 4 刀 13：transcript 预览（选中会话尾部行；缓存行直绘） }
+  if System.Length(FPreviewLines) > 0 then
+  begin
+    ABuf.SetString(LX + 2, LRow, '--- preview ---', ThemeStyleDim(FTheme));
+    Inc(LRow);
+    for LDisp := 0 to High(FPreviewLines) do
+    begin
+      if LRow >= LY + LBoxH then
+        Break;
+      ABuf.SetString(LX + 2, LRow, FPreviewLines[LDisp], ThemeStyleDim(FTheme));
+      Inc(LRow);
+    end;
+  end;
+end;
+
+{ Wave 4 刀 13：变更复核 overlay + transcript 预览装配 }
+
+procedure TuiSession.SetSessionHome(const AHome: string);
+begin
+  FSessionHome := AHome;
+  FPreviewId := '';
+  SetLength(FPreviewLines, 0);
+end;
+
+procedure TuiSession.SetWorkRoot(const ARoot: string);
+begin
+  FWorkRoot := ARoot;
+end;
+
+function TuiSession.SelectedRecentId: string;
+begin
+  Result := '';
+  if not FState.Recent.Open then
+    Exit;
+  if (FState.Recent.Sel < 0) or
+    (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
+    Exit;
+  Result := FRecentMetas[FRecentFiltered[FState.Recent.Sel]].Id;
+end;
+
+procedure TuiSession.RefreshTranscriptPreview;
+var
+  Id: string;
+  S: TSession;
+  Snap: TSessionSnapshot;
+begin
+  Id := SelectedRecentId;
+  if Id = FPreviewId then
+    Exit;
+  FPreviewId := Id;
+  SetLength(FPreviewLines, 0);
+  if (Id = '') or (FSessionHome = '') then
+    Exit;
+  try
+    S := code888.session.LoadSessionById(FSessionHome, Id);
+  except
+    Exit;
+  end;
+  try
+    try
+      Snap := S.SnapshotOf('preview');
+      FPreviewLines := ReviewTranscriptPreview(Snap.Messages, 6);
+    except
+      SetLength(FPreviewLines, 0);
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+function TuiSession.RecentPreviewRows: TStringArray;
+begin
+  Result := Copy(FPreviewLines, 0, System.Length(FPreviewLines));
+end;
+
+function TuiSession.ReviewOpen: Boolean;
+begin
+  Result := FReview.Open;
+end;
+
+function TuiSession.ReviewRowCount: Integer;
+var
+  Rows: TStringArray;
+begin
+  if not FReview.Open then
+    Exit(0);
+  Rows := ReviewRenderRows(FReview);
+  Result := System.Length(Rows);
+end;
+
+procedure TuiSession.OpenReviewDiff;
+var
+  RepoPath: string;
+  Core: nextpas.core.git.intf.IGitRepositoryExt;
+  D: nextpas.core.git.base.TGitDiff;
+  Hunks: TReviewHunkArray;
+  F, H, N: Integer;
+begin
+  if FReviewSessionAccept then
+  begin
+    code888.tui.review.ReviewOpen(FReview, [], True);
+    FReview.Message := 'session-accepted: review skipped (esc closes)';
+    Exit;
+  end;
+  try
+    RepoPath := code888.workspace.git.GitDiscoverRepository(FWorkRoot);
+  except
+    RepoPath := '';
+  end;
+  if RepoPath = '' then
+  begin
+    code888.tui.review.ReviewOpen(FReview, [], True);
+    FReview.Message := 'not a git repository';
+    Exit;
+  end;
+  try
+    Core := code888.workspace.git.OpenCoreRepository(RepoPath)
+      as nextpas.core.git.intf.IGitRepositoryExt;
+    D := Core.DiffWorkingTree('HEAD');
+  except
+    on E: Exception do
+    begin
+      code888.tui.review.ReviewOpen(FReview, [], True);
+      FReview.Message := 'diff failed: ' + E.Message;
+      Exit;
+    end;
+  end;
+  SetLength(Hunks, 0);
+  for F := 0 to High(D.Files) do
+    for H := 0 to High(D.Files[F].Hunks) do
+    begin
+      if Length(D.Files[F].Hunks[H].Lines) = 0 then
+        Continue;
+      N := Length(Hunks);
+      SetLength(Hunks, N + 1);
+      Hunks[N].FileOld := D.Files[F].OldPath;
+      Hunks[N].FileNew := D.Files[F].NewPath;
+      Hunks[N].OldStart := D.Files[F].Hunks[H].OldStart;
+      Hunks[N].OldCount := D.Files[F].Hunks[H].OldCount;
+      Hunks[N].NewStart := D.Files[F].Hunks[H].NewStart;
+      Hunks[N].NewCount := D.Files[F].Hunks[H].NewCount;
+      Hunks[N].Header := D.Files[F].Hunks[H].Header;
+      Hunks[N].Lines := Copy(D.Files[F].Hunks[H].Lines, 0,
+        Length(D.Files[F].Hunks[H].Lines));
+    end;
+  code888.tui.review.ReviewOpen(FReview, Hunks, True);
+end;
+
+procedure TuiSession.CloseReview;
+begin
+  ReviewClose(FReview);
+end;
+
+function TuiSession.ApplyReviewDecision(out AEffects: array of TTuiEffect): Integer;
+var
+  Patch, RepoPath: string;
+  Core: nextpas.core.git.intf.IGitRepositoryExt;
+
+  procedure PushCancel;
+  begin
+    if Result < System.Length(AEffects) then
+    begin
+      AEffects[Result].Kind := efCancelRun;
+      AEffects[Result].Payload := '';
+    end;
+    Inc(Result);
+  end;
+
+begin
+  Result := 0;
+  case FReview.Decision of
+    rdAccept, rdSessionAccept, rdReject:
+    begin
+      { Wave 4 刀 13：会话接受记忆——本会话后续 /review 直开空态提示，
+        不再拉 diff（OpenReviewDiff 首行守卫消费） }
+      if FReview.Decision = rdSessionAccept then
+        FReviewSessionAccept := True;
+      Patch := ReviewReversePatch(FReview);
+      if Patch <> '' then
+      begin
+        try
+          RepoPath := code888.workspace.git.GitDiscoverRepository(FWorkRoot);
+          Core := code888.workspace.git.OpenCoreRepository(RepoPath)
+            as nextpas.core.git.intf.IGitRepositoryExt;
+          Core.ApplyPatch(Patch);
+        except
+          on E: Exception do
+          begin
+            FReview.Message := 'restore failed: ' + E.Message;
+            FReview.Decision := rdNone;
+            Exit(0);
+          end;
+        end;
+      end;
+      ReviewClose(FReview);
+    end;
+    rdAbort:
+    begin
+      ReviewClose(FReview);
+      PushCancel;
+    end;
+  end;
+end;
+
+function TuiSession.ReviewKeyEvent(AKey: TReviewKey;
+  out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := 0;
+  if not FReview.Open then
+    Exit;
+  if ReviewKey(FReview, AKey) then
+    Result := ApplyReviewDecision(AEffects);
+end;
+
+procedure TuiSession.RenderReviewOverlay(ABuf: TBuffer;
+  const ALayout: TTuiLayout);
+var
+  Rows: TStringArray;
+  LBoxH, LX, LY, LRow, I: Integer;
+  LBox: TRect;
+  LHint: string;
+begin
+  if not FReview.Open then
+    Exit;
+  Rows := ReviewRenderRows(FReview);
+  LBoxH := System.Length(Rows) + 3;
+  if LBoxH < 5 then
+    LBoxH := 5;
+  LBox := BottomBox(ALayout, 76, LBoxH);
+  LX := LBox.X;
+  LY := LBox.Y;
+  ABuf.SetString(LX + 2, LY, ' review (y accept / s session / n reject / esc abort; j/k move, space toggle) ',
+    ThemeStyleFocus(FTheme));
+  LRow := LY + 1;
+  for I := 0 to High(Rows) do
+  begin
+    if LRow >= LY + LBoxH - 2 then
+      Break;
+    ABuf.SetString(LX + 2, LRow, Rows[I], ThemeStyleText(FTheme));
+    Inc(LRow);
+  end;
+  if FReview.Message <> '' then
+    LHint := FReview.Message
+  else
+    case FReview.Decision of
+      rdAccept: LHint := 'accepted';
+      rdSessionAccept: LHint := 'session-accepted';
+      rdReject: LHint := 'rejected';
+      rdAbort: LHint := 'aborted';
+    else
+      LHint := 'j/k move · space toggle · y/s/n/esc decide';
+    end;
+  ABuf.SetString(LX + 2, LY + LBoxH - 1, LHint, ThemeStyleDim(FTheme));
 end;
 
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }
@@ -1945,6 +2236,8 @@ begin
     end;
   FState.Recent.Open := System.Length(AMetas) > 0;
   RebuildPickerFilter;
+  FPreviewId := '';
+  RefreshTranscriptPreview;
 end;
 
 { S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0 }
@@ -3040,6 +3333,39 @@ begin
       Exit(0);
     end;
   end;
+  { Wave 4 刀 13：复核 overlay 开时独占键路（y/s/n/Esc + j/k/space；
+    其余忽略；Esc=abort 经 ReviewKey 产决策 effect） }
+  if FReview.Open then
+  begin
+    Result := 0;
+    case AEv.Code of
+      kcUp:
+        Exit(ReviewKeyEvent(rkUp, AEffects));
+      kcDown:
+        Exit(ReviewKeyEvent(rkDown, AEffects));
+      kcTab:
+        Exit(ReviewKeyEvent(rkToggle, AEffects));
+      kcEsc:
+        Exit(ReviewKeyEvent(rkAbort, AEffects));
+      kcChar:
+        if (AEv.Ch = Ord('j')) or (AEv.Ch = Ord('J')) then
+          Exit(ReviewKeyEvent(rkDown, AEffects))
+        else if (AEv.Ch = Ord('k')) or (AEv.Ch = Ord('K')) then
+          Exit(ReviewKeyEvent(rkUp, AEffects))
+        else if AEv.Ch = 32 then
+          Exit(ReviewKeyEvent(rkToggle, AEffects))
+        else if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
+          Exit(ReviewKeyEvent(rkAccept, AEffects))
+        else if (AEv.Ch = Ord('s')) or (AEv.Ch = Ord('S')) then
+          Exit(ReviewKeyEvent(rkSessionAccept, AEffects))
+        else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
+          Exit(ReviewKeyEvent(rkReject, AEffects))
+        else
+          Exit(0);
+    else
+      Exit(0);
+    end;
+  end;
   { S22 对话模态：↑↓ 选动作 / Enter 执行选中 / Esc 关闭（其余键忽略） }
   if FState.Modal.Root <> '' then
   begin
@@ -3227,6 +3553,7 @@ begin
           Result := ApplyAction(taRecentSelPrev,
             System.Length(FRecentFiltered), '', AEffects);
           PickerEnsureVisible;
+          RefreshTranscriptPreview;
         end;
       kcDown:
         begin
@@ -3235,18 +3562,21 @@ begin
           Result := ApplyAction(taRecentSelNext,
             System.Length(FRecentFiltered), '', AEffects);
           PickerEnsureVisible;
+          RefreshTranscriptPreview;
         end;
       kcHome:
         begin
           FDeleteArmSel := -1;
           FState.Recent.Sel := 0;
           FRecentScrollTop := 0;   { Home 绝对回顶；纯状态，零 effect }
+          RefreshTranscriptPreview;
         end;
       kcEnd:
         begin
           FDeleteArmSel := -1;
           FState.Recent.Sel := System.Length(FRecentFiltered) - 1;
           PickerEnsureVisible;   { 纯状态，零 effect }
+          RefreshTranscriptPreview;
         end;
       kcEnter:
         if (FState.Recent.Sel >= 0) and
@@ -3261,6 +3591,7 @@ begin
             FState.Recent.Filter := System.Copy(FState.Recent.Filter, 1,
               System.Length(FState.Recent.Filter) - 1);
           RebuildPickerFilter;
+          RefreshTranscriptPreview;
         end;
       kcChar:
         begin
@@ -3283,6 +3614,7 @@ begin
             FState.Recent.Filter := FState.Recent.Filter +
               UTF8EncodeToStr(AEv.Ch);
             RebuildPickerFilter;
+            RefreshTranscriptPreview;
           end;
         end;
     else
@@ -3297,6 +3629,13 @@ begin
     case AEv.Code of
       kcUp: Exit(ApplyAction(taSlashPrev, SlashMatchCount, '', AEffects));
       kcDown: Exit(ApplyAction(taSlashNext, SlashMatchCount, '', AEffects));
+      { D36：slash 菜单为可消解模态，Esc 关闭（此前直落吞键） }
+      kcEsc:
+        begin
+          FState.Composer.SlashMode := False;
+          FState.Mode := tmNormal;
+          Exit(0);
+        end;
       kcEnter:
         if FState.Slash.Filter = '' then
         begin
@@ -5370,6 +5709,9 @@ begin
   RenderSubview(ABuf, L);
   if FConfirmOpen then
     RenderConfirmBox(ABuf, L);
+  { Wave 4 刀 13：复核 overlay 最顶（模态/确认之上；决策键独占） }
+  if FReview.Open then
+    RenderReviewOverlay(ABuf, L);
 end;
 
 function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;

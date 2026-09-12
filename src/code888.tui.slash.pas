@@ -60,6 +60,7 @@ begin
   Add('/continue', sgRun, '▶', '继续');
   Add('/optimize', sgRun, '✦', '优化提示词');
   Add('/cancel', sgRun, '✕', '取消');
+  Add('/review', sgRun, '☰', '复核变更');
   Add('/panels', sgView, '⊞', '面板开关');
   Add('/status', sgView, '⚙', '状态');
   Add('/todo', sgView, '☑', '待办视图');
