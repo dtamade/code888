@@ -163,12 +163,16 @@ flowchart LR
     D -->|worktree| W{第二个参数 = list/create/remove?}
     W -->|是| X[收集 worktree 子命令参数]
     W -->|否| I
+    D -->|permission| V{第二个参数 = rules?}
+    V -->|是| Z[收集 permission rules 参数]
+    V -->|否| I
     D -->|未知| I
     F --> J[返回 TCliCommand.Analyze]
     H --> K[返回 TCliCommand.ServerLsp]
     P --> Q[返回 TCliCommand.Doctor / Completion]
     T --> R[返回 TCliCommand.SessionList]
     X --> Y[返回 TCliCommand.WorktreeList / Create / Remove]
+    Z --> AA[返回 TCliCommand.PermissionRules]
 ```
 
 ### 4.3 非交互输出格式层与入口标签（M11 深化）
@@ -215,8 +219,6 @@ nextpas.core
 - cli **依赖** runtime / tools / server（分发）+ provider 装配 + workspace.permission（与 `module-registry.md` cli 行一致）
 - cli **被**用户 / VSCode 插件 / 脚本调用
 - cli **禁止**直连 git/http、写 Session（见 bridge cli 行）
-- cli **禁止**反向依赖 tools / workspace / session / provider / protocol
-- cli **禁止**直接使用 nextpas.core 的 fs / git / http / tui 能力，仅允许 process（ParamStr）
 
 ## 6. 状态机（cli 无状态）
 
