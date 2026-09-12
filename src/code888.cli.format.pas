@@ -208,14 +208,15 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor completion';
+  Result := 'version help analyze session worktree tui server doctor completion export';
 end;
 
 function CompletionOptionWords: string;
 begin
   Result := '-r -c -s --resume --continue --session-id --config --tools --format ' +
     '--allow --deny --profile --sandbox --provider --output-last-message ' +
-    '--stdio --out --addr --port --uds --ref --materializer --mode';
+    '--stdio --out --addr --port --uds --ref --materializer --mode ' +
+    '--session --sanitize --raw --share-link';
 end;
 
 function CompletionBashWords: string;
@@ -265,6 +266,9 @@ begin
   WriteLn('  analyze <prompt…>  Run a single analysis turn (uses session store)');
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  session list     List sessions under the current workspace');
+  WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
+  WriteLn('                   Sanitized full-session export (sanitize on by default;');
+  WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  worktree list    List managed worktrees under the current repository');
   WriteLn('  worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]');
   WriteLn('                   Create a managed worktree (.code888/worktrees/)');

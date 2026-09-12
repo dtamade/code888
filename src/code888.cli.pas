@@ -41,6 +41,7 @@ const
   ccDoctor = code888.cli.base.ccDoctor;
   ccCompletion = code888.cli.base.ccCompletion;
   ccSessionList = code888.cli.base.ccSessionList;
+  ccExport = code888.cli.base.ccExport;
   ccWorktreeList = code888.cli.base.ccWorktreeList;
   ccWorktreeCreate = code888.cli.base.ccWorktreeCreate;
   ccWorktreeRemove = code888.cli.base.ccWorktreeRemove;
@@ -525,6 +526,11 @@ begin
     WriteLn(StdErr, 'error: session list only supports --format plain|json');
     Exit(1);
   end;
+  if (Cmd = ccExport) and (Fmt <> 'plain') then
+  begin
+    WriteLn(StdErr, 'error: export takes no --format (single JSON document)');
+    Exit(1);
+  end;
   if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor, ccSessionList,
     ccWorktreeList]) and
     (Length(Rest) > 0) then
@@ -582,6 +588,13 @@ begin
       Exit(CliCompletion(Rest));
     ccSessionList:
       Exit(CliSessionList(Fmt));
+    ccExport:
+      begin
+        if Cfg <> nil then
+          Exit(CliExport(Rest, Cfg.GetStr('share', '')))
+        else
+          Exit(CliExport(Rest, ''));
+      end;
     ccWorktreeList:
       Exit(CliWorktreeList(Rest));
     ccWorktreeCreate:

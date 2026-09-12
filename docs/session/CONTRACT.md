@@ -222,6 +222,26 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
   `tests/runtime/test_checkpoint_wire.lpr` **6 用例**（默认关/每 prompt/
   轨迹模式/联合回滚/真仓 untracked/非 git）；protocol 稳定集 +2。  
 
+### 6.3.3 脱敏导出与分享三态（Wave 4 刀 18）
+
+> 对照：opencode export（借按值打标脱敏）+ opencode share
+> （借 manual/auto/disabled 三态名）；拒云 relay（link 恒拒，理由诚实）+
+> 拒 part-schema 耦合（行级文本脱敏不跟踪 part 类型）；实现不 `uses` 对照仓。
+
+- **归属**：新单元 `code888.session.export`（纯扫描 + 薄装配；只读
+  `events.jsonl`，落盘只在调用方 CLI `--out`）。
+- **脱敏**：`SanitizeText`（secret 键 `:`/`=` 形 + `Bearer` + PEM 整块；
+  JSON `\"` 转义与 `\n` 转义双形识别；标记无引号反斜杠，行替换恒保
+  JSON 合法；干净文本逐字节一致；计数回注）。
+- **导出**：`ExportSessionToJson`（`ExportDoc{version:1,session,workspace,
+  sanitized,redactions,destination,events[]}`；坏行/8MB 超限 fail-closed
+  无半文档；`destination=link` 先过三态门）。
+- **三态**：`TShareMode` + `ResolveShareMode`（空=manual；未知→disabled+
+  理由）+ env `CODE888_SHARE` 覆盖；`ShareLinkAllowed`（file 恒放行，
+  link 三态恒拒各给其理由）。
+- 门测：`tests/session/test_session.lpr` **+8**（JSON 对/env 对/
+  Bearer+PEM 双形/干净一致/脱敏往返/raw 保留/缺席 fail-closed/三态骨架）。
+
 ### 6.3.1 三仓对照（实现结论 · 含 borrow/refuse）
 
 | 轴 | codex | opencode | grok-build | **code888 选择** | 借鉴 / 拒绝 |

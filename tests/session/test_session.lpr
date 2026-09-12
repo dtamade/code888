@@ -20,11 +20,16 @@ uses
   code888.session,
   code888.session.core,
   code888.session.checkpoint,
+  code888.session.export,
+  nextpas.core.json,
+  nextpas.core.json.types,
+  nextpas.core.json.value,
   code888.session.migration;
 
 var
   T: TTestSuite;
   GHome: string;
+  K18Seq: Integer = 0;
 
 procedure TestCreateAndAppend;
 var
@@ -3513,6 +3518,175 @@ begin
   end;
 end;
 
+{ ── Wave 4 刀 18：脱敏导出 + 分享三态 ──────────────────────────────── }
+
+function K18Home: string;
+begin
+  Inc(K18Seq);
+  Result := GetTempDir + 'code888-exp-' + IntToStr(GetTickCount64) +
+    '-' + IntToStr(K18Seq);
+end;
+
+{ JSON 键值形：值一标，行仍合法 JSON }
+procedure TestExportSanitizeJsonPair;
+var
+  Doc: IJsonDocument;
+  Out: string;
+  N: Integer;
+begin
+  Out := SanitizeText('{"api_key": "sk-live-abc123", "user": "bob"}', N);
+  CheckTrue(Pos('sk-live-abc123', Out) = 0, 'secret gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'marker present');
+  CheckTrue(Pos('"user": "bob"', Out) > 0, 'clean field kept');
+  CheckTrue(N >= 1, 'counted');
+  CheckTrue(TryJsonParse(Out, Doc), 'still valid JSON');
+end;
+
+{ env 形：PASSWORD/TOKEN 值一标，普通变量不动 }
+procedure TestExportSanitizeEnvPair;
+var
+  Out: string;
+  N: Integer;
+begin
+  Out := SanitizeText('PASSWORD=hunter2', N);
+  CheckEqual('PASSWORD=[redacted]', Out, 'env pair redacted');
+  Out := SanitizeText('export TOKEN="tok-9"', N);
+  CheckTrue(Pos('tok-9', Out) = 0, 'quoted env redacted');
+  Out := SanitizeText('PATH=/usr/bin:/bin', N);
+  CheckEqual('PATH=/usr/bin:/bin', Out, 'clean env kept');
+  CheckEqual(Int64(0), Int64(N), 'clean count zero');
+end;
+
+{ Bearer + PEM 整块 }
+procedure TestExportSanitizeBearerPkey;
+var
+  Out: string;
+  N: Integer;
+  Doc: IJsonDocument;
+begin
+  Out := SanitizeText('Authorization: Bearer abc.def.ghi', N);
+  CheckTrue(Pos('abc.def.ghi', Out) = 0, 'bearer gone');
+  CheckTrue(Pos('Bearer [redacted]', Out) > 0, 'scheme kept');
+  Out := SanitizeText('k:' + #10 +
+    '-----BEGIN RSA PRIVATE KEY-----' + #10 + 'MIIBordo' + #10 +
+    '-----END RSA PRIVATE KEY-----' + #10 + 'tail', N);
+  CheckTrue(Pos('MIIBordo', Out) = 0, 'key body gone');
+  CheckTrue(Pos('BEGIN', Out) = 0, 'key markers gone');
+  CheckTrue(Pos('[redacted:private-key]', Out) > 0, 'pkey marker');
+  CheckTrue(Pos('tail', Out) > 0, 'surrounding kept');
+  { JSON 转义形（events.jsonl 行内）：同串有界，不吞行尾 }
+  Out := SanitizeText(
+    '{"k": "-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----", "a": 1}',
+    N);
+  CheckTrue(Pos('MIIB', Out) = 0, 'escaped key gone');
+  CheckTrue(Pos('"a": 1', Out) > 0, 'escaped tail kept');
+  CheckTrue(TryJsonParse(Out, Doc), 'escaped still valid JSON');
+end;
+
+{ 干净散文逐字节一致（无分隔符的 token/monkey/secrets 不误杀） }
+procedure TestExportSanitizeClean;
+var
+  S, Out: string;
+  N: Integer;
+begin
+  S := 'the token expired, retry; monkey business; secrets of the universe';
+  Out := SanitizeText(S, N);
+  CheckEqual(S, Out, 'clean text identical');
+  CheckEqual(Int64(0), Int64(N), 'zero redactions');
+end;
+
+procedure K18MakeSecretSession(const AHome, AId: string);
+var
+  S: TSession;
+begin
+  S := TSession.Create(AId, '/proj/exp');
+  try
+    S.EnablePersist(AHome, '');
+    S.RecordMessage(MakeTextMessage('m1', mrUser,
+      'deploy with "api_key": "sk-SECRET-1" now'), 'unit');
+    S.RecordMessage(MakeTextMessage('m2', mrAssistant, 'done'), 'unit');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+end;
+
+{ 脱敏往返：真会话落盘 → 导出无密钥 + 计数 + 文档合法 }
+procedure TestExportSanitizedRoundtrip;
+var
+  Home, Json, Err: string;
+  Doc: IJsonDocument;
+  R: TJsonValue;
+begin
+  Home := K18Home;
+  K18MakeSecretSession(Home, 'expsan');
+  CheckTrue(ExportSessionToJson(Home, 'expsan', True, edFile, smManual,
+    Json, Err), 'export ok: ' + Err);
+  CheckTrue(Pos('sk-SECRET-1', Json) = 0, 'secret absent');
+  CheckTrue(Pos('[redacted]', Json) > 0, 'marker in doc');
+  CheckTrue(TryJsonParse(Json, Doc), 'doc parses');
+  R := Doc.Root.ObjectGet('sanitized');
+  CheckTrue(R.IsValid and (R.Kind = jnkBool) and R.AsBool, 'sanitized flag');
+  R := Doc.Root.ObjectGet('redactions');
+  CheckTrue(R.IsValid and (R.AsInt >= 1), 'redactions counted');
+  CheckTrue(Pos('"session":"expsan"', Json) > 0, 'session echoed');
+end;
+
+{ --raw 可观测：显式关脱敏即保留原文（逃生口诚实） }
+procedure TestExportRawKeeps;
+var
+  Home, Json, Err: string;
+begin
+  Home := K18Home;
+  K18MakeSecretSession(Home, 'expraw');
+  CheckTrue(ExportSessionToJson(Home, 'expraw', False, edFile, smManual,
+    Json, Err), 'raw export ok: ' + Err);
+  CheckTrue(Pos('sk-SECRET-1', Json) > 0, 'raw keeps secret');
+  CheckTrue(Pos('"sanitized":false', Json) > 0, 'raw flagged');
+end;
+
+{ 缺席/非法 fail-closed（无盘碰错值，无半文档） }
+procedure TestExportMissing;
+var
+  Home, Json, Err: string;
+begin
+  Home := K18Home;
+  CheckFalse(ExportSessionToJson(Home, 'nope-xyz', True, edFile, smManual,
+    Json, Err), 'missing fails');
+  CheckTrue(Pos('not found', Err) > 0, 'missing named');
+  CheckEqual('', Json, 'no partial doc');
+  CheckFalse(ExportSessionToJson(Home, 'bad/id', True, edFile, smManual,
+    Json, Err), 'invalid fails');
+  CheckTrue(Pos('invalid session id', Err) > 0, 'invalid named');
+end;
+
+{ 三态骨架：归一 + link 三理由 + disabled 下本地导出仍行 }
+procedure TestExportShareModes;
+var
+  M: TShareMode;
+  Reason, Json, Err, Home: string;
+begin
+  CheckTrue(ResolveShareMode('', M, Reason), 'empty ok');
+  CheckTrue(M = smManual, 'default manual');
+  CheckTrue(ResolveShareMode('AUTO', M, Reason), 'case-insensitive');
+  CheckTrue(M = smAuto, 'auto parsed');
+  CheckFalse(ResolveShareMode('bogus', M, Reason), 'unknown rejected');
+  CheckTrue(M = smDisabled, 'unknown fail-closed disabled');
+  CheckTrue(Pos('fail-closed', Reason) > 0, 'reason honest');
+  CheckFalse(ShareLinkAllowed(smDisabled, Reason), 'disabled link refused');
+  CheckEqual('sharing is disabled in configuration', Reason, 'disabled reason');
+  CheckFalse(ShareLinkAllowed(smManual, Reason), 'manual link refused');
+  CheckTrue(Pos('no share relay', Reason) > 0, 'manual reason');
+  CheckFalse(ShareLinkAllowed(smAuto, Reason), 'auto link refused');
+  Home := K18Home;
+  K18MakeSecretSession(Home, 'expshare');
+  CheckTrue(ExportSessionToJson(Home, 'expshare', True, edFile, smDisabled,
+    Json, Err), 'disabled keeps local export: ' + Err);
+  CheckFalse(ExportSessionToJson(Home, 'expshare', True, edLink, smDisabled,
+    Json, Err), 'disabled link export refused');
+  CheckTrue(Pos('disabled', Err) > 0, 'link reason surfaces');
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -3601,6 +3775,14 @@ begin
   T.Test('ckpt archive child', @TestCkptArchiveChild);
   T.Test('ckpt rollback to newer fails', @TestCkptRollbackToNewer);
   T.Test('ckpt count', @TestCkptCount);
+  T.Test('export sanitize json pair (k18)', @TestExportSanitizeJsonPair);
+  T.Test('export sanitize env pair (k18)', @TestExportSanitizeEnvPair);
+  T.Test('export sanitize bearer+pkey (k18)', @TestExportSanitizeBearerPkey);
+  T.Test('export sanitize clean identical (k18)', @TestExportSanitizeClean);
+  T.Test('export sanitized roundtrip (k18)', @TestExportSanitizedRoundtrip);
+  T.Test('export raw keeps (k18)', @TestExportRawKeeps);
+  T.Test('export missing fail-closed (k18)', @TestExportMissing);
+  T.Test('export share tri-state (k18)', @TestExportShareModes);
   if not T.Run then
     Halt(1);
 end.

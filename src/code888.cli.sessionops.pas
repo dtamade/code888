@@ -12,6 +12,10 @@ function CliResume(const SessId: string): Integer;
 function CliContinue: Integer;
 function CliSessionId(const SessId: string): Integer;
 function CliSessionList(const Fmt: string): Integer;
+{ Wave 4 刀 18：脱敏导出（ARest 旗标 + AShareCfg=配置 share 串，可空；
+  脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
+function CliExport(const ARest: array of string;
+  const AShareCfg: string): Integer;
 function CliDoctor(const Fmt: string): Integer;
 function CliCompletion(const ARest: array of string): Integer;
 
@@ -20,7 +24,9 @@ implementation
 uses
   nextpas.core.exception,
   nextpas.core.fs,
+  code888.cli.parse,
   code888.session,
+  code888.session.export,
   code888.cli.base,
   code888.cli.format,
   code888.cli.support;
@@ -196,6 +202,50 @@ begin
   end;
   WriteLn(StdErr, 'error: completion unsupported shell: ', Shell);
   Exit(5);
+end;
+
+{ Wave 4 刀 18：脱敏导出实现（退出码：0 成；1 用法/缺席；2 损坏/落盘失败；
+  3 分享门拒绝）。脱敏默认开（--raw 显式关）；消毒失败零落盘。 }
+function CliExport(const ARest: array of string;
+  const AShareCfg: string): Integer;
+var
+  SessId, OutPath, Doc, Err: string;
+  Sanitize, ShareLink: Boolean;
+  Dest: TExportDestination;
+begin
+  if not ParseExportOptions(ARest, SessId, OutPath, Sanitize, ShareLink, Err) then
+  begin
+    WriteLn(StdErr, 'error: export: ', Err);
+    Exit(1);
+  end;
+  Dest := edFile;
+  if ShareLink then
+    Dest := edLink;
+  if not ExportSessionToJson(Code888Home, SessId, Sanitize, Dest,
+    EffectiveShareMode(AShareCfg), Doc, Err) then
+  begin
+    WriteLn(StdErr, 'error: export: ', Err);
+    if Pos('refused', Err) > 0 then
+      Exit(3);
+    if Pos('not found', Err) > 0 then
+      Exit(1);
+    Exit(2);
+  end;
+  if OutPath <> '' then
+  begin
+    try
+      WriteFileText(OutPath, Doc);
+    except
+      on E: Exception do
+      begin
+        WriteLn(StdErr, 'error: export: cannot write ', OutPath);
+        Exit(2);
+      end;
+    end;
+    Exit(0);
+  end;
+  WriteLn(Doc);
+  Result := 0;
 end;
 
 end.

@@ -42,6 +42,7 @@ type
     ccDoctor,        // code888 doctor（M11：环境自检，退出 4）
     ccCompletion,    // code888 completion <shell>（M11：补全脚本，退出 5）
     ccSessionList,    // code888 session list（D19：当前 workspace 会话列表）
+    ccExport,         // code888 export --session <id> [--out][--raw][--share-link]（刀 18：脱敏全量导出，脱敏默认开；link 恒拒）
     ccWorktreeList,   // code888 worktree list（B154：cwd 仓库托管树列表）
     ccWorktreeCreate, // code888 worktree create <name> [--ref][--materializer]（B154）
     ccWorktreeRemove, // code888 worktree remove <id>（B154）
@@ -70,6 +71,7 @@ function RunCli(args: array of string): int;
 6. 匹配 `server schema` → 返回 `ccServerSchema`（静态 JSON Schema 输出）
 7. 匹配 `doctor` / `completion` → 运维子命令（环境自检 / shell 补全脚本）
 8. 匹配 `session list` → 返回 `ccSessionList`（D19：当前 workspace-key 会话列表）
+8b. 匹配 `export` → 返回 `ccExport`（刀 18：`--session` 必需；脱敏默认开/`--raw` 显式关/`--out` 落盘/`--share-link` 走分享三态门恒拒；退出 0/1/2/3）
 9. 匹配 `worktree list|create|remove|apply` → 返回 `ccWorktreeList`/`ccWorktreeCreate`/`ccWorktreeRemove`/`ccWorktreeApply`（B154/B172：cwd 仓库托管树；参数语义各分支严格校验）
 10. 匹配 `version` → 返回 `ccVersion`
 11. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`

@@ -107,6 +107,7 @@ LSP/JSON-RPC 请求
 | 请求 | `code888/commands/list` | **扩展面 Freeze（Wave 4 刀 16）**：三源合并命令表 `{commands:[{name,description,source}]}`，可选 `root`（有则叠加该根 skills，无则纯内置）；优先级 builtin > skill > mcp，同名先胜静默去重，256 上限；MCP prompts 预留（现恒空） |
 | 请求 | `code888/ide/context` | **扩展面 Freeze（Wave 4 刀 16）**：IDE 单向推送 selection/tab 引用 `{selections:[{path,startLine,startChar,endLine,endChar}],openTabs:[...],activeTab}`；全可选键，path 必需 + 行列 ≥1 整数，否则 -32602；成功 `{"ok":true}`（server 级存最近一次，消费注入 turn 后移，扩展本体仓外实现） |
 | 请求 | `code888/ide/context/get` | **扩展面 Freeze（Wave 4 刀 16）**：查询最近一次推送（未推送过 = 空上下文） |
+| 请求 | `code888/session/export` | **导出 Freeze（Wave 4 刀 18）**：脱敏全量导出 `{sessionId!, sanitize?=true, destination?=file}` → 导出文档 `ExportDoc`；缺席 -32602；`destination:"link"` 恒过分享三态门（`disabled`→配置禁用理由，余→无 relay 理由；公网 relay 列非目标） |
 | 通知 | `code888/progress` | 可选：阶段/百分比 |
 
 具体 JSON schema 实现期可细表；**不得**去掉 sessionId 路由键（池模式）。
@@ -254,6 +255,7 @@ function ParseIdentityParams(const P: TJsonValue;
 | `IdeContext` | `{selections,openTabs,activeTab}`（刀 16） |
 | `Pong` | `"pong"` |
 | `StatusInfo` | `{version,authed,sessions,subscribed}` |
+| `ExportDoc` | `{version:1,session,workspace,sanitized,redactions,destination,events[]}`（刀 18；坏行/超限不落半文档，直接错） |
 
 ### 取消 signal 语义（冻结，S6/S14 行为）
 
@@ -268,7 +270,15 @@ function ParseIdentityParams(const P: TJsonValue;
 3. **`session_start` 先于 create/bind 响应**（绑定点同写顺序，S4）。
 4. **异步 turn**：`turn/run` 响应仍携 `TurnResult`（同 id，经出站队列）；进度/工具事件在响应前交错到达；cancel 后 turn 以 cancelled 收尾（`CancelPending` 落盘一次）。
 5. **订阅**：缺省全收；`initialize{ code888_events }` 或 `event/subscribe` 覆盖式白名单；`unsubscribe` 空即恢复全收。`eventKinds` 为核心集，线面可携带任意 protocol kind。
-6. 门测：`test_agent` **+4**（方法集快照 23 + 类型化参数快照 + 事件帧/错误码快照 + 取消 null/幂等）→ **68** 绿。
+6. 门测：`test_agent` **+4**（方法集快照 23→24（刀 18 加 export）+ 类型化参数快照 + 事件帧/错误码快照 + 取消 null/幂等）→ **68** 绿。
+
+## 9.3 脱敏导出与分享三态（Wave 4 刀 18，对照 opencode export/share）
+
+- **导出单元**：`code888.session.export`（`ExportSessionToJson`：`LoadSessionById` 定位 → 逐行读 events.jsonl → 坏行/超限（8MB）fail-closed → 可选脱敏 → `ExportDoc`；行级替换标记不含引号与反斜杠，恒保 JSON 合法）。
+- **脱敏**：`SanitizeText` 纯扫描（secret 键 `:`/`=` 形 + `Bearer` + PEM 整块；JSON `\"` 转义与 `\n` 转义双形识别；干净文本逐字节一致；计数回注 `redactions`）。借 opencode 按值打标义（`[redacted]`/`[redacted:private-key]`）；拒其 part-schema 耦合——行级文本脱敏不跟踪 part 类型。
+- **三态**：`TShareMode`（manual/auto/disabled，命名对齐 opencode `share`）+ `ResolveShareMode`（空=manual；未知→disabled + 理由）+ env `CODE888_SHARE` 覆盖配置串；`ShareLinkAllowed`：file 恒放行（本地落盘不是分享），link 三态恒拒（disabled→“配置禁用”，余→“无 relay”，公网 relay 列非目标）。
+- **入口**：CLI `export --session! [--out] [--raw] [--share-link]`（脱敏默认开；退出 0/1/2/3）+ server `code888/session/export`（§4.2；server 侧三态只读 env）。
+- 门测：`test_session` **+8**（JSON 对/env 对/Bearer+PEM/干净一致/脱敏往返/raw 保留/缺席 fail-closed/三态骨架）+ `test_agent` **+1**（导出 RPC：默认脱敏/缺席 -32602/link 拒）+ `test_phase1` **+2**（export 解析/守卫；另 zsh 快照随补全词表同步）。
 
 ## 10. 相关文档
 

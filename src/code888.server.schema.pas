@@ -107,6 +107,11 @@ begin
   WriteMethod(B, 'code888/session/load',
     [SF('id', 'string', True),
      SF('beforeMessageId', 'string', False)], 'SessionRef');
+  { Wave 4 刀 18：脱敏全量导出（sanitize 缺省 true；destination=file|link，
+    link 恒过三态门；响应导出文档 ExportDoc） }
+  WriteMethod(B, 'code888/session/export',
+    [SF('sessionId', 'string', True), SF('sanitize', 'boolean', False),
+     SF('destination', 'string', False)], 'ExportDoc');
   WriteMethod(B, 'code888/turn/run',
     [SF('sessionId', 'string', True), SF('text', 'string', False),
      SF('files', 'array', False), SF('profile', 'string', False),

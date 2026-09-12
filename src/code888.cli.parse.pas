@@ -24,6 +24,12 @@ function IsLoopbackAddress(const AAddr: string): Boolean;
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   out Rest: TCliStringArray; out SessMode: TCliSessionMode;
   out SessId: string): Integer;
+{ Wave 4 刀 18：export 旗标纯解析（--session 必需；脱敏默认开，
+  --raw 显式关；--sanitize 显式开（幂等）；--out 落盘；--share-link
+  走分享门；互斥/未知一律 False + AErr）。 }
+function ParseExportOptions(const ARest: array of string; out ASession,
+  AOut: string; out ASanitize, AShareLink: Boolean;
+  out AErr: string): Boolean;
 
 implementation
 
@@ -470,6 +476,16 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'export' then
+  begin
+    { Wave 4 刀 18：顶层导出命令（旗标细解析下沉 ParseExportOptions） }
+    Cmd := ccExport;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
   if (SessMode = csmResume) or (SessMode = csmContinue) or
     (SessMode = csmSessionId) then
   begin
@@ -479,6 +495,92 @@ begin
   end;
   Cmd := ccUnknown;
   Result := 1;
+end;
+
+{ Wave 4 刀 18：export 旗标纯解析实现 }
+function ParseExportOptions(const ARest: array of string; out ASession,
+  AOut: string; out ASanitize, AShareLink: Boolean;
+  out AErr: string): Boolean;
+var
+  I: Integer;
+  SanSeen, RawSeen: Boolean;
+begin
+  Result := False;
+  ASession := '';
+  AOut := '';
+  ASanitize := True;
+  AShareLink := False;
+  AErr := '';
+  SanSeen := False;
+  RawSeen := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--session' then
+    begin
+      if ASession <> '' then
+      begin
+        AErr := 'duplicate --session';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--session requires a value';
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := '--session requires a non-empty value';
+        Exit;
+      end;
+      ASession := ARest[I];
+    end
+    else if ARest[I] = '--out' then
+    begin
+      if AOut <> '' then
+      begin
+        AErr := 'duplicate --out';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--out requires a value';
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := '--out requires a non-empty value';
+        Exit;
+      end;
+      AOut := ARest[I];
+    end
+    else if ARest[I] = '--sanitize' then
+      SanSeen := True
+    else if ARest[I] = '--raw' then
+      RawSeen := True
+    else if ARest[I] = '--share-link' then
+      AShareLink := True
+    else
+    begin
+      AErr := 'unknown export flag: ' + ARest[I];
+      Exit;
+    end;
+    Inc(I);
+  end;
+  if SanSeen and RawSeen then
+  begin
+    AErr := '--sanitize and --raw are mutually exclusive';
+    Exit;
+  end;
+  ASanitize := not RawSeen;
+  if ASession = '' then
+  begin
+    AErr := '--session is required';
+    Exit;
+  end;
+  Result := True;
 end;
 
 end.

@@ -22,6 +22,7 @@ uses
   code888.server.conn,
   code888.server.ide,
   code888.server.commands,
+  code888.session.export,
   code888.version,
   code888.hooks,
   code888.session,
@@ -159,6 +160,11 @@ type
       const P: TJsonValue): Boolean;
     function HandleIdeContextGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+    { Wave 4 刀 18：脱敏导出（sessionId! + sanitize?=true + destination?=file；
+      link 走三态门，server 侧三态只读 env，见 session.export） }
+    function HandleSessionExport(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
     function HandleSessionCreate(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue): Boolean;
@@ -1156,6 +1162,66 @@ begin
   RespondResult(AMsg, IdeContextToJson(Ctx), AResponse, AHasResponse);
 end;
 
+{ Wave 4 刀 18：脱敏导出实现（本地读，无网络面；link 恒过三态门） }
+
+function TAgentServer.HandleSessionExport(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  SessId, Doc, Err, DestS: string;
+  Sanitize: Boolean;
+  Dest: TExportDestination;
+  V: TJsonValue;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/session/export' then
+    Exit;
+  Result := True;
+  SessId := '';
+  Sanitize := True;
+  Dest := edFile;
+  if P.IsValid and P.IsObject then
+  begin
+    V := P.ObjectGet('sessionId');
+    if V.IsValid and (V.Kind = jnkString) then
+      SessId := V.AsStr.ToString;
+    V := P.ObjectGet('sanitize');
+    if V.IsValid and (V.Kind = jnkBool) then
+      Sanitize := V.AsBool;
+    V := P.ObjectGet('destination');
+    if V.IsValid and (V.Kind = jnkString) then
+    begin
+      DestS := V.AsStr.ToString;
+      if DestS = 'link' then
+        Dest := edLink
+      else if (DestS <> '') and (DestS <> 'file') then
+      begin
+        RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+          'unknown destination: ' + DestS, AResponse, AHasResponse);
+        Exit;
+      end;
+    end;
+  end;
+  if SessId = '' then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'sessionId is required', AResponse, AHasResponse);
+    Exit;
+  end;
+  if not ExportSessionToJson(FHome, SessId, Sanitize, Dest,
+    EffectiveShareMode(''), Doc, Err) then
+  begin
+    if Pos('refused', Err) > 0 then
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse)
+    else if Pos('not found', Err) > 0 then
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse)
+    else
+      RespondError(AMsg, JSONRPC_INTERNAL_ERROR, Err, AResponse, AHasResponse);
+    Exit;
+  end;
+  RespondResult(AMsg, Doc, AResponse, AHasResponse);
+end;
+
 function TAgentServer.HandleSessionCreate(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue): Boolean;
@@ -1785,6 +1851,8 @@ begin
     if HandleCommandsList(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleIdeContext(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleIdeContextGet(AMsg, AResponse, AHasResponse) then Exit;
+    { Wave 4 刀 18：脱敏导出（本地读；link 恒过三态门 fail-closed） }
+    if HandleSessionExport(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleSessionCreate(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleSessionLoad(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleSessionScoped(AMsg, AResponse, AHasResponse, P) then Exit;

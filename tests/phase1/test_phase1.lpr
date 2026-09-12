@@ -709,6 +709,36 @@ begin
     'session list junk -> 1');
 end;
 
+{ Wave 4 刀 18：export 命令解析（顶层命令 + 旗标透传 Rest） }
+procedure TestExportCliParse;
+var
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Id: string;
+begin
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['export', '--session', 's1'], Cmd, Rest, Mode, Id)),
+    'export parses');
+  CheckTrue(Cmd = ccExport, 'export cmd enum');
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'export rest len');
+  CheckEqual('--session', Rest[0], 'export rest flag');
+  CheckEqual('s1', Rest[1], 'export rest id');
+end;
+
+{ Wave 4 刀 18：export 守卫（缺旗标/缺席/互斥 → 1，不碰磁盘猜） }
+procedure TestExportCliGuards;
+begin
+  CheckEqual(Int64(1), Int64(RunCli(['export'])), 'export needs --session');
+  CheckEqual(Int64(1), Int64(RunCli(['export', '--session',
+    'k18-nope-xyz'])), 'export missing -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['export', '--session', 's',
+    '--raw', '--sanitize'])), 'export mutex flags -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['export', '--session', 's',
+    '--bogus'])), 'export unknown flag -> 1');
+end;
+
 { B154: worktree 命令解析——list/create/remove 应解析成功（实现前 rc=1 红） }
 procedure TestWorktreeCliParse;
 var
@@ -1717,7 +1747,7 @@ begin
   Z := CompletionZshText;
   CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
   CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
-  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export)''', Z) > 0, 'zsh command spec');
   CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
   CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
   CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
@@ -1731,6 +1761,8 @@ begin
   CheckTrue(Pos('''--resume''', Z) > 0, 'zsh completes --resume');
   CheckTrue(Pos('''--continue''', Z) > 0, 'zsh completes --continue');
   CheckTrue(Pos('''--session-id''', Z) > 0, 'zsh completes --session-id');
+  CheckTrue(Pos('''--session''', Z) > 0, 'zsh completes --session (k18)');
+  CheckTrue(Pos('''--share-link''', Z) > 0, 'zsh completes --share-link (k18)');
   CheckTrue(Pos('''-r''', Z) > 0, 'zsh completes -r');
   CheckTrue(Pos('''--profile''', Z) > 0, 'zsh keeps --profile');
 end;
@@ -9947,6 +9979,8 @@ begin
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);
   T.Test('cli worktree parse (B154)', @TestWorktreeCliParse);
   T.Test('cli worktree pure format (B154)', @TestWorktreeCliPure);
+  T.Test('cli export parse (k18)', @TestExportCliParse);
+  T.Test('cli export guards (k18)', @TestExportCliGuards);
   T.Test('cli worktree apply mode pure (B172)', @TestWorktreeApplyModePure);
   T.Test('cli worktree non-repo fail-closed (B155)', @TestWorktreeCliNonRepo);
   T.Test('cli worktree e2e (B154)', @TestWorktreeCliE2E);

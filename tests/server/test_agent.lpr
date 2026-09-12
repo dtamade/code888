@@ -659,11 +659,12 @@ end;
   （手写 SDK 代码生成的唯一依据，B185 教训制度化） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..22] of string = (
+  Expected: array[0..23] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth',
     'code888/session/create', 'code888/session/bind',
     'code888/session/unbind', 'code888/session/load',
+    'code888/session/export',
     'code888/turn/run', 'code888/turn/cancel', 'code888/state/get',
     'code888/documents',
     'textDocument/didOpen', 'textDocument/didChange',
@@ -682,8 +683,8 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(23), Int64(Methods.ArrayLen), '23 methods frozen');
-  for I := 0 to 22 do
+  CheckEqual(Int64(24), Int64(Methods.ArrayLen), '24 methods frozen');
+  for I := 0 to 23 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -769,6 +770,12 @@ begin
   CheckFalse(M.ObjectGet('params').ObjectGet('sessionId').IsValid,
     'documents params empty');
   K17CheckResult(M, 'DocumentsList');
+  M := K17FindMethod(Methods, 'code888/session/export');
+  CheckTrue(M.IsValid, 'session/export in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'sanitize', 'boolean', False);
+  K17CheckParam(M, 'destination', 'string', False);
+  K17CheckResult(M, 'ExportDoc');
 end;
 
 { 事件帧 + 错误码快照：帧形恒 {sessionId!,kind!,payload?}，码表 exact }
@@ -829,6 +836,29 @@ begin
     '"params":{"sessionId":"srv-cancelNull"}}');
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'double cancel ok');
   CheckEqual('null', D.Msg.Result, 'cancel idempotent null');
+end;
+
+{ Wave 4 刀 18：脱敏导出 RPC（本地读；缺席 -32602；link 恒拒门） }
+procedure TestSessionExportRpc;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+    '"params":{"id":"srv-exp1","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/session/export",' +
+    '"params":{"sessionId":"srv-exp1"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'export ok');
+  CheckTrue(Pos('"sanitized":true', D.Msg.Result) > 0, 'sanitized default on');
+  CheckTrue(Pos('"events"', D.Msg.Result) > 0, 'doc carries events');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/session/export",' +
+    '"params":{"sessionId":"srv-exp-missing"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing errors');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'missing -32602');
+  D := RunOne('{"jsonrpc":"2.0","id":4,"method":"code888/session/export",' +
+    '"params":{"sessionId":"srv-exp1","destination":"link"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'link refused');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'link -32602');
 end;
 
 procedure TestMultiTurnAccumulates;
@@ -2596,6 +2626,7 @@ begin
     @TestSchemaSnapshotEventsAndErrors);
   T.Test('turn/cancel result null+idempotent (k17)',
     @TestTurnCancelResultNull);
+  T.Test('session/export rpc (k18)', @TestSessionExportRpc);
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
