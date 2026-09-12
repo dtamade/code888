@@ -139,6 +139,12 @@ type
     function BuildRetryPolicy: TRetryPolicy;
     { 压缩预算（0=禁用） }
     procedure SetCompactionBudget(AMax: Integer);
+    { Wave 3 刀 9：压缩旋钮/预算/总开关/摘要提供方（刀 12 路由填充后者） }
+    procedure SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
+      APrune: Boolean);
+    procedure SetCompactionTokenBudget(ALimit: Int64);
+    procedure SetCompactionAuto(AOn: Boolean);
+    procedure SetCompactionProvider(const AProvider: TLLMProvider);
     procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
     procedure SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
     procedure SetRetryNoteCallback(ACallback: TRetryNoteCallback);
@@ -808,6 +814,28 @@ end;
 procedure TRuntime.SetCompactionBudget(AMax: Integer);
 begin
   TRuntimeCluster(FCluster).SetCompactionBudget(AMax);
+end;
+
+procedure TRuntime.SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
+  APrune: Boolean);
+begin
+  TRuntimeCluster(FCluster).SetCompactionKnobs(ATailTurns, APreserveRecent,
+    APrune);
+end;
+
+procedure TRuntime.SetCompactionTokenBudget(ALimit: Int64);
+begin
+  TRuntimeCluster(FCluster).SetCompactionTokenBudget(ALimit);
+end;
+
+procedure TRuntime.SetCompactionAuto(AOn: Boolean);
+begin
+  TRuntimeCluster(FCluster).SetCompactionAuto(AOn);
+end;
+
+procedure TRuntime.SetCompactionProvider(const AProvider: TLLMProvider);
+begin
+  TRuntimeCluster(FCluster).SetCompactionProvider(AProvider);
 end;
 
 procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;

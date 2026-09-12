@@ -102,6 +102,12 @@ type
     procedure SetBudgetWarnThreshold(AThreshold: Int64);
     procedure SetDoomLoopThreshold(AThreshold: Integer);
     procedure SetCompactionBudget(AMax: Integer);
+    { Wave 3 刀 9：压缩旋钮/预算/总开关/摘要提供方 }
+    procedure SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
+      APrune: Boolean);
+    procedure SetCompactionTokenBudget(ALimit: Int64);
+    procedure SetCompactionAuto(AOn: Boolean);
+    procedure SetCompactionProvider(const AProvider: TLLMProvider);
     procedure SetProvider(const AProvider: TLLMProvider);
     procedure SetTools(const ATools: array of TToolSpec);
     procedure SetPermissionContext(const ACtx: TPermissionContext);
@@ -475,6 +481,32 @@ procedure TRuntimeCluster.SetCompactionBudget(AMax: Integer);
 begin
   if FCBudget <> nil then
     FCBudget.SetCompactionBudget(AMax);
+end;
+
+procedure TRuntimeCluster.SetCompactionKnobs(ATailTurns,
+  APreserveRecent: Integer; APrune: Boolean);
+begin
+  if FCBudget <> nil then
+    FCBudget.SetCompactionKnobs(ATailTurns, APreserveRecent, APrune);
+end;
+
+procedure TRuntimeCluster.SetCompactionTokenBudget(ALimit: Int64);
+begin
+  if FCBudget <> nil then
+    FCBudget.SetCompactionTokenBudget(ALimit);
+end;
+
+procedure TRuntimeCluster.SetCompactionAuto(AOn: Boolean);
+begin
+  if FCBudget <> nil then
+    FCBudget.SetCompactionAuto(AOn);
+end;
+
+procedure TRuntimeCluster.SetCompactionProvider(
+  const AProvider: TLLMProvider);
+begin
+  if FCOps <> nil then
+    FCOps.SetCompactionProvider(AProvider);
 end;
 
 procedure TRuntimeCluster.SetProvider(const AProvider: TLLMProvider);

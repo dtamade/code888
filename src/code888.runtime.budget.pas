@@ -28,6 +28,12 @@ type
     FDoomLoopThreshold: Integer;
     FDoomCount: Integer;
     FDoomLastKey: string;
+    { Wave 3 刀 9：预算化压缩旋钮（默认 DefaultCompactKnobs） }
+    FCompactTailTurns: Integer;
+    FCompactPreserveRecent: Integer;
+    FCompactPrune: Boolean;
+    FCompactTokenBudget: Int64;
+    FCompactAuto: Boolean;
   public
     constructor Create;
     procedure BindSession(ASession: TSession);
@@ -37,6 +43,12 @@ type
     procedure SetCompactionBudget(AMax: Integer);
     function CompactionBudget: Integer;
     procedure DecCompactionBudget;
+    { Wave 3 刀 9：压缩旋钮（非法值回落默认；预算<=0=自动压缩关） }
+    procedure SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
+      APrune: Boolean);
+    procedure SetCompactionTokenBudget(ALimit: Int64);
+    procedure SetCompactionAuto(AOn: Boolean);
+    function CompactionKnobs: TCompactKnobs;
     procedure SetDoomLoopThreshold(AThreshold: Integer);
     { 零拷贝：ADeltas const 数组引用，不复制 deltas }
     function WeightedTokens(const ADeltas: array of TStreamDelta): Int64;
@@ -59,10 +71,18 @@ uses
   nextpas.core.json.builder;
 
 constructor TRuntimeBudget.Create;
+var
+  K: TCompactKnobs;
 begin
   inherited Create;
   FMaxToolRounds := 10;
   FCompactionBudget := 1;
+  K := DefaultCompactKnobs;
+  FCompactTailTurns := K.TailTurns;
+  FCompactPreserveRecent := K.PreserveRecent;
+  FCompactPrune := K.PruneToolResults;
+  FCompactTokenBudget := K.TokenBudget;
+  FCompactAuto := K.AutoCompact;
   FBudgetHit := False;
   FBudgetWarnThreshold := 0;
   FBudgetWarned := False;
@@ -108,6 +128,39 @@ end;
 function TRuntimeBudget.CompactionBudget: Integer;
 begin
   Result := FCompactionBudget;
+end;
+
+procedure TRuntimeBudget.SetCompactionKnobs(ATailTurns,
+  APreserveRecent: Integer; APrune: Boolean);
+begin
+  if ATailTurns < 0 then
+    ATailTurns := 0;
+  if APreserveRecent < 0 then
+    APreserveRecent := 0;
+  FCompactTailTurns := ATailTurns;
+  FCompactPreserveRecent := APreserveRecent;
+  FCompactPrune := APrune;
+end;
+
+procedure TRuntimeBudget.SetCompactionTokenBudget(ALimit: Int64);
+begin
+  if ALimit < 0 then
+    ALimit := 0;
+  FCompactTokenBudget := ALimit;
+end;
+
+procedure TRuntimeBudget.SetCompactionAuto(AOn: Boolean);
+begin
+  FCompactAuto := AOn;
+end;
+
+function TRuntimeBudget.CompactionKnobs: TCompactKnobs;
+begin
+  Result.TailTurns := FCompactTailTurns;
+  Result.PreserveRecent := FCompactPreserveRecent;
+  Result.PruneToolResults := FCompactPrune;
+  Result.TokenBudget := FCompactTokenBudget;
+  Result.AutoCompact := FCompactAuto;
 end;
 
 procedure TRuntimeBudget.DecCompactionBudget;

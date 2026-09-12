@@ -44,6 +44,7 @@ type
     FObserver: TOpsStreamCallback;
     FRestart: TRuntimeRestartCallback;
     FCompactionPrompt: string;
+    FCompactionProvider: TLLMProvider;
   public
     constructor Create(AEnv: TRuntimeEnv; AState: TRuntimeState;
       ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
@@ -51,6 +52,8 @@ type
     procedure BindSession(ASession: TSession);
     procedure BindRequest(ARequest: TRequestRunner);
     procedure SetProvider(const AProvider: TLLMProvider);
+    { Wave 3 刀 9：摘要专用提供方（nil=主提供方；刀 12 路由填充） }
+    procedure SetCompactionProvider(const AProvider: TLLMProvider);
     procedure SetTools(const ATools: array of TToolSpec);
     function GetToolsCopy: TToolSpecArray;
     procedure SetApproval(const AStore: TApprovalStore);
@@ -72,6 +75,8 @@ type
     property Observer: TOpsStreamCallback read FObserver write FObserver;
     property Restart: TRuntimeRestartCallback read FRestart write FRestart;
     property CompactionPrompt: string read FCompactionPrompt;
+    property CompactionProvider: TLLMProvider read FCompactionProvider
+      write FCompactionProvider;
   end;
 
   { 子代理窄桥：仅 Subagent 切片（会话/提供方/工具一览/上下文/审批/重启） }
@@ -137,6 +142,8 @@ type
     function GetCompBudget: Integer;
     procedure DecCompBudget;
     function DoCompaction: Boolean;
+    function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
+    function CompactionSucceedAuto: Boolean;
     procedure DoFail;
   end;
 
@@ -156,6 +163,7 @@ type
     procedure BindSession(ASession: TSession);
     procedure BindRequest(ARequest: TRequestRunner);
     procedure SetProvider(const AProvider: TLLMProvider);
+    procedure SetCompactionProvider(const AProvider: TLLMProvider);
     procedure SetTools(const ATools: array of TToolSpec);
     procedure SetApproval(const AStore: TApprovalStore);
     function GetApproval: TApprovalStore;
@@ -190,6 +198,8 @@ type
     function GetCompBudget: Integer;
     procedure DecCompBudget;
     function DoCompaction: Boolean;
+    function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
+    function CompactionSucceedAuto: Boolean;
     procedure DoFail;
   end;
 
@@ -208,6 +218,8 @@ begin
   Result.Retry := S.Retry;
   Result.Env := S.Env;
   Result.Request := S.Request;
+  Result.Knobs := S.Budget.CompactionKnobs;
+  Result.CompactProvider := S.CompactionProvider;
 end;
 
 { 上下文注入共享 helper（Subagent/Turn 两窄桥复用；无堆分配） }
@@ -257,6 +269,11 @@ end;
 procedure TOpsShared.SetProvider(const AProvider: TLLMProvider);
 begin
   FProvider := AProvider;
+end;
+
+procedure TOpsShared.SetCompactionProvider(const AProvider: TLLMProvider);
+begin
+  FCompactionProvider := AProvider;
 end;
 
 procedure TOpsShared.SetTools(const ATools: array of TToolSpec);
@@ -378,6 +395,13 @@ procedure TRuntimeOpsBridge.SetProvider(const AProvider: TLLMProvider);
 begin
   if FShared <> nil then
     FShared.SetProvider(AProvider);
+end;
+
+procedure TRuntimeOpsBridge.SetCompactionProvider(
+  const AProvider: TLLMProvider);
+begin
+  if FShared <> nil then
+    FShared.SetCompactionProvider(AProvider);
 end;
 
 procedure TRuntimeOpsBridge.SetTools(const ATools: array of TToolSpec);
@@ -756,6 +780,32 @@ begin
   Result := CompactSucceed(OpsCompactDeps(FShared), FShared.CompactionPrompt);
 end;
 
+function TRequestOpsPart.CompactionAutoDue(
+  const AMsgs: array of TMessage): Boolean;
+var
+  K: TCompactKnobs;
+begin
+  Result := False;
+  if (FShared = nil) or (FShared.Budget = nil) then
+    Exit;
+  K := FShared.Budget.CompactionKnobs;
+  Result := K.AutoCompact and (K.TokenBudget > 0) and
+    (EstimateMessageTokens(AMsgs) > K.TokenBudget);
+end;
+
+function TRequestOpsPart.CompactionSucceedAuto: Boolean;
+var
+  D: TCompactDeps;
+  Dec: string;
+begin
+  Result := False;
+  if FShared = nil then
+    Exit;
+  D := OpsCompactDeps(FShared);
+  Result := CompactBudgeted(D, D.Knobs, FShared.CompactionPrompt, 'auto',
+    Dec);
+end;
+
 procedure TRequestOpsPart.DoFail;
 begin
   if (FShared = nil) or (FShared.State = nil) then
@@ -831,6 +881,21 @@ begin
   if FReq = nil then
     Exit(False);
   Result := FReq.DoCompaction;
+end;
+
+function TRuntimeOpsBridge.CompactionAutoDue(
+  const AMsgs: array of TMessage): Boolean;
+begin
+  if FReq = nil then
+    Exit(False);
+  Result := FReq.CompactionAutoDue(AMsgs);
+end;
+
+function TRuntimeOpsBridge.CompactionSucceedAuto: Boolean;
+begin
+  if FReq = nil then
+    Exit(False);
+  Result := FReq.CompactionSucceedAuto;
 end;
 
 procedure TRuntimeOpsBridge.DoFail;

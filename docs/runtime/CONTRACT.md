@@ -213,6 +213,38 @@ function GetState: SessionSnapshot;
   空拒收 + ask 拒绝放行/批准停止/continue 无视/显式 stop）；
   protocol 稳定集 +1。
 
+### 3.5 预算化压缩（Wave 3 刀 9，D34）
+
+> 对照：opencode compaction（借 `tail/preserve/prune` 三旋钮）+
+> codex 预算（借 token 预算自动触发）——实现不 `uses` 对照仓。
+
+- **旋钮**（`TCompactKnobs`，protocol 共享；默认 `TailTurns=5 /
+  PreserveRecent=10 / PruneToolResults=True / TokenBudget=0=关 /
+  AutoCompact=True`）：`PlanCompaction` 纯函数定 `KeepFrom`——尾部第 N
+  个 user 消息起保留（轮次不足全保留；零 user 消息全可压；
+  `TailTurns<=0` 全可压）与 `PreserveRecent` 取并（min）；
+  `EstimateMessageTokens` 按 4 字符 1 token 粗估
+  （文本/思考/tool-use 输入/tool-result 文+错）。
+- **双路径**：溢出应急走既有 `CompactSucceed`（全量摘要 + `Compact(12)`，
+  M8 S15 语义逐行保持）+ pre-hook 否决位 + D34 决策事件；
+  新 `CompactBudgeted` 走旋钮规划 + 剪枝（`PruneSummaryInput` 剔 tool
+  结果体、掏空整条丢弃；`Prune=False` 原样）+ 同摘要单源
+  `CompactSummarize`；`KeepFrom<=0`（无可压）直接 False 不扰动。
+- **自动触发**：`RequestCompletion` 循环顶（首轮/重推理统一入口）——
+  未重建且 `AutoDue`（预算>0 且估算超限）时 `SucceedAuto` 先行压缩续跑，
+  不消耗溢出预算；估算回落后自然终止。
+- **分流**：`TCompactDeps.CompactProvider`（nil=主 provider；knife 12
+  填路由）——两条路径摘要调用共用，`SetCompactionProvider` 装配。
+- **hooks**：`htPreCompact` 否决→跳过并落 `ok=false` 决策（fail-closed
+  可观测）；`htPostCompact` 纯通知。
+- **D34 决策事件**：复用 `EK_META_COMPACTED`（`reason` 区分
+  auto/overflow；载 `tail_turns/preserve_recent/prune/est_tokens/
+  kept/compressed/summary_chars/ok`）；`kept` 取压缩后实测
+  （与 session 机械事件一致，轨重放截断正确）。
+- 门测：`tests/runtime/test_compact.lpr` **16 用例**（规划×5/估算/
+  默认旋钮 + 自动触发/默认关/否决/后钩 + 溢出旋钮/分流 + 剪枝开/关 +
+  摘要中取消）。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

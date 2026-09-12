@@ -31,13 +31,34 @@ type
     Retry: TRuntimeRetry;
     Env: TRuntimeEnv;
     Request: TRequestRunner;
+    { Wave 3 刀 9：预算旋钮 + 摘要专用提供方（nil=主提供方；刀 12 路由填充） }
+    Knobs: TCompactKnobs;
+    CompactProvider: TLLMProvider;
   end;
+
+{ 压缩规划（纯函数）：KeepFrom=尾部起始下标（头部 [0,KeepFrom) 可压） }
+type
+  TCompactPlan = record
+    KeepFrom: Integer;
+    EstTokens: Int64;
+    HeadMsgs: Integer;
+    TailMsgs: Integer;
+  end;
+
+function PlanCompaction(const AMsgs: array of TMessage;
+  const AKnobs: TCompactKnobs): TCompactPlan;
+{ 粗估 token（文本/思考/工具调用输入/工具结果文本错，均按 4 字符 1 token） }
+function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;
 
 { 文本段单次分配拼接（零逐段重分配） }
 function CompactConcatTextParts(const AParts: array of TPart): string;
 { 摘要调用 + 截断历史；失败 False（取消/异常收敛） }
 function CompactSucceed(const D: TCompactDeps;
   const ACompactionPrompt: string): Boolean;
+{ Wave 3 刀 9：预算化压缩（旋钮规划 + 剪枝 + hooks + D34 决策事件；
+  ADecision 载决策说明；False=未压缩，调用方按路径处理） }
+function CompactBudgeted(const D: TCompactDeps; const AKnobs: TCompactKnobs;
+  const ACompactionPrompt, AReason: string; out ADecision: string): Boolean;
 { max-steps 纯文本收尾；False=取消 }
 function CompactFinishWithText(const D: TCompactDeps;
   const AReason: string): Boolean;
@@ -46,6 +67,82 @@ function CompactAskIfDoomLoop(const D: TCompactDeps;
   const ToolCalls: TToolCallArray; AConfirm: TConfirmCallback): Boolean;
 
 implementation
+
+uses
+  nextpas.core.time,
+  nextpas.core.json,
+  nextpas.core.json.builder,
+  code888.runtime.subagent;
+
+function CompactNowTs: string;
+begin
+  Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
+end;
+
+function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;
+var
+  I, J: Integer;
+  Chars: Int64;
+begin
+  Chars := 0;
+  for I := 0 to High(AMsgs) do
+    for J := 0 to High(AMsgs[I].Parts) do
+      case AMsgs[I].Parts[J].Kind of
+        pkText, pkThinking:
+          Inc(Chars, Length(AMsgs[I].Parts[J].Text));
+        pkToolUse:
+          Inc(Chars, Length(string(AMsgs[I].Parts[J].ToolUse.Input)));
+        pkToolResult:
+          Inc(Chars, Length(AMsgs[I].Parts[J].ToolResult.Text) +
+            Length(AMsgs[I].Parts[J].ToolResult.Error));
+      end;
+  Result := (Chars + 3) div 4;
+end;
+
+function PlanCompaction(const AMsgs: array of TMessage;
+  const AKnobs: TCompactKnobs): TCompactPlan;
+var
+  I, UserSeen, KeepFrom, PreserveFrom: Integer;
+  Head: array of TMessage;
+begin
+  KeepFrom := 0;
+  if AKnobs.TailTurns > 0 then
+  begin
+    UserSeen := 0;
+    for I := High(AMsgs) downto 0 do
+      if AMsgs[I].Role = mrUser then
+      begin
+        Inc(UserSeen);
+        if UserSeen >= AKnobs.TailTurns then
+        begin
+          KeepFrom := I;
+          Break;
+        end;
+      end;
+    { 轮次不足 tail → 全保留（KeepFrom=0）；零 user 消息 → 全可压 }
+    if (UserSeen = 0) and (Length(AMsgs) > 0) then
+      KeepFrom := Length(AMsgs);
+  end
+  else
+    KeepFrom := Length(AMsgs);
+  if AKnobs.PreserveRecent > 0 then
+  begin
+    PreserveFrom := Length(AMsgs) - AKnobs.PreserveRecent;
+    if PreserveFrom < 0 then
+      PreserveFrom := 0;
+    if PreserveFrom < KeepFrom then
+      KeepFrom := PreserveFrom;
+  end;
+  if KeepFrom > Length(AMsgs) then
+    KeepFrom := Length(AMsgs);
+  SetLength(Head, KeepFrom);
+  for I := 0 to KeepFrom - 1 do
+    Head[I] := AMsgs[I];
+  Result.KeepFrom := KeepFrom;
+  Result.EstTokens := EstimateMessageTokens(Head);
+  Result.HeadMsgs := KeepFrom;
+  Result.TailMsgs := Length(AMsgs) - KeepFrom;
+end;
 
 function CompactConcatTextParts(const AParts: array of TPart): string;
 var
@@ -69,40 +166,115 @@ begin
     end;
 end;
 
-function CompactSucceed(const D: TCompactDeps;
-  const ACompactionPrompt: string): Boolean;
+{ D34 决策事件（与 session 机械事件同 kind 不同载荷：本事件带 reason
+  即可区分；kept 与 session 事件一致，保证事件轨重放截断正确） }
+procedure AppendCompactDecision(ASession: TSession; const AReason: string;
+  const AKnobs: TCompactKnobs; AKept, ACompressed: Integer;
+  AEstTokens: Int64; ASummaryChars: Integer; AOk: Boolean);
 var
-  Msgs: array of TMessage;
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('reason'); B.Str(AReason);
+  B.Key('tail_turns'); B.Int(AKnobs.TailTurns);
+  B.Key('preserve_recent'); B.Int(AKnobs.PreserveRecent);
+  B.Key('prune'); B.Bool(AKnobs.PruneToolResults);
+  B.Key('est_tokens'); B.Int(AEstTokens);
+  B.Key('kept'); B.Int(AKept);
+  B.Key('compressed'); B.Int(ACompressed);
+  B.Key('summary_chars'); B.Int(ASummaryChars);
+  B.Key('ok'); B.Bool(AOk);
+  B.EndObject;
+  ASession.AppendEvent(MakeEvent(ASession.NextId('e'), CompactNowTs,
+    'runtime', EK_META_COMPACTED, TOwnedJson(B.ToString)));
+end;
+
+{ 摘要调用单源（两条路径共用）：provider 推理 + 取消感知排空 + fold +
+  非空校验；False=取消/坏帧/空摘要（调用方落决策） }
+function CompactSummarize(AProvider: TLLMProvider; ARequest: TRequestRunner;
+  ASession: TSession; const AMsgs: array of TMessage;
+  out ASummary: string): Boolean;
+var
   Comp: ILLMCompletion;
   Deltas: specialize TArray<TStreamDelta>;
   Asst: TMessage;
   Err: string;
-  Summary: string;
-  SysMsg: TMessage;
   ThinkMsList: TInt64Array;
-  Snap: TSessionSnapshot;
 begin
   Result := False;
+  ASummary := '';
   try
-    SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem, ACompactionPrompt);
-    Snap := D.Session.SnapshotOf('');
-    Msgs := Snap.Messages;
-    Insert(SysMsg, Msgs, 0);
-    Comp := D.Provider.ChatCompletion(Msgs, []);
+    Comp := AProvider.ChatCompletion(AMsgs, []);
     try
-      D.Request.DrainCompletionObserved(Comp, Deltas, ThinkMsList, True);
+      ARequest.DrainCompletionObserved(Comp, Deltas, ThinkMsList, True);
     except
       on E: ECancelAbort do
         Exit(False);
     end;
-    if not FoldStreamDeltas(Deltas, D.Session.NextId('msg'), Asst, Err) then
+    if not FoldStreamDeltas(Deltas, ASession.NextId('msg'), Asst, Err) then
       Exit(False);
-    Summary := CompactConcatTextParts(Asst.Parts);
-    if Summary = '' then
+    ASummary := CompactConcatTextParts(Asst.Parts);
+    Result := ASummary <> '';
+  except
+    on E: ECore do
+      Result := False;
+    on E: ENextPasError do
+      Result := False;
+  end;
+end;
+
+function CompactSucceed(const D: TCompactDeps;
+  const ACompactionPrompt: string): Boolean;
+var
+  Msgs: array of TMessage;
+  Summary: string;
+  SysMsg: TMessage;
+  Snap: TSessionSnapshot;
+  Knobs: TCompactKnobs;
+  Kept: Integer;
+  Prov: TLLMProvider;
+begin
+  Result := False;
+  Knobs := DefaultCompactKnobs;
+  Prov := D.CompactProvider;
+  if Prov = nil then
+    Prov := D.Provider;
+  try
+    { 溢出应急：全量摘要 + 保留 12 条（M8 S15 语义逐行保持） }
+    Snap := D.Session.SnapshotOf('');
+    Msgs := Snap.Messages;
+    if (D.Env <> nil) and (D.Env.FireHook(htPreCompact, 'pre_compact',
+      HookPayloadCompact('overflow', Length(Msgs), Length(Msgs),
+      EstimateMessageTokens(Msgs))) <> hfrContinue) then
+    begin
+      AppendCompactDecision(D.Session, 'overflow', Knobs, Length(Msgs), 0,
+        EstimateMessageTokens(Msgs), 0, False);
       Exit(False);
+    end;
+    SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem, ACompactionPrompt);
+    Insert(SysMsg, Msgs, 0);
+    if not CompactSummarize(Prov, D.Request, D.Session, Msgs, Summary) then
+    begin
+      AppendCompactDecision(D.Session, 'overflow', Knobs, Length(Msgs), 0,
+        EstimateMessageTokens(Msgs), 0, False);
+      Exit(False);
+    end;
     SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem, Summary);
     D.Session.RecordMessage(SysMsg, 'runtime');
     D.Session.Compact(12);
+    { kept 取实测（与 session 机械事件一致，轨重放正确） }
+    Kept := D.Session.MessageCount;
+    if Kept > 12 then
+      Kept := 12;
+    AppendCompactDecision(D.Session, 'overflow', Knobs, Kept,
+      Length(Msgs) - Kept, EstimateMessageTokens(Msgs), Length(Summary),
+      True);
+    { post 纯通知（裁决忽略） }
+    if D.Env <> nil then
+      D.Env.FireHook(htPostCompact, 'post_compact',
+        HookPayloadCompact('overflow', Length(Msgs), Length(Msgs),
+        EstimateMessageTokens(Msgs)));
     Result := True;
   except
     on E: ECore do
@@ -182,6 +354,120 @@ begin
   begin
     D.State.AppendTurnFinished('doom_loop');
     Result := False;
+  end;
+end;
+
+{ 摘要输入剪枝（pure 形）：剔除 tool 结果体；被掏空的消息整条丢弃 }
+function PruneSummaryInput(const AMsgs: array of TMessage; AHeadCount: Integer;
+  APrune: Boolean): TMessageArray;
+var
+  I, J, W, PW: Integer;
+  Parts: array of TPart;
+begin
+  Result := nil;
+  if not APrune then
+  begin
+    SetLength(Result, AHeadCount);
+    for I := 0 to AHeadCount - 1 do
+      Result[I] := AMsgs[I];
+    Exit;
+  end;
+  SetLength(Result, AHeadCount);
+  W := 0;
+  for I := 0 to AHeadCount - 1 do
+  begin
+    SetLength(Parts, Length(AMsgs[I].Parts));
+    PW := 0;
+    for J := 0 to High(AMsgs[I].Parts) do
+      if AMsgs[I].Parts[J].Kind <> pkToolResult then
+      begin
+        Parts[PW] := AMsgs[I].Parts[J];
+        Inc(PW);
+      end;
+    if PW = 0 then
+      Continue;
+    SetLength(Parts, PW);
+    Result[W] := AMsgs[I];
+    Result[W].Parts := Parts;
+    Inc(W);
+  end;
+  SetLength(Result, W);
+end;
+
+function CompactBudgeted(const D: TCompactDeps; const AKnobs: TCompactKnobs;
+  const ACompactionPrompt, AReason: string; out ADecision: string): Boolean;
+var
+  Snap: TSessionSnapshot;
+  All: array of TMessage;
+  Plan: TCompactPlan;
+  SummInput: array of TMessage;
+  SysMsg: TMessage;
+  Summary: string;
+  Prov: TLLMProvider;
+  Kept, KeepLast: Integer;
+begin
+  Result := False;
+  ADecision := '';
+  try
+    Snap := D.Session.SnapshotOf('');
+    All := Snap.Messages;
+    Plan := PlanCompaction(All, AKnobs);
+    if Plan.KeepFrom <= 0 then
+    begin
+      ADecision := 'compact: nothing to compress';
+      Exit(False);
+    end;
+    if (D.Env <> nil) and (D.Env.FireHook(htPreCompact, 'pre_compact',
+      HookPayloadCompact(AReason, Plan.HeadMsgs, Length(All),
+      Plan.EstTokens)) <> hfrContinue) then
+    begin
+      ADecision := 'compact: vetoed by pre_compact hook';
+      AppendCompactDecision(D.Session, AReason, AKnobs, Length(All), 0,
+        Plan.EstTokens, 0, False);
+      Exit(False);
+    end;
+    SummInput := PruneSummaryInput(All, Plan.KeepFrom,
+      AKnobs.PruneToolResults);
+    SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem,
+      ACompactionPrompt);
+    Insert(SysMsg, SummInput, 0);
+    Prov := D.CompactProvider;
+    if Prov = nil then
+      Prov := D.Provider;
+    if not CompactSummarize(Prov, D.Request, D.Session, SummInput,
+      Summary) then
+    begin
+      ADecision := 'compact: summary failed';
+      AppendCompactDecision(D.Session, AReason, AKnobs, Length(All), 0,
+        Plan.EstTokens, 0, False);
+      Exit(False);
+    end;
+    SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem, Summary);
+    D.Session.RecordMessage(SysMsg, 'runtime');
+    KeepLast := (Length(All) - Plan.KeepFrom) + 1;
+    D.Session.Compact(KeepLast);
+    Kept := D.Session.MessageCount;
+    if Kept > KeepLast then
+      Kept := KeepLast;
+    AppendCompactDecision(D.Session, AReason, AKnobs, Kept,
+      Plan.HeadMsgs, Plan.EstTokens, Length(Summary), True);
+    if D.Env <> nil then
+      D.Env.FireHook(htPostCompact, 'post_compact',
+        HookPayloadCompact(AReason, Plan.HeadMsgs, Length(All),
+        Plan.EstTokens));
+    ADecision := 'compact: ok';
+    Result := True;
+  except
+    on E: ECore do
+    begin
+      ADecision := 'compact: internal error';
+      Result := False;
+    end;
+    on E: ENextPasError do
+    begin
+      ADecision := 'compact: internal error';
+      Result := False;
+    end;
   end;
 end;
 

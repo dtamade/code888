@@ -62,7 +62,7 @@
 
 ### Wave 3 —— 上下文与记忆（长会话不丢）
 
-- **刀 9（runtime.compact）：预算化压缩**。`tail_turns/preserve_recent/prune` 三旋钮 + token 预算 + 自动续跑 + Pre/PostCompact hooks（D34 决策事件）+ 压缩专用小模型分流（接刀 14）。对照 opencode compaction（借旋钮）+ codex 预算。门测 +16。
+- **刀 9（runtime.compact）：预算化压缩** ✅ **DONE 2026-09-12**：`TCompactKnobs`（`tail_turns=5/preserve_recent=10/prune=True/token_budget=0=关/auto=True`，protocol 共享）+ `PlanCompaction` 纯函数（尾部第 N user 起保留，preserve 取并；零 user 全可压）+ `EstimateMessageTokens`（4 字符 1 token）+ 双路径（溢出应急语义逐行保持 + `CompactBudgeted` 旋钮规划剪枝）+ `RequestCompletion` 循环顶自动触发（不耗溢出预算）+ `CompactProvider` 分流（两条路径共用，nil=主）+ Pre 否决（fail 决策可观测）/Post 通知 hooks + D34 决策事件（复用 `EK_META_COMPACTED`，kept 实测）。对照 opencode compaction（借旋钮）+ codex 预算。门测：新 `tests/runtime/test_compact.lpr` **16 用例**（`test-runtime` 聚合五二进制）。DoD：预算超限自动压缩续跑 + 决策事件可解释（门测断言绿）。
 - **刀 10（session，新单元 session.checkpoint）：多域检查点**。每 prompt 检查点（FS 重写点 + hunk 增量 + git HEAD/index 联合恢复）+ `rollback(N)`（丢最后 N turns）+ archive（含子孙）+ 列表 JSON 索引（拒 SQLite 的替代答案）。对照 grok checkpoint（借联合语义）+ codex rollback/archive。门测：`test_session` +20。
 - **刀 11（tools，新单元 tools.lsp）：LSP 感知**。symbols（定义/引用/调用层级）+ diagnostics 回注 `<diagnostics>`；config schema；40+ server 表后移（先 5 个主流）。对照 opencode lsp。门测 +12。
 - **刀 12（provider）：模型路由**。variant 体系 + small/large 分流（title/summary 走便宜路径）+ 本地模型目录表；openai_compat 即泛接入点（75+ 不自研）。对照 opencode models。门测：`test_provider` +10。

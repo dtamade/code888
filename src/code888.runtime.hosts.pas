@@ -100,6 +100,9 @@ type
     function GetCompBudget: Integer;
     procedure DecCompBudget;
     function DoCompaction: Boolean;
+    { Wave 3 刀 9：预算化自动压缩面 }
+    function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
+    function CompactionSucceedAuto: Boolean;
     procedure DoFail;
   end;
 
@@ -214,6 +217,8 @@ type
     function CompactionBudget: Integer;
     procedure DecCompactionBudget;
     function CompactionSucceed: Boolean;
+    function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
+    function CompactionSucceedAuto: Boolean;
     procedure SetFailed;
   end;
 
@@ -587,6 +592,17 @@ end;
 function TRuntimeRequestHost.CompactionSucceed: Boolean;
 begin
   Result := FOps.DoCompaction;
+end;
+
+function TRuntimeRequestHost.CompactionAutoDue(
+  const AMsgs: array of TMessage): Boolean;
+begin
+  Result := FOps.CompactionAutoDue(AMsgs);
+end;
+
+function TRuntimeRequestHost.CompactionSucceedAuto: Boolean;
+begin
+  Result := FOps.CompactionSucceedAuto;
 end;
 
 procedure TRuntimeRequestHost.SetFailed;

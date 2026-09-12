@@ -42,6 +42,9 @@ type
     function CompactionBudget: Integer;
     procedure DecCompactionBudget;
     function CompactionSucceed: Boolean;
+    { Wave 3 刀 9：预算化自动压缩（首轮/重推理统一入口） }
+    function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
+    function CompactionSucceedAuto: Boolean;
     procedure SetFailed;
   end;
 
@@ -199,6 +202,11 @@ begin
   Rebuilt := False;
   while True do
   begin
+    { Wave 3 刀 9：预算化自动压缩（首轮/重推理统一入口；成功则重读会话；
+      否决/失败继续未压缩，溢出路径仍兜底；不占溢出重试预算） }
+    if (not Rebuilt) and FHost.CompactionAutoDue(AMessages) then
+      if FHost.CompactionSucceedAuto then
+        Rebuilt := True;
     try
       { 零拷贝：open array 直传 provider（无逐元复制）；仅压缩重建分配 }
       if Rebuilt then

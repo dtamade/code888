@@ -75,6 +75,15 @@ type
   TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
   { Wave 2 刀 8：取消三态偏好（对照 grok turn.rs；默认 AlwaysStop=现行语义） }
   TTurnCancelPreference = (cpAlwaysStop, cpAlwaysContinue, cpAsk);
+  { Wave 3 刀 9：预算化压缩旋钮（对照 opencode compaction；跨面共享词表） }
+  TCompactKnobs = record
+    TailTurns: Integer;       { 尾部保留轮次（user 消息 delim；<=0=全可压） }
+    PreserveRecent: Integer;  { 尾部保留消息数（与轮次取并；<=0=关） }
+    PruneToolResults: Boolean;{ 摘要输入剔除 tool 结果体 }
+    TokenBudget: Int64;       { 自动压缩触发预算（估算超限即压；<=0=关） }
+    AutoCompact: Boolean;     { 总开关（预算>0 时方生效） }
+  end;
+
   { S6: 工具暴露度（对照 codex ToolExposure） }
   TToolExposure = (teDirect, teDeferred, teHidden);
 
@@ -303,6 +312,9 @@ function TryToolCapabilitiesFromJSON(const Json: string;
   out C: TToolCapabilities): Boolean;
 function DefaultToolCapabilities: TToolCapabilities;
 
+{ Wave 3 刀 9：压缩旋钮默认 }
+function DefaultCompactKnobs: TCompactKnobs;
+
 function ErrorStagePrefix(Stage: TErrorStage): string;
 function ErrorHasStagePrefix(const Err: string): Boolean;
 
@@ -444,6 +456,16 @@ begin
   Result.Timeout := 0;
   Result.Streamable := False;
   Result.IsReadOnly := False;
+end;
+
+{ Wave 3 刀 9：压缩旋钮默认（尾 5 轮 + 近 10 条 + 剪枝开；预算关=零行为变化） }
+function DefaultCompactKnobs: TCompactKnobs;
+begin
+  Result.TailTurns := 5;
+  Result.PreserveRecent := 10;
+  Result.PruneToolResults := True;
+  Result.TokenBudget := 0;
+  Result.AutoCompact := True;
 end;
 
 { S10: 审批存储 }
