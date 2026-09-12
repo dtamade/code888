@@ -142,6 +142,25 @@ Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默�
 4. 密钥不落盘  
 5. 无第二 HttpClient / SDK  
 
+### 6.1 模型路由（Wave 3 刀 12，对照 opencode models）
+
+- **variant 体系**：新单元 `code888.provider.routing`（`TModelVariant`
+  具名 → provider + model + 尺寸档 small/large；`RegisterVariant`
+  同名覆盖；`TryParseModelVariants` JSON 自校验 + `ModelVariantsToJson`
+  往返；`BindVariant` 绑定注册表现有实例，未知名 fail-closed）。
+- **任务分流**：`TModelRouter.Resolve`——title/summary 走 small 便宜路径
+  （未配回落 main，零行为变化），chat/plan-review 恒主路；
+  `CompactionProvider` = summary 路由（knife 9 槽的填充式：
+  装配侧 `Rt.SetCompactionProvider(Router.CompactionProvider)`，
+  CLI 装配属 Wave 4 surface）。
+- **本地模型目录表**：`AddLocalModel`（name + baseURL + model，一次登记
+  compat 实例 + small variant + 目录行；重名/空字段 fail-closed）。
+- **泛接入点**：`BuildCompatProvider(BaseURL, Model)` 即 openai_compat
+  换址实例——75+ 不自研，任意 OpenAI 兼容端点（云网关/本地
+  llama-server/ollama）经 baseURL + 模型名接入；本地模型同源。
+- 门测：`tests/provider/test_provider.lpr` **+10**（variant 注册/覆盖/
+  绑定 + 任务分流/回落 + 压缩槽 + 本地表 + 泛接入 + JSON 表）。
+
 ---
 
 ## 7. 开发
@@ -189,6 +208,7 @@ Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默�
 | 注册 | 配置 | 弱全局 | 配置 | **显式 Registry** | — |
 | 错误 | status 映射 | provider error | — | **401→unauthorized / 429→rate_limited** | 借分层 |
 | 非目标 | — | 不做 session | — | **同；无公网默认 CI** | — |
+| **模型路由** | — | models + variants + cheap/expensive | — | **variant 具名 + 任务分流 + 本地表 + compat 泛接入** | 借 variant/分流义；**拒** 75+ 自研目录与 cost 表（§6.1，刀 12） |
 
 ### 9.1 传输缝（D18 实现）
 

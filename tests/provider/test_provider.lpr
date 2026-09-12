@@ -20,6 +20,7 @@ uses
   code888.protocol,
   code888.provider,
   code888.provider.fake,
+  code888.provider.routing,
   code888.provider.sse,
   code888.provider.transport,
   code888.provider.http,
@@ -5917,6 +5918,209 @@ begin
   P.Free;
 end;
 
+{ ── Wave 3 刀 12：模型路由 ─────────────────────────────────────────────── }
+
+procedure TestRouteVariantRegisterResolve;
+var
+  R: TModelRouter;
+  MainP, SmallP, Got: TLLMProvider;
+  V: TModelVariant;
+begin
+  MainP := TFakeProvider.Create('main');
+  SmallP := TFakeProvider.Create('small');
+  R := TModelRouter.Create(MainP);
+  try
+    V.Name := 'fast';
+    V.ProviderName := 'fake';
+    V.Model := 'fake-small';
+    V.Size := msSmall;
+    R.RegisterVariant(V, SmallP);
+    CheckEqual(Int64(1), Int64(R.VariantCount), 'one variant');
+    CheckTrue(R.ResolveVariant('fast', Got), 'resolved');
+    CheckTrue(Got = SmallP, 'same instance');
+    CheckFalse(R.ResolveVariant('nope', Got), 'unknown fails');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestRouteTaskSplit;
+var
+  R: TModelRouter;
+  MainP, SmallP: TLLMProvider;
+begin
+  MainP := TFakeProvider.Create('main');
+  SmallP := TFakeProvider.Create('small');
+  R := TModelRouter.Create(MainP);
+  try
+    R.SetSmallProvider(SmallP);
+    CheckTrue(R.HasSmallPath, 'small set');
+    CheckTrue(R.Resolve(mtTitle) = SmallP, 'title cheap');
+    CheckTrue(R.Resolve(mtSummary) = SmallP, 'summary cheap');
+    CheckTrue(R.Resolve(mtChat) = MainP, 'chat main');
+    CheckTrue(R.Resolve(mtPlanReview) = MainP, 'review main');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestRouteFallbackMain;
+var
+  R: TModelRouter;
+  MainP: TLLMProvider;
+begin
+  MainP := TFakeProvider.Create('main');
+  R := TModelRouter.Create(MainP);
+  try
+    CheckFalse(R.HasSmallPath, 'no small');
+    CheckTrue(R.Resolve(mtTitle) = MainP, 'title falls back');
+    CheckTrue(R.Resolve(mtSummary) = MainP, 'summary falls back');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestRouteCompactionProvider;
+var
+  R: TModelRouter;
+  MainP, SmallP: TLLMProvider;
+begin
+  MainP := TFakeProvider.Create('main');
+  SmallP := TFakeProvider.Create('small');
+  R := TModelRouter.Create(MainP);
+  try
+    CheckTrue(R.CompactionProvider = MainP, 'default main');
+    R.SetSmallProvider(SmallP);
+    CheckTrue(R.CompactionProvider = SmallP, 'cheap fills knife9 slot');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestRouteLocalModel;
+var
+  R: TModelRouter;
+  MainP, Got: TLLMProvider;
+  Loc: TLocalModel;
+  Err: string;
+begin
+  MainP := TFakeProvider.Create('main');
+  R := TModelRouter.Create(MainP);
+  try
+    CheckTrue(R.AddLocalModel('ollama-qwen', 'http://127.0.0.1:11434/v1',
+      'qwen3:8b', Err), 'added: ' + Err);
+    CheckEqual(Int64(1), Int64(R.LocalModelCount), 'one local');
+    CheckTrue(R.FindLocalModel('ollama-qwen', Loc), 'found');
+    CheckEqual('http://127.0.0.1:11434/v1', Loc.BaseURL, 'base kept');
+    CheckEqual('qwen3:8b', Loc.Model, 'model kept');
+    CheckTrue(R.ResolveVariant('ollama-qwen', Got), 'variant bound');
+    CheckFalse(R.AddLocalModel('ollama-qwen', 'http://x', 'm', Err),
+      'duplicate fails');
+    CheckFalse(R.AddLocalModel('', 'http://x', 'm', Err), 'empty fails');
+    CheckFalse(R.FindLocalModel('nope', Loc), 'unknown local fails');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestRouteCompatDistinct;
+var
+  A, B: TLLMProvider;
+begin
+  A := BuildCompatProvider('http://a:1/v1', 'm1');
+  B := BuildCompatProvider('http://b:2/v1', 'm2');
+  CheckTrue(A <> nil, 'a built');
+  CheckTrue(B <> nil, 'b built');
+  CheckFalse(A = B, 'params flow into instances');
+end;
+
+procedure TestRouteVariantsJson;
+var
+  Vs, Back: TModelVariantArray;
+  Err: string;
+begin
+  CheckTrue(TryParseModelVariants(
+    '{"variants":[' +
+    '{"name":"fast","provider":"openai_compat","model":"gpt-4o-mini","size":"small"},' +
+    '{"name":"pro","provider":"anthropic","model":"claude-x"}]}',
+    Vs, Err), 'parse: ' + Err);
+  CheckEqual(Int64(2), Int64(Length(Vs)), 'two');
+  CheckTrue(Vs[0].Size = msSmall, 'small kept');
+  CheckTrue(Vs[1].Size = msLarge, 'default large');
+  CheckTrue(TryParseModelVariants(ModelVariantsToJson(Vs), Back, Err),
+    'roundtrip: ' + Err);
+  CheckEqual('fast', Back[0].Name, 'name kept');
+  CheckFalse(TryParseModelVariants('{}', Back, Err), 'missing rejected');
+  CheckFalse(TryParseModelVariants(
+    '{"variants":[{"name":"x","provider":"p"}]}', Back, Err),
+    'incomplete rejected');
+  CheckFalse(TryParseModelVariants(
+    '{"variants":[{"name":"x","provider":"p","model":"m","size":"huge"}]}',
+    Back, Err), 'bad size rejected');
+end;
+
+procedure TestRouteBindVariant;
+var
+  R: TModelRouter;
+  MainP, Got: TLLMProvider;
+  V: TModelVariant;
+  Err: string;
+begin
+  RegisterProvider('route-fake', TFakeProvider.Create('bound'));
+  MainP := TFakeProvider.Create('main');
+  R := TModelRouter.Create(MainP);
+  try
+    V.Name := 'bound-fast';
+    V.ProviderName := 'route-fake';
+    V.Model := 'm';
+    V.Size := msSmall;
+    CheckTrue(R.BindVariant(V, Err), 'bound: ' + Err);
+    CheckTrue(R.ResolveVariant('bound-fast', Got), 'resolves');
+    V.ProviderName := 'route-missing';
+    CheckFalse(R.BindVariant(V, Err), 'unknown fails');
+    CheckTrue(Err <> '', 'reason');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestRouteOverwriteVariant;
+var
+  R: TModelRouter;
+  MainP, A, B, Got: TLLMProvider;
+  V: TModelVariant;
+begin
+  MainP := TFakeProvider.Create('main');
+  A := TFakeProvider.Create('a');
+  B := TFakeProvider.Create('b');
+  R := TModelRouter.Create(MainP);
+  try
+    V.Name := 'v';
+    V.ProviderName := 'fake';
+    V.Model := 'm';
+    V.Size := msSmall;
+    R.RegisterVariant(V, A);
+    R.RegisterVariant(V, B);
+    CheckEqual(Int64(1), Int64(R.VariantCount), 'overwrite not append');
+    CheckTrue(R.ResolveVariant('v', Got), 'resolves');
+    CheckTrue(Got = B, 'latest wins');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestRouteSizeTaskNames;
+var
+  Sz: TModelSize;
+begin
+  CheckTrue(ModelSizeFromStr('small', Sz) and (Sz = msSmall), 'small');
+  CheckTrue(ModelSizeFromStr('large', Sz) and (Sz = msLarge), 'large');
+  CheckFalse(ModelSizeFromStr('huge', Sz), 'bad size');
+  CheckEqual('small', ModelSizeToStr(msSmall), 'to str');
+  CheckEqual('summary', ModelTaskToStr(mtSummary), 'task str');
+  CheckEqual('plan-review', ModelTaskToStr(mtPlanReview), 'review str');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -6068,6 +6272,18 @@ begin
   T.Test('B198 core mapping finish', @TestCoreMappingFinish);
   T.Test('B198 core mapping usage', @TestCoreMappingUsage);
   T.Test('B198 core mapping error', @TestCoreMappingError);
+
+  { Wave 3 刀 12：模型路由 }
+  T.Test('route variant register resolve', @TestRouteVariantRegisterResolve);
+  T.Test('route task split', @TestRouteTaskSplit);
+  T.Test('route fallback main', @TestRouteFallbackMain);
+  T.Test('route compaction provider', @TestRouteCompactionProvider);
+  T.Test('route local model', @TestRouteLocalModel);
+  T.Test('route compat distinct', @TestRouteCompatDistinct);
+  T.Test('route variants json', @TestRouteVariantsJson);
+  T.Test('route bind variant', @TestRouteBindVariant);
+  T.Test('route overwrite variant', @TestRouteOverwriteVariant);
+  T.Test('route size task names', @TestRouteSizeTaskNames);
   if not T.Run then
     Halt(1);
 end.
