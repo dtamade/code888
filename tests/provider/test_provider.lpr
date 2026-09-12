@@ -2291,9 +2291,9 @@ begin
   CheckTrue(Raised, 'out-of-range role fail-closed');
 end;
 
-{ 采样旋钮一等字段直测：NewChatCoreRequest 把 penalties 直赋记录一等字段，
-  未设位沿缺省不上送；摘除直赋即本用例变红。 }
-procedure TestPenaltyFirstClassDirect;
+{ 采样旋钮逃生舱直测：NewChatCoreRequest 把 penalties 写入记录 ExtraJson，
+  未设位留空不上送；摘除注入即本用例变红。 }
+procedure TestPenaltyExtraDirect;
 var
   Msgs: array of TMessage;
   Tools: array of TToolSpec;
@@ -2303,18 +2303,18 @@ begin
   SetLength(Tools, 0);
   Req := NewChatCoreRequest(Msgs, Tools, 'm', CTempUnset, CTopPUnset, 0,
     CSeedUnset, 0.5, 0.25, nil, UnsetToolChoice);
-  CheckTrue(Req.FrequencyPenalty = 0.5, 'freq field');
-  CheckTrue(Req.PresencePenalty = 0.25, 'pres field');
-  CheckTrue(string(Req.ExtraJson) = '', 'no ExtraJson carrier');
+  CheckTrue(Pos('"frequency_penalty"', string(Req.ExtraJson)) > 0, 'freq key');
+  CheckTrue(Pos('0.5', string(Req.ExtraJson)) > 0, 'freq val');
+  CheckTrue(Pos('"presence_penalty"', string(Req.ExtraJson)) > 0, 'pres key');
+  CheckTrue(Pos('0.25', string(Req.ExtraJson)) > 0, 'pres val');
   Req := NewChatCoreRequest(Msgs, Tools, 'm', CTempUnset, CTopPUnset, 0,
     CSeedUnset, CPenaltyUnset, CPenaltyUnset, nil, UnsetToolChoice);
-  CheckTrue(Req.FrequencyPenalty = CPenaltyUnset, 'unset keeps sentinel');
-  CheckTrue(Req.PresencePenalty = CPenaltyUnset, 'unset keeps sentinel');
+  CheckTrue(string(Req.ExtraJson) = '', 'unset leaves ExtraJson empty');
 end;
 
-{ 采样旋钮一等字段直测：NewAnthropicCoreRequest 把 top_k 直赋记录一等字段，
-  0 沿缺省不上送；摘除直赋即本用例变红。 }
-procedure TestTopKFirstClassDirect;
+{ 采样旋钮逃生舱直测：NewAnthropicCoreRequest 把 top_k 写入记录 ExtraJson，
+  0 留空不上送；摘除注入即本用例变红。 }
+procedure TestTopKExtraDirect;
 var
   Msgs: array of TMessage;
   Tools: array of TToolSpec;
@@ -2324,11 +2324,10 @@ begin
   SetLength(Tools, 0);
   Req := NewAnthropicCoreRequest(Msgs, Tools, 'm', 256, CTempUnset,
     CTopPUnset, 40, nil, UnsetToolChoice);
-  CheckTrue(Req.TopK = 40, 'topk field');
-  CheckTrue(string(Req.ExtraJson) = '', 'no ExtraJson carrier');
+  CheckTrue(Pos('"top_k":40', string(Req.ExtraJson)) > 0, 'topk extra');
   Req := NewAnthropicCoreRequest(Msgs, Tools, 'm', 256, CTempUnset,
     CTopPUnset, 0, nil, UnsetToolChoice);
-  CheckTrue(Req.TopK = CMaxTokensUnset, 'unset keeps sentinel');
+  CheckTrue(string(Req.ExtraJson) = '', 'unset leaves ExtraJson empty');
 end;
 
 { R4：门面桥（TLLMProvider → core IAgentProvider，经 BLOCKED 注记单源）。
@@ -6187,8 +6186,8 @@ begin
   T.Test('Anthropic encode delegation', @TestAnthropicEncodeDelegation);
   T.Test('Anthropic role partition', @TestAnthropicRolePartition);
   T.Test('Anthropic role total', @TestAnthropicRoleTotal);
-  T.Test('Penalty first-class direct', @TestPenaltyFirstClassDirect);
-  T.Test('Top_k first-class direct', @TestTopKFirstClassDirect);
+  T.Test('Penalty extra direct', @TestPenaltyExtraDirect);
+  T.Test('Top_k extra direct', @TestTopKExtraDirect);
   T.Test('Agent bridge complete parity', @TestAgentBridgeCompleteParity);
   T.Test('Agent bridge stream parity', @TestAgentBridgeStreamParity);
   T.Test('Agent bridge error mapping', @TestAgentBridgeErrorMapping);
