@@ -14,15 +14,35 @@ interface
 { 返回服务器 JSON-RPC 面 schema 文本（JsonBuilder 构造）。 }
 function BuildServerSchema: string;
 
+type
+  { Wave 4 刀 17：类型化字段描述（SDK 代码生成依据；类型/必填显式声明，
+    不再按字段名推断）。FType 取 string|integer|boolean|array|object。 }
+  TSchemaField = record
+    Name: string;
+    FType: string;
+    Required: Boolean;
+  end;
+
+function SF(const AName, AType: string; ARequired: Boolean): TSchemaField;
+
 implementation
 
 uses
   nextpas.core.json.builder,
   code888.version;
 
-{ 单个方法元素（B 处于数组元素上下文之外；本过程写完一个完整元素）}
+function SF(const AName, AType: string; ARequired: Boolean): TSchemaField;
+begin
+  Result.Name := AName;
+  Result.FType := AType;
+  Result.Required := ARequired;
+end;
+
+{ 单个方法元素（B 处于数组元素上下文之外；本过程写完一个完整元素）。
+  形：{"name","params":{"f":{"type","required"}},"result":"<形名>"}。
+  result 形名见 §9.2 结果形表（Null/Ack/Pong/NoResult 皆为冻结语义）。 }
 procedure WriteMethod(const B: IJsonBuilder; const AName: string;
-  const AFields: array of string);
+  const AFields: array of TSchemaField; const AResult: string);
 var
   I: Integer;
 begin
@@ -33,18 +53,17 @@ begin
   B.BeginObject;
   for I := 0 to High(AFields) do
   begin
-    B.Key(AFields[I]);
+    B.Key(AFields[I].Name);
     B.BeginObject;
     B.Key('type');
-    { 数组类字段（subscribe kinds / files 注入 / initialize 订阅声明）}
-    if (AFields[I] = 'kinds') or (AFields[I] = 'files') or
-       (AFields[I] = 'code888_events') then
-      B.Str('array')
-    else
-      B.Str('string');
+    B.Str(AFields[I].FType);
+    B.Key('required');
+    B.Bool(AFields[I].Required);
     B.EndObject;
   end;
   B.EndObject;
+  B.Key('result');
+  B.Str(AResult);
   B.EndObject;
 end;
 
@@ -66,40 +85,66 @@ begin
   B.Key('methods');
   B.BeginArray;
   { LSP 基础（initialize 声明一次：code888_events 可选订阅字段内联） }
-  WriteMethod(B, 'initialize', ['code888_events']);
-  WriteMethod(B, 'shutdown', []);
-  WriteMethod(B, 'exit', []);
+  WriteMethod(B, 'initialize',
+    [SF('code888_events', 'array', False)], 'InitCaps');
+  WriteMethod(B, 'shutdown', [], 'NoResult');
+  WriteMethod(B, 'exit', [], 'NoResult');
   { 鉴权 }
-  WriteMethod(B, 'code888/auth', ['token']);
+  WriteMethod(B, 'code888/auth', [SF('token', 'string', True)], 'Null');
   { 会话 }
-  WriteMethod(B, 'code888/session/create', ['id', 'root', 'worktree_id', 'profile', 'sandbox']);
-  WriteMethod(B, 'code888/session/bind', ['sessionId', 'worktree_id']);
-  WriteMethod(B, 'code888/session/unbind', ['sessionId']);
+  WriteMethod(B, 'code888/session/create',
+    [SF('id', 'string', False), SF('root', 'string', False),
+     SF('worktree_id', 'string', False), SF('profile', 'string', False),
+     SF('sandbox', 'string', False)], 'SessionRef');
+  WriteMethod(B, 'code888/session/bind',
+    [SF('sessionId', 'string', True),
+     SF('worktree_id', 'string', True)], 'SessionRef');
+  WriteMethod(B, 'code888/session/unbind',
+    [SF('sessionId', 'string', True)], 'SessionRef');
   { B185: 补刀 17 load + 刀 18 fork（agent 已分发、CONTRACT §31 +
     方法表承诺；此前静态 schema 漏行，客户端代码生成失真）。
     参数对齐 agent 冻结语义：id 必填，beforeMessageId 可选 fork。 }
-  WriteMethod(B, 'code888/session/load', ['id', 'beforeMessageId']);
-  WriteMethod(B, 'code888/turn/run', ['sessionId', 'text', 'files', 'profile', 'sandbox']);
-  WriteMethod(B, 'code888/turn/cancel', ['sessionId']);
-  WriteMethod(B, 'code888/state/get', ['sessionId']);
+  WriteMethod(B, 'code888/session/load',
+    [SF('id', 'string', True),
+     SF('beforeMessageId', 'string', False)], 'SessionRef');
+  WriteMethod(B, 'code888/turn/run',
+    [SF('sessionId', 'string', True), SF('text', 'string', False),
+     SF('files', 'array', False), SF('profile', 'string', False),
+     SF('sandbox', 'string', False)], 'TurnResult');
+  { Wave 4 刀 17：取消 signal 语义冻结——幂等 + 可并发（不过 gate）+
+    结果恒 null；未知会话在 scope 门 -32602（S6/S14 行为，SDK 可依赖） }
+  WriteMethod(B, 'code888/turn/cancel',
+    [SF('sessionId', 'string', True)], 'Null');
+  { state/get 无 sessionId = 列表模式（S16 superset 行），有 = 快照；
+    两形二选一，见 §9.2 结果形表 }
+  WriteMethod(B, 'code888/state/get',
+    [SF('sessionId', 'string', False)], 'StateSnapshot|SessionsList');
   { 文档 }
-  WriteMethod(B, 'code888/documents', []);
-  WriteMethod(B, 'textDocument/didOpen', ['textDocument']);
-  WriteMethod(B, 'textDocument/didChange', ['textDocument', 'contentChanges']);
-  WriteMethod(B, 'textDocument/didClose', ['textDocument']);
+  WriteMethod(B, 'code888/documents', [], 'DocumentsList');
+  WriteMethod(B, 'textDocument/didOpen',
+    [SF('textDocument', 'object', True)], 'NoResult');
+  WriteMethod(B, 'textDocument/didChange',
+    [SF('textDocument', 'object', True),
+     SF('contentChanges', 'array', True)], 'NoResult');
+  WriteMethod(B, 'textDocument/didClose',
+    [SF('textDocument', 'object', True)], 'NoResult');
   { Wave 4 刀 16：扩展面 Freeze（命令三源合并 + IDE 上下文收/查；
     扩展本体仓外实现，仓内只冻协议形） }
-  WriteMethod(B, 'code888/commands/list', ['root']);
+  WriteMethod(B, 'code888/commands/list',
+    [SF('root', 'string', False)], 'CommandsList');
   WriteMethod(B, 'code888/ide/context',
-    ['selections', 'openTabs', 'activeTab']);
-  WriteMethod(B, 'code888/ide/context/get', []);
+    [SF('selections', 'array', False), SF('openTabs', 'array', False),
+     SF('activeTab', 'string', False)], 'Ack');
+  WriteMethod(B, 'code888/ide/context/get', [], 'IdeContext');
   { 事件订阅（per-connection）}
-  WriteMethod(B, 'code888/event/subscribe', ['kinds']);
-  WriteMethod(B, 'code888/event/unsubscribe', ['kinds']);
+  WriteMethod(B, 'code888/event/subscribe',
+    [SF('kinds', 'array', False)], 'Null');
+  WriteMethod(B, 'code888/event/unsubscribe',
+    [SF('kinds', 'array', False)], 'Null');
   { 控制面 }
-  WriteMethod(B, 'code888/control/ping', []);
-  WriteMethod(B, 'code888/control/status', []);
-  WriteMethod(B, 'code888/control/shutdown', []);
+  WriteMethod(B, 'code888/control/ping', [], 'Pong');
+  WriteMethod(B, 'code888/control/status', [], 'StatusInfo');
+  WriteMethod(B, 'code888/control/shutdown', [], 'Null');
   B.EndArray;
 
   B.Key('errorCodes');
@@ -120,6 +165,28 @@ begin
   B.BeginObject; B.Key('name'); B.Str('workspace_event'); B.EndObject;
   B.BeginObject; B.Key('name'); B.Str('budget_warning'); B.EndObject;
   B.EndArray;
+
+  { Wave 4 刀 17：流式事件帧冻结（SDK 线序契约，见 CONTRACT §9.2）：
+    通知 method 恒 `code888/event`；params 形恒
+    {sessionId!, kind!, payload?}（payload 为协议事件原体，无则省略）；
+    eventKinds 上表为核心集——线面可携带任意 protocol kind。 }
+  B.Key('eventFrame');
+  B.BeginObject;
+  B.Key('method');
+  B.Str('code888/event');
+  B.Key('params');
+  B.BeginObject;
+  B.Key('sessionId');
+  B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('required'); B.Bool(True); B.EndObject;
+  B.Key('kind');
+  B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('required'); B.Bool(True); B.EndObject;
+  B.Key('payload');
+  B.BeginObject; B.Key('type'); B.Str('object');
+  B.Key('required'); B.Bool(False); B.EndObject;
+  B.EndObject;
+  B.EndObject;
   B.EndObject;
   Result := B.ToString;
 end;

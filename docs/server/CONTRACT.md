@@ -230,6 +230,46 @@ function ParseIdentityParams(const P: TJsonValue;
   列表内置/RPC×1 + 列表带技能/RPC×1 + 非法推送×1 + 推送查询往返×1）+
   schema 断言 **+3** → **64** 绿。
 
+## 9.2 SDK 使能 Freeze（Wave 4 刀 17，对照 codex SDK TS/Python 双实现）
+
+仓内保证“手写 SDK 无需猜”（TS/Python SDK 本体列非目标，仓外实现）。
+借：类型化 schema（方法参数类型/必填 + 结果形名 + 事件帧形）+
+取消 signal 语义（AbortSignal→`turn/cancel` 映射依据）+ 有序流式事件；
+拒：codex 的 spawn-CLI 传输（本仓 SDK 连 daemon TCP/UDS 或 stdio，
+不拉子进程）。
+
+### 结果形表（schema `result` 取值，逐项对齐 agent 实现）
+
+| 形名 | 线形 |
+|------|------|
+| `InitCaps` | `{capabilities:{textDocumentSync:{openClose,change}}}` |
+| `Null` | JSON `null`（auth/订阅/取消/关停） |
+| `NoResult` | 无响应帧（`shutdown`/`exit`/`didOpen`/`didChange`/`didClose` 通知） |
+| `SessionRef` | `{id,bound_worktree_id?}`；load-fork 为 `{id,parent?}` |
+| `TurnResult` | `{assistant,injected}`（stdio 同步直返；daemon 异步经出站队列回同 id 响应） |
+| `StateSnapshot` | `{id,messages,events,state,…}`；**省略 sessionId = 列表模式** → `SessionsList{sessions:[superset 行]}`（S16） |
+| `DocumentsList` | `{documents:[{uri,length}]}` |
+| `Ack` | `{"ok":true}`（ide 推送） |
+| `CommandsList` | `{commands:[{name,description,source}]}`（刀 16） |
+| `IdeContext` | `{selections,openTabs,activeTab}`（刀 16） |
+| `Pong` | `"pong"` |
+| `StatusInfo` | `{version,authed,sessions,subscribed}` |
+
+### 取消 signal 语义（冻结，S6/S14 行为）
+
+- `code888/turn/cancel{sessionId!}` → 结果恒 `null`；**幂等**（无 turn 照常 null）；**可并发**（不过 session 门闩，打断进行中 turn；S14 非阻塞）。
+- 未知/缺失 sessionId 在 scope 门 `-32602`（与 turn/run/state 同门）。
+- 映射建议：SDK `AbortSignal` → 发 cancel（fire-and-forget，结果恒 null 无需等）。
+
+### 流式事件契约（SDK 可依赖的线序）
+
+1. **成帧**：LSP `Content-Length` 帧（`FramePayload`），JSON-RPC 2.0；通知无 id，请求恰一响应（未知方法无分发响应，loop 兜底 `-32601`）。
+2. **单连接单写者有序**：daemon 异步经连接出站队列 + writer 线程；stdio/测试直写调用序——同连接帧序恒定。
+3. **`session_start` 先于 create/bind 响应**（绑定点同写顺序，S4）。
+4. **异步 turn**：`turn/run` 响应仍携 `TurnResult`（同 id，经出站队列）；进度/工具事件在响应前交错到达；cancel 后 turn 以 cancelled 收尾（`CancelPending` 落盘一次）。
+5. **订阅**：缺省全收；`initialize{ code888_events }` 或 `event/subscribe` 覆盖式白名单；`unsubscribe` 空即恢复全收。`eventKinds` 为核心集，线面可携带任意 protocol kind。
+6. 门测：`test_agent` **+4**（方法集快照 23 + 类型化参数快照 + 事件帧/错误码快照 + 取消 null/幂等）→ **68** 绿。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |

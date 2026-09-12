@@ -653,6 +653,184 @@ begin
   CheckTrue(Pos('"activeTab":"/a.pas"', D.Msg.Result) > 0, 'roundtrip keeps activeTab');
 end;
 
+{ ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
+
+{ schema 方法全集快照：23 个方法名 + 顺序钉死，增删改即红
+  （手写 SDK 代码生成的唯一依据，B185 教训制度化） }
+procedure TestSchemaSnapshotMethodSet;
+const
+  Expected: array[0..22] of string = (
+    'initialize', 'shutdown', 'exit',
+    'code888/auth',
+    'code888/session/create', 'code888/session/bind',
+    'code888/session/unbind', 'code888/session/load',
+    'code888/turn/run', 'code888/turn/cancel', 'code888/state/get',
+    'code888/documents',
+    'textDocument/didOpen', 'textDocument/didChange',
+    'textDocument/didClose',
+    'code888/commands/list',
+    'code888/ide/context', 'code888/ide/context/get',
+    'code888/event/subscribe', 'code888/event/unsubscribe',
+    'code888/control/ping', 'code888/control/status',
+    'code888/control/shutdown');
+var
+  Doc: IJsonDocument;
+  Methods, Item, NameV: TJsonValue;
+  I: Integer;
+begin
+  Doc := JsonParse(BuildServerSchema);
+  CheckTrue(Assigned(Doc), 'schema parses');
+  Methods := Doc.Root.ObjectGet('methods');
+  CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
+  CheckEqual(Int64(23), Int64(Methods.ArrayLen), '23 methods frozen');
+  for I := 0 to 22 do
+  begin
+    Item := Methods.ArrayGet(I);
+    NameV := Item.ObjectGet('name');
+    CheckTrue(NameV.IsValid and (NameV.Kind = jnkString), 'method has name');
+    CheckEqual(Expected[I], NameV.AsStr.ToString, 'method order frozen');
+  end;
+end;
+
+function K17FindMethod(const AMethods: TJsonValue; const AName: string): TJsonValue;
+var
+  I: Integer;
+  Item, NameV: TJsonValue;
+begin
+  Result := Default(TJsonValue);
+  for I := 0 to Integer(AMethods.ArrayLen) - 1 do
+  begin
+    Item := AMethods.ArrayGet(I);
+    NameV := Item.ObjectGet('name');
+    if NameV.IsValid and (NameV.Kind = jnkString) and
+      (NameV.AsStr.ToString = AName) then
+      Exit(Item);
+  end;
+end;
+
+procedure K17CheckParam(const AMethod: TJsonValue; const AField, AType: string;
+  ARequired: Boolean);
+var
+  Params, F, T, R: TJsonValue;
+begin
+  Params := AMethod.ObjectGet('params');
+  CheckTrue(Params.IsValid and Params.IsObject, 'params object');
+  F := Params.ObjectGet(AField);
+  CheckTrue(F.IsValid and F.IsObject, 'param present: ' + AField);
+  T := F.ObjectGet('type');
+  CheckTrue(T.IsValid and (T.Kind = jnkString), 'param typed: ' + AField);
+  CheckEqual(AType, T.AsStr.ToString, 'param type: ' + AField);
+  R := F.ObjectGet('required');
+  CheckTrue(R.IsValid and (R.Kind = jnkBool), 'param required flag: ' + AField);
+  CheckTrue(R.AsBool = ARequired, 'param required value: ' + AField);
+end;
+
+procedure K17CheckResult(const AMethod: TJsonValue; const AResult: string);
+var
+  R: TJsonValue;
+begin
+  R := AMethod.ObjectGet('result');
+  CheckTrue(R.IsValid and (R.Kind = jnkString), 'result declared');
+  CheckEqual(AResult, R.AsStr.ToString, 'result shape');
+end;
+
+{ 类型化参数快照：类型/必填/结果形逐项钉死（SDK 无需猜） }
+procedure TestSchemaSnapshotTypedParams;
+var
+  Doc: IJsonDocument;
+  Methods, M: TJsonValue;
+begin
+  Doc := JsonParse(BuildServerSchema);
+  Methods := Doc.Root.ObjectGet('methods');
+  M := K17FindMethod(Methods, 'code888/turn/run');
+  CheckTrue(M.IsValid, 'turn/run in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'files', 'array', False);
+  K17CheckResult(M, 'TurnResult');
+  M := K17FindMethod(Methods, 'code888/turn/cancel');
+  CheckTrue(M.IsValid, 'turn/cancel in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckResult(M, 'Null');
+  M := K17FindMethod(Methods, 'code888/auth');
+  K17CheckParam(M, 'token', 'string', True);
+  K17CheckResult(M, 'Null');
+  M := K17FindMethod(Methods, 'code888/state/get');
+  K17CheckParam(M, 'sessionId', 'string', False);
+  K17CheckResult(M, 'StateSnapshot|SessionsList');
+  M := K17FindMethod(Methods, 'code888/commands/list');
+  K17CheckParam(M, 'root', 'string', False);
+  K17CheckResult(M, 'CommandsList');
+  M := K17FindMethod(Methods, 'code888/ide/context');
+  K17CheckParam(M, 'selections', 'array', False);
+  K17CheckParam(M, 'activeTab', 'string', False);
+  K17CheckResult(M, 'Ack');
+  M := K17FindMethod(Methods, 'code888/documents');
+  CheckTrue(M.ObjectGet('params').IsObject, 'documents params object');
+  CheckFalse(M.ObjectGet('params').ObjectGet('sessionId').IsValid,
+    'documents params empty');
+  K17CheckResult(M, 'DocumentsList');
+end;
+
+{ 事件帧 + 错误码快照：帧形恒 {sessionId!,kind!,payload?}，码表 exact }
+procedure TestSchemaSnapshotEventsAndErrors;
+var
+  Doc: IJsonDocument;
+  Root, Frame, Params, F, Kinds, Item, Codes, C: TJsonValue;
+  I: Integer;
+const
+  KindNames: array[0..5] of string = ('session_start', 'session_end',
+    'tool_use', 'tool_result', 'workspace_event', 'budget_warning');
+  ErrCodes: array[0..4] of Int64 = (-32700, -32601, -32602, -32603, -32001);
+begin
+  Doc := JsonParse(BuildServerSchema);
+  Root := Doc.Root;
+  Frame := Root.ObjectGet('eventFrame');
+  CheckTrue(Frame.IsValid and Frame.IsObject, 'eventFrame frozen');
+  CheckEqual('code888/event',
+    Frame.ObjectGet('method').AsStr.ToString, 'frame method');
+  Params := Frame.ObjectGet('params');
+  F := Params.ObjectGet('sessionId');
+  CheckTrue(F.ObjectGet('required').AsBool, 'frame sessionId required');
+  F := Params.ObjectGet('kind');
+  CheckTrue(F.ObjectGet('required').AsBool, 'frame kind required');
+  F := Params.ObjectGet('payload');
+  CheckEqual('object', F.ObjectGet('type').AsStr.ToString, 'frame payload type');
+  CheckFalse(F.ObjectGet('required').AsBool, 'frame payload optional');
+  Kinds := Root.ObjectGet('eventKinds');
+  CheckEqual(Int64(6), Int64(Kinds.ArrayLen), '6 core kinds');
+  for I := 0 to 5 do
+  begin
+    Item := Kinds.ArrayGet(I);
+    CheckEqual(KindNames[I],
+      Item.ObjectGet('name').AsStr.ToString, 'kind order frozen');
+  end;
+  Codes := Root.ObjectGet('errorCodes');
+  CheckEqual(Int64(5), Int64(Codes.ArrayLen), '5 error codes');
+  for I := 0 to 4 do
+  begin
+    C := Codes.ArrayGet(I);
+    CheckEqual(ErrCodes[I], C.ObjectGet('code').AsInt, 'error code frozen');
+  end;
+end;
+
+{ 取消 signal 语义：结果恒 null + 幂等（SDK 可依赖的冻结行为） }
+procedure TestTurnCancelResultNull;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+    '"params":{"id":"srv-cancelNull","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/cancel",' +
+    '"params":{"sessionId":"srv-cancelNull"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'cancel ok');
+  CheckEqual('null', D.Msg.Result, 'cancel result frozen null');
+  D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/turn/cancel",' +
+    '"params":{"sessionId":"srv-cancelNull"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'double cancel ok');
+  CheckEqual('null', D.Msg.Result, 'cancel idempotent null');
+end;
+
 procedure TestMultiTurnAccumulates;
 var
   D: TJsonRpcDecodeResult;
@@ -2412,6 +2590,12 @@ begin
   T.Test('commands/list with skill (k16)', @TestCommandsListWithSkill);
   T.Test('ide/context invalid -32602 (k16)', @TestIdeContextInvalid);
   T.Test('ide/context roundtrip (k16)', @TestIdeContextRoundtrip);
+  T.Test('schema snapshot method set (k17)', @TestSchemaSnapshotMethodSet);
+  T.Test('schema snapshot typed params (k17)', @TestSchemaSnapshotTypedParams);
+  T.Test('schema snapshot events+errors (k17)',
+    @TestSchemaSnapshotEventsAndErrors);
+  T.Test('turn/cancel result null+idempotent (k17)',
+    @TestTurnCancelResultNull);
   T.Test('multi-turn accumulates', @TestMultiTurnAccumulates);
   T.Test('session_start event pushed (M12 S4)', @TestSessionStartEventPushed);
   T.Test('events on repeated creates (M12 S4)', @TestEventsOnRepeatedCreates);
