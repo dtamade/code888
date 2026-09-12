@@ -29,7 +29,8 @@ uses
   code888.runtime.retry,
   code888.runtime.state,
   code888.runtime.turn,
-  code888.runtime.request;
+  code888.runtime.request,
+  code888.runtime.steer;
 
 type
   { 稳定协作件共享（Create 期一次装配；对象身份稳定，引用零拷贝） }
@@ -39,6 +40,7 @@ type
     Budget: TRuntimeBudget;
     Env: TRuntimeEnv;
     SubReg: TSubagentRegistry;
+    Steer: TSteerBox;
   end;
 
   { 子代理宿主组合口（TRuntime 私有实现，调用期解引） }
@@ -181,6 +183,8 @@ type
     function AllTools: TToolSpecArray;
     procedure SetStateByEnum(AState: Integer);
     function CancelPending: Boolean;
+    { Wave 2 刀 5: 取用 steer 盒队首并落会话消息；空=False }
+    function DrainSteer(out AMsg: TMessage): Boolean;
   end;
 
   { IRequestHost 宿主端适配器（同上） }
@@ -488,6 +492,11 @@ end;
 function TRuntimeTurnHost.CancelPending: Boolean;
 begin
   Result := FShared.State.CancelPending;
+end;
+
+function TRuntimeTurnHost.DrainSteer(out AMsg: TMessage): Boolean;
+begin
+  Result := DrainSteerToSession(FShared.Steer, FOps.GetSession, NowTs, AMsg);
 end;
 
 constructor TRuntimeRequestHost.Create(const AShared: THostShared;

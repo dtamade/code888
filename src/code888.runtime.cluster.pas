@@ -39,6 +39,7 @@ uses
   code888.runtime.queue,
   code888.runtime.retry,
   code888.runtime.request,
+  code888.runtime.steer,
   code888.runtime.subagent;
 
 type
@@ -57,6 +58,7 @@ type
   private
     FCEnv: TRuntimeEnv;
     FCQueue: TInputQueue;
+    FCSteer: TSteerBox;
     FCSubReg: TSubagentRegistry;
     FCSubHost: ISubagentHost;
     FCBudget: TRuntimeBudget;
@@ -113,6 +115,11 @@ type
     function AdmitText(ASession: TSession; const AUserText, ANowTs: string): string;
     function AdmitMessage(ASession: TSession; const AUserMessage: TMessage;
       const ANowTs: string): string;
+    { Wave 2 刀 5: steer 提交（D31）——stCurrent 进盒 + 审计事件；
+      stNext 等价 AdmitText；空文本拒收 }
+    function SteerText(ASession: TSession; const AUserText, ANowTs: string;
+      ATarget: TSteerTarget): string;
+    function SteerBox: TSteerBox;
     function TryTakeHead(ASession: TSession; const ANowTs: string;
       out AMsg: TMessage; out AQueueId: string): Boolean;
     procedure RestoreQueue(ASession: TSession);
@@ -138,6 +145,7 @@ type
 implementation
 
 uses
+  nextpas.core.text.conv,
   code888.provider.assemble;
 
 const
@@ -162,6 +170,7 @@ begin
   try
     FCSubReg := TSubagentRegistry.Create(LId, LNow);
     FCQueue := TInputQueue.Create;
+    FCSteer := TSteerBox.Create;
     FCBudget := TRuntimeBudget.Create;
     FCRetry := TRuntimeRetry.Create;
     FCState := TRuntimeState.Create;
@@ -170,6 +179,7 @@ begin
     LShared.Budget := FCBudget;
     LShared.Env := FCEnv;
     LShared.SubReg := FCSubReg;
+    LShared.Steer := FCSteer;
     FCOps := TRuntimeOpsBridge.Create(FCEnv, FCState, FCBudget, FCRetry, nil, CClusterCompactionPrompt);
     FCSubHost := TRuntimeSubagentHost.Create(LShared, FCOps as ISubagentOps);
     LOpsHeld := True;
@@ -201,6 +211,8 @@ begin
     FCBudget := nil;
     FCQueue.Free;
     FCQueue := nil;
+    FCSteer.Free;
+    FCSteer := nil;
     FCSubReg.Free;
     FCSubReg := nil;
     FCEnv.Free;
@@ -229,6 +241,8 @@ begin
   FCBudget := nil;
   FCQueue.Free;
   FCQueue := nil;
+  FCSteer.Free;
+  FCSteer := nil;
   FCSubReg.Free;
   FCSubReg := nil;
   FCEnv.Free;
@@ -523,6 +537,26 @@ function TRuntimeCluster.AdmitMessage(ASession: TSession;
   const AUserMessage: TMessage; const ANowTs: string): string;
 begin
   Result := InboxAdmitMessage(FCQueue, ASession, AUserMessage, ANowTs);
+end;
+
+function TRuntimeCluster.SteerText(ASession: TSession; const AUserText,
+  ANowTs: string; ATarget: TSteerTarget): string;
+var
+  Item: TSteerItem;
+begin
+  if Trim(AUserText) = '' then
+    raise EClusterRuntimeError.Create('steer text must not be blank');
+  if ATarget = stNext then
+    Exit(AdmitText(ASession, AUserText, ANowTs));
+  Result := ASession.NextId('st');
+  Item := MakeSteerItem(Result, AUserText, ATarget);
+  FCSteer.Submit(Item);
+  AppendSteeredEvent(ASession, Item, ANowTs);
+end;
+
+function TRuntimeCluster.SteerBox: TSteerBox;
+begin
+  Result := FCSteer;
 end;
 
 function TRuntimeCluster.TryTakeHead(ASession: TSession; const ANowTs: string;

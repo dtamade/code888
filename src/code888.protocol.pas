@@ -49,6 +49,8 @@ const
   { M8 ①: 输入队列 —— admit / promote 双阶段事件 }
   EK_USER_MESSAGE_QUEUED  = 'user_message_queued';
   EK_USER_MESSAGE_PROMOTED = 'user_message_promoted';
+  { Wave 2 刀 5: steer 意图审计（提交时落轨；消息本体经 RecordMessage 落盘） }
+  EK_USER_MESSAGE_STEERED = 'user_message_steered';
 
   JSON_EMPTY_OBJECT = '{}';
 
@@ -1346,6 +1348,7 @@ begin
     (Kind = EK_WORKSPACE_OP_FAILED) or
     (Kind = EK_USER_MESSAGE_QUEUED) or
     (Kind = EK_USER_MESSAGE_PROMOTED) or
+    (Kind = EK_USER_MESSAGE_STEERED) or
     (Kind = EK_PLAN_APPROVED) or
     (Kind = EK_PLAN_DENIED);
 end;

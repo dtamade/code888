@@ -106,6 +106,19 @@ function GetState: SessionSnapshot;
 - **取消/错误语义**：沿用 §6；**队列中未 promote 的输入随 Cancel 保留**（对照 opencode/grok-build 择优：保留供下次 RunTurn* 消费；`RestoreQueuedInputs` 从事件轨重建队列，恢复锚点 = queued 中未被 promoted 引用的项）。
 - **本刀不实现**：优先级/抢占调度、跨会话队列（均列 M8 后移候选，须另行对照后显式修订）。
 
+> **Wave 2 刀 5 落地（D31 实现，2026-09-12）**：`code888.runtime.steer`
+> （`TSteerBox` 锁守卫有界 FIFO cap 8，满丢最旧 + `DroppedCount` 可观测；
+> `TSteerTarget = stCurrent/stNext`）+ `TRuntime.SteerTurnText` / `SteerBox` +
+> `TRuntimeCluster.SteerText/SteerBox` + `ITurnHost.DrainSteer`
+>（`TRuntimeTurnHost` 经 `THostShared.Steer` 取用）+ turn 轮次边界取用重推理
+>（陈旧 ToolCalls 跳过，重定向语义）+ protocol `EK_USER_MESSAGE_STEERED`
+>（稳定集；提交即落审计事件，消息本体取用时 `RecordMessage` 落盘，无二次事件）。
+> 语义：提交即落 steered 事件（意图 durable）；取消保留未取用；
+> 重启（簇重建）丢弃未取用（审计事件保留意图）；空文本拒收
+>（`EClusterRuntimeError`）。门测：新 `tests/runtime/test_steer.lpr` 8 用例 +
+> protocol 稳定集 +1。对照 codex TurnInputMode（借路由语义，拒 mailbox 跨会话）
+> + opencode 保留语义 + grok 取消三态。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

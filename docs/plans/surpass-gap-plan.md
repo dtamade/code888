@@ -55,7 +55,7 @@
 
 ### Wave 2 —— 循环与并发（agent 心脏）
 
-- **刀 5（runtime，新单元 runtime.steer）：steer 落地**。CONTRACT §3.1 预研转实现：admit/promote 双阶段 + turn 中 steer 注入 + 取消保留未消费 + 事件轨重建。D31 落定。对照 codex TurnInputMode（借路由语义，拒 mailbox 跨会话）+ opencode 保留语义。门测：新 `tests/runtime` 或并入 phase1 +15。DoD：turn 中追问 1 帧可见 + 取消后恢复不断链。
+- **刀 5（runtime，新单元 runtime.steer）：steer 落地** ✅ **DONE 2026-09-12**：`TSteerBox` 锁守卫有界 FIFO（cap 8，满丢最旧 + DroppedCount）+ `TSteerTarget` stCurrent/stNext + `TRuntime.SteerTurnText`/`SteerBox` + cluster `SteerText`（stNext 等价 admit，空文本拒收）+ `ITurnHost.DrainSteer` + turn 轮次边界取用重推理（陈旧 ToolCalls 跳过）+ `EK_USER_MESSAGE_STEERED` 稳定集（提交审计事件，取用 `RecordMessage` 落盘）。对照 codex TurnInputMode（借路由语义，拒 mailbox 跨会话）+ opencode 保留语义 + grok 取消三态。门测：新 `tests/runtime/test_steer.lpr` **8 用例**（盒顺序/截顶/取用落盘/空拒收/stNext 排队/turn 中重定向/取消保留）+ protocol 稳定集 +1。DoD：turn 中追问取用后重推理可见 + 取消后保留可消费（门测断言绿）。
 - **刀 6（runtime.subagent v2）：子代理团队**。并行扇出 + wait + interrupt + 发消息 + `fork_turns(none/N/all)` 上下文继承 + 预算继承；句柄值语义保持。对照 codex multi_agents（借生存期语义）+ grok coordinator（借记账）。门测 +18。
 - **刀 7（runtime，新单元 runtime.jobs）：后台任务**。start/wait/promote/cancel + 结果回注事件轨（D32）+ 前台可转后台。TUI 托盘 UI 挂 Wave 4。对照 opencode BackgroundJob（借状态机，拒内存态结果）+ grok TasksPane。门测 +14。
 - **刀 8（runtime）：插话与取消扇出**。interject 广播通道 + 取消三态偏好（always_stop/always_continue/ask）。对照 grok turn.rs。门测 +8。

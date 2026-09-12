@@ -60,6 +60,8 @@ type
     function AllTools: TToolSpecArray;
     procedure SetStateByEnum(AState: Integer);
     function CancelPending: Boolean;
+    { Wave 2 刀 5: 取用 steer 盒队首并落会话消息；空=False }
+    function DrainSteer(out AMsg: TMessage): Boolean;
   end;
 
   TPartArray = array of TPart;
@@ -359,6 +361,8 @@ var
   ToolMsg: TMessage;
   I: Integer;
   HookStop: Boolean;
+  SteerDrained: Boolean;
+  SteerMsg: TMessage;
   S: TSession;
 begin
   S := FHost.Session;
@@ -395,6 +399,27 @@ begin
     begin
       FHost.SetStateByEnum(0);
       Exit;
+    end;
+    { Wave 2 刀 5: steer 取用——到轮次边界即并入上下文并重推理，
+      陈旧 ToolCalls 本轮不再执行（steer 重定向语义，D31） }
+    SteerDrained := FHost.DrainSteer(SteerMsg);
+    if SteerDrained then
+    begin
+      FHost.SetStateByEnum(2); // asInferring
+      if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
+      begin
+        if FHost.CancelPending then
+          FHost.SetStateByEnum(8)
+        else
+          FHost.SetStateByEnum(9);
+        Exit;
+      end;
+      S.RecordMessage(Asst, 'runtime');
+      ToolCalls := CollectToolUses(Asst);
+      FHost.DeductBudget(FHost.WeightedTokens(Deltas), 0);
+      if FHost.BudgetMgr.BudgetHit then
+        Break;
+      Continue;
     end;
     if FHost.BudgetMgr.IsExhausted then
       Break;

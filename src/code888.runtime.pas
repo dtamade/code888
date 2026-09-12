@@ -29,7 +29,8 @@ uses
   code888.tools,
   code888.hooks,
   code888.config,
-  code888.workspace.permission;
+  code888.workspace.permission,
+  code888.runtime.steer;
 
 type
   TAgentState = (
@@ -158,6 +159,12 @@ type
     function AdmitTurnText(const UserText: string): string;
     function AdmitTurnMessage(const UserMessage: TMessage): string;
     function RunNextQueued: Boolean;
+    { Wave 2 刀 5: steer（D31）——stCurrent 并入当前 turn（下一轮次边界可见），
+      stNext 等价 admit 排队；返回 steer/queue id }
+    function SteerTurnText(const UserText: string;
+      ATarget: TSteerTarget): string;
+    { steer 盒只读把手（测试/高级缝；归属仍为簇） }
+    function SteerBox: TSteerBox;
     procedure RestoreQueuedInputs;
     { M8 ④: 子代理控制面——句柄查询（TUI 面板/观测用；值拷贝） }
     function SubagentCount: Integer;
@@ -516,6 +523,21 @@ function TRuntime.AdmitTurnMessage(const UserMessage: TMessage): string;
 begin
   RequireBound;
   Result := TRuntimeCluster(FCluster).AdmitMessage(FSession, UserMessage, NowTs);
+end;
+
+function TRuntime.SteerTurnText(const UserText: string;
+  ATarget: TSteerTarget): string;
+begin
+  RequireBound;
+  Result := TRuntimeCluster(FCluster).SteerText(FSession, UserText, NowTs,
+    ATarget);
+end;
+
+function TRuntime.SteerBox: TSteerBox;
+begin
+  if FCluster = nil then
+    Exit(nil);
+  Result := TRuntimeCluster(FCluster).SteerBox;
 end;
 
 function TRuntime.RunNextQueued: Boolean;

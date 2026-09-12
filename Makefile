@@ -18,6 +18,7 @@ PERM_TEST_DIR := $(ROOT)/tests/workspace/permission
 GIT_TEST_DIR := $(ROOT)/tests/workspace/git
 WS_TEST_DIR := $(ROOT)/tests/workspace
 TOOLS_TEST_DIR := $(ROOT)/tests/tools
+RUNTIME_TEST_DIR := $(ROOT)/tests/runtime
 SERVER_TEST_DIR := $(ROOT)/tests/server
 BENCH_DIR:= $(ROOT)/benchmarks/phase1
 TUI_BENCH_DIR:= $(ROOT)/benchmarks/tui
@@ -33,7 +34,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check
 
 all: code888
 
@@ -128,6 +129,11 @@ test-phase2: test-provider
 test-tools: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tools $(TOOLS_TEST_DIR)/test_tools.lpr
 	$(BIN_DIR)/test_tools
+
+# Wave 2 刀 5 runtime steer 门测（stCurrent 重定向 / stNext 排队 / 取消保留）
+test-runtime: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_runtime $(RUNTIME_TEST_DIR)/test_steer.lpr
+	$(BIN_DIR)/test_runtime
 
 # M10 hooks 注册表门测
 test-hooks: dirs check-core
@@ -241,7 +247,7 @@ test-worktree-store: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_store $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr
 	$(BIN_DIR)/test_worktree_store
 
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review
 
 # 分层审查回归门测（逐单元审计实锤修复钉子测试）
 test-review: dirs check-core
