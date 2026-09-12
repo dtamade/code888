@@ -1,0 +1,714 @@
+program test_jobs;
+
+{**
+ * Wave 2 刀 7 后台任务门测（runtime 模块）。
+ * start/wait/promote/cancel + 完成回注事件轨（D32）+ turn 轮次边界
+ * 自动回注 + 前台/后台分流键严格判定。
+ * 对照 opencode BackgroundJob（借状态机，拒内存态结果）。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.thread.init,
+  nextpas.core.base,
+  nextpas.core.exception,
+  nextpas.core.json,
+  nextpas.core.json.builder,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  nextpas.core.sync,
+  nextpas.core.test,
+  nextpas.core.text.conv,
+  nextpas.core.thread,
+  nextpas.core.thread.intf,
+  nextpas.core.time,
+  code888.protocol,
+  code888.session,
+  code888.provider,
+  code888.provider.fake,
+  code888.runtime,
+  code888.runtime.subagent,
+  code888.runtime.steer,
+  code888.runtime.jobs,
+  code888.tools,
+  code888.workspace.permission;
+
+{$I subagent_fake.inc}
+
+var
+  T: TTestSuite;
+
+{ ── 注册表直驱 ──────────────────────────────────────────────────────────── }
+
+procedure MakeJobs(AMode: TFakeMode; out H: TFakeSubHost;
+  out HostRef: ISubagentHost; out G: TTeamIdGen;
+  out R: TSubagentRegistry; out Reg: TJobRegistry; out Sess: TSession;
+  const ASessId: string);
+begin
+  H := MakeHost(AMode);
+  HostRef := H;
+  G := nil;
+  R := MakeReg(G);
+  Reg := TJobRegistry.Create(H, R);
+  Sess := TSession.Create(ASessId);
+end;
+
+procedure FreeJobs(var H: TFakeSubHost; var G: TTeamIdGen;
+  var R: TSubagentRegistry; var Reg: TJobRegistry; var Sess: TSession);
+begin
+  Reg.Free;
+  Sess.Free;
+  R.Free;
+  G.Free;
+  H := nil;
+end;
+
+function HasEventKind(ASess: TSession; const AKind: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to ASess.EventCount - 1 do
+    if ASess.GetEvent(I).Kind = AKind then
+      Exit(True);
+end;
+
+function EventPayloadWith(ASess: TSession; const AKind,
+  ANeedle: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to ASess.EventCount - 1 do
+    if (ASess.GetEvent(I).Kind = AKind) and
+      (Pos(ANeedle, string(ASess.GetEvent(I).Payload)) > 0) then
+      Exit(True);
+end;
+
+procedure TestInputWantsBackground;
+begin
+  CheckTrue(InputWantsBackground('{"prompt":"x","background":true}'),
+    'true bool');
+  CheckFalse(InputWantsBackground('{"prompt":"x"}'), 'missing');
+  CheckFalse(InputWantsBackground('{"prompt":"x","background":"yes"}'),
+    'string no');
+  CheckFalse(InputWantsBackground('{"prompt":"x","background":1}'),
+    'int no');
+  CheckFalse(InputWantsBackground('{"prompt":"x","background":false}'),
+    'false');
+  CheckFalse(InputWantsBackground('garbage'), 'garbage');
+  CheckEqual('job job7 started in background; its result will be delivered automatically',
+    JobStartedText('job7'), 'receipt text');
+end;
+
+procedure TestJobStart;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err: string;
+  St: TJobState;
+  OutTxt: string;
+  Ok: Boolean;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-start');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't0', Id,
+      Err), 'start ok');
+    CheckEqual('job1', Id, 'first id');
+    CheckEqual(Int64(1), Int64(Reg.JobCount), 'count 1');
+    CheckTrue(Reg.JobById(Id, St) and (St = jsRunning), 'running');
+    CheckTrue(HasEventKind(Sess, EK_JOB_STARTED), 'started event');
+    CheckTrue(EventPayloadWith(Sess, EK_JOB_STARTED, 'echo job'),
+      'started carries prompt');
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
+    CheckTrue(Ok and (Pos('out-A', OutTxt) > 0), 'echo output');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobWait;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  St: TJobState;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-wait');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't0', Id,
+      Err), 'start');
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
+    CheckTrue(Ok, 'ok');
+    CheckTrue(Reg.JobById(Id, St) and (St = jsDone), 'done');
+    CheckTrue(HasEventKind(Sess, EK_JOB_FINISHED), 'finished event');
+    CheckTrue(EventPayloadWith(Sess, EK_JOB_FINISHED, 'out-A'),
+      'finished carries output');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobWaitTimeout;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+begin
+  MakeJobs(fmGated, H, HostRef, G, R, Reg, Sess, 'job-timeout');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"gated"}', [], Sess, 't0', Id,
+      Err), 'start');
+    CheckTrue(H.Entered.WaitTimeout(5000000000), 'member entered');
+    CheckFalse(Reg.WaitJob(Id, Sess, 't1', 80, OutTxt, Ok), 'timeout');
+    H.ReleaseEv.SetEvent;
+    CheckTrue(Reg.WaitJob(Id, Sess, 't2', 10000, OutTxt, Ok), 'done');
+    CheckTrue(Ok, 'ok');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobCancel;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  St: TJobState;
+begin
+  MakeJobs(fmGated, H, HostRef, G, R, Reg, Sess, 'job-cancel');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"gated"}', [], Sess, 't0', Id,
+      Err), 'start');
+    CheckTrue(H.Entered.WaitTimeout(5000000000), 'member entered');
+    CheckTrue(Reg.CancelJob(Id), 'cancel ok');
+    CheckFalse(Reg.CancelJob('jobzzz'), 'unknown false');
+    H.ReleaseEv.SetEvent;
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
+    CheckFalse(Ok, 'not ok');
+    CheckTrue(Reg.JobById(Id, St) and (St = jsCancelled), 'cancelled');
+    CheckEqual('run_agent: cancelled', OutTxt, 'cancel text');
+    CheckTrue(EventPayloadWith(Sess, EK_JOB_FINISHED, 'cancelled'),
+      'finished marks cancelled');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobPromote;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-promote');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't0', Id,
+      Err), 'start');
+    CheckTrue(Reg.PromoteJob(Id, Sess, 't1', OutTxt, Ok), 'promote');
+    CheckTrue(Ok and (Pos('out-A', OutTxt) > 0), 'full output');
+    CheckFalse(Reg.PromoteJob('jobzzz', Sess, 't1', OutTxt, Ok),
+      'unknown false');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobDrain;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id1, Id2, Err, OutTxt: string;
+  Ok: Boolean;
+  Msg: TMessage;
+  TRs: TToolResultArray;
+  St: TJobState;
+  T0: UInt64;
+
+  function PollDone(const AId: string): Boolean;
+  begin
+    T0 := GetTickCount64;
+    repeat
+      if Reg.JobById(AId, St) and (St <> jsRunning) then
+        Exit(True);
+      SleepMs(10);
+    until GetTickCount64 - T0 > 5000;
+    Result := False;
+  end;
+
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-drain');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"echo one"}', [], Sess, 't0', Id1,
+      Err), 'start 1');
+    CheckTrue(Reg.StartJob('{"prompt":"echo two"}', [], Sess, 't0', Id2,
+      Err), 'start 2');
+    CheckTrue(Reg.WaitJob(Id1, Sess, 't1', -1, OutTxt, Ok), 'wait 1');
+    CheckTrue(Reg.WaitJob(Id2, Sess, 't1', -1, OutTxt, Ok), 'wait 2');
+    { Wait 已落轨：Drain 无新完成 }
+    CheckFalse(Reg.DrainFinished(Sess, 't2', Msg), 'drained once');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-drain2');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"echo one"}', [], Sess, 't0', Id1,
+      Err), 'start 1');
+    CheckTrue(Reg.StartJob('{"prompt":"echo two"}', [], Sess, 't0', Id2,
+      Err), 'start 2');
+    { 不经 Wait：Drain 回收并落轨（先无记录轮询等 Id2 完成） }
+    CheckTrue(Reg.PromoteJob(Id1, Sess, 't1', OutTxt, Ok), 'promote 1');
+    CheckTrue(PollDone(Id2), 'job2 done');
+    CheckTrue(Reg.DrainFinished(Sess, 't2', Msg), 'drain new');
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'tool role');
+    TRs := CollectToolResults(Msg);
+    CheckEqual(Int64(1), Int64(Length(TRs)), 'one part');
+    CheckEqual('job:' + Id2, TRs[0].Id, 'synthetic id');
+    CheckFalse(Reg.DrainFinished(Sess, 't3', Msg), 'once only');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobTableFull;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  St: TJobState;
+  I: Integer;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-full');
+  try
+    for I := 1 to kJobMaxJobs do
+      CheckTrue(Reg.StartJob('{"prompt":"echo ' + IntToStr(I) + '"}', [],
+        Sess, 't0', Id, Err), 'fill');
+    CheckFalse(Reg.StartJob('{"prompt":"echo x"}', [], Sess, 't0', Id,
+      Err), 'full rejected');
+    CheckEqual('job table full', Err, 'fail visible');
+    { 落轨一个即腾位：最旧已记录项被淘汰 }
+    CheckTrue(Reg.WaitJob('job1', Sess, 't1', -1, OutTxt, Ok), 'wait 1');
+    CheckTrue(Reg.StartJob('{"prompt":"echo y"}', [], Sess, 't2', Id,
+      Err), 'room after record');
+    CheckEqual(Int64(kJobMaxJobs), Int64(Reg.JobCount), 'capped');
+    CheckFalse(Reg.JobById('job1', St), 'oldest evicted');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobUnknown;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id: string;
+  St: TJobState;
+  Msg: TMessage;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-unknown');
+  try
+    CheckFalse(Reg.JobAt(0, Id, St), 'empty at');
+    CheckFalse(Reg.JobAt(-1, Id, St), 'neg at');
+    CheckFalse(Reg.JobById('jobzzz', St), 'unknown id');
+    CheckFalse(Reg.DrainFinished(Sess, 't0', Msg), 'empty drain');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobOutputTrunc;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  I: Integer;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-trunc');
+  try
+    H.LongEcho := '';
+    for I := 1 to kJobEventMaxChars + 100 do
+      H.LongEcho := H.LongEcho + 'x';
+    CheckTrue(Reg.StartJob('{"prompt":"long"}', [], Sess, 't0', Id,
+      Err), 'start');
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
+    CheckEqual(Int64(kJobEventMaxChars + 100), Int64(Length(OutTxt)),
+      'api full');
+    CheckTrue(EventPayloadWith(Sess, EK_JOB_FINISHED, '...[truncated]'),
+      'trail capped');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+{ ── turn 接线 ───────────────────────────────────────────────────────────── }
+
+type
+  TJobsTurnProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FMu: INativeMutex;
+  public
+    CallCount: Integer;
+    GatedMember: Boolean;
+    FgFirst: Boolean;
+    PostToolText: string;
+    Entered: IEvent;
+    ReleaseEv: IEvent;
+    SawJobOut: Boolean;
+    constructor Create;
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+constructor TJobsTurnProvider.Create;
+begin
+  inherited Create;
+  FMu := Mutex;
+  PostToolText := 'turn done';
+  Entered := Event(True);
+  ReleaseEv := Event(True);
+end;
+
+procedure TJobsTurnProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TJobsTurnProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TJobsTurnProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TJobsTurnProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TJobsTurnProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function HasJobPart(const AMsgs: array of TMessage): Boolean;
+var
+  I, J: Integer;
+begin
+  Result := False;
+  for I := 0 to High(AMsgs) do
+    for J := 0 to High(AMsgs[I].Parts) do
+      if (AMsgs[I].Parts[J].Kind = pkToolResult) and
+        (Pos('job:', AMsgs[I].Parts[J].ToolResult.Id) = 1) then
+        Exit(True);
+end;
+
+function HasToolRole(const AMsgs: array of TMessage): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(AMsgs) do
+    if AMsgs[I].Role = mrTool then
+      Exit(True);
+end;
+
+function TJobsTurnProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+begin
+  FMu.Acquire;
+  try
+    Inc(CallCount);
+  finally
+    FMu.Release;
+  end;
+  if HasJobPart(Messages) then
+  begin
+    SawJobOut := True;
+    D := TextDeltas('saw-job');
+  end
+  else if MsgsContain(Messages, 'bg-task') then
+  begin
+    if GatedMember then
+    begin
+      Entered.SetEvent;
+      ReleaseEv.Wait;
+    end;
+    D := TextDeltas('bg-out');
+  end
+  else if HasToolRole(Messages) then
+    D := TextDeltas(PostToolText)
+  else
+  begin
+    { 首轮：单 run_agent（FgFirst=前台Or后台键） }
+    SetLength(D, 3);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkToolUseStart;
+    D[0].ToolId := 'call_bg';
+    D[0].ToolName := TOOL_RUN_AGENT;
+    D[0].ToolIndex := 0;
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkToolUseEnd;
+    D[1].ToolId := 'call_bg';
+    if FgFirst then
+      D[1].ToolInput := TOwnedJson('{"prompt":"bg-task"}')
+    else
+      D[1].ToolInput := TOwnedJson(
+        '{"prompt":"bg-task","background":true}');
+    D[2] := EmptyStreamDelta;
+    D[2].Kind := sdkMessageEnd;
+    D[2].FinishReason := frToolCalls;
+    D[2].Done := True;
+  end;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+function TJobsTurnProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+var
+  JobsConfirmCount: Integer;
+
+function JobsConfirmHandler(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
+begin
+  Inc(JobsConfirmCount);
+  AApproved := True;
+  AFeedback := '';
+  Result := True;
+end;
+
+procedure SetupJobsTurn(Rt: TRuntime; Prov: TJobsTurnProvider);
+var
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase3');
+  Rt.SetTools(ListToolSpecs);
+  PermCtx := DefaultPermissionContext;
+  PermCtx.LogicalRoot := '/tmp';
+  PermCtx.Trusted := True;
+  Rt.SetPermissionContext(PermCtx);
+  ToolCtx := Default(TToolContext);
+  ToolCtx.LogicalRoot := '/tmp';
+  Rt.SetToolContext(ToolCtx);
+  Rt.SetProvider(Prov);
+  JobsConfirmCount := 0;
+  Rt.SetConfirmCallback(@JobsConfirmHandler);
+end;
+
+function WaitJobDone(Rt: TRuntime; const AId: string;
+  ATimeoutMs: Int64): Boolean;
+var
+  T0: UInt64;
+  St: TJobState;
+  Id: string;
+  Ord_: Integer;
+begin
+  T0 := GetTickCount64;
+  repeat
+    if Rt.BackgroundJobAt(0, Id, Ord_) and (Id = AId) then
+    begin
+      St := TJobState(Ord_);
+      if St <> jsRunning then
+        Exit(True);
+    end;
+    SleepMs(20);
+  until GetTickCount64 - T0 > UInt64(ATimeoutMs);
+  Result := False;
+end;
+
+procedure TestTurnBackground;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TJobsTurnProvider;
+  Msg: TMessage;
+  S: string;
+  Id: string;
+  Ord_: Integer;
+  I: Integer;
+begin
+  Sess := TSession.Create('jobs-turn');
+  Rt := TRuntime.Create;
+  try
+    Prov := TJobsTurnProvider.Create;
+    SetupJobsTurn(Rt, Prov);
+    Rt.BindSession(Sess, False);
+    Rt.RunTurnText('go bg');
+    { 回执在首轮 tool 消息中 }
+    Msg := Sess.GetMessage(2);
+    S := '';
+    for I := 0 to High(CollectToolResults(Msg)) do
+      S := S + '|' + CollectToolResults(Msg)[I].Text;
+    CheckTrue(Pos('started in background', S) > 0, 'receipt');
+    CheckTrue(Rt.BackgroundJobAt(0, Id, Ord_), 'job listed');
+    CheckTrue(WaitJobDone(Rt, Id, 5000), 'job done');
+    { 下轮首轮推理前回注 }
+    Rt.RunTurnText('nudge');
+    CheckTrue(Prov.SawJobOut, 'result delivered');
+    CheckTrue(HasEventKind(Sess, EK_JOB_STARTED), 'started trail');
+    CheckTrue(HasEventKind(Sess, EK_JOB_FINISHED), 'finished trail');
+    CheckTrue(Rt.SubagentCount >= 1, 'member registered');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestTurnBackgroundSerial;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TJobsTurnProvider;
+  Msg: TMessage;
+  S: string;
+  I: Integer;
+  TRs: TToolResultArray;
+begin
+  Sess := TSession.Create('jobs-serial');
+  Rt := TRuntime.Create;
+  try
+    Prov := TJobsTurnProvider.Create;
+    Prov.FgFirst := True;
+    SetupJobsTurn(Rt, Prov);
+    Rt.BindSession(Sess, False);
+    Rt.RunTurnText('go fg');
+    { 无 background 键 → 前台串行：结果直达，无回执 }
+    Msg := Sess.GetMessage(2);
+    S := '';
+    TRs := CollectToolResults(Msg);
+    for I := 0 to High(TRs) do
+      S := S + '|' + TRs[I].Text;
+    CheckTrue(Pos('bg-out', S) > 0, 'serial result');
+    CheckFalse(Pos('started in background', S) > 0, 'no receipt');
+    CheckEqual(Int64(0), Int64(Rt.BackgroundJobCount), 'no jobs');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestTurnCancelJob;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TJobsTurnProvider;
+  Id: string;
+  Ord_: Integer;
+  OutTxt: string;
+  Ok: Boolean;
+  St: TJobState;
+begin
+  Sess := TSession.Create('jobs-canceljob');
+  Rt := TRuntime.Create;
+  try
+    Prov := TJobsTurnProvider.Create;
+    Prov.GatedMember := True;
+    Prov.PostToolText := 'turn waiting';
+    SetupJobsTurn(Rt, Prov);
+    Rt.BindSession(Sess, False);
+    Rt.RunTurnText('go gated');
+    CheckTrue(Rt.BackgroundJobAt(0, Id, Ord_), 'job listed');
+    CheckTrue(Prov.Entered.WaitTimeout(5000000000), 'member entered');
+    CheckTrue(Rt.CancelBackgroundJob(Id), 'cancel api');
+    Prov.ReleaseEv.SetEvent;
+    CheckTrue(Rt.WaitBackgroundJob(Id, -1, OutTxt, Ok), 'wait');
+    CheckFalse(Ok, 'not ok');
+    CheckEqual('run_agent: cancelled', OutTxt, 'cancel text');
+    CheckTrue(HasEventKind(Sess, EK_JOB_FINISHED), 'finished trail');
+    St := jsRunning;
+    CheckTrue(Rt.BackgroundJobAt(0, Id, Ord_), 'still listed');
+    St := TJobState(Ord_);
+    CheckEqual(Ord(jsCancelled), Ord(St), 'cancelled state');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+begin
+  ProbeMu := Mutex;
+  T := TTestSuite.Create('jobs');
+  T.Test('background key strict', @TestInputWantsBackground);
+  T.Test('job start', @TestJobStart);
+  T.Test('job wait', @TestJobWait);
+  T.Test('job wait timeout', @TestJobWaitTimeout);
+  T.Test('job cancel', @TestJobCancel);
+  T.Test('job promote', @TestJobPromote);
+  T.Test('job drain once', @TestJobDrain);
+  T.Test('job table full', @TestJobTableFull);
+  T.Test('job unknown', @TestJobUnknown);
+  T.Test('job output trunc', @TestJobOutputTrunc);
+  T.Test('turn background roundtrip', @TestTurnBackground);
+  T.Test('turn non-bool foreground', @TestTurnBackgroundSerial);
+  T.Test('turn cancel job api', @TestTurnCancelJob);
+  if not T.Run then
+    Halt(1);
+end.

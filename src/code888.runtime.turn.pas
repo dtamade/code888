@@ -23,7 +23,8 @@ uses
   code888.hooks,
   code888.runtime.budget,
   code888.runtime.state,
-  code888.runtime.subagent;
+  code888.runtime.subagent,
+  code888.runtime.jobs;
 
 type
   ITurnHost = interface
@@ -54,6 +55,10 @@ type
       AOk, ACancelled: Boolean);
     { Wave 2 刀 6：team 并行扇出读登记簿（值语义句柄保持） }
     function SubagentRegistry: TSubagentRegistry;
+    { Wave 2 刀 7：后台任务注册表（前台转后台装配） }
+    function JobRegistry: TJobRegistry;
+    { Wave 2 刀 7：后台完成项取用并落会话消息；无新完成=False }
+    function DrainJobs(out AMsg: TMessage): Boolean;
     function NowTs: string;
     function RequestAndFoldResilient(const AMsgs: array of TMessage;
       const ATools: array of TToolSpec;
@@ -291,12 +296,30 @@ var
   SubOk: Boolean;
   ParentMsgs: TMessageArray;
   SubOpts: TSubagentRunOpts;
+  JobId: string;
+  JobErr: string;
 begin
   if not PrepareToolCall(ACall, Spec, Invoke, APart, AHookStop) then
     Exit(not AHookStop);
   FHost.InjectToolContext;
   if ACall.Name = TOOL_RUN_AGENT then
   begin
+    { 刀 7：background:true → 前台转后台（注册表单成员 team 即跑；
+      登记由 jobs 侧 team Spawn 承担，此处不再重复登记） }
+    if InputWantsBackground(string(ACall.Input)) then
+    begin
+      SnapshotParentMsgs(ParentMsgs);
+      if FHost.JobRegistry.StartJob(string(ACall.Input), ParentMsgs,
+        FHost.Session, FHost.NowTs, JobId, JobErr) then
+        ToolRes := MakeToolResultOkText(ACall.Id, JobStartedText(JobId))
+      else
+        ToolRes := MakeToolResultError(ACall.Id, esExecuting, JobErr);
+      TruncateToolResult(ToolRes);
+      APart := MakeToolResultPart(ToolRes);
+      FHost.FireHook(htPostToolUse, 'tool_result',
+        HookPayloadToolResult(ACall.Name, ToolRes));
+      Exit(True);
+    end;
     SubIdx := FHost.RegisterSubagentStart(ACall, FHost.NowTs);
     { 刀 6：fork 源快照（引用拷贝；sfNone 时忽略，成本可忽略） }
     SnapshotParentMsgs(ParentMsgs);
@@ -388,13 +411,16 @@ var
   Inputs: array of string;
   Parent: TMessageArray;
   Surv: array of Integer;
-  I, N: Integer;
+  Fg: array of Integer;
+  I, N, FgN: Integer;
   StopHit: Boolean;
   Spec: TToolSpec;
   Invoke: TToolInvoke;
   OutTxt: string;
   Ok: Boolean;
   St: TSubagentTeamState;
+  JobId: string;
+  JobErr: string;
   ToolRes: TToolResult;
 begin
   AHookStop := False;
@@ -422,17 +448,45 @@ begin
     Exit;
   SnapshotParentMsgs(Parent);
   FHost.InjectToolContext;
-  SetLength(Inputs, N);
+  { 刀 7：批内 background 项分流 jobs（回执即 part，结果走回注）；
+    前景项压缩后进 team }
+  SetLength(Fg, N);
+  FgN := 0;
   for I := 0 to N - 1 do
-    Inputs[I] := string(ACalls[Surv[I]].Input);
-  Team := TSubagentTeam.Create(FHost.SubHost, FHost.SubagentRegistry, N);
+  begin
+    if InputWantsBackground(string(ACalls[Surv[I]].Input)) then
+    begin
+      if FHost.JobRegistry.StartJob(string(ACalls[Surv[I]].Input), Parent,
+        FHost.Session, FHost.NowTs, JobId, JobErr) then
+        ToolRes := MakeToolResultOkText(ACalls[Surv[I]].Id,
+          JobStartedText(JobId))
+      else
+        ToolRes := MakeToolResultError(ACalls[Surv[I]].Id, esExecuting,
+          JobErr);
+      TruncateToolResult(ToolRes);
+      AParts[Surv[I]] := MakeToolResultPart(ToolRes);
+      FHost.FireHook(htPostToolUse, 'tool_result',
+        HookPayloadToolResult(ACalls[Surv[I]].Name, ToolRes));
+    end
+    else
+    begin
+      Fg[FgN] := Surv[I];
+      Inc(FgN);
+    end;
+  end;
+  if FgN = 0 then
+    Exit;
+  SetLength(Inputs, FgN);
+  for I := 0 to FgN - 1 do
+    Inputs[I] := string(ACalls[Fg[I]].Input);
+  Team := TSubagentTeam.Create(FHost.SubHost, FHost.SubagentRegistry, FgN);
   try
     if not Team.Spawn(Inputs, Parent, FHost.NowTs) then
     begin
       { 超帽回落：逐条串行（前置跑过第二遍；确认经 store 幂等，hook 为通知） }
-      for I := 0 to N - 1 do
+      for I := 0 to FgN - 1 do
       begin
-        if not RunOneToolCall(ACalls[Surv[I]], AParts[Surv[I]], AHookStop) then
+        if not RunOneToolCall(ACalls[Fg[I]], AParts[Fg[I]], AHookStop) then
           Break;
         if AHookStop then
           Break;
@@ -440,23 +494,23 @@ begin
       Exit;
     end;
     Team.WaitAll(-1);
-    for I := 0 to N - 1 do
+    for I := 0 to FgN - 1 do
     begin
       if Team.MemberResult(I, OutTxt, Ok, St) then
       begin
         if Ok then
-          ToolRes := MakeToolResultOkText(ACalls[Surv[I]].Id, OutTxt)
+          ToolRes := MakeToolResultOkText(ACalls[Fg[I]].Id, OutTxt)
         else
-          ToolRes := MakeToolResultError(ACalls[Surv[I]].Id, esExecuting,
+          ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
             OutTxt);
       end
       else
-        ToolRes := MakeToolResultError(ACalls[Surv[I]].Id, esExecuting,
+        ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
           'team member missing');
       TruncateToolResult(ToolRes);
-      AParts[Surv[I]] := MakeToolResultPart(ToolRes);
+      AParts[Fg[I]] := MakeToolResultPart(ToolRes);
       FHost.FireHook(htPostToolUse, 'tool_result',
-        HookPayloadToolResult(ACalls[Surv[I]].Name, ToolRes));
+        HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
     end;
   finally
     Team.Free;
@@ -514,6 +568,8 @@ var
   HookStop: Boolean;
   SteerDrained: Boolean;
   SteerMsg: TMessage;
+  JobsDrained: Boolean;
+  JobMsg: TMessage;
   S: TSession;
 begin
   S := FHost.Session;
@@ -521,6 +577,9 @@ begin
   FHost.SetStateByEnum(1); // asPreparing
   FHost.BudgetMgr.ResetTurn;
   S.RecordMessage(AUserMessage, 'runtime');
+  { 刀 7：上轮遗留的后台完成项先并入上下文（首轮推理即见） }
+  if FHost.DrainJobs(JobMsg) then
+    S.RecordMessage(JobMsg, 'runtime');
   FHost.SetStateByEnum(2); // asInferring
   BuildVisibleTools(Tools);
   SetLength(Msgs, S.MessageCount);
@@ -555,6 +614,27 @@ begin
       陈旧 ToolCalls 本轮不再执行（steer 重定向语义，D31） }
     SteerDrained := FHost.DrainSteer(SteerMsg);
     if SteerDrained then
+    begin
+      FHost.SetStateByEnum(2); // asInferring
+      if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
+      begin
+        if FHost.CancelPending then
+          FHost.SetStateByEnum(8)
+        else
+          FHost.SetStateByEnum(9);
+        Exit;
+      end;
+      S.RecordMessage(Asst, 'runtime');
+      ToolCalls := CollectToolUses(Asst);
+      FHost.DeductBudget(FHost.WeightedTokens(Deltas), 0);
+      if FHost.BudgetMgr.BudgetHit then
+        Break;
+      Continue;
+    end;
+    { 刀 7：后台完成项取用——并入上下文并重推理（与 steer 同语义；
+      本轮陈旧 ToolCalls 不再执行，结果已在消息中） }
+    JobsDrained := FHost.DrainJobs(JobMsg);
+    if JobsDrained then
     begin
       FHost.SetStateByEnum(2); // asInferring
       if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then

@@ -30,7 +30,8 @@ uses
   code888.runtime.state,
   code888.runtime.turn,
   code888.runtime.request,
-  code888.runtime.steer;
+  code888.runtime.steer,
+  code888.runtime.jobs;
 
 type
   { 稳定协作件共享（Create 期一次装配；对象身份稳定，引用零拷贝） }
@@ -41,6 +42,7 @@ type
     Env: TRuntimeEnv;
     SubReg: TSubagentRegistry;
     Steer: TSteerBox;
+    JobReg: TJobRegistry;
   end;
 
   { 子代理宿主组合口（TRuntime 私有实现，调用期解引） }
@@ -177,6 +179,10 @@ type
       AOk, ACancelled: Boolean);
     { Wave 2 刀 6：team 并行扇出读登记簿 }
     function SubagentRegistry: TSubagentRegistry;
+    { Wave 2 刀 7：后台任务注册表 }
+    function JobRegistry: TJobRegistry;
+    { Wave 2 刀 7：后台完成项取用并落会话消息；无新完成=False }
+    function DrainJobs(out AMsg: TMessage): Boolean;
     function NowTs: string;
     function RequestAndFoldResilient(const AMsgs: array of TMessage;
       const ATools: array of TToolSpec;
@@ -472,6 +478,19 @@ end;
 function TRuntimeTurnHost.SubagentRegistry: TSubagentRegistry;
 begin
   Result := FShared.SubReg;
+end;
+
+{ Wave 2 刀 7：后台任务注册表 + 完成项取用 }
+function TRuntimeTurnHost.JobRegistry: TJobRegistry;
+begin
+  Result := FShared.JobReg;
+end;
+
+function TRuntimeTurnHost.DrainJobs(out AMsg: TMessage): Boolean;
+begin
+  AMsg := Default(TMessage);
+  Result := (FShared.JobReg <> nil) and
+    FShared.JobReg.DrainFinished(FOps.GetSession, NowTs, AMsg);
 end;
 
 function TRuntimeTurnHost.NowTs: string;

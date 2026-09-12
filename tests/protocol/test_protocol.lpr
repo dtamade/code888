@@ -56,6 +56,8 @@ begin
   CheckTrue(IsStableEventKind(EK_USER_MESSAGE_QUEUED), 'user_message_queued (M8 queue)');
   CheckTrue(IsStableEventKind(EK_USER_MESSAGE_PROMOTED), 'user_message_promoted (M8 queue)');
   CheckTrue(IsStableEventKind(EK_USER_MESSAGE_STEERED), 'user_message_steered (Wave2 knife5)');
+  CheckTrue(IsStableEventKind(EK_JOB_STARTED), 'job_started (Wave2 knife7)');
+  CheckTrue(IsStableEventKind(EK_JOB_FINISHED), 'job_finished (Wave2 knife7)');
   CheckTrue(IsStableEventKind(EK_BUDGET_WARNING), 'budget_warning (M8 ②)');
   CheckTrue(IsStableEventKind(EK_TURN_FINISHED), 'turn_finished (M8 ③)');
   CheckTrue(IsStableEventKind(EK_PLAN_APPROVED), 'plan_approved (review)');

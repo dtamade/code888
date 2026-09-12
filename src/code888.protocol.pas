@@ -51,6 +51,9 @@ const
   EK_USER_MESSAGE_PROMOTED = 'user_message_promoted';
   { Wave 2 刀 5: steer 意图审计（提交时落轨；消息本体经 RecordMessage 落盘） }
   EK_USER_MESSAGE_STEERED = 'user_message_steered';
+  { Wave 2 刀 7: 后台任务生命周期（D32：结果回注事件轨，拒内存态结果） }
+  EK_JOB_STARTED  = 'job_started';
+  EK_JOB_FINISHED = 'job_finished';
 
   JSON_EMPTY_OBJECT = '{}';
 
@@ -1349,6 +1352,8 @@ begin
     (Kind = EK_USER_MESSAGE_QUEUED) or
     (Kind = EK_USER_MESSAGE_PROMOTED) or
     (Kind = EK_USER_MESSAGE_STEERED) or
+    (Kind = EK_JOB_STARTED) or
+    (Kind = EK_JOB_FINISHED) or
     (Kind = EK_PLAN_APPROVED) or
     (Kind = EK_PLAN_DENIED);
 end;

@@ -40,6 +40,7 @@ uses
   code888.runtime.retry,
   code888.runtime.request,
   code888.runtime.steer,
+  code888.runtime.jobs,
   code888.runtime.subagent;
 
 type
@@ -59,6 +60,7 @@ type
     FCEnv: TRuntimeEnv;
     FCQueue: TInputQueue;
     FCSteer: TSteerBox;
+    FCJobReg: TJobRegistry;
     FCSubReg: TSubagentRegistry;
     FCSubHost: ISubagentHost;
     FCBudget: TRuntimeBudget;
@@ -120,6 +122,16 @@ type
     function SteerText(ASession: TSession; const AUserText, ANowTs: string;
       ATarget: TSteerTarget): string;
     function SteerBox: TSteerBox;
+    { Wave 2 刀 7：后台任务面（TUI/观测 + 测试；启动只经 run_agent 分发） }
+    function BackgroundJobCount: Integer;
+    function BackgroundJobAt(AIndex: Integer; out AId: string;
+      out AStateOrd: Integer): Boolean;
+    function WaitBackgroundJob(const AId: string; ASession: TSession;
+      const ANowTs: string; ATimeoutMs: Int64; out AOut: string;
+      out AOk: Boolean): Boolean;
+    function CancelBackgroundJob(const AId: string): Boolean;
+    function PromoteBackgroundJob(const AId: string; ASession: TSession;
+      const ANowTs: string; out AOut: string; out AOk: Boolean): Boolean;
     function TryTakeHead(ASession: TSession; const ANowTs: string;
       out AMsg: TMessage; out AQueueId: string): Boolean;
     procedure RestoreQueue(ASession: TSession);
@@ -183,6 +195,9 @@ begin
     FCOps := TRuntimeOpsBridge.Create(FCEnv, FCState, FCBudget, FCRetry, nil, CClusterCompactionPrompt);
     FCSubHost := TRuntimeSubagentHost.Create(LShared, FCOps as ISubagentOps);
     LOpsHeld := True;
+    { Wave 2 刀 7：jobs 注册表（持子代理宿主 + 登记簿；turn 宿主快照前装配） }
+    FCJobReg := TJobRegistry.Create(FCSubHost, FCSubReg);
+    LShared.JobReg := FCJobReg;
     FCTurnHost := TRuntimeTurnHost.Create(LShared, FCSubHost, FCOps as ITurnOps);
     FCTurnRunner := TTurnRunner.Create(FCTurnHost);
     FCRequestHost := TRuntimeRequestHost.Create(LShared, FCOps as IRequestOps);
@@ -213,6 +228,8 @@ begin
     FCQueue := nil;
     FCSteer.Free;
     FCSteer := nil;
+    FCJobReg.Free;
+    FCJobReg := nil;
     FCSubReg.Free;
     FCSubReg := nil;
     FCEnv.Free;
@@ -243,6 +260,9 @@ begin
   FCQueue := nil;
   FCSteer.Free;
   FCSteer := nil;
+  { Wave 2 刀 7：先停 jobs（中断成员）再释登记簿/协作件 }
+  FCJobReg.Free;
+  FCJobReg := nil;
   FCSubReg.Free;
   FCSubReg := nil;
   FCEnv.Free;
@@ -557,6 +577,62 @@ end;
 function TRuntimeCluster.SteerBox: TSteerBox;
 begin
   Result := FCSteer;
+end;
+
+function TRuntimeCluster.BackgroundJobCount: Integer;
+begin
+  if FCJobReg <> nil then
+    Result := FCJobReg.JobCount
+  else
+    Result := 0;
+end;
+
+function TRuntimeCluster.BackgroundJobAt(AIndex: Integer; out AId: string;
+  out AStateOrd: Integer): Boolean;
+var
+  St: TJobState;
+begin
+  Result := False;
+  AId := '';
+  AStateOrd := 0;
+  if FCJobReg = nil then
+    Exit;
+  Result := FCJobReg.JobAt(AIndex, AId, St);
+  if Result then
+    AStateOrd := Ord(St);
+end;
+
+function TRuntimeCluster.WaitBackgroundJob(const AId: string;
+  ASession: TSession; const ANowTs: string; ATimeoutMs: Int64;
+  out AOut: string; out AOk: Boolean): Boolean;
+begin
+  if FCJobReg <> nil then
+    Result := FCJobReg.WaitJob(AId, ASession, ANowTs, ATimeoutMs, AOut, AOk)
+  else
+  begin
+    AOut := '';
+    AOk := False;
+    Result := False;
+  end;
+end;
+
+function TRuntimeCluster.CancelBackgroundJob(const AId: string): Boolean;
+begin
+  Result := (FCJobReg <> nil) and FCJobReg.CancelJob(AId);
+end;
+
+function TRuntimeCluster.PromoteBackgroundJob(const AId: string;
+  ASession: TSession; const ANowTs: string; out AOut: string;
+  out AOk: Boolean): Boolean;
+begin
+  if FCJobReg <> nil then
+    Result := FCJobReg.PromoteJob(AId, ASession, ANowTs, AOut, AOk)
+  else
+  begin
+    AOut := '';
+    AOk := False;
+    Result := False;
+  end;
 end;
 
 function TRuntimeCluster.TryTakeHead(ASession: TSession; const ANowTs: string;

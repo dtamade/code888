@@ -160,6 +160,37 @@ function GetState: SessionSnapshot;
 - 门测：`tests/runtime/test_team.lpr` **15 用例**（纯函数 3 + opts 5 +
   调度 5 + turn 接线 2；并行重叠以 300ms 睡眠/550ms 线证明）。
 
+### 3.3 后台任务（Wave 2 刀 7，D32）
+
+> 对照：opencode BackgroundJob（借 started/running/done/failed 状态机，
+> 拒其内存态结果）+ grok TasksPane（借“结果回注”语义；托盘 UI 挂 Wave 4）。
+
+- **前台转后台**：`run_agent` 输入键 `background:true`（严格布尔判定，
+  缺省/异型=前台；`InputWantsBackground` 单源）→ `TJobRegistry.StartJob`
+  （单成员 team 即跑 + `job_started` 落轨），调用点立即得
+  `JobStartedText` 回执（`job <id> started in background…`）。
+  登记由 jobs 侧 team `Spawn` 承担（成员进子代理登记簿可观测），turn
+  不再重复登记。纯 `run_agent` 批（>1）内后台项分流 jobs、前景项进 team。
+- **结果回注**：`DrainFinished` 回收全部新完成项为一条 tool 消息（合成
+  id `job:<id>` 命名空间；调用方 `RecordMessage`），turn 在首轮推理前与
+  工具循环轮次边界取用并重推理（与刀 5 同语义）；`WaitJob`/`PromoteJob`
+  取回时兼落轨。回注一次（`FRecorded` 位幂等；`Wait` 已记则 `Drain` 跳过）。
+- **完成语义**：done / failed / cancelled（取消文面恒为
+  `run_agent: cancelled`）；`job_finished` 载荷 `{id, ok, state, output}`，
+  output 截帽 `kJobEventMaxChars = 4000`（全量经 `Wait`/`Promote` 取）。
+- **有界**：`kJobMaxJobs = 8`；`StartJob` 先淘汰已落轨的最旧完成项；
+  无可淘汰即 `job table full` 拒绝（fail 可见）；未落轨完成项永不淘汰。
+- **取消**：`CancelJob(id)` 幂等（无此 id=False）；`TRuntime.Cancel`
+ （turn 取消）**不波及**后台任务——后台 survive，经托管面显式取消。
+- **线程**：注册表锁守卫；锁序恒为注册表锁 → session 锁；`WaitJob`
+  锁外等待（成员回填只取 team 锁）；析构先中断再 `Shutdown`（调用方应
+  先等待，否则阻塞至成员退出）。
+- 门测：`tests/runtime/test_jobs.lpr` **13 用例**（键判定 + 注册表 9 +
+  turn 接线 3）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
+- **跨模块说明**：`EK_JOB_*` 常量与稳定集注册落在 protocol 模块（2 行
+  additive，系 protocol CONTRACT §2.9.1 明示的扩类流程；knife 5 的
+  `user_message_steered` 表行一并补齐）。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

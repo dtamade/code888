@@ -165,6 +165,16 @@ type
       ATarget: TSteerTarget): string;
     { steer 盒只读把手（测试/高级缝；归属仍为簇） }
     function SteerBox: TSteerBox;
+    { Wave 2 刀 7：后台任务面（TUI 托盘/观测 + 测试；值拷贝查询；
+      启动只经 run_agent `background:true` 分发；Cancel 不波及后台） }
+    function BackgroundJobCount: Integer;
+    function BackgroundJobAt(AIndex: Integer; out AId: string;
+      out AStateOrd: Integer): Boolean;
+    function WaitBackgroundJob(const AId: string; ATimeoutMs: Int64;
+      out AOut: string; out AOk: Boolean): Boolean;
+    function CancelBackgroundJob(const AId: string): Boolean;
+    function PromoteBackgroundJob(const AId: string; out AOut: string;
+      out AOk: Boolean): Boolean;
     procedure RestoreQueuedInputs;
     { M8 ④: 子代理控制面——句柄查询（TUI 面板/观测用；值拷贝） }
     function SubagentCount: Integer;
@@ -538,6 +548,49 @@ begin
   if FCluster = nil then
     Exit(nil);
   Result := TRuntimeCluster(FCluster).SteerBox;
+end;
+
+function TRuntime.BackgroundJobCount: Integer;
+begin
+  if FCluster = nil then
+    Exit(0);
+  Result := TRuntimeCluster(FCluster).BackgroundJobCount;
+end;
+
+function TRuntime.BackgroundJobAt(AIndex: Integer; out AId: string;
+  out AStateOrd: Integer): Boolean;
+begin
+  if FCluster = nil then
+  begin
+    AId := '';
+    AStateOrd := 0;
+    Exit(False);
+  end;
+  Result := TRuntimeCluster(FCluster).BackgroundJobAt(AIndex, AId,
+    AStateOrd);
+end;
+
+function TRuntime.WaitBackgroundJob(const AId: string; ATimeoutMs: Int64;
+  out AOut: string; out AOk: Boolean): Boolean;
+begin
+  RequireBound;
+  Result := TRuntimeCluster(FCluster).WaitBackgroundJob(AId, FSession,
+    NowTs, ATimeoutMs, AOut, AOk);
+end;
+
+function TRuntime.CancelBackgroundJob(const AId: string): Boolean;
+begin
+  if FCluster = nil then
+    Exit(False);
+  Result := TRuntimeCluster(FCluster).CancelBackgroundJob(AId);
+end;
+
+function TRuntime.PromoteBackgroundJob(const AId: string; out AOut: string;
+  out AOk: Boolean): Boolean;
+begin
+  RequireBound;
+  Result := TRuntimeCluster(FCluster).PromoteBackgroundJob(AId, FSession,
+    NowTs, AOut, AOk);
 end;
 
 function TRuntime.RunNextQueued: Boolean;

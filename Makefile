@@ -136,6 +136,8 @@ test-runtime: dirs check-core
 	$(BIN_DIR)/test_runtime
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_team $(RUNTIME_TEST_DIR)/test_team.lpr
 	$(BIN_DIR)/test_team
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_jobs $(RUNTIME_TEST_DIR)/test_jobs.lpr
+	$(BIN_DIR)/test_jobs
 
 # M10 hooks 注册表门测
 test-hooks: dirs check-core
