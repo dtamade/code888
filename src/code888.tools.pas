@@ -2,8 +2,8 @@ unit code888.tools;
 
 {**
  * tools — 语义工具注册表 + Phase 3 必达集实现（facade）
- * 拆分后：registry / fs / git / exec / meta / truncate / validate 为实现单元，
- * 本单元仅为公开门面，保留全部对外 API 零破坏。
+ * 拆分后：registry / fs / git / exec / meta / search / truncate / validate
+ * 为实现单元，本单元仅为公开门面，保留全部对外 API 零破坏。
  * 零拷贝：truncate 复用同一串视图，Validate 复用 TOwnedJson 文本无额外拷贝。
  *}
 
@@ -60,6 +60,10 @@ function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResul
 function ToolRunAgentGuard(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolPlan(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolQuestion(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function RegisterPhase3Tools: Boolean;
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
@@ -79,6 +83,10 @@ const
   TOOL_RUN_AGENT  = code888.tools.base.TOOL_RUN_AGENT;
   TOOL_TODO       = code888.tools.base.TOOL_TODO;
   TOOL_PLAN       = code888.tools.base.TOOL_PLAN;
+  TOOL_GREP       = code888.tools.base.TOOL_GREP;
+  TOOL_GLOB       = code888.tools.base.TOOL_GLOB;
+  TOOL_QUESTION   = code888.tools.base.TOOL_QUESTION;
+  TOOL_APPLYPATCH = code888.tools.base.TOOL_APPLYPATCH;
   MAX_TOOL_OUTPUT_LINES = code888.tools.base.MAX_TOOL_OUTPUT_LINES;
   MAX_TOOL_OUTPUT_BYTES = code888.tools.base.MAX_TOOL_OUTPUT_BYTES;
   MAX_TODO_ITEMS = code888.tools.base.MAX_TODO_ITEMS;
@@ -100,7 +108,10 @@ uses
   code888.tools.fs,
   code888.tools.git,
   code888.tools.exec,
-  code888.tools.meta;
+  code888.tools.meta,
+  code888.tools.search,
+  code888.tools.question,
+  code888.tools.patch;
 
 function CreateToolRegistry: TToolRegistry;
 begin
@@ -214,6 +225,26 @@ begin
   Result := code888.tools.meta.ToolPlan(ACtx, AInput, AResult);
 end;
 
+function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.search.ToolGrep(ACtx, AInput, AResult);
+end;
+
+function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.search.ToolGlob(ACtx, AInput, AResult);
+end;
+
+function ToolQuestion(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.question.ToolQuestion(ACtx, AInput, AResult);
+end;
+
+function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.patch.ToolApplyPatch(ACtx, AInput, AResult);
+end;
+
 function TokenizeCommandLine(const S: string): TStringArray;
 begin
   Result := code888.tools.exec.TokenizeCommandLine(S);
@@ -323,6 +354,46 @@ begin
   { B3b：plan 提案走 policy 确认（pcMeta：默认档 NeedConfirm → TUI 模态批准，
     workspace/full-access 免问；静态 NeedsConfirm 不动，test_tools 静态断言延续） }
   if not AReg.RegisterCap(TOOL_PLAN, 'Submit the current implementation plan as a single text block (full replacement of the previous plan). The UI shows the latest plan while you work; call it again to revise. Submitting asks the user for approval (y/n); a denied plan is recorded but not shown, revise and submit again.', TOwnedJson(B.ToString), pcMeta, seSessionMeta, @code888.tools.meta.ToolPlan, PlanCap) then Result := False;
+  B := JsonBuilder(256);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('pattern'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('literal substring to find (required)'); B.EndObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('subdirectory scope, default logical root'); B.EndObject;
+  B.Key('glob'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('file filter glob, default *'); B.EndObject;
+  B.Key('case_insensitive'); B.BeginObject; B.Key('type'); B.Str('boolean'); B.EndObject;
+  B.Key('max_results'); B.BeginObject; B.Key('type'); B.Str('integer'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('pattern'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_GREP, 'Search file contents for a literal substring (recursive, bounded; skips dot dirs, binaries, oversized files)', TOwnedJson(B.ToString), pcRead, seFilesystem, @code888.tools.search.ToolGrep, ReadCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('pattern'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('glob pattern, ** crosses directories (required)'); B.EndObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('subdirectory scope, default logical root'); B.EndObject;
+  B.Key('max_results'); B.BeginObject; B.Key('type'); B.Str('integer'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('pattern'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_GLOB, 'List files matching a glob pattern (recursive, bounded)', TOwnedJson(B.ToString), pcRead, seFilesystem, @code888.tools.search.ToolGlob, ListCap) then Result := False;
+  B := JsonBuilder(512);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('questions'); B.BeginObject; B.Key('type'); B.Str('array');
+  B.Key('description'); B.Str('one round of questions (max 8), each {header?, question, options:[label|{label,description}], multi_select?}'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('questions'); B.EndArray; B.EndObject;
+  { pcMeta: 默认档走 policy 确认（同 TOOL_PLAN 范式）；静态 NeedsConfirm 不动 }
+  if not AReg.RegisterCap(TOOL_QUESTION, 'Ask the user one round of structured questions (headers, options, single/multi select); use when a decision needs human input', TOwnedJson(B.ToString), pcMeta, seSessionMeta, @code888.tools.question.ToolQuestion, PlanCap) then Result := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('patch'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('unified diff text (required)'); B.EndObject;
+  B.Key('dry_run'); B.BeginObject; B.Key('type'); B.Str('boolean');
+  B.Key('description'); B.Str('validate only, do not write'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('patch'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_APPLYPATCH, 'Apply a unified diff to files under the logical root (exact match, no fuzz; supports create/modify/delete; dry_run validates only)', TOwnedJson(B.ToString), pcWrite, seFilesystem, @code888.tools.patch.ToolApplyPatch, WriteCap) then Result := False;
 end;
 
 function RegisterPhase3Tools: Boolean;

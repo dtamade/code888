@@ -1,8 +1,9 @@
 unit code888.workspace.permission;
 
 {**
- * workspace/permission — 权限裁决（D6/D25）
- * Decide 只看 PermissionClass；无 IO；无会话状态（纯函数倾向）。
+ * workspace/permission — 权限裁决（D6/D25/D33）
+ * Decide 顺序：M11 class override → D33 规则层（静态 + learned，
+ * last-match-wins）→ 档位底线 → class 策略；无 IO；无会话状态（纯函数倾向）。
  * 白名单内容匹配（Exec 命令主名 / Net 主机）是 class 策略内部规则，
  * 不作为裁决主分支；工具名仅出现在 reason 与审计。
  *}
@@ -62,6 +63,19 @@ type
   end;
   TGitTargetStatusArray = array of TGitTargetStatus;
 
+  { D33: per-tool pattern 规则（借 opencode permission 形状；枚举档位保留作底）。
+    Tool: 工具名通配（'' = 任意；大小写不敏感）。
+    Match: 裁决主体通配（Exec=命令行，Read/Write=路径，Net=endpoint，
+      其余=工具名；'' = 任意；大小写敏感，路径在大小写敏感文件系统上有意义）。
+    评估：静态 Rules 在先、Learned 在后拼接，last-match-wins；无命中走旧路径。 }
+  TPermRuleDecision = (prdAllow, prdDeny, prdConfirm);
+  TPermRule = record
+    Tool: string;
+    Match: string;
+    Decision: TPermRuleDecision;
+  end;
+  TPermRuleArray = array of TPermRule;
+
   TPermissionDecision = record
     Allowed: Boolean;
     Reason: string;
@@ -93,6 +107,19 @@ type
       有 IO 按命令填充，runtime PrepareDecisionContext 单点；缺条 = 未验证 →
       fail-closed 按 gcsUnknown）。非 -C git 命令仍用 GitConfigStatus（会话根）。 }
     GitTargetStatuses: TGitTargetStatusArray;
+    { D33: 静态 pattern 规则（配置面；last-match-wins 前半段） }
+    Rules: TPermRuleArray;
+    { D33: 会话内学习规则（always/never；LearnPermRule 追加，排在静态之后，
+      用户显式意图优先；once = 放行不 Learn；reject-always = Learn deny） }
+    Learned: TPermRuleArray;
+    { D33: 越界门（对照 opencode external_directory）：开时根外路径由拒绝
+      转为放行待确认；关时保持拒绝（默认关，零行为变化）。 }
+    ExternalAsk: Boolean;
+    { D33: doom-loop 门（对照 opencode doom_loop）：同一调用重复达阈值 →
+      强制确认。0 = 关闭（默认）；计数由 NotePermCall 在调用侧维护。 }
+    DoomThreshold: Integer;
+    DoomKey: string;
+    DoomCount: Integer;
   end;
 
   TStrategyFunc = function(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
@@ -105,6 +132,30 @@ type
 function Decide(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 function Decide(const Spec: TToolSpec): TPermissionDecision;
 function DefaultPermissionContext: TPermissionContext;
+
+{ D33: 规则层纯函数（Decide 内部复用，亦可直测） }
+function MakePermRule(const ATool, AMatch: string;
+  ADecision: TPermRuleDecision): TPermRule;
+function PermRuleDecisionToStr(ADecision: TPermRuleDecision): string;
+function PermRuleToStr(const R: TPermRule): string;
+{ glob 通配：'*' 任意串（含空）、'?' 单字符；大小写由 ACaseSensitive 控制 }
+function PermWildcardMatch(const Pattern, Text: string;
+  ACaseSensitive: Boolean): Boolean;
+{ 裁决主体文本：Exec=命令行，Read/Write=路径，Net=endpoint，其余=工具名 }
+function PermSubjectText(const Spec: TToolSpec; const ACallInput: string): string;
+function PermCallKey(const Spec: TToolSpec; const ACallInput: string): string;
+{ 静态 + Learned 拼接 last-match-wins；命中=True + 决策，无命中=False }
+function EvalPermRules(const Spec: TToolSpec; const Ctx: TPermissionContext;
+  out ADecision: TPermRuleDecision): Boolean;
+{ 会话内学习：同 Tool+Match 去重覆盖（once=放行不 Learn） }
+procedure LearnPermRule(var Ctx: TPermissionContext;
+  const ATool, AMatch: string; ADecision: TPermRuleDecision);
+procedure ClearPermLearned(var Ctx: TPermissionContext);
+{ doom 计数维护：同 key 累加，否则重置为 1 }
+procedure NotePermCall(var Ctx: TPermissionContext;
+  const Spec: TToolSpec; const ACallInput: string);
+{ 规则审计导出（`permission rules` 输出面；纯文本行协议） }
+function ExportPermRules(const Ctx: TPermissionContext): string;
 
 { D-Deep7: 解析 profile 词面——''/空 → ppUnspecified（未启用）；
   'read-only' / 'workspace' / 'full-access'（大小写不敏感）→ 对应档；
@@ -933,11 +984,216 @@ begin
   Result := False;
 end;
 
+{ ---- D33: pattern 规则层 ---- }
+
+function MakePermRule(const ATool, AMatch: string;
+  ADecision: TPermRuleDecision): TPermRule;
+begin
+  Result.Tool := ATool;
+  Result.Match := AMatch;
+  Result.Decision := ADecision;
+end;
+
+function PermRuleDecisionToStr(ADecision: TPermRuleDecision): string;
+begin
+  case ADecision of
+    prdAllow: Result := 'allow';
+    prdDeny: Result := 'deny';
+    prdConfirm: Result := 'confirm';
+  end;
+end;
+
+function PermRuleToStr(const R: TPermRule): string;
+begin
+  Result := PermRuleDecisionToStr(R.Decision) + ' ' + R.Tool +
+    ' "' + R.Match + '"';
+end;
+
+{ 双指针回溯 glob：'*' 记 star 回退点，失配回退到 star+1 并多吞一字符。
+  最坏 O(n*m)，规则与主体均为短串，无需备忘。 }
+function PermWildcardMatch(const Pattern, Text: string;
+  ACaseSensitive: Boolean): Boolean;
+var
+  P, T: string;
+  Pi, Ti, Star, Mark: Integer;
+begin
+  if ACaseSensitive then
+  begin
+    P := Pattern;
+    T := Text;
+  end
+  else
+  begin
+    P := LowerCase(Pattern);
+    T := LowerCase(Text);
+  end;
+  Pi := 1;
+  Ti := 1;
+  Star := 0;
+  Mark := 0;
+  while Ti <= Length(T) do
+  begin
+    if (Pi <= Length(P)) and ((P[Pi] = '?') or (P[Pi] = T[Ti])) then
+    begin
+      Inc(Pi);
+      Inc(Ti);
+    end
+    else if (Pi <= Length(P)) and (P[Pi] = '*') then
+    begin
+      Star := Pi;
+      Mark := Ti;
+      Inc(Pi);
+    end
+    else if Star <> 0 then
+    begin
+      Pi := Star + 1;
+      Inc(Mark);
+      Ti := Mark;
+    end
+    else
+      Exit(False);
+  end;
+  while (Pi <= Length(P)) and (P[Pi] = '*') do
+    Inc(Pi);
+  Result := Pi > Length(P);
+end;
+
+function NetEndpointToStr(const Ep: TNetEndpoint): string;
+begin
+  Result := Ep.Host;
+  if Ep.Port <> '' then
+    Result := Result + ':' + Ep.Port;
+  if Ep.Scheme <> '' then
+    Result := Ep.Scheme + '://' + Result;
+end;
+
+function PermSubjectText(const Spec: TToolSpec; const ACallInput: string): string;
+var
+  LCtx: TPermissionContext;
+begin
+  case Spec.Class_ of
+    pcExec, pcRead, pcWrite:
+      begin
+        LCtx := DefaultPermissionContext;
+        LCtx.CallInput := ACallInput;
+        if Spec.Class_ = pcExec then
+          Result := ExecInputCandidate(Spec, LCtx)
+        else
+          Result := PathCandidate(Spec, LCtx);
+      end;
+    pcNet:
+      Result := NetEndpointToStr(NetEndpointFromInput(ACallInput));
+  else
+    Result := Spec.Name;
+  end;
+end;
+
+function PermCallKey(const Spec: TToolSpec; const ACallInput: string): string;
+begin
+  Result := Spec.Name + '|' + PermSubjectText(Spec, ACallInput);
+end;
+
+function RuleMatches(const R: TPermRule; const Spec: TToolSpec;
+  const Subject: string): Boolean;
+begin
+  if (R.Tool <> '') and not PermWildcardMatch(R.Tool, Spec.Name, False) then
+    Exit(False);
+  if (R.Match <> '') and not PermWildcardMatch(R.Match, Subject, True) then
+    Exit(False);
+  Result := True;
+end;
+
+function EvalPermRules(const Spec: TToolSpec; const Ctx: TPermissionContext;
+  out ADecision: TPermRuleDecision): Boolean;
+var
+  I: Integer;
+  Subject: string;
+begin
+  Result := False;
+  ADecision := prdDeny;
+  if (Length(Ctx.Rules) = 0) and (Length(Ctx.Learned) = 0) then
+    Exit;
+  Subject := PermSubjectText(Spec, Ctx.CallInput);
+  for I := 0 to High(Ctx.Rules) do
+    if RuleMatches(Ctx.Rules[I], Spec, Subject) then
+    begin
+      ADecision := Ctx.Rules[I].Decision;
+      Result := True;
+    end;
+  for I := 0 to High(Ctx.Learned) do
+    if RuleMatches(Ctx.Learned[I], Spec, Subject) then
+    begin
+      ADecision := Ctx.Learned[I].Decision;
+      Result := True;
+    end;
+end;
+
+procedure LearnPermRule(var Ctx: TPermissionContext;
+  const ATool, AMatch: string; ADecision: TPermRuleDecision);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Ctx.Learned) do
+    if (LowerCase(Ctx.Learned[I].Tool) = LowerCase(ATool)) and
+       (Ctx.Learned[I].Match = AMatch) then
+    begin
+      Ctx.Learned[I].Decision := ADecision;
+      Exit;
+    end;
+  SetLength(Ctx.Learned, Length(Ctx.Learned) + 1);
+  Ctx.Learned[High(Ctx.Learned)] := MakePermRule(ATool, AMatch, ADecision);
+end;
+
+procedure ClearPermLearned(var Ctx: TPermissionContext);
+begin
+  Ctx.Learned := nil;
+end;
+
+procedure NotePermCall(var Ctx: TPermissionContext;
+  const Spec: TToolSpec; const ACallInput: string);
+var
+  K: string;
+begin
+  K := PermCallKey(Spec, ACallInput);
+  if Ctx.DoomKey = K then
+    Inc(Ctx.DoomCount)
+  else
+  begin
+    Ctx.DoomKey := K;
+    Ctx.DoomCount := 1;
+  end;
+end;
+
+function ExportPermRules(const Ctx: TPermissionContext): string;
+var
+  I: Integer;
+begin
+  Result := 'profile: ' + PermissionProfileToStr(Ctx.Profile) + #10;
+  for I := 0 to High(Ctx.Rules) do
+    Result := Result + 'rule: ' + PermRuleToStr(Ctx.Rules[I]) + #10;
+  for I := 0 to High(Ctx.Learned) do
+    Result := Result + 'learned: ' + PermRuleToStr(Ctx.Learned[I]) + #10;
+  if Ctx.ExternalAsk then
+    Result := Result + 'external_ask: on' + #10
+  else
+    Result := Result + 'external_ask: off' + #10;
+  Result := Result + 'doom_threshold: ' + IntToStr(Ctx.DoomThreshold) + #10;
+end;
+
 { ---- strategies ---- }
 
 function StrategyPure(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 begin
   Result := AllowedOk;
+end;
+
+function ExternalConfirm(const Spec: TToolSpec;
+  const ClassStr, Detail: string): TPermissionDecision;
+begin
+  Result.Allowed := True;
+  Result.NeedConfirm := True;
+  Result.Reason := 'PermissionConfirm tool=' + Spec.Name +
+    ' class=' + ClassStr + ': ' + Detail;
 end;
 
 function StrategyRead(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
@@ -948,7 +1204,12 @@ begin
   if P = '' then
     Result := Denied(Spec, 'Read', 'empty path')
   else if not CheckPath(Ctx.LogicalRoot, Ctx.CanonicalRoot, P) then
-    Result := Denied(Spec, 'Read', 'path outside logical_root: ' + P)
+    { D33 越界门：开时根外由拒绝转为放行待确认（对照 opencode
+      external_directory ask）；默认关，零行为变化。 }
+    if Ctx.ExternalAsk then
+      Result := ExternalConfirm(Spec, 'Read', 'path outside logical_root: ' + P)
+    else
+      Result := Denied(Spec, 'Read', 'path outside logical_root: ' + P)
   else
   begin
     Result := AllowedOk;
@@ -970,7 +1231,11 @@ begin
   if P = '' then
     Result := Denied(Spec, 'Write', 'empty path')
   else if not CheckPath(Ctx.LogicalRoot, Ctx.CanonicalRoot, P) then
-    Result := Denied(Spec, 'Write', 'path outside logical_root: ' + P)
+    { D33 越界门（同 StrategyRead）：开时转确认，默认关。 }
+    if Ctx.ExternalAsk then
+      Result := ExternalConfirm(Spec, 'Write', 'path outside logical_root: ' + P)
+    else
+      Result := Denied(Spec, 'Write', 'path outside logical_root: ' + P)
   else if IsProtectedMetadataPath(P, Ctx.ProtectedMetadataNames) then
     Result := Denied(Spec, 'Write', 'protected metadata path: ' + P)
   else if Length(Ctx.WriteAllowlist) > 0 then
@@ -1087,11 +1352,7 @@ begin
     Result := Denied(Spec, 'Net', 'empty or unparseable host')
   else
   begin
-    EpStr := Ep.Host;
-    if Ep.Port <> '' then
-      EpStr := EpStr + ':' + Ep.Port;
-    if Ep.Scheme <> '' then
-      EpStr := Ep.Scheme + '://' + EpStr;
+    EpStr := NetEndpointToStr(Ep);
     if CheckNetDenylist(Source, Ctx.NetDenylist) then
       Result := Denied(Spec, 'Net', 'endpoint in denylist: ' + EpStr)
     else if not CheckNetAllowlist(Source, Ctx.NetAllowlist) then
@@ -1149,6 +1410,7 @@ function Decide(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissi
 var
   S: TStrategy;
   Bad: Boolean;
+  RDec: TPermRuleDecision;
   { D-Deep7: profile 派生后的生效上下文（记录拷贝：profile 主导 Trusted） }
   C: TPermissionContext;
 begin
@@ -1181,6 +1443,44 @@ begin
     Result.NeedConfirm := not C.Trusted;
     Result.Reason := '';
     Exit;
+  end;
+
+  { D33: 规则层——静态 Rules + Learned 拼接，last-match-wins。
+    deny → 拒绝；confirm → 放行待确认；allow → 仍受档位底线约束
+    （read-only 档 Write/Exec/Net 不得被规则放宽），过线即放行。
+    顺序在 M11 override 之后、档位之前：显式 --allow/--deny 最高，
+    规则高于 class 策略，档位是不可放宽的底。 }
+  if EvalPermRules(Spec, C, RDec) then
+  begin
+    case RDec of
+      prdDeny:
+        begin
+          Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
+            'matched deny rule');
+          Exit;
+        end;
+      prdConfirm:
+        begin
+          Result.Allowed := True;
+          Result.NeedConfirm := True;
+          Result.Reason := 'PermissionConfirm tool=' + Spec.Name +
+            ': matched confirm rule';
+          Exit;
+        end;
+      prdAllow:
+        if (C.Profile = ppReadOnly) and
+           (Spec.Class_ in [pcWrite, pcExec, pcNet]) then
+        begin
+          Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
+            'profile read-only');
+          Exit;
+        end
+        else
+        begin
+          Result := AllowedOk;
+          Exit;
+        end;
+    end;
   end;
 
   { D-Deep7: 顶层档位。ppUnspecified=未启用（不进入，旧语义）；
@@ -1218,6 +1518,20 @@ begin
   end;
 
   Result := S.Func(Spec, C);
+
+  { D33: doom-loop 门——同一调用重复达阈值 → 强制确认（即使已放行）。
+    计数由 NotePermCall 在调用侧维护；此处只读判定（对照 opencode doom_loop）。
+    阈值 0 = 关闭（默认），零行为变化。 }
+  if Result.Allowed and (C.DoomThreshold > 0) and
+     (C.DoomCount >= C.DoomThreshold) and (C.DoomKey <> '') and
+     (PermCallKey(Spec, C.CallInput) = C.DoomKey) then
+  begin
+    Result.NeedConfirm := True;
+    if Result.Reason <> '' then
+      Result.Reason := Result.Reason + ' ';
+    Result.Reason := Result.Reason +
+      'doom-loop guard: repeated call, confirmation required';
+  end;
 end;
 
 function Decide(const Spec: TToolSpec): TPermissionDecision;
@@ -1246,6 +1560,13 @@ begin
   Result.GitConfigStatus := gcsUnknown;
   { D-Deep8（刀 43）: 逐 -C 目标状态表空（未填充 = 全部未验证 fail-closed） }
   Result.GitTargetStatuses := nil;
+  { D33: 规则层默认全关（零行为变化） }
+  Result.Rules := nil;
+  Result.Learned := nil;
+  Result.ExternalAsk := False;
+  Result.DoomThreshold := 0;
+  Result.DoomKey := '';
+  Result.DoomCount := 0;
 end;
 
 initialization

@@ -104,6 +104,10 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 | **ListDir** | Read | Parallel+Idempotent+ReadOnly | **3 建议** | 列目录；可与 ReadFile 同批 |
 | **GitStatus** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 经 workspace/git 语义，不直链 git2 |
 | **GitDiff** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 经 workspace/git 语义，不直链 git2；真 hunks（M5 首刀收口，core merge `5f41c2e7c`；旧“空 hunks 占位”行已过期，B13 订正） |
+| **Grep** | Read | Parallel+Idempotent+ReadOnly | **Wave 1 刀 2** | 递归 literal 检索；点目录/二进制/超大跳过；文件数/结果数双帽 + 截断 marker；文件过滤走 core glob（禁第二套）；`rel:行: 文本` 行协议 |
+| **Glob** | Read | Parallel+Idempotent+ReadOnly | **Wave 1 刀 2** | 递归 glob（`**` 跨层，core.fs.glob `FsGlob` 委托）；点段统一过滤；结果帽 + marker |
+| **Question** | Meta | NeedsConfirm 经 policy（静态 False，同 Plan 范式） | **Wave 1 刀 3** | 单轮多问题（header/options/单多选，8 题/12 选项帽）；严格校验 + 规范答案 JSON；作答经 `TQuestionProvider` 注入（TUI 模态），无 provider headless 拒绝并记入结果 |
+| **ApplyPatch** | Write | 串行（Write） | **Wave 1 刀 4** | unified diff 解析 + 应用 + dry_run；精确匹配无 fuzz；新建/修改/删除；逐文件 IsPathSafe；32 文件/1MB 补丁帽；纯核 Parse/ApplyToLines 无 IO 直测 |
 | **WriteFile** | Write | 全部 false | **3 必达** | 写逻辑根下文件；策略串行（D6） |
 | **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单 |
 | **FetchUrl** | Net | 待定 | **名已冻结 / 实现后移** | 经 core.http 实现内使用；非 Phase3 必达 |
@@ -141,7 +145,7 @@ procedure TruncateToolResult(var AResult: TToolResult);
 
 基于 `Capabilities.Parallel`：
 - 默认 `False`（串行）
-- 只读工具（ReadFile/ListDir/GitStatus/GitDiff）= `True`
+- 只读工具（ReadFile/ListDir/GitStatus/GitDiff/Grep/Glob）= `True`
 - 写工具（WriteFile/Exec）= `False`
 
 当前实现：`ThreadPool(N)` + `SubmitDirect(@ExecTasks[I], @ToolExecTaskProc)` + `WaitAll` + `Shutdown`。

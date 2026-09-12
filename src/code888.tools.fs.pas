@@ -12,6 +12,8 @@ uses
   code888.tools.base;
 
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
+{ 有界文件头读（search 复用；超大文件只读前 AMaxBytes 字节） }
+function ReadFileHead(const APath: string; AMaxBytes: SizeUInt): string;
 function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolListDir(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolWriteFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;

@@ -22,6 +22,9 @@ uses
   code888.protocol,
   code888.tools,
   code888.tools.errors,
+  code888.tools.search,
+  code888.tools.question,
+  code888.tools.patch,
   code888.workspace.git;
 
 var
@@ -1796,10 +1799,11 @@ begin
   Expected := TStringArray.Create(
     TOOL_READFILE, TOOL_LISTDIR, TOOL_GITSTATUS,
     TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT,
-    TOOL_TODO, TOOL_PLAN);
+    TOOL_TODO, TOOL_PLAN, TOOL_GREP, TOOL_GLOB, TOOL_QUESTION,
+    TOOL_APPLYPATCH);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '9 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '13 tools registered');
 
   for I := 0 to High(Expected) do
   begin
@@ -1809,7 +1813,7 @@ begin
 
   { ListToolSpecs 返回真实 spec }
   Specs := ListToolSpecs;
-  CheckEqual(Length(Expected), Length(Specs), '9 specs');
+  CheckEqual(Length(Expected), Length(Specs), '13 specs');
 
   { 验证 ReadFile spec 有正确权限类 }
   CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
@@ -2160,6 +2164,674 @@ begin
   ClearTools;
 end;
 
+{ ── Wave 1 刀 2：检索工具 ─────────────────────────────────────────────── }
+
+function MakeSearchFixture: string;
+begin
+  Result := MakeTmpDir;
+  MkdirAll(PathJoinN([Result, 'sub']), PermDirDefault);
+  MkdirAll(PathJoinN([Result, '.hiddendir']), PermDirDefault);
+  WriteFileText(PathJoinN([Result, 'alpha.txt']),
+    'first line here' + #10 + 'needle in alpha one' + #10 +
+    'another line' + #10 + 'needle in alpha two' + #10, PermDefault);
+  WriteFileText(PathJoinN([Result, 'beta.pas']),
+    'unit beta;' + #10 + 'needle in beta' + #10 + 'end.' + #10, PermDefault);
+  WriteFileText(PathJoinN([Result, 'sub', 'gamma.txt']),
+    'gamma header' + #10 + 'needle in gamma' + #10, PermDefault);
+  WriteFileText(PathJoinN([Result, 'skip.bin']),
+    'bin' + #0 + 'ary needle in binary' + #10, PermDefault);
+  WriteFileText(PathJoinN([Result, '.hiddendir', 'secret.txt']),
+    'needle hidden' + #10, PermDefault);
+end;
+
+function RunGrep(const ARoot, AJson: string; out AText: string;
+  out AOk: Boolean): Boolean;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := ARoot;
+  TryJsonParse(AJson, Doc);
+  CheckTrue(Assigned(Doc), 'grep input parses');
+  Result := ToolGrep(Ctx, Doc.Root, Res);
+  AOk := Res.Ok;
+  AText := Res.Text;
+end;
+
+function RunGlob(const ARoot, AJson: string; out AText: string;
+  out AOk: Boolean): Boolean;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := ARoot;
+  TryJsonParse(AJson, Doc);
+  CheckTrue(Assigned(Doc), 'glob input parses');
+  Result := ToolGlob(Ctx, Doc.Root, Res);
+  AOk := Res.Ok;
+  AText := Res.Text;
+end;
+
+function CountLines(const S: string): Integer;
+var
+  I: Integer;
+begin
+  if S = '' then
+    Exit(0);
+  Result := 1;
+  for I := 1 to Length(S) do
+    if S[I] = #10 then
+      Inc(Result);
+end;
+
+procedure TestGrepBasic;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGrep(Root, '{"pattern":"needle"}', Text, Ok), 'grep runs');
+    CheckTrue(Ok, 'grep ok');
+    CheckEqual(4, CountLines(Text), 'four match lines');
+    CheckTrue(Pos('alpha.txt:2: needle in alpha one', Text) > 0, 'alpha line 2');
+    CheckTrue(Pos('alpha.txt:4: needle in alpha two', Text) > 0, 'alpha line 4');
+    CheckTrue(Pos('beta.pas:2: needle in beta', Text) > 0, 'beta line 2');
+    CheckTrue(Pos('sub/gamma.txt:2: needle in gamma', Text) > 0, 'gamma line 2');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGrepGlobFilter;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGrep(Root, '{"pattern":"needle","glob":"*.pas"}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckEqual(1, CountLines(Text), 'only pascal hit');
+    CheckTrue(Pos('beta.pas:2:', Text) > 0, 'beta only');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGrepCase;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGrep(Root, '{"pattern":"NEEDLE","case_insensitive":true}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckEqual(4, CountLines(Text), 'insensitive hits all');
+    CheckTrue(RunGrep(Root, '{"pattern":"NEEDLE"}', Text, Ok), 'runs sensitive');
+    CheckTrue(Ok, 'ok empty');
+    CheckEqual('(no matches)', Text, 'sensitive finds nothing');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGrepNoMatch;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGrep(Root, '{"pattern":"zzz-no-such-needle"}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'no match still ok');
+    CheckEqual('(no matches)', Text, 'empty text');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGrepEmptyPattern;
+var
+  Root, Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    Ran := RunGrep(Root, '{"pattern":""}', Text, Ok);
+    CheckFalse(Ran, 'empty pattern fails');
+    CheckFalse(Ok, 'result not ok');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGrepSkipsBinary;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGrep(Root, '{"pattern":"binary"}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckEqual('(no matches)', Text, 'NUL file skipped');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGrepSkipsHidden;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGrep(Root, '{"pattern":"hidden"}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckEqual('(no matches)', Text, 'dot dir skipped');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGrepMaxResults;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGrep(Root, '{"pattern":"needle","max_results":2}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckEqual(3, CountLines(Text), 'two hits plus marker');
+    CheckTrue(Pos('truncated', Text) > 0, 'marker present');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGrepPathScope;
+var
+  Root, Text: string;
+  Ok, Ran: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGrep(Root, '{"pattern":"needle","path":"sub"}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckEqual(1, CountLines(Text), 'scoped to sub');
+    CheckTrue(Pos('gamma.txt:2:', Text) > 0, 'gamma only');
+    Ran := RunGrep(Root, '{"pattern":"needle","path":"/etc"}', Text, Ok);
+    CheckFalse(Ran, 'outside root does not run');
+    CheckFalse(Ok, 'outside root fails');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGlobBasic;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGlob(Root, '{"pattern":"**/*.txt"}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckEqual(2, CountLines(Text), 'two text files');
+    CheckTrue(Pos('alpha.txt', Text) > 0, 'alpha listed');
+    CheckTrue(Pos('sub/gamma.txt', Text) > 0, 'gamma listed');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGlobNoMatch;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGlob(Root, '{"pattern":"**/*.zzz"}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'no match still ok');
+    CheckEqual('(no matches)', Text, 'empty text');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestGlobMaxResults;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeSearchFixture;
+  try
+    CheckTrue(RunGlob(Root, '{"pattern":"**/*.txt","max_results":1}', Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckEqual(2, CountLines(Text), 'one hit plus marker');
+    CheckTrue(Pos('truncated', Text) > 0, 'marker present');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+{ ── Wave 1 刀 3：反问工具 ─────────────────────────────────────────────── }
+
+function StubAnswerSingle(const Questions: TQuestionArray): TQuestionAnswerArray;
+begin
+  SetLength(Result, 1);
+  SetLength(Result[0], 1);
+  Result[0][0] := 'beta';
+end;
+
+function StubAnswerMulti(const Questions: TQuestionArray): TQuestionAnswerArray;
+begin
+  SetLength(Result, Length(Questions));
+  SetLength(Result[0], 2);
+  Result[0][0] := 'a';
+  Result[0][1] := 'c';
+  if Length(Questions) > 1 then
+  begin
+    SetLength(Result[1], 1);
+    Result[1][0] := 'y';
+  end;
+end;
+
+function StubAnswerBogus(const Questions: TQuestionArray): TQuestionAnswerArray;
+begin
+  SetLength(Result, 1);
+  SetLength(Result[0], 1);
+  Result[0][0] := 'not-an-option';
+end;
+
+function StubAnswerTwo(const Questions: TQuestionArray): TQuestionAnswerArray;
+begin
+  SetLength(Result, 1);
+  SetLength(Result[0], 2);
+  Result[0][0] := 'a';
+  Result[0][1] := 'b';
+end;
+
+function RunQuestion(const AJson: string; out AText: string;
+  out AOk: Boolean): Boolean;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  TryJsonParse(AJson, Doc);
+  CheckTrue(Assigned(Doc), 'question input parses');
+  Result := ToolQuestion(Ctx, Doc.Root, Res);
+  AOk := Res.Ok;
+  if Res.Ok then
+    AText := Res.Text
+  else
+    AText := Res.Error;
+end;
+
+procedure TestQuestionSingle;
+var
+  Text: string;
+  Ok: Boolean;
+begin
+  SetQuestionProvider(@StubAnswerSingle);
+  try
+    CheckTrue(RunQuestion('{"questions":[{"header":"pick","question":"which?","options":["alpha","beta"]}]}',
+      Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckTrue(Pos('"header":"pick"', Text) > 0, 'header echoed');
+    CheckTrue(Pos('"selected":["beta"]', Text) > 0, 'selection echoed');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
+procedure TestQuestionMulti;
+var
+  Text: string;
+  Ok: Boolean;
+begin
+  SetQuestionProvider(@StubAnswerMulti);
+  try
+    CheckTrue(RunQuestion('{"questions":[{"question":"letters?","multi_select":true,"options":["a","b","c"]}]}',
+      Text, Ok), 'runs');
+    CheckTrue(Ok, 'ok');
+    CheckTrue(Pos('"selected":["a","c"]', Text) > 0, 'multi echoed');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
+procedure TestQuestionHeadless;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+begin
+  ClearQuestionProvider;
+  Ran := RunQuestion('{"questions":[{"header":"h","question":"q?","options":["x"]}]}',
+    Text, Ok);
+  CheckFalse(Ran, 'headless does not run');
+  CheckFalse(Ok, 'headless not ok');
+  CheckTrue(Pos('interactive', Text) > 0, 'mentions channel');
+  CheckTrue(Pos('q?', Text) > 0, 'question recorded');
+end;
+
+procedure TestQuestionBadLabel;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+begin
+  SetQuestionProvider(@StubAnswerBogus);
+  try
+    Ran := RunQuestion('{"questions":[{"question":"q?","options":["a"]}]}',
+      Text, Ok);
+    CheckFalse(Ran, 'bogus label fails');
+    CheckFalse(Ok, 'not ok');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
+procedure TestQuestionEmpty;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+begin
+  SetQuestionProvider(@StubAnswerSingle);
+  try
+    Ran := RunQuestion('{"questions":[]}', Text, Ok);
+    CheckFalse(Ran, 'empty questions fail');
+    CheckFalse(Ok, 'not ok');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
+procedure TestQuestionNoOptions;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+begin
+  SetQuestionProvider(@StubAnswerSingle);
+  try
+    Ran := RunQuestion('{"questions":[{"question":"q?","options":[]}]}',
+      Text, Ok);
+    CheckFalse(Ran, 'optionless fails');
+    CheckFalse(Ok, 'not ok');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
+procedure TestQuestionCaps;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+  I: Integer;
+  Big: string;
+begin
+  SetQuestionProvider(@StubAnswerSingle);
+  try
+    Big := '{"questions":[';
+    for I := 1 to 9 do
+    begin
+      if I > 1 then
+        Big := Big + ',';
+      Big := Big + '{"question":"q' + IntToStr(I) + '","options":["a"]}';
+    end;
+    Big := Big + ']}';
+    Ran := RunQuestion(Big, Text, Ok);
+    CheckFalse(Ran, 'nine questions capped');
+    CheckFalse(Ok, 'not ok');
+    CheckTrue(Pos('too many questions', Text) > 0, 'cap reason');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
+procedure TestQuestionSingleTwo;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+begin
+  SetQuestionProvider(@StubAnswerTwo);
+  try
+    Ran := RunQuestion('{"questions":[{"question":"q?","options":["a","b"]}]}',
+      Text, Ok);
+    CheckFalse(Ran, 'two selections on single fails');
+    CheckFalse(Ok, 'not ok');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
+{ ── Wave 1 刀 4：补丁工具 ─────────────────────────────────────────────── }
+
+const
+  kPatchModify = '--- a/note.txt' + #10 + '+++ b/note.txt' + #10 +
+    '@@ -1,3 +1,3 @@' + #10 + ' line one' + #10 + '-line two' + #10 +
+    '+LINE TWO' + #10 + ' line three' + #10;
+
+function RunPatch(const ARoot, APatch: string; ADry: Boolean;
+  out AText: string; out AOk: Boolean): Boolean;
+var
+  Ctx: TToolContext;
+  B: IJsonBuilder;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := ARoot;
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('patch');
+  B.Str(APatch);
+  if ADry then
+  begin
+    B.Key('dry_run');
+    B.Bool(True);
+  end;
+  B.EndObject;
+  TryJsonParse(B.ToString, Doc);
+  CheckTrue(Assigned(Doc), 'patch input parses');
+  Result := ToolApplyPatch(Ctx, Doc.Root, Res);
+  AOk := Res.Ok;
+  if Res.Ok then
+    AText := string(Res.Output)
+  else
+    AText := Res.Error;
+end;
+
+procedure TestPatchParseModify;
+var
+  Files: TPatchFileArray;
+  Err: string;
+begin
+  CheckTrue(ParseUnifiedPatch(kPatchModify, Files, Err), 'parses');
+  CheckEqual(1, Length(Files), 'one file');
+  CheckEqual('note.txt', Files[0].OldPath, 'a/ stripped');
+  CheckEqual('note.txt', Files[0].NewPath, 'b/ stripped');
+  CheckFalse(Files[0].IsCreate, 'not create');
+  CheckFalse(Files[0].IsDelete, 'not delete');
+  CheckEqual(1, Length(Files[0].Hunks), 'one hunk');
+  CheckEqual(1, Files[0].Hunks[0].OldStart, 'old start');
+  CheckEqual(3, Files[0].Hunks[0].OldCount, 'old count');
+end;
+
+procedure TestPatchParseCreateDelete;
+var
+  Files: TPatchFileArray;
+  Err: string;
+  P: string;
+begin
+  P := '--- /dev/null' + #10 + '+++ b/new.txt' + #10 +
+    '@@ -0,0 +1,2 @@' + #10 + '+hello' + #10 + '+world' + #10 +
+    '--- a/old.txt' + #10 + '+++ /dev/null' + #10 +
+    '@@ -1,1 +0,0 @@' + #10 + '-bye' + #10;
+  CheckTrue(ParseUnifiedPatch(P, Files, Err), 'parses: ' + Err);
+  CheckEqual(2, Length(Files), 'two files');
+  CheckTrue(Files[0].IsCreate, 'first creates');
+  CheckEqual('new.txt', Files[0].NewPath, 'create target');
+  CheckTrue(Files[1].IsDelete, 'second deletes');
+  CheckEqual('old.txt', Files[1].OldPath, 'delete target');
+end;
+
+procedure TestPatchParseGarbage;
+var
+  Files: TPatchFileArray;
+  Err: string;
+begin
+  CheckFalse(ParseUnifiedPatch('just some text' + #10, Files, Err), 'garbage fails');
+  CheckTrue(Err <> '', 'reason present');
+  CheckFalse(ParseUnifiedPatch('@@ -1 +1 @@' + #10, Files, Err), 'bare hunk fails');
+end;
+
+procedure TestPatchApplyModify;
+var
+  Orig, NewOut: TStringArray;
+  OrigEnds, NewEnds: Boolean;
+  Files: TPatchFileArray;
+  Err: string;
+begin
+  SplitPatchText('line one' + #10 + 'line two' + #10 + 'line three' + #10,
+    Orig, OrigEnds);
+  CheckTrue(ParseUnifiedPatch(kPatchModify, Files, Err), 'parses');
+  CheckTrue(ApplyPatchToLines(Orig, OrigEnds, Files[0], NewOut, NewEnds, Err),
+    'applies: ' + Err);
+  CheckEqual('line one' + #10 + 'LINE TWO' + #10 + 'line three' + #10,
+    JoinPatchLines(NewOut, NewEnds), 'content exact');
+end;
+
+procedure TestPatchApplyMismatch;
+var
+  Orig, NewOut: TStringArray;
+  OrigEnds, NewEnds: Boolean;
+  Files: TPatchFileArray;
+  Err: string;
+begin
+  SplitPatchText('line one' + #10 + 'CHANGED' + #10 + 'line three' + #10,
+    Orig, OrigEnds);
+  CheckTrue(ParseUnifiedPatch(kPatchModify, Files, Err), 'parses');
+  CheckFalse(ApplyPatchToLines(Orig, OrigEnds, Files[0], NewOut, NewEnds, Err),
+    'mismatch fails');
+  CheckTrue(Pos('mismatch', Err) > 0, 'mismatch reason');
+end;
+
+procedure TestPatchApplyOffset;
+var
+  Orig, NewOut: TStringArray;
+  OrigEnds, NewEnds: Boolean;
+  Files: TPatchFileArray;
+  Err: string;
+  P: string;
+begin
+  P := '--- a/f.txt' + #10 + '+++ b/f.txt' + #10 +
+    '@@ -3,2 +3,2 @@' + #10 + ' c' + #10 + '-d' + #10 + '+D' + #10;
+  SplitPatchText('a' + #10 + 'b' + #10 + 'c' + #10 + 'd' + #10,
+    Orig, OrigEnds);
+  CheckTrue(ParseUnifiedPatch(P, Files, Err), 'parses');
+  CheckTrue(ApplyPatchToLines(Orig, OrigEnds, Files[0], NewOut, NewEnds, Err),
+    'applies: ' + Err);
+  CheckEqual('a' + #10 + 'b' + #10 + 'c' + #10 + 'D' + #10,
+    JoinPatchLines(NewOut, NewEnds), 'gap copied');
+end;
+
+procedure TestPatchNewline;
+var
+  Orig, NewOut: TStringArray;
+  OrigEnds, NewEnds: Boolean;
+  Files: TPatchFileArray;
+  Err: string;
+  P: string;
+begin
+  P := '--- a/f.txt' + #10 + '+++ b/f.txt' + #10 +
+    '@@ -1,1 +1,1 @@' + #10 + '-x' + #10 + '+y' + #10;
+  SplitPatchText('x', Orig, OrigEnds);
+  CheckFalse(OrigEnds, 'no trailing NL detected');
+  CheckTrue(ParseUnifiedPatch(P, Files, Err), 'parses');
+  CheckTrue(ApplyPatchToLines(Orig, OrigEnds, Files[0], NewOut, NewEnds, Err),
+    'applies');
+  CheckEqual('y', JoinPatchLines(NewOut, NewEnds), 'no trailing NL kept');
+end;
+
+procedure TestPatchDryRun;
+var
+  Root, Text, After: string;
+  Ok: Boolean;
+begin
+  Root := MakeTmpDir;
+  try
+    WriteFileText(PathJoinN([Root, 'note.txt']),
+      'line one' + #10 + 'line two' + #10 + 'line three' + #10, PermDefault);
+    CheckTrue(RunPatch(Root, kPatchModify, True, Text, Ok), 'dry runs');
+    CheckTrue(Ok, 'dry ok');
+    CheckTrue(Pos('"dry_run":true', Text) > 0, 'dry flag echoed');
+    CheckTrue(Pos('note.txt', Text) > 0, 'target listed');
+    After := ReadFileText(PathJoinN([Root, 'note.txt']));
+    CheckEqual('line one' + #10 + 'line two' + #10 + 'line three' + #10,
+      After, 'file untouched');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestPatchRoundtrip;
+var
+  Root, Text, After: string;
+  Ok: Boolean;
+begin
+  Root := MakeTmpDir;
+  try
+    WriteFileText(PathJoinN([Root, 'note.txt']),
+      'line one' + #10 + 'line two' + #10 + 'line three' + #10, PermDefault);
+    CheckTrue(RunPatch(Root, kPatchModify, False, Text, Ok), 'applies');
+    CheckTrue(Ok, 'ok');
+    CheckTrue(Pos('note.txt', Text) > 0, 'target in output');
+    After := ReadFileText(PathJoinN([Root, 'note.txt']));
+    CheckEqual('line one' + #10 + 'LINE TWO' + #10 + 'line three' + #10,
+      After, 'file patched');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestPatchOutsideRoot;
+var
+  Root, Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+  P: string;
+begin
+  Root := MakeTmpDir;
+  try
+    P := '--- a/x.txt' + #10 + '+++ b/../../evil.txt' + #10 +
+      '@@ -0,0 +1,1 @@' + #10 + '+x' + #10;
+    Ran := RunPatch(Root, P, False, Text, Ok);
+    CheckFalse(Ran, 'outside root refused');
+    CheckFalse(Ok, 'not ok');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
 { ── 主程序 ──────────────────────────────────────────────────────────────── }
 
 begin
@@ -2275,6 +2947,42 @@ begin
   T.Test('validate input non-object denied', @TestValidateInputNonObject);
   T.Test('validate input empty schema skip', @TestValidateInputEmptySchema);
   T.Test('validate input null allowed', @TestValidateInputNullAllowed);
+
+  { Wave 1 刀 2：检索工具 Grep/Glob }
+  T.Test('grep basic literal matches', @TestGrepBasic);
+  T.Test('grep glob file filter', @TestGrepGlobFilter);
+  T.Test('grep case sensitivity', @TestGrepCase);
+  T.Test('grep no match succeeds empty', @TestGrepNoMatch);
+  T.Test('grep empty pattern fails', @TestGrepEmptyPattern);
+  T.Test('grep skips binary', @TestGrepSkipsBinary);
+  T.Test('grep skips dot dirs', @TestGrepSkipsHidden);
+  T.Test('grep max results truncates', @TestGrepMaxResults);
+  T.Test('grep path scope', @TestGrepPathScope);
+  T.Test('glob recursive pattern', @TestGlobBasic);
+  T.Test('glob no match succeeds empty', @TestGlobNoMatch);
+  T.Test('glob max results truncates', @TestGlobMaxResults);
+
+  { Wave 1 刀 3：反问工具 Question }
+  T.Test('question single select roundtrip', @TestQuestionSingle);
+  T.Test('question multi select', @TestQuestionMulti);
+  T.Test('question headless records and refuses', @TestQuestionHeadless);
+  T.Test('question invalid label refused', @TestQuestionBadLabel);
+  T.Test('question empty questions fails', @TestQuestionEmpty);
+  T.Test('question optionless fails', @TestQuestionNoOptions);
+  T.Test('question caps enforced', @TestQuestionCaps);
+  T.Test('question single rejects two', @TestQuestionSingleTwo);
+
+  { Wave 1 刀 4：补丁工具 ApplyPatch }
+  T.Test('patch parse modify', @TestPatchParseModify);
+  T.Test('patch parse create delete', @TestPatchParseCreateDelete);
+  T.Test('patch parse garbage fails', @TestPatchParseGarbage);
+  T.Test('patch apply modify exact', @TestPatchApplyModify);
+  T.Test('patch apply mismatch fails', @TestPatchApplyMismatch);
+  T.Test('patch apply offset gap copy', @TestPatchApplyOffset);
+  T.Test('patch newline preserved', @TestPatchNewline);
+  T.Test('patch dry run validates only', @TestPatchDryRun);
+  T.Test('patch real apply roundtrip', @TestPatchRoundtrip);
+  T.Test('patch outside root refused', @TestPatchOutsideRoot);
 
   { S12: per-tool Exec 超时 }
   T.Test('exec timeout kills long run', @TestExecTimeoutKills);

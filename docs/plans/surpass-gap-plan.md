@@ -48,10 +48,10 @@
 
 ### Wave 1 —— 裁决与工具地基（正确性天花板）
 
-- **刀 1（workspace.permission）：pattern 规则层**。D6 升级：`TRule{tool_pattern, path_pattern, decision}` + last-match-wins + 缺省 fail-closed（headless）/ask（交互）；`always` 学习（once/always/reject）；`external_directory` 越界门；`doom_loop` 重复调用门；规则审计导出（`permission rules` 输出）。对照 §3.3/§3.11（借 opencode 规则形状，拒其纯规则无档位；档位保留作底）。门测：`test_permission` +40。DoD：`git * allow / rm * deny` 同文件断言。
-- **刀 2（tools，新单元 tools.grep/tools.glob）：内容检索**。只读双工具，有界（文件数/字节/行帽），走 permission read 档；core 缺流式检索先自实现 + 反哺候选。对照 opencode grep/glob。门测：`test_tools` +12。
-- **刀 3（tools，新单元 tools.question）：反问工具**。单轮多问题（header/options/多选）；TUI 模态 + headless 按 policy fail-closed（默认拒绝并记录）。对照 opencode question。门测 +8。
-- **刀 4（tools，新单元 tools.patch）：补丁工具**。unified diff 解析 + 应用 + 空跑校验；GPT 系走 patch 路径，写文件保留。门测 +10。
+- **刀 1（workspace.permission）：pattern 规则层** ✅ **DONE 2026-09-12**：`TPermRule{Tool, Match, Decision}` + 静态/Learned 拼接 last-match-wins + `LearnPermRule` 去重 + `ExternalAsk` 越界门 + doom 门（`NotePermCall` 计数）+ `ExportPermRules` 行协议；顺序 M11→规则→档位底线→策略。对照 §3.3/§3.11（借 opencode 规则形状，拒其纯规则无档位；档位保留作底）。门测：`test_permission` 91→**101**（旧 91 零修改全绿）。DoD：`git * allow / rm * deny` 同文件断言绿。D33 落地 design-conventions §7 + permission CONTRACT §4.9。CLI `permission rules` 接线后移（输出面函数已备）。
+- **刀 2（tools，新单元 tools.search）：内容检索** ✅ **DONE 2026-09-12**：`code888.tools.search` 单单元双工具（Grep literal 递归 + Glob 委托 core.fs.glob，禁第二套 glob；点目录/二进制/超大跳过；双帽 marker；`ReadFileHead` 从 tools.fs 导出复用）。对照 opencode grep/glob。门测：`test_tools` 90→**102**（注册集 9→11 同步）。DoD：4 命中行精确断言 + 二进制/隐藏/越界/截断全绿。
+- **刀 3（tools，新单元 tools.question）：反问工具** ✅ **DONE 2026-09-12**：`code888.tools.question`（严格解析 + 作答校验 + 答案 JSON；`TQuestionProvider` 启动期注入，nil 时 headless 拒绝并记入结果；pcMeta 走 policy 确认，同 Plan 范式）。对照 opencode question。门测：`test_tools` 102→**110**（注册集 11→12 同步）。DoD：单选/多选往返 + 无通道/坏标签/空题/超帽全绿。
+- **刀 4（tools，新单元 tools.patch）：补丁工具** ✅ **DONE 2026-09-12**：`code888.tools.patch`（纯核 ParseUnifiedPatch/ApplyPatchToLines/Split/Join + Invoke FS 装配；无 fuzz 精确匹配；a//b/ 剥离；/dev/null 新建删除；dry_run；`ReadFileHead` 从 tools.fs 导出复用）。对照 opencode apply_patch。门测：`test_tools` 110→**120**（注册集 12→13 同步）。DoD：解析/应用/错位/偏移/换行/dry_run/往返/越界全绿。
 
 ### Wave 2 —— 循环与并发（agent 心脏）
 

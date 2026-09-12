@@ -1734,6 +1734,204 @@ begin
     'credential.helper not in risk set');
 end;
 
+{ D33: glob 通配原语 }
+procedure TestPermWildcard;
+begin
+  CheckTrue(PermWildcardMatch('git *', 'git status', True), 'star tail');
+  CheckTrue(PermWildcardMatch('*', 'anything', True), 'star all');
+  CheckTrue(PermWildcardMatch('git', 'git', True), 'exact');
+  CheckFalse(PermWildcardMatch('git *', 'git', True), 'star needs separator');
+  CheckFalse(PermWildcardMatch('rm *', 'git status', True), 'no match');
+  CheckTrue(PermWildcardMatch('EXEC', 'exec', False), 'tool case-insensitive');
+  CheckFalse(PermWildcardMatch('EXEC', 'exec', True), 'subject case-sensitive');
+  CheckTrue(PermWildcardMatch('?.txt', 'a.txt', True), 'question mark');
+  CheckFalse(PermWildcardMatch('?.txt', 'ab.txt', True), 'question single char');
+  CheckTrue(PermWildcardMatch('', '', True), 'empty-empty');
+  CheckFalse(PermWildcardMatch('', 'x', True), 'empty pattern matches nothing');
+end;
+
+{ D33 DoD: `git *` 放行且 `rm *` 被拒——同文件断言 }
+procedure TestRuleGitAllowRmDeny;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.Rules, 2);
+  Ctx.Rules[0] := MakePermRule('Exec', 'git *', prdAllow);
+  Ctx.Rules[1] := MakePermRule('Exec', 'rm *', prdDeny);
+  Ctx.CallInput := 'git status';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'git status allowed by rule');
+  CheckFalse(Dec.NeedConfirm, 'rule allow needs no confirm');
+  Ctx.CallInput := 'rm -rf /tmp/x';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'rm denied by rule');
+end;
+
+{ D33: last-match-wins }
+procedure TestRuleLastMatchWins;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.Rules, 2);
+  Ctx.Rules[0] := MakePermRule('Exec', '*', prdAllow);
+  Ctx.Rules[1] := MakePermRule('Exec', 'git push *', prdDeny);
+  Ctx.CallInput := 'git push origin';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'later deny wins');
+  Ctx.CallInput := 'git status';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'earlier allow survives elsewhere');
+end;
+
+{ D33: 规则 allow 不得放宽 read-only 档（档位是底） }
+procedure TestRuleAllowRespectsReadOnly;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '');
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppReadOnly;
+  SetLength(Ctx.Rules, 1);
+  Ctx.Rules[0] := MakePermRule('Exec', 'git *', prdAllow);
+  Ctx.CallInput := 'git status';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'read-only floor beats rule allow');
+end;
+
+{ D33: confirm 规则 → 放行待确认 }
+procedure TestRuleConfirm;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.Rules, 1);
+  Ctx.Rules[0] := MakePermRule('', 'rm *', prdConfirm);
+  Ctx.CallInput := 'rm -rf /tmp/x';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'confirm allows pending approval');
+  CheckTrue(Dec.NeedConfirm, 'confirm needs confirm');
+end;
+
+{ D33: learned（always/never）优先于静态规则；同键去重 }
+procedure TestLearnedBeatsStatic;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.Rules, 1);
+  Ctx.Rules[0] := MakePermRule('Exec', '*', prdAllow);
+  LearnPermRule(Ctx, 'exec', 'rm *', prdDeny);
+  LearnPermRule(Ctx, 'Exec', 'rm *', prdDeny);
+  CheckTrue(Length(Ctx.Learned) = 1, 'learn dedupes same key');
+  Ctx.CallInput := 'rm -rf /tmp/x';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'learned never beats static allow');
+  Ctx.CallInput := 'ls';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'static allow survives elsewhere');
+  ClearPermLearned(Ctx);
+  CheckTrue(Length(Ctx.Learned) = 0, 'clear learned');
+  Ctx.CallInput := 'rm -rf /tmp/x';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'static allow after clear');
+end;
+
+{ D33: 审计导出行协议 }
+procedure TestExportRules;
+var
+  Ctx: TPermissionContext;
+  S: string;
+begin
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppWorkspace;
+  SetLength(Ctx.Rules, 1);
+  Ctx.Rules[0] := MakePermRule('Exec', 'git *', prdAllow);
+  LearnPermRule(Ctx, 'Net', 'evil.example', prdDeny);
+  S := ExportPermRules(Ctx);
+  CheckTrue(Pos('profile: workspace', S) > 0, 'export profile');
+  CheckTrue(Pos('rule: allow Exec "git *"', S) > 0, 'export static');
+  CheckTrue(Pos('learned: deny Net "evil.example"', S) > 0, 'export learned');
+  CheckTrue(Pos('external_ask: off', S) > 0, 'export external ask');
+  CheckTrue(Pos('doom_threshold: 0', S) > 0, 'export doom threshold');
+end;
+
+{ D33: 越界门——默认拒绝，开时转确认 }
+procedure TestExternalAsk;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('ReadFile', pcRead, '/etc/passwd');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/repo';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'outside root denied by default');
+  Ctx.ExternalAsk := True;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'outside root allowed pending ask');
+  CheckTrue(Dec.NeedConfirm, 'outside root needs confirm');
+end;
+
+{ D33: doom-loop 门——同调用重复达阈值强制确认 }
+procedure TestDoomGate;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Ctx.DoomThreshold := 2;
+  Ctx.CallInput := 'ls';
+  NotePermCall(Ctx, Spec, 'ls');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'first call allowed');
+  CheckFalse(Dec.NeedConfirm, 'first call no confirm');
+  NotePermCall(Ctx, Spec, 'ls');
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'repeated call still allowed');
+  CheckTrue(Dec.NeedConfirm, 'repeated call forced confirm');
+  CheckTrue(Pos('doom-loop', Dec.Reason) > 0, 'doom reason present');
+  Ctx.CallInput := 'ls /tmp';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.NeedConfirm, 'different call no doom');
+end;
+
+{ D33: 工具名大小写不敏感 }
+procedure TestRuleToolCaseInsensitive;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.Rules, 1);
+  Ctx.Rules[0] := MakePermRule('exec', 'git *', prdAllow);
+  Ctx.CallInput := 'git status';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'lowercase tool pattern matches');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -1828,6 +2026,16 @@ begin
   T.Test('Git command info -C target (D-Deep8)', @TestGitCommandInfo);
   T.Test('Exec git risk gate (D-Deep8)', @TestExecGitRiskGate);
   T.Test('Git config entry exec risk (D-Deep8)', @TestGitConfigEntryIsExecRisk);
+  T.Test('Rule wildcard (D33)', @TestPermWildcard);
+  T.Test('Rule git allow rm deny (D33)', @TestRuleGitAllowRmDeny);
+  T.Test('Rule last match wins (D33)', @TestRuleLastMatchWins);
+  T.Test('Rule allow respects read-only (D33)', @TestRuleAllowRespectsReadOnly);
+  T.Test('Rule confirm (D33)', @TestRuleConfirm);
+  T.Test('Learned beats static (D33)', @TestLearnedBeatsStatic);
+  T.Test('Export rules (D33)', @TestExportRules);
+  T.Test('External ask gate (D33)', @TestExternalAsk);
+  T.Test('Doom gate (D33)', @TestDoomGate);
+  T.Test('Rule tool case-insensitive (D33)', @TestRuleToolCaseInsensitive);
   if not T.Run then
     Halt(1);
 end.

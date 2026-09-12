@@ -323,6 +323,12 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D27 | TUI：Agent 只经 runtime；呈现只经 **nextpas.core.tui** 并强制反哺；Phase6 三区+slash+picker（产品骨架可参考 grok，**实现不依赖 grok**；见 CONTRACT + 可选 archive/tui/DESIGN-FROM-GROK） |
 | D28 | 真 Provider：在 **core.http+json** 上 **自写**协议适配（无厂商 SDK）；Phase2 必达 OpenAI 兼容（completions 流式+非流式）+ Anthropic Messages；可扩展 responses/Gemini/Grok…（见 provider CONTRACT + [`plans/vendor-protocols.md`](./plans/vendor-protocols.md)） |
 | D29 | OS sandbox：**nextpas.core.process 子进程包裹门面（bwrap 优先）**，code888 不直接调平台 API；Phase 排期 = M8 runtime 编排完备后（对照 codex sandbox/execpolicy · grok SandboxStartup 内核级隔离；**先冻结门面决策**，杜绝日后旁路平台 API 违反 core-only；反哺候选登记 [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) §6） |
+| D31 | steer 语义：admit→promote 双阶段，promote 后模型可见；取消保留未消费输入（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md) §3.1） |
+| D32 | 后台任务归属：后台结果必须回注事件轨（内存态结果不算完成；见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
+| D33 | 权限规则层：M11 override → 静态+learned pattern 规则（last-match-wins）→ 档位底线 → class 策略；allow 不得放宽 read-only 档；审计可导出（见 [`workspace/permission/CONTRACT.md`](./workspace/permission/CONTRACT.md) §4.9） |
+| D34 | 压缩可解释：每次压缩落决策事件（保留了哪几 turns、为什么；见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
+| D35 | review 门槛：高风险命令默认第二模型复核，可配关（见 [`tools/CONTRACT.md`](./tools/CONTRACT.md)） |
+| D36 | Esc 路由：modal > 运行中任务 > composer，写死顺序（见 [`tui/CONTRACT.md`](./tui/CONTRACT.md)） |
 
 ---
 

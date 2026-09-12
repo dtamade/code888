@@ -1,0 +1,542 @@
+unit code888.tools.patch;
+
+{**
+ * tools/patch — 补丁工具（ApplyPatch，Wave 1 刀 4）
+ * unified diff 解析 + 应用 + 空跑校验；GPT 系走 patch 路径。
+ * 诚实边界：精确匹配无 fuzz（错位即失败，不猜）；不支持重命名/
+ * 二进制；每文件 IsPathSafe 门控；dry_run 只验不写。
+ * 纯核（Parse/ApplyToLines）无 IO 可直测；Invoke 只做 FS 装配。
+ * 对照 opencode apply_patch（`usePatch` 分流）。
+ *}
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  code888.protocol,
+  code888.tools.base;
+
+const
+  TOOL_APPLYPATCH = 'ApplyPatch';
+
+  kPatchMaxFiles = 32;
+  kPatchMaxBytes = 1048576;
+  kPatchMaxFileBytes = 524288;
+
+type
+  TPatchHunk = record
+    OldStart: Integer;
+    OldCount: Integer;
+    NewStart: Integer;
+    NewCount: Integer;
+    Lines: TStringArray; { 含 ' '/'-'/'+' 前缀的原始行 }
+  end;
+  TPatchHunkArray = array of TPatchHunk;
+
+  TPatchFile = record
+    OldPath: string; { /dev/null = 新建 }
+    NewPath: string; { /dev/null = 删除 }
+    IsCreate: Boolean;
+    IsDelete: Boolean;
+    Hunks: TPatchHunkArray;
+  end;
+  TPatchFileArray = array of TPatchFile;
+
+function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+
+{ 纯核：解析 unified diff（---/+++/@@；a//b/ 前缀剥离；\ No newline 容忍跳过） }
+function ParseUnifiedPatch(const APatch: string; out AFiles: TPatchFileArray;
+  out AErr: string): Boolean;
+{ 纯核：把单文件补丁应用到行数组（AEndsNL=原文尾换行）；无 fuzz 精确匹配 }
+function ApplyPatchToLines(const AOrig: TStringArray; AOrigEndsNL: Boolean;
+  const AFile: TPatchFile; out ANew: TStringArray; out ANewEndsNL: Boolean;
+  out AErr: string): Boolean;
+{ 文本 <-> 行数组（含尾换行标记） }
+procedure SplitPatchText(const AText: string; out ALines: TStringArray;
+  out AEndsNL: Boolean);
+function JoinPatchLines(const ALines: TStringArray; AEndsNL: Boolean): string;
+
+implementation
+
+uses
+  nextpas.core.exception,
+  nextpas.core.fs,
+  nextpas.core.json.builder,
+  nextpas.core.path,
+  nextpas.core.text.conv,
+  code888.tools.errors,
+  code888.tools.fs;
+
+function StripAB(const APath: string): string;
+begin
+  if (Copy(APath, 1, 2) = 'a/') or (Copy(APath, 1, 2) = 'b/') then
+    Result := Copy(APath, 3, MaxInt)
+  else
+    Result := APath;
+end;
+
+function IsDevNull(const APath: string): Boolean;
+begin
+  Result := (APath = '/dev/null') or (APath = 'dev/null');
+end;
+
+{ @@ -a[,b] +c[,d] @@ 解析；缺省 count=1；非法 False }
+function ParseHunkHeader(const ALine: string; out AOldStart, AOldCount,
+  ANewStart, ANewCount: Integer): Boolean;
+var
+  S, A, B: string;
+  I: Integer;
+  V: Int64;
+begin
+  Result := False;
+  S := Trim(ALine);
+  if (Copy(S, 1, 3) <> '@@ ') then
+    Exit;
+  Delete(S, 1, 3);
+  I := Pos(' @@', S);
+  if I <= 0 then
+    Exit;
+  S := Trim(Copy(S, 1, I - 1));
+  I := Pos(' ', S);
+  if I <= 0 then
+    Exit;
+  A := Copy(S, 1, I - 1);
+  B := Trim(Copy(S, I + 1, MaxInt));
+  if (A = '') or (B = '') or (A[1] <> '-') or (B[1] <> '+') then
+    Exit;
+  Delete(A, 1, 1);
+  Delete(B, 1, 1);
+  I := Pos(',', A);
+  if I > 0 then
+  begin
+    if not TryStrToInt64(Copy(A, 1, I - 1), V) then
+      Exit;
+    AOldStart := V;
+    if not TryStrToInt64(Copy(A, I + 1, MaxInt), V) then
+      Exit;
+    AOldCount := V;
+  end
+  else
+  begin
+    if not TryStrToInt64(A, V) then
+      Exit;
+    AOldStart := V;
+    AOldCount := 1;
+  end;
+  I := Pos(',', B);
+  if I > 0 then
+  begin
+    if not TryStrToInt64(Copy(B, 1, I - 1), V) then
+      Exit;
+    ANewStart := V;
+    if not TryStrToInt64(Copy(B, I + 1, MaxInt), V) then
+      Exit;
+    ANewCount := V;
+  end
+  else
+  begin
+    if not TryStrToInt64(B, V) then
+      Exit;
+    ANewStart := V;
+    ANewCount := 1;
+  end;
+  if (AOldStart < 0) or (AOldCount < 0) or (ANewStart < 0) or (ANewCount < 0) then
+    Exit;
+  { 0 起始仅与 0 计数配对（新建 -0,0 / 删空 +0,0 的标准写法） }
+  if (AOldStart = 0) <> (AOldCount = 0) then
+    Exit;
+  if (ANewStart = 0) <> (ANewCount = 0) then
+    Exit;
+  Result := True;
+end;
+
+procedure SplitPatchText(const AText: string; out ALines: TStringArray;
+  out AEndsNL: Boolean);
+var
+  S: string;
+  I, Start, N: Integer;
+begin
+  ALines := nil;
+  AEndsNL := False;
+  if AText = '' then
+    Exit;
+  S := AText;
+  AEndsNL := (S[Length(S)] = #10);
+  if AEndsNL then
+    SetLength(S, Length(S) - 1);
+  if (S <> '') and (S[Length(S)] = #13) then
+    SetLength(S, Length(S) - 1);
+  N := 0;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = #10) then
+    begin
+      SetLength(ALines, N + 1);
+      ALines[N] := Copy(S, Start, I - Start);
+      if (ALines[N] <> '') and (ALines[N][Length(ALines[N])] = #13) then
+        SetLength(ALines[N], Length(ALines[N]) - 1);
+      Inc(N);
+      Start := I + 1;
+    end;
+end;
+
+function JoinPatchLines(const ALines: TStringArray; AEndsNL: Boolean): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(ALines) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + ALines[I];
+  end;
+  if AEndsNL and (Length(ALines) > 0) then
+    Result := Result + #10;
+end;
+
+function ParseUnifiedPatch(const APatch: string; out AFiles: TPatchFileArray;
+  out AErr: string): Boolean;
+var
+  Lines: TStringArray;
+  EndsNL: Boolean;
+  I: Integer;
+  Cur: TPatchFile;
+  HaveFile: Boolean;
+  H: TPatchHunk;
+  Line: string;
+
+  procedure FlushFile;
+  begin
+    if not HaveFile then
+      Exit;
+    if Length(AFiles) >= kPatchMaxFiles then
+    begin
+      AErr := 'too many files in patch (max ' + IntToStr(kPatchMaxFiles) + ')';
+      HaveFile := False;
+      Exit;
+    end;
+    SetLength(AFiles, Length(AFiles) + 1);
+    AFiles[High(AFiles)] := Cur;
+    HaveFile := False;
+  end;
+
+  procedure FlushHunk(var AHunk: TPatchHunk; var AHas: Boolean);
+  begin
+    if not AHas then
+      Exit;
+    SetLength(Cur.Hunks, Length(Cur.Hunks) + 1);
+    Cur.Hunks[High(Cur.Hunks)] := AHunk;
+    AHas := False;
+  end;
+
+var
+  HasHunk: Boolean;
+begin
+  Result := False;
+  AFiles := nil;
+  AErr := '';
+  if Length(APatch) > kPatchMaxBytes then
+  begin
+    AErr := 'patch too large (max ' + IntToStr(kPatchMaxBytes) + ' bytes)';
+    Exit;
+  end;
+  SplitPatchText(APatch, Lines, EndsNL);
+  HaveFile := False;
+  HasHunk := False;
+  H := Default(TPatchHunk);
+  for I := 0 to High(Lines) do
+  begin
+    Line := Lines[I];
+    if Copy(Line, 1, 4) = '--- ' then
+    begin
+      FlushHunk(H, HasHunk);
+      FlushFile;
+      if AErr <> '' then
+        Exit;
+      Cur.OldPath := StripAB(Trim(Copy(Line, 5, MaxInt)));
+      Cur.NewPath := '';
+      Cur.IsCreate := False;
+      Cur.IsDelete := False;
+      Cur.Hunks := nil;
+      HaveFile := True;
+    end
+    else if Copy(Line, 1, 4) = '+++ ' then
+    begin
+      if not HaveFile then
+      begin
+        AErr := '+++ without --- header';
+        Exit;
+      end;
+      Cur.NewPath := StripAB(Trim(Copy(Line, 5, MaxInt)));
+      Cur.IsCreate := IsDevNull(Cur.OldPath);
+      Cur.IsDelete := IsDevNull(Cur.NewPath);
+      if Cur.IsCreate and Cur.IsDelete then
+      begin
+        AErr := 'both sides /dev/null';
+        Exit;
+      end;
+    end
+    else if Copy(Line, 1, 3) = '@@ ' then
+    begin
+      if not HaveFile then
+      begin
+        AErr := 'hunk without file header';
+        Exit;
+      end;
+      FlushHunk(H, HasHunk);
+      H := Default(TPatchHunk);
+      if not ParseHunkHeader(Line, H.OldStart, H.OldCount,
+        H.NewStart, H.NewCount) then
+      begin
+        AErr := 'bad hunk header: ' + Line;
+        Exit;
+      end;
+      H.Lines := nil;
+      HasHunk := True;
+    end
+    else if (Line <> '') and (Line[1] = '\') then
+      Continue { '\ No newline at end of file' 容忍跳过 }
+    else if HasHunk then
+    begin
+      if (Line = '') or not (Line[1] in [' ', '-', '+']) then
+      begin
+        AErr := 'bad hunk body line: ' + Line;
+        Exit;
+      end;
+      SetLength(H.Lines, Length(H.Lines) + 1);
+      H.Lines[High(H.Lines)] := Line;
+    end
+    else if Trim(Line) <> '' then
+    begin
+      AErr := 'unexpected line outside hunk: ' + Line;
+      Exit;
+    end;
+  end;
+  FlushHunk(H, HasHunk);
+  FlushFile;
+  if AErr <> '' then
+    Exit;
+  if Length(AFiles) = 0 then
+  begin
+    AErr := 'patch contains no files';
+    Exit;
+  end;
+  Result := True;
+end;
+
+function ApplyPatchToLines(const AOrig: TStringArray; AOrigEndsNL: Boolean;
+  const AFile: TPatchFile; out ANew: TStringArray; out ANewEndsNL: Boolean;
+  out AErr: string): Boolean;
+
+  procedure Emit(const S: string);
+  begin
+    SetLength(ANew, Length(ANew) + 1);
+    ANew[High(ANew)] := S;
+  end;
+
+var
+  HI, LI, Cursor, Start: Integer;
+  H: TPatchHunk;
+  Body: string;
+begin
+  Result := False;
+  ANew := nil;
+  ANewEndsNL := AOrigEndsNL;
+  AErr := '';
+  Cursor := 1; { 1-based 下一待复制原文行 }
+  for HI := 0 to High(AFile.Hunks) do
+  begin
+    H := AFile.Hunks[HI];
+    Start := H.OldStart;
+    if Start < 1 then
+      Start := 1; { -0,0 新建头：空原文从首行起 }
+    if (Start < Cursor) or (Start - 1 > Length(AOrig)) then
+    begin
+      AErr := 'hunk ' + IntToStr(HI) + ' starts outside file';
+      Exit;
+    end;
+    while Cursor < Start do
+    begin
+      Emit(AOrig[Cursor - 1]);
+      Inc(Cursor);
+    end;
+    for LI := 0 to High(H.Lines) do
+    begin
+      if H.Lines[LI] = '' then
+      begin
+        AErr := 'hunk ' + IntToStr(HI) + ' has empty body line';
+        Exit;
+      end;
+      Body := Copy(H.Lines[LI], 2, MaxInt);
+      case H.Lines[LI][1] of
+        ' ':
+          begin
+            if (Cursor > Length(AOrig)) or (AOrig[Cursor - 1] <> Body) then
+            begin
+              AErr := 'hunk ' + IntToStr(HI) + ' context mismatch at line ' +
+                IntToStr(Cursor);
+              Exit;
+            end;
+            Emit(Body);
+            Inc(Cursor);
+          end;
+        '-':
+          begin
+            if (Cursor > Length(AOrig)) or (AOrig[Cursor - 1] <> Body) then
+            begin
+              AErr := 'hunk ' + IntToStr(HI) + ' removal mismatch at line ' +
+                IntToStr(Cursor);
+              Exit;
+            end;
+            Inc(Cursor);
+          end;
+        '+':
+          Emit(Body);
+      end;
+    end;
+  end;
+  while Cursor <= Length(AOrig) do
+  begin
+    Emit(AOrig[Cursor - 1]);
+    Inc(Cursor);
+  end;
+  Result := True;
+end;
+
+function GetStrField(const AInput: TJsonValue; const AName: string): string;
+var
+  V: TJsonValue;
+begin
+  V := AInput.ObjectGet(AName);
+  if (V.IsValid) and (V.Kind = jnkString) then
+    Result := V.AsStr.ToString
+  else
+    Result := '';
+end;
+
+function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+
+  function Fail(const AMsg: string): Boolean;
+  begin
+    AResult := MakeErrResultCtx(TOOL_APPLYPATCH, ACtx.LogicalRoot, AInput, AMsg);
+    Result := False;
+  end;
+
+var
+  PatchText: string;
+  DryRun: Boolean;
+  V: TJsonValue;
+  Files: TPatchFileArray;
+  AppliedList: TStringArray;
+  Err, Target, Full, Content: string;
+  OrigLines, NewLines: TStringArray;
+  OrigEnds, NewEnds: Boolean;
+  FI: Integer;
+  B: IJsonBuilder;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+    Exit(Fail('input must be an object'));
+  PatchText := GetStrField(AInput, 'patch');
+  if PatchText = '' then
+    Exit(Fail('patch must be a non-empty string'));
+  V := AInput.ObjectGet('dry_run');
+  DryRun := (V.IsValid) and (V.Kind = jnkBool) and V.AsBool;
+  if ACtx.LogicalRoot = '' then
+    Exit(Fail('empty logical root'));
+  if not ParseUnifiedPatch(PatchText, Files, Err) then
+    Exit(Fail(Err));
+  AppliedList := nil;
+  try
+    for FI := 0 to High(Files) do
+    begin
+      if Files[FI].IsDelete then
+        Target := Files[FI].OldPath
+      else
+        Target := Files[FI].NewPath;
+      if (Target = '') or IsDevNull(Target) then
+        Exit(Fail('file ' + IntToStr(FI) + ' has no target path'));
+      if not IsPathSafe(ACtx.LogicalRoot, Target) then
+        Exit(Fail('path outside logical root: ' + Target));
+      Full := PathNormalize(PathJoinN([ACtx.LogicalRoot, Target]));
+      if Files[FI].IsCreate then
+      begin
+        if FileExists(Full) then
+          Exit(Fail('create target already exists: ' + Target));
+        OrigLines := nil;
+        OrigEnds := True;
+      end
+      else
+      begin
+        if not FileExists(Full) then
+          Exit(Fail('target not found: ' + Target));
+        if FileSize(Full) > kPatchMaxFileBytes then
+          Exit(Fail('target too large: ' + Target));
+        try
+          Content := ReadFileText(Full);
+        except
+          on E: ECore do
+            Exit(Fail('read failed: ' + Target));
+          on E: ENextPasError do
+            Exit(Fail('read failed: ' + Target));
+        end;
+        if Pos(#0, Content) > 0 then
+          Exit(Fail('binary file refused: ' + Target));
+        SplitPatchText(Content, OrigLines, OrigEnds);
+      end;
+      if not ApplyPatchToLines(OrigLines, OrigEnds, Files[FI],
+        NewLines, NewEnds, Err) then
+        Exit(Fail(Target + ': ' + Err));
+      if Files[FI].IsDelete then
+      begin
+        if not DryRun then
+          try
+            DeleteFile(Full);
+          except
+            on E: ECore do
+              Exit(Fail('delete failed: ' + Target));
+            on E: ENextPasError do
+              Exit(Fail('delete failed: ' + Target));
+          end;
+      end
+      else if not DryRun then
+      begin
+        try
+          MkdirAll(PathDir(Full), PermDirDefault);
+          WriteFileText(Full, JoinPatchLines(NewLines, NewEnds), PermDefault);
+        except
+          on E: ECore do
+            Exit(Fail('write failed: ' + Target));
+          on E: ENextPasError do
+            Exit(Fail('write failed: ' + Target));
+        end;
+      end;
+      SetLength(AppliedList, Length(AppliedList) + 1);
+      AppliedList[High(AppliedList)] := Target;
+    end;
+  except
+    on E: Exception do
+      Exit(Fail('apply failed: ' + E.Message));
+  end;
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('dry_run');
+  B.Bool(DryRun);
+  B.Key('applied');
+  B.BeginArray;
+  for FI := 0 to High(AppliedList) do
+    B.Str(AppliedList[FI]);
+  B.EndArray;
+  B.EndObject;
+  AResult := MakeToolResultOkJson('', TOwnedJson(B.ToString));
+  Result := True;
+end;
+
+end.

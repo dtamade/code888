@@ -96,6 +96,10 @@ const
   TOOL_RUN_AGENT  = 'run_agent';
   TOOL_TODO       = 'todo';
   TOOL_PLAN       = 'plan';
+  TOOL_GREP       = 'Grep';
+  TOOL_GLOB       = 'Glob';
+  TOOL_QUESTION   = 'Question';
+  TOOL_APPLYPATCH = 'ApplyPatch';
 
   MAX_TOOL_OUTPUT_LINES = CODE888_TOOL_OUTPUT_MAX_LINES;
   MAX_TOOL_OUTPUT_BYTES = CODE888_TOOL_OUTPUT_MAX_BYTES;

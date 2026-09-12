@@ -1,0 +1,465 @@
+unit code888.tools.search;
+
+{**
+ * tools/search — 内容检索工具（Grep/Glob， Wave 1 刀 2）
+ * 只读双工具，有界（文件数/字节/行帽）；走 permission pcRead 档。
+ * Glob 面委托 core.fs.glob（FsGlob/GlobMatch，禁第二套 glob）；
+ * Grep 递归走 core.fs ReadDir + ReadFileHead（大文件跳过、二进制嗅探跳过、
+ * 点目录跳过），literal 子串匹配（大小写可选）。
+ * 对照 opencode grep/glob 工具面。
+ *}
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  code888.protocol,
+  code888.tools.base;
+
+const
+  TOOL_GREP = 'Grep';
+  TOOL_GLOB = 'Glob';
+
+  kSearchMaxFiles = 2000;       { 单次 walk 上限（防大仓爆炸） }
+  kSearchMaxResults = 100;      { 默认结果上限 }
+  kSearchMaxResultsCap = 1000;  { max_results 参数钳制上限 }
+  kSearchMaxFileBytes = 1048576;{ 超此大小的文件跳过（1 MiB） }
+  kSearchMaxLineLen = 4096;     { 输出行截断（防超长行刷屏） }
+
+function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+
+{ 纯逻辑（可直测；ACtx 仅取 LogicalRoot）：
+  SearchFiles 返回 'relpath:lineno: text' 行；GlobFiles 返回相对路径行。
+  ATruncated=True 表示触帽早停（marker 行已附在末尾）。 }
+function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
+  ACaseInsensitive: Boolean; AMaxResults: Integer;
+  out ATruncated: Boolean): TStringArray;
+function GlobFiles(const ARoot, APattern, ASubPath: string;
+  AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
+
+implementation
+
+uses
+  nextpas.core.exception,
+  nextpas.core.fs,
+  nextpas.core.fs.glob,
+  nextpas.core.path,
+  nextpas.core.text.conv,
+  code888.tools.errors,
+  code888.tools.fs;
+
+function ClampResults(AMax: Integer): Integer;
+begin
+  if AMax <= 0 then
+    Result := kSearchMaxResults
+  else if AMax > kSearchMaxResultsCap then
+    Result := kSearchMaxResultsCap
+  else
+    Result := AMax;
+end;
+
+function StrField(const AInput: TJsonValue; const AName, ADefault: string): string;
+var
+  V: TJsonValue;
+begin
+  V := AInput.ObjectGet(AName);
+  if (V.IsValid) and (V.Kind = jnkString) then
+    Result := V.AsStr.ToString
+  else
+    Result := ADefault;
+end;
+
+function IntField(const AInput: TJsonValue; const AName: string;
+  ADefault: Integer): Integer;
+var
+  V: TJsonValue;
+begin
+  V := AInput.ObjectGet(AName);
+  if (V.IsValid) and (V.Kind = jnkInt) then
+    Result := V.AsInt
+  else
+    Result := ADefault;
+end;
+
+function BoolField(const AInput: TJsonValue; const AName: string;
+  ADefault: Boolean): Boolean;
+var
+  V: TJsonValue;
+begin
+  V := AInput.ObjectGet(AName);
+  if (V.IsValid) and (V.Kind = jnkBool) then
+    Result := V.AsBool
+  else
+    Result := ADefault;
+end;
+
+{ 相对路径（root 前缀剥离；剥不动回退全路径——只影响文面，不影响安全） }
+function RelPath(const ARoot, AFull: string): string;
+var
+  R: string;
+begin
+  R := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
+  Result := PathToSlash(AFull);
+  if (R <> '') and (Copy(Result, 1, Length(R) + 1) = R + '/') then
+    Result := Copy(Result, Length(R) + 2, MaxInt);
+end;
+
+type
+  TWalkState = record
+    Root: string;
+    Pattern: string;
+    Glob: string;
+    CaseInsensitive: Boolean;
+    MaxResults: Integer;
+    Out: TStringArray;
+    Count: Integer;
+    FilesSeen: Integer;
+    FilesCapped: Boolean;
+    MatchesCapped: Boolean;
+  end;
+
+procedure EmitLine(var S: TWalkState; const ALine: string);
+begin
+  if S.Count >= S.MaxResults then
+  begin
+    S.MatchesCapped := True;
+    Exit;
+  end;
+  if S.Count >= Length(S.Out) then
+  begin
+    if Length(S.Out) = 0 then
+      SetLength(S.Out, 16)
+    else
+      SetLength(S.Out, Length(S.Out) * 2);
+  end;
+  S.Out[S.Count] := ALine;
+  Inc(S.Count);
+end;
+
+{ 单文件 literal 检索：超大跳过、二进制（NUL 嗅探）跳过；行号 1 起。 }
+procedure GrepFile(var S: TWalkState; const AFull, ARel: string);
+var
+  Content, Line, Needle, Hay: string;
+  I, LineNo, LineStart: Integer;
+  Shown: string;
+begin
+  if FileSize(AFull) > kSearchMaxFileBytes then
+    Exit;
+  try
+    Content := ReadFileHead(AFull, SizeUInt(kSearchMaxFileBytes));
+  except
+    on E: ECore do
+      Exit;
+    on E: ENextPasError do
+      Exit;
+  end;
+  if Content = '' then
+    Exit;
+  if Pos(#0, Content) > 0 then
+    Exit; { 二进制嗅探跳过（同 ReadFile 哲学） }
+  if S.CaseInsensitive then
+    Needle := LowerCase(S.Pattern)
+  else
+    Needle := S.Pattern;
+  LineNo := 1;
+  LineStart := 1;
+  I := 1;
+  while I <= Length(Content) + 1 do
+  begin
+    if (I > Length(Content)) or (Content[I] = #10) then
+    begin
+      Line := Copy(Content, LineStart, I - LineStart);
+      if (Line <> '') and (Line[Length(Line)] = #13) then
+        SetLength(Line, Length(Line) - 1);
+      if S.CaseInsensitive then
+        Hay := LowerCase(Line)
+      else
+        Hay := Line;
+      if Pos(Needle, Hay) > 0 then
+      begin
+        if Length(Line) > kSearchMaxLineLen then
+          Shown := Copy(Line, 1, kSearchMaxLineLen) + '…'
+        else
+          Shown := Line;
+        EmitLine(S, ARel + ':' + IntToStr(LineNo) + ': ' + Shown);
+        if S.MatchesCapped then
+          Exit;
+      end;
+      Inc(LineNo);
+      LineStart := I + 1;
+    end;
+    Inc(I);
+  end;
+end;
+
+{ 递归 walk（深度 + 文件数双帽；点目录跳过，防 .git 爆炸；错误目录跳过） }
+procedure WalkDir(var S: TWalkState; const ADir, ARel: string; ADepth: Integer);
+var
+  Entries: TDirEntryArray;
+  I: Integer;
+  Full, Rel: string;
+begin
+  if S.MatchesCapped or S.FilesCapped then
+    Exit;
+  if ADepth > 24 then
+    Exit;
+  try
+    Entries := ReadDir(ADir);
+  except
+    on E: ECore do
+      Exit;
+    on E: ENextPasError do
+      Exit;
+  end;
+  for I := 0 to High(Entries) do
+  begin
+    if S.MatchesCapped or S.FilesCapped then
+      Exit;
+    if (Entries[I].Name = '') or (Entries[I].Name[1] = '.') then
+      Continue; { 点文件/点目录跳过 }
+    Full := PathJoin(ADir, Entries[I].Name);
+    if ARel = '' then
+      Rel := Entries[I].Name
+    else
+      Rel := ARel + '/' + Entries[I].Name;
+    if Entries[I].IsDir then
+      WalkDir(S, Full, Rel, ADepth + 1)
+    else
+    begin
+      Inc(S.FilesSeen);
+      if S.FilesSeen > kSearchMaxFiles then
+      begin
+        S.FilesCapped := True;
+        Exit;
+      end;
+      if (S.Glob = '') or (S.Glob = '*') or
+         GlobMatch(S.Glob, Rel) then
+        GrepFile(S, Full, Rel);
+    end;
+  end;
+end;
+
+function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
+  ACaseInsensitive: Boolean; AMaxResults: Integer;
+  out ATruncated: Boolean): TStringArray;
+var
+  S: TWalkState;
+  Base: string;
+begin
+  Result := nil;
+  ATruncated := False;
+  if (ARoot = '') or (APattern = '') then
+    Exit;
+  S.Root := ARoot;
+  S.Pattern := APattern;
+  S.Glob := AGlob;
+  S.CaseInsensitive := ACaseInsensitive;
+  S.MaxResults := ClampResults(AMaxResults);
+  S.Out := nil;
+  S.Count := 0;
+  S.FilesSeen := 0;
+  S.FilesCapped := False;
+  S.MatchesCapped := False;
+  if ASubPath = '' then
+    Base := ARoot
+  else
+    Base := PathJoin(ARoot, ASubPath);
+  WalkDir(S, Base, ASubPath, 0);
+  SetLength(S.Out, S.Count);
+  Result := S.Out;
+  ATruncated := S.MatchesCapped or S.FilesCapped;
+end;
+
+{ 点段过滤（与 Grep walk 一致：core FsGlob 不跳点目录，此处统一语义） }
+function HasDotSegment(const ARel: string): Boolean;
+begin
+  Result := (ARel <> '') and
+    ((ARel[1] = '.') or (Pos('/.', ARel) > 0));
+end;
+
+function GlobFiles(const ARoot, APattern, ASubPath: string;
+  AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
+var
+  All: TStringArray;
+  I, Shown, Cap: Integer;
+  Rel: string;
+begin
+  Result := nil;
+  ATruncated := False;
+  if (ARoot = '') or (APattern = '') then
+    Exit;
+  Cap := ClampResults(AMaxResults);
+  try
+    if ASubPath = '' then
+      All := FsGlob(ARoot, APattern)
+    else
+      All := FsGlob(PathJoin(ARoot, ASubPath), APattern);
+  except
+    on E: ECore do
+      Exit;
+    on E: ENextPasError do
+      Exit;
+  end;
+  Shown := 0;
+  for I := 0 to High(All) do
+  begin
+    Rel := RelPath(ARoot, All[I]);
+    if HasDotSegment(Rel) then
+      Continue;
+    if Shown >= Cap then
+    begin
+      ATruncated := True;
+      Break;
+    end;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Rel;
+    Inc(Shown);
+  end;
+end;
+
+function JoinLines(const ALines: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(ALines) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + ALines[I];
+  end;
+end;
+
+function ResolveScope(const ACtx: TToolContext; const AInput: TJsonValue;
+  const ATool: string; out ARoot: string; out AResult: TToolResult): Boolean;
+var
+  Sub: string;
+begin
+  Result := False;
+  ARoot := ACtx.LogicalRoot;
+  if ARoot = '' then
+  begin
+    AResult := MakeErrResultCtx(ATool, '', AInput, 'empty logical root');
+    Exit;
+  end;
+  Sub := StrField(AInput, 'path', '');
+  if Sub <> '' then
+  begin
+    if not IsPathSafe(ARoot, Sub) then
+    begin
+      AResult := MakeErrResultCtx(ATool, ARoot, AInput,
+        'path outside logical root: ' + Sub);
+      Exit;
+    end;
+    ARoot := PathNormalize(PathJoinN([ARoot, Sub]));
+  end;
+  Result := True;
+end;
+
+function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+var
+  Root, Pattern, GlobPat, Text: string;
+  CaseIns: Boolean;
+  MaxRes: Integer;
+  Lines: TStringArray;
+  Truncated: Boolean;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResultCtx(TOOL_GREP, ACtx.LogicalRoot, AInput,
+      'input must be an object');
+    Exit(False);
+  end;
+  Pattern := StrField(AInput, 'pattern', '');
+  if Pattern = '' then
+  begin
+    AResult := MakeErrResultCtx(TOOL_GREP, ACtx.LogicalRoot, AInput,
+      'pattern must be a non-empty string');
+    Exit(False);
+  end;
+  if not ResolveScope(ACtx, AInput, TOOL_GREP, Root, AResult) then
+    Exit(False);
+  GlobPat := StrField(AInput, 'glob', '*');
+  CaseIns := BoolField(AInput, 'case_insensitive', False);
+  MaxRes := IntField(AInput, 'max_results', kSearchMaxResults);
+  try
+    Lines := SearchFiles(Root, Pattern, '', GlobPat, CaseIns, MaxRes, Truncated);
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResultCtx(TOOL_GREP, ACtx.LogicalRoot, AInput,
+        'search failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+  Text := JoinLines(Lines);
+  if Truncated then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[truncated: result cap reached, narrow pattern/path/glob]';
+  end;
+  if Text = '' then
+    Text := '(no matches)';
+  AResult := MakeToolResultOkText('', Text);
+  Result := True;
+end;
+
+function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+var
+  Root, Pattern, Text: string;
+  MaxRes: Integer;
+  Lines: TStringArray;
+  Truncated: Boolean;
+begin
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResultCtx(TOOL_GLOB, ACtx.LogicalRoot, AInput,
+      'input must be an object');
+    Exit(False);
+  end;
+  Pattern := StrField(AInput, 'pattern', '');
+  if Pattern = '' then
+  begin
+    AResult := MakeErrResultCtx(TOOL_GLOB, ACtx.LogicalRoot, AInput,
+      'pattern must be a non-empty string');
+    Exit(False);
+  end;
+  if not ResolveScope(ACtx, AInput, TOOL_GLOB, Root, AResult) then
+    Exit(False);
+  MaxRes := IntField(AInput, 'max_results', kSearchMaxResults);
+  try
+    Lines := GlobFiles(Root, Pattern, '', MaxRes, Truncated);
+  except
+    on E: Exception do
+    begin
+      AResult := MakeErrResultCtx(TOOL_GLOB, ACtx.LogicalRoot, AInput,
+        'glob failed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+  Text := JoinLines(Lines);
+  if Truncated then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[truncated: result cap reached, narrow pattern]';
+  end;
+  if Text = '' then
+    Text := '(no matches)';
+  AResult := MakeToolResultOkText('', Text);
+  Result := True;
+end;
+
+end.

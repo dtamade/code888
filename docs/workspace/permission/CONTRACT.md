@@ -1,7 +1,7 @@
 # workspace/permission CONTRACT.md
 
 > code888/workspace/permission — 权限裁决契约（Phase 0）  
-> 决策 **D6 / D25**；工具名→class 目录见 [`../../tools/CONTRACT.md`](../../tools/CONTRACT.md) §3。
+> 决策 **D6 / D25 / D33**；工具名→class 目录见 [`../../tools/CONTRACT.md`](../../tools/CONTRACT.md) §3。
 
 ## 1. 模块职责
 
@@ -56,7 +56,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 
 ## 4. 不变量
 
-1. Runtime / 本模块裁决 **只认 `PermissionClass`**，不看工具名（Exec/Net 白名单**内容**匹配除外）  
+1. Runtime / 本模块裁决默认走 `PermissionClass` 策略；**D33 规则层优先于 class 策略**（静态 Rules + Learned 拼接 last-match-wins），档位底线（read-only 档 Write/Exec/Net）不可被规则放宽；Exec/Net 白名单**内容**匹配仍在策略内部  
 2. Write / Net / Exec / Meta 默认严于 Read / Pure  
 3. **Exec 必须白名单**（配置或硬表）；非白名单 → denied  
 4. 未知 class → denied  
@@ -154,6 +154,17 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 - 挂账清项（刀 42）：**环境仓库配置扫描** ✅（core.git `ConfigEntries` 反哺 k42/k42b + runtime `ScanGitRepoConfigStatus` + `SetPermissionContext` 钩子三入口接线；只读快路径覆盖率对齐 grok）。
 - 挂账清项（刀 43）：**`-C` 目标仓库命令级扫描** ✅（`GitCommandInfo` 词法链 + `GitTargetStatuses` 逐目标表 + `PrepareDecisionContext` 单点 memo 填充；`git -C <dir>` 只读快路径覆盖率对齐 grok `git_effective_cwd`）。
 
+### 4.9 pattern 规则层（D33，2026-09-12 实证 · **落地 2026-09-12**）
+
+> 对照：opencode `permission/index.ts`（`evaluate` 通配匹配 + last-match-wins + 缺省 ask + `once/always` outcomes + `external_directory`/`doom_loop` 安全阀）。code888 取规则形状，**拒其纯规则无档位**——枚举档位保留作底（D-Deep7 不动）。
+
+- **类型**：`TPermRule{Tool, Match, Decision}`（allow/deny/confirm 三决策）；`Tool` 工具名通配（大小写不敏感），`Match` 裁决主体通配（Exec=命令行、Read/Write=路径、Net=endpoint、其余=工具名；大小写敏感）；`*`/`?` glob 纯函数 `PermWildcardMatch`。
+- **顺序**：M11 class override → D33 规则（静态在先、Learned 在后，last-match-wins）→ 档位底线 → class 策略。deny 即拒；confirm 即放行待确认；allow 过档位底线（read-only 档 Write/Exec/Net 不放宽）即放行。
+- **学习**：`LearnPermRule` 同 Tool+Match 去重覆盖（always/never 会话内；once=放行不 Learn；reject-always=Learn deny）；`ExportPermRules` 行协议审计导出（`permission rules` 输出面）。
+- **越界门**：`ExternalAsk` 开时根外路径由拒绝转放行待确认（对照 `external_directory` ask）；默认关零行为变化。
+- **doom 门**：`NotePermCall` 维护同调用计数；`DoomThreshold>0` 且达阈值 → 强制确认（对照 `doom_loop`）；默认 0 关闭。
+- 无命中时旧路径逐字保留（101 门测中 91 旧用例零修改全绿）。
+
 ## 5. 错误契约
 
 - `PermissionDenied` / `decision.reason` 必须包含 **工具名** 与 **class**（审计需要名；裁决逻辑仍不靠名）
@@ -172,7 +183,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 |------|------|
 | [../../tools/CONTRACT.md](../../tools/CONTRACT.md) | D25 目录 |
 | [../../protocol/CONTRACT.md](../../protocol/CONTRACT.md) | 类型 |
-| [../../design-conventions.md](../../design-conventions.md) | D6 / D25 |
+| [../../design-conventions.md](../../design-conventions.md) | D6 / D25 / D33 |
 
 ---
 
