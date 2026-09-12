@@ -134,7 +134,7 @@ nextpas.core.*（无 agent 语义）
 | code888 模块 | 正式依赖的 nextpas.core | 限制 / 说明 |
 |--------------|-------------------------|-------------|
 | `protocol` | 可选基础类型（如 json 表示） | **禁止** fs/git/http 业务调用；纯数据 |
-| `runtime` | **core.fs + core.git + core.process.sandbox + core.agent.resilience + core.thread.intf**（经 workspace 门面复用 git 原语，M7×D19 K97-K101；per-tool 取消令牌经 `ICancellationToken` 注入工具上下文，B65） | 只发命令 / 调 `TLLMProvider`；不直连 `http` / `tui` |
+| `runtime` | **core.fs + core.git + core.process.sandbox + core.agent.resilience + core.thread.intf + core.sync**（经 workspace 门面复用 git 原语，M7×D19 K97-K101；per-tool 取消令牌经 `ICancellationToken` 注入工具上下文，B65；steer 中断盒/jobs 注册表/subagent 团队锁，Wave 2） | 只发命令 / 调 `TLLMProvider`；不直连 `http` / `tui` |
 | `session` | **`fs` + `json` + `git`（WorkdirPatchText/ApplyPatch/CheckoutPaths）+ `sync` + `platform.env`**（D19 落盘 + K97-K101 随迁） | 不持有物理树；不 chdir；**禁止** `http` / 业务 chdir |
 | `workspace` | `git` + `hooks`（Fire htWorkspaceEvent，单向扇出） | 编排 Command/Event；cwd 所有权在此域 |
 | `workspace/git` | `git`（+ `git.base` 类型 + `git.libgit2` 仅 factory 注册；零其它 code888 依赖） | 结构化 Status/Diff/Commit/Blame/Log + 只读发现面；错误门面；不直调 libgit2 FFI |
@@ -142,11 +142,11 @@ nextpas.core.*（无 agent 语义）
 | `workspace/worktree.util` | `platform.random`（OS 熵播种）+ `math.random`（TRandomGen 拉伸） | 短随机串（碰撞后缀）；禁自研 RNG/熵源；不依赖 crypto |
 | `workspace/restore` | `session`（只读） + `workspace` + `workspace/git` + `worktree.store`（只读） | M7×D19 恢复语义闭环：会话→工作树逻辑根重建（见 `workspace/restore/CONTRACT.md`） |
 | `workspace/permission` | `core.json`（纯解析；无 IO） | 只看 class，不看工具名 |
-| `tools` | 经 workspace；必要时 `http` 等；**exec 取消经 `core.async.cancellation`（turn 同步令牌→`IAsyncCancellationToken` 桥，直达 `TChild` Kill）+ `core.thread.intf`（`TToolContext.Cancel`，B65）** | 语义能力；不直接 git/chdir |
+| `tools` | 经 workspace；必要时 `http` 等；**exec 取消经 `core.async.cancellation`（turn 同步令牌→`IAsyncCancellationToken` 桥，直达 `TChild` Kill）+ `core.thread.intf`（`TToolContext.Cancel`，B65）**；检索经 `core.fs.glob`；**LSP stdio 服务器启停经 `core.process`（刀 11）；skill 双源发现经 `core.fs/path` + `core.platform.env`（刀 15）** | 语义能力；不直接 git/chdir |
 | `hooks` | `core.thread` + `core.time` + `session`（只读 Session 引用）/ `config` | 不可阻塞主流程；经 protocol Event；10ms 固定窗口限流（外部执行器 observe） |
 | `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |
 | `provider` | `http`（含 HTTP/2；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配）+ `agent.base`（R1 值词汇桥 `provider.coremapping`：finish/usage/error 纯映射，不做协议逻辑）+ `agent.client.openai.decode`（R3 openai 非流成功体委托）+ `agent.client.anthropic.decode`（R3a anthropic 非流成功体委托，用量家系口径不变）+ `agent.client.openai.responses.decode`（R3b responses 非流成功体委托，用量明细桥覆盖）+ `agent.client.openai.responses.encode`（R3c responses 出站委托，域模型经 `provider.reqmapping` 纯翻译）+ `agent.client.openai.encode`（R3d chat 出站委托；`reasoning_content` 回显保留，penalties 经 `reqmapping.InjectPenaltyExtra` 走 `ExtraJson` 逃生舱透传——core 精简后无一等字段）+ `agent.client.anthropic.encode`（R3e anthropic 出站委托；`top_k` 经 `reqmapping.InjectTopKExtra` 走 `ExtraJson` 逃生舱透传）+ `agent.intf/errors/fold/fallback`（R4 门面桥 `provider.agentbridge` 薄封装，旧栈经桥进韧性装饰器；运行时装配不动） | **唯一**正式出站；密钥不由 provider 持久化 |
-| `tui` | `tui` + `workspace/git` 发现包装 + `session` 只读 + `checksum.fnv64`（图片指纹/投影输入指纹；装配点 `fs/path` 只读输入） | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；仓库身份经包装查；通用能力强制反哺 core.tui |
+| `tui` | `tui` + `workspace/git` 发现包装 + `session` 只读 + `checksum.fnv64`（图片指纹/投影输入指纹；装配点 `fs/path` 只读输入）+ `core.git`（review 恢复经包装取仓 + ApplyPatch reverse，刀 13）+ `core.text.conv`（review/keybinds 纯函数） | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；仓库身份经包装查；通用能力强制反哺 core.tui |
 | `cli` | `process`（argv/沙箱）+ `fs`/`path`（config 发现只读）+ `platform.console`（文本输出） | 分发经 runtime/server/`tui.launch`；**禁止**直连 git/http、写 Session |
 | `server` | `json` / `process` / 必要 net | 经 runtime 池执行 turn（S3/S13）；工具面仅 `--tools` 装配（S5）；无 tools 业务直连 |
 

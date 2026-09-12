@@ -70,7 +70,7 @@
 
 | 刀 | 模块 | 新单元 | DoD（一句话） |
 |----|------|--------|---------------|
-| 13 | tui | `code888.tui.escape` + `code888.tui.review` | 弹窗开着按 Esc 不杀任务 + 复核拒绝不改 worktree；真 TTY 冒烟 8.9–8.12 |
+| 13 | tui | `code888.tui.escape` + `code888.tui.review` | 弹窗开着按 Esc 不杀任务 + 复核拒绝不改 worktree；恢复经 workspace/git 包装 + ApplyPatch reverse；真 TTY 冒烟 8.9–8.12 |
 | 14 | tools（主）+ runtime（薄装配：裁决后确认前强制点） | `code888.tools.planmode`（+ plan_exit 工具） | plan 只读 agent 写盘被拒 + 高风险无通道被拒；预批准不豁免复核 |
 | 15 | tools（主）+ promptlib（薄装配） | `code888.tools.skill`（发现/加载；分级 explore 门与 plan 门同源，落在 `code888.tools.planmode`） | 发现/加载/分级断言绿；项目源优先全局源 |
 | 16 | server（主）+ tui（薄装配） | `code888.server.commands` + `code888.server.ide` + `code888.tui.keybinds` | 三源顺序/来源 + 内建胜冲突 + 非法推送 -32602 + 默认键位零漂移 |
@@ -82,7 +82,7 @@
 1. **模块化**：新逻辑只进新单元，门面薄转发；`uses` 增删先改 `module-registry.md` + bridge §4，再跑 `make code888` 全量编译；删转发/改签名先 grep 全仓调用方。
 2. **性能**：检索/回注/压缩路径先定 bench 上限再实现；`bench-check` 红即拦；单槽常驻 0 阻塞（先例见 statusproc/hooks CONTRACT，阈值以 `bench-check` 为准）；拒绝全局定时器秒级重渲（重试窗口有界差分先例：窗长随快照投影、衰减归 UI 单点）。
 3. **高级感**：审批/diff/steer 三处零闪烁零消失（K71 语义继承：旧草稿冻结 + 新流首帧原子替换）；affordance 标签弱化、按钮 hover、状态行瞬态 hint 走既有 token/状态行通道，不另起 overlay。
-4. **复用度**：预算/队列/规则三件套跨刀复用，禁第二套 glob/第二套 http/第二套截断；`ReadFileHead`、单槽 runner、帽策略单源（`LLMClampRetryHintMs` 先例）优先复用。
+4. **复用度**：预算/队列/规则三件套跨刀复用，禁第二套 glob/第二套 http/第二套截断；`ReadFileHead`、单槽 runner、帽策略单源（`LLMClampRetryHintMs` 先例）优先复用；已验实例：jobs 复用 `TSubagentTeam` 单成员（确认 fail-closed、共享记账）、session 门面别名 `TCheckpointManager` 薄转发、`ReadFileHead` 由 search/patch 共用（tools.fs 单源）。
 5. **稳定性**：全部 fail-closed（规则缺省、压缩失败保旧窗、后台崩溃回注错误、门回调异常视同 block、非法推送 -32602、link 分享恒拒给理由）；`initialization/finalization` 显式生命周期；锁序单向（gate→table 先例），专用递归锁隔离回调重入。
 6. **完整性**：DoD = 门测数 + 真 TTY/冒烟 + 文档三件（CONTRACT/ARCH/ROADMAP §8 登记）；辨别红（先写红再复绿）+ pty/tmux E2E 字节级实证优先于截图。
 
