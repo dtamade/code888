@@ -112,7 +112,8 @@ end;
 
 procedure TRuntimeBudget.DecCompactionBudget;
 begin
-  Dec(FCompactionBudget);
+  if FCompactionBudget > 0 then
+    Dec(FCompactionBudget);
 end;
 
 procedure TRuntimeBudget.SetDoomLoopThreshold(AThreshold: Integer);
@@ -131,7 +132,7 @@ begin
   Result := 0;
   for I := 0 to High(ADeltas) do
     if (ADeltas[I].Kind = sdkMessageEnd) and ADeltas[I].HasUsage then
-      Result := ADeltas[I].Usage.OutputTokens * 4 + ADeltas[I].Usage.InputTokens;
+      Inc(Result, ADeltas[I].Usage.OutputTokens * 4 + ADeltas[I].Usage.InputTokens);
 end;
 
 function TRuntimeBudget.Deduct(ATokens, ATools: Int64): Boolean;

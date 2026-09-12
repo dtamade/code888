@@ -9,6 +9,7 @@ unit code888.cli.types;
 interface
 
 type
+  { 新增命令须同步 docs/cli/README.md §2.1 + cli.format 补全词表 }
   TCliCommand = (
     ccNone,
     ccVersion,

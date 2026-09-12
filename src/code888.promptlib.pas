@@ -238,7 +238,7 @@ var
   LPC, LSC: Integer;
 begin
   Result := nil;
-  if AFilter = '' then
+  if (AFilter = '') or (AMax <= 0) then
     Exit;
   { 触发阈值：拉丁 1 字母（'a'/'t'）子串命中噪音大，en 至少 2 字符；
     中文 1 字意图词（'行'）是核心场景，zh/ja 保持 1 字 }

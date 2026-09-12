@@ -1,0 +1,191 @@
+{ 分层逐单元审查回归门测：本轮实锤修复的钉子测试。
+  每个用例直驱 shipped 单元的真实入口；失败即对应修复回退。 }
+program test_review_fixes;
+{$mode objfpc}{$H+}
+uses
+  nextpas.core.test,
+  nextpas.core.text.conv,
+  nextpas.core.text.width,
+  code888.protocol,
+  code888.version,
+  code888.runtime.budget,
+  code888.provider,
+  code888.tools.base,
+  code888.tools.truncate,
+  code888.promptlib,
+  code888.cli.types,
+  code888.cli.format,
+  code888.cli.parse,
+  code888.tui.session.view,
+  code888.tui.tree.tokens,
+  code888.server.auth,
+  code888.tui.motion;
+
+var
+  T: TTestSuite;
+
+{ runtime.budget.WeightedTokens 多段累加（曾覆盖只计末段） }
+procedure TestWeightedTokensAccumulate;
+var
+  B: TRuntimeBudget;
+  D, Empty: array of TStreamDelta;
+begin
+  SetLength(D, 3);
+  D[0] := Default(TStreamDelta);
+  D[0].Kind := sdkMessageEnd;
+  D[0].HasUsage := True;
+  D[0].Usage.InputTokens := 100;
+  D[0].Usage.OutputTokens := 10;
+  D[1] := Default(TStreamDelta);
+  D[1].Kind := sdkTextDelta;
+  D[2] := Default(TStreamDelta);
+  D[2].Kind := sdkMessageEnd;
+  D[2].HasUsage := True;
+  D[2].Usage.InputTokens := 50;
+  D[2].Usage.OutputTokens := 5;
+  B := TRuntimeBudget.Create;
+  try
+    CheckEqual(Int64(100 + 10 * 4 + 50 + 5 * 4), B.WeightedTokens(D), 'weighted sum');
+    Empty := nil;
+    CheckEqual(Int64(0), B.WeightedTokens(Empty), 'empty deltas');
+  finally
+    B.Free;
+  end;
+end;
+
+{ DecCompactionBudget 钳零 }
+procedure TestCompactionClamp;
+var
+  B: TRuntimeBudget;
+begin
+  B := TRuntimeBudget.Create;
+  try
+    B.SetCompactionBudget(1);
+    B.DecCompactionBudget;
+    CheckEqual(Int64(0), Int64(B.CompactionBudget), 'dec to zero');
+    B.DecCompactionBudget;
+    CheckEqual(Int64(0), Int64(B.CompactionBudget), 'clamped at zero');
+  finally
+    B.Free;
+  end;
+end;
+
+{ 退避循环内钳帽：大基数不绕回负值 }
+procedure TestBackoffClamp;
+begin
+  CheckEqual(Int64(CODE888_LLM_RETRY_CAP_MS),
+    LLMRetryBackoffMs(20, High(Int64) div 2), 'huge base capped');
+  CheckTrue(LLMRetryBackoffMs(30, 1000) >= 0, 'no negative backoff');
+  CheckTrue(LLMRetryBackoffMs(1, 200) >= 0, 'base attempt sane');
+end;
+
+{ 截断省略数非负 }
+procedure TestTruncateNonNegative;
+var
+  R: TToolResult;
+  I: Integer;
+begin
+  R := Default(TToolResult);
+  R.BodyKind := trbText;
+  SetLength(R.Text, MAX_TOOL_OUTPUT_BYTES + 10);
+  for I := 1 to Length(R.Text) do
+    R.Text[I] := 'x';
+  TruncateToolResult(R);
+  CheckTrue(Pos('truncated', R.Text) > 0, 'marker present');
+  CheckTrue(Length(R.Text) > MAX_TOOL_OUTPUT_BYTES, 'marker appended');
+  CheckEqual('...[truncated: 10 more bytes]', TruncationMarker(10), 'marker text');
+end;
+
+{ promptlib 非法 AMax 早退不抛 }
+procedure TestPromptMaxGuard;
+begin
+  CheckTrue(Length(TuiPromptCandidates('code', plEn, 0)) = 0, 'amax zero');
+  CheckTrue(Length(TuiPromptCandidates('code', plEn, -1)) = 0, 'amax negative');
+  CheckTrue(Length(TuiPromptCandidates('', plEn, 8)) = 0, 'empty filter');
+end;
+
+{ doctor JSON 转义（引号/反斜杠不断信封） }
+procedure TestDoctorJsonEscape;
+var
+  D: TDiagItemArray;
+  J: string;
+begin
+  SetLength(D, 1);
+  D[0].Name := 'paths';
+  D[0].Detail := 'C:\a"b';
+  D[0].Ok := False;
+  D[0].Severe := True;
+  J := DoctorDiagToJSON(D);
+  CheckEqual('{"items":[{"name":"paths","ok":false,"severe":true,"detail":"C:\\a\"b"}]}', J, 'escaped');
+  CheckEqual('{"items":[]}', DoctorDiagToJSON(nil), 'empty items');
+end;
+
+{ 回环判定 octet 范围 }
+procedure TestLoopback;
+begin
+  CheckTrue(IsLoopbackAddress('127.0.0.1'), 'loopback');
+  CheckTrue(IsLoopbackAddress('localhost'), 'localhost');
+  CheckTrue(IsLoopbackAddress('::1'), 'ipv6 loopback');
+  CheckTrue(IsLoopbackAddress('127.1.2.3'), 'loopback range');
+  CheckTrue(not IsLoopbackAddress('127.999.999.999'), 'octet overflow');
+  CheckTrue(not IsLoopbackAddress('192.168.1.1'), 'lan');
+  CheckTrue(not IsLoopbackAddress('127.0.0.1.'), 'trailing dot');
+  CheckTrue(not IsLoopbackAddress(''), 'empty');
+end;
+
+{ 省略截断显示宽守恒 }
+procedure TestEllipsisWidth;
+var
+  S: string;
+begin
+  S := ClipToWidthEllipsis('abcdefghijklmnopqrstuvwxyz', 10);
+  CheckTrue(Integer(StringDisplayWidth(S)) <= 10, 'width bounded');
+  CheckTrue(Copy(S, Length(S) - 2, 3) = '…', 'ellipsis suffix');
+  CheckEqual('…', ClipToWidthEllipsis('abcdefghijklmnopqrstuvwxyz', 1), 'min width');
+  CheckEqual('', ClipToWidthEllipsis('abc', 0), 'zero width');
+  CheckEqual('abc', ClipToWidthEllipsis('abc', 10), 'no cut');
+end;
+
+{ token 紧凑串语义钉（server.superset 本地拷贝的 parity 由
+  test_superset + test_tree 同向量双钉，此处只钉单源语义） }
+procedure TestTokensSingle;
+begin
+  CheckEqual('1.05K', code888.tui.tree.tokens.FormatTokensCompact(1050), 'closeout 1050');
+  CheckEqual('1000K', code888.tui.tree.tokens.FormatTokensCompact(999999), 'carry 999999');
+  CheckEqual('0', code888.tui.tree.tokens.FormatTokensCompact(-5), 'negative clamp');
+  CheckEqual('0', code888.tui.tree.tokens.FormatTokensCompact(0), 'zero');
+end;
+
+{ 鉴权 token 形态 }
+procedure TestAuthToken;
+var
+  A, B: string;
+begin
+  A := RandomHexToken;
+  B := RandomHexToken;
+  CheckEqual(Int64(64), Int64(Length(A)), 'token hex len');
+  CheckTrue(A <> B, 'tokens differ');
+end;
+
+{ spinner 整周期 }
+procedure TestSpinner;
+begin
+  CheckEqual(Int64(0), Int64(SpinnerFrame(0)), 'frame zero');
+  CheckEqual(Int64(0), Int64(SpinnerFrame(QWord(CODE888_TUI_SPINNER_COUNT))), 'wrap');
+end;
+
+begin
+  T := TTestSuite.Create('review fixes (layered audit)');
+  T.Test('weighted tokens', @TestWeightedTokensAccumulate);
+  T.Test('compaction clamp', @TestCompactionClamp);
+  T.Test('backoff clamp', @TestBackoffClamp);
+  T.Test('truncate nonneg', @TestTruncateNonNegative);
+  T.Test('prompt guard', @TestPromptMaxGuard);
+  T.Test('doctor json', @TestDoctorJsonEscape);
+  T.Test('loopback', @TestLoopback);
+  T.Test('ellipsis', @TestEllipsisWidth);
+  T.Test('tokens single', @TestTokensSingle);
+  T.Test('auth token', @TestAuthToken);
+  T.Test('spinner', @TestSpinner);
+  if not T.Run then Halt(1);
+end.

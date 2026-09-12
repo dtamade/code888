@@ -1044,6 +1044,7 @@ begin
   CheckTrue(not IsLoopbackAddress('example.com'), 'public host');
   CheckTrue(not IsLoopbackAddress('127.example.com'), '127 prefix hostname');
   CheckTrue(not IsLoopbackAddress('127.'), 'degenerate prefix');
+  CheckTrue(not IsLoopbackAddress('127.999.999.999'), 'octet overflow (review)');
   CheckTrue(not IsLoopbackAddress(''), 'empty');
   { B110：IPv4 映射回环 + 大小写 localhost（提示行口径；S15 仍无豁免）。 }
   CheckTrue(IsLoopbackAddress('::ffff:127.0.0.1'), 'mapped loopback');

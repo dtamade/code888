@@ -64,6 +64,7 @@ begin
   Add('/status', sgView, '⚙', '状态');
   Add('/todo', sgView, '☑', '待办视图');
   Add('/plan', sgView, '▤', '计划视图');
+  Add('/mermaid', sgView, '◇', 'mermaid渲染');
   Add('/compact', sgSettings, '☰', '紧凑');
   Add('/help', sgSettings, '?', '帮助');
   Add('/quit', sgSettings, '✕', '退出');

@@ -82,6 +82,8 @@ begin
           else
             OrigKept := HeadLen;
           OmittedBytes := OrigLen - OrigKept;
+          if OmittedBytes < 0 then
+            OmittedBytes := 0;
           Text := Copy(Text, 1, MAX_TOOL_OUTPUT_BYTES);
           Text := Text + #10 + TruncationMarker(OmittedBytes);
         end;

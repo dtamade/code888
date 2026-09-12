@@ -16,9 +16,7 @@ interface
 
 uses
   nextpas.core.base,
-  nextpas.core.fs,
   nextpas.core.git.intf,
-  code888.protocol,
   code888.session.core,
   code888.session.project,
   code888.session.migration;

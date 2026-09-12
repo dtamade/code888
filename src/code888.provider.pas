@@ -383,7 +383,15 @@ begin
     Shift := 20;   { 防位移溢出；cap 兜底 }
   Result := ABaseMs;
   for I := 1 to Shift do
+  begin
+    { 循环内钳帽：先溢出后钳会绕回负值（大 ABaseMs 直透负退避） }
+    if Result > kLLMRetryCapMs div 2 then
+    begin
+      Result := kLLMRetryCapMs;
+      Exit;
+    end;
     Result := Result * 2;
+  end;
   if Result > kLLMRetryCapMs then
     Result := kLLMRetryCapMs;
 end;

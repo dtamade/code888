@@ -740,11 +740,14 @@ var
   LPos: Integer;
   LCell: PCell;
 begin
-  if ARow >= ABuf.Height then
+  if (ARow < 0) or (ARow >= ABuf.Height) then
     Exit(False);
   for LPos := 0 to System.Length(AText) - 1 do
   begin
     LCell := ABuf.CellAt(LPos, ARow);
+    { 换 buffer / 极窄宽下 CellAt 越界返回 nil（core 契约），按不等处理 }
+    if LCell = nil then
+      Exit(False);
     if (LCell^.Glyph.Len <> 1) or (LCell^.Glyph.Bytes[0] <> Byte(AText[LPos + 1])) then
       Exit(False);
   end;

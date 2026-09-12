@@ -65,8 +65,7 @@ begin
 
   B.Key('methods');
   B.BeginArray;
-  { LSP 基础 }
-  WriteMethod(B, 'initialize', []);
+  { LSP 基础（initialize 声明一次：code888_events 可选订阅字段内联） }
   WriteMethod(B, 'initialize', ['code888_events']);
   WriteMethod(B, 'shutdown', []);
   WriteMethod(B, 'exit', []);

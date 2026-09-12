@@ -252,6 +252,7 @@ uses
   code888.tools,
   code888.provider.assemble,
   code888.runtime.env,
+  code888.server.auth,
   code888.server.superset;
 
 { S-identity: 显式身份参数解析 + 严格枚举校验（对齐 cli 刀 7 字面量：
@@ -1105,7 +1106,14 @@ begin
     Exit;
   end;
   if SessId = '' then
-    SessId := 'srv-' + IntToStr(GetTickCount64 mod 1000000);
+  begin
+    { 随机 hex 优先（不可预测、防并发碰撞）；熵源不可用时回退 tick 拼盘 }
+    try
+      SessId := 'srv-' + RandomHexToken;
+    except
+      SessId := 'srv-' + IntToStr(GetTickCount64 mod 1000000);
+    end;
+  end;
   if FGates <> nil then
     FGates.Acquire(SessId);
   try
@@ -1539,7 +1547,8 @@ begin
   for I := Snapshot.MessageCount - 1 downto 0 do
     if Snapshot.Messages[I].Role = mrAssistant then
     begin
-      Text := Snapshot.Messages[I].Parts[0].Text;
+      if Length(Snapshot.Messages[I].Parts) > 0 then
+        Text := Snapshot.Messages[I].Parts[0].Text;
       Break;
     end;
   B.Str(Text);

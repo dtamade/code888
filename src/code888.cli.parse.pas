@@ -206,7 +206,7 @@ end;
 
 function IsLoopbackAddress(const AAddr: string): Boolean;
 var
-  I: Integer;
+  I, Octet, Dots: Integer;
   L: string;
 begin
   L := LowerCase(AAddr);
@@ -220,10 +220,29 @@ begin
     Exit;
   if Length(L) <= 4 then
     Exit;
+  { 127.x…x（inet_aton 短写：1-3 段，每段 1-3 位数字且值 ≤255；
+    '127.1' 短回环仍认，'127.999.999.999' 不再误判回环） }
+  Octet := -1;
+  Dots := 0;
   for I := 5 to Length(L) do
-    if not (L[I] in ['0'..'9', '.']) then
+    if L[I] = '.' then
+    begin
+      if (Octet < 0) or (Octet > 255) or (Dots >= 2) then
+        Exit;
+      Octet := -1;
+      Inc(Dots);
+    end
+    else if (L[I] >= '0') and (L[I] <= '9') then
+    begin
+      if Octet < 0 then
+        Octet := 0;
+      Octet := Octet * 10 + (Ord(L[I]) - Ord('0'));
+      if Octet > 255 then
+        Exit;
+    end
+    else
       Exit;
-  Result := True;
+  Result := (Dots <= 2) and (Octet >= 0);
 end;
 
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;

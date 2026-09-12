@@ -150,30 +150,11 @@ function CliDoctor(const Fmt: string): Integer;
 var
   Diag: TDiagItemArray;
   DCount, DIdx, Drc: Integer;
-  DKey: string;
 begin
   Diag := BuildDoctorDiag(ParamStr(0), Code888Home, GetCwd);
   DCount := System.Length(Diag);
   if Fmt = 'json' then
-  begin
-    Write('{"items":[');
-    for DIdx := 0 to DCount - 1 do
-    begin
-      if DIdx > 0 then
-        Write(',');
-      if Diag[DIdx].Ok then
-        DKey := 'true'
-      else
-        DKey := 'false';
-      if Diag[DIdx].Severe then
-        Write('{"name":"', Diag[DIdx].Name, '","ok":', DKey,
-          ',"severe":true,"detail":"', Diag[DIdx].Detail, '"}')
-      else
-        Write('{"name":"', Diag[DIdx].Name, '","ok":', DKey,
-          ',"severe":false,"detail":"', Diag[DIdx].Detail, '"}');
-    end;
-    WriteLn(']}');
-  end
+    WriteLn(DoctorDiagToJSON(Diag))
   else
   begin
     for DIdx := 0 to DCount - 1 do

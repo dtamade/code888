@@ -105,8 +105,8 @@ end;
 
 function SpinnerFrame(AFrame: QWord): Integer;
 begin
-  { kMotionFps 节流：每帧推进一格的整数时钟 }
-  Result := (AFrame div 1) mod kSpinnerCount;
+  { AFrame 已是调用方按 kMotionFps 推进的整数时钟，直接取模 }
+  Result := AFrame mod kSpinnerCount;
 end;
 
 function ShimmerScan(AFrame: QWord; APeriod: Double): Single;

@@ -7,7 +7,7 @@ program code888;
 
 uses
   nextpas.core.thread.init,
-  SysUtils,
+  nextpas.core.exception,
   code888.cli;
 
 var
@@ -19,6 +19,14 @@ begin
   for I := 1 to ParamCount do
     Args[I - 1] := ParamStr(I);
 
-  Code := RunCli(Args);
+  try
+    Code := RunCli(Args);
+  except
+    on E: Exception do
+    begin
+      WriteLn(StdErr, 'error: ', E.Message);
+      Code := 2;
+    end;
+  end;
   Halt(Code);
 end.

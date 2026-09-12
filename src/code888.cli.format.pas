@@ -17,6 +17,7 @@ function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
 function WorktreeEntriesToPlain(const AList: TWorktreeEntryArray): string;
 function DoctorRowText(const AItem: TDiagItem): string;
+function DoctorDiagToJSON(const ADiag: TDiagItemArray): string;
 function CompletionCommandWords: string;
 function CompletionOptionWords: string;
 function CompletionBashWords: string;
@@ -146,6 +147,63 @@ begin
     Result := 'warn: ' + AItem.Name;
   if AItem.Detail <> '' then
     Result := Result + ' — ' + AItem.Detail;
+end;
+
+{ JSON 串转义（引号/反斜杠/控制字符；诊断 Detail 常含路径分隔符与引号） }
+procedure AppendJsonStr(AB: IStringBuilder; const S: string);
+var
+  I: Integer;
+  C: Char;
+begin
+  AB.AppendChar('"');
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    case C of
+      '"': AB.AppendStr('\"');
+      '\': AB.AppendStr('\\');
+      #8: AB.AppendStr('\b');
+      #9: AB.AppendStr('\t');
+      #10: AB.AppendStr('\n');
+      #12: AB.AppendStr('\f');
+      #13: AB.AppendStr('\r');
+      else
+        if Ord(C) < 32 then
+          AB.AppendStr('\u00' + IntToHex(Ord(C), 2))
+        else
+          AB.AppendChar(C);
+    end;
+  end;
+  AB.AppendChar('"');
+end;
+
+function DoctorDiagToJSON(const ADiag: TDiagItemArray): string;
+var
+  I: Integer;
+  B: IStringBuilder;
+begin
+  B := MakeStringBuilder(256);
+  B.AppendStr('{"items":[');
+  for I := 0 to High(ADiag) do
+  begin
+    if I > 0 then
+      B.AppendChar(',');
+    B.AppendStr('{"name":');
+    AppendJsonStr(B, ADiag[I].Name);
+    if ADiag[I].Ok then
+      B.AppendStr(',"ok":true')
+    else
+      B.AppendStr(',"ok":false');
+    if ADiag[I].Severe then
+      B.AppendStr(',"severe":true')
+    else
+      B.AppendStr(',"severe":false');
+    B.AppendStr(',"detail":');
+    AppendJsonStr(B, ADiag[I].Detail);
+    B.AppendChar('}');
+  end;
+  B.AppendStr(']}');
+  Result := B.ToString;
 end;
 
 function CompletionCommandWords: string;

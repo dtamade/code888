@@ -1345,7 +1345,9 @@ begin
     (Kind = EK_WORKSPACE_CHANGED) or
     (Kind = EK_WORKSPACE_OP_FAILED) or
     (Kind = EK_USER_MESSAGE_QUEUED) or
-    (Kind = EK_USER_MESSAGE_PROMOTED);
+    (Kind = EK_USER_MESSAGE_PROMOTED) or
+    (Kind = EK_PLAN_APPROVED) or
+    (Kind = EK_PLAN_DENIED);
 end;
 
 

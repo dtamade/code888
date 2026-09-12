@@ -90,7 +90,12 @@ begin
     Exit(S);
   end;
   if Integer(StringDisplayWidth(S)) > AWidth then
-    Result := TruncateToWidth(S, AWidth) + '…'
+  begin
+    { 省略号占一列：先收一列再补 '…'，保证结果显示宽 ≤ AWidth }
+    if AWidth <= 1 then
+      Exit('…');
+    Result := TruncateToWidth(S, AWidth - 1) + '…';
+  end
   else
     Result := S;
 end;
