@@ -27,6 +27,7 @@ uses
   code888.tools.meta,
   code888.tools.planmode,
   code888.tools.search,
+  code888.tools.skill,
   code888.tools.question,
   code888.tools.patch,
   code888.workspace.git;
@@ -1804,10 +1805,11 @@ begin
     TOOL_READFILE, TOOL_LISTDIR, TOOL_GITSTATUS,
     TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT,
     TOOL_TODO, TOOL_PLAN, TOOL_GREP, TOOL_GLOB, TOOL_QUESTION,
-    TOOL_APPLYPATCH, TOOL_LSP, TOOL_LSPDIAGNOSTICS, TOOL_PLAN_EXIT);
+    TOOL_APPLYPATCH, TOOL_LSP, TOOL_LSPDIAGNOSTICS, TOOL_PLAN_EXIT,
+    TOOL_SKILL);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '16 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '17 tools registered');
 
   for I := 0 to High(Expected) do
   begin
@@ -1817,7 +1819,7 @@ begin
 
   { ListToolSpecs 返回真实 spec }
   Specs := ListToolSpecs;
-  CheckEqual(Length(Expected), Length(Specs), '16 specs');
+  CheckEqual(Length(Expected), Length(Specs), '17 specs');
 
   { 验证 ReadFile spec 有正确权限类 }
   CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
@@ -1872,6 +1874,20 @@ begin
   { 未注册工具 }
   CheckFalse(FindToolSpec('NoSuchTool', Spec), 'unknown spec not found');
 
+  ClearTools;
+end;
+
+{ Wave 4 刀 15：skill 注册静态面——pcRead/seFilesystem + 只读可并行 }
+procedure TestSkillRegistered;
+var
+  Spec: TToolSpec;
+begin
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  CheckTrue(FindToolSpec(TOOL_SKILL, Spec), 'find skill spec');
+  CheckEqual(Ord(pcRead), Ord(Spec.Class_), 'skill spec class pcRead');
+  CheckTrue(Spec.Capabilities.Parallel, 'skill parallel');
+  CheckTrue(Spec.Capabilities.IsReadOnly, 'skill readonly');
+  CheckTrue(Assigned(FindTool(TOOL_SKILL)), 'skill invoke bound');
   ClearTools;
 end;
 
@@ -3181,6 +3197,148 @@ end;
 
 { ── 主程序 ──────────────────────────────────────────────────────────────── }
 
+{ Wave 4 刀 15：SKILL.md 解析（纯函数） }
+procedure TestSkillParseOk;
+var
+  N, D, B: string;
+begin
+  CheckTrue(ParseSkillFile('---'#10'name: reviewer'#10'description: reviews code'#10'---'#10#10'Be strict.'#10, N, D, B), 'parses');
+  CheckEqual('reviewer', N, 'name');
+  CheckEqual('reviews code', D, 'desc');
+  CheckEqual('Be strict.'#10, B, 'body');
+end;
+
+procedure TestSkillParseShapes;
+var
+  N, D, B: string;
+begin
+  CheckFalse(ParseSkillFile('---'#10'description: no name'#10'---'#10'body'#10, N, D, B), 'name required');
+  CheckFalse(ParseSkillFile('just text, no frontmatter', N, D, B), 'frontmatter required');
+  CheckTrue(ParseSkillFile('---'#10'name: bare'#10'---'#10'Body only.'#10, N, D, B), 'desc optional');
+  CheckEqual('', D, 'desc defaults empty');
+  CheckEqual('Body only.'#10, B, 'body kept');
+end;
+
+procedure WriteSkillFile(const ARoot, AName, ADesc, ABody: string);
+begin
+  MkdirAll(PathJoin(ARoot, AName), PermDirDefault);
+  WriteFileText(PathJoin(PathJoin(ARoot, AName), SKILL_FILE),
+    '---'#10'name: ' + AName + #10'description: ' + ADesc + #10'---'#10#10 + ABody + #10,
+    PermDefault);
+end;
+
+{ 技能测试隔离目录（MakeTmpDir 精度毫秒，同 ms 连调会撞车复用） }
+var
+  SkillTmpSeq: Integer = 0;
+
+function MakeSkillTmp: string;
+begin
+  Inc(SkillTmpSeq);
+  Result := MakeTmpDir + '-k15-' + IntToStr(SkillTmpSeq);
+  MkdirAll(Result, PermDirDefault);
+end;
+
+{ Wave 4 刀 15：双源发现（项目优先 + 全局 + 缺失容忍） }
+procedure TestSkillDiscover;
+var
+  R, G: string;
+  Ms: TSkillMetaArray;
+  M: TSkillMeta;
+begin
+  R := MakeSkillTmp;
+  G := MakeSkillTmp;
+  WriteSkillFile(PathJoin(R, '.code888/skills'), 'alpha', 'first', 'Do A.');
+  WriteSkillFile(PathJoin(R, '.code888/skills'), 'beta', 'second', 'Do B.');
+  WriteSkillFile(PathJoin(G, '.code888/skills'), 'gamma', 'third', 'Do C.');
+  Ms := DiscoverSkills(R, G);
+  CheckEqual(Int64(3), Int64(Length(Ms)), 'three skills');
+  CheckTrue(FindSkill(Ms, 'alpha', M), 'find alpha');
+  CheckTrue(M.Source = ssProject, 'alpha project');
+  CheckTrue(FindSkill(Ms, 'GAMMA', M), 'case-insensitive find');
+  CheckTrue(M.Source = ssGlobal, 'gamma global');
+  CheckTrue(FindSkill(Ms, 'beta', M), 'find beta');
+  CheckEqual('second', M.Description, 'desc kept');
+end;
+
+procedure TestSkillDiscoverDedup;
+var
+  R, G: string;
+  Ms: TSkillMetaArray;
+  M: TSkillMeta;
+begin
+  R := MakeSkillTmp;
+  G := MakeSkillTmp;
+  WriteSkillFile(PathJoin(R, '.code888/skills'), 'same', 'project one', 'P.');
+  WriteSkillFile(PathJoin(G, '.code888/skills'), 'same', 'global one', 'G.');
+  Ms := DiscoverSkills(R, G);
+  CheckEqual(Int64(1), Int64(Length(Ms)), 'deduped');
+  CheckTrue(FindSkill(Ms, 'same', M), 'found');
+  CheckTrue(M.Source = ssProject, 'project wins');
+  CheckEqual('project one', M.Description, 'project desc');
+  Ms := DiscoverSkills('/tmp/code888-k15-never-here', '');
+  CheckEqual(Int64(0), Int64(Length(Ms)), 'missing roots empty');
+end;
+
+{ Wave 4 刀 15：skill 工具调用 }
+procedure TestSkillToolOk;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  R: string;
+begin
+  R := MakeSkillTmp;
+  WriteSkillFile(PathJoin(R, '.code888/skills'), 'reviewer', 'reviews code', 'Be strict.');
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := R;
+  TryJsonParse('{"name":"reviewer"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckTrue(ToolSkill(Ctx, Doc.Root, Res), 'skill ok');
+  CheckTrue(Res.Ok, 'result ok');
+  CheckTrue(Pos('# reviewer (project)', Res.Text) > 0, 'header');
+  CheckTrue(Pos('Be strict.', Res.Text) > 0, 'body');
+end;
+
+procedure TestSkillToolErrors;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := MakeSkillTmp;
+  TryJsonParse('{"name":"nope"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckFalse(ToolSkill(Ctx, Doc.Root, Res), 'unknown fails');
+  CheckTrue(Pos('unknown skill', Res.Error) > 0, 'unknown named');
+  TryJsonParse('{}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckFalse(ToolSkill(Ctx, Doc.Root, Res), 'missing name fails');
+end;
+
+{ Wave 4 刀 15：explore 分级门（比 plan 更严：连 plan/todo 落笔也拒） }
+procedure TestExploreGate;
+var
+  Spec: TToolSpec;
+  Reason: string;
+begin
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
+  CheckTrue(ExploreAllowsTool(TOOL_READFILE, Spec, Reason), 'read allowed');
+  CheckTrue(FindToolSpec(TOOL_GREP, Spec), 'find Grep spec');
+  CheckTrue(ExploreAllowsTool(TOOL_GREP, Spec, Reason), 'grep allowed');
+  CheckTrue(FindToolSpec(TOOL_EXEC, Spec), 'find Exec spec');
+  CheckFalse(ExploreAllowsTool(TOOL_EXEC, Spec, Reason), 'exec denied');
+  CheckTrue(FindToolSpec(TOOL_WRITEFILE, Spec), 'find WriteFile spec');
+  CheckFalse(ExploreAllowsTool(TOOL_WRITEFILE, Spec, Reason), 'no plans exception');
+  CheckTrue(FindToolSpec(TOOL_PLAN, Spec), 'find plan spec');
+  CheckFalse(ExploreAllowsTool(TOOL_PLAN, Spec, Reason), 'plan denied in explore');
+  CheckTrue(FindToolSpec(TOOL_RUN_AGENT, Spec), 'find run_agent spec');
+  CheckFalse(ExploreAllowsTool(TOOL_RUN_AGENT, Spec, Reason), 'nested denied');
+  CheckTrue(Reason <> '', 'deny reason set');
+  ClearTools;
+end;
+
 { Wave 4 刀 14：D35 高风险判定矩阵（纯函数） }
 procedure TestHighRiskMatrix;
 begin
@@ -3553,6 +3711,14 @@ begin
   T.Test('exec high-risk gate off', @TestExecHighRiskGateOff);
   T.Test('plan_exit invoke', @TestPlanExitInvoke);
   T.Test('plan mode gate', @TestPlanModeGate);
+  T.Test('skill parse ok', @TestSkillParseOk);
+  T.Test('skill parse shapes', @TestSkillParseShapes);
+  T.Test('skill discover', @TestSkillDiscover);
+  T.Test('skill discover dedup', @TestSkillDiscoverDedup);
+  T.Test('skill tool ok', @TestSkillToolOk);
+  T.Test('skill tool errors', @TestSkillToolErrors);
+  T.Test('skill registered', @TestSkillRegistered);
+  T.Test('explore gate', @TestExploreGate);
 
   { Wave 3 刀 11：LSP 感知 }
   T.Test('lsp frame encode', @TestLspFrameEncode);

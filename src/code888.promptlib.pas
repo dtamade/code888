@@ -21,7 +21,8 @@ unit code888.promptlib;
 interface
 
 uses
-  nextpas.core.text.utf8;
+  nextpas.core.text.utf8,
+  code888.tools.skill;
 
 type
   TPromptLang = (plEn, plZh, plJa);
@@ -60,6 +61,12 @@ function TuiPromptLibrary: TTuiPromptEntryArray;
 function TuiPromptIsSubstr(const AFilter, AKeyword: string): Boolean;
 function TuiPromptIsPrefix(const AFilter, AKeyword: string): Boolean;
 function TuiPromptCharCount(const AFilter: string): Integer;
+
+{ Wave 4 刀 15：skills 候选扩展（纯函数，无 IO；发现由 tools.skill 供给，
+  调用方经 DiscoverSkills 注入快照）。名/描述双向子串匹配（前缀优先），
+  Text=技能名（Tab 采纳后由 skill 工具按名加载），Detail=skill·描述。 }
+function TuiPromptSkillCandidates(const AFilter: string;
+  const ASkills: array of TSkillMeta; AMax: Integer): TPromptCandidateArray;
 
 implementation
 
@@ -286,6 +293,60 @@ begin
   begin
     Result[LPC + LI].Text := LLib[LSub[LI]].Text;
     Result[LPC + LI].Detail := LLib[LSub[LI]].Hint;
+  end;
+  if System.Length(Result) > AMax then
+    System.SetLength(Result, AMax);
+end;
+
+function TuiPromptSkillCandidates(const AFilter: string;
+  const ASkills: array of TSkillMeta; AMax: Integer): TPromptCandidateArray;
+var
+  LI, LPC, LSC: Integer;
+  LPrefix, LSub: array of Integer;
+begin
+  Result := nil;
+  if (AFilter = '') or (AMax <= 0) then
+    Exit;
+  { 与内置库同律：前缀桶 → 子串桶 → 截断；名/描述双向子串 }
+  System.SetLength(LPrefix, 16);
+  System.SetLength(LSub, 16);
+  LPC := 0;
+  LSC := 0;
+  for LI := 0 to High(ASkills) do
+    if TuiPromptIsPrefix(AFilter, ASkills[LI].Name) or
+      ((ASkills[LI].Description <> '') and
+       TuiPromptIsPrefix(AFilter, ASkills[LI].Description)) then
+    begin
+      if LPC < AMax then
+      begin
+        System.SetLength(LPrefix, LPC + 1);
+        LPrefix[LPC] := LI;
+        Inc(LPC);
+      end;
+    end
+    else if TuiPromptIsSubstr(AFilter, ASkills[LI].Name) or
+      ((ASkills[LI].Description <> '') and
+       TuiPromptIsSubstr(AFilter, ASkills[LI].Description)) then
+    begin
+      if LSC < AMax then
+      begin
+        System.SetLength(LSub, LSC + 1);
+        LSub[LSC] := LI;
+        Inc(LSC);
+      end;
+    end;
+  if (LPC = 0) and (LSC = 0) then
+    Exit;
+  System.SetLength(Result, LPC + LSC);
+  for LI := 0 to LPC - 1 do
+  begin
+    Result[LI].Text := ASkills[LPrefix[LI]].Name;
+    Result[LI].Detail := 'skill · ' + ASkills[LPrefix[LI]].Description;
+  end;
+  for LI := 0 to LSC - 1 do
+  begin
+    Result[LPC + LI].Text := ASkills[LSub[LI]].Name;
+    Result[LPC + LI].Detail := 'skill · ' + ASkills[LSub[LI]].Description;
   end;
   if System.Length(Result) > AMax then
     System.SetLength(Result, AMax);

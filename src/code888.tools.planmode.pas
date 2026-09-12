@@ -27,9 +27,7 @@ uses
 
 { plan 模式落笔目录（WriteFile 相对路径归一后此前缀放行） }
 const
-  PLAN_WRITE_PREFIX = 'plans/';
-
-{ plan 模式是否允许该工具调用（纯函数；AReason 为拒绝理由，允许时为空）。
+  PLAN_WRITE_PREFIX = 'plans/';{ plan 模式是否允许该工具调用（纯函数；AReason 为拒绝理由，允许时为空）。
   允许：IsReadOnly 工具（run_agent 除外，禁嵌套）+ plan/todo/question/
   plan_exit + plans/ 下 WriteFile。未知工具（spec 名空）一律拒绝。 }
 function PlanModeAllowsTool(const AToolName: string; const ASpec: TToolSpec;
@@ -37,6 +35,12 @@ function PlanModeAllowsTool(const AToolName: string; const ASpec: TToolSpec;
 
 { WriteFile 相对路径是否落在 plans/ 下（大小写不敏感，斜杠归一） }
 function PlanWritePathAllowed(const APath: string): Boolean;
+
+{ Wave 4 刀 15：explore 分级只读门（纯函数；比 plan 更严——纯侦察：
+  IsReadOnly 工具放行（run_agent 除外），其余一律拒绝，
+  含 plan/todo/question 落笔与 plans/ 例外） }
+function ExploreAllowsTool(const AToolName: string; const ASpec: TToolSpec;
+  out AReason: string): Boolean;
 
 implementation
 
@@ -110,6 +114,29 @@ begin
     Exit;
   end;
   AReason := 'plan mode: ' + AToolName + ' denied (read-only scout)';
+end;
+
+function ExploreAllowsTool(const AToolName: string; const ASpec: TToolSpec;
+  out AReason: string): Boolean;
+begin
+  AReason := '';
+  Result := False;
+  if AToolName = '' then
+  begin
+    AReason := 'explore: unknown tool denied';
+    Exit;
+  end;
+  if AToolName = TOOL_RUN_AGENT then
+  begin
+    AReason := 'explore: nested run_agent denied (read-only scout)';
+    Exit;
+  end;
+  if ASpec.Capabilities.IsReadOnly then
+  begin
+    Result := True;
+    Exit;
+  end;
+  AReason := 'explore: ' + AToolName + ' denied (read-only scout)';
 end;
 
 end.

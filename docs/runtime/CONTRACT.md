@@ -263,6 +263,13 @@ function GetState: SessionSnapshot;
 - 门测：`tests/runtime/test_plan.lpr` **5 用例**（缺省关/写拒/对照行/
   只读行/键形；D35 门与 verdict 见 tools 侧 +9）。
 
+### 3.7 Explore 分级（Wave 4 刀 15）
+
+- `tier:"explore"`（`mode:"explore"` 同效；`TSubagentRunOpts.ExploreTier`；
+  team 成员输入自带）→ 工具循环同位置 `ExploreAllowsTool` 门
+  （只读行，比 plan 更严；plan/todo/question 落笔与 plans/ 例外一律拒）。
+- 门测：`tests/runtime/test_plan.lpr` **+2**（分级拒写/分级只读行）。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

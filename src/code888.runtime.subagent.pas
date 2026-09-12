@@ -241,6 +241,9 @@ type
     { Wave 4 刀 14：plan 只读模式（JSON mode:"plan" 优先于本字段；写工具
       仅 plans/ 落笔，其余一律拒，见 tools.planmode 纯门） }
     PlanMode: Boolean;
+    { Wave 4 刀 15：explore 分级（JSON tier:"explore" 或 mode:"explore" 优先；
+      纯侦察：只读工具行，其余一律拒，见 ExploreAllowsTool） }
+    ExploreTier: Boolean;
   end;
 
 function DefaultSubagentRunOpts: TSubagentRunOpts;
@@ -745,6 +748,7 @@ begin
   Result := Default(TSubagentRunOpts);
   Result.AllowConfirm := True;
   Result.PlanMode := False;
+  Result.ExploreTier := False;
 end;
 
 function SubagentCancelFired(const AH: ISubagentHost;
@@ -862,12 +866,14 @@ var
   ForkVal: TJsonValue;
   MaxRoundsVal: TJsonValue;
   ModeVal: TJsonValue;
+  TierVal: TJsonValue;
   MsgIdx: Integer;
   Idx: Integer;
   ForkMode: TSubagentFork;
   ForkN: Integer;
   EffMaxRounds: Integer;
   EffPlanMode: Boolean;
+  EffExplore: Boolean;
   PlanDeny: string;
   MailItem: TSteerItem;
   MailMsg: TMessage;
@@ -908,11 +914,21 @@ begin
   EffMaxRounds := AOpts.MaxRounds;
   { Wave 4 刀 14：mode 输入键（'plan'=只读 plan 代理；缺省/非法=False） }
   EffPlanMode := AOpts.PlanMode;
+  { Wave 4 刀 15：tier 输入键（'explore'=纯侦察分级；mode:"explore" 同效） }
+  EffExplore := AOpts.ExploreTier;
   if Doc.Root.IsObject then
   begin
     ModeVal := Doc.Root.ObjectGet('mode');
     if ModeVal.IsValid and (ModeVal.Kind = jnkString) then
+    begin
       EffPlanMode := LowerCase(ModeVal.AsStr.ToString) = 'plan';
+      if LowerCase(ModeVal.AsStr.ToString) = 'explore' then
+        EffExplore := True;
+    end;
+    TierVal := Doc.Root.ObjectGet('tier');
+    if TierVal.IsValid and (TierVal.Kind = jnkString) then
+      if LowerCase(TierVal.AsStr.ToString) = 'explore' then
+        EffExplore := True;
     ForkVal := Doc.Root.ObjectGet('fork_turns');
     if ForkVal.IsValid and (ForkVal.Kind = jnkString) then
       ParseForkTurns(ForkVal.AsStr.ToString, ForkMode, ForkN);
@@ -1040,6 +1056,14 @@ begin
       if EffPlanMode and FoundSpec and
         not PlanModeAllowsTool(SubCalls[I].Name, Spec,
           string(SubCalls[I].Input), PlanDeny) then
+      begin
+        SubParts[I] := MakeToolResultPart(
+          MakeToolResultError(SubCalls[I].Id, esAuthorizing, PlanDeny));
+        Continue;
+      end;
+      { Wave 4 刀 15：explore 分级门（同位置；比 plan 更严，纯侦察） }
+      if EffExplore and FoundSpec and
+        not ExploreAllowsTool(SubCalls[I].Name, Spec, PlanDeny) then
       begin
         SubParts[I] := MakeToolResultPart(
           MakeToolResultError(SubCalls[I].Id, esAuthorizing, PlanDeny));

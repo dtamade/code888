@@ -67,6 +67,7 @@ function ToolQuestion(const ACtx: TToolContext; const AInput: TJsonValue; out AR
 function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolLsp(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolLspDiagnostics(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolSkill(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function RegisterPhase3Tools: Boolean;
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
@@ -116,7 +117,8 @@ uses
   code888.tools.search,
   code888.tools.question,
   code888.tools.patch,
-  code888.tools.lsp;
+  code888.tools.lsp,
+  code888.tools.skill;
 
 function CreateToolRegistry: TToolRegistry;
 begin
@@ -263,6 +265,11 @@ end;
 function ToolLspDiagnostics(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 begin
   Result := code888.tools.lsp.ToolLspDiagnostics(ACtx, AInput, AResult);
+end;
+
+function ToolSkill(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.skill.ToolSkill(ACtx, AInput, AResult);
 end;
 
 function TokenizeCommandLine(const S: string): TStringArray;
@@ -445,6 +452,14 @@ begin
   B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('path'); B.EndArray; B.EndObject;
   if not AReg.RegisterCap(TOOL_LSPDIAGNOSTICS, 'Get language-server diagnostics for a file as a <diagnostics> block for context reinjection', TOwnedJson(B.ToString), pcRead, seFilesystem, @code888.tools.lsp.ToolLspDiagnostics, ReadCap) then Result := False;
+  { Wave 4 刀 15：skill 按需加载（项目/.code888/skills + 全局；只读；{name}） }
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('name'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('skill name (required)'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('name'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_SKILL, 'Load a skill by name and return its SKILL.md body for the current task (discovers project .code888/skills plus global skills; project wins on name clash)', TOwnedJson(B.ToString), pcRead, seFilesystem, @code888.tools.skill.ToolSkill, ReadCap) then Result := False;
 end;
 
 function RegisterPhase3Tools: Boolean;

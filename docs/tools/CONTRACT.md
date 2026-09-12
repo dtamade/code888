@@ -112,6 +112,7 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 | **LspDiagnostics** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | `textDocument/diagnostic` 拉取（3.17；不支持具名失败）→ `<diagnostics path>` 回注块（干净 `(clean)`）；didOpen 全文 1MB 帽 |
 | **WriteFile** | Write | 全部 false | **3 必达** | 写逻辑根下文件；策略串行（D6） |
 | **plan_exit** | Meta | 静态 NeedsConfirm=True | **Wave 4 刀 14** | plan 完工问询切 build（批准=切 build 标记；拒绝/无通道由裁决层 fail-closed；审计沿 plan 轨名区分；plan 只读模式放行） |
+| **skill** | Read | Parallel+Idempotent+ReadOnly | **Wave 4 刀 15** | 按需加载：`{name}` → SKILL.md 正文（项目 `.code888/skills` + 全局，项目优先去重；名大小写不敏感；64KB 帽；缺失/超限具名失败） |
 | **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单；**Wave 4 刀 14 (D35)**：高风险命令（rm -rf 系/mkfs/dd 落盘/fork 炸弹/关机重启/drop database）先过第二模型复核（`ReviewHighRisk` 门 + `OnReviewCommand` 通道；无通道/故障/ verdict 不过一律 fail-closed；verdict 保守 `APPROVE` 开头；`tools.review_high_risk` 可配关，默认开） |
 | **FetchUrl** | Net | 待定 | **名已冻结 / 实现后移** | 经 core.http 实现内使用；非 Phase3 必达 |
 | WorktreeCreate / Apply 等 | Meta 或专用 | 待定 | **后移** | 优先走 WorkspaceCommand，不一定暴露为 LLM Tool |
@@ -298,6 +299,22 @@ Runtime 编排（`code888.runtime`）：
 - 门测：`test_tools` **+9**（判定矩阵/verdict/无通道/拒绝/故障/批准执行/门禁关/
   plan_exit 调用/只读门矩阵）+ `test-runtime/test_plan` **5**（缺省关/写拒/
   对照行/只读行/键形）。
+
+## 10.5 Skills（Wave 4 刀 15，对照 opencode skill + codex skills）
+
+- **发现**：新单元 `code888.tools.skill`（`DiscoverSkills` 项目 `.code888/skills`
+  + 全局（`CODE888_HOME` 否则 `HOME`）双源；同名项目优先去重；名大小写
+  不敏感；`ParseSkillFile` frontmatter 纯解析，name 必需）。
+- **加载**：`skill` 工具（§4.1；头注名/源/描述 + 正文）。
+- **分级**：`run_agent tier:"explore"`（`mode:"explore"` 同效；
+  `TSubagentRunOpts.ExploreTier`；team 成员输入自带）→ `ExploreAllowsTool`
+  纯门（只读工具行，plan/todo 落笔与 plans/ 例外一律拒，比 plan 更严）。
+  persona 目录管理面后移（非目标）。
+- **promptlib 扩展**：`TuiPromptSkillCandidates`（名/描述双向子串，前缀优先；
+  无 IO，发现快照由调用方注入；Text=技能名，Detail=`skill · 描述`）。
+- 门测：`test_tools` **+8**（解析×2/发现×2/调用×2/注册/分级门）+
+  `test-runtime/test_plan` **+2**（分级拒写/分级只读行）+
+  `test_promptlib` **+2**（候选/截帽）。
 
 ## 11. 错误契约- `ToolResult.error` 含阶段（与 protocol 一致）
 - 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke

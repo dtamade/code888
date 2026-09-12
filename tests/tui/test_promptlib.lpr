@@ -6,10 +6,19 @@ program test_promptlib;
 
 uses
   nextpas.core.test,
-  code888.promptlib;
+  code888.promptlib,
+  code888.tools.skill;
 
 var
   T: TTestSuite;
+
+function SkillOf(const AName, ADesc: string): TSkillMeta;
+begin
+  Result.Name := AName;
+  Result.Description := ADesc;
+  Result.Dir := '/tmp/x/' + AName;
+  Result.Source := ssProject;
+end;
 
 { 语言检测：假名优先（日语含汉字）；CJK → zh；拉丁 → en；空/ASCII → en }
 procedure TestLang;
@@ -147,6 +156,43 @@ begin
   CheckEqual(Int64(0), Int64(TuiPromptCharCount('')), 'empty zero');
 end;
 
+{ Wave 4 刀 15：skills 候选扩展（名/描述双向子串，前缀优先） }
+procedure TestSkillCandidates;
+var
+  S: array of TSkillMeta;
+  R: TPromptCandidateArray;
+begin
+  SetLength(S, 3);
+  S[0] := SkillOf('reviewer', 'reviews code strictly');
+  S[1] := SkillOf('plancheck', 'validates plans');
+  S[2] := SkillOf('liveview', 'streams logs');
+  R := TuiPromptSkillCandidates('rev', S, 8);
+  CheckEqual(Int64(1), Int64(Length(R)), 'rev hits reviewer');
+  CheckEqual('reviewer', R[0].Text, 'name text');
+  CheckTrue(Pos('skill', R[0].Detail) > 0, 'skill detail');
+  R := TuiPromptSkillCandidates('VALIDATES', S, 8);
+  CheckEqual(Int64(1), Int64(Length(R)), 'desc case-insensitive hit');
+  CheckEqual('plancheck', R[0].Text, 'desc hit name');
+  R := TuiPromptSkillCandidates('zzz-nope', S, 8);
+  CheckEqual(Int64(0), Int64(Length(R)), 'no hit empty');
+  R := TuiPromptSkillCandidates('', S, 8);
+  CheckEqual(Int64(0), Int64(Length(R)), 'empty filter empty');
+end;
+
+procedure TestSkillCandidatesCap;
+var
+  S: array of TSkillMeta;
+  R: TPromptCandidateArray;
+  I: Integer;
+begin
+  SetLength(S, 6);
+  for I := 0 to 5 do
+    S[I] := SkillOf('tool' + Chr(Ord('0') + I), 'does things');
+  R := TuiPromptSkillCandidates('tool', S, 3);
+  CheckEqual(Int64(3), Int64(Length(R)), 'capped at max');
+  CheckEqual('tool0', R[0].Text, 'declaration order kept');
+end;
+
 begin
   T := TTestSuite.Create('tui prompt library (S34)');
   T.Test('lang detect', @TestLang);
@@ -155,6 +201,8 @@ begin
   T.Test('bidirectional match', @TestBidirectional);
   T.Test('edge cases', @TestEdge);
   T.Test('match primitives case/codepoint (B126)', @TestMatchPrimitives);
+  T.Test('skill candidates (wave4 knife15)', @TestSkillCandidates);
+  T.Test('skill candidates cap (wave4 knife15)', @TestSkillCandidatesCap);
   if not T.Run then
     Halt(1);
 end.

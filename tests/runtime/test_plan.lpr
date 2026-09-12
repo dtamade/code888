@@ -146,8 +146,7 @@ begin
   end;
 end;
 
-procedure TestPlanModeKeyForms;
-var
+procedure TestPlanModeKeyForms;var
   H: TFakeSubHost;
   HostRef: ISubagentHost;
   G: TTeamIdGen;
@@ -204,6 +203,65 @@ begin
   end;
 end;
 
+{ Wave 4 刀 15：explore 分级（tier 键）拒写行 }
+procedure TestExploreTierDeniesWrite;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  O: TSubagentRunOpts;
+  OutTxt: string;
+  Ok: Boolean;
+begin
+  H := MakeHost(fmToolThenText);
+  HostRef := H;
+  G := nil;
+  R := MakeReg(G);
+  try
+    O := DefaultSubagentRunOpts;
+    CheckTrue(RunSubagentOpts(H, '{"prompt":"scout","tier":"explore"}', O,
+      OutTxt, Ok), 'run completes');
+    CheckTrue(Ok, 'ok despite deny');
+    CheckEqual(Int64(0), Int64(ProbeExec), 'writable probe not executed');
+  finally
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
+{ Wave 4 刀 15：explore 分级只读行（mode 别名同效） }
+procedure TestExploreTierAllowsReadonly;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  O: TSubagentRunOpts;
+  OutTxt: string;
+  Ok: Boolean;
+begin
+  H := MakeHost(fmToolThenText);
+  HostRef := H;
+  G := nil;
+  R := MakeReg(G);
+  try
+    RegisterReadProbe;
+    H.Tools := ListToolSpecs;
+    H.ProbeName := 'PlanReadProbe';
+    O := DefaultSubagentRunOpts;
+    CheckTrue(RunSubagentOpts(H, '{"prompt":"scout","mode":"explore"}', O,
+      OutTxt, Ok), 'run completes');
+    CheckTrue(Ok, 'ok');
+    CheckEqual(Int64(1), Int64(ProbeExec), 'readonly probe executed');
+  finally
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
 begin
   ProbeMu := Mutex;
   T := TTestSuite.Create('code888 runtime plan (wave4 knife14)');
@@ -212,6 +270,8 @@ begin
   T.Test('plan mode control runs', @TestPlanModeControlRuns);
   T.Test('plan mode allows readonly', @TestPlanModeAllowsReadonly);
   T.Test('plan mode key forms', @TestPlanModeKeyForms);
+  T.Test('explore tier denies write', @TestExploreTierDeniesWrite);
+  T.Test('explore tier allows readonly', @TestExploreTierAllowsReadonly);
 
   if not T.Run then
     Halt(1);
