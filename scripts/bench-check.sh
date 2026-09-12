@@ -43,6 +43,10 @@ tui.Buffer.SetString.single-cell:50
 tui.DiffInto.multi-dirty10:215
 tui.Scrollback.viewport-10k:25000
 tui.AnsiParse.CSI-only:35
+# P1（surpass-final §5）：steer 帧延迟 + prune 规划吞吐（200ms 门窗 5 轮最差值 ×5；
+# 证据 bench-phase1-r[1-5].log：steer 最差 1.07ms→5350；prune 最差 1.35ms→6750）。
+runtime.Steer.submit-drain:5350
+runtime.Compact.prune-plan:6750
 "
 fail=0
 matched=0

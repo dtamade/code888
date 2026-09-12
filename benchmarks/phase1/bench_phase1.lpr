@@ -26,6 +26,8 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.runtime,
+  code888.runtime.steer,
+  code888.runtime.compact,
   code888.workspace.git,
   code888.workspace.permission,
   code888.server.rpc;
@@ -240,6 +242,51 @@ begin
   ACtx.SetBytes(200 * 96);
 end;
 
+{ P1 护栏：steer 提交→取用帧延迟（轮次边界取用热路径；落盘 DrainSteerToSession
+  由门测覆盖，不进 bench）。每轮 2000 次 Submit+TakePending 往返。 }
+procedure BenchSteerSubmitDrain(const ACtx: IBenchContext);
+var
+  I: Integer;
+  Box: TSteerBox;
+  Item, Got: TSteerItem;
+begin
+  Box := TSteerBox.Create;
+  try
+    for I := 1 to 2000 do
+    begin
+      Item := MakeSteerItem('s' + IntToStr(I), '追问文本 ' + IntToStr(I), stCurrent);
+      Box.Submit(Item);
+      if not Box.TakePending(Got) then
+        raise Exception.Create('steer bench: TakePending failed');
+      BenchBlackBoxInt64(Length(Got.Id));
+    end;
+  finally
+    Box.Free;
+  end;
+  ACtx.SetBytes(2000 * 32);
+end;
+
+{ P1 护栏：预算压缩剪枝规划吞吐（纯函数 PlanCompaction；500 user 消息/轮，
+  以 user 为轮次 delim，复门测形状）。 }
+procedure BenchCompactPrunePlan(const ACtx: IBenchContext);
+var
+  I, R: Integer;
+  Msgs: array of TMessage;
+  Plan: TCompactPlan;
+begin
+  for R := 1 to 3 do
+  begin
+    SetLength(Msgs, 500);
+    for I := 0 to 499 do
+      Msgs[I] := MakeTextMessage('u' + IntToStr(I), mrUser,
+        'message body line ' + IntToStr(I));
+    Plan := PlanCompaction(Msgs, DefaultCompactKnobs);
+    BenchBlackBoxInt64(Plan.KeepFrom + Plan.EstTokens);
+    SetLength(Msgs, 0);
+  end;
+  ACtx.SetBytes(3 * 500 * 48);
+end;
+
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
   缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
 function BenchMinDuration: TDuration;
@@ -273,7 +320,9 @@ begin
       .Add('session.Compact.1000-msgs', @BenchSessionCompact)
       .Add('permission.Decide.exec-hot', @BenchPermissionDecide)
       .Add('config.Reload.3layer', @BenchConfigReload)
-      .Add('server.JsonRpc.roundtrip', @BenchServerJsonRpc);
+      .Add('server.JsonRpc.roundtrip', @BenchServerJsonRpc)
+      .Add('runtime.Steer.submit-drain', @BenchSteerSubmitDrain)
+      .Add('runtime.Compact.prune-plan', @BenchCompactPrunePlan);
     GResults := GSuite.Run;
     GResults := nil;
   finally
