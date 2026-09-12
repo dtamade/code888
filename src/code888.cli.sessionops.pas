@@ -21,7 +21,7 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   code888.session,
-  code888.cli.types,
+  code888.cli.base,
   code888.cli.format,
   code888.cli.support;
 

@@ -1,4 +1,4 @@
-unit code888.cli.types;
+unit code888.cli.base;
 {**
  * CLI 共享类型单源（D22/D23）：命令枚举 + 会话模式 + 诊断行。
  * cli.parse/format/support/handlers 均经此单源，不回引 code888.cli。

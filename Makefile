@@ -63,7 +63,7 @@ docs-check:
 			fi; \
 		done; \
 	done; \
-	src_membs=$$(sed -n '/TCliCommand = (/,/);/p' src/code888.cli.types.pas | grep -o 'cc[A-Za-z]*' | sort -u); \
+	src_membs=$$(sed -n '/TCliCommand = (/,/);/p' src/code888.cli.base.pas | grep -o 'cc[A-Za-z]*' | sort -u); \
 	doc_membs=$$(sed -n '/TCliCommand = (/,/);/p' docs/cli/README.md | grep -o 'cc[A-Za-z]*' | sort -u); \
 	if [ "$$src_membs" != "$$doc_membs" ]; then \
 		echo "ENUM-DRIFT: TCliCommand members differ from docs/cli/README.md pascal block"; \

@@ -11,7 +11,7 @@ interface
 uses
   code888.config,
   code888.workspace.permission,
-  code888.cli.types;
+  code888.cli.base;
 
 function CliAnalyze(const ARest: array of string; SessMode: TCliSessionMode;
   const SessId: string; ACfg: TConfig; const Fmt: string; ToolsWanted: Boolean;

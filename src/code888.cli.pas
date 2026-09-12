@@ -3,7 +3,7 @@ unit code888.cli;
  * CLI 薄分发（D22/D23）：argv 全局旗标提取 + 承诺域守卫 + 命令分发。
  * 解析经 cli.parse，输出经 cli.format，装配经 cli.support，
  * 执行经 cli.analyze/sessionops/serverops/worktreeops；本单元不持有业务逻辑。
- * 类型单源见 cli.types；本单元别名保持 tests/旧调用兼容。
+ * 类型单源见 cli.base；本单元别名保持 tests/旧调用兼容。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -17,39 +17,39 @@ uses
   code888.workspace.permission,
   code888.workspace.worktree,
   code888.workspace.worktree.store,
-  code888.cli.types;
+  code888.cli.base;
 
 type
-  TCliCommand = code888.cli.types.TCliCommand;
-  TCliStringArray = code888.cli.types.TCliStringArray;
-  TCliSessionMode = code888.cli.types.TCliSessionMode;
-  TDiagItem = code888.cli.types.TDiagItem;
-  TDiagItemArray = code888.cli.types.TDiagItemArray;
+  TCliCommand = code888.cli.base.TCliCommand;
+  TCliStringArray = code888.cli.base.TCliStringArray;
+  TCliSessionMode = code888.cli.base.TCliSessionMode;
+  TDiagItem = code888.cli.base.TDiagItem;
+  TDiagItemArray = code888.cli.base.TDiagItemArray;
 
 const
-  ccNone = code888.cli.types.ccNone;
-  ccVersion = code888.cli.types.ccVersion;
-  ccTui = code888.cli.types.ccTui;
-  ccHelp = code888.cli.types.ccHelp;
-  ccAnalyze = code888.cli.types.ccAnalyze;
-  ccServerLsp = code888.cli.types.ccServerLsp;
-  ccServerDaemon = code888.cli.types.ccServerDaemon;
-  ccServerSchema = code888.cli.types.ccServerSchema;
-  ccResume = code888.cli.types.ccResume;
-  ccContinue = code888.cli.types.ccContinue;
-  ccSessionId = code888.cli.types.ccSessionId;
-  ccDoctor = code888.cli.types.ccDoctor;
-  ccCompletion = code888.cli.types.ccCompletion;
-  ccSessionList = code888.cli.types.ccSessionList;
-  ccWorktreeList = code888.cli.types.ccWorktreeList;
-  ccWorktreeCreate = code888.cli.types.ccWorktreeCreate;
-  ccWorktreeRemove = code888.cli.types.ccWorktreeRemove;
-  ccWorktreeApply = code888.cli.types.ccWorktreeApply;
-  ccUnknown = code888.cli.types.ccUnknown;
-  csmNone = code888.cli.types.csmNone;
-  csmContinue = code888.cli.types.csmContinue;
-  csmResume = code888.cli.types.csmResume;
-  csmSessionId = code888.cli.types.csmSessionId;
+  ccNone = code888.cli.base.ccNone;
+  ccVersion = code888.cli.base.ccVersion;
+  ccTui = code888.cli.base.ccTui;
+  ccHelp = code888.cli.base.ccHelp;
+  ccAnalyze = code888.cli.base.ccAnalyze;
+  ccServerLsp = code888.cli.base.ccServerLsp;
+  ccServerDaemon = code888.cli.base.ccServerDaemon;
+  ccServerSchema = code888.cli.base.ccServerSchema;
+  ccResume = code888.cli.base.ccResume;
+  ccContinue = code888.cli.base.ccContinue;
+  ccSessionId = code888.cli.base.ccSessionId;
+  ccDoctor = code888.cli.base.ccDoctor;
+  ccCompletion = code888.cli.base.ccCompletion;
+  ccSessionList = code888.cli.base.ccSessionList;
+  ccWorktreeList = code888.cli.base.ccWorktreeList;
+  ccWorktreeCreate = code888.cli.base.ccWorktreeCreate;
+  ccWorktreeRemove = code888.cli.base.ccWorktreeRemove;
+  ccWorktreeApply = code888.cli.base.ccWorktreeApply;
+  ccUnknown = code888.cli.base.ccUnknown;
+  csmNone = code888.cli.base.csmNone;
+  csmContinue = code888.cli.base.csmContinue;
+  csmResume = code888.cli.base.csmResume;
+  csmSessionId = code888.cli.base.csmSessionId;
 
 function BuildCliConfigSchema: TConfigSchema;
 function RunCli(const Args: array of string): Integer;

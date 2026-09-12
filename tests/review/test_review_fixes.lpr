@@ -13,7 +13,7 @@ uses
   code888.tools.base,
   code888.tools.truncate,
   code888.promptlib,
-  code888.cli.types,
+  code888.cli.base,
   code888.cli.format,
   code888.cli.parse,
   code888.tui.session.view,

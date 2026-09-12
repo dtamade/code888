@@ -10,7 +10,7 @@ interface
 
 uses
   code888.workspace,
-  code888.cli.types;
+  code888.cli.base;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
   const AHasValue: Boolean; var ACurMode: TCliSessionMode; var ASessId: string): Boolean;

@@ -11,7 +11,7 @@ interface
 uses
   code888.session,
   code888.workspace.worktree.store,
-  code888.cli.types;
+  code888.cli.base;
 
 function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;

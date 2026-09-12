@@ -14,7 +14,7 @@ uses
   code888.workspace,
   code888.workspace.permission,
   code888.workspace.worktree,
-  code888.cli.types;
+  code888.cli.base;
 
 function BuildCliConfigSchema: TConfigSchema;
 function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
