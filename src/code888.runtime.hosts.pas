@@ -16,6 +16,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.git.intf,
   nextpas.core.thread.intf,
   code888.protocol,
   code888.session,
@@ -146,6 +147,28 @@ type
     procedure BudgetDeduct(ATokens, ATools: Int64);
   end;
 
+  { Wave 3 刀 10：ICheckpointHost git 实现（root + 懒 git；
+    异常一律转 False/空 → 轨迹模式退化；构造期不碰磁盘；IsTracked
+    不确定时取 True（永不误删）） }
+  TRuntimeCheckpointHost = class(TInterfacedObject, ICheckpointHost)
+  private
+    FRoot: string;
+    function OpenRepo(out ARepo: IGitRepository): Boolean;
+    function RepoDirtyPaths(ARepo: IGitRepository;
+      out AAbsPaths: TStringArray): Boolean;
+  public
+    constructor Create(const ARoot: string);
+    function WorkRoot: string;
+    function ResolvePath(const ARel: string): string;
+    function ToRel(const AAbsPath: string; out ARel: string): Boolean;
+    function ListDirtyFiles(out AAbsPaths: TStringArray): Boolean;
+    function GetHeadOid(out AOid: string): Boolean;
+    function GetIndexDigest(out ADigest: string): Boolean;
+    function GetWorkdirPatch(out APatch: string): Boolean;
+    function IsTracked(const AAbsPath: string): Boolean;
+    function RestoreTracked(const AHeadOid: string; out AErr: string): Boolean;
+  end;
+
   { ITurnHost 宿主端适配器（同上） }
   TRuntimeTurnHost = class(TInterfacedObject, code888.runtime.turn.ITurnHost)
   private
@@ -223,6 +246,287 @@ type
   end;
 
 implementation
+
+uses
+  nextpas.core.exception,
+  nextpas.core.fs,
+  nextpas.core.git,
+  nextpas.core.git.base,
+  nextpas.core.git.libgit2,
+  nextpas.core.path;
+
+{ TRuntimeCheckpointHost }
+
+constructor TRuntimeCheckpointHost.Create(const ARoot: string);
+begin
+  inherited Create;
+  FRoot := ExcludeTrailingPathDelimiter(ARoot);
+end;
+
+function TRuntimeCheckpointHost.WorkRoot: string;
+begin
+  Result := FRoot;
+end;
+
+function TRuntimeCheckpointHost.ResolvePath(const ARel: string): string;
+begin
+  Result := PathJoin2(FRoot, ARel);
+end;
+
+function TRuntimeCheckpointHost.ToRel(const AAbsPath: string;
+  out ARel: string): Boolean;
+var
+  Prefix: string;
+begin
+  Result := False;
+  ARel := '';
+  if FRoot = '' then
+    Exit;
+  Prefix := IncludeTrailingPathDelimiter(FRoot);
+  if Copy(AAbsPath, 1, Length(Prefix)) <> Prefix then
+    Exit;
+  ARel := Copy(AAbsPath, Length(Prefix) + 1, MaxInt);
+  Result := ARel <> '';
+end;
+
+function TRuntimeCheckpointHost.OpenRepo(out ARepo: IGitRepository): Boolean;
+var
+  Mgr: IGitManager;
+  RepoPath: string;
+begin
+  Result := False;
+  ARepo := nil;
+  if FRoot = '' then
+    Exit;
+  try
+    Mgr := NewGitManager;
+    if not Mgr.Initialize then
+      Exit;
+    RepoPath := Mgr.DiscoverRepository(FRoot);
+    if RepoPath = '' then
+      Exit;
+    ARepo := Mgr.OpenRepository(RepoPath);
+    Result := ARepo <> nil;
+  except
+    ARepo := nil;
+    Result := False;
+  end;
+end;
+
+function TRuntimeCheckpointHost.RepoDirtyPaths(ARepo: IGitRepository;
+  out AAbsPaths: TStringArray): Boolean;
+var
+  Filter: TGitStatusFilter;
+  Entries: TGitStatusEntryArray;
+  I: Integer;
+  Base: string;
+begin
+  Result := False;
+  SetLength(AAbsPaths, 0);
+  try
+    Filter.IncludeUntracked := True;
+    Filter.IncludeIgnored := False;
+    Filter.WorkingTreeOnly := False;
+    Filter.IndexOnly := False;
+    Entries := ARepo.StatusEntries(Filter);
+    Base := ExcludeTrailingPathDelimiter(ARepo.WorkDir);
+    if Base = '' then
+      Base := FRoot;
+    SetLength(AAbsPaths, Length(Entries));
+    for I := 0 to High(Entries) do
+      AAbsPaths[I] := PathJoin2(Base, Entries[I].Path);
+    Result := True;
+  except
+    SetLength(AAbsPaths, 0);
+    Result := False;
+  end;
+end;
+
+function TRuntimeCheckpointHost.ListDirtyFiles(
+  out AAbsPaths: TStringArray): Boolean;
+var
+  Repo: IGitRepository;
+begin
+  Result := False;
+  SetLength(AAbsPaths, 0);
+  if not OpenRepo(Repo) then
+    Exit;
+  Result := RepoDirtyPaths(Repo, AAbsPaths);
+end;
+
+function TRuntimeCheckpointHost.GetHeadOid(out AOid: string): Boolean;
+var
+  Repo: IGitRepository;
+begin
+  Result := False;
+  AOid := '';
+  if not OpenRepo(Repo) then
+    Exit;
+  try
+    if Repo.IsEmpty then
+      Exit;
+    AOid := Repo.HeadCommit.OIDString;
+    Result := AOid <> '';
+  except
+    AOid := '';
+    Result := False;
+  end;
+end;
+
+function TRuntimeCheckpointHost.GetIndexDigest(out ADigest: string): Boolean;
+var
+  Repo: IGitRepository;
+  Filter: TGitStatusFilter;
+  Entries: TGitStatusEntryArray;
+  I, Staged: Integer;
+  Oid, Acc: string;
+begin
+  Result := False;
+  ADigest := '';
+  if not OpenRepo(Repo) then
+    Exit;
+  try
+    if not GetHeadOid(Oid) then
+      Oid := '';
+    Filter.IncludeUntracked := False;
+    Filter.IncludeIgnored := False;
+    Filter.WorkingTreeOnly := False;
+    Filter.IndexOnly := True;
+    Entries := Repo.StatusEntries(Filter);
+    Staged := 0;
+    Acc := '';
+    for I := 0 to High(Entries) do
+    begin
+      Inc(Staged);
+      if Length(Acc) < 1536 then
+        Acc := Acc + Entries[I].Path + ';';
+    end;
+    ADigest := 'head=' + Oid + ';staged=' + IntToStr(Staged) + ':' + Acc;
+    Result := True;
+  except
+    ADigest := '';
+    Result := False;
+  end;
+end;
+
+function TRuntimeCheckpointHost.GetWorkdirPatch(out APatch: string): Boolean;
+var
+  Repo: IGitRepository;
+  Ext: IGitRepositoryExt;
+  AbsPaths, RelPaths: TStringArray;
+  I: Integer;
+  Rel: string;
+begin
+  Result := False;
+  APatch := '';
+  if not OpenRepo(Repo) then
+    Exit;
+  try
+    Ext := Repo as IGitRepositoryExt;
+    if not RepoDirtyPaths(Repo, AbsPaths) then
+      Exit;
+    SetLength(RelPaths, 0);
+    for I := 0 to High(AbsPaths) do
+    begin
+      if not ToRel(AbsPaths[I], Rel) then
+        Continue;
+      SetLength(RelPaths, Length(RelPaths) + 1);
+      RelPaths[High(RelPaths)] := Rel;
+      if Length(RelPaths) >= 512 then
+        Break;
+    end;
+    APatch := Ext.WorkdirPatchText('HEAD', RelPaths, False);
+    Result := True;
+  except
+    APatch := '';
+    Result := False;
+  end;
+end;
+
+function TRuntimeCheckpointHost.IsTracked(const AAbsPath: string): Boolean;
+var
+  Repo: IGitRepository;
+  Filter: TGitStatusFilter;
+  Entries: TGitStatusEntryArray;
+  I: Integer;
+  Base, Rel: string;
+begin
+  { fail-safe：不确定一律 True（永不误删） }
+  Result := True;
+  if not OpenRepo(Repo) then
+    Exit;
+  try
+    Base := IncludeTrailingPathDelimiter(
+      ExcludeTrailingPathDelimiter(Repo.WorkDir));
+    if Copy(AAbsPath, 1, Length(Base)) <> Base then
+      Exit;
+    Rel := Copy(AAbsPath, Length(Base) + 1, MaxInt);
+    Filter.IncludeUntracked := True;
+    Filter.IncludeIgnored := False;
+    Filter.WorkingTreeOnly := False;
+    Filter.IndexOnly := False;
+    Entries := Repo.StatusEntries(Filter);
+    for I := 0 to High(Entries) do
+      if Entries[I].Path = Rel then
+      begin
+        Result := not (gsWtNew in Entries[I].Flags) or
+          ((gsIndexNew in Entries[I].Flags) or
+          (gsIndexModified in Entries[I].Flags));
+        Exit;
+      end;
+  except
+    Result := True;
+  end;
+end;
+
+function TRuntimeCheckpointHost.RestoreTracked(const AHeadOid: string;
+  out AErr: string): Boolean;
+var
+  Repo: IGitRepository;
+  Ext: IGitRepositoryExt;
+  AbsPaths, RelPaths: TStringArray;
+  I: Integer;
+  Rel, Rev: string;
+begin
+  Result := False;
+  AErr := '';
+  if not OpenRepo(Repo) then
+  begin
+    AErr := 'no repository';
+    Exit;
+  end;
+  try
+    if not RepoDirtyPaths(Repo, AbsPaths) then
+    begin
+      AErr := 'status failed';
+      Exit;
+    end;
+    SetLength(RelPaths, 0);
+    for I := 0 to High(AbsPaths) do
+    begin
+      if not ToRel(AbsPaths[I], Rel) then
+        Continue;
+      if not IsTracked(AbsPaths[I]) then
+        Continue;
+      SetLength(RelPaths, Length(RelPaths) + 1);
+      RelPaths[High(RelPaths)] := Rel;
+    end;
+    if Length(RelPaths) = 0 then
+      Exit(True);
+    Rev := AHeadOid;
+    if Rev = '' then
+      Rev := 'HEAD';
+    Ext := Repo as IGitRepositoryExt;
+    Ext.CheckoutPaths(Rev, RelPaths);
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AErr := E.Message;
+      Result := False;
+    end;
+  end;
+end;
 
 constructor TRuntimeSubagentHost.Create(const AShared: THostShared;
   AOops: ISubagentOps);

@@ -59,6 +59,8 @@ begin
   CheckTrue(IsStableEventKind(EK_JOB_STARTED), 'job_started (Wave2 knife7)');
   CheckTrue(IsStableEventKind(EK_JOB_FINISHED), 'job_finished (Wave2 knife7)');
   CheckTrue(IsStableEventKind(EK_USER_MESSAGE_INTERJECTED), 'user_message_interjected (Wave2 knife8)');
+  CheckTrue(IsStableEventKind(EK_CHECKPOINT_CREATED), 'checkpoint_created (Wave3 knife10)');
+  CheckTrue(IsStableEventKind(EK_CHECKPOINT_ROLLED_BACK), 'checkpoint_rolled_back (Wave3 knife10)');
   CheckTrue(IsStableEventKind(EK_BUDGET_WARNING), 'budget_warning (M8 ②)');
   CheckTrue(IsStableEventKind(EK_TURN_FINISHED), 'turn_finished (M8 ③)');
   CheckTrue(IsStableEventKind(EK_PLAN_APPROVED), 'plan_approved (review)');

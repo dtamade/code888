@@ -145,6 +145,9 @@ type
     procedure SetCompactionTokenBudget(ALimit: Int64);
     procedure SetCompactionAuto(AOn: Boolean);
     procedure SetCompactionProvider(const AProvider: TLLMProvider);
+    { Wave 3 刀 10：每 prompt 检查点开关 + 宿主（默认关；nil=轨迹模式） }
+    procedure SetCheckpointPerPrompt(AOn: Boolean);
+    procedure SetCheckpointHost(const AHost: ICheckpointHost);
     procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
     procedure SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
     procedure SetRetryNoteCallback(ACallback: TRetryNoteCallback);
@@ -836,6 +839,16 @@ end;
 procedure TRuntime.SetCompactionProvider(const AProvider: TLLMProvider);
 begin
   TRuntimeCluster(FCluster).SetCompactionProvider(AProvider);
+end;
+
+procedure TRuntime.SetCheckpointPerPrompt(AOn: Boolean);
+begin
+  TRuntimeCluster(FCluster).SetCheckpointPerPrompt(AOn);
+end;
+
+procedure TRuntime.SetCheckpointHost(const AHost: ICheckpointHost);
+begin
+  TRuntimeCluster(FCluster).SetCheckpointHost(AHost);
 end;
 
 procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;

@@ -56,6 +56,10 @@ const
   EK_JOB_FINISHED = 'job_finished';
   { Wave 2 刀 8: 插话抢占审计（轮次边界重定向 + 批内中断；本体 RecordMessage） }
   EK_USER_MESSAGE_INTERJECTED = 'user_message_interjected';
+  { Wave 3 刀 10: 检查点创建/回滚审计（本体 checkpoints 目录 + JSON 索引；
+    回滚 marker 供 Load fold，不改写 events.jsonl） }
+  EK_CHECKPOINT_CREATED   = 'checkpoint_created';
+  EK_CHECKPOINT_ROLLED_BACK = 'checkpoint_rolled_back';
 
   JSON_EMPTY_OBJECT = '{}';
 
@@ -1381,6 +1385,8 @@ begin
     (Kind = EK_JOB_STARTED) or
     (Kind = EK_JOB_FINISHED) or
     (Kind = EK_USER_MESSAGE_INTERJECTED) or
+    (Kind = EK_CHECKPOINT_CREATED) or
+    (Kind = EK_CHECKPOINT_ROLLED_BACK) or
     (Kind = EK_PLAN_APPROVED) or
     (Kind = EK_PLAN_DENIED);
 end;

@@ -151,6 +151,10 @@ type
     function PersistEventLine(const Ev: TEvent): Int64;
     procedure RequireWritable(const Op: string);
     function NowTs: string;
+    { Wave 3 刀 10：keep-后缀折叠（compact/rollback 共用；Load 重放用） }
+    procedure FoldKeepLast(AKeep: Integer);
+    { Wave 3 刀 10：keep-前缀折叠（回滚丢尾；marker 按 drop_messages 折） }
+    procedure FoldKeepFirst(AKeep: Integer);
     { 工作树绑定 }
     procedure EmitWorkspaceChanged(const AOp, AWorktreeId: string);
   public
@@ -208,6 +212,11 @@ type
 
     { 生命周期/重放/持久 }
     procedure Compact(AKeepLast: Integer);
+    { Wave 3 刀 10：回滚截断——丢尾部 ACount 条消息（turn 边界由调用方
+      定），追加 EK_CHECKPOINT_ROLLED_BACK marker（Load 经 kept fold，
+      不改写 jsonl）；ACount<=0 无操作；返回截断后保留数 }
+    function DropRolledBack(ACount: Integer; const ACheckpointId,
+      ALabel: string; AFSRestored, AGitRestored: Boolean): Integer;
     procedure Terminate;
     function LoadEventsFromDisk: Integer;
     procedure RebuildMessagesFromEvents;
@@ -926,6 +935,81 @@ begin
     EmitWorkspaceChanged('unbind', '');
 end;
 
+procedure TSession.FoldKeepLast(AKeep: Integer);
+var
+  N, Start, J, K: Integer;
+  KeptMsgs: array of TMessage;
+begin
+  N := Length(FMessages);
+  if AKeep < 0 then
+    AKeep := 0;
+  if AKeep >= N then
+    Exit;
+  if AKeep = 0 then
+  begin
+    SetLength(FMessages, 0);
+    Exit;
+  end;
+  Start := N - AKeep;
+  SetLength(KeptMsgs, AKeep);
+  K := 0;
+  for J := Start to N - 1 do
+  begin
+    KeptMsgs[K] := CloneMessage(FMessages[J]);
+    Inc(K);
+  end;
+  SetLength(FMessages, 0);
+  FMessages := KeptMsgs;
+end;
+
+procedure TSession.FoldKeepFirst(AKeep: Integer);
+var
+  N: Integer;
+  KeptMsgs: array of TMessage;
+  I: Integer;
+begin
+  N := Length(FMessages);
+  if AKeep < 0 then
+    AKeep := 0;
+  if AKeep >= N then
+    Exit;
+  SetLength(KeptMsgs, AKeep);
+  for I := 0 to AKeep - 1 do
+    KeptMsgs[I] := CloneMessage(FMessages[I]);
+  SetLength(FMessages, 0);
+  FMessages := KeptMsgs;
+end;
+
+function TSession.DropRolledBack(ACount: Integer; const ACheckpointId,
+  ALabel: string; AFSRestored, AGitRestored: Boolean): Integer;
+var
+  N, Dropped: Integer;
+  Ev: TEvent;
+  B: IJsonBuilder;
+begin
+  RequireWritable('DropRolledBack');
+  N := Length(FMessages);
+  if ACount <= 0 then
+    Exit(N);
+  Dropped := ACount;
+  if Dropped > N then
+    Dropped := N;
+  FoldKeepFirst(N - Dropped);
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('checkpoint_id'); B.Str(ACheckpointId);
+  B.Key('label'); B.Str(ALabel);
+  B.Key('drop_messages'); B.Int(Dropped);
+  B.Key('kept'); B.Int(Length(FMessages));
+  B.Key('fs_restored'); B.Bool(AFSRestored);
+  B.Key('git_restored'); B.Bool(AGitRestored);
+  B.EndObject;
+  Ev := MakeEvent(NextId('ev'), NowTs, 'session',
+    EK_CHECKPOINT_ROLLED_BACK, B.ToString);
+  AppendEvent(Ev);
+  Result := Length(FMessages);
+end;
+
 procedure TSession.Compact(AKeepLast: Integer);
 var
   N, Start, I, K: Integer;
@@ -1140,13 +1224,12 @@ end;
 
 procedure TSession.RebuildMessagesFromEvents;
 var
-  I, N, Keep, Start, J, K: Integer;
+  I, N, Keep, Dropped: Integer;
   Ev: TEvent;
   M: TMessage;
   Err: string;
   Doc: IJsonDocument;
   PayRoot: TJsonValue;
-  KeptMsgs: array of TMessage;
 begin
   SetLength(FMessages, 0);
   N := 0;
@@ -1161,39 +1244,36 @@ begin
       FMessages[N] := CloneMessage(M);
       Inc(N);
     end
-    else if Ev.Kind = EK_META_COMPACTED then
+    else if (Ev.Kind = EK_META_COMPACTED) or
+      (Ev.Kind = EK_CHECKPOINT_ROLLED_BACK) then
     begin
+      { compact 按 kept 留后缀；回滚按 drop_messages 丢尾部（留前缀）。
+        双键并存：旧 marker 仅 kept 仍可读（回滚恒双写）。 }
       Keep := 0;
+      Dropped := 0;
       Doc := JsonParse(string(Ev.Payload));
       if not Doc.HasError then
       begin
         PayRoot := Doc.Root;
-        if PayRoot.IsObject and PayRoot.ObjectHas('kept') then
-          Keep := Integer(PayRoot.ObjectGet('kept').AsInt);
+        if PayRoot.IsObject then
+        begin
+          if PayRoot.ObjectHas('kept') then
+            Keep := Integer(PayRoot.ObjectGet('kept').AsInt);
+          if PayRoot.ObjectHas('drop_messages') then
+            Dropped := Integer(PayRoot.ObjectGet('drop_messages').AsInt);
+        end;
       end;
-      if Keep < 0 then
-        Keep := 0;
-      if Keep >= N then
-        Continue;
-      if Keep = 0 then
+      if Ev.Kind = EK_CHECKPOINT_ROLLED_BACK then
       begin
-        SetLength(FMessages, 0);
-        N := 0;
+        if Dropped < 0 then
+          Dropped := 0;
+        if Dropped > N then
+          Dropped := N;
+        FoldKeepFirst(N - Dropped);
       end
       else
-      begin
-        Start := N - Keep;
-        SetLength(KeptMsgs, Keep);
-        K := 0;
-        for J := Start to N - 1 do
-        begin
-          KeptMsgs[K] := CloneMessage(FMessages[J]);
-          Inc(K);
-        end;
-        SetLength(FMessages, 0);
-        FMessages := KeptMsgs;
-        N := Keep;
-      end;
+        FoldKeepLast(Keep);
+      N := Length(FMessages);
     end;
   end;
 end;

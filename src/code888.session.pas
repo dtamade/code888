@@ -19,6 +19,7 @@ uses
   nextpas.core.git.intf,
   code888.session.core,
   code888.session.project,
+  code888.session.checkpoint,
   code888.session.migration;
 
 // —— 类型透传（core）——
@@ -45,6 +46,15 @@ type
 type
   TChangeSnapshot = code888.session.migration.TChangeSnapshot;
   TSessionMoveOutcome = code888.session.migration.TSessionMoveOutcome;
+
+// —— 类型透传（checkpoint，Wave 3 刀 10）——
+type
+  ICheckpointHost = code888.session.checkpoint.ICheckpointHost;
+  TCheckpointFile = code888.session.checkpoint.TCheckpointFile;
+  TCheckpointFileArray = code888.session.checkpoint.TCheckpointFileArray;
+  TCheckpoint = code888.session.checkpoint.TCheckpoint;
+  TCheckpointArray = code888.session.checkpoint.TCheckpointArray;
+  TCheckpointManager = code888.session.checkpoint.TCheckpointManager;
 
 // —— 枚举值透传（migration）：Pascal 枚举标识符不随类型别名透传，
 // TUI 经本门面取 smo*，不直连 migration（B113 薄转发；零拷贝常量单源）
@@ -84,6 +94,10 @@ function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoad
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;
 function IsIndependentGitfileDir(const ARoot: string): Boolean; inline;
 function WorktreeIdentityRoot(const AGitFile: string): string; inline;
+
+// —— checkpoint 门面（Wave 3 刀 10；薄转发，B113）——
+function EmptyCheckpoint: TCheckpoint; inline;
+function IsValidCheckpointId(const AId: string): Boolean; inline;
 
 // —— migration 门面 ——
 function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot; inline;
@@ -263,6 +277,16 @@ function MoveSessionWithChanges(const AHome: string;
   const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): TSessionMoveOutcome;
 begin
   Result := code888.session.migration.MoveSessionWithChanges(AHome, ARegistry, AGit, ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir);
+end;
+
+function EmptyCheckpoint: TCheckpoint;
+begin
+  Result := code888.session.checkpoint.EmptyCheckpoint;
+end;
+
+function IsValidCheckpointId(const AId: string): Boolean;
+begin
+  Result := code888.session.checkpoint.IsValidCheckpointId(AId);
 end;
 
 end.

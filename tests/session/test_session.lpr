@@ -19,6 +19,7 @@ uses
   code888.protocol,
   code888.session,
   code888.session.core,
+  code888.session.checkpoint,
   code888.session.migration;
 
 var
@@ -2751,6 +2752,767 @@ begin
   end;
 end;
 
+{ ── Wave 3 刀 10：多域检查点 ──────────────────────────────────────────── }
+
+type
+  TFakeCkHost = class(TInterfacedObject, ICheckpointHost)
+  public
+    Root: string;
+    DirtyAbs: TStringArray;
+    UntrackedAbs: TStringArray;
+    Head: string;
+    Index: string;
+    PatchText: string;
+    NoDirty: Boolean;
+    RestoreCalls: Integer;
+    RestoreRev: string;
+    ClobberAbs: string;
+    ClobberText: string;
+    function WorkRoot: string;
+    function ResolvePath(const ARel: string): string;
+    function ToRel(const AAbsPath: string; out ARel: string): Boolean;
+    function ListDirtyFiles(out AAbsPaths: TStringArray): Boolean;
+    function GetHeadOid(out AOid: string): Boolean;
+    function GetIndexDigest(out ADigest: string): Boolean;
+    function GetWorkdirPatch(out APatch: string): Boolean;
+    function IsTracked(const AAbsPath: string): Boolean;
+    function RestoreTracked(const AHeadOid: string;
+      out AErr: string): Boolean;
+  end;
+
+function TFakeCkHost.WorkRoot: string;
+begin
+  Result := Root;
+end;
+
+function TFakeCkHost.ResolvePath(const ARel: string): string;
+begin
+  Result := PathJoin2(Root, ARel);
+end;
+
+function TFakeCkHost.ToRel(const AAbsPath: string; out ARel: string): Boolean;
+var
+  Prefix: string;
+begin
+  Result := False;
+  ARel := '';
+  Prefix := Root + '/';
+  if Copy(AAbsPath, 1, Length(Prefix)) <> Prefix then
+    Exit;
+  ARel := Copy(AAbsPath, Length(Prefix) + 1, MaxInt);
+  Result := ARel <> '';
+end;
+
+function TFakeCkHost.ListDirtyFiles(out AAbsPaths: TStringArray): Boolean;
+begin
+  if NoDirty then
+  begin
+    SetLength(AAbsPaths, 0);
+    Exit(False);
+  end;
+  AAbsPaths := Copy(DirtyAbs, 0, Length(DirtyAbs));
+  Result := True;
+end;
+
+function TFakeCkHost.GetHeadOid(out AOid: string): Boolean;
+begin
+  AOid := Head;
+  Result := True;
+end;
+
+function TFakeCkHost.GetIndexDigest(out ADigest: string): Boolean;
+begin
+  ADigest := Index;
+  Result := True;
+end;
+
+function TFakeCkHost.GetWorkdirPatch(out APatch: string): Boolean;
+begin
+  APatch := PatchText;
+  Result := True;
+end;
+
+function TFakeCkHost.IsTracked(const AAbsPath: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(UntrackedAbs) do
+    if UntrackedAbs[I] = AAbsPath then
+      Exit(False);
+  Result := True;
+end;
+
+function TFakeCkHost.RestoreTracked(const AHeadOid: string;
+  out AErr: string): Boolean;
+begin
+  Inc(RestoreCalls);
+  RestoreRev := AHeadOid;
+  AErr := '';
+  if ClobberAbs <> '' then
+    WriteFileText(ClobberAbs, ClobberText);
+  Result := True;
+end;
+
+function CkTempHome(const ATag: string): string;
+begin
+  Result := PathJoin2(GetTempDir,
+    'code888-ckpt-' + ATag + '-' + IntToStr(Random(1000000)));
+end;
+
+function CkFakeRoot(const ATag: string): string;
+begin
+  Result := PathJoin2(GetTempDir,
+    'code888-ckw-' + ATag + '-' + IntToStr(Random(1000000)));
+  MkdirAll(Result);
+end;
+
+procedure CkTwoTurns(S: TSession);
+begin
+  S.RecordMessage(MakeTextMessage(S.NextId('m'), mrSystem, 'sys'));
+  S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u1'));
+  S.RecordMessage(MakeTextMessage(S.NextId('m'), mrAssistant, 'a1'));
+  S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u2'));
+  S.RecordMessage(MakeTextMessage(S.NextId('m'), mrAssistant, 'a2'));
+end;
+
+function CkHasEventKind(S: TSession; const AKind: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to S.EventCount - 1 do
+    if S.GetEvent(I).Kind = AKind then
+      Exit(True);
+  Result := False;
+end;
+
+procedure TestCkptTrailOnly;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+  L: TCheckpointArray;
+begin
+  Home := CkTempHome('trail');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-trail');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 't1', CP, Err), 'created: ' + Err);
+      CheckTrue(IsValidCheckpointId(CP.Id), 'id shape');
+      CheckEqual(Int64(0), Int64(Length(CP.Files)), 'no files');
+      CheckEqual('', CP.HeadOid, 'no git');
+      CheckTrue(CkHasEventKind(S, EK_CHECKPOINT_CREATED), 'audit event');
+      CheckTrue(Mgr.ListCheckpoints(L, Err), 'list: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'index one');
+      CheckEqual(CP.Id, L[0].Id, 'index id');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptWatermark;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+  E0, M0: Integer;
+begin
+  Home := CkTempHome('wm');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-wm');
+  try
+    CkTwoTurns(S);
+    E0 := S.EventCount;
+    M0 := S.MessageCount;
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'w', CP, Err), 'created: ' + Err);
+      CheckEqual(Int64(E0), Int64(CP.Seq), 'seq watermark');
+      CheckEqual(Int64(M0), Int64(CP.MessageCount), 'msg watermark');
+      CheckEqual(Int64(1), Int64(Mgr.CheckpointCount), 'count one');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptIndexRebuild;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+  L: TCheckpointArray;
+begin
+  Home := CkTempHome('rebuild');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-rebuild');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'r', CP, Err), 'created: ' + Err);
+      CheckTrue(DeleteFile(PathJoin2(PathJoin2(S.PersistDir,
+        'checkpoints'), 'checkpoints.json')), 'drop index');
+      CheckTrue(Mgr.ListCheckpoints(L, Err), 'rescan: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'rescan one');
+      CheckEqual(CP.Id, L[0].Id, 'rescan id');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptCorruptIndex;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+  L: TCheckpointArray;
+begin
+  Home := CkTempHome('corrupt');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-corrupt');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'c', CP, Err), 'created: ' + Err);
+      WriteFileText(PathJoin2(PathJoin2(S.PersistDir, 'checkpoints'),
+        'checkpoints.json'), '{{{nope');
+      CheckTrue(Mgr.ListCheckpoints(L, Err), 'recover: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'recover one');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptSessionMismatch;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  Home := CkTempHome('mismatch');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-mm');
+  try
+    Mgr := TCheckpointManager.Create(S.PersistDir, 'other-id', nil);
+    try
+      CheckFalse(Mgr.CreateCheckpoint(S, 'x', CP, Err), 'id mismatch fails');
+      CheckTrue(Err <> '', 'reason');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptNonPersisted;
+var
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  S := TSession.Create('ckpt-mem', '/ws/ckpt');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create('', S.Id, nil);
+    try
+      CheckFalse(Mgr.CreateCheckpoint(S, 'x', CP, Err), 'mem fails');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptSnapshotRestore;
+var
+  Home, Root, F: string;
+  S: TSession;
+  Host: TFakeCkHost;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  Home := CkTempHome('snap');
+  Root := CkFakeRoot('snap');
+  F := PathJoin2(Root, 'file.txt');
+  WriteFileText(F, 'v1');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-snap');
+  Host := TFakeCkHost.Create;
+  try
+    Host.Root := Root;
+    SetLength(Host.DirtyAbs, 1);
+    Host.DirtyAbs[0] := F;
+    Host.Head := 'h1';
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u1'));
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrAssistant, 'a1'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, Host);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 's', CP, Err), 'created: ' + Err);
+      CheckEqual('h1', CP.HeadOid, 'head recorded');
+      CheckEqual(Int64(1), Int64(Length(CP.Files)), 'one file');
+      WriteFileText(F, 'v2');
+      Host.ClobberAbs := F;
+      Host.ClobberText := 'HEADVERSION';
+      S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u2'));
+      CheckTrue(Mgr.RollbackTo(S, CP.Id, Err), 'rollback: ' + Err);
+      { checkout 覆盖后快照重放胜出 }
+      CheckEqual('v1', ReadFileText(F), 'snapshot wins');
+      CheckEqual(Int64(1), Int64(Host.RestoreCalls), 'one joint restore');
+      CheckEqual('h1', Host.RestoreRev, 'rev pinned');
+      CheckEqual(Int64(2), Int64(S.MessageCount), 'trail dropped');
+      CheckTrue(CkHasEventKind(S, EK_CHECKPOINT_ROLLED_BACK), 'marker');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    { Host 由接口引用拥有（Mgr 释放即销毁），不显式 Free }
+    S.Free;
+  end;
+end;
+
+procedure TestCkptCreatedRemoved;
+var
+  Home, Root, F: string;
+  S: TSession;
+  Host: TFakeCkHost;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  Home := CkTempHome('created');
+  Root := CkFakeRoot('created');
+  F := PathJoin2(Root, 'gone.txt');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-created');
+  Host := TFakeCkHost.Create;
+  try
+    Host.Root := Root;
+    SetLength(Host.DirtyAbs, 1);
+    Host.DirtyAbs[0] := F;
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u1'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, Host);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 's', CP, Err), 'created: ' + Err);
+      CheckFalse(CP.Files[0].Existed, 'absent recorded');
+      WriteFileText(F, 'x');
+      S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u2'));
+      CheckTrue(Mgr.RollbackTo(S, CP.Id, Err), 'rollback: ' + Err);
+      CheckFalse(Exists(F), 'created removed');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    { Host 由接口引用拥有（Mgr 释放即销毁），不显式 Free }
+    S.Free;
+  end;
+end;
+
+procedure TestCkptDeletedRecreated;
+var
+  Home, Root, F: string;
+  S: TSession;
+  Host: TFakeCkHost;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  Home := CkTempHome('delrec');
+  Root := CkFakeRoot('delrec');
+  F := PathJoin2(Root, 'd.txt');
+  WriteFileText(F, 'orig');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-delrec');
+  Host := TFakeCkHost.Create;
+  try
+    Host.Root := Root;
+    SetLength(Host.DirtyAbs, 1);
+    Host.DirtyAbs[0] := F;
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u1'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, Host);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 's', CP, Err), 'created: ' + Err);
+      CheckTrue(DeleteFile(F), 'delete');
+      S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u2'));
+      CheckTrue(Mgr.RollbackTo(S, CP.Id, Err), 'rollback: ' + Err);
+      CheckEqual('orig', ReadFileText(F), 'recreated');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    { Host 由接口引用拥有（Mgr 释放即销毁），不显式 Free }
+    S.Free;
+  end;
+end;
+
+procedure TestCkptUntrackedAfterRemoved;
+var
+  Home, Root, F: string;
+  S: TSession;
+  Host: TFakeCkHost;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  Home := CkTempHome('untafter');
+  Root := CkFakeRoot('untafter');
+  F := PathJoin2(Root, 'new.txt');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-untafter');
+  Host := TFakeCkHost.Create;
+  try
+    Host.Root := Root;
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u1'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, Host);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 's', CP, Err), 'created: ' + Err);
+      WriteFileText(F, 'fresh');
+      SetLength(Host.DirtyAbs, 1);
+      Host.DirtyAbs[0] := F;
+      SetLength(Host.UntrackedAbs, 1);
+      Host.UntrackedAbs[0] := F;
+      S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u2'));
+      CheckTrue(Mgr.RollbackTo(S, CP.Id, Err), 'rollback: ' + Err);
+      CheckFalse(Exists(F), 'untracked after removed');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    { Host 由接口引用拥有（Mgr 释放即销毁），不显式 Free }
+    S.Free;
+  end;
+end;
+
+procedure TestCkptPatchTruncated;
+var
+  Home: string;
+  S: TSession;
+  Host: TFakeCkHost;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+  I: Integer;
+  Big: string;
+begin
+  Home := CkTempHome('patch');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-patch');
+  Host := TFakeCkHost.Create;
+  try
+    SetLength(Big, 40000);
+    for I := 1 to 40000 do
+      Big[I] := 'p';
+    Host.PatchText := Big;
+    Host.NoDirty := True;
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u1'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, Host);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 's', CP, Err), 'created: ' + Err);
+      CheckTrue(CP.PatchTruncated, 'truncated flag');
+      CheckEqual(Int64(CHECKPOINT_PATCH_MAX), Int64(Length(CP.Patch)),
+        'patch capped');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    { Host 由接口引用拥有（Mgr 释放即销毁），不显式 Free }
+    S.Free;
+  end;
+end;
+
+procedure TestCkptRollbackTurns;
+var
+  Home, Root, F: string;
+  S: TSession;
+  Host: TFakeCkHost;
+  Mgr: TCheckpointManager;
+  CpA: TCheckpoint;
+  Err, CkId: string;
+begin
+  Home := CkTempHome('turns');
+  Root := CkFakeRoot('turns');
+  F := PathJoin2(Root, 'f.txt');
+  WriteFileText(F, 'v1');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-turns');
+  Host := TFakeCkHost.Create;
+  try
+    Host.Root := Root;
+    SetLength(Host.DirtyAbs, 1);
+    Host.DirtyAbs[0] := F;
+    Host.Head := 'h9';
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrSystem, 'sys'));
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u1'));
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrAssistant, 'a1'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, Host);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'after-turn1', CpA, Err),
+        'cpA: ' + Err);
+      WriteFileText(F, 'v2');
+      S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u2'));
+      S.RecordMessage(MakeTextMessage(S.NextId('m'), mrAssistant, 'a2'));
+      CheckTrue(Mgr.RollbackTurns(S, 1, CkId, Err), 'rollback: ' + Err);
+      CheckEqual(CpA.Id, CkId, 'restored to cpA');
+      CheckEqual('v1', ReadFileText(F), 'fs joint');
+      CheckEqual(Int64(3), Int64(S.MessageCount), 'turn dropped');
+      CheckEqual('a1', S.GetMessage(2).Parts[0].Text, 'tail intact');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    { Host 由接口引用拥有（Mgr 释放即销毁），不显式 Free }
+    S.Free;
+  end;
+end;
+
+procedure TestCkptRollbackClamp;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  Err, CkId: string;
+begin
+  Home := CkTempHome('clamp');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-clamp');
+  try
+    CkTwoTurns(S);
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.RollbackTurns(S, 9, CkId, Err), 'clamped: ' + Err);
+      CheckEqual('', CkId, 'trail only');
+      CheckEqual(Int64(1), Int64(S.MessageCount), 'pre-context kept');
+      CheckEqual('sys', S.GetMessage(0).Parts[0].Text, 'sys kept');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptRollbackInvalid;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  Err, CkId: string;
+begin
+  Home := CkTempHome('invalid');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-invalid');
+  try
+    CkTwoTurns(S);
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckFalse(Mgr.RollbackTurns(S, 0, CkId, Err), 'zero fails');
+      CheckFalse(Mgr.RollbackTo(S, 'c-bogus', Err), 'unknown fails');
+      CheckFalse(Mgr.RollbackTo(S, '!!', Err), 'bad id fails');
+      CheckEqual(Int64(5), Int64(S.MessageCount), 'trail intact');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptFoldOnLoad;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  Mgr: TCheckpointManager;
+  Err, CkId: string;
+begin
+  Home := CkTempHome('fold');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-fold');
+  try
+    WKey := S.WorkspaceKey;
+    CkTwoTurns(S);
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.RollbackTurns(S, 1, CkId, Err), 'rollback: ' + Err);
+      CheckEqual(Int64(3), Int64(S.MessageCount), 'dropped');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+  Loaded := LoadSession(Home, WKey, 'ckpt-fold');
+  try
+    CheckEqual(Int64(3), Int64(Loaded.MessageCount), 'load folds marker');
+    CheckEqual('a1', Loaded.GetMessage(2).Parts[0].Text, 'tail intact');
+  finally
+    Loaded.Free;
+  end;
+end;
+
+procedure TestCkptNoUserTurns;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  Err, CkId: string;
+begin
+  Home := CkTempHome('nouser');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-nouser');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrAssistant, 'a1'));
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrAssistant, 'a2'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckFalse(Mgr.RollbackTurns(S, 1, CkId, Err), 'no turns fails');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptArchiveSelf;
+var
+  Home, WKey: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  Moved: TStringArray;
+  Err: string;
+begin
+  Home := CkTempHome('archself');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-archself');
+  try
+    WKey := S.WorkspaceKey;
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.ArchiveSession(S, Moved, Err), 'archived: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(Moved)), 'one moved');
+      CheckEqual('ckpt-archself', Moved[0], 'self id');
+      CheckFalse(SessionExists(Home, WKey, 'ckpt-archself'), 'gone live');
+      CheckTrue(DirectoryExists(PathJoin2(PathJoin2(PathJoin2(
+        PathJoin2(Home, 'sessions'), '_archived'), WKey),
+        'ckpt-archself')), 'under _archived');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptArchiveChild;
+var
+  Home, WKey: string;
+  P, C: TSession;
+  Mgr: TCheckpointManager;
+  Moved: TStringArray;
+  Err: string;
+  I: Integer;
+  SawP, SawC: Boolean;
+begin
+  Home := CkTempHome('archchild');
+  P := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-archp');
+  try
+    WKey := P.WorkspaceKey;
+    P.RecordMessage(MakeTextMessage(P.NextId('m'), mrUser, 'hi'));
+    C := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-archc');
+    try
+      C.ParentSessionId := P.Id;
+      C.SaveMeta;
+    finally
+      C.Free;
+    end;
+    Mgr := TCheckpointManager.Create(P.PersistDir, P.Id, nil);
+    try
+      CheckTrue(Mgr.ArchiveSession(P, Moved, Err), 'archived: ' + Err);
+      CheckEqual(Int64(2), Int64(Length(Moved)), 'self+child');
+      SawP := False;
+      SawC := False;
+      for I := 0 to High(Moved) do
+      begin
+        if Moved[I] = 'ckpt-archp' then
+          SawP := True;
+        if Moved[I] = 'ckpt-archc' then
+          SawC := True;
+      end;
+      CheckTrue(SawP and SawC, 'both moved');
+      CheckFalse(SessionExists(Home, WKey, 'ckpt-archc'), 'child gone');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    P.Free;
+  end;
+end;
+
+procedure TestCkptRollbackToNewer;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  Err, CkId: string;
+  L: TCheckpointArray;
+begin
+  Home := CkTempHome('tonewer');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-tonewer');
+  try
+    CkTwoTurns(S);
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.RollbackTurns(S, 1, CkId, Err), 'rollback: ' + Err);
+      CheckTrue(Mgr.ListCheckpoints(L, Err), 'list: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'pre-rollback only');
+      CheckFalse(Mgr.RollbackTo(S, L[0].Id, Err), 'newer fails');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptCount;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  Home := CkTempHome('count');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-count');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckEqual(Int64(0), Int64(Mgr.CheckpointCount), 'zero');
+      CheckTrue(Mgr.CreateCheckpoint(S, 'a', CP, Err), 'one: ' + Err);
+      CheckTrue(Mgr.CreateCheckpoint(S, 'b', CP, Err), 'two: ' + Err);
+      CheckEqual(Int64(2), Int64(Mgr.CheckpointCount), 'two');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -2819,6 +3581,26 @@ begin
   T.Test('K101 binary migration', @TestK101BinaryMigration);
   T.Test('K101 native binary migration', @TestK101NativeBinaryMigration);
   T.Test('worktree identity parsing (B125)', @TestWorktreeIdentityParsing);
+  T.Test('ckpt trail-only create+index', @TestCkptTrailOnly);
+  T.Test('ckpt watermark seq+count', @TestCkptWatermark);
+  T.Test('ckpt index rebuild on missing', @TestCkptIndexRebuild);
+  T.Test('ckpt corrupt index recovers', @TestCkptCorruptIndex);
+  T.Test('ckpt session mismatch fail-closed', @TestCkptSessionMismatch);
+  T.Test('ckpt non-persisted fail-closed', @TestCkptNonPersisted);
+  T.Test('ckpt snapshot restore wins', @TestCkptSnapshotRestore);
+  T.Test('ckpt created file removed', @TestCkptCreatedRemoved);
+  T.Test('ckpt deleted file recreated', @TestCkptDeletedRecreated);
+  T.Test('ckpt untracked-after removed', @TestCkptUntrackedAfterRemoved);
+  T.Test('ckpt patch truncated', @TestCkptPatchTruncated);
+  T.Test('ckpt rollback turns joint', @TestCkptRollbackTurns);
+  T.Test('ckpt rollback clamp pre-context', @TestCkptRollbackClamp);
+  T.Test('ckpt rollback invalid no-op', @TestCkptRollbackInvalid);
+  T.Test('ckpt fold on load', @TestCkptFoldOnLoad);
+  T.Test('ckpt no user turns fails', @TestCkptNoUserTurns);
+  T.Test('ckpt archive self', @TestCkptArchiveSelf);
+  T.Test('ckpt archive child', @TestCkptArchiveChild);
+  T.Test('ckpt rollback to newer fails', @TestCkptRollbackToNewer);
+  T.Test('ckpt count', @TestCkptCount);
   if not T.Run then
     Halt(1);
 end.

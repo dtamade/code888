@@ -73,6 +73,11 @@ type
     FCTurnRunner: TTurnRunner;
     FCRequestHost: IRequestHost;
     FCRequestRunner: TRequestRunner;
+    { Wave 3 刀 10：每 prompt 检查点（默认关；开 + 已持久会话才落点） }
+    FCSession: TSession;
+    FCCheckpointPerPrompt: Boolean;
+    FCCheckpointHost: ICheckpointHost;
+    procedure MaybeCheckpointPrompt;
   public
     constructor Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
     destructor Destroy; override;
@@ -108,6 +113,9 @@ type
     procedure SetCompactionTokenBudget(ALimit: Int64);
     procedure SetCompactionAuto(AOn: Boolean);
     procedure SetCompactionProvider(const AProvider: TLLMProvider);
+    { Wave 3 刀 10：每 prompt 检查点开关 + 宿主（nil=轨迹模式） }
+    procedure SetCheckpointPerPrompt(AOn: Boolean);
+    procedure SetCheckpointHost(const AHost: ICheckpointHost);
     procedure SetProvider(const AProvider: TLLMProvider);
     procedure SetTools(const ATools: array of TToolSpec);
     procedure SetPermissionContext(const ACtx: TPermissionContext);
@@ -293,6 +301,7 @@ end;
 
 procedure TRuntimeCluster.BindSession(ASession: TSession);
 begin
+  FCSession := ASession;
   if FCEnv <> nil then
     FCEnv.BindSession(ASession);
   if FCBudget <> nil then
@@ -841,10 +850,46 @@ begin
   FCRequestRunner.DrainCompletionObserved(Comp, ADeltas, AThinkMs, AAbortOnCancel);
 end;
 
+procedure TRuntimeCluster.SetCheckpointPerPrompt(AOn: Boolean);
+begin
+  FCCheckpointPerPrompt := AOn;
+end;
+
+procedure TRuntimeCluster.SetCheckpointHost(const AHost: ICheckpointHost);
+begin
+  FCCheckpointHost := AHost;
+end;
+
+procedure TRuntimeCluster.MaybeCheckpointPrompt;
+var
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  if not FCCheckpointPerPrompt then
+    Exit;
+  if (FCSession = nil) or (not FCSession.PersistEnabled) then
+    Exit;
+  Mgr := TCheckpointManager.Create(FCSession.PersistDir, FCSession.Id,
+    FCCheckpointHost);
+  try
+    { 失败吞错（检查点永不挡 turn；轨迹照常） }
+    try
+      Mgr.CreateCheckpoint(FCSession, 'prompt', CP, Err);
+    except
+      on E: Exception do
+        ;
+    end;
+  finally
+    Mgr.Free;
+  end;
+end;
+
 procedure TRuntimeCluster.RunTurn(const AUserMessage: TMessage);
 begin
   if FCTurnRunner = nil then
     raise EClusterRuntimeError.Create('Turn runner not initialized');
+  MaybeCheckpointPrompt;
   try
     FCTurnRunner.Run(AUserMessage);
   except

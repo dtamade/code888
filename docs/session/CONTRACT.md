@@ -185,6 +185,43 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
 - **D21**：runtime `RecordMessage` 主路径；Turn 成功 → SaveMeta；**Cancel → `session_state`（reason=user_cancel）+ SaveMeta**，**不**删目录  
 
+### 6.3.2 多域检查点（Wave 3 刀 10）
+
+> 对照：codex rollback（借 user-turn 边界语义）+ grok checkpoint
+> （借 FS+git 联合语义）；实现不 `uses` 对照仓。
+
+- **归属**：新单元 `code888.session.checkpoint`（`TCheckpointManager` +
+  `ICheckpointHost` 端口）；只拥有会话目录下 `checkpoints/` 读写，
+  git/工作区一律经注入 Host（nil = 轨迹模式：水位 + 事件，恢复标记
+  `fs_restored=false`，诚实不装）。门面 `code888.session` 薄转发（B113）。
+- **检查点内容**：轨迹水位（`Seq/EventCount + MessageCount`）+ 脏文件快照
+  （staging 落盘后原子改名；`Existed=False` 恢复即删）+ hunk 增量 patch
+  （32KB 截帽 + `PatchTruncated`）+ `HeadOid/IndexDigest`（恢复不依赖
+  index 精确重放）+ `checkpoint_created` 审计事件。
+- **回滚**：`RollbackTurns(N)` 按 user 消息数定界（codex 语义：超量 clamp
+  留预上下文；`N<=0`/无 user turn fail-closed）+ 先落 `pre-rollback` 点
+  （可恢复性；失败则不动轨迹）；`RollbackTo(id)` 回到指定点。
+  FS 恢复 = 快照回写 + 检查点后新建未跟踪删除 + `CheckoutPaths(HEAD)`
+  联合（tracked 工作区+暂存区同归；checkout 后重放快照使检查点脏内容终态胜出）。
+- **不改写历史**：回滚 = 追加 `checkpoint_rolled_back` marker（含
+  `drop_messages/kept/fs_restored/git_restored`）+ 内存 keep-前缀截断；
+  Load 按 `drop_messages` 丢尾（`meta_compacted` 仍按 `kept` 留后缀，
+  双键并存；`FoldKeepLast/FoldKeepFirst` 共用）。
+- **归档**：`ArchiveSession` 搬自身 + 同桶 parent 链子孙到
+  `_archived/<wkey>/<id>`；成功即对传入会话 `DisablePersist`
+  （析构不重建旧址；其余存活句柄调用方自负，与 `DeleteSession` 同约）。
+- **索引**：`checkpoints.json` 是缓存（拒 SQLite，D19）——每点自带
+  `meta.json`，索引缺失/损坏/失配即扫目录重建。
+- **每 prompt 落点**：runtime `cluster.RunTurn` 顶部（用户消息已 admit，
+  工具零生效前）+ `SetCheckpointPerPrompt`（默认关 = 零行为变化）+
+  `SetCheckpointHost`（`TRuntimeCheckpointHost`：root + 懒 git，异常转
+  False，`IsTracked` 不确定取 True 永不误删）。
+- 门测：`tests/session/test_session.lpr` **+20**（创建/水位/索引重建/
+  损坏恢复/fail-closed×3 + 快照恢复/新建删/删除建/untracked/截帽 +
+  turn 回滚/clamp/非法/fold/无 turn + 归档自身/子孙/新点拒 + 计数）；
+  `tests/runtime/test_checkpoint_wire.lpr` **6 用例**（默认关/每 prompt/
+  轨迹模式/联合回滚/真仓 untracked/非 git）；protocol 稳定集 +2。  
+
 ### 6.3.1 三仓对照（实现结论 · 含 borrow/refuse）
 
 | 轴 | codex | opencode | grok-build | **code888 选择** | 借鉴 / 拒绝 |
@@ -196,6 +233,7 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 | **索引诚实** | thread meta 与 rollout 双轨 | DB 行即索引 | append 后更新 summary | **每次耐久 AppendEvent 刷 meta** + Turn 成功 SaveMeta | 借 grok「写更新后刷 summary」；**拒** 只 Cancel 才刷 meta（会让 `-c` 序撒谎） |
 | **分桶** | 日期路径 + cwd 过滤 | project/workspace id | cwd-encoded 目录 | **workspace-key** 分桶 | 借「按工作区隔离」；**拒** 纯日期分桶（跨 cwd 难 resume） |
 | **CLI continue** | resume by id / picker | session.list API | 最近会话 + 标题模糊 | D23 `-c` = FindRecent+Load；空→1 坏→2 | 借「最近一条」；**拒** 标题模糊（后移） |
+| **检查点/回滚** | `rollback` 按 user-turn 定界（非 N 条记录；超量 clamp）+ `archive` | 会话 DB 行 | checkpoint 联合语义（FS+git 同恢复） | turn 边界回滚 + marker 不改写 + FS 快照/`CheckoutPaths` 联合 + JSON 索引 + 自身/子孙归档 | 借 codex 定界语义与 grok 联合；**拒** SQLite 与历史改写（§6.3.2，刀 10） |
 
 **超越点（D19 轴，非整产品）**：单一 Event 真源 + workspace-key + Sync 可失败语义 + Compact fold 存活 Load + meta 与 append 同路径刷新 + `-c/-r` 诚实退出码；不背 SQLite/state_db 复杂度。
 
