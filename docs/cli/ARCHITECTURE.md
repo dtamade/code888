@@ -35,20 +35,38 @@ cli 位于五平面中的第1层（Surfaces），是 code888 的**唯一用户�
 | 退出码规范 | 统一管理进程退出码：0 = 成功，1 = 用法错误，2 = 运行时错误 |
 | 参数透传 | 将子命令相关参数（如文件路径、`--stdio` 标志）透传给目标模块，不做语义解读 |
 
-**禁止**：cli 直接调用 git、直接读写文件系统、直接管理 agent 状态、直接操作 worktree、直接暴露 LSP/RPC 接口。
+**禁止**：cli 直操 git 实现、直写 Session、直连 http、直接暴露 LSP/RPC 接口（LSP/daemon 交 server；worktree 经 lifecycle 门面；文件写只限显式 `--out`）。
 
 ## 3. 核心类型
 
 ```pascal
 type
   TCliCommand = (
-    Analyze,      // code888 analyze <file> [--options]
-    Tui,          // code888 tui（M13 S23：LaunchTui 真终端）
-    ServerLsp,    // code888 server lsp [--stdio]
-    ServerDaemon, // code888 server daemon [--addr IP] [--port N]
-    Version       // code888 version
+    ccNone,            // 内部：未匹配/缺省
+    ccVersion,         // code888 version
+    ccTui,             // code888 tui
+    ccHelp,            // --help / 无参
+    ccAnalyze,         // code888 analyze <prompt…>
+    ccServerLsp,       // code888 server lsp
+    ccServerDaemon,    // code888 server daemon
+    ccServerSchema,    // code888 server schema
+    ccResume,          // -r <id>
+    ccContinue,        // -c
+    ccSessionId,       // -s <id>
+    ccDoctor,          // code888 doctor
+    ccCompletion,      // code888 completion <shell>
+    ccSessionList,     // code888 session list
+    ccExport,          // code888 export …
+    ccWorktreeList,    // code888 worktree list
+    ccWorktreeCreate,  // code888 worktree create …
+    ccWorktreeRemove,  // code888 worktree remove …
+    ccWorktreeApply,   // code888 worktree apply …
+    ccPermissionRules, // code888 permission rules（P2 刀 1：D33 审计导出）
+    ccUnknown          // 未知子命令 → 退出 1
   );
 ```
+
+> 与 `src/code888.cli.base.pas` 逐项同序；注释版命令表见 `README.md` §2.1，行为见 `CONTRACT.md`。新增命令须同步三处（源注释有门）。
 
 `TCliCommand` 是 cli 与 runtime / server 之间的**唯一契约**——cli 解析完成后，下层模块只接收此枚举，不感知原始 argv。
 
@@ -60,14 +78,16 @@ flowchart TD
     B --> C{ParseCommand}
     C -->|--help| D[PrintHelp → exit 0]
     C -->|version| E[输出版本号 → exit 0]
-    C -->|analyze| F[TCliCommand.Analyze]
-    C -->|tui| T[TCliCommand.Tui → LaunchTui]
-    C -->|server lsp| G[TCliCommand.ServerLsp]
+    C -->|analyze| F[ccAnalyze]
+    C -->|tui| T[ccTui → LaunchTui]
+    C -->|server lsp| G[ccServerLsp]
+    C -->|permission rules| P[ccPermissionRules → 审计导出]
     C -->|无法匹配| H[输出错误 → exit 1]
 
     F --> I[DispatchAnalyze]
     T --> U[code888.tui.launch：真终端主循环 → /quit 退出 0]
     G --> J[DispatchServerLsp]
+    P --> Q[ExportPermRules 行协议打印 → exit 0]
 
     I -->|委托| K[runtime 状态机]
     J -->|委托| L[server.StartLspServer]
@@ -85,7 +105,12 @@ flowchart TD
         H
         I
         J
+        P
+        Q
     end
+```
+
+> 本图只画主干分支；完整命令表以 `README.md` §2.1 + `CONTRACT.md` 为准（单源防漂）。
 ```
 
 ### 4.1 调用时序
@@ -159,11 +184,14 @@ flowchart LR
 | `runtime` | ← 返回 | exit code | runtime 执行完成后返回退出码，cli 负责进程退出 |
 | `server` | → 调用 | `StartLspServer(stdio)` | cli 将 `ServerLsp` 命令委托给 server 启动；cli 不直接实现 LSP 协议 |
 | `server` | ← 交接 | 控制权转移 | LSP 模式下 cli 完成交接后退出（或变为透明管道），server 独立运行 |
-| `tools` | 无直接依赖 | — | 工具调用在 tools 模块，cli 绝不直接调用 tools |
-| `config` | 无直接依赖 | — | 配置加载由 runtime / server 启动时完成，cli 不直接读取配置文件 |
-| `session` | 无直接依赖 | — | 会话管理在 session 模块，cli 不感知会话状态 |
-| `protocol` | 无直接依赖 | — | cli 不使用 protocol 类型，协议层对 cli 完全透明 |
-| `nextpas.core.process` | → 使用 | `ParamStr` / `ParamCount` | cli 仅使用 core 的进程参数读取能力 |
+| `tools` | 分发 | — | cli 经 runtime 装配工具面（`--tools` 透传），不直接调用 tools |
+| `config` | → 使用 | `--config` 发现 + 加载 + schema 校验 | cli 直接读配置文件（TConfig），校验失败 → 退出 3 |
+| `session` | → 使用 | 会话读/建（resume/continue/session-list） | 会话 OPS 经 session 门面，不直写 jsonl |
+| `provider` | → 使用 | analyze 命名装配 + small 路路由 | `provider.assemble`/`provider.routing`（P2 刀 12）；密钥不经 cli 持久化 |
+| `workspace.permission` | → 使用 | M11 上下文装配 + rules 审计导出 | `BuildAnalyzePermissionContext` 单源（P2 刀 1） |
+| `protocol` | → 使用 | 类型（TPClassSet/TPermissionProfile/TMessage 只读） | 纯类型，不实现协议逻辑 |
+| `nextpas.core.process` | → 使用 | `ParamStr` / argv / 沙箱探测 | 进程面（与 registry 一致） |
+| `nextpas.core.fs/path/console` | → 使用 | config 发现只读 + 文本输出 | 无 git/http 直连（见下） |
 
 ### 5.1 依赖方向约束
 
@@ -172,21 +200,21 @@ flowchart LR
         ↓ argv
       cli (Surface 层)
         ↓ TCliCommand
-   ┌────┴────┐
-runtime   server
+   ┌────┼────┐
+runtime tools server
    ↓         ↓
-tools    LSP 协议
-workspace
+workspace LSP 协议
 session
-provider
+provider(.assemble/.routing)
    ↓
 protocol
    ↓
 nextpas.core
 ```
 
-- cli **只依赖** runtime 和 server（通过 `Dispatch` 函数）
+- cli **依赖** runtime / tools / server（分发）+ provider 装配 + workspace.permission（与 `module-registry.md` cli 行一致）
 - cli **被**用户 / VSCode 插件 / 脚本调用
+- cli **禁止**直连 git/http、写 Session（见 bridge cli 行）
 - cli **禁止**反向依赖 tools / workspace / session / provider / protocol
 - cli **禁止**直接使用 nextpas.core 的 fs / git / http / tui 能力，仅允许 process（ParamStr）
 
@@ -226,9 +254,9 @@ cli 不缓存状态，不持有资源，不管理生命周期。所有状态管�
 
 ### 7.3 依赖约束
 
-6. **无副作用**：cli 不直接调用 git、不读写文件系统、不管理 agent 状态、不操作 worktree
-7. **依赖最小化**：cli 仅依赖 runtime 和 server，禁止反向依赖 tools / workspace / session / provider / protocol
-8. **core 能力限制**：cli 仅使用 `nextpas.core.process`（ParamStr / ParamCount），禁止使用 fs / git / http / tui
+6. **无副作用**：cli 不直操 git/agent 状态/worktree 实现（一律经 session 门面 / worktree-lifecycle）；文件写只限用户显式 `--out`（schema/export）与 session 持久化
+7. **依赖最小化**：cli 依赖 runtime / tools / server（分发）+ provider 装配 + workspace.permission，禁止直连 git/http、写 Session（与 registry/bridge cli 行一致）
+8. **core 能力限制**：cli 使用 `nextpas.core.process`（argv/沙箱）+ `fs/path/console`（config 发现只读 + 文本输出）
 
 ### 7.4 LSP 模式
 
@@ -248,7 +276,7 @@ cli 不缓存状态，不持有资源，不管理生命周期。所有状态管�
 | [CONTRACT.md](CONTRACT.md) | 公开类型与 `RunCli` / `PrintHelp` |
 | [tests/focused-gate.md](tests/focused-gate.md) | 门测矩阵与 CONTRACT/ARCHITECTURE 覆盖对照 |
 | [../design-conventions.md](../design-conventions.md) | 五平面与 Surface 约定 |
-| [../module-registry.md](../module-registry.md) | 允许依赖 runtime + tools（分发不执行 tools） |
+| [../module-registry.md](../module-registry.md) | 允许依赖 runtime + tools（分发）+ provider 装配 + workspace.permission |
 | [../runtime/ARCHITECTURE.md](../runtime/ARCHITECTURE.md) | Analyze 下游 |
 | [../server/ARCHITECTURE.md](../server/ARCHITECTURE.md) | ServerLsp 下游 |
 
