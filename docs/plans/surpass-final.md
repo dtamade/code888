@@ -11,7 +11,7 @@
 | 主题 | 三家最强 | code888 超越线（验收句） |
 |------|----------|--------------------------|
 | steer/中断 | codex steer+queue+suspend；opencode 保留未消费 | turn 中追问轮次边界内取用并重推理、零闪烁（K71 整轮重启无感语义继承）；取消保留未 promote 输入，可恢复可重放 |
-| 子代理 | codex 多智能体 + fork_turns；grok 后台托盘记账 | 并行扇出 + 前台可转后台 + 成员级取消/发消息，**结果全部回注事件轨**（三家多为内存态，D32 否决内存态完成） |
+| 子代理 | codex 多智能体 + fork_turns；grok 后台托盘记账 | 并行扇出 + 前台可转后台 + 成员级取消/发消息，**结果全部回注事件轨**（opencode 自注非 durable、grok 走 oneshot 内存通道，D32 否决内存态完成） |
 | 权限 | opencode pattern 规则 last-match-wins | pattern 规则 + 枚举档位双层：档位 fail-closed 打底，规则在其上收紧（放宽不得突破档位底线：allow 不得放宽 read-only），**可审计导出**（D33） |
 | compaction | opencode 三旋钮 + 插件钩子 | 三旋钮 + 预算 + 自动续跑 + 压缩前后 hooks，**每次压缩落决策事件**（保留哪几 turns、为什么，D34） |
 | review | codex review 线程 + Guardian 复核 | 高风险命令执行前第二模型复核（默认开、可配关），拒绝 fail-closed；文件补丁审批结论与 diff 同屏（刀 13），命令复核结论落工具结果可审计（D35） |
@@ -20,11 +20,11 @@
 
 ## 1. 三仓对照结论（借什么 / 拒什么，一句话版）
 
-- steer：借 codex 路由语义 + opencode 保留语义 + grok 取消三态；**拒** codex mailbox 跨会话、grok LWW 多 client 队列（单进程过度设施）。
-- 子代理：借 codex 生存期 + grok 记账；**拒**跨会话 mailbox、Effect fiber 强引用注册表（同步模型借用不了）。
-- 后台任务：借 opencode 状态机 + grok 回注思想；**拒**内存态结果（D32）。
+- steer：借 codex 路由语义（`TurnInputMode`）+ grok 取消分类（`cancel_then_send`/`queued_after_cancel`）；取消三态偏好（`cpAlwaysStop`/`cpAlwaysContinue`/`cpAsk`）与取消保留未消费输入为 code888 自定（D31）；**拒** codex mailbox（turn 内投递相位 `MailboxDeliveryPhase`，同步模型无投递时机）。
+- 子代理：借 codex 子代理模型（`fork_turns`/`subagent_notifications`）+ grok 子会话记账（`child_session_id` 跟踪）；**拒** mailbox 投递时机（`MailboxDeliveryPhase` turn 相位，同步模型无此时机）、Effect Service 注册表（`@opencode/v2/ToolRegistry`，同步模型借用不了）。
+- 后台任务：借 opencode 后台状态机（Start/Finish/Promote/Extend 结果类型）；结果回注事件轨为 code888 自定（D32）；**拒**内存态结果。
 - 工具：借 opencode grep/glob/question/apply_patch 单工具形状；**拒**进程 CLI 主路径（走 core facade）、动态插件发现（D25 语义工具为主）。
-- plan：借 opencode 只读 plan agent + plan_exit 问询 + codex Guardian 设防义；**拒**本地策略表复核（走 provider 第二模型）。
+- plan：借 opencode plan 进出问询（plan-enter/exit）+ codex Guardian 分类复核义（GuardianV2）；只读门（`PlanModeAllowsTool`）为 code888 自定；**拒**本地策略表复核（走 provider 第二模型）。
 - compaction：借 opencode 旋钮 + codex 预算；**拒**远端压缩两遍、百分比阈值（无窗口概念）。
 - checkpoint：借 grok rewind 点语义（session `RewindPoint`/`GetRewindPoints` + workspace `rewind_to`/`FileRewind`）+ codex user-turn 定界 + rollback/archive；**拒** SQLite 索引（events.jsonl 单一真源不动）。
 - LSP：借 opencode 单工具形；**超**其工具面 diagnostics 缺位（已核：opencode `tool/lsp.ts` 无 diagnostic，code888 独立 `LspDiagnostics` 回注块）。
