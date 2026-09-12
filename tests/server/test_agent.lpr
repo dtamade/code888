@@ -1130,6 +1130,72 @@ begin
   try RemoveAll(TmpDir); except end;
 end;
 
+{ P2（surpass-final §5 刀 16）：IDE 上下文注入——推送选择集+标签页+活动页，
+  turn/run 响应 ide_injected=3 且 prompt 含 <ide_context> 块 }
+procedure TestTurnInjectsIdeContext;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"ide-1","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","method":"code888/ide/context","id":7,"params":{"selections":[{"path":"/a.pas","startLine":1,"startChar":2,"endLine":3,"endChar":4}],"openTabs":["/b.pas"],"activeTab":"/a.pas"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"ide-1","text":"review"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"ide_injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('ide_injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'ide_injected field present');
+  CheckEqual(3, Integer(V.AsInt), 'active tab + open tab + selection injected');
+  CheckTrue(Pos('<ide_context>', Rec.LastUserText) > 0, 'ide block reaches provider');
+  CheckTrue(Pos('/a.pas', Rec.LastUserText) > 0, 'ide paths visible in prompt');
+  LocalServer.Free;
+end;
+
+{ P2（surpass-final §5 刀 16）：空 IDE 上下文零行为变化——ide_injected=0
+  且 prompt 无 <ide_context> 块（既有 turn 语义不动） }
+procedure TestTurnIdeEmptyZeroChange;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"ide-2","root":"/tmp"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"ide-2","text":"hi"}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"ide_injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('ide_injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'ide_injected field present');
+  CheckEqual(0, Integer(V.AsInt), 'empty context injects nothing');
+  CheckFalse(Pos('<ide_context>', Rec.LastUserText) > 0, 'no ide block without push');
+  LocalServer.Free;
+end;
+
 {  hostile 内容（尾反斜杠 + 非法 UTF-8）：注入失败也不连累请求——跳过该文件，
   turn 正常收尾（读盘竞态等抛错同路径；旧实现恒无效同样跳过，此用例钉住
   fail-closed 语义防回退） }
@@ -2638,6 +2704,8 @@ begin
   T.Test('turn quoted uri injects (M12 S9)', @TestTurnQuotedUriInjects);
   T.Test('turn backslash content skipped (M12 S9)', @TestTurnBackslashContentSkipped);
   T.Test('turn injects open docs (M12 S8)', @TestTurnInjectsOpenDocuments);
+  T.Test('turn injects ide context (P2 knife-16)', @TestTurnInjectsIdeContext);
+  T.Test('turn ide empty zero change (P2 knife-16)', @TestTurnIdeEmptyZeroChange);
   T.Test('turn skips unopened docs (M12 S8)', @TestTurnSkipsUnopenedDocs);
   T.Test('turn empty files list (M12 S8)', @TestTurnEmptyFilesList);
   T.Test('initialize declares text sync (M12 S7)', @TestInitializeDeclaresTextSync);

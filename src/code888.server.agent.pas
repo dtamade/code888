@@ -96,7 +96,7 @@ type
     FEntries: array of TAgentEntry;
     FOpenDocs: array of TOpenDocument;
     { Wave 4 刀 16：IDE 上下文（最近一次推送；server 级，与 FOpenDocs 同锁；
-      消费注入 turn 后移，本刀只收验存回） }
+      P2 刀 16 起经 BuildIdeInjectedText 消费注入 turn） }
     FIdeContext: TIdeContext;
     { M12 后置刀: 鉴权 token（空 = 不鉴权，仅测试/内部直连）+ 已鉴权标记。
       事件订阅过滤表（空 = 全收；非空 = 只收表内 kind，per-connection 私有）。 }
@@ -178,6 +178,10 @@ type
     function BuildInjectedText(const P: TJsonValue;
       const Ent: TAgentEntryHandle; const BaseText: string;
       out Injected: Integer): string;
+    { P2（surpass-final §5 刀 16）：IDE 上下文注入（最近一次推送快照，server 级；
+      空上下文零拷贝；与 FOpenDocs 同锁；选择区+标签页行协议，条目 capped） }
+    function BuildIdeInjectedText(const BaseText: string;
+      out IdeInjected: Integer): string;
     function HandleTurnRun(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
@@ -1633,6 +1637,65 @@ begin
     Result := InjB.ToString;
 end;
 
+{ P2（surpass-final §5 刀 16）：IDE 上下文注入实现 }
+function TAgentServer.BuildIdeInjectedText(const BaseText: string;
+  out IdeInjected: Integer): string;
+var
+  Ctx: TIdeContext;
+  InjB: IStringBuilder;
+  I, Cap: Integer;
+begin
+  IdeInjected := 0;
+  Result := BaseText;
+  { 与 FOpenDocs 同锁快照（推送与 turn 并发时不读半截） }
+  FTableMut.Acquire;
+  try
+    Ctx := FIdeContext;
+  finally
+    FTableMut.Release;
+  end;
+  if (Length(Ctx.Selections) = 0) and (Length(Ctx.OpenTabs) = 0) and
+    (Ctx.ActiveTab = '') then
+    Exit;
+  InjB := MakeStringBuilder(SizeUInt(Length(Result) + 4096));
+  InjB.AppendStr(Result);
+  InjB.AppendStr(#13#10'<ide_context>');
+  if Ctx.ActiveTab <> '' then
+  begin
+    InjB.AppendStr(#13#10'active_tab: ');
+    InjB.AppendStr(Ctx.ActiveTab);
+    Inc(IdeInjected);
+  end;
+  { 条目 capped（推送无界，注入有界；路径+行号短行，不做字节预算） }
+  Cap := CODE888_IDE_INJECT_MAX_ITEMS;
+  for I := 0 to High(Ctx.OpenTabs) do
+  begin
+    if IdeInjected >= Cap then
+      Break;
+    InjB.AppendStr(#13#10'open_tab: ');
+    InjB.AppendStr(Ctx.OpenTabs[I]);
+    Inc(IdeInjected);
+  end;
+  for I := 0 to High(Ctx.Selections) do
+  begin
+    if IdeInjected >= Cap then
+      Break;
+    InjB.AppendStr(#13#10'selection: ');
+    InjB.AppendStr(Ctx.Selections[I].Path);
+    InjB.AppendStr(':');
+    InjB.AppendStr(IntToStr(Ctx.Selections[I].StartLine));
+    InjB.AppendStr(':');
+    InjB.AppendStr(IntToStr(Ctx.Selections[I].StartChar));
+    InjB.AppendStr('-');
+    InjB.AppendStr(IntToStr(Ctx.Selections[I].EndLine));
+    InjB.AppendStr(':');
+    InjB.AppendStr(IntToStr(Ctx.Selections[I].EndChar));
+    Inc(IdeInjected);
+  end;
+  InjB.AppendStr(#13#10'</ide_context>');
+  Result := InjB.ToString;
+end;
+
 function TAgentServer.HandleTurnRun(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue; const SessId: string;
@@ -1643,7 +1706,7 @@ var
   B: IJsonBuilder;
   Text: string;
   ReqProfile, ReqSandbox, IdErr: string;
-  Injected, I: Integer;
+  Injected, IdeInjected, I: Integer;
 begin
   Result := False;
   if AMsg.Method <> 'code888/turn/run' then
@@ -1660,6 +1723,8 @@ begin
   end;
   { M12 S8: files 注入拼装外包（零注入时原文零拷贝返回） }
   Text := BuildInjectedText(P, Ent, Text, Injected);
+  { P2（surpass-final §5 刀 16）：IDE 上下文注入（空上下文零拷贝零行为变化） }
+  Text := BuildIdeInjectedText(Text, IdeInjected);
   if FGates <> nil then
     FGates.Acquire(SessId);
   try
@@ -1702,6 +1767,8 @@ begin
   B.Str(Text);
   B.Key('injected');
   B.Int(Injected);
+  B.Key('ide_injected');
+  B.Int(IdeInjected);
   B.EndObject;
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;

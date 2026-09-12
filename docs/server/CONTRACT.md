@@ -105,7 +105,7 @@ LSP/JSON-RPC 请求
 | 请求 | `code888/control/status` | `{version, authed, sessions, subscribed}` |
 | 请求 | `code888/control/shutdown` | 优雅关停：响应 null + 停止 Accept（存量连接自然结束） |
 | 请求 | `code888/commands/list` | **扩展面 Freeze（Wave 4 刀 16）**：三源合并命令表 `{commands:[{name,description,source}]}`，可选 `root`（有则叠加该根 skills，无则纯内置）；优先级 builtin > skill > mcp，同名先胜静默去重，256 上限；MCP prompts 预留（现恒空） |
-| 请求 | `code888/ide/context` | **扩展面 Freeze（Wave 4 刀 16）**：IDE 单向推送 selection/tab 引用 `{selections:[{path,startLine,startChar,endLine,endChar}],openTabs:[...],activeTab}`；全可选键，path 必需 + 行列 ≥1 整数，否则 -32602；成功 `{"ok":true}`（server 级存最近一次，消费注入 turn 后移，扩展本体仓外实现） |
+| 请求 | `code888/ide/context` | **扩展面 Freeze（Wave 4 刀 16）**：IDE 单向推送 selection/tab 引用 `{selections:[{path,startLine,startChar,endLine,endChar}],openTabs:[...],activeTab}`；全可选键，path 必需 + 行列 ≥1 整数，否则 -32602；成功 `{"ok":true}`（server 级存最近一次；P2 刀 16 起消费注入 turn，见下行；扩展本体仓外实现） |
 | 请求 | `code888/ide/context/get` | **扩展面 Freeze（Wave 4 刀 16）**：查询最近一次推送（未推送过 = 空上下文） |
 | 请求 | `code888/session/export` | **导出 Freeze（Wave 4 刀 18）**：脱敏全量导出 `{sessionId!, sanitize?=true, destination?=file}` → 导出文档 `ExportDoc`；缺席 -32602；`destination:"link"` 恒过分享三态门（`disabled`→配置禁用理由，余→无 relay 理由；公网 relay 列非目标） |
 | 通知 | `code888/progress` | 可选：阶段/百分比 |
@@ -224,7 +224,9 @@ function ParseIdentityParams(const P: TJsonValue;
 - **IDE 上下文协议**：新单元 `code888.server.ide`（`METHOD_IDE_CONTEXT/GET`
   常量；`ParseIdeContext` 纯解析 fail-closed；`IdeContextToJson` 查询体；
   `TAgentServer.FIdeContext` 存最近一次推送，与 `FOpenDocs` 同 `FTableMut`
-  锁；消费注入 turn 后移，扩展本体仓外实现）。借 selection/tab 引用义；
+  锁；P2 刀 16 起消费注入 turn：`BuildIdeInjectedText` 快照拼 `<ide_context>`
+  块（active_tab/open_tab/selection 行，`CODE888_IDE_INJECT_MAX_ITEMS=64` 封顶，
+  空上下文零拷贝，响应 `ide_injected` 计数；扩展本体仓外实现）。借 selection/tab 引用义；
   拒双向控制面——单向推送 + 查询，执行面不开放。
 - 方法表见 §4.2；schema 同步三行（客户端代码生成依据）。
 - 门测：`test_agent` **+7**（合并顺序/来源×1 + 内建胜冲突×1 + 预留空×1 +
@@ -247,7 +249,7 @@ function ParseIdentityParams(const P: TJsonValue;
 | `Null` | JSON `null`（auth/订阅/取消/关停） |
 | `NoResult` | 无响应帧（`shutdown`/`exit`/`didOpen`/`didChange`/`didClose` 通知） |
 | `SessionRef` | `{id,bound_worktree_id?}`；load-fork 为 `{id,parent?}` |
-| `TurnResult` | `{assistant,injected}`（stdio 同步直返；daemon 异步经出站队列回同 id 响应） |
+| `TurnResult` | `{assistant,injected,ide_injected}`（stdio 同步直返；daemon 异步经出站队列回同 id 响应；`ide_injected` = IDE 上下文条目数，P2 刀 16：空上下文恒 0，旧消费者忽略新键） |
 | `StateSnapshot` | `{id,messages,events,state,…}`；**省略 sessionId = 列表模式** → `SessionsList{sessions:[superset 行]}`（S16） |
 | `DocumentsList` | `{documents:[{uri,length}]}` |
 | `Ack` | `{"ok":true}`（ide 推送） |
