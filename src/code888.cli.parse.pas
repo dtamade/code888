@@ -486,6 +486,22 @@ begin
       Rest[I - 1] := Positional[I];
     Exit;
   end;
+  if A = 'permission' then
+  begin
+    { P2（surpass-final §5 刀 1）：permission rules 输出面（D33 审计导出行协议） }
+    if (PCount >= 2) and (Positional[1] = 'rules') then
+    begin
+      Cmd := ccPermissionRules;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
   if (SessMode = csmResume) or (SessMode = csmContinue) or
     (SessMode = csmSessionId) then
   begin

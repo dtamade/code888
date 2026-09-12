@@ -208,7 +208,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor completion export';
+  Result := 'version help analyze session worktree tui server doctor completion export permission';
 end;
 
 function CompletionOptionWords: string;
@@ -267,6 +267,7 @@ begin
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
+  WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('                   Sanitized full-session export (sanitize on by default;');
   WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  worktree list    List managed worktrees under the current repository');

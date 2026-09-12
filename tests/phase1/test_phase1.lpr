@@ -739,6 +739,69 @@ begin
     '--bogus'])), 'export unknown flag -> 1');
 end;
 
+{ P2（surpass-final §5 刀 1）：permission rules 命令解析（permission+rules 双词；
+  裸 permission/坏子命令 → 1） }
+procedure TestPermissionRulesCliParse;
+var
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Id: string;
+begin
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['permission', 'rules'], Cmd, Rest, Mode, Id)),
+    'permission rules parses');
+  CheckTrue(Cmd = ccPermissionRules, 'permission rules cmd enum');
+  CheckEqual(Int64(0), Int64(Length(Rest)), 'permission rules rest empty');
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['permission'], Cmd, Rest, Mode, Id)),
+    'bare permission -> 1');
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['permission', 'bogus'], Cmd, Rest, Mode, Id)),
+    'permission bogus -> 1');
+end;
+
+{ P2（surpass-final §5 刀 1）：permission rules 分发（恒 0；多余参数 → 1；
+  M11 --allow/--deny 透传；--allow 仍拒非 analyze/rules） }
+procedure TestPermissionRulesCliDispatch;
+begin
+  CheckEqual(Int64(0), Int64(RunCli(['permission', 'rules'])),
+    'permission rules -> 0');
+  CheckEqual(Int64(1), Int64(RunCli(['permission', 'rules', 'junk'])),
+    'permission rules junk -> 1');
+  CheckEqual(Int64(0), Int64(RunCli(['--allow', 'exec', 'permission', 'rules'])),
+    'permission rules with M11 allow -> 0');
+  CheckEqual(Int64(0), Int64(RunCli(['--deny', 'net', 'permission', 'rules'])),
+    'permission rules with M11 deny -> 0');
+  CheckEqual(Int64(1), Int64(RunCli(['version', '--allow', 'exec'])),
+    'allow still refused outside analyze/rules');
+  CheckEqual(Int64(1), Int64(RunCli(['--format', 'json', 'permission', 'rules'])),
+    'permission rules rejects --format (B174)');
+end;
+
+{ P2（surpass-final §5 刀 12）：small 路装配（model.small_provider 具名；
+  坏名 fail-closed 1；fake small 正常 0 走装配线） }
+procedure TestSmallProviderAssembly;
+var
+  GoodSmall, BadSmall: string;
+begin
+  GoodSmall := '/tmp/code888-cfg/cli_small_good.toml';
+  BadSmall := '/tmp/code888-cfg/cli_small_bad.toml';
+  MkdirAll(PathDir(GoodSmall), PermDirDefault);
+  WriteFileText(GoodSmall,
+    '[model]' + #10 +
+    'small_provider = "fake"' + #10, PermDefault);
+  WriteFileText(BadSmall,
+    '[model]' + #10 +
+    'small_provider = "no-such-xyz"' + #10, PermDefault);
+  EnsureFakeRegistered('hello-from-fake');
+  CheckEqual(Int64(0), Int64(RunCli(['--config', GoodSmall, 'analyze', 'foo'])),
+    'small=fake analyze -> 0');
+  CheckEqual(Int64(1), Int64(RunCli(['--config', BadSmall, 'analyze', 'foo'])),
+    'small unknown -> 1');
+end;
+
 { B154: worktree 命令解析——list/create/remove 应解析成功（实现前 rc=1 红） }
 procedure TestWorktreeCliParse;
 var
@@ -1747,7 +1810,7 @@ begin
   Z := CompletionZshText;
   CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
   CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
-  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission)''', Z) > 0, 'zsh command spec');
   CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
   CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
   CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
@@ -9981,6 +10044,9 @@ begin
   T.Test('cli worktree pure format (B154)', @TestWorktreeCliPure);
   T.Test('cli export parse (k18)', @TestExportCliParse);
   T.Test('cli export guards (k18)', @TestExportCliGuards);
+  T.Test('cli permission rules parse (P2 knife-1)', @TestPermissionRulesCliParse);
+  T.Test('cli permission rules dispatch (P2 knife-1)', @TestPermissionRulesCliDispatch);
+  T.Test('cli small provider assembly (P2 knife-12)', @TestSmallProviderAssembly);
   T.Test('cli worktree apply mode pure (B172)', @TestWorktreeApplyModePure);
   T.Test('cli worktree non-repo fail-closed (B155)', @TestWorktreeCliNonRepo);
   T.Test('cli worktree e2e (B154)', @TestWorktreeCliE2E);

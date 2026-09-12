@@ -58,11 +58,12 @@ procedure PrintHelp;
 | `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **真跑（B154）**：无名/未知选项/非法 materializer → **1**；`CreateWorktree` 成功打印 `created <id> <path>`（重名经 S6 碰撞解析落定，原样告知）→ **0**，失败打印 `TWorktreeOpFailed.Format` → **2**；坏 ref → **2**（B159 linked 预校验 `recVerifyRef`）；重复 `--ref`/`--materializer` → **1**（B161 strict，对齐 `--profile` 先例）；显式空 `--ref`/`--materializer` → **1**（B162 strict，与缺省 auto 区分，`ParseWorktreeMaterializer('')→auto` 仅限缺省路径） |
 | `code888 worktree remove <id>` | **真跑（B154）**：缺 id → **1**；`FindWorktree` 未命中 → **1**（lifecycle 侧未知 id 幂等成功，不可直透）；成功打印 `removed <id>` → **0**，失败 → **2** |
 | `code888 worktree apply <id> [--mode commits|patch|dirty|three_way]` | **真跑（B172）**：lifecycle 三件套补齐 CLI 面（动词对齐 codex `apply_patch`/opencode 迁移 apply 段命名；模式语义 D26 既定）。新鲜进程 active 为空 → `FindWorktree` 未命中 → **1**（齐 remove 口径）→ `BindWorktree` 从注册表恢复 active（失败 → **2**）→ `Apply`（缺省 `commits`，L1 为主；成功打印 `applied <id> <mode>` → **0**，失败打印 `TWorktreeOpFailed.Format` → **2**）；缺 id/多 id/未知选项/重复 `--mode`/缺值/显式空/坏词面 → **1**（B161–B164 strict 同族）；`dirty` 透传 lifecycle 诚实禁用失败 → **2**（CLI 不复制策略）；`--format json/jsonl` 显式拒绝 → **1**（v1 仅 plain，无第二消费者不预沉 json，K82） |
-| `--format` 承诺域（B174） | `--format plain|json|jsonl` 只承诺 **analyze（全档）/doctor·session list（plain|json）/worktree（仅 plain）**；域外命令（version/tui/completion/server lsp·daemon·schema/`-r`/`-c`/`-s`）带非 plain `--format` → **1**（B154/B166 同族：静默忽略是 bug；用法错误先于副作用，daemon 带被忽略旗标照常起服务是最锋利一腿）；显式 plain 与缺省无观测差，按 B154 口径放行；help 元命令不动；重复 `--format` → **1**（B175 strict-dup：last-wins 静默吞首值是 bug，`--profile`/`--config` 同款文案；Fmt 缺省 plain 故专用布尔守卫） |
-| `--tools`/`--allow`/`--deny` 承诺域（B176） | permission 装配面（knife-7 `--profile`/`--sandbox` + B174 `--format` 同族）。`--allow`/`--deny`/`--output-last-message` 唯一消费点是 analyze（`--output-last-message` 纯剥离，见 analyze 行）；`--tools` 只被 analyze + server lsp/daemon 消费；域外带旗 → **1**（静默忽略使用户以为权限覆写生效其实没有；最锋利一腿：daemon 带被忽略权限旗标照常起服务）；用法错误先于副作用，与 B174 门相邻 |
+| `code888 permission rules` | **真跑（P2 刀 1）**：`BuildAnalyzePermissionContext`（M11 `--allow/--deny` 优先，同一单源）→ `ExportPermRules` 行协议打印 → **0**；多余位置参数 → **1**（B169 定长门）；非 plain `--format` → **1**（B174）；`-r/-c/-s` → **1**（B179 会话旗标域外）；零会话依赖（无 HOME 写） |
+| `--format` 承诺域（B174） | `--format plain|json|jsonl` 只承诺 **analyze（全档）/doctor·session list（plain|json）/worktree（仅 plain）**；域外命令（version/tui/completion/server lsp·daemon·schema/permission rules/`-r`/`-c`/`-s`）带非 plain `--format` → **1**（B154/B166 同族：静默忽略是 bug；用法错误先于副作用，daemon 带被忽略旗标照常起服务是最锋利一腿）；显式 plain 与缺省无观测差，按 B154 口径放行；help 元命令不动；重复 `--format` → **1**（B175 strict-dup：last-wins 静默吞首值是 bug，`--profile`/`--config` 同款文案；Fmt 缺省 plain 故专用布尔守卫） |
+| `--tools`/`--allow`/`--deny` 承诺域（B176） | permission 装配面（knife-7 `--profile`/`--sandbox` + B174 `--format` 同族）。`--allow`/`--deny` 消费点是 analyze + permission rules（P2 刀 1：rules 经 `BuildAnalyzePermissionContext` 同一单源优先）；`--output-last-message` 唯一消费点仍是 analyze（纯剥离，见 analyze 行）；`--tools` 只被 analyze + server lsp/daemon 消费；域外带旗 → **1**（静默忽略使用户以为权限覆写生效其实没有；最锋利一腿：daemon 带被忽略权限旗标照常起服务）；用法错误先于副作用，与 B174 门相邻 |
 | `--provider` 承诺域（B186） | 命名装配面（B176 同族）。唯一消费点是 analyze；域外带旗 → **1**（静默忽略使用户以为指定模型生效其实跑 fake）；缺值/重复 → **1**（`--profile`/`--format` 同族）；显式空 → **1**（B187：空与缺省不可区分，B162 同族，专用布尔守卫）；用法错误先于副作用 |
 | 未知子命令 | 退出 **1** |
-| 定长命令多余位置参数（version/tui/server lsp/doctor/session list/completion 多余位） | 退出 **1**（B169 fail-closed：无位置参数语义的命令吞尾巴是 bug） |
+| 定长命令多余位置参数（version/tui/server lsp/doctor/session list/completion/permission rules 多余位） | 退出 **1**（B169 fail-closed：无位置参数语义的命令吞尾巴是 bug） |
 | 会话旗标 `-c/-r/-s` | **真跑（M2/D23）**：`FindRecent`/`LoadSession`/`OpenOrCreateSession`；不存在 → **1**；损坏 → **2**；`-s`/analyze 建会话 IO 失败 → **2**（B168 fail-closed）；恢复报告行 `exec_context sandbox_profile=<p> sandbox_mode=<m> provider=<v>`（B189：三者全空静默；B188 记录的 provider 可见化；纯源 `ExecContextReportText` 直测） |
 
 空壳编译须能链接到约定 unit path（`nextPas/core` 经 Makefile/配置，**不写死**家目录绝对路径）。
@@ -94,7 +95,7 @@ procedure PrintHelp;
 2. 均未给出：对需要会话的子命令 → **新建**随机（或 UUIDv7）`session-id`。
 3. 分桶始终用当前 Workspace **逻辑根** 的 `workspace-key`（D19），不用易变进程 cwd。
 4. 按标题模糊匹配等 **后移**（非 D23）。
-5. `-r`/`-c`/`-s` 承诺域（B179：B174 `--format` + B176 `--tools` 同族）：唯一消费点是 analyze 的会话消解（B178）与裸旗标自消费分支；`version`/`help`/`tui` 的忽略系本契约明示；其余命令（doctor/session list/completion/worktree/server lsp·daemon·schema）带旗 → **1**（静默吞旗是 bug；最锋利一腿：`-s foo server daemon` 带死旗标照常起服务监听）。
+5. `-r`/`-c`/`-s` 承诺域（B179：B174 `--format` + B176 `--tools` 同族）：唯一消费点是 analyze 的会话消解（B178）与裸旗标自消费分支；`version`/`help`/`tui` 的忽略系本契约明示；其余命令（doctor/session list/completion/worktree/server lsp·daemon·schema/permission rules）带旗 → **1**（静默吞旗是 bug；最锋利一腿：`-s foo server daemon` 带死旗标照常起服务监听）。
 
 路径解析委托 `session.LoadSession` / 新建 + `SaveMeta`；cli **不**手写 jsonl。
 

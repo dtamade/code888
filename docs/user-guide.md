@@ -23,6 +23,7 @@ make code888            # 产物 build/bin/code888
 | `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown）；`--tools` 开内置工具面；重复 `--addr`/`--port`/`--uds` 或显式空 `--addr`/`--uds` → 退出 1；`--uds` 与 `--addr`/`--port` 同传 → 退出 1（UDS 恒胜，addr/port 会静默失效） |
 | `code888 server schema [--out <path>]` | 输出 JSON-RPC JSON Schema；`--out` 指定文件（写后打印路径），缺省打印到 stdout；重复 `--out`/显式空值 → 退出 1；落盘失败 → 退出 2（无 backtrace） |
 | `code888 doctor` | **环境自检**：core 路径 / 构建 / 密钥 / config 层链诊断；`--format json` 输出 schema 化 |
+| `code888 permission rules` | **权限审计导出**：D33 行协议（profile/rules/learned/external_ask/doom_threshold），M11 `--allow/--deny` 优先；恒退出 0；多余参数/非 plain `--format` → 退出 1 |
 | `code888 completion bash|zsh` | **shell 补全脚本生成** |
 | `code888 worktree list` | **托管树列表**：cwd 所在仓库 `.code888/worktrees/` 注册表，`id  path` 逐行（v1 仅 plain；树内启动自动归一主仓；多余位置参数 → 退出 1） |
 | `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **建托管树**：缺省 `--materializer auto`（=linked）；重名自动加后缀；打印 `created <id> <path>`；坏 ref → 退出 2；重复 `--ref`/`--materializer` → 退出 1；显式空值 → 退出 1（与缺省 auto 区分） |
@@ -42,9 +43,10 @@ make code888            # 产物 build/bin/code888
 - `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
 - `--tools`：装配 Phase 3 工具集（仅 analyze 与 `server lsp`/`server daemon` 消费；域外带旗 → 退出 1；exec 仍受白名单裁决）
 - `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/session list 仅 plain|json，jsonl → 退出 1；worktree v1 仅 plain，显式传 json/jsonl → 退出 1；其余命令带非 plain `--format` → 退出 1；重复 `--format` → 退出 1）
-- `--allow/--deny <class…>`：权限规则参数（仅 analyze 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
+- `--allow/--deny <class…>`：权限规则参数（analyze 与 `permission rules` 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
 - `--output-last-message`：只打印末条 assistant（B177：解析即剥离，plain 缺省本就只打末条；analyze 外带旗 → 退出 1）
 - `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；仅 analyze 消费，缺省 fake；未知名/缺 key/显式空 → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量；B188：生效名记入会话，同会话续跑（`-c`/`-r`/`-s`）omit 即继承不断模型，显式与记录冲突 → 退出 1）
+- `model.small_provider`：config 键（P2 刀 12：cheap 路提供方名，仅 analyze 消费；未配则压缩走主路；坏名 → 退出 1；例：`[model]` 下 `small_provider = "fake"`）
 - `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）
 
 ## 3. 退出码

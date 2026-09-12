@@ -46,6 +46,7 @@ const
   ccWorktreeCreate = code888.cli.base.ccWorktreeCreate;
   ccWorktreeRemove = code888.cli.base.ccWorktreeRemove;
   ccWorktreeApply = code888.cli.base.ccWorktreeApply;
+  ccPermissionRules = code888.cli.base.ccPermissionRules;
   ccUnknown = code888.cli.base.ccUnknown;
   csmNone = code888.cli.base.csmNone;
   csmContinue = code888.cli.base.csmContinue;
@@ -473,10 +474,15 @@ begin
     WriteLn(StdErr, 'error: --format is only supported by analyze, doctor, session list and worktree');
     Exit(1);
   end;
-  if ((AllowCls <> []) or (DenyCls <> []) or OutputLastMessage) and
-    (Cmd <> ccAnalyze) then
+  if ((AllowCls <> []) or (DenyCls <> [])) and
+    not (Cmd in [ccAnalyze, ccPermissionRules]) then
   begin
-    WriteLn(StdErr, 'error: --allow/--deny/--output-last-message is only supported by analyze');
+    WriteLn(StdErr, 'error: --allow/--deny is only supported by analyze and permission rules');
+    Exit(1);
+  end;
+  if OutputLastMessage and (Cmd <> ccAnalyze) then
+  begin
+    WriteLn(StdErr, 'error: --output-last-message is only supported by analyze');
     Exit(1);
   end;
   if ToolsWanted and not (Cmd in [ccAnalyze, ccServerLsp, ccServerDaemon]) then
@@ -531,8 +537,13 @@ begin
     WriteLn(StdErr, 'error: export takes no --format (single JSON document)');
     Exit(1);
   end;
+  if (Cmd = ccPermissionRules) and (Fmt <> 'plain') then
+  begin
+    WriteLn(StdErr, 'error: permission rules takes no --format (plain text audit export)');
+    Exit(1);
+  end;
   if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor, ccSessionList,
-    ccWorktreeList]) and
+    ccWorktreeList, ccPermissionRules]) and
     (Length(Rest) > 0) then
   begin
     case Cmd of
@@ -541,6 +552,7 @@ begin
       ccServerLsp: WriteLn(StdErr, 'error: server lsp takes no arguments');
       ccDoctor: WriteLn(StdErr, 'error: doctor takes no arguments');
       ccWorktreeList: WriteLn(StdErr, 'error: worktree list takes no arguments');
+      ccPermissionRules: WriteLn(StdErr, 'error: permission rules takes no arguments');
     else
       WriteLn(StdErr, 'error: session list takes no arguments');
     end;
@@ -603,6 +615,8 @@ begin
       Exit(CliWorktreeRemove(Rest));
     ccWorktreeApply:
       Exit(CliWorktreeApply(Rest));
+    ccPermissionRules:
+      Exit(CliPermissionRules(AllowCls, DenyCls, ProfileParsed, Cfg));
     ccUnknown:
       begin
         WriteLn(StdErr, 'error: unknown command');

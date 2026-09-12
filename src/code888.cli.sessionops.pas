@@ -8,6 +8,11 @@ unit code888.cli.sessionops;
 
 interface
 
+uses
+  code888.config,
+  code888.workspace.permission,
+  code888.cli.base;
+
 function CliResume(const SessId: string): Integer;
 function CliContinue: Integer;
 function CliSessionId(const SessId: string): Integer;
@@ -18,6 +23,10 @@ function CliExport(const ARest: array of string;
   const AShareCfg: string): Integer;
 function CliDoctor(const Fmt: string): Integer;
 function CliCompletion(const ARest: array of string): Integer;
+{ P2（surpass-final §5 刀 1）：permission rules 输出面（D33 审计导出行协议；
+  M11 --allow/--deny 经 AAllowCls/ADenyCls 优先；零会话依赖，恒退出 0） }
+function CliPermissionRules(const AAllowCls, ADenyCls: TPClassSet;
+  const AProfile: TPermissionProfile; ACfg: TConfig): Integer;
 
 implementation
 
@@ -27,7 +36,6 @@ uses
   code888.cli.parse,
   code888.session,
   code888.session.export,
-  code888.cli.base,
   code888.cli.format,
   code888.cli.support;
 
@@ -245,6 +253,15 @@ begin
     Exit(0);
   end;
   WriteLn(Doc);
+  Result := 0;
+end;
+
+{ P2（surpass-final §5 刀 1）：permission rules 输出面实现 }
+function CliPermissionRules(const AAllowCls, ADenyCls: TPClassSet;
+  const AProfile: TPermissionProfile; ACfg: TConfig): Integer;
+begin
+  Write(ExportPermRules(BuildAnalyzePermissionContext(AAllowCls, ADenyCls,
+    AProfile, ACfg)));
   Result := 0;
 end;
 

@@ -47,6 +47,7 @@ type
     ccWorktreeCreate, // code888 worktree create <name> [--ref][--materializer]（B154）
     ccWorktreeRemove, // code888 worktree remove <id>（B154）
     ccWorktreeApply,  // code888 worktree apply <id> [--mode]（B172）
+    ccPermissionRules, // code888 permission rules（P2 刀 1：D33 审计导出行协议，恒退出 0）
     ccUnknown        // 未知子命令 → 退出 1
   );
 ```
@@ -73,6 +74,7 @@ function RunCli(args: array of string): int;
 8. 匹配 `session list` → 返回 `ccSessionList`（D19：当前 workspace-key 会话列表）
 8b. 匹配 `export` → 返回 `ccExport`（刀 18：`--session` 必需；脱敏默认开/`--raw` 显式关/`--out` 落盘/`--share-link` 走分享三态门恒拒；退出 0/1/2/3）
 9. 匹配 `worktree list|create|remove|apply` → 返回 `ccWorktreeList`/`ccWorktreeCreate`/`ccWorktreeRemove`/`ccWorktreeApply`（B154/B172：cwd 仓库托管树；参数语义各分支严格校验）
+9b. 匹配 `permission rules` → 返回 `ccPermissionRules`（P2 刀 1：零参数，多余参数 → 1；M11 `--allow/--deny` 经上下文优先；恒退出 0）
 10. 匹配 `version` → 返回 `ccVersion`
 11. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
 12. 无法匹配 → 输出错误信息，返回 1

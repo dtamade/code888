@@ -32,7 +32,9 @@ uses
   nextpas.core.text,
   code888.version,
   code888.protocol,
+  code888.provider,
   code888.provider.assemble,
+  code888.provider.routing,
   code888.runtime,
   code888.runtime.env,
   code888.session,
@@ -57,6 +59,9 @@ var
   RecProfileN, RecModeN, ARecText, AReqText, ANoteText: string;
   RecText, ReqText: string;
   EffProviderName, ProvDriftNote: string;
+  SmallProviderName: string;
+  MainProv, SmallProv: TLLMProvider;
+  Router: TModelRouter;
   EffProfileParsed: TPermissionProfile;
   EffSandboxStr: string;
   MatchOK: Boolean;
@@ -192,12 +197,37 @@ begin
   Rt := TRuntime.Create;
   try
     try
-      Rt.SetProvider(ResolveNamedProvider(EffProviderName));
+      MainProv := ResolveNamedProvider(EffProviderName);
+      Rt.SetProvider(MainProv);
     except
       on E: EInvalidArgument do
       begin
         WriteLn(StdErr, 'error: --provider ', E.Message);
         Exit(1);
+      end;
+    end;
+    { P2（surpass-final §5 刀 12）：CLI 装配——model.small_provider 具名 small 路，
+      CompactionProvider = summary 路由；未配保持 nil（=主）；坏名 fail-closed 1 }
+    SmallProviderName := '';
+    if ACfg <> nil then
+      SmallProviderName := ACfg.GetStr('model.small_provider');
+    if SmallProviderName <> '' then
+    begin
+      try
+        SmallProv := ResolveNamedProvider(SmallProviderName);
+      except
+        on E: EInvalidArgument do
+        begin
+          WriteLn(StdErr, 'error: model.small_provider ', E.Message);
+          Exit(1);
+        end;
+      end;
+      Router := TModelRouter.Create(MainProv);
+      try
+        Router.SetSmallProvider(SmallProv);
+        Rt.SetCompactionProvider(Router.CompactionProvider);
+      finally
+        Router.Free;
       end;
     end;
     if ACfg <> nil then

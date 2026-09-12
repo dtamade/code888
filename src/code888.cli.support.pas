@@ -56,7 +56,7 @@ begin
     'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms',
     'provider.rate_per_second', 'provider.rate_burst',
     'provider.throttle_max_wait_ms', 'provider.fallback',
-    'provider.hedge_delay_ms',
+    'provider.hedge_delay_ms', 'model.small_provider',
     'permission.profile', 'tools.exec_timeout_ms',
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
@@ -178,6 +178,11 @@ begin
       R := SchemaRule(Keys[I], cvInt);
       R.Min := 0;
       R.Max := 60000;
+    end
+    { P2（surpass-final §5 刀 12）：small 路提供方名（具名装配；坏名 fail-closed 由装配点拒） }
+    else if Keys[I] = 'model.small_provider' then
+    begin
+      R := SchemaRule(Keys[I], cvStr);
     end
     else
     begin

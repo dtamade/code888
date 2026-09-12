@@ -30,6 +30,7 @@ type
     ccWorktreeCreate,
     ccWorktreeRemove,
     ccWorktreeApply,
+    ccPermissionRules,
     ccUnknown
   );
 
