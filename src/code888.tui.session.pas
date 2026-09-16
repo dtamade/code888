@@ -3386,63 +3386,44 @@ var
   LHandled: Boolean;
   LSel: string;
 begin
-  { B3a confirm 模态：worker 阻塞待应答。y/Y/Enter 批准，n/N/Esc 拒绝；
-    其余键忽略；Ctrl 组合穿透下方原有键路（Ctrl+C → taCancel → 桥
-    deny 待决 + 中断 turn，不在此吞键） }
-  if FConfirmOpen and not (kmCtrl in AEv.Modifiers) then
-  begin
-    { B69：拒绝理由输入态（n 进入；字符累积/退格删/Enter 提交/Esc 空拒绝） }
-    if FConfirmFeedbackMode then
-    begin
-      case AEv.Code of
-        kcChar:
-          begin
-            { S43 搜索框同构：可显示字符 UTF-8 累积，200 字节 cap }
-            if AEv.Ch >= 32 then
-            begin
-              if System.Length(FConfirmFeedback) < kConfirmFeedbackMax then
-                FConfirmFeedback := FConfirmFeedback +
-                  UTF8EncodeToStr(AEv.Ch);
-            end;
-            Exit(0);
-          end;
-        kcBackspace:
-          begin
-            if System.Length(FConfirmFeedback) > 0 then
-              FConfirmFeedback := System.Copy(FConfirmFeedback, 1,
-                System.Length(FConfirmFeedback) - 1);
-            Exit(0);
-          end;
-        kcEnter:
-          Exit(SubmitConfirmDeny(AEffects));
-        kcEsc:
-          begin
-            FConfirmFeedback := '';
-            Exit(EmitConfirmAnswer(False, AEffects));
-          end;
-      else
+  { B3a confirm 模态键路：决策单源见 session.input（SessionConfirmKeyOp
+    纯决策）；本方法仅持锁执行（字符累积/退格/提交/应答/进理由态）。
+    worker 阻塞待应答：y/Y/Enter 批准，n/N/Esc 拒绝；其余键忽略；
+    Ctrl 组合穿透下方原有键路（Ctrl+C → taCancel → 桥 deny 待决 +
+    中断 turn，不在此吞键）。 }
+  case SessionConfirmKeyOp(FConfirmOpen, FConfirmFeedbackMode, AEv,
+    FConfirmFeedback, kConfirmFeedbackMax) of
+    ckoAppendChar:
+      begin
+        { S43 搜索框同构：可显示字符 UTF-8 累积，200 字节 cap（决策已守卫）。 }
+        FConfirmFeedback := FConfirmFeedback + UTF8EncodeToStr(AEv.Ch);
         Exit(0);
       end;
-    end;
-    case AEv.Code of
-      kcChar:
-        if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
-          Exit(EmitConfirmAnswer(True, AEffects))
-        else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
-        begin
-          FConfirmFeedbackMode := True;
-          FConfirmFeedback := '';
-          Exit(0);
-        end
-        else
-          Exit(0);
-      kcEnter:
-        Exit(EmitConfirmAnswer(True, AEffects));
-      kcEsc:
+    ckoBackspace:
+      begin
+        FConfirmFeedback := System.Copy(FConfirmFeedback, 1,
+          System.Length(FConfirmFeedback) - 1);
+        Exit(0);
+      end;
+    ckoSubmitDeny:
+      Exit(SubmitConfirmDeny(AEffects));
+    ckoAbortDeny:
+      begin
+        FConfirmFeedback := '';
         Exit(EmitConfirmAnswer(False, AEffects));
-    else
+      end;
+    ckoApprove:
+      Exit(EmitConfirmAnswer(True, AEffects));
+    ckoEnterFeedback:
+      begin
+        FConfirmFeedbackMode := True;
+        FConfirmFeedback := '';
+        Exit(0);
+      end;
+    ckoDeny:
+      Exit(EmitConfirmAnswer(False, AEffects));
+    ckoIgnore:
       Exit(0);
-    end;
   end;
   { Wave 4 刀 13：复核 overlay 开时独占键路（y/s/n/Esc + j/k/space；
     其余忽略；Esc=abort 经 ReviewKey 产决策 effect） }

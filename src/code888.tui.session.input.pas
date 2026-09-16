@@ -17,8 +17,24 @@ unit code888.tui.session.input;
 interface
 
 uses
+  nextpas.core.tui.event,
   code888.tui.port,
   code888.tui.slash;
+
+type
+  { confirm 模态键路决策（ApplyEvent 首分支单源；facet 纯决策零副作用，
+    持有者据此执行唯一副作用：字符累积/退格/提交/应答/进理由态）。
+    ckoPass = 非 confirm 域或 Ctrl 穿透 → 落后续共享键路；
+    ckoIgnore = 吞键零 effect；其余为唯一执行动作。 }
+  TSessionConfirmKeyOp = (ckoPass, ckoIgnore, ckoAppendChar,
+    ckoBackspace, ckoSubmitDeny, ckoAbortDeny, ckoApprove,
+    ckoEnterFeedback, ckoDeny);
+
+{ confirm 键路决策（const 事件/串零拷贝只读；cap 字节上限调用方传入，
+  与 SubmitConfirmDeny 归一化同 cap；坏参收敛 ckoPass/ckoIgnore）。 }
+function SessionConfirmKeyOp(AConfirmOpen, AFeedbackMode: Boolean;
+  const AEv: TKeyEvent; const AFeedback: string;
+  ACapBytes: Integer): TSessionConfirmKeyOp;
 
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
@@ -121,6 +137,52 @@ var
 begin
   SessionSlashBuild(AFilter, 0, LMatched, LGroups, LSel);
   Result := System.Length(LMatched);
+end;
+
+function SessionConfirmKeyOp(AConfirmOpen, AFeedbackMode: Boolean;
+  const AEv: TKeyEvent; const AFeedback: string;
+  ACapBytes: Integer): TSessionConfirmKeyOp;
+begin
+  { 非 confirm 域或 Ctrl 穿透 → 落后续共享键路。 }
+  if (not AConfirmOpen) or (kmCtrl in AEv.Modifiers) then
+    Exit(ckoPass);
+  if AFeedbackMode then
+  begin
+    case AEv.Code of
+      kcChar:
+        if (AEv.Ch >= 32) and
+          (System.Length(AFeedback) < ACapBytes) then
+          Exit(ckoAppendChar)
+        else
+          Exit(ckoIgnore);
+      kcBackspace:
+        if AFeedback <> '' then
+          Exit(ckoBackspace)
+        else
+          Exit(ckoIgnore);
+      kcEnter:
+        Exit(ckoSubmitDeny);
+      kcEsc:
+        Exit(ckoAbortDeny);
+    else
+      Exit(ckoIgnore);
+    end;
+  end;
+  case AEv.Code of
+    kcChar:
+      if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
+        Exit(ckoApprove)
+      else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
+        Exit(ckoEnterFeedback)
+      else
+        Exit(ckoIgnore);
+    kcEnter:
+      Exit(ckoApprove);
+    kcEsc:
+      Exit(ckoDeny);
+  else
+    Exit(ckoIgnore);
+  end;
 end;
 
 end.
