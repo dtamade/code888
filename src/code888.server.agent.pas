@@ -108,6 +108,14 @@ type
       上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
       （非递归 → 重入死锁）。 }
     FSubMut: INativeMutex;
+    { P0-2 窄临界区耗时计数（FTableMut 守护；锁内累加，读端快照） }
+    FCreateSlowPaths: Integer;
+    FCreateContentionHits: Integer;
+    FCreateIoMsTotal: Int64;
+    FCreateLockMsTotal: Int64;
+    FReloadCount: Integer;
+    FReloadIoMsTotal: Int64;
+    FReloadLockMsTotal: Int64;
     function HasSubKind(const AKind: string): Boolean;
     function FindDocUnlocked(const AUri: string): Integer;
     function FindDoc(const AUri: string): Integer;
@@ -121,6 +129,10 @@ type
       AExplicitIdentity: Boolean = False): TAgentEntryHandle;
     function EnsureProvider: TLLMProvider;
     procedure ApplyEntryTools(const AEntry: TAgentEntryHandle);
+    procedure ApplyEntryToolsLocal(var AEntry: TAgentEntry);
+    procedure BindLocal(var AEntry: TAgentEntry;
+      AExplicitIdentity: Boolean = False);
+    procedure FreeLocal(var AEntry: TAgentEntry);
     procedure BindEntry(const AEntry: TAgentEntryHandle;
       AExplicitIdentity: Boolean = False);
     procedure ReloadEntry(const AEntry: TAgentEntryHandle;
@@ -227,6 +239,14 @@ type
       ppReadOnly fail-closed——诊断/门测锚点，装配点同源单点提取） }
     function PermissionProfile: TPermissionProfile;
     procedure EmitEvent(const ASessId, AKind, APayload: string);
+    { P0-2 窄临界区可观测（快照读；FTableMut 短持） }
+    function CreateSlowPaths: Integer;
+    function CreateContentionHits: Integer;
+    function CreateIoMsTotal: Int64;
+    function CreateLockMsTotal: Int64;
+    function ReloadCount: Integer;
+    function ReloadIoMsTotal: Int64;
+    function ReloadLockMsTotal: Int64;
     procedure HandleHook(const ACtx: THookContext);
     procedure Handle(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
@@ -523,7 +543,7 @@ begin
   FProviderOverride := AProvider;
 end;
 
-procedure TAgentServer.ApplyEntryTools(const AEntry: TAgentEntryHandle);
+procedure TAgentServer.ApplyEntryToolsLocal(var AEntry: TAgentEntry);
 begin
   if FToolsEnabled then
   begin
@@ -531,14 +551,90 @@ begin
       （nil → ppUnspecified，与旧 DefaultPermissionContext 行为等价）+ 白名单
       键；server 无交互渠道，档位直接生效（对齐 cli 直跑语义，warning 由
       cli 启动层打一次） }
-    FEntries[AEntry].Rt.EnablePhase3Tools(
+    AEntry.Rt.EnablePhase3Tools(
       code888.runtime.env.BuildDefaultPermissionContext(code888.runtime.env.PermissionProfileFromConfig(FConfig), FConfig));
-    FEntries[AEntry].Rt.SetConfirmCallback(@DefaultServerConfirm);
+    AEntry.Rt.SetConfirmCallback(@DefaultServerConfirm);
   end
   else
   begin
-    FEntries[AEntry].Rt.SetTools([]);
-    FEntries[AEntry].Rt.SetConfirmCallback(nil);
+    AEntry.Rt.SetTools([]);
+    AEntry.Rt.SetConfirmCallback(nil);
+  end;
+end;
+
+procedure TAgentServer.ApplyEntryTools(const AEntry: TAgentEntryHandle);
+begin
+  ApplyEntryToolsLocal(FEntries[AEntry]);
+end;
+
+{ P0-2 窄临界区可观测快照 }
+function TAgentServer.CreateSlowPaths: Integer;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FCreateSlowPaths;
+  finally
+    FTableMut.Release;
+  end;
+end;
+
+function TAgentServer.CreateContentionHits: Integer;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FCreateContentionHits;
+  finally
+    FTableMut.Release;
+  end;
+end;
+
+function TAgentServer.CreateIoMsTotal: Int64;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FCreateIoMsTotal;
+  finally
+    FTableMut.Release;
+  end;
+end;
+
+function TAgentServer.CreateLockMsTotal: Int64;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FCreateLockMsTotal;
+  finally
+    FTableMut.Release;
+  end;
+end;
+
+function TAgentServer.ReloadCount: Integer;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FReloadCount;
+  finally
+    FTableMut.Release;
+  end;
+end;
+
+function TAgentServer.ReloadIoMsTotal: Int64;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FReloadIoMsTotal;
+  finally
+    FTableMut.Release;
+  end;
+end;
+
+function TAgentServer.ReloadLockMsTotal: Int64;
+begin
+  FTableMut.Acquire;
+  try
+    Result := FReloadLockMsTotal;
+  finally
+    FTableMut.Release;
   end;
 end;
 
@@ -591,64 +687,149 @@ function TAgentServer.CreateOrGet(const AId, ARoot: string;
   AExplicitIdentity: Boolean): TAgentEntryHandle;
 var
   N: Integer;
-  Sess: TSession;
-  Rt: TRuntime;
+  Local: TAgentEntry;
+  HasLocal: Boolean;
+  T0, T1, L0, L1: QWord;
+  IoMs: Int64;
 begin
-  { P9: 整体持表锁——SetLength 扩容会重分配数组，与其它线程的 FindUnlocked/
-    ReloadEntry 竞争；OpenOrCreateSession 含 IO，但 create 为低频路径。 }
+  { P0-2 快路径：锁内仅 Find（无 IO/创建），耗时计入 CreateLockMsTotal }
+  L0 := GetTickCount64;
+  FTableMut.Acquire;
+  try
+    Result := FindUnlocked(AId);
+    L1 := GetTickCount64;
+    FCreateLockMsTotal := FCreateLockMsTotal + Int64(L1 - L0);
+    if Result >= 0 then
+      Exit(Result);
+  finally
+    FTableMut.Release;
+  end;
+  { 慢路径：磁盘 IO + 创建 + 绑定全在锁外；字符串仅引用计数复用 }
+  T0 := GetTickCount64;
+  Local.FId := '';
+  Local.FSess := nil;
+  Local.FRt := nil;
+  Local.FHooks := nil;
+  Local.FLoadedEvents := 0;
+  HasLocal := False;
+  try
+    Local.FId := AId;
+    Local.FSess := OpenOrCreateSession(FHome, ARoot, AId);
+    Local.FRt := TRuntime.Create;
+    Local.FLoadedEvents := Local.FSess.EventCount;
+    BindLocal(Local, AExplicitIdentity);
+    HasLocal := True;
+  except
+    FreeLocal(Local);
+    raise;
+  end;
+  T1 := GetTickCount64;
+  IoMs := Int64(T1 - T0);
+  { 发布：双重检查，锁内仅 Find + SetLength + 赋值 }
+  L0 := GetTickCount64;
   FTableMut.Acquire;
   try
     Result := FindUnlocked(AId);
     if Result >= 0 then
-      Exit(Result);
-    { 有则载无则建（对齐 D23 -s 语义）}
-    Sess := OpenOrCreateSession(FHome, ARoot, AId);
-    Rt := TRuntime.Create;
-    N := Length(FEntries);
-    SetLength(FEntries, N + 1);
-    FEntries[N].FId := AId;
-    FEntries[N].FSess := Sess;
-    FEntries[N].FRt := Rt;
-    FEntries[N].FLoadedEvents := Sess.EventCount;
-    BindEntry(N, AExplicitIdentity);
-    Result := N;
+    begin
+      Inc(FCreateContentionHits);
+      L1 := GetTickCount64;
+      FCreateLockMsTotal := FCreateLockMsTotal + Int64(L1 - L0);
+      FCreateIoMsTotal := FCreateIoMsTotal + IoMs;
+    end
+    else
+    begin
+      N := Length(FEntries);
+      SetLength(FEntries, N + 1);
+      FEntries[N] := Local;
+      Local.FSess := nil;
+      Local.FRt := nil;
+      Local.FHooks := nil;
+      Result := N;
+      Inc(FCreateSlowPaths);
+      L1 := GetTickCount64;
+      FCreateLockMsTotal := FCreateLockMsTotal + Int64(L1 - L0);
+      FCreateIoMsTotal := FCreateIoMsTotal + IoMs;
+    end;
   finally
     FTableMut.Release;
   end;
+  if HasLocal and (Local.FSess <> nil) then
+    FreeLocal(Local);
 end;
 
 { M12 S13: 绑定入口公共过程（hooks 注册 + tools 装配 + BindSession）。
   顺序关键：先 SetHookRegistry 再 BindSession，否则 session_start 丢失
   （FireHook 遇 nil 静默）。通知帧先于 create 响应——同写顺序。 }
+procedure TAgentServer.BindLocal(var AEntry: TAgentEntry;
+  AExplicitIdentity: Boolean);
+begin
+  AEntry.FHooks := THookRegistry.Create;
+  try
+    AEntry.Hooks.RegisterHook(htPreToolUse, @AgentHookCallback, 'agent-server');
+    AEntry.Hooks.RegisterHook(htPostToolUse, @AgentHookCallback, 'agent-server');
+    AEntry.Hooks.RegisterHook(htSessionStart, @AgentHookCallback, 'agent-server');
+    AEntry.Hooks.RegisterHook(htSessionEnd, @AgentHookCallback, 'agent-server');
+    AEntry.Hooks.RegisterHook(htBudgetExhausted, @AgentHookCallback, 'agent-server');
+    AEntry.Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
+    AEntry.Rt.SetHookRegistry(AEntry.Hooks);
+    AEntry.Rt.BindSession(AEntry.Sess, False);
+    { M13 刀 12: config → runtime 全键——agent.* 预算/循环/压缩、
+      provider.retry_*、hooks.tool_gate 门档、tools.* 超时/沙箱与 cli/TUI
+      同源生效（BindSession 后、工具装配前，装配顺序对齐 TUI NewBound；
+      SetHookRegistry 已先 → tool_gate 键可达；nil config 无操作） }
+    AEntry.Rt.ApplyConfig(FConfig);
+    { M13 刀 14: 工具逻辑根装配——session root 非空才设（对齐 cli/TUI 刀 5
+      语义：工具 exec cwd 落逻辑根 + canonical 防护）；空 root（客户端未传）
+      保持现状零变化 }
+    if AEntry.Sess.Root <> '' then
+      AEntry.Rt.SetLogicalRoot(AEntry.Sess.Root);
+    ApplyEntryToolsLocal(AEntry);
+    { S-identity: config 派生执行上下文自动固化（对齐 TUI NewBound/刀 4；
+      显式请求在途时跳过——调用方比对后部分更新，拒收不写记录）。 }
+    if (not AExplicitIdentity) and (FConfig <> nil) then
+      AEntry.Sess.RecordExecContext(
+        PermissionProfileToStr(code888.runtime.env.PermissionProfileFromConfig(FConfig)),
+        SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox', 'none'))));
+  except
+    FreeLocal(AEntry);
+    raise;
+  end;
+end;
+
+procedure TAgentServer.FreeLocal(var AEntry: TAgentEntry);
+var
+  LRt: TRuntime;
+  LSess: TSession;
+  LHooks: THookRegistry;
+begin
+  LRt := AEntry.FRt;
+  LSess := AEntry.FSess;
+  LHooks := AEntry.FHooks;
+  AEntry.FRt := nil;
+  AEntry.FSess := nil;
+  AEntry.FHooks := nil;
+  AEntry.FId := '';
+  AEntry.FLoadedEvents := 0;
+  { Rt 不 owns session；先 Rt 后 Sess 后 Hooks（对齐 Destroy 顺序） }
+  try
+    if LRt <> nil then
+      LRt.Free;
+  finally
+    try
+      if LSess <> nil then
+        LSess.Free;
+    finally
+      if LHooks <> nil then
+        LHooks.Free;
+    end;
+  end;
+end;
+
 procedure TAgentServer.BindEntry(const AEntry: TAgentEntryHandle;
   AExplicitIdentity: Boolean);
 begin
-  FEntries[AEntry].FHooks := THookRegistry.Create;
-  FEntries[AEntry].Hooks.RegisterHook(htPreToolUse, @AgentHookCallback, 'agent-server');
-  FEntries[AEntry].Hooks.RegisterHook(htPostToolUse, @AgentHookCallback, 'agent-server');
-  FEntries[AEntry].Hooks.RegisterHook(htSessionStart, @AgentHookCallback, 'agent-server');
-  FEntries[AEntry].Hooks.RegisterHook(htSessionEnd, @AgentHookCallback, 'agent-server');
-  FEntries[AEntry].Hooks.RegisterHook(htBudgetExhausted, @AgentHookCallback, 'agent-server');
-  FEntries[AEntry].Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
-  FEntries[AEntry].Rt.SetHookRegistry(FEntries[AEntry].Hooks);
-  FEntries[AEntry].Rt.BindSession(FEntries[AEntry].Sess, False);
-  { M13 刀 12: config → runtime 全键——agent.* 预算/循环/压缩、
-    provider.retry_*、hooks.tool_gate 门档、tools.* 超时/沙箱与 cli/TUI
-    同源生效（BindSession 后、工具装配前，装配顺序对齐 TUI NewBound；
-    SetHookRegistry 已先 → tool_gate 键可达；nil config 无操作） }
-  FEntries[AEntry].Rt.ApplyConfig(FConfig);
-  { M13 刀 14: 工具逻辑根装配——session root 非空才设（对齐 cli/TUI 刀 5
-    语义：工具 exec cwd 落逻辑根 + canonical 防护）；空 root（客户端未传）
-    保持现状零变化 }
-  if FEntries[AEntry].Sess.Root <> '' then
-    FEntries[AEntry].Rt.SetLogicalRoot(FEntries[AEntry].Sess.Root);
-  ApplyEntryTools(AEntry);
-  { S-identity: config 派生执行上下文自动固化（对齐 TUI NewBound/刀 4；
-    显式请求在途时跳过——调用方比对后部分更新，拒收不写记录）。 }
-  if (not AExplicitIdentity) and (FConfig <> nil) then
-    FEntries[AEntry].Sess.RecordExecContext(
-      PermissionProfileToStr(code888.runtime.env.PermissionProfileFromConfig(FConfig)),
-      SandboxModeToStr(ParseSandboxMode(FConfig.GetStr('tools.sandbox', 'none'))));
+  BindLocal(FEntries[AEntry], AExplicitIdentity);
 end;
 
 { M12 S13: 从磁盘重建入口（reload）——旧 Sess/Rt/Hooks 释放后换新并重绑定。
@@ -656,26 +837,65 @@ end;
 procedure TAgentServer.ReloadEntry(const AEntry: TAgentEntryHandle;
   AExplicitIdentity: Boolean);
 var
-  Sess: TSession;
-  Rt: TRuntime;
+  Root, Id: string;
+  NewLocal, OldLocal: TAgentEntry;
+  T0, T1, L0, L1: QWord;
+  IoMs: Int64;
 begin
-  { P9: 表锁内替换元素——gate 只串行同 session 的连接，cancel 分支（gate 外）
-    并发读 FEntries[AEntry].Rt；Rt 是 class 引用无引用计数，替换必须与读取互斥。 }
+  { P0-2 快照：锁内仅复制 Root/Id（引用计数复用，零磁盘 IO） }
+  L0 := GetTickCount64;
   FTableMut.Acquire;
   try
-    Sess := OpenOrCreateSession(FHome, FEntries[AEntry].Sess.Root, FEntries[AEntry].Id);
-    Rt := TRuntime.Create;
-    { Rt 不 owns session；先 Rt 后 Sess 后 Hooks（对齐 Destroy 顺序） }
-    FEntries[AEntry].Rt.Free;
-    FEntries[AEntry].Sess.Free;
-    FEntries[AEntry].Hooks.Free;
-    FEntries[AEntry].FSess := Sess;
-    FEntries[AEntry].FRt := Rt;
-    FEntries[AEntry].FLoadedEvents := Sess.EventCount;
-    BindEntry(AEntry, AExplicitIdentity);
+    Root := FEntries[AEntry].Sess.Root;
+    Id := FEntries[AEntry].Id;
+    L1 := GetTickCount64;
+    FReloadLockMsTotal := FReloadLockMsTotal + Int64(L1 - L0);
   finally
     FTableMut.Release;
   end;
+  { 锁外重建：磁盘 IO + 创建 + 绑定；失败时旧入口不动 }
+  T0 := GetTickCount64;
+  NewLocal.FId := '';
+  NewLocal.FSess := nil;
+  NewLocal.FRt := nil;
+  NewLocal.FHooks := nil;
+  NewLocal.FLoadedEvents := 0;
+  try
+    NewLocal.FId := Id;
+    NewLocal.FSess := OpenOrCreateSession(FHome, Root, Id);
+    NewLocal.FRt := TRuntime.Create;
+    NewLocal.FLoadedEvents := NewLocal.FSess.EventCount;
+    BindLocal(NewLocal, AExplicitIdentity);
+  except
+    FreeLocal(NewLocal);
+    raise;
+  end;
+  T1 := GetTickCount64;
+  IoMs := Int64(T1 - T0);
+  { 锁内替换：仅引用交换 + 计数，无 IO 创建 }
+  OldLocal.FId := '';
+  OldLocal.FSess := nil;
+  OldLocal.FRt := nil;
+  OldLocal.FHooks := nil;
+  OldLocal.FLoadedEvents := 0;
+  L0 := GetTickCount64;
+  FTableMut.Acquire;
+  try
+    OldLocal := FEntries[AEntry];
+    FEntries[AEntry] := NewLocal;
+    NewLocal.FSess := nil;
+    NewLocal.FRt := nil;
+    NewLocal.FHooks := nil;
+    Inc(FReloadCount);
+    L1 := GetTickCount64;
+    FReloadLockMsTotal := FReloadLockMsTotal + Int64(L1 - L0);
+    FReloadIoMsTotal := FReloadIoMsTotal + IoMs;
+  finally
+    FTableMut.Release;
+  end;
+  { 锁外释放旧实例（含落盘 Flush，禁入临界区） }
+  FreeLocal(OldLocal);
+  FreeLocal(NewLocal);
 end;
 
 { S-identity: 显式身份比对/记录/装配（对齐 cli 刀 7：仅校验显式维，
