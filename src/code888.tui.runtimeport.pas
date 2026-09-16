@@ -40,8 +40,14 @@ type
   TTuiWorkspaceInfo = code888.tui.port.TTuiWorkspaceInfo;
   TStreamPhase = code888.tui.port.TStreamPhase;
 
+  { t14b 桥错误面可观测：TUI 本地分类码（不改 runtime/provider 转圈逻辑；
+    仅桥内 turn/optimize 失败分类 + 内存日志；热路径零新增分配） }
+  TTuiBridgeErr = (tbeNone, tbeTurnCore, tbeTurnUnknown, tbeFinishCore,
+    tbeOptimizeNoRuntime, tbeOptimizeFailed, tbeOptimizeException);
+
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
-  TRuntimeBridge = class(TInterfacedObject, IRuntimePort)
+  TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
+    IWorkspacePort, IWorkspaceRead, IRuntimePort)
   private
     FHome: string;
     FRoot: string;
@@ -61,6 +67,9 @@ type
     FStream: TStreamTail;
     FBusy: Boolean;
     FError: string;
+    FErrCode: TTuiBridgeErr;
+    FErrLog: array of string;
+    FErrCount: Integer;
     FQuit: Boolean;
     FPool: IThreadPool;
     { 优化通道分组（S33b：独立版本队列，不占 turn 锁；provider 由 runtime 持有） }
@@ -146,8 +155,16 @@ type
     procedure SaveUiFoldState(const AIds: array of string);
     { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
     function WorkspaceInfo: TTuiWorkspaceInfo;
+    { t14a 只读仓储面（IWorkspaceRead；复用 core git 只读，不触 workspace 写路径；不抛） }
+    function RepoDiscover(const AStartPath: string): string;
+    function DiffQuery(const AWorkRoot, ARef: string;
+      out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
     property IsBusy: Boolean read FBusy;
     property ErrorText: string read FError;
+    { t14b：桥本地分类码 + 环形内存日志（UI 诊断可读；锁内读） }
+    function LastErrorCode: TTuiBridgeErr;
+    function ErrorLogCount: Integer;
+    function ErrorLogAt(AIdx: Integer): string;
     property QuitRequested: Boolean read FQuit;
     { 刀 21：会话根/home（OSC 8 链接检测的路径基准）}
     property SessionRoot: string read FRoot;
@@ -165,6 +182,9 @@ type
   trim → 绝对化 → 去尾分隔符；调用方空参前置守卫）。
   接口暴露仅供门测直驱契约，生产调用仍走 MoveSessionById。 }
 function NormalizeMoveDstRoot(const APath: string): string;
+
+{ t14b 桥错误面诊断串（纯函数；门测直驱契约）。 }
+function TuiBridgeErrToStr(ACode: TTuiBridgeErr): string;
 
 { 词法根内判定经 cells 本地单源（core.path 纯串；门测 parity 面）。 }
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean;
@@ -191,6 +211,80 @@ uses
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean; inline;
 begin
   Result := CellPathWithinRoot(ARoot, APath);
+end;
+
+{ t14b 错误面：分类码→稳定诊断串（UI 日志/断言可读；纯函数无异常）。 }
+function TuiBridgeErrToStr(ACode: TTuiBridgeErr): string;
+begin
+  case ACode of
+    tbeNone: Result := 'none';
+    tbeTurnCore: Result := 'turn_core';
+    tbeTurnUnknown: Result := 'turn_unknown';
+    tbeFinishCore: Result := 'finish_core';
+    tbeOptimizeNoRuntime: Result := 'optimize_no_runtime';
+    tbeOptimizeFailed: Result := 'optimize_failed';
+    tbeOptimizeException: Result := 'optimize_exception';
+  else
+    Result := 'unknown';
+  end;
+end;
+
+{ t14b 错误面 free 缝：异常→本地分类码 + 诊断串（不抛；零新依赖）。
+  EAbort/取消类向上归 unknown（调用方按拒绝/中断收尾，不误标失败码）。 }
+function BridgeClassifyTurnErr(E: TObject; out ADetail: string): TTuiBridgeErr;
+begin
+  if E = nil then
+  begin
+    ADetail := '';
+    Exit(tbeTurnUnknown);
+  end;
+  if E is nextpas.core.base.ECore then
+  begin
+    ADetail := nextpas.core.base.ECore(E).Message;
+    Exit(tbeTurnCore);
+  end;
+  if E is nextpas.core.exception.Exception then
+  begin
+    ADetail := nextpas.core.exception.Exception(E).Message;
+    Exit(tbeTurnUnknown);
+  end;
+  ADetail := E.ClassName;
+  Result := tbeTurnUnknown;
+end;
+
+{ t14b 错误面 free 缝：桥锁内记错（分类码 + 文本 + 有界环形日志 32 条；
+  调用方已持 FLock；只复用既有串引用，无逐 delta 分配）。 }
+procedure BridgeNoteError(ABridge: TRuntimeBridge; ACode: TTuiBridgeErr;
+  const ADetail: string);
+const
+  kCap = 32;
+var
+  LLine: string;
+  LI: Integer;
+begin
+  ABridge.FErrCode := ACode;
+  if ACode = tbeNone then
+    ABridge.FError := ''
+  else if ADetail = '' then
+    ABridge.FError := '[' + TuiBridgeErrToStr(ACode) + ']'
+  else
+    ABridge.FError := '[' + TuiBridgeErrToStr(ACode) + '] ' + ADetail;
+  if ACode = tbeNone then
+    Exit;
+  LLine := ABridge.FError;
+  if ABridge.FErrCount < kCap then
+  begin
+    System.SetLength(ABridge.FErrLog, ABridge.FErrCount + 1);
+    ABridge.FErrLog[ABridge.FErrCount] := LLine;
+    Inc(ABridge.FErrCount);
+  end
+  else
+  begin
+    { 环形满：逐项前移（串托管引用须经赋值守引用计数，不可用 Move） }
+    for LI := 0 to kCap - 2 do
+      ABridge.FErrLog[LI] := ABridge.FErrLog[LI + 1];
+    ABridge.FErrLog[kCap - 1] := LLine;
+  end;
 end;
 
 { S33：补全目录基解析经 cells（相对按会话根；绝对/逃逸回落根；零拷贝透传） }
@@ -421,6 +515,150 @@ begin
   end;
 end;
 
+{ t14a 只读仓储 free 缝（桥方法仅编排委托；per-call 本地 manager 无共享态无锁；
+  仅 core git 只读面 Discover/Open/DiffWorkingTree，不触 workspace 写路径与
+  runtime/provider；空参/异常全收敛，不抛；零拷贝证据=单次 SetLength + 逐 hunk
+  Copy（O(hunks)，无逐 hunk 重配 O(n²)；Lines 引用拷贝 O(total)）） }
+function BridgeDiscoverRepo(const AStartPath: string): string;
+var
+  Mgr: IGitManager;
+begin
+  Result := '';
+  if AStartPath = '' then
+    Exit;
+  try
+    Mgr := NewGitManager;
+    if Mgr = nil then
+      Exit;
+    if not Mgr.Initialize then
+      Exit;
+    try
+      Result := Mgr.DiscoverRepository(AStartPath);
+    except
+      on E: ECore do
+        Result := '';
+      on E: ENextPasError do
+        Result := '';
+      on E: EGitError do
+        Result := '';
+      on E: Exception do
+        Result := '';
+    end;
+  except
+    on E: ECore do
+      Result := '';
+    on E: ENextPasError do
+      Result := '';
+    on E: Exception do
+      Result := '';
+  end;
+end;
+
+function BridgeQueryDiff(const AWorkRoot, ARef: string;
+  out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
+var
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  Ext: IGitRepositoryExt;
+  D: TGitDiff;
+  LRepoPath, LRef: string;
+  FI, HI, N, Total: Integer;
+begin
+  AHunks := nil;
+  AError := '';
+  Result := False;
+  if AWorkRoot = '' then
+  begin
+    AError := 'empty work root';
+    Exit;
+  end;
+  LRef := ARef;
+  if LRef = '' then
+    LRef := 'HEAD';
+  try
+    Mgr := NewGitManager;
+    if Mgr = nil then
+    begin
+      AError := 'git manager unavailable';
+      Exit;
+    end;
+    if not Mgr.Initialize then
+    begin
+      AError := 'git manager init failed';
+      Exit;
+    end;
+  except
+    on E: Exception do
+    begin
+      AError := 'git manager init failed';
+      Exit;
+    end;
+  end;
+  try
+    LRepoPath := Mgr.DiscoverRepository(AWorkRoot);
+  except
+    on E: Exception do
+    begin
+      AError := 'discover failed';
+      Exit;
+    end;
+  end;
+  if LRepoPath = '' then
+  begin
+    AError := 'not a git repository: ' + AWorkRoot;
+    Exit;
+  end;
+  try
+    Repo := Mgr.OpenRepository(LRepoPath);
+  except
+    on E: Exception do
+    begin
+      AError := 'open failed: ' + LRepoPath;
+      Exit;
+    end;
+  end;
+  if Repo = nil then
+  begin
+    AError := 'open failed: ' + LRepoPath;
+    Exit;
+  end;
+  try
+    Ext := Repo as IGitRepositoryExt;
+    D := Ext.DiffWorkingTree(LRef);
+  except
+    on E: Exception do
+    begin
+      AError := 'diff failed: ' + E.Message;
+      Exit;
+    end;
+  end;
+  Total := 0;
+  for FI := 0 to System.Length(D.Files) - 1 do
+    for HI := 0 to System.Length(D.Files[FI].Hunks) - 1 do
+      if System.Length(D.Files[FI].Hunks[HI].Lines) > 0 then
+        Inc(Total);
+  System.SetLength(AHunks, Total);
+  N := 0;
+  for FI := 0 to System.Length(D.Files) - 1 do
+    for HI := 0 to System.Length(D.Files[FI].Hunks) - 1 do
+    begin
+      if System.Length(D.Files[FI].Hunks[HI].Lines) = 0 then
+        Continue;
+      AHunks[N].FileOld := D.Files[FI].OldPath;
+      AHunks[N].FileNew := D.Files[FI].NewPath;
+      AHunks[N].OldStart := D.Files[FI].Hunks[HI].OldStart;
+      AHunks[N].OldCount := D.Files[FI].Hunks[HI].OldCount;
+      AHunks[N].NewStart := D.Files[FI].Hunks[HI].NewStart;
+      AHunks[N].NewCount := D.Files[FI].Hunks[HI].NewCount;
+      AHunks[N].Header := D.Files[FI].Hunks[HI].Header;
+      AHunks[N].Lines := Copy(D.Files[FI].Hunks[HI].Lines, 0,
+        System.Length(D.Files[FI].Hunks[HI].Lines));
+      Inc(N);
+    end;
+  AError := '';
+  Result := True;
+end;
+
 function BridgeAwaitConfirm(ABridge: TRuntimeBridge; out AApproved: Boolean;
   out AFeedback: string): Boolean;
 const
@@ -583,6 +821,19 @@ begin
   Result := WorkspaceViewToInfo(FWork);
 end;
 
+{ t14a 只读仓储面（无锁无共享态；重逻辑在 Bridge* free 缝，桥方法仅委托；
+  窄口注入可测：会话经 IWorkspaceRead 消费本桥；无 workspace 写路径） }
+function TRuntimeBridge.RepoDiscover(const AStartPath: string): string;
+begin
+  Result := BridgeDiscoverRepo(AStartPath);
+end;
+
+function TRuntimeBridge.DiffQuery(const AWorkRoot, ARef: string;
+  out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
+begin
+  Result := BridgeQueryDiff(AWorkRoot, ARef, AHunks, AError);
+end;
+
 { S41：读当前绑定会话 ui.json → FFold 缓存经 cells（不存在/坏文件/超帽 → 空；fail-soft）。 }
 procedure TRuntimeBridge.LoadUiFoldCache;
 begin
@@ -657,7 +908,7 @@ procedure TRuntimeBridge.RunTurnAsync(const AText: string);
 var
   Refs: TTuiImageRefs;
   Msg: TMessage;
-  LText, LUri: string;
+  LText, LUri, LDetail: string;
   I, LKept: Integer;
 
   { 单个占位符附件读取 → data URI；失败 False（调用方剥占位符） }
@@ -721,7 +972,7 @@ begin
     begin
       FLock.Acquire;
       try
-        FError := E.Message;
+        BridgeNoteError(Self, BridgeClassifyTurnErr(E, LDetail), LDetail);
       finally
         FLock.Release;
       end;
@@ -730,7 +981,7 @@ begin
     begin
       FLock.Acquire;
       try
-        FError := 'runtime error: ' + E.Message;
+        BridgeNoteError(Self, BridgeClassifyTurnErr(E, LDetail), LDetail);
       finally
         FLock.Release;
       end;
@@ -740,9 +991,23 @@ begin
     FinishTurn;
   except
     on E: ECore do
-      ;
+    begin
+      FLock.Acquire;
+      try
+        BridgeNoteError(Self, tbeFinishCore, nextpas.core.base.ECore(E).Message);
+      finally
+        FLock.Release;
+      end;
+    end;
     on E: ENextPasError do
-      ;
+    begin
+      FLock.Acquire;
+      try
+        BridgeNoteError(Self, tbeFinishCore, nextpas.core.exception.ENextPasError(E).Message);
+      finally
+        FLock.Release;
+      end;
+    end;
   end;
 end;
 
@@ -769,7 +1034,7 @@ begin
     if FBusy then
       Exit;                     { turn 进行中：忽略重入 }
     FBusy := True;
-    FError := '';
+    BridgeNoteError(Self, tbeNone, '');   { 新 turn 清诊断面（日志保留） }
     { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联 helper }
     { 锁内联清双通道（不可调 ClearStreamText——重入锁 EDEADLK，K65 教训） }
     if StreamTailClearDirty(FStream) then
@@ -855,25 +1120,57 @@ end;
 procedure TRuntimeBridge.RunOptimizeOnce(const AText: string);
 var
   LOk: Boolean;
-  LTrace: string;
+  LTrace, LDetail: string;
+  LCode: TTuiBridgeErr;
 begin
-  { 优化单回合经 runtime 门面（provider 由 runtime 持有；fail-soft 无抛穿透）。 }
+  { t14b 优化失败可诊断：分类码 + 诊断串落内存日志（UI 经 LastErrorCode/
+    ErrorLog* 读），不再吞异常；桥不抛（fail-soft 收口仍在桥内）。 }
   LOk := False;
   LTrace := '';
+  LDetail := '';
+  LCode := tbeNone;
   if FRuntime = nil then
   begin
     SetOptimizeDone('', False);
+    FLock.Acquire;
+    try
+      BridgeNoteError(Self, tbeOptimizeNoRuntime, 'no runtime bound');
+    finally
+      FLock.Release;
+    end;
     Exit;
   end;
   try
     LOk := FRuntime.BridgeOptimizeOnce(AText, LTrace);
     if not LOk then
+    begin
       LTrace := '';
+      LCode := tbeOptimizeFailed;
+      LDetail := 'provider completion empty';
+    end;
   except
+    on E: ECore do
+    begin
+      LTrace := '';
+      LOk := False;
+      LCode := tbeOptimizeException;
+      LDetail := nextpas.core.base.ECore(E).Message;
+    end;
     on E: Exception do
     begin
       LTrace := '';
       LOk := False;
+      LCode := tbeOptimizeException;
+      LDetail := E.ClassName + ': ' + nextpas.core.exception.Exception(E).Message;
+    end;
+  end;
+  if LCode <> tbeNone then
+  begin
+    FLock.Acquire;
+    try
+      BridgeNoteError(Self, LCode, LDetail);
+    finally
+      FLock.Release;
     end;
   end;
   SetOptimizeDone(LTrace, LOk);
@@ -896,6 +1193,40 @@ begin
   FLock.Acquire;
   try
     Result := OptPoll(FOpt, AText, AOk);
+  finally
+    FLock.Release;
+  end;
+end;
+
+{ t14b 错误面读口（UI 诊断；锁内短拷贝，无 IO 不抛）。 }
+function TRuntimeBridge.LastErrorCode: TTuiBridgeErr;
+begin
+  FLock.Acquire;
+  try
+    Result := FErrCode;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TRuntimeBridge.ErrorLogCount: Integer;
+begin
+  FLock.Acquire;
+  try
+    Result := FErrCount;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TRuntimeBridge.ErrorLogAt(AIdx: Integer): string;
+begin
+  Result := '';
+  FLock.Acquire;
+  try
+    if (AIdx >= 0) and (AIdx < FErrCount) and
+      (AIdx < System.Length(FErrLog)) then
+      Result := FErrLog[AIdx];
   finally
     FLock.Release;
   end;

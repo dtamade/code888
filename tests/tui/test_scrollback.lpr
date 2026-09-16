@@ -1,5 +1,8 @@
 program test_scrollback;
 
+{ t18a 单源：MessageBlockCount/StatusGlyph/StatusIsChanged/ProjectMessage 唯一来自
+  code888.tui.scrollback.projection；Model 为薄编排；旧四垫片仅 compat 一版转发 }
+
 {$I nextpas.core.settings.inc}
 
 uses
@@ -12,6 +15,7 @@ uses
   code888.session,
   code888.tui.scrollback,
   code888.tui.scrollback.types,
+  code888.tui.scrollback.projection,
   code888.tui.selection,
   tuitest.pngheader;
 
@@ -1196,7 +1200,8 @@ begin
   end;
 end;
 
-{ B18：状态字形全矩阵（unknown 回 '?' 沿用旧观感，见实现注释） }
+{ B18：状态字形全矩阵（unknown 回 '?' 沿用旧观感，见实现注释）；
+  t18a 单源：经 projection.StatusGlyph/StatusIsChanged（compat 仅一版转发） }
 procedure TestStatusGlyphMatrix;
 begin
   CheckTrue(StatusGlyph('none') = ' ', 'none blank');

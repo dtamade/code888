@@ -72,7 +72,33 @@ type
     taRecentAction
   );
 
-  IRuntimePort = interface
+  { t01 只读仓储面：复核 diff 经本面查询，不直连 workspace.git；
+    加法，IRuntimePort 不动；桥经 core git/fs 只读实现，失败收敛不抛。 }
+  TWorkspaceDiffHunk = record
+    FileOld: string;
+    FileNew: string;
+    OldStart: Integer;
+    OldCount: Integer;
+    NewStart: Integer;
+    NewCount: Integer;
+    Header: string;
+    Lines: array of string;
+  end;
+  TWorkspaceDiffHunkArray = array of TWorkspaceDiffHunk;
+
+  IWorkspaceRead = interface
+    ['{3F1A2B4C-5D6E-4F70-A8B9-C0D1E2F30405}']
+    { 向上查找 .git，命中返仓根，否则 ''；空参/异常收敛 ''，不抛。 }
+    function RepoDiscover(const AStartPath: string): string;
+    { 只读差异：AWorkRoot 为发现起点，ARef 常为 'HEAD'；
+      True=成功（空数组=无变更），False=失败（AHunks=nil，AError 诊断）；不抛。 }
+    function DiffQuery(const AWorkRoot, ARef: string;
+      out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
+  end;
+
+  { t09 运行窄口：turn 生命周期 + 退出；不抛（桥侧语义不变）。 }
+  IRunPort = interface
+    ['{7A1B2C3D-4E5F-4601-8A2B-0D1E2F304091}']
     { 提交用户输入（Enter）→ 发起一轮 agent 运行 }
     procedure RunRequest(const AText: string);
     { 取消当前运行（UI 取消，不删会话目录，CONTRACT §7） }
@@ -84,13 +110,20 @@ type
     { /continue：重发最后用户消息 }
     procedure ContinueRun;
     { S33b：/optimize——提示词优化（provider completion 一回合，异步）
-      结果经 PollOptimizeResult 回注 }
+      结果经 ISnapshotPort.PollOptimizeResult 回注 }
     procedure OptimizePrompt(const AText: string);
     { 刷新状态条（budget/session/state） }
     procedure RequestStatus;
     { /quit：退出 TUI }
     procedure Quit;
-    { 快照面轮询（IRuntimePort 扩展，原 TRuntimeBridge 能力经端口暴露） }
+    function GetQuitRequested: Boolean;
+    property QuitRequested: Boolean read GetQuitRequested;
+  end;
+
+  { t09 快照窄口：轮询只读镜像/流尾/优化/问询 + 最近会话；零拷贝别名，不抛。 }
+  ISnapshotPort = interface
+    ['{7A1B2C3D-4E5F-4602-8A2B-0D1E2F304092}']
+    { 快照面轮询（原 TRuntimeBridge 能力经端口暴露） }
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
     function PollStreamTail(out AThink, AText: string): TStreamPhase;
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
@@ -101,17 +134,58 @@ type
       B69：拒绝可附理由经 AFeedback 回传（''=无理由） }
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
     function ListRecent: TSessionMetaArray;
-    function ListDir(const ABase: string): TDirEntryArray;
+  end;
+
+  { t09 折叠窄口：折叠 Id 取回/写回；失败静默不崩。 }
+  IFoldPort = interface
+    ['{7A1B2C3D-4E5F-4603-8A2B-0D1E2F304093}']
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
+  end;
+
+  { t09 工作区窄口：IWorkspaceRead 只读仓储 + 目录/状态/根；只读不抛。 }
+  IWorkspacePort = interface(IWorkspaceRead)
+    ['{7A1B2C3D-4E5F-4604-8A2B-0D1E2F304094}']
+    function ListDir(const ABase: string): TDirEntryArray;
     function WorkspaceInfo: TTuiWorkspaceInfo;
     function GetSessionRoot: string;
     function GetSessionHome: string;
-    function GetQuitRequested: Boolean;
     property SessionRoot: string read GetSessionRoot;
     property SessionHome: string read GetSessionHome;
-    property QuitRequested: Boolean read GetQuitRequested;
   end;
+
+  { t09 COMPAT：旧组合别名一版（deprecated；新代码直用四窄口；下一 Phase 移除）。
+    FPC 单继承限制：此处为全量方法组合接口（四窄口并集），非多重继承。 }
+  IRuntimePort = interface
+    ['{7A1B2C3D-4E5F-4605-8A2B-0D1E2F304095}']
+    procedure RunRequest(const AText: string);
+    procedure CancelRun;
+    procedure ResumeSession(const AId: string);
+    procedure NewSession;
+    procedure ContinueRun;
+    procedure OptimizePrompt(const AText: string);
+    procedure RequestStatus;
+    procedure Quit;
+    function GetQuitRequested: Boolean;
+    property QuitRequested: Boolean read GetQuitRequested;
+    function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
+    function PollStreamTail(out AThink, AText: string): TStreamPhase;
+    function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
+    function PollConfirm(out ATool, AReason: string): Boolean;
+    procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
+    function ListRecent: TSessionMetaArray;
+    function TakeFoldIds: TuiFoldIdArray;
+    procedure SaveUiFoldState(const AIds: array of string);
+    function RepoDiscover(const AStartPath: string): string;
+    function DiffQuery(const AWorkRoot, ARef: string;
+      out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
+    function ListDir(const ABase: string): TDirEntryArray;
+    function WorkspaceInfo: TTuiWorkspaceInfo;
+    function GetSessionRoot: string;
+    function GetSessionHome: string;
+    property SessionRoot: string read GetSessionRoot;
+    property SessionHome: string read GetSessionHome;
+  end deprecated 'use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort';
 
 implementation
 

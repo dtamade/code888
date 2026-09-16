@@ -6,8 +6,8 @@
 
 验证 [CONTRACT.md](../CONTRACT.md) 与 [ARCHITECTURE.md](../ARCHITECTURE.md)，以及决策 **D10 / D21 / D27**：
 
-- `RunTui` / `RenderSnapshot` / `TuiEvent` / `TuiCommand` 表面完整
-- 实现入口 = cli `tui` → `LaunchTui(ttGrokNight)`（M13 S23，真终端主循环）；`RunTui` / `RenderSnapshot` 为契约层稳定 API
+- `LaunchTui` / `Render` 单入口 / `TTuiAction` / `TTuiEffect` 表面完整（旧名 `RunTui` / `RenderSnapshot` / `TuiCommand` 仅 COMPAT，下一 Phase 移除）
+- 实现入口 = cli `tui` → `LaunchTui(ttGrokNight)`（M13 S23，真终端主循环；`code888.tui.facade` 唯一对外边界）
 - 渲染只消费 **只读** `SessionSnapshot`（经 runtime.GetState）
 - **Agent 路径**只上送 runtime；**呈现路径**只经 `nextpas.core.tui`
 - **禁止**直访 workspace / provider HTTP；**禁止**自造第二套 TUI 内核
@@ -35,7 +35,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| `TuiEvent`、`TuiCommand`、`RunTui`、`RenderSnapshot` | 可解析；与 CONTRACT 一致 |
+| `TTuiAction`、`TTuiEffect`、`LaunchTui`、`Render` 单入口 | 可解析；与 CONTRACT 一致 |
 
 **TC-COMPILE-003**：`TuiEvent` 枚举成员（D27）
 
@@ -59,7 +59,7 @@
 
 ## 2. 核心功能测试
 
-**TC-FUNC-001**：`RenderSnapshot` 基本绘制
+**TC-FUNC-001**：`Render` 单入口基本绘制
 
 | 输入 | 预期 |
 |------|------|
@@ -83,29 +83,29 @@
 |------|------|
 | snapshot.budget 有剩余量 | 状态区可见 token/工具剩余（格式自定） |
 
-**TC-FUNC-005**：解析 `TuiCommand` send
+**TC-FUNC-005**：解析输入行 send（`TTuiAction` → `TTuiEffect`）
 
 | 输入 | 预期 |
 |------|------|
-| 输入行 `"hello"` 发送 | `op` 表示 send（或约定名），args 含文本 |
+| 输入行 `"hello"` 发送 | effect 表示 run 请求（或约定名），payload 含文本 |
 
 **TC-FUNC-006**：解析 cancel 命令
 
 | 输入 | 预期 |
 |------|------|
-| `"/cancel"` | `TuiCommand.op` 映射 cancel；runtime 桩 `Cancel` 被调 |
+| `"/cancel"` | `TTuiAction` 映射 cancel；runtime 桩 `Cancel` 被调 |
 
-**TC-FUNC-007**：`RunTui` 收到 quit 退出
+**TC-FUNC-007**：`LaunchTui` 收到 quit 退出
 
 | 输入 | 预期 |
 |------|------|
-| 注入 quit 命令事件 | `RunTui` 返回；终端恢复桩被调用 |
+| 注入 quit 命令事件 | `LaunchTui` 返回；终端恢复桩被调用 |
 
 **TC-FUNC-008**：`RenderState` 触发重绘
 
 | 输入 | 预期 |
 |------|------|
-| 推送 `RenderState` | 再次 `GetState` + `RenderSnapshot`；绘制次数 +1 |
+| 推送 `RenderState` | 再次 `GetState` + `Render` 单入口；绘制次数 +1 |
 
 **TC-FUNC-009**：逻辑根只读展示
 
@@ -366,8 +366,8 @@
 
 | 来源条款 | 覆盖用例 |
 |----------|----------|
-| CONTRACT §2 `TuiEvent` / `TuiCommand` | TC-COMPILE-002/003, TC-FUNC-005/006/010, TC-D27-001 |
-| CONTRACT §3 `RunTui` / `RenderSnapshot` | TC-FUNC-001..004/007/008, TC-EDGE-001 |
+| CONTRACT §2 `TTuiAction` / `TTuiEffect` | TC-COMPILE-002/003, TC-FUNC-005/006/010, TC-D27-001 |
+| CONTRACT §3 `LaunchTui` / `Render` 单入口 | TC-FUNC-001..004/007/008, TC-EDGE-001 |
 | CONTRACT §4 Phase6 slash/picker | TC-D27-001..003 |
 | CONTRACT §5 性能与反哺 | TC-D27-004..006, TC-DEP-004, TC-INV-007 |
 | CONTRACT 不变量 core.tui / 禁 workspace | TC-COMPILE-004/005, TC-INV-001/002, TC-DEP-001/005 |

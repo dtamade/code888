@@ -45,6 +45,8 @@ uses
   code888.tui.tree,
   code888.tui.session,
   code888.tui.statusproc,
+  code888.tui.review,
+  tuitest.fakeport,
   tuitest.pngheader,
   tuitest.rowasstring;
 
@@ -1304,6 +1306,83 @@ begin
     CheckEqual(1, Sess.ScrollbackBlockCount, 'baseline restored');
   finally
     Sess.Free;
+  end;
+end;
+
+{ t16 会话tick增量投影：单字符增量走stable-prefix+末块增量+世代守卫，
+  无全串比对全量重投影；增量/全量一致性（块数/行数/逐行文本/世代快跳） }
+procedure TestTickIncremental;
+var
+  SA, SB: TuiSession;
+  Snap: TSessionSnapshot;
+  I: Integer;
+  S, Full: string;
+  GenBefore, GenAfter: Int64;
+  FastBefore, FullBefore: Integer;
+  RowsA, RowsB: Integer;
+begin
+  System.SetLength(Snap.Messages, 2);
+  Snap.Messages[0].Id := 'm1';
+  Snap.Messages[0].Role := mrUser;
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  Snap.Messages[0].Parts[0].Text := 'hi';
+  Snap.Messages[1].Id := 'm2';
+  Snap.Messages[1].Role := mrAssistant;
+  System.SetLength(Snap.Messages[1].Parts, 1);
+  Snap.Messages[1].Parts[0].Kind := pkText;
+  Snap.Messages[1].Parts[0].Text := 'hello';
+  SA := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  SB := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    SA.SetSnapshot(Snap);
+    SB.SetSnapshot(Snap);
+    CheckEqual(1, SA.TickFullCount, 'baseline full once');
+    CheckEqual(0, SA.TickFastCount, 'no fast yet');
+    { 单字符增量×10（末块增量）：每步+1字符 }
+    S := '';
+    for I := 1 to 10 do
+    begin
+      S := S + 'x';
+      SA.UpdateStreamingTail('', S);
+    end;
+    CheckEqual(10, SA.TickFastCount, 'single-char takes fast path');
+    CheckEqual(1, SA.TickFullCount, 'no extra full on stable tail');
+    { 全量对照：一次直达终态 }
+    Full := S;
+    SB.UpdateStreamingTail('', Full);
+    { 增量/全量一致：块数/总行/逻辑行/逐行文本 }
+    CheckEqual(SB.ScrollbackBlockCount, SA.ScrollbackBlockCount, 'blocks match full');
+    CheckEqual(SB.Model.TotalRows, SA.Model.TotalRows, 'rows match full');
+    CheckEqual(SB.Model.LogicalLineCount, SA.Model.LogicalLineCount, 'logical count match');
+    RowsA := SA.Model.LogicalLineCount;
+    RowsB := SB.Model.LogicalLineCount;
+    CheckEqual(RowsB, RowsA, 'row count equal');
+    for I := 0 to RowsA - 1 do
+      CheckEqual(SB.Model.LogicalLineText(I), SA.Model.LogicalLineText(I),
+        'line ' + IntToStr(I) + ' matches full');
+    { 重复快照快跳：同史+同尾+同世代 → 零重投影（世代不变，免树/视图复位） }
+    GenBefore := SA.Model.Generation;
+    FastBefore := SA.TickFastCount;
+    FullBefore := SA.TickFullCount;
+    SA.SetSnapshot(Snap);
+    GenAfter := SA.Model.Generation;
+    CheckEqual(GenBefore, GenAfter, 'duplicate snapshot skips reproject');
+    CheckEqual(FastBefore + 1, SA.TickFastCount, 'duplicate counts fast');
+    CheckEqual(FullBefore, SA.TickFullCount, 'duplicate adds no full');
+    CheckEqual(SB.ScrollbackBlockCount, SA.ScrollbackBlockCount, 'blocks kept after skip');
+    { 新史全量：追加消息 → 全量回退（树/视图重建） }
+    System.SetLength(Snap.Messages, 3);
+    Snap.Messages[2].Id := 'm3';
+    Snap.Messages[2].Role := mrUser;
+    System.SetLength(Snap.Messages[2].Parts, 1);
+    Snap.Messages[2].Parts[0].Kind := pkText;
+    Snap.Messages[2].Parts[0].Text := 'again';
+    SA.SetSnapshot(Snap);
+    CheckEqual(FullBefore + 1, SA.TickFullCount, 'new message falls back full');
+  finally
+    SA.Free;
+    SB.Free;
   end;
 end;
 
@@ -5502,6 +5581,385 @@ begin
   B.Free;
 end;
 
+{ t15：复核差异全经 IWorkspaceRead 桥接（会话零直连；Fake 注入可测） }
+
+type
+  TReviewRestoreCap = class
+  public
+    Calls: Integer;
+    LastPatch: string;
+    ErrRet: string;
+    RaiseIt: Boolean;
+    function Restore(const APatch: string): string;
+  end;
+
+function TReviewRestoreCap.Restore(const APatch: string): string;
+begin
+  Inc(Calls);
+  LastPatch := APatch;
+  if RaiseIt then
+    raise Exception.Create('kaput');
+  Result := ErrRet;
+end;
+
+type
+  TThrowRead = class(TInterfacedObject, IWorkspaceRead)
+  public
+    function RepoDiscover(const AStartPath: string): string;
+    function DiffQuery(const AWorkRoot, ARef: string;
+      out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
+  end;
+
+function TThrowRead.RepoDiscover(const AStartPath: string): string;
+begin
+  Result := '';
+end;
+
+function TThrowRead.DiffQuery(const AWorkRoot, ARef: string;
+  out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
+begin
+  AHunks := nil;
+  AError := '';
+  raise Exception.Create('kaboom');
+end;
+
+function ReviewOverlayText(ASess: TuiSession): string;
+var
+  B: TBuffer;
+  LJoined: string;
+  I: Integer;
+begin
+  Result := '';
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    ASess.Render(B);
+    for I := 0 to B.Height - 1 do
+      LJoined := LJoined + #10 + RowAsString(B, I);
+    Result := LJoined;
+  finally
+    B.Free;
+  end;
+end;
+
+procedure FillT15Hunks(out AHunks: TWorkspaceDiffHunkArray);
+begin
+  System.SetLength(AHunks, 2);
+  AHunks[0].FileOld := 'a.txt';
+  AHunks[0].FileNew := 'a.txt';
+  AHunks[0].OldStart := 1;
+  AHunks[0].OldCount := 2;
+  AHunks[0].NewStart := 1;
+  AHunks[0].NewCount := 2;
+  AHunks[0].Header := '@@ -1,2 +1,2 @@';
+  System.SetLength(AHunks[0].Lines, 2);
+  AHunks[0].Lines[0] := ' ctx';
+  AHunks[0].Lines[1] := '-old';
+  AHunks[1].FileOld := 'b.txt';
+  AHunks[1].FileNew := 'b.txt';
+  AHunks[1].OldStart := 1;
+  AHunks[1].OldCount := 1;
+  AHunks[1].NewStart := 1;
+  AHunks[1].NewCount := 1;
+  AHunks[1].Header := '@@ -1,1 +1,1 @@';
+  System.SetLength(AHunks[1].Lines, 0);
+end;
+
+{ 成功映射：DiffQuery(WorkRoot,'HEAD') + 空 hunk 过滤 + 文件映射 }
+procedure TestReviewDiffViaBridge;
+var
+  Sess: TuiSession;
+  F: TFakeRuntimePort;
+  RI: IWorkspaceRead;
+  H: TWorkspaceDiffHunkArray;
+  R: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  try
+    RI := F as IWorkspaceRead;
+    FillT15Hunks(H);
+    F.FakeDiffOk := True;
+    F.FakeDiffHunks := H;
+    Sess.SetSnapshot(MakeSnap('review probe a.txt'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OpenReviewDiff;
+    CheckTrue(Sess.ReviewOpen, 'review opens via bridge');
+    CheckEqual('/tmp/t15-root', F.DiffQueryRoots[0], 'bridge gets work root');
+    CheckEqual('HEAD', F.DiffQueryRefs[0], 'bridge ref HEAD');
+    CheckEqual(3, Sess.ReviewRowCount, 'one hunk = header + 2 lines');
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('a.txt', R) > 0, 'mapped file shown');
+    CheckTrue(Pos('b.txt', R) = 0, 'empty hunk filtered');
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+end;
+
+{ 错误映射：非仓/打开失败/空根/nil 桥全收敛行内诊断 }
+procedure TestReviewDiffErrors;
+var
+  Sess: TuiSession;
+  F: TFakeRuntimePort;
+  RI: IWorkspaceRead;
+  R: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  try
+    RI := F as IWorkspaceRead;
+    F.FakeDiffOk := False;
+    F.FakeDiffError := 'not a git repository: /tmp/t15-root';
+    Sess.SetSnapshot(MakeSnap('review probe not-repo'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OpenReviewDiff;
+    CheckTrue(Sess.ReviewOpen, 'failure still opens empty overlay');
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('not a git repository', R) > 0, 'not-repo message kept');
+    CheckTrue(Pos('diff failed', R) = 0, 'not-repo not mislabelled');
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  try
+    RI := F as IWorkspaceRead;
+    F.FakeDiffOk := False;
+    F.FakeDiffError := 'open failed: /tmp/x';
+    Sess.SetSnapshot(MakeSnap('review probe open fail'));
+    Sess.SetWorkRoot('/tmp/x');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OpenReviewDiff;
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('diff failed: open failed', R) > 0, 'open error surfaces');
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  try
+    RI := F as IWorkspaceRead;
+    F.FakeDiffOk := False;
+    F.FakeDiffError := 'empty work root';
+    Sess.SetSnapshot(MakeSnap('review probe empty root'));
+    Sess.SetWorkspaceRead(RI);
+    Sess.OpenReviewDiff;
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('not a git repository', R) > 0, 'empty root maps not-repo');
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Sess.SetSnapshot(MakeSnap('review probe nil bridge'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.OpenReviewDiff;
+    CheckTrue(Sess.ReviewOpen, 'nil bridge opens empty');
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('not a git repository', R) > 0, 'nil bridge fail-closed');
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ 桥抛异常 → 行内诊断，不抛穿透 }
+procedure TestReviewDiffThrow;
+var
+  Sess: TuiSession;
+  RI: IWorkspaceRead;
+  R: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  RI := TThrowRead.Create as IWorkspaceRead;
+  try
+    Sess.SetSnapshot(MakeSnap('review probe throw'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OpenReviewDiff;
+    CheckTrue(Sess.ReviewOpen, 'throw still opens empty');
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('HOOK-THROW:kaboom', R) > 0, 'throw surfaces');
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+end;
+
+{ 恢复成功：toggle 露出 reverse-patch → 钩子落盘 → 关闭 }
+procedure TestReviewRestoreOk;
+var
+  Sess: TuiSession;
+  F: TFakeRuntimePort;
+  RI: IWorkspaceRead;
+  Cap: TReviewRestoreCap;
+  Fx: array[0..3] of TTuiEffect;
+  H: TWorkspaceDiffHunkArray;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  Cap := TReviewRestoreCap.Create;
+  try
+    RI := F as IWorkspaceRead;
+    FillT15Hunks(H);
+    System.SetLength(H, 1);
+    F.FakeDiffOk := True;
+    F.FakeDiffHunks := H;
+    Sess.SetSnapshot(MakeSnap('review probe restore'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OnReviewRestore := @Cap.Restore;
+    Sess.OpenReviewDiff;
+    CheckTrue(Sess.ReviewOpen, 'open before restore');
+    N := Sess.ReviewKeyEvent(rkToggle, Fx);
+    CheckEqual(0, N, 'toggle reports zero');
+    N := Sess.ReviewKeyEvent(rkAccept, Fx);
+    CheckEqual(0, N, 'accept with restore reports zero');
+    CheckEqual(1, Cap.Calls, 'restore called once');
+    CheckTrue(Pos('+old', Cap.LastPatch) > 0, 'reverse patch carries +old');
+    CheckFalse(Sess.ReviewOpen, 'closed after restore ok');
+  finally
+    Sess.Free;
+    RI := nil;
+    Cap.Free;
+  end;
+end;
+
+{ 恢复失败全路径：钩子诊断/nil 钩子/钩子抛异常 → 驻留 + Decision 复位 }
+procedure TestReviewRestoreFail;
+var
+  Sess: TuiSession;
+  F: TFakeRuntimePort;
+  RI: IWorkspaceRead;
+  Cap: TReviewRestoreCap;
+  Fx: array[0..3] of TTuiEffect;
+  H: TWorkspaceDiffHunkArray;
+  R: string;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  Cap := TReviewRestoreCap.Create;
+  try
+    RI := F as IWorkspaceRead;
+    FillT15Hunks(H);
+    System.SetLength(H, 1);
+    F.FakeDiffOk := True;
+    F.FakeDiffHunks := H;
+    Cap.ErrRet := 'boom';
+    Sess.SetSnapshot(MakeSnap('review probe restore fail'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OnReviewRestore := @Cap.Restore;
+    Sess.OpenReviewDiff;
+    Sess.ReviewKeyEvent(rkToggle, Fx);
+    N := Sess.ReviewKeyEvent(rkReject, Fx);
+    CheckEqual(0, N, 'failed restore reports zero');
+    CheckTrue(Sess.ReviewOpen, 'stays open after failed restore');
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('restore failed: boom', R) > 0, 'hook error surfaces');
+    N := Sess.ReviewKeyEvent(rkAbort, Fx);
+    CheckEqual(1, N, 'decision reset allows abort');
+    CheckEqual(Ord(efCancelRun), Ord(Fx[0].Kind), 'abort cancels run');
+    CheckFalse(Sess.ReviewOpen, 'abort closes');
+  finally
+    Sess.Free;
+    RI := nil;
+    Cap.Free;
+  end;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  try
+    RI := F as IWorkspaceRead;
+    FillT15Hunks(H);
+    System.SetLength(H, 1);
+    F.FakeDiffOk := True;
+    F.FakeDiffHunks := H;
+    Sess.SetSnapshot(MakeSnap('review probe nil hook'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OpenReviewDiff;
+    Sess.ReviewKeyEvent(rkToggle, Fx);
+    Sess.ReviewKeyEvent(rkAccept, Fx);
+    CheckTrue(Sess.ReviewOpen, 'nil hook stays open');
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('restore failed: workspace bridge unavailable', R) > 0,
+      'nil hook fail-closed');
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  Cap := TReviewRestoreCap.Create;
+  try
+    RI := F as IWorkspaceRead;
+    FillT15Hunks(H);
+    System.SetLength(H, 1);
+    F.FakeDiffOk := True;
+    F.FakeDiffHunks := H;
+    Cap.RaiseIt := True;
+    Sess.SetSnapshot(MakeSnap('review probe hook throw'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OnReviewRestore := @Cap.Restore;
+    Sess.OpenReviewDiff;
+    Sess.ReviewKeyEvent(rkToggle, Fx);
+    Sess.ReviewKeyEvent(rkAccept, Fx);
+    CheckTrue(Sess.ReviewOpen, 'throw hook stays open');
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('HOOK-THROW:kaput', R) > 0, 'hook throw surfaces');
+  finally
+    Sess.Free;
+    RI := nil;
+    Cap.Free;
+  end;
+end;
+
+{ 会话接受记忆：后续 /review 直开空态提示，不再碰桥 }
+procedure TestReviewSessionAccept;
+var
+  Sess: TuiSession;
+  F: TFakeRuntimePort;
+  RI: IWorkspaceRead;
+  Fx: array[0..3] of TTuiEffect;
+  H: TWorkspaceDiffHunkArray;
+  R: string;
+  CallsBefore: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  try
+    RI := F as IWorkspaceRead;
+    FillT15Hunks(H);
+    System.SetLength(H, 1);
+    F.FakeDiffOk := True;
+    F.FakeDiffHunks := H;
+    Sess.SetSnapshot(MakeSnap('review probe session memory'));
+    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkspaceRead(RI);
+    Sess.OpenReviewDiff;
+    Sess.ReviewKeyEvent(rkSessionAccept, Fx);
+    CheckFalse(Sess.ReviewOpen, 'session-accept closes');
+    CallsBefore := System.Length(F.DiffQueryRoots);
+    Sess.SetWorkspaceRead(nil);
+    Sess.OpenReviewDiff;
+    CheckTrue(Sess.ReviewOpen, 'memory opens hint');
+    R := ReviewOverlayText(Sess);
+    CheckTrue(Pos('session-accepted', R) > 0, 'memory hint shown');
+    CheckEqual(Int64(CallsBefore), Int64(System.Length(F.DiffQueryRoots)),
+      'memory skips bridge');
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
@@ -5569,6 +6027,7 @@ begin
   T.Test('paste image path placeholder (k57)', @TestPasteImagePath);
   T.Test('clipboard image paste (k58)', @TestClipboardImagePaste);
   T.Test('streaming tail (K66)', @TestStreamingTail);
+  T.Test('tick incremental (t16)', @TestTickIncremental);
   T.Test('editor home/end word-move (S38+3)', @TestEditorHomeEndWordMove);
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
@@ -5624,6 +6083,12 @@ begin
   T.Test('confirm deny submit normalize (B82)', @TestConfirmDenySubmitNormalize);
   T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
   T.Test('todo subview nav (B4)', @TestTodoSubviewNav);
+  T.Test('review diff via bridge (t15)', @TestReviewDiffViaBridge);
+  T.Test('review diff errors (t15)', @TestReviewDiffErrors);
+  T.Test('review diff throw (t15)', @TestReviewDiffThrow);
+  T.Test('review restore ok (t15)', @TestReviewRestoreOk);
+  T.Test('review restore fail (t15)', @TestReviewRestoreFail);
+  T.Test('review session accept memory (t15)', @TestReviewSessionAccept);
 
   if not T.Run then
     Halt(1);

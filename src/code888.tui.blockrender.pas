@@ -5,8 +5,11 @@ unit code888.tui.blockrender;
  *
  * 渲染器 = 块数据 → 逻辑行流（纯函数，无 IO、无状态）。行流带行特征
  * （TBlockLineHint）供 S5 渲染层做行级样式选择（diff 染色/弱化/头行）。
- * 注册表按 (Kind, SubKind) 分发，SubKind = '' 匹配任意块；未命中 → 默认。
+ * 注册表按 (Kind, SubKind) 分发，SubKind = bskAny 匹配任意块；未命中 → 默认。
  * 折叠/sticky 作用于行流之上，不感知渲染器（VIEWS.md §2.1）。
+ *
+ * t05：SubKind 枚举化 + 注册表对象化（显式注入 + 可注销）。
+ * 默认单例仅供存量路径；新代码优先显式 TBlockRegistry + DispatchBlockIn。
  *}
 
 {$mode objfpc}{$H+}
@@ -27,21 +30,61 @@ type
   { 块渲染器：块 → 逻辑行流（纯函数，无 IO、无状态） }
   TBlockRenderProc = function(const AB: TScrollbackBlock): TBlockRenderLineArray;
 
+  { t05：块子类型枚举（bskAny 仅注册表通配，SubKindOf 永不返回） }
+  TBlockSubKind = (bskText, bskTool, bskThinking, bskDiff, bskMermaid,
+    bskImage, bskAny);
+
   { 分发结果（SubKind 见 VIEWS.md §2.2 表） }
   TBlockDispatch = record
-    SubKind: string;
+    SubKind: TBlockSubKind;
     Renderer: TBlockRenderProc;
   end;
 
-{ 注册表：按 (Kind, SubKind) 分发；ASubKind = '' 匹配该 Kind 任意块 }
-procedure RegisterBlockRenderer(AKind: TScrollbackKind;
-  const ASubKind: string; ARenderer: TBlockRenderProc);
+  TBlockRendererEntry = record
+    Kind: TScrollbackKind;
+    SubKind: TBlockSubKind;
+    Proc: TBlockRenderProc;
+  end;
 
+  { 显式注册表：装配期写 / 运行期读；TUI 单线程，非线程安全 }
+  TBlockRegistry = class
+  strict private
+    FEntries: array of TBlockRendererEntry;
+  public
+    procedure Register(AKind: TScrollbackKind; ASubKind: TBlockSubKind;
+      ARenderer: TBlockRenderProc);
+    function Unregister(AKind: TScrollbackKind;
+      ASubKind: TBlockSubKind): Boolean;
+    function Dispatch(const AB: TScrollbackBlock): TBlockDispatch;
+    procedure Clear;
+    function Count: Integer;
+  end;
+
+{ 显式生命周期（多实例隔离；nil 安全） }
+function CreateBlockRegistry: TBlockRegistry;
+procedure FreeBlockRegistry(var AReg: TBlockRegistry);
+
+{ SubKind 判定（VIEWS.md §2.3；纯内容特征，不进模型） }
+function SubKindOf(const AB: TScrollbackBlock): TBlockSubKind;
+
+{ 枚举转串（调试/日志用；bskAny ↔ ''） }
+function BlockSubKindToStr(ASubKind: TBlockSubKind): string;
+
+{ 显式注入分发（AReg = nil → 内置默认，不触默认单例） }
+function DispatchBlockIn(const AReg: TBlockRegistry;
+  const AB: TScrollbackBlock): TBlockDispatch;
+
+{ 默认单例委托（存量路径；新代码优先 DispatchBlockIn） }
+procedure RegisterBlockRenderer(AKind: TScrollbackKind;
+  ASubKind: TBlockSubKind; ARenderer: TBlockRenderProc); overload;
+function UnregisterBlockRenderer(AKind: TScrollbackKind;
+  ASubKind: TBlockSubKind): Boolean;
 { 分发：块 → (SubKind, 渲染器)；未命中 → 内置默认 }
 function DispatchBlock(const AB: TScrollbackBlock): TBlockDispatch;
 
-{ SubKind 判定（VIEWS.md §2.3；纯内容特征，不进模型） }
-function SubKindOf(const AB: TScrollbackBlock): string;
+{ COMPAT 一版：旧串注册转发，下一 Phase 移除 }
+procedure RegisterBlockRenderer(AKind: TScrollbackKind;
+  const ASubKind: string; ARenderer: TBlockRenderProc); overload; deprecated 'use enum RegisterBlockRenderer with TBlockSubKind';
 
 { 内置渲染器（注册即用；注册表未命中时由 DispatchBlock 兜底） }
 function RenderTextBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
@@ -61,15 +104,8 @@ uses
   nextpas.core.text.conv,
   code888.tui.scrollback.viewport;
 
-type
-  TBlockRendererEntry = record
-    Kind: TScrollbackKind;
-    SubKind: string;
-    Proc: TBlockRenderProc;
-  end;
-
 var
-  GRegistry: array of TBlockRendererEntry;
+  GDefault: TBlockRegistry = nil;
 
 { mermaid 围栏特征：任一行（去空白）以 ```mermaid 开头（VIEWS.md §2.3） }
 function HasMermaidFence(const AB: TScrollbackBlock): Boolean;
@@ -94,43 +130,125 @@ begin
   Result := code888.tui.scrollback.viewport.HasDiffMarkers(AB);
 end;
 
-procedure RegisterBlockRenderer(AKind: TScrollbackKind;
-  const ASubKind: string; ARenderer: TBlockRenderProc);
-var
-  L: TBlockRendererEntry;
+function CreateBlockRegistry: TBlockRegistry;
 begin
-  L.Kind := AKind;
-  L.SubKind := ASubKind;
-  L.Proc := ARenderer;
-  SetLength(GRegistry, System.Length(GRegistry) + 1);
-  GRegistry[High(GRegistry)] := L;
+  Result := TBlockRegistry.Create;
 end;
 
-function SubKindOf(const AB: TScrollbackBlock): string;
+procedure FreeBlockRegistry(var AReg: TBlockRegistry);
+begin
+  if AReg = nil then
+    Exit;
+  AReg.Free;
+  AReg := nil;
+end;
+
+function SubKindOf(const AB: TScrollbackBlock): TBlockSubKind;
 begin
   case AB.Kind of
     sbToolCall:
-      { D5：调用行统一 'tool'（'▶ Name' 首行弱化即摘要；file_* 合成头行
-        与投影摘要重复——死分支（小写 write/edit/read，真名从未命中）
-        直接移除，渲染器过程保留供显式注册）。 }
-      Exit('tool');
+      { D5：调用行统一 tool（首行弱化即摘要；合成头行与投影摘要重复，
+        死分支直接移除，渲染器过程保留供显式注册）。 }
+      Exit(bskTool);
     sbAgent:
       if AB.IsThink or (AB.Title = 'thinking') then
-        Exit('thinking')
+        Exit(bskThinking)
       else if HasMermaidFence(AB) then
-        Exit('mermaid')
+        Exit(bskMermaid)
       else
-        Exit('text');
+        Exit(bskText);
     sbToolResult:
       if HasDiffMarkers(AB) then
-        Exit('diff')
+        Exit(bskDiff)
       else
-        Exit('tool');
+        Exit(bskTool);
     sbImage:
-      Exit('image');
+      Exit(bskImage);
     sbUser, sbSystem, sbError:
-      Exit('text');
+      Exit(bskText);
   end;
+end;
+
+function BlockSubKindToStr(ASubKind: TBlockSubKind): string;
+begin
+  case ASubKind of
+    bskText: Result := 'text';
+    bskTool: Result := 'tool';
+    bskThinking: Result := 'thinking';
+    bskDiff: Result := 'diff';
+    bskMermaid: Result := 'mermaid';
+    bskImage: Result := 'image';
+    bskAny: Result := '';
+  end;
+end;
+
+{ 旧串 → 枚举（仅 COMPAT 转发用；未知串收敛通配以保持可达） }
+function CompatStrToSubKind(const ASubKind: string): TBlockSubKind;
+begin
+  if ASubKind = '' then
+    Exit(bskAny);
+  if ASubKind = 'text' then
+    Exit(bskText);
+  if ASubKind = 'tool' then
+    Exit(bskTool);
+  if ASubKind = 'thinking' then
+    Exit(bskThinking);
+  if ASubKind = 'diff' then
+    Exit(bskDiff);
+  if ASubKind = 'mermaid' then
+    Exit(bskMermaid);
+  if ASubKind = 'image' then
+    Exit(bskImage);
+  if ASubKind = 'file_write' then Exit(bskTool); { COMPAT: legacy unreachable folds to tool }
+  if ASubKind = 'file_edit' then Exit(bskTool); { COMPAT: legacy unreachable folds to tool }
+  if ASubKind = 'file_read' then Exit(bskTool); { COMPAT: legacy unreachable folds to tool }
+  Result := bskAny;
+end;
+
+procedure TBlockRegistry.Register(AKind: TScrollbackKind;
+  ASubKind: TBlockSubKind; ARenderer: TBlockRenderProc);
+var
+  L: TBlockRendererEntry;
+begin
+  if not Assigned(ARenderer) then
+    Exit;
+  L.Kind := AKind;
+  L.SubKind := ASubKind;
+  L.Proc := ARenderer;
+  SetLength(FEntries, System.Length(FEntries) + 1);
+  FEntries[High(FEntries)] := L;
+end;
+
+function TBlockRegistry.Unregister(AKind: TScrollbackKind;
+  ASubKind: TBlockSubKind): Boolean;
+var
+  I, J: Integer;
+begin
+  if Self = nil then
+    Exit(False);
+  for I := System.Length(FEntries) - 1 downto 0 do
+    if (FEntries[I].Kind = AKind) and (FEntries[I].SubKind = ASubKind) then
+    begin
+      for J := I to System.Length(FEntries) - 2 do
+        FEntries[J] := FEntries[J + 1];
+      SetLength(FEntries, System.Length(FEntries) - 1);
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+procedure TBlockRegistry.Clear;
+begin
+  if Self = nil then
+    Exit;
+  SetLength(FEntries, 0);
+end;
+
+function TBlockRegistry.Count: Integer;
+begin
+  if Self = nil then
+    Exit(0);
+  Result := System.Length(FEntries);
 end;
 
 { 块逻辑行 → 行流（全 blhNormal） }
@@ -208,7 +326,7 @@ begin
     Result[0].Hint := blhDim;
 end;
 
-{ file_*：头行 '✎ write' / '✎ edit' / '▸ read'（Header 强调） }
+{ file 系：头行 '✎ write' / '✎ edit' / '▸ read'（Header 强调） }
 function RenderFileHeaderBlock(const AB: TScrollbackBlock;
   const AKind: string): TBlockRenderLineArray;
 var
@@ -276,35 +394,75 @@ function BuiltinDispatch(const AB: TScrollbackBlock): TBlockDispatch;
 begin
   Result.SubKind := SubKindOf(AB);
   case Result.SubKind of
-    'thinking': Result.Renderer := @RenderThinkingBlock;
-    'tool': Result.Renderer := @RenderToolBlock;
-    'mermaid': Result.Renderer := @RenderMermaidBlock;
-    'diff': Result.Renderer := @RenderDiffBlock;
-    'file_write': Result.Renderer := @RenderFileWriteBlock;
-    'file_edit': Result.Renderer := @RenderFileEditBlock;
-    'file_read': Result.Renderer := @RenderFileReadBlock;
-    'image': Result.Renderer := @RenderImageBlock;
-    else
+    bskThinking: Result.Renderer := @RenderThinkingBlock;
+    bskTool: Result.Renderer := @RenderToolBlock;
+    bskMermaid: Result.Renderer := @RenderMermaidBlock;
+    bskDiff: Result.Renderer := @RenderDiffBlock;
+    bskImage: Result.Renderer := @RenderImageBlock;
+    bskText, bskAny:
       Result.Renderer := @RenderTextBlock;
   end;
 end;
 
-function DispatchBlock(const AB: TScrollbackBlock): TBlockDispatch;
+function TBlockRegistry.Dispatch(const AB: TScrollbackBlock): TBlockDispatch;
 var
-  LSub: string;
+  LSub: TBlockSubKind;
   I: Integer;
 begin
   LSub := SubKindOf(AB);
-  { 精确 (Kind, SubKind) 优先，其次 (Kind, '')，最后内置默认 }
-  for I := System.Length(GRegistry) - 1 downto 0 do
-    if (GRegistry[I].Kind = AB.Kind) and
-      ((GRegistry[I].SubKind = LSub) or (GRegistry[I].SubKind = '')) then
+  for I := System.Length(FEntries) - 1 downto 0 do
+    if (FEntries[I].Kind = AB.Kind) and
+      ((FEntries[I].SubKind = LSub) or
+      (FEntries[I].SubKind = bskAny)) then
     begin
       Result.SubKind := LSub;
-      Result.Renderer := GRegistry[I].Proc;
+      Result.Renderer := FEntries[I].Proc;
       Exit;
     end;
   Result := BuiltinDispatch(AB);
 end;
+
+function DispatchBlockIn(const AReg: TBlockRegistry;
+  const AB: TScrollbackBlock): TBlockDispatch;
+begin
+  if AReg <> nil then
+    Result := AReg.Dispatch(AB)
+  else
+    Result := BuiltinDispatch(AB);
+end;
+
+procedure RegisterBlockRenderer(AKind: TScrollbackKind;
+  ASubKind: TBlockSubKind; ARenderer: TBlockRenderProc);
+begin
+  if GDefault = nil then
+    GDefault := TBlockRegistry.Create;
+  GDefault.Register(AKind, ASubKind, ARenderer);
+end;
+
+function UnregisterBlockRenderer(AKind: TScrollbackKind;
+  ASubKind: TBlockSubKind): Boolean;
+begin
+  if GDefault = nil then
+    Exit(False);
+  Result := GDefault.Unregister(AKind, ASubKind);
+end;
+
+function DispatchBlock(const AB: TScrollbackBlock): TBlockDispatch;
+begin
+  Result := DispatchBlockIn(GDefault, AB);
+end;
+
+procedure RegisterBlockRenderer(AKind: TScrollbackKind;
+  const ASubKind: string; ARenderer: TBlockRenderProc);
+begin
+  RegisterBlockRenderer(AKind, CompatStrToSubKind(ASubKind), ARenderer);
+end;
+
+initialization
+  GDefault := TBlockRegistry.Create;
+
+finalization
+  GDefault.Free;
+  GDefault := nil;
 
 end.

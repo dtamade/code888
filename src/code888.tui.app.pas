@@ -122,9 +122,50 @@ type
     Padding: Integer;
   end;
 
-  { 全部 UI 状态（dispatch 的唯一可变面；分组后顶层字段簇精简） }
+  { t10 不透明快照句柄（值语义；Id 为快照令牌，0 表空；Gen 为世代守卫）。
+    app 层只透传比较/判空；投影/渲染经端口与 session 门面。
+    Gen 为世代守卫预留（t16 stable-prefix 消费；t10 只透传不清零语义）。
+    托管字段无，异常路径无泄漏。 }
+  TTuiSnapHandle = record
+    Id: UInt64;
+    Gen: Int64;
+  end;
+
+function TuiSnapHandleInit: TTuiSnapHandle; inline;
+function TuiSnapHandleIsEmpty(const AHandle: TTuiSnapHandle): Boolean; inline;
+{ 令牌桥：外部快照令牌 ↔ 不透明句柄（值复制；t15-t17 迁移收口，旧裸地址桥已移除） }
+function TuiSnapHandleFromId(AId: UInt64; AGen: Int64 = 0): TTuiSnapHandle; inline;
+function TuiSnapHandleToId(const AHandle: TTuiSnapHandle): UInt64; inline;
+
+type
+  { t10 分域值切面（值复制快照；托管串/数组为引用计数浅拷无深拷；t17a facet 落定）。
+    Nav=视口/折叠/水印渲染几何；Edit=输入/子视图；Dialog=模态/最近；Status=状态行。
+    读经 Tui*Domain 拷贝，写经 Tui*DomainApply 回写；异常路径由编译器终结托管字段。 }
+  TTuiNavDomain = record
+    View: TTuiViewState;
+    Fold: TTuiFoldState;
+    Mermaid: TTuiMermaidState;
+    PanelsVisible: Boolean;
+  end;
+  TTuiEditDomain = record
+    Composer: TTuiComposer;
+    Slash: TTuiSlashState;
+    Mode: TTuiMode;
+    Subview: TTuiSubview;
+  end;
+  TTuiDialogDomain = record
+    Modal: TTuiModalState;
+    Recent: TTuiRecentState;
+    Side: TTuiSideExt;
+  end;
+  TTuiStatusDomain = record
+    Status: TTuiStatusInfo;
+    StatusLine: TTuiStatusLineState;
+  end;
+
+  { 全部 UI 状态（dispatch 的唯一可变面；分组后顶层字段簇精简；快照只经 Snap 令牌） }
   TTuiState = record
-    Model: Pointer;
+    Snap: TTuiSnapHandle;
     View: TTuiViewState;
     Composer: TTuiComposer;
     Status: TTuiStatusInfo;
@@ -192,13 +233,70 @@ function TuiCommandName(ACmd: TTuiCommand): string;
 { 初始状态 }
 function TuiStateInit: TTuiState;
 
+{ t10 强类型消息（加法；规范入口载荷）。Text 为固定段托管串载荷
+  （str 类动作；空串零分配无堆拷）；variant 段为 ordinal 联合体载荷
+  （int 类动作各 case 同址共享 8 字节，零堆零拷；别名按 ta* 语义命名）。
+  string 不进 variant：托管串入 union 会误释（资源安全）。
+  构造一律经下方 TuiMsg* 助手（按 ta* 分载荷，编译期配对）；
+  裸字段仅 TuiMsgFromLegacy（COMPAT 桥）与 TuiDispatchMsg（规范实现）读写。 }
+type
+  TTuiMsg = record
+  Action: TTuiAction;
+  Text: string;
+  case Integer of
+    0: (Arg: Int64);
+    1: (Delta: Int64);
+    2: (Row: Int64);
+    3: (Size: Int64);
+    4: (Dir: Int64);
+    5: (Index: Int64);
+    6: (Count: Int64);
+    7: (Act: Int64);
+end;
+
+{ 分域访问器（值快照读 + Apply 回写；引用计数浅拷无深拷；统一经此处拿域切面） }
+function TuiNavDomain(const AState: TTuiState): TTuiNavDomain; inline;
+procedure TuiNavDomainApply(var AState: TTuiState; const ADomain: TTuiNavDomain); inline;
+function TuiEditDomain(const AState: TTuiState): TTuiEditDomain; inline;
+procedure TuiEditDomainApply(var AState: TTuiState; const ADomain: TTuiEditDomain); inline;
+function TuiDialogDomain(const AState: TTuiState): TTuiDialogDomain; inline;
+procedure TuiDialogDomainApply(var AState: TTuiState; const ADomain: TTuiDialogDomain); inline;
+function TuiStatusDomain(const AState: TTuiState): TTuiStatusDomain; inline;
+procedure TuiStatusDomainApply(var AState: TTuiState; const ADomain: TTuiStatusDomain); inline;
+
+{ 强类型构造（各载荷类一一对应；const 串零堆拷，空串 nil） }
+function TuiMsgSimple(AAction: TTuiAction): TTuiMsg; inline;
+function TuiMsgScrollBy(ADelta: Int64): TTuiMsg; inline;
+function TuiMsgScrollToRow(ARow: Int64): TTuiMsg; inline;
+function TuiMsgWrapWidth(AWidth: Int64): TTuiMsg; inline;
+function TuiMsgLayout(AHeight: Int64): TTuiMsg; inline;
+function TuiMsgComposerMove(ADir: Int64): TTuiMsg; inline;
+function TuiMsgToggleFold(AIndex: Int64): TTuiMsg; inline;
+function TuiMsgSlashNext(ACount: Int64): TTuiMsg; inline;
+function TuiMsgSlashPrev(ACount: Int64): TTuiMsg; inline;
+function TuiMsgModalSelNext(ACount: Int64): TTuiMsg; inline;
+function TuiMsgModalSelPrev(ACount: Int64): TTuiMsg; inline;
+function TuiMsgModalAction(AAct: Int64): TTuiMsg; inline;
+function TuiMsgRecentSelNext(ACount: Int64): TTuiMsg; inline;
+function TuiMsgRecentSelPrev(ACount: Int64): TTuiMsg; inline;
+function TuiMsgTypeChar(const ACh: string): TTuiMsg; inline;
+function TuiMsgSlashTab(const AName: string): TTuiMsg; inline;
+function TuiMsgSlashCommand(const ACmd: string): TTuiMsg; inline;
+function TuiMsgToggleTreeFold(const AId: string): TTuiMsg; inline;
+function TuiMsgModalOpen(const ARoot: string): TTuiMsg; inline;
+function TuiMsgRecentAction(const AId: string): TTuiMsg; inline;
+{ 旧载荷 → 强类型（t10 COMPAT 桥单源；int/str/none 按动作类分流；未知类默认空） }
+function TuiMsgFromLegacy(AAction: TTuiAction; AArg: Int64; const AArgStr: string): TTuiMsg;
+
 { Dispatch：Action → 同步状态 + Effects（纯函数；无 IO）。
   效果数组最大 4（调用方保证容量）。返回 effect 数。
   ANowSec < 0 = 立即模式（不滚动流，直接改 offset；测试直调/动画禁用）；
   ANowSec >= 0 = 滚动输入流模式（taScrollBy/taScrollToRow 进流，16ms 分帧）。 }
-function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
-  AArg: Int64; const AArgStr: string;
+function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer;
+function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
+  AArg: Int64; const AArgStr: string; { COMPAT(t10): 旧弱类型载荷 deprecated，用 TTuiMsg+TuiDispatchMsg；TODO(t18a): t15-t17/t18a 迁移后移除 }
+  out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer; deprecated 'use TuiDispatchMsg with TTuiMsg';
 
 { 滚动流推进（刀 20，纯函数）：按 16ms cadence 分帧逼近 Target（半视口/帧
   上限）；剩余 ≤ 1 cadence → 落地。返回 offset 是否变化。loop 每 tick 调；
@@ -261,6 +359,7 @@ end;
 function TuiStateInit: TTuiState;
 begin
   Result := Default(TTuiState);
+  Result.Snap := TuiSnapHandleInit();
   Result.View.Mode := smFollow;
   Result.Composer.Input := TInputState.Empty;
   Result.Composer.Active := True;
@@ -275,6 +374,241 @@ begin
 end;
 
 { 滚动推进委托视图域（无本单元包装；值语义） }
+
+{ t10 加法实现（纯函数；无堆分配；值复制） }
+function TuiSnapHandleInit: TTuiSnapHandle;
+begin
+  Result.Id := 0;
+  Result.Gen := 0;
+end;
+
+function TuiSnapHandleIsEmpty(const AHandle: TTuiSnapHandle): Boolean;
+begin
+  Result := AHandle.Id = 0;
+end;
+
+function TuiSnapHandleFromId(AId: UInt64; AGen: Int64 = 0): TTuiSnapHandle;
+begin
+  Result.Id := AId;
+  Result.Gen := AGen;
+end;
+
+function TuiSnapHandleToId(const AHandle: TTuiSnapHandle): UInt64;
+begin
+  Result := AHandle.Id;
+end;
+
+function TuiNavDomain(const AState: TTuiState): TTuiNavDomain;
+begin
+  Result.View := AState.View;
+  Result.Fold := AState.Fold;
+  Result.Mermaid := AState.Mermaid;
+  Result.PanelsVisible := AState.PanelsVisible;
+end;
+
+procedure TuiNavDomainApply(var AState: TTuiState; const ADomain: TTuiNavDomain);
+begin
+  AState.View := ADomain.View;
+  AState.Fold := ADomain.Fold;
+  AState.Mermaid := ADomain.Mermaid;
+  AState.PanelsVisible := ADomain.PanelsVisible;
+end;
+
+function TuiEditDomain(const AState: TTuiState): TTuiEditDomain;
+begin
+  Result.Composer := AState.Composer;
+  Result.Slash := AState.Slash;
+  Result.Mode := AState.Mode;
+  Result.Subview := AState.Subview;
+end;
+
+procedure TuiEditDomainApply(var AState: TTuiState; const ADomain: TTuiEditDomain);
+begin
+  AState.Composer := ADomain.Composer;
+  AState.Slash := ADomain.Slash;
+  AState.Mode := ADomain.Mode;
+  AState.Subview := ADomain.Subview;
+end;
+
+function TuiDialogDomain(const AState: TTuiState): TTuiDialogDomain;
+begin
+  Result.Modal := AState.Modal;
+  Result.Recent := AState.Recent;
+  Result.Side := AState.Side;
+end;
+
+procedure TuiDialogDomainApply(var AState: TTuiState; const ADomain: TTuiDialogDomain);
+begin
+  AState.Modal := ADomain.Modal;
+  AState.Recent := ADomain.Recent;
+  AState.Side := ADomain.Side;
+end;
+
+function TuiStatusDomain(const AState: TTuiState): TTuiStatusDomain;
+begin
+  Result.Status := AState.Status;
+  Result.StatusLine := AState.StatusLine;
+end;
+
+procedure TuiStatusDomainApply(var AState: TTuiState; const ADomain: TTuiStatusDomain);
+begin
+  AState.Status := ADomain.Status;
+  AState.StatusLine := ADomain.StatusLine;
+end;
+
+function TuiMsgSimple(AAction: TTuiAction): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := AAction;
+end;
+
+function TuiMsgScrollBy(ADelta: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taScrollBy;
+  Result.Delta := ADelta;
+end;
+
+function TuiMsgScrollToRow(ARow: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taScrollToRow;
+  Result.Row := ARow;
+end;
+
+function TuiMsgWrapWidth(AWidth: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taWrapWidth;
+  Result.Size := AWidth;
+end;
+
+function TuiMsgLayout(AHeight: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taLayout;
+  Result.Size := AHeight;
+end;
+
+function TuiMsgComposerMove(ADir: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taComposerMove;
+  Result.Dir := ADir;
+end;
+
+function TuiMsgToggleFold(AIndex: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taToggleFold;
+  Result.Index := AIndex;
+end;
+
+function TuiMsgSlashNext(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taSlashNext;
+  Result.Count := ACount;
+end;
+
+function TuiMsgSlashPrev(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taSlashPrev;
+  Result.Count := ACount;
+end;
+
+function TuiMsgModalSelNext(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taModalSelNext;
+  Result.Count := ACount;
+end;
+
+function TuiMsgModalSelPrev(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taModalSelPrev;
+  Result.Count := ACount;
+end;
+
+function TuiMsgModalAction(AAct: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taModalAction;
+  Result.Act := AAct;
+end;
+
+function TuiMsgRecentSelNext(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taRecentSelNext;
+  Result.Count := ACount;
+end;
+
+function TuiMsgRecentSelPrev(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taRecentSelPrev;
+  Result.Count := ACount;
+end;
+
+function TuiMsgTypeChar(const ACh: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taTypeChar;
+  Result.Text := ACh;
+end;
+
+function TuiMsgSlashTab(const AName: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taSlashTab;
+  Result.Text := AName;
+end;
+
+function TuiMsgSlashCommand(const ACmd: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taSlashCommand;
+  Result.Text := ACmd;
+end;
+
+function TuiMsgToggleTreeFold(const AId: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taToggleTreeFold;
+  Result.Text := AId;
+end;
+
+function TuiMsgModalOpen(const ARoot: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taModalOpen;
+  Result.Text := ARoot;
+end;
+
+function TuiMsgRecentAction(const AId: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taRecentAction;
+  Result.Text := AId;
+end;
+
+function TuiMsgFromLegacy(AAction: TTuiAction; AArg: Int64; const AArgStr: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := AAction;
+  case AAction of
+    taScrollBy, taScrollToRow, taWrapWidth, taLayout, taComposerMove,
+    taToggleFold, taSlashNext, taSlashPrev, taModalSelNext, taModalSelPrev,
+    taModalAction, taRecentSelNext, taRecentSelPrev:
+      Result.Arg := AArg;
+    taTypeChar, taSlashTab, taSlashCommand, taToggleTreeFold, taModalOpen,
+    taRecentAction:
+      Result.Text := AArgStr;
+  end;
+end;
 
 { B14：模态子态清零单源（Open/Close 共用；Root/Sel 归属调用方——Open 置根
   选首项，Close 清根保选中，新子态只加此处一处）。 }
@@ -294,8 +628,7 @@ begin
   Result := ViewAdvanceScroll(AState.View, ANowSec);
 end;
 
-function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
-  AArg: Int64; const AArgStr: string;
+function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer;
 
   procedure Push(const AKind: TTuiEffectKind; const APayload: string);
@@ -459,12 +792,39 @@ var
   LI: Integer;
   LKeepMenu: Boolean;
   LEsc: TEscapeState;
+  { t10 规范载荷：Msg 按 ta* 分类（ordinal 联合体走 AMsg.Arg/别名，
+    str 段走 AMsg.Text；无载荷动作两边双零；
+    与 TuiMsgFromLegacy 同映射，语义恒等） }
+  LAction: TTuiAction;
+  LArg: Int64;
+  LArgStr: string;
 
 begin
   LFound := False;
   LI := 0;
   Result := 0;
-  case AAction of
+  LAction := AMsg.Action;
+  case LAction of
+    taScrollBy, taScrollToRow, taWrapWidth, taLayout, taComposerMove,
+    taToggleFold, taSlashNext, taSlashPrev, taModalSelNext, taModalSelPrev,
+    taModalAction, taRecentSelNext, taRecentSelPrev:
+    begin
+      LArg := AMsg.Arg;
+      LArgStr := '';
+    end;
+    taTypeChar, taSlashTab, taSlashCommand, taToggleTreeFold, taModalOpen,
+    taRecentAction:
+    begin
+      LArg := 0;
+      LArgStr := AMsg.Text;
+    end;
+  else
+    begin
+      LArg := 0;
+      LArgStr := '';
+    end;
+  end;
+  case LAction of
     taAppendUser, taAppendAgent, taAppendTool:
       begin
         { 内容到达 → 保持末尾跟随；follow 模式无需重定位 }
@@ -485,20 +845,20 @@ begin
       end;
     taScrollBy:
       begin
-        if AArg <> 0 then
+        if LArg <> 0 then
         begin
           if ANowSec < 0 then
           begin
             { 立即模式（动画禁用/测试直调）：保持历史语义 }
             AState.View.ScrollStream.Active := False;
             AState.View.Mode := smFixed;
-            if AState.View.Offset + AArg < 0 then
+            if AState.View.Offset + LArg < 0 then
               AState.View.Offset := 0
             else
-              Inc(AState.View.Offset, AArg);
+              Inc(AState.View.Offset, LArg);
           end
           else
-            ViewScrollStreamPush(AState.View, AArg, ANowSec);
+            ViewScrollStreamPush(AState.View, LArg, ANowSec);
         end;
       end;
     taScrollToRow:
@@ -509,48 +869,48 @@ begin
         begin
           AState.View.ScrollStream.Active := False;
           AState.View.Mode := smFixed;
-          if AArg < 0 then
+          if LArg < 0 then
             AState.View.Offset := 0
           else
-            AState.View.Offset := AArg;
+            AState.View.Offset := LArg;
         end
         else
         begin
           { 滚动流模式：绝对跳转替换在飞目标（B2；相对增量进流会连发累加飞过头） }
-          ViewScrollStreamToRow(AState.View, AArg, ANowSec);
+          ViewScrollStreamToRow(AState.View, LArg, ANowSec);
         end;
       end;
     taWrapWidth:
       begin
-        if AArg > 0 then
-          AState.View.Width := AArg;
+        if LArg > 0 then
+          AState.View.Width := LArg;
       end;
     taLayout:
       begin
-        if AArg > 0 then
-          AState.View.Height := AArg;
+        if LArg > 0 then
+          AState.View.Height := LArg;
       end;
     taTypeChar:
       begin
-        if AArgStr = '/' then
+        if LArgStr = '/' then
         begin
-          AState.Composer.Input.InsertStr(AArgStr);
+          AState.Composer.Input.InsertStr(LArgStr);
           AState.Composer.SlashMode := True;
           AState.Mode := tmSlashMenu;
         end
         else if AState.Composer.SlashMode then
         begin
-          AState.Composer.Input.InsertStr(AArgStr);
-          if AArgStr = ' ' then
+          AState.Composer.Input.InsertStr(LArgStr);
+          if LArgStr = ' ' then
             AState.Mode := tmNormal
           else
           begin
-            AState.Slash.Filter := AState.Slash.Filter + AArgStr;
+            AState.Slash.Filter := AState.Slash.Filter + LArgStr;
             AState.Slash.Sel := 0;
           end;
         end
         else
-          AState.Composer.Input.InsertStr(AArgStr);
+          AState.Composer.Input.InsertStr(LArgStr);
       end;
     taBackspace:
       begin
@@ -572,7 +932,7 @@ begin
       end;
     taComposerMove:
       begin
-        if AArg < 0 then
+        if LArg < 0 then
           AState.Composer.Input.MoveLeft
         else
           AState.Composer.Input.MoveRight;
@@ -641,11 +1001,11 @@ begin
     taTogglePanels:
       AState.PanelsVisible := not AState.PanelsVisible;
     taToggleFold:
-      if AArg >= 0 then
+      if LArg >= 0 then
       begin
         LFound := False;
         for LI := 0 to System.Length(AState.Fold.Expanded) - 1 do
-          if AState.Fold.Expanded[LI] = AArg then
+          if AState.Fold.Expanded[LI] = LArg then
           begin
             System.Delete(AState.Fold.Expanded, LI, 1);
             LFound := True;
@@ -655,18 +1015,18 @@ begin
         begin
           System.SetLength(AState.Fold.Expanded,
             System.Length(AState.Fold.Expanded) + 1);
-          AState.Fold.Expanded[System.Length(AState.Fold.Expanded) - 1] := AArg;
+          AState.Fold.Expanded[System.Length(AState.Fold.Expanded) - 1] := LArg;
         end;
       end;
     taSlashNext:
-      if AArg > 0 then
-        AState.Slash.Sel := (AState.Slash.Sel + 1) mod AArg;
+      if LArg > 0 then
+        AState.Slash.Sel := (AState.Slash.Sel + 1) mod LArg;
     taSlashPrev:
-      if AArg > 0 then
-        AState.Slash.Sel := (AState.Slash.Sel + AArg - 1) mod AArg;
+      if LArg > 0 then
+        AState.Slash.Sel := (AState.Slash.Sel + LArg - 1) mod LArg;
     taSlashTab:
-      if AArgStr <> '' then
-        AState.Slash.Filter := AArgStr;
+      if LArgStr <> '' then
+        AState.Slash.Filter := LArgStr;
     taSubviewNext:
       if AState.Subview = High(TTuiSubview) then
         AState.Subview := Low(TTuiSubview)
@@ -674,7 +1034,7 @@ begin
         AState.Subview := Succ(AState.Subview);
     taSlashCommand:
       begin
-        SlashPush(AArgStr, LKeepMenu);
+        SlashPush(LArgStr, LKeepMenu);
         if not LKeepMenu then
         begin
           AState.Composer.Input := TInputState.Empty;
@@ -683,11 +1043,11 @@ begin
         end;
       end;
     taToggleTreeFold:
-      if AArgStr <> '' then
+      if LArgStr <> '' then
       begin
         LFound := False;
         for LI := 0 to System.Length(AState.Fold.Tree) - 1 do
-          if AState.Fold.Tree[LI] = AArgStr then
+          if AState.Fold.Tree[LI] = LArgStr then
           begin
             System.Delete(AState.Fold.Tree, LI, 1);
             LFound := True;
@@ -696,13 +1056,13 @@ begin
         if not LFound then
         begin
           System.SetLength(AState.Fold.Tree, System.Length(AState.Fold.Tree) + 1);
-          AState.Fold.Tree[System.Length(AState.Fold.Tree) - 1] := AArgStr;
+          AState.Fold.Tree[System.Length(AState.Fold.Tree) - 1] := LArgStr;
         end;
       end;
     taModalOpen:
-      if AArgStr <> '' then
+      if LArgStr <> '' then
       begin
-        AState.Modal.Root := AArgStr;
+        AState.Modal.Root := LArgStr;
         AState.Modal.Sel := 0;
         ResetModalState(AState.Modal);
       end;
@@ -713,34 +1073,34 @@ begin
       end;
     taRecentSelNext:
       { 不回绕：默认选中第一个有历史会话（S31），回绕会把它环回空会话 }
-      if (AArg > 0) and (AState.Recent.Sel < AArg - 1) then
+      if (LArg > 0) and (AState.Recent.Sel < LArg - 1) then
         Inc(AState.Recent.Sel);
     taRecentSelPrev:
-      if (AArg > 0) and (AState.Recent.Sel > 0) then
+      if (LArg > 0) and (AState.Recent.Sel > 0) then
         Dec(AState.Recent.Sel);
     taRecentClose:
       AState.Recent.Open := False;
     taRecentAction:
       begin
         { 恢复选中会话：效果出队（efResumeSession + id），随后关闭 picker }
-        if AArgStr <> '' then
+        if LArgStr <> '' then
         begin
           AState.Recent.Open := False;
-          Push(efResumeSession, AArgStr);
+          Push(efResumeSession, LArgStr);
         end;
       end;
     taModalSelNext:
-      if AArg > 0 then
-        AState.Modal.Sel := (AState.Modal.Sel + 1) mod AArg;
+      if LArg > 0 then
+        AState.Modal.Sel := (AState.Modal.Sel + 1) mod LArg;
     taModalSelPrev:
-      if AArg > 0 then
-        AState.Modal.Sel := (AState.Modal.Sel + AArg - 1) mod AArg;
+      if LArg > 0 then
+        AState.Modal.Sel := (AState.Modal.Sel + LArg - 1) mod LArg;
     taModalAction:
       begin
         { 0 拷贝 / 1 导出：IO 载荷在 session 层完成（这里只切纯状态） }
-        if (AArg = kModalActCopy) or (AArg = kModalActExport) then
+        if (LArg = kModalActCopy) or (LArg = kModalActExport) then
           Exit(0)
-        else if AArg = kModalActSearch then
+        else if LArg = kModalActSearch then
         begin
           { S43：进入搜索子模态（清查询；命中实时派生） }
           if AState.Modal.Root <> '' then
@@ -750,7 +1110,7 @@ begin
             AState.Modal.SearchSel := 0;
           end;
         end
-        else if AArg = kModalActFold then
+        else if LArg = kModalActFold then
         begin
           { 折叠开关：按根 Id 切换（与 taToggleTreeFold 同语义） }
           if AState.Modal.Root <> '' then
@@ -770,7 +1130,7 @@ begin
             end;
           end;
         end
-        else if AArg = kModalActClose then
+        else if LArg = kModalActClose then
           begin
             AState.Modal.Root := '';
             AState.Modal.Search := '';
@@ -781,7 +1141,7 @@ begin
             AState.Modal.DiffSel := 0;
             AState.Modal.DiffResSel := 0;
           end
-        else if AArg = kModalActDiff then
+        else if LArg = kModalActDiff then
         begin
           { S44：进入对比子模态（picker 根选择；候选在 session 分发后重建） }
           if AState.Modal.Root <> '' then
@@ -798,6 +1158,17 @@ begin
       end;
     taNone: ; { 无动作 }
   end;
+end;
+
+{ COMPAT(t10)：旧弱类型入口一版转发（deprecated；语义恒等经 TuiMsgFromLegacy） }
+function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
+  AArg: Int64; const AArgStr: string; { COMPAT(t10) }
+  out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer;
+var
+  LMsg: TTuiMsg;
+begin
+  LMsg := TuiMsgFromLegacy(AAction, AArg, AArgStr);
+  Result := TuiDispatchMsg(AState, LMsg, AEffects, ANowSec);
 end;
 
 end.

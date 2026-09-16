@@ -16,8 +16,8 @@ tui 提供**终端用户界面**，位于五平面第 1 层（Surfaces）。**D2
 ```
 用户 (键盘 / 终端)
     ↓
-tui ──TuiCommand──► Runtime ──► Session / Tools / …
-    └──RenderSnapshot──► nextpas.core.tui（高性能呈现；缺口反哺 core）
+tui ──TTuiEffect──► Runtime ──► Session / Tools / …
+    └──Render（单入口）──► nextpas.core.tui（高性能呈现；缺口反哺 core）
 ```
 
 **核心职责**：
@@ -48,21 +48,14 @@ type TuiEvent = (
 | 事件 | 典型来源 | 典型处理 |
 |------|----------|----------|
 | `KeyPress` | 终端输入 | 编辑缓冲区、快捷键 |
-| `CommandInput` | 行确认 / 斜杠命令 | 解析为 `TuiCommand` |
-| `RenderState` | runtime/session 变化 | `RenderSnapshot` |
+| `CommandInput` | 行确认 / 斜杠命令 | 解析为 `TTuiAction` → `TTuiEffect` |
+| `RenderState` | runtime/session 变化 | `Render` 单入口重绘 |
 
-### 2.2 TuiCommand
+### 2.2 TTuiAction / TTuiEffect
 
-用户意图的结构化出口，**唯一**向 runtime 表达操作的形状之一：
+用户意图的结构化出口，经 `code888.tui.port` 窄口向 runtime 表达操作：输入 → `TTuiAction`（`ta*` 枚举）→ `TuiDispatchMsg`（`TTuiMsg` 强类型载荷）→ 同步 UI 状态 + `TTuiEffect` 数组（唯一可调 runtime 的出口）。tui **不**在本地解释 git/worktree 语义。
 
-```pascal
-type TuiCommand = record
-  op   : string       // 如 "send" / "cancel" / "quit" / "compact"
-  args : JSONValue    // 灵活扩展参数
-end;
-```
-
-tui 解析输入 → 填充 `TuiCommand` → 分发给 runtime（或 cli 装配的会话控制器）。tui **不**在本地解释 git/worktree 语义。
+> 旧名对照（COMPAT，下一 Phase 移除）：`TuiCommand` ≈ `TTuiAction` + `TTuiMsg`；`RenderSnapshot` ≈ `Render` 单入口；`RunTui` ≈ `LaunchTui`（`code888.tui.facade` 唯一对外边界）。
 
 ### 2.3 SessionSnapshot（只读）
 
@@ -81,44 +74,47 @@ tui 解析输入 → 填充 `TuiCommand` → 分发给 runtime（或 cli 装配�
 
 ## 3. 公开入口（+ 类型速查）
 
+> 唯一对外边界：`code888.tui.facade.LaunchTui`（窄面：主题 Id + `TConfig`）。下表为概念速查，`RunTui / RenderSnapshot` 为旧名（COMPAT，下一 Phase 移除；现行 = `LaunchTui / Render`）。
+
 ### 3.1 核心函数
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| 主循环 | `RunTui(session: Session): void` | 阻塞直至用户退出 |
-| 渲染 | `RenderSnapshot(snapshot: SessionSnapshot): void` | 将只读快照绘到终端 |
+| 主循环 | `LaunchTui(AThemeId, ACfg): Integer` | 装配并阻塞直至用户退出 |
+| 渲染 | `Render` 单入口（`TScrollbackRenderer`） | 将只读快照绘到终端 |
 
 ```pascal
-function RunTui(session: Session): void
-function RenderSnapshot(snapshot: SessionSnapshot): void
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig): Integer;  // facade 唯一入口
+procedure Render(AModel: TScrollbackModel; ...);  // 渲染单入口（缓存时序内聚）
 ```
 
 ### 3.2 公开类型速查
 
 ```pascal
-type TuiEvent = enum {
-  KeyPress
-  CommandInput
-  RenderState
+type TTuiAction = enum {  // 输入动作单源见 code888.tui.port
+  taEnter
+  taCancel
+  taQuit
 }
 
-type TuiCommand = record
-  op   : string
-  args : JSONValue
+type TTuiEffect = record  // 唯一 runtime 出口
+  Kind: TTuiEffectKind    // efRunRequest / efCancelRun / efQuit ...
+  Payload: string
 end;
 ```
 
 完整不变量见 **[CONTRACT.md](CONTRACT.md)**（必须使用 core.tui；不得直访 workspace）。架构见 **[ARCHITECTURE.md](ARCHITECTURE.md)**。
 
-### 3.3 建议 unit 布局
+### 3.3 建议 unit 布局（现行；旧 `main` 名已并入 `launch` + `facade`）
 
 ```
 src/
-├── code888.tui.main.pas      # RunTui 主循环
-├── code888.tui.render.pas    # RenderSnapshot
+├── code888.tui.facade.pas    # LaunchTui 唯一对外边界
+├── code888.tui.launch.pas    # 只读装配（+ launch.policy 权限策略）
+├── code888.tui.render.pas    # Render 单入口
 ├── code888.tui.input.pas     # KeyPress 处理
-├── code888.tui.command.pas   # 解析 TuiCommand
-└── code888.tui.state.pas     # AgentState 展示
+├── code888.tui.port.pas      # TTuiAction 窄口（IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort）
+└── code888.tui.app.pas       # TTuiState + TuiDispatchMsg
 ```
 
 ## 4. 典型用法
@@ -127,31 +123,17 @@ src/
 
 ```pascal
 uses
-  code888.tui.main,
-  code888.session;
+  code888.tui.facade,
+  code888.config;
 
-var
-  sess: Session;
 begin
-  sess := CreateSession(config);  // 由上层装配
-  RunTui(sess);                   // 阻塞至退出
+  LaunchTui(ttGrokNight, cfg);  // 装配并阻塞至退出；cfg 移交 Launch 消费并释放
 end;
 ```
 
 ### 4.2 渲染快照
 
-```pascal
-uses
-  code888.tui.render,
-  code888.session;
-
-var
-  snapshot: SessionSnapshot;
-begin
-  snapshot := sess.GetState();  // 或 runtime.GetState()
-  RenderSnapshot(snapshot);
-end;
-```
+快照经 `PollSnapshot` 轮询（`ISnapshotPort`）→ `TScrollbackRenderer.Render` 单入口绘制；调用方不直调旧 `RenderSnapshot` 名。
 
 ### 4.3 事件主循环（伪代码）
 
@@ -164,11 +146,11 @@ begin
       HandleKey(event.key);
     CommandInput:
       begin
-        cmd := ParseCommand(event.text);
-        DispatchToRuntime(cmd);  // 上送 TuiCommand
+        msg := TuiMsgFromLegacy(...);  // 或按 ta* 直构 TTuiMsg
+        TuiDispatchMsg(state, msg, fx);  // 上送 TTuiEffect
       end;
     RenderState:
-      RenderSnapshot(session.GetState());
+      Renderer.Render(...);  // 单入口重绘
   end;
 end;
 ```
@@ -176,10 +158,8 @@ end;
 ### 4.4 斜杠命令示意
 
 ```pascal
-// 用户输入 "/cancel" →
-cmd.op   := 'cancel';
-cmd.args := [];
-// runtime.Cancel()；tui 只发命令，不直接清 Budget
+// 用户输入 "/cancel" → TTuiAction(taCancel) → TTuiEffect(efCancelRun)
+// runtime.Cancel()；tui 只发 effect，不直接清 Budget
 ```
 
 ### 4.5 与 cli 的装配
@@ -187,7 +167,7 @@ cmd.args := [];
 ```pascal
 // cli 或程序入口选择交互模式时：
 // code888 tui  （未来子命令）或默认交互
-RunTui(CreateSession(...));
+LaunchTui(ttGrokNight, cfg);
 ```
 
 ## 5. 依赖与边界

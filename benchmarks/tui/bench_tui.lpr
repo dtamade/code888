@@ -28,8 +28,10 @@ uses
   code888.session,
   code888.tui.scrollback,
   code888.tui.scrollback.types,
+  code888.tui.port,
   code888.tui.theme,
   code888.tui.render,
+  code888.tui.runtimeport.cells,
   code888.tui.statusproc,
   code888.tui.complete,
   code888.tui.slash;
@@ -49,6 +51,7 @@ var
   GSbOffset: Int64;
   GRenderer: TScrollbackRenderer;
   GRenderBuf: TBuffer;
+  GRender200: TBuffer;
   GStreamTheme: TRenderTheme;
   GStreamLines: TAnsiLineArray;
   GStreamSeed: TAnsiLineArray;
@@ -64,6 +67,17 @@ const
   BW = 120;
   BH = 40;
   COLS = 100;
+  { t00 基线阈值（Plan §10/§13.4；PERFORMANCE §1/§4.1 同机复现锁定）。
+    t18b 聚合断言：绝对阈 + 相对 t00 基线退化≥10%即 fail + SELHASH≤1。 }
+  DELTA_APPEND_10K_MAX_MS = 50;
+  COMPLETE_2000_MAX_MS = 30;
+  VIEWPORT_200R_MAX_MS = 16;
+  SELHASH_PER_ROW_PER_FRAME_MAX = 1;
+  { t18b 相对基线（默认=阈值锁定值；同机精比经 TUI_BENCH_BASELINE_*_MS 环境覆盖；
+    绝对阈更严，相对为机器无关补充，见 T18bBaselineMs）。 }
+  DELTA_APPEND_10K_T00_MS = 50;
+  COMPLETE_2000_T00_MS = 30;
+  VIEWPORT_200R_T00_MS = 16;
 
 var
   R: Integer;
@@ -320,6 +334,39 @@ begin
   Out_ := TuiCompletionBuild(ckPath, 'doc', GCCmds, GCDirs, GCSess);
   BenchBlackBoxInt64(Length(Out_));
 end;
+
+{ t00 DELTA_10K：流式尾 10k×1 字符追加（cells.StreamTailAppend 纯尾缓冲路径；
+  不经桥锁/全量 SnapshotStore，只测增量追加本身；阈 DELTA_APPEND_10K_MAX_MS）。 }
+procedure BenchDeltaAppend10k(const ACtx: IBenchContext);
+var
+  LTail: TStreamTail;
+  D: TStreamDelta;
+  I: Integer;
+begin
+  LTail := Default(TStreamTail);
+  D := Default(TStreamDelta);
+  D.Kind := sdkTextDelta;
+  D.Text := 'x';
+  for I := 1 to 10000 do
+    StreamTailAppend(LTail, D);
+  BenchBlackBoxInt64(Length(LTail.Text));
+  ACtx.SetBytes(10000);
+end;
+
+{ t00 VIEWPORT_200R：200 行视口 Render 端到端（投影 + 行写；选区哈希预算
+  SELHASH_PER_ROW_PER_FRAME_MAX 见常量，计数断言留 t18b；阈 VIEWPORT_200R_MAX_MS）。 }
+procedure BenchRenderViewport200R(const ACtx: IBenchContext);
+var
+  LRow0: Int64;
+begin
+  LRow0 := GSbModel.TotalRows - 200;
+  if LRow0 < 0 then
+    LRow0 := 0;
+  GRenderer.Render(GSbModel, LRow0, GRender200, GStreamTheme,
+    Default(TScrollbackFoldOptions));
+  BenchBlackBoxInt64(GRender200.Length_);
+  ACtx.SetBytes(200 * BW);
+end;
 procedure BenchThemeValidateThroughput(const ACtx: IBenchContext);
 var
   Id: TTuiThemeId;
@@ -347,6 +394,157 @@ begin
     Result := TDuration.FromMilliseconds(100);
 end;
 
+{ t18b 门测：t00 基线（环境覆盖同机精比，否则默认锁定值；零新分配读环境一次）。 }
+function T18bBaselineMs(const AEnvName: string; ADefaultMs: Int64): Int64;
+var
+  LM: Int64;
+begin
+  if TryStrToInt64(GetEnvironmentVariable(AEnvName), LM) and (LM >= 0) then
+    Result := LM
+  else
+    Result := ADefaultMs;
+end;
+
+{ t18b 门测：绝对阈 + 相对基线×1.10 双判定（+1ms 量化容差防 GetTickCount64 抖动）；
+  输出不含 'iters'，不干扰 scripts/bench-check.sh 解析；失败 Halt(1)。 }
+function T18bCheckGate(const AName: string; AMeasuredMs, AMaxMs, AT00Ms: Int64): Boolean;
+var
+  LRelLim: Int64;
+begin
+  LRelLim := (AT00Ms * 11) div 10;
+  Result := (AMeasuredMs <= AMaxMs) and ((AT00Ms <= 1) or (AMeasuredMs <= LRelLim + 1));
+  if Result then
+    WriteLn('t18b-gate: ', AName, ' ', AMeasuredMs, 'ms PASS (<=', AMaxMs,
+      'ms; t00=', AT00Ms, 'ms rel<=', LRelLim, 'ms)')
+  else
+  begin
+    WriteLn('t18b-gate: ', AName, ' ', AMeasuredMs, 'ms FAIL (<=', AMaxMs,
+      'ms; t00=', AT00Ms, 'ms rel<=', LRelLim, 'ms)');
+    Halt(1);
+  end;
+end;
+
+{ t18b DELTA_10K：10k×1字符尾追加（StreamTailAppend 纯尾缓冲零拷贝路径；
+  复用栈上 Tail 无全局副作用；功能核对经 StreamTailRead 总长=10000）。 }
+function MeasureDelta10kMs: Int64;
+var
+  LTail: TStreamTail;
+  D: TStreamDelta;
+  I: Integer;
+  T0, T1: QWord;
+  LThink, LText: string;
+  LPhase: TStreamPhase;
+begin
+  LTail := Default(TStreamTail);
+  D := Default(TStreamDelta);
+  D.Kind := sdkTextDelta;
+  D.Text := 'x';
+  for I := 1 to 1000 do
+    StreamTailAppend(LTail, D);
+  LTail := Default(TStreamTail);
+  D.Text := 'x';
+  T0 := GetTickCount64;
+  for I := 1 to 10000 do
+    StreamTailAppend(LTail, D);
+  T1 := GetTickCount64;
+  StreamTailRead(LTail, LThink, LText, LPhase);
+  if System.Length(LText) <> 10000 then
+  begin
+    WriteLn('t18b-gate: DELTA_10K total FAIL (len=', System.Length(LText), ' want 10000)');
+    Halt(1);
+  end;
+  Result := Int64(T1 - T0);
+end;
+
+{ t18b COMPLETE_2000：2000条目 filter 'doc'（复用 bench 全局 GCDirs/GCCmds/GCSess
+  数据集零重建；warmup 后计量单次构建；上限64槽前缀腿优先）。 }
+function MeasureComplete2kMs: Int64;
+var
+  Out_: TCompletionEntryArray;
+  I: Integer;
+  T0, T1: QWord;
+begin
+  if System.Length(GCDirs) = 0 then
+  begin
+    SetLength(GCDirs, 2000);
+    for I := 0 to 1999 do
+    begin
+      case I mod 4 of
+        0: GCDirs[I].Name := 'document_' + IntToStr(I) + '.md';
+        1: GCDirs[I].Name := 'Dockerfile.' + IntToStr(I);
+        2: GCDirs[I].Name := 'src/module_' + IntToStr(I) + '.pas';
+        else GCDirs[I].Name := 'random_file_' + IntToStr(I) + '.txt';
+      end;
+      GCDirs[I].IsDir := (I mod 7 = 0);
+    end;
+    SetLength(GCCmds, 0);
+    SetLength(GCSess, 0);
+  end;
+  Out_ := TuiCompletionBuild(ckPath, 'doc', GCCmds, GCDirs, GCSess);
+  if System.Length(Out_) <> 64 then
+  begin
+    WriteLn('t18b-gate: COMPLETE_2000 warmup FAIL (n=', System.Length(Out_), ' want 64)');
+    Halt(1);
+  end;
+  T0 := GetTickCount64;
+  Out_ := TuiCompletionBuild(ckPath, 'doc', GCCmds, GCDirs, GCSess);
+  T1 := GetTickCount64;
+  if System.Length(Out_) <> 64 then
+  begin
+    WriteLn('t18b-gate: COMPLETE_2000 total FAIL (n=', System.Length(Out_), ' want 64)');
+    Halt(1);
+  end;
+  Result := Int64(T1 - T0);
+end;
+
+{ t18b VIEWPORT_200R + SELHASH：200行视口 Render 端到端（复用 GSbModel/GRenderer/
+  GRender200 零新分配；warmup 填缓存后计量；选区哈希每行每帧≤1 经探针锁定）。 }
+function MeasureViewport200RMs: Int64;
+var
+  LRow0: Int64;
+  T0, T1: QWord;
+begin
+  LRow0 := GSbModel.TotalRows - 200;
+  if LRow0 < 0 then
+    LRow0 := 0;
+  GRenderer.Render(GSbModel, LRow0, GRender200, GStreamTheme,
+    Default(TScrollbackFoldOptions));
+  T0 := GetTickCount64;
+  GRenderer.Render(GSbModel, LRow0, GRender200, GStreamTheme,
+    Default(TScrollbackFoldOptions));
+  T1 := GetTickCount64;
+  if GRenderer.LastFrameRows <= 0 then
+  begin
+    WriteLn('t18b-gate: VIEWPORT_200R rows FAIL (rows=', GRenderer.LastFrameRows, ')');
+    Halt(1);
+  end;
+  if GRenderer.LastFrameHashEvals > GRenderer.LastFrameRows * SELHASH_PER_ROW_PER_FRAME_MAX then
+  begin
+    WriteLn('t18b-gate: SELHASH FAIL (evals=', GRenderer.LastFrameHashEvals,
+      ' rows=', GRenderer.LastFrameRows, ' max1/row)');
+    Halt(1);
+  end;
+  WriteLn('t18b-gate: SELHASH ', GRenderer.LastFrameHashEvals, '/',
+    GRenderer.LastFrameRows, ' PASS (<=1/row)');
+  Result := Int64(T1 - T0);
+end;
+
+{ t18b 聚合：三阈绝对 + 相对t00×1.10；任一失败即 Halt(1) 不通过。 }
+procedure RunT18bGates;
+var
+  LDelta, LComplete, LViewport: Int64;
+begin
+  LDelta := MeasureDelta10kMs;
+  T18bCheckGate('DELTA_10K', LDelta, DELTA_APPEND_10K_MAX_MS,
+    T18bBaselineMs('TUI_BENCH_BASELINE_DELTA_MS', DELTA_APPEND_10K_T00_MS));
+  LComplete := MeasureComplete2kMs;
+  T18bCheckGate('COMPLETE_2000', LComplete, COMPLETE_2000_MAX_MS,
+    T18bBaselineMs('TUI_BENCH_BASELINE_COMPLETE_MS', COMPLETE_2000_T00_MS));
+  LViewport := MeasureViewport200RMs;
+  T18bCheckGate('VIEWPORT_200R', LViewport, VIEWPORT_200R_MAX_MS,
+    T18bBaselineMs('TUI_BENCH_BASELINE_VIEWPORT_MS', VIEWPORT_200R_T00_MS));
+end;
+
 begin
   GText := StringOfChar('a', COLS);
   GDevNull := FileCreate('/dev/null');
@@ -372,6 +570,7 @@ begin
   SetLength(GSbView, 40);
   GSbOffset := 0;
   GRenderBuf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  GRender200 := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 200), CELL_EMPTY);
   GRenderer := TScrollbackRenderer.Create;
   GStreamTheme := DefaultRenderTheme(TuiThemeBuild(ttGrokNight));
   SetLength(GStreamLines, 50);
@@ -411,14 +610,18 @@ begin
       .Add('tui.AnsiParse.CSI-only', @BenchAnsiParseCSIOnly)
       .Add('tui.StatusStripEscapes.throughput', @BenchStatusStripEscapes)
       .Add('tui.ThemeValidate.throughput', @BenchThemeValidateThroughput)
-      .Add('tui.Complete.path-filter-2k', @BenchCompletePathFilter);
+      .Add('tui.Complete.path-filter-2k', @BenchCompletePathFilter)
+      .Add('tui.Delta.append-10k', @BenchDeltaAppend10k)
+      .Add('tui.Render.viewport-200r', @BenchRenderViewport200R);
     GResults := GSuite.Run;
+    RunT18bGates;
     GResults := nil;
   finally
     GSbSnapshot := Default(TSessionSnapshot);
     GSbModel.Free;
     GRenderer.Free;
     GRenderBuf.Free;
+    GRender200.Free;
     GBBuffer.Free;
     GAFrame.Free;
     GCurr.Free;

@@ -6,7 +6,8 @@ unit code888.tui.scrollback;
  * 本单元仅做 Model 编排委托（快照装配/视口/逻辑映射均委托），不做行渲染与投影实现。
  * 会话类型经 code888.session 门面（B113 门面唯一入口）。
  * 视口/types 纯函数不经本单元转发（单源见 viewport/types，新代码直用子门面）；
- * 仅 projection 四垫片保留（tree/test 经本单元取单源，deprecated 指路迁移）。
+ * 旧 projection 四垫片已移入 scrollback.compat（一版转发），
+ * 新代码直用 code888.tui.scrollback.projection 单源。
  *}
 
 {$mode objfpc}{$H+}
@@ -78,20 +79,9 @@ type
     function Generation: Int64;
   end;
 
-procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
-  AWrapWidth: Integer;
-  var ABlocks: TScrollbackBlockArray; var ACount: Integer;
-  AShowAfford: Boolean;
-  const AFoldKeys: array of string); deprecated 'use projection.ProjectMessage';
-function MessageBlockCount(const AMsg: TMessage): Integer;
-  deprecated 'use projection.MessageBlockCount';
-{ viewport/types 纯函数单源见子门面（本单元不转发，新代码直用 types/viewport）。 }
-
-{ B18：git 状态字形（表序即 kinds 全集；unknown 回 '?' 沿用旧观感，见测试） }
-function StatusGlyph(const AKind: string): Char;
-  deprecated 'use projection.StatusGlyph';
-function StatusIsChanged(const AKind: string): Boolean;
-  deprecated 'use projection.StatusIsChanged';
+{ 旧四垫片已移入 scrollback.compat（一版转发）；
+  viewport/types 纯函数单源见子门面（本单元不转发，新代码直用 types/viewport）；
+  新代码直用 projection 单源。 }
 
 implementation
 
@@ -101,7 +91,7 @@ uses
   code888.version,
   code888.tui.scrollback.viewport;
 
-{ 兼容垫片见 projection（单源，零拷贝透传；视口/types 不经本单元转发）。 }
+{ 旧垫片转发见 scrollback.compat（单源 projection，零拷贝透传）。 }
 
 { Projection helpers 见 projection（零拷贝复用，消重复实现）。 }
 
@@ -174,37 +164,8 @@ begin
   Result := FGen;
 end;
 
-{ 兼容垫片：单源见 projection（const/var 透传，串引用+1零拷贝；新代码直用 projection）。 }
-function MessageBlockCount(const AMsg: TMessage): Integer;
-begin
-  Result := code888.tui.scrollback.projection.MessageBlockCount(AMsg);
-end;
-
-{ 投影实现见 projection（ToolUse 索引/结果物化/指纹，零拷贝复用）。 }
-
-function StatusGlyph(const AKind: string): Char;
-begin
-  Result := code888.tui.scrollback.projection.StatusGlyph(AKind);
-end;
-
-function StatusIsChanged(const AKind: string): Boolean;
-begin
-  Result := code888.tui.scrollback.projection.StatusIsChanged(AKind);
-end;
-
-{ BuildToolResultBody 见 projection（结果物化，摘要恒首行）。 }
-
-{ 单消息投影见 projection（索引二分复用，批内零全量扫描）。 }
-
-procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
-  AWrapWidth: Integer;
-  var ABlocks: TScrollbackBlockArray; var ACount: Integer;
-  AShowAfford: Boolean;
-  const AFoldKeys: array of string);
-begin
-  code888.tui.scrollback.projection.ProjectMessage(ASnap, AIndex, AWrapWidth,
-    ABlocks, ACount, AShowAfford, AFoldKeys);
-end;
+{ 投影实现单源见 projection（ToolUse 索引/结果物化/指纹，零拷贝复用）；
+  旧垫片转发见 scrollback.compat，本单元不留旧转发。 }
 
 procedure TScrollbackModel.ProjectSnapshot(const ASnap: TSessionSnapshot);
 { 快照装配编排委托：指纹前缀增量复用 + 流尾重建见 projection；

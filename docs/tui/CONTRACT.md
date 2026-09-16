@@ -1,8 +1,9 @@
 # tui CONTRACT.md
 
-> code888/tui — TUI 界面契约（Phase 0 / Phase 6 目标面）  
-> 决策 **D10 / D21 / D27**；实现只认 **`nextpas.core.tui` + runtime**。  
+> code888/tui — TUI 界面契约（Phase 0 / Phase 6 目标面 ＋ five-phase 收口 t19）
+> 决策 **D10 / D21 / D27**；实现只认 **`nextpas.core.tui` + runtime 窄口**。
 > 三区/slash 等产品骨架以本 CONTRACT 为准；[`DESIGN-FROM-GROK.md`](../archive/tui/DESIGN-FROM-GROK.md) 仅为可选 UX 附录（非依赖）。
+> 旧双入口（`TuiEvent/TuiCommand/RunTui(session)/RenderSnapshot/裸 Model:Pointer/弱类型 TuiDispatch/旧 IRuntimePort/旧 scrollback 垫片/旧 string 注册`）一律仅 COMPAT/compat/别名一版 deprecated，新代码禁用，下一 Phase 移除（§10）。
 ## 1. 模块职责
 
 提供终端用户界面：**高性能**会话渲染（含代码高亮/大缓冲）、输入与编辑器向能力、slash 命令、会话列表 picker、状态显示。
@@ -11,44 +12,47 @@
 
 | 路径 | 职责 | 禁止 |
 |------|------|------|
-| **Agent 路径** | 只经 **runtime**：`GetState` 渲染、`RunTurn*` / `Cancel` / 会话旗标语义；会话装配经 `session` 只读 + `workspace.restore` 只读恢复 + `workspace.git` 发现包装（`GitIsRepository`，状态条展示面） | 直接改 `Session.messages`；直连 workspace 写路径 / provider HTTP / git 写路径 |
-| **呈现路径** | 只经 **`nextpas.core.tui`** 门面做布局、控件、代码视图、编辑缓冲、重绘（装配点 `tui.launch` 允许 `core.fs/path` 只读取 cwd/home/项目根输入 + `core.git` 类型经包装发现） | 自造第二套 TUI 框架；绕过 core 直操 termios 作为正式路径 |
+| **Agent 路径** | 只经 **runtime 窄口**：`ISnapshotPort.PollSnapshot` 渲染、`IRunPort.RunRequest/CancelRun/ResumeSession/NewSession/ContinueRun/OptimizePrompt/RequestStatus/Quit` / `Cancel` / 会话旗标语义；会话装配经 `session` 只读 + `workspace.restore` 只读恢复 + 仓储发现/差异经桥内 `IWorkspaceRead.RepoDiscover/DiffQuery` 只读复用（core git/fs 只读面，失败收敛不抛；状态条展示面） | 直接改 `Session.messages`；直连 workspace 写路径 / provider HTTP / git 写路径；会话核/装配点直连 `workspace.git/permission` 实现与 `code888.runtime` 深引用 |
+| **呈现路径** | 只经 **`nextpas.core.tui`** 门面做布局、控件、代码视图、编辑缓冲、重绘（装配点 `tui.launch` 允许 `core.fs/path` 只读取 cwd/home/项目根输入 + `core.git` 类型经包装发现；策略确认下沉 `tui.launch.policy`） | 自造第二套 TUI 框架；绕过 core 直操 termios 作为正式路径 |
 
 **性能目标（产品意图，D27）**：代码块渲染、长会话滚动、编辑器向交互（光标/选区/多行编辑）须可接受；缺口优先 **增强 nextpas.core.tui 并反哺**，再在 code888.tui 做薄适配。
 
-## 2. 公开类型
+## 2. 公开类型（现行单源；旧词面仅 COMPAT，见 §10）
 
 ```pascal
-type TuiEvent = (
-  teKeyPress,
-  teCommandInput,   // 含 slash 解析前的原始行
-  teRenderState,
-  teSessionPick,    // 会话列表选择
-  teCancelRequest
-);
-
-type TuiCommand = record
-  op   : string      // 如 turn.run | turn.cancel | session.new | session.load | slash.*
-  args : JSONValue
-end;
+type TTuiAction = (... taScrollBy, taScrollToRow, ...); // 单源 code888.tui.port；input 与 app 同向依赖
+type TTuiMsg = record Action: TTuiAction; Text: string; case Integer of 0:(Arg:Int64); ... end; // 强类型 variant，按 ta* 分载荷；string 不进 union
+type TTuiEffectKind = (efRunRequest, efCancelRun, ... efAnswerConfirm, efReviewOpen);
+type TTuiSnapHandle = record Ref: Pointer; Gen: Int64; end; // 不透明快照句柄，取代裸 Model:Pointer
+type IRunPort = interface ... end;
+type ISnapshotPort = interface ... end;
+type IFoldPort = interface ... end;
+type IWorkspacePort = interface(IWorkspaceRead) ... end;
+// IRuntimePort = interface(IRunPort, ISnapshotPort, IFoldPort, IWorkspacePort) deprecated 组合别名一版
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer; // facade 唯一边界
+procedure TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg; out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer; // 规范入口纯函数
 ```
 
-Slash 与 picker 的具体 op 名可在实现期表化；**必须**最终落到 runtime/session API，不在 TUI 内执行工具或 git。
+旧 `TuiEvent/teKeyPress/TuiCommand(op/args)/RunTui(session)/RenderSnapshot/Model:Pointer/TuiDispatch(AArg:Int64;AArgStr:string)` 仅历史词面：`Model:Pointer` 仅 COMPAT 段（规范用 `Snap`），旧 `TuiDispatch/ApplyAction` 仅 COMPAT 转发 deprecated，新代码用 `TTuiMsg+TuiDispatchMsg/ApplyMsg`。
 
-## 3. 核心函数契约
+## 3. 核心函数契约（现行窄口＋单入口）
 
 ```pascal
-// 推荐：绑定 runtime，而非可变 Session
-procedure RunTui(rt: /* Runtime 句柄或接口 */);
-  // 事件循环：读输入 → TuiCommand → runtime
-  // 渲染：GetState 深快照 + 可选流式局部刷新策略（见 §5）
-
-procedure RenderSnapshot(const snapshot: SessionSnapshot);
-  // 纯呈现；可调用 core.tui 的 code view / markdown / list
-  // 不得写 Session / 不得发 HTTP
+// 推荐：绑定 runtime 窄口，而非可变 Session
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer;
+  // facade 唯一边界 → launch 装配 → loop 薄胶水；白名单见 §10
+function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
+  out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer;
+  // 纯呈现＋纯状态；Effect 才经窄口调 runtime；旧 TuiDispatch 仅 COMPAT 转发
+procedure TScrollbackRenderer_Render_SingleEntry(...);
+  // 唯一渲染入口 Render；MapViewRow/MeasureViewShortfall/ClearCache 内聚世代通知；RenderSel/InvalidateLastView 仅 COMPAT
+procedure ScrollbackBuildSnapshot_SingleSource(...);
+  // projection 单源增量装配；旧 ProjectMessage 等仅 scrollback.compat 一版转发
+function DispatchBlockIn(const AReg: TBlockRegistry; const AB: TScrollbackBlock): TBlockDispatch;
+  // 显式注入分发；旧 string 注册仅 COMPAT 一版
 ```
 
-遗留签名 `RunTui(session: Session)` 若保留，语义为 **只读展示 + 外部已 Bind 的 runtime**；**禁止** TUI 在 Turn 中持有可写 Session 所有权（D21）。
+遗留签名 `RunTui(session: Session)/RenderSnapshot` 若在历史文档出现，语义为 **只读展示 + 外部已 Bind 的 runtime**；现行入口为 `LaunchTui`＋窄口轮询，**禁止** TUI 在 Turn 中持有可写 Session 所有权（D21）。
 
 ## 4. Phase 6 产品面（D27 冻结 · code888 自有）
 
@@ -69,12 +73,12 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 | 能力 | 说明 | 实现落点 |
 |------|------|----------|
 | 三区布局 | Scrollback + Status + Composer | code888.tui 布局 + **core.tui** |
-| 消息/块投影 | Snapshot → ScrollbackEntry；代码 **高性能** | core.tui 代码/列表视图 |
-| 输入 / 编辑 | 多行；光标/选区尽量 **core.tui** | core.tui Input/Editor |
-| 流式刷新 | 按需 GetState；**不**解析 SSE | runtime 快照 |
-| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/…（表可实现期扩展） | → `TuiCommand` → runtime/session |
-| **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API |
-| Dispatch 模型 | Action → 同步 UI 状态 + Effects；Effect 才调 runtime | 可单测、无 IO |
+| 消息/块投影 | Snapshot → ScrollbackEntry（`projection` 单源 stable-prefix＋指纹＋世代守卫增量）；代码 **高性能** | `scrollback.projection`＋core.tui 代码/列表视图（旧四垫片仅 `compat` 一版） |
+| 输入 / 编辑 | 多行；光标/选区尽量 **core.tui**；输入分类/slash 纯面经 `session.input` | core.tui Input/Editor＋`session.input` |
+| 流式刷新 | 窄口 `PollSnapshot/PollStreamTail` 按需；tick 同史同尾同世代零重投影；**不**解析 SSE | bridge 窄口＋t16 快路径（`TickFastCount/TickFullCount` 锁定） |
+| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/…（表可实现期扩展） | → `TTuiEffect` → runtime 窄口/session 门面 |
+| **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API（经 `ISnapshotPort.ListRecent`） |
+| Dispatch 模型 | `TTuiMsg` 强类型 variant → 同步 UI 状态 + Effects；Effect 才调 runtime（旧 `TuiDispatch` 仅 COMPAT） | `app.TuiDispatchMsg` 可单测、无 IO |
 | **Esc 路由（D36）** | 写死顺序 modal > 运行中任务 > composer > 无操作；`ResolveEscapeTarget` 纯决策，confirm 门 Esc=拒绝在其分支先行消费不到路由；slash 菜单属可消解模态（Esc 关菜单保输入） | `code888.tui.escape` + app dispatch（对照 codex bottom_pane：借 modal-优先逐层义；拒其 Esc 直杀进程） |
 | **/review 变更复核** | `efReviewOpen` → `OpenReviewDiff`（core `DiffWorkingTree('HEAD')` 文件分组）；unified overlay + y 接受 / s 会话接受（本会话免问）/ n 拒绝 / Esc 中止；关闭性决策对未接受 hunks 经 core `ApplyPatch(reverse)` 恢复（默认全接受=零恢复）；transcript 预览经 `LoadSessionById` 尾部行 | `code888.tui.review`（纯状态机）+ session 装配（对照 codex diff_render：借四键+hunk toggle+unified 义；拒其与执行审批同模态） |
 | **全局键位 v1（Wave 4 刀 16）** | 四动作 cancel/subview_next/scroll_top/scroll_bottom；config `keybinds.<动作>`（未知动作/非法键值拒绝沿默认，空值=未设）；`TuiMapKeyBinds` 自定义优先、回落 `TuiMapKey`（默认表零漂移：ctrl+c/tab/ctrl+home/ctrl+end）；装配 launch→session（`SetKeybinds`，默认 `DefaultKeybinds`）→loop 快道 + `ApplyEvent` 尾双调用点 | `code888.tui.keybinds`（对照 opencode keybinds：借动作→键表义；拒 leader 序列——v1 只做单键 + ctrl/alt 组合） |
@@ -95,25 +99,27 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 
 1. **唯一 UI 工具包**：正式路径 `uses nextpas.core.tui`（及文档化的子 unit）。  
 2. **硬性能目标**：渲染性能**必须超过 grok-build**（对照与方法、验收基准见 [PERFORMANCE.md](./PERFORMANCE.md)）——行级脏 diff、视口化 scrollback、流式增量渲染、帧预算降级四机制。Theme 阈值溯源见 `WORKBENCH.md` §3.2/§3.4 与 `reference-codebases.md` §3.2（grok 仅主题系统无阈值，阈值自创于 WORKBENCH 明暗配比科学）；57 项完整矩阵（T02 薄余量 1.01/1.005/1.02 warn / T03 硬 1.03-1.07/1.04-1.06 / T04 语义 Pri-Sec 1.03 Pri-Acc 1.06 其余 1.01-1.08 warn / T05 交互 1.01-1.08 warn / WCAG 3.00/7.00:1 hard / T10 2000µs，实测 56/56）与 `DESIGN.md` §9 / `PERFORMANCE.md` §4.1 一致，`ThemeValidate` 分级 + 1e-9 epsilon。  
-3. **发现通用缺口**（虚拟列表、syntax highlight、editor buffer、增量重绘、IME…）：  
-   - 先在 **nextPas/core** 设计/实现（读 core AGENTS + design-conventions）  
-   - code888.tui **只保留 agent 语义粘合**（Snapshot → 视图模型、slash → TuiCommand）  
+3. **发现通用缺口**（虚拟列表、syntax highlight、editor buffer、增量重绘、IME…）：
+   - 先在 **nextPas/core** 设计/实现（读 core AGENTS + design-conventions）
+   - code888.tui **只保留 agent 语义粘合**（Snapshot → 视图模型经 `projection` 单源、slash → `TTuiEffect` 经窄口）
 4. **禁止**在 code888 内复制一套通用 TUI/编辑器内核「以后再反哺」。  
 5. 大代码块：优先 core 侧可测的渲染路径；门测可用假 Snapshot 压测行数（实现期）。
 
 ## 6. 不变量
 
-1. TUI 必须使用 `nextpas.core.tui` 门面（D10 / D27）  
-2. TUI **不得**直连 provider HTTP、自建 git 写路径、在 Turn 中持有可写 Session 所有权；仓库身份查询走 `workspace.git` 包装（D21）  
-3. Agent 写路径只经 runtime（D21）  
-4. 通用呈现/编辑能力缺口 **必须反哺** core.tui（D3 / D27）  
-5. 改前读本 CONTRACT  
+1. TUI 必须使用 `nextpas.core.tui` 门面（D10 / D27）
+2. TUI **不得**直连 provider HTTP、自建 git 写路径、在 Turn 中持有可写 Session 所有权；仓储发现/差异查询一律经桥内 `IWorkspaceRead` 只读面（core git/fs 复用，失败收敛不抛；D21）
+3. Agent 写路径只经 runtime 窄口（D21；`IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort`，旧 `IRuntimePort` 仅组合别名 deprecated）
+4. 通用呈现/编辑能力缺口 **必须反哺** core.tui（D3 / D27）
+5. 改前读本 CONTRACT
 
 ## 7. 错误与取消
 
-- UI 取消 → `runtime.Cancel`（不删会话目录）  
-- 渲染失败不得腐蚀 Session；可降级纯文本  
-- picker load 失败：展示错误，退出码由 cli 包装时遵循 D23  
+- UI 取消 → `IRunPort.CancelRun`（不删会话目录，不暗示删 worktree）
+- 桥错误面可诊断：`TTuiBridgeErr` 分类码（`turn_core/turn_unknown/finish_core/optimize_no_runtime/optimize_failed/optimize_exception`）＋`TuiBridgeErrToStr`＋内存日志（`LastErrorCode/LastErrorText`），失败收敛不抛
+- 渲染失败不得腐蚀 Session；可降级纯文本
+- picker load 失败：展示错误，退出码由 cli 包装时遵循 D23
+- 复核/折叠/补全/脏标记异常路径 fail-closed：nil 会话/端口无操作，缓存重建失败下帧全量重建，尺寸失配回落全量重渲
 
 ## 8. 开发契约
 
@@ -125,7 +131,8 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 
 | 文档 | 说明 |
 |------|------|
-| [README.md](README.md) / [ARCHITECTURE.md](ARCHITECTURE.md) | 导航与数据流 |
+| [README.md](README.md) / [ARCHITECTURE.md](ARCHITECTURE.md) | 导航与数据流（含 §9 白名单/sunset） |
+| [PERFORMANCE.md](PERFORMANCE.md) | 阈值/白名单证据/基线口径（§4.3） |
 | [../runtime/CONTRACT.md](../runtime/CONTRACT.md) | D21 |
 | [../session/CONTRACT.md](../session/CONTRACT.md) | D19 列表/快照 |
 | [../cli/CONTRACT.md](../cli/CONTRACT.md) | 启动 tui 子命令（实现期） |
@@ -134,6 +141,16 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 | [../design-conventions.md](../design-conventions.md) | **§0 公理 + D27** |
 | [DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md) | 可选 UX 附录（非依赖） |
 | [../plans/core-tui-gap.md](../plans/core-tui-gap.md) | core.tui 缺口与反哺 |
+| [../plans/five-phase-94597a70dc7fd57702f1cff5ad13ade0.md](../plans/five-phase-94597a70dc7fd57702f1cff5ad13ade0.md) | five-phase 验收口径（§10/§12/§13） |
+
+## 10. 边界白名单与 sunset（t19 落约；Plan §11/§13 可执行口径）
+
+- facade 唯一边界：公开面仅 `LaunchTui`＋窄面类型；`grep -n "^  code888" src/code888.tui.facade.pas` 仅允许 `launch/loop/app/port/theme/config` 六族；禁止直调 `render/session/cells/tree/scrollback.projection/blockrender/complete/dirty` 内部单元（门测 `tests/tui/test_runner`）。
+- 单向分层：`Surfaces → RuntimePort → Bridge → Runtime`；会话核 `grep -rn "workspace\.git" src/code888.tui.session.pas` 零检出；`launch` 接口 `workspace.permission|code888.runtime` 零深引（策略下沉 `launch.policy`）。
+- 类型边界：`Model: Pointer` 仅 COMPAT 段（规范 `Snap: TTuiSnapHandle`）；`AArg: Int64+AArgStr` 仅 `TuiDispatch` COMPAT 转发一段；`IRuntimePort =` 仅组合别名一行 deprecated；`session.pas` 内 `InvalidateLastView` 零检出。
+- 单源边界：`scrollback.pas` 内 `deprecated/ProjectMessage/MessageBlockCount/StatusGlyph` 零检出（仅 `scrollback.compat` 一版转发＋迁移指引）；`tree` 仅依赖 `protocol/scrollback.types/projection` 纯面；`blockrender` 内 `'file_write'/'file_edit'/'file_read'` 非 COMPAT 零检出，`GRegistry` 全局直写零检出（`GDefault` 单例仅默认委托，新代码用显式 `TBlockRegistry`）；`Render` 单入口（`RenderSel/InvalidateLastView` 仅 COMPAT，`LastFrameHashEvals ≤ LastFrameRows`）。
+- sunset 时限：上述旧路径各保留一版并标 `deprecated`＋TODO，**下一 Phase 移除**；新代码零用旧路径（t18a allowlist grep 门禁）。
+- 性能阈值（CI 参考机＋机器无关相对规则）：`bench_tui` `DELTA_10K≤50ms`、`COMPLETE_2000≤30ms`、`VIEWPORT_200R≤16ms`、`SELHASH每行每帧≤1`、相对 t00 基线退化≥10% 即 fail；落 [PERFORMANCE.md](PERFORMANCE.md) §4.3。
 
 ---
 

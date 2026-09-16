@@ -16,6 +16,10 @@ uses
   code888.tui.slash,
   code888.version;
 
+const
+  { t06 节流：子串兜底腿防抖窗（Plan §10：仅前缀零命中且防抖≥50ms后执行） }
+  TUI_COMPLETE_SUBSTRING_DEBOUNCE_MS = 50;
+
 type
   { 候选来源类别 }
   TCompletionSource = (csCommand, csPath, csSession, csPrompt);
@@ -50,8 +54,20 @@ type
 procedure TuiCompletionToken(const AText: string; ACaret: Integer;
   out AKind: TCompletionKind; out AStart, ALen: Integer);
 
+{ t06 节流门（纯函数）：前缀有命中即 False；前缀零命中且自上次击键已静默
+  ≥ TUI_COMPLETE_SUBSTRING_DEBOUNCE_MS 才允许子串腿。单调 ms 由调用方注入
+  （可单测）；ANowMs < ALastKeyMs（时钟回拨）一律视为未就绪。 }
+function TuiCompletionSubstringReady(APrefixHits: Integer; ALastKeyMs,
+  ANowMs: QWord): Boolean;
+
+{ t06 节流路径：前缀腿恒执行（filter 一次规范化并缓存复用于子串腿，逐候选
+  零分配大小写折叠）；子串腿仅 Ready 时执行。同步 TuiCompletionBuild 为防抖
+  已决语义（前缀零命中即跑子串腿，供非交互/bench 确定性复现）。 }
+function TuiCompletionBuildPathThrottled(const AFilter: string;
+  const ADirs: TDirEntryArray; ALastKeyMs, ANowMs: QWord): TCompletionEntryArray;
+
 { 构建候选：按 kind 取源 → filter → 匹配 + 排序。
-  排序：命令（表序代分组序）→ 路径（前缀优先于子串，同前缀按名序）→
+  排序：命令（表序代分组序）→ 路径（前缀恒前，子串仅前缀零命中兜底）→
   会话（输入序 = 最近更新序）；同级前缀优先。 }
 function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
   const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
@@ -175,12 +191,6 @@ begin
   Result := True;
 end;
 
-function TuiIsSubstring(const AFilter, AName: string): Boolean;
-begin
-  Result := System.Pos(System.LowerCase(AFilter),
-    System.LowerCase(AName)) > 0;
-end;
-
 procedure TuiCompletionBuildCommand(AKind: TCompletionKind;
   const AFilter: string; const ACommands: TuiCommandMetaArray;
   var AOut: TCompletionEntryArray; var ACount: Integer);
@@ -204,7 +214,89 @@ begin
   end;
 end;
 
-procedure TuiCompletionBuildPath(const AFilter: string;
+{ t06：规范化后前缀判定（NFilterLower 为已 LowerCase 的 filter 缓存；逐候选
+  字节级折叠比较，零分配；空 filter 全命中，与旧 TuiIsPrefix 同义） }
+function TuiPrefixNorm(const NFilterLower, AName: string): Boolean;
+var
+  LI: Integer;
+begin
+  Result := False;
+  if System.Length(NFilterLower) > System.Length(AName) then
+    Exit;
+  if NFilterLower = '' then
+    Exit(True);
+  for LI := 1 to System.Length(NFilterLower) do
+    if UpCase(NFilterLower[LI]) <> UpCase(AName[LI]) then
+      Exit;
+  Result := True;
+end;
+
+{ t06：规范化后子串判定（同上零分配；空 filter 全命中，与旧 Pos 语义同义；
+  仅当前缀零命中且防抖已过时执行，见 Ready/Throttled） }
+function TuiSubstringNorm(const NFilterLower, AName: string): Boolean;
+var
+  LI, LJ: Integer;
+  LMatch: Boolean;
+begin
+  Result := False;
+  if NFilterLower = '' then
+    Exit(True);
+  if System.Length(NFilterLower) > System.Length(AName) then
+    Exit;
+  for LI := 1 to System.Length(AName) - System.Length(NFilterLower) + 1 do
+  begin
+    LMatch := True;
+    for LJ := 1 to System.Length(NFilterLower) do
+      if UpCase(NFilterLower[LJ]) <> UpCase(AName[LI + LJ - 1]) then
+      begin
+        LMatch := False;
+        Break;
+      end;
+    if LMatch then
+      Exit(True);
+  end;
+end;
+
+{ 单条路径候选写出（目录补尾部 '/'；写满即停由调用方保证） }
+procedure TuiPathEmit(const AName: string; AIsDir: Boolean;
+  var AOut: TCompletionEntryArray; var ACount: Integer);
+begin
+  AOut[ACount].Source := csPath;
+  AOut[ACount].Text := AName;
+  if AIsDir then
+  begin
+    AOut[ACount].Text := AOut[ACount].Text + '/';
+    AOut[ACount].Detail := 'dir/';
+  end
+  else
+    AOut[ACount].Detail := '';
+  Inc(ACount);
+end;
+
+{ 前缀腿（恒执行；NFilterLower 为单次规范化缓存） }
+procedure TuiCompletionPathPrefix(const NFilterLower: string;
+  const ADirs: TDirEntryArray; var AOut: TCompletionEntryArray;
+  var ACount: Integer; out APrefixHits: Integer);
+var
+  LI: Integer;
+begin
+  APrefixHits := 0;
+  for LI := 0 to System.Length(ADirs) - 1 do
+  begin
+    { 前缀腿先行：写满即停，保前缀优先 }
+    if ACount >= System.Length(AOut) then
+      Break;
+    if TuiPrefixNorm(NFilterLower, ADirs[LI].Name) then
+    begin
+      TuiPathEmit(ADirs[LI].Name, ADirs[LI].IsDir, AOut, ACount);
+      Inc(APrefixHits);
+    end;
+  end;
+end;
+
+{ 子串兜底腿（仅前缀零命中且防抖已过时由调用方执行；复用同一规范化缓存，
+  前缀已收录项跳过，零重复） }
+procedure TuiCompletionPathSubstring(const NFilterLower: string;
   const ADirs: TDirEntryArray; var AOut: TCompletionEntryArray;
   var ACount: Integer);
 var
@@ -212,43 +304,61 @@ var
 begin
   for LI := 0 to System.Length(ADirs) - 1 do
   begin
-    { 前缀腿先行：写满即停，保前缀优先 }
-    if ACount >= System.Length(AOut) then
-      Break;
-    if TuiIsPrefix(AFilter, ADirs[LI].Name) then
-    begin
-      AOut[ACount].Source := csPath;
-      AOut[ACount].Text := ADirs[LI].Name;
-      if ADirs[LI].IsDir then
-      begin
-        AOut[ACount].Text := AOut[ACount].Text + '/';
-        AOut[ACount].Detail := 'dir/';
-      end
-      else
-        AOut[ACount].Detail := '';
-      Inc(ACount);
-    end;
-  end;
-  for LI := 0 to System.Length(ADirs) - 1 do
-  begin
     { 子串腿兜底：前缀腿已占满时整腿跳过 }
     if ACount >= System.Length(AOut) then
       Break;
-    if (not TuiIsPrefix(AFilter, ADirs[LI].Name)) and
-      TuiIsSubstring(AFilter, ADirs[LI].Name) then
-    begin
-      AOut[ACount].Source := csPath;
-      AOut[ACount].Text := ADirs[LI].Name;
-      if ADirs[LI].IsDir then
-      begin
-        AOut[ACount].Text := AOut[ACount].Text + '/';
-        AOut[ACount].Detail := 'dir/';
-      end
-      else
-        AOut[ACount].Detail := '';
-      Inc(ACount);
-    end;
+    if TuiPrefixNorm(NFilterLower, ADirs[LI].Name) then
+      Continue;
+    if TuiSubstringNorm(NFilterLower, ADirs[LI].Name) then
+      TuiPathEmit(ADirs[LI].Name, ADirs[LI].IsDir, AOut, ACount);
   end;
+end;
+
+procedure TuiCompletionBuildPath(const AFilter: string;
+  const ADirs: TDirEntryArray; var AOut: TCompletionEntryArray;
+  var ACount: Integer);
+var
+  NFilter: string;
+  LPrefixHits: Integer;
+begin
+  { t06：filter 一次规范化并缓存复用两腿（旧逐候选两次 LowerCase，见 P3） }
+  NFilter := System.LowerCase(AFilter);
+  TuiCompletionPathPrefix(NFilter, ADirs, AOut, ACount, LPrefixHits);
+  { 同步语义 = 防抖已决：前缀零命中即跑子串兜底（交互击键流由 Throttled 仲裁） }
+  if LPrefixHits > 0 then
+    Exit;
+  TuiCompletionPathSubstring(NFilter, ADirs, AOut, ACount);
+end;
+
+function TuiCompletionSubstringReady(APrefixHits: Integer; ALastKeyMs,
+  ANowMs: QWord): Boolean;
+begin
+  Result := False;
+  if APrefixHits <> 0 then
+    Exit;
+  { 单调时钟回拨/同 tick：视为未静默，不跑重腿 }
+  if ANowMs < ALastKeyMs then
+    Exit;
+  if ANowMs - ALastKeyMs < TUI_COMPLETE_SUBSTRING_DEBOUNCE_MS then
+    Exit;
+  Result := True;
+end;
+
+function TuiCompletionBuildPathThrottled(const AFilter: string;
+  const ADirs: TDirEntryArray; ALastKeyMs, ANowMs: QWord): TCompletionEntryArray;
+var
+  LCount, LPrefixHits: Integer;
+  NFilter: string;
+begin
+  LCount := 0;
+  Result := nil;
+  { 输出槽 64：与 TuiCompletionBuild 同契约（截断保序：前缀腿在前） }
+  SetLength(Result, 64);
+  NFilter := System.LowerCase(AFilter);
+  TuiCompletionPathPrefix(NFilter, ADirs, Result, LCount, LPrefixHits);
+  if TuiCompletionSubstringReady(LPrefixHits, ALastKeyMs, ANowMs) then
+    TuiCompletionPathSubstring(NFilter, ADirs, Result, LCount);
+  SetLength(Result, LCount);
 end;
 
 procedure TuiCompletionBuildSession(const AFilter: string;

@@ -7,6 +7,7 @@ program test_complete;
 uses
   nextpas.core.test,
   nextpas.core.text.conv,
+  nextpas.core.time,
   code888.tui.complete,
   code888.tui.slash;
 
@@ -93,10 +94,10 @@ begin
   CheckTrue(R[0].Detail = '', 'file no detail');
 
   R := TuiCompletionBuild(ckPath, 's', EmptyCmds, D, EmptySess);
-  CheckTrue(System.Length(R) = 3, 'prefix s: src, smoke.py + substring tests');
+  { t06 节流：前缀有命中时子串腿不再跟跑（deferred 至前缀零命中+防抖后） }
+  CheckTrue(System.Length(R) = 2, 'prefix s only, substring deferred (t06)');
   CheckEqual('src/', R[0].Text, 'dir first with slash');
   CheckEqual('smoke.py', R[1].Text, 'file second');
-  CheckEqual('tests/', R[2].Text, 'substring dir after prefixes');
 
   R := TuiCompletionBuild(ckPath, 'e', EmptyCmds, D, EmptySess);
   CheckTrue(System.Length(R) = 2, 'substring e: smoke.py, tests');
@@ -205,6 +206,79 @@ begin
   CheckTrue(NT = '查看 ./smoke.py', 'cjk + path replaced');
 end;
 
+{ t06 节流门：子串腿仅前缀零命中且防抖≥50ms后执行 }
+procedure TestThrottleGate;
+begin
+  CheckTrue(not TuiCompletionSubstringReady(2, 0, 1000),
+    'prefix hits suppress substring');
+  CheckTrue(not TuiCompletionSubstringReady(0, 1000, 1000),
+    'no idle yet -> deferred');
+  CheckTrue(not TuiCompletionSubstringReady(0, 1000, 1049),
+    '49ms < 50ms debounce -> deferred');
+  CheckTrue(TuiCompletionSubstringReady(0, 1000, 1050),
+    '50ms idle -> substring fires');
+  CheckTrue(TuiCompletionSubstringReady(0, 1000, 2000),
+    'long idle -> substring fires');
+  CheckTrue(not TuiCompletionSubstringReady(0, 2000, 1000),
+    'clock backoff never fires');
+end;
+
+{ t06 节流路径：前缀恒执行，子串按门控延迟 }
+procedure TestThrottledPath;
+var
+  D: TDirEntryArray;
+  R: TCompletionEntryArray;
+begin
+  SetLength(D, 3);
+  D[0].Name := 'src';      D[0].IsDir := True;
+  D[1].Name := 'smoke.py'; D[1].IsDir := False;
+  D[2].Name := 'tests';    D[2].IsDir := True;
+
+  R := TuiCompletionBuildPathThrottled('s', D, 1000, 1001);
+  CheckTrue(System.Length(R) = 2, 'throttled prefix hits: no substring');
+  CheckEqual('src/', R[0].Text, 'throttled prefix order');
+
+  R := TuiCompletionBuildPathThrottled('e', D, 1000, 1001);
+  CheckTrue(System.Length(R) = 0, 'throttled miss + debouncing: deferred');
+
+  R := TuiCompletionBuildPathThrottled('e', D, 1000, 1050);
+  CheckTrue(System.Length(R) = 2, 'throttled miss + 50ms: substring fires');
+  CheckEqual('smoke.py', R[0].Text, 'substring order kept');
+  CheckEqual('tests/', R[1].Text, 'substring dir');
+end;
+
+{ t06 性能：2000 条目 filter 'doc'（与 bench_tui 同分布）单次构建 ≤30ms }
+procedure TestPerf2000;
+const
+  kMaxMs = 30;
+var
+  Dirs: TDirEntryArray;
+  R: TCompletionEntryArray;
+  LI: Integer;
+  T0, T1: QWord;
+begin
+  SetLength(Dirs, 2000);
+  for LI := 0 to 1999 do
+  begin
+    case LI mod 4 of
+      0: Dirs[LI].Name := 'document_' + IntToStr(LI) + '.md';
+      1: Dirs[LI].Name := 'Dockerfile.' + IntToStr(LI);
+      2: Dirs[LI].Name := 'src/module_' + IntToStr(LI) + '.pas';
+      else Dirs[LI].Name := 'random_file_' + IntToStr(LI) + '.txt';
+    end;
+    Dirs[LI].IsDir := (LI mod 7 = 0);
+  end;
+  { warmup：分支预测/内存稳定后计量，保证可复现 }
+  R := TuiCompletionBuild(ckPath, 'doc', EmptyCmds, Dirs, EmptySess);
+  CheckTrue(System.Length(R) = 64, '2000 doc capped at 64 slots');
+  CheckTrue(System.Pos('document_0', R[0].Text) > 0, 'prefix leg first');
+  T0 := GetTickCount64;
+  R := TuiCompletionBuild(ckPath, 'doc', EmptyCmds, Dirs, EmptySess);
+  T1 := GetTickCount64;
+  CheckTrue(System.Length(R) = 64, 'measured build still capped');
+  CheckTrue(T1 - T0 <= kMaxMs, '2000 entries single build <=30ms');
+end;
+
 begin
   T := TTestSuite.Create('tui completion pure functions');
   T.Test('token split kinds', @TestToken);
@@ -214,6 +288,9 @@ begin
   T.Test('prompt candidates merged (S34)', @TestBuildPrompt);
   T.Test('path output bounded', @TestBuildPathBounded);
   T.Test('apply overwrite', @TestApply);
+  T.Test('throttle gate (t06)', @TestThrottleGate);
+  T.Test('throttled path build (t06)', @TestThrottledPath);
+  T.Test('2000 entries <=30ms (t06)', @TestPerf2000);
   if not T.Run then
     Halt(1);
 end.

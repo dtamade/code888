@@ -74,9 +74,20 @@ type
     FHalfCols: Integer;                { cell 网格宽 }
     FHalfRows: Integer;                { cell 网格高 }
     FHalfCells: TTuiHalfCells;         { 行序 fg/bg 颜色对 }
+    { t04：末帧选区哈希复用统计（门测锁定每行每帧≤1次；计数器本身
+      为 Int64 加法，零堆分配；稳态语义见 DoRender LSelHash 单点复用） }
+    FLastHashRows: Integer;            { 末帧视口行数 }
+    FLastHashEvals: Integer;           { 末帧 SelRunsHash 求值次数（恒=行数） }
+    FDirty: TTuiDirtySet;
     function FlowFor(AModel: TScrollbackModel; ABlock: Integer):
       TBlockRenderLineArray;
     function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string): Boolean;
+    { t04 单一实现入口（公开 Render/RenderSel 均转发至此；零重复逻辑） }
+    procedure DoRender(AModel: TScrollbackModel; ARow0: Int64;
+      ABuf: TBuffer; const ATheme: TRenderTheme;
+      const AFold: TScrollbackFoldOptions;
+      const ASelection: TTextSelection; AHeight: Integer;
+      ATopRow: Integer; AImagePixels: Boolean);
     procedure WriteRow(ABuf: TBuffer; ARow: Integer; const AView: TScrollbackViewLine;
       const ABase: TStyle; const ASyntax: array of TColor);
   public
@@ -85,36 +96,59 @@ type
 
     { 渲染视口 [ARow0, ARow0+AHeight) 到 ABuf 从 ATopRow 起的 AHeight 行。
       AHeight 缺省 = 整个 buffer 高（三区布局下滚动区 < 全屏，由 session 指定）。
-      AFold 折叠选项；sticky 头存在时首行 = sticky 行、内容下移一行。 }
+      AFold 折叠选项；sticky 头存在时首行 = sticky 行、内容下移一行。
+      t04 单一入口：无选区/无像素场景走此重载（等价空选区 + 降级）。 }
     procedure Render(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
-      ATopRow: Integer = 0);
+      ATopRow: Integer = 0); overload;
+
+    { t04 单一入口（规范形）：带选区 + 像素协议全参；上一重载与
+      RenderSel(COMPAT) 均转发至此，行循环单点实现。 }
+    procedure Render(AModel: TScrollbackModel; ARow0: Int64;
+      ABuf: TBuffer; const ATheme: TRenderTheme;
+      const AFold: TScrollbackFoldOptions;
+      const ASelection: TTextSelection; AHeight: Integer = -1;
+      ATopRow: Integer = 0; AImagePixels: Boolean = False); overload;
 
     { 带选区（S13b）：随模型产出的行内 SelRuns 反色覆盖。
       AImagePixels：终端支持 kitty f=100（图片块占位行=空格 + 放置像素；
-      False → 元数据文本降级）。 }
+      False → 元数据文本降级）。
+      t04 COMPAT：仅转发 Render 规范形一版；新代码直用 Render。 }
     procedure RenderSel(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions;
       const ASelection: TTextSelection; AHeight: Integer = -1;
-      ATopRow: Integer = 0; AImagePixels: Boolean = False);
+      ATopRow: Integer = 0; AImagePixels: Boolean = False); deprecated 'Use Render single entry';
 
     { S46：滚动区相对行 → 末帧映射。True = 滞留可用；AChromeBlock >= 0 命中
       边框行（归属块，AAdjusted 无效），否则 AAdjusted = 该行减其上方边框行数。
-      世代/首行失配（滞留帧过期）→ False，走旧路径。 }
+      世代/首行失配（滞留帧过期）→ False，走旧路径。
+      t04 内聚：滞留有效性由 Render 写入的模型世代 + 首行守卫判定；
+      快照重排增世代自动过期，fold 切换由下帧 Render 刷新（调用方无需
+      手动作废，见 session t04 迁移）。 }
     function MapViewRow(ARow: Integer; AGen: Int64; ARow0: Int64;
       out AAdjusted: Integer; out AChromeBlock: Integer): Boolean;
-    { S46：作废滞留（fold 切换等非模型变更；重渲后自然刷新）。 }
-    procedure InvalidateLastView;
+    { S46：作废滞留（fold 切换等非模型变更；重渲后自然刷新）。
+      t04 COMPAT：保留一版转发（测试/旧路径）；新代码不调用，
+      时序由 Render 世代通知内聚。 }
+    procedure InvalidateLastView; deprecated 'Use Render generation guard';
     { S46：跟随收敛测量——只走行映射（不画、不碰滞留）：返回满帧短缺行数
       （sticky 占 1 行已扣；>0 即走到模型尾，锚点过头）。调用方回扣锚点
       至多 3 轮后只画一次（同 buffer 多次重绘会留短盖长的残边，
-      WriteRow 只画文本列不扫尾）。 }
+      WriteRow 只画文本列不扫尾）。
+      t04 内聚：无状态纯函数（不读/不写滞留与文本缓存），时序由调用方
+      单次 Render 收口。 }
     function MeasureViewShortfall(AModel: TScrollbackModel; ARow0: Int64;
       const AFold: TScrollbackFoldOptions; AHeight: Integer): Integer;
 
     procedure ClearCache;
+    function DirtyIsMarked(AY: Integer): Boolean;
+    procedure ClearDirtyMarks;
+    { t04 门测探针（只读零分配）：末帧行数 / 末帧选区哈希求值次数。
+      不变量 LastFrameHashEvals <= LastFrameRows（单点复用证据）。 }
+    property LastFrameRows: Integer read FLastHashRows;
+    property LastFrameHashEvals: Integer read FLastHashEvals;
   end;
 
 { 六种块样式（经 core.tui 构建；Error 用主题 Err 色） }
@@ -285,6 +319,8 @@ begin
   FHalfBlock := -1;
   FLastCount := 0;
   FLastRow0 := -1;
+  FLastHashRows := 0;
+  FLastHashEvals := 0;
 end;
 
 destructor TScrollbackRenderer.Destroy;
@@ -299,6 +335,19 @@ begin
   FHalfBlock := -1;
   FLastCount := 0;
   FLastRow0 := -1;
+  FLastHashRows := 0;
+  FLastHashEvals := 0;
+  TuiDirtyClear(FDirty);
+end;
+
+function TScrollbackRenderer.DirtyIsMarked(AY: Integer): Boolean;
+begin
+  Result := TuiDirtyIsMarked(FDirty, AY);
+end;
+
+procedure TScrollbackRenderer.ClearDirtyMarks;
+begin
+  TuiDirtyClear(FDirty);
 end;
 
 function TScrollbackRenderer.MapViewRow(ARow: Integer; AGen: Int64;
@@ -336,7 +385,7 @@ begin
   Result := True;
 end;
 
-{ S46：fold 切换不增模型世代，滞留必须手动作废，否则同帧点击误映射 }
+{ t04 COMPAT：仅清滞留帧；时序已由 Render 世代通知内聚，新代码不调用 }
 procedure TScrollbackRenderer.InvalidateLastView;
 begin
   FLastCount := 0;
@@ -389,8 +438,18 @@ procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
   const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
   ATopRow: Integer = 0);
 begin
-  RenderSel(AModel, ARow0, ABuf, ATheme, AFold, Default(TTextSelection),
-    AHeight, ATopRow);
+  DoRender(AModel, ARow0, ABuf, ATheme, AFold, Default(TTextSelection),
+    AHeight, ATopRow, False);
+end;
+
+procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
+  ABuf: TBuffer; const ATheme: TRenderTheme;
+  const AFold: TScrollbackFoldOptions;
+  const ASelection: TTextSelection; AHeight: Integer = -1;
+  ATopRow: Integer = 0; AImagePixels: Boolean = False);
+begin
+  DoRender(AModel, ARow0, ABuf, ATheme, AFold, ASelection,
+    AHeight, ATopRow, AImagePixels);
 end;
 
 procedure TScrollbackRenderer.RenderSel(AModel: TScrollbackModel; ARow0: Int64;
@@ -398,6 +457,16 @@ procedure TScrollbackRenderer.RenderSel(AModel: TScrollbackModel; ARow0: Int64;
   const AFold: TScrollbackFoldOptions;
   const ASelection: TTextSelection; AHeight: Integer = -1;
   ATopRow: Integer = 0; AImagePixels: Boolean = False);
+begin
+  DoRender(AModel, ARow0, ABuf, ATheme, AFold, ASelection,
+    AHeight, ATopRow, AImagePixels);
+end;
+
+procedure TScrollbackRenderer.DoRender(AModel: TScrollbackModel; ARow0: Int64;
+  ABuf: TBuffer; const ATheme: TRenderTheme;
+  const AFold: TScrollbackFoldOptions;
+  const ASelection: TTextSelection; AHeight: Integer;
+  ATopRow: Integer; AImagePixels: Boolean);
 var
   LView: array of TScrollbackViewLine;
   LCount, I: Integer;
@@ -425,6 +494,10 @@ var
   LImg: TScrollbackImage;
   { 当前行所在图片块处于半块像素态（buffer 真值 = ▀ 非占位空格） }
   LCurrHalf: Boolean;
+  { t04：行选区哈希单点复用（每行每帧≤1次求值；栈上 QWord，零堆分配；
+    比较与回填共用同一值，命中/未命中路径均单次） }
+  LSelHash: QWord;
+  LEvals: Integer;
 
   { 结算当前图片块：完全可见整图放置（零回归）；部分可见（滚动中）
     刀 60 source-crop——按块内可见 cell 行带裁剪：kitty 发源像素带
@@ -508,8 +581,8 @@ begin
   LCount := AModel.ViewportLinesFold(ARow0, LCount, AFold, LView, ASelection);
   { S46：滞留末帧（命中链用；含边框哨兵行；sticky 已在 LView 之外）。
     使用契约：滞留 = 最后一次 painted 帧；世代/首行失配即过期回落旧路径
-    （尾部追加与流式文本不增世代，上方映射不变；fold 切换由调用方显式
-    InvalidateLastView）。 }
+    （尾部追加与流式文本不增世代，上方映射不变；fold 切换由下帧 Render
+    刷新，时序内聚无需调用方手动作废）。 }
   FLastCount := LCount;
   FLastSticky := LSticky.BlockIndex >= 0;
   FLastGen := AModel.Generation;
@@ -528,6 +601,8 @@ begin
   { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）}
   LInFence := False;
   LStateLang := lgNone;
+  { t04 复用证据：本帧哈希求值计数（末尾落 FLastHashEvals，门测断言用） }
+  LEvals := 0;
   { 刀 23 图片块状态：无图片块时 LImgBlock 必须为 -1，否则末结算
     误触发（垃圾值 ≥ 0 会越界 BlockAt） }
   LImgBlock := -1;
@@ -626,17 +701,22 @@ begin
     { D2：边框弱化位进缓存键（文本/kind/选区全同但末窗翻转 → 重画） }
     LChromeDim := (LView[I].LogicalLine = kChromeLogicalLine) and
       ChromeDimmed(AFold.TreeSpans, LView[I].BlockIndex);
-    if LCurrHalf then
-      LSame := (ARow0 = FRow0) and (I < FCacheCount) and
-        (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
-        (FCacheSelHash[I] = SelRunsHash(LView[I].SelRuns)) and
-        (FCacheDim[I] = LChromeDim)
-    else
-      LSame := (ARow0 = FRow0) and (I < FCacheCount) and
-        (FCacheText[I] = LView[I].Text) and (FCacheKind[I] = LKind) and
-        (FCacheSelHash[I] = SelRunsHash(LView[I].SelRuns)) and
-        (FCacheDim[I] = LChromeDim) and
-        RowTextEquals(ABuf, LDstRow, LView[I].Text);
+    { t04：选区哈希每行每帧恰一次（比较与回填复用 LSelHash）；
+      RowTextEquals 仅候选命中路径（前置键全等才触达，短路求值），
+      半块行豁免文本比较（cells 直写路径）。 }
+    LSelHash := SelRunsHash(LView[I].SelRuns);
+    Inc(LEvals);
+    LSame := (ARow0 = FRow0) and (I < FCacheCount);
+    if LSame then
+      LSame := (FCacheText[I] = LView[I].Text);
+    if LSame then
+      LSame := (FCacheKind[I] = LKind);
+    if LSame then
+      LSame := (FCacheSelHash[I] = LSelHash);
+    if LSame then
+      LSame := (FCacheDim[I] = LChromeDim);
+    if LSame and (not LCurrHalf) then
+      LSame := RowTextEquals(ABuf, LDstRow, LView[I].Text);
     if not LSame then
     begin
       LStyle := StyleForKind(ATheme, LKind);
@@ -655,7 +735,7 @@ begin
       if I < System.Length(FCacheKind) then
         FCacheKind[I] := LKind;
       if I < System.Length(FCacheSelHash) then
-        FCacheSelHash[I] := SelRunsHash(LView[I].SelRuns);
+        FCacheSelHash[I] := LSelHash;
       if I < System.Length(FCacheDim) then
         FCacheDim[I] := LChromeDim;
     end;
@@ -675,6 +755,8 @@ begin
     真彩色块 cell） }
   if LImgBlock >= 0 then
     SettlePlace;
+  if ABuf <> nil then
+    TuiDirtyEnsure(FDirty, ABuf.Height);
   for I := 0 to LPlaceCount - 1 do
   begin
     if LImgPlaces[I].Half then
@@ -700,8 +782,8 @@ begin
           end;
         end;
         { 直写绕过 SetString → 手动标脏（core DiffInto 未脏行跳过；
-          MarkRowDirty 是 private，走公开 DirtyRows 位图） }
-        TuiMarkDirty(ABuf, LImgPlaces[I].Top + LR);
+          全高度：QWord fast-path + 显式集，≥64 行经 FDirty 权威覆盖） }
+        TuiMarkDirtyFull(ABuf, FDirty, LImgPlaces[I].Top + LR);
       end;
     end
     else
@@ -723,6 +805,8 @@ begin
   end;
   FRow0 := ARow0;
   FCacheCount := LCount;
+  FLastHashRows := LCount;
+  FLastHashEvals := LEvals;
 end;
 
 { 行拼装与装饰委托 render.row（FColMap 行间复用、只扩不缩，稳态零分配） }

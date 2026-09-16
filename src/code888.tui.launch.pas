@@ -14,22 +14,21 @@ interface
 uses
   code888.config,
   code888.tui.theme,
-  code888.workspace.permission;
+  code888.tui.launch.policy;
 
 type
-  { 信任档位确认的读行回调（门测注入便捷函数；nil=core StdInReadLine） }
-  TReadLineCallback = function(const AMaxLen: SizeUInt): string;
+  { 存量兼容别名（同类型；新代码直用 policy 单元，下一 Phase 移除） }
+  TReadLineCallback = code888.tui.launch.policy.TReadLineCallback;
+  TLaunchTrustedProfile = code888.tui.launch.policy.TLaunchTrustedProfile;
 
 { M13 S23: TUI 装配入口；ACfg 可选（cli 移交；nil=无配置）。
   config 由 LaunchTui 消费（TRuntimeBridge 内 ApplyConfig），末尾释放。 }
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer;
 
-{ M7×D19 刀 8: 信任档位启动确认——workspace/full-access 需交互确认
-  （防误配放开权限；D-Deep7 后置刀——cli 直跑无交互先打 warning）。
-  确认(y/Y/yes) → 原档位；拒绝/EOF/空 → ppReadOnly（fail-closed 降级，
-  对齐 ParsePermissionProfile 非法回落）；非信任档位 → 原样。 }
-function ConfirmTrustedProfile(const AProfile: TPermissionProfile;
-  const AReadLine: TReadLineCallback = nil): TPermissionProfile;
+{ COMPAT 一版转发（存量门测过渡；新代码直用 policy 单元，下一 Phase 移除） }
+function ConfirmTrustedProfile(const AProfile: TLaunchTrustedProfile;
+  const AReadLine: TReadLineCallback = nil): TLaunchTrustedProfile;
+  deprecated 'use code888.tui.launch.policy.ConfirmTrustedProfile';
 
 implementation
 
@@ -44,7 +43,6 @@ uses
   nextpas.core.tui.error,
   nextpas.core.tui.terminal,
   code888.version,
-  code888.runtime,
   code888.tui.app.status,
   code888.tui.port,
   code888.tui.keybinds,
@@ -54,22 +52,11 @@ uses
   code888.tui.loop,
   code888.tui.terminal;
 
-{ 门测注入的回调类型签名（implementation 定义，interface 用别名声明） }
-function ConfirmTrustedProfile(const AProfile: TPermissionProfile;
-  const AReadLine: TReadLineCallback): TPermissionProfile;
-var
-  L: string;
+{ COMPAT 一版转发（存量门测过渡，下一 Phase 移除） }
+function ConfirmTrustedProfile(const AProfile: TLaunchTrustedProfile;
+  const AReadLine: TReadLineCallback): TLaunchTrustedProfile;
 begin
-  if (AProfile <> ppWorkspace) and (AProfile <> ppFullAccess) then
-    Exit(AProfile);
-  if AReadLine = nil then
-    L := StdInReadLine(64)
-  else
-    L := AReadLine(64);
-  L := Trim(L);
-  if (L = 'y') or (L = 'Y') or (L = 'yes') or (L = 'YES') then
-    Exit(AProfile);
-  Exit(ppReadOnly);   { 拒绝/EOF/空 → fail-closed 降级 }
+  Result := code888.tui.launch.policy.ConfirmTrustedProfile(AProfile, AReadLine);
 end;
 
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig): Integer;
@@ -80,7 +67,7 @@ var
   BrPort: IRuntimePort;
   Lp: TuiAppLoop;
   LO: TTerminalOptions;
-  OrigP, ProfileP: TPermissionProfile;
+  LProfileOverride: string;
   GM: IGitManager;
   LRoots, LRootsCfg: TStringArray;
   LN, LI: Integer;
@@ -163,20 +150,9 @@ begin
       TrySetKeybind(LBinds, KeybindActionName(LKbAct),
         ACfg.GetStr('keybinds.' + KeybindActionName(LKbAct), ''));
   Sess.SetKeybinds(LBinds);
-  { M7×D19 刀 8: 信任档位启动确认（进 TUI 前，终端正常模式）——
-    workspace/full-access 需 y/N 确认；拒绝/EOF → 降级 read-only 注入 bridge }
-  OrigP := PermissionProfileFromConfig(ACfg);
-  if OrigP in [ppWorkspace, ppFullAccess] then
-  begin
-    WriteLn('permission.profile=', PermissionProfileToStr(OrigP),
-      '（信任档位：write/meta 免确认）');
-    ProfileP := ConfirmTrustedProfile(OrigP);
-    if ProfileP = ppReadOnly then
-      WriteLn('确认被拒绝，已降级为 read-only（fail-closed）');
-  end
-  else
-    ProfileP := OrigP;
-  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, PermissionProfileToStr(ProfileP));
+  { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }
+  LProfileOverride := ResolveTrustedProfileOverride(ACfg);
+  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, LProfileOverride);
   BrPort := Br;
   { K93：多根注册表装配——cwd + 其 git 项目身份根（K95 起 linked worktree
     经 common dir 归一：worktree 启动自动并入主仓根，双向互见；主仓场景

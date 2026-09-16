@@ -51,7 +51,6 @@ uses
     （app/port 未重导出，签名必需）。 }
   code888.tui.app,
   code888.tui.app.status,
-  code888.tui.escape,
   code888.tui.review,
   code888.tui.keybinds,
   code888.tui.port,
@@ -80,6 +79,10 @@ type
   { 刀 62：picker 两段式删除回调——True=已删（UI 摘除条目），False=失败
     （瞬态提示）。loop 注入桥实现；桥侧守卫绑定中会话与 busy }
   TDeleteSessionFn = function(const AId: string): Boolean of object;
+
+  { t15：复核恢复钩子——''=成功，非空=行内诊断（桥侧落盘实现；
+    loop 注入，nil=fail-closed 无恢复能力，与 OnPickerDelete 同风格） }
+  TReviewRestoreFn = function(const APatch: string): string of object;
 
   { K84：picker 重命名提交回调——True=成功（UI 更新条目题），False=失败
     （瞬态提示、保持输入态可重试）。loop 注入桥实现；守卫同 delete }
@@ -144,7 +147,8 @@ function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
 function ConfirmFeedbackOf(const APayload: string): string;
 
 type
-  TuiSlashGroupArray = array of TuiSlashGroup;
+  { COMPAT: slash 分组数组单源见 code888.tui.slash；此处别名保留存量引用。 }
+  TuiSlashGroupArray = code888.tui.slash.TuiSlashGroupArray;
 
   { 刀 44：hover 目标（mkMoved 命中测试产物）。htMermaidButton =
     鼠标悬停在 mermaid affordance 的 [Copy Source] 按钮区间（渲染高亮）；
@@ -157,7 +161,9 @@ type
       事件→dispatch→渲染装配，不新增状态/逻辑；新增一律归 facet 单元。
       分区：渲染(view)/输入·补全/picker/剪贴板/hover·mermaid/树/模态。
       纯逻辑单源委托：picker 分组→session.picker，折叠查询→session.mermaid，
-      几何/截断→session.view，复制策略→session.clipboard。
+      几何/截断→session.view，复制策略→session.clipboard，
+      快照守卫/衰减/hint/todo/confirm→session.state，
+      输入分类/slash→session.input。
       公开面仅暴露装配必需签名，不透出 facet 内部状态。 }
     FModel: TScrollbackModel;       { 只读投影源；owner }
     { K65/K66 流式渐进状态：在飞部分 assistant 思考/文本 + 最近快照存档
@@ -166,6 +172,16 @@ type
     FStreamingText: string;
     FHasSnap: Boolean;
     FLastSnap: TSessionSnapshot;
+    { t16 tick 增量投影守卫（stable-prefix O(1)锚 + 世代守卫；串引用零拷贝） }
+    FT16Gen: Int64;
+    FT16MsgCount: Integer;
+    FT16SnapId: string;
+    FT16FirstId: string;
+    FT16LastId: string;
+    FT16ThinkLen: Integer;
+    FT16TextLen: Integer;
+    FT16Fast: Integer;
+    FT16Full: Integer;
     FRenderer: TScrollbackRenderer; { owner }
     FState: TTuiState;
     FTheme: TTuiTheme;
@@ -296,12 +312,15 @@ type
     FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
     FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
     { Wave 4 刀 13：变更复核 overlay（diff 审批四键 + hunk 选择；
-      数据经 workspace git 现取；恢复经 core ApplyPatch(reverse)） }
+      差异经 IWorkspaceRead 桥接现取；恢复经 OnReviewRestore 钩子
+      （桥侧落盘），失败行内消息驻留） }
     FReview: TReviewState;
     FReviewSessionAccept: Boolean; { 本会话记住免问（session-accept 置位） }
     { Wave 4 刀 13：resume transcript 预览（picker 选中驱动；id 缓存） }
     FSessionHome: string;          { loop 注入（''=无预览） }
     FWorkRoot: string;             { loop 注入（复核 diff 的仓发现起点） }
+    FWorkspaceRead: IWorkspaceRead; { t15：复核差异只读桥（loop 注入桥实现；nil=fail-closed） }
+    FOnReviewRestore: TReviewRestoreFn; { t15：复核恢复钩子（loop 注入桥实现；nil=fail-closed） }
     FPreviewId: string;
     FPreviewLines: TStringArray;
     { K103：外进程状态段 runner（单槽持久线程 + 决策核注入式；launch 注入
@@ -311,6 +330,16 @@ type
       FState.Composer.Input 保留为镜像（dispatch 只读 Text/发送后清空） }
     FEditor: IInputEditor;
     procedure SyncComposerFromEditor;
+    { t17a 输入面（tui.session.input 纯分类/slash；editor 持有者仍本类） }
+    procedure DispatchMsgToEditor(const AMsg: TTuiMsg;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean);
+    { t17a 状态核（tui.session.state 守卫/钳制纯面；持有者仍本类） }
+    procedure GuardRemember(const ASnap: TSessionSnapshot);
+    function GuardStable(const ASnap: TSessionSnapshot): Boolean;
+    { t16 O(1)稳定前缀判定（计数+首尾Id+会话Id；无内容全串比对） }
+    function T16HistoryStable(const ASnap: TSessionSnapshot): Boolean;
+    { t16 守卫落账（成功投影后更新世代/锚/尾长；引用零拷贝） }
+    procedure T16Remember(const ASnap: TSessionSnapshot);
     function AnimFrame: QWord;
     function ViewRow0(AHeight: Integer): Int64;
     function BlockIndexAtRow0: Integer;
@@ -417,9 +446,12 @@ type
     { 事件 → action → reducer；返回 effects 数 }
     function ApplyEvent(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect): Integer;
+    { t17a 规范入口（强类型 Msg；零堆零拷 variant 载荷；会话内唯一真路） }
+    function ApplyMsg(const AMsg: TTuiMsg;
+      out AEffects: array of TTuiEffect): Integer;
     { 直接执行 action（无事件映射；测试/内部用） }
     function ApplyAction(AAction: TTuiAction; AArg: Int64; const AArgStr: string;
-      out AEffects: array of TTuiEffect): Integer;
+      out AEffects: array of TTuiEffect): Integer; deprecated 'use ApplyMsg with TTuiMsg'; { COMPAT(t17a): 旧弱类型载荷 deprecated，用 ApplyMsg+TTuiMsg；TODO(t18a): 迁移后移除 }
 
     { 按当前状态绘制到 ABuf（终端画面；内部同步布局/宽度） }
     procedure Render(ABuf: TBuffer);
@@ -476,6 +508,9 @@ type
       SetSnapshot 重投影统一携带，与快照到达时序解耦 }
     procedure UpdateStreamingTail(const AThink, AText: string);
     function StreamTailActive: Boolean;
+    { t16 增量/全量路径计数探针（门测断言快路径；只读零分配） }
+    property TickFastCount: Integer read FT16Fast;
+    property TickFullCount: Integer read FT16Full;
     function ScrollbackBlockCount: Integer;
     { 刀 23：终端图像协议（loop 每帧同步；ipKitty → 图片块像素直传，
       其余 → 元数据文本降级） }
@@ -540,7 +575,7 @@ type
     procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TTuiLayout);
     procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
     { Wave 4 刀 13：变更复核 overlay（/review 开；y/s/n/Esc + j/k/space；
-      恢复经 core ApplyPatch(reverse)，失败行内消息驻留） }
+      恢复经 OnReviewRestore 钩子（桥侧 reverse-patch 落盘），失败行内消息驻留） }
     procedure OpenReviewDiff;
     procedure CloseReview;
     function ReviewOpen: Boolean;
@@ -554,6 +589,8 @@ type
     { Wave 4 刀 13：transcript 预览（选中驱动加载 + id 缓存；测试直调） }
     procedure SetSessionHome(const AHome: string);
     procedure SetWorkRoot(const ARoot: string);
+    { t15：复核只读桥注入（loop 装配桥实现；nil=复核 fail-closed 无仓能力） }
+    procedure SetWorkspaceRead(const AReader: IWorkspaceRead);
     { Wave 4 刀 16：全局键位表注入（launch 装配；默认 DefaultKeybinds） }
     procedure SetKeybinds(const ABinds: TKeybindMap);
     function Keybinds: TKeybindMap;
@@ -594,6 +631,8 @@ type
     property CopySink: TCopySink read FCopySink write FCopySink;
     { 刀 62：picker 两段式删除回调（nil = 无删除能力，Ctrl+D 忽略） }
     property OnPickerDelete: TDeleteSessionFn read FOnPickerDelete write FOnPickerDelete;
+    { t15：复核恢复钩子（nil = 无恢复能力，关闭性决策 fail-closed 行内提示） }
+    property OnReviewRestore: TReviewRestoreFn read FOnReviewRestore write FOnReviewRestore;
     { K84：picker 重命名回调注入（nil = 无重命名能力，Ctrl+R 忽略） }
     property OnPickerRename: TPickerRenameFn read FOnPickerRename write FOnPickerRename;
     { K84：重命名子模态探针（门测直测面） }
@@ -660,37 +699,24 @@ uses
   nextpas.core.text.width,
   nextpas.core.exception,
   nextpas.core.fs,
-  nextpas.core.git.intf,
-  nextpas.core.git.base,
   code888.protocol,
-  code888.workspace.git,
-  code888.tui.motion,
-  code888.tui.syntax,
-  code888.tui.app.view,
-  code888.tui.input,
-  code888.tui.dirty,
-  code888.tui.img,
-  code888.tui.clipimage,
-  code888.tui.link,
   code888.tui.session.clipboard,
   code888.tui.session.picker,
   code888.tui.session.mermaid,
-  code888.tui.session.view;
+  code888.tui.session.view,
+  code888.tui.session.state,
+  code888.tui.session.input,
+  code888.tui.syntax;
 
 const
   { B69：拒绝理由输入 cap（字节；CJK 按 3 字节/字折算约 66 字） }
   kConfirmFeedbackMax = 200;
 
-{ K88：倒计时窗口衰减纯函数——快照携带的设置时窗长按 UI 单调钟折算剩余秒；
-  负窗 clamp 0（sleep 已过、下次推送未到的过渡瞬态诚实留白） }
+{ K88：倒计时窗口衰减纯函数单源见 code888.tui.session.state
+  （SessionRetryDecayS）；本单元薄转发保门测面。 }
 function RetryDecayS(ARemainMs0: Int64; const AAppliedSec, ANowSec: Double): Integer;
-var
-  Rem: Int64;
 begin
-  Rem := ARemainMs0 - Round((ANowSec - AAppliedSec) * 1000);
-  if Rem < 0 then
-    Rem := 0;
-  Result := Integer(Rem div 1000);
+  Result := SessionRetryDecayS(ARemainMs0, AAppliedSec, ANowSec);
 end;
 
 { 浮层几何/截断单源见 code888.tui.session.view（渲染 facet 剥离）。 }
@@ -735,6 +761,16 @@ begin
   FChromeRows := 0;
   FAnchorSlack := 0;
   FSlackGen := -1;
+  { t16 守卫初值（无基线；首个投影必全量） }
+  FT16Gen := -1;
+  FT16MsgCount := -1;
+  FT16SnapId := '';
+  FT16FirstId := '';
+  FT16LastId := '';
+  FT16ThinkLen := -1;
+  FT16TextLen := -1;
+  FT16Fast := 0;
+  FT16Full := 0;
   FNavVisible := False;
   FNavWasVisible := False;
   FNavCurrent := -1;
@@ -750,8 +786,104 @@ begin
   inherited Destroy;
 end;
 
-procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
+{ t17a 状态核委托（实现见 code888.tui.session.state；字段桥保持零堆）。
+  旧 T16* 仍落同字段，对外计数语义不变。 }
+procedure TuiSession.GuardRemember(const ASnap: TSessionSnapshot);
+var
+  LCount: Integer;
+  LFirst, LLast: string;
 begin
+  LCount := System.Length(ASnap.Messages);
+  if LCount > 0 then
+  begin
+    LFirst := ASnap.Messages[0].Id;
+    LLast := ASnap.Messages[LCount - 1].Id;
+  end
+  else
+  begin
+    LFirst := '';
+    LLast := '';
+  end;
+  FT16MsgCount := LCount;
+  FT16SnapId := ASnap.Id;
+  FT16FirstId := LFirst;
+  FT16LastId := LLast;
+  FT16ThinkLen := System.Length(FStreamingThink);
+  FT16TextLen := System.Length(FStreamingText);
+  FT16Gen := FModel.Generation;
+end;
+
+function TuiSession.GuardStable(const ASnap: TSessionSnapshot): Boolean;
+var
+  LCount: Integer;
+  LFirst, LLast: string;
+begin
+  LCount := System.Length(ASnap.Messages);
+  if LCount > 0 then
+  begin
+    LFirst := ASnap.Messages[0].Id;
+    LLast := ASnap.Messages[LCount - 1].Id;
+  end
+  else
+  begin
+    LFirst := '';
+    LLast := '';
+  end;
+  Result := SessionSnapHistoryStable(SessionSnapGuardFromFields(
+    FT16MsgCount, FT16SnapId, FT16FirstId, FT16LastId,
+    FT16ThinkLen, FT16TextLen, FT16Gen),
+    FHasSnap, LCount, ASnap.Id, LFirst, LLast,
+    System.Length(FStreamingThink), System.Length(FStreamingText));
+end;
+
+{ t16 O(1)稳定前缀判定（计数+首尾Id+会话Id；短Id比对，无内容全串比对） }
+function TuiSession.T16HistoryStable(const ASnap: TSessionSnapshot): Boolean;
+begin
+  Result := GuardStable(ASnap);
+end;
+
+{ t16 守卫落账（成功投影后更新世代/锚/尾长；串赋值仅引用零拷贝） }
+procedure TuiSession.T16Remember(const ASnap: TSessionSnapshot);
+begin
+  GuardRemember(ASnap);
+end;
+
+procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
+var
+  LCount: Integer;
+  LFirst, LLast: string;
+  LThinkLen, LTextLen: Integer;
+begin
+  LCount := System.Length(ASnap.Messages);
+  if LCount > 0 then
+  begin
+    LFirst := ASnap.Messages[0].Id;
+    LLast := ASnap.Messages[LCount - 1].Id;
+  end
+  else
+  begin
+    LFirst := '';
+    LLast := '';
+  end;
+  LThinkLen := System.Length(FStreamingThink);
+  LTextLen := System.Length(FStreamingText);
+  { t16 快跳：同史+同尾+同世代 → 零重投影（免全串比对/全量重排/树重建/视图复位） }
+  if FHasSnap and (LCount = FT16MsgCount) and (ASnap.Id = FT16SnapId) and
+    (LFirst = FT16FirstId) and (LLast = FT16LastId) and
+    (LThinkLen = FT16ThinkLen) and (LTextLen = FT16TextLen) and
+    (FModel.Generation = FT16Gen) then
+  begin
+    FLastSnap := ASnap;
+    FRetryNote := ASnap.RetryNote;
+    FRetryRemainMs0 := ASnap.RetryRemainMs;
+    FRetryAppliedSec := FNowSeconds;
+    FRetryRemainS := RetryDecayS(FRetryRemainMs0, FRetryAppliedSec, FNowSeconds);
+    FLastCountdownS := -1;
+    if ASnap.RetryNote = '' then
+      FRetryRemainMs0 := 0;
+    Inc(FT16Fast);
+    Exit;
+  end;
   FLastSnap := ASnap;
   FHasSnap := True;
   { K83：重试瞬态提示投影（快照派生态——新快照无 note 即消失） }
@@ -767,25 +899,52 @@ begin
   FModel.SetStreamTail(FStreamingThink, FStreamingText);
   FModel.ProjectSnapshot(ASnap);
   FTree := TuiBuildTree(ASnap);
-  FState.View.Mode := smFollow;
+  SessionViewSetFollow(FState.View);
   FState.View.Offset := 0;
-  { S46：树重建 → 请求窗几何作废（跟随余量清零，滞留帧下次重渲刷新） }
+  { S46：树重建 → 请求窗几何作废（跟随余量清零；t04 世代内聚——
+    快照重排增模型世代，滞留帧世代守卫自动过期，下帧 Render 刷新） }
   FAnchorSlack := 0;
-  FRenderer.InvalidateLastView;
+  T16Remember(ASnap);
+  Inc(FT16Full);
 end;
 
 { K65/K66 流式渐进：注入即重投影（model 尾块），不动滚动视图——
-  用户 turn 进行中上滚查看历史不被逐字上屏打断；双通道同值跳过 }
+  用户 turn 进行中上滚查看历史不被逐字上屏打断；双通道同长即稳态跳过
+  t16 tick 增量：O(1)长判变（等长直接返回，无全串比对；流式只增不改，
+  同长改写由下次变长或快照带回）+ stable-prefix（史稳）+ 世代守卫；
+  快路径经投影内部分支走末块增量（免历史全量重排/树重建/视图复位），
+  单测钉增量/全量一致 }
 procedure TuiSession.UpdateStreamingTail(const AThink, AText: string);
+var
+  LOldThinkLen, LOldTextLen, LNewThinkLen, LNewTextLen: Integer;
+  LFast: Boolean;
 begin
-  if (AThink = FStreamingThink) and (AText = FStreamingText) then
+  LOldThinkLen := System.Length(FStreamingThink);
+  LOldTextLen := System.Length(FStreamingText);
+  LNewThinkLen := System.Length(AThink);
+  LNewTextLen := System.Length(AText);
+  { tick 稳态同长即无增量：直接返回，禁全串比对（大流式每帧 O(total) 比较） }
+  if (LNewThinkLen = LOldThinkLen) and (LNewTextLen = LOldTextLen) then
     Exit;
+  if not FHasSnap then
+  begin
+    FStreamingThink := AThink;
+    FStreamingText := AText;
+    Exit;
+  end;
+  { 史稳 + 世代同 → 快路径（末块增量）；否则全量回退。
+    须在覆盖 FStreaming 之前判定：守卫存旧尾长，新尾长已变时再判恒假，
+    快路径永不可达；旧尾长下史稳才真表史稳（尾变预期内，不判尾）。 }
+  LFast := (FModel.Generation = FT16Gen) and T16HistoryStable(FLastSnap);
   FStreamingThink := AThink;
   FStreamingText := AText;
-  if not FHasSnap then
-    Exit;
   FModel.SetStreamTail(AThink, AText);
   FModel.ProjectSnapshot(FLastSnap);
+  T16Remember(FLastSnap);
+  if LFast then
+    Inc(FT16Fast)
+  else
+    Inc(FT16Full);
 end;
 
 function TuiSession.StreamTailActive: Boolean;
@@ -828,7 +987,7 @@ begin
   LMax := FModel.TotalRows + FChromeRows - FAnchorSlack - AHeight;
   if LMax < 0 then
     LMax := 0;
-  if FState.View.Mode = smFollow then
+  if SessionViewIsFollow(FState.View) then
     Result := LMax
   else
   begin
@@ -1016,12 +1175,12 @@ begin
     follow 先物化 Offset；回底仍走 Ctrl+L }
   if (AKind in [mkScrollUp, mkScrollDown]) and FScrollbarActive then
   begin
-    if FState.View.Mode = smFollow then
+    if SessionViewIsFollow(FState.View) then
       FState.View.Offset := FModel.TotalRows - FViewH;
     if AKind = mkScrollUp then
-      ApplyAction(taScrollBy, -kScrollWheelLines, '', Fx)
+      ApplyMsg(TuiMsgScrollBy(-kScrollWheelLines), Fx)
     else
-      ApplyAction(taScrollBy, kScrollWheelLines, '', Fx);
+      ApplyMsg(TuiMsgScrollBy(kScrollWheelLines), Fx);
     Exit;
   end;
   if AButton <> mbLeft then
@@ -1049,9 +1208,9 @@ begin
           if FScrollDragHit = shThumb then
             FScrollDrag := True
           else if FScrollDragHit = shAbove then
-            ApplyAction(taScrollBy, -FViewH, '', Fx)
+            ApplyMsg(TuiMsgScrollBy(-FViewH), Fx)
           else if FScrollDragHit = shBelow then
-            ApplyAction(taScrollBy, FViewH, '', Fx);
+            ApplyMsg(TuiMsgScrollBy(FViewH), Fx);
           Exit;
         end;
         ApplyMouseDown(AX, AY, ANowMs);
@@ -1123,7 +1282,7 @@ end;
   fg text_primary + BOLD|UNDERLINED vs idle gray）。
   幂等设计：每次渲染都重写按钮段——hover 命中 = 加修饰；未命中 = 剥
   修饰。renderer 行缓存以「文本」为键（刀 39 起），样式变化不失效缓存，
-  若只在命中时写，离开按钮后旧 bold 会滞留（RenderSel 判定行未变不重画）；
+  若只在命中时写，离开按钮后旧 bold 会滞留（Render 判定行未变不重画）；
   剥/加对称后任意状态自愈，diff 按 cell 比对只在真实变化时出补丁。
   只允许作用在 affordance 行（列无关先行判定）——防把按钮文本覆写到
   任意行。
@@ -1141,7 +1300,7 @@ var
   LTarget: THoverTarget;
   LBlk: TScrollbackBlock;
 begin
-  { 从未有过鼠标事件 → 无高亮可维护（base 样式已在 RenderSel 画好） }
+  { 从未有过鼠标事件 → 无高亮可维护（base 样式已在 Render 画好） }
   if (FHoverX < 0) or (FHoverY < 0) then
     Exit;
   { 当前位置无法定位（滚动后不再命中/滚动区外）→ 剥旧加亮行 }
@@ -1283,7 +1442,7 @@ var
   LHoverNode: Integer;
   LCell: PCell;
 begin
-  { 从未 hover 过 → 无高亮可维护（base 样式已在 RenderSel 画好） }
+  { 从未 hover 过 → 无高亮可维护（base 样式已在 Render 画好） }
   if (FHoverX < 0) or (FHoverY < 0) then
     Exit;
   { 第一遍：按当前几何重推导 hovered 节点（hover 位置所在 span 的节点） }
@@ -1440,9 +1599,9 @@ begin
   LRegion.Total := FModel.TotalRows;
   LRegion.Visible := FViewH;
   LRegion.Offset := ViewRow0(FViewH);
-  { 拖拽直接改 offset（立即语义）：断流，避免旧流后续 tick 覆盖拖拽结果 }
+  { 拖拽直接改 offset（立即语义）：断流，避免旧流后续 tick 覆盖拖拽结果；t17b 经 view 转接面 }
   FState.View.ScrollStream.Active := False;
-  FState.View.Mode := smFixed;
+  SessionViewSetFixed(FState.View);
   { OffsetFromDragY 内部已钳制到 [0, Total-Visible]，无需再 clamp }
   FState.View.Offset := FScrollCtrl.OffsetFromDragY(LRegion, LTrack, AY);
 end;
@@ -1456,9 +1615,11 @@ begin
   LIdx := BlockIndexAtRow0;
   Result := LIdx >= 0;
   if Result then
-    ApplyAction(taToggleFold, LIdx, '', Fx);
-  { S46：fold 切换不增模型世代 → 手动作废滞留（同帧点击不误映射）+ 锚点重收敛 }
-  FRenderer.InvalidateLastView;
+    ApplyMsg(TuiMsgToggleFold(LIdx), Fx);
+  { S46 P1-1：fold 改请求窗几何 → 滞留手动作废，未重渲前走旧路径回落内容；
+    下帧 Render 刷新滞留；锚点重收敛 }
+  if FRenderer <> nil then
+    FRenderer.InvalidateLastView;
   FAnchorSlack := 0;
 end;
 
@@ -1499,10 +1660,12 @@ begin
   for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
     if FState.Fold.Tree[LI] = AId then
       Result := True;
-  ApplyAction(taToggleTreeFold, 0, AId, Fx);
+  ApplyMsg(TuiMsgToggleTreeFold(AId), Fx);
   Result := not Result;
-  { S46：同 ToggleFoldAtRow0（树折叠改请求窗几何） }
-  FRenderer.InvalidateLastView;
+  { S46 P1-1：树折叠改请求窗几何 → 滞留手动作废，未重渲前走旧路径回落内容；
+    下帧 Render 刷新；锚点重收敛 }
+  if FRenderer <> nil then
+    FRenderer.InvalidateLastView;
   FAnchorSlack := 0;
 end;
 
@@ -1522,8 +1685,9 @@ end;
 procedure TuiSession.RestoreFoldIds(const AIds: array of string);
 begin
   FState.Fold.Tree := FilterExistingRootIds(FTree, AIds);
-  { S46：同 ToggleFoldAtRow0（恢复改请求窗几何） }
-  FRenderer.InvalidateLastView;
+  { S46 P1-1：同上，恢复改几何 → 滞留手动作废 }
+  if FRenderer <> nil then
+    FRenderer.InvalidateLastView;
   FAnchorSlack := 0;
 end;
 
@@ -1537,7 +1701,7 @@ begin
     if (FTree.Nodes[LI].Kind = rkRoot) and
       (FTree.Nodes[LI].Id = AId) then
     begin
-      ApplyAction(taModalOpen, 0, AId, Fx);
+      ApplyMsg(TuiMsgModalOpen(AId), Fx);
       Exit(True);
     end;
 end;
@@ -1718,15 +1882,10 @@ begin
   ClampTodoSel;   { B4：换新清单选中钳制（跨 turn 原索引保持） }
 end;
 
-{ B4 todo 选中钳制（空清单 → 0；越界 → 首/尾） }
+{ B4 todo 选中钳制（空清单 → 0；越界 → 首/尾；单源见 session.state） }
 procedure TuiSession.ClampTodoSel;
 begin
-  if System.Length(FState.Todo) <= 0 then
-    FTodoSel := 0
-  else if FTodoSel < 0 then
-    FTodoSel := 0
-  else if FTodoSel > System.Length(FState.Todo) - 1 then
-    FTodoSel := System.Length(FState.Todo) - 1;
+  FTodoSel := SessionTodoClamp(FTodoSel, System.Length(FState.Todo));
 end;
 
 procedure TuiSession.TodoSelMove(ADelta: Integer);
@@ -1943,6 +2102,12 @@ begin
   FWorkRoot := ARoot;
 end;
 
+{ t15：复核只读桥注入（单纯引用持有，零拷贝；nil 切回 fail-closed） }
+procedure TuiSession.SetWorkspaceRead(const AReader: IWorkspaceRead);
+begin
+  FWorkspaceRead := AReader;
+end;
+
 procedure TuiSession.SetKeybinds(const ABinds: TKeybindMap);
 begin
   FKeybinds := ABinds;
@@ -1985,7 +2150,7 @@ begin
   try
     try
       Snap := S.SnapshotOf('preview');
-      FPreviewLines := ReviewTranscriptPreview(Snap.Messages, 6);
+      FPreviewLines := SessionViewReviewTranscript(Snap.Messages, 6);
     except
       SetLength(FPreviewLines, 0);
     end;
@@ -2010,77 +2175,95 @@ var
 begin
   if not FReview.Open then
     Exit(0);
-  Rows := ReviewRenderRows(FReview);
+  Rows := SessionViewReviewRenderRows(FReview);
   Result := System.Length(Rows);
 end;
 
 procedure TuiSession.OpenReviewDiff;
+{ t15：差异发现全经 IWorkspaceRead 桥接（会话零仓直引；
+  单次 SetLength + 下标填充 O(hunks)，无逐 hunk 重配；Lines 引用拷贝；
+  异常路径全收敛行内诊断，不抛） }
 var
-  RepoPath: string;
-  Core: nextpas.core.git.intf.IGitRepositoryExt;
-  D: nextpas.core.git.base.TGitDiff;
+  QHunks: TWorkspaceDiffHunkArray;
   Hunks: TReviewHunkArray;
-  F, H, N: Integer;
+  QErr: string;
+  QOk: Boolean;
+  I, N: Integer;
 begin
   if FReviewSessionAccept then
   begin
-    code888.tui.review.ReviewOpen(FReview, [], True);
+    SessionViewReviewOpen(FReview, [], True);
     FReview.Message := 'session-accepted: review skipped (esc closes)';
     Exit;
   end;
-  try
-    RepoPath := code888.workspace.git.GitDiscoverRepository(FWorkRoot);
-  except
-    RepoPath := '';
-  end;
-  if RepoPath = '' then
+  if FWorkspaceRead = nil then
   begin
-    code888.tui.review.ReviewOpen(FReview, [], True);
+    SessionViewReviewOpen(FReview, [], True);
     FReview.Message := 'not a git repository';
     Exit;
   end;
+  QErr := '';
+  QHunks := nil;
+  QOk := False;
+  if FWorkspaceRead <> nil then
   try
-    Core := code888.workspace.git.OpenCoreRepository(RepoPath)
-      as nextpas.core.git.intf.IGitRepositoryExt;
-    D := Core.DiffWorkingTree('HEAD');
+    QOk := FWorkspaceRead.DiffQuery(FWorkRoot, 'HEAD', QHunks, QErr);
   except
     on E: Exception do
     begin
-      code888.tui.review.ReviewOpen(FReview, [], True);
-      FReview.Message := 'diff failed: ' + E.Message;
-      Exit;
+      QOk := False;
+      QErr := 'HOOK-THROW:' + E.Message;
+      QHunks := nil;
     end;
   end;
-  SetLength(Hunks, 0);
-  for F := 0 to High(D.Files) do
-    for H := 0 to High(D.Files[F].Hunks) do
-    begin
-      if Length(D.Files[F].Hunks[H].Lines) = 0 then
-        Continue;
-      N := Length(Hunks);
-      SetLength(Hunks, N + 1);
-      Hunks[N].FileOld := D.Files[F].OldPath;
-      Hunks[N].FileNew := D.Files[F].NewPath;
-      Hunks[N].OldStart := D.Files[F].Hunks[H].OldStart;
-      Hunks[N].OldCount := D.Files[F].Hunks[H].OldCount;
-      Hunks[N].NewStart := D.Files[F].Hunks[H].NewStart;
-      Hunks[N].NewCount := D.Files[F].Hunks[H].NewCount;
-      Hunks[N].Header := D.Files[F].Hunks[H].Header;
-      Hunks[N].Lines := Copy(D.Files[F].Hunks[H].Lines, 0,
-        Length(D.Files[F].Hunks[H].Lines));
-    end;
-  code888.tui.review.ReviewOpen(FReview, Hunks, True);
+  { 钩子抛异常按诊断收敛（桥契约不抛；Fake/桥外实现防御；前缀保留可诊断） }
+  if Pos('HOOK-THROW:', QErr) = 1 then
+  begin
+    SessionViewReviewOpen(FReview, [], True);
+    FReview.Message := 'diff failed: ' + QErr;
+    Exit;
+  end;
+  if not QOk then
+  begin
+    SessionViewReviewOpen(FReview, [], True);
+    if (QErr = '') or (Pos('not a git repository', QErr) > 0) or
+      (QErr = 'empty work root') then
+      FReview.Message := 'not a git repository'
+    else
+      FReview.Message := 'diff failed: ' + QErr;
+    Exit;
+  end;
+  System.SetLength(Hunks, System.Length(QHunks));
+  N := 0;
+  for I := 0 to System.Length(QHunks) - 1 do
+  begin
+    if System.Length(QHunks[I].Lines) = 0 then
+      Continue;
+    Hunks[N].FileOld := QHunks[I].FileOld;
+    Hunks[N].FileNew := QHunks[I].FileNew;
+    Hunks[N].OldStart := QHunks[I].OldStart;
+    Hunks[N].OldCount := QHunks[I].OldCount;
+    Hunks[N].NewStart := QHunks[I].NewStart;
+    Hunks[N].NewCount := QHunks[I].NewCount;
+    Hunks[N].Header := QHunks[I].Header;
+    Hunks[N].Lines := Copy(QHunks[I].Lines, 0,
+      System.Length(QHunks[I].Lines));
+    Inc(N);
+  end;
+  System.SetLength(Hunks, N);
+  SessionViewReviewOpen(FReview, Hunks, True);
 end;
 
 procedure TuiSession.CloseReview;
 begin
-  ReviewClose(FReview);
+  SessionViewReviewClose(FReview);
 end;
 
 function TuiSession.ApplyReviewDecision(out AEffects: array of TTuiEffect): Integer;
+{ t15：恢复经 OnReviewRestore 钩子（桥侧落盘；会话零 git 直引；
+  钩子异常/返回诊断一律收敛行内消息 + Decision:=rdNone + Exit(0)，不抛） }
 var
-  Patch, RepoPath: string;
-  Core: nextpas.core.git.intf.IGitRepositoryExt;
+  Patch, RErr: string;
 
   procedure PushCancel;
   begin
@@ -2101,28 +2284,36 @@ begin
         不再拉 diff（OpenReviewDiff 首行守卫消费） }
       if FReview.Decision = rdSessionAccept then
         FReviewSessionAccept := True;
-      Patch := ReviewReversePatch(FReview);
+      Patch := SessionViewReviewReversePatch(FReview);
       if Patch <> '' then
       begin
+        if FOnReviewRestore = nil then
+        begin
+          FReview.Message := 'restore failed: workspace bridge unavailable';
+          FReview.Decision := rdNone;
+          Exit(0);
+        end;
+        RErr := '';
+        if FOnReviewRestore <> nil then
         try
-          RepoPath := code888.workspace.git.GitDiscoverRepository(FWorkRoot);
-          Core := code888.workspace.git.OpenCoreRepository(RepoPath)
-            as nextpas.core.git.intf.IGitRepositoryExt;
-          Core.ApplyPatch(Patch);
+          RErr := FOnReviewRestore(Patch);
         except
           on E: Exception do
-          begin
-            FReview.Message := 'restore failed: ' + E.Message;
-            FReview.Decision := rdNone;
-            Exit(0);
-          end;
+            RErr := 'HOOK-THROW:' + E.Message;
+        end;
+        { 钩子抛异常按诊断收敛（桥契约不抛；外部实现防御；前缀保留可诊断） }
+        if RErr <> '' then
+        begin
+          FReview.Message := 'restore failed: ' + RErr;
+          FReview.Decision := rdNone;
+          Exit(0);
         end;
       end;
-      ReviewClose(FReview);
+      SessionViewReviewClose(FReview);
     end;
     rdAbort:
     begin
-      ReviewClose(FReview);
+      SessionViewReviewClose(FReview);
       PushCancel;
     end;
   end;
@@ -2134,7 +2325,7 @@ begin
   Result := 0;
   if not FReview.Open then
     Exit;
-  if ReviewKey(FReview, AKey) then
+  if SessionViewReviewKey(FReview, AKey) then
     Result := ApplyReviewDecision(AEffects);
 end;
 
@@ -2148,7 +2339,7 @@ var
 begin
   if not FReview.Open then
     Exit;
-  Rows := ReviewRenderRows(FReview);
+  Rows := SessionViewReviewRenderRows(FReview);
   LBoxH := System.Length(Rows) + 3;
   if LBoxH < 5 then
     LBoxH := 5;
@@ -2820,8 +3011,8 @@ begin
   if LNode < 0 then
     Exit;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
-  ApplyAction(taModalClose, 0, '', AEffects);
-  ApplyAction(taScrollToRow, LRow, '', AEffects);
+  ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
+  ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
 { S43 按当前查询重建命中缓存（查询/根变更后调用；无效根 → 清空） }
@@ -2884,8 +3075,8 @@ begin
   FState.Modal.SearchSel := 0;
   FState.Modal.SearchOpen := False;
   FState.Modal.Sel := kModalActSearch;
-  ApplyAction(taModalClose, 0, '', AEffects);
-  ApplyAction(taScrollToRow, LRow, '', AEffects);
+  ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
+  ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
 { S44 重建对比候选根 = RootIndex 剔除当前根（块序）；无有效根/至多 1 根 → 清空。
@@ -2967,8 +3158,8 @@ begin
   FState.Modal.Sel := kModalActDiff;
   System.SetLength(FModalDiffCands, 0);
   System.SetLength(FModalDiffItems, 0);
-  ApplyAction(taModalClose, 0, '', AEffects);
-  ApplyAction(taScrollToRow, LRow, '', AEffects);
+  ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
+  ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
 { S44 候选数/候选拷贝/选中 getters（测试镜像；候选个数即长度） }
@@ -3040,7 +3231,7 @@ begin
     FTree.Nodes[FTree.RootIndex[LTarget]].BlockFirst);
   { B3a 附带：如实返回出队数（taScrollToRow 纯状态零 effect；此前硬编码 1
     致 loop 消费未填充 Fx——Alt+↑ 真机 EAccessViolation，门禁侥幸放行） }
-  Result := ApplyAction(taScrollToRow, LRow, '', AEffects);
+  Result := ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
 { 块 → 拼接其所有逻辑行（行间 #10） }
@@ -3165,10 +3356,11 @@ begin
   FCopyHintUntil := FNowSeconds + kCopyHintSeconds;
 end;
 
-{ 刀 50：hint 过期翻转——恰到期清空并返回 True 一次（loop 置重渲）。 }
+{ 刀 50：hint 过期翻转——恰到期清空并返回 True 一次（loop 置重渲）。
+  判定单源见 session.state（SessionHintExpired）。 }
 function TuiSession.AdvanceCopyHint(ANowSec: Double): Boolean;
 begin
-  Result := (FCopyHint <> '') and (ANowSec >= FCopyHintUntil);
+  Result := SessionHintExpired(FCopyHint, ANowSec, FCopyHintUntil);
   if Result then
     FCopyHint := '';
 end;
@@ -3290,7 +3482,10 @@ end;
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
 var
-  LMap: TTuiInputMap;
+  LAction: TTuiAction;
+  LArg: Int64;
+  LArgStr: string;
+  LHandled: Boolean;
   LSel: string;
 begin
   { B3a confirm 模态：worker 阻塞待应答。y/Y/Enter 批准，n/N/Esc 拒绝；
@@ -3500,10 +3695,10 @@ begin
       Exit(0);
     end;
     case AEv.Code of
-      kcUp: ApplyAction(taModalSelPrev, ModalActCount, '', AEffects);
-      kcDown: ApplyAction(taModalSelNext, ModalActCount, '', AEffects);
-      kcEnter: ApplyAction(taModalAction, FState.Modal.Sel, '', AEffects);
-      kcEsc: ApplyAction(taModalClose, 0, '', AEffects);
+      kcUp: ApplyMsg(TuiMsgModalSelPrev(ModalActCount), AEffects);
+      kcDown: ApplyMsg(TuiMsgModalSelNext(ModalActCount), AEffects);
+      kcEnter: ApplyMsg(TuiMsgModalAction(FState.Modal.Sel), AEffects);
+      kcEsc: ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
     else
       Exit(0);
     end;
@@ -3568,8 +3763,8 @@ begin
         begin
           FDeleteArmSel := -1;   { K62：移动解除武装 + 清瞬态提示 }
           FDeleteFailHint := False;
-          Result := ApplyAction(taRecentSelPrev,
-            System.Length(FRecentFiltered), '', AEffects);
+          Result := ApplyMsg(TuiMsgRecentSelPrev(
+            System.Length(FRecentFiltered)), AEffects);
           PickerEnsureVisible;
           RefreshTranscriptPreview;
         end;
@@ -3577,8 +3772,8 @@ begin
         begin
           FDeleteArmSel := -1;
           FDeleteFailHint := False;
-          Result := ApplyAction(taRecentSelNext,
-            System.Length(FRecentFiltered), '', AEffects);
+          Result := ApplyMsg(TuiMsgRecentSelNext(
+            System.Length(FRecentFiltered)), AEffects);
           PickerEnsureVisible;
           RefreshTranscriptPreview;
         end;
@@ -3599,9 +3794,9 @@ begin
       kcEnter:
         if (FState.Recent.Sel >= 0) and
           (FState.Recent.Sel < System.Length(FRecentFiltered)) then
-          Result := ApplyAction(taRecentAction, 0,
-            FRecentMetas[FRecentFiltered[FState.Recent.Sel]].Id, AEffects);
-      kcEsc: Result := ApplyAction(taRecentClose, 0, '', AEffects);
+          Result := ApplyMsg(TuiMsgRecentAction(
+            FRecentMetas[FRecentFiltered[FState.Recent.Sel]].Id), AEffects);
+      kcEsc: Result := ApplyMsg(TuiMsgSimple(taRecentClose), AEffects);
       kcBackspace:
         begin
           { S26：删过滤尾字符；空串直接关闭 picker }
@@ -3645,8 +3840,8 @@ begin
   if FState.Mode = tmSlashMenu then
   begin
     case AEv.Code of
-      kcUp: Exit(ApplyAction(taSlashPrev, SlashMatchCount, '', AEffects));
-      kcDown: Exit(ApplyAction(taSlashNext, SlashMatchCount, '', AEffects));
+      kcUp: Exit(ApplyMsg(TuiMsgSlashPrev(SlashMatchCount), AEffects));
+      kcDown: Exit(ApplyMsg(TuiMsgSlashNext(SlashMatchCount), AEffects));
       { D36：slash 菜单为可消解模态，Esc 关闭（此前直落吞键） }
       kcEsc:
         begin
@@ -3659,7 +3854,7 @@ begin
         begin
           LSel := SlashSelName;
           if LSel <> '' then
-            Exit(ApplyAction(taSlashCommand, 0, LSel, AEffects));
+            Exit(ApplyMsg(TuiMsgSlashCommand(LSel), AEffects));
         end;
     else
       ; { 其余键交补全/编辑器键路 }
@@ -3735,18 +3930,18 @@ begin
   if (AEv.Code in [kcUp, kcDown]) and (FState.Composer.Input.Text = '') then
   begin
     if AEv.Code = kcUp then
-      Exit(ApplyAction(taScrollBy, -1, '', AEffects))
+      Exit(ApplyMsg(TuiMsgScrollBy(-1), AEffects))
     else
-      Exit(ApplyAction(taScrollBy, 1, '', AEffects));
+      Exit(ApplyMsg(TuiMsgScrollBy(1), AEffects));
   end;
   { S38+3：Ctrl+Home/Ctrl+End → 全局滚顶/滚底（消息阅读保留）；
     无修饰 Home/End 让位 core editor 行首/行尾（bash 惯例） }
   if (AEv.Code in [kcHome, kcEnd]) and (kmCtrl in AEv.Modifiers) then
   begin
     if AEv.Code = kcHome then
-      Exit(ApplyAction(taScrollTop, 0, '', AEffects))
+      Exit(ApplyMsg(TuiMsgSimple(taScrollTop), AEffects))
     else
-      Exit(ApplyAction(taScrollBottom, 0, '', AEffects));
+      Exit(ApplyMsg(TuiMsgSimple(taScrollBottom), AEffects));
   end;
   { 刀 58：Ctrl+V 系统剪贴板位图直粘（终端不经 bracketed paste 传位图，
     由外部工具回退链读取）。无论有无图都吞键——无图时放行会让 'v'
@@ -3770,32 +3965,29 @@ begin
   begin
     LSel := SlashSelName;
     if LSel <> '' then
-      Exit(ApplyAction(taSlashTab, 0, LSel, AEffects));
+      Exit(ApplyMsg(TuiMsgSlashTab(LSel), AEffects));
     Exit(0);
   end;
-  LMap := TuiMapKeyBinds(AEv, FViewH, FKeybinds);
-  if not LMap.Handled then
+  { t17b 经 view 转接面映射（不直命名 TTuiInputMap 类型，不直调 input 叶单元）。 }
+  LHandled := SessionViewMapKey(AEv, FViewH, FKeybinds, LAction, LArg, LArgStr);
+  if not LHandled then
     Exit(0);
-  Result := ApplyAction(LMap.Action, LMap.Arg, LMap.ArgStr, AEffects);
+  Result := ApplyMsg(TuiMsgFromLegacy(LAction, LArg, LArgStr), AEffects);
 end;
 
-{ S19：editor 内容 → reducer 状态镜像（dispatch 只读 Text；slash 判定重建） }
+{ S19：editor 内容 → reducer 状态镜像（dispatch 只读 Text；slash 判定重建）。
+  输入面见 code888.tui.session.input（SessionInputParseSlash 单源）。 }
 procedure TuiSession.SyncComposerFromEditor;
 var
   LText, LFilter: string;
-  LSpace: Integer;
 begin
   LText := FEditor.Content;
   FState.Composer.Input.Text := LText;
   FState.Composer.Input.Cursor := System.Length(LText);
-  if (LText <> '') and (LText[1] = '/') then
+  if SessionInputParseSlash(LText, LFilter) then
   begin
     FState.Composer.SlashMode := True;
     CloseCompletion;             { S33：slash 菜单与补全面板互斥 }
-    LFilter := System.Copy(LText, 2, System.Length(LText) - 1);
-    LSpace := Pos(' ', LFilter);
-    if LSpace > 0 then
-      LFilter := System.Copy(LFilter, 1, LSpace - 1);
     FState.Slash.Filter := LFilter;
     FState.Slash.Sel := 0;
     FState.Mode := tmSlashMenu;
@@ -3827,12 +4019,12 @@ begin
   { 刀 57：整段粘贴为本地图片路径 → `[Image #N: path]` 占位符插入
     （锚 grok try_read_image_from_path）；存在性/大小校验 fail-soft，
     非图/不存在/超限按普通文本粘贴。序号 = composer 现有占位符数 + 1 }
-  if TuiLooksLikeImagePath(AText, LPath)
+  if SessionViewLooksLikeImagePath(AText, LPath)
      and FileExists(LPath)
-     and (FileSize(LPath) <= kTuiImageMaxFileBytes) then
+     and (FileSize(LPath) <= SessionViewMaxImageBytes) then
   begin
-    LNext := System.Length(TuiExtractImagePlaceholders(EditorContent)) + 1;
-    FEditor.PasteText(TuiImagePlaceholder(LPath, LNext));
+    LNext := System.Length(SessionViewExtractPlaceholders(EditorContent)) + 1;
+    FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
   end
   else
     FEditor.PasteText(AText);
@@ -3853,12 +4045,12 @@ var
   LMime, LExt, LDir, LPath: string;
   LN, LNext: Integer;
 begin
-  LBytes := ReadClipboardImageBytes;
+  LBytes := SessionViewReadClipboardImage;
   if System.Length(LBytes) = 0 then
     Exit;
-  if Int64(System.Length(LBytes)) > kTuiImageMaxFileBytes then
+  if Int64(System.Length(LBytes)) > SessionViewMaxImageBytes then
     Exit;
-  LMime := TuiImageMimeOfBytes(LBytes);
+  LMime := SessionViewImageMimeOfBytes(LBytes);
   if LMime = '' then
     Exit;
   if LMime = 'image/jpeg' then
@@ -3881,12 +4073,10 @@ begin
   except
     on E: ECore do
       Exit;   { 目录/落盘故障 fail-soft：无占位符、无异常上抛 }
-    on E: ENextPasError do
-      Exit;
   end;
-  { 序号 = composer 现有占位符数 + 1（同刀 57 路径粘贴语义） }
-  LNext := System.Length(TuiExtractImagePlaceholders(EditorContent)) + 1;
-  FEditor.PasteText(TuiImagePlaceholder(LPath, LNext));
+  { 序号 = composer 现有占位符数 + 1（同刀 57 路径粘贴语义；t17b 经 view 转接面） }
+  LNext := System.Length(SessionViewExtractPlaceholders(EditorContent)) + 1;
+  FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
   SyncComposerFromEditor;
   CloseCompletion;
 end;
@@ -3894,63 +4084,86 @@ end;
 function TuiSession.ScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
   const ARoot, AHome: string; out AOverlay: TTuiLinkOverlay): Integer;
 begin
-  { 零拷贝扫描封装：scan 直接改 ABuf cell 样式并填 span，loop 零额外拷贝。
-    out 形参入口恒 nil（FPC 托管 out 初始化），容量复用不成立，直设 64。 }
-  SetLength(AOverlay, 64);
-  Result := TuiScanLinksHover(ABuf, ATheme, ARoot, AHome,
+  { t17b 经 view 转接面（零拷贝扫描封装内聚于 facet；loop 零额外拷贝）。 }
+  Result := SessionViewScanLinks(ABuf, ATheme, ARoot, AHome,
     HoverBufferRow, HoverBufferCol, AOverlay);
-  SetLength(AOverlay, Result);
   SetLinkSpans(AOverlay);
 end;
 
 function TuiSession.ApplyAction(AAction: TTuiAction; AArg: Int64;
-  const AArgStr: string; out AEffects: array of TTuiEffect): Integer;
+  const AArgStr: string; out AEffects: array of TTuiEffect): Integer; deprecated 'use ApplyMsg with TTuiMsg';
+begin
+  { COMPAT(t17a)：旧弱类型入口一版转发（deprecated；经 Msg 规范路）。
+    会话内真路为 ApplyMsg；外部存量调用（loop/测试）逐批迁移，见 t18a。 }
+  Result := ApplyMsg(TuiMsgFromLegacy(AAction, AArg, AArgStr), AEffects);
+end;
+
+{ t17a 输入面委托（编辑三件套直达 core editor；True=已消费）。
+  AText 为 Msg.Text 引用零拷；逐码点插入（多串直达同旧路）。 }
+procedure TuiSession.DispatchMsgToEditor(const AMsg: TTuiMsg;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean);
+var
+  LI: Integer;
+begin
+  AHandled := False;
+  case AMsg.Action of
+    taTypeChar:
+      begin
+        LI := 0;
+        while LI < UTF8Length(AMsg.Text) do
+        begin
+          FEditor.InsertChar(UTF8CodePointAt(AMsg.Text, LI));
+          Inc(LI);
+        end;
+        SyncComposerFromEditor;
+        RefreshCompletion(AEffects);
+        AHandled := True;
+      end;
+    taBackspace:
+      begin
+        FEditor.DeleteBackward;
+        SyncComposerFromEditor;
+        RefreshCompletion(AEffects);
+        AHandled := True;
+      end;
+    taComposerMove:
+      begin
+        if AMsg.Arg < 0 then
+          FEditor.MoveLeft
+        else
+          FEditor.MoveRight;
+        SyncComposerFromEditor;
+        RefreshCompletion(AEffects);
+        AHandled := True;
+      end;
+  end;
+end;
+
+function TuiSession.ApplyMsg(const AMsg: TTuiMsg;
+  out AEffects: array of TTuiEffect): Integer;
 var
   LI: Integer;
   LNowSec: Double;
+  LHandled: Boolean;
 begin
   { 刀 20：滚动输入流时间注入——动画开启传渲染时钟（进流分帧）；
     关闭 → -1 立即模式（滚动瞬移，对齐历史语义） }
   LNowSec := -1;
   if FAnimEnabled then
     LNowSec := FNowSeconds;
-  { S19：编辑类 action 直接路由进 core IInputEditor（避免镜像双写），
-     slash 状态由 SyncComposerFromEditor 统一重建；dispatch 类不 sync
-     （dispatch 内部管理 slash 状态，sync 会把退出/清空还原） }
-  case AAction of
-    taTypeChar:
-      begin
-        { AArgStr 可能是多字符串（测试直接传）；逐码点插入。
-          UTF8CodePointAt 为 0-based 码点索引 }
-        LI := 0;
-        while LI < UTF8Length(AArgStr) do
-        begin
-          FEditor.InsertChar(UTF8CodePointAt(AArgStr, LI));
-          Inc(LI);
-        end;
-        SyncComposerFromEditor;
-        { S33：TuiMapKey 侧打字同样要走补全刷新（HandleKey 分支在
-          ApplyEvent 已刷，这里覆盖 ApplyAction 直达路径） }
-        Exit(RefreshCompletion(AEffects));
-      end;
-    taBackspace:
-      begin
-        FEditor.DeleteBackward;
-        SyncComposerFromEditor;
-        Exit(RefreshCompletion(AEffects));
-      end;
-    taComposerMove:
-      begin
-        if AArg < 0 then
-          FEditor.MoveLeft
-        else
-          FEditor.MoveRight;
-        SyncComposerFromEditor;
-        Exit(RefreshCompletion(AEffects));
-      end;
+  { t17a 输入面：编辑三件套经 session.input 分类直达 core editor（零回归） }
+  if SessionInputIsEditAction(AMsg.Action) then
+  begin
+    DispatchMsgToEditor(AMsg, AEffects, LHandled);
+    if LHandled then
+      Exit(0);
+  end;
+  { S19：slash 状态由 SyncComposerFromEditor 统一重建；dispatch 类不 sync
+    （dispatch 内部管理 slash 状态，sync 会把退出/清空还原） }
+  case AMsg.Action of
     taEnter:
       begin
-        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+        Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
         { 发送后 dispatch 清空镜像 → 同步清空 editor }
         if FState.Composer.Input.Text = '' then
           FEditor.Clear;
@@ -3962,9 +4175,9 @@ begin
           （否则残留 '/' 使下次菜单输入成 '//quit' 无法解析——S38 实测）；
           optimize 除外——S33b 契约：参数 = 被优化原文，回填前保留
           （失败保留原文 / 成功 undo 恢复原文） }
-        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+        Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
         if (FState.Composer.Input.Text = '') and
-          (TuiCommandParse(AArgStr) <> tcOptimize) then
+          (TuiCommandParse(AMsg.Text) <> tcOptimize) then
           FEditor.Clear;
       end;
     taModalAction:
@@ -3974,7 +4187,7 @@ begin
           B3a 附带：全分支出队计数如实（此前 Copy/Export/Search/Diff/
           JumpFail 不置 Result，调用方面对未定义计数值；dispatch 层对
           Copy/Export 早有 Exit(0) 约定，此处对齐） }
-        case AArg of
+        case AMsg.Arg of
           kModalActCopy:
             begin
               ModalCopy;
@@ -3986,7 +4199,7 @@ begin
               Result := 0;
             end;
           kModalActSearch:
-            Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+            Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
           kModalActJumpFail:
             begin
               ModalJumpToFail(AEffects);
@@ -3996,18 +4209,18 @@ begin
             begin
               { S44：开对比子模态并重建候选（dispatch 清搜索态；候选重建是
                  ModalDiffSel 唯一真源——reducer 只设兜底 0） }
-              Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+              Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
               RebuildDiffCandidates;
             end;
         else
-          Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+          Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
         end;
       end;
     taSlashTab:
       begin
         { 补全 filter 后回写 editor（dispatch 只管状态镜像；editor 是唯一
           输入真源，ApplyEvent 的 slash Tab 分支传选中名进来） }
-        Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+        Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
         FEditor.Clear;
         LI := 0;
         while LI < UTF8Length('/' + FState.Slash.Filter) do
@@ -4018,7 +4231,7 @@ begin
         SyncComposerFromEditor;
       end;
     else
-      Result := TuiDispatch(FState, AAction, AArg, AArgStr, AEffects, LNowSec);
+      Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
   end;
 end;
 
@@ -4097,7 +4310,7 @@ begin
   FNavWasVisible := True;
 end;
 
-{ D3：环 overlay（RenderSel + hover 高亮之后；12 tick 各 1 格，当前加粗） }
+{ D3：环 overlay（Render + hover 高亮之后；12 tick 各 1 格，当前加粗） }
 procedure TuiSession.PaintNavRing(ABuf: TBuffer; const ALayout: TTuiLayout);
 var
   I, LDX, LDY: Integer;
@@ -4164,7 +4377,7 @@ begin
   if (LNode < 0) or (LNode >= System.Length(FTree.Nodes)) then
     Exit;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
-  Result := ApplyAction(taScrollToRow, LRow, '', AEffects);
+  Result := ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
@@ -4240,7 +4453,7 @@ begin
     FAnchorSlack := 0;
   FSlackGen := FModel.Generation;
   LRow0 := ViewRow0(ALayout.Scrollback.Height);
-  if FState.View.Mode = smFollow then
+  if SessionViewIsFollow(FState.View) then
     for LI := 1 to 3 do
     begin
       LShort := FRenderer.MeasureViewShortfall(FModel, LRow0, LFold,
@@ -4253,15 +4466,15 @@ begin
       LRow0 := LRow0 - LStep;
       FAnchorSlack := FAnchorSlack + LStep;
     end;
-  FRenderer.RenderSel(FModel, LRow0, ABuf,
+  FRenderer.Render(FModel, LRow0, ABuf,
     DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y, FImagePixels);
-  { 新内容指示（UX §1.3）：smFixed 且有未读行 → 视口顶行 ▼ N new }
-  if FAnimEnabled and (FState.View.Mode = smFixed) and (FUnseenRows > 0) then
+  { 新内容指示（UX §1.3）：非跟随且有未读行 → 视口顶行 ▼ N new；t17b 经 view 转接面 }
+  if FAnimEnabled and (not SessionViewIsFollow(FState.View)) and (FUnseenRows > 0) then
     ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
       '▼ ' + IntToStr(FUnseenRows) + ' new（Ctrl+L 回底）',
       ThemeStyleFocus(FTheme));
-  { 刀 44：hover 高亮后置（RenderSel 之后——不改文本只改样式，
+  { 刀 44：hover 高亮后置（Render 之后——不改文本只改样式，
     diff 按 cell 比对自然出补丁；滚动后位置不再命中 → 高亮消失） }
   ApplyHoverHighlight(ABuf, ALayout);
   { 刀 47：mermaid 节点 hover 后置（同律；全量重写节点 span，
@@ -4422,10 +4635,10 @@ begin
     ThemeStyleDim(FTheme));
 end;
 
-{ 动画帧号：秒 × 帧率（AppLoop OnTick 以秒注入时钟） }
+{ 动画帧号：秒 × 帧率（AppLoop OnTick 以秒注入时钟；t17b 经 view 转接面，不直调 motion） }
 function TuiSession.AnimFrame: QWord;
 begin
-  Result := Trunc(FNowSeconds * kMotionFps);
+  Result := SessionViewAnimFrame(FNowSeconds);
 end;
 
 { 时长直调 app 级 TuiFormatDuration（timer 同源，零拷贝值语义） }
@@ -4531,10 +4744,10 @@ begin
   if FAnimEnabled and (not FScrollDrag) and
      TuiTurnActive(FState.Status.State) then
   begin
-    { spinner 每字符 3 字节（kSpinnerFrames UTF-8），按字符取 }
-    LSpin := System.Copy(kSpinnerFrames, SpinnerFrame(LFrame) * 3 + 1, 3);
+    { spinner 经 view 转接面（t17b，不直调 motion） }
+    LSpin := SessionViewSpinnerChar(LFrame);
     LStyle := StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
-      BreathingT(LFrame)));
+      SessionViewBreathing(LFrame)));
   end
   else
     LStyle := ThemeStyleDim(FTheme);
@@ -4549,7 +4762,7 @@ begin
   if FAnimEnabled and (not FScrollDrag) and
      TuiTurnActive(FState.Status.State) then
   begin
-    LShimmer := ShimmerScan(LFrame);
+    LShimmer := SessionViewShimmer(LFrame);
     LBandPos := Trunc(LShimmer * System.Length(LText));
     LEnd := LBandPos + 5;
     if LEnd > System.Length(LText) then
@@ -4563,7 +4776,7 @@ begin
       ABuf.SetString(LX0 + System.Length(LText),
         ALayout.Status.Y, '▍',
         StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
-        BreathingT(AnimFrame))));
+        SessionViewBreathing(AnimFrame))));
   end;
 end;
 
@@ -4679,7 +4892,7 @@ begin
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
         ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        TuiMarkDirty(ABuf, LCur.Y);
+        SessionViewMarkDirty(ABuf, LCur.Y);
       end;
     end;
   end
@@ -4702,7 +4915,7 @@ begin
         LCell.Fg := FTheme.Text;
         LCell.Bg := FTheme.Primary;
         ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        TuiMarkDirty(ABuf, LCur.Y);
+        SessionViewMarkDirty(ABuf, LCur.Y);
       end;
     end;
   end;
@@ -4712,58 +4925,25 @@ end;
   独立于 Hint 行 → narrow/short 档均可用。composer 输入保留（Esc 恢复）。 }
 { slash 弹出层（UX §4.2）：filter 行 + 分组列表（组头 Dim 小字、选中行 Accent
   底 + ▸、fuzzy 命中反色）+ 空态 + 提示行；自底向上叠，超高截断 }
-{ 构建 slash 匹配列表（顺序 = 命令表序 = 组内序）；ASelIdx 越界收敛 }
+{ 构建 slash 匹配列表（顺序 = 命令表序 = 组内序）；ASelIdx 越界收敛。
+  输入面见 code888.tui.session.input（SessionSlashBuild 单源）。 }
 procedure TuiSession.BuildSlashList(out AMatched: TuiCommandMetaArray;
   out AGroups: TuiSlashGroupArray; out ASelIdx: Integer);
-var
-  LCmds: TuiCommandMetaArray;
-  LFilter: string;
-  LHits: array[0..7] of Integer;
-  LI: Integer;
 begin
-  LCmds := TuiSlashCommands;
-  LFilter := FState.Slash.Filter;
-  System.SetLength(AMatched, 0);
-  System.SetLength(AGroups, 0);
-  for LI := 0 to System.Length(LCmds) - 1 do
-    if TuiSlashMatch(LFilter, LCmds[LI].Name, LHits) then
-    begin
-      System.SetLength(AMatched, System.Length(AMatched) + 1);
-      AMatched[System.Length(AMatched) - 1] := LCmds[LI];
-      if (System.Length(AGroups) = 0) or
-        (AGroups[System.Length(AGroups) - 1] <> LCmds[LI].Group) then
-      begin
-        System.SetLength(AGroups, System.Length(AGroups) + 1);
-        AGroups[System.Length(AGroups) - 1] := LCmds[LI].Group;
-      end;
-    end;
-  ASelIdx := FState.Slash.Sel;
-  if (ASelIdx >= System.Length(AMatched)) and (System.Length(AMatched) > 0) then
-    ASelIdx := System.Length(AMatched) - 1;
+  SessionSlashBuild(FState.Slash.Filter, FState.Slash.Sel,
+    AMatched, AGroups, ASelIdx);
 end;
 
 { S20：slash 模式下 Tab 补全的选中命令名（无选中返回空） }
 function TuiSession.SlashSelName: string;
-var
-  LMatched: TuiCommandMetaArray;
-  LGroups: TuiSlashGroupArray;
-  LSel: Integer;
 begin
-  Result := '';
-  BuildSlashList(LMatched, LGroups, LSel);
-  if (LSel >= 0) and (LSel < System.Length(LMatched)) then
-    Result := LMatched[LSel].Name;
+  Result := SessionSlashSelected(FState.Slash.Filter, FState.Slash.Sel);
 end;
 
 { S38：slash 菜单匹配命令数（↑↓ 导航 AArg；无匹配返回 0） }
 function TuiSession.SlashMatchCount: Integer;
-var
-  LMatched: TuiCommandMetaArray;
-  LGroups: TuiSlashGroupArray;
-  LSel: Integer;
 begin
-  BuildSlashList(LMatched, LGroups, LSel);
-  Result := System.Length(LMatched);
+  Result := SessionSlashCount(FState.Slash.Filter);
 end;
 
 { 窄/短档 slash 覆盖层：scrollback 底部自顶向下写
@@ -4843,13 +5023,9 @@ begin
 end;
 
 function ConfirmFeedbackOf(const APayload: string): string;
-const
-  DenyHead = 'deny' + #10;
+{ 解析单源见 code888.tui.session.state（SessionConfirmFeedbackOf）。 }
 begin
-  if Pos(DenyHead, APayload) = 1 then
-    Result := Copy(APayload, System.Length(DenyHead) + 1, MaxInt)
-  else
-    Result := '';
+  Result := SessionConfirmFeedbackOf(APayload);
 end;
 
 function TuiSession.EmitConfirmAnswer(AApproved: Boolean;
@@ -5693,8 +5869,8 @@ begin
     FModel.SetWrapWidth(ABuf.Width);
     LTrack := Default(TRect);
   end;
-  { 未读行追踪：follow 消费增量；fixed 累计 }
-  if FState.View.Mode = smFollow then
+  { 未读行追踪：follow 消费增量；fixed 累计；t17b 经 view 转接面 }
+  if SessionViewIsFollow(FState.View) then
   begin
     FUnseenRows := 0;
     FLastSeenRows := LTotal;

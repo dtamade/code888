@@ -21,6 +21,7 @@ type
     Desc: string;               { 描述（宽裕时右对齐） }
   end;
   TuiCommandMetaArray = array of TuiCommandMeta;
+  TuiSlashGroupArray = array of TuiSlashGroup;
 
 { 全命令表（顺序与 TTuiCommand 枚举一致；渲染用） }
 function TuiSlashCommands: TuiCommandMetaArray;

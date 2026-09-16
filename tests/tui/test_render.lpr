@@ -830,6 +830,34 @@ begin
   CheckTrue(SelRunsHash(A) <> SelRunsHash(B), 'count change rewrites');
 end;
 
+{ t04 单入口内聚：Render 规范形每行每帧选区哈希恰一次（比较与回填复用）；
+  未命中帧与命中帧均成立；命中帧零重写 }
+procedure TestSingleEntryHashOnce;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  F: TScrollbackFoldOptions;
+begin
+  M := MakeModel('l1'#10'l2'#10'l3');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  F := Default(TScrollbackFoldOptions);
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F, Default(TTextSelection), BH, 0, False);
+  CheckEqual(3, R.LastFrameRows, 'rows = 3');
+  CheckEqual(R.LastFrameRows, R.LastFrameHashEvals, 'hash once per row (miss)');
+  CheckEqual('l1', TrimRight(RowAsString(B, 0)), 'single entry row0');
+  B.DirtyRows := 0;
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F, Default(TTextSelection), BH, 0, False);
+  CheckEqual(R.LastFrameRows, R.LastFrameHashEvals, 'hash once per row (hit)');
+  CheckTrue(B.DirtyRows = 0, 'hit frame writes nothing');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui render (M13 S5)');
   T.Test('first frame (M13 S5)', @TestFirstFrame);
@@ -851,6 +879,7 @@ begin
   T.Test('chrome dim old window (D2)', @TestChromeDimOldWindow);
   T.Test('chrome dim flip (D2)', @TestChromeDimFlip);
   T.Test('sel runs hash core single-source', @TestSelRunsHash);
+  T.Test('single entry hash once (t04)', @TestSingleEntryHashOnce);
 
   if not T.Run then
     Halt(1);

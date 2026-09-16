@@ -1,0 +1,126 @@
+unit code888.tui.session.input;
+
+{**
+ * t17a 会话输入面 facet（第一刀）。
+ *
+ * composer/slash/补全触发的纯输入语义单源；TuiSession 仅持 editor 与面板
+ * 状态并薄委托，不在此落 IO。const 串零拷贝只读；out 数组由调用方接管
+ * （异常路径恒置空数组，fail-closed）。Msg 构造仍经 app.TuiMsg*（本面
+ * 只做动作分类与 slash 纯派生，不重复载荷语义）。
+ *
+ * 对照 codex 强类型 Action 载荷取编译期配对，拒其大联合体直透渲染；
+ * 对照 opencode slash 菜单纯过滤取 const 入参风格。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  code888.tui.port,
+  code888.tui.slash;
+
+{ 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
+  不经 dispatch 文本双写；其余 False）。 }
+function SessionInputIsEditAction(AAction: TTuiAction): Boolean;
+{ 打字刷新动作（编辑三件套需 RefreshCompletion；其余 False）。 }
+function SessionInputNeedsCompletionRefresh(AAction: TTuiAction): Boolean;
+{ composer 文本 → slash 派生（'/'+filter 判 slash 态；空格后截断；const 零拷）。
+  True=slash 态（AFilter 有效，裸 '/' → ''），False=普通态（AFilter=''）。 }
+function SessionInputParseSlash(const AText: string;
+  out AFilter: string): Boolean;
+{ slash 匹配列表纯构造（序 = 命令表序；ASelIdx 越界收敛；空 filter 全匹配）。 }
+procedure SessionSlashBuild(const AFilter: string; ASel: Integer;
+  out AMatched: TuiCommandMetaArray; out AGroups: TuiSlashGroupArray;
+  out ASelIdx: Integer);
+{ slash 选中命令名（无选中 → ''；单次构造无复用，调用方缓存复用见会话）。 }
+function SessionSlashSelected(const AFilter: string; ASel: Integer): string;
+{ slash 匹配命令数（0 = 空态）。 }
+function SessionSlashCount(const AFilter: string): Integer;
+
+implementation
+
+function SessionInputIsEditAction(AAction: TTuiAction): Boolean;
+begin
+  case AAction of
+    taTypeChar, taBackspace, taComposerMove:
+      Result := True;
+    else
+      Result := False;
+  end;
+end;
+
+function SessionInputNeedsCompletionRefresh(AAction: TTuiAction): Boolean;
+begin
+  Result := SessionInputIsEditAction(AAction);
+end;
+
+function SessionInputParseSlash(const AText: string;
+  out AFilter: string): Boolean;
+var
+  LFilter: string;
+  LSpace: Integer;
+begin
+  AFilter := '';
+  if (AText = '') or (AText[1] <> '/') then
+    Exit(False);
+  LFilter := System.Copy(AText, 2, System.Length(AText) - 1);
+  LSpace := Pos(' ', LFilter);
+  if LSpace > 0 then
+    LFilter := System.Copy(LFilter, 1, LSpace - 1);
+  AFilter := LFilter;
+  Result := True;
+end;
+
+procedure SessionSlashBuild(const AFilter: string; ASel: Integer;
+  out AMatched: TuiCommandMetaArray; out AGroups: TuiSlashGroupArray;
+  out ASelIdx: Integer);
+var
+  LCmds: TuiCommandMetaArray;
+  LHits: array[0..7] of Integer;
+  LI: Integer;
+begin
+  AMatched := nil;
+  AGroups := nil;
+  ASelIdx := 0;
+  LCmds := TuiSlashCommands;
+  for LI := 0 to System.Length(LCmds) - 1 do
+    if TuiSlashMatch(AFilter, LCmds[LI].Name, LHits) then
+    begin
+      System.SetLength(AMatched, System.Length(AMatched) + 1);
+      AMatched[System.Length(AMatched) - 1] := LCmds[LI];
+      if (System.Length(AGroups) = 0) or
+        (AGroups[System.Length(AGroups) - 1] <> LCmds[LI].Group) then
+      begin
+        System.SetLength(AGroups, System.Length(AGroups) + 1);
+        AGroups[System.Length(AGroups) - 1] := LCmds[LI].Group;
+      end;
+    end;
+  ASelIdx := ASel;
+  if (ASelIdx >= System.Length(AMatched)) and (System.Length(AMatched) > 0) then
+    ASelIdx := System.Length(AMatched) - 1;
+end;
+
+function SessionSlashSelected(const AFilter: string; ASel: Integer): string;
+var
+  LMatched: TuiCommandMetaArray;
+  LGroups: TuiSlashGroupArray;
+  LSel: Integer;
+begin
+  Result := '';
+  SessionSlashBuild(AFilter, ASel, LMatched, LGroups, LSel);
+  if (LSel >= 0) and (LSel < System.Length(LMatched)) then
+    Result := LMatched[LSel].Name;
+end;
+
+function SessionSlashCount(const AFilter: string): Integer;
+var
+  LMatched: TuiCommandMetaArray;
+  LGroups: TuiSlashGroupArray;
+  LSel: Integer;
+begin
+  SessionSlashBuild(AFilter, 0, LMatched, LGroups, LSel);
+  Result := System.Length(LMatched);
+end;
+
+end.

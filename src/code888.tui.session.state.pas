@@ -1,0 +1,158 @@
+unit code888.tui.session.state;
+
+{**
+ * t17a 会话状态核 facet（第一刀）。
+ *
+ * 会话瞬态与快照守卫的纯函数单源；TuiSession 仅持 guard 记录并薄委托，
+ * 不新增状态语义。const 串/开放数组零拷贝只读；无资源持有，无异常抛出
+ * （坏参收敛默认值，fail-closed）。
+ *
+ * 对照 grok-build 会话核（状态机 + 派生只读面）取窄口编排，拒其大而全
+ * Store；对照 opencode dialog/session 纯派生取const入参风格。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+type
+  { t16 stable-prefix 守卫快照（计数量化 + 首尾 Id + 会话 Id + 尾长 + 世代；
+    与 TuiSession.FT16* 同构，值语义拷贝零堆）。 }
+  TSessionSnapGuard = record
+    MsgCount: Integer;
+    SnapId: string;
+    FirstId: string;
+    LastId: string;
+    ThinkLen: Integer;
+    TextLen: Integer;
+    Gen: Int64;
+  end;
+
+{ 守卫初值（无基线；首投影必全量，与会话构造时 FT16* 哨兵一致）。 }
+procedure SessionSnapGuardInit(var AGuard: TSessionSnapGuard);
+{ 字段桥（会话 FT16* 七字段 ↔ facet guard；值语义拷贝零堆）。 }
+function SessionSnapGuardFromFields(AMsgCount: Integer; const ASnapId,
+  AFirstId, ALastId: string; AThinkLen, ATextLen: Integer;
+  AGen: Int64): TSessionSnapGuard;
+{ 稳定前缀判定（计数 + 会话 Id + 首尾 Id；无内容全串比对，O(1)短串）。
+  AHasSnap=False 恒假（首投影全量）。const 串零拷贝。 }
+function SessionSnapHistoryStable(const AGuard: TSessionSnapGuard;
+  AHasSnap: Boolean; ACount: Integer; const ASnapId, AFirstId,
+  ALastId: string; AThinkLen, ATextLen: Integer): Boolean;
+{ 守卫落账（成功投影后更新锚/尾长/世代；串赋值仅引用零拷贝）。 }
+procedure SessionSnapGuardRemember(var AGuard: TSessionSnapGuard;
+  ACount: Integer; const ASnapId, AFirstId, ALastId: string;
+  AThinkLen, ATextLen: Integer; AGen: Int64);
+{ K88 倒计时窗口衰减纯函数（快照窗长按 UI 单调钟折算剩余秒；负窗 clamp 0）。 }
+function SessionRetryDecayS(ARemainMs0: Int64; const AAppliedSec,
+  ANowSec: Double): Integer;
+{ 刀 50 hint 过期判定（空 hint 恒假；到期即真，调用方清空一次）。 }
+function SessionHintExpired(const AHint: string; ANowSec,
+  AUntil: Double): Boolean; inline;
+{ B4 todo 选中钳制纯函数（空清单 → 0；越界 → 首/尾；与 ClampTodoSel 同语义）。 }
+function SessionTodoClamp(ASel, ACount: Integer): Integer;
+{ B69 efAnswerConfirm 载荷解析单源（'deny'#10'feedback' → feedback，其余 '')。 }
+function SessionConfirmFeedbackOf(const APayload: string): string;
+
+implementation
+
+procedure SessionSnapGuardInit(var AGuard: TSessionSnapGuard);
+begin
+  AGuard.MsgCount := -1;
+  AGuard.SnapId := '';
+  AGuard.FirstId := '';
+  AGuard.LastId := '';
+  AGuard.ThinkLen := -1;
+  AGuard.TextLen := -1;
+  AGuard.Gen := -1;
+end;
+
+function SessionSnapGuardFromFields(AMsgCount: Integer; const ASnapId,
+  AFirstId, ALastId: string; AThinkLen, ATextLen: Integer;
+  AGen: Int64): TSessionSnapGuard;
+begin
+  Result.MsgCount := AMsgCount;
+  Result.SnapId := ASnapId;
+  Result.FirstId := AFirstId;
+  Result.LastId := ALastId;
+  Result.ThinkLen := AThinkLen;
+  Result.TextLen := ATextLen;
+  Result.Gen := AGen;
+end;
+
+function SessionSnapHistoryStable(const AGuard: TSessionSnapGuard;
+  AHasSnap: Boolean; ACount: Integer; const ASnapId, AFirstId,
+  ALastId: string; AThinkLen, ATextLen: Integer): Boolean;
+begin
+  Result := False;
+  if not AHasSnap then
+    Exit;
+  if ACount <> AGuard.MsgCount then
+    Exit;
+  if ASnapId <> AGuard.SnapId then
+    Exit;
+  if ACount = 0 then
+    Exit(True);
+  if AFirstId <> AGuard.FirstId then
+    Exit;
+  if ALastId <> AGuard.LastId then
+    Exit;
+  if AThinkLen <> AGuard.ThinkLen then
+    Exit;
+  if ATextLen <> AGuard.TextLen then
+    Exit;
+  Result := True;
+end;
+
+procedure SessionSnapGuardRemember(var AGuard: TSessionSnapGuard;
+  ACount: Integer; const ASnapId, AFirstId, ALastId: string;
+  AThinkLen, ATextLen: Integer; AGen: Int64);
+begin
+  AGuard.MsgCount := ACount;
+  AGuard.SnapId := ASnapId;
+  AGuard.FirstId := AFirstId;
+  AGuard.LastId := ALastId;
+  AGuard.ThinkLen := AThinkLen;
+  AGuard.TextLen := ATextLen;
+  AGuard.Gen := AGen;
+end;
+
+function SessionRetryDecayS(ARemainMs0: Int64; const AAppliedSec,
+  ANowSec: Double): Integer;
+var
+  Rem: Int64;
+begin
+  Rem := ARemainMs0 - Round((ANowSec - AAppliedSec) * 1000);
+  if Rem < 0 then
+    Rem := 0;
+  Result := Integer(Rem div 1000);
+end;
+
+function SessionHintExpired(const AHint: string; ANowSec,
+  AUntil: Double): Boolean; inline;
+begin
+  Result := (AHint <> '') and (ANowSec >= AUntil);
+end;
+
+function SessionTodoClamp(ASel, ACount: Integer): Integer;
+begin
+  if ACount <= 0 then
+    Exit(0);
+  if ASel < 0 then
+    Exit(0);
+  if ASel > ACount - 1 then
+    Exit(ACount - 1);
+  Result := ASel;
+end;
+
+function SessionConfirmFeedbackOf(const APayload: string): string;
+const
+  DenyHead = 'deny' + #10;
+begin
+  if Pos(DenyHead, APayload) = 1 then
+    Result := Copy(APayload, System.Length(DenyHead) + 1, MaxInt)
+  else
+    Result := '';
+end;
+
+end.

@@ -1,0 +1,585 @@
+unit code888.tui.loop.services;
+
+{**
+ * M13 t13a — 事件泵独立服务：缓存重放 / links overlay / 折叠持久化 / 状态泵。
+ * t13b — 节拍独立仲裁 + 空闲零整屏拷贝 + 重建 guard。
+ *
+ * loop.pas 只留 tick/dispatch 胶水（OnInit/Render/HandleEvent/OnTick 编排 +
+ * EffectToPort）；本单元持有四组可独立测试的状态与纯编排：
+ *   - TLoopRenderCache：S45 空闲帧跳过（零拷贝 + DirtyRows 清零 + 尺寸守卫）
+ *   - TLoopLinkOverlay：刀 21/46 链接 overlay（session.ScanLinks 封装 + Terminal 设回）
+ *   - TLoopFoldSync：S41 折叠持久化（换绑恢复 + 指纹 diff 落盘，失败静默）
+ *   - TLoopStatePump：K65-K67 流尾/快照→状态条/右栏泵（turn 闩 + 优化/问询轮询）
+ *   - LoopArbitrateTick：P7 独立仲裁（滚动 16ms 优先于重试 250ms，互不覆盖）
+ *
+ * 分层：只依赖 session 门面 + port 窄口 + foldpersist/app.status 纯函数；
+ * 不碰 workspace.git/permission/runtime 实现，不碰 render/cells/tree 内部。
+ * 零拷贝：快照/overlay 数组引用透传；空闲帧零整屏 Move（TryIdleSkip 只清脏）；
+ * 全量重渲后 Store 才做一次整屏拷入缓存（复用 loop 原路径）；
+ * 资源异常路径完整：nil 会话/端口 fail-closed，buffer 尺寸失配回落全量重渲，
+ * 缓存重建失败吞异常 fail-closed 无悬垂（nil + 不可重放，下帧全量重建）。
+ * 脏/渲染语义与 t04/t07 一致：跳过只清 DirtyRows + overlay 重设（render 单入口
+ * 与选区哈希单点复用仍在 session.Render 内聚）；脏全高度仍由 dirty/render 域负责。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
+  nextpas.core.tui.terminal,
+  code888.version,
+  code888.tui.theme,
+  code888.tui.session,
+  code888.tui.port,
+  code888.tui.foldpersist,
+  code888.tui.app.status;
+
+type
+  { S45 空闲帧缓存：上帧完整内容 + 重渲请求位 + 重放许可 + 缓存尺寸。
+    TryIdleSkip 成功 = 零拷贝 + DirtyRows 清零（core DiffInto 未脏行跳过，
+    t13b 空闲零整屏 Move）；TryReplay 保留整屏 Move 兼容（存量门测）；
+    Store = 当前帧拷入缓存 + 按 ImagePlacementCount 设重放许可 + 清请求位。 }
+  TLoopRenderCache = class
+  private
+    FCache: TBuffer;
+    FNeedRedraw: Boolean;
+    FReplayWanted: Boolean;
+    FCachedW: Integer;
+    FCachedH: Integer;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure RequestRedraw;
+    procedure SetNeedRedraw(AValue: Boolean);
+    function NeedRedraw: Boolean;
+    function ReplayWanted: Boolean;
+    procedure CachedSize(out AW, AH: Integer);
+    function CacheAssigned: Boolean;
+    { LNeed 判定单源（loop.Render 原条件逐项一致；ASession=nil 则 True 重渲）。 }
+    function ShouldRepaint(ASession: TuiSession; AWidth, AHeight: Integer): Boolean;
+    { 空闲跳过：尺寸/许可/缓存缺失任一不满足即 False（调用方走全量重渲）；
+      成功只清 ABuf.DirtyRows，零整屏 Move（t13b）。 }
+    function TryIdleSkip(ABuf: TBuffer): Boolean;
+    { 兼容保留：整屏 Move + DirtyRows 清零（存量门测；生产空闲走 TryIdleSkip）。 }
+    function TryReplay(ABuf: TBuffer): Boolean;
+    { 全量重渲后调用：尺寸变化重建缓存 + 整屏拷入 + 重放许可 + 清请求位。 }
+    procedure Store(ABuf: TBuffer);
+  end;
+
+  { 刀 21/46 链接 overlay：上一帧 scan 结果持有 + Terminal 回设。
+    Scan 经 session 封装（loop 不直链 link 域）；样式改写在 ABuf 上，
+    随缓存/diff 自然生效；hover 高亮由 session 内部决定，零额外拷贝。 }
+  TLoopLinkOverlay = class
+  private
+    FOverlay: TTuiLinkOverlay;
+  public
+    function Scan(ASession: TuiSession; ABuf: TBuffer; const ATheme: TTuiTheme;
+      const ARoot, AHome: string): Integer;
+    procedure ApplyToTerminal(ATerm: TTerminal);
+    procedure Clear;
+    function Count: Integer;
+    property Overlay: TTuiLinkOverlay read FOverlay;
+  end;
+
+  { S41 折叠持久化：已恢复会话 Id（每会话一次）+ 最近落盘 JSON 指纹。
+    Restore = 换绑即重注家目录/工作根 + TakeFoldIds 恢复 + 基线对齐；
+    Sync = 指纹 diff 命中才 SaveUiFoldState（原子写 + 失败静默由桥侧保证）。 }
+  TLoopFoldSync = class
+  private
+    FBoundId: string;
+    FSyncedJson: string;
+  public
+    procedure Restore(ASession: TuiSession; AFold: IFoldPort;
+      const AHome, ARoot: string; const ASnap: TSessionSnapshot);
+    procedure Sync(ASession: TuiSession; AFold: IFoldPort);
+    property BoundSessionId: string read FBoundId;
+    property SyncedJson: string read FSyncedJson;
+  end;
+
+  { K65-K67/刀 20/50 状态泵：流尾双通道 + 快照→状态条/右栏 + 辅助轮询。
+    顺序与 loop 原 OnTick 一致：流 poll → 滚动/复制推进 → 尾块注入 →
+    快照分支（状态/预算/工作树/turn 闩/右栏 +世代守卫）→ 命令/倒计时 →
+    优化/问询 → 折叠落盘由调用方经 TLoopFoldSync 完成。
+    TickInterval 仲裁留 t13b（本泵只返回 NeedRedraw，不碰调度）。 }
+  TLoopStatePump = class
+  private
+    FWasRunning: Boolean;
+    FTurnStartedAt: Double;
+    FLastText: string;
+    FLastThink: string;
+    FLastPhase: TStreamPhase;
+  public
+    constructor Create;
+    { 流尾 poll+注入（桥通道变化 → session 尾块重投影；返回是否需重渲）。 }
+    function PumpStream(ASession: TuiSession; ASnapPort: ISnapshotPort): Boolean;
+    { 快照分支（SetSnapshot + 折叠恢复 + 状态条/右栏 + 世代守卫；返回需重渲）。 }
+    function PumpSnapshot(ASession: TuiSession; ASnapPort: ISnapshotPort;
+      AWorkspace: IWorkspacePort; ANowSec: Double; AFold: TLoopFoldSync;
+      AFoldPort: IFoldPort; const AHome, ARoot: string): Boolean;
+    { 辅助泵（滚动流/复制 hint/命令段/倒计时/优化/问询；返回需重渲）。 }
+    function PumpAux(ASession: TuiSession; ASnapPort: ISnapshotPort;
+      ANowSec: Double): Boolean;
+    { 头泵（NowSeconds + 流 + 滚动/复制 + 快照；供 loop.OnTick 一次调用）。 }
+    function PumpHead(ASession: TuiSession; ASnapPort: ISnapshotPort;
+      AWorkspace: IWorkspacePort; ANowSec: Double; AFold: TLoopFoldSync;
+      AFoldPort: IFoldPort; const AHome, ARoot: string): Boolean;
+    { 尾泵（命令/倒计时/优化/问询 + 折叠落盘；viewport 与 Tick 胶水留 loop）。 }
+    function PumpTail(ASession: TuiSession; ASnapPort: ISnapshotPort;
+      AFoldPort: IFoldPort; ANowSec: Double; AFold: TLoopFoldSync): Boolean;
+    property TurnStartedAt: Double read FTurnStartedAt;
+    property WasRunning: Boolean read FWasRunning;
+    property LastStreamText: string read FLastText;
+    property LastStreamThink: string read FLastThink;
+    property LastPhase: TStreamPhase read FLastPhase;
+  end;
+
+  { P7 独立仲裁：滚动 16ms 优先于重试 250ms；单点赋值互不覆盖。
+    双活取 16；单活取对应值；双闲且当前为 16/250 则回 -1（自动），
+    否则保持原值（他方节拍/自定义不误清）。纯函数可独立测试。 }
+  function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
+    ACurrentMs: Integer): Integer;
+
+implementation
+
+{ ── TLoopRenderCache ── }
+
+constructor TLoopRenderCache.Create;
+begin
+  inherited Create;
+  FCache := nil;
+  FNeedRedraw := False;
+  FReplayWanted := False;
+  FCachedW := 0;
+  FCachedH := 0;
+end;
+
+destructor TLoopRenderCache.Destroy;
+begin
+  FCache.Free;
+  inherited Destroy;
+end;
+
+procedure TLoopRenderCache.RequestRedraw;
+begin
+  FNeedRedraw := True;
+end;
+
+procedure TLoopRenderCache.SetNeedRedraw(AValue: Boolean);
+begin
+  FNeedRedraw := AValue;
+end;
+
+function TLoopRenderCache.NeedRedraw: Boolean;
+begin
+  Result := FNeedRedraw;
+end;
+
+function TLoopRenderCache.ReplayWanted: Boolean;
+begin
+  Result := FReplayWanted;
+end;
+
+procedure TLoopRenderCache.CachedSize(out AW, AH: Integer);
+begin
+  AW := FCachedW;
+  AH := FCachedH;
+end;
+
+function TLoopRenderCache.CacheAssigned: Boolean;
+begin
+  Result := FCache <> nil;
+end;
+
+function TLoopRenderCache.ShouldRepaint(ASession: TuiSession;
+  AWidth, AHeight: Integer): Boolean;
+begin
+  if ASession = nil then
+    Exit(True);
+  Result := FNeedRedraw or
+    TuiTurnActive(ASession.State.Status.State) or
+    ASession.ScrollStreamActive or
+    (FCache = nil) or (not FReplayWanted) or
+    (FCache.Width <> AWidth) or (FCache.Height <> AHeight);
+end;
+
+function TLoopRenderCache.TryIdleSkip(ABuf: TBuffer): Boolean;
+begin
+  Result := False;
+  if (ABuf = nil) or (FCache = nil) or (not FReplayWanted) then
+    Exit;
+  if (FCache.Width <> ABuf.Width) or (FCache.Height <> ABuf.Height) then
+    Exit;
+  ABuf.DirtyRows := 0;
+  Result := True;
+end;
+
+function TLoopRenderCache.TryReplay(ABuf: TBuffer): Boolean;
+begin
+  Result := False;
+  if (ABuf = nil) or (FCache = nil) or (not FReplayWanted) then
+    Exit;
+  if (FCache.Width <> ABuf.Width) or (FCache.Height <> ABuf.Height) then
+    Exit;
+  if (FCache.ContentPtr = nil) or (ABuf.ContentPtr = nil) then
+    Exit;
+  if (FCache.Length_ <= 0) or (ABuf.Length_ <> FCache.Length_) then
+    Exit;
+  Move(FCache.ContentPtr^, ABuf.ContentPtr^,
+    FCache.Length_ * SizeOf(TCell));
+  ABuf.DirtyRows := 0;
+  Result := True;
+end;
+
+procedure TLoopRenderCache.Store(ABuf: TBuffer);
+var
+  LNew: TBuffer;
+begin
+  if ABuf = nil then
+    Exit;
+  FCachedW := Integer(ABuf.Width);
+  FCachedH := Integer(ABuf.Height);
+  FNeedRedraw := False;
+  if (FCache = nil) or (FCache.Width <> ABuf.Width) or
+     (FCache.Height <> ABuf.Height) then
+  begin
+    LNew := nil;
+    try
+      LNew := TBuffer.CreateEmpty(ABuf.Area);
+    except
+      LNew := nil;
+    end;
+    if LNew = nil then
+    begin
+      try
+        FCache.Free;
+      except
+      end;
+      FCache := nil;
+      FReplayWanted := False;
+      Exit;
+    end;
+    try
+      FCache.Free;
+    except
+    end;
+    FCache := LNew;
+  end;
+  if (FCache = nil) or (FCache.ContentPtr = nil) or
+     (ABuf.ContentPtr = nil) then
+    Exit;
+  if (ABuf.Length_ <= 0) or (FCache.Length_ <> ABuf.Length_) then
+    Exit;
+  Move(ABuf.ContentPtr^, FCache.ContentPtr^,
+    ABuf.Length_ * SizeOf(TCell));
+  FReplayWanted := ABuf.ImagePlacementCount = 0;
+end;
+
+function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
+  ACurrentMs: Integer): Integer;
+begin
+  if AScrollActive then
+    Exit(CODE888_TUI_TICK_STREAM_MS);
+  if ARetryActive then
+    Exit(CODE888_TUI_TICK_RETRY_MS);
+  if (ACurrentMs = CODE888_TUI_TICK_STREAM_MS) or
+     (ACurrentMs = CODE888_TUI_TICK_RETRY_MS) then
+    Exit(-1);
+  Result := ACurrentMs;
+end;
+
+{ ── TLoopLinkOverlay ── }
+
+function TLoopLinkOverlay.Scan(ASession: TuiSession; ABuf: TBuffer;
+  const ATheme: TTuiTheme; const ARoot, AHome: string): Integer;
+begin
+  Result := 0;
+  if (ASession = nil) or (ABuf = nil) then
+  begin
+    SetLength(FOverlay, 0);
+    Exit;
+  end;
+  Result := ASession.ScanLinks(ABuf, ATheme, ARoot, AHome, FOverlay);
+end;
+
+procedure TLoopLinkOverlay.ApplyToTerminal(ATerm: TTerminal);
+begin
+  if ATerm = nil then
+    Exit;
+  ATerm.SetLinkOverlay(FOverlay);
+end;
+
+procedure TLoopLinkOverlay.Clear;
+begin
+  SetLength(FOverlay, 0);
+end;
+
+function TLoopLinkOverlay.Count: Integer;
+begin
+  Result := System.Length(FOverlay);
+end;
+
+{ ── TLoopFoldSync ── }
+
+procedure TLoopFoldSync.Restore(ASession: TuiSession; AFold: IFoldPort;
+  const AHome, ARoot: string; const ASnap: TSessionSnapshot);
+var
+  LIds: TuiFoldIdArray;
+begin
+  if (ASession = nil) or (AFold = nil) then
+    Exit;
+  if ASnap.Id = FBoundId then
+    Exit;
+  FBoundId := ASnap.Id;
+  ASession.SetSessionHome(AHome);
+  ASession.SetWorkRoot(ARoot);
+  LIds := AFold.TakeFoldIds;
+  ASession.RestoreFoldIds(LIds);
+  FSyncedJson := TuiFoldIdsToJson(ASession.FoldTreeIds);
+end;
+
+procedure TLoopFoldSync.Sync(ASession: TuiSession; AFold: IFoldPort);
+var
+  LIds: TuiFoldIdArray;
+  LJson: string;
+begin
+  if (ASession = nil) or (AFold = nil) then
+    Exit;
+  LIds := ASession.FoldTreeIds;
+  LJson := TuiFoldIdsToJson(LIds);
+  if LJson = FSyncedJson then
+    Exit;
+  AFold.SaveUiFoldState(LIds);
+  FSyncedJson := LJson;
+end;
+
+{ ── TLoopStatePump ── }
+
+constructor TLoopStatePump.Create;
+begin
+  inherited Create;
+  FWasRunning := False;
+  FTurnStartedAt := 0;
+  FLastText := '';
+  FLastThink := '';
+  FLastPhase := spNone;
+end;
+
+function TLoopStatePump.PumpStream(ASession: TuiSession;
+  ASnapPort: ISnapshotPort): Boolean;
+var
+  LStream, LThink: string;
+  LPhase: TStreamPhase;
+begin
+  Result := False;
+  if ASession = nil then
+    Exit;
+  if ASnapPort <> nil then
+    LPhase := ASnapPort.PollStreamTail(LThink, LStream)
+  else
+  begin
+    LStream := '';
+    LThink := '';
+    LPhase := spNone;
+  end;
+  FLastPhase := LPhase;
+  if (LStream <> FLastText) or (LThink <> FLastThink) then
+  begin
+    ASession.UpdateStreamingTail(LThink, LStream);
+    FLastText := LStream;
+    FLastThink := LThink;
+    Result := True;
+  end;
+end;
+
+function TLoopStatePump.PumpSnapshot(ASession: TuiSession;
+  ASnapPort: ISnapshotPort; AWorkspace: IWorkspacePort; ANowSec: Double;
+  AFold: TLoopFoldSync; AFoldPort: IFoldPort;
+  const AHome, ARoot: string): Boolean;
+var
+  Snap: TSessionSnapshot;
+  St: TTuiStatusInfo;
+  WI: TTuiWorkspaceInfo;
+begin
+  Result := False;
+  if (ASession = nil) or (ASnapPort = nil) then
+    Exit;
+  if not ASnapPort.PollSnapshot(Snap) then
+    Exit;
+  ASession.SetSnapshot(Snap);
+  Result := True;
+  if AFold <> nil then
+    AFold.Restore(ASession, AFoldPort, AHome, ARoot, Snap);
+  St := Default(TTuiStatusInfo);
+  St.State := TuiEffectiveStateText(Snap.State,
+    ASession.StreamTailActive and (FLastPhase = spThinking));
+  St.SessionId := Snap.Id;
+  St.Root := Snap.Root;
+  St.TokensUsed := Snap.Budget.TokensUsed;
+  St.TokensLimit := Snap.Budget.TokensLimit;
+  if Snap.Budget.TokensLimit > 0 then
+    St.BudgetPct := Trunc(
+      (Snap.Budget.TokensUsed * 100) / Snap.Budget.TokensLimit)
+  else
+    St.BudgetPct := 0;
+  if AWorkspace <> nil then
+    WI := AWorkspace.WorkspaceInfo
+  else
+    WI := Default(TTuiWorkspaceInfo);
+  St.Workspace := WI.State;
+  St.WorkspaceActive := WI.Active;
+  St.WorkspaceNote := WI.Note;
+  TuiLatchTurnStart(TuiTurnActive(St.State), FWasRunning,
+    ANowSec, FTurnStartedAt);
+  St.TurnStartedAt := FTurnStartedAt;
+  ASession.UpdateStatus(St);
+  ASession.UpdateSide(TuiSideFromSnapshot(Snap));
+  ASession.UpdateTodo(TuiTodoFromSnapshot(Snap));
+  ASession.UpdatePlan(TuiPlanFromSnapshot(Snap));
+  ASession.RequestStatusRefresh;
+end;
+
+function TLoopStatePump.PumpAux(ASession: TuiSession;
+  ASnapPort: ISnapshotPort; ANowSec: Double): Boolean;
+var
+  LOpt: string;
+  LOk: Boolean;
+  LTool, LReason: string;
+  LWas: Boolean;
+begin
+  Result := False;
+  if ASession = nil then
+    Exit;
+  if ASession.AdvanceScrollStream(ANowSec) then
+    Result := True;
+  if ASession.AdvanceCopyHint(ANowSec) then
+    Result := True;
+  if ASession.PumpStatusCommand(ANowSec) then
+    Result := True;
+  if ASession.UpdateRetryCountdown(ANowSec) then
+    Result := True;
+  if ASnapPort = nil then
+    Exit;
+  if ASnapPort.PollOptimizeResult(LOpt, LOk) then
+  begin
+    ASession.SetOptimizeResult(LOpt, LOk);
+    Result := True;
+  end;
+  if ASnapPort.PollConfirm(LTool, LReason) then
+  begin
+    LWas := ASession.ConfirmOpen;
+    ASession.SetConfirmPending(LTool, LReason);
+    if not LWas then
+      Result := True;
+  end;
+end;
+
+function TLoopStatePump.PumpHead(ASession: TuiSession;
+  ASnapPort: ISnapshotPort; AWorkspace: IWorkspacePort; ANowSec: Double;
+  AFold: TLoopFoldSync; AFoldPort: IFoldPort;
+  const AHome, ARoot: string): Boolean;
+var
+  LStream, LThink: string;
+  LPhase: TStreamPhase;
+  Snap: TSessionSnapshot;
+  St: TTuiStatusInfo;
+  WI: TTuiWorkspaceInfo;
+begin
+  Result := False;
+  if ASession = nil then
+    Exit;
+  ASession.NowSeconds := ANowSec;
+  if ASnapPort <> nil then
+    LPhase := ASnapPort.PollStreamTail(LThink, LStream)
+  else
+  begin
+    LStream := '';
+    LThink := '';
+    LPhase := spNone;
+  end;
+  FLastPhase := LPhase;
+  if ASession.AdvanceScrollStream(ANowSec) then
+    Result := True;
+  if ASession.AdvanceCopyHint(ANowSec) then
+    Result := True;
+  if (LStream <> FLastText) or (LThink <> FLastThink) then
+  begin
+    ASession.UpdateStreamingTail(LThink, LStream);
+    FLastText := LStream;
+    FLastThink := LThink;
+    Result := True;
+  end;
+  if (ASnapPort = nil) or (not ASnapPort.PollSnapshot(Snap)) then
+    Exit;
+  ASession.SetSnapshot(Snap);
+  Result := True;
+  if AFold <> nil then
+    AFold.Restore(ASession, AFoldPort, AHome, ARoot, Snap);
+  St := Default(TTuiStatusInfo);
+  St.State := TuiEffectiveStateText(Snap.State,
+    ASession.StreamTailActive and (LPhase = spThinking));
+  St.SessionId := Snap.Id;
+  St.Root := Snap.Root;
+  St.TokensUsed := Snap.Budget.TokensUsed;
+  St.TokensLimit := Snap.Budget.TokensLimit;
+  if Snap.Budget.TokensLimit > 0 then
+    St.BudgetPct := Trunc(
+      (Snap.Budget.TokensUsed * 100) / Snap.Budget.TokensLimit)
+  else
+    St.BudgetPct := 0;
+  if AWorkspace <> nil then
+    WI := AWorkspace.WorkspaceInfo
+  else
+    WI := Default(TTuiWorkspaceInfo);
+  St.Workspace := WI.State;
+  St.WorkspaceActive := WI.Active;
+  St.WorkspaceNote := WI.Note;
+  TuiLatchTurnStart(TuiTurnActive(St.State), FWasRunning,
+    ANowSec, FTurnStartedAt);
+  St.TurnStartedAt := FTurnStartedAt;
+  ASession.UpdateStatus(St);
+  ASession.UpdateSide(TuiSideFromSnapshot(Snap));
+  ASession.UpdateTodo(TuiTodoFromSnapshot(Snap));
+  ASession.UpdatePlan(TuiPlanFromSnapshot(Snap));
+  ASession.RequestStatusRefresh;
+end;
+
+function TLoopStatePump.PumpTail(ASession: TuiSession;
+  ASnapPort: ISnapshotPort; AFoldPort: IFoldPort; ANowSec: Double;
+  AFold: TLoopFoldSync): Boolean;
+var
+  LOpt: string;
+  LOk: Boolean;
+  LTool, LReason: string;
+  LWas: Boolean;
+begin
+  Result := False;
+  if ASession = nil then
+    Exit;
+  if ASession.PumpStatusCommand(ANowSec) then
+    Result := True;
+  if ASession.UpdateRetryCountdown(ANowSec) then
+    Result := True;
+  if ASnapPort <> nil then
+  begin
+    if ASnapPort.PollOptimizeResult(LOpt, LOk) then
+    begin
+      ASession.SetOptimizeResult(LOpt, LOk);
+      Result := True;
+    end;
+    if ASnapPort.PollConfirm(LTool, LReason) then
+    begin
+      LWas := ASession.ConfirmOpen;
+      ASession.SetConfirmPending(LTool, LReason);
+      if not LWas then
+        Result := True;
+    end;
+  end;
+  if (AFold <> nil) and (AFoldPort <> nil) then
+    AFold.Sync(ASession, AFoldPort);
+end;
+
+end.

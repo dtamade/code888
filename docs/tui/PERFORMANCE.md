@@ -1,6 +1,7 @@
 # TUI 性能设计（PERFORMANCE.md）
 
-> **状态**：活跃（性能硬目标：TUI 渲染超 grok-build；三仓对照 + 验收基准，§4.1 全指标实测落 nextpas.core.bench）
+> **状态**：活跃（性能硬目标：TUI 渲染超 grok-build；三仓对照 + 验收基准，§4.1 全指标实测落 nextpas.core.bench；five-phase 门测阈值见 §4.3）
+> sunset：旧双入口（`scrollback` 双投影/`RenderSel` 外露时序/stringly 分发/弱类型 dispatch）已收敛单源，旧路径仅 COMPAT 一版，新代码禁用（见 [CONTRACT.md](CONTRACT.md) §10）。
 
 > **硬目标（产品）：TUI 渲染性能必须超过 grok-build。**
 > 本文件是性能维度的三仓对照 + 架构机制 + 验收基准。契约权威：[CONTRACT.md](./CONTRACT.md) §5。
@@ -10,29 +11,31 @@
 | 维度 | grok-build（ratatui 0.29） | opencode（OpenTUI：Solid + Zig FFI） | codex（ratatui 0.30 fork） | code888 + nextpas.core.tui |
 |------|---------------------------|--------------------------------------|----------------------------|----------------------------|
 | 帧模型 | 事件驱动；TickDemand 分级 None/12fps/30fps | Solid 响应式 → draw → 60fps cap | 120fps 合并调度 actor | 事件驱动 + 帧预算降级（`TFrameBudget`） |
-| diff 策略 | ratatui 全 buffer 逐 cell diff | Zig cell diff + RLE ANSI | `diff_buffers`：行右扫 ClearToEnd + cell diff | **DirtyRows 行位图跳过（前 64 行）+ 行 memcmp 快速路径 + cell diff** |
-| 大输出 | block 模型 + wrap cache + off-screen eviction（不虚拟化） | scrollbox 全树存活（无自有虚拟化） | 历史交还真实终端 scrollback（inline 模式），只重画底部视口 | **虚拟化 scrollback（`IVirtualList` 按需取行）** |
-| 流式渲染 | 整块重渲染 + wrap cache；16ms/80ms stream-gap 收尾 | `markdown streaming`（opentui core） | **stable prefix + 末块增量重排**；新行才提交；table holdback | 需反哺：同 codex 增量模型（见 §3） |
+| diff 策略 | ratatui 全 buffer 逐 cell diff | Zig cell diff + RLE ANSI | `diff_buffers`：行右扫 ClearToEnd + cell diff | **DirtyRows 行位图跳过（行<64 fast-path）＋显式集合任意高度权威（`TTuiDirtySet`，`TuiMarkDirtyFull` 为直写 cell 迁移目标）＋行 memcmp 快速路径（`RowTextEquals` 仅 miss 路径）＋ cell diff** |
+| 大输出 | block 模型 + wrap cache + off-screen eviction（不虚拟化） | scrollbox 全树存活（无自有虚拟化） | 历史交还真实终端 scrollback（inline 模式），只重画底部视口 | **虚拟化 scrollback（`TScrollbackModel`＋`scrollback.projection` 单源＋layout 二分＋viewport，旧四垫片仅 `scrollback.compat` 一版）** |
+| 流式渲染 | 整块重渲染 + wrap cache；16ms/80ms stream-gap 收尾 | `markdown streaming`（opentui core） | **stable prefix + 末块增量重排**；新行才提交；table holdback | ✅ 已落地：同 codex 增量模型（`projection` stable-prefix＋指纹＋世代守卫＋t16 tick 快路径零重投影；`cells` 尾缓冲分段零拷贝，见 §4.3） |
 | 语法高亮 | syntect | opentui core | markdown render cache | core.tui `widget.syntax`（待反哺强化） |
 | 硬件适配 | **显示器刷新率探测** → cadence | targetFps 配置 | — | 软件自适应帧预算（超预算自动降级） |
 | 输出写屏 | ratatui Buffer diff → 最小 SGR | RLE ANSI → 2MB 预分配缓冲 | synchronized update + 光标最小化 | `DrawPatches` 缓冲 + Flush + synchronized update |
 
 **结论**：grok-build 是「全屏 cell diff + 缓存淘汰」——在**中等会话规模内**做得很顺，但全 buffer diff 成本随屏面积线性（每帧逐 cell），大 scrollback 靠 off-screen 淘汰兜底而非结构上避免。我们的差异化不是同款缓存优化，而是**结构上让帧成本 ∝ 脏行数**（行级 diff 入口）与**视口化 scrollback**（滚动不扫全文）。
 
-## 2. 我们要超出的四个关键机制
+## 2. 我们要超出的四个关键机制（现行实现证据）
 
-1. **行级脏标记 diff（已有：`TBuffer.DirtyRows` + `DiffInto`）**
-   - widget 渲染只标脏行；`DiffInto` 未脏行整行跳过（位图 + `CompareByte` memcmp 快速路径）
+1. **行级脏标记 diff（`TBuffer.DirtyRows` + `DiffInto` + `TTuiDirtySet`）**
+   - widget 渲染只标脏行；`DiffInto` 未脏行整行跳过（位图 + `CompareByte` memcmp 快速路径）；直写 cell 路径经 `TuiMarkDirtyFull` 同时覆盖任意高度（高行≥64 由显式集合权威记录，按 64 分字 grow-only、清零留容稳态零分配）
    - 流式打字只脏末几行 → 每帧 diff 成本 O(脏行×宽)，grok-build 是 O(全屏)
-2. **虚拟化 scrollback（`IVirtualList` + block 投影）**
-   - 会话渲染只实例化**视口内块**；滚动/翻页 O(视口高度)，与历史总量无关
+2. **虚拟化 scrollback（`TScrollbackModel` 薄编排＋`projection` 单源＋layout 二分＋viewport）**
+   - 会话渲染只实例化**视口内块**；滚动/翻页 O(视口高度)，与历史总量无关；前缀命中（Id＋指纹双等）后缀增量复用，串引用零拷贝（引用计数+1），单次 `SetLength` 批量预分配
    - grok-build 全 block 存活（靠缓存淘汰），codex 交还终端（牺牲程序内控制）
-3. **流式增量渲染（stable prefix + 末块增量）**
-   - LLM/tool 流只重排**最后一个未完成块**；已提交块零重排
+3. **流式增量渲染（stable-prefix＋指纹＋世代守卫＋末块增量＋t16 tick 快路径）**
+   - LLM/tool 流只重排**最后一个未完成块**；已提交块零重排；同史（计数＋首尾 Id＋会话 Id）＋同尾（双通道长度）＋同世代 tick 零重投影（免全串比对/全量重排/树重建/视图复位；`TickFastCount/TickFullCount` 探针锁定；`cells` 尾缓冲分段追加只存引用零拷贝＋容量倍增均摊 O(1)，拷贝字节≤O(delta)）
    - 对齐 codex `StreamingRender`（stable_source_len / stable_rendered_len），grok-build 无
-4. **帧预算自适应降级（已有：`TFrameBudget.ShouldDegrade`）+ 空帧零成本（S45）**
-   - 超预算 → 降低动画帧率/跳过非关键重绘；空闲帧不重渲染（上帧回拷 + 行脏清零 → `DiffInto` 零补丁），空闲 CPU 0.07%（实测，见 §4.2）
+4. **帧预算自适应降级（`TFrameBudget.ShouldDegrade`）+ 空帧零成本（`TryIdleSkip`＋`LoopArbitrateTick`）**
+   - 超预算 → 降低动画帧率/跳过非关键重绘；空闲帧不重渲染（`TryIdleSkip` 只清 `DirtyRows`、零整屏 `Move` → `DiffInto` 零补丁；全量重渲后 `Store` 才一次拷入缓存），空闲 CPU 0.07%（实测，见 §4.2）；滚动 16ms 优先于重试 250ms、互不覆盖（双活取 16，双闲回自动；`CODE888_TUI_TICK_STREAM_MS/RETRY_MS` 单源）
    - grok-build 固定 cadence 全量 cell diff（空闲也逐 cell 扫），我们「事件驱动重渲 + 空帧零成本」，两条路都优于它
+5. **补全节流（`complete` t06）**：前缀腿恒执行＋子串腿仅前缀零命中且防抖≥50ms（`TUI_COMPLETE_SUBSTRING_DEBOUNCE_MS`，单调 ms 注入可测）；filter 一次规范化缓存复用两腿（旧逐候选两次 `LowerCase` 已消除）；2000 条目门测见 §4.3。
+6. **渲染单入口时序内聚（`render` t04）**：`Render` 唯一实现入口（`RenderSel` 仅 COMPAT 转发）；`MapViewRow/MeasureViewShortfall/ClearCache` 内聚世代通知；选区哈希每行每帧恰一次（`LSelHash` 单点复用，`RowTextEquals` 仅候选命中路径，`LastFrameHashEvals ≤ LastFrameRows` 门测锁定）；强类型 `TTuiMsg` variant 按 ta* 分载荷（ordinal 联合体同址 8 字节零堆，string 不进 union），旧弱类型仅 COMPAT 转发。
 
 ## 3. 需反哺 core.tui 的缺口（D27 强制路径）
 
@@ -95,10 +98,18 @@
 
 **硬化（2026-08-17，刀 14）**：复跑偶现 FAIL——15s 窗口 2 ticks = **0.133% > 0.1% 关闸**；实验判据：**30s 窗口同为 1–2 ticks（tick 数不随窗口增长）** → 确证 tick 为进程生命周期 quantum 量化噪声（启动 quantum + 偶发 tick 舍入），非真实周期性忙（进程存在 0-tick 观测）；脚本改**多轮采样取最小值**（`--rounds 2` 默认，min 即真实空闲能力，关闸/窗口口径不变）→ 复跑 min **0.067%** PASS（round 噪声 0.133% 被过滤）。
 
-**机制（S45 空闲帧重放，`code888.tui.loop`）**：core 帧模型是固定 cadence（空闲 200ms poll 超时 tick）+ 每帧 `Reset` 全 buffer + `DiffInto` 行级 diff——空闲帧若全量重渲染，每帧 ~11ms CPU（全布局+全面板+diff）。S45 让**重渲染只在「画面可能变了」时发生**：
-（1）外部输入（HandleEvent）（2）镜像快照/优化结果推新（OnTick）（3）终端尺寸变化（4）`running` 动画时钟（spinner/shimmer）。其余空闲帧把上帧完整内容整屏回拷（一次 memcpy）+ 行脏清零 → EndFrame `DiffInto` 走「未脏行跳过」快速路径 → **零补丁零输出**。图片在屏时禁重放（重放帧无法恢复 FCurr 的图片占位，会误判删除），图片挂屏期间每帧重渲（画面正确优先）。
+**机制（S45 空闲帧跳过，现行 `loop.services.TLoopRenderCache.TryIdleSkip`＋t13b）**：core 帧模型是固定 cadence（空闲 200ms poll 超时 tick）+ 每帧 `Reset` 全 buffer + `DiffInto` 行级 diff——空闲帧若全量重渲染，每帧 ~11ms CPU（全布局+全面板+diff）。现行让**重渲染只在「画面可能变了」时发生**：
+（1）外部输入（HandleEvent）（2）镜像快照/优化结果推新（OnTick）（3）终端尺寸变化（4）`running` 动画时钟（spinner/shimmer）。其余空闲帧只清 `DirtyRows`（`TryIdleSkip` 零整屏 `Move`，零拷贝）→ EndFrame `DiffInto` 走「未脏行跳过」快速路径 → **零补丁零输出**（`TryReplay` 整屏 `Move` 仅兼容保留供存量门测，生产空闲走 `TryIdleSkip`）。图片在屏时禁重放（重放帧无法恢复 FCurr 的图片占位，会误判删除），图片挂屏期间每帧重渲（画面正确优先）。
 
 **对照**：grok-build 固定 cadence 全屏 cell diff（空闲也逐 cell 扫）；我们「事件驱动重渲 + 空帧零成本」——空闲 CPU 从「每帧全量渲染」降到「memcpy + 零补丁」，结构性优于。动画是纯时间函数（`AnimFrame = FNowSeconds × kMotionFps`），不依赖 tick 逐帧推进，运行时由 33ms 动画帧驱动，不牺牲动画平滑度。
+
+## 4.3 five-phase 门测阈值（t00 基线＋t18b 聚合断言；Plan §10/§13 可执行口径）
+
+- 常量单源：`benchmarks/tui/bench_tui.lpr` `DELTA_APPEND_10K_MAX_MS=50`、`COMPLETE_2000_MAX_MS=30`、`VIEWPORT_200R_MAX_MS=16`、`SELHASH_PER_ROW_PER_FRAME_MAX=1`；相对基线默认同值锁定（`DELTA_APPEND_10K_T00_MS/COMPLETE_2000_T00_MS/VIEWPORT_200R_T00_MS`），同机精比经 `TUI_BENCH_BASELINE_*_MS` 环境覆盖。
+- 绝对阈（CI 参考机，失败即不通过）：delta 尾追加 10k×1 字符≤50ms 且均摊 O(1)（单字符增量不触发全快照重排，stable-prefix＋末块增量＋世代守卫；t02 中间态仅断言尾缓冲追加拷贝字节≤O(delta)，端到端 O(1) 由 t16＋t18b 成立）；2000 条目补全 filter `doc` ≤30ms（前缀腿一次规范化＋缓存，子串腿仅前缀无命中且防抖≥50ms 后执行）；200 行视口 `Render` ≤16ms（选区哈希每行每帧≤1，`RowTextEquals` 仅 miss 路径）；脏标记覆盖任意高度（>64 行正确，无全量 memcmp 退化）；空闲零整屏 `Move`（`TryIdleSkip` 只清脏）；16ms/250ms 独立仲裁不互覆盖（`LoopArbitrateTick` 单点）。
+- 机器无关规则：相对 t00 基线退化≥10% 即 fail（`T18bCheckGate` 绝对＋相对双断言；`T18bBaselineMs` 环境覆盖，绝对阈更严、相对为补充）。
+- 零拷贝/复用证据（性能改动必备）：快照整体赋值＋版本交换引用换出；流尾分段追加只存引用＋容量倍增均摊 O(1)；投影前缀复用串引用计数+1＋单次批量预分配；`ToolUse` 索引排序交换引用＋二分零拷贝；选区哈希 `core checksum.fnv64` 增量步进零堆；`TTuiMsg` ordinal 联合体同址 8 字节零堆（string 不进 union）；`TLoopRenderCache.TryIdleSkip` 零拷贝跳过；`TBlockRegistry.DispatchBlockIn` 无全局直写；facet `const` 串/开放数组零拷贝只读。
+- 资源异常路径：托管数组异常自动终结；缓存仅成功后更新、失败滞旧下次重走全量；nil 会话/端口 fail-closed；buffer 尺寸失配回落全量重渲；缓存重建失败吞异常无悬垂（nil＋不可重放，下帧全量重建）；优化失败分类码＋诊断串落内存日志（`TTuiBridgeErr`，UI 经 `LastErrorCode/LastErrorText` 可诊断，不吞错）。
 
 ## 5. 里程碑顺序（M13 切片）
 
@@ -111,6 +122,7 @@
 
 ## 6. 边界（不变量）
 
-- 渲染/解析全部在 core.tui 侧（D27）；code888.tui 只做快照 → 视图模型投影
+- 渲染/解析全部在 core.tui 侧（D27）；code888.tui 只做快照 → 视图模型投影（`projection` 单源；tree 仅依赖纯面）
+- 单向分层 `Surfaces → RuntimePort → Bridge → Runtime`；facade 白名单见 [CONTRACT.md](CONTRACT.md) §10（t08 grep 门测）；旧路径仅 COMPAT 一版＋下一 Phase sunset，新代码零用
 - 禁 FPC RTL；禁引 grok/opencode/codex 代码（只对照方法）
-- 门测不依赖公网 LLM；bench 用合成流
+- 门测不依赖公网 LLM；bench 用合成流；阈值口径见 §4.3（绝对阈＋相对基线≥10% fail＋SELHASH≤1）

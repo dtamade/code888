@@ -25,6 +25,13 @@ uses
   code888.tui.foldpersist,
   code888.tui.port,
   code888.tui.runtimeport,
+  code888.tui.theme,
+  code888.tui.session,
+  code888.tui.loop.services,
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
+  nextpas.core.tui.style,
   tuitest.fakeport;
 
 var
@@ -1457,6 +1464,402 @@ begin
   end;
 end;
 
+{ t13a：loop.services 测试替身（IFoldPort/ISnapshotPort 可控双件） }
+type
+  TTestFoldPort = class(TInterfacedObject, IFoldPort)
+  public
+    TakeIds: TuiFoldIdArray;
+    SavedIds: TuiFoldIdArray;
+    SaveCalls: Integer;
+    TakeCalls: Integer;
+    function TakeFoldIds: TuiFoldIdArray;
+    procedure SaveUiFoldState(const AIds: array of string);
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
+  end;
+
+  TTestSnapPort = class(TInterfacedObject, ISnapshotPort)
+  public
+    HasSnap: Boolean;
+    Snap: TSessionSnapshot;
+    ThinkText: string;
+    StreamText: string;
+    Phase: TStreamPhase;
+    OptHas: Boolean;
+    OptText: string;
+    OptOk: Boolean;
+    ConfirmHas: Boolean;
+    ConfirmTool: string;
+    ConfirmReason: string;
+    AnswerCalls: Integer;
+    function PollSnapshot(out ASnap: TSessionSnapshot): Boolean;
+    function PollStreamTail(out AThink, AText: string): TStreamPhase;
+    function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
+    function PollConfirm(out ATool, AReason: string): Boolean;
+    procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
+    function ListRecent: TSessionMetaArray;
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
+  end;
+
+function TTestFoldPort._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestFoldPort._Release: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestSnapPort._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestSnapPort._Release: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestFoldPort.TakeFoldIds: TuiFoldIdArray;
+begin
+  Inc(TakeCalls);
+  Result := TakeIds;
+end;
+
+procedure TTestFoldPort.SaveUiFoldState(const AIds: array of string);
+var
+  I: Integer;
+begin
+  Inc(SaveCalls);
+  System.SetLength(SavedIds, System.Length(AIds));
+  for I := 0 to System.Length(AIds) - 1 do
+    SavedIds[I] := AIds[I];
+end;
+
+function TTestSnapPort.PollSnapshot(out ASnap: TSessionSnapshot): Boolean;
+begin
+  if not HasSnap then
+    Exit(False);
+  ASnap := Snap;
+  Result := True;
+end;
+
+function TTestSnapPort.PollStreamTail(out AThink, AText: string): TStreamPhase;
+begin
+  AThink := ThinkText;
+  AText := StreamText;
+  Result := Phase;
+end;
+
+function TTestSnapPort.PollOptimizeResult(out AText: string;
+  out AOk: Boolean): Boolean;
+begin
+  if not OptHas then
+    Exit(False);
+  AText := OptText;
+  AOk := OptOk;
+  Result := True;
+end;
+
+function TTestSnapPort.PollConfirm(out ATool, AReason: string): Boolean;
+begin
+  if not ConfirmHas then
+    Exit(False);
+  ATool := ConfirmTool;
+  AReason := ConfirmReason;
+  Result := True;
+end;
+
+procedure TTestSnapPort.AnswerConfirm(AApproved: Boolean;
+  const AFeedback: string);
+begin
+  Inc(AnswerCalls);
+end;
+
+function TTestSnapPort.ListRecent: TSessionMetaArray;
+begin
+  Result := nil;
+end;
+
+function MakeLoopSession: TuiSession;
+begin
+  Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+end;
+
+function MakeLoopBuffer(AW, AH: Integer): TBuffer;
+begin
+  Result := TBuffer.CreateFilled(TRect.Make(0, 0, AW, AH), CELL_EMPTY);
+end;
+
+procedure FillLoopSnapWithMsg(out ASnap: TSessionSnapshot; const AId: string);
+begin
+  ASnap := Default(TSessionSnapshot);
+  ASnap.Id := AId;
+  ASnap.State := 'idle';
+  ASnap.Root := '/ws/loop';
+  System.SetLength(ASnap.Messages, 1);
+  ASnap.Messages[0].Id := 'm1';
+  ASnap.Messages[0].Role := mrUser;
+  System.SetLength(ASnap.Messages[0].Parts, 1);
+  ASnap.Messages[0].Parts[0].Kind := pkText;
+  ASnap.Messages[0].Parts[0].Text := 'hello loop services';
+end;
+
+{ t13a：折叠持久化下沉 services（换绑恢复一次 + 指纹 diff 落盘 + nil 安全） }
+procedure TestLoopServicesFoldSync;
+var
+  Sess: TuiSession;
+  Fold: TLoopFoldSync;
+  Port: TTestFoldPort;
+  Snap: TSessionSnapshot;
+begin
+  Sess := MakeLoopSession;
+  Fold := TLoopFoldSync.Create;
+  Port := TTestFoldPort.Create;
+  try
+    FillLoopSnapWithMsg(Snap, 's1');
+    Sess.SetSnapshot(Snap);
+    System.SetLength(Port.TakeIds, 1);
+    Port.TakeIds[0] := 'm1';
+    Fold.Restore(Sess, Port as IFoldPort, '/home/u', '/ws/loop', Snap);
+    CheckEqual('s1', Fold.BoundSessionId, 'bound id latched');
+    CheckEqual(Int64(1), Int64(System.Length(Sess.FoldTreeIds)),
+      'fold restored through filter');
+    CheckTrue(System.Length(Fold.SyncedJson) > 0, 'synced baseline set');
+    CheckEqual(Int64(1), Int64(Port.TakeCalls), 'restore takes once');
+    Fold.Restore(Sess, Port as IFoldPort, '/home/u', '/ws/loop', Snap);
+    CheckEqual(Int64(1), Int64(Port.TakeCalls), 'same id no re-restore');
+    CheckEqual(Int64(0), Int64(Port.SaveCalls), 'in sync no write');
+    Sess.RestoreFoldIds([]);
+    Fold.Sync(Sess, Port as IFoldPort);
+    CheckEqual(Int64(1), Int64(Port.SaveCalls), 'diff writes once');
+    CheckEqual(Int64(0), Int64(System.Length(Port.SavedIds)),
+      'cleared folds saved');
+    Fold.Sync(Sess, Port as IFoldPort);
+    CheckEqual(Int64(1), Int64(Port.SaveCalls), 'second sync no write');
+    Fold.Restore(nil, nil, '', '', Snap);
+    Fold.Sync(nil, nil);
+  finally
+    Port.Free;
+    Fold.Free;
+    Sess.Free;
+  end;
+end;
+
+{ t13a：缓存重放语义（S45 原条件一致 + 高屏 Move 全量 + 脏清零 + t07 全高度） }
+procedure TestLoopServicesRenderCache;
+var
+  C: TLoopRenderCache;
+  Sess: TuiSession;
+  B, B2, BTall, BTallDst, BMis: TBuffer;
+  W, H: Integer;
+begin
+  C := TLoopRenderCache.Create;
+  Sess := MakeLoopSession;
+  B := MakeLoopBuffer(20, 10);
+  try
+    CheckTrue(C.ShouldRepaint(Sess, 20, 10), 'empty cache repaints');
+    CheckTrue(C.ShouldRepaint(nil, 20, 10), 'nil session repaints');
+    CheckFalse(C.TryReplay(nil), 'nil buf no replay');
+    C.Store(nil);
+    C.Store(B);
+    C.CachedSize(W, H);
+    CheckEqual(Int64(20), Int64(W), 'cached w');
+    CheckEqual(Int64(10), Int64(H), 'cached h');
+    CheckTrue(C.CacheAssigned, 'cache assigned');
+    CheckTrue(C.ReplayWanted, 'plain buffer replayable');
+    CheckFalse(C.ShouldRepaint(Sess, 20, 10), 'idle cached no repaint');
+    CheckTrue(C.ShouldRepaint(Sess, 24, 10), 'width change repaints');
+    C.RequestRedraw;
+    CheckTrue(C.ShouldRepaint(Sess, 20, 10), 'request forces repaint');
+    C.SetNeedRedraw(False);
+    CheckFalse(C.ShouldRepaint(Sess, 20, 10), 'hover-move clear keeps idle');
+    B.SetString(0, 0, 'hello', Default(TStyle));
+    C.Store(B);
+    B2 := MakeLoopBuffer(20, 10);
+    try
+      B2.DirtyRows := QWord(-1);
+      CheckTrue(C.TryReplay(B2), 'replay hits');
+      CheckTrue(System.Pos('hello', B2.RowAsString(0)) > 0,
+        'replayed text preserved');
+      CheckTrue(B2.DirtyRows = 0, 'replay clears dirty rows');
+    finally
+      B2.Free;
+    end;
+    BMis := MakeLoopBuffer(20, 12);
+    try
+      CheckFalse(C.TryReplay(BMis), 'size mismatch no replay');
+    finally
+      BMis.Free;
+    end;
+    BTall := MakeLoopBuffer(20, 80);
+    BTallDst := MakeLoopBuffer(20, 80);
+    try
+      BTall.SetString(0, 79, 'bottom', Default(TStyle));
+      C.Store(BTall);
+      CheckFalse(C.ShouldRepaint(Sess, 20, 80), 'tall idle no repaint');
+      CheckTrue(C.TryReplay(BTallDst), 'tall replay hits');
+      CheckTrue(System.Pos('bottom', BTallDst.RowAsString(79)) > 0,
+        'tall (>64) row preserved without memcmp fallback');
+      CheckTrue(BTallDst.DirtyRows = 0, 'tall replay clears dirty');
+    finally
+      BTallDst.Free;
+      BTall.Free;
+    end;
+  finally
+    B.Free;
+    Sess.Free;
+    C.Free;
+  end;
+end;
+
+{ t13a：links overlay 下沉（nil 安全 + 空零回 + URL 命中 + t04 渲染不改行文） }
+procedure TestLoopServicesLinkOverlay;
+var
+  Svc: TLoopLinkOverlay;
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  N: Integer;
+  LBefore: string;
+begin
+  Svc := TLoopLinkOverlay.Create;
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  B := MakeLoopBuffer(40, 5);
+  try
+    CheckEqual(Int64(0), Int64(Svc.Scan(nil, nil, Th, '', '')),
+      'nil scan zero');
+    Svc.ApplyToTerminal(nil);
+    Svc.Clear;
+    CheckEqual(Int64(0), Int64(Svc.Count), 'clear empties');
+    CheckEqual(Int64(0), Int64(Svc.Scan(Sess, B, Th, '', '')),
+      'empty buffer no links');
+    B.SetString(0, 0, 'see https://example.com here', Default(TStyle));
+    LBefore := string(B.RowAsString(0));
+    N := Svc.Scan(Sess, B, Th, '', '');
+    CheckTrue(N >= 1, 'url hit');
+    CheckTrue(Svc.Count >= 1, 'overlay kept');
+    CheckTrue(System.Pos('https://example.com', string(Svc.Overlay[0].Url)) > 0,
+      'overlay url carried');
+    CheckTrue(System.Pos('see', string(B.RowAsString(0))) > 0,
+      't04 render text kept (style-only overlay)');
+    CheckTrue(LBefore <> '', 'baseline text present');
+    Svc.ApplyToTerminal(nil);
+    Svc.Clear;
+    CheckEqual(Int64(0), Int64(Svc.Count), 'clear after scan');
+  finally
+    B.Free;
+    Sess.Free;
+    Svc.Free;
+  end;
+end;
+
+{ t13a：状态泵流尾（变化重投影 + 去重 + nil 安全） }
+procedure TestLoopServicesStatePumpStream;
+var
+  Pump: TLoopStatePump;
+  Sess: TuiSession;
+  Port: TTestSnapPort;
+begin
+  Pump := TLoopStatePump.Create;
+  Sess := MakeLoopSession;
+  Port := TTestSnapPort.Create;
+  try
+    CheckFalse(Pump.PumpStream(nil, nil), 'nil safe');
+    Port.ThinkText := '';
+    Port.StreamText := '';
+    Port.Phase := spNone;
+    CheckFalse(Pump.PumpStream(Sess, Port as ISnapshotPort),
+      'empty no redraw');
+    Port.StreamText := 'Hi';
+    Port.Phase := spText;
+    CheckTrue(Pump.PumpStream(Sess, Port as ISnapshotPort),
+      'text change redraws');
+    CheckEqual('Hi', Pump.LastStreamText, 'last text latched');
+    CheckFalse(Pump.PumpStream(Sess, Port as ISnapshotPort),
+      'same tail no redraw');
+    Port.ThinkText := 'th';
+    Port.Phase := spThinking;
+    CheckTrue(Pump.PumpStream(Sess, Port as ISnapshotPort),
+      'think change redraws');
+    CheckTrue(Sess.StreamTailActive, 'tail active');
+  finally
+    Port.Free;
+    Sess.Free;
+    Pump.Free;
+  end;
+end;
+
+{ t13a：状态泵快照/辅助（状态条/右栏/闩 + 优化/问询 + K67 thinking 覆盖） }
+procedure TestLoopServicesStatePumpSnapshotAux;
+var
+  Pump: TLoopStatePump;
+  Sess: TuiSession;
+  Port: TTestSnapPort;
+  Fold: TLoopFoldSync;
+  FoldPort: TTestFoldPort;
+  Snap: TSessionSnapshot;
+begin
+  Pump := TLoopStatePump.Create;
+  Sess := MakeLoopSession;
+  Port := TTestSnapPort.Create;
+  Fold := TLoopFoldSync.Create;
+  FoldPort := TTestFoldPort.Create;
+  try
+    CheckFalse(Pump.PumpSnapshot(nil, nil, nil, 0, nil, nil, '', ''),
+      'snapshot nil safe');
+    CheckFalse(Pump.PumpAux(nil, nil, 0), 'aux nil safe');
+    CheckFalse(Pump.PumpHead(nil, nil, nil, 0, nil, nil, '', ''),
+      'head nil safe');
+    CheckFalse(Pump.PumpTail(nil, nil, nil, 0, nil), 'tail nil safe');
+    Port.HasSnap := False;
+    CheckFalse(Pump.PumpSnapshot(Sess, Port as ISnapshotPort, nil, 1.0,
+      Fold, FoldPort as IFoldPort, '', ''), 'no snapshot no redraw');
+    FillLoopSnapWithMsg(Snap, 'ps1');
+    Snap.State := 'idle';
+    Port.HasSnap := True;
+    Port.Snap := Snap;
+    Port.ThinkText := '';
+    Port.StreamText := '';
+    Port.Phase := spNone;
+    Pump.PumpStream(Sess, Port as ISnapshotPort);
+    CheckTrue(Pump.PumpSnapshot(Sess, Port as ISnapshotPort, nil, 10.0,
+      Fold, FoldPort as IFoldPort, '/home/u', '/ws/loop'),
+      'snapshot redraws');
+    CheckEqual('ps1', Sess.State.Status.SessionId, 'status session');
+    CheckEqual('idle', Sess.State.Status.State, 'status state');
+    CheckEqual('/ws/loop', Sess.State.Status.Root, 'status root');
+    Port.ThinkText := 'reasoning';
+    Port.StreamText := '';
+    Port.Phase := spThinking;
+    Pump.PumpStream(Sess, Port as ISnapshotPort);
+    Port.Snap.State := 'idle';
+    CheckTrue(Pump.PumpSnapshot(Sess, Port as ISnapshotPort, nil, 11.0,
+      Fold, FoldPort as IFoldPort, '', ''), 'thinking snap redraws');
+    CheckEqual('Thinking', Sess.State.Status.State, 'K67 thinking covers');
+    Port.HasSnap := False;
+    Port.OptHas := True;
+    Port.OptText := 'polished';
+    Port.OptOk := True;
+    Port.ConfirmHas := True;
+    Port.ConfirmTool := 'bash';
+    Port.ConfirmReason := 'rm -rf?';
+    CheckTrue(Pump.PumpAux(Sess, Port as ISnapshotPort, 12.0),
+      'optimize+confirm redraw');
+    CheckTrue(Sess.ConfirmOpen, 'confirm modal opened');
+    CheckEqual('bash', Sess.ConfirmTool, 'confirm tool');
+  finally
+    FoldPort.Free;
+    Fold.Free;
+    Port.Free;
+    Sess.Free;
+    Pump.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -1492,6 +1895,11 @@ begin
   T.Test('confirm deny feedback carries (B69)', @TestConfirmDenyFeedbackCarries);
   T.Test('confirm cancel denies (B3a)', @TestConfirmCancelDenies);
   T.Test('fake confirm port (B3a)', @TestFakeConfirm);
+  T.Test('loop services fold sync (t13a S41)', @TestLoopServicesFoldSync);
+  T.Test('loop services render cache (t13a S45+t07)', @TestLoopServicesRenderCache);
+  T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
+  T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
+  T.Test('loop services state pump snapshot+aux (t13a K67)', @TestLoopServicesStatePumpSnapshotAux);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

@@ -1,16 +1,21 @@
 # tui ARCHITECTURE.md
 
-> code888/tui — TUI 架构总览（Phase 0 / **D27**）
+> code888/tui — TUI 架构总览（Phase 0 / **D27** ＋ five-phase 收口 t19）
+> 单源与分层以本文件 §1/§5/§8 为准；旧双入口一律以 COMPAT/compat/别名段为准，新代码禁用（sunset 见 §9）。
 
-## 1. 模块位置
+## 1. 模块位置（单向分层：Surfaces → RuntimePort → Bridge → Runtime）
 
 ```
 用户 (键盘 / PTY / 终端模拟器)
     ↓
 Surfaces
     ├─ cli
-    ├─ tui   ← 本模块（Agent 命令 → runtime；呈现 → core.tui）
+    ├─ tui   ← 本模块（facade 唯一边界 → launch 装配 → loop 胶水 → session 核；命令经窄口 → bridge → runtime；呈现经 core.tui）
     └─ server (LSP)
+         ↓
+RuntimePort 窄口（`code888.tui.port`：IRunPort / ISnapshotPort / IFoldPort / IWorkspacePort；旧 IRuntimePort 仅组合别名 deprecated，下一 Phase 移除）
+         ↓
+Bridge（`code888.tui.runtimeport`：core git/fs 只读复用＋分类错误码；见 CONTRACT §7）
          ↓
 Runtime  (持有 Session，D21)
          ↓
@@ -21,19 +26,23 @@ Protocol
 nextpas.core.tui  ← 呈现/编辑器高性能唯一正式门面（缺口反哺）
 ```
 
-- **上层**：终端用户；cli 可启动 `RunTui(rt)`  
-- **Agent 邻接**：只依赖 runtime 命令/快照面（registry：`nextpas.core.tui + runtime`）  
-- **禁止**：workspace / provider HTTP；可写 Session 所有权  
+- **上层**：终端用户；cli 经 facade `LaunchTui` 启动（唯一边界，白名单见 §9）
+- **Agent 邻接**：只依赖 runtime 窄口命令/快照面（registry：`nextpas.core.tui + runtime`）；会话核直连 `workspace.git` 已切到桥内 `IWorkspaceRead.RepoDiscover/DiffQuery` 只读复用，session 不再 `uses workspace.git`（t15）
+- **装配**：`tui.launch` 只做只读 fs/path 装配＋策略下沉 `tui.launch.policy`（`ConfirmTrustedProfile` 旧转发仅 COMPAT 一版，下一 Phase 移除）
+- **禁止**：workspace / provider HTTP；可写 Session 所有权；facade 直调 render/session/cells/tree/scrollback.projection/blockrender/complete/dirty 内部单元
 
 ## 2. 核心职责
 
 | 职责 | 说明 |
 |------|------|
-| 主循环 | `RunTui(rt)`：事件泵、slash、picker、重绘 |
-| 快照渲染 | `RenderSnapshot`：immutable；代码块走 core 代码视图 |
-| 事件 | KeyPress / CommandInput / RenderState / **SessionPick** / **CancelRequest** |
-| 命令上送 | `TuiCommand` → runtime（不本地改 messages） |
-| Phase6 面 | 完整 slash、会话列表 picker、状态栏、流式按需刷新 |
+| 主循环 | `LaunchTui` 装配 → `TuiAppLoop` 薄胶水（tick/dispatch＋EffectToPort；缓存重放/links overlay/折叠持久化/状态泵下沉 `loop.services`；滚动 16ms 与重试 250ms 经 `LoopArbitrateTick` 独立仲裁，空闲帧 `TryIdleSkip` 零拷贝跳过只清脏） |
+| 会话核 | `TuiSession` 状态核编排＋窄口装配；facet：`session.state`（守卫/钳制）＋`session.input`（分类/slash）＋复用 `session.clipboard/picker/mermaid/view`；View/Hover 全 facet 本次冻结不做 |
+| 快照渲染 | `TScrollbackRenderer.Render` 单一入口（`RenderSel` 仅 COMPAT 转发；`MapViewRow/MeasureViewShortfall/ClearCache` 内聚世代通知；`InvalidateLastView` 仅 COMPAT 一版；选区哈希每行每帧≤1 次，`LastFrameHashEvals ≤ LastFrameRows`） |
+| 单源投影 | `scrollback.projection` 唯一门面（stable-prefix＋指纹＋世代守卫增量；`tree` 仅依赖 `projection/types` 纯面；旧四垫片仅 `scrollback.compat` 一版 deprecated 转发，下一 Phase 移除） |
+| 块分发 | `TBlockSubKind` 枚举＋`TBlockRegistry` 显式注入（支持注销；旧 string 注册仅 COMPAT 一版；`file_write/file_edit/file_read` 不可达分支已删除，旧串收敛 `bskTool`） |
+| 事件 | KeyPress / CommandInput / RenderState / **SessionPick** / **CancelRequest**（强类型 `TTuiMsg` variant 按 ta* 分载荷；旧 `TuiDispatch(AArg:Int64;AArgStr:string)` 仅 COMPAT 转发 deprecated，下一 Phase 移除） |
+| 命令上送 | `TTuiEffect` → 窄口（`IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort`；不本地改 messages） |
+| Phase6 面 | 完整 slash、会话列表 picker、状态栏、流式按需刷新（含 stable-prefix 末块增量＋世代守卫 tick 增量） |
 | 反哺 | 虚拟列表、syntax、editor buffer 等通用能力进 core.tui |
 
 **禁止**：
@@ -43,35 +52,36 @@ nextpas.core.tui  ← 呈现/编辑器高性能唯一正式门面（缺口反哺
 - 将 `SessionSnapshot` 写回为可变 session 状态
 - 绕过 `nextpas.core.tui` 散落终端控制序列
 
-## 3. 核心类型
+## 3. 核心类型（现行单源；旧双入口仅 COMPAT，见 §9 sunset）
 
-与 [CONTRACT.md](CONTRACT.md) 一致。
+与 [CONTRACT.md](CONTRACT.md) 一致。旧 `TuiEvent/TuiCommand/RunTui(session)/RenderSnapshot` 仅为历史词面，新代码禁用：入口用 `facade.LaunchTui`，事件用 `port.TTuiAction`，载荷用 `app.TTuiMsg+TuiDispatchMsg`，快照用 `port.TSessionSnapshot`（`session` 门面只读镜像零拷贝别名），渲染用 `render.Render` 单入口，投影用 `scrollback.projection`。
 
 ```pascal
-type TuiEvent = enum {
-  KeyPress
-  CommandInput
-  RenderState
-}
+type TTuiAction = enum { taScrollBy, taScrollToRow, ... }; // 单源见 code888.tui.port
+type TTuiMsg = record Action: TTuiAction; Text: string; case Integer of ... end; // 强类型 variant，string 不进 union
+type TTuiEffect = record Kind: TTuiEffectKind; Payload: string; end; // 唯一 IO 出口
+type TTuiSnapHandle = record Ref: Pointer; Gen: Int64; end; // 不透明快照句柄，取代裸 Model:Pointer（旧字段仅 COMPAT）
+type IRunPort = interface ... end; // turn 生命周期
+type ISnapshotPort = interface ... end; // 轮询只读镜像/流尾/优化/问询
+type IFoldPort = interface ... end; // 折叠 Id 取回/写回
+type IWorkspacePort = interface(IWorkspaceRead) ... end; // RepoDiscover/DiffQuery 只读＋目录/状态/根
+// IRuntimePort = interface(IRunPort, ISnapshotPort, IFoldPort, IWorkspacePort) deprecated 组合别名一版，下一 Phase 移除
 
-type TuiCommand = record
-  op   : string
-  args : JSONValue
-end;
-
-function RunTui(session: Session): void;
-function RenderSnapshot(snapshot: SessionSnapshot): void;
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer; // facade 唯一边界
+procedure ProjectMessage(...); // 仅 scrollback.compat 一版 deprecated 转发，新代码用 projection.ProjectMessage
 ```
 
-### 3.1 类型与入口角色
+### 3.1 类型与入口角色（现行）
 
 | 符号 | 架构角色 | 备注 |
 |------|----------|------|
-| `TuiEvent` | 内部事件泵判别 | 不跨模块作为持久协议 |
-| `TuiCommand` | 出站用户意图 | op/args 稳定扩展 |
-| `RunTui` | 阻塞式 Surface 入口 | 持有循环，不持有会话真相 |
-| `RenderSnapshot` | 纯渲染入口 | 输入必须为只读快照 |
-| `Session` / `SessionSnapshot` | 外来类型 | 定义在 session CONTRACT |
+| `TTuiAction`（port） | 内部事件泵判别单源 | input 与 app 同向依赖本端口，不跨模块作持久协议 |
+| `TTuiMsg`（app） | 强类型 dispatch 载荷 | `TuiMsg*` 助手构造；旧 `AArg:Int64+AArgStr:string` 仅 COMPAT |
+| `TTuiEffect` | 出站用户意图 | Kind/Payload；`EffectToPort` 经窄口出桥 |
+| `LaunchTui`（facade） | 阻塞式 Surface 唯一边界入口 | 只做装配；白名单见 §9 |
+| `TScrollbackRenderer.Render` | 纯渲染单入口 | 输入只读模型＋世代通知内聚时序 |
+| `scrollback.projection` | 投影单源 | Model 仅编排委托；tree 经此派生 |
+| `TSessionSnapshot`（port 别名） | 外来只读镜像 | 定义在 session CONTRACT，经门面透传，零拷贝别名 |
 
 ### 3.2 屏幕分区（逻辑，非强制 API）
 
@@ -108,7 +118,7 @@ flowchart TD
     end
 ```
 
-### 4.1 RunTui 时序
+### 4.1 RunTui 时序（现行经 LaunchTui＋窄口；旧 RunTui(session) 词面已废）
 
 ```mermaid
 sequenceDiagram
@@ -120,27 +130,27 @@ sequenceDiagram
 
     User->>TUI: 启动（cli 或程序）
     TUI->>Core: 进入备用屏 / 布局初始化
-    TUI->>Sess: GetState()
-    Sess-->>TUI: SessionSnapshot
-    TUI->>Core: 首屏 RenderSnapshot
+    TUI->>RT: 窄口 PollSnapshot / PollStreamTail（经 bridge）
+    RT-->>TUI: TSessionSnapshot（只读镜像零拷贝别名）
+    TUI->>Core: 首屏 Render（单入口＋世代通知）
 
     loop 事件循环
         User->>TUI: 按键 / 命令
         alt 普通输入
             TUI->>TUI: 更新输入缓冲 + 局部重绘
         else 发送 / 斜杠命令
-            TUI->>RT: TuiCommand → RunTurn / Cancel / …
+            TUI->>RT: TTuiEffect → IRunPort（RunTurn / Cancel / …）
             RT->>Sess: 追加消息 / 扣 Budget 等
             RT-->>TUI: 完成或事件
-            TUI->>Sess: GetState()
-            TUI->>Core: RenderSnapshot
+            TUI->>RT: 窄口 PollSnapshot（stable-prefix 增量投影＋世代守卫）
+            TUI->>Core: Render（单入口）
         else 外部状态变化
-            TUI->>Sess: GetState()
-            TUI->>Core: RenderSnapshot
+            TUI->>RT: 窄口 PollSnapshot
+            TUI->>Core: Render（单入口）
         end
     end
 
-    User->>TUI: quit
+    User->>TUI: quit（efQuit 经窄口 Quit）
     TUI->>Core: 恢复终端
 ```
 
@@ -148,9 +158,9 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    A[任意触发重绘] --> B[GetState]
-    B --> C[SessionSnapshot 副本]
-    C --> D[RenderSnapshot]
+    A[任意触发重绘] --> B[窄口 PollSnapshot / PollStreamTail]
+    B --> C[TSessionSnapshot 只读镜像（零拷贝别名）]
+    C --> D[Render 单入口＋世代通知]
     D --> E[像素/字符单元经 core.tui]
     C -.->|禁止写回| F[Session 可变状态]
 ```
@@ -161,28 +171,31 @@ flowchart LR
 
 | 邻模块 | 方向 | 协议 / 交互 | 说明 |
 |--------|------|-------------|------|
-| `session` | → 只读 | `GetState` → `SessionSnapshot` | 渲染唯一数据源之一 |
-| `runtime` | → 命令 | `RunTurn` / `Cancel` / 映射自 `TuiCommand` | 不本地执行 agent |
+| `session` | → 只读 | 窄口 `PollSnapshot` → `TSessionSnapshot`（门面只读镜像零拷贝别名） | 渲染唯一数据源之一；`session.pas` 不再 `uses workspace.git`（零检出） |
+| `runtime` | → 命令 | `IRunPort`（RunTurn / Cancel / …，映射自 `TTuiEffect`）＋桥分类错误码 `TTuiBridgeErr` | 不本地执行 agent；优化失败可诊断（`LastErrorCode`＋内存日志） |
 | `protocol` | → 只读类型 | `Message` / `Part` 展示 | 不实现协议行为 |
-| `cli` | ← 启动 | 进入交互模式时调用 `RunTui` | 无循环依赖 |
+| `cli` | ← 启动 | 进入交互模式时调用 facade `LaunchTui` | 无循环依赖 |
 | `server` | 无 | — | 同为 Surface，互不调用 |
-| `workspace` | **禁止** | — | CONTRACT 不变量 |
+| `workspace` | **经桥只读** | `IWorkspaceRead.RepoDiscover/DiffQuery`（桥内复用 core git/fs 只读面，失败收敛不抛） | 会话核/装配点不再直连 `workspace.git/permission` 写路径与策略实现（`launch` 仅只读装配＋策略下沉 `launch.policy`） |
 | `nextpas.core.tui` | → **必须** | 绘制与输入原语 | D10 |
 
-### 5.2 依赖方向约束
+### 5.2 依赖方向约束（现行窄口；旧直连已切流）
 
 ```
 用户
  ↓
-tui ──TuiCommand──► runtime ──► session
- │                     │
- │◄── Snapshot ────────┘
+tui(facade/launch/loop/session) ──TTuiEffect──► port 窄口 ──► bridge ──► runtime ──► session
+ │                                                  │
+ │◄── TSessionSnapshot 只读镜像（零拷贝别名）───────┘
  │
  ├──► nextpas.core.tui
- └──► protocol（只读类型）
+ ├──► protocol（只读类型）
+ └──► core git/fs 只读面（仅 bridge/launch 装配只读路径经包装发现）
 ```
 
-- tui **不得** `uses` workspace 业务 unit 作为渲染/输入路径
+- tui 会话核/装配点 **不得** `uses workspace.git` 写路径／`workspace.permission` 策略／`code888.runtime` 实现（`session.pas` 零检出；`launch` 接口零深引，`ConfirmTrustedProfile` 下沉 `launch.policy`）
+- facade 白名单 `grep -n "^  code888" src/code888.tui.facade.pas` 仅允许 launch/loop/app/port/theme/config；禁止直调 render/session/cells/tree/scrollback.projection/blockrender/complete/dirty 内部单元（t08 grep 门测）
+- scrollback 唯一门面＋projection 单源：`tree` 仅依赖 `protocol/scrollback.types/projection` 纯面；deprecated 仅 `scrollback.compat` 一版转发
 - tui **不得** 反向被 protocol 依赖
 - 配置：只读展示用字段可由装配注入；tui 不写 config 文件
 
@@ -223,13 +236,13 @@ Agent 的 Idle/Inferring/… 来自快照的 `state` 字段，**画在** UI 上�
 ### 7.1 门面与依赖
 
 1. **必须使用 nextpas.core.tui** — 终端能力唯一门面（CONTRACT / D10）
-2. **不得直接访问 workspace** — 无 git/worktree/file 业务路径
-3. **依赖朝内** — 只发命令、只读快照；不反向依赖被调用方实现细节
+2. **不得直接访问 workspace 写路径** — 仓储发现/差异查询一律经桥内 `IWorkspaceRead` 只读面（core git/fs 复用，失败收敛不抛）；会话核 `uses workspace.git` 零检出
+3. **依赖朝内** — 只发窄口命令、只读快照镜像；不反向依赖被调用方实现细节；facade 白名单见 §9（t08 grep 门测）
 
 ### 7.2 数据与渲染
 
-4. **快照只读** — `RenderSnapshot` 输入 immutable；禁止经 UI 写 messages
-5. **命令上送** — 所有改变会话/agent 的操作经 `TuiCommand` → runtime
+4. **快照只读** — `Render` 单入口输入只读模型/镜像；禁止经 UI 写 messages（投影经 `projection` 单源，stable-prefix＋世代守卫增量）
+5. **命令上送** — 所有改变会话/agent 的操作经 `TTuiEffect` → 窄口 → runtime（`TuiDispatchMsg` 纯函数无 IO）
 6. **逻辑根只展示** — `snapshot.root` 仅显示；切换根经 runtime/workspace 命令链
 
 ### 7.3 交互与生命周期
@@ -246,25 +259,43 @@ Agent 的 Idle/Inferring/… 来自快照的 `state` 字段，**画在** UI 上�
 13. **无第二套 TUI 框架**  
 14. **流式 UI 不解析 SSE** — 只消费 Snapshot / runtime 事件  
 
-## 8. 应用内架构（Dispatch / 三区）
+## 8. 应用内架构（Dispatch / 三区 / 单源收口）
 
-权威能力表见 **CONTRACT §4**。可选 UX 对照：[DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md)（附录）。
+权威能力表见 **CONTRACT §4**（现行窄口/facet/单源均已落约）。可选 UX 对照：[DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md)（附录）。
 
 ```text
 event_loop (nextpas.core.tui App)
-  → dispatch(Action)     // 纯同步，无 IO
-  → effects[]            // RunTurn / Cancel / LoadSession / ListSessions / Quit
-  → project(Snapshot)    // → ScrollbackEntry[]
-  → render via core.tui  // 唯一正式呈现路径；缺口反哺 core
+  → TuiDispatchMsg(TTuiMsg)  // 纯同步，无 IO；旧 TuiDispatch 仅 COMPAT 转发
+  → effects[]                // IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort 窄口出桥
+  → projection 单源          // → ScrollbackEntry[]（stable-prefix＋指纹＋世代守卫）
+  → Render 单入口 via core.tui // 唯一正式呈现路径；缺口反哺 core
 ```
 
-| 子系统 | 职责 |
-|--------|------|
-| scrollback | 块类型、滚动、折叠、选中 |
-| composer | 输入 + slash 触发 |
-| slash | Registry（TuiBuiltin \| AgentBuiltin） |
-| status | 状态栏投影 |
-| dispatch/effects | 可测状态机 + runtime 边界 |
+| 子系统 | 职责 | 单源/边界 |
+|--------|------|-----------|
+| scrollback（Model＋projection/layout/viewport/mermaid/types） | 块类型、滚动、折叠、选中；Model 仅编排委托 | `scrollback.projection` 唯一门面；旧四垫片仅 `scrollback.compat` 一版 deprecated 转发（下一 Phase 移除） |
+| tree/nav | 响应树派生＋导航环 | 仅依赖 `protocol/scrollback.types/projection` 纯面 |
+| blockrender | 块→行流分发 | `TBlockSubKind` 枚举＋`TBlockRegistry` 显式注入；旧 string 注册仅 COMPAT 一版 |
+| render | 视口增量写屏 | `Render` 单一入口；`RenderSel` 仅 COMPAT 转发；选区哈希每行每帧≤1 |
+| dirty | 脏行标记 | QWord fast-path（行<64）＋显式集合任意高度权威；`TuiMarkDirtyFull` 为直写 cell 迁移目标 |
+| cells（runtimeport.cells） | 快照镜像/流尾分段/confirm/折叠/优化 cell | 尾缓冲分段追加只存引用零拷贝＋容量倍增均摊 O(1)（拷贝字节≤O(delta)；端到端 O(1) 由 t16 tick 快路径成立） |
+| complete | 输入补全 | 前缀腿恒执行＋子串腿仅前缀零命中且防抖≥50ms；filter 一次规范化缓存复用 |
+| composer/input | 输入 + slash 触发 | `session.input` 纯分类/slash；`Msg` 构造经 `app.TuiMsg*` |
+| slash | Registry（TuiBuiltin \| AgentBuiltin） | const 入参纯派生 |
+| status | 状态栏投影 | `app.status`＋`statusproc`（外进程段单槽＋活性门） |
+| session.state | 快照守卫/钳制/hint/todo/confirm 纯面 | `TSessionSnapGuard` 值语义零堆；`SessionRetryDecayS` 单源 |
+| dispatch/effects | 可测状态机 + runtime 边界 | `TuiDispatchMsg` 纯函数；`EffectToPort` 经窄口 |
+| loop.services | 缓存重放/links overlay/折叠持久化/状态泵＋节拍仲裁 | `LoopArbitrateTick`（16ms 优先于 250ms，互不覆盖）；`TryIdleSkip` 零拷贝跳过 |
+| launch/launch.policy | 只读装配＋策略下沉 | `ConfirmTrustedProfile` 下沉 policy；旧转发仅 COMPAT 一版 |
+| facade | 唯一边界 | 白名单见 §9（t08 grep 门测） |
+
+## 9. 边界白名单与 sunset（t19 落约，新代码零用旧路径）
+
+- facade 白名单：`grep -n "^  code888" src/code888.tui.facade.pas` 仅允许 `launch/loop/app/port/theme/config` 六族；禁止直调 `render/session/cells/tree/scrollback.projection/blockrender/complete/dirty` 内部单元（门测见 `tests/tui/test_runner`）。
+- 类型边界：`Model: Pointer` 仅 COMPAT 段（规范用 `Snap: TTuiSnapHandle` 不透明句柄）；`AArg: Int64+AArgStr` 仅 `TuiDispatch` COMPAT 转发一段；`IRuntimePort =` 仅组合别名一行 deprecated；`session.pas` 内 `InvalidateLastView` 零检出（时序由 `Render` 世代通知内聚）。
+- 单源边界：`scrollback.pas` 内 `deprecated/ProjectMessage/MessageBlockCount/StatusGlyph` 零检出（仅 `scrollback.compat` 一版转发＋迁移指引）；`blockrender.pas` 内 `'file_write'/'file_edit'/'file_read'` 非 COMPAT 零检出，`GRegistry` 全局直写零检出（`GDefault` 单例仅默认委托，新代码用显式 `TBlockRegistry`）。
+- sunset 时限：旧组合别名／旧弱类型 `TuiDispatch`／`ApplyAction`／`RenderSel`／`InvalidateLastView`／`scrollback.compat` 四垫片／`blockrender` 旧 string 注册／`launch.ConfirmTrustedProfile` 转发各保留一版并标 `deprecated`＋TODO，**下一 Phase 移除**；新代码零用旧路径（t18a 门禁 allowlist grep）。
+- 性能阈值：`bench_tui` `DELTA_10K≤50ms`、`COMPLETE_2000≤30ms`、`VIEWPORT_200R≤16ms`、`SELHASH每行每帧≤1`、相对 t00 基线退化≥10% 即 fail；详见 [PERFORMANCE.md](PERFORMANCE.md) §4.3。
 
 ### 相关
 

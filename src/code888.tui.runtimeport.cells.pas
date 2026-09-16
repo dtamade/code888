@@ -25,10 +25,18 @@ type
     Seen: Int64;
   end;
 
-  { 流式尾 cell（K65/K66/K71：thinking/text 双通道 + 挂起换装标志） }
+  { 流式尾 cell（K65/K66/K71/t02：thinking/text 双通道分段增量 + 挂起换装标志；
+    追加零拷贝=存引用+容量倍增均摊O(1)，读按需一次定长拼接；
+    端到端O(1)需t16/t18b，本单元不含SnapshotStore/tick全量消除） }
   TStreamTail = record
-    Think: string;
+    Think: string; { 兼容前缀（新追加走分段；读合并；直接写仍可见） }
     Text: string;
+    ThinkSegs: array of string;
+    ThinkCount: Integer;
+    ThinkTotal: Integer;
+    TextSegs: array of string;
+    TextCount: Integer;
+    TextTotal: Integer;
     Phase: TStreamPhase;
     PendingWipe: Boolean;
   end;
@@ -71,15 +79,19 @@ procedure SnapshotStore(var M: TSnapshotMirror; const ASnap: TSessionSnapshot); 
 { 快照：版本推新即换出并标已读（True）；无推新 False }
 function SnapshotPoll(var M: TSnapshotMirror; out ASnap: TSessionSnapshot): Boolean; inline;
 
-{ 流尾：挂起换装消费 + 按 kind 分流；thinking/text 外 kind 不入通道 }
+{ 流尾：挂起换装消费 + 按 kind 分流；thinking/text 外 kind 不入通道。
+  t02 增量：分段追加只存引用零拷贝（拷贝字节0≤O(delta)），容量倍增均摊O(1)；
+  空 delta 只切相位不占段 }
 procedure StreamTailAppend(var S: TStreamTail; const ADelta: TStreamDelta);
-{ 流尾：脏即清并报 True（调用方版本++）；干净 False }
+{ 流尾：脏即清并报 True（调用方版本++）；干净 False。
+  脏=遗留/分段/相位/挂起任一；清保留分段容量复用，不缩数组 }
 function StreamTailClearDirty(var S: TStreamTail): Boolean;
 { 流尾：置挂起换装（不清屏）；已置 False，未置 True（调用方版本++） }
 function StreamTailMarkWipe(var S: TStreamTail): Boolean;
-{ 流尾：读出双通道（out 字符串引用递增零拷贝） }
+{ 流尾：读出双通道（按需一次定长拼接 O(total)，tick 级非 delta 级；
+  无分段时回退引用零拷贝；端到端O(1)需t16/t18b） }
 procedure StreamTailRead(const S: TStreamTail; out AThink, AText: string;
-  out APhase: TStreamPhase); inline;
+  out APhase: TStreamPhase);
 
 { confirm：无待决即建单并报 True；重入 False }
 function ConfirmBegin(var C: TConfirmBox; const ATool, AReason: string): Boolean;
@@ -162,25 +174,113 @@ begin
   Result := True;
 end;
 
+{ 容量倍增：均摊O(1)追加；零拷贝证据=复用已有容量，仅耗尽时 doubling }
+function TailNextCap(AOldCap, ANeed: Integer): Integer; inline;
+begin
+  Result := AOldCap * 2;
+  if Result < 4 then
+    Result := 4;
+  if Result < ANeed then
+    Result := ANeed;
+end;
+
+procedure TailEnsureThinkCap(var S: TStreamTail; ANeed: Integer); inline;
+begin
+  if System.Length(S.ThinkSegs) < ANeed then
+    System.SetLength(S.ThinkSegs, TailNextCap(System.Length(S.ThinkSegs), ANeed));
+end;
+
+procedure TailEnsureTextCap(var S: TStreamTail; ANeed: Integer); inline;
+begin
+  if System.Length(S.TextSegs) < ANeed then
+    System.SetLength(S.TextSegs, TailNextCap(System.Length(S.TextSegs), ANeed));
+end;
+
+{ 分段追加：delta 文本只存引用，不做全串拷贝；空串不占段 }
+procedure TailPushThink(var S: TStreamTail; const AText: string); inline;
+begin
+  if AText = '' then
+    Exit;
+  TailEnsureThinkCap(S, S.ThinkCount + 1);
+  S.ThinkSegs[S.ThinkCount] := AText;
+  Inc(S.ThinkCount);
+  Inc(S.ThinkTotal, System.Length(AText));
+end;
+
+procedure TailPushText(var S: TStreamTail; const AText: string); inline;
+begin
+  if AText = '' then
+    Exit;
+  TailEnsureTextCap(S, S.TextCount + 1);
+  S.TextSegs[S.TextCount] := AText;
+  Inc(S.TextCount);
+  Inc(S.TextTotal, System.Length(AText));
+end;
+
+{ 内容清空：释引用但保留分段容量复用；SetLength 不缩，无分配失败路径 }
+procedure TailClearContent(var S: TStreamTail);
+var
+  LI: Integer;
+begin
+  S.Think := '';
+  S.Text := '';
+  for LI := 0 to S.ThinkCount - 1 do
+    S.ThinkSegs[LI] := '';
+  S.ThinkCount := 0;
+  S.ThinkTotal := 0;
+  for LI := 0 to S.TextCount - 1 do
+    S.TextSegs[LI] := '';
+  S.TextCount := 0;
+  S.TextTotal := 0;
+  S.Phase := spNone;
+  S.PendingWipe := False;
+end;
+
+{ 一次定长拼接：单次 SetLength + Move（O(total)，无逐 delta 全串拷贝） }
+function TailJoin(const ABase: string; const Segs: array of string;
+  ACount, ATotal: Integer): string;
+var
+  LI, LL, LOff: Integer;
+begin
+  if (ACount <= 0) and (ABase = '') then
+    Exit('');
+  if ACount <= 0 then
+    Exit(ABase);
+  ATotal := ATotal + System.Length(ABase);
+  if ATotal <= 0 then
+    Exit('');
+  System.SetLength(Result, ATotal);
+  LOff := 0;
+  if ABase <> '' then
+  begin
+    LL := System.Length(ABase);
+    Move(ABase[1], Result[LOff + 1], LL * SizeOf(Char));
+    LOff := LL;
+  end;
+  for LI := 0 to ACount - 1 do
+  begin
+    LL := System.Length(Segs[LI]);
+    if LL = 0 then
+      Continue;
+    Move(Segs[LI][1], Result[LOff + 1], LL * SizeOf(Char));
+    Inc(LOff, LL);
+  end;
+end;
+
 procedure StreamTailAppend(var S: TStreamTail; const ADelta: TStreamDelta);
 begin
   if S.PendingWipe and
      ((ADelta.Kind = sdkTextDelta) or (ADelta.Kind = sdkThinkingDelta)) then
-  begin
-    S.Text := '';
-    S.Think := '';
-    S.Phase := spNone;
-    S.PendingWipe := False;
-  end;
+    TailClearContent(S);
   case ADelta.Kind of
     sdkThinkingDelta:
       begin
-        S.Think := S.Think + ADelta.Text;
+        TailPushThink(S, ADelta.Text);
         S.Phase := spThinking;
       end;
     sdkTextDelta:
       begin
-        S.Text := S.Text + ADelta.Text;
+        TailPushText(S, ADelta.Text);
         S.Phase := spText;
       end;
   end;
@@ -188,14 +288,12 @@ end;
 
 function StreamTailClearDirty(var S: TStreamTail): Boolean;
 begin
-  Result := (S.Text <> '') or (S.Think <> '') or
+  Result := (S.Text <> '') or (S.Think <> '') or (S.ThinkCount > 0) or
+    (S.TextCount > 0) or (S.ThinkTotal > 0) or (S.TextTotal > 0) or
     (S.Phase <> spNone) or S.PendingWipe;
   if not Result then
     Exit;
-  S.Text := '';
-  S.Think := '';
-  S.Phase := spNone;
-  S.PendingWipe := False;
+  TailClearContent(S);
 end;
 
 function StreamTailMarkWipe(var S: TStreamTail): Boolean;
@@ -206,10 +304,10 @@ begin
 end;
 
 procedure StreamTailRead(const S: TStreamTail; out AThink, AText: string;
-  out APhase: TStreamPhase); inline;
+  out APhase: TStreamPhase);
 begin
-  AThink := S.Think;
-  AText := S.Text;
+  AThink := TailJoin(S.Think, S.ThinkSegs, S.ThinkCount, S.ThinkTotal);
+  AText := TailJoin(S.Text, S.TextSegs, S.TextCount, S.TextTotal);
   APhase := S.Phase;
 end;
 

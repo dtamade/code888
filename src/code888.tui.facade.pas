@@ -1,10 +1,15 @@
 unit code888.tui.facade;
 
 {**
- * TUI — 统一门面：cli 唯一入口，内转 launch 装配。
- * 接口仅主题 Id + LaunchTui；子单元细节下沉 launch 实现内。
- * 薄转发：const 透传，无额外串/数组拷贝。
- *}
+  TUI 统一门面：cli 唯一入口，内转 launch 装配。
+  接口仅主题 Id + LaunchTui；子单元细节下沉 launch 实现内。
+  薄转发：const 透传，无额外串/数组拷贝。
+
+  t08 内外边界：公开面仅 LaunchTui + 窄面（主题 Id/常量/TConfig）；
+  白名单 uses 仅 launch/loop/app/port/theme/config 六族；
+  禁 render/session/cells/tree/scrollback/blockrender/complete/dirty 深直调；
+  装配细节经 launch 内聚，facade 不直引（门测见 tests/tui/test_runner）。
+ }
 
 {$mode objfpc}{$H+}
 
@@ -12,7 +17,8 @@ interface
 
 uses
   code888.config,
-  code888.tui.theme;
+  code888.tui.theme,
+  code888.tui.port;
 
 type
   TTuiThemeId = code888.tui.theme.TTuiThemeId;

@@ -7,7 +7,8 @@ unit code888.tui.tree;
  * 父子归属——派生索引结构：纯函数构建，协议/块流零改动。
  *
  * 数据源：TSessionSnapshot（不可变深快照）。节点块范围由
- * TScrollbackModel.MessageBlockCount 派生（分裂规则与块投影一致）。
+ * scrollback.projection.MessageBlockCount 派生（分裂规则与块投影单源一致；
+ * 本单元不依赖 scrollback Model/viewport/layout/mermaid 实现）。
  *}
 
 {$mode objfpc}{$H+}
@@ -20,7 +21,7 @@ uses
   nextpas.core.text.unicode,
   code888.protocol,
   code888.session,
-  code888.tui.scrollback,
+  code888.tui.scrollback.projection,
   code888.tui.scrollback.types,
   code888.tui.tree.nav,
   code888.tui.tree.tokens,

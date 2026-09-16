@@ -58,7 +58,7 @@ begin
   CheckTrue(TuiCommandParse('') = tcUnknown, 'empty');
 end;
 
-{ 折叠块展开/收起集合（S12） }
+{ 折叠块展开/收起集合（S12；t18a 新窄口：TuiDispatchMsg + 强类型 Msg） }
 procedure TestFoldToggle;
 var
   St: TTuiState;
@@ -66,12 +66,12 @@ var
 begin
   St := TuiStateInit;
   CheckEqual(0, System.Length(St.Fold.Expanded), 'empty fold set');
-  TuiDispatch(St, taToggleFold, 3, '', Fx);
+  TuiDispatchMsg(St, TuiMsgToggleFold(3), Fx);
   CheckEqual(1, System.Length(St.Fold.Expanded), 'one expanded');
   CheckEqual(3, St.Fold.Expanded[0], 'index kept');
-  TuiDispatch(St, taToggleFold, 5, '', Fx);
+  TuiDispatchMsg(St, TuiMsgToggleFold(5), Fx);
   CheckEqual(2, System.Length(St.Fold.Expanded), 'two expanded');
-  TuiDispatch(St, taToggleFold, 3, '', Fx);
+  TuiDispatchMsg(St, TuiMsgToggleFold(3), Fx);
   CheckEqual(1, System.Length(St.Fold.Expanded), 'toggle off removes');
   CheckEqual(5, St.Fold.Expanded[0], 'other stays');
 end;
@@ -84,9 +84,9 @@ var
 begin
   St := TuiStateInit;
   CheckTrue(St.PanelsVisible, 'panels default on (auto)');
-  TuiDispatch(St, taTogglePanels, 0, '', Fx);
+  TuiDispatchMsg(St, TuiMsgSimple(taTogglePanels), Fx);
   CheckFalse(St.PanelsVisible, 'toggle off');
-  N := TuiDispatch(St, taSlashCommand, 0, '/panels', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/panels'), Fx);
   CheckTrue(St.PanelsVisible, 'slash /panels back on');
   CheckEqual(0, N, 'no io effect');
 end;
@@ -345,11 +345,11 @@ var
   N: Integer;
 begin
   St := TuiStateInit;
-  N := TuiDispatch(St, taTypeChar, 0, 'h', Fx);
+  N := TuiDispatchMsg(St, TuiMsgTypeChar('h'), Fx);
   CheckEqual(0, N, 'typing no effect');
-  N := TuiDispatch(St, taTypeChar, 0, 'i', Fx);
+  N := TuiDispatchMsg(St, TuiMsgTypeChar('i'), Fx);
   CheckEqual('hi', St.Composer.Input.Text, 'composer text');
-  TuiDispatch(St, taTypeChar, 0, '/', Fx);
+  TuiDispatchMsg(St, TuiMsgTypeChar('/'), Fx);
   CheckTrue(St.Composer.SlashMode, 'slash mode on');
   CheckEqual('hi/', St.Composer.Input.Text, 'slash appended');
 end;
@@ -363,10 +363,10 @@ var
 begin
   St := TuiStateInit;
   St.Status.State := 'running';
-  TuiDispatch(St, taTypeChar, 0, 'x', Fx);
+  TuiDispatchMsg(St, TuiMsgTypeChar('x'), Fx);
   St.Composer.SlashMode := True;
   St.Mode := tmSlashMenu;
-  N := TuiDispatch(St, taEscape, 0, '', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSimple(taEscape), Fx);
   CheckEqual(0, N, 'modal esc: no effect');
   CheckFalse(St.Composer.SlashMode, 'slash menu closed');
   CheckTrue(St.Status.State = 'running', 'task untouched by modal esc');
@@ -380,8 +380,8 @@ var
 begin
   St := TuiStateInit;
   St.Status.State := 'running';
-  TuiDispatch(St, taTypeChar, 0, 'do not lose?', Fx);
-  N := TuiDispatch(St, taEscape, 0, '', Fx);
+  TuiDispatchMsg(St, TuiMsgTypeChar('do not lose?'), Fx);
+  N := TuiDispatchMsg(St, TuiMsgSimple(taEscape), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efCancelRun), 'task esc cancels run');
   CheckTrue(St.Composer.Input.Text <> '', 'composer kept on task esc');
 end;
@@ -394,11 +394,11 @@ var
 begin
   St := TuiStateInit;
   St.Status.State := 'idle';
-  TuiDispatch(St, taTypeChar, 0, 'scratch', Fx);
-  N := TuiDispatch(St, taEscape, 0, '', Fx);
+  TuiDispatchMsg(St, TuiMsgTypeChar('scratch'), Fx);
+  N := TuiDispatchMsg(St, TuiMsgSimple(taEscape), Fx);
   CheckEqual(0, N, 'composer esc: no effect');
   CheckEqual('', St.Composer.Input.Text, 'composer cleared');
-  N := TuiDispatch(St, taEscape, 0, '', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSimple(taEscape), Fx);
   CheckEqual(0, N, 'clean idle esc: no-op');
 end;
 
@@ -412,7 +412,7 @@ begin
   CheckTrue(TuiCommandParse('/review') = tcReview, 'review parsed');
   CheckEqual('/review', TuiCommandName(tcReview), 'review name');
   St := TuiStateInit;
-  N := TuiDispatch(St, taSlashCommand, 0, '/review', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/review'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efReviewOpen), 'review effect');
 end;
 
@@ -424,8 +424,8 @@ var
   N: Integer;
 begin
   St := TuiStateInit;
-  TuiDispatch(St, taTypeChar, 0, 'ls', Fx);
-  N := TuiDispatch(St, taEnter, 0, '', Fx);
+  TuiDispatchMsg(St, TuiMsgTypeChar('ls'), Fx);
+  N := TuiDispatchMsg(St, TuiMsgSimple(taEnter), Fx);
   CheckTrue(N = 1, 'one effect');
   CheckTrue(Fx[0].Kind = efRunRequest, 'run request');
   CheckEqual('ls', Fx[0].Payload, 'payload text');
@@ -440,15 +440,15 @@ var
   N: Integer;
 begin
   St := TuiStateInit;
-  N := TuiDispatch(St, taSlashCommand, 0, '/quit', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/quit'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efQuit), 'quit effect');
-  N := TuiDispatch(St, taSlashCommand, 0, '/resume 42', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/resume 42'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efResumeSession), 'resume effect');
   CheckEqual('42', Fx[0].Payload, 'resume payload');
-  N := TuiDispatch(St, taSlashCommand, 0, '/new', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/new'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efNewSession),
     'new effect (S36: not a status refresh)');
-  N := TuiDispatch(St, taSlashCommand, 0, '/continue', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/continue'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efContinueRun),
     'continue effect (S37: not a bare run-request)');
 end;
@@ -464,11 +464,11 @@ begin
   System.SetLength(St.Fold.Expanded, 2);
   St.Fold.Expanded[0] := 11;
   St.Fold.Expanded[1] := 22;
-  N := TuiDispatch(St, taSlashCommand, 0, '/compact', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/compact'), Fx);
   CheckEqual(0, N, 'compact: no effect needed');
   CheckTrue(System.Length(St.Fold.Expanded) = 0, 'compact folds all (S37)');
   St := TuiStateInit;
-  N := TuiDispatch(St, taSlashCommand, 0, '/help', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/help'), Fx);
   CheckEqual(0, N, 'help: no effect');
   CheckTrue(St.Composer.SlashMode and (St.Mode = tmSlashMenu),
     'help opens command menu (S37)');
@@ -483,13 +483,13 @@ var
   N: Integer;
 begin
   St := TuiStateInit;
-  N := TuiDispatch(St, taSlashCommand, 0, '/optimize 帮我写个排序', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/optimize 帮我写个排序'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efOptimizePrompt), 'optimize effect');
   CheckEqual('帮我写个排序', Fx[0].Payload, 'optimize payload (stripped prefix)');
   CheckTrue(St.Composer.Optimizing, 'optimizing flag on');
   CheckEqual('', St.Composer.OptimizeHint, 'no hint while running');
   St := TuiStateInit;
-  N := TuiDispatch(St, taSlashCommand, 0, '/optimize', Fx);
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/optimize'), Fx);
   CheckEqual(0, N, 'empty optimize -> no effect');
   CheckTrue(not St.Composer.Optimizing, 'not optimzing');
   CheckTrue(St.Composer.OptimizeHint <> '', 'empty-input hint set');
@@ -503,19 +503,100 @@ var
 begin
   St := TuiStateInit;
   CheckTrue(St.View.Mode = smFollow, 'follow default');
-  TuiDispatch(St, taScrollBy, 5, '', Fx);
+  TuiDispatchMsg(St, TuiMsgScrollBy(5), Fx);
   CheckTrue(St.View.Mode = smFixed, 'scroll -> fixed');
   CheckEqual(5, St.View.Offset, 'offset 5');
-  TuiDispatch(St, taScrollBy, -10, '', Fx);
+  TuiDispatchMsg(St, TuiMsgScrollBy(-10), Fx);
   CheckEqual(0, St.View.Offset, 'clamp at 0');
-  TuiDispatch(St, taScrollBottom, 0, '', Fx);
+  TuiDispatchMsg(St, TuiMsgSimple(taScrollBottom), Fx);
   CheckTrue(St.View.Mode = smFollow, 'back to follow');
   { S39：绝对定位（树导航/失败跳转原语） }
-  TuiDispatch(St, taScrollToRow, 42, '', Fx);
+  TuiDispatchMsg(St, TuiMsgScrollToRow(42), Fx);
   CheckTrue(St.View.Mode = smFixed, 'scrollToRow -> fixed');
   CheckEqual(42, St.View.Offset, 'scrollToRow absolute');
-  TuiDispatch(St, taScrollToRow, -1, '', Fx);
+  TuiDispatchMsg(St, TuiMsgScrollToRow(-1), Fx);
   CheckEqual(0, St.View.Offset, 'scrollToRow negative -> top');
+end;
+
+{ t10：强类型 Msg 加法——按 ta* 分载荷，分域零拷贝视图，不透明快照句柄；
+  t18a：新窄口单源（TuiDispatchMsg + TuiMsg* + 域 + Snap），旧转发仅 COMPAT 一版 }
+procedure TestT10TypedMsg;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N, NOld: Integer;
+  StOld: TTuiState;
+  FxOld: array[0..3] of TTuiEffect;
+  H: TTuiSnapHandle;
+  Nav: TTuiNavDomain;
+  Ed: TTuiEditDomain;
+  Dlg: TTuiDialogDomain;
+  Stt: TTuiStatusDomain;
+begin
+  St := TuiStateInit;
+  CheckTrue(TuiSnapHandleIsEmpty(St.Snap), 'init snap empty');
+  N := TuiDispatchMsg(St, TuiMsgTypeChar('h'), Fx);
+  CheckEqual(0, N, 'msg type no effect');
+  N := TuiDispatchMsg(St, TuiMsgTypeChar('i'), Fx);
+  CheckEqual('hi', St.Composer.Input.Text, 'msg composer text');
+  StOld := TuiStateInit;
+  NOld := TuiDispatch(StOld, taScrollBy, 5, '', FxOld); // COMPAT(t10): 旧弱类型入口一版，新代码用 TuiDispatchMsg
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgScrollBy(5), Fx);
+  CheckEqual(NOld, N, 'scroll compat parity'); // COMPAT(t10): 新旧恒等一版
+  CheckEqual(StOld.View.Offset, St.View.Offset, 'scroll offset parity');
+  CheckTrue(St.View.Mode = smFixed, 'msg scroll -> fixed');
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/new'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efNewSession), 'msg slash command');
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgToggleFold(3), Fx);
+  CheckEqual(1, System.Length(St.Fold.Expanded), 'msg fold toggle on');
+  N := TuiDispatchMsg(St, TuiMsgToggleTreeFold('r1'), Fx);
+  CheckEqual(1, System.Length(St.Fold.Tree), 'msg tree fold on');
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgModalOpen('r9'), Fx);
+  CheckEqual('r9', St.Modal.Root, 'msg modal open');
+  St := TuiStateInit;
+  St.Recent.Open := True;
+  N := TuiDispatchMsg(St, TuiMsgRecentAction('s-1'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efResumeSession), 'msg recent action');
+  CheckFalse(St.Recent.Open, 'msg recent closed');
+  CheckEqual(TuiMsgFromLegacy(taScrollBy, 7, 'x').Arg, 7, 'legacy int kept'); // COMPAT(t10): 旧载荷桥一版
+  CheckEqual(TuiMsgFromLegacy(taScrollBy, 7, 'x').Delta, 7, 'legacy alias same slot'); // COMPAT(t10): 别名同址一版
+  CheckEqual(TuiMsgFromLegacy(taSlashCommand, 7, '/quit').Text, '/quit', 'legacy str kept'); // COMPAT(t10): 串载荷一版
+  CheckEqual(TuiMsgFromLegacy(taEnter, 7, 'x').Arg, 0, 'legacy none arg zeroed'); // COMPAT(t10): 无载荷清零一版
+  CheckEqual(TuiMsgFromLegacy(taEnter, 7, 'x').Text, '', 'legacy none text zeroed'); // COMPAT(t10): 无载荷清零一版
+  Nav := TuiNavDomain(St);
+  Ed := TuiEditDomain(St);
+  Dlg := TuiDialogDomain(St);
+  Stt := TuiStatusDomain(St);
+  CheckTrue(Nav.PanelsVisible = St.PanelsVisible, 'nav panels value');
+  CheckTrue(Nav.View.Offset = St.View.Offset, 'nav view value');
+  CheckTrue(System.Length(Nav.Fold.Tree) = System.Length(St.Fold.Tree), 'nav fold value');
+  Nav.PanelsVisible := not Nav.PanelsVisible;
+  TuiNavDomainApply(St, Nav);
+  CheckTrue(St.PanelsVisible = Nav.PanelsVisible, 'nav panels write-through');
+  CheckEqual(Ed.Composer.Input.Text, St.Composer.Input.Text, 'edit composer value');
+  CheckEqual(Ed.Slash.Filter, St.Slash.Filter, 'edit slash value');
+  CheckTrue(Ed.Mode = St.Mode, 'edit mode value');
+  CheckTrue(Ed.Subview = St.Subview, 'edit subview value');
+  Ed.Subview := svTodo;
+  TuiEditDomainApply(St, Ed);
+  CheckTrue(St.Subview = svTodo, 'edit apply write-through');
+  CheckEqual(Dlg.Modal.Root, St.Modal.Root, 'dialog modal value');
+  CheckTrue(Dlg.Recent.Open = St.Recent.Open, 'dialog recent value');
+  CheckEqual(Dlg.Side.Model, St.Side.Model, 'dialog side value');
+  Dlg.Modal.Root := 'r-apply';
+  TuiDialogDomainApply(St, Dlg);
+  CheckEqual('r-apply', St.Modal.Root, 'dialog apply write-through');
+  CheckEqual(Stt.Status.State, St.Status.State, 'status info value');
+  CheckTrue(Stt.StatusLine.Mode = St.StatusLine.Mode, 'status line value');
+  H := TuiSnapHandleFromId(42, 7);
+  CheckFalse(TuiSnapHandleIsEmpty(H), 'handle non-empty');
+  CheckEqual(42, TuiSnapHandleToId(H), 'handle roundtrip');
+  CheckTrue(TuiSnapHandleIsEmpty(TuiSnapHandleInit()), 'init handle empty');
+  CheckTrue(TuiSnapHandleIsEmpty(TuiSnapHandleFromId(0)), 'nil handle empty');
 end;
 
 { 宽度/布局注入 }
@@ -525,9 +606,9 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   St := TuiStateInit;
-  TuiDispatch(St, taWrapWidth, 120, '', Fx);
+  TuiDispatchMsg(St, TuiMsgWrapWidth(120), Fx);
   CheckEqual(120, St.View.Width, 'wrap width set');
-  TuiDispatch(St, taLayout, 40, '', Fx);
+  TuiDispatchMsg(St, TuiMsgLayout(40), Fx);
   CheckEqual(40, St.View.Height, 'height set');
 end;
 
@@ -558,6 +639,7 @@ begin
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
   T.Test('fold toggle (M13 S12)', @TestFoldToggle);
+  T.Test('t10 typed msg + domains + snap handle', @TestT10TypedMsg);
   T.Test('scroll dispatch (M13 S7)', @TestScroll);
   T.Test('layout dispatch (M13 S7)', @TestLayoutDispatch);
 

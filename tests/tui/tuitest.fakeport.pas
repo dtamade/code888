@@ -12,8 +12,9 @@ uses
   code888.tui.port;
 
 type
-  { 测试桩：记录全部调用，供断言 }
-  TFakeRuntimePort = class(TInterfacedObject, IRuntimePort)
+  { 测试桩：记录全部调用，供断言（t09：直实现四窄口；旧别名兼容保留）。 }
+  TFakeRuntimePort = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
+    IWorkspacePort, IRuntimePort, IWorkspaceRead)
   public
     RunCalls: array of string;
     CancelCalls: Integer;
@@ -26,6 +27,14 @@ type
     FakeConfirmPending: Boolean;
     FakeConfirmTool: string;
     FakeConfirmReason: string;
+    { t01 只读仓储桩：同步返回预置值，供 Fake 注入断言 }
+    RepoDiscoverCalls: array of string;
+    DiffQueryRoots: array of string;
+    DiffQueryRefs: array of string;
+    FakeRepoRoot: string;
+    FakeDiffHunks: TWorkspaceDiffHunkArray;
+    FakeDiffError: string;
+    FakeDiffOk: Boolean;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
@@ -47,6 +56,9 @@ type
     function GetSessionRoot: string;
     function GetSessionHome: string;
     function GetQuitRequested: Boolean;
+    function RepoDiscover(const AStartPath: string): string;
+    function DiffQuery(const AWorkRoot, ARef: string;
+      out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
   end;
 
 implementation
@@ -166,6 +178,34 @@ end;
 function TFakeRuntimePort.GetQuitRequested: Boolean;
 begin
   Result := False;
+end;
+
+function TFakeRuntimePort.RepoDiscover(const AStartPath: string): string;
+begin
+  System.SetLength(RepoDiscoverCalls, System.Length(RepoDiscoverCalls) + 1);
+  RepoDiscoverCalls[System.Length(RepoDiscoverCalls) - 1] := AStartPath;
+  Result := FakeRepoRoot;
+end;
+
+function TFakeRuntimePort.DiffQuery(const AWorkRoot, ARef: string;
+  out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
+begin
+  System.SetLength(DiffQueryRoots, System.Length(DiffQueryRoots) + 1);
+  DiffQueryRoots[System.Length(DiffQueryRoots) - 1] := AWorkRoot;
+  System.SetLength(DiffQueryRefs, System.Length(DiffQueryRefs) + 1);
+  DiffQueryRefs[System.Length(DiffQueryRefs) - 1] := ARef;
+  if FakeDiffOk then
+  begin
+    AHunks := FakeDiffHunks;
+    AError := '';
+    Result := True;
+  end
+  else
+  begin
+    AHunks := nil;
+    AError := FakeDiffError;
+    Result := False;
+  end;
 end;
 
 end.

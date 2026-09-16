@@ -6,7 +6,23 @@ uses
   nextpas.core.test.check,
   nextpas.core.time,
   nextpas.core.time.base,
+  nextpas.core.fs,
   code888.hooks.runner;
+
+{ t18b 聚合清单（Plan §9：27 lpr + 3 编译单元 = 30；声明前置，过程区仅复用）。 }
+const
+  kTuiGateLprs: array[0..26] of string = (
+    'test_app.lpr', 'test_blockrender.lpr', 'test_complete.lpr',
+    'test_dirty.lpr', 'test_foldpersist.lpr', 'test_img.lpr',
+    'test_input.lpr', 'test_layout.lpr', 'test_link.lpr',
+    'test_loop.lpr', 'test_mermaid.lpr', 'test_motion.lpr',
+    'test_promptlib.lpr', 'test_render.lpr', 'test_review.lpr',
+    'test_runner.lpr', 'test_scroll.lpr', 'test_scrollback.lpr',
+    'test_sel_session.lpr', 'test_selection.lpr', 'test_session.lpr',
+    'test_slash.lpr', 'test_statusproc.lpr', 'test_syntax.lpr',
+    'test_terminal.lpr', 'test_tree.lpr', 'test_tui_theme.lpr');
+  kTuiGateHelpers: array[0..2] of string = (
+    'tuitest.fakeport.pas', 'tuitest.rowasstring.pas', 'tuitest.pngheader.pas');
 
 type
   TFake = class
@@ -81,10 +97,369 @@ begin
   end;
 end;
 
+{ t08 facade 白名单门测：单缓冲单遍扫描，无全量二次拷贝。 }
+function FacadeUsesAllowed(const AUnit: string): Boolean;
+begin
+  Result :=
+    (AUnit = 'code888.config') or (Pos('code888.config.', AUnit) = 1) or
+    (AUnit = 'code888.tui.launch') or (Pos('code888.tui.launch.', AUnit) = 1) or
+    (AUnit = 'code888.tui.loop') or (Pos('code888.tui.loop.', AUnit) = 1) or
+    (AUnit = 'code888.tui.app') or (Pos('code888.tui.app.', AUnit) = 1) or
+    (AUnit = 'code888.tui.port') or (Pos('code888.tui.port.', AUnit) = 1) or
+    (AUnit = 'code888.tui.theme') or (Pos('code888.tui.theme.', AUnit) = 1);
+end;
+
+function ExtractFacadeUnit(const ALine: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+  while (I <= System.Length(ALine)) and (ALine[I] = ' ') do
+    Inc(I);
+  while (I <= System.Length(ALine)) and not (ALine[I] in [' ', #9, ',', ';']) do
+  begin
+    Result := Result + ALine[I];
+    Inc(I);
+  end;
+end;
+
+{ 剥注释单源（对齐 scripts/check-modules.sh：{ }/(* *)/ // 三式；串字面原样）。 }
+function StripPascalComments(const AText: string): string;
+var
+  I, N: Integer;
+begin
+  Result := '';
+  I := 1;
+  N := System.Length(AText);
+  while I <= N do
+  begin
+    if AText[I] = '''' then
+    begin
+      Result := Result + AText[I];
+      Inc(I);
+      while I <= N do
+      begin
+        Result := Result + AText[I];
+        if AText[I] = '''' then
+        begin
+          if (I < N) and (AText[I + 1] = '''') then
+          begin
+            Inc(I);
+            Result := Result + AText[I];
+            Inc(I);
+            Continue;
+          end;
+          Inc(I);
+          Break;
+        end;
+        Inc(I);
+      end;
+    end
+    else if (I < N) and (AText[I] = '/') and (AText[I + 1] = '/') then
+    begin
+      while (I <= N) and not (AText[I] in [#10, #13]) do
+        Inc(I);
+    end
+    else if AText[I] = '{' then
+    begin
+      Inc(I);
+      while (I <= N) and (AText[I] <> '}') do
+        Inc(I);
+      if I <= N then
+        Inc(I);
+    end
+    else if (I < N) and (AText[I] = '(') and (AText[I + 1] = '*') then
+    begin
+      Inc(I, 2);
+      while (I < N) and not ((AText[I] = '*') and (AText[I + 1] = ')')) do
+        Inc(I);
+      if I < N then
+        Inc(I, 2);
+    end
+    else
+    begin
+      Result := Result + AText[I];
+      Inc(I);
+    end;
+  end;
+end;
+
+function FindFacadeSource: string;
+begin
+  if Exists('src/code888.tui.facade.pas') then
+    Exit('src/code888.tui.facade.pas');
+  if Exists('../src/code888.tui.facade.pas') then
+    Exit('../src/code888.tui.facade.pas');
+  if Exists('../../src/code888.tui.facade.pas') then
+    Exit('../../src/code888.tui.facade.pas');
+  if Exists('../../../src/code888.tui.facade.pas') then
+    Exit('../../../src/code888.tui.facade.pas');
+  Result := '';
+end;
+
+function TryLoadFacade(out APath, AText: string): Boolean;
+begin
+  APath := FindFacadeSource;
+  if APath = '' then
+    Exit(False);
+  try
+    AText := ReadFileText(APath);
+    Result := True;
+  except
+    AText := '';
+    Result := False;
+  end;
+end;
+
+function CountSubStr(const AText, ASub: string): Integer;
+var
+  I, LSub, LText: Integer;
+  LC, UC: string;
+begin
+  Result := 0;
+  LSub := System.Length(ASub);
+  LText := System.Length(AText);
+  if (LSub = 0) or (LText < LSub) then
+    Exit;
+  LC := LowerCase(AText);
+  UC := LowerCase(ASub);
+  if UC = 't.test(' then
+  begin
+    I := 1;
+    while I <= LText - 4 do
+    begin
+      if (LC[I] = '.') and (LC[I + 1] = 't') and (LC[I + 2] = 'e') and
+        (LC[I + 3] = 's') and (LC[I + 4] = 't') then
+      begin
+        Inc(Result);
+        Inc(I, 5);
+      end
+      else
+        Inc(I);
+    end;
+    Exit;
+  end;
+  I := 1;
+  while I <= LText - LSub + 1 do
+  begin
+    if System.Copy(AText, I, LSub) = ASub then
+    begin
+      Inc(Result);
+      Inc(I, LSub);
+    end
+    else
+      Inc(I);
+  end;
+end;
+
+{ 门测自证：白名单逻辑本身能拦深单元（非空断言，防门测恒绿）。 }
+procedure TestFacadeGateCatchesDeep;
+begin
+  CheckTrue(FacadeUsesAllowed('code888.config'), 'config allowed');
+  CheckTrue(FacadeUsesAllowed('code888.tui.launch'), 'launch allowed');
+  CheckTrue(FacadeUsesAllowed('code888.tui.loop'), 'loop allowed');
+  CheckTrue(FacadeUsesAllowed('code888.tui.app'), 'app allowed');
+  CheckTrue(FacadeUsesAllowed('code888.tui.port'), 'port allowed');
+  CheckTrue(FacadeUsesAllowed('code888.tui.theme'), 'theme allowed');
+  CheckTrue(FacadeUsesAllowed('code888.tui.launch.policy'), 'launch subunit prefix allowed');
+  CheckTrue(FacadeUsesAllowed('code888.tui.app.view'), 'app subunit prefix allowed');
+  CheckFalse(FacadeUsesAllowed('code888.tui.render'), 'render intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.session'), 'session intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.runtimeport'), 'runtimeport intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.runtimeport.cells'), 'cells intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.tree'), 'tree intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.scrollback'), 'scrollback intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.scrollback.projection'), 'projection intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.blockrender'), 'blockrender intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.complete'), 'complete intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.tui.dirty'), 'dirty intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.session'), 'session unit intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.workspace.git'), 'workspace intercepted');
+  CheckFalse(FacadeUsesAllowed('code888.runtime'), 'runtime intercepted');
+end;
+
+{ 白名单 grep 等价：`grep -n "^  code888" facade` 每行必含六族其一。 }
+procedure TestFacadeUsesWhitelist;
+var
+  LPath, LText, LStripped, LLine, LUnit, LMsg: string;
+  LPos, LNext, LCount: Integer;
+begin
+  if not TryLoadFacade(LPath, LText) then
+  begin
+    CheckTrue(False, 't08: facade source found (tried src prefixes)');
+    Exit;
+  end;
+  CheckTrue(System.Length(LText) > 0, 't08: facade source non-empty: ' + LPath);
+  LStripped := StripPascalComments(LText);
+  LCount := 0;
+  LPos := 1;
+  while LPos <= System.Length(LStripped) do
+  begin
+    LNext := LPos;
+    while (LNext <= System.Length(LStripped)) and (LStripped[LNext] <> #10) do
+      Inc(LNext);
+    LLine := System.Copy(LStripped, LPos, LNext - LPos);
+    if (System.Length(LLine) > 0) and (LLine[System.Length(LLine)] = #13) then
+      System.Delete(LLine, System.Length(LLine), 1);
+    if (System.Length(LLine) >= 9) and (System.Copy(LLine, 1, 9) = '  code888') then
+    begin
+      Inc(LCount);
+      LUnit := ExtractFacadeUnit(LLine);
+      if not FacadeUsesAllowed(LUnit) then
+        LMsg := LMsg + '[' + LUnit + ']';
+    end;
+    LPos := LNext + 1;
+  end;
+  CheckTrue(LMsg = '', 't08 whitelist allows all, bad=' + LMsg + ' path=' + LPath);
+  CheckTrue(LCount >= 3, 't08: facade keeps interface(2)+impl(1) code888 uses');
+  CheckTrue(LCount <= 6, 't08: facade stays thin (<=6 code888 uses)');
+end;
+
+{ 深单元直调用拦截：剥注释后全限定深名前缀零检出。 }
+procedure TestFacadeNoDeepDirect;
+var
+  LPath, LText, LStripped: string;
+begin
+  if not TryLoadFacade(LPath, LText) then
+  begin
+    CheckTrue(False, 't08: facade source found');
+    Exit;
+  end;
+  LStripped := StripPascalComments(LText);
+  CheckTrue(Pos('code888.tui.render', LStripped) = 0, 'no render direct');
+  CheckTrue(Pos('code888.tui.session', LStripped) = 0, 'no session direct');
+  CheckTrue(Pos('code888.session', LStripped) = 0, 'no session unit direct');
+  CheckTrue(Pos('code888.tui.runtimeport', LStripped) = 0, 'no runtimeport direct');
+  CheckTrue(Pos('code888.tui.tree', LStripped) = 0, 'no tree direct');
+  CheckTrue(Pos('code888.tui.scrollback', LStripped) = 0, 'no scrollback direct');
+  CheckTrue(Pos('code888.tui.blockrender', LStripped) = 0, 'no blockrender direct');
+  CheckTrue(Pos('code888.tui.complete', LStripped) = 0, 'no complete direct');
+  CheckTrue(Pos('code888.tui.dirty', LStripped) = 0, 'no dirty direct');
+  CheckTrue(Pos('code888.workspace', LStripped) = 0, 'no workspace direct');
+  CheckTrue(Pos('code888.runtime', LStripped) = 0, 'no runtime direct');
+end;
+
+{ 窄面：接口仅一例程 LaunchTui + 主题窄类型，无深类型泄漏。 }
+procedure TestFacadeNarrowSurface;
+var
+  LPath, LText, LStripped, LIfText: string;
+  LIfPos, LImplPos, LFuncCount: Integer;
+begin
+  if not TryLoadFacade(LPath, LText) then
+  begin
+    CheckTrue(False, 't08: facade source found');
+    Exit;
+  end;
+  LStripped := StripPascalComments(LText);
+  LIfPos := Pos('interface', LStripped);
+  LImplPos := Pos('implementation', LStripped);
+  CheckTrue((LIfPos > 0) and (LImplPos > LIfPos), 'facade has interface/implementation');
+  if (LIfPos = 0) or (LImplPos <= LIfPos) then
+    Exit;
+  LIfText := System.Copy(LStripped, LIfPos, LImplPos - LIfPos);
+  CheckTrue(Pos('function LaunchTui(', LIfText) > 0, 'narrow: exposes LaunchTui');
+  CheckTrue(Pos('TTuiThemeId', LIfText) > 0, 'narrow: exposes theme id');
+  LFuncCount := CountSubStr(LIfText, 'function ') + CountSubStr(LIfText, 'procedure ');
+  CheckEqual(Int64(1), Int64(LFuncCount), 'facade exposes single routine LaunchTui');
+  CheckTrue(Pos('TuiSession', LIfText) = 0, 'no session type leak');
+  CheckTrue(Pos('TuiAppLoop', LIfText) = 0, 'no loop type leak');
+  CheckTrue(Pos('TRuntimeBridge', LIfText) = 0, 'no bridge leak');
+  CheckTrue(Pos('TBuffer', LIfText) = 0, 'no buffer leak');
+  CheckTrue(Pos('TScrollback', LIfText) = 0, 'no scrollback leak');
+  CheckTrue(Pos('code888.tui.launch.LaunchTui', LStripped) > 0, 'thin forward to launch');
+end;
+
+{ t18b 聚合实现见上 const 清单；下为路径解析与门测（复用 Exists/ReadFileText/
+  StripPascalComments/CountSubStr 单遍扫描零二次拷贝；失败即红）。 }
+
+function FindTuiGatePath(const AName: string): string;
+begin
+  if Exists('tests/tui/' + AName) then
+    Exit('tests/tui/' + AName);
+  if Exists('../tests/tui/' + AName) then
+    Exit('../tests/tui/' + AName);
+  if Exists('../../tests/tui/' + AName) then
+    Exit('../../tests/tui/' + AName);
+  if Exists('../../../tests/tui/' + AName) then
+    Exit('../../../tests/tui/' + AName);
+  Result := '';
+end;
+
+function TryLoadGate(const AName: string; out APath, AText: string): Boolean;
+begin
+  APath := FindTuiGatePath(AName);
+  if APath = '' then
+    Exit(False);
+  try
+    AText := ReadFileText(APath);
+    Result := True;
+  except
+    AText := '';
+    Result := False;
+  end;
+end;
+
+{ 27 lpr 全在 + 均为真门测（TTestSuite + ≥1 T.Test + Halt(1) 失败信号，经剥注释防注释充数）。 }
+procedure TestTuiGates27Lpr;
+var
+  I: Integer;
+  LPath, LText, LStripped: string;
+  LFound: Integer;
+begin
+  LFound := 0;
+  for I := Low(kTuiGateLprs) to High(kTuiGateLprs) do
+  begin
+    if not TryLoadGate(kTuiGateLprs[I], LPath, LText) then
+    begin
+      CheckTrue(False, 't18b: gate found: ' + kTuiGateLprs[I]);
+      Continue;
+    end;
+    CheckTrue(System.Length(LText) > 0, 't18b: gate non-empty: ' + kTuiGateLprs[I]);
+    LStripped := StripPascalComments(LText);
+    CheckTrue(Pos('TTestSuite', LStripped) > 0, 't18b: has suite: ' + kTuiGateLprs[I]);
+    CheckTrue(CountSubStr(LStripped, 'T.Test(') >= 1, 't18b: has case: ' + kTuiGateLprs[I]);
+    CheckTrue(Pos('Halt(1)', LStripped) > 0, 't18b: fail signal: ' + kTuiGateLprs[I]);
+    Inc(LFound);
+  end;
+  CheckEqual(Int64(27), Int64(LFound), 't18b: 27 lpr gates aggregated');
+end;
+
+{ 3 编译单元全在 + 可编译形状（unit + interface/implementation，经剥注释）。 }
+procedure TestTuiGateHelpers3;
+var
+  I: Integer;
+  LPath, LText, LStripped: string;
+  LFound: Integer;
+begin
+  LFound := 0;
+  for I := Low(kTuiGateHelpers) to High(kTuiGateHelpers) do
+  begin
+    if not TryLoadGate(kTuiGateHelpers[I], LPath, LText) then
+    begin
+      CheckTrue(False, 't18b: helper found: ' + kTuiGateHelpers[I]);
+      Continue;
+    end;
+    CheckTrue(System.Length(LText) > 0, 't18b: helper non-empty: ' + kTuiGateHelpers[I]);
+    LStripped := StripPascalComments(LText);
+    CheckTrue(Pos('unit tuitest.', LStripped) > 0, 't18b: helper unit: ' + kTuiGateHelpers[I]);
+    CheckTrue(Pos('interface', LStripped) > 0, 't18b: helper interface: ' + kTuiGateHelpers[I]);
+    CheckTrue(Pos('implementation', LStripped) > 0, 't18b: helper impl: ' + kTuiGateHelpers[I]);
+    Inc(LFound);
+  end;
+  CheckEqual(Int64(3), Int64(LFound), 't18b: 3 helper units aggregated');
+end;
+
 begin
   T := TTestSuite.Create('runner');
   T.Test('dirty merges', @TestDirtyMerge);
   T.Test('Pump zero blocking 100 pumps <5ms', @TestPumpZeroBlocking);
+  T.Test('t08 facade gate catches deep', @TestFacadeGateCatchesDeep);
+  T.Test('t08 facade uses whitelist', @TestFacadeUsesWhitelist);
+  T.Test('t08 facade no deep direct', @TestFacadeNoDeepDirect);
+  T.Test('t08 facade narrow surface', @TestFacadeNarrowSurface);
+  T.Test('t18b 27 lpr gates aggregated', @TestTuiGates27Lpr);
+  T.Test('t18b 3 helper units aggregated', @TestTuiGateHelpers3);
   if not T.Run then
     Halt(1);
 end.

@@ -8,14 +8,13 @@ program test_tree;
 uses
   nextpas.core.test,
   nextpas.core.tui.base,
-  nextpas.core.tui.buffer,
-  nextpas.core.tui.cell,
   nextpas.core.text.conv,
   nextpas.core.text.width,
   code888.protocol,
   code888.session,
   code888.tui.scrollback,
   code888.tui.scrollback.types,
+  code888.tui.scrollback.projection,
   code888.tui.scrollback.viewport,
   code888.tui.selection,
   code888.tui.tree;
@@ -113,8 +112,11 @@ procedure TestBlockSpans;
 var
   TR: TResponseTree;
   I: Integer;
+  LSnap: TSessionSnapshot;
 begin
-  TR := TuiBuildTree(FullSnap);
+  { t18a 单源：块区间经 projection.MessageBlockCount 派生（tree 仅依赖 projection/types 纯面，不依赖 Model/viewport 实现） }
+  LSnap := FullSnap;
+  TR := TuiBuildTree(LSnap);
   { 块序：u1(1) a1(1) a2(tool_use 仅 pkToolUse→1) t1(1) a3(空 final→0，倒置) }
   { a3 空 final 无块：BlockFirst=4 > BlockLast=3（倒置区间；S42 统计按 span 计 0） }
   CheckEqual(0, TR.Nodes[0].BlockFirst, 'root first');
@@ -125,6 +127,12 @@ begin
   CheckEqual(4, TR.Nodes[4].BlockFirst, 'a3 inverted first');
   CheckEqual(3, TR.Nodes[4].BlockLast, 'a3 inverted last');
   CheckTrue(TR.Nodes[1].BlockFirst = 1, 'commentary block first');
+  { 单源直证：树跨度 = projection 单源逐消息块数累加（u1=1+a1=1+a2=1+t1=1 → a3 首块=4） }
+  CheckEqual(MessageBlockCount(LSnap.Messages[0]) +
+    MessageBlockCount(LSnap.Messages[1]) +
+    MessageBlockCount(LSnap.Messages[2]) +
+    MessageBlockCount(LSnap.Messages[3]), TR.Nodes[4].BlockFirst,
+    'projection single source');
   for I := 0 to TR.NodeCount - 1 do
     if I > 0 then
       CheckTrue(TR.Nodes[I].BlockFirst >= TR.Nodes[I - 1].BlockFirst,
@@ -274,7 +282,8 @@ begin
   CheckTrue(Pos('Enter 展开', TR.Summary(0)) > 0, 'summary hint');
 end;
 
-{ 树级折叠视口映射：FoldTree 派生 TreeSpans → ViewportLinesFold 1 行摘要 }
+{ 树级折叠视口映射：FoldTree 派生 TreeSpans → ViewportLinesFold 1 行摘要；
+  t18a：经 Model 薄编排 + viewport 单源（TreeSpans 纯面），tree 不直调 Model 实现 }
 procedure TestTreeFoldViewport;
 var
   M: TScrollbackModel;

@@ -1,6 +1,6 @@
 program test_blockrender;
 
-{ M13 S14a — 块渲染器体系门测：SubKind 判定、注册表分发、内置渲染器行流。}
+{ M13 S14a + t05 — 块渲染器体系门测：SubKind 枚举、注册表分发/注入/注销、内置行流。}
 
 {$I nextpas.core.settings.inc}
 
@@ -9,7 +9,6 @@ uses
   nextpas.core.tui.style,
   code888.protocol,
   code888.tui.theme,
-  code888.tui.scrollback,
   code888.tui.scrollback.types,
   code888.tui.blockrender;
 
@@ -32,28 +31,35 @@ end;
 { SubKind 判定：调用统一 tool；diff 内容特征；thinking }
 procedure TestSubKind;
 begin
-  CheckEqual('tool',
-    SubKindOf(MakeBlock(sbToolCall, 'WriteFile', ['▶ WriteFile'])),
+  CheckTrue(SubKindOf(MakeBlock(sbToolCall, 'WriteFile', ['▶ WriteFile'])) = bskTool,
     'WriteFile call → tool');
-  CheckEqual('tool',
-    SubKindOf(MakeBlock(sbToolCall, 'ReadFile', ['▶ ReadFile'])),
+  CheckTrue(SubKindOf(MakeBlock(sbToolCall, 'ReadFile', ['▶ ReadFile'])) = bskTool,
     'ReadFile call → tool');
-  CheckEqual('tool',
-    SubKindOf(MakeBlock(sbToolCall, 'bash', ['▶ bash'])), 'bash → tool');
-  CheckEqual('text',
-    SubKindOf(MakeBlock(sbAgent, '', ['hello'])), 'agent → text');
-  CheckEqual('thinking',
-    SubKindOf(MakeBlock(sbAgent, 'thinking', ['reasoning'])), 'thinking marker');
-  CheckEqual('diff',
-    SubKindOf(MakeBlock(sbToolResult, '', ['--- a/f', '+++ b/f', '@@ -1,2 +1,2 @@'])),
+  CheckTrue(SubKindOf(MakeBlock(sbToolCall, 'bash', ['▶ bash'])) = bskTool,
+    'bash → tool');
+  CheckTrue(SubKindOf(MakeBlock(sbAgent, '', ['hello'])) = bskText,
+    'agent → text');
+  CheckTrue(SubKindOf(MakeBlock(sbAgent, 'thinking', ['reasoning'])) = bskThinking,
+    'thinking marker');
+  CheckTrue(SubKindOf(MakeBlock(sbToolResult, '', ['--- a/f', '+++ b/f', '@@ -1,2 +1,2 @@'])) = bskDiff,
     'diff markers');
-  CheckEqual('tool',
-    SubKindOf(MakeBlock(sbToolResult, '', ['plain output'])), 'no markers → tool');
-  CheckEqual('text',
-    SubKindOf(MakeBlock(sbUser, '', ['q'])), 'user → text');
+  CheckTrue(SubKindOf(MakeBlock(sbToolResult, '', ['plain output'])) = bskTool,
+    'no markers → tool');
+  CheckTrue(SubKindOf(MakeBlock(sbUser, '', ['q'])) = bskText,
+    'user → text');
+  CheckTrue(SubKindOf(MakeBlock(sbImage, '', ['x'])) = bskImage,
+    'image kind → image');
+  { 枚举转串（调试面；通配 ↔ ''） }
+  CheckEqual('tool', BlockSubKindToStr(bskTool), 'toStr tool');
+  CheckEqual('text', BlockSubKindToStr(bskText), 'toStr text');
+  CheckEqual('thinking', BlockSubKindToStr(bskThinking), 'toStr thinking');
+  CheckEqual('diff', BlockSubKindToStr(bskDiff), 'toStr diff');
+  CheckEqual('mermaid', BlockSubKindToStr(bskMermaid), 'toStr mermaid');
+  CheckEqual('image', BlockSubKindToStr(bskImage), 'toStr image');
+  CheckEqual('', BlockSubKindToStr(bskAny), 'toStr any empty');
 end;
 
-{ 注册表分发：未命中 → 默认；注册后命中；(Kind,'') 通配 }
+{ 注册表分发：未命中 → 默认；注册后命中；(Kind,bskAny) 通配 }
 function CustomRender(const AB: TScrollbackBlock): TBlockRenderLineArray;
 begin
   Result := nil;
@@ -62,27 +68,122 @@ begin
   Result[0].Hint := blhHeader;
 end;
 
-procedure TestDispatch;
+procedure TestDispatchIsolated;
+var
+  R: TBlockRegistry;
+  D: TBlockDispatch;
+begin
+  R := CreateBlockRegistry;
+  try
+    CheckEqual(Int64(0), Int64(R.Count), 'fresh empty');
+    D := R.Dispatch(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
+    CheckTrue(D.SubKind = bskTool, 'default dispatch subkind');
+    CheckEqual('▶ bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'default dispatch renderer');
+    D := R.Dispatch(MakeBlock(sbAgent, '', ['hi']));
+    CheckEqual('hi', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'text default');
+    { 自定义注册：精确 (Kind, SubKind) }
+    R.Register(sbToolCall, bskTool, @CustomRender);
+    CheckEqual(Int64(1), Int64(R.Count), 'one entry');
+    D := R.Dispatch(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
+    CheckEqual('custom:bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'registered exact subkind');
+    { 通配注册匹配 (Kind, bskAny) }
+    R.Register(sbAgent, bskAny, @CustomRender);
+    D := R.Dispatch(MakeBlock(sbAgent, '', ['hi']));
+    CheckEqual('custom:', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'registered wildcard');
+    { 通配覆盖同 Kind 不同 SubKind（thinking 同命中） }
+    D := R.Dispatch(MakeBlock(sbAgent, 'thinking', ['r']));
+    CheckTrue(D.SubKind = bskThinking, 'wildcard keeps subkind');
+    CheckEqual('custom:thinking', D.Renderer(MakeBlock(sbAgent, 'thinking', ['r']))[0].Text, 'wildcard hits thinking too');
+    { 其他 Kind 不受影响 }
+    D := R.Dispatch(MakeBlock(sbUser, '', ['q']));
+    CheckEqual('q', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text,
+      'unregistered kind default');
+    { 注销：精确条目移除后回落内置 }
+    CheckTrue(R.Unregister(sbToolCall, bskTool), 'unregister hit');
+    D := R.Dispatch(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
+    CheckEqual('▶ bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'fallback after unregister');
+    CheckFalse(R.Unregister(sbToolCall, bskTool), 'unregister miss false');
+    R.Clear;
+    CheckEqual(Int64(0), Int64(R.Count), 'clear empties');
+    D := R.Dispatch(MakeBlock(sbAgent, '', ['hi']));
+    CheckEqual('hi', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'clear restores builtin');
+    { 显式注入与默认单例隔离：显式注册不污染全局 }
+    R.Register(sbUser, bskText, @CustomRender);
+    D := DispatchBlock(MakeBlock(sbUser, '', ['q']));
+    CheckEqual('q', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text,
+      'explicit registry isolated from default');
+  finally
+    FreeBlockRegistry(R);
+  end;
+  CheckTrue(R = nil, 'free nils var');
+end;
+
+procedure TestGlobalRegistry;
 var
   D: TBlockDispatch;
 begin
-  D := DispatchBlock(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
-  CheckEqual('tool', D.SubKind, 'default dispatch subkind');
-  CheckEqual('▶ bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'default dispatch renderer');
-  D := DispatchBlock(MakeBlock(sbAgent, '', ['hi']));
-  CheckEqual('hi', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'text default');
-  { 自定义注册：精确 (Kind, SubKind) }
-  RegisterBlockRenderer(sbToolCall, 'tool', @CustomRender);
-  D := DispatchBlock(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
-  CheckEqual('custom:bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'registered exact subkind');
-  { 通配注册匹配 (Kind, '') }
-  RegisterBlockRenderer(sbAgent, '', @CustomRender);
-  D := DispatchBlock(MakeBlock(sbAgent, '', ['hi']));
-  CheckEqual('custom:', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'registered wildcard');
-  { 其他 Kind 不受影响 }
+  { t18a 新窄口：显式 Registry + DispatchBlockIn 单源；全局单例仅存量委托 }
+  RegisterBlockRenderer(sbUser, bskText, @CustomRender);
+  try
+    D := DispatchBlock(MakeBlock(sbUser, '', ['q']));
+    CheckEqual('custom:', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text, 'global exact hit');
+  finally
+    CheckTrue(UnregisterBlockRenderer(sbUser, bskText), 'global unregister');
+  end;
   D := DispatchBlock(MakeBlock(sbUser, '', ['q']));
   CheckEqual('q', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text,
-    'unregistered kind default');
+    'global fallback after unregister');
+  CheckFalse(UnregisterBlockRenderer(sbUser, bskText), 'global unregister miss');
+end;
+
+{ COMPAT 一版：旧串注册转发（下一 Phase 移除）；新代码用枚举 + 显式 Registry + DispatchBlockIn }
+procedure TestCompatString;
+var
+  D: TBlockDispatch;
+begin
+  RegisterBlockRenderer(sbToolCall, 'tool', @CustomRender); // COMPAT: 旧串一版转发
+  try
+    D := DispatchBlock(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
+    CheckEqual('custom:bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'compat exact string');
+  finally
+    CheckTrue(UnregisterBlockRenderer(sbToolCall, bskTool), 'compat cleanup exact');
+  end;
+  RegisterBlockRenderer(sbAgent, '', @CustomRender); // COMPAT: 旧串通配一版转发
+  try
+    D := DispatchBlock(MakeBlock(sbAgent, '', ['hi']));
+    CheckEqual('custom:', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'compat wildcard empty');
+  finally
+    CheckTrue(UnregisterBlockRenderer(sbAgent, bskAny), 'compat cleanup wildcard');
+  end;
+  RegisterBlockRenderer(sbToolCall, 'file_write', @CustomRender); // COMPAT: 不可达旧串折叠为 tool 一版
+  try
+    D := DispatchBlock(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
+    CheckEqual('custom:bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'compat file_write folds to tool');
+  finally
+    CheckTrue(UnregisterBlockRenderer(sbToolCall, bskTool), 'compat cleanup folded');
+  end;
+end;
+
+procedure TestNilAndLifecycle;
+var
+  R: TBlockRegistry;
+  D: TBlockDispatch;
+begin
+  R := nil;
+  FreeBlockRegistry(R);
+  CheckTrue(R = nil, 'free nil safe');
+  R := CreateBlockRegistry;
+  try
+    CheckTrue(R <> nil, 'create non-nil');
+    R.Clear;
+    CheckEqual(Int64(0), Int64(R.Count), 'clear on empty');
+    CheckFalse(R.Unregister(sbAgent, bskText), 'unregister empty false');
+  finally
+    FreeBlockRegistry(R);
+  end;
+  D := DispatchBlockIn(nil, MakeBlock(sbToolCall, 'bash', ['▶ bash']));
+  CheckTrue(D.SubKind = bskTool, 'nil registry builtin subkind');
+  CheckEqual('▶ bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'nil registry builtin renderer');
 end;
 
 { 内置渲染器行流：text / tool 头弱化 / thinking 标记+弱化 }
@@ -108,7 +209,7 @@ begin
   CheckTrue(F[1].Hint = blhDim, 'thinking body dim');
 end;
 
-{ diff 渲染器：头行 + 逐行染色（+/-/@@）；file_* 头行强调 }
+{ diff 渲染器：头行 + 逐行染色（+/-/@@）；file 系头行强调 }
 procedure TestDiffAndFile;
 var
   F: TBlockRenderLineArray;
@@ -140,14 +241,14 @@ var
 begin
   B := MakeBlock(sbToolResult, '', ['Read x · 2 lines', 'l1', 'l2']);
   B.ToolName := 'ReadFile';
-  CheckEqual('tool', SubKindOf(B), 'typed result → tool');
+  CheckTrue(SubKindOf(B) = bskTool, 'typed result → tool');
   F := RenderToolBlock(B);
   CheckTrue(F[0].Hint = blhDim, 'typed summary dim');
   CheckTrue(F[1].Hint = blhNormal, 'typed body normal');
   B := MakeBlock(sbToolResult, '',
     ['Diff HEAD · 1 hunks · +1/-0', '@@ -1,1 +1,2 @@', '+a']);
   B.ToolName := 'GitDiff';
-  CheckEqual('diff', SubKindOf(B), 'typed markers → diff');
+  CheckTrue(SubKindOf(B) = bskDiff, 'typed markers → diff');
   F := RenderDiffBlock(B);
   CheckTrue(F[0].Hint = blhDim, 'diff summary dim');
   CheckTrue(F[1].Hint = blhDiffInfo, 'hunk still colored');
@@ -172,22 +273,25 @@ var
 begin
   B := MakeBlock(sbAgent, '', ['pre', '```mermaid', 'graph TD',
     '  A --> B', '```', 'post']);
-  CheckEqual('mermaid', SubKindOf(B), 'fence → mermaid subkind');
+  CheckTrue(SubKindOf(B) = bskMermaid, 'fence → mermaid subkind');
   B := MakeBlock(sbAgent, '', ['no fence here']);
-  CheckEqual('text', SubKindOf(B), 'no fence → text');
+  CheckTrue(SubKindOf(B) = bskText, 'no fence → text');
   B := MakeBlock(sbAgent, 'thinking', ['```mermaid']);
-  CheckEqual('thinking', SubKindOf(B), 'thinking takes precedence');
+  CheckTrue(SubKindOf(B) = bskThinking, 'thinking takes precedence');
   { 渲染器透传 + hint }
   B := MakeBlock(sbAgent, '', ['ctx', '┌───┐', '│ A │']);
   CheckEqual(3, System.Length(RenderMermaidBlock(B)), 'pass-through rows');
   B := MakeBlock(sbUser, '', ['```mermaid']);
-  CheckEqual('text', SubKindOf(B), 'user kind not mermaid');
+  CheckTrue(SubKindOf(B) = bskText, 'user kind not mermaid');
 end;
 
 begin
-  T := TTestSuite.Create('tui block render (M13 S14a)');
+  T := TTestSuite.Create('tui block render (M13 S14a + t05 enum registry)');
   T.Test('subkind detect', @TestSubKind);
-  T.Test('registry dispatch', @TestDispatch);
+  T.Test('registry dispatch isolated', @TestDispatchIsolated);
+  T.Test('registry global delegate', @TestGlobalRegistry);
+  T.Test('registry compat string', @TestCompatString);
+  T.Test('registry nil + lifecycle', @TestNilAndLifecycle);
   T.Test('builtin renderers', @TestRenderers);
   T.Test('diff + file heads', @TestDiffAndFile);
   T.Test('toolname summary dim (D5)', @TestToolNameSummaryDim);
