@@ -22,13 +22,53 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.event,
   code888.protocol,
+  code888.session,
   code888.tui.layout,
   code888.tui.theme,
   code888.tui.port,
   code888.tui.keybinds,
   code888.tui.review,
+  code888.tui.scrollback.types,
+  code888.tui.scrollback.model,
+  code888.tui.selection,
+  code888.tui.slash,
+  code888.tui.render,
+  code888.tui.scroll,
+  code888.tui.tree,
+  code888.tui.complete,
+  code888.tui.statusproc,
   code888.tui.img,
   code888.tui.app.view;
+
+type
+  { 会话门面类型转出口（与叶单元同 underlying 类型；session 接口保留
+    叶单元直引保绿，此处别名仅供字段改名减少 churn，不作 uses 收敛口）。 }
+  TSessionTheme = code888.tui.theme.TTuiTheme;
+  TSessionModel = code888.tui.scrollback.model.TScrollbackModel;
+  TSessionRenderer = code888.tui.render.TScrollbackRenderer;
+  TSessionSelection = code888.tui.selection.TTextSelection;
+  TSessionSlashGroup = code888.tui.slash.TuiSlashGroup;
+  TSessionSlashGroupArray = code888.tui.slash.TuiSlashGroupArray;
+  TSessionCommandMeta = code888.tui.slash.TuiCommandMeta;
+  TSessionCommandMetaArray = code888.tui.slash.TuiCommandMetaArray;
+  TSessionScrollHit = code888.tui.scroll.TuiScrollHit;
+  TSessionScrollCtrl = code888.tui.scroll.TuiScrollCtrl;
+  TSessionScrollRegion = code888.tui.scroll.TuiScrollRegion;
+  TSessionRenderMermaid = code888.tui.scrollback.types.TRenderMermaid;
+  TSessionFoldOptions = code888.tui.scrollback.types.TScrollbackFoldOptions;
+  TSessionBlock = code888.tui.scrollback.types.TScrollbackBlock;
+  TSessionCompletionArray = code888.tui.complete.TCompletionEntryArray;
+  TSessionCompleteDirArray = code888.tui.complete.TDirEntryArray;
+  TSessionCompleteEntryArray = code888.tui.complete.TSessionEntryArray;
+  TSessionStatusRunner = code888.tui.statusproc.TStatusCmdRunner;
+  TSessionLayout = code888.tui.layout.TTuiLayout;
+  TSessionResponseTree = code888.tui.tree.TResponseTree;
+  TSessionNavTicks = code888.tui.tree.TNavTickArray;
+  TSessionReqState = code888.tui.scrollback.types.TReqSpanState;
+  TSessionDiffItem = code888.tui.tree.TuiDiffItem;
+  TSessionDiffStats = code888.tui.tree.TuiDiffStats;
+  TSessionKeybinds = code888.tui.keybinds.TKeybindMap;
+  TSessionRootIds = code888.tui.tree.TuiRootIdArray;
 
 procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
   out ABoxW, AX: Integer);
@@ -72,6 +112,25 @@ procedure SessionViewSetFixed(var AView: TTuiViewState);
 function SessionViewMapKey(const AKey: TKeyEvent; AViewH: Integer;
   const ABinds: TKeybindMap; out AAction: TTuiAction; out AArg: Int64;
   out AArgStr: string): Boolean;
+function SessionViewDefaultKeybinds: TKeybindMap;
+
+{ t17b：tree 构造窄口（session 不直引 tree 叶单元实现）。 }
+function SessionViewBuildTree(const ASnap: TSessionSnapshot): TResponseTree;
+
+{ t17b：mermaid 设置解析窄口（session 不直引 syntax 叶单元）。 }
+function SessionViewParseMermaid(const AValue: string): TRenderMermaid;
+
+{ t17b：selection 纯函数窄口（session 不直引 selection 叶单元）。 }
+function SessionViewSelNormalize(const ASel: TTextSelection): TTextSelection;
+function SessionViewSelText(const ALines: array of string;
+  const ASel: TTextSelection): string;
+procedure SessionViewSelBegin(var ASel: TTextSelection; const APos: TPosition);
+procedure SessionViewSelExtend(var ASel: TTextSelection; const APos: TPosition);
+procedure SessionViewSelClear(var ASel: TTextSelection);
+procedure SessionViewSelWord(const ALine: string; ACol: Integer;
+  out AStart, ALen: Integer);
+procedure SessionViewSelLine(const ALine: string; out AStart, ALen: Integer);
+function SessionViewSelPos(AX, AY: Integer): TPosition;
 
 { t17b：review 窄口（复核状态机/补丁/渲染/预览唯一入口）。 }
 procedure SessionViewReviewOpen(var S: TReviewState;
@@ -258,6 +317,67 @@ begin
   AArg := LMap.Arg;
   AArgStr := LMap.ArgStr;
   Result := LMap.Handled;
+end;
+
+function SessionViewDefaultKeybinds: TKeybindMap;
+begin
+  Result := DefaultKeybinds;
+end;
+
+function SessionViewBuildTree(const ASnap: TSessionSnapshot): TResponseTree;
+begin
+  Result := TuiBuildTree(ASnap);
+end;
+
+function SessionViewParseMermaid(const AValue: string): TRenderMermaid;
+begin
+  Result := ParseRenderMermaid(AValue);
+end;
+
+function SessionViewSelNormalize(const ASel: TTextSelection): TTextSelection;
+begin
+  Result := SelNormalize(ASel);
+end;
+
+function SessionViewSelText(const ALines: array of string;
+  const ASel: TTextSelection): string;
+begin
+  Result := SelText(ALines, ASel);
+end;
+
+procedure SessionViewSelBegin(var ASel: TTextSelection; const APos: TPosition);
+begin
+  SelBegin(ASel, APos);
+end;
+
+procedure SessionViewSelExtend(var ASel: TTextSelection; const APos: TPosition);
+begin
+  SelExtend(ASel, APos);
+end;
+
+procedure SessionViewSelClear(var ASel: TTextSelection);
+begin
+  SelClear(ASel);
+end;
+
+procedure SessionViewSelWord(const ALine: string; ACol: Integer;
+  out AStart, ALen: Integer);
+begin
+  SelWord(ALine, ACol, AStart, ALen);
+end;
+
+procedure SessionViewSelLine(const ALine: string; out AStart, ALen: Integer);
+begin
+  SelLine(ALine, AStart, ALen);
+end;
+
+function SessionViewSelPos(AX, AY: Integer): TPosition;
+begin
+  if AX < 0 then
+    AX := 0;
+  if AY < 0 then
+    AY := 0;
+  Result := PositionMake(Word(AX), Word(AY));
 end;
 
 procedure SessionViewReviewOpen(var S: TReviewState;

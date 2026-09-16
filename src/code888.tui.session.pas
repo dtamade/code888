@@ -5,8 +5,8 @@ unit code888.tui.session;
  *
  * 职责唯一：把「事件 → TuiDispatch（纯函数）→ 三区渲染（core buffer）」
  * 串成一个可单测整体。核心持有：
- *   - TScrollbackModel（虚拟 scrollback，S4）
- *   - TScrollbackRenderer（增量行渲染，S5）
+ *   - TSessionModel（虚拟 scrollback，S4）
+ *   - TSessionRenderer（增量行渲染，S5）
  *   - TTuiState（reducer 状态，S7）
  * 输出只有 TBuffer（由 core TFrame.Buffer 提供）；不碰终端、不碰 runtime。
  *
@@ -48,7 +48,12 @@ uses
     B113 门面唯一入口，实现节亦不直连 migration）；
     TTuiState 经 app，计时/视图经 app.status/app.view，动作/快照别名经 port。
     layout/scroll/tree/complete/statusproc 为叶类型窄导入
-    （app/port 未重导出，签名必需）。 }
+    （app/port 未重导出，签名必需）。
+    t17b 回退注记：曾试接口 uses 经 session.view 单面收敛（≤8），
+    但主题/投影/补全/slash/tree 等数十符号需直见，view 转出口
+    逐一重导出反而造大而全面；先回直引保绿，瘦身改走 facet 搬代码，
+    不再藏 uses。view 仅留 motion/dirty/link/img/clip/selection/
+    tree/mermaid 纯函数窄口转发。 }
   code888.tui.app,
   code888.tui.app.status,
   code888.tui.review,
@@ -59,7 +64,38 @@ uses
   code888.tui.tree,
   code888.tui.complete,
   code888.tui.statusproc,
+  code888.tui.session.view,
   code888.version;
+
+{ 会话窄口别名（TSession* 经 view facet 转出口；与叶单元直引同 underlying
+  类型，兼容；瘦身未走藏 uses 路线，字段改名保留减少 churn）。 }
+type
+  TSessionModel = code888.tui.session.view.TSessionModel;
+  TSessionRenderer = code888.tui.session.view.TSessionRenderer;
+  TSessionTheme = code888.tui.session.view.TSessionTheme;
+  TSessionSelection = code888.tui.session.view.TSessionSelection;
+  TSessionScrollHit = code888.tui.session.view.TSessionScrollHit;
+  TSessionScrollCtrl = code888.tui.session.view.TSessionScrollCtrl;
+  TSessionScrollRegion = code888.tui.session.view.TSessionScrollRegion;
+  TSessionLayout = code888.tui.session.view.TSessionLayout;
+  TSessionResponseTree = code888.tui.session.view.TSessionResponseTree;
+  TSessionNavTicks = code888.tui.session.view.TSessionNavTicks;
+  TSessionReqState = code888.tui.session.view.TSessionReqState;
+  TSessionDiffItem = code888.tui.session.view.TSessionDiffItem;
+  TSessionDiffStats = code888.tui.session.view.TSessionDiffStats;
+  TSessionRootIds = code888.tui.session.view.TSessionRootIds;
+  TSessionKeybinds = code888.tui.session.view.TSessionKeybinds;
+  TSessionSlashGroup = code888.tui.session.view.TSessionSlashGroup;
+  TSessionSlashGroupArray = code888.tui.session.view.TSessionSlashGroupArray;
+  TSessionCommandMeta = code888.tui.session.view.TSessionCommandMeta;
+  TSessionCommandMetaArray = code888.tui.session.view.TSessionCommandMetaArray;
+  TSessionRenderMermaid = code888.tui.session.view.TSessionRenderMermaid;
+  TSessionFoldOptions = code888.tui.session.view.TSessionFoldOptions;
+  TSessionBlock = code888.tui.session.view.TSessionBlock;
+  TSessionCompletionArray = code888.tui.session.view.TSessionCompletionArray;
+  TSessionCompleteDirArray = code888.tui.session.view.TSessionCompleteDirArray;
+  TSessionCompleteEntryArray = code888.tui.session.view.TSessionCompleteEntryArray;
+  TSessionStatusRunner = code888.tui.session.view.TSessionStatusRunner;
 
 const
   kScrollWheelLines = CODE888_TUI_SCROLL_WHEEL_LINES;              { S21 滚轮一次滚动行数（SCROLL §3；单源 CODE888_TUI_SCROLL_WHEEL_LINES） }
@@ -147,9 +183,6 @@ function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
 function ConfirmFeedbackOf(const APayload: string): string;
 
 type
-  { COMPAT: slash 分组数组单源见 code888.tui.slash；此处别名保留存量引用。 }
-  TuiSlashGroupArray = code888.tui.slash.TuiSlashGroupArray;
-
   { 刀 44：hover 目标（mkMoved 命中测试产物）。htMermaidButton =
     鼠标悬停在 mermaid affordance 的 [Copy Source] 按钮区间（渲染高亮）；
     htLink = 悬停在 OSC 8 链接 span（刀 46：scan 单写入者画 hover 样式）。 }
@@ -165,7 +198,7 @@ type
       快照守卫/衰减/hint/todo/confirm→session.state，
       输入分类/slash→session.input。
       公开面仅暴露装配必需签名，不透出 facet 内部状态。 }
-    FModel: TScrollbackModel;       { 只读投影源；owner }
+    FModel: TSessionModel;       { 只读投影源；owner }
     { K65/K66 流式渐进状态：在飞部分 assistant 思考/文本 + 最近快照存档
       （注入即重投影） }
     FStreamingThink: string;
@@ -182,34 +215,34 @@ type
     FT16TextLen: Integer;
     FT16Fast: Integer;
     FT16Full: Integer;
-    FRenderer: TScrollbackRenderer; { owner }
+    FRenderer: TSessionRenderer; { owner }
     FState: TTuiState;
-    FTheme: TTuiTheme;
+    FTheme: TSessionTheme;
     FViewH: Integer;                { 滚动区高（上次 Render 布局；PageUp 用） }
     FViewTop: Integer;              { 刀 45：滚动区屏幕首行（上次 Render 布局；
                                       tall TopPad=1 否则 0）——鼠标屏幕 Y → 视口 Y 换算基准 }
     { S13b 文本选择交互态（不进 reducer：临时鼠标状态，无命令语义） }
-    FSelection: TTextSelection;
+    FSelection: TSessionSelection;
     FSelActive: Boolean;
     FScrollDrag: Boolean;             { S21 滚动条拖拽会话中 }
-    FScrollDragHit: TuiScrollHit;    { S21 本次按下命中（mkUp 间保持） }
+    FScrollDragHit: TSessionScrollHit;    { S21 本次按下命中（mkUp 间保持） }
     FScrollbarActive: Boolean;        { S21 本帧滚动条可滚（visible<total） }
     FScrollbarTrack: TRect;           { S21 本帧槽位 rect（视口坐标：Y=0 = 滚动区首行；Render 记录） }
     FClickCount: Integer;           { 连击次数（双击=2 / 三击=3） }
     FLastClickMs: Int64;
     FLastDownPos: TPosition;
-    FScrollCtrl: TuiScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
-    FTree: TResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
+    FScrollCtrl: TSessionScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
+    FTree: TSessionResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
     FChromeRows: Int64;              { S46 展开 span 边框行滞留计数（跟随锚点） }
     FAnchorSlack: Int64;             { S46 跟随收敛余量（2E 高估的回扣；逐帧收敛） }
     FSlackGen: Int64;                { FAnchorSlack 对应模型世代（换代即清零） }
     FNavVisible: Boolean;            { D3 全局圈本帧可见（overlay；…”2 根 + 尺寸门） }
     FNavWasVisible: Boolean;         { D3 上帧可见（显隐跃迁清渲染缓存防残影） }
     FNavRect: TRect;                 { D3 环区（鼠标同系：X=buffer 列，Y=视口行） }
-    FNavTicks: TNavTickArray;        { D3 本帧 tick 表（桶→根位；跳转实时解析行号） }
+    FNavTicks: TSessionNavTicks;        { D3 本帧 tick 表（桶→根位；跳转实时解析行号） }
     FNavCurrent: Integer;            { D3 当前 tick（视口首行所在桶；-1 无） }
     FHoverNav: Integer;              { D3 hover tick（-1 无；mkMoved 变化重渲） }
-    FRootStates: array of TReqSpanState; { D3 请求窗/环终态缓存（节点下标索引；
+    FRootStates: array of TSessionReqState; { D3 请求窗/环终态缓存（节点下标索引；
       UpdateNavRing 每帧填充，span 循环同读——单源；Render 唯一入口） }
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
@@ -219,18 +252,18 @@ type
     FRecentLowerTitles: array of string;
     FModalSearchHits: array of Integer; { S43 搜索命中节点下标缓存（查询变更重建） }
     FModalDiffCands: array of Integer;   { S44 对比候选根下标（动作打开时重建） }
-    FModalDiffItems: array of TuiDiffItem; { S44 对比结果记录（选中后一次计算） }
-    FModalDiffStats: TuiDiffStats;       { S44 对比统计（与 items 同步重建） }
+    FModalDiffItems: array of TSessionDiffItem; { S44 对比结果记录（选中后一次计算） }
+    FModalDiffStats: TSessionDiffStats;       { S44 对比统计（与 items 同步重建） }
     { S33 输入框自动补全（session 私有交互态；不入 reducer）
       —— FCompletionDirs 目录条目由桥注入（TUI 不直接碰 fs） }
     FCompletionOpen: Boolean;
     FCompletionSel: Integer;
-    FCompletionEntries: TCompletionEntryArray;
-    FCompletionDirs: TDirEntryArray;
+    FCompletionEntries: TSessionCompletionArray;
+    FCompletionDirs: TSessionCompleteDirArray;
     FCompletionDirBase: string;          { 缓存目录基（'' = 根） }
     FCompletionDirPending: Boolean;      { 目录基已变，待桥注入 }
     FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
-    FCompletionSessions: TSessionEntryArray; { 最近会话（picker 同源） }
+    FCompletionSessions: TSessionCompleteEntryArray; { 最近会话（picker 同源） }
     { B4 todo 子视图选中（纯交互态，不入 reducer；UpdateTodo 后钳制；
       跨 turn 按原索引保持，锚 grok stable_id） }
     FTodoSel: Integer;
@@ -303,9 +336,9 @@ type
                                   事件时链接命中判定——滞后一帧自校正） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
     FAnimEnabled: Boolean;          { 动画开关（UX §1.1 可关；关闭→静态降级） }
-    { Wave 4 刀 16：全局键位表（默认=DefaultKeybinds；launch 经 SetKeybinds
+    { Wave 4 刀 16：全局键位表（默认=SessionViewDefaultKeybinds；launch 经 SetKeybinds
       注入 config；ApplyEvent 尾 + loop 快道经 TuiMapKeyBinds 查询） }
-    FKeybinds: TKeybindMap;
+    FKeybinds: TSessionKeybinds;
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
     { K102：状态行运行时态迁入 AState（/status reducer 真源；launch 经
       ApplyStatusLine 注入 config 初值） }
@@ -325,7 +358,7 @@ type
     FPreviewLines: TStringArray;
     { K103：外进程状态段 runner（单槽持久线程 + 决策核注入式；launch 注入
       Configure，loop 每 tick Pump 活性门 + ConsumeDisplay 变更才 Apply） }
-    FStatusRunner: TStatusCmdRunner;
+    FStatusRunner: TSessionStatusRunner;
     { S19：composer 多行编辑（core IInputEditor：undo/redo/选区/Shift+Enter 换行）。
       FState.Composer.Input 保留为镜像（dispatch 只读 Text/发送后清空） }
     FEditor: IInputEditor;
@@ -370,38 +403,38 @@ type
       ACol: Integer): Boolean;
     { 刀 44：渲染后置高亮——hover 落在 affordance 按钮 → 按钮段
       BOLD+UNDERLINED（锚 grok paint_diagram_affordances）。 }
-    procedure ApplyHoverHighlight(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure ApplyHoverHighlight(ABuf: TBuffer; const ALayout: TSessionLayout);
     { 刀 45：剥掉「上次实际加亮的按钮行」的修饰（FHoverBtnRow 渲染记账；
       纵向离开/滚动失效路径用——仍须验证该行还是 affordance 行，防覆写） }
-    procedure StripHoverButton(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure StripHoverButton(ABuf: TBuffer; const ALayout: TSessionLayout);
     { 刀 47：mermaid 节点 hover 高亮后置——每帧全量重写视口内所有节点
       span（命中节点盒加粗 / 其余剥粗；剥/加对称自愈、无旧行记账，与
       刀 46 链接 scan 同哲学）。hovered 节点按当前几何每帧重推导。 }
-    procedure ApplyNodeHoverHighlight(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure ApplyNodeHoverHighlight(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
     procedure ApplyMouseDrag(AX, AY: Integer);
     procedure ApplyMouseUp(ANowMs: Int64);
     { D3 全局圈：终态单源/环状态/overlay 绘制/命中/绝对跳根 }
-    function RootReqState(ARootNode, ALastRoot: Integer): TReqSpanState;
-    procedure UpdateNavRing(const ALayout: TTuiLayout);
-    procedure PaintNavRing(ABuf: TBuffer; const ALayout: TTuiLayout);
+    function RootReqState(ARootNode, ALastRoot: Integer): TSessionReqState;
+    procedure UpdateNavRing(const ALayout: TSessionLayout);
+    procedure PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
     function CircleTickAt(AX, AY: Integer): Integer;
     function JumpToRootPos(APos: Integer;
       out AEffects: array of TTuiEffect): Integer;
-    procedure RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderViewport(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderSubagentRow(ABuf: TBuffer; AX, ARow, AWidth: Integer;
       const ASub: TSubagentInfo);
-    procedure RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
-    function WorkbenchActive(const ALayout: TTuiLayout): Boolean;
-    procedure RenderWorkbenchFrame(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderTabbar(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderSubview(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderTodoView(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderPlanView(ABuf: TBuffer; const ALayout: TTuiLayout); { 刀 22 }
-    procedure RenderSubagentsView(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderHint(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TSessionLayout);
+    function WorkbenchActive(const ALayout: TSessionLayout): Boolean;
+    procedure RenderWorkbenchFrame(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderTabbar(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderSubview(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderTodoView(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderPlanView(ABuf: TBuffer; const ALayout: TSessionLayout); { 刀 22 }
+    procedure RenderSubagentsView(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S33 自动补全：候选重建/交互/渲染（纯函数筛；目录经桥注入） }
     procedure ComputeCompletion;
     function RefreshCompletion(out AEffects: array of TTuiEffect): Integer;
@@ -413,19 +446,19 @@ type
     procedure TodoSelSet(AIdx: Integer);
     procedure ClampTodoSel;
     procedure ApplyCompletionSelected;
-    procedure RenderCompletion(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure BuildSlashList(out AMatched: TuiCommandMetaArray;
-      out AGroups: TuiSlashGroupArray; out ASelIdx: Integer);
+    procedure RenderCompletion(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure BuildSlashList(out AMatched: TSessionCommandMetaArray;
+      out AGroups: TSessionSlashGroupArray; out ASelIdx: Integer);
     function SlashSelName: string;
     function SlashMatchCount: Integer;
-    procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
-    procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
     function WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
       const AName: string; const AHits: array of Integer): Integer;
     { S26 picker 小写列缓存重建（FRecentMetas 全量变更后调用；等长同步） }
     procedure RebuildPickerLowerCache;
   public
-    constructor Create(const ATheme: TTuiTheme);
+    constructor Create(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { 注入历史快照（会话加载/续跑） }
@@ -435,7 +468,7 @@ type
       这里触发 scrollback 模型重投影——off 去 affordance 行/auto·on 加回）。
       AValue = canonical 词（'auto'/'on'/'off'；非法回退 auto）。 }
     procedure ApplyRenderMermaid(const AValue: string);
-    function RenderMermaidMode: TRenderMermaid;
+    function RenderMermaidMode: TSessionRenderMermaid;
 
     { K102：瞬态反馈前插段写点提升 public——loop 的 efStatusNote 消费入口
       （/status 切换反馈），与刀 38 ApplyRenderMermaid 同构；复制（刀 50
@@ -469,7 +502,7 @@ type
     function RootIdAtRow0: string;
     function FoldRoot(AId: string): Boolean;
     { S41 折叠持久化投影：当前 FoldTree 根 Id 集（拷贝；改返回值不影响 State） }
-    function FoldTreeIds: TuiRootIdArray;
+    function FoldTreeIds: TSessionRootIds;
     { S41 折叠恢复：替换语义（非合并）——按当前树过滤（陈旧 Id 剔除、
       去重）后整体落回 FoldTree；空输入 = 清空（/new 跨会话残留收口） }
     procedure RestoreFoldIds(const AIds: array of string);
@@ -515,7 +548,7 @@ type
     { 刀 23：终端图像协议（loop 每帧同步；ipKitty → 图片块像素直传，
       其余 → 元数据文本降级） }
     procedure SetImageProtocol(const AProtocol: TImageProtocol);
-    property Model: TScrollbackModel read FModel;
+    property Model: TSessionModel read FModel;
 
     { S33b：/optimize 结果回填（桥异步完成 → UI 线程注入；
       成功替换 composer 全文（IInputEditor Undo 可恢复），失败保留原文 + 提示） }
@@ -557,22 +590,22 @@ type
     function ModalDiffCandidates(out V: array of Integer): Integer; { S44 候选下标拷贝 }
     function ModalDiffSelIndex: Integer; { S44 候选选中 getter（测试） }
     function ModalDiffItemCount: Integer; { S44 记录数（测试/渲染） }
-    function ModalDiffStatsGetter: TuiDiffStats; { S44 统计镜像（测试） }
+    function ModalDiffStatsGetter: TSessionDiffStats; { S44 统计镜像（测试） }
     function ModalDiffResSelIndex: Integer; { S44 记录选中 getter（测试） }
     function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
-    procedure RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderModal(ABuf: TBuffer; const ALayout: TSessionLayout);
     { B3a confirm 模态：loop 经桥 PollConfirm 注入待决问询（开模态/换文本） }
     procedure SetConfirmPending(const ATool, AReason: string);
     function ConfirmOpen: Boolean;
     function ConfirmTool: string;
     function ConfirmReason: string;
-    procedure RenderConfirmBox(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S24 会话 picker：注入列表并打开（loop 经 efListSessions → 桥.ListRecent）。
       刀 62：ANow = 分组基准时刻（'' = 实现内现取 core time） }
     procedure SetRecentPicker(const AMetas: TSessionMetaArray;
       const ANow: string = '');
-    procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
     { Wave 4 刀 13：变更复核 overlay（/review 开；y/s/n/Esc + j/k/space；
       恢复经 OnReviewRestore 钩子（桥侧 reverse-patch 落盘），失败行内消息驻留） }
@@ -585,15 +618,15 @@ type
     function ApplyReviewDecision(
       out AEffects: array of TTuiEffect): Integer;
     function SelectedRecentId: string;
-    procedure RenderReviewOverlay(ABuf: TBuffer; const ALayout: TTuiLayout);
+    procedure RenderReviewOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
     { Wave 4 刀 13：transcript 预览（选中驱动加载 + id 缓存；测试直调） }
     procedure SetSessionHome(const AHome: string);
     procedure SetWorkRoot(const ARoot: string);
     { t15：复核只读桥注入（loop 装配桥实现；nil=复核 fail-closed 无仓能力） }
     procedure SetWorkspaceRead(const AReader: IWorkspaceRead);
-    { Wave 4 刀 16：全局键位表注入（launch 装配；默认 DefaultKeybinds） }
-    procedure SetKeybinds(const ABinds: TKeybindMap);
-    function Keybinds: TKeybindMap;
+    { Wave 4 刀 16：全局键位表注入（launch 装配；默认 SessionViewDefaultKeybinds） }
+    procedure SetKeybinds(const ABinds: TSessionKeybinds);
+    function Keybinds: TSessionKeybinds;
     procedure RefreshTranscriptPreview;
     function RecentPreviewRows: TStringArray;
     { 刀 62 内部：分组/滚动模型/两段式删除 }
@@ -618,11 +651,11 @@ type
       out ACur, ANew: string): Boolean;
     function PickerEditTextCommon: string;
     { S33 自动补全数据注入（loop 经桥；只读镜像） }
-    procedure SetCompletionDirs(const ABase: string; const ADirs: TDirEntryArray);
+    procedure SetCompletionDirs(const ABase: string; const ADirs: TSessionCompleteDirArray);
     procedure SetCompletionSessions(const ASessions: TSessionMetaArray);
     function CompletionOpen: Boolean;
     { 当前补全候选（只读；测试/桥层检查面板内容） }
-    function CompletionCandidates: TCompletionEntryArray;
+    function CompletionCandidates: TSessionCompletionArray;
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
     property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
@@ -677,7 +710,7 @@ type
     procedure ApplyStatusCommandOutput(const AText: string);
     function PumpStatusCommand(ANowSec: Double): Boolean;
     procedure RequestStatusRefresh;
-    property StatusRunner: TStatusCmdRunner read FStatusRunner;
+    property StatusRunner: TSessionStatusRunner read FStatusRunner;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
     { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
@@ -687,7 +720,7 @@ type
     procedure TryPasteClipboardImage;
     { 刀 21/46：链接扫描封装——tui.link 扫描由 session 封装，loop 仅经
       session 快照面访问，避免 loop 直链扫描域（分层收敛） }
-    function ScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
+    function ScanLinks(var ABuf: TBuffer; const ATheme: TSessionTheme;
       const ARoot, AHome: string; out AOverlay: TTuiLinkOverlay): Integer;
   end;
 
@@ -703,7 +736,6 @@ uses
   code888.tui.session.clipboard,
   code888.tui.session.picker,
   code888.tui.session.mermaid,
-  code888.tui.session.view,
   code888.tui.session.state,
   code888.tui.session.input,
   code888.tui.syntax;
@@ -721,12 +753,12 @@ end;
 
 { 浮层几何/截断单源见 code888.tui.session.view（渲染 facet 剥离）。 }
 
-constructor TuiSession.Create(const ATheme: TTuiTheme);
+constructor TuiSession.Create(const ATheme: TSessionTheme);
 begin
   inherited Create;
   FTheme := ATheme;
-  FModel := TScrollbackModel.Create;
-  FRenderer := TScrollbackRenderer.Create;
+  FModel := TSessionModel.Create;
+  FRenderer := TSessionRenderer.Create;
   FState := TuiStateInit;
   FDeleteArmSel := -1;
   FRecentScrollTop := 0;
@@ -749,7 +781,7 @@ begin
     as IInputEditor;
   FClipboard := cmNone;
   FAnimEnabled := True;
-  FKeybinds := DefaultKeybinds;
+  FKeybinds := SessionViewDefaultKeybinds;
   FImagePixels := False;
   FHoverX := -1;
   FHoverY := -1;
@@ -757,7 +789,7 @@ begin
   FHoverBtnRow := -1;
   FHoverLinkIdx := -1;
   FHoverNodeIdx := -1;
-  FScrollCtrl := TuiScrollCtrl.Create;
+  FScrollCtrl := TSessionScrollCtrl.Create;
   FChromeRows := 0;
   FAnchorSlack := 0;
   FSlackGen := -1;
@@ -898,7 +930,7 @@ begin
   { K65/K66：任何重投影统一携带在飞流式尾（turn 中 tool 事件等快照不丢尾块） }
   FModel.SetStreamTail(FStreamingThink, FStreamingText);
   FModel.ProjectSnapshot(ASnap);
-  FTree := TuiBuildTree(ASnap);
+  FTree := SessionViewBuildTree(ASnap);
   SessionViewSetFollow(FState.View);
   FState.View.Offset := 0;
   { S46：树重建 → 请求窗几何作废（跟随余量清零；t04 世代内聚——
@@ -959,10 +991,10 @@ end;
 
 procedure TuiSession.ApplyRenderMermaid(const AValue: string);
 begin
-  FModel.SetRenderMermaid(ParseRenderMermaid(AValue));
+  FModel.SetRenderMermaid(SessionViewParseMermaid(AValue));
 end;
 
-function TuiSession.RenderMermaidMode: TRenderMermaid;
+function TuiSession.RenderMermaidMode: TSessionRenderMermaid;
 begin
   Result := FState.Mermaid.Render;
 end;
@@ -1024,21 +1056,21 @@ begin
       AY := LAdj;
   if not FModel.ViewRowToLogicalPos(ViewRow0(FViewH), AY, AX, LRow, LCol) then
     Exit;
-  APos := PositionMake(LCol, LRow);
+  APos := SessionViewSelPos(LCol, LRow);
   Result := True;
 end;
 
 { 当前选区复制文本（逻辑行范围逐行取；行间 #10；空选区 ''） }
 function TuiSession.SelectedText: string;
 var
-  LSel: TTextSelection;
+  LSel: TSessionSelection;
   LLines: array of string;
   LCount, I, LFrom, LTo: Integer;
 begin
   Result := '';
   if not FSelection.Active then
     Exit;
-  LSel := SelNormalize(FSelection);
+  LSel := SessionViewSelNormalize(FSelection);
   LFrom := LSel.Anchor.Y;
   LTo := LSel.Head.Y;
   if (LFrom < 0) or (LTo >= FModel.LogicalLineCount) then
@@ -1047,7 +1079,7 @@ begin
   SetLength(LLines, LCount);
   for I := 0 to LCount - 1 do
     LLines[I] := FModel.LogicalLineText(LFrom + I);
-  Result := SelText(LLines, FSelection);
+  Result := SessionViewSelText(LLines, FSelection);
 end;
 
 { 按下：连击判定（<500ms 同位）→ 双击选词 / 三击选行 / 单击起选 }
@@ -1076,24 +1108,24 @@ begin
   case FClickCount of
     2:
       begin
-        SelWord(FModel.LogicalLineText(LP.Y), LP.X, LStart, LLen);
+        SessionViewSelWord(FModel.LogicalLineText(LP.Y), LP.X, LStart, LLen);
         if LLen > 0 then
         begin
-          SelBegin(FSelection, PositionMake(LStart, LP.Y));
-          SelExtend(FSelection, PositionMake(LStart + LLen - 1, LP.Y));
+          SessionViewSelBegin(FSelection, SessionViewSelPos(LStart, LP.Y));
+          SessionViewSelExtend(FSelection, SessionViewSelPos(LStart + LLen - 1, LP.Y));
           FSelActive := True;
         end;
       end;
     3:
       begin
-        SelLine(FModel.LogicalLineText(LP.Y), LStart, LLen);
-        SelBegin(FSelection, PositionMake(0, LP.Y));
-        SelExtend(FSelection,
-          PositionMake(System.Length(FModel.LogicalLineText(LP.Y)) - 1, LP.Y));
+        SessionViewSelLine(FModel.LogicalLineText(LP.Y), LStart, LLen);
+        SessionViewSelBegin(FSelection, SessionViewSelPos(0, LP.Y));
+        SessionViewSelExtend(FSelection,
+          SessionViewSelPos(System.Length(FModel.LogicalLineText(LP.Y)) - 1, LP.Y));
         FSelActive := True;
       end;
     else
-      SelBegin(FSelection, LP);
+      SessionViewSelBegin(FSelection, LP);
       FSelActive := True;
   end;
 end;
@@ -1107,7 +1139,7 @@ begin
     Exit;
   if not MouseToLogical(AX, AY, LP) then
     Exit;
-  SelExtend(FSelection, LP);
+  SessionViewSelExtend(FSelection, LP);
 end;
 
 { 释放：记录单击时间戳（连击窗口）；smWordSelect 语义下自动复制 }
@@ -1121,7 +1153,7 @@ begin
     (FSelection.Anchor.X = FSelection.Head.X) and
     (FSelection.Anchor.Y = FSelection.Head.Y) then
   begin
-    SelClear(FSelection);
+    SessionViewSelClear(FSelection);
     ModalActionAtRow(FLastDownPos.X, FLastDownViewY);
   end;
   if FSelection.Active then
@@ -1132,7 +1164,7 @@ function TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   AX, AY: Integer; ANowMs: Int64): Boolean;
 var
   Fx: array[0..3] of TTuiEffect;
-  LRegion: TuiScrollRegion;
+  LRegion: TSessionScrollRegion;
   LTarget: THoverTarget;
   LLinkIdx: Integer;
   LNodeIdx: Integer;
@@ -1200,7 +1232,7 @@ begin
           拖拽手柄开始会话（拖定即滚动，随 OffsetFromDragY 映射） }
         if ScrollTrackAt(AX, AY) then
         begin
-          LRegion := Default(TuiScrollRegion);
+          LRegion := Default(TSessionScrollRegion);
           LRegion.Total := FModel.TotalRows;
           LRegion.Visible := FViewH;
           LRegion.Offset := ViewRow0(FViewH);
@@ -1247,7 +1279,7 @@ function TuiSession.HoverHitAt(AX, AY: Integer; out ALinkIdx,
   ANodeIdx: Integer): THoverTarget;
 var
   LBlock, LLocal, LCol: Integer;
-  LBlk: TScrollbackBlock;
+  LBlk: TSessionBlock;
   LRow: Integer;
   LI: Integer;
 begin
@@ -1291,14 +1323,14 @@ end;
   横向离开同行可原地剥，纵向离开旧行必须记账才能剥干净；tall 门测 ②
   首轮断言红暴露）。 }
 procedure TuiSession.ApplyHoverHighlight(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 var
   LBlock, LLocal, LCol: Integer;
   LRow, LBX, LBtnW, LRight: Integer;
   LStyle: TStyle;
   LCell: PCell;
   LTarget: THoverTarget;
-  LBlk: TScrollbackBlock;
+  LBlk: TSessionBlock;
 begin
   { 从未有过鼠标事件 → 无高亮可维护（base 样式已在 Render 画好） }
   if (FHoverX < 0) or (FHoverY < 0) then
@@ -1369,13 +1401,13 @@ end;
   （防把按钮文本覆写到任意行——内容已变的行由文本键行缓存失效自然重绘，
   无需剥）。剥后清记账（-1）。 }
 procedure TuiSession.StripHoverButton(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 var
   LBlock, LLocal, LCol: Integer;
   LRow, LBX, LBtnW, LRight: Integer;
   LStyle: TStyle;
   LCell: PCell;
-  LBlk: TScrollbackBlock;
+  LBlk: TSessionBlock;
 begin
   if FHoverBtnRow < 0 then
     Exit;
@@ -1432,9 +1464,9 @@ end;
   折行）；只动 mbBold（节点 hover 语言 = 加粗，与链接 hover 一致）。
   链接 cell 例外：链接 scan（loop 后置）晚于本 pass，链接语义胜出。 }
 procedure TuiSession.ApplyNodeHoverHighlight(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 var
-  LBlk: TScrollbackBlock;
+  LBlk: TSessionBlock;
   LBlock, LLocal, LCol: Integer;
   Y, I, LX: Integer;
   LBufRow: Integer;
@@ -1589,13 +1621,13 @@ end;
 { S21 拖拽映射：OffsetFromDragY → smFixed }
 procedure TuiSession.ApplyScrollDrag(AX, AY: Integer);
 var
-  LRegion: TuiScrollRegion;
+  LRegion: TSessionScrollRegion;
   LTrack: TRect;
 begin
   LTrack := ScrollbarTrack;
   if LTrack.Height <= 0 then
     Exit;
-  LRegion := Default(TuiScrollRegion);
+  LRegion := Default(TSessionScrollRegion);
   LRegion.Total := FModel.TotalRows;
   LRegion.Visible := FViewH;
   LRegion.Offset := ViewRow0(FViewH);
@@ -1670,7 +1702,7 @@ begin
 end;
 
 { S41 折叠持久化投影：拷贝 FoldTree（返回新数组；调用方修改不影响 State） }
-function TuiSession.FoldTreeIds: TuiRootIdArray;
+function TuiSession.FoldTreeIds: TSessionRootIds;
 var
   LI: Integer;
 begin
@@ -1735,7 +1767,7 @@ var
   LLocal: Integer;
   LAff: Integer;
   LCol: Integer;
-  LBlk: TScrollbackBlock;
+  LBlk: TSessionBlock;
   LNode: Integer;
 begin
   { 刀 44：行/列映射抽 LocateViewPos 单源（与 hover 同判定，逐点等价） }
@@ -1831,7 +1863,7 @@ procedure TuiSession.ConfigureStatusCommand(const ACmd, ARoot: string;
   AIntervalSec: Integer);
 begin
   if FStatusRunner = nil then
-    FStatusRunner := TStatusCmdRunner.Create;
+    FStatusRunner := TSessionStatusRunner.Create;
   FStatusRunner.Configure(ACmd, ARoot, AIntervalSec);
 end;
 
@@ -1934,7 +1966,7 @@ begin
 end;
 
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 const
   kMaxRows = CODE888_TUI_PICKER_RECENT_MAX;
   kVisRows = CODE888_TUI_PICKER_RECENT_VIS;   { 列表可见显示行（标题行之外；K62 滚动视口容量；单源 CODE888_TUI_PICKER_RECENT_VIS）}
@@ -2108,12 +2140,12 @@ begin
   FWorkspaceRead := AReader;
 end;
 
-procedure TuiSession.SetKeybinds(const ABinds: TKeybindMap);
+procedure TuiSession.SetKeybinds(const ABinds: TSessionKeybinds);
 begin
   FKeybinds := ABinds;
 end;
 
-function TuiSession.Keybinds: TKeybindMap;
+function TuiSession.Keybinds: TSessionKeybinds;
 begin
   Result := FKeybinds;
 end;
@@ -2330,7 +2362,7 @@ begin
 end;
 
 procedure TuiSession.RenderReviewOverlay(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 var
   Rows: TStringArray;
   LBoxH, LX, LY, LRow, I: Integer;
@@ -2372,7 +2404,7 @@ end;
 
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }
 procedure TuiSession.RenderCompletion(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 const
   kMaxRows = CODE888_TUI_PICKER_COMPLETE_MAX;
 var
@@ -2836,7 +2868,7 @@ begin
       begin
         LFilter := System.Copy(LText, LS + 1, LL - 1);
         FCompletionEntries := TuiCompletionBuild(ckCommand, LFilter,
-          TuiSlashCommands, Default(TDirEntryArray), FCompletionSessions);
+          TuiSlashCommands, Default(TSessionCompleteDirArray), FCompletionSessions);
       end;
     ckPath:
       begin
@@ -2857,13 +2889,13 @@ begin
           FCompletionDirBase := LBase;
           FCompletionDirPending := True;
           FCompletionDirSent := False;
-          FCompletionEntries := Default(TCompletionEntryArray);
+          FCompletionEntries := Default(TSessionCompletionArray);
         end
         else if FCompletionDirPending then
-          FCompletionEntries := Default(TCompletionEntryArray)
+          FCompletionEntries := Default(TSessionCompletionArray)
         else
           FCompletionEntries := TuiCompletionBuild(ckPath, LFilter,
-            Default(TuiCommandMetaArray), FCompletionDirs, FCompletionSessions);
+            Default(TSessionCommandMetaArray), FCompletionDirs, FCompletionSessions);
       end;
     ckSession:
       begin
@@ -2872,13 +2904,13 @@ begin
         if LL < 3 then
         begin
           FCompletionEntries := TuiCompletionBuild(ckSession,
-            System.Copy(LText, LS, LL), Default(TuiCommandMetaArray),
-            Default(TDirEntryArray), Default(TSessionEntryArray));
+            System.Copy(LText, LS, LL), Default(TSessionCommandMetaArray),
+            Default(TSessionCompleteDirArray), Default(TSessionCompleteEntryArray));
         end
         else
           FCompletionEntries := TuiCompletionBuild(ckSession,
-            System.Copy(LText, LS, LL), Default(TuiCommandMetaArray),
-            Default(TDirEntryArray), FCompletionSessions);
+            System.Copy(LText, LS, LL), Default(TSessionCommandMetaArray),
+            Default(TSessionCompleteDirArray), FCompletionSessions);
       end;
   end;
   FCompletionOpen := System.Length(FCompletionEntries) > 0;
@@ -2942,7 +2974,7 @@ end;
 
 { S33：目录条目注入（桥 ListDir 回调）→ 重建候选 }
 procedure TuiSession.SetCompletionDirs(const ABase: string;
-  const ADirs: TDirEntryArray);
+  const ADirs: TSessionCompleteDirArray);
 begin
   FCompletionDirBase := ABase;
   FCompletionDirPending := False;
@@ -2972,7 +3004,7 @@ begin
   Result := FCompletionOpen;
 end;
 
-function TuiSession.CompletionCandidates: TCompletionEntryArray;
+function TuiSession.CompletionCandidates: TSessionCompletionArray;
 begin
   Result := FCompletionEntries;
 end;
@@ -3188,7 +3220,7 @@ begin
   Result := System.Length(FModalDiffItems);
 end;
 
-function TuiSession.ModalDiffStatsGetter: TuiDiffStats;
+function TuiSession.ModalDiffStatsGetter: TSessionDiffStats;
 begin
   Result := FModalDiffStats;
 end;
@@ -3235,7 +3267,7 @@ begin
 end;
 
 { 块 → 拼接其所有逻辑行（行间 #10） }
-procedure LAppendBlockLines(var AText: AnsiString; const ABlock: TScrollbackBlock);
+procedure LAppendBlockLines(var AText: AnsiString; const ABlock: TSessionBlock);
 var
   LI: Integer;
 begin
@@ -3269,7 +3301,7 @@ function TuiSession.ModalExportPayload: AnsiString;
 var
   LNodes: array of Integer;
   LSub, LI, LK: Integer;
-  LBlock: TScrollbackBlock;
+  LBlock: TSessionBlock;
   LOpen: Boolean;
   LRoot: Integer;
   LTool: string;
@@ -4081,7 +4113,7 @@ begin
   CloseCompletion;
 end;
 
-function TuiSession.ScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
+function TuiSession.ScanLinks(var ABuf: TBuffer; const ATheme: TSessionTheme;
   const ARoot, AHome: string; out AOverlay: TTuiLinkOverlay): Integer;
 begin
   { t17b 经 view 转接面（零拷贝扫描封装内聚于 facet；loop 零额外拷贝）。 }
@@ -4238,7 +4270,7 @@ end;
 { D3：根终态单源（请求窗 span 与导航环共用；子树失败 > 节点失败 >
   尾根进行中 > Done——根节点 Failed 永假（树只标 rkTool），子树扫描为准，
   与 Summary 的 FailedTools 同源；每帧 O(节点)，Summary 同量级） }
-function TuiSession.RootReqState(ARootNode, ALastRoot: Integer): TReqSpanState;
+function TuiSession.RootReqState(ARootNode, ALastRoot: Integer): TSessionReqState;
 begin
   if (FTree.Nodes[ARootNode].Failed) or
     (FirstFailedTool(FTree, ARootNode) >= 0) then
@@ -4250,9 +4282,9 @@ end;
 
 { D3：本帧导航环状态（Render 中滚动区尺寸落定后、RenderViewport 前调用；
   行号跳转时实时解析，不滞留行号——流式尾重投影只增不移，根序稳定） }
-procedure TuiSession.UpdateNavRing(const ALayout: TTuiLayout);
+procedure TuiSession.UpdateNavRing(const ALayout: TSessionLayout);
 var
-  LStates: array of TReqSpanState;
+  LStates: array of TSessionReqState;
   LK, LLastRoot, LCurBlock, LRootNode, LCurPos, LI: Integer;
 begin
   FNavVisible := False;
@@ -4311,7 +4343,7 @@ begin
 end;
 
 { D3：环 overlay（Render + hover 高亮之后；12 tick 各 1 格，当前加粗） }
-procedure TuiSession.PaintNavRing(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   I, LDX, LDY: Integer;
   LGlyph: string;
@@ -4380,9 +4412,9 @@ begin
   Result := ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
-procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
-  LFold: TScrollbackFoldOptions;
+  LFold: TSessionFoldOptions;
   LK: Integer;
   LLastRoot, LW: Integer;
   LSpans: array of TTreeFoldSpan;
@@ -4400,7 +4432,7 @@ var
   end;
 
 begin
-  LFold := Default(TScrollbackFoldOptions);
+  LFold := Default(TSessionFoldOptions);
   LFold.ToolResultRows := kFoldToolResultRows;
   LFold.GroupMax := kFoldGroupMax;
   LFold.Expanded := FState.Fold.Expanded;
@@ -4486,7 +4518,7 @@ end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
   每面板最小高（标题+1 行），放不下整块隐藏；数据 = TTuiStatusInfo + TTuiSideExt；单源 CODE888_TUI_PANEL_MIN_H }
-procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
 const
   kPanelMinH = CODE888_TUI_PANEL_MIN_H;
 var
@@ -4643,7 +4675,7 @@ end;
 
 { 时长直调 app 级 TuiFormatDuration（timer 同源，零拷贝值语义） }
 
-procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LText: string;
 begin
@@ -4704,7 +4736,7 @@ begin
     Result := FCopyHint + '  ' + Result;
 end;
 
-procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LText: string;
   LFrame: QWord;
@@ -4783,7 +4815,7 @@ end;
 { 工作台容器（WORKBENCH §1-2）：圆角边框包输入行（normal/wide）；
   narrow 去边框。边框静态（Border 色），内容行 Surface 底。 }
 procedure TuiSession.RenderWorkbenchFrame(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 var
   LBorder: string;
   LStyle: TStyle;
@@ -4823,7 +4855,7 @@ begin
 end;
 
 { S20 子视图切换条：'├─ [composer] [slash] [todo] [plan] [subagents] ─' }
-procedure TuiSession.RenderTabbar(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderTabbar(ABuf: TBuffer; const ALayout: TSessionLayout);
 const
   kTabs: array[TTuiSubview] of string =
     ('composer', 'slash', 'todo', 'plan', 'subagents');
@@ -4858,13 +4890,13 @@ begin
 end;
 
 { 工作台启用（非 narrow/short） }
-function TuiSession.WorkbenchActive(const ALayout: TTuiLayout): Boolean;
+function TuiSession.WorkbenchActive(const ALayout: TSessionLayout): Boolean;
 begin
   Result := (ALayout.Breakpoint <> bpNarrow) and
     (ALayout.HeightClass <> hcShort);
 end;
 
-procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LCur: TPosition;
   LCell: TCell;
@@ -4927,8 +4959,8 @@ end;
   底 + ▸、fuzzy 命中反色）+ 空态 + 提示行；自底向上叠，超高截断 }
 { 构建 slash 匹配列表（顺序 = 命令表序 = 组内序）；ASelIdx 越界收敛。
   输入面见 code888.tui.session.input（SessionSlashBuild 单源）。 }
-procedure TuiSession.BuildSlashList(out AMatched: TuiCommandMetaArray;
-  out AGroups: TuiSlashGroupArray; out ASelIdx: Integer);
+procedure TuiSession.BuildSlashList(out AMatched: TSessionCommandMetaArray;
+  out AGroups: TSessionSlashGroupArray; out ASelIdx: Integer);
 begin
   SessionSlashBuild(FState.Slash.Filter, FState.Slash.Sel,
     AMatched, AGroups, ASelIdx);
@@ -4951,7 +4983,7 @@ end;
 { B3a confirm 模态盒（worker 阻塞待应答；y/Y/Enter 批准，n/N/Esc 拒绝）。
   居中覆盖层，画在最顶（Render 末尾）；标题 Focus 样式，正文 Dim；
   '__doom_loop__' 展示为 'doom-loop'（协议值不变）。 }
-procedure TuiSession.RenderConfirmBox(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayout);
 const
   kMaxW = 56;
 var
@@ -5056,7 +5088,7 @@ end;
 
 { S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
-procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TSessionLayout);
 const
   { 动作名（S39 增「locate ✗」、S43 增「search」、S44 增「diff」；无失败/单根
   尾部连续隐藏——循环用 ModalActCount） }
@@ -5375,17 +5407,17 @@ begin
 end;
 
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 var
   LFilter: string;
   LHits: array[0..7] of Integer;
-  LMatched: array of TuiCommandMeta;
-  LGroups: array of TuiSlashGroup;
+  LMatched: array of TSessionCommandMeta;
+  LGroups: array of TSessionSlashGroup;
   LI, LK: Integer;
   LRowBase, LTopRow, LHintRow: Integer;
   LText: string;
   LStyle: TStyle;
-  LGroup: TuiSlashGroup;
+  LGroup: TSessionSlashGroup;
   LSelIdx: Integer;
   LName: string;
   LCol: Integer;
@@ -5484,17 +5516,17 @@ begin
       ALayout.Scrollback.Width, LTopRow - ALayout.Scrollback.Y));
 end;
 
-procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LFilter: string;
   LHits: array[0..7] of Integer;
-  LMatched: array of TuiCommandMeta;
-  LGroups: array of TuiSlashGroup;
+  LMatched: array of TSessionCommandMeta;
+  LGroups: array of TSessionSlashGroup;
   LI, LK: Integer;
   LRowBase, LTopRow, LHintRow: Integer;
   LText: string;
   LStyle: TStyle;
-  LGroup: TuiSlashGroup;
+  LGroup: TSessionSlashGroup;
   LSelIdx: Integer;
   LName: string;
   LCol: Integer;
@@ -5622,7 +5654,7 @@ end;
 
 { S20 子视图内容：todo / plan / subagents（slash 由 RenderSlashMenu 负责）。
   空态显示占位文本；数据列表从子视图区顶行起写 }
-procedure TuiSession.RenderSubview(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderSubview(ABuf: TBuffer; const ALayout: TSessionLayout);
 begin
   if (ALayout.Subview.Height = 0) or (not WorkbenchActive(ALayout)) then
     Exit;
@@ -5644,7 +5676,7 @@ end;
 
 { todo 行样式（刀 22 四态，锚 grok minimal todo.rs：
   pending 灰 · in_progress 强调 · completed/cancelled 弱化） }
-function TodoLineStyle(const S: string; const T: TTuiTheme): TStyle;
+function TodoLineStyle(const S: string; const T: TSessionTheme): TStyle;
 begin
   case S of
     'in_progress': Result := ThemeStyleFocus(T);
@@ -5674,7 +5706,7 @@ begin
   end;
 end;
 
-procedure TuiSession.RenderTodoView(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderTodoView(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LI: Integer;
   LRow: Integer;
@@ -5737,7 +5769,7 @@ end;
 
 { 刀 22: plan 视图——最近 plan 工具内容多行展示（子视图区内逐行截断；
   空态占位提示 agent 可调 plan 工具） }
-procedure TuiSession.RenderPlanView(ABuf: TBuffer; const ALayout: TTuiLayout);
+procedure TuiSession.RenderPlanView(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LRow, LI, LStart, LEnd: Integer;
   LText: string;
@@ -5776,7 +5808,7 @@ begin
 end;
 
 procedure TuiSession.RenderSubagentsView(ABuf: TBuffer;
-  const ALayout: TTuiLayout);
+  const ALayout: TSessionLayout);
 var
   LI: Integer;
   LRow: Integer;
@@ -5841,10 +5873,10 @@ end;
 
 procedure TuiSession.Render(ABuf: TBuffer);
 var
-  L: TTuiLayout;
+  L: TSessionLayout;
   LTotal: Int64;
   LTrack: TRect;
-  LRegion: TuiScrollRegion;
+  LRegion: TSessionScrollRegion;
 begin
   { S19：输入行数（多行编辑器行数）→ Workbench 动态高 }
   L := TuiLayout(ABuf.Width, ABuf.Height, FState.PanelsVisible,
@@ -5882,7 +5914,7 @@ begin
   RenderViewport(ABuf, L);
   if FScrollbarActive then
   begin
-    LRegion := Default(TuiScrollRegion);
+    LRegion := Default(TSessionScrollRegion);
     LRegion.Total := LTotal;
     LRegion.Visible := L.Scrollback.Height;
     LRegion.Offset := ViewRow0(L.Scrollback.Height);
