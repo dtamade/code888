@@ -112,8 +112,6 @@ var
   TrackPatch: string;
   SliceLen: Integer;
   LenB: Integer;
-  Sts2: TGitStatusEntryArray;
-  F2: TGitStatusFilter;
   B64: string;
   BI, BK: Integer;
 begin
@@ -163,20 +161,16 @@ begin
     Builder.AppendStr(TrackPatch);
   TrackCap := System.Length(Result.TrackedPaths);
   TrackN := TrackCap;
-  FillChar(F2, SizeOf(F2), 0);
-  F2.IncludeUntracked := False;
-  Sts2 := Repo.StatusEntries(F2);
-  for I := 0 to System.Length(Sts2) - 1 do
+  for I := 0 to System.Length(D.Files) - 1 do
   begin
-    if gsIgnored in Sts2[I].Flags then
+    Rel := D.Files[I].NewPath;
+    if Rel = '' then
+      Rel := D.Files[I].OldPath;
+    if (Rel = '') or (Rel = 'index') then
       Continue;
-    if not (gsWtModified in Sts2[I].Flags) and not (gsWtDeleted in Sts2[I].Flags) and
-      not (gsWtTypeChange in Sts2[I].Flags) then
-      Continue;
-    Rel := Sts2[I].Path;
     if (Scope <> '.') and (Scope <> '') and (Copy(Rel, 1, System.Length(Scope) + 1) <> Scope + '/') then
       Continue;
-    if TrackedContains(Result.TrackedPaths, Rel) then
+    if TrackedContains(Result.TrackedPaths, Rel) and (System.Length(D.Files[I].Hunks) > 0) then
       Continue;
     AbsP := PathJoin2(RepoRoot, Rel);
     if IsFile(AbsP) then
@@ -198,13 +192,15 @@ begin
         Builder.AppendStr(Copy(B64, BI, BK - BI + 1) + #10);
         BI := BK + 1;
       end;
-      TrackedAdd(Result.TrackedPaths, TrackN, TrackCap, Rel);
+      if not TrackedContains(Result.TrackedPaths, Rel) then
+        TrackedAdd(Result.TrackedPaths, TrackN, TrackCap, Rel);
     end
     else
     begin
       Builder.AppendStr('diff --git a/' + Rel + ' b/' + Rel + #10 + '--- a/' + Rel + #10 + '+++ /dev/null' + #10 +
         CBinDeleteMark + #10);
-      TrackedAdd(Result.TrackedPaths, TrackN, TrackCap, Rel);
+      if not TrackedContains(Result.TrackedPaths, Rel) then
+        TrackedAdd(Result.TrackedPaths, TrackN, TrackCap, Rel);
     end;
   end;
   if TrackN <> TrackCap then
@@ -225,6 +221,8 @@ begin
     if gsIgnored in Sts[I].Flags then
       Continue;
     Rel := Sts[I].Path;
+    if (Rel = '') or (Rel = 'index') then
+      Continue;
     if (Scope <> '.') and (Scope <> '') and (Copy(Rel, 1, System.Length(Scope) + 1) <> Scope + '/') then
       Continue;
     AbsP := PathJoin2(RepoRoot, Rel);
@@ -309,7 +307,7 @@ begin
   RepoRoot := AMgr.DiscoverRepository(ADir);
   if RepoRoot = '' then
     raise ESessionOpFailed.CreateEx('apply: not a git repository', 'apply');
-  Repo := AMgr.OpenRepository(RepoRoot);
+  Repo := AMgr.OpenRepository(ADir);
   Ext := Repo as IGitRepositoryExt;
   FillChar(Opt, SizeOf(Opt), 0);
   Opt.IncludeUntracked := True;
@@ -323,6 +321,8 @@ begin
     for I := 0 to System.Length(Sts) - 1 do
       if LSet.TryGetValue(Sts[I].Path, LIsTracked) then
       begin
+        if (Sts[I].Path = '') or (Sts[I].Path = 'index') then
+          Continue;
         if LIsTracked then
           raise ESessionOpFailed.CreateEx('apply: destination dirty: ' + Sts[I].Path, 'apply-dirty')
         else
@@ -461,7 +461,7 @@ begin
   RepoRoot := AMgr.DiscoverRepository(ADir);
   if RepoRoot = '' then
     raise ESessionOpFailed.CreateEx('discard: not a git repository', 'discard');
-  Repo := AMgr.OpenRepository(RepoRoot);
+  Repo := AMgr.OpenRepository(ADir);
   Ext := Repo as IGitRepositoryExt;
   if System.Length(ASnap.TrackedPaths) > 0 then
     Ext.CheckoutPaths('HEAD', ASnap.TrackedPaths);
