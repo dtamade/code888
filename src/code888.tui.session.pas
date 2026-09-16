@@ -3425,38 +3425,15 @@ begin
     ckoIgnore:
       Exit(0);
   end;
-  { Wave 4 刀 13：复核 overlay 开时独占键路（y/s/n/Esc + j/k/space；
-    其余忽略；Esc=abort 经 ReviewKey 产决策 effect） }
+  { Wave 4 刀 13：复核 overlay 开时独占键路（决策单源见 session.input；
+    y/s/n/Esc + j/k/space，其余忽略；rkNone 吞键零 effect；
+    Esc=abort 经 ReviewKey 产决策 effect）。 }
   if FReview.Open then
   begin
     Result := 0;
-    case AEv.Code of
-      kcUp:
-        Exit(ReviewKeyEvent(rkUp, AEffects));
-      kcDown:
-        Exit(ReviewKeyEvent(rkDown, AEffects));
-      kcTab:
-        Exit(ReviewKeyEvent(rkToggle, AEffects));
-      kcEsc:
-        Exit(ReviewKeyEvent(rkAbort, AEffects));
-      kcChar:
-        if (AEv.Ch = Ord('j')) or (AEv.Ch = Ord('J')) then
-          Exit(ReviewKeyEvent(rkDown, AEffects))
-        else if (AEv.Ch = Ord('k')) or (AEv.Ch = Ord('K')) then
-          Exit(ReviewKeyEvent(rkUp, AEffects))
-        else if AEv.Ch = 32 then
-          Exit(ReviewKeyEvent(rkToggle, AEffects))
-        else if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
-          Exit(ReviewKeyEvent(rkAccept, AEffects))
-        else if (AEv.Ch = Ord('s')) or (AEv.Ch = Ord('S')) then
-          Exit(ReviewKeyEvent(rkSessionAccept, AEffects))
-        else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
-          Exit(ReviewKeyEvent(rkReject, AEffects))
-        else
-          Exit(0);
-    else
+    if SessionReviewKeyOf(True, AEv) = rkNone then
       Exit(0);
-    end;
+    Exit(ReviewKeyEvent(SessionReviewKeyOf(True, AEv), AEffects));
   end;
   { S22 对话模态：↑↓ 选动作 / Enter 执行选中 / Esc 关闭（其余键忽略） }
   if FState.Modal.Root <> '' then

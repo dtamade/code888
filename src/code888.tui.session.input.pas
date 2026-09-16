@@ -19,6 +19,7 @@ interface
 uses
   nextpas.core.tui.event,
   code888.tui.port,
+  code888.tui.review,
   code888.tui.slash;
 
 type
@@ -35,6 +36,10 @@ type
 function SessionConfirmKeyOp(AConfirmOpen, AFeedbackMode: Boolean;
   const AEv: TKeyEvent; const AFeedback: string;
   ACapBytes: Integer): TSessionConfirmKeyOp;
+{ 复核键路决策（overlay 开时独占；const 事件零拷贝只读；rkNone = 吞键
+  零 effect；坏参收敛 rkNone）。 }
+function SessionReviewKeyOf(AReviewOpen: Boolean;
+  const AEv: TKeyEvent): TReviewKey;
 
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
@@ -182,6 +187,40 @@ begin
       Exit(ckoDeny);
   else
     Exit(ckoIgnore);
+  end;
+end;
+
+function SessionReviewKeyOf(AReviewOpen: Boolean;
+  const AEv: TKeyEvent): TReviewKey;
+begin
+  if not AReviewOpen then
+    Exit(rkNone);
+  case AEv.Code of
+    kcUp:
+      Exit(rkUp);
+    kcDown:
+      Exit(rkDown);
+    kcTab:
+      Exit(rkToggle);
+    kcEsc:
+      Exit(rkAbort);
+    kcChar:
+      if (AEv.Ch = Ord('j')) or (AEv.Ch = Ord('J')) then
+        Exit(rkDown)
+      else if (AEv.Ch = Ord('k')) or (AEv.Ch = Ord('K')) then
+        Exit(rkUp)
+      else if AEv.Ch = 32 then
+        Exit(rkToggle)
+      else if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
+        Exit(rkAccept)
+      else if (AEv.Ch = Ord('s')) or (AEv.Ch = Ord('S')) then
+        Exit(rkSessionAccept)
+      else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
+        Exit(rkReject)
+      else
+        Exit(rkNone);
+  else
+    Exit(rkNone);
   end;
 end;
 
