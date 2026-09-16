@@ -254,9 +254,9 @@ type
     FCompletionDirPending: Boolean;      { 目录基已变，待桥注入 }
     FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
     FCompletionSessions: TSessionCompleteEntryArray; { 最近会话（picker 同源） }
-    { B4 todo 子视图选中（纯交互态，不入 reducer；UpdateTodo 后钳制；
-      跨 turn 按原索引保持，锚 grok stable_id） }
-    FTodoSel: Integer;
+    { B4 todo 子视图选中装配单源见 session.state（TSessionTodoSel
+      值语义；纯交互态，不入 reducer；跨 turn 按原索引保持）。 }
+    FTodoSel: TSessionTodoSel;
     { B3a confirm 模态（doom-loop/工具确认的展示态；问询真源在桥，
       此处只存展示文本 + 开关；不入 reducer） }
     FConfirmOpen: Boolean;
@@ -783,6 +783,8 @@ begin
   SessionSnapGuardInit(FGuard);
   { K88 倒计时装配初值（单源见 session.state Init）。 }
   SessionRetryCountdownInit(FRetry);
+  { B4 todo 选中装配初值（单源见 session.state Init）。 }
+  SessionTodoSelInit(FTodoSel);
   FT16Fast := 0;
   FT16Full := 0;
   FNavVisible := False;
@@ -1883,26 +1885,25 @@ begin
   ClampTodoSel;   { B4：换新清单选中钳制（跨 turn 原索引保持） }
 end;
 
-{ B4 todo 选中钳制（空清单 → 0；越界 → 首/尾；单源见 session.state） }
+{ B4 todo 选中钳制（装配单源见 session.state Project）。 }
 procedure TuiSession.ClampTodoSel;
 begin
-  FTodoSel := SessionTodoClamp(FTodoSel, System.Length(FState.Todo));
+  SessionTodoSelProject(FTodoSel, System.Length(FState.Todo));
 end;
 
 procedure TuiSession.TodoSelMove(ADelta: Integer);
 begin
-  TodoSelSet(FTodoSel + ADelta);
+  SessionTodoSelMove(FTodoSel, ADelta, System.Length(FState.Todo));
 end;
 
 procedure TuiSession.TodoSelSet(AIdx: Integer);
 begin
-  FTodoSel := AIdx;
-  ClampTodoSel;
+  SessionTodoSelSet(FTodoSel, AIdx, System.Length(FState.Todo));
 end;
 
 function TuiSession.TodoSel: Integer;
 begin
-  Result := FTodoSel;
+  Result := FTodoSel.Sel;
 end;
 
 { 刀 22: plan 投影注入（镜像权威；'' = 无计划） }
@@ -5604,7 +5605,7 @@ begin
       LText := System.Copy(LText, 1, ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, LStyle);
     { B4：选中行 X 列画 ❯（该列本为空，内容零位移） }
-    if LI = FTodoSel then
+    if LI = FTodoSel.Sel then
       ABuf.SetString(ALayout.Subview.X, LRow, '❯', ThemeStyleFocus(FTheme));
     Inc(LRow);
   end;

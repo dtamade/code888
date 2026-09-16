@@ -16,6 +16,7 @@ unit code888.tui.session.state;
 interface
 
 uses
+  code888.tui.app,
   code888.tui.app.status;
 
 type
@@ -90,6 +91,23 @@ function SessionHintExpired(const AHint: string; ANowSec,
   AUntil: Double): Boolean; inline;
 { B4 todo 选中钳制纯函数（空清单 → 0；越界 → 首/尾；与 ClampTodoSel 同语义）。 }
 function SessionTodoClamp(ASel, ACount: Integer): Integer;
+type
+  { B4 todo 子视图选中装配（值语义；纯交互态，不入 reducer）。
+    Sel = 当前选中下标（跨 turn 按原索引保持）；清单长度调用方传入。 }
+  TSessionTodoSel = record
+    Sel: Integer;
+  end;
+
+{ 选中装配初值（首项 0；与门测 initial selection first 一致）。 }
+procedure SessionTodoSelInit(var AState: TSessionTodoSel);
+{ 换新清单钳制（跨 turn 原索引保持；空清单 → 0；越界 → 首/尾）。 }
+procedure SessionTodoSelProject(var AState: TSessionTodoSel; ACount: Integer);
+{ 相对移动（钳制不回绕）。 }
+procedure SessionTodoSelMove(var AState: TSessionTodoSel; ADelta,
+  ACount: Integer);
+{ 绝对定位（越界钳制；MaxInt 落尾——End 键语义）。 }
+procedure SessionTodoSelSet(var AState: TSessionTodoSel; AIdx,
+  ACount: Integer);
 { B69 efAnswerConfirm 载荷解析单源（'deny'#10'feedback' → feedback，其余 '')。 }
 function SessionConfirmFeedbackOf(const APayload: string): string;
 { B69 拒因提交归一化（截断 cap 字节 + 去首尾空；纯空退化裸拒绝）。
@@ -244,6 +262,28 @@ begin
   if ASel > ACount - 1 then
     Exit(ACount - 1);
   Result := ASel;
+end;
+
+procedure SessionTodoSelInit(var AState: TSessionTodoSel);
+begin
+  AState.Sel := 0;
+end;
+
+procedure SessionTodoSelProject(var AState: TSessionTodoSel; ACount: Integer);
+begin
+  AState.Sel := SessionTodoClamp(AState.Sel, ACount);
+end;
+
+procedure SessionTodoSelMove(var AState: TSessionTodoSel; ADelta,
+  ACount: Integer);
+begin
+  AState.Sel := SessionTodoClamp(AState.Sel + ADelta, ACount);
+end;
+
+procedure SessionTodoSelSet(var AState: TSessionTodoSel; AIdx,
+  ACount: Integer);
+begin
+  AState.Sel := SessionTodoClamp(AIdx, ACount);
 end;
 
 function SessionConfirmFeedbackOf(const APayload: string): string;
