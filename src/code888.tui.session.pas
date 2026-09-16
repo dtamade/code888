@@ -21,9 +21,6 @@ interface
 
 uses
   nextpas.core.base,
-  nextpas.core.json,
-  nextpas.core.json.value,
-  nextpas.core.json.types,
   nextpas.core.time,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
@@ -132,7 +129,8 @@ type
     ADstRoot: string; AWithChanges: Boolean): TSessionMoveOutcome of object;
 
 { S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
-  RecentTools = 由后往前扫描消息里 tool_use 的工具名，去重 ≤ kMaxRecentTools 个；
+  单源见 code888.tui.session.derive；此处薄转发保门测面。
+  RecentTools = 由后往前扫描消息里 tool_use 的工具名去重；
   Subagents = run_agent 调用配对 tool_result（S32）。 }
 function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
 
@@ -154,27 +152,21 @@ function TuiBuildClipboard(AMethod: TClipboardMethod;
   off / 探测失败）→ '' 静默。N = Length(AText) 字节数。 }
 function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
   const AEligible, ADelivered: Boolean): string;
-const
-  kMaxRecentTools = CODE888_TUI_MAX_RECENT_TOOLS;
 
-{ S32：从镜像快照派生子代理列表（纯函数，可测）。
+{ S32：从镜像快照派生子代理列表（纯函数，可测；单源见 session.derive）。
   run_agent 工具调用 → 配对同 Id 的 tool_result（同 S27 配对模式）：
   未配对 = running；ok = done；失败 = failed。
   名称取 prompt 首行；时间用消息序号换算相对秒（消息无时间戳字段，展示级近似）。 }
 function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
-const
-  kMaxSubagents = CODE888_TUI_MAX_SUBAGENTS;
 
-{ S27：从镜像快照派生待办（纯函数，可测）。刀 22 起两级：
+{ S27：从镜像快照派生待办（纯函数，可测；单源见 session.derive）。刀 22 起两级：
   1) 最近一次 todo 工具调用（全量替换清单）→ 显式四态清单
      （pending/in_progress/completed/cancelled），历史工具调用忽略；
   2) 从未调用过 todo 工具 → 回退未配对 tool_use 派生（running/done
      映射为 in_progress/completed——旧「进行中工具」视图语义不变）。 }
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
-const
-  kMaxTodos = CODE888_TUI_MAX_TODOS;
 
-{ 刀 22：从镜像快照派生最近 plan 内容（纯函数，可测）。
+{ 刀 22：从镜像快照派生最近 plan 内容（纯函数，可测；单源见 session.derive）。
   扫描全部 pkToolUse 的 plan 工具调用，取最后一条的 content 字段；
   从未调用过 → ''（视图空态）。 }
 function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
@@ -734,6 +726,7 @@ uses
   nextpas.core.fs,
   code888.protocol,
   code888.tui.session.clipboard,
+  code888.tui.session.derive,
   code888.tui.session.picker,
   code888.tui.session.mermaid,
   code888.tui.session.state,
@@ -5940,348 +5933,26 @@ begin
     RenderReviewOverlay(ABuf, L);
 end;
 
+{ ── 快照派生纯函数单源见 code888.tui.session.derive（瘦身第一刀） ── }
+
 function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
-var
-  LM, LP: Integer;
-  LName: string;
-  LSeen: Integer;
-  LFound: Boolean;
-  LI: Integer;
 begin
-  Result := Default(TTuiSideExt);
-  for LM := System.Length(ASnap.Messages) - 1 downto 0 do
-  begin
-    for LP := System.Length(ASnap.Messages[LM].Parts) - 1 downto 0 do
-      if ASnap.Messages[LM].Parts[LP].Kind = pkToolUse then
-      begin
-        LName := ASnap.Messages[LM].Parts[LP].ToolUse.Name;
-        if LName = '' then
-          Continue;
-        LFound := False;
-        for LI := 0 to System.Length(Result.RecentTools) - 1 do
-          if Result.RecentTools[LI] = LName then
-          begin
-            LFound := True;
-            Break;
-          end;
-        if not LFound then
-        begin
-          LSeen := System.Length(Result.RecentTools);
-          System.SetLength(Result.RecentTools, LSeen + 1);
-          Result.RecentTools[LSeen] := LName;
-          if System.Length(Result.RecentTools) >= kMaxRecentTools then
-            Exit;
-        end;
-      end;
-  end;
-  { S32: 子代理面板数据源——run_agent 调用配对 tool_result }
-  Result.Subagents := TuiSubagentsFromSnapshot(ASnap);
+  Result := code888.tui.session.derive.TuiSideFromSnapshot(ASnap);
 end;
 
-{ ── S32: subagents 派生 ─────────────────────────────────────────────────── }
-
-{ 从 tool_use 输入 JSON 提取 prompt 首行（仅字符串扫描，展示级） }
-function SubagentPromptFirstLine(const AInput: string): string;
-const
-  KMark = '"prompt"';
-var
-  LPos, LEnd: Integer;
-begin
-  Result := '';
-  LPos := System.Pos(KMark, AInput);
-  if LPos = 0 then
-    Exit;
-  LPos := System.Pos('"', AInput, LPos + System.Length(KMark));
-  if LPos = 0 then
-    Exit;
-  LPos := LPos + 1;
-  { 到下一个未转义引号 }
-  LEnd := LPos;
-  while LEnd <= System.Length(AInput) do
-  begin
-    if (AInput[LEnd] = '"') and ((LEnd = LPos) or (AInput[LEnd - 1] <> '\')) then
-      Break;
-    Inc(LEnd);
-  end;
-  Result := System.Copy(AInput, LPos, LEnd - LPos);
-  { 首行截断 }
-  LPos := System.Pos(#10, Result);
-  if LPos > 0 then
-    Result := System.Copy(Result, 1, LPos - 1);
-end;
-
-{ S32: run_agent 调用 → 子代理条目（S27 配对模式）。
-  单遍收集 + Id 索引配对 + 预分配：先计数预分配 Run/Res 数组，一遍填入，
-  再对 Run 查 Res 小表（R×Res，免 N+1 全消息重扫）；Result 一次预分配按序填。 }
 function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
-var
-  LM, LP, LI, LN, LRunN, LResN, LCap, LFill: Integer;
-  LRunMsg: array of Integer;
-  LRunInput: array of string;
-  LRunId: array of string;
-  LResId: array of string;
-  LResOk: array of Boolean;
-  LResMsg: array of Integer;
-  LFound: Boolean;
-  LOk: Boolean;
-  LFoundMsg: Integer;
-  LOwner: TSubagentInfo;
 begin
-  Result := nil;
-  LRunN := 0;
-  LResN := 0;
-  for LM := 0 to System.Length(ASnap.Messages) - 1 do
-    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
-    begin
-      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
-        (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
-        Inc(LRunN);
-      if ASnap.Messages[LM].Parts[LP].Kind = pkToolResult then
-        Inc(LResN);
-    end;
-  if LRunN = 0 then
-    Exit;
-  System.SetLength(LRunMsg, LRunN);
-  System.SetLength(LRunInput, LRunN);
-  System.SetLength(LRunId, LRunN);
-  System.SetLength(LResId, LResN);
-  System.SetLength(LResOk, LResN);
-  System.SetLength(LResMsg, LResN);
-  LRunN := 0;
-  LResN := 0;
-  for LM := 0 to System.Length(ASnap.Messages) - 1 do
-    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
-    begin
-      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
-        (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
-      begin
-        LRunMsg[LRunN] := LM;
-        LRunInput[LRunN] := string(ASnap.Messages[LM].Parts[LP].ToolUse.Input);
-        LRunId[LRunN] := ASnap.Messages[LM].Parts[LP].ToolUse.Id;
-        Inc(LRunN);
-      end;
-      if ASnap.Messages[LM].Parts[LP].Kind = pkToolResult then
-      begin
-        LResId[LResN] := ASnap.Messages[LM].Parts[LP].ToolResult.Id;
-        LResOk[LResN] := ASnap.Messages[LM].Parts[LP].ToolResult.Ok;
-        LResMsg[LResN] := LM;
-        Inc(LResN);
-      end;
-    end;
-  LCap := LRunN;
-  if LCap > kMaxSubagents then
-    LCap := kMaxSubagents;
-  System.SetLength(Result, LCap);
-  LFill := 0;
-  for LN := 0 to LRunN - 1 do
-  begin
-    if LFill >= kMaxSubagents then
-      Break;
-    LFound := False;
-    LOk := True;
-    LFoundMsg := LRunMsg[LN];
-    for LI := 0 to LResN - 1 do
-      if LResId[LI] = LRunId[LN] then
-      begin
-        if not LFound then
-          LFoundMsg := LResMsg[LI];
-        LFound := True;
-        if not LResOk[LI] then
-          LOk := False;
-      end;
-    if not LFound then
-      LOwner.Status := ssRunning
-    else if LOk then
-      LOwner.Status := ssDone
-    else
-      LOwner.Status := ssFailed;
-    LOwner.Id := 'subagent-' + IntToStr(LN + 1);
-    LOwner.Name := SubagentPromptFirstLine(LRunInput[LN]);
-    if LOwner.Name = '' then
-      LOwner.Name := '(task)';
-    LOwner.StartedAt := LRunMsg[LN] * 0.5;
-    if LOwner.Status = ssRunning then
-      LOwner.DoneAt := 0
-    else
-      LOwner.DoneAt := LFoundMsg * 0.5;
-    LOwner.TokensUsed := 0;
-    Result[LFill] := LOwner;
-    Inc(LFill);
-  end;
-  if LFill < LCap then
-    System.SetLength(Result, LFill);
+  Result := code888.tui.session.derive.TuiSubagentsFromSnapshot(ASnap);
 end;
 
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
-var
-  LM, LP, LI, LXA, LXB: Integer;
-  LId: string;
-  LInFlight: array of Boolean;
-  LIdx: Integer;
-  LFoundTodo: Boolean;
-  LExplicit: TTodoItemArray;
-  LDoc: IJsonDocument;
-  LItems, LItem, LCV, LSV, LPV: TJsonValue;
-  LN, LI2: Integer;
-  LStatus, LPriority: string;
 begin
-  Result := nil;
-
-  { 第一级：最近一次 todo 工具调用（全量替换清单）→ 显式四态。
-    历史调用忽略（清单以最新为准）；从未调用过 → 回退派生。 }
-  LFoundTodo := False;
-  LInFlight := nil;
-  for LM := 0 to System.Length(ASnap.Messages) - 1 do
-    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
-      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
-         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'todo') then
-      begin
-        LFoundTodo := True;
-        LExplicit := nil;
-        if ASnap.Messages[LM].Parts[LP].ToolUse.Input <> '' then
-        begin
-          TryJsonParse(ASnap.Messages[LM].Parts[LP].ToolUse.Input, LDoc);
-          if Assigned(LDoc) and LDoc.Root.IsObject then
-          begin
-            LItems := LDoc.Root.ObjectGet('items');
-            if LItems.IsValid and (LItems.Kind = jnkArray) then
-            begin
-              LN := Integer(LItems.ArrayLen);
-              if LN > kMaxTodos then
-                LN := kMaxTodos;
-              System.SetLength(LExplicit, 0);
-              for LI2 := 0 to LN - 1 do
-              begin
-                LItem := LItems.ArrayGet(LI2);
-                if (not LItem.IsValid) or (not LItem.IsObject) then
-                  Continue;
-                LCV := LItem.ObjectGet('content');
-                if (not LCV.IsValid) or (LCV.Kind <> jnkString) or
-                   (LCV.AsStr.ToString = '') then
-                  Continue;
-                System.SetLength(LExplicit, System.Length(LExplicit) + 1);
-                LExplicit[System.Length(LExplicit) - 1].Content :=
-                  LCV.AsStr.ToString;
-                LSV := LItem.ObjectGet('status');
-                LStatus := 'pending';
-                if LSV.IsValid and (LSV.Kind = jnkString) then
-                  case LSV.AsStr.ToString of
-                    'in_progress', 'completed', 'cancelled':
-                      LStatus := LSV.AsStr.ToString;
-                  end;
-                LExplicit[System.Length(LExplicit) - 1].Status := LStatus;
-                LPV := LItem.ObjectGet('priority');
-                LPriority := 'medium';
-                if LPV.IsValid and (LPV.Kind = jnkString) then
-                  case LPV.AsStr.ToString of
-                    'high', 'low':
-                      LPriority := LPV.AsStr.ToString;
-                  end;
-                LExplicit[System.Length(LExplicit) - 1].Priority := LPriority;
-              end;
-            end;
-          end;
-        end;
-        Result := LExplicit;   { 覆盖：最后解析的 = 最近调用 }
-      end;
-  if LFoundTodo then
-    Exit;
-
-  { 第二级（回退）：未配对 tool_use 派生——「进行中工具」视图。
-    映射四态：running→in_progress、done→completed、pending→pending。 }
-  LIdx := 0;
-  { 第一遍：按序登记每个 tool_use 的配对标记 }
-  for LM := 0 to System.Length(ASnap.Messages) - 1 do
-    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
-      if ASnap.Messages[LM].Parts[LP].Kind = pkToolUse then
-      begin
-        LId := ASnap.Messages[LM].Parts[LP].ToolUse.Id;
-        System.SetLength(LInFlight, System.Length(LInFlight) + 1);
-        LInFlight[System.Length(LInFlight) - 1] := True;
-        { 配对：同消息内 tool_use 之后的 part；不同消息整条扫描 }
-        for LI := LM to System.Length(ASnap.Messages) - 1 do
-          if LI = LM then
-            for LXA := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
-              if (ASnap.Messages[LI].Parts[LXA].Kind = pkToolResult) and
-                (ASnap.Messages[LI].Parts[LXA].ToolResult.Id = LId) then
-                LInFlight[System.Length(LInFlight) - 1] := False
-          else
-            for LXB := 0 to System.Length(ASnap.Messages[LI].Parts) - 1 do
-              if (ASnap.Messages[LI].Parts[LXB].Kind = pkToolResult) and
-                (ASnap.Messages[LI].Parts[LXB].ToolResult.Id = LId) then
-                LInFlight[System.Length(LInFlight) - 1] := False;
-      end;
-  { 第二遍：重新扫描，未配对 → todo（in_progress）；配对者不显示 }
-  LIdx := 0;
-  for LM := 0 to System.Length(ASnap.Messages) - 1 do
-    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
-      if ASnap.Messages[LM].Parts[LP].Kind = pkToolUse then
-      begin
-        if (System.Length(LInFlight) > LIdx) and LInFlight[LIdx] then
-        begin
-          if System.Length(Result) >= kMaxTodos then
-            Exit;
-          System.SetLength(Result, System.Length(Result) + 1);
-          Result[System.Length(Result) - 1].Status := 'in_progress';
-          Result[System.Length(Result) - 1].Priority := 'medium';
-          Result[System.Length(Result) - 1].Content :=
-            ASnap.Messages[LM].Parts[LP].ToolUse.Name;
-        end;
-        Inc(LIdx);
-      end;
+  Result := code888.tui.session.derive.TuiTodoFromSnapshot(ASnap);
 end;
 
-{ 刀 22：最近 plan 工具调用 content（宽容解析；最后一次覆盖）。
-  B3b：配对失败结果（拒绝/执行错）的提案不展示——回退到最近成功/在飞版本；
-  无配对（在飞待批）照常展示（用户要看全文才能批）。denied 记录留事件流。 }
 function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
-var
-  LM, LP, LQ, LR: Integer;
-  LDoc: IJsonDocument;
-  LCV: TJsonValue;
-  LId: string;
-  LDenied, LFound: Boolean;
 begin
-  Result := '';
-  for LM := 0 to System.Length(ASnap.Messages) - 1 do
-    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
-      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
-         (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'plan') then
-      begin
-        { 配对同 Id 的 tool_result（同消息后部 + 后续消息；S27 同构扫描） }
-        LId := ASnap.Messages[LM].Parts[LP].ToolUse.Id;
-        LDenied := False;
-        LFound := False;
-        for LQ := LM to System.Length(ASnap.Messages) - 1 do
-        begin
-          if LFound then
-            Break;
-          for LR := 0 to System.Length(ASnap.Messages[LQ].Parts) - 1 do
-          begin
-            if (LQ = LM) and (LR <= LP) then
-              Continue;
-            if (ASnap.Messages[LQ].Parts[LR].Kind = pkToolResult) and
-               (ASnap.Messages[LQ].Parts[LR].ToolResult.Id = LId) then
-            begin
-              LDenied := not ASnap.Messages[LQ].Parts[LR].ToolResult.Ok;
-              LFound := True;
-              Break;
-            end;
-          end;
-        end;
-        if LDenied then
-          Continue;
-        if ASnap.Messages[LM].Parts[LP].ToolUse.Input = '' then
-          Continue;
-        TryJsonParse(ASnap.Messages[LM].Parts[LP].ToolUse.Input, LDoc);
-        if not Assigned(LDoc) then
-          Continue;
-        if not LDoc.Root.IsObject then
-          Continue;
-        LCV := LDoc.Root.ObjectGet('content');
-        if LCV.IsValid and (LCV.Kind = jnkString) then
-          Result := LCV.AsStr.ToString;
-      end;
+  Result := code888.tui.session.derive.TuiPlanFromSnapshot(ASnap);
 end;
 
 end.
