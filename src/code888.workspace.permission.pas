@@ -171,9 +171,14 @@ procedure RegisterStrategy(const AClass: TPermissionClass;
 { 可测 helpers（README 公开入口；Decide 内部复用） }
 function CheckPath(const LogicalRoot, APath: string): Boolean;
 function CheckPath(const LogicalRoot, CanonicalRoot, APath: string): Boolean;
-{ 共享路径包含判断：APath 规范化后（斜杠化、去尾部分隔符）等于 ARoot
-  或以 'ARoot/' 为前缀。纯字符串无 IO；tools / worktree 复用同一份前缀逻辑。 }
+{ 共享路径包含判断：slash 化拼写等于 ARoot 或以 'ARoot/' 为前缀。
+  纯字符串无 IO；fs/search/tools 前缀判定唯一原语（P2-2 单源）。
+  fail-closed：空根仅空对空；'/' 根仅自等于自身（不展开为全盘覆盖）。 }
 function PathStartsWithRoot(const ARoot, APath: string): Boolean;
+{ 规范化前缀判定：双端 Normalize+ToSlash 后调 PathStartsWithRoot；
+  未规范化输入直接调 PathStartsWithRoot 属误用（兄弟前缀漏判），各调用点
+  一律走本原语。fail-closed：任一端规范化为空 → 仅空对空。 }
+function PathWithinRoot(const ARoot, APath: string): Boolean;
 function CheckExecAllowlist(const Command: string;
   const Allowlist: TStringArray): Boolean;
 function CheckExecDenylist(const Command: string;
@@ -380,7 +385,9 @@ end;
 { 内部：单次前缀检查（normalized 或 canonical 拼写）。
   退化根 fail-closed：空根仅空对空（此前空根+绝对路径因 R='' 使
   Pos('/', P)=1 而误判根内，各调用点虽自带守卫，仍下沉到原语）；
-  '/' 根仅自等于自身（平台修剪保留根斜杠，不展开为全盘覆盖）。 }
+  '/' 根仅自等于自身（平台修剪保留根斜杠，不展开为全盘覆盖）。
+  调用方须先 Normalize+ToSlash（见 PathWithinRoot）；本函数只做斜杠化
+  与去尾分隔符，不做 Normalize（归一化由调用方原语统一，保证单源）。 }
 function PathStartsWithRoot(const ARoot, APath: string): Boolean;
 var
   R, P: string;
@@ -392,6 +399,15 @@ begin
   if R = '/' then
     Exit(P = '/');
   Result := (P = R) or (Pos(R + '/', P) = 1);
+end;
+
+function PathWithinRoot(const ARoot, APath: string): Boolean;
+var
+  R, P: string;
+begin
+  R := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
+  P := PathToSlash(PathNormalize(APath));
+  Result := PathStartsWithRoot(R, P);
 end;
 
 { 双拼写检查：lexical(normalized) + canonical（若提供）。
@@ -413,12 +429,12 @@ begin
     Result := not PathIsAbsolute(Raw);
     Exit;
   end;
-  { lexical 拼写 }
+  { lexical 拼写（PathWithinRoot 单源） }
   if PathIsAbsolute(Raw) then
     P := PathNormalize(Raw)
   else
     P := PathNormalize(PathJoin(R, Raw));
-  Result := PathStartsWithRoot(R, P);
+  Result := PathWithinRoot(R, P);
   if not Result then
     Exit;
   { canonical 拼写（若上层提供 CanonicalRoot） }
@@ -428,7 +444,7 @@ begin
       P := PathNormalize(Raw)
     else
       P := PathNormalize(PathJoin(PathNormalize(CanonicalRoot), Raw));
-    Result := PathStartsWithRoot(PathNormalize(CanonicalRoot), P);
+    Result := PathWithinRoot(PathNormalize(CanonicalRoot), P);
   end;
 end;
 

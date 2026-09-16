@@ -114,6 +114,46 @@ begin
   end;
 end;
 
+{ P2-5 日志锁重试可观测：成功不丢行；锁路径被目录占用时重试+丢行均计数 }
+procedure TestLogRetryCounters;
+var
+  Store: TWorktreeStore;
+  LockPath, LogPath, Content: string;
+  R0, D0: Integer;
+begin
+  CleanFix;
+  try
+    Store := TWorktreeStore.Create(FIX_DIR);
+    try
+      CheckEqual(0, Store.LogRetryCount, 'log retry init 0');
+      CheckEqual(0, Store.LogDroppedCount, 'log dropped init 0');
+      Store.LogEvent('INFO', 'LOG_OK', 'a', 'hello');
+      CheckEqual(0, Store.LogDroppedCount, 'success not dropped');
+      LogPath := PathJoin([FIX_DIR, '.code888', 'worktrees.log']);
+      CheckTrue(Exists(LogPath), 'log file created');
+      Content := ReadFileText(LogPath);
+      CheckTrue(Pos('LOG_OK', Content) > 0, 'log line kept');
+      LockPath := PathJoin([FIX_DIR, '.code888', 'worktrees.log.lock']);
+      if Exists(LockPath) then
+        RemoveAll(LockPath);
+      MkdirAll(LockPath, PermDirDefault);
+      R0 := Store.LogRetryCount;
+      D0 := Store.LogDroppedCount;
+      Store.LogEvent('INFO', 'LOG_SHOULD_DROP', 'b', 'x');
+      CheckTrue(Store.LogRetryCount > R0, 'lock failure retries counted');
+      CheckTrue(Store.LogDroppedCount > D0, 'lock failure drop counted');
+      RemoveAll(LockPath);
+      Store.LogEvent('INFO', 'LOG_RECOVER', 'c', 'y');
+      Content := ReadFileText(LogPath);
+      CheckTrue(Pos('LOG_RECOVER', Content) > 0, 'recovers after lock restored');
+    finally
+      Store.Free;
+    end;
+  finally
+    RemoveAll(FIX_DIR);
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -123,5 +163,6 @@ begin
   T.Test('entry codec fail-closed', @TestEntryCodecFailClosed);
   T.Test('meta and store path', @TestMetaStorePath);
   T.Test('touch miss', @TestTouchMiss);
+  T.Test('log retry counters', @TestLogRetryCounters);
   if not T.Run then Halt(1);
 end.
