@@ -169,18 +169,20 @@ begin
       Exit;
     if FoldStreamDeltas(ADeltas, FHost.Session.NextId('msg'), AAsst, Err, AThinkMsList) then
       Exit(True);
-    if (Attempt >= FHost.RetryMgr.MaxRetries) or
-       (not StreamDeltasTransportBroken(ADeltas)) then
+    { 主子共用执行器门控（retry 单源；子代理经 RetryShouldRetryFold 同函数） }
+    if not FHost.RetryMgr.ShouldRetryFold(
+      StreamDeltasTransportBroken(ADeltas), Attempt) then
     begin
       FHost.SetFailed;
       raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
     end;
     Inc(Attempt);
-    DelayMs := FHost.RetryMgr.BackoffMs(Attempt);
-    FHost.RetryMgr.AppendStreamRetryEvent(Err, Attempt, FHost.RetryMgr.MaxRetries, DelayMs);
+    { 事件 + 延迟同源（Emit 返回延迟复用，决定性退避零重复计算） }
+    DelayMs := FHost.RetryMgr.EmitStreamRetry(Err, Attempt);
     FHost.NotifyRestart;
-    { M8 S14 同款：取消优先 + 取消感知退避等待（C10 异步重载） }
-    if WaitCancelMs(AsyncTurnCancel(FHost.StateMgr.TurnCancel), DelayMs) then
+    { M8 S14 同款：取消优先 + 取消感知退避等待（C10 异步重载，经执行器单源） }
+    if FHost.RetryMgr.WaitForRetry(
+      AsyncTurnCancel(FHost.StateMgr.TurnCancel), DelayMs) then
       Exit;
   end;
 end;
@@ -200,6 +202,8 @@ begin
   Attempt := 0;
   AThinkMsList := nil;
   Rebuilt := False;
+  E2 := nil;
+  DelayMs := 0;
   while True do
   begin
     { Wave 3 刀 9：预算化自动压缩（首轮/重推理统一入口；成功则重读会话；
@@ -244,15 +248,15 @@ begin
           Rebuilt := True;
           Continue;
         end;
-        if (not FHost.RetryMgr.ErrorRetryable(E)) or (Attempt >= FHost.RetryMgr.MaxRetries) then
+        if not FHost.RetryMgr.ShouldRetry(E, Attempt) then
         begin
           FHost.SetFailed;
           FHost.StateMgr.AppendFail(E.Message);
           raise;
         end;
         E2 := E;
-        FHost.RetryMgr.AppendRetryEvent(E, Attempt + 1, FHost.RetryMgr.MaxRetries,
-          FHost.RetryMgr.RetryDelayMs(E, Attempt + 1));
+        { 事件 + 延迟同源（Emit 返回延迟供等待复用，零重复计算） }
+        DelayMs := FHost.RetryMgr.EmitRetry(E, Attempt + 1);
       end;
       on E: ECore do
       begin
@@ -271,9 +275,12 @@ begin
     { M8 S14: 取消优先——已取消则不再调用 provider (C1: ICancellationSource 锚 Token.IsCancelled) }
     if (FHost.StateMgr.TurnCancel <> nil) and (FHost.StateMgr.TurnCancel.Token <> nil) and FHost.StateMgr.TurnCancel.Token.IsCancelled then
       Exit(False);
-    { 等待退避；等待中被取消 → 返回 False 停止（C10 异步重载） }
-    DelayMs := FHost.RetryMgr.RetryDelayMs(E2, Attempt);
-    if WaitCancelMs(AsyncTurnCancel(FHost.StateMgr.TurnCancel), DelayMs) then
+    { 等待退避；等待中被取消 → 返回 False 停止（C10 异步重载，经执行器单源；
+      DelayMs 由 Emit 同源复用；E2 仅作异常分支标记，不解引） }
+    if E2 = nil then
+      DelayMs := 0;
+    if FHost.RetryMgr.WaitForRetry(
+      AsyncTurnCancel(FHost.StateMgr.TurnCancel), DelayMs) then
       Exit(False);
   end;
 end;

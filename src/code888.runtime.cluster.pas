@@ -69,6 +69,9 @@ type
     FCRetry: TRuntimeRetry;
     FCState: TRuntimeState;
     FCOps: TRuntimeOpsBridge;
+    FCOpsSub: ISubagentOps;
+    FCOpsTurn: ITurnOps;
+    FCOpsReq: IRequestOps;
     FCTurnHost: ITurnHost;
     FCTurnRunner: TTurnRunner;
     FCRequestHost: IRequestHost;
@@ -164,13 +167,26 @@ type
     procedure ResetSubagents;
     procedure ApplyConfig(const ACfg: TConfig);
     procedure EnableWithProfile(const AProfileStr: string; const ACfg: TConfig);
-    procedure ConfigureBridge(const ACfgObj: TObject;
+    { Stage1 窄装配单源（零拷贝引用，无堆分配） }
+    procedure ConfigureAssembly(const ACfgObj: TObject;
       const AProfileOverride: string; out AEffectiveProfile: string);
-    function CreateBridgeProvider: TLLMProvider;
-    function BridgeProviderName: string;
-    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean;
-    function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile,
+    function DescribeExecRequest(const ACfgObj: TObject;
+      const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
+    function CreateConfiguredProvider: TLLMProvider;
+    function ConfiguredProviderName: string;
+    function CompareConfiguredProvider(const ARec: string; out ANote: string): Boolean;
+    function CompareExecContext(const ARecProfile, ARecMode, AReqProfile,
       AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
+    function OptimizeWithProvider(const AProvider: TLLMProvider;
+      const AText: string; out AOut: string): Boolean;
+    { Stage2 兼容垫片（下版删除，仅转发） }
+    procedure ConfigureBridge(const ACfgObj: TObject;
+      const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use ConfigureAssembly';
+    function CreateBridgeProvider: TLLMProvider; deprecated 'use CreateConfiguredProvider';
+    function BridgeProviderName: string; deprecated 'use ConfiguredProviderName';
+    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use CompareConfiguredProvider';
+    function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile,
+      AReqMode: string; out ARecText, AReqText, ANote: string): Boolean; deprecated 'use CompareExecContext';
     procedure DrainObserved(const Comp: ILLMCompletion;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array; AAbortOnCancel: Boolean = False);
@@ -217,15 +233,19 @@ begin
     LShared.SubReg := FCSubReg;
     LShared.Steer := FCSteer;
     FCOps := TRuntimeOpsBridge.Create(FCEnv, FCState, FCBudget, FCRetry, nil, CClusterCompactionPrompt);
-    FCSubHost := TRuntimeSubagentHost.Create(LShared, FCOps as ISubagentOps);
+    { 单跳：宿主直取引擎持有的三窄桥（FCOps 垫片仅兼容保留，不再是调用路径） }
+    FCOpsSub := FCOps.SubagentPart;
+    FCOpsTurn := FCOps.TurnPart;
+    FCOpsReq := FCOps.RequestPart;
+    FCSubHost := TRuntimeSubagentHost.Create(LShared, FCOpsSub);
     LOpsHeld := True;
     { Wave 2 刀 7：jobs 注册表（持子代理宿主 + 登记簿；turn 宿主快照前装配） }
     FCJobReg := TJobRegistry.Create(FCSubHost, FCSubReg);
     LShared.JobReg := FCJobReg;
     LShared.Interject := FCInterject;
-    FCTurnHost := TRuntimeTurnHost.Create(LShared, FCSubHost, FCOps as ITurnOps);
+    FCTurnHost := TRuntimeTurnHost.Create(LShared, FCSubHost, FCOpsTurn);
     FCTurnRunner := TTurnRunner.Create(FCTurnHost);
-    FCRequestHost := TRuntimeRequestHost.Create(LShared, FCOps as IRequestOps);
+    FCRequestHost := TRuntimeRequestHost.Create(LShared, FCOpsReq);
     FCRequestRunner := TRequestRunner.Create(FCRequestHost);
     FCOps.BindRequest(FCRequestRunner);
   except
@@ -276,6 +296,9 @@ begin
   FCTurnRunner := nil;
   FCTurnHost := nil;
   FCSubHost := nil;
+  FCOpsSub := nil;
+  FCOpsTurn := nil;
+  FCOpsReq := nil;
   FCOps := nil;
   FCState.Free;
   FCState := nil;
@@ -811,7 +834,7 @@ begin
   SetPermissionContext(BuildDefaultPermissionContext(P, ACfg));
 end;
 
-procedure TRuntimeCluster.ConfigureBridge(const ACfgObj: TObject;
+procedure TRuntimeCluster.ConfigureAssembly(const ACfgObj: TObject;
   const AProfileOverride: string; out AEffectiveProfile: string);
 var
   LCfg: TConfig;
@@ -828,27 +851,114 @@ begin
   EnableWithProfile(AEffectiveProfile, LCfg);
 end;
 
-function TRuntimeCluster.CreateBridgeProvider: TLLMProvider;
+function TRuntimeCluster.DescribeExecRequest(const ACfgObj: TObject;
+  const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
+var
+  LCfg: TConfig;
+begin
+  LCfg := TConfig(ACfgObj);
+  if LCfg = nil then
+  begin
+    AReqProfile := '';
+    AReqMode := '';
+    Exit(False);
+  end;
+  AReqProfile := AEffectiveProfile;
+  if AReqProfile = '' then
+    AReqProfile := 'unspecified';
+  if LCfg.GetStr('tools.sandbox') = 'bwrap' then
+    AReqMode := 'bwrap'
+  else
+    AReqMode := 'none';
+  Result := True;
+end;
+
+function TRuntimeCluster.CreateConfiguredProvider: TLLMProvider;
 begin
   Result := code888.provider.assemble.ResolveConfiguredProvider;
 end;
 
-function TRuntimeCluster.BridgeProviderName: string;
+function TRuntimeCluster.ConfiguredProviderName: string;
 begin
   Result := code888.provider.assemble.ConfiguredProviderName;
 end;
 
-function TRuntimeCluster.BridgeCompareProvider(const ARec: string;
+function TRuntimeCluster.CompareConfiguredProvider(const ARec: string;
   out ANote: string): Boolean;
 begin
   Result := code888.provider.assemble.CompareResumeProvider(ARec,
     code888.provider.assemble.ConfiguredProviderName, ANote);
 end;
 
-function TRuntimeCluster.BridgeCompareExec(const ARecProfile, ARecMode,
+function TRuntimeCluster.CompareExecContext(const ARecProfile, ARecMode,
   AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
 begin
   Result := CompareResumeExecContext(ARecProfile, ARecMode, AReqProfile,
+    AReqMode, ARecText, AReqText, ANote);
+end;
+
+function TRuntimeCluster.OptimizeWithProvider(const AProvider: TLLMProvider;
+  const AText: string; out AOut: string): Boolean;
+var
+  C: ILLMCompletion;
+  D: specialize TArray<TStreamDelta>;
+  LI: Integer;
+  LTrace: string;
+begin
+  AOut := '';
+  Result := False;
+  if AProvider = nil then
+    Exit;
+  try
+    C := AProvider.ChatCompletion(
+      [MakeTextMessage('opt', mrSystem,
+         '你是提示词优化器。把用户输入改写为更清晰、具体、可执行的提示词，只输出优化后的文本本身，不要解释。'),
+       MakeTextMessage('opt', mrUser, AText)], []);
+    D := DrainCompletion(C);
+    LTrace := '';
+    for LI := 0 to System.Length(D) - 1 do
+      if D[LI].Kind = sdkTextDelta then
+        LTrace := LTrace + D[LI].Text;
+    if LTrace <> '' then
+    begin
+      AOut := LTrace;
+      Result := True;
+    end;
+  except
+    on E: Exception do
+    begin
+      AOut := '';
+      Result := False;
+    end;
+  end;
+end;
+
+procedure TRuntimeCluster.ConfigureBridge(const ACfgObj: TObject;
+  const AProfileOverride: string; out AEffectiveProfile: string);
+begin
+  ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
+end;
+
+function TRuntimeCluster.CreateBridgeProvider: TLLMProvider;
+begin
+  Result := CreateConfiguredProvider;
+end;
+
+function TRuntimeCluster.BridgeProviderName: string;
+begin
+  Result := ConfiguredProviderName;
+end;
+
+function TRuntimeCluster.BridgeCompareProvider(const ARec: string;
+  out ANote: string): Boolean;
+begin
+  Result := CompareConfiguredProvider(ARec, ANote);
+end;
+
+function TRuntimeCluster.BridgeCompareExec(const ARecProfile, ARecMode,
+  AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
+begin
+  Result := CompareExecContext(ARecProfile, ARecMode, AReqProfile,
     AReqMode, ARecText, AReqText, ANote);
 end;
 

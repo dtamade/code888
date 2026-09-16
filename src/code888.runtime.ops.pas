@@ -2,7 +2,8 @@ unit code888.runtime.ops;
 {**
  * runtime ops 桥（HostOps 薄组合单源，显式引用零拷贝）。
  * 反 Hub 聚合：可变单源 TOpsShared + 三窄桥（Subagent/Turn/Request 各实现一 Ops），
- * 外层 TRuntimeOpsBridge 仅薄委托零业务逻辑；compact 仅实现节使用。
+ * 簇侧直接持有三窄桥（单跳）；TRuntimeOpsBridge 仅为兼容垫片（持三窄桥二次委托，
+ * 下版删除，新代码一律直取三窄面）。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -147,7 +148,9 @@ type
     procedure DoFail;
   end;
 
-  { Ops 组合门面：薄委托零业务逻辑，兼容既有 TRuntime 装配 }
+  { Ops 组合门面（兼容垫片，下版删除）：持三窄桥二次委托零业务逻辑；
+    新代码直取 SubagentOps/TurnOps/RequestOps 三窄面（见 TRuntimeCluster
+    FCOpsSub/FCOpsTurn/FCOpsReq），不再经此桥中转 }
   TRuntimeOpsBridge = class(TInterfacedObject,
     ISubagentOps, ITurnOps, IRequestOps)
   private
@@ -170,6 +173,10 @@ type
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
+    { 单跳出口：直取三窄桥（簇侧持有，新代码路径；桥实现仅二次委托） }
+    function SubagentPart: ISubagentOps;
+    function TurnPart: ITurnOps;
+    function RequestPart: IRequestOps;
     function GetSession: TSession;
     function GetProvider: TLLMProvider;
     procedure Drain(const AComp: ILLMCompletion;
@@ -377,6 +384,21 @@ begin
     FShared := nil;
   end;
   inherited Destroy;
+end;
+
+function TRuntimeOpsBridge.SubagentPart: ISubagentOps;
+begin
+  Result := FSub;
+end;
+
+function TRuntimeOpsBridge.TurnPart: ITurnOps;
+begin
+  Result := FTurn;
+end;
+
+function TRuntimeOpsBridge.RequestPart: IRequestOps;
+begin
+  Result := FReq;
 end;
 
 procedure TRuntimeOpsBridge.BindSession(ASession: TSession);

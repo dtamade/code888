@@ -336,6 +336,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.text.conv,
   nextpas.core.thread,
+  code888.runtime.retry,
   code888.tools,
   code888.tools.planmode;
 
@@ -558,14 +559,16 @@ begin
       Exit(soAbort);
     if FoldStreamDeltas(ADeltas, AH.NextMessageId, AAsst, AErr, AThinkMsList) then
       Exit(soOk);
-    { 确定性 Fold 失败（malformed 等）不重试——S32 语义保持（tool_result
-      错误串、主 turn 继续） }
-    if not StreamDeltasTransportBroken(ADeltas) then
-      Exit(soFoldError);
-    { 流中断重试耗尽 = 瞬态传输失败 → 工具失败出口（与 M8 transport
-      异常耗尽同族；AErr 补前缀对齐 SubagentCompletion 格式） }
-    if Attempt >= AH.ProviderMaxRetries then
+    { 主子共用执行器门控（与 RequestAndFoldResilient 同函数 RetryShouldRetryFold；
+      确定性 Fold 失败与预算尽出口语义保持：S32 tool_result 错误串） }
+    if not RetryShouldRetryFold(StreamDeltasTransportBroken(ADeltas),
+      Attempt, AH.ProviderMaxRetries) then
     begin
+      { 确定性 Fold 失败（malformed 等）不重试 }
+      if not StreamDeltasTransportBroken(ADeltas) then
+        Exit(soFoldError);
+      { 流中断重试耗尽 = 瞬态传输失败 → 工具失败出口（与 M8 transport
+        异常耗尽同族；AErr 补前缀对齐 SubagentCompletion 格式） }
       AErr := 'run_agent: ' + AErr;
       Exit(soAbort);
     end;
@@ -576,8 +579,9 @@ begin
     if Assigned(RCb) then
       RCb();
     { 与主循环一致的退避等待可被成员 interrupt 即时打断（宿主取消
-      经等待源；成员级 interrupt 经下行轮询——退避后不再补一次推理） }
-    if WaitCancelMs(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
+      经等待源；成员级 interrupt 经下行轮询——退避后不再补一次推理；
+      等待经执行器 RetryWait 单源，C10 异步重载） }
+    if RetryWait(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
       Exit(soAbort);
     if AH.CancelPendingNow then
       Exit(soAbort);
@@ -601,6 +605,8 @@ begin
   AErr := '';
   AThinkMsList := nil;
   Attempt := 0;
+  E2 := nil;
+  DelayMs := 0;
   { 端口收动态数组——open array 一次性拷贝（内容循环内不变） }
   SetLength(ToolsArr, Length(ATools));
   for I := 0 to High(ATools) do
@@ -636,7 +642,8 @@ begin
           AErr := 'run_agent: context overflow: ' + E.Message;
           Exit(False);
         end;
-        if (not AH.ErrorRetryable(E)) or (Attempt >= AH.ProviderMaxRetries) then
+        if not RetryShouldRetry(AH.ErrorRetryable(E), Attempt,
+          AH.ProviderMaxRetries) then
         begin
           AErr := 'run_agent: ' + E.Message;
           Exit(False);
@@ -659,10 +666,10 @@ begin
       end;
     end;
     Inc(Attempt);
-    { 与主循环一致的退避重试（共享取消源；C10 异步重载）；
+    { 与主循环一致的退避重试（共享取消源；C10 异步重载，经执行器 RetryWait 单源）；
       退避后补轮询：成员 interrupt 不进等待源，此处截停不再补一次调用 }
     DelayMs := AH.RetryDelayMs(E2, Attempt);
-    if WaitCancelMs(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
+    if RetryWait(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
       Exit(False);
     if AH.CancelPendingNow then
       Exit(False);

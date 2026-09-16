@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.async.cancellation,
   nextpas.core.time,
   nextpas.core.thread.intf,
   nextpas.core.agent.base.types,
@@ -41,6 +42,15 @@ type
     function ErrorRetryable(const E: ELLMError): Boolean;
     function RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
     function BackoffMs(AAttempt: Integer): Int64;
+    { 主子共用执行器门控/等待/事件（request 与 subagent 同源；D） }
+    function ShouldRetry(const E: ELLMError; AAttempt: Integer): Boolean;
+    function ShouldRetryFold(ABroken: Boolean; AAttempt: Integer): Boolean;
+    function WaitForRetry(const ACancel: IAsyncCancellationToken;
+      ADelayMs: Int64): Boolean;
+    { 事件 + 延迟同源（返回本次延迟供取消感知等待复用；决定性退避无随机） }
+    function EmitRetry(const E: ELLMError; AAttempt1Based: Integer): Int64;
+    function EmitStreamRetry(const AReason: string;
+      AAttempt1Based: Integer): Int64;
     procedure AppendRetryEvent(const E: ELLMError; AAttempt, AMax: Integer; ADelayMs: Int64);
     procedure AppendStreamRetryEvent(const AReason: string; AAttempt, AMax: Integer; ADelayMs: Int64);
     procedure SetNote(const ANote: string; ARemainMs: Int64);
@@ -56,10 +66,19 @@ type
 
 function RetryNoteText(AAttempt, AMax: Integer; const AErrorCode: string): string;
 function RetryRemainNow(ARemainMs0: Int64; ASetTick, ANowTick: UInt64): Int64;
+{ 主子门控纯函数单源（request 方法与 subagent 经此收敛；零堆分配） }
+function RetryShouldRetry(ARetryable: Boolean; AAttempt,
+  AMaxRetries: Integer): Boolean;
+function RetryShouldRetryFold(ABroken: Boolean; AAttempt,
+  AMaxRetries: Integer): Boolean;
+{ 取消感知等待单源（nil 令牌/非正延迟吸收，零拷贝接口引用） }
+function RetryWait(const ACancel: IAsyncCancellationToken;
+  ADelayMs: Int64): Boolean;
 
 implementation
 
 uses
+  nextpas.core.agent.resilience,
   nextpas.core.json,
   nextpas.core.json.builder;
 
@@ -78,6 +97,32 @@ begin
   if Int64(Elapsed) >= ARemainMs0 then
     Exit(0);
   Result := ARemainMs0 - Int64(Elapsed);
+end;
+
+function RetryShouldRetry(ARetryable: Boolean; AAttempt,
+  AMaxRetries: Integer): Boolean;
+begin
+  if AMaxRetries < 0 then
+    AMaxRetries := 0;
+  if AAttempt < 0 then
+    AAttempt := 0;
+  Result := ARetryable and (AAttempt < AMaxRetries);
+end;
+
+function RetryShouldRetryFold(ABroken: Boolean; AAttempt,
+  AMaxRetries: Integer): Boolean;
+begin
+  if AMaxRetries < 0 then
+    AMaxRetries := 0;
+  if AAttempt < 0 then
+    AAttempt := 0;
+  Result := ABroken and (AAttempt < AMaxRetries);
+end;
+
+function RetryWait(const ACancel: IAsyncCancellationToken;
+  ADelayMs: Int64): Boolean;
+begin
+  Result := WaitCancelMs(ACancel, ADelayMs);
 end;
 
 constructor TRuntimeRetry.Create;
@@ -129,6 +174,8 @@ end;
 
 function TRuntimeRetry.ErrorRetryable(const E: ELLMError): Boolean;
 begin
+  if E = nil then
+    Exit(False);
   Result := (E.Code = lecRateLimited) or (E.Code = lecTransport) or (E.RetryAfterMs >= 0);
   if not Result then
     Result := (Pos('timeout', LowerCase(E.Message)) > 0) or (Pos('timed out', LowerCase(E.Message)) > 0);
@@ -136,6 +183,8 @@ end;
 
 function TRuntimeRetry.RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
 begin
+  if E = nil then
+    Exit(BackoffMs(AAttempt));
   if E.RetryAfterMs >= 0 then
     Exit(LLMClampRetryHintMs(E.RetryAfterMs));
   Result := BackoffMs(AAttempt);
@@ -177,6 +226,48 @@ begin
   if Result > FMaxDelayMs then Result := FMaxDelayMs;
 end;
 
+function TRuntimeRetry.ShouldRetry(const E: ELLMError;
+  AAttempt: Integer): Boolean;
+begin
+  if E = nil then
+    Exit(False);
+  Result := RetryShouldRetry(ErrorRetryable(E), AAttempt,
+    FProviderMaxRetries);
+end;
+
+function TRuntimeRetry.ShouldRetryFold(ABroken: Boolean;
+  AAttempt: Integer): Boolean;
+begin
+  Result := RetryShouldRetryFold(ABroken, AAttempt, FProviderMaxRetries);
+end;
+
+function TRuntimeRetry.WaitForRetry(const ACancel: IAsyncCancellationToken;
+  ADelayMs: Int64): Boolean;
+begin
+  Result := RetryWait(ACancel, ADelayMs);
+end;
+
+function TRuntimeRetry.EmitRetry(const E: ELLMError;
+  AAttempt1Based: Integer): Int64;
+begin
+  if E = nil then
+    Exit(0);
+  if AAttempt1Based < 1 then
+    AAttempt1Based := 1;
+  Result := RetryDelayMs(E, AAttempt1Based);
+  AppendRetryEvent(E, AAttempt1Based, FProviderMaxRetries, Result);
+end;
+
+function TRuntimeRetry.EmitStreamRetry(const AReason: string;
+  AAttempt1Based: Integer): Int64;
+begin
+  if AAttempt1Based < 1 then
+    AAttempt1Based := 1;
+  Result := BackoffMs(AAttempt1Based);
+  AppendStreamRetryEvent(AReason, AAttempt1Based, FProviderMaxRetries,
+    Result);
+end;
+
 procedure TRuntimeRetry.SetNote(const ANote: string; ARemainMs: Int64);
 begin
   FRetryNote := ANote;
@@ -204,7 +295,7 @@ var
   B: IJsonBuilder;
   Ev: TEvent;
 begin
-  if FSession = nil then
+  if (FSession = nil) or (E = nil) then
     Exit;
   B := JsonBuilder(256);
   B.BeginObject;
