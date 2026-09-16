@@ -76,10 +76,30 @@ function SplitImageDataUri(const ARef: string; out AMime, AB64: string): Boolean
 { 消息中存在至少一个可出站编码的图片 part（SplitImageDataUri 成功） }
 function MessageHasEncodableImage(const M: TMessage): Boolean;
 
+{ K70/B8 三家共享：401 单次刷新守卫（不占 K70 预算）。
+  ARefreshed 为本调用已刷新旗标（调用方局部，初值 False）；
+  成功轮换出新 key 时更新 AAPIKey 并置旗返 True，
+  否则（无名/同值/空值/已刷）返 False。单源 TryRefreshAPIKey。 }
+function AuthRefreshOnce(var ARefreshed: Boolean; const AKeyEnvName: string;
+  var AAPIKey: string): Boolean;
+
+{ K70 三家共享重试泵：OpenSSE 头前有界重试（零字节交付安全域）。
+  发起失败与 429/5xx 丢弃错误 reader 重开全新管道（指数退避 + Retry-After
+  提示同帽）；401 经 AuthRefreshOnce 重建（就地补 auth 头复用 body，
+  零拷贝，不占预算）；进入泵后的头后中断由调用方泵经 K69 呈现，绝不重试。
+  成功时 AStatus=200 且 AReader 为活体；终态直接 raise（含 401 点名 env）。
+  ABearerAuth=True 用 Authorization Bearer（openai/responses），
+  False 用 x-api-key（anthropic）——线协议头形差异保留。 }
+procedure OpenStreamWithRetry(const ATransport: ILLMStreamTransport;
+  var Req: TLLMHttpRequest; var AAPIKey: string; const AKeyEnvName: string;
+  AMaxRetries: Integer; ABaseMs: Int64; ABearerAuth: Boolean;
+  out AStatus: Integer; out AReader: IReader);
+
 implementation
 
 uses
-  code888.provider.sse;
+  code888.provider.sse,
+  nextpas.core.platform.thread;
 
 function ViewToStr(const V: TStringView): string;
 begin
@@ -193,6 +213,120 @@ begin
     if M.Parts[I].Kind = pkImage then
       if SplitImageDataUri(M.Parts[I].ImageRef, LMime, LB64) then
         Exit(True);
+end;
+
+function AuthRefreshOnce(var ARefreshed: Boolean; const AKeyEnvName: string;
+  var AAPIKey: string): Boolean;
+var
+  LNew: string;
+begin
+  Result := False;
+  if ARefreshed then
+    Exit;
+  if TryRefreshAPIKey(AKeyEnvName, AAPIKey, LNew) then
+  begin
+    AAPIKey := LNew;
+    ARefreshed := True;
+    Result := True;
+  end;
+end;
+
+{ 就地补 auth 头复用 body（与各家 BuildOutbound 等价：body 不含 key，
+  仅头差；避免重建分配，零拷贝复用）。 }
+procedure PatchAuthHeader(var Req: TLLMHttpRequest; const AKey: string;
+  ABearerAuth: Boolean);
+var
+  I: Integer;
+begin
+  if ABearerAuth then
+  begin
+    for I := 0 to High(Req.Headers) do
+      if LowerCase(Req.Headers[I].Name) = 'authorization' then
+      begin
+        Req.Headers[I].Value := 'Bearer ' + AKey;
+        Exit;
+      end;
+    if AKey <> '' then
+      AppendLLMHeader(Req.Headers, 'Authorization', 'Bearer ' + AKey);
+  end
+  else
+  begin
+    for I := 0 to High(Req.Headers) do
+      if LowerCase(Req.Headers[I].Name) = 'x-api-key' then
+      begin
+        Req.Headers[I].Value := AKey;
+        Exit;
+      end;
+    if AKey <> '' then
+      AppendLLMHeader(Req.Headers, 'x-api-key', AKey);
+  end;
+end;
+
+procedure OpenStreamWithRetry(const ATransport: ILLMStreamTransport;
+  var Req: TLLMHttpRequest; var AAPIKey: string; const AKeyEnvName: string;
+  AMaxRetries: Integer; ABaseMs: Int64; ABearerAuth: Boolean;
+  out AStatus: Integer; out AReader: IReader);
+var
+  LAttempt: Integer;
+  LAuthRefreshed: Boolean;
+  LBody: string;
+  LHintMs: Int64;
+  LHint: ISSERetryHint;
+  StStatusLocal: Integer;
+  StReaderLocal: IReader;
+  StErr: string;
+  LE: ELLMError;
+begin
+  LAttempt := 0;
+  LAuthRefreshed := False;
+  while True do
+  begin
+    if not ATransport.OpenSSE(Req, StStatusLocal, StReaderLocal, StErr) then
+    begin
+      if LAttempt < AMaxRetries then
+      begin
+        Inc(LAttempt);
+        StReaderLocal := nil;
+        platform_thread_sleep_ns(UInt64(
+          LLMRetryBackoffMs(LAttempt, ABaseMs)) * 1000000);
+        Continue;
+      end;
+      raise ELLMError.CreateEx(lecTransport, StErr);
+    end;
+    if StStatusLocal <> 200 then
+    begin
+      LBody := DrainReaderText(StReaderLocal);
+      if (StStatusLocal = 401) and
+        AuthRefreshOnce(LAuthRefreshed, AKeyEnvName, AAPIKey) then
+      begin
+        StReaderLocal := nil;
+        LHint := nil;
+        PatchAuthHeader(Req, AAPIKey, ABearerAuth);
+        Continue;
+      end;
+      LHintMs := -1;
+      LHint := nil;
+      if (StReaderLocal <> nil) and
+        (StReaderLocal.QueryInterface(ISSERetryHint, LHint) = 0) then
+        LHintMs := LHint.LastRetryAfterMs;
+      LHint := nil;
+      if (LAttempt < AMaxRetries) and LLMStatusIsRetryable(StStatusLocal) then
+      begin
+        Inc(LAttempt);
+        StReaderLocal := nil;
+        platform_thread_sleep_ns(UInt64(
+          LLMStreamRetryDelayMs(LAttempt, ABaseMs, LHintMs)) * 1000000);
+        Continue;
+      end;
+      LE := MapHttpStatusToLLMError(StStatusLocal, LBody, LHintMs);
+      if (StStatusLocal = 401) and (AKeyEnvName <> '') then
+        LE.Message := LE.Message + ' (check ' + AKeyEnvName + ')';
+      raise LE;
+    end;
+    AStatus := StStatusLocal;
+    AReader := StReaderLocal;
+    Exit;
+  end;
 end;
 
 constructor TLSSECompletion.Create(const AReader: IReader;

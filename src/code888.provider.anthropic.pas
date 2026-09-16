@@ -131,7 +131,6 @@ implementation
 uses
   nextpas.core.http.sse,
   nextpas.core.io.intf,
-  nextpas.core.platform.thread,
   code888.provider.reqmapping;
 
 const
@@ -847,12 +846,7 @@ var
   ST: ILLMStreamTransport;
   StStatus: Integer;
   StReader: IReader;
-  StErr: string;
-  LAttempt: Integer;   { K70：已用重试次数（额外尝试） }
-  LBody: string;
-  LHintMs: Int64;      { K74：Retry-After 提示（<0 = 无） }
-  LHint: ISSERetryHint;
-  LAuthRefreshed: Boolean; { B8：本调用 401 刷新仅一次 }
+  LAuthRefreshed: Boolean; { B8 整包 401 单次守卫（共享 AuthRefreshOnce） }
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -881,63 +875,21 @@ begin
       非 200 确定性收敛）。 }
     if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
     begin
-      { K70 活流头前韧性：与 openai 泵同构——仅零字节交付安全域重试
-        （发起失败 / 429·5xx 丢弃错误 reader 重开全新管道）；进入泵后
-        的头后中断绝不重试（K69 语义） }
-      LAttempt := 0;
-      LAuthRefreshed := False;
-      while True do
-      begin
-        if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
-        begin
-          if LAttempt < FMaxStreamRetries then
-          begin
-            Inc(LAttempt);
-            StReader := nil;
-            platform_thread_sleep_ns(UInt64(
-              LLMRetryBackoffMs(LAttempt, FStreamRetryBaseMs)) * 1000000);
-            Continue;
-          end;
-          raise ELLMError.CreateEx(lecTransport, StErr);
-        end;
-        if StStatus <> 200 then
-        begin
-          LBody := DrainReaderText(StReader);
-          { B8 401 认证刷新（与 openai 同构）：首见 401 且 env 轮换出新 key →
-            重建请求立即重试一次，不占 K70 预算；未轮换 → 终态点名 env }
-          if (StStatus = 401) and (not LAuthRefreshed) and RefreshAPIKey then
-          begin
-            LAuthRefreshed := True;
-            StReader := nil;
-            Req := BuildOutbound(Messages, Tools);
-            FLastRequest := Req;
-            Continue;
-          end;
-          { K74：Retry-After 头提示探测（读侧能力面；无装饰 = -1 回退退避） }
-          LHintMs := -1;
-          if (StReader <> nil) and
-            (StReader.QueryInterface(ISSERetryHint, LHint) = 0) then
-            LHintMs := LHint.LastRetryAfterMs;
-          if (LAttempt < FMaxStreamRetries) and LLMStatusIsRetryable(StStatus) then
-          begin
-            Inc(LAttempt);
-            StReader := nil;
-            platform_thread_sleep_ns(UInt64(
-              LLMStreamRetryDelayMs(LAttempt, FStreamRetryBaseMs,
-              LHintMs)) * 1000000);
-            Continue;
-          end;
-          RaiseStatusError(StStatus, LBody, LHintMs);
-        end;
-        Result := TAnthropicLSSECompletion.Create(StReader);
-        Exit;
-      end;
+      { K70/B8 共享重试泵（adaptercommon.OpenStreamWithRetry）：头前有界重试
+        （发起失败/429·5xx，全新管道）+ 401 单次刷新就地补头（不占预算）；
+        头后中断由泵 K69 诚实失败，绝不重试。usage 右偏合并等协议差异在 mapper 内。 }
+      OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
+        FMaxStreamRetries, FStreamRetryBaseMs, False, StStatus, StReader);
+      FLastRequest := Req;
+      Result := TAnthropicLSSECompletion.Create(StReader);
+      Exit;
     end;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status = 401 then
     begin
-      { B8 整包路径同语义：刷新出新 key → 重建请求再打一次（单次） }
-      if RefreshAPIKey then
+      { B8 整包 401 共享守卫：刷新出新 key → 重建请求再打一次（单次） }
+      LAuthRefreshed := False;
+      if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
       begin
         Req := BuildOutbound(Messages, Tools);
         FLastRequest := Req;

@@ -27,6 +27,8 @@ type
     FCore: IHttpTransport;
     FLastCoreUrl: string;
     FLastMethod: string;
+    FLastTimeoutMs: Int64;
+    FLastIdleMs: Int64;
   public
     constructor Create(const ACore: IHttpTransport);
     function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
@@ -35,8 +37,15 @@ type
     property Core: IHttpTransport read FCore;
     property LastCoreUrl: string read FLastCoreUrl;
     property LastMethod: string read FLastMethod;
+    { 最近一次 OpenSSE 的超时落值（透传可观测；读侧门测读回验证） }
+    property LastTimeoutMs: Int64 read FLastTimeoutMs;
+    property LastIdleMs: Int64 read FLastIdleMs;
   end;
 
+{ 保活证明：当前存活桥计数（Create+1/Destroy-1；读侧持有期间不归零） }
+function SSEBridgeLiveCount: Integer;
+
+type
   TCannedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
   private
     FStatus: THttpStatus;
@@ -72,6 +81,7 @@ uses
 const
   kSSEErrBodyCap = CODE888_SSE_ERR_BODY_CAP;   { K74：非 200 错误体累积上限；单源 }
   kSSEErrSettleMs = CODE888_SSE_ERR_SETTLE_MS; { K74：feeder 收束限时；单源 }
+  kSSEWaitGranMs = 50; { 事件等待可配粒度：条件变量切片（单源，无 100ms 写死） }
 
 { ── K65 活流出站 v2 ──────────────────────────────────────────────────
   core 客户端的活流原语是 RoundTrip 阻塞期间的推回调（ResponseBodyChunk /
@@ -108,12 +118,14 @@ type
     FSawChunk: Boolean;
     FRetryAfterMs: Int64;   { K74：响应头 Retry-After 解析值（<0 = 无） }
     FCancelToken: IHttpCancelToken;
-    FLastActivityMs: UInt64; { idle 看门狗：最近块/头/建桥时刻 }
-    FIdleLimitMs: Int64;     { idle 看门狗：超此毫秒无活动即终端错误 }
+    FLastActivityMs: UInt64; { idle 事件：最近块/头/建桥时刻 }
+    FIdleLimitMs: Int64;     { idle 事件：超此毫秒无活动即终端错误 }
+    FPending: SizeUInt; { 在途字节（写-读差）：读侧事件等待谓词 }
   public
     constructor Create(const AWriter: IPipeWriter; AIdleLimitMs: Int64);
     destructor Destroy; override;
     procedure SetCancelToken(const AToken: IHttpCancelToken);
+    procedure CancelTransport;
     procedure ChunkSink(const AData: PByte; ASize: SizeUInt);
     procedure StatusSink(const AStatus: THttpStatus);
     procedure SetStatusIfAbsent(AStatus: Integer);
@@ -123,13 +135,20 @@ type
     { K69：头后终端错误探测——FDone 且带错误消息（读侧见 EOF 时询问；
       干净收束 Finish('') → False）。与 FErrMsg 同锁，先于写端封口置位 }
     function TerminalError(out AMsg: string): Boolean;
-    { K74：feeder 收束前捕获响应头 Retry-After 解析值（RoundTrip 返回后
-      头已定；单写者 feeder 线程，锁内落值） }
+    { K74→单入口：feeder 收束前捕获响应头 Retry-After 解析值（RoundTrip
+      返回后头已定；经 transport 头重载单调，不再双调 Value） }
     procedure CaptureResponseMeta(const AHeaders: IHttpHeaders);
-    { idle 看门狗：原子判定+取因（不封口；调用方 Finish 幂等收尾）。
-      看门狗与 feeder 谁先 Finish 谁定因：看门狗先封口再 Cancel，
+    { idle 事件：原子判定+取因（不封口；调用方 Finish 幂等收尾）。
+      读侧/头等待谁先 Finish 谁定因：idle 先封口再 Cancel，
       feeder 后续 Finish 为空操作，终端因恒为 idle。 }
     function TryFireIdleTimeout(out AMsg: string): Boolean;
+    { 共享 idle 检查：到期则 Finish+Cancel 并返 True（事件驱动，无看门狗） }
+    function FireIdleIfExpired: Boolean;
+    procedure NoteBytesRead(ACount: SizeUInt);
+    function HasPendingData: Boolean;
+    function IsSettledEmpty: Boolean;
+    function IdleRemainingMs: Int64;
+    procedure WaitForProgress(ATimeoutNs: Int64);
     function IsDone: Boolean;
     { K74：限时等 feeder 收束（Finish 广播）——True=已收束（头/元数据确定），
       False=超时（降级为无提示，语义同 K70） }
@@ -138,6 +157,23 @@ type
     property SawChunk: Boolean read FSawChunk;
   end;
 
+var
+  GSEELiveBridges: Integer;
+  GSEELiveMu: INativeMutex;
+
+{ 保活证明：当前存活桥计数（Create+1/Destroy-1；读侧持有期间不归零） }
+function SSEBridgeLiveCount: Integer;
+begin
+  if GSEELiveMu = nil then
+    Exit(0);
+  GSEELiveMu.Acquire;
+  try
+    Result := GSEELiveBridges;
+  finally
+    GSEELiveMu.Release;
+  end;
+end;
+
 constructor TSSEBridge.Create(const AWriter: IPipeWriter; AIdleLimitMs: Int64);
 begin
   inherited Create;
@@ -145,17 +181,36 @@ begin
   FMu := Mutex;
   FCond := CondVar;
   FRetryAfterMs := -1;
+  FPending := 0;
   FLastActivityMs := GetTickCount64;
   if AIdleLimitMs > 0 then
     FIdleLimitMs := AIdleLimitMs
   else
     FIdleLimitMs := CODE888_SSE_IDLE_TIMEOUT_MS;
+  if GSEELiveMu <> nil then
+  begin
+    GSEELiveMu.Acquire;
+    try
+      Inc(GSEELiveBridges);
+    finally
+      GSEELiveMu.Release;
+    end;
+  end;
 end;
 
 destructor TSSEBridge.Destroy;
 begin
   if FWriter <> nil then
     FWriter.Close;   { 防呆：feeder 异常未走 Finish 时放行读侧 EOF }
+  if GSEELiveMu <> nil then
+  begin
+    GSEELiveMu.Acquire;
+    try
+      Dec(GSEELiveBridges);
+    finally
+      GSEELiveMu.Release;
+    end;
+  end;
   inherited Destroy;
 end;
 
@@ -169,9 +224,28 @@ begin
   end;
 end;
 
+procedure TSSEBridge.CancelTransport;
+var
+  LTok: IHttpCancelToken;
+begin
+  FMu.Acquire;
+  try
+    LTok := FCancelToken;
+  finally
+    FMu.Release;
+  end;
+  if LTok <> nil then
+    try
+      LTok.Cancel;
+    except
+      on E: TObject do ;
+    end;
+end;
+
 procedure TSSEBridge.ChunkSink(const AData: PByte; ASize: SizeUInt);
 var
   LWriter: IPipeWriter;
+  LOk: Boolean;
 begin
   if (AData = nil) or (ASize = 0) then
     Exit;
@@ -185,11 +259,23 @@ begin
   end;
   if LWriter = nil then
     Exit;   { Finish 后到达的块：已定稿，丢弃（取消竞态同理） }
+  LOk := False;
   try
     { 有界管道满则阻塞——读侧泵推进即释放；读侧已弃时写入失败即丢弃 }
     LWriter.Write(AData^, ASize);
+    LOk := True;
   except
     ;   { cdecl 边界内吞异常（含读侧关闭 EIOError） }
+  end;
+  if LOk then
+  begin
+    FMu.Acquire;
+    try
+      Inc(FPending, ASize);
+      FCond.Broadcast; { 事件唤醒：读侧等待谓词 }
+    finally
+      FMu.Release;
+    end;
   end;
 end;
 
@@ -218,14 +304,35 @@ procedure TSSEBridge.FallbackCopy(const R: IReader);
 var
   Buf: array[0..4095] of Byte;
   N: SizeUInt;
+  LWriter: IPipeWriter;
 begin
   if R = nil then
+    Exit;
+  FMu.Acquire;
+  try
+    LWriter := FWriter;
+  finally
+    FMu.Release;
+  end;
+  if LWriter = nil then
     Exit;
   repeat
     N := SizeUInt(R.Read(Buf[0], SizeOf(Buf)));
     if N = 0 then
       Break;
-    FWriter.Write(Buf[0], N);
+    try
+      LWriter.Write(Buf[0], N);
+    except
+      Break; { 读侧已弃：写入失败即丢弃（零拷贝复用：栈缓冲直写） }
+    end;
+    FMu.Acquire;
+    try
+      Inc(FPending, N);
+      FLastActivityMs := GetTickCount64; { 兜底块亦为进展 }
+      FCond.Broadcast;
+    finally
+      FMu.Release;
+    end;
   until False;
 end;
 
@@ -237,7 +344,7 @@ begin
   FMu.Acquire;
   try
     if FDone then
-      Exit;   { 幂等：看门狗与 feeder 竞态只首个定因 }
+      Exit;   { 幂等：idle 与 feeder 竞态只首个定因 }
     FErrMsg := AErrMsg;
     FDone := True;
     FCond.Broadcast;
@@ -264,6 +371,80 @@ begin
   end;
 end;
 
+function TSSEBridge.FireIdleIfExpired: Boolean;
+var
+  LMsg: string;
+begin
+  Result := False;
+  if not TryFireIdleTimeout(LMsg) then
+    Exit;
+  Finish(LMsg);
+  CancelTransport;
+  Result := True;
+end;
+
+procedure TSSEBridge.NoteBytesRead(ACount: SizeUInt);
+begin
+  if ACount = 0 then
+    Exit;
+  FMu.Acquire;
+  try
+    if FPending >= ACount then
+      Dec(FPending, ACount)
+    else
+      FPending := 0;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSSEBridge.HasPendingData: Boolean;
+begin
+  FMu.Acquire;
+  try
+    Result := FPending > 0;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSSEBridge.IsSettledEmpty: Boolean;
+begin
+  FMu.Acquire;
+  try
+    Result := FDone and (FPending = 0);
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSSEBridge.IdleRemainingMs: Int64;
+var
+  LElapsed: UInt64;
+begin
+  FMu.Acquire;
+  try
+    if FDone then
+      Exit(0);
+    LElapsed := GetTickCount64 - FLastActivityMs;
+    if LElapsed >= UInt64(FIdleLimitMs) then
+      Exit(0);
+    Result := FIdleLimitMs - Int64(LElapsed);
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TSSEBridge.WaitForProgress(ATimeoutNs: Int64);
+begin
+  FMu.Acquire;
+  try
+    FCond.WaitTimeout(FMu, ATimeoutNs);
+  finally
+    FMu.Release;
+  end;
+end;
+
 function TSSEBridge.IsDone: Boolean;
 begin
   FMu.Acquire;
@@ -277,29 +458,46 @@ end;
 function TSSEBridge.WaitForHeaders(out AStatus: Integer;
   out AErrMsg: string): Boolean;
 var
-  LIdle: Integer;
+  LWaitedMs: Int64;
+  LMsg: string;
+  LExpired: Boolean;
+  LCancelled: Boolean;
+  LWriter: IPipeWriter;
 begin
   Result := False;
   AStatus := 0;
   AErrMsg := '';
+  LWriter := nil;
   FMu.Acquire;
   try
-    LIdle := 0;
+    LWaitedMs := 0;
     while (not FHasStatus) and (not FDone) do
     begin
-      if (FCancelToken <> nil) and FCancelToken.IsCanceled then
+      LCancelled := (FCancelToken <> nil) and FCancelToken.IsCanceled;
+      if LCancelled then
       begin
         AErrMsg := 'http transport: cancelled';
         Break;
       end;
-      if not FCond.WaitTimeout(FMu, 100000000) then   { 100ms 无信号 }
+      if not FCond.WaitTimeout(FMu, Int64(kSSEWaitGranMs) * 1000000) then
       begin
-        Inc(LIdle);
-        if LIdle >= 1200 then   { 120s 防呆上限；正常由 transport deadline 收尾 }
+        Inc(LWaitedMs, kSSEWaitGranMs);
+        { 共享 idle 检查：无头等待亦受 idle 预算（事件唤醒，无看门狗线程） }
+        LExpired := (not FDone) and
+          (GetTickCount64 - FLastActivityMs >= UInt64(FIdleLimitMs));
+        if LExpired then
+        begin
+          LMsg := 'http transport error: sse idle timeout (no chunk for ' +
+            IntToStr(FIdleLimitMs) + ' ms)';
+          FErrMsg := LMsg;
+          FDone := True;
+          FCond.Broadcast;
+          LWriter := FWriter;
+          FWriter := nil;
+        end;
+        if LWaitedMs >= 120000 then   { 120s 防呆上限；正常由 transport deadline 收尾 }
           Break;
-      end
-      else
-        LIdle := 0;
+      end;
     end;
     if FHasStatus then
     begin
@@ -308,13 +506,29 @@ begin
     end
     else
     begin
-      AErrMsg := FErrMsg;
-      if AErrMsg = '' then
-        AErrMsg := 'http transport: sse headers not received';
+      { idle 触发已在锁内置因（幂等：feeder 后续 Finish 为空操作） }
+      if FDone and (FErrMsg <> '') then
+        AErrMsg := FErrMsg
+      else if AErrMsg = '' then
+      begin
+        AErrMsg := FErrMsg;
+        if AErrMsg = '' then
+          AErrMsg := 'http transport: sse headers not received';
+      end;
+      if (LWriter = nil) and FDone then
+      begin
+        LWriter := FWriter;
+        FWriter := nil;
+      end;
     end;
   finally
     FMu.Release;
   end;
+  if LWriter <> nil then
+    LWriter.Close; { 封口放行读侧；feeder 后续 Finish 为空操作 }
+  { 锁外取消在飞 RoundTrip（锁内已定因，避免搬运死锁） }
+  if (not Result) and (Pos('idle timeout', AErrMsg) > 0) then
+    CancelTransport;
 end;
 
 { K69：FDone 且带错误消息 = 头后传输中断（Finish 置消息先于封口，
@@ -330,18 +544,13 @@ begin
   end;
 end;
 
-{ K74：feeder 在 RoundTrip 返回后调用——响应头此时已定。解析值锁内落置；
-  无头/解析失败保持 -1（不臆造） }
+{ K74→单入口：feeder 在 RoundTrip 返回后调用——响应头此时已定。
+  经 transport 头重载单调（秒/ms/date 全链），无头/解析失败保持 -1 不臆造 }
 procedure TSSEBridge.CaptureResponseMeta(const AHeaders: IHttpHeaders);
 var
   R: Int64;
 begin
-  if AHeaders = nil then
-    Exit;
-  R := ParseRetryAfterValueMs('retry-after-ms',
-    AHeaders.Get('retry-after-ms'));
-  if R < 0 then
-    R := ParseRetryAfterValueMs('retry-after', AHeaders.Get('retry-after'));
+  R := ParseRetryAfterMs(AHeaders);
   if R < 0 then
     Exit;
   FMu.Acquire;
@@ -361,10 +570,10 @@ begin
     LWaited := 0;
     while not FDone do
     begin
-      if not FCond.WaitTimeout(FMu, 100000000) then   { 100ms 无信号 }
+      if not FCond.WaitTimeout(FMu, Int64(kSSEWaitGranMs) * 1000000) then
       begin
         Inc(LWaited);
-        if LWaited * 100 >= ATimeoutMs then
+        if LWaited * kSSEWaitGranMs >= ATimeoutMs then
           Break;
       end;
     end;
@@ -412,8 +621,40 @@ begin
 end;
 
 function TSSEErrorReader.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+var
+  LRem, LSlice: Int64;
 begin
-  Result := FRd.Read(ABuf, ACount);
+  Result := 0;
+  if ACount = 0 then
+    Exit(0);
+  if (FRd = nil) or (FBridge = nil) then
+    Exit(0);
+  { 事件驱动 idle：有数据即直读（零拷贝复用：栈缓冲直达管道），无数据则
+    条件变量切片等待 + 共享 idle 检查到期自收尾（单 feeder，无看门狗线程） }
+  while True do
+  begin
+    if FBridge.IsSettledEmpty then
+      Exit(0);
+    if FBridge.HasPendingData then
+      Break;
+    if FBridge.FireIdleIfExpired then
+      Exit(0);
+    if FBridge.IsSettledEmpty then
+      Exit(0);
+    LRem := FBridge.IdleRemainingMs;
+    if LRem <= 0 then
+      Continue;
+    LSlice := LRem;
+    if LSlice > kSSEWaitGranMs then
+      LSlice := kSSEWaitGranMs;
+    FBridge.WaitForProgress(LSlice * 1000000);
+  end;
+  try
+    Result := FRd.Read(ABuf, ACount);
+  except
+    Result := 0; { 读侧关闭竞态：按 EOF 收束，终端因经桥探测 }
+  end;
+  FBridge.NoteBytesRead(Result);
 end;
 
 function TSSEErrorReader.TerminalError(out AMsg: string): Boolean;
@@ -436,49 +677,11 @@ type
     Bridge: TSSEBridge;      { 便捷强类型访问（= BridgeRef）}
   end;
 
-{ SSE idle 看门狗（与 feeder 并行的分离线程）：100ms 切片查桥；
-  超限 → 先 Finish 定 idle 因，再 Cancel 令牌放 feeder 线程（core 读侧
-  短切片轮询中止），后到的 feeder Finish 为空操作。收束即退，无泄漏。 }
-type
-  PIdleWatchArgs = ^TIdleWatchArgs;
-  TIdleWatchArgs = record
-    BridgeRef: IInterface;   { 保活桥跨线程生命周期 }
-    Bridge: TSSEBridge;
-    Token: IHttpCancelToken;
-  end;
-
-function SSEIdleWatchProc(AData: Pointer): Pointer; cdecl;
-var
-  Args: PIdleWatchArgs;
-  Msg: string;
-begin
-  Result := nil;
-  Args := PIdleWatchArgs(AData);
-  try
-    while not Args^.Bridge.IsDone do
-    begin
-      platform_thread_sleep_ns(100 * 1000000);
-      if Args^.Bridge.TryFireIdleTimeout(Msg) then
-      begin
-        Args^.Bridge.Finish(Msg);
-        if Args^.Token <> nil then
-          try
-            Args^.Token.Cancel;
-          except
-            on E: TObject do ;   { 分离线程不逃逸；feeder 侧自有封口 }
-          end;
-        Break;
-      end;
-    end;
-  finally
-    Dispose(Args);
-  end;
-end;
-
-{ feeder：RoundTrip 全程在此专用分离线程——sink/头回调同步落在本线程，
+{ feeder：每流唯一分离线程——sink/头回调同步落在本线程，
   字节经有界管道流给读侧；收尾序 = 兜底拷贝 → 补状态 → 封口广播。
   线程生命周期=任务生命周期（create+detach）：无池析构竞态
-  （TThreadPool.Destroy 只置标志不 join，per-request 池必踩已释放互斥量） }
+  （TThreadPool.Destroy 只置标志不 join，per-request 池必踩已释放互斥量）。
+  idle 由读侧/头等待事件驱动（共享检查+可配粒度），无第二看门狗线程 }
 function SSEFeederProc(AData: Pointer): Pointer; cdecl;
 var
   Args: PSSEFeedArgs;
@@ -492,7 +695,7 @@ begin
   try
     try
       Resp := Args^.Core.RoundTrip(Args^.HttpReq);
-      if (not Args^.Bridge.SawChunk) and (Resp.Body <> nil) then
+      if (Resp <> nil) and (not Args^.Bridge.SawChunk) and (Resp.Body <> nil) then
       begin
         try
           Args^.Bridge.FallbackCopy(Resp.Body);
@@ -509,8 +712,12 @@ begin
       end;
       { K74：RoundTrip 返回后响应头已定——捕获 Retry-After 解析值 }
       if Resp <> nil then
+      begin
         Args^.Bridge.CaptureResponseMeta(Resp.Headers);
-      Args^.Bridge.SetStatusIfAbsent(Integer(Resp.StatusCode));
+        Args^.Bridge.SetStatusIfAbsent(Integer(Resp.StatusCode));
+      end
+      else if Msg = '' then
+        Msg := 'http transport: nil response';
     except
       on E: ECore do
         Msg := 'http transport error: ' + E.Message;
@@ -533,9 +740,10 @@ end;
 
 { K63:RoundTrip / OpenSSE 共用的请求构造段抽取。ABridge 非 nil 时挂
   活流三件套——ResponseBodyChunk 块 sink / ResponseStatus 头回调 /
-  SkipBodyBuffer（字节只进 sink、不落快照）——并把整包超时放宽为
-  SSE 长读窗口（10min 总上限；idle 由桥看门狗另行看守，见 OpenSSE）。
-  AToken 非 nil 时挂取消令牌（看门狗 idle/fire 与 WaitForHeaders 取消共用）。 }
+  SkipBodyBuffer（字节只进 sink、不落快照）——总超时经 Req.TimeoutMs
+  透传（0 = SSE/整包默认单源 transport LLMRequestTimeoutMs）；
+  idle 由桥事件检查另行看守（见 OpenSSE 读侧/头等待共享检查）。
+  AToken 非 nil 时挂取消令牌（idle 自收尾与 WaitForHeaders 取消共用）。 }
 function BuildHttpRequest(const Req: TLLMHttpRequest;
   const ABridge: TSSEBridge; const AToken: IHttpCancelToken): IHttpRequest;
 var
@@ -569,10 +777,10 @@ begin
     B := B.ResponseBodyChunk(@ABridge.ChunkSink);
     B := B.ResponseStatus(@ABridge.StatusSink);
     B := B.SkipBodyBuffer;
-    B := B.Timeout(600000);
+    B := B.Timeout(LLMRequestTimeoutMs(Req, True));
   end
   else
-    B := B.Timeout(30000);
+    B := B.Timeout(LLMRequestTimeoutMs(Req, False));
   Result := B.Build;
 end;
 
@@ -602,6 +810,8 @@ begin
   FCore := ACore;
   FLastCoreUrl := '';
   FLastMethod := '';
+  FLastTimeoutMs := 0;
+  FLastIdleMs := 0;
 end;
 
 function THttpLLMTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
@@ -681,8 +891,6 @@ var
   Th: TPlatformThreadHandle;
   Args: PSSEFeedArgs;
   Token: IHttpCancelToken;
-  WArgs: PIdleWatchArgs;
-  WTh: TPlatformThreadHandle;
   LBuf2: array[0..4095] of Byte;
   LN2: SizeUInt;
   LBld: IStringBuilder;
@@ -701,6 +909,11 @@ begin
 
   FLastCoreUrl := Req.URL;
   FLastMethod := Req.Method;
+  FLastTimeoutMs := LLMRequestTimeoutMs(Req, True);
+  if Req.IdleTimeoutMs > 0 then
+    FLastIdleMs := Req.IdleTimeoutMs
+  else
+    FLastIdleMs := CODE888_SSE_IDLE_TIMEOUT_MS;
 
   CreatePipe(Rd, Wr);
   Bridge := TSSEBridge.Create(Wr, Req.IdleTimeoutMs);
@@ -722,20 +935,7 @@ begin
     Rd := nil;
     Exit;
   end;
-  platform_thread_detach(Th);   { 线程随任务自灭；不 join（无人可 join） }
-  { idle 看门狗与 feeder 并行：超限先 Finish 定 idle 因再 Cancel 放行 feeder。
-    看门狗起不来也不阻塞开流（10min 总上限仍在，注释记一笔）。 }
-  New(WArgs);
-  WArgs^.BridgeRef := Bridge;
-  WArgs^.Bridge := Bridge as TSSEBridge;
-  WArgs^.Token := Token;
-  if platform_thread_create(WTh, @SSEIdleWatchProc, WArgs) <> 0 then
-  begin
-    Dispose(WArgs);
-    { 无看门狗降级：总超时仍兜底，idle 挂死风险回退到 v1 语义 }
-  end
-  else
-    platform_thread_detach(WTh);
+  platform_thread_detach(Th);   { 每流单 feeder 自灭；不 join（无人可 join） }
 
   if not Bridge.WaitForHeaders(AStatus, AErr) then
   begin
@@ -755,9 +955,27 @@ begin
     repeat
       if GetTickCount64 - LStart > UInt64(kSSEErrSettleMs) then
         Break;
-      LN2 := Rd.Read(LBuf2[0], SizeOf(LBuf2));
-      if LN2 = 0 then
+      { 事件排空：有数据才读（防管道空阻塞），无数据切片等收束 }
+      if (Bridge as TSSEBridge).IsSettledEmpty then
         Break;
+      if not (Bridge as TSSEBridge).HasPendingData then
+      begin
+        (Bridge as TSSEBridge).WaitForProgress(Int64(kSSEWaitGranMs) * 1000000);
+        Continue;
+      end;
+      try
+        LN2 := Rd.Read(LBuf2[0], SizeOf(LBuf2));
+      except
+        Break;
+      end;
+      if LN2 = 0 then
+      begin
+        if (Bridge as TSSEBridge).IsDone then
+          Break;
+        (Bridge as TSSEBridge).WaitForProgress(Int64(kSSEWaitGranMs) * 1000000);
+        Continue;
+      end;
+      { 管道排空系内部搬运（串拷贝）：不扣 FPending，留给装饰读侧按串交付扣减 }
       if LAccBytes < kSSEErrBodyCap then
       begin
         LBld.AppendView(TStringView.Create(@LBuf2[0], LN2));
@@ -823,5 +1041,11 @@ begin
     H.SetHeader(FHdrName, FHdrValue);
   Result := NewResponse(FStatus, H, FBody);
 end;
+
+initialization
+  GSEELiveMu := Mutex;
+
+finalization
+  GSEELiveMu := nil;
 
 end.

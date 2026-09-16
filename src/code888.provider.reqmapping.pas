@@ -88,51 +88,6 @@ implementation
 const
   CDefaultMaxTokens = CODE888_PROVIDER_ANTHROPIC_DEFAULT_MAX_TOKENS;
 
-{ 采样旋钮经 ExtraJson 逃生舱注入（core 精简后无一等字段；同一写器，
-  同一哨兵/有限谓词，线值与旧一等位逐字节一致；未设位 ExtraJson 留空）。 }
-procedure InjectPenaltyExtra(var AReq: nextpas.core.agent.base.TCompletionRequest;
-  AFrequencyPenalty, APresencePenalty: Double);
-var
-  B: nextpas.core.json.builder.IJsonBuilder;
-  LHas: Boolean;
-begin
-  LHas := False;
-  B := nextpas.core.json.builder.JsonBuilder(64);
-  B.BeginObject;
-  if PenaltyIsSet(AFrequencyPenalty) and
-    nextpas.core.agent.client.common.wire.WireFloatIsFinite(AFrequencyPenalty) then
-  begin
-    B.Key('frequency_penalty');
-    B.Float(AFrequencyPenalty);
-    LHas := True;
-  end;
-  if PenaltyIsSet(APresencePenalty) and
-    nextpas.core.agent.client.common.wire.WireFloatIsFinite(APresencePenalty) then
-  begin
-    B.Key('presence_penalty');
-    B.Float(APresencePenalty);
-    LHas := True;
-  end;
-  B.EndObject;
-  if LHas then
-    AReq.ExtraJson := B.ToString;
-end;
-
-procedure InjectTopKExtra(var AReq: nextpas.core.agent.base.TCompletionRequest;
-  ATopK: Integer);
-var
-  B: nextpas.core.json.builder.IJsonBuilder;
-begin
-  if ATopK <= 0 then
-    Exit;
-  B := nextpas.core.json.builder.JsonBuilder(32);
-  B.BeginObject;
-  B.Key('top_k');
-  B.Int(ATopK);
-  B.EndObject;
-  AReq.ExtraJson := B.ToString;
-end;
-
 procedure PushPart(var AParts: nextpas.core.agent.base.TPartArray;
   const P: nextpas.core.agent.base.TPart);
 begin
@@ -537,7 +492,12 @@ begin
     Result.MaxTokens := AMaxTokens;
   if SeedIsSet(ASeed) then
     Result.Seed := ASeed;
-  InjectPenaltyExtra(Result, AFrequencyPenalty, APresencePenalty);
+  if PenaltyIsSet(AFrequencyPenalty) and
+    nextpas.core.agent.client.common.wire.WireFloatIsFinite(AFrequencyPenalty) then
+    Result.FrequencyPenalty := AFrequencyPenalty;
+  if PenaltyIsSet(APresencePenalty) and
+    nextpas.core.agent.client.common.wire.WireFloatIsFinite(APresencePenalty) then
+    Result.PresencePenalty := APresencePenalty;
   SetLength(Result.StopSequences, Length(AStop));
   for I := 0 to High(AStop) do
     Result.StopSequences[I] := AStop[I];
@@ -700,7 +660,8 @@ begin
     Result.Temperature := ATemperature;
   if TopPIsSet(ATopP) then
     Result.TopP := ATopP;
-  InjectTopKExtra(Result, ATopK);
+  if ATopK > 0 then
+    Result.TopK := ATopK;
   SetLength(Result.StopSequences, Length(AStop));
   for I := 0 to High(AStop) do
     Result.StopSequences[I] := AStop[I];

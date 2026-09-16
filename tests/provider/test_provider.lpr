@@ -2291,8 +2291,8 @@ begin
   CheckTrue(Raised, 'out-of-range role fail-closed');
 end;
 
-{ 采样旋钮逃生舱直测：NewChatCoreRequest 把 penalties 写入记录 ExtraJson，
-  未设位留空不上送；摘除注入即本用例变红。 }
+{ 采样旋钮一等字段直测：NewChatCoreRequest 把 penalties 写入记录一等字段，
+  未设位留哨兵不上送；退回 ExtraJson 逃生舱即本用例变红。 }
 procedure TestPenaltyExtraDirect;
 var
   Msgs: array of TMessage;
@@ -2303,17 +2303,18 @@ begin
   SetLength(Tools, 0);
   Req := NewChatCoreRequest(Msgs, Tools, 'm', CTempUnset, CTopPUnset, 0,
     CSeedUnset, 0.5, 0.25, nil, UnsetToolChoice);
-  CheckTrue(Pos('"frequency_penalty"', string(Req.ExtraJson)) > 0, 'freq key');
-  CheckTrue(Pos('0.5', string(Req.ExtraJson)) > 0, 'freq val');
-  CheckTrue(Pos('"presence_penalty"', string(Req.ExtraJson)) > 0, 'pres key');
-  CheckTrue(Pos('0.25', string(Req.ExtraJson)) > 0, 'pres val');
+  CheckTrue(PenaltyIsSet(Req.FrequencyPenalty), 'freq kept');
+  CheckTrue(Req.FrequencyPenalty = 0.5, 'freq val');
+  CheckTrue(PenaltyIsSet(Req.PresencePenalty), 'pres kept');
+  CheckTrue(Req.PresencePenalty = 0.25, 'pres val');
   Req := NewChatCoreRequest(Msgs, Tools, 'm', CTempUnset, CTopPUnset, 0,
     CSeedUnset, CPenaltyUnset, CPenaltyUnset, nil, UnsetToolChoice);
-  CheckTrue(string(Req.ExtraJson) = '', 'unset leaves ExtraJson empty');
+  CheckTrue(not PenaltyIsSet(Req.FrequencyPenalty), 'unset freq stays unset');
+  CheckTrue(not PenaltyIsSet(Req.PresencePenalty), 'unset pres stays unset');
 end;
 
-{ 采样旋钮逃生舱直测：NewAnthropicCoreRequest 把 top_k 写入记录 ExtraJson，
-  0 留空不上送；摘除注入即本用例变红。 }
+{ 采样旋钮一等字段直测：NewAnthropicCoreRequest 把 top_k 写入记录一等字段，
+  0 留哨兵不上送；退回 ExtraJson 逃生舱即本用例变红。 }
 procedure TestTopKExtraDirect;
 var
   Msgs: array of TMessage;
@@ -2324,10 +2325,10 @@ begin
   SetLength(Tools, 0);
   Req := NewAnthropicCoreRequest(Msgs, Tools, 'm', 256, CTempUnset,
     CTopPUnset, 40, nil, UnsetToolChoice);
-  CheckTrue(Pos('"top_k":40', string(Req.ExtraJson)) > 0, 'topk extra');
+  CheckTrue(Req.TopK = 40, 'topk first-class');
   Req := NewAnthropicCoreRequest(Msgs, Tools, 'm', 256, CTempUnset,
     CTopPUnset, 0, nil, UnsetToolChoice);
-  CheckTrue(string(Req.ExtraJson) = '', 'unset leaves ExtraJson empty');
+  CheckTrue(Req.TopK = CMaxTokensUnset, 'unset topk stays sentinel');
 end;
 
 { R4：门面桥（TLLMProvider → core IAgentProvider，经 BLOCKED 注记单源）。
@@ -5057,6 +5058,62 @@ begin
   P.Free;
 end;
 
+{ SSE超时透传·单入口·保活：超时可配经 LLMRequestTimeoutMs 单源落值；
+  Retry-After 数组/头双面经 ParseRetryAfterValueMs 单源同值；
+  桥存活计数在读侧持有期不归零、释放后归零（保活无泄漏证明） }
+procedure TestSSETimeoutRetryAfterKeepalive;
+var
+  Req: TLLMHttpRequest;
+  Hdrs: TLLMHttpHeaderArray;
+  HH: IHttpHeaders;
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Base, Tries: Integer;
+begin
+  Req := EmptyLLMRequest;
+  CheckEqual(Int64(30000), LLMRequestTimeoutMs(Req, False), 'plain default');
+  CheckEqual(Int64(600000), LLMRequestTimeoutMs(Req, True), 'sse default');
+  Req.TimeoutMs := 45000;
+  CheckEqual(Int64(45000), LLMRequestTimeoutMs(Req, False), 'plain override');
+  CheckEqual(Int64(45000), LLMRequestTimeoutMs(Req, True), 'sse override');
+
+  Hdrs := nil;
+  AppendLLMHeader(Hdrs, 'Retry-After', '2');
+  CheckEqual(Int64(2000), ParseRetryAfterMs(Hdrs), 'array seconds to ms');
+  HH := NewHttpHeaders;
+  HH.SetHeader('retry-after', '2');
+  CheckEqual(ParseRetryAfterMs(Hdrs), ParseRetryAfterMs(HH),
+    'header overload same source');
+  CoreT := TCannedCoreHttpTransport.Create(429, 'slow');
+  CoreT.SetRetryHeader('retry-after', '2');
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Req.TimeoutMs := 45000;
+  Req.IdleTimeoutMs := 30000;
+  Base := SSEBridgeLiveCount;
+  CheckTrue(ST.OpenSSE(Req, Status, Rd, Er), 'opensse ok: ' + Er);
+  CheckEqual(Int64(45000), HttpT.LastTimeoutMs, 'timeout passthrough observed');
+  CheckEqual(Int64(30000), HttpT.LastIdleMs, 'idle passthrough observed');
+  CheckTrue(SSEBridgeLiveCount > Base, 'bridge alive while reader held');
+  Rd := nil;
+  { 接口引用释放后桥析构：轮询回落基线（feeder Dispose 与析构竞态，2s 上限） }
+  Tries := 0;
+  while (SSEBridgeLiveCount > Base) and (Tries < 200) do
+  begin
+    Sleep(10);
+    Inc(Tries);
+  end;
+  CheckEqual(Int64(Base), Int64(SSEBridgeLiveCount), 'no leak after release');
+end;
+
 { K74⑤http 级捕获：真桥对 429+Retry-After 做非 200 收敛——读侧探测面
   返回解析值（秒→毫秒） }
 procedure TestK74LiveRetryAfterCaptured;
@@ -5917,6 +5974,389 @@ begin
   P.Free;
 end;
 
+{ ── provider-stream-auth：responses K70 共享泵语义保真（replay 覆盖） ──
+  与 openai/anthropic K70 同构：发起失败/429 重试、400 终结、预算尽、
+  头后绝不重试、hint 尊重；401 经共享 AuthRefreshOnce（不占预算）。
+  线协议差异保留在 mapper 内（usage 原子到达无扣帧、终态 completed）。 }
+
+procedure TestK70FlakyRetriesResponses;
+var
+  P: TResponsesProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd, SawErr: Boolean;
+const
+  Frame =
+    'data: {"type":"response.output_text.delta","delta":"rescued"}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,' +
+    '"output_tokens":1,"total_tokens":2}}}' + #10#10;
+begin
+  P := TResponsesProvider.Create('gpt-k70-resp');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(3, 1);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('connection reset by peer', 0, '');
+  ST.AddStep('connection timed out', 0, '');
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := Deltas[I].Text = 'rescued';
+      sdkMessageEnd: SawEnd := True;
+      sdkError: SawErr := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
+    end;
+  CheckTrue(SawText, 'text after retry');
+  CheckTrue(SawEnd, 'graceful end after retry');
+  CheckFalse(SawErr, 'no error delta on eventual success');
+  CheckEqual(3, ST.Attempts, 'three attempts total');
+  P.Free;
+end;
+
+procedure TestK70Status429RetriesResponses;
+var
+  P: TResponsesProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd: Boolean;
+const
+  ErrBody = '{"error":"rate limited"}';
+  Frame =
+    'data: {"type":"response.output_text.delta","delta":"after429"}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,' +
+    '"output_tokens":1,"total_tokens":2}}}' + #10#10;
+begin
+  P := TResponsesProvider.Create('gpt-k70-429-resp');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(2, 1);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('', 429, ErrBody);
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := Deltas[I].Text = 'after429';
+      sdkMessageEnd: SawEnd := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
+    end;
+  CheckTrue(SawText, 'text after 429 retry');
+  CheckTrue(SawEnd, 'graceful end after 429 retry');
+  CheckEqual(2, ST.Attempts, 'two attempts (first was 429)');
+  P.Free;
+end;
+
+procedure TestK70Status400TerminalResponses;
+var
+  P: TResponsesProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TResponsesProvider.Create('gpt-k70-400-resp');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(3, 1);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('', 400, '{"error":"bad request"}');
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckTrue(Pos('HTTP 400', E.Message) > 0, 'status in message');
+    end;
+  end;
+  CheckTrue(Raised, 'raised on terminal 400');
+  CheckEqual(1, ST.Attempts, 'no retry on terminal status');
+  P.Free;
+end;
+
+procedure TestK70BudgetExhaustedResponses;
+var
+  P: TResponsesProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Raised: Boolean;
+begin
+  P := TResponsesProvider.Create('gpt-k70-budget-resp');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(2, 1);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('connection reset by peer', 0, '');
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on E: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecTransport), Ord(E.Code), 'budget exhausted → lecTransport');
+      CheckTrue(Pos('reset', E.Message) > 0, 'last transport error surfaced');
+    end;
+  end;
+  CheckTrue(Raised, 'raised after budget exhausted');
+  CheckEqual(3, ST.Attempts, 'initial + 2 retries');
+  P.Free;
+end;
+
+procedure TestK70NoRetryAfterHeadersDeliveredResponses;
+var
+  P: TResponsesProvider;
+  Rd: TErrorAwareBreakReader;
+  ST: TFakeSSEBreakTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawErr: Boolean;
+const
+  Payload =
+    'data: {"type":"response.output_text.delta","delta":"par"}' + #10#10;
+begin
+  P := TResponsesProvider.Create('gpt-k70-guard-resp');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(3, 1);
+  Rd := TErrorAwareBreakReader.Create(Payload, 'connection reset by peer');
+  ST := TFakeSSEBreakTransport.Create(Rd);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    if Deltas[I].Kind = sdkError then
+      SawErr := True;
+  CheckTrue(SawErr, 'mid-stream break still surfaces as error');
+  CheckEqual(1, ST.Attempts, 'never retried once headers delivered');
+  P.Free;
+end;
+
+procedure TestK69LiveSseBreakResponses;
+var
+  P: TResponsesProvider;
+  Rd: TErrorAwareBreakReader;
+  ST: TFakeSSEBreakTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawErr, SawEnd: Boolean;
+begin
+  P := TResponsesProvider.Create('gpt-k69-resp');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  Rd := TErrorAwareBreakReader.Create(
+    'data: {"type":"response.output_text.delta","delta":"par"}' + #10#10,
+    'connection reset by peer');
+  ST := TFakeSSEBreakTransport.Create(Rd);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawErr := False;
+  SawEnd := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta:
+        SawText := Deltas[I].Text = 'par';
+      sdkError:
+        begin
+          SawErr := True;
+          CheckEqual('transport_error', Deltas[I].ErrorCode, 'err code');
+          CheckTrue(Pos('reset', Deltas[I].ErrorMessage) > 0, 'err msg');
+        end;
+      sdkMessageEnd:
+        SawEnd := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
+    end;
+  CheckTrue(SawText, 'partial text delivered before break');
+  CheckTrue(SawErr, 'transport break surfaced as error delta');
+  CheckFalse(SawEnd, 'no synthesized graceful end after break');
+  P.Free;
+end;
+
+procedure TestK74RetryAfterHonoredResponses;
+var
+  P: TResponsesProvider;
+  ST: TScriptedSSETransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  I: Integer;
+  SawText, SawEnd, SawErr: Boolean;
+const
+  Frame =
+    'data: {"type":"response.output_text.delta","delta":"k74 ok"}' + #10#10 +
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,' +
+    '"output_tokens":1,"total_tokens":2}}}' + #10#10;
+begin
+  P := TResponsesProvider.Create('gpt-k74-resp');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetStreamRetryPolicy(2, 10);
+  ST := TScriptedSSETransport.Create;
+  ST.AddStep('', 429, '{"error":"rate limited"}', 250);
+  ST.AddStep('', HTTP_STATUS_OK, Frame);
+  P.SetTransport(ST as ILLMTransport);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  SawText := False;
+  SawEnd := False;
+  SawErr := False;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta: SawText := Deltas[I].Text = 'k74 ok';
+      sdkMessageEnd: SawEnd := True;
+      sdkError: SawErr := True;
+    else
+      CheckTrue(False, 'no other delta kinds expected');
+    end;
+  CheckTrue(SawText, 'text after hint-delayed retry');
+  CheckTrue(SawEnd, 'graceful end');
+  CheckFalse(SawErr, 'no error delta');
+  CheckEqual(2, ST.Attempts, 'two attempts total');
+  CheckTrue(ST.LastGapMs >= 200,
+    'retry-after honored (gap ms): ' + IntToStr(ST.LastGapMs));
+  P.Free;
+end;
+
+procedure TestB8AuthRefreshRetriesOnceResponses;
+var
+  P: TResponsesProvider;
+  Mock: TMockLLMTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
+begin
+  SetEnv(kB8KeyEnv, 'sk-new-resp');
+  try
+    Mock := TMockLLMTransport.Create;
+    Mock.EnqueueResponse(401, '{"error":"bad key"}');
+    Mock.EnqueueResponse(200,
+      '{"output":[{"type":"message","content":[{"type":"output_text",' +
+      '"text":"via-refresh-resp"}]}],"usage":{"input_tokens":1,' +
+      '"output_tokens":1,"total_tokens":2}}');
+    P := TResponsesProvider.Create('gpt-b8-resp');
+    P.SetAPIKey('sk-old-resp');
+    P.SetKeyEnvName(kB8KeyEnv);
+    P.SetStream(False);
+    P.SetTransport(Mock);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'ping');
+    SetLength(Tools, 0);
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'x', Asst, Err), 'fold: ' + Err);
+    CheckEqual('via-refresh-resp', Asst.Parts[0].Text, 'retried text');
+    CheckEqual(Int64(2), Int64(Mock.RequestCount), 'two hops');
+    CheckEqual('Bearer sk-old-resp',
+      FindLLMHeader(Mock.GetRequest(0).Headers, 'Authorization'), 'first old key');
+    CheckEqual('Bearer sk-new-resp',
+      FindLLMHeader(Mock.GetRequest(1).Headers, 'Authorization'), 'second new key');
+    CheckEqual('sk-new-resp', P.APIKey, 'key swapped');
+  finally
+    SetEnv(kB8KeyEnv, '');
+  end;
+  P.Free;
+end;
+
+procedure TestB8AuthRefreshStreamRebuildsRequestResponses;
+var
+  P: TResponsesProvider;
+  Seq: TB8SeqStreamTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Asst: TMessage;
+  Err: string;
+begin
+  SetEnv(kB8KeyEnv, 'sk-new-s-resp');
+  try
+    Seq := TB8SeqStreamTransport.Create;
+    Seq.Enqueue(401, 'bad key');
+    Seq.Enqueue(200,
+      'data: {"type":"response.output_text.delta","delta":"hi"}' + #10#10 +
+      'data: {"type":"response.output_text.delta","delta":"-b8"}' + #10#10 +
+      'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,' +
+      '"output_tokens":1,"total_tokens":2}}}' + #10#10);
+    P := TResponsesProvider.Create('gpt-b8s-resp');
+    P.SetAPIKey('sk-old-s-resp');
+    P.SetKeyEnvName(kB8KeyEnv);
+    P.SetStream(True);
+    P.SetTransport(Seq);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'ping');
+    SetLength(Tools, 0);
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'x', Asst, Err), 'fold: ' + Err);
+    CheckEqual('hi-b8', Asst.Parts[0].Text, 'streamed text');
+    CheckEqual(Int64(2), Int64(Seq.RequestCount), 'two hops');
+    CheckEqual('Bearer sk-new-s-resp',
+      FindLLMHeader(Seq.GetRequest(1).Headers, 'Authorization'), 'rebuilt with new key');
+  finally
+    SetEnv(kB8KeyEnv, '');
+  end;
+  P.Free;
+end;
+
 { ── Wave 3 刀 12：模型路由 ─────────────────────────────────────────────── }
 
 procedure TestRouteVariantRegisterResolve;
@@ -6240,6 +6680,7 @@ begin
   T.Test('K74 retry-after honored anthropic', @TestK74RetryAfterHonoredAnthropic);
   T.Test('K74 no hint keeps backoff', @TestK74NoHintKeepsBackoff);
   T.Test('K74 live retry-after captured', @TestK74LiveRetryAfterCaptured);
+  T.Test('SSE timeout passthrough single-entry keepalive', @TestSSETimeoutRetryAfterKeepalive);
   T.Test('K74 live 429 retry-after carried', @TestK74Live429RetryAfterCarried);
   T.Test('K75 clamp hint pure fn', @TestK75ClampHintPureFn);
   T.Test('B8 refresh api key pure fn', @TestB8TryRefreshAPIKey);
@@ -6265,6 +6706,15 @@ begin
   T.Test('Responses usage breakdown', @TestResponsesUsageBreakdown);
   T.Test('Responses live buffered equivalence', @TestResponsesLiveBufferedEquivalence);
   T.Test('Responses live incremental chunking', @TestResponsesLiveIncrementalChunking);
+  T.Test('K70 flaky retries responses', @TestK70FlakyRetriesResponses);
+  T.Test('K70 status 429 retries responses', @TestK70Status429RetriesResponses);
+  T.Test('K70 status 400 terminal responses', @TestK70Status400TerminalResponses);
+  T.Test('K70 budget exhausted responses', @TestK70BudgetExhaustedResponses);
+  T.Test('K70 no retry after headers delivered responses', @TestK70NoRetryAfterHeadersDeliveredResponses);
+  T.Test('K69 live sse break responses', @TestK69LiveSseBreakResponses);
+  T.Test('K74 retry-after honored responses', @TestK74RetryAfterHonoredResponses);
+  T.Test('B8 401 refresh retry responses', @TestB8AuthRefreshRetriesOnceResponses);
+  T.Test('B8 401 refresh stream rebuild responses', @TestB8AuthRefreshStreamRebuildsRequestResponses);
   T.Test('B188 canonical provider name', @TestCanonicalProviderName);
   T.Test('B193 configured provider name', @TestConfiguredProviderName);
   T.Test('B193 compare resume provider', @TestCompareResumeProvider);
