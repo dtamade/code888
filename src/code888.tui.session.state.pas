@@ -110,6 +110,38 @@ procedure SessionTodoSelSet(var AState: TSessionTodoSel; AIdx,
   ACount: Integer);
 { B69 efAnswerConfirm 载荷解析单源（'deny'#10'feedback' → feedback，其余 '')。 }
 function SessionConfirmFeedbackOf(const APayload: string): string;
+type
+  { B3a/B69 confirm 模态展示装配（值语义；问询真源在桥，此处只存展示
+    文本 + 开关；纯展示态，不入 reducer）。
+    Open = 模态开关；Tool/Reason = 展示文本；FeedbackMode = 理由输入态；
+    Feedback = 理由串（cap 上限调用方传入）。 }
+  TSessionConfirmBox = record
+    Open: Boolean;
+    Tool: string;
+    Reason: string;
+    FeedbackMode: Boolean;
+    Feedback: string;
+  end;
+
+{ 展示装配初值（关；串空）。 }
+procedure SessionConfirmBoxInit(var ABox: TSessionConfirmBox);
+{ 待决装配（开 + 展示文本换装 + 理由态清零；串引用零拷贝）。 }
+procedure SessionConfirmBoxPend(var ABox: TSessionConfirmBox;
+  const ATool, AReason: string);
+{ 应答关闭（关 + 理由态清零；展示文本保留供诊断）。 }
+procedure SessionConfirmBoxAnswer(var ABox: TSessionConfirmBox);
+{ 进理由态（开理由输入 + 理由串清零）。 }
+procedure SessionConfirmBoxEnterFeedback(var ABox: TSessionConfirmBox);
+{ 理由字符累积（调用方已守卫 cap；串拼接）。 }
+procedure SessionConfirmBoxAppend(var ABox: TSessionConfirmBox;
+  const AChar: string);
+{ 理由退格（空串 no-op）。 }
+procedure SessionConfirmBoxBackspace(var ABox: TSessionConfirmBox);
+{ 理由清空（Esc 空拒绝语义）。 }
+procedure SessionConfirmBoxClearFeedback(var ABox: TSessionConfirmBox);
+{ 理由归一化落账（截断 cap + 去首尾空；调用方整体赋回语义内聚此处）。 }
+procedure SessionConfirmBoxNormalize(var ABox: TSessionConfirmBox;
+  ACapBytes: Integer);
 { B69 拒因提交归一化（截断 cap 字节 + 去首尾空；纯空退化裸拒绝）。
   ACap 字节上限（CJK 按 3 字节/字折算约 66 字）；调用方整体赋回。 }
 function SessionConfirmDenyNormalize(const AFeedback: string;
@@ -301,6 +333,61 @@ function SessionConfirmDenyNormalize(const AFeedback: string;
 begin
   Result := nextpas.core.text.conv.Trim(
     Copy(AFeedback, 1, ACapBytes));
+end;
+
+procedure SessionConfirmBoxInit(var ABox: TSessionConfirmBox);
+begin
+  ABox.Open := False;
+  ABox.Tool := '';
+  ABox.Reason := '';
+  ABox.FeedbackMode := False;
+  ABox.Feedback := '';
+end;
+
+procedure SessionConfirmBoxPend(var ABox: TSessionConfirmBox;
+  const ATool, AReason: string);
+begin
+  ABox.Open := True;
+  ABox.Tool := ATool;
+  ABox.Reason := AReason;
+  ABox.FeedbackMode := False;
+  ABox.Feedback := '';
+end;
+
+procedure SessionConfirmBoxAnswer(var ABox: TSessionConfirmBox);
+begin
+  ABox.Open := False;
+  ABox.FeedbackMode := False;
+end;
+
+procedure SessionConfirmBoxEnterFeedback(var ABox: TSessionConfirmBox);
+begin
+  ABox.FeedbackMode := True;
+  ABox.Feedback := '';
+end;
+
+procedure SessionConfirmBoxAppend(var ABox: TSessionConfirmBox;
+  const AChar: string);
+begin
+  ABox.Feedback := ABox.Feedback + AChar;
+end;
+
+procedure SessionConfirmBoxBackspace(var ABox: TSessionConfirmBox);
+begin
+  if ABox.Feedback <> '' then
+    ABox.Feedback := System.Copy(ABox.Feedback, 1,
+      System.Length(ABox.Feedback) - 1);
+end;
+
+procedure SessionConfirmBoxClearFeedback(var ABox: TSessionConfirmBox);
+begin
+  ABox.Feedback := '';
+end;
+
+procedure SessionConfirmBoxNormalize(var ABox: TSessionConfirmBox;
+  ACapBytes: Integer);
+begin
+  ABox.Feedback := SessionConfirmDenyNormalize(ABox.Feedback, ACapBytes);
 end;
 
 function SessionConfirmAnswerPayload(AApproved: Boolean;

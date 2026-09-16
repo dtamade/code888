@@ -257,15 +257,9 @@ type
     { B4 todo 子视图选中装配单源见 session.state（TSessionTodoSel
       值语义；纯交互态，不入 reducer；跨 turn 按原索引保持）。 }
     FTodoSel: TSessionTodoSel;
-    { B3a confirm 模态（doom-loop/工具确认的展示态；问询真源在桥，
-      此处只存展示文本 + 开关；不入 reducer） }
-    FConfirmOpen: Boolean;
-    FConfirmTool: string;
-    FConfirmReason: string;
-    { B69：拒绝理由输入态（n 进入；Enter 提交附理由 / Esc 空拒绝；
-      纯展示态，不入 reducer） }
-    FConfirmFeedbackMode: Boolean;
-    FConfirmFeedback: string;
+    { B3a confirm 模态装配单源见 session.state（TSessionConfirmBox
+      值语义；问询真源在桥，此处只存展示文本 + 开关；不入 reducer）。 }
+    FConfirm: TSessionConfirmBox;
     FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
     FClipboardTmux: Boolean;   { 刀 53：tmux DCS 信封开关——ApplyClipboard 镜像
                               core Detect.TmuxPassthrough（TMUX 环境变量） }
@@ -785,6 +779,8 @@ begin
   SessionRetryCountdownInit(FRetry);
   { B4 todo 选中装配初值（单源见 session.state Init）。 }
   SessionTodoSelInit(FTodoSel);
+  { B3a confirm 展示装配初值（单源见 session.state Init）。 }
+  SessionConfirmBoxInit(FConfirm);
   FT16Fast := 0;
   FT16Full := 0;
   FNavVisible := False;
@@ -3383,33 +3379,31 @@ begin
     worker 阻塞待应答：y/Y/Enter 批准，n/N/Esc 拒绝；其余键忽略；
     Ctrl 组合穿透下方原有键路（Ctrl+C → taCancel → 桥 deny 待决 +
     中断 turn，不在此吞键）。 }
-  case SessionConfirmKeyOp(FConfirmOpen, FConfirmFeedbackMode, AEv,
-    FConfirmFeedback, kConfirmFeedbackMax) of
+  case SessionConfirmKeyOp(FConfirm.Open, FConfirm.FeedbackMode, AEv,
+    FConfirm.Feedback, kConfirmFeedbackMax) of
     ckoAppendChar:
       begin
         { S43 搜索框同构：可显示字符 UTF-8 累积，200 字节 cap（决策已守卫）。 }
-        FConfirmFeedback := FConfirmFeedback + UTF8EncodeToStr(AEv.Ch);
+        SessionConfirmBoxAppend(FConfirm, UTF8EncodeToStr(AEv.Ch));
         Exit(0);
       end;
     ckoBackspace:
       begin
-        FConfirmFeedback := System.Copy(FConfirmFeedback, 1,
-          System.Length(FConfirmFeedback) - 1);
+        SessionConfirmBoxBackspace(FConfirm);
         Exit(0);
       end;
     ckoSubmitDeny:
       Exit(SubmitConfirmDeny(AEffects));
     ckoAbortDeny:
       begin
-        FConfirmFeedback := '';
+        SessionConfirmBoxClearFeedback(FConfirm);
         Exit(EmitConfirmAnswer(False, AEffects));
       end;
     ckoApprove:
       Exit(EmitConfirmAnswer(True, AEffects));
     ckoEnterFeedback:
       begin
-        FConfirmFeedbackMode := True;
-        FConfirmFeedback := '';
+        SessionConfirmBoxEnterFeedback(FConfirm);
         Exit(0);
       end;
     ckoDeny:
@@ -4837,19 +4831,19 @@ var
   LTitle, LReason, LTool: string;
   LBox: TRect;
 begin
-  if not FConfirmOpen then
+  if not FConfirm.Open then
     Exit;
   LBoxH := 5;
   LBox := CenterBox(ALayout, kMaxW, LBoxH, 20);
   LBoxW := LBox.Width;
   LX := LBox.X;
   LY := LBox.Y;
-  LTool := FConfirmTool;
+  LTool := FConfirm.Tool;
   if LTool = '__doom_loop__' then
     LTool := 'doom-loop';
   LTitle := ' 确认 · ' + LTool;
   LTitle := ClipToWidth(LTitle, LBoxW - 2);
-  LReason := FConfirmReason;
+  LReason := FConfirm.Reason;
   LReason := ClipToWidth(LReason, LBoxW - 2);
   LRow := LY;
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
@@ -4859,10 +4853,10 @@ begin
   Inc(LRow);
   ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
   Inc(LRow);
-  if FConfirmFeedbackMode then
+  if FConfirm.FeedbackMode then
   begin
     ABuf.SetString(LX + 1, LRow,
-      ClipToWidth('> ' + FConfirmFeedback + '_', LBoxW - 2),
+      ClipToWidth('> ' + FConfirm.Feedback + '_', LBoxW - 2),
       ThemeStyleFocus(FTheme));
     Inc(LRow);
     ABuf.SetString(LX + 1, LRow, ' Enter=提交拒绝  Esc=直接拒绝 ',
@@ -4878,26 +4872,22 @@ end;
 
 procedure TuiSession.SetConfirmPending(const ATool, AReason: string);
 begin
-  FConfirmOpen := True;
-  FConfirmTool := ATool;
-  FConfirmReason := AReason;
-  FConfirmFeedbackMode := False;
-  FConfirmFeedback := '';
+  SessionConfirmBoxPend(FConfirm, ATool, AReason);
 end;
 
 function TuiSession.ConfirmOpen: Boolean;
 begin
-  Result := FConfirmOpen;
+  Result := FConfirm.Open;
 end;
 
 function TuiSession.ConfirmTool: string;
 begin
-  Result := FConfirmTool;
+  Result := FConfirm.Tool;
 end;
 
 function TuiSession.ConfirmReason: string;
 begin
-  Result := FConfirmReason;
+  Result := FConfirm.Reason;
 end;
 
 function ConfirmFeedbackOf(const APayload: string): string;
@@ -4909,14 +4899,13 @@ end;
 function TuiSession.EmitConfirmAnswer(AApproved: Boolean;
   out AEffects: array of TTuiEffect): Integer;
 begin
-  FConfirmOpen := False;
-  FConfirmFeedbackMode := False;
+  SessionConfirmBoxAnswer(FConfirm);
   Result := 0;
   if System.Length(AEffects) = 0 then
     Exit;
   AEffects[0].Kind := efAnswerConfirm;
   { 载荷装配单源见 session.state（SessionConfirmAnswerPayload）。 }
-  AEffects[0].Payload := SessionConfirmAnswerPayload(AApproved, FConfirmFeedback);
+  AEffects[0].Payload := SessionConfirmAnswerPayload(AApproved, FConfirm.Feedback);
   Result := 1;
 end;
 
@@ -4925,8 +4914,7 @@ end;
 function TuiSession.SubmitConfirmDeny(
   out AEffects: array of TTuiEffect): Integer;
 begin
-  FConfirmFeedback := SessionConfirmDenyNormalize(
-    FConfirmFeedback, kConfirmFeedbackMax);
+  SessionConfirmBoxNormalize(FConfirm, kConfirmFeedbackMax);
   Result := EmitConfirmAnswer(False, AEffects);
 end;
 
@@ -5777,7 +5765,7 @@ begin
   else
     RenderSlashMenu(ABuf, L);
   RenderSubview(ABuf, L);
-  if FConfirmOpen then
+  if FConfirm.Open then
     RenderConfirmBox(ABuf, L);
   { Wave 4 刀 13：复核 overlay 最顶（模态/确认之上；决策键独占） }
   if FReview.Open then
