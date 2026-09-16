@@ -2,8 +2,10 @@ unit code888.tui.session.clipboard;
 
 {**
  * 复制策略单源（session 纯侧剥离）。
- * 载荷上限/反馈文案/record 构造由此唯一承载；session 仅薄转发保 API。
- * 上限单源 CODE888_TUI_OSC52_MAX_BYTES。
+ * 载荷上限/反馈文案/record 构造/复制编排决策由此唯一承载；
+ * session 仅持锁执行（测试钩子调用 / core 真发射 / hint 落账），
+ * 不新增复制语义。上限单源 CODE888_TUI_OSC52_MAX_BYTES，
+ * hint 时长单源 CODE888_TUI_COPY_HINT_SEC。
  *}
 
 {$mode objfpc}{$H+}
@@ -13,6 +15,11 @@ interface
 uses
   nextpas.core.tui.clipboard,
   code888.tui.app.status;
+
+type
+  { 复制出口决策（CopyToClipboard 分支单源；持有者据此执行唯一副作用，
+    facet 自身不触钩子不碰 fd，纯决策零副作用）。 }
+  TuiCopyEmitKind = (ckeReject, ckeSink, ckeCore);
 
 function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
 function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
@@ -24,11 +31,26 @@ function TuiBuildClipboard(AMethod: TClipboardMethod;
   零拷贝（out 参数，无堆分配），无资源持有，Detect 异常直接透传。 }
 procedure TuiResolveClipboardSetting(const ASetting: TClipboardSetting;
   out AMethod: TClipboardMethod; out ATmuxPassthrough: Boolean);
+{ 复制出口决策（eligibility + 钩子有无 → 三分支；reject/sink 分支附带
+  落账 hint，core 分支 hint 空待真发射结果回填。持有者不得自造分支）。 }
+function TuiCopyDecide(AMethod: TClipboardMethod; const AText: string;
+  AHasSink: Boolean; out AHint: string): TuiCopyEmitKind;
+{ core 真发射结果回填 hint（Delivered 映射三态反馈；与 Decide 的 sink
+  hint 同文案单源 TuiCopyHintText）。 }
+function TuiCopyHintDelivered(AMethod: TClipboardMethod; const AText: string;
+  ADelivered: Boolean): string;
+{ hint 过期时刻（写入时刻 + 时长单源；持有者整体赋回 Until 字段）。 }
+function TuiCopyHintUntil(ANowSec: Double): Double;
+{ hint 过期翻转（恰到期清空并返回 True 一次；判定单源复用 session.state
+  SessionHintExpired，语义同 grok show_toast 新替旧）。 }
+function TuiCopyHintAdvance(var AHint: string; ANowSec,
+  AUntil: Double): Boolean;
 
 implementation
 
 uses
   nextpas.core.base,
+  code888.tui.session.state,
   code888.version;
 
 function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
@@ -81,6 +103,42 @@ begin
     else AMethod := LDetect.Method;
   end;
   ATmuxPassthrough := LDetect.TmuxPassthrough;
+end;
+
+function TuiCopyDecide(AMethod: TClipboardMethod; const AText: string;
+  AHasSink: Boolean; out AHint: string): TuiCopyEmitKind;
+begin
+  if not TuiClipboardEligible(AMethod, AText) then
+  begin
+    AHint := TuiCopyHintText(AMethod, AText, False, False);
+    Exit(ckeReject);
+  end;
+  if AHasSink then
+  begin
+    AHint := TuiCopyHintText(AMethod, AText, True, True);
+    Exit(ckeSink);
+  end;
+  AHint := '';
+  Result := ckeCore;
+end;
+
+function TuiCopyHintDelivered(AMethod: TClipboardMethod; const AText: string;
+  ADelivered: Boolean): string;
+begin
+  Result := TuiCopyHintText(AMethod, AText, True, ADelivered);
+end;
+
+function TuiCopyHintUntil(ANowSec: Double): Double;
+begin
+  Result := ANowSec + CODE888_TUI_COPY_HINT_SEC;
+end;
+
+function TuiCopyHintAdvance(var AHint: string; ANowSec,
+  AUntil: Double): Boolean;
+begin
+  Result := SessionHintExpired(AHint, ANowSec, AUntil);
+  if Result then
+    AHint := '';
 end;
 
 end.

@@ -187,7 +187,8 @@ type
       分区：渲染(view)/输入·补全/picker/剪贴板/hover·mermaid/树/模态。
       纯逻辑单源委托：picker 分组→session.picker，折叠查询/切换→session.mermaid，
       快照派生→session.derive，导出载荷→session.export，
-      几何/截断→session.view，复制策略→session.clipboard，
+      复制策略/出口决策/hint 生命周期→session.clipboard，
+      几何/截断→session.view，
       快照守卫/衰减/hint/todo/confirm→session.state，
       输入分类/slash→session.input。
       公开面仅暴露装配必需签名，不透出 facet 内部状态。 }
@@ -3279,21 +3280,20 @@ begin
   Result := code888.tui.session.clipboard.TuiCopyHintText(AMethod, AText, AEligible, ADelivered);
 end;
 
-{ 刀 50：hint 写入——新替旧（同 grok show_toast），过期时刻 = NowSeconds
-  时钟 + kCopyHintSeconds。 }
+{ 刀 50：hint 写入——新替旧（同 grok show_toast），过期时刻单源见
+  session.clipboard（TuiCopyHintUntil = 时钟 + 时长单源）。 }
 procedure TuiSession.SetCopyHint(const AHint: string);
 begin
   FCopyHint := AHint;
-  FCopyHintUntil := FNowSeconds + kCopyHintSeconds;
+  FCopyHintUntil := code888.tui.session.clipboard.TuiCopyHintUntil(FNowSeconds);
 end;
 
 { 刀 50：hint 过期翻转——恰到期清空并返回 True 一次（loop 置重渲）。
-  判定单源见 session.state（SessionHintExpired）。 }
+  语义单源见 session.clipboard（TuiCopyHintAdvance 复用 state 判定）。 }
 function TuiSession.AdvanceCopyHint(ANowSec: Double): Boolean;
 begin
-  Result := SessionHintExpired(FCopyHint, ANowSec, FCopyHintUntil);
-  if Result then
-    FCopyHint := '';
+  Result := code888.tui.session.clipboard.TuiCopyHintAdvance(
+    FCopyHint, ANowSec, FCopyHintUntil);
 end;
 
 { 刀 53：单源转发（实现见 code888.tui.session.clipboard）。 }
@@ -3303,28 +3303,32 @@ begin
   Result := code888.tui.session.clipboard.TuiBuildClipboard(AMethod, ATmuxPassthrough);
 end;
 
-{ 统一复制出口：载荷不合格（空 / cmNone / cmOSC52 超 kOsc52MaxBytes）→
-  早退（刀 50：非静默面出取消/上限 hint）；测试钩子 → 捕获；否则 core
-  TClipboard——返回值映射三态反馈（grok ClipboardDelivery 语义） }
+{ 统一复制出口：决策单源见 session.clipboard（TuiCopyDecide 三分支；
+  grok ClipboardDelivery 语义）。持有者仅执行唯一副作用：
+  reject → 落账取消 hint；sink → 钩子捕获 + 落账送达 hint；
+  core → TClipboard 真发射 + 结果回填 hint。 }
 procedure TuiSession.CopyToClipboard(const AText: string);
 var
   LCB: TClipboard;
-  LOk: Boolean;
+  LHint: string;
 begin
-  if not TuiClipboardEligible(FClipboard, AText) then
-  begin
-    SetCopyHint(TuiCopyHintText(FClipboard, AText, False, False));
-    Exit;
-  end;
-  if FCopySink <> nil then
-  begin
-    FCopySink(AText);
-    SetCopyHint(TuiCopyHintText(FClipboard, AText, True, True));
-    Exit;
+  case code888.tui.session.clipboard.TuiCopyDecide(
+    FClipboard, AText, FCopySink <> nil, LHint) of
+    ckeReject:
+      begin
+        SetCopyHint(LHint);
+        Exit;
+      end;
+    ckeSink:
+      begin
+        FCopySink(AText);
+        SetCopyHint(LHint);
+        Exit;
+      end;
   end;
   LCB := TuiBuildClipboard(FClipboard, FClipboardTmux);
-  LOk := LCB.Copy(AText);
-  SetCopyHint(TuiCopyHintText(FClipboard, AText, True, LOk));
+  SetCopyHint(code888.tui.session.clipboard.TuiCopyHintDelivered(
+    FClipboard, AText, LCB.Copy(AText)));
 end;
 
 { 刀 48：剪贴板设置注入（发布层 config 消费；csAuto 探测——core Detect：
