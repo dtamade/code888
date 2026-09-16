@@ -310,6 +310,17 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 | P2 | 通用 JSON-RPC/帧编解码 | server（若证明与 LSP 无关） |
 | P2 | 通用调度/钩子总线 | hooks（仅通用部分） |
 
+### 6.5 首轮分诊结论（2026-09-16，详见 `docs/plans/core-triage.md`）
+
+| 候选 | 判定 | 理由要点 | 单源/后继 |
+|------|------|----------|-----------|
+| shared-tokens（`FormatTokensCompact`） | 留 code888 | 产品显示 pin（`code888.version` D1-D4，S42 half-up/进位口径）；core.text.* 无此能力但 YAGNI（唯一消费者=本产品显示面） | tokens-task 落 code888 侧共享单元，消 `superset` 本地副本 |
+| gate 容器（`TSessionGateTable`） | 留 code888 | 键=sessionId、生命周期=server 会话域；机制已全量 `uses` core.sync | gate-task 本仓优化（二分/删除/上限） |
+| runtime 执行器（`TRuntimeRetry`） | 留 code888 | 绑 TSession/Event/`ELLMError`/note UX；策略已映射 `core.agent.retry`，无 core 缺口 | 不动；重审触发器见分诊文 |
+
+本轮无 core 改动，未开 worktree（`AGENTS.md` #7：仅 core 改动才开）；
+触发反哺时必须先开 worktree（见分诊文 §3）。
+
 ---
 
 ## 7. 双仓协作检查清单
