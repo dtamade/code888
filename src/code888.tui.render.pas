@@ -82,7 +82,7 @@ type
     function FlowFor(AModel: TScrollbackModel; ABlock: Integer):
       TBlockRenderLineArray;
     function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string): Boolean;
-    { t04 单一实现入口（公开 Render/RenderSel 均转发至此；零重复逻辑） }
+    { t04 单一实现入口（公开 Render 双重载均转发至此；零重复逻辑） }
     procedure DoRender(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions;
