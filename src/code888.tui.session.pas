@@ -185,7 +185,8 @@ type
     { Facet 分区（组合根契约）：本类仅持 Model/Renderer/State owner 引用并做
       事件→dispatch→渲染装配，不新增状态/逻辑；新增一律归 facet 单元。
       分区：渲染(view)/输入·补全/picker/剪贴板/hover·mermaid/树/模态。
-      纯逻辑单源委托：picker 分组→session.picker，折叠查询→session.mermaid，
+      纯逻辑单源委托：picker 分组→session.picker，折叠查询/切换→session.mermaid，
+      快照派生→session.derive，导出载荷→session.export，
       几何/截断→session.view，复制策略→session.clipboard，
       快照守卫/衰减/hint/todo/confirm→session.state，
       输入分类/slash→session.input。
@@ -3373,39 +3374,19 @@ begin
   Result := FModalNodeLabel;
 end;
 
-{ 刀 47：整图折叠切换——源 ∈ 折叠 key 集 → 展开（移除），否则折叠（加入）。
+{ 刀 47：整图折叠切换单源见 code888.tui.session.mermaid
+  （TuiMermaidFoldToggled 纯函数）；本方法仅持锁执行
+  （空源守卫 + 状态写入 + model 重投影注入）。
   key = 内容指纹（fence 体源码）：重投影/追加/压缩后同图同态，不随块索引
   漂移；同内容多图联动折叠（可接受）。变更注入 model 重投影（折叠 → art
   换摘要行 + NodeHits 清空，展开恢复）。 }
 procedure TuiSession.ToggleMermaidFold(const ASource: string);
-var
-  L: array of string;
-  I: Integer;
-  LFound: Boolean;
 begin
   if ASource = '' then
     Exit;
-  { 命中查询委托 mermaid facet（const 开放数组零拷贝）；变更仍由持有者执行。 }
-  LFound := code888.tui.session.mermaid.TuiMermaidFoldContains(
-    FState.Mermaid.FoldKeys, ASource);
-  if LFound then
-  begin
-    for I := 0 to System.Length(FState.Mermaid.FoldKeys) - 1 do
-      if FState.Mermaid.FoldKeys[I] = ASource then
-      begin
-        L := FState.Mermaid.FoldKeys;
-        System.Delete(L, I, 1);
-        FState.Mermaid.FoldKeys := L;
-        Break;
-      end;
-  end
-  else
-  begin
-    System.SetLength(FState.Mermaid.FoldKeys,
-      System.Length(FState.Mermaid.FoldKeys) + 1);
-    FState.Mermaid.FoldKeys[System.Length(FState.Mermaid.FoldKeys) - 1] :=
-      ASource;
-  end;
+  FState.Mermaid.FoldKeys :=
+    code888.tui.session.mermaid.TuiMermaidFoldToggled(
+      FState.Mermaid.FoldKeys, ASource);
   FModel.SetMermaidFoldKeys(FState.Mermaid.FoldKeys);
 end;
 
