@@ -62,10 +62,10 @@ end;
 
 const
   { 二进制随迁段标记（单模块兜底，对齐 codex 全量内容思想）：
-    native 后端 DiffWorkingTree 按行比对，二进制双端 nil 直接跳过，
-    生产 TUI（native）因此丢二进制；测试（libgit2）不丢。
-    此处对 Status 漏网的二进制改写追加全量 base64 段，Apply 直接落盘，
-    文本仍走 core patch；超限与 capture-binary 语义不变。 }
+    native 后端行化视图以空 hunk 标记二进制腿（core 发二进制标记，
+    文本补丁仅 "Binary files differ" 无内容）；此处对二进制腿追加
+    全量 base64 段，Apply 直接落盘，文本仍走 core patch；
+    超限与 capture-binary 语义不变。 }
   CBinPatchMark = 'GIT binary patch code888-v1 ';
   CBinDeleteMark = 'GIT binary delete code888-v1';
 
@@ -75,6 +75,18 @@ var
 begin
   for I := 0 to System.Length(APaths) - 1 do
     if APaths[I] = APath then
+      Exit(True);
+  Result := False;
+end;
+
+{ 文本覆盖判定：任一 hunk 含行即文本补丁已载内容；全空 hunk 为
+  二进制标记腿，须继续走 base64 段（不跳过） }
+function HunksHaveText(const AHunks: array of TGitDiffHunk): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to System.Length(AHunks) - 1 do
+    if System.Length(AHunks[I].Lines) > 0 then
       Exit(True);
   Result := False;
 end;
@@ -170,7 +182,7 @@ begin
       Continue;
     if (Scope <> '.') and (Scope <> '') and (Copy(Rel, 1, System.Length(Scope) + 1) <> Scope + '/') then
       Continue;
-    if TrackedContains(Result.TrackedPaths, Rel) and (System.Length(D.Files[I].Hunks) > 0) then
+    if TrackedContains(Result.TrackedPaths, Rel) and HunksHaveText(D.Files[I].Hunks) then
       Continue;
     AbsP := PathJoin2(RepoRoot, Rel);
     if IsFile(AbsP) then

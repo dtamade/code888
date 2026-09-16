@@ -2699,13 +2699,9 @@ begin
 end;
 
 { K101n：原生后端二进制随迁回归——生产 TUI 用 native，
-  其 DiffWorkingTree 按行比对会丢二进制（双端 nil 跳过）。
-  session.migration 须经 Status 兜底全量 base64 段往返；
-  此测试不用 libgit2，与 K101 同载荷、字节精确。
-  已知红点（2026-09-16）：native DiffWorkingTreeEx 在二进制改写上
-  只报文本腿（probe: files=1 仅 f.txt），Status 兜底在本仓侧已改走
-  D.Files 枚举故同漏；libgit2 腿（K101）绿守语义。本用例暂标
-  KnownIssue 跟踪 core native diff 二进制腿，不阻塞门测。 }
+  其行化视图以空 hunk 标记二进制腿（core 发标记，文本补丁仅
+  "Binary files differ"）；session.migration 对标记腿追加全量
+  base64 段往返；此测试不用 libgit2，与 K101 同载荷、字节精确。 }
 procedure TestK101NativeBinaryMigration;
 var
   Home, MainDir, WtDir: string;
@@ -2714,13 +2710,11 @@ var
   Roots: TStringArray;
   SeedBin, ModBin, GotBin: TBytes;
   I: Integer;
-  KnownIssue: Boolean;
   procedure GitArgs(const AArgs: array of string);
   begin
     RunInChecked(LookPath('git'), AArgs, MainDir);
   end;
 begin
-  KnownIssue := True;
   Home := PathJoin2(GetTempDir, 'code888-k101n-' + IntToStr(Random(1000000)));
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
@@ -2756,12 +2750,6 @@ begin
         EncodeWorkspaceKey(MainDir), 'k101n', WtDir, MainDir) = smoMoved,
         'native binary migration succeeds');
       GotBin := ReadFile(PathJoin2(WtDir, 'blob.bin'));
-      if KnownIssue and (System.Length(GotBin) <> System.Length(ModBin)) then
-      begin
-        WriteLn('KNOWN-ISSUE K101n: native diff drops binary leg (wt keeps seed ',
-          System.Length(GotBin), ' vs mod ', System.Length(ModBin), '); tracked in test comment');
-        Exit;
-      end;
       CheckEqual(Int64(System.Length(ModBin)), Int64(System.Length(GotBin)),
         'native binary length lands exact');
       for I := 0 to High(ModBin) do
