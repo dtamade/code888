@@ -727,11 +727,11 @@ uses
   code888.protocol,
   code888.tui.session.clipboard,
   code888.tui.session.derive,
+  code888.tui.session.export,
   code888.tui.session.picker,
   code888.tui.session.mermaid,
   code888.tui.session.state,
-  code888.tui.session.input,
-  code888.tui.syntax;
+  code888.tui.session.input;
 
 const
   { B69：拒绝理由输入 cap（字节；CJK 按 3 字节/字折算约 66 字） }
@@ -3002,16 +3002,10 @@ begin
   Result := FCompletionEntries;
 end;
 
-{ 子树根定位（Nodes 下标；ModalRoot 匹配；-1 = 无） }
+{ 子树根定位单源见 code888.tui.session.export；本方法薄转发保门测面。 }
 function TuiSession.ModalRootNode: Integer;
-var
-  LI: Integer;
 begin
-  Result := -1;
-  for LI := 0 to System.Length(FTree.Nodes) - 1 do
-    if (FTree.Nodes[LI].Kind = rkRoot) and
-      (FTree.Nodes[LI].Id = FState.Modal.Root) then
-      Exit(LI);
+  Result := SessionExportRootNode(FTree, FState.Modal.Root);
 end;
 
 { S39/S44 模态动作数：无失败工具 → 尾部连续隐藏「locate ✗」；根数 <2 →
@@ -3259,105 +3253,16 @@ begin
   Result := ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
-{ 块 → 拼接其所有逻辑行（行间 #10） }
-procedure LAppendBlockLines(var AText: AnsiString; const ABlock: TSessionBlock);
-var
-  LI: Integer;
-begin
-  for LI := 0 to System.Length(ABlock.Lines) - 1 do
-  begin
-    if AText <> '' then
-      AText := AText + #10;
-    AText := AText + ABlock.Lines[LI].Chars;
-  end;
-end;
-
+{ 块拼接/拷贝载荷单源见 code888.tui.session.export；本方法薄转发保门测面。 }
 function TuiSession.ModalCopyPayload: AnsiString;
-var
-  LRoot, LSub: Integer;
-  LNodes: array of Integer;
-  LI, LK: Integer;
 begin
-  Result := '';
-  LRoot := ModalRootNode;
-  if LRoot < 0 then
-    Exit;
-  SetLength(LNodes, FTree.NodeCount);
-  LSub := FTree.SubtreeOf(LRoot, LNodes);
-  for LI := 0 to LSub - 1 do
-    for LK := FTree.Nodes[LNodes[LI]].BlockFirst to
-      FTree.Nodes[LNodes[LI]].BlockLast do
-      LAppendBlockLines(Result, FModel.BlockAt(LK));
+  Result := SessionExportCopyPayload(FTree, FModel, ModalRootNode);
 end;
 
+{ Markdown 导出载荷单源见 code888.tui.session.export；本方法薄转发保门测面。 }
 function TuiSession.ModalExportPayload: AnsiString;
-var
-  LNodes: array of Integer;
-  LSub, LI, LK: Integer;
-  LBlock: TSessionBlock;
-  LOpen: Boolean;
-  LRoot: Integer;
-  LTool: string;
 begin
-  Result := '';
-  LRoot := ModalRootNode;
-  if LRoot < 0 then
-    Exit;
-  SetLength(LNodes, FTree.NodeCount);
-  LSub := FTree.SubtreeOf(LRoot, LNodes);
-  LOpen := False;
-  for LI := 0 to LSub - 1 do
-    for LK := FTree.Nodes[LNodes[LI]].BlockFirst to
-      FTree.Nodes[LNodes[LI]].BlockLast do
-    begin
-      LBlock := FModel.BlockAt(LK);
-      case LBlock.Kind of
-        sbUser:
-          begin
-            if Result <> '' then
-              Result := Result + #10#10;
-            Result := Result + '# 对话';
-            LAppendBlockLines(Result, LBlock);
-          end;
-        sbToolCall:
-          begin
-            { TREE§8.1：围栏语言标记复用语法引擎检测（UX §2.2）——调用块名
-              在 Title、结果块配对名在 ToolName（D5）；未知工具落空围栏，
-              不写假标记。输出标记恒可被 DetectFenceLanguage 回认
-              （shell/diff/json/yaml/pascal/python）。 }
-            if Result <> '' then
-              Result := Result + #10#10;
-            LTool := LBlock.ToolName;
-            if LTool = '' then
-              LTool := LBlock.Title;
-            Result := Result + '```' + LangName(DetectLanguageByTool(LTool, ''));
-            LOpen := True;
-          end;
-        sbToolResult:
-          begin
-            LAppendBlockLines(Result, LBlock);
-            if LOpen then
-            begin
-              Result := Result + #10 + '```';
-              LOpen := False;
-            end;
-          end;
-        else
-          begin
-            if LBlock.IsThink or (LBlock.Title = 'thinking') then
-            begin
-              if Result <> '' then
-                Result := Result + #10#10;
-              Result := Result + '### 思考';
-            end
-            else if Result <> '' then
-              Result := Result + #10;
-            LAppendBlockLines(Result, LBlock);
-          end;
-      end;
-    end;
-  if LOpen then
-    Result := Result + #10 + '```';
+  Result := SessionExportMarkdownPayload(FTree, FModel, ModalRootNode);
 end;
 
 { 刀 48：单源转发（实现见 code888.tui.session.clipboard）。 }

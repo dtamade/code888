@@ -1,0 +1,155 @@
+unit code888.tui.session.export;
+
+{**
+ * 模态导出载荷纯函数单源（session 瘦身第二刀）。
+ *
+ * ModalCopyPayload / ModalExportPayload / 根定位均由只读树 + 只读模型
+ * 派生：无状态、无资源持有，const 树/串零拷贝只读，坏参收敛空值。
+ * session 仅薄转发保门测面。
+ *
+ * 对照 codex processor 下沉、opencode 会话域拆分、grok-build 单关注点
+ * 文件粒度，取小纯域独立；拒 Effect DI/Store 大改。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.base,
+  code888.tui.tree,
+  code888.tui.scrollback.model,
+  code888.tui.scrollback.types;
+
+{ 子树根定位（Nodes 下标；ARootId 匹配；-1 = 无）。 }
+function SessionExportRootNode(const ATree: TResponseTree;
+  const ARootId: string): Integer;
+{ 块 → 拼接其所有逻辑行（行间 #10）。 }
+procedure SessionExportAppendBlockLines(var AText: AnsiString;
+  const ABlock: TScrollbackBlock);
+{ 模态拷贝载荷（子树全部逻辑行原文拼接；无效根 → ''）。 }
+function SessionExportCopyPayload(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ARoot: Integer): AnsiString;
+{ 模态导出载荷（Markdown：用户块 '# 对话'、调用块围栏 + 语言标记、
+  思考块 '### 思考'；未知工具落空围栏不写假标记；无效根 → ''）。 }
+function SessionExportMarkdownPayload(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ARoot: Integer): AnsiString;
+
+implementation
+
+uses
+  code888.tui.syntax;
+
+function SessionExportRootNode(const ATree: TResponseTree;
+  const ARootId: string): Integer;
+var
+  LI: Integer;
+begin
+  Result := -1;
+  for LI := 0 to System.Length(ATree.Nodes) - 1 do
+    if (ATree.Nodes[LI].Kind = rkRoot) and
+      (ATree.Nodes[LI].Id = ARootId) then
+      Exit(LI);
+end;
+
+procedure SessionExportAppendBlockLines(var AText: AnsiString;
+  const ABlock: TScrollbackBlock);
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.Length(ABlock.Lines) - 1 do
+  begin
+    if AText <> '' then
+      AText := AText + #10;
+    AText := AText + ABlock.Lines[LI].Chars;
+  end;
+end;
+
+function SessionExportCopyPayload(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ARoot: Integer): AnsiString;
+var
+  LSub: Integer;
+  LNodes: array of Integer;
+  LI, LK: Integer;
+begin
+  Result := '';
+  if ARoot < 0 then
+    Exit;
+  System.SetLength(LNodes, ATree.NodeCount);
+  LSub := ATree.SubtreeOf(ARoot, LNodes);
+  for LI := 0 to LSub - 1 do
+    for LK := ATree.Nodes[LNodes[LI]].BlockFirst to
+      ATree.Nodes[LNodes[LI]].BlockLast do
+      SessionExportAppendBlockLines(Result, AModel.BlockAt(LK));
+end;
+
+function SessionExportMarkdownPayload(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ARoot: Integer): AnsiString;
+var
+  LNodes: array of Integer;
+  LSub, LI, LK: Integer;
+  LBlock: TScrollbackBlock;
+  LOpen: Boolean;
+  LTool: string;
+begin
+  Result := '';
+  if ARoot < 0 then
+    Exit;
+  System.SetLength(LNodes, ATree.NodeCount);
+  LSub := ATree.SubtreeOf(ARoot, LNodes);
+  LOpen := False;
+  for LI := 0 to LSub - 1 do
+    for LK := ATree.Nodes[LNodes[LI]].BlockFirst to
+      ATree.Nodes[LNodes[LI]].BlockLast do
+    begin
+      LBlock := AModel.BlockAt(LK);
+      case LBlock.Kind of
+        sbUser:
+          begin
+            if Result <> '' then
+              Result := Result + #10#10;
+            Result := Result + '# 对话';
+            SessionExportAppendBlockLines(Result, LBlock);
+          end;
+        sbToolCall:
+          begin
+            { TREE§8.1：围栏语言标记复用语法引擎检测（UX §2.2）——调用块名
+              在 Title、结果块配对名在 ToolName（D5）；未知工具落空围栏，
+              不写假标记。输出标记恒可被 DetectFenceLanguage 回认
+              （shell/diff/json/yaml/pascal/python）。 }
+            if Result <> '' then
+              Result := Result + #10#10;
+            LTool := LBlock.ToolName;
+            if LTool = '' then
+              LTool := LBlock.Title;
+            Result := Result + '```' + LangName(DetectLanguageByTool(LTool, ''));
+            LOpen := True;
+          end;
+        sbToolResult:
+          begin
+            SessionExportAppendBlockLines(Result, LBlock);
+            if LOpen then
+            begin
+              Result := Result + #10 + '```';
+              LOpen := False;
+            end;
+          end;
+        else
+          begin
+            if LBlock.IsThink or (LBlock.Title = 'thinking') then
+            begin
+              if Result <> '' then
+                Result := Result + #10#10;
+              Result := Result + '### 思考';
+            end
+            else if Result <> '' then
+              Result := Result + #10;
+            SessionExportAppendBlockLines(Result, LBlock);
+          end;
+      end;
+    end;
+  if LOpen then
+    Result := Result + #10 + '```';
+end;
+
+end.
