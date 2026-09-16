@@ -61,6 +61,7 @@ uses
   code888.tui.tree,
   code888.tui.complete,
   code888.tui.statusproc,
+  code888.tui.session.state,
   code888.tui.session.view,
   code888.version;
 
@@ -199,14 +200,9 @@ type
     FStreamingText: string;
     FHasSnap: Boolean;
     FLastSnap: TSessionSnapshot;
-    { t16 tick 增量投影守卫（stable-prefix O(1)锚 + 世代守卫；串引用零拷贝） }
-    FT16Gen: Int64;
-    FT16MsgCount: Integer;
-    FT16SnapId: string;
-    FT16FirstId: string;
-    FT16LastId: string;
-    FT16ThinkLen: Integer;
-    FT16TextLen: Integer;
+    { t16 tick 增量投影守卫（stable-prefix O(1)锚 + 世代守卫；值语义 guard
+      记录，串引用零拷贝；单源见 session.state）。 }
+    FGuard: TSessionSnapGuard;
     FT16Fast: Integer;
     FT16Full: Integer;
     FRenderer: TSessionRenderer; { owner }
@@ -363,9 +359,9 @@ type
     { t17a 状态核（tui.session.state 守卫/钳制纯面；持有者仍本类） }
     procedure GuardRemember(const ASnap: TSessionSnapshot);
     function GuardStable(const ASnap: TSessionSnapshot): Boolean;
-    { t16 O(1)稳定前缀判定（计数+首尾Id+会话Id；无内容全串比对） }
+    { COMPAT：t16 旧守卫别名（T16HistoryStable/T16Remember 薄转 Guard 面；
+      一版过渡，下一 Phase 移除，外部勿新增调用）。 }
     function T16HistoryStable(const ASnap: TSessionSnapshot): Boolean;
-    { t16 守卫落账（成功投影后更新世代/锚/尾长；引用零拷贝） }
     procedure T16Remember(const ASnap: TSessionSnapshot);
     function AnimFrame: QWord;
     function ViewRow0(AHeight: Integer): Int64;
@@ -732,7 +728,6 @@ uses
   code888.tui.session.export,
   code888.tui.session.picker,
   code888.tui.session.mermaid,
-  code888.tui.session.state,
   code888.tui.session.input;
 
 const
@@ -788,14 +783,8 @@ begin
   FChromeRows := 0;
   FAnchorSlack := 0;
   FSlackGen := -1;
-  { t16 守卫初值（无基线；首个投影必全量） }
-  FT16Gen := -1;
-  FT16MsgCount := -1;
-  FT16SnapId := '';
-  FT16FirstId := '';
-  FT16LastId := '';
-  FT16ThinkLen := -1;
-  FT16TextLen := -1;
+  { t16 守卫初值（无基线；首个投影必全量；单源见 session.state）。 }
+  SessionSnapGuardInit(FGuard);
   FT16Fast := 0;
   FT16Full := 0;
   FNavVisible := False;
@@ -813,8 +802,7 @@ begin
   inherited Destroy;
 end;
 
-{ t17a 状态核委托（实现见 code888.tui.session.state；字段桥保持零堆）。
-  旧 T16* 仍落同字段，对外计数语义不变。 }
+{ t17a 状态核委托（实现见 code888.tui.session.state；guard 值语义零堆）。 }
 procedure TuiSession.GuardRemember(const ASnap: TSessionSnapshot);
 var
   LCount: Integer;
@@ -831,13 +819,9 @@ begin
     LFirst := '';
     LLast := '';
   end;
-  FT16MsgCount := LCount;
-  FT16SnapId := ASnap.Id;
-  FT16FirstId := LFirst;
-  FT16LastId := LLast;
-  FT16ThinkLen := System.Length(FStreamingThink);
-  FT16TextLen := System.Length(FStreamingText);
-  FT16Gen := FModel.Generation;
+  SessionSnapGuardRemember(FGuard, LCount, ASnap.Id, LFirst, LLast,
+    System.Length(FStreamingThink), System.Length(FStreamingText),
+    FModel.Generation);
 end;
 
 function TuiSession.GuardStable(const ASnap: TSessionSnapshot): Boolean;
@@ -856,20 +840,17 @@ begin
     LFirst := '';
     LLast := '';
   end;
-  Result := SessionSnapHistoryStable(SessionSnapGuardFromFields(
-    FT16MsgCount, FT16SnapId, FT16FirstId, FT16LastId,
-    FT16ThinkLen, FT16TextLen, FT16Gen),
+  Result := SessionSnapHistoryStable(FGuard,
     FHasSnap, LCount, ASnap.Id, LFirst, LLast,
     System.Length(FStreamingThink), System.Length(FStreamingText));
 end;
 
-{ t16 O(1)稳定前缀判定（计数+首尾Id+会话Id；短Id比对，无内容全串比对） }
+{ COMPAT：t16 旧守卫别名薄转 Guard 面（一版过渡，下一 Phase 移除）。 }
 function TuiSession.T16HistoryStable(const ASnap: TSessionSnapshot): Boolean;
 begin
   Result := GuardStable(ASnap);
 end;
 
-{ t16 守卫落账（成功投影后更新世代/锚/尾长；串赋值仅引用零拷贝） }
 procedure TuiSession.T16Remember(const ASnap: TSessionSnapshot);
 begin
   GuardRemember(ASnap);
@@ -894,11 +875,13 @@ begin
   end;
   LThinkLen := System.Length(FStreamingThink);
   LTextLen := System.Length(FStreamingText);
-  { t16 快跳：同史+同尾+同世代 → 零重投影（免全串比对/全量重排/树重建/视图复位） }
-  if FHasSnap and (LCount = FT16MsgCount) and (ASnap.Id = FT16SnapId) and
-    (LFirst = FT16FirstId) and (LLast = FT16LastId) and
-    (LThinkLen = FT16ThinkLen) and (LTextLen = FT16TextLen) and
-    (FModel.Generation = FT16Gen) then
+  { t16 快跳：守卫判定（计数 + 会话 Id + 首尾 Id + 尾长）+ 同世代 →
+    零重投影（免全串比对/全量重排/树重建/视图复位）。 }
+  if SessionSnapHistoryStable(SessionSnapGuardFromFields(
+      FGuard.MsgCount, FGuard.SnapId, FGuard.FirstId, FGuard.LastId,
+      FGuard.ThinkLen, FGuard.TextLen, FGuard.Gen),
+      FHasSnap, LCount, ASnap.Id, LFirst, LLast, LThinkLen, LTextLen) and
+    (FModel.Generation = FGuard.Gen) then
   begin
     FLastSnap := ASnap;
     FRetryNote := ASnap.RetryNote;
@@ -962,7 +945,7 @@ begin
   { 史稳 + 世代同 → 快路径（末块增量）；否则全量回退。
     须在覆盖 FStreaming 之前判定：守卫存旧尾长，新尾长已变时再判恒假，
     快路径永不可达；旧尾长下史稳才真表史稳（尾变预期内，不判尾）。 }
-  LFast := (FModel.Generation = FT16Gen) and T16HistoryStable(FLastSnap);
+  LFast := (FModel.Generation = FGuard.Gen) and T16HistoryStable(FLastSnap);
   FStreamingThink := AThink;
   FStreamingText := AText;
   FModel.SetStreamTail(AThink, AText);
