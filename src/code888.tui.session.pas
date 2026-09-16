@@ -3379,8 +3379,7 @@ begin
     worker 阻塞待应答：y/Y/Enter 批准，n/N/Esc 拒绝；其余键忽略；
     Ctrl 组合穿透下方原有键路（Ctrl+C → taCancel → 桥 deny 待决 +
     中断 turn，不在此吞键）。 }
-  case SessionConfirmKeyOp(FConfirm.Open, FConfirm.FeedbackMode, AEv,
-    FConfirm.Feedback, kConfirmFeedbackMax) of
+  case SessionConfirmKeyOp(FConfirm, AEv, kConfirmFeedbackMax) of
     ckoAppendChar:
       begin
         { S43 搜索框同构：可显示字符 UTF-8 累积，200 字节 cap（决策已守卫）。 }

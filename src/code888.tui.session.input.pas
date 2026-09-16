@@ -21,6 +21,7 @@ uses
   code888.tui.app,
   code888.tui.port,
   code888.tui.review,
+  code888.tui.session.state,
   code888.tui.slash;
 
 type
@@ -32,9 +33,12 @@ type
     ckoBackspace, ckoSubmitDeny, ckoAbortDeny, ckoApprove,
     ckoEnterFeedback, ckoDeny);
 
-{ confirm 键路决策（const 事件/串零拷贝只读；cap 字节上限调用方传入，
+{ confirm 键路决策（const 装配/事件零拷贝只读；cap 字节上限调用方传入，
   与 SubmitConfirmDeny 归一化同 cap；坏参收敛 ckoPass/ckoIgnore）。 }
-function SessionConfirmKeyOp(AConfirmOpen, AFeedbackMode: Boolean;
+function SessionConfirmKeyOp(const ABox: TSessionConfirmBox;
+  const AEv: TKeyEvent; ACapBytes: Integer): TSessionConfirmKeyOp;
+{ COMPAT：旧散参签名薄转装配面（一版过渡，下一 Phase 移除，外部勿新增调用）。 }
+function SessionConfirmKeyOpLegacy(AConfirmOpen, AFeedbackMode: Boolean;
   const AEv: TKeyEvent; const AFeedback: string;
   ACapBytes: Integer): TSessionConfirmKeyOp;
 { 复核键路决策（overlay 开时独占；const 事件零拷贝只读；rkNone = 吞键
@@ -219,24 +223,23 @@ begin
   Result := System.Length(LMatched);
 end;
 
-function SessionConfirmKeyOp(AConfirmOpen, AFeedbackMode: Boolean;
-  const AEv: TKeyEvent; const AFeedback: string;
-  ACapBytes: Integer): TSessionConfirmKeyOp;
+function SessionConfirmKeyOp(const ABox: TSessionConfirmBox;
+  const AEv: TKeyEvent; ACapBytes: Integer): TSessionConfirmKeyOp;
 begin
   { 非 confirm 域或 Ctrl 穿透 → 落后续共享键路。 }
-  if (not AConfirmOpen) or (kmCtrl in AEv.Modifiers) then
+  if (not ABox.Open) or (kmCtrl in AEv.Modifiers) then
     Exit(ckoPass);
-  if AFeedbackMode then
+  if ABox.FeedbackMode then
   begin
     case AEv.Code of
       kcChar:
         if (AEv.Ch >= 32) and
-          (System.Length(AFeedback) < ACapBytes) then
+          (System.Length(ABox.Feedback) < ACapBytes) then
           Exit(ckoAppendChar)
         else
           Exit(ckoIgnore);
       kcBackspace:
-        if AFeedback <> '' then
+        if ABox.Feedback <> '' then
           Exit(ckoBackspace)
         else
           Exit(ckoIgnore);
@@ -263,6 +266,20 @@ begin
   else
     Exit(ckoIgnore);
   end;
+end;
+
+function SessionConfirmKeyOpLegacy(AConfirmOpen, AFeedbackMode: Boolean;
+  const AEv: TKeyEvent; const AFeedback: string;
+  ACapBytes: Integer): TSessionConfirmKeyOp;
+var
+  LBox: TSessionConfirmBox;
+begin
+  LBox.Open := AConfirmOpen;
+  LBox.Tool := '';
+  LBox.Reason := '';
+  LBox.FeedbackMode := AFeedbackMode;
+  LBox.Feedback := AFeedback;
+  Result := SessionConfirmKeyOp(LBox, AEv, ACapBytes);
 end;
 
 function SessionReviewKeyOf(AReviewOpen: Boolean;
