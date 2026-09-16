@@ -298,13 +298,9 @@ type
     { K83：重试瞬态提示展示态（快照派生——SetSnapshot 随 ASnap.RetryNote
       换装；''=无。无独立时钟，快照即真相） }
     FRetryNote: string;
-    { K88：倒计时衰减态——窗口长度（快照携带的设置时值）+ 应用时刻
-      （UI 单调钟 NowSeconds）+ 上帧已绘秒（翻转沿检测；-1 = 待首帧）。
-      FRetryRemainS = 当前展示秒（SetSnapshot 预卷 + Update 推进） }
-    FRetryRemainMs0: Int64;
-    FRetryAppliedSec: Double;
-    FLastCountdownS: Integer;
-    FRetryRemainS: Integer;
+    { K88：倒计时衰减装配单源见 session.state（TSessionRetryCountdown
+      值语义；FRetryNote 为快照派生薄镜，装配内 Note 同源）。 }
+    FRetry: TSessionRetryCountdown;
     FModalMermaidSource: string;    { 刀 37：mermaid affordance 单击命中的源码 }
     FModalNodeLabel: string;        { 刀 47：mermaid 节点单击命中的标签（'' = 无） }
     { 刀 44：鼠标 hover 状态（mkMoved 更新；渲染高亮消费）。
@@ -785,6 +781,8 @@ begin
   FSlackGen := -1;
   { t16 守卫初值（无基线；首个投影必全量；单源见 session.state）。 }
   SessionSnapGuardInit(FGuard);
+  { K88 倒计时装配初值（单源见 session.state Init）。 }
+  SessionRetryCountdownInit(FRetry);
   FT16Fast := 0;
   FT16Full := 0;
   FNavVisible := False;
@@ -885,12 +883,9 @@ begin
   begin
     FLastSnap := ASnap;
     FRetryNote := ASnap.RetryNote;
-    FRetryRemainMs0 := ASnap.RetryRemainMs;
-    FRetryAppliedSec := FNowSeconds;
-    FRetryRemainS := RetryDecayS(FRetryRemainMs0, FRetryAppliedSec, FNowSeconds);
-    FLastCountdownS := -1;
-    if ASnap.RetryNote = '' then
-      FRetryRemainMs0 := 0;
+    { K88：装配快照换装（窗长/时刻入账 + 预卷 + 哨兵复位；单源见 state）。 }
+    SessionRetryCountdownProject(FRetry, ASnap.RetryNote,
+      ASnap.RetryRemainMs, FNowSeconds);
     Inc(FT16Fast);
     Exit;
   end;
@@ -898,13 +893,9 @@ begin
   FHasSnap := True;
   { K83：重试瞬态提示投影（快照派生态——新快照无 note 即消失） }
   FRetryNote := ASnap.RetryNote;
-  { K88：窗口长度 + 应用时刻入账；展示秒预卷；待首帧哨兵复位（激活沿必翻转） }
-  FRetryRemainMs0 := ASnap.RetryRemainMs;
-  FRetryAppliedSec := FNowSeconds;
-  FRetryRemainS := RetryDecayS(FRetryRemainMs0, FRetryAppliedSec, FNowSeconds);
-  FLastCountdownS := -1;
-  if ASnap.RetryNote = '' then
-    FRetryRemainMs0 := 0;
+  { K88：装配快照换装（单源见 state Project）。 }
+  SessionRetryCountdownProject(FRetry, ASnap.RetryNote,
+    ASnap.RetryRemainMs, FNowSeconds);
   { K65/K66：任何重投影统一携带在飞流式尾（turn 中 tool 事件等快照不丢尾块） }
   FModel.SetStreamTail(FStreamingThink, FStreamingText);
   FModel.ProjectSnapshot(ASnap);
@@ -4556,26 +4547,17 @@ begin
   ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(FTheme));
 end;
 
-{ K88：倒计时衰减单点——秒翻转/激活沿返回 True（loop 置重渲依据）；
+{ K88：倒计时衰减单点——装配推进（单源见 session.state Tick）；
+  秒翻转/激活沿返回 True（loop 置重渲依据）；
   首帧哨兵 -1 保证激活后首次调用必翻转 }
 function TuiSession.UpdateRetryCountdown(ANowSec: Double): Boolean;
-var
-  NewS: Integer;
 begin
-  if FRetryNote = '' then
-    Exit(False);
-  NewS := RetryDecayS(FRetryRemainMs0, FRetryAppliedSec, ANowSec);
-  Result := NewS <> FLastCountdownS;
-  if Result then
-  begin
-    FLastCountdownS := NewS;
-    FRetryRemainS := NewS;
-  end;
+  Result := SessionRetryCountdownTick(FRetry, ANowSec);
 end;
 
 function TuiSession.GetRetryCountdownActive: Boolean;
 begin
-  Result := (FRetryNote <> '') and (FRetryRemainS > 0);
+  Result := (FRetryNote <> '') and SessionRetryCountdownActive(FRetry);
 end;
 
 { K83：状态行文本组装单源见 session.state（SessionStatusPreviewText
@@ -4583,7 +4565,7 @@ end;
   刀 40：off → 空（整行留白契约，布局 rect 恒在）；builtin → 段集拼装。
   K83：RetryNote 次前插段——快照派生态（非空即显示，无独立时钟）；
   刀 50：CopyHint 保持最显著位（双守卫：非空 + 未过期）。
-  K88：note 尾缀活倒数「· 等 Ns」（FRetryRemainS 由 SetSnapshot 预卷 +
+  K88：note 尾缀活倒数「· 等 Ns」（装配展示秒由 SetSnapshot 预卷 +
   UpdateRetryCountdown 推进；≤0 无尾——过渡瞬态不臆造数字） }
 function TuiSession.StatusLinePreview: string;
 var
@@ -4592,7 +4574,7 @@ begin
   LView.Status := FState.Status;
   LView.Items := FState.StatusLine.Items;
   LView.RetryNote := FRetryNote;
-  LView.RetryRemainS := FRetryRemainS;
+  LView.RetryRemainS := FRetry.RemainS;
   LView.CopyHint := FCopyHint;
   LView.CopyHintUntil := FCopyHintUntil;
   LView.NowSec := FNowSeconds;

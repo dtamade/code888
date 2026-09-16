@@ -61,6 +61,30 @@ procedure SessionSnapGuardRemember(var AGuard: TSessionSnapGuard;
 { K88 倒计时窗口衰减纯函数（快照窗长按 UI 单调钟折算剩余秒；负窗 clamp 0）。 }
 function SessionRetryDecayS(ARemainMs0: Int64; const AAppliedSec,
   ANowSec: Double): Integer;
+type
+  { K88 倒计时装配态（值语义；串引用零拷贝）。
+    Note = 快照派生态（'' = 无）；RemainMs0 = 快照窗长；AppliedSec =
+    应用时刻（UI 单调钟）；LastS = 上帧已绘秒（-1 = 待首帧）；
+    RemainS = 当前展示秒（预卷 + 推进）。 }
+  TSessionRetryCountdown = record
+    Note: string;
+    RemainMs0: Int64;
+    AppliedSec: Double;
+    LastS: Integer;
+    RemainS: Integer;
+  end;
+
+{ 倒计时装配初值（无 note；待首帧哨兵 -1 保证激活后首次推进必翻转）。 }
+procedure SessionRetryCountdownInit(var AState: TSessionRetryCountdown);
+{ 快照装配（note 换装 + 窗长/应用时刻入账 + 展示秒预卷 + 哨兵复位；
+  空 note 清窗长；串引用零拷贝）。 }
+procedure SessionRetryCountdownProject(var AState: TSessionRetryCountdown;
+  const ANote: string; ARemainMs: Int64; ANowSec: Double);
+{ 秒翻转推进（note 空恒假；翻转沿落账并返回 True，loop 置重渲依据）。 }
+function SessionRetryCountdownTick(var AState: TSessionRetryCountdown;
+  ANowSec: Double): Boolean;
+{ 活动窗判定（note 非空且剩余秒 >0；loop cadence 武装判据）。 }
+function SessionRetryCountdownActive(const AState: TSessionRetryCountdown): Boolean;
 { 刀 50 hint 过期判定（空 hint 恒假；到期即真，调用方清空一次）。 }
 function SessionHintExpired(const AHint: string; ANowSec,
   AUntil: Double): Boolean; inline;
@@ -159,6 +183,50 @@ begin
   if Rem < 0 then
     Rem := 0;
   Result := Integer(Rem div 1000);
+end;
+
+procedure SessionRetryCountdownInit(var AState: TSessionRetryCountdown);
+begin
+  AState.Note := '';
+  AState.RemainMs0 := 0;
+  AState.AppliedSec := 0;
+  AState.LastS := -1;
+  AState.RemainS := 0;
+end;
+
+procedure SessionRetryCountdownProject(var AState: TSessionRetryCountdown;
+  const ANote: string; ARemainMs: Int64; ANowSec: Double);
+begin
+  AState.Note := ANote;
+  AState.RemainMs0 := ARemainMs;
+  AState.AppliedSec := ANowSec;
+  AState.RemainS := SessionRetryDecayS(AState.RemainMs0,
+    AState.AppliedSec, ANowSec);
+  AState.LastS := -1;
+  if ANote = '' then
+    AState.RemainMs0 := 0;
+end;
+
+function SessionRetryCountdownTick(var AState: TSessionRetryCountdown;
+  ANowSec: Double): Boolean;
+var
+  LNew: Integer;
+begin
+  if AState.Note = '' then
+    Exit(False);
+  LNew := SessionRetryDecayS(AState.RemainMs0, AState.AppliedSec, ANowSec);
+  Result := LNew <> AState.LastS;
+  if Result then
+  begin
+    AState.LastS := LNew;
+    AState.RemainS := LNew;
+  end;
+end;
+
+function SessionRetryCountdownActive(
+  const AState: TSessionRetryCountdown): Boolean;
+begin
+  Result := (AState.Note <> '') and (AState.RemainS > 0);
 end;
 
 function SessionHintExpired(const AHint: string; ANowSec,
