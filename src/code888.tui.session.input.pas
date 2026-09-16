@@ -59,6 +59,24 @@ type
 function SessionModalKeyOp(const AModal: TTuiModalState;
   const AEv: TKeyEvent; ASearchHitN, ADiffCandN,
   ADiffItemN: Integer): TSessionModalKeyOp;
+type
+  { 重命名子模态键路决策（ApplyEvent rename 段单源；facet 纯决策零副作用，
+    持有者据此执行唯一副作用：取消/提交/编辑器键）。
+    rkoPass = 非重命名域 → 落后续共享键路；rkoIgnore = 吞键零 effect
+    （Ctrl 组合防误触 + 未知键，仍独占不穿透）。 }
+  TSessionRenameKeyOp = (rkoPass, rkoCancel, rkoSubmit, rkoEdit, rkoIgnore);
+  { 迁移子模态键路决策（与重命名同构 + Ctrl+T 随迁开关；模态互斥由键路
+    顺序保证，rename 段先行）。mvoPass = 非迁移域 → 落后续共享键路；
+    mvoIgnore = 吞键零 effect。 }
+  TSessionMoveKeyOp = (mvoPass, mvoCancel, mvoSubmit, mvoToggleChanges,
+    mvoEdit, mvoIgnore);
+
+{ 重命名键路决策（const 事件零拷贝只读；坏参收敛 rkoPass/rkoIgnore）。 }
+function SessionRenameKeyOp(ARenameMode: Boolean;
+  const AEv: TKeyEvent): TSessionRenameKeyOp;
+{ 迁移键路决策（const 事件零拷贝只读；坏参收敛 mvoPass/mvoIgnore）。 }
+function SessionMoveKeyOp(AMoveMode: Boolean;
+  const AEv: TKeyEvent): TSessionMoveKeyOp;
 
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
@@ -337,6 +355,52 @@ begin
       Exit(mkoActClose);
   else
     Exit(mkoIgnore);
+  end;
+end;
+
+function SessionRenameKeyOp(ARenameMode: Boolean;
+  const AEv: TKeyEvent): TSessionRenameKeyOp;
+begin
+  if not ARenameMode then
+    Exit(rkoPass);
+  case AEv.Code of
+    kcEsc:
+      Exit(rkoCancel);
+    kcEnter:
+      Exit(rkoSubmit);
+    kcChar:
+      if not (kmCtrl in AEv.Modifiers) then
+        Exit(rkoEdit)
+      else
+        Exit(rkoIgnore);
+    kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
+      Exit(rkoEdit);
+  else
+    Exit(rkoIgnore);
+  end;
+end;
+
+function SessionMoveKeyOp(AMoveMode: Boolean;
+  const AEv: TKeyEvent): TSessionMoveKeyOp;
+begin
+  if not AMoveMode then
+    Exit(mvoPass);
+  case AEv.Code of
+    kcEsc:
+      Exit(mvoCancel);
+    kcEnter:
+      Exit(mvoSubmit);
+    kcChar:
+      if (kmCtrl in AEv.Modifiers) and (AEv.Ch = Ord('t')) then
+        Exit(mvoToggleChanges)
+      else if not (kmCtrl in AEv.Modifiers) then
+        Exit(mvoEdit)
+      else
+        Exit(mvoIgnore);
+    kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
+      Exit(mvoEdit);
+  else
+    Exit(mvoIgnore);
   end;
 end;
 

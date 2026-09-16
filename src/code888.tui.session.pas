@@ -3557,51 +3557,61 @@ begin
     mkoIgnore:
       Exit(0);
   end;
-  { K84：重命名子模态键路——Esc 取消 / Enter 提交 / 其余全交编辑器
-    （单行 Home/End/退格/undo 自理；Ctrl 组合忽略防误触全局语义） }
-  if FRenameMode then
-  begin
-    case AEv.Code of
-      kcEsc: EndPickerRename;
-      kcEnter:
-        begin
-          FDeleteArmSel := -1;
-          SubmitPickerRename;
-        end;
-      kcChar:
-        if not (kmCtrl in AEv.Modifiers) then
-          FRenameEditor.HandleKey(AEv);
-      kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
+  { K84：重命名子模态键路——决策单源见 session.input（SessionRenameKeyOp
+    纯决策）；本方法仅持锁执行（Esc 取消 / Enter 提交 / 其余全交编辑器；
+    单行 Home/End/退格/undo 自理；Ctrl 组合忽略防误触全局语义）。
+    B3a 附带：纯编辑器/子模态状态，零 effect（此前谎报 1）。 }
+  case SessionRenameKeyOp(FRenameMode, AEv) of
+    rkoPass:
+      ; { 非重命名域 → 落后续共享键路 }
+    rkoCancel:
+      begin
+        EndPickerRename;
+        Exit(0);
+      end;
+    rkoSubmit:
+      begin
+        FDeleteArmSel := -1;
+        SubmitPickerRename;
+        Exit(0);
+      end;
+    rkoEdit:
+      begin
         FRenameEditor.HandleKey(AEv);
-    else
-      ; { 其余键交后续共享键路 }
-    end;
-    Exit(0);   { B3a 附带：纯编辑器/子模态状态，零 effect（此前谎报 1） }
+        Exit(0);
+      end;
+    rkoIgnore:
+      Exit(0);
   end;
-  { K93：迁移子模态键路——与重命名同构（Esc 取消 / Enter 提交 / 其余全交
-    编辑器）；模态互斥由键路顺序保证（rename 块先行吞键） }
-  if FMoveMode then
-  begin
-    case AEv.Code of
-      kcEsc: EndPickerMove;
-      kcEnter:
-        begin
-          FDeleteArmSel := -1;
-          SubmitPickerMove;
-        end;
-      kcChar:
-        if (kmCtrl in AEv.Modifiers) and (AEv.Ch = Ord('t')) then
-        begin
-          FMoveWithChanges := not FMoveWithChanges;   { K99：随迁开关 }
-        end
-        else if not (kmCtrl in AEv.Modifiers) then
-          FRenameEditor.HandleKey(AEv);
-      kcBackspace, kcHome, kcEnd, kcDelete, kcLeft, kcRight:
+  { K93：迁移子模态键路——决策单源见 session.input（SessionMoveKeyOp
+    纯决策，与重命名同构 + Ctrl+T 随迁开关）；模态互斥由键路顺序保证
+    （rename 段先行吞键）。B3a 附带：同上，零 effect。 }
+  case SessionMoveKeyOp(FMoveMode, AEv) of
+    mvoPass:
+      ; { 非迁移域 → 落后续共享键路 }
+    mvoCancel:
+      begin
+        EndPickerMove;
+        Exit(0);
+      end;
+    mvoSubmit:
+      begin
+        FDeleteArmSel := -1;
+        SubmitPickerMove;
+        Exit(0);
+      end;
+    mvoToggleChanges:
+      begin
+        FMoveWithChanges := not FMoveWithChanges;   { K99：随迁开关 }
+        Exit(0);
+      end;
+    mvoEdit:
+      begin
         FRenameEditor.HandleKey(AEv);
-    else
-      ; { 其余键交后续共享键路 }
-    end;
-    Exit(0);   { B3a 附带：同上，零 effect }
+        Exit(0);
+      end;
+    mvoIgnore:
+      Exit(0);
   end;
   { S24 会话 picker：↑↓ 选会话 / Home/End 跳首尾（K62）/ Ctrl+D 两段式删除
     （K62，锚 opencode press-again-to-confirm）/ Enter 恢复选中 / Esc 关闭 }
