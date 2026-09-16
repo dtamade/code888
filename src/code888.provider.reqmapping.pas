@@ -19,7 +19,6 @@ uses
   nextpas.core.agent.base, { core 词表一律单元全限定；裸名归 code888 域模型 }
   nextpas.core.base, { EInvalidArgument：fail-closed 守卫，非 RTL }
   nextpas.core.agent.client.common.wire, { WireFloatIsFinite：与旧装配同谓词 }
-  nextpas.core.json.builder, { ExtraJson 逃生舱装配：与旧装配同写器 }
   code888.protocol,
   code888.provider,
   code888.provider.adaptercommon,
@@ -50,9 +49,9 @@ function NewResponsesCoreRequest(const AMessages: array of TMessage;
   多段直连）；tool 无结果时合成空占位（旧出站同形不断轮次））。 }
 function MapChatMessages(const AMsgs: array of TMessage
   ): nextpas.core.agent.base.TMessageArray;
-{ 组装 core chat 请求记录（哨兵门控同 responses；penalties 经 ExtraJson
-  逃生舱透传——core 精简后无一等字段，同一 Float 写器，线值一致；
-  未设位 ExtraJson 留空不上送）。 }
+{ 组装 core chat 请求记录（哨兵门控同 responses；penalties 直赋一等字段
+  （core 已恢复 FrequencyPenalty/PresencePenalty），同有限谓词；
+  未设位留哨兵不上送）。 }
 function NewChatCoreRequest(const AMessages: array of TMessage;
   const ATools: array of TToolSpec; const AModel: string;
   ATemperature, ATopP: Double; AMaxTokens: Integer; ASeed: Int64;
@@ -72,7 +71,7 @@ function MapAnthropicMessages(const AMsgs: array of TMessage
 function MapAnthropicRole(const ARole: TMessageRole
   ): nextpas.core.agent.base.TMessageRole;
 { 组装 core anthropic 请求记录（max_tokens 必填：未设位补缺省，旧出站同口径；
-  top_k 经 ExtraJson 逃生舱透传（core 精简后无一等字段；
+  top_k 直赋一等字段（core 已恢复 TopK）；
   本缝只调非 count 入口，旧“count 下省略”规则天然成立）；none 由编码器
   收敛为 omit tools+choice）。 }
 function NewAnthropicCoreRequest(const AMessages: array of TMessage;
