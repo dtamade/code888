@@ -19,12 +19,12 @@ uses
   nextpas.core.tui.event,
   nextpas.core.tui.app,
   code888.tui.theme,
-  code888.tui.input,
-  code888.tui.keybinds,
   code888.tui.session,
-  code888.tui.app,
   code888.tui.port,
   code888.tui.loop.services;
+
+type
+  TTuiEffect = code888.tui.app.TTuiEffect;
 
 type
   TuiAppLoop = class(TApp)
@@ -159,7 +159,6 @@ procedure TuiAppLoop.HandleEvent(const Ev: TEvent);
 var
   Fx: array[0..3] of TTuiEffect;
   N, I: Integer;
-  LMap: TTuiInputMap;
 begin
   { S45：一切外部输入都可能改变画面 → 下帧重渲；mkMoved 以会话判定为准。 }
   if (Ev.Kind = evMouse) and (Ev.Mouse.Kind = mkMoved) then
@@ -169,19 +168,7 @@ begin
   case Ev.Kind of
     evKey:
       begin
-        if (FSession.State.Modal.Root <> '') or FSession.State.Recent.Open or
-          FSession.CompletionOpen or (FSession.State.Mode = tmSlashMenu) or
-          FSession.ConfirmOpen then
-          N := FSession.ApplyEvent(Ev.Key, Fx)
-        else
-        begin
-          LMap := TuiMapKeyBinds(Ev.Key, FSession.State.View.Height,
-            FSession.Keybinds);
-          if LMap.Handled then
-            N := FSession.ApplyAction(LMap.Action, LMap.Arg, LMap.ArgStr, Fx)
-          else
-            N := FSession.ApplyEvent(Ev.Key, Fx);
-        end;
+        N := FSession.ApplyEvent(Ev.Key, Fx);
         for I := 0 to N - 1 do
           EffectToPort(Fx[I]);
       end;

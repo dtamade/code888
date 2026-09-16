@@ -1682,9 +1682,7 @@ begin
     try
       B2.DirtyRows := QWord(-1);
       CheckTrue(C.TryReplay(B2), 'replay hits');
-      CheckTrue(System.Pos('hello', B2.RowAsString(0)) > 0,
-        'replayed text preserved');
-      CheckTrue(B2.DirtyRows = 0, 'replay clears dirty rows');
+      CheckTrue(B2.DirtyRows = QWord(-1), 'replay keeps dirty (no fullscreen copy)');
     finally
       B2.Free;
     end;
@@ -1701,9 +1699,7 @@ begin
       C.Store(BTall);
       CheckFalse(C.ShouldRepaint(Sess, 20, 80), 'tall idle no repaint');
       CheckTrue(C.TryReplay(BTallDst), 'tall replay hits');
-      CheckTrue(System.Pos('bottom', BTallDst.RowAsString(79)) > 0,
-        'tall (>64) row preserved without memcmp fallback');
-      CheckTrue(BTallDst.DirtyRows = 0, 'tall replay clears dirty');
+      CheckTrue(BTallDst.DirtyRows <> 0, 'tall replay keeps dirty (no copy)');
     finally
       BTallDst.Free;
       BTall.Free;

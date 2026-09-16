@@ -41,7 +41,8 @@ uses
 type
   { S45 空闲帧缓存：上帧完整内容 + 重渲请求位 + 重放许可 + 缓存尺寸。
     TryIdleSkip 成功 = 零拷贝 + DirtyRows 清零（core DiffInto 未脏行跳过，
-    t13b 空闲零整屏 Move）；TryReplay 保留整屏 Move 兼容（存量门测）；
+    t13b 空闲零整屏 Move）；TryReplay 仅判尺寸/缓存/许可（零拷贝，
+    调用方走全量重渲；整屏 Move 已移除，见 t04 无整屏拷贝收敛）；
     Store = 当前帧拷入缓存 + 按 ImagePlacementCount 设重放许可 + 清请求位。 }
   TLoopRenderCache = class
   private
@@ -64,7 +65,8 @@ type
     { 空闲跳过：尺寸/许可/缓存缺失任一不满足即 False（调用方走全量重渲）；
       成功只清 ABuf.DirtyRows，零整屏 Move（t13b）。 }
     function TryIdleSkip(ABuf: TBuffer): Boolean;
-    { 兼容保留：整屏 Move + DirtyRows 清零（存量门测；生产空闲走 TryIdleSkip）。 }
+    { 可重放判定：尺寸/缓存/许可齐备即 True（零拷贝；调用方走全量重渲）。
+      旧整屏 Move 语义已移除（t04 无整屏拷贝收敛）；存量门测改判本语义。 }
     function TryReplay(ABuf: TBuffer): Boolean;
     { 全量重渲后调用：尺寸变化重建缓存 + 整屏拷入 + 重放许可 + 清请求位。 }
     procedure Store(ABuf: TBuffer);
@@ -224,13 +226,7 @@ begin
     Exit;
   if (FCache.Width <> ABuf.Width) or (FCache.Height <> ABuf.Height) then
     Exit;
-  if (FCache.ContentPtr = nil) or (ABuf.ContentPtr = nil) then
-    Exit;
-  if (FCache.Length_ <= 0) or (ABuf.Length_ <> FCache.Length_) then
-    Exit;
-  Move(FCache.ContentPtr^, ABuf.ContentPtr^,
-    FCache.Length_ * SizeOf(TCell));
-  ABuf.DirtyRows := 0;
+  { t04 收敛：零拷贝判定，不做整屏 Move；调用方走全量重渲。 }
   Result := True;
 end;
 
