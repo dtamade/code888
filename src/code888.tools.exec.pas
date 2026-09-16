@@ -5,10 +5,12 @@ unit code888.tools.exec;
 interface
 
 uses
+  nextpas.core.async.cancellation,
   nextpas.core.base,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.thread.intf,
   code888.protocol,
   code888.tools.base;
 
@@ -30,16 +32,18 @@ function ParseReviewVerdict(const AText: string): Boolean;
   cli schema 的纵深）。 }
 function ResolveExecTimeoutMs(AConfiguredMs: Int64): Int64;
 
+{ turn 同步令牌→异步桥测试缝：供语义门测直构造待测桥；
+  生产仍经 ExecRun 内部构造，行为一致。 }
+function CreateTurnCancelAdapter(const ASrc: ICancellationToken): IAsyncCancellationToken;
+
 implementation
 
 uses
-  nextpas.core.async.cancellation,
   nextpas.core.exception,
   nextpas.core.text.utils,
   nextpas.core.path,
   nextpas.core.process,
   nextpas.core.process.sandbox,
-  nextpas.core.thread.intf,
   nextpas.core.time.base,
   code888.workspace.permission,
   code888.tools.errors;
@@ -134,16 +138,23 @@ begin
     Exit(True);
   if FSrc = nil then
     Exit(False);
+  if IsCancelled then
+    Exit(True);
   if ATimeoutMs = 0 then
   begin
-    { 无限等待：源事件 100ms 切片轮询（无 sleep 门面需求；当前无调用方，
-      仅补接口语义正确，TChild 只轮询 IsCancelled） }
-    while not IsCancelled do
-      FSrc.WaitCancellation(100000000);
-    Result := True;
+    { 无限等待：单次源事件阻塞（取消即醒，ms 级；零轮询零新线程，
+      复用源令牌内部事件；本地快路径已前查，返回后复查兜底） }
+    if FSrc.WaitCancellation(High(Int64)) then
+      Exit(True);
+    Result := IsCancelled;
   end
   else
     Result := IsCancelled or FSrc.WaitCancellation(Int64(ATimeoutMs) * 1000000);
+end;
+
+function CreateTurnCancelAdapter(const ASrc: ICancellationToken): IAsyncCancellationToken;
+begin
+  Result := TTurnCancelAdapter.Create(ASrc);
 end;
 
 { Exec 执行单点（超时 + 可选取消）：Cancel=nil 走旧 RunInTimeout；

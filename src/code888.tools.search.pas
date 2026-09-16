@@ -52,6 +52,7 @@ uses
   nextpas.core.fs.glob,
   nextpas.core.path,
   nextpas.core.text.conv,
+  code888.workspace.permission,
   code888.tools.errors,
   code888.tools.fs;
 
@@ -100,15 +101,23 @@ begin
     Result := ADefault;
 end;
 
-{ 相对路径（root 前缀剥离；剥不动回退全路径——只影响文面，不影响安全） }
+{ 相对路径（root 前缀剥离；剥不动回退全路径——只影响文面，不影响安全）。
+  剥离判定走 permission.PathWithinRoot 单源原语（P2-2），与 IsPathSafe 同语义；
+  零拷贝：仅命中时一次 Copy，其余回退原串。 }
 function RelPath(const ARoot, AFull: string): string;
 var
-  R: string;
+  R, S: string;
 begin
-  R := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
   Result := PathToSlash(AFull);
-  if (R <> '') and (Copy(Result, 1, Length(R) + 1) = R + '/') then
-    Result := Copy(Result, Length(R) + 2, MaxInt);
+  R := PathToSlash(PathNormalize(ARoot));
+  S := PathToSlash(PathNormalize(AFull));
+  if (R = '') or (S = '') then
+    Exit;
+  if not PathWithinRoot(R, S) then
+    Exit;
+  if Length(S) <= Length(R) then
+    Exit;
+  Result := Copy(S, Length(R) + 2, MaxInt);
 end;
 
 type
