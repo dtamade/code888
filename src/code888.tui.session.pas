@@ -3384,7 +3384,7 @@ var
   LArg: Int64;
   LArgStr: string;
   LHandled: Boolean;
-  LSel: string;
+  LSelName: string;
 begin
   { B3a confirm 模态键路：决策单源见 session.input（SessionConfirmKeyOp
     纯决策）；本方法仅持锁执行（字符累积/退格/提交/应答/进理由态）。
@@ -3721,76 +3721,88 @@ begin
     pkoIgnore:
       Exit(0);
   end;
-  { S38：slash 菜单态 ↑↓ 导航 / Enter 空 filter 执行选中（↑↓ 不抢滚动；
-    有 filter 的 Enter 走 dispatch 整行语义；补全与菜单互斥故放前面） }
-  if FState.Mode = tmSlashMenu then
-  begin
-    case AEv.Code of
-      kcUp: Exit(ApplyMsg(TuiMsgSlashPrev(SlashMatchCount), AEffects));
-      kcDown: Exit(ApplyMsg(TuiMsgSlashNext(SlashMatchCount), AEffects));
-      { D36：slash 菜单为可消解模态，Esc 关闭（此前直落吞键） }
-      kcEsc:
-        begin
-          FState.Composer.SlashMode := False;
-          FState.Mode := tmNormal;
-          Exit(0);
-        end;
-      kcEnter:
-        if FState.Slash.Filter = '' then
-        begin
-          LSel := SlashSelName;
-          if LSel <> '' then
-            Exit(ApplyMsg(TuiMsgSlashCommand(LSel), AEffects));
-        end;
-    else
+  { S38：slash 菜单键路——决策单源见 session.input（SessionSlashKeyOp
+    纯决策）；↑↓ 导航 / Enter 空 filter 执行选中（↑↓ 不抢滚动；
+    有 filter 的 Enter 走 dispatch 整行语义；补全与菜单互斥故放前面）；
+    D36：slash 菜单为可消解模态，Esc 关闭（此前直落吞键）。 }
+  case SessionSlashKeyOp(FState.Mode = tmSlashMenu, AEv,
+    FState.Slash.Filter, SlashSelName) of
+    skoPass:
+      ; { 非 slash 态 → 落后续共享键路 }
+    skoPrev:
+      Exit(ApplyMsg(TuiMsgSlashPrev(SlashMatchCount), AEffects));
+    skoNext:
+      Exit(ApplyMsg(TuiMsgSlashNext(SlashMatchCount), AEffects));
+    skoClose:
+      begin
+        FState.Composer.SlashMode := False;
+        FState.Mode := tmNormal;
+        Exit(0);
+      end;
+    skoRun:
+      Exit(ApplyMsg(TuiMsgSlashCommand(SlashSelName), AEffects));
+    skoEnterNoop:
+      ; { 非空 filter 或无选中 Enter → 交后续键路（dispatch 整行语义） }
+    skoFallthrough:
       ; { 其余键交补全/编辑器键路 }
-    end;
   end;
-  { S33：自动补全面板开时 ↑↓/Tab/Esc 先落面板（普通模式；须在 FEditor
-    之前拦截——core IInputEditor 会吃掉方向键做行内移动） }
-  if FCompletionOpen then
-  begin
-    case AEv.Code of
-      kcUp:
-        begin
-          CompletionSelPrev;
-          Exit(0);
-        end;
-      kcDown:
-        begin
-          CompletionSelNext;
-          Exit(0);
-        end;
-      kcTab:
-        begin
-          ApplyCompletionSelected;
-          Exit(0);
-        end;
-      kcEsc:
-        begin
-          CloseCompletion;
-          Exit(0);
-        end;
-    else
+  { S33：补全面板键路——决策单源见 session.input（SessionCompleteKeyOp
+    纯决策）；开时 ↑↓/Tab/Esc 先落面板（普通模式；须在 FEditor
+    之前拦截——core IInputEditor 会吃掉方向键做行内移动）。 }
+  case SessionCompleteKeyOp(FCompletionOpen, AEv) of
+    cpoPass:
+      ; { 面板关 → 落后续键路 }
+    cpoPrev:
+      begin
+        CompletionSelPrev;
+        Exit(0);
+      end;
+    cpoNext:
+      begin
+        CompletionSelNext;
+        Exit(0);
+      end;
+    cpoApply:
+      begin
+        ApplyCompletionSelected;
+        Exit(0);
+      end;
+    cpoClose:
+      begin
+        CloseCompletion;
+        Exit(0);
+      end;
+    cpoFallthrough:
       ; { 其余键交 todo/编辑器键路 }
-    end;
   end;
-  { B4 todo 子视图导航（S33 补全面板先例：特定面板上下文优先消费方向键）。
+  { B4 todo 子视图键路——决策单源见 session.input（SessionTodoKeyOp
+    纯决策；S33 补全面板先例：特定面板上下文优先消费方向键）。
     svTodo + 空 composer + 无修饰键：↑↓ 移动选中，Home/End 选首尾；
     其余一律穿透（保打字/编辑器/全局滚动零回归）。纯状态，零 effect。 }
-  if (FState.Subview = svTodo) and (FState.Composer.Input.Text = '') and
-     (AEv.Modifiers = []) and
-     (AEv.Code in [kcUp, kcDown, kcHome, kcEnd]) then
-  begin
-    case AEv.Code of
-      kcUp: TodoSelMove(-1);
-      kcDown: TodoSelMove(1);
-      kcHome: TodoSelSet(0);
-      kcEnd: TodoSelSet(MaxInt);
-    else
-      ; { 上方 in 谓词已限四键；其余不可达 }
-    end;
-    Exit(0);
+  case SessionTodoKeyOp(FState.Subview = svTodo,
+    FState.Composer.Input.Text = '', AEv.Modifiers = [], AEv) of
+    tdoPass:
+      ; { 非独占域 → 落后续共享键路 }
+    tdoUp:
+      begin
+        TodoSelMove(-1);
+        Exit(0);
+      end;
+    tdoDown:
+      begin
+        TodoSelMove(1);
+        Exit(0);
+      end;
+    tdoHome:
+      begin
+        TodoSelSet(0);
+        Exit(0);
+      end;
+    tdoEnd:
+      begin
+        TodoSelSet(MaxInt);
+        Exit(0);
+      end;
   end;
   { S39：Alt+↑/↓ 根级树导航（用户消息根之间跳转；放补全面板之后——
     面板开时 ↑↓ 家族留给面板；editor/滚动分支之前——Alt 直达根导航，
@@ -3849,9 +3861,9 @@ begin
   { S20：slash 模式 Tab = 补全选中命令名（全局 Tab 是切换子视图） }
   if (AEv.Code = kcTab) and FState.Composer.SlashMode then
   begin
-    LSel := SlashSelName;
-    if LSel <> '' then
-      Exit(ApplyMsg(TuiMsgSlashTab(LSel), AEffects));
+    LSelName := SlashSelName;
+    if LSelName <> '' then
+      Exit(ApplyMsg(TuiMsgSlashTab(LSelName), AEffects));
     Exit(0);
   end;
   { t17b 经 view 转接面映射（不直命名 TTuiInputMap 类型，不直调 input 叶单元）。 }

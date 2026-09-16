@@ -90,6 +90,31 @@ type
   做钳制；坏参收敛 pkoPass/pkoIgnore）。 }
 function SessionPickerKeyOp(APickerOpen: Boolean; const AEv: TKeyEvent;
   ASel, AFilteredN: Integer; const AFilter: string): TSessionPickerKeyOp;
+type
+  { slash 菜单键路决策（ApplyEvent slash 段单源；facet 纯决策零副作用，
+    持有者据此执行唯一副作用：导航/关闭/空 filter 执行选中）。
+    skoPass = 非 slash 态 → 落后续共享键路；skoFallthrough = 其余键交
+    补全/编辑器键路；skoEnterNoop = 非空 filter 或无选中 Enter 吞键。 }
+  TSessionSlashKeyOp = (skoPass, skoPrev, skoNext, skoClose,
+    skoRun, skoEnterNoop, skoFallthrough);
+  { 补全面板键路决策（开时 ↑↓/Tab/Esc 先落面板；facet 纯决策零副作用）。
+    cpoPass = 面板关 → 落后续键路；cpoFallthrough = 其余键交 todo/编辑器。 }
+  TSessionCompleteKeyOp = (cpoPass, cpoPrev, cpoNext, cpoApply,
+    cpoClose, cpoFallthrough);
+  { todo 子视图键路决策（svTodo + 空 composer + 无修饰键四键独占；纯决策）。
+    tdoPass = 非独占域 → 落后续共享键路。 }
+  TSessionTodoKeyOp = (tdoPass, tdoUp, tdoDown, tdoHome, tdoEnd);
+
+{ slash 键路决策（const 事件/过滤串零拷贝只读；选中名调用方传入做空判；
+  坏参收敛 skoPass/skoFallthrough/skoEnterNoop）。 }
+function SessionSlashKeyOp(ASlashMenu: Boolean; const AEv: TKeyEvent;
+  const AFilter, ASelName: string): TSessionSlashKeyOp;
+{ 补全键路决策（const 事件零拷贝只读；坏参收敛 cpoPass/cpoFallthrough）。 }
+function SessionCompleteKeyOp(ACompletionOpen: Boolean;
+  const AEv: TKeyEvent): TSessionCompleteKeyOp;
+{ todo 键路决策（const 事件/文本零拷贝只读；坏参收敛 tdoPass）。 }
+function SessionTodoKeyOp(ASubviewTodo, AComposerEmpty: Boolean;
+  ANoModifiers: Boolean; const AEv: TKeyEvent): TSessionTodoKeyOp;
 
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
@@ -460,6 +485,66 @@ begin
         Exit(pkoIgnore);
   else
     Exit(pkoIgnore);
+  end;
+end;
+
+function SessionSlashKeyOp(ASlashMenu: Boolean; const AEv: TKeyEvent;
+  const AFilter, ASelName: string): TSessionSlashKeyOp;
+begin
+  if not ASlashMenu then
+    Exit(skoPass);
+  case AEv.Code of
+    kcUp:
+      Exit(skoPrev);
+    kcDown:
+      Exit(skoNext);
+    kcEsc:
+      Exit(skoClose);
+    kcEnter:
+      if (AFilter = '') and (ASelName <> '') then
+        Exit(skoRun)
+      else
+        Exit(skoEnterNoop);
+  else
+    Exit(skoFallthrough);
+  end;
+end;
+
+function SessionCompleteKeyOp(ACompletionOpen: Boolean;
+  const AEv: TKeyEvent): TSessionCompleteKeyOp;
+begin
+  if not ACompletionOpen then
+    Exit(cpoPass);
+  case AEv.Code of
+    kcUp:
+      Exit(cpoPrev);
+    kcDown:
+      Exit(cpoNext);
+    kcTab:
+      Exit(cpoApply);
+    kcEsc:
+      Exit(cpoClose);
+  else
+    Exit(cpoFallthrough);
+  end;
+end;
+
+function SessionTodoKeyOp(ASubviewTodo, AComposerEmpty: Boolean;
+  ANoModifiers: Boolean; const AEv: TKeyEvent): TSessionTodoKeyOp;
+begin
+  if not (ASubviewTodo and AComposerEmpty and ANoModifiers) then
+    Exit(tdoPass);
+  case AEv.Code of
+    kcUp:
+      Exit(tdoUp);
+    kcDown:
+      Exit(tdoDown);
+    kcHome:
+      Exit(tdoHome);
+    kcEnd:
+      Exit(tdoEnd);
+  else
+    Exit(tdoPass);
   end;
 end;
 
