@@ -4578,7 +4578,8 @@ begin
   Result := (FRetryNote <> '') and (FRetryRemainS > 0);
 end;
 
-{ K83：状态行文本组装单源（RenderStatusLine 消费 + 门测直测面）。
+{ K83：状态行文本组装单源见 session.state（SessionStatusPreviewText
+  值语义组装；RenderStatusLine 消费 + 门测直测面）；本方法仅打包实例态。
   刀 40：off → 空（整行留白契约，布局 rect 恒在）；builtin → 段集拼装。
   K83：RetryNote 次前插段——快照派生态（非空即显示，无独立时钟）；
   刀 50：CopyHint 保持最显著位（双守卫：非空 + 未过期）。
@@ -4586,20 +4587,16 @@ end;
   UpdateRetryCountdown 推进；≤0 无尾——过渡瞬态不臆造数字） }
 function TuiSession.StatusLinePreview: string;
 var
-  LRetry: string;
+  LView: TSessionStatusPreview;
 begin
-  if FState.StatusLine.Mode = slmOff then
-    Exit('');
-  Result := TuiStatusLineItems(FState.Status, FState.StatusLine.Items, FNowSeconds);
-  if FRetryNote <> '' then
-  begin
-    LRetry := FRetryNote;
-    if FRetryRemainS > 0 then
-      LRetry := LRetry + ' · 等 ' + IntToStr(FRetryRemainS) + 's';
-    Result := LRetry + '  ' + Result;
-  end;
-  if (FCopyHint <> '') and (FNowSeconds < FCopyHintUntil) then
-    Result := FCopyHint + '  ' + Result;
+  LView.Status := FState.Status;
+  LView.Items := FState.StatusLine.Items;
+  LView.RetryNote := FRetryNote;
+  LView.RetryRemainS := FRetryRemainS;
+  LView.CopyHint := FCopyHint;
+  LView.CopyHintUntil := FCopyHintUntil;
+  LView.NowSec := FNowSeconds;
+  Result := SessionStatusPreviewText(FState.StatusLine.Mode, LView);
 end;
 
 procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TSessionLayout);

@@ -15,6 +15,9 @@ unit code888.tui.session.state;
 
 interface
 
+uses
+  code888.tui.app.status;
+
 type
   { t16 stable-prefix 守卫快照（计数量化 + 首尾 Id + 会话 Id + 尾长 + 世代；
     与 TuiSession.FT16* 同构，值语义拷贝零堆）。 }
@@ -26,6 +29,18 @@ type
     ThinkLen: Integer;
     TextLen: Integer;
     Gen: Int64;
+  end;
+  { K83/K88/刀 50 状态行组装输入（值语义快照；串引用零拷贝）。
+    Status/Items = 基础段集（slmOff 由调用方先判）；RetryNote 非空即前插；
+    RetryRemainS >0 尾缀活倒数；CopyHint 非空且未过期最显著位前插。 }
+  TSessionStatusPreview = record
+    Status: TTuiStatusInfo;
+    Items: TStatusLineItemArray;
+    RetryNote: string;
+    RetryRemainS: Integer;
+    CopyHint: string;
+    CopyHintUntil: Double;
+    NowSec: Double;
   end;
 
 { 守卫初值（无基线；首投影必全量，与会话构造时 FT16* 哨兵一致）。 }
@@ -61,6 +76,13 @@ function SessionConfirmDenyNormalize(const AFeedback: string;
   空理由 → 'deny'）。 }
 function SessionConfirmAnswerPayload(AApproved: Boolean;
   const AFeedback: string): string;
+{ K83 状态行文本组装（RenderStatusLine 消费 + 门测直测面；值语义输入）。
+  刀 40：slmOff 由调用方先判（本函数只拼 builtin 段集）；K83：RetryNote
+  次前插段（非空即显示，无独立时钟）；刀 50：CopyHint 最显著位
+  （双守卫：非空 + 未过期）；K88：note 尾缀活倒数「· 等 Ns」
+  （≤0 无尾——过渡瞬态不臆造数字）。 }
+function SessionStatusPreviewText(const AMode: TStatusLineMode;
+  const AView: TSessionStatusPreview): string;
 
 implementation
 
@@ -181,6 +203,25 @@ begin
   if AFeedback <> '' then
     Exit('deny' + #10 + AFeedback);
   Result := 'deny';
+end;
+
+function SessionStatusPreviewText(const AMode: TStatusLineMode;
+  const AView: TSessionStatusPreview): string;
+var
+  LRetry: string;
+begin
+  if AMode = slmOff then
+    Exit('');
+  Result := TuiStatusLineItems(AView.Status, AView.Items, AView.NowSec);
+  if AView.RetryNote <> '' then
+  begin
+    LRetry := AView.RetryNote;
+    if AView.RetryRemainS > 0 then
+      LRetry := LRetry + ' · 等 ' + IntToStr(AView.RetryRemainS) + 's';
+    Result := LRetry + '  ' + Result;
+  end;
+  if (AView.CopyHint <> '') and (AView.NowSec < AView.CopyHintUntil) then
+    Result := AView.CopyHint + '  ' + Result;
 end;
 
 end.
