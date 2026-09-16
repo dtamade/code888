@@ -77,6 +77,19 @@ function SessionRenameKeyOp(ARenameMode: Boolean;
 { 迁移键路决策（const 事件零拷贝只读；坏参收敛 mvoPass/mvoIgnore）。 }
 function SessionMoveKeyOp(AMoveMode: Boolean;
   const AEv: TKeyEvent): TSessionMoveKeyOp;
+type
+  { 会话 picker 键路决策（ApplyEvent picker 段单源；facet 纯决策零副作用，
+    持有者据此执行唯一副作用：选中移动/过滤串/删除/子模态/恢复/关闭）。
+    pkoPass = 非 picker 域 → 落后续共享键路；pkoIgnore = 吞键零 effect；
+    pkoEnterInvalid = 越界 Enter 吞键（先置零，零 effect）。 }
+  TSessionPickerKeyOp = (pkoPass, pkoIgnore, pkoUp, pkoDown, pkoHome,
+    pkoEnd, pkoEnter, pkoEnterInvalid, pkoClose, pkoFilterBackspace,
+    pkoFilterAppend, pkoDelete, pkoRename, pkoMove);
+
+{ picker 键路决策（const 事件/过滤串零拷贝只读；选中与列表长度调用方传入
+  做钳制；坏参收敛 pkoPass/pkoIgnore）。 }
+function SessionPickerKeyOp(APickerOpen: Boolean; const AEv: TKeyEvent;
+  ASel, AFilteredN: Integer; const AFilter: string): TSessionPickerKeyOp;
 
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
@@ -401,6 +414,52 @@ begin
       Exit(mvoEdit);
   else
     Exit(mvoIgnore);
+  end;
+end;
+
+function SessionPickerKeyOp(APickerOpen: Boolean; const AEv: TKeyEvent;
+  ASel, AFilteredN: Integer; const AFilter: string): TSessionPickerKeyOp;
+begin
+  if not APickerOpen then
+    Exit(pkoPass);
+  case AEv.Code of
+    kcUp:
+      Exit(pkoUp);
+    kcDown:
+      Exit(pkoDown);
+    kcHome:
+      Exit(pkoHome);
+    kcEnd:
+      Exit(pkoEnd);
+    kcEnter:
+      if (ASel >= 0) and (ASel < AFilteredN) then
+        Exit(pkoEnter)
+      else
+        Exit(pkoEnterInvalid);
+    kcEsc:
+      Exit(pkoClose);
+    kcBackspace:
+      Exit(pkoFilterBackspace);
+    kcChar:
+      if kmCtrl in AEv.Modifiers then
+      begin
+        { K62：Ctrl+D 两段式删除；K84：Ctrl+R 重命名；K93：Ctrl+O 迁移；
+          其余 Ctrl 组合忽略（不进过滤串）。 }
+        if AEv.Ch = Ord('d') then
+          Exit(pkoDelete)
+        else if AEv.Ch = Ord('r') then
+          Exit(pkoRename)
+        else if AEv.Ch = Ord('o') then
+          Exit(pkoMove)
+        else
+          Exit(pkoIgnore);
+      end
+      else if AEv.Ch >= 32 then
+        Exit(pkoFilterAppend)
+      else
+        Exit(pkoIgnore);
+  else
+    Exit(pkoIgnore);
   end;
 end;
 

@@ -3613,90 +3613,113 @@ begin
     mvoIgnore:
       Exit(0);
   end;
-  { S24 会话 picker：↑↓ 选会话 / Home/End 跳首尾（K62）/ Ctrl+D 两段式删除
-    （K62，锚 opencode press-again-to-confirm）/ Enter 恢复选中 / Esc 关闭 }
-  if FState.Recent.Open then
-  begin
-    { B3a 附带：先置零——backspace/过滤字符/无效 Enter/ Home/End 只改纯状态，
-      零 effect；此前这些路径不置 Result（Home/End 谎报 1），loop 按未定义
-      计数消费 Fx（与 S39 NavigateRoot 同类崩溃机制） }
-    Result := 0;
-    case AEv.Code of
-      kcUp:
-        begin
-          FDeleteArmSel := -1;   { K62：移动解除武装 + 清瞬态提示 }
-          FDeleteFailHint := False;
-          Result := ApplyMsg(TuiMsgRecentSelPrev(
-            System.Length(FRecentFiltered)), AEffects);
-          PickerEnsureVisible;
-          RefreshTranscriptPreview;
-        end;
-      kcDown:
-        begin
-          FDeleteArmSel := -1;
-          FDeleteFailHint := False;
-          Result := ApplyMsg(TuiMsgRecentSelNext(
-            System.Length(FRecentFiltered)), AEffects);
-          PickerEnsureVisible;
-          RefreshTranscriptPreview;
-        end;
-      kcHome:
-        begin
-          FDeleteArmSel := -1;
-          FState.Recent.Sel := 0;
-          FRecentScrollTop := 0;   { Home 绝对回顶；纯状态，零 effect }
-          RefreshTranscriptPreview;
-        end;
-      kcEnd:
-        begin
-          FDeleteArmSel := -1;
-          FState.Recent.Sel := System.Length(FRecentFiltered) - 1;
-          PickerEnsureVisible;   { 纯状态，零 effect }
-          RefreshTranscriptPreview;
-        end;
-      kcEnter:
-        if (FState.Recent.Sel >= 0) and
-          (FState.Recent.Sel < System.Length(FRecentFiltered)) then
-          Result := ApplyMsg(TuiMsgRecentAction(
-            FRecentMetas[FRecentFiltered[FState.Recent.Sel]].Id), AEffects);
-      kcEsc: Result := ApplyMsg(TuiMsgSimple(taRecentClose), AEffects);
-      kcBackspace:
-        begin
-          { S26：删过滤尾字符；空串直接关闭 picker }
-          if FState.Recent.Filter <> '' then
-            FState.Recent.Filter := System.Copy(FState.Recent.Filter, 1,
-              System.Length(FState.Recent.Filter) - 1);
-          RebuildPickerFilter;
-          RefreshTranscriptPreview;
-        end;
-      kcChar:
-        begin
-          if kmCtrl in AEv.Modifiers then
-          begin
-            { K62：Ctrl+D 两段式删除；K84：Ctrl+R 重命名子模态；
-              K93：Ctrl+O 跨根迁移子模态（Ctrl+M 字节 13 与 Enter 同源
-              物理不可达——core ParseSingleByte 10/13→kcEnter）；其余
-              Ctrl 组合忽略（不进过滤串） }
-            if AEv.Ch = Ord('d') then
-              HandlePickerDelete
-            else if AEv.Ch = Ord('r') then
-              BeginPickerRename
-            else if AEv.Ch = Ord('o') then
-              BeginPickerMove;
-          end
-          else if AEv.Ch >= 32 then
-          begin
-            { S26：可打印字符 → 追加过滤串（空格保留；控制符忽略） }
-            FState.Recent.Filter := FState.Recent.Filter +
-              UTF8EncodeToStr(AEv.Ch);
-            RebuildPickerFilter;
-            RefreshTranscriptPreview;
-          end;
-        end;
-    else
+  { S24 会话 picker 键路：决策单源见 session.input（SessionPickerKeyOp
+    纯决策）；本方法仅持锁执行（↑↓ 选会话 / Home/End 跳首尾 /
+    Ctrl+D 两段式删除 / Enter 恢复选中 / Esc 关闭）。
+    B3a 附带：先置零——backspace/过滤字符/无效 Enter/Home/End 只改纯状态，
+    零 effect；此前这些路径不置 Result（Home/End 谎报 1），loop 按未定义
+    计数消费 Fx（与 S39 NavigateRoot 同类崩溃机制）。 }
+  case SessionPickerKeyOp(FState.Recent.Open, AEv, FState.Recent.Sel,
+    System.Length(FRecentFiltered), FState.Recent.Filter) of
+    pkoPass:
+      ; { 非 picker 域 → 落后续共享键路 }
+    pkoUp:
+      begin
+        Result := 0;
+        FDeleteArmSel := -1;   { K62：移动解除武装 + 清瞬态提示 }
+        FDeleteFailHint := False;
+        Result := ApplyMsg(TuiMsgRecentSelPrev(
+          System.Length(FRecentFiltered)), AEffects);
+        PickerEnsureVisible;
+        RefreshTranscriptPreview;
+        Exit;
+      end;
+    pkoDown:
+      begin
+        Result := 0;
+        FDeleteArmSel := -1;
+        FDeleteFailHint := False;
+        Result := ApplyMsg(TuiMsgRecentSelNext(
+          System.Length(FRecentFiltered)), AEffects);
+        PickerEnsureVisible;
+        RefreshTranscriptPreview;
+        Exit;
+      end;
+    pkoHome:
+      begin
+        Result := 0;
+        FDeleteArmSel := -1;
+        FState.Recent.Sel := 0;
+        FRecentScrollTop := 0;   { Home 绝对回顶；纯状态，零 effect }
+        RefreshTranscriptPreview;
+        Exit;
+      end;
+    pkoEnd:
+      begin
+        Result := 0;
+        FDeleteArmSel := -1;
+        FState.Recent.Sel := System.Length(FRecentFiltered) - 1;
+        PickerEnsureVisible;   { 纯状态，零 effect }
+        RefreshTranscriptPreview;
+        Exit;
+      end;
+    pkoEnter:
+      begin
+        Result := ApplyMsg(TuiMsgRecentAction(
+          FRecentMetas[FRecentFiltered[FState.Recent.Sel]].Id), AEffects);
+        Exit;
+      end;
+    pkoEnterInvalid:
+      begin
+        Result := 0;
+        Exit;
+      end;
+    pkoClose:
+      begin
+        Result := ApplyMsg(TuiMsgSimple(taRecentClose), AEffects);
+        Exit;
+      end;
+    pkoFilterBackspace:
+      begin
+        Result := 0;
+        { S26：删过滤尾字符；空串直接关闭 picker }
+        if FState.Recent.Filter <> '' then
+          FState.Recent.Filter := System.Copy(FState.Recent.Filter, 1,
+            System.Length(FState.Recent.Filter) - 1);
+        RebuildPickerFilter;
+        RefreshTranscriptPreview;
+        Exit;
+      end;
+    pkoFilterAppend:
+      begin
+        Result := 0;
+        { S26：可打印字符 → 追加过滤串（空格保留；控制符忽略） }
+        FState.Recent.Filter := FState.Recent.Filter +
+          UTF8EncodeToStr(AEv.Ch);
+        RebuildPickerFilter;
+        RefreshTranscriptPreview;
+        Exit;
+      end;
+    pkoDelete:
+      begin
+        Result := 0;
+        HandlePickerDelete;
+        Exit;
+      end;
+    pkoRename:
+      begin
+        Result := 0;
+        BeginPickerRename;
+        Exit;
+      end;
+    pkoMove:
+      begin
+        Result := 0;
+        BeginPickerMove;
+        Exit;
+      end;
+    pkoIgnore:
       Exit(0);
-    end;
-    Exit;
   end;
   { S38：slash 菜单态 ↑↓ 导航 / Enter 空 filter 执行选中（↑↓ 不抢滚动；
     有 filter 的 Enter 走 dispatch 整行语义；补全与菜单互斥故放前面） }
