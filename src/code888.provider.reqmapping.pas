@@ -18,7 +18,7 @@ interface
 uses
   nextpas.core.agent.base, { core 词表一律单元全限定；裸名归 code888 域模型 }
   nextpas.core.base, { EInvalidArgument：fail-closed 守卫，非 RTL }
-  nextpas.core.agent.client.common.wire, { WireFloatIsFinite：与旧装配同谓词 }
+  nextpas.core.agent.client.common.write, { WireFloatIsFinite：core wire 叶拆分后迁入 write，与旧装配同谓词 }
   nextpas.core.json.builder, { ExtraJson 逃生舱装配：与旧装配同写器 }
   code888.protocol,
   code888.provider,
@@ -100,14 +100,14 @@ begin
   B := nextpas.core.json.builder.JsonBuilder(64);
   B.BeginObject;
   if PenaltyIsSet(AFrequencyPenalty) and
-    nextpas.core.agent.client.common.wire.WireFloatIsFinite(AFrequencyPenalty) then
+    nextpas.core.agent.client.common.write.WireFloatIsFinite(AFrequencyPenalty) then
   begin
     B.Key('frequency_penalty');
     B.Float(AFrequencyPenalty);
     LHas := True;
   end;
   if PenaltyIsSet(APresencePenalty) and
-    nextpas.core.agent.client.common.wire.WireFloatIsFinite(APresencePenalty) then
+    nextpas.core.agent.client.common.write.WireFloatIsFinite(APresencePenalty) then
   begin
     B.Key('presence_penalty');
     B.Float(APresencePenalty);
