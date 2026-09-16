@@ -53,8 +53,19 @@ function SessionHintExpired(const AHint: string; ANowSec,
 function SessionTodoClamp(ASel, ACount: Integer): Integer;
 { B69 efAnswerConfirm 载荷解析单源（'deny'#10'feedback' → feedback，其余 '')。 }
 function SessionConfirmFeedbackOf(const APayload: string): string;
+{ B69 拒因提交归一化（截断 cap 字节 + 去首尾空；纯空退化裸拒绝）。
+  ACap 字节上限（CJK 按 3 字节/字折算约 66 字）；调用方整体赋回。 }
+function SessionConfirmDenyNormalize(const AFeedback: string;
+  ACapBytes: Integer): string;
+{ B3a confirm 应答载荷装配（approve → 'approve'；有理由 → 'deny'#10'理由'；
+  空理由 → 'deny'）。 }
+function SessionConfirmAnswerPayload(AApproved: Boolean;
+  const AFeedback: string): string;
 
 implementation
+
+uses
+  nextpas.core.text.conv;
 
 procedure SessionSnapGuardInit(var AGuard: TSessionSnapGuard);
 begin
@@ -153,6 +164,23 @@ begin
     Result := Copy(APayload, System.Length(DenyHead) + 1, MaxInt)
   else
     Result := '';
+end;
+
+function SessionConfirmDenyNormalize(const AFeedback: string;
+  ACapBytes: Integer): string;
+begin
+  Result := nextpas.core.text.conv.Trim(
+    Copy(AFeedback, 1, ACapBytes));
+end;
+
+function SessionConfirmAnswerPayload(AApproved: Boolean;
+  const AFeedback: string): string;
+begin
+  if AApproved then
+    Exit('approve');
+  if AFeedback <> '' then
+    Exit('deny' + #10 + AFeedback);
+  Result := 'deny';
 end;
 
 end.

@@ -4952,20 +4952,18 @@ begin
   if System.Length(AEffects) = 0 then
     Exit;
   AEffects[0].Kind := efAnswerConfirm;
-  if AApproved then
-    AEffects[0].Payload := 'approve'
-  else if FConfirmFeedback <> '' then
-    AEffects[0].Payload := 'deny' + #10 + FConfirmFeedback
-  else
-    AEffects[0].Payload := 'deny';
+  { 载荷装配单源见 session.state（SessionConfirmAnswerPayload）。 }
+  AEffects[0].Payload := SessionConfirmAnswerPayload(AApproved, FConfirmFeedback);
   Result := 1;
 end;
 
-{ B69：拒绝理由提交（Enter）：截断 200 列 cap + 去首尾空；空理由退化裸拒绝 }
+{ B69：拒绝理由提交（Enter）：归一化单源见 session.state
+  （SessionConfirmDenyNormalize：截断 cap + 去首尾空；空理由退化裸拒绝） }
 function TuiSession.SubmitConfirmDeny(
   out AEffects: array of TTuiEffect): Integer;
 begin
-  FConfirmFeedback := Trim(Copy(FConfirmFeedback, 1, kConfirmFeedbackMax));
+  FConfirmFeedback := SessionConfirmDenyNormalize(
+    FConfirmFeedback, kConfirmFeedbackMax);
   Result := EmitConfirmAnswer(False, AEffects);
 end;
 
