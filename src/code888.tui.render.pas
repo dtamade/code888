@@ -97,29 +97,19 @@ type
     { 渲染视口 [ARow0, ARow0+AHeight) 到 ABuf 从 ATopRow 起的 AHeight 行。
       AHeight 缺省 = 整个 buffer 高（三区布局下滚动区 < 全屏，由 session 指定）。
       AFold 折叠选项；sticky 头存在时首行 = sticky 行、内容下移一行。
-      t04 单一入口：无选区/无像素场景走此重载（等价空选区 + 降级）。 }
+      单一入口（规范形重载为唯一真路；行循环单点实现于 DoRender）。 }
     procedure Render(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
       ATopRow: Integer = 0); overload;
 
-    { t04 单一入口（规范形）：带选区 + 像素协议全参；上一重载与
-      RenderSel(COMPAT) 均转发至此，行循环单点实现。 }
+    { 单一入口（规范形）：带选区 + 像素协议全参；上一重载转发至此，
+      行循环单点实现。 }
     procedure Render(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions;
       const ASelection: TTextSelection; AHeight: Integer = -1;
       ATopRow: Integer = 0; AImagePixels: Boolean = False); overload;
-
-    { 带选区（S13b）：随模型产出的行内 SelRuns 反色覆盖。
-      AImagePixels：终端支持 kitty f=100（图片块占位行=空格 + 放置像素；
-      False → 元数据文本降级）。
-      t04 COMPAT：仅转发 Render 规范形一版；新代码直用 Render。 }
-    procedure RenderSel(AModel: TScrollbackModel; ARow0: Int64;
-      ABuf: TBuffer; const ATheme: TRenderTheme;
-      const AFold: TScrollbackFoldOptions;
-      const ASelection: TTextSelection; AHeight: Integer = -1;
-      ATopRow: Integer = 0; AImagePixels: Boolean = False); deprecated 'Use Render single entry';
 
     { S46：滚动区相对行 → 末帧映射。True = 滞留可用；AChromeBlock >= 0 命中
       边框行（归属块，AAdjusted 无效），否则 AAdjusted = 该行减其上方边框行数。
@@ -443,16 +433,6 @@ begin
 end;
 
 procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
-  ABuf: TBuffer; const ATheme: TRenderTheme;
-  const AFold: TScrollbackFoldOptions;
-  const ASelection: TTextSelection; AHeight: Integer = -1;
-  ATopRow: Integer = 0; AImagePixels: Boolean = False);
-begin
-  DoRender(AModel, ARow0, ABuf, ATheme, AFold, ASelection,
-    AHeight, ATopRow, AImagePixels);
-end;
-
-procedure TScrollbackRenderer.RenderSel(AModel: TScrollbackModel; ARow0: Int64;
   ABuf: TBuffer; const ATheme: TRenderTheme;
   const AFold: TScrollbackFoldOptions;
   const ASelection: TTextSelection; AHeight: Integer = -1;

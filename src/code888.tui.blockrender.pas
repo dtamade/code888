@@ -199,9 +199,6 @@ begin
     Exit(bskMermaid);
   if ASubKind = 'image' then
     Exit(bskImage);
-  if ASubKind = 'file_write' then Exit(bskTool); { COMPAT: legacy unreachable folds to tool }
-  if ASubKind = 'file_edit' then Exit(bskTool); { COMPAT: legacy unreachable folds to tool }
-  if ASubKind = 'file_read' then Exit(bskTool); { COMPAT: legacy unreachable folds to tool }
   Result := bskAny;
 end;
 

@@ -155,12 +155,12 @@ begin
   finally
     CheckTrue(UnregisterBlockRenderer(sbAgent, bskAny), 'compat cleanup wildcard');
   end;
-  RegisterBlockRenderer(sbToolCall, 'file_write', @CustomRender); // COMPAT: 不可达旧串折叠为 tool 一版
+  RegisterBlockRenderer(sbToolCall, 'file_write', @CustomRender); // COMPAT: 未知旧串收敛通配一版
   try
     D := DispatchBlock(MakeBlock(sbToolCall, 'bash', ['▶ bash']));
-    CheckEqual('custom:bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'compat file_write folds to tool');
+    CheckEqual('custom:bash', D.Renderer(MakeBlock(sbToolCall, 'bash', ['▶ bash']))[0].Text, 'compat file_write wildcard matches any');
   finally
-    CheckTrue(UnregisterBlockRenderer(sbToolCall, bskTool), 'compat cleanup folded');
+    CheckTrue(UnregisterBlockRenderer(sbToolCall, bskAny), 'compat cleanup fallback');
   end;
 end;
 

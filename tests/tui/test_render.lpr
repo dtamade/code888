@@ -323,7 +323,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
-  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
   LRow := RowAsString(B, 0);
   { fit(1×1) = 40×20：首行元数据，与 img 底座输出逐字等值
@@ -357,7 +357,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
-  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, True);
   for I := 0 to 19 do
     CheckEqual(StringOfChar(' ', 40), RowAsString(B, I), 'pixel placeholder rows');
@@ -397,7 +397,7 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   { 视口只有 10 行 < FitRows：部分可见 → 裁剪放置（顶未裁、下端裁） }
-  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, True);
   CheckEqual(1, B.ImagePlacementCount, '部分可见裁剪放置');
   P := B.ImagePlacementAt(0);
@@ -431,7 +431,7 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   { 滚过半图：块上部行在视口外 → 源带起点在像素中部 }
-  R.RenderSel(M, LFitRows div 2, B, DefaultRenderTheme(Th),
+  R.Render(M, LFitRows div 2, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, True);
   CheckEqual(1, B.ImagePlacementCount, '上端裁仍放置');
   P := B.ImagePlacementAt(0);
@@ -475,7 +475,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
-  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
   { 半块像素直写：FitRows=20 行全为 ▀ 色块字符（色值断言见下方逐 cell；
     占位空格被循环末 cell 覆盖 = 预期行为），第 21 行起恢复空白 }
@@ -514,7 +514,7 @@ begin
     用缓存命中帧隔离：同 renderer 二次渲染，全部行 LSame 命中
     （无 SetString → 无行写入脏位）→ 脏位只可能来自半块 cell 直写 }
   B.DirtyRows := 0;
-  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
   CheckTrue((B.DirtyRows and QWord(1)) <> 0,
     'row0 dirty on cache-hit frame (halfblock direct write)');
@@ -550,7 +550,7 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
   { 视口 10 行 < FitRows 20：可见带 = 块顶部 10 行 ▀，其后空白 }
-  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, False);
   LExp := '';
   for I := 1 to 40 do
@@ -584,7 +584,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
-  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), BH, 0, False);
   LJoined := '';
   for I := 0 to BH - 1 do
@@ -617,7 +617,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
-  R.RenderSel(M, 0, B, DefaultRenderTheme(Th),
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), BH, 0, False);
   { 默认 auto：8 art + 1 affordance → 末行是 affordance 行 }
   LAffRow := M.TotalRows - 1;
