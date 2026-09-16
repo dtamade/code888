@@ -3435,130 +3435,127 @@ begin
       Exit(0);
     Exit(ReviewKeyEvent(SessionReviewKeyOf(True, AEv), AEffects));
   end;
-  { S22 对话模态：↑↓ 选动作 / Enter 执行选中 / Esc 关闭（其余键忽略） }
-  if FState.Modal.Root <> '' then
-  begin
-    { S43 搜索子模态：字符/退格/↑↓/Enter/Esc 全在子分支消费（对齐 S26 picker
-      独占输入范式；不经 TuiMapKey、不新增全局键路径） }
-    if FState.Modal.SearchOpen then
-    begin
-      case AEv.Code of
-        kcChar:
-          if AEv.Ch >= 32 then
-          begin
-            FState.Modal.Search := FState.Modal.Search +
-              UTF8EncodeToStr(AEv.Ch);
-            FState.Modal.SearchSel := 0;
-            RebuildModalSearchHits;
-          end
-          else
-            Exit(0);
-        kcBackspace:
-          if FState.Modal.Search <> '' then
-          begin
-            FState.Modal.Search := System.Copy(FState.Modal.Search, 1,
-              System.Length(FState.Modal.Search) - 1);
-            FState.Modal.SearchSel := 0;
-            RebuildModalSearchHits;
-          end
-          else
-            Exit(0);
-        kcUp:
-          if FState.Modal.SearchSel > 0 then
-            Dec(FState.Modal.SearchSel)
-          else
-            Exit(0);
-        kcDown:
-          if FState.Modal.SearchSel < System.Length(FModalSearchHits) - 1 then
-            Inc(FState.Modal.SearchSel)
-          else
-            Exit(0);
-        kcEnter:
-          ModalSearchJump(AEffects);
-        kcEsc:
-          begin
-            { Esc 两段式第一段：关搜索回动作栏（选中落 search） }
-            FState.Modal.Search := '';
-            FState.Modal.SearchSel := 0;
-            FState.Modal.SearchOpen := False;
-            FState.Modal.Sel := kModalActSearch;
-            System.SetLength(FModalSearchHits, 0);
-          end;
-      else
+  { S22 对话模态键路：决策单源见 session.input（SessionModalKeyOp 纯决策）；
+    本方法仅持锁执行（↑↓ 选动作 / Enter 执行选中 / Esc 关闭；
+    搜索/对比子模态独占输入，不经 TuiMapKey、不新增全局键路径）。 }
+  case SessionModalKeyOp(FState.Modal, AEv,
+    System.Length(FModalSearchHits),
+    System.Length(FModalDiffCands),
+    System.Length(FModalDiffItems)) of
+    mkoPass:
+      ; { 非模态域 → 落后续共享键路 }
+    mkoSearchAppend:
+      begin
+        FState.Modal.Search := FState.Modal.Search +
+          UTF8EncodeToStr(AEv.Ch);
+        FState.Modal.SearchSel := 0;
+        RebuildModalSearchHits;
         Exit(0);
       end;
-      Exit(0);
-    end;
-    { S44 对比子模态：两阶段——picker（↑↓ 选对比根 / Enter 算差异 / Esc 回动作栏）
-      与 result（↑↓ 选差异步 / Enter 原子跳转 / Esc 回 picker；无差异 Enter no-op） }
-    if FState.Modal.DiffOpen then
-    begin
-      if FState.Modal.DiffResult then
+    mkoSearchBackspace:
       begin
-        case AEv.Code of
-          kcUp:
-            if FState.Modal.DiffResSel > 0 then
-              Dec(FState.Modal.DiffResSel)
-            else
-              Exit(0);
-          kcDown:
-            if FState.Modal.DiffResSel < System.Length(FModalDiffItems) - 1 then
-              Inc(FState.Modal.DiffResSel)
-            else
-              Exit(0);
-          kcEnter:
-            ModalDiffJump(AEffects);
-          kcEsc:
-            begin
-              { Esc 两段式第二段：回 picker（可重选对比根） }
-              FState.Modal.DiffResult := False;
-              FState.Modal.DiffResSel := 0;
-            end;
-        else
-          Exit(0);
-        end;
-      end
-      else
-      begin
-        case AEv.Code of
-          kcUp:
-            if FState.Modal.DiffSel > 0 then
-              Dec(FState.Modal.DiffSel)
-            else
-              Exit(0);
-          kcDown:
-            if FState.Modal.DiffSel < System.Length(FModalDiffCands) - 1 then
-              Inc(FState.Modal.DiffSel)
-            else
-              Exit(0);
-          kcEnter:
-            RebuildDiffTarget;
-          kcEsc:
-            begin
-              { Esc 两段式第一段：关对比回动作栏（选中落 diff） }
-              FState.Modal.DiffOpen := False;
-              FState.Modal.DiffResult := False;
-              FState.Modal.DiffSel := 0;
-              FState.Modal.DiffResSel := 0;
-              FState.Modal.Sel := kModalActDiff;
-              System.SetLength(FModalDiffCands, 0);
-              System.SetLength(FModalDiffItems, 0);
-            end;
-        else
-          Exit(0);
-        end;
+        FState.Modal.Search := System.Copy(FState.Modal.Search, 1,
+          System.Length(FState.Modal.Search) - 1);
+        FState.Modal.SearchSel := 0;
+        RebuildModalSearchHits;
+        Exit(0);
       end;
+    mkoSearchUp:
+      begin
+        Dec(FState.Modal.SearchSel);
+        Exit(0);
+      end;
+    mkoSearchDown:
+      begin
+        Inc(FState.Modal.SearchSel);
+        Exit(0);
+      end;
+    mkoSearchJump:
+      begin
+        ModalSearchJump(AEffects);
+        Exit(0);
+      end;
+    mkoSearchClose:
+      begin
+        { Esc 两段式第一段：关搜索回动作栏（选中落 search） }
+        FState.Modal.Search := '';
+        FState.Modal.SearchSel := 0;
+        FState.Modal.SearchOpen := False;
+        FState.Modal.Sel := kModalActSearch;
+        System.SetLength(FModalSearchHits, 0);
+        Exit(0);
+      end;
+    mkoDiffResUp:
+      begin
+        Dec(FState.Modal.DiffResSel);
+        Exit(0);
+      end;
+    mkoDiffResDown:
+      begin
+        Inc(FState.Modal.DiffResSel);
+        Exit(0);
+      end;
+    mkoDiffJump:
+      begin
+        ModalDiffJump(AEffects);
+        Exit(0);
+      end;
+    mkoDiffBackToPicker:
+      begin
+        { Esc 两段式第二段：回 picker（可重选对比根） }
+        FState.Modal.DiffResult := False;
+        FState.Modal.DiffResSel := 0;
+        Exit(0);
+      end;
+    mkoDiffUp:
+      begin
+        Dec(FState.Modal.DiffSel);
+        Exit(0);
+      end;
+    mkoDiffDown:
+      begin
+        Inc(FState.Modal.DiffSel);
+        Exit(0);
+      end;
+    mkoDiffBuild:
+      begin
+        RebuildDiffTarget;
+        Exit(0);
+      end;
+    mkoDiffClose:
+      begin
+        { Esc 两段式第一段：关对比回动作栏（选中落 diff） }
+        FState.Modal.DiffOpen := False;
+        FState.Modal.DiffResult := False;
+        FState.Modal.DiffSel := 0;
+        FState.Modal.DiffResSel := 0;
+        FState.Modal.Sel := kModalActDiff;
+        System.SetLength(FModalDiffCands, 0);
+        System.SetLength(FModalDiffItems, 0);
+        Exit(0);
+      end;
+    mkoActPrev:
+      begin
+        ApplyMsg(TuiMsgModalSelPrev(ModalActCount), AEffects);
+        Exit(0);
+      end;
+    mkoActNext:
+      begin
+        ApplyMsg(TuiMsgModalSelNext(ModalActCount), AEffects);
+        Exit(0);
+      end;
+    mkoActRun:
+      begin
+        ApplyMsg(TuiMsgModalAction(FState.Modal.Sel), AEffects);
+        Exit(0);
+      end;
+    mkoActClose:
+      begin
+        ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
+        Exit(0);
+      end;
+    mkoIgnore:
       Exit(0);
-    end;
-    case AEv.Code of
-      kcUp: ApplyMsg(TuiMsgModalSelPrev(ModalActCount), AEffects);
-      kcDown: ApplyMsg(TuiMsgModalSelNext(ModalActCount), AEffects);
-      kcEnter: ApplyMsg(TuiMsgModalAction(FState.Modal.Sel), AEffects);
-      kcEsc: ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
-    else
-      Exit(0);
-    end;
-    Exit(0);
   end;
   { K84：重命名子模态键路——Esc 取消 / Enter 提交 / 其余全交编辑器
     （单行 Home/End/退格/undo 自理；Ctrl 组合忽略防误触全局语义） }

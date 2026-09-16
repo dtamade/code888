@@ -18,6 +18,7 @@ interface
 
 uses
   nextpas.core.tui.event,
+  code888.tui.app,
   code888.tui.port,
   code888.tui.review,
   code888.tui.slash;
@@ -40,6 +41,24 @@ function SessionConfirmKeyOp(AConfirmOpen, AFeedbackMode: Boolean;
   零 effect；坏参收敛 rkNone）。 }
 function SessionReviewKeyOf(AReviewOpen: Boolean;
   const AEv: TKeyEvent): TReviewKey;
+type
+  { 对话模态键路决策（ApplyEvent 模态分支单源；facet 纯决策零副作用，
+    持有者据此执行唯一副作用：搜索串/选中/命中缓存/对比阶段/动作分发）。
+    mkoPass = 非模态域 → 落后续共享键路；mkoIgnore = 吞键零 effect；
+    mkoSearch Append/Backspace/Up/Down/Jump/Close 分支；mkoDiff* 两阶段；
+    mkoAct* 动作栏四键。 }
+  TSessionModalKeyOp = (mkoPass, mkoIgnore,
+    mkoSearchAppend, mkoSearchBackspace, mkoSearchUp, mkoSearchDown,
+    mkoSearchJump, mkoSearchClose,
+    mkoDiffResUp, mkoDiffResDown, mkoDiffJump, mkoDiffBackToPicker,
+    mkoDiffUp, mkoDiffDown, mkoDiffBuild, mkoDiffClose,
+    mkoActPrev, mkoActNext, mkoActRun, mkoActClose);
+
+{ 对话模态键路决策（const 模态态/事件零拷贝只读；命中/候选/记录长度
+  调用方传入做钳制；坏参收敛 mkoPass/mkoIgnore）。 }
+function SessionModalKeyOp(const AModal: TTuiModalState;
+  const AEv: TKeyEvent; ASearchHitN, ADiffCandN,
+  ADiffItemN: Integer): TSessionModalKeyOp;
 
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
@@ -221,6 +240,103 @@ begin
         Exit(rkNone);
   else
     Exit(rkNone);
+  end;
+end;
+
+function SessionModalKeyOp(const AModal: TTuiModalState;
+  const AEv: TKeyEvent; ASearchHitN, ADiffCandN,
+  ADiffItemN: Integer): TSessionModalKeyOp;
+begin
+  { 非模态域 → 落后续共享键路。 }
+  if AModal.Root = '' then
+    Exit(mkoPass);
+  { S43 搜索子模态独占。 }
+  if AModal.SearchOpen then
+  begin
+    case AEv.Code of
+      kcChar:
+        if AEv.Ch >= 32 then
+          Exit(mkoSearchAppend)
+        else
+          Exit(mkoIgnore);
+      kcBackspace:
+        if AModal.Search <> '' then
+          Exit(mkoSearchBackspace)
+        else
+          Exit(mkoIgnore);
+      kcUp:
+        if AModal.SearchSel > 0 then
+          Exit(mkoSearchUp)
+        else
+          Exit(mkoIgnore);
+      kcDown:
+        if AModal.SearchSel < ASearchHitN - 1 then
+          Exit(mkoSearchDown)
+        else
+          Exit(mkoIgnore);
+      kcEnter:
+        Exit(mkoSearchJump);
+      kcEsc:
+        Exit(mkoSearchClose);
+    else
+      Exit(mkoIgnore);
+    end;
+  end;
+  { S44 对比子模态两阶段独占。 }
+  if AModal.DiffOpen then
+  begin
+    if AModal.DiffResult then
+    begin
+      case AEv.Code of
+        kcUp:
+          if AModal.DiffResSel > 0 then
+            Exit(mkoDiffResUp)
+          else
+            Exit(mkoIgnore);
+        kcDown:
+          if AModal.DiffResSel < ADiffItemN - 1 then
+            Exit(mkoDiffResDown)
+          else
+            Exit(mkoIgnore);
+        kcEnter:
+          Exit(mkoDiffJump);
+        kcEsc:
+          Exit(mkoDiffBackToPicker);
+      else
+        Exit(mkoIgnore);
+      end;
+    end;
+    case AEv.Code of
+      kcUp:
+        if AModal.DiffSel > 0 then
+          Exit(mkoDiffUp)
+        else
+          Exit(mkoIgnore);
+      kcDown:
+        if AModal.DiffSel < ADiffCandN - 1 then
+          Exit(mkoDiffDown)
+        else
+          Exit(mkoIgnore);
+      kcEnter:
+        Exit(mkoDiffBuild);
+      kcEsc:
+        Exit(mkoDiffClose);
+    else
+      Exit(mkoIgnore);
+    end;
+  end;
+  { 动作栏四键。 }
+  case AEv.Code of
+    kcUp:
+      Exit(mkoActPrev);
+    kcDown:
+      Exit(mkoActNext);
+    kcEnter:
+      Exit(mkoActRun);
+    kcEsc:
+      Exit(mkoActClose);
+  else
+    Exit(mkoIgnore);
   end;
 end;
 
