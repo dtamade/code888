@@ -34,6 +34,22 @@ function SessionExportCopyPayload(const ATree: TResponseTree;
   思考块 '### 思考'；未知工具落空围栏不写假标记；无效根 → ''）。 }
 function SessionExportMarkdownPayload(const ATree: TResponseTree;
   AModel: TScrollbackModel; ARoot: Integer): AnsiString;
+type
+  { 模态节点下标缓存（搜索命中/对比候选；与会话 FModalSearchHits/
+    FModalDiffCands 同构，值语义整体赋回）。 }
+  TSessionModalIndexArray = array of Integer;
+
+{ S39/S44 模态动作数纯函数（无失败工具 → 尾部连续隐藏「locate ✗」；
+  根数 <2 → 再隐「diff」；ATotal = 全显动作数；const 树零拷贝）。 }
+function SessionExportActCount(const ATree: TResponseTree;
+  const ARootId: string; ARoot, ATotal: Integer): Integer;
+{ S43 搜索命中纯构造（无效根 → 空；const 树/串零拷贝；调用方整体赋回）。 }
+function SessionExportSearchHits(const ATree: TResponseTree; ARoot: Integer;
+  const AQuery: string): TSessionModalIndexArray;
+{ S44 对比候选纯构造（除当前根外全部根；ASel = 当前根位减一钳制；
+  const 树零拷贝；调用方整体赋回并落选中）。 }
+procedure SessionExportDiffCands(const ATree: TResponseTree; ARoot: Integer;
+  out ACands: TSessionModalIndexArray; out ASel: Integer);
 
 implementation
 
@@ -150,6 +166,54 @@ begin
     end;
   if LOpen then
     Result := Result + #10 + '```';
+end;
+
+function SessionExportActCount(const ATree: TResponseTree;
+  const ARootId: string; ARoot, ATotal: Integer): Integer;
+begin
+  Result := ATotal;
+  if (ARootId = '') or (FirstFailedTool(ATree, ARoot) < 0) then
+    Dec(Result);
+  if ATree.RootCount < 2 then
+    Dec(Result);
+end;
+
+function SessionExportSearchHits(const ATree: TResponseTree; ARoot: Integer;
+  const AQuery: string): TSessionModalIndexArray;
+begin
+  Result := nil;
+  if ARoot < 0 then
+    Exit;
+  System.SetLength(Result, ATree.NodeCount);
+  System.SetLength(Result, TuiSearchTree(ATree, ARoot, AQuery, Result));
+end;
+
+procedure SessionExportDiffCands(const ATree: TResponseTree; ARoot: Integer;
+  out ACands: TSessionModalIndexArray; out ASel: Integer);
+var
+  LI, LT: Integer;
+begin
+  ACands := nil;
+  ASel := 0;
+  if ARoot < 0 then
+    Exit;
+  System.SetLength(ACands, ATree.RootCount - 1);
+  LT := 0;
+  for LI := 0 to System.Length(ATree.RootIndex) - 1 do
+    if ATree.RootIndex[LI] <> ARoot then
+    begin
+      ACands[LT] := ATree.RootIndex[LI];
+      Inc(LT);
+    end;
+  for LI := 0 to System.Length(ATree.RootIndex) - 1 do
+    if ATree.RootIndex[LI] = ARoot then
+    begin
+      if LI > 0 then
+        ASel := LI - 1;
+      Break;
+    end;
+  if ASel >= LT then
+    ASel := 0;
 end;
 
 end.

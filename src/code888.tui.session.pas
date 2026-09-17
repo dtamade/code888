@@ -2940,15 +2940,12 @@ begin
 end;
 
 { S39/S44 模态动作数：无失败工具 → 尾部连续隐藏「locate ✗」；根数 <2 →
-  再隐「diff」（动作栏无空洞；kModalActCount=7 全显） }
+  再隐「diff」（动作栏无空洞；kModalActCount=7 全显）。
+  计数单源见 session.export（SessionExportActCount 纯函数）。 }
 function TuiSession.ModalActCount: Integer;
 begin
-  Result := kModalActCount;
-  if (FState.Modal.Root = '') or
-    (FirstFailedTool(FTree, ModalRootNode) < 0) then
-    Dec(Result);
-  if FTree.RootCount < 2 then
-    Dec(Result);
+  Result := SessionExportActCount(FTree, FState.Modal.Root,
+    ModalRootNode, kModalActCount);
 end;
 
 { S39 定位子树首个失败工具：关模态 + 滚动到失败工具块首行 }
@@ -2965,20 +2962,13 @@ begin
   ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
-{ S43 按当前查询重建命中缓存（查询/根变更后调用；无效根 → 清空） }
+{ S43 按当前查询重建命中缓存（查询/根变更后调用；无效根 → 清空）。
+  命中构造单源见 session.export（SessionExportSearchHits 纯构造）；
+  本方法仅持锁执行（整体赋回）。 }
 procedure TuiSession.RebuildModalSearchHits;
-var
-  LRoot: Integer;
 begin
-  LRoot := ModalRootNode;
-  if LRoot < 0 then
-  begin
-    System.SetLength(FModalSearchHits, 0);
-    Exit;
-  end;
-  System.SetLength(FModalSearchHits, FTree.NodeCount);
-  System.SetLength(FModalSearchHits,
-    TuiSearchTree(FTree, LRoot, FState.Modal.Search, FModalSearchHits));
+  FModalSearchHits := SessionExportSearchHits(FTree, ModalRootNode,
+    FState.Modal.Search);
 end;
 
 { S43 命中总数（缓存；测试/渲染计数） }
@@ -3034,33 +3024,12 @@ end;
   ModalDiffSel 唯一真源是本过程（reducer 只设兜底 0） }
 procedure TuiSession.RebuildDiffCandidates;
 var
-  LRoot, LI, LT: Integer;
+  LSel: Integer;
 begin
-  LRoot := ModalRootNode;
-  if LRoot < 0 then
-  begin
-    System.SetLength(FModalDiffCands, 0);
-    FState.Modal.DiffSel := 0;
-    Exit;
-  end;
-  System.SetLength(FModalDiffCands, FTree.RootCount - 1);
-  LT := 0;
-  for LI := 0 to System.Length(FTree.RootIndex) - 1 do
-    if FTree.RootIndex[LI] <> LRoot then
-    begin
-      FModalDiffCands[LT] := FTree.RootIndex[LI];
-      Inc(LT);
-    end;
-  FState.Modal.DiffSel := 0;
-  for LI := 0 to System.Length(FTree.RootIndex) - 1 do
-    if FTree.RootIndex[LI] = LRoot then
-    begin
-      if LI > 0 then
-        FState.Modal.DiffSel := LI - 1;
-      Break;
-    end;
-  if FState.Modal.DiffSel >= LT then
-    FState.Modal.DiffSel := 0;
+  { S44 对比候选纯构造单源见 session.export（SessionExportDiffCands）；
+    本方法仅持锁执行（整体赋回 + 选中落账）。 }
+  SessionExportDiffCands(FTree, ModalRootNode, FModalDiffCands, LSel);
+  FState.Modal.DiffSel := LSel;
 end;
 
 { S44 按候选选中算一次差异并进结果区：空候选/游标越界 → no-op 留在 picker；
