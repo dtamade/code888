@@ -9,10 +9,18 @@ unit code888.tui.session.picker;
 
 interface
 
+uses
+  nextpas.core.base,
+  code888.session.core;
+
 type
   { picker 过滤后下标映射（指向元数组；与会话 FRecentFiltered 同构，
     值语义整体赋回）。 }
   TSessionPickerIndexArray = array of Integer;
+  { picker 提交前检决策（PreparePickerSubmit 单源；facet 纯决策零副作用）。
+    psoReject = 越界/空值温和拒；psoIdempotent = 同值幂等（调用方关子模态，
+    零回调）；psoOk = 可调回调。 }
+  TSessionPickerSubmitOp = (psoReject, psoIdempotent, psoOk);
 
 { 'YYYY-MM-DD' → civil 天数；坏串 → 0。 }
 function TuiPickerDayNum(const ADatePart: string): Int64;
@@ -33,8 +41,29 @@ procedure TuiPickerDisplayModel(const AGroups: array of Integer; ASel: Integer;
   out ATotal, ASelRow: Integer);
 { S24 视口滚动跟随纯函数（选中显示行出窗即平移；越界收敛；调用方整体赋回）。 }
 function TuiPickerFollowTop(ACurTop, ATotal, ASelRow: Integer): Integer;
+{ S26 小写列缓存纯构造（与元数组等长；const 零拷贝；调用方整体赋回）。 }
+procedure TuiPickerBuildLower(const AMetas: TSessionMetaArray;
+  out ALowerIds, ALowerTitles: TStringArray);
+{ S24 子模态目标纯挑选（选中越界/无回调能力 → -1；const 零拷贝）。 }
+function TuiPickerSubmodalTarget(ASel: Integer;
+  const AFiltered: array of Integer; AHasCallback: Boolean): Integer;
+{ K84/K93 提交前检纯决策（越界守卫/空值温和拒/同值幂等；const 零拷贝）。 }
+function TuiPickerSubmitOp(AMove, AMode: Boolean; ATarget, AMetasN: Integer;
+  const ACur, ANew: string): TSessionPickerSubmitOp;
+{ K62/K93 镜像摘除（元下标处删除 + 小写列同步；调用方已守卫下标合法；
+  var 整体落账；等长失步时置 ANeedRebuild，调用方调 BuildLower 自愈）。 }
+procedure TuiPickerDeleteShift(var AMetas: TSessionMetaArray;
+  var ALowerIds, ALowerTitles: TStringArray; AMetaIdx: Integer;
+  out ANeedRebuild: Boolean);
+{ K84 重命名落账（标题换装 + 小写列同步；var 整体落账；失步置 ANeedRebuild）。 }
+procedure TuiPickerRenameTitle(var AMetas: TSessionMetaArray;
+  var ALowerTitles: TStringArray; AMetaIdx: Integer; const ANew: string;
+  out ANeedRebuild: Boolean);
 
 implementation
+
+uses
+  nextpas.core.text.conv;
 
 function TuiPickerDayNum(const ADatePart: string): Int64;
 var
@@ -165,6 +194,92 @@ begin
     Result := ATotal - kPickerViewRows;
   if Result < 0 then
     Result := 0;
+end;
+
+procedure TuiPickerBuildLower(const AMetas: TSessionMetaArray;
+  out ALowerIds, ALowerTitles: TStringArray);
+var
+  LI: Integer;
+begin
+  ALowerIds := nil;
+  ALowerTitles := nil;
+  System.SetLength(ALowerIds, System.Length(AMetas));
+  System.SetLength(ALowerTitles, System.Length(AMetas));
+  for LI := 0 to System.Length(AMetas) - 1 do
+  begin
+    ALowerIds[LI] := LowerCase(AMetas[LI].Id);
+    ALowerTitles[LI] := LowerCase(AMetas[LI].Title);
+  end;
+end;
+
+function TuiPickerSubmodalTarget(ASel: Integer;
+  const AFiltered: array of Integer; AHasCallback: Boolean): Integer;
+begin
+  if not AHasCallback then
+    Exit(-1);
+  if (ASel < 0) or (ASel >= System.Length(AFiltered)) then
+    Exit(-1);
+  Result := AFiltered[ASel];
+end;
+
+function TuiPickerSubmitOp(AMove, AMode: Boolean; ATarget, AMetasN: Integer;
+  const ACur, ANew: string): TSessionPickerSubmitOp;
+begin
+  if (not AMode) or (ATarget < 0) or (ATarget >= AMetasN) then
+    Exit(psoReject);
+  if AMove then
+  begin
+    if ANew = ACur then
+      Exit(psoIdempotent);
+    if ANew = '' then
+      Exit(psoReject);
+  end
+  else
+  begin
+    if ANew = '' then
+      Exit(psoReject);
+    if ANew = ACur then
+      Exit(psoIdempotent);
+  end;
+  Result := psoOk;
+end;
+
+procedure TuiPickerDeleteShift(var AMetas: TSessionMetaArray;
+  var ALowerIds, ALowerTitles: TStringArray; AMetaIdx: Integer;
+  out ANeedRebuild: Boolean);
+var
+  LI: Integer;
+begin
+  ANeedRebuild := False;
+  for LI := AMetaIdx to System.Length(AMetas) - 2 do
+  begin
+    AMetas[LI] := AMetas[LI + 1];
+    if (LI >= 0) and (LI + 1 < System.Length(ALowerIds)) then
+    begin
+      ALowerIds[LI] := ALowerIds[LI + 1];
+      ALowerTitles[LI] := ALowerTitles[LI + 1];
+    end;
+  end;
+  System.SetLength(AMetas, System.Length(AMetas) - 1);
+  if System.Length(ALowerIds) = System.Length(AMetas) + 1 then
+  begin
+    System.SetLength(ALowerIds, System.Length(AMetas));
+    System.SetLength(ALowerTitles, System.Length(AMetas));
+  end
+  else
+    ANeedRebuild := True;
+end;
+
+procedure TuiPickerRenameTitle(var AMetas: TSessionMetaArray;
+  var ALowerTitles: TStringArray; AMetaIdx: Integer; const ANew: string;
+  out ANeedRebuild: Boolean);
+begin
+  ANeedRebuild := False;
+  AMetas[AMetaIdx].Title := ANew;
+  if (AMetaIdx >= 0) and (AMetaIdx < System.Length(ALowerTitles)) then
+    ALowerTitles[AMetaIdx] := LowerCase(ANew)
+  else
+    ANeedRebuild := True;
 end;
 
 end.

@@ -239,8 +239,8 @@ type
     FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
     FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
     { S26 picker 小写列缓存（与 FRecentMetas 等长；每行每键击复用，零重复分配） }
-    FRecentLowerIds: array of string;
-    FRecentLowerTitles: array of string;
+    FRecentLowerIds: TStringArray;
+    FRecentLowerTitles: TStringArray;
     FModalSearchHits: array of Integer; { S43 搜索命中节点下标缓存（查询变更重建） }
     FModalDiffCands: array of Integer;   { S44 对比候选根下标（动作打开时重建） }
     FModalDiffItems: array of TSessionDiffItem; { S44 对比结果记录（选中后一次计算） }
@@ -2416,16 +2416,10 @@ begin
 end;
 
 procedure TuiSession.RebuildPickerLowerCache;
-var
-  LI: Integer;
 begin
-  System.SetLength(FRecentLowerIds, System.Length(FRecentMetas));
-  System.SetLength(FRecentLowerTitles, System.Length(FRecentMetas));
-  for LI := 0 to System.Length(FRecentMetas) - 1 do
-  begin
-    FRecentLowerIds[LI] := LowerCase(FRecentMetas[LI].Id);
-    FRecentLowerTitles[LI] := LowerCase(FRecentMetas[LI].Title);
-  end;
+  { 小写列缓存重建单源见 session.picker（纯构造整体赋回）。 }
+  code888.tui.session.picker.TuiPickerBuildLower(FRecentMetas,
+    FRecentLowerIds, FRecentLowerTitles);
 end;
 
 procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray;
@@ -2525,10 +2519,12 @@ end;
 
 procedure TuiSession.HandlePickerDelete;
 { 两段式删除：首按武装（标题行提示），再按执行回调——锚 opencode
-  「press again to confirm」；成功本地摘除重过滤，失败瞬态提示 }
+  「press again to confirm」；成功本地摘除重过滤，失败瞬态提示。
+  镜像摘除单源见 session.picker（DeleteShift 整体落账 + 失步自愈）。 }
 var
-  LMIdx, LI: Integer;
+  LMIdx: Integer;
   LId: string;
+  LRebuild: Boolean;
 begin
   if (FState.Recent.Sel < 0) or
     (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
@@ -2549,44 +2545,30 @@ begin
     FDeleteFailHint := True;
     Exit;
   end;
-  for LI := LMIdx to System.Length(FRecentMetas) - 2 do
-  begin
-    FRecentMetas[LI] := FRecentMetas[LI + 1];
-    if (LI >= 0) and (LI + 1 < System.Length(FRecentLowerIds)) then
-    begin
-      FRecentLowerIds[LI] := FRecentLowerIds[LI + 1];
-      FRecentLowerTitles[LI] := FRecentLowerTitles[LI + 1];
-    end;
-  end;
-  System.SetLength(FRecentMetas, System.Length(FRecentMetas) - 1);
-  if System.Length(FRecentLowerIds) = System.Length(FRecentMetas) + 1 then
-  begin
-    System.SetLength(FRecentLowerIds, System.Length(FRecentMetas));
-    System.SetLength(FRecentLowerTitles, System.Length(FRecentMetas));
-  end
-  else
+  code888.tui.session.picker.TuiPickerDeleteShift(FRecentMetas,
+    FRecentLowerIds, FRecentLowerTitles, LMIdx, LRebuild);
+  if LRebuild then
     RebuildPickerLowerCache;
   RebuildPickerFilter;
   PickerEnsureVisible;
 end;
 
-{ picker 子模态参数化单源（rename/move 守卫/映射/预填/提交前检共用） }
+{ picker 子模态参数化单源（rename/move 守卫/映射/预填/提交前检共用）。
+  目标挑选单源见 session.picker（SubmodalTarget 纯挑选；-1 = 拒）；
+  本方法仅持锁执行（模式落账 + 编辑器预填）。 }
 procedure TuiSession.EnterPickerSubmodal(AMove: Boolean);
 var
   LTarget: Integer;
   LSeed: string;
 begin
-  if (FState.Recent.Sel < 0) or
-    (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
-    Exit;
   if AMove then
-  begin
-    if FOnPickerMove = nil then
-      Exit;
-  end
-  else if FOnPickerRename = nil then
+    LTarget := code888.tui.session.picker.TuiPickerSubmodalTarget(
+      FState.Recent.Sel, FRecentFiltered, FOnPickerMove <> nil)
+  else
+    LTarget := code888.tui.session.picker.TuiPickerSubmodalTarget(
+      FState.Recent.Sel, FRecentFiltered, FOnPickerRename <> nil);
+  if (LTarget < 0) or (LTarget >= System.Length(FRecentMetas)) then
     Exit;
-  LTarget := FRecentFiltered[FState.Recent.Sel];
   if AMove then
   begin
     FMoveTarget := LTarget;
@@ -2626,52 +2608,47 @@ begin
   Result := string(FRenameEditor.Content);
 end;
 
-{ 提交前检单源：越界守卫/空值温和拒/同值幂等退出；True=可调回调 }
+{ 提交前检单源：越界守卫/空值温和拒/同值幂等退出；True=可调回调。
+  决策单源见 session.picker（SubmitOp 纯决策；idempotent 由本方法关子模态）。 }
 function TuiSession.PreparePickerSubmit(AMove: Boolean; out ATarget: Integer;
   out ACur, ANew: string): Boolean;
+var
+  LOp: code888.tui.session.picker.TSessionPickerSubmitOp;
+  LMode: Boolean;
 begin
   Result := False;
   ATarget := -1;
   ACur := '';
-  ANew := '';
-  if AMove then
-  begin
-    if (not FMoveMode) or (FMoveTarget < 0) or
-      (FMoveTarget >= System.Length(FRecentMetas)) then
-      Exit;
-    ATarget := FMoveTarget;
-    ACur := FRecentMetas[ATarget].Root;
-  end
-  else
-  begin
-    if (not FRenameMode) or (FRenameTarget < 0) or
-      (FRenameTarget >= System.Length(FRecentMetas)) then
-      Exit;
-    ATarget := FRenameTarget;
-    ACur := FRecentMetas[ATarget].Title;
-  end;
   ANew := string(FRenameEditor.Content);
   if AMove then
   begin
-    if ANew = ACur then
-    begin
-      ExitPickerSubmodal(True);
-      Exit;
-    end;
-    if ANew = '' then
-      Exit;
+    LMode := FMoveMode;
+    ATarget := FMoveTarget;
+    if (ATarget >= 0) and (ATarget < System.Length(FRecentMetas)) then
+      ACur := FRecentMetas[ATarget].Root;
+    LOp := code888.tui.session.picker.TuiPickerSubmitOp(True, LMode,
+      ATarget, System.Length(FRecentMetas), ACur, ANew);
   end
   else
   begin
-    if ANew = '' then
-      Exit;
-    if ANew = ACur then
-    begin
-      ExitPickerSubmodal(False);
-      Exit;
-    end;
+    LMode := FRenameMode;
+    ATarget := FRenameTarget;
+    if (ATarget >= 0) and (ATarget < System.Length(FRecentMetas)) then
+      ACur := FRecentMetas[ATarget].Title;
+    LOp := code888.tui.session.picker.TuiPickerSubmitOp(False, LMode,
+      ATarget, System.Length(FRecentMetas), ACur, ANew);
   end;
-  Result := True;
+  case LOp of
+    psoIdempotent:
+      begin
+        ExitPickerSubmodal(AMove);
+        Exit;
+      end;
+    psoOk:
+      Exit(True);
+  else
+    Exit;
+  end;
 end;
 
 { K84：进入重命名子模态——编辑器预填选中项当前题（opencode DialogPrompt
@@ -2692,6 +2669,7 @@ procedure TuiSession.SubmitPickerRename;
 var
   LNew, LCur: string;
   LTarget: Integer;
+  LRebuild: Boolean;
 begin
   if not PreparePickerSubmit(False, LTarget, LCur, LNew) then
     Exit;
@@ -2700,10 +2678,10 @@ begin
     FRenameFailHint := True;
     Exit;
   end;
-  FRecentMetas[LTarget].Title := LNew;
-  if (LTarget >= 0) and (LTarget < System.Length(FRecentLowerTitles)) then
-    FRecentLowerTitles[LTarget] := LowerCase(LNew)
-  else
+  { 标题落账单源见 session.picker（整体落账 + 失步自愈）。 }
+  code888.tui.session.picker.TuiPickerRenameTitle(FRecentMetas,
+    FRecentLowerTitles, LTarget, LNew, LRebuild);
+  if LRebuild then
     RebuildPickerLowerCache;
   ExitPickerSubmodal(False);
   RebuildPickerFilter;
@@ -2729,7 +2707,8 @@ procedure TuiSession.SubmitPickerMove;
 var
   LDst, LCur: string;
   LOutc: TSessionMoveOutcome;
-  LI, LTarget: Integer;
+  LTarget: Integer;
+  LRebuild: Boolean;
 begin
   if not PreparePickerSubmit(True, LTarget, LCur, LDst) then
     Exit;
@@ -2746,23 +2725,10 @@ begin
     SetCopyHint('moved · source cleanup failed');
   { smoMoved → 下方成功路径（镜像移除重过滤） }
   { 成功（含部分成功）：条目已迁出本桶——从镜像移除并重过滤（选择越界回落由
-    RebuildPickerFilter 收敛） }
-  for LI := LTarget to System.Length(FRecentMetas) - 2 do
-  begin
-    FRecentMetas[LI] := FRecentMetas[LI + 1];
-    if (LI >= 0) and (LI + 1 < System.Length(FRecentLowerIds)) then
-    begin
-      FRecentLowerIds[LI] := FRecentLowerIds[LI + 1];
-      FRecentLowerTitles[LI] := FRecentLowerTitles[LI + 1];
-    end;
-  end;
-  System.SetLength(FRecentMetas, System.Length(FRecentMetas) - 1);
-  if System.Length(FRecentLowerIds) = System.Length(FRecentMetas) + 1 then
-  begin
-    System.SetLength(FRecentLowerIds, System.Length(FRecentMetas));
-    System.SetLength(FRecentLowerTitles, System.Length(FRecentMetas));
-  end
-  else
+    RebuildPickerFilter 收敛）。摘除单源见 session.picker。 }
+  code888.tui.session.picker.TuiPickerDeleteShift(FRecentMetas,
+    FRecentLowerIds, FRecentLowerTitles, LTarget, LRebuild);
+  if LRebuild then
     RebuildPickerLowerCache;
   ExitPickerSubmodal(True);
   RebuildPickerFilter;
