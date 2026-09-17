@@ -50,6 +50,22 @@ function SessionExportSearchHits(const ATree: TResponseTree; ARoot: Integer;
   const 树零拷贝；调用方整体赋回并落选中）。 }
 procedure SessionExportDiffCands(const ATree: TResponseTree; ARoot: Integer;
   out ACands: TSessionModalIndexArray; out ASel: Integer);
+type
+  { S44 对比结果记录缓存（与会话 FModalDiffItems 同构，值语义整体赋回）。 }
+  TSessionModalDiffArray = array of TuiDiffItem;
+
+{ S43/S44 跳转选中钳制纯函数（负 → 0；越界 → 尾；调用方先判非空）。 }
+function SessionExportClampedSel(ASel, AN: Integer): Integer;
+{ S43 跳转节点纯挑选（空命中 → -1；const 零拷贝）。 }
+function SessionExportSearchJumpNode(const AHits: array of Integer;
+  ASel: Integer): Integer;
+{ S44 跳转节点纯挑选（空记录/全同无差异 → -1；const 零拷贝）。 }
+function SessionExportDiffJumpNode(const AItems: array of TuiDiffItem;
+  ASel, ADropped, AAdded: Integer): Integer;
+{ S44 差异计算纯构造（调用方已守卫候选非空与游标合法；整体赋回+统计落账；
+  const 树零拷贝）。 }
+function SessionExportDiffItems(const ATree: TResponseTree; ALeft,
+  ARight: Integer; out AStats: TuiDiffStats): TSessionModalDiffArray;
 
 implementation
 
@@ -214,6 +230,43 @@ begin
     end;
   if ASel >= LT then
     ASel := 0;
+end;
+
+function SessionExportClampedSel(ASel, AN: Integer): Integer;
+begin
+  if ASel < 0 then
+    Exit(0);
+  if ASel >= AN then
+    Exit(AN - 1);
+  Result := ASel;
+end;
+
+function SessionExportSearchJumpNode(const AHits: array of Integer;
+  ASel: Integer): Integer;
+begin
+  if System.Length(AHits) = 0 then
+    Exit(-1);
+  Result := AHits[SessionExportClampedSel(ASel, System.Length(AHits))];
+end;
+
+function SessionExportDiffJumpNode(const AItems: array of TuiDiffItem;
+  ASel, ADropped, AAdded: Integer): Integer;
+begin
+  if System.Length(AItems) = 0 then
+    Exit(-1);
+  if (ADropped = 0) and (AAdded = 0) then
+    Exit(-1);
+  Result := AItems[SessionExportClampedSel(ASel,
+    System.Length(AItems))].Node;
+end;
+
+function SessionExportDiffItems(const ATree: TResponseTree; ALeft,
+  ARight: Integer; out AStats: TuiDiffStats): TSessionModalDiffArray;
+begin
+  Result := nil;
+  System.SetLength(Result, ATree.NodeCount);
+  AStats := TuiDiffSubtree(ATree, ALeft, ARight, Result);
+  System.SetLength(Result, AStats.Total);
 end;
 
 end.

@@ -2907,19 +2907,12 @@ begin
   ComputeCompletion;
 end;
 
-{ S33：最近会话注入（桥 ListRecent 同源）→ 参与会话候选 }
+{ S33：最近会话注入（桥 ListRecent 同源）→ 参与会话候选。
+  映射单源见 complete 切面（TuiCompletionSessionEntries 纯构造）；
+  本方法仅持锁执行（整体赋回 + 重算）。 }
 procedure TuiSession.SetCompletionSessions(const ASessions: TSessionMetaArray);
-var
-  LI: Integer;
 begin
-  System.SetLength(FCompletionSessions, System.Length(ASessions));
-  for LI := 0 to System.Length(ASessions) - 1 do
-  begin
-    FCompletionSessions[LI].Id := ASessions[LI].Id;
-    FCompletionSessions[LI].Title := ASessions[LI].Title;
-    FCompletionSessions[LI].MsgCount := ASessions[LI].MessageCount;
-    FCompletionSessions[LI].UpdatedAt := ASessions[LI].UpdatedAt;
-  end;
+  FCompletionSessions := TuiCompletionSessionEntries(ASessions);
   ComputeCompletion;
 end;
 
@@ -2995,21 +2988,16 @@ begin
 end;
 
 { S43 搜索跳转（单键原子，同构 ModalJumpToFail）：复位搜索态 → 关模态 → 滚动到
-  命中节点块首行；零命中/空查询/游标越界 → no-op（零 effect） }
+  命中节点块首行；零命中/空查询/游标越界 → no-op（零 effect）。
+  节点挑选单源见 session.export（SearchJumpNode 纯挑选；-1 = 无）。 }
 procedure TuiSession.ModalSearchJump(out AEffects: array of TTuiEffect);
 var
-  LHitN, LSel, LNode: Integer;
+  LNode: Integer;
   LRow: Int64;
 begin
-  LHitN := System.Length(FModalSearchHits);
-  if LHitN = 0 then
+  LNode := SessionExportSearchJumpNode(FModalSearchHits, FState.Modal.SearchSel);
+  if LNode < 0 then
     Exit;
-  LSel := FState.Modal.SearchSel;
-  if LSel < 0 then
-    LSel := 0
-  else if LSel >= LHitN then
-    LSel := LHitN - 1;
-  LNode := FModalSearchHits[LSel];
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
   FState.Modal.Search := '';
   FState.Modal.SearchSel := 0;
@@ -3033,7 +3021,7 @@ begin
 end;
 
 { S44 按候选选中算一次差异并进结果区：空候选/游标越界 → no-op 留在 picker；
-  结果区记录选中回 0 }
+  结果区记录选中回 0。差异计算单源见 session.export（整体赋回+统计落账）。 }
 procedure TuiSession.RebuildDiffTarget;
 var
   LTarget: Integer;
@@ -3043,32 +3031,24 @@ begin
   LTarget := FState.Modal.DiffSel;
   if (LTarget < 0) or (LTarget >= System.Length(FModalDiffCands)) then
     Exit;
-  System.SetLength(FModalDiffItems, FTree.NodeCount);
-  FModalDiffStats := TuiDiffSubtree(FTree, ModalRootNode,
-    FModalDiffCands[LTarget], FModalDiffItems);
-  System.SetLength(FModalDiffItems, FModalDiffStats.Total);
+  FModalDiffItems := SessionExportDiffItems(FTree, ModalRootNode,
+    FModalDiffCands[LTarget], FModalDiffStats);
   FState.Modal.DiffResult := True;
   FState.Modal.DiffResSel := 0;
 end;
 
 { S44 对比跳转（同构 ModalSearchJump）：结果区选中差异步对应节点 → 复位对比态 →
-  关模态 → 滚动到该节点块首行；无记录或无差异（全同）→ no-op（零 effect） }
+  关模态 → 滚动到该节点块首行；无记录或无差异（全同）→ no-op（零 effect）。
+  节点挑选单源见 session.export（DiffJumpNode 纯挑选；-1 = 无）。 }
 procedure TuiSession.ModalDiffJump(out AEffects: array of TTuiEffect);
 var
-  LItemN, LSel, LNode: Integer;
+  LNode: Integer;
   LRow: Int64;
 begin
-  LItemN := System.Length(FModalDiffItems);
-  if LItemN = 0 then
+  LNode := SessionExportDiffJumpNode(FModalDiffItems, FState.Modal.DiffResSel,
+    FModalDiffStats.Dropped, FModalDiffStats.Added);
+  if LNode < 0 then
     Exit;
-  if (FModalDiffStats.Dropped = 0) and (FModalDiffStats.Added = 0) then
-    Exit;
-  LSel := FState.Modal.DiffResSel;
-  if LSel < 0 then
-    LSel := 0
-  else if LSel >= LItemN then
-    LSel := LItemN - 1;
-  LNode := FModalDiffItems[LSel].Node;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
   FState.Modal.DiffOpen := False;
   FState.Modal.DiffResult := False;

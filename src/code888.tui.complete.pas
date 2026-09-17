@@ -13,6 +13,7 @@ interface
 uses
   nextpas.core.fs.base,
   nextpas.core.text.conv,
+  code888.session.core,
   code888.tui.slash,
   code888.version;
 
@@ -76,6 +77,10 @@ function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
   const 文本零拷贝；无 '/' 边缘语义与调用方旧内联循环逐字节一致）。 }
 procedure TuiCompletionSplitPath(const AText: string; AStart, ALen: Integer;
   out AFilter, ABase: string);
+{ 会话元映射纯构造（picker 同源镜像 → 补全会话源；const 零拷贝；
+  调用方整体赋回后重算候选）。 }
+function TuiCompletionSessionEntries(
+  const ASessions: TSessionMetaArray): TSessionEntryArray;
 
 { 补全写出：替换文本 [AStart, AStart+ALen) 为候选文本；返回新文本与 caret }
 procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
@@ -100,6 +105,22 @@ begin
     end;
   AFilter := System.Copy(AText, LSlash + 1, ALen - (LSlash - AStart + 1));
   ABase := System.Copy(AText, AStart, LSlash - AStart + 1);
+end;
+
+function TuiCompletionSessionEntries(
+  const ASessions: TSessionMetaArray): TSessionEntryArray;
+var
+  LI: Integer;
+begin
+  Result := nil;
+  System.SetLength(Result, System.Length(ASessions));
+  for LI := 0 to System.Length(ASessions) - 1 do
+  begin
+    Result[LI].Id := ASessions[LI].Id;
+    Result[LI].Title := ASessions[LI].Title;
+    Result[LI].MsgCount := ASessions[LI].MessageCount;
+    Result[LI].UpdatedAt := ASessions[LI].UpdatedAt;
+  end;
 end;
 
 { 把字节位置收缩到不跨 UTF-8 序列边界 }
