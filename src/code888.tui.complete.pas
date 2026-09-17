@@ -64,6 +64,10 @@ type
 
 { 补全装配初值（关；选中 0；其余空）。 }
 procedure TuiCompletionBoxInit(var ABox: TSessionCompletionBox);
+{ S33 候选重建单源（ComputeCompletion 整体下沉；var 装配整体落账；
+  const 文本零拷贝；空文/slash 态/空 token 早退，语义与旧实现逐分支一致）。 }
+procedure TuiCompletionBoxRebuild(var ABox: TSessionCompletionBox;
+  const AText: string; ASlashMode: Boolean);
 
 { token 切分：从 caret 左侧取连续非空白词（字节偏移）；
   kind 判定：行首首词以 '/' 开头 = 命令；词含 '/' 或以 . ~ 开头 = 路径；
@@ -149,6 +153,63 @@ begin
   ABox.DirPending := False;
   ABox.DirSent := False;
   ABox.Sessions := nil;
+end;
+
+procedure TuiCompletionBoxRebuild(var ABox: TSessionCompletionBox;
+  const AText: string; ASlashMode: Boolean);
+var
+  LFilter, LBase: string;
+  LKind: TCompletionKind;
+  LS, LL: Integer;
+begin
+  ABox.Open := False;
+  ABox.Sel := 0;
+  if (AText = '') or ASlashMode then
+    Exit;
+  TuiCompletionToken(AText, System.Length(AText), LKind, LS, LL);
+  if LL = 0 then
+    Exit;
+  case LKind of
+    ckNone: ; { 空 token → 保持旧候选（下方 Open 照旧） }
+    ckCommand:
+      begin
+        LFilter := System.Copy(AText, LS + 1, LL - 1);
+        ABox.Entries := TuiCompletionBuild(ckCommand, LFilter,
+          TuiSlashCommands, Default(TDirEntryArray), ABox.Sessions);
+      end;
+    ckPath:
+      begin
+        TuiCompletionSplitPath(AText, LS, LL, LFilter, LBase);
+        { 基变化 → 重记 + 清空候选；等注入期间保持 pending（sent 不重置，
+          避免每键重发 efNeedDirList） }
+        if LBase <> ABox.DirBase then
+        begin
+          ABox.DirBase := LBase;
+          ABox.DirPending := True;
+          ABox.DirSent := False;
+          ABox.Entries := Default(TCompletionEntryArray);
+        end
+        else if ABox.DirPending then
+          ABox.Entries := Default(TCompletionEntryArray)
+        else
+          ABox.Entries := TuiCompletionBuild(ckPath, LFilter,
+            Default(TuiCommandMetaArray), ABox.Dirs, ABox.Sessions);
+      end;
+    ckSession:
+      begin
+        { 会话：阈值 ≥3 字符避免打字噪音；提示词（S34）：1 字意图词即可，
+          命中才有候选（空态零噪音） }
+        if LL < 3 then
+          ABox.Entries := TuiCompletionBuild(ckSession,
+            System.Copy(AText, LS, LL), Default(TuiCommandMetaArray),
+            Default(TDirEntryArray), Default(TSessionEntryArray))
+        else
+          ABox.Entries := TuiCompletionBuild(ckSession,
+            System.Copy(AText, LS, LL), Default(TuiCommandMetaArray),
+            Default(TDirEntryArray), ABox.Sessions);
+      end;
+  end;
+  ABox.Open := System.Length(ABox.Entries) > 0;
 end;
 
 { 把字节位置收缩到不跨 UTF-8 序列边界 }

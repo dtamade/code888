@@ -2738,63 +2738,11 @@ end;
 
 { S33：重建候选（无效果；供 SetCompletionDirs/Sessions 注入后重算） }
 procedure TuiSession.ComputeCompletion;
-var
-  LText, LFilter, LBase: string;
-  LKind: TCompletionKind;
-  LS, LL: Integer;
 begin
-  FCompletionBox.Open := False;
-  FCompletionBox.Sel := 0;
-  LText := FEditor.Content;
-  if (LText = '') or FState.Composer.SlashMode then
-    Exit;
-  TuiCompletionToken(LText, System.Length(LText), LKind, LS, LL);
-  if LL = 0 then
-    Exit;
-  case LKind of
-    ckNone: ; { 空 token → 保持旧候选（下方 FCompletionBox.Open 照旧） }
-    ckCommand:
-      begin
-        LFilter := System.Copy(LText, LS + 1, LL - 1);
-        FCompletionBox.Entries := TuiCompletionBuild(ckCommand, LFilter,
-          TuiSlashCommands, Default(TSessionCompleteDirArray), FCompletionBox.Sessions);
-      end;
-    ckPath:
-      begin
-        { 目录基切分单源见 complete 切面（TuiCompletionSplitPath 纯函数）。 }
-        TuiCompletionSplitPath(LText, LS, LL, LFilter, LBase);
-        { 基变化 → 重记 + 清空候选；等注入期间保持 pending（sent 不重置，
-          避免每键重发 efNeedDirList） }
-        if LBase <> FCompletionBox.DirBase then
-        begin
-          FCompletionBox.DirBase := LBase;
-          FCompletionBox.DirPending := True;
-          FCompletionBox.DirSent := False;
-          FCompletionBox.Entries := Default(TSessionCompletionArray);
-        end
-        else if FCompletionBox.DirPending then
-          FCompletionBox.Entries := Default(TSessionCompletionArray)
-        else
-          FCompletionBox.Entries := TuiCompletionBuild(ckPath, LFilter,
-            Default(TSessionCommandMetaArray), FCompletionBox.Dirs, FCompletionBox.Sessions);
-      end;
-    ckSession:
-      begin
-        { 会话：阈值 ≥3 字符避免打字噪音；提示词（S34）：1 字意图词即可，
-          命中才有候选（空态零噪音） }
-        if LL < 3 then
-        begin
-          FCompletionBox.Entries := TuiCompletionBuild(ckSession,
-            System.Copy(LText, LS, LL), Default(TSessionCommandMetaArray),
-            Default(TSessionCompleteDirArray), Default(TSessionCompleteEntryArray));
-        end
-        else
-          FCompletionBox.Entries := TuiCompletionBuild(ckSession,
-            System.Copy(LText, LS, LL), Default(TSessionCommandMetaArray),
-            Default(TSessionCompleteDirArray), FCompletionBox.Sessions);
-      end;
-  end;
-  FCompletionBox.Open := System.Length(FCompletionBox.Entries) > 0;
+  { S33 候选重建单源见 complete 切面（BoxRebuild 整体下沉）；
+    本方法仅持锁执行（编辑器文本 + slash 态打包）。 }
+  TuiCompletionBoxRebuild(FCompletionBox, string(FEditor.Content),
+    FState.Composer.SlashMode);
 end;
 
 { S33：RefreshCompletion + 目录基待拉取且未发时发 efNeedDirList }
@@ -4024,11 +3972,9 @@ begin
   FNavVisible := False;
   FNavTicks := nil;
   FNavCurrent := -1;
-  { 终态缓存先行（span 循环同读，与环显隐无关） }
-  LLastRoot := -1;
-  for LK := 0 to System.Length(FTree.Nodes) - 1 do
-    if FTree.Nodes[LK].Kind = rkRoot then
-      LLastRoot := LK;
+  { 终态缓存先行（span 循环同读，与环显隐无关）。
+    尾根查找单源见 session.view（LastRoot 纯函数）。 }
+  LLastRoot := SessionViewLastRoot(FTree);
   System.SetLength(FRootStates, System.Length(FTree.Nodes));
   for LK := 0 to System.Length(FTree.Nodes) - 1 do
     if FTree.Nodes[LK].Kind = rkRoot then
@@ -4610,8 +4556,8 @@ end;
 { 工作台启用（非 narrow/short） }
 function TuiSession.WorkbenchActive(const ALayout: TSessionLayout): Boolean;
 begin
-  Result := (ALayout.Breakpoint <> bpNarrow) and
-    (ALayout.HeightClass <> hcShort);
+  { S46 容器判定单源见 session.view（WorkbenchActive 纯函数）。 }
+  Result := SessionViewWorkbenchActive(ALayout);
 end;
 
 procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -5420,12 +5366,9 @@ begin
     ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
     Exit;
   end;
-  { B4：全完成紧凑（一行审计位；锚 grok minimal 全完成隐藏，code888 留一行） }
-  LOpen := 0;
-  for LI := 0 to System.Length(FState.Todo) - 1 do
-    if (FState.Todo[LI].Status = 'pending') or
-       (FState.Todo[LI].Status = 'in_progress') then
-      Inc(LOpen);
+  { B4：全完成紧凑（一行审计位；锚 grok minimal 全完成隐藏，code888 留一行）。
+    未完计数单源见 session.view（TodoOpenCount 纯函数）。 }
+  LOpen := SessionViewTodoOpenCount(FState.Todo);
   if LOpen = 0 then
   begin
     LText := '✓ 全部完成（共' + IntToStr(System.Length(FState.Todo)) + '项）';

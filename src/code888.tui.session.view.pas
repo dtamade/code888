@@ -24,6 +24,7 @@ uses
   nextpas.core.tui.style,
   code888.protocol,
   code888.session,
+  code888.tui.app,
   code888.tui.layout,
   code888.tui.theme,
   code888.tui.port,
@@ -66,6 +67,7 @@ type
   TSessionResponseTree = code888.tui.tree.TResponseTree;
   TSessionNavTicks = code888.tui.tree.TNavTickArray;
   TSessionReqState = code888.tui.scrollback.types.TReqSpanState;
+  TSessionTodoArray = code888.tui.app.TTodoItemArray;
   TSessionDiffItem = code888.tui.tree.TuiDiffItem;
   TSessionDiffStats = code888.tui.tree.TuiDiffStats;
   TSessionKeybinds = code888.tui.keybinds.TKeybindMap;
@@ -151,6 +153,12 @@ function SessionViewTodoPriorityMark(const APriority: string): string;
 { D3 请求终态窄口（根失败/尾根活跃/其余完成；const 树零拷贝）。 }
 function SessionViewRootReqState(const ATree: TSessionResponseTree;
   ARootNode, ALastRoot: Integer; ATurnActive: Boolean): TSessionReqState;
+{ S22 尾根查找纯函数（Nodes 末个 rkRoot；无 → -1；const 树零拷贝）。 }
+function SessionViewLastRoot(const ATree: TSessionResponseTree): Integer;
+{ S46 工作台容器判定纯函数（窄断点或矮高类 → 非工作台；const 布局零拷贝）。 }
+function SessionViewWorkbenchActive(const ALayout: TSessionLayout): Boolean;
+{ B4 待办未完计数纯函数（pending/in_progress 计数；const 零拷贝）。 }
+function SessionViewTodoOpenCount(const ATodo: TSessionTodoArray): Integer;
 
 implementation
 
@@ -460,6 +468,33 @@ begin
   if (ARootNode = ALastRoot) and ATurnActive then
     Exit(rsActive);
   Result := rsDone;
+end;
+
+function SessionViewLastRoot(const ATree: TSessionResponseTree): Integer;
+var
+  LK: Integer;
+begin
+  Result := -1;
+  for LK := 0 to System.Length(ATree.Nodes) - 1 do
+    if ATree.Nodes[LK].Kind = rkRoot then
+      Result := LK;
+end;
+
+function SessionViewWorkbenchActive(const ALayout: TSessionLayout): Boolean;
+begin
+  Result := (ALayout.Breakpoint <> bpNarrow) and
+    (ALayout.HeightClass <> hcShort);
+end;
+
+function SessionViewTodoOpenCount(const ATodo: TSessionTodoArray): Integer;
+var
+  LI: Integer;
+begin
+  Result := 0;
+  for LI := 0 to System.Length(ATodo) - 1 do
+    if (ATodo[LI].Status = 'pending') or
+       (ATodo[LI].Status = 'in_progress') then
+      Inc(Result);
 end;
 
 end.
