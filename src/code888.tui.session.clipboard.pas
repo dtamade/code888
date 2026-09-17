@@ -20,6 +20,35 @@ type
   { 复制出口决策（CopyToClipboard 分支单源；持有者据此执行唯一副作用，
     facet 自身不触钩子不碰 fd，纯决策零副作用）。 }
   TuiCopyEmitKind = (ckeReject, ckeSink, ckeCore);
+  { 剪贴板通道装配（值语义；发布层注入 Detect）。
+    Method = 释放通道（默认 cmNone）；TmuxPassthrough = tmux DCS 信封开关
+    （ApplyClipboard 镜像 core Detect.TmuxPassthrough）。 }
+  TSessionClipboardCfg = record
+    Method: TClipboardMethod;
+    TmuxPassthrough: Boolean;
+  end;
+  { 复制结果瞬态 hint 装配（值语义；状态行前插段）。
+    Hint = 反馈文本（'' = 无）；UntilSec = 过期时刻（写入时钟 + 时长单源；
+    loop AdvanceCopyHint 过期翻转驱动重渲）。 }
+  TSessionCopyHint = record
+    Hint: string;
+    UntilSec: Double;
+  end;
+
+{ 通道装配初值（cmNone 静默；与会话构造旧初值一致）。 }
+procedure SessionClipboardCfgInit(var ACfg: TSessionClipboardCfg);
+{ 设置注入（一次 Detect 取全量；零拷贝 out 语义内聚此处；无资源持有，
+  Detect 异常直接透传）。 }
+procedure SessionClipboardCfgApply(var ACfg: TSessionClipboardCfg;
+  const ASetting: TClipboardSetting);
+{ hint 装配初值（无 hint）。 }
+procedure SessionCopyHintInit(var AHint: TSessionCopyHint);
+{ hint 写入（新替旧；过期时刻 = 写入时钟 + 时长单源）。 }
+procedure SessionCopyHintWrite(var AHint: TSessionCopyHint;
+  const AText: string; ANowSec: Double);
+{ hint 过期翻转（恰到期清空并返回 True 一次；判定复用 state 面）。 }
+function SessionCopyHintAdvance(var AHint: TSessionCopyHint;
+  ANowSec: Double): Boolean;
 
 function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
 function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
@@ -139,6 +168,39 @@ begin
   Result := SessionHintExpired(AHint, ANowSec, AUntil);
   if Result then
     AHint := '';
+end;
+
+procedure SessionClipboardCfgInit(var ACfg: TSessionClipboardCfg);
+begin
+  ACfg.Method := cmNone;
+  ACfg.TmuxPassthrough := False;
+end;
+
+procedure SessionClipboardCfgApply(var ACfg: TSessionClipboardCfg;
+  const ASetting: TClipboardSetting);
+begin
+  TuiResolveClipboardSetting(ASetting, ACfg.Method, ACfg.TmuxPassthrough);
+end;
+
+procedure SessionCopyHintInit(var AHint: TSessionCopyHint);
+begin
+  AHint.Hint := '';
+  AHint.UntilSec := 0;
+end;
+
+procedure SessionCopyHintWrite(var AHint: TSessionCopyHint;
+  const AText: string; ANowSec: Double);
+begin
+  AHint.Hint := AText;
+  AHint.UntilSec := TuiCopyHintUntil(ANowSec);
+end;
+
+function SessionCopyHintAdvance(var AHint: TSessionCopyHint;
+  ANowSec: Double): Boolean;
+begin
+  Result := SessionHintExpired(AHint.Hint, ANowSec, AHint.UntilSec);
+  if Result then
+    AHint.Hint := '';
 end;
 
 end.

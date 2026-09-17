@@ -62,6 +62,7 @@ uses
   code888.tui.complete,
   code888.tui.statusproc,
   code888.tui.session.state,
+  code888.tui.session.clipboard,
   code888.tui.session.view,
   code888.version;
 
@@ -260,9 +261,9 @@ type
     { B3a confirm 模态装配单源见 session.state（TSessionConfirmBox
       值语义；问询真源在桥，此处只存展示文本 + 开关；不入 reducer）。 }
     FConfirm: TSessionConfirmBox;
-    FClipboard: TClipboardMethod;   { 释放复制通道；默认 cmNone（发布层注入 Detect） }
-    FClipboardTmux: Boolean;   { 刀 53：tmux DCS 信封开关——ApplyClipboard 镜像
-                              core Detect.TmuxPassthrough（TMUX 环境变量） }
+    { 剪贴板通道装配单源见 session.clipboard（TSessionClipboardCfg
+      值语义；发布层注入 Detect；默认 cmNone 静默）。 }
+    FClipCfg: TSessionClipboardCfg;
     FCopySink: TCopySink;           { 刀 48：复制发射测试钩子（nil = 走 core） }
     { 刀 62：picker 滚动视口顶（显示行序，含组头）/ 删除武装选中 / 瞬态失败
       提示 / 注入 now（分组基准；'' = 实现内现取 core time）/ 删除回调 }
@@ -285,10 +286,10 @@ type
     FOnPickerMove: TPickerMoveFn;
     FDeleteArmSel: Integer;   { 刀 62：武装中的 filtered 下标；-1 = 未武装 }
     FDeleteFailHint: Boolean; { 刀 62：删除失败瞬态提示（下一键清除） }
-    { 刀 50：复制结果瞬态 hint（状态行前插段；FCopyHintUntil = NowSeconds
-      过期时刻；'' = 无。loop AdvanceCopyHint 过期翻转驱动重渲） }
-    FCopyHint: string;
-    FCopyHintUntil: Double;
+    { 刀 50：复制结果瞬态 hint 装配单源见 session.clipboard
+      （TSessionCopyHint 值语义；状态行前插段；loop AdvanceCopyHint
+      过期翻转驱动重渲）。 }
+    FCopy: TSessionCopyHint;
     { K83：重试瞬态提示展示态（快照派生——SetSnapshot 随 ASnap.RetryNote
       换装；''=无。无独立时钟，快照即真相） }
     FRetryNote: string;
@@ -455,6 +456,11 @@ type
       写 hint + 过期时刻，新替旧——同 grok show_toast）、迁移部分成功
       （K100）为既有调用方，三消费者共用同一 hint 槽。 }
     procedure SetCopyHint(const AHint: string);
+    { 剪贴板装配属性桥（record 字段经方法暴露；FPC 属性不可直写 record 成员）。 }
+    function GetClipboardMethod: TClipboardMethod;
+    procedure SetClipboardMethod(const AValue: TClipboardMethod);
+    function GetClipboardTmux: Boolean;
+    function GetCopyHint: string;
 
     { 事件 → action → reducer；返回 effects 数 }
     function ApplyEvent(const AEv: TKeyEvent;
@@ -536,7 +542,7 @@ type
 
     { S13b 鼠标选择（AX/AY = 屏幕 0-based 坐标——core SGR 1-based 已转 0-based；
       内部按滚动区屏幕首行换算为视口坐标；ANowMs = 毫秒时钟，双击/三击判定；
-      释放时 smWordSelect 模式自动复制 SelText 到 FClipboard）。
+      释放时 smWordSelect 模式自动复制 SelText 到剪贴板通道装配）。
       刀 44：返回「画面可能已变 → 需要重渲」；mkMoved（hover）只在目标/行
       变化时返回 True（S45：高频运动事件不触发无谓重渲），其余恒 True。 }
     function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
@@ -638,8 +644,8 @@ type
     function CompletionCandidates: TSessionCompletionArray;
     { 当前选区文本（空选区 = ''；测试/复制共用） }
     property SelectionText: string read SelectedText;
-    property ClipboardMethod: TClipboardMethod read FClipboard write FClipboard;
-    property ClipboardTmuxPassthrough: Boolean read FClipboardTmux;   { 刀 53 }
+    property ClipboardMethod: TClipboardMethod read GetClipboardMethod write SetClipboardMethod;
+    property ClipboardTmuxPassthrough: Boolean read GetClipboardTmux;   { 刀 53 }
     { 刀 48：复制发射钩子（测试注入；nil = core TClipboard.Copy 真发射） }
     property CopySink: TCopySink read FCopySink write FCopySink;
     { 刀 62：picker 两段式删除回调（nil = 无删除能力，Ctrl+D 忽略） }
@@ -659,7 +665,7 @@ type
     { 刀 62：picker 视口滚动顶（显示行序，含组头；门测断言滚动跟随） }
     property RecentScrollTop: Integer read FRecentScrollTop;
     { 刀 50：当前复制反馈 hint（'' = 无；渲染前插状态行，slmOff 除外） }
-    property CopyHint: string read FCopyHint;
+    property CopyHint: string read GetCopyHint;
     { K83：当前重试瞬态提示（快照派生态；'' = 无） }
     property RetryNote: string read FRetryNote;
     { K88：倒计时衰减单点——按 UI 单调钟折算剩余秒；秒翻转/激活沿
@@ -713,7 +719,6 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   code888.protocol,
-  code888.tui.session.clipboard,
   code888.tui.session.derive,
   code888.tui.session.export,
   code888.tui.session.picker,
@@ -759,7 +764,9 @@ begin
   FRenameEditor := TInputEditor.NewWithMaxLines(1)
     .WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface))
     as IInputEditor;
-  FClipboard := cmNone;
+  { 剪贴板通道/hint 装配初值（单源见 session.clipboard Init）。 }
+  code888.tui.session.clipboard.SessionClipboardCfgInit(FClipCfg);
+  code888.tui.session.clipboard.SessionCopyHintInit(FCopy);
   FAnimEnabled := True;
   FKeybinds := SessionViewDefaultKeybinds;
   FImagePixels := False;
@@ -3252,19 +3259,38 @@ begin
 end;
 
 { 刀 50：hint 写入——新替旧（同 grok show_toast），过期时刻单源见
-  session.clipboard（TuiCopyHintUntil = 时钟 + 时长单源）。 }
+  session.clipboard（装配 Write = 文本 + 时钟 + 时长单源）。 }
 procedure TuiSession.SetCopyHint(const AHint: string);
 begin
-  FCopyHint := AHint;
-  FCopyHintUntil := code888.tui.session.clipboard.TuiCopyHintUntil(FNowSeconds);
+  code888.tui.session.clipboard.SessionCopyHintWrite(FCopy, AHint, FNowSeconds);
+end;
+
+function TuiSession.GetClipboardMethod: TClipboardMethod;
+begin
+  Result := FClipCfg.Method;
+end;
+
+procedure TuiSession.SetClipboardMethod(const AValue: TClipboardMethod);
+begin
+  FClipCfg.Method := AValue;
+end;
+
+function TuiSession.GetClipboardTmux: Boolean;
+begin
+  Result := FClipCfg.TmuxPassthrough;
+end;
+
+function TuiSession.GetCopyHint: string;
+begin
+  Result := FCopy.Hint;
 end;
 
 { 刀 50：hint 过期翻转——恰到期清空并返回 True 一次（loop 置重渲）。
-  语义单源见 session.clipboard（TuiCopyHintAdvance 复用 state 判定）。 }
+  语义单源见 session.clipboard（装配 Advance 复用 state 判定）。 }
 function TuiSession.AdvanceCopyHint(ANowSec: Double): Boolean;
 begin
-  Result := code888.tui.session.clipboard.TuiCopyHintAdvance(
-    FCopyHint, ANowSec, FCopyHintUntil);
+  Result := code888.tui.session.clipboard.SessionCopyHintAdvance(
+    FCopy, ANowSec);
 end;
 
 { 刀 53：单源转发（实现见 code888.tui.session.clipboard）。 }
@@ -3284,7 +3310,7 @@ var
   LHint: string;
 begin
   case code888.tui.session.clipboard.TuiCopyDecide(
-    FClipboard, AText, FCopySink <> nil, LHint) of
+    FClipCfg.Method, AText, FCopySink <> nil, LHint) of
     ckeReject:
       begin
         SetCopyHint(LHint);
@@ -3297,9 +3323,9 @@ begin
         Exit;
       end;
   end;
-  LCB := TuiBuildClipboard(FClipboard, FClipboardTmux);
+  LCB := TuiBuildClipboard(FClipCfg.Method, FClipCfg.TmuxPassthrough);
   SetCopyHint(code888.tui.session.clipboard.TuiCopyHintDelivered(
-    FClipboard, AText, LCB.Copy(AText)));
+    FClipCfg.Method, AText, LCB.Copy(AText)));
 end;
 
 { 刀 48：剪贴板设置注入（发布层 config 消费；csAuto 探测——core Detect：
@@ -3307,10 +3333,8 @@ end;
   否则 wl-copy/xclip/xsel/pbcopy 管道；探测失败 → cmNone 静默） }
 procedure TuiSession.ApplyClipboard(const ASetting: TClipboardSetting);
 begin
-  { 单源委托（实现见 code888.tui.session.clipboard）：一次 Detect，
-    零拷贝 out 参数，无资源持有。 }
-  code888.tui.session.clipboard.TuiResolveClipboardSetting(ASetting,
-    FClipboard, FClipboardTmux);
+  { 装配注入单源见 session.clipboard（Apply 内聚 Detect + 落账）。 }
+  code888.tui.session.clipboard.SessionClipboardCfgApply(FClipCfg, ASetting);
 end;
 
 { 拷贝动作：载荷 → TClipboard（cmNone 忽略） }
@@ -4569,8 +4593,8 @@ begin
   LView.Items := FState.StatusLine.Items;
   LView.RetryNote := FRetryNote;
   LView.RetryRemainS := FRetry.RemainS;
-  LView.CopyHint := FCopyHint;
-  LView.CopyHintUntil := FCopyHintUntil;
+  LView.CopyHint := FCopy.Hint;
+  LView.CopyHintUntil := FCopy.UntilSec;
   LView.NowSec := FNowSeconds;
   Result := SessionStatusPreviewText(FState.StatusLine.Mode, LView);
 end;
