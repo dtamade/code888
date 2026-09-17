@@ -53,6 +53,18 @@ procedure SessionExportDiffCands(const ATree: TResponseTree; ARoot: Integer;
 type
   { S44 对比结果记录缓存（与会话 FModalDiffItems 同构，值语义整体赋回）。 }
   TSessionModalDiffArray = array of TuiDiffItem;
+  { S43/S44 模态缓存装配（值语义；查询/候选/结果/统计四件同生共灭）。
+    SearchHits = 搜索命中节点下标；DiffCands = 对比候选根下标；
+    DiffItems/DiffStats = 对比结果记录与统计（同步重建）。 }
+  TSessionModalCache = record
+    SearchHits: TSessionModalIndexArray;
+    DiffCands: TSessionModalIndexArray;
+    DiffItems: TSessionModalDiffArray;
+    DiffStats: TuiDiffStats;
+  end;
+
+{ 模态缓存初值（全空；统计清零）。 }
+procedure SessionModalCacheInit(var ACache: TSessionModalCache);
 
 { S43/S44 跳转选中钳制纯函数（负 → 0；越界 → 尾；调用方先判非空）。 }
 function SessionExportClampedSel(ASel, AN: Integer): Integer;
@@ -267,6 +279,14 @@ begin
   System.SetLength(Result, ATree.NodeCount);
   AStats := TuiDiffSubtree(ATree, ALeft, ARight, Result);
   System.SetLength(Result, AStats.Total);
+end;
+
+procedure SessionModalCacheInit(var ACache: TSessionModalCache);
+begin
+  ACache.SearchHits := nil;
+  ACache.DiffCands := nil;
+  ACache.DiffItems := nil;
+  ACache.DiffStats := Default(TuiDiffStats);
 end;
 
 end.

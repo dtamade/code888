@@ -48,6 +48,22 @@ type
     UpdatedAt: string;
   end;
   TSessionEntryArray = array of TSessionEntry;
+  { S33 补全交互装配（值语义；session 私有交互态，不入 reducer）。
+    Open/Sel = 面板开关与选中；Entries = 当前候选；Dirs/DirBase/
+    DirPending/DirSent = 目录基缓存机；Sessions = 最近会话源。 }
+  TSessionCompletionBox = record
+    Open: Boolean;
+    Sel: Integer;
+    Entries: TCompletionEntryArray;
+    Dirs: TDirEntryArray;
+    DirBase: string;
+    DirPending: Boolean;
+    DirSent: Boolean;
+    Sessions: TSessionEntryArray;
+  end;
+
+{ 补全装配初值（关；选中 0；其余空）。 }
+procedure TuiCompletionBoxInit(var ABox: TSessionCompletionBox);
 
 { token 切分：从 caret 左侧取连续非空白词（字节偏移）；
   kind 判定：行首首词以 '/' 开头 = 命令；词含 '/' 或以 . ~ 开头 = 路径；
@@ -121,6 +137,18 @@ begin
     Result[LI].MsgCount := ASessions[LI].MessageCount;
     Result[LI].UpdatedAt := ASessions[LI].UpdatedAt;
   end;
+end;
+
+procedure TuiCompletionBoxInit(var ABox: TSessionCompletionBox);
+begin
+  ABox.Open := False;
+  ABox.Sel := 0;
+  ABox.Entries := nil;
+  ABox.Dirs := nil;
+  ABox.DirBase := '';
+  ABox.DirPending := False;
+  ABox.DirSent := False;
+  ABox.Sessions := nil;
 end;
 
 { 把字节位置收缩到不跨 UTF-8 序列边界 }

@@ -63,6 +63,7 @@ uses
   code888.tui.statusproc,
   code888.tui.session.state,
   code888.tui.session.clipboard,
+  code888.tui.session.export,
   code888.tui.session.view,
   code888.version;
 
@@ -241,20 +242,12 @@ type
     { S26 picker 小写列缓存（与 FRecentMetas 等长；每行每键击复用，零重复分配） }
     FRecentLowerIds: TStringArray;
     FRecentLowerTitles: TStringArray;
-    FModalSearchHits: array of Integer; { S43 搜索命中节点下标缓存（查询变更重建） }
-    FModalDiffCands: array of Integer;   { S44 对比候选根下标（动作打开时重建） }
-    FModalDiffItems: array of TSessionDiffItem; { S44 对比结果记录（选中后一次计算） }
-    FModalDiffStats: TSessionDiffStats;       { S44 对比统计（与 items 同步重建） }
-    { S33 输入框自动补全（session 私有交互态；不入 reducer）
-      —— FCompletionDirs 目录条目由桥注入（TUI 不直接碰 fs） }
-    FCompletionOpen: Boolean;
-    FCompletionSel: Integer;
-    FCompletionEntries: TSessionCompletionArray;
-    FCompletionDirs: TSessionCompleteDirArray;
-    FCompletionDirBase: string;          { 缓存目录基（'' = 根） }
-    FCompletionDirPending: Boolean;      { 目录基已变，待桥注入 }
-    FCompletionDirSent: Boolean;         { 已就当前基发过 efNeedDirList }
-    FCompletionSessions: TSessionCompleteEntryArray; { 最近会话（picker 同源） }
+    { S43/S44 模态缓存装配单源见 session.export（TSessionModalCache
+      值语义；查询/候选/结果/统计四件同生共灭）。 }
+    FModalCache: TSessionModalCache;
+    { S33 输入框自动补全装配单源见 complete 切面（TSessionCompletionBox
+      值语义；session 私有交互态，不入 reducer；目录条目由桥注入）。 }
+    FCompletionBox: TSessionCompletionBox;
     { B4 todo 子视图选中装配单源见 session.state（TSessionTodoSel
       值语义；纯交互态，不入 reducer；跨 turn 按原索引保持）。 }
     FTodoSel: TSessionTodoSel;
@@ -565,7 +558,7 @@ type
     function ModalActCount: Integer;               { S39：动作数（失败子树 +1） }
     procedure ModalJumpToFail(out AEffects: array of TTuiEffect); { S39 定位 ✗ }
     procedure ModalSearchJump(out AEffects: array of TTuiEffect); { S43 搜索跳转（先关模态再跳） }
-    procedure RebuildModalSearchHits;   { S43 按查询重建 FModalSearchHits }
+    procedure RebuildModalSearchHits;   { S43 按查询重建 FModalCache.SearchHits }
     function ModalSearchCount: Integer; { S43 命中总数（测试/渲染） }
     function ModalSearchHits(out V: array of Integer): Integer; { S43 命中下标拷贝 }
     function ModalSearchSelIndex: Integer; { S43 选中索引 getter（测试） }
@@ -720,7 +713,6 @@ uses
   nextpas.core.fs,
   code888.protocol,
   code888.tui.session.derive,
-  code888.tui.session.export,
   code888.tui.session.picker,
   code888.tui.session.mermaid,
   code888.tui.session.input;
@@ -788,6 +780,10 @@ begin
   SessionTodoSelInit(FTodoSel);
   { B3a confirm 展示装配初值（单源见 session.state Init）。 }
   SessionConfirmBoxInit(FConfirm);
+  { S33 补全装配初值（单源见 complete 切面 Init）。 }
+  TuiCompletionBoxInit(FCompletionBox);
+  { S43/S44 模态缓存初值（单源见 session.export Init）。 }
+  SessionModalCacheInit(FModalCache);
   FT16Fast := 0;
   FT16Full := 0;
   FNavVisible := False;
@@ -2386,9 +2382,9 @@ var
   LText: string;
   LBox: TRect;
 begin
-  if not FCompletionOpen then
+  if not FCompletionBox.Open then
     Exit;
-  LN := System.Length(FCompletionEntries);
+  LN := System.Length(FCompletionBox.Entries);
   LBoxH := 3 + LN;
   if LBoxH > kMaxRows then
     LBoxH := kMaxRows;
@@ -2403,11 +2399,11 @@ begin
   begin
     if LRow >= ALayout.Scrollback.Bottom then
       Break;
-    LText := FCompletionEntries[LI].Text;
-    if FCompletionEntries[LI].Detail <> '' then
-      LText := LText + '  ' + FCompletionEntries[LI].Detail;
+    LText := FCompletionBox.Entries[LI].Text;
+    if FCompletionBox.Entries[LI].Detail <> '' then
+      LText := LText + '  ' + FCompletionBox.Entries[LI].Detail;
     LText := ClipToWidth(LText, LBoxW - 4);
-    if LI = FCompletionSel then
+    if LI = FCompletionBox.Sel then
       ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(FTheme))
     else
       ABuf.SetString(LX + 2, LRow, LText, ThemeStyleSoft(FTheme));
@@ -2752,8 +2748,8 @@ var
   LKind: TCompletionKind;
   LS, LL: Integer;
 begin
-  FCompletionOpen := False;
-  FCompletionSel := 0;
+  FCompletionBox.Open := False;
+  FCompletionBox.Sel := 0;
   LText := FEditor.Content;
   if (LText = '') or FState.Composer.SlashMode then
     Exit;
@@ -2761,12 +2757,12 @@ begin
   if LL = 0 then
     Exit;
   case LKind of
-    ckNone: ; { 空 token → 保持旧候选（下方 FCompletionOpen 照旧） }
+    ckNone: ; { 空 token → 保持旧候选（下方 FCompletionBox.Open 照旧） }
     ckCommand:
       begin
         LFilter := System.Copy(LText, LS + 1, LL - 1);
-        FCompletionEntries := TuiCompletionBuild(ckCommand, LFilter,
-          TuiSlashCommands, Default(TSessionCompleteDirArray), FCompletionSessions);
+        FCompletionBox.Entries := TuiCompletionBuild(ckCommand, LFilter,
+          TuiSlashCommands, Default(TSessionCompleteDirArray), FCompletionBox.Sessions);
       end;
     ckPath:
       begin
@@ -2774,18 +2770,18 @@ begin
         TuiCompletionSplitPath(LText, LS, LL, LFilter, LBase);
         { 基变化 → 重记 + 清空候选；等注入期间保持 pending（sent 不重置，
           避免每键重发 efNeedDirList） }
-        if LBase <> FCompletionDirBase then
+        if LBase <> FCompletionBox.DirBase then
         begin
-          FCompletionDirBase := LBase;
-          FCompletionDirPending := True;
-          FCompletionDirSent := False;
-          FCompletionEntries := Default(TSessionCompletionArray);
+          FCompletionBox.DirBase := LBase;
+          FCompletionBox.DirPending := True;
+          FCompletionBox.DirSent := False;
+          FCompletionBox.Entries := Default(TSessionCompletionArray);
         end
-        else if FCompletionDirPending then
-          FCompletionEntries := Default(TSessionCompletionArray)
+        else if FCompletionBox.DirPending then
+          FCompletionBox.Entries := Default(TSessionCompletionArray)
         else
-          FCompletionEntries := TuiCompletionBuild(ckPath, LFilter,
-            Default(TSessionCommandMetaArray), FCompletionDirs, FCompletionSessions);
+          FCompletionBox.Entries := TuiCompletionBuild(ckPath, LFilter,
+            Default(TSessionCommandMetaArray), FCompletionBox.Dirs, FCompletionBox.Sessions);
       end;
     ckSession:
       begin
@@ -2793,17 +2789,17 @@ begin
           命中才有候选（空态零噪音） }
         if LL < 3 then
         begin
-          FCompletionEntries := TuiCompletionBuild(ckSession,
+          FCompletionBox.Entries := TuiCompletionBuild(ckSession,
             System.Copy(LText, LS, LL), Default(TSessionCommandMetaArray),
             Default(TSessionCompleteDirArray), Default(TSessionCompleteEntryArray));
         end
         else
-          FCompletionEntries := TuiCompletionBuild(ckSession,
+          FCompletionBox.Entries := TuiCompletionBuild(ckSession,
             System.Copy(LText, LS, LL), Default(TSessionCommandMetaArray),
-            Default(TSessionCompleteDirArray), FCompletionSessions);
+            Default(TSessionCompleteDirArray), FCompletionBox.Sessions);
       end;
   end;
-  FCompletionOpen := System.Length(FCompletionEntries) > 0;
+  FCompletionBox.Open := System.Length(FCompletionBox.Entries) > 0;
 end;
 
 { S33：RefreshCompletion + 目录基待拉取且未发时发 efNeedDirList }
@@ -2812,31 +2808,31 @@ function TuiSession.RefreshCompletion(
 begin
   Result := 0;
   ComputeCompletion;
-  if FCompletionDirPending and (not FCompletionDirSent) then
+  if FCompletionBox.DirPending and (not FCompletionBox.DirSent) then
   begin
-    FCompletionDirSent := True;
+    FCompletionBox.DirSent := True;
     AEffects[0].Kind := efNeedDirList;
-    AEffects[0].Payload := FCompletionDirBase;
+    AEffects[0].Payload := FCompletionBox.DirBase;
     Result := 1;
   end;
 end;
 
 procedure TuiSession.CloseCompletion;
 begin
-  FCompletionOpen := False;
-  FCompletionSel := 0;
+  FCompletionBox.Open := False;
+  FCompletionBox.Sel := 0;
 end;
 
 procedure TuiSession.CompletionSelNext;
 begin
-  if FCompletionOpen and (FCompletionSel < System.Length(FCompletionEntries) - 1) then
-    Inc(FCompletionSel);
+  if FCompletionBox.Open and (FCompletionBox.Sel < System.Length(FCompletionBox.Entries) - 1) then
+    Inc(FCompletionBox.Sel);
 end;
 
 procedure TuiSession.CompletionSelPrev;
 begin
-  if FCompletionOpen and (FCompletionSel > 0) then
-    Dec(FCompletionSel);
+  if FCompletionBox.Open and (FCompletionBox.Sel > 0) then
+    Dec(FCompletionBox.Sel);
 end;
 
 { S33：补全选中项写回 editor（覆盖尾部 token；目录基保留） }
@@ -2847,14 +2843,14 @@ var
   LS, LL: Integer;
   LNewCaret: Integer;
 begin
-  if not FCompletionOpen or
-    (FCompletionSel >= System.Length(FCompletionEntries)) then
+  if not FCompletionBox.Open or
+    (FCompletionBox.Sel >= System.Length(FCompletionBox.Entries)) then
     Exit;
   LText := FEditor.Content;
   TuiCompletionToken(LText, System.Length(LText), LKind, LS, LL);
   if LL = 0 then
     Exit;
-  TuiCompletionApply(LText, LS, LL, FCompletionEntries[FCompletionSel],
+  TuiCompletionApply(LText, LS, LL, FCompletionBox.Entries[FCompletionBox.Sel],
     LNew, LNewCaret);
   { 整文替换（单 undo：一次撤销回补全前；caret 在补全尾 = 文本尾） }
   FEditor.ReplaceContent(LNew, UTF8Length(LNew));
@@ -2866,10 +2862,10 @@ end;
 procedure TuiSession.SetCompletionDirs(const ABase: string;
   const ADirs: TSessionCompleteDirArray);
 begin
-  FCompletionDirBase := ABase;
-  FCompletionDirPending := False;
-  FCompletionDirSent := False;
-  FCompletionDirs := ADirs;
+  FCompletionBox.DirBase := ABase;
+  FCompletionBox.DirPending := False;
+  FCompletionBox.DirSent := False;
+  FCompletionBox.Dirs := ADirs;
   ComputeCompletion;
 end;
 
@@ -2878,18 +2874,18 @@ end;
   本方法仅持锁执行（整体赋回 + 重算）。 }
 procedure TuiSession.SetCompletionSessions(const ASessions: TSessionMetaArray);
 begin
-  FCompletionSessions := TuiCompletionSessionEntries(ASessions);
+  FCompletionBox.Sessions := TuiCompletionSessionEntries(ASessions);
   ComputeCompletion;
 end;
 
 function TuiSession.CompletionOpen: Boolean;
 begin
-  Result := FCompletionOpen;
+  Result := FCompletionBox.Open;
 end;
 
 function TuiSession.CompletionCandidates: TSessionCompletionArray;
 begin
-  Result := FCompletionEntries;
+  Result := FCompletionBox.Entries;
 end;
 
 { 子树根定位单源见 code888.tui.session.export；本方法薄转发保门测面。 }
@@ -2926,14 +2922,14 @@ end;
   本方法仅持锁执行（整体赋回）。 }
 procedure TuiSession.RebuildModalSearchHits;
 begin
-  FModalSearchHits := SessionExportSearchHits(FTree, ModalRootNode,
+  FModalCache.SearchHits := SessionExportSearchHits(FTree, ModalRootNode,
     FState.Modal.Search);
 end;
 
 { S43 命中总数（缓存；测试/渲染计数） }
 function TuiSession.ModalSearchCount: Integer;
 begin
-  Result := System.Length(FModalSearchHits);
+  Result := System.Length(FModalCache.SearchHits);
 end;
 
 { S43 命中下标拷贝（测试镜像；返回命中总数） }
@@ -2941,10 +2937,10 @@ function TuiSession.ModalSearchHits(out V: array of Integer): Integer;
 var
   LI: Integer;
 begin
-  for LI := 0 to System.Length(FModalSearchHits) - 1 do
+  for LI := 0 to System.Length(FModalCache.SearchHits) - 1 do
     if LI < System.Length(V) then
-      V[LI] := FModalSearchHits[LI];
-  Result := System.Length(FModalSearchHits);
+      V[LI] := FModalCache.SearchHits[LI];
+  Result := System.Length(FModalCache.SearchHits);
 end;
 
 { S43 选中索引 getter（测试） }
@@ -2961,7 +2957,7 @@ var
   LNode: Integer;
   LRow: Int64;
 begin
-  LNode := SessionExportSearchJumpNode(FModalSearchHits, FState.Modal.SearchSel);
+  LNode := SessionExportSearchJumpNode(FModalCache.SearchHits, FState.Modal.SearchSel);
   if LNode < 0 then
     Exit;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
@@ -2982,7 +2978,7 @@ var
 begin
   { S44 对比候选纯构造单源见 session.export（SessionExportDiffCands）；
     本方法仅持锁执行（整体赋回 + 选中落账）。 }
-  SessionExportDiffCands(FTree, ModalRootNode, FModalDiffCands, LSel);
+  SessionExportDiffCands(FTree, ModalRootNode, FModalCache.DiffCands, LSel);
   FState.Modal.DiffSel := LSel;
 end;
 
@@ -2992,13 +2988,13 @@ procedure TuiSession.RebuildDiffTarget;
 var
   LTarget: Integer;
 begin
-  if System.Length(FModalDiffCands) = 0 then
+  if System.Length(FModalCache.DiffCands) = 0 then
     Exit;
   LTarget := FState.Modal.DiffSel;
-  if (LTarget < 0) or (LTarget >= System.Length(FModalDiffCands)) then
+  if (LTarget < 0) or (LTarget >= System.Length(FModalCache.DiffCands)) then
     Exit;
-  FModalDiffItems := SessionExportDiffItems(FTree, ModalRootNode,
-    FModalDiffCands[LTarget], FModalDiffStats);
+  FModalCache.DiffItems := SessionExportDiffItems(FTree, ModalRootNode,
+    FModalCache.DiffCands[LTarget], FModalCache.DiffStats);
   FState.Modal.DiffResult := True;
   FState.Modal.DiffResSel := 0;
 end;
@@ -3011,8 +3007,8 @@ var
   LNode: Integer;
   LRow: Int64;
 begin
-  LNode := SessionExportDiffJumpNode(FModalDiffItems, FState.Modal.DiffResSel,
-    FModalDiffStats.Dropped, FModalDiffStats.Added);
+  LNode := SessionExportDiffJumpNode(FModalCache.DiffItems, FState.Modal.DiffResSel,
+    FModalCache.DiffStats.Dropped, FModalCache.DiffStats.Added);
   if LNode < 0 then
     Exit;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
@@ -3021,8 +3017,8 @@ begin
   FState.Modal.DiffSel := 0;
   FState.Modal.DiffResSel := 0;
   FState.Modal.Sel := kModalActDiff;
-  System.SetLength(FModalDiffCands, 0);
-  System.SetLength(FModalDiffItems, 0);
+  System.SetLength(FModalCache.DiffCands, 0);
+  System.SetLength(FModalCache.DiffItems, 0);
   ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
   ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
@@ -3030,17 +3026,17 @@ end;
 { S44 候选数/候选拷贝/选中 getters（测试镜像；候选个数即长度） }
 function TuiSession.ModalDiffCandidateCount: Integer;
 begin
-  Result := System.Length(FModalDiffCands);
+  Result := System.Length(FModalCache.DiffCands);
 end;
 
 function TuiSession.ModalDiffCandidates(out V: array of Integer): Integer;
 var
   LI: Integer;
 begin
-  for LI := 0 to System.Length(FModalDiffCands) - 1 do
+  for LI := 0 to System.Length(FModalCache.DiffCands) - 1 do
     if LI < System.Length(V) then
-      V[LI] := FModalDiffCands[LI];
-  Result := System.Length(FModalDiffCands);
+      V[LI] := FModalCache.DiffCands[LI];
+  Result := System.Length(FModalCache.DiffCands);
 end;
 
 function TuiSession.ModalDiffSelIndex: Integer;
@@ -3050,12 +3046,12 @@ end;
 
 function TuiSession.ModalDiffItemCount: Integer;
 begin
-  Result := System.Length(FModalDiffItems);
+  Result := System.Length(FModalCache.DiffItems);
 end;
 
 function TuiSession.ModalDiffStatsGetter: TSessionDiffStats;
 begin
-  Result := FModalDiffStats;
+  Result := FModalCache.DiffStats;
 end;
 
 function TuiSession.ModalDiffResSelIndex: Integer;
@@ -3314,9 +3310,9 @@ begin
     本方法仅持锁执行（↑↓ 选动作 / Enter 执行选中 / Esc 关闭；
     搜索/对比子模态独占输入，不经 TuiMapKey、不新增全局键路径）。 }
   case SessionModalKeyOp(FState.Modal, AEv,
-    System.Length(FModalSearchHits),
-    System.Length(FModalDiffCands),
-    System.Length(FModalDiffItems)) of
+    System.Length(FModalCache.SearchHits),
+    System.Length(FModalCache.DiffCands),
+    System.Length(FModalCache.DiffItems)) of
     mkoPass:
       ; { 非模态域 → 落后续共享键路 }
     mkoSearchAppend:
@@ -3357,7 +3353,7 @@ begin
         FState.Modal.SearchSel := 0;
         FState.Modal.SearchOpen := False;
         FState.Modal.Sel := kModalActSearch;
-        System.SetLength(FModalSearchHits, 0);
+        System.SetLength(FModalCache.SearchHits, 0);
         Exit(0);
       end;
     mkoDiffResUp:
@@ -3405,8 +3401,8 @@ begin
         FState.Modal.DiffSel := 0;
         FState.Modal.DiffResSel := 0;
         FState.Modal.Sel := kModalActDiff;
-        System.SetLength(FModalDiffCands, 0);
-        System.SetLength(FModalDiffItems, 0);
+        System.SetLength(FModalCache.DiffCands, 0);
+        System.SetLength(FModalCache.DiffItems, 0);
         Exit(0);
       end;
     mkoActPrev:
@@ -3624,7 +3620,7 @@ begin
   { S33：补全面板键路——决策单源见 session.input（SessionCompleteKeyOp
     纯决策）；开时 ↑↓/Tab/Esc 先落面板（普通模式；须在 FEditor
     之前拦截——core IInputEditor 会吃掉方向键做行内移动）。 }
-  case SessionCompleteKeyOp(FCompletionOpen, AEv) of
+  case SessionCompleteKeyOp(FCompletionBox.Open, AEv) of
     cpoPass:
       ; { 面板关 → 落后续键路 }
     cpoPrev:
@@ -4829,7 +4825,7 @@ begin
   { S43 搜索模式：标题/查询行/命中区/分隔/动作栏；框高与节点数解耦 }
   if FState.Modal.SearchOpen then
   begin
-    LHitN := System.Length(FModalSearchHits);
+    LHitN := System.Length(FModalCache.SearchHits);
     LH := LHitN;
     if LH > kModalSearchMaxHits then
       LH := kModalSearchMaxHits;
@@ -4863,18 +4859,18 @@ begin
       LK := 0;
       while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
       begin
-        case FTree.Nodes[FModalSearchHits[LK]].Kind of
+        case FTree.Nodes[FModalCache.SearchHits[LK]].Kind of
           rkRoot:
             begin
               LText := '❯ ' + FModel.BlockAt(
-                FTree.Nodes[FModalSearchHits[LK]].BlockFirst).Lines[0].Chars;
+                FTree.Nodes[FModalCache.SearchHits[LK]].BlockFirst).Lines[0].Chars;
               if System.Length(LText) > LBoxW - 2 then
                 LText := ClipToWidth(LText, LBoxW - 2);
             end;
           rkTool:
             begin
-              LText := '  ▸ ' + FTree.Nodes[FModalSearchHits[LK]].ToolName;
-              if FTree.Nodes[FModalSearchHits[LK]].Failed then
+              LText := '  ▸ ' + FTree.Nodes[FModalCache.SearchHits[LK]].ToolName;
+              if FTree.Nodes[FModalCache.SearchHits[LK]].Failed then
                 LText := LText + ' · ✗';
             end;
           rkFinal:
@@ -4882,9 +4878,9 @@ begin
           else
             LText := '  · thinking'
         end;
-        if FTree.Nodes[FModalSearchHits[LK]].TokensUsed > 0 then
+        if FTree.Nodes[FModalCache.SearchHits[LK]].TokensUsed > 0 then
           LText := LText + ' · ' +
-            FormatTokensCompact(FTree.Nodes[FModalSearchHits[LK]].TokensUsed) +
+            FormatTokensCompact(FTree.Nodes[FModalCache.SearchHits[LK]].TokensUsed) +
             ' tok';
         if System.Length(LText) > LBoxW - 2 then
           LText := ClipToWidth(LText, LBoxW - 2);
@@ -4916,7 +4912,7 @@ begin
   begin
     if FState.Modal.DiffResult then
     begin
-      LHitN := System.Length(FModalDiffItems);
+      LHitN := System.Length(FModalCache.DiffItems);
       LH := LHitN;
       if LH > 8 then
         LH := 8;
@@ -4932,17 +4928,17 @@ begin
         LTitle := ClipToWidth(LTitle, LBoxW - 2);
       ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
       Inc(LRow);
-      LText := IntToStr(FModalDiffStats.Total) + ' 步';
-      if FModalDiffStats.Kept > 0 then
-        LText := LText + ' · ' + IntToStr(FModalDiffStats.Kept) + ' 同';
-      if FModalDiffStats.Dropped > 0 then
-        LText := LText + ' · ' + IntToStr(FModalDiffStats.Dropped) + ' 删';
-      if FModalDiffStats.Added > 0 then
-        LText := LText + ' · ' + IntToStr(FModalDiffStats.Added) + ' 增';
+      LText := IntToStr(FModalCache.DiffStats.Total) + ' 步';
+      if FModalCache.DiffStats.Kept > 0 then
+        LText := LText + ' · ' + IntToStr(FModalCache.DiffStats.Kept) + ' 同';
+      if FModalCache.DiffStats.Dropped > 0 then
+        LText := LText + ' · ' + IntToStr(FModalCache.DiffStats.Dropped) + ' 删';
+      if FModalCache.DiffStats.Added > 0 then
+        LText := LText + ' · ' + IntToStr(FModalCache.DiffStats.Added) + ' 增';
       ABuf.SetString(LX + 1, LRow, LText,
         StyleFgBg(FTheme.Dim, FTheme.Surface));
       Inc(LRow);
-      if (FModalDiffStats.Dropped = 0) and (FModalDiffStats.Added = 0) then
+      if (FModalCache.DiffStats.Dropped = 0) and (FModalCache.DiffStats.Added = 0) then
       begin
         ABuf.SetString(LX + 1, LRow, 'no differences',
           StyleFgBg(FTheme.Dim, FTheme.Surface));
@@ -4953,17 +4949,17 @@ begin
         LK := 0;
         while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
         begin
-          case FModalDiffItems[LK].Op of
+          case FModalCache.DiffItems[LK].Op of
             doKeep: LText := '= ▸ ';
             doDrop: LText := '- ▸ ';
             doAdd:  LText := '+ ▸ ';
           end;
-          LText := LText + FModalDiffItems[LK].ToolName;
-          if not FModalDiffItems[LK].Ok then
+          LText := LText + FModalCache.DiffItems[LK].ToolName;
+          if not FModalCache.DiffItems[LK].Ok then
             LText := LText + ' · ✗';
-          if FTree.Nodes[FModalDiffItems[LK].Node].TokensUsed > 0 then
+          if FTree.Nodes[FModalCache.DiffItems[LK].Node].TokensUsed > 0 then
             LText := LText + ' · ' +
-              FormatTokensCompact(FTree.Nodes[FModalDiffItems[LK].Node].TokensUsed) +
+              FormatTokensCompact(FTree.Nodes[FModalCache.DiffItems[LK].Node].TokensUsed) +
               ' tok';
           if System.Length(LText) > LBoxW - 2 then
             LText := ClipToWidth(LText, LBoxW - 2);
@@ -4979,7 +4975,7 @@ begin
       ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
       Inc(LRow);
       LText := ' [jump]  [close] ';
-      if (FModalDiffStats.Dropped = 0) and (FModalDiffStats.Added = 0) then
+      if (FModalCache.DiffStats.Dropped = 0) and (FModalCache.DiffStats.Added = 0) then
         ABuf.SetString(LX + 1, LRow, LText,
           StyleFgBg(FTheme.Dim, FTheme.Surface))
       else
@@ -4987,7 +4983,7 @@ begin
     end
     else
     begin
-      LHitN := System.Length(FModalDiffCands);
+      LHitN := System.Length(FModalCache.DiffCands);
       LH := LHitN;
       if LH > 8 then
         LH := 8;
@@ -5017,9 +5013,9 @@ begin
         LK := 0;
         while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
         begin
-          LS := SubtreeStats(FTree, FModalDiffCands[LK]);
+          LS := SubtreeStats(FTree, FModalCache.DiffCands[LK]);
           LText := '❯ ' + FModel.BlockAt(
-            FTree.Nodes[FModalDiffCands[LK]].BlockFirst).Lines[0].Chars;
+            FTree.Nodes[FModalCache.DiffCands[LK]].BlockFirst).Lines[0].Chars;
           if LS.Tools > 0 then
             LText := LText + ' · ' + IntToStr(LS.Tools) + ' 工具';
           if LS.FailedTools > 0 then
@@ -5629,7 +5625,7 @@ begin
     RenderModal(ABuf, L)
   else if FState.Recent.Open then
     RenderRecentPicker(ABuf, L)
-  else if FCompletionOpen then
+  else if FCompletionBox.Open then
     RenderCompletion(ABuf, L)
   else
     RenderSlashMenu(ABuf, L);
