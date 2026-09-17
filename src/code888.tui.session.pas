@@ -2454,11 +2454,12 @@ begin
   RefreshTranscriptPreview;
 end;
 
-{ S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0 }
+{ S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0。
+  映射构造单源见 session.picker（TuiPickerFilteredIndices 纯构造）；
+  本方法仅持锁执行（武装解除 + 小写列失步自愈 + 整体赋回 + 选中钳制）。 }
 procedure TuiSession.RebuildPickerFilter;
 var
-  LI, LN, LCap: Integer;
-  F: string;
+  LN: Integer;
 begin
   { K62：任意重过滤解除武装（两段式删除的取消路径之一） }
   FDeleteArmSel := -1;
@@ -2466,39 +2467,11 @@ begin
   { 小写列失步自愈（等长不变量；异常路径重建后继续） }
   if System.Length(FRecentLowerIds) <> System.Length(FRecentMetas) then
     RebuildPickerLowerCache;
-  F := LowerCase(FState.Recent.Filter);
-  LN := 0;
-  LCap := System.Length(FRecentFiltered);
-  if F = '' then
-  begin
-    { 空过滤全量直填（单次分配） }
-    System.SetLength(FRecentFiltered, System.Length(FRecentMetas));
-    for LI := 0 to System.Length(FRecentMetas) - 1 do
-    begin
-      FRecentFiltered[LN] := LI;
-      Inc(LN);
-    end;
-  end
-  else
-  begin
-    { 非空按小写列命中；容量指数扩容 + 存量复用（命中数<存量零分配） }
-    for LI := 0 to System.Length(FRecentMetas) - 1 do
-      if code888.tui.session.picker.TuiPickerRowMatches(
-        FRecentLowerIds[LI], FRecentLowerTitles[LI], F) then
-      begin
-        if LN >= LCap then
-        begin
-          if LCap < 4 then
-            LCap := 4
-          else
-            LCap := LCap * 2;
-          System.SetLength(FRecentFiltered, LCap);
-        end;
-        FRecentFiltered[LN] := LI;
-        Inc(LN);
-      end;
-    System.SetLength(FRecentFiltered, LN);
-  end;
+  FRecentFiltered :=
+    code888.tui.session.picker.TuiPickerFilteredIndices(
+      FRecentLowerIds, FRecentLowerTitles,
+      LowerCase(FState.Recent.Filter));
+  LN := System.Length(FRecentFiltered);
   if FState.Recent.Sel >= LN then
     FState.Recent.Sel := 0;
 end;

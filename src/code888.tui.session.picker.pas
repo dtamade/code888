@@ -9,12 +9,21 @@ unit code888.tui.session.picker;
 
 interface
 
+type
+  { picker 过滤后下标映射（指向元数组；与会话 FRecentFiltered 同构，
+    值语义整体赋回）。 }
+  TSessionPickerIndexArray = array of Integer;
+
 { 'YYYY-MM-DD' → civil 天数；坏串 → 0。 }
 function TuiPickerDayNum(const ADatePart: string): Int64;
 { 相对 now 的日差分组：0=today / 1=yesterday / 2=this week / 3=older。 }
 function TuiPickerGroupOf(const ANowIso, AUpdatedAt: string): Integer;
 { S26 picker 行命中判定（小写列匹配；空过滤全中；const 参数零拷贝）。 }
 function TuiPickerRowMatches(const ALowerId, ALowerTitle, AFilterLower: string): Boolean;
+{ S26 过滤映射纯构造（空过滤全量直填；非空按小写列命中；const 零拷贝，
+  无资源持有；调用方整体赋回并钳制选中）。 }
+function TuiPickerFilteredIndices(const ALowerIds, ALowerTitles: array of string;
+  const AFilterLower: string): TSessionPickerIndexArray;
 
 implementation
 
@@ -84,6 +93,35 @@ begin
   if (ALowerTitle <> '') and (Pos(AFilterLower, ALowerTitle) > 0) then
     Exit(True);
   Result := False;
+end;
+
+function TuiPickerFilteredIndices(const ALowerIds, ALowerTitles: array of string;
+  const AFilterLower: string): TSessionPickerIndexArray;
+var
+  LI, LN: Integer;
+begin
+  Result := nil;
+  if AFilterLower = '' then
+  begin
+    { 空过滤全量直填（单次分配）。 }
+    System.SetLength(Result, System.Length(ALowerIds));
+    for LI := 0 to System.Length(ALowerIds) - 1 do
+      Result[LI] := LI;
+    Exit;
+  end;
+  { 非空按小写列命中（确切长度两次遍历；会话列表小规模，零复用分配可接受）。 }
+  LN := 0;
+  for LI := 0 to System.Length(ALowerIds) - 1 do
+    if TuiPickerRowMatches(ALowerIds[LI], ALowerTitles[LI], AFilterLower) then
+      Inc(LN);
+  System.SetLength(Result, LN);
+  LN := 0;
+  for LI := 0 to System.Length(ALowerIds) - 1 do
+    if TuiPickerRowMatches(ALowerIds[LI], ALowerTitles[LI], AFilterLower) then
+    begin
+      Result[LN] := LI;
+      Inc(LN);
+    end;
 end;
 
 end.
