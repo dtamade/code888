@@ -4013,12 +4013,9 @@ end;
   与 Summary 的 FailedTools 同源；每帧 O(节点)，Summary 同量级） }
 function TuiSession.RootReqState(ARootNode, ALastRoot: Integer): TSessionReqState;
 begin
-  if (FTree.Nodes[ARootNode].Failed) or
-    (FirstFailedTool(FTree, ARootNode) >= 0) then
-    Exit(rsFailed);
-  if (ARootNode = ALastRoot) and TuiTurnActive(FState.Status.State) then
-    Exit(rsActive);
-  Result := rsDone;
+  { D3 终态单源见 session.view（RootReqState 纯判定；树零拷贝）。 }
+  Result := SessionViewRootReqState(FTree, ARootNode, ALastRoot,
+    TuiTurnActive(FState.Status.State));
 end;
 
 { D3：本帧导航环状态（Render 中滚动区尺寸落定后、RenderViewport 前调用；
@@ -5391,36 +5388,23 @@ begin
   end;
 end;
 
-{ todo 行样式（刀 22 四态，锚 grok minimal todo.rs：
-  pending 灰 · in_progress 强调 · completed/cancelled 弱化） }
+{ todo 行样式单源见 session.view（SessionViewTodoStyle 纯映射；
+  刀 22 四态，锚 grok minimal todo.rs）。 }
 function TodoLineStyle(const S: string; const T: TSessionTheme): TStyle;
 begin
-  case S of
-    'in_progress': Result := ThemeStyleFocus(T);
-    'completed', 'cancelled': Result := ThemeStyleDim(T);
-    else Result := ThemeStyleSoft(T);
-  end;
+  Result := SessionViewTodoStyle(S, T);
 end;
 
-{ todo 状态 glyph（锚 grok：□ 待办 · ▶ 进行中 · ✓ 完成 · ✗ 取消） }
+{ todo 状态 glyph 单源见 session.view（SessionViewTodoMark 纯映射）。 }
 function TodoMark(const S: string): string;
 begin
-  case S of
-    'in_progress': Result := '▶';
-    'completed': Result := '✓';
-    'cancelled': Result := '✗';
-    else Result := '□';
-  end;
+  Result := SessionViewTodoMark(S);
 end;
 
-{ todo 优先级标记（B2：模型锚 grok TodoPriority 三档；展示自定统一前后缀） }
+{ todo 优先级标记单源见 session.view（SessionViewTodoPriorityMark 纯映射）。 }
 function TodoPriorityMark(const S: string): string;
 begin
-  case S of
-    'high': Result := '[高]';
-    'low': Result := '[低]';
-    else Result := '[中]';
-  end;
+  Result := SessionViewTodoPriorityMark(S);
 end;
 
 procedure TuiSession.RenderTodoView(ABuf: TBuffer; const ALayout: TSessionLayout);

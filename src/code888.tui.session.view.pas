@@ -21,6 +21,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.event,
+  nextpas.core.tui.style,
   code888.protocol,
   code888.session,
   code888.tui.layout,
@@ -141,6 +142,15 @@ function SessionViewReviewReversePatch(const S: TReviewState): string;
 function SessionViewReviewRenderRows(const S: TReviewState): TStringArray;
 function SessionViewReviewTranscript(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
+
+{ todo 行语义窄口（状态样式/标记/优先级；门面类型直见，纯映射零拷贝）。 }
+function SessionViewTodoStyle(const AStatus: string;
+  const ATheme: TSessionTheme): TStyle;
+function SessionViewTodoMark(const AStatus: string): string;
+function SessionViewTodoPriorityMark(const APriority: string): string;
+{ D3 请求终态窄口（根失败/尾根活跃/其余完成；const 树零拷贝）。 }
+function SessionViewRootReqState(const ATree: TSessionResponseTree;
+  ARootNode, ALastRoot: Integer; ATurnActive: Boolean): TSessionReqState;
 
 implementation
 
@@ -410,6 +420,46 @@ function SessionViewReviewTranscript(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
 begin
   Result := ReviewTranscriptPreview(AMsgs, AMaxLines);
+end;
+
+function SessionViewTodoStyle(const AStatus: string;
+  const ATheme: TSessionTheme): TStyle;
+begin
+  case AStatus of
+    'in_progress': Result := ThemeStyleFocus(ATheme);
+    'completed', 'cancelled': Result := ThemeStyleDim(ATheme);
+    else Result := ThemeStyleSoft(ATheme);
+  end;
+end;
+
+function SessionViewTodoMark(const AStatus: string): string;
+begin
+  case AStatus of
+    'in_progress': Result := '▶';
+    'completed': Result := '✓';
+    'cancelled': Result := '✗';
+    else Result := '□';
+  end;
+end;
+
+function SessionViewTodoPriorityMark(const APriority: string): string;
+begin
+  case APriority of
+    'high': Result := '[高]';
+    'low': Result := '[低]';
+    else Result := '[中]';
+  end;
+end;
+
+function SessionViewRootReqState(const ATree: TSessionResponseTree;
+  ARootNode, ALastRoot: Integer; ATurnActive: Boolean): TSessionReqState;
+begin
+  if (ATree.Nodes[ARootNode].Failed) or
+    (FirstFailedTool(ATree, ARootNode) >= 0) then
+    Exit(rsFailed);
+  if (ARootNode = ALastRoot) and ATurnActive then
+    Exit(rsActive);
+  Result := rsDone;
 end;
 
 end.
