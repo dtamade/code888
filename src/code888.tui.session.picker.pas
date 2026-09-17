@@ -21,6 +21,27 @@ type
     psoReject = 越界/空值温和拒；psoIdempotent = 同值幂等（调用方关子模态，
     零回调）；psoOk = 可调回调。 }
   TSessionPickerSubmitOp = (psoReject, psoIdempotent, psoOk);
+  { S24/S26/K62 picker 数据装配（值语义；loop 只读镜像 + 纯交互态）。
+    Metas = 会话元镜像；Filtered = 过滤后下标映射；LowerIds/LowerTitles =
+    小写列缓存（与 Metas 等长）；ScrollTop = 滚动视口顶；NowIso = 分组
+    基准注入（'' = 实现内现取 core time）；DeleteArmSel/DeleteFailHint =
+    两段式删除武装与失败瞬态；PreviewId/PreviewLines = transcript 预览
+    缓存。回调钩子仍由会话持有，不入装配。 }
+  TSessionPickerData = record
+    Metas: TSessionMetaArray;
+    Filtered: TSessionPickerIndexArray;
+    LowerIds: TStringArray;
+    LowerTitles: TStringArray;
+    ScrollTop: Integer;
+    NowIso: string;
+    DeleteArmSel: Integer;
+    DeleteFailHint: Boolean;
+    PreviewId: string;
+    PreviewLines: TStringArray;
+  end;
+
+{ picker 数据装配初值（滚动顶 0；武装 -1；其余空）。 }
+procedure SessionPickerDataInit(var AData: TSessionPickerData);
 
 { 'YYYY-MM-DD' → civil 天数；坏串 → 0。 }
 function TuiPickerDayNum(const ADatePart: string): Int64;
@@ -280,6 +301,20 @@ begin
     ALowerTitles[AMetaIdx] := LowerCase(ANew)
   else
     ANeedRebuild := True;
+end;
+
+procedure SessionPickerDataInit(var AData: TSessionPickerData);
+begin
+  AData.Metas := nil;
+  AData.Filtered := nil;
+  AData.LowerIds := nil;
+  AData.LowerTitles := nil;
+  AData.ScrollTop := 0;
+  AData.NowIso := '';
+  AData.DeleteArmSel := -1;
+  AData.DeleteFailHint := False;
+  AData.PreviewId := '';
+  AData.PreviewLines := nil;
 end;
 
 end.

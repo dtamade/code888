@@ -64,6 +64,7 @@ uses
   code888.tui.session.state,
   code888.tui.session.clipboard,
   code888.tui.session.export,
+  code888.tui.session.picker,
   code888.tui.session.view,
   code888.version;
 
@@ -237,11 +238,10 @@ type
     FRootStates: array of TSessionReqState; { D3 请求窗/环终态缓存（节点下标索引；
       UpdateNavRing 每帧填充，span 循环同读——单源；Render 唯一入口） }
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
-    FRecentMetas: TSessionMetaArray; { S24 会话 picker 数据（loop 注入；只读镜像） }
-    FRecentFiltered: array of Integer; { S26 picker 过滤后下标映射（指向 FRecentMetas） }
-    { S26 picker 小写列缓存（与 FRecentMetas 等长；每行每键击复用，零重复分配） }
-    FRecentLowerIds: TStringArray;
-    FRecentLowerTitles: TStringArray;
+    { S24/S26/K62 picker 数据装配单源见 session.picker（TSessionPickerData
+      值语义；元镜像/过滤映射/小写列/滚动顶/now/武装/预览十件同生共灭；
+      删除回调钩子仍本类持有，不入装配）。 }
+    FPicker: TSessionPickerData;
     { S43/S44 模态缓存装配单源见 session.export（TSessionModalCache
       值语义；查询/候选/结果/统计四件同生共灭）。 }
     FModalCache: TSessionModalCache;
@@ -258,27 +258,22 @@ type
       值语义；发布层注入 Detect；默认 cmNone 静默）。 }
     FClipCfg: TSessionClipboardCfg;
     FCopySink: TCopySink;           { 刀 48：复制发射测试钩子（nil = 走 core） }
-    { 刀 62：picker 滚动视口顶（显示行序，含组头）/ 删除武装选中 / 瞬态失败
-      提示 / 注入 now（分组基准；'' = 实现内现取 core time）/ 删除回调 }
-    FRecentScrollTop: Integer;
-    FPickerNow: string;
+    { 刀 62 picker 删除回调（nil = 无删除能力，Ctrl+D 忽略；装配外独立持有）。 }
     FOnPickerDelete: TDeleteSessionFn;
     { K84：picker 行内重命名子模态（opencode DialogSessionRename 锚——
       预填当前题 + Enter 提交 / Esc 取消；编辑器复用 core IInputEditor） }
     FRenameMode: Boolean;
     FRenameEditor: IInputEditor;
-    FRenameTarget: Integer;   { FRecentFiltered 下标 }
+    FRenameTarget: Integer;   { FPicker.Filtered 下标 }
     FRenameFailHint: Boolean;
     FOnPickerRename: TPickerRenameFn;
     { K93：picker 跨根迁移子模态（opencode dialog-move-session 锚；与
       rename 模态互斥共用单行编辑器——键路先到先消费结构保证不同时活动） }
     FMoveMode: Boolean;
     FMoveWithChanges: Boolean;   { K99：Ctrl+T 切换——随迁未提交变更 }
-    FMoveTarget: Integer;     { FRecentMetas 下标 }
+    FMoveTarget: Integer;     { FPicker.Metas 下标 }
     FMoveFailHint: Boolean;
     FOnPickerMove: TPickerMoveFn;
-    FDeleteArmSel: Integer;   { 刀 62：武装中的 filtered 下标；-1 = 未武装 }
-    FDeleteFailHint: Boolean; { 刀 62：删除失败瞬态提示（下一键清除） }
     { 刀 50：复制结果瞬态 hint 装配单源见 session.clipboard
       （TSessionCopyHint 值语义；状态行前插段；loop AdvanceCopyHint
       过期翻转驱动重渲）。 }
@@ -328,8 +323,7 @@ type
     FWorkRoot: string;             { loop 注入（复核 diff 的仓发现起点） }
     FWorkspaceRead: IWorkspaceRead; { t15：复核差异只读桥（loop 注入桥实现；nil=fail-closed） }
     FOnReviewRestore: TReviewRestoreFn; { t15：复核恢复钩子（loop 注入桥实现；nil=fail-closed） }
-    FPreviewId: string;
-    FPreviewLines: TStringArray;
+    { Wave 4 刀 13 resume 预览缓存已并入 picker 装配（PreviewId/PreviewLines）。 }
     { K103：外进程状态段 runner（单槽持久线程 + 决策核注入式；launch 注入
       Configure，loop 每 tick Pump 活性门 + ConsumeDisplay 变更才 Apply） }
     FStatusRunner: TSessionStatusRunner;
@@ -429,7 +423,7 @@ type
     procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
     function WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
       const AName: string; const AHits: array of Integer): Integer;
-    { S26 picker 小写列缓存重建（FRecentMetas 全量变更后调用；等长同步） }
+    { S26 picker 小写列缓存重建（FPicker.Metas 全量变更后调用；等长同步） }
     procedure RebuildPickerLowerCache;
   public
     constructor Create(const ATheme: TSessionTheme);
@@ -454,6 +448,8 @@ type
     procedure SetClipboardMethod(const AValue: TClipboardMethod);
     function GetClipboardTmux: Boolean;
     function GetCopyHint: string;
+    { picker 装配属性桥（record 字段经方法暴露；FPC 属性不可直读 record 成员）。 }
+    function GetRecentScrollTop: Integer;
 
     { 事件 → action → reducer；返回 effects 数 }
     function ApplyEvent(const AEv: TKeyEvent;
@@ -656,7 +652,7 @@ type
     property PickerMoveMode: Boolean read FMoveMode;
     function PickerMoveText: string;
     { 刀 62：picker 视口滚动顶（显示行序，含组头；门测断言滚动跟随） }
-    property RecentScrollTop: Integer read FRecentScrollTop;
+    property RecentScrollTop: Integer read GetRecentScrollTop;
     { 刀 50：当前复制反馈 hint（'' = 无；渲染前插状态行，slmOff 除外） }
     property CopyHint: string read GetCopyHint;
     { K83：当前重试瞬态提示（快照派生态；'' = 无） }
@@ -713,7 +709,6 @@ uses
   nextpas.core.fs,
   code888.protocol,
   code888.tui.session.derive,
-  code888.tui.session.picker,
   code888.tui.session.mermaid,
   code888.tui.session.input;
 
@@ -737,8 +732,8 @@ begin
   FModel := TSessionModel.Create;
   FRenderer := TSessionRenderer.Create;
   FState := TuiStateInit;
-  FDeleteArmSel := -1;
-  FRecentScrollTop := 0;
+  { S24/S26/K62 picker 数据装配初值（单源见 session.picker Init）。 }
+  SessionPickerDataInit(FPicker);
   FEditor := TInputEditor.NewWithMaxLines(6)
     .WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface))
     .WithPlaceholder('输入消息，Enter 发送 · Shift+Enter 换行')
@@ -1954,9 +1949,9 @@ begin
   PickerDisplayModel(LTotal, LSelRow);
   { Wave 4 刀 13：预览行预留（缓存行 + 分隔行，上限 7） }
   LBoxH := 1 + kVisRows;
-  if System.Length(FPreviewLines) > 0 then
+  if System.Length(FPicker.PreviewLines) > 0 then
   begin
-    LBoxH := LBoxH + System.Length(FPreviewLines) + 1;
+    LBoxH := LBoxH + System.Length(FPicker.PreviewLines) + 1;
     if LBoxH > ALayout.Scrollback.Height - 2 then
       LBoxH := ALayout.Scrollback.Height - 2;
   end;
@@ -1964,51 +1959,51 @@ begin
   LBoxW := LBox.Width;
   LX := LBox.X;
   LY := LBox.Y;
-  LTop := FRecentScrollTop;
+  LTop := FPicker.ScrollTop;
   if LTop > LTotal - kVisRows then
     LTop := LTotal - kVisRows;
   if LTop < 0 then
     LTop := 0;
-  FRecentScrollTop := LTop;
+  FPicker.ScrollTop := LTop;
   LBottom := LTop + kVisRows - 1;
   { 标题行态：重命名输入 / 迁移输入 / 武装确认 / 失败瞬态 / 常规（过滤 +
     计数 i/n）——锚 opencode 两段式删除「press again to confirm」+
     DialogSessionRename + dialog-move-session；失败瞬态并显输入行尾
     （保持模式可改后重试） }
   if FRenameMode and (FRenameTarget >= 0) and
-    (FRenameTarget < System.Length(FRecentMetas)) then
+    (FRenameTarget < System.Length(FPicker.Metas)) then
   begin
     if FRenameFailHint then
       LTitle := ' rename failed '
     else
       LTitle := ' rename ';
-    LTitle := LTitle + FRecentMetas[FRenameTarget].Id + ': ' +
+    LTitle := LTitle + FPicker.Metas[FRenameTarget].Id + ': ' +
       string(FRenameEditor.Content) + '_';
   end
   else if FMoveMode and (FMoveTarget >= 0) and
-    (FMoveTarget < System.Length(FRecentMetas)) then
+    (FMoveTarget < System.Length(FPicker.Metas)) then
   begin
     if FMoveFailHint then
       LTitle := ' move failed '
     else
       LTitle := ' move to dir ';
-    LTitle := LTitle + FRecentMetas[FMoveTarget].Id + ': ' +
+    LTitle := LTitle + FPicker.Metas[FMoveTarget].Id + ': ' +
       string(FRenameEditor.Content) + '_';
     if FMoveWithChanges then
       LTitle := LTitle + ' [x]changes(ctrl+t)';
     { K99：关态不占标题（默认行为零提示零回归）；开态明示可再切回 }
   end
-  else if (FDeleteArmSel >= 0) and
-    (FDeleteArmSel < System.Length(FRecentFiltered)) then
+  else if (FPicker.DeleteArmSel >= 0) and
+    (FPicker.DeleteArmSel < System.Length(FPicker.Filtered)) then
     LTitle := ' delete ' +
-      FRecentMetas[FRecentFiltered[FDeleteArmSel]].Id +
+      FPicker.Metas[FPicker.Filtered[FPicker.DeleteArmSel]].Id +
       '? ctrl+d again '
-  else if FDeleteFailHint then
+  else if FPicker.DeleteFailHint then
     LTitle := ' delete failed '
-  else if System.Length(FRecentFiltered) > 0 then
+  else if System.Length(FPicker.Filtered) > 0 then
     LTitle := ' sessions [filter=' + FState.Recent.Filter + '] ' +
       IntToStr(FState.Recent.Sel + 1) + '/' +
-      IntToStr(System.Length(FRecentFiltered)) + ' '
+      IntToStr(System.Length(FPicker.Filtered)) + ' '
   else
     LTitle := ' sessions [filter=' + FState.Recent.Filter + '] no match ';
   LTitle := ClipToWidth(LTitle, LBoxW - 2);
@@ -2018,9 +2013,9 @@ begin
   { 显示行模型：组头行 + 条目行；只绘 [LTop..LBottom] 窗口 }
   LPg := -1;
   LDisp := 0;
-  for LI := 0 to System.Length(FRecentFiltered) - 1 do
+  for LI := 0 to System.Length(FPicker.Filtered) - 1 do
   begin
-    LG := PickerGroupOf(FRecentMetas[FRecentFiltered[LI]].UpdatedAt);
+    LG := PickerGroupOf(FPicker.Metas[FPicker.Filtered[LI]].UpdatedAt);
     if LG <> LPg then
     begin
       if (LDisp >= LTop) and (LDisp <= LBottom) and
@@ -2043,15 +2038,15 @@ begin
       Break;
     if (LDisp >= LTop) and (LRow < ALayout.Scrollback.Bottom) then
     begin
-      LIdx := FRecentFiltered[LI];
-      LMeta := IntToStr(FRecentMetas[LIdx].MessageCount) + '·';
+      LIdx := FPicker.Filtered[LI];
+      LMeta := IntToStr(FPicker.Metas[LIdx].MessageCount) + '·';
       if LG = 0 then
-        LMeta := LMeta + System.Copy(FRecentMetas[LIdx].UpdatedAt, 12, 5)
+        LMeta := LMeta + System.Copy(FPicker.Metas[LIdx].UpdatedAt, 12, 5)
       else
-        LMeta := LMeta + System.Copy(FRecentMetas[LIdx].UpdatedAt, 6, 5);
-      LLeft := FRecentMetas[LIdx].Title;
+        LMeta := LMeta + System.Copy(FPicker.Metas[LIdx].UpdatedAt, 6, 5);
+      LLeft := FPicker.Metas[LIdx].Title;
       if LLeft = '' then
-        LLeft := FRecentMetas[LIdx].Id;
+        LLeft := FPicker.Metas[LIdx].Id;
       { 单次显示宽截断：Meta 宽缓存一次，零重复测量，复用单源 ClipToWidth }
       LMetaW := Integer(StringDisplayWidth(LMeta));
       LXMeta := LX + 2 + (LBoxW - 4) - LMetaW;
@@ -2072,18 +2067,18 @@ begin
     Inc(LDisp);
   end;
   { K62 空态：过滤无匹配提示行 }
-  if System.Length(FRecentFiltered) = 0 then
+  if System.Length(FPicker.Filtered) = 0 then
     ABuf.SetString(LX + 2, LRow, '(no matches)', ThemeStyleDim(FTheme));
   { Wave 4 刀 13：transcript 预览（选中会话尾部行；缓存行直绘） }
-  if System.Length(FPreviewLines) > 0 then
+  if System.Length(FPicker.PreviewLines) > 0 then
   begin
     ABuf.SetString(LX + 2, LRow, '--- preview ---', ThemeStyleDim(FTheme));
     Inc(LRow);
-    for LDisp := 0 to High(FPreviewLines) do
+    for LDisp := 0 to High(FPicker.PreviewLines) do
     begin
       if LRow >= LY + LBoxH then
         Break;
-      ABuf.SetString(LX + 2, LRow, FPreviewLines[LDisp], ThemeStyleDim(FTheme));
+      ABuf.SetString(LX + 2, LRow, FPicker.PreviewLines[LDisp], ThemeStyleDim(FTheme));
       Inc(LRow);
     end;
   end;
@@ -2094,8 +2089,8 @@ end;
 procedure TuiSession.SetSessionHome(const AHome: string);
 begin
   FSessionHome := AHome;
-  FPreviewId := '';
-  SetLength(FPreviewLines, 0);
+  FPicker.PreviewId := '';
+  SetLength(FPicker.PreviewLines, 0);
 end;
 
 procedure TuiSession.SetWorkRoot(const ARoot: string);
@@ -2125,9 +2120,9 @@ begin
   if not FState.Recent.Open then
     Exit;
   if (FState.Recent.Sel < 0) or
-    (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
+    (FState.Recent.Sel >= System.Length(FPicker.Filtered)) then
     Exit;
-  Result := FRecentMetas[FRecentFiltered[FState.Recent.Sel]].Id;
+  Result := FPicker.Metas[FPicker.Filtered[FState.Recent.Sel]].Id;
 end;
 
 procedure TuiSession.RefreshTranscriptPreview;
@@ -2137,10 +2132,10 @@ var
   Snap: TSessionSnapshot;
 begin
   Id := SelectedRecentId;
-  if Id = FPreviewId then
+  if Id = FPicker.PreviewId then
     Exit;
-  FPreviewId := Id;
-  SetLength(FPreviewLines, 0);
+  FPicker.PreviewId := Id;
+  SetLength(FPicker.PreviewLines, 0);
   if (Id = '') or (FSessionHome = '') then
     Exit;
   try
@@ -2151,9 +2146,9 @@ begin
   try
     try
       Snap := S.SnapshotOf('preview');
-      FPreviewLines := SessionViewReviewTranscript(Snap.Messages, 6);
+      FPicker.PreviewLines := SessionViewReviewTranscript(Snap.Messages, 6);
     except
-      SetLength(FPreviewLines, 0);
+      SetLength(FPicker.PreviewLines, 0);
     end;
   finally
     S.Free;
@@ -2162,7 +2157,7 @@ end;
 
 function TuiSession.RecentPreviewRows: TStringArray;
 begin
-  Result := Copy(FPreviewLines, 0, System.Length(FPreviewLines));
+  Result := Copy(FPicker.PreviewLines, 0, System.Length(FPicker.PreviewLines));
 end;
 
 function TuiSession.ReviewOpen: Boolean;
@@ -2414,8 +2409,8 @@ end;
 procedure TuiSession.RebuildPickerLowerCache;
 begin
   { 小写列缓存重建单源见 session.picker（纯构造整体赋回）。 }
-  code888.tui.session.picker.TuiPickerBuildLower(FRecentMetas,
-    FRecentLowerIds, FRecentLowerTitles);
+  code888.tui.session.picker.TuiPickerBuildLower(FPicker.Metas,
+    FPicker.LowerIds, FPicker.LowerTitles);
 end;
 
 procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray;
@@ -2423,24 +2418,24 @@ procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray;
 var
   LI: Integer;
 begin
-  FRecentMetas := AMetas;
+  FPicker.Metas := AMetas;
   RebuildPickerLowerCache;
   FState.Recent.Filter := '';
-  FPickerNow := ANow;
-  FRecentScrollTop := 0;
-  FDeleteArmSel := -1;
+  FPicker.NowIso := ANow;
+  FPicker.ScrollTop := 0;
+  FPicker.DeleteArmSel := -1;
   { S31：默认选中第一个非空会话（新开的空会话排首但无恢复价值，
      Enter 直接跳过它到最近有历史的会话） }
   FState.Recent.Sel := 0;
-  for LI := 0 to System.Length(FRecentMetas) - 1 do
-    if FRecentMetas[LI].MessageCount > 0 then
+  for LI := 0 to System.Length(FPicker.Metas) - 1 do
+    if FPicker.Metas[LI].MessageCount > 0 then
     begin
       FState.Recent.Sel := LI;
       Break;
     end;
   FState.Recent.Open := System.Length(AMetas) > 0;
   RebuildPickerFilter;
-  FPreviewId := '';
+  FPicker.PreviewId := '';
   RefreshTranscriptPreview;
 end;
 
@@ -2452,16 +2447,16 @@ var
   LN: Integer;
 begin
   { K62：任意重过滤解除武装（两段式删除的取消路径之一） }
-  FDeleteArmSel := -1;
-  FDeleteFailHint := False;
+  FPicker.DeleteArmSel := -1;
+  FPicker.DeleteFailHint := False;
   { 小写列失步自愈（等长不变量；异常路径重建后继续） }
-  if System.Length(FRecentLowerIds) <> System.Length(FRecentMetas) then
+  if System.Length(FPicker.LowerIds) <> System.Length(FPicker.Metas) then
     RebuildPickerLowerCache;
-  FRecentFiltered :=
+  FPicker.Filtered :=
     code888.tui.session.picker.TuiPickerFilteredIndices(
-      FRecentLowerIds, FRecentLowerTitles,
+      FPicker.LowerIds, FPicker.LowerTitles,
       LowerCase(FState.Recent.Filter));
-  LN := System.Length(FRecentFiltered);
+  LN := System.Length(FPicker.Filtered);
   if FState.Recent.Sel >= LN then
     FState.Recent.Sel := 0;
 end;
@@ -2470,8 +2465,8 @@ end;
 
 function TuiSession.PickerNowIso: string;
 begin
-  if FPickerNow <> '' then
-    Result := FPickerNow
+  if FPicker.NowIso <> '' then
+    Result := FPicker.NowIso
   else
     Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
 end;
@@ -2495,9 +2490,9 @@ var
   LI: Integer;
   LGroups: array of Integer;
 begin
-  System.SetLength(LGroups, System.Length(FRecentFiltered));
-  for LI := 0 to System.Length(FRecentFiltered) - 1 do
-    LGroups[LI] := PickerGroupOf(FRecentMetas[FRecentFiltered[LI]].UpdatedAt);
+  System.SetLength(LGroups, System.Length(FPicker.Filtered));
+  for LI := 0 to System.Length(FPicker.Filtered) - 1 do
+    LGroups[LI] := PickerGroupOf(FPicker.Metas[FPicker.Filtered[LI]].UpdatedAt);
   code888.tui.session.picker.TuiPickerDisplayModel(LGroups,
     FState.Recent.Sel, ATotal, ASelRow);
 end;
@@ -2508,9 +2503,9 @@ var
   LTotal, LSelRow: Integer;
 begin
   PickerDisplayModel(LTotal, LSelRow);
-  FRecentScrollTop :=
+  FPicker.ScrollTop :=
     code888.tui.session.picker.TuiPickerFollowTop(
-      FRecentScrollTop, LTotal, LSelRow);
+      FPicker.ScrollTop, LTotal, LSelRow);
 end;
 
 procedure TuiSession.HandlePickerDelete;
@@ -2523,26 +2518,26 @@ var
   LRebuild: Boolean;
 begin
   if (FState.Recent.Sel < 0) or
-    (FState.Recent.Sel >= System.Length(FRecentFiltered)) then
+    (FState.Recent.Sel >= System.Length(FPicker.Filtered)) then
     Exit;
-  if FDeleteArmSel <> FState.Recent.Sel then
+  if FPicker.DeleteArmSel <> FState.Recent.Sel then
   begin
-    FDeleteArmSel := FState.Recent.Sel;
-    FDeleteFailHint := False;
+    FPicker.DeleteArmSel := FState.Recent.Sel;
+    FPicker.DeleteFailHint := False;
     Exit;
   end;
-  FDeleteArmSel := -1;
+  FPicker.DeleteArmSel := -1;
   if FOnPickerDelete = nil then
     Exit;
-  LMIdx := FRecentFiltered[FState.Recent.Sel];
-  LId := FRecentMetas[LMIdx].Id;
+  LMIdx := FPicker.Filtered[FState.Recent.Sel];
+  LId := FPicker.Metas[LMIdx].Id;
   if not FOnPickerDelete(LId) then
   begin
-    FDeleteFailHint := True;
+    FPicker.DeleteFailHint := True;
     Exit;
   end;
-  code888.tui.session.picker.TuiPickerDeleteShift(FRecentMetas,
-    FRecentLowerIds, FRecentLowerTitles, LMIdx, LRebuild);
+  code888.tui.session.picker.TuiPickerDeleteShift(FPicker.Metas,
+    FPicker.LowerIds, FPicker.LowerTitles, LMIdx, LRebuild);
   if LRebuild then
     RebuildPickerLowerCache;
   RebuildPickerFilter;
@@ -2559,11 +2554,11 @@ var
 begin
   if AMove then
     LTarget := code888.tui.session.picker.TuiPickerSubmodalTarget(
-      FState.Recent.Sel, FRecentFiltered, FOnPickerMove <> nil)
+      FState.Recent.Sel, FPicker.Filtered, FOnPickerMove <> nil)
   else
     LTarget := code888.tui.session.picker.TuiPickerSubmodalTarget(
-      FState.Recent.Sel, FRecentFiltered, FOnPickerRename <> nil);
-  if (LTarget < 0) or (LTarget >= System.Length(FRecentMetas)) then
+      FState.Recent.Sel, FPicker.Filtered, FOnPickerRename <> nil);
+  if (LTarget < 0) or (LTarget >= System.Length(FPicker.Metas)) then
     Exit;
   if AMove then
   begin
@@ -2571,14 +2566,14 @@ begin
     FMoveMode := True;
     FMoveFailHint := False;
     FMoveWithChanges := False;
-    LSeed := FRecentMetas[LTarget].Root;
+    LSeed := FPicker.Metas[LTarget].Root;
   end
   else
   begin
     FRenameTarget := LTarget;
     FRenameMode := True;
     FRenameFailHint := False;
-    LSeed := FRecentMetas[LTarget].Title;
+    LSeed := FPicker.Metas[LTarget].Title;
   end;
   FRenameEditor.ReplaceContent(LSeed, System.Length(LSeed));
 end;
@@ -2620,19 +2615,19 @@ begin
   begin
     LMode := FMoveMode;
     ATarget := FMoveTarget;
-    if (ATarget >= 0) and (ATarget < System.Length(FRecentMetas)) then
-      ACur := FRecentMetas[ATarget].Root;
+    if (ATarget >= 0) and (ATarget < System.Length(FPicker.Metas)) then
+      ACur := FPicker.Metas[ATarget].Root;
     LOp := code888.tui.session.picker.TuiPickerSubmitOp(True, LMode,
-      ATarget, System.Length(FRecentMetas), ACur, ANew);
+      ATarget, System.Length(FPicker.Metas), ACur, ANew);
   end
   else
   begin
     LMode := FRenameMode;
     ATarget := FRenameTarget;
-    if (ATarget >= 0) and (ATarget < System.Length(FRecentMetas)) then
-      ACur := FRecentMetas[ATarget].Title;
+    if (ATarget >= 0) and (ATarget < System.Length(FPicker.Metas)) then
+      ACur := FPicker.Metas[ATarget].Title;
     LOp := code888.tui.session.picker.TuiPickerSubmitOp(False, LMode,
-      ATarget, System.Length(FRecentMetas), ACur, ANew);
+      ATarget, System.Length(FPicker.Metas), ACur, ANew);
   end;
   case LOp of
     psoIdempotent:
@@ -2669,14 +2664,14 @@ var
 begin
   if not PreparePickerSubmit(False, LTarget, LCur, LNew) then
     Exit;
-  if not FOnPickerRename(FRecentMetas[LTarget].Id, LNew) then
+  if not FOnPickerRename(FPicker.Metas[LTarget].Id, LNew) then
   begin
     FRenameFailHint := True;
     Exit;
   end;
   { 标题落账单源见 session.picker（整体落账 + 失步自愈）。 }
-  code888.tui.session.picker.TuiPickerRenameTitle(FRecentMetas,
-    FRecentLowerTitles, LTarget, LNew, LRebuild);
+  code888.tui.session.picker.TuiPickerRenameTitle(FPicker.Metas,
+    FPicker.LowerTitles, LTarget, LNew, LRebuild);
   if LRebuild then
     RebuildPickerLowerCache;
   ExitPickerSubmodal(False);
@@ -2708,8 +2703,8 @@ var
 begin
   if not PreparePickerSubmit(True, LTarget, LCur, LDst) then
     Exit;
-  LOutc := FOnPickerMove(FRecentMetas[LTarget].Id,
-    FRecentMetas[LTarget].WorkspaceKey, LDst, FMoveWithChanges);
+  LOutc := FOnPickerMove(FPicker.Metas[LTarget].Id,
+    FPicker.Metas[LTarget].WorkspaceKey, LDst, FMoveWithChanges);
   { B113：经 session 门面取迁移结果（实现节不直连 migration；等值比较，
     无拷贝，异常路径不变） }
   if LOutc = code888.session.smoFailed then
@@ -2722,8 +2717,8 @@ begin
   { smoMoved → 下方成功路径（镜像移除重过滤） }
   { 成功（含部分成功）：条目已迁出本桶——从镜像移除并重过滤（选择越界回落由
     RebuildPickerFilter 收敛）。摘除单源见 session.picker。 }
-  code888.tui.session.picker.TuiPickerDeleteShift(FRecentMetas,
-    FRecentLowerIds, FRecentLowerTitles, LTarget, LRebuild);
+  code888.tui.session.picker.TuiPickerDeleteShift(FPicker.Metas,
+    FPicker.LowerIds, FPicker.LowerTitles, LTarget, LRebuild);
   if LRebuild then
     RebuildPickerLowerCache;
   ExitPickerSubmodal(True);
@@ -3147,6 +3142,11 @@ begin
   Result := FCopy.Hint;
 end;
 
+function TuiSession.GetRecentScrollTop: Integer;
+begin
+  Result := FPicker.ScrollTop;
+end;
+
 { 刀 50：hint 过期翻转——恰到期清空并返回 True 一次（loop 置重渲）。
   语义单源见 session.clipboard（装配 Advance 复用 state 判定）。 }
 function TuiSession.AdvanceCopyHint(ANowSec: Double): Boolean;
@@ -3442,7 +3442,7 @@ begin
       end;
     rkoSubmit:
       begin
-        FDeleteArmSel := -1;
+        FPicker.DeleteArmSel := -1;
         SubmitPickerRename;
         Exit(0);
       end;
@@ -3467,7 +3467,7 @@ begin
       end;
     mvoSubmit:
       begin
-        FDeleteArmSel := -1;
+        FPicker.DeleteArmSel := -1;
         SubmitPickerMove;
         Exit(0);
       end;
@@ -3491,16 +3491,16 @@ begin
     零 effect；此前这些路径不置 Result（Home/End 谎报 1），loop 按未定义
     计数消费 Fx（与 S39 NavigateRoot 同类崩溃机制）。 }
   case SessionPickerKeyOp(FState.Recent.Open, AEv, FState.Recent.Sel,
-    System.Length(FRecentFiltered), FState.Recent.Filter) of
+    System.Length(FPicker.Filtered), FState.Recent.Filter) of
     pkoPass:
       ; { 非 picker 域 → 落后续共享键路 }
     pkoUp:
       begin
         Result := 0;
-        FDeleteArmSel := -1;   { K62：移动解除武装 + 清瞬态提示 }
-        FDeleteFailHint := False;
+        FPicker.DeleteArmSel := -1;   { K62：移动解除武装 + 清瞬态提示 }
+        FPicker.DeleteFailHint := False;
         Result := ApplyMsg(TuiMsgRecentSelPrev(
-          System.Length(FRecentFiltered)), AEffects);
+          System.Length(FPicker.Filtered)), AEffects);
         PickerEnsureVisible;
         RefreshTranscriptPreview;
         Exit;
@@ -3508,10 +3508,10 @@ begin
     pkoDown:
       begin
         Result := 0;
-        FDeleteArmSel := -1;
-        FDeleteFailHint := False;
+        FPicker.DeleteArmSel := -1;
+        FPicker.DeleteFailHint := False;
         Result := ApplyMsg(TuiMsgRecentSelNext(
-          System.Length(FRecentFiltered)), AEffects);
+          System.Length(FPicker.Filtered)), AEffects);
         PickerEnsureVisible;
         RefreshTranscriptPreview;
         Exit;
@@ -3519,17 +3519,17 @@ begin
     pkoHome:
       begin
         Result := 0;
-        FDeleteArmSel := -1;
+        FPicker.DeleteArmSel := -1;
         FState.Recent.Sel := 0;
-        FRecentScrollTop := 0;   { Home 绝对回顶；纯状态，零 effect }
+        FPicker.ScrollTop := 0;   { Home 绝对回顶；纯状态，零 effect }
         RefreshTranscriptPreview;
         Exit;
       end;
     pkoEnd:
       begin
         Result := 0;
-        FDeleteArmSel := -1;
-        FState.Recent.Sel := System.Length(FRecentFiltered) - 1;
+        FPicker.DeleteArmSel := -1;
+        FState.Recent.Sel := System.Length(FPicker.Filtered) - 1;
         PickerEnsureVisible;   { 纯状态，零 effect }
         RefreshTranscriptPreview;
         Exit;
@@ -3537,7 +3537,7 @@ begin
     pkoEnter:
       begin
         Result := ApplyMsg(TuiMsgRecentAction(
-          FRecentMetas[FRecentFiltered[FState.Recent.Sel]].Id), AEffects);
+          FPicker.Metas[FPicker.Filtered[FState.Recent.Sel]].Id), AEffects);
         Exit;
       end;
     pkoEnterInvalid:
