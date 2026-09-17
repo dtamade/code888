@@ -54,6 +54,9 @@ function TuiFormatDuration(ASeconds: Int64): string;
 function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
 function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
   const AItems: TStatusLineItemArray; ANowSec: Double = -1): string;
+{ 预算占位条纯构造（▓ 已用按 BudgetPct/宽折算 + ░ 补齐；const 零拷贝；
+  Length 字节语义与渲染旧内联循环逐字节一致）。 }
+function TuiBudgetBar(ABudgetPct, AWidth: Integer): string;
 function TuiLatchTurnStart(ARunningNow: Boolean; var ARunningPrev: Boolean;
   ANowSec: Double; var ATurnStartedAt: Double): Boolean;
 function TuiTurnActive(const AState: string): Boolean;
@@ -194,10 +197,18 @@ begin
     Result := IntToStr(ASeconds) + 's';
 end;
 
+function TuiBudgetBar(ABudgetPct, AWidth: Integer): string;
+begin
+  Result := '';
+  while System.Length(Result) < (ABudgetPct * AWidth) div 100 do
+    Result := Result + '▓';
+  while System.Length(Result) < AWidth do
+    Result := Result + '░';
+end;
+
 function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
   const AItems: TStatusLineItemArray; ANowSec: Double): string;
-var
-  I: Integer;
+var  I: Integer;
   LItem: TStatusLineItem;
   LSeg: string;
   LItems: TStatusLineItemArray;

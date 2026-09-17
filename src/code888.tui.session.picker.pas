@@ -24,6 +24,15 @@ function TuiPickerRowMatches(const ALowerId, ALowerTitle, AFilterLower: string):
   无资源持有；调用方整体赋回并钳制选中）。 }
 function TuiPickerFilteredIndices(const ALowerIds, ALowerTitles: array of string;
   const AFilterLower: string): TSessionPickerIndexArray;
+const
+  { S24 picker 视口行数（滚动跟随窗高；与 EnsureVisible/渲染窗同源）。 }
+  kPickerViewRows = 10;
+{ S24 显示行模型纯累加（每组先占一行组头，条目随后；ASelRow = 选中条目
+  显示行号；const 零拷贝，调用方备好分组序列）。 }
+procedure TuiPickerDisplayModel(const AGroups: array of Integer; ASel: Integer;
+  out ATotal, ASelRow: Integer);
+{ S24 视口滚动跟随纯函数（选中显示行出窗即平移；越界收敛；调用方整体赋回）。 }
+function TuiPickerFollowTop(ACurTop, ATotal, ASelRow: Integer): Integer;
 
 implementation
 
@@ -122,6 +131,40 @@ begin
       Result[LN] := LI;
       Inc(LN);
     end;
+end;
+
+procedure TuiPickerDisplayModel(const AGroups: array of Integer; ASel: Integer;
+  out ATotal, ASelRow: Integer);
+var
+  LI, LPg: Integer;
+begin
+  ATotal := 0;
+  ASelRow := 0;
+  LPg := -1;
+  for LI := 0 to System.Length(AGroups) - 1 do
+  begin
+    if AGroups[LI] <> LPg then
+    begin
+      Inc(ATotal);   { 组头行 }
+      LPg := AGroups[LI];
+    end;
+    if LI = ASel then
+      ASelRow := ATotal;
+    Inc(ATotal);
+  end;
+end;
+
+function TuiPickerFollowTop(ACurTop, ATotal, ASelRow: Integer): Integer;
+begin
+  Result := ACurTop;
+  if ASelRow < Result then
+    Result := ASelRow;
+  if ASelRow >= Result + kPickerViewRows then
+    Result := ASelRow - (kPickerViewRows - 1);
+  if Result > ATotal - kPickerViewRows then
+    Result := ATotal - kPickerViewRows;
+  if Result < 0 then
+    Result := 0;
 end;
 
 end.

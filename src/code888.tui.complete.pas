@@ -72,6 +72,10 @@ function TuiCompletionBuildPathThrottled(const AFilter: string;
 function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
   const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
   const ASessions: TSessionEntryArray): TCompletionEntryArray;
+{ 路径 token 切分纯函数（目录基 = token 内最后一个 '/' 之前含分隔符；
+  const 文本零拷贝；无 '/' 边缘语义与调用方旧内联循环逐字节一致）。 }
+procedure TuiCompletionSplitPath(const AText: string; AStart, ALen: Integer;
+  out AFilter, ABase: string);
 
 { 补全写出：替换文本 [AStart, AStart+ALen) 为候选文本；返回新文本与 caret }
 procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
@@ -81,6 +85,22 @@ implementation
 
 uses
   code888.promptlib;
+
+procedure TuiCompletionSplitPath(const AText: string; AStart, ALen: Integer;
+  out AFilter, ABase: string);
+var
+  LSlash, LI: Integer;
+begin
+  LSlash := 0;
+  for LI := AStart + ALen - 1 downto AStart do
+    if AText[LI] = '/' then
+    begin
+      LSlash := LI;
+      Break;
+    end;
+  AFilter := System.Copy(AText, LSlash + 1, ALen - (LSlash - AStart + 1));
+  ABase := System.Copy(AText, AStart, LSlash - AStart + 1);
+end;
 
 { 把字节位置收缩到不跨 UTF-8 序列边界 }
 function TuiBounded(const AText: string; APos: Integer): Integer;

@@ -2500,41 +2500,27 @@ end;
 
 procedure TuiSession.PickerDisplayModel(out ATotal, ASelRow: Integer);
 { 显示行模型：每组先占一行组头，条目随后；ASelRow = 当前选中条目的
-  显示行号（滚动跟随基准） }
+  显示行号（滚动跟随基准）。分组序列备好后累加单源见 session.picker。 }
 var
-  LI, LG, LPg: Integer;
+  LI: Integer;
+  LGroups: array of Integer;
 begin
-  ATotal := 0;
-  ASelRow := 0;
-  LPg := -1;
+  System.SetLength(LGroups, System.Length(FRecentFiltered));
   for LI := 0 to System.Length(FRecentFiltered) - 1 do
-  begin
-    LG := PickerGroupOf(FRecentMetas[FRecentFiltered[LI]].UpdatedAt);
-    if LG <> LPg then
-    begin
-      Inc(ATotal);   { 组头行 }
-      LPg := LG;
-    end;
-    if LI = FState.Recent.Sel then
-      ASelRow := ATotal;
-    Inc(ATotal);
-  end;
+    LGroups[LI] := PickerGroupOf(FRecentMetas[FRecentFiltered[LI]].UpdatedAt);
+  code888.tui.session.picker.TuiPickerDisplayModel(LGroups,
+    FState.Recent.Sel, ATotal, ASelRow);
 end;
 
 procedure TuiSession.PickerEnsureVisible;
-{ 视口滚动跟随：选中显示行出窗即平移；越界收敛 }
+{ 视口滚动跟随：选中显示行出窗即平移；越界收敛。跟随单源见 session.picker。 }
 var
   LTotal, LSelRow: Integer;
 begin
   PickerDisplayModel(LTotal, LSelRow);
-  if LSelRow < FRecentScrollTop then
-    FRecentScrollTop := LSelRow;
-  if LSelRow >= FRecentScrollTop + 10 then
-    FRecentScrollTop := LSelRow - 9;
-  if FRecentScrollTop > LTotal - 10 then
-    FRecentScrollTop := LTotal - 10;
-  if FRecentScrollTop < 0 then
-    FRecentScrollTop := 0;
+  FRecentScrollTop :=
+    code888.tui.session.picker.TuiPickerFollowTop(
+      FRecentScrollTop, LTotal, LSelRow);
 end;
 
 procedure TuiSession.HandlePickerDelete;
@@ -2798,7 +2784,7 @@ procedure TuiSession.ComputeCompletion;
 var
   LText, LFilter, LBase: string;
   LKind: TCompletionKind;
-  LS, LL, LI, LSlash: Integer;
+  LS, LL: Integer;
 begin
   FCompletionOpen := False;
   FCompletionSel := 0;
@@ -2818,16 +2804,8 @@ begin
       end;
     ckPath:
       begin
-        { 目录基 = token 内最后一个 '/' 之前（含分隔符）；与缓存对比 }
-        LSlash := 0;
-        for LI := LS + LL - 1 downto LS do
-          if LText[LI] = '/' then
-          begin
-            LSlash := LI;
-            Break;
-          end;
-        LFilter := System.Copy(LText, LSlash + 1, LL - (LSlash - LS + 1));
-        LBase := System.Copy(LText, LS, LSlash - LS + 1);
+        { 目录基切分单源见 complete 切面（TuiCompletionSplitPath 纯函数）。 }
+        TuiCompletionSplitPath(LText, LS, LL, LFilter, LBase);
         { 基变化 → 重记 + 清空候选；等注入期间保持 pending（sent 不重置，
           避免每键重发 efNeedDirList） }
         if LBase <> FCompletionDirBase then
@@ -4389,12 +4367,8 @@ begin
     ABuf.SetString(LX, LY, LText, ThemeStyleFocus(FTheme));
     if ALayout.Side.Height >= kPanelMinH + 1 then
     begin
-      LText := '';
-      while System.Length(LText) <
-        (FState.Status.BudgetPct * ALayout.Side.Width) div 100 do
-        LText := LText + '▓';
-      while System.Length(LText) < ALayout.Side.Width do
-        LText := LText + '░';
+      { 预算占位条单源见 app.status（TuiBudgetBar 纯构造）。 }
+      LText := TuiBudgetBar(FState.Status.BudgetPct, ALayout.Side.Width);
       ABuf.SetString(LX, LY + 1, LText, ThemeStyleDim(FTheme));
       LRow := LY + 2;
     end
