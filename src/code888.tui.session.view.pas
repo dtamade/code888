@@ -199,6 +199,13 @@ function SessionViewStatusTruncated(const AText: string; AAvail: Integer): strin
 { shimmer 扫描带纯函数（band=5；末端钳制文本长；与旧内联逐字节一致）。 }
 procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;
   out ABandPos, AEnd: Integer);
+{ 工作台顶边纯函数（标题 + 优化态 + 提示 + 补 ─ 至宽-1；与旧内联逐字节一致）。 }
+function SessionViewWorkbenchTopText(AWidth: Integer; AOptimizing: Boolean;
+  const AHint: string): string;
+{ 工作台底边纯函数（╰ + 补 ─ + ╯；与旧内联逐字节一致）。 }
+function SessionViewWorkbenchBottomText(AWidth: Integer): string;
+{ 切换条标签纯函数（[name]；与旧内联逐字节一致）。 }
+function SessionViewTabLabel(const AName: string): string;
 
 implementation
 
@@ -667,6 +674,32 @@ begin
   AEnd := ABandPos + 5;
   if AEnd > ATextLen then
     AEnd := ATextLen;
+end;
+
+function SessionViewWorkbenchTopText(AWidth: Integer; AOptimizing: Boolean;
+  const AHint: string): string;
+begin
+  Result := '╭─ 工作台 · composer';
+  if AOptimizing then
+    Result := Result + ' ■ 优化中';
+  if AHint <> '' then
+    Result := Result + ' ⓘ ' + AHint;
+  Result := Result + ' ─';
+  while System.Length(Result) < AWidth - 1 do
+    Result := Result + '─';
+end;
+
+function SessionViewWorkbenchBottomText(AWidth: Integer): string;
+begin
+  Result := '╰';
+  while System.Length(Result) < AWidth - 1 do
+    Result := Result + '─';
+  Result := Result + '╯';
+end;
+
+function SessionViewTabLabel(const AName: string): string;
+begin
+  Result := '[' + AName + ']';
 end;
 
 end.

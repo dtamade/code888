@@ -4258,16 +4258,9 @@ begin
   if not WorkbenchActive(ALayout) then
     Exit;
   LStyle := ThemeStyleBorder(FTheme);
-  { 顶边 + 标题（工作台 · composer，嵌入顶边，标题后补 ─ 至右角；
-    S33b：优化中 / 提示词接在标题后；慢查/失败转瞬态展示，不污染状态条） }
-  LBorder := '╭─ 工作台 · composer';
-  if FState.Composer.Optimizing then
-    LBorder := LBorder + ' ■ 优化中';
-  if FState.Composer.OptimizeHint <> '' then
-    LBorder := LBorder + ' ⓘ ' + FState.Composer.OptimizeHint;
-  LBorder := LBorder + ' ─';
-  while System.Length(LBorder) < ALayout.Workbench.Width - 1 do
-    LBorder := LBorder + '─';
+  { 顶边 + 标题单源见 session.view（WorkbenchTopText 纯函数）。 }
+  LBorder := SessionViewWorkbenchTopText(ALayout.Workbench.Width,
+    FState.Composer.Optimizing, FState.Composer.OptimizeHint);
   ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Y, LBorder, LStyle);
   ABuf.SetString(ALayout.Workbench.Right, ALayout.Workbench.Y, '╮', LStyle);
   { 左右竖边（容器内各行）}
@@ -4276,11 +4269,8 @@ begin
     ABuf.SetString(ALayout.Workbench.X, LI, '│', LStyle);
     ABuf.SetString(ALayout.Workbench.Right, LI, '│', LStyle);
   end;
-  { 底边 }
-  LBorder := '╰';
-  while System.Length(LBorder) < ALayout.Workbench.Width - 1 do
-    LBorder := LBorder + '─';
-  LBorder := LBorder + '╯';
+  { 底边单源见 session.view（WorkbenchBottomText 纯函数）。 }
+  LBorder := SessionViewWorkbenchBottomText(ALayout.Workbench.Width);
   ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Bottom - 1, LBorder,
     LStyle);
   { S20 切换条（HSep + 标签行）：状态行下方；激活子视图 accent 高亮
@@ -4310,7 +4300,8 @@ begin
   LX := ALayout.Workbench.X + 4;
   for LS := Low(TTuiSubview) to High(TTuiSubview) do
   begin
-    LText := '[' + kTabs[LS] + ']';
+    { 标签单源见 session.view（TabLabel 纯函数）。 }
+    LText := SessionViewTabLabel(kTabs[LS]);
     if LS = FState.Subview then
       LStyle := StyleFgBg(FTheme.Primary,
         ColorInterp(FTheme.Surface, FTheme.Primary, 0.2))
