@@ -180,6 +180,12 @@ function SessionViewConfirmTitle(const ATool: string): string;
 { 复核脚注纯函数（Message 非空直显；否则按决策映射；空决策回操作提示）。 }
 function SessionViewReviewHint(const AMessage: string;
   ADecision: TReviewDecision): string;
+{ 确认框理由行纯函数（原文直出；截断口径仍由调用方 ClipToWidth 单点执行）。 }
+function SessionViewConfirmReasonText(const AReason: string): string;
+{ 确认框理由输入行纯函数（'> ' + 理由 + 光标；截断仍由调用方单点执行）。 }
+function SessionViewConfirmInputText(const AFeedback: string): string;
+{ 复核框高纯函数（行数 + 3，下限 5；与旧内联逐字节一致）。 }
+function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
 
 implementation
 
@@ -588,6 +594,23 @@ begin
   else
     Result := 'j/k move · space toggle · y/s/n/esc decide';
   end;
+end;
+
+function SessionViewConfirmReasonText(const AReason: string): string;
+begin
+  Result := AReason;
+end;
+
+function SessionViewConfirmInputText(const AFeedback: string): string;
+begin
+  Result := '> ' + AFeedback + '_';
+end;
+
+function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
+begin
+  Result := ARowN + 3;
+  if Result < 5 then
+    Result := 5;
 end;
 
 end.

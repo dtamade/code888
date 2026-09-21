@@ -2167,9 +2167,8 @@ begin
   if not FReview.Open then
     Exit;
   Rows := SessionViewReviewRenderRows(FReview);
-  LBoxH := System.Length(Rows) + 3;
-  if LBoxH < 5 then
-    LBoxH := 5;
+  { 框高单源见 session.view（ReviewBoxHeight 纯函数：行数 + 3 下限 5）。 }
+  LBoxH := SessionViewReviewBoxHeight(System.Length(Rows));
   LBox := BottomBox(ALayout, 76, LBoxH);
   LX := LBox.X;
   LY := LBox.Y;
@@ -4447,7 +4446,8 @@ begin
   { 标题单源见 session.view（ConfirmTitle 纯函数：展示名映射 + 前缀）。 }
   LTitle := SessionViewConfirmTitle(FConfirm.Tool);
   LTitle := ClipToWidth(LTitle, LBoxW - 2);
-  LReason := FConfirm.Reason;
+  { 理由行单源见 session.view（ConfirmReasonText 纯函数；截断口径不变）。 }
+  LReason := SessionViewConfirmReasonText(FConfirm.Reason);
   LReason := ClipToWidth(LReason, LBoxW - 2);
   LRow := LY;
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
@@ -4459,8 +4459,9 @@ begin
   Inc(LRow);
   if FConfirm.FeedbackMode then
   begin
+    { 输入行单源见 session.view（ConfirmInputText 纯函数；截断口径不变）。 }
     ABuf.SetString(LX + 1, LRow,
-      ClipToWidth('> ' + FConfirm.Feedback + '_', LBoxW - 2),
+      ClipToWidth(SessionViewConfirmInputText(FConfirm.Feedback), LBoxW - 2),
       ThemeStyleFocus(FTheme));
     Inc(LRow);
     ABuf.SetString(LX + 1, LRow, ' Enter=提交拒绝  Esc=直接拒绝 ',
