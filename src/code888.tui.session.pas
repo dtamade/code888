@@ -186,9 +186,9 @@ type
     FScroll: TSessionScrollState;
     FScrollCtrl: TSessionScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
     FTree: TSessionResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
-    FChromeRows: Int64;              { S46 展开 span 边框行滞留计数（跟随锚点） }
-    FAnchorSlack: Int64;             { S46 跟随收敛余量（2E 高估的回扣；逐帧收敛） }
-    FSlackGen: Int64;                { FAnchorSlack 对应模型世代（换代即清零） }
+    { S46 跟随锚点装配单源见 session.state（TSessionFollowAnchor
+      值语义；边框滞留/收敛余量/世代三件同生共灭；ViewRow0 消费）。 }
+    FFollow: TSessionFollowAnchor;
     { D3 导航环装配单源见 session.state（TSessionNavRing 值语义；
       可见/跃迁/环区/tick 表/当前/hover/终态缓存七件同生共灭；
       UpdateNavRing 每帧填充，span 循环同读）。 }
@@ -258,8 +258,9 @@ type
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
     { K102：状态行运行时态迁入 AState（/status reducer 真源；launch 经
       ApplyStatusLine 注入 config 初值） }
-    FLastSeenRows: Int64;           { 上次渲染时已见行数（新内容指示） }
-    FUnseenRows: Int64;             { follow 后新到达行数（smFixed 时显示 ▼ N new） }
+    { UX §1.3 新内容指示装配单源见 session.state（TSessionUnseen
+      值语义；Render 每帧落账，视口消费）。 }
+    FUnseen: TSessionUnseen;
     { Wave 4 刀 13：变更复核 overlay（diff 审批四键 + hunk 选择；
       差异经 IWorkspaceRead 桥接现取；恢复经 OnReviewRestore 钩子
       （桥侧落盘），失败行内消息驻留） }
@@ -717,9 +718,10 @@ begin
   { S21 滚动装配初值（单源见 scroll 切面 Init）。 }
   SessionScrollStateInit(FScroll);
   FScrollCtrl := TSessionScrollCtrl.Create;
-  FChromeRows := 0;
-  FAnchorSlack := 0;
-  FSlackGen := -1;
+  { S46 跟随锚点装配初值（单源见 session.state Init）。 }
+  SessionFollowInit(FFollow);
+  { UX §1.3 未读装配初值（单源见 session.state Init）。 }
+  SessionUnseenInit(FUnseen);
   { t16 守卫初值（无基线；首个投影必全量；单源见 session.state）。 }
   SessionSnapGuardInit(FGuard);
   { K88 倒计时装配初值（单源见 session.state Init）。 }
@@ -851,7 +853,7 @@ begin
   FState.View.Offset := 0;
   { S46：树重建 → 请求窗几何作废（跟随余量清零；t04 世代内聚——
     快照重排增模型世代，滞留帧世代守卫自动过期，下帧 Render 刷新） }
-  FAnchorSlack := 0;
+  SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
   T16Remember(ASnap);
   Inc(FT16Full);
 end;
@@ -931,10 +933,10 @@ var
 begin
   { S46：跟随/钉底按视图行锚定 = 逻辑行 + 展开 span 边框行（滞留帧计数；
     折叠摘要洞沿既有近似）− 收敛余量（2E 高估的回扣；RenderViewport 逐帧
-    收敛，见跟随锚点）。无 span 时 FChromeRows = 0，恒等旧式。 }
-  LMax := FModel.TotalRows + FChromeRows - FAnchorSlack - AHeight;
-  if LMax < 0 then
-    LMax := 0;
+    收敛，见跟随锚点）。无 span 时 ChromeRows = 0，恒等旧式。
+    上限单源见 session.state（FollowRowMax 纯函数）。 }
+  LMax := SessionFollowRowMax(FModel.TotalRows, FFollow.ChromeRows,
+    FFollow.Slack, AHeight);
   if SessionViewIsFollow(FState.View) then
     Result := LMax
   else
@@ -1547,7 +1549,7 @@ begin
     下帧 Render 刷新滞留；锚点重收敛 }
   if FRenderer <> nil then
     FRenderer.InvalidateLastView;
-  FAnchorSlack := 0;
+  SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
 end;
 
 function TuiSession.SubtreeLastBlock(ARoot: Integer): Integer;
@@ -1593,7 +1595,7 @@ begin
     下帧 Render 刷新；锚点重收敛 }
   if FRenderer <> nil then
     FRenderer.InvalidateLastView;
-  FAnchorSlack := 0;
+  SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
 end;
 
 { S41 折叠持久化投影：拷贝 FoldTree（返回新数组；调用方修改不影响 State） }
@@ -1615,7 +1617,7 @@ begin
   { S46 P1-1：同上，恢复改几何 → 滞留手动作废 }
   if FRenderer <> nil then
     FRenderer.InvalidateLastView;
-  FAnchorSlack := 0;
+  SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
 end;
 
 function TuiSession.ModalOpenRoot(AId: string): Boolean;
@@ -4008,7 +4010,7 @@ begin
   if System.Length(FTree.Nodes) > 0 then
   begin
     LSpans := nil;
-    FChromeRows := 0;
+    FFollow.ChromeRows := 0;
     { 尾根查找单源见 session.view（LastRoot 纯函数）。 }
     LLastRoot := SessionViewLastRoot(FTree);
     LW := ALayout.Scrollback.Width - 8;
@@ -4037,19 +4039,17 @@ begin
             RootReqState(LK, LLastRoot);
         { 边框行配对计数（顶+底；窄屏/裁剪的个别缺失属近似，折叠洞同类） }
         if not LSpans[System.Length(LSpans) - 1].Collapsed then
-          Inc(FChromeRows, 2);
+          Inc(FFollow.ChromeRows, 2);
       end;
     LFold.TreeSpans := LSpans;
   end
   else
-    FChromeRows := 0;
+    FFollow.ChromeRows := 0;
   { S46 P0-1 跟随收敛：2E 是高估（R1 舍顶/窄屏裁剪致实际边框少），锚点
     过头 → 尾部悬空白行。短缺 = 走到模型尾的信号：回扣锚点，至多 3 轮
     （多窗连跳一次收敛），最后只画一次（同 buffer 多次重绘留残边）。
-    世代切换/无边框 → 余量清零。 }
-  if (FModel.Generation <> FSlackGen) or (FChromeRows = 0) then
-    FAnchorSlack := 0;
-  FSlackGen := FModel.Generation;
+    世代切换/无边框 → 余量清零（单源见 session.state NewGen 纯面）。 }
+  SessionFollowNewGen(FFollow, FModel.Generation, FFollow.ChromeRows <> 0);
   LRow0 := ViewRow0(ALayout.Scrollback.Height);
   if SessionViewIsFollow(FState.View) then
     for LI := 1 to 3 do
@@ -4062,16 +4062,16 @@ begin
       if Int64(LStep) > LRow0 then
         LStep := Integer(LRow0);
       LRow0 := LRow0 - LStep;
-      FAnchorSlack := FAnchorSlack + LStep;
+      FFollow.Slack := FFollow.Slack + LStep;
     end;
   FRenderer.Render(FModel, LRow0, ABuf,
     DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y, FImagePixels);
   { 新内容指示（UX §1.3）：非跟随且有未读行 → 视口顶行 ▼ N new；
     t17b 经 view 转接面；动画开关与指示无关（静态降级仍需提示）。 }
-  if (not SessionViewIsFollow(FState.View)) and (FUnseenRows > 0) then
+  if (not SessionViewIsFollow(FState.View)) and (FUnseen.Unseen > 0) then
     ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
-      '▼ ' + IntToStr(FUnseenRows) + ' new（Ctrl+L 回底）',
+      '▼ ' + IntToStr(FUnseen.Unseen) + ' new（Ctrl+L 回底）',
       ThemeStyleFocus(FTheme));
   { 刀 44：hover 高亮后置（Render 之后——不改文本只改样式，
     diff 按 cell 比对自然出补丁；滚动后位置不再命中 → 高亮消失） }
@@ -5403,14 +5403,8 @@ begin
     FModel.SetWrapWidth(ABuf.Width);
     LTrack := Default(TRect);
   end;
-  { 未读行追踪：follow 消费增量；fixed 累计；t17b 经 view 转接面 }
-  if SessionViewIsFollow(FState.View) then
-  begin
-    FUnseenRows := 0;
-    FLastSeenRows := LTotal;
-  end
-  else if LTotal > FLastSeenRows then
-    FUnseenRows := LTotal - FLastSeenRows;
+  { 未读行追踪单源见 session.state（UnseenNoteRender 纯面）。 }
+  SessionUnseenNoteRender(FUnseen, SessionViewIsFollow(FState.View), LTotal);
   { D3：滚动区尺寸落定 → 本帧导航环状态（RenderViewport 前） }
   UpdateNavRing(L);
   RenderViewport(ABuf, L);

@@ -214,6 +214,39 @@ procedure SessionModalHitSetMermaid(var AHit: TSessionModalHit;
 procedure SessionModalHitSetNode(var AHit: TSessionModalHit;
   const ALabel: string);
 procedure SessionModalHitClear(var AHit: TSessionModalHit);
+type
+  { S46 跟随锚点装配（值语义；RenderViewport 每帧填充，ViewRow0 消费）。
+    ChromeRows = 展开 span 边框行滞留计数；Slack = 跟随收敛余量
+    （2E 高估的回扣；逐帧收敛）；Gen = 余量对应模型世代（换代清零）。 }
+  TSessionFollowAnchor = record
+    ChromeRows: Int64;
+    Slack: Int64;
+    Gen: Int64;
+  end;
+  { UX §1.3 新内容指示装配（值语义；Render 每帧落账，视口消费）。
+    LastSeen = 上次渲染已见行数；Unseen = follow 后新到达行数
+    （smFixed 时显示 ▼ N new）。 }
+  TSessionUnseen = record
+    LastSeen: Int64;
+    Unseen: Int64;
+  end;
+
+{ 跟随锚点初值（无滞留；余量 0；世代 -1 = 首帧必清）。 }
+procedure SessionFollowInit(var AAnchor: TSessionFollowAnchor);
+{ 几何变更作废（滞留手动作废；余量清零；世代保持——下帧重收敛）。 }
+procedure SessionFollowInvalidate(var AAnchor: TSessionFollowAnchor);
+{ 跟随行上限纯函数（逻辑行 + 边框滞留 − 收敛余量 − 视口高；<0 归零；
+  与 ViewRow0 旧内联公式逐字节一致）。 }
+function SessionFollowRowMax(ATotalRows, AChromeRows, ASlack: Int64;
+  AHeight: Integer): Int64;
+{ 世代切换清余量（换代或无边框 → 余量清零；调用方随后落新世代）。 }
+procedure SessionFollowNewGen(var AAnchor: TSessionFollowAnchor;
+  AGen: Int64; AHasChrome: Boolean);
+{ 未读装配初值（双零）。 }
+procedure SessionUnseenInit(var AUnseen: TSessionUnseen);
+{ 未读落账（follow 消费增量；fixed 累计；调用方整体落账）。 }
+procedure SessionUnseenNoteRender(var AUnseen: TSessionUnseen;
+  AIsFollow: Boolean; ATotalRows: Int64);
 { B4 todo 选中钳制纯函数（空清单 → 0；越界 → 首/尾；与 ClampTodoSel 同语义）。 }
 function SessionTodoClamp(ASel, ACount: Integer): Integer;
 type
@@ -574,6 +607,52 @@ procedure SessionModalHitClear(var AHit: TSessionModalHit);
 begin
   AHit.MermaidSource := '';
   AHit.NodeLabel := '';
+end;
+
+procedure SessionFollowInit(var AAnchor: TSessionFollowAnchor);
+begin
+  AAnchor.ChromeRows := 0;
+  AAnchor.Slack := 0;
+  AAnchor.Gen := -1;
+end;
+
+procedure SessionFollowInvalidate(var AAnchor: TSessionFollowAnchor);
+begin
+  AAnchor.Slack := 0;
+end;
+
+function SessionFollowRowMax(ATotalRows, AChromeRows, ASlack: Int64;
+  AHeight: Integer): Int64;
+begin
+  Result := ATotalRows + AChromeRows - ASlack - AHeight;
+  if Result < 0 then
+    Result := 0;
+end;
+
+procedure SessionFollowNewGen(var AAnchor: TSessionFollowAnchor;
+  AGen: Int64; AHasChrome: Boolean);
+begin
+  if (AGen <> AAnchor.Gen) or (not AHasChrome) then
+    AAnchor.Slack := 0;
+  AAnchor.Gen := AGen;
+end;
+
+procedure SessionUnseenInit(var AUnseen: TSessionUnseen);
+begin
+  AUnseen.LastSeen := 0;
+  AUnseen.Unseen := 0;
+end;
+
+procedure SessionUnseenNoteRender(var AUnseen: TSessionUnseen;
+  AIsFollow: Boolean; ATotalRows: Int64);
+begin
+  if AIsFollow then
+  begin
+    AUnseen.Unseen := 0;
+    AUnseen.LastSeen := ATotalRows;
+  end
+  else if ATotalRows > AUnseen.LastSeen then
+    AUnseen.Unseen := ATotalRows - AUnseen.LastSeen;
 end;
 
 procedure SessionHoverInit(var AHover: TSessionHover);
