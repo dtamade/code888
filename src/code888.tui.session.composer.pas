@@ -1,0 +1,55 @@
+unit code888.tui.session.composer;
+
+{**
+ * 输入框渲染单源（session 瘦身：RenderComposer 整体下沉）。
+ *
+ * 光标反转 cell + 越界省略；工作台/裸行两态几何由调用方传入
+ * （TRect 值语义零拷贝）；editor/主题/buffer 皆调用方实例，
+ * 本单元只做纯编排，不持有会话状态。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
+  nextpas.core.tui.widget.input_editor,
+  code888.tui.theme,
+  code888.tui.layout,
+  code888.tui.session.view;
+
+{ 输入框渲染（AEditorArea = 输入区；ACursorArea = 光标合法区；
+  Ansi 明写双分支几何由调用方传入；脏行标记经 view 转接面）。 }
+procedure SessionComposerRender(AEditor: IInputEditor;
+  ABuf: TBuffer; const AEditorArea, ACursorArea: TRect;
+  const ATheme: TSessionTheme);
+
+implementation
+
+procedure SessionComposerRender(AEditor: IInputEditor;
+  ABuf: TBuffer; const AEditorArea, ACursorArea: TRect;
+  const ATheme: TSessionTheme);
+var
+  LCur: TPosition;
+  LCell: TCell;
+begin
+  AEditor.Render(AEditorArea, ABuf);
+  LCur := AEditor.CursorScreenPos(AEditorArea);
+  if (LCur.X < ACursorArea.Right) and (LCur.Y < ACursorArea.Bottom) then
+  begin
+    if LCur.X < ABuf.Width then
+    begin
+      LCell := ABuf.CellAt(LCur.X, LCur.Y)^;
+      LCell.Fg := ATheme.Text;
+      LCell.Bg := ATheme.Primary;
+      ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
+      SessionViewMarkDirty(ABuf, LCur.Y);
+    end;
+  end;
+end;
+
+end.

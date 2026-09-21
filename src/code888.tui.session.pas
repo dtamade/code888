@@ -63,6 +63,7 @@ uses
   code888.tui.statusproc,
   code888.tui.session.state,
   code888.tui.session.clipboard,
+  code888.tui.session.composer,
   code888.tui.session.export,
   code888.tui.session.picker,
   code888.tui.session.view,
@@ -342,6 +343,7 @@ type
     procedure RenderTodoView(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderPlanView(ABuf: TBuffer; const ALayout: TSessionLayout); { 刀 22 }
     procedure RenderSubagentsView(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { 输入框渲染（光标反转 cell；工作台/裸行两态；实现见 session.composer）。 }
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S33 自动补全：候选重建/交互/渲染（纯函数筛；目录经桥注入） }
     procedure ComputeCompletion;
@@ -4323,10 +4325,9 @@ end;
 
 procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
-  LCur: TPosition;
-  LCell: TCell;
-  LEditorArea: TRect;
+  LEditorArea, LCursorArea: TRect;
 begin
+  { 工作台边框（容器几何）；输入区编排单源见 session.composer。 }
   RenderWorkbenchFrame(ABuf, ALayout);
   if WorkbenchActive(ALayout) then
   begin
@@ -4338,20 +4339,7 @@ begin
       StyleFgBg(FTheme.Text, FTheme.Surface));
     ABuf.SetString(ALayout.Composer.X + 1, ALayout.Composer.Y, '❯',
       StyleFgBg(FTheme.Soft, FTheme.Surface));
-    FEditor.Render(LEditorArea, ABuf);
-    { 光标（editor 不画）：反转 cell；越界则省略 }
-    LCur := FEditor.CursorScreenPos(LEditorArea);
-    if (LCur.X < LEditorArea.Right) and (LCur.Y < LEditorArea.Bottom) then
-    begin
-      if LCur.X < ABuf.Width then
-      begin
-        LCell := ABuf.CellAt(LCur.X, LCur.Y)^;
-        LCell.Fg := FTheme.Text;
-        LCell.Bg := FTheme.Primary;
-        ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        SessionViewMarkDirty(ABuf, LCur.Y);
-      end;
-    end;
+    LCursorArea := ALayout.Composer;
   end
   else
   begin
@@ -4361,21 +4349,11 @@ begin
       ALayout.Composer.Width, 1));
     ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, '❯',
       ThemeStyleText(FTheme));
-    FEditor.Render(LEditorArea, ABuf);
-    LCur := FEditor.CursorScreenPos(LEditorArea);
-    if (LCur.X < ALayout.Composer.X + ALayout.Composer.Width) and
-      (LCur.Y = ALayout.Composer.Y) then
-    begin
-      if LCur.X < ABuf.Width then
-      begin
-        LCell := ABuf.CellAt(LCur.X, LCur.Y)^;
-        LCell.Fg := FTheme.Text;
-        LCell.Bg := FTheme.Primary;
-        ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-        SessionViewMarkDirty(ABuf, LCur.Y);
-      end;
-    end;
+    LCursorArea := TRect.Make(ALayout.Composer.X, ALayout.Composer.Y,
+      ALayout.Composer.Width, 1);
   end;
+  code888.tui.session.composer.SessionComposerRender(FEditor, ABuf,
+    LEditorArea, LCursorArea, FTheme);
 end;
 
 { slash 弹出层（LAYOUT §5.2）：覆盖 scrollback 底部 1-2 行，不占布局 rect；
