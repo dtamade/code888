@@ -214,6 +214,10 @@ function SessionNavNoteShown(var ANav: TSessionNavRing;
 { 当前 tick 定位（视口首行所在根位 → 桶；-1 保持；调用方整体落 Current）。 }
 function SessionNavLocateCurrent(const ATicks: TNavTickArray;
   ARootPos: Integer): Integer;
+{ 根节点 → 根位（RootIndex 线性查找；-1 未命中；NavigateRoot 与
+  UpdateNavRing 共用，const 零拷贝）。 }
+function SessionNavLocateRoot(const ARootIndex: array of Integer;
+  ARootNode: Integer): Integer;
 { 视口坐标 → tick（不可见 → -1；鼠标同系换算内聚；NavTickAt 纯面）。 }
 function SessionNavTickAt(const ANav: TSessionNavRing;
   AX, AY: Integer): Integer;
@@ -690,6 +694,17 @@ begin
   for LI := 0 to System.Length(ATicks) - 1 do
     if (ARootPos >= ATicks[LI].FirstPos) and
       (ARootPos <= ATicks[LI].LastPos) then
+      Exit(LI);
+end;
+
+function SessionNavLocateRoot(const ARootIndex: array of Integer;
+  ARootNode: Integer): Integer;
+var
+  LI: Integer;
+begin
+  Result := -1;
+  for LI := 0 to System.Length(ARootIndex) - 1 do
+    if ARootIndex[LI] = ARootNode then
       Exit(LI);
 end;
 

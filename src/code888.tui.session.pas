@@ -2840,13 +2840,8 @@ begin
   LRootNode := FTree.RootOf(LCurBlock);
   if LRootNode < 0 then
     Exit;
-  LCurPos := -1;
-  for LI := 0 to FTree.RootCount - 1 do
-    if FTree.RootIndex[LI] = LRootNode then
-    begin
-      LCurPos := LI;
-      Break;
-    end;
+  { 根位查找单源见 session.state（LocateRoot 纯函数；-1 未命中）。 }
+  LCurPos := SessionNavLocateRoot(FTree.RootIndex, LRootNode);
   if LCurPos < 0 then
     Exit;
   LTarget := LCurPos + ADelta;
@@ -3637,12 +3632,8 @@ begin
   case AMsg.Action of
     taTypeChar:
       begin
-        LI := 0;
-        while LI < UTF8Length(AMsg.Text) do
-        begin
-          FEditor.InsertChar(UTF8CodePointAt(AMsg.Text, LI));
-          Inc(LI);
-        end;
+        { 逐码点插入单源见 session.composer（InsertText 纯编排）。 }
+        SessionComposerInsertText(FEditor, AMsg.Text);
         SyncComposerFromEditor;
         RefreshCompletion(AEffects);
         AHandled := True;
@@ -3750,12 +3741,8 @@ begin
           输入真源，ApplyEvent 的 slash Tab 分支传选中名进来） }
         Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
         FEditor.Clear;
-        LI := 0;
-        while LI < UTF8Length('/' + FState.Slash.Filter) do
-        begin
-          FEditor.InsertChar(UTF8CodePointAt('/' + FState.Slash.Filter, LI));
-          Inc(LI);
-        end;
+        { 回填插入单源见 session.composer（InsertText 纯编排）。 }
+        SessionComposerInsertText(FEditor, '/' + FState.Slash.Filter);
         SyncComposerFromEditor;
       end;
     else
@@ -3808,14 +3795,8 @@ begin
   if LCurBlock >= 0 then
   begin
     LRootNode := FTree.RootOf(LCurBlock);
-    LCurPos := -1;
-    for LI := 0 to FTree.RootCount - 1 do
-      if FTree.RootIndex[LI] = LRootNode then
-      begin
-        LCurPos := LI;
-        Break;
-      end;
-    { 当前 tick 定位单源见 session.state（LocateCurrent 纯函数）。 }
+    { 当前 tick 定位单源见 session.state（LocateRoot/LocateCurrent 纯函数）。 }
+    LCurPos := SessionNavLocateRoot(FTree.RootIndex, LRootNode);
     FNav.Current := SessionNavLocateCurrent(FNav.Ticks, LCurPos);
   end;
   { 完成落账单源见 session.state（NoteShown 纯面；跃迁清渲染缓存）。 }
@@ -3838,26 +3819,10 @@ begin
   begin
     if not NavTickCell(I, System.Length(FNav.Ticks), LDX, LDY) then
       Continue;
-    case FNav.Ticks[I].State of
-      rsFailed:
-        begin
-          LGlyph := 'x';
-          LStyle := StyleFg(FTheme.Err);
-        end;
-      rsActive:
-        begin
-          LGlyph := '*';
-          LStyle := StyleFg(FTheme.Ok);
-        end;
-    else
-      begin
-        LGlyph := 'o';
-        LStyle := StyleFg(FTheme.Dim);
-      end;
-    end;
-    { D3 当前/hover 只加粗——字形永远代表终态（失败不被当前覆盖） }
-    if (I = FNav.Current) or (I = FNav.HoverTick) then
-      LStyle.AddMod := [mbBold];
+    { 字形+样式单源见 session.view（NavCell 纯装配：字形恒代表终态，
+      当前/hover 只加粗）。 }
+    SessionViewNavCell(FNav.Ticks[I].State, FTheme,
+      (I = FNav.Current) or (I = FNav.HoverTick), LGlyph, LStyle);
     ABuf.SetString(FNav.Rect.X + LDX,
       ALayout.Scrollback.Y + FNav.Rect.Y + LDY, LGlyph, LStyle);
   end;
@@ -5092,12 +5057,13 @@ begin
   { 视口落账单源见 session.state（ViewportSet 纯面；刀 45 换算基准）。 }
   SessionViewportSet(FViewport, L.Scrollback.Height, L.Scrollback.Y);
   { S21：自动隐藏（§4）——可见 >= 总行 → 滚动条不渲染，槽位回收给内容
-    （内容全宽）；否则右侧 1 列给滚动条，wrap 宽 -1 }
+    （内容全宽）；否则右侧 1 列给滚动条，wrap 宽 -1。
+    显隐/换行宽单源见 session.view（ScrollActive/WrapWidth 纯函数）。 }
   LTotal := FModel.TotalRows;
-  FScroll.Active := LTotal > L.Scrollback.Height;
+  FScroll.Active := SessionViewScrollActive(LTotal, L.Scrollback.Height);
+  FModel.SetWrapWidth(SessionViewWrapWidth(ABuf.Width, FScroll.Active));
   if FScroll.Active then
   begin
-    FModel.SetWrapWidth(ABuf.Width - 1);
     LTrack := TRect.Make(L.Scrollback.X + L.Scrollback.Width - 1,
       L.Scrollback.Y, 1, L.Scrollback.Height);
     { 刀 45：槽位 rect 与鼠标同系——命中测试存视口坐标（Y=0 = 滚动区首行）；
@@ -5105,10 +5071,7 @@ begin
     FScroll.Track := TRect.Make(LTrack.X, 0, 1, LTrack.Height);
   end
   else
-  begin
-    FModel.SetWrapWidth(ABuf.Width);
     LTrack := Default(TRect);
-  end;
   { 未读行追踪单源见 session.state（UnseenNoteRender 纯面）。 }
   SessionUnseenNoteRender(FUnseen, SessionViewIsFollow(FState.View), LTotal);
   { D3：滚动区尺寸落定 → 本帧导航环状态（RenderViewport 前） }

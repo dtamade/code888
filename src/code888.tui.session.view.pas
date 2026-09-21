@@ -21,6 +21,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.event,
+  nextpas.core.tui.modifier,
   nextpas.core.tui.style,
   code888.protocol,
   code888.session,
@@ -217,6 +218,14 @@ function SessionViewTreeFoldSpans(const ATree: TSessionResponseTree;
   ATurnActive: Boolean; ASummaryWidth: Integer): TSessionTreeSpanArray;
 { 边框行配对计数纯函数（未折叠根 ×2；窄屏缺失属近似，与旧内联一致）。 }
 function SessionViewChromeRows(const ASpans: array of TTreeFoldSpan): Integer;
+{ 导航环字形+样式纯装配（字形恒代表终态：x 失败/* 进行中/o 其余；
+  当前/hover 只加粗不换形；与 PaintNavRing 旧内联逐字节一致）。 }
+procedure SessionViewNavCell(AState: TSessionReqState; const ATheme: TSessionTheme;
+  AHot: Boolean; out AGlyph: string; out AStyle: TStyle);
+{ 滚动条显隐/换行宽纯函数（可见 = 总行 > 区高；可见时 wrap 宽 -1 让 1 列槽位；
+  与 Render 旧内联逐字节一致）。 }
+function SessionViewScrollActive(ATotal: Int64; AHeight: Integer): Boolean;
+function SessionViewWrapWidth(ABufWidth: Integer; AActive: Boolean): Integer;
 { 状态行 X 区间纯函数（工作台态走容器内缩 2+Pad；裸行走 Status rect+Pad；
   末端钳制不倒挂；与旧内联逐字节一致）。 }
 procedure SessionViewStatusSpan(const ALayout: TSessionLayout; AWorkbench: Boolean;
@@ -649,6 +658,42 @@ begin
   for LI := 0 to System.Length(ASpans) - 1 do
     if not ASpans[LI].Collapsed then
       Inc(Result, 2);
+end;
+
+procedure SessionViewNavCell(AState: TSessionReqState; const ATheme: TSessionTheme;
+  AHot: Boolean; out AGlyph: string; out AStyle: TStyle);
+begin
+  case AState of
+    rsFailed:
+      begin
+        AGlyph := 'x';
+        AStyle := StyleFg(ATheme.Err);
+      end;
+    rsActive:
+      begin
+        AGlyph := '*';
+        AStyle := StyleFg(ATheme.Ok);
+      end;
+  else
+    begin
+      AGlyph := 'o';
+      AStyle := StyleFg(ATheme.Dim);
+    end;
+  end;
+  if AHot then
+    AStyle.AddMod := [mbBold];
+end;
+
+function SessionViewScrollActive(ATotal: Int64; AHeight: Integer): Boolean;
+begin
+  Result := ATotal > AHeight;
+end;
+
+function SessionViewWrapWidth(ABufWidth: Integer; AActive: Boolean): Integer;
+begin
+  Result := ABufWidth;
+  if AActive then
+    Dec(Result);
 end;
 
 function SessionViewWorkbenchActive(const ALayout: TSessionLayout): Boolean;

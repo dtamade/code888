@@ -17,6 +17,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.text.utf8,
   nextpas.core.tui.widget.input_editor,
   code888.tui.theme,
   code888.tui.layout,
@@ -27,6 +28,9 @@ uses
 procedure SessionComposerRender(AEditor: IInputEditor;
   ABuf: TBuffer; const AEditorArea, ACursorArea: TRect;
   const ATheme: TSessionTheme);
+{ 逐码点插入（多串直达；覆盖写调用方先 Clear；与 DispatchMsgToEditor/
+  taSlashTab 旧内联循环逐字节一致）。 }
+procedure SessionComposerInsertText(AEditor: IInputEditor; const AText: string);
 
 implementation
 
@@ -49,6 +53,18 @@ begin
       ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
       SessionViewMarkDirty(ABuf, LCur.Y);
     end;
+  end;
+end;
+
+procedure SessionComposerInsertText(AEditor: IInputEditor; const AText: string);
+var
+  LI: Integer;
+begin
+  LI := 0;
+  while LI < UTF8Length(AText) do
+  begin
+    AEditor.InsertChar(UTF8CodePointAt(AText, LI));
+    Inc(LI);
   end;
 end;
 
