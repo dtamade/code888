@@ -3565,51 +3565,32 @@ begin
         Exit(0);
       end;
   end;
-  { S39：Alt+↑/↓ 根级树导航（用户消息根之间跳转；放补全面板之后——
-    面板开时 ↑↓ 家族留给面板；editor/滚动分支之前——Alt 直达根导航，
-    不落 core IInputEditor） }
-  if (AEv.Code in [kcUp, kcDown]) and (kmAlt in AEv.Modifiers) then
-  begin
-    if AEv.Code = kcUp then
-      Exit(NavigateRoot(-1, AEffects))
-    else
+  { S39/D3/S38/刀58：编辑器前导航决策单源见 session.input
+    （SessionPreEditKeyOp 纯决策）；本方法仅持锁执行（根导航/首末跳转/
+    滚动/直粘）。顺序与旧内联分支一致：Alt 优先于空滚动，Ctrl 组合已在
+    上方 confirm/复核/模态各段穿透之后。 }
+  case SessionPreEditKeyOp(AEv, FState.Composer.Input.Text = '') of
+    peoNavPrev:
+      Exit(NavigateRoot(-1, AEffects));
+    peoNavNext:
       Exit(NavigateRoot(1, AEffects));
-  end;
-  { D3：Alt+Home/End → 首/末请求（S39 同带；绝对跳转经 JumpToRootPos，
-    无根/单根 → 0 effect；不落 core 按键映射） }
-  if (AEv.Code in [kcHome, kcEnd]) and (kmAlt in AEv.Modifiers) then
-  begin
-    if AEv.Code = kcHome then
-      Exit(JumpToRootPos(0, AEffects))
-    else
+    peoJumpFirst:
+      Exit(JumpToRootPos(0, AEffects));
+    peoJumpLast:
       Exit(JumpToRootPos(FTree.RootCount - 1, AEffects));
-  end;
-  { S38：composer 空时 ↑↓ 让位消息滚动（有内容 = 多行编辑光标优先，
-    core IInputEditor 恒吃 ↑↓；此处先于 editor 拦截空输入态） }
-  if (AEv.Code in [kcUp, kcDown]) and (FState.Composer.Input.Text = '') then
-  begin
-    if AEv.Code = kcUp then
-      Exit(ApplyMsg(TuiMsgScrollBy(-1), AEffects))
-    else
+    peoScrollUp:
+      Exit(ApplyMsg(TuiMsgScrollBy(-1), AEffects));
+    peoScrollDown:
       Exit(ApplyMsg(TuiMsgScrollBy(1), AEffects));
-  end;
-  { S38+3：Ctrl+Home/Ctrl+End → 全局滚顶/滚底（消息阅读保留）；
-    无修饰 Home/End 让位 core editor 行首/行尾（bash 惯例） }
-  if (AEv.Code in [kcHome, kcEnd]) and (kmCtrl in AEv.Modifiers) then
-  begin
-    if AEv.Code = kcHome then
-      Exit(ApplyMsg(TuiMsgSimple(taScrollTop), AEffects))
-    else
+    peoScrollTop:
+      Exit(ApplyMsg(TuiMsgSimple(taScrollTop), AEffects));
+    peoScrollBottom:
       Exit(ApplyMsg(TuiMsgSimple(taScrollBottom), AEffects));
-  end;
-  { 刀 58：Ctrl+V 系统剪贴板位图直粘（终端不经 bracketed paste 传位图，
-    由外部工具回退链读取）。无论有无图都吞键——无图时放行会让 'v'
-    漏进 composer（锚 codex 对 ctrl+v 的拦截语义） }
-  if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
-     (AEv.Ch = Ord('v')) then
-  begin
-    TryPasteClipboardImage;
-    Exit(0);
+    peoPasteImage:
+      begin
+        TryPasteClipboardImage;
+        Exit(0);
+      end;
   end;
   { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
     选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
@@ -3712,14 +3693,8 @@ begin
   LMime := SessionViewImageMimeOfBytes(LBytes);
   if LMime = '' then
     Exit;
-  if LMime = 'image/jpeg' then
-    LExt := '.jpg'
-  else if LMime = 'image/gif' then
-    LExt := '.gif'
-  else if LMime = 'image/webp' then
-    LExt := '.webp'
-  else
-    LExt := '.png';
+  { 扩展名映射单源见 session.view（ImageExtOfMime 纯映射）。 }
+  LExt := SessionViewImageExtOfMime(LMime);
   try
     LDir := PathJoin2(GetTempDir, kPasteDir);
     if not Exists(LDir) then

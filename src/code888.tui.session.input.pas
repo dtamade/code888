@@ -119,6 +119,18 @@ function SessionCompleteKeyOp(ACompletionOpen: Boolean;
 { todo 键路决策（const 事件/文本零拷贝只读；坏参收敛 tdoPass）。 }
 function SessionTodoKeyOp(ASubviewTodo, AComposerEmpty: Boolean;
   ANoModifiers: Boolean; const AEv: TKeyEvent): TSessionTodoKeyOp;
+type
+  { ApplyEvent 编辑器前导航决策（尾部分支单源；facet 纯决策零副作用，
+    持有者据此执行唯一副作用：根导航/首末跳转/滚动/直粘）。
+    peoPass = 落编辑器与后续键路；其余为唯一执行动作。 }
+  TSessionPreEditKeyOp = (peoPass, peoNavPrev, peoNavNext,
+    peoJumpFirst, peoJumpLast, peoScrollUp, peoScrollDown,
+    peoScrollTop, peoScrollBottom, peoPasteImage);
+
+{ 编辑器前导航决策（const 事件/空态零拷贝只读；Alt/Ctrl 修饰优先于
+  空输入滚动，顺序与旧内联分支一致；坏参收敛 peoPass）。 }
+function SessionPreEditKeyOp(const AEv: TKeyEvent;
+  AComposerEmpty: Boolean): TSessionPreEditKeyOp;
 
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
@@ -563,6 +575,48 @@ begin
   else
     Exit(tdoPass);
   end;
+end;
+
+function SessionPreEditKeyOp(const AEv: TKeyEvent;
+  AComposerEmpty: Boolean): TSessionPreEditKeyOp;
+begin
+  { S39：Alt+↑/↓ 根级树导航（面板开时 ↑↓ 留面板，故本分支在面板之后）。 }
+  if (AEv.Code in [kcUp, kcDown]) and (kmAlt in AEv.Modifiers) then
+  begin
+    if AEv.Code = kcUp then
+      Exit(peoNavPrev)
+    else
+      Exit(peoNavNext);
+  end;
+  { D3：Alt+Home/End → 首/末请求。 }
+  if (AEv.Code in [kcHome, kcEnd]) and (kmAlt in AEv.Modifiers) then
+  begin
+    if AEv.Code = kcHome then
+      Exit(peoJumpFirst)
+    else
+      Exit(peoJumpLast);
+  end;
+  { S38：composer 空时 ↑↓ 让位消息滚动（有内容多行编辑光标优先）。 }
+  if (AEv.Code in [kcUp, kcDown]) and AComposerEmpty then
+  begin
+    if AEv.Code = kcUp then
+      Exit(peoScrollUp)
+    else
+      Exit(peoScrollDown);
+  end;
+  { S38+3：Ctrl+Home/Ctrl+End → 全局滚顶/滚底。 }
+  if (AEv.Code in [kcHome, kcEnd]) and (kmCtrl in AEv.Modifiers) then
+  begin
+    if AEv.Code = kcHome then
+      Exit(peoScrollTop)
+    else
+      Exit(peoScrollBottom);
+  end;
+  { 刀 58：Ctrl+V 系统剪贴板位图直粘（无论有无图都吞键）。 }
+  if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+     (AEv.Ch = Ord('v')) then
+    Exit(peoPasteImage);
+  Result := peoPass;
 end;
 
 end.

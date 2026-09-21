@@ -105,6 +105,9 @@ function SessionViewImagePlaceholder(const APath: string;
 function SessionViewImageMimeOfBytes(const AData: TBytes): string;
 function SessionViewMaxImageBytes: Integer;
 function SessionViewReadClipboardImage: TBytes;
+{ 刀 58：mime → 扩展名纯映射（jpeg→.jpg/gif→.gif/webp→.webp/其余→.png；
+  与会话直粘旧内联分支逐字节一致）。 }
+function SessionViewImageExtOfMime(const AMime: string): string;
 
 { t17b：view-mode 窄口（session 不直命名 smFollow/smFixed 枚举值）。 }
 function SessionViewIsFollow(const AView: TTuiViewState): Boolean;
@@ -300,6 +303,18 @@ end;
 function SessionViewImageMimeOfBytes(const AData: TBytes): string;
 begin
   Result := TuiImageMimeOfBytes(AData);
+end;
+
+function SessionViewImageExtOfMime(const AMime: string): string;
+begin
+  if AMime = 'image/jpeg' then
+    Result := '.jpg'
+  else if AMime = 'image/gif' then
+    Result := '.gif'
+  else if AMime = 'image/webp' then
+    Result := '.webp'
+  else
+    Result := '.png';
 end;
 
 function SessionViewMaxImageBytes: Integer;
