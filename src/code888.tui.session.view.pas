@@ -240,6 +240,19 @@ function SessionViewSlashRowMark(ASelected: Boolean): string;
 { slash 行选中后缀纯函数（'  ▸ '+名+描述；列超宽回空串不写行）。 }
 function SessionViewSlashSelSuffix(const AName, ADesc: string;
   ACol, AWidth: Integer): string;
+{ slash 命令名 fuzzy 命中绘制（命中字节反色，其余常规；返回写入列数；
+  与 TuiSession.WriteSlashName 旧内联逐字节一致；主题调用方注入）。 }
+function SessionViewWriteSlashName(ABuf: TBuffer; ARow, ACol: Integer;
+  const AName: string; const AHits: array of Integer;
+  const ATheme: TSessionTheme): Integer;
+{ slash 组+命令行块共享绘制（Overlay/内嵌菜单共用；组头 Dim，行选中
+  Text/Primary 反色否则常规，描述右对齐 Soft；返回推进后行号；
+  AWidth = 内容宽，ARowBase = 起始行，AHintRow = 排他下界）。 }
+function SessionViewSlashGroupRows(ABuf: TBuffer;
+  const AMatched: array of TSessionCommandMeta;
+  const AGroups: array of TSessionSlashGroup; ASelIdx: Integer;
+  const AFilter: string; AWidth, ARowBase, AHintRow: Integer;
+  const ATheme: TSessionTheme): Integer;
 { todo 空态/全成/溢出文本纯函数（与旧内联逐字节一致；截断仍由调用方单点执行）。 }
 function SessionViewTodoEmptyText: string;
 function SessionViewTodoDoneText(ATotal: Integer): string;
@@ -897,6 +910,99 @@ begin
   Result := '  ▸ ' + AName + '  ' + ADesc;
   if ACol + System.Length(Result) >= AWidth then
     Result := '';
+end;
+
+function SessionViewWriteSlashName(ABuf: TBuffer; ARow, ACol: Integer;
+  const AName: string; const AHits: array of Integer;
+  const ATheme: TSessionTheme): Integer;
+var
+  LSeg: string;
+  LI, LPrev, LByte: Integer;
+begin
+  Result := 0;
+  LPrev := 1;
+  for LI := 0 to System.Length(AHits) - 1 do
+  begin
+    LByte := AHits[LI];
+    if LByte < LPrev then
+      Continue;
+    if LByte > LPrev then
+    begin
+      LSeg := System.Copy(AName, LPrev, LByte - LPrev);
+      ABuf.SetString(ACol, ARow, LSeg, ThemeStyleText(ATheme));
+      Inc(ACol, System.Length(LSeg));
+      Inc(Result, System.Length(LSeg));
+    end;
+    LSeg := System.Copy(AName, LByte, 1);
+    ABuf.SetString(ACol, ARow, LSeg, StyleInverted(ThemeStyleText(ATheme)));
+    Inc(ACol, System.Length(LSeg));
+    Inc(Result, System.Length(LSeg));
+    LPrev := LByte + 1;
+  end;
+  if LPrev <= System.Length(AName) then
+  begin
+    LSeg := System.Copy(AName, LPrev, System.Length(AName) - LPrev + 1);
+    ABuf.SetString(ACol, ARow, LSeg, ThemeStyleText(ATheme));
+    Inc(Result, System.Length(LSeg));
+  end;
+end;
+
+function SessionViewSlashGroupRows(ABuf: TBuffer;
+  const AMatched: array of TSessionCommandMeta;
+  const AGroups: array of TSessionSlashGroup; ASelIdx: Integer;
+  const AFilter: string; AWidth, ARowBase, AHintRow: Integer;
+  const ATheme: TSessionTheme): Integer;
+var
+  LHits: array[0..7] of Integer;
+  LI, LK, LCol: Integer;
+  LText, LName, LDesc: string;
+  LStyle: TStyle;
+  LGroup: TSessionSlashGroup;
+begin
+  Result := ARowBase;
+  LK := 0;
+  for LI := 0 to System.Length(AGroups) - 1 do
+  begin
+    LGroup := AGroups[LI];
+    if Result >= AHintRow then
+      Break;
+    ABuf.SetString(0, Result,
+      TuiSlashGroupTitleText(LGroup, AWidth), ThemeStyleDim(ATheme));
+    Inc(Result);
+    while (LK < System.Length(AMatched)) and
+      (AMatched[LK].Group = LGroup) do
+    begin
+      if Result >= AHintRow then
+        Break;
+      LName := AMatched[LK].Name;
+      if LK = ASelIdx then
+        LStyle := StyleFgBg(ATheme.Text, ATheme.Primary)
+      else
+        LStyle := ThemeStyleText(ATheme);
+      LCol := 0;
+      ABuf.SetString(LCol, Result, SessionViewSlashRowMark(LK = ASelIdx),
+        LStyle);
+      LCol := LCol + 2;
+      ABuf.SetString(LCol, Result, AMatched[LK].Icon + ' ', LStyle);
+      LCol := LCol + System.Length(AMatched[LK].Icon) + 1;
+      if LK = ASelIdx then
+        ABuf.SetString(LCol, Result, LName, LStyle)
+      else if TuiSlashMatch(AFilter, LName, LHits) then
+        LCol := LCol + SessionViewWriteSlashName(ABuf, Result, LCol,
+          LName, LHits, ATheme)
+      else
+        ABuf.SetString(LCol, Result, LName, LStyle);
+      LCol := LCol + System.Length(LName);
+      if TuiSlashDescFits(LCol, AMatched[LK].Desc, AWidth, LK = ASelIdx) then
+      begin
+        LDesc := TuiSlashDescClipped(AMatched[LK].Desc, LCol, AWidth);
+        ABuf.SetString(AWidth - System.Length(LDesc), Result, LDesc,
+          ThemeStyleSoft(ATheme));
+      end;
+      Inc(LK);
+      Inc(Result);
+    end;
+  end;
 end;
 
 function SessionViewTodoEmptyText: string;

@@ -4634,18 +4634,11 @@ procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 var
   LFilter: string;
-  LHits: array[0..7] of Integer;
   LMatched: array of TSessionCommandMeta;
   LGroups: array of TSessionSlashGroup;
-  LI, LK: Integer;
   LRowBase, LTopRow, LHintRow: Integer;
   LText: string;
-  LStyle: TStyle;
-  LGroup: TSessionSlashGroup;
   LSelIdx: Integer;
-  LName: string;
-  LCol: Integer;
-  LDesc: string;
 begin
   BuildSlashList(LMatched, LGroups, LSelIdx);
   LFilter := FState.Slash.Filter;
@@ -4662,56 +4655,10 @@ begin
   end
   else
   begin
-    LK := 0;
-    for LI := 0 to System.Length(LGroups) - 1 do
-    begin
-      LGroup := LGroups[LI];
-      if LRowBase >= LHintRow then
-        Break;
-      { 组头单源见 slash 切面（GroupTitleText 纯函数）。 }
-      LText := TuiSlashGroupTitleText(LGroup, ALayout.Scrollback.Width);
-      ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
-      Inc(LRowBase);
-      while (LK < System.Length(LMatched)) and
-        (LMatched[LK].Group = LGroup) do
-      begin
-        if LRowBase >= LHintRow then
-          Break;
-        LName := LMatched[LK].Name;
-        if LK = LSelIdx then
-          LStyle := StyleFgBg(FTheme.Text, FTheme.Primary)
-        else
-          LStyle := ThemeStyleText(FTheme);
-        LCol := 0;
-        { 行前缀单源见 session.view（SlashRowMark 纯函数：选中 '▸ ' 否则两空格）。 }
-        ABuf.SetString(LCol, LRowBase,
-          SessionViewSlashRowMark(LK = LSelIdx), LStyle);
-        LCol := LCol + 2;
-        ABuf.SetString(LCol, LRowBase, LMatched[LK].Icon + ' ', LStyle);
-        LCol := LCol + System.Length(LMatched[LK].Icon) + 1;
-        if LK = LSelIdx then
-          ABuf.SetString(LCol, LRowBase, LName, LStyle)
-        else if TuiSlashMatch(LFilter, LName, LHits) then
-        begin
-          LCol := LCol + WriteSlashName(ABuf, LRowBase, LCol, LName, LHits);
-          LCol := LCol + 0;
-        end
-        else
-          ABuf.SetString(LCol, LRowBase, LName, LStyle);
-        LCol := LCol + System.Length(LName);
-        { 描述右对齐判定/裁剪单源见 slash 切面（选中行不显描述）。 }
-        if TuiSlashDescFits(LCol, LMatched[LK].Desc,
-          ALayout.Scrollback.Width, LK = LSelIdx) then
-        begin
-          LDesc := TuiSlashDescClipped(LMatched[LK].Desc, LCol,
-            ALayout.Scrollback.Width);
-          ABuf.SetString(ALayout.Scrollback.Width - System.Length(LDesc),
-            LRowBase, LDesc, ThemeStyleSoft(FTheme));
-        end;
-        Inc(LK);
-        Inc(LRowBase);
-      end;
-    end;
+    { 组+命令行块单源见 session.view（SlashGroupRows 共享绘制；
+      Overlay 与内嵌菜单同构，仅宽/行号不同）。 }
+    LRowBase := SessionViewSlashGroupRows(ABuf, LMatched, LGroups, LSelIdx,
+      LFilter, ALayout.Scrollback.Width, LRowBase, LHintRow, FTheme);
   end;
   { 提示行（文本单源见 slash 切面）。 }
   if LRowBase <= LHintRow then
@@ -4733,18 +4680,12 @@ end;
 procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LFilter: string;
-  LHits: array[0..7] of Integer;
   LMatched: array of TSessionCommandMeta;
   LGroups: array of TSessionSlashGroup;
-  LI, LK: Integer;
   LRowBase, LTopRow, LHintRow: Integer;
   LText: string;
-  LStyle: TStyle;
-  LGroup: TSessionSlashGroup;
   LSelIdx: Integer;
-  LName: string;
   LCol: Integer;
-  LDesc: string;
 begin
   if not FState.Composer.SlashMode then
     Exit;
@@ -4780,57 +4721,10 @@ begin
   end
   else
   begin
-    LK := 0;
-    for LI := 0 to System.Length(LGroups) - 1 do
-    begin
-      LGroup := LGroups[LI];
-      { 组头（区高不足则停，余项不显示；文本单源见 slash 切面）。 }
-      if LRowBase >= LHintRow then
-        Break;
-      LText := TuiSlashGroupTitleText(LGroup, ALayout.Subview.Width);
-      ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
-      Inc(LRowBase);
-      { 组内命令 }
-      while (LK < System.Length(LMatched)) and (LMatched[LK].Group = LGroup) do
-      begin
-        if LRowBase >= LHintRow then
-          Break;
-        LName := LMatched[LK].Name;
-        if LK = LSelIdx then
-          LStyle := StyleFgBg(FTheme.Text, FTheme.Primary)
-        else
-          LStyle := ThemeStyleText(FTheme);
-        LCol := 0;
-        { 行前缀单源见 session.view（SlashRowMark 纯函数）。 }
-        ABuf.SetString(LCol, LRowBase,
-          SessionViewSlashRowMark(LK = LSelIdx), LStyle);
-        LCol := LCol + 2;
-        ABuf.SetString(LCol, LRowBase, LMatched[LK].Icon + ' ', LStyle);
-        LCol := LCol + System.Length(LMatched[LK].Icon) + 1;
-        { 命令名 + fuzzy 命中反色 }
-        if LK = LSelIdx then
-          ABuf.SetString(LCol, LRowBase, LName, LStyle)
-        else if TuiSlashMatch(LFilter, LName, LHits) then
-        begin
-          LCol := LCol + WriteSlashName(ABuf, LRowBase, LCol, LName, LHits);
-          LCol := LCol + 0;
-        end
-        else
-          ABuf.SetString(LCol, LRowBase, LName, LStyle);
-        LCol := LCol + System.Length(LName);
-        { 描述（宽裕时右对齐；选中行不显描述，单源见 slash 切面）。 }
-        if TuiSlashDescFits(LCol, LMatched[LK].Desc,
-          ALayout.Subview.Width, LK = LSelIdx) then
-        begin
-          LDesc := TuiSlashDescClipped(LMatched[LK].Desc, LCol,
-            ALayout.Subview.Width);
-          ABuf.SetString(ALayout.Subview.Width - System.Length(LDesc),
-            LRowBase, LDesc, ThemeStyleSoft(FTheme));
-        end;
-        Inc(LK);
-        Inc(LRowBase);
-      end;
-    end;
+    { 组+命令行块单源见 session.view（SlashGroupRows 共享绘制；
+      与 Overlay 同构，仅宽/行号不同）。 }
+    LRowBase := SessionViewSlashGroupRows(ABuf, LMatched, LGroups, LSelIdx,
+      LFilter, ALayout.Subview.Width, LRowBase, LHintRow, FTheme);
   end;
   { filter 行（子视图区顶行，固定可见；文本单源见 slash 切面）。 }
   LText := TuiSlashFilterText(LFilter);
@@ -5002,36 +4896,9 @@ end;
 { fuzzy 命中子串反色（write 分段；返回写过的列数） }
 function TuiSession.WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
   const AName: string; const AHits: array of Integer): Integer;
-var
-  LSeg: string;
-  LI, LPrev, LByte: Integer;
 begin
-  Result := 0;
-  LPrev := 1;
-  for LI := 0 to System.Length(AHits) - 1 do
-  begin
-    LByte := AHits[LI];
-    if LByte < LPrev then
-      Continue;
-    if LByte > LPrev then
-    begin
-      LSeg := System.Copy(AName, LPrev, LByte - LPrev);
-      ABuf.SetString(ACol, ARow, LSeg, ThemeStyleText(FTheme));
-      Inc(ACol, System.Length(LSeg));
-      Inc(Result, System.Length(LSeg));
-    end;
-    LSeg := System.Copy(AName, LByte, 1);
-    ABuf.SetString(ACol, ARow, LSeg, StyleInverted(ThemeStyleText(FTheme)));
-    Inc(ACol, System.Length(LSeg));
-    Inc(Result, System.Length(LSeg));
-    LPrev := LByte + 1;
-  end;
-  if LPrev <= System.Length(AName) then
-  begin
-    LSeg := System.Copy(AName, LPrev, System.Length(AName) - LPrev + 1);
-    ABuf.SetString(ACol, ARow, LSeg, ThemeStyleText(FTheme));
-    Inc(Result, System.Length(LSeg));
-  end;
+  { 绘制单源见 session.view（WriteSlashName 纯编排；本方法薄转发保调用面）。 }
+  Result := SessionViewWriteSlashName(ABuf, ARow, ACol, AName, AHits, FTheme);
 end;
 
 procedure TuiSession.Render(ABuf: TBuffer);
