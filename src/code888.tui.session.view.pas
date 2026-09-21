@@ -40,7 +40,8 @@ uses
   code888.tui.complete,
   code888.tui.statusproc,
   code888.tui.img,
-  code888.tui.app.view;
+  code888.tui.app.view,
+  code888.version;
 
 type
   { 会话门面类型转出口（与叶单元同 underlying 类型；session 接口保留
@@ -73,6 +74,7 @@ type
   TSessionDiffStats = code888.tui.tree.TuiDiffStats;
   TSessionKeybinds = code888.tui.keybinds.TKeybindMap;
   TSessionRootIds = code888.tui.tree.TuiRootIdArray;
+  TSessionTreeSpanArray = array of TTreeFoldSpan;
 
 procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
   out ABoxW, AX: Integer);
@@ -206,6 +208,51 @@ function SessionViewWorkbenchTopText(AWidth: Integer; AOptimizing: Boolean;
 function SessionViewWorkbenchBottomText(AWidth: Integer): string;
 { 切换条标签纯函数（[name]；与旧内联逐字节一致）。 }
 function SessionViewTabLabel(const AName: string): string;
+{ 折叠选项纯构造（行数/组上限 + 展开集；与 RenderViewport 旧内联逐字节一致）。 }
+function SessionViewFoldOptions(const AExpanded: array of Int64): TSessionFoldOptions;
+{ 树折叠 spans 纯构造（全根：摘要/折叠/终态；边框计数调用方另取；
+  const 树/折叠集/终态缓存零拷贝；ATurnActive 由调用方 TuiTurnActive 注入）。 }
+function SessionViewTreeFoldSpans(const ATree: TSessionResponseTree;
+  const AFoldIds: array of string; const ARootStates: array of TSessionReqState;
+  ATurnActive: Boolean; ASummaryWidth: Integer): TSessionTreeSpanArray;
+{ 边框行配对计数纯函数（未折叠根 ×2；窄屏缺失属近似，与旧内联一致）。 }
+function SessionViewChromeRows(const ASpans: array of TTreeFoldSpan): Integer;
+{ 状态行 X 区间纯函数（工作台态走容器内缩 2+Pad；裸行走 Status rect+Pad；
+  末端钳制不倒挂；与旧内联逐字节一致）。 }
+procedure SessionViewStatusSpan(const ALayout: TSessionLayout; AWorkbench: Boolean;
+  APad: Integer; out AX0, AXMax: Integer);
+{ 状态行主体+spinner 后缀纯函数（截断预留动画 7 列；动画关则无后缀）。 }
+function SessionViewStatusBodyText(const APreview, ASpin: string;
+  AAvail: Integer; AAnimOn: Boolean): string;
+{ 呼吸光标可见判定纯函数（文本+1 列仍在区间内；与旧内联逐字节一致）。 }
+function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolean;
+{ slash 行前缀纯函数（选中 '▸ ' 否则两空格；与旧内联逐字节一致）。 }
+function SessionViewSlashRowMark(ASelected: Boolean): string;
+{ slash 行选中后缀纯函数（'  ▸ '+名+描述；列超宽回空串不写行）。 }
+function SessionViewSlashSelSuffix(const AName, ADesc: string;
+  ACol, AWidth: Integer): string;
+{ todo 空态/全成/溢出文本纯函数（与旧内联逐字节一致；截断仍由调用方单点执行）。 }
+function SessionViewTodoEmptyText: string;
+function SessionViewTodoDoneText(ATotal: Integer): string;
+function SessionViewTodoMoreText(AMore: Integer): string;
+function SessionViewTodoRowText(const AStatus, APriority, AContent: string): string;
+function SessionViewTodoMoreAt(ARow, ABottom, ARemain: Integer): Boolean;
+{ plan 空态纯函数（与旧内联逐字节一致）。 }
+function SessionViewPlanEmptyText: string;
+{ 子代理视图空态/行文本纯函数（行按宽-2 截断；与旧内联逐字节一致）。 }
+function SessionViewSubagentEmptyText: string;
+function SessionViewSubagentRowText(const AName: string; AWidth: Integer): string;
+{ 侧栏行文本纯函数群（RenderSide 四面板共用；const 零拷贝）。
+  LineText = 空值回落 + 按宽截断（model/session/空工具占位共用）；
+  ToolRow = '▸ '+工具名按宽截断；
+  PanelFits = 面板剩余高整块容纳判定（Bottom-Row>=MinH）；
+  BudgetNextRow = Budget 面板后下一行（双行/单行/隐藏三态）；
+  SubagentMark = 状态点字形（● 运行/✗ 失败/○ 其余；样式留 hub 主题判定）。 }
+function SessionViewSideLineText(const S, AFallback: string; AWidth: Integer): string;
+function SessionViewToolRowText(const ATool: string; AWidth: Integer): string;
+function SessionViewSidePanelFits(ARow, ABottom: Integer): Boolean;
+function SessionViewSideBudgetNextRow(ATop, ASideH: Integer): Integer;
+function SessionViewSubagentMark(AStatus: TSubagentStatus): string;
 
 implementation
 
@@ -545,6 +592,65 @@ begin
       Result := LK;
 end;
 
+function SessionViewFoldOptions(const AExpanded: array of Int64): TSessionFoldOptions;
+var
+  LI: Integer;
+begin
+  Result := Default(TSessionFoldOptions);
+  Result.ToolResultRows := kFoldToolResultRows;
+  Result.GroupMax := kFoldGroupMax;
+  { 开放数组 → 动态数组逐元拷贝（FPC 开放数组不可整体赋值动态数组）。 }
+  System.SetLength(Result.Expanded, System.Length(AExpanded));
+  for LI := 0 to System.Length(AExpanded) - 1 do
+    Result.Expanded[LI] := AExpanded[LI];
+end;
+
+function SessionViewTreeFoldSpans(const ATree: TSessionResponseTree;
+  const AFoldIds: array of string; const ARootStates: array of TSessionReqState;
+  ATurnActive: Boolean; ASummaryWidth: Integer): TSessionTreeSpanArray;
+var
+  LK, LLastRoot, LEnd: Integer;
+begin
+  Result := nil;
+  LLastRoot := SessionViewLastRoot(ATree);
+  for LK := 0 to System.Length(ATree.Nodes) - 1 do
+    if ATree.Nodes[LK].Kind = rkRoot then
+    begin
+      System.SetLength(Result, System.Length(Result) + 1);
+      Result[System.Length(Result) - 1].BlockFrom :=
+        ATree.Nodes[LK].BlockFirst;
+      { 子树尾块：下一根前一节点 BlockLast（与会话 SubtreeLastBlock 同语义；
+        零块根倒置区间 → Collapsed 恒真，永不展框）。 }
+      LEnd := LK + 1;
+      while (LEnd < System.Length(ATree.Nodes)) and
+        (ATree.Nodes[LEnd].Kind <> rkRoot) do
+        Inc(LEnd);
+      Result[System.Length(Result) - 1].BlockTo :=
+        ATree.Nodes[LEnd - 1].BlockLast;
+      Result[System.Length(Result) - 1].Summary :=
+        ATree.Summary(LK, ASummaryWidth);
+      Result[System.Length(Result) - 1].Collapsed :=
+        SessionViewFoldContains(AFoldIds, ATree.Nodes[LK].Id) or
+        (Result[System.Length(Result) - 1].BlockTo <
+          Result[System.Length(Result) - 1].BlockFrom);
+      if (LK >= 0) and (LK < System.Length(ARootStates)) then
+        Result[System.Length(Result) - 1].State := ARootStates[LK]
+      else
+        Result[System.Length(Result) - 1].State :=
+          SessionViewRootReqState(ATree, LK, LLastRoot, ATurnActive);
+    end;
+end;
+
+function SessionViewChromeRows(const ASpans: array of TTreeFoldSpan): Integer;
+var
+  LI: Integer;
+begin
+  Result := 0;
+  for LI := 0 to System.Length(ASpans) - 1 do
+    if not ASpans[LI].Collapsed then
+      Inc(Result, 2);
+end;
+
 function SessionViewWorkbenchActive(const ALayout: TSessionLayout): Boolean;
 begin
   Result := (ALayout.Breakpoint <> bpNarrow) and
@@ -700,6 +806,136 @@ end;
 function SessionViewTabLabel(const AName: string): string;
 begin
   Result := '[' + AName + ']';
+end;
+
+procedure SessionViewStatusSpan(const ALayout: TSessionLayout; AWorkbench: Boolean;
+  APad: Integer; out AX0, AXMax: Integer);
+begin
+  if AWorkbench then
+  begin
+    AX0 := ALayout.Workbench.X + 2 + APad;
+    AXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2 - APad;
+  end
+  else
+  begin
+    AX0 := ALayout.Status.X + APad;
+    AXMax := ALayout.Status.X + ALayout.Status.Width - APad;
+  end;
+  if AXMax < AX0 then
+    AXMax := AX0;
+end;
+
+function SessionViewStatusBodyText(const APreview, ASpin: string;
+  AAvail: Integer; AAnimOn: Boolean): string;
+begin
+  Result := SessionViewStatusTruncated(APreview, AAvail);
+  if AAnimOn then
+    Result := Result + ' ' + ASpin;
+end;
+
+function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolean;
+begin
+  Result := System.Length(AText) + 1 < AAvail;
+end;
+
+function SessionViewSlashRowMark(ASelected: Boolean): string;
+begin
+  if ASelected then
+    Result := '▸ '
+  else
+    Result := '  ';
+end;
+
+function SessionViewSlashSelSuffix(const AName, ADesc: string;
+  ACol, AWidth: Integer): string;
+begin
+  Result := '  ▸ ' + AName + '  ' + ADesc;
+  if ACol + System.Length(Result) >= AWidth then
+    Result := '';
+end;
+
+function SessionViewTodoEmptyText: string;
+begin
+  Result := '暂无待办';
+end;
+
+function SessionViewTodoDoneText(ATotal: Integer): string;
+begin
+  Result := '✓ 全部完成（共' + IntToStr(ATotal) + '项）';
+end;
+
+function SessionViewTodoMoreText(AMore: Integer): string;
+begin
+  Result := '… +' + IntToStr(AMore) + ' more';
+end;
+
+function SessionViewTodoRowText(const AStatus, APriority, AContent: string): string;
+begin
+  Result := SessionViewTodoMark(AStatus) +
+    SessionViewTodoPriorityMark(APriority) + ' ' + AContent;
+end;
+
+function SessionViewTodoMoreAt(ARow, ABottom, ARemain: Integer): Boolean;
+begin
+  Result := (ARemain > 1) and (ARow = ABottom - 1);
+end;
+
+function SessionViewPlanEmptyText: string;
+begin
+  Result := '暂无计划（agent 调 plan 工具提交）';
+end;
+
+function SessionViewSubagentEmptyText: string;
+begin
+  Result := '无运行子代理';
+end;
+
+function SessionViewSubagentRowText(const AName: string; AWidth: Integer): string;
+begin
+  Result := AName;
+  if System.Length(Result) > AWidth - 2 then
+    Result := System.Copy(Result, 1, AWidth - 2);
+end;
+
+function SessionViewSideLineText(const S, AFallback: string; AWidth: Integer): string;
+begin
+  Result := S;
+  if Result = '' then
+    Result := AFallback;
+  if System.Length(Result) > AWidth then
+    Result := System.Copy(Result, 1, AWidth);
+end;
+
+function SessionViewToolRowText(const ATool: string; AWidth: Integer): string;
+begin
+  Result := '▸ ' + ATool;
+  if System.Length(Result) > AWidth then
+    Result := System.Copy(Result, 1, AWidth);
+end;
+
+function SessionViewSidePanelFits(ARow, ABottom: Integer): Boolean;
+begin
+  Result := ABottom - ARow >= CODE888_TUI_PANEL_MIN_H;
+end;
+
+function SessionViewSideBudgetNextRow(ATop, ASideH: Integer): Integer;
+begin
+  if ASideH >= CODE888_TUI_PANEL_MIN_H + 1 then
+    Result := ATop + 2
+  else if ASideH >= CODE888_TUI_PANEL_MIN_H then
+    Result := ATop + 1
+  else
+    Result := ATop;
+end;
+
+function SessionViewSubagentMark(AStatus: TSubagentStatus): string;
+begin
+  case AStatus of
+    ssRunning: Result := '●';
+    ssFailed: Result := '✗';
+  else
+    Result := '○';
+  end;
 end;
 
 end.

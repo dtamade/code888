@@ -3895,52 +3895,26 @@ end;
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LFold: TSessionFoldOptions;
-  LK: Integer;
-  LLastRoot, LW: Integer;
+  LW: Integer;
   LSpans: array of TTreeFoldSpan;
   LRow0: Int64;
   LShort, LStep, LI: Integer;
 begin
-  LFold := Default(TSessionFoldOptions);
-  LFold.ToolResultRows := kFoldToolResultRows;
-  LFold.GroupMax := kFoldGroupMax;
-  LFold.Expanded := FState.Fold.Expanded;
+  { 折叠选项单源见 session.view（FoldOptions 纯构造）。 }
+  LFold := SessionViewFoldOptions(FState.Fold.Expanded);
   { S22 树级折叠 + S46 请求窗：全根 spans（折叠根走摘要行，既有路径；
     展开根走边框；零块根永不展框）。纯派生，不动模型。 }
   if System.Length(FTree.Nodes) > 0 then
   begin
-    LSpans := nil;
-    FFollow.ChromeRows := 0;
-    { 尾根查找单源见 session.view（LastRoot 纯函数）。 }
-    LLastRoot := SessionViewLastRoot(FTree);
+    { 全根 spans 单源见 session.view（TreeFoldSpans 纯构造：摘要/折叠/终态）；
+      终态缓存本帧 Render 先填（UpdateNavRing），此处同读。 }
     LW := ALayout.Scrollback.Width - 8;
     if LW < 16 then
       LW := 16;
-    for LK := 0 to System.Length(FTree.Nodes) - 1 do
-      if FTree.Nodes[LK].Kind = rkRoot then
-      begin
-        System.SetLength(LSpans, System.Length(LSpans) + 1);
-        LSpans[System.Length(LSpans) - 1].BlockFrom :=
-          FTree.Nodes[LK].BlockFirst;
-        LSpans[System.Length(LSpans) - 1].BlockTo :=
-          SubtreeLastBlock(LK);
-        LSpans[System.Length(LSpans) - 1].Summary :=
-          FTree.Summary(LK, LW);
-        { 折叠成员判定单源见 session.view（FoldContains 纯函数）。 }
-        LSpans[System.Length(LSpans) - 1].Collapsed :=
-          SessionViewFoldContains(FState.Fold.Tree, FTree.Nodes[LK].Id) or
-          (LSpans[System.Length(LSpans) - 1].BlockTo <
-            LSpans[System.Length(LSpans) - 1].BlockFrom);
-        { D3 单源：请求窗与导航环终态同推导（本帧缓存，Render 先填） }
-        if (LK >= 0) and (LK < System.Length(FNav.RootStates)) then
-          LSpans[System.Length(LSpans) - 1].State := FNav.RootStates[LK]
-        else
-          LSpans[System.Length(LSpans) - 1].State :=
-            RootReqState(LK, LLastRoot);
-        { 边框行配对计数（顶+底；窄屏/裁剪的个别缺失属近似，折叠洞同类） }
-        if not LSpans[System.Length(LSpans) - 1].Collapsed then
-          Inc(FFollow.ChromeRows, 2);
-      end;
+    LSpans := SessionViewTreeFoldSpans(FTree, FState.Fold.Tree,
+      FNav.RootStates, TuiTurnActive(FState.Status.State), LW);
+    { 边框行配对计数单源见 session.view（ChromeRows 纯函数：未折叠根 ×2）。 }
+    FFollow.ChromeRows := SessionViewChromeRows(LSpans);
     LFold.TreeSpans := LSpans;
   end
   else
@@ -3958,9 +3932,8 @@ begin
         ALayout.Scrollback.Height);
       if (LShort <= 0) or (LRow0 <= 0) then
         Break;
-      LStep := LShort;
-      if Int64(LStep) > LRow0 then
-        LStep := Integer(LRow0);
+      { 收敛步单源见 session.state（ConvergeStep 纯函数：短缺钳制不越头）。 }
+      LStep := SessionFollowConvergeStep(LShort, LRow0);
       LRow0 := LRow0 - LStep;
       FFollow.Slack := FFollow.Slack + LStep;
     end;
@@ -3987,8 +3960,6 @@ end;
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
   每面板最小高（标题+1 行），放不下整块隐藏；数据 = TTuiStatusInfo + TTuiSideExt；单源 CODE888_TUI_PANEL_MIN_H }
 procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
-const
-  kPanelMinH = CODE888_TUI_PANEL_MIN_H;
 var
   LX, LY: Integer;
   LText: string;
@@ -4000,56 +3971,48 @@ begin
     Exit;
   LX := ALayout.Side.X;
   LY := ALayout.Side.Y;
-  { Budget：占位条（▓░░ 按 BudgetPct） }
-  if ALayout.Side.Height >= kPanelMinH then
+  { Budget：占位条（▓░░ 按 BudgetPct）；标题/后行单源见 session.view。 }
+  if ALayout.Side.Height >= CODE888_TUI_PANEL_MIN_H then
   begin
     { 面板标题单源见 session.view（PanelTitleText 纯函数）。 }
     LText := SessionViewPanelTitleText(' Budget ', ALayout.Side.Width);
     ABuf.SetString(LX, LY, LText, ThemeStyleFocus(FTheme));
-    if ALayout.Side.Height >= kPanelMinH + 1 then
+    if ALayout.Side.Height >= CODE888_TUI_PANEL_MIN_H + 1 then
     begin
       { 预算占位条单源见 app.status（TuiBudgetBar 纯构造）。 }
       LText := TuiBudgetBar(FState.Status.BudgetPct, ALayout.Side.Width);
       ABuf.SetString(LX, LY + 1, LText, ThemeStyleDim(FTheme));
-      LRow := LY + 2;
-    end
-    else
-      LRow := LY + 1;
-  end
-  else
-    LRow := LY;
+    end;
+  end;
+  { 后行单源见 session.view（BudgetNextRow 纯函数：双行/单行/隐藏三态）。 }
+  LRow := SessionViewSideBudgetNextRow(LY, ALayout.Side.Height);
   { Context：model / session / root }
-  if ALayout.Side.Bottom - LRow >= kPanelMinH then
+  if SessionViewSidePanelFits(LRow, ALayout.Side.Bottom) then
   begin
     LText := SessionViewPanelTitleText(' Context ', ALayout.Side.Width);
     ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
     LRow := LRow + 1;
-    LText := FState.Side.Model;
-    if LText = '' then
-      LText := 'model —';
-    if System.Length(LText) > ALayout.Side.Width then
-      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    { 行文本单源见 session.view（SideLineText 纯函数：空值回落+按宽截断）。 }
+    LText := SessionViewSideLineText(FState.Side.Model, 'model —',
+      ALayout.Side.Width);
     ABuf.SetString(LX, LRow, LText, ThemeStyleText(FTheme));
     LRow := LRow + 1;
-    LText := FState.Status.SessionId;
-    if LText = '' then
-      LText := 'session —';
-    if System.Length(LText) > ALayout.Side.Width then
-      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    { 行文本单源见 session.view（SideLineText 纯函数）。 }
+    LText := SessionViewSideLineText(FState.Status.SessionId, 'session —',
+      ALayout.Side.Width);
     ABuf.SetString(LX, LRow, LText, ThemeStyleDim(FTheme));
     LRow := LRow + 1;
   end;
-  { Tools：RecentTools 列表（面板高不够则整块隐藏） }
-  if ALayout.Side.Bottom - LRow >= kPanelMinH then
+  { Tools：RecentTools 列表（面板高不够则整块隐藏；容纳判定单源见 session.view）。 }
+  if SessionViewSidePanelFits(LRow, ALayout.Side.Bottom) then
   begin
     LText := SessionViewPanelTitleText(' Tools ', ALayout.Side.Width);
     ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
     LRow := LRow + 1;
     if System.Length(FState.Side.RecentTools) = 0 then
     begin
-      LText := '▸ —';
-      if System.Length(LText) > ALayout.Side.Width then
-        LText := System.Copy(LText, 1, ALayout.Side.Width);
+      { 空占位单源见 session.view（SideLineText 纯函数）。 }
+      LText := SessionViewSideLineText('', '▸ —', ALayout.Side.Width);
       ABuf.SetString(LX, LRow, LText, ThemeStyleDim(FTheme));
     end
     else
@@ -4057,16 +4020,15 @@ begin
       begin
         if LRow >= ALayout.Side.Bottom then
           Break;
-        LText := '▸ ' + LTool;
-        if System.Length(LText) > ALayout.Side.Width then
-          LText := System.Copy(LText, 1, ALayout.Side.Width);
+        { 工具行单源见 session.view（ToolRowText 纯函数）。 }
+        LText := SessionViewToolRowText(LTool, ALayout.Side.Width);
         ABuf.SetString(LX, LRow, LText, ThemeStyleText(FTheme));
         LRow := LRow + 1;
       end;
   end;
-  { Subagents：第 4 面板（VIEWS.md §3.2；空态整块隐藏） }
+  { Subagents：第 4 面板（VIEWS.md §3.2；空态整块隐藏；容纳判定单源见 session.view） }
   if System.Length(FState.Side.Subagents) > 0 then
-    if ALayout.Side.Bottom - LRow >= kPanelMinH then
+    if SessionViewSidePanelFits(LRow, ALayout.Side.Bottom) then
     begin
       LText := SessionViewPanelTitleText(' Subagents ', ALayout.Side.Width);
       ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
@@ -4091,19 +4053,15 @@ var
   LDur: string;
   LMaxName: Integer;
 begin
+  { 字形单源见 session.view（SubagentMark 纯函数）；样式留 hub 主题判定。 }
+  LText := SessionViewSubagentMark(ASub.Status);
   case ASub.Status of
-    ssRunning: begin
-      LText := '●';
+    ssRunning:
       LStyle := ThemeStyleFocus(FTheme);
-    end;
-    ssFailed: begin
-      LText := '✗';
+    ssFailed:
       LStyle := StyleFg(FTheme.Err);
-    end;
-    else begin
-      LText := '○';
+    else
       LStyle := ThemeStyleDim(FTheme);
-    end;
   end;
   ABuf.SetString(AX, ARow, LText, LStyle);
   { 耗时单源见 session.view（SubagentElapsedSec 纯函数）。 }
@@ -4191,23 +4149,18 @@ begin
   { 预览 + 工作台后缀单源见 session.view（StatusWBText 纯函数）。 }
   LText := StatusLinePreview;
   if LWB then
-  begin
     LText := SessionViewStatusWBText(LText);
-    LX0 := ALayout.Workbench.X + 2 + LPad;
-    LXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2 - LPad;
+  { X 区间单源见 session.view（StatusSpan 纯函数：两态几何 + 末端钳制）。 }
+  SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
+  if LWB then
+  begin
     { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底）：
       S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行 }
     ABuf.FillRect(TRect.Make(LX0, ALayout.Status.Y,
       LXMax - LX0, 1), ' ', StyleFgBg(FTheme.Soft, FTheme.Surface));
   end
   else
-  begin
-    LX0 := ALayout.Status.X + LPad;
-    LXMax := ALayout.Status.X + ALayout.Status.Width - LPad;
     ABuf.ClearRect(ALayout.Status);
-  end;
-  if LXMax < LX0 then
-    LXMax := LX0;
   { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标。
     S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏）。
     门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）。 }
@@ -4222,11 +4175,11 @@ begin
   end
   else
     LStyle := ThemeStyleDim(FTheme);
-  { 主体截断单源见 session.view（StatusTruncated 纯函数：预留动画 7 列）。 }
-  LText := SessionViewStatusTruncated(LText, LXMax - LX0);
-  if SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
-     TuiTurnActive(FState.Status.State)) then
-    LText := LText + ' ' + LSpin;
+  { 主体+后缀单源见 session.view（StatusBodyText 纯函数：截断预留动画 7 列，
+    动画开追加 ' '+spinner）。 }
+  LText := SessionViewStatusBodyText(LText, LSpin, LXMax - LX0,
+    SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
+      TuiTurnActive(FState.Status.State)));
   ABuf.SetString(LX0, ALayout.Status.Y, LText, LStyle);
   { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
   if SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
@@ -4239,8 +4192,8 @@ begin
       ABuf.SetString(LX0 + LBandPos, ALayout.Status.Y,
         System.Copy(LText, LBandPos + 1, LEnd - LBandPos),
         ThemeStyleFocus(FTheme));
-    { 呼吸光标后缀（预算 1 行；最后写） }
-    if System.Length(LText) + 1 < LXMax - LX0 then
+    { 呼吸光标后缀（预算 1 行；最后写；可见判定单源见 session.view）。 }
+    if SessionViewStatusCursorOn(LText, LXMax - LX0) then
       ABuf.SetString(LX0 + System.Length(LText),
         ALayout.Status.Y, '▍',
         StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
@@ -4495,7 +4448,7 @@ var
   LRow: Integer;
   LText, LTitle: string;
   LS: TSubtreeStats;
-  LHitN, LH: Integer;
+  LHitN: Integer;
 begin
   if FState.Modal.Root = '' then
     Exit;
@@ -4508,13 +4461,11 @@ begin
   if FState.Modal.SearchOpen then
   begin
     LHitN := System.Length(FModalCache.SearchHits);
-    LH := LHitN;
-    if LH > kModalSearchMaxHits then
-      LH := kModalSearchMaxHits;
-    if LH < 1 then
-      LH := 1;   { 0 命中 → 'no matches' 空态占位行 }
-    LBoxH := 4 + LH;
-    LY := BottomBox(ALayout, 56, LBoxH).Y;
+    { 框高/底锚单源见 session.export（RowsShown/BoxH/BottomY 纯函数；
+      0 命中 → 1 行 'no matches' 空态占位）。 }
+    LBoxH := SessionExportModalBoxH(LHitN, kModalSearchMaxHits);
+    LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
+      ALayout.Scrollback.Y, LBoxH);
     LRow := LY;
     { 标题/查询行单源见 session.export（SearchTitle/QueryLine 纯函数）。 }
     LTitle := SessionExportSearchTitle(FState.Modal.Root, FState.Modal.Search);
@@ -4555,7 +4506,7 @@ begin
     Inc(LRow);
     { 动作栏：0 命中时 [jump] dim（不可跳），[close] 恒可 }
     LText := ' [jump]  [close] ';
-    if LHitN = 0 then
+    if not SessionExportModalJumpOn(LHitN) then
       ABuf.SetString(LX + 1, LRow, LText,
         StyleFgBg(FTheme.Dim, FTheme.Surface))
     else
@@ -4571,17 +4522,13 @@ begin
     if FState.Modal.DiffResult then
     begin
       LHitN := System.Length(FModalCache.DiffItems);
-      LH := LHitN;
-      if LH > 8 then
-        LH := 8;
-      if LH < 1 then
-        LH := 1;
-      LBoxH := 4 + LH;
-      LY := ALayout.Scrollback.Bottom - LBoxH - 1;
-      if LY < ALayout.Scrollback.Y then
-        LY := ALayout.Scrollback.Y;
+      { 框高/底锚单源见 session.export（8 行封顶；空态 1 行 'no differences'）。 }
+      LBoxH := SessionExportModalBoxH(LHitN, 8);
+      LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
+        ALayout.Scrollback.Y, LBoxH);
       LRow := LY;
-      LTitle := ' diff 左 ⇄ 右';
+      { 结果标题单源见 session.export（DiffResultTitle 纯函数）。 }
+      LTitle := SessionExportDiffResultTitle;
       if System.Length(LTitle) > LBoxW - 2 then
         LTitle := ClipToWidth(LTitle, LBoxW - 2);
       ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
@@ -4627,17 +4574,13 @@ begin
     else
     begin
       LHitN := System.Length(FModalCache.DiffCands);
-      LH := LHitN;
-      if LH > 8 then
-        LH := 8;
-      if LH < 1 then
-        LH := 1;
-      LBoxH := 4 + LH;
-      LY := ALayout.Scrollback.Bottom - LBoxH - 1;
-      if LY < ALayout.Scrollback.Y then
-        LY := ALayout.Scrollback.Y;
+      { 框高/底锚单源见 session.export（8 行封顶；空态 1 行 'no targets'）。 }
+      LBoxH := SessionExportModalBoxH(LHitN, 8);
+      LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
+        ALayout.Scrollback.Y, LBoxH);
       LRow := LY;
-      LTitle := ' diff · 选择对比根';
+      { 候选标题单源见 session.export（DiffPickerTitle 纯函数）。 }
+      LTitle := SessionExportDiffPickerTitle;
       if System.Length(LTitle) > LBoxW - 2 then
         LTitle := ClipToWidth(LTitle, LBoxW - 2);
       ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
@@ -4650,7 +4593,9 @@ begin
       end
       else
       begin
-        ABuf.SetString(LX + 1, LRow, '> ' + IntToStr(LHitN) + ' 候选',
+        { 候选计数行单源见 session.export（CandCountText 纯函数）。 }
+        ABuf.SetString(LX + 1, LRow,
+          SessionExportDiffCandCountText(LHitN),
           StyleFgBg(FTheme.Dim, FTheme.Surface));
         Inc(LRow);
         { 候选行单源见 session.export（DiffCandRow 纯函数；截断口径不变）。 }
@@ -4687,7 +4632,8 @@ begin
   LBoxH := LSub + 4;                        { 标题 + 节点 + 统计脚注 + 分隔 + 动作 }
   LY := BottomBox(ALayout, 56, LBoxH).Y;
   LRow := LY;
-  LTitle := ' dialog ' + FState.Modal.Root;
+  { 对话标题单源见 session.export（DialogTitle 纯函数）。 }
+  LTitle := SessionExportDialogTitle(FState.Modal.Root);
   if System.Length(LTitle) > LBoxW - 2 then
     LTitle := ClipToWidth(LTitle, LBoxW - 2);
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
@@ -4782,16 +4728,10 @@ begin
         else
           LStyle := ThemeStyleText(FTheme);
         LCol := 0;
-        if LK = LSelIdx then
-        begin
-          ABuf.SetString(LCol, LRowBase, '▸ ', LStyle);
-          LCol := LCol + 2;
-        end
-        else
-        begin
-          ABuf.SetString(LCol, LRowBase, '  ', LStyle);
-          LCol := LCol + 2;
-        end;
+        { 行前缀单源见 session.view（SlashRowMark 纯函数：选中 '▸ ' 否则两空格）。 }
+        ABuf.SetString(LCol, LRowBase,
+          SessionViewSlashRowMark(LK = LSelIdx), LStyle);
+        LCol := LCol + 2;
         ABuf.SetString(LCol, LRowBase, LMatched[LK].Icon + ' ', LStyle);
         LCol := LCol + System.Length(LMatched[LK].Icon) + 1;
         if LK = LSelIdx then
@@ -4906,17 +4846,10 @@ begin
         else
           LStyle := ThemeStyleText(FTheme);
         LCol := 0;
-        { ▸ 或缩进 + 图标 }
-        if LK = LSelIdx then
-        begin
-          ABuf.SetString(LCol, LRowBase, '▸ ', LStyle);
-          LCol := LCol + 2;
-        end
-        else
-        begin
-          ABuf.SetString(LCol, LRowBase, '  ', LStyle);
-          LCol := LCol + 2;
-        end;
+        { 行前缀单源见 session.view（SlashRowMark 纯函数）。 }
+        ABuf.SetString(LCol, LRowBase,
+          SessionViewSlashRowMark(LK = LSelIdx), LStyle);
+        LCol := LCol + 2;
         ABuf.SetString(LCol, LRowBase, LMatched[LK].Icon + ' ', LStyle);
         LCol := LCol + System.Length(LMatched[LK].Icon) + 1;
         { 命令名 + fuzzy 命中反色 }
@@ -4952,9 +4885,10 @@ begin
   LCol := System.Length(LText);
   if (LSelIdx >= 0) and (LSelIdx < System.Length(LMatched)) then
   begin
-    LText := '  ▸ ' + LMatched[LSelIdx].Name + '  ' +
-      LMatched[LSelIdx].Desc;
-    if LCol + System.Length(LText) < ALayout.Subview.Width then
+    { 选中后缀单源见 session.view（SlashSelSuffix 纯函数；超宽回空串）。 }
+    LText := SessionViewSlashSelSuffix(LMatched[LSelIdx].Name,
+      LMatched[LSelIdx].Desc, LCol, ALayout.Subview.Width);
+    if LText <> '' then
       ABuf.SetString(LCol, ALayout.Subview.Top, LText,
         ThemeStyleSoft(FTheme));
   end;
@@ -4998,9 +4932,8 @@ begin
   LRow := ALayout.Subview.Top;
   if System.Length(FState.Todo) = 0 then
   begin
-    LText := '暂无待办';
-    if System.Length(LText) > ALayout.Subview.Width then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    { 空态文本单源见 session.view（TodoEmptyText 纯函数）。 }
+    LText := ClipToWidth(SessionViewTodoEmptyText, ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
     Exit;
   end;
@@ -5009,9 +4942,10 @@ begin
   LOpen := SessionViewTodoOpenCount(FState.Todo);
   if LOpen = 0 then
   begin
-    LText := '✓ 全部完成（共' + IntToStr(System.Length(FState.Todo)) + '项）';
-    if System.Length(LText) > ALayout.Subview.Width then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    { 全成文本单源见 session.view（TodoDoneText 纯函数）。 }
+    LText := ClipToWidth(
+      SessionViewTodoDoneText(System.Length(FState.Todo)),
+      ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
     Exit;
   end;
@@ -5021,22 +4955,20 @@ begin
     if LRow >= ALayout.Subview.Bottom then
       Break;
     LMore := System.Length(FState.Todo) - LI;
-    if (LMore > 1) and (LRow = ALayout.Subview.Bottom - 1) then
+    { 末行让位判定/文本单源见 session.view（TodoMoreAt/MoreText 纯函数）。 }
+    if SessionViewTodoMoreAt(LRow, ALayout.Subview.Bottom, LMore) then
     begin
-      { 末行让位溢出提示 }
-      LText := '… +' + IntToStr(LMore) + ' more';
-      if System.Length(LText) > ALayout.Subview.Width then
-        LText := System.Copy(LText, 1, ALayout.Subview.Width);
+      LText := ClipToWidth(SessionViewTodoMoreText(LMore),
+        ALayout.Subview.Width);
       ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
         ThemeStyleDim(FTheme));
       Break;
     end;
     LStyle := SessionViewTodoStyle(FState.Todo[LI].Status, FTheme);
-    LText := SessionViewTodoMark(FState.Todo[LI].Status) +
-      SessionViewTodoPriorityMark(FState.Todo[LI].Priority) + ' ' +
-      FState.Todo[LI].Content;
-    if System.Length(LText) > ALayout.Subview.Width then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    { 行文本单源见 session.view（TodoRowText 纯函数：标记+优先级+内容）。 }
+    LText := ClipToWidth(SessionViewTodoRowText(FState.Todo[LI].Status,
+      FState.Todo[LI].Priority, FState.Todo[LI].Content),
+      ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, LStyle);
     { B4：选中行 X 列画 ❯（该列本为空，内容零位移） }
     if LI = FTodoSel.Sel then
@@ -5055,9 +4987,8 @@ begin
   LRow := ALayout.Subview.Top;
   if FState.Plan = '' then
   begin
-    LText := '暂无计划（agent 调 plan 工具提交）';
-    if System.Length(LText) > ALayout.Subview.Width then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    { 空态文本单源见 session.view（PlanEmptyText 纯函数）。 }
+    LText := ClipToWidth(SessionViewPlanEmptyText, ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
     Exit;
   end;
@@ -5095,9 +5026,8 @@ begin
   LRow := ALayout.Subview.Top;
   if System.Length(FState.Side.Subagents) = 0 then
   begin
-    LText := '无运行子代理';
-    if System.Length(LText) > ALayout.Subview.Width then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    { 空态文本单源见 session.view（SubagentEmptyText 纯函数）。 }
+    LText := ClipToWidth(SessionViewSubagentEmptyText, ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
     Exit;
   end;
@@ -5105,9 +5035,9 @@ begin
   begin
     if LRow >= ALayout.Subview.Bottom then
       Break;
-    LText := FState.Side.Subagents[LI].Name;
-    if System.Length(LText) > ALayout.Subview.Width - 2 then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width - 2);
+    { 行文本单源见 session.view（SubagentRowText 纯函数：按宽-2 截断）。 }
+    LText := SessionViewSubagentRowText(FState.Side.Subagents[LI].Name,
+      ALayout.Subview.Width);
     ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
       ThemeStyleText(FTheme));
     Inc(LRow);

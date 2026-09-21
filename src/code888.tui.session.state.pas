@@ -282,6 +282,8 @@ function SessionFollowRowMax(ATotalRows, AChromeRows, ASlack: Int64;
 { 世代切换清余量（换代或无边框 → 余量清零；调用方随后落新世代）。 }
 procedure SessionFollowNewGen(var AAnchor: TSessionFollowAnchor;
   AGen: Int64; AHasChrome: Boolean);
+{ 跟随收敛步纯函数（短缺钳制锚点不越头；与 RenderViewport 旧内联逐字节一致）。 }
+function SessionFollowConvergeStep(AShortfall: Integer; ARow0: Int64): Integer;
 { 未读装配初值（双零）。 }
 procedure SessionUnseenInit(var AUnseen: TSessionUnseen);
 { 未读落账（follow 消费增量；fixed 累计；调用方整体落账）。 }
@@ -769,6 +771,13 @@ begin
   if (AGen <> AAnchor.Gen) or (not AHasChrome) then
     AAnchor.Slack := 0;
   AAnchor.Gen := AGen;
+end;
+
+function SessionFollowConvergeStep(AShortfall: Integer; ARow0: Int64): Integer;
+begin
+  Result := AShortfall;
+  if Int64(Result) > ARow0 then
+    Result := Integer(ARow0);
 end;
 
 procedure SessionUnseenInit(var AUnseen: TSessionUnseen);

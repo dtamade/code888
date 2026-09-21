@@ -94,6 +94,21 @@ function SessionExportSearchTitle(const ARootId, AQuery: string): string;
 function SessionExportSearchQueryLine(const AQuery: string; AHitN: Integer): string;
 function SessionExportDiffStatsLine(const AStats: TuiDiffStats): string;
 function SessionExportSubtreeFooterText(const AStats: TSubtreeStats): string;
+{ 模态列表几何纯函数群（RenderModal 三段共用；const 零拷贝）。
+  RowsShown = 命中/候选/记录行数钳制（cap 封顶，下限 1 空态占位行）；
+  BoxH = 框高（4 + 行数：标题/查询+统计/分隔+动作）；
+  BottomY = 底锚 Y（Bottom-H-1，上缘钳制）；
+  JumpOn = 跳转动作可用（HitN>0；调用方据此选 style，主题判定留 hub）；
+  DialogTitle/DiffResultTitle/DiffPickerTitle/CandCountText = 各段静态标题
+  （未截断原文，截断仍由调用方 ClipToWidth 单点执行）。 }
+function SessionExportModalRowsShown(AHitN, ACap: Integer): Integer;
+function SessionExportModalBoxH(AHitN, ACap: Integer): Integer;
+function SessionExportModalBottomY(AScrollBottom, AScrollY, ABoxH: Integer): Integer;
+function SessionExportModalJumpOn(AHitN: Integer): Boolean;
+function SessionExportDialogTitle(const ARootId: string): string;
+function SessionExportDiffResultTitle: string;
+function SessionExportDiffPickerTitle: string;
+function SessionExportDiffCandCountText(ACandN: Integer): string;
 
 implementation
 
@@ -393,6 +408,52 @@ begin
   ACache.DiffCands := nil;
   ACache.DiffItems := nil;
   ACache.DiffStats := Default(TuiDiffStats);
+end;
+
+function SessionExportModalRowsShown(AHitN, ACap: Integer): Integer;
+begin
+  Result := AHitN;
+  if Result > ACap then
+    Result := ACap;
+  if Result < 1 then
+    Result := 1;
+end;
+
+function SessionExportModalBoxH(AHitN, ACap: Integer): Integer;
+begin
+  Result := 4 + SessionExportModalRowsShown(AHitN, ACap);
+end;
+
+function SessionExportModalBottomY(AScrollBottom, AScrollY, ABoxH: Integer): Integer;
+begin
+  Result := AScrollBottom - ABoxH - 1;
+  if Result < AScrollY then
+    Result := AScrollY;
+end;
+
+function SessionExportModalJumpOn(AHitN: Integer): Boolean;
+begin
+  Result := AHitN > 0;
+end;
+
+function SessionExportDialogTitle(const ARootId: string): string;
+begin
+  Result := ' dialog ' + ARootId;
+end;
+
+function SessionExportDiffResultTitle: string;
+begin
+  Result := ' diff 左 ⇄ 右';
+end;
+
+function SessionExportDiffPickerTitle: string;
+begin
+  Result := ' diff · 选择对比根';
+end;
+
+function SessionExportDiffCandCountText(ACandN: Integer): string;
+begin
+  Result := '> ' + IntToStr(ACandN) + ' 候选';
 end;
 
 end.
