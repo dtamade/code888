@@ -78,6 +78,22 @@ function SessionExportDiffJumpNode(const AItems: array of TuiDiffItem;
   const 树零拷贝）。 }
 function SessionExportDiffItems(const ATree: TResponseTree; ALeft,
   ARight: Integer; out AStats: TuiDiffStats): TSessionModalDiffArray;
+{ 模态行组装纯函数群（RenderModal 四段共用；const 树/模型零拷贝只读；
+  返回未截断原文，截断口径仍由调用方 ClipToWidth 单点执行）。
+  NodeRow = 搜索命中/普通节点共用映射（❯/▸/✔/thinking + tok 后缀）；
+  DiffRow = 对比结果行（=/−/+ 前缀 + ✗ + tok 后缀）；
+  DiffCandRow = 对比候选行（❯ 首行 + 工具数/✗ 后缀）；
+  SearchTitle/QueryLine/DiffStatsLine/FooterLine = 各段标题行。 }
+function SessionExportNodeRowText(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ANode: Integer): string;
+function SessionExportDiffRowText(const ATree: TResponseTree;
+  const AItem: TuiDiffItem): string;
+function SessionExportDiffCandRowText(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ANode: Integer): string;
+function SessionExportSearchTitle(const ARootId, AQuery: string): string;
+function SessionExportSearchQueryLine(const AQuery: string; AHitN: Integer): string;
+function SessionExportDiffStatsLine(const AStats: TuiDiffStats): string;
+function SessionExportSubtreeFooterText(const AStats: TSubtreeStats): string;
 
 implementation
 
@@ -279,6 +295,96 @@ begin
   System.SetLength(Result, ATree.NodeCount);
   AStats := TuiDiffSubtree(ATree, ALeft, ARight, Result);
   System.SetLength(Result, AStats.Total);
+end;
+
+function SessionExportNodeRowText(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ANode: Integer): string;
+begin
+  case ATree.Nodes[ANode].Kind of
+    rkRoot:
+      Result := '❯ ' + AModel.BlockAt(
+        ATree.Nodes[ANode].BlockFirst).Lines[0].Chars;
+    rkTool:
+      begin
+        Result := '  ▸ ' + ATree.Nodes[ANode].ToolName;
+        if ATree.Nodes[ANode].Failed then
+          Result := Result + ' · ✗';
+      end;
+    rkFinal:
+      Result := '  ✔ reply';
+  else
+    Result := '  · thinking';
+  end;
+  if ATree.Nodes[ANode].TokensUsed > 0 then
+    Result := Result + ' · ' +
+      FormatTokensCompact(ATree.Nodes[ANode].TokensUsed) + ' tok';
+end;
+
+function SessionExportDiffRowText(const ATree: TResponseTree;
+  const AItem: TuiDiffItem): string;
+begin
+  case AItem.Op of
+    doKeep: Result := '= ▸ ';
+    doDrop: Result := '- ▸ ';
+    doAdd: Result := '+ ▸ ';
+  end;
+  Result := Result + AItem.ToolName;
+  if not AItem.Ok then
+    Result := Result + ' · ✗';
+  if ATree.Nodes[AItem.Node].TokensUsed > 0 then
+    Result := Result + ' · ' +
+      FormatTokensCompact(ATree.Nodes[AItem.Node].TokensUsed) + ' tok';
+end;
+
+function SessionExportDiffCandRowText(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ANode: Integer): string;
+var
+  LS: TSubtreeStats;
+begin
+  LS := SubtreeStats(ATree, ANode);
+  Result := '❯ ' + AModel.BlockAt(
+    ATree.Nodes[ANode].BlockFirst).Lines[0].Chars;
+  if LS.Tools > 0 then
+    Result := Result + ' · ' + IntToStr(LS.Tools) + ' 工具';
+  if LS.FailedTools > 0 then
+    Result := Result + ' · ✗';
+end;
+
+function SessionExportSearchTitle(const ARootId, AQuery: string): string;
+begin
+  Result := ' search ' + ARootId;
+  if AQuery <> '' then
+    Result := Result + ' · ' + AQuery;
+end;
+
+function SessionExportSearchQueryLine(const AQuery: string; AHitN: Integer): string;
+begin
+  Result := '> ' + AQuery;
+  if AQuery <> '' then
+    Result := Result + ' · ' + IntToStr(AHitN) + ' 命中';
+end;
+
+function SessionExportDiffStatsLine(const AStats: TuiDiffStats): string;
+begin
+  Result := IntToStr(AStats.Total) + ' 步';
+  if AStats.Kept > 0 then
+    Result := Result + ' · ' + IntToStr(AStats.Kept) + ' 同';
+  if AStats.Dropped > 0 then
+    Result := Result + ' · ' + IntToStr(AStats.Dropped) + ' 删';
+  if AStats.Added > 0 then
+    Result := Result + ' · ' + IntToStr(AStats.Added) + ' 增';
+end;
+
+function SessionExportSubtreeFooterText(const AStats: TSubtreeStats): string;
+begin
+  Result := IntToStr(AStats.Nodes - 1) + ' 响应';
+  if AStats.Tools > 0 then
+    Result := Result + ' · ' + IntToStr(AStats.Tools) + ' 工具';
+  if AStats.FailedTools > 0 then
+    Result := Result + '（' + IntToStr(AStats.FailedTools) + ' 失败）';
+  if AStats.TokensUsed > 0 then
+    Result := Result + ' · ' + FormatTokensCompact(AStats.TokensUsed) + ' tok';
+  Result := Result + ' · ' + IntToStr(AStats.BlockCount) + ' 块';
 end;
 
 procedure SessionModalCacheInit(var ACache: TSessionModalCache);

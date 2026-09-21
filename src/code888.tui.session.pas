@@ -4559,16 +4559,13 @@ begin
     LBoxH := 4 + LH;
     LY := BottomBox(ALayout, 56, LBoxH).Y;
     LRow := LY;
-    LTitle := ' search ' + FState.Modal.Root;
-    if FState.Modal.Search <> '' then
-      LTitle := LTitle + ' · ' + FState.Modal.Search;
+    { 标题/查询行单源见 session.export（SearchTitle/QueryLine 纯函数）。 }
+    LTitle := SessionExportSearchTitle(FState.Modal.Root, FState.Modal.Search);
     if System.Length(LTitle) > LBoxW - 2 then
       LTitle := ClipToWidth(LTitle, LBoxW - 2);
     ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
     Inc(LRow);
-    LText := '> ' + FState.Modal.Search;
-    if FState.Modal.Search <> '' then
-      LText := LText + ' · ' + IntToStr(LHitN) + ' 命中';
+    LText := SessionExportSearchQueryLine(FState.Modal.Search, LHitN);
     ABuf.SetString(LX + 1, LRow, LText,
       StyleFgBg(FTheme.Dim, FTheme.Surface));
     Inc(LRow);
@@ -4580,33 +4577,12 @@ begin
     end
     else
     begin
-      { 命中区（新写循环，不复用普通节点循环；镜像断行守卫：末行留分隔/动作栏） }
+      { 命中行单源见 session.export（NodeRow 纯函数；截断口径不变）。 }
       LK := 0;
       while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
       begin
-        case FTree.Nodes[FModalCache.SearchHits[LK]].Kind of
-          rkRoot:
-            begin
-              LText := '❯ ' + FModel.BlockAt(
-                FTree.Nodes[FModalCache.SearchHits[LK]].BlockFirst).Lines[0].Chars;
-              if System.Length(LText) > LBoxW - 2 then
-                LText := ClipToWidth(LText, LBoxW - 2);
-            end;
-          rkTool:
-            begin
-              LText := '  ▸ ' + FTree.Nodes[FModalCache.SearchHits[LK]].ToolName;
-              if FTree.Nodes[FModalCache.SearchHits[LK]].Failed then
-                LText := LText + ' · ✗';
-            end;
-          rkFinal:
-            LText := '  ✔ reply';
-          else
-            LText := '  · thinking'
-        end;
-        if FTree.Nodes[FModalCache.SearchHits[LK]].TokensUsed > 0 then
-          LText := LText + ' · ' +
-            FormatTokensCompact(FTree.Nodes[FModalCache.SearchHits[LK]].TokensUsed) +
-            ' tok';
+        LText := SessionExportNodeRowText(FTree, FModel,
+          FModalCache.SearchHits[LK]);
         if System.Length(LText) > LBoxW - 2 then
           LText := ClipToWidth(LText, LBoxW - 2);
         if FState.Modal.SearchSel = LK then
@@ -4653,13 +4629,8 @@ begin
         LTitle := ClipToWidth(LTitle, LBoxW - 2);
       ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
       Inc(LRow);
-      LText := IntToStr(FModalCache.DiffStats.Total) + ' 步';
-      if FModalCache.DiffStats.Kept > 0 then
-        LText := LText + ' · ' + IntToStr(FModalCache.DiffStats.Kept) + ' 同';
-      if FModalCache.DiffStats.Dropped > 0 then
-        LText := LText + ' · ' + IntToStr(FModalCache.DiffStats.Dropped) + ' 删';
-      if FModalCache.DiffStats.Added > 0 then
-        LText := LText + ' · ' + IntToStr(FModalCache.DiffStats.Added) + ' 增';
+      { 统计行单源见 session.export（DiffStatsLine 纯函数）。 }
+      LText := SessionExportDiffStatsLine(FModalCache.DiffStats);
       ABuf.SetString(LX + 1, LRow, LText,
         StyleFgBg(FTheme.Dim, FTheme.Surface));
       Inc(LRow);
@@ -4671,21 +4642,11 @@ begin
       end
       else
       begin
+        { 差异行单源见 session.export（DiffRow 纯函数；截断口径不变）。 }
         LK := 0;
         while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
         begin
-          case FModalCache.DiffItems[LK].Op of
-            doKeep: LText := '= ▸ ';
-            doDrop: LText := '- ▸ ';
-            doAdd:  LText := '+ ▸ ';
-          end;
-          LText := LText + FModalCache.DiffItems[LK].ToolName;
-          if not FModalCache.DiffItems[LK].Ok then
-            LText := LText + ' · ✗';
-          if FTree.Nodes[FModalCache.DiffItems[LK].Node].TokensUsed > 0 then
-            LText := LText + ' · ' +
-              FormatTokensCompact(FTree.Nodes[FModalCache.DiffItems[LK].Node].TokensUsed) +
-              ' tok';
+          LText := SessionExportDiffRowText(FTree, FModalCache.DiffItems[LK]);
           if System.Length(LText) > LBoxW - 2 then
             LText := ClipToWidth(LText, LBoxW - 2);
           if FState.Modal.DiffResSel = LK then
@@ -4735,16 +4696,12 @@ begin
         ABuf.SetString(LX + 1, LRow, '> ' + IntToStr(LHitN) + ' 候选',
           StyleFgBg(FTheme.Dim, FTheme.Surface));
         Inc(LRow);
+        { 候选行单源见 session.export（DiffCandRow 纯函数；截断口径不变）。 }
         LK := 0;
         while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
         begin
-          LS := SubtreeStats(FTree, FModalCache.DiffCands[LK]);
-          LText := '❯ ' + FModel.BlockAt(
-            FTree.Nodes[FModalCache.DiffCands[LK]].BlockFirst).Lines[0].Chars;
-          if LS.Tools > 0 then
-            LText := LText + ' · ' + IntToStr(LS.Tools) + ' 工具';
-          if LS.FailedTools > 0 then
-            LText := LText + ' · ✗';
+          LText := SessionExportDiffCandRowText(FTree, FModel,
+            FModalCache.DiffCands[LK]);
           if System.Length(LText) > LBoxW - 2 then
             LText := ClipToWidth(LText, LBoxW - 2);
           if FState.Modal.DiffSel = LK then
@@ -4782,28 +4739,8 @@ begin
   begin
     if LRow >= LY + LBoxH - 2 then
       Break;
-    case FTree.Nodes[LNodes[LI]].Kind of
-      rkRoot:
-        begin
-          LText := '❯ ' + FModel.BlockAt(
-            FTree.Nodes[LNodes[LI]].BlockFirst).Lines[0].Chars;
-          if System.Length(LText) > LBoxW - 2 then
-            LText := ClipToWidth(LText, LBoxW - 2);
-        end;
-      rkTool:
-        begin
-          LText := '  ▸ ' + FTree.Nodes[LNodes[LI]].ToolName;
-          if FTree.Nodes[LNodes[LI]].Failed then
-            LText := LText + ' · ✗';
-        end;
-      rkFinal:
-        LText := '  ✔ reply';
-      else
-        LText := '  · thinking'
-    end;
-    if FTree.Nodes[LNodes[LI]].TokensUsed > 0 then
-      LText := LText + ' · ' +
-        FormatTokensCompact(FTree.Nodes[LNodes[LI]].TokensUsed) + ' tok';
+    { 节点行单源见 session.export（NodeRow 纯函数；截断口径不变）。 }
+    LText := SessionExportNodeRowText(FTree, FModel, LNodes[LI]);
     if System.Length(LText) > LBoxW - 2 then
       LText := ClipToWidth(LText, LBoxW - 2);
     ABuf.SetString(LX + 1, LRow, LText,
@@ -4813,14 +4750,8 @@ begin
   { S42 统计脚注：『N 响应 · K 工具（F 失败）· M tok · B 块』；N=Nodes−1 与
     B 块恒显、工具/失败/tok 零值省略（裁决 R2）；口径与 Summary 一致 }
   LS := SubtreeStats(FTree, LRoot);
-  LText := IntToStr(LS.Nodes - 1) + ' 响应';
-  if LS.Tools > 0 then
-    LText := LText + ' · ' + IntToStr(LS.Tools) + ' 工具';
-  if LS.FailedTools > 0 then
-    LText := LText + '（' + IntToStr(LS.FailedTools) + ' 失败）';
-  if LS.TokensUsed > 0 then
-    LText := LText + ' · ' + FormatTokensCompact(LS.TokensUsed) + ' tok';
-  LText := LText + ' · ' + IntToStr(LS.BlockCount) + ' 块';
+  { 统计脚注单源见 session.export（FooterLine 纯函数；口径与 Summary 一致）。 }
+  LText := SessionExportSubtreeFooterText(LS);
   { 不按字节预裁（CJK 字节>cell，Copy 会切碎末位码点）；脚注 cell 宽 ≤ 框宽，
     超出交 SetString 按缓冲宽右截断兜底——与类内其它行一致 }
   ABuf.SetString(LX + 1, LRow, LText, StyleFgBg(FTheme.Dim, FTheme.Surface));
