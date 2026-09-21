@@ -295,6 +295,24 @@ function SessionViewModalActionStyle(AOn: Boolean;
 procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
   const ATitle: string; const ARowTexts: array of string;
   const AFooter, AAction: string; const ATheme: TSessionTheme);
+{ 模态搜索段整块绘制（标题/查询行/命中区/分隔/动作栏；行文批量传入；
+  与 RenderModal 搜索段旧内联逐字节一致；0 命中空态占位行内聚此处）。 }
+procedure SessionViewModalSearchRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
+  const ATitle, AQuery: string; ASel: Integer;
+  const ARowTexts: array of string; AJumpOn: Boolean;
+  const ATheme: TSessionTheme);
+{ 模态对比结果段整块绘制（标题/统计行/空差或差异行块/分隔/动作栏；
+  与 RenderModal 对比结果段旧内联逐字节一致）。 }
+procedure SessionViewModalDiffResultRender(ABuf: TBuffer;
+  LX, LY, LBoxW, LBoxH: Integer; const ATitle, AStatsLine: string;
+  ASel: Integer; const ARowTexts: array of string; ANoDiff: Boolean;
+  const ATheme: TSessionTheme);
+{ 模态对比候选段整块绘制（标题/空态或计数+候选行块/分隔/动作栏；
+  与 RenderModal 对比候选段旧内联逐字节一致）。 }
+procedure SessionViewModalDiffPickerRender(ABuf: TBuffer;
+  LX, LY, LBoxW, LBoxH: Integer; const ATitle, ACandCount: string;
+  ASel: Integer; const ARowTexts: array of string; ASelectOn: Boolean;
+  const ATheme: TSessionTheme);
 { todo 空态/全成/溢出文本纯函数（与旧内联逐字节一致；截断仍由调用方单点执行）。 }
 function SessionViewTodoEmptyText: string;
 function SessionViewTodoDoneText(ATotal: Integer): string;
@@ -1216,6 +1234,104 @@ begin
   if System.Length(LText) > LBoxW - 2 then
     LText := ClipToWidth(LText, LBoxW - 2);
   ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
+end;
+
+procedure SessionViewModalSearchRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
+  const ATitle, AQuery: string; ASel: Integer;
+  const ARowTexts: array of string; AJumpOn: Boolean;
+  const ATheme: TSessionTheme);
+var
+  LRow: Integer;
+  LText: string;
+begin
+  LRow := LY;
+  LText := ATitle;
+  if System.Length(LText) > LBoxW - 2 then
+    LText := ClipToWidth(LText, LBoxW - 2);
+  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, AQuery,
+    StyleFgBg(ATheme.Dim, ATheme.Surface));
+  Inc(LRow);
+  if System.Length(ARowTexts) = 0 then
+  begin
+    ABuf.SetString(LX + 1, LRow, 'no matches',
+      StyleFgBg(ATheme.Dim, ATheme.Surface));
+    Inc(LRow);
+  end
+  else
+    LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
+      ASel, ARowTexts, ATheme);
+  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, ' [jump]  [close] ',
+    SessionViewModalActionStyle(AJumpOn, ATheme));
+end;
+
+procedure SessionViewModalDiffResultRender(ABuf: TBuffer;
+  LX, LY, LBoxW, LBoxH: Integer; const ATitle, AStatsLine: string;
+  ASel: Integer; const ARowTexts: array of string; ANoDiff: Boolean;
+  const ATheme: TSessionTheme);
+var
+  LRow: Integer;
+  LText: string;
+begin
+  LRow := LY;
+  LText := ATitle;
+  if System.Length(LText) > LBoxW - 2 then
+    LText := ClipToWidth(LText, LBoxW - 2);
+  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, AStatsLine,
+    StyleFgBg(ATheme.Dim, ATheme.Surface));
+  Inc(LRow);
+  if ANoDiff then
+  begin
+    ABuf.SetString(LX + 1, LRow, 'no differences',
+      StyleFgBg(ATheme.Dim, ATheme.Surface));
+    Inc(LRow);
+  end
+  else
+    LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
+      ASel, ARowTexts, ATheme);
+  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, ' [jump]  [close] ',
+    SessionViewModalActionStyle(not ANoDiff, ATheme));
+end;
+
+procedure SessionViewModalDiffPickerRender(ABuf: TBuffer;
+  LX, LY, LBoxW, LBoxH: Integer; const ATitle, ACandCount: string;
+  ASel: Integer; const ARowTexts: array of string; ASelectOn: Boolean;
+  const ATheme: TSessionTheme);
+var
+  LRow: Integer;
+  LText: string;
+begin
+  LRow := LY;
+  LText := ATitle;
+  if System.Length(LText) > LBoxW - 2 then
+    LText := ClipToWidth(LText, LBoxW - 2);
+  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  if System.Length(ARowTexts) = 0 then
+  begin
+    ABuf.SetString(LX + 1, LRow, 'no targets',
+      StyleFgBg(ATheme.Dim, ATheme.Surface));
+    Inc(LRow);
+  end
+  else
+  begin
+    ABuf.SetString(LX + 1, LRow, ACandCount,
+      StyleFgBg(ATheme.Dim, ATheme.Surface));
+    Inc(LRow);
+    LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
+      ASel, ARowTexts, ATheme);
+  end;
+  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, ' [select]  [close] ',
+    SessionViewModalActionStyle(ASelectOn, ATheme));
 end;
 
 function SessionViewTodoEmptyText: string;

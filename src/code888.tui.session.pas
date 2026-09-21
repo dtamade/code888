@@ -4335,7 +4335,9 @@ begin
     Exit;
   BoxWidthX(ALayout, 56, 0, LBoxW, LX);
 
-  { S43 搜索模式：标题/查询行/命中区/分隔/动作栏；框高与节点数解耦 }
+  { S43 搜索模式：标题/查询行/命中区/分隔/动作栏；框高与节点数解耦。
+    整块单源见 session.view（ModalSearchRender 纯编排；行文经 export 批量
+    构造后传入；0 命中空态占位内聚此处）。 }
   if FState.Modal.SearchOpen then
   begin
     LHitN := System.Length(FModalCache.SearchHits);
@@ -4344,40 +4346,13 @@ begin
     LBoxH := SessionExportModalBoxH(LHitN, kModalSearchMaxHits);
     LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
       ALayout.Scrollback.Y, LBoxH);
-    LRow := LY;
-    { 标题/查询行单源见 session.export（SearchTitle/QueryLine 纯函数）。 }
-    LTitle := SessionExportSearchTitle(FState.Modal.Root, FState.Modal.Search);
-    if System.Length(LTitle) > LBoxW - 2 then
-      LTitle := ClipToWidth(LTitle, LBoxW - 2);
-    ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
-    Inc(LRow);
-    LText := SessionExportSearchQueryLine(FState.Modal.Search, LHitN);
-    ABuf.SetString(LX + 1, LRow, LText,
-      StyleFgBg(FTheme.Dim, FTheme.Surface));
-    Inc(LRow);
-    if LHitN = 0 then
-    begin
-      ABuf.SetString(LX + 1, LRow, 'no matches',
-        StyleFgBg(FTheme.Dim, FTheme.Surface));
-      Inc(LRow);
-    end
-    else
-    begin
-      { 命中行块单源：行文经 export 批量构造，绘制经 view ModalRows
-        （截断/选中/下缘钳制；与旧内联循环逐字节一致）。 }
-      LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
-        FState.Modal.SearchSel,
-        SessionExportSearchRowTexts(FTree, FModel,
-          FModalCache.SearchHits), FTheme);
-    end;
-    ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
-    Inc(LRow);
-    { 动作栏：0 命中时 [jump] dim（不可跳），[close] 恒可；
-      文本恒定，样式单源见 session.view（ModalActionStyle 纯函数）。 }
-    LText := ' [jump]  [close] ';
-    ABuf.SetString(LX + 1, LRow, LText,
-      SessionViewModalActionStyle(
-        SessionExportModalJumpOn(LHitN), FTheme));
+    SessionViewModalSearchRender(ABuf, LX, LY, LBoxW, LBoxH,
+      SessionExportSearchTitle(FState.Modal.Root, FState.Modal.Search),
+      SessionExportSearchQueryLine(FState.Modal.Search, LHitN),
+      FState.Modal.SearchSel,
+      SessionExportSearchRowTexts(FTree, FModel,
+        FModalCache.SearchHits),
+      SessionExportModalJumpOn(LHitN), FTheme);
     Exit;
   end;
 
@@ -4389,87 +4364,34 @@ begin
     if FState.Modal.DiffResult then
     begin
       LHitN := System.Length(FModalCache.DiffItems);
-      { 框高/底锚单源见 session.export（8 行封顶；空态 1 行 'no differences'）。 }
+      { 框高/底锚单源见 session.export（8 行封顶；空态 1 行 'no differences'）。
+        整块单源见 session.view（ModalDiffResultRender 纯编排）。 }
       LBoxH := SessionExportModalBoxH(LHitN, 8);
       LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
         ALayout.Scrollback.Y, LBoxH);
-      LRow := LY;
-      { 结果标题单源见 session.export（DiffResultTitle 纯函数）。 }
-      LTitle := SessionExportDiffResultTitle;
-      if System.Length(LTitle) > LBoxW - 2 then
-        LTitle := ClipToWidth(LTitle, LBoxW - 2);
-      ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
-      Inc(LRow);
-      { 统计行单源见 session.export（DiffStatsLine 纯函数）。 }
-      LText := SessionExportDiffStatsLine(FModalCache.DiffStats);
-      ABuf.SetString(LX + 1, LRow, LText,
-        StyleFgBg(FTheme.Dim, FTheme.Surface));
-      Inc(LRow);
-      { 空差判定单源见 session.export（ModalNoDiff 纯函数）。 }
-      if SessionExportModalNoDiff(FModalCache.DiffStats.Dropped,
-        FModalCache.DiffStats.Added) then
-      begin
-        ABuf.SetString(LX + 1, LRow, 'no differences',
-          StyleFgBg(FTheme.Dim, FTheme.Surface));
-        Inc(LRow);
-      end
-      else
-      begin
-        { 差异行块单源：行文经 export 批量构造，绘制经 view ModalRows。 }
-        LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
-          FState.Modal.DiffResSel,
-          SessionExportDiffRowTexts(FTree,
-            FModalCache.DiffItems), FTheme);
-      end;
-      ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
-      Inc(LRow);
-      LText := ' [jump]  [close] ';
-      { 空差时 [jump] dim 单源见 session.view（ModalActionStyle 纯函数）。 }
-      ABuf.SetString(LX + 1, LRow, LText,
-        SessionViewModalActionStyle(
-          not SessionExportModalNoDiff(FModalCache.DiffStats.Dropped,
-            FModalCache.DiffStats.Added), FTheme));
+      SessionViewModalDiffResultRender(ABuf, LX, LY, LBoxW, LBoxH,
+        SessionExportDiffResultTitle,
+        SessionExportDiffStatsLine(FModalCache.DiffStats),
+        FState.Modal.DiffResSel,
+        SessionExportDiffRowTexts(FTree, FModalCache.DiffItems),
+        SessionExportModalNoDiff(FModalCache.DiffStats.Dropped,
+          FModalCache.DiffStats.Added), FTheme);
     end
     else
     begin
       LHitN := System.Length(FModalCache.DiffCands);
-      { 框高/底锚单源见 session.export（8 行封顶；空态 1 行 'no targets'）。 }
+      { 框高/底锚单源见 session.export（8 行封顶；空态 1 行 'no targets'）。
+        整块单源见 session.view（ModalDiffPickerRender 纯编排）。 }
       LBoxH := SessionExportModalBoxH(LHitN, 8);
       LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
         ALayout.Scrollback.Y, LBoxH);
-      LRow := LY;
-      { 候选标题单源见 session.export（DiffPickerTitle 纯函数）。 }
-      LTitle := SessionExportDiffPickerTitle;
-      if System.Length(LTitle) > LBoxW - 2 then
-        LTitle := ClipToWidth(LTitle, LBoxW - 2);
-      ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
-      Inc(LRow);
-      if LHitN = 0 then
-      begin
-        ABuf.SetString(LX + 1, LRow, 'no targets',
-          StyleFgBg(FTheme.Dim, FTheme.Surface));
-        Inc(LRow);
-      end
-      else
-      begin
-        { 候选计数行单源见 session.export（CandCountText 纯函数）。 }
-        ABuf.SetString(LX + 1, LRow,
-          SessionExportDiffCandCountText(LHitN),
-          StyleFgBg(FTheme.Dim, FTheme.Surface));
-        Inc(LRow);
-        { 候选行块单源：行文经 export 批量构造，绘制经 view ModalRows。 }
-        LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
-          FState.Modal.DiffSel,
-          SessionExportDiffCandRowTexts(FTree, FModel,
-            FModalCache.DiffCands), FTheme);
-      end;
-      ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
-      Inc(LRow);
-      LText := ' [select]  [close] ';
-      { 0 候选时 [select] dim 单源见 session.view（ModalActionStyle）。 }
-      ABuf.SetString(LX + 1, LRow, LText,
-        SessionViewModalActionStyle(
-          SessionExportModalSelectOn(LHitN), FTheme));
+      SessionViewModalDiffPickerRender(ABuf, LX, LY, LBoxW, LBoxH,
+        SessionExportDiffPickerTitle,
+        SessionExportDiffCandCountText(LHitN),
+        FState.Modal.DiffSel,
+        SessionExportDiffCandRowTexts(FTree, FModel,
+          FModalCache.DiffCands),
+        SessionExportModalSelectOn(LHitN), FTheme);
     end;
     Exit;
   end;
