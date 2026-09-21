@@ -80,6 +80,25 @@ procedure TuiPickerDeleteShift(var AMetas: TSessionMetaArray;
 procedure TuiPickerRenameTitle(var AMetas: TSessionMetaArray;
   var ALowerTitles: TStringArray; AMetaIdx: Integer; const ANew: string;
   out ANeedRebuild: Boolean);
+{ 选择器标题五态纯函数（重命名/迁移/武装确认/失败瞬态/常规；const 零拷贝；
+  调用方按盒宽截断；语义与旧内联分支逐字节一致）。 }
+function TuiPickerTitleText(const AMetas: TSessionMetaArray;
+  const AFiltered: TSessionPickerIndexArray; ARenameMode: Boolean;
+  ARenameTarget: Integer; ARenameFail: Boolean; const ARenameId,
+  ARenameContent: string; AMoveMode: Boolean; AMoveTarget: Integer;
+  AMoveFail: Boolean; const AMoveId, AMoveContent: string;
+  AMoveWithChanges: Boolean; ADeleteArmSel: Integer; ADeleteFailHint: Boolean;
+  const AFilter: string; ASel: Integer): string;
+{ 组头标签纯映射（0 today / 1 yesterday / 2 this week / else older）。 }
+function TuiPickerGroupLabel(AGroup: Integer): string;
+{ 条目右侧元文本纯函数（计数· + 时间片；组0取12位5字符 else 取6位5字符；
+  与旧内联分支逐字节一致）。 }
+function TuiPickerMetaText(const AUpdatedAt: string; AMsgCount,
+  AGroup: Integer): string;
+{ 条目显示标题纯函数（空标题回落 Id；const 零拷贝）。 }
+function TuiPickerDisplayTitle(const AMetaTitle, AMetaId: string): string;
+{ 窗口顶钳制纯函数（越界收敛；调用方整体赋回）。 }
+function TuiPickerClampTop(ACurTop, ATotal, AVisRows: Integer): Integer;
 
 implementation
 
@@ -315,6 +334,89 @@ begin
   AData.DeleteFailHint := False;
   AData.PreviewId := '';
   AData.PreviewLines := nil;
+end;
+
+function TuiPickerTitleText(const AMetas: TSessionMetaArray;
+  const AFiltered: TSessionPickerIndexArray; ARenameMode: Boolean;
+  ARenameTarget: Integer; ARenameFail: Boolean; const ARenameId,
+  ARenameContent: string; AMoveMode: Boolean; AMoveTarget: Integer;
+  AMoveFail: Boolean; const AMoveId, AMoveContent: string;
+  AMoveWithChanges: Boolean; ADeleteArmSel: Integer; ADeleteFailHint: Boolean;
+  const AFilter: string; ASel: Integer): string;
+begin
+  if ARenameMode and (ARenameTarget >= 0) and
+    (ARenameTarget < System.Length(AMetas)) then
+  begin
+    if ARenameFail then
+      Result := ' rename failed '
+    else
+      Result := ' rename ';
+    Result := Result + ARenameId + ': ' + ARenameContent + '_';
+    Exit;
+  end;
+  if AMoveMode and (AMoveTarget >= 0) and
+    (AMoveTarget < System.Length(AMetas)) then
+  begin
+    if AMoveFail then
+      Result := ' move failed '
+    else
+      Result := ' move to dir ';
+    Result := Result + AMoveId + ': ' + AMoveContent + '_';
+    if AMoveWithChanges then
+      Result := Result + ' [x]changes(ctrl+t)';
+    Exit;
+  end;
+  if (ADeleteArmSel >= 0) and (ADeleteArmSel < System.Length(AFiltered)) then
+  begin
+    Result := ' delete ' +
+      AMetas[AFiltered[ADeleteArmSel]].Id + '? ctrl+d again ';
+    Exit;
+  end;
+  if ADeleteFailHint then
+    Exit(' delete failed ');
+  if System.Length(AFiltered) > 0 then
+    Result := ' sessions [filter=' + AFilter + '] ' +
+      IntToStr(ASel + 1) + '/' + IntToStr(System.Length(AFiltered)) + ' '
+  else
+    Result := ' sessions [filter=' + AFilter + '] no match ';
+end;
+
+function TuiPickerGroupLabel(AGroup: Integer): string;
+begin
+  case AGroup of
+    0: Result := ' today';
+    1: Result := ' yesterday';
+    2: Result := ' this week';
+  else
+    Result := ' older';
+  end;
+end;
+
+function TuiPickerMetaText(const AUpdatedAt: string; AMsgCount,
+  AGroup: Integer): string;
+begin
+  Result := IntToStr(AMsgCount) + '·';
+  if AGroup = 0 then
+    Result := Result + System.Copy(AUpdatedAt, 12, 5)
+  else
+    Result := Result + System.Copy(AUpdatedAt, 6, 5);
+end;
+
+function TuiPickerDisplayTitle(const AMetaTitle, AMetaId: string): string;
+begin
+  if AMetaTitle = '' then
+    Result := AMetaId
+  else
+    Result := AMetaTitle;
+end;
+
+function TuiPickerClampTop(ACurTop, ATotal, AVisRows: Integer): Integer;
+begin
+  Result := ACurTop;
+  if Result > ATotal - AVisRows then
+    Result := ATotal - AVisRows;
+  if Result < 0 then
+    Result := 0;
 end;
 
 end.

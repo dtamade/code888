@@ -1825,53 +1825,27 @@ begin
   LBoxW := LBox.Width;
   LX := LBox.X;
   LY := LBox.Y;
-  LTop := FPicker.ScrollTop;
-  if LTop > LTotal - kVisRows then
-    LTop := LTotal - kVisRows;
-  if LTop < 0 then
-    LTop := 0;
+  LTop := code888.tui.session.picker.TuiPickerClampTop(
+    FPicker.ScrollTop, LTotal, kVisRows);
   FPicker.ScrollTop := LTop;
   LBottom := LTop + kVisRows - 1;
-  { 标题行态：重命名输入 / 迁移输入 / 武装确认 / 失败瞬态 / 常规（过滤 +
-    计数 i/n）——锚 opencode 两段式删除「press again to confirm」+
-    DialogSessionRename + dialog-move-session；失败瞬态并显输入行尾
-    （保持模式可改后重试） }
-  if FRenameMode and (FRenameTarget >= 0) and
+  { 标题行态单源见 session.picker（TitleText 五态纯函数）。 }
+  if (FRenameTarget >= 0) and
     (FRenameTarget < System.Length(FPicker.Metas)) then
-  begin
-    if FRenameFailHint then
-      LTitle := ' rename failed '
-    else
-      LTitle := ' rename ';
-    LTitle := LTitle + FPicker.Metas[FRenameTarget].Id + ': ' +
-      string(FRenameEditor.Content) + '_';
-  end
-  else if FMoveMode and (FMoveTarget >= 0) and
-    (FMoveTarget < System.Length(FPicker.Metas)) then
-  begin
-    if FMoveFailHint then
-      LTitle := ' move failed '
-    else
-      LTitle := ' move to dir ';
-    LTitle := LTitle + FPicker.Metas[FMoveTarget].Id + ': ' +
-      string(FRenameEditor.Content) + '_';
-    if FMoveWithChanges then
-      LTitle := LTitle + ' [x]changes(ctrl+t)';
-    { K99：关态不占标题（默认行为零提示零回归）；开态明示可再切回 }
-  end
-  else if (FPicker.DeleteArmSel >= 0) and
-    (FPicker.DeleteArmSel < System.Length(FPicker.Filtered)) then
-    LTitle := ' delete ' +
-      FPicker.Metas[FPicker.Filtered[FPicker.DeleteArmSel]].Id +
-      '? ctrl+d again '
-  else if FPicker.DeleteFailHint then
-    LTitle := ' delete failed '
-  else if System.Length(FPicker.Filtered) > 0 then
-    LTitle := ' sessions [filter=' + FState.Recent.Filter + '] ' +
-      IntToStr(FState.Recent.Sel + 1) + '/' +
-      IntToStr(System.Length(FPicker.Filtered)) + ' '
+    LMeta := FPicker.Metas[FRenameTarget].Id
   else
-    LTitle := ' sessions [filter=' + FState.Recent.Filter + '] no match ';
+    LMeta := '';
+  if (FMoveTarget >= 0) and
+    (FMoveTarget < System.Length(FPicker.Metas)) then
+    LLeft := FPicker.Metas[FMoveTarget].Id
+  else
+    LLeft := '';
+  LTitle := code888.tui.session.picker.TuiPickerTitleText(FPicker.Metas,
+    FPicker.Filtered, FRenameMode, FRenameTarget, FRenameFailHint, LMeta,
+    string(FRenameEditor.Content), FMoveMode, FMoveTarget, FMoveFailHint,
+    LLeft, string(FRenameEditor.Content), FMoveWithChanges,
+    FPicker.DeleteArmSel, FPicker.DeleteFailHint, FState.Recent.Filter,
+    FState.Recent.Sel);
   LTitle := ClipToWidth(LTitle, LBoxW - 2);
   LRow := LY;
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
@@ -1887,14 +1861,8 @@ begin
       if (LDisp >= LTop) and (LDisp <= LBottom) and
         (LRow < ALayout.Scrollback.Bottom) then
       begin
-        case LG of
-          0: LLeft := ' today';
-          1: LLeft := ' yesterday';
-          2: LLeft := ' this week';
-        else
-          LLeft := ' older';
-        end;
-        ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleDim(FTheme));
+        { 组头标签单源见 session.picker（GroupLabel 纯映射）。 }
+        ABuf.SetString(LX + 2, LRow, code888.tui.session.picker.TuiPickerGroupLabel(LG), ThemeStyleDim(FTheme));
         Inc(LRow);
       end;
       Inc(LDisp);
@@ -1905,14 +1873,11 @@ begin
     if (LDisp >= LTop) and (LRow < ALayout.Scrollback.Bottom) then
     begin
       LIdx := FPicker.Filtered[LI];
-      LMeta := IntToStr(FPicker.Metas[LIdx].MessageCount) + '·';
-      if LG = 0 then
-        LMeta := LMeta + System.Copy(FPicker.Metas[LIdx].UpdatedAt, 12, 5)
-      else
-        LMeta := LMeta + System.Copy(FPicker.Metas[LIdx].UpdatedAt, 6, 5);
-      LLeft := FPicker.Metas[LIdx].Title;
-      if LLeft = '' then
-        LLeft := FPicker.Metas[LIdx].Id;
+      { 右侧元文本/显示标题单源见 session.picker（MetaText/DisplayTitle 纯函数）。 }
+      LMeta := code888.tui.session.picker.TuiPickerMetaText(
+        FPicker.Metas[LIdx].UpdatedAt, FPicker.Metas[LIdx].MessageCount, LG);
+      LLeft := code888.tui.session.picker.TuiPickerDisplayTitle(
+        FPicker.Metas[LIdx].Title, FPicker.Metas[LIdx].Id);
       { 单次显示宽截断：Meta 宽缓存一次，零重复测量，复用单源 ClipToWidth }
       LMetaW := Integer(StringDisplayWidth(LMeta));
       LXMeta := LX + 2 + (LBoxW - 4) - LMetaW;
