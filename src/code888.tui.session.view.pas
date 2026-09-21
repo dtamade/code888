@@ -289,6 +289,12 @@ function SessionViewModalRows(ABuf: TBuffer; LX, ARow, ABottomLimit, ABoxW,
   三段共用；可用判定由 export JumpOn/SelectOn/NoDiff 侧守）。 }
 function SessionViewModalActionStyle(AOn: Boolean;
   const ATheme: TSessionTheme): TStyle;
+{ 模态对话段整块绘制（标题/节点行块/统计脚注/分隔/动作栏；行文由 export
+  批量构造后传入，截断与样式内聚此处；与 RenderModal 对话段旧内联逐字节
+  一致；调用方只算节点集与盒几何）。 }
+procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
+  const ATitle: string; const ARowTexts: array of string;
+  const AFooter, AAction: string; const ATheme: TSessionTheme);
 { todo 空态/全成/溢出文本纯函数（与旧内联逐字节一致；截断仍由调用方单点执行）。 }
 function SessionViewTodoEmptyText: string;
 function SessionViewTodoDoneText(ATotal: Integer): string;
@@ -1184,6 +1190,32 @@ begin
     Result := ThemeStyleFocus(ATheme)
   else
     Result := StyleFgBg(ATheme.Dim, ATheme.Surface);
+end;
+
+procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
+  const ATitle: string; const ARowTexts: array of string;
+  const AFooter, AAction: string; const ATheme: TSessionTheme);
+var
+  LRow: Integer;
+  LText: string;
+begin
+  LRow := LY;
+  LText := ATitle;
+  if System.Length(LText) > LBoxW - 2 then
+    LText := ClipToWidth(LText, LBoxW - 2);
+  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW, -1,
+    ARowTexts, ATheme);
+  ABuf.SetString(LX + 1, LRow, AFooter,
+    StyleFgBg(ATheme.Dim, ATheme.Surface));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  LText := AAction;
+  if System.Length(LText) > LBoxW - 2 then
+    LText := ClipToWidth(LText, LBoxW - 2);
+  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
 end;
 
 function SessionViewTodoEmptyText: string;

@@ -2224,9 +2224,8 @@ procedure TuiSession.RebuildPickerFilter;
 var
   LN: Integer;
 begin
-  { K62：任意重过滤解除武装（两段式删除的取消路径之一） }
-  FPicker.DeleteArmSel := -1;
-  FPicker.DeleteFailHint := False;
+  { K62 武装解除单源见 session.picker（Disarm 纯面：清武装+清瞬态提示）。 }
+  SessionPickerDisarm(FPicker);
   { 小写列失步自愈（等长不变量；异常路径重建后继续） }
   if System.Length(FPicker.LowerIds) <> System.Length(FPicker.Metas) then
     RebuildPickerLowerCache;
@@ -2682,10 +2681,8 @@ begin
   if LNode < 0 then
     Exit;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
-  FState.Modal.Search := '';
-  FState.Modal.SearchSel := 0;
-  FState.Modal.SearchOpen := False;
-  FState.Modal.Sel := kModalActSearch;
+  { 搜索态复位单源见 session.state（SearchClose 纯面；与旧内联四赋值一致）。 }
+  SessionModalSearchClose(FState.Modal);
   ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
   ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
@@ -2733,11 +2730,9 @@ begin
   if LNode < 0 then
     Exit;
   LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
-  FState.Modal.DiffOpen := False;
-  FState.Modal.DiffResult := False;
-  FState.Modal.DiffSel := 0;
-  FState.Modal.DiffResSel := 0;
-  FState.Modal.Sel := kModalActDiff;
+  { 对比态复位单源见 session.state（DiffClose 纯面；与旧内联五赋值一致；
+    候选/记录缓存清零留此）。 }
+  SessionModalDiffClose(FState.Modal);
   System.SetLength(FModalCache.DiffCands, 0);
   System.SetLength(FModalCache.DiffItems, 0);
   ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
@@ -4483,35 +4478,16 @@ begin
   LSub := FTree.SubtreeOf(LRoot, LNodes);
   LBoxH := LSub + 4;                        { 标题 + 节点 + 统计脚注 + 分隔 + 动作 }
   LY := BottomBox(ALayout, 56, LBoxH).Y;
-  LRow := LY;
-  { 对话标题单源见 session.export（DialogTitle 纯函数）。 }
-  LTitle := SessionExportDialogTitle(FState.Modal.Root);
-  if System.Length(LTitle) > LBoxW - 2 then
-    LTitle := ClipToWidth(LTitle, LBoxW - 2);
-  ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
-  Inc(LRow);
-  { 节点行块单源：行文经 export 批量构造，绘制经 view ModalRows
-    （无选中，ASel = -1；与旧内联 for 循环逐字节一致）。 }
-  LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW, -1,
-    SessionExportDialogRowTexts(FTree, FModel, LNodes, LSub), FTheme);
-  { S42 统计脚注：『N 响应 · K 工具（F 失败）· M tok · B 块』；N=Nodes−1 与
-    B 块恒显、工具/失败/tok 零值省略（裁决 R2）；口径与 Summary 一致 }
+  { 对话段整块单源见 session.view（ModalDialogRender 纯编排：标题/行块/
+    脚注/分隔/动作；行文/脚注/动作经 export 批量构造后传入）。
+    S42 脚注口径与 Summary 一致；CJK 脚注不预裁交 SetString 右截断兜底。 }
   LS := SubtreeStats(FTree, LRoot);
-  { 统计脚注单源见 session.export（FooterLine 纯函数；口径与 Summary 一致）。 }
-  LText := SessionExportSubtreeFooterText(LS);
-  { 不按字节预裁（CJK 字节>cell，Copy 会切碎末位码点）；脚注 cell 宽 ≤ 框宽，
-    超出交 SetString 按缓冲宽右截断兜底——与类内其它行一致 }
-  ABuf.SetString(LX + 1, LRow, LText, StyleFgBg(FTheme.Dim, FTheme.Surface));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
-  Inc(LRow);
-  { 动作栏（选中高亮；Enter 执行；失败子树多「locate ✗」项）；
-    文本构造单源见 session.export（ModalActionText 纯函数）。 }
-  LText := SessionExportModalActionText(FState.Modal.Sel, ModalActCount,
-    kActionNames);
-  if System.Length(LText) > LBoxW - 2 then
-    LText := ClipToWidth(LText, LBoxW - 2);
-  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
+  SessionViewModalDialogRender(ABuf, LX, LY, LBoxW, LBoxH,
+    SessionExportDialogTitle(FState.Modal.Root),
+    SessionExportDialogRowTexts(FTree, FModel, LNodes, LSub),
+    SessionExportSubtreeFooterText(LS),
+    SessionExportModalActionText(FState.Modal.Sel, ModalActCount,
+      kActionNames), FTheme);
 end;
 
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
