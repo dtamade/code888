@@ -3096,28 +3096,26 @@ begin
       ; { 非模态域 → 落后续共享键路 }
     mkoSearchAppend:
       begin
-        FState.Modal.Search := FState.Modal.Search +
-          UTF8EncodeToStr(AEv.Ch);
-        FState.Modal.SearchSel := 0;
+        { 查询改字单源见 session.state（SearchAppend 纯面：累积+选中回 0）。 }
+        SessionModalSearchAppend(FState.Modal, UTF8EncodeToStr(AEv.Ch));
         RebuildModalSearchHits;
         Exit(0);
       end;
     mkoSearchBackspace:
       begin
-        FState.Modal.Search := System.Copy(FState.Modal.Search, 1,
-          System.Length(FState.Modal.Search) - 1);
-        FState.Modal.SearchSel := 0;
+        { 删尾单源见 session.state（SearchBackspace 纯面）。 }
+        SessionModalSearchBackspace(FState.Modal);
         RebuildModalSearchHits;
         Exit(0);
       end;
     mkoSearchUp:
       begin
-        Dec(FState.Modal.SearchSel);
+        SessionModalSearchMove(FState.Modal, -1);
         Exit(0);
       end;
     mkoSearchDown:
       begin
-        Inc(FState.Modal.SearchSel);
+        SessionModalSearchMove(FState.Modal, 1);
         Exit(0);
       end;
     mkoSearchJump:
@@ -3127,22 +3125,19 @@ begin
       end;
     mkoSearchClose:
       begin
-        { Esc 两段式第一段：关搜索回动作栏（选中落 search） }
-        FState.Modal.Search := '';
-        FState.Modal.SearchSel := 0;
-        FState.Modal.SearchOpen := False;
-        FState.Modal.Sel := kModalActSearch;
+        { Esc 两段式第一段：关搜索回动作栏单源见 session.state（SearchClose）。 }
+        SessionModalSearchClose(FState.Modal);
         System.SetLength(FModalCache.SearchHits, 0);
         Exit(0);
       end;
     mkoDiffResUp:
       begin
-        Dec(FState.Modal.DiffResSel);
+        SessionModalDiffResMove(FState.Modal, -1);
         Exit(0);
       end;
     mkoDiffResDown:
       begin
-        Inc(FState.Modal.DiffResSel);
+        SessionModalDiffResMove(FState.Modal, 1);
         Exit(0);
       end;
     mkoDiffJump:
@@ -3152,19 +3147,18 @@ begin
       end;
     mkoDiffBackToPicker:
       begin
-        { Esc 两段式第二段：回 picker（可重选对比根） }
-        FState.Modal.DiffResult := False;
-        FState.Modal.DiffResSel := 0;
+        { Esc 两段式第二段：回 picker 单源见 session.state（DiffBackToPicker）。 }
+        SessionModalDiffBackToPicker(FState.Modal);
         Exit(0);
       end;
     mkoDiffUp:
       begin
-        Dec(FState.Modal.DiffSel);
+        SessionModalDiffMove(FState.Modal, -1);
         Exit(0);
       end;
     mkoDiffDown:
       begin
-        Inc(FState.Modal.DiffSel);
+        SessionModalDiffMove(FState.Modal, 1);
         Exit(0);
       end;
     mkoDiffBuild:
@@ -3174,12 +3168,9 @@ begin
       end;
     mkoDiffClose:
       begin
-        { Esc 两段式第一段：关对比回动作栏（选中落 diff） }
-        FState.Modal.DiffOpen := False;
-        FState.Modal.DiffResult := False;
-        FState.Modal.DiffSel := 0;
-        FState.Modal.DiffResSel := 0;
-        FState.Modal.Sel := kModalActDiff;
+        { Esc 两段式第一段：关对比回动作栏单源见 session.state（DiffClose；
+          候选/记录缓存清零留此）。 }
+        SessionModalDiffClose(FState.Modal);
         System.SetLength(FModalCache.DiffCands, 0);
         System.SetLength(FModalCache.DiffItems, 0);
         Exit(0);
@@ -3298,17 +3289,16 @@ begin
     pkoHome:
       begin
         Result := 0;
-        FPicker.DeleteArmSel := -1;
-        FState.Recent.Sel := 0;
-        FPicker.ScrollTop := 0;   { Home 绝对回顶；纯状态，零 effect }
+        { 回顶单源见 session.picker（Home 纯面：选中首+回顶+解武装）。 }
+        SessionPickerHome(FState.Recent, FPicker);
         RefreshTranscriptPreview;
         Exit;
       end;
     pkoEnd:
       begin
         Result := 0;
-        FPicker.DeleteArmSel := -1;
-        FState.Recent.Sel := System.Length(FPicker.Filtered) - 1;
+        { 选尾单源见 session.picker（End 纯面：选中尾+解武装）。 }
+        SessionPickerEnd(FState.Recent, FPicker);
         PickerEnsureVisible;   { 纯状态，零 effect }
         RefreshTranscriptPreview;
         Exit;
@@ -3332,10 +3322,9 @@ begin
     pkoFilterBackspace:
       begin
         Result := 0;
-        { S26：删过滤尾字符；空串直接关闭 picker }
-        if FState.Recent.Filter <> '' then
-          FState.Recent.Filter := System.Copy(FState.Recent.Filter, 1,
-            System.Length(FState.Recent.Filter) - 1);
+        { S26：删过滤尾字符单源见 session.picker（FilterBackspace 纯面；
+          空串删尾 no-op，关闭判定不在此）。 }
+        SessionPickerFilterBackspace(FState.Recent.Filter);
         RebuildPickerFilter;
         RefreshTranscriptPreview;
         Exit;
@@ -3343,9 +3332,10 @@ begin
     pkoFilterAppend:
       begin
         Result := 0;
-        { S26：可打印字符 → 追加过滤串（空格保留；控制符忽略） }
-        FState.Recent.Filter := FState.Recent.Filter +
-          UTF8EncodeToStr(AEv.Ch);
+        { S26：可打印字符追加过滤串单源见 session.picker（FilterAppend 纯面；
+          空格保留；控制符忽略由决策侧守）。 }
+        SessionPickerFilterAppend(FState.Recent.Filter,
+          UTF8EncodeToStr(AEv.Ch));
         RebuildPickerFilter;
         RefreshTranscriptPreview;
         Exit;
@@ -4503,7 +4493,9 @@ begin
       ABuf.SetString(LX + 1, LRow, LText,
         StyleFgBg(FTheme.Dim, FTheme.Surface));
       Inc(LRow);
-      if (FModalCache.DiffStats.Dropped = 0) and (FModalCache.DiffStats.Added = 0) then
+      { 空差判定单源见 session.export（ModalNoDiff 纯函数）。 }
+      if SessionExportModalNoDiff(FModalCache.DiffStats.Dropped,
+        FModalCache.DiffStats.Added) then
       begin
         ABuf.SetString(LX + 1, LRow, 'no differences',
           StyleFgBg(FTheme.Dim, FTheme.Surface));
@@ -4530,7 +4522,9 @@ begin
       ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
       Inc(LRow);
       LText := ' [jump]  [close] ';
-      if (FModalCache.DiffStats.Dropped = 0) and (FModalCache.DiffStats.Added = 0) then
+      { 空差时 [jump] dim 单源见 session.export（ModalNoDiff 纯函数）。 }
+      if SessionExportModalNoDiff(FModalCache.DiffStats.Dropped,
+        FModalCache.DiffStats.Added) then
         ABuf.SetString(LX + 1, LRow, LText,
           StyleFgBg(FTheme.Dim, FTheme.Surface))
       else
@@ -4583,7 +4577,8 @@ begin
       ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
       Inc(LRow);
       LText := ' [select]  [close] ';
-      if LHitN = 0 then
+      { 0 候选时 [select] dim 单源见 session.export（ModalSelectOn 纯函数）。 }
+      if not SessionExportModalSelectOn(LHitN) then
         ABuf.SetString(LX + 1, LRow, LText,
           StyleFgBg(FTheme.Dim, FTheme.Surface))
       else
@@ -4626,15 +4621,10 @@ begin
   Inc(LRow);
   ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
   Inc(LRow);
-  { 动作栏（选中高亮；Enter 执行；失败子树多「locate ✗」项） }
-  LText := '';
-  for LK := 0 to ModalActCount - 1 do
-  begin
-    if FState.Modal.Sel = LK then
-      LText := LText + '[' + kActionNames[LK] + '] '
-    else
-      LText := LText + ' ' + kActionNames[LK] + ' ';
-  end;
+  { 动作栏（选中高亮；Enter 执行；失败子树多「locate ✗」项）；
+    文本构造单源见 session.export（ModalActionText 纯函数）。 }
+  LText := SessionExportModalActionText(FState.Modal.Sel, ModalActCount,
+    kActionNames);
   if System.Length(LText) > LBoxW - 2 then
     LText := ClipToWidth(LText, LBoxW - 2);
   ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));

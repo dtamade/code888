@@ -218,6 +218,21 @@ function SessionNavLocateCurrent(const ATicks: TNavTickArray;
   UpdateNavRing 共用，const 零拷贝）。 }
 function SessionNavLocateRoot(const ARootIndex: array of Integer;
   ARootNode: Integer): Integer;
+{ 对话模态执行器（ApplyEvent 模态键路持锁执行面；纯状态，零 effect；
+  缓存重建/关闭派发留调用方——与旧内联逐字节一致）。
+  SearchAppend/Backspace = 查询改字 + 选中回 0（UTF-8 累积/字节删尾）；
+  SearchMove/DiffMove/DiffResMove = 选中 ±Delta（钳制由渲染/跳转侧守）；
+  SearchClose = 关搜索回动作栏（选中落 search）；
+  DiffBackToPicker = 结果区回候选区；DiffClose = 关对比回动作栏
+  （选中落 diff；候选/记录缓存清零留调用方）。 }
+procedure SessionModalSearchAppend(var AModal: TTuiModalState; const ACh: string);
+procedure SessionModalSearchBackspace(var AModal: TTuiModalState);
+procedure SessionModalSearchMove(var AModal: TTuiModalState; ADelta: Integer);
+procedure SessionModalSearchClose(var AModal: TTuiModalState);
+procedure SessionModalDiffMove(var AModal: TTuiModalState; ADelta: Integer);
+procedure SessionModalDiffResMove(var AModal: TTuiModalState; ADelta: Integer);
+procedure SessionModalDiffBackToPicker(var AModal: TTuiModalState);
+procedure SessionModalDiffClose(var AModal: TTuiModalState);
 { 视口坐标 → tick（不可见 → -1；鼠标同系换算内聚；NavTickAt 纯面）。 }
 function SessionNavTickAt(const ANav: TSessionNavRing;
   AX, AY: Integer): Integer;
@@ -706,6 +721,58 @@ begin
   for LI := 0 to System.Length(ARootIndex) - 1 do
     if ARootIndex[LI] = ARootNode then
       Exit(LI);
+end;
+
+procedure SessionModalSearchAppend(var AModal: TTuiModalState; const ACh: string);
+begin
+  AModal.Search := AModal.Search + ACh;
+  AModal.SearchSel := 0;
+end;
+
+procedure SessionModalSearchBackspace(var AModal: TTuiModalState);
+begin
+  if AModal.Search <> '' then
+    AModal.Search := System.Copy(AModal.Search, 1,
+      System.Length(AModal.Search) - 1);
+  AModal.SearchSel := 0;
+end;
+
+procedure SessionModalSearchMove(var AModal: TTuiModalState; ADelta: Integer);
+begin
+  Inc(AModal.SearchSel, ADelta);
+end;
+
+procedure SessionModalSearchClose(var AModal: TTuiModalState);
+begin
+  AModal.Search := '';
+  AModal.SearchSel := 0;
+  AModal.SearchOpen := False;
+  AModal.Sel := kModalActSearch;
+end;
+
+procedure SessionModalDiffMove(var AModal: TTuiModalState; ADelta: Integer);
+begin
+  Inc(AModal.DiffSel, ADelta);
+end;
+
+procedure SessionModalDiffResMove(var AModal: TTuiModalState; ADelta: Integer);
+begin
+  Inc(AModal.DiffResSel, ADelta);
+end;
+
+procedure SessionModalDiffBackToPicker(var AModal: TTuiModalState);
+begin
+  AModal.DiffResult := False;
+  AModal.DiffResSel := 0;
+end;
+
+procedure SessionModalDiffClose(var AModal: TTuiModalState);
+begin
+  AModal.DiffOpen := False;
+  AModal.DiffResult := False;
+  AModal.DiffSel := 0;
+  AModal.DiffResSel := 0;
+  AModal.Sel := kModalActDiff;
 end;
 
 function SessionNavTickAt(const ANav: TSessionNavRing;

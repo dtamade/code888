@@ -109,6 +109,14 @@ function SessionExportDialogTitle(const ARootId: string): string;
 function SessionExportDiffResultTitle: string;
 function SessionExportDiffPickerTitle: string;
 function SessionExportDiffCandCountText(ACandN: Integer): string;
+{ 对比空差判定纯函数（Dropped=Added=0 → 无差异；结果区空态/动作栏共用）。 }
+function SessionExportModalNoDiff(ADropped, AAdded: Integer): Boolean;
+{ 候选动作可用纯函数（HitN>0；diff picker [select] 段用；jump 段复用 JumpOn）。 }
+function SessionExportModalSelectOn(AHitN: Integer): Boolean;
+{ 对话动作栏文本纯构造（选中 '[名] ' 否则 ' 名 '；const 名表零拷贝；
+  截断留调用方 ClipToWidth 单点）。 }
+function SessionExportModalActionText(ASel, ACount: Integer;
+  const ANames: array of string): string;
 
 implementation
 
@@ -454,6 +462,29 @@ end;
 function SessionExportDiffCandCountText(ACandN: Integer): string;
 begin
   Result := '> ' + IntToStr(ACandN) + ' 候选';
+end;
+
+function SessionExportModalNoDiff(ADropped, AAdded: Integer): Boolean;
+begin
+  Result := (ADropped = 0) and (AAdded = 0);
+end;
+
+function SessionExportModalSelectOn(AHitN: Integer): Boolean;
+begin
+  Result := AHitN > 0;
+end;
+
+function SessionExportModalActionText(ASel, ACount: Integer;
+  const ANames: array of string): string;
+var
+  LK: Integer;
+begin
+  Result := '';
+  for LK := 0 to ACount - 1 do
+    if ASel = LK then
+      Result := Result + '[' + ANames[LK] + '] '
+    else
+      Result := Result + ' ' + ANames[LK] + ' ';
 end;
 
 end.

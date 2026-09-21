@@ -11,7 +11,8 @@ interface
 
 uses
   nextpas.core.base,
-  code888.session.core;
+  code888.session.core,
+  code888.tui.app;
 
 type
   { picker 过滤后下标映射（指向元数组；与会话 FRecentFiltered 同构，
@@ -99,6 +100,18 @@ function TuiPickerMetaText(const AUpdatedAt: string; AMsgCount,
 function TuiPickerDisplayTitle(const AMetaTitle, AMetaId: string): string;
 { 窗口顶钳制纯函数（越界收敛；调用方整体赋回）。 }
 function TuiPickerClampTop(ACurTop, ATotal, AVisRows: Integer): Integer;
+{ 会话 picker 执行器（ApplyEvent picker 键路持锁执行面；纯状态，零 effect；
+  过滤重建/预览刷新留调用方——与旧内联逐字节一致）。
+  FilterAppend/Backspace = 过滤串改字（空格保留；空串删尾 no-op，
+  关闭判定留调用方 S26 空串关 picker 语义）；
+  Home = 选中首 + 回顶 + 解除武装；End = 选中尾 + 解除武装
+  （预览刷新/可见性收敛留调用方）。 }
+procedure SessionPickerFilterAppend(var AFilter: string; const ACh: string);
+procedure SessionPickerFilterBackspace(var AFilter: string);
+procedure SessionPickerHome(var ARecent: TTuiRecentState;
+  var AData: TSessionPickerData);
+procedure SessionPickerEnd(var ARecent: TTuiRecentState;
+  var AData: TSessionPickerData);
 
 implementation
 
@@ -417,6 +430,32 @@ begin
     Result := ATotal - AVisRows;
   if Result < 0 then
     Result := 0;
+end;
+
+procedure SessionPickerFilterAppend(var AFilter: string; const ACh: string);
+begin
+  AFilter := AFilter + ACh;
+end;
+
+procedure SessionPickerFilterBackspace(var AFilter: string);
+begin
+  if AFilter <> '' then
+    AFilter := System.Copy(AFilter, 1, System.Length(AFilter) - 1);
+end;
+
+procedure SessionPickerHome(var ARecent: TTuiRecentState;
+  var AData: TSessionPickerData);
+begin
+  AData.DeleteArmSel := -1;
+  ARecent.Sel := 0;
+  AData.ScrollTop := 0;
+end;
+
+procedure SessionPickerEnd(var ARecent: TTuiRecentState;
+  var AData: TSessionPickerData);
+begin
+  AData.DeleteArmSel := -1;
+  ARecent.Sel := System.Length(AData.Filtered) - 1;
 end;
 
 end.
