@@ -2202,9 +2202,8 @@ begin
   if not FCompletionBox.Open then
     Exit;
   LN := System.Length(FCompletionBox.Entries);
-  LBoxH := 3 + LN;
-  if LBoxH > kMaxRows then
-    LBoxH := kMaxRows;
+  { 框高单源见 complete 切面（BoxHeight 纯函数：3 + N 上限封顶）。 }
+  LBoxH := TuiCompletionBoxHeight(LN, kMaxRows);
   LBox := BottomBox(ALayout, 64, LBoxH);
   LBoxW := LBox.Width;
   LX := LBox.X;
@@ -2216,10 +2215,9 @@ begin
   begin
     if LRow >= ALayout.Scrollback.Bottom then
       Break;
-    LText := FCompletionBox.Entries[LI].Text;
-    if FCompletionBox.Entries[LI].Detail <> '' then
-      LText := LText + '  ' + FCompletionBox.Entries[LI].Detail;
-    LText := ClipToWidth(LText, LBoxW - 4);
+    { 行文本单源见 complete 切面（RowText 纯函数；截断口径不变）。 }
+    LText := ClipToWidth(
+      TuiCompletionRowText(FCompletionBox.Entries[LI]), LBoxW - 4);
     if LI = FCompletionBox.Sel then
       ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(FTheme))
     else

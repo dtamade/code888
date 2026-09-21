@@ -101,6 +101,11 @@ procedure TuiCompletionSplitPath(const AText: string; AStart, ALen: Integer;
   调用方整体赋回后重算候选）。 }
 function TuiCompletionSessionEntries(
   const ASessions: TSessionMetaArray): TSessionEntryArray;
+{ 补全行文本纯函数（Text + 双空格 + Detail；const 零拷贝；截断口径仍由
+  调用方 ClipToWidth 单点执行，与旧内联逐字节一致）。 }
+function TuiCompletionRowText(const AEntry: TCompletionEntry): string;
+{ 面板框高纯函数（3 + N，上限 kMaxRows；与旧内联逐字节一致）。 }
+function TuiCompletionBoxHeight(AEntryN, AMaxRows: Integer): Integer;
 
 { 补全写出：替换文本 [AStart, AStart+ALen) 为候选文本；返回新文本与 caret }
 procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
@@ -141,6 +146,20 @@ begin
     Result[LI].MsgCount := ASessions[LI].MessageCount;
     Result[LI].UpdatedAt := ASessions[LI].UpdatedAt;
   end;
+end;
+
+function TuiCompletionRowText(const AEntry: TCompletionEntry): string;
+begin
+  Result := AEntry.Text;
+  if AEntry.Detail <> '' then
+    Result := Result + '  ' + AEntry.Detail;
+end;
+
+function TuiCompletionBoxHeight(AEntryN, AMaxRows: Integer): Integer;
+begin
+  Result := 3 + AEntryN;
+  if Result > AMaxRows then
+    Result := AMaxRows;
 end;
 
 procedure TuiCompletionBoxInit(var ABox: TSessionCompletionBox);
