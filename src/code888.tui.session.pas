@@ -4086,8 +4086,9 @@ begin
   FRenderer.Render(FModel, LRow0, ABuf,
     DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y, FImagePixels);
-  { 新内容指示（UX §1.3）：非跟随且有未读行 → 视口顶行 ▼ N new；t17b 经 view 转接面 }
-  if FAnimEnabled and (not SessionViewIsFollow(FState.View)) and (FUnseenRows > 0) then
+  { 新内容指示（UX §1.3）：非跟随且有未读行 → 视口顶行 ▼ N new；
+    t17b 经 view 转接面；动画开关与指示无关（静态降级仍需提示）。 }
+  if (not SessionViewIsFollow(FState.View)) and (FUnseenRows > 0) then
     ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
       '▼ ' + IntToStr(FUnseenRows) + ' new（Ctrl+L 回底）',
       ThemeStyleFocus(FTheme));
@@ -4230,13 +4231,9 @@ begin
     end;
   end;
   ABuf.SetString(AX, ARow, LText, LStyle);
-  { 耗时：running 用当前秒推进；done/failed 用完成时刻（缺省回退 StartedAt） }
-  if ASub.Status = ssRunning then
-    LElapsed := Trunc(FNowSeconds - ASub.StartedAt)
-  else
-    LElapsed := Trunc(ASub.DoneAt - ASub.StartedAt);
-  if LElapsed < 0 then
-    LElapsed := 0;
+  { 耗时单源见 session.view（SubagentElapsedSec 纯函数）。 }
+  LElapsed := SessionViewSubagentElapsedSec(ASub.Status = ssRunning,
+    FNowSeconds, ASub.StartedAt, ASub.DoneAt);
   LDur := TuiFormatDuration(LElapsed);
   { 名称截断留出状态点 + 耗时（≥6 列） }
   LMaxName := AWidth - System.Length(LDur) - 2;
@@ -4340,10 +4337,11 @@ begin
   if LXMax < LX0 then
     LXMax := LX0;
   { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标。
-    S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏） }
+    S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏）。
+    门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）。 }
   LFrame := AnimFrame;
-  if FAnimEnabled and (not FScrollDrag) and
-     TuiTurnActive(FState.Status.State) then
+  if SessionViewAnimGate(FAnimEnabled, FScrollDrag,
+     TuiTurnActive(FState.Status.State)) then
   begin
     { spinner 经 view 转接面（t17b，不直调 motion） }
     LSpin := SessionViewSpinnerChar(LFrame);
@@ -4355,13 +4353,13 @@ begin
   { 主体截断预留动画余量（spinner 4 + 呼吸 3 列），spinner 永不被砍 }
   if System.Length(LText) > LXMax - LX0 - 7 then
     LText := System.Copy(LText, 1, LXMax - LX0 - 7);
-  if FAnimEnabled and (not FScrollDrag) and
-     TuiTurnActive(FState.Status.State) then
+  if SessionViewAnimGate(FAnimEnabled, FScrollDrag,
+     TuiTurnActive(FState.Status.State)) then
     LText := LText + ' ' + LSpin;
   ABuf.SetString(LX0, ALayout.Status.Y, LText, LStyle);
   { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
-  if FAnimEnabled and (not FScrollDrag) and
-     TuiTurnActive(FState.Status.State) then
+  if SessionViewAnimGate(FAnimEnabled, FScrollDrag,
+     TuiTurnActive(FState.Status.State)) then
   begin
     LShimmer := SessionViewShimmer(LFrame);
     LBandPos := Trunc(LShimmer * System.Length(LText));

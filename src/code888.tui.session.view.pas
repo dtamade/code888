@@ -87,6 +87,9 @@ function SessionViewAnimFrame(ANowSec: Double): QWord;
 function SessionViewSpinnerChar(AFrame: QWord): string;
 function SessionViewBreathing(AFrame: QWord): Single;
 function SessionViewShimmer(AFrame: QWord): Single;
+{ 渲染时钟门纯函数（动画开关 ∧ 非拖拽 ∧ turn 活跃；三调用点同谓词）。 }
+function SessionViewAnimGate(AAnimEnabled, AScrollDrag,
+  ATurnActive: Boolean): Boolean;
 
 { t17b：dirty 窄口（直写 cell 后的行标记唯一入口）。 }
 procedure SessionViewMarkDirty(ABuf: TBuffer; AY: Integer);
@@ -165,6 +168,10 @@ function SessionViewTodoOpenCount(const ATodo: TSessionTodoArray): Integer;
 { S22 折叠成员判定纯函数（id ∈ 折叠集；const 零拷贝）。 }
 function SessionViewFoldContains(const AFoldIds: array of string;
   const AId: string): Boolean;
+{ 子代理耗时纯函数（running 用当前秒推进；done/failed 用完成时刻；
+  负值 clamp 0；与会话行旧内联分支逐字节一致）。 }
+function SessionViewSubagentElapsedSec(AIsRunning: Boolean; ANowSec,
+  AStartedAt, ADoneAt: Double): Int64;
 
 implementation
 
@@ -266,6 +273,12 @@ end;
 function SessionViewShimmer(AFrame: QWord): Single;
 begin
   Result := ShimmerScan(AFrame);
+end;
+
+function SessionViewAnimGate(AAnimEnabled, AScrollDrag,
+  ATurnActive: Boolean): Boolean;
+begin
+  Result := AAnimEnabled and (not AScrollDrag) and ATurnActive;
 end;
 
 procedure SessionViewMarkDirty(ABuf: TBuffer; AY: Integer);
@@ -524,6 +537,17 @@ begin
   for LI := 0 to System.Length(AFoldIds) - 1 do
     if AFoldIds[LI] = AId then
       Exit(True);
+end;
+
+function SessionViewSubagentElapsedSec(AIsRunning: Boolean; ANowSec,
+  AStartedAt, ADoneAt: Double): Int64;
+begin
+  if AIsRunning then
+    Result := Trunc(ANowSec - AStartedAt)
+  else
+    Result := Trunc(ADoneAt - AStartedAt);
+  if Result < 0 then
+    Result := 0;
 end;
 
 end.
