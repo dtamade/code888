@@ -4796,12 +4796,10 @@ begin
     LTopRow := ALayout.Scrollback.Y;
   LHintRow := ALayout.Scrollback.Bottom - 1;
   LRowBase := LTopRow;
-  { 列表（空态单行） }
+  { 列表（空态单行；文本单源见 slash 切面）。 }
   if System.Length(LMatched) = 0 then
   begin
-    LText := 'no matching commands';
-    if System.Length(LText) > ALayout.Scrollback.Width then
-      LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+    LText := TuiSlashEmptyText(ALayout.Scrollback.Width);
     ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
   end
   else
@@ -4812,9 +4810,8 @@ begin
       LGroup := LGroups[LI];
       if LRowBase >= LHintRow then
         Break;
-      LText := '  ' + TuiSlashGroupName(LGroup);
-      if System.Length(LText) > ALayout.Scrollback.Width then
-        LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+      { 组头单源见 slash 切面（GroupTitleText 纯函数）。 }
+      LText := TuiSlashGroupTitleText(LGroup, ALayout.Scrollback.Width);
       ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
       Inc(LRowBase);
       while (LK < System.Length(LMatched)) and
@@ -4850,11 +4847,12 @@ begin
         else
           ABuf.SetString(LCol, LRowBase, LName, LStyle);
         LCol := LCol + System.Length(LName);
-        if (LCol + 3 + System.Length(LMatched[LK].Desc) <
-          ALayout.Scrollback.Width) and (LK <> LSelIdx) then
+        { 描述右对齐判定/裁剪单源见 slash 切面（选中行不显描述）。 }
+        if TuiSlashDescFits(LCol, LMatched[LK].Desc,
+          ALayout.Scrollback.Width, LK = LSelIdx) then
         begin
-          LDesc := System.Copy(LMatched[LK].Desc, 1,
-            ALayout.Scrollback.Width - LCol - 2);
+          LDesc := TuiSlashDescClipped(LMatched[LK].Desc, LCol,
+            ALayout.Scrollback.Width);
           ABuf.SetString(ALayout.Scrollback.Width - System.Length(LDesc),
             LRowBase, LDesc, ThemeStyleSoft(FTheme));
         end;
@@ -4863,18 +4861,16 @@ begin
       end;
     end;
   end;
-  { 提示行 }
+  { 提示行（文本单源见 slash 切面）。 }
   if LRowBase <= LHintRow then
   begin
-    LText := '↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭';
-    if System.Length(LText) > ALayout.Scrollback.Width then
-      LText := System.Copy(LText, 1, ALayout.Scrollback.Width);
+    LText := TuiSlashHintText(ALayout.Scrollback.Width);
     ABuf.SetString(0, LHintRow, LText, ThemeStyleDim(FTheme));
   end;
-  { filter 行（列表上方） }
+  { filter 行（列表上方；文本单源见 slash 切面）。 }
   if LTopRow > ALayout.Scrollback.Y then
     Dec(LTopRow);
-  LText := '/ ' + LFilter;
+  LText := TuiSlashFilterText(LFilter);
   ABuf.SetString(0, LTopRow, LText, ThemeStyleText(FTheme));
   { 覆盖区下方清残 }
   if LTopRow > ALayout.Scrollback.Y then
@@ -4914,22 +4910,18 @@ begin
   LTopRow := ALayout.Subview.Top;
   LHintRow := ALayout.Subview.Bottom - 1;
   LRowBase := LTopRow + 1;
-  { 提示行（区高 1 时并入 filter 行尾部，见下方 filter 绘制） }
+  { 提示行（区高 1 时并入 filter 行尾部，见下方 filter 绘制；文本单源见 slash 切面）。 }
   if LHintRow > LTopRow then
   begin
-    LText := '↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭';
-    if System.Length(LText) > ALayout.Subview.Width then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    LText := TuiSlashHintText(ALayout.Subview.Width);
     ABuf.SetString(0, LHintRow, LText, ThemeStyleDim(FTheme));
   end;
-  { 列表（空态单行） }
+  { 列表（空态单行；文本单源见 slash 切面）。 }
   if System.Length(LMatched) = 0 then
   begin
     if LRowBase < LHintRow then
     begin
-      LText := 'no matching commands';
-      if System.Length(LText) > ALayout.Subview.Width then
-        LText := System.Copy(LText, 1, ALayout.Subview.Width);
+      LText := TuiSlashEmptyText(ALayout.Subview.Width);
       ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
       Inc(LRowBase);
     end;
@@ -4940,12 +4932,10 @@ begin
     for LI := 0 to System.Length(LGroups) - 1 do
     begin
       LGroup := LGroups[LI];
-      { 组头（区高不足则停，余项不显示） }
+      { 组头（区高不足则停，余项不显示；文本单源见 slash 切面）。 }
       if LRowBase >= LHintRow then
         Break;
-      LText := '  ' + TuiSlashGroupName(LGroup);
-      if System.Length(LText) > ALayout.Subview.Width then
-        LText := System.Copy(LText, 1, ALayout.Subview.Width);
+      LText := TuiSlashGroupTitleText(LGroup, ALayout.Subview.Width);
       ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
       Inc(LRowBase);
       { 组内命令 }
@@ -4983,12 +4973,12 @@ begin
         else
           ABuf.SetString(LCol, LRowBase, LName, LStyle);
         LCol := LCol + System.Length(LName);
-        { 描述（宽裕时右对齐；选中行不显描述，省宽度给 ▸） }
-        if (LCol + 3 + System.Length(LMatched[LK].Desc) <
-          ALayout.Subview.Width) and (LK <> LSelIdx) then
+        { 描述（宽裕时右对齐；选中行不显描述，单源见 slash 切面）。 }
+        if TuiSlashDescFits(LCol, LMatched[LK].Desc,
+          ALayout.Subview.Width, LK = LSelIdx) then
         begin
-          LDesc := System.Copy(LMatched[LK].Desc, 1,
-            ALayout.Subview.Width - LCol - 2);
+          LDesc := TuiSlashDescClipped(LMatched[LK].Desc, LCol,
+            ALayout.Subview.Width);
           ABuf.SetString(ALayout.Subview.Width - System.Length(LDesc),
             LRowBase, LDesc, ThemeStyleSoft(FTheme));
         end;
@@ -4997,8 +4987,8 @@ begin
       end;
     end;
   end;
-  { filter 行（子视图区顶行，固定可见） }
-  LText := '/ ' + LFilter;
+  { filter 行（子视图区顶行，固定可见；文本单源见 slash 切面）。 }
+  LText := TuiSlashFilterText(LFilter);
   if LHintRow <= LTopRow then
     LText := LText + '  · Esc 关闭';
   ABuf.SetString(0, ALayout.Subview.Top, LText, ThemeStyleText(FTheme));

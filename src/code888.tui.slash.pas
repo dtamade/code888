@@ -37,6 +37,20 @@ function TuiSlashMatch(const AFilter: string; const AName: string;
 { Tab 补全：把选中命令名写入 filter（无命中返回原 filter） }
 function TuiSlashTabComplete(const AFilter: string; const ASelect: string): string;
 
+{ 渲染行文本纯函数群（RenderSlashOverlay/Menu 两处共用；const 零拷贝；
+  截断口径与旧内联 System.Copy 逐字节一致，不改行为）。
+  GroupTitle = 组头行；Hint = 提示行；Empty = 空态行；Filter = filter 行
+  （调用方不截断，与旧语义一致）；DescFits/DescClipped = 描述右对齐
+  判定与裁剪（选中行不显描述）。 }
+function TuiSlashGroupTitleText(AGroup: TuiSlashGroup; AWidth: Integer): string;
+function TuiSlashHintText(AWidth: Integer): string;
+function TuiSlashEmptyText(AWidth: Integer): string;
+function TuiSlashFilterText(const AFilter: string): string;
+function TuiSlashDescFits(ALCol: Integer; const ADesc: string;
+  AWidth: Integer; ASelected: Boolean): Boolean;
+function TuiSlashDescClipped(const ADesc: string; ALCol,
+  AWidth: Integer): string;
+
 implementation
 
 function TuiSlashCommands: TuiCommandMetaArray;
@@ -120,6 +134,44 @@ begin
     Result := AFilter
   else
     Result := ASelect;
+end;
+
+function TuiSlashGroupTitleText(AGroup: TuiSlashGroup; AWidth: Integer): string;
+begin
+  Result := '  ' + TuiSlashGroupName(AGroup);
+  if System.Length(Result) > AWidth then
+    Result := System.Copy(Result, 1, AWidth);
+end;
+
+function TuiSlashHintText(AWidth: Integer): string;
+begin
+  Result := '↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭';
+  if System.Length(Result) > AWidth then
+    Result := System.Copy(Result, 1, AWidth);
+end;
+
+function TuiSlashEmptyText(AWidth: Integer): string;
+begin
+  Result := 'no matching commands';
+  if System.Length(Result) > AWidth then
+    Result := System.Copy(Result, 1, AWidth);
+end;
+
+function TuiSlashFilterText(const AFilter: string): string;
+begin
+  Result := '/ ' + AFilter;
+end;
+
+function TuiSlashDescFits(ALCol: Integer; const ADesc: string;
+  AWidth: Integer; ASelected: Boolean): Boolean;
+begin
+  Result := (ALCol + 3 + System.Length(ADesc) < AWidth) and (not ASelected);
+end;
+
+function TuiSlashDescClipped(const ADesc: string; ALCol,
+  AWidth: Integer): string;
+begin
+  Result := System.Copy(ADesc, 1, AWidth - ALCol - 2);
 end;
 
 end.
