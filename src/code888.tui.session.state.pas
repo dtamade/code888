@@ -238,6 +238,9 @@ procedure SessionModalDiffMove(var AModal: TTuiModalState; ADelta: Integer);
 procedure SessionModalDiffResMove(var AModal: TTuiModalState; ADelta: Integer);
 procedure SessionModalDiffBackToPicker(var AModal: TTuiModalState);
 procedure SessionModalDiffClose(var AModal: TTuiModalState);
+{ 对比结果区进入（差异算出后：进结果区 + 记录选中回 0；
+  与 RebuildDiffTarget 旧内联两赋值一致）。 }
+procedure SessionModalDiffShowResult(var AModal: TTuiModalState);
 { 视口坐标 → tick（不可见 → -1；鼠标同系换算内聚；NavTickAt 纯面）。 }
 function SessionNavTickAt(const ANav: TSessionNavRing;
   AX, AY: Integer): Integer;
@@ -778,6 +781,12 @@ begin
   AModal.DiffSel := 0;
   AModal.DiffResSel := 0;
   AModal.Sel := kModalActDiff;
+end;
+
+procedure SessionModalDiffShowResult(var AModal: TTuiModalState);
+begin
+  AModal.DiffResult := True;
+  AModal.DiffResSel := 0;
 end;
 
 function SessionNavTickAt(const ANav: TSessionNavRing;

@@ -1795,15 +1795,14 @@ end;
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 const
-  kMaxRows = CODE888_TUI_PICKER_RECENT_MAX;
   kVisRows = CODE888_TUI_PICKER_RECENT_VIS;   { 列表可见显示行（标题行之外；K62 滚动视口容量；单源 CODE888_TUI_PICKER_RECENT_VIS）}
 var
   LBoxW, LBoxH, LX, LY: Integer;
   LRow, LI: Integer;
-  LTop, LBottom, LDisp, LPg, LG: Integer;
+  LTop, LBottom: Integer;
   LTotal, LSelRow: Integer;
-  LIdx, LXMeta: Integer;
   LTitle, LLeft, LMeta: string;
+  LGroups: array of Integer;
   LBox: TRect;
 begin
   if not FState.Recent.Open then
@@ -1835,54 +1834,15 @@ begin
   LRow := LY;
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
   Inc(LRow);
-  { 显示行模型：组头行 + 条目行；只绘 [LTop..LBottom] 窗口 }
-  LPg := -1;
-  LDisp := 0;
+  { 显示行模型：组头行 + 条目行，只绘 [LTop..LBottom] 窗口；
+    组序列调用方预填（PickerGroupOf 逐项），绘制单源见 session.view
+    （PickerListRows 纯编排：组头/条目/空态占位）。 }
+  System.SetLength(LGroups, System.Length(FPicker.Filtered));
   for LI := 0 to System.Length(FPicker.Filtered) - 1 do
-  begin
-    LG := PickerGroupOf(FPicker.Metas[FPicker.Filtered[LI]].UpdatedAt);
-    if LG <> LPg then
-    begin
-      if (LDisp >= LTop) and (LDisp <= LBottom) and
-        (LRow < ALayout.Scrollback.Bottom) then
-      begin
-        { 组头标签单源见 session.picker（GroupLabel 纯映射）。 }
-        ABuf.SetString(LX + 2, LRow, code888.tui.session.picker.TuiPickerGroupLabel(LG), ThemeStyleDim(FTheme));
-        Inc(LRow);
-      end;
-      Inc(LDisp);
-      LPg := LG;
-    end;
-    if LDisp > LBottom then
-      Break;
-    if (LDisp >= LTop) and (LRow < ALayout.Scrollback.Bottom) then
-    begin
-      LIdx := FPicker.Filtered[LI];
-      { 右侧元文本/显示标题单源见 session.picker（MetaText/DisplayTitle 纯函数）；
-        行版式单源见 session.view（EntryLayout 纯装配：元宽量一次+左标题截断）。 }
-      LMeta := code888.tui.session.picker.TuiPickerMetaText(
-        FPicker.Metas[LIdx].UpdatedAt, FPicker.Metas[LIdx].MessageCount, LG);
-      SessionViewPickerEntryLayout(
-        code888.tui.session.picker.TuiPickerDisplayTitle(
-          FPicker.Metas[LIdx].Title, FPicker.Metas[LIdx].Id),
-        LMeta, LBoxW, LX, LLeft, LXMeta);
-      if LI = FState.Recent.Sel then
-      begin
-        ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleFocus(FTheme));
-        ABuf.SetString(LXMeta, LRow, LMeta, ThemeStyleSoft(FTheme));
-      end
-      else
-      begin
-        ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleText(FTheme));
-        ABuf.SetString(LXMeta, LRow, LMeta, ThemeStyleDim(FTheme));
-      end;
-      Inc(LRow);
-    end;
-    Inc(LDisp);
-  end;
-  { K62 空态：过滤无匹配提示行 }
-  if System.Length(FPicker.Filtered) = 0 then
-    ABuf.SetString(LX + 2, LRow, '(no matches)', ThemeStyleDim(FTheme));
+    LGroups[LI] := PickerGroupOf(FPicker.Metas[FPicker.Filtered[LI]].UpdatedAt);
+  LRow := SessionViewPickerListRows(ABuf, LX, LRow,
+    ALayout.Scrollback.Bottom, LBoxW, LTop, LBottom, FState.Recent.Sel,
+    FPicker.Metas, FPicker.Filtered, LGroups, FTheme);
   { Wave 4 刀 13：transcript 预览（选中会话尾部行；缓存行直绘）；
     块绘制单源见 session.view（PreviewRows 纯编排：分隔+行+下缘钳制）。 }
   if System.Length(FPicker.PreviewLines) > 0 then
@@ -2201,7 +2161,8 @@ begin
   FState.Recent.Filter := '';
   FPicker.NowIso := ANow;
   FPicker.ScrollTop := 0;
-  FPicker.DeleteArmSel := -1;
+  { 武装解除由尾部分支 RebuildPickerFilter 经 Disarm 覆盖（同值幂等，
+    此处不重复落账）。 }
   { S31：默认选中第一个非空会话（新开的空会话排首但无恢复价值，
      Enter 直接跳过它到最近有历史的会话） }
   FState.Recent.Sel := 0;
@@ -2303,7 +2264,9 @@ begin
     FPicker.DeleteFailHint := False;
     Exit;
   end;
-  FPicker.DeleteArmSel := -1;
+  { 二按确认：武装解除单源见 session.picker（Disarm 纯面；
+    此处 FailHint 恒 False（武装时已清、失败赋值在其后），与旧内联一致）。 }
+  SessionPickerDisarm(FPicker);
   if FOnPickerDelete = nil then
     Exit;
   LMIdx := FPicker.Filtered[FState.Recent.Sel];
@@ -2713,8 +2676,8 @@ begin
     Exit;
   FModalCache.DiffItems := SessionExportDiffItems(FTree, ModalRootNode,
     FModalCache.DiffCands[LTarget], FModalCache.DiffStats);
-  FState.Modal.DiffResult := True;
-  FState.Modal.DiffResSel := 0;
+  { 进结果区单源见 session.state（DiffShowResult 纯面）。 }
+  SessionModalDiffShowResult(FState.Modal);
 end;
 
 { S44 对比跳转（同构 ModalSearchJump）：结果区选中差异步对应节点 → 复位对比态 →

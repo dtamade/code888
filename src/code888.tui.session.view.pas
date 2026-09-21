@@ -39,6 +39,7 @@ uses
   code888.tui.render,
   code888.tui.scroll,
   code888.tui.tree,
+  code888.tui.session.picker,
   code888.tui.complete,
   code888.tui.statusproc,
   code888.tui.img,
@@ -279,6 +280,14 @@ procedure SessionViewPickerEntryLayout(const ATitle, AMeta: string;
 { picker 预览块绘制（分隔行 + 缓存行直绘，下缘钳制；返回推进后行号）。 }
 function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom: Integer;
   const ALines: array of string; const ATheme: TSessionTheme): Integer;
+{ picker 列表行块绘制（组头行 + 条目行，只绘 [LTop..LBottom] 窗口；
+  空态 '(no matches)' 占位；返回推进后行号；
+  与 RenderRecentPicker 旧内联循环逐字节一致；AGroups 与 AFiltered 等长，
+  由调用方 PickerGroupOf 逐项预填）。 }
+function SessionViewPickerListRows(ABuf: TBuffer; LX, LRow, ABottomEdge, LBoxW,
+  LTop, LBottom, ASel: Integer; const AMetas: TSessionMetaArray;
+  const AFiltered: array of Integer; const AGroups: array of Integer;
+  const ATheme: TSessionTheme): Integer;
 { 模态行块绘制（搜索命中/对比结果/候选/对话节点四段共用；按盒宽-2 截断，
   选中 Focus 否则 Dim/Surface，下缘钳制；返回推进后行号；
   与 RenderModal 旧内联四循环逐字节一致；ASel = -1 表无选中）。 }
@@ -1175,6 +1184,60 @@ begin
     ABuf.SetString(AX + 2, Result, ALines[LI], ThemeStyleDim(ATheme));
     Inc(Result);
   end;
+end;
+
+function SessionViewPickerListRows(ABuf: TBuffer; LX, LRow, ABottomEdge, LBoxW,
+  LTop, LBottom, ASel: Integer; const AMetas: TSessionMetaArray;
+  const AFiltered: array of Integer; const AGroups: array of Integer;
+  const ATheme: TSessionTheme): Integer;
+var
+  LI, LDisp, LPg, LG, LIdx, LXMeta: Integer;
+  LLeft, LMeta: string;
+begin
+  Result := LRow;
+  LPg := -1;
+  LDisp := 0;
+  for LI := 0 to System.Length(AFiltered) - 1 do
+  begin
+    LG := AGroups[LI];
+    if LG <> LPg then
+    begin
+      if (LDisp >= LTop) and (LDisp <= LBottom) and
+        (Result < ABottomEdge) then
+      begin
+        ABuf.SetString(LX + 2, Result, TuiPickerGroupLabel(LG),
+          ThemeStyleDim(ATheme));
+        Inc(Result);
+      end;
+      Inc(LDisp);
+      LPg := LG;
+    end;
+    if LDisp > LBottom then
+      Break;
+    if (LDisp >= LTop) and (Result < ABottomEdge) then
+    begin
+      LIdx := AFiltered[LI];
+      LMeta := TuiPickerMetaText(AMetas[LIdx].UpdatedAt,
+        AMetas[LIdx].MessageCount, LG);
+      SessionViewPickerEntryLayout(
+        TuiPickerDisplayTitle(AMetas[LIdx].Title, AMetas[LIdx].Id),
+        LMeta, LBoxW, LX, LLeft, LXMeta);
+      if LI = ASel then
+      begin
+        ABuf.SetString(LX + 2, Result, LLeft, ThemeStyleFocus(ATheme));
+        ABuf.SetString(LXMeta, Result, LMeta, ThemeStyleSoft(ATheme));
+      end
+      else
+      begin
+        ABuf.SetString(LX + 2, Result, LLeft, ThemeStyleText(ATheme));
+        ABuf.SetString(LXMeta, Result, LMeta, ThemeStyleDim(ATheme));
+      end;
+      Inc(Result);
+    end;
+    Inc(LDisp);
+  end;
+  if System.Length(AFiltered) = 0 then
+    ABuf.SetString(LX + 2, Result, '(no matches)', ThemeStyleDim(ATheme));
 end;
 
 function SessionViewModalRows(ABuf: TBuffer; LX, ARow, ABottomLimit, ABoxW,
