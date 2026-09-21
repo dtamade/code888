@@ -17,6 +17,7 @@ interface
 
 uses
   nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
   code888.session.core,
   code888.tui.app,
   code888.tui.app.status,
@@ -182,6 +183,10 @@ function SessionHoverNeedRedraw(const AHover: TSessionHover;
 { hover 落账（目标序/坐标/下标/tick 整体写入）。 }
 procedure SessionHoverMove(var AHover: TSessionHover;
   ANewTargetOrd, AX, AY, ALinkIdx, ANodeIdx, ANavTick: Integer);
+{ 刀 46 链接 span 命中（行等 + 列半开；-1 未命中；const 零拷贝；
+  与 HoverHitAt 旧内联循环逐字节一致）。 }
+function SessionHoverLinkAt(const ASpans: TTuiLinkOverlay;
+  ARow, AX: Integer): Integer;
 type
   { D3 导航环装配（值语义；UpdateNavRing 每帧填充，span 循环同读）。
     Visible = 本帧可见（≥2 根 + 尺寸门）；WasVisible = 上帧可见
@@ -927,6 +932,19 @@ begin
   AHover.X := AX;
   AHover.Y := AY;
   AHover.Nav := ANavTick;
+end;
+
+function SessionHoverLinkAt(const ASpans: TTuiLinkOverlay;
+  ARow, AX: Integer): Integer;
+var
+  LI: Integer;
+begin
+  Result := -1;
+  for LI := 0 to System.Length(ASpans) - 1 do
+    if (ASpans[LI].Y = ARow) and
+      (AX >= Integer(ASpans[LI].ColStart)) and
+      (AX < Integer(ASpans[LI].ColEnd)) then
+      Exit(LI);
 end;
 
 function SessionConfirmFeedbackOf(const APayload: string): string;

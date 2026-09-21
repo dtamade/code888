@@ -1138,14 +1138,13 @@ begin
   if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
     Exit(htMermaidButton);
   LRow := AY + FViewport.Top;
-  for LI := 0 to System.Length(FLinkSpans) - 1 do
-    if (FLinkSpans[LI].Y = LRow) and
-      (AX >= Integer(FLinkSpans[LI].ColStart)) and
-      (AX < Integer(FLinkSpans[LI].ColEnd)) then
-    begin
-      ALinkIdx := LI;
-      Exit(htLink);
-    end;
+  { 链接 span 命中单源见 session.state（HoverLinkAt 纯函数：行等+列半开）。 }
+  LI := SessionHoverLinkAt(FLinkSpans, LRow, AX);
+  if LI >= 0 then
+  begin
+    ALinkIdx := LI;
+    Exit(htLink);
+  end;
   LI := TuiMermaidNodeHit(LBlk, LLocal, LCol);
   if LI >= 0 then
   begin
@@ -1995,7 +1994,6 @@ var
   Hunks: TReviewHunkArray;
   QErr: string;
   QOk: Boolean;
-  I, N: Integer;
 begin
   if FReviewSessionAccept then
   begin
@@ -2040,24 +2038,9 @@ begin
       FReview.Message := 'diff failed: ' + QErr;
     Exit;
   end;
-  System.SetLength(Hunks, System.Length(QHunks));
-  N := 0;
-  for I := 0 to System.Length(QHunks) - 1 do
-  begin
-    if System.Length(QHunks[I].Lines) = 0 then
-      Continue;
-    Hunks[N].FileOld := QHunks[I].FileOld;
-    Hunks[N].FileNew := QHunks[I].FileNew;
-    Hunks[N].OldStart := QHunks[I].OldStart;
-    Hunks[N].OldCount := QHunks[I].OldCount;
-    Hunks[N].NewStart := QHunks[I].NewStart;
-    Hunks[N].NewCount := QHunks[I].NewCount;
-    Hunks[N].Header := QHunks[I].Header;
-    Hunks[N].Lines := Copy(QHunks[I].Lines, 0,
-      System.Length(QHunks[I].Lines));
-    Inc(N);
-  end;
-  System.SetLength(Hunks, N);
+  { 桥 hunk → 复核 hunk 纯拷贝单源见 session.view（ReviewCopyHunks 纯函数；
+    空行 hunk 丢弃，字段 1:1 同构）。 }
+  Hunks := SessionViewReviewCopyHunks(QHunks);
   SessionViewReviewOpen(FReview, Hunks, True);
 end;
 

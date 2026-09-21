@@ -155,6 +155,10 @@ function SessionViewReviewReversePatch(const S: TReviewState): string;
 function SessionViewReviewRenderRows(const S: TReviewState): TStringArray;
 function SessionViewReviewTranscript(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
+{ t15 桥 hunk → 复核 hunk 纯拷贝（空行 hunk 丢弃；const 零拷贝；
+  与 OpenReviewDiff 旧内联循环逐字节一致；字段 1:1 同构）。 }
+function SessionViewReviewCopyHunks(
+  const AQ: array of TWorkspaceDiffHunk): TReviewHunkArray;
 
 { todo 行语义窄口（状态样式/标记/优先级；门面类型直见，纯映射零拷贝）。 }
 function SessionViewTodoStyle(const AStatus: string;
@@ -570,6 +574,31 @@ function SessionViewReviewTranscript(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
 begin
   Result := ReviewTranscriptPreview(AMsgs, AMaxLines);
+end;
+
+function SessionViewReviewCopyHunks(
+  const AQ: array of TWorkspaceDiffHunk): TReviewHunkArray;
+var
+  LI, LN: Integer;
+begin
+  System.SetLength(Result, System.Length(AQ));
+  LN := 0;
+  for LI := 0 to System.Length(AQ) - 1 do
+  begin
+    if System.Length(AQ[LI].Lines) = 0 then
+      Continue;
+    Result[LN].FileOld := AQ[LI].FileOld;
+    Result[LN].FileNew := AQ[LI].FileNew;
+    Result[LN].OldStart := AQ[LI].OldStart;
+    Result[LN].OldCount := AQ[LI].OldCount;
+    Result[LN].NewStart := AQ[LI].NewStart;
+    Result[LN].NewCount := AQ[LI].NewCount;
+    Result[LN].Header := AQ[LI].Header;
+    Result[LN].Lines := System.Copy(AQ[LI].Lines, 0,
+      System.Length(AQ[LI].Lines));
+    Inc(LN);
+  end;
+  System.SetLength(Result, LN);
 end;
 
 function SessionViewTodoStyle(const AStatus: string;
