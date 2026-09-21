@@ -159,17 +159,9 @@ type
       输入分类/slash→session.input。
       公开面仅暴露装配必需签名，不透出 facet 内部状态。 }
     FModel: TSessionModel;       { 只读投影源；owner }
-    { K65/K66 流式渐进状态：在飞部分 assistant 思考/文本 + 最近快照存档
-      （注入即重投影） }
-    FStreamingThink: string;
-    FStreamingText: string;
-    FHasSnap: Boolean;
-    FLastSnap: TSessionSnapshot;
-    { t16 tick 增量投影守卫（stable-prefix O(1)锚 + 世代守卫；值语义 guard
-      记录，串引用零拷贝；单源见 session.state）。 }
-    FGuard: TSessionSnapGuard;
-    FT16Fast: Integer;
-    FT16Full: Integer;
+    { K65/K66/t16 流式快照装配单源见 session.state（TSessionStreamState
+      值语义；在飞尾/快照存档/守卫/快慢计数七件同生共灭）。 }
+    FStream: TSessionStreamState;
     FRenderer: TSessionRenderer; { owner }
     FState: TTuiState;
     FTheme: TSessionTheme;
@@ -403,6 +395,9 @@ type
     procedure SetNowSeconds(const AValue: Double);
     function GetAnimationsEnabled: Boolean;
     procedure SetAnimationsEnabled(const AValue: Boolean);
+    { 流式计数属性桥（record 字段经方法暴露）。 }
+    function GetTickFastCount: Integer;
+    function GetTickFullCount: Integer;
 
     { 事件 → action → reducer；返回 effects 数 }
     function ApplyEvent(const AEv: TKeyEvent;
@@ -470,8 +465,8 @@ type
     procedure UpdateStreamingTail(const AThink, AText: string);
     function StreamTailActive: Boolean;
     { t16 增量/全量路径计数探针（门测断言快路径；只读零分配） }
-    property TickFastCount: Integer read FT16Fast;
-    property TickFullCount: Integer read FT16Full;
+    property TickFastCount: Integer read GetTickFastCount;
+    property TickFullCount: Integer read GetTickFullCount;
     function ScrollbackBlockCount: Integer;
     { 刀 23：终端图像协议（loop 每帧同步；ipKitty → 图片块像素直传，
       其余 → 元数据文本降级） }
@@ -722,8 +717,7 @@ begin
   SessionFollowInit(FFollow);
   { UX §1.3 未读装配初值（单源见 session.state Init）。 }
   SessionUnseenInit(FUnseen);
-  { t16 守卫初值（无基线；首个投影必全量；单源见 session.state）。 }
-  SessionSnapGuardInit(FGuard);
+  { t16 守卫初值经流式装配 Init 内聚（无基线；首个投影必全量）。 }
   { K88 倒计时装配初值（单源见 session.state Init）。 }
   SessionRetryCountdownInit(FRetry);
   { B4 todo 选中装配初值（单源见 session.state Init）。 }
@@ -734,8 +728,8 @@ begin
   TuiCompletionBoxInit(FCompletionBox);
   { S43/S44 模态缓存初值（单源见 session.export Init）。 }
   SessionModalCacheInit(FModalCache);
-  FT16Fast := 0;
-  FT16Full := 0;
+  { K65/K66/t16 流式装配初值（单源见 session.state Init）。 }
+  SessionStreamInit(FStream);
   { D3 导航环装配初值（单源见 session.state Init）。 }
   SessionNavInit(FNav);
 end;
@@ -749,47 +743,15 @@ begin
   inherited Destroy;
 end;
 
-{ t17a 状态核委托（实现见 code888.tui.session.state；guard 值语义零堆）。 }
+{ t17a 状态核委托（实现见 code888.tui.session.state；流式装配值语义零堆）。 }
 procedure TuiSession.GuardRemember(const ASnap: TSessionSnapshot);
-var
-  LCount: Integer;
-  LFirst, LLast: string;
 begin
-  LCount := System.Length(ASnap.Messages);
-  if LCount > 0 then
-  begin
-    LFirst := ASnap.Messages[0].Id;
-    LLast := ASnap.Messages[LCount - 1].Id;
-  end
-  else
-  begin
-    LFirst := '';
-    LLast := '';
-  end;
-  SessionSnapGuardRemember(FGuard, LCount, ASnap.Id, LFirst, LLast,
-    System.Length(FStreamingThink), System.Length(FStreamingText),
-    FModel.Generation);
+  SessionStreamRemember(FStream, ASnap, FModel.Generation);
 end;
 
 function TuiSession.GuardStable(const ASnap: TSessionSnapshot): Boolean;
-var
-  LCount: Integer;
-  LFirst, LLast: string;
 begin
-  LCount := System.Length(ASnap.Messages);
-  if LCount > 0 then
-  begin
-    LFirst := ASnap.Messages[0].Id;
-    LLast := ASnap.Messages[LCount - 1].Id;
-  end
-  else
-  begin
-    LFirst := '';
-    LLast := '';
-  end;
-  Result := SessionSnapHistoryStable(FGuard,
-    FHasSnap, LCount, ASnap.Id, LFirst, LLast,
-    System.Length(FStreamingThink), System.Length(FStreamingText));
+  Result := SessionStreamStable(FStream, ASnap);
 end;
 
 { COMPAT：t16 旧守卫别名薄转 Guard 面（一版过渡，下一 Phase 移除）。 }
@@ -804,49 +766,27 @@ begin
 end;
 
 procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
-var
-  LCount: Integer;
-  LFirst, LLast: string;
-  LThinkLen, LTextLen: Integer;
 begin
-  LCount := System.Length(ASnap.Messages);
-  if LCount > 0 then
+  { t16 快跳单源见 session.state（FastPath 纯面：稳定 + 同世代 →
+    零重投影，免全串比对/全量重排/树重建/视图复位）。 }
+  if SessionStreamFastPath(FStream, ASnap, FModel.Generation) then
   begin
-    LFirst := ASnap.Messages[0].Id;
-    LLast := ASnap.Messages[LCount - 1].Id;
-  end
-  else
-  begin
-    LFirst := '';
-    LLast := '';
-  end;
-  LThinkLen := System.Length(FStreamingThink);
-  LTextLen := System.Length(FStreamingText);
-  { t16 快跳：守卫判定（计数 + 会话 Id + 首尾 Id + 尾长）+ 同世代 →
-    零重投影（免全串比对/全量重排/树重建/视图复位）。 }
-  if SessionSnapHistoryStable(SessionSnapGuardFromFields(
-      FGuard.MsgCount, FGuard.SnapId, FGuard.FirstId, FGuard.LastId,
-      FGuard.ThinkLen, FGuard.TextLen, FGuard.Gen),
-      FHasSnap, LCount, ASnap.Id, LFirst, LLast, LThinkLen, LTextLen) and
-    (FModel.Generation = FGuard.Gen) then
-  begin
-    FLastSnap := ASnap;
+    SessionStreamNoteSnap(FStream, ASnap);
     FRetryNote := ASnap.RetryNote;
     { K88：装配快照换装（窗长/时刻入账 + 预卷 + 哨兵复位；单源见 state）。 }
     SessionRetryCountdownProject(FRetry, ASnap.RetryNote,
       ASnap.RetryRemainMs, FClock.NowSec);
-    Inc(FT16Fast);
+    Inc(FStream.Fast);
     Exit;
   end;
-  FLastSnap := ASnap;
-  FHasSnap := True;
+  SessionStreamNoteSnap(FStream, ASnap);
   { K83：重试瞬态提示投影（快照派生态——新快照无 note 即消失） }
   FRetryNote := ASnap.RetryNote;
   { K88：装配快照换装（单源见 state Project）。 }
   SessionRetryCountdownProject(FRetry, ASnap.RetryNote,
     ASnap.RetryRemainMs, FClock.NowSec);
   { K65/K66：任何重投影统一携带在飞流式尾（turn 中 tool 事件等快照不丢尾块） }
-  FModel.SetStreamTail(FStreamingThink, FStreamingText);
+  FModel.SetStreamTail(FStream.Think, FStream.Text);
   FModel.ProjectSnapshot(ASnap);
   FTree := SessionViewBuildTree(ASnap);
   SessionViewSetFollow(FState.View);
@@ -855,7 +795,7 @@ begin
     快照重排增模型世代，滞留帧世代守卫自动过期，下帧 Render 刷新） }
   SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
   T16Remember(ASnap);
-  Inc(FT16Full);
+  Inc(FStream.Full);
 end;
 
 { K65/K66 流式渐进：注入即重投影（model 尾块），不动滚动视图——
@@ -866,40 +806,35 @@ end;
   单测钉增量/全量一致 }
 procedure TuiSession.UpdateStreamingTail(const AThink, AText: string);
 var
-  LOldThinkLen, LOldTextLen, LNewThinkLen, LNewTextLen: Integer;
   LFast: Boolean;
 begin
-  LOldThinkLen := System.Length(FStreamingThink);
-  LOldTextLen := System.Length(FStreamingText);
-  LNewThinkLen := System.Length(AThink);
-  LNewTextLen := System.Length(AText);
-  { tick 稳态同长即无增量：直接返回，禁全串比对（大流式每帧 O(total) 比较） }
-  if (LNewThinkLen = LOldThinkLen) and (LNewTextLen = LOldTextLen) then
+  { tick 稳态同长即无增量：直接返回，禁全串比对（大流式每帧 O(total) 比较）。
+    同长判定单源见 session.state（SameTail 纯面）。 }
+  if SessionStreamSameTail(FStream, AThink, AText) then
     Exit;
-  if not FHasSnap then
+  if not FStream.HasSnap then
   begin
-    FStreamingThink := AThink;
-    FStreamingText := AText;
+    SessionStreamSetTail(FStream, AThink, AText);
     Exit;
   end;
   { 史稳 + 世代同 → 快路径（末块增量）；否则全量回退。
-    须在覆盖 FStreaming 之前判定：守卫存旧尾长，新尾长已变时再判恒假，
-    快路径永不可达；旧尾长下史稳才真表史稳（尾变预期内，不判尾）。 }
-  LFast := (FModel.Generation = FGuard.Gen) and T16HistoryStable(FLastSnap);
-  FStreamingThink := AThink;
-  FStreamingText := AText;
+    须在覆盖尾之前判定：守卫存旧尾长，新尾长已变时再判恒假，
+    快路径永不可达；旧尾长下史稳才真表史稳（尾变预期内，不判尾）。
+    判定单源见 session.state（TailFast 纯面）。 }
+  LFast := SessionStreamTailFast(FStream, FModel.Generation);
+  SessionStreamSetTail(FStream, AThink, AText);
   FModel.SetStreamTail(AThink, AText);
-  FModel.ProjectSnapshot(FLastSnap);
-  T16Remember(FLastSnap);
+  FModel.ProjectSnapshot(FStream.LastSnap);
+  T16Remember(FStream.LastSnap);
   if LFast then
-    Inc(FT16Fast)
+    Inc(FStream.Fast)
   else
-    Inc(FT16Full);
+    Inc(FStream.Full);
 end;
 
 function TuiSession.StreamTailActive: Boolean;
 begin
-  Result := (FStreamingText <> '') or (FStreamingThink <> '');
+  Result := SessionStreamTailActive(FStream);
 end;
 
 function TuiSession.ScrollbackBlockCount: Integer;
@@ -3013,6 +2948,16 @@ end;
 function TuiSession.GetRecentScrollTop: Integer;
 begin
   Result := FPicker.ScrollTop;
+end;
+
+function TuiSession.GetTickFastCount: Integer;
+begin
+  Result := FStream.Fast;
+end;
+
+function TuiSession.GetTickFullCount: Integer;
+begin
+  Result := FStream.Full;
 end;
 
 function TuiSession.GetNowSeconds: Double;

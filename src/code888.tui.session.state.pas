@@ -17,6 +17,7 @@ interface
 
 uses
   nextpas.core.tui.base,
+  code888.session.core,
   code888.tui.app,
   code888.tui.app.status,
   code888.tui.scrollback.types,
@@ -77,6 +78,45 @@ function SessionSnapHistoryStable(const AGuard: TSessionSnapGuard;
 procedure SessionSnapGuardRemember(var AGuard: TSessionSnapGuard;
   ACount: Integer; const ASnapId, AFirstId, ALastId: string;
   AThinkLen, ATextLen: Integer; AGen: Int64);
+type
+  { K65/K66/t16 流式快照装配（值语义；SetSnapshot/UpdateStreamingTail 同生共灭）。
+    Think/Text = 在飞部分思考/文本；HasSnap/LastSnap = 最近快照存档；
+    Guard = stable-prefix 守卫；Fast/Full = 快慢路径计数（门测断言面）。 }
+  TSessionStreamState = record
+    Think: string;
+    Text: string;
+    HasSnap: Boolean;
+    LastSnap: TSessionSnapshot;
+    Guard: TSessionSnapGuard;
+    Fast: Integer;
+    Full: Integer;
+  end;
+
+{ 流式装配初值（无尾；无基线；计数归零；守卫哨兵 -1 首投影必全量）。 }
+procedure SessionStreamInit(var AStream: TSessionStreamState);
+{ 尾同长判定（双通道同长即稳态跳过；流式只增不改，同长改写由下次变长带回）。 }
+function SessionStreamSameTail(const AStream: TSessionStreamState;
+  const AThink, AText: string): Boolean;
+{ 守卫落账（快照消息首尾 + 尾长 + 世代；串引用零拷贝）。 }
+procedure SessionStreamRemember(var AStream: TSessionStreamState;
+  const ASnap: TSessionSnapshot; AGen: Int64);
+{ 稳定判定（计数 + 会话 Id + 首尾 Id + 尾长；无基线恒假）。 }
+function SessionStreamStable(const AStream: TSessionStreamState;
+  const ASnap: TSessionSnapshot): Boolean;
+{ SetSnapshot 快跳（稳定 + 同世代 → 零重投影；免全串比对/重排/树重建）。 }
+function SessionStreamFastPath(const AStream: TSessionStreamState;
+  const ASnap: TSessionSnapshot; AGen: Int64): Boolean;
+{ 流式快路径（同世代 + 史稳；覆盖前判定，旧尾长下史稳才真稳）。 }
+function SessionStreamTailFast(const AStream: TSessionStreamState;
+  AGen: Int64): Boolean;
+{ 快照存档（整体落账 + 有基线；串引用零拷贝）。 }
+procedure SessionStreamNoteSnap(var AStream: TSessionStreamState;
+  const ASnap: TSessionSnapshot);
+{ 尾覆盖（整体写入；串引用零拷贝）。 }
+procedure SessionStreamSetTail(var AStream: TSessionStreamState;
+  const AThink, AText: string);
+{ 尾活跃（任一通道非空）。 }
+function SessionStreamTailActive(const AStream: TSessionStreamState): Boolean;
 { K88 倒计时窗口衰减纯函数（快照窗长按 UI 单调钟折算剩余秒；负窗 clamp 0）。 }
 function SessionRetryDecayS(ARemainMs0: Int64; const AAppliedSec,
   ANowSec: Double): Integer;
@@ -380,6 +420,100 @@ begin
   AGuard.ThinkLen := AThinkLen;
   AGuard.TextLen := ATextLen;
   AGuard.Gen := AGen;
+end;
+
+procedure SessionStreamInit(var AStream: TSessionStreamState);
+begin
+  AStream.Think := '';
+  AStream.Text := '';
+  AStream.HasSnap := False;
+  AStream.LastSnap := Default(TSessionSnapshot);
+  SessionSnapGuardInit(AStream.Guard);
+  AStream.Fast := 0;
+  AStream.Full := 0;
+end;
+
+function SessionStreamSameTail(const AStream: TSessionStreamState;
+  const AThink, AText: string): Boolean;
+begin
+  Result := (System.Length(AThink) = System.Length(AStream.Think)) and
+    (System.Length(AText) = System.Length(AStream.Text));
+end;
+
+procedure SessionStreamRemember(var AStream: TSessionStreamState;
+  const ASnap: TSessionSnapshot; AGen: Int64);
+var
+  LCount: Integer;
+  LFirst, LLast: string;
+begin
+  LCount := System.Length(ASnap.Messages);
+  if LCount > 0 then
+  begin
+    LFirst := ASnap.Messages[0].Id;
+    LLast := ASnap.Messages[LCount - 1].Id;
+  end
+  else
+  begin
+    LFirst := '';
+    LLast := '';
+  end;
+  SessionSnapGuardRemember(AStream.Guard, LCount, ASnap.Id, LFirst, LLast,
+    System.Length(AStream.Think), System.Length(AStream.Text), AGen);
+end;
+
+function SessionStreamStable(const AStream: TSessionStreamState;
+  const ASnap: TSessionSnapshot): Boolean;
+var
+  LCount: Integer;
+  LFirst, LLast: string;
+begin
+  LCount := System.Length(ASnap.Messages);
+  if LCount > 0 then
+  begin
+    LFirst := ASnap.Messages[0].Id;
+    LLast := ASnap.Messages[LCount - 1].Id;
+  end
+  else
+  begin
+    LFirst := '';
+    LLast := '';
+  end;
+  Result := SessionSnapHistoryStable(AStream.Guard, AStream.HasSnap,
+    LCount, ASnap.Id, LFirst, LLast,
+    System.Length(AStream.Think), System.Length(AStream.Text));
+end;
+
+function SessionStreamFastPath(const AStream: TSessionStreamState;
+  const ASnap: TSessionSnapshot; AGen: Int64): Boolean;
+begin
+  Result := SessionStreamStable(AStream, ASnap) and
+    (AGen = AStream.Guard.Gen);
+end;
+
+function SessionStreamTailFast(const AStream: TSessionStreamState;
+  AGen: Int64): Boolean;
+begin
+  Result := (AGen = AStream.Guard.Gen) and
+    SessionStreamStable(AStream, AStream.LastSnap);
+end;
+
+procedure SessionStreamNoteSnap(var AStream: TSessionStreamState;
+  const ASnap: TSessionSnapshot);
+begin
+  AStream.LastSnap := ASnap;
+  AStream.HasSnap := True;
+end;
+
+procedure SessionStreamSetTail(var AStream: TSessionStreamState;
+  const AThink, AText: string);
+begin
+  AStream.Think := AThink;
+  AStream.Text := AText;
+end;
+
+function SessionStreamTailActive(const AStream: TSessionStreamState): Boolean;
+begin
+  Result := (AStream.Text <> '') or (AStream.Think <> '');
 end;
 
 function SessionRetryDecayS(ARemainMs0: Int64; const AAppliedSec,
