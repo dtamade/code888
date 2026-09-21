@@ -2218,17 +2218,8 @@ begin
     ABuf.SetString(LX + 2, LRow, Rows[I], ThemeStyleText(FTheme));
     Inc(LRow);
   end;
-  if FReview.Message <> '' then
-    LHint := FReview.Message
-  else
-    case FReview.Decision of
-      rdAccept: LHint := 'accepted';
-      rdSessionAccept: LHint := 'session-accepted';
-      rdReject: LHint := 'rejected';
-      rdAbort: LHint := 'aborted';
-    else
-      LHint := 'j/k move · space toggle · y/s/n/esc decide';
-    end;
+  { 脚注单源见 session.view（ReviewHint 纯函数：消息直显/决策映射）。 }
+  LHint := SessionViewReviewHint(FReview.Message, FReview.Decision);
   ABuf.SetString(LX + 2, LY + LBoxH - 1, LHint, ThemeStyleDim(FTheme));
 end;
 
@@ -4188,9 +4179,8 @@ begin
   if ALayout.Hint.Height < 1 then
     Exit;
   ABuf.ClearRect(ALayout.Hint);
-  LText := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
-  if System.Length(LText) > ALayout.Hint.Width then
-    LText := System.Copy(LText, 1, ALayout.Hint.Width);
+  { 提示文本单源见 session.view（HintText 纯函数：常文 + 按宽截断）。 }
+  LText := SessionViewHintText(ALayout.Hint.Width);
   ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(FTheme));
 end;
 
@@ -4481,7 +4471,7 @@ const
   kMaxW = 56;
 var
   LBoxW, LBoxH, LX, LY, LRow: Integer;
-  LTitle, LReason, LTool: string;
+  LTitle, LReason: string;
   LBox: TRect;
 begin
   if not FConfirm.Open then
@@ -4491,10 +4481,8 @@ begin
   LBoxW := LBox.Width;
   LX := LBox.X;
   LY := LBox.Y;
-  LTool := FConfirm.Tool;
-  if LTool = '__doom_loop__' then
-    LTool := 'doom-loop';
-  LTitle := ' 确认 · ' + LTool;
+  { 标题单源见 session.view（ConfirmTitle 纯函数：展示名映射 + 前缀）。 }
+  LTitle := SessionViewConfirmTitle(FConfirm.Tool);
   LTitle := ClipToWidth(LTitle, LBoxW - 2);
   LReason := FConfirm.Reason;
   LReason := ClipToWidth(LReason, LBoxW - 2);

@@ -173,6 +173,13 @@ function SessionViewFoldContains(const AFoldIds: array of string;
   负值 clamp 0；与会话行旧内联分支逐字节一致）。 }
 function SessionViewSubagentElapsedSec(AIsRunning: Boolean; ANowSec,
   AStartedAt, ADoneAt: Double): Int64;
+{ 提示行文本纯函数（常文 + 按宽截断；字节语义与旧内联一致）。 }
+function SessionViewHintText(AWidth: Integer): string;
+{ 确认框标题纯函数（doom-loop 展示名映射 + 前缀；截断由调用方按盒宽做）。 }
+function SessionViewConfirmTitle(const ATool: string): string;
+{ 复核脚注纯函数（Message 非空直显；否则按决策映射；空决策回操作提示）。 }
+function SessionViewReviewHint(const AMessage: string;
+  ADecision: TReviewDecision): string;
 
 implementation
 
@@ -549,6 +556,38 @@ begin
     Result := Trunc(ADoneAt - AStartedAt);
   if Result < 0 then
     Result := 0;
+end;
+
+function SessionViewHintText(AWidth: Integer): string;
+begin
+  Result := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
+  if AWidth <= 0 then
+    Exit('');
+  if System.Length(Result) > AWidth then
+    Result := System.Copy(Result, 1, AWidth);
+end;
+
+function SessionViewConfirmTitle(const ATool: string): string;
+begin
+  if ATool = '__doom_loop__' then
+    Result := ' 确认 · doom-loop'
+  else
+    Result := ' 确认 · ' + ATool;
+end;
+
+function SessionViewReviewHint(const AMessage: string;
+  ADecision: TReviewDecision): string;
+begin
+  if AMessage <> '' then
+    Exit(AMessage);
+  case ADecision of
+    rdAccept: Result := 'accepted';
+    rdSessionAccept: Result := 'session-accepted';
+    rdReject: Result := 'rejected';
+    rdAbort: Result := 'aborted';
+  else
+    Result := 'j/k move · space toggle · y/s/n/esc decide';
+  end;
 end;
 
 end.
