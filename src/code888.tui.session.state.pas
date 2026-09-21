@@ -16,6 +16,7 @@ unit code888.tui.session.state;
 interface
 
 uses
+  nextpas.core.tui.base,
   code888.tui.app,
   code888.tui.app.status;
 
@@ -104,6 +105,28 @@ function SessionRetryCountdownActive(const AState: TSessionRetryCountdown): Bool
 { 刀 50 hint 过期判定（空 hint 恒假；到期即真，调用方清空一次）。 }
 function SessionHintExpired(const AHint: string; ANowSec,
   AUntil: Double): Boolean; inline;
+type
+  { S13b 鼠标点选装配（值语义；按下连击/拖选会话/释放时间戳）。
+  Count = 连击次数（同位 500ms 内递增）；LastMs = 上次释放时刻；
+  DownPos/DownViewY = 按下逻辑位与视口行（释放单击判定用）；
+  SelActive = 拖选会话中（down 置位，up 清零）。
+  选区记录本身叶单元拥有，不入装配。 }
+TSessionClick = record
+  Count: Integer;
+  LastMs: Int64;
+  DownPos: TPosition;
+  DownViewY: Integer;
+  SelActive: Boolean;
+end;
+{ S13b 点选装配初值（无连击；拖选关）。 }
+procedure SessionClickInit(var AClick: TSessionClick);
+{ S13b 按下落账（同位 500ms 内连击递增，否则复位 1；落按下位/行；
+  返回连击数供调用方分支双击选词/三击选行/单击起选；拖选置位由调用方
+  按分支语义执行——双击空白无词时不置位，与旧内联分支一致）。 }
+function SessionClickDown(var AClick: TSessionClick; ANowMs: Int64;
+  const APos: TPosition; AViewY: Integer): Integer;
+{ S13b 释放落账（拖选清零 + 释放时刻入账；单击判定由调用方读装配）。 }
+procedure SessionClickUp(var AClick: TSessionClick; ANowMs: Int64);
 { 刀 44 hover 装配初值（无 hover；记账全 -1，目标序 0=htNone）。 }
 procedure SessionHoverInit(var AHover: TSessionHover);
 { 刀 46 hover 位置 → buffer 绝对行/列（-1/-1 = 无 hover；行加视口顶）。 }
@@ -344,6 +367,34 @@ procedure SessionTodoSelSet(var AState: TSessionTodoSel; AIdx,
   ACount: Integer);
 begin
   AState.Sel := SessionTodoClamp(AIdx, ACount);
+end;
+
+procedure SessionClickInit(var AClick: TSessionClick);
+begin
+  AClick.Count := 0;
+  AClick.LastMs := 0;
+  AClick.DownPos := Default(TPosition);
+  AClick.DownViewY := -1;
+  AClick.SelActive := False;
+end;
+
+function SessionClickDown(var AClick: TSessionClick; ANowMs: Int64;
+  const APos: TPosition; AViewY: Integer): Integer;
+begin
+  if (ANowMs - AClick.LastMs < 500) and (APos.X = AClick.DownPos.X) and
+    (APos.Y = AClick.DownPos.Y) then
+    Inc(AClick.Count)
+  else
+    AClick.Count := 1;
+  AClick.DownPos := APos;
+  AClick.DownViewY := AViewY;
+  Result := AClick.Count;
+end;
+
+procedure SessionClickUp(var AClick: TSessionClick; ANowMs: Int64);
+begin
+  AClick.SelActive := False;
+  AClick.LastMs := ANowMs;
 end;
 
 procedure SessionHoverInit(var AHover: TSessionHover);

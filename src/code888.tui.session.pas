@@ -178,13 +178,12 @@ type
                                       tall TopPad=1 否则 0）——鼠标屏幕 Y → 视口 Y 换算基准 }
     { S13b 文本选择交互态（不进 reducer：临时鼠标状态，无命令语义） }
     FSelection: TSessionSelection;
-    FSelActive: Boolean;
+    { S13b 鼠标点选装配单源见 session.state（TSessionClick 值语义；
+      连击/释放时刻/按下位/拖选会话；选区记录叶单元拥有，不入装配）。 }
+    FClick: TSessionClick;
     { S21 滚动条交互装配单源见 scroll 切面（TSessionScrollState
       值语义；拖拽/命中/活动/槽位四件同生共灭；控制器实例仍本类持有）。 }
     FScroll: TSessionScrollState;
-    FClickCount: Integer;           { 连击次数（双击=2 / 三击=3） }
-    FLastClickMs: Int64;
-    FLastDownPos: TPosition;
     FScrollCtrl: TSessionScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
     FTree: TSessionResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
     FChromeRows: Int64;              { S46 展开 span 边框行滞留计数（跟随锚点） }
@@ -200,7 +199,6 @@ type
                                        经 Move 落账，此处为旧直写兼容桥） }
     FRootStates: array of TSessionReqState; { D3 请求窗/环终态缓存（节点下标索引；
       UpdateNavRing 每帧填充，span 循环同读——单源；Render 唯一入口） }
-    FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
     { S24/S26/K62 picker 数据装配单源见 session.picker（TSessionPickerData
       值语义；元镜像/过滤映射/小写列/滚动顶/now/武装/预览十件同生共灭；
       删除回调钩子仍本类持有，不入装配）。 }
@@ -708,6 +706,8 @@ begin
   FImagePixels := False;
   { 刀 44 hover 装配初值（单源见 session.state Init）。 }
   SessionHoverInit(FHover);
+  { S13b 点选装配初值（单源见 session.state Init）。 }
+  SessionClickInit(FClick);
   { S21 滚动装配初值（单源见 scroll 切面 Init）。 }
   SessionScrollStateInit(FScroll);
   FScrollCtrl := TSessionScrollCtrl.Create;
@@ -1010,14 +1010,9 @@ begin
   end;
   if not MouseToLogical(AX, AY, LP) then
     Exit;
-  if (ANowMs - FLastClickMs < 500) and (LP.X = FLastDownPos.X) and
-    (LP.Y = FLastDownPos.Y) then
-    Inc(FClickCount)
-  else
-    FClickCount := 1;
-  FLastDownPos := LP;
-  FLastDownViewY := AY;
-  case FClickCount of
+  { 连击落账单源见 session.state（Down 纯面；返回连击数分支选词/选行/起选；
+    拖选置位沿旧分支语义——双击空白无词不置位）。 }
+  case SessionClickDown(FClick, ANowMs, LP, AY) of
     2:
       begin
         SessionViewSelWord(FModel.LogicalLineText(LP.Y), LP.X, LStart, LLen);
@@ -1025,7 +1020,7 @@ begin
         begin
           SessionViewSelBegin(FSelection, SessionViewSelPos(LStart, LP.Y));
           SessionViewSelExtend(FSelection, SessionViewSelPos(LStart + LLen - 1, LP.Y));
-          FSelActive := True;
+          FClick.SelActive := True;
         end;
       end;
     3:
@@ -1034,11 +1029,11 @@ begin
         SessionViewSelBegin(FSelection, SessionViewSelPos(0, LP.Y));
         SessionViewSelExtend(FSelection,
           SessionViewSelPos(System.Length(FModel.LogicalLineText(LP.Y)) - 1, LP.Y));
-        FSelActive := True;
+        FClick.SelActive := True;
       end;
     else
       SessionViewSelBegin(FSelection, LP);
-      FSelActive := True;
+      FClick.SelActive := True;
   end;
 end;
 
@@ -1047,7 +1042,7 @@ procedure TuiSession.ApplyMouseDrag(AX, AY: Integer);
 var
   LP: TPosition;
 begin
-  if not FSelActive then
+  if not FClick.SelActive then
     Exit;
   if not MouseToLogical(AX, AY, LP) then
     Exit;
@@ -1057,16 +1052,15 @@ end;
 { 释放：记录单击时间戳（连击窗口）；smWordSelect 语义下自动复制 }
 procedure TuiSession.ApplyMouseUp(ANowMs: Int64);
 begin
-  FSelActive := False;
-  FLastClickMs := ANowMs;
+  SessionClickUp(FClick, ANowMs);
   { 单击未拖动（Anchor=Head）→ 清空选区（终端惯例：单击仅定位）；
     S22 对话入口：单击用户根块 → 折叠摘要行展开 / 其余打开模态 }
-  if (FClickCount = 1) and (FSelection.Active) and
+  if (FClick.Count = 1) and (FSelection.Active) and
     (FSelection.Anchor.X = FSelection.Head.X) and
     (FSelection.Anchor.Y = FSelection.Head.Y) then
   begin
     SessionViewSelClear(FSelection);
-    ModalActionAtRow(FLastDownPos.X, FLastDownViewY);
+    ModalActionAtRow(FClick.DownPos.X, FClick.DownViewY);
   end;
   if FSelection.Active then
     CopyToClipboard(SelectedText);
