@@ -1074,13 +1074,11 @@ begin
           Exit;
         end;
         { S21 优先级（§3）：滚动条槽位命中 → 滚动语义；消息区 → 选区语义。
-          拖拽手柄开始会话（拖定即滚动，随 OffsetFromDragY 映射） }
+          槽位区装配单源见 session.view（ScrollRegion 纯面）。 }
         if ScrollTrackAt(AX, AY) then
         begin
-          LRegion := Default(TSessionScrollRegion);
-          LRegion.Total := FModel.TotalRows;
-          LRegion.Visible := FViewport.H;
-          LRegion.Offset := ViewRow0(FViewport.H);
+          SessionViewScrollRegion(LRegion, FModel.TotalRows,
+            FViewport.H, ViewRow0(FViewport.H));
           FScroll.DragHit := FScrollCtrl.Hit(LRegion, ScrollbarTrack, AY);
           if FScroll.DragHit = shThumb then
             FScroll.Drag := True
@@ -4291,14 +4289,15 @@ begin
       ClipToWidth(SessionViewConfirmInputText(FConfirm.Feedback), LBoxW - 2),
       ThemeStyleFocus(FTheme));
     Inc(LRow);
-    ABuf.SetString(LX + 1, LRow, ' Enter=提交拒绝  Esc=直接拒绝 ',
+    { 底行动作单源见 session.view（ConfirmFeedbackRow/ActionRow/DenyRow）。 }
+    ABuf.SetString(LX + 1, LRow, SessionViewConfirmFeedbackRow,
       StyleFgBg(FTheme.Dim, FTheme.Surface));
     Exit;
   end;
-  ABuf.SetString(LX + 1, LRow, ' [y] 批准   [n] 拒绝(附理由) ',
+  ABuf.SetString(LX + 1, LRow, SessionViewConfirmActionRow,
     ThemeStyleFocus(FTheme));
   Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, ' Enter=批准  Esc=拒绝 ',
+  ABuf.SetString(LX + 1, LRow, SessionViewConfirmDenyRow,
     StyleFgBg(FTheme.Dim, FTheme.Surface));
 end;
 
@@ -4897,10 +4896,9 @@ begin
   RenderViewport(ABuf, L);
   if FScroll.Active then
   begin
-    LRegion := Default(TSessionScrollRegion);
-    LRegion.Total := LTotal;
-    LRegion.Visible := L.Scrollback.Height;
-    LRegion.Offset := ViewRow0(L.Scrollback.Height);
+    { 槽位区装配单源见 session.view（ScrollRegion 纯面）。 }
+    SessionViewScrollRegion(LRegion, LTotal, L.Scrollback.Height,
+      ViewRow0(L.Scrollback.Height));
     FScrollCtrl.Render(ABuf, LTrack, LRegion, FTheme);
   end;
   RenderSide(ABuf, L);

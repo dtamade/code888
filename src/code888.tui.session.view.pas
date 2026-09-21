@@ -192,6 +192,11 @@ function SessionViewReviewHint(const AMessage: string;
 function SessionViewConfirmReasonText(const AReason: string): string;
 { 确认框理由输入行纯函数（'> ' + 理由 + 光标；截断仍由调用方单点执行）。 }
 function SessionViewConfirmInputText(const AFeedback: string): string;
+{ 确认框底行动作文本纯函数（反馈态提交行/常规态动作行/拒行；
+  与 RenderConfirmBox 旧内联逐字节一致）。 }
+function SessionViewConfirmFeedbackRow: string;
+function SessionViewConfirmActionRow: string;
+function SessionViewConfirmDenyRow: string;
 { 复核框高纯函数（行数 + 3，下限 5；与旧内联逐字节一致）。 }
 function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
 { 侧栏面板标题纯函数（原文 + 按宽截断；字节语义与旧内联一致）。 }
@@ -231,6 +236,10 @@ procedure SessionViewNavCell(AState: TSessionReqState; const ATheme: TSessionThe
   与 Render 旧内联逐字节一致）。 }
 function SessionViewScrollActive(ATotal: Int64; AHeight: Integer): Boolean;
 function SessionViewWrapWidth(ABufWidth: Integer; AActive: Boolean): Integer;
+{ 滚动条槽位区纯装配（Total/Visible/Offset 落账 + 滑块槽 rect；
+  与 ApplyMouse mkDown 旧内联逐字节一致；调用方随后 Hit 判定）。 }
+procedure SessionViewScrollRegion(out ARegion: TSessionScrollRegion;
+  ATotal: Int64; AVisible: Integer; AOffset: Int64);
 { 状态行 X 区间纯函数（工作台态走容器内缩 2+Pad；裸行走 Status rect+Pad；
   末端钳制不倒挂；与旧内联逐字节一致）。 }
 procedure SessionViewStatusSpan(const ALayout: TSessionLayout; AWorkbench: Boolean;
@@ -746,6 +755,15 @@ begin
     Dec(Result);
 end;
 
+procedure SessionViewScrollRegion(out ARegion: TSessionScrollRegion;
+  ATotal: Int64; AVisible: Integer; AOffset: Int64);
+begin
+  ARegion := Default(TSessionScrollRegion);
+  ARegion.Total := ATotal;
+  ARegion.Visible := AVisible;
+  ARegion.Offset := AOffset;
+end;
+
 function SessionViewWorkbenchActive(const ALayout: TSessionLayout): Boolean;
 begin
   Result := (ALayout.Breakpoint <> bpNarrow) and
@@ -825,6 +843,21 @@ end;
 function SessionViewConfirmInputText(const AFeedback: string): string;
 begin
   Result := '> ' + AFeedback + '_';
+end;
+
+function SessionViewConfirmFeedbackRow: string;
+begin
+  Result := ' Enter=提交拒绝  Esc=直接拒绝 ';
+end;
+
+function SessionViewConfirmActionRow: string;
+begin
+  Result := ' [y] 批准   [n] 拒绝(附理由) ';
+end;
+
+function SessionViewConfirmDenyRow: string;
+begin
+  Result := ' Enter=批准  Esc=拒绝 ';
 end;
 
 function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
