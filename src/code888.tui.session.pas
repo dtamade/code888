@@ -1049,11 +1049,11 @@ begin
     Exit;
   end;
   { S21 滚轮：仅滚动条活动（可滚）时生效——内容不足一屏保持 follow；
-    follow 先物化 Offset；回底仍走 Ctrl+L }
+    follow 先物化 Offset 单源见 session.view（WheelAnchor 纯面）；
+    回底仍走 Ctrl+L }
   if (AKind in [mkScrollUp, mkScrollDown]) and FScroll.Active then
   begin
-    if SessionViewIsFollow(FState.View) then
-      FState.View.Offset := FModel.TotalRows - FViewport.H;
+    SessionViewWheelAnchor(FState.View, FModel.TotalRows, FViewport.H);
     if AKind = mkScrollUp then
       ApplyMsg(TuiMsgScrollBy(-kScrollWheelLines), Fx)
     else
@@ -2009,10 +2009,8 @@ begin
   case FReview.Decision of
     rdAccept, rdSessionAccept, rdReject:
     begin
-      { Wave 4 刀 13：会话接受记忆——本会话后续 /review 直开空态提示，
-        不再拉 diff（OpenReviewDiff 首行守卫消费） }
-      if FReview.Decision = rdSessionAccept then
-        FReviewSessionAccept := True;
+      { 会话接受记忆单源见 session.view（NoteSession 纯面；首行守卫消费）。 }
+      SessionViewReviewNoteSession(FReviewSessionAccept, FReview.Decision);
       Patch := SessionViewReviewReversePatch(FReview);
       if Patch <> '' then
       begin

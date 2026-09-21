@@ -247,6 +247,10 @@ function SessionViewWrapWidth(ABufWidth: Integer; AActive: Boolean): Integer;
   与 ApplyMouse mkDown 旧内联逐字节一致；调用方随后 Hit 判定）。 }
 procedure SessionViewScrollRegion(out ARegion: TSessionScrollRegion;
   ATotal: Int64; AVisible: Integer; AOffset: Int64);
+{ 滚轮 follow 物化（滚动条活动且 follow 态 → Offset 落 Total-H；
+  与 ApplyMouse 滚轮段旧内联逐字节一致；调用方随后 ScrollBy 消息）。 }
+procedure SessionViewWheelAnchor(var AView: TTuiViewState;
+  ATotal: Int64; AH: Integer);
 { 滚动条槽位双 rect 纯几何（LTrack = buffer 坐标渲染用；
   AStored = 视口坐标命中测试用，Y=0 为滚动区首行；
   与 Render 旧内联两 Make 逐字节一致）。 }
@@ -257,6 +261,10 @@ procedure SessionViewScrollTrack(const AScroll: TRect;
   StripHoverButton 旧内联逐字节一致；AHot=True 加粗+下划线 else 剥除）。 }
 function SessionViewHoverBtnStyle(const ACell: TCell;
   AHot: Boolean): TStyle;
+{ 复核接受记忆（会话接受 → 置记忆位；与 ApplyReviewDecision 旧内联一致；
+  调用方随后算逆补丁；const 判定零拷贝）。 }
+procedure SessionViewReviewNoteSession(var AAccept: Boolean;
+  ADecision: TReviewDecision);
 { 状态行 X 区间纯函数（工作台态走容器内缩 2+Pad；裸行走 Status rect+Pad；
   末端钳制不倒挂；与旧内联逐字节一致）。 }
 procedure SessionViewStatusSpan(const ALayout: TSessionLayout; AWorkbench: Boolean;
@@ -823,6 +831,13 @@ begin
   ARegion.Offset := AOffset;
 end;
 
+procedure SessionViewWheelAnchor(var AView: TTuiViewState;
+  ATotal: Int64; AH: Integer);
+begin
+  if SessionViewIsFollow(AView) then
+    AView.Offset := ATotal - AH;
+end;
+
 procedure SessionViewScrollTrack(const AScroll: TRect;
   out ALTrack, AStored: TRect);
 begin
@@ -848,6 +863,13 @@ begin
     Result.AddMod := [];
     Result.SubMod := [mbBold, mbUnderlined];
   end;
+end;
+
+procedure SessionViewReviewNoteSession(var AAccept: Boolean;
+  ADecision: TReviewDecision);
+begin
+  if ADecision = rdSessionAccept then
+    AAccept := True;
 end;
 
 function SessionViewWorkbenchActive(const ALayout: TSessionLayout): Boolean;
