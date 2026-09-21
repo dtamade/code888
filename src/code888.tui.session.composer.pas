@@ -39,6 +39,12 @@ procedure SessionComposerClearIfEmpty(AEditor: IInputEditor;
   与 ApplyMsg taSlashTab 旧内联逐字节一致；Sync 留调用方）。 }
 procedure SessionComposerRefillSlash(AEditor: IInputEditor;
   const AFilter: string);
+{ 退格一删（DeleteBackward 直达；Sync/补全刷新留调用方；
+  与 DispatchMsgToEditor taBackspace 旧内联一致）。 }
+procedure SessionComposerDeleteBackward(AEditor: IInputEditor);
+{ 光标一移（ADir<0 左 else 右；Sync/补全刷新留调用方；
+  与 DispatchMsgToEditor taComposerMove 旧内联一致）。 }
+procedure SessionComposerMove(AEditor: IInputEditor; ADir: Integer);
 
 implementation
 
@@ -88,6 +94,19 @@ procedure SessionComposerRefillSlash(AEditor: IInputEditor;
 begin
   AEditor.Clear;
   SessionComposerInsertText(AEditor, '/' + AFilter);
+end;
+
+procedure SessionComposerDeleteBackward(AEditor: IInputEditor);
+begin
+  AEditor.DeleteBackward;
+end;
+
+procedure SessionComposerMove(AEditor: IInputEditor; ADir: Integer);
+begin
+  if ADir < 0 then
+    AEditor.MoveLeft
+  else
+    AEditor.MoveRight;
 end;
 
 end.

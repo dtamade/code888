@@ -21,6 +21,7 @@ uses
   nextpas.core.text,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
   nextpas.core.tui.event,
   nextpas.core.tui.modifier,
   nextpas.core.tui.style,
@@ -246,6 +247,16 @@ function SessionViewWrapWidth(ABufWidth: Integer; AActive: Boolean): Integer;
   与 ApplyMouse mkDown 旧内联逐字节一致；调用方随后 Hit 判定）。 }
 procedure SessionViewScrollRegion(out ARegion: TSessionScrollRegion;
   ATotal: Int64; AVisible: Integer; AOffset: Int64);
+{ 滚动条槽位双 rect 纯几何（LTrack = buffer 坐标渲染用；
+  AStored = 视口坐标命中测试用，Y=0 为滚动区首行；
+  与 Render 旧内联两 Make 逐字节一致）。 }
+procedure SessionViewScrollTrack(const AScroll: TRect;
+  out ALTrack, AStored: TRect);
+{ 悬停按钮格样式合并（CellApplyStyle 合并语义：Modifier + AddMod - SubMod；
+  剥修饰必须走 SubMod——AddMod=[] 会保留旧位；与 ApplyHoverHighlight/
+  StripHoverButton 旧内联逐字节一致；AHot=True 加粗+下划线 else 剥除）。 }
+function SessionViewHoverBtnStyle(const ACell: TCell;
+  AHot: Boolean): TStyle;
 { 状态行 X 区间纯函数（工作台态走容器内缩 2+Pad；裸行走 Status rect+Pad；
   末端钳制不倒挂；与旧内联逐字节一致）。 }
 procedure SessionViewStatusSpan(const ALayout: TSessionLayout; AWorkbench: Boolean;
@@ -810,6 +821,33 @@ begin
   ARegion.Total := ATotal;
   ARegion.Visible := AVisible;
   ARegion.Offset := AOffset;
+end;
+
+procedure SessionViewScrollTrack(const AScroll: TRect;
+  out ALTrack, AStored: TRect);
+begin
+  ALTrack := TRect.Make(AScroll.X + AScroll.Width - 1,
+    AScroll.Y, 1, AScroll.Height);
+  AStored := TRect.Make(ALTrack.X, 0, 1, ALTrack.Height);
+end;
+
+function SessionViewHoverBtnStyle(const ACell: TCell;
+  AHot: Boolean): TStyle;
+begin
+  Result := Default(TStyle);
+  Result.Fg := ACell.Fg;
+  Result.Bg := ACell.Bg;
+  Result.Ul := ACell.Ul;
+  if AHot then
+  begin
+    Result.AddMod := [mbBold, mbUnderlined];
+    Result.SubMod := [];
+  end
+  else
+  begin
+    Result.AddMod := [];
+    Result.SubMod := [mbBold, mbUnderlined];
+  end;
 end;
 
 function SessionViewWorkbenchActive(const ALayout: TSessionLayout): Boolean;

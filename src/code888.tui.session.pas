@@ -1215,22 +1215,9 @@ begin
     FHover.BtnRow := -1;
     Exit;
   end;
-  LStyle := Default(TStyle);
-  LStyle.Fg := LCell^.Fg;
-  LStyle.Bg := LCell^.Bg;
-  LStyle.Ul := LCell^.Ul;
-  { CellApplyStyle 是合并语义：Modifier + AddMod - SubMod。剥修饰必须走
-    SubMod（AddMod=[] 会保留旧位）——剥/加对称才能自愈滞留高亮。 }
-  if LTarget = htMermaidButton then
-  begin
-    LStyle.AddMod := [mbBold, mbUnderlined];
-    LStyle.SubMod := [];
-  end
-  else
-  begin
-    LStyle.AddMod := [];
-    LStyle.SubMod := [mbBold, mbUnderlined];
-  end;
+  { 格样式合并单源见 session.view（HoverBtnStyle 纯函数：合并语义，
+    剥修饰走 SubMod，剥/加对称自愈滞留高亮）。 }
+  LStyle := SessionViewHoverBtnStyle(LCell^, LTarget = htMermaidButton);
   ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
   if LTarget = htMermaidButton then
     FHover.BtnRow := FHover.Y
@@ -1286,12 +1273,8 @@ begin
     FHover.BtnRow := -1;
     Exit;
   end;
-  LStyle := Default(TStyle);
-  LStyle.Fg := LCell^.Fg;
-  LStyle.Bg := LCell^.Bg;
-  LStyle.Ul := LCell^.Ul;
-  LStyle.AddMod := [];
-  LStyle.SubMod := [mbBold, mbUnderlined];
+  { 格样式合并单源见 session.view（HoverBtnStyle 纯函数；剥除分支）。 }
+  LStyle := SessionViewHoverBtnStyle(LCell^, False);
   ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
   FHover.BtnRow := -1;
 end;
@@ -3515,8 +3498,6 @@ end;
   AText 为 Msg.Text 引用零拷；逐码点插入（多串直达同旧路）。 }
 procedure TuiSession.DispatchMsgToEditor(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect; out AHandled: Boolean);
-var
-  LI: Integer;
 begin
   AHandled := False;
   case AMsg.Action of
@@ -3530,17 +3511,16 @@ begin
       end;
     taBackspace:
       begin
-        FEditor.DeleteBackward;
+        { 退格单源见 session.composer（DeleteBackward 纯编排）。 }
+        SessionComposerDeleteBackward(FEditor);
         SyncComposerFromEditor;
         RefreshCompletion(AEffects);
         AHandled := True;
       end;
     taComposerMove:
       begin
-        if AMsg.Arg < 0 then
-          FEditor.MoveLeft
-        else
-          FEditor.MoveRight;
+        { 光标移动单源见 session.composer（Move 纯编排：负左非负右）。 }
+        SessionComposerMove(FEditor, AMsg.Arg);
         SyncComposerFromEditor;
         RefreshCompletion(AEffects);
         AHandled := True;
@@ -3551,7 +3531,6 @@ end;
 function TuiSession.ApplyMsg(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
 var
-  LI: Integer;
   LNowSec: Double;
   LHandled: Boolean;
 begin
@@ -4645,11 +4624,9 @@ begin
   FModel.SetWrapWidth(SessionViewWrapWidth(ABuf.Width, FScroll.Active));
   if FScroll.Active then
   begin
-    LTrack := TRect.Make(L.Scrollback.X + L.Scrollback.Width - 1,
-      L.Scrollback.Y, 1, L.Scrollback.Height);
-    { 刀 45：槽位 rect 与鼠标同系——命中测试存视口坐标（Y=0 = 滚动区首行）；
-      渲染（FScrollCtrl.Render）仍用 buffer 坐标 LTrack }
-    FScroll.Track := TRect.Make(LTrack.X, 0, 1, LTrack.Height);
+    { 槽位双 rect 单源见 session.view（ScrollTrack 纯几何：渲染用 buffer
+      坐标 + 命中测试用视口坐标，Y=0 为滚动区首行）。 }
+    SessionViewScrollTrack(L.Scrollback, LTrack, FScroll.Track);
   end
   else
     LTrack := Default(TRect);
