@@ -3967,9 +3967,10 @@ begin
     ALayout.Scrollback.Y, FImagePixels);
   { 新内容指示（UX §1.3）：非跟随且有未读行 → 视口顶行 ▼ N new；
     t17b 经 view 转接面；动画开关与指示无关（静态降级仍需提示）。 }
+  { 新内容指示单源见 session.view（UnseenText 纯函数；空串不写行）。 }
   if (not SessionViewIsFollow(FState.View)) and (FUnseen.Unseen > 0) then
     ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
-      '▼ ' + IntToStr(FUnseen.Unseen) + ' new（Ctrl+L 回底）',
+      SessionViewUnseenText(FUnseen.Unseen),
       ThemeStyleFocus(FTheme));
   { 刀 44：hover 高亮后置（Render 之后——不改文本只改样式，
     diff 按 cell 比对自然出补丁；滚动后位置不再命中 → 高亮消失） }
@@ -4000,9 +4001,8 @@ begin
   { Budget：占位条（▓░░ 按 BudgetPct） }
   if ALayout.Side.Height >= kPanelMinH then
   begin
-    LText := ' Budget ';
-    if System.Length(LText) > ALayout.Side.Width then
-      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    { 面板标题单源见 session.view（PanelTitleText 纯函数）。 }
+    LText := SessionViewPanelTitleText(' Budget ', ALayout.Side.Width);
     ABuf.SetString(LX, LY, LText, ThemeStyleFocus(FTheme));
     if ALayout.Side.Height >= kPanelMinH + 1 then
     begin
@@ -4019,9 +4019,7 @@ begin
   { Context：model / session / root }
   if ALayout.Side.Bottom - LRow >= kPanelMinH then
   begin
-    LText := ' Context ';
-    if System.Length(LText) > ALayout.Side.Width then
-      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    LText := SessionViewPanelTitleText(' Context ', ALayout.Side.Width);
     ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
     LRow := LRow + 1;
     LText := FState.Side.Model;
@@ -4042,9 +4040,7 @@ begin
   { Tools：RecentTools 列表（面板高不够则整块隐藏） }
   if ALayout.Side.Bottom - LRow >= kPanelMinH then
   begin
-    LText := ' Tools ';
-    if System.Length(LText) > ALayout.Side.Width then
-      LText := System.Copy(LText, 1, ALayout.Side.Width);
+    LText := SessionViewPanelTitleText(' Tools ', ALayout.Side.Width);
     ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
     LRow := LRow + 1;
     if System.Length(FState.Side.RecentTools) = 0 then
@@ -4070,9 +4066,7 @@ begin
   if System.Length(FState.Side.Subagents) > 0 then
     if ALayout.Side.Bottom - LRow >= kPanelMinH then
     begin
-      LText := ' Subagents ';
-      if System.Length(LText) > ALayout.Side.Width then
-        LText := System.Copy(LText, 1, ALayout.Side.Width);
+      LText := SessionViewPanelTitleText(' Subagents ', ALayout.Side.Width);
       ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
       LRow := LRow + 1;
       for LSub in FState.Side.Subagents do
@@ -4114,10 +4108,8 @@ begin
   LElapsed := SessionViewSubagentElapsedSec(ASub.Status = ssRunning,
     FClock.NowSec, ASub.StartedAt, ASub.DoneAt);
   LDur := TuiFormatDuration(LElapsed);
-  { 名称截断留出状态点 + 耗时（≥6 列） }
-  LMaxName := AWidth - System.Length(LDur) - 2;
-  if LMaxName < 1 then
-    LMaxName := 1;
+  { 名称列宽单源见 session.view（SubagentNameWidth 纯函数）。 }
+  LMaxName := SessionViewSubagentNameWidth(AWidth, System.Length(LDur));
   LText := System.Copy(ASub.Name, 1, LMaxName);
   ABuf.SetString(AX + 2, ARow, LText, ThemeStyleText(FTheme));
   ABuf.SetString(AX + AWidth - System.Length(LDur), ARow, LDur,

@@ -186,6 +186,12 @@ function SessionViewConfirmReasonText(const AReason: string): string;
 function SessionViewConfirmInputText(const AFeedback: string): string;
 { 复核框高纯函数（行数 + 3，下限 5；与旧内联逐字节一致）。 }
 function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
+{ 侧栏面板标题纯函数（原文 + 按宽截断；字节语义与旧内联一致）。 }
+function SessionViewPanelTitleText(const ATitle: string; AWidth: Integer): string;
+{ 新内容指示纯函数（▼ N new 回底提示；N<=0 回空串，调用方判非空写行）。 }
+function SessionViewUnseenText(AUnseen: Integer): string;
+{ 子代理名称列宽纯函数（宽 − 耗时长 − 2，下限 1；与旧内联逐字节一致）。 }
+function SessionViewSubagentNameWidth(AWidth, ADurLen: Integer): Integer;
 
 implementation
 
@@ -611,6 +617,27 @@ begin
   Result := ARowN + 3;
   if Result < 5 then
     Result := 5;
+end;
+
+function SessionViewPanelTitleText(const ATitle: string; AWidth: Integer): string;
+begin
+  Result := ATitle;
+  if System.Length(Result) > AWidth then
+    Result := System.Copy(Result, 1, AWidth);
+end;
+
+function SessionViewUnseenText(AUnseen: Integer): string;
+begin
+  if AUnseen <= 0 then
+    Exit('');
+  Result := '▼ ' + IntToStr(AUnseen) + ' new（Ctrl+L 回底）';
+end;
+
+function SessionViewSubagentNameWidth(AWidth, ADurLen: Integer): Integer;
+begin
+  Result := AWidth - ADurLen - 2;
+  if Result < 1 then
+    Result := 1;
 end;
 
 end.
