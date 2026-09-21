@@ -18,6 +18,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.text,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.event,
@@ -253,6 +254,13 @@ function SessionViewSlashGroupRows(ABuf: TBuffer;
   const AGroups: array of TSessionSlashGroup; ASelIdx: Integer;
   const AFilter: string; AWidth, ARowBase, AHintRow: Integer;
   const ATheme: TSessionTheme): Integer;
+{ picker 条目行版式纯装配（右侧元文本 cell 宽量一次；左标题按余量截断；
+  ABoxW = 盒宽，AX = 盒左；返回裁后左标题 + 元文本列；与旧内联一致）。 }
+procedure SessionViewPickerEntryLayout(const ATitle, AMeta: string;
+  ABoxW, AX: Integer; out ALeft: string; out AXMeta: Integer);
+{ picker 预览块绘制（分隔行 + 缓存行直绘，下缘钳制；返回推进后行号）。 }
+function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom: Integer;
+  const ALines: array of string; const ATheme: TSessionTheme): Integer;
 { todo 空态/全成/溢出文本纯函数（与旧内联逐字节一致；截断仍由调用方单点执行）。 }
 function SessionViewTodoEmptyText: string;
 function SessionViewTodoDoneText(ATotal: Integer): string;
@@ -1002,6 +1010,35 @@ begin
       Inc(LK);
       Inc(Result);
     end;
+  end;
+end;
+
+procedure SessionViewPickerEntryLayout(const ATitle, AMeta: string;
+  ABoxW, AX: Integer; out ALeft: string; out AXMeta: Integer);
+var
+  LMetaW, LBudget: Integer;
+begin
+  LMetaW := Integer(StringDisplayWidth(AMeta));
+  AXMeta := AX + 2 + (ABoxW - 4) - LMetaW;
+  LBudget := ABoxW - 4 - LMetaW - 1;
+  ALeft := ClipToWidth(ATitle, LBudget);
+end;
+
+function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom: Integer;
+  const ALines: array of string; const ATheme: TSessionTheme): Integer;
+var
+  LI: Integer;
+begin
+  Result := ARow;
+  ABuf.SetString(AX + 2, Result, '--- preview ---',
+    ThemeStyleDim(ATheme));
+  Inc(Result);
+  for LI := 0 to System.Length(ALines) - 1 do
+  begin
+    if Result >= ABottom then
+      Break;
+    ABuf.SetString(AX + 2, Result, ALines[LI], ThemeStyleDim(ATheme));
+    Inc(Result);
   end;
 end;
 

@@ -1810,19 +1810,14 @@ var
   LIdx, LXMeta: Integer;
   LTitle, LLeft, LMeta: string;
   LBox: TRect;
-  LMetaW, LBudget: Integer;
 begin
   if not FState.Recent.Open then
     Exit;
   PickerDisplayModel(LTotal, LSelRow);
-  { Wave 4 刀 13：预览行预留（缓存行 + 分隔行，上限 7） }
-  LBoxH := 1 + kVisRows;
-  if System.Length(FPicker.PreviewLines) > 0 then
-  begin
-    LBoxH := LBoxH + System.Length(FPicker.PreviewLines) + 1;
-    if LBoxH > ALayout.Scrollback.Height - 2 then
-      LBoxH := ALayout.Scrollback.Height - 2;
-  end;
+  { Wave 4 刀 13：预览行预留（缓存行 + 分隔行，上限 7）；
+    盒高单源见 session.picker（BoxH 纯函数：标题 + 可见行 + 预览钳制）。 }
+  LBoxH := SessionPickerBoxH(System.Length(FPicker.PreviewLines),
+    ALayout.Scrollback.Height);
   LBox := BottomBox(ALayout, 64, LBoxH);
   LBoxW := LBox.Width;
   LX := LBox.X;
@@ -1831,17 +1826,10 @@ begin
     FPicker.ScrollTop, LTotal, kVisRows);
   FPicker.ScrollTop := LTop;
   LBottom := LTop + kVisRows - 1;
-  { 标题行态单源见 session.picker（TitleText 五态纯函数）。 }
-  if (FRenameTarget >= 0) and
-    (FRenameTarget < System.Length(FPicker.Metas)) then
-    LMeta := FPicker.Metas[FRenameTarget].Id
-  else
-    LMeta := '';
-  if (FMoveTarget >= 0) and
-    (FMoveTarget < System.Length(FPicker.Metas)) then
-    LLeft := FPicker.Metas[FMoveTarget].Id
-  else
-    LLeft := '';
+  { 标题行态单源见 session.picker（TitleText 五态纯函数；
+    目标 Id 安全读取单源见 session.picker（TargetId 纯函数））。 }
+  LMeta := SessionPickerTargetId(FPicker.Metas, FRenameTarget);
+  LLeft := SessionPickerTargetId(FPicker.Metas, FMoveTarget);
   LTitle := code888.tui.session.picker.TuiPickerTitleText(FPicker.Metas,
     FPicker.Filtered, FRenameMode, FRenameTarget, FRenameFailHint, LMeta,
     string(FRenameEditor.Content), FMoveMode, FMoveTarget, FMoveFailHint,
@@ -1875,16 +1863,14 @@ begin
     if (LDisp >= LTop) and (LRow < ALayout.Scrollback.Bottom) then
     begin
       LIdx := FPicker.Filtered[LI];
-      { 右侧元文本/显示标题单源见 session.picker（MetaText/DisplayTitle 纯函数）。 }
+      { 右侧元文本/显示标题单源见 session.picker（MetaText/DisplayTitle 纯函数）；
+        行版式单源见 session.view（EntryLayout 纯装配：元宽量一次+左标题截断）。 }
       LMeta := code888.tui.session.picker.TuiPickerMetaText(
         FPicker.Metas[LIdx].UpdatedAt, FPicker.Metas[LIdx].MessageCount, LG);
-      LLeft := code888.tui.session.picker.TuiPickerDisplayTitle(
-        FPicker.Metas[LIdx].Title, FPicker.Metas[LIdx].Id);
-      { 单次显示宽截断：Meta 宽缓存一次，零重复测量，复用单源 ClipToWidth }
-      LMetaW := Integer(StringDisplayWidth(LMeta));
-      LXMeta := LX + 2 + (LBoxW - 4) - LMetaW;
-      LBudget := LBoxW - 4 - LMetaW - 1;
-      LLeft := ClipToWidth(LLeft, LBudget);
+      SessionViewPickerEntryLayout(
+        code888.tui.session.picker.TuiPickerDisplayTitle(
+          FPicker.Metas[LIdx].Title, FPicker.Metas[LIdx].Id),
+        LMeta, LBoxW, LX, LLeft, LXMeta);
       if LI = FState.Recent.Sel then
       begin
         ABuf.SetString(LX + 2, LRow, LLeft, ThemeStyleFocus(FTheme));
@@ -1902,19 +1888,11 @@ begin
   { K62 空态：过滤无匹配提示行 }
   if System.Length(FPicker.Filtered) = 0 then
     ABuf.SetString(LX + 2, LRow, '(no matches)', ThemeStyleDim(FTheme));
-  { Wave 4 刀 13：transcript 预览（选中会话尾部行；缓存行直绘） }
+  { Wave 4 刀 13：transcript 预览（选中会话尾部行；缓存行直绘）；
+    块绘制单源见 session.view（PreviewRows 纯编排：分隔+行+下缘钳制）。 }
   if System.Length(FPicker.PreviewLines) > 0 then
-  begin
-    ABuf.SetString(LX + 2, LRow, '--- preview ---', ThemeStyleDim(FTheme));
-    Inc(LRow);
-    for LDisp := 0 to High(FPicker.PreviewLines) do
-    begin
-      if LRow >= LY + LBoxH then
-        Break;
-      ABuf.SetString(LX + 2, LRow, FPicker.PreviewLines[LDisp], ThemeStyleDim(FTheme));
-      Inc(LRow);
-    end;
-  end;
+    LRow := SessionViewPickerPreviewRows(ABuf, LX, LRow, LY + LBoxH,
+      FPicker.PreviewLines, FTheme);
 end;
 
 { Wave 4 刀 13：变更复核 overlay + transcript 预览装配 }

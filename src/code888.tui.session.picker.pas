@@ -112,6 +112,12 @@ procedure SessionPickerHome(var ARecent: TTuiRecentState;
   var AData: TSessionPickerData);
 procedure SessionPickerEnd(var ARecent: TTuiRecentState;
   var AData: TSessionPickerData);
+{ picker 盒高纯函数（标题 1 + 可见行；预览行 + 分隔 1，上限区高 -2；
+  与 RenderRecentPicker 旧内联逐字节一致）。 }
+function SessionPickerBoxH(APreviewN, AScrollH: Integer): Integer;
+{ 子模态目标 Id 安全读取（越界回空串；重命名/迁移标题参数共用）。 }
+function SessionPickerTargetId(const AMetas: TSessionMetaArray;
+  ATarget: Integer): string;
 
 implementation
 
@@ -456,6 +462,25 @@ procedure SessionPickerEnd(var ARecent: TTuiRecentState;
 begin
   AData.DeleteArmSel := -1;
   ARecent.Sel := System.Length(AData.Filtered) - 1;
+end;
+
+function SessionPickerBoxH(APreviewN, AScrollH: Integer): Integer;
+begin
+  Result := 1 + kPickerViewRows;
+  if APreviewN > 0 then
+  begin
+    Result := Result + APreviewN + 1;
+    if Result > AScrollH - 2 then
+      Result := AScrollH - 2;
+  end;
+end;
+
+function SessionPickerTargetId(const AMetas: TSessionMetaArray;
+  ATarget: Integer): string;
+begin
+  Result := '';
+  if (ATarget >= 0) and (ATarget < System.Length(AMetas)) then
+    Result := AMetas[ATarget].Id;
 end;
 
 end.
