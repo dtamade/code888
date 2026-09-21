@@ -4186,17 +4186,17 @@ var
 begin
   LPad := ClampStatusPadding(FState.StatusLine.Padding);
   LWB := WorkbenchActive(ALayout);
+  { 预览 + 工作台后缀单源见 session.view（StatusWBText 纯函数）。 }
   LText := StatusLinePreview;
   if LWB then
   begin
+    LText := SessionViewStatusWBText(LText);
     LX0 := ALayout.Workbench.X + 2 + LPad;
     LXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2 - LPad;
     { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底）：
       S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行 }
     ABuf.FillRect(TRect.Make(LX0, ALayout.Status.Y,
       LXMax - LX0, 1), ' ', StyleFgBg(FTheme.Soft, FTheme.Surface));
-    LText := LText + '  ' +
-      'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
   end
   else
   begin
@@ -4220,9 +4220,8 @@ begin
   end
   else
     LStyle := ThemeStyleDim(FTheme);
-  { 主体截断预留动画余量（spinner 4 + 呼吸 3 列），spinner 永不被砍 }
-  if System.Length(LText) > LXMax - LX0 - 7 then
-    LText := System.Copy(LText, 1, LXMax - LX0 - 7);
+  { 主体截断单源见 session.view（StatusTruncated 纯函数：预留动画 7 列）。 }
+  LText := SessionViewStatusTruncated(LText, LXMax - LX0);
   if SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
      TuiTurnActive(FState.Status.State)) then
     LText := LText + ' ' + LSpin;
@@ -4232,10 +4231,8 @@ begin
      TuiTurnActive(FState.Status.State)) then
   begin
     LShimmer := SessionViewShimmer(LFrame);
-    LBandPos := Trunc(LShimmer * System.Length(LText));
-    LEnd := LBandPos + 5;
-    if LEnd > System.Length(LText) then
-      LEnd := System.Length(LText);
+    { 扫描带单源见 session.view（ShimmerBand 纯函数：band=5 末端钳制）。 }
+    SessionViewShimmerBand(LShimmer, System.Length(LText), LBandPos, LEnd);
     if LEnd > LBandPos then
       ABuf.SetString(LX0 + LBandPos, ALayout.Status.Y,
         System.Copy(LText, LBandPos + 1, LEnd - LBandPos),

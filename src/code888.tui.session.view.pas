@@ -192,6 +192,13 @@ function SessionViewPanelTitleText(const ATitle: string; AWidth: Integer): strin
 function SessionViewUnseenText(AUnseen: Integer): string;
 { 子代理名称列宽纯函数（宽 − 耗时长 − 2，下限 1；与旧内联逐字节一致）。 }
 function SessionViewSubagentNameWidth(AWidth, ADurLen: Integer): Integer;
+{ 状态行工作台后缀纯函数（预览 + 双空格 + 快捷键提示；与旧内联逐字节一致）。 }
+function SessionViewStatusWBText(const APreview: string): string;
+{ 状态行截断纯函数（预留动画 7 列，spinner 永不被砍；与旧内联逐字节一致）。 }
+function SessionViewStatusTruncated(const AText: string; AAvail: Integer): string;
+{ shimmer 扫描带纯函数（band=5；末端钳制文本长；与旧内联逐字节一致）。 }
+procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;
+  out ABandPos, AEnd: Integer);
 
 implementation
 
@@ -638,6 +645,28 @@ begin
   Result := AWidth - ADurLen - 2;
   if Result < 1 then
     Result := 1;
+end;
+
+function SessionViewStatusWBText(const APreview: string): string;
+begin
+  Result := APreview + '  ' +
+    'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
+end;
+
+function SessionViewStatusTruncated(const AText: string; AAvail: Integer): string;
+begin
+  Result := AText;
+  if System.Length(Result) > AAvail - 7 then
+    Result := System.Copy(Result, 1, AAvail - 7);
+end;
+
+procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;
+  out ABandPos, AEnd: Integer);
+begin
+  ABandPos := Trunc(AShimmer * ATextLen);
+  AEnd := ABandPos + 5;
+  if AEnd > ATextLen then
+    AEnd := ATextLen;
 end;
 
 end.
