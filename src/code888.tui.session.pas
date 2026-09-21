@@ -3630,9 +3630,8 @@ begin
     taEnter:
       begin
         Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-        { 发送后 dispatch 清空镜像 → 同步清空 editor }
-        if FState.Composer.Input.Text = '' then
-          FEditor.Clear;
+        { 发送后同步清空单源见 session.composer（ClearIfEmpty 纯编排）。 }
+        SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
         CloseCompletion;          { S33：提交即静默清面板 }
       end;
     taSlashCommand:
@@ -3642,9 +3641,10 @@ begin
           optimize 除外——S33b 契约：参数 = 被优化原文，回填前保留
           （失败保留原文 / 成功 undo 恢复原文） }
         Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-        if (FState.Composer.Input.Text = '') and
-          (TuiCommandParse(AMsg.Text) <> tcOptimize) then
-          FEditor.Clear;
+        { 同步清空单源见 session.composer（ClearIfEmpty 纯编排；
+          optimize 回填前保留除外由调用方守）。 }
+        if TuiCommandParse(AMsg.Text) <> tcOptimize then
+          SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
       end;
     taModalAction:
       begin
@@ -3687,9 +3687,8 @@ begin
         { 补全 filter 后回写 editor（dispatch 只管状态镜像；editor 是唯一
           输入真源，ApplyEvent 的 slash Tab 分支传选中名进来） }
         Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-        FEditor.Clear;
-        { 回填插入单源见 session.composer（InsertText 纯编排）。 }
-        SessionComposerInsertText(FEditor, '/' + FState.Slash.Filter);
+        { 回填单源见 session.composer（RefillSlash 纯编排：清空+回填）。 }
+        SessionComposerRefillSlash(FEditor, FState.Slash.Filter);
         SyncComposerFromEditor;
       end;
     else
@@ -4255,8 +4254,7 @@ procedure TuiSession.RenderConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayo
 const
   kMaxW = 56;
 var
-  LBoxW, LBoxH, LX, LY, LRow: Integer;
-  LTitle, LReason: string;
+  LBoxW, LBoxH, LX, LY: Integer;
   LBox: TRect;
 begin
   if not FConfirm.Open then
@@ -4266,37 +4264,10 @@ begin
   LBoxW := LBox.Width;
   LX := LBox.X;
   LY := LBox.Y;
-  { 标题单源见 session.view（ConfirmTitle 纯函数：展示名映射 + 前缀）。 }
-  LTitle := SessionViewConfirmTitle(FConfirm.Tool);
-  LTitle := ClipToWidth(LTitle, LBoxW - 2);
-  { 理由行单源见 session.view（ConfirmReasonText 纯函数；截断口径不变）。 }
-  LReason := SessionViewConfirmReasonText(FConfirm.Reason);
-  LReason := ClipToWidth(LReason, LBoxW - 2);
-  LRow := LY;
-  ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, LReason,
-    StyleFgBg(FTheme.Dim, FTheme.Surface));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
-  Inc(LRow);
-  if FConfirm.FeedbackMode then
-  begin
-    { 输入行单源见 session.view（ConfirmInputText 纯函数；截断口径不变）。 }
-    ABuf.SetString(LX + 1, LRow,
-      ClipToWidth(SessionViewConfirmInputText(FConfirm.Feedback), LBoxW - 2),
-      ThemeStyleFocus(FTheme));
-    Inc(LRow);
-    { 底行动作单源见 session.view（ConfirmFeedbackRow/ActionRow/DenyRow）。 }
-    ABuf.SetString(LX + 1, LRow, SessionViewConfirmFeedbackRow,
-      StyleFgBg(FTheme.Dim, FTheme.Surface));
-    Exit;
-  end;
-  ABuf.SetString(LX + 1, LRow, SessionViewConfirmActionRow,
-    ThemeStyleFocus(FTheme));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, SessionViewConfirmDenyRow,
-    StyleFgBg(FTheme.Dim, FTheme.Surface));
+  { 整盒绘制单源见 session.view（ConfirmBoxRender 纯编排：标题/理由/
+    分隔/输入或动作两行，截断口径不变）。 }
+  SessionViewConfirmBoxRender(ABuf, LX, LY, LBoxW, FConfirm.Tool,
+    FConfirm.Reason, FConfirm.Feedback, FConfirm.FeedbackMode, FTheme);
 end;
 
 procedure TuiSession.SetConfirmPending(const ATool, AReason: string);

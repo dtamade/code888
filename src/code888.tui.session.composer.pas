@@ -31,6 +31,14 @@ procedure SessionComposerRender(AEditor: IInputEditor;
 { 逐码点插入（多串直达；覆盖写调用方先 Clear；与 DispatchMsgToEditor/
   taSlashTab 旧内联循环逐字节一致）。 }
 procedure SessionComposerInsertText(AEditor: IInputEditor; const AText: string);
+{ 发送后同步（镜像空 → editor 同步清空；与 ApplyMsg taEnter/
+  taSlashCommand 旧内联逐字节一致；静默清面板留调用方）。 }
+procedure SessionComposerClearIfEmpty(AEditor: IInputEditor;
+  const AInputText: string);
+{ slash 回填（dispatch 只管镜像；editor 清空后回填 '/'+filter；
+  与 ApplyMsg taSlashTab 旧内联逐字节一致；Sync 留调用方）。 }
+procedure SessionComposerRefillSlash(AEditor: IInputEditor;
+  const AFilter: string);
 
 implementation
 
@@ -66,6 +74,20 @@ begin
     AEditor.InsertChar(UTF8CodePointAt(AText, LI));
     Inc(LI);
   end;
+end;
+
+procedure SessionComposerClearIfEmpty(AEditor: IInputEditor;
+  const AInputText: string);
+begin
+  if AInputText = '' then
+    AEditor.Clear;
+end;
+
+procedure SessionComposerRefillSlash(AEditor: IInputEditor;
+  const AFilter: string);
+begin
+  AEditor.Clear;
+  SessionComposerInsertText(AEditor, '/' + AFilter);
 end;
 
 end.

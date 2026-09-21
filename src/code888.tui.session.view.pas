@@ -197,6 +197,11 @@ function SessionViewConfirmInputText(const AFeedback: string): string;
 function SessionViewConfirmFeedbackRow: string;
 function SessionViewConfirmActionRow: string;
 function SessionViewConfirmDenyRow: string;
+{ 确认框整盒绘制（标题/理由/分隔/输入或动作两行；按盒宽-2 截断；
+  与 RenderConfirmBox 旧内联逐字节一致；调用方只算盒几何）。 }
+procedure SessionViewConfirmBoxRender(ABuf: TBuffer; LX, LY, LBoxW: Integer;
+  const ATool, AReason, AFeedback: string; AFeedbackMode: Boolean;
+  const ATheme: TSessionTheme);
 { 复核框高纯函数（行数 + 3，下限 5；与旧内联逐字节一致）。 }
 function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
 { 侧栏面板标题纯函数（原文 + 按宽截断；字节语义与旧内联一致）。 }
@@ -868,6 +873,40 @@ end;
 function SessionViewConfirmDenyRow: string;
 begin
   Result := ' Enter=批准  Esc=拒绝 ';
+end;
+
+procedure SessionViewConfirmBoxRender(ABuf: TBuffer; LX, LY, LBoxW: Integer;
+  const ATool, AReason, AFeedback: string; AFeedbackMode: Boolean;
+  const ATheme: TSessionTheme);
+var
+  LRow: Integer;
+begin
+  LRow := LY;
+  ABuf.SetString(LX + 1, LRow,
+    ClipToWidth(SessionViewConfirmTitle(ATool), LBoxW - 2),
+    ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow,
+    ClipToWidth(SessionViewConfirmReasonText(AReason), LBoxW - 2),
+    StyleFgBg(ATheme.Dim, ATheme.Surface));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  if AFeedbackMode then
+  begin
+    ABuf.SetString(LX + 1, LRow,
+      ClipToWidth(SessionViewConfirmInputText(AFeedback), LBoxW - 2),
+      ThemeStyleFocus(ATheme));
+    Inc(LRow);
+    ABuf.SetString(LX + 1, LRow, SessionViewConfirmFeedbackRow,
+      StyleFgBg(ATheme.Dim, ATheme.Surface));
+    Exit;
+  end;
+  ABuf.SetString(LX + 1, LRow, SessionViewConfirmActionRow,
+    ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  ABuf.SetString(LX + 1, LRow, SessionViewConfirmDenyRow,
+    StyleFgBg(ATheme.Dim, ATheme.Surface));
 end;
 
 function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
