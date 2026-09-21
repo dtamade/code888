@@ -43,6 +43,21 @@ type
     CopyHintUntil: Double;
     NowSec: Double;
   end;
+  { 刀 44/45/46/47 鼠标 hover 装配（值语义；mkMoved 更新，渲染高亮消费）。
+    X/Y = 视口坐标（-1 = 无 hover）；TargetOrd = 命中目标序数（与会话
+    THoverTarget Ord 1:1：0=htNone/1=htMermaidButton/2=htLink/
+    3=htMermaidNode；切面只存序数，不命名枚举，消单元循环）；
+    BtnRow = 上次实际加亮的按钮视口行（-1 = 无）；LinkIdx/NodeIdx =
+    上次命中的链接/nodel下标（-1 = 无）；Nav = hover tick（-1 = 无）。 }
+  TSessionHover = record
+    X: Integer;
+    Y: Integer;
+    TargetOrd: Integer;
+    BtnRow: Integer;
+    LinkIdx: Integer;
+    NodeIdx: Integer;
+    Nav: Integer;
+  end;
 
 { 守卫初值（无基线；首投影必全量，与会话构造时 FT16* 哨兵一致）。 }
 procedure SessionSnapGuardInit(var AGuard: TSessionSnapGuard);
@@ -89,6 +104,19 @@ function SessionRetryCountdownActive(const AState: TSessionRetryCountdown): Bool
 { 刀 50 hint 过期判定（空 hint 恒假；到期即真，调用方清空一次）。 }
 function SessionHintExpired(const AHint: string; ANowSec,
   AUntil: Double): Boolean; inline;
+{ 刀 44 hover 装配初值（无 hover；记账全 -1，目标序 0=htNone）。 }
+procedure SessionHoverInit(var AHover: TSessionHover);
+{ 刀 46 hover 位置 → buffer 绝对行/列（-1/-1 = 无 hover；行加视口顶）。 }
+function SessionHoverBufferRow(const AHover: TSessionHover;
+  AViewTop: Integer): Integer;
+function SessionHoverBufferCol(const AHover: TSessionHover): Integer;
+{ 刀 44/46/47 hover 重渲判定（目标/行变化，或同行跨链接/节点，或 tick 变；
+  与 ApplyMouse mkMoved 旧内联谓词逐分支一致；X 坐标仅落账不参判定）。 }
+function SessionHoverNeedRedraw(const AHover: TSessionHover;
+  ANewTargetOrd, AY, ALinkIdx, ANodeIdx, ANavTick: Integer): Boolean;
+{ hover 落账（目标序/坐标/下标/tick 整体写入）。 }
+procedure SessionHoverMove(var AHover: TSessionHover;
+  ANewTargetOrd, AX, AY, ALinkIdx, ANodeIdx, ANavTick: Integer);
 { B4 todo 选中钳制纯函数（空清单 → 0；越界 → 首/尾；与 ClampTodoSel 同语义）。 }
 function SessionTodoClamp(ASel, ACount: Integer): Integer;
 type
@@ -316,6 +344,55 @@ procedure SessionTodoSelSet(var AState: TSessionTodoSel; AIdx,
   ACount: Integer);
 begin
   AState.Sel := SessionTodoClamp(AIdx, ACount);
+end;
+
+procedure SessionHoverInit(var AHover: TSessionHover);
+begin
+  AHover.X := -1;
+  AHover.Y := -1;
+  AHover.TargetOrd := 0;
+  AHover.BtnRow := -1;
+  AHover.LinkIdx := -1;
+  AHover.NodeIdx := -1;
+  AHover.Nav := -1;
+end;
+
+function SessionHoverBufferRow(const AHover: TSessionHover;
+  AViewTop: Integer): Integer;
+begin
+  if (AHover.X < 0) or (AHover.Y < 0) then
+    Result := -1
+  else
+    Result := AHover.Y + AViewTop;
+end;
+
+function SessionHoverBufferCol(const AHover: TSessionHover): Integer;
+begin
+  if (AHover.X < 0) or (AHover.Y < 0) then
+    Result := -1
+  else
+    Result := AHover.X;
+end;
+
+function SessionHoverNeedRedraw(const AHover: TSessionHover;
+  ANewTargetOrd, AY, ALinkIdx, ANodeIdx, ANavTick: Integer): Boolean;
+begin
+  Result := (ANewTargetOrd <> AHover.TargetOrd) or
+    ((ANewTargetOrd <> 0) and (AY <> AHover.Y)) or
+    ((ANewTargetOrd = 2) and (ALinkIdx <> AHover.LinkIdx)) or
+    ((ANewTargetOrd = 3) and (ANodeIdx <> AHover.NodeIdx)) or
+    (ANavTick <> AHover.Nav);
+end;
+
+procedure SessionHoverMove(var AHover: TSessionHover;
+  ANewTargetOrd, AX, AY, ALinkIdx, ANodeIdx, ANavTick: Integer);
+begin
+  AHover.TargetOrd := ANewTargetOrd;
+  AHover.LinkIdx := ALinkIdx;
+  AHover.NodeIdx := ANodeIdx;
+  AHover.X := AX;
+  AHover.Y := AY;
+  AHover.Nav := ANavTick;
 end;
 
 function SessionConfirmFeedbackOf(const APayload: string): string;

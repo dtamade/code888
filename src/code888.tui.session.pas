@@ -195,7 +195,9 @@ type
     FNavRect: TRect;                 { D3 环区（鼠标同系：X=buffer 列，Y=视口行） }
     FNavTicks: TSessionNavTicks;        { D3 本帧 tick 表（桶→根位；跳转实时解析行号） }
     FNavCurrent: Integer;            { D3 当前 tick（视口首行所在桶；-1 无） }
-    FHoverNav: Integer;              { D3 hover tick（-1 无；mkMoved 变化重渲） }
+    FHoverNavTick: Integer;          { D3 hover tick（-1 无；mkMoved 变化重渲；
+                                       装配外独立持有——state 装配 Nav 字段
+                                       经 Move 落账，此处为旧直写兼容桥） }
     FRootStates: array of TSessionReqState; { D3 请求窗/环终态缓存（节点下标索引；
       UpdateNavRing 每帧填充，span 循环同读——单源；Render 唯一入口） }
     FLastDownViewY: Integer;         { S22 按下的视口行（单击根块判定） }
@@ -247,21 +249,11 @@ type
     FRetry: TSessionRetryCountdown;
     FModalMermaidSource: string;    { 刀 37：mermaid affordance 单击命中的源码 }
     FModalNodeLabel: string;        { 刀 47：mermaid 节点单击命中的标签（'' = 无） }
-    { 刀 44：鼠标 hover 状态（mkMoved 更新；渲染高亮消费）。
-      FHoverX/Y = 视口坐标（-1 = 无 hover）；FHoverTarget = 命中目标。
+    { 刀 44：鼠标 hover 装配单源见 session.state（TSessionHover
+      值语义；mkMoved 更新，渲染高亮消费；目标序与 THoverTarget Ord 1:1）。
       S45 纪律：按钮内移动不重渲——ApplyMouse(mkMoved) 只在目标/行变化
       时返回 True（loop 据此决定下帧重渲）。 }
-    FHoverX: Integer;
-    FHoverY: Integer;
-    FHoverTarget: THoverTarget;
-    FHoverBtnRow: Integer;      { 刀 45：上次渲染实际加亮的按钮视口行（-1 = 无）。
-                                  纵向离开/滚动失效时剥旧行用——横向离开同行可
-                                  原地剥，纵向离开必须记账才能剥干净 }
-    FHoverLinkIdx: Integer;     { 刀 46：上次命中的链接 span 下标（-1 = 无）。
-                                  跨链接移动（同行）重渲判定用 }
-    FHoverNodeIdx: Integer;     { 刀 47：上次命中的 mermaid 节点下标（-1 = 无）。
-                                  同行跨节点移动重渲判定用（与 FHoverLinkIdx
-                                  同模式——渲染时按当前几何重推导，不依赖此值） }
+    FHover: TSessionHover;
     FLinkSpans: TTuiLinkOverlay; { 刀 46：上一帧 scan 的链接 span（loop 注入；
                                   事件时链接命中判定——滞后一帧自校正） }
     FNowSeconds: Double;            { 渲染时钟（子代理耗时/动画帧；AppLoop 注入） }
@@ -333,7 +325,7 @@ type
     { 刀 44：渲染后置高亮——hover 落在 affordance 按钮 → 按钮段
       BOLD+UNDERLINED（锚 grok paint_diagram_affordances）。 }
     procedure ApplyHoverHighlight(ABuf: TBuffer; const ALayout: TSessionLayout);
-    { 刀 45：剥掉「上次实际加亮的按钮行」的修饰（FHoverBtnRow 渲染记账；
+    { 刀 45：剥掉「上次实际加亮的按钮行」的修饰（FHover.BtnRow 渲染记账；
       纵向离开/滚动失效路径用——仍须验证该行还是 affordance 行，防覆写） }
     procedure StripHoverButton(ABuf: TBuffer; const ALayout: TSessionLayout);
     { 刀 47：mermaid 节点 hover 高亮后置——每帧全量重写视口内所有节点
@@ -714,12 +706,8 @@ begin
   FAnimEnabled := True;
   FKeybinds := SessionViewDefaultKeybinds;
   FImagePixels := False;
-  FHoverX := -1;
-  FHoverY := -1;
-  FHoverTarget := htNone;
-  FHoverBtnRow := -1;
-  FHoverLinkIdx := -1;
-  FHoverNodeIdx := -1;
+  { 刀 44 hover 装配初值（单源见 session.state Init）。 }
+  SessionHoverInit(FHover);
   FScrollCtrl := TSessionScrollCtrl.Create;
   FChromeRows := 0;
   FAnchorSlack := 0;
@@ -741,7 +729,7 @@ begin
   FNavVisible := False;
   FNavWasVisible := False;
   FNavCurrent := -1;
-  FHoverNav := -1;
+  FHoverNavTick := -1;
 end;
 
 destructor TuiSession.Destroy;
@@ -1112,17 +1100,13 @@ begin
   begin
     LTarget := HoverHitAt(AX, AY, LLinkIdx, LNodeIdx);
     LNavTick := CircleTickAt(AX, AY);
-    Result := (LTarget <> FHoverTarget) or
-      ((LTarget <> htNone) and (AY <> FHoverY)) or
-      ((LTarget = htLink) and (LLinkIdx <> FHoverLinkIdx)) or
-      ((LTarget = htMermaidNode) and (LNodeIdx <> FHoverNodeIdx)) or
-      (LNavTick <> FHoverNav);
-    FHoverTarget := LTarget;
-    FHoverLinkIdx := LLinkIdx;
-    FHoverNodeIdx := LNodeIdx;
-    FHoverX := AX;
-    FHoverY := AY;
-    FHoverNav := LNavTick;
+    { 重渲判定/落账单源见 session.state（NeedRedraw/Move 纯面；
+      环 tick 经兼容桥同步——装配 Nav 与环 tick 同源，下一 Phase 合一）。 }
+    Result := SessionHoverNeedRedraw(FHover, Ord(LTarget), AY,
+      LLinkIdx, LNodeIdx, LNavTick);
+    SessionHoverMove(FHover, Ord(LTarget), AX, AY,
+      LLinkIdx, LNodeIdx, LNavTick);
+    FHoverNavTick := FHover.Nav;
     Exit;
   end;
   { S21 滚轮：仅滚动条活动（可滚）时生效——内容不足一屏保持 follow；
@@ -1241,7 +1225,7 @@ end;
   只允许作用在 affordance 行（列无关先行判定）——防把按钮文本覆写到
   任意行。
   刀 45 深化：hover 离开按钮行（纵向移出/滚动失效/按钮间跳移）→ 先经
-  StripHoverButton 剥「上次实际加亮的按钮行」（FHoverBtnRow 渲染记账——
+  StripHoverButton 剥「上次实际加亮的按钮行」（FHover.BtnRow 渲染记账——
   横向离开同行可原地剥，纵向离开旧行必须记账才能剥干净；tall 门测 ②
   首轮断言红暴露）。 }
 procedure TuiSession.ApplyHoverHighlight(ABuf: TBuffer;
@@ -1255,11 +1239,11 @@ var
   LBlk: TSessionBlock;
 begin
   { 从未有过鼠标事件 → 无高亮可维护（base 样式已在 Render 画好） }
-  if (FHoverX < 0) or (FHoverY < 0) then
+  if (FHover.X < 0) or (FHover.Y < 0) then
     Exit;
   { 当前位置无法定位（滚动后不再命中/滚动区外）→ 剥旧加亮行 }
-  if (FHoverY < 0) or (FHoverY >= ALayout.Scrollback.Height) or
-    (not LocateViewPos(FHoverX, FHoverY, LBlock, LLocal, LCol)) then
+  if (FHover.Y < 0) or (FHover.Y >= ALayout.Scrollback.Height) or
+    (not LocateViewPos(FHover.X, FHover.Y, LBlock, LLocal, LCol)) then
   begin
     StripHoverButton(ABuf, ALayout);
     Exit;
@@ -1276,15 +1260,15 @@ begin
   else
     LTarget := htNone;
   { 旧加亮行 ≠ 当前行（按钮间跳移/纵向移回其他 affordance 行）→ 先剥旧 }
-  if (FHoverBtnRow >= 0) and (FHoverBtnRow <> FHoverY) then
+  if (FHover.BtnRow >= 0) and (FHover.BtnRow <> FHover.Y) then
     StripHoverButton(ABuf, ALayout);
-  LRow := FHoverY + ALayout.Scrollback.Y;
+  LRow := FHover.Y + ALayout.Scrollback.Y;
   LBX := ALayout.Scrollback.X + kMermaidButtonCol;
   LBtnW := System.Length(kMermaidButtonText);   { ASCII：字节数 = 显示宽 }
   LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
   if LRight - LBX < 1 then
   begin
-    FHoverBtnRow := -1;
+    FHover.BtnRow := -1;
     Exit;
   end;
   if LBX + LBtnW > LRight then
@@ -1292,7 +1276,7 @@ begin
   LCell := ABuf.CellAt(LBX, LRow);
   if LCell = nil then
   begin
-    FHoverBtnRow := -1;
+    FHover.BtnRow := -1;
     Exit;
   end;
   LStyle := Default(TStyle);
@@ -1313,12 +1297,12 @@ begin
   end;
   ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
   if LTarget = htMermaidButton then
-    FHoverBtnRow := FHoverY
+    FHover.BtnRow := FHover.Y
   else
-    FHoverBtnRow := -1;
+    FHover.BtnRow := -1;
 end;
 
-{ 刀 45：剥掉「上次实际加亮的按钮行」的 BOLD+UNDERLINED（FHoverBtnRow
+{ 刀 45：剥掉「上次实际加亮的按钮行」的 BOLD+UNDERLINED（FHover.BtnRow
   记账）。行可能已滚动/内容变化：仅当该视口行仍定位到 affordance 行才剥
   （防把按钮文本覆写到任意行——内容已变的行由文本键行缓存失效自然重绘，
   无需剥）。剥后清记账（-1）。 }
@@ -1331,25 +1315,25 @@ var
   LCell: PCell;
   LBlk: TSessionBlock;
 begin
-  if FHoverBtnRow < 0 then
+  if FHover.BtnRow < 0 then
     Exit;
-  if FHoverBtnRow >= ALayout.Scrollback.Height then
+  if FHover.BtnRow >= ALayout.Scrollback.Height then
   begin
-    FHoverBtnRow := -1;
+    FHover.BtnRow := -1;
     Exit;
   end;
-  if not LocateViewPos(0, FHoverBtnRow, LBlock, LLocal, LCol) then
+  if not LocateViewPos(0, FHover.BtnRow, LBlock, LLocal, LCol) then
   begin
-    FHoverBtnRow := -1;
+    FHover.BtnRow := -1;
     Exit;
   end;
   LBlk := FModel.BlockAt(LBlock);
   if not TuiIsMermaidAffordRow(LBlk, LLocal) then
   begin
-    FHoverBtnRow := -1;   { 行不再是 affordance 行 → 放弃（重绘自愈） }
+    FHover.BtnRow := -1;   { 行不再是 affordance 行 → 放弃（重绘自愈） }
     Exit;
   end;
-  LRow := FHoverBtnRow + ALayout.Scrollback.Y;
+  LRow := FHover.BtnRow + ALayout.Scrollback.Y;
   LBX := ALayout.Scrollback.X + kMermaidButtonCol;
   LBtnW := System.Length(kMermaidButtonText);
   LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
@@ -1357,13 +1341,13 @@ begin
     LBtnW := LRight - LBX;
   if LBtnW < 1 then
   begin
-    FHoverBtnRow := -1;
+    FHover.BtnRow := -1;
     Exit;
   end;
   LCell := ABuf.CellAt(LBX, LRow);
   if LCell = nil then
   begin
-    FHoverBtnRow := -1;
+    FHover.BtnRow := -1;
     Exit;
   end;
   LStyle := Default(TStyle);
@@ -1373,13 +1357,13 @@ begin
   LStyle.AddMod := [];
   LStyle.SubMod := [mbBold, mbUnderlined];
   ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
-  FHoverBtnRow := -1;
+  FHover.BtnRow := -1;
 end;
 
 { 刀 47：mermaid 节点 hover 高亮——每帧全量重写视口内所有节点 span：
   当前 hover 位置命中的节点盒 → 加粗、其余 → 剥粗。剥/加对称 + 全量
   重写 = 自愈无滞留、无旧行记账（与刀 46 链接 scan 同哲学——比刀 44
-  按钮的 FHoverBtnRow 记账更省：节点多行，记账会复杂化）。
+  按钮的 FHover.BtnRow 记账更省：节点多行，记账会复杂化）。
   hovered 节点按「当前几何」每帧重推导（hover 视口位置所在 span 的
   NodeIdx）——内容滚动/变化后下一帧自动纠正，不依赖事件时记忆。
   只改样式不改文本；节点 span 行 = 块内行（art 1:1 投影，blhNoWrap 不
@@ -1397,12 +1381,12 @@ var
   LCell: PCell;
 begin
   { 从未 hover 过 → 无高亮可维护（base 样式已在 Render 画好） }
-  if (FHoverX < 0) or (FHoverY < 0) then
+  if (FHover.X < 0) or (FHover.Y < 0) then
     Exit;
   { 第一遍：按当前几何重推导 hovered 节点（hover 位置所在 span 的节点） }
   LHoverNode := -1;
-  if (FHoverY >= 0) and (FHoverY < ALayout.Scrollback.Height) and
-    LocateViewPos(FHoverX, FHoverY, LBlock, LLocal, LCol) then
+  if (FHover.Y >= 0) and (FHover.Y < ALayout.Scrollback.Height) and
+    LocateViewPos(FHover.X, FHover.Y, LBlock, LLocal, LCol) then
   begin
     LBlk := FModel.BlockAt(LBlock);
     I := TuiMermaidNodeHit(LBlk, LLocal, LCol);
@@ -1482,36 +1466,31 @@ end;
 
 function TuiSession.HoverTarget: THoverTarget;
 begin
-  Result := FHoverTarget;
+  Result := THoverTarget(FHover.TargetOrd);
 end;
 
 function TuiSession.HoverViewRow: Integer;
 begin
-  Result := FHoverY;
+  Result := FHover.Y;
 end;
 
 function TuiSession.HoverViewCol: Integer;
 begin
-  Result := FHoverX;
+  Result := FHover.X;
 end;
 
 { 刀 46：hover 位置 → buffer 绝对行/列（loop 传给 scan 画链接 hover 样式）。
-  无 hover（从未 mkMoved）→ -1/-1；FHoverY 为视口坐标，加 FViewTop 得
+  无 hover（从未 mkMoved）→ -1/-1；FHover.Y 为视口坐标，加 FViewTop 得
   buffer 行；列无横向偏移。 }
 function TuiSession.HoverBufferRow: Integer;
 begin
-  if (FHoverX < 0) or (FHoverY < 0) then
-    Result := -1
-  else
-    Result := FHoverY + FViewTop;
+  { 行列映射单源见 session.state（HoverBufferRow/Col 纯函数）。 }
+  Result := SessionHoverBufferRow(FHover, FViewTop);
 end;
 
 function TuiSession.HoverBufferCol: Integer;
 begin
-  if (FHoverX < 0) or (FHoverY < 0) then
-    Result := -1
-  else
-    Result := FHoverX;
+  Result := SessionHoverBufferCol(FHover);
 end;
 
 { 刀 46：注入上一帧链接 span（loop 每次 scan 后调用；事件时链接命中判定）。
@@ -3901,7 +3880,7 @@ begin
   if (FTree.RootCount < 2) or (ALayout.Scrollback.Width < 16) or
     (ALayout.Scrollback.Height < 8) then
   begin
-    FHoverNav := -1;
+    FHoverNavTick := -1;
     if FNavWasVisible then
       FRenderer.ClearCache;
     FNavWasVisible := False;
@@ -3970,7 +3949,7 @@ begin
       end;
     end;
     { D3 当前/hover 只加粗——字形永远代表终态（失败不被当前覆盖） }
-    if (I = FNavCurrent) or (I = FHoverNav) then
+    if (I = FNavCurrent) or (I = FHoverNavTick) then
       LStyle.AddMod := [mbBold];
     ABuf.SetString(FNavRect.X + LDX,
       ALayout.Scrollback.Y + FNavRect.Y + LDY, LGlyph, LStyle);
