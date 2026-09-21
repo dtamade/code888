@@ -189,16 +189,10 @@ type
     FChromeRows: Int64;              { S46 展开 span 边框行滞留计数（跟随锚点） }
     FAnchorSlack: Int64;             { S46 跟随收敛余量（2E 高估的回扣；逐帧收敛） }
     FSlackGen: Int64;                { FAnchorSlack 对应模型世代（换代即清零） }
-    FNavVisible: Boolean;            { D3 全局圈本帧可见（overlay；…”2 根 + 尺寸门） }
-    FNavWasVisible: Boolean;         { D3 上帧可见（显隐跃迁清渲染缓存防残影） }
-    FNavRect: TRect;                 { D3 环区（鼠标同系：X=buffer 列，Y=视口行） }
-    FNavTicks: TSessionNavTicks;        { D3 本帧 tick 表（桶→根位；跳转实时解析行号） }
-    FNavCurrent: Integer;            { D3 当前 tick（视口首行所在桶；-1 无） }
-    FHoverNavTick: Integer;          { D3 hover tick（-1 无；mkMoved 变化重渲；
-                                       装配外独立持有——state 装配 Nav 字段
-                                       经 Move 落账，此处为旧直写兼容桥） }
-    FRootStates: array of TSessionReqState; { D3 请求窗/环终态缓存（节点下标索引；
-      UpdateNavRing 每帧填充，span 循环同读——单源；Render 唯一入口） }
+    { D3 导航环装配单源见 session.state（TSessionNavRing 值语义；
+      可见/跃迁/环区/tick 表/当前/hover/终态缓存七件同生共灭；
+      UpdateNavRing 每帧填充，span 循环同读）。 }
+    FNav: TSessionNavRing;
     { S24/S26/K62 picker 数据装配单源见 session.picker（TSessionPickerData
       值语义；元镜像/过滤映射/小写列/滚动顶/now/武装/预览十件同生共灭；
       删除回调钩子仍本类持有，不入装配）。 }
@@ -728,10 +722,8 @@ begin
   SessionModalCacheInit(FModalCache);
   FT16Fast := 0;
   FT16Full := 0;
-  FNavVisible := False;
-  FNavWasVisible := False;
-  FNavCurrent := -1;
-  FHoverNavTick := -1;
+  { D3 导航环装配初值（单源见 session.state Init）。 }
+  SessionNavInit(FNav);
 end;
 
 destructor TuiSession.Destroy;
@@ -1102,7 +1094,7 @@ begin
       LLinkIdx, LNodeIdx, LNavTick);
     SessionHoverMove(FHover, Ord(LTarget), AX, AY,
       LLinkIdx, LNodeIdx, LNavTick);
-    FHoverNavTick := FHover.Nav;
+    FNav.HoverTick := FHover.Nav;
     Exit;
   end;
   { S21 滚轮：仅滚动条活动（可滚）时生效——内容不足一屏保持 follow；
@@ -1127,7 +1119,7 @@ begin
         LNavTick := CircleTickAt(AX, AY);
         if LNavTick >= 0 then
         begin
-          JumpToRootPos(FNavTicks[LNavTick].FirstPos, Fx);
+          JumpToRootPos(FNav.Ticks[LNavTick].FirstPos, Fx);
           Exit;
         end;
         { S21 优先级（§3）：滚动条槽位命中 → 滚动语义；消息区 → 选区语义。
@@ -3855,31 +3847,30 @@ var
   LStates: array of TSessionReqState;
   LK, LLastRoot, LCurBlock, LRootNode, LCurPos, LI: Integer;
 begin
-  FNavVisible := False;
-  FNavTicks := nil;
-  FNavCurrent := -1;
+  { 帧首复位单源见 session.state（BeginFrame 纯面）。 }
+  SessionNavBeginFrame(FNav);
   { 终态缓存先行（span 循环同读，与环显隐无关）。
-    尾根查找单源见 session.view（LastRoot 纯函数）。 }
+    尾根查找单源见 session.view（LastRoot 纯函数）；
+    缓存备位单源见 session.state（EnsureRoots 纯面）。 }
   LLastRoot := SessionViewLastRoot(FTree);
-  System.SetLength(FRootStates, System.Length(FTree.Nodes));
+  SessionNavEnsureRoots(FNav, System.Length(FTree.Nodes));
   for LK := 0 to System.Length(FTree.Nodes) - 1 do
     if FTree.Nodes[LK].Kind = rkRoot then
-      FRootStates[LK] := RootReqState(LK, LLastRoot)
+      FNav.RootStates[LK] := RootReqState(LK, LLastRoot)
     else
-      FRootStates[LK] := rsDone;
+      FNav.RootStates[LK] := rsDone;
   if (FTree.RootCount < 2) or (ALayout.Scrollback.Width < 16) or
     (ALayout.Scrollback.Height < 8) then
   begin
-    FHoverNavTick := -1;
-    if FNavWasVisible then
+    { 隐藏落账单源见 session.state（NoteHidden 纯面；真值清渲染缓存）。 }
+    if SessionNavNoteHidden(FNav) then
       FRenderer.ClearCache;
-    FNavWasVisible := False;
     Exit;
   end;
   System.SetLength(LStates, FTree.RootCount);
   for LI := 0 to FTree.RootCount - 1 do
-    LStates[LI] := FRootStates[FTree.RootIndex[LI]];
-  FNavTicks := BuildNavTicks(FTree.RootCount, LStates);
+    LStates[LI] := FNav.RootStates[FTree.RootIndex[LI]];
+  FNav.Ticks := BuildNavTicks(FTree.RootCount, LStates);
   LCurBlock := BlockIndexAtRow0;
   if LCurBlock >= 0 then
   begin
@@ -3891,21 +3882,14 @@ begin
         LCurPos := LI;
         Break;
       end;
-    for LI := 0 to System.Length(FNavTicks) - 1 do
-      if (LCurPos >= FNavTicks[LI].FirstPos) and
-        (LCurPos <= FNavTicks[LI].LastPos) then
-      begin
-        FNavCurrent := LI;
-        Break;
-      end;
+    { 当前 tick 定位单源见 session.state（LocateCurrent 纯函数）。 }
+    FNav.Current := SessionNavLocateCurrent(FNav.Ticks, LCurPos);
   end;
-  FNavRect := TRect.Make(
+  { 完成落账单源见 session.state（NoteShown 纯面；跃迁清渲染缓存）。 }
+  if SessionNavNoteShown(FNav, TRect.Make(
     ALayout.Scrollback.X + ALayout.Scrollback.Width - kNavWidth - 1,
-    ALayout.Scrollback.Height - kNavHeight - 1, kNavWidth, kNavHeight);
-  FNavVisible := True;
-  if not FNavWasVisible then
+    ALayout.Scrollback.Height - kNavHeight - 1, kNavWidth, kNavHeight)) then
     FRenderer.ClearCache;
-  FNavWasVisible := True;
 end;
 
 { D3：环 overlay（Render + hover 高亮之后；12 tick 各 1 格，当前加粗） }
@@ -3915,13 +3899,13 @@ var
   LGlyph: string;
   LStyle: TStyle;
 begin
-  if not FNavVisible then
+  if not FNav.Visible then
     Exit;
-  for I := 0 to System.Length(FNavTicks) - 1 do
+  for I := 0 to System.Length(FNav.Ticks) - 1 do
   begin
-    if not NavTickCell(I, System.Length(FNavTicks), LDX, LDY) then
+    if not NavTickCell(I, System.Length(FNav.Ticks), LDX, LDY) then
       Continue;
-    case FNavTicks[I].State of
+    case FNav.Ticks[I].State of
       rsFailed:
         begin
           LGlyph := 'x';
@@ -3939,21 +3923,18 @@ begin
       end;
     end;
     { D3 当前/hover 只加粗——字形永远代表终态（失败不被当前覆盖） }
-    if (I = FNavCurrent) or (I = FHoverNavTick) then
+    if (I = FNav.Current) or (I = FNav.HoverTick) then
       LStyle.AddMod := [mbBold];
-    ABuf.SetString(FNavRect.X + LDX,
-      ALayout.Scrollback.Y + FNavRect.Y + LDY, LGlyph, LStyle);
+    ABuf.SetString(FNav.Rect.X + LDX,
+      ALayout.Scrollback.Y + FNav.Rect.Y + LDY, LGlyph, LStyle);
   end;
 end;
 
-{ D3：视口坐标 → tick（鼠标同系：X=buffer 列，Y=视口行；-1 未命中） }
+{ D3：视口坐标 → tick（鼠标同系：X=buffer 列，Y=视口行；-1 未命中）。
+  判定单源见 session.state（TickAt 纯面，内聚可见门 + 换算）。 }
 function TuiSession.CircleTickAt(AX, AY: Integer): Integer;
 begin
-  Result := -1;
-  if not FNavVisible then
-    Exit;
-  Result := NavTickAt(AX - FNavRect.X, AY - FNavRect.Y,
-    System.Length(FNavTicks));
+  Result := SessionNavTickAt(FNav, AX, AY);
 end;
 
 { D3：绝对跳根（NavigateRoot 同形：钳制 + BlockStartRow + 如实 effect 数；
@@ -4018,8 +3999,8 @@ begin
           (LSpans[System.Length(LSpans) - 1].BlockTo <
             LSpans[System.Length(LSpans) - 1].BlockFrom);
         { D3 单源：请求窗与导航环终态同推导（本帧缓存，Render 先填） }
-        if (LK >= 0) and (LK < System.Length(FRootStates)) then
-          LSpans[System.Length(LSpans) - 1].State := FRootStates[LK]
+        if (LK >= 0) and (LK < System.Length(FNav.RootStates)) then
+          LSpans[System.Length(LSpans) - 1].State := FNav.RootStates[LK]
         else
           LSpans[System.Length(LSpans) - 1].State :=
             RootReqState(LK, LLastRoot);

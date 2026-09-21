@@ -18,7 +18,9 @@ interface
 uses
   nextpas.core.tui.base,
   code888.tui.app,
-  code888.tui.app.status;
+  code888.tui.app.status,
+  code888.tui.scrollback.types,
+  code888.tui.tree.nav;
 
 type
   { t16 stable-prefix 守卫快照（计数量化 + 首尾 Id + 会话 Id + 尾长 + 世代；
@@ -140,6 +142,41 @@ function SessionHoverNeedRedraw(const AHover: TSessionHover;
 { hover 落账（目标序/坐标/下标/tick 整体写入）。 }
 procedure SessionHoverMove(var AHover: TSessionHover;
   ANewTargetOrd, AX, AY, ALinkIdx, ANodeIdx, ANavTick: Integer);
+type
+  { D3 导航环装配（值语义；UpdateNavRing 每帧填充，span 循环同读）。
+    Visible = 本帧可见（≥2 根 + 尺寸门）；WasVisible = 上帧可见
+    （显隐跃迁清渲染缓存防残影）；Rect = 环区（鼠标同系：X=buffer 列，
+    Y=视口行）；Ticks = 本帧 tick 表（桶→根位）；Current = 当前 tick
+    （视口首行所在桶；-1 无）；HoverTick = hover tick（-1 无）；
+    RootStates = 请求终态缓存（节点下标索引，与 span 循环同读）。
+    Ticks/RootStates 与会话旧字段同 underlying 类型，整体赋回兼容。 }
+  TSessionNavRing = record
+    Visible: Boolean;
+    WasVisible: Boolean;
+    Rect: TRect;
+    Ticks: TNavTickArray;
+    Current: Integer;
+    HoverTick: Integer;
+    RootStates: array of TReqSpanState;
+  end;
+
+{ 导航环初值（不可见；tick -1；缓存空）。 }
+procedure SessionNavInit(var ANav: TSessionNavRing);
+{ 帧首复位（不可见 + tick 表清空 + 当前 -1；终态缓存由调用方随后填充）。 }
+procedure SessionNavBeginFrame(var ANav: TSessionNavRing);
+{ 终态缓存备位（按节点数分配；调用方逐根落账）。 }
+procedure SessionNavEnsureRoots(var ANav: TSessionNavRing; ANodeCount: Integer);
+{ 隐藏落账（hover tick -1；返回上帧可见——调用方清渲染缓存；WasVisible 清零）。 }
+function SessionNavNoteHidden(var ANav: TSessionNavRing): Boolean;
+{ 完成落账（环区/可见置位；返回上帧不可见——调用方清渲染缓存）。 }
+function SessionNavNoteShown(var ANav: TSessionNavRing;
+  const ARect: TRect): Boolean;
+{ 当前 tick 定位（视口首行所在根位 → 桶；-1 保持；调用方整体落 Current）。 }
+function SessionNavLocateCurrent(const ATicks: TNavTickArray;
+  ARootPos: Integer): Integer;
+{ 视口坐标 → tick（不可见 → -1；鼠标同系换算内聚；NavTickAt 纯面）。 }
+function SessionNavTickAt(const ANav: TSessionNavRing;
+  AX, AY: Integer): Integer;
 { B4 todo 选中钳制纯函数（空清单 → 0；越界 → 首/尾；与 ClampTodoSel 同语义）。 }
 function SessionTodoClamp(ASel, ACount: Integer): Integer;
 type
@@ -395,6 +432,69 @@ procedure SessionClickUp(var AClick: TSessionClick; ANowMs: Int64);
 begin
   AClick.SelActive := False;
   AClick.LastMs := ANowMs;
+end;
+
+procedure SessionNavInit(var ANav: TSessionNavRing);
+begin
+  ANav.Visible := False;
+  ANav.WasVisible := False;
+  ANav.Rect := Default(TRect);
+  ANav.Ticks := nil;
+  ANav.Current := -1;
+  ANav.HoverTick := -1;
+  ANav.RootStates := nil;
+end;
+
+procedure SessionNavBeginFrame(var ANav: TSessionNavRing);
+begin
+  ANav.Visible := False;
+  ANav.Ticks := nil;
+  ANav.Current := -1;
+end;
+
+procedure SessionNavEnsureRoots(var ANav: TSessionNavRing; ANodeCount: Integer);
+begin
+  System.SetLength(ANav.RootStates, ANodeCount);
+end;
+
+function SessionNavNoteHidden(var ANav: TSessionNavRing): Boolean;
+begin
+  ANav.HoverTick := -1;
+  Result := ANav.WasVisible;
+  ANav.WasVisible := False;
+end;
+
+function SessionNavNoteShown(var ANav: TSessionNavRing;
+  const ARect: TRect): Boolean;
+begin
+  ANav.Rect := ARect;
+  ANav.Visible := True;
+  Result := not ANav.WasVisible;
+  ANav.WasVisible := True;
+end;
+
+function SessionNavLocateCurrent(const ATicks: TNavTickArray;
+  ARootPos: Integer): Integer;
+var
+  LI: Integer;
+begin
+  Result := -1;
+  if ARootPos < 0 then
+    Exit;
+  for LI := 0 to System.Length(ATicks) - 1 do
+    if (ARootPos >= ATicks[LI].FirstPos) and
+      (ARootPos <= ATicks[LI].LastPos) then
+      Exit(LI);
+end;
+
+function SessionNavTickAt(const ANav: TSessionNavRing;
+  AX, AY: Integer): Integer;
+begin
+  Result := -1;
+  if not ANav.Visible then
+    Exit;
+  Result := NavTickAt(AX - ANav.Rect.X, AY - ANav.Rect.Y,
+    System.Length(ANav.Ticks));
 end;
 
 procedure SessionHoverInit(var AHover: TSessionHover);
