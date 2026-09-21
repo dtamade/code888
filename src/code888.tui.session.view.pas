@@ -56,6 +56,7 @@ type
   TSessionScrollHit = code888.tui.scroll.TuiScrollHit;
   TSessionScrollCtrl = code888.tui.scroll.TuiScrollCtrl;
   TSessionScrollRegion = code888.tui.scroll.TuiScrollRegion;
+  TSessionScrollState = code888.tui.scroll.TuiScrollState;
   TSessionRenderMermaid = code888.tui.scrollback.types.TRenderMermaid;
   TSessionFoldOptions = code888.tui.scrollback.types.TScrollbackFoldOptions;
   TSessionBlock = code888.tui.scrollback.types.TScrollbackBlock;

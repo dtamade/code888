@@ -38,6 +38,23 @@ type
     Offset: Int64;
   end;
 
+  { S21 滚动条交互装配（值语义；mkDown/mkDrag/mkUp 更新，渲染/命中消费）。
+    Drag = 拖拽手柄会话中；DragHit = 本次按下命中（mkUp 间保持）；
+    Active = 本帧可滚（visible<total）；Track = 槽位 rect（视口坐标，
+    Y=0 = 滚动区首行；Render 记录）。控制器实例仍由持有者 owner 持有，
+    不入装配。 }
+  TuiScrollState = record
+    Drag: Boolean;
+    DragHit: TuiScrollHit;
+    Active: Boolean;
+    Track: TRect;
+  end;
+
+{ Scroll assembly (value semantics): init + slot hit. }
+procedure SessionScrollStateInit(var AState: TuiScrollState);
+function SessionScrollTrackHit(const AState: TuiScrollState; AX, AY: Integer): Boolean;
+
+type
   { 统一滚动控制器：core IScrollbar 数学的接线层 }
   TuiScrollCtrl = class
   private
@@ -75,6 +92,7 @@ type
       const ARegion: TuiScrollRegion); overload; deprecated 'use Render(ATheme: TTuiTheme)';
     procedure Render(ABuf: TBuffer; const ATrack: TRect;
       const ARegion: TuiScrollRegion; const ATheme: TTuiTheme); overload;
+
   end;
 
 implementation
@@ -83,6 +101,25 @@ constructor TuiScrollCtrl.Create;
 begin
   inherited Create;
   FBar := TScrollbar.New;
+end;
+
+procedure SessionScrollStateInit(var AState: TuiScrollState);
+begin
+  AState.Drag := False;
+  AState.DragHit := shNone;
+  AState.Active := False;
+  AState.Track := Default(TRect);
+end;
+
+function SessionScrollTrackHit(const AState: TuiScrollState; AX, AY: Integer): Boolean;
+var
+  L: TRect;
+begin
+  Result := False;
+  if not AState.Active then
+    Exit;
+  L := AState.Track;
+  Result := (AX = L.X) and (AY >= L.Y) and (AY < L.Y + L.Height);
 end;
 
 destructor TuiScrollCtrl.Destroy;

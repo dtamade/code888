@@ -78,6 +78,7 @@ type
   TSessionScrollHit = code888.tui.session.view.TSessionScrollHit;
   TSessionScrollCtrl = code888.tui.session.view.TSessionScrollCtrl;
   TSessionScrollRegion = code888.tui.session.view.TSessionScrollRegion;
+  TSessionScrollState = code888.tui.session.view.TSessionScrollState;
   TSessionLayout = code888.tui.session.view.TSessionLayout;
   TSessionResponseTree = code888.tui.session.view.TSessionResponseTree;
   TSessionNavTicks = code888.tui.session.view.TSessionNavTicks;
@@ -178,10 +179,9 @@ type
     { S13b 文本选择交互态（不进 reducer：临时鼠标状态，无命令语义） }
     FSelection: TSessionSelection;
     FSelActive: Boolean;
-    FScrollDrag: Boolean;             { S21 滚动条拖拽会话中 }
-    FScrollDragHit: TSessionScrollHit;    { S21 本次按下命中（mkUp 间保持） }
-    FScrollbarActive: Boolean;        { S21 本帧滚动条可滚（visible<total） }
-    FScrollbarTrack: TRect;           { S21 本帧槽位 rect（视口坐标：Y=0 = 滚动区首行；Render 记录） }
+    { S21 滚动条交互装配单源见 scroll 切面（TSessionScrollState
+      值语义；拖拽/命中/活动/槽位四件同生共灭；控制器实例仍本类持有）。 }
+    FScroll: TSessionScrollState;
     FClickCount: Integer;           { 连击次数（双击=2 / 三击=3） }
     FLastClickMs: Int64;
     FLastDownPos: TPosition;
@@ -708,6 +708,8 @@ begin
   FImagePixels := False;
   { 刀 44 hover 装配初值（单源见 session.state Init）。 }
   SessionHoverInit(FHover);
+  { S21 滚动装配初值（单源见 scroll 切面 Init）。 }
+  SessionScrollStateInit(FScroll);
   FScrollCtrl := TSessionScrollCtrl.Create;
   FChromeRows := 0;
   FAnchorSlack := 0;
@@ -1111,7 +1113,7 @@ begin
   end;
   { S21 滚轮：仅滚动条活动（可滚）时生效——内容不足一屏保持 follow；
     follow 先物化 Offset；回底仍走 Ctrl+L }
-  if (AKind in [mkScrollUp, mkScrollDown]) and FScrollbarActive then
+  if (AKind in [mkScrollUp, mkScrollDown]) and FScroll.Active then
   begin
     if SessionViewIsFollow(FState.View) then
       FState.View.Offset := FModel.TotalRows - FViewH;
@@ -1142,12 +1144,12 @@ begin
           LRegion.Total := FModel.TotalRows;
           LRegion.Visible := FViewH;
           LRegion.Offset := ViewRow0(FViewH);
-          FScrollDragHit := FScrollCtrl.Hit(LRegion, ScrollbarTrack, AY);
-          if FScrollDragHit = shThumb then
-            FScrollDrag := True
-          else if FScrollDragHit = shAbove then
+          FScroll.DragHit := FScrollCtrl.Hit(LRegion, ScrollbarTrack, AY);
+          if FScroll.DragHit = shThumb then
+            FScroll.Drag := True
+          else if FScroll.DragHit = shAbove then
             ApplyMsg(TuiMsgScrollBy(-FViewH), Fx)
-          else if FScrollDragHit = shBelow then
+          else if FScroll.DragHit = shBelow then
             ApplyMsg(TuiMsgScrollBy(FViewH), Fx);
           Exit;
         end;
@@ -1155,7 +1157,7 @@ begin
       end;
     mkDrag:
       begin
-        if FScrollDrag then
+        if FScroll.Drag then
         begin
           ApplyScrollDrag(AX, AY);
           Exit;
@@ -1164,8 +1166,8 @@ begin
       end;
     mkUp:
       begin
-        FScrollDrag := False;
-        if FScrollDragHit <> shNone then
+        FScroll.Drag := False;
+        if FScroll.DragHit <> shNone then
           Exit;
         ApplyMouseUp(ANowMs);
       end;
@@ -1503,20 +1505,14 @@ end;
 { S21 主区滚动条槽位 rect（可滚时才有意义；Render 每帧记录） }
 function TuiSession.ScrollbarTrack: TRect;
 begin
-  Result := FScrollbarTrack;
+  Result := FScroll.Track;
 end;
 
 { S21 槽位命中判定：滚动条活动且点击在槽位列内（AX/AY = 视口坐标，
-  与鼠标管线同系——刀 45） }
+  与鼠标管线同系——刀 45）。谓词单源见 scroll 切面（TrackHit 纯函数）。 }
 function TuiSession.ScrollTrackAt(AX, AY: Integer): Boolean;
-var
-  L: TRect;
 begin
-  Result := False;
-  if not FScrollbarActive then
-    Exit;
-  L := FScrollbarTrack;
-  Result := (AX = L.X) and (AY >= L.Y) and (AY < L.Y + L.Height);
+  Result := SessionScrollTrackHit(FScroll, AX, AY);
 end;
 
 { S21 拖拽映射：OffsetFromDragY → smFixed }
@@ -4319,7 +4315,7 @@ begin
     S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏）。
     门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）。 }
   LFrame := AnimFrame;
-  if SessionViewAnimGate(FAnimEnabled, FScrollDrag,
+  if SessionViewAnimGate(FAnimEnabled, FScroll.Drag,
      TuiTurnActive(FState.Status.State)) then
   begin
     { spinner 经 view 转接面（t17b，不直调 motion） }
@@ -4332,12 +4328,12 @@ begin
   { 主体截断预留动画余量（spinner 4 + 呼吸 3 列），spinner 永不被砍 }
   if System.Length(LText) > LXMax - LX0 - 7 then
     LText := System.Copy(LText, 1, LXMax - LX0 - 7);
-  if SessionViewAnimGate(FAnimEnabled, FScrollDrag,
+  if SessionViewAnimGate(FAnimEnabled, FScroll.Drag,
      TuiTurnActive(FState.Status.State)) then
     LText := LText + ' ' + LSpin;
   ABuf.SetString(LX0, ALayout.Status.Y, LText, LStyle);
   { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
-  if SessionViewAnimGate(FAnimEnabled, FScrollDrag,
+  if SessionViewAnimGate(FAnimEnabled, FScroll.Drag,
      TuiTurnActive(FState.Status.State)) then
   begin
     LShimmer := SessionViewShimmer(LFrame);
@@ -5386,15 +5382,15 @@ begin
   { S21：自动隐藏（§4）——可见 >= 总行 → 滚动条不渲染，槽位回收给内容
     （内容全宽）；否则右侧 1 列给滚动条，wrap 宽 -1 }
   LTotal := FModel.TotalRows;
-  FScrollbarActive := LTotal > L.Scrollback.Height;
-  if FScrollbarActive then
+  FScroll.Active := LTotal > L.Scrollback.Height;
+  if FScroll.Active then
   begin
     FModel.SetWrapWidth(ABuf.Width - 1);
     LTrack := TRect.Make(L.Scrollback.X + L.Scrollback.Width - 1,
       L.Scrollback.Y, 1, L.Scrollback.Height);
     { 刀 45：槽位 rect 与鼠标同系——命中测试存视口坐标（Y=0 = 滚动区首行）；
       渲染（FScrollCtrl.Render）仍用 buffer 坐标 LTrack }
-    FScrollbarTrack := TRect.Make(LTrack.X, 0, 1, LTrack.Height);
+    FScroll.Track := TRect.Make(LTrack.X, 0, 1, LTrack.Height);
   end
   else
   begin
@@ -5412,7 +5408,7 @@ begin
   { D3：滚动区尺寸落定 → 本帧导航环状态（RenderViewport 前） }
   UpdateNavRing(L);
   RenderViewport(ABuf, L);
-  if FScrollbarActive then
+  if FScroll.Active then
   begin
     LRegion := Default(TSessionScrollRegion);
     LRegion.Total := LTotal;
