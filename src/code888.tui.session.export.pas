@@ -117,6 +117,20 @@ function SessionExportModalSelectOn(AHitN: Integer): Boolean;
   截断留调用方 ClipToWidth 单点）。 }
 function SessionExportModalActionText(ASel, ACount: Integer;
   const ANames: array of string): string;
+{ 模态行文批量构造（RenderModal 四段共用；const 树/模型/缓存零拷贝只读；
+  返回未截断原文数组（长度 = 命中/候选/节点数），截断与选中样式由绘制侧
+  SessionViewModalRows 单点执行；与各段旧内联映射逐字节一致）。 }
+function SessionExportSearchRowTexts(const ATree: TResponseTree;
+  AModel: TScrollbackModel;
+  const AHits: TSessionModalIndexArray): TStringArray;
+function SessionExportDiffRowTexts(const ATree: TResponseTree;
+  const AItems: TSessionModalDiffArray): TStringArray;
+function SessionExportDiffCandRowTexts(const ATree: TResponseTree;
+  AModel: TScrollbackModel;
+  const ACands: TSessionModalIndexArray): TStringArray;
+function SessionExportDialogRowTexts(const ATree: TResponseTree;
+  AModel: TScrollbackModel; const ANodes: array of Integer;
+  ACount: Integer): TStringArray;
 
 implementation
 
@@ -485,6 +499,49 @@ begin
       Result := Result + '[' + ANames[LK] + '] '
     else
       Result := Result + ' ' + ANames[LK] + ' ';
+end;
+
+function SessionExportSearchRowTexts(const ATree: TResponseTree;
+  AModel: TScrollbackModel;
+  const AHits: TSessionModalIndexArray): TStringArray;
+var
+  LK: Integer;
+begin
+  System.SetLength(Result, System.Length(AHits));
+  for LK := 0 to System.Length(AHits) - 1 do
+    Result[LK] := SessionExportNodeRowText(ATree, AModel, AHits[LK]);
+end;
+
+function SessionExportDiffRowTexts(const ATree: TResponseTree;
+  const AItems: TSessionModalDiffArray): TStringArray;
+var
+  LK: Integer;
+begin
+  System.SetLength(Result, System.Length(AItems));
+  for LK := 0 to System.Length(AItems) - 1 do
+    Result[LK] := SessionExportDiffRowText(ATree, AItems[LK]);
+end;
+
+function SessionExportDiffCandRowTexts(const ATree: TResponseTree;
+  AModel: TScrollbackModel;
+  const ACands: TSessionModalIndexArray): TStringArray;
+var
+  LK: Integer;
+begin
+  System.SetLength(Result, System.Length(ACands));
+  for LK := 0 to System.Length(ACands) - 1 do
+    Result[LK] := SessionExportDiffCandRowText(ATree, AModel, ACands[LK]);
+end;
+
+function SessionExportDialogRowTexts(const ATree: TResponseTree;
+  AModel: TScrollbackModel; const ANodes: array of Integer;
+  ACount: Integer): TStringArray;
+var
+  LK: Integer;
+begin
+  System.SetLength(Result, ACount);
+  for LK := 0 to ACount - 1 do
+    Result[LK] := SessionExportNodeRowText(ATree, AModel, ANodes[LK]);
 end;
 
 end.

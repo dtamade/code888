@@ -274,6 +274,16 @@ procedure SessionViewPickerEntryLayout(const ATitle, AMeta: string;
 { picker 预览块绘制（分隔行 + 缓存行直绘，下缘钳制；返回推进后行号）。 }
 function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom: Integer;
   const ALines: array of string; const ATheme: TSessionTheme): Integer;
+{ 模态行块绘制（搜索命中/对比结果/候选/对话节点四段共用；按盒宽-2 截断，
+  选中 Focus 否则 Dim/Surface，下缘钳制；返回推进后行号；
+  与 RenderModal 旧内联四循环逐字节一致；ASel = -1 表无选中）。 }
+function SessionViewModalRows(ABuf: TBuffer; LX, ARow, ABottomLimit, ABoxW,
+  ASel: Integer; const ATexts: array of string;
+  const ATheme: TSessionTheme): Integer;
+{ 模态动作栏样式（可用 Focus，否则 Dim/Surface；[jump]/[select]/[close]
+  三段共用；可用判定由 export JumpOn/SelectOn/NoDiff 侧守）。 }
+function SessionViewModalActionStyle(AOn: Boolean;
+  const ATheme: TSessionTheme): TStyle;
 { todo 空态/全成/溢出文本纯函数（与旧内联逐字节一致；截断仍由调用方单点执行）。 }
 function SessionViewTodoEmptyText: string;
 function SessionViewTodoDoneText(ATotal: Integer): string;
@@ -1102,6 +1112,39 @@ begin
     ABuf.SetString(AX + 2, Result, ALines[LI], ThemeStyleDim(ATheme));
     Inc(Result);
   end;
+end;
+
+function SessionViewModalRows(ABuf: TBuffer; LX, ARow, ABottomLimit, ABoxW,
+  ASel: Integer; const ATexts: array of string;
+  const ATheme: TSessionTheme): Integer;
+var
+  LK: Integer;
+  LText: string;
+begin
+  Result := ARow;
+  for LK := 0 to System.Length(ATexts) - 1 do
+  begin
+    if Result >= ABottomLimit then
+      Break;
+    LText := ATexts[LK];
+    if System.Length(LText) > ABoxW - 2 then
+      LText := ClipToWidth(LText, ABoxW - 2);
+    if ASel = LK then
+      ABuf.SetString(LX + 1, Result, LText, ThemeStyleFocus(ATheme))
+    else
+      ABuf.SetString(LX + 1, Result, LText,
+        StyleFgBg(ATheme.Dim, ATheme.Surface));
+    Inc(Result);
+  end;
+end;
+
+function SessionViewModalActionStyle(AOn: Boolean;
+  const ATheme: TSessionTheme): TStyle;
+begin
+  if AOn then
+    Result := ThemeStyleFocus(ATheme)
+  else
+    Result := StyleFgBg(ATheme.Dim, ATheme.Surface);
 end;
 
 function SessionViewTodoEmptyText: string;

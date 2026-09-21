@@ -112,6 +112,8 @@ procedure SessionPickerHome(var ARecent: TTuiRecentState;
   var AData: TSessionPickerData);
 procedure SessionPickerEnd(var ARecent: TTuiRecentState;
   var AData: TSessionPickerData);
+{ 删除武装解除（移动选中时清武装 + 清瞬态失败提示；pkoUp/pkoDown 共用）。 }
+procedure SessionPickerDisarm(var AData: TSessionPickerData);
 { picker 盒高纯函数（标题 1 + 可见行；预览行 + 分隔 1，上限区高 -2；
   与 RenderRecentPicker 旧内联逐字节一致）。 }
 function SessionPickerBoxH(APreviewN, AScrollH: Integer): Integer;
@@ -462,6 +464,13 @@ procedure SessionPickerEnd(var ARecent: TTuiRecentState;
 begin
   AData.DeleteArmSel := -1;
   ARecent.Sel := System.Length(AData.Filtered) - 1;
+end;
+
+{ 删除武装解除（移动选中时清武装 + 清瞬态失败提示；pkoUp/pkoDown 共用）。 }
+procedure SessionPickerDisarm(var AData: TSessionPickerData);
+begin
+  AData.DeleteArmSel := -1;
+  AData.DeleteFailHint := False;
 end;
 
 function SessionPickerBoxH(APreviewN, AScrollH: Integer): Integer;

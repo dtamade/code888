@@ -1593,7 +1593,6 @@ end;
 procedure TuiSession.ModalActionAtRow(AX, AY: Integer);
 var
   LBlock, LRoot: Integer;
-  LI: Integer;
   LIsFolded: Boolean;
   LLocal: Integer;
   LAff: Integer;
@@ -1642,10 +1641,9 @@ begin
   LRoot := FTree.RootOf(LBlock);
   if (LRoot < 0) or (LRoot >= System.Length(FTree.Nodes)) then
     Exit;
-  LIsFolded := False;
-  for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
-    if FState.Fold.Tree[LI] = FTree.Nodes[LRoot].Id then
-      LIsFolded := True;
+  { 折叠成员判定单源见 session.view（FoldContains 纯函数；与视口 spans 同源）。 }
+  LIsFolded := SessionViewFoldContains(FState.Fold.Tree,
+    FTree.Nodes[LRoot].Id);
   if LIsFolded then
     FoldRoot(FTree.Nodes[LRoot].Id)
   else
@@ -3226,8 +3224,8 @@ begin
     pkoUp:
       begin
         Result := 0;
-        FPicker.DeleteArmSel := -1;   { K62：移动解除武装 + 清瞬态提示 }
-        FPicker.DeleteFailHint := False;
+        { 武装解除单源见 session.picker（Disarm 纯面：清武装+清瞬态提示）。 }
+        SessionPickerDisarm(FPicker);
         Result := ApplyMsg(TuiMsgRecentSelPrev(
           System.Length(FPicker.Filtered)), AEffects);
         PickerEnsureVisible;
@@ -3237,8 +3235,8 @@ begin
     pkoDown:
       begin
         Result := 0;
-        FPicker.DeleteArmSel := -1;
-        FPicker.DeleteFailHint := False;
+        { 武装解除单源见 session.picker（Disarm 纯面）。 }
+        SessionPickerDisarm(FPicker);
         Result := ApplyMsg(TuiMsgRecentSelNext(
           System.Length(FPicker.Filtered)), AEffects);
         PickerEnsureVisible;
@@ -4358,7 +4356,6 @@ const
 var
   LRoot, LSub: Integer;
   LNodes: array of Integer;
-  LI, LK: Integer;
   LBoxW, LBoxH, LX, LY: Integer;
   LRow: Integer;
   LText, LTitle: string;
@@ -4400,32 +4397,21 @@ begin
     end
     else
     begin
-      { 命中行单源见 session.export（NodeRow 纯函数；截断口径不变）。 }
-      LK := 0;
-      while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
-      begin
-        LText := SessionExportNodeRowText(FTree, FModel,
-          FModalCache.SearchHits[LK]);
-        if System.Length(LText) > LBoxW - 2 then
-          LText := ClipToWidth(LText, LBoxW - 2);
-        if FState.Modal.SearchSel = LK then
-          ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
-        else
-          ABuf.SetString(LX + 1, LRow, LText,
-            StyleFgBg(FTheme.Dim, FTheme.Surface));
-        Inc(LRow);
-        Inc(LK);
-      end;
+      { 命中行块单源：行文经 export 批量构造，绘制经 view ModalRows
+        （截断/选中/下缘钳制；与旧内联循环逐字节一致）。 }
+      LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
+        FState.Modal.SearchSel,
+        SessionExportSearchRowTexts(FTree, FModel,
+          FModalCache.SearchHits), FTheme);
     end;
     ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
     Inc(LRow);
-    { 动作栏：0 命中时 [jump] dim（不可跳），[close] 恒可 }
+    { 动作栏：0 命中时 [jump] dim（不可跳），[close] 恒可；
+      文本恒定，样式单源见 session.view（ModalActionStyle 纯函数）。 }
     LText := ' [jump]  [close] ';
-    if not SessionExportModalJumpOn(LHitN) then
-      ABuf.SetString(LX + 1, LRow, LText,
-        StyleFgBg(FTheme.Dim, FTheme.Surface))
-    else
-      ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
+    ABuf.SetString(LX + 1, LRow, LText,
+      SessionViewModalActionStyle(
+        SessionExportModalJumpOn(LHitN), FTheme));
     Exit;
   end;
 
@@ -4463,32 +4449,20 @@ begin
       end
       else
       begin
-        { 差异行单源见 session.export（DiffRow 纯函数；截断口径不变）。 }
-        LK := 0;
-        while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
-        begin
-          LText := SessionExportDiffRowText(FTree, FModalCache.DiffItems[LK]);
-          if System.Length(LText) > LBoxW - 2 then
-            LText := ClipToWidth(LText, LBoxW - 2);
-          if FState.Modal.DiffResSel = LK then
-            ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
-          else
-            ABuf.SetString(LX + 1, LRow, LText,
-              StyleFgBg(FTheme.Dim, FTheme.Surface));
-          Inc(LRow);
-          Inc(LK);
-        end;
+        { 差异行块单源：行文经 export 批量构造，绘制经 view ModalRows。 }
+        LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
+          FState.Modal.DiffResSel,
+          SessionExportDiffRowTexts(FTree,
+            FModalCache.DiffItems), FTheme);
       end;
       ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
       Inc(LRow);
       LText := ' [jump]  [close] ';
-      { 空差时 [jump] dim 单源见 session.export（ModalNoDiff 纯函数）。 }
-      if SessionExportModalNoDiff(FModalCache.DiffStats.Dropped,
-        FModalCache.DiffStats.Added) then
-        ABuf.SetString(LX + 1, LRow, LText,
-          StyleFgBg(FTheme.Dim, FTheme.Surface))
-      else
-        ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
+      { 空差时 [jump] dim 单源见 session.view（ModalActionStyle 纯函数）。 }
+      ABuf.SetString(LX + 1, LRow, LText,
+        SessionViewModalActionStyle(
+          not SessionExportModalNoDiff(FModalCache.DiffStats.Dropped,
+            FModalCache.DiffStats.Added), FTheme));
     end
     else
     begin
@@ -4517,32 +4491,19 @@ begin
           SessionExportDiffCandCountText(LHitN),
           StyleFgBg(FTheme.Dim, FTheme.Surface));
         Inc(LRow);
-        { 候选行单源见 session.export（DiffCandRow 纯函数；截断口径不变）。 }
-        LK := 0;
-        while (LK < LHitN) and (LRow < LY + LBoxH - 2) do
-        begin
-          LText := SessionExportDiffCandRowText(FTree, FModel,
-            FModalCache.DiffCands[LK]);
-          if System.Length(LText) > LBoxW - 2 then
-            LText := ClipToWidth(LText, LBoxW - 2);
-          if FState.Modal.DiffSel = LK then
-            ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme))
-          else
-            ABuf.SetString(LX + 1, LRow, LText,
-              StyleFgBg(FTheme.Dim, FTheme.Surface));
-          Inc(LRow);
-          Inc(LK);
-        end;
+        { 候选行块单源：行文经 export 批量构造，绘制经 view ModalRows。 }
+        LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
+          FState.Modal.DiffSel,
+          SessionExportDiffCandRowTexts(FTree, FModel,
+            FModalCache.DiffCands), FTheme);
       end;
       ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(FTheme));
       Inc(LRow);
       LText := ' [select]  [close] ';
-      { 0 候选时 [select] dim 单源见 session.export（ModalSelectOn 纯函数）。 }
-      if not SessionExportModalSelectOn(LHitN) then
-        ABuf.SetString(LX + 1, LRow, LText,
-          StyleFgBg(FTheme.Dim, FTheme.Surface))
-      else
-        ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(FTheme));
+      { 0 候选时 [select] dim 单源见 session.view（ModalActionStyle）。 }
+      ABuf.SetString(LX + 1, LRow, LText,
+        SessionViewModalActionStyle(
+          SessionExportModalSelectOn(LHitN), FTheme));
     end;
     Exit;
   end;
@@ -4558,18 +4519,10 @@ begin
     LTitle := ClipToWidth(LTitle, LBoxW - 2);
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
   Inc(LRow);
-  for LI := 0 to LSub - 1 do
-  begin
-    if LRow >= LY + LBoxH - 2 then
-      Break;
-    { 节点行单源见 session.export（NodeRow 纯函数；截断口径不变）。 }
-    LText := SessionExportNodeRowText(FTree, FModel, LNodes[LI]);
-    if System.Length(LText) > LBoxW - 2 then
-      LText := ClipToWidth(LText, LBoxW - 2);
-    ABuf.SetString(LX + 1, LRow, LText,
-      StyleFgBg(FTheme.Dim, FTheme.Surface));
-    Inc(LRow);
-  end;
+  { 节点行块单源：行文经 export 批量构造，绘制经 view ModalRows
+    （无选中，ASel = -1；与旧内联 for 循环逐字节一致）。 }
+  LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW, -1,
+    SessionExportDialogRowTexts(FTree, FModel, LNodes, LSub), FTheme);
   { S42 统计脚注：『N 响应 · K 工具（F 失败）· M tok · B 块』；N=Nodes−1 与
     B 块恒显、工具/失败/tok 零值省略（裁决 R2）；口径与 Summary 一致 }
   LS := SubtreeStats(FTree, LRoot);
