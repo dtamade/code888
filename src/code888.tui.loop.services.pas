@@ -34,6 +34,7 @@ uses
   code888.version,
   code888.tui.theme,
   code888.tui.session,
+  code888.tui.session.derive,
   code888.tui.port,
   code888.tui.foldpersist,
   code888.tui.app.status;
@@ -432,9 +433,9 @@ begin
     ANowSec, FTurnStartedAt);
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
-  ASession.UpdateSide(TuiSideFromSnapshot(Snap));
-  ASession.UpdateTodo(TuiTodoFromSnapshot(Snap));
-  ASession.UpdatePlan(TuiPlanFromSnapshot(Snap));
+  ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
+  ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
+  ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   ASession.RequestStatusRefresh;
 end;
 
@@ -537,9 +538,9 @@ begin
     ANowSec, FTurnStartedAt);
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
-  ASession.UpdateSide(TuiSideFromSnapshot(Snap));
-  ASession.UpdateTodo(TuiTodoFromSnapshot(Snap));
-  ASession.UpdatePlan(TuiPlanFromSnapshot(Snap));
+  ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
+  ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
+  ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   ASession.RequestStatusRefresh;
 end;
 

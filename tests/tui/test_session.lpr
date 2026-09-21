@@ -44,6 +44,9 @@ uses
   code888.tui.input,
   code888.tui.tree,
   code888.tui.session,
+  code888.tui.session.derive,
+  code888.tui.session.state,
+  code888.tui.session.clipboard,
   code888.tui.statusproc,
   code888.tui.review,
   tuitest.fakeport,
@@ -1551,7 +1554,7 @@ begin
   Snap.Messages[2].Parts[0].ToolUse.Name := 'bash';
   Snap.Messages[2].Parts[1].Kind := pkText;
   Snap.Messages[2].Parts[1].Text := 'again';
-  Side := TuiSideFromSnapshot(Snap);
+  Side := code888.tui.session.derive.TuiSideFromSnapshot(Snap);
   CheckEqual(2, System.Length(Side.RecentTools), 'dedup recent tools');
   CheckEqual('bash', Side.RecentTools[0], 'most recent tool first');
   CheckEqual('edit', Side.RecentTools[1], 'older tool second');
@@ -1579,7 +1582,7 @@ begin
   System.SetLength(Snap.Messages[2].Parts, 1);
   Snap.Messages[2].Parts[0].Kind := pkToolUse;
   Snap.Messages[2].Parts[0].ToolUse := MakeToolCall('t-grep', 'grep', '{}', tsPending);
-  Todo := TuiTodoFromSnapshot(Snap);
+  Todo := code888.tui.session.derive.TuiTodoFromSnapshot(Snap);
   CheckEqual(2, System.Length(Todo), 'unpaired tools shown');
   CheckEqual('in_progress', Todo[0].Status, 'todo status in_progress');
   CheckEqual('bash', Todo[0].Content, 'first todo is bash');
@@ -1589,12 +1592,12 @@ begin
   System.SetLength(Snap.Messages[0].Parts, 1);
   Snap.Messages[0].Parts[0].Kind := pkToolUse;
   Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-x', 'bash', '{}', tsPending);
-  Todo := TuiTodoFromSnapshot(Snap);
+  Todo := code888.tui.session.derive.TuiTodoFromSnapshot(Snap);
   CheckEqual(1, System.Length(Todo), 'single unpaired shown');
   System.SetLength(Snap.Messages[0].Parts, 2);
   Snap.Messages[0].Parts[1].Kind := pkToolResult;
   Snap.Messages[0].Parts[1].ToolResult := MakeToolResultOkText('t-x', 'ok');
-  Todo := TuiTodoFromSnapshot(Snap);
+  Todo := code888.tui.session.derive.TuiTodoFromSnapshot(Snap);
   CheckEqual(0, System.Length(Todo), 'all paired -> empty todo');
 end;
 
@@ -1613,7 +1616,7 @@ begin
     '{"items":[{"content":"a","status":"pending"},' +
     '{"content":"b","status":"in_progress"},' +
     '{"content":"c","status":"completed"}]}', tsPending);
-  Todo := TuiTodoFromSnapshot(Snap);
+  Todo := code888.tui.session.derive.TuiTodoFromSnapshot(Snap);
   CheckEqual(3, System.Length(Todo), 'explicit 3 items');
   CheckEqual('pending', Todo[0].Status, 'first pending');
   CheckEqual('in_progress', Todo[1].Status, 'second in_progress');
@@ -1626,7 +1629,7 @@ begin
   Snap.Messages[0].Parts[1].ToolUse := MakeToolCall('t-todo2', 'todo',
     '{"items":[{"content":"x"},{"content":"y","status":"cancelled"}]}',
     tsPending);
-  Todo := TuiTodoFromSnapshot(Snap);
+  Todo := code888.tui.session.derive.TuiTodoFromSnapshot(Snap);
   CheckEqual(2, System.Length(Todo), 'latest call wins');
   CheckEqual('x', Todo[0].Content, 'first of latest');
   CheckEqual('cancelled', Todo[1].Status, 'cancelled status');
@@ -1637,7 +1640,7 @@ begin
   Snap.Messages[1].Parts[0].Kind := pkToolUse;
   Snap.Messages[1].Parts[0].ToolUse := MakeToolCall('t-bash', 'bash',
     '{}', tsPending);
-  Todo := TuiTodoFromSnapshot(Snap);
+  Todo := code888.tui.session.derive.TuiTodoFromSnapshot(Snap);
   CheckEqual(2, System.Length(Todo), 'explicit wins over derived');
   CheckEqual('x', Todo[0].Content, 'still explicit');
 end;
@@ -1656,7 +1659,7 @@ begin
     '{"items":[{"content":"a","priority":"high"},' +
     '{"content":"b"},' +
     '{"content":"c","priority":"bogus"}]}', tsPending);
-  Todo := TuiTodoFromSnapshot(Snap);
+  Todo := code888.tui.session.derive.TuiTodoFromSnapshot(Snap);
   CheckEqual(3, System.Length(Todo), '3 items');
   CheckEqual('high', Todo[0].Priority, 'high carried');
   CheckEqual('medium', Todo[1].Priority, 'missing defaults medium');
@@ -1675,12 +1678,12 @@ begin
   Snap.Messages[0].Parts[0].Kind := pkToolUse;
   Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-r', 'ReadFile',
     '{"path":"a"}', tsPending);
-  CheckEqual('', TuiPlanFromSnapshot(Snap), 'no plan -> empty');
+  CheckEqual('', code888.tui.session.derive.TuiPlanFromSnapshot(Snap), 'no plan -> empty');
 
   { 单次 plan 调用 → 提取 content }
   Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-p', 'plan',
     '{"content":"1. read\n2. write"}', tsPending);
-  CheckEqual('1. read' + #10 + '2. write', TuiPlanFromSnapshot(Snap),
+  CheckEqual('1. read' + #10 + '2. write', code888.tui.session.derive.TuiPlanFromSnapshot(Snap),
     'plan content extracted');
 
   { 两次调用 → 最近覆盖 }
@@ -1688,7 +1691,7 @@ begin
   Snap.Messages[0].Parts[1].Kind := pkToolUse;
   Snap.Messages[0].Parts[1].ToolUse := MakeToolCall('t-p2', 'plan',
     '{"content":"revised"}', tsPending);
-  CheckEqual('revised', TuiPlanFromSnapshot(Snap), 'latest plan wins');
+  CheckEqual('revised', code888.tui.session.derive.TuiPlanFromSnapshot(Snap), 'latest plan wins');
 end;
 
 { B3b：plan 派生配对过滤（拒绝/失败不展示，回退旧批准版；在飞无配对展示） }
@@ -1711,7 +1714,7 @@ begin
   Snap.Messages[0].Parts[3].Kind := pkToolResult;
   Snap.Messages[0].Parts[3].ToolResult :=
     MakeToolResultError('t-p2', esAuthorizing, 'user denied: plan');
-  CheckEqual('old approved', TuiPlanFromSnapshot(Snap),
+  CheckEqual('old approved', code888.tui.session.derive.TuiPlanFromSnapshot(Snap),
     'denied plan falls back to approved');
   { 仅拒绝版 → 空（事件流留痕，视图隐藏） }
   System.SetLength(Snap.Messages[0].Parts, 2);
@@ -1721,13 +1724,13 @@ begin
   Snap.Messages[0].Parts[1].Kind := pkToolResult;
   Snap.Messages[0].Parts[1].ToolResult :=
     MakeToolResultError('t-p2', esAuthorizing, 'user denied: plan');
-  CheckEqual('', TuiPlanFromSnapshot(Snap), 'only denied -> empty');
+  CheckEqual('', code888.tui.session.derive.TuiPlanFromSnapshot(Snap), 'only denied -> empty');
   { 在飞（无配对）→ 展示（用户要看全文才能批） }
   System.SetLength(Snap.Messages[0].Parts, 1);
   Snap.Messages[0].Parts[0].Kind := pkToolUse;
   Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('t-p3', 'plan',
     '{"content":"pending review"}', tsPending);
-  CheckEqual('pending review', TuiPlanFromSnapshot(Snap),
+  CheckEqual('pending review', code888.tui.session.derive.TuiPlanFromSnapshot(Snap),
     'in-flight plan shown');
 end;
 
@@ -1762,7 +1765,7 @@ begin
   Snap.Messages[2].Parts[1].Kind := pkToolResult;
   Snap.Messages[2].Parts[1].ToolResult := MakeToolResultError('sub-c', esExecuting, 'boom');
 
-  Subs := TuiSubagentsFromSnapshot(Snap);
+  Subs := code888.tui.session.derive.TuiSubagentsFromSnapshot(Snap);
   CheckEqual(3, System.Length(Subs), 'three run_agent entries');
   CheckEqual('subagent-1', Subs[0].Id, 'id 1');
   CheckEqual(Ord(ssRunning), Ord(Subs[0].Status), 'unpaired = running');
@@ -1776,12 +1779,12 @@ begin
   Snap.Messages[0].Parts[0].Kind := pkToolUse;
   Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('sub-d', TOOL_RUN_AGENT,
     '{"prompt":"line one' + #10 + 'line two"}', tsPending);
-  Subs := TuiSubagentsFromSnapshot(Snap);
+  Subs := code888.tui.session.derive.TuiSubagentsFromSnapshot(Snap);
   CheckEqual(1, System.Length(Subs), 'one running subagent');
   CheckEqual('line one', Subs[0].Name, 'name truncated to first line');
   { 空镜像 → 空 }
   Snap := MakeSnap('sub-empty');
-  Subs := TuiSubagentsFromSnapshot(Snap);
+  Subs := code888.tui.session.derive.TuiSubagentsFromSnapshot(Snap);
   CheckEqual(0, System.Length(Subs), 'empty snapshot -> empty');
 end;
 
@@ -4197,13 +4200,13 @@ var
 begin
   SetLength(L, 100000);
   FillChar(L[1], 100000, 'x');
-  CheckTrue(TuiClipboardEligible(cmOSC52, L), 'osc52 at cap ok');
+  CheckTrue(code888.tui.session.clipboard.TuiClipboardEligible(cmOSC52, L), 'osc52 at cap ok');
   SetLength(L, 100001);
   FillChar(L[1], 100001, 'x');
-  CheckFalse(TuiClipboardEligible(cmOSC52, L), 'osc52 over cap rejected');
-  CheckTrue(TuiClipboardEligible(cmExternal, L), 'external over cap ok');
-  CheckFalse(TuiClipboardEligible(cmNone, 'x'), 'cmNone ineligible');
-  CheckFalse(TuiClipboardEligible(cmOSC52, ''), 'empty ineligible');
+  CheckFalse(code888.tui.session.clipboard.TuiClipboardEligible(cmOSC52, L), 'osc52 over cap rejected');
+  CheckTrue(code888.tui.session.clipboard.TuiClipboardEligible(cmExternal, L), 'external over cap ok');
+  CheckFalse(code888.tui.session.clipboard.TuiClipboardEligible(cmNone, 'x'), 'cmNone ineligible');
+  CheckFalse(code888.tui.session.clipboard.TuiClipboardEligible(cmOSC52, ''), 'empty ineligible');
 end;
 
 { 刀 53：tmux DCS passthrough 信封——core record 构造纯函数单点 +
@@ -4215,13 +4218,13 @@ var
   LCB: TClipboard;
 begin
   { 构造纯函数：Method + 信封开关双字段精确 }
-  LCB := TuiBuildClipboard(cmOSC52, True);
+  LCB := code888.tui.session.clipboard.TuiBuildClipboard(cmOSC52, True);
   CheckTrue((LCB.Method = cmOSC52) and LCB.TmuxPassthrough,
     'build osc52 + tmux envelope');
-  LCB := TuiBuildClipboard(cmExternal, False);
+  LCB := code888.tui.session.clipboard.TuiBuildClipboard(cmExternal, False);
   CheckTrue((LCB.Method = cmExternal) and (not LCB.TmuxPassthrough),
     'build external without envelope');
-  LCB := TuiBuildClipboard(cmNone, True);
+  LCB := code888.tui.session.clipboard.TuiBuildClipboard(cmNone, True);
   CheckTrue((LCB.Method = cmNone) and LCB.TmuxPassthrough,
     'build none keeps flag field');
   { session 面：ApplyClipboard 后 getter 镜像 core 探测恒等式
@@ -4659,12 +4662,12 @@ begin
   Sess.ApplyMouse(mkUp, mbLeft, 0, 0, 3010);
   CheckEqual('', Sess.CopyHint, 'empty selection silent');
   { 纯函数边界：空载荷 / cmNone / 失败态文案 }
-  CheckEqual('', TuiCopyHintText(cmOSC52, '', True, True), 'pure empty silent');
-  CheckEqual('', TuiCopyHintText(cmNone, 'abc', False, False),
+  CheckEqual('', code888.tui.session.clipboard.TuiCopyHintText(cmOSC52, '', True, True), 'pure empty silent');
+  CheckEqual('', code888.tui.session.clipboard.TuiCopyHintText(cmNone, 'abc', False, False),
     'pure cmNone silent');
-  CheckEqual('复制失败', TuiCopyHintText(cmExternal, 'abc', True, False),
+  CheckEqual('复制失败', code888.tui.session.clipboard.TuiCopyHintText(cmExternal, 'abc', True, False),
     'pure failure text');
-  CheckEqual('✓ 已复制 3 字节', TuiCopyHintText(cmExternal, 'abc', True, True),
+  CheckEqual('✓ 已复制 3 字节', code888.tui.session.clipboard.TuiCopyHintText(cmExternal, 'abc', True, True),
     'pure external confirmed text');
   B.Free;
   Sess.Free;
@@ -5346,19 +5349,19 @@ end;
   modal 键位用例抓不住错位类（空理由/裸拒绝/approve 串味），此处钉死。 }
 procedure TestConfirmFeedbackParse;
 begin
-  CheckEqual('', ConfirmFeedbackOf(''), 'empty payload');
-  CheckEqual('', ConfirmFeedbackOf('approve'), 'approve carries none');
-  CheckEqual('', ConfirmFeedbackOf('deny'), 'bare deny, no feedback');
-  CheckEqual('too vague', ConfirmFeedbackOf('deny' + #10 + 'too vague'),
+  CheckEqual('', code888.tui.session.state.SessionConfirmFeedbackOf(''), 'empty payload');
+  CheckEqual('', code888.tui.session.state.SessionConfirmFeedbackOf('approve'), 'approve carries none');
+  CheckEqual('', code888.tui.session.state.SessionConfirmFeedbackOf('deny'), 'bare deny, no feedback');
+  CheckEqual('too vague', code888.tui.session.state.SessionConfirmFeedbackOf('deny' + #10 + 'too vague'),
     'feedback verbatim');
-  CheckEqual('', ConfirmFeedbackOf('deny' + #10), 'deny+newline, still none');
-  CheckEqual('a' + #10 + 'b', ConfirmFeedbackOf('deny' + #10 + 'a' + #10 + 'b'),
+  CheckEqual('', code888.tui.session.state.SessionConfirmFeedbackOf('deny' + #10), 'deny+newline, still none');
+  CheckEqual('a' + #10 + 'b', code888.tui.session.state.SessionConfirmFeedbackOf('deny' + #10 + 'a' + #10 + 'b'),
     'multiline feedback kept whole');
-  CheckEqual('太含糊，加步骤', ConfirmFeedbackOf('deny' + #10 + '太含糊，加步骤'),
+  CheckEqual('太含糊，加步骤', code888.tui.session.state.SessionConfirmFeedbackOf('deny' + #10 + '太含糊，加步骤'),
     'utf8 feedback byte-verbatim');
-  CheckEqual('', ConfirmFeedbackOf('denyX'), 'near-prefix not deny');
-  CheckEqual('', ConfirmFeedbackOf('xdeny' + #10 + 'y'), 'head-anchored');
-  CheckEqual('', ConfirmFeedbackOf('DENY' + #10 + 'y'), 'case-sensitive');
+  CheckEqual('', code888.tui.session.state.SessionConfirmFeedbackOf('denyX'), 'near-prefix not deny');
+  CheckEqual('', code888.tui.session.state.SessionConfirmFeedbackOf('xdeny' + #10 + 'y'), 'head-anchored');
+  CheckEqual('', code888.tui.session.state.SessionConfirmFeedbackOf('DENY' + #10 + 'y'), 'case-sensitive');
 end;
 
 { B82: 拒因提交归一化直测（SubmitConfirmDeny：去首尾空/纯空退化裸拒绝/
@@ -5396,7 +5399,7 @@ begin
     Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
   N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(1, N, 'enter submits capped deny');
-  CheckEqual(200, System.Length(ConfirmFeedbackOf(Fx[0].Payload)),
+  CheckEqual(200, System.Length(code888.tui.session.state.SessionConfirmFeedbackOf(Fx[0].Payload)),
     'feedback capped at 200 bytes');
   Sess.Free;
 end;

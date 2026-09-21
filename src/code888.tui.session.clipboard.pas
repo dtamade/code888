@@ -50,7 +50,15 @@ procedure SessionCopyHintWrite(var AHint: TSessionCopyHint;
 function SessionCopyHintAdvance(var AHint: TSessionCopyHint;
   ANowSec: Double): Boolean;
 
+{ 刀 48：载荷是否可复制（纯函数）——cmNone 恒不可；cmOSC52 受上限
+  （锚 codex OSC52_MAX_RAW_BYTES；超限拒绝防淹没终端）；cmExternal 不限。 }
 function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
+{ 刀 50：复制结果反馈文案（纯函数）——grok ClipboardDelivery 三态本地化：
+  eligible+delivered+cmOSC52 → '已复制 N 字节 · 请验证粘贴'（OSC52 发射后
+  终端支持未知 = Unverified 语义）；eligible+delivered 其余 → '✓ 已复制
+  N 字节'；eligible+未 delivered → '复制失败'；不合格且非 cmNone → 超上限
+  取消（唯一不合格原因）；空载荷（单击清选区交互噪声）与 cmNone（显式
+  off / 探测失败）→ '' 静默。N = Length(AText) 字节数。 }
 function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
   const AEligible, ADelivered: Boolean): string;
 function TuiBuildClipboard(AMethod: TClipboardMethod;

@@ -20,6 +20,7 @@ uses
   nextpas.core.tui.app,
   code888.tui.theme,
   code888.tui.session,
+  code888.tui.session.state,
   code888.tui.port,
   code888.tui.loop.services;
 
@@ -143,7 +144,7 @@ begin
     efStatusNote: FSession.SetCopyHint(E.Payload);
     efReviewOpen: FSession.OpenReviewDiff;
     efAnswerConfirm: FBridge.AnswerConfirm(E.Payload = 'approve',
-      ConfirmFeedbackOf(E.Payload));
+      code888.tui.session.state.SessionConfirmFeedbackOf(E.Payload));
     efQuit:
       begin
         FFold.Sync(FSession, FBridge as IFoldPort);

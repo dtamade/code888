@@ -132,51 +132,12 @@ type
   TPickerMoveFn = function(const ASessionId, AWorkspaceKey,
     ADstRoot: string; AWithChanges: Boolean): TSessionMoveOutcome of object;
 
-{ S26：从镜像快照派生右栏 Context 真实数据（纯函数，可测）。
-  单源见 code888.tui.session.derive；此处薄转发保门测面。
-  RecentTools = 由后往前扫描消息里 tool_use 的工具名去重；
-  Subagents = run_agent 调用配对 tool_result（S32）。 }
-function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
-
-{ 刀 48：载荷是否可复制（纯函数）——cmNone 恒不可；cmOSC52 受 kOsc52MaxBytes
-  上限（锚 codex OSC52_MAX_RAW_BYTES；超限拒绝防淹没终端）；cmExternal 不限。 }
-function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
-
-{ 刀 53：core record 构造单点（纯函数）——Method + tmux DCS 信封开关
-  （TmuxPassthrough：直接终端是 tmux pane 时 OSC52 走 DCS passthrough
-  信封穿透到外层终端，锚 grok clipboard.rs osc52_sequence）。 }
-function TuiBuildClipboard(AMethod: TClipboardMethod;
-  ATmuxPassthrough: Boolean): TClipboard;
-
-{ 刀 50：复制结果反馈文案（纯函数）——grok ClipboardDelivery 三态本地化：
-  eligible+delivered+cmOSC52 → '已复制 N 字节 · 请验证粘贴'（OSC52 发射后
-  终端支持未知 = Unverified 语义）；eligible+delivered 其余 → '✓ 已复制
-  N 字节'；eligible+未 delivered → '复制失败'；不合格且非 cmNone → 超上限
-  取消（唯一不合格原因）；空载荷（单击清选区交互噪声）与 cmNone（显式
-  off / 探测失败）→ '' 静默。N = Length(AText) 字节数。 }
-function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
-  const AEligible, ADelivered: Boolean): string;
-
-{ S32：从镜像快照派生子代理列表（纯函数，可测；单源见 session.derive）。
-  run_agent 工具调用 → 配对同 Id 的 tool_result（同 S27 配对模式）：
-  未配对 = running；ok = done；失败 = failed。
-  名称取 prompt 首行；时间用消息序号换算相对秒（消息无时间戳字段，展示级近似）。 }
-function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
-
-{ S27：从镜像快照派生待办（纯函数，可测；单源见 session.derive）。刀 22 起两级：
-  1) 最近一次 todo 工具调用（全量替换清单）→ 显式四态清单
-     （pending/in_progress/completed/cancelled），历史工具调用忽略；
-  2) 从未调用过 todo 工具 → 回退未配对 tool_use 派生（running/done
-     映射为 in_progress/completed——旧「进行中工具」视图语义不变）。 }
-function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
-
-{ 刀 22：从镜像快照派生最近 plan 内容（纯函数，可测；单源见 session.derive）。
-  扫描全部 pkToolUse 的 plan 工具调用，取最后一条的 content 字段；
-  从未调用过 → ''（视图空态）。 }
-function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
-{ B69：efAnswerConfirm 载荷解析单源（发射见 EmitConfirmAnswer）：
-  'approve' → ''；'deny' → ''；'deny'#10'feedback' → feedback }
-function ConfirmFeedbackOf(const APayload: string): string;
+{ 纯函数单源索引（实现皆在 facet，切面即真源；本单元零转发）：
+  快照派生 Side/Subagents/Todo/Plan → session.derive；
+  复制 Eligible/HintText/BuildClipboard → session.clipboard；
+  拒因解析 ConfirmFeedbackOf → session.state(SessionConfirmFeedbackOf)；
+  倒计时衰减 RetryDecayS → session.state(SessionRetryDecayS)；
+  待办行语义 → session.view(SessionViewTodo*)。 }
 
 type
   { 刀 44：hover 目标（mkMoved 命中测试产物）。htMermaidButton =
@@ -717,11 +678,7 @@ const
   kConfirmFeedbackMax = 200;
 
 { K88：倒计时窗口衰减纯函数单源见 code888.tui.session.state
-  （SessionRetryDecayS）；本单元薄转发保门测面。 }
-function RetryDecayS(ARemainMs0: Int64; const AAppliedSec, ANowSec: Double): Integer;
-begin
-  Result := SessionRetryDecayS(ARemainMs0, AAppliedSec, ANowSec);
-end;
+  （SessionRetryDecayS）。 }
 
 { 浮层几何/截断单源见 code888.tui.session.view（渲染 facet 剥离）。 }
 
@@ -3050,18 +3007,7 @@ begin
   Result := SessionExportMarkdownPayload(FTree, FModel, ModalRootNode);
 end;
 
-{ 刀 48：单源转发（实现见 code888.tui.session.clipboard）。 }
-function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
-begin
-  Result := code888.tui.session.clipboard.TuiClipboardEligible(AMethod, AText);
-end;
-
-{ 刀 50：单源转发（实现见 code888.tui.session.clipboard）。 }
-function TuiCopyHintText(const AMethod: TClipboardMethod; const AText: string;
-  const AEligible, ADelivered: Boolean): string;
-begin
-  Result := code888.tui.session.clipboard.TuiCopyHintText(AMethod, AText, AEligible, ADelivered);
-end;
+{ 刀 48/50/53 纯函数真源见 code888.tui.session.clipboard（外部直调切面）。 }
 
 { 刀 50：hint 写入——新替旧（同 grok show_toast），过期时刻单源见
   session.clipboard（装配 Write = 文本 + 时钟 + 时长单源）。 }
@@ -3103,12 +3049,7 @@ begin
     FCopy, ANowSec);
 end;
 
-{ 刀 53：单源转发（实现见 code888.tui.session.clipboard）。 }
-function TuiBuildClipboard(AMethod: TClipboardMethod;
-  ATmuxPassthrough: Boolean): TClipboard;
-begin
-  Result := code888.tui.session.clipboard.TuiBuildClipboard(AMethod, ATmuxPassthrough);
-end;
+{ 刀 53 纯函数真源见 code888.tui.session.clipboard（外部直调切面）。 }
 
 { 统一复制出口：决策单源见 session.clipboard（TuiCopyDecide 三分支；
   grok ClipboardDelivery 语义）。持有者仅执行唯一副作用：
@@ -3133,7 +3074,8 @@ begin
         Exit;
       end;
   end;
-  LCB := TuiBuildClipboard(FClipCfg.Method, FClipCfg.TmuxPassthrough);
+  LCB := code888.tui.session.clipboard.TuiBuildClipboard(
+    FClipCfg.Method, FClipCfg.TmuxPassthrough);
   SetCopyHint(code888.tui.session.clipboard.TuiCopyHintDelivered(
     FClipCfg.Method, AText, LCB.Copy(AText)));
 end;
@@ -4100,17 +4042,6 @@ var
   LSpans: array of TTreeFoldSpan;
   LRow0: Int64;
   LShort, LStep, LI: Integer;
-
-  function LocFoldedRoot(const AId: string): Boolean;
-  var
-    FI: Integer;
-  begin
-    Result := False;
-    for FI := 0 to System.Length(FState.Fold.Tree) - 1 do
-      if FState.Fold.Tree[FI] = AId then
-        Exit(True);
-  end;
-
 begin
   LFold := Default(TSessionFoldOptions);
   LFold.ToolResultRows := kFoldToolResultRows;
@@ -4122,10 +4053,8 @@ begin
   begin
     LSpans := nil;
     FChromeRows := 0;
-    LLastRoot := -1;
-    for LK := 0 to System.Length(FTree.Nodes) - 1 do
-      if FTree.Nodes[LK].Kind = rkRoot then
-        LLastRoot := LK;
+    { 尾根查找单源见 session.view（LastRoot 纯函数）。 }
+    LLastRoot := SessionViewLastRoot(FTree);
     LW := ALayout.Scrollback.Width - 8;
     if LW < 16 then
       LW := 16;
@@ -4139,8 +4068,9 @@ begin
           SubtreeLastBlock(LK);
         LSpans[System.Length(LSpans) - 1].Summary :=
           FTree.Summary(LK, LW);
+        { 折叠成员判定单源见 session.view（FoldContains 纯函数）。 }
         LSpans[System.Length(LSpans) - 1].Collapsed :=
-          LocFoldedRoot(FTree.Nodes[LK].Id) or
+          SessionViewFoldContains(FState.Fold.Tree, FTree.Nodes[LK].Id) or
           (LSpans[System.Length(LSpans) - 1].BlockTo <
             LSpans[System.Length(LSpans) - 1].BlockFrom);
         { D3 单源：请求窗与导航环终态同推导（本帧缓存，Render 先填） }
@@ -4714,11 +4644,8 @@ begin
   Result := FConfirm.Reason;
 end;
 
-function ConfirmFeedbackOf(const APayload: string): string;
-{ 解析单源见 code888.tui.session.state（SessionConfirmFeedbackOf）。 }
-begin
-  Result := SessionConfirmFeedbackOf(APayload);
-end;
+{ B69 纯函数真源见 code888.tui.session.state（SessionConfirmFeedbackOf；
+  loop/门测直调切面，门测零改动）。 }
 
 function TuiSession.EmitConfirmAnswer(AApproved: Boolean;
   out AEffects: array of TTuiEffect): Integer;
@@ -5330,25 +5257,6 @@ begin
   end;
 end;
 
-{ todo 行样式单源见 session.view（SessionViewTodoStyle 纯映射；
-  刀 22 四态，锚 grok minimal todo.rs）。 }
-function TodoLineStyle(const S: string; const T: TSessionTheme): TStyle;
-begin
-  Result := SessionViewTodoStyle(S, T);
-end;
-
-{ todo 状态 glyph 单源见 session.view（SessionViewTodoMark 纯映射）。 }
-function TodoMark(const S: string): string;
-begin
-  Result := SessionViewTodoMark(S);
-end;
-
-{ todo 优先级标记单源见 session.view（SessionViewTodoPriorityMark 纯映射）。 }
-function TodoPriorityMark(const S: string): string;
-begin
-  Result := SessionViewTodoPriorityMark(S);
-end;
-
 procedure TuiSession.RenderTodoView(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LI: Integer;
@@ -5393,9 +5301,9 @@ begin
         ThemeStyleDim(FTheme));
       Break;
     end;
-    LStyle := TodoLineStyle(FState.Todo[LI].Status, FTheme);
-    LText := TodoMark(FState.Todo[LI].Status) +
-      TodoPriorityMark(FState.Todo[LI].Priority) + ' ' +
+    LStyle := SessionViewTodoStyle(FState.Todo[LI].Status, FTheme);
+    LText := SessionViewTodoMark(FState.Todo[LI].Status) +
+      SessionViewTodoPriorityMark(FState.Todo[LI].Priority) + ' ' +
       FState.Todo[LI].Content;
     if System.Length(LText) > ALayout.Subview.Width then
       LText := System.Copy(LText, 1, ALayout.Subview.Width);
@@ -5580,26 +5488,6 @@ begin
     RenderReviewOverlay(ABuf, L);
 end;
 
-{ ── 快照派生纯函数单源见 code888.tui.session.derive（瘦身第一刀） ── }
-
-function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
-begin
-  Result := code888.tui.session.derive.TuiSideFromSnapshot(ASnap);
-end;
-
-function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
-begin
-  Result := code888.tui.session.derive.TuiSubagentsFromSnapshot(ASnap);
-end;
-
-function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
-begin
-  Result := code888.tui.session.derive.TuiTodoFromSnapshot(ASnap);
-end;
-
-function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
-begin
-  Result := code888.tui.session.derive.TuiPlanFromSnapshot(ASnap);
-end;
+{ ── 快照派生纯函数单源见 code888.tui.session.derive ── }
 
 end.

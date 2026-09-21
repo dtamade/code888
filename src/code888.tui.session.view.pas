@@ -159,6 +159,9 @@ function SessionViewLastRoot(const ATree: TSessionResponseTree): Integer;
 function SessionViewWorkbenchActive(const ALayout: TSessionLayout): Boolean;
 { B4 待办未完计数纯函数（pending/in_progress 计数；const 零拷贝）。 }
 function SessionViewTodoOpenCount(const ATodo: TSessionTodoArray): Integer;
+{ S22 折叠成员判定纯函数（id ∈ 折叠集；const 零拷贝）。 }
+function SessionViewFoldContains(const AFoldIds: array of string;
+  const AId: string): Boolean;
 
 implementation
 
@@ -495,6 +498,17 @@ begin
     if (ATodo[LI].Status = 'pending') or
        (ATodo[LI].Status = 'in_progress') then
       Inc(Result);
+end;
+
+function SessionViewFoldContains(const AFoldIds: array of string;
+  const AId: string): Boolean;
+var
+  LI: Integer;
+begin
+  Result := False;
+  for LI := 0 to System.Length(AFoldIds) - 1 do
+    if AFoldIds[LI] = AId then
+      Exit(True);
 end;
 
 end.
