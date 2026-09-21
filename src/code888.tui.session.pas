@@ -3164,7 +3164,8 @@ begin
       end;
     rkoSubmit:
       begin
-        FPicker.DeleteArmSel := -1;
+        { 解武装单源见 session.picker（Disarm 纯面；与 pkoUp/pkoDown 同源）。 }
+        SessionPickerDisarm(FPicker);
         SubmitPickerRename;
         Exit(0);
       end;
@@ -3189,7 +3190,8 @@ begin
       end;
     mvoSubmit:
       begin
-        FPicker.DeleteArmSel := -1;
+        { 解武装单源见 session.picker（Disarm 纯面）。 }
+        SessionPickerDisarm(FPicker);
         SubmitPickerMove;
         Exit(0);
       end;
@@ -3327,8 +3329,8 @@ begin
       Exit(ApplyMsg(TuiMsgSlashNext(SlashMatchCount), AEffects));
     skoClose:
       begin
-        FState.Composer.SlashMode := False;
-        FState.Mode := tmNormal;
+        { Esc 关菜单单源见 session.input（SlashMenuClose 纯面）。 }
+        SessionInputSlashMenuClose(FState);
         Exit(0);
       end;
     skoRun:
@@ -3447,32 +3449,15 @@ begin
 end;
 
 { S19：editor 内容 → reducer 状态镜像（dispatch 只读 Text；slash 判定重建）。
-  输入面见 code888.tui.session.input（SessionInputParseSlash 单源）。 }
+  输入面见 code888.tui.session.input（SessionInputSyncComposer 单源；
+  slash 互斥关面板留此）。 }
 procedure TuiSession.SyncComposerFromEditor;
 var
-  LText, LFilter: string;
+  LSlash: Boolean;
 begin
-  LText := FEditor.Content;
-  FState.Composer.Input.Text := LText;
-  FState.Composer.Input.Cursor := System.Length(LText);
-  if SessionInputParseSlash(LText, LFilter) then
-  begin
-    FState.Composer.SlashMode := True;
+  SessionInputSyncComposer(FEditor, FState, LSlash);
+  if LSlash then
     CloseCompletion;             { S33：slash 菜单与补全面板互斥 }
-    FState.Slash.Filter := LFilter;
-    FState.Slash.Sel := 0;
-    FState.Mode := tmSlashMenu;
-    FState.Subview := svSlash;
-  end
-  else
-  begin
-    FState.Composer.SlashMode := False;
-    FState.Slash.Filter := '';
-    if FState.Mode = tmSlashMenu then
-      FState.Mode := tmNormal;
-    if FState.Subview = svSlash then
-      FState.Subview := svComposer;
-  end;
 end;
 
 function TuiSession.EditorContent: string;
@@ -4313,18 +4298,10 @@ end;
 { S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
 procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TSessionLayout);
-const
-  { 动作名（S39 增「locate ✗」、S43 增「search」、S44 增「diff」；无失败/单根
-  尾部连续隐藏——循环用 ModalActCount） }
-  kActionNames: array[0..kModalActCount - 1] of string =
-    ('copy', 'export', 'search', 'fold', 'close', 'locate ✗', 'diff');
-  kModalSearchMaxHits = CODE888_TUI_MODAL_SEARCH_MAX_HITS;   { S43 搜索命中渲染上限（对齐 S24 picker kMaxRows 封顶范式；单源 CODE888_TUI_MODAL_SEARCH_MAX_HITS） }
 var
   LRoot, LSub: Integer;
   LNodes: array of Integer;
   LBoxW, LBoxH, LX, LY: Integer;
-  LRow: Integer;
-  LText, LTitle: string;
   LS: TSubtreeStats;
   LHitN: Integer;
 begin
@@ -4343,7 +4320,7 @@ begin
     LHitN := System.Length(FModalCache.SearchHits);
     { 框高/底锚单源见 session.export（RowsShown/BoxH/BottomY 纯函数；
       0 命中 → 1 行 'no matches' 空态占位）。 }
-    LBoxH := SessionExportModalBoxH(LHitN, kModalSearchMaxHits);
+    LBoxH := SessionExportModalBoxH(LHitN, CODE888_TUI_MODAL_SEARCH_MAX_HITS);
     LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
       ALayout.Scrollback.Y, LBoxH);
     SessionViewModalSearchRender(ABuf, LX, LY, LBoxW, LBoxH,
@@ -4396,9 +4373,11 @@ begin
     Exit;
   end;
 
-  SetLength(LNodes, FTree.NodeCount);
-  LSub := FTree.SubtreeOf(LRoot, LNodes);
-  LBoxH := LSub + 4;                        { 标题 + 节点 + 统计脚注 + 分隔 + 动作 }
+  { 对话段节点集单源见 session.export（DialogNodes 纯构造：全量子树下标）；
+    盒高 = 节点 + 4（标题/脚注/分隔/动作）。整块绘制单源见 session.view。 }
+  LNodes := SessionExportDialogNodes(FTree, LRoot);
+  LSub := System.Length(LNodes);
+  LBoxH := LSub + 4;
   LY := BottomBox(ALayout, 56, LBoxH).Y;
   { 对话段整块单源见 session.view（ModalDialogRender 纯编排：标题/行块/
     脚注/分隔/动作；行文/脚注/动作经 export 批量构造后传入）。
@@ -4409,7 +4388,7 @@ begin
     SessionExportDialogRowTexts(FTree, FModel, LNodes, LSub),
     SessionExportSubtreeFooterText(LS),
     SessionExportModalActionText(FState.Modal.Sel, ModalActCount,
-      kActionNames), FTheme);
+      SessionModalActionNames), FTheme);
 end;
 
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;

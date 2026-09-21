@@ -17,9 +17,17 @@ interface
 
 uses
   nextpas.core.base,
+  code888.version,
   code888.tui.tree,
   code888.tui.scrollback.model,
   code888.tui.scrollback.types;
+
+const
+  { 模态动作名表（S39 增「locate ✗」、S43 增「search」、S44 增「diff」；
+    无失败/单根尾部连续隐藏——循环用 ModalActCount；RenderModal 对话段
+    经 ModalActionText 消费，单源此处）。 }
+  SessionModalActionNames: array[0..CODE888_TUI_MODAL_ACT_COUNT - 1] of string =
+    ('copy', 'export', 'search', 'fold', 'close', 'locate ✗', 'diff');
 
 { 子树根定位（Nodes 下标；ARootId 匹配；-1 = 无）。 }
 function SessionExportRootNode(const ATree: TResponseTree;
@@ -131,6 +139,10 @@ function SessionExportDiffCandRowTexts(const ATree: TResponseTree;
 function SessionExportDialogRowTexts(const ATree: TResponseTree;
   AModel: TScrollbackModel; const ANodes: array of Integer;
   ACount: Integer): TStringArray;
+{ 对话段节点集纯构造（SubtreeOf 全量子树下标；返回裁后数组，长度即节点数；
+  与 RenderModal 对话段旧内联 SetLength/SubtreeOf 逐字节一致）。 }
+function SessionExportDialogNodes(const ATree: TResponseTree;
+  ARoot: Integer): TSessionModalIndexArray;
 
 implementation
 
@@ -542,6 +554,19 @@ begin
   System.SetLength(Result, ACount);
   for LK := 0 to ACount - 1 do
     Result[LK] := SessionExportNodeRowText(ATree, AModel, ANodes[LK]);
+end;
+
+function SessionExportDialogNodes(const ATree: TResponseTree;
+  ARoot: Integer): TSessionModalIndexArray;
+var
+  LSub: Integer;
+begin
+  Result := nil;
+  if ARoot < 0 then
+    Exit;
+  System.SetLength(Result, ATree.NodeCount);
+  LSub := ATree.SubtreeOf(ARoot, Result);
+  System.SetLength(Result, LSub);
 end;
 
 end.

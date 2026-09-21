@@ -18,6 +18,7 @@ interface
 
 uses
   nextpas.core.tui.event,
+  nextpas.core.tui.widget.input_editor,
   code888.tui.app,
   code888.tui.port,
   code888.tui.review,
@@ -149,6 +150,13 @@ procedure SessionSlashBuild(const AFilter: string; ASel: Integer;
 function SessionSlashSelected(const AFilter: string; ASel: Integer): string;
 { slash 匹配命令数（0 = 空态）。 }
 function SessionSlashCount(const AFilter: string): Integer;
+{ editor → 镜像同步（S19 单源；slash 判定重建；ASlashOn=本次进入 slash 态，
+  调用方据此关互斥补全面板；与 SyncComposerFromEditor 旧内联逐字节一致）。 }
+procedure SessionInputSyncComposer(AEditor: IInputEditor;
+  var AState: TTuiState; out ASlashOn: Boolean);
+{ slash 菜单关闭（Esc 可消解；仅复位 SlashMode+Mode，filter/子视图留原值，
+  与 ApplyEvent skoClose 旧内联两赋值一致）。 }
+procedure SessionInputSlashMenuClose(var AState: TTuiState);
 
 implementation
 
@@ -233,6 +241,41 @@ var
 begin
   SessionSlashBuild(AFilter, 0, LMatched, LGroups, LSel);
   Result := System.Length(LMatched);
+end;
+
+procedure SessionInputSyncComposer(AEditor: IInputEditor;
+  var AState: TTuiState; out ASlashOn: Boolean);
+var
+  LText, LFilter: string;
+begin
+  ASlashOn := False;
+  LText := AEditor.Content;
+  AState.Composer.Input.Text := LText;
+  AState.Composer.Input.Cursor := System.Length(LText);
+  if SessionInputParseSlash(LText, LFilter) then
+  begin
+    AState.Composer.SlashMode := True;
+    ASlashOn := True;
+    AState.Slash.Filter := LFilter;
+    AState.Slash.Sel := 0;
+    AState.Mode := tmSlashMenu;
+    AState.Subview := svSlash;
+  end
+  else
+  begin
+    AState.Composer.SlashMode := False;
+    AState.Slash.Filter := '';
+    if AState.Mode = tmSlashMenu then
+      AState.Mode := tmNormal;
+    if AState.Subview = svSlash then
+      AState.Subview := svComposer;
+  end;
+end;
+
+procedure SessionInputSlashMenuClose(var AState: TTuiState);
+begin
+  AState.Composer.SlashMode := False;
+  AState.Mode := tmNormal;
 end;
 
 function SessionConfirmKeyOp(const ABox: TSessionConfirmBox;
