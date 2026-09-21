@@ -177,6 +177,43 @@ function SessionNavLocateCurrent(const ATicks: TNavTickArray;
 { 视口坐标 → tick（不可见 → -1；鼠标同系换算内聚；NavTickAt 纯面）。 }
 function SessionNavTickAt(const ANav: TSessionNavRing;
   AX, AY: Integer): Integer;
+type
+  { S19/刀 45 视口几何装配（值语义；Render 每帧落账，鼠标/滚动消费）。
+    H = 滚动区高（PageUp/滚动区/鼠标 bounds 用）；Top = 滚动区屏幕首行
+    （鼠标屏幕 Y → 视口 Y 换算基准；tall TopPad=1 否则 0）。 }
+  TSessionViewport = record
+    H: Integer;
+    Top: Integer;
+  end;
+  { UX §1.1/§1.3 渲染时钟装配（值语义；AppLoop 注入）。
+    NowSec = 渲染时钟（子代理耗时/动画帧/倒计时/复制 hint 共用；缺省 0）；
+    AnimEnabled = 动画开关（关闭退化为静态）。 }
+  TSessionClock = record
+    NowSec: Double;
+    AnimEnabled: Boolean;
+  end;
+  { 刀 37/47 模态命中装配（值语义；单击 latch，上次结果保持）。
+    MermaidSource = affordance 命中的源码（'' = 未命中）；
+    NodeLabel = 节点盒命中的标签（'' = 无）。 }
+  TSessionModalHit = record
+    MermaidSource: string;
+    NodeLabel: string;
+  end;
+
+{ 视口装配初值（高/顶归零；首帧 Render 落账）。 }
+procedure SessionViewportInit(var AView: TSessionViewport);
+{ 视口落账（Render 布局整体写入）。 }
+procedure SessionViewportSet(var AView: TSessionViewport; AH, ATop: Integer);
+{ 时钟装配初值（0 + 动画开；与会话构造旧初值一致）。 }
+procedure SessionClockInit(var AClock: TSessionClock);
+{ 命中装配初值（双空 = 未命中）。 }
+procedure SessionModalHitInit(var AHit: TSessionModalHit);
+{ 命中落账（affordance/节点各写各；未命中清空 latch）。 }
+procedure SessionModalHitSetMermaid(var AHit: TSessionModalHit;
+  const ASource: string);
+procedure SessionModalHitSetNode(var AHit: TSessionModalHit;
+  const ALabel: string);
+procedure SessionModalHitClear(var AHit: TSessionModalHit);
 { B4 todo 选中钳制纯函数（空清单 → 0；越界 → 首/尾；与 ClampTodoSel 同语义）。 }
 function SessionTodoClamp(ASel, ACount: Integer): Integer;
 type
@@ -495,6 +532,48 @@ begin
     Exit;
   Result := NavTickAt(AX - ANav.Rect.X, AY - ANav.Rect.Y,
     System.Length(ANav.Ticks));
+end;
+
+procedure SessionViewportInit(var AView: TSessionViewport);
+begin
+  AView.H := 0;
+  AView.Top := 0;
+end;
+
+procedure SessionViewportSet(var AView: TSessionViewport; AH, ATop: Integer);
+begin
+  AView.H := AH;
+  AView.Top := ATop;
+end;
+
+procedure SessionClockInit(var AClock: TSessionClock);
+begin
+  AClock.NowSec := 0;
+  AClock.AnimEnabled := True;
+end;
+
+procedure SessionModalHitInit(var AHit: TSessionModalHit);
+begin
+  AHit.MermaidSource := '';
+  AHit.NodeLabel := '';
+end;
+
+procedure SessionModalHitSetMermaid(var AHit: TSessionModalHit;
+  const ASource: string);
+begin
+  AHit.MermaidSource := ASource;
+end;
+
+procedure SessionModalHitSetNode(var AHit: TSessionModalHit;
+  const ALabel: string);
+begin
+  AHit.NodeLabel := ALabel;
+end;
+
+procedure SessionModalHitClear(var AHit: TSessionModalHit);
+begin
+  AHit.MermaidSource := '';
+  AHit.NodeLabel := '';
 end;
 
 procedure SessionHoverInit(var AHover: TSessionHover);
