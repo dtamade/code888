@@ -16,6 +16,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.exception,
+  nextpas.core.process.sandbox,
   nextpas.core.time,
   nextpas.core.thread.intf,
   nextpas.core.agent.base,
@@ -127,6 +128,7 @@ type
       const AInput: string): TPermissionContext;
     procedure SetLogicalRoot(const ARoot: string);
     procedure SetSandboxBwrap(AUse: Boolean);
+    procedure SetSandboxProfile(AProfile: TSandboxProfile);
     procedure SetHookRegistry(AHooks: THookRegistry);
     function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
     procedure SetApproval(const AStore: TApprovalStore);
@@ -590,6 +592,13 @@ procedure TRuntimeCluster.SetSandboxBwrap(AUse: Boolean);
 begin
   if FCEnv <> nil then
     FCEnv.SetSandboxBwrap(AUse);
+end;
+
+{ K4-2：profile 直设（config 装配位经 ApplyRuntimeConfig 间接调用） }
+procedure TRuntimeCluster.SetSandboxProfile(AProfile: TSandboxProfile);
+begin
+  if FCEnv <> nil then
+    FCEnv.SetSandboxProfile(AProfile);
 end;
 
 procedure TRuntimeCluster.SetHookRegistry(AHooks: THookRegistry);

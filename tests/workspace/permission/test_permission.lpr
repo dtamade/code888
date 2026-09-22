@@ -4,6 +4,7 @@ program test_permission;
 
 uses
   nextpas.core.base,
+  nextpas.core.process.sandbox,
   nextpas.core.test,
   code888.protocol,
   code888.tools.exec,
@@ -2024,6 +2025,17 @@ begin
   CheckFalse(FetchUrlAllowed('not a url at all', Ctx), 'unparseable rejected');
 end;
 
+{ K4-1：permission 三档 → core 沙箱五档映射（非法值沿用 pp 解析 fail-closed，
+  此处直测映射表，不测解析） }
+procedure TestK4SandboxProfileMap;
+begin
+  CheckEqual(Ord(sbpReadOnly), Ord(SandboxProfileForPermission(ppReadOnly)), 'ro map');
+  CheckEqual(Ord(sbpWorkspace), Ord(SandboxProfileForPermission(ppWorkspace)), 'ws map');
+  CheckEqual(Ord(sbpOff), Ord(SandboxProfileForPermission(ppFullAccess)), 'full map');
+  CheckEqual(Ord(sbpWorkspace), Ord(SandboxProfileForPermission(ppUnspecified)), 'unspec default');
+  CheckEqual('workspace', SandboxProfileToStr(SandboxProfileForPermission(ppWorkspace)), 'str roundtrip');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -2135,6 +2147,7 @@ begin
   T.Test('K3 fetch credential stripped', @TestK3FetchCredentialStripped);
   T.Test('K3 fetch port kept', @TestK3FetchPortKept);
   T.Test('K3 fetch bad scheme', @TestK3FetchBadScheme);
+  T.Test('K4 sandbox profile map', @TestK4SandboxProfileMap);
   if not T.Run then
     Halt(1);
 end.

@@ -79,10 +79,17 @@ begin
     end
     else if Keys[I] = 'tools.sandbox' then
     begin
+      { K4-3：五档 + 兼容 bwrap（旧档位）；未知值 schema 即拒（退出 3），
+        runtime 侧不再收未知（config 装配前已拦）。 }
       R := SchemaRule(Keys[I], cvStr);
-      SetLength(R.Enum, 2);
-      R.Enum[0] := SandboxModeToStr(sbmNone);
-      R.Enum[1] := SandboxModeToStr(sbmBwrap);
+      SetLength(R.Enum, 7);
+      R.Enum[0] := 'none';
+      R.Enum[1] := 'bwrap';
+      R.Enum[2] := 'workspace';
+      R.Enum[3] := 'devbox';
+      R.Enum[4] := 'read-only';
+      R.Enum[5] := 'strict';
+      R.Enum[6] := 'off';
     end
     else if Keys[I] = 'tools.sandbox_writable' then
     begin

@@ -11,6 +11,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.json.types,
   nextpas.core.path,
+  nextpas.core.platform.env,
   nextpas.core.process,
   nextpas.core.process.sandbox,
   nextpas.core.test,
@@ -3486,6 +3487,37 @@ begin
   CheckEqual(Int64(900), ResolveFetchMaxBytes(0, 900), 'bytes config fallback');
 end;
 
+{ K4-2：不可用后端 fail-closed——bwrap 缺席时沙箱请求具名拒绝，不静默直跑。
+  覆盖策略（本机 bwrap 可用，故拒绝分支恒需构造）：PATH 遮蔽子进程断言
+  TryLookPath 失败路径；PATH 恢复后父进程断言真 bwrap 仍可用（防遮蔽泄漏）。
+  TryLookPath 经 EnvironmentVariables 快照读 PATH（platform_env_set 生效，
+  实证：遮蔽后拒绝分支命中）。 }
+procedure TestK4SandboxUnavailableRefuses;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  OldPath: string;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.Sandbox := SpecFromPolicy(PolicyForProfile(sbpWorkspace, '/tmp', ''));
+  CheckFalse(IsEmptySandboxSpec(Ctx.Sandbox), 'assembled spec non-empty');
+  TryJsonParse('{"command":"/bin/echo hi"}', Doc);
+  Input := Doc.Root;
+  OldPath := string(platform_env_get_str('PATH'));
+  platform_env_set('PATH', '/nonexistent-k4');
+  try
+    CheckFalse(ToolExec(Ctx, Input, Res), 'unavailable refuses');
+    CheckTrue(Pos('bwrap unavailable', string(Res.Error)) > 0, 'named refusal, got=' +
+      Copy(string(Res.Error), 1, 120));
+  finally
+    platform_env_set('PATH', PAnsiChar(AnsiString(OldPath)));
+  end;
+  CheckTrue(BwrapAvailable, 'PATH restored, bwrap still available');
+end;
+
 procedure TestK3FetchRegistered;
 var
   Spec: TToolSpec;
@@ -4078,6 +4110,7 @@ begin
   T.Test('K3 fetch fake failure', @TestK3FetchFakeFailure);
   T.Test('K3 fetch cancelled', @TestK3FetchCancelled);
   T.Test('K3 fetch resolve precedence', @TestK3FetchResolve);
+  T.Test('K4 sandbox unavailable refuses', @TestK4SandboxUnavailableRefuses);
   T.Test('K3 fetch preregistered spec', @TestK3FetchRegistered);
 
   if not T.Run then

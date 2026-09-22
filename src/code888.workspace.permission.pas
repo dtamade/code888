@@ -16,6 +16,7 @@ uses
   nextpas.core.path,
   nextpas.core.json,
   nextpas.core.json.value,
+  nextpas.core.process.sandbox,
   nextpas.core.text.conv,
   nextpas.core.text.compare,
   code888.protocol;
@@ -207,6 +208,8 @@ function NetEndpointFromInput(const CallInput: string): TNetEndpoint;
 function FetchHostFromUrl(const AUrl: string): TNetEndpoint;
 { K3-1：fetch 三道闸纯判定——deny 先行 → allowlist（空表即拒，profile=full-access 显式除外）→ profile 底线；与 StrategyNet 同语义 }
 function FetchUrlAllowed(const AUrl: string; const Ctx: TPermissionContext): Boolean;
+{ K4-1：permission 三档 → core 沙箱五档纯映射（声明见实现节注释） }
+function SandboxProfileForPermission(AProfile: TPermissionProfile): TSandboxProfile;
 { deny 条目匹配：支持 host / host:port / scheme://host[:port] }
 function NetEndpointMatchesEntry(const Ep: TNetEndpoint; const Entry: string): Boolean;
 { 合并 CallInput / Spec.Input 得到 path 候选；空 schema 对象视为空 }
@@ -271,6 +274,22 @@ begin
     ppReadOnly: Result := 'read-only';
     ppWorkspace: Result := 'workspace';
     ppFullAccess: Result := 'full-access';
+  end;
+end;
+
+{ K4-1：permission 三档 → core 沙箱五档纯映射（无 IO，core.profile 未合入
+  main 前本函数按同名语义直配：read-only→sbpReadOnly、workspace→sbpWorkspace、
+  full-access→sbpOff（根内全量不包装，与 WriteAllowlist 清空同义）、
+  unspecified→sbpWorkspace（默认会话语义）；deny 列覆盖见 TSandboxPolicy，
+  沿用 deny-wins。core 合入后改调 PolicyForProfile，映射表不变。 }
+function SandboxProfileForPermission(AProfile: TPermissionProfile): TSandboxProfile;
+begin
+  case AProfile of
+    ppReadOnly: Result := sbpReadOnly;
+    ppWorkspace: Result := sbpWorkspace;
+    ppFullAccess: Result := sbpOff;
+  else
+    Result := sbpWorkspace;
   end;
 end;
 

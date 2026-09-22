@@ -9,6 +9,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.process.sandbox,
   code888.config,
   code888.runtime.env,
   code888.runtime.budget,
@@ -31,6 +32,7 @@ var
   RetryMax: Int64;
   RetryInit, RetryMaxD: Int64;
   RetrySet: Boolean;
+  SandboxProfileTmp: TSandboxProfile;
 begin
   if ACfg = nil then
     Exit;
@@ -65,8 +67,19 @@ begin
     ARetry.SetPolicy(Integer(RetryMax), RetryInit, RetryMaxD);
   end;
   AEnv.ApplyHookConfig(ACfg);
+  { K4-3 前置：tools.sandbox 五档（none/workspace/devbox/read-only/strict/off；
+    未知值 fail-closed 走 off 还是拒绝由 cli schema 守——此处未知→workspace
+    保守？不：未知一律 off（不包装最保守为 none；见 ParseSandboxMode 旧语义）。
+    bwrap 布尔兼容：'bwrap'=workspace（旧档位），其余走 profile 解析。 }
+  if ACfg.GetStr('tools.sandbox', 'none') = 'bwrap' then
+    AEnv.SetSandboxProfile(sbpWorkspace)
+  else if not TryParseSandboxProfile(ACfg.GetStr('tools.sandbox', 'none'),
+    SandboxProfileTmp) then
+    AEnv.SetSandboxProfile(sbpOff)
+  else
+    AEnv.SetSandboxProfile(SandboxProfileTmp);
   AEnv.ApplySandboxConfig(
-    ACfg.GetStr('tools.sandbox', 'none') = 'bwrap',
+    AEnv.SandboxProfile <> sbpOff,
     ACfg.GetStrArray('tools.sandbox_writable'),
     ACfg.GetInt('tools.exec_timeout_ms', 0));
   { K3-3：fetch 配置帽（tools.fetch_timeout_ms/max_bytes；0=未配走内置缺省；

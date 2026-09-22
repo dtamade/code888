@@ -16,6 +16,7 @@ uses
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.process.sandbox,
+  nextpas.core.platform.env,
   nextpas.core.thread.intf,
   nextpas.core.fs,
   nextpas.core.git,
@@ -43,6 +44,9 @@ type
     { K3-3：fetch 配置帽（tools.fetch_timeout_ms/max_bytes；0=未配走内置缺省） }
     FFetchTimeoutMs: Int64;
     FFetchMaxBytes: Int64;
+    { K4-2：沙箱 profile（tools.sandbox 五档；缺省 workspace 语义由装配位定） }
+    FSandboxProfile: TSandboxProfile;
+    FSandboxProfileSet: Boolean;
     FUseBwrap: Boolean;
     FSandboxWritable: TStringArray;
     FHookRegistry: THookRegistry;
@@ -55,6 +59,7 @@ type
     procedure SetToolContext(const ACtx: TToolContext);
     procedure SetLogicalRoot(const ARoot: string);
     procedure SetSandboxBwrap(AUse: Boolean);
+    procedure SetSandboxProfile(AProfile: TSandboxProfile);
     procedure SetExecTimeout(AMs: Int64);
     procedure SetFetchTimeout(AMs: Int64);
     procedure SetFetchMaxBytes(AMs: Int64);
@@ -80,6 +85,8 @@ type
     function PermissionCanonicalRoot: string;
     function PermissionGitConfigStatus: TGitConfigStatus;
     property ExecTimeoutMs: Int64 read FExecTimeoutMs;
+    property SandboxProfile: TSandboxProfile read FSandboxProfile;
+    property SandboxProfileSet: Boolean read FSandboxProfileSet;
     property FetchTimeoutMs: Int64 read FFetchTimeoutMs;
     property FetchMaxBytes: Int64 read FFetchMaxBytes;
     property UseBwrap: Boolean read FUseBwrap;
@@ -238,7 +245,21 @@ end;
 
 procedure TRuntimeEnv.SetSandboxBwrap(AUse: Boolean);
 begin
+  { 兼容垫片：bwrap 开=workspace 档，关=off 档；新代码用 SetSandboxProfile }
   FUseBwrap := AUse;
+  if AUse then
+    FSandboxProfile := sbpWorkspace
+  else
+    FSandboxProfile := sbpOff;
+  FSandboxProfileSet := True;
+end;
+
+{ K4-2：profile 直设（config 装配位唯一写者；FUseBwrap 同步作兼容读数） }
+procedure TRuntimeEnv.SetSandboxProfile(AProfile: TSandboxProfile);
+begin
+  FSandboxProfile := AProfile;
+  FSandboxProfileSet := True;
+  FUseBwrap := AProfile <> sbpOff;
 end;
 
 procedure TRuntimeEnv.SetExecTimeout(AMs: Int64);
@@ -294,23 +315,34 @@ begin
 end;
 
 procedure TRuntimeEnv.InjectToolContextPerTool(const ACancel: ICancellationToken);
+var
+  Pol: TSandboxPolicy;
 begin
   FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
   { 本 turn 取消令牌直达工具上下文（Exec 取消 Kill 通道；nil = 旧语义） }
   FToolCtx.Cancel := ACancel;
-  if FUseBwrap then
+  { K4-2：profile→policy→spec（deny-wins 在 core 内；off/空策略=不包装）。
+    未显式配置（FSandboxProfileSet=False）沿用旧 FUseBwrap 语义，零行为漂移。 }
+  if not FSandboxProfileSet then
   begin
-    FToolCtx.Sandbox := DefaultSandboxSpec;
-    if Length(FSandboxWritable) > 0 then
-      FToolCtx.Sandbox.Writable := FSandboxWritable
-    else if FToolCtx.LogicalRoot <> '' then
-    begin
-      SetLength(FToolCtx.Sandbox.Writable, 1);
-      FToolCtx.Sandbox.Writable[0] := FToolCtx.LogicalRoot;
-    end;
-  end
+    if FUseBwrap then
+      FSandboxProfile := sbpWorkspace
+    else
+      FSandboxProfile := sbpOff;
+  end;
+  if FSandboxProfile = sbpOff then
+    FToolCtx.Sandbox := Default(TSandboxSpec)
   else
-    FToolCtx.Sandbox := Default(TSandboxSpec);
+  begin
+    Pol := PolicyForProfile(FSandboxProfile, FToolCtx.LogicalRoot,
+      string(platform_env_get_str('HOME')));
+    if Length(FSandboxWritable) > 0 then
+    begin
+      Pol.ReadWrite := Copy(FSandboxWritable, 0, Length(FSandboxWritable));
+      Pol.Deny := nil;
+    end;
+    FToolCtx.Sandbox := SpecFromPolicy(Pol);
+  end;
 end;
 
 function TRuntimeEnv.GitTargetStatusFor(const ALexical: string): TGitConfigStatus;

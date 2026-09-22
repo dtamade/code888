@@ -111,9 +111,9 @@ K5 God 文件无行为拆分（M13 tui.session → M12 server.agent）——依�
 
 #### K4-2 执行接线（M8 runtime 单刀）
 
-- 问题：`TRuntimeCluster` 869–870 行只认 `bwrap` 字符串。
-- 方案：`runtime.pas` `TSandboxMode` 扩展为 profile 枚举薄封装（`sbmNone` 保留兼容，别名到 `sbpOff`），`cluster` 按 `tools.sandbox`（缺省 none）+ permission 上下文组装 `TSandboxSpec` 经 `BuildBwrapCommand`；`BwrapAvailable=False` 即拒（fail-closed，不静默降级）。行为除新增档位外零改。
-- 测试：`make test-runtime` 全绿 + 不可用环境下 bwrap 请求被拒用例。`make bench-check` 不红。
+- 问题：`TRuntimeCluster` 869–870 行只认 `bwrap` 字符串；`TRuntimeEnv` 旧 `FUseBwrap` 布尔无 profile 语义。
+- 方案（已执行）：`runtime.env` 加 `FSandboxProfile/FSandboxProfileSet` + `SetSandboxProfile`（`SetSandboxBwrap` 留兼容垫片：开=workspace/关=off），`InjectToolContextPerTool` 走 `PolicyForProfile→SpecFromPolicy`（`sandbox_writable` 显式覆盖可写列；profile 未显式配置沿用旧布尔语义零漂移）；`runtime.cluster` 加 `SetSandboxProfile` 透传；`runtime.config` 按 `tools.sandbox`（`bwrap` 兼容=workspace，未知→off）装配。`BwrapAvailable=False` 即拒（fail-closed，不静默降级，`tools.exec` 既有具名拒绝）。行为除新增档位外零改。
+- 测试：`make test-runtime` 全绿 + `test_tools` K4 PATH 遮蔽拒绝用例（`bwrap unavailable` 具名）。`make bench-check` 不红。
 
 #### K4-3 配置面（M9/M11）
 
