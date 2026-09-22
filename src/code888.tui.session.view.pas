@@ -44,6 +44,7 @@ uses
   code888.tui.session.picker,
   code888.tui.session.input,
   code888.tui.session.export,
+  code888.tui.session.state,
   code888.tui.complete,
   code888.tui.statusproc,
   code888.tui.app.status,
@@ -83,6 +84,12 @@ type
   TSessionKeybinds = code888.tui.keybinds.TKeybindMap;
   TSessionRootIds = code888.tui.tree.TuiRootIdArray;
   TSessionTreeSpanArray = array of TTreeFoldSpan;
+
+type
+  { hover 目标（mkMoved 命中测试产物；htMermaidButton = affordance
+    [Copy Source] 按钮区间；htLink = OSC8 链接 span；htMermaidNode =
+    mermaid 节点盒。旧 hub 枚举原样迁入，hub 侧经别名沿用。） }
+  THoverTarget = (htNone, htMermaidButton, htLink, htMermaidNode);
 
 procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
   out ABoxW, AX: Integer);
@@ -488,6 +495,32 @@ procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TSessionLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
   const ATree: TSessionResponseTree; const AModel: TSessionModel;
   const ATheme: TSessionTheme);
+{ 视口首行（跟随/钉底按视图行锚定；与 ViewRow0 旧内联一致）。 }
+function SessionViewRow0(ATotalRows, AChromeRows, ASlack: Int64;
+  AHeight: Integer; const AView: TTuiViewState): Int64;
+{ 视口坐标 → 块 + 块内逻辑行 + 列（与 LocateViewPos 旧内联一致；
+  ARenderer 仅借用不持有）。 }
+function SessionViewLocatePos(ARow0: Int64; AViewH: Integer;
+  const AModel: TSessionModel; ARenderer: TSessionRenderer;
+  AX, AY: Integer; out ABlock, ALocal, ACol: Integer): Boolean;
+{ hover 命中测试（与 HoverHitAt 旧内联一致；AViewTop = 视口屏顶）。 }
+function SessionViewHoverHit(const AModel: TSessionModel; ARow0: Int64;
+  AViewH, AViewTop: Integer; ARenderer: TSessionRenderer;
+  const ASpans: TTuiLinkOverlay; AX, AY: Integer;
+  out ALinkIdx, ANodeIdx: Integer): THoverTarget;
+{ 渲染后置 affordance 高亮（与 ApplyHoverHighlight 旧内联一致；
+  AHover var 参回写 BtnRow 记账）。 }
+procedure SessionViewHoverHighlight(ABuf: TBuffer; const AScroll: TRect;
+  var AHover: TSessionHover; const AModel: TSessionModel;
+  ARenderer: TSessionRenderer; ARow0: Int64; AViewH: Integer);
+{ 剥旧加亮行（与 StripHoverButton 旧内联一致）。 }
+procedure SessionViewHoverStrip(ABuf: TBuffer; const AScroll: TRect;
+  var AHover: TSessionHover; const AModel: TSessionModel;
+  ARenderer: TSessionRenderer; ARow0: Int64; AViewH: Integer);
+{ mermaid 节点 hover 全量重写（与 ApplyNodeHoverHighlight 旧内联一致）。 }
+procedure SessionViewNodeHover(ABuf: TBuffer; const AScroll: TRect;
+  const AHover: TSessionHover; const AModel: TSessionModel;
+  ARenderer: TSessionRenderer; ARow0: Int64; AViewH: Integer);
 
 implementation
 
@@ -2317,6 +2350,224 @@ begin
     SessionExportModalActionText(AModal.Sel,
       SessionExportActCount(ATree, AModal.Root, LRoot, kModalActCount),
       SessionModalActionNames), ATheme);
+end;
+
+function SessionViewRow0(ATotalRows, AChromeRows, ASlack: Int64;
+  AHeight: Integer; const AView: TTuiViewState): Int64;
+var
+  LMax: Int64;
+begin
+  LMax := SessionFollowRowMax(ATotalRows, AChromeRows, ASlack, AHeight);
+  if SessionViewIsFollow(AView) then
+    Result := LMax
+  else
+  begin
+    Result := AView.Offset;
+    if Result > LMax then
+      Result := LMax;
+  end;
+end;
+
+function SessionViewLocatePos(ARow0: Int64; AViewH: Integer;
+  const AModel: TSessionModel; ARenderer: TSessionRenderer;
+  AX, AY: Integer; out ABlock, ALocal, ACol: Integer): Boolean;
+var
+  LRow: Integer;
+  LI: Integer;
+  LAdj, LChrome: Integer;
+begin
+  Result := False;
+  if (AY < 0) or (AY >= AViewH) then
+    Exit;
+  if ARenderer.MapViewRow(AY, AModel.Generation, ARow0, LAdj, LChrome) then
+    if LChrome >= 0 then
+    begin
+      ABlock := LChrome;
+      ALocal := -1;
+      ACol := AX;
+      Exit(True);
+    end
+    else
+      AY := LAdj;
+  if not AModel.ViewRowToLogicalPos(ARow0, AY, AX, LRow, ACol) then
+    Exit;
+  if LRow < 0 then
+    Exit;
+  ABlock := AModel.BlockIndexForLogicalRow(LRow);
+  if ABlock < 0 then
+    Exit;
+  ALocal := LRow;
+  for LI := 0 to ABlock - 1 do
+    Dec(ALocal, System.Length(AModel.BlockAt(LI).Lines));
+  Result := True;
+end;
+
+function SessionViewHoverHit(const AModel: TSessionModel; ARow0: Int64;
+  AViewH, AViewTop: Integer; ARenderer: TSessionRenderer;
+  const ASpans: TTuiLinkOverlay; AX, AY: Integer;
+  out ALinkIdx, ANodeIdx: Integer): THoverTarget;
+var
+  LBlock, LLocal, LCol: Integer;
+  LBlk: TSessionBlock;
+  LRow: Integer;
+  LI: Integer;
+begin
+  ALinkIdx := -1;
+  ANodeIdx := -1;
+  Result := htNone;
+  if not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
+    AX, AY, LBlock, LLocal, LCol) then
+    Exit;
+  LBlk := AModel.BlockAt(LBlock);
+  if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
+    Exit(htMermaidButton);
+  LRow := AY + AViewTop;
+  LI := SessionHoverLinkAt(ASpans, LRow, AX);
+  if LI >= 0 then
+  begin
+    ALinkIdx := LI;
+    Exit(htLink);
+  end;
+  LI := TuiMermaidNodeHit(LBlk, LLocal, LCol);
+  if LI >= 0 then
+  begin
+    ANodeIdx := LBlk.MermaidNodeHits[LI].NodeIdx;
+    Exit(htMermaidNode);
+  end;
+end;
+
+procedure SessionViewHoverHighlight(ABuf: TBuffer; const AScroll: TRect;
+  var AHover: TSessionHover; const AModel: TSessionModel;
+  ARenderer: TSessionRenderer; ARow0: Int64; AViewH: Integer);
+var
+  LBlock, LLocal, LCol: Integer;
+  LRow, LBX, LBtnW: Integer;
+  LTarget: THoverTarget;
+  LBlk: TSessionBlock;
+begin
+  if (AHover.X < 0) or (AHover.Y < 0) then
+    Exit;
+  if (AHover.Y < 0) or (AHover.Y >= AScroll.Height) or
+    (not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
+      AHover.X, AHover.Y, LBlock, LLocal, LCol)) then
+  begin
+    SessionViewHoverStrip(ABuf, AScroll, AHover, AModel, ARenderer,
+      ARow0, AViewH);
+    Exit;
+  end;
+  LBlk := AModel.BlockAt(LBlock);
+  if not TuiIsMermaidAffordRow(LBlk, LLocal) then
+  begin
+    SessionViewHoverStrip(ABuf, AScroll, AHover, AModel, ARenderer,
+      ARow0, AViewH);
+    Exit;
+  end;
+  if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
+    LTarget := htMermaidButton
+  else
+    LTarget := htNone;
+  if (AHover.BtnRow >= 0) and (AHover.BtnRow <> AHover.Y) then
+    SessionViewHoverStrip(ABuf, AScroll, AHover, AModel, ARenderer,
+      ARow0, AViewH);
+  LRow := AHover.Y + AScroll.Y;
+  if not SessionViewHoverBtnGeom(AScroll.X, AScroll.Width, AScroll.Y,
+    AHover.Y, LBX, LBtnW, LRow) then
+  begin
+    AHover.BtnRow := -1;
+    Exit;
+  end;
+  if not SessionViewHoverBtnPaint(ABuf, LBX, LRow, LBtnW,
+    kMermaidButtonText, LTarget = htMermaidButton) then
+  begin
+    AHover.BtnRow := -1;
+    Exit;
+  end;
+  if LTarget = htMermaidButton then
+    AHover.BtnRow := AHover.Y
+  else
+    AHover.BtnRow := -1;
+end;
+
+procedure SessionViewHoverStrip(ABuf: TBuffer; const AScroll: TRect;
+  var AHover: TSessionHover; const AModel: TSessionModel;
+  ARenderer: TSessionRenderer; ARow0: Int64; AViewH: Integer);
+var
+  LBlock, LLocal, LCol: Integer;
+  LRow, LBX, LBtnW: Integer;
+  LBlk: TSessionBlock;
+begin
+  if AHover.BtnRow < 0 then
+    Exit;
+  if AHover.BtnRow >= AScroll.Height then
+  begin
+    AHover.BtnRow := -1;
+    Exit;
+  end;
+  if not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
+    0, AHover.BtnRow, LBlock, LLocal, LCol) then
+  begin
+    AHover.BtnRow := -1;
+    Exit;
+  end;
+  LBlk := AModel.BlockAt(LBlock);
+  if not TuiIsMermaidAffordRow(LBlk, LLocal) then
+  begin
+    AHover.BtnRow := -1;
+    Exit;
+  end;
+  LRow := AHover.BtnRow + AScroll.Y;
+  if not SessionViewHoverBtnGeom(AScroll.X, AScroll.Width, AScroll.Y,
+    AHover.BtnRow, LBX, LBtnW, LRow) then
+  begin
+    AHover.BtnRow := -1;
+    Exit;
+  end;
+  if not SessionViewHoverBtnPaint(ABuf, LBX, LRow, LBtnW,
+    kMermaidButtonText, False) then
+  begin
+    AHover.BtnRow := -1;
+    Exit;
+  end;
+  AHover.BtnRow := -1;
+end;
+
+procedure SessionViewNodeHover(ABuf: TBuffer; const AScroll: TRect;
+  const AHover: TSessionHover; const AModel: TSessionModel;
+  ARenderer: TSessionRenderer; ARow0: Int64; AViewH: Integer);
+var
+  LBlk: TSessionBlock;
+  LBlock, LLocal, LCol: Integer;
+  Y, I, LX: Integer;
+  LBufRow: Integer;
+  LRight: Integer;
+  LHoverNode: Integer;
+begin
+  if (AHover.X < 0) or (AHover.Y < 0) then
+    Exit;
+  LHoverNode := -1;
+  if (AHover.Y >= 0) and (AHover.Y < AScroll.Height) and
+    SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
+      AHover.X, AHover.Y, LBlock, LLocal, LCol) then
+    LHoverNode := SessionViewHoverNodeIdx(AModel, LBlock, LLocal, LCol);
+  LRight := AScroll.X + AScroll.Width;
+  for Y := 0 to AScroll.Height - 1 do
+  begin
+    if not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
+      0, Y, LBlock, LLocal, LCol) then
+      Continue;
+    LBlk := AModel.BlockAt(LBlock);
+    for I := 0 to System.Length(LBlk.MermaidNodeHits) - 1 do
+      if LBlk.MermaidNodeHits[I].Row = LLocal then
+      begin
+        LBufRow := Y + AScroll.Y;
+        LX := LBlk.MermaidNodeHits[I].ColTo;
+        if LX > LRight then
+          LX := LRight;
+        SessionViewNodeSpanBold(ABuf, LBlk.MermaidNodeHits[I].ColFrom,
+          LX, LBufRow,
+          LBlk.MermaidNodeHits[I].NodeIdx = LHoverNode);
+      end;
+  end;
 end;
 
 end.

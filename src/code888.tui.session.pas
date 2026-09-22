@@ -142,10 +142,9 @@ type
   待办行语义 → session.view(SessionViewTodo*)。 }
 
 type
-  { 刀 44：hover 目标（mkMoved 命中测试产物）。htMermaidButton =
-    鼠标悬停在 mermaid affordance 的 [Copy Source] 按钮区间（渲染高亮）；
-    htLink = 悬停在 OSC 8 链接 span（刀 46：scan 单写入者画 hover 样式）。 }
-  THoverTarget = (htNone, htMermaidButton, htLink, htMermaidNode);  { 刀 47：+htMermaidNode }
+  { 刀 44：hover 目标枚举单源见 session.view（THoverTarget；
+    此处别名沿用，调用点零改）。 }
+  THoverTarget = code888.tui.session.view.THoverTarget;
 
   TuiSession = class
   private
@@ -838,23 +837,10 @@ begin
 end;
 
 function TuiSession.ViewRow0(AHeight: Integer): Int64;
-var
-  LMax: Int64;
 begin
-  { S46：跟随/钉底按视图行锚定 = 逻辑行 + 展开 span 边框行（滞留帧计数；
-    折叠摘要洞沿既有近似）− 收敛余量（2E 高估的回扣；RenderViewport 逐帧
-    收敛，见跟随锚点）。无 span 时 ChromeRows = 0，恒等旧式。
-    上限单源见 session.state（FollowRowMax 纯函数）。 }
-  LMax := SessionFollowRowMax(FModel.TotalRows, FFollow.ChromeRows,
-    FFollow.Slack, AHeight);
-  if SessionViewIsFollow(FState.View) then
-    Result := LMax
-  else
-  begin
-    Result := FState.View.Offset;
-    if Result > LMax then
-      Result := LMax;      { 滚过头 → 钉末尾（等价 follow） }
-  end;
+  { 单源见 session.view（Row0 纯函数；与旧内联一致）。 }
+  Result := SessionViewRow0(FModel.TotalRows, FFollow.ChromeRows,
+    FFollow.Slack, AHeight, FState.View);
 end;
 
 { 视口首行所在块索引（滚动焦点 Enter 展开/收起用；-1 = 无） }
@@ -1093,35 +1079,11 @@ end;
   下标；ANodeIdx = 命中节点下标（非命中 = -1；ApplyMouse 重渲判定用）。 }
 function TuiSession.HoverHitAt(AX, AY: Integer; out ALinkIdx,
   ANodeIdx: Integer): THoverTarget;
-var
-  LBlock, LLocal, LCol: Integer;
-  LBlk: TSessionBlock;
-  LRow: Integer;
-  LI: Integer;
 begin
-  ALinkIdx := -1;
-  ANodeIdx := -1;
-  Result := htNone;
-  { 滚动区外（工作台/composer）无 hover 语义（与选区/按钮一致） }
-  if not LocateViewPos(AX, AY, LBlock, LLocal, LCol) then
-    Exit;
-  LBlk := FModel.BlockAt(LBlock);
-  if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
-    Exit(htMermaidButton);
-  LRow := AY + FViewport.Top;
-  { 链接 span 命中单源见 session.state（HoverLinkAt 纯函数：行等+列半开）。 }
-  LI := SessionHoverLinkAt(FLinkSpans, LRow, AX);
-  if LI >= 0 then
-  begin
-    ALinkIdx := LI;
-    Exit(htLink);
-  end;
-  LI := TuiMermaidNodeHit(LBlk, LLocal, LCol);
-  if LI >= 0 then
-  begin
-    ANodeIdx := LBlk.MermaidNodeHits[LI].NodeIdx;
-    Exit(htMermaidNode);
-  end;
+  { 单源见 session.view（HoverHit 纯函数；与旧内联一致）。 }
+  Result := SessionViewHoverHit(FModel, ViewRow0(FViewport.H),
+    FViewport.H, FViewport.Top, FRenderer, FLinkSpans, AX, AY,
+    ALinkIdx, ANodeIdx);
 end;
 
 { 刀 44：渲染后置高亮——hover 落在 affordance 按钮区间 → 按钮段
@@ -1139,58 +1101,10 @@ end;
   首轮断言红暴露）。 }
 procedure TuiSession.ApplyHoverHighlight(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-var
-  LBlock, LLocal, LCol: Integer;
-  LRow, LBX, LBtnW: Integer;
-  LTarget: THoverTarget;
-  LBlk: TSessionBlock;
 begin
-  { 从未有过鼠标事件 → 无高亮可维护（base 样式已在 Render 画好） }
-  if (FHover.X < 0) or (FHover.Y < 0) then
-    Exit;
-  { 当前位置无法定位（滚动后不再命中/滚动区外）→ 剥旧加亮行 }
-  if (FHover.Y < 0) or (FHover.Y >= ALayout.Scrollback.Height) or
-    (not LocateViewPos(FHover.X, FHover.Y, LBlock, LLocal, LCol)) then
-  begin
-    StripHoverButton(ABuf, ALayout);
-    Exit;
-  end;
-  LBlk := FModel.BlockAt(LBlock);
-  if not TuiIsMermaidAffordRow(LBlk, LLocal) then
-  begin
-    { 当前位置不是 affordance 行（纵向离开/普通行）→ 剥旧加亮行 }
-    StripHoverButton(ABuf, ALayout);
-    Exit;
-  end;
-  if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
-    LTarget := htMermaidButton
-  else
-    LTarget := htNone;
-  { 旧加亮行 ≠ 当前行（按钮间跳移/纵向移回其他 affordance 行）→ 先剥旧 }
-  if (FHover.BtnRow >= 0) and (FHover.BtnRow <> FHover.Y) then
-    StripHoverButton(ABuf, ALayout);
-  LRow := FHover.Y + ALayout.Scrollback.Y;
-  { 槽几何单源见 session.view（HoverBtnGeom 纯面：按钮列+右界截断；
-    无效（窄到无 1 列）回 False 记 -1）。 }
-  if not SessionViewHoverBtnGeom(ALayout.Scrollback.X,
-    ALayout.Scrollback.Width, ALayout.Scrollback.Y, FHover.Y,
-    LBX, LBtnW, LRow) then
-  begin
-    FHover.BtnRow := -1;
-    Exit;
-  end;
-  { 格绘制单源见 session.view（HoverBtnPaint 纯编排：nil 格回 False，
-    否则合并样式直写；BtnRow 记账留此）。 }
-  if not SessionViewHoverBtnPaint(ABuf, LBX, LRow, LBtnW,
-    kMermaidButtonText, LTarget = htMermaidButton) then
-  begin
-    FHover.BtnRow := -1;
-    Exit;
-  end;
-  if LTarget = htMermaidButton then
-    FHover.BtnRow := FHover.Y
-  else
-    FHover.BtnRow := -1;
+  { 单源见 session.view（HoverHighlight 纯编排；与旧内联一致）。 }
+  SessionViewHoverHighlight(ABuf, ALayout.Scrollback, FHover, FModel,
+    FRenderer, ViewRow0(FViewport.H), FViewport.H);
 end;
 
 { 刀 45：剥掉「上次实际加亮的按钮行」的 BOLD+UNDERLINED（FHover.BtnRow
@@ -1199,46 +1113,10 @@ end;
   无需剥）。剥后清记账（-1）。 }
 procedure TuiSession.StripHoverButton(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-var
-  LBlock, LLocal, LCol: Integer;
-  LRow, LBX, LBtnW: Integer;
-  LBlk: TSessionBlock;
 begin
-  if FHover.BtnRow < 0 then
-    Exit;
-  if FHover.BtnRow >= ALayout.Scrollback.Height then
-  begin
-    FHover.BtnRow := -1;
-    Exit;
-  end;
-  if not LocateViewPos(0, FHover.BtnRow, LBlock, LLocal, LCol) then
-  begin
-    FHover.BtnRow := -1;
-    Exit;
-  end;
-  LBlk := FModel.BlockAt(LBlock);
-  if not TuiIsMermaidAffordRow(LBlk, LLocal) then
-  begin
-    FHover.BtnRow := -1;   { 行不再是 affordance 行 → 放弃（重绘自愈） }
-    Exit;
-  end;
-  LRow := FHover.BtnRow + ALayout.Scrollback.Y;
-  { 槽几何单源见 session.view（HoverBtnGeom 纯面；与高亮侧同源）。 }
-  if not SessionViewHoverBtnGeom(ALayout.Scrollback.X,
-    ALayout.Scrollback.Width, ALayout.Scrollback.Y, FHover.BtnRow,
-    LBX, LBtnW, LRow) then
-  begin
-    FHover.BtnRow := -1;
-    Exit;
-  end;
-  { 格绘制单源见 session.view（HoverBtnPaint 纯编排；剥除分支）。 }
-  if not SessionViewHoverBtnPaint(ABuf, LBX, LRow, LBtnW,
-    kMermaidButtonText, False) then
-  begin
-    FHover.BtnRow := -1;
-    Exit;
-  end;
-  FHover.BtnRow := -1;
+  { 单源见 session.view（HoverStrip 纯编排；与旧内联一致）。 }
+  SessionViewHoverStrip(ABuf, ALayout.Scrollback, FHover, FModel,
+    FRenderer, ViewRow0(FViewport.H), FViewport.H);
 end;
 
 { 刀 47：mermaid 节点 hover 高亮——每帧全量重写视口内所有节点 span：
@@ -1252,44 +1130,10 @@ end;
   链接 cell 例外：链接 scan（loop 后置）晚于本 pass，链接语义胜出。 }
 procedure TuiSession.ApplyNodeHoverHighlight(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-var
-  LBlk: TSessionBlock;
-  LBlock, LLocal, LCol: Integer;
-  Y, I, LX: Integer;
-  LBufRow: Integer;
-  LRight: Integer;
-  LHoverNode: Integer;
 begin
-  { 从未 hover 过 → 无高亮可维护（base 样式已在 Render 画好） }
-  if (FHover.X < 0) or (FHover.Y < 0) then
-    Exit;
-  { 第一遍：hover 位置所在节点单源见 session.view（HoverNodeIdx 纯面）。 }
-  LHoverNode := -1;
-  if (FHover.Y >= 0) and (FHover.Y < ALayout.Scrollback.Height) and
-    LocateViewPos(FHover.X, FHover.Y, LBlock, LLocal, LCol) then
-    LHoverNode := SessionViewHoverNodeIdx(FModel, LBlock, LLocal, LCol);
-  { 第二遍：全量重写视口内所有节点 span——命中节点加粗、其余剥粗 }
-  LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
-  for Y := 0 to ALayout.Scrollback.Height - 1 do
-  begin
-    if not LocateViewPos(0, Y, LBlock, LLocal, LCol) then
-      Continue;
-    LBlk := FModel.BlockAt(LBlock);
-    for I := 0 to System.Length(LBlk.MermaidNodeHits) - 1 do
-      if LBlk.MermaidNodeHits[I].Row = LLocal then
-      begin
-        LBufRow := Y + ALayout.Scrollback.Y;
-        { 右界截断调用方守（列升序，钳制 ColTo 即可等价 break）；
-          整段加粗/剥粗单源见 session.view（NodeSpanBold 纯编排；
-          只动 mbBold，保留下划线/前景）。 }
-        LX := LBlk.MermaidNodeHits[I].ColTo;
-        if LX > LRight then
-          LX := LRight;
-        SessionViewNodeSpanBold(ABuf, LBlk.MermaidNodeHits[I].ColFrom,
-          LX, LBufRow,
-          LBlk.MermaidNodeHits[I].NodeIdx = LHoverNode);
-      end;
-  end;
+  { 单源见 session.view（NodeHover 纯编排；与旧内联一致）。 }
+  SessionViewNodeHover(ABuf, ALayout.Scrollback, FHover, FModel,
+    FRenderer, ViewRow0(FViewport.H), FViewport.H);
 end;
 
 { 刀 44：视口坐标 → 块 + 块内逻辑行 + 列（ModalActionAtRow/hover 共用
@@ -1297,40 +1141,10 @@ end;
   ApplyMouse（刀 45 收口 tall 模式 TopPad 偏移，全管线统一视口系）。 }
 function TuiSession.LocateViewPos(AX, AY: Integer; out ABlock, ALocal,
   ACol: Integer): Boolean;
-var
-  LRow: Integer;
-  LI: Integer;
-  LAdj, LChrome: Integer;
 begin
-  Result := False;
-  { 刀 45：视口界（与 MouseToLogical 同界）——滚动区外（工作台/状态行区）
-    不映射到屏幕外内容行（防 hover/单击误中视口外行） }
-  if (AY < 0) or (AY >= FViewport.H) then
-    Exit;
-  { S46：滞留末帧扣减边框行；命中边框行 → 边界块 + ALocal = -1（根头语义）；
-    无滞留走旧路径（逐点一致）。 }
-  if FRenderer.MapViewRow(AY, FModel.Generation, ViewRow0(FViewport.H),
-    LAdj, LChrome) then
-    if LChrome >= 0 then
-    begin
-      ABlock := LChrome;
-      ALocal := -1;
-      ACol := AX;
-      Exit(True);
-    end
-    else
-      AY := LAdj;
-  if not FModel.ViewRowToLogicalPos(ViewRow0(FViewport.H), AY, AX, LRow, ACol) then
-    Exit;
-  if LRow < 0 then
-    Exit;
-  ABlock := FModel.BlockIndexForLogicalRow(LRow);
-  if ABlock < 0 then
-    Exit;
-  ALocal := LRow;
-  for LI := 0 to ABlock - 1 do
-    Dec(ALocal, System.Length(FModel.BlockAt(LI).Lines));
-  Result := True;
+  { 单源见 session.view（LocatePos 纯函数；与旧内联一致）。 }
+  Result := SessionViewLocatePos(ViewRow0(FViewport.H), FViewport.H,
+    FModel, FRenderer, AX, AY, ABlock, ALocal, ACol);
 end;
 
 function TuiSession.HoverTarget: THoverTarget;
