@@ -43,6 +43,7 @@ uses
   code888.tui.tree,
   code888.tui.session.picker,
   code888.tui.session.input,
+  code888.tui.session.export,
   code888.tui.complete,
   code888.tui.statusproc,
   code888.tui.app.status,
@@ -481,6 +482,12 @@ procedure SessionViewSlashOverlayRender(ABuf: TBuffer;
 procedure SessionViewSlashMenuRender(ABuf: TBuffer;
   const ALayout: TSessionLayout; ASlashMode: Boolean; const AFilter: string;
   ASel: Integer; const ATheme: TSessionTheme);
+{ 对话模态整块绘制（搜索 / 对比两阶段 / 对话段三分支；与 RenderModal
+  旧内联逐字节一致；空根或无效根直接返回；根下标经 export 现解）。 }
+procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const AModal: TTuiModalState; const ACache: TSessionModalCache;
+  const ATree: TSessionResponseTree; const AModel: TSessionModel;
+  const ATheme: TSessionTheme);
 
 implementation
 
@@ -2237,6 +2244,79 @@ begin
       ALayout.Subview.Width);
   SessionViewSlashMenuTail(ABuf, AFilter, LText, LTopRow, LHintRow, LRowBase,
     ALayout.Subview.X, ALayout.Subview.Width, LHintRow <= LTopRow, ATheme);
+end;
+
+procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const AModal: TTuiModalState; const ACache: TSessionModalCache;
+  const ATree: TSessionResponseTree; const AModel: TSessionModel;
+  const ATheme: TSessionTheme);
+var
+  LRoot, LSub: Integer;
+  LNodes: array of Integer;
+  LBoxW, LBoxH, LX, LY: Integer;
+  LS: TSubtreeStats;
+  LHitN: Integer;
+begin
+  if AModal.Root = '' then
+    Exit;
+  LRoot := SessionExportRootNode(ATree, AModal.Root);
+  if LRoot < 0 then
+    Exit;
+  BoxWidthX(ALayout, 56, 0, LBoxW, LX);
+  if AModal.SearchOpen then
+  begin
+    LHitN := System.Length(ACache.SearchHits);
+    SessionExportModalGeom(ALayout.Scrollback.Bottom,
+      ALayout.Scrollback.Y, LHitN, CODE888_TUI_MODAL_SEARCH_MAX_HITS,
+      LBoxH, LY);
+    SessionViewModalSearchRender(ABuf, LX, LY, LBoxW, LBoxH,
+      SessionExportSearchTitle(AModal.Root, AModal.Search),
+      SessionExportSearchQueryLine(AModal.Search, LHitN),
+      AModal.SearchSel,
+      SessionExportSearchRowTexts(ATree, AModel, ACache.SearchHits),
+      SessionExportModalJumpOn(LHitN), ATheme);
+    Exit;
+  end;
+  if AModal.DiffOpen then
+  begin
+    if AModal.DiffResult then
+    begin
+      LHitN := System.Length(ACache.DiffItems);
+      SessionExportModalGeom(ALayout.Scrollback.Bottom,
+        ALayout.Scrollback.Y, LHitN, 8, LBoxH, LY);
+      SessionViewModalDiffResultRender(ABuf, LX, LY, LBoxW, LBoxH,
+        SessionExportDiffResultTitle,
+        SessionExportDiffStatsLine(ACache.DiffStats),
+        AModal.DiffResSel,
+        SessionExportDiffRowTexts(ATree, ACache.DiffItems),
+        SessionExportModalNoDiff(ACache.DiffStats.Dropped,
+          ACache.DiffStats.Added), ATheme);
+    end
+    else
+    begin
+      LHitN := System.Length(ACache.DiffCands);
+      SessionExportModalGeom(ALayout.Scrollback.Bottom,
+        ALayout.Scrollback.Y, LHitN, 8, LBoxH, LY);
+      SessionViewModalDiffPickerRender(ABuf, LX, LY, LBoxW, LBoxH,
+        SessionExportDiffPickerTitle,
+        SessionExportDiffCandCountText(LHitN),
+        AModal.DiffSel,
+        SessionExportDiffCandRowTexts(ATree, AModel, ACache.DiffCands),
+        SessionExportModalSelectOn(LHitN), ATheme);
+    end;
+    Exit;
+  end;
+  LNodes := SessionExportDialogNodes(ATree, LRoot);
+  LSub := System.Length(LNodes);
+  SessionViewModalDialogGeom(ALayout, LSub, LBoxH, LY);
+  LS := SubtreeStats(ATree, LRoot);
+  SessionViewModalDialogRender(ABuf, LX, LY, LBoxW, LBoxH,
+    SessionExportDialogTitle(AModal.Root),
+    SessionExportDialogRowTexts(ATree, AModel, LNodes, LSub),
+    SessionExportSubtreeFooterText(LS),
+    SessionExportModalActionText(AModal.Sel,
+      SessionExportActCount(ATree, AModal.Root, LRoot, kModalActCount),
+      SessionModalActionNames), ATheme);
 end;
 
 end.

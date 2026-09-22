@@ -3869,95 +3869,11 @@ end;
 { S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
 procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LRoot, LSub: Integer;
-  LNodes: array of Integer;
-  LBoxW, LBoxH, LX, LY: Integer;
-  LS: TSubtreeStats;
-  LHitN: Integer;
 begin
-  if FState.Modal.Root = '' then
-    Exit;
-  LRoot := ModalRootNode;
-  if LRoot < 0 then
-    Exit;
-  BoxWidthX(ALayout, 56, 0, LBoxW, LX);
-
-  { S43 搜索模式：标题/查询行/命中区/分隔/动作栏；框高与节点数解耦。
-    整块单源见 session.view（ModalSearchRender 纯编排；行文经 export 批量
-    构造后传入；0 命中空态占位内聚此处）。 }
-  if FState.Modal.SearchOpen then
-  begin
-    LHitN := System.Length(FModalCache.SearchHits);
-    { 盒几何单源见 session.export（ModalGeom 纯面：框高+底锚；
-      0 命中 → 1 行 'no matches' 空态占位）。 }
-    SessionExportModalGeom(ALayout.Scrollback.Bottom,
-      ALayout.Scrollback.Y, LHitN, CODE888_TUI_MODAL_SEARCH_MAX_HITS,
-      LBoxH, LY);
-    SessionViewModalSearchRender(ABuf, LX, LY, LBoxW, LBoxH,
-      SessionExportSearchTitle(FState.Modal.Root, FState.Modal.Search),
-      SessionExportSearchQueryLine(FState.Modal.Search, LHitN),
-      FState.Modal.SearchSel,
-      SessionExportSearchRowTexts(FTree, FModel,
-        FModalCache.SearchHits),
-      SessionExportModalJumpOn(LHitN), FTheme);
-    Exit;
-  end;
-
-  { S44 对比子模态：两阶段（picker 选对比根 → result 差异步）；框高与候选/记录
-    数解耦，8 行封顶（对齐 kModalSearchMaxHits 范式）；空态占位行 'no targets'
-    /'no differences' }
-  if FState.Modal.DiffOpen then
-  begin
-    if FState.Modal.DiffResult then
-    begin
-      LHitN := System.Length(FModalCache.DiffItems);
-      { 盒几何单源见 session.export（ModalGeom 纯面；8 行封顶，
-        空态 1 行 'no differences'）。整块绘制单源见 session.view。 }
-      SessionExportModalGeom(ALayout.Scrollback.Bottom,
-        ALayout.Scrollback.Y, LHitN, 8, LBoxH, LY);
-      SessionViewModalDiffResultRender(ABuf, LX, LY, LBoxW, LBoxH,
-        SessionExportDiffResultTitle,
-        SessionExportDiffStatsLine(FModalCache.DiffStats),
-        FState.Modal.DiffResSel,
-        SessionExportDiffRowTexts(FTree, FModalCache.DiffItems),
-        SessionExportModalNoDiff(FModalCache.DiffStats.Dropped,
-          FModalCache.DiffStats.Added), FTheme);
-    end
-    else
-    begin
-      LHitN := System.Length(FModalCache.DiffCands);
-      { 盒几何单源见 session.export（ModalGeom 纯面；8 行封顶，
-        空态 1 行 'no targets'）。整块绘制单源见 session.view。 }
-      SessionExportModalGeom(ALayout.Scrollback.Bottom,
-        ALayout.Scrollback.Y, LHitN, 8, LBoxH, LY);
-      SessionViewModalDiffPickerRender(ABuf, LX, LY, LBoxW, LBoxH,
-        SessionExportDiffPickerTitle,
-        SessionExportDiffCandCountText(LHitN),
-        FState.Modal.DiffSel,
-        SessionExportDiffCandRowTexts(FTree, FModel,
-          FModalCache.DiffCands),
-        SessionExportModalSelectOn(LHitN), FTheme);
-    end;
-    Exit;
-  end;
-
-  { 对话段节点集单源见 session.export（DialogNodes 纯构造：全量子树下标）；
-    盒几何单源见 session.view（DialogGeom 纯面：节点+4/底锚）。
-    整块绘制单源见 session.view。 }
-  LNodes := SessionExportDialogNodes(FTree, LRoot);
-  LSub := System.Length(LNodes);
-  SessionViewModalDialogGeom(ALayout, LSub, LBoxH, LY);
-  { 对话段整块单源见 session.view（ModalDialogRender 纯编排：标题/行块/
-    脚注/分隔/动作；行文/脚注/动作经 export 批量构造后传入）。
-    S42 脚注口径与 Summary 一致；CJK 脚注不预裁交 SetString 右截断兜底。 }
-  LS := SubtreeStats(FTree, LRoot);
-  SessionViewModalDialogRender(ABuf, LX, LY, LBoxW, LBoxH,
-    SessionExportDialogTitle(FState.Modal.Root),
-    SessionExportDialogRowTexts(FTree, FModel, LNodes, LSub),
-    SessionExportSubtreeFooterText(LS),
-    SessionExportModalActionText(FState.Modal.Sel, ModalActCount,
-      SessionModalActionNames), FTheme);
+  { 整块单源见 session.view（ModalRender 纯编排；与旧内联逐字节一致；
+    根下标与动作数经 export 现解，与旧 ModalRootNode/ModalActCount 同源）。 }
+  SessionViewModalRender(ABuf, ALayout, FState.Modal, FModalCache,
+    FTree, FModel, FTheme);
 end;
 
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
