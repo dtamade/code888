@@ -261,6 +261,10 @@ procedure SessionViewScrollTrack(const AScroll: TRect;
   StripHoverButton 旧内联逐字节一致；AHot=True 加粗+下划线 else 剥除）。 }
 function SessionViewHoverBtnStyle(const ACell: TCell;
   AHot: Boolean): TStyle;
+{ 悬停按钮格绘制（nil 格回 False；否则合并样式直写按钮文本；
+  与两处旧内联尾段逐字节一致；BtnRow 记账留调用方）。 }
+function SessionViewHoverBtnPaint(ABuf: TBuffer; ALBX, ALRow, ALBtnW: Integer;
+  const AText: string; AHot: Boolean): Boolean;
 { 复核接受记忆（会话接受 → 置记忆位；与 ApplyReviewDecision 旧内联一致；
   调用方随后算逆补丁；const 判定零拷贝）。 }
 procedure SessionViewReviewNoteSession(var AAccept: Boolean;
@@ -870,6 +874,20 @@ begin
     Result.AddMod := [];
     Result.SubMod := [mbBold, mbUnderlined];
   end;
+end;
+
+function SessionViewHoverBtnPaint(ABuf: TBuffer; ALBX, ALRow, ALBtnW: Integer;
+  const AText: string; AHot: Boolean): Boolean;
+var
+  LCell: PCell;
+begin
+  Result := False;
+  LCell := ABuf.CellAt(ALBX, ALRow);
+  if LCell = nil then
+    Exit;
+  ABuf.SetStringN(ALBX, ALRow, AText, ALBtnW,
+    SessionViewHoverBtnStyle(LCell^, AHot));
+  Result := True;
 end;
 
 procedure SessionViewReviewNoteSession(var AAccept: Boolean;

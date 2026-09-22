@@ -323,8 +323,7 @@ type
     procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
     procedure ApplyMouseDrag(AX, AY: Integer);
     procedure ApplyMouseUp(ANowMs: Int64);
-    { D3 全局圈：终态单源/环状态/overlay 绘制/命中/绝对跳根 }
-    function RootReqState(ARootNode, ALastRoot: Integer): TSessionReqState;
+    { D3 全局圈：环状态/overlay 绘制/命中/绝对跳根（终态直调 view） }
     procedure UpdateNavRing(const ALayout: TSessionLayout);
     procedure PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
     function CircleTickAt(AX, AY: Integer): Integer;
@@ -1165,8 +1164,6 @@ procedure TuiSession.ApplyHoverHighlight(ABuf: TBuffer;
 var
   LBlock, LLocal, LCol: Integer;
   LRow, LBX, LBtnW, LRight: Integer;
-  LStyle: TStyle;
-  LCell: PCell;
   LTarget: THoverTarget;
   LBlk: TSessionBlock;
 begin
@@ -1205,16 +1202,14 @@ begin
   end;
   if LBX + LBtnW > LRight then
     LBtnW := LRight - LBX;   { 视口截断：只高亮可见前缀（不溢写右栏） }
-  LCell := ABuf.CellAt(LBX, LRow);
-  if LCell = nil then
+  { 格绘制单源见 session.view（HoverBtnPaint 纯编排：nil 格回 False，
+    否则合并样式直写；BtnRow 记账留此）。 }
+  if not SessionViewHoverBtnPaint(ABuf, LBX, LRow, LBtnW,
+    kMermaidButtonText, LTarget = htMermaidButton) then
   begin
     FHover.BtnRow := -1;
     Exit;
   end;
-  { 格样式合并单源见 session.view（HoverBtnStyle 纯函数：合并语义，
-    剥修饰走 SubMod，剥/加对称自愈滞留高亮）。 }
-  LStyle := SessionViewHoverBtnStyle(LCell^, LTarget = htMermaidButton);
-  ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
   if LTarget = htMermaidButton then
     FHover.BtnRow := FHover.Y
   else
@@ -1230,8 +1225,6 @@ procedure TuiSession.StripHoverButton(ABuf: TBuffer;
 var
   LBlock, LLocal, LCol: Integer;
   LRow, LBX, LBtnW, LRight: Integer;
-  LStyle: TStyle;
-  LCell: PCell;
   LBlk: TSessionBlock;
 begin
   if FHover.BtnRow < 0 then
@@ -1263,15 +1256,13 @@ begin
     FHover.BtnRow := -1;
     Exit;
   end;
-  LCell := ABuf.CellAt(LBX, LRow);
-  if LCell = nil then
+  { 格绘制单源见 session.view（HoverBtnPaint 纯编排；剥除分支）。 }
+  if not SessionViewHoverBtnPaint(ABuf, LBX, LRow, LBtnW,
+    kMermaidButtonText, False) then
   begin
     FHover.BtnRow := -1;
     Exit;
   end;
-  { 格样式合并单源见 session.view（HoverBtnStyle 纯函数；剥除分支）。 }
-  LStyle := SessionViewHoverBtnStyle(LCell^, False);
-  ABuf.SetStringN(LBX, LRow, kMermaidButtonText, LBtnW, LStyle);
   FHover.BtnRow := -1;
 end;
 
@@ -3619,16 +3610,6 @@ begin
   end;
 end;
 
-{ D3：根终态单源（请求窗 span 与导航环共用；子树失败 > 节点失败 >
-  尾根进行中 > Done——根节点 Failed 永假（树只标 rkTool），子树扫描为准，
-  与 Summary 的 FailedTools 同源；每帧 O(节点)，Summary 同量级） }
-function TuiSession.RootReqState(ARootNode, ALastRoot: Integer): TSessionReqState;
-begin
-  { D3 终态单源见 session.view（RootReqState 纯判定；树零拷贝）。 }
-  Result := SessionViewRootReqState(FTree, ARootNode, ALastRoot,
-    TuiTurnActive(FState.Status.State));
-end;
-
 { D3：本帧导航环状态（Render 中滚动区尺寸落定后、RenderViewport 前调用；
   行号跳转时实时解析，不滞留行号——流式尾重投影只增不移，根序稳定） }
 procedure TuiSession.UpdateNavRing(const ALayout: TSessionLayout);
@@ -3645,7 +3626,9 @@ begin
   SessionNavEnsureRoots(FNav, System.Length(FTree.Nodes));
   for LK := 0 to System.Length(FTree.Nodes) - 1 do
     if FTree.Nodes[LK].Kind = rkRoot then
-      FNav.RootStates[LK] := RootReqState(LK, LLastRoot)
+      { D3 终态直调 session.view（RootReqState 纯判定；树零拷贝）。 }
+      FNav.RootStates[LK] := SessionViewRootReqState(FTree, LK, LLastRoot,
+        TuiTurnActive(FState.Status.State))
     else
       FNav.RootStates[LK] := rsDone;
   if (FTree.RootCount < 2) or (ALayout.Scrollback.Width < 16) or
