@@ -4310,7 +4310,6 @@ var
   LMatched: array of TSessionCommandMeta;
   LGroups: array of TSessionSlashGroup;
   LRowBase, LTopRow, LHintRow: Integer;
-  LText: string;
   LSelIdx: Integer;
 begin
   BuildSlashList(LMatched, LGroups, LSelIdx);
@@ -4320,34 +4319,12 @@ begin
     LTopRow := ALayout.Scrollback.Y;
   LHintRow := ALayout.Scrollback.Bottom - 1;
   LRowBase := LTopRow;
-  { 列表（空态单行；文本单源见 slash 切面）。 }
-  if System.Length(LMatched) = 0 then
-  begin
-    LText := TuiSlashEmptyText(ALayout.Scrollback.Width);
-    ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
-  end
-  else
-  begin
-    { 组+命令行块单源见 session.view（SlashGroupRows 共享绘制；
-      Overlay 与内嵌菜单同构，仅宽/行号不同）。 }
-    LRowBase := SessionViewSlashGroupRows(ABuf, LMatched, LGroups, LSelIdx,
-      LFilter, ALayout.Scrollback.Width, LRowBase, LHintRow, FTheme);
-  end;
-  { 提示行（文本单源见 slash 切面）。 }
-  if LRowBase <= LHintRow then
-  begin
-    LText := TuiSlashHintText(ALayout.Scrollback.Width);
-    ABuf.SetString(0, LHintRow, LText, ThemeStyleDim(FTheme));
-  end;
-  { filter 行（列表上方；文本单源见 slash 切面）。 }
-  if LTopRow > ALayout.Scrollback.Y then
-    Dec(LTopRow);
-  LText := TuiSlashFilterText(LFilter);
-  ABuf.SetString(0, LTopRow, LText, ThemeStyleText(FTheme));
-  { 覆盖区下方清残 }
-  if LTopRow > ALayout.Scrollback.Y then
-    ABuf.ClearRect(TRect.Make(0, ALayout.Scrollback.Y,
-      ALayout.Scrollback.Width, LTopRow - ALayout.Scrollback.Y));
+  { 中段单源见 session.view（SlashOverlayBody 纯编排：空态/组块）；
+    尾段单源见 session.view（SlashOverlayTail 纯编排）。 }
+  LRowBase := SessionViewSlashOverlayBody(ABuf, LMatched, LGroups, LSelIdx,
+    LFilter, ALayout.Scrollback.Width, LRowBase, LHintRow, FTheme);
+  SessionViewSlashOverlayTail(ABuf, LFilter, LRowBase, LTopRow, LHintRow,
+    ALayout.Scrollback.Y, ALayout.Scrollback.Width, FTheme);
 end;
 
 procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -4358,7 +4335,6 @@ var
   LRowBase, LTopRow, LHintRow: Integer;
   LText: string;
   LSelIdx: Integer;
-  LCol: Integer;
 begin
   if not FState.Composer.SlashMode then
     Exit;
@@ -4376,48 +4352,28 @@ begin
   LTopRow := ALayout.Subview.Top;
   LHintRow := ALayout.Subview.Bottom - 1;
   LRowBase := LTopRow + 1;
-  { 提示行（区高 1 时并入 filter 行尾部，见下方 filter 绘制；文本单源见 slash 切面）。 }
-  if LHintRow > LTopRow then
-  begin
-    LText := TuiSlashHintText(ALayout.Subview.Width);
-    ABuf.SetString(0, LHintRow, LText, ThemeStyleDim(FTheme));
-  end;
-  { 列表（空态单行；文本单源见 slash 切面）。 }
-  if System.Length(LMatched) = 0 then
-  begin
-    if LRowBase < LHintRow then
-    begin
-      LText := TuiSlashEmptyText(ALayout.Subview.Width);
-      ABuf.SetString(0, LRowBase, LText, ThemeStyleDim(FTheme));
-      Inc(LRowBase);
-    end;
-  end
-  else
+  { 提示行/空态行单源见 session.view（SlashMenuHead 纯编排）；
+    非空列表组块仍走 SlashGroupRows 共享绘制。 }
+  SessionViewSlashMenuHead(ABuf, LRowBase, LTopRow, LHintRow,
+    ALayout.Subview.Width, System.Length(LMatched) = 0, FTheme);
+  if System.Length(LMatched) <> 0 then
   begin
     { 组+命令行块单源见 session.view（SlashGroupRows 共享绘制；
       与 Overlay 同构，仅宽/行号不同）。 }
     LRowBase := SessionViewSlashGroupRows(ABuf, LMatched, LGroups, LSelIdx,
       LFilter, ALayout.Subview.Width, LRowBase, LHintRow, FTheme);
   end;
-  { filter 行（子视图区顶行，固定可见；文本单源见 slash 切面）。 }
-  LText := TuiSlashFilterText(LFilter);
-  if LHintRow <= LTopRow then
-    LText := LText + '  · Esc 关闭';
-  ABuf.SetString(0, ALayout.Subview.Top, LText, ThemeStyleText(FTheme));
-  LCol := System.Length(LText);
+  { filter 行/后缀/清残单源见 session.view（SlashMenuTail 纯编排；
+    后缀超宽回空串不写行）。 }
+  LText := '';
   if (LSelIdx >= 0) and (LSelIdx < System.Length(LMatched)) then
-  begin
-    { 选中后缀单源见 session.view（SlashSelSuffix 纯函数；超宽回空串）。 }
     LText := SessionViewSlashSelSuffix(LMatched[LSelIdx].Name,
-      LMatched[LSelIdx].Desc, LCol, ALayout.Subview.Width);
-    if LText <> '' then
-      ABuf.SetString(LCol, ALayout.Subview.Top, LText,
-        ThemeStyleSoft(FTheme));
-  end;
-  { 列表区顶部清残（filter 行之下、列表未及处） }
-  if LRowBase < LHintRow then
-    ABuf.ClearRect(TRect.Make(ALayout.Subview.X, LRowBase,
-      ALayout.Subview.Width, LHintRow - LRowBase));
+      LMatched[LSelIdx].Desc,
+      System.Length(TuiSlashFilterText(LFilter)) +
+        Ord(LHintRow <= LTopRow) * System.Length('  · Esc 关闭'),
+      ALayout.Subview.Width);
+  SessionViewSlashMenuTail(ABuf, LFilter, LText, LTopRow, LHintRow, LRowBase,
+    ALayout.Subview.X, ALayout.Subview.Width, LHintRow <= LTopRow, FTheme);
 end;
 
 

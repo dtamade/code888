@@ -334,6 +334,28 @@ procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Inte
 { 下一图片占位序号（composer 现有占位符数 + 1；刀 57/刀 58 两路共用；
   与 PasteToComposer/TryPasteClipboardImage 旧内联一致）。 }
 function SessionViewNextPlaceholderNo(const AText: string): Integer;
+{ slash 覆盖层中段（空态单行 else 组块共享绘制；返回推进后行号；
+  与 RenderSlashOverlay 旧内联中段逐字节一致）。 }
+function SessionViewSlashOverlayBody(ABuf: TBuffer;
+  const AMatched: array of TSessionCommandMeta;
+  const AGroups: array of TSessionSlashGroup; ASelIdx: Integer;
+  const AFilter: string; AWidth, ARowBase, AHintRow: Integer;
+  const ATheme: TSessionTheme): Integer;
+{ slash 覆盖层尾段（提示行 + filter 行 + 下方清残；X=0 系；
+  与 RenderSlashOverlay 旧内联尾段逐字节一致；ATopRow 整体出参）。 }
+procedure SessionViewSlashOverlayTail(ABuf: TBuffer; const AFilter: string;
+  ARowBase: Integer; var ATopRow: Integer; AHintRow, AScrollY, AWidth: Integer;
+  const ATheme: TSessionTheme);
+{ slash 菜单头段（提示行 + 空态行；AMatchedEmpty=无匹配；
+  与 RenderSlashMenu 旧内联头段逐字节一致；ARowBase 整体出参）。 }
+procedure SessionViewSlashMenuHead(ABuf: TBuffer; var ARowBase: Integer;
+  ATopRow, AHintRow, AWidth: Integer; AMatchedEmpty: Boolean;
+  const ATheme: TSessionTheme);
+{ slash 菜单尾段（filter 行 + 选中后缀 + 列表区清残；X=0 系；
+  AShortBar=区高1并入 '  · Esc 关闭'；与旧内联尾段逐字节一致）。 }
+procedure SessionViewSlashMenuTail(ABuf: TBuffer; const AFilter, ASuffix: string;
+  ATopRow, AHintRow, ARowBase, ASubX, ASubW: Integer; AShortBar: Boolean;
+  const ATheme: TSessionTheme);
 { 模态搜索段整块绘制（标题/查询行/命中区/分隔/动作栏；行文批量传入；
   与 RenderModal 搜索段旧内联逐字节一致；0 命中空态占位行内聚此处）。 }
 procedure SessionViewModalSearchRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
@@ -1368,6 +1390,71 @@ end;
 function SessionViewNextPlaceholderNo(const AText: string): Integer;
 begin
   Result := System.Length(SessionViewExtractPlaceholders(AText)) + 1;
+end;
+
+procedure SessionViewSlashOverlayTail(ABuf: TBuffer; const AFilter: string;
+  ARowBase: Integer; var ATopRow: Integer; AHintRow, AScrollY, AWidth: Integer;
+  const ATheme: TSessionTheme);
+begin
+  if ARowBase <= AHintRow then
+    ABuf.SetString(0, AHintRow, TuiSlashHintText(AWidth),
+      ThemeStyleDim(ATheme));
+  if ATopRow > AScrollY then
+    Dec(ATopRow);
+  ABuf.SetString(0, ATopRow, TuiSlashFilterText(AFilter),
+    ThemeStyleText(ATheme));
+  if ATopRow > AScrollY then
+    ABuf.ClearRect(TRect.Make(0, AScrollY, AWidth, ATopRow - AScrollY));
+end;
+
+function SessionViewSlashOverlayBody(ABuf: TBuffer;
+  const AMatched: array of TSessionCommandMeta;
+  const AGroups: array of TSessionSlashGroup; ASelIdx: Integer;
+  const AFilter: string; AWidth, ARowBase, AHintRow: Integer;
+  const ATheme: TSessionTheme): Integer;
+begin
+  Result := ARowBase;
+  if System.Length(AMatched) = 0 then
+    ABuf.SetString(0, Result, TuiSlashEmptyText(AWidth),
+      ThemeStyleDim(ATheme))
+  else
+    Result := SessionViewSlashGroupRows(ABuf, AMatched, AGroups, ASelIdx,
+      AFilter, AWidth, Result, AHintRow, ATheme);
+end;
+
+procedure SessionViewSlashMenuHead(ABuf: TBuffer; var ARowBase: Integer;
+  ATopRow, AHintRow, AWidth: Integer; AMatchedEmpty: Boolean;
+  const ATheme: TSessionTheme);
+begin
+  if AHintRow > ATopRow then
+    ABuf.SetString(0, AHintRow, TuiSlashHintText(AWidth),
+      ThemeStyleDim(ATheme));
+  if AMatchedEmpty then
+  begin
+    if ARowBase < AHintRow then
+    begin
+      ABuf.SetString(0, ARowBase, TuiSlashEmptyText(AWidth),
+        ThemeStyleDim(ATheme));
+      Inc(ARowBase);
+    end;
+  end;
+end;
+
+procedure SessionViewSlashMenuTail(ABuf: TBuffer; const AFilter, ASuffix: string;
+  ATopRow, AHintRow, ARowBase, ASubX, ASubW: Integer; AShortBar: Boolean;
+  const ATheme: TSessionTheme);
+var
+  LText: string;
+begin
+  LText := TuiSlashFilterText(AFilter);
+  if AShortBar then
+    LText := LText + '  · Esc 关闭';
+  ABuf.SetString(0, ATopRow, LText, ThemeStyleText(ATheme));
+  if ASuffix <> '' then
+    ABuf.SetString(System.Length(LText), ATopRow, ASuffix,
+      ThemeStyleSoft(ATheme));
+  if ARowBase < AHintRow then
+    ABuf.ClearRect(TRect.Make(ASubX, ARowBase, ASubW, AHintRow - ARowBase));
 end;
 
 procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
