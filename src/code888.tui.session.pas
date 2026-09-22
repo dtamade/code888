@@ -3962,75 +3962,18 @@ end;
 
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-var
-  LFilter: string;
-  LMatched: array of TSessionCommandMeta;
-  LGroups: array of TSessionSlashGroup;
-  LRowBase, LTopRow, LHintRow: Integer;
-  LSelIdx: Integer;
 begin
-  BuildSlashList(LMatched, LGroups, LSelIdx);
-  LFilter := FState.Slash.Filter;
-  LTopRow := ALayout.Scrollback.Bottom - 3;
-  if LTopRow < ALayout.Scrollback.Y then
-    LTopRow := ALayout.Scrollback.Y;
-  LHintRow := ALayout.Scrollback.Bottom - 1;
-  LRowBase := LTopRow;
-  { 中段单源见 session.view（SlashOverlayBody 纯编排：空态/组块）；
-    尾段单源见 session.view（SlashOverlayTail 纯编排）。 }
-  LRowBase := SessionViewSlashOverlayBody(ABuf, LMatched, LGroups, LSelIdx,
-    LFilter, ALayout.Scrollback.Width, LRowBase, LHintRow, FTheme);
-  SessionViewSlashOverlayTail(ABuf, LFilter, LRowBase, LTopRow, LHintRow,
-    ALayout.Scrollback.Y, ALayout.Scrollback.Width, FTheme);
+  { 整块单源见 session.view（SlashOverlayRender 纯编排；与旧内联逐字节一致）。 }
+  SessionViewSlashOverlayRender(ABuf, ALayout, FState.Slash.Filter,
+    FState.Slash.Sel, FTheme);
 end;
 
 procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LFilter: string;
-  LMatched: array of TSessionCommandMeta;
-  LGroups: array of TSessionSlashGroup;
-  LRowBase, LTopRow, LHintRow: Integer;
-  LText: string;
-  LSelIdx: Integer;
 begin
-  if not FState.Composer.SlashMode then
-    Exit;
-  if (ALayout.Subview.Height = 0) or (not WorkbenchActive(ALayout)) then
-  begin
-    { 窄/短档无子视图区：回退 scrollback 底部覆盖（WORKBENCH §5.2 修正后
-      覆盖层仅窄档保留；宽档内嵌不遮消息） }
-    RenderSlashOverlay(ABuf, ALayout);
-    Exit;
-  end;
-  BuildSlashList(LMatched, LGroups, LSelIdx);
-  LFilter := FState.Slash.Filter;
-  { S20 内嵌：自顶向下写（filter 行 → 组头/命令 → 提示行固定最底）；
-    内容超区高 → 列表顶部截断（不遮切换条/状态/消息区，WORKBENCH §5） }
-  LTopRow := ALayout.Subview.Top;
-  LHintRow := ALayout.Subview.Bottom - 1;
-  LRowBase := LTopRow + 1;
-  { 提示行/空态行单源见 session.view（SlashMenuHead 纯编排）；
-    非空列表组块仍走 SlashGroupRows 共享绘制。 }
-  SessionViewSlashMenuHead(ABuf, LRowBase, LTopRow, LHintRow,
-    ALayout.Subview.Width, System.Length(LMatched) = 0, FTheme);
-  if System.Length(LMatched) <> 0 then
-  begin
-    { 组+命令行块单源见 session.view（SlashGroupRows 共享绘制；
-      与 Overlay 同构，仅宽/行号不同）。 }
-    LRowBase := SessionViewSlashGroupRows(ABuf, LMatched, LGroups, LSelIdx,
-      LFilter, ALayout.Subview.Width, LRowBase, LHintRow, FTheme);
-  end;
-  { filter 行/后缀/清残单源见 session.view（SlashMenuTail 纯编排；
-    后缀超宽回空串不写行）。 }
-  LText := '';
-  if (LSelIdx >= 0) and (LSelIdx < System.Length(LMatched)) then
-    LText := SessionViewSlashSelSuffix(LMatched[LSelIdx].Name,
-      LMatched[LSelIdx].Desc,
-      System.Length(TuiSlashFilterText(LFilter)) +
-        Ord(LHintRow <= LTopRow) * System.Length('  · Esc 关闭'),
-      ALayout.Subview.Width);
-  SessionViewSlashMenuTail(ABuf, LFilter, LText, LTopRow, LHintRow, LRowBase,
-    ALayout.Subview.X, ALayout.Subview.Width, LHintRow <= LTopRow, FTheme);
+  { 整块单源见 session.view（SlashMenuRender 纯编排；与旧内联逐字节一致；
+    窄档回退覆盖层内聚其中）。 }
+  SessionViewSlashMenuRender(ABuf, ALayout, FState.Composer.SlashMode,
+    FState.Slash.Filter, FState.Slash.Sel, FTheme);
 end;
 
 

@@ -42,6 +42,7 @@ uses
   code888.tui.scroll,
   code888.tui.tree,
   code888.tui.session.picker,
+  code888.tui.session.input,
   code888.tui.complete,
   code888.tui.statusproc,
   code888.tui.app.status,
@@ -470,6 +471,16 @@ procedure SessionViewRecentPickerRender(ABuf: TBuffer;
   ARenameMode: Boolean; ARenameTarget: Integer; ARenameFailHint: Boolean;
   AMoveMode: Boolean; AMoveTarget: Integer; AMoveFailHint: Boolean;
   AMoveWithChanges: Boolean; const ATheme: TSessionTheme);
+{ slash 覆盖层整块绘制（窄/短档回退：scrollback 底部自顶向下写；
+  与 RenderSlashOverlay 旧内联逐字节一致；匹配表经 input 现构造）。 }
+procedure SessionViewSlashOverlayRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; const AFilter: string; ASel: Integer;
+  const ATheme: TSessionTheme);
+{ slash 菜单整块绘制（宽档子视图区内嵌 / 窄档回退覆盖层；
+  与 RenderSlashMenu 旧内联逐字节一致；ASlashMode 关直接返回）。 }
+procedure SessionViewSlashMenuRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; ASlashMode: Boolean; const AFilter: string;
+  ASel: Integer; const ATheme: TSessionTheme);
 
 implementation
 
@@ -2166,6 +2177,66 @@ begin
   if System.Length(AData.PreviewLines) > 0 then
     LRow := SessionViewPickerPreviewRows(ABuf, LX, LRow, LY + LBoxH,
       AData.PreviewLines, ATheme);
+end;
+
+procedure SessionViewSlashOverlayRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; const AFilter: string; ASel: Integer;
+  const ATheme: TSessionTheme);
+var
+  LMatched: TSessionCommandMetaArray;
+  LGroups: TSessionSlashGroupArray;
+  LRowBase, LTopRow, LHintRow: Integer;
+  LSelIdx: Integer;
+begin
+  SessionSlashBuild(AFilter, ASel, LMatched, LGroups, LSelIdx);
+  LTopRow := ALayout.Scrollback.Bottom - 3;
+  if LTopRow < ALayout.Scrollback.Y then
+    LTopRow := ALayout.Scrollback.Y;
+  LHintRow := ALayout.Scrollback.Bottom - 1;
+  LRowBase := LTopRow;
+  LRowBase := SessionViewSlashOverlayBody(ABuf, LMatched, LGroups, LSelIdx,
+    AFilter, ALayout.Scrollback.Width, LRowBase, LHintRow, ATheme);
+  SessionViewSlashOverlayTail(ABuf, AFilter, LRowBase, LTopRow, LHintRow,
+    ALayout.Scrollback.Y, ALayout.Scrollback.Width, ATheme);
+end;
+
+procedure SessionViewSlashMenuRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; ASlashMode: Boolean; const AFilter: string;
+  ASel: Integer; const ATheme: TSessionTheme);
+var
+  LMatched: TSessionCommandMetaArray;
+  LGroups: TSessionSlashGroupArray;
+  LRowBase, LTopRow, LHintRow: Integer;
+  LText: string;
+  LSelIdx: Integer;
+begin
+  if not ASlashMode then
+    Exit;
+  if (ALayout.Subview.Height = 0) or (not SessionViewWorkbenchActive(ALayout)) then
+  begin
+    SessionViewSlashOverlayRender(ABuf, ALayout, AFilter, ASel, ATheme);
+    Exit;
+  end;
+  SessionSlashBuild(AFilter, ASel, LMatched, LGroups, LSelIdx);
+  LTopRow := ALayout.Subview.Top;
+  LHintRow := ALayout.Subview.Bottom - 1;
+  LRowBase := LTopRow + 1;
+  SessionViewSlashMenuHead(ABuf, LRowBase, LTopRow, LHintRow,
+    ALayout.Subview.Width, System.Length(LMatched) = 0, ATheme);
+  if System.Length(LMatched) <> 0 then
+  begin
+    LRowBase := SessionViewSlashGroupRows(ABuf, LMatched, LGroups, LSelIdx,
+      AFilter, ALayout.Subview.Width, LRowBase, LHintRow, ATheme);
+  end;
+  LText := '';
+  if (LSelIdx >= 0) and (LSelIdx < System.Length(LMatched)) then
+    LText := SessionViewSlashSelSuffix(LMatched[LSelIdx].Name,
+      LMatched[LSelIdx].Desc,
+      System.Length(TuiSlashFilterText(AFilter)) +
+        Ord(LHintRow <= LTopRow) * System.Length('  · Esc 关闭'),
+      ALayout.Subview.Width);
+  SessionViewSlashMenuTail(ABuf, AFilter, LText, LTopRow, LHintRow, LRowBase,
+    ALayout.Subview.X, ALayout.Subview.Width, LHintRow <= LTopRow, ATheme);
 end;
 
 end.
