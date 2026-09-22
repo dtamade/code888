@@ -392,6 +392,16 @@ type
     { t17a 规范入口（强类型 Msg；零堆零拷 variant 载荷；会话内唯一真路） }
     function ApplyMsg(const AMsg: TTuiMsg;
       out AEffects: array of TTuiEffect): Integer;
+    { AC4 dispatch 装配回调（view DispatchMsg 注入；零新语义，纯转发）。 }
+    function MsgDispatchCb(const AMsg: TTuiMsg; ANowSec: Double;
+      out AEffects: array of TTuiEffect): Integer;
+    procedure MsgEditorCb(const AMsg: TTuiMsg;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean);
+    procedure MsgEnterCb(const AMsg: TTuiMsg);
+    procedure MsgSlashCmdCb(const AMsg: TTuiMsg);
+    function MsgModalCb(const AMsg: TTuiMsg;
+      out AEffects: array of TTuiEffect): Integer;
+    procedure MsgSlashTabCb(const AMsg: TTuiMsg);
     { AB8 模态 dispatch 回调（view ModalActionDispatch 装配注入；零新语义）。 }
     function DispatchCb(const AMsg: TTuiMsg;
       out AEffects: array of TTuiEffect): Integer;
@@ -3109,67 +3119,61 @@ begin
     FModalCache.DiffCands, FState.Modal.DiffSel);
 end;
 
+function TuiSession.MsgDispatchCb(const AMsg: TTuiMsg; ANowSec: Double;
+  out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := TuiDispatchMsg(FState, AMsg, AEffects, ANowSec);
+end;
+
+procedure TuiSession.MsgEditorCb(const AMsg: TTuiMsg;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean);
+begin
+  DispatchMsgToEditor(AMsg, AEffects, AHandled);
+end;
+
+procedure TuiSession.MsgEnterCb(const AMsg: TTuiMsg);
+begin
+  SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
+  SessionCompleteClose(FCompletionBox);
+end;
+
+procedure TuiSession.MsgSlashCmdCb(const AMsg: TTuiMsg);
+begin
+  if TuiCommandParse(AMsg.Text) <> tcOptimize then
+    SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
+end;
+
+function TuiSession.MsgModalCb(const AMsg: TTuiMsg;
+  out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := SessionViewModalActionDispatch(FState.Modal.Sel, ModalActCount,
+    ModalCopyPayload, ModalExportPayload, ModalRootNode,
+    @CopyToClipboard, @ModalCloseScrollCb, @DispatchCb,
+    @ModalDiffCandsCb, AMsg, AEffects);
+end;
+
+procedure TuiSession.MsgSlashTabCb(const AMsg: TTuiMsg);
+begin
+  SessionComposerRefillSlash(FEditor, FState.Slash.Filter);
+  SyncComposerFromEditor;
+end;
+
 function TuiSession.ApplyMsg(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
 var
   LNowSec: Double;
-  LHandled: Boolean;
 begin
   { 刀 20：滚动输入流时间注入——动画开启传渲染时钟（进流分帧）；
-    关闭 → -1 立即模式（滚动瞬移，对齐历史语义） }
+    关闭 → -1 立即模式（滚动瞬移，对齐历史语义）。 }
   LNowSec := -1;
   if FClock.AnimEnabled then
     LNowSec := FClock.NowSec;
-  { t17a 输入面：编辑三件套经 session.input 分类直达 core editor（零回归） }
-  if SessionInputIsEditAction(AMsg.Action) then
-  begin
-    DispatchMsgToEditor(AMsg, AEffects, LHandled);
-    if LHandled then
-      Exit(0);
-  end;
-  { S19：slash 状态由 SyncComposerFromEditor 统一重建；dispatch 类不 sync
-    （dispatch 内部管理 slash 状态，sync 会把退出/清空还原） }
-  case AMsg.Action of
-    taEnter:
-      begin
-        Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-        { 发送后同步清空单源见 session.composer（ClearIfEmpty 纯编排）。 }
-        SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
-        SessionCompleteClose(FCompletionBox);   { S33：提交即静默清面板 }
-      end;
-    taSlashCommand:
-      begin
-        { S38：slash 命令执行 → dispatch 清空镜像，editor 必须同步清空
-          （否则残留 '/' 使下次菜单输入成 '//quit' 无法解析——S38 实测）；
-          optimize 除外——S33b 契约：参数 = 被优化原文，回填前保留
-          （失败保留原文 / 成功 undo 恢复原文） }
-        Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-        { 同步清空单源见 session.composer（ClearIfEmpty 纯编排；
-          optimize 回填前保留除外由调用方守）。 }
-        if TuiCommandParse(AMsg.Text) <> tcOptimize then
-          SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
-      end;
-    taModalAction:
-      begin
-        { S22 模态动作 dispatch 装配单源见 session.view（ModalActionDispatch
-          纯装配；载荷现算、跳转与候选经回调注入，与旧内联一致）。 }
-        Result := SessionViewModalActionDispatch(FState.Modal.Sel, ModalActCount,
-          ModalCopyPayload, ModalExportPayload, ModalRootNode,
-          @CopyToClipboard, @ModalCloseScrollCb, @DispatchCb,
-          @ModalDiffCandsCb, AMsg, AEffects);
-      end;
-    taSlashTab:
-      begin
-        { 补全 filter 后回写 editor（dispatch 只管状态镜像；editor 是唯一
-          输入真源，ApplyEvent 的 slash Tab 分支传选中名进来） }
-        Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-        { 回填单源见 session.composer（RefillSlash 纯编排：清空+回填）。 }
-        SessionComposerRefillSlash(FEditor, FState.Slash.Filter);
-        SyncComposerFromEditor;
-      end;
-    else
-      Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-  end;
+  { dispatch 装配单源见 session.view（DispatchMsg 纯装配；四分支+编辑直达
+    经回调注入，与旧内联一致）。 }
+  Result := SessionViewDispatchMsg(AMsg,
+    SessionInputIsEditAction(AMsg.Action), @MsgEditorCb, @MsgDispatchCb,
+    @MsgEnterCb, @MsgSlashCmdCb, @MsgModalCb, @MsgSlashTabCb,
+    LNowSec, AEffects);
 end;
 
 { D3：本帧导航环状态（Render 中滚动区尺寸落定后、RenderViewport 前调用；

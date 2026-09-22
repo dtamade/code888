@@ -193,6 +193,25 @@ function SessionViewReviewDecide(var AReview: TReviewState;
   var ASessionAccept: Boolean; AOnClose: TSessionReviewCloseFn;
   AOnRestore: TSessionReviewRestoreFn;
   out AEffects: array of TTuiEffect): Integer;
+{ dispatch 消息装配（与 ApplyMsg 旧内联一致；返回 effect 数；
+  taEnter/taSlashCommand/taModalAction/taSlashTab 四分支 + 编辑直达 +
+  其余直通；editor/补全/载荷/跳转经回调注入——view 不直引
+  composer/input/export/dispatch，消单元循环）。 }
+type
+  TSessionMsgDispatchFn = function(const AMsg: TTuiMsg; ANowSec: Double;
+    out AEffects: array of TTuiEffect): Integer of object;
+  TSessionMsgEditorFn = procedure(const AMsg: TTuiMsg;
+    out AEffects: array of TTuiEffect; out AHandled: Boolean) of object;
+  TSessionMsgEnterFn = procedure(const AMsg: TTuiMsg) of object;
+  TSessionMsgSlashCmdFn = procedure(const AMsg: TTuiMsg) of object;
+  TSessionMsgModalFn = function(const AMsg: TTuiMsg;
+    out AEffects: array of TTuiEffect): Integer of object;
+  TSessionMsgSlashTabFn = procedure(const AMsg: TTuiMsg) of object;
+function SessionViewDispatchMsg(const AMsg: TTuiMsg; AIsEdit: Boolean;
+  AOnEditor: TSessionMsgEditorFn; AOnDispatch: TSessionMsgDispatchFn;
+  AOnEnter: TSessionMsgEnterFn; AOnSlashCmd: TSessionMsgSlashCmdFn;
+  AOnModal: TSessionMsgModalFn; AOnSlashTab: TSessionMsgSlashTabFn;
+  ANowSec: Double; out AEffects: array of TTuiEffect): Integer;
 
 { todo 行语义窄口（状态样式/标记/优先级；门面类型直见，纯映射零拷贝）。 }
 function SessionViewTodoStyle(const AStatus: string;
@@ -3042,6 +3061,43 @@ begin
       end;
       Inc(Result);
     end;
+  end;
+end;
+
+function SessionViewDispatchMsg(const AMsg: TTuiMsg; AIsEdit: Boolean;
+  AOnEditor: TSessionMsgEditorFn; AOnDispatch: TSessionMsgDispatchFn;
+  AOnEnter: TSessionMsgEnterFn; AOnSlashCmd: TSessionMsgSlashCmdFn;
+  AOnModal: TSessionMsgModalFn; AOnSlashTab: TSessionMsgSlashTabFn;
+  ANowSec: Double; out AEffects: array of TTuiEffect): Integer;
+var
+  LHandled: Boolean;
+begin
+  if AIsEdit then
+  begin
+    AOnEditor(AMsg, AEffects, LHandled);
+    if LHandled then
+      Exit(0);
+  end;
+  case AMsg.Action of
+    taEnter:
+      begin
+        Result := AOnDispatch(AMsg, ANowSec, AEffects);
+        AOnEnter(AMsg);
+      end;
+    taSlashCommand:
+      begin
+        Result := AOnDispatch(AMsg, ANowSec, AEffects);
+        AOnSlashCmd(AMsg);
+      end;
+    taModalAction:
+      Result := AOnModal(AMsg, AEffects);
+    taSlashTab:
+      begin
+        Result := AOnDispatch(AMsg, ANowSec, AEffects);
+        AOnSlashTab(AMsg);
+      end;
+  else
+    Result := AOnDispatch(AMsg, ANowSec, AEffects);
   end;
 end;
 
