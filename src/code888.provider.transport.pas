@@ -12,9 +12,17 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.io.intf,
+  nextpas.core.http.intf,
+  nextpas.core.http.headers,
   nextpas.core.http.client.decorator,
   nextpas.core.text.conv,
   nextpas.core.time;
+
+const
+  { SSE/整包总超时默认值单源（BuildHttpRequest 经 LLMRequestTimeoutMs 消费；
+    Req.TimeoutMs > 0 则透传覆盖）。锚 codex 10min 长读窗 / 普通 30s }
+  kLLMHttpTimeoutMs = 30000;
+  kLLMHttpSSETimeoutMs = 600000;
 
 type
   TLLMHttpHeader = record
@@ -29,7 +37,8 @@ type
     Headers: TLLMHttpHeaderArray;
     Body: string;
     ContentType: string;
-    IdleTimeoutMs: Int64; { SSE idle 看门狗：超此毫秒无块即终端错误；0 = 缺省常量 }
+    IdleTimeoutMs: Int64; { SSE idle：超此毫秒无块即终端错误；0 = 缺省常量 }
+    TimeoutMs: Int64; { 总超时透传：>0 覆盖默认；0 = 按 SSE/整包默认单源 }
   end;
 
   TLLMHttpResponse = record
@@ -169,9 +178,14 @@ procedure AppendLLMHeader(var Arr: TLLMHttpHeaderArray; const AName, AValue: str
 function FindLLMHeader(const Arr: TLLMHttpHeaderArray; const AName: string): string;
 function EmptyLLMRequest: TLLMHttpRequest;
 function EmptyLLMResponse: TLLMHttpResponse;
+{ 总超时解析单源：Req.TimeoutMs > 0 透传，否则按 SSE/整包默认常量 }
+function LLMRequestTimeoutMs(const Req: TLLMHttpRequest; AIsSSE: Boolean): Int64;
 { K86：解析 Retry-After / retry-after-ms → 毫秒；失败返回 -1（对标
   opencode retryAfterMs）。date 形式经 core TryParseHttpDateUnix }
-function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64;
+function ParseRetryAfterMs(const Headers: TLLMHttpHeaderArray): Int64; overload;
+{ Retry-After 单入口头重载：IHttpHeaders 直解（http 桥 CaptureResponseMeta
+  唯一调用方；数组版与此版皆经 ParseRetryAfterValueMs 单源） }
+function ParseRetryAfterMs(const AHeaders: IHttpHeaders): Int64; overload;
 { K74→K86：单头值解析——ms 键直读、秒键 ×1000；负值归 0；非数转
   IMF-fix HTTP-date（过期归 0 立即重试）；两者皆败返回 -1 不臆造 }
 function ParseRetryAfterValueMs(const AKey, AValue: string): Int64;
@@ -208,6 +222,7 @@ begin
   Result.Body := '';
   Result.ContentType := '';
   Result.IdleTimeoutMs := 0;
+  Result.TimeoutMs := 0;
 end;
 
 function EmptyLLMResponse: TLLMHttpResponse;
@@ -260,6 +275,28 @@ begin
     Exit;
   Result := ParseRetryAfterValueMs('retry-after',
     FindLLMHeader(Headers, 'retry-after'));
+end;
+
+function ParseRetryAfterMs(const AHeaders: IHttpHeaders): Int64;
+begin
+  Result := -1;
+  if AHeaders = nil then
+    Exit;
+  Result := ParseRetryAfterValueMs('retry-after-ms',
+    AHeaders.Get('retry-after-ms'));
+  if Result >= 0 then
+    Exit;
+  Result := ParseRetryAfterValueMs('retry-after',
+    AHeaders.Get('retry-after'));
+end;
+
+function LLMRequestTimeoutMs(const Req: TLLMHttpRequest; AIsSSE: Boolean): Int64;
+begin
+  if Req.TimeoutMs > 0 then
+    Exit(Req.TimeoutMs);
+  if AIsSSE then
+    Exit(kLLMHttpSSETimeoutMs);
+  Result := kLLMHttpTimeoutMs;
 end;
 
 { K63:TStringLLMReader —— canned SSE 的活读背板；Read 返回 0 = EOF }

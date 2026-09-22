@@ -793,12 +793,28 @@ begin
 end;
 
 function TSession.GetMessage(Index: Integer): TMessage;
+var
+  N: Integer;
 begin
+  N := Length(FMessages);
+  if (Index < 0) or (Index >= N) then
+    raise ESessionOpFailed.CreateEx(
+      'SessionOpFailed: GetMessage index ' + IntToStr(Index) +
+      ' out of range (0..' + IntToStr(N - 1) + ')',
+      'Check MessageCount before GetMessage; valid range 0..MessageCount-1');
   Result := CloneMessage(FMessages[Index]);
 end;
 
 function TSession.GetEvent(Index: Integer): TEvent;
+var
+  N: Integer;
 begin
+  N := Length(FEvents);
+  if (Index < 0) or (Index >= N) then
+    raise ESessionOpFailed.CreateEx(
+      'SessionOpFailed: GetEvent index ' + IntToStr(Index) +
+      ' out of range (0..' + IntToStr(N - 1) + ')',
+      'Check EventCount before GetEvent; valid range 0..EventCount-1');
   Result := FEvents[Index];
 end;
 

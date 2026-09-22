@@ -39,12 +39,14 @@ unit code888.workspace.worktree.store;
 interface
 
 uses
+  nextpas.core.atomic,
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.builder,
+  nextpas.core.time.sleep,
   nextpas.core.time.cpu;
 
 const
@@ -52,6 +54,13 @@ const
     对照 grok schema_version（meta 表，迁移时 ALTER TABLE）
     code888 用 JSON version 字段，ParseJson 校验，不匹配则 Load 失败 }
   WORKTREE_STORE_SCHEMA_VERSION = 1;
+
+  { P2-5 日志锁重试上限：OpenLocked 失败后的额外重试次数（总尝试=1+上限）。
+    指数退避 sleep（MsSleep 2/4/8ms）：Line 一次构造复用，避免紧循环空转烧 CPU；
+    失败计入 LogRetryCount/LogDroppedCount，不再静默丢行。 }
+  WORKTREE_LOG_LOCK_MAX_RETRIES = 3;
+  { P2-5 日志锁重试退避基数（ms）：第 Attempt 次失败后休眠 BaseMs shl Attempt }
+  WORKTREE_LOG_LOCK_RETRY_BASE_MS = 2;
 
 type
   { worktree 种类（对标 grok WorktreeKind） }
@@ -112,6 +121,11 @@ type
     FStorePath: string;
     FManagedBase: string;
     FRepoRoot: string;
+    { P2-5 日志锁可观测计数（原子累计，多线程可信；读经 AtomicLoad32） }
+    FLogLockRetries: Int32;
+    FLogDropped: Int32;
+    function GetLogRetryCount: Integer;
+    function GetLogDroppedCount: Integer;
     function BuildJson(const AEntries: TWorktreeEntryArray): string;
     function ParseJson(const AJson: string;
       out AEntries: TWorktreeEntryArray): Boolean;
@@ -167,6 +181,10 @@ type
     procedure SetMeta(const AKey: string; const AValue: string);
 
     property StorePath: string read FStorePath;
+    { P2-5 可观测：日志锁失败重试次数累计（每次“失败且还会再试”+1） }
+    property LogRetryCount: Integer read GetLogRetryCount;
+    { P2-5 可观测：重试耗尽后丢行数累计（含异常路径） }
+    property LogDroppedCount: Integer read GetLogDroppedCount;
   end;
 
   { S17 接口面扩展：worktree 管理面接口（GC + 查询 + 池化）
@@ -295,6 +313,18 @@ begin
   FRepoRoot := ARepoRoot;
   FManagedBase := PathJoin([ARepoRoot, '.code888', 'worktrees']);
   FStorePath := PathJoin([ARepoRoot, '.code888', 'worktrees.json']);
+  FLogLockRetries := 0;
+  FLogDropped := 0;
+end;
+
+function TWorktreeStore.GetLogRetryCount: Integer;
+begin
+  Result := AtomicLoad32(FLogLockRetries);
+end;
+
+function TWorktreeStore.GetLogDroppedCount: Integer;
+begin
+  Result := AtomicLoad32(FLogDropped);
 end;
 
   { 构造 JSON（使用 core.json JsonBuilder） }
@@ -668,6 +698,7 @@ var
   LogPath, Line, Dir, LockPath: string;
   Bldr: IJsonBuilder;
   LockFile: IFile;
+  Attempt: Integer;
 begin
   LogPath := PathJoin([FRepoRoot, '.code888', 'worktrees.log']);
   Bldr := JsonBuilder;
@@ -682,24 +713,45 @@ begin
   { S25 原子化：用独立 log lock 序列化 append
     真 append（core FsAppendFileText：Open+Append+Close 单次落盘），
     不再整文件 ReadFileText+WriteAtomic 读改写（随日志增长 O(n²)）
-    lock 文件名 ≠ worktree 主 lock，不阻塞主操作 }
+    lock 文件名 ≠ worktree 主 lock，不阻塞主操作
+    P2-5 可观测重试：Line 一次构造复用（零拷贝），锁失败指数退避重试上限次，
+    每次“失败且还会再试”原子计 LogRetryCount，耗尽原子计 LogDroppedCount，不再静默丢行 }
   try
     Dir := PathJoin([FRepoRoot, '.code888']);
     if not DirectoryExists(Dir) then
       MkdirAll(Dir, PermDirDefault);
     LockPath := PathJoin([Dir, 'worktrees.log.lock']);
-    if not Exists(LockPath) then
-      WriteFileText(LockPath, '', PermDefault);
-    LockFile := OpenLocked(LockPath);
+    LockFile := nil;
+    for Attempt := 0 to WORKTREE_LOG_LOCK_MAX_RETRIES do
+    begin
+      try
+        { fmCreate 原子建锁文件，免 Exists+Write TOCTOU }
+        LockFile := OpenLocked(LockPath, [fmRead, fmWrite, fmCreate], flkExclusive);
+      except
+        LockFile := nil;
+      end;
+      if LockFile <> nil then
+        Break;
+      if Attempt < WORKTREE_LOG_LOCK_MAX_RETRIES then
+      begin
+        AtomicFetchAdd32(FLogLockRetries, 1);
+        { 指数退避，免紧循环空转烧 CPU/耗 syscall }
+        MsSleep(UInt64(WORKTREE_LOG_LOCK_RETRY_BASE_MS) shl Attempt);
+      end;
+    end;
     if LockFile = nil then
-      Exit;  { 获取 log lock 失败 → 丢弃本日志行（非关键路径） }
+    begin
+      AtomicFetchAdd32(FLogDropped, 1);
+      Exit;
+    end;
     try
       AppendFileText(LogPath, Line);
     finally
       LockFile := nil;
     end;
   except
-    { 日志失败不阻塞主流程 }
+    { 日志失败不阻塞主流程，但计丢行（可观测，不静默） }
+    AtomicFetchAdd32(FLogDropped, 1);
   end;
 end;
 

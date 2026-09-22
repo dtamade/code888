@@ -1,0 +1,53 @@
+# 分层守护映射表（guard ↔ registry）
+
+> 权威：本表是 `scripts/check-modules.sh` 内 `layer()` 数字与 `module-registry.md` 内 L1/L2/L3 的唯一对照；行为判定以脚本 exit code 为准。
+> 范围：只做守护口径对齐（P3-2），不改 `src/` 物理布局与产品语义；布局只出规划不搬。
+> 对齐：[`../module-registry.md`](../module-registry.md) · [`../nextpas-core-bridge.md`](../nextpas-core-bridge.md) §7.1。
+
+## 1. 映射表（数字相反、方向一致）
+
+`layer()` 数字越小越内（0 最内 → 4 最外）；registry L1 最外（表层）→ L3 最内（子域）。
+判定一律外→内合法、同层互用合法、内→外为 `REVERSE-DEP`。
+
+| `layer()` | 含义 | registry | 成员（`src/code888.*.pas` 前缀） | 说明 |
+|-----------|------|----------|----------------------------------|------|
+| 0 | 底座最内 | L2（底座） | `protocol` | 纯数据零依赖；`PROTOCOL-DEP` 钉死 |
+| 1 | 域内核/纯底座 | L2（含底座） | `session*`、`provider*`、`config*`、`hooks*`、`version`（底座）、`shared*`（底座） | `version` 零依赖被所有外层依赖；`shared/tokens` 纯函数底座（见 §5） |
+| 2 | 域/编排 | L2 + L3 | `workspace*`（含 `workspace/git`、`workspace/worktree*`、`workspace/permission`、`workspace/restore`）、`tools*` | L3 子域坍缩至此层；父→子/子→父同层合法 |
+| 3 | 装配 | L2 | `runtime*` | 持有 Session，依赖接口朝内 |
+| 4 | 表层最外 | L1（含 L2 表层例外） | `cli*`（L1）、`tui*`（L2 表层）、`server*`（L2 表层）、`promptlib`（L1 表层，见 §3） | 表层互用同层合法（如 `tui.complete` → `promptlib`） |
+
+## 2. 判定规则（脚本原文为准）
+
+- `UNKNOWN-LAYER`：`layer()` 回 9（未登记前缀），须先登记本表与 registry 再补脚本。
+- `UNKNOWN-DEP`：依赖目标未映射（含未来 `shared.*` 未登记即红，本表已预登记）。
+- `REVERSE-DEP`：`ulayer < dlayer`（低层引用高层）。
+- `PROTOCOL-DEP`：`code888.protocol` 任何出站依赖即红。
+- `RTL-LEAK`：`Classes/SysUtils/Math/StrUtils/DateUtils/Process` 进 `uses` 即红。
+- `CORE-DEP`：`nextpas.core.*` 越权（http 仅 provider 等，见脚本 `core_denied()`）。
+
+## 3. 裁决：promptlib 归表层
+
+- 结论：`promptlib` 取 `layer()`=4，registry 由 L2 修正为 **L1（表层）**。
+- 事实：`src/code888.promptlib.pas` `uses` 含 `code888.tools.skill`（`TSkillMeta` 中性类型）与 `nextpas.core.text.utf8`；`src/code888.tui.complete.pas` 接口/实现双处消费 `code888.promptlib`（中性候选 → `TCompletionEntry/csPrompt` 由 tui 侧标定）。
+- 理由：`promptlib` 必须外于 `tools`（4 > 2，外→内合法）；若下移至内层则 `promptlib(1) → tools.skill(2)` 反成 `REVERSE-DEP`，在不改 `src/` 约束下唯一最小解是保持 4；`tui(4) → promptlib(4)` 同层合法。
+- 约束不变：**禁止** `promptlib` 依赖 `tui.*`，方向恒为 `tui → promptlib`。
+
+## 4. 裁决：version 为底座
+
+- 结论：`version` 取 `layer()`=1 不动，registry 标注 **L2（底座）**：零 `code888`/core 依赖、被所有外层依赖。
+- 事实：`src/code888.version.pas` 纯常量无 `uses`；消费方跨 1/2/4 全层（`session.core`、`provider.*`、`tools.base`、`hooks.executor`、`tui.*`、`server.*`、`cli` 等），一律外→内或同层（1→1），无反向边。
+- 理由：保持 1 是最小改动；`shared(1) → version(1)` 同层合法（若 `version` 下移至 0 反需同步搬 `shared`，无收益不做）。
+
+## 5. 映射：shared 已预登记
+
+- 结论：`code888.shared*` 取 `layer()`=1，registry 新增行 `shared/tokens`（L2 底座）。
+- 事实与后继：分诊定 `FormatTokensCompact` 留 code888（阈值走 `version` D1-D4，S42 half-up 口径）；现状为 `tui.tree.tokens` 正本 + `server.superset` 本地副本 + `tui.tree` 薄包装，后继 tokens-task 落 `shared.tokens` 单源消副本（本任务只预登记守护，不消副本）。
+- 方向：`shared(1)` 仅依赖 `protocol/version` + `core.text.conv`，无 IO；`tui/server(4) → shared(1)` 外→内合法。
+
+## 6. 验证
+
+复现：`sh scripts/check-modules.sh`（即 `make check-modules`）须 `exit 0`。
+
+- 现状 `src/` 约 130 单元前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后未来 `shared.tokens` 不触发 `UNKNOWN-DEP`。
+- 本任务仅改守护注释/映射与文档零热路径，性能零影响；脚本 `set -u` + `fail` 旗 + 全量遍历资源路径不变，无新增异常分支。

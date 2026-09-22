@@ -15,6 +15,7 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.test,
   nextpas.core.text.conv,
+  nextpas.core.async.cancellation,
   nextpas.core.thread.cancel,
   nextpas.core.thread.intf,
   nextpas.core.time.cpu,
@@ -1597,6 +1598,134 @@ begin
   CheckFalse(R.Ok, 'result not ok');
   CheckTrue(Pos('exec failed', R.Error) > 0, 'error names exec failed');
   CheckTrue(Pos('stream boom', R.Error) > 0, 'cause surfaced');
+end;
+
+{ ── Exec 取消事件精确唤醒（无限等待单次事件阻塞，不再 100ms 切片轮询） ── }
+
+type
+  { WaitForCancel 语义门测桩：可控取消位 + Wait 超时/次数记录。
+    WaitResult=True 模拟“源事件已唤醒”（IsCancelled 仍 False；旧实现忽略
+    返回值会空转，新实现凭返回值即醒，单次调用可证）。 }
+  TCancelGateToken = class(TInterfacedObject, ICancellationToken)
+  private
+    FCancelled: Boolean;
+  public
+    Waits: Integer;
+    LastTimeoutNs: Int64;
+    WaitResult: Boolean;
+    constructor Create(ACancelled, AWaitResult: Boolean);
+    function IsCancelled: Boolean;
+    procedure ThrowIfCancelled;
+    function WaitCancellation(const ATimeoutNs: Int64): Boolean;
+  end;
+
+constructor TCancelGateToken.Create(ACancelled, AWaitResult: Boolean);
+begin
+  inherited Create;
+  FCancelled := ACancelled;
+  WaitResult := AWaitResult;
+  Waits := 0;
+  LastTimeoutNs := 0;
+end;
+
+function TCancelGateToken.IsCancelled: Boolean;
+begin
+  Result := FCancelled;
+end;
+
+procedure TCancelGateToken.ThrowIfCancelled;
+begin
+end;
+
+function TCancelGateToken.WaitCancellation(const ATimeoutNs: Int64): Boolean;
+begin
+  Inc(Waits);
+  LastTimeoutNs := ATimeoutNs;
+  Result := WaitResult;
+end;
+
+{ 无限等待凭源事件返回值即醒：单次调用、非 100ms 切片超时 }
+procedure TestCancelAdapterInfiniteEventWake;
+var
+  Src: TCancelGateToken;
+  Tok: IAsyncCancellationToken;
+begin
+  Src := TCancelGateToken.Create(False, True);
+  Tok := CreateTurnCancelAdapter(Src);
+  CheckFalse(Tok.IsCancelled, 'not cancelled initially');
+  CheckTrue(Tok.WaitForCancel(0), 'infinite wakes on source event');
+  CheckEqual(1, Src.Waits, 'single event wait, no polling slices');
+  CheckEqual(High(Int64), Src.LastTimeoutNs, 'infinite timeout, not 100ms slice');
+  Tok := nil;
+end;
+
+{ 预取消快路径：零源等待 }
+procedure TestCancelAdapterPreCancelledFast;
+var
+  Src: TCancelGateToken;
+  Tok: IAsyncCancellationToken;
+begin
+  Src := TCancelGateToken.Create(True, False);
+  Tok := CreateTurnCancelAdapter(Src);
+  CheckTrue(Tok.IsCancelled, 'pre-cancelled visible');
+  CheckTrue(Tok.WaitForCancel(0), 'infinite pre-cancelled true');
+  CheckEqual(0, Src.Waits, 'no source wait when already cancelled');
+  CheckTrue(Tok.WaitForCancel(50), 'finite pre-cancelled true');
+  CheckEqual(0, Src.Waits, 'finite pre-cancelled needs no wait');
+  Tok := nil;
+end;
+
+{ 有限等待单次事件透传：超时纳秒换算精确 }
+procedure TestCancelAdapterFinitePassthrough;
+var
+  Src: TCancelGateToken;
+  Tok: IAsyncCancellationToken;
+begin
+  Src := TCancelGateToken.Create(False, True);
+  Tok := CreateTurnCancelAdapter(Src);
+  CheckTrue(Tok.WaitForCancel(250), 'finite wakes on source event');
+  CheckEqual(1, Src.Waits, 'single wait');
+  CheckEqual(Int64(250) * 1000000, Src.LastTimeoutNs, 'ms to ns exact');
+  Tok := nil;
+  Src := TCancelGateToken.Create(False, False);
+  Tok := CreateTurnCancelAdapter(Src);
+  CheckFalse(Tok.WaitForCancel(250), 'finite no event false');
+  CheckEqual(1, Src.Waits, 'single wait even on miss');
+  Tok := nil;
+end;
+
+{ 本地取消快路径 + 子令牌源共享本地独立 }
+procedure TestCancelAdapterLocalAndChild;
+var
+  Src: TCancelGateToken;
+  Tok, Child: IAsyncCancellationToken;
+begin
+  Src := TCancelGateToken.Create(False, False);
+  Tok := CreateTurnCancelAdapter(Src);
+  Child := Tok.CreateChildToken;
+  CheckFalse(Child.IsCancelled, 'child not cancelled initially');
+  Tok.Cancel;
+  CheckTrue(Tok.IsCancelled, 'local cancel visible');
+  CheckTrue(Tok.WaitForCancel(0), 'local infinite true without source wait');
+  CheckEqual(0, Src.Waits, 'local path needs no source wait');
+  CheckFalse(Child.IsCancelled, 'child local independent, source still live');
+  Child := nil;
+  Tok := nil;
+end;
+
+{ 空源：无事件可等，fail-closed False；本地取消后 True }
+procedure TestCancelAdapterNilSource;
+var
+  Tok: IAsyncCancellationToken;
+begin
+  Tok := CreateTurnCancelAdapter(nil);
+  CheckFalse(Tok.IsCancelled, 'nil source not cancelled');
+  CheckFalse(Tok.WaitForCancel(0), 'nil infinite fail-closed false');
+  CheckFalse(Tok.WaitForCancel(50), 'nil finite false');
+  Tok.Cancel;
+  CheckTrue(Tok.IsCancelled, 'nil local cancel visible');
+  CheckTrue(Tok.WaitForCancel(0), 'nil local cancelled true');
+  Tok := nil;
 end;
 
 procedure TestTruncateShortText;
@@ -3696,6 +3825,11 @@ begin
   T.Test('exec timeout resolve (B17)', @TestExecTimeoutResolve);
   T.Test('exec default timeout bounded (B17)', @TestExecDefaultTimeoutBounded);
   T.Test('exec stream raise contained (B17)', @TestExecStreamRaiseContained);
+  T.Test('exec cancel adapter infinite event wake', @TestCancelAdapterInfiniteEventWake);
+  T.Test('exec cancel adapter pre-cancelled fast', @TestCancelAdapterPreCancelledFast);
+  T.Test('exec cancel adapter finite passthrough', @TestCancelAdapterFinitePassthrough);
+  T.Test('exec cancel adapter local and child', @TestCancelAdapterLocalAndChild);
+  T.Test('exec cancel adapter nil source', @TestCancelAdapterNilSource);
 
   { D29: Exec OS 沙箱（bwrap 不可用环境 skip） }
   T.Test('exec sandboxed runs', @TestExecSandboxedRun);

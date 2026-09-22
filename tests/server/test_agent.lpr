@@ -2667,6 +2667,138 @@ begin
   end;
 end;
 
+{ P0-2 窄临界区门测：CreateOrGet 慢路径计数 + 快路径无 IO + 耗时可观测 }
+procedure TestTableNarrowCreateCounters;
+var
+  Srv: TAgentServer;
+  D: TJsonRpcDecodeResult;
+begin
+  Srv := TAgentServer.Create('/tmp/code888-narrow-' + IntToStr(GetTickCount64), nil, nil);
+  try
+    CheckEqual(Int64(0), Int64(Srv.CreateSlowPaths), 'initial slow 0');
+    CheckEqual(Int64(0), Int64(Srv.CreateContentionHits), 'initial contention 0');
+    CheckEqual(Int64(0), Srv.CreateIoMsTotal, 'initial io 0');
+    CheckEqual(Int64(0), Srv.CreateLockMsTotal, 'initial lock 0');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"nc-1","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first create ok');
+    CheckEqual(Int64(1), Int64(Srv.CreateSlowPaths), 'one slow path');
+    CheckTrue(Srv.CreateIoMsTotal >= 0, 'io counted');
+    CheckTrue(Srv.CreateLockMsTotal >= 0, 'lock counted');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"nc-1","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'duplicate create ok');
+    CheckEqual(Int64(1), Int64(Srv.CreateSlowPaths), 'duplicate adds no IO');
+    CheckEqual(Int64(0), Int64(Srv.CreateContentionHits), 'single-thread no contention');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/session/create","params":{"id":"nc-2","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'second id ok');
+    CheckEqual(Int64(2), Int64(Srv.CreateSlowPaths), 'second id slow');
+    CheckTrue(Srv.CreateLockMsTotal < 5000, 'lock hold bounded');
+  finally
+    Srv.Free;
+  end;
+end;
+
+{ P0-2 窄临界区门测：ReloadEntry 锁外重建 + 计数 + 跨连接可见 }
+procedure TestTableNarrowReloadCounters;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  RecA, RecB: TRecordingProvider;
+  ProvA, ProvB: TLLMProvider;
+  ServerA, ServerB: TAgentServer;
+  R: TJsonRpcMessage;
+  DR: TJsonRpcDecodeResult;
+  Has, Stop: Boolean;
+  Tmp: IJsonDocument;
+  Root, V: TJsonValue;
+  Payload: string;
+  LPos: Integer;
+  Fatal: Boolean;
+  MsgCount: Integer;
+
+  procedure DoHandle(const Srv: TAgentServer; const AJson: string;
+    out AHas: Boolean; out AResp: TJsonRpcMessage);
+  var
+    LDR: TJsonRpcDecodeResult;
+    LPayload: string;
+    LPos2: Integer;
+    LFatal: Boolean;
+    LStop: Boolean;
+  begin
+    LPos2 := 1;
+    if TryReadFrame(FramePayload(AJson), LPos2, LPayload, LFatal) then
+    begin
+      LDR := DecodeJsonRpcMessage(LPayload);
+      Srv.Handle(LDR.Msg, AResp, AHas, LStop);
+    end
+    else
+    begin
+      AHas := False;
+      AResp := Default(TJsonRpcMessage);
+    end;
+  end;
+
+begin
+  Home := '/tmp/code888-narrow-r-' + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  RecA := TRecordingProvider.Create;
+  ProvA := RecA as TLLMProvider;
+  RecB := TRecordingProvider.Create;
+  ProvB := RecB as TLLMProvider;
+  ServerA := TAgentServer.Create(Home, nil, Gates);
+  ServerA.SetProviderOverride(ProvA);
+  ServerB := TAgentServer.Create(Home, nil, Gates);
+  ServerB.SetProviderOverride(ProvB);
+  try
+    DoHandle(ServerA,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"nr-1","root":"/tmp"}}',
+      Has, R);
+    CheckTrue(Has, 'A create responded');
+    DoHandle(ServerB,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"nr-1","root":"/tmp"}}',
+      Has, R);
+    CheckTrue(Has, 'B create responded');
+    CheckEqual(Int64(1), Int64(ServerB.CreateSlowPaths), 'B one slow');
+    CheckEqual(Int64(0), Int64(ServerB.ReloadCount), 'no reload yet');
+    DoHandle(ServerA,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/turn/run","params":{"sessionId":"nr-1","text":"a-turn"}}',
+      Has, R);
+    CheckTrue(Has, 'A turn responded');
+    DoHandle(ServerB,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run","params":{"sessionId":"nr-1","text":"b-turn"}}',
+      Has, R);
+    CheckTrue(Has and (R.Kind = rkResult), 'B turn responded');
+    CheckEqual(Int64(1), Int64(ServerB.ReloadCount), 'B reloaded once');
+    CheckTrue(ServerB.ReloadIoMsTotal >= 0, 'reload io counted');
+    CheckTrue(ServerB.ReloadLockMsTotal >= 0, 'reload lock counted');
+    CheckTrue(ServerB.ReloadLockMsTotal < 5000, 'reload lock bounded');
+    LPos := 1;
+    MsgCount := -1;
+    if TryReadFrame(FramePayload(
+      '{"jsonrpc":"2.0","id":5,"method":"code888/state/get","params":{"sessionId":"nr-1"}}'),
+      LPos, Payload, Fatal) then
+    begin
+      DR := DecodeJsonRpcMessage(Payload);
+      ServerB.Handle(DR.Msg, R, Has, Stop);
+      if Has then
+      begin
+        Tmp := JsonParse(R.Result);
+        Root := Tmp.Root;
+        V := Root.ObjectGet('messages');
+        if V.IsValid and (V.Kind = jnkInt) then
+          MsgCount := Integer(V.AsInt);
+      end;
+    end;
+    CheckEqual(Int64(4), Int64(MsgCount), 'B sees A result after reload');
+  finally
+    ServerB.Free;
+    ServerA.Free;
+    Gates.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create('/tmp/code888-agent-test');
@@ -2744,6 +2876,8 @@ begin
   T.Test('turn explicit identity (S-identity)', @TestTurnExplicitIdentity);
   T.Test('identity params gate direct (S-identity)', @TestParseIdentityParams);
   T.Test('session config auto record (S-identity)', @TestSessionConfigAutoRecord);
+  T.Test('table narrow create counters (P0-2)', @TestTableNarrowCreateCounters);
+  T.Test('table narrow reload counters (P0-2)', @TestTableNarrowReloadCounters);
   if not T.Run then
     Halt(1);
   GServer.Free;

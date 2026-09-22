@@ -34,7 +34,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check
 
 all: code888
 
@@ -78,6 +78,10 @@ docs-check:
 # 模块化守护：依赖方向朝内（module-registry 分层）+ FPC RTL 禁止 + protocol 零依赖
 check-modules:
 	@sh scripts/check-modules.sh
+
+# 单源漂移守护（five-phase §12/§13-3：用量/路径/token/Retry-After/主子重试）
+check-duplication:
+	@sh scripts/check-duplication.sh
 
 code888: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr
@@ -146,6 +150,8 @@ test-runtime: dirs check-core
 	$(BIN_DIR)/test_checkpoint_wire
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_plan $(RUNTIME_TEST_DIR)/test_plan.lpr
 	$(BIN_DIR)/test_plan
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_retry $(RUNTIME_TEST_DIR)/test_retry.lpr
+	$(BIN_DIR)/test_retry
 
 # M10 hooks 注册表门测
 test-hooks: dirs check-core

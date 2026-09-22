@@ -201,17 +201,25 @@ type
     function AgentState: TAgentState;
     { M13 TUI 分层收敛：profile 字符串 + config 经 runtime 构建权限上下文（TUI 不直连 workspace.permission） }
     procedure EnablePhase3ToolsWithProfile(const AProfileStr: string; const ACfg: TConfig);
-    { M13 TUI 分层收敛：opaque config 装配 + provider 装配面（TUI 不直连 config/provider.assemble；
-      ACfgObj 为 TConfig 不透明借用，零拷贝不 owns；nil 安全） }
-    procedure ConfigureBridge(const ACfgObj: TObject; const AProfileOverride: string; out AEffectiveProfile: string);
-    function BridgeExecRequest(const ACfgObj: TObject; const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
-    function CreateBridgeProvider: TLLMProvider;
+    { Stage1 窄装配面（单源下沉簇；不透明借用零拷贝不 owns；nil 安全） }
+    procedure ConfigureAssembly(const ACfgObj: TObject; const AProfileOverride: string; out AEffectiveProfile: string);
+    function DescribeExecRequest(const ACfgObj: TObject; const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
+    function CreateConfiguredProvider: TLLMProvider;
     { M13 TUI 分层收敛：provider/执行上下文对比经 runtime 门面（TUI 不直连 provider.assemble/runtime.env；零拷贝） }
-    function BridgeProviderName: string;
-    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean;
-    function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
-    procedure BridgeInstallProvider;
-    function BridgeOptimizeOnce(const AText: string; out AOut: string): Boolean;
+    function ConfiguredProviderName: string;
+    function CompareConfiguredProvider(const ARec: string; out ANote: string): Boolean;
+    function CompareExecContext(const ARecProfile, ARecMode, AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
+    procedure InstallConfiguredProvider;
+    function OptimizePromptOnce(const AText: string; out AOut: string): Boolean;
+    { Stage2 兼容垫片（下版删除，仅转发新窄面） }
+    procedure ConfigureBridge(const ACfgObj: TObject; const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use ConfigureAssembly';
+    function BridgeExecRequest(const ACfgObj: TObject; const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean; deprecated 'use DescribeExecRequest';
+    function CreateBridgeProvider: TLLMProvider; deprecated 'use CreateConfiguredProvider';
+    function BridgeProviderName: string; deprecated 'use ConfiguredProviderName';
+    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use CompareConfiguredProvider';
+    function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean; deprecated 'use CompareExecContext';
+    procedure BridgeInstallProvider; deprecated 'use InstallConfiguredProvider';
+    function BridgeOptimizeOnce(const AText: string; out AOut: string): Boolean; deprecated 'use OptimizePromptOnce';
   end;
 
   { 门测友元钩子（薄转发零逻辑） }
@@ -694,94 +702,96 @@ begin
   TRuntimeCluster(FCluster).EnableWithProfile(AProfileStr, ACfg);
 end;
 
-{ M13 TUI 桥装配：不透明 config 借用（零拷贝不 owns；nil 安全无堆分配） }
+{ 窄装配：不透明 config 借用（零拷贝不 owns；nil 安全无堆分配；单源下沉簇） }
+procedure TRuntime.ConfigureAssembly(const ACfgObj: TObject;
+  const AProfileOverride: string; out AEffectiveProfile: string);
+begin
+  TRuntimeCluster(FCluster).ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
+end;
+
+function TRuntime.DescribeExecRequest(const ACfgObj: TObject;
+  const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
+begin
+  Result := TRuntimeCluster(FCluster).DescribeExecRequest(ACfgObj,
+    AEffectiveProfile, AReqProfile, AReqMode);
+end;
+
+function TRuntime.CreateConfiguredProvider: TLLMProvider;
+begin
+  Result := TRuntimeCluster(FCluster).CreateConfiguredProvider;
+end;
+
+{ TUI 装配对比经门面（簇内 assemble/env 单源；TUI 不直连） }
+function TRuntime.ConfiguredProviderName: string;
+begin
+  Result := TRuntimeCluster(FCluster).ConfiguredProviderName;
+end;
+
+function TRuntime.CompareConfiguredProvider(const ARec: string; out ANote: string): Boolean;
+begin
+  Result := TRuntimeCluster(FCluster).CompareConfiguredProvider(ARec, ANote);
+end;
+
+function TRuntime.CompareExecContext(const ARecProfile, ARecMode, AReqProfile,
+  AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
+begin
+  Result := TRuntimeCluster(FCluster).CompareExecContext(ARecProfile, ARecMode,
+    AReqProfile, AReqMode, ARecText, AReqText, ANote);
+end;
+
+procedure TRuntime.InstallConfiguredProvider;
+begin
+  SetProvider(CreateConfiguredProvider);
+end;
+
+{ 优化单回合经门面（FProvider 引用零拷贝绑定；失败 fail-soft False，无抛穿透；单源下沉簇） }
+function TRuntime.OptimizePromptOnce(const AText: string; out AOut: string): Boolean;
+begin
+  Result := TRuntimeCluster(FCluster).OptimizeWithProvider(FProvider, AText, AOut);
+end;
+
 procedure TRuntime.ConfigureBridge(const ACfgObj: TObject;
   const AProfileOverride: string; out AEffectiveProfile: string);
 begin
-  TRuntimeCluster(FCluster).ConfigureBridge(ACfgObj, AProfileOverride, AEffectiveProfile);
+  ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
 end;
 
 function TRuntime.BridgeExecRequest(const ACfgObj: TObject;
   const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
-var
-  LCfg: TConfig;
 begin
-  LCfg := TConfig(ACfgObj);
-  if LCfg = nil then
-  begin
-    AReqProfile := '';
-    AReqMode := '';
-    Exit(False);
-  end;
-  AReqProfile := AEffectiveProfile;
-  if AReqProfile = '' then
-    AReqProfile := 'unspecified';
-  AReqMode := SandboxModeToStr(ParseSandboxMode(LCfg.GetStr('tools.sandbox')));
-  Result := True;
+  Result := DescribeExecRequest(ACfgObj, AEffectiveProfile, AReqProfile, AReqMode);
 end;
 
 function TRuntime.CreateBridgeProvider: TLLMProvider;
 begin
-  Result := TRuntimeCluster(FCluster).CreateBridgeProvider;
+  Result := CreateConfiguredProvider;
 end;
 
-{ TUI 装配对比经门面（簇内 assemble/env 单源；TUI 不直连） }
 function TRuntime.BridgeProviderName: string;
 begin
-  Result := TRuntimeCluster(FCluster).BridgeProviderName;
+  Result := ConfiguredProviderName;
 end;
 
 function TRuntime.BridgeCompareProvider(const ARec: string; out ANote: string): Boolean;
 begin
-  Result := TRuntimeCluster(FCluster).BridgeCompareProvider(ARec, ANote);
+  Result := CompareConfiguredProvider(ARec, ANote);
 end;
 
 function TRuntime.BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile,
   AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
 begin
-  Result := TRuntimeCluster(FCluster).BridgeCompareExec(ARecProfile, ARecMode,
+  Result := CompareExecContext(ARecProfile, ARecMode,
     AReqProfile, AReqMode, ARecText, AReqText, ANote);
 end;
 
 procedure TRuntime.BridgeInstallProvider;
 begin
-  SetProvider(CreateBridgeProvider);
+  InstallConfiguredProvider;
 end;
 
-{ 优化单回合经门面（FProvider 拥有；失败 fail-soft False，无抛穿透） }
 function TRuntime.BridgeOptimizeOnce(const AText: string; out AOut: string): Boolean;
-var
-  C: ILLMCompletion;
-  D: specialize TArray<TStreamDelta>;
-  LI: Integer;
-  LTrace: string;
 begin
-  AOut := '';
-  Result := False;
-  if FProvider = nil then
-    Exit;
-  try
-    C := FProvider.ChatCompletion(
-      [MakeTextMessage('opt', mrSystem,
-         '你是提示词优化器。把用户输入改写为更清晰、具体、可执行的提示词，只输出优化后的文本本身，不要解释。'),
-       MakeTextMessage('opt', mrUser, AText)], []);
-    D := DrainCompletion(C);
-    LTrace := '';
-    for LI := 0 to System.Length(D) - 1 do
-      if D[LI].Kind = sdkTextDelta then
-        LTrace := LTrace + D[LI].Text;
-    if LTrace <> '' then
-    begin
-      AOut := LTrace;
-      Result := True;
-    end;
-  except
-    on E: Exception do
-    begin
-      AOut := '';
-      Result := False;
-    end;
-  end;
+  Result := OptimizePromptOnce(AText, AOut);
 end;
 
 { per-tool 上下文注入已下沉 ops 桥；取值经簇委托不直达 Env }

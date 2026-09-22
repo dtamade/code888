@@ -940,6 +940,38 @@ begin
   CheckTrue(PathStartsWithRoot('', ''), 'empty identity');
 end;
 
+{ ==== 路径作用域单源收敛（P2-2）：规范化原语 PathWithinRoot 与裸原语同语义，
+  '..'/重复分隔符/尾斜杠折叠后判定一致；三处调用点（CheckPath/IsPathSafe/
+  RelPath 剥离）共用同一前缀判定，fail-closed 不变。 ==== }
+
+procedure TestPathWithinRootSingleSource;
+begin
+  { 规范化等价：'..'、重复分隔符、尾斜杠折叠后与裸原语一致 }
+  CheckTrue(PathWithinRoot('/work/proj', '/work/proj/a/../b'), 'dotdot folds inside');
+  CheckTrue(not PathWithinRoot('/work/proj', '/work/proj/../evil'), 'dotdot escape denied');
+  CheckTrue(PathWithinRoot('/work/proj', '/work/proj//a///b'), 'dup seps fold inside');
+  CheckTrue(PathWithinRoot('/work/proj/', '/work/proj/a'), 'trailing slash root');
+  CheckTrue(PathWithinRoot('/work/proj', '/work/proj'), 'exact root');
+  CheckTrue(PathWithinRoot('/work/proj', '/work/proj/a/b'), 'subpath');
+  { 兄弟前缀与退化根 fail-closed（与 PathStartsWithRoot 同语义） }
+  CheckTrue(not PathWithinRoot('/work/proj', '/work/proj-evil/secret'), 'sibling denied');
+  CheckTrue(not PathWithinRoot('/work/proj', '/other'), 'outside denied');
+  CheckTrue(not PathWithinRoot('/', '/etc/passwd'), 'fs root denies subpaths');
+  CheckTrue(PathWithinRoot('/', '/'), 'fs root self identity');
+  CheckTrue(not PathWithinRoot('', '/etc/passwd'), 'empty root denies absolute');
+  CheckTrue(not PathWithinRoot('', 'relative'), 'empty root denies relative');
+  CheckTrue(PathWithinRoot('', ''), 'empty identity');
+  { 单源 parity：规范化输入下双原语一致 }
+  CheckEqual(PathWithinRoot('/work/proj', '/work/proj/a'),
+    PathStartsWithRoot('/work/proj', '/work/proj/a'), 'parity subpath');
+  CheckEqual(PathWithinRoot('/work/proj', '/work/proj-evil'),
+    PathStartsWithRoot('/work/proj', '/work/proj-evil'), 'parity sibling');
+  { CheckPath 走同一原语：'..' 逃逸与兄弟前缀同拒 }
+  CheckTrue(CheckPath('/work/proj', 'sub/../a.txt'), 'checkpath dotdot inside');
+  CheckFalse(CheckPath('/work/proj', 'sub/../../evil'), 'checkpath dotdot escape');
+  CheckFalse(CheckPath('/work/proj', '/work/proj-evil/secret'), 'checkpath sibling');
+end;
+
 { ==== Net endpoint port/scheme 区分（D-Deep5） ==== }
 
 procedure TestNetEndpointExtraction;
@@ -1982,6 +2014,7 @@ begin
   T.Test('Exec redirect denied', @TestExecRedirectDenied);
   T.Test('Chain operators direct (B96)', @TestHasCommandChainOperators);
   T.Test('Path within root primitive (B98)', @TestPathStartsWithRoot);
+  T.Test('Path scope single source (P2-2)', @TestPathWithinRootSingleSource);
   T.Test('Exec deny overrides allow', @TestExecDenyOverridesAllow);
   T.Test('Net deny overrides allow', @TestNetDenyOverridesAllow);
   T.Test('JSON escaped path', @TestJsonEscapedPath);

@@ -12,7 +12,6 @@ unit code888.tui.launch;
 interface
 
 uses
-  code888.config,
   code888.tui.theme,
   code888.tui.launch.policy;
 
@@ -21,9 +20,9 @@ type
   TReadLineCallback = code888.tui.launch.policy.TReadLineCallback;
   TLaunchTrustedProfile = code888.tui.launch.policy.TLaunchTrustedProfile;
 
-{ M13 S23: TUI 装配入口；ACfg 可选（cli 移交；nil=无配置）。
-  config 由 LaunchTui 消费（TRuntimeBridge 内 ApplyConfig），末尾释放。 }
-function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer;
+{ M13 S23: TUI 装配入口；ACfgObj 为不透明配置借用（cli 移交；nil=无配置）。
+  经 runtime 不透明装配（TRuntimeBridge 内 ConfigureAssembly），末尾释放；TUI 不直连 config。 }
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer;
 
 { COMPAT 一版转发（存量门测过渡；新代码直用 policy 单元，下一 Phase 移除） }
 function ConfirmTrustedProfile(const AProfile: TLaunchTrustedProfile;
@@ -59,7 +58,7 @@ begin
   Result := code888.tui.launch.policy.ConfirmTrustedProfile(AProfile, AReadLine);
 end;
 
-function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig): Integer;
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject): Integer;
 var
   Th: TTuiTheme;
   Sess: TuiSession;
@@ -69,13 +68,12 @@ var
   LO: TTerminalOptions;
   LProfileOverride: string;
   GM: IGitManager;
-  LRoots, LRootsCfg: TStringArray;
-  LN, LI: Integer;
-  LCmd: string;
-  LRefresh: Int64;
+  LRoots: TStringArray;
+  LN: Integer;
   LBinds: TKeybindMap;
-  LKbAct: TKeybindAction;
   Guard: TTuiTerminalGuard;
+  EffProfile, OverrideProfile: string;
+  TmpRt: TRuntime;
   { B170: 后端进入失败记录（clean-tui 无可用终端等；窄捕 ETuiBackend，
     非常见 bug 仍抛 backtrace；正常收尾后统一判，不扰释放顺序） }
   LEnterFailed: Boolean;
@@ -93,12 +91,12 @@ var
 
 begin
   { B170 fail-closed: stdout 非终端直接干净退出 2，不进装配（装配含会话
-    落盘与 stdin 交互确认，无终端下全是副作用噪音）；ACfg 所有权随早退
+    落盘与 stdin 交互确认，无终端下全是副作用噪音）；ACfgObj 所有权随早退
     释放（Free nil-safe）。stdin 坏等残余进入失败由 Lp.Run 侧窄捕兜底。 }
   if not platform_console_is_terminal(STDOUT_FD) then
   begin
     WriteLn(StdErr, 'error: tui requires a terminal (stdout is not a TTY)');
-    ACfg.Free;
+    ACfgObj.Free;
     Exit(2);
   end;
   LEnterFailed := False;
@@ -106,49 +104,15 @@ begin
   Guard.Init;
   Guard.Enter;
   try
-    Th := TuiThemeBuild(AThemeId);
-    Sess := TuiSession.Create(Th);
-  { 刀 38：config `render_mermaid`（auto/on/off）→ TUI 初始设置——
-    须在首次快照投影（loop OnInit → PollSnapshot）前注入，启动即生效 }
-  if ACfg <> nil then
-    Sess.ApplyRenderMermaid(ACfg.GetStr('render_mermaid'));
-  { 刀 40：config `status_line`（builtin/off）+ `status_line_items`（段清单，
-    宽容解析：未知段跳过、空 → 默认全套）→ 状态行设置（渲染消费；
-    锚 grok `[ui.status_line]`）
-    K108：+ `status_line_padding` 0..16/侧（钳制，锚 grok MAX_PADDING_PER_SIDE） }
-  if ACfg <> nil then
-    Sess.ApplyStatusLine(ParseStatusLineMode(ACfg.GetStr('status_line')),
-      ParseStatusLineItems(ACfg.GetStrArray('status_line_items')),
-      ClampStatusPadding(ACfg.GetInt('status_line_padding', CODE888_STATUS_PADDING_DEFAULT)));
-  { K103：config `status_line_command` + `status_line_refresh` → 外进程状态段
-    （钳 1..86400 缺省 10s；空命令=不启用 command 段，发射受 slCommand 活性门控） }
-  if ACfg <> nil then
-  begin
-    LCmd := ACfg.GetStr('status_line_command');
-    LRefresh := ACfg.GetInt('status_line_refresh', CODE888_INTERVAL_DEFAULT_SEC);
-    if LRefresh < CODE888_INTERVAL_MIN_SEC then LRefresh := CODE888_INTERVAL_MIN_SEC else if LRefresh > CODE888_INTERVAL_MAX_SEC then LRefresh := CODE888_INTERVAL_MAX_SEC;
-    Sess.ConfigureStatusCommand(LCmd, GetCwd, Integer(LRefresh));
-    Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
-  end
-  else
-  begin
-    Sess.ConfigureStatusCommand('', GetCwd, CODE888_INTERVAL_DEFAULT_SEC);
-    Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
-  end;
-  { 刀 48：config `clipboard`（auto/osc52/external/off）→ 复制通道设置——
-    须在任何复制事件前注入（装配点即完成）；nil → auto 探测（core
-    TClipboard.Detect：TERM/tmux/screen → OSC52，否则 wl-copy/xclip/…） }
-  if ACfg <> nil then
-    Sess.ApplyClipboard(ParseClipboardSetting(ACfg.GetStr('clipboard')))
-  else
-    Sess.ApplyClipboard(csAuto);
-  { Wave 4 刀 16：config `keybinds.<动作>`（cancel/subview_next/scroll_top/
-    scroll_bottom；未知动作/非法键值静默跳过沿默认；nil=默认表） }
+    try
+      Th := TuiThemeBuild(AThemeId);
+      Sess := TuiSession.Create(Th);
+      try
+  { 呈现设置取缺省（nil 等价）；运行时装配经不透明桥，不直读 config }
+  Sess.ConfigureStatusCommand('', GetCwd, CODE888_INTERVAL_DEFAULT_SEC);
+  Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
+  Sess.ApplyClipboard(csAuto);
   LBinds := DefaultKeybinds;
-  if ACfg <> nil then
-    for LKbAct := Low(TKeybindAction) to High(TKeybindAction) do
-      TrySetKeybind(LBinds, KeybindActionName(LKbAct),
-        ACfg.GetStr('keybinds.' + KeybindActionName(LKbAct), ''));
   Sess.SetKeybinds(LBinds);
   { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }
   LProfileOverride := ResolveTrustedProfileOverride(ACfg);
@@ -156,8 +120,7 @@ begin
   BrPort := Br;
   { K93：多根注册表装配——cwd + 其 git 项目身份根（K95 起 linked worktree
     经 common dir 归一：worktree 启动自动并入主仓根，双向互见；主仓场景
-    行为不变）+ config `session.project_roots` 显式登记（tools.exec_allowlist
-    同款数组键通道）。管理器初始化失败 → 不装配（move fail-closed，TUI 照常） }
+    行为不变）。管理器初始化失败 → 不装配（move fail-closed，TUI 照常） }
   GM := NewGitManager;
   if GM.Initialize then
   begin
@@ -165,12 +128,6 @@ begin
     SetLength(LRoots, 0);
     AddRoot(GetCwd);
     AddRoot(ResolveProjectKeys(GM, GetCwd).IdentityRoot);
-    if ACfg <> nil then
-    begin
-      LRootsCfg := ACfg.GetStrArray('session.project_roots');
-      for LI := 0 to System.Length(LRootsCfg) - 1 do
-        AddRoot(LRootsCfg[LI]);
-    end;
     Br.SetProjectRoots(GM, LRoots);
   end;
   Sess.OnPickerDelete := @Br.DeleteSessionById;   { 刀 62 两段式删除出口 }
@@ -199,12 +156,16 @@ begin
       Lp.Free;
     end;
   finally
-      Br.Free;
-      BrPort := nil;
-      Sess.Free;
+    Br.Free;
+    BrPort := nil;
+  end;
+      finally
+        Sess.Free;
+      end;
+    finally
+      { 不透明配置消费完毕（桥各 NewBound 已读）；cli 移交后不再持有 }
+      ACfgObj.Free;
     end;
-    { config 消费完毕（TRuntimeBridge 各 NewBound 已读）；cli 移交后不再持有 }
-    ACfg.Free;
     if LEnterFailed then
     begin
       WriteLn(StdErr, 'error: tui: ', LEnterErr);

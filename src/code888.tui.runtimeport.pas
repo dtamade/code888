@@ -458,16 +458,16 @@ begin
   else
     ABridge.FRuntime.SetLogicalRoot(ABridge.FRoot);
   ABridge.FWork.ExecNote := '';
-  if ABridge.FRuntime.BridgeExecRequest(ABridge.FConfig, AProfileStr, LReqP, LReqM) then
+  if ABridge.FRuntime.DescribeExecRequest(ABridge.FConfig, AProfileStr, LReqP, LReqM) then
   begin
-    if not ABridge.FRuntime.BridgeCompareExec(ABridge.FSession.SandboxProfile,
+    if not ABridge.FRuntime.CompareExecContext(ABridge.FSession.SandboxProfile,
       ABridge.FSession.SandboxMode, LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
       ABridge.FWork.ExecNote := LExecNote;
     ABridge.FSession.RecordExecContext(LReqP, LReqM);
   end;
-  ABridge.FRuntime.BridgeInstallProvider;
-  LEffProv := ABridge.FRuntime.BridgeProviderName;
-  if not ABridge.FRuntime.BridgeCompareProvider(ABridge.FSession.ProviderName, LProvNote) then
+  ABridge.FRuntime.InstallConfiguredProvider;
+  LEffProv := ABridge.FRuntime.ConfiguredProviderName;
+  if not ABridge.FRuntime.CompareConfiguredProvider(ABridge.FSession.ProviderName, LProvNote) then
   begin
     if ABridge.FWork.ExecNote <> '' then
       ABridge.FWork.ExecNote := ABridge.FWork.ExecNote + '; ';
@@ -764,7 +764,7 @@ begin
     FRuntime := TRuntime.Create;
     try
       FRuntime.BindSession(FSession, False);
-      FRuntime.ConfigureBridge(FConfig, FProfileOverride, LProfileStr);
+      FRuntime.ConfigureAssembly(FConfig, FProfileOverride, LProfileStr);
     except
       FRuntime.Free;
       FRuntime := nil;
@@ -1141,7 +1141,7 @@ begin
     Exit;
   end;
   try
-    LOk := FRuntime.BridgeOptimizeOnce(AText, LTrace);
+    LOk := FRuntime.OptimizePromptOnce(AText, LTrace);
     if not LOk then
     begin
       LTrace := '';

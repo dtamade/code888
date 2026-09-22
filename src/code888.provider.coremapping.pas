@@ -45,7 +45,7 @@ function CoreErrorToLLMCode(
   const ACore: nextpas.core.agent.base.TAgentErrorCode): TLLMErrorCode;
 { core OpenAI 非流消息 → code888 非流 delta 序列（R3 首刀载体）：
   thinking 先于 text（与现形一致）；工具调用展开为起止三元组；
-  尾帧 carry finish + usage。Id/Model/ExtraJson 无 code888 载体，舍去。 }
+  尾帧 carry finish + usage。Id/Model 无 code888 载体，舍去。 }
 procedure CoreMessageToCode888NonStreamDeltas(
   const ACore: nextpas.core.agent.base.TMessage;
   out Acc: TStreamDeltaArray);
@@ -70,7 +70,7 @@ function CoreDecodeAnthropicNonStream(const ABody: string;
 { core Responses 非流解码一站式（R3b）：成功体走 core 单一真相源；
   协议违例转 False + 短 Err（fail-closed，不抛）。
   收敛差：incomplete 进 length（旧误读 stop）；refusal 按 core 口径舍去
-  （无 code888 载体，随 ExtraJson 舍）；reasoning 摘要透出 thinking；
+  （无 code888 载体）；reasoning 摘要透出 thinking；
   工具序号改工具序（旧取 output 下标）；无 input 的 tool_call 违例。
   用量明细覆盖见 OverlayResponsesUsageDetails。 }
 function CoreDecodeResponsesNonStream(const ABody: string;

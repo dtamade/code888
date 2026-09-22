@@ -14,13 +14,16 @@ ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 SRC="$ROOT/src"
 fail=0
 
-# 分层（与 module-registry 对齐；数字仅表序，同层互用合法。
+# 分层（权威映射见 docs/plans/layer-mapping.md；数字仅表序，同层互用合法。
 # 注：本函数数字（0 protocol → 4 表层）与 registry 表 L1/L2/L3 编号相反、
 # 方向一致（均为依赖朝内）；行为判定以本脚本 exit code 为准）
+# 裁决：version=1 底座（零依赖，被所有外层依赖）；promptlib=4 表层
+# （依赖 tools.skill 中性类型，被 tui 消费，故必须外于 tools）；shared=1
+# 纯函数底座（含 shared.tokens，经 version D1-D4，被 tui/server 消费）。
 layer() {
   case "$1" in
     code888.protocol*)                       echo 0 ;;
-    code888.session*|code888.provider*|code888.config*|code888.hooks*|code888.version*) echo 1 ;;
+    code888.session*|code888.provider*|code888.config*|code888.hooks*|code888.version*|code888.shared*) echo 1 ;;
     code888.workspace*|code888.tools*)       echo 2 ;;
     code888.runtime*)                        echo 3 ;;
     code888.cli*|code888.tui*|code888.server*|code888.promptlib*) echo 4 ;;

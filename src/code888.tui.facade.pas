@@ -30,17 +30,17 @@ const
   ttCatppuccinMocha = code888.tui.theme.ttCatppuccinMocha;
   ttTokyoNight = code888.tui.theme.ttTokyoNight;
 
-{ TUI 装配入口；ACfg 移交 Launch 消费并释放（nil=无配置）。 }
-function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer;
+{ TUI 装配入口；ACfgObj 为不透明配置借用（nil=无配置），所有权移交 Launch 消费并释放。 }
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer;
 
 implementation
 
 uses
   code888.tui.launch;
 
-function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig): Integer;
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject): Integer;
 begin
-  Result := code888.tui.launch.LaunchTui(AThemeId, ACfg);
+  Result := code888.tui.launch.LaunchTui(AThemeId, ACfgObj);
 end;
 
 end.

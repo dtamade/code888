@@ -188,10 +188,13 @@ begin
   if (AReq.TopP <> nextpas.core.agent.base.CTopPUnset) then
     AOpts.TopP := AReq.TopP;
   AOpts.Seed := AReq.Seed;
-  { penalties/top_k 随 core 精简失去一等字段，现走 ExtraJson；本桥按
-    既有“无域载体舍去”口径不回译（core 链内无生产者，回译即死代码；
-    缺省哨兵/TopK 0 由 DefaultCompletionOptions 给出）。 }
-  AOpts.TopK := 0;
+  { penalties/top_k 一等字段直通（core 已恢复；哨兵门控与出站同谓词，
+    未设位沿 DefaultCompletionOptions 哨兵/0 缺省）。 }
+  if PenaltyIsSet(AReq.FrequencyPenalty) then
+    AOpts.FrequencyPenalty := AReq.FrequencyPenalty;
+  if PenaltyIsSet(AReq.PresencePenalty) then
+    AOpts.PresencePenalty := AReq.PresencePenalty;
+  AOpts.TopK := AReq.TopK;
   SetLength(AOpts.Stop, Length(AReq.StopSequences));
   for I := 0 to High(AReq.StopSequences) do
     AOpts.Stop[I] := AReq.StopSequences[I];
@@ -207,7 +210,7 @@ begin
     AOpts.ToolChoice := UnsetToolChoice;
   { System 无选项载体，前置 system 消息（编码器合并，零语义差）；
     Thinking/ReasoningEffort/ResponseSchema/PreviousResponseID/
-    ParallelToolCalls/CacheControl/ExtraJson/IdempotencyKey 无域载体，
+    ParallelToolCalls/CacheControl/IdempotencyKey 无域载体，
     舍去（各家编码本就忽略或单列，不影响文本/工具主干） }
   SetLength(AMsgs, 0);
   if AReq.System <> '' then

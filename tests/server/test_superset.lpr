@@ -11,6 +11,8 @@ uses
   code888.version,
   code888.protocol,
   code888.session,
+  code888.shared.tokens,
+  code888.tui.tree.tokens,
   code888.server.superset,
   code888.tui.tree;
 
@@ -66,11 +68,26 @@ end;
 
 procedure TestTokenSummary_Compact;
 begin
-  CheckEqual('1.5K', FormatTokensCompact(1500), '1500 -> 1.5K compact');
-  CheckEqual('1.5K', FormatTokensCompact(1500), 'reuse compact');
-  { 本地实现与 tui.tree 同语义（S42 half-up）：边界进位钉住 }
-  CheckEqual('1.05K', FormatTokensCompact(1050), '1050 -> 1.05K');
-  CheckEqual('1000K', FormatTokensCompact(999999), '999999 -> 1000K carry');
+  { 阈值单源 pin：version D1-D4（改值即红） }
+  CheckEqual(Int64(1000), Int64(CODE888_TUI_TOKENS_D1), 'D1 1000');
+  CheckEqual(Int64(1000000), Int64(CODE888_TUI_TOKENS_D2), 'D2 1M');
+  CheckEqual(Int64(1000000000), Int64(CODE888_TUI_TOKENS_D3), 'D3 1B');
+  CheckEqual(Int64(1000000000000), CODE888_TUI_TOKENS_D4, 'D4 1T');
+  { 共享单源直调（S42 half-up）：边界进位钉住 }
+  CheckEqual('1.5K', code888.shared.tokens.FormatTokensCompact(1500), '1500 -> 1.5K compact');
+  CheckEqual('1.05K', code888.shared.tokens.FormatTokensCompact(1050), '1050 -> 1.05K');
+  CheckEqual('1000K', code888.shared.tokens.FormatTokensCompact(999999), '999999 -> 1000K carry');
+  CheckEqual('0', code888.shared.tokens.FormatTokensCompact(-5), 'negative clamp');
+  CheckEqual('0', code888.shared.tokens.FormatTokensCompact(0), 'zero');
+  CheckEqual('1M', code888.shared.tokens.FormatTokensCompact(1000000), '1M');
+  CheckEqual('1B', code888.shared.tokens.FormatTokensCompact(1000000000), '1B');
+  CheckEqual('1T', code888.shared.tokens.FormatTokensCompact(1000000000000), '1T');
+  { 两处消费方与单源 parity：tui.tree.tokens 薄包装 + tui.tree 透传 }
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(1500), code888.tui.tree.tokens.FormatTokensCompact(1500), 'tree.tokens parity 1500');
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(1050), code888.tui.tree.tokens.FormatTokensCompact(1050), 'tree.tokens parity 1050');
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(999999), code888.tui.tree.tokens.FormatTokensCompact(999999), 'tree.tokens parity carry');
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(1500), code888.tui.tree.FormatTokensCompact(1500), 'tui.tree parity 1500');
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(999999), code888.tui.tree.FormatTokensCompact(999999), 'tui.tree parity carry');
 end;
 
 procedure TestSessionChildSummary;

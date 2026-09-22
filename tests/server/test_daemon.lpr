@@ -604,6 +604,173 @@ begin
   end;
 end;
 
+{ P0-2 窄临界区门测（daemon 侧直驱同一实现，防传输层回归掩盖表锁回退） }
+procedure TestDaemonTableNarrow;
+var
+  Srv: TAgentServer;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has, Stop: Boolean;
+begin
+  Srv := TAgentServer.Create('/tmp/code888-daemon-narrow-' + IntToStr(GetTickCount64), nil, nil);
+  try
+    CheckEqual(Int64(0), Int64(Srv.CreateSlowPaths), 'initial slow 0');
+    CheckEqual(Int64(0), Int64(Srv.ReloadCount), 'initial reload 0');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"dn-1","root":"/tmp"}}');
+    Srv.Handle(DR.Msg, R, Has, Stop);
+    CheckTrue(Has and (R.Kind = rkResult), 'create responded');
+    CheckEqual(Int64(1), Int64(Srv.CreateSlowPaths), 'one slow path');
+    CheckTrue(Srv.CreateIoMsTotal >= 0, 'io counted');
+    CheckTrue(Srv.CreateLockMsTotal >= 0, 'lock counted');
+    CheckTrue(Srv.CreateLockMsTotal < 5000, 'lock hold bounded');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"dn-1","root":"/tmp"}}');
+    Srv.Handle(DR.Msg, R, Has, Stop);
+    CheckTrue(Has and (R.Kind = rkResult), 'duplicate responded');
+    CheckEqual(Int64(1), Int64(Srv.CreateSlowPaths), 'duplicate adds no IO');
+  finally
+    Srv.Free;
+  end;
+end;
+
+{ P2-4 gate map 精确匹配门测（二分有序 map，Id 精确匹配不混淆） }
+procedure TestGateExactMatch;
+var
+  T: TSessionGateTable;
+begin
+  T := TSessionGateTable.Create;
+  try
+    CheckTrue(T.EntryCount = 0, 'gate empty');
+    CheckTrue(not T.Contains('a'), 'no phantom');
+    T.Acquire('alpha');
+    T.Release('alpha');
+    CheckTrue(T.Contains('alpha'), 'exact hit');
+    CheckTrue(not T.Contains('Alpha'), 'case exact');
+    CheckTrue(not T.Contains('alpha '), 'no trim');
+    CheckTrue(not T.Contains('alph'), 'prefix not hit');
+    CheckEqual(Int64(1), Int64(T.EntryCount), 'one entry');
+    T.Acquire('alpha');
+    T.Release('alpha');
+    CheckEqual(Int64(1), Int64(T.EntryCount), 'dup adds nothing');
+    T.Acquire('beta');
+    T.Release('beta');
+    CheckEqual(Int64(2), Int64(T.EntryCount), 'second id grows by one');
+    CheckTrue(T.Contains('beta'), 'second exact');
+  finally
+    T.Free;
+  end;
+end;
+
+{ P2-4 默认安全门测（过期默认关闭，上限 10000，扫过期不误踢长服） }
+procedure TestGateDefaultSafe;
+var
+  T: TSessionGateTable;
+begin
+  T := TSessionGateTable.Create;
+  try
+    CheckEqual(Int64(10000), Int64(T.GetMaxEntries), 'default cap 10000');
+    CheckEqual(Int64(0), Int64(T.GetExpireMs), 'default expiry off');
+    T.Acquire('long-svc');
+    T.Release('long-svc');
+    TSleep.ForDuration(TDuration.FromMilliseconds(60));
+    CheckEqual(Int64(0), Int64(T.SweepExpired), 'off sweep evicts nothing');
+    CheckTrue(T.Contains('long-svc'), 'long service kept');
+  finally
+    T.Free;
+  end;
+end;
+
+{ P2-4 过期+上限门测（量化阈值：小 cap + 短 TTL 确定性触发淘汰） }
+procedure TestGateExpireAndCap;
+var
+  T: TSessionGateTable;
+begin
+  T := TSessionGateTable.Create;
+  try
+    T.SetLimits(4, 50);
+    T.Acquire('e1');
+    T.Release('e1');
+    T.Acquire('e2');
+    T.Release('e2');
+    T.Acquire('e3');
+    T.Release('e3');
+    T.Acquire('e4');
+    T.Release('e4');
+    CheckEqual(Int64(4), Int64(T.EntryCount), 'filled to cap');
+    TSleep.ForDuration(TDuration.FromMilliseconds(120));
+    T.Acquire('e4');
+    T.Release('e4');
+    T.Acquire('e5');
+    T.Release('e5');
+    CheckTrue(T.EntryCount <= 4, 'cap enforced');
+    CheckTrue(T.Contains('e4'), 'fresh kept');
+    CheckTrue(T.Contains('e5'), 'new kept');
+    CheckTrue(not T.Contains('e1'), 'expired evicted');
+    { 无过期纯上限：淘汰最久空闲，不超限 }
+    T.SetLimits(3, 0);
+    T.Acquire('c1');
+    T.Release('c1');
+    T.Acquire('c2');
+    T.Release('c2');
+    T.Acquire('c3');
+    T.Release('c3');
+    T.Acquire('c4');
+    T.Release('c4');
+    CheckTrue(T.EntryCount <= 3, 'idle LRU cap');
+    CheckTrue(T.Contains('c4'), 'newest kept');
+  finally
+    T.Free;
+  end;
+end;
+
+{ P2-4 在用不误踢门测（Acquire/Release 之间 Next<>Grant 视为忙，淘汰跳过） }
+procedure TestGateBusyKept;
+var
+  T: TSessionGateTable;
+begin
+  T := TSessionGateTable.Create;
+  try
+    T.SetLimits(2, 30);
+    T.Acquire('busy');
+    T.Acquire('other');
+    T.Release('other');
+    TSleep.ForDuration(TDuration.FromMilliseconds(80));
+    T.Acquire('new');
+    T.Release('new');
+    CheckTrue(T.Contains('busy'), 'busy not evicted');
+    T.Release('busy');
+    CheckTrue(T.Contains('busy'), 'released still mapped');
+  finally
+    T.Free;
+  end;
+end;
+
+{ P2-4 大小量化门测（1000 条目全精确命中；1000 次 Find 总 <1000ms，即 p99 <1ms 量级） }
+procedure TestGateLargeMap;
+var
+  T: TSessionGateTable;
+  I: Integer;
+  T0, T1: QWord;
+begin
+  T := TSessionGateTable.Create;
+  try
+    for I := 1 to 1000 do
+    begin
+      T.Acquire('k' + IntToStr(I));
+      T.Release('k' + IntToStr(I));
+    end;
+    CheckEqual(Int64(1000), Int64(T.EntryCount), '1000 entries');
+    T0 := QWord(GetTickCount64);
+    for I := 1 to 1000 do
+      CheckTrue(T.Contains('k' + IntToStr(I)), 'large map exact');
+    T1 := QWord(GetTickCount64);
+    CheckTrue(QWord(T1 - T0) < 1000, '1000 finds under 1s');
+  finally
+    T.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -621,6 +788,12 @@ begin
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);
   T.Test('server token resolve edges (B124)', @TestResolveServerToken);
+  T.Test('table narrow counters (P0-2)', @TestDaemonTableNarrow);
+  T.Test('gate exact match (P2-4)', @TestGateExactMatch);
+  T.Test('gate default safe (P2-4)', @TestGateDefaultSafe);
+  T.Test('gate expire and cap (P2-4)', @TestGateExpireAndCap);
+  T.Test('gate busy kept (P2-4)', @TestGateBusyKept);
+  T.Test('gate large map (P2-4)', @TestGateLargeMap);
   if not T.Run then
     Halt(1);
   GTestGates.Free;

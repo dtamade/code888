@@ -19,7 +19,6 @@ uses
   nextpas.core.agent.base, { core 词表一律单元全限定；裸名归 code888 域模型 }
   nextpas.core.base, { EInvalidArgument：fail-closed 守卫，非 RTL }
   nextpas.core.agent.client.common.write, { WireFloatIsFinite：core wire 叶拆分后迁入 write，与旧装配同谓词 }
-  nextpas.core.json.builder, { ExtraJson 逃生舱装配：与旧装配同写器 }
   code888.protocol,
   code888.provider,
   code888.provider.adaptercommon,
@@ -50,9 +49,9 @@ function NewResponsesCoreRequest(const AMessages: array of TMessage;
   多段直连）；tool 无结果时合成空占位（旧出站同形不断轮次））。 }
 function MapChatMessages(const AMsgs: array of TMessage
   ): nextpas.core.agent.base.TMessageArray;
-{ 组装 core chat 请求记录（哨兵门控同 responses；penalties 经 ExtraJson
-  逃生舱透传——core 精简后无一等字段，同一 Float 写器，线值一致；
-  未设位 ExtraJson 留空不上送）。 }
+{ 组装 core chat 请求记录（哨兵门控同 responses；penalties 直赋一等字段
+  （core 已恢复 FrequencyPenalty/PresencePenalty），同有限谓词；
+  未设位留哨兵不上送）。 }
 function NewChatCoreRequest(const AMessages: array of TMessage;
   const ATools: array of TToolSpec; const AModel: string;
   ATemperature, ATopP: Double; AMaxTokens: Integer; ASeed: Int64;
@@ -72,7 +71,7 @@ function MapAnthropicMessages(const AMsgs: array of TMessage
 function MapAnthropicRole(const ARole: TMessageRole
   ): nextpas.core.agent.base.TMessageRole;
 { 组装 core anthropic 请求记录（max_tokens 必填：未设位补缺省，旧出站同口径；
-  top_k 经 ExtraJson 逃生舱透传（core 精简后无一等字段；
+  top_k 直赋一等字段（core 已恢复 TopK）；
   本缝只调非 count 入口，旧“count 下省略”规则天然成立）；none 由编码器
   收敛为 omit tools+choice）。 }
 function NewAnthropicCoreRequest(const AMessages: array of TMessage;
@@ -88,50 +87,9 @@ implementation
 const
   CDefaultMaxTokens = CODE888_PROVIDER_ANTHROPIC_DEFAULT_MAX_TOKENS;
 
-{ 采样旋钮经 ExtraJson 逃生舱注入（core 精简后无一等字段；同一写器，
-  同一哨兵/有限谓词，线值与旧一等位逐字节一致；未设位 ExtraJson 留空）。 }
-procedure InjectPenaltyExtra(var AReq: nextpas.core.agent.base.TCompletionRequest;
-  AFrequencyPenalty, APresencePenalty: Double);
-var
-  B: nextpas.core.json.builder.IJsonBuilder;
-  LHas: Boolean;
-begin
-  LHas := False;
-  B := nextpas.core.json.builder.JsonBuilder(64);
-  B.BeginObject;
-  if PenaltyIsSet(AFrequencyPenalty) and
-    nextpas.core.agent.client.common.write.WireFloatIsFinite(AFrequencyPenalty) then
-  begin
-    B.Key('frequency_penalty');
-    B.Float(AFrequencyPenalty);
-    LHas := True;
-  end;
-  if PenaltyIsSet(APresencePenalty) and
-    nextpas.core.agent.client.common.write.WireFloatIsFinite(APresencePenalty) then
-  begin
-    B.Key('presence_penalty');
-    B.Float(APresencePenalty);
-    LHas := True;
-  end;
-  B.EndObject;
-  if LHas then
-    AReq.ExtraJson := B.ToString;
-end;
-
-procedure InjectTopKExtra(var AReq: nextpas.core.agent.base.TCompletionRequest;
-  ATopK: Integer);
-var
-  B: nextpas.core.json.builder.IJsonBuilder;
-begin
-  if ATopK <= 0 then
-    Exit;
-  B := nextpas.core.json.builder.JsonBuilder(32);
-  B.BeginObject;
-  B.Key('top_k');
-  B.Int(ATopK);
-  B.EndObject;
-  AReq.ExtraJson := B.ToString;
-end;
+{ 注：core 已恢复一等采样字段（main R3d/R3e 收口直接赋值），ExtraJson
+  逃生舱注入（InjectPenaltyExtra/InjectTopKExtra）零调用已删；
+  有限谓词统一走 common.write（core wire 叶拆分后迁入）。 }
 
 procedure PushPart(var AParts: nextpas.core.agent.base.TPartArray;
   const P: nextpas.core.agent.base.TPart);
@@ -537,7 +495,12 @@ begin
     Result.MaxTokens := AMaxTokens;
   if SeedIsSet(ASeed) then
     Result.Seed := ASeed;
-  InjectPenaltyExtra(Result, AFrequencyPenalty, APresencePenalty);
+  if PenaltyIsSet(AFrequencyPenalty) and
+    nextpas.core.agent.client.common.write.WireFloatIsFinite(AFrequencyPenalty) then
+    Result.FrequencyPenalty := AFrequencyPenalty;
+  if PenaltyIsSet(APresencePenalty) and
+    nextpas.core.agent.client.common.write.WireFloatIsFinite(APresencePenalty) then
+    Result.PresencePenalty := APresencePenalty;
   SetLength(Result.StopSequences, Length(AStop));
   for I := 0 to High(AStop) do
     Result.StopSequences[I] := AStop[I];
@@ -700,7 +663,8 @@ begin
     Result.Temperature := ATemperature;
   if TopPIsSet(ATopP) then
     Result.TopP := ATopP;
-  InjectTopKExtra(Result, ATopK);
+  if ATopK > 0 then
+    Result.TopK := ATopK;
   SetLength(Result.StopSequences, Length(AStop));
   for I := 0 to High(AStop) do
     Result.StopSequences[I] := AStop[I];

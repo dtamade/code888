@@ -129,9 +129,9 @@ procedure EnsureOpenAICompatRegistered(const AModel: string = 'gpt-4o-mini');
 implementation
 
 uses
+  nextpas.core.agent.client.openai.decode,
   nextpas.core.http.sse,
-  nextpas.core.io.intf,
-  nextpas.core.platform.thread;
+  nextpas.core.io.intf;
 
 type
   TToolBucket = record
@@ -340,43 +340,24 @@ begin
   Result := True;
 end;
 
-{ 对标 opencode openai-chat mapUsage：inclusive totals + optional breakdown；不臆造 }
+{ 用量唯一口径：流式经 core OpenAIFillUsage 取 core 用量，再经
+  CoreUsageToCode888Usage 转码（Total=Input+Output 重算，不沿用
+  上游 total verbatim；NonCached/cache 拆分与非流 CoreDecode 一致） }
 function MapOpenAIUsage(const Usage: TJsonValue; out U: TTokenUsage): Boolean;
 var
-  Details: TJsonValue;
-  Cached, Reasoning: Int64;
+  CoreU: nextpas.core.agent.base.TTokenUsage;
+  HasU: Boolean;
 begin
   Result := False;
   U := EmptyUsage;
   if not Usage.IsObject then
     Exit;
-  U.InputTokens := Usage.ObjectGet('prompt_tokens').AsInt;
-  U.OutputTokens := Usage.ObjectGet('completion_tokens').AsInt;
-  U.TotalTokens := Usage.ObjectGet('total_tokens').AsInt;
-  if U.TotalTokens = 0 then
-    U.TotalTokens := U.InputTokens + U.OutputTokens;
-  { prompt_tokens_details.cached_tokens → CacheRead；NonCached = Input - cached（仅当有 breakdown） }
-  if Usage.ObjectHas('prompt_tokens_details') then
+  OpenAIFillUsage(Usage, CoreU);
+  CoreUsageToCode888Usage(CoreU, U, HasU);
+  if not HasU then
   begin
-    Details := Usage.ObjectGet('prompt_tokens_details');
-    if Details.IsObject and Details.ObjectHas('cached_tokens') then
-    begin
-      Cached := Details.ObjectGet('cached_tokens').AsInt;
-      U.CacheReadInputTokens := Cached;
-      if U.InputTokens >= Cached then
-        U.NonCachedInputTokens := U.InputTokens - Cached
-      else
-        U.NonCachedInputTokens := 0;
-    end;
-  end;
-  if Usage.ObjectHas('completion_tokens_details') then
-  begin
-    Details := Usage.ObjectGet('completion_tokens_details');
-    if Details.IsObject and Details.ObjectHas('reasoning_tokens') then
-    begin
-      Reasoning := Details.ObjectGet('reasoning_tokens').AsInt;
-      U.ReasoningTokens := Reasoning;
-    end;
+    U := EmptyUsage;
+    Exit(False);
   end;
   Result := True;
 end;
@@ -977,12 +958,7 @@ var
   ST: ILLMStreamTransport;
   StStatus: Integer;
   StReader: IReader;
-  StErr: string;
-  LAttempt: Integer;   { K70：已用重试次数（额外尝试） }
-  LBody: string;
-  LHintMs: Int64;      { K74：Retry-After 提示（<0 = 无） }
-  LHint: ISSERetryHint;
-  LAuthRefreshed: Boolean; { B8：本调用 401 刷新仅一次（codex 单次形） }
+  LAuthRefreshed: Boolean; { B8 整包 401 单次守卫（共享 AuthRefreshOnce） }
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -1015,67 +991,21 @@ begin
       非 200 确定性收敛）。 }
     if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
     begin
-      { K70 活流头前韧性：有界自动重试，仅限零字节交付安全域——
-        OpenSSE 发起失败（无响应头 ⟺ 读侧零字节）与可重试状态码
-        （429/5xx：错误 reader 整体丢弃，重开=全新管道零污染）。
-        进入泵后的头后中断绝不重试（K69 诚实失败语义）。
-        锚 AI SDK「no chunks sent yet」契约 / codex stream_max_retries
-        指数退避 / grok-build RetryPolicy::server 分类 }
-      LAttempt := 0;
-      LAuthRefreshed := False;
-      while True do
-      begin
-        if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
-        begin
-          if LAttempt < FMaxStreamRetries then
-          begin
-            Inc(LAttempt);
-            StReader := nil;
-            platform_thread_sleep_ns(UInt64(
-              LLMRetryBackoffMs(LAttempt, FStreamRetryBaseMs)) * 1000000);
-            Continue;
-          end;
-          raise ELLMError.CreateEx(lecTransport, StErr);
-        end;
-        if StStatus <> 200 then
-        begin
-          LBody := DrainReaderText(StReader);
-          { B8 401 认证刷新：首见 401 且 env 轮换出新 key → 重建请求立即重试
-            一次（无退避——非拥塞；不占 K70 预算）；未轮换 → 终态点名 env }
-          if (StStatus = 401) and (not LAuthRefreshed) and RefreshAPIKey then
-          begin
-            LAuthRefreshed := True;
-            StReader := nil;
-            Req := BuildOutbound(Messages, Tools);
-            FLastRequest := Req;
-            Continue;
-          end;
-          { K74：Retry-After 头提示探测（读侧能力面；无装饰 = -1 回退退避） }
-          LHintMs := -1;
-          if (StReader <> nil) and
-            (StReader.QueryInterface(ISSERetryHint, LHint) = 0) then
-            LHintMs := LHint.LastRetryAfterMs;
-          if (LAttempt < FMaxStreamRetries) and LLMStatusIsRetryable(StStatus) then
-          begin
-            Inc(LAttempt);
-            StReader := nil;
-            platform_thread_sleep_ns(UInt64(
-              LLMStreamRetryDelayMs(LAttempt, FStreamRetryBaseMs,
-              LHintMs)) * 1000000);
-            Continue;
-          end;
-          RaiseStatusError(StStatus, LBody, LHintMs);
-        end;
-        Result := TOPenAILSSECompletion.Create(StReader);
-        Exit;
-      end;
+      { K70/B8 共享重试泵（adaptercommon.OpenStreamWithRetry）：头前有界重试
+        （发起失败/429·5xx，全新管道）+ 401 单次刷新就地补头（不占预算）；
+        头后中断由泵 K69 诚实失败，绝不重试。线协议差异保留在 mapper 内。 }
+      OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
+        FMaxStreamRetries, FStreamRetryBaseMs, True, StStatus, StReader);
+      FLastRequest := Req;
+      Result := TOPenAILSSECompletion.Create(StReader);
+      Exit;
     end;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status = 401 then
     begin
-      { B8 整包路径同语义：刷新出新 key → 重建请求再打一次；幂等单次
-        （RefreshAPIKey 二调恒 False，无需旗标） }
-      if RefreshAPIKey then
+      { B8 整包 401 共享守卫：刷新出新 key → 重建请求再打一次（单次） }
+      LAuthRefreshed := False;
+      if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
       begin
         Req := BuildOutbound(Messages, Tools);
         FLastRequest := Req;

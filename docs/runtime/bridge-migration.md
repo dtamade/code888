@@ -1,0 +1,66 @@
+# Runtime TUI 桥迁移清单（两阶段窄化）
+
+> Plan: `docs/plans/five-phase-973665f2da09947695a94aa93be7a790.md` §11（本版 deprecated 转发，下版删除）。
+> 目标：`TRuntime` 只做 DI + 生命周期；TUI 装配三窄面单源下沉 `TRuntimeCluster`；`TRuntime` 仅薄委托。
+
+## 1. 三窄面（新单源，均在 `TRuntimeCluster`，`TRuntime` 薄委托）
+
+| 窄面 | 新方法（单源） | 说明 |
+|---|---|---|
+| 装配 | `ConfigureAssembly` | 不透明 `TConfig` 借用 + `EnableWithProfile`；零拷贝不 owns；nil 安全 |
+| Provider | `CreateConfiguredProvider` / `ConfiguredProviderName` / `CompareConfiguredProvider` / `InstallConfiguredProvider` | `provider.assemble` 单源；`Install` = `SetProvider(Create)` 一行薄委托 |
+| 执行上下文 + 优化 | `DescribeExecRequest` / `CompareExecContext` / `OptimizeWithProvider` | `tools.sandbox` → `bwrap/none` 纯串；`Optimize` 经传入 `ILLMProvider` 引用零拷贝，fail-soft |
+
+旧 → 新映射（旧本版保留为 `deprecated` 垫片，下版删除）：
+
+| 旧（垫片） | 新（单源） |
+|---|---|
+| `ConfigureBridge` | `ConfigureAssembly` |
+| `BridgeExecRequest` | `DescribeExecRequest` |
+| `CreateBridgeProvider` | `CreateConfiguredProvider` |
+| `BridgeProviderName` | `ConfiguredProviderName` |
+| `BridgeCompareProvider` | `CompareConfiguredProvider` |
+| `BridgeCompareExec` | `CompareExecContext` |
+| `BridgeInstallProvider` | `InstallConfiguredProvider` |
+| `BridgeOptimizeOnce` | `OptimizePromptOnce`（`TRuntime` 绑定 `FProvider`；簇侧为 `OptimizeWithProvider(AProvider, …)` 纯 helper） |
+
+## 2. 调用清单（本版终态：生产调用全走新面，旧名仅垫片命中）
+
+| 调用方 | 旧调用（已改） | 新调用 |
+|---|---|---|
+| `src/code888.tui.runtimeport.pas` `BridgeRefreshBoundWorkspace` | `BridgeExecRequest` / `BridgeCompareExec` / `BridgeInstallProvider` / `BridgeProviderName` / `BridgeCompareProvider` | `DescribeExecRequest` / `CompareExecContext` / `InstallConfiguredProvider` / `ConfiguredProviderName` / `CompareConfiguredProvider` |
+| `src/code888.tui.runtimeport.pas` `NewBound` | `ConfigureBridge` | `ConfigureAssembly` |
+| `src/code888.tui.runtimeport.pas` `RunOptimizeOnce` | `BridgeOptimizeOnce` | `OptimizePromptOnce` |
+| `src/code888.runtime.pas` 垫片实现 | — | 8 个旧方法各一行转发新方法（无逻辑） |
+| `src/code888.runtime.cluster.pas` 垫片实现 | — | 5 个旧方法各一行转发新方法（无逻辑） |
+
+排除项（非 TUI 桥，不在迁移范围）：`TRuntimeOpsBridge`（ops 桥，`code888.runtime.ops`）、`TRuntimeBridge`（TUI 侧桥，保留）。
+
+## 3. codemod（已应用；下版删垫片前重跑）
+
+```sh
+sed -i 's/\.ConfigureBridge(/.ConfigureAssembly(/g; s/\.BridgeExecRequest(/.DescribeExecRequest(/g; s/\.CreateBridgeProvider(/.CreateConfiguredProvider(/g; s/\.BridgeProviderName(/.ConfiguredProviderName(/g; s/\.BridgeCompareProvider(/.CompareConfiguredProvider(/g; s/\.BridgeCompareExec(/.CompareExecContext(/g; s/\.BridgeInstallProvider(/.InstallConfiguredProvider(/g; s/\.BridgeOptimizeOnce(/.OptimizePromptOnce(/g' src/code888.tui.runtimeport.pas
+# 簇侧 Optimize 特例：TRuntime.OptimizePromptOnce 绑定 FProvider → 簇 OptimizeWithProvider(FProvider, …)，不做上式替换
+```
+
+## 4. 验收（仅垫片命中）
+
+```sh
+# TUI 桥旧名仅命中垫片（声明 deprecated + 一行转发实现）；生产调用零命中
+grep -rn 'ConfigureBridge\|BridgeExecRequest\|CreateBridgeProvider\|BridgeProviderName\|BridgeCompareProvider\|BridgeCompareExec\|BridgeInstallProvider\|BridgeOptimizeOnce' src/ | grep -v 'docs/' 
+# 期望：仅 src/code888.runtime.pas + src/code888.runtime.cluster.pas 的 deprecated 声明 + 转发实现；src/code888.tui.runtimeport.pas 零命中
+sh scripts/check-modules.sh
+make test-runtime
+```
+
+## 5. 非功能证据
+
+- 零拷贝/复用：装配 `TObject`/`TConfig`/`ILLMProvider` 均为引用借用；`profile/mode/note` 为 `const`/`out` 串透传；`Install`/`Optimize` 无逐元复制、无新增堆分配（`Optimize` 内 `DrainCompletion` 数组为既有语义）。
+- 异常路径：`Describe` nil 配置 `False`；`Optimize` nil 提供方 `False`、异常吞错 `False`（与旧语义一致）；`ConfigureAssembly` 失败路径沿用 `NewBound` 新旧会话/运行时回滚。
+- 分层：`runtime` 不新增 `uses`（复用既有 `provider`/`config` 面）；`tui.runtimeport` 仍仅经 `runtime` 门面 + `session` 门面，不直连 `provider.assemble`/`runtime.env`。
+
+## 6. Ops 单跳 Phase-1（HostOps 热路径去桥；配置面垫片保留）
+
+- 现状：`TRuntimeCluster` 直持三窄桥（`FCOpsSub/FCOpsTurn/FCOpsReq := FCOps.SubagentPart/TurnPart/RequestPart`），三宿主直取引擎持有的窄面（`TRuntimeSubagentHost.Create(LShared, FCOpsSub)`、`TRuntimeTurnHost.Create(..., FCOpsTurn)`、`TRuntimeRequestHost.Create(..., FCOpsReq)`）；不再 `FCOps as ISubagentOps/ITurnOps/IRequestOps` 二次委托。
+- 垫片：`TRuntimeOpsBridge` 保留为兼容垫片（持三窄桥二次委托零业务逻辑，下版删除；单跳出口 `SubagentPart/TurnPart/RequestPart`）；配置面（`BindSession/BindRequest/SetProvider/SetTools/SetApproval/SetConfirm/SetObserver/SetRestart` 等）仍经 `FCOps` 转发，Phase-2 再下沉 `TOpsShared` 直调。
+- 验收：`grep -rn 'FCOps as I' src/` 零命中；`make test-runtime` 8套件绿；`sh scripts/check-modules.sh` 绿。

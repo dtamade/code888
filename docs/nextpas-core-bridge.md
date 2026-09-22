@@ -145,7 +145,7 @@ nextpas.core.*（无 agent 语义）
 | `tools` | 经 workspace；必要时 `http` 等；**exec 取消经 `core.async.cancellation`（turn 同步令牌→`IAsyncCancellationToken` 桥，直达 `TChild` Kill）+ `core.thread.intf`（`TToolContext.Cancel`，B65）**；检索经 `core.fs.glob`；**LSP stdio 服务器启停经 `core.process`（刀 11）；skill 双源发现经 `core.fs/path` + `core.platform.env`（刀 15）** | 语义能力；不直接 git/chdir |
 | `hooks` | `core.thread` + `core.time` + `session`（只读 Session 引用）/ `config` | 不可阻塞主流程；经 protocol Event；10ms 固定窗口限流（外部执行器 observe） |
 | `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |
-| `provider` | `http`（含 HTTP/2；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配）+ `agent.base`（R1 值词汇桥 `provider.coremapping`：finish/usage/error 纯映射，不做协议逻辑）+ `agent.client.openai.decode`（R3 openai 非流成功体委托）+ `agent.client.anthropic.decode`（R3a anthropic 非流成功体委托，用量家系口径不变）+ `agent.client.openai.responses.decode`（R3b responses 非流成功体委托，用量明细桥覆盖）+ `agent.client.openai.responses.encode`（R3c responses 出站委托，域模型经 `provider.reqmapping` 纯翻译）+ `agent.client.openai.encode`（R3d chat 出站委托；`reasoning_content` 回显保留，penalties 经 `reqmapping.InjectPenaltyExtra` 走 `ExtraJson` 逃生舱透传——core 精简后无一等字段）+ `agent.client.anthropic.encode`（R3e anthropic 出站委托；`top_k` 经 `reqmapping.InjectTopKExtra` 走 `ExtraJson` 逃生舱透传）+ `agent.intf/errors/fold/fallback`（R4 门面桥 `provider.agentbridge` 薄封装，旧栈经桥进韧性装饰器；运行时装配不动） | **唯一**正式出站；密钥不由 provider 持久化 |
+| `provider` | `http`（含 HTTP/2；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配）+ `agent.base`（R1 值词汇桥 `provider.coremapping`：finish/usage/error 纯映射，不做协议逻辑）+ `agent.client.openai.decode`（R3 openai 非流成功体委托）+ `agent.client.anthropic.decode`（R3a anthropic 非流成功体委托，用量家系口径不变）+ `agent.client.openai.responses.decode`（R3b responses 非流成功体委托，用量明细桥覆盖）+ `agent.client.openai.responses.encode`（R3c responses 出站委托，域模型经 `provider.reqmapping` 纯翻译）+ `agent.client.openai.encode`（R3d chat 出站委托；`reasoning_content` 回显保留，penalties 直赋一等字段 `FrequencyPenalty`/`PresencePenalty`，哨兵+有限双门控）+ `agent.client.anthropic.encode`（R3e anthropic 出站委托；`top_k` 直赋一等字段 `TopK`，非 count 入口）+ `agent.intf/errors/fold/fallback`（R4 门面桥 `provider.agentbridge` 薄封装，旧栈经桥进韧性装饰器；运行时装配不动） | **唯一**正式出站；密钥不由 provider 持久化 |
 | `tui` | `tui` + `workspace/git` 发现包装 + `session` 只读 + `checksum.fnv64`（图片指纹/投影输入指纹；装配点 `fs/path` 只读输入）+ `core.git`（review 恢复经包装取仓 + ApplyPatch reverse，刀 13）+ `core.text.conv`（review/keybinds 纯函数） | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；仓库身份经包装查；通用能力强制反哺 core.tui |
 | `cli` | `process`（argv/沙箱）+ `fs`/`path`（config 发现只读）+ `platform.console`（文本输出）+ provider（assemble/routing 命名装配，P2 刀 12）+ workspace.permission（M11 装配 + rules 导出，P2 刀 1） | 分发经 runtime/server/`tui.launch`；**禁止**直连 git/http、写 Session |
 | `server` | `json` / `process` / 必要 net | 经 runtime 池执行 turn（S3/S13）；工具面仅 `--tools` 装配（S5）；无 tools 业务直连 |
@@ -309,6 +309,17 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 | P1 | `process`（子进程包裹 + **bwrap sandbox**，D29） | runtime、tools |
 | P2 | 通用 JSON-RPC/帧编解码 | server（若证明与 LSP 无关） |
 | P2 | 通用调度/钩子总线 | hooks（仅通用部分） |
+
+### 6.5 首轮分诊结论（2026-09-16，详见 `docs/plans/core-triage.md`）
+
+| 候选 | 判定 | 理由要点 | 单源/后继 |
+|------|------|----------|-----------|
+| shared-tokens（`FormatTokensCompact`） | 留 code888 | 产品显示 pin（`code888.version` D1-D4，S42 half-up/进位口径）；core.text.* 无此能力但 YAGNI（唯一消费者=本产品显示面） | tokens-task 落 code888 侧共享单元，消 `superset` 本地副本 |
+| gate 容器（`TSessionGateTable`） | 留 code888 | 键=sessionId、生命周期=server 会话域；机制已全量 `uses` core.sync | gate-task 本仓优化（二分/删除/上限） |
+| runtime 执行器（`TRuntimeRetry`） | 留 code888 | 绑 TSession/Event/`ELLMError`/note UX；策略已映射 `core.agent.retry`，无 core 缺口 | 不动；重审触发器见分诊文 |
+
+本轮无 core 改动，未开 worktree（`AGENTS.md` #7：仅 core 改动才开）；
+触发反哺时必须先开 worktree（见分诊文 §3）。
 
 ---
 

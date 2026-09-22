@@ -37,21 +37,20 @@ var
   RealRoot, RealP, DirPart: string;
 begin
   if (ALogicalRoot = '') or (APath = '') then Exit(False);
-  Root := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ALogicalRoot)));
-  if Root = '' then Exit(False);
-  if PathIsAbsolute(APath) then P := PathToSlash(PathNormalize(APath))
-  else P := PathToSlash(PathNormalize(PathJoinN([ALogicalRoot, APath])));
-  if not PathStartsWithRoot(Root, P) then Exit(False);
-  // canonical check via PathRealPath (fail-closed for symlink)
+  { 词法拼写：与 CheckPath 同一原语（PathWithinRoot：Normalize+ToSlash 后
+    精确/分隔符前缀，P2-2 单源；兄弟前缀与退化根 fail-closed）。 }
+  if PathIsAbsolute(APath) then P := PathNormalize(APath)
+  else P := PathNormalize(PathJoinN([ALogicalRoot, APath]));
+  Root := PathNormalize(ALogicalRoot);
+  if not PathWithinRoot(Root, P) then Exit(False);
+  // canonical check via PathRealPath (fail-closed for symlink; IO 仅此分支)
   try
-    RealRoot := PathRealPath(ALogicalRoot);
-    RealRoot := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(RealRoot)));
+    RealRoot := PathNormalize(PathRealPath(ALogicalRoot));
     if RealRoot = '' then RealRoot := Root;
     if Exists(P) or IsSymlink(P) then
     begin
-      RealP := PathRealPath(P);
-      RealP := PathToSlash(PathNormalize(RealP));
-      if not PathStartsWithRoot(RealRoot, RealP) then Exit(False);
+      RealP := PathNormalize(PathRealPath(P));
+      if not PathWithinRoot(RealRoot, RealP) then Exit(False);
     end
     else
     begin
@@ -59,10 +58,8 @@ begin
       if DirPart = '' then DirPart := Root;
       if Exists(DirPart) or IsSymlink(DirPart) then
       begin
-        RealP := PathRealPath(DirPart);
-        RealP := PathToSlash(PathNormalize(RealP + '/' + PathBase(P)));
-        RealP := PathToSlash(PathNormalize(RealP));
-        if not PathStartsWithRoot(RealRoot, RealP) then Exit(False);
+        RealP := PathNormalize(PathRealPath(DirPart) + '/' + PathBase(P));
+        if not PathWithinRoot(RealRoot, RealP) then Exit(False);
       end;
     end;
   except

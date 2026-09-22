@@ -112,6 +112,9 @@ type
     FTransport: ILLMTransport;
     FLastRequestJSON: string;
     FLastRequest: TLLMHttpRequest;
+    { K70 活流头前重试预算与退避基准（默认 2 次 / 500ms，与另两家同锚 AI SDK） }
+    FMaxStreamRetries: Integer;
+    FStreamRetryBaseMs: Int64;
     function ResponsesURL: string;
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
@@ -138,6 +141,10 @@ type
     procedure SetCompletionOptions(const Options: TCompletionOptions);
     function EffectiveOptions(const Options: TCompletionOptions): TCompletionOptions;
     procedure SetTransport(const ATransport: ILLMTransport);
+    { K70 活流头前重试策略：AMaxRetries=额外尝试次数（0=关闭），
+      ABaseMs=指数退避基准。仅作用于 OpenSSE 发起失败与可重试状态码
+      （429/5xx）；进入泵后的头后中断绝不重试（K69 语义，与另两家同构） }
+    procedure SetStreamRetryPolicy(AMaxRetries: Integer; ABaseMs: Int64);
     { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
     procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
     procedure ClearScriptedResponse;
@@ -707,6 +714,8 @@ begin
   FFrequencyPenalty := CPenaltyUnset;
   FPresencePenalty := CPenaltyUnset;
   FTransport := nil;
+  FMaxStreamRetries := 2;
+  FStreamRetryBaseMs := 500;
   FAPIKey := '';
   FKeyEnvName := '';
   FLastRequestJSON := '';
@@ -848,6 +857,15 @@ begin
   FTransport := ATransport;
 end;
 
+procedure TResponsesProvider.SetStreamRetryPolicy(AMaxRetries: Integer;
+  ABaseMs: Int64);
+begin
+  if AMaxRetries < 0 then
+    AMaxRetries := 0;
+  FMaxStreamRetries := AMaxRetries;
+  FStreamRetryBaseMs := ABaseMs;
+end;
+
 procedure TResponsesProvider.SetScriptedResponse(AStatus: Integer;
   const ABody: string);
 begin
@@ -909,9 +927,7 @@ var
   ST: ILLMStreamTransport;
   StStatus: Integer;
   StReader: IReader;
-  StErr, LBody: string;
-  LHintMs: Int64;
-  LHint: ISSERetryHint;
+  LAuthRefreshed: Boolean; { B8 整包 401 单次守卫（共享 AuthRefreshOnce） }
 begin
   if FTransport = nil then
     raise ELLMError.CreateEx(lecTransport,
@@ -941,39 +957,23 @@ begin
     { 活流 OpenSSE 直通（对齐 chat K63 / anthropic K64）：transport 挂
       ILLMStreamTransport 且开流 → 活读泵，不经整包缓冲。Scripted/Mock
       不挂该缝，自然落回缓冲路径（既有门测零回归）。
-      未移植项（已记录）：K70 有界自动重试——本 provider 无重试预算面，
-      OpenSSE 发起失败直接 transport 错；头后中断走 K69 sdkError 语义。 }
+      K70/B8 共享重试泵：头前有界重试 + 401 单次刷新就地补头；
+      头后中断走 K69 sdkError 语义。responses 协议差异（usage 原子到达
+      无扣帧、终态 completed/incomplete/failed）在 mapper 内保留。 }
     if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
     begin
-      if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
-        raise ELLMError.CreateEx(lecTransport, StErr);
-      { B8 活流 401：env 轮换出新 key → 重建请求单次重试（无退避非拥塞）；
-        未轮换 → 终态点名 env（RaiseStatusError 内缀 env 名） }
-      if (StStatus = 401) and RefreshAPIKey then
-      begin
-        Req := BuildOutbound(Messages, Tools);
-        FLastRequest := Req;
-        if not ST.OpenSSE(Req, StStatus, StReader, StErr) then
-          raise ELLMError.CreateEx(lecTransport, StErr);
-      end;
-      if StStatus <> 200 then
-      begin
-        LBody := DrainReaderText(StReader);
-        { K74：Retry-After 头提示探测（读侧能力面；无装饰 = -1 回退） }
-        LHintMs := -1;
-        if (StReader <> nil) and
-          (StReader.QueryInterface(ISSERetryHint, LHint) = 0) then
-          LHintMs := LHint.LastRetryAfterMs;
-        RaiseStatusError(StStatus, LBody, LHintMs);
-      end;
+      OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
+        FMaxStreamRetries, FStreamRetryBaseMs, True, StStatus, StReader);
+      FLastRequest := Req;
       Result := TResponsesLSSECompletion.Create(StReader);
       Exit;
     end;
     Resp := FTransport.RoundTrip(Req);
     if Resp.Status = 401 then
     begin
-      { B8 整包路径：刷新出新 key → 重建请求再打一次；幂等单次 }
-      if RefreshAPIKey then
+      { B8 整包 401 共享守卫：刷新出新 key → 重建请求再打一次（单次） }
+      LAuthRefreshed := False;
+      if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
       begin
         Req := BuildOutbound(Messages, Tools);
         FLastRequest := Req;

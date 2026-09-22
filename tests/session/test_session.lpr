@@ -390,6 +390,82 @@ begin
   CheckTrue(Raised, 'empty id');
 end;
 
+{ P0-1 session 越界：GetMessage/GetEvent 非法索引抛错不崩溃 }
+procedure TestSessionBoundsRejectOutOfRange;
+var
+  S: TSession;
+  Raised: Boolean;
+
+  procedure ExpectMessageFails(AIndex: Integer; const ATag: string);
+  var
+    Ok: Boolean;
+  begin
+    Ok := False;
+    try
+      S.GetMessage(AIndex);
+    except
+      on E: ESessionOpFailed do
+      begin
+        Ok := True;
+        CheckTrue(Length(E.RecoveryHint) > 0, ATag + ' recovery hint');
+      end;
+    end;
+    CheckTrue(Ok, ATag + ' rejected');
+  end;
+
+  procedure ExpectEventFails(AIndex: Integer; const ATag: string);
+  var
+    Ok: Boolean;
+  begin
+    Ok := False;
+    try
+      S.GetEvent(AIndex);
+    except
+      on E: ESessionOpFailed do
+      begin
+        Ok := True;
+        CheckTrue(Length(E.RecoveryHint) > 0, ATag + ' recovery hint');
+      end;
+    end;
+    CheckTrue(Ok, ATag + ' rejected');
+  end;
+
+begin
+  S := TSession.Create('bounds', '/r');
+  try
+    ExpectMessageFails(-1, 'empty msg neg');
+    ExpectMessageFails(0, 'empty msg zero');
+    ExpectMessageFails(100, 'empty msg large');
+    ExpectEventFails(-1, 'empty ev neg');
+    ExpectEventFails(0, 'empty ev zero');
+    ExpectEventFails(100, 'empty ev large');
+    S.AppendMessage(MakeTextMessage('m1', mrUser, 'hi'));
+    S.AppendEvent(MakeEvent('e1', '2026-07-31T12:00:00Z', 'test',
+      EK_SESSION_STATE, '{}'));
+    CheckEqual('hi', S.GetMessage(0).Parts[0].Text, 'valid msg ok');
+    CheckEqual('e1', S.GetEvent(0).Id, 'valid ev ok');
+    ExpectMessageFails(-1, 'msg neg');
+    ExpectMessageFails(1, 'msg at count');
+    ExpectMessageFails(2, 'msg past count');
+    ExpectEventFails(-1, 'ev neg');
+    ExpectEventFails(1, 'ev at count');
+    ExpectEventFails(2, 'ev past count');
+    CheckEqual(Int64(1), Int64(S.MessageCount), 'usable after msg reject');
+    CheckEqual(Int64(1), Int64(S.EventCount), 'usable after ev reject');
+    CheckEqual('hi', S.GetMessage(0).Parts[0].Text, 'content intact');
+    Raised := False;
+    try
+      S.GetMessage(0);
+      S.GetEvent(0);
+    except
+      Raised := True;
+    end;
+    CheckTrue(not Raised, 'valid still passes');
+  finally
+    S.Free;
+  end;
+end;
+
 procedure TestPersistLoadList;
 var
   S, Loaded: TSession;
@@ -2623,9 +2699,9 @@ begin
 end;
 
 { K101n：原生后端二进制随迁回归——生产 TUI 用 native，
-  其 DiffWorkingTree 按行比对会丢二进制（双端 nil 跳过）。
-  session.migration 须经 Status 兜底全量 base64 段往返；
-  此测试不用 libgit2，与 K101 同载荷、字节精确。 }
+  其行化视图以空 hunk 标记二进制腿（core 发标记，文本补丁仅
+  "Binary files differ"）；session.migration 对标记腿追加全量
+  base64 段往返；此测试不用 libgit2，与 K101 同载荷、字节精确。 }
 procedure TestK101NativeBinaryMigration;
 var
   Home, MainDir, WtDir: string;
@@ -3703,6 +3779,7 @@ begin
   T.Test('FUNC compact meta event', @TestCompactMeta);
   T.Test('EDGE terminated write', @TestTerminatedRejectsWrite);
   T.Test('EDGE empty id', @TestEmptyIdRejected);
+  T.Test('EDGE GetMessage/GetEvent bounds reject', @TestSessionBoundsRejectOutOfRange);
   T.Test('D19 persist load list rebuild', @TestPersistLoadList);
   T.Test('ERR session not found', @TestLoadNotFound);
   T.Test('FUNC encode workspace key', @TestEncodeWorkspaceKey);

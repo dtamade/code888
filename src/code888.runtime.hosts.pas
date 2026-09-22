@@ -107,10 +107,27 @@ type
     procedure DoFail;
   end;
 
-  { ISubagentHost 宿主端适配器（纯转发零逻辑；可变经 Ops 实时读） }
-  TRuntimeSubagentHost = class(TInterfacedObject, ISubagentHost)
-  private
+  { 重试宿主基类（五函数组合单源：FShared.Retry 零拷贝引用；
+    主子同执行器；锁差异保留在派生/成员宿主加锁委托） }
+  TRetryHostBase = class(TInterfacedObject)
+  protected
     FShared: THostShared;
+  public
+    constructor Create(const AShared: THostShared);
+    function RetryMaxRetries: Integer;
+    function RetryIsRetryable(const E: ELLMError): Boolean;
+    function RetryDelayFor(const E: ELLMError; AAttempt: Integer): Int64;
+    function RetryBackoffFor(AAttempt: Integer): Int64;
+    procedure RetryStreamEvent(const AReason: string; AAttempt, AMax: Integer;
+      ADelayMs: Int64);
+    procedure RetryResumed;
+    function RetryExecutor: TRuntimeRetry;
+  end;
+
+  { ISubagentHost 宿主端适配器（纯转发零逻辑；可变经 Ops 实时读；
+    重试五函数经基类组合单源） }
+  TRuntimeSubagentHost = class(TRetryHostBase, ISubagentHost)
+  private
     FOps: ISubagentOps;
   public
     constructor Create(const AShared: THostShared; AOops: ISubagentOps);
@@ -235,10 +252,9 @@ type
     function DrainSteer(out AMsg: TMessage): Boolean;
   end;
 
-  { IRequestHost 宿主端适配器（同上） }
-  TRuntimeRequestHost = class(TInterfacedObject, code888.runtime.request.IRequestHost)
+  { IRequestHost 宿主端适配器（同上；重试五函数经基类组合与子代理同源） }
+  TRuntimeRequestHost = class(TRetryHostBase, code888.runtime.request.IRequestHost)
   private
-    FShared: THostShared;
     FOps: IRequestOps;
   public
     constructor Create(const AShared: THostShared; AOops: IRequestOps);
@@ -542,11 +558,66 @@ begin
   end;
 end;
 
+constructor TRetryHostBase.Create(const AShared: THostShared);
+begin
+  inherited Create;
+  { 记录值拷贝；对象引用零拷贝共享（无逐元复制，不拥有会话/provider） }
+  FShared := AShared;
+end;
+
+function TRetryHostBase.RetryMaxRetries: Integer;
+begin
+  if FShared.Retry = nil then
+    Exit(0);
+  Result := FShared.Retry.MaxRetries;
+end;
+
+function TRetryHostBase.RetryIsRetryable(const E: ELLMError): Boolean;
+begin
+  if (FShared.Retry = nil) or (E = nil) then
+    Exit(False);
+  Result := FShared.Retry.ErrorRetryable(E);
+end;
+
+function TRetryHostBase.RetryDelayFor(const E: ELLMError;
+  AAttempt: Integer): Int64;
+begin
+  if (FShared.Retry = nil) or (E = nil) then
+    Exit(0);
+  Result := FShared.Retry.RetryDelayMs(E, AAttempt);
+end;
+
+function TRetryHostBase.RetryBackoffFor(AAttempt: Integer): Int64;
+begin
+  if FShared.Retry = nil then
+    Exit(0);
+  Result := FShared.Retry.BackoffMs(AAttempt);
+end;
+
+procedure TRetryHostBase.RetryStreamEvent(const AReason: string;
+  AAttempt, AMax: Integer; ADelayMs: Int64);
+begin
+  if FShared.Retry = nil then
+    Exit;
+  FShared.Retry.AppendStreamRetryEvent(AReason, AAttempt, AMax, ADelayMs);
+end;
+
+procedure TRetryHostBase.RetryResumed;
+begin
+  if FShared.Retry = nil then
+    Exit;
+  FShared.Retry.ClearNote;
+end;
+
+function TRetryHostBase.RetryExecutor: TRuntimeRetry;
+begin
+  Result := FShared.Retry;
+end;
+
 constructor TRuntimeSubagentHost.Create(const AShared: THostShared;
   AOops: ISubagentOps);
 begin
-  inherited Create;
-  FShared := AShared;
+  inherited Create(AShared);
   FOps := AOops;
 end;
 
@@ -620,23 +691,23 @@ end;
 
 function TRuntimeSubagentHost.ProviderMaxRetries: Integer;
 begin
-  Result := FShared.Retry.MaxRetries;
+  Result := RetryMaxRetries;
 end;
 
 function TRuntimeSubagentHost.ErrorRetryable(const E: ELLMError): Boolean;
 begin
-  Result := FShared.Retry.ErrorRetryable(E);
+  Result := RetryIsRetryable(E);
 end;
 
 function TRuntimeSubagentHost.RetryDelayMs(const E: ELLMError;
   AAttempt: Integer): Int64;
 begin
-  Result := FShared.Retry.RetryDelayMs(E, AAttempt);
+  Result := RetryDelayFor(E, AAttempt);
 end;
 
 function TRuntimeSubagentHost.BackoffMs(AAttempt: Integer): Int64;
 begin
-  Result := FShared.Retry.BackoffMs(AAttempt);
+  Result := RetryBackoffFor(AAttempt);
 end;
 
 function TRuntimeSubagentHost.TurnCancel: ICancellationSource;
@@ -652,12 +723,12 @@ end;
 procedure TRuntimeSubagentHost.StreamRetryEvent(const AReason: string;
   AAttempt, AMax: Integer; ADelayMs: Int64);
 begin
-  FShared.Retry.AppendStreamRetryEvent(AReason, AAttempt, AMax, ADelayMs);
+  RetryStreamEvent(AReason, AAttempt, AMax, ADelayMs);
 end;
 
 procedure TRuntimeSubagentHost.StreamResumed;
 begin
-  FShared.Retry.ClearNote;
+  RetryResumed;
 end;
 
 function TRuntimeSubagentHost.RestartCallback: TRuntimeRestartCallback;
@@ -916,8 +987,7 @@ end;
 constructor TRuntimeRequestHost.Create(const AShared: THostShared;
   AOops: IRequestOps);
 begin
-  inherited Create;
-  FShared := AShared;
+  inherited Create(AShared);
   FOps := AOops;
 end;
 
