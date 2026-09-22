@@ -536,6 +536,24 @@ procedure SessionViewNodeHover(ABuf: TBuffer; const AScroll: TRect;
 procedure SessionViewNavRingPaint(ABuf: TBuffer; const ALayout: TSessionLayout;
   const ANav: TSessionNavRing; const ACells: array of TNavTickCellRec;
   const ATheme: TSessionTheme);
+{ 复制发射回调（宿主 CopyToClipboard 注入）。 }
+type
+  TSessionCopyFn = procedure(const AText: string) of object;
+{ 模态动作 dispatch 装配（与 ApplyMsg taModalAction 分支旧内联一致；
+  返回 effect 数；ACopy/AMarkdown 为调用方现算载荷；
+  ARootNode 为调用方 ModalRootNode 现解；ADispatch 为宿主 dispatch 注入；
+  ACloseScroll 为关模态+滚动跳转注入；ADiffCands 为候选重建注入——
+  view 不直引 export payload/dispatch，消单元循环）。 }
+type
+  TSessionDispatchFn = function(const AMsg: TTuiMsg;
+    out AEffects: array of TTuiEffect): Integer of object;
+  TSessionCloseScrollFn = procedure(ARoot: Integer) of object;
+  TSessionDiffCandsFn = procedure(ARoot: Integer) of object;
+function SessionViewModalActionDispatch(AModalSel, AModalAct: Integer;
+  const ACopy, AMarkdown: string; ARootNode: Integer;
+  AOnCopy: TSessionCopyFn; ACloseScroll: TSessionCloseScrollFn;
+  ADispatch: TSessionDispatchFn; ADiffCands: TSessionDiffCandsFn;
+  const AMsg: TTuiMsg; out AEffects: array of TTuiEffect): Integer;
 { 鼠标 tick 跳转元组（调用方 FNav.Ticks 现填 FirstPos 后传入；
   view 不直引 tree.nav tick 记录）。 }
 type
@@ -2647,6 +2665,40 @@ begin
       LGlyph, LStyle);
     ABuf.SetString(ANav.Rect.X + ACells[I].DX,
       ALayout.Scrollback.Y + ANav.Rect.Y + ACells[I].DY, LGlyph, LStyle);
+  end;
+end;
+
+function SessionViewModalActionDispatch(AModalSel, AModalAct: Integer;
+  const ACopy, AMarkdown: string; ARootNode: Integer;
+  AOnCopy: TSessionCopyFn; ACloseScroll: TSessionCloseScrollFn;
+  ADispatch: TSessionDispatchFn; ADiffCands: TSessionDiffCandsFn;
+  const AMsg: TTuiMsg; out AEffects: array of TTuiEffect): Integer;
+begin
+  case AMsg.Arg of
+    kModalActCopy:
+      begin
+        AOnCopy(ACopy);
+        Result := 0;
+      end;
+    kModalActExport:
+      begin
+        AOnCopy(AMarkdown);
+        Result := 0;
+      end;
+    kModalActSearch:
+      Result := ADispatch(AMsg, AEffects);
+    kModalActJumpFail:
+      begin
+        ACloseScroll(ARootNode);
+        Result := 0;
+      end;
+    kModalActDiff:
+      begin
+        Result := ADispatch(AMsg, AEffects);
+        ADiffCands(ARootNode);
+      end;
+  else
+    Result := ADispatch(AMsg, AEffects);
   end;
 end;
 

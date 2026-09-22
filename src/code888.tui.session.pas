@@ -392,6 +392,11 @@ type
     { t17a 规范入口（强类型 Msg；零堆零拷 variant 载荷；会话内唯一真路） }
     function ApplyMsg(const AMsg: TTuiMsg;
       out AEffects: array of TTuiEffect): Integer;
+    { AB8 模态 dispatch 回调（view ModalActionDispatch 装配注入；零新语义）。 }
+    function DispatchCb(const AMsg: TTuiMsg;
+      out AEffects: array of TTuiEffect): Integer;
+    procedure ModalCloseScrollCb(ARoot: Integer);
+    procedure ModalDiffCandsCb(ARoot: Integer);
     { 直接执行 action（无事件映射；测试/内部用） }
     function ApplyAction(AAction: TTuiAction; AArg: Int64; const AArgStr: string;
       out AEffects: array of TTuiEffect): Integer; deprecated 'use ApplyMsg with TTuiMsg'; { COMPAT(t17a): 旧弱类型载荷 deprecated，用 ApplyMsg+TTuiMsg；TODO(t18a): 迁移后移除 }
@@ -3149,6 +3154,37 @@ begin
   end;
 end;
 
+function TuiSession.DispatchCb(const AMsg: TTuiMsg;
+  out AEffects: array of TTuiEffect): Integer;
+var
+  LNowSec: Double;
+begin
+  LNowSec := -1;
+  if FClock.AnimEnabled then
+    LNowSec := FClock.NowSec;
+  Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
+end;
+
+procedure TuiSession.ModalCloseScrollCb(ARoot: Integer);
+var
+  Fx: array[0..3] of TTuiEffect;
+  LNode: Integer;
+  LRow: Int64;
+begin
+  LNode := FirstFailedTool(FTree, ARoot);
+  if LNode < 0 then
+    Exit;
+  LRow := SessionExportModalJumpRow(FTree, FModel, LNode);
+  ApplyMsg(TuiMsgSimple(taModalClose), Fx);
+  ApplyMsg(TuiMsgScrollToRow(LRow), Fx);
+end;
+
+procedure TuiSession.ModalDiffCandsCb(ARoot: Integer);
+begin
+  SessionExportDiffCands(FTree, ARoot,
+    FModalCache.DiffCands, FState.Modal.DiffSel);
+end;
+
 function TuiSession.ApplyMsg(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
 var
@@ -3191,41 +3227,12 @@ begin
       end;
     taModalAction:
       begin
-        { S22 模态动作：拷贝/导出 = IO 载荷；S39 定位失败 = 关模态+跳转；
-          折叠/关闭交 dispatch 纯状态。
-          B3a 附带：全分支出队计数如实（此前 Copy/Export/Search/Diff/
-          JumpFail 不置 Result，调用方面对未定义计数值；dispatch 层对
-          Copy/Export 早有 Exit(0) 约定，此处对齐） }
-        case AMsg.Arg of
-          kModalActCopy:
-            begin
-              CopyToClipboard(ModalCopyPayload);
-              Result := 0;
-            end;
-          kModalActExport:
-            begin
-              CopyToClipboard(ModalExportPayload);
-              Result := 0;
-            end;
-          kModalActSearch:
-            Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-          kModalActJumpFail:
-            begin
-              ModalJumpToFail(AEffects);
-              Result := 0;
-            end;
-          kModalActDiff:
-            begin
-              { S44：开对比子模态并重建候选（dispatch 清搜索态；候选重建是
-                 ModalDiffSel 唯一真源——reducer 只设兜底 0）。
-                 候选纯构造单源见 session.export（整体赋回 + 选中落账）。 }
-              Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-              SessionExportDiffCands(FTree, ModalRootNode,
-                FModalCache.DiffCands, FState.Modal.DiffSel);
-            end;
-        else
-          Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-        end;
+        { S22 模态动作 dispatch 装配单源见 session.view（ModalActionDispatch
+          纯装配；载荷现算、跳转与候选经回调注入，与旧内联一致）。 }
+        Result := SessionViewModalActionDispatch(FState.Modal.Sel, ModalActCount,
+          ModalCopyPayload, ModalExportPayload, ModalRootNode,
+          @CopyToClipboard, @ModalCloseScrollCb, @DispatchCb,
+          @ModalDiffCandsCb, AMsg, AEffects);
       end;
     taSlashTab:
       begin
