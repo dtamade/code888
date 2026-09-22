@@ -212,6 +212,29 @@ function SessionViewDispatchMsg(const AMsg: TTuiMsg; AIsEdit: Boolean;
   AOnEnter: TSessionMsgEnterFn; AOnSlashCmd: TSessionMsgSlashCmdFn;
   AOnModal: TSessionMsgModalFn; AOnSlashTab: TSessionMsgSlashTabFn;
   ANowSec: Double; out AEffects: array of TTuiEffect): Integer;
+{ 帧装配（与 Render 旧内联一致；布局计算 + 视口/滚动/未读落账 +
+  导航环 + 视口 + 滚动条 + 面板 + 覆盖层顺序装配；段绘制经回调注入——
+  view 不直引段绘制，消单元循环）。 }
+type
+  TSessionFrameNavFn = procedure(const ALayout: TSessionLayout) of object;
+  TSessionFrameViewportFn = procedure(ABuf: TBuffer;
+    const ALayout: TSessionLayout) of object;
+  TSessionFrameScrollFn = procedure(ABuf: TBuffer;
+    const ALayout: TSessionLayout; const ATrack: TRect;
+    const ARegion: TSessionScrollRegion) of object;
+  TSessionFramePanelsFn = procedure(ABuf: TBuffer;
+    const ALayout: TSessionLayout) of object;
+  TSessionFrameOverlaysFn = procedure(ABuf: TBuffer;
+    const ALayout: TSessionLayout) of object;
+procedure SessionViewFrameRender(ABuf: TBuffer; AWidth, AHeight: Integer;
+  APanelsVisible: Boolean; AEditorLines: Integer;
+  var AViewport: TSessionViewport; var AScroll: TSessionScrollState;
+  const AModel: TSessionModel; ARenderer: TSessionRenderer;
+  var AUnseen: TSessionUnseen; const AView: TTuiViewState;
+  const AFollow: TSessionFollowAnchor;
+  AOnNavRing: TSessionFrameNavFn; AOnViewport: TSessionFrameViewportFn;
+  AOnScroll: TSessionFrameScrollFn; AOnPanels: TSessionFramePanelsFn;
+  AOnOverlays: TSessionFrameOverlaysFn);
 
 { todo 行语义窄口（状态样式/标记/优先级；门面类型直见，纯映射零拷贝）。 }
 function SessionViewTodoStyle(const AStatus: string;
@@ -3099,6 +3122,44 @@ begin
   else
     Result := AOnDispatch(AMsg, ANowSec, AEffects);
   end;
+end;
+
+procedure SessionViewFrameRender(ABuf: TBuffer; AWidth, AHeight: Integer;
+  APanelsVisible: Boolean; AEditorLines: Integer;
+  var AViewport: TSessionViewport; var AScroll: TSessionScrollState;
+  const AModel: TSessionModel; ARenderer: TSessionRenderer;
+  var AUnseen: TSessionUnseen; const AView: TTuiViewState;
+  const AFollow: TSessionFollowAnchor;
+  AOnNavRing: TSessionFrameNavFn; AOnViewport: TSessionFrameViewportFn;
+  AOnScroll: TSessionFrameScrollFn; AOnPanels: TSessionFramePanelsFn;
+  AOnOverlays: TSessionFrameOverlaysFn);
+var
+  L: TSessionLayout;
+  LTotal: Int64;
+  LTrack: TRect;
+  LRegion: TSessionScrollRegion;
+begin
+  L := TuiLayout(AWidth, AHeight, APanelsVisible, AEditorLines);
+  SessionViewportSet(AViewport, L.Scrollback.Height, L.Scrollback.Y);
+  LTotal := AModel.TotalRows;
+  AScroll.Active := SessionViewScrollActive(LTotal, L.Scrollback.Height);
+  AModel.SetWrapWidth(SessionViewWrapWidth(ABuf.Width, AScroll.Active));
+  if AScroll.Active then
+    SessionViewScrollTrack(L.Scrollback, LTrack, AScroll.Track)
+  else
+    LTrack := Default(TRect);
+  SessionUnseenNoteRender(AUnseen, SessionViewIsFollow(AView), LTotal);
+  AOnNavRing(L);
+  AOnViewport(ABuf, L);
+  if AScroll.Active then
+  begin
+    SessionViewScrollRegion(LRegion, LTotal, L.Scrollback.Height,
+      SessionViewRow0(AModel.TotalRows, AFollow.ChromeRows,
+        AFollow.Slack, L.Scrollback.Height, AView));
+    AOnScroll(ABuf, L, LTrack, LRegion);
+  end;
+  AOnPanels(ABuf, L);
+  AOnOverlays(ABuf, L);
 end;
 
 end.

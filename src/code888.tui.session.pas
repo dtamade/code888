@@ -413,6 +413,13 @@ type
 
     { 按当前状态绘制到 ABuf（终端画面；内部同步布局/宽度） }
     procedure Render(ABuf: TBuffer);
+    { AC5 帧装配回调（view FrameRender 注入；零新语义，纯转发）。 }
+    procedure FrameNavCb(const ALayout: TSessionLayout);
+    procedure FrameViewportCb(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure FrameScrollCb(ABuf: TBuffer; const ALayout: TSessionLayout;
+      const ATrack: TRect; const ARegion: TSessionScrollRegion);
+    procedure FramePanelsCb(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure FrameOverlaysCb(ABuf: TBuffer; const ALayout: TSessionLayout);
 
     { 刀 20：滚动输入流推进（loop 每 tick 调；返回 offset 是否变化——
       变了需重渲）。ANowSec = 渲染时钟（秒）。 }
@@ -3636,62 +3643,59 @@ begin
   SessionViewSubagentsViewRender(ABuf, ALayout, FState.Side.Subagents, FTheme);
 end;
 
-procedure TuiSession.Render(ABuf: TBuffer);
-var
-  L: TSessionLayout;
-  LTotal: Int64;
-  LTrack: TRect;
-  LRegion: TSessionScrollRegion;
+procedure TuiSession.FrameNavCb(const ALayout: TSessionLayout);
 begin
-  { S19：输入行数（多行编辑器行数）→ Workbench 动态高 }
-  L := TuiLayout(ABuf.Width, ABuf.Height, FState.PanelsVisible,
-    FEditor.LineCount);
-  { 视口落账单源见 session.state（ViewportSet 纯面；刀 45 换算基准）。 }
-  SessionViewportSet(FViewport, L.Scrollback.Height, L.Scrollback.Y);
-  { S21：自动隐藏（§4）——可见 >= 总行 → 滚动条不渲染，槽位回收给内容
-    （内容全宽）；否则右侧 1 列给滚动条，wrap 宽 -1。
-    显隐/换行宽单源见 session.view（ScrollActive/WrapWidth 纯函数）。 }
-  LTotal := FModel.TotalRows;
-  FScroll.Active := SessionViewScrollActive(LTotal, L.Scrollback.Height);
-  FModel.SetWrapWidth(SessionViewWrapWidth(ABuf.Width, FScroll.Active));
-  if FScroll.Active then
-  begin
-    { 槽位双 rect 单源见 session.view（ScrollTrack 纯几何：渲染用 buffer
-      坐标 + 命中测试用视口坐标，Y=0 为滚动区首行）。 }
-    SessionViewScrollTrack(L.Scrollback, LTrack, FScroll.Track);
-  end
-  else
-    LTrack := Default(TRect);
-  { 未读行追踪单源见 session.state（UnseenNoteRender 纯面）。 }
-  SessionUnseenNoteRender(FUnseen, SessionViewIsFollow(FState.View), LTotal);
-  { D3：滚动区尺寸落定 → 本帧导航环状态（RenderViewport 前） }
-  UpdateNavRing(L);
-  RenderViewport(ABuf, L);
-  if FScroll.Active then
-  begin
-    { 槽位区装配单源见 session.view（ScrollRegion 纯面）。 }
-    SessionViewScrollRegion(LRegion, LTotal, L.Scrollback.Height,
-      ViewRow0(L.Scrollback.Height));
-    FScrollCtrl.Render(ABuf, LTrack, LRegion, FTheme);
-  end;
-  RenderSide(ABuf, L);
-  RenderHint(ABuf, L);
-  RenderStatusLine(ABuf, L);
-  RenderComposer(ABuf, L);
+  UpdateNavRing(ALayout);
+end;
+
+procedure TuiSession.FrameViewportCb(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  RenderViewport(ABuf, ALayout);
+end;
+
+procedure TuiSession.FrameScrollCb(ABuf: TBuffer;
+  const ALayout: TSessionLayout; const ATrack: TRect;
+  const ARegion: TSessionScrollRegion);
+begin
+  FScrollCtrl.Render(ABuf, ATrack, ARegion, FTheme);
+end;
+
+procedure TuiSession.FramePanelsCb(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  RenderSide(ABuf, ALayout);
+  RenderHint(ABuf, ALayout);
+  RenderStatusLine(ABuf, ALayout);
+  RenderComposer(ABuf, ALayout);
+end;
+
+procedure TuiSession.FrameOverlaysCb(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
   if FState.Modal.Root <> '' then
-    RenderModal(ABuf, L)
+    RenderModal(ABuf, ALayout)
   else if FState.Recent.Open then
-    RenderRecentPicker(ABuf, L)
+    RenderRecentPicker(ABuf, ALayout)
   else if FCompletionBox.Open then
-    RenderCompletion(ABuf, L)
+    RenderCompletion(ABuf, ALayout)
   else
-    RenderSlashMenu(ABuf, L);
-  RenderSubview(ABuf, L);
+    RenderSlashMenu(ABuf, ALayout);
+  RenderSubview(ABuf, ALayout);
   if FConfirm.Open then
-    RenderConfirmBox(ABuf, L);
-  { Wave 4 刀 13：复核 overlay 最顶（模态/确认之上；决策键独占） }
+    RenderConfirmBox(ABuf, ALayout);
   if FReview.Open then
-    RenderReviewOverlay(ABuf, L);
+    RenderReviewOverlay(ABuf, ALayout);
+end;
+
+procedure TuiSession.Render(ABuf: TBuffer);
+begin
+  { 帧装配单源见 session.view（FrameRender 纯装配；布局+落账+段顺序，
+    段绘制经五回调注入，与旧内联一致）。 }
+  SessionViewFrameRender(ABuf, ABuf.Width, ABuf.Height, FState.PanelsVisible,
+    FEditor.LineCount, FViewport, FScroll, FModel, FRenderer, FUnseen,
+    FState.View, FFollow, @FrameNavCb, @FrameViewportCb, @FrameScrollCb,
+    @FramePanelsCb, @FrameOverlaysCb);
 end;
 
 { ── 快照派生纯函数单源见 code888.tui.session.derive ── }
