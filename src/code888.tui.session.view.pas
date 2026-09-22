@@ -517,10 +517,41 @@ procedure SessionViewHoverHighlight(ABuf: TBuffer; const AScroll: TRect;
 procedure SessionViewHoverStrip(ABuf: TBuffer; const AScroll: TRect;
   var AHover: TSessionHover; const AModel: TSessionModel;
   ARenderer: TSessionRenderer; ARow0: Int64; AViewH: Integer);
+type
+  { 导航环 tick 绘制元组（调用方 NavTickCell 现算 LDX/LDY 后传入；
+    view 只做字形+样式装配与落格，不碰 tree.nav）。 }
+  TNavTickCellRec = record
+    State: TSessionReqState;
+    Hot: Boolean;
+    DX: Integer;
+    DY: Integer;
+  end;
+
 { mermaid 节点 hover 全量重写（与 ApplyNodeHoverHighlight 旧内联一致）。 }
 procedure SessionViewNodeHover(ABuf: TBuffer; const AScroll: TRect;
   const AHover: TSessionHover; const AModel: TSessionModel;
   ARenderer: TSessionRenderer; ARow0: Int64; AViewH: Integer);
+{ 导航环 overlay（与 PaintNavRing 旧内联一致；
+  ACells 现算 LDX/LDY 由调用方 NavTickCell 注入——view 不直引 tree.nav）。 }
+procedure SessionViewNavRingPaint(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const ANav: TSessionNavRing; const ACells: array of TNavTickCellRec;
+  const ATheme: TSessionTheme);
+{ 视口内容整块绘制（折叠 spans + 跟随收敛 + 渲染器 + 未读指示 +
+  hover 双后置 + 导航环；与 RenderViewport 旧内联一致；
+  AFollow/AUnseen/AHover var 参回写 ChromeRows/Slack/BtnRow 等帧记账；
+  ATurnActive 由调用方 TuiTurnActive 注入；ACells 由调用方 NavTickCell
+  现算后传入，导航环绘制内聚 NavRingPaint）。 }
+procedure SessionViewViewportRender(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const AView: TTuiViewState; var AFollow: TSessionFollowAnchor;
+  const ATree: TSessionResponseTree; const ANavRoots: array of TSessionReqState;
+  ATurnActive: Boolean; const AModel: TSessionModel;
+  ARenderer: TSessionRenderer; const AFoldExpanded: array of Int64;
+  const AFoldTree: array of string; const ASel: TSessionSelection;
+  var AUnseen: TSessionUnseen; var AHover: TSessionHover;
+  const ASpans: TTuiLinkOverlay; const ACells: array of TNavTickCellRec;
+  const ANav: TSessionNavRing;
+  AViewH, AViewTop: Integer;
+  AImagePixels: Boolean; const ATheme: TSessionTheme);
 
 implementation
 
@@ -2568,6 +2599,89 @@ begin
           LBlk.MermaidNodeHits[I].NodeIdx = LHoverNode);
       end;
   end;
+end;
+
+procedure SessionViewNavRingPaint(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const ANav: TSessionNavRing; const ACells: array of TNavTickCellRec;
+  const ATheme: TSessionTheme);
+var
+  I: Integer;
+  LGlyph: string;
+  LStyle: TStyle;
+begin
+  if not ANav.Visible then
+    Exit;
+  for I := 0 to System.Length(ACells) - 1 do
+  begin
+    SessionViewNavCell(ACells[I].State, ATheme, ACells[I].Hot,
+      LGlyph, LStyle);
+    ABuf.SetString(ANav.Rect.X + ACells[I].DX,
+      ALayout.Scrollback.Y + ANav.Rect.Y + ACells[I].DY, LGlyph, LStyle);
+  end;
+end;
+
+procedure SessionViewViewportRender(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const AView: TTuiViewState; var AFollow: TSessionFollowAnchor;
+  const ATree: TSessionResponseTree; const ANavRoots: array of TSessionReqState;
+  ATurnActive: Boolean; const AModel: TSessionModel;
+  ARenderer: TSessionRenderer; const AFoldExpanded: array of Int64;
+  const AFoldTree: array of string; const ASel: TSessionSelection;
+  var AUnseen: TSessionUnseen; var AHover: TSessionHover;
+  const ASpans: TTuiLinkOverlay; const ACells: array of TNavTickCellRec;
+  const ANav: TSessionNavRing;
+  AViewH, AViewTop: Integer;
+  AImagePixels: Boolean; const ATheme: TSessionTheme);
+var
+  LFold: TSessionFoldOptions;
+  LW: Integer;
+  LSpans: array of TTreeFoldSpan;
+  LRow0: Int64;
+  LShort, LStep, LI: Integer;
+  LRow0b: Int64;
+begin
+  LFold := SessionViewFoldOptions(AFoldExpanded);
+  if System.Length(ATree.Nodes) > 0 then
+  begin
+    LW := ALayout.Scrollback.Width - 8;
+    if LW < 16 then
+      LW := 16;
+    LSpans := SessionViewTreeFoldSpans(ATree, AFoldTree,
+      ANavRoots, ATurnActive, LW);
+    AFollow.ChromeRows := SessionViewChromeRows(LSpans);
+    LFold.TreeSpans := LSpans;
+  end
+  else
+    AFollow.ChromeRows := 0;
+  SessionFollowNewGen(AFollow, AModel.Generation, AFollow.ChromeRows <> 0);
+  LRow0 := SessionViewRow0(AModel.TotalRows, AFollow.ChromeRows,
+    AFollow.Slack, ALayout.Scrollback.Height, AView);
+  if SessionViewIsFollow(AView) then
+    for LI := 1 to 3 do
+    begin
+      LShort := ARenderer.MeasureViewShortfall(AModel, LRow0, LFold,
+        ALayout.Scrollback.Height);
+      if (LShort <= 0) or (LRow0 <= 0) then
+        Break;
+      LStep := SessionFollowConvergeStep(LShort, LRow0);
+      LRow0 := LRow0 - LStep;
+      AFollow.Slack := AFollow.Slack + LStep;
+    end;
+  ARenderer.Render(AModel, LRow0, ABuf,
+    DefaultRenderTheme(ATheme), LFold, ASel, ALayout.Scrollback.Height,
+    ALayout.Scrollback.Y, AImagePixels);
+  SessionUnseenNoteRender(AUnseen, SessionViewIsFollow(AView),
+    AModel.TotalRows);
+  if (not SessionViewIsFollow(AView)) and (AUnseen.Unseen > 0) then
+    ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
+      SessionViewUnseenText(AUnseen.Unseen),
+      ThemeStyleFocus(ATheme));
+  LRow0b := SessionViewRow0(AModel.TotalRows, AFollow.ChromeRows,
+    AFollow.Slack, AViewH, AView);
+  SessionViewHoverHighlight(ABuf, ALayout.Scrollback, AHover, AModel,
+    ARenderer, LRow0b, AViewH);
+  SessionViewNodeHover(ABuf, ALayout.Scrollback, AHover, AModel,
+    ARenderer, LRow0b, AViewH);
+  SessionViewNavRingPaint(ABuf, ALayout, ANav, ACells, ATheme);
 end;
 
 end.

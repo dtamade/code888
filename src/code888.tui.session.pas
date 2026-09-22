@@ -3299,23 +3299,27 @@ end;
 { D3：环 overlay（Render + hover 高亮之后；12 tick 各 1 格，当前加粗） }
 procedure TuiSession.PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
-  I, LDX, LDY: Integer;
-  LGlyph: string;
-  LStyle: TStyle;
+  LCells: array of TNavTickCellRec;
+  LI, LDX, LDY: Integer;
 begin
-  if not FNav.Visible then
-    Exit;
-  for I := 0 to System.Length(FNav.Ticks) - 1 do
-  begin
-    if not NavTickCell(I, System.Length(FNav.Ticks), LDX, LDY) then
-      Continue;
-    { 字形+样式单源见 session.view（NavCell 纯装配：字形恒代表终态，
-      当前/hover 只加粗）。 }
-    SessionViewNavCell(FNav.Ticks[I].State, FTheme,
-      (I = FNav.Current) or (I = FNav.HoverTick), LGlyph, LStyle);
-    ABuf.SetString(FNav.Rect.X + LDX,
-      ALayout.Scrollback.Y + FNav.Rect.Y + LDY, LGlyph, LStyle);
-  end;
+  { 整块单源见 session.view（NavRingPaint 纯编排；与旧内联一致）。 }
+  System.SetLength(LCells, System.Length(FNav.Ticks));
+  for LI := 0 to System.Length(FNav.Ticks) - 1 do
+    if NavTickCell(LI, System.Length(FNav.Ticks), LDX, LDY) then
+    begin
+      LCells[LI].State := FNav.Ticks[LI].State;
+      LCells[LI].Hot := (LI = FNav.Current) or (LI = FNav.HoverTick);
+      LCells[LI].DX := LDX;
+      LCells[LI].DY := LDY;
+    end
+    else
+    begin
+      LCells[LI].State := FNav.Ticks[LI].State;
+      LCells[LI].Hot := False;
+      LCells[LI].DX := -1;
+      LCells[LI].DY := -1;
+    end;
+  SessionViewNavRingPaint(ABuf, ALayout, FNav, LCells, FTheme);
 end;
 
 { D3：视口坐标 → tick（鼠标同系：X=buffer 列，Y=视口行；-1 未命中）。
@@ -3349,67 +3353,32 @@ end;
 
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
-  LFold: TSessionFoldOptions;
-  LW: Integer;
-  LSpans: array of TTreeFoldSpan;
-  LRow0: Int64;
-  LShort, LStep, LI: Integer;
+  LCells: array of TNavTickCellRec;
+  LI, LDX, LDY: Integer;
 begin
-  { 折叠选项单源见 session.view（FoldOptions 纯构造）。 }
-  LFold := SessionViewFoldOptions(FState.Fold.Expanded);
-  { S22 树级折叠 + S46 请求窗：全根 spans（折叠根走摘要行，既有路径；
-    展开根走边框；零块根永不展框）。纯派生，不动模型。 }
-  if System.Length(FTree.Nodes) > 0 then
-  begin
-    { 全根 spans 单源见 session.view（TreeFoldSpans 纯构造：摘要/折叠/终态）；
-      终态缓存本帧 Render 先填（UpdateNavRing），此处同读。 }
-    LW := ALayout.Scrollback.Width - 8;
-    if LW < 16 then
-      LW := 16;
-    LSpans := SessionViewTreeFoldSpans(FTree, FState.Fold.Tree,
-      FNav.RootStates, TuiTurnActive(FState.Status.State), LW);
-    { 边框行配对计数单源见 session.view（ChromeRows 纯函数：未折叠根 ×2）。 }
-    FFollow.ChromeRows := SessionViewChromeRows(LSpans);
-    LFold.TreeSpans := LSpans;
-  end
-  else
-    FFollow.ChromeRows := 0;
-  { S46 P0-1 跟随收敛：2E 是高估（R1 舍顶/窄屏裁剪致实际边框少），锚点
-    过头 → 尾部悬空白行。短缺 = 走到模型尾的信号：回扣锚点，至多 3 轮
-    （多窗连跳一次收敛），最后只画一次（同 buffer 多次重绘留残边）。
-    世代切换/无边框 → 余量清零（单源见 session.state NewGen 纯面）。 }
-  SessionFollowNewGen(FFollow, FModel.Generation, FFollow.ChromeRows <> 0);
-  LRow0 := ViewRow0(ALayout.Scrollback.Height);
-  if SessionViewIsFollow(FState.View) then
-    for LI := 1 to 3 do
+  { tick 绘制元组现算（NavTickCell 纯几何；view 不直引 tree.nav）。 }
+  System.SetLength(LCells, System.Length(FNav.Ticks));
+  for LI := 0 to System.Length(FNav.Ticks) - 1 do
+    if NavTickCell(LI, System.Length(FNav.Ticks), LDX, LDY) then
     begin
-      LShort := FRenderer.MeasureViewShortfall(FModel, LRow0, LFold,
-        ALayout.Scrollback.Height);
-      if (LShort <= 0) or (LRow0 <= 0) then
-        Break;
-      { 收敛步单源见 session.state（ConvergeStep 纯函数：短缺钳制不越头）。 }
-      LStep := SessionFollowConvergeStep(LShort, LRow0);
-      LRow0 := LRow0 - LStep;
-      FFollow.Slack := FFollow.Slack + LStep;
+      LCells[LI].State := FNav.Ticks[LI].State;
+      LCells[LI].Hot := (LI = FNav.Current) or (LI = FNav.HoverTick);
+      LCells[LI].DX := LDX;
+      LCells[LI].DY := LDY;
+    end
+    else
+    begin
+      LCells[LI].State := FNav.Ticks[LI].State;
+      LCells[LI].Hot := False;
+      LCells[LI].DX := -1;
+      LCells[LI].DY := -1;
     end;
-  FRenderer.Render(FModel, LRow0, ABuf,
-    DefaultRenderTheme(FTheme), LFold, FSelection, ALayout.Scrollback.Height,
-    ALayout.Scrollback.Y, FImagePixels);
-  { 新内容指示（UX §1.3）：非跟随且有未读行 → 视口顶行 ▼ N new；
-    t17b 经 view 转接面；动画开关与指示无关（静态降级仍需提示）。 }
-  { 新内容指示单源见 session.view（UnseenText 纯函数；空串不写行）。 }
-  if (not SessionViewIsFollow(FState.View)) and (FUnseen.Unseen > 0) then
-    ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
-      SessionViewUnseenText(FUnseen.Unseen),
-      ThemeStyleFocus(FTheme));
-  { 刀 44：hover 高亮后置（Render 之后——不改文本只改样式，
-    diff 按 cell 比对自然出补丁；滚动后位置不再命中 → 高亮消失） }
-  ApplyHoverHighlight(ABuf, ALayout);
-  { 刀 47：mermaid 节点 hover 后置（同律；全量重写节点 span，
-    剥/加对称自愈） }
-  ApplyNodeHoverHighlight(ABuf, ALayout);
-  { D3：全局圈 overlay 最上（滚动区内；盖内容格，显隐跃迁已清缓存） }
-  PaintNavRing(ABuf, ALayout);
+  { 整块单源见 session.view（ViewportRender 纯编排；与旧内联一致）。 }
+  SessionViewViewportRender(ABuf, ALayout, FState.View, FFollow, FTree,
+    FNav.RootStates, TuiTurnActive(FState.Status.State), FModel, FRenderer,
+    FState.Fold.Expanded, FState.Fold.Tree, FSelection, FUnseen, FHover,
+    FLinkSpans, LCells, FNav, FViewport.H, FViewport.Top, FImagePixels,
+    FTheme);
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
