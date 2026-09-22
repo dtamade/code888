@@ -1444,18 +1444,23 @@ begin
     if TryJsonStrField(Source, 'url', UrlField) and (UrlField <> '') then
       Source := UrlField;
   end;
-  Ep := NetEndpointFromInput(Source);
+  { 双门同语义：放行判定复用 FetchUrlAllowed（deny→档位→allowlist，
+    http/https 限定 + full-access 显式放行），与工具入口门同一三道闸；
+    拒因按同一顺序具名。 }
+  Ep := FetchHostFromUrl(Source);
   if Ep.Host = '' then
-    Result := Denied(Spec, 'Net', 'empty or unparseable host')
+    Result := Denied(Spec, 'Net', 'empty or unparseable host (http/https only)')
   else
   begin
     EpStr := NetEndpointToStr(Ep);
-    if CheckNetDenylist(Source, Ctx.NetDenylist) then
+    if FetchUrlAllowed(Source, Ctx) then
+      Result := AllowedOk
+    else if CheckNetDenylist(Source, Ctx.NetDenylist) then
       Result := Denied(Spec, 'Net', 'endpoint in denylist: ' + EpStr)
-    else if not CheckNetAllowlist(Source, Ctx.NetAllowlist) then
-      Result := Denied(Spec, 'Net', 'endpoint not in allowlist: ' + EpStr)
+    else if Ctx.Profile = ppReadOnly then
+      Result := Denied(Spec, 'Net', 'profile read-only')
     else
-      Result := AllowedOk;
+      Result := Denied(Spec, 'Net', 'endpoint not in allowlist: ' + EpStr);
   end;
 end;
 

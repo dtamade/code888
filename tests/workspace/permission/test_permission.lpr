@@ -1344,6 +1344,36 @@ begin
   CheckFalse(Dec.Allowed, 'workspace net allowlist miss');
 end;
 
+procedure TestProfileFullAccessNetBypass;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { full-access：Net 免 allowlist（与工具入口门 FetchUrlAllowed 同语义） }
+  Spec := MakeSpec('FetchUrl', pcNet, 'https://anything.example/x');
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppFullAccess;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'full-access net bypasses allowlist');
+end;
+
+procedure TestProfileNetNonHttpRefused;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  { 非 http/https scheme：Decide 与入口门同拒（ftp 不得放行） }
+  Spec := MakeSpec('FetchUrl', pcNet, 'ftp://example.com/x');
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppWorkspace;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'non-http scheme refused despite allowlist');
+end;
+
 procedure TestProfileWorkspaceMetaNoConfirm;
 var
   Spec: TToolSpec;
@@ -2126,6 +2156,8 @@ begin
   T.Test('Profile full-access write root-wide', @TestProfileFullAccessWriteRootWide);
   T.Test('Profile full-access still protects metadata', @TestProfileFullAccessStillProtectsMetadata);
   T.Test('Profile full-access exec allowlisted', @TestProfileFullAccessExecWhiteListed);
+  T.Test('Profile full-access net bypass', @TestProfileFullAccessNetBypass);
+  T.Test('Profile net non-http refused', @TestProfileNetNonHttpRefused);
   T.Test('Profile allow override beats read-only', @TestProfileAllowOverrideBeatsReadOnly);
   T.Test('Git command risk matrix (D-Deep8)', @TestGitCommandRisk);
   T.Test('Git command info -C target (D-Deep8)', @TestGitCommandInfo);
