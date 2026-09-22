@@ -22,6 +22,7 @@ uses
   code888.server.conn,
   code888.server.ide,
   code888.server.commands,
+  code888.server.agent.documents,
   code888.session.export,
   code888.version,
   code888.hooks,
@@ -52,11 +53,10 @@ type
   { 池内实例不透明句柄：FEntries 下标，经私有访问器操作，禁外部直改 }
   TAgentEntryHandle = Integer;
 
-  { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义） }
-  TOpenDocument = record
-    Uri: string;
-    Text: string;
-  end;
+  { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义）。
+    K5b：存储搬运至 agent.documents facet（TAgentDocStore）；此处类型别名
+    保兼容，字段由 FDocStore 持有。 }
+  TOpenDocument = code888.server.agent.documents.TAgentOpenDocument;
 
 { M12 S10: 注入预算——单文件截断 + 次 turn 总预算（对照 tools 50KB；单源 CODE888_INJECT_*） }
 const
@@ -94,8 +94,9 @@ type
       调用），不持锁做长 IO。 }
     FTableMut: INativeMutex;
     FEntries: array of TAgentEntry;
-    FOpenDocs: array of TOpenDocument;
-    { Wave 4 刀 16：IDE 上下文（最近一次推送；server 级，与 FOpenDocs 同锁；
+    { K5b：文档存储（facet 持有；锁经 IAgentDocLock 回调供给 FTableMut） }
+    FDocStore: TAgentDocStore;
+    { Wave 4 刀 16：IDE 上下文（最近一次推送；server 级，与文档存储同锁；
       P2 刀 16 起经 BuildIdeInjectedText 消费注入 turn） }
     FIdeContext: TIdeContext;
     { M12 后置刀: 鉴权 token（空 = 不鉴权，仅测试/内部直连）+ 已鉴权标记。
@@ -191,7 +192,7 @@ type
       const Ent: TAgentEntryHandle; const BaseText: string;
       out Injected: Integer): string;
     { P2（surpass-final §5 刀 16）：IDE 上下文注入（最近一次推送快照，server 级；
-      空上下文零拷贝；与 FOpenDocs 同锁；选择区+标签页行协议，条目 capped） }
+      空上下文零拷贝；与文档存储同锁；选择区+标签页行协议，条目 capped） }
     function BuildIdeInjectedText(const BaseText: string;
       out IdeInjected: Integer): string;
     function HandleTurnRun(const AMsg: TJsonRpcMessage;
@@ -408,44 +409,55 @@ begin
       Exit(True);
 end;
 
+type
+  { K5b doc lock adapter }
+  TAgentDocTableLock = class(TInterfacedObject, IAgentDocLock)
+  private
+    FMut: INativeMutex;
+  public
+    constructor Create(AMut: INativeMutex);
+    procedure Acquire;
+    procedure Release;
+  end;
+
+constructor TAgentDocTableLock.Create(AMut: INativeMutex);
+begin
+  inherited Create;
+  FMut := AMut;
+end;
+
+procedure TAgentDocTableLock.Acquire;
+begin
+  FMut.Acquire;
+end;
+
+procedure TAgentDocTableLock.Release;
+begin
+  FMut.Release;
+end;
+
 function TAgentServer.FindDocUnlocked(const AUri: string): Integer;
 var
+  Snap: TAgentOpenDocumentArray;
   I: Integer;
 begin
-  for I := 0 to High(FOpenDocs) do
-    if FOpenDocs[I].Uri = AUri then
+  { 仅存测试/兼容路径：快照读（facet 快照带锁，结果与锁内遍历一致） }
+  Snap := FDocStore.Snapshot;
+  for I := 0 to High(Snap) do
+    if Snap[I].Uri = AUri then
       Exit(I);
   Result := -1;
 end;
 
 function TAgentServer.FindDoc(const AUri: string): Integer;
 begin
-  FTableMut.Acquire;
-  try
-    Result := FindDocUnlocked(AUri);
-  finally
-    FTableMut.Release;
-  end;
+  Result := FDocStore.FindDoc(AUri);
 end;
 
 procedure TAgentServer.RegisterDocument(const AUri, AText: string);
-var
-  N: Integer;
 begin
-  { P9: 表锁内写——turn（池线程）files 注入并发读 FOpenDocs }
-  FTableMut.Acquire;
-  try
-    N := FindDocUnlocked(AUri);
-    if N < 0 then
-    begin
-      N := Length(FOpenDocs);
-      SetLength(FOpenDocs, N + 1);
-      FOpenDocs[N].Uri := AUri;
-    end;
-    FOpenDocs[N].Text := AText;
-  finally
-    FTableMut.Release;
-  end;
+  { P9: 表锁内写——turn（池线程）files 注入并发读（锁在 facet 内） }
+  FDocStore.RegisterDocument(AUri, AText);
 end;
 
 procedure TAgentServer.UpdateDocument(const AUri, AText: string);
@@ -454,42 +466,20 @@ begin
 end;
 
 procedure TAgentServer.RemoveDocument(const AUri: string);
-var
-  I, N: Integer;
 begin
-  FTableMut.Acquire;
-  try
-    N := FindDocUnlocked(AUri);
-    if N < 0 then
-      Exit;
-    for I := N to High(FOpenDocs) - 1 do
-      FOpenDocs[I] := FOpenDocs[I + 1];
-    SetLength(FOpenDocs, Length(FOpenDocs) - 1);
-  finally
-    FTableMut.Release;
-  end;
+  FDocStore.RemoveDocument(AUri);
 end;
 
 { P9: 锁内重读打开文档文本——FindDoc 探测与使用之间 didClose 可能已移除该文档；
-  turn（池线程）注入场景必须锁内复制文本（字符串引用计数安全）}
+  turn（池线程）注入场景必须锁内复制文本（字符串引用计数安全，锁在 facet 内）}
 function TAgentServer.GetOpenDocText(const AUri: string; out AText: string): Boolean;
-var
-  N: Integer;
 begin
-  FTableMut.Acquire;
-  try
-    N := FindDocUnlocked(AUri);
-    Result := N >= 0;
-    if Result then
-      AText := FOpenDocs[N].Text;
-  finally
-    FTableMut.Release;
-  end;
+  Result := FDocStore.GetOpenDocText(AUri, AText);
 end;
 
 function TAgentServer.DocumentCount: Integer;
 begin
-  Result := Length(FOpenDocs);
+  Result := FDocStore.DocumentCount;
 end;
 
 { M12 S10: 单文件截断——超限保留头部 + 截断标记（对齐 tools 格式） }
@@ -521,6 +511,7 @@ begin
   FInFlightMut := Mutex;
   FInFlightCond := CondVar;
   FTableMut := Mutex;
+  FDocStore := TAgentDocStore.Create(TAgentDocTableLock.Create(FTableMut));
   FToolsEnabled := False;
   FProviderOverride := nil;
   SetLength(FEntries, 0);
@@ -660,6 +651,7 @@ begin
   if GAgentNotifier = Self then
     GAgentNotifier := nil;
   SetLength(FEntries, 0);
+  FDocStore.Free;
   inherited Destroy;
 end;
 
@@ -1290,6 +1282,7 @@ function TAgentServer.HandleDocuments(const AMsg: TJsonRpcMessage;
 var
   B: IJsonBuilder;
   I: Integer;
+  DocsSnap: TAgentOpenDocumentArray;
 begin
   Result := False;
   if AMsg.Method <> 'code888/documents' then
@@ -1299,19 +1292,15 @@ begin
   B.BeginObject;
   B.Key('documents');
   B.BeginArray;
-  FTableMut.Acquire;
-  try
-    for I := 0 to High(FOpenDocs) do
-    begin
-      B.BeginObject;
-      B.Key('uri');
-      B.Str(FOpenDocs[I].Uri);
-      B.Key('length');
-      B.Int(Length(FOpenDocs[I].Text));
-      B.EndObject;
-    end;
-  finally
-    FTableMut.Release;
+  DocsSnap := FDocStore.Snapshot;
+  for I := 0 to High(DocsSnap) do
+  begin
+    B.BeginObject;
+    B.Key('uri');
+    B.Str(DocsSnap[I].Uri);
+    B.Key('length');
+    B.Int(Length(DocsSnap[I].Text));
+    B.EndObject;
   end;
   B.EndArray;
   B.EndObject;
@@ -1358,7 +1347,7 @@ begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse);
     Exit;
   end;
-  { server 级最近推送（FOpenDocs 同锁；消费注入 turn 后移） }
+  { server 级最近推送（文档存储同锁；消费注入 turn 后移） }
   FTableMut.Acquire;
   try
     FIdeContext := Ctx;
@@ -1867,7 +1856,7 @@ var
 begin
   IdeInjected := 0;
   Result := BaseText;
-  { 与 FOpenDocs 同锁快照（推送与 turn 并发时不读半截） }
+  { 与文档存储同锁快照（推送与 turn 并发时不读半截） }
   FTableMut.Acquire;
   try
     Ctx := FIdeContext;

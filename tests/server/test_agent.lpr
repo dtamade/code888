@@ -25,6 +25,7 @@ uses
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
+  code888.server.agent.documents,
   code888.server.gate,
   code888.server.conn,
   code888.server.schema,
@@ -933,6 +934,68 @@ begin
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'bad didOpen ignored, no crash');
   CheckFalse(Pos('no uri', D.Msg.Result) > 0, 'uri-less didOpen not registered');
   CheckTrue(Pos('file:///z.pas', D.Msg.Result) > 0, 'baseline document intact');
+end;
+
+{ K5b：facet 存储直测（经真实 TAgentDocStore + 表锁适配；搬运零行为，
+  注册/更新/删除/快照语义与搬运前一致）。 }
+type
+  TK5bDocLock = class(TInterfacedObject, IAgentDocLock)
+  private
+    FMut: INativeMutex;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Acquire;
+    procedure Release;
+  end;
+
+constructor TK5bDocLock.Create;
+begin
+  inherited Create;
+  FMut := Mutex;
+end;
+
+destructor TK5bDocLock.Destroy;
+begin
+  inherited Destroy;
+end;
+
+procedure TK5bDocLock.Acquire;
+begin
+  FMut.Acquire;
+end;
+
+procedure TK5bDocLock.Release;
+begin
+  FMut.Release;
+end;
+
+procedure TestK5bFacetDocStore;
+var
+  Lock: IAgentDocLock;
+  Store: TAgentDocStore;
+  Snap: TAgentOpenDocumentArray;
+  Txt: string;
+begin
+  Lock := TK5bDocLock.Create;
+  Store := TAgentDocStore.Create(Lock);
+  try
+    Store.RegisterDocument('file:///a.pas', 'unit A;');
+    Store.RegisterDocument('file:///b.pas', 'x');
+    CheckEqual(Int64(2), Int64(Store.DocumentCount), 'two docs');
+    Store.UpdateDocument('file:///b.pas', 'xyzzy');
+    CheckTrue(Store.GetOpenDocText('file:///b.pas', Txt), 'found');
+    CheckEqual('xyzzy', Txt, 'updated text');
+    CheckEqual(0, Store.FindDoc('file:///a.pas'), 'find first');
+    Store.RemoveDocument('file:///a.pas');
+    CheckEqual(Int64(1), Int64(Store.DocumentCount), 'one left');
+    Snap := Store.Snapshot;
+    CheckEqual(Int64(1), Int64(Length(Snap)), 'snap one');
+    CheckEqual('file:///b.pas', Snap[0].Uri, 'snap uri');
+    CheckFalse(Store.GetOpenDocText('file:///gone', Txt), 'missing false');
+  finally
+    Store.Free;
+  end;
 end;
 
 procedure TestTurnInjectsOpenDocuments;
@@ -2844,6 +2907,7 @@ begin
   T.Test('didOpen registers document (M12 S7)', @TestDidOpenRegistersDocument);
   T.Test('didChange/didClose update+remove (M12 S7)', @TestDidChangeAndDidClose);
   T.Test('bad didOpen uri ignored (M12 S7)', @TestDidOpenBadUriIgnored);
+  T.Test('K5b facet doc store roundtrip', @TestK5bFacetDocStore);
   T.Test('turn/cancel unknown session (M12 S6)', @TestTurnCancelUnknownSession);
   T.Test('turn/cancel sets state (M12 S6)', @TestTurnCancelSetsState);
   T.Test('turn/cancel idempotent (M12 S6)', @TestTurnCancelIdempotent);
