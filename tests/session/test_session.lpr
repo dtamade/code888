@@ -3763,6 +3763,111 @@ begin
   CheckTrue(Pos('disabled', Err) > 0, 'link reason surfaces');
 end;
 
+procedure TestAtomicMetaRoundtrip;
+var
+  Home: string;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+  Entries: TDirEntryArray;
+  I, Files: Integer;
+begin
+  Home := GetTempDir + 'code888-atomic1-' + IntToStr(GetTickCount64);
+  S := CreatePersistedSession(Home, '/ws/atomic', 'a1');
+  try
+    S.Title := 'first';
+    S.Title := 'second';
+    CheckTrue(TryMetaFromJSON(ReadFileText(PathJoin2(S.PersistDir, 'meta.json')),
+      M, Err), 'meta parses: ' + Err);
+    CheckEqual('second', M.Title, 'latest title durable');
+    CheckEqual('a1', M.Id, 'id durable');
+    Entries := ReadDir(S.PersistDir);
+    Files := 0;
+    for I := 0 to High(Entries) do
+      if not Entries[I].IsDir then
+      begin
+        Inc(Files);
+        CheckEqual('meta.json', Entries[I].Name, 'no tmp residue');
+      end;
+    CheckEqual(Int64(1), Int64(Files), 'only meta.json');
+  finally
+    S.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestAtomicForkBytesEqual;
+var
+  Home: string;
+  Src, Forked: TSession;
+  SrcEvents, ForkEvents: string;
+begin
+  Home := GetTempDir + 'code888-atomic2-' + IntToStr(GetTickCount64);
+  Src := TSession.Create('src', '/proj/a');
+  Src.EnablePersist(Home, '');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'hi'), 'unit');
+  Src.RecordMessage(MakeTextMessage('m2', mrAssistant, 'yo'), 'unit');
+  Src.SaveMeta;
+  SrcEvents := ReadFileText(PathJoin2(Src.PersistDir, 'events.jsonl'));
+  Src.Free;
+  Forked := ForkSession(Home, 'src', 'm2');
+  try
+    ForkEvents := ReadFileText(PathJoin2(Forked.PersistDir, 'events.jsonl'));
+    CheckEqual(SrcEvents, ForkEvents, 'fork bytes identical');
+    CheckEqual(Int64(2), Int64(Forked.MessageCount), 'fork msgs');
+  finally
+    Forked.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestAtomicFailureKeepsOld;
+var
+  Home, Dir: string;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+  Raised: Boolean;
+begin
+  Home := GetTempDir + 'code888-atomic3-' + IntToStr(GetTickCount64);
+  S := CreatePersistedSession(Home, '/ws/atomic3', 'a3');
+  S.Title := 'good';
+  Dir := S.PersistDir;
+  try
+    Chmod(Dir, TFilePermission(PermOwnerRead or PermOwnerExec));
+  except
+  end;
+  Raised := False;
+  try
+    S.Title := 'bad';
+  except
+    on E: ESessionOpFailed do
+    begin
+      Raised := True;
+      CheckTrue(Length(E.RecoveryHint) > 0, 'recovery');
+    end;
+  end;
+  try
+    Chmod(Dir, PermDirDefault);
+  except
+  end;
+  CheckTrue(Raised, 'readonly meta save fails');
+  CheckTrue(TryMetaFromJSON(ReadFileText(PathJoin2(Dir, 'meta.json')),
+    M, Err), 'old meta intact: ' + Err);
+  CheckEqual('good', M.Title, 'old title kept');
+  S.Free;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
@@ -3860,6 +3965,9 @@ begin
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('export share tri-state (k18)', @TestExportShareModes);
+  T.Test('K1 atomic meta roundtrip', @TestAtomicMetaRoundtrip);
+  T.Test('K1 atomic fork bytes equal', @TestAtomicForkBytesEqual);
+  T.Test('K1 atomic failure keeps old', @TestAtomicFailureKeepsOld);
   if not T.Run then
     Halt(1);
 end.

@@ -1318,7 +1318,9 @@ begin
     M.ParentSessionId := FParentSessionId;
     M.ProjectId := FProjectId;
     try
-      WriteFileText(MetaPath, MetaToJSON(M));
+      { K1 原子化：WriteAtomic 经临时文件 + rename，崩溃不断半写；
+        与 worktree.store S25 / runtimeport.cells 同范式 }
+      WriteAtomic(MetaPath, StringToUTF8Bytes(MetaToJSON(M)), PermDefault);
     except
       on E: ECore do
         raise ESessionOpFailed.CreateEx(
@@ -1702,7 +1704,9 @@ begin
     Forked := TSession.Create(NewId, Src.Root);
     Forked.EnablePersist(AHome, Src.WorkspaceKey);
     try
-      WriteFileText(PathJoin2(Forked.PersistDir, 'events.jsonl'), Body);
+      { K1 原子化：fork 全量拷贝同样经 WriteAtomic，半写不污染目标会话 }
+      WriteAtomic(PathJoin2(Forked.PersistDir, 'events.jsonl'),
+        StringToUTF8Bytes(Body), PermDefault);
       Forked.SaveMeta;
     finally
       Forked.Free;
@@ -1838,7 +1842,9 @@ begin
     Exit(True);
   M.Title := ANewTitle;
   try
-    WriteFileText(PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'meta.json'), MetaToJSON(M));
+    { K1 原子化：重命名改标题同样经 WriteAtomic，与 SaveMeta 同保证 }
+    WriteAtomic(PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'meta.json'),
+      StringToUTF8Bytes(MetaToJSON(M)), PermDefault);
   except
     on E: ECore do
       Exit(False);

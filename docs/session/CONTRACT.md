@@ -167,7 +167,8 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - **Append-only** 写 `events.jsonl`；Open(append)+Write+**IFile.Sync**（尽力耐久，对标 grok）；写失败 → `ESessionOpFailed` + recovery  
 - **禁止**就地改写历史行；压缩 = `meta_compacted` Event（D7）  
 - **Compact 存活 Load**：`RebuildMessagesFromEvents` 遇 `meta_compacted` 按 payload `kept` **截断消息轨后缀**；jsonl 全量保留；**多轮 compact + 压缩后续写** 链式 fold  
-- **AppendEvent / RecordMessage 耐久后刷 meta**：`event_count` / `message_count` / `updated_at` / `title` 与 List/FindRecent/`-c` 一致  
+- **AppendEvent / RecordMessage 耐久后刷 meta**：`event_count` / `message_count` / `updated_at` / `title` 与 List/FindRecent/`-c` 一致
+- **meta.json 与 fork 拷贝原子写（K1）**：`SaveMeta` / `RenameSession` / fork `events.jsonl` 全量拷贝一律经 `nextpas.core.fs.WriteAtomic`（临时文件 + rename）；崩溃不断半写，失败抛 `ESessionOpFailed` 且旧文件仍可解析；`events.jsonl` 追加语义不动（append + 批量 Sync）  
 - **Title seed**：`Title` 空时首条 user 文本（≤72）写入；人工 Title 不覆盖（对标 grok `generated_title_if_absent`）  
 - **id 安全**：拒空、`/` `\`、`..`、控制字符（路径穿越）  
 - **Load 后 FSeq**：`FSeq := EventCount`，避免 NextId 与历史碰撞  
