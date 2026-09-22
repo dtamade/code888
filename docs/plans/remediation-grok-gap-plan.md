@@ -121,8 +121,8 @@ K5 God 文件无行为拆分（M13 tui.session → M12 server.agent）——依�
 
 ### K5 God 文件无行为拆分（P2，M13 → M12 顺序）
 
-- K5a `tui.session.pas`（3,703 行，M13 单刀）：只拆不改行为。拆出输入/状态/视图边界（已有 `tui.session.input/state/view` 则收敛，无新语义），事件→投影经 `scrollback.projection` 单源。禁止改 slash/picker/steer 语义。完成标准：主文件职责只剩装配（公开函数清单进 CONTRACT，新单元边界可描述）+ `make test-tui` 全绿 + `python3 scripts/smoke_tui.py` 绿（行数仅参考，不作门槛）。
-- K5b `server.agent.pas`（2,293 行，M12 单刀）：拆传输（conn/transport）与分发（agent/commands），`schema` 冻结不动（FINAL 刀 17）。完成标准：`make test-server && make check-server-e2e` 绿。
+- K5a `tui.session.pas`（M13）：**已由上游 hub 瘦身收口替代执行**（AB1-AB8 + AC1-AC5，hub 4270→3703，ROADMAP §8 2026-09-22 两行，56 套件 1717/0 + bench + smoke 全绿）。本 Plan 不再重复拆 hub；回归由既有 `make test-tui` + `smoke_tui.py` 承担（见最终验收 9）。
+- K5b `server.agent.pas`（M12 单刀，已执行）：文档注册表搬运至 `code888.server.agent.documents`（`TAgentDocStore` + `IAgentDocLock` 回调供给表锁；P9 语义不变；`TOpenDocument` 别名兼容），`schema` 冻结不动（FINAL 刀 17）。完成标准：`make test-server && make check-server-e2e` 绿（含新增 K5b facet roundtrip）。
 
 ## 3. 明确非目标（有依据，不欠账）
 
