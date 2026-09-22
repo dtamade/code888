@@ -536,6 +536,36 @@ procedure SessionViewNodeHover(ABuf: TBuffer; const AScroll: TRect;
 procedure SessionViewNavRingPaint(ABuf: TBuffer; const ALayout: TSessionLayout;
   const ANav: TSessionNavRing; const ACells: array of TNavTickCellRec;
   const ATheme: TSessionTheme);
+{ 鼠标 tick 跳转元组（调用方 FNav.Ticks 现填 FirstPos 后传入；
+  view 不直引 tree.nav tick 记录）。 }
+type
+  TNavTickCellJump = record
+    FirstPos: Integer;
+  end;
+{ 鼠标事件整块装配（与 ApplyMouse 旧内联一致；返回重渲判定；
+  AHover/AView/ANavHover var 参回写 hover 落账/跟随物化/环 tick；
+  ARegion 为调用方复用 out 参；AFx 为调用方 effect 槽；
+  回调注入宿主装配——view 不直引 dispatch/滚动装配，消单元循环）。 }
+type
+  TSessionMouseDownFn = procedure(AX, AY: Integer; ANowMs: Int64) of object;
+  TSessionMouseDragFn = procedure(AX, AY: Integer) of object;
+  TSessionMouseUpFn = procedure(ANowMs: Int64) of object;
+  TSessionTickJumpFn = procedure(ATickPos: Integer) of object;
+  TSessionJumpScrollFn = procedure(ALines: Integer) of object;
+const
+  kMouseWheelLines = CODE888_TUI_SCROLL_WHEEL_LINES;
+
+function SessionViewApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+  AX, AY: Integer; ANowMs: Int64; AViewTop: Integer;
+  var AHover: TSessionHover; const ASpans: TTuiLinkOverlay;
+  var ANavHover: Integer; var AView: TTuiViewState; ATotalRows, AViewH: Integer;
+  AScrollActive: Boolean; const ATrack: TRect;
+  var ARegion: TSessionScrollRegion; var AFx: array of TTuiEffect;
+  ARow0: Int64; const AModel: TSessionModel; ARenderer: TSessionRenderer;
+  const ATicks: array of TNavTickCellJump; ATickAt, ATickJumpPos: Integer;
+  AOnDown: TSessionMouseDownFn; AOnDrag: TSessionMouseDragFn;
+  AOnUp: TSessionMouseUpFn; AOnTickJump: TSessionTickJumpFn;
+  AOnJumpScroll: TSessionJumpScrollFn): Boolean;
 { 视口内容整块绘制（折叠 spans + 跟随收敛 + 渲染器 + 未读指示 +
   hover 双后置 + 导航环；与 RenderViewport 旧内联一致；
   AFollow/AUnseen/AHover var 参回写 ChromeRows/Slack/BtnRow 等帧记账；
@@ -2617,6 +2647,68 @@ begin
       LGlyph, LStyle);
     ABuf.SetString(ANav.Rect.X + ACells[I].DX,
       ALayout.Scrollback.Y + ANav.Rect.Y + ACells[I].DY, LGlyph, LStyle);
+  end;
+end;
+
+function SessionViewApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+  AX, AY: Integer; ANowMs: Int64; AViewTop: Integer;
+  var AHover: TSessionHover; const ASpans: TTuiLinkOverlay;
+  var ANavHover: Integer; var AView: TTuiViewState; ATotalRows, AViewH: Integer;
+  AScrollActive: Boolean; const ATrack: TRect;
+  var ARegion: TSessionScrollRegion; var AFx: array of TTuiEffect;
+  ARow0: Int64; const AModel: TSessionModel; ARenderer: TSessionRenderer;
+  const ATicks: array of TNavTickCellJump; ATickAt, ATickJumpPos: Integer;
+  AOnDown: TSessionMouseDownFn; AOnDrag: TSessionMouseDragFn;
+  AOnUp: TSessionMouseUpFn; AOnTickJump: TSessionTickJumpFn;
+  AOnJumpScroll: TSessionJumpScrollFn): Boolean;
+var
+  LTarget: THoverTarget;
+  LLinkIdx: Integer;
+  LNodeIdx: Integer;
+begin
+  Result := True;
+  AY := AY - AViewTop;
+  if AKind = mkMoved then
+  begin
+    LTarget := SessionViewHoverHit(AModel, ARow0, AViewH, AViewTop,
+      ARenderer, ASpans, AX, AY, LLinkIdx, LNodeIdx);
+    Result := SessionHoverNeedRedraw(AHover, Ord(LTarget), AY,
+      LLinkIdx, LNodeIdx, ATickAt);
+    SessionHoverMove(AHover, Ord(LTarget), AX, AY,
+      LLinkIdx, LNodeIdx, ATickAt);
+    ANavHover := AHover.Nav;
+    Exit;
+  end;
+  if (AKind in [mkScrollUp, mkScrollDown]) and AScrollActive then
+  begin
+    SessionViewWheelAnchor(AView, ATotalRows, AViewH);
+    if AKind = mkScrollUp then
+      AOnJumpScroll(-kMouseWheelLines)
+    else
+      AOnJumpScroll(kMouseWheelLines);
+    Exit;
+  end;
+  if AButton <> mbLeft then
+    Exit;
+  case AKind of
+    mkDown:
+      begin
+        if ATickJumpPos >= 0 then
+        begin
+          AOnTickJump(ATickJumpPos);
+          Exit;
+        end;
+        AOnDown(AX, AY, ANowMs);
+      end;
+    mkDrag:
+      begin
+        AOnDrag(AX, AY);
+      end;
+    mkUp:
+      begin
+        AOnUp(ANowMs);
+      end;
+    mkMoved, mkScrollUp, mkScrollDown: ;
   end;
 end;
 

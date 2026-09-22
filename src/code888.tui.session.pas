@@ -315,6 +315,12 @@ type
     procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
     procedure ApplyMouseDrag(AX, AY: Integer);
     procedure ApplyMouseUp(ANowMs: Int64);
+    { AB7 鼠标分流回调（view ApplyMouse 装配注入；零新语义，纯转发）。 }
+    procedure MouseDownCb(AX, AY: Integer; ANowMs: Int64);
+    procedure MouseDragCb(AX, AY: Integer);
+    procedure MouseUpCb(ANowMs: Int64);
+    procedure MouseTickJumpCb(ATickPos: Integer);
+    procedure MouseJumpScrollCb(ALines: Integer);
     { D3 全局圈：环状态/overlay 绘制/命中/绝对跳根（终态直调 view） }
     procedure UpdateNavRing(const ALayout: TSessionLayout);
     procedure PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -968,106 +974,93 @@ begin
     CopyToClipboard(SelectedText);
 end;
 
+procedure TuiSession.MouseDownCb(AX, AY: Integer; ANowMs: Int64);
+begin
+  ApplyMouseDown(AX, AY, ANowMs);
+end;
+
+procedure TuiSession.MouseDragCb(AX, AY: Integer);
+begin
+  { 拖拽三分支（滑块拖动中 / 选区扩展）旧内联语义内聚此处。 }
+  if FScroll.Drag then
+  begin
+    ApplyScrollDrag(AX, AY);
+    Exit;
+  end;
+  ApplyMouseDrag(AX, AY);
+end;
+
+procedure TuiSession.MouseUpCb(ANowMs: Int64);
+begin
+  FScroll.Drag := False;
+  if FScroll.DragHit <> shNone then
+    Exit;
+  ApplyMouseUp(ANowMs);
+end;
+
+procedure TuiSession.MouseTickJumpCb(ATickPos: Integer);
+var
+  Fx: array[0..3] of TTuiEffect;
+begin
+  JumpToRootPos(ATickPos, Fx);
+end;
+
+procedure TuiSession.MouseJumpScrollCb(ALines: Integer);
+var
+  Fx: array[0..3] of TTuiEffect;
+begin
+  ApplyMsg(TuiMsgScrollBy(ALines), Fx);
+end;
+
 function TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   AX, AY: Integer; ANowMs: Int64): Boolean;
 var
   Fx: array[0..3] of TTuiEffect;
   LRegion: TSessionScrollRegion;
-  LTarget: THoverTarget;
-  LLinkIdx: Integer;
-  LNodeIdx: Integer;
-  LNavTick: Integer;
+  LTickAt, LTickJump: Integer;
+  LTicks: array of TNavTickCellJump;
+  LI: Integer;
 begin
-  { S45 基调：外部输入默认「画面可能已变」→ 返回重渲；mkMoved 例外收紧。 }
-  Result := True;
-  { 刀 45：终端鼠标坐标 = 屏幕绝对（core SGR 1-based → 0-based；滚动区
-    可能不从屏幕行 0 开始——tall TopPad=1）。鼠标管线（选区/拖选/连击/
-    hover/模态单击/滚动条）统一「视口相对 Y」（0 = 滚动区首行）——入口
-    一次性换算，下游零改动。normal 模式 TopPad=0 两者相等（行为不变）。
-    锚 grok app/mouse.rs：事件保持屏幕坐标、命中处按区域 rect 换算
-    （mouse.row - area.y）；code888 单鼠标区域 → 入口单点换算等价更集中。 }
-  AY := AY - FViewport.Top;
-  { 刀 44：mkMoved（纯运动，mbNone）——hover 状态机。
-    命中目标/行变化才返回 True（按钮内移动/空白区移动零重绘，防
-    1003 全运动跟踪的事件风暴）。与 ModalActionAtRow 同源命中测试。
-    刀 46：htLink 增第三条件——同行跨链接移动（目标同、行同、span 变）
-    必须重渲（scan 按 hover 坐标画样式，不重渲则旧链接 bold 滞留）。
-    刀 47：htMermaidNode 增第四条件——同行跨节点移动（目标同、行同、
-    节点变）必须重渲（同 htLink 理由）。 }
-  if AKind = mkMoved then
+  { mkMoved 命中与重渲判定单源见 session.view（ApplyMouse 纯装配）；
+    滚动条/选区/模态分流经回调注入（down/drag/up/tick/scroll 五回调）。 }
+  LTickAt := SessionNavTickAt(FNav, AX, AY - FViewport.Top);
+  if (AKind = mkDown) and (AButton = mbLeft) then
   begin
-    LTarget := HoverHitAt(AX, AY, LLinkIdx, LNodeIdx);
-    LNavTick := CircleTickAt(AX, AY);
-    { 重渲判定/落账单源见 session.state（NeedRedraw/Move 纯面；
-      环 tick 经兼容桥同步——装配 Nav 与环 tick 同源，下一 Phase 合一）。 }
-    Result := SessionHoverNeedRedraw(FHover, Ord(LTarget), AY,
-      LLinkIdx, LNodeIdx, LNavTick);
-    SessionHoverMove(FHover, Ord(LTarget), AX, AY,
-      LLinkIdx, LNodeIdx, LNavTick);
-    FNav.HoverTick := FHover.Nav;
-    Exit;
-  end;
-  { S21 滚轮：仅滚动条活动（可滚）时生效——内容不足一屏保持 follow；
-    follow 先物化 Offset 单源见 session.view（WheelAnchor 纯面）；
-    回底仍走 Ctrl+L }
-  if (AKind in [mkScrollUp, mkScrollDown]) and FScroll.Active then
+    LTickJump := -1;
+    if LTickAt >= 0 then
+      LTickJump := FNav.Ticks[LTickAt].FirstPos;
+  end
+  else
+    LTickJump := -1;
+  System.SetLength(LTicks, 0);
+  if (AKind = mkDown) and (AButton = mbLeft) and ScrollTrackAt(AX, AY - FViewport.Top) then
   begin
-    SessionViewWheelAnchor(FState.View, FModel.TotalRows, FViewport.H);
-    if AKind = mkScrollUp then
-      ApplyMsg(TuiMsgScrollBy(-kScrollWheelLines), Fx)
-    else
-      ApplyMsg(TuiMsgScrollBy(kScrollWheelLines), Fx);
-    Exit;
+    SessionViewScrollRegion(LRegion, FModel.TotalRows, FViewport.H,
+      ViewRow0(FViewport.H));
+    FScroll.DragHit := FScrollCtrl.Hit(LRegion, ScrollbarTrack, AY - FViewport.Top);
+    if FScroll.DragHit = shThumb then
+      FScroll.Drag := True
+    else if FScroll.DragHit = shAbove then
+      ApplyMsg(TuiMsgScrollBy(-FViewport.H), Fx)
+    else if FScroll.DragHit = shBelow then
+      ApplyMsg(TuiMsgScrollBy(FViewport.H), Fx);
+    if FScroll.DragHit <> shNone then
+    begin
+      Result := True;
+      Exit;
+    end;
   end;
-  if AButton <> mbLeft then
-    Exit;
-  case AKind of
-    mkDown:
-      begin
-        { D3：环 tick 单击直达（滚动条/选区/模态之前；单击跳，拖拽仍归
-          选区/滑块——down 只跳不置选，drag 无 FSelActive 自然忽略） }
-        LNavTick := CircleTickAt(AX, AY);
-        if LNavTick >= 0 then
-        begin
-          JumpToRootPos(FNav.Ticks[LNavTick].FirstPos, Fx);
-          Exit;
-        end;
-        { S21 优先级（§3）：滚动条槽位命中 → 滚动语义；消息区 → 选区语义。
-          槽位区装配单源见 session.view（ScrollRegion 纯面）。 }
-        if ScrollTrackAt(AX, AY) then
-        begin
-          SessionViewScrollRegion(LRegion, FModel.TotalRows,
-            FViewport.H, ViewRow0(FViewport.H));
-          FScroll.DragHit := FScrollCtrl.Hit(LRegion, ScrollbarTrack, AY);
-          if FScroll.DragHit = shThumb then
-            FScroll.Drag := True
-          else if FScroll.DragHit = shAbove then
-            ApplyMsg(TuiMsgScrollBy(-FViewport.H), Fx)
-          else if FScroll.DragHit = shBelow then
-            ApplyMsg(TuiMsgScrollBy(FViewport.H), Fx);
-          Exit;
-        end;
-        ApplyMouseDown(AX, AY, ANowMs);
-      end;
-    mkDrag:
-      begin
-        if FScroll.Drag then
-        begin
-          ApplyScrollDrag(AX, AY);
-          Exit;
-        end;
-        ApplyMouseDrag(AX, AY);
-      end;
-    mkUp:
-      begin
-        FScroll.Drag := False;
-        if FScroll.DragHit <> shNone then
-          Exit;
-        ApplyMouseUp(ANowMs);
-      end;
-    mkMoved, mkScrollUp, mkScrollDown: ;
-      { 移动由 hover 路径处理；滚轮在上方 scrollbar/active 分流已处理 }
+  for LI := 0 to System.Length(FNav.Ticks) - 1 do
+  begin
+    System.SetLength(LTicks, LI + 1);
+    LTicks[LI].FirstPos := FNav.Ticks[LI].FirstPos;
   end;
+  Result := SessionViewApplyMouse(AKind, AButton, AX, AY, ANowMs,
+    FViewport.Top, FHover, FLinkSpans, FNav.HoverTick, FState.View,
+    FModel.TotalRows, FViewport.H, FScroll.Active, ScrollbarTrack,
+    LRegion, Fx, ViewRow0(FViewport.H), FModel, FRenderer, LTicks,
+    LTickAt, LTickJump, @MouseDownCb, @MouseDragCb, @MouseUpCb,
+    @MouseTickJumpCb, @MouseJumpScrollCb);
 end;
 
 { 刀 44：hover 命中测试（视口坐标 → 块内 affordance；与 ModalActionAtRow
