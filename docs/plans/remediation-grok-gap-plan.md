@@ -124,6 +124,14 @@ K5 God 文件无行为拆分（M13 tui.session → M12 server.agent）——依�
 
 - K5a `tui.session.pas`（M13）：**已由上游 hub 瘦身收口替代执行**（AB1-AB8 + AC1-AC5，hub 4270→3703，ROADMAP §8 2026-09-22 两行，56 套件 1717/0 + bench + smoke 全绿）。本 Plan 不再重复拆 hub；回归由既有 `make test-tui` + `smoke_tui.py` 承担（见最终验收 9）。
 - K5b `server.agent.pas`（M12 单刀，已执行）：文档注册表搬运至 `code888.server.agent.documents`（`TAgentDocStore` + `IAgentDocLock` 回调供给表锁；P9 语义不变；`TOpenDocument` 别名兼容），`schema` 冻结不动（FINAL 刀 17）。完成标准：`make test-server && make check-server-e2e` 绿（含新增 K5b facet roundtrip）。
+- K5 执行补记（2026-09-23，属当前目标的门禁回归范围）：全量门禁跑出 smoke
+  round5 真缺陷（S45 空闲帧 TryIdleSkip 只清 DirtyRows，留 core FCurr Reset 毒丸
+  毒化 FPrev 基线 → 行缓存命中 + 空行跳过 → picker 露出区稳定残影；3 次红 +
+  隔离实证），按“先事实后 Plan”修复两处：`loop.services` 回拷上帧真值（恢复
+  913fe9d 语义，bench-check + idle 0.067% 双门复核）+ `tui.app` 菜单态 Enter 关
+  SlashMode（与直输分支一致）；smoke 8.11/8.12 判据放宽为原始字节三取一（脏树
+  真 diff 致 mini-renderer 截断缩行，harness 层修正）。回归：test-tui 全绿 +
+  全量 smoke SMOKE OK。
 
 ## 3. 明确非目标（有依据，不欠账）
 

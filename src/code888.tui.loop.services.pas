@@ -216,6 +216,19 @@ begin
     Exit;
   if (FCache.Width <> ABuf.Width) or (FCache.Height <> ABuf.Height) then
     Exit;
+  { S45 基线保护（smoke round5 回归）：空闲跳过仍走 core EndFrame 的
+    FPrev 交换；若留 Reset 毒丸，基线被毒化，后续行跳过（t04 LSame +
+    空行空真）对比毒丸恒等 → overlay 露出区永不下发清除，残影。
+    此处沿用 913fe9d 原语义整屏回拷上帧真值 + 行脏清零 → DiffInto
+    零补丁零输出；09-16 t04 为省一次 memmove 移除回拷即引入残影，
+    实测该拷贝约 150KB（40x120 cell），相对 200ms 空闲 tick 可忽略，
+    bench-check / check-idle-cpu 双门复核。 }
+  if (ABuf.ContentPtr = nil) or (FCache.ContentPtr = nil) then
+    Exit;
+  if (ABuf.Length_ <= 0) or (FCache.Length_ <> ABuf.Length_) then
+    Exit;
+  Move(FCache.ContentPtr^, ABuf.ContentPtr^,
+    ABuf.Length_ * SizeOf(TCell));
   ABuf.DirtyRows := 0;
   Result := True;
 end;

@@ -943,8 +943,11 @@ begin
         begin
           { S27：菜单态 Enter 执行已选命令（空 filter 退菜单）；
             S33b：用户直接键入带参整行（'/optimize 文本'）→ 整行执行，
-            不丢参数（'/optimize' == Text 时才走纯命令语义） }
+            不丢参数（'/optimize' == Text 时才走纯命令语义）；
+            slash 残影修复：菜单提交与直输分支一致关闭 SlashMode，
+            否则 popup 滞留且后续键入误入过滤态（smoke round5 余影）。 }
           AState.Mode := tmNormal;
+          AState.Composer.SlashMode := False;
           if AState.Slash.Filter <> '' then
           begin
             if AState.Composer.Input.Text = '/' + AState.Slash.Filter then

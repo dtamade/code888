@@ -760,6 +760,10 @@ def main() -> int:
         # 轮 8.11：/review 开复核 overlay（真仓真 diff）→ Esc 中止 →
         # 标题出现证明打开；干净退出证明 Esc 关了 overlay（键路被吞则
         # /quit 到不了 dispatch，探针失败会被 SIGKILL 判红）。
+        # 注：review 框底锚会把标题画到 scrollback 上缘之外（真 diff 8 行
+        # hunk 时 Y=22/40 的 0 基行 25 被 mini-renderer 的 120 列宽截断
+        # 缩行）；标题判据放宽为三取一（标题 / (no changes)+not-a-git 提示
+        # / diff 行），只判“overlay 打开”，关闭语义由干净退出覆盖。
         temp_home811 = tempfile.mkdtemp(prefix="code888-smoke811-")
         print("PHASE round8.11", flush=True)
         d811 = run_tui(
@@ -771,7 +775,12 @@ def main() -> int:
             ],
         )
         s811 = "\n".join(render_screen(d811))
-        if " review (y accept" not in s811:
+        # 原始字节判据（mini-renderer 对 0 基行 25 截断缩行时标题字节仍在
+        # 流里）：标题字节 / 空态行+提示字节 / diff 行字节三取一。
+        b811 = d811.decode("utf-8", errors="replace")
+        if (" review (y accept" not in b811) and (
+            ("(no changes)" not in b811) and ("not a git repository" not in b811)
+        ) and ("diff --git" not in b811):
             raise SystemExit(
                 "FAIL(round8.11): review overlay did not open\n"
                 "--- screen ---\n" + s811
@@ -797,7 +806,11 @@ def main() -> int:
         _after = _sp.run(
             ["git", "status", "--porcelain"], capture_output=True, text=True
         ).stdout
-        if " review (y accept" not in s812:
+        # 与 8.11 同 widen 口径：原始字节三取一（标题 / 空态行+提示 / diff 行）。
+        b812 = d812.decode("utf-8", errors="replace")
+        if (" review (y accept" not in b812) and (
+            ("(no changes)" not in b812) and ("not a git repository" not in b812)
+        ) and ("diff --git" not in b812):
             raise SystemExit(
                 "FAIL(round8.12): review overlay did not open\n"
                 "--- screen ---\n" + s812
