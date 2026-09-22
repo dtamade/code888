@@ -419,8 +419,6 @@ type
     function MermaidCopyPayload: string;
     { 刀 47：mermaid 节点单击命中的标签（'' = 未命中；测试/复制共用） }
     function NodeCopyPayload: string;
-    procedure ModalCopy;                       { S22 拷贝载荷 → TClipboard }
-    procedure ModalExport;                     { S22 导出 Markdown → TClipboard }
     procedure ModalCopyMermaid;                { 刀 37：mermaid 源码 → TClipboard }
     procedure ModalCopyNode;                   { 刀 47：节点标签 → TClipboard }
     { 刀 48：剪贴板设置注入（发布层 LaunchTui 消费 config `clipboard`）。
@@ -489,7 +487,6 @@ type
     function ModalSearchCount: Integer; { S43 命中总数（测试/渲染） }
     function ModalSearchHits(out V: array of Integer): Integer; { S43 命中下标拷贝 }
     function ModalSearchSelIndex: Integer; { S43 选中索引 getter（测试） }
-    procedure RebuildDiffCandidates;   { S44 重建对比候选根（ModalDiffSel 唯一真源） }
     procedure RebuildDiffTarget;       { S44 按候选选中重建 items+stats 并进结果区 }
     procedure ModalDiffJump(out AEffects: array of TTuiEffect); { S44 对比跳转（无差异/空 → no-op） }
     function ModalDiffCandidateCount: Integer; { S44 候选数（测试/渲染） }
@@ -2494,7 +2491,8 @@ begin
   LNode := FirstFailedTool(FTree, ModalRootNode);
   if LNode < 0 then
     Exit;
-  LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
+  { 跳转行单源见 session.export（ModalJumpRow 纯面；与搜索/对比跳转同源）。 }
+  LRow := SessionExportModalJumpRow(FTree, FModel, LNode);
   ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
   ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
 end;
@@ -2542,7 +2540,8 @@ begin
   LNode := SessionExportSearchJumpNode(FModalCache.SearchHits, FState.Modal.SearchSel);
   if LNode < 0 then
     Exit;
-  LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
+  { 跳转行单源见 session.export（ModalJumpRow 纯面：节点→块→首行）。 }
+  LRow := SessionExportModalJumpRow(FTree, FModel, LNode);
   { 搜索态复位单源见 session.state（SearchClose 纯面；与旧内联四赋值一致）。 }
   SessionModalSearchClose(FState.Modal);
   ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
@@ -2551,16 +2550,8 @@ end;
 
 { S44 重建对比候选根 = RootIndex 剔除当前根（块序）；无有效根/至多 1 根 → 清空。
   初始选中 = 当前根在 RootIndex 中的前一根（无 → 首候选 0），并 clamp 到候选尾；
-  ModalDiffSel 唯一真源是本过程（reducer 只设兜底 0） }
-procedure TuiSession.RebuildDiffCandidates;
-var
-  LSel: Integer;
-begin
-  { S44 对比候选纯构造单源见 session.export（SessionExportDiffCands）；
-    本方法仅持锁执行（整体赋回 + 选中落账）。 }
-  SessionExportDiffCands(FTree, ModalRootNode, FModalCache.DiffCands, LSel);
-  FState.Modal.DiffSel := LSel;
-end;
+  ModalDiffSel 唯一真源是本过程（reducer 只设兜底 0）。
+  纯构造单源见 session.export（SessionExportDiffCands；ApplyMsg 分支直调切面）。 }
 
 { S44 按候选选中算一次差异并进结果区：空候选/游标越界 → no-op 留在 picker；
   结果区记录选中回 0。差异计算单源见 session.export（整体赋回+统计落账）。 }
@@ -2591,7 +2582,8 @@ begin
     FModalCache.DiffStats.Dropped, FModalCache.DiffStats.Added);
   if LNode < 0 then
     Exit;
-  LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
+  { 跳转行单源见 session.export（ModalJumpRow 纯面）。 }
+  LRow := SessionExportModalJumpRow(FTree, FModel, LNode);
   { 对比态复位单源见 session.state（DiffClose 纯面；与旧内联五赋值一致；
     候选/记录缓存清零留此）。 }
   SessionModalDiffClose(FState.Modal);
@@ -2793,18 +2785,6 @@ begin
 end;
 
 { 拷贝动作：载荷 → TClipboard（cmNone 忽略） }
-procedure TuiSession.ModalCopy;
-begin
-  CopyToClipboard(ModalCopyPayload);
-end;
-
-{ 导出动作：Markdown → TClipboard（文件写待 D27/core.io） }
-procedure TuiSession.ModalExport;
-begin
-  CopyToClipboard(ModalExportPayload);
-end;
-
-{ 刀 37：mermaid 源码拷贝——affordance 单击命中 → 统一复制出口 }
 procedure TuiSession.ModalCopyMermaid;
 begin
   CopyToClipboard(FModalHit.MermaidSource);
@@ -3502,12 +3482,12 @@ begin
         case AMsg.Arg of
           kModalActCopy:
             begin
-              ModalCopy;
+              CopyToClipboard(ModalCopyPayload);
               Result := 0;
             end;
           kModalActExport:
             begin
-              ModalExport;
+              CopyToClipboard(ModalExportPayload);
               Result := 0;
             end;
           kModalActSearch:
@@ -3520,9 +3500,11 @@ begin
           kModalActDiff:
             begin
               { S44：开对比子模态并重建候选（dispatch 清搜索态；候选重建是
-                 ModalDiffSel 唯一真源——reducer 只设兜底 0） }
+                 ModalDiffSel 唯一真源——reducer 只设兜底 0）。
+                 候选纯构造单源见 session.export（整体赋回 + 选中落账）。 }
               Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
-              RebuildDiffCandidates;
+              SessionExportDiffCands(FTree, ModalRootNode,
+                FModalCache.DiffCands, FState.Modal.DiffSel);
             end;
         else
           Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);

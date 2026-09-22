@@ -147,6 +147,10 @@ function SessionExportDialogRowTexts(const ATree: TResponseTree;
   与 RenderModal 对话段旧内联 SetLength/SubtreeOf 逐字节一致）。 }
 function SessionExportDialogNodes(const ATree: TResponseTree;
   ARoot: Integer): TSessionModalIndexArray;
+{ 跳转目标块首行（搜索/对比/失败定位三跳转共用；节点→块→首行；
+  与三处旧内联 BlockStartRow 段逐字节一致）。 }
+function SessionExportModalJumpRow(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ANode: Integer): Int64;
 
 implementation
 
@@ -578,6 +582,12 @@ begin
   System.SetLength(Result, ATree.NodeCount);
   LSub := ATree.SubtreeOf(ARoot, Result);
   System.SetLength(Result, LSub);
+end;
+
+function SessionExportModalJumpRow(const ATree: TResponseTree;
+  AModel: TScrollbackModel; ANode: Integer): Int64;
+begin
+  Result := AModel.BlockStartRow(ATree.Nodes[ANode].BlockFirst);
 end;
 
 end.
