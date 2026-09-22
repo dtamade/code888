@@ -41,6 +41,7 @@ uses
   nextpas.core.tui.app,
   nextpas.core.tui.error,
   nextpas.core.tui.terminal,
+  code888.config,
   code888.version,
   code888.tui.app.status,
   code888.tui.port,
@@ -72,8 +73,6 @@ var
   LN: Integer;
   LBinds: TKeybindMap;
   Guard: TTuiTerminalGuard;
-  EffProfile, OverrideProfile: string;
-  TmpRt: TRuntime;
   { B170: 后端进入失败记录（clean-tui 无可用终端等；窄捕 ETuiBackend，
     非常见 bug 仍抛 backtrace；正常收尾后统一判，不扰释放顺序） }
   LEnterFailed: Boolean;
@@ -115,8 +114,8 @@ begin
   LBinds := DefaultKeybinds;
   Sess.SetKeybinds(LBinds);
   { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }
-  LProfileOverride := ResolveTrustedProfileOverride(ACfg);
-  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfg, LProfileOverride);
+  LProfileOverride := ResolveTrustedProfileOverride(TConfig(ACfgObj));
+  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfgObj, LProfileOverride);
   BrPort := Br;
   { K93：多根注册表装配——cwd + 其 git 项目身份根（K95 起 linked worktree
     经 common dir 归一：worktree 启动自动并入主仓根，双向互见；主仓场景

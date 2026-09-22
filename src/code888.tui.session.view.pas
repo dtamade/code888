@@ -447,6 +447,29 @@ function SessionViewSideSubagentsRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth
   旧内联逐字节一致；ASel = 选中下标）。 }
 procedure SessionViewTodoRowsRender(ABuf: TBuffer; AX, ATop, ABottom, AWidth,
   ASel: Integer; const ATodo: TSessionTodoArray; const ATheme: TSessionTheme);
+{ 补全面板整块绘制（标题 + 候选行 + 选中高亮；与 RenderCompletion
+  旧内联逐字节一致；关面板直接返回）。 }
+procedure SessionViewCompletionRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; const ABox: TSessionCompletionBox;
+  const ATheme: TSessionTheme);
+{ plan 子视图整块绘制（空态占位 / 按行切分逐行写入；与 RenderPlanView
+  旧内联逐字节一致）。 }
+procedure SessionViewPlanRender(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const APlan: string; const ATheme: TSessionTheme);
+{ 子代理子视图整块绘制（空态占位 / 行列表；与 RenderSubagentsView
+  旧内联逐字节一致）。 }
+procedure SessionViewSubagentsViewRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; const ASubs: array of TSubagentInfo;
+  const ATheme: TSessionTheme);
+{ 会话 picker 整块绘制（标题 + 分组列表 + transcript 预览；与
+  RenderRecentPicker 旧内联逐字节一致；关 picker 直接返回；
+  AData var 参回写滚动顶；ANowIso = 分组基准；ARenameText = 行编器内容）。 }
+procedure SessionViewRecentPickerRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; var AData: TSessionPickerData;
+  const ARecent: TTuiRecentState; const ANowIso, ARenameText: string;
+  ARenameMode: Boolean; ARenameTarget: Integer; ARenameFailHint: Boolean;
+  AMoveMode: Boolean; AMoveTarget: Integer; AMoveFailHint: Boolean;
+  AMoveWithChanges: Boolean; const ATheme: TSessionTheme);
 
 implementation
 
@@ -1994,6 +2017,155 @@ begin
       ABuf.SetString(AX, LRow, '❯', ThemeStyleFocus(ATheme));
     Inc(LRow);
   end;
+end;
+
+procedure SessionViewCompletionRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; const ABox: TSessionCompletionBox;
+  const ATheme: TSessionTheme);
+const
+  kMaxRows = CODE888_TUI_PICKER_COMPLETE_MAX;
+var
+  LBoxW, LBoxH, LX, LY: Integer;
+  LRow, LI, LN: Integer;
+  LText: string;
+  LBox: TRect;
+begin
+  if not ABox.Open then
+    Exit;
+  LN := System.Length(ABox.Entries);
+  LBoxH := TuiCompletionBoxHeight(LN, kMaxRows);
+  LBox := BottomBox(ALayout, 64, LBoxH);
+  LBoxW := LBox.Width;
+  LX := LBox.X;
+  LY := LBox.Y;
+  LRow := LY;
+  ABuf.SetString(LX + 1, LRow, ' completion ', ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  for LI := 0 to LN - 1 do
+  begin
+    if LRow >= ALayout.Scrollback.Bottom then
+      Break;
+    LText := ClipToWidth(
+      TuiCompletionRowText(ABox.Entries[LI]), LBoxW - 4);
+    if LI = ABox.Sel then
+      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(ATheme))
+    else
+      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleSoft(ATheme));
+    Inc(LRow);
+  end;
+end;
+
+procedure SessionViewPlanRender(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const APlan: string; const ATheme: TSessionTheme);
+var
+  LRow, LI, LStart, LEnd: Integer;
+  LText: string;
+begin
+  LRow := ALayout.Subview.Top;
+  if APlan = '' then
+  begin
+    LText := ClipToWidth(SessionViewPlanEmptyText, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(ATheme));
+    Exit;
+  end;
+  LStart := 1;
+  LI := 0;
+  while (LStart <= System.Length(APlan)) and
+        (LRow < ALayout.Subview.Bottom) do
+  begin
+    LEnd := LStart;
+    while (LEnd <= System.Length(APlan)) and
+          (APlan[LEnd] <> #10) and (APlan[LEnd] <> #13) do
+      Inc(LEnd);
+    LText := System.Copy(APlan, LStart, LEnd - LStart);
+    if System.Length(LText) > ALayout.Subview.Width then
+      LText := System.Copy(LText, 1, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, ThemeStyleText(ATheme));
+    Inc(LRow);
+    Inc(LI);
+    while (LEnd <= System.Length(APlan)) and
+          ((APlan[LEnd] = #10) or (APlan[LEnd] = #13)) do
+      Inc(LEnd);
+    LStart := LEnd;
+  end;
+end;
+
+procedure SessionViewSubagentsViewRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; const ASubs: array of TSubagentInfo;
+  const ATheme: TSessionTheme);
+var
+  LI: Integer;
+  LRow: Integer;
+  LText: string;
+begin
+  LRow := ALayout.Subview.Top;
+  if System.Length(ASubs) = 0 then
+  begin
+    LText := ClipToWidth(SessionViewSubagentEmptyText, ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(ATheme));
+    Exit;
+  end;
+  for LI := 0 to System.Length(ASubs) - 1 do
+  begin
+    if LRow >= ALayout.Subview.Bottom then
+      Break;
+    LText := SessionViewSubagentRowText(ASubs[LI].Name,
+      ALayout.Subview.Width);
+    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
+      ThemeStyleText(ATheme));
+    Inc(LRow);
+  end;
+end;
+
+procedure SessionViewRecentPickerRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout; var AData: TSessionPickerData;
+  const ARecent: TTuiRecentState; const ANowIso, ARenameText: string;
+  ARenameMode: Boolean; ARenameTarget: Integer; ARenameFailHint: Boolean;
+  AMoveMode: Boolean; AMoveTarget: Integer; AMoveFailHint: Boolean;
+  AMoveWithChanges: Boolean; const ATheme: TSessionTheme);
+const
+  kVisRows = CODE888_TUI_PICKER_RECENT_VIS;
+var
+  LBoxW, LBoxH, LX, LY: Integer;
+  LRow, LI: Integer;
+  LTop, LBottom: Integer;
+  LTotal, LSelRow: Integer;
+  LTitle: string;
+  LGroups: array of Integer;
+  LBox: TRect;
+begin
+  if not ARecent.Open then
+    Exit;
+  System.SetLength(LGroups, System.Length(AData.Filtered));
+  for LI := 0 to System.Length(AData.Filtered) - 1 do
+    LGroups[LI] := TuiPickerGroupOf(ANowIso,
+      AData.Metas[AData.Filtered[LI]].UpdatedAt);
+  TuiPickerDisplayModel(LGroups, ARecent.Sel, LTotal, LSelRow);
+  LBoxH := SessionPickerBoxH(System.Length(AData.PreviewLines),
+    ALayout.Scrollback.Height);
+  LBox := BottomBox(ALayout, 64, LBoxH);
+  LBoxW := LBox.Width;
+  LX := LBox.X;
+  LY := LBox.Y;
+  LTop := TuiPickerClampTop(AData.ScrollTop, LTotal, kVisRows);
+  AData.ScrollTop := LTop;
+  LBottom := LTop + kVisRows - 1;
+  LTitle := ClipToWidth(SessionPickerTitleRow(AData.Metas,
+    AData.Filtered, ARenameMode, ARenameTarget, ARenameFailHint,
+    SessionPickerTargetId(AData.Metas, ARenameTarget),
+    ARenameText, AMoveMode, AMoveTarget, AMoveFailHint,
+    SessionPickerTargetId(AData.Metas, AMoveTarget), AMoveWithChanges,
+    AData.DeleteArmSel, AData.DeleteFailHint, ARecent.Filter,
+    ARecent.Sel), LBoxW - 2);
+  LRow := LY;
+  ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(ATheme));
+  Inc(LRow);
+  LRow := SessionViewPickerListRows(ABuf, LX, LRow,
+    ALayout.Scrollback.Bottom, LBoxW, LTop, LBottom, ARecent.Sel,
+    AData.Metas, AData.Filtered, LGroups, ATheme);
+  if System.Length(AData.PreviewLines) > 0 then
+    LRow := SessionViewPickerPreviewRows(ABuf, LX, LRow, LY + LBoxH,
+      AData.PreviewLines, ATheme);
 end;
 
 end.

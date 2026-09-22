@@ -18,6 +18,7 @@ uses
   nextpas.core.tui.terminal,
   nextpas.core.tui.event,
   nextpas.core.tui.app,
+  code888.tui.app,
   code888.tui.theme,
   code888.tui.session,
   code888.tui.session.state,

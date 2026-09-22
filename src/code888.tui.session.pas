@@ -1716,58 +1716,13 @@ end;
 
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-const
-  kVisRows = CODE888_TUI_PICKER_RECENT_VIS;   { 列表可见显示行（标题行之外；K62 滚动视口容量；单源 CODE888_TUI_PICKER_RECENT_VIS）}
-var
-  LBoxW, LBoxH, LX, LY: Integer;
-  LRow, LI: Integer;
-  LTop, LBottom: Integer;
-  LTotal, LSelRow: Integer;
-  LTitle, LLeft, LMeta: string;
-  LGroups: array of Integer;
-  LBox: TRect;
 begin
-  if not FState.Recent.Open then
-    Exit;
-  PickerDisplayModel(LTotal, LSelRow);
-  { Wave 4 刀 13：预览行预留（缓存行 + 分隔行，上限 7）；
-    盒高单源见 session.picker（BoxH 纯函数：标题 + 可见行 + 预览钳制）。 }
-  LBoxH := SessionPickerBoxH(System.Length(FPicker.PreviewLines),
-    ALayout.Scrollback.Height);
-  LBox := BottomBox(ALayout, 64, LBoxH);
-  LBoxW := LBox.Width;
-  LX := LBox.X;
-  LY := LBox.Y;
-  LTop := code888.tui.session.picker.TuiPickerClampTop(
-    FPicker.ScrollTop, LTotal, kVisRows);
-  FPicker.ScrollTop := LTop;
-  LBottom := LTop + kVisRows - 1;
-  { 标题行整装单源见 session.picker（TitleRow 纯面：五态标题+目标 Id；
-    截断单点 ClipToWidth 留此——ClipToWidth 居 view，facet 内聚会成环）。 }
-  LTitle := ClipToWidth(SessionPickerTitleRow(FPicker.Metas,
-    FPicker.Filtered, FRenameMode, FRenameTarget, FRenameFailHint,
-    SessionPickerTargetId(FPicker.Metas, FRenameTarget),
-    string(FRenameEditor.Content), FMoveMode, FMoveTarget, FMoveFailHint,
-    SessionPickerTargetId(FPicker.Metas, FMoveTarget), FMoveWithChanges,
-    FPicker.DeleteArmSel, FPicker.DeleteFailHint, FState.Recent.Filter,
-    FState.Recent.Sel), LBoxW - 2);
-  LRow := LY;
-  ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
-  Inc(LRow);
-  { 显示行模型：组头行 + 条目行，只绘 [LTop..LBottom] 窗口；
-    组序列调用方预填（PickerGroupOf 逐项），绘制单源见 session.view
-    （PickerListRows 纯编排：组头/条目/空态占位）。 }
-  System.SetLength(LGroups, System.Length(FPicker.Filtered));
-  for LI := 0 to System.Length(FPicker.Filtered) - 1 do
-    LGroups[LI] := PickerGroupOf(FPicker.Metas[FPicker.Filtered[LI]].UpdatedAt);
-  LRow := SessionViewPickerListRows(ABuf, LX, LRow,
-    ALayout.Scrollback.Bottom, LBoxW, LTop, LBottom, FState.Recent.Sel,
-    FPicker.Metas, FPicker.Filtered, LGroups, FTheme);
-  { Wave 4 刀 13：transcript 预览（选中会话尾部行；缓存行直绘）；
-    块绘制单源见 session.view（PreviewRows 纯编排：分隔+行+下缘钳制）。 }
-  if System.Length(FPicker.PreviewLines) > 0 then
-    LRow := SessionViewPickerPreviewRows(ABuf, LX, LRow, LY + LBoxH,
-      FPicker.PreviewLines, FTheme);
+  { 整块单源见 session.view（RecentPickerRender 纯编排；与旧内联逐字节一致；
+    分组基准经 PickerNowIso 注入，与旧 PickerGroupOf 同源）。 }
+  SessionViewRecentPickerRender(ABuf, ALayout, FPicker, FState.Recent,
+    PickerNowIso, string(FRenameEditor.Content),
+    FRenameMode, FRenameTarget, FRenameFailHint,
+    FMoveMode, FMoveTarget, FMoveFailHint, FMoveWithChanges, FTheme);
 end;
 
 { Wave 4 刀 13：变更复核 overlay + transcript 预览装配 }
@@ -2027,39 +1982,9 @@ end;
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }
 procedure TuiSession.RenderCompletion(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-const
-  kMaxRows = CODE888_TUI_PICKER_COMPLETE_MAX;
-var
-  LBoxW, LBoxH, LX, LY: Integer;
-  LRow, LI, LN: Integer;
-  LText: string;
-  LBox: TRect;
 begin
-  if not FCompletionBox.Open then
-    Exit;
-  LN := System.Length(FCompletionBox.Entries);
-  { 框高单源见 complete 切面（BoxHeight 纯函数：3 + N 上限封顶）。 }
-  LBoxH := TuiCompletionBoxHeight(LN, kMaxRows);
-  LBox := BottomBox(ALayout, 64, LBoxH);
-  LBoxW := LBox.Width;
-  LX := LBox.X;
-  LY := LBox.Y;
-  LRow := LY;
-  ABuf.SetString(LX + 1, LRow, ' completion ', ThemeStyleFocus(FTheme));
-  Inc(LRow);
-  for LI := 0 to LN - 1 do
-  begin
-    if LRow >= ALayout.Scrollback.Bottom then
-      Break;
-    { 行文本单源见 complete 切面（RowText 纯函数；截断口径不变）。 }
-    LText := ClipToWidth(
-      TuiCompletionRowText(FCompletionBox.Entries[LI]), LBoxW - 4);
-    if LI = FCompletionBox.Sel then
-      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(FTheme))
-    else
-      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleSoft(FTheme));
-    Inc(LRow);
-  end;
+  { 整块单源见 session.view（CompletionRender 纯编排；与旧内联逐字节一致）。 }
+  SessionViewCompletionRender(ABuf, ALayout, FCompletionBox, FTheme);
 end;
 
 procedure TuiSession.RebuildPickerLowerCache;
@@ -4143,68 +4068,16 @@ end;
 { 刀 22: plan 视图——最近 plan 工具内容多行展示（子视图区内逐行截断；
   空态占位提示 agent 可调 plan 工具） }
 procedure TuiSession.RenderPlanView(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LRow, LI, LStart, LEnd: Integer;
-  LText: string;
 begin
-  LRow := ALayout.Subview.Top;
-  if FState.Plan = '' then
-  begin
-    { 空态文本单源见 session.view（PlanEmptyText 纯函数）。 }
-    LText := ClipToWidth(SessionViewPlanEmptyText, ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
-    Exit;
-  end;
-  { 按行切分（#10/#13 兼容）；逐行写入，超区截断 }
-  LStart := 1;
-  LI := 0;
-  while (LStart <= System.Length(FState.Plan)) and
-        (LRow < ALayout.Subview.Bottom) do
-  begin
-    LEnd := LStart;
-    while (LEnd <= System.Length(FState.Plan)) and
-          (FState.Plan[LEnd] <> #10) and (FState.Plan[LEnd] <> #13) do
-      Inc(LEnd);
-    LText := System.Copy(FState.Plan, LStart, LEnd - LStart);
-    if System.Length(LText) > ALayout.Subview.Width then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, ThemeStyleText(FTheme));
-    Inc(LRow);
-    Inc(LI);
-    { 跳过换行符（含 CRLF 双字符） }
-    while (LEnd <= System.Length(FState.Plan)) and
-          ((FState.Plan[LEnd] = #10) or (FState.Plan[LEnd] = #13)) do
-      Inc(LEnd);
-    LStart := LEnd;
-  end;
+  { 整块单源见 session.view（PlanRender 纯编排；与旧内联逐字节一致）。 }
+  SessionViewPlanRender(ABuf, ALayout, FState.Plan, FTheme);
 end;
 
 procedure TuiSession.RenderSubagentsView(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-var
-  LI: Integer;
-  LRow: Integer;
-  LText: string;
 begin
-  LRow := ALayout.Subview.Top;
-  if System.Length(FState.Side.Subagents) = 0 then
-  begin
-    { 空态文本单源见 session.view（SubagentEmptyText 纯函数）。 }
-    LText := ClipToWidth(SessionViewSubagentEmptyText, ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
-    Exit;
-  end;
-  for LI := 0 to System.Length(FState.Side.Subagents) - 1 do
-  begin
-    if LRow >= ALayout.Subview.Bottom then
-      Break;
-    { 行文本单源见 session.view（SubagentRowText 纯函数：按宽-2 截断）。 }
-    LText := SessionViewSubagentRowText(FState.Side.Subagents[LI].Name,
-      ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
-      ThemeStyleText(FTheme));
-    Inc(LRow);
-  end;
+  { 整块单源见 session.view（SubagentsViewRender 纯编排；与旧内联逐字节一致）。 }
+  SessionViewSubagentsViewRender(ABuf, ALayout, FState.Side.Subagents, FTheme);
 end;
 
 procedure TuiSession.Render(ABuf: TBuffer);
