@@ -504,6 +504,10 @@ type
     function ModalDiffResSelIndex: Integer; { S44 记录选中 getter（测试） }
     function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
+    { AC1 单击根查询回调（view ClickAction 装配注入；零新语义，纯转发）。 }
+    function ClickRootCb(ABlock: Integer): Integer;
+    function ClickRootIdCb(ARoot: Integer): string;
+    function ClickFoldedCb(const AId: string): Boolean;
     procedure RenderModal(ABuf: TBuffer; const ALayout: TSessionLayout);
     { B3a confirm 模态：loop 经桥 PollConfirm 注入待决问询（开模态/换文本） }
     procedure SetConfirmPending(const ATool, AReason: string);
@@ -1335,66 +1339,66 @@ end;
 
 { 单击定位（AX/AY = 视口坐标）：mermaid affordance [Copy Source] →
   复制该图源码；根块 → 折叠摘要行展开 / 其余打开模态 }
+function TuiSession.ClickRootCb(ABlock: Integer): Integer;
+begin
+  Result := FTree.RootOf(ABlock);
+end;
+
+function TuiSession.ClickRootIdCb(ARoot: Integer): string;
+begin
+  Result := '';
+  if (ARoot < 0) or (ARoot >= System.Length(FTree.Nodes)) then
+    Exit;
+  Result := FTree.Nodes[ARoot].Id;
+end;
+
+function TuiSession.ClickFoldedCb(const AId: string): Boolean;
+begin
+  Result := SessionViewFoldContains(FState.Fold.Tree, AId);
+end;
+
 procedure TuiSession.ModalActionAtRow(AX, AY: Integer);
 var
-  LBlock, LRoot: Integer;
-  LIsFolded: Boolean;
-  LLocal: Integer;
-  LAff: Integer;
-  LCol: Integer;
-  LBlk: TSessionBlock;
-  LNode: Integer;
+  LMermaid, LFoldToggle, LNode, LRootOpen: string;
+  LRootFolded, LClear: Boolean;
 begin
-  { 刀 44：行/列映射抽 LocateViewPos 单源（与 hover 同判定，逐点等价） }
-  if not LocateViewPos(AX, AY, LBlock, LLocal, LCol) then
-    Exit;
-  { 刀 37：mermaid affordance 行单击 [Copy Source] 区间 → 复制该图源码 }
-  LBlk := FModel.BlockAt(LBlock);
-  LAff := TuiMermaidAffordHit(LBlk, LLocal, LCol);
-  if LAff >= 0 then
-  begin
-    { 命中落账单源见 session.state（ModalHitSet 纯面）。 }
-    SessionModalHitSetMermaid(FModalHit, LBlk.MermaidAffords[LAff].Source);
-    CopyToClipboard(FModalHit.MermaidSource);
-    Exit;
+  { 单击定位装配单源见 session.view（ClickAction 纯装配；根查询经三回调
+    注入，与旧内联一致；AClear = 全 miss/kind 守卫退出亦清 latch）。 }
+  case SessionViewClickAction(ViewRow0(FViewport.H), FViewport.H,
+    FModel, FRenderer, AX, AY, @ClickRootCb, @ClickRootIdCb,
+    @ClickFoldedCb, LMermaid, LFoldToggle, LNode, LRootOpen,
+    LRootFolded, LClear) of
+    scaCopyMermaid:
+      begin
+        SessionModalHitSetMermaid(FModalHit, LMermaid);
+        CopyToClipboard(FModalHit.MermaidSource);
+      end;
+    scaAffordMiss:
+      begin
+        SessionModalHitClear(FModalHit);
+        if LFoldToggle <> '' then
+          ToggleMermaidFold(LFoldToggle);
+      end;
+    scaCopyNode:
+      begin
+        SessionModalHitSetNode(FModalHit, LNode);
+        CopyToClipboard(FModalHit.NodeLabel);
+      end;
+    scaAllMiss:
+      begin
+        SessionModalHitClear(FModalHit);
+        if LRootFolded then
+          FoldRoot(LRootOpen)
+        else
+          ModalOpenRoot(LRootOpen);
+      end;
+    scaNone:
+      begin
+        { kind 守卫退出亦清载荷（旧先清后判）；纯定位失败无操作。 }
+        if LClear then
+          SessionModalHitClear(FModalHit);
+      end;
   end;
-  { 刀 47：affordance 行其余区——标签区（[0, 按钮列)）→ 整图折叠切换；
-    按钮右侧空白 → 无操作（防误触）。折叠态保留 affordance 行（按钮恒
-    可复制源码），标签区再点展开。未中按钮：载荷清空（latch 语义）。 }
-  LAff := TuiMermaidAffordIndexOf(LBlk, LLocal);
-  if LAff >= 0 then
-  begin
-    SessionModalHitClear(FModalHit);
-    { 标签/空白决议单源见 session.state（AffordZone 纯函数：标签区折叠切换，
-      右侧空白无操作防误触）。 }
-    if SessionModalAffordZone(LAff, LCol) = 0 then
-      ToggleMermaidFold(LBlk.MermaidAffords[LAff].Source);
-    Exit;
-  end;
-  { 刀 47：节点盒单击 → 复制节点标签（clipboard 通道同 ModalCopyMermaid；
-    命中区 = 整盒，折叠/off 时 MermaidNodeHits 清空 → 恒 miss） }
-  LNode := TuiMermaidNodeHit(LBlk, LLocal, LCol);
-  if LNode >= 0 then
-  begin
-    SessionModalHitSetNode(FModalHit, LBlk.MermaidNodeHits[LNode].Caption);
-    CopyToClipboard(FModalHit.NodeLabel);
-    Exit;
-  end;
-  SessionModalHitClear(FModalHit);   { 未命中：载荷清空（latch = 上次单击结果） }
-  { S46：边框行（LLocal = -1）= 根头语义：折叠切换 / 开模态（不判块 kind，
-    上下边框同效；mermaid 命中已在 -1 守卫下 miss）。 }
-  if (LLocal <> -1) and (LBlk.Kind <> sbUser) then
-    Exit;
-  LRoot := FTree.RootOf(LBlock);
-  if (LRoot < 0) or (LRoot >= System.Length(FTree.Nodes)) then
-    Exit;
-  { 折叠成员判定单源见 session.view（FoldContains 纯函数；与视口 spans 同源）。 }
-  LIsFolded := SessionViewFoldContains(FState.Fold.Tree,
-    FTree.Nodes[LRoot].Id);
-  if LIsFolded then
-    FoldRoot(FTree.Nodes[LRoot].Id)
-  else
-    ModalOpenRoot(FTree.Nodes[LRoot].Id);
 end;
 
 procedure TuiSession.UpdateStatus(const AInfo: TTuiStatusInfo);

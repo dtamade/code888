@@ -584,6 +584,25 @@ function SessionViewApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   AOnDown: TSessionMouseDownFn; AOnDrag: TSessionMouseDragFn;
   AOnUp: TSessionMouseUpFn; AOnTickJump: TSessionTickJumpFn;
   AOnJumpScroll: TSessionJumpScrollFn): Boolean;
+{ 单击定位装配（与 ModalActionAtRow 旧内联一致；返回动作码；
+  0=无操作/已内部处理；AMermaid=复制源码载荷；AFoldToggle=折叠切换源；
+  ANode=复制节点标签；ARootOpen=开模态根 Id。调用方据码执行唯一副作用——
+  view 不直引 clipboard/dispatch，消单元循环）。 }
+type
+  TSessionClickAction = (scaNone, scaCopyMermaid, scaAffordMiss,
+    scaCopyNode, scaAllMiss);
+{ 单击根查询回调（宿主 FTree 现解 RootOf/节点 Id/折叠成员注入——
+  view 不直引 tree 记录，消单元循环）。 }
+type
+  TSessionClickRootFn = function(ABlock: Integer): Integer of object;
+  TSessionClickRootIdFn = function(ARoot: Integer): string of object;
+  TSessionClickFoldedFn = function(const AId: string): Boolean of object;
+function SessionViewClickAction(ARow0: Int64; AViewH: Integer;
+  const AModel: TSessionModel; ARenderer: TSessionRenderer;
+  AX, AY: Integer; AOnRoot: TSessionClickRootFn;
+  AOnRootId: TSessionClickRootIdFn; AOnFolded: TSessionClickFoldedFn;
+  out AMermaid, AFoldToggle, ANode, ARootOpen: string;
+  out ARootFolded: Boolean; out AClear: Boolean): TSessionClickAction;
 { 视口内容整块绘制（折叠 spans + 跟随收敛 + 渲染器 + 未读指示 +
   hover 双后置 + 导航环；与 RenderViewport 旧内联一致；
   AFollow/AUnseen/AHover var 参回写 ChromeRows/Slack/BtnRow 等帧记账；
@@ -2826,6 +2845,77 @@ begin
   SessionViewNodeHover(ABuf, ALayout.Scrollback, AHover, AModel,
     ARenderer, LRow0b, AViewH);
   SessionViewNavRingPaint(ABuf, ALayout, ANav, ACells, ATheme);
+end;
+
+function SessionViewClickAction(ARow0: Int64; AViewH: Integer;
+  const AModel: TSessionModel; ARenderer: TSessionRenderer;
+  AX, AY: Integer; AOnRoot: TSessionClickRootFn;
+  AOnRootId: TSessionClickRootIdFn; AOnFolded: TSessionClickFoldedFn;
+  out AMermaid, AFoldToggle, ANode, ARootOpen: string;
+  out ARootFolded: Boolean; out AClear: Boolean): TSessionClickAction;
+var
+  LBlock, LRoot: Integer;
+  LLocal: Integer;
+  LCol: Integer;
+  LBlk: TSessionBlock;
+  LAff: Integer;
+  LNode: Integer;
+begin
+  AMermaid := '';
+  AFoldToggle := '';
+  ANode := '';
+  ARootOpen := '';
+  ARootFolded := False;
+  AClear := False;
+  Result := scaNone;
+  if not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
+    AX, AY, LBlock, LLocal, LCol) then
+  begin
+    Exit;
+  end;
+  LBlk := AModel.BlockAt(LBlock);
+  LAff := TuiMermaidAffordHit(LBlk, LLocal, LCol);
+  if LAff >= 0 then
+  begin
+    AMermaid := LBlk.MermaidAffords[LAff].Source;
+    Result := scaCopyMermaid;
+    Exit;
+  end;
+  LAff := TuiMermaidAffordIndexOf(LBlk, LLocal);
+  if LAff >= 0 then
+  begin
+    { affordance 行未中按钮：载荷清空（latch 语义，与旧内联一致——
+      标签区/右侧空白皆清；仅标签区附折叠切换）。 }
+    if SessionModalAffordZone(LAff, LCol) = 0 then
+      AFoldToggle := LBlk.MermaidAffords[LAff].Source;
+    Result := scaAffordMiss;
+    Exit;
+  end;
+  LNode := TuiMermaidNodeHit(LBlk, LLocal, LCol);
+  if LNode >= 0 then
+  begin
+    ANode := LBlk.MermaidNodeHits[LNode].Caption;
+    Result := scaCopyNode;
+    Exit;
+  end;
+  if (LLocal <> -1) and (LBlk.Kind <> sbUser) then
+  begin
+    { kind 守卫退出前仍清载荷（与旧内联一致：旧先清后判，kind 退出已清）。 }
+    AClear := True;
+    Exit;
+  end;
+  LRoot := AOnRoot(LBlock);
+  if LRoot < 0 then
+  begin
+    Exit;
+  end;
+  { 空 Id 不提前退出（与旧内联一致：清载荷 + Fold/ModalOpen 空串 no-op；
+    隐式根 Id 可能为空，提前退出会漏清 latch）。 }
+  ARootOpen := AOnRootId(LRoot);
+  { 全 miss 清载荷（latch = 上次单击结果；旧在 kind 守卫后、根查询前清）。 }
+  AClear := True;
+  ARootFolded := AOnFolded(ARootOpen);
+  Result := scaAllMiss;
 end;
 
 end.
