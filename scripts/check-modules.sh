@@ -52,8 +52,8 @@ core_denied() {
   unit="$1"; dep="$2"
   case "$dep" in
     nextpas.core.http*)
-      # 出站唯一 provider（D18；tools Fetch 落地时再开白名单）
-      case "$unit" in code888.provider*) return 1 ;; esac
+      # 出站唯一 provider（D18）+ tools.fetch 唯一收敛（K3；借 opencode fetch 形，拒云 relay）
+      case "$unit" in code888.provider*|code888.tools.fetch) return 1 ;; esac
       return 0 ;;
     nextpas.core.git.libgit2*)
       # factory 注册归 workspace.git / runtime / worktree / session 侧持有；

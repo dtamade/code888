@@ -274,6 +274,30 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['--config', Good, '-r', 'no-such-sess'])), 'coexist resume -> 1');
 end;
 
+{ K3-3：fetch 配置键 schema——合法值 0，好值越界/负值 3 }
+procedure TestCliFetchConfigKeys;
+var
+  Good, BadRange, BadNeg: string;
+begin
+  Good := '/tmp/code888-cfg/cli_fetch_good.toml';
+  BadRange := '/tmp/code888-cfg/cli_fetch_range.toml';
+  BadNeg := '/tmp/code888-cfg/cli_fetch_neg.toml';
+  MkdirAll(PathDir(Good), PermDirDefault);
+  WriteFileText(Good,
+    '[tools]' + #10 +
+    'fetch_timeout_ms = 5000' + #10 +
+    'fetch_max_bytes = 1024' + #10, PermDefault);
+  WriteFileText(BadRange,
+    '[tools]' + #10 +
+    'fetch_timeout_ms = 999999' + #10, PermDefault);
+  WriteFileText(BadNeg,
+    '[tools]' + #10 +
+    'fetch_max_bytes = -5' + #10, PermDefault);
+  CheckEqual(Int64(0), Int64(RunCli(['--config', Good, 'version'])), 'fetch good -> 0');
+  CheckEqual(Int64(3), Int64(RunCli(['--config', BadRange, 'version'])), 'fetch range -> 3');
+  CheckEqual(Int64(3), Int64(RunCli(['--config', BadNeg, 'version'])), 'fetch negative -> 3');
+end;
+
 { M11: --format / --allow / --deny / doctor / completion（三仓对照修订后契约） }
 procedure TestCliM11Format;
 var
@@ -2488,7 +2512,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Names := ListTools;
-  CheckEqual(17, Length(Names), '17 tools');
+  CheckEqual(18, Length(Names), '18 tools');
 
   Home := PathJoin2(GetTempDir, 'code888-rt-tools-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
   WKey := EncodeWorkspaceKey('/ws/rt');
@@ -10035,6 +10059,7 @@ begin
   T.Test('cli -s corrupt exit 2', @TestCliSessionIdCorruptExit2);
   T.Test('cli exit codes D22', @TestCliExits);
   T.Test('cli --config flag (M11)', @TestCliConfigFlag);
+  T.Test('cli fetch config keys (K3)', @TestCliFetchConfigKeys);
   T.Test('cli --format (M11)', @TestCliM11Format);
   T.Test('cli --allow/--deny (M11)', @TestCliM11AllowDeny);
   T.Test('cli tools scope session flags (B176)', @TestCliToolsScopeSession);

@@ -68,6 +68,7 @@ function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue; out 
 function ToolLsp(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolLspDiagnostics(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolSkill(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function RegisterPhase3Tools: Boolean;
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
@@ -92,6 +93,7 @@ const
   TOOL_GLOB       = code888.tools.base.TOOL_GLOB;
   TOOL_QUESTION   = code888.tools.base.TOOL_QUESTION;
   TOOL_APPLYPATCH = code888.tools.base.TOOL_APPLYPATCH;
+  TOOL_FETCHURL   = 'FetchUrl';
   MAX_TOOL_OUTPUT_LINES = code888.tools.base.MAX_TOOL_OUTPUT_LINES;
   MAX_TOOL_OUTPUT_BYTES = code888.tools.base.MAX_TOOL_OUTPUT_BYTES;
   MAX_TODO_ITEMS = code888.tools.base.MAX_TODO_ITEMS;
@@ -118,7 +120,8 @@ uses
   code888.tools.question,
   code888.tools.patch,
   code888.tools.lsp,
-  code888.tools.skill;
+  code888.tools.skill,
+  code888.tools.fetch;
 
 function CreateToolRegistry: TToolRegistry;
 begin
@@ -272,6 +275,12 @@ begin
   Result := code888.tools.skill.ToolSkill(ACtx, AInput, AResult);
 end;
 
+{ K3-2：FetchUrl 薄转发；裁决在 runtime Decide（StrategyNet）+ 本单元门 }
+function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.fetch.ToolFetchUrl(ACtx, AInput, AResult);
+end;
+
 function TokenizeCommandLine(const S: string): TStringArray;
 begin
   Result := code888.tools.exec.TokenizeCommandLine(S);
@@ -317,7 +326,7 @@ var
   B: IJsonBuilder;
   ReadCap, ListCap, GitStatusCap, GitDiffCap: TToolCapabilities;
   WriteCap, ExecCap, AgentCap, TodoCap, PlanCap: TToolCapabilities;
-  PlanExitCap: TToolCapabilities;
+  PlanExitCap, FetchCap: TToolCapabilities;
 begin
   if AReg = nil then Exit(False);
   Result := True;
@@ -460,6 +469,19 @@ begin
   B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('name'); B.EndArray; B.EndObject;
   if not AReg.RegisterCap(TOOL_SKILL, 'Load a skill by name and return its SKILL.md body for the current task (discovers project .code888/skills plus global skills; project wins on name clash)', TOwnedJson(B.ToString), pcRead, seFilesystem, @code888.tools.skill.ToolSkill, ReadCap) then Result := False;
+  { K3-2: FetchUrl——pcNet 串行只读；裁决经 StrategyNet，传输唯一收敛 fetch 单元 }
+  FetchCap := DefaultToolCapabilities; FetchCap.Parallel := False; FetchCap.IsReadOnly := True; FetchCap.Idempotent := True; FetchCap.NeedsConfirm := False; FetchCap.Streamable := False;
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('url'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('http(s) URL to fetch (required)'); B.EndObject;
+  B.Key('max_bytes'); B.BeginObject; B.Key('type'); B.Str('integer');
+  B.Key('description'); B.Str('max body bytes kept (default output cap, max 1MiB)'); B.EndObject;
+  B.Key('timeout_ms'); B.BeginObject; B.Key('type'); B.Str('integer');
+  B.Key('description'); B.Str('fetch timeout ms (default 30000, max 120000)'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('url'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_FETCHURL, 'Fetch an http(s) URL as text (bounded; allowlist-gated via tools.net_allowed_domains)', TOwnedJson(B.ToString), pcNet, seNetwork, @code888.tools.fetch.ToolFetchUrl, FetchCap) then Result := False;
 end;
 
 function RegisterPhase3Tools: Boolean;

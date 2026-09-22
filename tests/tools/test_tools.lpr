@@ -31,6 +31,7 @@ uses
   code888.tools.skill,
   code888.tools.question,
   code888.tools.patch,
+  code888.tools.fetch,
   code888.workspace.git;
 
 var
@@ -1935,10 +1936,10 @@ begin
     TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT,
     TOOL_TODO, TOOL_PLAN, TOOL_GREP, TOOL_GLOB, TOOL_QUESTION,
     TOOL_APPLYPATCH, TOOL_LSP, TOOL_LSPDIAGNOSTICS, TOOL_PLAN_EXIT,
-    TOOL_SKILL);
+    TOOL_SKILL, TOOL_FETCHURL);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '17 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '18 tools registered');
 
   for I := 0 to High(Expected) do
   begin
@@ -1948,7 +1949,7 @@ begin
 
   { ListToolSpecs 返回真实 spec }
   Specs := ListToolSpecs;
-  CheckEqual(Length(Expected), Length(Specs), '17 specs');
+  CheckEqual(Length(Expected), Length(Specs), '18 specs');
 
   { 验证 ReadFile spec 有正确权限类 }
   CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
@@ -3324,6 +3325,206 @@ begin
   end;
 end;
 
+{ ── K3-2 FetchUrl：fake 传输门测（无公网；裁决面由 permission K3-1 覆盖） ── }
+
+type
+  TFakeFetchTransport = class(TInterfacedObject, IFetchTransport)
+  public
+    Body: string;
+    FailErr: string;
+    Calls: Integer;
+    LastUrl: string;
+    function Get(const AUrl: string; ATimeoutMs: Int64;
+      out ABody: string; out Err: string): Boolean;
+  end;
+
+var
+  GFetchFake: IFetchTransport = nil;
+  GFetchFakeObj: TFakeFetchTransport = nil;
+
+function TFakeFetchTransport.Get(const AUrl: string; ATimeoutMs: Int64;
+  out ABody: string; out Err: string): Boolean;
+begin
+  Inc(Calls);
+  LastUrl := AUrl;
+  if FailErr <> '' then
+  begin
+    ABody := '';
+    Err := FailErr;
+    Exit(False);
+  end;
+  ABody := Body;
+  Err := '';
+  Result := True;
+end;
+
+function K3FetchFactory: IFetchTransport;
+begin
+  Result := GFetchFake;
+end;
+
+procedure K3FetchCtx(out Ctx: TToolContext);
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/ws/fetch';
+  { 直调防线测试域：与生产 runtime Decide 上下文分离，仅本套件用 }
+  SetFetchTestAllowlist(TStringArray.Create('example.com'));
+end;
+
+procedure TestK3FetchClampBytes;
+begin
+  CheckEqual(Int64(51200), ClampFetchBytes(0), 'default output cap');
+  CheckEqual(Int64(51200), ClampFetchBytes(-5), 'negative default');
+  CheckEqual(Int64(100), ClampFetchBytes(100), 'kept');
+  CheckEqual(Int64(1048576), ClampFetchBytes(99999999), 'cap clamp');
+end;
+
+procedure TestK3FetchClampTimeout;
+begin
+  CheckEqual(Int64(30000), ClampFetchTimeoutMs(0), 'default 30s');
+  CheckEqual(Int64(30000), ClampFetchTimeoutMs(-1), 'negative default');
+  CheckEqual(Int64(5000), ClampFetchTimeoutMs(5000), 'kept');
+  CheckEqual(Int64(120000), ClampFetchTimeoutMs(9999999), 'max clamp');
+end;
+
+procedure TestK3FetchGateBadUrl;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+begin
+  K3FetchCtx(Ctx);
+  TryJsonParse('{"url":"ftp://example.com/x"}', Doc);
+  Input := Doc.Root;
+  CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'bad scheme refused');
+  TryJsonParse('{"url":""}', Doc);
+  Input := Doc.Root;
+  CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'empty refused');
+  TryJsonParse('{"nourl":1}', Doc);
+  Input := Doc.Root;
+  CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'missing refused');
+  SetFetchTestAllowlist(nil);
+end;
+
+procedure TestK3FetchFakeTruncate;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  I: Integer;
+  Hold: IFetchTransport;
+begin
+  K3FetchCtx(Ctx);
+  GFetchFakeObj := TFakeFetchTransport.Create;
+  GFetchFake := GFetchFakeObj;
+  Hold := GFetchFakeObj;
+  try
+    SetLength(GFetchFakeObj.Body, 200);
+    for I := 1 to 200 do
+      GFetchFakeObj.Body[I] := 'x';
+    SetFetchTransportFactory(@K3FetchFactory);
+    try
+      TryJsonParse('{"url":"https://example.com/doc","max_bytes":10}', Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolFetchUrl(Ctx, Input, Res), 'fake ok');
+      CheckTrue(Pos('...[truncated: max_bytes reached]', string(Res.Text)) > 0,
+        'trunc marker');
+      CheckEqual('https://example.com/doc', GFetchFakeObj.LastUrl, 'url passed');
+    finally
+      SetFetchTransportFactory(nil);
+    end;
+  finally
+    SetFetchTestAllowlist(nil);
+    Hold := nil;
+    GFetchFake := nil;
+    GFetchFakeObj := nil;
+  end;
+end;
+
+procedure TestK3FetchFakeFailure;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  Hold: IFetchTransport;
+begin
+  K3FetchCtx(Ctx);
+  GFetchFakeObj := TFakeFetchTransport.Create;
+  GFetchFake := GFetchFakeObj;
+  Hold := GFetchFakeObj;
+  try
+    GFetchFakeObj.Body := 'ok';
+    GFetchFakeObj.FailErr := 'boom 500';
+    SetFetchTransportFactory(@K3FetchFactory);
+    try
+      TryJsonParse('{"url":"https://example.com/doc"}', Doc);
+      Input := Doc.Root;
+      CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'transport fail refused');
+      CheckTrue(Pos('boom 500', string(Res.Error)) > 0, 'err surfaces');
+    finally
+      SetFetchTransportFactory(nil);
+    end;
+  finally
+    SetFetchTestAllowlist(nil);
+    Hold := nil;
+    GFetchFake := nil;
+    GFetchFakeObj := nil;
+  end;
+end;
+
+procedure TestK3FetchResolve;
+begin
+  CheckEqual(Int64(30000), ResolveFetchTimeoutMs(0, 0), 'both empty default');
+  CheckEqual(Int64(5000), ResolveFetchTimeoutMs(5000, 9000), 'explicit wins');
+  CheckEqual(Int64(9000), ResolveFetchTimeoutMs(0, 9000), 'config fallback');
+  CheckEqual(Int64(120000), ResolveFetchTimeoutMs(0, 999999), 'config clamped');
+  CheckEqual(Int64(51200), ResolveFetchMaxBytes(0, 0), 'bytes default cap');
+  CheckEqual(Int64(100), ResolveFetchMaxBytes(100, 900), 'bytes explicit wins');
+  CheckEqual(Int64(900), ResolveFetchMaxBytes(0, 900), 'bytes config fallback');
+end;
+
+procedure TestK3FetchRegistered;
+var
+  Spec: TToolSpec;
+begin
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'register phase3');
+    CheckTrue(FindToolSpec('FetchUrl', Spec), 'spec registered');
+    CheckEqual(Ord(pcNet), Ord(Spec.Class_), 'pcNet class');
+    CheckFalse(Spec.Capabilities.Parallel, 'net serial');
+    CheckTrue(Spec.Capabilities.IsReadOnly, 'readonly');
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestK3FetchCancelled;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  CS: ICancellationSource;
+begin
+  K3FetchCtx(Ctx);
+  CS := CreateCancellationSource;
+  CS.Cancel;
+  Ctx.Cancel := CS.Token;
+  try
+    TryJsonParse('{"url":"https://example.com/doc"}', Doc);
+    Input := Doc.Root;
+    CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'pre-cancelled refused');
+    CheckTrue(Pos('cancelled', string(Res.Error)) > 0, 'cancel reason');
+  finally
+    Ctx.Cancel := nil;
+    SetFetchTestAllowlist(nil);
+  end;
+end;
+
 { ── 主程序 ──────────────────────────────────────────────────────────────── }
 
 { Wave 4 刀 15：SKILL.md 解析（纯函数） }
@@ -3870,6 +4071,14 @@ begin
   T.Test('lsp manager symbols via fake', @TestLspManagerSymbolsFake);
   T.Test('lsp manager definition via fake', @TestLspManagerDefinitionFake);
   T.Test('lsp manager diagnostics via fake', @TestLspManagerDiagnosticsFake);
+  T.Test('K3 fetch clamp bytes', @TestK3FetchClampBytes);
+  T.Test('K3 fetch clamp timeout', @TestK3FetchClampTimeout);
+  T.Test('K3 fetch gate bad url', @TestK3FetchGateBadUrl);
+  T.Test('K3 fetch fake body truncate', @TestK3FetchFakeTruncate);
+  T.Test('K3 fetch fake failure', @TestK3FetchFakeFailure);
+  T.Test('K3 fetch cancelled', @TestK3FetchCancelled);
+  T.Test('K3 fetch resolve precedence', @TestK3FetchResolve);
+  T.Test('K3 fetch preregistered spec', @TestK3FetchRegistered);
 
   if not T.Run then
     Halt(1);

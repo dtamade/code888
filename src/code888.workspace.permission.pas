@@ -203,6 +203,10 @@ type
     Port: string;
   end;
 function NetEndpointFromInput(const CallInput: string): TNetEndpoint;
+{ K3-1：从裸 URL 文本提取 endpoint（复用 NetEndpointFromInput，不自研解析） }
+function FetchHostFromUrl(const AUrl: string): TNetEndpoint;
+{ K3-1：fetch 三道闸纯判定——deny 先行 → allowlist（空表即拒，profile=full-access 显式除外）→ profile 底线；与 StrategyNet 同语义 }
+function FetchUrlAllowed(const AUrl: string; const Ctx: TPermissionContext): Boolean;
 { deny 条目匹配：支持 host / host:port / scheme://host[:port] }
 function NetEndpointMatchesEntry(const Ep: TNetEndpoint; const Entry: string): Boolean;
 { 合并 CallInput / Spec.Input 得到 path 候选；空 schema 对象视为空 }
@@ -876,13 +880,22 @@ begin
   Stop := Start;
   while Stop <= Length(S) do
   begin
-    if S[Stop] in ['/', ':', '?', '#', '"', '''', ' ', #9, #10, #13, '}', ','] then
+    { '@' 不终止 host 段——userinfo user[:pass]@ 须整体吞入，后续统一剥离
+      （K3-1：此前 user:pass 中的 ':' 提前截断，host 误判为 'user'）。 }
+    if S[Stop] in ['/', '?', '#', '"', '''', ' ', #9, #10, #13, '}', ','] then
+      Break;
+    { ':' 仅当其后紧跟数字（:port）才终止；user:pass 的冒号吞入段内 }
+    if (S[Stop] = ':') and (Stop + 1 <= Length(S)) and
+      (S[Stop + 1] in ['0'..'9']) then
       Break;
     Inc(Stop);
   end;
   H := Copy(S, Start, Stop - Start);
-  { 去掉 userinfo user@host }
-  I := Pos('@', H);
+  { 去掉 userinfo user[:pass]@host——host 段内最后一个 '@' 之后才是真 host
+    （此前取第一个 '@'，user:pass 形态会把 'user' 当 host，见 K3-1 门测）。 }
+  I := Length(H);
+  while (I > 0) and (H[I] <> '@') do
+    Dec(I);
   if I > 0 then
     H := Copy(H, I + 1, MaxInt);
   { 提取 port：host 后紧跟 :port }
@@ -998,6 +1011,55 @@ begin
     if NetEndpointMatchesEntry(Ep, Denylist[I]) then
       Exit(True);
   Result := False;
+end;
+
+{ K3-1：fetch 入口纯函数——URL 形态统一走 NetEndpointFromInput；scheme 仅
+  接受 http/https（余下一律 Host=''，与 StrategyNet 空 host 拒绝同义）。
+  先剥 JSON 信封 {"url":"..."}（StrategyNet 同解析），再剥 userinfo。 }
+function FetchHostFromUrl(const AUrl: string): TNetEndpoint;
+var
+  S, UrlField: string;
+begin
+  S := Trim(AUrl);
+  if (S <> '') and (Pos('{', S) = 1) then
+    if TryJsonStrField(S, 'url', UrlField) and (UrlField <> '') then
+      S := UrlField;
+  Result := NetEndpointFromInput(S);
+  if (Result.Scheme <> '') and (Result.Scheme <> 'http') and
+    (Result.Scheme <> 'https') then
+  begin
+    Result.Scheme := '';
+    Result.Host := '';
+    Result.Port := '';
+  end;
+end;
+
+{ K3-1：deny 列表先行 → allowlist（空表即拒；full-access 显式放行到档位底线，
+  与 D33 allow 不得放宽 read-only 对称）→ read-only 整类拒绝。 }
+function FetchUrlAllowed(const AUrl: string; const Ctx: TPermissionContext): Boolean;
+var
+  Ep: TNetEndpoint;
+  I: Integer;
+  Hit: Boolean;
+begin
+  Ep := FetchHostFromUrl(AUrl);
+  if Ep.Host = '' then
+    Exit(False);
+  for I := 0 to High(Ctx.NetDenylist) do
+    if NetEndpointMatchesEntry(Ep, Ctx.NetDenylist[I]) then
+      Exit(False);
+  if Ctx.Profile = ppReadOnly then
+    Exit(False);
+  if Ctx.Profile = ppFullAccess then
+    Exit(True);
+  Hit := False;
+  for I := 0 to High(Ctx.NetAllowlist) do
+    if NetEndpointMatchesEntry(Ep, Ctx.NetAllowlist[I]) then
+    begin
+      Hit := True;
+      Break;
+    end;
+  Result := Hit;
 end;
 
 { ---- D33: pattern 规则层 ---- }

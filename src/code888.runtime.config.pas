@@ -69,6 +69,10 @@ begin
     ACfg.GetStr('tools.sandbox', 'none') = 'bwrap',
     ACfg.GetStrArray('tools.sandbox_writable'),
     ACfg.GetInt('tools.exec_timeout_ms', 0));
+  { K3-3：fetch 配置帽（tools.fetch_timeout_ms/max_bytes；0=未配走内置缺省；
+    钳制由工具侧 Resolve* 执行） }
+  AEnv.SetFetchTimeout(ACfg.GetInt('tools.fetch_timeout_ms', 0));
+  AEnv.SetFetchMaxBytes(ACfg.GetInt('tools.fetch_max_bytes', 0));
   { Wave 4 刀 14 (D35)：高风险复核总开关（默认开；关=高风险直行，
     仍受 permission/confirm 纵深约束） }
   AEnv.SetReviewHighRisk(ACfg.GetBool('tools.review_high_risk', True));

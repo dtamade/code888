@@ -114,7 +114,7 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 | **plan_exit** | Meta | 静态 NeedsConfirm=True | **Wave 4 刀 14** | plan 完工问询切 build（批准=切 build 标记；拒绝/无通道由裁决层 fail-closed；审计沿 plan 轨名区分；plan 只读模式放行） |
 | **skill** | Read | Parallel+Idempotent+ReadOnly | **Wave 4 刀 15** | 按需加载：`{name}` → SKILL.md 正文（项目 `.code888/skills` + 全局，项目优先去重；名大小写不敏感；64KB 帽；缺失/超限具名失败） |
 | **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单；**Wave 4 刀 14 (D35)**：高风险命令（rm -rf 系/mkfs/dd 落盘/fork 炸弹/关机重启/drop database）先过第二模型复核（`ReviewHighRisk` 门 + `OnReviewCommand` 通道；无通道/故障/ verdict 不过一律 fail-closed；verdict 保守 `APPROVE` 开头；`tools.review_high_risk` 可配关，默认开） |
-| **FetchUrl** | Net | 待定 | **名已冻结 / 实现后移** | 经 core.http 实现内使用；非 Phase3 必达 |
+| **FetchUrl** | Net | 串行（Net） | **K3** | 取 URL 文本；input `{url, max_bytes?, timeout_ms?}`；裁决经 `StrategyNet` pcNet 三道闸（deny 先行→allowlist→档位底线，空表即拒）；传输经 `nextpas.core.http` 实现内（唯一收敛 `code888.tools.fetch`）；截断复用 S4 输出帽，取消经 `TToolContext.Cancel`；失败 fail-closed 具名错误。三仓：借 opencode fetch 单工具形，拒云 relay/self-host 前缀等服务端形态。 |
 | WorktreeCreate / Apply 等 | Meta 或专用 | 待定 | **后移** | 优先走 WorkspaceCommand，不一定暴露为 LLM Tool |
 
 ### 4.2 不变量（目录级）
@@ -124,7 +124,7 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 3. **Exec = 受控例外**，不是默认能力模型；Phase 3 允许 **桩**（固定拒绝或回显），但须走完整 Invoke + 裁决路径。
 4. 并行调度基于 `Capabilities.Parallel`（S8），而非 `PermissionClass`（S8 替代了旧 PermissionClassAllowsParallel + 硬编码 git 黑名单）。
 5. Git* **只**调 workspace 门面，不 `uses` libgit2。
-6. FetchUrl **不**经 code888 公开 HttpClient；实现内 `nextpas.core.http`（D18）。
+6. FetchUrl **不**经 code888 公开 HttpClient；实现内 `nextpas.core.http`（D18），唯一收敛 `code888.tools.fetch`（K3）。
 7. 逻辑根外路径 → 拒绝（S1 前缀边界修复：`IsPathSafe` 用 `PathStartsWithRoot` 式检查，防 `/repo-evil` 匹配 `/repo`）。
 
 ### 4.3 与 WorkspaceCommand
@@ -259,9 +259,9 @@ Runtime 编排（`code888.runtime`）：
 ### 10.2 per-tool 参数化（S12，2026-08-15 落地）
 
 - `TToolContext.ExecTimeoutMs`：Exec 单次执行超时（毫秒；<=0=内建默认 `CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS`=120000·2min，旧“0=core 默认”无实现——core `RunIn` 本无超时；B17 归一后恒走 `RunInTimeout`，无无界执行）→ `ToolExec` 用 `RunInTimeout`；超帽（`CODE888_TOOL_EXEC_MAX_TIMEOUT_MS`=3600000，与 cli schema 上限同源）钳回帽内。取值锚：codex 10s 默认过期偏短（构建/测试跑不够）不取，opencode 2min 可配默认主锚；显式配置仍优先。三仓：codex `DEFAULT_EXEC_COMMAND_TIMEOUT_MS` / opencode `bashDefaultTimeoutMs ?? 2min` / grok 全门分级超时——三家皆恒有界，无无限执行。
-- config 键（cli schema 校验）：`tools.exec_timeout_ms`（0..3600000）、`tools.exec_allowlist`（Exec 命令主名）、`tools.net_allowed_domains`（Net 域名）
+- config 键（cli schema 校验）：`tools.exec_timeout_ms`（0..3600000）、`tools.exec_allowlist`（Exec 命令主名）、`tools.net_allowed_domains`（Net 域名，FetchUrl 复用，空=全 deny）、`tools.fetch_timeout_ms`（0..120000，K3）、`tools.fetch_max_bytes`（0..1048576，K3）
 - 异常收拢（B17）：`ToolExec` 除 `EProcessError` 具名分支外加 `TObject` 兜底（B10 先例，`CurrentExceptionMessage` 取因）——spawn 块与 `OnStream` 投递皆在保护内；异类异常落 `tool_result`（`exec failed: foreign: …`）而非杀 turn（daemon 池 worker 无 except、`TurnTaskProc` 仅 finally，逃逸=丢 worker + 客户端悬挂）
-- 接线：`runtime.ApplyConfig` 读 `tools.exec_timeout_ms` → 每轮工具调用注入 `FToolCtx.ExecTimeoutMs`；cli `analyze --tools` 组装点把两个白名单键读入 `PermissionContext.ExecAllowlist/NetAllowlist`（空=全 deny 不变）
+- 接线：`runtime.ApplyConfig` 读 `tools.exec_timeout_ms` → 每轮工具调用注入 `FToolCtx.ExecTimeoutMs`；`tools.fetch_timeout_ms/max_bytes` → `TRuntimeEnv.FetchTimeoutMs/FetchMaxBytes`（0=未配；钳制由工具侧 `ResolveFetch*` 执行，显式输入优先）；cli `analyze --tools` 组装点把两个白名单键读入 `PermissionContext.ExecAllowlist/NetAllowlist`（空=全 deny 不变）
 - 白名单**不**进工具层（工具无此语境；对照 code888 工具/权限分离，见 permission CONTRACT）
 
 ## 10.3 LSP 感知（Wave 3 刀 11，对照 opencode lsp 工具）

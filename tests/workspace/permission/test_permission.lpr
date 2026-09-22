@@ -1964,6 +1964,66 @@ begin
   CheckTrue(Dec.Allowed, 'lowercase tool pattern matches');
 end;
 
+{ K3-1：deny 先行 → allow 命中 → 空表拒 → 凭证剥离 → 端口保留 → 非法 scheme }
+procedure TestK3FetchDenyFirst;
+var
+  Ctx: TPermissionContext;
+begin
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  SetLength(Ctx.NetDenylist, 1);
+  Ctx.NetDenylist[0] := 'example.com';
+  CheckFalse(FetchUrlAllowed('https://example.com/doc', Ctx), 'deny wins');
+end;
+
+procedure TestK3FetchAllowHit;
+var
+  Ctx: TPermissionContext;
+begin
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  CheckTrue(FetchUrlAllowed('https://api.example.com/v1', Ctx), 'subdomain hit');
+end;
+
+procedure TestK3FetchEmptyTableDeny;
+var
+  Ctx: TPermissionContext;
+begin
+  Ctx := DefaultPermissionContext;
+  CheckFalse(FetchUrlAllowed('https://example.com/', Ctx), 'empty table deny');
+end;
+
+procedure TestK3FetchCredentialStripped;
+var
+  Ep: TNetEndpoint;
+begin
+  Ep := FetchHostFromUrl('https://user:pass@example.com/doc');
+  CheckEqual('example.com', Ep.Host, 'userinfo stripped');
+  CheckEqual('https', Ep.Scheme, 'scheme kept');
+end;
+
+procedure TestK3FetchPortKept;
+var
+  Ep: TNetEndpoint;
+begin
+  Ep := FetchHostFromUrl('https://example.com:8443/x');
+  CheckEqual('8443', Ep.Port, 'port kept');
+  CheckEqual('example.com', Ep.Host, 'host kept');
+end;
+
+procedure TestK3FetchBadScheme;
+var
+  Ctx: TPermissionContext;
+begin
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'example.com';
+  CheckFalse(FetchUrlAllowed('ftp://example.com/x', Ctx), 'non-http rejected');
+  CheckFalse(FetchUrlAllowed('not a url at all', Ctx), 'unparseable rejected');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -2069,6 +2129,12 @@ begin
   T.Test('External ask gate (D33)', @TestExternalAsk);
   T.Test('Doom gate (D33)', @TestDoomGate);
   T.Test('Rule tool case-insensitive (D33)', @TestRuleToolCaseInsensitive);
+  T.Test('K3 fetch deny first', @TestK3FetchDenyFirst);
+  T.Test('K3 fetch allow hit', @TestK3FetchAllowHit);
+  T.Test('K3 fetch empty table deny', @TestK3FetchEmptyTableDeny);
+  T.Test('K3 fetch credential stripped', @TestK3FetchCredentialStripped);
+  T.Test('K3 fetch port kept', @TestK3FetchPortKept);
+  T.Test('K3 fetch bad scheme', @TestK3FetchBadScheme);
   if not T.Run then
     Halt(1);
 end.

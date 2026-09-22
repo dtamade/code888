@@ -58,6 +58,7 @@ begin
     'provider.throttle_max_wait_ms', 'provider.fallback',
     'provider.hedge_delay_ms', 'model.small_provider',
     'permission.profile', 'tools.exec_timeout_ms',
+    'tools.fetch_timeout_ms', 'tools.fetch_max_bytes',
     'tools.exec_allowlist', 'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
     'hooks.tool_gate', 'hooks.trusted_sources',
@@ -100,6 +101,18 @@ begin
       R := SchemaRule(Keys[I], cvInt);
       R.Min := 0;
       R.Max := CODE888_TOOL_EXEC_MAX_TIMEOUT_MS;
+    end
+    else if (Keys[I] = 'tools.fetch_timeout_ms') then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 120000;
+    end
+    else if (Keys[I] = 'tools.fetch_max_bytes') then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 1048576;
     end
     else if (Keys[I] = 'tools.exec_allowlist') or
             (Keys[I] = 'tools.net_allowed_domains') or

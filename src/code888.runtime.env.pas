@@ -40,6 +40,9 @@ type
     FReviewKeeper: IInterface;  { D35 复核器保活（方法指针悬垂防线） }
     FGitCfgCache: TGitTargetStatusArray;
     FExecTimeoutMs: Int64;
+    { K3-3：fetch 配置帽（tools.fetch_timeout_ms/max_bytes；0=未配走内置缺省） }
+    FFetchTimeoutMs: Int64;
+    FFetchMaxBytes: Int64;
     FUseBwrap: Boolean;
     FSandboxWritable: TStringArray;
     FHookRegistry: THookRegistry;
@@ -53,6 +56,8 @@ type
     procedure SetLogicalRoot(const ARoot: string);
     procedure SetSandboxBwrap(AUse: Boolean);
     procedure SetExecTimeout(AMs: Int64);
+    procedure SetFetchTimeout(AMs: Int64);
+    procedure SetFetchMaxBytes(AMs: Int64);
     procedure SetSandboxWritable(const AValue: TStringArray);
     { Wave 4 刀 14 (D35)：高风险复核总开关（默认开；关=高风险直行，仍受
       permission/confirm 纵深约束）+ 复核通道注入（keeper 保活） }
@@ -75,6 +80,8 @@ type
     function PermissionCanonicalRoot: string;
     function PermissionGitConfigStatus: TGitConfigStatus;
     property ExecTimeoutMs: Int64 read FExecTimeoutMs;
+    property FetchTimeoutMs: Int64 read FFetchTimeoutMs;
+    property FetchMaxBytes: Int64 read FFetchMaxBytes;
     property UseBwrap: Boolean read FUseBwrap;
   end;
 
@@ -183,6 +190,8 @@ begin
   FToolCtx.OnReviewCommand := nil;
   FReviewKeeper := nil;
   FExecTimeoutMs := 0;
+  FFetchTimeoutMs := 0;
+  FFetchMaxBytes := 0;
   FUseBwrap := False;
   FSandboxWritable := nil;
   FHookRegistry := nil;
@@ -235,6 +244,17 @@ end;
 procedure TRuntimeEnv.SetExecTimeout(AMs: Int64);
 begin
   FExecTimeoutMs := AMs;
+end;
+
+{ K3-3：fetch 配置帽 setter（0=未配；钳制由工具侧 Resolve* 执行，此处存原值） }
+procedure TRuntimeEnv.SetFetchTimeout(AMs: Int64);
+begin
+  FFetchTimeoutMs := AMs;
+end;
+
+procedure TRuntimeEnv.SetFetchMaxBytes(AMs: Int64);
+begin
+  FFetchMaxBytes := AMs;
 end;
 
 procedure TRuntimeEnv.SetSandboxWritable(const AValue: TStringArray);
