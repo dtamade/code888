@@ -1588,7 +1588,9 @@ begin
   if LAff >= 0 then
   begin
     SessionModalHitClear(FModalHit);
-    if LCol < kMermaidButtonCol then
+    { 标签/空白决议单源见 session.state（AffordZone 纯函数：标签区折叠切换，
+      右侧空白无操作防误触）。 }
+    if SessionModalAffordZone(LAff, LCol) = 0 then
       ToggleMermaidFold(LBlk.MermaidAffords[LAff].Source);
     Exit;
   end;
@@ -1788,17 +1790,15 @@ begin
     FPicker.ScrollTop, LTotal, kVisRows);
   FPicker.ScrollTop := LTop;
   LBottom := LTop + kVisRows - 1;
-  { 标题行态单源见 session.picker（TitleText 五态纯函数；
-    目标 Id 安全读取单源见 session.picker（TargetId 纯函数））。 }
-  LMeta := SessionPickerTargetId(FPicker.Metas, FRenameTarget);
-  LLeft := SessionPickerTargetId(FPicker.Metas, FMoveTarget);
-  LTitle := code888.tui.session.picker.TuiPickerTitleText(FPicker.Metas,
-    FPicker.Filtered, FRenameMode, FRenameTarget, FRenameFailHint, LMeta,
+  { 标题行整装单源见 session.picker（TitleRow 纯面：五态标题+目标 Id；
+    截断单点 ClipToWidth 留此——ClipToWidth 居 view，facet 内聚会成环）。 }
+  LTitle := ClipToWidth(SessionPickerTitleRow(FPicker.Metas,
+    FPicker.Filtered, FRenameMode, FRenameTarget, FRenameFailHint,
+    SessionPickerTargetId(FPicker.Metas, FRenameTarget),
     string(FRenameEditor.Content), FMoveMode, FMoveTarget, FMoveFailHint,
-    LLeft, string(FRenameEditor.Content), FMoveWithChanges,
+    SessionPickerTargetId(FPicker.Metas, FMoveTarget), FMoveWithChanges,
     FPicker.DeleteArmSel, FPicker.DeleteFailHint, FState.Recent.Filter,
-    FState.Recent.Sel);
-  LTitle := ClipToWidth(LTitle, LBoxW - 2);
+    FState.Recent.Sel), LBoxW - 2);
   LRow := LY;
   ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(FTheme));
   Inc(LRow);
@@ -3860,13 +3860,11 @@ procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TSessionLayo
 var
   LText: string;
   LFrame: QWord;
-  LStyle: TStyle;
   LSpin: string;
-  LShimmer: Single;
-  LBandPos, LEnd: Integer;
   LX0, LXMax: Integer;
   LWB: Boolean;
   LPad: Integer;
+  LAnimOn: Boolean;
 begin
   LPad := ClampStatusPadding(FState.StatusLine.Padding);
   LWB := WorkbenchActive(ALayout);
@@ -3885,44 +3883,17 @@ begin
   end
   else
     ABuf.ClearRect(ALayout.Status);
-  { 动画（UX §1.3）：running → spinner 帧 + 状态文本 shimmer 扫描 + 呼吸光标。
-    S21：拖拽滚动条时暂停（§3 交互优先——用户手势中不闪屏）。
-    门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）。 }
+  { 动画门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）；
+    主体/shimmer/呼吸光标整框单源见 session.view（StatusLineRender 纯编排）。 }
   LFrame := AnimFrame;
-  if SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
-     TuiTurnActive(FState.Status.State)) then
-  begin
-    { spinner 经 view 转接面（t17b，不直调 motion） }
-    LSpin := SessionViewSpinnerChar(LFrame);
-    LStyle := StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
-      SessionViewBreathing(LFrame)));
-  end
+  LAnimOn := SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
+    TuiTurnActive(FState.Status.State));
+  if LAnimOn then
+    LSpin := SessionViewSpinnerChar(LFrame)
   else
-    LStyle := ThemeStyleDim(FTheme);
-  { 主体+后缀单源见 session.view（StatusBodyText 纯函数：截断预留动画 7 列，
-    动画开追加 ' '+spinner）。 }
-  LText := SessionViewStatusBodyText(LText, LSpin, LXMax - LX0,
-    SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
-      TuiTurnActive(FState.Status.State)));
-  ABuf.SetString(LX0, ALayout.Status.Y, LText, LStyle);
-  { shimmer band=5 扫描（整行之后覆盖写，避免被基样式压掉） }
-  if SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
-     TuiTurnActive(FState.Status.State)) then
-  begin
-    LShimmer := SessionViewShimmer(LFrame);
-    { 扫描带单源见 session.view（ShimmerBand 纯函数：band=5 末端钳制）。 }
-    SessionViewShimmerBand(LShimmer, System.Length(LText), LBandPos, LEnd);
-    if LEnd > LBandPos then
-      ABuf.SetString(LX0 + LBandPos, ALayout.Status.Y,
-        System.Copy(LText, LBandPos + 1, LEnd - LBandPos),
-        ThemeStyleFocus(FTheme));
-    { 呼吸光标后缀（预算 1 行；最后写；可见判定单源见 session.view）。 }
-    if SessionViewStatusCursorOn(LText, LXMax - LX0) then
-      ABuf.SetString(LX0 + System.Length(LText),
-        ALayout.Status.Y, '▍',
-        StyleFg(ColorInterp(FTheme.Dim, FTheme.RowFocus,
-        SessionViewBreathing(AnimFrame))));
-  end;
+    LSpin := '';
+  SessionViewStatusLineRender(ABuf, LX0, LXMax, ALayout.Status.Y, LText,
+    LSpin, LXMax - LX0, LAnimOn, LFrame, FTheme);
 end;
 
 { 工作台容器（WORKBENCH §1-2）：圆角边框包输入行（normal/wide）；

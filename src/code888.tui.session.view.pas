@@ -265,6 +265,12 @@ procedure SessionViewWheelAnchor(var AView: TTuiViewState;
   与 Render 旧内联两 Make 逐字节一致）。 }
 procedure SessionViewScrollTrack(const AScroll: TRect;
   out ALTrack, AStored: TRect);
+{ 状态行整框绘制（清底/主体/shimmer/呼吸光标；与 RenderStatusLine
+  旧内联逐字节一致；调用方传预览文本+时钟快照；LSpin=动画帧字形，
+  动画关时传 ''）。 }
+procedure SessionViewStatusLineRender(ABuf: TBuffer; LX0, LXMax, LStatusY: Integer;
+  const AText, ASpin: string; AAvail: Integer; AAnimOn: Boolean;
+  AFrame: QWord; const ATheme: TSessionTheme);
 { 悬停按钮格样式合并（CellApplyStyle 合并语义：Modifier + AddMod - SubMod；
   剥修饰必须走 SubMod——AddMod=[] 会保留旧位；与 ApplyHoverHighlight/
   StripHoverButton 旧内联逐字节一致；AHot=True 加粗+下划线 else 剥除）。 }
@@ -910,6 +916,36 @@ begin
   ALTrack := TRect.Make(AScroll.X + AScroll.Width - 1,
     AScroll.Y, 1, AScroll.Height);
   AStored := TRect.Make(ALTrack.X, 0, 1, ALTrack.Height);
+end;
+
+procedure SessionViewStatusLineRender(ABuf: TBuffer; LX0, LXMax, LStatusY: Integer;
+  const AText, ASpin: string; AAvail: Integer; AAnimOn: Boolean;
+  AFrame: QWord; const ATheme: TSessionTheme);
+var
+  LStyle: TStyle;
+  LShimmer: Single;
+  LBandPos, LEnd: Integer;
+  LBody: string;
+begin
+  if AAnimOn then
+    LStyle := StyleFg(ColorInterp(ATheme.Dim, ATheme.RowFocus,
+      SessionViewBreathing(AFrame)))
+  else
+    LStyle := ThemeStyleDim(ATheme);
+  LBody := SessionViewStatusBodyText(AText, ASpin, AAvail, AAnimOn);
+  ABuf.SetString(LX0, LStatusY, LBody, LStyle);
+  if not AAnimOn then
+    Exit;
+  LShimmer := SessionViewShimmer(AFrame);
+  SessionViewShimmerBand(LShimmer, System.Length(LBody), LBandPos, LEnd);
+  if LEnd > LBandPos then
+    ABuf.SetString(LX0 + LBandPos, LStatusY,
+      System.Copy(LBody, LBandPos + 1, LEnd - LBandPos),
+      ThemeStyleFocus(ATheme));
+  if SessionViewStatusCursorOn(LBody, AAvail) then
+    ABuf.SetString(LX0 + System.Length(LBody), LStatusY, '▍',
+      StyleFg(ColorInterp(ATheme.Dim, ATheme.RowFocus,
+      SessionViewBreathing(AFrame))));
 end;
 
 function SessionViewHoverBtnStyle(const ACell: TCell;

@@ -311,6 +311,9 @@ procedure SessionFollowNewGen(var AAnchor: TSessionFollowAnchor;
   AGen: Int64; AHasChrome: Boolean);
 { 跟随收敛步纯函数（短缺钳制锚点不越头；与 RenderViewport 旧内联逐字节一致）。 }
 function SessionFollowConvergeStep(AShortfall: Integer; ARow0: Int64): Integer;
+{ affordance 行标签/空白区决议（0=标签区→折叠切换；1=按钮右侧空白→无操作；
+  与 ModalActionAtRow 旧内联 kMermaidButtonCol 分支逐字节一致）。 }
+function SessionModalAffordZone(ALAffIdx, ACol: Integer): Integer;
 { 未读装配初值（双零）。 }
 procedure SessionUnseenInit(var AUnseen: TSessionUnseen);
 { 未读落账（follow 消费增量；fixed 累计；调用方整体落账）。 }
@@ -874,6 +877,13 @@ begin
   Result := AShortfall;
   if Int64(Result) > ARow0 then
     Result := Integer(ARow0);
+end;
+
+function SessionModalAffordZone(ALAffIdx, ACol: Integer): Integer;
+begin
+  Result := 1;
+  if (ALAffIdx >= 0) and (ACol < kMermaidButtonCol) then
+    Result := 0;
 end;
 
 procedure SessionUnseenInit(var AUnseen: TSessionUnseen);

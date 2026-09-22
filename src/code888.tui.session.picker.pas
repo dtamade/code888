@@ -120,6 +120,16 @@ function SessionPickerBoxH(APreviewN, AScrollH: Integer): Integer;
 { 子模态目标 Id 安全读取（越界回空串；重命名/迁移标题参数共用）。 }
 function SessionPickerTargetId(const AMetas: TSessionMetaArray;
   ATarget: Integer): string;
+{ picker 标题行整装（五态标题；目标 Id 安全读取内聚其中；
+  截断留调用方 ClipToWidth 单点——ClipToWidth 居 view，picker 反引成环；
+  与 RenderRecentPicker 旧内联 TitleText/TargetId 两段逐字节一致）。 }
+function SessionPickerTitleRow(const AMetas: TSessionMetaArray;
+  const AFiltered: TSessionPickerIndexArray; ARenameMode: Boolean;
+  ARenameTarget: Integer; ARenameFail: Boolean; const ARenameId: string;
+  const AEditorText: string; AMoveMode: Boolean; AMoveTarget: Integer;
+  AMoveFail: Boolean; const AMoveId: string; AMoveWithChanges: Boolean;
+  ADeleteArmSel: Integer; ADeleteFailHint: Boolean; const AFilter: string;
+  ASel: Integer): string;
 
 implementation
 
@@ -490,6 +500,20 @@ begin
   Result := '';
   if (ATarget >= 0) and (ATarget < System.Length(AMetas)) then
     Result := AMetas[ATarget].Id;
+end;
+
+function SessionPickerTitleRow(const AMetas: TSessionMetaArray;
+  const AFiltered: TSessionPickerIndexArray; ARenameMode: Boolean;
+  ARenameTarget: Integer; ARenameFail: Boolean; const ARenameId: string;
+  const AEditorText: string; AMoveMode: Boolean; AMoveTarget: Integer;
+  AMoveFail: Boolean; const AMoveId: string; AMoveWithChanges: Boolean;
+  ADeleteArmSel: Integer; ADeleteFailHint: Boolean; const AFilter: string;
+  ASel: Integer): string;
+begin
+  Result := TuiPickerTitleText(AMetas, AFiltered,
+    ARenameMode, ARenameTarget, ARenameFail, ARenameId, AEditorText,
+    AMoveMode, AMoveTarget, AMoveFail, AMoveId, AEditorText,
+    AMoveWithChanges, ADeleteArmSel, ADeleteFailHint, AFilter, ASel);
 end;
 
 end.
