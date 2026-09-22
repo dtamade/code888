@@ -23,9 +23,17 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.runtime,
+  code888.runtime.budget,
   code888.runtime.cluster,
+  code888.runtime.jobs,
+  code888.runtime.state,
   code888.runtime.steer,
-  code888.tools;
+  code888.runtime.subagent,
+  code888.runtime.turn,
+  code888.hooks,
+  code888.tools,
+  code888.tools.base,
+  code888.workspace.permission;
 
 var
   T: TTestSuite;
@@ -374,6 +382,250 @@ begin
   end;
 end;
 
+{ ── K2 宿主能力拆分契约：任一 ITurnHost 实现必经链式继承暴露全部小接口，
+   TTurnRunner.Create 全量解析成功。桩只证聚合不断链，行为由 cluster 真宿主覆盖。 ── }
+
+type
+  { 与 TRuntimeTurnHost 同规则：小接口须显式列出，否则 QueryInterface 不应答 }
+  TStubTurnHost = class(TInterfacedObject, ITurnHost,
+    IBudgetHost, IApprovalHost, IToolCtxHost, IHookHost, IDrainHost,
+    IContextHost, IRequestHost, IFinishHost, ITeamHost)
+  public
+    function Session: TSession;
+    function BudgetMgr: TRuntimeBudget;
+    function StateMgr: TRuntimeState;
+    function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
+    procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    function HasConfirmCallback: Boolean;
+    function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean;
+      out AFeedback: string): Boolean;
+    procedure InjectToolContext;
+    function AcquireToolCtx: TToolContext;
+    function PrepareDecisionContext(const ASpec: TToolSpec;
+      const AInput: string): TPermissionContext;
+    function AllTools: TToolSpecArray;
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
+    procedure DeductBudget(ATokens, ATools: Int64);
+    function WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
+    procedure AppendTurnFinished(const AReason: string);
+    function FinishWithText(const AReason: string): Boolean;
+    function AskIfDoomLoop(const ACalls: TToolCallArray): Boolean;
+    function SubHost: ISubagentHost;
+    function RegisterSubagentStart(const ACall: TToolCall;
+      const ATs: string): Integer;
+    procedure RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
+      AOk, ACancelled: Boolean);
+    function SubagentRegistry: TSubagentRegistry;
+    function JobRegistry: TJobRegistry;
+    function DrainJobs(out AMsg: TMessage): Boolean;
+    function DrainInterject(out AMsg: TMessage): Boolean;
+    function DrainSteer(out AMsg: TMessage): Boolean;
+    function NowTs: string;
+    function RequestAndFoldResilient(const AMsgs: array of TMessage;
+      const ATools: array of TToolSpec;
+      out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMs: TInt64Array): Boolean;
+    procedure SetStateByEnum(AState: Integer);
+    function CancelPending: Boolean;
+  end;
+
+function TStubTurnHost.Session: TSession;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.BudgetMgr: TRuntimeBudget;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.StateMgr: TRuntimeState;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.ApprovalHas(const AKey: string;
+  out AApproved: Boolean): Boolean;
+begin
+  AApproved := False;
+  Result := False;
+end;
+
+procedure TStubTurnHost.ApprovalPut(const AKey: string; AApproved: Boolean);
+begin
+end;
+
+function TStubTurnHost.HasConfirmCallback: Boolean;
+begin
+  Result := False;
+end;
+
+function TStubTurnHost.ConfirmAsk(const AName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
+begin
+  AApproved := False;
+  AFeedback := '';
+  Result := False;
+end;
+
+procedure TStubTurnHost.InjectToolContext;
+begin
+end;
+
+function TStubTurnHost.AcquireToolCtx: TToolContext;
+begin
+  Result := Default(TToolContext);
+end;
+
+function TStubTurnHost.PrepareDecisionContext(const ASpec: TToolSpec;
+  const AInput: string): TPermissionContext;
+begin
+  Result := Default(TPermissionContext);
+end;
+
+function TStubTurnHost.AllTools: TToolSpecArray;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.FireHook(AType: THookType; const AKind: string;
+  const APayload: string): THookFireResult;
+begin
+  Result := hfrContinue;
+end;
+
+procedure TStubTurnHost.DeductBudget(ATokens, ATools: Int64);
+begin
+end;
+
+function TStubTurnHost.WeightedTokens(
+  const ADeltas: specialize TArray<TStreamDelta>): Int64;
+begin
+  Result := 0;
+end;
+
+procedure TStubTurnHost.AppendTurnFinished(const AReason: string);
+begin
+end;
+
+function TStubTurnHost.FinishWithText(const AReason: string): Boolean;
+begin
+  Result := False;
+end;
+
+function TStubTurnHost.AskIfDoomLoop(const ACalls: TToolCallArray): Boolean;
+begin
+  Result := False;
+end;
+
+function TStubTurnHost.SubHost: ISubagentHost;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.RegisterSubagentStart(const ACall: TToolCall;
+  const ATs: string): Integer;
+begin
+  Result := -1;
+end;
+
+procedure TStubTurnHost.RegisterSubagentEnd(AIndex: Integer;
+  const AOutput: string; AOk, ACancelled: Boolean);
+begin
+end;
+
+function TStubTurnHost.SubagentRegistry: TSubagentRegistry;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.JobRegistry: TJobRegistry;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.DrainJobs(out AMsg: TMessage): Boolean;
+begin
+  AMsg := Default(TMessage);
+  Result := False;
+end;
+
+function TStubTurnHost.DrainInterject(out AMsg: TMessage): Boolean;
+begin
+  AMsg := Default(TMessage);
+  Result := False;
+end;
+
+function TStubTurnHost.DrainSteer(out AMsg: TMessage): Boolean;
+begin
+  AMsg := Default(TMessage);
+  Result := False;
+end;
+
+function TStubTurnHost.NowTs: string;
+begin
+  Result := '';
+end;
+
+function TStubTurnHost.RequestAndFoldResilient(const AMsgs: array of TMessage;
+  const ATools: array of TToolSpec;
+  out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMs: TInt64Array): Boolean;
+begin
+  AAsst := Default(TMessage);
+  ADeltas := nil;
+  AThinkMs := nil;
+  Result := False;
+end;
+
+procedure TStubTurnHost.SetStateByEnum(AState: Integer);
+begin
+end;
+
+function TStubTurnHost.CancelPending: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TestK2HostSmallInterfaces;
+var
+  Stub: ITurnHost;
+  HB: IBudgetHost;
+  HA: IApprovalHost;
+  HT: IToolCtxHost;
+  HH: IHookHost;
+  HD: IDrainHost;
+  HC: IContextHost;
+  HR: IRequestHost;
+  HF: IFinishHost;
+  HM: ITeamHost;
+  Runner: TTurnRunner;
+  Rejected: Boolean;
+begin
+  Stub := TStubTurnHost.Create;
+  CheckTrue(Stub.QueryInterface(IBudgetHost, HB) = 0, 'budget reachable');
+  CheckTrue(Stub.QueryInterface(IApprovalHost, HA) = 0, 'approval reachable');
+  CheckTrue(Stub.QueryInterface(IToolCtxHost, HT) = 0, 'toolctx reachable');
+  CheckTrue(Stub.QueryInterface(IHookHost, HH) = 0, 'hook reachable');
+  CheckTrue(Stub.QueryInterface(IDrainHost, HD) = 0, 'drain reachable');
+  CheckTrue(Stub.QueryInterface(IContextHost, HC) = 0, 'context reachable');
+  CheckTrue(Stub.QueryInterface(IRequestHost, HR) = 0, 'request reachable');
+  CheckTrue(Stub.QueryInterface(IFinishHost, HF) = 0, 'finish reachable');
+  CheckTrue(Stub.QueryInterface(ITeamHost, HM) = 0, 'team reachable');
+  { 桩 SubHost=nil：Create 必须 fail-fast 拒收（真宿主由 cluster 配齐，
+    成功路径由本套件其余 8 个真集群用例覆盖） }
+  Rejected := False;
+  try
+    Runner := TTurnRunner.Create(Stub);
+    Runner.Free;
+  except
+    on E: ECore do
+      Rejected := True;
+  end;
+  CheckTrue(Rejected, 'nil subhost rejected');
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -384,6 +636,7 @@ begin
   T.Test('stNext queues', @TestNextQueues);
   T.Test('mid-turn redirect re-infers', @TestMidTurnRedirect);
   T.Test('cancel preserves steer', @TestCancelPreserves);
+  T.Test('K2 host small interfaces', @TestK2HostSmallInterfaces);
   if not T.Run then
     Halt(1);
 end.

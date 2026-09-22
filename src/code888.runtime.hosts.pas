@@ -199,8 +199,15 @@ type
     function ReviewCommand(const ACmd: string; out AApproved: Boolean): Boolean;
   end;
 
-  { ITurnHost 宿主端适配器（同上） }
-  TRuntimeTurnHost = class(TInterfacedObject, code888.runtime.turn.ITurnHost)  private
+  { ITurnHost 宿主端适配器（同上）。
+    K2：类声明须显式列出全部小接口——FPC QueryInterface 只应答显式列出的
+    IID，不应答继承链祖先（实证），仅列 ITurnHost 会使 runner 构造期拒收。 }
+  TRuntimeTurnHost = class(TInterfacedObject, code888.runtime.turn.ITurnHost,
+    code888.runtime.turn.IBudgetHost, code888.runtime.turn.IApprovalHost,
+    code888.runtime.turn.IToolCtxHost, code888.runtime.turn.IHookHost,
+    code888.runtime.turn.IDrainHost, code888.runtime.turn.IContextHost,
+    code888.runtime.turn.IRequestHost, code888.runtime.turn.IFinishHost,
+    code888.runtime.turn.ITeamHost)  private
     FShared: THostShared;
     FSubHost: ISubagentHost;
     FOps: ITurnOps;

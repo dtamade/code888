@@ -27,28 +27,80 @@ uses
   code888.runtime.jobs;
 
 type
-  ITurnHost = interface
-    ['{D4A9F3E1-8C3A-4B2D-9E11-88888888A101}']
-    function Session: TSession;
+  { K2 能力正交拆分：TTurnRunner 只依赖小接口，TRuntime 侧聚合实现。
+    新代码优先依赖小接口；ITurnHost 保留为聚合别名（兼容冻结）。
+    注：FPC 接口只允许单继承，此处链式仅为承载形式，无语义分层含义；
+    方法归属仍按能力正交划分（runner 各字段只调本级方法）。
+    另注：ISubagentHost（推理/重试/取消，runtime.subagent）不在本链——turn
+    宿主不实现推理入口，runner 经 ITeamHost.SubHost 方法取得，不直连。 }
+  IBudgetHost = interface
+    ['{28AC07C7-0D04-459A-81C1-19F85A3C6F65}']
     function BudgetMgr: TRuntimeBudget;
-    function StateMgr: TRuntimeState;
-    function SubHost: ISubagentHost;
+    procedure DeductBudget(ATokens, ATools: Int64);
+    function WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
+  end;
+
+  IApprovalHost = interface(IBudgetHost)
+    ['{2D29AA07-6EB5-4454-8607-527B579AE6DE}']
     function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean;
       out AFeedback: string): Boolean;
+  end;
+
+  IToolCtxHost = interface(IApprovalHost)
+    ['{7C48B3DD-6F10-4595-86B9-2A73BCE66A80}']
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
     function PrepareDecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
+    function AllTools: TToolSpecArray;
+  end;
+
+  IHookHost = interface(IToolCtxHost)
+    ['{98FC4DC0-1FB9-4B15-9AAC-5A130CC53E5D}']
     function FireHook(AType: THookType; const AKind: string;
       const APayload: string): THookFireResult;
-    procedure DeductBudget(ATokens, ATools: Int64);
-    function WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
+  end;
+
+  IDrainHost = interface(IHookHost)
+    ['{5B143904-4503-4947-9B28-2A2CC416907E}']
+    { Wave 2 刀 7：后台完成项取用并落会话消息；无新完成=False }
+    function DrainJobs(out AMsg: TMessage): Boolean;
+    { Wave 2 刀 8：插话取用并落会话消息；空=False }
+    function DrainInterject(out AMsg: TMessage): Boolean;
+    { Wave 2 刀 5: 取用 steer 盒队首并落会话消息；空=False }
+    function DrainSteer(out AMsg: TMessage): Boolean;
+  end;
+
+  IContextHost = interface(IDrainHost)
+    ['{4A484FCA-0A7A-4EA5-9F4E-ED774334A9D7}']
+    function Session: TSession;
+    function StateMgr: TRuntimeState;
+    function NowTs: string;
+    procedure SetStateByEnum(AState: Integer);
+    function CancelPending: Boolean;
+  end;
+
+  IRequestHost = interface(IContextHost)
+    ['{CDDCDAF0-54D8-4B9B-BFBD-CF653797205D}']
+    function RequestAndFoldResilient(const AMsgs: array of TMessage;
+      const ATools: array of TToolSpec;
+      out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMs: TInt64Array): Boolean;
+  end;
+
+  IFinishHost = interface(IRequestHost)
+    ['{BA5D0519-E513-4167-B000-9175BE17D1B5}']
     procedure AppendTurnFinished(const AReason: string);
     function FinishWithText(const AReason: string): Boolean;
     function AskIfDoomLoop(const ACalls: TToolCallArray): Boolean;
+  end;
+
+  ITeamHost = interface(IFinishHost)
+    ['{D3703F99-A7FF-405E-A605-A656F78152CE}']
+    function SubHost: ISubagentHost;
     function RegisterSubagentStart(const ACall: TToolCall;
       const ATs: string): Integer;
     procedure RegisterSubagentEnd(AIndex: Integer; const AOutput: string;
@@ -57,26 +109,30 @@ type
     function SubagentRegistry: TSubagentRegistry;
     { Wave 2 刀 7：后台任务注册表（前台转后台装配） }
     function JobRegistry: TJobRegistry;
-    { Wave 2 刀 7：后台完成项取用并落会话消息；无新完成=False }
-    function DrainJobs(out AMsg: TMessage): Boolean;
-    { Wave 2 刀 8：插话取用并落会话消息；空=False }
-    function DrainInterject(out AMsg: TMessage): Boolean;
-    function NowTs: string;
-    function RequestAndFoldResilient(const AMsgs: array of TMessage;
-      const ATools: array of TToolSpec;
-      out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: TInt64Array): Boolean;
-    function AllTools: TToolSpecArray;
-    procedure SetStateByEnum(AState: Integer);
-    function CancelPending: Boolean;
-    { Wave 2 刀 5: 取用 steer 盒队首并落会话消息；空=False }
-    function DrainSteer(out AMsg: TMessage): Boolean;
+  end;
+
+  ITurnHost = interface(ITeamHost)
+    ['{D4A9F3E1-8C3A-4B2D-9E11-88888888A101}']
+    { 聚合别名：零自有方法，能力经链式继承全量（链式只为别名聚合免重声明，
+      无语义分层）。实现者必须在类声明中显式列出全部小接口：FPC
+      QueryInterface 只应答显式列出的 IID，不应答继承祖先，仅实现本别名
+      会使 TTurnRunner.Create 构造期拒收。 }
   end;
 
   TPartArray = array of TPart;
   TTurnRunner = class
   private
-    FHost: ITurnHost;
+    { K2：runner 只持有小能力接口；构造期经 QueryInterface 解析，缺失即 fail-fast }
+    FBudget: IBudgetHost;
+    FApproval: IApprovalHost;
+    FToolCtx: IToolCtxHost;
+    FHook: IHookHost;
+    FDrain: IDrainHost;
+    FCtx: IContextHost;
+    FReq: IRequestHost;
+    FFin: IFinishHost;
+    FTeam: ITeamHost;
+    FSub: ISubagentHost;
     function BuildVisibleTools(out ATools: TToolSpecArray): Integer;
     function RunOneToolCall(const ACall: TToolCall; out APart: TPart;
       var AHookStop: Boolean): Boolean;
@@ -112,7 +168,30 @@ uses
 constructor TTurnRunner.Create(AHost: ITurnHost);
 begin
   inherited Create;
-  FHost := AHost;
+  { K2：小接口逐一解析（QueryInterface 能力探测，沿 provider/agentbridge 惯例）；
+    任一缺失说明宿主未实现聚合别名，直接拒收 }
+  if AHost.QueryInterface(IBudgetHost, FBudget) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks IBudgetHost');
+  if AHost.QueryInterface(IApprovalHost, FApproval) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks IApprovalHost');
+  if AHost.QueryInterface(IToolCtxHost, FToolCtx) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks IToolCtxHost');
+  if AHost.QueryInterface(IHookHost, FHook) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks IHookHost');
+  if AHost.QueryInterface(IDrainHost, FDrain) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks IDrainHost');
+  if AHost.QueryInterface(IContextHost, FCtx) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks IContextHost');
+  if AHost.QueryInterface(IRequestHost, FReq) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks IRequestHost');
+  if AHost.QueryInterface(IFinishHost, FFin) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks IFinishHost');
+  if AHost.QueryInterface(ITeamHost, FTeam) <> 0 then
+    raise ECore.Create('TTurnRunner: host lacks ITeamHost');
+  { 推理宿主不在 turn 宿主链上：经 ITeamHost.SubHost 方法取得（原 FHost.SubHost） }
+  FSub := FTeam.SubHost;
+  if FSub = nil then
+    raise ECore.Create('TTurnRunner: host SubHost is nil');
 end;
 
 function TTurnRunner.BuildVisibleTools(out ATools: TToolSpecArray): Integer;
@@ -120,7 +199,7 @@ var
   AllTs: TToolSpecArray;
   I, Cnt, W: Integer;
 begin
-  AllTs := FHost.AllTools;
+  AllTs := FToolCtx.AllTools;
   Cnt := 0;
   for I := 0 to High(AllTs) do
     if AllTs[I].Exposure <> teHidden then
@@ -162,7 +241,7 @@ begin
   FoundSpec := RegistryFindSpec(ACall.Name, ASpec);
   if FoundSpec then
   begin
-    PermCtx := FHost.PrepareDecisionContext(ASpec, string(ACall.Input));
+    PermCtx := FToolCtx.PrepareDecisionContext(ASpec, string(ACall.Input));
     Decision := Decide(ASpec, PermCtx);
   end
   else
@@ -184,7 +263,7 @@ begin
     else
       ConfirmReason := 'tool capability requires confirmation';
     ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
-    if FHost.ApprovalHas(ApproveKey, ApproveOk) then
+    if FApproval.ApprovalHas(ApproveKey, ApproveOk) then
     begin
       if not ApproveOk then
       begin
@@ -193,17 +272,17 @@ begin
         Exit(False);
       end;
     end
-    else if FHost.HasConfirmCallback then
+    else if FApproval.HasConfirmCallback then
     begin
       ConfirmFeedback := '';
-      if not FHost.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk,
+      if not FApproval.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk,
         ConfirmFeedback) then
       begin
         APart := MakeToolResultPart(
           MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
         Exit(False);
       end;
-      FHost.ApprovalPut(ApproveKey, ApproveOk);
+      FApproval.ApprovalPut(ApproveKey, ApproveOk);
       if not ApproveOk then
       begin
         APart := MakeToolResultPart(
@@ -213,10 +292,10 @@ begin
           B86 起载荷单源 PlanAuditPayload，文面不变） }
         if ((ACall.Name = TOOL_PLAN) or (ACall.Name = TOOL_PLAN_EXIT)) then
         begin
-          Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
+          Ev := MakeEvent(FCtx.Session.NextId('ev'), FCtx.NowTs, 'runtime',
             EK_PLAN_DENIED, PlanAuditPayload(ACall.Id, ACall.Name,
             ConfirmFeedback, False));
-          FHost.Session.AppendEvent(Ev);
+          FCtx.Session.AppendEvent(Ev);
         end;
         Exit(False);
       end;
@@ -225,9 +304,9 @@ begin
         B86 起载荷单源 PlanAuditPayload，文面不变） }
       if ((ACall.Name = TOOL_PLAN) or (ACall.Name = TOOL_PLAN_EXIT)) then
       begin
-        Ev := MakeEvent(FHost.Session.NextId('ev'), FHost.NowTs, 'runtime',
+        Ev := MakeEvent(FCtx.Session.NextId('ev'), FCtx.NowTs, 'runtime',
           EK_PLAN_APPROVED, PlanAuditPayload(ACall.Id, ACall.Name, '', True));
-        FHost.Session.AppendEvent(Ev);
+        FCtx.Session.AppendEvent(Ev);
       end;
     end
     else
@@ -244,7 +323,7 @@ begin
       MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
     Exit(False);
   end;
-  case FHost.FireHook(htPreToolUse, 'tool_use',
+  case FHook.FireHook(htPreToolUse, 'tool_use',
     HookPayloadToolUse(ACall.Name, string(ACall.Input))) of
     hfrContinue: ; { 门放行 → 下方正常调用 }
     hfrBlocked:
@@ -252,14 +331,14 @@ begin
         ToolRes := MakeToolResultError(ACall.Id, esExecuting,
           'blocked by pre-tool hook: ' + ACall.Name);
         APart := MakeToolResultPart(ToolRes);
-        FHost.FireHook(htPostToolUse, 'tool_result',
+        FHook.FireHook(htPostToolUse, 'tool_result',
           HookPayloadToolResult(ACall.Name, ToolRes));
         Exit(False);
       end;
     hfrStop:
       begin
         AHookStop := True;
-        FHost.AppendTurnFinished('hook_stop');
+        FFin.AppendTurnFinished('hook_stop');
         Exit(False);
       end;
   end;
@@ -277,7 +356,7 @@ begin
     begin
       ToolRes := MakeToolResultError(ACall.Id, esExecuting, CheckErr);
       APart := MakeToolResultPart(ToolRes);
-      FHost.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, 'tool_result',
         HookPayloadToolResult(ACall.Name, ToolRes));
       Exit(False);
     end;
@@ -303,7 +382,7 @@ var
 begin
   if not PrepareToolCall(ACall, Spec, Invoke, APart, AHookStop) then
     Exit(not AHookStop);
-  FHost.InjectToolContext;
+  FToolCtx.InjectToolContext;
   if ACall.Name = TOOL_RUN_AGENT then
   begin
     { 刀 7：background:true → 前台转后台（注册表单成员 team 即跑；
@@ -311,39 +390,39 @@ begin
     if InputWantsBackground(string(ACall.Input)) then
     begin
       SnapshotParentMsgs(ParentMsgs);
-      if FHost.JobRegistry.StartJob(string(ACall.Input), ParentMsgs,
-        FHost.Session, FHost.NowTs, JobId, JobErr) then
+      if FTeam.JobRegistry.StartJob(string(ACall.Input), ParentMsgs,
+        FCtx.Session, FCtx.NowTs, JobId, JobErr) then
         ToolRes := MakeToolResultOkText(ACall.Id, JobStartedText(JobId))
       else
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, JobErr);
       TruncateToolResult(ToolRes);
       APart := MakeToolResultPart(ToolRes);
-      FHost.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, 'tool_result',
         HookPayloadToolResult(ACall.Name, ToolRes));
       Exit(True);
     end;
-    SubIdx := FHost.RegisterSubagentStart(ACall, FHost.NowTs);
+    SubIdx := FTeam.RegisterSubagentStart(ACall, FCtx.NowTs);
     { 刀 6：fork 源快照（引用拷贝；sfNone 时忽略，成本可忽略） }
     SnapshotParentMsgs(ParentMsgs);
     SubOpts := DefaultSubagentRunOpts;
     SubOpts.Parent := ParentMsgs;
-    if code888.runtime.subagent.RunSubagentOpts(FHost.SubHost,
+    if code888.runtime.subagent.RunSubagentOpts(FSub,
       string(ACall.Input), SubOpts, SubOut, SubOk) then
     begin
       if SubOk then
         ToolRes := MakeToolResultOkText(ACall.Id, SubOut)
       else
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, SubOut);
-      FHost.RegisterSubagentEnd(SubIdx, SubOut, SubOk, False);
+      FTeam.RegisterSubagentEnd(SubIdx, SubOut, SubOk, False);
     end
     else
     begin
-      FHost.RegisterSubagentEnd(SubIdx, SubOut, False, SubOut = 'run_agent: cancelled');
+      FTeam.RegisterSubagentEnd(SubIdx, SubOut, False, SubOut = 'run_agent: cancelled');
       ToolRes := MakeToolResultError(ACall.Id, esExecuting, SubOut);
     end;
     TruncateToolResult(ToolRes);
     APart := MakeToolResultPart(ToolRes);
-    FHost.FireHook(htPostToolUse, 'tool_result',
+    FHook.FireHook(htPostToolUse, 'tool_result',
       HookPayloadToolResult(ACall.Name, ToolRes));
     Exit(True);
   end;
@@ -355,7 +434,7 @@ begin
     InputVal := Doc.Root;
   end;
   ToolRes := Default(TToolResult);
-  if Invoke(FHost.AcquireToolCtx(), InputVal, ToolRes) then
+  if Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes) then
   begin
     ToolRes.Id := ACall.Id;
     if not ToolRes.Ok then
@@ -370,7 +449,7 @@ begin
   end;
   TruncateToolResult(ToolRes);
   APart := MakeToolResultPart(ToolRes);
-  FHost.FireHook(htPostToolUse, 'tool_result',
+  FHook.FireHook(htPostToolUse, 'tool_result',
     HookPayloadToolResult(ACall.Name, ToolRes));
   Result := True;
 end;
@@ -381,7 +460,7 @@ var
   I: Integer;
 begin
   AParent := nil;
-  S := FHost.Session;
+  S := FCtx.Session;
   if S = nil then
     Exit;
   SetLength(AParent, S.MessageCount);
@@ -450,7 +529,7 @@ begin
   if N = 0 then
     Exit;
   SnapshotParentMsgs(Parent);
-  FHost.InjectToolContext;
+  FToolCtx.InjectToolContext;
   { 刀 7：批内 background 项分流 jobs（回执即 part，结果走回注）；
     前景项压缩后进 team }
   SetLength(Fg, N);
@@ -459,8 +538,8 @@ begin
   begin
     if InputWantsBackground(string(ACalls[Surv[I]].Input)) then
     begin
-      if FHost.JobRegistry.StartJob(string(ACalls[Surv[I]].Input), Parent,
-        FHost.Session, FHost.NowTs, JobId, JobErr) then
+      if FTeam.JobRegistry.StartJob(string(ACalls[Surv[I]].Input), Parent,
+        FCtx.Session, FCtx.NowTs, JobId, JobErr) then
         ToolRes := MakeToolResultOkText(ACalls[Surv[I]].Id,
           JobStartedText(JobId))
       else
@@ -468,7 +547,7 @@ begin
           JobErr);
       TruncateToolResult(ToolRes);
       AParts[Surv[I]] := MakeToolResultPart(ToolRes);
-      FHost.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, 'tool_result',
         HookPayloadToolResult(ACalls[Surv[I]].Name, ToolRes));
     end
     else
@@ -480,16 +559,16 @@ begin
   if FgN = 0 then
     Exit;
   { 刀 8：起跑前插话检查——在途 team 跑满全程不抢占，边界处拦截并标记 }
-  if FHost.DrainInterject(IjMsg) then
+  if FDrain.DrainInterject(IjMsg) then
   begin
-    FHost.Session.RecordMessage(IjMsg, 'runtime');
+    FCtx.Session.RecordMessage(IjMsg, 'runtime');
     for I := 0 to FgN - 1 do
     begin
       ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
         'interrupted by user interject');
       TruncateToolResult(ToolRes);
       AParts[Fg[I]] := MakeToolResultPart(ToolRes);
-      FHost.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, 'tool_result',
         HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
     end;
     Exit;
@@ -497,9 +576,9 @@ begin
   SetLength(Inputs, FgN);
   for I := 0 to FgN - 1 do
     Inputs[I] := string(ACalls[Fg[I]].Input);
-  Team := TSubagentTeam.Create(FHost.SubHost, FHost.SubagentRegistry, FgN);
+  Team := TSubagentTeam.Create(FTeam.SubHost, FTeam.SubagentRegistry, FgN);
   try
-    if not Team.Spawn(Inputs, Parent, FHost.NowTs) then
+    if not Team.Spawn(Inputs, Parent, FCtx.NowTs) then
     begin
       { 超帽回落：逐条串行（前置跑过第二遍；确认经 store 幂等，hook 为通知） }
       for I := 0 to FgN - 1 do
@@ -527,7 +606,7 @@ begin
           'team member missing');
       TruncateToolResult(ToolRes);
       AParts[Fg[I]] := MakeToolResultPart(ToolRes);
-      FHost.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, 'tool_result',
         HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
     end;
   finally
@@ -555,16 +634,16 @@ begin
   begin
     { 刀 8：插话抢占——批首/批间取用并落盘；剩余调用标记中断不再执行
       （调用方照常组 tool 消息 + 重推理，插话已在上下文中） }
-    if FHost.DrainInterject(IjMsg) then
+    if FDrain.DrainInterject(IjMsg) then
     begin
-      FHost.Session.RecordMessage(IjMsg, 'runtime');
+      FCtx.Session.RecordMessage(IjMsg, 'runtime');
       for J := I to High(ACalls) do
       begin
         ToolRes := MakeToolResultError(ACalls[J].Id, esExecuting,
           'interrupted by user interject');
         TruncateToolResult(ToolRes);
         AParts[J] := MakeToolResultPart(ToolRes);
-        FHost.FireHook(htPostToolUse, 'tool_result',
+        FHook.FireHook(htPostToolUse, 'tool_result',
           HookPayloadToolResult(ACalls[J].Name, ToolRes));
       end;
       Break;
@@ -583,10 +662,10 @@ var
   Msgs: array of TMessage;
   I: Integer;
 begin
-  SetLength(Msgs, FHost.Session.MessageCount);
-  for I := 0 to FHost.Session.MessageCount - 1 do
-    Msgs[I] := FHost.Session.GetMessage(I);
-  Result := FHost.RequestAndFoldResilient(Msgs, ATools, AAsst, ADeltas, AThinkMs);
+  SetLength(Msgs, FCtx.Session.MessageCount);
+  for I := 0 to FCtx.Session.MessageCount - 1 do
+    Msgs[I] := FCtx.Session.GetMessage(I);
+  Result := FReq.RequestAndFoldResilient(Msgs, ATools, AAsst, ADeltas, AThinkMs);
 end;
 
 procedure TTurnRunner.Run(const AUserMessage: TMessage);
@@ -608,140 +687,140 @@ var
   JobMsg: TMessage;
   S: TSession;
 begin
-  S := FHost.Session;
-  FHost.StateMgr.NewTurnCancel;
-  FHost.SetStateByEnum(1); // asPreparing
-  FHost.BudgetMgr.ResetTurn;
+  S := FCtx.Session;
+  FCtx.StateMgr.NewTurnCancel;
+  FCtx.SetStateByEnum(1); // asPreparing
+  FBudget.BudgetMgr.ResetTurn;
   S.RecordMessage(AUserMessage, 'runtime');
   { 刀 7：上轮遗留的后台完成项先并入上下文（首轮推理即见） }
-  if FHost.DrainJobs(JobMsg) then
+  if FDrain.DrainJobs(JobMsg) then
     S.RecordMessage(JobMsg, 'runtime');
-  FHost.SetStateByEnum(2); // asInferring
+  FCtx.SetStateByEnum(2); // asInferring
   BuildVisibleTools(Tools);
   SetLength(Msgs, S.MessageCount);
   for I := 0 to S.MessageCount - 1 do
     Msgs[I] := S.GetMessage(I);
-  if not FHost.RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMsList) then
+  if not FReq.RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMsList) then
   begin
-    if FHost.CancelPending then
-      FHost.SetStateByEnum(8) // asCancelled
+    if FCtx.CancelPending then
+      FCtx.SetStateByEnum(8) // asCancelled
     else
-      FHost.SetStateByEnum(9); // asFailed
+      FCtx.SetStateByEnum(9); // asFailed
     Exit;
   end;
   S.RecordMessage(Asst, 'runtime');
-  FHost.DeductBudget(FHost.WeightedTokens(Deltas), 0);
-  if FHost.CancelPending then
+  FBudget.DeductBudget(FBudget.WeightedTokens(Deltas), 0);
+  if FCtx.CancelPending then
   begin
-    FHost.SetStateByEnum(0);
+    FCtx.SetStateByEnum(0);
     Exit;
   end;
   ToolCalls := CollectToolUses(Asst);
   Round := 0;
-  while (Length(ToolCalls) > 0) and (Round < FHost.BudgetMgr.MaxToolRounds)
-    and (not FHost.BudgetMgr.BudgetHit) do
+  while (Length(ToolCalls) > 0) and (Round < FBudget.BudgetMgr.MaxToolRounds)
+    and (not FBudget.BudgetMgr.BudgetHit) do
   begin
-    if FHost.CancelPending then
+    if FCtx.CancelPending then
     begin
-      FHost.SetStateByEnum(0);
+      FCtx.SetStateByEnum(0);
       Exit;
     end;
     { Wave 2 刀 5: steer 取用——到轮次边界即并入上下文并重推理，
       陈旧 ToolCalls 本轮不再执行（steer 重定向语义，D31） }
-    SteerDrained := FHost.DrainSteer(SteerMsg);
+    SteerDrained := FDrain.DrainSteer(SteerMsg);
     if SteerDrained then
     begin
-      FHost.SetStateByEnum(2); // asInferring
+      FCtx.SetStateByEnum(2); // asInferring
       if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
       begin
-        if FHost.CancelPending then
-          FHost.SetStateByEnum(8)
+        if FCtx.CancelPending then
+          FCtx.SetStateByEnum(8)
         else
-          FHost.SetStateByEnum(9);
+          FCtx.SetStateByEnum(9);
         Exit;
       end;
       S.RecordMessage(Asst, 'runtime');
       ToolCalls := CollectToolUses(Asst);
-      FHost.DeductBudget(FHost.WeightedTokens(Deltas), 0);
-      if FHost.BudgetMgr.BudgetHit then
+      FBudget.DeductBudget(FBudget.WeightedTokens(Deltas), 0);
+      if FBudget.BudgetMgr.BudgetHit then
         Break;
       Continue;
     end;
     { 刀 7：后台完成项取用——并入上下文并重推理（与 steer 同语义；
       本轮陈旧 ToolCalls 不再执行，结果已在消息中） }
-    JobsDrained := FHost.DrainJobs(JobMsg);
+    JobsDrained := FDrain.DrainJobs(JobMsg);
     if JobsDrained then
     begin
-      FHost.SetStateByEnum(2); // asInferring
+      FCtx.SetStateByEnum(2); // asInferring
       if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
       begin
-        if FHost.CancelPending then
-          FHost.SetStateByEnum(8)
+        if FCtx.CancelPending then
+          FCtx.SetStateByEnum(8)
         else
-          FHost.SetStateByEnum(9);
+          FCtx.SetStateByEnum(9);
         Exit;
       end;
       S.RecordMessage(Asst, 'runtime');
       ToolCalls := CollectToolUses(Asst);
-      FHost.DeductBudget(FHost.WeightedTokens(Deltas), 0);
-      if FHost.BudgetMgr.BudgetHit then
+      FBudget.DeductBudget(FBudget.WeightedTokens(Deltas), 0);
+      if FBudget.BudgetMgr.BudgetHit then
         Break;
       Continue;
     end;
-    if FHost.BudgetMgr.IsExhausted then
+    if FBudget.BudgetMgr.IsExhausted then
       Break;
-    if (FHost.BudgetMgr.DoomThreshold > 0) and (not FHost.AskIfDoomLoop(ToolCalls)) then
+    if (FBudget.BudgetMgr.DoomThreshold > 0) and (not FFin.AskIfDoomLoop(ToolCalls)) then
       Break;
-    FHost.SetStateByEnum(3); // asToolPending
+    FCtx.SetStateByEnum(3); // asToolPending
     HookStop := False;
     ExecuteBatch(ToolCalls, Parts, HookStop);
     if HookStop then
       Break;
-    FHost.SetStateByEnum(6); // asObserving
+    FCtx.SetStateByEnum(6); // asObserving
     ToolMsg := Default(TMessage);
     ToolMsg.Id := S.NextId('msg');
     ToolMsg.Role := mrTool;
     ToolMsg.Parts := Parts;
     S.RecordMessage(ToolMsg, 'runtime');
-    FHost.DeductBudget(0, Length(ToolCalls));
-    if FHost.BudgetMgr.IsExhausted then
+    FBudget.DeductBudget(0, Length(ToolCalls));
+    if FBudget.BudgetMgr.IsExhausted then
       Break;
     Inc(Round);
-    FHost.SetStateByEnum(2); // asInferring
+    FCtx.SetStateByEnum(2); // asInferring
     if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
     begin
-      if FHost.CancelPending then
-        FHost.SetStateByEnum(8)
+      if FCtx.CancelPending then
+        FCtx.SetStateByEnum(8)
       else
-        FHost.SetStateByEnum(9);
+        FCtx.SetStateByEnum(9);
       Exit;
     end;
     S.RecordMessage(Asst, 'runtime');
     ToolCalls := CollectToolUses(Asst);
-    FHost.DeductBudget(FHost.WeightedTokens(Deltas), 0);
-    if FHost.BudgetMgr.BudgetHit then
+    FBudget.DeductBudget(FBudget.WeightedTokens(Deltas), 0);
+    if FBudget.BudgetMgr.BudgetHit then
       Break;
-    if (Round >= FHost.BudgetMgr.MaxToolRounds) and (Length(ToolCalls) > 0) then
+    if (Round >= FBudget.BudgetMgr.MaxToolRounds) and (Length(ToolCalls) > 0) then
     begin
       SetLength(Parts, Length(ToolCalls));
       for I := 0 to High(ToolCalls) do
         Parts[I] := MakeToolResultPart(
           MakeToolResultError(ToolCalls[I].Id, esExecuting,
-            'step limit reached: ' + IntToStr(FHost.BudgetMgr.MaxToolRounds) + ' rounds'));
+            'step limit reached: ' + IntToStr(FBudget.BudgetMgr.MaxToolRounds) + ' rounds'));
       ToolMsg := Default(TMessage);
       ToolMsg.Id := S.NextId('msg');
       ToolMsg.Role := mrTool;
       ToolMsg.Parts := Parts;
       S.RecordMessage(ToolMsg, 'runtime');
       SetLength(ToolCalls, 0);
-      if not FHost.FinishWithText('max_steps') then
+      if not FFin.FinishWithText('max_steps') then
         Exit;
     end;
   end;
   if S.PersistEnabled then
     S.FlushPersist;
-  FHost.SetStateByEnum(7); // asCompleting
-  FHost.SetStateByEnum(0); // asIdle
+  FCtx.SetStateByEnum(7); // asCompleting
+  FCtx.SetStateByEnum(0); // asIdle
 end;
 
 end.

@@ -319,6 +319,7 @@ stateDiagram-v2
 11. **改动前读契约**：任何改动前必须先读 `CONTRACT.md`
 12. **补丁不跨模块**：只能在现有模块里加字段/方法，绝不跨模块塞逻辑
 13. **状态机逻辑集中**：状态机逻辑只在 runtime 模块，不散落到 tools / workspace
+14. **turn 宿主能力正交（K2）**：`TTurnRunner` 只持有小接口（预算/审批/工具上下文/钩子/取用/上下文/请求/收尾/团队，`code888.runtime.turn`），`ITurnHost` 为链式聚合别名（兼容冻结）；实现类须在类声明中显式列出全部小接口（FPC QueryInterface 不应答继承祖先）；`ISubagentHost` 推理入口不在链上，经 `ITeamHost.SubHost` 取得
 
 ## 8. 相关文档
 
