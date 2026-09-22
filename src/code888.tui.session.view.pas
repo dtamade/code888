@@ -317,12 +317,19 @@ function SessionViewModalRows(ABuf: TBuffer; LX, ARow, ABottomLimit, ABoxW,
   三段共用；可用判定由 export JumpOn/SelectOn/NoDiff 侧守）。 }
 function SessionViewModalActionStyle(AOn: Boolean;
   const ATheme: TSessionTheme): TStyle;
+{ 模态对话段盒几何（BoxH = 节点 + 4；Y = 底锚 56 宽；
+  与 RenderModal 对话段旧内联逐字节一致）。 }
+procedure SessionViewModalDialogGeom(const ALayout: TSessionLayout;
+  LSub: Integer; out ABoxH, AY: Integer);
 { 模态对话段整块绘制（标题/节点行块/统计脚注/分隔/动作栏；行文由 export
   批量构造后传入，截断与样式内聚此处；与 RenderModal 对话段旧内联逐字节
   一致；调用方只算节点集与盒几何）。 }
 procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
   const ATitle: string; const ARowTexts: array of string;
   const AFooter, AAction: string; const ATheme: TSessionTheme);
+{ 下一图片占位序号（composer 现有占位符数 + 1；刀 57/刀 58 两路共用；
+  与 PasteToComposer/TryPasteClipboardImage 旧内联一致）。 }
+function SessionViewNextPlaceholderNo(const AText: string): Integer;
 { 模态搜索段整块绘制（标题/查询行/命中区/分隔/动作栏；行文批量传入；
   与 RenderModal 搜索段旧内联逐字节一致；0 命中空态占位行内聚此处）。 }
 procedure SessionViewModalSearchRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
@@ -1331,6 +1338,18 @@ begin
     Result := ThemeStyleFocus(ATheme)
   else
     Result := StyleFgBg(ATheme.Dim, ATheme.Surface);
+end;
+
+procedure SessionViewModalDialogGeom(const ALayout: TSessionLayout;
+  LSub: Integer; out ABoxH, AY: Integer);
+begin
+  ABoxH := LSub + 4;
+  AY := BottomBox(ALayout, 56, ABoxH).Y;
+end;
+
+function SessionViewNextPlaceholderNo(const AText: string): Integer;
+begin
+  Result := System.Length(SessionViewExtractPlaceholders(AText)) + 1;
 end;
 
 procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;

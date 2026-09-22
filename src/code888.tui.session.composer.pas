@@ -45,6 +45,10 @@ procedure SessionComposerDeleteBackward(AEditor: IInputEditor);
 { 光标一移（ADir<0 左 else 右；Sync/补全刷新留调用方；
   与 DispatchMsgToEditor taComposerMove 旧内联一致）。 }
 procedure SessionComposerMove(AEditor: IInputEditor; ADir: Integer);
+{ 整文替换（单 undo：一次撤销回补全前；caret 在补全尾 = 文本尾；
+  与 ApplyCompletionSelected/SetOptimizeResult 旧内联逐字节一致）。 }
+procedure SessionComposerReplaceAll(AEditor: IInputEditor;
+  const ANew: string);
 
 implementation
 
@@ -107,6 +111,12 @@ begin
     AEditor.MoveLeft
   else
     AEditor.MoveRight;
+end;
+
+procedure SessionComposerReplaceAll(AEditor: IInputEditor;
+  const ANew: string);
+begin
+  AEditor.ReplaceContent(ANew, UTF8Length(ANew));
 end;
 
 end.

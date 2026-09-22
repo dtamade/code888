@@ -112,6 +112,10 @@ function SessionExportSubtreeFooterText(const AStats: TSubtreeStats): string;
 function SessionExportModalRowsShown(AHitN, ACap: Integer): Integer;
 function SessionExportModalBoxH(AHitN, ACap: Integer): Integer;
 function SessionExportModalBottomY(AScrollBottom, AScrollY, ABoxH: Integer): Integer;
+{ 模态列表盒几何一口（BoxH + 底锚 Y；搜索/对比结果/候选三段共用；
+  与 RenderModal 三段旧内联两赋值逐字节一致）。 }
+procedure SessionExportModalGeom(AScrollBottom, AScrollY, AHitN, ACap: Integer;
+  out ABoxH, AY: Integer);
 function SessionExportModalJumpOn(AHitN: Integer): Boolean;
 function SessionExportDialogTitle(const ARootId: string): string;
 function SessionExportDiffResultTitle: string;
@@ -463,6 +467,13 @@ begin
   Result := AScrollBottom - ABoxH - 1;
   if Result < AScrollY then
     Result := AScrollY;
+end;
+
+procedure SessionExportModalGeom(AScrollBottom, AScrollY, AHitN, ACap: Integer;
+  out ABoxH, AY: Integer);
+begin
+  ABoxH := SessionExportModalBoxH(AHitN, ACap);
+  AY := SessionExportModalBottomY(AScrollBottom, AScrollY, ABoxH);
 end;
 
 function SessionExportModalJumpOn(AHitN: Integer): Boolean;

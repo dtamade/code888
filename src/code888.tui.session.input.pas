@@ -157,6 +157,10 @@ procedure SessionInputSyncComposer(AEditor: IInputEditor;
 { slash 菜单关闭（Esc 可消解；仅复位 SlashMode+Mode，filter/子视图留原值，
   与 ApplyEvent skoClose 旧内联两赋值一致）。 }
 procedure SessionInputSlashMenuClose(var AState: TTuiState);
+{ slash-tab 待执行名（空 filter 全匹配首项；'' = 无选中不执行；
+  与 ApplyEvent slash-Tab 旧内联 LSelName 分支一致）。 }
+function SessionInputSlashTabName(const AFilter: string; ASel: Integer;
+  out AName: string): Boolean;
 
 implementation
 
@@ -276,6 +280,13 @@ procedure SessionInputSlashMenuClose(var AState: TTuiState);
 begin
   AState.Composer.SlashMode := False;
   AState.Mode := tmNormal;
+end;
+
+function SessionInputSlashTabName(const AFilter: string; ASel: Integer;
+  out AName: string): Boolean;
+begin
+  AName := SessionSlashSelected(AFilter, ASel);
+  Result := AName <> '';
 end;
 
 function SessionConfirmKeyOp(const ABox: TSessionConfirmBox;

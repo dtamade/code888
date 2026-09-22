@@ -359,12 +359,8 @@ type
     procedure RenderCompletion(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure BuildSlashList(out AMatched: TSessionCommandMetaArray;
       out AGroups: TSessionSlashGroupArray; out ASelIdx: Integer);
-    function SlashSelName: string;
-    function SlashMatchCount: Integer;
     procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
-    function WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
-      const AName: string; const AHits: array of Integer): Integer;
     { S26 picker 小写列缓存重建（FPicker.Metas 全量变更后调用；等长同步） }
     procedure RebuildPickerLowerCache;
   public
@@ -1768,8 +1764,8 @@ begin
     FState.Composer.OptimizeHint := '优化失败，保留原文';
     Exit;
   end;
-  { 整文替换：一次 Undo 恢复原文（core ReplaceContent 单快照） }
-  FEditor.ReplaceContent(AText, UTF8Length(AText));
+  { 整文替换单源见 session.composer（ReplaceAll 纯编排：单 undo 快照原文）。 }
+  SessionComposerReplaceAll(FEditor, AText);
   FState.Composer.OptimizeHint := '';
   SyncComposerFromEditor;
   CloseCompletion;
@@ -2516,8 +2512,8 @@ begin
     Exit;
   TuiCompletionApply(LText, LS, LL, FCompletionBox.Entries[FCompletionBox.Sel],
     LNew, LNewCaret);
-  { 整文替换（单 undo：一次撤销回补全前；caret 在补全尾 = 文本尾） }
-  FEditor.ReplaceContent(LNew, UTF8Length(LNew));
+  { 整文替换单源见 session.composer（ReplaceAll 纯编排：单 undo + 尾 caret）。 }
+  SessionComposerReplaceAll(FEditor, LNew);
   SyncComposerFromEditor;
   CloseCompletion;
 end;
@@ -3264,13 +3260,16 @@ begin
     有 filter 的 Enter 走 dispatch 整行语义；补全与菜单互斥故放前面）；
     D36：slash 菜单为可消解模态，Esc 关闭（此前直落吞键）。 }
   case SessionSlashKeyOp(FState.Mode = tmSlashMenu, AEv,
-    FState.Slash.Filter, SlashSelName) of
+    FState.Slash.Filter,
+    SessionSlashSelected(FState.Slash.Filter, FState.Slash.Sel)) of
     skoPass:
       ; { 非 slash 态 → 落后续共享键路 }
     skoPrev:
-      Exit(ApplyMsg(TuiMsgSlashPrev(SlashMatchCount), AEffects));
+      Exit(ApplyMsg(TuiMsgSlashPrev(
+        SessionSlashCount(FState.Slash.Filter)), AEffects));
     skoNext:
-      Exit(ApplyMsg(TuiMsgSlashNext(SlashMatchCount), AEffects));
+      Exit(ApplyMsg(TuiMsgSlashNext(
+        SessionSlashCount(FState.Slash.Filter)), AEffects));
     skoClose:
       begin
         { Esc 关菜单单源见 session.input（SlashMenuClose 纯面）。 }
@@ -3278,7 +3277,9 @@ begin
         Exit(0);
       end;
     skoRun:
-      Exit(ApplyMsg(TuiMsgSlashCommand(SlashSelName), AEffects));
+      Exit(ApplyMsg(TuiMsgSlashCommand(
+        SessionSlashSelected(FState.Slash.Filter, FState.Slash.Sel)),
+        AEffects));
     skoEnterNoop:
       ; { 非空 filter 或无选中 Enter → 交后续键路（dispatch 整行语义） }
     skoFallthrough:
@@ -3377,11 +3378,12 @@ begin
     SyncComposerFromEditor;
     Exit(RefreshCompletion(AEffects));
   end;
-  { S20：slash 模式 Tab = 补全选中命令名（全局 Tab 是切换子视图） }
+  { S20：slash 模式 Tab = 补全选中命令名（全局 Tab 是切换子视图）；
+    待执行名单源见 session.input（SlashTabName 纯面：空=不执行）。 }
   if (AEv.Code = kcTab) and FState.Composer.SlashMode then
   begin
-    LSelName := SlashSelName;
-    if LSelName <> '' then
+    if SessionInputSlashTabName(FState.Slash.Filter, FState.Slash.Sel,
+      LSelName) then
       Exit(ApplyMsg(TuiMsgSlashTab(LSelName), AEffects));
     Exit(0);
   end;
@@ -3423,7 +3425,8 @@ begin
      and FileExists(LPath)
      and (FileSize(LPath) <= SessionViewMaxImageBytes) then
   begin
-    LNext := System.Length(SessionViewExtractPlaceholders(EditorContent)) + 1;
+    { 序号单源见 session.view（NextPlaceholderNo 纯面：现有占位+1）。 }
+    LNext := SessionViewNextPlaceholderNo(EditorContent);
     FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
   end
   else
@@ -3468,8 +3471,8 @@ begin
     on E: ECore do
       Exit;   { 目录/落盘故障 fail-soft：无占位符、无异常上抛 }
   end;
-  { 序号 = composer 现有占位符数 + 1（同刀 57 路径粘贴语义；t17b 经 view 转接面） }
-  LNext := System.Length(SessionViewExtractPlaceholders(EditorContent)) + 1;
+  { 序号单源见 session.view（NextPlaceholderNo 纯面；同刀 57 路径语义）。 }
+  LNext := SessionViewNextPlaceholderNo(EditorContent);
   FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
   SyncComposerFromEditor;
   CloseCompletion;
@@ -4153,18 +4156,6 @@ begin
     AMatched, AGroups, ASelIdx);
 end;
 
-{ S20：slash 模式下 Tab 补全的选中命令名（无选中返回空） }
-function TuiSession.SlashSelName: string;
-begin
-  Result := SessionSlashSelected(FState.Slash.Filter, FState.Slash.Sel);
-end;
-
-{ S38：slash 菜单匹配命令数（↑↓ 导航 AArg；无匹配返回 0） }
-function TuiSession.SlashMatchCount: Integer;
-begin
-  Result := SessionSlashCount(FState.Slash.Filter);
-end;
-
 { 窄/短档 slash 覆盖层：scrollback 底部自顶向下写
   （filter 行 → 组头/命令 → 提示行），超高截断 }
 { B3a confirm 模态盒（worker 阻塞待应答；y/Y/Enter 批准，n/N/Esc 拒绝）。
@@ -4258,11 +4249,11 @@ begin
   if FState.Modal.SearchOpen then
   begin
     LHitN := System.Length(FModalCache.SearchHits);
-    { 框高/底锚单源见 session.export（RowsShown/BoxH/BottomY 纯函数；
+    { 盒几何单源见 session.export（ModalGeom 纯面：框高+底锚；
       0 命中 → 1 行 'no matches' 空态占位）。 }
-    LBoxH := SessionExportModalBoxH(LHitN, CODE888_TUI_MODAL_SEARCH_MAX_HITS);
-    LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
-      ALayout.Scrollback.Y, LBoxH);
+    SessionExportModalGeom(ALayout.Scrollback.Bottom,
+      ALayout.Scrollback.Y, LHitN, CODE888_TUI_MODAL_SEARCH_MAX_HITS,
+      LBoxH, LY);
     SessionViewModalSearchRender(ABuf, LX, LY, LBoxW, LBoxH,
       SessionExportSearchTitle(FState.Modal.Root, FState.Modal.Search),
       SessionExportSearchQueryLine(FState.Modal.Search, LHitN),
@@ -4281,11 +4272,10 @@ begin
     if FState.Modal.DiffResult then
     begin
       LHitN := System.Length(FModalCache.DiffItems);
-      { 框高/底锚单源见 session.export（8 行封顶；空态 1 行 'no differences'）。
-        整块单源见 session.view（ModalDiffResultRender 纯编排）。 }
-      LBoxH := SessionExportModalBoxH(LHitN, 8);
-      LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
-        ALayout.Scrollback.Y, LBoxH);
+      { 盒几何单源见 session.export（ModalGeom 纯面；8 行封顶，
+        空态 1 行 'no differences'）。整块绘制单源见 session.view。 }
+      SessionExportModalGeom(ALayout.Scrollback.Bottom,
+        ALayout.Scrollback.Y, LHitN, 8, LBoxH, LY);
       SessionViewModalDiffResultRender(ABuf, LX, LY, LBoxW, LBoxH,
         SessionExportDiffResultTitle,
         SessionExportDiffStatsLine(FModalCache.DiffStats),
@@ -4297,11 +4287,10 @@ begin
     else
     begin
       LHitN := System.Length(FModalCache.DiffCands);
-      { 框高/底锚单源见 session.export（8 行封顶；空态 1 行 'no targets'）。
-        整块单源见 session.view（ModalDiffPickerRender 纯编排）。 }
-      LBoxH := SessionExportModalBoxH(LHitN, 8);
-      LY := SessionExportModalBottomY(ALayout.Scrollback.Bottom,
-        ALayout.Scrollback.Y, LBoxH);
+      { 盒几何单源见 session.export（ModalGeom 纯面；8 行封顶，
+        空态 1 行 'no targets'）。整块绘制单源见 session.view。 }
+      SessionExportModalGeom(ALayout.Scrollback.Bottom,
+        ALayout.Scrollback.Y, LHitN, 8, LBoxH, LY);
       SessionViewModalDiffPickerRender(ABuf, LX, LY, LBoxW, LBoxH,
         SessionExportDiffPickerTitle,
         SessionExportDiffCandCountText(LHitN),
@@ -4314,11 +4303,11 @@ begin
   end;
 
   { 对话段节点集单源见 session.export（DialogNodes 纯构造：全量子树下标）；
-    盒高 = 节点 + 4（标题/脚注/分隔/动作）。整块绘制单源见 session.view。 }
+    盒几何单源见 session.view（DialogGeom 纯面：节点+4/底锚）。
+    整块绘制单源见 session.view。 }
   LNodes := SessionExportDialogNodes(FTree, LRoot);
   LSub := System.Length(LNodes);
-  LBoxH := LSub + 4;
-  LY := BottomBox(ALayout, 56, LBoxH).Y;
+  SessionViewModalDialogGeom(ALayout, LSub, LBoxH, LY);
   { 对话段整块单源见 session.view（ModalDialogRender 纯编排：标题/行块/
     脚注/分隔/动作；行文/脚注/动作经 export 批量构造后传入）。
     S42 脚注口径与 Summary 一致；CJK 脚注不预裁交 SetString 右截断兜底。 }
@@ -4592,14 +4581,6 @@ begin
       ThemeStyleText(FTheme));
     Inc(LRow);
   end;
-end;
-
-{ fuzzy 命中子串反色（write 分段；返回写过的列数） }
-function TuiSession.WriteSlashName(ABuf: TBuffer; ARow: Integer; ACol: Integer;
-  const AName: string; const AHits: array of Integer): Integer;
-begin
-  { 绘制单源见 session.view（WriteSlashName 纯编排；本方法薄转发保调用面）。 }
-  Result := SessionViewWriteSlashName(ABuf, ARow, ACol, AName, AHits, FTheme);
 end;
 
 procedure TuiSession.Render(ABuf: TBuffer);
