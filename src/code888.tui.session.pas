@@ -338,8 +338,7 @@ type
     { S33 自动补全：候选重建/交互/渲染（纯函数筛；目录经桥注入） }
     procedure ComputeCompletion;
     function RefreshCompletion(out AEffects: array of TTuiEffect): Integer;
-    { B4 todo 选中：相对移动（钳制不回绕）/ 绝对定位（越界钳制）/ 注入后钳制 }
-    procedure ClampTodoSel;
+    { B4 todo 选中：注入后钳制直调 session.state（TodoSelProject） }
     procedure ApplyCompletionSelected;
     procedure RenderCompletion(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure BuildSlashList(out AMatched: TSessionCommandMetaArray;
@@ -419,8 +418,6 @@ type
     function MermaidCopyPayload: string;
     { 刀 47：mermaid 节点单击命中的标签（'' = 未命中；测试/复制共用） }
     function NodeCopyPayload: string;
-    procedure ModalCopyMermaid;                { 刀 37：mermaid 源码 → TClipboard }
-    procedure ModalCopyNode;                   { 刀 47：节点标签 → TClipboard }
     { 刀 48：剪贴板设置注入（发布层 LaunchTui 消费 config `clipboard`）。
       csAuto → core TClipboard.Detect 探测（TERM/tmux/screen → cmOSC52，
       否则 wl-copy/xclip/xsel/pbcopy → cmExternal；探测失败 → cmNone）；
@@ -1546,7 +1543,7 @@ begin
   begin
     { 命中落账单源见 session.state（ModalHitSet 纯面）。 }
     SessionModalHitSetMermaid(FModalHit, LBlk.MermaidAffords[LAff].Source);
-    ModalCopyMermaid;
+    CopyToClipboard(FModalHit.MermaidSource);
     Exit;
   end;
   { 刀 47：affordance 行其余区——标签区（[0, 按钮列)）→ 整图折叠切换；
@@ -1568,7 +1565,7 @@ begin
   if LNode >= 0 then
   begin
     SessionModalHitSetNode(FModalHit, LBlk.MermaidNodeHits[LNode].Caption);
-    ModalCopyNode;
+    CopyToClipboard(FModalHit.NodeLabel);
     Exit;
   end;
   SessionModalHitClear(FModalHit);   { 未命中：载荷清空（latch = 上次单击结果） }
@@ -1677,15 +1674,12 @@ end;
 procedure TuiSession.UpdateTodo(const ATodo: TTodoItemArray);
 begin
   FState.Todo := ATodo;
-  ClampTodoSel;   { B4：换新清单选中钳制（跨 turn 原索引保持） }
-end;
-
-{ B4 todo 选中钳制（装配单源见 session.state Project）。 }
-procedure TuiSession.ClampTodoSel;
-begin
+  { B4：换新清单选中钳制单源见 session.state（TodoSelProject 纯面；
+    跨 turn 原索引保持）。 }
   SessionTodoSelProject(FTodoSel, System.Length(FState.Todo));
 end;
 
+{ B4 todo 选中钳制（装配单源见 session.state Project）。 }
 function TuiSession.TodoSel: Integer;
 begin
   Result := FTodoSel.Sel;
@@ -2784,22 +2778,13 @@ begin
   code888.tui.session.clipboard.SessionClipboardCfgApply(FClipCfg, ASetting);
 end;
 
-{ 拷贝动作：载荷 → TClipboard（cmNone 忽略） }
-procedure TuiSession.ModalCopyMermaid;
-begin
-  CopyToClipboard(FModalHit.MermaidSource);
-end;
+{ 拷贝动作内联直调 CopyToClipboard（ModalActionAtRow 两分支）；
+  载荷取值器（MermaidCopyPayload/NodeCopyPayload）测试共用保留。 }
 
 { 刀 37：mermaid affordance 命中源码（'' = 未命中；测试/复制共用） }
 function TuiSession.MermaidCopyPayload: string;
 begin
   Result := FModalHit.MermaidSource;
-end;
-
-{ 刀 47：mermaid 节点标签拷贝——节点盒单击命中 → 统一复制出口 }
-procedure TuiSession.ModalCopyNode;
-begin
-  CopyToClipboard(FModalHit.NodeLabel);
 end;
 
 { 刀 47：mermaid 节点单击命中的标签（'' = 未命中；测试/复制共用） }
