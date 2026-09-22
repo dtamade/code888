@@ -161,6 +161,14 @@ procedure SessionInputSlashMenuClose(var AState: TTuiState);
   与 ApplyEvent slash-Tab 旧内联 LSelName 分支一致）。 }
 function SessionInputSlashTabName(const AFilter: string; ASel: Integer;
   out AName: string): Boolean;
+{ 确认应答发射（落答复已读 + 空 effect 早退 + efAnswerConfirm 装配；
+  与 EmitConfirmAnswer 旧内联逐字节一致；调用方随后 Exit）。 }
+function SessionInputEmitConfirmAnswer(var AConfirm: TSessionConfirmBox;
+  AApproved: Boolean; out AEffects: array of TTuiEffect): Integer;
+{ 拒绝理由提交（归一化 + 裸拒绝发射；AMaxLen=理由 cap；
+  与 SubmitConfirmDeny 旧内联逐字节一致）。 }
+function SessionInputSubmitConfirmDeny(var AConfirm: TSessionConfirmBox;
+  AMaxLen: Integer; out AEffects: array of TTuiEffect): Integer;
 
 implementation
 
@@ -287,6 +295,26 @@ function SessionInputSlashTabName(const AFilter: string; ASel: Integer;
 begin
   AName := SessionSlashSelected(AFilter, ASel);
   Result := AName <> '';
+end;
+
+function SessionInputEmitConfirmAnswer(var AConfirm: TSessionConfirmBox;
+  AApproved: Boolean; out AEffects: array of TTuiEffect): Integer;
+begin
+  SessionConfirmBoxAnswer(AConfirm);
+  Result := 0;
+  if System.Length(AEffects) = 0 then
+    Exit;
+  AEffects[0].Kind := efAnswerConfirm;
+  AEffects[0].Payload := SessionConfirmAnswerPayload(AApproved,
+    AConfirm.Feedback);
+  Result := 1;
+end;
+
+function SessionInputSubmitConfirmDeny(var AConfirm: TSessionConfirmBox;
+  AMaxLen: Integer; out AEffects: array of TTuiEffect): Integer;
+begin
+  SessionConfirmBoxNormalize(AConfirm, AMaxLen);
+  Result := SessionInputEmitConfirmAnswer(AConfirm, False, AEffects);
 end;
 
 function SessionConfirmKeyOp(const ABox: TSessionConfirmBox;

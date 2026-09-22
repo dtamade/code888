@@ -292,13 +292,6 @@ type
       fd1 / cmExternal 管道工具）。五个复制路径（选区/模态拷贝/导出/mermaid
       源码/节点标签）全部收敛此处（单一 TClipboard 构造点）。 }
     procedure CopyToClipboard(const AText: string);
-    { B3a：confirm 应答 effect 发射（关本地模态 + 填 efAnswerConfirm；
-      AEffects 空 = 0 个 effect） }
-    function EmitConfirmAnswer(AApproved: Boolean;
-      out AEffects: array of TTuiEffect): Integer;
-    { B69：拒绝理由提交（Enter：截断 cap + 去首尾空；空理由退化裸拒绝） }
-    function SubmitConfirmDeny(
-      out AEffects: array of TTuiEffect): Integer;
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
       ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
       未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink；刀 47：再查
@@ -345,12 +338,7 @@ type
     { S33 自动补全：候选重建/交互/渲染（纯函数筛；目录经桥注入） }
     procedure ComputeCompletion;
     function RefreshCompletion(out AEffects: array of TTuiEffect): Integer;
-    procedure CloseCompletion;
-    procedure CompletionSelNext;
-    procedure CompletionSelPrev;
     { B4 todo 选中：相对移动（钳制不回绕）/ 绝对定位（越界钳制）/ 注入后钳制 }
-    procedure TodoSelMove(ADelta: Integer);
-    procedure TodoSelSet(AIdx: Integer);
     procedure ClampTodoSel;
     procedure ApplyCompletionSelected;
     procedure RenderCompletion(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -556,11 +544,9 @@ type
     procedure HandlePickerDelete;
     { K84：picker 重命名子模态三段——进入（预填）/退出/提交 }
     procedure BeginPickerRename;
-    procedure EndPickerRename;
     procedure SubmitPickerRename;
     { K93：picker 迁移子模态三段——进入（预填当前物理根）/退出/提交 }
     procedure BeginPickerMove;
-    procedure EndPickerMove;
     procedure SubmitPickerMove;
     { picker 子模态参数化单源（rename/move 共用：守卫/映射/预填/提交前检） }
     procedure EnterPickerSubmodal(AMove: Boolean);
@@ -1718,16 +1704,6 @@ begin
   SessionTodoSelProject(FTodoSel, System.Length(FState.Todo));
 end;
 
-procedure TuiSession.TodoSelMove(ADelta: Integer);
-begin
-  SessionTodoSelMove(FTodoSel, ADelta, System.Length(FState.Todo));
-end;
-
-procedure TuiSession.TodoSelSet(AIdx: Integer);
-begin
-  SessionTodoSelSet(FTodoSel, AIdx, System.Length(FState.Todo));
-end;
-
 function TuiSession.TodoSel: Integer;
 begin
   Result := FTodoSel.Sel;
@@ -1759,7 +1735,7 @@ begin
   SessionComposerReplaceAll(FEditor, AText);
   FState.Composer.OptimizeHint := '';
   SyncComposerFromEditor;
-  CloseCompletion;
+  SessionCompleteClose(FCompletionBox);
 end;
 
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
@@ -2355,11 +2331,6 @@ begin
   EnterPickerSubmodal(False);
 end;
 
-procedure TuiSession.EndPickerRename;
-begin
-  ExitPickerSubmodal(False);
-end;
-
 { K84：提交——空题温和拒（保持输入态不闪退）；回调 True 更新列表镜像
   即时可见 + 退出；False 瞬态提示保持模式可改后重试 }
 procedure TuiSession.SubmitPickerRename;
@@ -2390,11 +2361,6 @@ end;
 procedure TuiSession.BeginPickerMove;
 begin
   EnterPickerSubmodal(True);
-end;
-
-procedure TuiSession.EndPickerMove;
-begin
-  ExitPickerSubmodal(True);
 end;
 
 { K93：提交——dst 与当前 Root 相同 → 幂等温和退出零回调（域层同键幂等
@@ -2466,24 +2432,6 @@ begin
   end;
 end;
 
-procedure TuiSession.CloseCompletion;
-begin
-  FCompletionBox.Open := False;
-  FCompletionBox.Sel := 0;
-end;
-
-procedure TuiSession.CompletionSelNext;
-begin
-  if FCompletionBox.Open and (FCompletionBox.Sel < System.Length(FCompletionBox.Entries) - 1) then
-    Inc(FCompletionBox.Sel);
-end;
-
-procedure TuiSession.CompletionSelPrev;
-begin
-  if FCompletionBox.Open and (FCompletionBox.Sel > 0) then
-    Dec(FCompletionBox.Sel);
-end;
-
 { S33：补全选中项写回 editor（覆盖尾部 token；目录基保留） }
 procedure TuiSession.ApplyCompletionSelected;
 var
@@ -2504,7 +2452,7 @@ begin
   { 整文替换单源见 session.composer（ReplaceAll 纯编排：单 undo + 尾 caret）。 }
   SessionComposerReplaceAll(FEditor, LNew);
   SyncComposerFromEditor;
-  CloseCompletion;
+  SessionCompleteClose(FCompletionBox);
 end;
 
 { S33：目录条目注入（桥 ListDir 回调）→ 重建候选 }
@@ -2938,21 +2886,22 @@ begin
         Exit(0);
       end;
     ckoSubmitDeny:
-      Exit(SubmitConfirmDeny(AEffects));
+      Exit(SessionInputSubmitConfirmDeny(FConfirm, kConfirmFeedbackMax,
+        AEffects));
     ckoAbortDeny:
       begin
         SessionConfirmBoxClearFeedback(FConfirm);
-        Exit(EmitConfirmAnswer(False, AEffects));
+        Exit(SessionInputEmitConfirmAnswer(FConfirm, False, AEffects));
       end;
     ckoApprove:
-      Exit(EmitConfirmAnswer(True, AEffects));
+      Exit(SessionInputEmitConfirmAnswer(FConfirm, True, AEffects));
     ckoEnterFeedback:
       begin
         SessionConfirmBoxEnterFeedback(FConfirm);
         Exit(0);
       end;
     ckoDeny:
-      Exit(EmitConfirmAnswer(False, AEffects));
+      Exit(SessionInputEmitConfirmAnswer(FConfirm, False, AEffects));
     ckoIgnore:
       Exit(0);
   end;
@@ -3088,7 +3037,7 @@ begin
       ; { 非重命名域 → 落后续共享键路 }
     rkoCancel:
       begin
-        EndPickerRename;
+        ExitPickerSubmodal(False);
         Exit(0);
       end;
     rkoSubmit:
@@ -3114,7 +3063,7 @@ begin
       ; { 非迁移域 → 落后续共享键路 }
     mvoCancel:
       begin
-        EndPickerMove;
+        ExitPickerSubmodal(True);
         Exit(0);
       end;
     mvoSubmit:
@@ -3282,12 +3231,12 @@ begin
       ; { 面板关 → 落后续键路 }
     cpoPrev:
       begin
-        CompletionSelPrev;
+        SessionCompleteSelMove(FCompletionBox, -1);
         Exit(0);
       end;
     cpoNext:
       begin
-        CompletionSelNext;
+        SessionCompleteSelMove(FCompletionBox, 1);
         Exit(0);
       end;
     cpoApply:
@@ -3297,7 +3246,7 @@ begin
       end;
     cpoClose:
       begin
-        CloseCompletion;
+        SessionCompleteClose(FCompletionBox);
         Exit(0);
       end;
     cpoFallthrough:
@@ -3313,22 +3262,22 @@ begin
       ; { 非独占域 → 落后续共享键路 }
     tdoUp:
       begin
-        TodoSelMove(-1);
+        SessionTodoSelMove(FTodoSel, -1, System.Length(FState.Todo));
         Exit(0);
       end;
     tdoDown:
       begin
-        TodoSelMove(1);
+        SessionTodoSelMove(FTodoSel, 1, System.Length(FState.Todo));
         Exit(0);
       end;
     tdoHome:
       begin
-        TodoSelSet(0);
+        SessionTodoSelSet(FTodoSel, 0, System.Length(FState.Todo));
         Exit(0);
       end;
     tdoEnd:
       begin
-        TodoSelSet(MaxInt);
+        SessionTodoSelSet(FTodoSel, MaxInt, System.Length(FState.Todo));
         Exit(0);
       end;
   end;
@@ -3392,7 +3341,7 @@ var
 begin
   SessionInputSyncComposer(FEditor, FState, LSlash);
   if LSlash then
-    CloseCompletion;             { S33：slash 菜单与补全面板互斥 }
+    SessionCompleteClose(FCompletionBox);   { S33：slash 菜单与补全面板互斥 }
 end;
 
 function TuiSession.EditorContent: string;
@@ -3421,7 +3370,7 @@ begin
   else
     FEditor.PasteText(AText);
   SyncComposerFromEditor;
-  CloseCompletion;
+  SessionCompleteClose(FCompletionBox);
 end;
 
 { 刀 58：Ctrl+V 系统剪贴板位图 → 临时文件 → `[Image #N: path]` 占位符。
@@ -3464,7 +3413,7 @@ begin
   LNext := SessionViewNextPlaceholderNo(EditorContent);
   FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
   SyncComposerFromEditor;
-  CloseCompletion;
+  SessionCompleteClose(FCompletionBox);
 end;
 
 function TuiSession.ScanLinks(var ABuf: TBuffer; const ATheme: TSessionTheme;
@@ -3544,7 +3493,7 @@ begin
         Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
         { 发送后同步清空单源见 session.composer（ClearIfEmpty 纯编排）。 }
         SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
-        CloseCompletion;          { S33：提交即静默清面板 }
+        SessionCompleteClose(FCompletionBox);   { S33：提交即静默清面板 }
       end;
     taSlashCommand:
       begin
@@ -4036,29 +3985,9 @@ begin
 end;
 
 { B69 纯函数真源见 code888.tui.session.state（SessionConfirmFeedbackOf；
-  loop/门测直调切面，门测零改动）。 }
-
-function TuiSession.EmitConfirmAnswer(AApproved: Boolean;
-  out AEffects: array of TTuiEffect): Integer;
-begin
-  SessionConfirmBoxAnswer(FConfirm);
-  Result := 0;
-  if System.Length(AEffects) = 0 then
-    Exit;
-  AEffects[0].Kind := efAnswerConfirm;
-  { 载荷装配单源见 session.state（SessionConfirmAnswerPayload）。 }
-  AEffects[0].Payload := SessionConfirmAnswerPayload(AApproved, FConfirm.Feedback);
-  Result := 1;
-end;
-
-{ B69：拒绝理由提交（Enter）：归一化单源见 session.state
-  （SessionConfirmDenyNormalize：截断 cap + 去首尾空；空理由退化裸拒绝） }
-function TuiSession.SubmitConfirmDeny(
-  out AEffects: array of TTuiEffect): Integer;
-begin
-  SessionConfirmBoxNormalize(FConfirm, kConfirmFeedbackMax);
-  Result := EmitConfirmAnswer(False, AEffects);
-end;
+  loop/门测直调切面，门测零改动）。
+  应答发射/拒绝提交执行面见 session.input（EmitConfirmAnswer/
+  SubmitConfirmDeny；ApplyEvent 四分支直调切面）。 }
 
 { S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }

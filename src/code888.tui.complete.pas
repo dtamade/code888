@@ -64,6 +64,11 @@ type
 
 { 补全装配初值（关；选中 0；其余空）。 }
 procedure TuiCompletionBoxInit(var ABox: TSessionCompletionBox);
+{ 面板静默关闭（关 + 选中回 0；cpoClose/taEnter/写回后共用）。 }
+procedure SessionCompleteClose(var ABox: TSessionCompletionBox);
+{ 选中一移（开且界内才动；ADelta<0 上 else 下；cpoPrev/cpoNext 共用）。 }
+procedure SessionCompleteSelMove(var ABox: TSessionCompletionBox;
+  ADelta: Integer);
 { S33 候选重建单源（ComputeCompletion 整体下沉；var 装配整体落账；
   const 文本零拷贝；空文/slash 态/空 token 早退，语义与旧实现逐分支一致）。 }
 procedure TuiCompletionBoxRebuild(var ABox: TSessionCompletionBox;
@@ -172,6 +177,24 @@ begin
   ABox.DirPending := False;
   ABox.DirSent := False;
   ABox.Sessions := nil;
+end;
+
+procedure SessionCompleteClose(var ABox: TSessionCompletionBox);
+begin
+  ABox.Open := False;
+  ABox.Sel := 0;
+end;
+
+procedure SessionCompleteSelMove(var ABox: TSessionCompletionBox;
+  ADelta: Integer);
+begin
+  if not ABox.Open then
+    Exit;
+  if (ADelta < 0) and (ABox.Sel > 0) then
+    Dec(ABox.Sel)
+  else if (ADelta > 0) and
+    (ABox.Sel < System.Length(ABox.Entries) - 1) then
+    Inc(ABox.Sel);
 end;
 
 procedure TuiCompletionBoxRebuild(var ABox: TSessionCompletionBox;
