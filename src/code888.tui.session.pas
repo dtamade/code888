@@ -3176,47 +3176,33 @@ end;
   行号跳转时实时解析，不滞留行号——流式尾重投影只增不移，根序稳定） }
 procedure TuiSession.UpdateNavRing(const ALayout: TSessionLayout);
 var
-  LStates: array of TSessionReqState;
-  LK, LLastRoot, LCurBlock, LRootNode, LCurPos, LI: Integer;
+  LKindIsRoot, LFailed, LHasFailed: array of Boolean;
+  LK, LCurBlock, LRow0Root: Integer;
 begin
-  { 帧首复位单源见 session.state（BeginFrame 纯面）。 }
-  SessionNavBeginFrame(FNav);
-  { 终态缓存先行（span 循环同读，与环显隐无关）。
-    尾根查找单源见 session.view（LastRoot 纯函数）；
-    缓存备位单源见 session.state（EnsureRoots 纯面）。 }
-  LLastRoot := SessionViewLastRoot(FTree);
-  SessionNavEnsureRoots(FNav, System.Length(FTree.Nodes));
+  { 帧装配单源见 session.state（NavFrame 纯面；树投影经三布尔列注入，
+    与旧内联一致；真值清渲染缓存）。 }
+  System.SetLength(LKindIsRoot, System.Length(FTree.Nodes));
+  System.SetLength(LFailed, System.Length(FTree.Nodes));
+  System.SetLength(LHasFailed, System.Length(FTree.Nodes));
   for LK := 0 to System.Length(FTree.Nodes) - 1 do
-    if FTree.Nodes[LK].Kind = rkRoot then
-      { D3 终态直调 session.view（RootReqState 纯判定；树零拷贝）。 }
-      FNav.RootStates[LK] := SessionViewRootReqState(FTree, LK, LLastRoot,
-        TuiTurnActive(FState.Status.State))
-    else
-      FNav.RootStates[LK] := rsDone;
-  if (FTree.RootCount < 2) or (ALayout.Scrollback.Width < 16) or
-    (ALayout.Scrollback.Height < 8) then
   begin
-    { 隐藏落账单源见 session.state（NoteHidden 纯面；真值清渲染缓存）。 }
-    if SessionNavNoteHidden(FNav) then
-      FRenderer.ClearCache;
-    Exit;
+    LKindIsRoot[LK] := FTree.Nodes[LK].Kind = rkRoot;
+    LFailed[LK] := FTree.Nodes[LK].Failed;
+    if LKindIsRoot[LK] then
+      LHasFailed[LK] := FirstFailedTool(FTree, LK) >= 0
+    else
+      LHasFailed[LK] := False;
   end;
-  System.SetLength(LStates, FTree.RootCount);
-  for LI := 0 to FTree.RootCount - 1 do
-    LStates[LI] := FNav.RootStates[FTree.RootIndex[LI]];
-  FNav.Ticks := BuildNavTicks(FTree.RootCount, LStates);
   LCurBlock := BlockIndexAtRow0;
   if LCurBlock >= 0 then
-  begin
-    LRootNode := FTree.RootOf(LCurBlock);
-    { 当前 tick 定位单源见 session.state（LocateRoot/LocateCurrent 纯函数）。 }
-    LCurPos := SessionNavLocateRoot(FTree.RootIndex, LRootNode);
-    FNav.Current := SessionNavLocateCurrent(FNav.Ticks, LCurPos);
-  end;
-  { 完成落账单源见 session.state（NoteShown 纯面；跃迁清渲染缓存）。 }
-  if SessionNavNoteShown(FNav, TRect.Make(
-    ALayout.Scrollback.X + ALayout.Scrollback.Width - kNavWidth - 1,
-    ALayout.Scrollback.Height - kNavHeight - 1, kNavWidth, kNavHeight)) then
+    LRow0Root := FTree.RootOf(LCurBlock)
+  else
+    LRow0Root := -1;
+  if SessionNavFrame(FNav, FTree.RootCount, LKindIsRoot, LFailed,
+    LHasFailed, FTree.RootIndex, LRow0Root, ALayout.Scrollback.X,
+    ALayout.Scrollback.Y, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Height, SessionViewLastRoot(FTree),
+    TuiTurnActive(FState.Status.State)) then
     FRenderer.ClearCache;
 end;
 

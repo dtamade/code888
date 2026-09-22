@@ -216,6 +216,17 @@ function SessionNavNoteHidden(var ANav: TSessionNavRing): Boolean;
 { 完成落账（环区/可见置位；返回上帧不可见——调用方清渲染缓存）。 }
 function SessionNavNoteShown(var ANav: TSessionNavRing;
   const ARect: TRect): Boolean;
+{ 导航环帧装配（与 UpdateNavRing 旧内联一致；返回真值=调用方清渲染缓存；
+  ATree 零拷贝 const；ARow0Block = 调用方视口首行块（BlockIndexAtRow0 现算）；
+  AScrollX/Y/W/H = 滚动区几何；ATurnActive 由调用方 TuiTurnActive 注入；
+  state 不直引 view/tree 全单元，消循环）。 }
+function SessionNavFrame(var ANav: TSessionNavRing;
+  ARootCount: Integer;
+  const ARootKindIsRoot: array of Boolean; const ARootFailed: array of Boolean;
+  const ARootHasFailedTool: array of Boolean;
+  const ARootIndex: array of Integer; ARow0Root: Integer;
+  AScrollX, AScrollY, AScrollW, AScrollH: Integer;
+  ALastRoot: Integer; ATurnActive: Boolean): Boolean;
 { 当前 tick 定位（视口首行所在根位 → 桶；-1 保持；调用方整体落 Current）。 }
 function SessionNavLocateCurrent(const ATicks: TNavTickArray;
   ARootPos: Integer): Integer;
@@ -707,6 +718,53 @@ begin
   ANav.Visible := True;
   Result := not ANav.WasVisible;
   ANav.WasVisible := True;
+end;
+
+function SessionNavFrame(var ANav: TSessionNavRing;
+  ARootCount: Integer;
+  const ARootKindIsRoot: array of Boolean; const ARootFailed: array of Boolean;
+  const ARootHasFailedTool: array of Boolean;
+  const ARootIndex: array of Integer; ARow0Root: Integer;
+  AScrollX, AScrollY, AScrollW, AScrollH: Integer;
+  ALastRoot: Integer; ATurnActive: Boolean): Boolean;
+var
+  LStates: array of TReqSpanState;
+  LK, LCurPos, LI: Integer;
+begin
+  Result := False;
+  SessionNavBeginFrame(ANav);
+  SessionNavEnsureRoots(ANav, System.Length(ARootKindIsRoot));
+  for LK := 0 to System.Length(ARootKindIsRoot) - 1 do
+    if ARootKindIsRoot[LK] then
+    begin
+      if ARootFailed[LK] or ARootHasFailedTool[LK] then
+        ANav.RootStates[LK] := rsFailed
+      else if (LK = ALastRoot) and ATurnActive then
+        ANav.RootStates[LK] := rsActive
+      else
+        ANav.RootStates[LK] := rsDone;
+    end
+    else
+      ANav.RootStates[LK] := rsDone;
+  if (ARootCount < 2) or (AScrollW < 16) or (AScrollH < 8) then
+  begin
+    if SessionNavNoteHidden(ANav) then
+      Result := True;
+    Exit;
+  end;
+  System.SetLength(LStates, ARootCount);
+  for LI := 0 to ARootCount - 1 do
+    LStates[LI] := ANav.RootStates[ARootIndex[LI]];
+  ANav.Ticks := BuildNavTicks(ARootCount, LStates);
+  if ARow0Root >= 0 then
+  begin
+    LCurPos := SessionNavLocateRoot(ARootIndex, ARow0Root);
+    ANav.Current := SessionNavLocateCurrent(ANav.Ticks, LCurPos);
+  end;
+  if SessionNavNoteShown(ANav, TRect.Make(
+    AScrollX + AScrollW - kNavWidth - 1,
+    AScrollH - kNavHeight - 1, kNavWidth, kNavHeight)) then
+    Result := True;
 end;
 
 function SessionNavLocateCurrent(const ATicks: TNavTickArray;
