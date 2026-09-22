@@ -22,6 +22,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.tui.color,
   nextpas.core.tui.event,
   nextpas.core.tui.modifier,
   nextpas.core.tui.style,
@@ -227,6 +228,13 @@ function SessionViewWorkbenchTopText(AWidth: Integer; AOptimizing: Boolean;
 function SessionViewWorkbenchBottomText(AWidth: Integer): string;
 { 切换条标签纯函数（[name]；与旧内联逐字节一致）。 }
 function SessionViewTabLabel(const AName: string): string;
+{ 切换条整行绘制（HSep 底 + '├─' + 五标签，激活 accent 高亮；
+  与 RenderTabbar 旧内联逐字节一致；调用方只判 WorkbenchActive）。 }
+procedure SessionViewTabbarRender(ABuf: TBuffer; LRow, LWBX, LWBW, LWBRight: Integer;
+  AActive: TTuiSubview; const ATheme: TSessionTheme);
+{ 工作台竖边整块（容器内各行左右 '│'；与旧内联循环逐字节一致）。 }
+procedure SessionViewWorkbenchSidesRender(ABuf: TBuffer; LWBX, LWBRight,
+  LTop, LBottom: Integer; const ATheme: TSessionTheme);
 { 折叠选项纯构造（行数/组上限 + 展开集；与 RenderViewport 旧内联逐字节一致）。 }
 function SessionViewFoldOptions(const AExpanded: array of Int64): TSessionFoldOptions;
 { 树折叠 spans 纯构造（全根：摘要/折叠/终态；边框计数调用方另取；
@@ -1148,6 +1156,50 @@ end;
 function SessionViewTabLabel(const AName: string): string;
 begin
   Result := '[' + AName + ']';
+end;
+
+procedure SessionViewTabbarRender(ABuf: TBuffer; LRow, LWBX, LWBW, LWBRight: Integer;
+  AActive: TTuiSubview; const ATheme: TSessionTheme);
+const
+  kTabs: array[TTuiSubview] of string =
+    ('composer', 'slash', 'todo', 'plan', 'subagents');
+var
+  LS: TTuiSubview;
+  LX: Integer;
+  LText: string;
+  LStyle: TStyle;
+begin
+  ABuf.FillRect(TRect.Make(LWBX, LRow, LWBW, 1), ' ',
+    StyleFgBg(ATheme.Text, ATheme.Surface));
+  ABuf.SetString(LWBX + 1, LRow, '├─', ThemeStyleBorder(ATheme));
+  LX := LWBX + 4;
+  for LS := Low(TTuiSubview) to High(TTuiSubview) do
+  begin
+    LText := SessionViewTabLabel(kTabs[LS]);
+    if LS = AActive then
+      LStyle := StyleFgBg(ATheme.Primary,
+        ColorInterp(ATheme.Surface, ATheme.Primary, 0.2))
+    else
+      LStyle := StyleFg(ATheme.Soft);
+    ABuf.SetString(LX, LRow, LText, LStyle);
+    LX := LX + System.Length(LText) + 1;
+    if LX > LWBRight - 10 then
+      Break;
+  end;
+end;
+
+procedure SessionViewWorkbenchSidesRender(ABuf: TBuffer; LWBX, LWBRight,
+  LTop, LBottom: Integer; const ATheme: TSessionTheme);
+var
+  LI: Integer;
+  LStyle: TStyle;
+begin
+  LStyle := ThemeStyleBorder(ATheme);
+  for LI := LTop to LBottom do
+  begin
+    ABuf.SetString(LWBX, LI, '│', LStyle);
+    ABuf.SetString(LWBRight, LI, '│', LStyle);
+  end;
 end;
 
 procedure SessionViewStatusSpan(const ALayout: TSessionLayout; AWorkbench: Boolean;

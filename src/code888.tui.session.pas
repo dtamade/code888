@@ -3932,7 +3932,6 @@ procedure TuiSession.RenderWorkbenchFrame(ABuf: TBuffer;
 var
   LBorder: string;
   LStyle: TStyle;
-  LI: Integer;
 begin
   if not WorkbenchActive(ALayout) then
     Exit;
@@ -3942,12 +3941,10 @@ begin
     FState.Composer.Optimizing, FState.Composer.OptimizeHint);
   ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Y, LBorder, LStyle);
   ABuf.SetString(ALayout.Workbench.Right, ALayout.Workbench.Y, '╮', LStyle);
-  { 左右竖边（容器内各行）}
-  for LI := ALayout.Workbench.Y + 1 to ALayout.Workbench.Bottom - 1 do
-  begin
-    ABuf.SetString(ALayout.Workbench.X, LI, '│', LStyle);
-    ABuf.SetString(ALayout.Workbench.Right, LI, '│', LStyle);
-  end;
+  { 左右竖边单源见 session.view（WorkbenchSidesRender 纯编排）。 }
+  SessionViewWorkbenchSidesRender(ABuf, ALayout.Workbench.X,
+    ALayout.Workbench.Right, ALayout.Workbench.Y + 1,
+    ALayout.Workbench.Bottom - 1, FTheme);
   { 底边单源见 session.view（WorkbenchBottomText 纯函数）。 }
   LBorder := SessionViewWorkbenchBottomText(ALayout.Workbench.Width);
   ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Bottom - 1, LBorder,
@@ -3959,38 +3956,14 @@ end;
 
 { S20 子视图切换条：'├─ [composer] [slash] [todo] [plan] [subagents] ─' }
 procedure TuiSession.RenderTabbar(ABuf: TBuffer; const ALayout: TSessionLayout);
-const
-  kTabs: array[TTuiSubview] of string =
-    ('composer', 'slash', 'todo', 'plan', 'subagents');
-var
-  LRow, LX: Integer;
-  LS: TTuiSubview;
-  LStyle: TStyle;
-  LText: string;
 begin
   if not WorkbenchActive(ALayout) then
     Exit;
-  LRow := ALayout.Subview.Top - 1;
-  ABuf.FillRect(TRect.Make(ALayout.Workbench.X, LRow,
-    ALayout.Workbench.Width, 1), ' ',
-    StyleFgBg(FTheme.Text, FTheme.Surface));
-  ABuf.SetString(ALayout.Workbench.X + 1, LRow, '├─',
-    ThemeStyleBorder(FTheme));
-  LX := ALayout.Workbench.X + 4;
-  for LS := Low(TTuiSubview) to High(TTuiSubview) do
-  begin
-    { 标签单源见 session.view（TabLabel 纯函数）。 }
-    LText := SessionViewTabLabel(kTabs[LS]);
-    if LS = FState.Subview then
-      LStyle := StyleFgBg(FTheme.Primary,
-        ColorInterp(FTheme.Surface, FTheme.Primary, 0.2))
-    else
-      LStyle := StyleFg(FTheme.Soft);
-    ABuf.SetString(LX, LRow, LText, LStyle);
-    LX := LX + System.Length(LText) + 1;
-    if LX > ALayout.Workbench.Right - 10 then
-      Break;
-  end;
+  { 整行单源见 session.view（TabbarRender 纯编排：HSep+标签行；
+    标签名表 kTabs 内聚 facet）。 }
+  SessionViewTabbarRender(ABuf, ALayout.Subview.Top - 1,
+    ALayout.Workbench.X, ALayout.Workbench.Width, ALayout.Workbench.Right,
+    FState.Subview, FTheme);
 end;
 
 { 工作台启用（非 narrow/short） }
