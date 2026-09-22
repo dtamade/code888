@@ -18,6 +18,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.text,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
@@ -172,6 +173,26 @@ function SessionViewReviewTranscript(const AMsgs: array of TMessage;
   与 OpenReviewDiff 旧内联循环逐字节一致；字段 1:1 同构）。 }
 function SessionViewReviewCopyHunks(
   const AQ: array of TWorkspaceDiffHunk): TReviewHunkArray;
+{ 复核差异发现装配（与 OpenReviewDiff 旧内联一致；返回打开消息；
+  AReader=nil 或 AAccepted=已接受皆直接开空复核；AQ/QErr 经 DiffQuery
+  现取由调用方注入——view 不直引 IWorkspaceRead，消单元循环）。 }
+type
+  TSessionDiffQueryFn = function(const ARoot, ARev: string;
+    out AHunks: TWorkspaceDiffHunkArray; out AErr: string): Boolean of object;
+procedure SessionViewReviewDiscover(var AReview: TReviewState;
+  var ASessionAccept: Boolean; AReaderAssigned: Boolean;
+  AOnQuery: TSessionDiffQueryFn;
+  out AMessage: string);
+{ 复核决策装配（与 ApplyReviewDecision 旧内联一致；返回 effect 数；
+  cancel 直写 AEffects 槽（efCancelRun；与旧 PushCancel 同源）；
+  AOnRestore=nil 即 fail-closed；view 不直引 dispatch）。 }
+type
+  TSessionReviewCloseFn = procedure of object;
+  TSessionReviewRestoreFn = function(const APatch: string): string of object;
+function SessionViewReviewDecide(var AReview: TReviewState;
+  var ASessionAccept: Boolean; AOnClose: TSessionReviewCloseFn;
+  AOnRestore: TSessionReviewRestoreFn;
+  out AEffects: array of TTuiEffect): Integer;
 
 { todo 行语义窄口（状态样式/标记/优先级；门面类型直见，纯映射零拷贝）。 }
 function SessionViewTodoStyle(const AStatus: string;
@@ -2916,6 +2937,112 @@ begin
   AClear := True;
   ARootFolded := AOnFolded(ARootOpen);
   Result := scaAllMiss;
+end;
+
+procedure SessionViewReviewDiscover(var AReview: TReviewState;
+  var ASessionAccept: Boolean; AReaderAssigned: Boolean;
+  AOnQuery: TSessionDiffQueryFn;
+  out AMessage: string);
+var
+  QHunks: TWorkspaceDiffHunkArray;
+  Hunks: TReviewHunkArray;
+  QErr: string;
+  QOk: Boolean;
+begin
+  AMessage := '';
+  if ASessionAccept then
+  begin
+    SessionViewReviewOpen(AReview, [], True);
+    AMessage := 'session-accepted: review skipped (esc closes)';
+    Exit;
+  end;
+  if not AReaderAssigned then
+  begin
+    SessionViewReviewOpen(AReview, [], True);
+    AMessage := 'not a git repository';
+    Exit;
+  end;
+  QErr := '';
+  QHunks := nil;
+  QOk := False;
+  try
+    QOk := AOnQuery('', 'HEAD', QHunks, QErr);
+  except
+    on E: Exception do
+    begin
+      QOk := False;
+      QErr := 'HOOK-THROW:' + E.Message;
+      QHunks := nil;
+    end;
+  end;
+  if Pos('HOOK-THROW:', QErr) = 1 then
+  begin
+    SessionViewReviewOpen(AReview, [], True);
+    AMessage := 'diff failed: ' + QErr;
+    Exit;
+  end;
+  if not QOk then
+  begin
+    SessionViewReviewOpen(AReview, [], True);
+    if (QErr = '') or (Pos('not a git repository', QErr) > 0) or
+      (QErr = 'empty work root') then
+      AMessage := 'not a git repository'
+    else
+      AMessage := 'diff failed: ' + QErr;
+    Exit;
+  end;
+  Hunks := SessionViewReviewCopyHunks(QHunks);
+  SessionViewReviewOpen(AReview, Hunks, True);
+end;
+
+function SessionViewReviewDecide(var AReview: TReviewState;
+  var ASessionAccept: Boolean; AOnClose: TSessionReviewCloseFn;
+  AOnRestore: TSessionReviewRestoreFn;
+  out AEffects: array of TTuiEffect): Integer;
+var
+  Patch, RErr: string;
+begin
+  Result := 0;
+  case AReview.Decision of
+    rdAccept, rdSessionAccept, rdReject:
+    begin
+      SessionViewReviewNoteSession(ASessionAccept, AReview.Decision);
+      Patch := SessionViewReviewReversePatch(AReview);
+      if Patch <> '' then
+      begin
+        if not Assigned(AOnRestore) then
+        begin
+          AReview.Message := 'restore failed: workspace bridge unavailable';
+          AReview.Decision := rdNone;
+          Exit(0);
+        end;
+        RErr := '';
+        try
+          RErr := AOnRestore(Patch);
+        except
+          on E: Exception do
+            RErr := 'HOOK-THROW:' + E.Message;
+        end;
+        if RErr <> '' then
+        begin
+          AReview.Message := 'restore failed: ' + RErr;
+          AReview.Decision := rdNone;
+          Exit(0);
+        end;
+      end;
+      AOnClose;
+    end;
+    rdAbort:
+    begin
+      AOnClose;
+      if Result < System.Length(AEffects) then
+      begin
+        AEffects[Result].Kind := efCancelRun;
+        AEffects[Result].Payload := '';
+      end;
+      Inc(Result);
+    end;
+  end;
 end;
 
 end.

@@ -531,6 +531,10 @@ type
       out AEffects: array of TTuiEffect): Integer;
     function ApplyReviewDecision(
       out AEffects: array of TTuiEffect): Integer;
+    { AC2 复核装配回调（view Discover/Decide 注入；零新语义，纯转发）。 }
+    function ReviewQueryCb(const ARoot, ARev: string;
+      out AHunks: TWorkspaceDiffHunkArray; out AErr: string): Boolean;
+    procedure ReviewCloseCb;
     function SelectedRecentId: string;
     procedure RenderReviewOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
     { Wave 4 刀 13：transcript 预览（选中驱动加载 + id 缓存；测试直调） }
@@ -1633,62 +1637,15 @@ begin
 end;
 
 procedure TuiSession.OpenReviewDiff;
-{ t15：差异发现全经 IWorkspaceRead 桥接（会话零仓直引；
-  单次 SetLength + 下标填充 O(hunks)，无逐 hunk 重配；Lines 引用拷贝；
-  异常路径全收敛行内诊断，不抛） }
 var
-  QHunks: TWorkspaceDiffHunkArray;
-  Hunks: TReviewHunkArray;
-  QErr: string;
-  QOk: Boolean;
+  LMsg: string;
 begin
-  if FReviewSessionAccept then
-  begin
-    SessionViewReviewOpen(FReview, [], True);
-    FReview.Message := 'session-accepted: review skipped (esc closes)';
-    Exit;
-  end;
-  if FWorkspaceRead = nil then
-  begin
-    SessionViewReviewOpen(FReview, [], True);
-    FReview.Message := 'not a git repository';
-    Exit;
-  end;
-  QErr := '';
-  QHunks := nil;
-  QOk := False;
-  if FWorkspaceRead <> nil then
-  try
-    QOk := FWorkspaceRead.DiffQuery(FWorkRoot, 'HEAD', QHunks, QErr);
-  except
-    on E: Exception do
-    begin
-      QOk := False;
-      QErr := 'HOOK-THROW:' + E.Message;
-      QHunks := nil;
-    end;
-  end;
-  { 钩子抛异常按诊断收敛（桥契约不抛；Fake/桥外实现防御；前缀保留可诊断） }
-  if Pos('HOOK-THROW:', QErr) = 1 then
-  begin
-    SessionViewReviewOpen(FReview, [], True);
-    FReview.Message := 'diff failed: ' + QErr;
-    Exit;
-  end;
-  if not QOk then
-  begin
-    SessionViewReviewOpen(FReview, [], True);
-    if (QErr = '') or (Pos('not a git repository', QErr) > 0) or
-      (QErr = 'empty work root') then
-      FReview.Message := 'not a git repository'
-    else
-      FReview.Message := 'diff failed: ' + QErr;
-    Exit;
-  end;
-  { 桥 hunk → 复核 hunk 纯拷贝单源见 session.view（ReviewCopyHunks 纯函数；
-    空行 hunk 丢弃，字段 1:1 同构）。 }
-  Hunks := SessionViewReviewCopyHunks(QHunks);
-  SessionViewReviewOpen(FReview, Hunks, True);
+  { 差异发现装配单源见 session.view（ReviewDiscover 纯装配；与旧内联一致；
+    查询经 ReviewQueryCb 注入，空根/HEAD 由 facet 侧固定）。 }
+  SessionViewReviewDiscover(FReview, FReviewSessionAccept,
+    FWorkspaceRead <> nil, @ReviewQueryCb, LMsg);
+  if LMsg <> '' then
+    FReview.Message := LMsg;
 end;
 
 procedure TuiSession.CloseReview;
@@ -1696,62 +1653,25 @@ begin
   SessionViewReviewClose(FReview);
 end;
 
-function TuiSession.ApplyReviewDecision(out AEffects: array of TTuiEffect): Integer;
-{ t15：恢复经 OnReviewRestore 钩子（桥侧落盘；会话零 git 直引；
-  钩子异常/返回诊断一律收敛行内消息 + Decision:=rdNone + Exit(0)，不抛） }
-var
-  Patch, RErr: string;
-
-  procedure PushCancel;
-  begin
-    if Result < System.Length(AEffects) then
-    begin
-      AEffects[Result].Kind := efCancelRun;
-      AEffects[Result].Payload := '';
-    end;
-    Inc(Result);
-  end;
-
+function TuiSession.ReviewQueryCb(const ARoot, ARev: string;
+  out AHunks: TWorkspaceDiffHunkArray; out AErr: string): Boolean;
 begin
-  Result := 0;
-  case FReview.Decision of
-    rdAccept, rdSessionAccept, rdReject:
-    begin
-      { 会话接受记忆单源见 session.view（NoteSession 纯面；首行守卫消费）。 }
-      SessionViewReviewNoteSession(FReviewSessionAccept, FReview.Decision);
-      Patch := SessionViewReviewReversePatch(FReview);
-      if Patch <> '' then
-      begin
-        if FOnReviewRestore = nil then
-        begin
-          FReview.Message := 'restore failed: workspace bridge unavailable';
-          FReview.Decision := rdNone;
-          Exit(0);
-        end;
-        RErr := '';
-        if FOnReviewRestore <> nil then
-        try
-          RErr := FOnReviewRestore(Patch);
-        except
-          on E: Exception do
-            RErr := 'HOOK-THROW:' + E.Message;
-        end;
-        { 钩子抛异常按诊断收敛（桥契约不抛；外部实现防御；前缀保留可诊断） }
-        if RErr <> '' then
-        begin
-          FReview.Message := 'restore failed: ' + RErr;
-          FReview.Decision := rdNone;
-          Exit(0);
-        end;
-      end;
-      SessionViewReviewClose(FReview);
-    end;
-    rdAbort:
-    begin
-      SessionViewReviewClose(FReview);
-      PushCancel;
-    end;
-  end;
+  Result := False;
+  if FWorkspaceRead = nil then
+    Exit;
+  Result := FWorkspaceRead.DiffQuery(FWorkRoot, ARev, AHunks, AErr);
+end;
+
+procedure TuiSession.ReviewCloseCb;
+begin
+  SessionViewReviewClose(FReview);
+end;
+
+function TuiSession.ApplyReviewDecision(out AEffects: array of TTuiEffect): Integer;
+begin
+  { 决策装配单源见 session.view（ReviewDecide 纯装配；与旧内联一致）。 }
+  Result := SessionViewReviewDecide(FReview, FReviewSessionAccept,
+    @ReviewCloseCb, TSessionReviewRestoreFn(FOnReviewRestore), AEffects);
 end;
 
 function TuiSession.ReviewKeyEvent(AKey: TReviewKey;
