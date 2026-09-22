@@ -1,8 +1,13 @@
 {**
  * tools/fetch — K3-2 联网取数工具（FetchUrl，pcNet 串行只读）。
- * 输入 {url, max_bytes?, timeout_ms?}；裁决由 runtime 经 permission StrategyNet
- *（deny→allowlist→档位底线，空表即拒）+ 本工具入口 FetchUrlAllowed 二次门
- *（defense in depth：直调 Invoke 亦拒）。
+ * 输入 {url, max_bytes?, timeout_ms?}；裁决经 runtime StrategyNet
+ *（deny→allowlist→档位底线，空表即拒）+ 本工具入口门二次复核
+ *（defense in depth：直调 Invoke 亦拒）。入口门不自建 allowlist：
+ * 复核面（NetAllowlist/NetDenylist/NetProfile）由调用方经 TToolContext
+ * 携带（生产由 runtime InjectToolContextPerTool 从 TPermissionContext +
+ * fetch 配置帽盖章），本门只做“解析 + 复用 FetchUrlAllowed 三道闸”；
+ * 上下文无复核面（空表）即拒，不存在测试后门。
+ * 超时/字节按“显式输入 > 上下文配置 > 内置缺省”解析（Resolve* 纯函数）。
  * 传输经 nextpas.core.http（唯一收敛；check-modules 白名单仅本单元）；
  * 截断复用 tools.truncate 单源（MAX_TOOL_OUTPUT_BYTES 帽内再裁 max_bytes）；
  * 取消经 TToolContext.Cancel（B65 通道，nil=旧语义）。
@@ -58,7 +63,9 @@ function ClampFetchTimeoutMs(ARequested: Int64): Int64;
 { 配置→调用解析：“显式 > 配置 > 内置缺省”；配置<=0 视为未配。 }
 function ResolveFetchTimeoutMs(AExplicitMs, AConfiguredMs: Int64): Int64;
 function ResolveFetchMaxBytes(AExplicit, AConfigured: Int64): Int64;
-{ 入口门：空/非法 URL、非法 scheme、未 allow 一律 False（具名理由见 Err）。 }
+{ 入口门：空/非法 URL、非法 scheme 一律 False；三道闸复用
+  FetchUrlAllowed（deny→档位→allowlist），复核面来自 ACtx 携带
+  （无复核面=空表即拒）。具名理由见 Err。 }
 function FetchGateCheck(const AUrl: string; const ACtx: TToolContext;
   out Err: string): Boolean;
 
@@ -66,8 +73,6 @@ function FetchGateCheck(const AUrl: string; const ACtx: TToolContext;
   另见测试侧 GFetchFakeObj：接口引用须由调用方另持对象引用，否则 factory
   返回的临时接口在 Get 前释放（TInterfacedObject 引用计数），见 K3 门测修。 }
 procedure SetFetchTransportFactory(AFactory: TFetchTransportFactory);
-{ 测试域注入（仅测试用；生产路径 allowlist 经 runtime Decide 上下文）。 }
-procedure SetFetchTestAllowlist(const ADomains: TStringArray);
 
 implementation
 
@@ -86,7 +91,6 @@ type
 
 var
   GFetchFactory: TFetchTransportFactory = nil;
-  GFetchTestAllow: TStringArray = nil;
 
 function DefaultFetchTransport: IFetchTransport;
 begin
@@ -198,7 +202,6 @@ function FetchGateCheck(const AUrl: string; const ACtx: TToolContext;
 var
   Ep: TNetEndpoint;
   PermCtx: TPermissionContext;
-  AllowHit: Boolean;
   I: Integer;
 begin
   Err := '';
@@ -213,30 +216,28 @@ begin
     Err := 'url host unparseable or scheme must be http/https';
     Exit(False);
   end;
-  { ACtx 不带 allowlist（执行上下文无裁决面）：直调路径下调用方须经
-    SetFetchTestAllowlist 注入测试域；未注入一律拒绝（空表语义），
-    与 StrategyNet 空表即拒一致。runtime 侧 Decide 先行，本门为直调防线。 }
+  { 三道闸复用 FetchUrlAllowed（deny→档位→allowlist），复核面由 ACtx 携带
+    （生产经 runtime Decide 上下文盖章）；ACtx 无复核面=空表即拒。
+    拒因按同一顺序具名（匹配原语同源，无逻辑分叉）。 }
   PermCtx := DefaultPermissionContext;
-  PermCtx.NetAllowlist := Copy(GFetchTestAllow, 0, Length(GFetchTestAllow));
-  AllowHit := False;
-  for I := 0 to High(PermCtx.NetAllowlist) do
-    if NetEndpointMatchesEntry(Ep, PermCtx.NetAllowlist[I]) then
+  PermCtx.Profile := ACtx.NetProfile;
+  PermCtx.NetAllowlist := Copy(ACtx.NetAllowlist, 0, Length(ACtx.NetAllowlist));
+  PermCtx.NetDenylist := Copy(ACtx.NetDenylist, 0, Length(ACtx.NetDenylist));
+  if FetchUrlAllowed(AUrl, PermCtx) then
+    Exit(True);
+  for I := 0 to High(PermCtx.NetDenylist) do
+    if NetEndpointMatchesEntry(Ep, PermCtx.NetDenylist[I]) then
     begin
-      AllowHit := True;
-      Break;
+      Err := 'endpoint denied by denylist (configure tools.net_denied_domains)';
+      Exit(False);
     end;
-  if not AllowHit then
+  if PermCtx.Profile = ppReadOnly then
   begin
-    Err := 'endpoint not allowed (empty allowlist; configure tools.net_allowed_domains)';
+    Err := 'fetch refused under read-only profile';
     Exit(False);
   end;
-  Result := True;
-end;
-
-{ 测试域注入（仅测试用；生产路径 allowlist 经 runtime Decide 上下文）。 }
-procedure SetFetchTestAllowlist(const ADomains: TStringArray);
-begin
-  GFetchTestAllow := Copy(ADomains, 0, Length(ADomains));
+  Err := 'endpoint not allowed (empty allowlist; configure tools.net_allowed_domains)';
+  Result := False;
 end;
 
 function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue;
@@ -267,12 +268,14 @@ begin
       GateErr);
     Exit(False);
   end;
-  MaxB := ClampFetchBytes(NumField(AInput, 'max_bytes', 0));
-  Timeout := ClampFetchTimeoutMs(NumField(AInput, 'timeout_ms', 0));
-  { K3-3 配置通道：tools.fetch_timeout_ms/max_bytes 经 config schema 校验
-    （坏值退出 3，M9/M11 语义）；调用方显式值优先，缺省由上层 Decide 上下文
-    外的配置装配位按 Resolve* 解析——本工具输入面保持显式优先，
-    配置装配位由 runtime.config ApplyFetchConfig 读键（见 CONTRACT §K3-3）。 }
+  MaxB := ResolveFetchMaxBytes(NumField(AInput, 'max_bytes', 0),
+    ACtx.FetchMaxBytes);
+  Timeout := ResolveFetchTimeoutMs(NumField(AInput, 'timeout_ms', 0),
+    ACtx.FetchTimeoutMs);
+  { K3-3 配置通道：“显式输入 > 上下文配置 > 内置缺省”（Resolve* 纯函数）；
+    上下文配置由 runtime InjectToolContextPerTool 从
+    tools.fetch_timeout_ms/max_bytes 盖章（config schema 校验坏值退出 3，
+    M9/M11 语义）。本工具输入面保持显式优先。 }
   { 取消：nil=无取消源走旧语义；非 nil 已取消即拒（执行中取消由传输超时兜底；
     同步 Get 无中途 Kill 通道——对照 ToolExec 的 TCommand 取消通道，
     fetch 为只读短请求，超时即取消语义，见 CONTRACT 边界） }

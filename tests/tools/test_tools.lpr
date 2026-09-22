@@ -33,7 +33,8 @@ uses
   code888.tools.question,
   code888.tools.patch,
   code888.tools.fetch,
-  code888.workspace.git;
+  code888.workspace.git,
+  code888.workspace.permission;
 
 var
   T: TTestSuite;
@@ -3335,6 +3336,7 @@ type
     FailErr: string;
     Calls: Integer;
     LastUrl: string;
+    LastTimeoutMs: Int64;
     function Get(const AUrl: string; ATimeoutMs: Int64;
       out ABody: string; out Err: string): Boolean;
   end;
@@ -3348,6 +3350,7 @@ function TFakeFetchTransport.Get(const AUrl: string; ATimeoutMs: Int64;
 begin
   Inc(Calls);
   LastUrl := AUrl;
+  LastTimeoutMs := ATimeoutMs;
   if FailErr <> '' then
   begin
     ABody := '';
@@ -3364,12 +3367,15 @@ begin
   Result := GFetchFake;
 end;
 
+{ K3 上下文装配（诚实路径：与生产 runtime InjectToolContextPerTool 同构——
+  同一裁决面 NetAllowlist/NetDenylist/NetProfile + 配置帽直达 TToolContext；
+  无测试后门，全局注入仅剩传输 fake）。 }
 procedure K3FetchCtx(out Ctx: TToolContext);
 begin
   Ctx := Default(TToolContext);
   Ctx.LogicalRoot := '/ws/fetch';
-  { 直调防线测试域：与生产 runtime Decide 上下文分离，仅本套件用 }
-  SetFetchTestAllowlist(TStringArray.Create('example.com'));
+  Ctx.NetAllowlist := TStringArray.Create('example.com');
+  Ctx.NetProfile := ppWorkspace;
 end;
 
 procedure TestK3FetchClampBytes;
@@ -3405,7 +3411,6 @@ begin
   TryJsonParse('{"nourl":1}', Doc);
   Input := Doc.Root;
   CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'missing refused');
-  SetFetchTestAllowlist(nil);
 end;
 
 procedure TestK3FetchFakeTruncate;
@@ -3437,7 +3442,6 @@ begin
       SetFetchTransportFactory(nil);
     end;
   finally
-    SetFetchTestAllowlist(nil);
     Hold := nil;
     GFetchFake := nil;
     GFetchFakeObj := nil;
@@ -3469,7 +3473,6 @@ begin
       SetFetchTransportFactory(nil);
     end;
   finally
-    SetFetchTestAllowlist(nil);
     Hold := nil;
     GFetchFake := nil;
     GFetchFakeObj := nil;
@@ -3553,7 +3556,171 @@ begin
     CheckTrue(Pos('cancelled', string(Res.Error)) > 0, 'cancel reason');
   finally
     Ctx.Cancel := nil;
-    SetFetchTestAllowlist(nil);
+  end;
+end;
+
+{ ── K3 诚实裁决→调用链：Decide 放行 faces 同一裁决面盖章的 Invoke 上下文，
+  全程无测试后门（SetFetchTestAllowlist 已删除）；deny 列表与档位底线由
+  入口门二次复核（defense in depth），与直连 FetchUrlAllowed 同语义 ── }
+
+procedure TestK3FetchDecideToInvoke;
+var
+  Spec: TToolSpec;
+  PermCtx: TPermissionContext;
+  Decision: TPermissionDecision;
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  Hold: IFetchTransport;
+begin
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'register phase3');
+    CheckTrue(FindToolSpec('FetchUrl', Spec), 'spec found');
+    { 生产同构裁决面：workspace 档 + allowlist（镜像 BuildDefaultPermissionContext）；
+      CallInput 必带（StrategyNet 从 CallInput 取 url，镜像 PrepareDecisionContext） }
+    PermCtx := DefaultPermissionContext;
+    PermCtx.Profile := ppWorkspace;
+    PermCtx.NetAllowlist := TStringArray.Create('example.com');
+    PermCtx.CallInput := '{"url":"https://example.com/decided"}';
+    Decision := Decide(Spec, PermCtx);
+    CheckTrue(Decision.Allowed, 'decide allows: ' + Decision.Reason);
+    { Invoke 上下文由同一裁决面盖章（镜像 InjectToolContextPerTool） }
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := '/ws/fetch';
+    Ctx.NetAllowlist := Copy(PermCtx.NetAllowlist, 0, Length(PermCtx.NetAllowlist));
+    Ctx.NetDenylist := Copy(PermCtx.NetDenylist, 0, Length(PermCtx.NetDenylist));
+    Ctx.NetProfile := PermCtx.Profile;
+    GFetchFakeObj := TFakeFetchTransport.Create;
+    GFetchFake := GFetchFakeObj;
+    Hold := GFetchFakeObj;
+    try
+      GFetchFakeObj.Body := 'decided body';
+      SetFetchTransportFactory(@K3FetchFactory);
+      try
+        TryJsonParse('{"url":"https://example.com/decided"}', Doc);
+        Input := Doc.Root;
+        CheckTrue(ToolFetchUrl(Ctx, Input, Res), 'invoke after decide ok');
+        CheckTrue(Pos('decided body', string(Res.Text)) > 0, 'body surfaces');
+      finally
+        SetFetchTransportFactory(nil);
+      end;
+    finally
+      Hold := nil;
+      GFetchFake := nil;
+      GFetchFakeObj := nil;
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestK3FetchDenyListRefused;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+begin
+  K3FetchCtx(Ctx);
+  Ctx.NetDenylist := TStringArray.Create('example.com');
+  TryJsonParse('{"url":"https://example.com/secret"}', Doc);
+  Input := Doc.Root;
+  CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'denylisted refused');
+  CheckTrue(Pos('denylist', string(Res.Error)) > 0, 'deny reason, got=' +
+    Copy(string(Res.Error), 1, 120));
+end;
+
+procedure TestK3FetchReadOnlyRefused;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+begin
+  K3FetchCtx(Ctx);
+  Ctx.NetProfile := ppReadOnly;
+  TryJsonParse('{"url":"https://example.com/doc"}', Doc);
+  Input := Doc.Root;
+  CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'read-only refused');
+  CheckTrue(Pos('read-only', string(Res.Error)) > 0, 'profile reason, got=' +
+    Copy(string(Res.Error), 1, 120));
+end;
+
+procedure TestK3FetchFullAccessBypass;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  Hold: IFetchTransport;
+begin
+  { full-access 显式放行到档位底线（与 FetchUrlAllowed 对称，不查 allowlist） }
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/ws/fetch';
+  Ctx.NetProfile := ppFullAccess;
+  GFetchFakeObj := TFakeFetchTransport.Create;
+  GFetchFake := GFetchFakeObj;
+  Hold := GFetchFakeObj;
+  try
+    GFetchFakeObj.Body := 'full body';
+    SetFetchTransportFactory(@K3FetchFactory);
+    try
+      TryJsonParse('{"url":"https://anything.example/other"}', Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolFetchUrl(Ctx, Input, Res), 'full-access bypasses allowlist');
+    finally
+      SetFetchTransportFactory(nil);
+    end;
+  finally
+    Hold := nil;
+    GFetchFake := nil;
+    GFetchFakeObj := nil;
+  end;
+end;
+
+procedure TestK3FetchConfiguredCaps;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  I: Integer;
+  Hold: IFetchTransport;
+begin
+  { 上下文配置帽生效（镜像 runtime.fetch_timeout_ms/max_bytes 盖章）：
+    无显式输入时传输拿到配置超时，超长正文按配置 max_bytes 截断 }
+  K3FetchCtx(Ctx);
+  Ctx.FetchTimeoutMs := 7777;
+  Ctx.FetchMaxBytes := 50;
+  GFetchFakeObj := TFakeFetchTransport.Create;
+  GFetchFake := GFetchFakeObj;
+  Hold := GFetchFakeObj;
+  try
+    SetLength(GFetchFakeObj.Body, 200);
+    for I := 1 to 200 do
+      GFetchFakeObj.Body[I] := 'y';
+    SetFetchTransportFactory(@K3FetchFactory);
+    try
+      TryJsonParse('{"url":"https://example.com/doc"}', Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolFetchUrl(Ctx, Input, Res), 'configured caps ok');
+      CheckEqual(Int64(7777), GFetchFakeObj.LastTimeoutMs, 'ctx timeout reaches transport');
+      CheckTrue(Pos('...[truncated: max_bytes reached]', string(Res.Text)) > 0,
+        'ctx max_bytes truncates');
+      { 显式输入优先于上下文配置 }
+      TryJsonParse('{"url":"https://example.com/doc","timeout_ms":5000,"max_bytes":10}', Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolFetchUrl(Ctx, Input, Res), 'explicit wins ok');
+      CheckEqual(Int64(5000), GFetchFakeObj.LastTimeoutMs, 'explicit timeout wins');
+    finally
+      SetFetchTransportFactory(nil);
+    end;
+  finally
+    Hold := nil;
+    GFetchFake := nil;
+    GFetchFakeObj := nil;
   end;
 end;
 
@@ -4110,6 +4277,11 @@ begin
   T.Test('K3 fetch fake failure', @TestK3FetchFakeFailure);
   T.Test('K3 fetch cancelled', @TestK3FetchCancelled);
   T.Test('K3 fetch resolve precedence', @TestK3FetchResolve);
+  T.Test('K3 fetch decide to invoke honest path', @TestK3FetchDecideToInvoke);
+  T.Test('K3 fetch denylist refused', @TestK3FetchDenyListRefused);
+  T.Test('K3 fetch read-only refused', @TestK3FetchReadOnlyRefused);
+  T.Test('K3 fetch full-access bypass', @TestK3FetchFullAccessBypass);
+  T.Test('K3 fetch configured caps', @TestK3FetchConfiguredCaps);
   T.Test('K4 sandbox unavailable refuses', @TestK4SandboxUnavailableRefuses);
   T.Test('K3 fetch preregistered spec', @TestK3FetchRegistered);
 

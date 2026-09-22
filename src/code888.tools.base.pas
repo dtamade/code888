@@ -11,7 +11,8 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.thread.intf,
   code888.version,
-  code888.protocol;
+  code888.protocol,
+  code888.workspace.permission;
 
 type
   TToolProgressKind = (tpStarted, tpProgress, tpCompleted);
@@ -84,6 +85,14 @@ type
     ReviewHighRisk: Boolean;
     { D35 复核通道（nil=无通道；门禁开且高风险时 nil 即 fail-closed 拒绝） }
     OnReviewCommand: TCommandReviewFunc;
+    { K3 联网裁决面（runtime 每 turn 经 InjectToolContextPerTool 从
+      TPermissionContext + fetch 配置帽盖章；空表=全 deny，零值=未配走内置缺省。
+      同层 tools→workspace.permission 合法，无环：permission 仅 uses core+protocol） }
+    NetAllowlist: TStringArray;
+    NetDenylist: TStringArray;
+    NetProfile: TPermissionProfile;
+    FetchTimeoutMs: Int64;
+    FetchMaxBytes: Int64;
   end;
 
   TToolInvoke = function(const ACtx: TToolContext;

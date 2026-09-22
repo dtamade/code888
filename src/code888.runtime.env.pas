@@ -319,6 +319,14 @@ var
   Pol: TSandboxPolicy;
 begin
   FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
+  { K3 联网裁决面 + 配置帽直达工具上下文（Decide 上下文盖章进 Invoke 上下文：
+    FetchUrl 入口门复用同一 allowlist/denylist/profile 做二次复核；
+    超时/字节按“显式 > 配置 > 缺省”解析）。 }
+  FToolCtx.NetAllowlist := Copy(FPermCtx.NetAllowlist, 0, Length(FPermCtx.NetAllowlist));
+  FToolCtx.NetDenylist := Copy(FPermCtx.NetDenylist, 0, Length(FPermCtx.NetDenylist));
+  FToolCtx.NetProfile := FPermCtx.Profile;
+  FToolCtx.FetchTimeoutMs := FFetchTimeoutMs;
+  FToolCtx.FetchMaxBytes := FFetchMaxBytes;
   { 本 turn 取消令牌直达工具上下文（Exec 取消 Kill 通道；nil = 旧语义） }
   FToolCtx.Cancel := ACancel;
   { K4-2：profile→policy→spec（deny-wins 在 core 内；off/空策略=不包装）。

@@ -85,6 +85,7 @@ K5 God 文件无行为拆分（M13 tui.session → M12 server.agent）——依�
 - 测试：`tests/tools/test_tools.lpr` 加 fake 传输用例（非法 URL/超帽截断/取消/denylist 拒绝），无公网（fake 注入，与 LSP fake 同范式）。`make test-tools` 绿。
 - 性能：沿用既有截断/超时通道，不新增 bench 阈值；`make bench-check` 不红。
 - 完成标准：`RegisterCap` 18 个工具；无公网用例；`make test-tools && make check-modules` 绿。
+- 执行补记（2026-09-23，对抗验证发现 K3-2 真缺口，已修复）：`FetchGateCheck` 自建 allowlist 门（复核面来自测试后门 `SetFetchTestAllowlist`，生产 nil 即恒拒）+ `FetchUrlAllowed` 三道闸（deny/profile）从未被 `ToolFetchUrl` 调用 + `TRuntimeEnv` 的 `fetch_timeout/max_bytes` 从未被工具读取（仅显式输入生效）。修复（单刀 tools.fetch + 上下文盖章点）：`TToolContext` 新增 `NetAllowlist/NetDenylist/NetProfile/FetchTimeoutMs/FetchMaxBytes`（tools→workspace.permission 同层合法，无环），`InjectToolContextPerTool` 从 `FPermCtx` + fetch 配置帽盖章；入口门改为“解析 + 复用 `FetchUrlAllowed` + 同序具名拒因”，`SetFetchTestAllowlist` 删除；超时/字节按“显式 > 上下文配置 > 内置缺省”解析。门测改诚实路径：`Decide→Invoke` 全链（无后门）+ deny/profile/full-access 三用例 + 配置帽生效（传输超时捕获 + 截断 marker）与显式优先。回归：test-tools 171/0、permission 109/0、phase1 165/0、runtime 全绿 + check-modules/duplication/docs-check 绿。
 
 #### K3-3 配置与 CLI 接线（M9 config → M11 cli，顺序两小步）
 
