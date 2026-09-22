@@ -43,6 +43,7 @@ uses
   code888.tui.session.picker,
   code888.tui.complete,
   code888.tui.statusproc,
+  code888.tui.app.status,
   code888.tui.img,
   code888.tui.app.view,
   code888.version;
@@ -396,6 +397,30 @@ function SessionViewToolRowText(const ATool: string; AWidth: Integer): string;
 function SessionViewSidePanelFits(ARow, ABottom: Integer): Boolean;
 function SessionViewSideBudgetNextRow(ATop, ASideH: Integer): Integer;
 function SessionViewSubagentMark(AStatus: TSubagentStatus): string;
+{ 子代理行整行绘制（状态点 + 名称 + 右对齐耗时；与 RenderSubagentRow
+  旧内联逐字节一致；ANowSec 由调用方时钟注入）。 }
+procedure SessionViewSubagentRowRender(ABuf: TBuffer; AX, ARow, AWidth: Integer;
+  const ASub: TSubagentInfo; const ATheme: TSessionTheme; ANowSec: Double);
+{ 侧栏 Budget 面板整块（标题 + 占位条；高度不够整块隐藏；与旧内联一致）。 }
+procedure SessionViewSideBudgetRender(ABuf: TBuffer; LX, LY, AWidth, AHeight: Integer;
+  ABudgetPct: Integer; const ATheme: TSessionTheme);
+{ 侧栏 Context 面板整块（标题 + model/session 两行；容纳不够整块隐藏；
+  返回推进后行号；与旧内联一致）。 }
+function SessionViewSideContextRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const AModel, ASessionId: string; const ATheme: TSessionTheme): Integer;
+{ 侧栏 Tools 面板整块（标题 + 空占位/工具行；容纳不够整块隐藏；
+  返回推进后行号；与旧内联一致）。 }
+function SessionViewSideToolsRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const ATools: array of string; const ATheme: TSessionTheme): Integer;
+{ 侧栏 Subagents 面板整块（空态整块隐藏；容纳不够整块隐藏；
+  返回推进后行号；行经 SubagentRowRender 内聚）。 }
+function SessionViewSideSubagentsRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const ASubs: array of TSubagentInfo; const ATheme: TSessionTheme;
+  ANowSec: Double): Integer;
+{ todo 列表整块绘制（空态/全成/溢出+行 + 选中❯；与 RenderTodoView
+  旧内联逐字节一致；ASel = 选中下标）。 }
+procedure SessionViewTodoRowsRender(ABuf: TBuffer; AX, ATop, ABottom, AWidth,
+  ASel: Integer; const ATodo: TSessionTodoArray; const ATheme: TSessionTheme);
 
 implementation
 
@@ -1662,6 +1687,164 @@ begin
     ssFailed: Result := '✗';
   else
     Result := '○';
+  end;
+end;
+
+procedure SessionViewSubagentRowRender(ABuf: TBuffer; AX, ARow, AWidth: Integer;
+  const ASub: TSubagentInfo; const ATheme: TSessionTheme; ANowSec: Double);
+var
+  LText, LDur: string;
+  LStyle: TStyle;
+  LElapsed: Int64;
+  LMaxName: Integer;
+begin
+  LText := SessionViewSubagentMark(ASub.Status);
+  case ASub.Status of
+    ssRunning:
+      LStyle := ThemeStyleFocus(ATheme);
+    ssFailed:
+      LStyle := StyleFg(ATheme.Err);
+    else
+      LStyle := ThemeStyleDim(ATheme);
+  end;
+  ABuf.SetString(AX, ARow, LText, LStyle);
+  LElapsed := SessionViewSubagentElapsedSec(ASub.Status = ssRunning,
+    ANowSec, ASub.StartedAt, ASub.DoneAt);
+  LDur := TuiFormatDuration(LElapsed);
+  LMaxName := SessionViewSubagentNameWidth(AWidth, System.Length(LDur));
+  LText := System.Copy(ASub.Name, 1, LMaxName);
+  ABuf.SetString(AX + 2, ARow, LText, ThemeStyleText(ATheme));
+  ABuf.SetString(AX + AWidth - System.Length(LDur), ARow, LDur,
+    ThemeStyleDim(ATheme));
+end;
+
+procedure SessionViewSideBudgetRender(ABuf: TBuffer; LX, LY, AWidth, AHeight: Integer;
+  ABudgetPct: Integer; const ATheme: TSessionTheme);
+begin
+  if AHeight < CODE888_TUI_PANEL_MIN_H then
+    Exit;
+  ABuf.SetString(LX, LY, SessionViewPanelTitleText(' Budget ', AWidth),
+    ThemeStyleFocus(ATheme));
+  if AHeight >= CODE888_TUI_PANEL_MIN_H + 1 then
+    ABuf.SetString(LX, LY + 1, TuiBudgetBar(ABudgetPct, AWidth),
+      ThemeStyleDim(ATheme));
+end;
+
+function SessionViewSideContextRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const AModel, ASessionId: string; const ATheme: TSessionTheme): Integer;
+begin
+  Result := LRow;
+  if not SessionViewSidePanelFits(Result, ABottom) then
+    Exit;
+  ABuf.SetString(LX, Result,
+    SessionViewPanelTitleText(' Context ', AWidth),
+    ThemeStyleFocus(ATheme));
+  Inc(Result);
+  ABuf.SetString(LX, Result,
+    SessionViewSideLineText(AModel, 'model —', AWidth),
+    ThemeStyleText(ATheme));
+  Inc(Result);
+  ABuf.SetString(LX, Result,
+    SessionViewSideLineText(ASessionId, 'session —', AWidth),
+    ThemeStyleDim(ATheme));
+  Inc(Result);
+end;
+
+function SessionViewSideToolsRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const ATools: array of string; const ATheme: TSessionTheme): Integer;
+var
+  LI: Integer;
+begin
+  Result := LRow;
+  if not SessionViewSidePanelFits(Result, ABottom) then
+    Exit;
+  ABuf.SetString(LX, Result,
+    SessionViewPanelTitleText(' Tools ', AWidth),
+    ThemeStyleFocus(ATheme));
+  Inc(Result);
+  if System.Length(ATools) = 0 then
+    ABuf.SetString(LX, Result,
+      SessionViewSideLineText('', '▸ —', AWidth),
+      ThemeStyleDim(ATheme))
+  else
+    for LI := 0 to System.Length(ATools) - 1 do
+    begin
+      if Result >= ABottom then
+        Break;
+      ABuf.SetString(LX, Result,
+        SessionViewToolRowText(ATools[LI], AWidth),
+        ThemeStyleText(ATheme));
+      Inc(Result);
+    end;
+end;
+
+function SessionViewSideSubagentsRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const ASubs: array of TSubagentInfo; const ATheme: TSessionTheme;
+  ANowSec: Double): Integer;
+var
+  LI: Integer;
+begin
+  Result := LRow;
+  if System.Length(ASubs) = 0 then
+    Exit;
+  if not SessionViewSidePanelFits(Result, ABottom) then
+    Exit;
+  ABuf.SetString(LX, Result,
+    SessionViewPanelTitleText(' Subagents ', AWidth),
+    ThemeStyleFocus(ATheme));
+  Inc(Result);
+  for LI := 0 to System.Length(ASubs) - 1 do
+  begin
+    if Result >= ABottom then
+      Break;
+    SessionViewSubagentRowRender(ABuf, LX, Result, AWidth, ASubs[LI],
+      ATheme, ANowSec);
+    Inc(Result);
+  end;
+end;
+
+procedure SessionViewTodoRowsRender(ABuf: TBuffer; AX, ATop, ABottom, AWidth,
+  ASel: Integer; const ATodo: TSessionTodoArray; const ATheme: TSessionTheme);
+var
+  LI, LRow, LOpen, LMore: Integer;
+  LText: string;
+  LStyle: TStyle;
+begin
+  LRow := ATop;
+  if System.Length(ATodo) = 0 then
+  begin
+    ABuf.SetString(AX, LRow,
+      ClipToWidth(SessionViewTodoEmptyText, AWidth),
+      ThemeStyleDim(ATheme));
+    Exit;
+  end;
+  LOpen := SessionViewTodoOpenCount(ATodo);
+  if LOpen = 0 then
+  begin
+    ABuf.SetString(AX, LRow,
+      ClipToWidth(SessionViewTodoDoneText(System.Length(ATodo)), AWidth),
+      ThemeStyleDim(ATheme));
+    Exit;
+  end;
+  for LI := 0 to System.Length(ATodo) - 1 do
+  begin
+    if LRow >= ABottom then
+      Break;
+    LMore := System.Length(ATodo) - LI;
+    if SessionViewTodoMoreAt(LRow, ABottom, LMore) then
+    begin
+      ABuf.SetString(AX + 1, LRow,
+        ClipToWidth(SessionViewTodoMoreText(LMore), AWidth),
+        ThemeStyleDim(ATheme));
+      Break;
+    end;
+    LStyle := SessionViewTodoStyle(ATodo[LI].Status, ATheme);
+    LText := ClipToWidth(SessionViewTodoRowText(ATodo[LI].Status,
+      ATodo[LI].Priority, ATodo[LI].Content), AWidth);
+    ABuf.SetString(AX + 1, LRow, LText, LStyle);
+    if LI = ASel then
+      ABuf.SetString(AX, LRow, '❯', ThemeStyleFocus(ATheme));
+    Inc(LRow);
   end;
 end;
 

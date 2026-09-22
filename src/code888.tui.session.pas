@@ -331,8 +331,6 @@ type
       out AEffects: array of TTuiEffect): Integer;
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
-    procedure RenderSubagentRow(ABuf: TBuffer; AX, ARow, AWidth: Integer;
-      const ASub: TSubagentInfo);
     procedure RenderHint(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TSessionLayout);
     function WorkbenchActive(const ALayout: TSessionLayout): Boolean;
@@ -3779,118 +3777,27 @@ end;
 procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LX, LY: Integer;
-  LText: string;
   LRow: Integer;
-  LTool: string;
-  LSub: TSubagentInfo;
 begin
   if ALayout.Side.Width = 0 then
     Exit;
   LX := ALayout.Side.X;
   LY := ALayout.Side.Y;
-  { Budget：占位条（▓░░ 按 BudgetPct）；标题/后行单源见 session.view。 }
-  if ALayout.Side.Height >= CODE888_TUI_PANEL_MIN_H then
-  begin
-    { 面板标题单源见 session.view（PanelTitleText 纯函数）。 }
-    LText := SessionViewPanelTitleText(' Budget ', ALayout.Side.Width);
-    ABuf.SetString(LX, LY, LText, ThemeStyleFocus(FTheme));
-    if ALayout.Side.Height >= CODE888_TUI_PANEL_MIN_H + 1 then
-    begin
-      { 预算占位条单源见 app.status（TuiBudgetBar 纯构造）。 }
-      LText := TuiBudgetBar(FState.Status.BudgetPct, ALayout.Side.Width);
-      ABuf.SetString(LX, LY + 1, LText, ThemeStyleDim(FTheme));
-    end;
-  end;
-  { 后行单源见 session.view（BudgetNextRow 纯函数：双行/单行/隐藏三态）。 }
+  { Budget/Context/Tools/Subagents 四面板整块单源见 session.view
+    （BudgetRender/ContextRender/ToolsRender/SubagentsRender 纯编排；
+    与旧内联四段逐字节一致）。 }
+  SessionViewSideBudgetRender(ABuf, LX, LY, ALayout.Side.Width,
+    ALayout.Side.Height, FState.Status.BudgetPct, FTheme);
   LRow := SessionViewSideBudgetNextRow(LY, ALayout.Side.Height);
-  { Context：model / session / root }
-  if SessionViewSidePanelFits(LRow, ALayout.Side.Bottom) then
-  begin
-    LText := SessionViewPanelTitleText(' Context ', ALayout.Side.Width);
-    ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
-    LRow := LRow + 1;
-    { 行文本单源见 session.view（SideLineText 纯函数：空值回落+按宽截断）。 }
-    LText := SessionViewSideLineText(FState.Side.Model, 'model —',
-      ALayout.Side.Width);
-    ABuf.SetString(LX, LRow, LText, ThemeStyleText(FTheme));
-    LRow := LRow + 1;
-    { 行文本单源见 session.view（SideLineText 纯函数）。 }
-    LText := SessionViewSideLineText(FState.Status.SessionId, 'session —',
-      ALayout.Side.Width);
-    ABuf.SetString(LX, LRow, LText, ThemeStyleDim(FTheme));
-    LRow := LRow + 1;
-  end;
-  { Tools：RecentTools 列表（面板高不够则整块隐藏；容纳判定单源见 session.view）。 }
-  if SessionViewSidePanelFits(LRow, ALayout.Side.Bottom) then
-  begin
-    LText := SessionViewPanelTitleText(' Tools ', ALayout.Side.Width);
-    ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
-    LRow := LRow + 1;
-    if System.Length(FState.Side.RecentTools) = 0 then
-    begin
-      { 空占位单源见 session.view（SideLineText 纯函数）。 }
-      LText := SessionViewSideLineText('', '▸ —', ALayout.Side.Width);
-      ABuf.SetString(LX, LRow, LText, ThemeStyleDim(FTheme));
-    end
-    else
-      for LTool in FState.Side.RecentTools do
-      begin
-        if LRow >= ALayout.Side.Bottom then
-          Break;
-        { 工具行单源见 session.view（ToolRowText 纯函数）。 }
-        LText := SessionViewToolRowText(LTool, ALayout.Side.Width);
-        ABuf.SetString(LX, LRow, LText, ThemeStyleText(FTheme));
-        LRow := LRow + 1;
-      end;
-  end;
-  { Subagents：第 4 面板（VIEWS.md §3.2；空态整块隐藏；容纳判定单源见 session.view） }
-  if System.Length(FState.Side.Subagents) > 0 then
-    if SessionViewSidePanelFits(LRow, ALayout.Side.Bottom) then
-    begin
-      LText := SessionViewPanelTitleText(' Subagents ', ALayout.Side.Width);
-      ABuf.SetString(LX, LRow, LText, ThemeStyleFocus(FTheme));
-      LRow := LRow + 1;
-      for LSub in FState.Side.Subagents do
-      begin
-        if LRow >= ALayout.Side.Bottom then
-          Break;
-        RenderSubagentRow(ABuf, LX, LRow, ALayout.Side.Width, LSub);
-        LRow := LRow + 1;
-      end;
-    end;
-end;
-
-{ 子代理行：状态点 + 名称（截断）+ 耗时（右对齐） }
-procedure TuiSession.RenderSubagentRow(ABuf: TBuffer; AX, ARow, AWidth: Integer;
-  const ASub: TSubagentInfo);
-var
-  LText: string;
-  LStyle: TStyle;
-  LElapsed: Int64;
-  LDur: string;
-  LMaxName: Integer;
-begin
-  { 字形单源见 session.view（SubagentMark 纯函数）；样式留 hub 主题判定。 }
-  LText := SessionViewSubagentMark(ASub.Status);
-  case ASub.Status of
-    ssRunning:
-      LStyle := ThemeStyleFocus(FTheme);
-    ssFailed:
-      LStyle := StyleFg(FTheme.Err);
-    else
-      LStyle := ThemeStyleDim(FTheme);
-  end;
-  ABuf.SetString(AX, ARow, LText, LStyle);
-  { 耗时单源见 session.view（SubagentElapsedSec 纯函数）。 }
-  LElapsed := SessionViewSubagentElapsedSec(ASub.Status = ssRunning,
-    FClock.NowSec, ASub.StartedAt, ASub.DoneAt);
-  LDur := TuiFormatDuration(LElapsed);
-  { 名称列宽单源见 session.view（SubagentNameWidth 纯函数）。 }
-  LMaxName := SessionViewSubagentNameWidth(AWidth, System.Length(LDur));
-  LText := System.Copy(ASub.Name, 1, LMaxName);
-  ABuf.SetString(AX + 2, ARow, LText, ThemeStyleText(FTheme));
-  ABuf.SetString(AX + AWidth - System.Length(LDur), ARow, LDur,
-    ThemeStyleDim(FTheme));
+  LRow := SessionViewSideContextRender(ABuf, LX, LRow,
+    ALayout.Side.Bottom, ALayout.Side.Width, FState.Side.Model,
+    FState.Status.SessionId, FTheme);
+  LRow := SessionViewSideToolsRender(ABuf, LX, LRow,
+    ALayout.Side.Bottom, ALayout.Side.Width, FState.Side.RecentTools,
+    FTheme);
+  SessionViewSideSubagentsRender(ABuf, LX, LRow,
+    ALayout.Side.Bottom, ALayout.Side.Width, FState.Side.Subagents,
+    FTheme, FClock.NowSec);
 end;
 
 { 动画帧号：秒 × 帧率（AppLoop OnTick 以秒注入时钟；t17b 经 view 转接面，不直调 motion） }
@@ -4400,59 +4307,12 @@ begin
 end;
 
 procedure TuiSession.RenderTodoView(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LI: Integer;
-  LRow: Integer;
-  LText: string;
-  LStyle: TStyle;
-  LOpen, LMore: Integer;
 begin
-  LRow := ALayout.Subview.Top;
-  if System.Length(FState.Todo) = 0 then
-  begin
-    { 空态文本单源见 session.view（TodoEmptyText 纯函数）。 }
-    LText := ClipToWidth(SessionViewTodoEmptyText, ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
-    Exit;
-  end;
-  { B4：全完成紧凑（一行审计位；锚 grok minimal 全完成隐藏，code888 留一行）。
-    未完计数单源见 session.view（TodoOpenCount 纯函数）。 }
-  LOpen := SessionViewTodoOpenCount(FState.Todo);
-  if LOpen = 0 then
-  begin
-    { 全成文本单源见 session.view（TodoDoneText 纯函数）。 }
-    LText := ClipToWidth(
-      SessionViewTodoDoneText(System.Length(FState.Todo)),
-      ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(FTheme));
-    Exit;
-  end;
-  { 溢出：末行让位 +N more（锚 grok minimal MAX_TODO_ROWS 溢出提示） }
-  for LI := 0 to System.Length(FState.Todo) - 1 do
-  begin
-    if LRow >= ALayout.Subview.Bottom then
-      Break;
-    LMore := System.Length(FState.Todo) - LI;
-    { 末行让位判定/文本单源见 session.view（TodoMoreAt/MoreText 纯函数）。 }
-    if SessionViewTodoMoreAt(LRow, ALayout.Subview.Bottom, LMore) then
-    begin
-      LText := ClipToWidth(SessionViewTodoMoreText(LMore),
-        ALayout.Subview.Width);
-      ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
-        ThemeStyleDim(FTheme));
-      Break;
-    end;
-    LStyle := SessionViewTodoStyle(FState.Todo[LI].Status, FTheme);
-    { 行文本单源见 session.view（TodoRowText 纯函数：标记+优先级+内容）。 }
-    LText := ClipToWidth(SessionViewTodoRowText(FState.Todo[LI].Status,
-      FState.Todo[LI].Priority, FState.Todo[LI].Content),
-      ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, LStyle);
-    { B4：选中行 X 列画 ❯（该列本为空，内容零位移） }
-    if LI = FTodoSel.Sel then
-      ABuf.SetString(ALayout.Subview.X, LRow, '❯', ThemeStyleFocus(FTheme));
-    Inc(LRow);
-  end;
+  { 列表整块单源见 session.view（TodoRowsRender 纯编排：空态/全成/
+    溢出+行+选中❯；与旧内联逐字节一致）。 }
+  SessionViewTodoRowsRender(ABuf, ALayout.Subview.X, ALayout.Subview.Top,
+    ALayout.Subview.Bottom, ALayout.Subview.Width, FTodoSel.Sel,
+    FState.Todo, FTheme);
 end;
 
 { 刀 22: plan 视图——最近 plan 工具内容多行展示（子视图区内逐行截断；
