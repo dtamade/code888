@@ -280,6 +280,18 @@ function SessionViewHoverBtnStyle(const ACell: TCell;
   与两处旧内联尾段逐字节一致；BtnRow 记账留调用方）。 }
 function SessionViewHoverBtnPaint(ABuf: TBuffer; ALBX, ALRow, ALBtnW: Integer;
   const AText: string; AHot: Boolean): Boolean;
+{ 悬停按钮槽几何（LBX=按钮列；LBtnW=可见宽按右界截断；无效回 False；
+  与 ApplyHoverHighlight/StripHoverButton 旧内联几何段逐字节一致）。 }
+function SessionViewHoverBtnGeom(AScrollX, AScrollW, AScrollY, ARowY: Integer;
+  out ALBX, ALBtnW, ALRow: Integer): Boolean;
+{ 节点 span 加粗/剥粗（整段直写 Modifier +mbBold；nil 格跳过；
+  与 ApplyNodeHoverHighlight 旧内联列循环逐字节一致）。 }
+procedure SessionViewNodeSpanBold(ABuf: TBuffer; ALX0, ALX1, ALBufRow: Integer;
+  AHot: Boolean);
+{ hover 位置所在节点下标（-1=无；TuiMermaidNodeHit 经 NodeHits 取 NodeIdx；
+  与 ApplyNodeHoverHighlight 首遍逐字节一致）。 }
+function SessionViewHoverNodeIdx(const AModel: TSessionModel;
+  ABlock, ALocal, ACol: Integer): Integer;
 { 复核接受记忆（会话接受 → 置记忆位；与 ApplyReviewDecision 旧内联一致；
   调用方随后算逆补丁；const 判定零拷贝）。 }
 procedure SessionViewReviewNoteSession(var AAccept: Boolean;
@@ -979,6 +991,54 @@ begin
   ABuf.SetStringN(ALBX, ALRow, AText, ALBtnW,
     SessionViewHoverBtnStyle(LCell^, AHot));
   Result := True;
+end;
+
+function SessionViewHoverBtnGeom(AScrollX, AScrollW, AScrollY, ARowY: Integer;
+  out ALBX, ALBtnW, ALRow: Integer): Boolean;
+var
+  LRight: Integer;
+begin
+  Result := False;
+  ALRow := ARowY + AScrollY;
+  ALBX := AScrollX + kMermaidButtonCol;
+  ALBtnW := System.Length(kMermaidButtonText);
+  LRight := AScrollX + AScrollW;
+  if LRight - ALBX < 1 then
+    Exit;
+  if ALBX + ALBtnW > LRight then
+    ALBtnW := LRight - ALBX;
+  Result := True;
+end;
+
+procedure SessionViewNodeSpanBold(ABuf: TBuffer; ALX0, ALX1, ALBufRow: Integer;
+  AHot: Boolean);
+var
+  LX: Integer;
+  LCell: PCell;
+begin
+  for LX := ALX0 to ALX1 - 1 do
+  begin
+    LCell := ABuf.CellAt(LX, ALBufRow);
+    if LCell = nil then
+      Continue;
+    if AHot then
+      LCell^.Modifier := LCell^.Modifier + [mbBold]
+    else
+      LCell^.Modifier := LCell^.Modifier - [mbBold];
+  end;
+end;
+
+function SessionViewHoverNodeIdx(const AModel: TSessionModel;
+  ABlock, ALocal, ACol: Integer): Integer;
+var
+  LBlk: TSessionBlock;
+  LI: Integer;
+begin
+  Result := -1;
+  LBlk := AModel.BlockAt(ABlock);
+  LI := TuiMermaidNodeHit(LBlk, ALocal, ACol);
+  if LI >= 0 then
+    Result := LBlk.MermaidNodeHits[LI].NodeIdx;
 end;
 
 procedure SessionViewReviewNoteSession(var AAccept: Boolean;

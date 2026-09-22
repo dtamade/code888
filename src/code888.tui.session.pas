@@ -1147,7 +1147,7 @@ procedure TuiSession.ApplyHoverHighlight(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 var
   LBlock, LLocal, LCol: Integer;
-  LRow, LBX, LBtnW, LRight: Integer;
+  LRow, LBX, LBtnW: Integer;
   LTarget: THoverTarget;
   LBlk: TSessionBlock;
 begin
@@ -1176,16 +1176,15 @@ begin
   if (FHover.BtnRow >= 0) and (FHover.BtnRow <> FHover.Y) then
     StripHoverButton(ABuf, ALayout);
   LRow := FHover.Y + ALayout.Scrollback.Y;
-  LBX := ALayout.Scrollback.X + kMermaidButtonCol;
-  LBtnW := System.Length(kMermaidButtonText);   { ASCII：字节数 = 显示宽 }
-  LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
-  if LRight - LBX < 1 then
+  { 槽几何单源见 session.view（HoverBtnGeom 纯面：按钮列+右界截断；
+    无效（窄到无 1 列）回 False 记 -1）。 }
+  if not SessionViewHoverBtnGeom(ALayout.Scrollback.X,
+    ALayout.Scrollback.Width, ALayout.Scrollback.Y, FHover.Y,
+    LBX, LBtnW, LRow) then
   begin
     FHover.BtnRow := -1;
     Exit;
   end;
-  if LBX + LBtnW > LRight then
-    LBtnW := LRight - LBX;   { 视口截断：只高亮可见前缀（不溢写右栏） }
   { 格绘制单源见 session.view（HoverBtnPaint 纯编排：nil 格回 False，
     否则合并样式直写；BtnRow 记账留此）。 }
   if not SessionViewHoverBtnPaint(ABuf, LBX, LRow, LBtnW,
@@ -1208,7 +1207,7 @@ procedure TuiSession.StripHoverButton(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 var
   LBlock, LLocal, LCol: Integer;
-  LRow, LBX, LBtnW, LRight: Integer;
+  LRow, LBX, LBtnW: Integer;
   LBlk: TSessionBlock;
 begin
   if FHover.BtnRow < 0 then
@@ -1230,12 +1229,10 @@ begin
     Exit;
   end;
   LRow := FHover.BtnRow + ALayout.Scrollback.Y;
-  LBX := ALayout.Scrollback.X + kMermaidButtonCol;
-  LBtnW := System.Length(kMermaidButtonText);
-  LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
-  if (LRight - LBX < 1) or (LBX + LBtnW > LRight) then
-    LBtnW := LRight - LBX;
-  if LBtnW < 1 then
+  { 槽几何单源见 session.view（HoverBtnGeom 纯面；与高亮侧同源）。 }
+  if not SessionViewHoverBtnGeom(ALayout.Scrollback.X,
+    ALayout.Scrollback.Width, ALayout.Scrollback.Y, FHover.BtnRow,
+    LBX, LBtnW, LRow) then
   begin
     FHover.BtnRow := -1;
     Exit;
@@ -1268,21 +1265,15 @@ var
   LBufRow: Integer;
   LRight: Integer;
   LHoverNode: Integer;
-  LCell: PCell;
 begin
   { 从未 hover 过 → 无高亮可维护（base 样式已在 Render 画好） }
   if (FHover.X < 0) or (FHover.Y < 0) then
     Exit;
-  { 第一遍：按当前几何重推导 hovered 节点（hover 位置所在 span 的节点） }
+  { 第一遍：hover 位置所在节点单源见 session.view（HoverNodeIdx 纯面）。 }
   LHoverNode := -1;
   if (FHover.Y >= 0) and (FHover.Y < ALayout.Scrollback.Height) and
     LocateViewPos(FHover.X, FHover.Y, LBlock, LLocal, LCol) then
-  begin
-    LBlk := FModel.BlockAt(LBlock);
-    I := TuiMermaidNodeHit(LBlk, LLocal, LCol);
-    if I >= 0 then
-      LHoverNode := LBlk.MermaidNodeHits[I].NodeIdx;
-  end;
+    LHoverNode := SessionViewHoverNodeIdx(FModel, LBlock, LLocal, LCol);
   { 第二遍：全量重写视口内所有节点 span——命中节点加粗、其余剥粗 }
   LRight := ALayout.Scrollback.X + ALayout.Scrollback.Width;
   for Y := 0 to ALayout.Scrollback.Height - 1 do
@@ -1294,21 +1285,15 @@ begin
       if LBlk.MermaidNodeHits[I].Row = LLocal then
       begin
         LBufRow := Y + ALayout.Scrollback.Y;
-        for LX := LBlk.MermaidNodeHits[I].ColFrom to
-          LBlk.MermaidNodeHits[I].ColTo - 1 do
-        begin
-          if LX >= LRight then
-            Break;   { 视口右界：不溢写（列升序，break 即可） }
-          LCell := ABuf.CellAt(LX, LBufRow);
-          if LCell = nil then
-            Continue;
-          { 剥/加对称（CellApplyStyle 合并语义，剥必须走 SubMod——
-            与刀 44/46 同律）；只动 mbBold（保留下划线/前景不动） }
-          if LBlk.MermaidNodeHits[I].NodeIdx = LHoverNode then
-            LCell^.Modifier := LCell^.Modifier + [mbBold]
-          else
-            LCell^.Modifier := LCell^.Modifier - [mbBold];
-        end;
+        { 右界截断调用方守（列升序，钳制 ColTo 即可等价 break）；
+          整段加粗/剥粗单源见 session.view（NodeSpanBold 纯编排；
+          只动 mbBold，保留下划线/前景）。 }
+        LX := LBlk.MermaidNodeHits[I].ColTo;
+        if LX > LRight then
+          LX := LRight;
+        SessionViewNodeSpanBold(ABuf, LBlk.MermaidNodeHits[I].ColFrom,
+          LX, LBufRow,
+          LBlk.MermaidNodeHits[I].NodeIdx = LHoverNode);
       end;
   end;
 end;
