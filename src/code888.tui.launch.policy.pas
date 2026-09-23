@@ -1,9 +1,9 @@
 unit code888.tui.launch.policy;
 
 {**
- * TUI 装配策略（t12）：信任档位确认与生效档位解析。
+ * TUI 装配策略（t12）：信任档位确认、生效档位解析与显式登记根解析。
  *
- * launch 只做只读装配；权限确认下沉至此，由 tui 侧消费。
+ * launch 只做只读装配；权限确认与 config 读取下沉至此，由 tui 侧消费。
  * TUI-local：profile 提取经 ParsePermissionProfile 本地实现，不改策略层。
  * 零拷贝：const 透传；异常路径无资源需终结。
  *}
@@ -13,6 +13,7 @@ unit code888.tui.launch.policy;
 interface
 
 uses
+  nextpas.core.base,
   code888.config,
   code888.workspace.permission;
 
@@ -31,6 +32,10 @@ function ConfirmTrustedProfile(const AProfile: TPermissionProfile;
 { 生效档位覆盖串（直传桥构造；ACfg 借用不 owns，不释放）。 }
 function ResolveTrustedProfileOverride(const ACfg: TConfig;
   const AReadLine: TReadLineCallback = nil): string;
+
+{ K93 显式登记根（config `session.project_roots` 数组键通道，exec_allowlist
+  同款；nil/缺键/空表即空数组，去重交注册表构建期；ACfg 借用不 owns）。 }
+function ResolveProjectRoots(const ACfg: TConfig): TStringArray;
 
 implementation
 
@@ -75,6 +80,14 @@ begin
   else
     ProfileP := OrigP;
   Result := PermissionProfileToStr(ProfileP);
+end;
+
+function ResolveProjectRoots(const ACfg: TConfig): TStringArray;
+begin
+  Result := nil;
+  if ACfg = nil then
+    Exit;
+  Result := ACfg.GetStrArray('session.project_roots');
 end;
 
 end.

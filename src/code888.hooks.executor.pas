@@ -159,6 +159,9 @@ end;
 destructor THookExecutorImpl.Destroy;
 begin
   Shutdown;
+  { K5.3：channel 环形缓冲（4096 槽 ≈192KiB）随执行器释放；构造期抛错时
+    FChannel 仍 nil，Free(nil) 安全。 }
+  FChannel.Free;
   inherited Destroy;
 end;
 

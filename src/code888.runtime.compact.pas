@@ -19,7 +19,8 @@ uses
   code888.runtime.budget,
   code888.runtime.state,
   code888.runtime.retry,
-  code888.runtime.request;
+  code888.runtime.request,
+  code888.provider.sampling;
 
 type
   { 压缩/收尾显式依赖（Create 期装配引用，调用期解引，无拥有权） }
@@ -47,7 +48,8 @@ type
 
 function PlanCompaction(const AMsgs: array of TMessage;
   const AKnobs: TCompactKnobs): TCompactPlan;
-{ 粗估 token（文本/思考/工具调用输入/工具结果文本错，均按 4 字符 1 token） }
+{ K3.3：粗估 token 单源移至 code888.provider.sampling（本单元经其薄复用；
+  与计费 WeightedTokens/Deduct 分名分域：估算=压缩规划启发，计费=turn 扣减）。 }
 function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;
 
 { 文本段单次分配拼接（零逐段重分配） }
@@ -80,23 +82,9 @@ begin
 end;
 
 function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;
-var
-  I, J: Integer;
-  Chars: Int64;
 begin
-  Chars := 0;
-  for I := 0 to High(AMsgs) do
-    for J := 0 to High(AMsgs[I].Parts) do
-      case AMsgs[I].Parts[J].Kind of
-        pkText, pkThinking:
-          Inc(Chars, Length(AMsgs[I].Parts[J].Text));
-        pkToolUse:
-          Inc(Chars, Length(string(AMsgs[I].Parts[J].ToolUse.Input)));
-        pkToolResult:
-          Inc(Chars, Length(AMsgs[I].Parts[J].ToolResult.Text) +
-            Length(AMsgs[I].Parts[J].ToolResult.Error));
-      end;
-  Result := (Chars + 3) div 4;
+  { K3.3 单源：纯转发 provider.sampling（估算独立面；实现零重复）。 }
+  Result := code888.provider.sampling.EstimateMessageTokens(AMsgs);
 end;
 
 function PlanCompaction(const AMsgs: array of TMessage;

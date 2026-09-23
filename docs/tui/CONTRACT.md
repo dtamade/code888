@@ -148,7 +148,7 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 - facade 唯一边界：公开面仅 `LaunchTui`＋窄面类型；`grep -n "^  code888" src/code888.tui.facade.pas` 仅允许 `launch/loop/app/port/theme/config` 六族；禁止直调 `render/session/cells/tree/scrollback.projection/blockrender/complete/dirty` 内部单元（门测 `tests/tui/test_runner`）。
 - 单向分层：`Surfaces → RuntimePort → Bridge → Runtime`；会话核 `grep -rn "workspace\.git" src/code888.tui.session.pas` 零检出；`launch` 接口 `workspace.permission|code888.runtime` 零深引（策略下沉 `launch.policy`）。
 - 类型边界：`Model: Pointer` 仅 COMPAT 段（规范 `Snap: TTuiSnapHandle`）；`AArg: Int64+AArgStr` 仅 `TuiDispatch` COMPAT 转发一段；`IRuntimePort =` 仅组合别名一行 deprecated；`session.pas` 内 `InvalidateLastView` 零检出。
-- 单源边界：`scrollback.pas` 内 `deprecated/ProjectMessage/MessageBlockCount/StatusGlyph` 零检出（仅 `scrollback.compat` 一版转发＋迁移指引）；`tree` 仅依赖 `protocol/scrollback.types/projection` 纯面；`blockrender` 内 `'file_write'/'file_edit'/'file_read'` 非 COMPAT 零检出，`GRegistry` 全局直写零检出（`GDefault` 单例仅默认委托，新代码用显式 `TBlockRegistry`）；`Render` 单入口（`RenderSel/InvalidateLastView` 仅 COMPAT，`LastFrameHashEvals ≤ LastFrameRows`）。
+- 单源边界：`scrollback.pas` 兼容壳已删除（K4.2；调用方直引 `scrollback.model`，`deprecated/ProjectMessage/MessageBlockCount/StatusGlyph` 仅 `scrollback.compat` 一版转发＋迁移指引）；`tree` 仅依赖 `protocol/scrollback.types/projection` 纯面；`blockrender` 内 `'file_write'/'file_edit'/'file_read'` 非 COMPAT 零检出，`GRegistry` 全局直写零检出（`GDefault` 单例仅默认委托，新代码用显式 `TBlockRegistry`）；`Render` 单入口（`RenderSel/InvalidateLastView` 仅 COMPAT，`LastFrameHashEvals ≤ LastFrameRows`）。
 - sunset 时限：上述旧路径各保留一版并标 `deprecated`＋TODO，**下一 Phase 移除**；新代码零用旧路径（t18a allowlist grep 门禁）。
 - 性能阈值（CI 参考机＋机器无关相对规则）：`bench_tui` `DELTA_10K≤50ms`、`COMPLETE_2000≤30ms`、`VIEWPORT_200R≤16ms`、`SELHASH每行每帧≤1`、相对 t00 基线退化≥10% 即 fail；落 [PERFORMANCE.md](PERFORMANCE.md) §4.3。
 

@@ -113,6 +113,12 @@ begin
   CheckTrue(CODE888_SERVER_WRITER_DRAIN_MS = 5000, 'writer drain 5s');
 end;
 
+procedure TestPermissionDeprecationDue;
+begin
+  { K1.1: 缺键迁移截止 pin；改值先改 pin（version CONTRACT §5） }
+  CheckEqual('0.2.0', CODE888_PERMISSION_DEPRECATION_DUE, 'perm due 0.2.0');
+end;
+
 procedure TestThemeModal;
 begin
   CheckTrue(CODE888_TUI_THEME_EPS = 1e-9, 'theme eps');
@@ -137,6 +143,7 @@ begin
   T.Test('scroll tick', @TestScrollTick);
   T.Test('token divisors', @TestTokenDivisors);
   T.Test('provider server', @TestProviderServer);
+  T.Test('permission deprecation due', @TestPermissionDeprecationDue);
   T.Test('theme modal', @TestThemeModal);
   if not T.Run then Halt(1);
 end.

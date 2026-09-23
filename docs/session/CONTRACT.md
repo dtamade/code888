@@ -144,6 +144,14 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
 
 > **显式拒绝 SQLite 家目录**（2026-08-14 登记）：D19 走「events.jsonl 单一 Event 真源 + meta 可重建缓存」；
 > 不引入 SQLite 复杂度（opencode 家目录 SQLite 模型；本仓以 append-only jsonl + 纯函数重放保持零依赖、可审计）。
+> 外置索引同样禁 SQLite：`sessions/<workspace-key>/index.json`（K6.3 派生缓存，可删可重建）。
+
+### 6.2.1 会话列表外置索引（K6.3）
+
+- 位置：`sessions/<workspace-key>/index.json`（`{version:1, entries:[<meta.json 同形>]}`；单源 `code888.session.index`）。
+- 真源不动：`meta.json` 仍唯一真相；索引为派生缓存（可删、可重建；旧档无索引自动重建）。
+- 增量：`SessionIndexUpdate` 单 peek 单 upsert；读侧缺失/版本错/损坏即 `SessionIndexRebuild`（`ListSessions` 真源 + 回写）。
+- 实测（500 会话本机）：直接扫 321ms/20 轮 vs 索引 310ms/20 轮——同量级（索引当前为“正确性 + 外置派生 + 损坏自愈”件，`index.json` 单 JSON 整读整写，解析开销与逐 meta 同源；10 万行 <16ms 级定位列后继：真分页/mmap/增量 diff，不改真源）。
 
 ### 6.3 持久化 API 边界（已实现）
 

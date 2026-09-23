@@ -13,7 +13,8 @@ uses
   {$ifdef unix}
   nextpas.core.thread.init,
   {$endif}
-  SysUtils,
+  nextpas.core.text.conv,
+  nextpas.core.exception,
   nextpas.core.bench,
   nextpas.core.time.base,
   nextpas.core.bench.base,

@@ -27,6 +27,7 @@ uses
   code888.session,
   code888.provider,
   code888.provider.fake,
+  code888.provider.sampling,
   code888.runtime,
   code888.runtime.compact,
   code888.runtime.subagent,
@@ -158,6 +159,9 @@ begin
   { 4 + 8 = 12 字符 → (12+3) div 4 = 3 }
   CheckEqual(Int64(3), Int64(EstimateMessageTokens(Ms)), 'chars div 4');
   CheckEqual(Int64(0), Int64(EstimateMessageTokens([])), 'empty zero');
+  { K3.3 单源等价：compact 转发与 provider.sampling 实现一致 }
+  CheckEqual(Int64(code888.provider.sampling.EstimateMessageTokens(Ms)),
+    Int64(EstimateMessageTokens(Ms)), 'forward equals single source');
 end;
 
 procedure TestDefaultKnobs;

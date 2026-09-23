@@ -55,6 +55,10 @@ type
 function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean;
 
+{ K2.1: 旧名保留一行转发（语义见 shared.jsonscalar） }
+function NumField(const AInput: TJsonValue; const AName: string;
+  ADefault: Int64): Int64;
+
 { 纯逻辑（直测；无 IO/网络）：
   ClampFetchBytes 缺省回 MAX_TOOL_OUTPUT_BYTES；超 cap 钳 cap；
   ClampFetchTimeoutMs 缺省 30s；超上限钳上限；<=0 视为缺省。 }
@@ -79,6 +83,7 @@ implementation
 uses
   nextpas.core.exception,
   nextpas.core.text.conv,
+  code888.shared.jsonscalar,
   code888.tools.errors,
   code888.tools.truncate;
 
@@ -187,14 +192,9 @@ end;
 
 function NumField(const AInput: TJsonValue; const AName: string;
   ADefault: Int64): Int64;
-var
-  V: TJsonValue;
 begin
-  V := AInput.ObjectGet(AName);
-  if (V.IsValid) and (V.Kind = jnkInt) then
-    Result := V.AsInt
-  else
-    Result := ADefault;
+  { K2.1: 单源委托（旧名保留转发一版本） }
+  Result := JsonScalarInt(AInput, AName, ADefault);
 end;
 
 function FetchGateCheck(const AUrl: string; const ACtx: TToolContext;

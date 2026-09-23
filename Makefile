@@ -267,7 +267,7 @@ test-worktree-store: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_store $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr
 	$(BIN_DIR)/test_worktree_store
 
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review check-modules check-duplication docs-check
 
 # 分层审查回归门测（逐单元审计实锤修复钉子测试）
 test-review: dirs check-core

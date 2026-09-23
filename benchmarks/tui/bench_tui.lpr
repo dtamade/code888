@@ -13,7 +13,11 @@ uses
   {$ifdef unix}
   nextpas.core.thread.init,
   {$endif}
-  SysUtils,
+  nextpas.core.text.conv,
+  nextpas.core.time.cpu,
+  nextpas.core.os.env,
+  nextpas.core.platform.files,
+  nextpas.core.platform.files.base,
   nextpas.core.bench,
   nextpas.core.bench.base,
   nextpas.core.time.base,
@@ -26,7 +30,7 @@ uses
   nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
-  code888.tui.scrollback,
+  code888.tui.scrollback.model,
   code888.tui.scrollback.types,
   code888.tui.port,
   code888.tui.theme,
@@ -41,6 +45,7 @@ var
   GPatches: TDiffEntries;
   GBackend: TAnsiBackend;
   GDevNull: THandle;
+  GDevHandle: TPlatformFileHandle;
   GText: AnsiString;
   GSuite: IBenchSuite;
   GResults: IBenchResults;
@@ -547,9 +552,11 @@ end;
 
 begin
   GText := StringOfChar('a', COLS);
-  GDevNull := FileCreate('/dev/null');
-  if GDevNull = -1 then
+  { /dev/null 经 core 平台句柄面（禁 SysUtils.FileCreate）；0=成功附加有效性双检 }
+  if (platform_file_open('/dev/null', fomWriteOnly, fcmOpenExisting, GDevHandle) <> 0)
+    or GDevHandle.IsInvalid then
     Halt(2);
+  GDevNull := GDevHandle.Value;
   GBackend := TAnsiBackend.Create(GDevNull);
   GPatches := nil;
   GPrev := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
@@ -627,6 +634,6 @@ begin
     GCurr.Free;
     GPrev.Free;
     GBackend.Free;
-    FileClose(GDevNull);
+    platform_file_close(GDevHandle);
   end;
 end.

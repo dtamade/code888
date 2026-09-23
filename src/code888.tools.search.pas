@@ -44,6 +44,13 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
 
+{ K2.1: 旧名保留一行转发（语义见 shared.jsonscalar；实现禁自算） }
+function StrField(const AInput: TJsonValue; const AName, ADefault: string): string;
+function IntField(const AInput: TJsonValue; const AName: string;
+  ADefault: Integer): Integer;
+function BoolField(const AInput: TJsonValue; const AName: string;
+  ADefault: Boolean): Boolean;
+
 implementation
 
 uses
@@ -53,7 +60,9 @@ uses
   nextpas.core.path,
   nextpas.core.text.conv,
   code888.workspace.permission,
+  code888.shared.jsonscalar,
   code888.tools.errors,
+  code888.tools.fuzzy,
   code888.tools.fs;
 
 function ClampResults(AMax: Integer): Integer;
@@ -67,38 +76,23 @@ begin
 end;
 
 function StrField(const AInput: TJsonValue; const AName, ADefault: string): string;
-var
-  V: TJsonValue;
 begin
-  V := AInput.ObjectGet(AName);
-  if (V.IsValid) and (V.Kind = jnkString) then
-    Result := V.AsStr.ToString
-  else
-    Result := ADefault;
+  { K2.1: 单源委托（旧名保留转发一版本；语义见 shared.jsonscalar） }
+  Result := JsonScalarStr(AInput, AName, ADefault);
 end;
 
 function IntField(const AInput: TJsonValue; const AName: string;
   ADefault: Integer): Integer;
-var
-  V: TJsonValue;
 begin
-  V := AInput.ObjectGet(AName);
-  if (V.IsValid) and (V.Kind = jnkInt) then
-    Result := V.AsInt
-  else
-    Result := ADefault;
+  { K2.1: 单源委托（窄化 Int64→Integer；旧名保留转发一版本） }
+  Result := Integer(JsonScalarInt(AInput, AName, ADefault));
 end;
 
 function BoolField(const AInput: TJsonValue; const AName: string;
   ADefault: Boolean): Boolean;
-var
-  V: TJsonValue;
 begin
-  V := AInput.ObjectGet(AName);
-  if (V.IsValid) and (V.Kind = jnkBool) then
-    Result := V.AsBool
-  else
-    Result := ADefault;
+  { K2.1: 单源委托（旧名保留转发一版本） }
+  Result := JsonScalarBool(AInput, AName, ADefault);
 end;
 
 { 相对路径（root 前缀剥离；剥不动回退全路径——只影响文面，不影响安全）。
@@ -286,11 +280,11 @@ begin
   ATruncated := S.MatchesCapped or S.FilesCapped;
 end;
 
-{ 点段过滤（与 Grep walk 一致：core FsGlob 不跳点目录，此处统一语义） }
+{ 点段过滤（单源见 tools.fuzzy.FuzzyIsIgnoredPath；core FsGlob 不跳点目录，
+  此处统一语义；旧内联实现已委托，禁第二套点段判定）。 }
 function HasDotSegment(const ARel: string): Boolean;
 begin
-  Result := (ARel <> '') and
-    ((ARel[1] = '.') or (Pos('/.', ARel) > 0));
+  Result := FuzzyIsIgnoredPath(ARel);
 end;
 
 function GlobFiles(const ARoot, APattern, ASubPath: string;

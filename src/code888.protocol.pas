@@ -60,6 +60,8 @@ const
     回滚 marker 供 Load fold，不改写 events.jsonl） }
   EK_CHECKPOINT_CREATED   = 'checkpoint_created';
   EK_CHECKPOINT_ROLLED_BACK = 'checkpoint_rolled_back';
+  { K6.2: 记忆召回决策（chunk_ids + reason；沿 D34 可解释模式） }
+  EK_MEMORY_RECALLED      = 'memory_recalled';
 
   JSON_EMPTY_OBJECT = '{}';
 
@@ -1387,6 +1389,7 @@ begin
     (Kind = EK_USER_MESSAGE_INTERJECTED) or
     (Kind = EK_CHECKPOINT_CREATED) or
     (Kind = EK_CHECKPOINT_ROLLED_BACK) or
+    (Kind = EK_MEMORY_RECALLED) or
     (Kind = EK_PLAN_APPROVED) or
     (Kind = EK_PLAN_DENIED);
 end;

@@ -24,6 +24,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.thread,
   nextpas.core.thread.intf,
+  nextpas.core.platform.thread,
   nextpas.core.time,
   code888.protocol,
   code888.session,
@@ -720,6 +721,84 @@ begin
   end;
 end;
 
+{ K5.3：登记簿跨线程压力——4 线程 × 25 对 RegisterStart/End 锤同一登记簿
+  （登记簿 FMu 持锁为设计并发点，Wave 2 刀 6；id 源用 InterlockedIncrement
+  线程安全版，不复用无锁 TTeamIdGen），计数精确 + 全员终态 ssDone +
+  无 running 残留。秒级（纯内存锁内临界区）。 }
+type
+  TK53IdGen = class
+    Seq: Integer;
+    function NextId(const APrefix: string): string;
+    function NowStr: string;
+  end;
+
+function TK53IdGen.NextId(const APrefix: string): string;
+begin
+  Result := APrefix + IntToStr(InterlockedIncrement(Seq));
+end;
+
+function TK53IdGen.NowStr: string;
+begin
+  Result := 't';
+end;
+
+type
+  TK53RegTask = record
+    Reg: TSubagentRegistry;
+    Rounds: Integer;
+  end;
+  PK53RegTask = ^TK53RegTask;
+
+function K53RegMain(AData: Pointer): Pointer; cdecl;
+var
+  T: PK53RegTask;
+  I, Idx: Integer;
+begin
+  Result := nil;
+  T := PK53RegTask(AData);
+  for I := 1 to T^.Rounds do
+  begin
+    Idx := T^.Reg.RegisterStart('{"prompt":"job"}', 't');
+    T^.Reg.RegisterEnd(Idx, 'out', True, False);
+  end;
+end;
+
+procedure TestK53RegistryHammer;
+var
+  G: TK53IdGen;
+  Reg: TSubagentRegistry;
+  Tasks: array[0..3] of TK53RegTask;
+  Thrs: array[0..3] of TPlatformThreadHandle;
+  Joined: Pointer;
+  I: Integer;
+  H: TSubagentHandle;
+begin
+  G := TK53IdGen.Create;
+  G.Seq := 0;
+  Reg := TSubagentRegistry.Create(@G.NextId, @G.NowStr);
+  try
+    for I := 0 to 3 do
+    begin
+      Tasks[I].Reg := Reg;
+      Tasks[I].Rounds := 25;
+      CheckTrue(platform_thread_create(Thrs[I], @K53RegMain, @Tasks[I]) = 0,
+        'hammer thread spawned');
+    end;
+    for I := 0 to 3 do
+      CheckTrue(platform_thread_join(Thrs[I], Joined) = 0,
+        'hammer thread joined');
+    CheckEqual(Int64(100), Int64(Reg.Count), 'hammer exact count');
+    for I := 0 to Reg.Count - 1 do
+    begin
+      H := Reg.HandleAt(I);
+      CheckTrue(H.State = ssDone, 'all terminal done');
+    end;
+  finally
+    Reg.Free;
+    G.Free;
+  end;
+end;
+
 begin
   ProbeMu := Mutex;
   T := TTestSuite.Create('team');
@@ -738,6 +817,7 @@ begin
   T.Test('team send message', @TestTeamSendMessage);
   T.Test('turn fan-out two agents', @TestTurnFanout);
   T.Test('turn mixed batch serial', @TestTurnMixedSerial);
+  T.Test('K5.3 registry hammer', @TestK53RegistryHammer);
   if not T.Run then
     Halt(1);
 end.

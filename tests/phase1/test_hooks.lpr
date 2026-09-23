@@ -15,6 +15,7 @@ uses
   nextpas.core.test,
   nextpas.core.platform.thread,
   nextpas.core.platform.sync,
+  nextpas.core.text.conv,
   nextpas.core.errors,
   code888.protocol,
   code888.session,
@@ -90,6 +91,35 @@ end;
 procedure CbC(const ACtx: THookContext);
 begin
   Log('C');
+end;
+
+{ K5.3：按事件 Id 记日志（burst 保序断言用；mutex 复用 GLog 通道） }
+procedure CbLogId(const ACtx: THookContext);
+begin
+  Log(ACtx.Event.Id);
+end;
+
+{ K5.3：有界等待（WaitLogCount 无超时；压力回归 fail-fast，10s 上限） }
+function WaitLogCountBounded(AN: Integer; ATimeoutMs: Integer): Boolean;
+var
+  LWaited: Integer;
+begin
+  Result := False;
+  LWaited := 0;
+  while True do
+  begin
+    platform_mutex_lock(GLogLock);
+    if Length(GLog) >= AN then
+    begin
+      platform_mutex_unlock(GLogLock);
+      Exit(True);
+    end;
+    platform_mutex_unlock(GLogLock);
+    if LWaited >= ATimeoutMs then
+      Exit(False);
+    platform_thread_sleep_ms(1);
+    Inc(LWaited);
+  end;
 end;
 
 procedure CbKind(const ACtx: THookContext);
@@ -1071,6 +1101,46 @@ begin
     'budget reason field');
 end;
 
+{ K5.3：执行器 FIFO 压力——100 事件经 worker 线程投递（单生产者跨线程消费），
+  计数精确 + 全局保序。投递间隔 15ms：外部执行器路径 10ms 窗内 observe 按设计
+  限流（见 hooks.pas Fire Throttled），紧循环会合法丢弃——间隔投递测的是队列
+  保序/不丢，而非限流器；用时约 1.5s。 }
+procedure TestK53ExecBurstFifo;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+  I: Integer;
+  Got: string;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 5000);
+  try
+    H.RegisterHook(htPreToolUse, @CbLogId, 'k53');
+    SetExternalExecutor(Impl);
+    ClearLog;
+    for I := 1 to 100 do
+    begin
+      Ev := MakeEvent('k53-' + IntToStr(I), 't', 'runtime', 'tool_use',
+        TOwnedJson('{}'));
+      H.Fire(htPreToolUse, Ev, nil);
+      platform_thread_sleep_ms(15);
+    end;
+    CheckTrue(WaitLogCountBounded(100, 10000), 'burst all delivered');
+    Impl.Shutdown;
+    Got := LogJoined;
+    CheckEqual(100, Length(GLog), 'burst exact count');
+    for I := 1 to 100 do
+      CheckTrue(Pos('k53-' + IntToStr(I), Got) > 0, 'burst item present');
+    CheckTrue(Pos('k53-1,k53-2,k53-3', Got) = 1, 'burst head ordered');
+    CheckTrue(Pos('k53-98,k53-99,k53-100', Got) > 0, 'burst tail ordered');
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;
+    H.Free;
+  end;
+end;
+
 begin
   platform_mutex_init(GLogLock);
   T := TTestSuite.Create('code888.hooks');
@@ -1115,6 +1185,7 @@ begin
   T.Test('hooks gate invoke command timeout (K105)', @TestGateInvokeCommandTimeout);
   T.Test('hooks confirm deny message single source (B81)', @TestConfirmDenyMessage);
   T.Test('hooks payload wire shapes (B122)', @TestHookPayloadWireShapes);
+  T.Test('K5.3 exec burst FIFO pressure', @TestK53ExecBurstFifo);
 
   if not T.Run then
     Halt(1);

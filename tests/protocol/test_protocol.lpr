@@ -65,6 +65,7 @@ begin
   CheckTrue(IsStableEventKind(EK_TURN_FINISHED), 'turn_finished (M8 ③)');
   CheckTrue(IsStableEventKind(EK_PLAN_APPROVED), 'plan_approved (review)');
   CheckTrue(IsStableEventKind(EK_PLAN_DENIED), 'plan_denied (review)');
+  CheckTrue(IsStableEventKind(EK_MEMORY_RECALLED), 'memory_recalled (K6.2)');
   CheckFalse(IsStableEventKind('narrator_said'), 'unknown kind');
 end;
 

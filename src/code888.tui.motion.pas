@@ -55,8 +55,10 @@ function ShimmerScan(AFrame: QWord; APeriod: Double = 2.0): Single;
 { 呼吸明暗（流式光标 ▍；1s 周期 cos 明暗） }
 function BreathingT(AFrame: QWord; APeriod: Double = 1.0): Single;
 
-{ 预算判定：动画行 ≤ kMotionMaxRows 才允许新增动画 }
-function MotionBudgetOK(AActiveRows: Integer): Boolean;
+{ 动画帧门：活动行动画行 ≤ kMotionMaxRows 才允许新增动画（K2.4c 分名：动画域称 Frame，
+  Budget 一词只留计费域，旧名 MotionBudgetOK 保留一版本转发） }
+function MotionFrameOK(AActiveRows: Integer): Boolean;
+function MotionBudgetOK(AActiveRows: Integer): Boolean; deprecated 'use MotionFrameOK';
 
 implementation
 
@@ -121,9 +123,14 @@ begin
     MotionFrame(AFrame, APeriod * kMotionFps, 0.0)));
 end;
 
-function MotionBudgetOK(AActiveRows: Integer): Boolean;
+function MotionFrameOK(AActiveRows: Integer): Boolean;
 begin
   Result := AActiveRows <= kMotionMaxRows;
+end;
+
+function MotionBudgetOK(AActiveRows: Integer): Boolean;
+begin
+  Result := MotionFrameOK(AActiveRows);
 end;
 
 end.

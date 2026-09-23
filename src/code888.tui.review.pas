@@ -5,6 +5,10 @@
  * Esc 中止）+ hunk 级 keep/restore 选择（reverse-patch 构造）+
  * resume transcript 预览行格式化。
  *
+ * K4.4：hunk 身份独立于渲染（TReviewHunkId + 复键，刷新重查后 toggle
+ * 跟身份走）+ 压缩段显示侧（ReviewCompactedMarker/PreviewEx，复用
+ * EK_META_COMPACTED 决策事件推导计数；调用方装配见 session.pas）。
+ *
  * 数据源（调用方薄装配，不在本单元）：workspace diff 经
  * workspace.git OpenCoreRepository → core DiffWorkingTree('HEAD')
  * （文件分组）；恢复经 core ApplyPatch(reverse)；transcript 经
@@ -48,6 +52,17 @@ type
   end;
   TReviewHunkArray = array of TReviewHunk;
 
+  { K4.4 hunk 身份（独立于渲染/正文：同身份不同 Lines 仍为同一 hunk；
+    Accepted 复键与去重以此为准，只比文件对 + 新旧起止/计数，不扫正文）。 }
+  TReviewHunkId = record
+    FileOld: string;
+    FileNew: string;
+    OldStart: Integer;
+    OldCount: Integer;
+    NewStart: Integer;
+    NewCount: Integer;
+  end;
+
   TReviewDecision = (
     rdNone,           { 待决 }
     rdAccept,         { 接受：未选 hunks 恢复后关闭 }
@@ -86,6 +101,21 @@ function ReviewKey(var S: TReviewState; AKey: TReviewKey): Boolean;
 function ReviewReversePatch(const S: TReviewState): string;
 { overlay 行（unified 渲染 + 光标/选择标记；截帽 marker） }
 function ReviewRenderRows(const S: TReviewState): TStringArray;
+{ hunk 身份抽取（纯构造；const 零拷贝）。 }
+function ReviewHunkIdOf(const H: TReviewHunk): TReviewHunkId;
+{ 身份相等（文件对 + 新旧起止/计数全等；正文差异不影响身份）。 }
+function ReviewHunkSameId(const A, B: TReviewHunkId): Boolean;
+{ 按身份复键 Accepted（刷新重查后 toggle 不错位）：存量按身份保留，
+  新增按 ADefaultAccept，消失丢弃；Cursor 钳界。O(旧×新) 比对，
+  hunks 为已物化数，不扫文件正文。关闭态直接返回。 }
+procedure ReviewRekeyAccepted(var S: TReviewState;
+  const ANewHunks: array of TReviewHunk; ADefaultAccept: Boolean);
+{ 压缩段标记行（K4.4 显示侧：复用 EK_META_COMPACTED 决策事件推导的 dropped
+  计数；ACompactedTotal<=0 即 ''，无事件不打扰。纯函数。 }
+function ReviewCompactedMarker(ACompactedTotal, AShownTotal: Integer): string;
+{ transcript 预览（含压缩段标记行前置；无压缩与旧入口逐字节一致）。 }
+function ReviewTranscriptPreviewEx(const AMsgs: array of TMessage;
+  AMaxLines, ACompactedTotal: Integer): TStringArray;
 { transcript 预览（尾部 N 条消息首行；user/asst 角色前缀） }
 function ReviewTranscriptPreview(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
@@ -252,6 +282,91 @@ begin
   end;
 end;
 
+function ReviewHunkIdOf(const H: TReviewHunk): TReviewHunkId;
+begin
+  Result.FileOld := H.FileOld;
+  Result.FileNew := H.FileNew;
+  Result.OldStart := H.OldStart;
+  Result.OldCount := H.OldCount;
+  Result.NewStart := H.NewStart;
+  Result.NewCount := H.NewCount;
+end;
+
+function ReviewHunkSameId(const A, B: TReviewHunkId): Boolean;
+begin
+  Result := (A.FileOld = B.FileOld) and (A.FileNew = B.FileNew) and
+    (A.OldStart = B.OldStart) and (A.OldCount = B.OldCount) and
+    (A.NewStart = B.NewStart) and (A.NewCount = B.NewCount);
+end;
+
+procedure ReviewRekeyAccepted(var S: TReviewState;
+  const ANewHunks: array of TReviewHunk; ADefaultAccept: Boolean);
+var
+  I, J, N: Integer;
+  LKept: array of Boolean;
+  LId: TReviewHunkId;
+  LFound: Boolean;
+begin
+  if not S.Open then
+    Exit;
+  N := Length(ANewHunks);
+  SetLength(LKept, N);
+  for I := 0 to N - 1 do
+  begin
+    LId := ReviewHunkIdOf(ANewHunks[I]);
+    LFound := False;
+    for J := 0 to High(S.Hunks) do
+      if (J < Length(S.Accepted)) and
+        ReviewHunkSameId(LId, ReviewHunkIdOf(S.Hunks[J])) then
+      begin
+        LKept[I] := S.Accepted[J];
+        LFound := True;
+        Break;
+      end;
+    if not LFound then
+      LKept[I] := ADefaultAccept;
+  end;
+  SetLength(S.Hunks, N);
+  for I := 0 to N - 1 do
+    S.Hunks[I] := ANewHunks[I];
+  S.Accepted := LKept;
+  if N = 0 then
+    S.Cursor := 0
+  else if S.Cursor > N - 1 then
+    S.Cursor := N - 1;
+end;
+
+function ReviewCompactedMarker(ACompactedTotal, AShownTotal: Integer): string;
+begin
+  if ACompactedTotal <= 0 then
+    Exit('');
+  Result := '… ' + IntToStr(ACompactedTotal) + ' 条历史已压缩';
+  if AShownTotal > 0 then
+    Result := Result + '（仅显示后 ' + IntToStr(AShownTotal) + ' 条）';
+end;
+
+function ReviewTranscriptRows(const AMsgs: array of TMessage;
+  AMaxLines: Integer): TStringArray; forward;
+
+function ReviewTranscriptPreviewEx(const AMsgs: array of TMessage;
+  AMaxLines, ACompactedTotal: Integer): TStringArray;
+var
+  LRows: TStringArray;
+  LMark: string;
+  I: Integer;
+begin
+  LRows := ReviewTranscriptRows(AMsgs, AMaxLines);
+  LMark := ReviewCompactedMarker(ACompactedTotal, Length(LRows));
+  if LMark = '' then
+    Exit(LRows);
+  { 标记行为 chrome 行，前置于消息行之前（消息行帽口径不变）。 }
+  SetLength(LRows, Length(LRows) + 1);
+  for I := High(LRows) downto 1 do
+    LRows[I] := LRows[I - 1];
+  LRows[0] := LMark;
+  Result := LRows;
+end;
+
 function MsgFirstLine(const M: TMessage): string;
 var
   I: Integer;
@@ -271,6 +386,12 @@ begin
 end;
 
 function ReviewTranscriptPreview(const AMsgs: array of TMessage;
+  AMaxLines: Integer): TStringArray;
+begin
+  Result := ReviewTranscriptPreviewEx(AMsgs, AMaxLines, 0);
+end;
+
+function ReviewTranscriptRows(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
 var
   Start, I, N: Integer;

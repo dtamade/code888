@@ -27,78 +27,29 @@ uses
   code888.provider.transport;
 
 type
-  TOpenAICompatProvider = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts)
+  { K3.1：装配面继承 TCompatAdapterBase（key/env/baseURL/model/options/
+    transport/scripted/重试泵单源）；本类仅留 ChatURL/BuildOutbound/
+    ChatCompletionOpts/GetModels + 采样 extras（seed/penalties）协议差异。 }
+  TOpenAICompatProvider = class(TCompatAdapterBase)
   private
-    FAPIKey: string;
-    { B8：key 来源 env 名（装配层写入；空 = 无刷新源） }
-    FKeyEnvName: string;
-    FBaseURL: string;
-    FModel: string;
-    FStream: Boolean;
-    FTemperature: Double;
-    FMaxTokens: Integer;
-    FToolChoice: TToolChoice;
-    FTopP: Double;
-    FStop: TStopSequences;
     FSeed: Int64;
     FFrequencyPenalty: Double;
     FPresencePenalty: Double;
-    FTransport: ILLMTransport;
-    FLastRequestJSON: string;
-    FLastRequest: TLLMHttpRequest;
-    { K70 活流头前重试预算与退避基准（默认 2 次 / 500ms，锚 AI SDK 默认） }
-    FMaxStreamRetries: Integer;
-    FStreamRetryBaseMs: Int64;
     function ChatURL: string;
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
-    function EffectiveOptions(const Options: TCompletionOptions): TCompletionOptions;
-    { B8：终态错误单源抛出（401 点名 key env，opencode 具名错误之诚实） }
-    procedure RaiseStatusError(AStatus: Integer; const ABody: string;
-      AHintMs: Int64);
+  protected
+    procedure ApplySamplingExtras(const Options: TCompletionOptions); override;
+    procedure EmergeSamplingExtras(var Eff: TCompletionOptions); override;
   public
     constructor Create(const AModel: string = 'gpt-4o-mini');
-    procedure SetAPIKey(const Key: string);
-    function APIKey: string;
-    procedure SetKeyEnvName(const AName: string);
-    function RefreshAPIKey: Boolean;
-    procedure SetBaseURL(const URL: string);
-    procedure SetModel(const AModel: string);
-    procedure SetStream(AStream: Boolean);
-    procedure SetTemperature(ATemp: Double);
-    procedure SetMaxTokens(AMax: Integer);
-    procedure SetToolChoice(const AChoice: TToolChoice);
-    procedure SetTopP(ATopP: Double);
-    procedure SetStop(const AStop: TStopSequences);
     procedure SetSeed(ASeed: Int64);
     procedure SetFrequencyPenalty(AVal: Double);
     procedure SetPresencePenalty(AVal: Double);
-    procedure SetCompletionOptions(const Options: TCompletionOptions);
-    procedure SetTransport(const ATransport: ILLMTransport);
-    { K70 活流头前重试策略：AMaxRetries=额外尝试次数（0=关闭），
-      ABaseMs=指数退避基准。仅作用于 OpenSSE 发起失败与可重试状态码
-      （429/5xx）；进入泵后的头后中断绝不重试（K69 语义） }
-    procedure SetStreamRetryPolicy(AMaxRetries: Integer; ABaseMs: Int64);
-    { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
-    procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
-    procedure ClearScriptedResponse;
-    function ChatCompletion(const Messages: array of TMessage;
-      const Tools: array of TToolSpec): ILLMCompletion;
     function ChatCompletionOpts(const Messages: array of TMessage;
       const Tools: array of TToolSpec;
-      const Options: TCompletionOptions): ILLMCompletion;
-    function GetModels: specialize TArray<TLLMModel>;
-    property LastRequestJSON: string read FLastRequestJSON;
-    property LastRequest: TLLMHttpRequest read FLastRequest;
-    property BaseURL: string read FBaseURL;
-    property Model: string read FModel;
-    property Stream: Boolean read FStream;
-    property Temperature: Double read FTemperature;
-    property MaxTokens: Integer read FMaxTokens;
-    property ToolChoice: TToolChoice read FToolChoice;
-    property TopP: Double read FTopP;
-    property Stop: TStopSequences read FStop;
-    property Transport: ILLMTransport read FTransport;
+      const Options: TCompletionOptions): ILLMCompletion; override;
+    function GetModels: specialize TArray<TLLMModel>; override;
   end;
 
 function BuildOpenAIChatRequestJSON(const Messages: array of TMessage;
@@ -732,94 +683,28 @@ end;
 constructor TOpenAICompatProvider.Create(const AModel: string);
 begin
   inherited Create;
-  FModel := AModel;
-  FBaseURL := 'https://api.openai.com/v1';
-  FStream := False;
-  FTemperature := CTempUnset;
-  FMaxTokens := 0;
-  FToolChoice := UnsetToolChoice;
-  FTopP := CTopPUnset;
-  FStop := nil;
+  InitAssembly(AModel, 'https://api.openai.com/v1', 0);
   FSeed := CSeedUnset;
   FFrequencyPenalty := CPenaltyUnset;
   FPresencePenalty := CPenaltyUnset;
-  FTransport := nil;
-  FMaxStreamRetries := 2;
-  FStreamRetryBaseMs := 500;
-  FAPIKey := '';
-  FKeyEnvName := '';
-  FLastRequestJSON := '';
-  FLastRequest := EmptyLLMRequest;
 end;
 
-procedure TOpenAICompatProvider.SetAPIKey(const Key: string);
+procedure TOpenAICompatProvider.ApplySamplingExtras(
+  const Options: TCompletionOptions);
 begin
-  FAPIKey := Key;
+  FSeed := Options.Seed;
+  FFrequencyPenalty := Options.FrequencyPenalty;
+  FPresencePenalty := Options.PresencePenalty;
 end;
 
-procedure TOpenAICompatProvider.SetKeyEnvName(const AName: string);
+procedure TOpenAICompatProvider.EmergeSamplingExtras(var Eff: TCompletionOptions);
 begin
-  FKeyEnvName := AName;
-end;
-
-function TOpenAICompatProvider.RefreshAPIKey: Boolean;
-var
-  LNew: string;
-begin
-  Result := TryRefreshAPIKey(FKeyEnvName, FAPIKey, LNew);
-  if Result then
-    FAPIKey := LNew;
-end;
-
-procedure TOpenAICompatProvider.RaiseStatusError(AStatus: Integer;
-  const ABody: string; AHintMs: Int64);
-var
-  LE: ELLMError;
-begin
-  LE := MapHttpStatusToLLMError(AStatus, ABody, AHintMs);
-  if (AStatus = 401) and (FKeyEnvName <> '') then
-    LE.Message := LE.Message + ' (check ' + FKeyEnvName + ')';
-  raise LE;
-end;
-
-procedure TOpenAICompatProvider.SetBaseURL(const URL: string);
-begin
-  FBaseURL := URL;
-end;
-
-procedure TOpenAICompatProvider.SetModel(const AModel: string);
-begin
-  FModel := AModel;
-end;
-
-procedure TOpenAICompatProvider.SetStream(AStream: Boolean);
-begin
-  FStream := AStream;
-end;
-
-procedure TOpenAICompatProvider.SetTemperature(ATemp: Double);
-begin
-  FTemperature := ATemp;
-end;
-
-procedure TOpenAICompatProvider.SetMaxTokens(AMax: Integer);
-begin
-  FMaxTokens := AMax;
-end;
-
-procedure TOpenAICompatProvider.SetToolChoice(const AChoice: TToolChoice);
-begin
-  FToolChoice := AChoice;
-end;
-
-procedure TOpenAICompatProvider.SetTopP(ATopP: Double);
-begin
-  FTopP := ATopP;
-end;
-
-procedure TOpenAICompatProvider.SetStop(const AStop: TStopSequences);
-begin
-  FStop := AStop;
+  if not SeedIsSet(Eff.Seed) then
+    Eff.Seed := FSeed;
+  if not PenaltyIsSet(Eff.FrequencyPenalty) then
+    Eff.FrequencyPenalty := FFrequencyPenalty;
+  if not PenaltyIsSet(Eff.PresencePenalty) then
+    Eff.PresencePenalty := FPresencePenalty;
 end;
 
 procedure TOpenAICompatProvider.SetSeed(ASeed: Int64);
@@ -835,77 +720,6 @@ end;
 procedure TOpenAICompatProvider.SetPresencePenalty(AVal: Double);
 begin
   FPresencePenalty := AVal;
-end;
-
-procedure TOpenAICompatProvider.SetCompletionOptions(const Options: TCompletionOptions);
-begin
-  if Options.Model <> '' then
-    FModel := Options.Model;
-  FTemperature := Options.Temperature;
-  FMaxTokens := Options.MaxTokens;
-  if ToolChoiceIsSet(Options.ToolChoice) then
-    FToolChoice := Options.ToolChoice;
-  FTopP := Options.TopP;
-  if Length(Options.Stop) > 0 then
-    FStop := Options.Stop;
-  FSeed := Options.Seed;
-  FFrequencyPenalty := Options.FrequencyPenalty;
-  FPresencePenalty := Options.PresencePenalty;
-end;
-
-function TOpenAICompatProvider.EffectiveOptions(
-  const Options: TCompletionOptions): TCompletionOptions;
-begin
-  Result := Options;
-  if Result.Model = '' then
-    Result.Model := FModel;
-  if not TemperatureIsSet(Result.Temperature) then
-    Result.Temperature := FTemperature;
-  if Result.MaxTokens <= 0 then
-    Result.MaxTokens := FMaxTokens;
-  if not ToolChoiceIsSet(Result.ToolChoice) then
-    Result.ToolChoice := FToolChoice;
-  if not TopPIsSet(Result.TopP) then
-    Result.TopP := FTopP;
-  if Length(Result.Stop) = 0 then
-    Result.Stop := FStop;
-  if not SeedIsSet(Result.Seed) then
-    Result.Seed := FSeed;
-  if not PenaltyIsSet(Result.FrequencyPenalty) then
-    Result.FrequencyPenalty := FFrequencyPenalty;
-  if not PenaltyIsSet(Result.PresencePenalty) then
-    Result.PresencePenalty := FPresencePenalty;
-end;
-
-procedure TOpenAICompatProvider.SetTransport(const ATransport: ILLMTransport);
-begin
-  FTransport := ATransport;
-end;
-
-procedure TOpenAICompatProvider.SetStreamRetryPolicy(AMaxRetries: Integer;
-  ABaseMs: Int64);
-begin
-  if AMaxRetries < 0 then
-    AMaxRetries := 0;
-  FMaxStreamRetries := AMaxRetries;
-  FStreamRetryBaseMs := ABaseMs;
-end;
-
-procedure TOpenAICompatProvider.SetScriptedResponse(AStatus: Integer;
-  const ABody: string);
-var
-  CT: string;
-begin
-  if FStream then
-    CT := 'text/event-stream'
-  else
-    CT := 'application/json';
-  FTransport := TScriptedLLMTransport.Create(AStatus, ABody, CT);
-end;
-
-procedure TOpenAICompatProvider.ClearScriptedResponse;
-begin
-  FTransport := nil;
 end;
 
 function TOpenAICompatProvider.ChatURL: string;
@@ -928,12 +742,6 @@ begin
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
   AppendLLMHeader(Result.Headers, 'Content-Type', 'application/json');
-end;
-
-function TOpenAICompatProvider.ChatCompletion(const Messages: array of TMessage;
-  const Tools: array of TToolSpec): ILLMCompletion;
-begin
-  Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
 end;
 
 function TOpenAICompatProvider.ChatCompletionOpts(const Messages: array of TMessage;
@@ -1037,11 +845,6 @@ begin
     FFrequencyPenalty := SavedFreq;
     FPresencePenalty := SavedPres;
   end;
-end;
-
-function TOpenAICompatProvider.APIKey: string;
-begin
-  Result := FAPIKey;
 end;
 
 function TOpenAICompatProvider.GetModels: specialize TArray<TLLMModel>;

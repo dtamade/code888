@@ -77,9 +77,14 @@
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
 > 这是我们结构性优势的直接证据。
+>
+> 口径边界（K4.3）：以上对比为**等价渲染路径同机 release 对比**（同屏面积/同场景/同编译级，
+> 比的是“渲染路径本身”，非完整 App 全链路）。**完整 App 全链路队列**（事件循环 + 业务装配 +
+> 端到端输入→渲染延迟）**未与 grok-build 同条件对比**，列为后继（需同机 pty 全链路复跑口径，
+> 不在本刀补数据，不虚构结论）。
 
 > 基准硬件基线：本机（`~/projects/nextpas/core` bench 同基线）。
-> **阈自适应生成器（K121，防手工漂移）**：`BENCH_MIN_MS=80 build/bin/bench_tui | scripts/gen-bench-thresholds.sh` 按 `阈=实测中位数×5`（吞吐类 `Kops/s÷5`，ThemeValidate走µs上限）生成建议阈，与现有 `280/900/5000/1000/200000/50/2000` 4–40× 对照校验（含T10 394→2000µs余量5.07×）；`make bench-check` 仍以手工阈为准，生成器仅作漂移预警（`tui.Buffer.SetString.full 68→342` 等）。
+> **阈自适应生成器（K121，防手工漂移）**：`BENCH_MIN_MS=80 build/bin/bench_tui | scripts/gen-bench-thresholds.sh` 按 `阈=实测中位数×5`（吞吐类 `Kops/s÷5`，ThemeValidate走µs上限）生成建议阈，与现有 `280/900/5000/1000/200000/50/2000` 4–40× 对照校验（含T10 394→2000µs余量5.07×）；`make bench-check` 仍以手工阈为准，生成器仅作漂移预警（`tui.Buffer.SetString.full 68→342` 等）。**流程义务（K0.3）**：凡改动 bench 或手工阈，提交信息或 MR 评论必须附一次生成器真实输出；缺输出即打回。
 
 ### 4.2 空闲 CPU（补测闭环 ✅ 2026-08-15）
 

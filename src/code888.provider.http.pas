@@ -42,6 +42,17 @@ type
     property LastIdleMs: Int64 read FLastIdleMs;
   end;
 
+{ SSE 桥探测面（K3.2 背压峰值可观测）：装饰读侧（TSSEErrorReader）实现本接口，
+  门测经 QI 观测在途高水位有界；实现体仍在 implementation（桥内部不外泄）。 }
+type
+  ISSEBridge = interface
+    ['{E7B21C40-9D3F-4A6B-8C1D-5F0A9B2C4D6E}']
+    procedure Finish(const AErrMsg: string);
+    function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
+    function WaitSettled(ATimeoutMs: Integer): Boolean;
+    function PeakPendingBytes: SizeUInt;
+  end;
+
 { 保活证明：当前存活桥计数（Create+1/Destroy-1；读侧持有期间不归零） }
 function SSEBridgeLiveCount: Integer;
 
@@ -93,14 +104,9 @@ const
   锚三家：codex / grok-build eventsource_stream 字节增量、opencode chunk
   消费；差异=进程内管道适配 core 推模型，H1 客户端 pull 化列 core 反哺候选 }
 type
-  { SSE 桥持有接口：OpenSSE 经此持有桥引用（方法调用即 use，
-    引用计数保活跨线程交接与提前退出，无需额外持有变量） }
-  ISSEBridge = interface
-    ['{E7B21C40-9D3F-4A6B-8C1D-5F0A9B2C4D6E}']
-    procedure Finish(const AErrMsg: string);
-    function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
-    function WaitSettled(ATimeoutMs: Integer): Boolean;
-  end;
+  { SSE 桥持有：OpenSSE 经装饰读侧持有桥引用（方法调用即 use，
+    引用计数保活跨线程交接与提前退出，无需额外持有变量）。
+    接口声明见 interface 段 ISSEBridge（K3.2 探测面）；此处直接引用。 }
 
   { SSE 桥：feeder 线程与读侧的握手点 + 块 sink。
     所有回调都在 feeder 线程（RoundTrip 同步派发）→ 状态字段单写者；
@@ -121,6 +127,7 @@ type
     FLastActivityMs: UInt64; { idle 事件：最近块/头/建桥时刻 }
     FIdleLimitMs: Int64;     { idle 事件：超此毫秒无活动即终端错误 }
     FPending: SizeUInt; { 在途字节（写-读差）：读侧事件等待谓词 }
+    FPeakPending: SizeUInt; { K3.2：在途高水位（背压上限可观测；只增不减，锁内维护） }
   public
     constructor Create(const AWriter: IPipeWriter; AIdleLimitMs: Int64);
     destructor Destroy; override;
@@ -150,6 +157,8 @@ type
     function IdleRemainingMs: Int64;
     procedure WaitForProgress(ATimeoutNs: Int64);
     function IsDone: Boolean;
+    { K3.2：在途高水位只读观测（背压上限可测；正常活流 ≤ 管道 4KiB + 单块 4KiB + 头余量） }
+    function PeakPendingBytes: SizeUInt;
     { K74：限时等 feeder 收束（Finish 广播）——True=已收束（头/元数据确定），
       False=超时（降级为无提示，语义同 K70） }
     function WaitSettled(ATimeoutMs: Integer): Boolean;
@@ -182,6 +191,7 @@ begin
   FCond := CondVar;
   FRetryAfterMs := -1;
   FPending := 0;
+  FPeakPending := 0;
   FLastActivityMs := GetTickCount64;
   if AIdleLimitMs > 0 then
     FIdleLimitMs := AIdleLimitMs
@@ -272,6 +282,8 @@ begin
     FMu.Acquire;
     try
       Inc(FPending, ASize);
+      if FPending > FPeakPending then
+        FPeakPending := FPending;
       FCond.Broadcast; { 事件唤醒：读侧等待谓词 }
     finally
       FMu.Release;
@@ -328,6 +340,8 @@ begin
     FMu.Acquire;
     try
       Inc(FPending, N);
+      if FPending > FPeakPending then
+        FPeakPending := FPending;
       FLastActivityMs := GetTickCount64; { 兜底块亦为进展 }
       FCond.Broadcast;
     finally
@@ -450,6 +464,16 @@ begin
   FMu.Acquire;
   try
     Result := FDone;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSSEBridge.PeakPendingBytes: SizeUInt;
+begin
+  FMu.Acquire;
+  try
+    Result := FPeakPending;
   finally
     FMu.Release;
   end;
@@ -598,7 +622,7 @@ end;
   K74：同对象实现 ISSERetryHint——非 200 收敛后读侧可查 Retry-After 提示 }
 type
   TSSEErrorReader = class(TInterfacedObject, IReader, ISSEErrorAware,
-    ISSERetryHint)
+    ISSERetryHint, ISSEBridge)
   private
     FRd: IReader;
     FBridgeRef: IInterface;   { 保活：泵存活期桥不析构 }
@@ -609,6 +633,10 @@ type
     function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
     function TerminalError(out AMsg: string): Boolean;
     function LastRetryAfterMs: Int64;
+    procedure Finish(const AErrMsg: string);
+    function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
+    function WaitSettled(ATimeoutMs: Integer): Boolean;
+    function PeakPendingBytes: SizeUInt;
   end;
 
 constructor TSSEErrorReader.Create(const ARd: IReader;
@@ -668,6 +696,28 @@ begin
   Result := FBridge.RetryAfterMs;
 end;
 
+{ K3.2：ISSEBridge 探测面经装饰读侧透出（桥单源；门测 QI 观测峰值） }
+procedure TSSEErrorReader.Finish(const AErrMsg: string);
+begin
+  FBridge.Finish(AErrMsg);
+end;
+
+function TSSEErrorReader.WaitForHeaders(out AStatus: Integer;
+  out AErrMsg: string): Boolean;
+begin
+  Result := FBridge.WaitForHeaders(AStatus, AErrMsg);
+end;
+
+function TSSEErrorReader.WaitSettled(ATimeoutMs: Integer): Boolean;
+begin
+  Result := FBridge.WaitSettled(ATimeoutMs);
+end;
+
+function TSSEErrorReader.PeakPendingBytes: SizeUInt;
+begin
+  Result := FBridge.PeakPendingBytes;
+end;
+
 type
   PSSEFeedArgs = ^TSSEFeedArgs;
   TSSEFeedArgs = record
@@ -678,7 +728,11 @@ type
   end;
 
 { feeder：每流唯一分离线程——sink/头回调同步落在本线程，
-  字节经有界管道流给读侧；收尾序 = 兜底拷贝 → 补状态 → 封口广播。
+  字节经有界管道流给读侧；收尾序 = 补状态 → 兜底拷贝 → 封口广播。
+  K3.2 状态先行（头语义）：RoundTrip 返回后先 CaptureResponseMeta +
+  SetStatusIfAbsent 放行 WaitForHeaders，OpenSSE 返回读端泵排空后，
+  兜底拷贝再大也不卡 4KiB 管道（此前拷贝先行：大 body 在状态送达前写满
+  管道即死锁——读侧无 Rd 可排空，idle 看门狗超时后报假因）。
   线程生命周期=任务生命周期（create+detach）：无池析构竞态
   （TThreadPool.Destroy 只置标志不 join，per-request 池必踩已释放互斥量）。
   idle 由读侧/头等待事件驱动（共享检查+可配粒度），无第二看门狗线程 }
@@ -695,6 +749,15 @@ begin
   try
     try
       Resp := Args^.Core.RoundTrip(Args^.HttpReq);
+      { K74：RoundTrip 返回后响应头已定——捕获 Retry-After 解析值；
+        状态先行放行读侧（K3.2 见上）。 }
+      if Resp <> nil then
+      begin
+        Args^.Bridge.CaptureResponseMeta(Resp.Headers);
+        Args^.Bridge.SetStatusIfAbsent(Integer(Resp.StatusCode));
+      end
+      else if Msg = '' then
+        Msg := 'http transport: nil response';
       if (Resp <> nil) and (not Args^.Bridge.SawChunk) and (Resp.Body <> nil) then
       begin
         try
@@ -710,14 +773,6 @@ begin
             Msg := 'http transport error: fallback copy foreign: ' + CurrentExceptionMessage;
         end;
       end;
-      { K74：RoundTrip 返回后响应头已定——捕获 Retry-After 解析值 }
-      if Resp <> nil then
-      begin
-        Args^.Bridge.CaptureResponseMeta(Resp.Headers);
-        Args^.Bridge.SetStatusIfAbsent(Integer(Resp.StatusCode));
-      end
-      else if Msg = '' then
-        Msg := 'http transport: nil response';
     except
       on E: ECore do
         Msg := 'http transport error: ' + E.Message;

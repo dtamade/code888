@@ -69,6 +69,8 @@ function ToolLsp(const ACtx: TToolContext; const AInput: TJsonValue; out AResult
 function ToolLspDiagnostics(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolSkill(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+{ K6.9：多媒体生成网关薄转发（fail-closed；语音后继） }
+function ToolImageGenerate(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function RegisterPhase3Tools: Boolean;
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
@@ -94,6 +96,7 @@ const
   TOOL_QUESTION   = code888.tools.base.TOOL_QUESTION;
   TOOL_APPLYPATCH = code888.tools.base.TOOL_APPLYPATCH;
   TOOL_FETCHURL   = 'FetchUrl';
+  TOOL_IMAGE_GENERATE = 'image_generate';
   MAX_TOOL_OUTPUT_LINES = code888.tools.base.MAX_TOOL_OUTPUT_LINES;
   MAX_TOOL_OUTPUT_BYTES = code888.tools.base.MAX_TOOL_OUTPUT_BYTES;
   MAX_TODO_ITEMS = code888.tools.base.MAX_TODO_ITEMS;
@@ -121,7 +124,8 @@ uses
   code888.tools.patch,
   code888.tools.lsp,
   code888.tools.skill,
-  code888.tools.fetch;
+  code888.tools.fetch,
+  code888.tools.media;
 
 function CreateToolRegistry: TToolRegistry;
 begin
@@ -279,6 +283,12 @@ end;
 function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 begin
   Result := code888.tools.fetch.ToolFetchUrl(ACtx, AInput, AResult);
+end;
+
+{ K6.9：多媒体生成网关薄转发（fail-closed；语音后继） }
+function ToolImageGenerate(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+begin
+  Result := code888.tools.media.ToolImageGenerate(ACtx, AInput, AResult);
 end;
 
 function TokenizeCommandLine(const S: string): TStringArray;
@@ -482,6 +492,21 @@ begin
   B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('url'); B.EndArray; B.EndObject;
   if not AReg.RegisterCap(TOOL_FETCHURL, 'Fetch an http(s) URL as text (bounded; allowlist-gated via tools.net_allowed_domains)', TOwnedJson(B.ToString), pcNet, seNetwork, @code888.tools.fetch.ToolFetchUrl, FetchCap) then Result := False;
+  { K6.9：多媒体生成网关（pcNet 串行非只读；fail-closed 无提供方；
+    语音 kind 明确后继拒绝） }
+  B := JsonBuilder(128);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('kind'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('image only (voice is a successor)'); B.EndObject;
+  B.Key('prompt'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('image description (required, max 2000 chars)'); B.EndObject;
+  B.Key('size'); B.BeginObject; B.Key('type'); B.Str('string');
+  B.Key('description'); B.Str('1024x1024/1024x1792/1792x1024 (default 1024x1024)'); B.EndObject;
+  B.Key('count'); B.BeginObject; B.Key('type'); B.Str('integer');
+  B.Key('description'); B.Str('1..4 (default 1)'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('prompt'); B.EndArray; B.EndObject;
+  if not AReg.RegisterCap(TOOL_IMAGE_GENERATE, 'Generate images from a text prompt (bounded; fail-closed without an image provider; voice is a successor)', TOwnedJson(B.ToString), pcNet, seNetwork, @code888.tools.media.ToolImageGenerate, FetchCap) then Result := False;
 end;
 
 function RegisterPhase3Tools: Boolean;

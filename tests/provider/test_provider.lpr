@@ -27,6 +27,8 @@ uses
   code888.provider.openai,
   code888.provider.anthropic,
   code888.provider.responses,
+  code888.provider.adaptercommon,
+  code888.provider.sampling,
   code888.provider.replay,
   code888.provider.assemble,
   code888.provider.coremapping, { B198 R1 值词汇桥 }
@@ -42,8 +44,10 @@ uses
   nextpas.core.http.headers,
   nextpas.core.http.message,
   nextpas.core.sync,
+  nextpas.core.platform.thread,
   nextpas.core.fs,
-  SysUtils,   { B10：仅门测用通用 Exception 模拟非 core 系异常（产品路径禁 RTL） }
+  SysUtils,   { B10 豁免（check-modules.sh RTL-EXEMPT）：异类异常替身必须真正属于另一异常族，
+    否则 on E: TObject 密封路径测不到真异类即测试剧场；测试替身专用，不进产品路径 }
   nextpas.core.git,
   code888.workspace.permission;
 
@@ -4256,6 +4260,7 @@ var
   Er, Msg: string;
   Ok: Boolean;
   Aware: ISSEErrorAware;
+  Base, Tries: Integer;
 begin
   SetLength(Segs, 2);
   Segs[0] := 'data: {"choices":[{"delta":{"content":"head"}}]}' + #10#10;
@@ -4268,6 +4273,7 @@ begin
   Req.URL := 'https://mock.local/v1/chat/completions';
   Req.Body := '{}';
   Req.IdleTimeoutMs := 600;
+  Base := SSEBridgeLiveCount;
   Ok := ST.OpenSSE(Req, Status, Rd, Er);
   CheckTrue(Ok, 'opensse ok: ' + Er);
   CheckEqual(200, Status, 'status via headers callback');
@@ -4276,6 +4282,22 @@ begin
     'reader exposes terminal-error probe');
   CheckTrue(Aware.TerminalError(Msg), 'idle timeout flagged');
   CheckTrue(Pos('idle', Msg) > 0, 'error carries idle cause');
+  { teardown 收束：feeder 为 detached 线程，仍拦在 5s 栅栏上；测试若不等它
+    即离场，进程在栅栏窗内退出时 HeapTrc 即见在途 19 blocks（本测试专属）。
+    先 Release 放行再排空至 EOF：Finish 首因幂等，idle 终端因不受尾帧影响；
+    收束轮询与 TestSSETimeoutRetryAfterKeepalive 同构（2s 上限）。 }
+  Core.Release;
+  ReadReaderAll(Rd);
+  Rd := nil;
+  Aware := nil;
+  ST := nil;
+  Tries := 0;
+  while (SSEBridgeLiveCount > Base) and (Tries < 200) do
+  begin
+    Sleep(10);
+    Inc(Tries);
+  end;
+  CheckEqual(Int64(Base), Int64(SSEBridgeLiveCount), 'feeder settled, no strand');
 end;
 
 { B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
@@ -6560,6 +6582,345 @@ begin
   CheckEqual('plan-review', ModelTaskToStr(mtPlanReview), 'review str');
 end;
 
+{ K3.1：第 4 协议演练——基座子类仅加 mapper 面（URL+BuildOutbound 覆写）即装配可用；
+  装配面（key/env/model/stream/options/transport/scripted/重试泵）继承可用，
+  EffectiveOptions 公共 7 腿经基座模板，采样 extras 分区各守其位 }
+type
+  TK31MockProvider = class(TCompatAdapterBase)
+  private
+    function MockURL: string;
+    function BuildOutbound(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): TLLMHttpRequest;
+  public
+    constructor Create;
+    function ChatCompletionOpts(const Messages: array of TMessage;
+      const Tools: array of TToolSpec;
+      const Options: TCompletionOptions): ILLMCompletion; override;
+    function GetModels: specialize TArray<TLLMModel>; override;
+  end;
+
+constructor TK31MockProvider.Create;
+begin
+  inherited Create;
+  InitAssembly('mock-4th', 'https://mock.local/v1', 0);
+end;
+
+function TK31MockProvider.MockURL: string;
+begin
+  Result := JoinProviderBaseURL(FBaseURL, 'https://mock.local/v1', '/chat');
+end;
+
+function TK31MockProvider.BuildOutbound(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): TLLMHttpRequest;
+var
+  Eff: TCompletionOptions;
+begin
+  Eff := EffectiveOptions(DefaultCompletionOptions);
+  Result := EmptyLLMRequest;
+  Result.Method := 'POST';
+  Result.URL := MockURL;
+  Result.ContentType := 'application/json';
+  Result.Body := '{"model":"' + Eff.Model + '"}';
+  FLastRequestJSON := Result.Body;
+end;
+
+function TK31MockProvider.ChatCompletionOpts(const Messages: array of TMessage;
+  const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion;
+var
+  D: TStreamDelta;
+begin
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'mock:' + EffectiveOptions(Options).Model;
+  Result := TBufferedCompletion.Create([D]);
+end;
+
+function TK31MockProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0].Id := FModel;
+  Result[0].DisplayName := 'Mock 4th: ' + FModel;
+end;
+
+procedure TestK31FourthProtocolMapperOnly;
+var
+  P: TK31MockProvider;
+  C: ILLMCompletion;
+  D: TStreamDelta;
+  Opts: TCompletionOptions;
+  NoMsgs: array of TMessage;
+  NoTools: array of TToolSpec;
+begin
+  P := TK31MockProvider.Create;
+  try
+    P.SetAPIKey('k');
+    CheckEqual('k', P.APIKey, 'base assembly inherited');
+    P.SetModel('m4');
+    P.SetStream(True);
+    P.SetScriptedResponse(200, '{}');
+    CheckTrue(P.Transport <> nil, 'scripted via base');
+    P.ClearScriptedResponse;
+    CheckTrue(P.Transport = nil, 'clear via base');
+    P.SetStreamRetryPolicy(1, 10);
+    Opts := DefaultCompletionOptions;
+    Opts.Model := 'override-m4';
+    NoMsgs := nil;
+    NoTools := nil;
+    C := P.ChatCompletionOpts(NoMsgs, NoTools, Opts);
+    CheckTrue(C.NextDelta(D), 'mock delta');
+    CheckTrue(Pos('override-m4', D.Text) > 0, 'effective options via base');
+    CheckEqual('m4', P.GetModels[0].Id, 'models via subclass');
+    CheckTrue(Pos('/chat', P.BuildOutbound(NoMsgs, NoTools).URL) > 0, 'mapper url only');
+  finally
+    P.Free;
+  end;
+end;
+
+procedure TestK31AssemblyParity;
+var
+  PO: TOpenAICompatProvider;
+  PA: TAnthropicMessagesProvider;
+  PR: TResponsesProvider;
+  Opts: TCompletionOptions;
+begin
+  PO := TOpenAICompatProvider.Create('po');
+  PA := TAnthropicMessagesProvider.Create('pa');
+  PR := TResponsesProvider.Create('pr');
+  try
+    PO.SetAPIKey('k');
+    PA.SetAPIKey('k');
+    PR.SetAPIKey('k');
+    CheckEqual(PO.APIKey, PA.APIKey, 'key parity');
+    CheckEqual(PO.APIKey, PR.APIKey, 'key parity r');
+    Opts := DefaultCompletionOptions;
+    Opts.MaxTokens := 0;
+    CheckTrue(PA.EffectiveOptions(Opts).MaxTokens > 0, 'anthropic clamps default');
+    CheckEqual(Int64(0), Int64(PO.EffectiveOptions(Opts).MaxTokens), 'openai passthrough');
+    CheckEqual(Int64(0), Int64(PR.EffectiveOptions(Opts).MaxTokens), 'responses passthrough');
+    Opts.TopK := 5;
+    CheckEqual(Int64(5), Int64(PA.EffectiveOptions(Opts).TopK), 'topk passthrough');
+    Opts.Seed := 7;
+    CheckEqual(Int64(7), Int64(PO.EffectiveOptions(Opts).Seed), 'seed openai');
+    CheckEqual(Int64(7), Int64(PR.EffectiveOptions(Opts).Seed), 'seed responses');
+  finally
+    PR.Free;
+    PA.Free;
+    PO.Free;
+  end;
+end;
+
+{ K3.2：背压上限可测——大 body 活流（canned 整包经 FallbackCopy 进桥）在途高水位有界
+  （≤ 管道 4KiB + 单块 4KiB + 头余量 8KiB = 16KiB 上限）；错误体封顶 1MiB 由
+  kSSEErrBodyCap 既有路径覆盖。读侧 pump 排空推进，峰值经 ISSEBridge 探测面观测 }
+procedure TestK32BridgeBackpressureBounded;
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Big: string;
+  Buf: array[0..4095] of Byte;
+  N: SizeUInt;
+  Total: SizeUInt;
+  PeakQ: ISSEBridge;
+  Peak: SizeUInt;
+begin
+  SetLength(Big, 65536);
+  FillChar(Big[1], 65536, Ord('x'));
+  Big := 'data: ' + Big + #10#10;
+  CoreT := TCannedCoreHttpTransport.Create(200, Big);
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Req.IdleTimeoutMs := 30000;
+  CheckTrue(ST.OpenSSE(Req, Status, Rd, Er), 'opensse ok: ' + Er);
+  CheckEqual(Int64(200), Int64(Status), 'status 200');
+  Total := 0;
+  repeat
+    N := Rd.Read(Buf[0], SizeOf(Buf));
+    if N = 0 then
+      Break;
+    Inc(Total, N);
+  until Total > 131072;
+  CheckTrue(Total > 0, 'pumped bytes');
+  PeakQ := nil;
+  if (Rd = nil) or (Rd.QueryInterface(ISSEBridge, PeakQ) <> 0) then
+    PeakQ := nil;
+  if PeakQ <> nil then
+  begin
+    Peak := PeakQ.PeakPendingBytes;
+    CheckTrue(Peak <= 16384, 'peak pending bounded 16KiB');
+    CheckTrue(Peak > 0, 'peak observed nonzero');
+  end
+  else
+    CheckTrue(False, 'bridge observable via reader QI');
+  Rd := nil;
+end;
+
+{ K5.3：桥多线程压力——4 读线程并发排空同一活流（canned 64KiB 整包经
+  FallbackCopy 进桥），总字节精确 + 高水位仍有界（≤16KiB，K3.2 同口径）+
+  无终端错误。单用例秒级（读线程只 pump，不 sleep）。 }
+type
+  TK53PumpTask = record
+    Rd: IReader;
+    Total: SizeUInt;
+  end;
+  PK53PumpTask = ^TK53PumpTask;
+
+function K53PumpMain(AData: Pointer): Pointer; cdecl;
+var
+  T: PK53PumpTask;
+  Buf: array[0..4095] of Byte;
+  N: SizeUInt;
+begin
+  Result := nil;
+  T := PK53PumpTask(AData);
+  repeat
+    N := T^.Rd.Read(Buf[0], SizeOf(Buf));
+    if N = 0 then
+      Break;
+    Inc(T^.Total, N);
+  until False;
+end;
+
+procedure TestK53BridgeConcurrentDrain;
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er, Msg: string;
+  Big: string;
+  Tasks: array[0..3] of TK53PumpTask;
+  Thrs: array[0..3] of TPlatformThreadHandle;
+  Joined: Pointer;
+  I: Integer;
+  Total: SizeUInt;
+  PeakQ: ISSEBridge;
+  Peak: SizeUInt;
+  Aware: ISSEErrorAware;
+begin
+  SetLength(Big, 65536);
+  FillChar(Big[1], 65536, Ord('x'));
+  Big := 'data: ' + Big + #10#10;
+  CoreT := TCannedCoreHttpTransport.Create(200, Big);
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Req.IdleTimeoutMs := 30000;
+  CheckTrue(ST.OpenSSE(Req, Status, Rd, Er), 'opensse ok: ' + Er);
+  CheckEqual(Int64(200), Int64(Status), 'status 200');
+  for I := 0 to 3 do
+  begin
+    Tasks[I].Rd := Rd;
+    Tasks[I].Total := 0;
+    CheckTrue(platform_thread_create(Thrs[I], @K53PumpMain, @Tasks[I]) = 0,
+      'pump thread spawned');
+  end;
+  for I := 0 to 3 do
+    CheckTrue(platform_thread_join(Thrs[I], Joined) = 0,
+      'pump thread joined');
+  Total := 0;
+  for I := 0 to 3 do
+    Inc(Total, Tasks[I].Total);
+  CheckTrue(Total = SizeUInt(Length(Big)), 'concurrent drain exact bytes');
+  PeakQ := nil;
+  if (Rd = nil) or (Rd.QueryInterface(ISSEBridge, PeakQ) <> 0) then
+    PeakQ := nil;
+  if PeakQ <> nil then
+  begin
+    Peak := PeakQ.PeakPendingBytes;
+    CheckTrue(Peak <= 16384, 'peak still bounded under threads');
+  end
+  else
+    CheckTrue(False, 'bridge observable via reader QI');
+  Aware := nil;
+  if Rd.QueryInterface(ISSEErrorAware, Aware) = 0 then
+    CheckFalse(Aware.TerminalError(Msg), 'no terminal error under threads');
+  Rd := nil;
+end;
+
+{ K3.3：采样策略面独立 + token 估算独立（对标 sampler/token-estimation，不引 actor）；
+  'default' 哨兵直通 + 注册表可注入 + 未知名点名已知表；估算 4 字符 1 token }
+type
+  TK33DoublePolicy = class(TInterfacedObject, ISamplingPolicy)
+  public
+    function Name: string;
+    procedure Apply(var Options: TCompletionOptions);
+    function Describe: string;
+  end;
+
+function TK33DoublePolicy.Name: string;
+begin
+  Result := 'k33-test-double';
+end;
+
+procedure TK33DoublePolicy.Apply(var Options: TCompletionOptions);
+begin
+  Options.Temperature := 0.0;
+end;
+
+function TK33DoublePolicy.Describe: string;
+begin
+  Result := 'k33 test double';
+end;
+
+procedure TestK33SamplingPolicy;
+var
+  P: ISamplingPolicy;
+  Opts: TCompletionOptions;
+  Names: specialize TArray<string>;
+  Raised: Boolean;
+begin
+  P := NewSamplingPolicy('default');
+  CheckEqual('default', P.Name, 'default resolvable');
+  Opts := DefaultCompletionOptions;
+  Opts.Temperature := CTempUnset;
+  P.Apply(Opts);
+  CheckTrue(Opts.Temperature = CTempUnset, 'default passthrough sentinel');
+  CheckTrue(Pos('passthrough', P.Describe) > 0, 'default describes');
+  RegisterSamplingPolicy(TK33DoublePolicy.Create);
+  P := NewSamplingPolicy('k33-test-double');
+  Opts := DefaultCompletionOptions;
+  P.Apply(Opts);
+  CheckTrue(Opts.Temperature = 0.0, 'injected policy applies');
+  Names := SamplingPolicyNames;
+  CheckTrue(Length(Names) >= 2, 'registry lists');
+  Raised := False;
+  try
+    NewSamplingPolicy('no-such-policy');
+  except
+    on E: ECore do
+      Raised := Pos('k33-test-double', E.Message) > 0;
+  end;
+  CheckTrue(Raised, 'unknown names known table');
+end;
+
+procedure TestK33EstimateTokens;
+var
+  Ms: array of TMessage;
+  Empty: array of TMessage;
+begin
+  SetLength(Ms, 1);
+  Ms[0] := MakeTextMessage('u1', mrUser, 'abcd');
+  CheckEqual(Int64(1), Int64(EstimateMessageTokens(Ms)), '4 chars 1 token');
+  Empty := nil;
+  CheckEqual(Int64(0), Int64(EstimateMessageTokens(Empty)), 'empty zero');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -6733,6 +7094,12 @@ begin
   T.Test('route bind variant', @TestRouteBindVariant);
   T.Test('route overwrite variant', @TestRouteOverwriteVariant);
   T.Test('route size task names', @TestRouteSizeTaskNames);
+  T.Test('K3.1 fourth protocol mapper only', @TestK31FourthProtocolMapperOnly);
+  T.Test('K3.1 assembly parity', @TestK31AssemblyParity);
+  T.Test('K3.2 bridge backpressure bounded', @TestK32BridgeBackpressureBounded);
+  T.Test('K5.3 bridge concurrent drain', @TestK53BridgeConcurrentDrain);
+  T.Test('K3.3 sampling policy', @TestK33SamplingPolicy);
+  T.Test('K3.3 estimate tokens', @TestK33EstimateTokens);
   if not T.Run then
     Halt(1);
 end.

@@ -7,7 +7,8 @@ uses
   nextpas.core.exception,
   nextpas.core.json,
   nextpas.core.test,
-  code888.server.rpc;
+  code888.server.rpc,
+  code888.server.client;
 
 procedure TestEncodeDecodeRequest;
 var
@@ -188,6 +189,55 @@ begin
   CheckEqual('{}', OutP, 'extra headers payload');
 end;
 
+{ ── K6.7：类型化客户端最小封装（wire 不变；spawn-CLI 明确拒绝） ── }
+
+procedure TestK67ClientSessionCreate;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientSessionCreate('7'));
+  CheckTrue(D.Ok, 'typed request decodes');
+  CheckTrue(D.Msg.Kind = rkRequest, 'kind request');
+  CheckEqual('code888/session/create', D.Msg.Method, 'method frozen');
+  CheckEqual('7', D.Msg.IdStr, 'id carried');
+end;
+
+procedure TestK67ClientTurnRun;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientTurnRun('8', 's1', 'hi "q"'));
+  CheckTrue(D.Ok, 'turn run decodes');
+  CheckEqual('code888/turn/run', D.Msg.Method, 'method frozen');
+  CheckTrue(Pos('"session_id":"s1"', D.Msg.Params) > 0, 'session param');
+  CheckTrue(Pos('hi \"q\"', D.Msg.Params) > 0, 'text escaped not spliced');
+end;
+
+procedure TestK67ClientCancelGet;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientTurnCancel('9', 's1'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/turn/cancel'), 'cancel method');
+  D := DecodeJsonRpcMessage(ClientStateGet('10', 's1'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/state/get'), 'get method');
+end;
+
+procedure TestK67ClientClassify;
+var
+  A: TClientAnswer;
+begin
+  A := ClientClassify(EncodeJsonRpcMessage(MakeJsonRpcResult('1', '{"ok":true}')));
+  CheckTrue(A.Kind = cakResult, 'result classified');
+  CheckTrue(Pos('"ok":true', A.ResultJson) > 0, 'result carried');
+  A := ClientClassify(EncodeJsonRpcMessage(MakeJsonRpcError('1', -32602, 'bad params', '')));
+  CheckTrue(A.Kind = cakError, 'error classified');
+  CheckEqual(-32602, A.ErrorCode, 'code carried');
+  CheckTrue(Pos('bad params', A.ErrorMessage) > 0, 'message carried');
+  A := ClientClassify('this is not json');
+  CheckTrue(A.Kind = cakBadFrame, 'bad frame classified');
+end;
+
 var
   T: TTestSuite;
 
@@ -202,6 +252,10 @@ begin
   T.Test('frame roundtrip', @TestFrameRoundtrip);
   T.Test('frame split + multiple', @TestFrameSplitAndMultiple);
   T.Test('frame bad headers', @TestFrameBadHeaders);
+  T.Test('K6.7 client session create', @TestK67ClientSessionCreate);
+  T.Test('K6.7 client turn run params', @TestK67ClientTurnRun);
+  T.Test('K6.7 client cancel/get', @TestK67ClientCancelGet);
+  T.Test('K6.7 client classify roundtrip', @TestK67ClientClassify);
   if not T.Run then
     Halt(1);
 end.

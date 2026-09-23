@@ -651,16 +651,9 @@ begin
 end;
 
 function CellPathWithinRoot(const ARoot, APath: string): Boolean; inline;
-var
-  R, P: string;
 begin
-  R := ExcludeTrailingPathDelimiter(PathToSlash(ARoot));
-  P := PathToSlash(APath);
-  if R = '' then
-    Exit(P = '');
-  if R = '/' then
-    Exit(P = '/');
-  Result := (P = R) or (Pos(R + '/', P) = 1);
+  { K2.2: core 单源委托（旧名保留 inline 转发一版本；归一语义见 core 门测） }
+  Result := PathWithinRoot(ARoot, APath);
 end;
 
 function CellResolveListDirBase(const ARoot, ABase: string): string;

@@ -5,6 +5,7 @@ uses
   nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.process,
   nextpas.core.os.env,
   nextpas.core.net,
   nextpas.core.test,
@@ -21,6 +22,7 @@ uses
   code888.server.agent,
   code888.server.daemon,
   code888.server.conn,
+  code888.server.diag,
   code888.version,
   code888.server.auth,
   code888.server.gate;
@@ -771,6 +773,61 @@ begin
   end;
 end;
 
+{ ── K6.6：崩溃转储最小面（fake 崩溃演练 + 路径版本化 + fail-closed） ── }
+
+procedure TestK66DumpText;
+var
+  S: string;
+begin
+  S := CrashDumpText('ECore', 'boom', '2026-09-23T00:00:00Z');
+  CheckTrue(Pos('0.1.0', S) > 0, 'version line carried');
+  CheckTrue(Pos('class=ECore', S) > 0, 'class carried');
+  CheckTrue(Pos('message=boom', S) > 0, 'message carried');
+  CheckTrue(Pos('ts=2026-09-23', S) > 0, 'timestamp carried');
+end;
+
+procedure TestK66DumpWrite;
+var
+  Base, P, Back: string;
+begin
+  Base := '/tmp/code888-k66-' + IntToStr(GetTickCount64);
+  try
+    CheckTrue(CrashDumpWrite(Base, 'serve-1',
+      CrashDumpText('ECore', 'fake crash drill', 't')), 'write ok');
+    P := CrashDumpPath(Base, 'serve-1');
+    CheckTrue(Pos('/crashes/serve-1.txt', P) > 0, 'versioned path');
+    CheckTrue(Pos('/sessions/', P) = 0, 'never in session dir');
+    Back := ReadFileText(P);
+    CheckTrue(Pos('fake crash drill', Back) > 0, 'dump readable');
+    CheckFalse(CrashDumpWrite('', 'x', 't'), 'empty base fail-closed');
+  finally
+    try
+      RunIn('/usr/bin/rm', ['-rf', Base], '/tmp');
+    except
+    end;
+  end;
+end;
+
+procedure TestK66DumpTraversal;
+begin
+  CheckEqual('', CrashDumpPath('/tmp/b', '../evil'), 'dotdot refused');
+  CheckEqual('', CrashDumpPath('/tmp/b', 'a/b'), 'slash refused');
+  CheckEqual('', CrashDumpPath('', 'x'), 'empty base refused');
+  CheckEqual('', CrashDumpPath('/tmp/b', ''), 'empty id refused');
+  CheckFalse(CrashDumpWrite('/tmp/b', '../evil', 't'), 'traversal no write');
+end;
+
+procedure TestK66Snapshot;
+var
+  S: string;
+begin
+  S := DiagSnapshot;
+  CheckTrue(Pos('0.1.0', S) > 0, 'version in snapshot');
+  CheckTrue(Pos('tui=', S) > 0, 'tui error face listed');
+  CheckTrue(Pos('server=', S) > 0, 'server error face listed');
+  CheckTrue(Pos('otel: not implemented', S) > 0, 'otel documented out');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -787,6 +844,10 @@ begin
   T.Test('auth gate over tcp', @TestDaemonAuthGate);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);
+  T.Test('K6.6 crash dump text shape', @TestK66DumpText);
+  T.Test('K6.6 crash dump write versioned', @TestK66DumpWrite);
+  T.Test('K6.6 crash path traversal refused', @TestK66DumpTraversal);
+  T.Test('K6.6 diag snapshot lists errors', @TestK66Snapshot);
   T.Test('server token resolve edges (B124)', @TestResolveServerToken);
   T.Test('table narrow counters (P0-2)', @TestDaemonTableNarrow);
   T.Test('gate exact match (P2-4)', @TestGateExactMatch);

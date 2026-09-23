@@ -30,6 +30,8 @@ uses
   code888.server.conn,
   code888.server.schema,
   code888.server.commands,
+  code888.server.presence,
+  code888.tools.mcp,
   code888.server.ide,
   code888.tools.skill,
   code888.session,
@@ -570,6 +572,108 @@ begin
   end;
   CheckTrue(HasQuit, 'has /quit');
   CheckTrue(HasReview, 'has /review');
+end;
+
+{ K6.1：MCP 真实条目进装配——fake MCP 服务器（定义 + 提示词入库）后
+  CommandsForRoot 出现 /deploy（csMcp 源）；同名 builtin 优先；
+  清库后回归内置（无配置零回归）。 }
+procedure TestCommandsForRootMcpReal;
+var
+  R: TExtCommandArray;
+  D: TMcpServerDef;
+  I, LMcp: Integer;
+  HasDeploy, HasQuitBuiltin: Boolean;
+begin
+  McpClear;
+  try
+    D.Name := 'ops';
+    D.Command := 'mcp-ops';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'fake server in');
+    CheckTrue(McpRegisterPrompt('ops', 'deploy', 'ship it'), 'prompt in');
+    CheckTrue(McpRegisterPrompt('ops', 'quit', 'shadowed'), 'clash prompt in');
+    R := CommandsForRoot('');
+    HasDeploy := False;
+    HasQuitBuiltin := False;
+    LMcp := 0;
+    for I := 0 to High(R) do
+    begin
+      if R[I].Source = csMcp then
+      begin
+        Inc(LMcp);
+        if R[I].Name = '/deploy' then
+        begin
+          HasDeploy := True;
+          CheckEqual('ship it', R[I].Description, 'mcp desc carried');
+        end;
+        CheckFalse(R[I].Name = '/quit', 'builtin wins clash');
+      end;
+      if (R[I].Name = '/quit') and (R[I].Source = csBuiltin) then
+        HasQuitBuiltin := True;
+    end;
+    CheckTrue(HasDeploy, 'mcp entry surfaced');
+    CheckEqual(1, LMcp, 'only non-clashing mcp entry');
+    CheckTrue(HasQuitBuiltin, 'builtin quit kept');
+  finally
+    McpClear;
+  end;
+  R := CommandsForRoot('');
+  for I := 0 to High(R) do
+    CheckFalse(R[I].Source = csMcp, 'cleared store zero regression');
+end;
+
+{ ── K6.10②：受限发现（元数据 only + 有界） ───────────────────────────── }
+
+procedure TestK610ForeignBounded;
+var
+  Home, WKey: string;
+  S: TSession;
+  F: TForeignSessionArray;
+  J: string;
+begin
+  Home := '/tmp/code888-k610-' + IntToStr(GetTickCount64);
+  WKey := EncodeWorkspaceKey('/ws/demo');
+  S := TSession.Create('alpha', '/ws/demo');
+  try
+    S.Title := 'Deploy pipeline with a very long title that must be truncated at the foreign boundary because metadata only carries short fields';
+    S.EnablePersist(Home, WKey);
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  S := TSession.Create('beta', '/ws/demo');
+  try
+    S.Title := 'lunch';
+    S.EnablePersist(Home, WKey);
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  try
+    F := ForeignSessions(Home, WKey, '', 0);
+    CheckEqual(2, Length(F), 'two foreign');
+    CheckTrue(Pos('…', F[0].Title) > 0, 'title truncated');
+    CheckTrue(Length(F[0].Title) <= 76, 'truncation bounded');
+    CheckTrue(F[0].Id <> '', 'id carried');
+    CheckTrue(F[0].UpdatedAt <> '', 'updated carried');
+    F := ForeignSessions(Home, WKey, 'DEPLOY', 0);
+    CheckEqual(1, Length(F), 'query filters');
+    CheckEqual('alpha', F[0].Id, 'right session');
+    F := ForeignSessions(Home, WKey, '', 1);
+    CheckEqual(1, Length(F), 'count cap honored');
+    F := ForeignSessions('', WKey, '', 0);
+    CheckEqual(0, Length(F), 'empty home nil');
+    J := ForeignSessionsToJson(ForeignSessions(Home, WKey, 'beta', 0));
+    CheckTrue(Pos('"id":"beta"', J) > 0, 'json carries id');
+    CheckTrue(Pos('messages', J) = 0, 'no bodies leak');
+    CheckTrue(Pos('/ws/demo', J) = 0, 'no root path leak');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
 end;
 
 { commands/list 内置面：无参即回内置词表（含 /quit + builtin 源标记） }
@@ -2877,6 +2981,8 @@ begin
   T.Test('merge order+sources (k16)', @TestMergeCommandsOrderSources);
   T.Test('merge builtin wins clash (k16)', @TestMergeBuiltinWinsClash);
   T.Test('commands root reserved-empty (k16)', @TestCommandsForRootReservedEmpty);
+  T.Test('K6.1 commands root mcp real', @TestCommandsForRootMcpReal);
+  T.Test('K6.10 foreign bounded metadata', @TestK610ForeignBounded);
   T.Test('commands/list builtin (k16)', @TestCommandsListBuiltin);
   T.Test('commands/list with skill (k16)', @TestCommandsListWithSkill);
   T.Test('ide/context invalid -32602 (k16)', @TestIdeContextInvalid);

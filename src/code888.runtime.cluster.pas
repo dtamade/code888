@@ -69,10 +69,11 @@ type
     FCBudget: TRuntimeBudget;
     FCRetry: TRuntimeRetry;
     FCState: TRuntimeState;
-    FCOps: TRuntimeOpsBridge;
     FCOpsSub: ISubagentOps;
     FCOpsTurn: ITurnOps;
     FCOpsReq: IRequestOps;
+    { K5.1：垫片删除后簇直持可变组合单源 + 三窄桥（单跳，无二次委托） }
+    FCShared: TOpsShared;
     FCTurnHost: ITurnHost;
     FCTurnRunner: TTurnRunner;
     FCRequestHost: IRequestHost;
@@ -210,12 +211,10 @@ const
 constructor TRuntimeCluster.Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
 var
   LShared: THostShared;
-  LOpsHeld: Boolean;
   LId: TSubagentIdFn;
   LNow: TSubagentNowFn;
 begin
   inherited Create;
-  LOpsHeld := False;
   { 同签名 of object 类型直接复用（引用拷贝，无包装） }
   LId := TSubagentIdFn(AIdFn);
   LNow := TSubagentNowFn(ANowFn);
@@ -234,13 +233,13 @@ begin
     LShared.Env := FCEnv;
     LShared.SubReg := FCSubReg;
     LShared.Steer := FCSteer;
-    FCOps := TRuntimeOpsBridge.Create(FCEnv, FCState, FCBudget, FCRetry, nil, CClusterCompactionPrompt);
-    { 单跳：宿主直取引擎持有的三窄桥（FCOps 垫片仅兼容保留，不再是调用路径） }
-    FCOpsSub := FCOps.SubagentPart;
-    FCOpsTurn := FCOps.TurnPart;
-    FCOpsReq := FCOps.RequestPart;
+    { K5.1：簇直持共享体 + 三窄桥（单跳；垫片已删除） }
+    FCShared := TOpsShared.Create(FCEnv, FCState, FCBudget, FCRetry, nil,
+      CClusterCompactionPrompt);
+    FCOpsSub := TSubagentOpsPart.Create(FCShared);
+    FCOpsTurn := TTurnOpsPart.Create(FCShared);
+    FCOpsReq := TRequestOpsPart.Create(FCShared);
     FCSubHost := TRuntimeSubagentHost.Create(LShared, FCOpsSub);
-    LOpsHeld := True;
     { Wave 2 刀 7：jobs 注册表（持子代理宿主 + 登记簿；turn 宿主快照前装配） }
     FCJobReg := TJobRegistry.Create(FCSubHost, FCSubReg);
     LShared.JobReg := FCJobReg;
@@ -249,7 +248,7 @@ begin
     FCTurnRunner := TTurnRunner.Create(FCTurnHost);
     FCRequestHost := TRuntimeRequestHost.Create(LShared, FCOpsReq);
     FCRequestRunner := TRequestRunner.Create(FCRequestHost);
-    FCOps.BindRequest(FCRequestRunner);
+    FCShared.BindRequest(FCRequestRunner);
   except
     FCRequestRunner.Free;
     FCRequestRunner := nil;
@@ -258,13 +257,11 @@ begin
     FCTurnRunner := nil;
     FCTurnHost := nil;
     FCSubHost := nil;
-    if LOpsHeld then
-      FCOps := nil
-    else
-    begin
-      FCOps.Free;
-      FCOps := nil;
-    end;
+    FCOpsSub := nil;
+    FCOpsTurn := nil;
+    FCOpsReq := nil;
+    FCShared.Free;
+    FCShared := nil;
     FCState.Free;
     FCState := nil;
     FCRetry.Free;
@@ -301,7 +298,8 @@ begin
   FCOpsSub := nil;
   FCOpsTurn := nil;
   FCOpsReq := nil;
-  FCOps := nil;
+  FCShared.Free;
+  FCShared := nil;
   FCState.Free;
   FCState := nil;
   FCRetry.Free;
@@ -335,8 +333,8 @@ begin
     FCRetry.BindSession(ASession);
   if FCState <> nil then
     FCState.BindSession(ASession);
-  if FCOps <> nil then
-    FCOps.BindSession(ASession);
+  if FCShared <> nil then
+    FCShared.BindSession(ASession);
 end;
 
 function TRuntimeCluster.GetToolLogicalRoot: string;
@@ -431,16 +429,16 @@ end;
 
 procedure TRuntimeCluster.SetObserver(ACb: TClusterStreamCb);
 begin
-  if FCOps = nil then
+  if FCShared = nil then
     Exit;
-  FCOps.SetObserver(TOpsStreamCallback(ACb));
+  FCShared.SetObserver(TOpsStreamCallback(ACb));
 end;
 
 procedure TRuntimeCluster.SetRestart(ACb: TClusterRestartCb);
 begin
-  if FCOps = nil then
+  if FCShared = nil then
     Exit;
-  FCOps.SetRestart(TRuntimeRestartCallback(ACb));
+  FCShared.SetRestart(TRuntimeRestartCallback(ACb));
 end;
 
 function TRuntimeCluster.RetryNote: string;
@@ -539,16 +537,16 @@ end;
 procedure TRuntimeCluster.SetCompactionProvider(
   const AProvider: TLLMProvider);
 begin
-  if FCOps <> nil then
-    FCOps.SetCompactionProvider(AProvider);
+  if FCShared <> nil then
+    FCShared.SetCompactionProvider(AProvider);
 end;
 
 procedure TRuntimeCluster.SetProvider(const AProvider: TLLMProvider);
 var
   Reviewer: TProviderCommandReviewer;
 begin
-  if FCOps <> nil then
-    FCOps.SetProvider(AProvider);
+  if FCShared <> nil then
+    FCShared.SetProvider(AProvider);
   { Wave 4 刀 14 (D35)：provider 落定即绑第二模型复核通道（env keeper 保活；
     无 provider（nil/装配前）不断旧通道，缺通道高风险 fail-closed）。 }
   if (FCEnv <> nil) and (AProvider <> nil) then
@@ -560,8 +558,8 @@ end;
 
 procedure TRuntimeCluster.SetTools(const ATools: array of TToolSpec);
 begin
-  if FCOps <> nil then
-    FCOps.SetTools(ATools);
+  if FCShared <> nil then
+    FCShared.SetTools(ATools);
 end;
 
 procedure TRuntimeCluster.SetPermissionContext(const ACtx: TPermissionContext);
@@ -618,22 +616,22 @@ end;
 
 procedure TRuntimeCluster.SetApproval(const AStore: TApprovalStore);
 begin
-  if FCOps <> nil then
-    FCOps.SetApproval(AStore);
+  if FCShared <> nil then
+    FCShared.SetApproval(AStore);
 end;
 
 function TRuntimeCluster.GetApproval: TApprovalStore;
 begin
-  if FCOps <> nil then
-    Result := FCOps.GetApproval
+  if FCShared <> nil then
+    Result := FCShared.GetApproval
   else
     Result := EmptyApprovalStore;
 end;
 
 procedure TRuntimeCluster.SetConfirm(ACallback: TConfirmCallback);
 begin
-  if FCOps <> nil then
-    FCOps.SetConfirm(ACallback);
+  if FCShared <> nil then
+    FCShared.SetConfirm(ACallback);
 end;
 
 function TRuntimeCluster.QueueCount: Integer;
@@ -710,9 +708,9 @@ begin
     cpAsk:
       begin
         { 无确认通道 fail-closed=停（取消默认生效）；有通道则问用户 }
-        if (FCOps = nil) or (not FCOps.HasConfirm) then
+        if (FCOpsSub = nil) or (not FCOpsSub.HasConfirm) then
           Exit(True);
-        if not FCOps.AskConfirm('__cancel__', 'cancel current turn',
+        if not FCOpsSub.AskConfirm('__cancel__', 'cancel current turn',
           Approved, Feedback) then
           Exit(True);
         Result := Approved;

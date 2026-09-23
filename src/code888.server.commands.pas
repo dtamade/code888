@@ -1,8 +1,7 @@
 {**
  * server.commands — 扩展命令三源合并（Wave 4 刀 16）。
  *
- * 内置 slash 词表 + skills（tools.skill 发现）+ MCP prompts（预留：
- * 本仓无 MCP 客户端，合并口收 MCP 提示词数组，装配点现传空）。
+ * 内置 slash 词表 + skills（tools.skill 发现）+ MCP prompts（tools.mcp 库）。
  * 优先级：builtin > skill > mcp（同名先胜者留，静默去重）。
  * 纯合并 + JSON 渲染；RPC 装配见 server.agent `code888/commands/list`。
  *
@@ -19,7 +18,8 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.json.builder,
-  code888.tools.skill;
+  code888.tools.skill,
+  code888.tools.mcp;
 
 type
   TCommandSource = (csBuiltin, csSkill, csMcp);
@@ -30,7 +30,8 @@ type
   end;
   TExtCommandArray = array of TExtCommand;
 
-  { MCP 提示词条目（预留形：name/description；拉取面后移） }
+  { MCP 提示词条目（装配合并形；单源形状见 tools.mcp.TMcpPromptEntry，
+    此处为合并口映射，不自研第二定义） }
   TMcpPrompt = record
     Name: string;
     Description: string;
@@ -54,7 +55,8 @@ function MergeCommands(const ABuiltin: array of TExtCommand;
   const ASkills: array of TSkillMeta;
   const AMcp: array of TMcpPrompt): TExtCommandArray;
 
-{ 装配入口：内置 + root 下 skills + MCP 预留（现恒空）一键合并 }
+{ 装配入口：内置 + root 下 skills + MCP 库提示词一键合并
+  （K6.1：空库时输出与旧恒空逐字节一致，无配置零回归） }
 function CommandsForRoot(const ARoot: string): TExtCommandArray;
 
 { RPC 体：{"commands":[{"name","description","source"}]} }
@@ -164,17 +166,26 @@ begin
   end;
 end;
 
-{ 装配入口：内置 + root 下 skills + MCP 预留（现恒空）一键合并 }
+{ 装配入口：内置 + root 下 skills + MCP 库提示词一键合并
+  （K6.1 薄接线：只映射 mcp 域形状，不加业务；空库逐字节一致） }
 function CommandsForRoot(const ARoot: string): TExtCommandArray;
 var
   LSkills: TSkillMetaArray;
-  NoMcp: TMcpPromptArray;
+  LMcp: TMcpPromptEntryArray;
+  LMapped: TMcpPromptArray;
+  I: Integer;
 begin
   LSkills := nil;
   if ARoot <> '' then
     LSkills := DiscoverSkills(ARoot, SkillGlobalBase);
-  NoMcp := nil;
-  Result := MergeCommands(BuiltinCommands, LSkills, NoMcp);
+  LMcp := McpListPrompts;
+  SetLength(LMapped, Length(LMcp));
+  for I := 0 to High(LMcp) do
+  begin
+    LMapped[I].Name := LMcp[I].Name;
+    LMapped[I].Description := LMcp[I].Description;
+  end;
+  Result := MergeCommands(BuiltinCommands, LSkills, LMapped);
 end;
 
 function CommandsToJson(const ACommands: array of TExtCommand): string;

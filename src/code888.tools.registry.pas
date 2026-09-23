@@ -26,6 +26,12 @@ type
     function ListNames: TStringArray;
     function ListSpecs: TToolSpecArray;
     procedure Clear;
+    { K6.1 三字段（taxonomy/version/persistence；注册签名不动；
+      未注册名 False；空串/false 即清除标签） }
+    function SetMeta(const AName, ATaxonomy, AVersion: string;
+      APersisted: Boolean): Boolean;
+    function GetMeta(const AName: string; out ATaxonomy, AVersion: string;
+      out APersisted: Boolean): Boolean;
   end;
 
 { K122: 显式多实例隔离 }
@@ -43,6 +49,11 @@ function RegistryListNames: TStringArray;
 function RegistryListSpecs: TToolSpecArray;
 procedure RegistryClear;
 function GetDefaultRegistry: TToolRegistry;
+{ K6.1 三字段默认单例委托 }
+function RegistrySetMeta(const AName, ATaxonomy, AVersion: string;
+  APersisted: Boolean): Boolean;
+function RegistryGetMeta(const AName: string; out ATaxonomy, AVersion: string;
+  out APersisted: Boolean): Boolean;
 
 implementation
 
@@ -145,6 +156,41 @@ begin
   SetLength(FItems, 0);
 end;
 
+function TToolRegistry.SetMeta(const AName, ATaxonomy, AVersion: string;
+  APersisted: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FItems) do
+    if FItems[I].Name = AName then
+    begin
+      FItems[I].Taxonomy := ATaxonomy;
+      FItems[I].Version := AVersion;
+      FItems[I].Persisted := APersisted;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function TToolRegistry.GetMeta(const AName: string; out ATaxonomy,
+  AVersion: string; out APersisted: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FItems) do
+    if FItems[I].Name = AName then
+    begin
+      ATaxonomy := FItems[I].Taxonomy;
+      AVersion := FItems[I].Version;
+      APersisted := FItems[I].Persisted;
+      Exit(True);
+    end;
+  ATaxonomy := '';
+  AVersion := '';
+  APersisted := False;
+  Result := False;
+end;
+
 function RegistryRegisterCap(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke;
@@ -181,6 +227,18 @@ end;
 function GetDefaultRegistry: TToolRegistry;
 begin
   Result := GDefault;
+end;
+
+function RegistrySetMeta(const AName, ATaxonomy, AVersion: string;
+  APersisted: Boolean): Boolean;
+begin
+  Result := GDefault.SetMeta(AName, ATaxonomy, AVersion, APersisted);
+end;
+
+function RegistryGetMeta(const AName: string; out ATaxonomy, AVersion: string;
+  out APersisted: Boolean): Boolean;
+begin
+  Result := GDefault.GetMeta(AName, ATaxonomy, AVersion, APersisted);
 end;
 
 initialization

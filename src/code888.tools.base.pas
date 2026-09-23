@@ -102,6 +102,10 @@ type
     Name: string;
     Spec: TToolSpec;
     Invoke: TToolInvoke;
+    { K6.1 三字段（registry taxonomy 最小子集；注册签名不动，缺省空/false） }
+    Taxonomy: string;    { 分类（例 'fs'/'net'/'mcp/<server>'；空=未分类） }
+    Version: string;     { 工具版本（例 '1.0'；空=未声明） }
+    Persisted: Boolean;  { 是否可持久化（跨会话复用；默认 False） }
   end;
 
 function ToolGitStatusKindToStr(K: TToolGitStatusKind): string;

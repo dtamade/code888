@@ -169,6 +169,12 @@ function SessionViewReviewReversePatch(const S: TReviewState): string;
 function SessionViewReviewRenderRows(const S: TReviewState): TStringArray;
 function SessionViewReviewTranscript(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
+{ K4.4 压缩段显示侧 relay（含压缩标记行前置；无压缩与旧入口一致）。 }
+function SessionViewReviewTranscriptEx(const AMsgs: array of TMessage;
+  AMaxLines, ACompactedTotal: Integer): TStringArray;
+{ K4.4 hunk 身份复键 relay（刷新重查后 Accepted 按身份保留）。 }
+procedure SessionViewReviewRekey(var S: TReviewState;
+  const ANewHunks: array of TReviewHunk; ADefaultAccept: Boolean);
 { t15 桥 hunk → 复核 hunk 纯拷贝（空行 hunk 丢弃；const 零拷贝；
   与 OpenReviewDiff 旧内联循环逐字节一致；字段 1:1 同构）。 }
 function SessionViewReviewCopyHunks(
@@ -969,6 +975,18 @@ function SessionViewReviewTranscript(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
 begin
   Result := ReviewTranscriptPreview(AMsgs, AMaxLines);
+end;
+
+function SessionViewReviewTranscriptEx(const AMsgs: array of TMessage;
+  AMaxLines, ACompactedTotal: Integer): TStringArray;
+begin
+  Result := ReviewTranscriptPreviewEx(AMsgs, AMaxLines, ACompactedTotal);
+end;
+
+procedure SessionViewReviewRekey(var S: TReviewState;
+  const ANewHunks: array of TReviewHunk; ADefaultAccept: Boolean);
+begin
+  ReviewRekeyAccepted(S, ANewHunks, ADefaultAccept);
 end;
 
 function SessionViewReviewCopyHunks(

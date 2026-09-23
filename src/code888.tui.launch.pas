@@ -70,7 +70,8 @@ var
   LProfileOverride: string;
   GM: IGitManager;
   LRoots: TStringArray;
-  LN: Integer;
+  LRootsCfg: TStringArray;
+  LN, LI: Integer;
   LBinds: TKeybindMap;
   Guard: TTuiTerminalGuard;
   { B170: 后端进入失败记录（clean-tui 无可用终端等；窄捕 ETuiBackend，
@@ -119,7 +120,9 @@ begin
   BrPort := Br;
   { K93：多根注册表装配——cwd + 其 git 项目身份根（K95 起 linked worktree
     经 common dir 归一：worktree 启动自动并入主仓根，双向互见；主仓场景
-    行为不变）。管理器初始化失败 → 不装配（move fail-closed，TUI 照常） }
+    行为不变）+ config `session.project_roots` 显式登记（policy 纯函数，
+    R7 恢复：ea82c9b 去 config 重构误删此腿致 e2e-move-changes 恒红）。
+    管理器初始化失败 → 不装配（move fail-closed，TUI 照常） }
   GM := NewGitManager;
   if GM.Initialize then
   begin
@@ -127,6 +130,9 @@ begin
     SetLength(LRoots, 0);
     AddRoot(GetCwd);
     AddRoot(ResolveProjectKeys(GM, GetCwd).IdentityRoot);
+    LRootsCfg := ResolveProjectRoots(TConfig(ACfgObj));
+    for LI := 0 to System.Length(LRootsCfg) - 1 do
+      AddRoot(LRootsCfg[LI]);
     Br.SetProjectRoots(GM, LRoots);
   end;
   Sess.OnPickerDelete := @Br.DeleteSessionById;   { 刀 62 两段式删除出口 }

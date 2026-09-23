@@ -24,6 +24,8 @@ uses
   code888.session;
 
 const
+  { K2.3: 有界 cap 与 kJobMaxJobs 同值 8 系有意同量级（锁守卫跨线程盒 vs
+    落轨淘汰表，语义不同不共享实现；分野见 TSteerBox/TInputQueue 头注）。 }
   kSteerMaxPending = 8;
 
 type
@@ -37,7 +39,10 @@ type
   end;
 
   { 锁守卫 steer 槽（单生产者多轮询假设下仍加锁：TUI 提交与 turn 取用
-    分属不同线程；满时丢最旧并计数，DroppedPending 可观测） }
+    分属不同线程；满时丢最旧并计数，DroppedPending 可观测）。
+    K2.3 分野：本盒跨线程锁守卫 + 审计事件落轨；TInputQueue 单线程环形
+    无锁 + inbox 落轨；jobs 落轨淘汰表。三者语义不同，不共享实现；
+    cap 同值 8 系有意同量级，parity 由门测钉住。 }
   TSteerBox = class
   private
     FMu: INativeMutex;

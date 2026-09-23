@@ -90,6 +90,10 @@ type
 
 { run_agent 输入键 `background` 严格判定（true 布尔方为后台；缺省/异型=前台） }
 function InputWantsBackground(const AInputJson: string): Boolean;
+{ K6.4 启动前校验（纯函数）：输入须为 JSON 对象 + `prompt` 非空串；
+  失败 AErr 具名（'not an object' / 'missing required field: prompt' /
+  'prompt must not be empty'），供 StartJob 先行拒绝（未建 team，无副作用）。 }
+function JobValidateInput(const AInputJson: string; out AErr: string): Boolean;
 { 后台回执 tool 结果文面（单源，turn 与测试共用） }
 function JobStartedText(const AId: string): string;
 
@@ -110,6 +114,33 @@ begin
     Exit;
   V := Doc.Root.ObjectGet('background');
   Result := V.IsValid and (V.Kind = jnkBool) and V.AsBool;
+end;
+
+function JobValidateInput(const AInputJson: string; out AErr: string): Boolean;
+var
+  Doc: IJsonDocument;
+  V: TJsonValue;
+begin
+  Result := False;
+  AErr := '';
+  if not (TryJsonParse(AInputJson, Doc) and Assigned(Doc)) or
+    not Doc.Root.IsObject then
+  begin
+    AErr := 'job input must be an object';
+    Exit;
+  end;
+  V := Doc.Root.ObjectGet('prompt');
+  if not V.IsValid or (V.Kind <> jnkString) then
+  begin
+    AErr := 'job missing required field: prompt';
+    Exit;
+  end;
+  if Trim(V.AsStr.ToString) = '' then
+  begin
+    AErr := 'job prompt must not be empty';
+    Exit;
+  end;
+  Result := True;
 end;
 
 function JobStartedText(const AId: string): string;
@@ -262,6 +293,9 @@ begin
   Result := False;
   AId := '';
   AErr := '';
+  { K6.4 校验先行：非法工作流在建 team 前拒绝（无 worker、无落轨） }
+  if not JobValidateInput(AInputJson, AErr) then
+    Exit(False);
   Team := TSubagentTeam.Create(FHost, FReg, 1);
   try
     SetLength(Inputs, 1);

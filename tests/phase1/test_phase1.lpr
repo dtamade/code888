@@ -31,6 +31,7 @@ uses
   code888.provider.fake,
   code888.runtime,
   code888.runtime.env,
+  code888.runtime.retry,
   code888.runtime.subagent,
   code888.runtime.queue,
   code888.hooks,
@@ -44,6 +45,7 @@ uses
   code888.workspace.restore,
   code888.cli,
   code888.tui.launch,
+  code888.tui.launch.policy,
   code888.version,
   code888.hooks.executor;
 
@@ -2181,6 +2183,41 @@ begin
   CheckEqual(Int64(64), Int64(ReadMax), 'read max len 64');
 end;
 
+{ R7：K93 config 显式登记根——真实 TOML 经 TConfig 直驱本函数（launch 装配同路） }
+procedure TestResolveProjectRoots;
+var
+  P: string;
+  C: TConfig;
+  R: TStringArray;
+begin
+  P := '/tmp/code888-cfg/roots.toml';
+  MkdirAll(PathDir(P), PermDirDefault);
+  WriteFileText(P,
+    '[session]' + #10 +
+    'project_roots = ["/tmp/k99-e2e-lab/main", "/tmp/k99-e2e-lab/wt"]' + #10,
+    PermDefault);
+  C := TConfig.Create(P);
+  try
+    R := ResolveProjectRoots(C);
+    CheckEqual(2, Length(R), 'two roots');
+    CheckEqual('/tmp/k99-e2e-lab/main', R[0], 'root0');
+    CheckEqual('/tmp/k99-e2e-lab/wt', R[1], 'root1');
+  finally
+    C.Free;
+  end;
+  { 缺键 → 空；nil → 空（launch 未传配置零回归） }
+  WriteFileText(P, '[session]' + #10 + 'foo = 1' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    R := ResolveProjectRoots(C);
+    CheckEqual(0, Length(R), 'missing key -> empty');
+  finally
+    C.Free;
+  end;
+  R := ResolveProjectRoots(nil);
+  CheckEqual(0, Length(R), 'nil -> empty');
+end;
+
 procedure TestCliParse;
 var
   Cmd: TCliCommand;
@@ -2512,7 +2549,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Names := ListTools;
-  CheckEqual(18, Length(Names), '18 tools');
+  CheckEqual(19, Length(Names), '19 tools (K6.9 image_generate)');
 
   Home := PathJoin2(GetTempDir, 'code888-rt-tools-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
   WKey := EncodeWorkspaceKey('/ws/rt');
@@ -10109,6 +10146,7 @@ begin
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
+  T.Test('tui launch project roots resolve (R7)', @TestResolveProjectRoots);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);

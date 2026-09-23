@@ -29,11 +29,19 @@ uses
   code888.tools.meta,
   code888.tools.planmode,
   code888.tools.search,
+  code888.tools.fuzzy,
+  code888.tools.graph,
+  code888.tools.mcp,
+  code888.tools.media,
+  code888.tools.memory,
+  code888.tools.registry,
   code888.tools.skill,
   code888.tools.question,
   code888.tools.patch,
   code888.tools.fetch,
+  code888.shared.jsonscalar,
   code888.workspace.git,
+  code888.session,
   code888.workspace.permission;
 
 var
@@ -1938,10 +1946,10 @@ begin
     TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT,
     TOOL_TODO, TOOL_PLAN, TOOL_GREP, TOOL_GLOB, TOOL_QUESTION,
     TOOL_APPLYPATCH, TOOL_LSP, TOOL_LSPDIAGNOSTICS, TOOL_PLAN_EXIT,
-    TOOL_SKILL, TOOL_FETCHURL);
+    TOOL_SKILL, TOOL_FETCHURL, TOOL_IMAGE_GENERATE);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '18 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '19 tools registered');
 
   for I := 0 to High(Expected) do
   begin
@@ -1951,7 +1959,7 @@ begin
 
   { ListToolSpecs 返回真实 spec }
   Specs := ListToolSpecs;
-  CheckEqual(Length(Expected), Length(Specs), '18 specs');
+  CheckEqual(Length(Expected), Length(Specs), '19 specs');
 
   { 验证 ReadFile spec 有正确权限类 }
   CheckTrue(FindToolSpec(TOOL_READFILE, Spec), 'find ReadFile spec');
@@ -2581,6 +2589,391 @@ begin
     CheckTrue(Pos('truncated', Text) > 0, 'marker present');
   finally
     CleanupTmpDir(Root);
+  end;
+end;
+
+{ ── K4.5：模糊检索独立单元 ──────────────────────────────────────────── }
+
+procedure TestFuzzyRecallSubsequence;
+var
+  Hits: array[0..15] of Integer;
+begin
+  CheckTrue(FuzzyMatch('abc', 'aXbYc', Hits), 'subsequence recalls');
+  CheckTrue((Hits[0] = 1) and (Hits[1] = 3) and (Hits[2] = 5), 'hit positions');
+  CheckTrue(FuzzyMatch('ABC', 'aXbYc', Hits), 'case-insensitive recall');
+  CheckTrue(FuzzyMatch('', 'anything', Hits), 'empty filter matches all');
+  CheckFalse(FuzzyMatch('abcd', 'abc', Hits), 'longer filter no match');
+  CheckFalse(FuzzyMatch('z', 'abc', Hits), 'absent char no match');
+end;
+
+procedure TestFuzzyScoreCompactFirst;
+var
+  H1: array[0..1] of Integer;
+  H2: array[0..1] of Integer;
+begin
+  H1[0] := 1; H1[1] := 2;
+  H2[0] := 1; H2[1] := 5;
+  CheckTrue(FuzzyScore(H1, 2, 6) < FuzzyScore(H2, 2, 6), 'compact wins');
+  CheckEqual(0, FuzzyScore(H1, 0, 6), 'zero hits zero score');
+end;
+
+procedure TestFuzzyIgnoreDotSegments;
+begin
+  CheckTrue(FuzzyIsIgnoredPath('.hidden/a.txt'), 'leading dot ignored');
+  CheckTrue(FuzzyIsIgnoredPath('sub/.git/x'), 'nested dot ignored');
+  CheckFalse(FuzzyIsIgnoredPath('sub/gamma.txt'), 'normal kept');
+  CheckFalse(FuzzyIsIgnoredPath(''), 'empty not ignored');
+end;
+
+procedure TestFuzzyFilterOrderIgnoreCap;
+var
+  Items, Out: TStringArray;
+begin
+  SetLength(Items, 5);
+  Items[0] := 'src/code888.tools.search.pas';
+  Items[1] := '.git/hidden.pas';
+  Items[2] := 'src/search.pas';
+  Items[3] := 'docs/search-notes.md';
+  Items[4] := 'src/sub/other.pas';
+  Out := FuzzyFilter('search', Items, 100);
+  CheckEqual(3, Length(Out), 'dot item dropped, non-matching dropped');
+  CheckEqual('src/search.pas', Out[0], 'compact match first');
+  Out := FuzzyFilter('search', Items, 1);
+  CheckEqual(1, Length(Out), 'cap respected');
+  CheckEqual('src/search.pas', Out[0], 'cap keeps best');
+  Out := FuzzyFilter('', Items, 100);
+  CheckEqual(4, Length(Out), 'empty filter keeps all non-ignored');
+end;
+
+procedure TestGraphNullExplicit;
+var
+  G: IGraphSearch;
+  Res: TStringArray;
+  Err: string;
+begin
+  G := NullGraphSearch;
+  CheckFalse(G.IsAvailable, 'null graph unavailable');
+  CheckFalse(G.Search('sym', Res, Err), 'null search returns false');
+  CheckEqual(0, Length(Res), 'no fabricated results');
+  CheckTrue(Pos('successor', Err) > 0, 'successor guidance present');
+end;
+
+{ ── K6.1：MCP 最小客户端 ───────────────────────────────────────────── }
+
+function K61Def(const AName: string): TMcpServerDef;
+begin
+  Result.Name := AName;
+  Result.Command := 'mcp-' + AName;
+  Result.Url := '';
+  Result.State := mssUnknown;
+end;
+
+function K61ElicitEcho(const AReq: TMcpElicitRequest): TMcpElicitResult;
+begin
+  Result.Value := 'v:' + AReq.Key;
+  Result.Cancelled := False;
+end;
+
+procedure TestMcpServerLifecycle;
+var
+  D: TMcpServerDef;
+  Ss: TMcpServerDefArray;
+begin
+  McpClear;
+  try
+    CheckTrue(McpServerState('nope') = mssUnknown, 'unknown server');
+    CheckFalse(McpMarkServer('nope', mssAlive), 'mark unknown false');
+    D := K61Def('alpha');
+    CheckTrue(McpRegisterServer(D), 'register ok');
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'reregister overwrites');
+    CheckTrue(McpServerState('alpha') = mssAlive, 'alive read back');
+    CheckTrue(McpMarkServer('alpha', mssDead), 'mark dead');
+    CheckTrue(McpServerState('alpha') = mssDead, 'dead read back');
+    Ss := McpListServers;
+    CheckEqual(1, Length(Ss), 'one server');
+    CheckEqual('alpha', Ss[0].Name, 'name kept');
+    D.Name := '';
+    CheckFalse(McpRegisterServer(D), 'empty name refused');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpPrompts;
+var
+  P: TMcpPromptEntryArray;
+begin
+  McpClear;
+  try
+    CheckEqual(0, Length(McpListPrompts), 'empty store nil');
+    CheckFalse(McpRegisterPrompt('', 'p', 'd'), 'empty server refused');
+    CheckFalse(McpRegisterPrompt('s', '', 'd'), 'empty name refused');
+    CheckTrue(McpRegisterServer(K61Def('s1')), 'server');
+    CheckTrue(McpRegisterPrompt('s1', 'deploy', 'ship it'), 'prompt in');
+    CheckTrue(McpRegisterPrompt('s1', 'deploy', 'ship it v2'), 'overwrite');
+    P := McpListPrompts;
+    CheckEqual(1, Length(P), 'one prompt');
+    CheckEqual('deploy', P[0].Name, 'prompt name');
+    CheckEqual('ship it v2', P[0].Description, 'prompt desc updated');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpElicitFailClosed;
+var
+  R: TMcpElicitResult;
+begin
+  McpSetElicitHandler(nil);
+  R := McpElicit('s', 'k', 'prompt?');
+  CheckTrue(R.Cancelled, 'no handler cancels');
+  CheckEqual('', R.Value, 'cancelled empty value');
+  R := McpElicit('s', '', 'prompt?');
+  CheckTrue(R.Cancelled, 'empty key cancels even without handler');
+  McpSetElicitHandler(@K61ElicitEcho);
+  try
+    R := McpElicit('s', 'token', 'prompt?');
+    CheckFalse(R.Cancelled, 'handler answers');
+    CheckEqual('v:token', R.Value, 'handler value');
+  finally
+    McpSetElicitHandler(nil);
+  end;
+end;
+
+procedure TestMcpAuthHeader;
+var
+  A: TMcpAuth;
+begin
+  A.Scheme := '';
+  A.Token := 't';
+  CheckEqual('', McpAuthHeader(A), 'no scheme empty');
+  A.Scheme := 'bearer';
+  A.Token := '';
+  CheckEqual('', McpAuthHeader(A), 'empty token empty');
+  A.Token := 'sekret';
+  CheckEqual('Bearer sekret', McpAuthHeader(A), 'bearer header');
+  A.Scheme := 'Basic';
+  CheckEqual('', McpAuthHeader(A), 'non-bearer refused');
+end;
+
+function K61StubInvoke(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+begin
+  AResult := Default(TToolResult);
+  AResult.Ok := True;
+  Result := True;
+end;
+
+procedure TestRegistryMeta;
+var
+  T: string;
+  V: string;
+  P: Boolean;
+  Reg: TToolRegistry;
+  Spec: TToolSpec;
+begin
+  Reg := CreateToolRegistry;
+  try
+    CheckFalse(Reg.GetMeta('nope', T, V, P), 'unknown false');
+    CheckEqual('', T, 'unknown taxonomy empty');
+    CheckFalse(Reg.SetMeta('nope', 'fs', '1.0', True), 'set unknown false');
+    CheckTrue(Reg.RegisterCap('m', 'd', TOwnedJson('{}'), pcRead, seNone,
+      @K61StubInvoke, DefaultToolCapabilities), 'registered');
+    CheckTrue(Reg.GetMeta('m', T, V, P), 'registered readable');
+    CheckEqual('', T, 'taxonomy defaults empty');
+    CheckEqual('', V, 'version defaults empty');
+    CheckFalse(P, 'persisted defaults false');
+    CheckTrue(Reg.SetMeta('m', 'search', '2.0', True), 'meta set');
+    CheckTrue(Reg.GetMeta('m', T, V, P), 'meta read');
+    CheckEqual('search', T, 'taxonomy kept');
+    CheckEqual('2.0', V, 'version kept');
+    CheckTrue(P, 'persisted kept');
+    CheckTrue(Reg.FindSpec('m', Spec), 'existing signature intact');
+    CheckEqual('m', Spec.Name, 'spec name intact');
+  finally
+    FreeToolRegistry(Reg);
+  end;
+end;
+
+{ ── K6.9：多媒体生成网关 ───────────────────────────────────────────── }
+
+function K69Run(const AJson: string; out AText: string; out AOk: Boolean): Boolean;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  TryJsonParse(AJson, Doc);
+  CheckTrue(Assigned(Doc), 'media input parses');
+  Result := ToolImageGenerate(Ctx, Doc.Root, Res);
+  AOk := Res.Ok;
+  AText := string(Res.Error) + string(Res.Text);
+end;
+
+procedure TestMediaSchema;
+var
+  Text: string;
+  Ok: Boolean;
+begin
+  CheckFalse(K69Run('{"size":"1024x1024"}', Text, Ok), 'prompt required');
+  CheckTrue(Pos('prompt', Text) > 0, 'prompt named');
+  CheckFalse(K69Run('{"prompt":"a cat","size":"9x9"}', Text, Ok), 'size enum');
+  CheckTrue(Pos('size', Text) > 0, 'size named');
+  CheckFalse(K69Run('{"prompt":"a cat","count":9}', Text, Ok), 'count cap');
+  CheckTrue(Pos('count', Text) > 0, 'count named');
+  CheckFalse(K69Run('{"prompt":"a cat","kind":"voice"}', Text, Ok),
+    'voice refused');
+  CheckTrue(Pos('successor', Text) > 0, 'voice successor named');
+end;
+
+procedure TestMediaFailClosed;
+var
+  Text: string;
+  Ok: Boolean;
+begin
+  CheckFalse(K69Run('{"prompt":"a cat on a mat"}', Text, Ok),
+    'unconfigured fail-closed');
+  CheckTrue(Pos('not configured', Text) > 0, 'named refusal');
+  CheckTrue(Pos('1024x1024', Text) > 0, 'validated size echoed');
+  CheckFalse(Ok, 'result not ok');
+end;
+
+procedure TestMediaRegistered;
+var
+  Spec: TToolSpec;
+begin
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  CheckTrue(FindToolSpec(TOOL_IMAGE_GENERATE, Spec), 'gateway registered');
+  CheckEqual(Ord(pcNet), Ord(Spec.Class_), 'pcNet verdict');
+  CheckTrue(Assigned(FindTool(TOOL_IMAGE_GENERATE)), 'invoke bound');
+  ClearTools;
+end;
+
+procedure TestMemoryDefaultOff;
+var
+  Store: TMemChunkArray;
+  Hits: TMemChunkArray;
+  D: TMemDecision;
+begin
+  Store := nil;
+  MemSetEnabled(False);
+  CheckFalse(MemEnabled, 'default off');
+  CheckFalse(MemRemember(Store, 'hello'), 'remember noop when off');
+  CheckEqual(0, Length(Store), 'nothing stored');
+  CheckEqual(0, Length(MemSearch(Store, 'hello', 10)), 'search empty');
+  Hits := nil;
+  D := MemCarryover(Store, 'hello', 10);
+  CheckEqual(0, Length(D.ChunkIds), 'no decision ids');
+  CheckEqual('', D.Text, 'no carryover text');
+end;
+
+procedure TestMemoryChunk;
+var
+  P: TStringArray;
+  Long: string;
+  I: Integer;
+begin
+  P := MemChunkText('');
+  CheckEqual(0, Length(P), 'empty nil');
+  P := MemChunkText('one para');
+  CheckEqual(1, Length(P), 'single chunk');
+  CheckEqual('one para', P[0], 'chunk text');
+  P := MemChunkText('first' + #10#10 + 'second');
+  CheckEqual(2, Length(P), 'blank line splits');
+  Long := '';
+  for I := 1 to 1200 do
+    Long := Long + 'x';
+  P := MemChunkText(Long);
+  CheckEqual(3, Length(P), 'long splits by cap');
+  CheckEqual(500, Length(P[0]), 'cap length');
+end;
+
+procedure TestMemoryRecallLoop;
+var
+  Store: TMemChunkArray;
+  Hits: TMemChunkArray;
+  D: TMemDecision;
+begin
+  Store := nil;
+  MemSetEnabled(True);
+  try
+    CheckTrue(MemRemember(Store, 'deploy uses blue-green strategy'), 'remember');
+    CheckTrue(MemRemember(Store, 'unrelated lunch menu'), 'remember two');
+    CheckEqual(2, Length(Store), 'two chunks');
+    CheckTrue(Store[0].Id <> Store[1].Id, 'stable distinct ids');
+    Hits := MemSearch(Store, 'BLUE-green', 10);
+    CheckEqual(1, Length(Hits), 'case-insensitive recall');
+    CheckEqual(Store[0].Id, Hits[0].Id, 'right chunk');
+    Hits := MemSearch(Store, 'no-such-thing', 10);
+    CheckEqual(0, Length(Hits), 'miss empty');
+    D := MemCarryover(Store, 'deploy', 10);
+    CheckEqual(1, Length(D.ChunkIds), 'one decision id');
+    CheckEqual(Store[0].Id, D.ChunkIds[0], 'decision carries id');
+    CheckTrue(Pos('recall:deploy', D.Reason) > 0, 'reason explains');
+    CheckTrue(Pos('blue-green', D.Text) > 0, 'carryover carries text');
+  finally
+    MemSetEnabled(False);
+  end;
+end;
+
+procedure TestMemoryPersistVersioned;
+var
+  Store, Back: TMemChunkArray;
+  Base: string;
+begin
+  Store := nil;
+  Base := MakeTmpDir + '/mem';
+  MemSetEnabled(True);
+  try
+    CheckTrue(MemRemember(Store, 'persist me'), 'remember');
+    CheckTrue(MemSave(Base, Store), 'save versioned');
+    CheckTrue(MemLoad(Base, Back), 'load versioned');
+    CheckEqual(1, Length(Back), 'one chunk back');
+    CheckEqual(Store[0].Id, Back[0].Id, 'id stable');
+    CheckEqual('persist me', Back[0].Text, 'text stable');
+    CheckFalse(MemSave('', Store), 'empty base refused');
+    CheckTrue(MemLoad('/nonexistent-k62-zz', Back), 'missing file first-run');
+    CheckEqual(0, Length(Back), 'first-run empty store');
+    WriteFileText(PathJoin(PathJoin(Base, 'v1'), 'chunks.json'), 'garbage{{{');
+    CheckFalse(MemLoad(Base, Back), 'corrupt file false');
+  finally
+    MemSetEnabled(False);
+    CleanupTmpDir(Base);
+  end;
+end;
+
+procedure TestMemoryDecisionOnTrack;
+var
+  Store: TMemChunkArray;
+  D: TMemDecision;
+  Ev: TEvent;
+  Sess: TSession;
+  Got: TEvent;
+begin
+  Store := nil;
+  MemSetEnabled(True);
+  try
+    CheckTrue(MemRemember(Store, 'track this decision'), 'remember');
+    D := MemCarryover(Store, 'track', 10);
+    CheckTrue(Length(D.ChunkIds) = 1, 'decision made');
+    Ev := MemDecisionEvent('ev-1', '2026-09-23T00:00:00Z', D);
+    CheckEqual(EK_MEMORY_RECALLED, Ev.Kind, 'decision kind');
+    CheckTrue(IsStableEventKind(Ev.Kind), 'kind is stable per protocol');
+    Sess := TSession.Create('sess-k62');
+    try
+      Sess.AppendEvent(Ev);
+      CheckEqual(1, Sess.EventCount, 'one event on track');
+      Got := Sess.GetEvent(0);
+      CheckEqual(EK_MEMORY_RECALLED, Got.Kind, 'track carries decision');
+      CheckTrue(Pos('mem-', string(Got.Payload)) > 0, 'payload carries ids');
+    finally
+      Sess.Free;
+    end;
+  finally
+    MemSetEnabled(False);
   end;
 end;
 
@@ -3521,6 +3914,42 @@ begin
   CheckTrue(BwrapAvailable, 'PATH restored, bwrap still available');
 end;
 
+{ K2.1: JSON 标量单源等价（4 旧名语义：串/整/布尔缺字段坏类型 → 默认；文本入口） }
+procedure TestK21JsonScalarSingleSource;
+var
+  Doc: IJsonDocument;
+  V: TJsonValue;
+  S: string;
+  Ok: Boolean;
+  N: Int64;
+  B: Boolean;
+begin
+  TryJsonParse('{"s":"x","n":7,"b":true,"w":"not-int"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  V := Doc.Root;
+  CheckEqual('x', JsonScalarStr(V, 's', 'd'), 'str hit');
+  CheckEqual('d', JsonScalarStr(V, 'missing', 'd'), 'str default');
+  CheckEqual('d', JsonScalarStr(V, 'n', 'd'), 'str wrong kind');
+  CheckEqual(Int64(7), JsonScalarInt(V, 'n', 0), 'int hit');
+  CheckEqual(Int64(9), JsonScalarInt(V, 'missing', 9), 'int default');
+  CheckEqual(Int64(9), JsonScalarInt(V, 'w', 9), 'int wrong kind');
+  CheckTrue(JsonScalarBool(V, 'b', False), 'bool hit');
+  CheckFalse(JsonScalarBool(V, 'missing', False), 'bool default');
+  CheckTrue(JsonScalarBool(V, 's', True), 'bool wrong kind default');
+  Ok := TryJsonScalarStr('{"k":"v"}', 'k', S);
+  CheckTrue(Ok and (S = 'v'), 'text hit');
+  CheckFalse(TryJsonScalarStr('not json', 'k', S), 'text bad json');
+  CheckFalse(TryJsonScalarStr('{"k":1}', 'k', S), 'text wrong kind');
+  CheckFalse(TryJsonScalarStr('', 'k', S), 'text empty');
+  { 旧名一行转发：行为与单源一致 }
+  CheckEqual(JsonScalarStr(V, 's', 'd'), StrField(V, 's', 'd'), 'StrField parity');
+  CheckEqual('', GetStrField(V, 'missing'), 'GetStrField default');
+  CheckEqual(JsonScalarInt(V, 'n', 0), NumField(V, 'n', 0), 'NumField parity');
+  N := NumField(V, 'n', 0);
+  B := BoolField(V, 'b', False);
+  CheckTrue((N = 7) and B, 'fetch/search helpers parity');
+end;
+
 procedure TestK3FetchRegistered;
 var
   Spec: TToolSpec;
@@ -3746,6 +4175,68 @@ begin
   CheckTrue(ParseSkillFile('---'#10'name: bare'#10'---'#10'Body only.'#10, N, D, B), 'desc optional');
   CheckEqual('', D, 'desc defaults empty');
   CheckEqual('Body only.'#10, B, 'body kept');
+end;
+
+{ ── K6.5：Agent 可移植定义 + checksum 缓存 ───────────────────────────── }
+
+procedure TestAgentParse;
+var
+  D: TAgentDef;
+begin
+  CheckTrue(ParseAgentFile('---'#10'name: reviewer'#10'model: opus'#10'tools: Read, Grep'#10'---'#10#10'Be strict.'#10, D), 'parses');
+  CheckEqual('reviewer', D.Name, 'name');
+  CheckEqual('opus', D.Model, 'model');
+  CheckEqual(2, Length(D.Tools), 'two tools');
+  CheckEqual('Read', D.Tools[0], 'tool trimmed');
+  CheckEqual('Grep', D.Tools[1], 'tool two');
+  CheckTrue(D.Checksum <> '', 'checksum filled');
+  CheckTrue(ParseAgentFile('---'#10'name: bare'#10'---'#10'Body.'#10, D), 'model/tools optional');
+  CheckEqual('', D.Model, 'model defaults empty');
+  CheckEqual(0, Length(D.Tools), 'tools default empty');
+  CheckFalse(ParseAgentFile('---'#10'model: x'#10'---'#10'body'#10, D), 'name required');
+  CheckFalse(ParseAgentFile('no frontmatter', D), 'frontmatter required');
+end;
+
+procedure WriteAgentFile(const ARoot, AName, AText: string);
+begin
+  MkdirAll(PathJoin(ARoot, AName), PermDirDefault);
+  WriteFileText(PathJoin(PathJoin(ARoot, AName), SKILL_FILE), AText,
+    PermDefault);
+end;
+
+procedure TestAgentLoadCache;
+var
+  R: string;
+  Ms: TSkillMetaArray;
+  A, B: TAgentDef;
+  Err: string;
+begin
+  R := MakeTmpDir + '-k65-' + IntToStr(GetTickCount64);
+  MkdirAll(R, PermDirDefault);
+  WriteAgentFile(PathJoin(R, '.code888/skills'), 'reviewer',
+    '---'#10'name: reviewer'#10'model: opus'#10'tools: Read, Grep'#10'---'#10#10'Be strict.'#10);
+  Ms := DiscoverSkills(R, '');
+  AgentCacheClear;
+  try
+    CheckTrue(LoadAgentBody(Ms, 'reviewer', A, Err), 'load ok: ' + Err);
+    CheckEqual('reviewer', A.Name, 'name carried');
+    CheckEqual('opus', A.Model, 'model carried');
+    CheckEqual(2, Length(A.Tools), 'tools carried');
+    CheckTrue(A.Checksum <> '', 'checksum carried');
+    CheckEqual(0, AgentCacheHits, 'first load parses');
+    CheckEqual(1, AgentCacheParses, 'one parse');
+    { 双宿主一致：TUI 与 headless 经同一装配入口（Find+Load），结果同值 }
+    CheckTrue(LoadAgentBody(Ms, 'reviewer', B, Err), 'second load ok');
+    CheckEqual(1, AgentCacheHits, 'cache hit');
+    CheckEqual(1, AgentCacheParses, 'zero reparse on hit');
+    CheckEqual(A.Checksum, B.Checksum, 'dual-host same checksum');
+    CheckEqual(A.Body, B.Body, 'dual-host same body');
+    CheckEqual(A.Model, B.Model, 'dual-host same model');
+    CheckFalse(LoadAgentBody(Ms, 'ghost', B, Err), 'unknown false');
+    CheckTrue(Pos('unknown agent', Err) > 0, 'named error');
+  finally
+    AgentCacheClear;
+  end;
 end;
 
 procedure WriteSkillFile(const ARoot, AName, ADesc, ABody: string);
@@ -4196,6 +4687,24 @@ begin
   T.Test('glob recursive pattern', @TestGlobBasic);
   T.Test('glob no match succeeds empty', @TestGlobNoMatch);
   T.Test('glob max results truncates', @TestGlobMaxResults);
+  T.Test('K4.5 fuzzy subsequence recall', @TestFuzzyRecallSubsequence);
+  T.Test('K4.5 fuzzy compact scores first', @TestFuzzyScoreCompactFirst);
+  T.Test('K4.5 fuzzy ignores dot segments', @TestFuzzyIgnoreDotSegments);
+  T.Test('K4.5 fuzzy filter order ignore cap', @TestFuzzyFilterOrderIgnoreCap);
+  T.Test('K4.5 graph null explicit', @TestGraphNullExplicit);
+  T.Test('K6.1 mcp server lifecycle', @TestMcpServerLifecycle);
+  T.Test('K6.1 mcp prompts', @TestMcpPrompts);
+  T.Test('K6.1 mcp elicit fail-closed', @TestMcpElicitFailClosed);
+  T.Test('K6.1 mcp auth header', @TestMcpAuthHeader);
+  T.Test('K6.1 registry meta', @TestRegistryMeta);
+  T.Test('K6.9 media schema', @TestMediaSchema);
+  T.Test('K6.9 media fail-closed', @TestMediaFailClosed);
+  T.Test('K6.9 media registered', @TestMediaRegistered);
+  T.Test('K6.2 memory default off', @TestMemoryDefaultOff);
+  T.Test('K6.2 memory chunk', @TestMemoryChunk);
+  T.Test('K6.2 memory recall loop', @TestMemoryRecallLoop);
+  T.Test('K6.2 memory persist versioned', @TestMemoryPersistVersioned);
+  T.Test('K6.2 memory decision on track', @TestMemoryDecisionOnTrack);
 
   { Wave 1 刀 3：反问工具 Question }
   T.Test('question single select roundtrip', @TestQuestionSingle);
@@ -4247,6 +4756,8 @@ begin
   T.Test('plan mode gate', @TestPlanModeGate);
   T.Test('skill parse ok', @TestSkillParseOk);
   T.Test('skill parse shapes', @TestSkillParseShapes);
+  T.Test('K6.5 agent parse', @TestAgentParse);
+  T.Test('K6.5 agent load cache dual-host', @TestAgentLoadCache);
   T.Test('skill discover', @TestSkillDiscover);
   T.Test('skill discover dedup', @TestSkillDiscoverDedup);
   T.Test('skill tool ok', @TestSkillToolOk);
@@ -4283,6 +4794,7 @@ begin
   T.Test('K3 fetch full-access bypass', @TestK3FetchFullAccessBypass);
   T.Test('K3 fetch configured caps', @TestK3FetchConfiguredCaps);
   T.Test('K4 sandbox unavailable refuses', @TestK4SandboxUnavailableRefuses);
+  T.Test('K2.1 jsonscalar single source', @TestK21JsonScalarSingleSource);
   T.Test('K3 fetch preregistered spec', @TestK3FetchRegistered);
 
   if not T.Run then

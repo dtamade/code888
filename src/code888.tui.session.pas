@@ -36,7 +36,7 @@ uses
   nextpas.core.tui.widget.scrollbar,
   code888.session,
   code888.tui.theme,
-  code888.tui.scrollback,
+  code888.tui.scrollback.model,
   code888.tui.scrollback.types,
   code888.tui.selection,
   code888.tui.slash,
@@ -1603,6 +1603,35 @@ begin
   Result := FPicker.Metas[FPicker.Filtered[FState.Recent.Sel]].Id;
 end;
 
+{ K4.4 压缩段显示侧推导（调用方薄装配）：复用 EK_META_COMPACTED 决策事件——
+  无压缩决策即 0（不打扰）；有则数 = 日志追加消息 − 快照现存（钳零）。
+  tui 不解析 payload JSON（分层：JSON 归 session/protocol）；回滚混入时轻微
+  高估，见 Plan K4.4 事实修正。O(事件数)，预览已全量加载会话，零新增 IO。 }
+function TuiPreviewCompactedTotal(S: TSession;
+  const Snap: TSessionSnapshot): Integer;
+var
+  I, LAppended: Integer;
+  LHasCompact: Boolean;
+begin
+  Result := 0;
+  if S = nil then
+    Exit;
+  LAppended := 0;
+  LHasCompact := False;
+  for I := 0 to S.EventCount - 1 do
+  begin
+    if S.GetEvent(I).Kind = EK_MESSAGE_APPENDED then
+      Inc(LAppended)
+    else if S.GetEvent(I).Kind = EK_META_COMPACTED then
+      LHasCompact := True;
+  end;
+  if not LHasCompact then
+    Exit;
+  Result := LAppended - Snap.MessageCount;
+  if Result < 0 then
+    Result := 0;
+end;
+
 procedure TuiSession.RefreshTranscriptPreview;
 var
   Id: string;
@@ -1624,7 +1653,8 @@ begin
   try
     try
       Snap := S.SnapshotOf('preview');
-      FPicker.PreviewLines := SessionViewReviewTranscript(Snap.Messages, 6);
+      FPicker.PreviewLines := SessionViewReviewTranscriptEx(Snap.Messages, 6,
+        TuiPreviewCompactedTotal(S, Snap));
     except
       SetLength(FPicker.PreviewLines, 0);
     end;

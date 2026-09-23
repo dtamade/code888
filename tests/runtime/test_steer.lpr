@@ -25,6 +25,7 @@ uses
   code888.runtime,
   code888.runtime.budget,
   code888.runtime.cluster,
+  code888.runtime.queue,
   code888.runtime.jobs,
   code888.runtime.state,
   code888.runtime.steer,
@@ -626,6 +627,42 @@ begin
   CheckTrue(Rejected, 'nil subhost rejected');
 end;
 
+{ K2.3 分野 parity：steer 盒 / queue / jobs 三有界语义各守其位；
+  cap 同值 8 系有意同量级（锁守卫跨线程盒 vs 无锁环形 vs 落轨淘汰表，不共享实现） }
+procedure TestK23BoundedParity;
+var
+  Box: TSteerBox;
+  Q: TInputQueue;
+  Item: TSteerItem;
+  QItem: TQueuedInput;
+  I: Integer;
+begin
+  CheckEqual(Int64(8), Int64(kSteerMaxPending), 'steer cap pinned');
+  CheckEqual(Int64(8), Int64(kJobMaxJobs), 'jobs cap pinned');
+  Box := TSteerBox.Create;
+  Q := TInputQueue.Create;
+  try
+    for I := 1 to kSteerMaxPending + 1 do
+      Box.Submit(MakeSteerItem('s' + IntToStr(I), 't', stCurrent));
+    CheckEqual(Int64(kSteerMaxPending), Int64(Box.PendingCount), 'steer capped not grown');
+    CheckEqual(Int64(1), Int64(Box.DroppedCount), 'steer drops oldest countable');
+    CheckTrue(Box.TakePending(Item), 'steer fifo take');
+    CheckEqual('s2', Item.Id, 'steer oldest dropped');
+    QItem := Default(TQueuedInput);
+    for I := 1 to 9 do
+    begin
+      QItem.QueueId := 'q' + IntToStr(I);
+      Q.Enqueue(QItem);
+    end;
+    CheckEqual(Int64(9), Int64(Q.Count), 'queue unbounded grows');
+    CheckTrue(Q.DequeueHead(QItem), 'queue fifo take');
+    CheckEqual('q1', QItem.QueueId, 'queue fifo order');
+  finally
+    Q.Free;
+    Box.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -637,6 +674,7 @@ begin
   T.Test('mid-turn redirect re-infers', @TestMidTurnRedirect);
   T.Test('cancel preserves steer', @TestCancelPreserves);
   T.Test('K2 host small interfaces', @TestK2HostSmallInterfaces);
+  T.Test('K2.3 bounded parity', @TestK23BoundedParity);
   if not T.Run then
     Halt(1);
 end.

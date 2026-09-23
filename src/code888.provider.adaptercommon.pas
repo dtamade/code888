@@ -23,7 +23,91 @@ uses
 type
   TStreamDeltaArray = code888.provider.TStreamDeltaArray;
 
-  { SSE 活流 mapper 抽象：三适配器单引擎共用泵契约 }
+  { K3.1 兼容适配器装配基座：key/env/baseURL/model/options/transport/scripted/
+  流重试泵参数单份实现。三家（openai/anthropic/responses）继承本基座，
+  仅留 URL/BuildOutbound/ChatCompletion(Opts)/GetModels 协议差异。
+  采样 extras 经虚方法分区：openai/responses 挂 seed/penalties，
+  anthropic 挂 top_k + max_tokens 默认钳制（EffectiveOptions 模板内聚）。 }
+TCompatAdapterBase = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts)
+protected
+  FAPIKey: string;
+  { B8：key 来源 env 名（装配层写入；空 = 无刷新源） }
+  FKeyEnvName: string;
+  FBaseURL: string;
+  FModel: string;
+  FStream: Boolean;
+  FTemperature: Double;
+  FMaxTokens: Integer;
+  FToolChoice: TToolChoice;
+  FTopP: Double;
+  FStop: TStopSequences;
+  FTransport: ILLMTransport;
+  FLastRequestJSON: string;
+  FLastRequest: TLLMHttpRequest;
+  { K70 活流头前重试预算与退避基准（默认 2 次 / 500ms，锚 AI SDK 默认） }
+  FMaxStreamRetries: Integer;
+  FStreamRetryBaseMs: Int64;
+  { 采样 extras 分区：子类覆写挂协议差异（openai/responses seed+penalties；
+    anthropic top_k；默认空实现）。 }
+  procedure ApplySamplingExtras(const Options: TCompletionOptions); virtual;
+  procedure EmergeSamplingExtras(var Eff: TCompletionOptions); virtual;
+  { MaxTokens 默认钳制分区：anthropic 覆写钳自家 CDefaultMaxTokens；默认直通。 }
+  function ClampMaxTokens(AMax: Integer): Integer; virtual;
+  { SetCompletionOptions MaxTokens 赋值分区：默认无条件经 Clamp 落值
+    （openai/responses 语义）；anthropic 覆写为 >0 才赋值（旧语义逐字保留）。 }
+  procedure AssignCompletionMaxTokens(AMax: Integer); virtual;
+  { SetScriptedResponse content-type 分区：默认按 FStream 切换 event-stream/json；
+    responses 覆写恒 json。 }
+  function ScriptedContentType: string; virtual;
+  { B8：终态错误单源抛出（401 点名 key env） }
+  procedure RaiseStatusError(AStatus: Integer; const ABody: string;
+    AHintMs: Int64);
+  { 装配初值单源：AInitMaxTokens 由子类传入自家默认值（openai/responses 传 0，
+    anthropic 传自家 CDefaultMaxTokens），基座不硬编码他家常量。 }
+  procedure InitAssembly(const AModel, ABaseURL: string; AInitMaxTokens: Integer);
+public
+  procedure SetAPIKey(const Key: string);
+  function APIKey: string;
+  procedure SetKeyEnvName(const AName: string);
+  function RefreshAPIKey: Boolean;
+  procedure SetBaseURL(const URL: string);
+  procedure SetModel(const AModel: string);
+  procedure SetStream(AStream: Boolean);
+  procedure SetTemperature(ATemp: Double);
+  procedure SetMaxTokens(AMax: Integer);
+  procedure SetToolChoice(const AChoice: TToolChoice);
+  procedure SetTopP(ATopP: Double);
+  procedure SetStop(const AStop: TStopSequences);
+  procedure SetCompletionOptions(const Options: TCompletionOptions);
+  function EffectiveOptions(const Options: TCompletionOptions): TCompletionOptions;
+  procedure SetTransport(const ATransport: ILLMTransport);
+  { K70 活流头前重试策略：AMaxRetries=额外尝试次数（0=关闭），
+    ABaseMs=指数退避基准。仅作用于 OpenSSE 发起失败与可重试状态码
+    （429/5xx）；进入泵后的头后中断绝不重试（K69 语义） }
+  procedure SetStreamRetryPolicy(AMaxRetries: Integer; ABaseMs: Int64);
+  { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
+  procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
+  procedure ClearScriptedResponse;
+  function ChatCompletion(const Messages: array of TMessage;
+    const Tools: array of TToolSpec): ILLMCompletion;
+  function ChatCompletionOpts(const Messages: array of TMessage;
+    const Tools: array of TToolSpec;
+    const Options: TCompletionOptions): ILLMCompletion; virtual; abstract;
+  function GetModels: specialize TArray<TLLMModel>; virtual; abstract;
+  property LastRequestJSON: string read FLastRequestJSON;
+  property LastRequest: TLLMHttpRequest read FLastRequest;
+  property BaseURL: string read FBaseURL;
+  property Model: string read FModel;
+  property Stream: Boolean read FStream;
+  property Temperature: Double read FTemperature;
+  property MaxTokens: Integer read FMaxTokens;
+  property ToolChoice: TToolChoice read FToolChoice;
+  property TopP: Double read FTopP;
+  property Stop: TStopSequences read FStop;
+  property Transport: ILLMTransport read FTransport;
+end;
+
+{ SSE 活流 mapper 抽象：三适配器单引擎共用泵契约 }
   TSSEDeltaMapperBase = class
   public
     function Handle(const APayload: string): Boolean; virtual; abstract;
@@ -446,6 +530,197 @@ begin
   FCancelled := True;
   FFinished := True;
   FReader := nil;
+end;
+
+{ ── K3.1 TCompatAdapterBase 装配面单源 ─────────────────────────────── }
+
+procedure TCompatAdapterBase.ApplySamplingExtras(
+  const Options: TCompletionOptions);
+begin
+end;
+
+procedure TCompatAdapterBase.EmergeSamplingExtras(var Eff: TCompletionOptions);
+begin
+end;
+
+function TCompatAdapterBase.ClampMaxTokens(AMax: Integer): Integer;
+begin
+  Result := AMax;
+end;
+
+procedure TCompatAdapterBase.AssignCompletionMaxTokens(AMax: Integer);
+begin
+  FMaxTokens := ClampMaxTokens(AMax);
+end;
+
+function TCompatAdapterBase.ScriptedContentType: string;
+begin
+  if FStream then
+    Result := 'text/event-stream'
+  else
+    Result := 'application/json';
+end;
+
+procedure TCompatAdapterBase.InitAssembly(const AModel, ABaseURL: string;
+  AInitMaxTokens: Integer);
+begin
+  FModel := AModel;
+  FBaseURL := ABaseURL;
+  FStream := False;
+  FTemperature := CTempUnset;
+  FMaxTokens := AInitMaxTokens;
+  FToolChoice := UnsetToolChoice;
+  FTopP := CTopPUnset;
+  FStop := nil;
+  FTransport := nil;
+  FMaxStreamRetries := 2;
+  FStreamRetryBaseMs := 500;
+  FAPIKey := '';
+  FKeyEnvName := '';
+  FLastRequestJSON := '';
+  FLastRequest := EmptyLLMRequest;
+end;
+
+procedure TCompatAdapterBase.SetAPIKey(const Key: string);
+begin
+  FAPIKey := Key;
+end;
+
+function TCompatAdapterBase.APIKey: string;
+begin
+  Result := FAPIKey;
+end;
+
+procedure TCompatAdapterBase.SetKeyEnvName(const AName: string);
+begin
+  FKeyEnvName := AName;
+end;
+
+function TCompatAdapterBase.RefreshAPIKey: Boolean;
+var
+  LNew: string;
+begin
+  Result := TryRefreshAPIKey(FKeyEnvName, FAPIKey, LNew);
+  if Result then
+    FAPIKey := LNew;
+end;
+
+procedure TCompatAdapterBase.RaiseStatusError(AStatus: Integer;
+  const ABody: string; AHintMs: Int64);
+var
+  LE: ELLMError;
+begin
+  LE := MapHttpStatusToLLMError(AStatus, ABody, AHintMs);
+  if (AStatus = 401) and (FKeyEnvName <> '') then
+    LE.Message := LE.Message + ' (check ' + FKeyEnvName + ')';
+  raise LE;
+end;
+
+procedure TCompatAdapterBase.SetBaseURL(const URL: string);
+begin
+  FBaseURL := URL;
+end;
+
+procedure TCompatAdapterBase.SetModel(const AModel: string);
+begin
+  FModel := AModel;
+end;
+
+procedure TCompatAdapterBase.SetStream(AStream: Boolean);
+begin
+  FStream := AStream;
+end;
+
+procedure TCompatAdapterBase.SetTemperature(ATemp: Double);
+begin
+  FTemperature := ATemp;
+end;
+
+procedure TCompatAdapterBase.SetMaxTokens(AMax: Integer);
+begin
+  FMaxTokens := ClampMaxTokens(AMax);
+end;
+
+procedure TCompatAdapterBase.SetToolChoice(const AChoice: TToolChoice);
+begin
+  FToolChoice := AChoice;
+end;
+
+procedure TCompatAdapterBase.SetTopP(ATopP: Double);
+begin
+  FTopP := ATopP;
+end;
+
+procedure TCompatAdapterBase.SetStop(const AStop: TStopSequences);
+begin
+  FStop := AStop;
+end;
+
+procedure TCompatAdapterBase.SetCompletionOptions(const Options: TCompletionOptions);
+begin
+  if Options.Model <> '' then
+    FModel := Options.Model;
+  FTemperature := Options.Temperature;
+  AssignCompletionMaxTokens(Options.MaxTokens);
+  if ToolChoiceIsSet(Options.ToolChoice) then
+    FToolChoice := Options.ToolChoice;
+  FTopP := Options.TopP;
+  if Length(Options.Stop) > 0 then
+    FStop := Options.Stop;
+  ApplySamplingExtras(Options);
+end;
+
+function TCompatAdapterBase.EffectiveOptions(
+  const Options: TCompletionOptions): TCompletionOptions;
+begin
+  Result := Options;
+  if Result.Model = '' then
+    Result.Model := FModel;
+  if not TemperatureIsSet(Result.Temperature) then
+    Result.Temperature := FTemperature;
+  if Result.MaxTokens <= 0 then
+    Result.MaxTokens := FMaxTokens;
+  if Result.MaxTokens <= 0 then
+    Result.MaxTokens := ClampMaxTokens(Result.MaxTokens);
+  if not ToolChoiceIsSet(Result.ToolChoice) then
+    Result.ToolChoice := FToolChoice;
+  if not TopPIsSet(Result.TopP) then
+    Result.TopP := FTopP;
+  if Length(Result.Stop) = 0 then
+    Result.Stop := FStop;
+  EmergeSamplingExtras(Result);
+end;
+
+procedure TCompatAdapterBase.SetTransport(const ATransport: ILLMTransport);
+begin
+  FTransport := ATransport;
+end;
+
+procedure TCompatAdapterBase.SetStreamRetryPolicy(AMaxRetries: Integer;
+  ABaseMs: Int64);
+begin
+  if AMaxRetries < 0 then
+    AMaxRetries := 0;
+  FMaxStreamRetries := AMaxRetries;
+  FStreamRetryBaseMs := ABaseMs;
+end;
+
+procedure TCompatAdapterBase.SetScriptedResponse(AStatus: Integer;
+  const ABody: string);
+begin
+  FTransport := TScriptedLLMTransport.Create(AStatus, ABody,
+    ScriptedContentType);
+end;
+
+procedure TCompatAdapterBase.ClearScriptedResponse;
+begin
+  FTransport := nil;
+end;
+
+function TCompatAdapterBase.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
 end;
 
 end.

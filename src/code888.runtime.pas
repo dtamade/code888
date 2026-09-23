@@ -236,12 +236,8 @@ type
 
 function AgentStateToStr(const S: TAgentState): string;
 
-{ 重试提示文案单源 }
-function RetryNoteText(AAttempt, AMax: Integer;
-  const AErrorCode: string): string;
-
-{ 倒计时衰减纯函数 }
-function RetryRemainNow(ARemainMs0: Int64; ASetTick, ANowTick: UInt64): Int64;
+{ 重试提示文案/倒计时单源：直用 code888.runtime.retry（K5.2 删除门面转发；
+  本单元只留聚合声明，不再声明同名函数）。 }
 
 { config profile 键 → 档位 }
 function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
@@ -261,7 +257,8 @@ uses
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.types,
-  code888.runtime.cluster;
+  code888.runtime.cluster,
+  code888.runtime.retry;
 
 { 簇已迁至 code888.runtime.cluster；本单元仅经其薄门面委托，不直连子单元 }
 function AgentStateToStr(const S: TAgentState): string;
@@ -279,24 +276,6 @@ begin
     asFailed: Result := 'Failed';
     asPausedWorkspace: Result := 'PausedWorkspace';
   end;
-end;
-
-function RetryNoteText(AAttempt, AMax: Integer;
-  const AErrorCode: string): string;
-begin
-  Result := '重试 ' + IntToStr(AAttempt) + '/' + IntToStr(AMax) + ' · ' + AErrorCode;
-end;
-
-function RetryRemainNow(ARemainMs0: Int64; ASetTick, ANowTick: UInt64): Int64;
-var
-  Elapsed: UInt64;
-begin
-  if (ARemainMs0 <= 0) or (ANowTick <= ASetTick) then
-    Exit(ARemainMs0);
-  Elapsed := ANowTick - ASetTick;
-  if Int64(Elapsed) >= ARemainMs0 then
-    Exit(0);
-  Result := ARemainMs0 - Int64(Elapsed);
 end;
 
 function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;

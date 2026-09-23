@@ -4,6 +4,8 @@
 #   1. 依赖朝内 —— 低层单元不得 uses 高层单元（分层见 layer()，与 module-registry 对齐）
 #   2. code888.protocol 是纯数据底座 —— 不得依赖任何其它 code888 单元
 #   3. 禁止 FPC RTL 单元 —— Classes/SysUtils/Math/StrUtils/DateUtils/Process 不得出现在 uses
+#      （范围：src + programs + tests + benchmarks；唯一豁免见 RTL_EXEMPT：
+#       tests/provider/test_provider.lpr 的 SysUtils 仅 B10 异类异常替身，测试专用）
 #   4. core 门面 TC-DEP —— http 仅 provider；git.libgit2 注册不入 cli/tui/server；
 #      git 不入 protocol/config/hooks/cli/server/tools/permission；
 #      core.tui 仅 tui；fs 不入 protocol/permission（见 core_denied()，与 bridge §7.1 对齐）
@@ -12,6 +14,8 @@ set -u
 
 ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 SRC="$ROOT/src"
+# K0.1 豁免表：B10 异类异常替身必须真正属于另一异常族，测试专用，不进产品路径
+RTL_EXEMPT="tests/provider/test_provider.lpr"
 fail=0
 
 # 分层（权威映射见 docs/plans/layer-mapping.md；数字仅表序，同层互用合法。
@@ -123,5 +127,33 @@ done
 
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: $(ls "$SRC"/*.pas | wc -l | tr -d ' ') 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛"
+fi
+# K0.1：RTL 检查扩大到 programs/tests/benchmarks（仅 RTL 维，不做分层判定）
+# 注：字符串字面量先剥离（门测断言文本含 SysUtils 字样，如 'no SysUtils path'，非依赖）
+TMPF=$(mktemp)
+trap 'rm -f "$TMPF"' EXIT INT TERM
+for f in "$ROOT"/programs/*.lpr "$ROOT"/programs/*.pas "$ROOT"/benchmarks/*/*.lpr "$ROOT"/tests/*.lpr "$ROOT"/tests/*/*.lpr "$ROOT"/tests/*/*/*.lpr; do
+  [ -e "$f" ] || continue
+  rel="${f#$ROOT/}"
+  case " $RTL_EXEMPT " in
+    *" $rel "*) continue ;;
+  esac
+  sed "s/'\([^']\|''\)*'//g" "$f" > "$TMPF"
+  for dep in $(deps "$TMPF"); do
+    case "$dep" in
+      Classes|SysUtils|Math|StrUtils|DateUtils|Process)
+        if [ "$dep" = "Math" ] && grep -qi "nextpas\.core\.math" "$f"; then
+          continue
+        fi
+        echo "RTL-LEAK: $rel -> $dep  (禁止 FPC RTL，见设计公约 §0.2)"
+        fail=1 ;;
+    esac
+  done
+done
+rm -f "$TMPF"
+trap - EXIT INT TERM
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: programs/tests/benchmarks RTL 干净（豁免：$RTL_EXEMPT）"
 fi
 exit "$fail"

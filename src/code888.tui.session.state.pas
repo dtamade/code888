@@ -19,6 +19,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   code888.session.core,
+  code888.runtime.retry,
   code888.tui.app,
   code888.tui.app.status,
   code888.tui.scrollback.types,
@@ -562,9 +563,16 @@ end;
 function SessionRetryDecayS(ARemainMs0: Int64; const AAppliedSec,
   ANowSec: Double): Integer;
 var
+  ElapsedMs: Int64;
   Rem: Int64;
 begin
-  Rem := ARemainMs0 - Round((ANowSec - AAppliedSec) * 1000);
+  { K2.4b 单源：秒域投影为 tick 域 ms 经 runtime.retry.RetryRemainNow 折算；
+    时钟回归守卫由单源承担（返回原窗），负窗 clamp 0 保留。 }
+  ElapsedMs := Round((ANowSec - AAppliedSec) * 1000);
+  if ElapsedMs < 0 then
+    Rem := RetryRemainNow(ARemainMs0, 1, 0)
+  else
+    Rem := RetryRemainNow(ARemainMs0, 0, UInt64(ElapsedMs));
   if Rem < 0 then
     Rem := 0;
   Result := Integer(Rem div 1000);

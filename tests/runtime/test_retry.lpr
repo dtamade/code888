@@ -17,6 +17,7 @@ uses
   nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.thread,
+  nextpas.core.thread.cancel,
   nextpas.core.thread.intf,
   nextpas.core.time,
   nextpas.core.async.cancellation,
@@ -171,6 +172,26 @@ begin
   finally
     R.Free;
   end;
+end;
+
+procedure TestCancelViewDelegatesSingleSource;
+var
+  CS: ICancellationSource;
+  View, Child: IAsyncCancellationToken;
+begin
+  { K2.4a: 薄包装经真实源端到端——源侧取消经视图可见；子令牌共享源；
+    无限等待走源事件（预取消下即时 True，不轮询空转） }
+  CS := CreateCancellationSource;
+  View := TTurnCancelAsyncView.Create(CS.Token);
+  CheckFalse(View.IsCancelled, 'not cancelled initially');
+  CS.Cancel;
+  CheckTrue(View.IsCancelled, 'source cancel visible via view');
+  CheckTrue(View.WaitForCancel(0), 'infinite wait wakes on source cancel');
+  CheckTrue(View.WaitForCancel(50), 'finite wait sees cancel');
+  Child := View.CreateChildToken;
+  CheckTrue(Child.IsCancelled, 'child shares source cancel');
+  View := nil;
+  Child := nil;
 end;
 
 procedure TestEmitEvent;
@@ -342,6 +363,7 @@ begin
   T.Test('retry delay hint clamp', @TestRetryDelayHint);
   T.Test('gate shared free fn and method', @TestGateShared);
   T.Test('cancel-aware wait single source', @TestWaitShared);
+  T.Test('cancel view delegates single source', @TestCancelViewDelegatesSingleSource);
   T.Test('emit event and note', @TestEmitEvent);
   T.Test('hosts five via base shared executor', @TestHostsBaseFive);
   T.Test('main sub parity', @TestMainSubParity);

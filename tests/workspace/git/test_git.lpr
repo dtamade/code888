@@ -3,8 +3,8 @@ program test_git;
 {$I nextpas.core.settings.inc}
 
 uses
-  SysUtils,
   nextpas.core.base,
+  nextpas.core.text.conv,
   nextpas.core.path,
   nextpas.core.fs,
   nextpas.core.test,

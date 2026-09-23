@@ -29,7 +29,7 @@ uses
   code888.tools,
   code888.tui.theme,
   code888.tui.motion,
-  code888.tui.scrollback,
+  code888.tui.scrollback.model,
   code888.tui.scrollback.types,
   code888.tui.render,
   code888.tui.img,
@@ -4366,6 +4366,17 @@ begin
   end;
 end;
 
+{ K2.4b：倒计时单源委托——SessionRetryDecayS 经 runtime.retry.RetryRemainNow 折算；
+  单调递减/负窗 clamp 与时钟回归守卫（回归返回原窗，不膨胀） }
+procedure TestK24bDecayDelegatesSingleSource;
+begin
+  CheckEqual(3, SessionRetryDecayS(3000, 100.0, 100.0), 'zero elapsed');
+  CheckEqual(2, SessionRetryDecayS(3000, 100.0, 100.5), '500ms elapsed');
+  CheckEqual(0, SessionRetryDecayS(3000, 100.0, 103.5), 'over window clamped');
+  CheckEqual(0, SessionRetryDecayS(0, 100.0, 100.5), 'zero window');
+  CheckEqual(3, SessionRetryDecayS(3000, 101.0, 100.0), 'clock regression guarded');
+end;
+
 { K84：picker 重命名——Ctrl+R 进子模态（编辑器预填当前题）→ 编辑 →
   Enter 提交回调收 (Id, 新题) 且列表即时刷新；Esc 取消；失败瞬态提示
   保持模式。opencode DialogSessionRename 锚（预填+confirm/cancel） }
@@ -6053,6 +6064,7 @@ begin
   T.Test('copy hint selection emit (K50)', @TestCopyHintSelectionEmit);
   T.Test('retry note status line (K83)', @TestK83RetryNoteStatusLine);
   T.Test('preview countdown (K88)', @TestK88PreviewCountdown);
+  T.Test('decay delegates single source (K2.4b)', @TestK24bDecayDelegatesSingleSource);
   T.Test('picker rename modal (K84)', @TestK84PickerRename);
   T.Test('picker move modal (K93)', @TestK93PickerMoveModal);
   T.Test('copy hint cap exceeded (K50)', @TestCopyHintCapExceeded);

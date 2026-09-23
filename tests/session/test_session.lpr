@@ -24,7 +24,9 @@ uses
   nextpas.core.json,
   nextpas.core.json.types,
   nextpas.core.json.value,
-  code888.session.migration;
+  code888.session.migration,
+  code888.session.index,
+  code888.session.presence;
 
 var
   T: TTestSuite;
@@ -3868,6 +3870,254 @@ begin
   end;
 end;
 
+{ ── K6.3：会话外置索引 ──────────────────────────────────────────────── }
+
+procedure K63MkSession(const AHome, AKey, AId, ATitle: string);
+var
+  S: TSession;
+begin
+  S := TSession.Create(AId, '/ws/' + AId);
+  try
+    S.Title := ATitle;
+    S.EnablePersist(AHome, AKey);
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+end;
+
+function K63Home: string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-k63-' + IntToStr(GetTickCount64));
+end;
+
+procedure TestK63IndexParity;
+var
+  Home, WKey: string;
+  Direct, Indexed: TSessionMetaArray;
+begin
+  Home := K63Home;
+  WKey := EncodeWorkspaceKey('/ws/demo');
+  K63MkSession(Home, WKey, 's1', 'first steps');
+  K63MkSession(Home, WKey, 's2', 'second run');
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild writes index');
+    CheckTrue(FileExists(SessionIndexPath(Home, WKey)), 'index file present');
+    Direct := ListSessions(Home, WKey);
+    Indexed := SessionIndexList(Home, WKey);
+    CheckEqual(Length(Direct), Length(Indexed), 'parity count');
+    CheckEqual(Direct[0].Id, Indexed[0].Id, 'parity head id');
+    CheckEqual(Direct[0].Title, Indexed[0].Title, 'parity head title');
+    CheckEqual('', SessionIndexPath('', WKey), 'empty home no path');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestK63IndexExternal;
+var
+  Home, WKey: string;
+  Indexed, Direct: TSessionMetaArray;
+  Gone: string;
+begin
+  Home := K63Home;
+  WKey := EncodeWorkspaceKey('/ws/demo');
+  K63MkSession(Home, WKey, 'sx', 'external proof');
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild');
+    { 真源删除整目录：直接扫丢失，索引仍持有（外置派生证据；真源不动） }
+    Gone := PathJoin2(PathJoin2(PathJoin2(Home, 'sessions'), WKey), 'sx');
+    try
+      RemoveAll(Gone);
+    except
+    end;
+    Direct := ListSessions(Home, WKey);
+    CheckEqual(0, Length(Direct), 'true source lost it');
+    Indexed := SessionIndexList(Home, WKey);
+    CheckEqual(1, Length(Indexed), 'index still holds it');
+    CheckEqual('sx', Indexed[0].Id, 'index id intact');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestK63IndexCorrupt;
+var
+  Home, WKey: string;
+  Indexed: TSessionMetaArray;
+begin
+  Home := K63Home;
+  WKey := EncodeWorkspaceKey('/ws/demo');
+  K63MkSession(Home, WKey, 'sc', 'corrupt me');
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild');
+    WriteFileText(SessionIndexPath(Home, WKey), 'garbage{{{');
+    Indexed := SessionIndexList(Home, WKey);
+    CheckEqual(1, Length(Indexed), 'corrupt auto-rebuilds');
+    CheckEqual('sc', Indexed[0].Id, 'rebuilt id');
+    Indexed := SessionIndexList(Home, WKey);
+    CheckEqual(1, Length(Indexed), 'index file healed');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestK63IndexIncremental;
+var
+  Home, WKey: string;
+  Indexed: TSessionMetaArray;
+begin
+  Home := K63Home;
+  WKey := EncodeWorkspaceKey('/ws/demo');
+  K63MkSession(Home, WKey, 's1', 'first');
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild one');
+    K63MkSession(Home, WKey, 's2', 'second arrives');
+    CheckTrue(SessionIndexUpdate(Home, WKey, 's2'), 'incremental upsert');
+    Indexed := SessionIndexList(Home, WKey);
+    CheckEqual(2, Length(Indexed), 'update visible without rebuild');
+    CheckFalse(SessionIndexUpdate(Home, WKey, 'ghost'), 'unknown id false');
+    CheckFalse(SessionIndexUpdate(Home, WKey, ''), 'empty id false');
+    CheckTrue(SessionIndexDrop(Home, WKey), 'drop ok');
+    Indexed := SessionIndexList(Home, WKey);
+    CheckEqual(2, Length(Indexed), 'drop rebuilds on read');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestK63IndexFind;
+var
+  Home, WKey: string;
+  Found: TSessionMetaArray;
+begin
+  Home := K63Home;
+  WKey := EncodeWorkspaceKey('/ws/demo');
+  K63MkSession(Home, WKey, 'alpha', 'Deploy pipeline');
+  K63MkSession(Home, WKey, 'beta', 'lunch menu');
+  try
+    Found := SessionIndexFind(Home, WKey, 'DEPLOY', False);
+    CheckEqual(1, Length(Found), 'case-insensitive title hit');
+    CheckEqual('alpha', Found[0].Id, 'right session');
+    Found := SessionIndexFind(Home, WKey, 'beta', False);
+    CheckEqual(1, Length(Found), 'id hit');
+    Found := SessionIndexFind(Home, WKey, 'zzz', False);
+    CheckEqual(0, Length(Found), 'miss empty');
+    Found := SessionIndexFind(Home, WKey, '', False);
+    CheckEqual(2, Length(Found), 'empty query lists all');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ ── K6.10①：活跃注册（锁保护 JSON + 崩溃恢复） ────────────────────────── }
+
+function K610Entry(const AId, AWKey, ATs: string): TPresenceEntry;
+begin
+  Result.Id := AId;
+  Result.WorkspaceKey := AWKey;
+  Result.UpdatedAt := ATs;
+end;
+
+procedure TestK610PresenceRound;
+var
+  Home: string;
+  L: TPresenceEntryArray;
+begin
+  Home := K63Home;
+  try
+    CheckTrue(PresenceTouch(Home, K610Entry('s1', 'wk', '2026-09-23T01:00:00Z')),
+      'touch ok');
+    CheckTrue(PresenceTouch(Home, K610Entry('s2', 'wk', '2026-09-23T02:00:00Z')),
+      'touch two');
+    L := PresenceList(Home, 0);
+    CheckEqual(2, Length(L), 'two active');
+    CheckTrue(PresenceTouch(Home, K610Entry('s1', 'wk', '2026-09-23T03:00:00Z')),
+      'heartbeat upsert');
+    L := PresenceList(Home, 0);
+    CheckEqual(2, Length(L), 'upsert no dup');
+    CheckEqual('2026-09-23T03:00:00Z', L[0].UpdatedAt, 'heartbeat carried');
+    CheckTrue(PresenceLeave(Home, 's1'), 'leave ok');
+    L := PresenceList(Home, 0);
+    CheckEqual(1, Length(L), 'one left');
+    CheckEqual('s2', L[0].Id, 'survivor');
+    CheckTrue(PresenceLeave(Home, 'ghost'), 'leave unknown true');
+    CheckFalse(PresenceTouch('', K610Entry('s', 'w', 't')), 'empty home false');
+    CheckTrue(PresenceDrop(Home), 'drop ok');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestK610PresenceCorrupt;
+var
+  Home: string;
+  L: TPresenceEntryArray;
+begin
+  Home := K63Home;
+  try
+    CheckTrue(PresenceTouch(Home, K610Entry('s1', 'wk', '2026-09-23T01:00:00Z')),
+      'touch ok');
+    { 崩溃恢复：半写损坏读侧即空注册（真源 meta.json 不动），下次 Touch 纳入 }
+    WriteFileText(PresencePath(Home), 'half-written{{{');
+    L := PresenceList(Home, 0);
+    CheckEqual(0, Length(L), 'corrupt reads empty');
+    CheckTrue(PresenceTouch(Home, K610Entry('s1', 'wk', '2026-09-23T02:00:00Z')),
+      're-touch after crash');
+    L := PresenceList(Home, 0);
+    CheckEqual(1, Length(L), 'crash recovered');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestK610PresenceStale;
+var
+  Home: string;
+  L: TPresenceEntryArray;
+begin
+  Home := K63Home;
+  try
+    CheckTrue(PresenceTouch(Home, K610Entry('fresh', 'wk', '2026-09-24T00:00:10Z')),
+      'touch fresh');
+    CheckTrue(PresenceTouch(Home, K610Entry('old', 'wk', '2026-09-20T00:00:00Z')),
+      'touch old');
+    { ANowSec=2026-09-24T00:00:10Z 粗值 20260924000010：old 差 4 天裁剪 }
+    L := PresenceList(Home, 20260924000010);
+    CheckEqual(1, Length(L), 'stale pruned');
+    CheckEqual('fresh', L[0].Id, 'fresh kept');
+    L := PresenceList(Home, 0);
+    CheckEqual(2, Length(L), 'no cutoff keeps all');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+
 begin
   Randomize;
   GHome := '';
@@ -3968,6 +4218,14 @@ begin
   T.Test('K1 atomic meta roundtrip', @TestAtomicMetaRoundtrip);
   T.Test('K1 atomic fork bytes equal', @TestAtomicForkBytesEqual);
   T.Test('K1 atomic failure keeps old', @TestAtomicFailureKeepsOld);
+  T.Test('K6.3 index rebuild list parity', @TestK63IndexParity);
+  T.Test('K6.3 index external proof', @TestK63IndexExternal);
+  T.Test('K6.3 index corrupt rebuilds', @TestK63IndexCorrupt);
+  T.Test('K6.3 index incremental update', @TestK63IndexIncremental);
+  T.Test('K6.3 index find', @TestK63IndexFind);
+  T.Test('K6.10 presence touch list leave', @TestK610PresenceRound);
+  T.Test('K6.10 presence corrupt recovers', @TestK610PresenceCorrupt);
+  T.Test('K6.10 presence stale pruned', @TestK610PresenceStale);
   if not T.Run then
     Halt(1);
 end.

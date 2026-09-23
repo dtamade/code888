@@ -7,6 +7,7 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.test,
   code888.protocol,
+  code888.version,
   code888.tools.exec,
   code888.workspace.permission;
 
@@ -1188,6 +1189,63 @@ begin
   CheckTrue(Ctx.Profile = ppUnspecified, 'default profile unspecified');
 end;
 
+procedure TestK11UnspecifiedWarns;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+  W, E: string;
+begin
+  { K1.1 缺键：裁决不变（旧语义），纯标志 True + 文面非空 + 审计可观测 }
+  Spec := MakeSpec('ReadFile', pcRead, '/work/proj/a.txt');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Trusted := True;
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'unspecified keeps legacy verdict');
+  CheckTrue(Dec.ProfileDeprecated, 'unspecified flags deprecated');
+  W := PermissionProfileWarning(Ctx);
+  CheckTrue(W <> '', 'warning text non-empty');
+  CheckTrue(Pos(CODE888_PERMISSION_DEPRECATION_DUE, W) > 0,
+    'warning pins due version');
+  { 显式档：标志 False + 文面空 }
+  Ctx.Profile := ppWorkspace;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.ProfileDeprecated, 'explicit profile no flag');
+  CheckTrue(PermissionProfileWarning(Ctx) = '', 'explicit warning empty');
+  { 审计导出可观测、可计数 }
+  Ctx := DefaultPermissionContext;
+  E := ExportPermRules(Ctx);
+  CheckTrue(Pos('profile_status: unspecified-deprecated', E) > 0,
+    'export carries status');
+  Ctx.Profile := ppReadOnly;
+  E := ExportPermRules(Ctx);
+  CheckTrue(Pos('profile_status: explicit', E) > 0, 'export explicit status');
+end;
+
+procedure TestK13aRedactSecrets;
+var
+  N: Integer;
+  R: string;
+begin
+  { K1.3a 4 类：secret 键 / Bearer / PEM 整块 / 无秘密直通 }
+  R := RedactSecrets('{"api_key":"sk-1234"}', N);
+  CheckTrue((N = 1) and (Pos('sk-1234', R) = 0) and
+    (Pos('[redacted]', R) > 0), 'secret key redacted');
+  R := RedactSecrets('Authorization: Bearer abcDEF123', N);
+  CheckTrue((N = 1) and (Pos('abcDEF123', R) = 0) and
+    (Pos('Bearer ', R) > 0), 'bearer redacted keeps scheme');
+  R := RedactSecrets('k:' + #10 +
+    '-----BEGIN RSA PRIVATE KEY-----' + #10 + 'MIIBordo' + #10 +
+    '-----END RSA PRIVATE KEY-----' + #10 + 'tail', N);
+  CheckTrue((N = 1) and (Pos('MIIBordo', R) = 0) and
+    (Pos('BEGIN', R) = 0) and
+    (Pos('[redacted:private-key]', R) > 0) and
+    (Pos('tail', R) > 0), 'pem block one mark');
+  R := RedactSecrets('plain text no secrets', N);
+  CheckTrue((N = 0) and (R = 'plain text no secrets'), 'clean passthrough');
+end;
+
 procedure TestProfileReadOnlyBlocksWrite;
 var
   Spec: TToolSpec;
@@ -2058,12 +2116,28 @@ end;
 { K4-1：permission 三档 → core 沙箱五档映射（非法值沿用 pp 解析 fail-closed，
   此处直测映射表，不测解析） }
 procedure TestK4SandboxProfileMap;
+var
+  Pol: TSandboxPolicy;
 begin
   CheckEqual(Ord(sbpReadOnly), Ord(SandboxProfileForPermission(ppReadOnly)), 'ro map');
   CheckEqual(Ord(sbpWorkspace), Ord(SandboxProfileForPermission(ppWorkspace)), 'ws map');
   CheckEqual(Ord(sbpOff), Ord(SandboxProfileForPermission(ppFullAccess)), 'full map');
   CheckEqual(Ord(sbpWorkspace), Ord(SandboxProfileForPermission(ppUnspecified)), 'unspec default');
   CheckEqual('workspace', SandboxProfileToStr(SandboxProfileForPermission(ppWorkspace)), 'str roundtrip');
+  { K1.2: deny-wins 在 core 内；strict 禁网；空根退 read-only 语义 }
+  Pol := PolicyForProfile(sbpStrict, '/work', '');
+  CheckTrue(Pol.RestrictNetwork, 'strict restricts network');
+  Pol := PolicyForProfile(sbpWorkspace, '', '');
+  CheckTrue(Length(Pol.ReadWrite) = 0, 'empty root no writable');
+  Pol := PolicyForProfile(sbpWorkspace, '/work', '');
+  CheckTrue(Pol.RestrictNetwork, 'workspace restricts network');
+  Pol := DefaultSandboxPolicy;
+  Pol.ReadOnly := TStringArray.Create('/work');
+  Pol.ReadWrite := TStringArray.Create('/work');
+  Pol.Deny := TStringArray.Create('/work');
+  Pol.RestrictNetwork := False;
+  Pol.Proc := False;
+  CheckTrue(IsEmptySandboxPolicy(Pol), 'deny strips both cols');
 end;
 
 begin
@@ -2180,6 +2254,8 @@ begin
   T.Test('K3 fetch port kept', @TestK3FetchPortKept);
   T.Test('K3 fetch bad scheme', @TestK3FetchBadScheme);
   T.Test('K4 sandbox profile map', @TestK4SandboxProfileMap);
+  T.Test('K1.1 unspecified warns', @TestK11UnspecifiedWarns);
+  T.Test('K1.3a redact secrets', @TestK13aRedactSecrets);
   if not T.Run then
     Halt(1);
 end.

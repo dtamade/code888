@@ -64,6 +64,38 @@ runtime → TLLMProvider
 
 ---
 
+## 3.5 泛接入用法（K3.4 可执行：每步皆有门测 pin，无公网）
+
+> 75+ 模型目录不自研；任意 OpenAI 兼容端点走同一实现换址。cost 表明确不做
+> （选型由 variant 具名 + 任务分流 + 本地表覆盖；见 provider CONTRACT §6.1）。
+
+**步骤 1——任意兼容网关**（pin：`TestOpenAIProviderScripted` + `TestRouteCompatDistinct`）：
+
+```pascal
+P := BuildCompatProvider('https://gateway.example/v1', 'my-model');
+P.SetAPIKey('sk-...');                 { 生产：config/env 注入 }
+P.SetStream(False);
+// 自验证（零公网，走 RoundTrip 的脚本化传输）：
+//   P.SetScriptedResponse(200, '{"choices":[...],"usage":{...}}');
+//   C := P.ChatCompletion(Msgs, Tools); DrainCompletion(C) → 'from-openai'
+```
+
+**步骤 2——本地模型一次登记**（pin：`TestRouteLocalModel`）：
+
+```pascal
+R := TModelRouter.Create(MainProvider);
+CheckTrue(R.AddLocalModel('ollama-qwen', 'http://127.0.0.1:11434/v1',
+  'qwen3:8b', Err));                   { compat 实例 + small variant + 目录行 }
+CheckTrue(R.ResolveVariant('ollama-qwen', Got));  { 绑定即用 }
+// 重名/空字段 fail-closed（同门测：duplicate/empty → False）
+```
+
+**步骤 3——不需要做的事**：不建 75+ 目录表，不建 cost 表，不为 DeepSeek /
+Moonshot / 本地网关新开适配器实现（登记表 DeepSeek 行：走 `openai_compat` +
+其 BaseURL）。
+
+---
+
 ## 4. Phase 2 最小完成定义
 
 - [ ] `openai_compat`：流式 + 非流式，mock HTTP 门测绿（TC-D28）  

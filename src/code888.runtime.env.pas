@@ -342,6 +342,9 @@ begin
     FToolCtx.Sandbox := Default(TSandboxSpec)
   else
   begin
+    { K1.2: deny-wins 在 core PolicyForProfile 内；用户显式 deny 列经
+      FPermCtx.NetDenylist/ExecDenylist 注入（tools.exec/net_allowed 键之外
+      的第二道闸，D33 规则层不替此列）。restrict_network 由 profile 派生。 }
     Pol := PolicyForProfile(FSandboxProfile, FToolCtx.LogicalRoot,
       string(platform_env_get_str('HOME')));
     if Length(FSandboxWritable) > 0 then

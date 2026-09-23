@@ -308,6 +308,14 @@ function GetState: SessionSnapshot;
   - 每次重试追加 `session_state` Event（payload：`state=Inferring, retry_attempt, retry_max, error_code, delay_ms, reason`；经 JsonBuilder 构造，不拼串）
   - 退避等待经 `nextpas.core.thread` 取消令牌；`Cancel` 立即打断等待、不再调用 Provider、状态 `Cancelled`（不落 Failed）
   - 首次推理与工具后 re-infer 共用同一重试路径（`RequestCompletion`），不重复错误处理
+  - 重试分层（K5.2 两层分治；文案 `RetryNoteText` 与倒计时 `RetryRemainNow` 单源均为
+    `code888.runtime.retry`，门面 `code888.runtime` 同名转发已删，调用方直引）：
+    流侧（provider 适配器头前/流中断重试，K70）= 指数退避 + 10s 同帽
+    （`LLMStreamRetryDelayMs/LLMRetryBackoffMs`，退避与 Retry-After 提示同帽
+    `kLLMRetryCapMs = CODE888_LLM_RETRY_CAP_MS = 10000`）；turn 侧（runtime 异常配置退避）=
+    `RetryAfterMs ≥ 0` 优先否则 `initialDelay * 2^(attempt-1)` 上限 `maxDelayMs`
+    （`TRuntimeRetry.RetryDelayMs/BackoffMs`，默认 30000，走取消令牌可打断等待）；
+    tui 倒计时经 `runtime.retry.RetryRemainNow` 秒域投影（K2.4b）。
 - **M8 S15**：`SetCompactionBudget(max)`（默认 1；0=禁用）
   - `lecContextOverflow` 且预算剩余 → 同一 Provider 做摘要（`mrSystem` 压缩指令 + 全历史，无工具），摘要以 `mrSystem` 消息记录，`session.Compact(12)` 截断旧历史，重建消息后重试原请求
   - 摘要失败（Provider 异常 / 空摘要 / fold 失败）→ `Failed` + 原溢出错误抛出

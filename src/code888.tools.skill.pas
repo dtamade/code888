@@ -72,6 +72,33 @@ function FindSkill(const ASkills: array of TSkillMeta; const AName: string;
 { 正文加载（Dir/SKILL.md；缺失/超限 False + 具名 AErr） }
 function LoadSkillBody(const AMeta: TSkillMeta; out ABody, AErr: string): Boolean;
 
+{ ── K6.5：Agent 可移植定义 + checksum 缓存 ───────────────────────────
+  同一 Agent 跑 TUI 与 headless 一致：定义为纯数据（SKILL.md 兼容
+  frontmatter 形 + 可选 model/tools 键，拒照搬外部 API），两宿主经同一
+  `FindSkill/LoadAgentBody` 装配；正文 checksum（FNV-64 hex，委托 core
+  单源）缓存命中零重解析；marketplace 明确后继。 }
+type
+  TAgentDef = record
+    Name: string;
+    Description: string;
+    Model: string;           { 空=宿主缺省 }
+    Tools: TStringArray;     { 空=宿主缺省 }
+    Body: string;            { 正文（含头注一行，由调用方按需取） }
+    Checksum: string;        { 正文 FNV-64 hex（缓存键） }
+  end;
+
+{ Agent 文件解析（纯函数：frontmatter name 必需 + 可选 model/tools；
+  tools 为逗号分隔表；坏形=False） }
+function ParseAgentFile(const AText: string; out ADef: TAgentDef): Boolean;
+{ Agent 装配（Find + 正文 + checksum 一次；缓存命中零重解析；
+  False + 具名 AErr；调用方 TUI/headless 共用） }
+function LoadAgentBody(const ASkills: array of TSkillMeta; const AName: string;
+  out ADef: TAgentDef; out AErr: string): Boolean;
+{ 缓存探针（门测用：命中次数/解析次数） }
+function AgentCacheHits: Integer;
+function AgentCacheParses: Integer;
+procedure AgentCacheClear;
+
 { skill 工具：{name} → 正文（头注名/源/描述一行 + 空行 + 正文） }
 function ToolSkill(const ACtx: TToolContext; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean;
@@ -80,6 +107,7 @@ implementation
 
 uses
   nextpas.core.exception,
+  nextpas.core.checksum.fnv64,
   code888.tools.errors;
 
 function SkillSourceToStr(ASource: TSkillSource): string;
@@ -321,6 +349,166 @@ begin
   AResult := MakeToolResultOkText('',
     '# ' + LMeta.Name + ' (' + SkillSourceToStr(LMeta.Source) + ')'#10 +
     LMeta.Description + #10#10 + LBody);
+  Result := True;
+end;
+
+{ ── K6.5 实现 ───────────────────────────────────────────────────────── }
+
+var
+  GAgentCacheKeys: TStringArray = nil;   { Dir + # + Checksum }
+  GAgentCacheDefs: array of TAgentDef = nil;
+  GAgentHits: Integer = 0;
+  GAgentParses: Integer = 0;
+
+function AgentCacheHits: Integer;
+begin
+  Result := GAgentHits;
+end;
+
+function AgentCacheParses: Integer;
+begin
+  Result := GAgentParses;
+end;
+
+procedure AgentCacheClear;
+begin
+  SetLength(GAgentCacheKeys, 0);
+  SetLength(GAgentCacheDefs, 0);
+  GAgentHits := 0;
+  GAgentParses := 0;
+end;
+
+function ParseAgentFile(const AText: string; out ADef: TAgentDef): Boolean;
+var
+  LPos: Integer;
+  LLine, LKey, LValue: string;
+  LName, LDesc, LModel, LTools: string;
+  LBody: string;
+  I: Integer;
+  LCur: string;
+begin
+  Result := False;
+  ADef.Name := '';
+  ADef.Description := '';
+  ADef.Model := '';
+  ADef.Tools := nil;
+  ADef.Body := '';
+  ADef.Checksum := '';
+  LName := '';
+  LDesc := '';
+  LModel := '';
+  LTools := '';
+  LPos := 1;
+  if Trim(SkillNextLine(AText, LPos)) <> '---' then
+    Exit;
+  while LPos <= Length(AText) do
+  begin
+    LLine := SkillNextLine(AText, LPos);
+    if Trim(LLine) = '---' then
+      Break;
+    if SplitKeyValue(LLine, LKey, LValue) then
+    begin
+      if LKey = 'name' then
+        LName := LValue
+      else if LKey = 'description' then
+        LDesc := LValue
+      else if LKey = 'model' then
+        LModel := LValue
+      else if LKey = 'tools' then
+        LTools := LValue;
+    end;
+  end;
+  if LName = '' then
+    Exit;
+  LBody := Copy(AText, LPos, MaxInt);
+  while (LBody <> '') and ((LBody[1] = #10) or (LBody[1] = #13)) do
+    Delete(LBody, 1, 1);
+  ADef.Name := LName;
+  ADef.Description := LDesc;
+  ADef.Model := LModel;
+  if Trim(LTools) <> '' then
+  begin
+    LCur := '';
+    for I := 1 to Length(LTools) + 1 do
+    begin
+      if (I > Length(LTools)) or (LTools[I] = ',') then
+      begin
+        if Trim(LCur) <> '' then
+        begin
+          SetLength(ADef.Tools, Length(ADef.Tools) + 1);
+          ADef.Tools[High(ADef.Tools)] := Trim(LCur);
+        end;
+        LCur := '';
+      end
+      else
+        LCur := LCur + LTools[I];
+    end;
+  end;
+  ADef.Body := LBody;
+  ADef.Checksum := Fnv1a64HexStr(AText);
+  Inc(GAgentParses);
+  Result := True;
+end;
+
+function LoadAgentBody(const ASkills: array of TSkillMeta; const AName: string;
+  out ADef: TAgentDef; out AErr: string): Boolean;
+var
+  LMeta: TSkillMeta;
+  LBytes: TBytes;
+  LText, LKey: string;
+  I: Integer;
+begin
+  Result := False;
+  ADef.Name := '';
+  AErr := '';
+  if not FindSkill(ASkills, AName, LMeta) then
+  begin
+    AErr := 'unknown agent: ' + Copy(AName, 1, 64);
+    Exit;
+  end;
+  try
+    if not FileExists(PathJoin(LMeta.Dir, SKILL_FILE)) then
+    begin
+      AErr := 'agent file missing: ' + LMeta.Name;
+      Exit;
+    end;
+    LBytes := ReadFile(PathJoin(LMeta.Dir, SKILL_FILE));
+  except
+    on E: Exception do
+    begin
+      AErr := 'agent read failed: ' + LMeta.Name;
+      Exit;
+    end;
+  end;
+  if Length(LBytes) > kSkillMaxFileBytes then
+  begin
+    AErr := 'agent too large: ' + LMeta.Name;
+    Exit;
+  end;
+  LText := UTF8BytesToString(LBytes);
+  { checksum 缓存：同文件同内容命中零重解析 }
+  LKey := LMeta.Dir + '#' + Fnv1a64HexStr(LText);
+  for I := 0 to High(GAgentCacheKeys) do
+    if GAgentCacheKeys[I] = LKey then
+    begin
+      ADef := GAgentCacheDefs[I];
+      Inc(GAgentHits);
+      Exit(True);
+    end;
+  if not ParseAgentFile(LText, ADef) then
+  begin
+    AErr := 'agent parse failed: ' + LMeta.Name;
+    Exit;
+  end;
+  if Length(GAgentCacheKeys) >= kSkillMaxCount then
+  begin
+    SetLength(GAgentCacheKeys, 0);
+    SetLength(GAgentCacheDefs, 0);
+  end;
+  SetLength(GAgentCacheKeys, Length(GAgentCacheKeys) + 1);
+  GAgentCacheKeys[High(GAgentCacheKeys)] := LKey;
+  SetLength(GAgentCacheDefs, Length(GAgentCacheDefs) + 1);
+  GAgentCacheDefs[High(GAgentCacheDefs)] := ADef;
   Result := True;
 end;
 

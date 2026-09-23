@@ -693,6 +693,81 @@ begin
   end;
 end;
 
+{ K6.4：启动前校验——非法工作流在建 team 前拒绝（无 worker、无落轨） }
+procedure TestK64ValidateRejects;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err: string;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-k64');
+  try
+    CheckFalse(JobValidateInput('not-json', Err), 'bad json false');
+    CheckTrue(Pos('object', Err) > 0, 'named reason');
+    CheckFalse(JobValidateInput('{"background":true}', Err), 'no prompt false');
+    CheckTrue(Pos('prompt', Err) > 0, 'prompt named');
+    CheckFalse(JobValidateInput('{"prompt":"  "}', Err), 'blank false');
+    CheckFalse(Reg.StartJob('{"prompt":""}', [], Sess, 't0', Id, Err),
+      'empty prompt refused');
+    CheckEqual('', Id, 'no id issued');
+    CheckTrue(Pos('prompt', Err) > 0, 'refusal named');
+    CheckEqual(0, Reg.JobCount, 'no worker spawned');
+    CheckFalse(HasEventKind(Sess, EK_JOB_STARTED), 'no trail on refusal');
+    CheckTrue(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't0', Id,
+      Err), 'valid starts');
+    CheckEqual('job1', Id, 'valid id');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+{ K6.4：journal 可重放——完成项 DrainFinished 合成 tool 消息（job: 命名空间），
+  调用方 RecordMessage 后消息轨可查；Rhai 引擎明确后继 }
+procedure TestK64JournalReplay;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  Msg: TMessage;
+  Found: Boolean;
+  I, Tries: Integer;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-k64r');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't0', Id,
+      Err), 'start ok');
+    { 不经 WaitJob（其已落轨）：轮询 Drain 直到回注（echo 成员毫秒级） }
+    Tries := 0;
+    while (not Reg.DrainFinished(Sess, 't2', Msg)) and (Tries < 200) do
+    begin
+      SleepMs(10);
+      Inc(Tries);
+    end;
+    CheckTrue(Tries < 200, 'drain replays');
+    Sess.RecordMessage(Msg, 'test');
+    Found := False;
+    for I := 0 to Sess.MessageCount - 1 do
+      if (Length(Sess.GetMessage(I).Parts) > 0) and
+        (Pos('job:', Sess.GetMessage(I).Parts[0].ToolResult.Id) = 1) then
+        Found := True;
+    CheckTrue(Found, 'replayed tool result on track');
+    CheckTrue(HasEventKind(Sess, EK_JOB_FINISHED), 'finished trail kept');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
 begin
   ProbeMu := Mutex;
   T := TTestSuite.Create('jobs');
@@ -709,6 +784,8 @@ begin
   T.Test('turn background roundtrip', @TestTurnBackground);
   T.Test('turn non-bool foreground', @TestTurnBackgroundSerial);
   T.Test('turn cancel job api', @TestTurnCancelJob);
+  T.Test('K6.4 job validate rejects illegal', @TestK64ValidateRejects);
+  T.Test('K6.4 job journal replays', @TestK64JournalReplay);
   if not T.Run then
     Halt(1);
 end.

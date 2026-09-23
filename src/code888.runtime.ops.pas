@@ -2,8 +2,7 @@ unit code888.runtime.ops;
 {**
  * runtime ops 桥（HostOps 薄组合单源，显式引用零拷贝）。
  * 反 Hub 聚合：可变单源 TOpsShared + 三窄桥（Subagent/Turn/Request 各实现一 Ops），
- * 簇侧直接持有三窄桥（单跳）；TRuntimeOpsBridge 仅为兼容垫片（持三窄桥二次委托，
- * 下版删除，新代码一律直取三窄面）。
+ * 簇侧直接持有共享体与三窄桥（单跳）；K5.1 兼容垫片已删除。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -148,72 +147,11 @@ type
     procedure DoFail;
   end;
 
-  { Ops 组合门面（兼容垫片，下版删除）：持三窄桥二次委托零业务逻辑；
-    新代码直取 SubagentOps/TurnOps/RequestOps 三窄面（见 TRuntimeCluster
-    FCOpsSub/FCOpsTurn/FCOpsReq），不再经此桥中转 }
-  TRuntimeOpsBridge = class(TInterfacedObject,
-    ISubagentOps, ITurnOps, IRequestOps)
-  private
-    FShared: TOpsShared;
-    FSub: ISubagentOps;
-    FTurn: ITurnOps;
-    FReq: IRequestOps;
-  public
-    constructor Create(AEnv: TRuntimeEnv; AState: TRuntimeState;
-      ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
-      ARequest: TRequestRunner; const ACompactionPrompt: string);
-    destructor Destroy; override;
-    procedure BindSession(ASession: TSession);
-    procedure BindRequest(ARequest: TRequestRunner);
-    procedure SetProvider(const AProvider: TLLMProvider);
-    procedure SetCompactionProvider(const AProvider: TLLMProvider);
-    procedure SetTools(const ATools: array of TToolSpec);
-    procedure SetApproval(const AStore: TApprovalStore);
-    function GetApproval: TApprovalStore;
-    procedure SetConfirm(ACallback: TConfirmCallback);
-    procedure SetObserver(ACallback: TOpsStreamCallback);
-    procedure SetRestart(ACallback: TRuntimeRestartCallback);
-    { 单跳出口：直取三窄桥（簇侧持有，新代码路径；桥实现仅二次委托） }
-    function SubagentPart: ISubagentOps;
-    function TurnPart: ITurnOps;
-    function RequestPart: IRequestOps;
-    function GetSession: TSession;
-    function GetProvider: TLLMProvider;
-    procedure Drain(const AComp: ILLMCompletion;
-      out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: TInt64Array);
-    function GetTools: TToolSpecArray;
-    procedure InjectCtx;
-    function AcquireCtx: TToolContext;
-    function HasConfirm: Boolean;
-    function AskConfirm(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
-    function ApprovalHas(const AKey: string;
-      out AApproved: Boolean): Boolean;
-    procedure ApprovalPut(const AKey: string; AApproved: Boolean);
-    function GetRestart: TRuntimeRestartCallback;
-    function NowStr: string;
-    function FinishText(const AReason: string): Boolean;
-    function DoomAsk(const ACalls: TToolCallArray): Boolean;
-    function RequestFold(const AMsgs: array of TMessage;
-      const ATools: array of TToolSpec;
-      out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: TInt64Array): Boolean;
-    procedure SetStateByOrd(AState: Integer);
-    procedure Observe(const ADelta: TStreamDelta);
-    procedure Notify;
-    function GetCompBudget: Integer;
-    procedure DecCompBudget;
-    function DoCompaction: Boolean;
-    function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
-    function CompactionSucceedAuto: Boolean;
-    procedure DoFail;
-  end;
-
 implementation
 
 uses
-  code888.runtime.compact;
+  code888.runtime.compact,
+  code888.provider.sampling;
 
 { compact 依赖快照（调用期由单源组装；记录赋值零拷贝引用） }
 function OpsCompactDeps(const S: TOpsShared): TCompactDeps;
@@ -352,118 +290,6 @@ begin
   FShared := AShared;
 end;
 
-constructor TRuntimeOpsBridge.Create(AEnv: TRuntimeEnv; AState: TRuntimeState;
-  ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
-  ARequest: TRequestRunner; const ACompactionPrompt: string);
-begin
-  inherited Create;
-  FShared := TOpsShared.Create(AEnv, AState, ABudget, ARetry,
-    ARequest, ACompactionPrompt);
-  try
-    FSub := TSubagentOpsPart.Create(FShared);
-    FTurn := TTurnOpsPart.Create(FShared);
-    FReq := TRequestOpsPart.Create(FShared);
-  except
-    FSub := nil;
-    FTurn := nil;
-    FReq := nil;
-    FShared.Free;
-    FShared := nil;
-    raise;
-  end;
-end;
-
-destructor TRuntimeOpsBridge.Destroy;
-begin
-  FSub := nil;
-  FTurn := nil;
-  FReq := nil;
-  if FShared <> nil then
-  begin
-    FShared.Free;
-    FShared := nil;
-  end;
-  inherited Destroy;
-end;
-
-function TRuntimeOpsBridge.SubagentPart: ISubagentOps;
-begin
-  Result := FSub;
-end;
-
-function TRuntimeOpsBridge.TurnPart: ITurnOps;
-begin
-  Result := FTurn;
-end;
-
-function TRuntimeOpsBridge.RequestPart: IRequestOps;
-begin
-  Result := FReq;
-end;
-
-procedure TRuntimeOpsBridge.BindSession(ASession: TSession);
-begin
-  if FShared <> nil then
-    FShared.BindSession(ASession);
-end;
-
-procedure TRuntimeOpsBridge.BindRequest(ARequest: TRequestRunner);
-begin
-  if FShared <> nil then
-    FShared.BindRequest(ARequest);
-end;
-
-procedure TRuntimeOpsBridge.SetProvider(const AProvider: TLLMProvider);
-begin
-  if FShared <> nil then
-    FShared.SetProvider(AProvider);
-end;
-
-procedure TRuntimeOpsBridge.SetCompactionProvider(
-  const AProvider: TLLMProvider);
-begin
-  if FShared <> nil then
-    FShared.SetCompactionProvider(AProvider);
-end;
-
-procedure TRuntimeOpsBridge.SetTools(const ATools: array of TToolSpec);
-begin
-  if FShared <> nil then
-    FShared.SetTools(ATools);
-end;
-
-procedure TRuntimeOpsBridge.SetApproval(const AStore: TApprovalStore);
-begin
-  if FShared <> nil then
-    FShared.SetApproval(AStore);
-end;
-
-function TRuntimeOpsBridge.GetApproval: TApprovalStore;
-begin
-  Result := EmptyApprovalStore;
-  if FShared = nil then
-    Exit;
-  Result := FShared.GetApproval;
-end;
-
-procedure TRuntimeOpsBridge.SetConfirm(ACallback: TConfirmCallback);
-begin
-  if FShared <> nil then
-    FShared.SetConfirm(ACallback);
-end;
-
-procedure TRuntimeOpsBridge.SetObserver(ACallback: TOpsStreamCallback);
-begin
-  if FShared <> nil then
-    FShared.SetObserver(ACallback);
-end;
-
-procedure TRuntimeOpsBridge.SetRestart(ACallback: TRuntimeRestartCallback);
-begin
-  if FShared <> nil then
-    FShared.SetRestart(ACallback);
-end;
-
 function TSubagentOpsPart.GetSession: TSession;
 begin
   Result := nil;
@@ -546,59 +372,6 @@ begin
   Result := (FShared <> nil) and Assigned(FShared.Confirm);
 end;
 
-function TRuntimeOpsBridge.GetSession: TSession;
-begin
-  Result := nil;
-  if FSub <> nil then
-    Result := FSub.GetSession;
-end;
-
-function TRuntimeOpsBridge.GetProvider: TLLMProvider;
-begin
-  Result := nil;
-  if FSub <> nil then
-    Result := FSub.GetProvider;
-end;
-
-procedure TRuntimeOpsBridge.Drain(const AComp: ILLMCompletion;
-  out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMs: TInt64Array);
-begin
-  ADeltas := nil;
-  AThinkMs := nil;
-  if FSub = nil then
-    Exit;
-  FSub.Drain(AComp, ADeltas, AThinkMs);
-end;
-
-function TRuntimeOpsBridge.GetTools: TToolSpecArray;
-begin
-  Result := nil;
-  if FSub = nil then
-    Exit;
-  Result := FSub.GetTools;
-end;
-
-procedure TRuntimeOpsBridge.InjectCtx;
-begin
-  if FSub = nil then
-    Exit;
-  FSub.InjectCtx;
-end;
-
-function TRuntimeOpsBridge.AcquireCtx: TToolContext;
-begin
-  Result := Default(TToolContext);
-  if FSub = nil then
-    Exit;
-  Result := FSub.AcquireCtx;
-end;
-
-function TRuntimeOpsBridge.HasConfirm: Boolean;
-begin
-  Result := (FSub <> nil) and FSub.HasConfirm;
-end;
-
 function TSubagentOpsPart.AskConfirm(const AName, AReason: string;
   out AApproved: Boolean; out AFeedback: string): Boolean;
 begin
@@ -665,50 +438,6 @@ end;
 
 function TTurnOpsPart.NowStr: string;
 begin
-  Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
-end;
-
-function TRuntimeOpsBridge.AskConfirm(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
-begin
-  AApproved := False;
-  AFeedback := '';
-  if FSub = nil then
-    Exit(False);
-  Result := FSub.AskConfirm(AName, AReason, AApproved, AFeedback);
-end;
-
-function TRuntimeOpsBridge.ApprovalHas(const AKey: string;
-  out AApproved: Boolean): Boolean;
-begin
-  AApproved := False;
-  if FSub = nil then
-    Exit(False);
-  Result := FSub.ApprovalHas(AKey, AApproved);
-end;
-
-procedure TRuntimeOpsBridge.ApprovalPut(const AKey: string; AApproved: Boolean);
-begin
-  if FSub = nil then
-    Exit;
-  FSub.ApprovalPut(AKey, AApproved);
-end;
-
-function TRuntimeOpsBridge.GetRestart: TRuntimeRestartCallback;
-begin
-  Result := nil;
-  if FSub = nil then
-    Exit;
-  Result := FSub.GetRestart;
-end;
-
-function TRuntimeOpsBridge.NowStr: string;
-begin
-  if FSub <> nil then
-  begin
-    Result := FSub.NowStr;
-    Exit;
-  end;
   Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
 end;
 
@@ -812,7 +541,7 @@ begin
     Exit;
   K := FShared.Budget.CompactionKnobs;
   Result := K.AutoCompact and (K.TokenBudget > 0) and
-    (EstimateMessageTokens(AMsgs) > K.TokenBudget);
+    (code888.provider.sampling.EstimateMessageTokens(AMsgs) > K.TokenBudget);
 end;
 
 function TRequestOpsPart.CompactionSucceedAuto: Boolean;
@@ -833,98 +562,6 @@ begin
   if (FShared = nil) or (FShared.State = nil) then
     Exit;
   FShared.State.SetState(seFailed);
-end;
-
-function TRuntimeOpsBridge.FinishText(const AReason: string): Boolean;
-begin
-  if FTurn = nil then
-    Exit(False);
-  Result := FTurn.FinishText(AReason);
-end;
-
-function TRuntimeOpsBridge.DoomAsk(const ACalls: TToolCallArray): Boolean;
-begin
-  if FTurn = nil then
-    Exit(False);
-  Result := FTurn.DoomAsk(ACalls);
-end;
-
-function TRuntimeOpsBridge.RequestFold(const AMsgs: array of TMessage;
-  const ATools: array of TToolSpec;
-  out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMs: TInt64Array): Boolean;
-begin
-  AAsst := Default(TMessage);
-  ADeltas := nil;
-  AThinkMs := nil;
-  if FTurn = nil then
-    Exit(False);
-  Result := FTurn.RequestFold(AMsgs, ATools, AAsst, ADeltas, AThinkMs);
-end;
-
-procedure TRuntimeOpsBridge.SetStateByOrd(AState: Integer);
-begin
-  if FTurn = nil then
-    Exit;
-  FTurn.SetStateByOrd(AState);
-end;
-
-procedure TRuntimeOpsBridge.Observe(const ADelta: TStreamDelta);
-begin
-  if FReq = nil then
-    Exit;
-  FReq.Observe(ADelta);
-end;
-
-procedure TRuntimeOpsBridge.Notify;
-begin
-  if FReq = nil then
-    Exit;
-  FReq.Notify;
-end;
-
-function TRuntimeOpsBridge.GetCompBudget: Integer;
-begin
-  Result := 0;
-  if FReq = nil then
-    Exit;
-  Result := FReq.GetCompBudget;
-end;
-
-procedure TRuntimeOpsBridge.DecCompBudget;
-begin
-  if FReq = nil then
-    Exit;
-  FReq.DecCompBudget;
-end;
-
-function TRuntimeOpsBridge.DoCompaction: Boolean;
-begin
-  if FReq = nil then
-    Exit(False);
-  Result := FReq.DoCompaction;
-end;
-
-function TRuntimeOpsBridge.CompactionAutoDue(
-  const AMsgs: array of TMessage): Boolean;
-begin
-  if FReq = nil then
-    Exit(False);
-  Result := FReq.CompactionAutoDue(AMsgs);
-end;
-
-function TRuntimeOpsBridge.CompactionSucceedAuto: Boolean;
-begin
-  if FReq = nil then
-    Exit(False);
-  Result := FReq.CompactionSucceedAuto;
-end;
-
-procedure TRuntimeOpsBridge.DoFail;
-begin
-  if FReq = nil then
-    Exit;
-  FReq.DoFail;
 end;
 
 end.

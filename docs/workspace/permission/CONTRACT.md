@@ -127,6 +127,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 | `full-access` | 放行 | 根内直放 | 白名单直放 | 白名单直放 | 直放 |
 
 - **fail-closed 降级**：`permission.profile` **显式配置但值非法**（模块级 `ParsePermissionProfile`）→ 降级 `read-only`（对照 codex 违禁回落 read_only；grok-build 解析失败落 off 是 fail-open 反例，否决）。TOML 键**未配置/空** → `ppUnspecified` 未启用（兼容旧行为，非 read-only——避免无 profile 的历史配置整个失效）。
+- **缺键迁移（K1.1）**：`ppUnspecified` 当前保持旧语义（裁决零变化），但 verdict 携 `ProfileDeprecated=True` 纯标志 + `PermissionProfileWarning` 文面单源 + `ExportPermRules` 审计行 `profile_status: unspecified-deprecated`（`permission rules` 可观测、可计数）。迁移截止以 `code888.version` 的 `CODE888_PERMISSION_DEPRECATION_DUE`（当前 `0.2.0`）为准，期满缺键按 `read-only` 收紧；改值先改 pin（version CONTRACT §5）。
 - **受保护元数据不豁免**：full-access 的「根内直放」**不绕开 §4.4**——`.git`/`.code888` 等任一段命中仍 deny（防篡改，对照 codex `ProjectRoots` 保护 `.codex`）。
 - **显式配置 `workspace`/`full-access` 需确认意图**（防误配放开权限）：cli 直跑无交互渠道，落地为启动 stderr 警告一次（`warning: permission.profile=…`）；**TUI 已落地交互确认**（2026-08-17 刀 8：进 TUI 前终端正常模式 y/N 确认，拒绝/EOF/空 → 降级 `read-only` fail-closed，见 launch.ConfirmTrustedProfile）；**server 无交互渠道，落地为启动 stderr 警告一次**（刀 9：cli 层 WarnTrustedServerProfile，对齐 analyze 文案）。
 - `--allow`（M11）在 profile 之上：用户显式授权的 class 可放开 read-only 的整类拒绝（deny 类 override 仍最先）。

@@ -13,7 +13,7 @@ uses
   nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
-  code888.tui.scrollback,
+  code888.tui.scrollback.model,
   code888.tui.scrollback.types,
   code888.tui.scrollback.projection,
   code888.tui.selection,

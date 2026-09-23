@@ -19,7 +19,9 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.text.conv,
   nextpas.core.text.compare,
-  code888.protocol;
+  code888.protocol,
+  code888.shared.jsonscalar,
+  code888.version;
 
 type
   TPClassSet = set of TPermissionClass;
@@ -81,6 +83,10 @@ type
     Allowed: Boolean;
     Reason: string;
     NeedConfirm: Boolean;
+    { K1.1: 缺键档位告警（纯标志；Allowed/NeedConfirm/Reason 零变化）。
+      True = Ctx.Profile 为 ppUnspecified（兼容旧语义，迁移期满收紧，
+      见 PermissionProfileWarning/CODE888_PERMISSION_DEPRECATION_DUE）。 }
+    ProfileDeprecated: Boolean;
   end;
 
   TPermissionContext = record
@@ -163,6 +169,18 @@ function ExportPermRules(const Ctx: TPermissionContext): string;
   其他 → ppReadOnly（fail-closed 降级，对照 codex 违禁回落 read_only） }
 function ParsePermissionProfile(const S: string): TPermissionProfile;
 function PermissionProfileToStr(const AProfile: TPermissionProfile): string;
+{ K1.1: 缺键档位告警文面单源（纯函数）。显式档位 → ''；
+  ppUnspecified → 迁移告警（含 CODE888_PERMISSION_DEPRECATION_DUE 截止）。
+  Decide verdict 标志位与 ExportPermRules 审计行共用本函数。 }
+function PermissionProfileWarning(const Ctx: TPermissionContext): string;
+{ K1.3a: 外发脱敏纯函数（对标 xai-grok-secrets 最小子集）。
+  secret 键值 / Bearer token / PEM 私钥整块 → '[redacted]' 系标记；
+  纯函数无 IO；输出面专用，不改存储真源。
+  注：与 session.export.SanitizeText 同口径但独立实现——permission（L2）
+  不得依赖 session（同层，check-modules 层 1→1 自环豁免外的新边需登记，
+  此处刻意不依赖以保裁决面零 IO 纯洁）；两实现由 K1.3a 门测钉住同口径。 }
+function RedactSecrets(const S: string): string;
+function RedactSecrets(const S: string; out ACount: Integer): string;
 
 { 策略表驱动；默认六类已注册（Pure…Meta + 未知 deny）。
   同 class 再次 Register 覆盖，不重复追加。 }
@@ -173,12 +191,12 @@ procedure RegisterStrategy(const AClass: TPermissionClass;
 function CheckPath(const LogicalRoot, APath: string): Boolean;
 function CheckPath(const LogicalRoot, CanonicalRoot, APath: string): Boolean;
 { 共享路径包含判断：slash 化拼写等于 ARoot 或以 'ARoot/' 为前缀。
-  纯字符串无 IO；fs/search/tools 前缀判定唯一原语（P2-2 单源）。
-  fail-closed：空根仅空对空；'/' 根仅自等于自身（不展开为全盘覆盖）。 }
+  纯字符串无 IO；worktree 前缀判定复用本原语（P2-2）。
+  fail-closed：空根仅空对空；'/' 根仅自等于自身（不展开为全盘覆盖）。
+  注：本函数要求输入已 slash 化；需归一比较一律走 PathWithinRoot（core 单源）。 }
 function PathStartsWithRoot(const ARoot, APath: string): Boolean;
-{ 规范化前缀判定：双端 Normalize+ToSlash 后调 PathStartsWithRoot；
-  未规范化输入直接调 PathStartsWithRoot 属误用（兄弟前缀漏判），各调用点
-  一律走本原语。fail-closed：任一端规范化为空 → 仅空对空。 }
+{ K2.2: 规范化前缀判定 core 单源委托（旧名保留一行转发一版本；
+  语义冻结见 core path 门测 TestPathWithinRootK22）。 }
 function PathWithinRoot(const ARoot, APath: string): Boolean;
 function CheckExecAllowlist(const Command: string;
   const Allowlist: TStringArray): Boolean;
@@ -277,6 +295,237 @@ begin
   end;
 end;
 
+function PermissionProfileWarning(const Ctx: TPermissionContext): string;
+begin
+  if Ctx.Profile <> ppUnspecified then
+    Exit('');
+  Result := 'permission profile unspecified (legacy semantics); ' +
+    'set permission.profile explicitly, default tightens to read-only at ' +
+    CODE888_PERMISSION_DEPRECATION_DUE;
+end;
+
+{ ---- K1.3a 外发脱敏（与 session.export.SanitizeText 同口径，独立实现） ---- }
+
+const
+  KRedacted = '[redacted]';
+  KRedactedPKey = '[redacted:private-key]';
+
+function KIsWordChar(C: Char): Boolean; inline;
+begin
+  Result := ((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or
+    ((C >= '0') and (C <= '9')) or (C = '_') or (C = '-');
+end;
+
+function KIsSecretKey(const W: string): Boolean;
+begin
+  Result := (W = 'apikey') or (W = 'api_key') or (W = 'api-key') or
+    (W = 'api_keys') or (W = 'auth_token') or (W = 'authtoken') or
+    (W = 'access_token') or (W = 'accesstoken') or
+    (W = 'refresh_token') or (W = 'refreshtoken') or
+    (W = 'client_secret') or (W = 'clientsecret') or
+    (W = 'secret') or (W = 'token') or
+    (W = 'password') or (W = 'passwd') or (W = 'pwd');
+end;
+
+function KMatchWordAt(const S, W: string; APos: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if APos < 1 then
+    Exit;
+  if APos + Length(W) - 1 > Length(S) then
+    Exit;
+  if (APos > 1) and KIsWordChar(S[APos - 1]) then
+    Exit;
+  for I := 1 to Length(W) do
+    if S[APos + I - 1] <> W[I] then
+      Exit;
+  if (APos + Length(W) <= Length(S)) and KIsWordChar(S[APos + Length(W)]) then
+    Exit;
+  Result := True;
+end;
+
+function KIsValueDelim(C: Char): Boolean; inline;
+begin
+  Result := (C = ' ') or (C = #9) or (C = #10) or (C = #13) or
+    (C = '"') or (C = '''') or (C = ',') or (C = '}') or (C = ']') or
+    (C = ';');
+end;
+
+function RedactSecrets(const S: string; out ACount: Integer): string;
+var
+  Slow: string;
+  I, J, K, VStart, VEnd: Integer;
+  Out: string;
+  Q: Char;
+  EscQ: Boolean;
+
+  procedure Emit(const Frag: string);
+  begin
+    Out := Out + Frag;
+  end;
+
+  procedure EmitRedacted;
+  begin
+    Out := Out + KRedacted;
+    Inc(ACount);
+  end;
+
+  function ScanLineEnd(AFrom: Integer): Integer;
+  begin
+    Result := AFrom;
+    while (Result <= Length(S)) and (S[Result] <> #10) do
+      Inc(Result);
+  end;
+
+begin
+  ACount := 0;
+  if S = '' then
+    Exit('');
+  Slow := LowerCase(S);
+  Out := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    { PEM 私钥块：整块一标（原始换行逐行找 END；无 END 吞至串尾 fail-closed） }
+    if (S[I] = '-') and KMatchWordAt(S, '-----BEGIN', I) then
+    begin
+      J := ScanLineEnd(I);
+      if Pos('PRIVATE KEY', Copy(S, I, J - I)) > 0 then
+      begin
+        K := J;
+        while K <= Length(S) do
+        begin
+          if (S[K] = '-') and KMatchWordAt(S, '-----END', K) then
+          begin
+            K := ScanLineEnd(K);
+            Out := Out + KRedactedPKey;
+            Inc(ACount);
+            I := K;
+            Break;
+          end;
+          Inc(K);
+        end;
+        if K > Length(S) then
+        begin
+          Out := Out + KRedactedPKey;
+          Inc(ACount);
+          I := Length(S) + 1;
+        end;
+        Continue;
+      end;
+    end;
+    { Bearer 令牌：留 scheme，吞 token }
+    if (Copy(Slow, I, 6) = 'bearer') and
+      ((I = 1) or not KIsWordChar(Slow[I - 1])) and
+      ((I + 6 > Length(Slow)) or not KIsWordChar(Slow[I + 6])) then
+    begin
+      J := I + Length('bearer');
+      if (J <= Length(S)) and ((S[J] = ' ') or (S[J] = #9)) then
+      begin
+        while (J <= Length(S)) and ((S[J] = ' ') or (S[J] = #9)) do
+          Inc(J);
+        VStart := J;
+        while (J <= Length(S)) and (not KIsValueDelim(S[J])) do
+          Inc(J);
+        if J > VStart then
+        begin
+          Emit(Copy(S, I, VStart - I));
+          EmitRedacted;
+          I := J;
+          Continue;
+        end;
+      end;
+    end;
+    { secret 键：key [: =] [quote] value → 值一标 }
+    if KIsWordChar(S[I]) then
+    begin
+      J := I;
+      while (J <= Length(S)) and KIsWordChar(S[J]) do
+        Inc(J);
+      if KIsSecretKey(Copy(Slow, I, J - I)) then
+      begin
+        K := J;
+        if (K <= Length(S)) and ((S[K] = '"') or (S[K] = '''')) then
+          Inc(K);
+        while (K <= Length(S)) and ((S[K] = ' ') or (S[K] = #9)) do
+          Inc(K);
+        if (K <= Length(S)) and ((S[K] = ':') or (S[K] = '=')) then
+        begin
+          Inc(K);
+          while (K <= Length(S)) and ((S[K] = ' ') or (S[K] = #9)) do
+            Inc(K);
+          Q := #0;
+          EscQ := False;
+          if (K <= Length(S)) and (S[K] = '\') and (K < Length(S)) and
+            ((S[K + 1] = '"') or (S[K + 1] = '''')) then
+          begin
+            Q := S[K + 1];
+            EscQ := True;
+            Inc(K, 2);
+          end
+          else if (K <= Length(S)) and ((S[K] = '"') or (S[K] = '''')) then
+          begin
+            Q := S[K];
+            Inc(K);
+          end;
+          VStart := K;
+          if Q <> #0 then
+          begin
+            if EscQ then
+            begin
+              while K <= Length(S) do
+              begin
+                if (S[K] = '\') and (K < Length(S)) and (S[K + 1] = Q) then
+                  Break
+                else if S[K] = '\' then
+                  Inc(K, 2)
+                else
+                  Inc(K);
+              end;
+            end
+            else
+              while K <= Length(S) do
+              begin
+                if (S[K] = '\') and (K < Length(S)) then
+                  Inc(K, 2)
+                else if S[K] = Q then
+                  Break
+                else
+                  Inc(K);
+              end;
+            VEnd := K;
+          end
+          else
+          begin
+            while (K <= Length(S)) and (not KIsValueDelim(S[K])) do
+              Inc(K);
+            VEnd := K;
+          end;
+          if VEnd > VStart then
+          begin
+            Emit(Copy(S, I, VStart - I));
+            EmitRedacted;
+            I := VEnd;
+            Continue;
+          end;
+        end;
+      end;
+    end;
+    Emit(S[I]);
+    Inc(I);
+  end;
+  Result := Out;
+end;
+
+function RedactSecrets(const S: string): string;
+var
+  N: Integer;
+begin
+  Result := RedactSecrets(S, N);
+end;
+
 { K4-1：permission 三档 → core 沙箱五档纯映射（无 IO，core.profile 未合入
   main 前本函数按同名语义直配：read-only→sbpReadOnly、workspace→sbpWorkspace、
   full-access→sbpOff（根内全量不包装，与 WriteAllowlist 清空同义）、
@@ -302,26 +551,11 @@ begin
   Result := (T = '') or (T = '{}') or (T = JSON_EMPTY_OBJECT);
 end;
 
-{ 从 JSON 文本安全提取字符串字段（经 nextpas.core.json；纯内存无 IO）。
+{ 从 JSON 文本安全提取字符串字段（K2.1 单源委托；旧名保留转发一版本）。
   非 JSON / 字段缺失 / 值非字符串 → 返回 False。 }
 function TryJsonStrField(const Json, Field: string; out Value: string): Boolean;
-var
-  Doc: IJsonDocument;
-  V: TJsonValue;
 begin
-  Result := False;
-  Value := '';
-  if (Json = '') or (Field = '') then
-    Exit;
-  if not TryJsonParse(Json, Doc) then
-    Exit;
-  if Doc.HasError then
-    Exit;
-  V := Doc.Root.ObjectGet(Field);
-  if not V.IsValid or not V.IsStr then
-    Exit;
-  Value := string(V.AsStr.ToString);
-  Result := True;
+  Result := TryJsonScalarStr(Json, Field, Value);
 end;
 
 { JSON 对象是否含某字段（区分"字段为空"与"字段不存在"） }
@@ -394,6 +628,7 @@ begin
   Result.NeedConfirm := False;
   Result.Reason := 'PermissionDenied tool=' + Spec.Name +
     ' class=' + ClassStr + ': ' + Detail;
+  Result.ProfileDeprecated := False;
 end;
 
 function AllowedOk: TPermissionDecision;
@@ -401,6 +636,7 @@ begin
   Result.Allowed := True;
   Result.NeedConfirm := False;
   Result.Reason := '';
+  Result.ProfileDeprecated := False;
 end;
 
 { ---- path ---- }
@@ -425,12 +661,10 @@ begin
 end;
 
 function PathWithinRoot(const ARoot, APath: string): Boolean;
-var
-  R, P: string;
 begin
-  R := ExcludeTrailingPathDelimiter(PathToSlash(PathNormalize(ARoot)));
-  P := PathToSlash(PathNormalize(APath));
-  Result := PathStartsWithRoot(R, P);
+  { K2.2: core 单源委托（语义冻结见 core path 门测 TestPathWithinRootK22；
+    本函数保留一行转发一版本） }
+  Result := nextpas.core.path.PathWithinRoot(ARoot, APath);
 end;
 
 { 双拼写检查：lexical(normalized) + canonical（若提供）。
@@ -1266,6 +1500,12 @@ var
   I: Integer;
 begin
   Result := 'profile: ' + PermissionProfileToStr(Ctx.Profile) + #10;
+  { K1.1: 档位状态审计行（显式/缺键迁移告警；permission rules 输出面可观测） }
+  if Ctx.Profile = ppUnspecified then
+    Result := Result + 'profile_status: unspecified-deprecated; ' +
+      PermissionProfileWarning(Ctx) + #10
+  else
+    Result := Result + 'profile_status: explicit' + #10;
   for I := 0 to High(Ctx.Rules) do
     Result := Result + 'rule: ' + PermRuleToStr(Ctx.Rules[I]) + #10;
   for I := 0 to High(Ctx.Learned) do
@@ -1519,6 +1759,8 @@ begin
   Result.Allowed := False;
   Result.NeedConfirm := False;
   Result.Reason := '';
+  { K1.1: 缺键告警纯标志（裁决零变化；全 Exit 路径携带，全记录覆写点回填） }
+  Result.ProfileDeprecated := Ctx.Profile = ppUnspecified;
 
   { 枚举越界（未知 class）→ deny }
   Bad := (Ord(Spec.Class_) < Ord(Low(TPermissionClass))) or
@@ -1559,6 +1801,7 @@ begin
         begin
           Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
             'matched deny rule');
+          Result.ProfileDeprecated := C.Profile = ppUnspecified;
           Exit;
         end;
       prdConfirm:
@@ -1575,11 +1818,13 @@ begin
         begin
           Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
             'profile read-only');
+          Result.ProfileDeprecated := C.Profile = ppUnspecified;
           Exit;
         end
         else
         begin
           Result := AllowedOk;
+          Result.ProfileDeprecated := C.Profile = ppUnspecified;
           Exit;
         end;
     end;
@@ -1596,6 +1841,7 @@ begin
         begin
           Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
             'profile read-only');
+          Result.ProfileDeprecated := C.Profile = ppUnspecified;
           Exit;
         end;
       end;
@@ -1620,6 +1866,8 @@ begin
   end;
 
   Result := S.Func(Spec, C);
+  { K1.1: 策略函数自建 verdict 记录，回填缺键标志（策略侧不感知迁移） }
+  Result.ProfileDeprecated := C.Profile = ppUnspecified;
 
   { D33: doom-loop 门——同一调用重复达阈值 → 强制确认（即使已放行）。
     计数由 NotePermCall 在调用侧维护；此处只读判定（对照 opencode doom_loop）。

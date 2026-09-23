@@ -27,73 +27,28 @@ uses
   code888.version;
 
 type
-  TAnthropicMessagesProvider = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts)
+  { K3.1：装配面继承 TCompatAdapterBase；本类仅留 MessagesURL/BuildOutbound/
+    ChatCompletionOpts/GetModels + TopK 协议差异（SetMaxTokens 钳默认经
+    ClampMaxTokens/AssignCompletionMaxTokens 分区保留旧语义）。 }
+  TAnthropicMessagesProvider = class(TCompatAdapterBase)
   private
-    FAPIKey: string;
-    { B8：key 来源 env 名（装配层写入；空 = 无刷新源） }
-    FKeyEnvName: string;
-    FBaseURL: string;
-    FModel: string;
-    FStream: Boolean;
-    FMaxTokens: Integer;
-    FTemperature: Double;
-    FToolChoice: TToolChoice;
-    FTopP: Double;
-    FStop: TStopSequences;
     FTopK: Integer;
-    FTransport: ILLMTransport;
-    FLastRequestJSON: string;
-    FLastRequest: TLLMHttpRequest;
-    { K70 活流头前重试预算与退避基准（默认 2 次 / 500ms，锚 AI SDK 默认） }
-    FMaxStreamRetries: Integer;
-    FStreamRetryBaseMs: Int64;
     function MessagesURL: string;
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
-    function EffectiveOptions(const Options: TCompletionOptions): TCompletionOptions;
-    { B8：终态错误单源抛出（401 点名 key env） }
-    procedure RaiseStatusError(AStatus: Integer; const ABody: string;
-      AHintMs: Int64);
+  protected
+    procedure ApplySamplingExtras(const Options: TCompletionOptions); override;
+    procedure EmergeSamplingExtras(var Eff: TCompletionOptions); override;
+    function ClampMaxTokens(AMax: Integer): Integer; override;
+    procedure AssignCompletionMaxTokens(AMax: Integer); override;
   public
     constructor Create(const AModel: string = 'claude-sonnet-4-20250514');
-    procedure SetAPIKey(const Key: string);
-    function APIKey: string;
-    procedure SetKeyEnvName(const AName: string);
-    function RefreshAPIKey: Boolean;
-    procedure SetBaseURL(const URL: string);
-    procedure SetModel(const AModel: string);
-    procedure SetStream(AStream: Boolean);
-    procedure SetMaxTokens(AMax: Integer);
-    procedure SetTemperature(ATemp: Double);
-    procedure SetToolChoice(const AChoice: TToolChoice);
-    procedure SetTopP(ATopP: Double);
-    procedure SetStop(const AStop: TStopSequences);
     procedure SetTopK(ATopK: Integer);
-    procedure SetCompletionOptions(const Options: TCompletionOptions);
-    procedure SetTransport(const ATransport: ILLMTransport);
-    { K70 活流头前重试策略：AMaxRetries=额外尝试次数（0=关闭），
-      ABaseMs=指数退避基准。仅作用于 OpenSSE 发起失败与可重试状态码
-      （429/5xx）；进入泵后的头后中断绝不重试（K69 语义） }
-    procedure SetStreamRetryPolicy(AMaxRetries: Integer; ABaseMs: Int64);
-    procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
-    procedure ClearScriptedResponse;
-    function ChatCompletion(const Messages: array of TMessage;
-      const Tools: array of TToolSpec): ILLMCompletion;
     function ChatCompletionOpts(const Messages: array of TMessage;
       const Tools: array of TToolSpec;
-      const Options: TCompletionOptions): ILLMCompletion;
-    function GetModels: specialize TArray<TLLMModel>;
-    property LastRequestJSON: string read FLastRequestJSON;
-    property LastRequest: TLLMHttpRequest read FLastRequest;
-    property BaseURL: string read FBaseURL;
-    property Model: string read FModel;
-    property Stream: Boolean read FStream;
-    property MaxTokens: Integer read FMaxTokens;
-    property Temperature: Double read FTemperature;
-    property ToolChoice: TToolChoice read FToolChoice;
-    property TopP: Double read FTopP;
-    property Stop: TStopSequences read FStop;
-    property Transport: ILLMTransport read FTransport;
+      const Options: TCompletionOptions): ILLMCompletion; override;
+    function GetModels: specialize TArray<TLLMModel>; override;
+    property TopK: Integer read FTopK;
   end;
 
 function BuildAnthropicMessagesRequestJSON(const Messages: array of TMessage;
@@ -628,170 +583,41 @@ end;
 constructor TAnthropicMessagesProvider.Create(const AModel: string);
 begin
   inherited Create;
-  FModel := AModel;
-  FBaseURL := 'https://api.anthropic.com';
-  FStream := False;
-  FMaxTokens := CDefaultMaxTokens;
-  FTemperature := CTempUnset;
-  FToolChoice := UnsetToolChoice;
-  FTopP := CTopPUnset;
-  FStop := nil;
+  InitAssembly(AModel, 'https://api.anthropic.com', CDefaultMaxTokens);
   FTopK := 0;
-  FTransport := nil;
-  FMaxStreamRetries := 2;
-  FStreamRetryBaseMs := 500;
-  FAPIKey := '';
-  FKeyEnvName := '';
-  FLastRequestJSON := '';
-  FLastRequest := EmptyLLMRequest;
 end;
 
-procedure TAnthropicMessagesProvider.SetAPIKey(const Key: string);
+procedure TAnthropicMessagesProvider.ApplySamplingExtras(
+  const Options: TCompletionOptions);
 begin
-  FAPIKey := Key;
+  if Options.TopK > 0 then
+    FTopK := Options.TopK;
 end;
 
-procedure TAnthropicMessagesProvider.SetKeyEnvName(const AName: string);
+procedure TAnthropicMessagesProvider.EmergeSamplingExtras(
+  var Eff: TCompletionOptions);
 begin
-  FKeyEnvName := AName;
+  if Eff.TopK <= 0 then
+    Eff.TopK := FTopK;
 end;
 
-function TAnthropicMessagesProvider.RefreshAPIKey: Boolean;
-var
-  LNew: string;
-begin
-  Result := TryRefreshAPIKey(FKeyEnvName, FAPIKey, LNew);
-  if Result then
-    FAPIKey := LNew;
-end;
-
-procedure TAnthropicMessagesProvider.RaiseStatusError(AStatus: Integer;
-  const ABody: string; AHintMs: Int64);
-var
-  LE: ELLMError;
-begin
-  LE := MapHttpStatusToLLMError(AStatus, ABody, AHintMs);
-  if (AStatus = 401) and (FKeyEnvName <> '') then
-    LE.Message := LE.Message + ' (check ' + FKeyEnvName + ')';
-  raise LE;
-end;
-
-procedure TAnthropicMessagesProvider.SetBaseURL(const URL: string);
-begin
-  FBaseURL := URL;
-end;
-
-procedure TAnthropicMessagesProvider.SetModel(const AModel: string);
-begin
-  FModel := AModel;
-end;
-
-procedure TAnthropicMessagesProvider.SetStream(AStream: Boolean);
-begin
-  FStream := AStream;
-end;
-
-procedure TAnthropicMessagesProvider.SetMaxTokens(AMax: Integer);
+function TAnthropicMessagesProvider.ClampMaxTokens(AMax: Integer): Integer;
 begin
   if AMax <= 0 then
-    FMaxTokens := CDefaultMaxTokens
+    Result := CDefaultMaxTokens
   else
+    Result := AMax;
+end;
+
+procedure TAnthropicMessagesProvider.AssignCompletionMaxTokens(AMax: Integer);
+begin
+  if AMax > 0 then
     FMaxTokens := AMax;
-end;
-
-procedure TAnthropicMessagesProvider.SetTemperature(ATemp: Double);
-begin
-  FTemperature := ATemp;
-end;
-
-procedure TAnthropicMessagesProvider.SetToolChoice(const AChoice: TToolChoice);
-begin
-  FToolChoice := AChoice;
-end;
-
-procedure TAnthropicMessagesProvider.SetTopP(ATopP: Double);
-begin
-  FTopP := ATopP;
-end;
-
-procedure TAnthropicMessagesProvider.SetStop(const AStop: TStopSequences);
-begin
-  FStop := AStop;
 end;
 
 procedure TAnthropicMessagesProvider.SetTopK(ATopK: Integer);
 begin
   FTopK := ATopK;
-end;
-
-procedure TAnthropicMessagesProvider.SetCompletionOptions(
-  const Options: TCompletionOptions);
-begin
-  if Options.Model <> '' then
-    FModel := Options.Model;
-  FTemperature := Options.Temperature;
-  if Options.MaxTokens > 0 then
-    FMaxTokens := Options.MaxTokens;
-  if ToolChoiceIsSet(Options.ToolChoice) then
-    FToolChoice := Options.ToolChoice;
-  FTopP := Options.TopP;
-  if Length(Options.Stop) > 0 then
-    FStop := Options.Stop;
-  if Options.TopK > 0 then
-    FTopK := Options.TopK;
-end;
-
-function TAnthropicMessagesProvider.EffectiveOptions(
-  const Options: TCompletionOptions): TCompletionOptions;
-begin
-  Result := Options;
-  if Result.Model = '' then
-    Result.Model := FModel;
-  if not TemperatureIsSet(Result.Temperature) then
-    Result.Temperature := FTemperature;
-  if Result.MaxTokens <= 0 then
-    Result.MaxTokens := FMaxTokens;
-  if Result.MaxTokens <= 0 then
-    Result.MaxTokens := CDefaultMaxTokens;
-  if not ToolChoiceIsSet(Result.ToolChoice) then
-    Result.ToolChoice := FToolChoice;
-  if not TopPIsSet(Result.TopP) then
-    Result.TopP := FTopP;
-  if Length(Result.Stop) = 0 then
-    Result.Stop := FStop;
-  if Result.TopK <= 0 then
-    Result.TopK := FTopK;
-end;
-
-procedure TAnthropicMessagesProvider.SetTransport(const ATransport: ILLMTransport);
-begin
-  FTransport := ATransport;
-end;
-
-procedure TAnthropicMessagesProvider.SetStreamRetryPolicy(AMaxRetries: Integer;
-  ABaseMs: Int64);
-begin
-  if AMaxRetries < 0 then
-    AMaxRetries := 0;
-  FMaxStreamRetries := AMaxRetries;
-  FStreamRetryBaseMs := ABaseMs;
-end;
-
-procedure TAnthropicMessagesProvider.SetScriptedResponse(AStatus: Integer;
-  const ABody: string);
-var
-  CT: string;
-begin
-  if FStream then
-    CT := 'text/event-stream'
-  else
-    CT := 'application/json';
-  FTransport := TScriptedLLMTransport.Create(AStatus, ABody, CT);
-end;
-
-procedure TAnthropicMessagesProvider.ClearScriptedResponse;
-begin
-  FTransport := nil;
 end;
 
 function TAnthropicMessagesProvider.MessagesURL: string;
@@ -815,13 +641,6 @@ begin
     AppendLLMHeader(Result.Headers, 'x-api-key', FAPIKey);
   AppendLLMHeader(Result.Headers, 'anthropic-version', CAnthropicVersion);
   AppendLLMHeader(Result.Headers, 'Content-Type', 'application/json');
-end;
-
-function TAnthropicMessagesProvider.ChatCompletion(
-  const Messages: array of TMessage;
-  const Tools: array of TToolSpec): ILLMCompletion;
-begin
-  Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
 end;
 
 function TAnthropicMessagesProvider.ChatCompletionOpts(
@@ -919,11 +738,6 @@ begin
     FStop := SavedStop;
     FTopK := SavedTopK;
   end;
-end;
-
-function TAnthropicMessagesProvider.APIKey: string;
-begin
-  Result := FAPIKey;
 end;
 
 function TAnthropicMessagesProvider.GetModels: specialize TArray<TLLMModel>;

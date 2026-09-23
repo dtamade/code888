@@ -49,6 +49,9 @@ type
 function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean;
 
+{ K2.1: 旧名保留一行转发（语义见 shared.jsonscalar） }
+function GetStrField(const AInput: TJsonValue; const AName: string): string;
+
 { 纯核：解析 unified diff（---/+++/@@；a//b/ 前缀剥离；\ No newline 容忍跳过） }
 function ParseUnifiedPatch(const APatch: string; out AFiles: TPatchFileArray;
   out AErr: string): Boolean;
@@ -69,6 +72,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.path,
   nextpas.core.text.conv,
+  code888.shared.jsonscalar,
   code888.tools.errors,
   code888.tools.fs;
 
@@ -410,14 +414,9 @@ begin
 end;
 
 function GetStrField(const AInput: TJsonValue; const AName: string): string;
-var
-  V: TJsonValue;
 begin
-  V := AInput.ObjectGet(AName);
-  if (V.IsValid) and (V.Kind = jnkString) then
-    Result := V.AsStr.ToString
-  else
-    Result := '';
+  { K2.1: 单源委托（旧名保留转发一版本；缺字段/非串 → ''） }
+  Result := JsonScalarStr(AInput, AName, '');
 end;
 
 function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue;

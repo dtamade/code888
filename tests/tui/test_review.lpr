@@ -313,6 +313,133 @@ begin
   CheckTrue(Pos('…', Rows[1]) > 0, 'long line truncated');
 end;
 
+{ K4.4 hunk 身份独立：同身份不同正文仍为同一 hunk }
+procedure TestHunkIdSameBodyDiff;
+var
+  A, B: TReviewHunk;
+begin
+  A := TwoHunks[0];
+  B := TwoHunks[0];
+  B.Lines[1] := '-changed-body';
+  CheckTrue(ReviewHunkSameId(ReviewHunkIdOf(A), ReviewHunkIdOf(B)),
+    'same range different body is same hunk');
+end;
+
+{ K4.4 hunk 身份独立：范围或文件不同即不同 hunk }
+procedure TestHunkIdDiffRange;
+var
+  A, B: TReviewHunk;
+begin
+  A := TwoHunks[0];
+  B := TwoHunks[0];
+  B.OldStart := 99;
+  CheckFalse(ReviewHunkSameId(ReviewHunkIdOf(A), ReviewHunkIdOf(B)),
+    'different start is different hunk');
+  B := TwoHunks[0];
+  B.FileNew := 'other.pas';
+  CheckFalse(ReviewHunkSameId(ReviewHunkIdOf(A), ReviewHunkIdOf(B)),
+    'different file is different hunk');
+end;
+
+{ K4.4 按身份复键：乱序重查后 toggle 跟身份走，不跟下标走 }
+procedure TestRekeyPreservesAcrossReorder;
+var
+  S: TReviewState;
+  Old, NewOrder: TReviewHunkArray;
+begin
+  Old := TwoHunks;
+  ReviewOpen(S, Old, True);
+  CheckFalse(ReviewKey(S, rkToggle), 'toggle head off no decision');
+  CheckFalse(S.Accepted[0], 'head toggled off');
+  SetLength(NewOrder, 2);
+  NewOrder[0] := Old[1];
+  NewOrder[1] := Old[0];
+  ReviewRekeyAccepted(S, NewOrder, True);
+  CheckEqual(2, Length(S.Hunks), 'two hunks after rekey');
+  CheckTrue(S.Accepted[0], 'tail identity kept accept');
+  CheckFalse(S.Accepted[1], 'head identity kept toggle-off');
+  CheckEqual('b.pas', S.Hunks[0].FileNew, 'order updated to new query');
+  ReviewClose(S);
+end;
+
+{ K4.4 按身份复键：消失丢弃，新增按默认接受 }
+procedure TestRekeyDropsGoneAddsDefault;
+var
+  S: TReviewState;
+  Fresh: TReviewHunkArray;
+begin
+  ReviewOpen(S, TwoHunks, False);
+  SetLength(Fresh, 2);
+  Fresh[0] := TwoHunks[1];
+  Fresh[1] := TwoHunks[0];
+  Fresh[1].FileNew := 'c.pas';
+  Fresh[1].FileOld := 'c.pas';
+  ReviewRekeyAccepted(S, Fresh, True);
+  CheckFalse(S.Accepted[0], 'survivor keeps reject');
+  CheckTrue(S.Accepted[1], 'newcomer takes default accept');
+  ReviewClose(S);
+end;
+
+{ K4.4 按身份复键：关闭态无操作 }
+procedure TestRekeyClosedNoop;
+var
+  S: TReviewState;
+begin
+  S := EmptyReviewState;
+  ReviewRekeyAccepted(S, TwoHunks, True);
+  CheckFalse(S.Open, 'still closed');
+  CheckEqual(0, Length(S.Hunks), 'no hunks installed while closed');
+end;
+
+{ K4.4 压缩标记：无压缩即空串 }
+procedure TestCompactedMarkerEmpty;
+begin
+  CheckEqual('', ReviewCompactedMarker(0, 6), 'zero compacted is silent');
+  CheckEqual('', ReviewCompactedMarker(-3, 6), 'negative compacted is silent');
+end;
+
+{ K4.4 压缩标记：有压缩即一行计数 }
+procedure TestCompactedMarkerText;
+var
+  M: string;
+begin
+  M := ReviewCompactedMarker(100, 6);
+  CheckTrue(Pos('100', M) > 0, 'compacted total shown');
+  CheckTrue(Pos('6', M) > 0, 'shown total shown');
+end;
+
+{ K4.4 预览 Ex：压缩标记行前置，消息行不变 }
+procedure TestPreviewExMarker;
+var
+  Ms: array of TMessage;
+  Rows: TStringArray;
+begin
+  SetLength(Ms, 2);
+  Ms[0] := MsgOf(mrUser, 'hello');
+  Ms[1] := MsgOf(mrAssistant, 'world');
+  Rows := ReviewTranscriptPreviewEx(Ms, 12, 5);
+  CheckEqual(3, Length(Rows), 'marker plus two rows');
+  CheckTrue(Pos('5', Rows[0]) > 0, 'marker carries compacted total');
+  CheckEqual('you: hello', Rows[1], 'message rows shift down intact');
+  CheckEqual('agent: world', Rows[2], 'second message intact');
+end;
+
+{ K4.4 预览 Ex：零压缩与旧入口一致 }
+procedure TestPreviewExNoCompactSameAsBase;
+var
+  Ms: array of TMessage;
+  A, B: TStringArray;
+begin
+  SetLength(Ms, 2);
+  Ms[0] := MsgOf(mrUser, 'hello');
+  Ms[1] := MsgOf(mrAssistant, 'world');
+  A := ReviewTranscriptPreview(Ms, 12);
+  B := ReviewTranscriptPreviewEx(Ms, 12, 0);
+  CheckEqual(Length(A), Length(B), 'same row count without compaction');
+  CheckEqual(A[0], B[0], 'same first row');
+  CheckEqual(A[1], B[1], 'same second row');
+end;
+
 begin
   T := TTestSuite.Create('tui review (wave4 knife13)');
   T.Test('esc modal wins', @TestEscModalWins);
@@ -336,6 +463,15 @@ begin
   T.Test('review render rows cap', @TestRenderRowsCap);
   T.Test('review preview roles', @TestPreviewRoles);
   T.Test('review preview tail first-line', @TestPreviewTailFirstLine);
+  T.Test('review hunk id same body diff', @TestHunkIdSameBodyDiff);
+  T.Test('review hunk id diff range', @TestHunkIdDiffRange);
+  T.Test('review rekey preserves across reorder', @TestRekeyPreservesAcrossReorder);
+  T.Test('review rekey drops gone adds default', @TestRekeyDropsGoneAddsDefault);
+  T.Test('review rekey closed noop', @TestRekeyClosedNoop);
+  T.Test('review compacted marker empty', @TestCompactedMarkerEmpty);
+  T.Test('review compacted marker text', @TestCompactedMarkerText);
+  T.Test('review preview ex marker', @TestPreviewExMarker);
+  T.Test('review preview ex no-compact same', @TestPreviewExNoCompactSameAsBase);
 
   if not T.Run then
     Halt(1);

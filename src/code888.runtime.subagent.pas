@@ -31,18 +31,16 @@ uses
   code888.provider,
   code888.runtime.steer,
   code888.tools.base,
+  code888.tools.exec,
   code888.workspace.permission;
 
 type
-  { turn 旧取消源 → 异步令牌视图（C10 重载迁移桥；tools.exec 同款反向镜像，
-    归 runtime 侧以避 tools 依赖倒置）。Cancel 置本地位（源不可反向取消）；
-    源侧切换只经轮询可见（WaitCancelMs 分片语义不变）。 }
+  { turn 旧取消源 → 异步令牌视图（K2.4a：薄包装转发，单源为
+    tools.exec.TTurnCancelAdapter；本类仅保构造签名兼容，零自有逻辑。
+    语义相对旧实现只增不减：WaitForCancel(0) 由轮询升级为源事件等待）。 }
   TTurnCancelAsyncView = class(TInterfacedObject, IAsyncCancellationToken)
   private
-    FSrc: ICancellationToken;
-    FLocal: Boolean;
-    FCbs: array of TCancelCallback;
-    FCtxs: array of Pointer;
+    FInner: IAsyncCancellationToken;
   public
     constructor Create(const ASrc: ICancellationToken);
     procedure Cancel;
@@ -343,74 +341,43 @@ uses
 constructor TTurnCancelAsyncView.Create(const ASrc: ICancellationToken);
 begin
   inherited Create;
-  FSrc := ASrc;
+  { K2.4a：单源委托 tools.exec（事件等待超集语义）；本类零自有状态 }
+  FInner := CreateTurnCancelAdapter(ASrc);
 end;
 
 procedure TTurnCancelAsyncView.Cancel;
-var
-  I: Integer;
 begin
-  FLocal := True;
-  for I := 0 to High(FCbs) do
-    FCbs[I](FCtxs[I]);
-  SetLength(FCbs, 0);
-  SetLength(FCtxs, 0);
+  FInner.Cancel;
 end;
 
 function TTurnCancelAsyncView.IsCancelled: Boolean;
 begin
-  Result := FLocal or ((FSrc <> nil) and FSrc.IsCancelled);
+  Result := FInner.IsCancelled;
 end;
 
 procedure TTurnCancelAsyncView.OnCancel(ACallback: TCancelCallback; AContext: Pointer);
 begin
-  if IsCancelled then
-  begin
-    ACallback(AContext);
-    Exit;
-  end;
-  SetLength(FCbs, Length(FCbs) + 1);
-  SetLength(FCtxs, Length(FCtxs) + 1);
-  FCbs[High(FCbs)] := ACallback;
-  FCtxs[High(FCtxs)] := AContext;
+  FInner.OnCancel(ACallback, AContext);
 end;
 
 procedure TTurnCancelAsyncView.RemoveOnCancel(ACallback: TCancelCallback; AContext: Pointer);
-var
-  I, J: Integer;
 begin
-  for I := High(FCbs) downto 0 do
-    if (FCbs[I] = ACallback) and (FCtxs[I] = AContext) then
-    begin
-      for J := I to High(FCbs) - 1 do
-      begin
-        FCbs[J] := FCbs[J + 1];
-        FCtxs[J] := FCtxs[J + 1];
-      end;
-      SetLength(FCbs, Length(FCbs) - 1);
-      SetLength(FCtxs, Length(FCtxs) - 1);
-    end;
+  FInner.RemoveOnCancel(ACallback, AContext);
 end;
 
 function TTurnCancelAsyncView.CreateChildToken: IAsyncCancellationToken;
 begin
-  Result := TTurnCancelAsyncView.Create(FSrc);
+  Result := FInner.CreateChildToken;
 end;
 
 procedure TTurnCancelAsyncView.DetachFromParent;
 begin
-  { 无父侧注册表（子只共享源引用），摘链 no-op（幂等安全） }
+  FInner.DetachFromParent;
 end;
 
 function TTurnCancelAsyncView.WaitForCancel(ATimeoutMs: UInt32): Boolean;
 begin
-  if FLocal then
-    Exit(True);
-  if FSrc = nil then
-    Exit(False);
-  if ATimeoutMs = 0 then
-    Exit(IsCancelled);
-  Result := IsCancelled or FSrc.WaitCancellation(Int64(ATimeoutMs) * 1000000);
+  Result := FInner.WaitForCancel(ATimeoutMs);
 end;
 
 function AsyncTurnCancel(const ASource: ICancellationSource): IAsyncCancellationToken;

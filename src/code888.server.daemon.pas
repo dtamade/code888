@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.net,
   nextpas.core.thread,
+  nextpas.core.time.cpu,
   nextpas.core.errors,
   nextpas.core.sync,
   code888.version,
@@ -22,6 +23,7 @@ uses
   code888.server.gate,
   code888.server.conn,
   code888.server.transport,
+  code888.server.diag,
   nextpas.core.thread.intf;
 
 { 服务单连接：独立 AgentServer（GAgentNotifier 不串扰）+ JSON-RPC 循环；
@@ -263,7 +265,14 @@ begin
         { 对端断开（FIN/RST）= 连接正常结束，非协议错误 }
         ;
       on E: Exception do
+      begin
+        { K6.6 崩溃转储（版本化落盘 <home>/crashes，不进会话目录；
+          落盘失败静默——stderr 行保留，行为不变） }
+        CrashDumpWrite(AHome, 'serve-' + IntToStr(GetTickCount64),
+          CrashDumpText(E.ClassName, E.Message,
+            IntToStr(GetTickCount64)));
         WriteLn(StdErr, 'serve crashed: ' + E.ClassName + ': ' + E.Message);
+      end;
     end;
   finally
     try
