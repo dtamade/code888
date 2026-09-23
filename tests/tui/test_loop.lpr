@@ -1640,35 +1640,45 @@ var
   Sess: TuiSession;
   Fold: TLoopFoldSync;
   Port: TTestFoldPort;
+  FoldIf: IFoldPort;
   Snap: TSessionSnapshot;
 begin
   Sess := MakeLoopSession;
   Fold := TLoopFoldSync.Create;
   Port := TTestFoldPort.Create;
+  { 经 GetInterface 直写具名变量：`as` 表达式临时的终结在过程尾、
+    会落在 Port.Free 之后（-gh 下悬垂 VMT 派发即 AV），此处禁用 `as`。 }
+  CheckTrue(Port.GetInterface(IFoldPort, FoldIf), 'fold port QI');
   try
     FillLoopSnapWithMsg(Snap, 's1');
     Sess.SetSnapshot(Snap);
     System.SetLength(Port.TakeIds, 1);
     Port.TakeIds[0] := 'm1';
-    Fold.Restore(Sess, Port as IFoldPort, '/home/u', '/ws/loop', Snap);
+    Fold.Restore(Sess, FoldIf, '/home/u', '/ws/loop', Snap);
     CheckEqual('s1', Fold.BoundSessionId, 'bound id latched');
     CheckEqual(Int64(1), Int64(System.Length(Sess.FoldTreeIds)),
       'fold restored through filter');
     CheckTrue(System.Length(Fold.SyncedJson) > 0, 'synced baseline set');
     CheckEqual(Int64(1), Int64(Port.TakeCalls), 'restore takes once');
-    Fold.Restore(Sess, Port as IFoldPort, '/home/u', '/ws/loop', Snap);
+    Fold.Restore(Sess, FoldIf, '/home/u', '/ws/loop', Snap);
     CheckEqual(Int64(1), Int64(Port.TakeCalls), 'same id no re-restore');
     CheckEqual(Int64(0), Int64(Port.SaveCalls), 'in sync no write');
     Sess.RestoreFoldIds([]);
-    Fold.Sync(Sess, Port as IFoldPort);
+    Fold.Sync(Sess, FoldIf);
     CheckEqual(Int64(1), Int64(Port.SaveCalls), 'diff writes once');
     CheckEqual(Int64(0), Int64(System.Length(Port.SavedIds)),
       'cleared folds saved');
-    Fold.Sync(Sess, Port as IFoldPort);
+    Fold.Sync(Sess, FoldIf);
     CheckEqual(Int64(1), Int64(Port.SaveCalls), 'second sync no write');
     Fold.Restore(nil, nil, '', '', Snap);
     Fold.Sync(nil, nil);
   finally
+    { Snap 含 Messages/Parts 堆数组；显式归零先于 Free 链，
+      防派生结构在快照缓存中滞留引用。 }
+    Snap := Default(TSessionSnapshot);
+    { 具名接口引用先于对象释放清零；本过程已无 `as` 临时，
+      过程尾无悬垂递减（-gh 门测钉）。Port.Free 之后禁止再触达。 }
+    FoldIf := nil;
     Port.Free;
     Fold.Free;
     Sess.Free;
@@ -1786,30 +1796,34 @@ var
   Pump: TLoopStatePump;
   Sess: TuiSession;
   Port: TTestSnapPort;
+  SnapIf: ISnapshotPort;
 begin
   Pump := TLoopStatePump.Create;
   Sess := MakeLoopSession;
   Port := TTestSnapPort.Create;
+  { 同 FoldSync：`as` 临时终结在过程尾、落在 Free 之后，此处禁用 `as`。 }
+  CheckTrue(Port.GetInterface(ISnapshotPort, SnapIf), 'snap port QI');
   try
     CheckFalse(Pump.PumpStream(nil, nil), 'nil safe');
     Port.ThinkText := '';
     Port.StreamText := '';
     Port.Phase := spNone;
-    CheckFalse(Pump.PumpStream(Sess, Port as ISnapshotPort),
+    CheckFalse(Pump.PumpStream(Sess, SnapIf),
       'empty no redraw');
     Port.StreamText := 'Hi';
     Port.Phase := spText;
-    CheckTrue(Pump.PumpStream(Sess, Port as ISnapshotPort),
+    CheckTrue(Pump.PumpStream(Sess, SnapIf),
       'text change redraws');
     CheckEqual('Hi', Pump.LastStreamText, 'last text latched');
-    CheckFalse(Pump.PumpStream(Sess, Port as ISnapshotPort),
+    CheckFalse(Pump.PumpStream(Sess, SnapIf),
       'same tail no redraw');
     Port.ThinkText := 'th';
     Port.Phase := spThinking;
-    CheckTrue(Pump.PumpStream(Sess, Port as ISnapshotPort),
+    CheckTrue(Pump.PumpStream(Sess, SnapIf),
       'think change redraws');
     CheckTrue(Sess.StreamTailActive, 'tail active');
   finally
+    SnapIf := nil;
     Port.Free;
     Sess.Free;
     Pump.Free;
@@ -1824,6 +1838,8 @@ var
   Port: TTestSnapPort;
   Fold: TLoopFoldSync;
   FoldPort: TTestFoldPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
   Snap: TSessionSnapshot;
 begin
   Pump := TLoopStatePump.Create;
@@ -1831,6 +1847,9 @@ begin
   Port := TTestSnapPort.Create;
   Fold := TLoopFoldSync.Create;
   FoldPort := TTestFoldPort.Create;
+  { 同上：具名接口经 GetInterface 直写，禁用 `as` 临时。 }
+  CheckTrue(Port.GetInterface(ISnapshotPort, SnapIf), 'snap port QI');
+  CheckTrue(FoldPort.GetInterface(IFoldPort, FoldIf), 'fold port QI');
   try
     CheckFalse(Pump.PumpSnapshot(nil, nil, nil, 0, nil, nil, '', ''),
       'snapshot nil safe');
@@ -1839,8 +1858,8 @@ begin
       'head nil safe');
     CheckFalse(Pump.PumpTail(nil, nil, nil, 0, nil), 'tail nil safe');
     Port.HasSnap := False;
-    CheckFalse(Pump.PumpSnapshot(Sess, Port as ISnapshotPort, nil, 1.0,
-      Fold, FoldPort as IFoldPort, '', ''), 'no snapshot no redraw');
+    CheckFalse(Pump.PumpSnapshot(Sess, SnapIf, nil, 1.0,
+      Fold, FoldIf, '', ''), 'no snapshot no redraw');
     FillLoopSnapWithMsg(Snap, 'ps1');
     Snap.State := 'idle';
     Port.HasSnap := True;
@@ -1848,9 +1867,9 @@ begin
     Port.ThinkText := '';
     Port.StreamText := '';
     Port.Phase := spNone;
-    Pump.PumpStream(Sess, Port as ISnapshotPort);
-    CheckTrue(Pump.PumpSnapshot(Sess, Port as ISnapshotPort, nil, 10.0,
-      Fold, FoldPort as IFoldPort, '/home/u', '/ws/loop'),
+    Pump.PumpStream(Sess, SnapIf);
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 10.0,
+      Fold, FoldIf, '/home/u', '/ws/loop'),
       'snapshot redraws');
     CheckEqual('ps1', Sess.State.Status.SessionId, 'status session');
     CheckEqual('idle', Sess.State.Status.State, 'status state');
@@ -1858,10 +1877,10 @@ begin
     Port.ThinkText := 'reasoning';
     Port.StreamText := '';
     Port.Phase := spThinking;
-    Pump.PumpStream(Sess, Port as ISnapshotPort);
+    Pump.PumpStream(Sess, SnapIf);
     Port.Snap.State := 'idle';
-    CheckTrue(Pump.PumpSnapshot(Sess, Port as ISnapshotPort, nil, 11.0,
-      Fold, FoldPort as IFoldPort, '', ''), 'thinking snap redraws');
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 11.0,
+      Fold, FoldIf, '', ''), 'thinking snap redraws');
     CheckEqual('Thinking', Sess.State.Status.State, 'K67 thinking covers');
     Port.HasSnap := False;
     Port.OptHas := True;
@@ -1870,11 +1889,14 @@ begin
     Port.ConfirmHas := True;
     Port.ConfirmTool := 'bash';
     Port.ConfirmReason := 'rm -rf?';
-    CheckTrue(Pump.PumpAux(Sess, Port as ISnapshotPort, 12.0),
+    CheckTrue(Pump.PumpAux(Sess, SnapIf, 12.0),
       'optimize+confirm redraw');
     CheckTrue(Sess.ConfirmOpen, 'confirm modal opened');
     CheckEqual('bash', Sess.ConfirmTool, 'confirm tool');
   finally
+    Snap := Default(TSessionSnapshot);
+    SnapIf := nil;
+    FoldIf := nil;
     FoldPort.Free;
     Fold.Free;
     Port.Free;
