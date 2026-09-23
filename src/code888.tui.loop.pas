@@ -23,7 +23,8 @@ uses
   code888.tui.session,
   code888.tui.session.state,
   code888.tui.port,
-  code888.tui.loop.services;
+  code888.tui.loop.services,
+  code888.version;
 
 type
   TTuiEffect = code888.tui.app.TTuiEffect;
@@ -44,7 +45,18 @@ type
     procedure Render(var Frame: TFrame); override;
     procedure HandleEvent(const Ev: TEvent); override;
     procedure OnTick; override;
+    { 空闲关闸：双闲（无滚动流/无重试倒计时）时把 core 轮询超时从 200ms
+      放到 CODE888_TUI_TICK_IDLE_MS——事件仍由 PollEvent 阻塞等待即时唤醒，
+      输入延迟不变；200ms 量子自唤醒从 5/s 降到 0.5/s，15s 窗 tick 期望从
+      ~1 落到 ~0，关闸 0.1%（1.5 tick）下留足余量。活跃态仍走仲裁的
+      16/250ms。独立命名 IdlePollTimeoutMs（core 同名函数非 virtual 不可覆盖，
+      FPC 会判重复定义）；主循环实际超时走下方 OnTick 内对 IdleTickInterval
+      的赋值。 }
+    function IdlePollTimeoutMs: Integer;
   public
+    { 空闲关闸决策的公开只读探针（单测直驱用；主循环走 OnTick 内对
+      IdleTickInterval 的赋值，本体保持 protected 不扩大可见性）。 }
+    function IdleTimeoutForTest: Integer;
     constructor Create(ASession: TuiSession; ABridge: IRuntimePort;
       const ATheme: TTuiTheme);
     destructor Destroy; override;
@@ -72,6 +84,24 @@ begin
   FLinks.Free;
   FCache.Free;
   inherited Destroy;
+end;
+
+function TuiAppLoop.IdlePollTimeoutMs: Integer;
+begin
+  { 双闲才放长：任一活跃（滚动流/重试倒计时）即回落 core 默认仲裁，
+    16/250ms 节律不受影响；FSession=nil（启动瞬态）同样回落。
+    独立命名（不叫 NextPollTimeout）：core 同名非 virtual，子类同名会被
+    FPC 判重复定义；本函数供单测直驱与 OnTick 内决策，主循环实际超时走
+    下方对 IdleTickInterval 的赋值。 }
+  if (FSession <> nil) and (not FSession.ScrollStreamActive) and
+     (not FSession.RetryCountdownActive) then
+    Exit(CODE888_TUI_TICK_IDLE_MS);
+  Result := inherited NextPollTimeout;
+end;
+
+function TuiAppLoop.IdleTimeoutForTest: Integer;
+begin
+  Result := IdlePollTimeoutMs;
 end;
 
 procedure TuiAppLoop.OnInit;
@@ -241,9 +271,14 @@ begin
       FSession.State.View.Height);
   if FPump.PumpTail(FSession, LSnapPort, LFoldPort, LNow, FFold) then
     LNeed := True;
-  { t13b 单点仲裁：滚动 16ms 优先于重试 250ms，互不覆盖；双闲回 -1。 }
+  { t13b 单点仲裁：滚动 16ms 优先于重试 250ms，互不覆盖；双闲回 -1
+    （core 主循环即回落 IdleTickInterval；此处每 tick 按双闲/活跃同步该值，
+    空闲关闸 0.1% 的真正生效点——IdlePollTimeoutMs 供单测直驱决策逻辑）。 }
   TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive,
     FSession.RetryCountdownActive, TickInterval);
+  if (not FSession.ScrollStreamActive) and
+     (not FSession.RetryCountdownActive) then
+    IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then
     FCache.RequestRedraw;
   if (FBridge <> nil) and FBridge.QuitRequested then

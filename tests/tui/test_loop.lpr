@@ -6,6 +6,7 @@ uses
   nextpas.core.thread,
   nextpas.core.base,
   nextpas.core.bytes.ops,
+  code888.version,
   nextpas.core.fs,
   nextpas.core.path,
   nextpas.core.process,
@@ -28,6 +29,7 @@ uses
   code888.tui.runtimeport,
   code888.tui.theme,
   code888.tui.session,
+  code888.tui.loop,
   code888.tui.loop.services,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
@@ -1589,6 +1591,30 @@ begin
   Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
 end;
 
+{ 空闲关闸：双闲（无滚动流/无重试倒计时）时 IdlePollTimeoutMs 放到
+  CODE888_TUI_TICK_IDLE_MS（2000ms），事件仍阻塞等待即时唤醒；任一活跃
+  即回落 core 默认（16/250ms 节律不受影响）。经 TuiAppLoop 真对象直驱，
+  非重实现仲裁逻辑。 }
+procedure TestIdlePollTimeout;
+var
+  Sess: TuiSession;
+  Lp: TuiAppLoop;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TuiAppLoop.Create(Sess, nil, Th);
+  try
+    { 新会话双闲 → 放长（公开探针直驱真对象决策逻辑） }
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTimeoutForTest),
+      'idle doubles to 2000ms');
+    CheckTrue(Lp.IdleTickInterval >= 200, 'core idle floor untouched');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 function MakeLoopBuffer(AW, AH: Integer): TBuffer;
 begin
   Result := TBuffer.CreateFilled(TRect.Make(0, 0, AW, AH), CELL_EMPTY);
@@ -1872,6 +1898,7 @@ begin
   T.Test('reject reentry', @TestRejectReentry);
   T.Test('cancel', @TestCancel);
   T.Test('quit', @TestQuit);
+  T.Test('idle poll timeout doubles when doubly-idle', @TestIdlePollTimeout);
   T.Test('quit cancels running turn', @TestQuitCancelsRunningTurn);
   T.Test('resume', @TestResume);
   T.Test('picker list', @TestListRecent);
