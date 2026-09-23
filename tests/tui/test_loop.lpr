@@ -5,6 +5,7 @@ uses
   nextpas.core.thread.init,
   nextpas.core.thread,
   nextpas.core.base,
+  nextpas.core.bytes.ops,
   nextpas.core.fs,
   nextpas.core.path,
   nextpas.core.process,
@@ -1064,7 +1065,7 @@ begin
     LPath := PathJoin2(
       SessionPersistPath(GHome, EncodeWorkspaceKey('/ws/bridge'), SessId),
       'ui.json');
-    WriteAtomic(LPath, StringToUTF8Bytes('{not json'));
+    WriteAtomic(LPath, StringToBytes('{not json'));
   finally
     Br.Free;
   end;

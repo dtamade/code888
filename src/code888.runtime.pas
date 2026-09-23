@@ -30,6 +30,8 @@ uses
   code888.hooks,
   code888.config,
   code888.workspace.permission,
+  code888.runtime.cluster,
+  code888.runtime.compact,
   code888.runtime.steer;
 
 type
@@ -91,8 +93,8 @@ type
     FSession: TSession;
     FProvider: TLLMProvider;
     FOwnsSession: Boolean;
-    { 簇持有人（实现部 TRuntimeCluster；引用零拷贝） }
-    FCluster: TObject;
+    { 簇持有人（类型化直持；引用零拷贝） }
+    FCluster: TRuntimeCluster;
     function GetToolLogicalRoot: string;
     function GetPermissionCanonicalRoot: string;
     function GetPermissionGitConfigStatus: TGitConfigStatus;
@@ -139,6 +141,9 @@ type
     function BuildRetryPolicy: TRetryPolicy;
     { 压缩预算（0=禁用） }
     procedure SetCompactionBudget(AMax: Integer);
+    { P1 合并记录：四散压缩 setter 的值语义单源（旧单项保留一轮，经本记录转发） }
+    procedure SetCompactionOptions(const AOptions: TCompactionOptions);
+    function GetCompactionOptions: TCompactionOptions;
     { Wave 3 刀 9：压缩旋钮/预算/总开关/摘要提供方（刀 12 路由填充后者） }
     procedure SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
       APrune: Boolean);
@@ -257,7 +262,6 @@ uses
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.types,
-  code888.runtime.cluster,
   code888.runtime.retry;
 
 { 簇已迁至 code888.runtime.cluster；本单元仅经其薄门面委托，不直连子单元 }
@@ -319,19 +323,16 @@ begin
 end;
 
 destructor TRuntime.Destroy;
-var
-  C: TRuntimeCluster;
 begin
-  C := TRuntimeCluster(FCluster);
-  if C <> nil then
-    C.CancelTurnToken;
+  if FCluster <> nil then
+    FCluster.CancelTurnToken;
   if FSession <> nil then
     FireHook(htSessionEnd, 'session_end', HookPayloadSessionId(FSession.Id));
   if FOwnsSession and (FSession <> nil) then
     FSession.Free;
   FSession := nil;
   FProvider := nil;
-  C.Free;
+  FCluster.Free;
   FCluster := nil;
   inherited Destroy;
 end;
@@ -343,12 +344,12 @@ end;
 
 procedure TRuntime.SetState(const NewState: TAgentState);
 begin
-  TRuntimeCluster(FCluster).SetStateOrd(Ord(NewState));
+  FCluster.SetStateOrd(Ord(NewState));
 end;
 
 procedure TRuntime.SetRetryNoteCallback(ACallback: TRetryNoteCallback);
 begin
-  TRuntimeCluster(FCluster).SetRetryCallback(TClusterRetryNoteCb(ACallback));
+  FCluster.SetRetryCallback(TClusterRetryNoteCb(ACallback));
 end;
 
 procedure TRuntime.RequireBound;
@@ -365,7 +366,7 @@ end;
 
 function TRuntime.SubagentCount: Integer;
 begin
-  Result := TRuntimeCluster(FCluster).SubagentCount;
+  Result := FCluster.SubagentCount;
 end;
 
 function TRuntime.GetSubagent(AIndex: Integer): TSubagentHandle;
@@ -375,7 +376,7 @@ var
   LOk: Boolean;
 begin
   Result := Default(TSubagentHandle);
-  TRuntimeCluster(FCluster).SubagentAt(AIndex, LId, LPrompt, LCreated, LDone,
+  FCluster.SubagentAt(AIndex, LId, LPrompt, LCreated, LDone,
     LOut, LStateOrd, LOk);
   Result.Id := LId;
   Result.Prompt := LPrompt;
@@ -391,7 +392,7 @@ end;
 
 procedure TRuntime.ResetSubagents;
 begin
-  TRuntimeCluster(FCluster).ResetSubagents;
+  FCluster.ResetSubagents;
 end;
 
 procedure TRuntime.BindSession(ASession: TSession; AOwnsSession: Boolean);
@@ -401,7 +402,7 @@ begin
   FSession := ASession;
   FOwnsSession := AOwnsSession;
   if FCluster <> nil then
-    TRuntimeCluster(FCluster).BindSession(ASession);
+    FCluster.BindSession(ASession);
   if ASession <> nil then
     FireHook(htSessionStart, 'session_start',
       HookPayloadSessionId(ASession.Id));
@@ -426,69 +427,69 @@ procedure TRuntime.SetProvider(const AProvider: TLLMProvider);
 begin
   FProvider := AProvider;
   if FCluster <> nil then
-    TRuntimeCluster(FCluster).SetProvider(AProvider);
+    FCluster.SetProvider(AProvider);
 end;
 
 procedure TRuntime.SetTools(const ATools: array of TToolSpec);
 begin
-  TRuntimeCluster(FCluster).SetTools(ATools);
+  FCluster.SetTools(ATools);
 end;
 
 procedure TRuntime.SetPermissionContext(const ACtx: TPermissionContext);
 begin
-  TRuntimeCluster(FCluster).SetPermissionContext(ACtx);
+  FCluster.SetPermissionContext(ACtx);
 end;
 
 procedure TRuntime.SetToolContext(const ACtx: TToolContext);
 begin
-  TRuntimeCluster(FCluster).SetToolContext(ACtx);
+  FCluster.SetToolContext(ACtx);
 end;
 
 function TRuntime.PrepareDecisionContext(const ASpec: TToolSpec;
   const AInput: string): TPermissionContext;
 begin
-  Result := TRuntimeCluster(FCluster).PrepareDecisionContext(ASpec, AInput);
+  Result := FCluster.PrepareDecisionContext(ASpec, AInput);
 end;
 
 procedure TRuntime.SetLogicalRoot(const ARoot: string);
 begin
-  TRuntimeCluster(FCluster).SetLogicalRoot(ARoot);
+  FCluster.SetLogicalRoot(ARoot);
 end;
 
 procedure TRuntime.SetMaxToolRounds(AMax: Integer);
 begin
-  TRuntimeCluster(FCluster).SetMaxToolRounds(AMax);
+  FCluster.SetMaxToolRounds(AMax);
 end;
 
 procedure TRuntime.SetSandboxMode(const AMode: TSandboxMode);
 begin
-  TRuntimeCluster(FCluster).SetSandboxBwrap(AMode = sbmBwrap);
+  FCluster.SetSandboxBwrap(AMode = sbmBwrap);
 end;
 
 procedure TRuntime.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
 begin
   RequireBound;
-  TRuntimeCluster(FCluster).SetBudgetLimits(ATokensLimit, AToolsLimit);
+  FCluster.SetBudgetLimits(ATokensLimit, AToolsLimit);
 end;
 
 procedure TRuntime.SetBudgetWarnThreshold(AThreshold: Int64);
 begin
-  TRuntimeCluster(FCluster).SetBudgetWarnThreshold(AThreshold);
+  FCluster.SetBudgetWarnThreshold(AThreshold);
 end;
 
 procedure TRuntime.SetDoomLoopThreshold(AThreshold: Integer);
 begin
-  TRuntimeCluster(FCluster).SetDoomLoopThreshold(AThreshold);
+  FCluster.SetDoomLoopThreshold(AThreshold);
 end;
 
 procedure TRuntime.SetApprovalStore(const AStore: TApprovalStore);
 begin
-  TRuntimeCluster(FCluster).SetApproval(AStore);
+  FCluster.SetApproval(AStore);
 end;
 
 procedure TRuntime.SetConfirmCallback(ACallback: TConfirmCallback);
 begin
-  TRuntimeCluster(FCluster).SetConfirm(ACallback);
+  FCluster.SetConfirm(ACallback);
 end;
 
 function AutoApprovePlanCallback(const AToolName, AReason: string;
@@ -501,7 +502,7 @@ end;
 
 function TRuntime.GetApprovalStore: TApprovalStore;
 begin
-  Result := TRuntimeCluster(FCluster).GetApproval;
+  Result := FCluster.GetApproval;
 end;
 
 procedure TRuntime.EnableSessionPersist(const AHome, AWorkspaceKey: string);
@@ -521,26 +522,26 @@ end;
 
 function TRuntime.PendingQueueCount: Integer;
 begin
-  Result := TRuntimeCluster(FCluster).QueueCount;
+  Result := FCluster.QueueCount;
 end;
 
 function TRuntime.AdmitTurnText(const UserText: string): string;
 begin
   RequireBound;
-  Result := TRuntimeCluster(FCluster).AdmitText(FSession, UserText, NowTs);
+  Result := FCluster.AdmitText(FSession, UserText, NowTs);
 end;
 
 function TRuntime.AdmitTurnMessage(const UserMessage: TMessage): string;
 begin
   RequireBound;
-  Result := TRuntimeCluster(FCluster).AdmitMessage(FSession, UserMessage, NowTs);
+  Result := FCluster.AdmitMessage(FSession, UserMessage, NowTs);
 end;
 
 function TRuntime.SteerTurnText(const UserText: string;
   ATarget: TSteerTarget): string;
 begin
   RequireBound;
-  Result := TRuntimeCluster(FCluster).SteerText(FSession, UserText, NowTs,
+  Result := FCluster.SteerText(FSession, UserText, NowTs,
     ATarget);
 end;
 
@@ -548,14 +549,14 @@ function TRuntime.SteerBox: TSteerBox;
 begin
   if FCluster = nil then
     Exit(nil);
-  Result := TRuntimeCluster(FCluster).SteerBox;
+  Result := FCluster.SteerBox;
 end;
 
 function TRuntime.BackgroundJobCount: Integer;
 begin
   if FCluster = nil then
     Exit(0);
-  Result := TRuntimeCluster(FCluster).BackgroundJobCount;
+  Result := FCluster.BackgroundJobCount;
 end;
 
 function TRuntime.BackgroundJobAt(AIndex: Integer; out AId: string;
@@ -567,7 +568,7 @@ begin
     AStateOrd := 0;
     Exit(False);
   end;
-  Result := TRuntimeCluster(FCluster).BackgroundJobAt(AIndex, AId,
+  Result := FCluster.BackgroundJobAt(AIndex, AId,
     AStateOrd);
 end;
 
@@ -575,7 +576,7 @@ function TRuntime.WaitBackgroundJob(const AId: string; ATimeoutMs: Int64;
   out AOut: string; out AOk: Boolean): Boolean;
 begin
   RequireBound;
-  Result := TRuntimeCluster(FCluster).WaitBackgroundJob(AId, FSession,
+  Result := FCluster.WaitBackgroundJob(AId, FSession,
     NowTs, ATimeoutMs, AOut, AOk);
 end;
 
@@ -583,21 +584,21 @@ function TRuntime.CancelBackgroundJob(const AId: string): Boolean;
 begin
   if FCluster = nil then
     Exit(False);
-  Result := TRuntimeCluster(FCluster).CancelBackgroundJob(AId);
+  Result := FCluster.CancelBackgroundJob(AId);
 end;
 
 function TRuntime.PromoteBackgroundJob(const AId: string; out AOut: string;
   out AOk: Boolean): Boolean;
 begin
   RequireBound;
-  Result := TRuntimeCluster(FCluster).PromoteBackgroundJob(AId, FSession,
+  Result := FCluster.PromoteBackgroundJob(AId, FSession,
     NowTs, AOut, AOk);
 end;
 
 function TRuntime.Interject(const UserText: string): string;
 begin
   RequireBound;
-  Result := TRuntimeCluster(FCluster).InterjectText(FSession, UserText,
+  Result := FCluster.InterjectText(FSession, UserText,
     NowTs);
 end;
 
@@ -605,14 +606,14 @@ procedure TRuntime.SetCancelPreference(APref: TTurnCancelPreference);
 begin
   if FCluster = nil then
     Exit;
-  TRuntimeCluster(FCluster).SetCancelPreference(APref);
+  FCluster.SetCancelPreference(APref);
 end;
 
 function TRuntime.CancelPreference: TTurnCancelPreference;
 begin
   if FCluster = nil then
     Exit(cpAlwaysStop);
-  Result := TRuntimeCluster(FCluster).CancelPreference;
+  Result := FCluster.CancelPreference;
 end;
 
 function TRuntime.RunNextQueued: Boolean;
@@ -622,7 +623,7 @@ var
 begin
   Result := False;
   RequireBound;
-  if not TRuntimeCluster(FCluster).TryTakeHead(FSession, NowTs, M, QId) then
+  if not FCluster.TryTakeHead(FSession, NowTs, M, QId) then
     Exit;
   RunOneTurn(M);
   Result := True;
@@ -631,17 +632,17 @@ end;
 procedure TRuntime.RestoreQueuedInputs;
 begin
   RequireBound;
-  TRuntimeCluster(FCluster).RestoreQueue(FSession);
+  FCluster.RestoreQueue(FSession);
 end;
 
 procedure TRuntime.SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
 begin
-  TRuntimeCluster(FCluster).SetObserver(TClusterStreamCb(ACallback));
+  FCluster.SetObserver(TClusterStreamCb(ACallback));
 end;
 
 procedure TRuntime.SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
 begin
-  TRuntimeCluster(FCluster).SetRestart(TClusterRestartCb(ACallback));
+  FCluster.SetRestart(TClusterRestartCb(ACallback));
 end;
 
 class procedure TRuntimeTestHook.Drain(ARt: TRuntime;
@@ -649,24 +650,24 @@ class procedure TRuntimeTestHook.Drain(ARt: TRuntime;
   out ADeltas: specialize TArray<TStreamDelta>;
   out AThinkMsList: TInt64Array; AAbortOnCancel: Boolean = False);
 begin
-  TRuntimeCluster(ARt.FCluster).DrainObserved(Comp, ADeltas, AThinkMsList, AAbortOnCancel);
+  ARt.FCluster.DrainObserved(Comp, ADeltas, AThinkMsList, AAbortOnCancel);
 end;
 
 class function TRuntimeTestHook.RetryDelay(ARt: TRuntime;
   const E: ELLMError; AAttempt: Integer): Int64;
 begin
-  Result := TRuntimeCluster(ARt.FCluster).RetryDelayMs(E, AAttempt);
+  Result := ARt.FCluster.RetryDelayMs(E, AAttempt);
 end;
 
 class procedure TRuntimeTestHook.SetNote(ARt: TRuntime;
   const ANote: string; ARemainMs: Int64);
 begin
-  TRuntimeCluster(ARt.FCluster).SetRetryNote(ANote, ARemainMs);
+  ARt.FCluster.SetRetryNote(ANote, ARemainMs);
 end;
 
 procedure TRuntime.ApplyConfig(const ACfg: TConfig);
 begin
-  TRuntimeCluster(FCluster).ApplyConfig(ACfg);
+  FCluster.ApplyConfig(ACfg);
 end;
 
 procedure TRuntime.EnablePhase3Tools(const ACtx: TPermissionContext);
@@ -678,43 +679,43 @@ end;
 
 procedure TRuntime.EnablePhase3ToolsWithProfile(const AProfileStr: string; const ACfg: TConfig);
 begin
-  TRuntimeCluster(FCluster).EnableWithProfile(AProfileStr, ACfg);
+  FCluster.EnableWithProfile(AProfileStr, ACfg);
 end;
 
 { 窄装配：不透明 config 借用（零拷贝不 owns；nil 安全无堆分配；单源下沉簇） }
 procedure TRuntime.ConfigureAssembly(const ACfgObj: TObject;
   const AProfileOverride: string; out AEffectiveProfile: string);
 begin
-  TRuntimeCluster(FCluster).ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
+  FCluster.ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
 end;
 
 function TRuntime.DescribeExecRequest(const ACfgObj: TObject;
   const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
 begin
-  Result := TRuntimeCluster(FCluster).DescribeExecRequest(ACfgObj,
+  Result := FCluster.DescribeExecRequest(ACfgObj,
     AEffectiveProfile, AReqProfile, AReqMode);
 end;
 
 function TRuntime.CreateConfiguredProvider: TLLMProvider;
 begin
-  Result := TRuntimeCluster(FCluster).CreateConfiguredProvider;
+  Result := FCluster.CreateConfiguredProvider;
 end;
 
 { TUI 装配对比经门面（簇内 assemble/env 单源；TUI 不直连） }
 function TRuntime.ConfiguredProviderName: string;
 begin
-  Result := TRuntimeCluster(FCluster).ConfiguredProviderName;
+  Result := FCluster.ConfiguredProviderName;
 end;
 
 function TRuntime.CompareConfiguredProvider(const ARec: string; out ANote: string): Boolean;
 begin
-  Result := TRuntimeCluster(FCluster).CompareConfiguredProvider(ARec, ANote);
+  Result := FCluster.CompareConfiguredProvider(ARec, ANote);
 end;
 
 function TRuntime.CompareExecContext(const ARecProfile, ARecMode, AReqProfile,
   AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
 begin
-  Result := TRuntimeCluster(FCluster).CompareExecContext(ARecProfile, ARecMode,
+  Result := FCluster.CompareExecContext(ARecProfile, ARecMode,
     AReqProfile, AReqMode, ARecText, AReqText, ANote);
 end;
 
@@ -726,7 +727,7 @@ end;
 { 优化单回合经门面（FProvider 引用零拷贝绑定；失败 fail-soft False，无抛穿透；单源下沉簇） }
 function TRuntime.OptimizePromptOnce(const AText: string; out AOut: string): Boolean;
 begin
-  Result := TRuntimeCluster(FCluster).OptimizeWithProvider(FProvider, AText, AOut);
+  Result := FCluster.OptimizeWithProvider(FProvider, AText, AOut);
 end;
 
 procedure TRuntime.ConfigureBridge(const ACfgObj: TObject;
@@ -776,22 +777,22 @@ end;
 { per-tool 上下文注入已下沉 ops 桥；取值经簇委托不直达 Env }
 function TRuntime.GetToolLogicalRoot: string;
 begin
-  Result := TRuntimeCluster(FCluster).GetToolLogicalRoot;
+  Result := FCluster.GetToolLogicalRoot;
 end;
 
 function TRuntime.GetPermissionCanonicalRoot: string;
 begin
-  Result := TRuntimeCluster(FCluster).GetPermissionCanonicalRoot;
+  Result := FCluster.GetPermissionCanonicalRoot;
 end;
 
 function TRuntime.GetPermissionGitConfigStatus: TGitConfigStatus;
 begin
-  Result := TRuntimeCluster(FCluster).GetPermissionGitConfigStatus;
+  Result := FCluster.GetPermissionGitConfigStatus;
 end;
 
 procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);
 begin
-  TRuntimeCluster(FCluster).SetHookRegistry(AHooks);
+  FCluster.SetHookRegistry(AHooks);
 end;
 
 function TRuntime.FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
@@ -799,56 +800,66 @@ begin
   Result := hfrContinue;
   if FCluster = nil then
     Exit;
-  Result := TRuntimeCluster(FCluster).FireHook(AType, AKind, APayload);
+  Result := FCluster.FireHook(AType, AKind, APayload);
 end;
 
 { 压缩/消息组装已下沉 compact 簇 }
 procedure TRuntime.SetCompactionBudget(AMax: Integer);
 begin
-  TRuntimeCluster(FCluster).SetCompactionBudget(AMax);
+  FCluster.SetCompactionBudget(AMax);
+end;
+
+procedure TRuntime.SetCompactionOptions(const AOptions: TCompactionOptions);
+begin
+  FCluster.SetCompactionOptions(AOptions);
+end;
+
+function TRuntime.GetCompactionOptions: TCompactionOptions;
+begin
+  Result := FCluster.GetCompactionOptions;
 end;
 
 procedure TRuntime.SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
   APrune: Boolean);
 begin
-  TRuntimeCluster(FCluster).SetCompactionKnobs(ATailTurns, APreserveRecent,
+  FCluster.SetCompactionKnobs(ATailTurns, APreserveRecent,
     APrune);
 end;
 
 procedure TRuntime.SetCompactionTokenBudget(ALimit: Int64);
 begin
-  TRuntimeCluster(FCluster).SetCompactionTokenBudget(ALimit);
+  FCluster.SetCompactionTokenBudget(ALimit);
 end;
 
 procedure TRuntime.SetCompactionAuto(AOn: Boolean);
 begin
-  TRuntimeCluster(FCluster).SetCompactionAuto(AOn);
+  FCluster.SetCompactionAuto(AOn);
 end;
 
 procedure TRuntime.SetCompactionProvider(const AProvider: TLLMProvider);
 begin
-  TRuntimeCluster(FCluster).SetCompactionProvider(AProvider);
+  FCluster.SetCompactionProvider(AProvider);
 end;
 
 procedure TRuntime.SetCheckpointPerPrompt(AOn: Boolean);
 begin
-  TRuntimeCluster(FCluster).SetCheckpointPerPrompt(AOn);
+  FCluster.SetCheckpointPerPrompt(AOn);
 end;
 
 procedure TRuntime.SetCheckpointHost(const AHost: ICheckpointHost);
 begin
-  TRuntimeCluster(FCluster).SetCheckpointHost(AHost);
+  FCluster.SetCheckpointHost(AHost);
 end;
 
 procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;
   AInitialDelayMs: Int64; AMaxDelayMs: Int64);
 begin
-  TRuntimeCluster(FCluster).SetRetryPolicy(AMaxRetries, AInitialDelayMs, AMaxDelayMs);
+  FCluster.SetRetryPolicy(AMaxRetries, AInitialDelayMs, AMaxDelayMs);
 end;
 
 function TRuntime.BuildRetryPolicy: TRetryPolicy;
 begin
-  Result := TRuntimeCluster(FCluster).BuildRetryPolicy;
+  Result := FCluster.BuildRetryPolicy;
 end;
 
 procedure TRuntime.RunTurnMessage(const UserMessage: TMessage);
@@ -869,8 +880,8 @@ begin
   if FProvider = nil then
     raise ERuntimeError.Create('RunTurn requires SetProvider');
 
-  LOrd := TRuntimeCluster(FCluster).GetStateOrd;
-  LStr := TRuntimeCluster(FCluster).GetStateStr;
+  LOrd := FCluster.GetStateOrd;
+  LStr := FCluster.GetStateStr;
   if not (TAgentState(LOrd) in [asIdle, asCancelled, asFailed, asCompleting]) then
     raise ERuntimeError.Create('illegal turn from state ' + LStr);
 
@@ -878,7 +889,7 @@ begin
     SetState(asIdle);
 
   try
-    TRuntimeCluster(FCluster).RunTurn(UserMessage);
+    FCluster.RunTurn(UserMessage);
   except
     on E: EClusterRuntimeError do
       raise ERuntimeError.Create(E.Message);
@@ -889,22 +900,22 @@ procedure TRuntime.Cancel;
 begin
   if FSession = nil then
   begin
-    TRuntimeCluster(FCluster).SetStateOrd(Ord(asCancelled));
+    FCluster.SetStateOrd(Ord(asCancelled));
     Exit;
   end;
   { 刀 8：取消三态门（continue=无操作；ask=确认通道，默认停） }
-  if not TRuntimeCluster(FCluster).CancelAllowedByPreference then
+  if not FCluster.CancelAllowedByPreference then
     Exit;
-  TRuntimeCluster(FCluster).CancelSync;
+  FCluster.CancelSync;
   if FSession.PersistEnabled then
     FSession.FlushPersist;
 end;
 
 procedure TRuntime.RequestCancel;
 begin
-  if not TRuntimeCluster(FCluster).CancelAllowedByPreference then
+  if not FCluster.CancelAllowedByPreference then
     Exit;
-  TRuntimeCluster(FCluster).RequestCancel;
+  FCluster.RequestCancel;
 end;
 
 { CancelPending 已下沉 state/compact（副作用单源簇内 CancelPending） }
@@ -913,18 +924,18 @@ var
   LNote: string;
 begin
   RequireBound;
-  Result := FSession.SnapshotOf(TRuntimeCluster(FCluster).GetStateStr);
-  LNote := TRuntimeCluster(FCluster).RetryNote;
+  Result := FSession.SnapshotOf(FCluster.GetStateStr);
+  LNote := FCluster.RetryNote;
   Result.RetryNote := LNote;
   if LNote <> '' then
-    Result.RetryRemainMs := TRuntimeCluster(FCluster).RetryRemain0
+    Result.RetryRemainMs := FCluster.RetryRemain0
   else
     Result.RetryRemainMs := 0;
 end;
 
 function TRuntime.AgentState: TAgentState;
 begin
-  Result := TAgentState(TRuntimeCluster(FCluster).GetStateOrd);
+  Result := TAgentState(FCluster.GetStateOrd);
 end;
 
 end.

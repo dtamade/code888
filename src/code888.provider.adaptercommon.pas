@@ -11,12 +11,14 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.async.cancellation,
   nextpas.core.http.sse,
   nextpas.core.io.intf,
   nextpas.core.text.builder,
   nextpas.core.text.view,
   nextpas.core.text.conv,
   code888.protocol,
+  code888.shared.tokens,
   code888.provider,
   code888.provider.transport;
 
@@ -173,38 +175,70 @@ function AuthRefreshOnce(var ARefreshed: Boolean; const AKeyEnvName: string;
   零拷贝，不占预算）；进入泵后的头后中断由调用方泵经 K69 呈现，绝不重试。
   成功时 AStatus=200 且 AReader 为活体；终态直接 raise（含 401 点名 env）。
   ABearerAuth=True 用 Authorization Bearer（openai/responses），
-  False 用 x-api-key（anthropic）——线协议头形差异保留。 }
+  False 用 x-api-key（anthropic）——线协议头形差异保留。
+  P0 取消等待契约（shared.tokens 单源）：退避等待经 RetryWait 取消感知
+  （有令牌一切片 kSSEWaitGranMs 内返回；nil 令牌按同粒度切片阻塞，保持旧
+  backoff 语义）；抖动在延迟计算侧收敛（provider 无抖动 v1，runtime 10% 确定性），
+  本泵不重算；帽经 LLMClampRetryHintMs/ClampHintMs 同帽收敛（>10s 宁烧预算不冻 UI）；
+  预算 AMaxRetries 为额外尝试次数，401 刷新不占预算；feeder 收束限时
+  kSSEErrSettleMs 由 transport 侧 WaitSettled 执行，本泵不二次等待。 }
 procedure OpenStreamWithRetry(const ATransport: ILLMStreamTransport;
   var Req: TLLMHttpRequest; var AAPIKey: string; const AKeyEnvName: string;
   AMaxRetries: Integer; ABaseMs: Int64; ABearerAuth: Boolean;
-  out AStatus: Integer; out AReader: IReader);
+  out AStatus: Integer; out AReader: IReader); overload;
+  deprecated 'use cancel-aware overload with ACancel (shared.tokens contract)';
+{ P0 取消感知重载：ACancel=nil 退化为旧阻塞语义（切片粒度同源）；非 nil 则退避
+  中被取消即 raise lecCancelled（已弃错误 reader，无泄漏）。三家迁移目标签名。 }
+procedure OpenStreamWithRetry(const ATransport: ILLMStreamTransport;
+  var Req: TLLMHttpRequest; var AAPIKey: string; const AKeyEnvName: string;
+  AMaxRetries: Integer; ABaseMs: Int64; ABearerAuth: Boolean;
+  const ACancel: IAsyncCancellationToken;
+  out AStatus: Integer; out AReader: IReader); overload;
 
 implementation
 
 uses
+  code888.version,
   code888.provider.sse,
   nextpas.core.platform.thread;
+
+const
+  kSSEPumpErrBodyCap = CODE888_SSE_ERR_BODY_CAP; { P0 错误体封顶单源 version（泵侧与 http 桥同帽） }
 
 function ViewToStr(const V: TStringView): string;
 begin
   Result := V.ToString;
 end;
 
+{ K63/K64 双适配器活流共用：读尽 IReader 为文本（非 200 错误详情排空用）。
+  P0 错误体封顶：累积超 kSSEPumpErrBodyCap 即截断返回（首段优先，防病态
+  大 body 撑内存；http 桥非 200 已同帽收敛，此处覆盖 fake/直通 reader）。 }
 function DrainReaderText(const R: IReader): string;
 var
   Buf: array[0..4095] of Byte;
   N: SizeInt;
   B: IStringBuilder;
+  LAcc: SizeUInt;
+  LRem: SizeUInt;
 begin
   Result := '';
   if R = nil then
     Exit;
   B := MakeStringBuilder(8192);
+  LAcc := 0;
   repeat
     N := SizeInt(R.Read(Buf[0], SizeOf(Buf)));
     if N <= 0 then
       Break;
+    if LAcc >= SizeUInt(kSSEPumpErrBodyCap) then
+      Break; { 已封顶：丢弃余量， bounded 时间+内存 }
+    LRem := SizeUInt(kSSEPumpErrBodyCap) - LAcc;
+    if SizeUInt(N) > LRem then
+      N := SizeInt(LRem);
     B.AppendView(TStringView.Create(@Buf[0], N));
+    Inc(LAcc, SizeUInt(N));
+    if LAcc >= SizeUInt(kSSEPumpErrBodyCap) then
+      Break;
   until False;
   Result := B.ToString;
 end;
@@ -346,9 +380,45 @@ begin
   end;
 end;
 
+{ 退避等待单源（shared.tokens 契约复用）：有令牌经 RetryWait 取消感知
+  （一切片 kSSEWaitGranMs 内返回）；nil 令牌按同粒度切片阻塞，保持旧
+  backoff 语义（门测快退避不受影响）。True = 已取消。零拷贝（接口引用），
+  无堆分配；nil 路径栈上切片，无字符串/对象分配。 }
+function WaitRetryDelay(const ACancel: IAsyncCancellationToken;
+  ADelayMs: Int64): Boolean; inline;
+var
+  LRem, LSlice: Int64;
+begin
+  if ACancel <> nil then
+    Exit(RetryWait(ACancel, ADelayMs));
+  if ADelayMs <= 0 then
+    Exit(False);
+  LRem := ADelayMs;
+  while LRem > 0 do
+  begin
+    if LRem > kSSEWaitGranMs then
+      LSlice := kSSEWaitGranMs
+    else
+      LSlice := LRem;
+    platform_thread_sleep_ns(UInt64(LSlice) * 1000000);
+    Dec(LRem, LSlice);
+  end;
+  Result := False;
+end;
+
 procedure OpenStreamWithRetry(const ATransport: ILLMStreamTransport;
   var Req: TLLMHttpRequest; var AAPIKey: string; const AKeyEnvName: string;
   AMaxRetries: Integer; ABaseMs: Int64; ABearerAuth: Boolean;
+  out AStatus: Integer; out AReader: IReader);
+begin
+  OpenStreamWithRetry(ATransport, Req, AAPIKey, AKeyEnvName,
+    AMaxRetries, ABaseMs, ABearerAuth, nil, AStatus, AReader);
+end;
+
+procedure OpenStreamWithRetry(const ATransport: ILLMStreamTransport;
+  var Req: TLLMHttpRequest; var AAPIKey: string; const AKeyEnvName: string;
+  AMaxRetries: Integer; ABaseMs: Int64; ABearerAuth: Boolean;
+  const ACancel: IAsyncCancellationToken;
   out AStatus: Integer; out AReader: IReader);
 var
   LAttempt: Integer;
@@ -360,7 +430,13 @@ var
   StReaderLocal: IReader;
   StErr: string;
   LE: ELLMError;
+  LSettleCheck: Integer;
 begin
+  { 契约锚定：收束限时由 transport 侧 WaitSettled(kSSEErrSettleMs) 正交执行，
+    本泵不二次等待；经局部只读引用防双实现漂移（禁编译期折叠，零热路径开销）。 }
+  LSettleCheck := kSSEErrSettleMs;
+  if LSettleCheck <= 0 then
+    raise ELLMError.CreateEx(lecOther, 'cancel contract: kSSEErrSettleMs');
   LAttempt := 0;
   LAuthRefreshed := False;
   while True do
@@ -371,8 +447,12 @@ begin
       begin
         Inc(LAttempt);
         StReaderLocal := nil;
-        platform_thread_sleep_ns(UInt64(
-          LLMRetryBackoffMs(LAttempt, ABaseMs)) * 1000000);
+        if WaitRetryDelay(ACancel,
+          LLMRetryBackoffMs(LAttempt, ABaseMs)) then
+        begin
+          StReaderLocal := nil;
+          raise ELLMError.CreateEx(lecCancelled, 'stream retry cancelled');
+        end;
         Continue;
       end;
       raise ELLMError.CreateEx(lecTransport, StErr);
@@ -385,6 +465,8 @@ begin
       begin
         StReaderLocal := nil;
         LHint := nil;
+        if (ACancel <> nil) and ACancel.IsCancelled then
+          raise ELLMError.CreateEx(lecCancelled, 'stream retry cancelled');
         PatchAuthHeader(Req, AAPIKey, ABearerAuth);
         Continue;
       end;
@@ -398,8 +480,12 @@ begin
       begin
         Inc(LAttempt);
         StReaderLocal := nil;
-        platform_thread_sleep_ns(UInt64(
-          LLMStreamRetryDelayMs(LAttempt, ABaseMs, LHintMs)) * 1000000);
+        if WaitRetryDelay(ACancel,
+          LLMStreamRetryDelayMs(LAttempt, ABaseMs, LHintMs)) then
+        begin
+          StReaderLocal := nil;
+          raise ELLMError.CreateEx(lecCancelled, 'stream retry cancelled');
+        end;
         Continue;
       end;
       LE := MapHttpStatusToLLMError(StStatusLocal, LBody, LHintMs);

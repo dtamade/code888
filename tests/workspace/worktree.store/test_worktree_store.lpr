@@ -9,6 +9,9 @@ uses
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.value,
+  nextpas.core.process,
+  nextpas.core.text,
+  nextpas.core.text.conv,
   code888.workspace.worktree.store;
 
 const
@@ -154,6 +157,72 @@ begin
   end;
 end;
 
+{ P0-G5 SetMeta 版本 CAS：旧文件缺 version 读 0；每次写 +1；保留键直写被拒；
+  多 key 共存不丢（单进程语义钉，多进程并发由 stress harness 钉）。 }
+procedure TestSetMetaVersionCas;
+var
+  Store: TWorktreeStore;
+  MetaPath: string;
+begin
+  CleanFix;
+  try
+    Store := TWorktreeStore.Create(FIX_DIR);
+    try
+      CheckEqual('0', Store.GetMeta('meta_version'), 'missing file defaults 0');
+      Store.SetMeta('k1', 'v1');
+      CheckEqual('v1', Store.GetMeta('k1'), 'k1 kept');
+      CheckEqual('1', Store.GetMeta('meta_version'), 'first write ver 1');
+      Store.SetMeta('k2', 'v2');
+      CheckEqual('v1', Store.GetMeta('k1'), 'second write keeps k1');
+      CheckEqual('v2', Store.GetMeta('k2'), 'second write keeps k2');
+      CheckEqual('2', Store.GetMeta('meta_version'), 'second write ver 2');
+      Store.SetMeta('meta_version', '999');
+      CheckEqual('2', Store.GetMeta('meta_version'), 'reserved key guard');
+      CheckEqual('v1', Store.GetMeta('k1'), 'guard keeps data');
+      { 旧文件兼容：无 version 遗留文件读 0，写后版本 1 且旧键保留 }
+      MetaPath := PathJoin([FIX_DIR, '.code888', 'worktrees.meta.json']);
+      WriteFileText(MetaPath, '{"legacy":"keep"}', PermDefault);
+      CheckEqual('0', Store.GetMeta('meta_version'), 'legacy file defaults 0');
+      Store.SetMeta('k3', 'v3');
+      CheckEqual('keep', Store.GetMeta('legacy'), 'legacy key kept');
+      CheckEqual('v3', Store.GetMeta('k3'), 'new key kept');
+      CheckEqual('1', Store.GetMeta('meta_version'), 'legacy rebuild ver 1');
+    finally
+      Store.Free;
+    end;
+  finally
+    RemoveAll(FIX_DIR);
+  end;
+end;
+
+{ P0-G5 钉子：多进程并发压测零丢更新（scripts/stress_setmeta.sh，阈值 LOST=0）。
+  此处以小规模（6 进程 × 10 写 = 60）集成断言，全量默认（8×20）由脚本直跑覆盖。 }
+procedure TestSetMetaStressHarness;
+var
+  Candidates: array[0..2] of string;
+  Script, Msg: string;
+  I: Integer;
+  LOut: TProcessOutput;
+begin
+  Candidates[0] := PathJoin([GetCurrentDir, 'scripts', 'stress_setmeta.sh']);
+  Candidates[1] := 'scripts/stress_setmeta.sh';
+  Candidates[2] := PathJoin([PathDir(ParamStr(0)), '..', '..', 'scripts', 'stress_setmeta.sh']);
+  Script := '';
+  for I := 0 to 2 do
+    if Exists(Candidates[I]) then
+    begin
+      Script := Candidates[I];
+      Break;
+    end;
+  CheckTrue(Script <> '', 'stress harness exists');
+  LOut := Run('/bin/sh', [Script, '6', '10']);
+  Msg := TextTrim(LOut.StdOut + LOut.StdErr);
+  if Length(Msg) > 600 then
+    Msg := Copy(Msg, Length(Msg) - 600 + 1, 600);
+  CheckEqual(0, LOut.ExitCode, 'stress zero loss (6x10): ' + Msg);
+  CheckTrue(Pos('lost=0', LOut.StdOut) > 0, 'stress reports lost=0: ' + Msg);
+end;
+
 var
   T: TTestSuite;
 begin
@@ -164,5 +233,7 @@ begin
   T.Test('meta and store path', @TestMetaStorePath);
   T.Test('touch miss', @TestTouchMiss);
   T.Test('log retry counters', @TestLogRetryCounters);
+  T.Test('meta version cas', @TestSetMetaVersionCas);
+  T.Test('meta stress harness', @TestSetMetaStressHarness);
   if not T.Run then Halt(1);
 end.

@@ -3,26 +3,27 @@
 > Plan: `docs/plans/five-phase-973665f2da09947695a94aa93be7a790.md` §11（本版 deprecated 转发，下版删除）。
 > 目标：`TRuntime` 只做 DI + 生命周期；TUI 装配三窄面单源下沉 `TRuntimeCluster`；`TRuntime` 仅薄委托。
 
-## 1. 三窄面（新单源，均在 `TRuntimeCluster`，`TRuntime` 薄委托）
+## 1. 三窄面（新单源：装配/取数下沉 `TRuntimeCluster`，`Install`/`OptimizeOnce` 归 `TRuntime` 薄委托）
 
 | 窄面 | 新方法（单源） | 说明 |
 |---|---|---|
-| 装配 | `ConfigureAssembly` | 不透明 `TConfig` 借用 + `EnableWithProfile`；零拷贝不 owns；nil 安全 |
-| Provider | `CreateConfiguredProvider` / `ConfiguredProviderName` / `CompareConfiguredProvider` / `InstallConfiguredProvider` | `provider.assemble` 单源；`Install` = `SetProvider(Create)` 一行薄委托 |
-| 执行上下文 + 优化 | `DescribeExecRequest` / `CompareExecContext` / `OptimizeWithProvider` | `tools.sandbox` → `bwrap/none` 纯串；`Optimize` 经传入 `ILLMProvider` 引用零拷贝，fail-soft |
+| 装配（簇单源） | `ConfigureAssembly` | 不透明 `TConfig` 借用 + `EnableWithProfile`；零拷贝不 owns；nil 安全 |
+| Provider 取数（簇单源） | `CreateConfiguredProvider` / `ConfiguredProviderName` / `CompareConfiguredProvider` | `provider.assemble` 单源 |
+| Provider 安装（仅门面） | `InstallConfiguredProvider`（仅 `TRuntime`，簇侧无同名） | `SetProvider(CreateConfiguredProvider)` 一行薄委托；簇侧无 `BridgeInstallProvider` 垫片 |
+| 执行上下文（簇单源）+ 优化（门面绑定） | `DescribeExecRequest` / `CompareExecContext` / 簇 `OptimizeWithProvider` + 门面 `OptimizePromptOnce` | `tools.sandbox` → `bwrap/none` 纯串；门面 `OptimizePromptOnce` = `OptimizeWithProvider(FProvider, …)` 绑定 `FProvider` 引用零拷贝，fail-soft；簇侧无 `BridgeOptimizeOnce` 垫片 |
 
-旧 → 新映射（旧本版保留为 `deprecated` 垫片，下版删除）：
+旧 → 新映射（共 8 组：簇侧 6 垫片 + 门面侧 2 垫片；`DrainObserved` 非桥垫片不在列；旧本版保留为 `deprecated` 垫片，下版按归属删除）：
 
-| 旧（垫片） | 新（单源） |
-|---|---|
-| `ConfigureBridge` | `ConfigureAssembly` |
-| `BridgeExecRequest` | `DescribeExecRequest` |
-| `CreateBridgeProvider` | `CreateConfiguredProvider` |
-| `BridgeProviderName` | `ConfiguredProviderName` |
-| `BridgeCompareProvider` | `CompareConfiguredProvider` |
-| `BridgeCompareExec` | `CompareExecContext` |
-| `BridgeInstallProvider` | `InstallConfiguredProvider` |
-| `BridgeOptimizeOnce` | `OptimizePromptOnce`（`TRuntime` 绑定 `FProvider`；簇侧为 `OptimizeWithProvider(AProvider, …)` 纯 helper） |
+| 旧（垫片） | 新（单源） | 垫片归属 |
+|---|---|---|
+| `ConfigureBridge` | `ConfigureAssembly` | `TRuntime` + `TRuntimeCluster` |
+| `BridgeExecRequest` | `DescribeExecRequest` | `TRuntime` + `TRuntimeCluster` |
+| `CreateBridgeProvider` | `CreateConfiguredProvider` | `TRuntime` + `TRuntimeCluster` |
+| `BridgeProviderName` | `ConfiguredProviderName` | `TRuntime` + `TRuntimeCluster` |
+| `BridgeCompareProvider` | `CompareConfiguredProvider` | `TRuntime` + `TRuntimeCluster` |
+| `BridgeCompareExec` | `CompareExecContext` | `TRuntime` + `TRuntimeCluster` |
+| `BridgeInstallProvider` | `InstallConfiguredProvider`（仅门面） | 仅 `TRuntime`；簇侧无此垫片 |
+| `BridgeOptimizeOnce` | `OptimizePromptOnce`（仅门面；簇侧 helper 为 `OptimizeWithProvider(AProvider, …)`，非旧名不删） | 仅 `TRuntime`；簇侧无此垫片 |
 
 ## 2. 调用清单（本版终态：生产调用全走新面，旧名仅垫片命中）
 
@@ -31,8 +32,8 @@
 | `src/code888.tui.runtimeport.pas` `BridgeRefreshBoundWorkspace` | `BridgeExecRequest` / `BridgeCompareExec` / `BridgeInstallProvider` / `BridgeProviderName` / `BridgeCompareProvider` | `DescribeExecRequest` / `CompareExecContext` / `InstallConfiguredProvider` / `ConfiguredProviderName` / `CompareConfiguredProvider` |
 | `src/code888.tui.runtimeport.pas` `NewBound` | `ConfigureBridge` | `ConfigureAssembly` |
 | `src/code888.tui.runtimeport.pas` `RunOptimizeOnce` | `BridgeOptimizeOnce` | `OptimizePromptOnce` |
-| `src/code888.runtime.pas` 垫片实现 | — | 8 个旧方法各一行转发新方法（无逻辑） |
-| `src/code888.runtime.cluster.pas` 垫片实现 | — | 5 个旧方法各一行转发新方法（无逻辑） |
+| `src/code888.runtime.pas` 垫片实现 | — | 8 个旧方法各一行转发新方法（无逻辑）：`ConfigureBridge`/`BridgeExecRequest`/`CreateBridgeProvider`/`BridgeProviderName`/`BridgeCompareProvider`/`BridgeCompareExec`/`BridgeInstallProvider`/`BridgeOptimizeOnce` |
+| `src/code888.runtime.cluster.pas` 垫片实现 | — | 6 个旧方法各一行转发新方法（无逻辑）：`ConfigureBridge`/`BridgeExecRequest`/`CreateBridgeProvider`/`BridgeProviderName`/`BridgeCompareProvider`/`BridgeCompareExec`；无 `BridgeInstallProvider`/`BridgeOptimizeOnce` 垫片；`DrainObserved` 非桥垫片（经 `TRuntimeTestHook.Drain` 保留，下版不删） |
 
 排除项（非 TUI 桥，不在迁移范围）：`TRuntimeOpsBridge`（ops 桥，`code888.runtime.ops`）、`TRuntimeBridge`（TUI 侧桥，保留）。
 
@@ -41,6 +42,7 @@
 ```sh
 sed -i 's/\.ConfigureBridge(/.ConfigureAssembly(/g; s/\.BridgeExecRequest(/.DescribeExecRequest(/g; s/\.CreateBridgeProvider(/.CreateConfiguredProvider(/g; s/\.BridgeProviderName(/.ConfiguredProviderName(/g; s/\.BridgeCompareProvider(/.CompareConfiguredProvider(/g; s/\.BridgeCompareExec(/.CompareExecContext(/g; s/\.BridgeInstallProvider(/.InstallConfiguredProvider(/g; s/\.BridgeOptimizeOnce(/.OptimizePromptOnce(/g' src/code888.tui.runtimeport.pas
 # 簇侧 Optimize 特例：TRuntime.OptimizePromptOnce 绑定 FProvider → 簇 OptimizeWithProvider(FProvider, …)，不做上式替换
+# 下版删除范围（按归属，不可混删）：runtime.pas 删 8 垫片（声明+实现）；cluster.pas 仅删 6 垫片（无 Install/Optimize，不碰 DrainObserved/OptimizeWithProvider）
 ```
 
 ## 4. 验收（仅垫片命中）
@@ -48,7 +50,7 @@ sed -i 's/\.ConfigureBridge(/.ConfigureAssembly(/g; s/\.BridgeExecRequest(/.Desc
 ```sh
 # TUI 桥旧名仅命中垫片（声明 deprecated + 一行转发实现）；生产调用零命中
 grep -rn 'ConfigureBridge\|BridgeExecRequest\|CreateBridgeProvider\|BridgeProviderName\|BridgeCompareProvider\|BridgeCompareExec\|BridgeInstallProvider\|BridgeOptimizeOnce' src/ | grep -v 'docs/' 
-# 期望：仅 src/code888.runtime.pas + src/code888.runtime.cluster.pas 的 deprecated 声明 + 转发实现；src/code888.tui.runtimeport.pas 零命中
+# 期望：runtime.pas 16 行（8 deprecated 声明 + 8 转发实现）+ cluster.pas 12 行（6 deprecated 声明 + 6 转发实现）；runtimeport 零命中；DrainObserved/OptimizeWithProvider 不在上式 pattern，下版保留不删
 sh scripts/check-modules.sh
 make test-runtime
 ```

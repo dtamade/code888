@@ -49,7 +49,9 @@ uses
   SysUtils,   { B10 豁免（check-modules.sh RTL-EXEMPT）：异类异常替身必须真正属于另一异常族，
     否则 on E: TObject 密封路径测不到真异类即测试剧场；测试替身专用，不进产品路径 }
   nextpas.core.git,
-  code888.workspace.permission;
+  code888.workspace.permission,
+  code888.shared.tokens, { P0 取消秒返单源 RetryWait/kSSE* }
+  nextpas.core.async.cancellation; { P0 取消令牌 Create/Cancel }
 
 var
   T: TTestSuite;
@@ -6921,6 +6923,73 @@ begin
   CheckEqual(Int64(0), Int64(EstimateMessageTokens(Empty)), 'empty zero');
 end;
 
+{ P0 取消秒返：预取消令牌经 RetryWait 单源即返 True，一个切片内返回 }
+procedure TestP0CancelSecondReturn;
+var
+  Tok: IAsyncCancellationToken;
+  T0, ElapsedMs: QWord;
+  R: Boolean;
+begin
+  Tok := CreateCancellationToken;
+  Tok.Cancel;
+  T0 := QWord(platform_monotonic_ns div 1000000);
+  R := RetryWait(Tok, 5000);
+  ElapsedMs := QWord(platform_monotonic_ns div 1000000) - T0;
+  CheckTrue(R, 'pre-cancelled returns True');
+  CheckTrue(ElapsedMs < 1000, 'cancel seconds-return (<1s): ' +
+    IntToStr(Int64(ElapsedMs)) + 'ms');
+  T0 := QWord(platform_monotonic_ns div 1000000);
+  R := RetryWait(nil, 0);
+  ElapsedMs := QWord(platform_monotonic_ns div 1000000) - T0;
+  CheckFalse(R, 'nil/zero absorbs');
+  CheckTrue(ElapsedMs < 1000, 'nil path no hang: ' +
+    IntToStr(Int64(ElapsedMs)) + 'ms');
+end;
+
+{ P0 失败注入后线程归零：boom 源拒开，桥与 feeder 计数回基线 }
+procedure TestP0FeederZeroAfterFailure;
+var
+  Core: TBoomNonCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+  BaseBridge, BaseFeeder, Tries: Integer;
+  T0, ElapsedMs: QWord;
+begin
+  BaseBridge := SSEBridgeLiveCount;
+  BaseFeeder := SSEFeederLiveCount;
+  Core := TBoomNonCoreHttpTransport.Create;
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  T0 := QWord(platform_monotonic_ns div 1000000);
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  ElapsedMs := QWord(platform_monotonic_ns div 1000000) - T0;
+  CheckFalse(Ok, 'injected failure refuses open');
+  CheckTrue(ElapsedMs < 30000, 'no 120s header hang: ' +
+    IntToStr(Int64(ElapsedMs)) + 'ms');
+  CheckTrue(Rd = nil, 'no reader on refused open');
+  Rd := nil;
+  ST := nil;
+  Tries := 0;
+  while ((SSEBridgeLiveCount > BaseBridge) or
+    (SSEFeederLiveCount > BaseFeeder)) and (Tries < 200) do
+  begin
+    Sleep(10);
+    Inc(Tries);
+  end;
+  CheckEqual(Int64(BaseBridge), Int64(SSEBridgeLiveCount), 'bridge settled');
+  CheckEqual(Int64(BaseFeeder), Int64(SSEFeederLiveCount),
+    'feeder settled, no strand');
+end;
+
 begin
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
@@ -7100,6 +7169,8 @@ begin
   T.Test('K5.3 bridge concurrent drain', @TestK53BridgeConcurrentDrain);
   T.Test('K3.3 sampling policy', @TestK33SamplingPolicy);
   T.Test('K3.3 estimate tokens', @TestK33EstimateTokens);
+  T.Test('P0 cancel seconds-return', @TestP0CancelSecondReturn);
+  T.Test('P0 feeder zero after failure', @TestP0FeederZeroAfterFailure);
   if not T.Run then
     Halt(1);
 end.

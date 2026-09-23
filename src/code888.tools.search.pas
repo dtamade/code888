@@ -3,7 +3,8 @@ unit code888.tools.search;
 {**
  * tools/search — 内容检索工具（Grep/Glob， Wave 1 刀 2）
  * 只读双工具，有界（文件数/字节/行帽）；走 permission pcRead 档。
- * Glob 面委托 core.fs.glob（FsGlob/GlobMatch，禁第二套 glob）；
+ * Glob 有界 walk（匹配走 WildSegmentsMatch 单源，与 core.fs.glob FsGlob
+ * 同语义、** 跨层，禁第二套 glob；结果帽/文件数帽早停，不再全局排序）；
  * Grep 递归走 core.fs ReadDir + ReadFileHead（大文件跳过、二进制嗅探跳过、
  * 点目录跳过），literal 子串匹配（大小写可选）。
  * 对照 opencode grep/glob 工具面。
@@ -30,10 +31,16 @@ const
   kSearchMaxFileBytes = 1048576;{ 超此大小的文件跳过（1 MiB） }
   kSearchMaxLineLen = 4096;     { 输出行截断（防超长行刷屏） }
 
+function ToolGrep(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
 function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue;
-  out AResult: TToolResult): Boolean;
+  out AResult: TToolResult): Boolean; overload;
+  deprecated 'use ToolGrep(TExecCtx) narrow slice (via ExecCtxFromToolCtx)';
+function ToolGlob(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
 function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue;
-  out AResult: TToolResult): Boolean;
+  out AResult: TToolResult): Boolean; overload;
+  deprecated 'use ToolGlob(TExecCtx) narrow slice (via ExecCtxFromToolCtx)';
 
 { 纯逻辑（可直测；ACtx 仅取 LogicalRoot）：
   SearchFiles 返回 'relpath:lineno: text' 行；GlobFiles 返回相对路径行。
@@ -58,7 +65,9 @@ uses
   nextpas.core.fs,
   nextpas.core.fs.glob,
   nextpas.core.path,
+  nextpas.core.text.builder,
   nextpas.core.text.conv,
+  nextpas.core.text.wildmatch,
   code888.workspace.permission,
   code888.shared.jsonscalar,
   code888.tools.errors,
@@ -287,61 +296,153 @@ begin
   Result := FuzzyIsIgnoredPath(ARel);
 end;
 
-function GlobFiles(const ARoot, APattern, ASubPath: string;
-  AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
-var
-  All: TStringArray;
-  I, Shown, Cap: Integer;
-  Rel: string;
+type
+  TGlobState = record
+    Root: string;
+    Base: string;
+    Pattern: string;
+    MaxResults: Integer;
+    Out: TStringArray;
+    Count: Integer;
+    FilesSeen: Integer;
+    FilesCapped: Boolean;
+    MatchesCapped: Boolean;
+  end;
+
+procedure EmitGlob(var S: TGlobState; const ARel: string);
 begin
-  Result := nil;
-  ATruncated := False;
-  if (ARoot = '') or (APattern = '') then
+  if S.Count >= S.MaxResults then
+  begin
+    S.MatchesCapped := True;
     Exit;
-  Cap := ClampResults(AMaxResults);
-  try
-    if ASubPath = '' then
-      All := FsGlob(ARoot, APattern)
+  end;
+  if S.Count >= Length(S.Out) then
+  begin
+    if Length(S.Out) = 0 then
+      SetLength(S.Out, 16)
+    else if Length(S.Out) * 2 <= S.MaxResults then
+      SetLength(S.Out, Length(S.Out) * 2)
     else
-      All := FsGlob(PathJoin(ARoot, ASubPath), APattern);
+      SetLength(S.Out, S.MaxResults);
+  end;
+  S.Out[S.Count] := ARel;
+  Inc(S.Count);
+end;
+
+{ 有界 glob walk（与 WalkDir 同口径：深度 24 + 文件数 kSearchMaxFiles 双帽；
+  点条目遍历期剪枝——可见结果与 HasDotSegment 后过滤一致，免 .git 全遍历；
+  匹配走 WildSegmentsMatch 单源（与 FsGlob 同语义，** 跨层），命中即发射、
+  触帽早停；输出按 walk 序（不再全局排序，早停与排序互斥）。 }
+procedure GlobWalkDir(var S: TGlobState; const ADir: string; ADepth: Integer);
+var
+  Entries: TDirEntryArray;
+  I: Integer;
+  Full, MatchRel, OutRel: string;
+begin
+  if S.MatchesCapped or S.FilesCapped then
+    Exit;
+  if ADepth > 24 then
+    Exit;
+  try
+    Entries := ReadDir(ADir);
   except
     on E: ECore do
       Exit;
     on E: ENextPasError do
       Exit;
   end;
-  Shown := 0;
-  for I := 0 to High(All) do
+  for I := 0 to High(Entries) do
   begin
-    Rel := RelPath(ARoot, All[I]);
-    if HasDotSegment(Rel) then
-      Continue;
-    if Shown >= Cap then
+    if S.MatchesCapped or S.FilesCapped then
+      Exit;
+    if (Entries[I].Name = '') or (Entries[I].Name[1] = '.') then
+      Continue; { 点文件/点目录剪枝（可见结果与后过滤一致） }
+    Full := PathJoin(ADir, Entries[I].Name);
+    if Entries[I].IsDir then
+      GlobWalkDir(S, Full, ADepth + 1)
+    else
     begin
-      ATruncated := True;
-      Break;
+      Inc(S.FilesSeen);
+      if S.FilesSeen > kSearchMaxFiles then
+      begin
+        S.FilesCapped := True;
+        Exit;
+      end;
+      MatchRel := RelPath(S.Base, Full);
+      if MatchRel = '' then
+        Continue;
+      if HasDotSegment(MatchRel) then
+        Continue; { 点段跳过不计数（与旧语义一致） }
+      if not WildSegmentsMatch(S.Pattern, MatchRel) then
+        Continue;
+      OutRel := RelPath(S.Root, Full);
+      if OutRel = '' then
+        Continue;
+      if HasDotSegment(OutRel) then
+        Continue;
+      EmitGlob(S, OutRel);
+      if S.MatchesCapped then
+        Exit;
     end;
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := Rel;
-    Inc(Shown);
   end;
+end;
+
+function GlobFiles(const ARoot, APattern, ASubPath: string;
+  AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
+var
+  S: TGlobState;
+begin
+  Result := nil;
+  ATruncated := False;
+  if (ARoot = '') or (APattern = '') then
+    Exit;
+  S.Root := ARoot;
+  if ASubPath = '' then
+    S.Base := ARoot
+  else
+    S.Base := PathJoin(ARoot, ASubPath);
+  S.Pattern := APattern;
+  S.MaxResults := ClampResults(AMaxResults);
+  S.Out := nil;
+  S.Count := 0;
+  S.FilesSeen := 0;
+  S.FilesCapped := False;
+  S.MatchesCapped := False;
+  { P1-G6: 预分配 + 因子 2 指数增长消 O(n^2)；上限 Cap 有界（<=1000），
+    点段跳过不计数，触帽/文件数超帽早停。 }
+  if S.MaxResults > 0 then
+  begin
+    if S.MaxResults < 16 then
+      SetLength(S.Out, S.MaxResults)
+    else
+      SetLength(S.Out, 16);
+  end;
+  GlobWalkDir(S, S.Base, 0);
+  SetLength(S.Out, S.Count);
+  Result := S.Out;
+  ATruncated := S.MatchesCapped or S.FilesCapped;
 end;
 
 function JoinLines(const ALines: TStringArray): string;
 var
   I: Integer;
+  B: IStringBuilder;
 begin
-  Result := '';
+  { P1-G6: builder 预分配 8192 线性拼接消 O(n^2)；空集返空串语义不变。 }
+  if Length(ALines) = 0 then
+    Exit('');
+  B := MakeStringBuilder(8192);
   for I := 0 to High(ALines) do
   begin
     if I > 0 then
-      Result := Result + #10;
-    Result := Result + ALines[I];
+      B.AppendChar(#10);
+    B.AppendStr(ALines[I]);
   end;
+  Result := B.ToString;
 end;
 
-function ResolveScope(const ACtx: TToolContext; const AInput: TJsonValue;
-  const ATool: string; out ARoot: string; out AResult: TToolResult): Boolean;
+function ResolveScope(const ACtx: TExecCtx; const AInput: TJsonValue;
+  const ATool: string; out ARoot: string; out AResult: TToolResult): Boolean; overload;
 var
   Sub: string;
 begin
@@ -366,8 +467,8 @@ begin
   Result := True;
 end;
 
-function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue;
-  out AResult: TToolResult): Boolean;
+function ToolGrep(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
 var
   Root, Pattern, GlobPat, Text: string;
   CaseIns: Boolean;
@@ -417,8 +518,17 @@ begin
   Result := True;
 end;
 
-function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue;
-  out AResult: TToolResult): Boolean;
+function ToolGrep(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
+var
+  LExec: TExecCtx;
+begin
+  LExec := ExecCtxFromToolCtx(ACtx);
+  Result := ToolGrep(LExec, AInput, AResult);
+end;
+
+function ToolGlob(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
 var
   Root, Pattern, Text: string;
   MaxRes: Integer;
@@ -463,6 +573,15 @@ begin
     Text := '(no matches)';
   AResult := MakeToolResultOkText('', Text);
   Result := True;
+end;
+
+function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
+var
+  LExec: TExecCtx;
+begin
+  LExec := ExecCtxFromToolCtx(ACtx);
+  Result := ToolGlob(LExec, AInput, AResult);
 end;
 
 end.

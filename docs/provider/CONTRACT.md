@@ -40,11 +40,29 @@
 
 ```pascal
 type TCompletionOptions = record
-  Model       : string
-  Temperature : Double    // 哨兵=默认
-  MaxTokens   : Integer   // 0=默认；Anthropic 路径适配器可强制默认值
+  Model            : string;
+  Temperature      : Double;           // CTempUnset=不上送
+  MaxTokens        : Integer;          // 0=默认；Anthropic 路径适配器可强制默认值
+  ToolChoice       : TToolChoice;      // tckUnset=不上送
+  TopP             : Double;           // CTopPUnset=不上送
+  Stop             : TStopSequences;   // 空=不上送；OA→stop[]；Anthropic→stop_sequences[]
+  Seed             : Int64;            // CSeedUnset=不上送
+  FrequencyPenalty : Double;           // CPenaltyUnset=不上送
+  PresencePenalty  : Double;           // CPenaltyUnset=不上送
+  TopK             : Integer;          // 0=不上送（Anthropic top_k）
 end;
+
+const
+  CTempUnset    = -1.0;
+  CTopPUnset    = -1.0;
+  CPenaltyUnset = -999.0;
+  CSeedUnset    = Low(Int64);  // 极大负数，避免与非负 seed 冲突
 ```
+
+- 哨兵不上送由编码器保证：`TemperatureIsSet/TopPIsSet/PenaltyIsSet/SeedIsSet/ToolChoiceIsSet`
+  + `Length(Stop)=0`/`TopK=0` 即省略字段，勿臆造 `0`/`auto`。
+- `DefaultCompletionOptions` = 全缺省（`Model=''` + 哨兵/`0`/空分量）；
+  `CompletionOptionsIsDefault=True` 即与两参等效路径。
 
 ### 2.2 ILLMCompletion
 
@@ -66,17 +84,31 @@ end;
 type TLLMProvider = interface
   procedure SetAPIKey(const Key: string);
   procedure SetBaseURL(const URL: string);
-  { 两参接口；实现侧用实例默认 Options（SetModel/SetTemperature…） }
+  { 两参旧调用保留一轮，仅 deprecated 转发（经 DefaultCompletionOptions 到三参主路）；
+    实现侧实例默认经 Set* 生效；新代码一律走 ProviderChatCompletion 三参主路 }
   function ChatCompletion(
     const Messages: array of TMessage;
     const Tools: array of TToolSpec
-  ): ILLMCompletion;
+  ): ILLMCompletion; deprecated
+    'two-param retained one round; forwards via DefaultCompletionOptions to ProviderChatCompletion';
   function GetModels: specialize TArray<TLLMModel>;
 end;
 
 type TLLMModel = record
   Id, DisplayName: string
 end;
+
+{ 单入口主路：三参唯一主路；两参仅 deprecated 转发（经 DefaultCompletionOptions）。
+  sunset 后两参移除，新代码一律三参；Options=Default 与两参等效。
+  分发：支持 ILLMProviderOpts 走 ChatCompletionOpts，否则回落两参形
+ （旧实现实例默认生效，非 Default 分量被忽略）。nil Provider 抛 EInvalidArgument。 }
+function ProviderChatCompletion(const Provider: TLLMProvider;
+  const Messages: array of TMessage; const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion; overload;
+function ProviderChatCompletion(const Provider: TLLMProvider;
+  const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion; overload; deprecated
+  'two-param retained one round; forwards via DefaultCompletionOptions';
 ```
 
 ### 2.4 Registry

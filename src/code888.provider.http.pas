@@ -43,7 +43,9 @@ type
   end;
 
 { SSE 桥探测面（K3.2 背压峰值可观测）：装饰读侧（TSSEErrorReader）实现本接口，
-  门测经 QI 观测在途高水位有界；实现体仍在 implementation（桥内部不外泄）。 }
+  门测经 QI 观测在途高水位有界；实现体仍在 implementation（桥内部不外泄）。
+  P0 feeder 收束：settled/pending 计数经本接口可观测（PendingBytes/HasPending/
+  IsSettledEmpty/IsDone 与 Peak 同锁，零拷贝只读）。 }
 type
   ISSEBridge = interface
     ['{E7B21C40-9D3F-4A6B-8C1D-5F0A9B2C4D6E}']
@@ -51,10 +53,16 @@ type
     function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
     function WaitSettled(ATimeoutMs: Integer): Boolean;
     function PeakPendingBytes: SizeUInt;
+    function PendingBytes: SizeUInt;
+    function HasPendingData: Boolean;
+    function IsSettledEmpty: Boolean;
+    function IsDone: Boolean;
   end;
 
 { 保活证明：当前存活桥计数（Create+1/Destroy-1；读侧持有期间不归零） }
 function SSEBridgeLiveCount: Integer;
+{ feeder 句柄池在途计数（create+1/join-1；可 join 池持有，线程归零可观测） }
+function SSEFeederLiveCount: Integer;
 
 type
   TCannedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
@@ -82,6 +90,7 @@ implementation
 
 uses
   code888.version,
+  code888.shared.tokens,
   nextpas.core.errors,
   nextpas.core.exception,
   nextpas.core.io.pipe,
@@ -90,9 +99,8 @@ uses
   nextpas.core.platform.thread;
 
 const
-  kSSEErrBodyCap = CODE888_SSE_ERR_BODY_CAP;   { K74：非 200 错误体累积上限；单源 }
-  kSSEErrSettleMs = CODE888_SSE_ERR_SETTLE_MS; { K74：feeder 收束限时；单源 }
-  kSSEWaitGranMs = 50; { 事件等待可配粒度：条件变量切片（单源，无 100ms 写死） }
+  kSSEErrBodyCap = CODE888_SSE_ERR_BODY_CAP;   { K74：非 200 错误体累积上限；单源 version }
+  { kSSEErrSettleMs/kSSEWaitGranMs 单源 shared.tokens（本单元不复刻常量，防漂移） }
 
 { ── K65 活流出站 v2 ──────────────────────────────────────────────────
   core 客户端的活流原语是 RoundTrip 阻塞期间的推回调（ResponseBodyChunk /
@@ -128,6 +136,8 @@ type
     FIdleLimitMs: Int64;     { idle 事件：超此毫秒无活动即终端错误 }
     FPending: SizeUInt; { 在途字节（写-读差）：读侧事件等待谓词 }
     FPeakPending: SizeUInt; { K3.2：在途高水位（背压上限可观测；只增不减，锁内维护） }
+    FFeederHandle: TPlatformThreadHandle; { P0 可 join 句柄池持有：桥持单槽，池计全局 }
+    FFeederJoined: Boolean;
   public
     constructor Create(const AWriter: IPipeWriter; AIdleLimitMs: Int64);
     destructor Destroy; override;
@@ -159,16 +169,25 @@ type
     function IsDone: Boolean;
     { K3.2：在途高水位只读观测（背压上限可测；正常活流 ≤ 管道 4KiB + 单块 4KiB + 头余量） }
     function PeakPendingBytes: SizeUInt;
+    { P0 背压计数可观测：当前在途字节（PendingBytes）与 settled/pending 判定同锁 }
+    function PendingBytes: SizeUInt;
     { K74：限时等 feeder 收束（Finish 广播）——True=已收束（头/元数据确定），
       False=超时（降级为无提示，语义同 K70） }
     function WaitSettled(ATimeoutMs: Integer): Boolean;
     function RetryAfterMs: Int64;
+    { P0 feeder 句柄池：建流后主线程登记，失败/收敛路径限时 join，feeder 退出自清 }
+    procedure SetFeederHandle(const H: TPlatformThreadHandle);
+    procedure ClearFeederOnExit;
+    function JoinFeeder(ATimeoutMs: Integer): Boolean;
     property SawChunk: Boolean read FSawChunk;
   end;
 
 var
   GSEELiveBridges: Integer;
   GSEELiveMu: INativeMutex;
+  GFeederMu: INativeMutex;
+  GFeederHandles: array of TPlatformThreadHandle;
+  GFeederLive: Integer;
 
 { 保活证明：当前存活桥计数（Create+1/Destroy-1；读侧持有期间不归零） }
 function SSEBridgeLiveCount: Integer;
@@ -183,6 +202,60 @@ begin
   end;
 end;
 
+{ feeder 句柄池：可 join 持有（替代 detach），线程归零可观测；接口引用零拷贝 }
+function SSEFeederLiveCount: Integer;
+begin
+  if GFeederMu = nil then
+    Exit(0);
+  GFeederMu.Acquire;
+  try
+    Result := GFeederLive;
+  finally
+    GFeederMu.Release;
+  end;
+end;
+
+procedure FeederPoolAdd(const H: TPlatformThreadHandle);
+var
+  N: Integer;
+begin
+  if (H = nil) or (GFeederMu = nil) then
+    Exit;
+  GFeederMu.Acquire;
+  try
+    N := Length(GFeederHandles);
+    SetLength(GFeederHandles, N + 1);
+    GFeederHandles[N] := H;
+    Inc(GFeederLive);
+  finally
+    GFeederMu.Release;
+  end;
+end;
+
+procedure FeederPoolRemove(const H: TPlatformThreadHandle);
+var
+  I, N: Integer;
+begin
+  if (H = nil) or (GFeederMu = nil) then
+    Exit;
+  GFeederMu.Acquire;
+  try
+    N := Length(GFeederHandles);
+    for I := 0 to N - 1 do
+      if GFeederHandles[I] = H then
+      begin
+        GFeederHandles[I] := GFeederHandles[N - 1];
+        SetLength(GFeederHandles, N - 1);
+        Dec(GFeederLive);
+        if GFeederLive < 0 then
+          GFeederLive := 0;
+        Break;
+      end;
+  finally
+    GFeederMu.Release;
+  end;
+end;
+
 constructor TSSEBridge.Create(const AWriter: IPipeWriter; AIdleLimitMs: Int64);
 begin
   inherited Create;
@@ -192,6 +265,8 @@ begin
   FRetryAfterMs := -1;
   FPending := 0;
   FPeakPending := 0;
+  FFeederHandle := nil;
+  FFeederJoined := True;
   FLastActivityMs := GetTickCount64;
   if AIdleLimitMs > 0 then
     FIdleLimitMs := AIdleLimitMs
@@ -212,6 +287,11 @@ destructor TSSEBridge.Destroy;
 begin
   if FWriter <> nil then
     FWriter.Close;   { 防呆：feeder 异常未走 Finish 时放行读侧 EOF }
+  try
+    JoinFeeder(kSSEErrSettleMs); { 句柄池收束：已自清则即返，滞留则 Cancel+封写端后二次 join 确认，不 detach }
+  except
+    on E: TObject do ;
+  end;
   if GSEELiveMu <> nil then
   begin
     GSEELiveMu.Acquire;
@@ -479,6 +559,153 @@ begin
   end;
 end;
 
+function TSSEBridge.PendingBytes: SizeUInt;
+begin
+  FMu.Acquire;
+  try
+    Result := FPending;
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TSSEBridge.SetFeederHandle(const H: TPlatformThreadHandle);
+begin
+  FMu.Acquire;
+  try
+    FFeederHandle := H;
+    FFeederJoined := (H = nil);
+  finally
+    FMu.Release;
+  end;
+  if H <> nil then
+    FeederPoolAdd(H);
+end;
+
+procedure TSSEBridge.ClearFeederOnExit;
+var
+  H: TPlatformThreadHandle;
+begin
+  FMu.Acquire;
+  try
+    if FFeederJoined then
+      Exit;
+    H := FFeederHandle;
+    FFeederHandle := nil;
+    FFeederJoined := True;
+  finally
+    FMu.Release;
+  end;
+  if H = nil then
+    Exit;
+  { feeder 退出自清：主线程已放弃 join（超时留槽），句柄唯此可释——自 detach
+    回收 OS 侧资源（join 已赢则早退至此不及，自 join 死锁故唯 detach）；
+    摘槽在后，计数归零可观测仍以自清为准。 }
+  try
+    platform_thread_detach(H);
+  except
+    on E: TObject do ;
+  end;
+  FeederPoolRemove(H);
+end;
+
+function TSSEBridge.JoinFeeder(ATimeoutMs: Integer): Boolean;
+var
+  H: TPlatformThreadHandle;
+  LRet: Pointer;
+  RC: Int32;
+  LDoRemove: Boolean;
+  LWriter: IPipeWriter;
+begin
+  FMu.Acquire;
+  try
+    if FFeederJoined or (FFeederHandle = nil) then
+      Exit(True);
+    H := FFeederHandle;
+  finally
+    FMu.Release;
+  end;
+  LRet := nil;
+  RC := -1;
+  try
+    RC := platform_thread_timedjoin(H, ATimeoutMs, LRet);
+  except
+    on E: TObject do
+      RC := -1;
+  end;
+  LDoRemove := False;
+  if RC = 0 then
+  begin
+    FMu.Acquire;
+    try
+      if not FFeederJoined then
+      begin
+        FFeederJoined := True;
+        FFeederHandle := nil;
+        LDoRemove := True;
+      end;
+    finally
+      FMu.Release;
+    end;
+    if LDoRemove then
+      FeederPoolRemove(H);
+    Result := True;
+    Exit;
+  end;
+  { P0 超时：feeder 仍在飞（RC=1）绝不 detach/摘槽——池计数保持可观测，
+    先 Cancel 放行网络阻塞并强制关闭写端（后续 ChunkSink 丢弃，防悬空写），
+    再同预算二次 timedjoin 确认；仍未收束返 False 留槽待 feeder 退出自清，
+    析构二次 Join 确认。非法句柄（RC 非 0/1）亦不摘槽，防掩盖泄漏。 }
+  if RC = 1 then
+  begin
+    try
+      CancelTransport;
+    except
+      on E: TObject do ;
+    end;
+    LWriter := nil;
+    FMu.Acquire;
+    try
+      LWriter := FWriter;
+      FWriter := nil;
+    finally
+      FMu.Release;
+    end;
+    if LWriter <> nil then
+      try
+        LWriter.Close;
+      except
+        on E: TObject do ;
+      end;
+    LRet := nil;
+    try
+      RC := platform_thread_timedjoin(H, ATimeoutMs, LRet);
+    except
+      on E: TObject do
+        RC := -1;
+    end;
+    if RC = 0 then
+    begin
+      FMu.Acquire;
+      try
+        if not FFeederJoined then
+        begin
+          FFeederJoined := True;
+          FFeederHandle := nil;
+          LDoRemove := True;
+        end;
+      finally
+        FMu.Release;
+      end;
+      if LDoRemove then
+        FeederPoolRemove(H);
+      Result := True;
+      Exit;
+    end;
+  end;
+  Result := False;
+end;
+
 function TSSEBridge.WaitForHeaders(out AStatus: Integer;
   out AErrMsg: string): Boolean;
 var
@@ -519,7 +746,7 @@ begin
           LWriter := FWriter;
           FWriter := nil;
         end;
-        if LWaitedMs >= 120000 then   { 120s 防呆上限；正常由 transport deadline 收尾 }
+        if LWaitedMs >= kSSEErrSettleMs then   { 头等待硬上限收束契约：超 5s 即返，交调用方排空+WaitSettled+JoinFeeder 确定性收束；防 120s 资源滞留 }
           Break;
       end;
     end;
@@ -550,8 +777,9 @@ begin
   end;
   if LWriter <> nil then
     LWriter.Close; { 封口放行读侧；feeder 后续 Finish 为空操作 }
-  { 锁外取消在飞 RoundTrip（锁内已定因，避免搬运死锁） }
-  if (not Result) and (Pos('idle timeout', AErrMsg) > 0) then
+  { 锁外取消在飞 RoundTrip（锁内已定因，避免搬运死锁）：头失败/超时即 Cancel，
+    放行网络阻塞 feeder，防管道与线程滞留；成功不取消，幂等无害 }
+  if not Result then
     CancelTransport;
 end;
 
@@ -619,7 +847,8 @@ end;
 
 { K69：读侧装饰器——Read 直通管道；携带桥引用（保活 + 终端错误探测面）。
   泵 QueryInterface ISSEErrorAware 探测能力，无装饰 = 干净 EOF 语义。
-  K74：同对象实现 ISSERetryHint——非 200 收敛后读侧可查 Retry-After 提示 }
+  K74：同对象实现 ISSERetryHint——非 200 收敛后读侧可查 Retry-After 提示
+  P0：同对象实现 ISSEBridge 全量——settled/pending 计数经 QI 单一出口可观测 }
 type
   TSSEErrorReader = class(TInterfacedObject, IReader, ISSEErrorAware,
     ISSERetryHint, ISSEBridge)
@@ -637,6 +866,10 @@ type
     function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
     function WaitSettled(ATimeoutMs: Integer): Boolean;
     function PeakPendingBytes: SizeUInt;
+    function PendingBytes: SizeUInt;
+    function HasPendingData: Boolean;
+    function IsSettledEmpty: Boolean;
+    function IsDone: Boolean;
   end;
 
 constructor TSSEErrorReader.Create(const ARd: IReader;
@@ -696,7 +929,7 @@ begin
   Result := FBridge.RetryAfterMs;
 end;
 
-{ K3.2：ISSEBridge 探测面经装饰读侧透出（桥单源；门测 QI 观测峰值） }
+{ K3.2：ISSEBridge 探测面经装饰读侧透出（桥单源；门测 QI 观测峰值/pending/settled） }
 procedure TSSEErrorReader.Finish(const AErrMsg: string);
 begin
   FBridge.Finish(AErrMsg);
@@ -715,7 +948,37 @@ end;
 
 function TSSEErrorReader.PeakPendingBytes: SizeUInt;
 begin
+  if FBridge = nil then
+    Exit(0);
   Result := FBridge.PeakPendingBytes;
+end;
+
+function TSSEErrorReader.PendingBytes: SizeUInt;
+begin
+  if FBridge = nil then
+    Exit(0);
+  Result := FBridge.PendingBytes;
+end;
+
+function TSSEErrorReader.HasPendingData: Boolean;
+begin
+  if FBridge = nil then
+    Exit(False);
+  Result := FBridge.HasPendingData;
+end;
+
+function TSSEErrorReader.IsSettledEmpty: Boolean;
+begin
+  if FBridge = nil then
+    Exit(True);
+  Result := FBridge.IsSettledEmpty;
+end;
+
+function TSSEErrorReader.IsDone: Boolean;
+begin
+  if FBridge = nil then
+    Exit(True);
+  Result := FBridge.IsDone;
 end;
 
 type
@@ -727,14 +990,15 @@ type
     Bridge: TSSEBridge;      { 便捷强类型访问（= BridgeRef）}
   end;
 
-{ feeder：每流唯一分离线程——sink/头回调同步落在本线程，
-  字节经有界管道流给读侧；收尾序 = 补状态 → 兜底拷贝 → 封口广播。
+{ feeder：每流唯一可 join 线程——sink/头回调同步落在本线程，
+  字节经有界管道流给读侧；收尾序 = 补状态 → 兜底拷贝 → 封口广播 → 池自清。
   K3.2 状态先行（头语义）：RoundTrip 返回后先 CaptureResponseMeta +
   SetStatusIfAbsent 放行 WaitForHeaders，OpenSSE 返回读端泵排空后，
   兜底拷贝再大也不卡 4KiB 管道（此前拷贝先行：大 body 在状态送达前写满
   管道即死锁——读侧无 Rd 可排空，idle 看门狗超时后报假因）。
-  线程生命周期=任务生命周期（create+detach）：无池析构竞态
-  （TThreadPool.Destroy 只置标志不 join，per-request 池必踩已释放互斥量）。
+  P0 生命周期=句柄池持有（create+桥持单槽+全局池计数）：不 detach，
+  主线程失败/收敛路径限时 join，feeder 退出经 ClearFeederOnExit 自清
+  （防自 join 死锁；TThreadPool per-request 池析构竞态同因弃用）。
   idle 由读侧/头等待事件驱动（共享检查+可配粒度），无第二看门狗线程 }
 function SSEFeederProc(AData: Pointer): Pointer; cdecl;
 var
@@ -781,7 +1045,7 @@ begin
       { B10 feeder 兜底：core 系之外的异类异常也必须封口（本单元禁 SysUtils，
         on E: Exception 只认 core 系；TObject 全接 + CurrentExceptionMessage
         取因，无消息落类名）。旧代码逃逸线程 proc → Finish 永不执行 →
-        WaitForHeaders 空转 120s 才报假因（K70 还可能再重试两次）；
+        WaitForHeaders 空转 5s 收束上限才报假因（K70 还可能再重试两次）；
         现即时 Finish 真因，K69「绝不静默定稿」补全最后一块。 }
       on E: TObject do
         Msg := 'http transport error: foreign: ' + CurrentExceptionMessage;
@@ -789,6 +1053,11 @@ begin
     Resp := nil;
     Args^.Bridge.Finish(Msg);
   finally
+    try
+      Args^.Bridge.ClearFeederOnExit; { 自清池槽：主线程后续 Join 即返，不自 join }
+    except
+      on E: TObject do ;
+    end;
     Dispose(Args);
   end;
 end;
@@ -933,7 +1202,9 @@ end;
 { K63/K65 真流式：SSE 活流出站。200 响应头到达即返回（状态经头回调握手），
   body 经管道 reader 渐进可读；True 时 AStatus 可能非 200（调用方应读尽
   ABody 走状态映射）。K74 起：非 200 走确定性收敛（排空+限时收束），
-  Retry-After 解析值经读侧 ISSERetryHint 探测面透出。既有缺口：头后传输
+  Retry-After 解析值经读侧 ISSERetryHint 探测面透出。P0 起：feeder 可 join
+  句柄池持有（桥单槽+全局计数），头失败排空至 EOF 限时收束，错误体封顶，
+  settled/pending 经 ISSEBridge 可观测。既有缺口：头后传输
   中断呈现为流 EOF（无错误通道，K69 部分缓解）；读侧中途弃读依赖 pump
   排空纪律。锚三家：codex codex-api / grok-build sampler 均 eventsource_stream
   字节流增量解码 }
@@ -990,11 +1261,40 @@ begin
     Rd := nil;
     Exit;
   end;
-  platform_thread_detach(Th);   { 每流单 feeder 自灭；不 join（无人可 join） }
+  { P0 可 join 句柄池持有：桥持单槽+全局池计数，替代 detach（限时 join 收束） }
+  (Bridge as TSSEBridge).SetFeederHandle(Th);
 
   if not Bridge.WaitForHeaders(AStatus, AErr) then
   begin
-    Rd := nil;   { 放弃读端：feeder 后续写入失败即丢弃 }
+    { P0 头失败确定性收束：排空管道至 EOF（防 4KiB 死锁，丢弃不保留），
+      限时 kSSEErrSettleMs 等收束后 join 句柄（超时不 detach 留槽，读端关闭后 feeder 自清）。 }
+    LStart := GetTickCount64;
+    repeat
+      if GetTickCount64 - LStart > UInt64(kSSEErrSettleMs) then
+        Break;
+      if (Bridge as TSSEBridge).IsSettledEmpty then
+        Break;
+      if not (Bridge as TSSEBridge).HasPendingData then
+      begin
+        (Bridge as TSSEBridge).WaitForProgress(Int64(kSSEWaitGranMs) * 1000000);
+        Continue;
+      end;
+      try
+        LN2 := Rd.Read(LBuf2[0], SizeOf(LBuf2));
+      except
+        Break;
+      end;
+      if LN2 = 0 then
+      begin
+        if (Bridge as TSSEBridge).IsDone then
+          Break;
+        (Bridge as TSSEBridge).WaitForProgress(Int64(kSSEWaitGranMs) * 1000000);
+        Continue;
+      end;
+    until False;
+    Bridge.WaitSettled(kSSEErrSettleMs);
+    (Bridge as TSSEBridge).JoinFeeder(kSSEErrSettleMs);
+    Rd := nil;
     Bridge := nil;
     Exit;
   end;
@@ -1038,6 +1338,8 @@ begin
       end;
     until False;
     Bridge.WaitSettled(kSSEErrSettleMs);
+    { P0 收敛即 join：feeder 已 Finish，自清后此 join 即返并摘池槽（超时不 detach，留槽自清） }
+    (Bridge as TSSEBridge).JoinFeeder(kSSEErrSettleMs);
     Rd := nil;
     { K74：缓冲 reader 也走装饰器——ISSERetryHint/ISSEErrorAware 探测面
       在非 200 收敛路径同样可用（QI 单一出口） }
@@ -1099,8 +1401,10 @@ end;
 
 initialization
   GSEELiveMu := Mutex;
+  GFeederMu := Mutex;
 
 finalization
+  GFeederMu := nil;
   GSEELiveMu := nil;
 
 end.

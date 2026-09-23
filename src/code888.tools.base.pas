@@ -93,9 +93,48 @@ type
     NetProfile: TPermissionProfile;
     FetchTimeoutMs: Int64;
     FetchMaxBytes: Int64;
+  end deprecated 'use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)';
+
+  { P1-B2 胖 context 拆窄：Exec 切片（执行/文件域窄记录）。
+    字段为 TToolContext 执行侧投影（零拷贝：const 入参引用传递；
+    字符串/接口/数组均为引用计数，构造仅 bump，无堆拷贝）。
+    Cancel 缺省：nil = 无取消源，走旧 RunInTimeout 语义（与旧 TToolContext.Cancel
+    一致）；非 nil 经 TCommand 取消通道，取消即 Kill。 }
+  TExecCtx = record
+    LogicalRoot: string;
+    GitRepo: IToolGitRepository;
+    OnProgress: TToolProgressCallback;
+    OnStream: TToolStreamCallback;
+    ExecTimeoutMs: Int64;
+    Sandbox: TSandboxSpec;
+    Cancel: ICancellationToken;
+    ReviewHighRisk: Boolean;
+    OnReviewCommand: TCommandReviewFunc;
+  end;
+
+  { P1-B2 胖 context 拆窄：Net 切片（联网域窄记录）。
+    空表缺省：NetAllowlist 空表 = 全 deny（与 FetchUrlAllowed 三道闸同语义，
+    无复核面即拒，不存在测试后门）；FetchTimeoutMs/FetchMaxBytes <=0 =
+    未配走内置缺省（ResolveFetch* 按“显式 > 配置 > 内置缺省”解析）。
+    Cancel 缺省：nil = 无取消源（fetch 同步 Get 无中途 Kill，超时即取消语义）。
+    零拷贝：const 入参 + 引用计数数组直接赋值（CoW），转换不 Copy。 }
+  TNetCtx = record
+    LogicalRoot: string;
+    Cancel: ICancellationToken;
+    NetAllowlist: TStringArray;
+    NetDenylist: TStringArray;
+    NetProfile: TPermissionProfile;
+    FetchTimeoutMs: Int64;
+    FetchMaxBytes: Int64;
   end;
 
   TToolInvoke = function(const ACtx: TToolContext;
+    const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+
+  { 窄签名（新代码优先；注册表 TToolInvoke 保持旧签名一轮，迁移见 ToolCtxFromSlices） }
+  TExecToolInvoke = function(const ACtx: TExecCtx;
+    const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+  TNetToolInvoke = function(const ACtx: TNetCtx;
     const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
   TToolEntry = record
@@ -109,6 +148,17 @@ type
   end;
 
 function ToolGitStatusKindToStr(K: TToolGitStatusKind): string;
+
+{ 窄切片转换（单源；零拷贝：const 入参引用 + 引用计数直接赋值，无 Copy/堆分配；
+  异常路径无：纯 record 装配不抛）。旧 TToolContext 本轮仅 deprecated 转发，
+  下一轮删除，调用方经本组迁移（归属：Exec 侧→TExecCtx，Net 侧→TNetCtx）。 }
+function ExecCtxFromToolCtx(const ACtx: TToolContext): TExecCtx;
+function NetCtxFromToolCtx(const ACtx: TToolContext): TNetCtx;
+function ToolCtxFromSlices(const AExec: TExecCtx; const ANet: TNetCtx): TToolContext;
+{ 窄 emit（nil 安全 no-op；与 tools.pas EmitToolProgress/EmitStreamChunk 同语义） }
+procedure EmitExecProgress(const ACtx: TExecCtx; AKind: TToolProgressKind;
+  const AToolName, AMsg: string; APercent: Integer = -1);
+procedure EmitExecStream(const ACtx: TExecCtx; const AItem: TToolStreamItem);
 
 const
   TOOL_READFILE   = 'ReadFile';
@@ -134,6 +184,66 @@ const
   MAX_PLAN_CONTENT = CODE888_PLAN_MAX_CHARS;
 
 implementation
+
+function ExecCtxFromToolCtx(const ACtx: TToolContext): TExecCtx;
+begin
+  Result.LogicalRoot := ACtx.LogicalRoot;
+  Result.GitRepo := ACtx.GitRepo;
+  Result.OnProgress := ACtx.OnProgress;
+  Result.OnStream := ACtx.OnStream;
+  Result.ExecTimeoutMs := ACtx.ExecTimeoutMs;
+  Result.Sandbox := ACtx.Sandbox;
+  Result.Cancel := ACtx.Cancel;
+  Result.ReviewHighRisk := ACtx.ReviewHighRisk;
+  Result.OnReviewCommand := ACtx.OnReviewCommand;
+end;
+
+function NetCtxFromToolCtx(const ACtx: TToolContext): TNetCtx;
+begin
+  Result.LogicalRoot := ACtx.LogicalRoot;
+  Result.Cancel := ACtx.Cancel;
+  Result.NetAllowlist := ACtx.NetAllowlist;
+  Result.NetDenylist := ACtx.NetDenylist;
+  Result.NetProfile := ACtx.NetProfile;
+  Result.FetchTimeoutMs := ACtx.FetchTimeoutMs;
+  Result.FetchMaxBytes := ACtx.FetchMaxBytes;
+end;
+
+function ToolCtxFromSlices(const AExec: TExecCtx; const ANet: TNetCtx): TToolContext;
+begin
+  Result := Default(TToolContext);
+  Result.LogicalRoot := AExec.LogicalRoot;
+  Result.GitRepo := AExec.GitRepo;
+  Result.OnProgress := AExec.OnProgress;
+  Result.OnStream := AExec.OnStream;
+  Result.ExecTimeoutMs := AExec.ExecTimeoutMs;
+  Result.Sandbox := AExec.Sandbox;
+  Result.Cancel := AExec.Cancel;
+  Result.ReviewHighRisk := AExec.ReviewHighRisk;
+  Result.OnReviewCommand := AExec.OnReviewCommand;
+  { Net 侧：LogicalRoot/Cancel 以 Exec 侧为准（同源快照一致）；裁决面取 Net 侧 }
+  Result.NetAllowlist := ANet.NetAllowlist;
+  Result.NetDenylist := ANet.NetDenylist;
+  Result.NetProfile := ANet.NetProfile;
+  Result.FetchTimeoutMs := ANet.FetchTimeoutMs;
+  Result.FetchMaxBytes := ANet.FetchMaxBytes;
+end;
+
+procedure EmitExecProgress(const ACtx: TExecCtx; AKind: TToolProgressKind;
+  const AToolName, AMsg: string; APercent: Integer);
+var
+  P: TToolProgress;
+begin
+  if not Assigned(ACtx.OnProgress) then Exit;
+  P.Kind := AKind; P.ToolName := AToolName; P.Message := AMsg; P.Percent := APercent;
+  ACtx.OnProgress(P);
+end;
+
+procedure EmitExecStream(const ACtx: TExecCtx; const AItem: TToolStreamItem);
+begin
+  if not Assigned(ACtx.OnStream) then Exit;
+  ACtx.OnStream(AItem);
+end;
 
 function ToolGitStatusKindToStr(K: TToolGitStatusKind): string;
 begin

@@ -150,8 +150,7 @@ type
 implementation
 
 uses
-  code888.runtime.compact,
-  code888.provider.sampling;
+  code888.runtime.compact;
 
 { compact 依赖快照（调用期由单源组装；记录赋值零拷贝引用） }
 function OpsCompactDeps(const S: TOpsShared): TCompactDeps;
@@ -541,7 +540,7 @@ begin
     Exit;
   K := FShared.Budget.CompactionKnobs;
   Result := K.AutoCompact and (K.TokenBudget > 0) and
-    (code888.provider.sampling.EstimateMessageTokens(AMsgs) > K.TokenBudget);
+    (code888.provider.ProviderEstimateMessageTokens(AMsgs) > K.TokenBudget);
 end;
 
 function TRequestOpsPart.CompactionSucceedAuto: Boolean;

@@ -92,9 +92,13 @@ type
   ISubagentHost = interface
     ['{B8C88801-0D22-4F18-9B01-C0DE888F0078}']
     { ── 推理 ── }
-    { provider 推理入口（FProvider.ChatCompletion 包装）；调用期解引 provider 绑定 }
+    { provider 推理入口（FProvider.ChatCompletion 包装）；调用期解引 provider 绑定.
+      两参旧调用保留一轮：经 DefaultCompletionOptions 转发单入口
+      SubagentHostChatComplete 三参（支持 ISubagentHostOpts 走 Opts，
+      缺席回落本两参形，旧宿主零改动） }
     function ChatComplete(const AMessages: TMessageArray;
-      const ATools: TToolSpecArray): ILLMCompletion;
+      const ATools: TToolSpecArray): ILLMCompletion; deprecated
+      'two-param retained one round; forwards via DefaultCompletionOptions to SubagentHostChatComplete';
     { 流排空：deltas 收集 + 观察者回调 + 逐思考窗口计时 }
     procedure DrainObserved(const AComp: ILLMCompletion;
       out ADeltas: specialize TArray<TStreamDelta>;
@@ -130,7 +134,10 @@ type
     { 逐命令权限裁决上下文（git -C 目标 memo 缓存，有 IO） }
     function DecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
-    { per-tool 上下文注入（Exec 超时+沙箱）并返回当前工具上下文快照 }
+    { per-tool 上下文注入（Exec 超时+沙箱）并返回当前工具上下文快照.
+      P1-B2：旧全量签名保留一轮（deprecated 转发语义恒等）；窄切片经下组
+      SubagentExecSlice*/SubagentNetSlice* 零拷贝投影（归属：Exec/文件侧→
+      TExecCtx，Net 侧→TNetCtx），调用方按工具域取窄片。 }
     function AcquireToolCtx: TToolContext;
     function HasConfirmCallback: Boolean;
     { 确认回调询问；False=回调本身失败 }
@@ -328,6 +335,39 @@ function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
   out APart: TPart): Boolean;
 
+{ P1 单签名：宿主具选项推理能力面（新宿主实现本面；旧宿主缺席时
+  单入口 SubagentHostChatComplete 回落两参形，保留一轮） }
+type
+  ISubagentHostOpts = interface
+    ['{C8D88801-0D22-4F18-9B02-C0DE888F0078}']
+    function ChatCompleteOpts(const AMessages: TMessageArray;
+      const ATools: TToolSpecArray;
+      const AOptions: TCompletionOptions): ILLMCompletion;
+  end;
+
+{ 单签名收敛入口：Messages/Tools/Options 三参唯一主路；Options=Default
+  与两参等效（哨兵不上送由 provider 编码器保证）。探测分支保留一轮：
+  支持 ISubagentHostOpts 走 Opts，否则回落两参形（旧宿主零改动）。
+  零拷贝：const 入参 + 接口引用；无堆分配。nil 宿主抛 EInvalidArgument。 }
+function SubagentHostChatComplete(const AH: ISubagentHost;
+  const AMessages: TMessageArray; const ATools: TToolSpecArray;
+  const AOptions: TCompletionOptions): ILLMCompletion; overload;
+{ 两参旧调用保留一轮：经 DefaultCompletionOptions 转发三参主路 }
+function SubagentHostChatComplete(const AH: ISubagentHost;
+  const AMessages: TMessageArray;
+  const ATools: TToolSpecArray): ILLMCompletion; overload; deprecated
+  'two-param retained one round; forwards via DefaultCompletionOptions';
+
+{ P1-B2 窄切片接入（subagent 侧单源投影；零拷贝 const 引用 + 引用计数赋值）。
+  快照仍经 AcquireToolCtx（旧签名一轮保留），本组投影为窄片供工具调用：
+  Exec/文件侧（exec/search/patch/git）→ SubagentExecSlice(Of)；Net 侧
+  （fetch/media）→ SubagentNetSlice(Of)。空表 deny 与 nil 缺省见
+  tools.base TNetCtx/TExecCtx 文档（本层不重算语义）。 }
+function SubagentExecSlice(const ACtx: TToolContext): TExecCtx;
+function SubagentNetSlice(const ACtx: TToolContext): TNetCtx;
+function SubagentExecSliceOf(const AH: ISubagentHost): TExecCtx;
+function SubagentNetSliceOf(const AH: ISubagentHost): TNetCtx;
+
 implementation
 
 uses
@@ -337,6 +377,54 @@ uses
   code888.runtime.retry,
   code888.tools,
   code888.tools.planmode;
+
+function SubagentExecSlice(const ACtx: TToolContext): TExecCtx;
+begin
+  Result := ExecCtxFromToolCtx(ACtx);
+end;
+
+function SubagentHostChatComplete(const AH: ISubagentHost;
+  const AMessages: TMessageArray; const ATools: TToolSpecArray;
+  const AOptions: TCompletionOptions): ILLMCompletion;
+var
+  LOpts: ISubagentHostOpts;
+begin
+  if AH = nil then
+    raise EInvalidArgument.Create(
+      'SubagentHostChatComplete: nil host rejected');
+  if AH.QueryInterface(ISubagentHostOpts, LOpts) = 0 then
+    Exit(LOpts.ChatCompleteOpts(AMessages, ATools, AOptions));
+  Result := AH.ChatComplete(AMessages, ATools);
+end;
+
+function SubagentHostChatComplete(const AH: ISubagentHost;
+  const AMessages: TMessageArray;
+  const ATools: TToolSpecArray): ILLMCompletion;
+begin
+  Result := SubagentHostChatComplete(AH, AMessages, ATools,
+    DefaultCompletionOptions);
+end;
+
+function SubagentNetSlice(const ACtx: TToolContext): TNetCtx;
+begin
+  Result := NetCtxFromToolCtx(ACtx);
+end;
+
+function SubagentExecSliceOf(const AH: ISubagentHost): TExecCtx;
+var
+  L: TToolContext;
+begin
+  L := AH.AcquireToolCtx;
+  Result := ExecCtxFromToolCtx(L);
+end;
+
+function SubagentNetSliceOf(const AH: ISubagentHost): TNetCtx;
+var
+  L: TToolContext;
+begin
+  L := AH.AcquireToolCtx;
+  Result := NetCtxFromToolCtx(L);
+end;
 
 constructor TTurnCancelAsyncView.Create(const ASrc: ICancellationToken);
 begin
@@ -499,6 +587,83 @@ begin
   end;
 end;
 
+{ P1 零拷贝内核：AMsgs/AToolsSlice 为调用方一次拷贝的只读快照；
+  本循环内零拷贝透传（const 动态数组引用），不做 SetLength 元素拷贝。
+  延迟在 except 块内经 RetryDelayMs 单源求值，异常对象不出块。 }
+function SubagentCompletionSliced(const AH: ISubagentHost;
+  const AMsgs: TMessageArray; const AToolsSlice: TToolSpecArray;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AErr: string; out AThinkMsList: TInt64Array): Boolean;
+var
+  Comp: ILLMCompletion;
+  Attempt: Integer;
+  DelayMs: Int64;
+begin
+  AErr := '';
+  AThinkMsList := nil;
+  Attempt := 0;
+  DelayMs := 0;
+  while True do
+  begin
+    try
+      { 只读切片直传三参主路（Default 等效两参；旧宿主回落两参形） }
+      Comp := SubagentHostChatComplete(AH, AMsgs, AToolsSlice,
+        DefaultCompletionOptions);
+      AH.DrainObserved(Comp, ADeltas, AThinkMsList);
+      Exit(True);
+    except
+      { B62：排空打断（主 turn 取消在子流内）→ soAbort（S32 取消出口；
+        EAbort 门与 ECore/ENextPasError 无交集，首捕获优先级显式） }
+      on E: EAbort do
+      begin
+        if AH.CancelPendingNow then
+          AErr := 'run_agent: cancelled'
+        else
+          AErr := 'run_agent: aborted: ' + E.Message;
+        Exit(False);
+      end;
+      on E: ELLMError do
+      begin
+        { S32: 子代理不做上下文压缩（嵌套上下文由调用方控制）；
+          错误转字符串返回，不落 session 失败状态（主 turn 继续） }
+        if E.Code = lecContextOverflow then
+        begin
+          AErr := 'run_agent: context overflow: ' + E.Message;
+          Exit(False);
+        end;
+        if not RetryShouldRetry(AH.ErrorRetryable(E), Attempt,
+          AH.ProviderMaxRetries) then
+        begin
+          AErr := 'run_agent: ' + E.Message;
+          Exit(False);
+        end;
+        DelayMs := AH.RetryDelayMs(E, Attempt + 1);
+      end;
+      { 预算耗尽经宿主端口判定，不直连 session 域 }
+      on E: ECore do
+      begin
+        if AH.BudgetExhausted then
+          AErr := 'run_agent: budget exhausted: ' + E.Message
+        else
+          AErr := 'run_agent: internal: ' + E.Message;
+        Exit(False);
+      end;
+      on E: ENextPasError do
+      begin
+        AErr := 'run_agent: internal: ' + E.Message;
+        Exit(False);
+      end;
+    end;
+    Inc(Attempt);
+    { 退避后补轮询：成员 interrupt 不进等待源，此处截停不再补一次调用.
+      等待经执行器 RetryWait 单源（C10 异步重载） }
+    if RetryWait(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
+      Exit(False);
+    if AH.CancelPendingNow then
+      Exit(False);
+  end;
+end;
+
 { K72：子代理版弹性封装。与 RequestAndFoldResilient 同构——流中断重试
   共用事件/退避/重启回调；差异仅在出口语义（S32：错误转字符串由
   run_agent tool_result 承载，不落主 session 失败状态） }
@@ -512,13 +677,23 @@ var
   Attempt: Integer;
   DelayMs: Int64;
   RCb: TRuntimeRestartCallback;
+  MsgSnap: TMessageArray;
+  ToolSnap: TToolSpecArray;
+  I: Integer;
 begin
   AErr := '';
   Result := soAbort;
   Attempt := 0;
+  { 双层循环外一次拷贝；内外循环内仅只读切片引用 }
+  SetLength(MsgSnap, Length(AMessages));
+  for I := 0 to High(AMessages) do
+    MsgSnap[I] := AMessages[I];
+  SetLength(ToolSnap, Length(ATools));
+  for I := 0 to High(ATools) do
+    ToolSnap[I] := ATools[I];
   while True do
   begin
-    if not SubagentCompletion(AH, AMessages, ATools, ADeltas, AErr, AThinkMsList) then
+    if not SubagentCompletionSliced(AH, MsgSnap, ToolSnap, ADeltas, AErr, AThinkMsList) then
       Exit(soAbort);   { 取消 / 瞬态异常预算尽（AErr 已带因） }
     { K83：流恢复——清重试瞬态提示（幂等；首试即成时 note 本空） }
     AH.StreamResumed;
@@ -561,86 +736,19 @@ function SubagentCompletion(const AH: ISubagentHost;
   out ADeltas: specialize TArray<TStreamDelta>;
   out AErr: string; out AThinkMsList: TInt64Array): Boolean;
 var
-  Comp: ILLMCompletion;
-  Attempt: Integer;
-  E2: ELLMError;
-  DelayMs: Int64;
   Cur: TMessageArray;
   ToolsArr: TToolSpecArray;
   I: Integer;
 begin
-  AErr := '';
-  AThinkMsList := nil;
-  Attempt := 0;
-  E2 := nil;
-  DelayMs := 0;
-  { 端口收动态数组——open array 一次性拷贝（内容循环内不变） }
+  { 单层入口一次拷贝；循环内零拷贝（切片内核只读透传） }
+  SetLength(Cur, Length(AMessages));
+  for I := 0 to High(AMessages) do
+    Cur[I] := AMessages[I];
   SetLength(ToolsArr, Length(ATools));
   for I := 0 to High(ATools) do
     ToolsArr[I] := ATools[I];
-  while True do
-  begin
-    try
-      { 子代理上下文由调用方持有（不会像 RequestCompletion 那样
-        在压缩重试时重建为主 session 消息） }
-      SetLength(Cur, Length(AMessages));
-      for I := 0 to High(AMessages) do
-        Cur[I] := AMessages[I];
-      Comp := AH.ChatComplete(Cur, ToolsArr);
-      AH.DrainObserved(Comp, ADeltas, AThinkMsList);
-      Exit(True);
-    except
-      { B62：排空打断（主 turn 取消在子流内）→ soAbort（S32 取消出口；
-        EAbort 门与 ECore/ENextPasError 无交集，首捕获优先级显式） }
-      on E: EAbort do
-      begin
-        if AH.CancelPendingNow then
-          AErr := 'run_agent: cancelled'
-        else
-          AErr := 'run_agent: aborted: ' + E.Message;
-        Exit(False);
-      end;
-      on E: ELLMError do
-      begin
-        { S32: 子代理不做上下文压缩（嵌套上下文由调用方控制）；
-          错误转字符串返回，不落 session 失败状态（主 turn 继续） }
-        if E.Code = lecContextOverflow then
-        begin
-          AErr := 'run_agent: context overflow: ' + E.Message;
-          Exit(False);
-        end;
-        if not RetryShouldRetry(AH.ErrorRetryable(E), Attempt,
-          AH.ProviderMaxRetries) then
-        begin
-          AErr := 'run_agent: ' + E.Message;
-          Exit(False);
-        end;
-        E2 := E;
-      end;
-      { 预算耗尽经宿主端口判定，不直连 session 域 }
-      on E: ECore do
-      begin
-        if AH.BudgetExhausted then
-          AErr := 'run_agent: budget exhausted: ' + E.Message
-        else
-          AErr := 'run_agent: internal: ' + E.Message;
-        Exit(False);
-      end;
-      on E: ENextPasError do
-      begin
-        AErr := 'run_agent: internal: ' + E.Message;
-        Exit(False);
-      end;
-    end;
-    Inc(Attempt);
-    { 与主循环一致的退避重试（共享取消源；C10 异步重载，经执行器 RetryWait 单源）；
-      退避后补轮询：成员 interrupt 不进等待源，此处截停不再补一次调用 }
-    DelayMs := AH.RetryDelayMs(E2, Attempt);
-    if RetryWait(AsyncTurnCancel(AH.TurnCancel), DelayMs) then
-      Exit(False);
-    if AH.CancelPendingNow then
-      Exit(False);
-  end;
+  Result := SubagentCompletionSliced(AH, Cur, ToolsArr, ADeltas, AErr,
+    AThinkMsList);
 end;
 
 { ── Wave 2 刀 6: fork 解析 + 种子装配 ──────────────────────────────────── }
@@ -1083,7 +1191,10 @@ begin
           Continue;
         end;
       end;
-      { per-tool 上下文注入（超时 + 沙箱）后取当前快照执行 }
+      { per-tool 上下文注入（超时 + 沙箱）后取当前快照执行.
+        P1-B2：快照仍走旧全量签名一轮（registry TToolInvoke 未迁）；exec/
+        search/patch 旧 Invoke 内部已转发窄主路（ExecCtxFromToolCtx 投影，
+        与 SubagentExecSlice 同源），Net 侧同理经 NetCtx 投影。 }
       ToolCtxSnap := AH.AcquireToolCtx;
 
       ToolRes := Default(TToolResult);
@@ -1151,8 +1262,9 @@ end;
 { ── Wave 2 刀 6: team 成员宿主 + 并行调度 ──────────────────────────────── }
 
 type
-  { 成员窄宿主：共享态加锁委托；取消=宿主或成员源；确认恒 fail-closed }
-  TTeamMemberHost = class(TInterfacedObject, ISubagentHost)
+  { 成员窄宿主：共享态加锁委托；取消=宿主或成员源；确认恒 fail-closed.
+    P1 单签名：实现 ISubagentHostOpts（FBase 经单入口转发，旧基座回落两参） }
+  TTeamMemberHost = class(TInterfacedObject, ISubagentHost, ISubagentHostOpts)
   private
     FBase: ISubagentHost;
     FLock: INativeMutex;
@@ -1163,6 +1275,9 @@ type
       AOwnSrc: ICancellationSource; AAllowConfirm: Boolean);
     function ChatComplete(const AMessages: TMessageArray;
       const ATools: TToolSpecArray): ILLMCompletion;
+    function ChatCompleteOpts(const AMessages: TMessageArray;
+      const ATools: TToolSpecArray;
+      const AOptions: TCompletionOptions): ILLMCompletion;
     procedure DrainObserved(const AComp: ILLMCompletion;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMsList: TInt64Array);
@@ -1182,6 +1297,9 @@ type
     function DecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
     function AcquireToolCtx: TToolContext;
+    { P1-B2 窄投影（本类新增，非接口：FBase 快照零拷贝投影；worker 按域取片） }
+    function AcquireExecCtx: TExecCtx;
+    function AcquireNetCtx: TNetCtx;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
       out AApproved: Boolean; out AFeedback: string): Boolean;
@@ -1207,8 +1325,18 @@ end;
 function TTeamMemberHost.ChatComplete(const AMessages: TMessageArray;
   const ATools: TToolSpecArray): ILLMCompletion;
 begin
-  { 推理并发：provider 须线程安全（内置 HTTP 系按调用隔离；测试替身自加锁） }
-  Result := FBase.ChatComplete(AMessages, ATools);
+  { 推理并发：provider 须线程安全（内置 HTTP 系按调用隔离；测试替身自加锁）.
+    两参保留一轮：经单入口 Default 转发（与 SubagentHostChatComplete 同源） }
+  Result := SubagentHostChatComplete(FBase, AMessages, ATools,
+    DefaultCompletionOptions);
+end;
+
+function TTeamMemberHost.ChatCompleteOpts(const AMessages: TMessageArray;
+  const ATools: TToolSpecArray;
+  const AOptions: TCompletionOptions): ILLMCompletion;
+begin
+  { 成员级 Opts：FBase 经单入口转发（旧基座回落两参，新基座走 Opts；零拷贝） }
+  Result := SubagentHostChatComplete(FBase, AMessages, ATools, AOptions);
 end;
 
 procedure TTeamMemberHost.DrainObserved(const AComp: ILLMCompletion;
@@ -1308,6 +1436,22 @@ end;
 function TTeamMemberHost.AcquireToolCtx: TToolContext;
 begin
   Result := FBase.AcquireToolCtx;
+end;
+
+function TTeamMemberHost.AcquireExecCtx: TExecCtx;
+var
+  L: TToolContext;
+begin
+  L := FBase.AcquireToolCtx;
+  Result := ExecCtxFromToolCtx(L);
+end;
+
+function TTeamMemberHost.AcquireNetCtx: TNetCtx;
+var
+  L: TToolContext;
+begin
+  L := FBase.AcquireToolCtx;
+  Result := NetCtxFromToolCtx(L);
 end;
 
 function TTeamMemberHost.HasConfirmCallback: Boolean;

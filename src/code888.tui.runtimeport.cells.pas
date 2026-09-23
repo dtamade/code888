@@ -11,6 +11,7 @@ unit code888.tui.runtimeport.cells;
 interface
 
 uses
+  nextpas.core.atomic,
   nextpas.core.base,
   code888.protocol,
   code888.session,
@@ -18,16 +19,23 @@ uses
   code888.tui.foldpersist;
 
 type
-  { 快照镜像 cell（turn/UI 线程经桥锁交换；赋值即引用换出零拷贝） }
+  { 快照镜像 cell（turn/UI 线程经桥锁交换；赋值即引用换出零拷贝。
+    P1 读写分离：Version=读侧可见发布版（短锁内原子存，读侧无锁快查）；
+    Seen=读侧游标（仅 UI 读线程写）；WriteSeq=全量发布写序列（原子++）；
+    StreamSeq=流增量写序列（每 delta 原子++，无锁信号）。
+    热路径只 bump StreamSeq/Version，不拷贝 Snap.Messages（引用零拷贝）） }
   TSnapshotMirror = record
     Snap: TSessionSnapshot;
     Version: Int64;
     Seen: Int64;
+    WriteSeq: Int64;
+    StreamSeq: Int64;
   end;
 
   { 流式尾 cell（K65/K66/K71/t02：thinking/text 双通道分段增量 + 挂起换装标志；
     追加零拷贝=存引用+容量倍增均摊O(1)，读按需一次定长拼接；
-    端到端O(1)需t16/t18b，本单元不含SnapshotStore/tick全量消除） }
+    与 Mirror.StreamSeq 配对成 SPSC 增量队列：turn 线程 push（持短锁）+ 原子++，
+    UI 线程版本门控后持短锁 drain；端到端O(1)需t16/t18b，本单元不含 tick 全量消除） }
   TStreamTail = record
     Think: string; { 兼容前缀（新追加走分段；读合并；直接写仍可见） }
     Text: string;
@@ -74,8 +82,15 @@ type
     Ids: TuiFoldIdArray;
   end;
 
-{ 快照：整体赋值 + 版本++（调用方已持锁） }
+{ 快照：整体赋值 + 版本++（调用方已持短锁；Version/WriteSeq 经原子存发布，
+  读侧可无锁快查；Snap 整体引用换出零拷贝） }
 procedure SnapshotStore(var M: TSnapshotMirror; const ASnap: TSessionSnapshot); inline;
+{ 快照增量触碰：不拷贝 Snap，只 bump Version + StreamSeq（热路径每 delta 一次；
+  调用方已持短锁与流追加同临界，发布为最后一步；零拷贝零堆分配） }
+procedure SnapshotTouch(var M: TSnapshotMirror); inline;
+{ 快照无锁快查：Version vs Seen 原子读（读侧无锁；True=可能有推新，需持锁再 Poll
+  确认；False=必无推新，可跳过持锁。SPSC：Seen 仅读线程写，Version 仅写侧原子存） }
+function SnapshotHasUpdate(var M: TSnapshotMirror): Boolean; inline;
 { 快照：版本推新即换出并标已读（True）；无推新 False }
 function SnapshotPoll(var M: TSnapshotMirror; out ASnap: TSessionSnapshot): Boolean; inline;
 
@@ -155,22 +170,35 @@ uses
   nextpas.core.path,
   nextpas.core.errors,
   nextpas.core.exception,
+  nextpas.core.bytes.ops,
   nextpas.core.encoding,
   nextpas.core.text.conv;
 
 procedure SnapshotStore(var M: TSnapshotMirror; const ASnap: TSessionSnapshot); inline;
 begin
   M.Snap := ASnap;
-  Inc(M.Version);
+  atomic_fetch_add_64(M.Version, 1);
+  atomic_fetch_add_64(M.WriteSeq, 1);
+end;
+
+procedure SnapshotTouch(var M: TSnapshotMirror); inline;
+begin
+  atomic_fetch_add_64(M.Version, 1);
+  atomic_fetch_add_64(M.StreamSeq, 1);
+end;
+
+function SnapshotHasUpdate(var M: TSnapshotMirror): Boolean; inline;
+begin
+  Result := atomic_load_64(M.Version) <> atomic_load_64(M.Seen);
 end;
 
 function SnapshotPoll(var M: TSnapshotMirror; out ASnap: TSessionSnapshot): Boolean; inline;
 begin
   Result := False;
-  if M.Version = M.Seen then
+  if atomic_load_64(M.Version) = atomic_load_64(M.Seen) then
     Exit;
   ASnap := M.Snap;
-  M.Seen := M.Version;
+  atomic_store_64(M.Seen, atomic_load_64(M.Version));
   Result := True;
 end;
 
@@ -640,7 +668,7 @@ begin
   LPath := PathJoin2(LDir, 'ui.json');
   try
     MkdirAll(LDir);
-    WriteAtomic(LPath, StringToUTF8Bytes(TuiFoldIdsToJson(AIds)));
+    WriteAtomic(LPath, StringToBytes(TuiFoldIdsToJson(AIds)));
     FoldReplace(C, AIds);
   except
     on E: ECore do

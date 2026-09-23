@@ -14,6 +14,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.bytes.ops,
   nextpas.core.encoding,
   nextpas.core.exception,
   nextpas.core.fs,
@@ -135,8 +136,16 @@ type
     FPersist: Boolean;
     FEventFile: IFile;
     FSyncPending: Integer;
+    { P0 锁外落盘：WAL 行装配队列（锁内入队，锁外批量刷盘，steal 零拷贝） }
+    FPendingLines: TStringArray;
+    FMetaDirty: Boolean;
+    { P0 全量计数：WAL 事件总数（内存窗口截断后仍诚实；meta.EventCount 与
+      NextId 序号源，不随窗口缩水，保证 id 唯一与 List/DiskHasMore 诚实） }
+    FEventTotal: Int64;
+    { 锁外刷盘串行化（与 FMu 永不嵌套，防并发交错；只保护 FEventFile/FSyncPending） }
+    FFlushMu: INativeMutex;
     { 杂项 }
-    FSeq: Integer;
+    FSeq: Int64;
     FHidden: Boolean;
     FMu: INativeMutex;
     { 消息轨 }
@@ -147,8 +156,13 @@ type
     function EventsPath: string;
     function MetaPath: string;
     procedure EnsurePersistDir;
-    procedure EnsureEventFile;
-    function PersistEventLine(const Ev: TEvent): Int64;
+    { P0 锁外落盘 helpers（锁内仅序号/入队/行装配；IO 一律锁外） }
+    function AssembleWALLine(const Ev: TEvent): string;
+    procedure TrimEventsLocked;
+    procedure TrimMessagesLocked;
+    function SnapshotMetaLocked: TSessionMeta;
+    procedure FlushPendingOutside(AForceSync: Boolean);
+    procedure WriteMetaOutside(const AMeta: TSessionMeta; const AMetaPath: string);
     procedure RequireWritable(const Op: string);
     function NowTs: string;
     { Wave 3 刀 10：keep-后缀折叠（compact/rollback 共用；Load 重放用） }
@@ -261,6 +275,12 @@ implementation
 
 const
   EventSyncBatch = CODE888_EVENT_SYNC_BATCH;
+  { P0 内存上限 2000 事件：内存窗口按快照截断（WAL 全量，导出经 WAL 回放无损） }
+  SessionMemCap = 2000;
+  { 消息轨同窗上限 2000：防长会话线性泄漏；与事件窗同量级 }
+  SessionMsgCap = 2000;
+  { 截断滞后 256：摊销搬运，锁内平均 <10 次引用移动 }
+  SessionTrimSlack = 256;
 
 { Budget 纯规则：无 TSession 状态，TSession 方法仅委托，保持 Budget 职责内聚 }
 function BudgetTokensRemainingOf(const B: TSessionBudget): Int64; inline;
@@ -428,7 +448,11 @@ begin
   FSyncPending := 0;
   FLoadedLines := 0;
   FLoadedSize := 0;
+  FPendingLines := nil;
+  FMetaDirty := False;
+  FEventTotal := 0;
   FMu := RecursiveMutex;
+  FFlushMu := Mutex;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
 end;
@@ -446,6 +470,7 @@ begin
   FEventFile := nil;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
+  FPendingLines := nil;
   inherited Destroy;
 end;
 
@@ -466,14 +491,6 @@ begin
   MkdirAll(FPersistDir);
 end;
 
-procedure TSession.EnsureEventFile;
-begin
-  if (not FPersist) or (FPersistDir = '') then
-    Exit;
-  if FEventFile = nil then
-    FEventFile := Open(EventsPath, [fmWrite, fmAppend, fmCreate]);
-end;
-
 procedure TSession.EnablePersist(const AHome, AWorkspaceKey: string);
 begin
   if AWorkspaceKey <> '' then
@@ -485,19 +502,348 @@ begin
   EnsurePersistDir;
 end;
 
-procedure TSession.DisablePersist;
+{ P0 锁外落盘：WAL 行装配纯函数（锁外调用，无 IO；EventToJSON+换行） }
+function TSession.AssembleWALLine(const Ev: TEvent): string;
+begin
+  Result := EventToJSON(Ev) + #10;
+end;
+
+{ P0 内存上限 2000 事件：滞后截断保留最新窗口，摊销搬运；
+  赋值复用字符串 refcount 浅拷贝（零字符拷贝），截尾一次终结，无泄漏 }
+procedure TSession.TrimEventsLocked;
+var
+  N, Drop, I: Integer;
+begin
+  N := Length(FEvents);
+  if N <= SessionMemCap + SessionTrimSlack then
+    Exit;
+  Drop := N - SessionMemCap;
+  for I := 0 to SessionMemCap - 1 do
+    FEvents[I] := FEvents[I + Drop];
+  SetLength(FEvents, SessionMemCap);
+end;
+
+{ 消息轨同窗上限 2000：滞后截断防长会话线性泄漏；锁内短临界 }
+procedure TSession.TrimMessagesLocked;
+var
+  N, Drop, I: Integer;
+begin
+  N := Length(FMessages);
+  if N <= SessionMsgCap + SessionTrimSlack then
+    Exit;
+  Drop := N - SessionMsgCap;
+  for I := 0 to SessionMsgCap - 1 do
+    FMessages[I] := FMessages[I + Drop];
+  SetLength(FMessages, SessionMsgCap);
+end;
+
+{ 锁内短快照（无 IO；UpdatedAt 取样在 steal 临界区，保证 List/FindRecent 诚实） }
+function TSession.SnapshotMetaLocked: TSessionMeta;
+begin
+  Result.Id := FId;
+  Result.WorkspaceKey := FWorkspaceKey;
+  Result.Root := FRoot;
+  Result.Title := FTitle;
+  { P0 全量诚实：meta 事件计数取 WAL 总数，不随 2000 内存窗口缩水 }
+  Result.EventCount := Integer(FEventTotal);
+  Result.MessageCount := Length(FMessages);
+  Result.UpdatedAt := NowTs;
+  Result.Hidden := FHidden;
+  Result.BoundWorktreeId := FBoundWorktreeId;
+  Result.SandboxProfile := FSandboxProfile;
+  Result.SandboxMode := FSandboxMode;
+  Result.ProviderName := FProviderName;
+  Result.ParentSessionId := FParentSessionId;
+  Result.ProjectId := FProjectId;
+end;
+
+procedure TSession.WriteMetaOutside(const AMeta: TSessionMeta; const AMetaPath: string);
+begin
+  try
+    { K1 原子化：WriteAtomic 经临时文件 + rename，崩溃不断半写 }
+    WriteAtomic(AMetaPath, StringToBytes(MetaToJSON(AMeta)), PermDefault);
+  except
+    on E: ECore do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: save meta.json: ' + E.Message,
+        'Check disk permissions under session directory');
+    on E: ENextPasError do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: save meta.json: ' + E.Message,
+        'Check disk permissions under session directory');
+  end;
+end;
+
+{ P0 锁外批量后台刷盘：steal（FMu 短临界区，零拷贝数组引用移动）→
+  IO（只持 FFlushMu，与 FMu 永不嵌套）→ 游标推进（FMu 短临界区）。
+  批量单次 Write（一次分配 +逐行 Move，复用缓冲，Sync 按 EventSyncBatch 攒批）；
+  exactly-once：事件先落盘后写 meta，meta 失败不回队事件仅标脏；
+  部分成功截断到写前尺寸后重队；异常一律转 ESessionOpFailed 携带恢复建议 }
+procedure TSession.FlushPendingOutside(AForceSync: Boolean);
+var
+  ALines: TStringArray;
+  AMeta: TSessionMeta;
+  ANeedMeta, HasMetaSnap: Boolean;
+  ADir, AEventsPath, AMetaPath: string;
+  APersist: Boolean;
+  I, TotalLen, L, Off: Integer;
+  Bytes: TBytes;
+  LineCount: Integer;
+  AEventsOk: Boolean;
+  APreSize: Int64;
+  AWritten: SizeUInt;
+
+  procedure RequeueFailed(ARequeueEvents: Boolean);
+  var
+    J, OldN, AddN: Integer;
+  begin
+    if not ARequeueEvents then
+    begin
+      if HasMetaSnap then
+        FMetaDirty := True;
+      Exit;
+    end;
+    AddN := Length(ALines);
+    if AddN = 0 then
+    begin
+      if HasMetaSnap then
+        FMetaDirty := True;
+      Exit;
+    end;
+    OldN := Length(FPendingLines);
+    SetLength(FPendingLines, OldN + AddN);
+    for J := High(FPendingLines) downto AddN do
+      FPendingLines[J] := FPendingLines[J - AddN];
+    for J := 0 to AddN - 1 do
+      FPendingLines[J] := ALines[J];
+    if HasMetaSnap then
+      FMetaDirty := True;
+  end;
+
+  procedure TruncateToPreSize;
+  begin
+    if (APreSize < 0) or (FEventFile = nil) then
+      Exit;
+    try
+      FEventFile.Truncate(APreSize);
+    except
+      on E: ECore do
+        ;
+      on E: ENextPasError do
+        ;
+      on E: TObject do
+        ;
+    end;
+  end;
+
 begin
   FMu.Acquire;
   try
+    APersist := FPersist;
+    ADir := FPersistDir;
+    if (not APersist) or (ADir = '') then
+    begin
+      FPendingLines := nil;
+      FMetaDirty := False;
+      Exit;
+    end;
+    if (Length(FPendingLines) = 0) and (not FMetaDirty) and (not AForceSync) then
+      Exit;
+    ALines := FPendingLines;
+    FPendingLines := nil;
+    ANeedMeta := FMetaDirty;
+    FMetaDirty := False;
+    HasMetaSnap := ANeedMeta or AForceSync;
+    if HasMetaSnap then
+      AMeta := SnapshotMetaLocked;
+    AEventsPath := PathJoin2(ADir, 'events.jsonl');
+    AMetaPath := PathJoin2(ADir, 'meta.json');
+  finally
+    FMu.Release;
+  end;
+  FFlushMu.Acquire;
+  try
     try
-      try
-        if FPersist then
-          FlushPersist;
-      finally
-        FPersist := False;
-        FEventFile := nil;
-        FSyncPending := 0;
+      MkdirAll(ADir);
+      LineCount := Length(ALines);
+      TotalLen := 0;
+      AEventsOk := False;
+      APreSize := -1;
+      AWritten := 0;
+      if LineCount > 0 then
+      begin
+        TotalLen := 0;
+        for I := 0 to High(ALines) do
+          Inc(TotalLen, Length(ALines[I]));
+        SetLength(Bytes, TotalLen);
+        Off := 0;
+        for I := 0 to High(ALines) do
+        begin
+          L := Length(ALines[I]);
+          if L > 0 then
+          begin
+            Move(ALines[I][1], Bytes[Off], L);
+            Inc(Off, L);
+          end;
+        end;
+        if FEventFile = nil then
+          FEventFile := Open(AEventsPath, [fmWrite, fmAppend, fmCreate]);
+        APreSize := FEventFile.Size;
+        if TotalLen > 0 then
+          AWritten := FEventFile.Write(Bytes[0], SizeUInt(TotalLen))
+        else
+          AWritten := 0;
+        if AWritten <> SizeUInt(TotalLen) then
+        begin
+          TruncateToPreSize;
+          raise ESessionOpFailed.CreateEx(
+            'SessionOpFailed: append events.jsonl short write',
+            'Check disk space, permissions, and CODE888_HOME path');
+        end;
+        AEventsOk := True;
+        Inc(FSyncPending, LineCount);
+        if (FSyncPending >= EventSyncBatch) or AForceSync then
+        begin
+          FEventFile.Sync;
+          FSyncPending := 0;
+        end;
+      end
+      else if AForceSync then
+      begin
+        if (FEventFile <> nil) and (FSyncPending > 0) then
+        begin
+          FEventFile.Sync;
+          FSyncPending := 0;
+        end;
       end;
+      if HasMetaSnap then
+        WriteMetaOutside(AMeta, AMetaPath);
+    except
+      on E: ESessionOpFailed do
+      begin
+        if not AEventsOk then
+          TruncateToPreSize;
+        FMu.Acquire;
+        try
+          if AEventsOk then
+          begin
+            if Length(ALines) > 0 then
+            begin
+              Inc(FLoadedLines, Length(ALines));
+              Inc(FLoadedSize, TotalLen);
+            end;
+            RequeueFailed(False);
+          end
+          else
+            RequeueFailed(True);
+        finally
+          FMu.Release;
+        end;
+        raise;
+      end;
+      on E: ECore do
+      begin
+        if not AEventsOk then
+          TruncateToPreSize;
+        FMu.Acquire;
+        try
+          if AEventsOk then
+          begin
+            if Length(ALines) > 0 then
+            begin
+              Inc(FLoadedLines, Length(ALines));
+              Inc(FLoadedSize, TotalLen);
+            end;
+            RequeueFailed(False);
+          end
+          else
+            RequeueFailed(True);
+        finally
+          FMu.Release;
+        end;
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: append events.jsonl: ' + E.Message,
+          'Check disk space, permissions, and CODE888_HOME path');
+      end;
+      on E: ENextPasError do
+      begin
+        if not AEventsOk then
+          TruncateToPreSize;
+        FMu.Acquire;
+        try
+          if AEventsOk then
+          begin
+            if Length(ALines) > 0 then
+            begin
+              Inc(FLoadedLines, Length(ALines));
+              Inc(FLoadedSize, TotalLen);
+            end;
+            RequeueFailed(False);
+          end
+          else
+            RequeueFailed(True);
+        finally
+          FMu.Release;
+        end;
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: append events.jsonl: ' + E.Message,
+          'Check disk space, permissions, and CODE888_HOME path');
+      end;
+      on E: TObject do
+      begin
+        if not AEventsOk then
+          TruncateToPreSize;
+        FMu.Acquire;
+        try
+          if AEventsOk then
+          begin
+            if Length(ALines) > 0 then
+            begin
+              Inc(FLoadedLines, Length(ALines));
+              Inc(FLoadedSize, TotalLen);
+            end;
+            RequeueFailed(False);
+          end
+          else
+            RequeueFailed(True);
+        finally
+          FMu.Release;
+        end;
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: append events.jsonl foreign: ' + CurrentExceptionMessage,
+          'Check disk space, permissions, and CODE888_HOME path');
+      end;
+    end;
+  finally
+    FFlushMu.Release;
+  end;
+  { P0 游标推进：复用装配期 TotalLen（零重复求和），短临界区 }
+  if Length(ALines) > 0 then
+  begin
+    FMu.Acquire;
+    try
+      Inc(FLoadedLines, Length(ALines));
+      Inc(FLoadedSize, TotalLen);
+    finally
+      FMu.Release;
+    end;
+  end;
+end;
+
+procedure TSession.DisablePersist;
+var
+  NeedFlush: Boolean;
+begin
+  FMu.Acquire;
+  try
+    NeedFlush := FPersist;
+  finally
+    FMu.Release;
+  end;
+  if NeedFlush then
+  begin
+    try
+      FlushPendingOutside(True);
     except
       on E: ESessionOpFailed do
         raise;
@@ -514,8 +860,23 @@ begin
           'SessionOpFailed: disable persist sync foreign: ' + CurrentExceptionMessage,
           'Check disk space, permissions, and CODE888_HOME path');
     end;
+  end;
+  { P0 锁序全局唯一 FFlushMu→FMu（与 FlushPendingOutside 尾段一致，
+    消除 FMu→FFlushMu 逆边，杜绝并发 Disable×Append 死锁） }
+  FFlushMu.Acquire;
+  try
+    FMu.Acquire;
+    try
+      FPersist := False;
+      FEventFile := nil;
+      FSyncPending := 0;
+      FPendingLines := nil;
+      FMetaDirty := False;
+    finally
+      FMu.Release;
+    end;
   finally
-    FMu.Release;
+    FFlushMu.Release;
   end;
 end;
 
@@ -531,69 +892,22 @@ begin
       'Wait for Compact to finish');
 end;
 
-function TSession.PersistEventLine(const Ev: TEvent): Int64;
-var
-  Bytes: TBytes;
-  L: Integer;
-  S: string;
-begin
-  Result := 0;
-  if not FPersist then
-    Exit;
-  try
-    S := EventToJSON(Ev) + #10;
-    EnsureEventFile;
-    if FEventFile = nil then
-      Exit;
-    L := Length(S);
-    SetLength(Bytes, L);
-    if L > 0 then
-      Move(S[1], Bytes[0], L);
-    if L > 0 then
-      FEventFile.Write(Bytes[0], SizeUInt(L));
-    Inc(FSyncPending);
-    if FSyncPending >= EventSyncBatch then
-    begin
-      FEventFile.Sync;
-      FSyncPending := 0;
-    end;
-    Result := L;
-  except
-    on E: ESessionOpFailed do
-      raise;
-    on E: ECore do
-      raise ESessionOpFailed.CreateEx(
-        'SessionOpFailed: append events.jsonl: ' + E.Message,
-        'Check disk space, permissions, and CODE888_HOME path');
-    on E: ENextPasError do
-      raise ESessionOpFailed.CreateEx(
-        'SessionOpFailed: append events.jsonl: ' + E.Message,
-        'Check disk space, permissions, and CODE888_HOME path');
-    on E: TObject do
-      raise ESessionOpFailed.CreateEx(
-        'SessionOpFailed: append events.jsonl foreign: ' + CurrentExceptionMessage,
-        'Check disk space, permissions, and CODE888_HOME path');
-  end;
-end;
-
 procedure TSession.FlushPersist;
+var
+  Need: Boolean;
 begin
+  { P0 构造失败路径 FMu 仍为 nil，先判 FPersist 早退（与旧实现同序） }
   if not FPersist then
     Exit;
   FMu.Acquire;
   try
-    if FEventFile <> nil then
-    begin
-      if FSyncPending > 0 then
-      begin
-        FEventFile.Sync;
-        FSyncPending := 0;
-      end;
-    end;
-    SaveMeta;
+    Need := FPersist;
   finally
     FMu.Release;
   end;
+  if not Need then
+    Exit;
+  FlushPendingOutside(True);
 end;
 
 procedure TSession.AppendMessage(const Msg: TMessage);
@@ -603,54 +917,73 @@ var
   I, L: Integer;
 begin
   RequireWritable('AppendMessage');
-  N := Length(FMessages);
-  SetLength(FMessages, N + 1);
-  FMessages[N] := CloneMessage(Msg);
-  if (FTitle = '') and (Msg.Role = mrUser) and (Length(Msg.Parts) > 0) then
-  begin
-    T := '';
-    for I := 0 to High(Msg.Parts) do
-      if Msg.Parts[I].Kind = pkText then
-      begin
-        T := Msg.Parts[I].Text;
-        Break;
-      end;
-    if T <> '' then
+  { P0 读侧（GetMessage/SnapshotOf）已持 FMu，写侧同锁保证内存一致 }
+  FMu.Acquire;
+  try
+    N := Length(FMessages);
+    SetLength(FMessages, N + 1);
+    FMessages[N] := CloneMessage(Msg);
+    TrimMessagesLocked;
+    if (FTitle = '') and (Msg.Role = mrUser) and (Length(Msg.Parts) > 0) then
     begin
-      L := Length(T);
-      if L > 72 then
-        T := Copy(T, 1, 72);
-      FTitle := T;
+      T := '';
+      for I := 0 to High(Msg.Parts) do
+        if Msg.Parts[I].Kind = pkText then
+        begin
+          T := Msg.Parts[I].Text;
+          Break;
+        end;
+      if T <> '' then
+      begin
+        L := Length(T);
+        if L > 72 then
+          T := Copy(T, 1, 72);
+        FTitle := T;
+      end;
     end;
+    if FLife = slIdle then
+      FLife := slActive;
+  finally
+    FMu.Release;
   end;
-  if FLife = slIdle then
-    FLife := slActive;
 end;
 
 procedure TSession.AppendEvent(const Ev: TEvent);
 var
   N: Integer;
-  Written: Int64;
+  ALine: string;
+  NeedFlush: Boolean;
 begin
+  { P0 锁外序列化：EventToJSON 纯函数零共享，锁内仅内存入队短临界 }
+  ALine := AssembleWALLine(Ev);
   FMu.Acquire;
   try
     RequireWritable('AppendEvent');
     N := Length(FEvents);
     SetLength(FEvents, N + 1);
     FEvents[N] := Ev;
-    Written := PersistEventLine(Ev);
-    if (FPersist) and (Written > 0) then
-    begin
-      Inc(FLoadedLines);
-      Inc(FLoadedSize, Written);
-    end;
+    { P0 全量计数与内存上限：总数恒增，内存仅留 2000 窗口滞后截断摊销 }
+    Inc(FEventTotal);
+    TrimEventsLocked;
     if FPersist then
-      SaveMeta;
+    begin
+      N := Length(FPendingLines);
+      SetLength(FPendingLines, N + 1);
+      FPendingLines[N] := ALine;
+      FMetaDirty := True;
+      NeedFlush := True;
+    end
+    else
+      NeedFlush := False;
     if FLife = slIdle then
       FLife := slActive;
   finally
     FMu.Release;
   end;
+  { PersistEventLine 与 SaveMeta 移锁外批量后台刷盘（本线程同步刷盘，
+    临界区不持锁；Sync 按 EventSyncBatch 攒批） }
+  if NeedFlush then
+    FlushPendingOutside(False);
 end;
 
 procedure TSession.RecordMessage(const Msg: TMessage; const ASource: string);
@@ -669,7 +1002,10 @@ begin
 end;
 
 procedure TSession.SetTitleValue(const ATitle: string);
+var
+  NeedFlush: Boolean;
 begin
+  NeedFlush := False;
   FMu.Acquire;
   try
     RequireWritable('set title');
@@ -677,24 +1013,37 @@ begin
       Exit;
     FTitle := ATitle;
     if FPersist then
-      SaveMeta;
+    begin
+      FMetaDirty := True;
+      NeedFlush := True;
+    end;
   finally
     FMu.Release;
   end;
+  if NeedFlush then
+    FlushPendingOutside(True);
 end;
 
 procedure TSession.SetProjectId(const AProjectId: string);
+var
+  NeedFlush: Boolean;
 begin
+  NeedFlush := False;
   FMu.Acquire;
   try
     if FProjectId = AProjectId then
       Exit;
     FProjectId := AProjectId;
     if FPersist then
-      SaveMeta;
+    begin
+      FMetaDirty := True;
+      NeedFlush := True;
+    end;
   finally
     FMu.Release;
   end;
+  if NeedFlush then
+    FlushPendingOutside(True);
 end;
 
 procedure TSession.RecordMoved(const AFromKey, ADstRoot: string; AWithChanges: Boolean);
@@ -719,21 +1068,32 @@ begin
 end;
 
 procedure TSession.SetHiddenValue(AHidden: Boolean);
+var
+  NeedFlush: Boolean;
 begin
+  NeedFlush := False;
   FMu.Acquire;
   try
     if FHidden = AHidden then
       Exit;
     FHidden := AHidden;
     if FPersist then
-      SaveMeta;
+    begin
+      FMetaDirty := True;
+      NeedFlush := True;
+    end;
   finally
     FMu.Release;
   end;
+  if NeedFlush then
+    FlushPendingOutside(True);
 end;
 
 procedure TSession.RecordExecContext(const AProfile, AMode: string);
+var
+  NeedFlush: Boolean;
 begin
+  NeedFlush := False;
   FMu.Acquire;
   try
     if (FSandboxProfile = AProfile) and (FSandboxMode = AMode) then
@@ -741,26 +1101,39 @@ begin
     FSandboxProfile := AProfile;
     FSandboxMode := AMode;
     if FPersist then
-      SaveMeta;
+    begin
+      FMetaDirty := True;
+      NeedFlush := True;
+    end;
   finally
     FMu.Release;
   end;
+  if NeedFlush then
+    FlushPendingOutside(True);
 end;
 
 { B188: provider 记录（knife-7 RecordExecContext 同形：变化才落盘，
   平时早退；非持久会话静默；旧 meta 缺键读回 ''=未记录） }
 procedure TSession.RecordProvider(const AName: string);
+var
+  NeedFlush: Boolean;
 begin
+  NeedFlush := False;
   FMu.Acquire;
   try
     if FProviderName = AName then
       Exit;
     FProviderName := AName;
     if FPersist then
-      SaveMeta;
+    begin
+      FMetaDirty := True;
+      NeedFlush := True;
+    end;
   finally
     FMu.Release;
   end;
+  if NeedFlush then
+    FlushPendingOutside(True);
 end;
 
 procedure TSession.EmitWorkspaceChanged(const AOp, AWorktreeId: string);
@@ -784,57 +1157,106 @@ end;
 
 function TSession.MessageCount: Integer;
 begin
-  Result := Length(FMessages);
+  FMu.Acquire;
+  try
+    Result := Length(FMessages);
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TSession.EventCount: Integer;
 begin
-  Result := Length(FEvents);
+  FMu.Acquire;
+  try
+    Result := Length(FEvents);
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TSession.GetMessage(Index: Integer): TMessage;
 var
   N: Integer;
+  M: TMessage;
 begin
-  N := Length(FMessages);
-  if (Index < 0) or (Index >= N) then
-    raise ESessionOpFailed.CreateEx(
-      'SessionOpFailed: GetMessage index ' + IntToStr(Index) +
-      ' out of range (0..' + IntToStr(N - 1) + ')',
-      'Check MessageCount before GetMessage; valid range 0..MessageCount-1');
-  Result := CloneMessage(FMessages[Index]);
+  FMu.Acquire;
+  try
+    N := Length(FMessages);
+    if (Index < 0) or (Index >= N) then
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: GetMessage index ' + IntToStr(Index) +
+        ' out of range (0..' + IntToStr(N - 1) + ')',
+        'Check MessageCount before GetMessage; valid range 0..MessageCount-1');
+    M := CloneMessage(FMessages[Index]);
+  finally
+    FMu.Release;
+  end;
+  Result := M;
 end;
 
 function TSession.GetEvent(Index: Integer): TEvent;
 var
   N: Integer;
+  E: TEvent;
 begin
-  N := Length(FEvents);
-  if (Index < 0) or (Index >= N) then
-    raise ESessionOpFailed.CreateEx(
-      'SessionOpFailed: GetEvent index ' + IntToStr(Index) +
-      ' out of range (0..' + IntToStr(N - 1) + ')',
-      'Check EventCount before GetEvent; valid range 0..EventCount-1');
-  Result := FEvents[Index];
+  FMu.Acquire;
+  try
+    N := Length(FEvents);
+    if (Index < 0) or (Index >= N) then
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: GetEvent index ' + IntToStr(Index) +
+        ' out of range (0..' + IntToStr(N - 1) + ')',
+        'Check EventCount before GetEvent; valid range 0..EventCount-1');
+    E := FEvents[Index];
+  finally
+    FMu.Release;
+  end;
+  Result := E;
 end;
 
 function TSession.SnapshotOf(const StateName: string): TSessionSnapshot;
 begin
-  Result.Id := FId;
-  Result.Root := FRoot;
-  Result.State := StateName;
-  Result.Life := FLife;
-  Result.BoundWorktreeId := FBoundWorktreeId;
-  Result.Budget := FBudget;
-  Result.MessageCount := Length(FMessages);
-  Result.EventCount := Length(FEvents);
-  Result.Messages := FMessages;
+  FMu.Acquire;
+  try
+    Result.Id := FId;
+    Result.Root := FRoot;
+    Result.State := StateName;
+    Result.Life := FLife;
+    Result.BoundWorktreeId := FBoundWorktreeId;
+    Result.Budget := FBudget;
+    Result.MessageCount := Length(FMessages);
+    { 快照事件计数取 WAL 全量，与 SnapshotMetaLocked 同口径（进度/导出诚实；
+      内存窗口迭代仍用 EventCount/GetEvent） }
+    Result.EventCount := Integer(FEventTotal);
+    { 零拷贝复用：动态数组引用拷贝（COW），无元素复制；调用方只读 }
+    Result.Messages := FMessages;
+    Result.RetryNote := '';
+    Result.RetryRemainMs := 0;
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TSession.NextId(const Prefix: string): string;
+var
+  LSeq: Int64;
+  LId: string;
 begin
-  Inc(FSeq);
-  Result := Prefix + '-' + FId + '-' + IntToStr(FSeq);
+  { P0 序号分配锁内（与 AppendEvent 同一互斥，保证多线程唯一递增） }
+  FMu.Acquire;
+  try
+    { P0 序号恒超 WAL 总数（load 截断后仍不与历史 id 碰撞） }
+    if FSeq <= FEventTotal then
+      FSeq := FEventTotal + 1
+    else
+      Inc(FSeq);
+    LSeq := FSeq;
+    LId := FId;
+  finally
+    FMu.Release;
+  end;
+  Result := Prefix + '-' + LId + '-' + IntToStr(LSeq);
 end;
 
 procedure TSession.InitBudget(ATokensLimit, AToolsLimit: Int64);
@@ -1075,33 +1497,48 @@ procedure TSession.Terminate;
 var
   Ev: TEvent;
   B: IJsonBuilder;
-  Prev: TSessionLife;
+  Already: Boolean;
+  NeedMeta: Boolean;
 begin
   FMu.Acquire;
   try
-    if FLife = slTerminated then
-      Exit;
-    Prev := FLife;
-    if Prev = slCompacting then
-      FLife := slActive;
-    B := JsonBuilder(64);
-    B.BeginObject;
-    B.Key('state'); B.Str('Terminated');
-    B.Key('reason'); B.Str('session_terminate');
-    B.EndObject;
-    Ev := MakeSessionStateEvent(NextId('ev'), NowTs, 'session', B.ToString);
-    try
-      AppendEvent(Ev);
-    except
-      on E: ESessionOpFailed do
-        ;
+    Already := (FLife = slTerminated);
+    if not Already then
+    begin
+      if FLife = slCompacting then
+        FLife := slActive;
     end;
-    FLife := slTerminated;
-    if FPersist then
-      SaveMeta;
   finally
     FMu.Release;
   end;
+  if Already then
+    Exit;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('state'); B.Str('Terminated');
+  B.Key('reason'); B.Str('session_terminate');
+  B.EndObject;
+  Ev := MakeSessionStateEvent(NextId('ev'), NowTs, 'session', B.ToString);
+  try
+    AppendEvent(Ev);
+  except
+    on E: ESessionOpFailed do
+      ;
+  end;
+  NeedMeta := False;
+  FMu.Acquire;
+  try
+    FLife := slTerminated;
+    if FPersist then
+    begin
+      FMetaDirty := True;
+      NeedMeta := True;
+    end;
+  finally
+    FMu.Release;
+  end;
+  if NeedMeta then
+    FlushPendingOutside(True);
 end;
 
 procedure TSession.ApplyLifeFromEvents;
@@ -1194,6 +1631,8 @@ begin
     SetLength(FEvents, 0);
     FLoadedLines := 0;
     FLoadedSize := 0;
+    { P0 收缩重置：文件被替换，全量计数归零后按本次解析重建 }
+    FEventTotal := 0;
   end;
   StartIdx := FLoadedLines;
   if StartIdx > High(Lines) then
@@ -1234,40 +1673,44 @@ begin
     SetLength(FEvents, N);
   FLoadedLines := Length(Lines);
   FLoadedSize := Sz;
-  if FSeq < Length(FEvents) then
-    FSeq := Length(FEvents);
+  Inc(FEventTotal, Result);
+  { P0 内存上限 2000 事件滞后截断（游标仍记物理行，增量追尾不受影响；
+    消息轨经 WAL 全量重建，导出回放复现全历史） }
+  TrimEventsLocked;
+  if FSeq <= FEventTotal then
+    FSeq := FEventTotal;
 end;
 
 procedure TSession.RebuildMessagesFromEvents;
 var
-  I, N, Keep, Dropped: Integer;
+  I, N, Keep, Dropped, LineNo: Integer;
   Ev: TEvent;
   M: TMessage;
   Err: string;
   Doc: IJsonDocument;
   PayRoot: TJsonValue;
-begin
-  SetLength(FMessages, 0);
-  N := 0;
-  for I := 0 to High(FEvents) do
+  Lines: TStringArray;
+  UseDisk: Boolean;
+  P: string;
+
+  procedure ApplyEv(const AEv: TEvent);
   begin
-    Ev := FEvents[I];
-    if Ev.Kind = EK_MESSAGE_APPENDED then
+    if AEv.Kind = EK_MESSAGE_APPENDED then
     begin
-      if not TryMessageFromJSON(string(Ev.Payload), M, Err) then
+      if not TryMessageFromJSON(string(AEv.Payload), M, Err) then
         raise ESessionCorrupt.Create('SessionCorrupt: message payload: ' + Err);
       SetLength(FMessages, N + 1);
       FMessages[N] := CloneMessage(M);
       Inc(N);
     end
-    else if (Ev.Kind = EK_META_COMPACTED) or
-      (Ev.Kind = EK_CHECKPOINT_ROLLED_BACK) then
+    else if (AEv.Kind = EK_META_COMPACTED) or
+      (AEv.Kind = EK_CHECKPOINT_ROLLED_BACK) then
     begin
       { compact 按 kept 留后缀；回滚按 drop_messages 丢尾部（留前缀）。
         双键并存：旧 marker 仅 kept 仍可读（回滚恒双写）。 }
       Keep := 0;
       Dropped := 0;
-      Doc := JsonParse(string(Ev.Payload));
+      Doc := JsonParse(string(AEv.Payload));
       if not Doc.HasError then
       begin
         PayRoot := Doc.Root;
@@ -1279,7 +1722,7 @@ begin
             Dropped := Integer(PayRoot.ObjectGet('drop_messages').AsInt);
         end;
       end;
-      if Ev.Kind = EK_CHECKPOINT_ROLLED_BACK then
+      if AEv.Kind = EK_CHECKPOINT_ROLLED_BACK then
       begin
         if Dropped < 0 then
           Dropped := 0;
@@ -1292,47 +1735,92 @@ begin
       N := Length(FMessages);
     end;
   end;
+
+begin
+  SetLength(FMessages, 0);
+  N := 0;
+  { WAL 全量回放：持久会话经 events.jsonl 全量重建，不受 2000 内存窗口截断；
+    非持久或无文件回退内存窗口 }
+  UseDisk := False;
+  Lines := nil;
+  if FPersist and (FPersistDir <> '') then
+  begin
+    P := PathJoin2(FPersistDir, 'events.jsonl');
+    try
+      if Exists(P) then
+      begin
+        Lines := ReadFileLines(P);
+        UseDisk := True;
+      end;
+    except
+      on E: ESessionOpFailed do
+        raise;
+      on E: ECore do
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: rebuild read events.jsonl: ' + E.Message,
+          'Check disk permissions under session directory');
+      on E: ENextPasError do
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: rebuild read events.jsonl: ' + E.Message,
+          'Check disk permissions under session directory');
+      on E: TObject do
+        raise ESessionOpFailed.CreateEx(
+          'SessionOpFailed: rebuild read events.jsonl foreign: ' + CurrentExceptionMessage,
+          'Check disk permissions under session directory');
+    end;
+  end;
+  if UseDisk then
+  begin
+    for I := 0 to High(Lines) do
+    begin
+      if IsBlankEventLine(Lines[I]) then
+        Continue;
+      LineNo := I + 1;
+      if not TryEventFromJSON(Lines[I], Ev, Err) then
+        raise ESessionCorrupt.CreateAtLine(
+          'SessionCorrupt: bad event JSON: ' + Err, LineNo);
+      ApplyEv(Ev);
+    end;
+  end
+  else
+  begin
+    for I := 0 to High(FEvents) do
+      ApplyEv(FEvents[I]);
+  end;
+  TrimMessagesLocked;
 end;
 
 procedure TSession.SaveMeta;
 var
-  M: TSessionMeta;
+  AMeta: TSessionMeta;
+  AMetaPath: string;
+  Need: Boolean;
 begin
-  if not FPersist then
-    Exit;
   FMu.Acquire;
   try
-    EnsurePersistDir;
-    M.Id := FId;
-    M.WorkspaceKey := FWorkspaceKey;
-    M.Root := FRoot;
-    M.Title := FTitle;
-    M.EventCount := Length(FEvents);
-    M.MessageCount := Length(FMessages);
-    M.UpdatedAt := NowTs;
-    M.Hidden := FHidden;
-    M.BoundWorktreeId := FBoundWorktreeId;
-    M.SandboxProfile := FSandboxProfile;
-    M.SandboxMode := FSandboxMode;
-    M.ProviderName := FProviderName;
-    M.ParentSessionId := FParentSessionId;
-    M.ProjectId := FProjectId;
-    try
-      { K1 原子化：WriteAtomic 经临时文件 + rename，崩溃不断半写；
-        与 worktree.store S25 / runtimeport.cells 同范式 }
-      WriteAtomic(MetaPath, StringToUTF8Bytes(MetaToJSON(M)), PermDefault);
-    except
-      on E: ECore do
-        raise ESessionOpFailed.CreateEx(
-          'SessionOpFailed: save meta.json: ' + E.Message,
-          'Check disk permissions under session directory');
-      on E: ENextPasError do
-        raise ESessionOpFailed.CreateEx(
-          'SessionOpFailed: save meta.json: ' + E.Message,
-          'Check disk permissions under session directory');
-    end;
+    Need := FPersist;
+    if not Need then
+      Exit;
+    AMeta := SnapshotMetaLocked;
+    AMetaPath := PathJoin2(FPersistDir, 'meta.json');
   finally
     FMu.Release;
+  end;
+  { K1 原子化锁外落盘（与 FlushPendingOutside 同保证；caller 已在 FMu 外） }
+  try
+    EnsurePersistDir;
+    WriteMetaOutside(AMeta, AMetaPath);
+  except
+    on E: ESessionOpFailed do
+      raise;
+    on E: ECore do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: save meta.json: ' + E.Message,
+        'Check disk permissions under session directory');
+    on E: ENextPasError do
+      raise ESessionOpFailed.CreateEx(
+        'SessionOpFailed: save meta.json: ' + E.Message,
+        'Check disk permissions under session directory');
   end;
 end;
 
@@ -1513,7 +2001,8 @@ begin
     end;
     SetLength(Loaded.FEvents, 0);
     Loaded.LoadEventsFromDisk;
-    Loaded.FSeq := Length(Loaded.FEvents);
+    { P0 序号源取 WAL 总数（截断窗口不缩水，新 id 不与历史碰撞） }
+    Loaded.FSeq := Loaded.FEventTotal;
     Loaded.RebuildMessagesFromEvents;
     Loaded.ApplyLifeFromEvents;
     Loaded.ApplyBindFromEvents;
@@ -1706,7 +2195,7 @@ begin
     try
       { K1 原子化：fork 全量拷贝同样经 WriteAtomic，半写不污染目标会话 }
       WriteAtomic(PathJoin2(Forked.PersistDir, 'events.jsonl'),
-        StringToUTF8Bytes(Body), PermDefault);
+        StringToBytes(Body), PermDefault);
       Forked.SaveMeta;
     finally
       Forked.Free;
@@ -1844,7 +2333,7 @@ begin
   try
     { K1 原子化：重命名改标题同样经 WriteAtomic，与 SaveMeta 同保证 }
     WriteAtomic(PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'meta.json'),
-      StringToUTF8Bytes(MetaToJSON(M)), PermDefault);
+      StringToBytes(MetaToJSON(M)), PermDefault);
   except
     on E: ECore do
       Exit(False);

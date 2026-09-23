@@ -38,7 +38,9 @@ uses
   code888.tui.runtimeport.cells,
   code888.tui.statusproc,
   code888.tui.complete,
-  code888.tui.slash;
+  code888.tui.slash,
+  code888.tui.tree,
+  code888.tui.session.export;
 
 var
   GPrev, GCurr: TBuffer;
@@ -67,6 +69,9 @@ var
   GAnsiDirty: AnsiString;
   LAnsi: AnsiString;
   GStripSample: string;
+  GExportModel: TScrollbackModel;
+  GExportTree: TResponseTree;
+  GExportRoot: Integer;
 
 const
   BW = 120;
@@ -387,6 +392,58 @@ begin
   ACtx.SetBytes(5);
 end;
 
+{ P1 钉子：导出 10k 行线性（单 user 消息 10k 行经 ProjectSnapshot +
+  TuiBuildTree 一次建模；计时内单次 MarkdownPayload；fixture 文本经
+  IStringBuilder 预分配 600KB 一次装配，挡 O(n2) 拼串结构性回归）。 }
+procedure MakeExportBenchFixture;
+var
+  Snap: TSessionSnapshot;
+  B: IStringBuilder;
+  I: Integer;
+  S: AnsiString;
+begin
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0].Id := 'export-10k';
+  Snap.Messages[0].Role := mrUser;
+  SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  B := MakeStringBuilder(600000);
+  for I := 1 to 10000 do
+  begin
+    B.AppendStr('export line ');
+    B.AppendInt(I);
+    B.AppendStr(' padding 0123456789ABCDEFGHIJ');
+    B.AppendStr(#10);
+  end;
+  Snap.Messages[0].Parts[0].Text := B.ToString;
+  if GExportModel <> nil then
+    GExportModel.Free;
+  GExportModel := TScrollbackModel.Create;
+  GExportModel.SetWrapWidth(BW);
+  GExportModel.ProjectSnapshot(Snap);
+  GExportTree := TuiBuildTree(Snap);
+  GExportRoot := 0;
+  { 功能门：10k 行必须真实落入载荷（>400KB）；空树/错根即 Halt(2)，
+    不让阈值钉住空转（bench_tui /dev/null 双检同先例）。 }
+  S := SessionExportMarkdownPayload(GExportTree, GExportModel, GExportRoot);
+  if Length(S) < 400000 then
+  begin
+    WriteLn('export-10k fixture FAIL (len=', Length(S), ' want >400000)');
+    Halt(2);
+  end;
+  Snap := Default(TSessionSnapshot);
+end;
+
+procedure BenchSessionExport10k(const ACtx: IBenchContext);
+var
+  S: AnsiString;
+begin
+  S := SessionExportMarkdownPayload(GExportTree, GExportModel, GExportRoot);
+  BenchBlackBoxInt64(Length(S));
+  ACtx.SetBytes(10000 * 48);
+end;
+
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
   缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
 function BenchMinDuration: TDuration;
@@ -596,6 +653,10 @@ begin
       LAnsi := LAnsi + #27'[1;31mred text ' + IntToStr(R) + ' words'#27'[0m'#10;
   for R := 1 to 20 do
     GAnsiDirty := GAnsiDirty + LAnsi;
+  GExportModel := nil;
+  GExportTree := Default(TResponseTree);
+  GExportRoot := 0;
+  MakeExportBenchFixture;
   try
     GSuite := TBenchSuite.Create('tui-render');
     GSuite
@@ -619,12 +680,19 @@ begin
       .Add('tui.ThemeValidate.throughput', @BenchThemeValidateThroughput)
       .Add('tui.Complete.path-filter-2k', @BenchCompletePathFilter)
       .Add('tui.Delta.append-10k', @BenchDeltaAppend10k)
-      .Add('tui.Render.viewport-200r', @BenchRenderViewport200R);
+      .Add('tui.Render.viewport-200r', @BenchRenderViewport200R)
+      .Add('tui.SessionExport.markdown-10k', @BenchSessionExport10k);
     GResults := GSuite.Run;
     RunT18bGates;
     GResults := nil;
   finally
     GSbSnapshot := Default(TSessionSnapshot);
+    GExportTree := Default(TResponseTree);
+    if GExportModel <> nil then
+    begin
+      GExportModel.Free;
+      GExportModel := nil;
+    end;
     GSbModel.Free;
     GRenderer.Free;
     GRenderBuf.Free;

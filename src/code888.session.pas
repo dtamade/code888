@@ -6,8 +6,10 @@ unit code888.session;
  *   - code888.session.migration  → Capture/Apply/Discard + Move 编排（L3 git）
  *   - code888.session.project    → TProjectRegistry/Resolve（L3 聚合）
  * 本单元仅薄转发，保持调用方零改动；新代码优先直用子域单元。
- * 性能/资源/异常语义由子域单元承载，本门面零拷贝透传。
+ * 性能/资源/异常语义由子域单元承载，本门面零拷贝 inline 透传（实现侧 inline，零调用开销）。
  * B113 决议：薄转发全部保留（cli/tui/runtime 经此门面消费，直连子域违背分层）。
+ * P2 收敛：本门面纯透传（core/project/migration 单源）；新代码按归属直用子域，
+ * 低层编排优先高层 MoveSession/MoveSessionWithChanges，不手组 Capture/Apply/Discard。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -35,6 +37,15 @@ type
   TSessionMetaArray = code888.session.core.TSessionMetaArray;
   TSessionSnapshot = code888.session.core.TSessionSnapshot;
   TSession = code888.session.core.TSession;
+
+// —— 三字段投影（P2 presence窄化：server.presence唯一入口，经门面取id/title/updated）——
+type
+  TSessionBrief = record
+    Id: string;
+    Title: string;
+    UpdatedAt: string;
+  end;
+  TSessionBriefArray = array of TSessionBrief;
 
 // —— 类型透传（project）——
 type
@@ -89,6 +100,10 @@ function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out 
 function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean; inline;
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer; inline;
 function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean; inline;
+{ 三字段窄投影（内部经 session.index 派生缓存，缺失/损坏自动重建；失败=nil 不抛；
+  字符串赋值引用计数零字符拷贝，单次预分配线性投影） }
+function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean = False): TSessionBriefArray;
 
 // —— project 门面 ——
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;
@@ -111,182 +126,208 @@ function MoveSessionWithChanges(const AHome: string;
 
 implementation
 
-function Code888Home: string;
+uses
+  nextpas.core.exception,
+  code888.session.index;
+
+function Code888Home: string; inline;
 begin
   Result := code888.session.core.Code888Home;
 end;
 
-function EncodeWorkspaceKey(const LogicalRoot: string): string;
+function EncodeWorkspaceKey(const LogicalRoot: string): string; inline;
 begin
   Result := code888.session.core.EncodeWorkspaceKey(LogicalRoot);
 end;
 
-function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string;
+function SessionPersistPath(const AHome, AWorkspaceKey, ASessionId: string): string; inline;
 begin
   Result := code888.session.core.SessionPersistPath(AHome, AWorkspaceKey, ASessionId);
 end;
 
-function SessionLifeToStr(L: TSessionLife): string;
+function SessionLifeToStr(L: TSessionLife): string; inline;
 begin
   Result := code888.session.core.SessionLifeToStr(L);
 end;
 
-function IsValidSessionId(const AId: string): Boolean;
+function IsValidSessionId(const AId: string): Boolean; inline;
 begin
   Result := code888.session.core.IsValidSessionId(AId);
 end;
 
-procedure RequireValidSessionId(const AId, ACtx: string);
+procedure RequireValidSessionId(const AId, ACtx: string); inline;
 begin
   code888.session.core.RequireValidSessionId(AId, ACtx);
 end;
 
-function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
+function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession; inline;
 begin
   Result := code888.session.core.LoadSession(AHome, AWorkspaceKey, ASessionId);
 end;
 
-function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
+function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession; inline;
 begin
   Result := code888.session.core.ForkSession(AHome, ASourceId, ABeforeMessageId);
 end;
 
-function LoadSessionById(const AHome, ASessionId: string): TSession;
+function LoadSessionById(const AHome, ASessionId: string): TSession; inline;
 begin
   Result := code888.session.core.LoadSessionById(AHome, ASessionId);
 end;
 
-function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean): TSessionMetaArray;
+function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean): TSessionMetaArray; inline;
 begin
   Result := code888.session.core.ListSessions(AHome, AWorkspaceKey, AIncludeHidden);
 end;
 
-function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean): TSessionMetaArray;
+function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean): TSessionMetaArray; inline;
 begin
   Result := code888.session.core.ListSessionsRecent(AHome, AWorkspaceKey, ALimit, AIncludeHidden);
 end;
 
-procedure SortSessionsByUpdatedDesc(var Arr: TSessionMetaArray);
+procedure SortSessionsByUpdatedDesc(var Arr: TSessionMetaArray); inline;
 begin
   code888.session.core.SortSessionsByUpdatedDesc(Arr);
 end;
 
-function FindRecentSessionId(const AHome, AWorkspaceKey: string): string;
+function FindRecentSessionId(const AHome, AWorkspaceKey: string): string; inline;
 begin
   Result := code888.session.core.FindRecentSessionId(AHome, AWorkspaceKey);
 end;
 
-function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
+function CreatePersistedSession(const AHome, ARoot, AId: string): TSession; inline;
 begin
   Result := code888.session.core.CreatePersistedSession(AHome, ARoot, AId);
 end;
 
-function SessionExists(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
+function SessionExists(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
 begin
   Result := code888.session.core.SessionExists(AHome, AWorkspaceKey, ASessionId);
 end;
 
-function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession;
+function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession; inline;
 begin
   Result := code888.session.core.OpenOrCreateSession(AHome, ARoot, ASessionId);
 end;
 
-function NewSessionId: string;
+function NewSessionId: string; inline;
 begin
   Result := code888.session.core.NewSessionId;
 end;
 
-function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
+function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
 begin
   Result := code888.session.core.DeleteSession(AHome, AWorkspaceKey, ASessionId);
 end;
 
-function EmptySessionBudget: TSessionBudget;
+function EmptySessionBudget: TSessionBudget; inline;
 begin
   Result := code888.session.core.EmptySessionBudget;
 end;
 
-function MetaToJSON(const M: TSessionMeta): string;
+function MetaToJSON(const M: TSessionMeta): string; inline;
 begin
   Result := code888.session.core.MetaToJSON(M);
 end;
 
-function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
+function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean; inline;
 begin
   Result := code888.session.core.TryMetaFromJSON(Json, M, Err);
 end;
 
-function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out M: TSessionMeta; out Err: string): Boolean;
+function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out M: TSessionMeta; out Err: string): Boolean; inline;
 begin
   Result := code888.session.core.TryPeekSessionMeta(AHome, AWorkspaceKey, ASessionId, M, Err);
 end;
 
-function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean;
+function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean; inline;
 begin
   Result := code888.session.core.RenameSession(AHome, AWorkspaceKey, ASessionId, ANewTitle);
 end;
 
-function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
+function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer; inline;
 begin
   Result := code888.session.core.CountEventLinesOnDisk(AHome, AWorkspaceKey, ASessionId);
 end;
 
-function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean;
+function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean; inline;
 begin
   Result := code888.session.core.DiskHasMoreEvents(AHome, AWorkspaceKey, ASessionId, ALoaded);
 end;
 
-function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
+function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;
 begin
   Result := code888.session.project.ResolveProjectKeys(AMgr, ARoot);
 end;
 
-function IsIndependentGitfileDir(const ARoot: string): Boolean;
+function IsIndependentGitfileDir(const ARoot: string): Boolean; inline;
 begin
   Result := code888.session.project.IsIndependentGitfileDir(ARoot);
 end;
 
-function WorktreeIdentityRoot(const AGitFile: string): string;
+function WorktreeIdentityRoot(const AGitFile: string): string; inline;
 begin
   Result := code888.session.project.WorktreeIdentityRoot(AGitFile);
 end;
 
-function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot;
+function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot; inline;
 begin
   Result := code888.session.migration.CaptureChangeSnapshot(AMgr, ADir);
 end;
 
-procedure ApplyChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot);
+procedure ApplyChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot); inline;
 begin
   code888.session.migration.ApplyChangeSnapshot(AMgr, ADir, ASnap);
 end;
 
-procedure DiscardChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot);
+procedure DiscardChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot); inline;
 begin
   code888.session.migration.DiscardChangeSnapshot(AMgr, ADir, ASnap);
 end;
 
 function MoveSession(const AHome: string; const ARegistry: TProjectRegistry;
-  const ASrcWorkspaceKey, ASessionId, ADstRoot: string; AWithChanges: Boolean): Boolean;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot: string; AWithChanges: Boolean): Boolean; inline;
 begin
   Result := code888.session.migration.MoveSession(AHome, ARegistry, ASrcWorkspaceKey, ASessionId, ADstRoot, AWithChanges);
 end;
 
 function MoveSessionWithChanges(const AHome: string;
   const ARegistry: TProjectRegistry; const AGit: IGitManager;
-  const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): TSessionMoveOutcome;
+  const ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir: string): TSessionMoveOutcome; inline;
 begin
   Result := code888.session.migration.MoveSessionWithChanges(AHome, ARegistry, AGit, ASrcWorkspaceKey, ASessionId, ADstRoot, ASrcDir);
 end;
 
-function EmptyCheckpoint: TCheckpoint;
+function EmptyCheckpoint: TCheckpoint; inline;
 begin
   Result := code888.session.checkpoint.EmptyCheckpoint;
 end;
 
-function IsValidCheckpointId(const AId: string): Boolean;
+function IsValidCheckpointId(const AId: string): Boolean; inline;
 begin
   Result := code888.session.checkpoint.IsValidCheckpointId(AId);
+end;
+
+function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean): TSessionBriefArray;
+var
+  Found: TSessionMetaArray;
+  I: Integer;
+begin
+  Result := nil;
+  try
+    Found := SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden);
+  except
+    on E: Exception do
+      Exit;
+  end;
+  SetLength(Result, Length(Found));
+  for I := 0 to High(Found) do
+  begin
+    Result[I].Id := Found[I].Id;
+    Result[I].Title := Found[I].Title;
+    Result[I].UpdatedAt := Found[I].UpdatedAt;
+  end;
 end;
 
 end.

@@ -36,6 +36,7 @@ uses
   code888.runtime.turn,
   code888.runtime.hosts,
   code888.runtime.inbox,
+  code888.runtime.compact,
   code888.runtime.config,
   code888.runtime.queue,
   code888.runtime.retry,
@@ -112,6 +113,9 @@ type
     procedure SetBudgetWarnThreshold(AThreshold: Int64);
     procedure SetDoomLoopThreshold(AThreshold: Integer);
     procedure SetCompactionBudget(AMax: Integer);
+    { P1 合并记录：四散压缩 setter 的值语义单源（旧单项保留，经本记录转发） }
+    procedure SetCompactionOptions(const AOptions: TCompactionOptions);
+    function GetCompactionOptions: TCompactionOptions;
     { Wave 3 刀 9：压缩旋钮/预算/总开关/摘要提供方 }
     procedure SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
       APrune: Boolean);
@@ -185,6 +189,8 @@ type
     { Stage2 兼容垫片（下版删除，仅转发） }
     procedure ConfigureBridge(const ACfgObj: TObject;
       const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use ConfigureAssembly';
+    function BridgeExecRequest(const ACfgObj: TObject;
+      const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean; deprecated 'use DescribeExecRequest';
     function CreateBridgeProvider: TLLMProvider; deprecated 'use CreateConfiguredProvider';
     function BridgeProviderName: string; deprecated 'use ConfiguredProviderName';
     function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use CompareConfiguredProvider';
@@ -510,28 +516,62 @@ begin
 end;
 
 procedure TRuntimeCluster.SetCompactionBudget(AMax: Integer);
+var
+  O: TCompactionOptions;
 begin
-  if FCBudget <> nil then
-    FCBudget.SetCompactionBudget(AMax);
+  O := GetCompactionOptions;
+  O.Budget := AMax;
+  SetCompactionOptions(O);
+end;
+
+procedure TRuntimeCluster.SetCompactionOptions(const AOptions: TCompactionOptions);
+begin
+  if FCBudget = nil then
+    Exit;
+  FCBudget.SetCompactionBudget(AOptions.Budget);
+  FCBudget.SetCompactionKnobs(AOptions.Knobs.TailTurns,
+    AOptions.Knobs.PreserveRecent, AOptions.Knobs.PruneToolResults);
+  FCBudget.SetCompactionTokenBudget(AOptions.Knobs.TokenBudget);
+  FCBudget.SetCompactionAuto(AOptions.Knobs.AutoCompact);
+end;
+
+function TRuntimeCluster.GetCompactionOptions: TCompactionOptions;
+begin
+  Result := DefaultCompactionOptions;
+  if FCBudget = nil then
+    Exit;
+  Result.Budget := FCBudget.CompactionBudget;
+  Result.Knobs := FCBudget.CompactionKnobs;
 end;
 
 procedure TRuntimeCluster.SetCompactionKnobs(ATailTurns,
   APreserveRecent: Integer; APrune: Boolean);
+var
+  O: TCompactionOptions;
 begin
-  if FCBudget <> nil then
-    FCBudget.SetCompactionKnobs(ATailTurns, APreserveRecent, APrune);
+  O := GetCompactionOptions;
+  O.Knobs.TailTurns := ATailTurns;
+  O.Knobs.PreserveRecent := APreserveRecent;
+  O.Knobs.PruneToolResults := APrune;
+  SetCompactionOptions(O);
 end;
 
 procedure TRuntimeCluster.SetCompactionTokenBudget(ALimit: Int64);
+var
+  O: TCompactionOptions;
 begin
-  if FCBudget <> nil then
-    FCBudget.SetCompactionTokenBudget(ALimit);
+  O := GetCompactionOptions;
+  O.Knobs.TokenBudget := ALimit;
+  SetCompactionOptions(O);
 end;
 
 procedure TRuntimeCluster.SetCompactionAuto(AOn: Boolean);
+var
+  O: TCompactionOptions;
 begin
-  if FCBudget <> nil then
-    FCBudget.SetCompactionAuto(AOn);
+  O := GetCompactionOptions;
+  O.Knobs.AutoCompact := AOn;
+  SetCompactionOptions(O);
 end;
 
 procedure TRuntimeCluster.SetCompactionProvider(
@@ -944,6 +984,13 @@ procedure TRuntimeCluster.ConfigureBridge(const ACfgObj: TObject;
   const AProfileOverride: string; out AEffectiveProfile: string);
 begin
   ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
+end;
+
+function TRuntimeCluster.BridgeExecRequest(const ACfgObj: TObject;
+  const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
+begin
+  Result := DescribeExecRequest(ACfgObj, AEffectiveProfile, AReqProfile,
+    AReqMode);
 end;
 
 function TRuntimeCluster.CreateBridgeProvider: TLLMProvider;

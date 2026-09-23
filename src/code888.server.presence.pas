@@ -5,7 +5,8 @@ unit code888.server.presence;
  *
  * 元数据 only：id/title/updated 三字段（无消息体、无逻辑根路径原文、
  * 无事件载荷）；数量帽 + 标题截帽（有界，不做全量 dashboard；
- * 布局排名列后继）。真源经 `session.index`（索引缺失自动重建）。
+ * 布局排名列后继）。真源经 `session` 门面三字段投影 `SessionFindBrief`
+ * （内部经 `session.index`，索引缺失自动重建；本单元不直连 `session.index`）。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -15,8 +16,7 @@ interface
 uses
   nextpas.core.base,
   code888.protocol,
-  code888.session,
-  code888.session.index;
+  code888.session;
 
 const
   kForeignMaxSessions = 100;   { 发现数量帽 }
@@ -46,7 +46,7 @@ uses
 function ForeignSessions(const AHome, AWorkspaceKey, AQuery: string;
   AMax: Integer): TForeignSessionArray;
 var
-  Found: TSessionMetaArray;
+  Found: TSessionBriefArray;
   I, N, Cap: Integer;
 begin
   Result := nil;
@@ -58,7 +58,7 @@ begin
   if Cap > kForeignMaxSessions then
     Cap := kForeignMaxSessions;
   try
-    Found := SessionIndexFind(AHome, AWorkspaceKey, AQuery, False);
+    Found := SessionFindBrief(AHome, AWorkspaceKey, AQuery, False);
   except
     on E: Exception do
       Exit;

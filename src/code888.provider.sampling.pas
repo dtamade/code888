@@ -38,6 +38,10 @@ procedure RegisterSamplingPolicy(const APolicy: ISamplingPolicy);
 function NewSamplingPolicy(const AName: string): ISamplingPolicy;
 { 已注册策略名（注册序） }
 function SamplingPolicyNames: specialize TArray<string>;
+{ 单签名复用：策略施加到 Options 拷贝后返回（const 零拷贝入参；结果记录值拷贝，
+  无堆分配；未知名抛 EInvalidArgument 点名已知表，与 NewSamplingPolicy 同源） }
+function SamplingEffectiveOptions(const APolicyName: string;
+  const ABase: TCompletionOptions): TCompletionOptions;
 
 implementation
 
@@ -146,6 +150,16 @@ begin
   SetLength(Result, Length(GPolicies));
   for I := 0 to High(GPolicies) do
     Result[I] := GPolicies[I].Name;
+end;
+
+function SamplingEffectiveOptions(const APolicyName: string;
+  const ABase: TCompletionOptions): TCompletionOptions;
+var
+  P: ISamplingPolicy;
+begin
+  P := NewSamplingPolicy(APolicyName);
+  Result := ABase;
+  P.Apply(Result);
 end;
 
 end.

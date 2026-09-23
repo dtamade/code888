@@ -21,12 +21,56 @@ end;
 type TToolInvoke = function(const ACtx: TToolContext;
   const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
-type TToolContext = record
+type TToolContext = record  // deprecated：仅别名转发，下一轮删除；新代码用 TExecCtx/TNetCtx 窄切片
   LogicalRoot: string       // 逻辑根；工具内路径相对此
-  GitRepo: IGitRepository   // 已打开的仓库句柄；nil=未附着
+  GitRepo: IToolGitRepository // 已打开的仓库句柄；nil=未附着
   OnProgress: TToolProgressCallback  // S7: 进度回调；nil=无进度
   OnStream: TToolStreamCallback      // S9: 流式输出回调；nil=无流式
+  ExecTimeoutMs: Int64      // S12: Exec 超时毫秒；<=0=内建默认走 RunInTimeout，无无界执行
+  Sandbox: TSandboxSpec     // 执行沙箱规格
+  Cancel: ICancellationToken // turn 取消令牌；nil=无取消源，走旧 RunInTimeout 语义；非 nil 经 TCommand 取消即 Kill
+  ReviewHighRisk: Boolean   // Wave 4 刀 14 (D35)：高风险复核门；False=门禁关，默认开（tools.review_high_risk 可配关）
+  OnReviewCommand: TCommandReviewFunc // D35 复核通道；nil=无通道，门禁开且高风险时 nil 即 fail-closed 拒绝
+  NetAllowlist: TStringArray // K3 联网裁决面；空表=全 deny，无复核面即拒，无测试后门
+  NetDenylist: TStringArray  // K3 联网裁决面
+  NetProfile: TPermissionProfile // K3 联网档位底线
+  FetchTimeoutMs: Int64     // K3：<=0=未配走内置缺省（显式输入>上下文配置>内置缺省）
+  FetchMaxBytes: Int64      // K3：<=0=未配走内置缺省
 end;
+
+{ P1-B2 胖 context 拆窄：Exec 切片归属执行/文件域，Net 切片归属联网域。
+  旧 TToolContext 本轮仅 deprecated 转发；调用方经本组迁移。
+  缺省：NetAllowlist 空表即全 deny（与 FetchUrlAllowed 三道闸同语义）；
+  FetchTimeoutMs/FetchMaxBytes <=0 即未配走内置缺省；
+  Cancel=nil 即无取消源（Exec 走 RunInTimeout，fetch 同步 Get 以超时为取消语义）。
+  直调无复核面（NetAllowlist/NetDenylist/NetProfile 未盖章）即 fail-closed 拒绝；
+  生产经 runtime InjectToolContextPerTool 从同一裁决面盖章。 }
+type TExecCtx = record  // 执行/文件域窄记录：LogicalRoot/GitRepo/OnProgress/OnStream/ExecTimeoutMs/Sandbox/Cancel/ReviewHighRisk/OnReviewCommand
+  LogicalRoot: string;
+  GitRepo: IToolGitRepository;
+  OnProgress: TToolProgressCallback;
+  OnStream: TToolStreamCallback;
+  ExecTimeoutMs: Int64;
+  Sandbox: TSandboxSpec;
+  Cancel: ICancellationToken;
+  ReviewHighRisk: Boolean;
+  OnReviewCommand: TCommandReviewFunc;
+end;
+
+type TNetCtx = record  // 联网域窄记录：LogicalRoot/Cancel/NetAllowlist/NetDenylist/NetProfile/FetchTimeoutMs/FetchMaxBytes
+  LogicalRoot: string;
+  Cancel: ICancellationToken;
+  NetAllowlist: TStringArray;
+  NetDenylist: TStringArray;
+  NetProfile: TPermissionProfile;
+  FetchTimeoutMs: Int64;
+  FetchMaxBytes: Int64;
+end;
+
+// 窄切片转换（单源零拷贝，纯 record 装配不抛，无异常路径）：
+// ExecCtxFromToolCtx / NetCtxFromToolCtx / ToolCtxFromSlices（后者 LogicalRoot/Cancel 以 Exec 侧为准，裁决面取 Net 侧）。
+// 窄签名新代码优先：TExecToolInvoke / TNetToolInvoke；注册表 TToolInvoke 保持旧签名一轮。
+// 窄 emit 与旧语义同：EmitExecProgress / EmitExecStream（nil 安全 no-op）。
 
 type TToolProgress = record
   Kind: TToolProgressKind   // tpStarted / tpProgress / tpCompleted

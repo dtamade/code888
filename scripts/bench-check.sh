@@ -47,6 +47,18 @@ tui.AnsiParse.CSI-only:35
 # 证据 bench-phase1-r[1-5].log：steer 最差 1.07ms→5350；prune 最差 1.35ms→6750）。
 runtime.Steer.submit-drain:5350
 runtime.Compact.prune-plan:6750
+# P1 perf-harness（Glob 10k + JoinLines 10k + 导出 10k 行线性钉子）：
+# 300ms 门窗单轮实测 ×5（上取整到 5ms/100µs 档；证据 bench-p1-perf-harness-r1.log，
+# k22 基线 + 负载约 27 的共享机，stddev 大故单轮取整偏保守）：
+# glob 最差 20.08ms→105000；joinlines（ToolGlob 公开满宽 1000 行）最差 21.30ms→110000；
+# export-markdown-10k 最差 965.64µs→5000。相对实测余量 ≥5.1×，挡 ≥10× 级结构性回归。
+# JoinLines 为 tools.search 实现私函数，本钉经公开调用方 ToolGlob 驱动（见
+# bench_phase1.lpr 注释）；core FsGlob 尾部插入排序 O(n²) 故 fixture 取
+# 8999 不命中 + 1001 命中稀疏设计（gdb 实证全命中 10k 下 SortStrings 数秒；
+# 全命中排序线性化属 core 反哺任务，不在本文件范围）。
+tools.Glob.10k-files:105000
+tools.JoinLines.10k:110000
+tui.SessionExport.markdown-10k:5000
 "
 fail=0
 matched=0

@@ -46,8 +46,12 @@ type
   end;
   TPatchFileArray = array of TPatchFile;
 
+{ 窄主路（P1-B2：文件域取 LogicalRoot；const 引用零拷贝）。旧重载仅 deprecated 转发。 }
+function ToolApplyPatch(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
 function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue;
-  out AResult: TToolResult): Boolean;
+  out AResult: TToolResult): Boolean; overload;
+  deprecated 'use ToolApplyPatch(TExecCtx) narrow slice (via ExecCtxFromToolCtx)';
 
 { K2.1: 旧名保留一行转发（语义见 shared.jsonscalar） }
 function GetStrField(const AInput: TJsonValue; const AName: string): string;
@@ -71,6 +75,7 @@ uses
   nextpas.core.fs,
   nextpas.core.json.builder,
   nextpas.core.path,
+  nextpas.core.text.builder,
   nextpas.core.text.conv,
   code888.shared.jsonscalar,
   code888.tools.errors,
@@ -163,7 +168,7 @@ procedure SplitPatchText(const AText: string; out ALines: TStringArray;
   out AEndsNL: Boolean);
 var
   S: string;
-  I, Start, N: Integer;
+  I, Start, N, Idx: Integer;
 begin
   ALines := nil;
   AEndsNL := False;
@@ -175,33 +180,43 @@ begin
     SetLength(S, Length(S) - 1);
   if (S <> '') and (S[Length(S)] = #13) then
     SetLength(S, Length(S) - 1);
+  { 单次预分配线性：先数行再填，无逐行 +1 增长 }
   N := 0;
+  for I := 1 to Length(S) do
+    if S[I] = #10 then
+      Inc(N);
+  SetLength(ALines, N + 1);
+  Idx := 0;
   Start := 1;
   for I := 1 to Length(S) + 1 do
     if (I > Length(S)) or (S[I] = #10) then
     begin
-      SetLength(ALines, N + 1);
-      ALines[N] := Copy(S, Start, I - Start);
-      if (ALines[N] <> '') and (ALines[N][Length(ALines[N])] = #13) then
-        SetLength(ALines[N], Length(ALines[N]) - 1);
-      Inc(N);
+      ALines[Idx] := Copy(S, Start, I - Start);
+      if (ALines[Idx] <> '') and (ALines[Idx][Length(ALines[Idx])] = #13) then
+        SetLength(ALines[Idx], Length(ALines[Idx]) - 1);
+      Inc(Idx);
       Start := I + 1;
     end;
 end;
 
 function JoinPatchLines(const ALines: TStringArray; AEndsNL: Boolean): string;
 var
+  B: IStringBuilder;
   I: Integer;
 begin
-  Result := '';
+  if Length(ALines) = 0 then
+    Exit('');
+  { Builder 流式装配 8192 预分配，单次 WriteFileText 原子落盘 }
+  B := MakeStringBuilder(8192);
   for I := 0 to High(ALines) do
   begin
     if I > 0 then
-      Result := Result + #10;
-    Result := Result + ALines[I];
+      B.AppendChar(#10);
+    B.AppendStr(ALines[I]);
   end;
-  if AEndsNL and (Length(ALines) > 0) then
-    Result := Result + #10;
+  if AEndsNL then
+    B.AppendChar(#10);
+  Result := B.ToString;
 end;
 
 function ParseUnifiedPatch(const APatch: string; out AFiles: TPatchFileArray;
@@ -337,22 +352,40 @@ end;
 function ApplyPatchToLines(const AOrig: TStringArray; AOrigEndsNL: Boolean;
   const AFile: TPatchFile; out ANew: TStringArray; out ANewEndsNL: Boolean;
   out AErr: string): Boolean;
+var
+  HI, LI, AI, Cursor, Start, NNew, Est: Integer;
+  H: TPatchHunk;
+  Body: string;
 
   procedure Emit(const S: string);
   begin
-    SetLength(ANew, Length(ANew) + 1);
-    ANew[High(ANew)] := S;
+    { 指数增长兜底；预估命中时零增长 }
+    if NNew >= Length(ANew) then
+    begin
+      if Length(ANew) = 0 then
+        SetLength(ANew, 256)
+      else
+        SetLength(ANew, Length(ANew) * 2);
+    end;
+    ANew[NNew] := S;
+    Inc(NNew);
   end;
 
-var
-  HI, LI, Cursor, Start: Integer;
-  H: TPatchHunk;
-  Body: string;
 begin
   Result := False;
   ANew := nil;
   ANewEndsNL := AOrigEndsNL;
   AErr := '';
+  NNew := 0;
+  { 单次预分配上限：原文行 + 新增行，Emit 命中则全程零增长 }
+  Est := Length(AOrig);
+  for HI := 0 to High(AFile.Hunks) do
+    for AI := 0 to High(AFile.Hunks[HI].Lines) do
+      if (AFile.Hunks[HI].Lines[AI] <> '') and
+        (AFile.Hunks[HI].Lines[AI][1] = '+') then
+        Inc(Est);
+  if Est > 0 then
+    SetLength(ANew, Est);
   Cursor := 1; { 1-based 下一待复制原文行 }
   for HI := 0 to High(AFile.Hunks) do
   begin
@@ -363,6 +396,7 @@ begin
     if (Start < Cursor) or (Start - 1 > Length(AOrig)) then
     begin
       AErr := 'hunk ' + IntToStr(HI) + ' starts outside file';
+      SetLength(ANew, NNew);
       Exit;
     end;
     while Cursor < Start do
@@ -375,6 +409,7 @@ begin
       if H.Lines[LI] = '' then
       begin
         AErr := 'hunk ' + IntToStr(HI) + ' has empty body line';
+        SetLength(ANew, NNew);
         Exit;
       end;
       Body := Copy(H.Lines[LI], 2, MaxInt);
@@ -385,6 +420,7 @@ begin
             begin
               AErr := 'hunk ' + IntToStr(HI) + ' context mismatch at line ' +
                 IntToStr(Cursor);
+              SetLength(ANew, NNew);
               Exit;
             end;
             Emit(Body);
@@ -396,6 +432,7 @@ begin
             begin
               AErr := 'hunk ' + IntToStr(HI) + ' removal mismatch at line ' +
                 IntToStr(Cursor);
+              SetLength(ANew, NNew);
               Exit;
             end;
             Inc(Cursor);
@@ -410,6 +447,7 @@ begin
     Emit(AOrig[Cursor - 1]);
     Inc(Cursor);
   end;
+  SetLength(ANew, NNew);
   Result := True;
 end;
 
@@ -419,8 +457,8 @@ begin
   Result := JsonScalarStr(AInput, AName, '');
 end;
 
-function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue;
-  out AResult: TToolResult): Boolean;
+function ToolApplyPatch(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
 
   function Fail(const AMsg: string): Boolean;
   begin
@@ -536,6 +574,15 @@ begin
   B.EndObject;
   AResult := MakeToolResultOkJson('', TOwnedJson(B.ToString));
   Result := True;
+end;
+
+function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
+var
+  LExec: TExecCtx;
+begin
+  LExec := ExecCtxFromToolCtx(ACtx);
+  Result := ToolApplyPatch(LExec, AInput, AResult);
 end;
 
 end.

@@ -156,7 +156,7 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
 ### 6.3 持久化 API 边界（已实现）
 
 ```pascal
-procedure AppendEvent(...);           // 内存 + 可选落盘
+procedure AppendEvent(...);           // 锁内零IO仅内存入队+WAL行装配，锁外 FlushPendingOutside 批量刷盘
 function  LoadSession(home, workspaceKey, sessionId): TSession;
 function  LoadSessionById(home, sessionId): TSession;  // 跨 workspace 扫描（CLI -r）
 function  ListSessions(home, workspaceKey): TSessionMetaArray; // updated_at 降序
@@ -172,14 +172,15 @@ procedure SaveMeta(...);              // meta.json 经 core.json 编解码
 function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 ```
 
-- **Append-only** 写 `events.jsonl`；Open(append)+Write+**IFile.Sync**（尽力耐久，对标 grok）；写失败 → `ESessionOpFailed` + recovery  
-- **禁止**就地改写历史行；压缩 = `meta_compacted` Event（D7）  
-- **Compact 存活 Load**：`RebuildMessagesFromEvents` 遇 `meta_compacted` 按 payload `kept` **截断消息轨后缀**；jsonl 全量保留；**多轮 compact + 压缩后续写** 链式 fold  
-- **AppendEvent / RecordMessage 耐久后刷 meta**：`event_count` / `message_count` / `updated_at` / `title` 与 List/FindRecent/`-c` 一致
+- **Append-only 经 `FlushPendingOutside` 锁外批量刷盘**：`AppendEvent` 锁内仅序号分配+`AssembleWALLine`+内存入队+`FPendingLines`入队+`FMetaDirty`（零IO）；锁外 steal→单次批量 Write→按 `EventSyncBatch` 攒批 Sync（`FlushPersist`/`DisablePersist`/`Terminate`/meta 路径强制 Sync，对标 grok durable append）；失败整批回队下次重试，一律转 `ESessionOpFailed`+recovery（`ECore`/`ENextPasError`/foreign 全路径回队，资源异常路径完整）
+- **禁止**就地改写历史行；压缩 = `meta_compacted` Event（D7）
+- **Compact 存活 Load**：`RebuildMessagesFromEvents` 遇 `meta_compacted` 按 payload `kept` **截断消息轨后缀**；jsonl 全量保留；**多轮 compact + 压缩后续写** 链式 fold
+- **内存窗口 `SessionMemCap=2000` 按快照截断（`TrimEventsLocked`）**：`EventCount`/`GetEvent`/`SnapshotOf.EventCount` 仅内存窗口（最新 2000 事件），**不等于历史总数**；全量序号 `FEventTotal` 恒增，`meta.event_count`=`FEventTotal`、`NextId`/`FSeq` 均以它为源；`LoadEventsFromDisk` 增量游标（`FLoadedLines`/`FLoadedSize`，收缩重置）+落盘后同口径截窗，`FEventTotal`/`FSeq` 仍诚实；截窗会话历史完整性以 WAL（`events.jsonl` 全量）为准，导出经 WAL 回放无损（见 §6.3.3）
+- **AppendEvent / RecordMessage 锁外刷盘顺带刷 meta**：锁内 `SnapshotMetaLocked` 取样（`UpdatedAt` 临界区内），锁外 `WriteAtomic` 落盘；`event_count`=全量总数（不随窗口缩水）/`message_count`/`updated_at`/`title` 与 List/FindRecent/`-c` 一致
 - **meta.json 与 fork 拷贝原子写（K1）**：`SaveMeta` / `RenameSession` / fork `events.jsonl` 全量拷贝一律经 `nextpas.core.fs.WriteAtomic`（临时文件 + rename）；崩溃不断半写，失败抛 `ESessionOpFailed` 且旧文件仍可解析；`events.jsonl` 追加语义不动（append + 批量 Sync）  
 - **Title seed**：`Title` 空时首条 user 文本（≤72）写入；人工 Title 不覆盖（对标 grok `generated_title_if_absent`）  
 - **id 安全**：拒空、`/` `\`、`..`、控制字符（路径穿越）  
-- **Load 后 FSeq**：`FSeq := EventCount`，避免 NextId 与历史碰撞  
+- **Load 后 FSeq**：`FSeq := FEventTotal`（全量序号，不随 2000 窗口缩水），避免 NextId 与历史碰撞  
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  
 - **BudgetCommitReserved** → 可选 `budget_updated` Event（用量可观测）  
 - **Terminate** → `session_state` Terminated + Load 恢复 life  
@@ -188,7 +189,7 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - **Hidden**：meta.`hidden`；`ListSessions`/`FindRecent` 默认过滤（对标 grok `is_hidden`）  
 - **ForkSession（刀 18）**：物理复制父 `events.jsonl` 到分支点（含）为新会话；事件保留原 id/ts（可审计）；新会话内存状态经 `LoadSessionById` 重载——events 单一真源重建，与 Load 路径一致；同父 WKey 桶（父实际 workspace key）；分支点缺失 → `ESessionOpFailed`
 - **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
-- **CountEventLinesOnDisk**：磁盘非空行探针  
+- **CountEventLinesOnDisk**：磁盘非空行探针；**DiskHasMoreEvents 按全量语义**：优先 `meta.event_count`（=`FEventTotal`）>`ALoaded`，meta 缺失/损坏才回退行数探针；`ALoaded` 应传全量口径（meta/`FEventTotal`/WAL 行数），**禁传内存窗口 `EventCount` 作总数比较**（截窗会话会误判历史完整性）  
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
 - `ListSessions` / `ListSessionsRecent`：扫 `meta.json`，按 `updated_at` **降序**；limit 截断（对标 grok recent）；`limit<=0` = 不限（返回全量降序，B105 落字）  
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
@@ -238,7 +239,7 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 > 拒 part-schema 耦合（行级文本脱敏不跟踪 part 类型）；实现不 `uses` 对照仓。
 
 - **归属**：新单元 `code888.session.export`（纯扫描 + 薄装配；只读
-  `events.jsonl`，落盘只在调用方 CLI `--out`）。
+  `events.jsonl` 全量 WAL 回放（非空 WAL 逐行回放复现全历史，空 WAL 回退内存快照），落盘只在调用方 CLI `--out`）。
 - **脱敏**：`SanitizeText`（secret 键 `:`/`=` 形 + `Bearer` + PEM 整块；
   JSON `\"` 转义与 `\n` 转义双形识别；标记无引号反斜杠，行替换恒保
   JSON 合法；干净文本逐字节一致；计数回注）。

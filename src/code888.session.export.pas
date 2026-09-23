@@ -28,9 +28,11 @@ uses
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.builder,
+  nextpas.core.text.builder,
   nextpas.core.path,
   nextpas.core.platform.env,
   nextpas.core.text.conv,
+  code888.protocol,
   code888.session.core;
 
 const
@@ -220,18 +222,18 @@ function SanitizeText(const S: string; out ACount: Integer): string;
 var
   Slow: string;
   I, J, K, VStart, VEnd: Integer;
-  Out: string;
+  B: IStringBuilder;
   Q: Char;
   EscQ: Boolean;
 
   procedure Emit(const Frag: string);
   begin
-    Out := Out + Frag;
+    B.AppendStr(Frag);
   end;
 
   procedure EmitRedacted;
   begin
-    Emit(REDACTED);
+    B.AppendStr(REDACTED);
     Inc(ACount);
   end;
 
@@ -256,7 +258,7 @@ begin
   if S = '' then
     Exit('');
   Slow := LowerCase(S);
-  Out := '';
+  B := MakeStringBuilder(8192);
   I := 1;
   while I <= Length(S) do
   begin
@@ -415,10 +417,14 @@ begin
         end;
       end;
     end;
-    Emit(S[I]);
+    B.AppendChar(S[I]);
     Inc(I);
   end;
-  Result := Out;
+  { 干净文本零拷贝：引用计数返回，不复制字节 }
+  if ACount = 0 then
+    Result := S
+  else
+    Result := B.ToString;
 end;
 
 function SanitizeText(const S: string): string;
@@ -430,14 +436,20 @@ end;
 
 { ── 全量导出 ────────────────────────────────────────────────────── }
 
-{ 行切分（去 #13，留空行由调用方跳过；小体量导出免第二套容器） }
+{ 行切分（去 #13，留空行由调用方跳过；单次预分配线性，无逐行 +1 增长） }
 function SplitExportLines(const S: string): TStringArray;
 var
-  I, Start: Integer;
+  I, Start, Idx, N: Integer;
   L: string;
 begin
   Result := nil;
+  N := 0;
+  for I := 1 to Length(S) do
+    if S[I] = #10 then
+      Inc(N);
+  SetLength(Result, N + 1);
   Start := 1;
+  Idx := 0;
   for I := 1 to Length(S) + 1 do
   begin
     if (I > Length(S)) or (S[I] = #10) then
@@ -445,8 +457,8 @@ begin
       L := Copy(S, Start, I - Start);
       if (L <> '') and (L[Length(L)] = #13) then
         Delete(L, Length(L), 1);
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := L;
+      Result[Idx] := L;
+      Inc(Idx);
       Start := I + 1;
     end;
   end;
@@ -463,6 +475,9 @@ var
   I, Total, NRed, LRed: Integer;
   Doc: IJsonDocument;
   B: IJsonBuilder;
+  Ev: TEvent;
+  SnapN, EvIdx: Integer;
+  HasWAL: Boolean;
 begin
   Result := False;
   AJson := '';
@@ -519,7 +534,7 @@ begin
     Lines := SplitExportLines(Body);
     Total := 0;
     NRed := 0;
-    B := JsonBuilder(1024);
+    B := JsonBuilder(8192);
     B.BeginObject;
     B.Key('version');
     B.Int(EXPORT_DOC_VERSION);
@@ -536,23 +551,52 @@ begin
       B.Str('file');
     B.Key('events');
     B.BeginArray;
+    { P0 快照+WAL 回放：内存按 2000 快照截断，WAL（events.jsonl）为全量权威；
+      非空 WAL 即逐行回放复现全历史（坏行 fail-closed 无半文档）；
+      空 WAL（无文件/零事件）回退内存快照，保证空会话可导出 }
+    HasWAL := False;
     for I := 0 to High(Lines) do
+      if Trim(Lines[I]) <> '' then
+      begin
+        HasWAL := True;
+        Break;
+      end;
+    if HasWAL then
     begin
-      Line := Trim(Lines[I]);
-      if Line = '' then
-        Continue;
-      if not TryJsonParse(Line, Doc) then
+      for I := 0 to High(Lines) do
       begin
-        AErr := 'session corrupt at event line, export aborted: ' + ASessId;
-        Exit;
+        Line := Trim(Lines[I]);
+        if Line = '' then
+          Continue;
+        if not TryJsonParse(Line, Doc) then
+        begin
+          AErr := 'session corrupt at event line, export aborted: ' + ASessId;
+          Exit;
+        end;
+        if ASanitize then
+        begin
+          Line := SanitizeText(Line, LRed);
+          NRed := NRed + LRed;
+        end;
+        B.RawJson(Line);
+        Inc(Total);
       end;
-      if ASanitize then
+    end
+    else
+    begin
+      SnapN := Sess.EventCount;
+      for EvIdx := 0 to SnapN - 1 do
       begin
-        Line := SanitizeText(Line, LRed);
-        NRed := NRed + LRed;
+        Ev := Sess.GetEvent(EvIdx);
+        Line := EventToJSON(Ev);
+        if ASanitize then
+        begin
+          Line := SanitizeText(Line, LRed);
+          NRed := NRed + LRed;
+        end;
+        B.RawJson(Line);
+        Inc(Total);
       end;
-      B.RawJson(Line);
-      Inc(Total);
     end;
     B.EndArray;
     B.Key('redactions');

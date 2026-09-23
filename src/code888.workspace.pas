@@ -7,8 +7,9 @@ unit code888.workspace;
  *   - code888.workspace.worktree  → lifecycle 实际 IO（TWorktreeLifecycle）
  *   - code888.workspace.permission→ 权限裁决（Decide）
  * 本单元仅薄转发，保持调用方零改动；新代码优先直用子域单元。
- * 性能/资源/异常语义由 core 单元承载，本门面零拷贝透传。
+ * 性能/资源/异常语义由 core 单元承载，本门面零拷贝 inline 透传（实现侧 inline，零调用开销）。
  * B113 决议类推：薄转发全部保留（cli/restore/worktree 经此门面消费，直连 core 违背分层）。
+ * P2 收敛：ws*/wo* 手工枚举别名 deprecated 保留一轮（仍可用），新代码直用 code888.workspace.core 同名值。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -39,27 +40,27 @@ type
   TWorkspace = code888.workspace.core.TWorkspace;
 
 // —— 枚举值透传（core）：Pascal 枚举标识符不随类型别名透传，
-// 调用方经本门面取 ws*/wo*/am*/rec*/wek* 等，不直连 core（薄转发；零拷贝常量单源）
+// ws*/wo* deprecated 保留一轮（新代码直用 core 同名值）；am*/rec*/tl*/rk*/wek* 仍经本门面（薄转发；零拷贝常量单源）
 const
-  wsDetached: TWorktreeState = code888.workspace.core.wsDetached;
-  wsAttaching: TWorktreeState = code888.workspace.core.wsAttaching;
-  wsBoundMain: TWorktreeState = code888.workspace.core.wsBoundMain;
-  wsCreatingWT: TWorktreeState = code888.workspace.core.wsCreatingWT;
-  wsBoundWorktree: TWorktreeState = code888.workspace.core.wsBoundWorktree;
-  wsApplying: TWorktreeState = code888.workspace.core.wsApplying;
-  wsNeedsResolve: TWorktreeState = code888.workspace.core.wsNeedsResolve;
-  wsRemoving: TWorktreeState = code888.workspace.core.wsRemoving;
-  wsGone: TWorktreeState = code888.workspace.core.wsGone;
+  wsDetached: TWorktreeState = code888.workspace.core.wsDetached deprecated 'use code888.workspace.core.wsDetached (facade compat, retained one round)';
+  wsAttaching: TWorktreeState = code888.workspace.core.wsAttaching deprecated 'use code888.workspace.core.wsAttaching (facade compat, retained one round)';
+  wsBoundMain: TWorktreeState = code888.workspace.core.wsBoundMain deprecated 'use code888.workspace.core.wsBoundMain (facade compat, retained one round)';
+  wsCreatingWT: TWorktreeState = code888.workspace.core.wsCreatingWT deprecated 'use code888.workspace.core.wsCreatingWT (facade compat, retained one round)';
+  wsBoundWorktree: TWorktreeState = code888.workspace.core.wsBoundWorktree deprecated 'use code888.workspace.core.wsBoundWorktree (facade compat, retained one round)';
+  wsApplying: TWorktreeState = code888.workspace.core.wsApplying deprecated 'use code888.workspace.core.wsApplying (facade compat, retained one round)';
+  wsNeedsResolve: TWorktreeState = code888.workspace.core.wsNeedsResolve deprecated 'use code888.workspace.core.wsNeedsResolve (facade compat, retained one round)';
+  wsRemoving: TWorktreeState = code888.workspace.core.wsRemoving deprecated 'use code888.workspace.core.wsRemoving (facade compat, retained one round)';
+  wsGone: TWorktreeState = code888.workspace.core.wsGone deprecated 'use code888.workspace.core.wsGone (facade compat, retained one round)';
 
-  woAttach: TWorkspaceOp = code888.workspace.core.woAttach;
-  woTrust: TWorkspaceOp = code888.workspace.core.woTrust;
-  woCreateWorktree: TWorkspaceOp = code888.workspace.core.woCreateWorktree;
-  woBindWorktree: TWorkspaceOp = code888.workspace.core.woBindWorktree;
-  woApply: TWorkspaceOp = code888.workspace.core.woApply;
-  woSyncDirty: TWorkspaceOp = code888.workspace.core.woSyncDirty;
-  woRemoveWorktree: TWorkspaceOp = code888.workspace.core.woRemoveWorktree;
-  woRefreshStatus: TWorkspaceOp = code888.workspace.core.woRefreshStatus;
-  woCancelOp: TWorkspaceOp = code888.workspace.core.woCancelOp;
+  woAttach: TWorkspaceOp = code888.workspace.core.woAttach deprecated 'use code888.workspace.core.woAttach (facade compat, retained one round)';
+  woTrust: TWorkspaceOp = code888.workspace.core.woTrust deprecated 'use code888.workspace.core.woTrust (facade compat, retained one round)';
+  woCreateWorktree: TWorkspaceOp = code888.workspace.core.woCreateWorktree deprecated 'use code888.workspace.core.woCreateWorktree (facade compat, retained one round)';
+  woBindWorktree: TWorkspaceOp = code888.workspace.core.woBindWorktree deprecated 'use code888.workspace.core.woBindWorktree (facade compat, retained one round)';
+  woApply: TWorkspaceOp = code888.workspace.core.woApply deprecated 'use code888.workspace.core.woApply (facade compat, retained one round)';
+  woSyncDirty: TWorkspaceOp = code888.workspace.core.woSyncDirty deprecated 'use code888.workspace.core.woSyncDirty (facade compat, retained one round)';
+  woRemoveWorktree: TWorkspaceOp = code888.workspace.core.woRemoveWorktree deprecated 'use code888.workspace.core.woRemoveWorktree (facade compat, retained one round)';
+  woRefreshStatus: TWorkspaceOp = code888.workspace.core.woRefreshStatus deprecated 'use code888.workspace.core.woRefreshStatus (facade compat, retained one round)';
+  woCancelOp: TWorkspaceOp = code888.workspace.core.woCancelOp deprecated 'use code888.workspace.core.woCancelOp (facade compat, retained one round)';
 
   amCommits: TApplyMode = code888.workspace.core.amCommits;
   amPatch: TApplyMode = code888.workspace.core.amPatch;
@@ -137,182 +138,182 @@ function MakeApplyNeedsResolveEvent: TWorkspaceEvent; inline;
 
 implementation
 
-function WorktreeStateToStr(S: TWorktreeState): string;
+function WorktreeStateToStr(S: TWorktreeState): string; inline;
 begin
   Result := code888.workspace.core.WorktreeStateToStr(S);
 end;
 
-function TryStrToWorktreeState(const S: string; out S2: TWorktreeState): Boolean;
+function TryStrToWorktreeState(const S: string; out S2: TWorktreeState): Boolean; inline;
 begin
   Result := code888.workspace.core.TryStrToWorktreeState(S, S2);
 end;
 
-function WorkspaceOpToStr(O: TWorkspaceOp): string;
+function WorkspaceOpToStr(O: TWorkspaceOp): string; inline;
 begin
   Result := code888.workspace.core.WorkspaceOpToStr(O);
 end;
 
-function TryStrToWorkspaceOp(const S: string; out O: TWorkspaceOp): Boolean;
+function TryStrToWorkspaceOp(const S: string; out O: TWorkspaceOp): Boolean; inline;
 begin
   Result := code888.workspace.core.TryStrToWorkspaceOp(S, O);
 end;
 
-function ApplyModeToStr(M: TApplyMode): string;
+function ApplyModeToStr(M: TApplyMode): string; inline;
 begin
   Result := code888.workspace.core.ApplyModeToStr(M);
 end;
 
-function TryStrToApplyMode(const S: string; out M: TApplyMode): Boolean;
+function TryStrToApplyMode(const S: string; out M: TApplyMode): Boolean; inline;
 begin
   Result := code888.workspace.core.TryStrToApplyMode(S, M);
 end;
 
-function TrustLevelToStr(T: TTrustLevel): string;
+function TrustLevelToStr(T: TTrustLevel): string; inline;
 begin
   Result := code888.workspace.core.TrustLevelToStr(T);
 end;
 
-function TryStrToTrustLevel(const S: string; out T: TTrustLevel): Boolean;
+function TryStrToTrustLevel(const S: string; out T: TTrustLevel): Boolean; inline;
 begin
   Result := code888.workspace.core.TryStrToTrustLevel(S, T);
 end;
 
-function WorktreeRecoveryToStr(R: TWorktreeRecovery): string;
+function WorktreeRecoveryToStr(R: TWorktreeRecovery): string; inline;
 begin
   Result := code888.workspace.core.WorktreeRecoveryToStr(R);
 end;
 
-function TryStrToWorktreeRecovery(const S: string; out R: TWorktreeRecovery): Boolean;
+function TryStrToWorktreeRecovery(const S: string; out R: TWorktreeRecovery): Boolean; inline;
 begin
   Result := code888.workspace.core.TryStrToWorktreeRecovery(S, R);
 end;
 
-function WorkspaceEventKindToStr(K: TWorkspaceEventKind): string;
+function WorkspaceEventKindToStr(K: TWorkspaceEventKind): string; inline;
 begin
   Result := code888.workspace.core.WorkspaceEventKindToStr(K);
 end;
 
-function TryStrToWorkspaceEventKind(const S: string; out K: TWorkspaceEventKind): Boolean;
+function TryStrToWorkspaceEventKind(const S: string; out K: TWorkspaceEventKind): Boolean; inline;
 begin
   Result := code888.workspace.core.TryStrToWorkspaceEventKind(S, K);
 end;
 
-function RootKindToStr(R: TRootKind): string;
+function RootKindToStr(R: TRootKind): string; inline;
 begin
   Result := code888.workspace.core.RootKindToStr(R);
 end;
 
-function TryStrToRootKind(const S: string; out R: TRootKind): Boolean;
+function TryStrToRootKind(const S: string; out R: TRootKind): Boolean; inline;
 begin
   Result := code888.workspace.core.TryStrToRootKind(S, R);
 end;
 
-function SerializeEvent(const AEvent: TWorkspaceEvent): string;
+function SerializeEvent(const AEvent: TWorkspaceEvent): string; inline;
 begin
   Result := code888.workspace.core.SerializeEvent(AEvent);
 end;
 
-function DeserializeEvent(const ALine: string; out AEvent: TWorkspaceEvent): Boolean;
+function DeserializeEvent(const ALine: string; out AEvent: TWorkspaceEvent): Boolean; inline;
 begin
   Result := code888.workspace.core.DeserializeEvent(ALine, AEvent);
 end;
 
-function CanDispatch(Op: TWorkspaceOp; State: TWorktreeState): Boolean;
+function CanDispatch(Op: TWorkspaceOp; State: TWorktreeState): Boolean; inline;
 begin
   Result := code888.workspace.core.CanDispatch(Op, State);
 end;
 
-function MakeCommand(Op: TWorkspaceOp): TWorkspaceCommand;
+function MakeCommand(Op: TWorkspaceOp): TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeCommand(Op);
 end;
 
-function MakeAttachCommand(const APath: string): TWorkspaceCommand;
+function MakeAttachCommand(const APath: string): TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeAttachCommand(APath);
 end;
 
-function MakeTrustCommand: TWorkspaceCommand;
+function MakeTrustCommand: TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeTrustCommand;
 end;
 
 function MakeCreateWorktreeCommand(const AName, ARef,
-  AMaterializer: string): TWorkspaceCommand;
+  AMaterializer: string): TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeCreateWorktreeCommand(AName, ARef, AMaterializer);
 end;
 
-function MakeBindWorktreeCommand(const AId: string): TWorkspaceCommand;
+function MakeBindWorktreeCommand(const AId: string): TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeBindWorktreeCommand(AId);
 end;
 
-function MakeApplyCommand(AMode: TApplyMode): TWorkspaceCommand;
+function MakeApplyCommand(AMode: TApplyMode): TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeApplyCommand(AMode);
 end;
 
-function MakeRemoveWorktreeCommand: TWorkspaceCommand;
+function MakeRemoveWorktreeCommand: TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeRemoveWorktreeCommand;
 end;
 
-function MakeRefreshStatusCommand: TWorkspaceCommand;
+function MakeRefreshStatusCommand: TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeRefreshStatusCommand;
 end;
 
-function MakeCancelOpCommand: TWorkspaceCommand;
+function MakeCancelOpCommand: TWorkspaceCommand; inline;
 begin
   Result := code888.workspace.core.MakeCancelOpCommand;
 end;
 
-function MakeAttachedEvent(const ARoot: string): TWorkspaceEvent;
+function MakeAttachedEvent(const ARoot: string): TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeAttachedEvent(ARoot);
 end;
 
-function MakeTrustChangedEvent(ATrust: TTrustLevel): TWorkspaceEvent;
+function MakeTrustChangedEvent(ATrust: TTrustLevel): TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeTrustChangedEvent(ATrust);
 end;
 
-function MakeStatusChangedEvent: TWorkspaceEvent;
+function MakeStatusChangedEvent: TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeStatusChangedEvent;
 end;
 
 function MakeRootChangedEvent(const AOld, ANew: string;
-  AKind: TRootKind): TWorkspaceEvent;
+  AKind: TRootKind): TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeRootChangedEvent(AOld, ANew, AKind);
 end;
 
 function MakeWorktreeProgressEvent(const APhase: string;
-  APercent: Integer): TWorkspaceEvent;
+  APercent: Integer): TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeWorktreeProgressEvent(APhase, APercent);
 end;
 
 function MakeWorktreeReadyEvent(const AId, APath,
-  ABaseRef: string): TWorkspaceEvent;
+  ABaseRef: string): TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeWorktreeReadyEvent(AId, APath, ABaseRef);
 end;
 
 function MakeWorktreeOpFailedEvent(const AOp, AError,
-  ARecovery: string): TWorkspaceEvent;
+  ARecovery: string): TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeWorktreeOpFailedEvent(AOp, AError, ARecovery);
 end;
 
-function MakeApplyCompletedEvent: TWorkspaceEvent;
+function MakeApplyCompletedEvent: TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeApplyCompletedEvent;
 end;
 
-function MakeApplyNeedsResolveEvent: TWorkspaceEvent;
+function MakeApplyNeedsResolveEvent: TWorkspaceEvent; inline;
 begin
   Result := code888.workspace.core.MakeApplyNeedsResolveEvent;
 end;

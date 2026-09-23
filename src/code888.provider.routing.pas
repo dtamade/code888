@@ -26,6 +26,7 @@ uses
   nextpas.core.base,
   nextpas.core.json,
   nextpas.core.json.value,
+  code888.protocol,
   code888.provider;
 
 type
@@ -85,6 +86,12 @@ type
 
 { 泛接入点：任意 OpenAI 兼容端点（75+ 不自研；本地模型同源） }
 function BuildCompatProvider(const ABaseURL, AModel: string): TLLMProvider;
+{ 单签名复用：任务分流后经 ProviderChatCompletion 三参主路（const 零拷贝；
+  nil 路由/空分流抛 EInvalidArgument；重试/注册仍归 provider 单源，本单元不重算） }
+function RouterChatCompletion(const ARouter: TModelRouter;
+  ATask: TModelTask; const Messages: array of TMessage;
+  const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion;
 
 { variant 表 JSON（provider 内自校验；实例绑定另行） }
 function TryParseModelVariants(const AJson: string;
@@ -413,6 +420,21 @@ end;
 function TModelRouter.VariantCount: Integer;
 begin
   Result := Length(FVariants);
+end;
+
+function RouterChatCompletion(const ARouter: TModelRouter;
+  ATask: TModelTask; const Messages: array of TMessage;
+  const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion;
+var
+  P: TLLMProvider;
+begin
+  if ARouter = nil then
+    raise EInvalidArgument.Create('RouterChatCompletion: nil router rejected');
+  P := ARouter.Resolve(ATask);
+  if P = nil then
+    raise EInvalidArgument.Create('RouterChatCompletion: empty route for task');
+  Result := ProviderChatCompletion(P, Messages, Tools, Options);
 end;
 
 end.

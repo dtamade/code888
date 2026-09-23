@@ -35,21 +35,38 @@ type
 function CreateToolRegistry: TToolRegistry;
 function FreeToolRegistry(var AReg: TToolRegistry): Boolean;
 function RegisterPhase3ToolsTo(AReg: TToolRegistry): Boolean;
+{ p1-registry-guard：具名守卫实例侧（缺失带工具名与原因；非 deprecated；
+  零拷贝 const 引用，错误串仅缺失时分配） }
+function RequireToolInvoke(AReg: TToolRegistry; const AName: string;
+  out AInvoke: TToolInvoke; out AErr: string): Boolean;
+function RequireToolSpec(AReg: TToolRegistry; const AName: string;
+  out ASpec: TToolSpec; out AErr: string): Boolean;
+function RequireDefaultRegistry(out AErr: string): TToolRegistry;
 
+{ p1-registry-guard：全局仅 deprecated 转发不断行为（nil 守卫由 registry 侧承担；
+  新代码走实例隔离 CreateToolRegistry/RegisterPhase3ToolsTo/RequireTool*） }
 function RegisterTool(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke): Boolean;
+  deprecated 'use RegisterPhase3ToolsTo with CreateToolRegistry instance (global is deprecated forwarding)';
 function RegisterToolCap(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke;
   const ACapabilities: TToolCapabilities): Boolean;
+  deprecated 'use instance TToolRegistry.RegisterCap via CreateToolRegistry (global is deprecated forwarding)';
 function ValidateToolInput(const ASpec: TToolSpec; const AInput: TJsonValue): string;
 function FindTool(const AName: string): TToolInvoke;
+  deprecated 'use RequireToolInvoke with CreateToolRegistry instance (global is deprecated forwarding)';
 function FindToolSpec(const AName: string; out ASpec: TToolSpec): Boolean;
+  deprecated 'use RequireToolSpec with CreateToolRegistry instance (global is deprecated forwarding)';
 function FindToolCapabilities(const AName: string; out ACap: TToolCapabilities): Boolean;
+  deprecated 'use RequireToolSpec with CreateToolRegistry instance (global is deprecated forwarding)';
 function ListTools: TStringArray;
+  deprecated 'use instance TToolRegistry.ListNames via CreateToolRegistry (global is deprecated forwarding)';
 function ListToolSpecs: TToolSpecArray;
+  deprecated 'use instance TToolRegistry.ListSpecs via CreateToolRegistry (global is deprecated forwarding)';
 procedure ClearTools;
+  deprecated 'use instance TToolRegistry.Clear via CreateToolRegistry (global is deprecated forwarding)';
 
 function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolListDir(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
@@ -72,6 +89,7 @@ function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue; out AR
 { K6.9：多媒体生成网关薄转发（fail-closed；语音后继） }
 function ToolImageGenerate(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function RegisterPhase3Tools: Boolean;
+  deprecated 'use RegisterPhase3ToolsTo with CreateToolRegistry instance (global is deprecated forwarding)';
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
 procedure EmitToolProgress(const ACtx: TToolContext; AKind: TToolProgressKind; const AToolName, AMsg: string; APercent: Integer = -1);
@@ -137,19 +155,49 @@ begin
   Result := code888.tools.registry.FreeToolRegistry(AReg);
 end;
 
+{ p1-registry-guard：实例侧具名守卫薄转发（非 deprecated；nil/缺失带工具名与原因） }
+function RequireToolInvoke(AReg: TToolRegistry; const AName: string;
+  out AInvoke: TToolInvoke; out AErr: string): Boolean;
+begin
+  Result := code888.tools.registry.RequireToolInvoke(AReg, AName, AInvoke, AErr);
+end;
+
+function RequireToolSpec(AReg: TToolRegistry; const AName: string;
+  out ASpec: TToolSpec; out AErr: string): Boolean;
+begin
+  Result := code888.tools.registry.RequireToolSpec(AReg, AName, ASpec, AErr);
+end;
+
+function RequireDefaultRegistry(out AErr: string): TToolRegistry;
+begin
+  Result := code888.tools.registry.RequireRegistry(AErr);
+end;
+
 function RegisterTool(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke): Boolean;
+var
+  R: TToolRegistry;
+  Err: string;
 begin
-  Result := RegisterToolCap(AName, ADescription, AInputSchema, AClass, ASide, AInvoke, DefaultToolCapabilities);
+  { 重叠全局经实例转发（直连单 RegisterCap，不经另一 deprecated 全局中转） }
+  R := code888.tools.registry.RequireRegistry(Err);
+  if R = nil then Exit(False);
+  Result := R.RegisterCap(AName, ADescription, AInputSchema, AClass, ASide, AInvoke, DefaultToolCapabilities);
 end;
 
 function RegisterToolCap(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke;
   const ACapabilities: TToolCapabilities): Boolean;
+var
+  R: TToolRegistry;
+  Err: string;
 begin
-  Result := code888.tools.registry.RegistryRegisterCap(AName, ADescription, AInputSchema, AClass, ASide, AInvoke, ACapabilities);
+  { 重叠全局经实例转发（直连单 RegisterCap；nil 守卫不断行为） }
+  R := code888.tools.registry.RequireRegistry(Err);
+  if R = nil then Exit(False);
+  Result := R.RegisterCap(AName, ADescription, AInputSchema, AClass, ASide, AInvoke, ACapabilities);
 end;
 
 function ValidateToolInput(const ASpec: TToolSpec; const AInput: TJsonValue): string;
@@ -158,20 +206,41 @@ begin
 end;
 
 function FindTool(const AName: string): TToolInvoke;
+var
+  R: TToolRegistry;
+  Err: string;
 begin
-  Result := code888.tools.registry.RegistryFindInvoke(AName);
+  { 重叠全局经实例转发（直连 FindInvoke；nil 注册表返 nil 不断行为） }
+  R := code888.tools.registry.RequireRegistry(Err);
+  if R = nil then Exit(nil);
+  Result := R.FindInvoke(AName);
 end;
 
 function FindToolSpec(const AName: string; out ASpec: TToolSpec): Boolean;
+var
+  R: TToolRegistry;
+  Err: string;
 begin
-  Result := code888.tools.registry.RegistryFindSpec(AName, ASpec);
+  { 重叠全局经实例转发（直连 FindSpec；nil 注册表返 False） }
+  R := code888.tools.registry.RequireRegistry(Err);
+  if R = nil then
+  begin
+    ASpec := Default(TToolSpec);
+    Exit(False);
+  end;
+  Result := R.FindSpec(AName, ASpec);
 end;
 
 function FindToolCapabilities(const AName: string; out ACap: TToolCapabilities): Boolean;
 var
+  R: TToolRegistry;
+  Err: string;
   Spec: TToolSpec;
 begin
-  if FindToolSpec(AName, Spec) then
+  { 重叠全局经实例转发（直连实例 FindSpec，不经另一 deprecated 全局中转） }
+  R := code888.tools.registry.RequireRegistry(Err);
+  if R = nil then Exit(False);
+  if R.FindSpec(AName, Spec) then
   begin
     ACap := Spec.Capabilities;
     Exit(True);
@@ -180,18 +249,36 @@ begin
 end;
 
 function ListTools: TStringArray;
+var
+  R: TToolRegistry;
+  Err: string;
 begin
-  Result := code888.tools.registry.RegistryListNames;
+  { 重叠全局经实例转发（直连 ListNames；nil 返 nil） }
+  R := code888.tools.registry.RequireRegistry(Err);
+  if R = nil then Exit(nil);
+  Result := R.ListNames;
 end;
 
 function ListToolSpecs: TToolSpecArray;
+var
+  R: TToolRegistry;
+  Err: string;
 begin
-  Result := code888.tools.registry.RegistryListSpecs;
+  { 重叠全局经实例转发（直连 ListSpecs；nil 返 nil） }
+  R := code888.tools.registry.RequireRegistry(Err);
+  if R = nil then Exit(nil);
+  Result := R.ListSpecs;
 end;
 
 procedure ClearTools;
+var
+  R: TToolRegistry;
+  Err: string;
 begin
-  code888.tools.registry.RegistryClear;
+  { 重叠全局经实例转发（直连 Clear；nil 即 no-op） }
+  R := code888.tools.registry.RequireRegistry(Err);
+  if R = nil then Exit;
+  R.Clear;
 end;
 
 function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
@@ -510,8 +597,12 @@ begin
 end;
 
 function RegisterPhase3Tools: Boolean;
+var
+  Err: string;
 begin
-  Result := RegisterPhase3ToolsTo(GetDefaultRegistry);
+  { p1-registry-guard：经 Require 取默认单例（nil 即 False，不断行为；
+    避开 deprecated GetDefaultRegistry 直取） }
+  Result := RegisterPhase3ToolsTo(RequireDefaultRegistry(Err));
 end;
 
 end.

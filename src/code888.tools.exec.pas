@@ -15,7 +15,11 @@ uses
   code888.tools.base;
 
 function TokenizeCommandLine(const S: string): TStringArray;
-function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+{ 窄主路（P1-B2：Exec/文件域切片；const 引用零拷贝）。旧 TToolContext 重载仅
+  deprecated 转发一轮（经 ExecCtxFromToolCtx），下一轮删除。 }
+function ToolExec(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+  deprecated 'use ToolExec(TExecCtx) narrow slice (via ExecCtxFromToolCtx)';
 
 { Wave 4 刀 14 (D35)：高风险命令判定（纯函数；小写子串匹配，v1 模式集：
   rm -rf 系 / mkfs / dd 落盘 / fork 炸弹 / 关机重启 / drop database）。
@@ -161,7 +165,7 @@ end;
   非 nil 经 TCommand 取消通道（取消即 Kill，对照 opencode shell abort）。
   超时/输出帽与旧路径逐项一致（Timeout + 64MiB MaxOutput）。 }
 function ExecRun(const AExePath: string; const AArgs: TStringArray;
-  const ACtx: TToolContext; ATimeoutMs: Int64): TProcessOutput;
+  const ACtx: TExecCtx; ATimeoutMs: Int64): TProcessOutput;
 var
   LAdapter: IAsyncCancellationToken;
 begin
@@ -254,7 +258,7 @@ begin
   Result := Copy(L, 1, Length('APPROVE')) = 'APPROVE';
 end;
 
-function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolExec(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
 var
   CmdVal: TJsonValue;
   Cmd, ExePath, ErrOut: string;
@@ -418,6 +422,15 @@ begin
   end;
   AResult := MakeToolResultOkText('', Out.StdOut);
   Result := True;
+end;
+
+function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+var
+  LExec: TExecCtx;
+begin
+  { 旧入口一轮 deprecated 转发（零拷贝投影后走窄主路；语义恒等） }
+  LExec := ExecCtxFromToolCtx(ACtx);
+  Result := ToolExec(LExec, AInput, AResult);
 end;
 
 end.

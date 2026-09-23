@@ -92,9 +92,11 @@ type
       opencode 具名 UnauthorizedError 上浮（取其终态诚实）。假/回放实现恒 False。 }
     procedure SetKeyEnvName(const AName: string);
     function RefreshAPIKey: Boolean;
-    { 两参保持兼容；实现侧可用实例默认 Options（SetModel/SetTemperature…） }
+    { 两参旧调用保留一轮：经 DefaultCompletionOptions 转发单入口
+      （ProviderChatCompletion 三参）；实现侧实例默认经 Set* 生效 }
     function ChatCompletion(const Messages: array of TMessage;
-      const Tools: array of TToolSpec): ILLMCompletion;
+      const Tools: array of TToolSpec): ILLMCompletion; deprecated
+      'two-param retained one round; forwards via DefaultCompletionOptions to ProviderChatCompletion';
     function GetModels: specialize TArray<TLLMModel>;
   end;
 
@@ -113,13 +115,15 @@ type
     procedure Cancel;
   end;
 
-  { R4：具选项 completion 能力面（三真适配器实现；门面桥经 Supports 探测，
-    缺席回落两参形，旧实现零改动） }
+  { R4：具选项 completion 能力面（三真适配器实现；单入口
+    ProviderChatCompletion 经 Supports 探测本面，缺席回落两参形，
+    旧实现零改动；本面保留一轮 deprecated 转发） }
   ILLMProviderOpts = interface
     ['{A7C88801-0D22-4F18-9B02-C0DE888F0003}']
     function ChatCompletionOpts(const Messages: array of TMessage;
       const Tools: array of TToolSpec;
-      const Options: TCompletionOptions): ILLMCompletion;
+      const Options: TCompletionOptions): ILLMCompletion; deprecated
+      'retained one round; callers use ProviderChatCompletion single entry';
   end;
 
 const
@@ -134,6 +138,8 @@ const
 function DefaultCompletionOptions: TCompletionOptions;
 function CompletionOptions(const AModel: string; ATemperature: Double;
   AMaxTokens: Integer): TCompletionOptions;
+{ 单签名判定：全域等于 Default（Model 空 + 哨兵/0/空分量）；True 即走两参等效路径 }
+function CompletionOptionsIsDefault(const O: TCompletionOptions): Boolean;
 function TemperatureIsSet(ATemperature: Double): Boolean;
 function TopPIsSet(ATopP: Double): Boolean;
 function PenaltyIsSet(APenalty: Double): Boolean;
@@ -171,6 +177,23 @@ function LLMClampRetryHintMs(ARetryAfterMs: Int64): Int64;
   锚 codex err.retry_delay().unwrap_or_else(backoff) / opencode 头链 cap }
 function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,
   ARetryAfterMs: Int64): Int64;
+{ P2 采样门面：token 粗估经 provider 门面访问（单源仍在 provider.sampling；
+  runtime.compact/ops 经此转发，不再直连子单元；const 零拷贝，无堆分配） }
+function ProviderEstimateMessageTokens(const AMsgs: array of TMessage): Int64;
+
+{ 单签名收敛入口（P1）：Messages/Tools/Options 三参唯一主路；
+  Options=Default 与两参等效（哨兵 CTempUnset/CTopPUnset 不上送由编码器保证）。
+  探测分支保留一轮：支持 ILLMProviderOpts 走 Opts，否则回落两参形
+  （旧实现实例默认生效，非 Default 分量被忽略，与桥同语义）。
+  零拷贝：const 入参 + 接口引用；无堆分配。nil Provider 抛 EInvalidArgument。 }
+function ProviderChatCompletion(const Provider: TLLMProvider;
+  const Messages: array of TMessage; const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion; overload;
+{ 两参旧调用保留一轮：经 DefaultCompletionOptions 转发三参主路 }
+function ProviderChatCompletion(const Provider: TLLMProvider;
+  const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion; overload; deprecated
+  'two-param retained one round; forwards via DefaultCompletionOptions';
 
 { B8 401 刷新原语（openai/anthropic 共用单源）：AKeyEnvName 为空 → False；
   重读 env 为空或与 AOldKey 相同 → False；否则出新值返 True。空值不算刷新
@@ -185,7 +208,9 @@ procedure ClearProviderRegistry;
 function DrainCompletion(const Comp: ILLMCompletion): specialize TArray<TStreamDelta>;
 
 implementation
-uses code888.version;
+uses
+  code888.version,
+  code888.provider.sampling;
 
 type
   TProviderEntry = record
@@ -232,6 +257,37 @@ begin
   Result.Model := AModel;
   Result.Temperature := ATemperature;
   Result.MaxTokens := AMaxTokens;
+end;
+
+function CompletionOptionsIsDefault(const O: TCompletionOptions): Boolean;
+begin
+  Result := (O.Model = '') and (O.Temperature = CTempUnset) and
+    (O.MaxTokens = 0) and (O.ToolChoice.Kind = tckUnset) and
+    (O.TopP = CTopPUnset) and (Length(O.Stop) = 0) and
+    (O.Seed = CSeedUnset) and (O.FrequencyPenalty = CPenaltyUnset) and
+    (O.PresencePenalty = CPenaltyUnset) and (O.TopK = 0);
+end;
+
+function ProviderChatCompletion(const Provider: TLLMProvider;
+  const Messages: array of TMessage; const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion;
+var
+  LOpts: ILLMProviderOpts;
+begin
+  if Provider = nil then
+    raise EInvalidArgument.Create(
+      'ProviderChatCompletion: nil provider rejected');
+  if Provider.QueryInterface(ILLMProviderOpts, LOpts) = 0 then
+    Exit(LOpts.ChatCompletionOpts(Messages, Tools, Options));
+  Result := Provider.ChatCompletion(Messages, Tools);
+end;
+
+function ProviderChatCompletion(const Provider: TLLMProvider;
+  const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Result := ProviderChatCompletion(Provider, Messages, Tools,
+    DefaultCompletionOptions);
 end;
 
 function TemperatureIsSet(ATemperature: Double): Boolean;
@@ -408,6 +464,12 @@ begin
   if ARetryAfterMs < 0 then
     Exit(LLMRetryBackoffMs(AAttempt, ABaseMs));
   Result := LLMClampRetryHintMs(ARetryAfterMs);
+end;
+
+function ProviderEstimateMessageTokens(const AMsgs: array of TMessage): Int64;
+begin
+  { P2 门面薄转发：实现零重复，单源 provider.sampling }
+  Result := code888.provider.sampling.EstimateMessageTokens(AMsgs);
 end;
 
 function TryRefreshAPIKey(const AKeyEnvName, AOldKey: string;

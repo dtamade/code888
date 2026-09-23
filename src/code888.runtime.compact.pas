@@ -19,8 +19,7 @@ uses
   code888.runtime.budget,
   code888.runtime.state,
   code888.runtime.retry,
-  code888.runtime.request,
-  code888.provider.sampling;
+  code888.runtime.request;
 
 type
   { 压缩/收尾显式依赖（Create 期装配引用，调用期解引，无拥有权） }
@@ -46,14 +45,36 @@ type
     TailMsgs: Integer;
   end;
 
+{ P1 合并记录：四散压缩 setter（Budget/Knobs/TokenBudget/Auto）的值语义单源；
+  摘要提供方仍经 SetCompactionProvider 引用注入，不入值记录 }
+type
+  TCompactionOptions = record
+    Budget: Integer;
+    Knobs: TCompactKnobs;
+  end;
+
+function DefaultCompactionOptions: TCompactionOptions;
+
 function PlanCompaction(const AMsgs: array of TMessage;
   const AKnobs: TCompactKnobs): TCompactPlan;
-{ K3.3：粗估 token 单源移至 code888.provider.sampling（本单元经其薄复用；
+{ K3.3/P2：粗估 token 单源在 code888.provider.sampling，本单元经 provider
+  门面 ProviderEstimateMessageTokens 薄复用（不直连子单元；
   与计费 WeightedTokens/Deduct 分名分域：估算=压缩规划启发，计费=turn 扣减）。 }
 function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;
 
 { 文本段单次分配拼接（零逐段重分配） }
 function CompactConcatTextParts(const AParts: array of TPart): string;
+{ P1 单签名：摘要调用三参主路（Options=Default 与两参等效；哨兵不上送由编码器保证） }
+function CompactSummarizeOpts(AProvider: TLLMProvider;
+  ARequest: TRequestRunner; ASession: TSession;
+  const AMsgs: array of TMessage; const AOptions: TCompletionOptions;
+  out ASummary: string): Boolean;
+{ 摘要调用 + 截断历史；失败 False（取消/异常收敛）.
+  两参旧调用保留一轮：经 DefaultCompletionOptions 转发 Opts 主路 }
+function CompactSummarize(AProvider: TLLMProvider; ARequest: TRequestRunner;
+  ASession: TSession; const AMsgs: array of TMessage;
+  out ASummary: string): Boolean; deprecated
+  'two-param retained one round; forwards via DefaultCompletionOptions to CompactSummarizeOpts';
 { 摘要调用 + 截断历史；失败 False（取消/异常收敛） }
 function CompactSucceed(const D: TCompactDeps;
   const ACompactionPrompt: string): Boolean;
@@ -81,10 +102,16 @@ begin
   Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
 end;
 
+function DefaultCompactionOptions: TCompactionOptions;
+begin
+  Result.Budget := 1;
+  Result.Knobs := DefaultCompactKnobs;
+end;
+
 function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;
 begin
-  { K3.3 单源：纯转发 provider.sampling（估算独立面；实现零重复）。 }
-  Result := code888.provider.sampling.EstimateMessageTokens(AMsgs);
+  { P2 门面薄复用：经 provider 门面访问采样单源（实现零重复）。 }
+  Result := ProviderEstimateMessageTokens(AMsgs);
 end;
 
 function PlanCompaction(const AMsgs: array of TMessage;
@@ -179,9 +206,13 @@ begin
 end;
 
 { 摘要调用单源（两条路径共用）：provider 推理 + 取消感知排空 + fold +
-  非空校验；False=取消/坏帧/空摘要（调用方落决策） }
-function CompactSummarize(AProvider: TLLMProvider; ARequest: TRequestRunner;
-  ASession: TSession; const AMsgs: array of TMessage;
+  非空校验；False=取消/坏帧/空摘要（调用方落决策）.
+  P1 单签名：经 ProviderChatCompletion 三参主路（Default 等效两参；
+  哨兵 CTempUnset/CTopPUnset 不上送由编码器保证；nil 入参 fail-closed False）。
+  零拷贝：const AMsgs/AOptions 引用传递；deltas 经请求泵复用，无二次拷贝。 }
+function CompactSummarizeOpts(AProvider: TLLMProvider;
+  ARequest: TRequestRunner; ASession: TSession;
+  const AMsgs: array of TMessage; const AOptions: TCompletionOptions;
   out ASummary: string): Boolean;
 var
   Comp: ILLMCompletion;
@@ -189,11 +220,15 @@ var
   Asst: TMessage;
   Err: string;
   ThinkMsList: TInt64Array;
+  EmptyTools: array of TToolSpec;
 begin
   Result := False;
   ASummary := '';
+  if (AProvider = nil) or (ARequest = nil) or (ASession = nil) then
+    Exit;
   try
-    Comp := AProvider.ChatCompletion(AMsgs, []);
+    EmptyTools := nil;
+    Comp := ProviderChatCompletion(AProvider, AMsgs, EmptyTools, AOptions);
     try
       ARequest.DrainCompletionObserved(Comp, Deltas, ThinkMsList, True);
     except
@@ -210,6 +245,14 @@ begin
     on E: ENextPasError do
       Result := False;
   end;
+end;
+
+function CompactSummarize(AProvider: TLLMProvider; ARequest: TRequestRunner;
+  ASession: TSession; const AMsgs: array of TMessage;
+  out ASummary: string): Boolean;
+begin
+  Result := CompactSummarizeOpts(AProvider, ARequest, ASession, AMsgs,
+    DefaultCompletionOptions, ASummary);
 end;
 
 function CompactSucceed(const D: TCompactDeps;

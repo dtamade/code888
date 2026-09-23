@@ -11,11 +11,45 @@ interface
 
 uses
   nextpas.core.text.conv,
+  nextpas.core.async.cancellation,
+  nextpas.core.agent.resilience,
   code888.version;
 
 { token 紧凑展示（对齐 codex helpers.rs：≥1000 就近舍入 half-up，分级 K/M/B/T；
   999999 → '1000K' 属预期进位；负值钳 0） }
 function FormatTokensCompact(const AValue: Int64): string;
+
+{**
+ * 取消等待契约单源（P0-G3 前置；Phase0 契约先行）。
+ * RetryWait + kSSEWaitGranMs + kSSEErrSettleMs 三件套，同源供给
+ * provider.adaptercommon 重试泵与 provider.http feeder 收束（本单元为唯一落点）。
+ *
+ * - RetryWait(ACancel, ADelayMs)：取消感知退避等待，经 core WaitCancelMs
+ *   单源（nil 令牌/非正延迟吸收返 False，零拷贝接口引用，无堆分配；
+ *   True = 已取消含进入前已取消，False = 完整等待或无需等待）。
+ * - kSSEWaitGranMs = 50：条件变量/退避切片粒度（http WaitForHeaders/
+ *   WaitSettled 与本泵 nil 阻塞切片同源；取消一个切片内返回）。
+ * - kSSEErrSettleMs = CODE888_SSE_ERR_SETTLE_MS(5000)：feeder 收束限时
+ *   （http 非 200 排空 + WaitSettled 上限；泵侧不二次等待，避免双重计时）。
+ *
+ * 抖动与帽与预算联动（本契约只等待已算好的 DelayMs，零重复计算）：
+ * - 抖动：runtime BackoffMs 具 10% 确定性抖动，provider LLMRetryBackoffMs
+ *   v1 无抖动（单用户 agent 防惊群价值低，锚 codex 指数序）；抖动在延迟
+ *   计算侧收敛，本等待不重算。
+ * - 帽：kLLMRetryCapMs = CODE888_LLM_RETRY_CAP_MS(10000) 为退避与
+ *   Retry-After 提示同帽（LLMClampRetryHintMs/ClampHintMs 单源；>10s 窗
+ *   宁烧预算不冻 UI；<0 哨兵透传回退退避）。
+ * - 预算：AMaxRetries 为额外尝试次数（0 = 关闭）；401 经 AuthRefreshOnce
+ *   单次刷新不占预算（就地补头零拷贝复用 body）；429/5xx 才占预算
+ *   （LLMStatusIsRetryable）；头后中断绝不重试（K69 语义）。
+ *}
+const
+  kSSEWaitGranMs = 50;
+  kSSEErrSettleMs = CODE888_SSE_ERR_SETTLE_MS;
+
+{ 取消感知等待单源（nil/非正吸收，零拷贝接口引用；语义与 runtime.retry 同源） }
+function RetryWait(const ACancel: IAsyncCancellationToken;
+  ADelayMs: Int64): Boolean;
 
 implementation
 
@@ -124,6 +158,14 @@ begin
       end;
   end;
   Result := Result + LSuffix;
+end;
+
+{ 取消感知等待单源：直调 core WaitCancelMs（单点固化 ms→ns 溢出守卫与
+  nil 吸收；本单元无第二套切片/计时逻辑，防双实现漂移） }
+function RetryWait(const ACancel: IAsyncCancellationToken;
+  ADelayMs: Int64): Boolean;
+begin
+  Result := WaitCancelMs(ACancel, ADelayMs);
 end;
 
 end.

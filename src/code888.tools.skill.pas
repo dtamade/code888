@@ -24,6 +24,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.bytes.ops,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
@@ -229,7 +230,7 @@ begin
     end;
     if Length(LBytes) > kSkillMaxFileBytes then
       Continue;
-    LText := UTF8BytesToString(LBytes);
+    LText := BytesToUTF8(LBytes);
     if not ParseSkillFile(LText, LName, LDesc, LBody) then
       Continue;
     LDup := False;
@@ -300,7 +301,7 @@ begin
     AErr := 'skill too large: ' + AMeta.Name;
     Exit;
   end;
-  if not ParseSkillFile(UTF8BytesToString(LBytes), LName, LDesc, ABody) then
+  if not ParseSkillFile(BytesToUTF8(LBytes), LName, LDesc, ABody) then
   begin
     AErr := 'skill parse failed: ' + AMeta.Name;
     Exit;
@@ -485,7 +486,7 @@ begin
     AErr := 'agent too large: ' + LMeta.Name;
     Exit;
   end;
-  LText := UTF8BytesToString(LBytes);
+  LText := BytesToUTF8(LBytes);
   { checksum 缓存：同文件同内容命中零重解析 }
   LKey := LMeta.Dir + '#' + Fnv1a64HexStr(LText);
   for I := 0 to High(GAgentCacheKeys) do

@@ -568,17 +568,19 @@ function ToolSpecToJSON / TryToolSpecFromJSON
 
 ---
 
-## 7. 实现单元建议（M1）
+## 7. 实现单元（M1）
 
 ```text
-code888.protocol.types      // 全部 type
-code888.protocol.construct  // Make*
-code888.protocol.validate   // Validate* / TryStr*
-code888.protocol.codec      // JSON 编解码
-code888.protocol            // facade：re-export 或 uses 聚合
+code888.protocol.types      // 全部 type + Make* 构造（含枚举名、派生投影）
+code888.protocol.validate   // Validate* / TryStr* 门控（依赖 types）
+code888.protocol.fold       // 流式折叠 Init/Apply/Finish/Fold，见 §3.4.1（依赖 types + validate）
+code888.protocol.codec      // JSON 编解码（含事件构造；依赖 types）
+code888.protocol            // facade：薄转发重导出，零行为；外部 uses code888.protocol 不变
 ```
 
-允许 M1 先单文件，但 **公开符号与本文 §2–§3 对齐**；拆分不改语义。
+无 `code888.protocol.construct` 单元；`uses code888.protocol.construct` 无法编译，新代码按需直用 `types`/`fold` 或经 facade。允许 M1 先单文件，但 **公开符号与本文 §2–§3 对齐**；拆分不改语义。
+
+Plan 验收映射：四单元按 `types → validate → fold / codec → facade` 顺序可独立编译且无循环（`types` 零 code888 依赖；`fold`/`codec` 只朝内依赖）；facade 重导出与直用子域单元等价（透传零拷贝、无额外分配，语义由子域承载）。
 
 测试：`tests/protocol/` + `make test-protocol`；框架 **仅** `nextpas.core.test`。
 

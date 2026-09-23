@@ -6,9 +6,12 @@ unit code888.tui.runtimeport;
  * 桥内仅持锁编排 + 会话装配 + 守卫链，不自建磁盘语义。
  *
  * UI 主循环与池任务线程通过「快照镜像」交换数据（docs/tui/EVENTLOOP.md §3-4）：
- *   - turn 线程：每收到流式 delta → SetMirror（锁内换快照引用 + 版本 +1）
- *   - UI 线程：PollSnapshot（版本推新 → 换出快照 → TuiSession.SetSnapshot）
+ *   - turn 线程热路径：每 delta → AppendStreamDelta（流分段增量 + State 轻跟进 +
+ *     SnapshotTouch bump，无锁内 GetState 全量快照；GetState 锁外取只走边界）
+ *   - turn 边界/装配：SetMirror（GetState 锁外取 + 锁内引用换出 + 原子发布）
+ *   - UI 线程：PollSnapshot（无锁快查无推新即返，有推新 → 持短锁换出）
  *   - Cancel：RequestCancel（原子置态 + 打断 token；磁盘事件 turn 线程落）
+ *   - Destroy：RequestCancel + 10s join，超时记因后继续阻塞等收束再释放（不抛，不放弃）
  * 线程安全：session.FMessages 从不原位改写（P8）→ 快照数组引用零拷贝安全；
  *           其余字段全部在互斥锁内整体赋值。
  * 禁止 uses FPC SysUtils。
@@ -41,9 +44,12 @@ type
   TStreamPhase = code888.tui.port.TStreamPhase;
 
   { t14b 桥错误面可观测：TUI 本地分类码（不改 runtime/provider 转圈逻辑；
-    仅桥内 turn/optimize 失败分类 + 内存日志；热路径零新增分配） }
+    仅桥内 turn/optimize 失败分类 + 内存日志；热路径零新增分配。
+    P1 显式记因：tbeConfirmTimeout=confirm 120s 硬超时 fail-closed；
+    tbeDestroyJoinTimeout=Destroy 10s join 超时记因后继续阻塞等收束（只记因不抛，不放弃）） }
   TTuiBridgeErr = (tbeNone, tbeTurnCore, tbeTurnUnknown, tbeFinishCore,
-    tbeOptimizeNoRuntime, tbeOptimizeFailed, tbeOptimizeException);
+    tbeOptimizeNoRuntime, tbeOptimizeFailed, tbeOptimizeException,
+    tbeConfirmTimeout, tbeDestroyJoinTimeout);
 
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
@@ -79,6 +85,9 @@ type
     { confirm 值面分组（B3a：事件句柄留桥内，问询值面交 cells） }
     FConfirmEvent: IEvent;
     FConfirm: TConfirmBox;
+    { P1 Destroy 显式记因：join 超时降级原因串（destructor 内短锁记录，
+      UI/日志经 DestroyNote/LastErrorCode 可读；''=正常 join；不抛） }
+    FDestroyNote: string;
     { K93：多根项目注册表（launch 装配一次；构建后只读=无锁安全；
       nil=未装配 → move fail-closed False） }
     FRegistry: TProjectRegistry;
@@ -165,6 +174,8 @@ type
     function LastErrorCode: TTuiBridgeErr;
     function ErrorLogCount: Integer;
     function ErrorLogAt(AIdx: Integer): string;
+    { P1 Destroy 降级显式记因读口（''=正常 join，无超时放弃） }
+    function DestroyNote: string;
     property QuitRequested: Boolean read FQuit;
     { 刀 21：会话根/home（OSC 8 链接检测的路径基准）}
     property SessionRoot: string read FRoot;
@@ -224,6 +235,8 @@ begin
     tbeOptimizeNoRuntime: Result := 'optimize_no_runtime';
     tbeOptimizeFailed: Result := 'optimize_failed';
     tbeOptimizeException: Result := 'optimize_exception';
+    tbeConfirmTimeout: Result := 'confirm_timeout';
+    tbeDestroyJoinTimeout: Result := 'destroy_join_timeout';
   else
     Result := 'unknown';
   end;
@@ -659,19 +672,25 @@ begin
   Result := True;
 end;
 
+{ P1 热路径/生命周期显式常量（单源；门测直驱语义）：
+  kConfirmHardTimeoutMs=confirm 120s 硬超时 fail-closed（BridgeAwaitConfirm 显式记因）；
+  kConfirmSliceInitMs/kConfirmSliceMaxMs=等待切片指数退避（10ms 起至 100ms 帽）；
+  kDestroyJoinTimeoutNs=Destroy 10s join 上限（超时记因后继续阻塞等收束，不抛不弃 turn 落盘） }
+const
+  kConfirmHardTimeoutMs = 120000;
+  kConfirmSliceInitMs = 10;
+  kConfirmSliceMaxMs = 100;
+  kDestroyJoinTimeoutNs = 10000000000;
+
 function BridgeAwaitConfirm(ABridge: TRuntimeBridge; out AApproved: Boolean;
   out AFeedback: string): Boolean;
-const
-  kSliceMsInit = 10;
-  kSliceMsMax = 100;
-  kMaxWaitMs = 120000;
 var
   LSliceMs, LElapsedMs: Int64;
 begin
   AApproved := False;
   AFeedback := '';
   Result := False;
-  LSliceMs := kSliceMsInit;
+  LSliceMs := kConfirmSliceInitMs;
   LElapsedMs := 0;
   while True do
   begin
@@ -693,16 +712,22 @@ begin
       ABridge.FLock.Release;
     end;
     Inc(LElapsedMs, LSliceMs);
-    if LElapsedMs >= kMaxWaitMs then
+    if LElapsedMs >= kConfirmHardTimeoutMs then
     begin
       ABridge.ResolvePendingConfirm(False, '');
+      ABridge.FLock.Acquire;
+      try
+        BridgeNoteError(ABridge, tbeConfirmTimeout, 'confirm_timeout_120s');
+      finally
+        ABridge.FLock.Release;
+      end;
       Exit(False);
     end;
-    if LSliceMs < kSliceMsMax then
+    if LSliceMs < kConfirmSliceMaxMs then
     begin
       LSliceMs := LSliceMs * 2;
-      if LSliceMs > kSliceMsMax then
-        LSliceMs := kSliceMsMax;
+      if LSliceMs > kConfirmSliceMaxMs then
+        LSliceMs := kConfirmSliceMaxMs;
     end;
   end;
 end;
@@ -722,18 +747,79 @@ begin
 end;
 
 destructor TRuntimeBridge.Destroy;
+var
+  LJoined: Boolean;
 begin
   ResolvePendingConfirm(False, '');   { B3a：先放行阻塞的 confirm，池任务可收尾 }
   if FRuntime <> nil then
   begin
     FRuntime.RequestCancel;   { 打断在飞 turn，随后等任务收尾 }
-    FPool.WaitAllTimeout(10000000000);   { 10s 上限；fake 立即返回 }
-    FRuntime.SetAssistantStreamCallback(nil);
-    FRuntime.SetRetryNoteCallback(nil);
+    LJoined := False;
+    try
+      if FPool <> nil then
+        LJoined := FPool.WaitAllTimeout(kDestroyJoinTimeoutNs);
+    except
+      on E: Exception do
+        LJoined := False;
+    end;
+    if not LJoined then
+    begin
+      { P1 超时记因后继续阻塞等收束再释放：turn worker 仅协作式
+        RequestCancel，未证已停前不得 Free FRuntime/FSession（否则
+        UAF）亦不得提前清回调；此处 WaitAll 不抛，记因保留可观测 }
+      if FLock <> nil then
+      begin
+        FLock.Acquire;
+        try
+          FDestroyNote :=
+            'destroy_join_timeout_10s: turn worker did not exit in 10s, waited until exit';
+          BridgeNoteError(Self, tbeDestroyJoinTimeout, FDestroyNote);
+        finally
+          FLock.Release;
+        end;
+      end
+      else
+      begin
+        FDestroyNote :=
+          'destroy_join_timeout_10s: turn worker did not exit in 10s, waited until exit';
+      end;
+      try
+        if FPool <> nil then
+          FPool.WaitAll;
+      except
+        on E: Exception do
+          ;
+      end;
+    end;
+    try
+      FRuntime.SetAssistantStreamCallback(nil);
+    except
+      on E: Exception do
+        ;
+    end;
+    try
+      FRuntime.SetRetryNoteCallback(nil);
+    except
+      on E: Exception do
+        ;
+    end;
     FRuntime.Free;
+    FRuntime := nil;
   end;
-  FSession.Free;
-  FRegistry.Free;
+  try
+    FSession.Free;
+  except
+    on E: Exception do
+      ;
+  end;
+  FSession := nil;
+  try
+    FRegistry.Free;
+  except
+    on E: Exception do
+      ;
+  end;
+  FRegistry := nil;
   inherited Destroy;
 end;
 
@@ -845,26 +931,52 @@ begin
   FoldCacheLoad(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id);
 end;
 
-{ 镜像刷新：turn 线程 / 装配线程调用；锁内整体赋值防撕裂 }
+{ P1 镜像刷新：全量快照只走 turn 边界/装配/状态兜底（NewBound/FinishTurn/
+  RequestStatus/RetryNote）；GetState 锁外取（只持 session 锁，不嵌桥锁），
+  锁内仅引用换出 + 原子发布（短临界防撕裂；零拷贝 COW 引用） }
 procedure TRuntimeBridge.SetMirror;
+var
+  LSnap: TSessionSnapshot;
 begin
+  if FRuntime = nil then
+    Exit;
+  LSnap := FRuntime.GetState;
+  if FLock = nil then
+    Exit;
   FLock.Acquire;
   try
-    SnapshotStore(FMirror, FRuntime.GetState);
+    SnapshotStore(FMirror, LSnap);
   finally
     FLock.Release;
   end;
 end;
 
-{ K65：delta 镜像刷新语义（否则 turn 中状态快照陈旧，状态行冻结在 Idle）；
-  K66：按 kind 分流——thinking_delta 入思考通道，text_delta 入文本通道，
-  其余 delta 不入通道 }
+{ P1/K65/K66 增量 delta：热路径每 delta 只做流分段追加（存引用零拷贝，
+  容量倍增均摊O(1)）+ Snap.State 轻量跟进（AgentState 无 session 锁，
+  锁外取）+ SnapshotTouch bump（无 Messages 全量拷贝、无锁内 GetState）。
+  终态/预算/消息折叠仍经 FinishTurn 全量 SetMirror 边界对齐 }
 procedure TRuntimeBridge.AppendStreamDelta(const ADelta: TStreamDelta);
+var
+  LState: string;
 begin
+  LState := '';
+  if FRuntime <> nil then
+  begin
+    try
+      LState := AgentStateToStr(FRuntime.AgentState);
+    except
+      on E: Exception do
+        LState := '';
+    end;
+  end;
+  if FLock = nil then
+    Exit;
   FLock.Acquire;
   try
     StreamTailAppend(FStream, ADelta);
-    SnapshotStore(FMirror, FRuntime.GetState);
+    if LState <> '' then
+      FMirror.Snap.State := LState;
+    SnapshotTouch(FMirror);
   finally
     FLock.Release;
   end;
@@ -883,10 +995,12 @@ end;
 
 procedure TRuntimeBridge.ClearStreamText;
 begin
+  if FLock = nil then
+    Exit;
   FLock.Acquire;
   try
     if StreamTailClearDirty(FStream) then
-      Inc(FMirror.Version);
+      SnapshotTouch(FMirror);
   finally
     FLock.Release;
   end;
@@ -895,10 +1009,12 @@ end;
 procedure TRuntimeBridge.MarkStreamPendingWipe;
 begin
   { K71：只置标志不清屏——旧草稿冻结在屏（观感连续），新流首帧原子换装 }
+  if FLock = nil then
+    Exit;
   FLock.Acquire;
   try
     if StreamTailMarkWipe(FStream) then
-      Inc(FMirror.Version);
+      SnapshotTouch(FMirror);
   finally
     FLock.Release;
   end;
@@ -1038,7 +1154,7 @@ begin
     { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联 helper }
     { 锁内联清双通道（不可调 ClearStreamText——重入锁 EDEADLK，K65 教训） }
     if StreamTailClearDirty(FStream) then
-      Inc(FMirror.Version);
+      SnapshotTouch(FMirror);
   finally
     FLock.Release;              { 锁内不做事，先放开再发起 }
   end;
@@ -1231,12 +1347,30 @@ begin
     FLock.Release;
   end;
 end;
+{ P1 Destroy 降级显式记因读口（锁内短拷贝，无 IO 不抛；''=正常 join） }
+function TRuntimeBridge.DestroyNote: string;
+begin
+  Result := '';
+  if FLock = nil then
+  begin
+    Result := FDestroyNote;
+    Exit;
+  end;
+  FLock.Acquire;
+  try
+    Result := FDestroyNote;
+  finally
+    FLock.Release;
+  end;
+end;
 { B3a：解决待决 confirm（应答/取消/退出/销毁/换绑共用；无待决 no-op） }
 procedure TRuntimeBridge.ResolvePendingConfirm(AApproved: Boolean;
   const AFeedback: string);
 var
   Had: Boolean;
 begin
+  if FLock = nil then
+    Exit;
   FLock.Acquire;
   try
     Had := ConfirmResolve(FConfirm, AApproved, AFeedback);
@@ -1250,9 +1384,11 @@ end;
 { B3a：confirm 阻塞问询（turn 线程）。True = 主循环已应答；
   False = fail-closed 未应答（重入/未装配/退出/超时；调用方按拒绝收尾）。
   等待时不持 FLock（主循环应答需拿锁）；manual-reset 事件只由解决路径置位。
-  有界等待：WaitTimeout 切片（10ms 起指数退避至 100ms 帽）+ 120s 总超时
-  fail-closed；每片复查 Answered/Quit（防 Reset/解决竞态丢唤醒，Quit 先行
-  即使事件未置位亦放行）；无堆分配、零拷贝（栈上标量 + 锁守卫复用）。
+  有界等待显式化：WaitTimeout 切片（kConfirmSliceInitMs 起指数退避至
+  kConfirmSliceMaxMs 帽）+ kConfirmHardTimeoutMs 120s 硬超时 fail-closed
+  并记因 tbeConfirmTimeout（BridgeAwaitConfirm）；每片复查 Answered/Quit
+  （防 Reset/解决竞态丢唤醒，Quit 先行即使事件未置位亦放行）；无堆分配、
+  零拷贝（栈上标量 + 锁守卫复用）。
   二元取舍：codex 三档 approve/edit/deny、grok 全键盘三键超出既有
   TConfirmCallback 二元契约，取 y/n 二元（opencode 二元同构）。 }
 function TRuntimeBridge.AskConfirm(const AToolName, AReason: string;
@@ -1348,6 +1484,12 @@ end;
 function TRuntimeBridge.PollSnapshot(out Snap: TSessionSnapshot): Boolean;
 begin
   Result := False;
+  if FLock = nil then
+    Exit;
+  { P1 读写分离：无推新时无锁快返（原子 Version vs Seen），不持锁不阻塞 turn；
+    有推新才持短锁换出并标已读 }
+  if not SnapshotHasUpdate(FMirror) then
+    Exit(False);
   FLock.Acquire;
   try
     Result := SnapshotPoll(FMirror, Snap);

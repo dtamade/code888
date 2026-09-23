@@ -14,6 +14,7 @@ uses
   nextpas.core.thread.init,
   {$endif}
   nextpas.core.text.conv,
+  nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.bench,
   nextpas.core.time.base,
@@ -21,6 +22,8 @@ uses
   nextpas.core.fs,
   nextpas.core.process,
   nextpas.core.git,
+  nextpas.core.json,
+  nextpas.core.json.value,
   code888.protocol,
   code888.session,
   code888.config,
@@ -31,7 +34,9 @@ uses
   code888.runtime.compact,
   code888.workspace.git,
   code888.workspace.permission,
-  code888.server.rpc;
+  code888.server.rpc,
+  code888.tools.base,
+  code888.tools.search;
 
 var
   GFake: TLLMProvider;
@@ -39,6 +44,9 @@ var
   GRt: TRuntime;
   GRepo: IGitRepository;
   GRepoPath: string;
+  GGlobRoot: string;
+  GGlobDoc: IJsonDocument;
+  GGlobInput: TJsonValue;
   GSuite: IBenchSuite;
   GResults: IBenchResults;
 
@@ -288,6 +296,86 @@ begin
   ACtx.SetBytes(3 * 500 * 48);
 end;
 
+{ P1 钉子：Glob 10k 文件线性（fixture 10k 文件单次建仓：8999 不命中 +
+  1001 命中，计时内单次 GlobFiles；EmitLine 指数增长 + FsGlob 线性 walk；
+  复用全局根零重建。稀疏命中是刻意设计：core FsGlob 尾部为插入排序
+  O(n²)，10k 全命中每轮数秒（实测 gdb 钉在 SortStrings ACount=10000），
+  不宜作门测钉子——全命中排序线性化属 core 反哺任务，不在本轮文件范围；
+  本钉子钉住本仓层线性 walk（10k walk + 上限 1000 截断；1001 命中保证
+  走到截断分支）。 }
+procedure MakeGlobBenchRoot;
+var
+  I: Integer;
+  P: string;
+  Lines: nextpas.core.base.TStringArray;
+  Truncated: Boolean;
+begin
+  GGlobRoot := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_glob10k']);
+  nextpas.core.fs.RemoveAll(GGlobRoot);
+  nextpas.core.fs.MkdirAll(GGlobRoot);
+  for I := 1 to 8999 do
+  begin
+    P := nextpas.core.fs.PathJoin([GGlobRoot, 'file_' + IntToStr(I) + '.dat']);
+    nextpas.core.fs.WriteFileText(P, 'bench ' + IntToStr(I) + LineEnding);
+  end;
+  for I := 1 to 1001 do
+  begin
+    P := nextpas.core.fs.PathJoin([GGlobRoot, 'match_' + IntToStr(I) + '.txt']);
+    nextpas.core.fs.WriteFileText(P, 'bench ' + IntToStr(I) + LineEnding);
+  end;
+  { 功能门：1000 命中必须全可见（上限截断）；静默 0 行即 raise，
+    不让阈值钉住空转。 }
+  Lines := GlobFiles(GGlobRoot, '*.txt', '', 1000, Truncated);
+  if (Length(Lines) <> 1000) or (not Truncated) then
+    raise Exception.Create('glob bench: fixture verify failed');
+end;
+
+procedure BenchGlob10k(const ACtx: IBenchContext);
+var
+  Lines: nextpas.core.base.TStringArray;
+  Truncated: Boolean;
+begin
+  Lines := GlobFiles(GGlobRoot, '*.txt', '', 1000, Truncated);
+  BenchBlackBoxInt64(Length(Lines));
+  ACtx.SetBytes(10000 * 16);
+end;
+
+{ P1 钉子：JoinLines 10k 行线性（JoinLines 为 tools.search 实现私函数，无
+  公开直测口径——经其公开调用方 ToolGlob 驱动（10k 文件 walk + 1000 行
+  JoinLines 公开上限满宽 + 截断标记）；输入 JSON 一次解析复用，计时内
+  单次 ToolGlob；真 10k 宽直测需把 JoinLines 导出到接口（后续 src 任务，
+  不在本轮范围）。 }
+procedure MakeJoinLinesFixture;
+var
+  Ctx: TToolContext;
+  Res: TToolResult;
+begin
+  if not TryJsonParse('{"pattern":"*.txt","max_results":1000}', GGlobDoc) then
+    raise Exception.Create('joinlines bench: input parse failed');
+  GGlobInput := GGlobDoc.Root;
+  { 功能门：ToolGlob 必须经 JoinLines 产出千行级文本；失败即 raise，
+    不让阈值钉住空转（JoinLines 私有，由此公开调用方覆盖）。 }
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := GGlobRoot;
+  if not ToolGlob(Ctx, GGlobInput, Res) then
+    raise Exception.Create('joinlines bench: ToolGlob failed');
+  if (not Res.Ok) or (Length(Res.Text) < 10000) then
+    raise Exception.Create('joinlines bench: fixture verify failed');
+end;
+
+procedure BenchJoinLines10k(const ACtx: IBenchContext);
+var
+  Ctx: TToolContext;
+  Res: TToolResult;
+  Ok: Boolean;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := GGlobRoot;
+  Ok := ToolGlob(Ctx, GGlobInput, Res);
+  BenchBlackBoxInt64(Length(Res.Text) + Ord(Ok) + Ord(Res.Ok));
+  ACtx.SetBytes(10000 * 16);
+end;
+
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
   缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
 function BenchMinDuration: TDuration;
@@ -307,6 +395,8 @@ begin
   GSess := nil;
   GRt := TRuntime.Create;
   MakeGitBenchRepo;
+  MakeGlobBenchRoot;
+  MakeJoinLinesFixture;
   try
     GSuite := TBenchSuite.Create('phase1');
     GSuite
@@ -323,7 +413,9 @@ begin
       .Add('config.Reload.3layer', @BenchConfigReload)
       .Add('server.JsonRpc.roundtrip', @BenchServerJsonRpc)
       .Add('runtime.Steer.submit-drain', @BenchSteerSubmitDrain)
-      .Add('runtime.Compact.prune-plan', @BenchCompactPrunePlan);
+      .Add('runtime.Compact.prune-plan', @BenchCompactPrunePlan)
+      .Add('tools.Glob.10k-files', @BenchGlob10k)
+      .Add('tools.JoinLines.10k', @BenchJoinLines10k);
     GResults := GSuite.Run;
     GResults := nil;
   finally
@@ -333,6 +425,10 @@ begin
     GRepo := nil;
     if GRepoPath <> '' then
       nextpas.core.fs.RemoveAll(GRepoPath);
+    if GGlobRoot <> '' then
+      nextpas.core.fs.RemoveAll(GGlobRoot);
+    GGlobInput := Default(TJsonValue);
+    GGlobDoc := nil;
     ClearProviderRegistry;
   end;
 end.

@@ -17,6 +17,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.text.builder,
   code888.version,
   code888.tui.tree,
   code888.tui.scrollback.model,
@@ -172,19 +173,40 @@ end;
 procedure SessionExportAppendBlockLines(var AText: AnsiString;
   const ABlock: TScrollbackBlock);
 var
+  B: IStringBuilder;
+  LI: Integer;
+begin
+  { 单次调用线性：经 Builder 一次装配，避免逐行 Result += O(n2) }
+  B := MakeStringBuilder(8192);
+  if AText <> '' then
+    B.AppendStr(AText);
+  for LI := 0 to System.Length(ABlock.Lines) - 1 do
+  begin
+    if B.Len > 0 then
+      B.AppendChar(#10);
+    B.AppendStr(ABlock.Lines[LI].Chars);
+  end;
+  AText := B.ToString;
+end;
+
+{ 块行流式追加（Copy/Markdown 共用；空 Builder 首行无分隔，与旧语义一致） }
+procedure AppendBlockLinesToBuilder(AB: IStringBuilder;
+  const ABlock: TScrollbackBlock);
+var
   LI: Integer;
 begin
   for LI := 0 to System.Length(ABlock.Lines) - 1 do
   begin
-    if AText <> '' then
-      AText := AText + #10;
-    AText := AText + ABlock.Lines[LI].Chars;
+    if AB.Len > 0 then
+      AB.AppendChar(#10);
+    AB.AppendStr(ABlock.Lines[LI].Chars);
   end;
 end;
 
 function SessionExportCopyPayload(const ATree: TResponseTree;
   AModel: TScrollbackModel; ARoot: Integer): AnsiString;
 var
+  B: IStringBuilder;
   LSub: Integer;
   LNodes: array of Integer;
   LI, LK: Integer;
@@ -192,17 +214,20 @@ begin
   Result := '';
   if ARoot < 0 then
     Exit;
+  B := MakeStringBuilder(8192);
   System.SetLength(LNodes, ATree.NodeCount);
   LSub := ATree.SubtreeOf(ARoot, LNodes);
   for LI := 0 to LSub - 1 do
     for LK := ATree.Nodes[LNodes[LI]].BlockFirst to
       ATree.Nodes[LNodes[LI]].BlockLast do
-      SessionExportAppendBlockLines(Result, AModel.BlockAt(LK));
+      AppendBlockLinesToBuilder(B, AModel.BlockAt(LK));
+  Result := B.ToString;
 end;
 
 function SessionExportMarkdownPayload(const ATree: TResponseTree;
   AModel: TScrollbackModel; ARoot: Integer): AnsiString;
 var
+  B: IStringBuilder;
   LNodes: array of Integer;
   LSub, LI, LK: Integer;
   LBlock: TScrollbackBlock;
@@ -212,6 +237,8 @@ begin
   Result := '';
   if ARoot < 0 then
     Exit;
+  { Builder 流式装配 8192 预分配；分隔/围栏顺序与旧内联逐字节一致 }
+  B := MakeStringBuilder(8192);
   System.SetLength(LNodes, ATree.NodeCount);
   LSub := ATree.SubtreeOf(ARoot, LNodes);
   LOpen := False;
@@ -223,10 +250,10 @@ begin
       case LBlock.Kind of
         sbUser:
           begin
-            if Result <> '' then
-              Result := Result + #10#10;
-            Result := Result + '# 对话';
-            SessionExportAppendBlockLines(Result, LBlock);
+            if B.Len > 0 then
+              B.AppendStr(#10#10);
+            B.AppendStr('# 对话');
+            AppendBlockLinesToBuilder(B, LBlock);
           end;
         sbToolCall:
           begin
@@ -234,20 +261,20 @@ begin
               在 Title、结果块配对名在 ToolName（D5）；未知工具落空围栏，
               不写假标记。输出标记恒可被 DetectFenceLanguage 回认
               （shell/diff/json/yaml/pascal/python）。 }
-            if Result <> '' then
-              Result := Result + #10#10;
+            if B.Len > 0 then
+              B.AppendStr(#10#10);
             LTool := LBlock.ToolName;
             if LTool = '' then
               LTool := LBlock.Title;
-            Result := Result + '```' + LangName(DetectLanguageByTool(LTool, ''));
+            B.AppendStr('```' + LangName(DetectLanguageByTool(LTool, '')));
             LOpen := True;
           end;
         sbToolResult:
           begin
-            SessionExportAppendBlockLines(Result, LBlock);
+            AppendBlockLinesToBuilder(B, LBlock);
             if LOpen then
             begin
-              Result := Result + #10 + '```';
+              B.AppendStr(#10 + '```');
               LOpen := False;
             end;
           end;
@@ -255,18 +282,19 @@ begin
           begin
             if LBlock.IsThink or (LBlock.Title = 'thinking') then
             begin
-              if Result <> '' then
-                Result := Result + #10#10;
-              Result := Result + '### 思考';
+              if B.Len > 0 then
+                B.AppendStr(#10#10);
+              B.AppendStr('### 思考');
             end
-            else if Result <> '' then
-              Result := Result + #10;
-            SessionExportAppendBlockLines(Result, LBlock);
+            else if B.Len > 0 then
+              B.AppendChar(#10);
+            AppendBlockLinesToBuilder(B, LBlock);
           end;
       end;
     end;
   if LOpen then
-    Result := Result + #10 + '```';
+    B.AppendStr(#10 + '```');
+  Result := B.ToString;
 end;
 
 function SessionExportActCount(const ATree: TResponseTree;
@@ -518,14 +546,24 @@ end;
 function SessionExportModalActionText(ASel, ACount: Integer;
   const ANames: array of string): string;
 var
+  B: IStringBuilder;
   LK: Integer;
 begin
-  Result := '';
+  B := MakeStringBuilder(8192);
   for LK := 0 to ACount - 1 do
     if ASel = LK then
-      Result := Result + '[' + ANames[LK] + '] '
+    begin
+      B.AppendChar('[');
+      B.AppendStr(ANames[LK]);
+      B.AppendStr('] ');
+    end
     else
-      Result := Result + ' ' + ANames[LK] + ' ';
+    begin
+      B.AppendChar(' ');
+      B.AppendStr(ANames[LK]);
+      B.AppendStr(' ');
+    end;
+  Result := B.ToString;
 end;
 
 function SessionExportSearchRowTexts(const ATree: TResponseTree;

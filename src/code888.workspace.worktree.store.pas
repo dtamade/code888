@@ -41,6 +41,7 @@ interface
 uses
   nextpas.core.atomic,
   nextpas.core.base,
+  nextpas.core.bytes.ops,
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.json,
@@ -61,6 +62,19 @@ const
   WORKTREE_LOG_LOCK_MAX_RETRIES = 3;
   { P2-5 日志锁重试退避基数（ms）：第 Attempt 次失败后休眠 BaseMs shl Attempt }
   WORKTREE_LOG_LOCK_RETRY_BASE_MS = 2;
+
+  { P0-G5 meta 跨进程锁 + 版本 CAS：SetMeta 内核 flock 阻塞等待 + 预算内退避重试
+    覆盖瞬时失败，锁内仅读-改-写（WriteAtomic），日志延迟到释锁后；LogEvent 仍走
+    独立 log 锁 + 有限重试。
+    meta_version 旧文件缺省 0 兼容读，每次 SetMeta +1 并记 DEBUG（META_CAS）；
+    损坏重建记 DEBUG（META_PARSE_EX）。保留字，SetMeta 直写该键会被 guard 拒绝。 }
+  WORKTREE_META_VERSION_KEY = 'meta_version';
+  WORKTREE_META_LOCK_NAME = 'worktrees.meta.lock';
+  { P0-G5 meta 锁阻塞总预算（ms）：内核 flock(LOCK_EX) 本身阻塞排队，用户态循环
+    仅覆盖 EINTR 等瞬时失败；预算耗尽才记 WARN（META_LOCK_EX）返回，不抛异常 }
+  WORKTREE_META_LOCK_MAX_WAIT_MS = 30000;
+  { P0-G5 meta 锁退避封顶（ms）：指数退避 Delay=Base*2^n，封顶此值，免长尾饥饿 }
+  WORKTREE_META_LOCK_RETRY_CAP_MS = 100;
 
 type
   { worktree 种类（对标 grok WorktreeKind） }
@@ -437,7 +451,7 @@ begin
       MkdirAll(Dir, PermDirDefault);
     Json := BuildJson(AEntries);
     { S25 原子化：WriteAtomic 写临时文件 + rename，防半写 }
-    Data := StringToUTF8Bytes(Json);
+    Data := StringToBytes(Json);
     WriteAtomic(FStorePath, Data, PermDefault);
     Result := True;
   except
@@ -755,23 +769,47 @@ begin
   end;
 end;
 
-{ S15 meta KV：轻量键值持久化到 .code888/worktrees.meta.json }
+{ S15 meta KV：轻量键值持久化到 .code888/worktrees.meta.json
+  P0-G5：meta_version 保留字段，旧文件缺省 0 兼容读（GetMeta('meta_version') → '0'）。 }
 function TWorktreeStore.GetMeta(const AKey: string): string;
 var
   MetaPath, Json: string;
   Doc: IJsonDocument;
   Root, V: TJsonValue;
+  Ver: Int64;
 begin
   Result := '';
   MetaPath := PathJoin([FRepoRoot, '.code888', 'worktrees.meta.json']);
   if not Exists(MetaPath) then
+  begin
+    if AKey = WORKTREE_META_VERSION_KEY then
+      Result := '0';
     Exit;
+  end;
   try
     Json := ReadFileText(MetaPath);
     if not TryJsonParse(Json, Doc) then
       Exit;
     Root := Doc.Root;
     if not Root.IsValid then
+      Exit;
+    if AKey = WORKTREE_META_VERSION_KEY then
+    begin
+      if not Root.IsObject then
+        Exit;
+      V := Root.ObjectGet(WORKTREE_META_VERSION_KEY);
+      if not V.IsValid then
+        Result := '0'
+      else
+      begin
+        Ver := V.AsInt;
+        if Ver < 0 then
+          Ver := 0;
+        Result := nextpas.core.text.conv.IntToStr(Ver);
+      end;
+      Exit;
+    end;
+    if not Root.IsObject then
       Exit;
     V := Root.ObjectGet(AKey);
     if V.IsValid then
@@ -781,57 +819,176 @@ begin
   end;
 end;
 
+{ P0-G5 SetMeta 跨进程锁 + 版本 CAS（阻塞等待 + 临界区最小化）：
+  获取语义：OpenLocked 即 flock(LOCK_EX)，内核阻塞排队；用户态循环仅对 EINTR 等
+    瞬时失败做指数退避重试（总预算 WORKTREE_META_LOCK_MAX_WAIT_MS），不再 3 次
+    重试后丢更新。锁路径被目录占用属永久失败，直接 fast-fail，免空耗预算。
+  临界区最小：锁内仅 ReadFileText + 内存构建新 JSON + WriteAtomic（读-改-写原子性
+    所必需）；LogEvent（自带 log 锁 + 文件 append）一律延迟到释锁后补记，免嵌套
+    锁放大临界区、加剧多进程排队。 }
 procedure TWorktreeStore.SetMeta(const AKey: string; const AValue: string);
 var
-  MetaPath, Dir, Json: string;
+  MetaPath, Dir, LockPath, Json, Detail: string;
   Doc: IJsonDocument;
-  Root: TJsonValue;
+  Root, V: TJsonValue;
   Bldr: IJsonBuilder;
+  LockFile: IFile;
   N, I: UInt32;
   ExistingKey: string;
   Sv: TStringView;
+  OldVer, NewVer: Int64;
+  Corrupt: Boolean;
+  Wrote: Boolean;
+  ParseNote, SaveErr: string;
+  StartMs, WaitedMs, DelayMs: UInt64;
 begin
+  { 保留字段守卫：版本由 CAS 递增维护，不接受外部直写 }
+  if AKey = WORKTREE_META_VERSION_KEY then
+  begin
+    LogEvent('DEBUG', 'META_VERSION_GUARD', '', 'reserved key write ignored');
+    Exit;
+  end;
   MetaPath := PathJoin([FRepoRoot, '.code888', 'worktrees.meta.json']);
   Dir := PathJoin([FRepoRoot, '.code888']);
-  if not DirectoryExists(Dir) then
-    MkdirAll(Dir, PermDirDefault);
-  { 读现有 meta，保留其他 key }
-  Bldr := JsonBuilder(256);
-  Bldr.BeginObject;
-  if Exists(MetaPath) then
+  try
+    if not DirectoryExists(Dir) then
+      MkdirAll(Dir, PermDirDefault);
+  except
+    on E: Exception do
+    begin
+      LogEvent('WARN', 'META_SAVE_EX', '', 'meta mkdir failed: ' + E.Message);
+      Exit;
+    end;
+  end;
+  { 阻塞等待获取跨进程排他锁；复用日志退避基数做指数退避起点 }
+  LockPath := PathJoin([Dir, WORKTREE_META_LOCK_NAME]);
+  LockFile := nil;
+  StartMs := GetTickCount64;
+  DelayMs := UInt64(WORKTREE_LOG_LOCK_RETRY_BASE_MS);
+  while LockFile = nil do
   begin
     try
-      Json := ReadFileText(MetaPath);
-      if TryJsonParse(Json, Doc) then
+      LockFile := OpenLocked(LockPath, [fmRead, fmWrite, fmCreate], flkExclusive);
+    except
+      LockFile := nil;
+    end;
+    if LockFile <> nil then
+      Break;
+    { 永久失败 fast-fail：目录永远无法 flock，等待无意义 }
+    if DirectoryExists(LockPath) then
+    begin
+      LogEvent('WARN', 'META_LOCK_EX', '', 'meta lock not lockable, drop key=' + AKey);
+      Exit;
+    end;
+    WaitedMs := GetTickCount64 - StartMs;
+    if WaitedMs >= UInt64(WORKTREE_META_LOCK_MAX_WAIT_MS) then
+    begin
+      LogEvent('WARN', 'META_LOCK_EX', '', 'meta lock busy, drop key=' + AKey +
+        ' waited_ms=' + nextpas.core.text.conv.IntToStr(Int64(WaitedMs)));
+      Exit;
+    end;
+    MsSleep(DelayMs);
+    if DelayMs < UInt64(WORKTREE_META_LOCK_RETRY_CAP_MS) then
+      DelayMs := DelayMs * 2;
+  end;
+  try
+    try
+      OldVer := 0;
+      Corrupt := False;
+      Wrote := False;
+      ParseNote := '';
+      SaveErr := '';
+      Bldr := JsonBuilder(256);
+      Bldr.BeginObject;
+      if Exists(MetaPath) then
       begin
-        Root := Doc.Root;
-        if Root.IsValid and Root.IsObject then
-        begin
-          N := Root.ObjectLen;
-          for I := 0 to N - 1 do
+        try
+          Json := ReadFileText(MetaPath);
+          if TryJsonParse(Json, Doc) then
           begin
-            Sv := Root.ObjectKeyAt(I);
-            ExistingKey := Sv.ToString;
-            if ExistingKey <> AKey then
+            Root := Doc.Root;
+            if Root.IsValid and Root.IsObject then
             begin
-              Bldr.Key(ExistingKey);
-              Bldr.Str(Root.ObjectGet(ExistingKey).AsStr.ToString);
+              V := Root.ObjectGet(WORKTREE_META_VERSION_KEY);
+              if V.IsValid then
+                OldVer := V.AsInt;
+              if OldVer < 0 then
+                OldVer := 0;
+              { 单遍索引拷贝（ObjectValueAt），免每键 ObjectGet 二次查找 O(n²)；
+                零拷贝：Sv 视图单次 ToString，值单次 AsStr 拷贝 }
+              N := Root.ObjectLen;
+              for I := 0 to N - 1 do
+              begin
+                Sv := Root.ObjectKeyAt(I);
+                ExistingKey := Sv.ToString;
+                if (ExistingKey <> AKey) and (ExistingKey <> WORKTREE_META_VERSION_KEY) then
+                begin
+                  Bldr.Key(ExistingKey);
+                  Bldr.Str(Root.ObjectValueAt(I).AsStr.ToString);
+                end;
+              end;
+            end
+            else
+            begin
+              { 损坏重建只记笔记，释锁后补记，不在临界区做 log 文件 IO }
+              Corrupt := True;
+              ParseNote := 'meta parse failed (will be rebuilt): bad root';
             end;
+          end
+          else
+          begin
+            Corrupt := True;
+            ParseNote := 'meta parse failed (will be rebuilt)';
+          end;
+        except
+          on E: Exception do
+          begin
+            { 损坏重建记 DEBUG：丢弃半构造 builder，版本归 0 重建 }
+            Corrupt := True;
+            OldVer := 0;
+            Bldr := JsonBuilder(256);
+            Bldr.BeginObject;
+            ParseNote := 'meta parse failed (will be rebuilt): ' + E.Message;
           end;
         end;
       end;
+      if Corrupt then
+        OldVer := 0;
+      if OldVer >= High(Int64) then
+        NewVer := OldVer
+      else
+        NewVer := OldVer + 1;
+      Bldr.Key(AKey);
+      Bldr.Str(AValue);
+      Bldr.Key(WORKTREE_META_VERSION_KEY);
+      Bldr.Int(NewVer);
+      Bldr.EndObject;
+      { 临界区内仅此一次落盘：读-改-写原子性所必需（半写不可见 + 跨进程互斥） }
+      WriteAtomic(MetaPath, StringToBytes(Bldr.ToString), PermDefault);
+      Wrote := True;
+      Detail := 'key=' + AKey + ' old_ver=' +
+        nextpas.core.text.conv.IntToStr(OldVer) + ' new_ver=' +
+        nextpas.core.text.conv.IntToStr(NewVer);
+      if Corrupt then
+        Detail := Detail + ' rebuilt=1';
     except
       on E: Exception do
-        { S35 损坏的 meta 文件忽略（重建），但记 DEBUG 便于排查 }
-        LogEvent('DEBUG', 'META_PARSE_EX', '',
-          'meta parse failed (will be rebuilt): ' + E.Message);
+      begin
+        Wrote := False;
+        SaveErr := E.Message;
+      end;
     end;
+  finally
+    { 先释放跨进程锁，再做可观测 IO：临界区不再含嵌套 log 锁 + 文件 append }
+    LockFile := nil;
   end;
-  Bldr.Key(AKey);
-  Bldr.Str(AValue);
-  Bldr.EndObject;
-  { S25 原子化：meta 也用 WriteAtomic }
-  WriteAtomic(MetaPath, StringToUTF8Bytes(Bldr.ToString), PermDefault);
+  { 临界区外补记：META_PARSE_EX / META_CAS / META_SAVE_EX }
+  if ParseNote <> '' then
+    LogEvent('DEBUG', 'META_PARSE_EX', '', ParseNote);
+  if Wrote then
+    LogEvent('DEBUG', 'META_CAS', '', Detail)
+  else
+    LogEvent('WARN', 'META_SAVE_EX', '', 'meta save failed: ' + SaveErr);
 end;
 
 end.

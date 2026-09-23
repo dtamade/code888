@@ -30,6 +30,9 @@ type IWorktreeRegistry = interface ... // List/Find/GC/GCEx/MaybeAutoGc/RefreshO
 5. **meta 缺键**：`GetMeta` 缺键/坏文件 → `''`，不抛异常。
 6. **失败语义**：`Load`/`Save` 异常 → 记 WARN 日志 + False（S35：caller 看返回值，不吞无声）。
 7. **GC 安全**：`Touch` miss → False；liveness 判定由调用方经 `worktree.util` 扫描（空扫描 False 熔断见 util CONTRACT §4）。
+8. **meta_version 兼容与迁移**：`GetMeta(meta_version)` 无文件/无键/非法（含负数钳 0）→ `'0'`（旧档缺省 0 兼容读）；首个 `SetMeta` 在锁内读旧版 OldVer（缺省/损坏按 0）→ NewVer=OldVer+1 落盘，损坏重建 OldVer 归 0 并记 DEBUG（META_PARSE_EX）。
+9. **SetMeta 原子 CAS**：`SetMeta` 持 `WORKTREE_META_LOCK_NAME` OpenLocked 排他锁（内核 flock 阻塞排队，用户态仅对瞬时失败指数退避重试，总预算 `WORKTREE_META_LOCK_MAX_WAIT_MS`），锁内仅读-改-写 + `WriteAtomic` 落盘（META_CAS/META_PARSE_EX 日志释锁后补记，不放大临界区）；并发 `SetMeta` 互斥序列化、零丢更新；每次版本 +1 并记 DEBUG（META_CAS，含 key/old_ver/new_ver/rebuilt）；预算耗尽/锁不可用才记 WARN（META_LOCK_EX，含 waited_ms），mkdir/save 异常记 WARN（META_SAVE_EX），均不抛异常。
+10. **版本保留字**：`WORKTREE_META_VERSION_KEY` 只由 CAS 递增维护；`SetMeta` 外部直写该键一律拒绝（记 DEBUG META_VERSION_GUARD，不落盘），调用方不得依赖直写生效。
 
 ## 4. 编解码契约
 
