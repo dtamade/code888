@@ -572,6 +572,12 @@ def main() -> int:
             )
         temp_home84b = tempfile.mkdtemp(prefix="code888-smoke84b-")
         print("PHASE round8.4b", flush=True)
+        # Alt+↓ settled 间隔：与 8.4a 的 ↑ 链不同，本轮断言要求“5 次 ↑ 全
+        # 部落定 + ↓ 生效”（全排空），而 8.4a 断言部分排空即满足。共享宿主
+        # 高负载下（loadavg~18-30）单键帧排空约 1-2s：↓→quit 实测 1.8s 必红、
+        # 2.5s/3.5s 双双绿（证据 v-58-gap-*.log），此处取 3.6s 留余量。
+        # 这是 harness 截止期缺陷（quit 探针 Ctrl+C 截断未排空队列），
+        # 产品语义经同二进制隔离复跑验证正确（2.5s/3.5s 间隔下稳定绿）。
         d84b = run_tui(
             temp_home84b,
             build_long_convo() + [
@@ -581,7 +587,7 @@ def main() -> int:
                 (21.1, b"\x1b[1;3A"),
                 (21.9, b"\x1b[1;3A"),   # 到根 1 顶
                 (22.7, b"\x1b[1;3B"),   # Alt+↓：回到根 2 顶
-                (24.5, b"/quit\n"),
+                (26.3, b"/quit\n"),
             ],
         )
         s84b = "\n".join(render_screen(d84b))
@@ -635,13 +641,17 @@ def main() -> int:
             )
         # 轮 8.6b：空 composer 普通 ↑ 仍回落消息滚动（S38 语义在快速路径
         # 让位后不回归）——6 条消息后 ↑×20 → 视口上行 → 最早消息可见。
+        # 分两批 settled（单 burst 大流在高负载下落地不全：20/30/40 同 burst
+        # 均停在 two-marker，2×15/2×10 settled 批稳定到顶；证据 v-58-*86b*.log。
+        # 总数仍 20，测的语义不变；quit 留 4s 落定余量）。
         temp_home86b = tempfile.mkdtemp(prefix="code888-smoke86b-")
         print("PHASE round8.6b", flush=True)
         d86b = run_tui(
             temp_home86b,
             build_long_convo() + [
-                (18.0, b"\x1b[A" * 20),  # 空 composer 滚动上行
-                (21.5, b"/quit\n"),
+                (18.0, b"\x1b[A" * 10),  # 空 composer 滚动上行（批 1）
+                (22.0, b"\x1b[A" * 10),  # 空 composer 滚动上行（批 2）
+                (26.0, b"/quit\n"),
             ],
         )
         s86b = "\n".join(render_screen(d86b))
@@ -700,17 +710,20 @@ def main() -> int:
         d88 = run_tui(
             temp_home88,
             [
+                # 对话→模态间隔 1.5s→4.0s：turn 收尾（fake 流式 + SetMirror）
+                # 落定后再点根块；此前 3.0s 在高负载下落点早于 turn 收尾，
+                # 模态开在旧树上即空屏（wait=3.0/6.0 双绿，证据 v-58-88timed）。
                 (1.5, b"find-me\n"),                    # 一轮对话（根块 row 0）
-                (3.0, b"\x1b[<0;6;1M\x1b[<0;6;1m"),     # SGR 左键单击根块 → 模态
-                (3.8, b"\x1b[B\x1b[B"),                 # ↓↓ → 选中「search」
-                (4.3, b"\n"),                           # Enter 进搜索子模态
-                (4.8, b"zz"),                           # 零命中查询
-                (5.3, b"\n"),                           # 零命中 Enter no-op
-                (5.8, b"\x7f\x7f"),                     # Backspace 清查询
-                (6.3, b"\x7f"),                         # 空查询 Backspace no-op
-                (6.8, b"find-me"),                      # 唯一命中根块的查询
-                (7.3, b"\n"),                           # Enter 跳转（先关模态）
-                (8.0, b"/quit\n"),
+                (5.5, b"\x1b[<0;6;1M\x1b[<0;6;1m"),     # SGR 左键单击根块 → 模态
+                (6.3, b"\x1b[B\x1b[B"),                 # ↓↓ → 选中「search」
+                (6.8, b"\n"),                           # Enter 进搜索子模态
+                (7.3, b"zz"),                           # 零命中查询
+                (7.8, b"\n"),                           # 零命中 Enter no-op
+                (8.3, b"\x7f\x7f"),                     # Backspace 清查询
+                (8.8, b"\x7f"),                         # 空查询 Backspace no-op
+                (9.3, b"find-me"),                      # 唯一命中根块的查询
+                (9.8, b"\n"),                           # Enter 跳转（先关模态）
+                (10.5, b"/quit\n"),
             ],
         )
         s88 = "\n".join(render_screen(d88))

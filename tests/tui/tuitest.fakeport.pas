@@ -27,6 +27,10 @@ type
     FakeConfirmPending: Boolean;
     FakeConfirmTool: string;
     FakeConfirmReason: string;
+    { 换绑同步缝测试注入：置位后 PollSnapshot 取一次预置快照
+      （模拟桥 NewBound→SetMirror；默认关闭，既有行为不变） }
+    PreloadedSnap: TSessionSnapshot;
+    ServePreloaded: Boolean;
     { t01 只读仓储桩：同步返回预置值，供 Fake 注入断言 }
     RepoDiscoverCalls: array of string;
     DiffQueryRoots: array of string;
@@ -106,6 +110,13 @@ end;
 
 function TFakeRuntimePort.PollSnapshot(out Snap: TSessionSnapshot): Boolean;
 begin
+  if ServePreloaded then
+  begin
+    ServePreloaded := False;
+    Snap := PreloadedSnap;
+    PreloadedSnap := Default(TSessionSnapshot);
+    Exit(True);
+  end;
   Snap := Default(TSessionSnapshot);
   Result := False;
 end;

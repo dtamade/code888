@@ -34,6 +34,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.tui.event,
   nextpas.core.tui.style,
   tuitest.fakeport;
 
@@ -1525,6 +1526,19 @@ begin
   Result := -1;
 end;
 
+{ S24/K94 换绑同步缝探针：经真 loop 事件链直驱（cracker 仅开 HandleEvent
+  可见性，不重实现分派逻辑） }
+type
+  TLoopEventCracker = class(TuiAppLoop)
+  public
+    procedure FireEvent(const Ev: TEvent);
+  end;
+
+procedure TLoopEventCracker.FireEvent(const Ev: TEvent);
+begin
+  inherited HandleEvent(Ev);
+end;
+
 function TTestFoldPort.TakeFoldIds: TuiFoldIdArray;
 begin
   Inc(TakeCalls);
@@ -1905,6 +1919,55 @@ begin
   end;
 end;
 
+{ S24/K94：换绑同步缝——resume/new 效果后免 tick 即见快照。
+  经真 TuiAppLoop 事件链（按键→ApplyEvent→EffectToPort→桥→PumpSnapshot），
+  全程未调用 OnTick；无同步缝时状态仍为旧值（红），有即绿。 }
+procedure TestResumeSwitchSyncPull;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRuntimePort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  Cmd: string;
+  I: Integer;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  FillLoopSnapWithMsg(Snap, 's1');
+  Fake.PreloadedSnap := Snap;
+  Fake.ServePreloaded := True;
+  Snap := Default(TSessionSnapshot);
+  { 具名接口经 GetInterface 直写：`as` 临时终结在过程尾、落在释放之后
+    即悬垂（-gh 门测钉，既有教训）。对象所有权随 Lp.FBridge，勿显式 Free。 }
+  CheckTrue(Fake.GetInterface(IRuntimePort, RunIf), 'run port QI');
+  Lp := TLoopEventCracker.Create(Sess, RunIf, Th);
+  RunIf := nil;
+  try
+    Cmd := '/resume s1';
+    for I := 1 to System.Length(Cmd) do
+      Lp.FireEvent(KeyCharEvent(Ord(Cmd[I]), []));
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckEqual(Int64(1), Int64(System.Length(Fake.ResumeCalls)),
+      'resume dispatched');
+    CheckEqual('s1', Fake.ResumeCalls[0], 'resume id carried');
+    CheckEqual('s1', Sess.State.Status.SessionId, 'history synced pre-tick');
+    { 同缝 new：空快照即清屏，同样免 tick 即见新 id }
+    Fake.PreloadedSnap := Default(TSessionSnapshot);
+    Fake.ServePreloaded := True;
+    Cmd := '/new';
+    for I := 1 to System.Length(Cmd) do
+      Lp.FireEvent(KeyCharEvent(Ord(Cmd[I]), []));
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckEqual('', Sess.State.Status.SessionId, 'new session synced pre-tick');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -1946,6 +2009,7 @@ begin
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
   T.Test('loop services state pump snapshot+aux (t13a K67)', @TestLoopServicesStatePumpSnapshotAux);
+  T.Test('resume switch sync pull (S24/K94)', @TestResumeSwitchSyncPull);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

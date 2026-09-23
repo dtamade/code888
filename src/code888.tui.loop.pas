@@ -40,6 +40,10 @@ type
     FFold: TLoopFoldSync;
     FPump: TLoopStatePump;
     function EffectToPort(const E: TTuiEffect): Boolean;
+    { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
+      此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
+      不再等双闲 2000ms tick；无推新即无操作。 }
+    procedure PullSwitchSnapshot;
   protected
     procedure OnInit; override;
     procedure Render(var Frame: TFrame); override;
@@ -160,8 +164,16 @@ begin
   case E.Kind of
     efRunRequest: FBridge.RunRequest(E.Payload);
     efCancelRun: FBridge.CancelRun;
-    efResumeSession: FBridge.ResumeSession(E.Payload);
-    efNewSession: FBridge.NewSession;
+    efResumeSession:
+      begin
+        FBridge.ResumeSession(E.Payload);
+        PullSwitchSnapshot;
+      end;
+    efNewSession:
+      begin
+        FBridge.NewSession;
+        PullSwitchSnapshot;
+      end;
     efContinueRun: FBridge.ContinueRun;
     efListSessions:
       begin
@@ -185,6 +197,21 @@ begin
     else Exit;
   end;
   Result := True;
+end;
+
+procedure TuiAppLoop.PullSwitchSnapshot;
+var
+  LSnapPort: ISnapshotPort;
+  LWork: IWorkspacePort;
+  LFoldPort: IFoldPort;
+begin
+  if FBridge = nil then
+    Exit;
+  LSnapPort := FBridge as ISnapshotPort;
+  LWork := FBridge as IWorkspacePort;
+  LFoldPort := FBridge as IFoldPort;
+  FPump.PumpSnapshot(FSession, LSnapPort, LWork, ElapsedMs / 1000.0,
+    FFold, LFoldPort, FBridge.SessionHome, FBridge.SessionRoot);
 end;
 
 procedure TuiAppLoop.HandleEvent(const Ev: TEvent);
