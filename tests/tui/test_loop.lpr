@@ -1962,6 +1962,15 @@ begin
       Lp.FireEvent(KeyCharEvent(Ord(Cmd[I]), []));
     Lp.FireEvent(KeyCodeEvent(kcEnter, []));
     CheckEqual('', Sess.State.Status.SessionId, 'new session synced pre-tick');
+    { 无推新即无操作：桥无新快照时换绑效果不改画面、不崩 }
+    Cmd := '/resume s9';
+    for I := 1 to System.Length(Cmd) do
+      Lp.FireEvent(KeyCharEvent(Ord(Cmd[I]), []));
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckEqual(Int64(2), Int64(System.Length(Fake.ResumeCalls)),
+      'second resume dispatched');
+    CheckEqual('s9', Fake.ResumeCalls[1], 'second resume id carried');
+    CheckEqual('', Sess.State.Status.SessionId, 'no update keeps session');
   finally
     Lp.Free;
     Sess.Free;

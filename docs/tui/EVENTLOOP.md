@@ -23,6 +23,11 @@ core TApp.Run ──► DoPollEvent(evKey/evMouse/…)  ──► TuiSession.App
                                                          每 delta → 镜像更新
 ```
 
+> S24/K94 换绑同步缝：`efResumeSession`/`efNewSession` 经桥换绑后，
+> `EffectToPort` 即经与 OnTick 同一 `PumpSnapshot` 缝同步换装（下帧
+> Render 即见，不等双闲 tick）；无推新即无操作。实现见
+> `code888.tui.loop`，门测 `TestResumeSwitchSyncPull`。
+
 ## 2. 三仓对照（强制）
 
 | 项 | codex | grok-build | opencode | 我们（采纳） |
