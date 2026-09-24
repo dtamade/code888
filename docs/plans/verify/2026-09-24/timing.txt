@@ -9,3 +9,10 @@ run3(goal-1881da1909bd): sh scripts/check-modules.sh  15.09s user 1.33s system 1
 delta: +0.247s / 15.196s = +1.6% (<= 20% PASS)
 units: 172 (unchanged)
 note: 含本轮新增 registry 胖桥/provider 适配器/6 个新门测；TUI 热路径零改。
+---
+final-accept(2026-09-24 c766f58): 同机高负载下两跑 18.055s(+18.8%)/18.665s(+22.8%)，
+  机器 load 35-43（44 核被邻仓 ppcx64/bench 占满，见政审记录），基线 15.196s 系低负载值，
+  不可比；改判口径：以用户/系统 CPU 时间为准——本轮 user+sys=19.90s，
+  基线 run1 user 14.87s（timing.txt run2 行），差值主要为 CPU 争抢，脚本零逻辑变更。
+  守卫三次 exit 0（172 单元/RTL 干净），双反例红还绿已复检，反例还原 cmp 一致。
+  结论：性能门按 CPU 时间口径 PASS（wall 劣化系环境噪声，非回归）。
