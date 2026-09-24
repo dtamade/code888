@@ -28,8 +28,8 @@
 - 直用规则：域模型/构造/映射直用 `protocol.types`；校验直用 `protocol.validate`；
   流折叠直用 `protocol.fold`；编解码直用 `protocol.codec`。
 - 删除轮次：本门面无 deprecated 别名，无下线项（`REMOVAL_IN n/a`）。
-- 调用方（101，外加门面自身 1；复现：`grep -rln "code888\.protocol[,;]" src tests benchmarks --include="*.pas" --include="*.lpr"`）：
-  - `src` 71（含 `runtime.*`/`provider.*`/`tools.*`/`session.*`/`server.*`/`hooks`/`cli`/`tui.*`/`workspace.core`/`workspace.permission`/`shared.jsonscalar` 全经门面）
+- 调用方（104，外加门面自身 1；复现：`grep -rln "code888\.protocol[,;]" src tests benchmarks --include="*.pas" --include="*.lpr"`）：
+  - `src` 74（含 `runtime.*`/`provider.*`/`tools.*`/`session.*`/`server.*`/`hooks`/`cli`/`tui.*`/`workspace.core`/`workspace.permission`/`shared.jsonscalar` 全经门面；较 101 版 +3：`tools.assemble`/`tools.converters`/`runtime.ports` 三个新单元经门面取类型，属合法不记为例外）
   - `tests` 28（`protocol/session/tools/workspace/git/phase1/hooks/runtime/server/tui/review` 门测全经门面）
   - `benchmarks` 2（`phase1/bench_phase1.lpr`、`tui/bench_tui.lpr`）
   - 外部直用子域 0（仅 `types/validate/fold/codec/pas` 五文件内部互引）；新代码按直用规则建新边，老边保留兼容。

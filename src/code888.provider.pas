@@ -148,7 +148,9 @@ type
     function GetModels: specialize TArray<TLLMModel>;
   end;
 
-{ 旧两参实现显式包装为 Opts 面（nil 即 nil，不抛；调用方具名持有）。 }
+{ 旧两参实现显式包装为 Opts 面（nil 即 nil，不抛；调用方具名持有）。
+  所有权：适配器持有 inner 一份接口引用；以对象持有时经 .Free 释放
+  （inner 由调用方原引用续管），以接口持有时按引用计数自动释放。 }
 function WrapLegacyProvider(const AInner: TLLMProvider): TLegacyProviderOptsAdapter;
 
 const
