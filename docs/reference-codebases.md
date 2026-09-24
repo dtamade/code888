@@ -342,6 +342,20 @@
 
 **净结论**：原「三仓缺失/独有」类声称经核验多需收窄到具体机制层（池级锁、workspace 编排层、TUI 层）。code888 的真实独有点集中在：**workspace 编排层状态机 + 命令/事件总线 + CancelOp 组合、worktree 池级 flock、门回调 fail-closed（拒 grok fail-open）、FSubMut 专用递归锁、非阻塞 TryAccept+事件轮询停机、加权预算 output×4+input×1**；其余多数是「与最强实现同构或更彻底」，而非独家。
 
+### 3.14 并发地基与工具调度（2026-09-25 预研草案）
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 请求并发 | 异步任务派发 + 阻塞池隔离；并行开关随调用携带 | 调用点配额（文件 8、远端 4）+ 异步队列 | 统一异步运行时 + epoll；子代理准入 32 并发，超限排队，可配拒绝 |
+| 工具调度 | 逐调用派发，无单一全局队列；关键区单许可锁 | 按路径单许可锁；无单一全局队列 | 分区限流：按路径 FIFO + 独占防饿死；媒体按批次按名限流；通知有界队列 |
+| io_uring | 数据路径无采用证据 | 无对应项 | 仅沙箱拒绝列表，无数据路径采用 |
+
+**code888 选择**：请求侧高级 IO 队列模型（固定 worker + 有界队列 + 反压双模）；
+工具侧全局调度器加分资源通道（全局准入 + 文件/进程/网络/媒体独立通道 +
+同路径互斥）。拒绝单一全局 FIFO 与 v1 io_uring。详见
+[`plans/concurrency-scheduling-draft.md`](./plans/concurrency-scheduling-draft.md)。
+实现只走 `nextpas.core.*` facade，缺口走 worktree 反哺。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
@@ -382,6 +396,7 @@
 - 2026-08-15：**超越点实证核验（§3.13）**——explore 子代理逐仓核验「三仓缺失/独有」声称：M7 S2 跨进程锁「三仓全缺」收窄为「无 worktree 池级锁」（三仓均有 flock）；M7 S13 主/子分离「超越」证伪（grok `WorktreeKind::Subagent` 同构）；M6「三仓均无状态机+事件总线」收窄为「workspace 编排层三家无对应物」（opencode durable EventV2、grok 可回放 Journal、codex actor+Op 分离）；M12 S14「cancel 被阻塞」收窄（app-server 双循环并发）；该批修正：§3.4 worktree 池级锁注记、§3.8② grok 预算「等权且按 agent 调用计数」、§3.12 codex「库级无 revwalk（CLI 级有 git log -n/rev-list）」。
 - 2026-08-15：**config env overlay 对照落地（§3.6，M9 S5/S6）**——实证：opencode 仅 `OPENCODE_CONFIG_CONTENT` 单键整包覆盖 + `$VAR` 插值（非逐键配置层）、codex/grok-build 无 env 配置层；code888 `CODE888_`+`__` 逐键映射 env overlay + `GetOrigin` 来源查询为该粒度独有（core `LoadFromEnv` 反哺 `8da14a304`）。
 - 2026-08-15：**permission profile 对照落地（§3.3，M4 D-Deep7）**——explore 子代理逐仓实证：codex 三档 `SandboxMode`（ReadOnly/WorkspaceWrite/DangerFullAccess）+ `writable_roots` 写白名单 + 非法 fail-closed 回落 read_only；opencode 无档位（per-agent 规则集，未匹配 ask）；grok-build OS 沙箱六档（解析失败落 off 为 fail-open 反例）。code888 取枚举档位纯数据 + `write_allowlist`（对照 writable_roots）+ `ppUnspecified` 未启用兼容（TOML 缺键不降档，显式非法才 fail-closed 降 read-only）。
+- 2026-09-25：**并发地基与工具调度对照落地（§3.14）**——实证见各仓路径表；code888 取高级 IO 队列模型 + 全局调度器加分资源通道，拒单一全局 FIFO 与 v1 io_uring；详见 `plans/concurrency-scheduling-draft.md`。
 
 ---
 

@@ -293,6 +293,11 @@ stateDiagram-v2
 - **max-steps 收尾**：单 turn 推理 + 工具步数超过上限 → 强制**纯文本收尾**（模型输出一条纯文本总结，不再发起新工具调用），落 `turn_finished` 事件。
 - **阈值参数**进 config（`runtime.doom_loop_threshold` / `runtime.max_steps`，M9 env 层可覆写，见 env-secrets 契约 `__` 映射）。
 
+## 6.5 并发地基（预研草案，未冻结）
+
+> 方向见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
+> Reactor 负责就绪通知，调度器负责准入与排队。状态机合法转移不变。
+
 ## 7. 不变量
 
 ### 7.1 状态机

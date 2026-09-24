@@ -131,6 +131,11 @@ sequenceDiagram
 
 替代了旧的 `PermissionClassAllowsParallel` + 硬编码 git 黑名单（S8）。
 
+### 4.2.1 并发地基方向（预研草案，未冻结）
+
+> 详见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
+> 全局准入 + 文件/进程/网络/媒体独立通道 + 同路径互斥。§4.2 语义不变。
+
 ### 4.3 暴露控制
 
 ```

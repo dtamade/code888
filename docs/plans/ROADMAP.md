@@ -151,6 +151,11 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
    + `--profile`/`--sandbox` 显式请求 drift → 退出 1 双值拒绝（grok resume.rs 线）；
    test-workspace 51 / phase1 89 / test-session 39 / test-tui 20 / check-modules 55）；
    **闭环七刀全收口，无模块挂账**（smoke-tui quit 时序 flake 属测试基建，记 §8）
+5. **并发地基与工具调度 —— 预研草案已落盘（2026-09-25，[concurrency-scheduling-draft](./concurrency-scheduling-draft.md)）**：
+   请求侧高级 IO 队列模型（固定 worker + 有界队列 + 反压双模）+
+   工具侧全局调度器加分资源通道（全局准入 + 文件/进程/网络/媒体独立通道 +
+   同路径互斥）；三仓对照见 reference-codebases §3.14；未冻结，
+   默认数字与反压语义待显式修订 runtime/tools CONTRACT 后再排期
 ```
 
 ---
@@ -176,6 +181,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | [prompt-library.md](./prompt-library.md) | M13 S34 | 内置提示词库 |
 | [resume-closure-draft.md](./resume-closure-draft.md) | M7×D19 | 恢复语义闭环预研契约 |
 | [os-sandbox-draft.md](./os-sandbox-draft.md) | D29 | OS 沙箱预研契约 |
+| [concurrency-scheduling-draft.md](./concurrency-scheduling-draft.md) | runtime/tools | 并发地基与工具调度预研契约（2026-09-25 探讨落盘：高级 IO 队列模型 + 全局调度器加分资源通道；未冻结） |
 | [m13-assembly-closure.md](./m13-assembly-closure.md) | M13 | 装配一致性收口判定（刀 8–14） |
 | [tui-autocomplete.md](./tui-autocomplete.md) | M13 S33 | 输入补全设计 |
 | [tui-keyboards.md](./tui-keyboards.md) | M13 S32+/S38 | 键位审计档案 |
@@ -828,3 +834,4 @@ make test-session
 - 2026-09-22：**TUI hub 瘦身第二轮收口 AB1-AB8（hub 4270→3785，view 1999→2831，零行为改动）** —— 整块下沉 session.view：补全/计划/子代理/会话 picker（AB1+AB2）+ slash 覆盖层/菜单（AB3，view 引 input）+ 对话模态三分支（AB4，view 引 export）+ hover 簇 6 件与 ViewRow0（AB5，THoverTarget 迁入 view，view 引 state）+ 视口内容与导航环（AB6，tick 元组 TNavTickCellRec 回调注入，view 不直引 tree.nav）+ 鼠标事件（AB7，五回调注入）+ 模态 dispatch 分支（AB8，三回调注入）；附带修合流残留：loop 补 uses code888.tui.app、launch 清 merge 残留 TmpRt/ACfgObj 显式转 TConfig。验证：`make test` 56 套件 1717/0 EXIT=0 + `make bench-check` 全 PASS（BENCH_EXIT=0，t18b 四门 + 阈值全绿）+ `make release-check` PASS + `check-modules` 146 + `docs-check` + `check-duplication` + `git diff --check` 干净。提交：3efe0c0/2742807/25313d5/8ea4cd6/d4ee27d/3c130ac/0a777f1（AB1-AB8 按块提交）。
 - 2026-09-22：**TUI hub 瘦身第三轮收口 AC1-AC5（hub 3785→3703，零行为改动）** —— 装配下沉：单击定位 ModalActionAtRow（AC1，ClickAction 五码+三回调，AClear 还原
 - 2026-09-23：**grok-build 对标整改收口（Waves 0–6 全刀 + R7/R9，commit `48535c8`）** —— 门禁聚合进 `make test`（K5.4）+ 共享原语去重（jsonscalar/路径/取消/计时/Budget）+ provider 收敛（基座/mapper 分离/背压可测/采样单源）+ TUI 拆分（mermaid 六簇/壳删除/hunk 身份/模糊检索）+ runtime/server 稳定（垫片删除/重试分层/压力门测）+ 能力补齐（MCP/记忆/FTS/journal/Agent/diag/类型化客户端/分享脱敏/生成网关/规模治理三件套）；R7 恢复 `session.project_roots` 装配腿（`e2e-move-changes` 重绿）；R9 关闭 provider HeapTrc 19-block 测试 teardown 残留（三套件 HeapTrc 净）；§11 十步全绿（56 套件 0 failed、bench 全过、idle 0.066%、server/e2e/tui 全过、压力 9 轮绿、docs/release 双 PASS）；详见 `docs/plans/grok-build-remediation-plan.md` §13 R7–R9旧先清后判 latch 语义）+ 复核发现与决策（AC2，Discover/Decide，cancel 直写 effect 槽）+ 导航环帧装配（AC3，NavFrame 入 state，三布尔列投影）+ dispatch 消息装配 ApplyMsg（AC4，DispatchMsg 六回调）+ 帧装配 Render（AC5，FrameRender 五回调）。验证：`make test` 56 套件 1717/0 EXIT=0 + `make bench-check` 全 PASS（BENCH_EXIT=0，t18b 四门 + 两次全部断言通过）+ `make release-check` PASS + `check-modules` 146 + `docs-check` + `check-duplication` + `git diff --check` 干净。提交：e662b9c/72b0176/75d1a56/b97030c/ca3940d（AC1-AC5 按块提交）。
+- 2026-09-25：**并发地基与工具调度预研草案落盘（探讨转文档，未冻结）** —— 新 `docs/plans/concurrency-scheduling-draft.md`（请求侧高级 IO 队列模型 + 工具侧全局调度器加分资源通道 + 三仓对照实证路径 + core facade 候选 + 验收 SLO + 拒绝项）；runtime/tools CONTRACT 与 ARCH 各加预研指针小节（冻结语义零改动）；reference-codebases §3.14 + §6 修订行；§4 队列 + §5 索引登记。验证：`docs-check` 链路全过 + `check-modules` 172 绿。产品代码零改动。

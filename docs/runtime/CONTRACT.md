@@ -270,6 +270,14 @@ function GetState: SessionSnapshot;
   （只读行，比 plan 更严；plan/todo/question 落笔与 plans/ 例外一律拒）。
 - 门测：`tests/runtime/test_plan.lpr` **+2**（分级拒写/分级只读行）。
 
+### 3.8 并发地基（预研草案，未冻结）
+
+> 方向见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
+> 本节不改 §3.1–§3.7 冻结语义。请求侧走高级 IO 队列模型
+> （固定 worker + 有界队列 + 反压双模）；工具侧走全局调度器加分资源通道
+> （全局准入 + 文件/进程/网络/媒体独立通道 + 同路径互斥）。
+> 默认数字与反压语义待显式修订再冻结。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |
