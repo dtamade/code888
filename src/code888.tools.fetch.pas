@@ -52,8 +52,13 @@ type
 
   TFetchTransportFactory = function: IFetchTransport;
 
+{ 窄主路（P1-B2：Net 切片；const 引用零拷贝）。旧 TToolContext 重载仅
+  deprecated 转发一轮（经 NetCtxFromToolCtx），下一轮删除。 }
+function ToolFetchUrl(const ACtx: TNetCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
 function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue;
-  out AResult: TToolResult): Boolean;
+  out AResult: TToolResult): Boolean; overload;
+  deprecated 'use ToolFetchUrl(TNetCtx) narrow slice (via NetCtxFromToolCtx)';
 
 { K2.1: 旧名保留一行转发（语义见 shared.jsonscalar） }
 function NumField(const AInput: TJsonValue; const AName: string;
@@ -69,9 +74,13 @@ function ResolveFetchTimeoutMs(AExplicitMs, AConfiguredMs: Int64): Int64;
 function ResolveFetchMaxBytes(AExplicit, AConfigured: Int64): Int64;
 { 入口门：空/非法 URL、非法 scheme 一律 False；三道闸复用
   FetchUrlAllowed（deny→档位→allowlist），复核面来自 ACtx 携带
-  （无复核面=空表即拒）。具名理由见 Err。 }
+  （无复核面=空表即拒）。具名理由见 Err。
+  窄主路为 TNetCtx；旧 TToolContext 重载仅 deprecated 转发。 }
+function FetchGateCheck(const AUrl: string; const ACtx: TNetCtx;
+  out Err: string): Boolean; overload;
 function FetchGateCheck(const AUrl: string; const ACtx: TToolContext;
-  out Err: string): Boolean;
+  out Err: string): Boolean; overload;
+  deprecated 'use FetchGateCheck(TNetCtx) narrow slice (via NetCtxFromToolCtx)';
 
 { 测试注入：nil=恢复默认 core.http 实传。
   另见测试侧 GFetchFakeObj：接口引用须由调用方另持对象引用，否则 factory
@@ -197,8 +206,8 @@ begin
   Result := JsonScalarInt(AInput, AName, ADefault);
 end;
 
-function FetchGateCheck(const AUrl: string; const ACtx: TToolContext;
-  out Err: string): Boolean;
+function FetchGateCheck(const AUrl: string; const ACtx: TNetCtx;
+  out Err: string): Boolean; overload;
 var
   Ep: TNetEndpoint;
   PermCtx: TPermissionContext;
@@ -240,8 +249,18 @@ begin
   Result := False;
 end;
 
-function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue;
-  out AResult: TToolResult): Boolean;
+function FetchGateCheck(const AUrl: string; const ACtx: TToolContext;
+  out Err: string): Boolean; overload;
+var
+  LNet: TNetCtx;
+begin
+  { 旧入口一轮 deprecated 转发（零拷贝投影后走窄主路；语义恒等） }
+  LNet := NetCtxFromToolCtx(ACtx);
+  Result := FetchGateCheck(AUrl, LNet, Err);
+end;
+
+function ToolFetchUrl(const ACtx: TNetCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
 var
   Url, Body, Err, GateErr: string;
   MaxB, Timeout: Int64;
@@ -304,6 +323,16 @@ begin
   TruncateToolResult(Res);
   AResult := Res;
   Result := True;
+end;
+
+function ToolFetchUrl(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean; overload;
+var
+  LNet: TNetCtx;
+begin
+  { 旧入口一轮 deprecated 转发（零拷贝投影后走窄主路；语义恒等） }
+  LNet := NetCtxFromToolCtx(ACtx);
+  Result := ToolFetchUrl(LNet, AInput, AResult);
 end;
 
 end.

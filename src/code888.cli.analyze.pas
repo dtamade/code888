@@ -61,7 +61,7 @@ var
   EffProviderName, ProvDriftNote: string;
   SmallProviderName: string;
   MainProv, SmallProv: TLLMProvider;
-  Router: TModelRouter;
+  Route: TModelTaskRoute;
   EffProfileParsed: TPermissionProfile;
   EffSandboxStr: string;
   MatchOK: Boolean;
@@ -207,7 +207,9 @@ begin
       end;
     end;
     { P2（surpass-final §5 刀 12）：CLI 装配——model.small_provider 具名 small 路，
-      CompactionProvider = summary 路由；未配保持 nil（=主）；坏名 fail-closed 1 }
+      CompactionProvider = summary 路由；未配保持 nil（=主）；坏名 fail-closed 1.
+      router-split：直用口3 TModelTaskRoute（small 缺省 nil 由调用方显式传入，
+      routing 内无缺省字面量） }
     SmallProviderName := '';
     if ACfg <> nil then
       SmallProviderName := ACfg.GetStr('model.small_provider');
@@ -222,12 +224,12 @@ begin
           Exit(1);
         end;
       end;
-      Router := TModelRouter.Create(MainProv);
+      Route := TModelTaskRoute.Create(MainProv);
       try
-        Router.SetSmallProvider(SmallProv);
-        Rt.SetCompactionProvider(Router.CompactionProvider);
+        Route.SetSmallProvider(SmallProv);
+        Rt.SetCompactionProvider(Route.CompactionProvider);
       finally
-        Router.Free;
+        Route.Free;
       end;
     end;
     if ACfg <> nil then

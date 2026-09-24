@@ -23,6 +23,7 @@ uses
   code888.version,
   code888.protocol,
   code888.tools,
+  code888.tools.base,
   code888.tools.errors,
   code888.tools.exec,
   code888.tools.lsp,
@@ -2029,6 +2030,73 @@ begin
   CheckTrue(Spec.Capabilities.IsReadOnly, 'skill readonly');
   CheckTrue(Assigned(FindTool(TOOL_SKILL)), 'skill invoke bound');
   ClearTools;
+end;
+
+{ toolctx-narrow：实例隔离装配后窄槽可用（Exec/Net），胖槽一轮兼容桥仍在，
+  缺席名具名 Err（fail-closed，不静默 nil）。 }
+procedure TestNarrowExecNetRegistered;
+var
+  Reg: TToolRegistry;
+  ExecInv: TExecToolInvoke;
+  NetInv: TNetToolInvoke;
+  FatInv: TToolInvoke;
+  Err: string;
+begin
+  Reg := CreateToolRegistry;
+  try
+    CheckTrue(RegisterPhase3ToolsTo(Reg), 'assemble to instance');
+    CheckTrue(RequireToolExecInvoke(Reg, TOOL_READFILE, ExecInv, Err), 'exec narrow bound');
+    CheckTrue(Assigned(ExecInv), 'exec narrow assigned');
+    CheckTrue(RequireToolNetInvoke(Reg, TOOL_FETCHURL, NetInv, Err), 'net narrow bound');
+    CheckTrue(Assigned(NetInv), 'net narrow assigned');
+    CheckTrue(RequireToolInvoke(Reg, TOOL_READFILE, FatInv, Err), 'fat bridge bound');
+    CheckTrue(Assigned(FatInv), 'fat bridge assigned');
+    CheckFalse(RequireToolExecInvoke(Reg, 'NoSuchTool', ExecInv, Err), 'missing exec fails');
+    CheckTrue(Err <> '', 'missing exec names reason');
+    CheckFalse(RequireToolNetInvoke(Reg, 'NoSuchTool', NetInv, Err), 'missing net fails');
+    CheckTrue(Err <> '', 'missing net names reason');
+  finally
+    FreeToolRegistry(Reg);
+  end;
+end;
+
+{ 胖桥与窄主路同语义：同输入同 Ok 同文本（ReadFile 读同一文件）。 }
+procedure TestFatBridgeRoutesNarrow;
+var
+  Reg: TToolRegistry;
+  ExecInv: TExecToolInvoke;
+  FatInv: TToolInvoke;
+  Err: string;
+  Dir: string;
+  FatCtx: TToolContext;
+  ExecCtx: TExecCtx;
+  Doc: IJsonDocument;
+  FatRes, NarrowRes: TToolResult;
+begin
+  Dir := MakeTmpDir;
+  try
+    WriteFileText(PathJoin2(Dir, 'bridge.txt'), 'bridge-route-ok', PermDefault);
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterPhase3ToolsTo(Reg), 'assemble');
+      CheckTrue(RequireToolExecInvoke(Reg, TOOL_READFILE, ExecInv, Err), 'narrow');
+      CheckTrue(RequireToolInvoke(Reg, TOOL_READFILE, FatInv, Err), 'fat');
+      TryJsonParse('{"path":"bridge.txt"}', Doc);
+      CheckTrue(Assigned(Doc), 'parse ok');
+      FatCtx := Default(TToolContext);
+      FatCtx.LogicalRoot := Dir;
+      ExecCtx := ExecCtxFromToolCtx(FatCtx);
+      CheckTrue(FatInv(FatCtx, Doc.Root, FatRes), 'fat ok');
+      CheckTrue(ExecInv(ExecCtx, Doc.Root, NarrowRes), 'narrow ok');
+      CheckTrue(FatRes.Ok and NarrowRes.Ok, 'both ok');
+      CheckEqual(FatRes.Text, NarrowRes.Text, 'same text');
+      CheckTrue(Pos('bridge-route-ok', FatRes.Text) > 0, 'content');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    CleanupTmpDir(Dir);
+  end;
 end;
 
 { Completeness: shipped tool surface carries no stub wording — Exec is a
@@ -4638,6 +4706,8 @@ begin
 
   { RegisterPhase3Tools }
   T.Test('register phase 3 tools', @TestRegisterPhase3Tools);
+  T.Test('narrow exec/net registered + fat bridge', @TestNarrowExecNetRegistered);
+  T.Test('fat bridge routes narrow', @TestFatBridgeRoutesNarrow);
   T.Test('phase3 surface has no stub wording', @TestPhase3NoStubWording);
 
   { 刀 22: todo / plan 工具执行 }

@@ -477,13 +477,11 @@ end;
 function TBridgeProvider.InvokeInner(const AMsgs: array of TMessage;
   const ATools: array of TToolSpec;
   const AOpts: TCompletionOptions): ILLMCompletion;
-var
-  LOpts: ILLMProviderOpts;
 begin
-  if FInner.QueryInterface(ILLMProviderOpts, LOpts) = 0 then
-    Result := LOpts.ChatCompletionOpts(AMsgs, ATools, AOpts)
-  else
-    Result := FInner.ChatCompletion(AMsgs, ATools);
+  { Provider-single 单入口：经 ProviderChatCompletion 三参主路；
+    无 QueryInterface 探测回落，旧实现经 WrapLegacyProvider 显式包装，
+    缺席即 Err（由主路报 ELLMError，调用方经 LLMErrorToAgent 映射）。 }
+  Result := ProviderChatCompletion(FInner, AMsgs, ATools, AOpts);
 end;
 
 function TBridgeProvider.Complete(

@@ -1,0 +1,47 @@
+# 门禁证据（goal-1881da1909bd，2026-09-24）：收尾 FAIL/BLOCKED 清零
+
+基线：HEAD 837138a 脏树（23 改 + 9 未跟踪）；复现 tools 189pass3fail、
+runtime test_team 14pass2fail；compact 等后继套件因 team 红未跑。
+
+## 1. 根因与修复（3 组，均保持一轮兼容，不搬目录、不改名、不动 core main）
+
+- tools/turn 胖槽断裂：tools-assemble 窄注册清胖槽，turn 经
+  `RegistryFindInvoke` 取 nil → 注册集计数漂移 + fan-out/mixed 无成员结果。
+  修：`TToolRegistry.RegisterFatBridge`（仅填胖槽）+ assemble 为 19 工具补
+  同语义胖桥（双重载取胖重载，单签名即原生实现）。
+- compact 摘要断裂：provider-single 硬 `as` 取 Opts 面，2 参 fake 全 Err。
+  修：`ProviderChatCompletion` 缺席 Opts 面时 Default 等效直通两参形一轮、
+  非 Default 即 `ELLMError(lecOther)`；新增 `TLegacyProviderOptsAdapter` +
+  `WrapLegacyProvider` 显式包装（此前仅注释承诺，无实现）。
+- 行为证明缺口：新增 6 门测——tools 窄 Exec/Net 注册 + 胖桥同语义路由×2、
+  session `TrySessionFindBrief` 失败/空区分 + 旧签名抛 `ESessionOpFailed`、
+  provider legacy Default 直通/非 Default 拒/适配器×3。
+
+## 2. 门禁（终态树，两轮一致）
+
+- 九门 round1：42 suites / 1208 passed / 0 failed，exit 0
+- `make test` round1：56 suites / 1823 passed / 0 failed + check-modules +
+  check-duplication + docs-check，exit 0
+- 九门 round2：42 suites / 1208 passed / 0 failed，exit 0（与 round1 一致）
+- `make test` round2：56 suites / 1823 passed / 0 failed + 三门全绿，exit 0
+- 运行日志（scratch，目标删除时灭失；摘要以本文件为准）：
+  gates.log（tools/provider/session）、gates-runtime.log（runtime 86）、
+  all.log（九门 r1）、test-round1.log、round2-nine.log、round2-test.log
+
+## 3. 入口二进制
+
+- `make code888` exit 0；`--help` exit 0（完整命令面），`version` →
+  `code888 0.1.0 (phase6)`；help 两跑字节一致。
+
+## 4. 守卫与反例
+
+- 计时：15.443s / 基线 15.196s = +1.6%（≤20% PASS），172 单元不变。
+- 反例红（`exit "$fail"` 语义，打印即 exit 1）：
+  - `TUI-SUB-DEP: code888.tui.scroll(view) -> code888.tui.session(session)`
+  - `WS-TOOLS-SUB-DEP: code888.workspace.git(ws-core) -> code888.tools.git(tools-impl)`
+- 还原：两文件 cmp 字节一致，还原后 `check-modules` exit 0（172 单元/RTL 干净）。
+
+## 5. 门面收窄
+
+- workspace 18 别名 `REMOVAL_IN next-round` + protocol `REMOVAL_IN n/a`；
+  调用方迁移清单见 `docs/plans/facade-callers.md`（workspace 10 / protocol 101）。

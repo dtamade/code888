@@ -321,6 +321,65 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 本轮无 core 改动，未开 worktree（`AGENTS.md` #7：仅 core 改动才开）；
 触发反哺时必须先开 worktree（见分诊文 §3）。
 
+### 6.6 Redact 单源 core 反哺提案（K1.3a；本轮纯文档，不动 core main）
+
+> 状态：仅提案落盘。code888 两端逻辑零改（无新增复制）、core main 零改。
+> 判定：过 §5.2——无 agent 语义（纯文本脱敏，换非 agent 项目仍成立），应在
+> `nextpas.core` 单源；两端现状为同口径独立实现（G8 复制抽象）。
+
+#### 6.6.1 API 比对
+
+| 维度 | `workspace.permission.RedactSecrets` | `session.export.SanitizeText` | core 现状 | 提案 `nextpas.core.text.redact` |
+|------|--------------------------------------|-------------------------------|-----------|----------------------------------|
+| 落点 | `src/code888.workspace.permission.pas:182-183,356-526` | `src/code888.session.export.pas:65-66,221-434` | 无对应能力（`text.*` 仅 ansi/ascii/conv/compare/builder 等；`RedactWireLine` 仅 ftp USER 行、`SanitizeHeaderValue` 仅 mime 头，不可复用） | 新建 `nextpas.core.text.redact.pas`（`nextpas.core.text` 门面下子单元） |
+| 标记 | `[redacted]` / `[redacted:private-key]`（`KRedacted`/`KRedactedPKey`） | 同左（`REDACTED`/`REDACTED_PKEY`，恒保行 JSON 合法） | — | 同左两标记为单源常量 |
+| secret 键表 | 16 键（apikey/api_key/api-key/api_keys/auth_token/authtoken/access_token/accesstoken/refresh_token/refreshtoken/client_secret/clientsecret/secret/token/password/passwd/pwd，大小写不敏感词界） | 同左 16 键逐字一致 | — | 同左键表单源（含词界规则） |
+| 键分隔 | `:`/`=` + 可选引号值；键侧仅裸引号（`"key"`），无 `\"key\"` 形 | 同左 + 键侧多 JSON 转义形（`\"key\"`，events.jsonl 主形） | — | 取超集（含转义形） |
+| Bearer | 大小写不敏感词界 `bearer`，留 scheme 吞 token 至值分隔符 | 同左（经 `MatchWordAtFold`，语义等价） | — | 同左（留 scheme + 计数 1） |
+| PEM 整块 | 原始换行形：`-----BEGIN` 含 `PRIVATE KEY` → 逐行找 `-----END`，整块一标；无 END 吞至串尾 fail-closed | 双形：原始形同左 + JSON 转义形（同串内找 END，`\"`/`\n` 按转义跳过，以串引号为界；无 END 吞至串尾） | — | 取超集（双形，整块一计数） |
+| 值分隔符 | ` space/#9/#10/#13/"/'/,/}/]/;` 两端一致 | 两端一致 | — | 同左集合单源 |
+| 干净路径 | 恒重建（`Out := Out + Frag` 拼接） | 零拷贝（`ACount=0 → Result := S` 引用返回，否则 `IStringBuilder` 落盘） | — | 零拷贝（干净引用返回；脏文本单次预分配线性，不逐行 `+1` 增长） |
+| 纯度/资源 | 纯函数无 IO；异常路径完整（空串早退、无 END/无配对引号 fail-closed 收敛，无堆对象故无泄漏） | 纯函数无 IO；同左 + `IStringBuilder` 栈上接口引用（异常即释，无泄漏） | — | 纯函数无 IO，仅 `uses core.text.*`/`core.text.builder`；异常路径同左收敛 |
+| 门测 | `tests/workspace/permission/test_permission.lpr:TestK13aRedactSecrets`（4 类） | `tests/session/test_session.lpr:TestExportSanitize*`（键值/env 对/Bearer+PEM 双形/干净一致/JSON 复解析） | — | core 侧新增 focused 门测对齐两端 4 类 + 转义形 + 干净零拷贝断言 |
+
+结论：`SanitizeText` 为超集（转义形 + 零拷贝）；`RedactSecrets` 缺转义键形与
+干净零拷贝。core 无现成能力，不可复用 `ftp.wire`/`mime`，必须新建小单元。
+
+#### 6.6.2 迁移（core 落地后 code888 收口）
+
+1. 目标 facade：`nextpas.core.text.redact.RedactSecrets(const S: string; out ACount: Integer): string`
+   + 无计数重载；两标记常量单源。仅依赖 `core.text.*`/`core.text.builder`，
+   单遍线性扫描，干净零拷贝，脏文本单次预分配。
+2. code888 收口：`workspace.permission` 与 `session.export` 同步 `uses` 新 facade；
+   各保留一行薄转发 + `REMOVAL_IN` 删除轮次注一轮（deprecated 兼容），随后删除
+   本地扫描器/`KIs*`/`Is*`/`Match*` 副本与双份键表。转发期间 K1.3a 双门测
+   （`TestK13aRedactSecrets` + `TestExportSanitize*`）钉住同口径，逐行复解析
+   断言保持 JSON 合法。
+3. 分层：`permission`（L2）与 `session`（L1）皆向内依赖 core `text`（L0 通用），
+   不新增同层边（permission 仍不依赖 session，裁决面零 IO 纯洁不变；session 落盘
+   仍 `fs+json+git+sync`，不引 `http`）。对照表 §4/`module-registry` 在收口变更集
+   同步登记 `core.text.redact`。
+4. 性能：干净文本引用返回零拷贝；脏文本 `IStringBuilder` 预分配线性；不增每 turn
+   分配。沿用既有 `benchmarks/` + `scripts/bench-check.sh`，不建新框架。
+5. 本轮：两端逻辑零改，仅注释指向本节；无新增复制（以 `grep -rn RedactSecrets\|SanitizeText src` 仅两落点为准）。
+
+#### 6.6.3 worktree 计划（`AGENTS.md` #7；本轮不执行）
+
+1. 确认干净基线：`git -C code888 status --short`、`git -C nextPas status --short`
+  （本轮两端已有他任务未提交改动，仅查不碰；core 有未提交改动则停下来问）。
+2. 开 worktree（在 nextPas 仓执行，不动 core main 工作树）：
+   `git -C <nextPas> worktree add ../nextPas-redact -b redact-singlesource origin/main`。
+3. 进 worktree 读 `nextPas/core/AGENTS.md` + `core/docs/design-conventions.md` +
+   `core/docs/core-module-registry.md` + `core/docs/text/`（若缺则按 core 规范新建）。
+4. 新建 `core/src/nextpas.core.text.redact.pas`（§6.6.2 口径）+ core 侧 CONTRACT/
+   focused 测试（含转义形/干净零拷贝/坏块 fail-closed）+ 更新 `core/docs/text/`。
+5. worktree 内自测：core 侧 gate 全绿（以 core 规范命令为准），再回 code888 工作树
+   做转发收口 + `sh scripts/check-modules.sh`（exit 0）+ `make test-permission test-session`。
+6. 安全合并：确认 core main 工作树干净后合回（有未提交改动先停问），随后
+   `git worktree remove ../nextPas-redact` 清理。
+7. 本轮证据：未开 worktree（`git -C <nextPas> worktree list` 无新增）、core main
+   零 diff（`git -C <nextPas> status --short` 无本任务改动、`ls core/src/nextpas.core.text.redact*` 缺席）。
+
 ---
 
 ## 7. 双仓协作检查清单

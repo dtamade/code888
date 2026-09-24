@@ -1,0 +1,4 @@
+15.196
+# `time sh scripts/check-modules.sh` wall total（秒），基线落盘 2026-09-24（verify-gates；
+# §10 要求 guard 任务落盘，本轮首次进入时缺失故新建，后轮以同一命令对比，劣化≤20%）。
+# 本轮复测 15.306（+0.7%，PASS）。单元数 172。

@@ -186,16 +186,16 @@ type
       AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
     function OptimizeWithProvider(const AProvider: TLLMProvider;
       const AText: string; out AOut: string): Boolean;
-    { Stage2 兼容垫片（下版删除，仅转发） }
+    { Stage2 兼容垫片（下一轮删除，仅转发；REMOVAL_IN next-round） }
     procedure ConfigureBridge(const ACfgObj: TObject;
-      const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use ConfigureAssembly';
+      const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use ConfigureAssembly; REMOVAL_IN next-round';
     function BridgeExecRequest(const ACfgObj: TObject;
-      const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean; deprecated 'use DescribeExecRequest';
-    function CreateBridgeProvider: TLLMProvider; deprecated 'use CreateConfiguredProvider';
-    function BridgeProviderName: string; deprecated 'use ConfiguredProviderName';
-    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use CompareConfiguredProvider';
+      const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean; deprecated 'use DescribeExecRequest; REMOVAL_IN next-round';
+    function CreateBridgeProvider: TLLMProvider; deprecated 'use CreateConfiguredProvider; REMOVAL_IN next-round';
+    function BridgeProviderName: string; deprecated 'use ConfiguredProviderName; REMOVAL_IN next-round';
+    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use CompareConfiguredProvider; REMOVAL_IN next-round';
     function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile,
-      AReqMode: string; out ARecText, AReqText, ANote: string): Boolean; deprecated 'use CompareExecContext';
+      AReqMode: string; out ARecText, AReqText, ANote: string): Boolean; deprecated 'use CompareExecContext; REMOVAL_IN next-round';
     procedure DrainObserved(const Comp: ILLMCompletion;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array; AAbortOnCancel: Boolean = False);

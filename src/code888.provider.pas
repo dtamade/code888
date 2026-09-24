@@ -92,11 +92,11 @@ type
       opencode 具名 UnauthorizedError 上浮（取其终态诚实）。假/回放实现恒 False。 }
     procedure SetKeyEnvName(const AName: string);
     function RefreshAPIKey: Boolean;
-    { 两参旧调用保留一轮：经 DefaultCompletionOptions 转发单入口
-      （ProviderChatCompletion 三参）；实现侧实例默认经 Set* 生效 }
+    { 旧两参实现面（适配器实现用；调用方一律走 ProviderChatCompletion 三参单入口，
+      不直接调本方法；实例默认经 Set* 生效）。 }
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion; deprecated
-      'two-param retained one round; forwards via DefaultCompletionOptions to ProviderChatCompletion';
+      'use ProviderChatCompletion single entry';
     function GetModels: specialize TArray<TLLMModel>;
   end;
 
@@ -116,15 +116,40 @@ type
   end;
 
   { R4：具选项 completion 能力面（三真适配器实现；单入口
-    ProviderChatCompletion 经 Supports 探测本面，缺席回落两参形，
-    旧实现零改动；本面保留一轮 deprecated 转发） }
+    ProviderChatCompletion 经显式 `as` 取本面（无 QueryInterface 探测回落），
+    缺席时 Default 等效选项走两参形一轮直通、非 Default 分量一律 Err
+    （ELLMError lecOther，fail-closed，杜绝静默丢选项）；
+    旧实现经 WrapLegacyProvider 显式包装；REMOVAL_IN next-round 收紧为全 Err。 }
   ILLMProviderOpts = interface
     ['{A7C88801-0D22-4F18-9B02-C0DE888F0003}']
     function ChatCompletionOpts(const Messages: array of TMessage;
       const Tools: array of TToolSpec;
-      const Options: TCompletionOptions): ILLMCompletion; deprecated
-      'retained one round; callers use ProviderChatCompletion single entry';
+      const Options: TCompletionOptions): ILLMCompletion;
   end;
+
+  { 旧两参实现的显式 Opts 包装（无探测：调用方主动包装才具选项面；
+    Default 等效选项转两参形，非 Default 分量即 Err，零静默丢选项；
+    下一轮随两参形收紧；REMOVAL_IN next-round）。 }
+  TLegacyProviderOptsAdapter = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts)
+  strict private
+    FInner: TLLMProvider;
+  public
+    constructor Create(const AInner: TLLMProvider);
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function ChatCompletionOpts(const Messages: array of TMessage;
+      const Tools: array of TToolSpec;
+      const Options: TCompletionOptions): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+{ 旧两参实现显式包装为 Opts 面（nil 即 nil，不抛；调用方具名持有）。 }
+function WrapLegacyProvider(const AInner: TLLMProvider): TLegacyProviderOptsAdapter;
 
 const
   { Temperature/TopP 未设置哨兵：不上送字段（勿臆造 0/1） }
@@ -138,7 +163,7 @@ const
 function DefaultCompletionOptions: TCompletionOptions;
 function CompletionOptions(const AModel: string; ATemperature: Double;
   AMaxTokens: Integer): TCompletionOptions;
-{ 单签名判定：全域等于 Default（Model 空 + 哨兵/0/空分量）；True 即走两参等效路径 }
+{ 单签名判定：全域等于 Default（Model 空 + 哨兵/0/空分量）。 }
 function CompletionOptionsIsDefault(const O: TCompletionOptions): Boolean;
 function TemperatureIsSet(ATemperature: Double): Boolean;
 function TopPIsSet(ATopP: Double): Boolean;
@@ -181,19 +206,16 @@ function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,
   runtime.compact/ops 经此转发，不再直连子单元；const 零拷贝，无堆分配） }
 function ProviderEstimateMessageTokens(const AMsgs: array of TMessage): Int64;
 
-{ 单签名收敛入口（P1）：Messages/Tools/Options 三参唯一主路；
-  Options=Default 与两参等效（哨兵 CTempUnset/CTopPUnset 不上送由编码器保证）。
-  探测分支保留一轮：支持 ILLMProviderOpts 走 Opts，否则回落两参形
-  （旧实现实例默认生效，非 Default 分量被忽略，与桥同语义）。
-  零拷贝：const 入参 + 接口引用；无堆分配。nil Provider 抛 EInvalidArgument。 }
+{ 单签名收敛入口（P1/Provider-single）：Messages/Tools/Options 三参唯一主路；
+  经显式 `as` 取 Opts 面（无 QueryInterface 探测回落）；缺席 Opts 面时
+  Default 等效选项走两参形一轮直通（保 compact 摘要等无选项调用回兼容），
+  非 Default 分量一律 Err（ELLMError lecOther，fail-closed，杜绝静默丢选项）；
+  下一轮收紧为缺席全 Err；REMOVAL_IN next-round。
+  哨兵不上送由编码器保证。零拷贝：const 入参 + 接口引用；无堆分配。
+  nil Provider 抛 EInvalidArgument。 }
 function ProviderChatCompletion(const Provider: TLLMProvider;
   const Messages: array of TMessage; const Tools: array of TToolSpec;
-  const Options: TCompletionOptions): ILLMCompletion; overload;
-{ 两参旧调用保留一轮：经 DefaultCompletionOptions 转发三参主路 }
-function ProviderChatCompletion(const Provider: TLLMProvider;
-  const Messages: array of TMessage;
-  const Tools: array of TToolSpec): ILLMCompletion; overload; deprecated
-  'two-param retained one round; forwards via DefaultCompletionOptions';
+  const Options: TCompletionOptions): ILLMCompletion;
 
 { B8 401 刷新原语（openai/anthropic 共用单源）：AKeyEnvName 为空 → False；
   重读 env 为空或与 AOldKey 相同 → False；否则出新值返 True。空值不算刷新
@@ -277,17 +299,100 @@ begin
   if Provider = nil then
     raise EInvalidArgument.Create(
       'ProviderChatCompletion: nil provider rejected');
-  if Provider.QueryInterface(ILLMProviderOpts, LOpts) = 0 then
+  { 唯一主路：显式取 Opts 面（无探测回落）；缺席时 Default 等效直通两参形
+    一轮（compact 摘要等无选项调用回兼容），非 Default 即 Err；
+    下一轮收紧为缺席全 Err；REMOVAL_IN next-round。 }
+  try
+    LOpts := Provider as ILLMProviderOpts;
+  except
+    LOpts := nil;
+  end;
+  if Assigned(LOpts) then
     Exit(LOpts.ChatCompletionOpts(Messages, Tools, Options));
-  Result := Provider.ChatCompletion(Messages, Tools);
+  if CompletionOptionsIsDefault(Options) then
+    Exit(Provider.ChatCompletion(Messages, Tools));
+  raise ELLMError.CreateEx(lecOther,
+    'ProviderChatCompletion: provider lacks ILLMProviderOpts ' +
+    '(non-default options rejected)');
 end;
 
-function ProviderChatCompletion(const Provider: TLLMProvider;
+constructor TLegacyProviderOptsAdapter.Create(const AInner: TLLMProvider);
+begin
+  inherited Create;
+  FInner := AInner;
+end;
+
+procedure TLegacyProviderOptsAdapter.SetAPIKey(const Key: string);
+begin
+  if FInner <> nil then
+    FInner.SetAPIKey(Key);
+end;
+
+function TLegacyProviderOptsAdapter.APIKey: string;
+begin
+  if FInner <> nil then
+    Result := FInner.APIKey
+  else
+    Result := '';
+end;
+
+procedure TLegacyProviderOptsAdapter.SetKeyEnvName(const AName: string);
+begin
+  if FInner <> nil then
+    FInner.SetKeyEnvName(AName);
+end;
+
+function TLegacyProviderOptsAdapter.RefreshAPIKey: Boolean;
+begin
+  if FInner <> nil then
+    Result := FInner.RefreshAPIKey
+  else
+    Result := False;
+end;
+
+procedure TLegacyProviderOptsAdapter.SetBaseURL(const URL: string);
+begin
+  if FInner <> nil then
+    FInner.SetBaseURL(URL);
+end;
+
+function TLegacyProviderOptsAdapter.ChatCompletion(
   const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
 begin
-  Result := ProviderChatCompletion(Provider, Messages, Tools,
-    DefaultCompletionOptions);
+  if FInner = nil then
+    raise EInvalidArgument.Create(
+      'TLegacyProviderOptsAdapter: nil inner provider rejected');
+  Result := FInner.ChatCompletion(Messages, Tools);
+end;
+
+function TLegacyProviderOptsAdapter.ChatCompletionOpts(
+  const Messages: array of TMessage; const Tools: array of TToolSpec;
+  const Options: TCompletionOptions): ILLMCompletion;
+begin
+  if FInner = nil then
+    raise EInvalidArgument.Create(
+      'TLegacyProviderOptsAdapter: nil inner provider rejected');
+  if CompletionOptionsIsDefault(Options) then
+    Exit(FInner.ChatCompletion(Messages, Tools));
+  raise ELLMError.CreateEx(lecOther,
+    'TLegacyProviderOptsAdapter: non-default options rejected ' +
+    '(legacy provider has no options surface)');
+end;
+
+function TLegacyProviderOptsAdapter.GetModels: specialize TArray<TLLMModel>;
+begin
+  if FInner <> nil then
+    Result := FInner.GetModels
+  else
+    Result := nil;
+end;
+
+function WrapLegacyProvider(const AInner: TLLMProvider): TLegacyProviderOptsAdapter;
+begin
+  if AInner = nil then
+    Exit(nil);
+  Result := TLegacyProviderOptsAdapter.Create(AInner);
 end;
 
 function TemperatureIsSet(ATemperature: Double): Boolean;

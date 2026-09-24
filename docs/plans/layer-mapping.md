@@ -41,7 +41,7 @@
 
 ## 5. 映射：shared 已预登记
 
-- 结论：`code888.shared*` 取 `layer()`=1，registry 新增行 `shared/tokens`（L2 底座）。
+- 结论：`code888.shared*` 取 `layer()`=1，registry 对应行 `shared/tokens`、`shared/jsonscalar`（L2 底座）。
 - 事实与后继：分诊定 `FormatTokensCompact` 留 code888（阈值走 `version` D1-D4，S42 half-up 口径）；现状为 `tui.tree.tokens` 正本 + `server.superset` 本地副本 + `tui.tree` 薄包装，后继 tokens-task 落 `shared.tokens` 单源消副本（本任务只预登记守护，不消副本）。
 - 方向：`shared(1)` 仅依赖 `protocol/version` + `core.text.conv`，无 IO；`tui/server(4) → shared(1)` 外→内合法。
 
@@ -49,5 +49,17 @@
 
 复现：`sh scripts/check-modules.sh`（即 `make check-modules`）须 `exit 0`。
 
-- 现状 `src/` 约 130 单元前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后未来 `shared.tokens` 不触发 `UNKNOWN-DEP`。
+- 现状 `src/` 169 单元前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后 `shared.tokens`/`shared.jsonscalar` 不触发 `UNKNOWN-DEP`。
 - 本任务仅改守护注释/映射与文档零热路径，性能零影响；脚本 `set -u` + `fail` 旗 + 全量遍历资源路径不变，无新增异常分支。
+
+## 7. 附录：RTL_EXEMPT 清单与审批口径
+
+- 清单（唯一真相源为 `scripts/check-modules.sh` 内 `RTL_EXEMPT` 变量）：`tests/provider/test_provider.lpr`（`SysUtils`，B10 异类异常替身，测试专用，不进产品路径）。
+- 范围：`src` + `programs` + `tests` + `benchmarks`；除清单外 `Classes/SysUtils/Math/StrUtils/DateUtils/Process` 进 `uses` 即 `RTL-LEAK`。
+- 判定：以脚本 exit code 为准，`grep -rn uses.*Classes|SysUtils` 仅辅助。
+- 审批：新增豁免由 guard 任务定义，须同步更新脚本变量与本附录并注明理由/测试专用/轮次；无审批不得豁免。
+
+## 8. 计时基线
+
+- 基线：`2026-09-24`，`sh scripts/check-modules.sh` → `exit 0`，`169` 单元，耗时约 `16s`（`1790213316→1790213332`）。
+- 复测：`time sh scripts/check-modules.sh`；劣化≤20% 为通过口径。

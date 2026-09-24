@@ -2046,6 +2046,150 @@ begin
   CheckTrue(Pos('unknown provider', LowerCase(Msg)) > 0, 'msg: ' + Msg);
 end;
 
+{ P1/Provider-single：一轮兼容——旧两参实现经三参单入口调用时，
+  Default 等效选项直通两参形，非 Default 分量即 Err（无静默丢选项）。 }
+type
+  TLegacyOnlyProvider = class(TInterfacedObject, TLLMProvider)
+  public
+    Calls: Integer;
+    procedure SetAPIKey(const Key: string);
+    procedure SetBaseURL(const URL: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+procedure TLegacyOnlyProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+procedure TLegacyOnlyProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TLegacyOnlyProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TLegacyOnlyProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TLegacyOnlyProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+function TLegacyOnlyProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDelta;
+begin
+  Inc(Calls);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'legacy-ok';
+  Result := TBufferedCompletion.Create([D]);
+end;
+
+function TLegacyOnlyProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+procedure TestLegacyDefaultPassthrough;
+var
+  P: TLegacyOnlyProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  D: TStreamDelta;
+begin
+  P := TLegacyOnlyProvider.Create;
+  try
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+    SetLength(Tools, 0);
+    Comp := ProviderChatCompletion(P, Msgs, Tools, DefaultCompletionOptions);
+    CheckTrue(Comp <> nil, 'default passthrough comp');
+    CheckEqual(Int64(1), Int64(P.Calls), 'inner two-param called once');
+    CheckTrue(Comp.NextDelta(D), 'delta');
+    CheckEqual('legacy-ok', D.Text, 'canned text');
+  finally
+    P.Free;
+  end;
+end;
+
+procedure TestLegacyNonDefaultRejected;
+var
+  P: TLegacyOnlyProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Opts: TCompletionOptions;
+  Raised: Boolean;
+begin
+  P := TLegacyOnlyProvider.Create;
+  try
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+    SetLength(Tools, 0);
+    Opts := DefaultCompletionOptions;
+    Opts.MaxTokens := 5;
+    Raised := False;
+    try
+      ProviderChatCompletion(P, Msgs, Tools, Opts);
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'non-default opts rejected');
+    CheckEqual(Int64(0), Int64(P.Calls), 'inner not called');
+  finally
+    P.Free;
+  end;
+end;
+
+procedure TestWrapLegacyAdapter;
+var
+  P: TLegacyOnlyProvider;
+  A: TLegacyProviderOptsAdapter;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Opts: TCompletionOptions;
+  Comp: ILLMCompletion;
+  Raised: Boolean;
+begin
+  CheckTrue(WrapLegacyProvider(nil) = nil, 'nil wraps to nil');
+  { 所有权经接口引用转入适配器（FInner 持引用计数）；
+    A.Free 即释放 inner，不再另行 P.Free（防 double-free）。 }
+  P := TLegacyOnlyProvider.Create;
+  A := WrapLegacyProvider(P);
+  try
+    CheckTrue(A <> nil, 'wrapped');
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+    SetLength(Tools, 0);
+    Comp := A.ChatCompletionOpts(Msgs, Tools, DefaultCompletionOptions);
+    CheckTrue(Comp <> nil, 'adapter default comp');
+    Opts := DefaultCompletionOptions;
+    Opts.MaxTokens := 5;
+    Raised := False;
+    try
+      A.ChatCompletionOpts(Msgs, Tools, Opts);
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'adapter non-default rejected');
+  finally
+    A.Free;
+  end;
+end;
+
 procedure TestRegistryReregisterOverwrites;
 var
   P1, P2, Got: TLLMProvider;
@@ -7049,6 +7193,9 @@ begin
   T.Test('GetModels dual adapters', @TestGetModelsDualAdapters);
   T.Test('Registry resolve unknown', @TestRegistryResolveUnknown);
   T.Test('Registry reregister overwrites', @TestRegistryReregisterOverwrites);
+  T.Test('P1 legacy default passthrough', @TestLegacyDefaultPassthrough);
+  T.Test('P1 legacy non-default rejected', @TestLegacyNonDefaultRejected);
+  T.Test('P1 wrap legacy adapter', @TestWrapLegacyAdapter);
   T.Test('Empty tools omits tools array', @TestEmptyToolsOmitsToolsArray);
   T.Test('OpenAI sampling extras wire', @TestOpenAISamplingExtrasWire);
   T.Test('OpenAI chat encode delegation', @TestOpenAIChatEncodeDelegation);

@@ -1,0 +1,11 @@
+run1: sh scripts/check-modules.sh  14.74s user 1.49s system 106% cpu 15.196 total
+run2: sh scripts/check-modules.sh  14.87s user 1.46s system 106% cpu 15.306 total
+delta: +0.110s / 15.196s = +0.7% (<= 20% PASS)
+units: 172 (both runs)
+CAVEAT: 同一工作树连续两跑互比，非独立干净基线对照；check-modules 劣化<=20%判据偏弱，仅防粗回归，回归检出能力不足（已核对timing-baseline.txt与verify.log §9自述）。
+FOLLOW-UP: 后轮以干净基线对照，多次取中位数并收紧阈值；任一步红即停，修复后从check-modules重跑。
+---
+run3(goal-1881da1909bd): sh scripts/check-modules.sh  15.09s user 1.33s system 106% cpu 15.443 total
+delta: +0.247s / 15.196s = +1.6% (<= 20% PASS)
+units: 172 (unchanged)
+note: 含本轮新增 registry 胖桥/provider 适配器/6 个新门测；TUI 热路径零改。

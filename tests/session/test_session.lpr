@@ -4117,6 +4117,42 @@ begin
   end;
 end;
 
+{ TrySessionFindBrief 错误面：失败（空 home）带 Err，成功无命中 Err 为空且
+  结果为空（失败与空可区分）；旧签名失败抛 ESessionOpFailed。 }
+procedure TestTryFindBriefErrVsEmpty;
+var
+  Home, WKey, Err: string;
+  Briefs: TSessionBriefArray;
+  Raised: Boolean;
+begin
+  Briefs := TrySessionFindBrief('', 'k', 'q', False, Err);
+  CheckTrue(Err <> '', 'empty home fails with Err');
+  CheckEqual(0, Length(Briefs), 'failure yields empty');
+  Briefs := TrySessionFindBrief('/tmp', '', 'q', False, Err);
+  CheckTrue(Err <> '', 'empty workspace fails with Err');
+  Home := PathJoin2(GetTempDir, 'code888-brief-' + IntToStr(GetTickCount64));
+  try
+    MkdirAll(Home, PermDirDefault);
+    WKey := EncodeWorkspaceKey('/ws/demo');
+    Briefs := TrySessionFindBrief(Home, WKey, 'no-such-session', False, Err);
+    CheckEqual('', Err, 'empty hit succeeds with empty Err');
+    CheckEqual(0, Length(Briefs), 'empty hit yields empty');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+  Raised := False;
+  try
+    SessionFindBrief('', 'k', 'q');
+  except
+    on E: ESessionOpFailed do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'legacy signature raises ESessionOpFailed');
+end;
+
 
 begin
   Randomize;
@@ -4226,6 +4262,7 @@ begin
   T.Test('K6.10 presence touch list leave', @TestK610PresenceRound);
   T.Test('K6.10 presence corrupt recovers', @TestK610PresenceCorrupt);
   T.Test('K6.10 presence stale pruned', @TestK610PresenceStale);
+  T.Test('brief Err distinguishes failure from empty', @TestTryFindBriefErrVsEmpty);
   if not T.Run then
     Halt(1);
 end.

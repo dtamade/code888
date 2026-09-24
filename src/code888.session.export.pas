@@ -61,7 +61,10 @@ function EffectiveShareMode(const AConfigured: string): TShareMode;
   file 目的恒 True（本地落盘不是分享）。 }
 function ShareLinkAllowed(AMode: TShareMode; out AReason: string): Boolean;
 
-{ 脱敏（纯函数；ACount 返标记数；干净文本字节一致） }
+{ 脱敏单源（纯函数；ACount 返标记数；干净文本字节一致）。
+  本单元 SanitizeText 为正源超集（含 JSON 转义键形 + PEM 双形 + 干净零拷贝）；
+  workspace.permission.RedactSecrets 为一行薄转发（实现节 uses 本单元）；
+  终态 core.text.redact 见 bridge §6.6。 }
 function SanitizeText(const S: string; out ACount: Integer): string;
 function SanitizeText(const S: string): string;
 

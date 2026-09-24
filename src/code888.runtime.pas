@@ -1,6 +1,17 @@
 unit code888.runtime;
 {**
- * runtime FSM + BindSession + RunTurn（D21）。
+ * runtime 门面（8+5 收敛：本类仅 8 方法 + 五端口转发）。
+ *
+ * 8 方法（主面，长期稳定）：BindSession / SetProvider / SetTools /
+ * RunTurnText / RunTurnMessage / GetState / Cancel / RequestCancel
+ * （AgentState 为 GetState 别名，已 deprecated，不计第 9 个）。
+ * 五端口（code888.runtime.ports 借用视图，经 Queue/Steer/Jobs/
+ * Subagents/Assembly 访问器取得，TRuntime 持有，调用方不得 Free）：
+ * 其余 queue/steer/jobs/subagent/compact/assembly 面一律经端口窄转发
+ * （含 Set*→Assembly、Run*→Queue、Cancel→Steer 三族收敛），
+ * 实现仍在各 runtime.* 单元（queue/steer/jobs/subagent/compact/cluster）。
+ * 兼容垫片：8+5 之外的方法保留一轮 deprecated（REMOVAL_IN next-round，
+ * 下一轮删除，调用方迁往端口）；Bridge*8 同轮下线。
  * 主路径：Provider → StreamDelta → protocol.FoldStreamDeltas → Session。
  * 禁止 uses FPC SysUtils。
  *}
@@ -32,7 +43,8 @@ uses
   code888.workspace.permission,
   code888.runtime.cluster,
   code888.runtime.compact,
-  code888.runtime.steer;
+  code888.runtime.steer,
+  code888.runtime.ports;
 
 type
   TAgentState = (
@@ -95,6 +107,15 @@ type
     FOwnsSession: Boolean;
     { 簇持有人（类型化直持；引用零拷贝） }
     FCluster: TRuntimeCluster;
+    { 五端口（TRuntime 持有；借用视图，调用方不得 Free；先于簇释放） }
+    FQueue: TRuntimeQueuePort;
+    FSteer: TRuntimeSteerPort;
+    FJobs: TRuntimeJobsPort;
+    FSubagents: TRuntimeSubagentPort;
+    FAssembly: TRuntimeAssemblyPort;
+    { 端口上下文供给（调用期解引，零快照） }
+    function BoundSession: TSession;
+    function BoundProvider: TLLMProvider;
     function GetToolLogicalRoot: string;
     function GetPermissionCanonicalRoot: string;
     function GetPermissionGitConfigStatus: TGitConfigStatus;
@@ -111,120 +132,128 @@ type
     destructor Destroy; override;
 
     procedure BindSession(ASession: TSession; AOwnsSession: Boolean = False);
-    function CurrentSessionId: string;
+    { 五端口窄转发（借用视图；调用方不得 Free；新代码一律走端口） }
+    function Queue: TRuntimeQueuePort;
+    function Steer: TRuntimeSteerPort;
+    function Jobs: TRuntimeJobsPort;
+    function Subagents: TRuntimeSubagentPort;
+    function Assembly: TRuntimeAssemblyPort;
+    function CurrentSessionId: string; deprecated 'use Assembly.SessionId; REMOVAL_IN next-round';
     { K85：绑定会话标题出口（picker rename 当前会话；RequireBound） }
-    procedure SetSessionTitle(const ATitle: string);
+    procedure SetSessionTitle(const ATitle: string); deprecated 'use Assembly.SetSessionTitle; REMOVAL_IN next-round';
     procedure SetProvider(const AProvider: TLLMProvider);
     procedure SetTools(const ATools: array of TToolSpec);
-    procedure SetPermissionContext(const ACtx: TPermissionContext);
-    procedure SetToolContext(const ACtx: TToolContext);
+    procedure SetPermissionContext(const ACtx: TPermissionContext); deprecated 'use Assembly.SetPermissionContext; REMOVAL_IN next-round';
+    procedure SetToolContext(const ACtx: TToolContext); deprecated 'use Assembly.SetToolContext; REMOVAL_IN next-round';
     { 逐命令裁决上下文（env 基线，有 IO） }
     function PrepareDecisionContext(const ASpec: TToolSpec;
-      const AInput: string): TPermissionContext;
+      const AInput: string): TPermissionContext; deprecated 'use Assembly.PrepareDecisionContext; REMOVAL_IN next-round';
     { 逻辑根装配 }
-    procedure SetLogicalRoot(const ARoot: string);
+    procedure SetLogicalRoot(const ARoot: string); deprecated 'use Assembly.SetLogicalRoot; REMOVAL_IN next-round';
+    { 兼容读取垫（保留一轮，经 Assembly 端口转发；REMOVAL_IN next-round） }
     property ToolLogicalRoot: string read GetToolLogicalRoot;
     property PermissionCanonicalRoot: string read GetPermissionCanonicalRoot;
     property PermissionGitConfigStatus: TGitConfigStatus read GetPermissionGitConfigStatus;
     { 显式沙箱档位注入 }
-    procedure SetSandboxMode(const AMode: TSandboxMode);
-    procedure SetMaxToolRounds(AMax: Integer);
+    procedure SetSandboxMode(const AMode: TSandboxMode); deprecated 'use Assembly.SetSandboxBwrap; REMOVAL_IN next-round';
+    procedure SetMaxToolRounds(AMax: Integer); deprecated 'use Assembly.SetMaxToolRounds; REMOVAL_IN next-round';
     { Turn 预算限额（0=无限） }
-    procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
+    procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64); deprecated 'use Assembly.SetBudgetLimits; REMOVAL_IN next-round';
     { 低余量警告阈值（0=关） }
-    procedure SetBudgetWarnThreshold(AThreshold: Int64);
+    procedure SetBudgetWarnThreshold(AThreshold: Int64); deprecated 'use Assembly.SetBudgetWarnThreshold; REMOVAL_IN next-round';
     { doom-loop 阈值（0=关） }
-    procedure SetDoomLoopThreshold(AThreshold: Integer);
+    procedure SetDoomLoopThreshold(AThreshold: Integer); deprecated 'use Assembly.SetDoomLoopThreshold; REMOVAL_IN next-round';
     { Provider 重试策略（0=不重试） }
     procedure SetProviderRetryPolicy(AMaxRetries: Integer;
-      AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000);
-    function BuildRetryPolicy: TRetryPolicy;
+      AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000); deprecated 'use Assembly.SetProviderRetryPolicy; REMOVAL_IN next-round';
+    function BuildRetryPolicy: TRetryPolicy; deprecated 'use Assembly.BuildRetryPolicy; REMOVAL_IN next-round';
     { 压缩预算（0=禁用） }
-    procedure SetCompactionBudget(AMax: Integer);
+    procedure SetCompactionBudget(AMax: Integer); deprecated 'use Assembly.SetCompactionBudget; REMOVAL_IN next-round';
     { P1 合并记录：四散压缩 setter 的值语义单源（旧单项保留一轮，经本记录转发） }
-    procedure SetCompactionOptions(const AOptions: TCompactionOptions);
-    function GetCompactionOptions: TCompactionOptions;
+    procedure SetCompactionOptions(const AOptions: TCompactionOptions); deprecated 'use Assembly.SetCompactionOptions; REMOVAL_IN next-round';
+    function GetCompactionOptions: TCompactionOptions; deprecated 'use Assembly.GetCompactionOptions; REMOVAL_IN next-round';
     { Wave 3 刀 9：压缩旋钮/预算/总开关/摘要提供方（刀 12 路由填充后者） }
     procedure SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
-      APrune: Boolean);
-    procedure SetCompactionTokenBudget(ALimit: Int64);
-    procedure SetCompactionAuto(AOn: Boolean);
-    procedure SetCompactionProvider(const AProvider: TLLMProvider);
+      APrune: Boolean); deprecated 'use Assembly.SetCompactionKnobs; REMOVAL_IN next-round';
+    procedure SetCompactionTokenBudget(ALimit: Int64); deprecated 'use Assembly.SetCompactionTokenBudget; REMOVAL_IN next-round';
+    procedure SetCompactionAuto(AOn: Boolean); deprecated 'use Assembly.SetCompactionAuto; REMOVAL_IN next-round';
+    procedure SetCompactionProvider(const AProvider: TLLMProvider); deprecated 'use Assembly.SetCompactionProvider; REMOVAL_IN next-round';
     { Wave 3 刀 10：每 prompt 检查点开关 + 宿主（默认关；nil=轨迹模式） }
-    procedure SetCheckpointPerPrompt(AOn: Boolean);
-    procedure SetCheckpointHost(const AHost: ICheckpointHost);
-    procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
-    procedure SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
-    procedure SetRetryNoteCallback(ACallback: TRetryNoteCallback);
+    procedure SetCheckpointPerPrompt(AOn: Boolean); deprecated 'use Assembly.SetCheckpointPerPrompt; REMOVAL_IN next-round';
+    procedure SetCheckpointHost(const AHost: ICheckpointHost); deprecated 'use Assembly.SetCheckpointHost; REMOVAL_IN next-round';
+    procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback); deprecated 'use Assembly.SetAssistantStreamCallback; REMOVAL_IN next-round';
+    procedure SetTurnRestartCallback(ACallback: TRuntimeRestartCallback); deprecated 'use Assembly.SetTurnRestartCallback; REMOVAL_IN next-round';
+    procedure SetRetryNoteCallback(ACallback: TRetryNoteCallback); deprecated 'use Assembly.SetRetryNoteCallback; REMOVAL_IN next-round';
     { 注入 hooks 注册表（nil=关闭） }
-    procedure SetHookRegistry(AHooks: THookRegistry);
+    procedure SetHookRegistry(AHooks: THookRegistry); deprecated 'use Assembly.SetHookRegistry; REMOVAL_IN next-round';
     { 从 TOML 应用编排 setter }
-    procedure ApplyConfig(const ACfg: TConfig);
+    procedure ApplyConfig(const ACfg: TConfig); deprecated 'use Assembly.ApplyConfig; REMOVAL_IN next-round';
     { 工具装配合成单点 }
-    procedure EnablePhase3Tools(const ACtx: TPermissionContext);
-    procedure SetApprovalStore(const AStore: TApprovalStore);
-    procedure SetConfirmCallback(ACallback: TConfirmCallback);    function GetApprovalStore: TApprovalStore;
-    procedure EnableSessionPersist(const AHome, AWorkspaceKey: string);
+    procedure EnablePhase3Tools(const ACtx: TPermissionContext); deprecated 'use Assembly.EnablePhase3Tools; REMOVAL_IN next-round';
+    procedure SetApprovalStore(const AStore: TApprovalStore); deprecated 'use Assembly.SetApprovalStore; REMOVAL_IN next-round';
+    procedure SetConfirmCallback(ACallback: TConfirmCallback); deprecated 'use Assembly.SetConfirmCallback; REMOVAL_IN next-round';
+    function GetApprovalStore: TApprovalStore; deprecated 'use Assembly.GetApprovalStore; REMOVAL_IN next-round';
+    procedure EnableSessionPersist(const AHome, AWorkspaceKey: string); deprecated 'use Assembly.EnableSessionPersist; REMOVAL_IN next-round';
 
     procedure RunTurnText(const UserText: string);
     procedure RunTurnMessage(const UserMessage: TMessage);
-    { M8 ①: 输入队列（admit→promote 双阶段） }
-    function PendingQueueCount: Integer;
-    function AdmitTurnText(const UserText: string): string;
-    function AdmitTurnMessage(const UserMessage: TMessage): string;
-    function RunNextQueued: Boolean;
+    { M8 ①: 输入队列（admit→promote 双阶段；经 Queue 端口） }
+    function PendingQueueCount: Integer; deprecated 'use Queue.Count; REMOVAL_IN next-round';
+    function AdmitTurnText(const UserText: string): string; deprecated 'use Queue.AdmitText; REMOVAL_IN next-round';
+    function AdmitTurnMessage(const UserMessage: TMessage): string; deprecated 'use Queue.AdmitMessage; REMOVAL_IN next-round';
+    function RunNextQueued: Boolean; deprecated 'use Queue.RunNext; REMOVAL_IN next-round';
     { Wave 2 刀 5: steer（D31）——stCurrent 并入当前 turn（下一轮次边界可见），
       stNext 等价 admit 排队；返回 steer/queue id }
     function SteerTurnText(const UserText: string;
-      ATarget: TSteerTarget): string;
+      ATarget: TSteerTarget): string; deprecated 'use Steer.SteerText; REMOVAL_IN next-round';
     { steer 盒只读把手（测试/高级缝；归属仍为簇） }
-    function SteerBox: TSteerBox;
+    function SteerBox: TSteerBox; deprecated 'use Steer.Box; REMOVAL_IN next-round';
     { Wave 2 刀 7：后台任务面（TUI 托盘/观测 + 测试；值拷贝查询；
       启动只经 run_agent `background:true` 分发；Cancel 不波及后台） }
-    function BackgroundJobCount: Integer;
+    function BackgroundJobCount: Integer; deprecated 'use Jobs.Count; REMOVAL_IN next-round';
     function BackgroundJobAt(AIndex: Integer; out AId: string;
-      out AStateOrd: Integer): Boolean;
+      out AStateOrd: Integer): Boolean; deprecated 'use Jobs.At; REMOVAL_IN next-round';
     function WaitBackgroundJob(const AId: string; ATimeoutMs: Int64;
-      out AOut: string; out AOk: Boolean): Boolean;
-    function CancelBackgroundJob(const AId: string): Boolean;
+      out AOut: string; out AOk: Boolean): Boolean; deprecated 'use Jobs.Wait; REMOVAL_IN next-round';
+    function CancelBackgroundJob(const AId: string): Boolean; deprecated 'use Jobs.Cancel; REMOVAL_IN next-round';
     function PromoteBackgroundJob(const AId: string; out AOut: string;
-      out AOk: Boolean): Boolean;
+      out AOk: Boolean): Boolean; deprecated 'use Jobs.Promote; REMOVAL_IN next-round';
     { Wave 2 刀 8：插话（抢占意图；轮次边界重定向 + 批内中断剩余调用） }
-    function Interject(const UserText: string): string;
+    function Interject(const UserText: string): string; deprecated 'use Steer.Interject; REMOVAL_IN next-round';
     { Wave 2 刀 8：取消三态（默认 cpAlwaysStop；ask 经确认通道） }
-    procedure SetCancelPreference(APref: TTurnCancelPreference);
-    function CancelPreference: TTurnCancelPreference;
-    procedure RestoreQueuedInputs;
+    procedure SetCancelPreference(APref: TTurnCancelPreference); deprecated 'use Steer.SetCancelPreference; REMOVAL_IN next-round';
+    function CancelPreference: TTurnCancelPreference; deprecated 'use Steer.CancelPreference; REMOVAL_IN next-round';
+    procedure RestoreQueuedInputs; deprecated 'use Queue.Restore; REMOVAL_IN next-round';
     { M8 ④: 子代理控制面——句柄查询（TUI 面板/观测用；值拷贝） }
-    function SubagentCount: Integer;
-    function GetSubagent(AIndex: Integer): TSubagentHandle;
-    procedure ResetSubagents;
+    function SubagentCount: Integer; deprecated 'use Subagents.Count; REMOVAL_IN next-round';
+    function GetSubagent(AIndex: Integer): TSubagentHandle; deprecated 'use Subagents.At; REMOVAL_IN next-round';
+    procedure ResetSubagents; deprecated 'use Subagents.Reset; REMOVAL_IN next-round';
     procedure Cancel;
     { M8 S14: 线程安全取消请求（server 异步 cancel 用）；见私有 RequestCancel }
     procedure RequestCancel;
     function GetState: TSessionSnapshot;
-    function AgentState: TAgentState;
+    function AgentState: TAgentState; deprecated 'use GetState; REMOVAL_IN next-round';
     { M13 TUI 分层收敛：profile 字符串 + config 经 runtime 构建权限上下文（TUI 不直连 workspace.permission） }
-    procedure EnablePhase3ToolsWithProfile(const AProfileStr: string; const ACfg: TConfig);
+    procedure EnablePhase3ToolsWithProfile(const AProfileStr: string; const ACfg: TConfig); deprecated 'use Assembly.EnablePhase3ToolsWithProfile; REMOVAL_IN next-round';
     { Stage1 窄装配面（单源下沉簇；不透明借用零拷贝不 owns；nil 安全） }
-    procedure ConfigureAssembly(const ACfgObj: TObject; const AProfileOverride: string; out AEffectiveProfile: string);
-    function DescribeExecRequest(const ACfgObj: TObject; const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
-    function CreateConfiguredProvider: TLLMProvider;
+    procedure ConfigureAssembly(const ACfgObj: TObject; const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use Assembly.ConfigureAssembly; REMOVAL_IN next-round';
+    function DescribeExecRequest(const ACfgObj: TObject; const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean; deprecated 'use Assembly.DescribeExecRequest; REMOVAL_IN next-round';
+    function CreateConfiguredProvider: TLLMProvider; deprecated 'use Assembly.CreateConfiguredProvider; REMOVAL_IN next-round';
     { M13 TUI 分层收敛：provider/执行上下文对比经 runtime 门面（TUI 不直连 provider.assemble/runtime.env；零拷贝） }
-    function ConfiguredProviderName: string;
-    function CompareConfiguredProvider(const ARec: string; out ANote: string): Boolean;
-    function CompareExecContext(const ARecProfile, ARecMode, AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
-    procedure InstallConfiguredProvider;
-    function OptimizePromptOnce(const AText: string; out AOut: string): Boolean;
-    { Stage2 兼容垫片（下版删除，仅转发新窄面） }
-    procedure ConfigureBridge(const ACfgObj: TObject; const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use ConfigureAssembly';
-    function BridgeExecRequest(const ACfgObj: TObject; const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean; deprecated 'use DescribeExecRequest';
-    function CreateBridgeProvider: TLLMProvider; deprecated 'use CreateConfiguredProvider';
-    function BridgeProviderName: string; deprecated 'use ConfiguredProviderName';
-    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use CompareConfiguredProvider';
-    function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean; deprecated 'use CompareExecContext';
-    procedure BridgeInstallProvider; deprecated 'use InstallConfiguredProvider';
-    function BridgeOptimizeOnce(const AText: string; out AOut: string): Boolean; deprecated 'use OptimizePromptOnce';
+    function ConfiguredProviderName: string; deprecated 'use Assembly.ConfiguredProviderName; REMOVAL_IN next-round';
+    function CompareConfiguredProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use Assembly.CompareConfiguredProvider; REMOVAL_IN next-round';
+    function CompareExecContext(const ARecProfile, ARecMode, AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean; deprecated 'use Assembly.CompareExecContext; REMOVAL_IN next-round';
+    procedure InstallConfiguredProvider; deprecated 'use Assembly.InstallConfiguredProvider; REMOVAL_IN next-round';
+    function OptimizePromptOnce(const AText: string; out AOut: string): Boolean; deprecated 'use Assembly.OptimizePromptOnce; REMOVAL_IN next-round';
+    { Stage2 兼容垫片（下一轮删除，仅转发端口装配面；REMOVAL_IN next-round） }
+    procedure ConfigureBridge(const ACfgObj: TObject; const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use ConfigureAssembly; REMOVAL_IN next-round';
+    function BridgeExecRequest(const ACfgObj: TObject; const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean; deprecated 'use DescribeExecRequest; REMOVAL_IN next-round';
+    function CreateBridgeProvider: TLLMProvider; deprecated 'use CreateConfiguredProvider; REMOVAL_IN next-round';
+    function BridgeProviderName: string; deprecated 'use ConfiguredProviderName; REMOVAL_IN next-round';
+    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use CompareConfiguredProvider; REMOVAL_IN next-round';
+    function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean; deprecated 'use CompareExecContext; REMOVAL_IN next-round';
+    procedure BridgeInstallProvider; deprecated 'use InstallConfiguredProvider; REMOVAL_IN next-round';
+    function BridgeOptimizeOnce(const AText: string; out AOut: string): Boolean; deprecated 'use OptimizePromptOnce; REMOVAL_IN next-round';
   end;
 
   { 门测友元钩子（薄转发零逻辑） }
@@ -320,6 +349,14 @@ begin
   IdFn := @SubagentIdSource;
   NowFn := @NowTs;
   FCluster := TRuntimeCluster.Create(IdFn, NowFn);
+  { 五端口装配（借用簇 + 宿主上下文回调；任一构造失败由调用方释放本实例） }
+  FQueue := TRuntimeQueuePort.Create(FCluster, @BoundSession, @NowTs,
+    @RunOneTurn);
+  FSteer := TRuntimeSteerPort.Create(FCluster, @BoundSession, @NowTs);
+  FJobs := TRuntimeJobsPort.Create(FCluster, @BoundSession, @NowTs);
+  FSubagents := TRuntimeSubagentPort.Create(FCluster);
+  FAssembly := TRuntimeAssemblyPort.Create(FCluster, @BoundSession,
+    @BoundProvider, @SetProvider);
 end;
 
 destructor TRuntime.Destroy;
@@ -332,6 +369,17 @@ begin
     FSession.Free;
   FSession := nil;
   FProvider := nil;
+  { 端口先于簇释放（借用视图零拥有；nil 安全） }
+  FQueue.Free;
+  FQueue := nil;
+  FSteer.Free;
+  FSteer := nil;
+  FJobs.Free;
+  FJobs := nil;
+  FSubagents.Free;
+  FSubagents := nil;
+  FAssembly.Free;
+  FAssembly := nil;
   FCluster.Free;
   FCluster := nil;
   inherited Destroy;
@@ -342,6 +390,42 @@ begin
   Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
 end;
 
+{ 端口上下文供给（调用期解引；端口零快照） }
+function TRuntime.BoundSession: TSession;
+begin
+  Result := FSession;
+end;
+
+function TRuntime.BoundProvider: TLLMProvider;
+begin
+  Result := FProvider;
+end;
+
+function TRuntime.Queue: TRuntimeQueuePort;
+begin
+  Result := FQueue;
+end;
+
+function TRuntime.Steer: TRuntimeSteerPort;
+begin
+  Result := FSteer;
+end;
+
+function TRuntime.Jobs: TRuntimeJobsPort;
+begin
+  Result := FJobs;
+end;
+
+function TRuntime.Subagents: TRuntimeSubagentPort;
+begin
+  Result := FSubagents;
+end;
+
+function TRuntime.Assembly: TRuntimeAssemblyPort;
+begin
+  Result := FAssembly;
+end;
+
 procedure TRuntime.SetState(const NewState: TAgentState);
 begin
   FCluster.SetStateOrd(Ord(NewState));
@@ -349,7 +433,7 @@ end;
 
 procedure TRuntime.SetRetryNoteCallback(ACallback: TRetryNoteCallback);
 begin
-  FCluster.SetRetryCallback(TClusterRetryNoteCb(ACallback));
+  FAssembly.SetRetryNoteCallback(TClusterRetryNoteCb(ACallback));
 end;
 
 procedure TRuntime.RequireBound;
@@ -366,33 +450,34 @@ end;
 
 function TRuntime.SubagentCount: Integer;
 begin
-  Result := FCluster.SubagentCount;
+  Result := FSubagents.Count;
 end;
 
 function TRuntime.GetSubagent(AIndex: Integer): TSubagentHandle;
 var
-  LId, LPrompt, LCreated, LDone, LOut: string;
   LStateOrd: Integer;
   LOk: Boolean;
 begin
+  { 经 Subagents 端口收敛：Count/Reset 已一行转发；取值经簇直取保持
+    门面句柄类型（端口域句柄分属不同单元类型，下一轮归一后改一行转发） }
   Result := Default(TSubagentHandle);
-  FCluster.SubagentAt(AIndex, LId, LPrompt, LCreated, LDone,
-    LOut, LStateOrd, LOk);
-  Result.Id := LId;
-  Result.Prompt := LPrompt;
-  if (LStateOrd >= Ord(Low(TSubagentState))) and (LStateOrd <= Ord(High(TSubagentState))) then
+  if FSubagents = nil then
+    Exit;
+  LStateOrd := 0;
+  LOk := False;
+  FCluster.SubagentAt(AIndex, Result.Id, Result.Prompt, Result.CreatedTs,
+    Result.DoneTs, Result.Output, LStateOrd, LOk);
+  if (LStateOrd >= Ord(Low(TSubagentState))) and
+     (LStateOrd <= Ord(High(TSubagentState))) then
     Result.State := TSubagentState(LStateOrd)
   else
     Result.State := ssRunning;
-  Result.CreatedTs := LCreated;
-  Result.DoneTs := LDone;
-  Result.Output := LOut;
   Result.Ok := LOk;
 end;
 
 procedure TRuntime.ResetSubagents;
 begin
-  FCluster.ResetSubagents;
+  FSubagents.Reset;
 end;
 
 procedure TRuntime.BindSession(ASession: TSession; AOwnsSession: Boolean);
@@ -410,86 +495,88 @@ end;
 
 function TRuntime.CurrentSessionId: string;
 begin
-  if FSession = nil then
-    Result := ''
-  else
-    Result := FSession.Id;
+  Result := FAssembly.SessionId;
 end;
 
-{ K85：绑定会话标题出口（RequireBound；TSession 内锁串行化） }
+{ K85：绑定会话标题出口（RequireBound；TSession 内锁串行化；经 Assembly 端口） }
 procedure TRuntime.SetSessionTitle(const ATitle: string);
 begin
   RequireBound;
-  FSession.Title := ATitle;
+  FAssembly.SetSessionTitle(ATitle);
 end;
 
 procedure TRuntime.SetProvider(const AProvider: TLLMProvider);
 begin
+  { DI 根（Assembly 端口依赖本绑定：Install/Optimize 经 FSetProviderFn 回调；
+    故本方法直写簇，其余 Set* 装配一律经 Assembly 端口） }
   FProvider := AProvider;
   if FCluster <> nil then
     FCluster.SetProvider(AProvider);
 end;
 
+{ DI 根（工具表由调用方显式供给；装配合成经 Assembly.EnablePhase3Tools 端口） }
 procedure TRuntime.SetTools(const ATools: array of TToolSpec);
 begin
+  if FCluster = nil then
+    Exit;
   FCluster.SetTools(ATools);
 end;
 
 procedure TRuntime.SetPermissionContext(const ACtx: TPermissionContext);
 begin
-  FCluster.SetPermissionContext(ACtx);
+  FAssembly.SetPermissionContext(ACtx);
 end;
 
 procedure TRuntime.SetToolContext(const ACtx: TToolContext);
 begin
-  FCluster.SetToolContext(ACtx);
+  FAssembly.SetToolContext(ACtx);
 end;
 
 function TRuntime.PrepareDecisionContext(const ASpec: TToolSpec;
   const AInput: string): TPermissionContext;
 begin
-  Result := FCluster.PrepareDecisionContext(ASpec, AInput);
+  Result := FAssembly.PrepareDecisionContext(ASpec, AInput);
 end;
 
 procedure TRuntime.SetLogicalRoot(const ARoot: string);
 begin
-  FCluster.SetLogicalRoot(ARoot);
+  FAssembly.SetLogicalRoot(ARoot);
 end;
 
 procedure TRuntime.SetMaxToolRounds(AMax: Integer);
 begin
-  FCluster.SetMaxToolRounds(AMax);
+  FAssembly.SetMaxToolRounds(AMax);
 end;
 
 procedure TRuntime.SetSandboxMode(const AMode: TSandboxMode);
 begin
-  FCluster.SetSandboxBwrap(AMode = sbmBwrap);
+  FAssembly.SetSandboxBwrap(AMode = sbmBwrap);
 end;
 
 procedure TRuntime.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
 begin
   RequireBound;
-  FCluster.SetBudgetLimits(ATokensLimit, AToolsLimit);
+  FAssembly.SetBudgetLimits(ATokensLimit, AToolsLimit);
 end;
 
 procedure TRuntime.SetBudgetWarnThreshold(AThreshold: Int64);
 begin
-  FCluster.SetBudgetWarnThreshold(AThreshold);
+  FAssembly.SetBudgetWarnThreshold(AThreshold);
 end;
 
 procedure TRuntime.SetDoomLoopThreshold(AThreshold: Integer);
 begin
-  FCluster.SetDoomLoopThreshold(AThreshold);
+  FAssembly.SetDoomLoopThreshold(AThreshold);
 end;
 
 procedure TRuntime.SetApprovalStore(const AStore: TApprovalStore);
 begin
-  FCluster.SetApproval(AStore);
+  FAssembly.SetApprovalStore(AStore);
 end;
 
 procedure TRuntime.SetConfirmCallback(ACallback: TConfirmCallback);
 begin
-  FCluster.SetConfirm(ACallback);
+  FAssembly.SetConfirmCallback(ACallback);
 end;
 
 function AutoApprovePlanCallback(const AToolName, AReason: string;
@@ -502,147 +589,135 @@ end;
 
 function TRuntime.GetApprovalStore: TApprovalStore;
 begin
-  Result := FCluster.GetApproval;
+  Result := FAssembly.GetApprovalStore;
 end;
 
 procedure TRuntime.EnableSessionPersist(const AHome, AWorkspaceKey: string);
 begin
   RequireBound;
-  FSession.EnablePersist(AHome, AWorkspaceKey);
-  FSession.FlushPersist;
+  FAssembly.EnableSessionPersist(AHome, AWorkspaceKey);
 end;
 
 procedure TRuntime.RunTurnText(const UserText: string);
 begin
   RequireBound;
-  { M8 ①: admit + promote 队首——队列为空时等价原「立即跑」语义 }
-  AdmitTurnText(UserText);
-  RunNextQueued;
+  { M8 ①: admit + promote 队首——队列为空时等价原「立即跑」语义（经端口） }
+  FQueue.AdmitText(UserText);
+  FQueue.RunNext;
 end;
 
 function TRuntime.PendingQueueCount: Integer;
 begin
-  Result := FCluster.QueueCount;
+  { 经 Queue 端口收敛（与 FCluster.QueueCount 同源） }
+  Result := FQueue.Count;
 end;
 
 function TRuntime.AdmitTurnText(const UserText: string): string;
 begin
   RequireBound;
-  Result := FCluster.AdmitText(FSession, UserText, NowTs);
+  Result := FQueue.AdmitText(UserText);
 end;
 
 function TRuntime.AdmitTurnMessage(const UserMessage: TMessage): string;
 begin
   RequireBound;
-  Result := FCluster.AdmitMessage(FSession, UserMessage, NowTs);
+  Result := FQueue.AdmitMessage(UserMessage);
 end;
 
 function TRuntime.SteerTurnText(const UserText: string;
   ATarget: TSteerTarget): string;
 begin
   RequireBound;
-  Result := FCluster.SteerText(FSession, UserText, NowTs,
-    ATarget);
+  Result := FSteer.SteerText(UserText, ATarget);
 end;
 
 function TRuntime.SteerBox: TSteerBox;
 begin
-  if FCluster = nil then
+  if (FCluster = nil) or (FSteer = nil) then
     Exit(nil);
-  Result := FCluster.SteerBox;
+  Result := FSteer.Box;
 end;
 
 function TRuntime.BackgroundJobCount: Integer;
 begin
-  if FCluster = nil then
+  if (FCluster = nil) or (FJobs = nil) then
     Exit(0);
-  Result := FCluster.BackgroundJobCount;
+  Result := FJobs.Count;
 end;
 
 function TRuntime.BackgroundJobAt(AIndex: Integer; out AId: string;
   out AStateOrd: Integer): Boolean;
 begin
-  if FCluster = nil then
+  if (FCluster = nil) or (FJobs = nil) then
   begin
     AId := '';
     AStateOrd := 0;
     Exit(False);
   end;
-  Result := FCluster.BackgroundJobAt(AIndex, AId,
-    AStateOrd);
+  Result := FJobs.At(AIndex, AId, AStateOrd);
 end;
 
 function TRuntime.WaitBackgroundJob(const AId: string; ATimeoutMs: Int64;
   out AOut: string; out AOk: Boolean): Boolean;
 begin
   RequireBound;
-  Result := FCluster.WaitBackgroundJob(AId, FSession,
-    NowTs, ATimeoutMs, AOut, AOk);
+  Result := FJobs.Wait(AId, ATimeoutMs, AOut, AOk);
 end;
 
 function TRuntime.CancelBackgroundJob(const AId: string): Boolean;
 begin
-  if FCluster = nil then
+  if (FCluster = nil) or (FJobs = nil) then
     Exit(False);
-  Result := FCluster.CancelBackgroundJob(AId);
+  Result := FJobs.Cancel(AId);
 end;
 
 function TRuntime.PromoteBackgroundJob(const AId: string; out AOut: string;
   out AOk: Boolean): Boolean;
 begin
   RequireBound;
-  Result := FCluster.PromoteBackgroundJob(AId, FSession,
-    NowTs, AOut, AOk);
+  Result := FJobs.Promote(AId, AOut, AOk);
 end;
 
 function TRuntime.Interject(const UserText: string): string;
 begin
   RequireBound;
-  Result := FCluster.InterjectText(FSession, UserText,
-    NowTs);
+  Result := FSteer.Interject(UserText);
 end;
 
 procedure TRuntime.SetCancelPreference(APref: TTurnCancelPreference);
 begin
-  if FCluster = nil then
+  if (FCluster = nil) or (FSteer = nil) then
     Exit;
-  FCluster.SetCancelPreference(APref);
+  FSteer.SetCancelPreference(APref);
 end;
 
 function TRuntime.CancelPreference: TTurnCancelPreference;
 begin
-  if FCluster = nil then
+  if (FCluster = nil) or (FSteer = nil) then
     Exit(cpAlwaysStop);
-  Result := FCluster.CancelPreference;
+  Result := FSteer.CancelPreference;
 end;
 
 function TRuntime.RunNextQueued: Boolean;
-var
-  M: TMessage;
-  QId: string;
 begin
-  Result := False;
   RequireBound;
-  if not FCluster.TryTakeHead(FSession, NowTs, M, QId) then
-    Exit;
-  RunOneTurn(M);
-  Result := True;
+  Result := FQueue.RunNext;
 end;
 
 procedure TRuntime.RestoreQueuedInputs;
 begin
   RequireBound;
-  FCluster.RestoreQueue(FSession);
+  FQueue.Restore;
 end;
 
 procedure TRuntime.SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
 begin
-  FCluster.SetObserver(TClusterStreamCb(ACallback));
+  FAssembly.SetAssistantStreamCallback(TClusterStreamCb(ACallback));
 end;
 
 procedure TRuntime.SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
 begin
-  FCluster.SetRestart(TClusterRestartCb(ACallback));
+  FAssembly.SetTurnRestartCallback(TClusterRestartCb(ACallback));
 end;
 
 class procedure TRuntimeTestHook.Drain(ARt: TRuntime;
@@ -667,132 +742,131 @@ end;
 
 procedure TRuntime.ApplyConfig(const ACfg: TConfig);
 begin
-  FCluster.ApplyConfig(ACfg);
+  FAssembly.ApplyConfig(ACfg);
 end;
 
 procedure TRuntime.EnablePhase3Tools(const ACtx: TPermissionContext);
 begin
-  RegisterPhase3Tools;
-  SetTools(ListToolSpecs);
-  SetPermissionContext(ACtx);
+  FAssembly.EnablePhase3Tools(ACtx);
 end;
 
 procedure TRuntime.EnablePhase3ToolsWithProfile(const AProfileStr: string; const ACfg: TConfig);
 begin
-  FCluster.EnableWithProfile(AProfileStr, ACfg);
+  FAssembly.EnablePhase3ToolsWithProfile(AProfileStr, ACfg);
 end;
 
-{ 窄装配：不透明 config 借用（零拷贝不 owns；nil 安全无堆分配；单源下沉簇） }
+{ 窄装配：不透明 config 借用（零拷贝不 owns；nil 安全无堆分配；单源下沉簇；经 Assembly 端口） }
 procedure TRuntime.ConfigureAssembly(const ACfgObj: TObject;
   const AProfileOverride: string; out AEffectiveProfile: string);
 begin
-  FCluster.ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
+  FAssembly.ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
 end;
 
 function TRuntime.DescribeExecRequest(const ACfgObj: TObject;
   const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
 begin
-  Result := FCluster.DescribeExecRequest(ACfgObj,
+  Result := FAssembly.DescribeExecRequest(ACfgObj,
     AEffectiveProfile, AReqProfile, AReqMode);
 end;
 
 function TRuntime.CreateConfiguredProvider: TLLMProvider;
 begin
-  Result := FCluster.CreateConfiguredProvider;
+  Result := FAssembly.CreateConfiguredProvider;
 end;
 
-{ TUI 装配对比经门面（簇内 assemble/env 单源；TUI 不直连） }
+{ TUI 装配对比经门面（簇内 assemble/env 单源；TUI 不直连；经 Assembly 端口） }
 function TRuntime.ConfiguredProviderName: string;
 begin
-  Result := FCluster.ConfiguredProviderName;
+  Result := FAssembly.ConfiguredProviderName;
 end;
 
 function TRuntime.CompareConfiguredProvider(const ARec: string; out ANote: string): Boolean;
 begin
-  Result := FCluster.CompareConfiguredProvider(ARec, ANote);
+  Result := FAssembly.CompareConfiguredProvider(ARec, ANote);
 end;
 
 function TRuntime.CompareExecContext(const ARecProfile, ARecMode, AReqProfile,
   AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
 begin
-  Result := FCluster.CompareExecContext(ARecProfile, ARecMode,
+  Result := FAssembly.CompareExecContext(ARecProfile, ARecMode,
     AReqProfile, AReqMode, ARecText, AReqText, ANote);
 end;
 
 procedure TRuntime.InstallConfiguredProvider;
 begin
-  SetProvider(CreateConfiguredProvider);
+  FAssembly.InstallConfiguredProvider;
 end;
 
 { 优化单回合经门面（FProvider 引用零拷贝绑定；失败 fail-soft False，无抛穿透；单源下沉簇） }
 function TRuntime.OptimizePromptOnce(const AText: string; out AOut: string): Boolean;
 begin
-  Result := FCluster.OptimizeWithProvider(FProvider, AText, AOut);
+  Result := FAssembly.OptimizePromptOnce(AText, AOut);
 end;
 
 procedure TRuntime.ConfigureBridge(const ACfgObj: TObject;
   const AProfileOverride: string; out AEffectiveProfile: string);
 begin
-  ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
+  FAssembly.ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
 end;
 
 function TRuntime.BridgeExecRequest(const ACfgObj: TObject;
   const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
 begin
-  Result := DescribeExecRequest(ACfgObj, AEffectiveProfile, AReqProfile, AReqMode);
+  Result := FAssembly.DescribeExecRequest(ACfgObj, AEffectiveProfile,
+    AReqProfile, AReqMode);
 end;
 
 function TRuntime.CreateBridgeProvider: TLLMProvider;
 begin
-  Result := CreateConfiguredProvider;
+  Result := FAssembly.CreateConfiguredProvider;
 end;
 
 function TRuntime.BridgeProviderName: string;
 begin
-  Result := ConfiguredProviderName;
+  Result := FAssembly.ConfiguredProviderName;
 end;
 
 function TRuntime.BridgeCompareProvider(const ARec: string; out ANote: string): Boolean;
 begin
-  Result := CompareConfiguredProvider(ARec, ANote);
+  Result := FAssembly.CompareConfiguredProvider(ARec, ANote);
 end;
 
 function TRuntime.BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile,
   AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
 begin
-  Result := CompareExecContext(ARecProfile, ARecMode,
+  Result := FAssembly.CompareExecContext(ARecProfile, ARecMode,
     AReqProfile, AReqMode, ARecText, AReqText, ANote);
 end;
 
 procedure TRuntime.BridgeInstallProvider;
 begin
-  InstallConfiguredProvider;
+  FAssembly.InstallConfiguredProvider;
 end;
 
 function TRuntime.BridgeOptimizeOnce(const AText: string; out AOut: string): Boolean;
 begin
-  Result := OptimizePromptOnce(AText, AOut);
+  Result := FAssembly.OptimizePromptOnce(AText, AOut);
 end;
 
-{ per-tool 上下文注入已下沉 ops 桥；取值经簇委托不直达 Env }
+{ per-tool 上下文注入已下沉 ops 桥；取值经 Assembly 端口不直达 Env }
 function TRuntime.GetToolLogicalRoot: string;
 begin
-  Result := FCluster.GetToolLogicalRoot;
+  Result := FAssembly.ToolLogicalRoot;
 end;
 
 function TRuntime.GetPermissionCanonicalRoot: string;
 begin
-  Result := FCluster.GetPermissionCanonicalRoot;
+  Result := FAssembly.PermissionCanonicalRoot;
 end;
 
 function TRuntime.GetPermissionGitConfigStatus: TGitConfigStatus;
 begin
-  Result := FCluster.GetPermissionGitConfigStatus;
+  Result := FAssembly.PermissionGitConfigStatus;
 end;
 
 procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);
 begin
-  FCluster.SetHookRegistry(AHooks);
+  FAssembly.SetHookRegistry(AHooks);
 end;
 
 function TRuntime.FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
@@ -803,71 +877,70 @@ begin
   Result := FCluster.FireHook(AType, AKind, APayload);
 end;
 
-{ 压缩/消息组装已下沉 compact 簇 }
+{ 压缩/消息组装已下沉 compact 簇；经 Assembly 端口收敛 }
 procedure TRuntime.SetCompactionBudget(AMax: Integer);
 begin
-  FCluster.SetCompactionBudget(AMax);
+  FAssembly.SetCompactionBudget(AMax);
 end;
 
 procedure TRuntime.SetCompactionOptions(const AOptions: TCompactionOptions);
 begin
-  FCluster.SetCompactionOptions(AOptions);
+  FAssembly.SetCompactionOptions(AOptions);
 end;
 
 function TRuntime.GetCompactionOptions: TCompactionOptions;
 begin
-  Result := FCluster.GetCompactionOptions;
+  Result := FAssembly.GetCompactionOptions;
 end;
 
 procedure TRuntime.SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
   APrune: Boolean);
 begin
-  FCluster.SetCompactionKnobs(ATailTurns, APreserveRecent,
-    APrune);
+  FAssembly.SetCompactionKnobs(ATailTurns, APreserveRecent, APrune);
 end;
 
 procedure TRuntime.SetCompactionTokenBudget(ALimit: Int64);
 begin
-  FCluster.SetCompactionTokenBudget(ALimit);
+  FAssembly.SetCompactionTokenBudget(ALimit);
 end;
 
 procedure TRuntime.SetCompactionAuto(AOn: Boolean);
 begin
-  FCluster.SetCompactionAuto(AOn);
+  FAssembly.SetCompactionAuto(AOn);
 end;
 
 procedure TRuntime.SetCompactionProvider(const AProvider: TLLMProvider);
 begin
-  FCluster.SetCompactionProvider(AProvider);
+  FAssembly.SetCompactionProvider(AProvider);
 end;
 
 procedure TRuntime.SetCheckpointPerPrompt(AOn: Boolean);
 begin
-  FCluster.SetCheckpointPerPrompt(AOn);
+  FAssembly.SetCheckpointPerPrompt(AOn);
 end;
 
 procedure TRuntime.SetCheckpointHost(const AHost: ICheckpointHost);
 begin
-  FCluster.SetCheckpointHost(AHost);
+  FAssembly.SetCheckpointHost(AHost);
 end;
 
 procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;
   AInitialDelayMs: Int64; AMaxDelayMs: Int64);
 begin
-  FCluster.SetRetryPolicy(AMaxRetries, AInitialDelayMs, AMaxDelayMs);
+  FAssembly.SetProviderRetryPolicy(AMaxRetries, AInitialDelayMs, AMaxDelayMs);
 end;
 
 function TRuntime.BuildRetryPolicy: TRetryPolicy;
 begin
-  Result := FCluster.BuildRetryPolicy;
+  Result := FAssembly.BuildRetryPolicy;
 end;
 
 procedure TRuntime.RunTurnMessage(const UserMessage: TMessage);
 begin
   RequireBound;
-  { M8 ①: admit + promote 队首——队列为空时等价原「立即跑」语义 }
-  AdmitTurnMessage(UserMessage);
-  RunNextQueued;
+  { M8 ①: admit + promote 队首——队列为空时等价原「立即跑」语义（经端口） }
+  FQueue.AdmitMessage(UserMessage);
+  FQueue.RunNext;
 end;
 
 procedure TRuntime.RunOneTurn(const UserMessage: TMessage);
@@ -900,10 +973,14 @@ procedure TRuntime.Cancel;
 begin
   if FSession = nil then
   begin
-    FCluster.SetStateOrd(Ord(asCancelled));
+    if FCluster <> nil then
+      FCluster.SetStateOrd(Ord(asCancelled));
     Exit;
   end;
-  { 刀 8：取消三态门（continue=无操作；ask=确认通道，默认停） }
+  { 刀 8：取消三态门经 Steer 端口偏好收敛（continue=无操作；
+    ask 确认通道由簇内单源裁决，默认停） }
+  if (FSteer <> nil) and (FSteer.CancelPreference = cpAlwaysContinue) then
+    Exit;
   if not FCluster.CancelAllowedByPreference then
     Exit;
   FCluster.CancelSync;
@@ -913,6 +990,9 @@ end;
 
 procedure TRuntime.RequestCancel;
 begin
+  { 线程安全取消经 Steer 端口偏好收敛（同 Cancel 门） }
+  if (FSteer <> nil) and (FSteer.CancelPreference = cpAlwaysContinue) then
+    Exit;
   if not FCluster.CancelAllowedByPreference then
     Exit;
   FCluster.RequestCancel;

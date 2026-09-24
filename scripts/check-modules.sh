@@ -7,10 +7,20 @@
 #      子单元互指/回指门面/外层一律红（见 proto_denied()；四单元独立编译、无循环）
 #   3. 禁止 FPC RTL 单元 —— Classes/SysUtils/Math/StrUtils/DateUtils/Process 不得出现在 uses
 #      （范围：src + programs + tests + benchmarks；唯一豁免见 RTL_EXEMPT：
-#       tests/provider/test_provider.lpr 的 SysUtils 仅 B10 异类异常替身，测试专用）
+#       tests/provider/test_provider.lpr 的 SysUtils 仅 B10 异类异常替身，测试专用，不进产品路径）
+#      审批口径：RTL_EXEMPT 由 guard 任务定义，本脚本变量为唯一真相源；
+#      新增豁免须同步更新本变量 + docs/plans/layer-mapping.md §7 附录并注明理由/轮次；
+#      行为判定以本脚本 exit code 为准，grep 仅辅助。
 #   4. core 门面 TC-DEP —— http 仅 provider；git.libgit2 注册不入 cli/tui/server；
 #      git 不入 protocol/config/hooks/cli/server/tools/permission；
 #      core.tui 仅 tui；fs 不入 protocol/permission（见 core_denied()，与 bridge §7.1 对齐）
+#   5. tui 四子域 allowlist —— core/view/session/feature（见 tui_denied()；
+#      清单见 docs/plans/tui-allowlist.md；view/feature 禁回指 session 聚合、
+#      session 禁回指装配顶、base 叶仅 base 内聚、逆链一律红）
+#   6. ws/tools 子域 allowlist —— ws-base/ws-core/ws-ops/ws-facade 与
+#      tools-base/tools-reg/tools-impl/tools-facade（见 wstools_denied()；
+#      清单见 docs/plans/ws-tools-allowlist.md；ws→tools 一律红、
+#      tools→ws 仅 permission 例外、base 叶仅 base 内聚、impl 禁回指 reg/facade、逆链一律红）
 # 用法: scripts/check-modules.sh [repo-root]  (默认取脚本所在目录的上级)
 set -u
 
@@ -82,6 +92,169 @@ proto_denied() {
       return 1 ;;
     *) return 1 ;;
   esac
+}
+
+# tui 四子域（清单见 docs/plans/tui-allowlist.md；60 单元全覆盖无遗漏）
+# core(12)：app/app.status/app.view/loop/loop.services/port/facade/launch/
+#   launch.policy/runtimeport/runtimeport.cells/foldpersist
+# view(20)：blockrender/dirty/input/layout/render/render.row/review/scroll/
+#   scrollback.*(7)/selection/terminal/tree/tree.nav/tree.tokens
+# session(10)：session/session.*(9)
+# feature(18)：mermaid/mermaid.*(6)/syntax/complete/slash/motion/statusproc/
+#   theme/img/link/keybinds/escape/clipimage（image 伴生，归 feature）
+tui_dom() {
+  case "$1" in
+    code888.tui.app|code888.tui.app.status|code888.tui.app.view|code888.tui.loop|code888.tui.loop.services|code888.tui.port|code888.tui.facade|code888.tui.launch|code888.tui.launch.policy|code888.tui.runtimeport|code888.tui.runtimeport.cells|code888.tui.foldpersist) echo core ;;
+    code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens) echo view ;;
+    code888.tui.session|code888.tui.session.*) echo session ;;
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage) echo feature ;;
+    *) echo other ;;
+  esac
+}
+
+# tui 子域 allowlist（回 0=命中禁止，调用方报错；回非0=允许；与 proto_denied 同形）
+# core-base(6)叶仅 base 内聚；app 中枢允 base/view/feature 禁 session/装配顶；
+# view 允 base/view/feature 禁 session/app/装配顶；session 允 base/app/view/
+# feature/session 禁装配顶(loop/loop.services/launch/facade/runtimeport)；
+# feature 允 base/view/feature 禁 session/app/装配顶；装配顶(loop/loop.services/
+# launch/facade/runtimeport)聚合允许全向（由下三域禁回指保证无环）。
+tui_denied() {
+  unit="$1"; dep="$2"
+  case "$unit" in
+    code888.tui.port|code888.tui.foldpersist|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells)
+      case "$dep" in
+        code888.tui.port|code888.tui.foldpersist|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells) return 1 ;;
+      esac
+      return 0 ;;
+  esac
+  case "$unit" in
+    code888.tui.app)
+      case "$dep" in code888.tui.session|code888.tui.session.*) return 0 ;; esac
+      case "$dep" in code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 1 ;;
+  esac
+  case "$unit" in
+    code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens)
+      case "$dep" in code888.tui.session|code888.tui.session.*) return 0 ;; esac
+      case "$dep" in code888.tui.app|code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.tui.session|code888.tui.session.*)
+      case "$dep" in code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage)
+      case "$dep" in code888.tui.session|code888.tui.session.*) return 0 ;; esac
+      case "$dep" in code888.tui.app|code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
+      return 1 ;;
+  esac
+  return 1
+}
+
+# ws/tools 子域（清单见 docs/plans/ws-tools-allowlist.md；ws 8 单元 + tools 22 单元全覆盖，
+# 另预留 tools.assemble/tools.converters 给 tools-assemble/toolctx 阶段）
+# ws-base(3)：permission/worktree.util/worktree.store（叶，零 ws.* 依赖）
+# ws-core(2)：workspace.core/workspace.git（core 零 ws 依赖；git 仅读 base 叶 + core 类型）
+# ws-ops(2)：worktree/restore（装配者，可组装全域；无环由 facade/base/core 不反指 ops 保证）
+# ws-facade(1)：workspace（薄转发，仅 core）
+# tools-base(8)：base/errors/truncate/fuzzy/graph/mcp/validate/converters（中性叶，仅 base 内聚）
+# tools-reg(2)：registry/assemble（装配者，可组装 base/impl/reg；禁反指 facade）
+# tools-impl(13)：exec/fetch/fs/git/lsp/media/memory/meta/patch/planmode/question/search/skill
+#   （叶协作，仅 base/impl；禁回指 reg/facade）
+# tools-facade(1)：tools（聚合顶，允全向；由下三域禁回指保证无环）
+wstools_dom() {
+  case "$1" in
+    code888.workspace.permission|code888.workspace.worktree.util|code888.workspace.worktree.store) echo ws-base ;;
+    code888.workspace.core|code888.workspace.git) echo ws-core ;;
+    code888.workspace.worktree|code888.workspace.restore) echo ws-ops ;;
+    code888.workspace) echo ws-facade ;;
+    code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.validate|code888.tools.converters) echo tools-base ;;
+    code888.tools.registry|code888.tools.assemble) echo tools-reg ;;
+    code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill) echo tools-impl ;;
+    code888.tools) echo tools-facade ;;
+    *) echo other ;;
+  esac
+}
+
+# ws/tools 子域 allowlist（回 0=命中禁止，调用方报错；回非0=允许；与 proto_denied/tui_denied 同形）
+# 跨域互引禁令：ws→tools 一律红；tools→ws 仅 permission 例外（中性政策类型，现状 7 处），其余红。
+# ws 域内：base 叶仅叶内聚（零 ws 依赖）；core 零 ws 依赖；git 仅 base 叶 + core；
+# ops 装配者允全域；facade 薄转发仅 core（防门面膨胀）。
+# tools 域内：base 仅 base 内聚；reg 允 base/impl/reg 禁 facade；
+# impl 允 base/impl 禁 reg/facade；facade 聚合允全向。
+wstools_denied() {
+  unit="$1"; dep="$2"
+  case "$unit" in
+    code888.workspace*)
+      case "$dep" in code888.tools*) return 0 ;; esac
+      ;;
+    code888.tools*)
+      case "$dep" in
+        code888.workspace.permission) return 1 ;;
+        code888.workspace*) return 0 ;;
+      esac
+      ;;
+  esac
+  case "$unit" in
+    code888.workspace.permission|code888.workspace.worktree.util|code888.workspace.worktree.store)
+      case "$dep" in code888.workspace*) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.workspace.core)
+      case "$dep" in code888.workspace*) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.workspace.git)
+      case "$dep" in
+        code888.workspace.permission|code888.workspace.worktree.util|code888.workspace.worktree.store|code888.workspace.core) return 1 ;;
+      esac
+      case "$dep" in code888.workspace*) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.workspace.worktree|code888.workspace.restore) return 1 ;;
+  esac
+  case "$unit" in
+    code888.workspace)
+      case "$dep" in code888.workspace.core) return 1 ;; esac
+      case "$dep" in code888.workspace*) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.validate|code888.tools.converters)
+      case "$dep" in
+        code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.validate|code888.tools.converters) return 1 ;;
+      esac
+      case "$dep" in code888.tools*) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.tools.registry|code888.tools.assemble)
+      case "$dep" in code888.tools) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill)
+      case "$dep" in
+        code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.validate|code888.tools.converters) return 1 ;;
+      esac
+      case "$dep" in
+        code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill) return 1 ;;
+      esac
+      case "$dep" in code888.tools*) return 0 ;; esac
+      return 1 ;;
+  esac
+  case "$unit" in
+    code888.tools) return 1 ;;
+  esac
+  return 1
 }
 
 # 提取单元的全部依赖引用（整文件缓冲，剥离 { } / (* *) / // 注释；含实现体全限定名）
@@ -177,6 +350,42 @@ for f in "$SRC"/*.pas; do
         esac
         ;;
     esac
+    # tui 子域内聚：四域 allowlist（清单见 docs/plans/tui-allowlist.md；先于外层判定；
+    # tui→tui 命中即判，tui→非tui 落回 layer 朝内判定；同层互用仅 allowlist 内合法）
+    case "$unit" in
+      code888.tui*)
+        case "$dep" in
+          code888.tui*)
+            if [ ! -f "$SRC/$dep.pas" ]; then
+              echo "UNKNOWN-DEP: $unit -> $dep 未映射分层"
+              fail=1; continue
+            fi
+            if tui_denied "$unit" "$dep"; then
+              echo "TUI-SUB-DEP: $unit($(tui_dom "$unit")) -> $dep($(tui_dom "$dep")) 越层/循环/越权（见 docs/plans/tui-allowlist.md）"
+              fail=1
+            fi
+            continue ;;
+        esac
+        ;;
+    esac
+    # ws/tools 子域内聚：互引禁令 + 域内方向（清单见 docs/plans/ws-tools-allowlist.md；先于外层判定；
+    # ws/tools→ws/tools 命中即判，ws/tools→非ws/tools 落回 layer 朝内判定；同层互用仅 allowlist 内合法）
+    case "$unit" in
+      code888.workspace*|code888.tools*)
+        case "$dep" in
+          code888.workspace*|code888.tools*)
+            if [ ! -f "$SRC/$dep.pas" ]; then
+              echo "UNKNOWN-DEP: $unit -> $dep 未映射分层"
+              fail=1; continue
+            fi
+            if wstools_denied "$unit" "$dep"; then
+              echo "WS-TOOLS-SUB-DEP: $unit($(wstools_dom "$unit")) -> $dep($(wstools_dom "$dep")) 越层/循环/越权（见 docs/plans/ws-tools-allowlist.md）"
+              fail=1
+            fi
+            continue ;;
+        esac
+        ;;
+    esac
     dlayer=$(layer "$dep")
     if [ "$dlayer" = 9 ]; then
       echo "UNKNOWN-DEP: $unit -> $dep 未映射分层"
@@ -194,7 +403,7 @@ if [ "$fail" -eq 0 ]; then
 fi
 # K0.1：RTL 检查扩大到 programs/tests/benchmarks（仅 RTL 维，不做分层判定）
 # 注：字符串字面量先剥离（门测断言文本含 SysUtils 字样，如 'no SysUtils path'，非依赖）
-TMPF=$(mktemp) || { echo "TMP-FAIL: mktemp 失败，无法执行 RTL 扫描"; exit 1; }
+TMPF=$(mktemp /tmp/check-modules.XXXXXX 2>/dev/null) || TMPF=$(mktemp 2>/dev/null) || { echo "TMP-FAIL: mktemp 失败，无法执行 RTL 扫描"; exit 1; }
 [ -n "$TMPF" ] || { echo "TMP-FAIL: mktemp 返回空，无法执行 RTL 扫描"; exit 1; }
 trap 'rm -f "$TMPF"' EXIT INT TERM
 for f in "$ROOT"/programs/*.lpr "$ROOT"/programs/*.pas "$ROOT"/benchmarks/*/*.lpr "$ROOT"/tests/*.lpr "$ROOT"/tests/*/*.lpr "$ROOT"/tests/*/*/*.lpr; do

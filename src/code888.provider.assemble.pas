@@ -43,6 +43,11 @@ function ConfiguredProviderName: string;
   未记录 '' → 恒一致不打扰；一致 → True 空 note；漂移 → False + 双值 note，
   warn-and-adopt 由调用方记录/展示）。 }
 function CompareResumeProvider(const ARec, AReq: string; out ANote: string): Boolean;
+{ router-split 缺省单源（routing 内零字面量；本地目录一次登记的 provider 名
+  与尺寸档缺省只在此处，调用方显式传入 routing 显式口；新代码勿在 routing 内回加字面量） }
+const
+  DefaultRoutingLocalProviderName = 'openai_compat';
+  DefaultRoutingLocalSizeName = 'small';
 { C2-C4: IAgentProvider 韧性链装配（throttle→retry→fallback→hedge 外到内）。
   需 core worktree 在 -Fu。TLLMProvider 旧栈因类型不兼容 BLOCKED，见实现注释 }
 type

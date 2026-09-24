@@ -176,9 +176,9 @@ function PermissionProfileWarning(const Ctx: TPermissionContext): string;
 { K1.3a: 外发脱敏纯函数（对标 xai-grok-secrets 最小子集）。
   secret 键值 / Bearer token / PEM 私钥整块 → '[redacted]' 系标记；
   纯函数无 IO；输出面专用，不改存储真源。
-  注：与 session.export.SanitizeText 同口径但独立实现——permission（L2）
-  不得依赖 session（同层，check-modules 层 1→1 自环豁免外的新边需登记，
-  此处刻意不依赖以保裁决面零 IO 纯洁）；两实现由 K1.3a 门测钉住同口径。 }
+  单源：正源为 session.export.SanitizeText（超集：转义键形 + PEM 双形 +
+  干净零拷贝）；本单元 RedactSecrets 仅薄转发（实现节 uses session.export，
+  无本地扫描器副本）；终态 core.text.redact 见 bridge §6.6。 }
 function RedactSecrets(const S: string): string;
 function RedactSecrets(const S: string; out ACount: Integer): string;
 
@@ -263,6 +263,9 @@ function GitConfigEntryIsExecRisk(const AName, AValue: string): Boolean;
 
 implementation
 
+uses
+  code888.session.export;
+
 var
   GStrategyTable: array of TStrategy;
 
@@ -304,219 +307,11 @@ begin
     CODE888_PERMISSION_DEPRECATION_DUE;
 end;
 
-{ ---- K1.3a 外发脱敏（与 session.export.SanitizeText 同口径，独立实现） ---- }
-
-const
-  KRedacted = '[redacted]';
-  KRedactedPKey = '[redacted:private-key]';
-
-function KIsWordChar(C: Char): Boolean; inline;
-begin
-  Result := ((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or
-    ((C >= '0') and (C <= '9')) or (C = '_') or (C = '-');
-end;
-
-function KIsSecretKey(const W: string): Boolean;
-begin
-  Result := (W = 'apikey') or (W = 'api_key') or (W = 'api-key') or
-    (W = 'api_keys') or (W = 'auth_token') or (W = 'authtoken') or
-    (W = 'access_token') or (W = 'accesstoken') or
-    (W = 'refresh_token') or (W = 'refreshtoken') or
-    (W = 'client_secret') or (W = 'clientsecret') or
-    (W = 'secret') or (W = 'token') or
-    (W = 'password') or (W = 'passwd') or (W = 'pwd');
-end;
-
-function KMatchWordAt(const S, W: string; APos: Integer): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  if APos < 1 then
-    Exit;
-  if APos + Length(W) - 1 > Length(S) then
-    Exit;
-  if (APos > 1) and KIsWordChar(S[APos - 1]) then
-    Exit;
-  for I := 1 to Length(W) do
-    if S[APos + I - 1] <> W[I] then
-      Exit;
-  if (APos + Length(W) <= Length(S)) and KIsWordChar(S[APos + Length(W)]) then
-    Exit;
-  Result := True;
-end;
-
-function KIsValueDelim(C: Char): Boolean; inline;
-begin
-  Result := (C = ' ') or (C = #9) or (C = #10) or (C = #13) or
-    (C = '"') or (C = '''') or (C = ',') or (C = '}') or (C = ']') or
-    (C = ';');
-end;
+{ ---- K1.3a 外发脱敏（单源转发，正源见 session.export.SanitizeText） ---- }
 
 function RedactSecrets(const S: string; out ACount: Integer): string;
-var
-  Slow: string;
-  I, J, K, VStart, VEnd: Integer;
-  Out: string;
-  Q: Char;
-  EscQ: Boolean;
-
-  procedure Emit(const Frag: string);
-  begin
-    Out := Out + Frag;
-  end;
-
-  procedure EmitRedacted;
-  begin
-    Out := Out + KRedacted;
-    Inc(ACount);
-  end;
-
-  function ScanLineEnd(AFrom: Integer): Integer;
-  begin
-    Result := AFrom;
-    while (Result <= Length(S)) and (S[Result] <> #10) do
-      Inc(Result);
-  end;
-
 begin
-  ACount := 0;
-  if S = '' then
-    Exit('');
-  Slow := LowerCase(S);
-  Out := '';
-  I := 1;
-  while I <= Length(S) do
-  begin
-    { PEM 私钥块：整块一标（原始换行逐行找 END；无 END 吞至串尾 fail-closed） }
-    if (S[I] = '-') and KMatchWordAt(S, '-----BEGIN', I) then
-    begin
-      J := ScanLineEnd(I);
-      if Pos('PRIVATE KEY', Copy(S, I, J - I)) > 0 then
-      begin
-        K := J;
-        while K <= Length(S) do
-        begin
-          if (S[K] = '-') and KMatchWordAt(S, '-----END', K) then
-          begin
-            K := ScanLineEnd(K);
-            Out := Out + KRedactedPKey;
-            Inc(ACount);
-            I := K;
-            Break;
-          end;
-          Inc(K);
-        end;
-        if K > Length(S) then
-        begin
-          Out := Out + KRedactedPKey;
-          Inc(ACount);
-          I := Length(S) + 1;
-        end;
-        Continue;
-      end;
-    end;
-    { Bearer 令牌：留 scheme，吞 token }
-    if (Copy(Slow, I, 6) = 'bearer') and
-      ((I = 1) or not KIsWordChar(Slow[I - 1])) and
-      ((I + 6 > Length(Slow)) or not KIsWordChar(Slow[I + 6])) then
-    begin
-      J := I + Length('bearer');
-      if (J <= Length(S)) and ((S[J] = ' ') or (S[J] = #9)) then
-      begin
-        while (J <= Length(S)) and ((S[J] = ' ') or (S[J] = #9)) do
-          Inc(J);
-        VStart := J;
-        while (J <= Length(S)) and (not KIsValueDelim(S[J])) do
-          Inc(J);
-        if J > VStart then
-        begin
-          Emit(Copy(S, I, VStart - I));
-          EmitRedacted;
-          I := J;
-          Continue;
-        end;
-      end;
-    end;
-    { secret 键：key [: =] [quote] value → 值一标 }
-    if KIsWordChar(S[I]) then
-    begin
-      J := I;
-      while (J <= Length(S)) and KIsWordChar(S[J]) do
-        Inc(J);
-      if KIsSecretKey(Copy(Slow, I, J - I)) then
-      begin
-        K := J;
-        if (K <= Length(S)) and ((S[K] = '"') or (S[K] = '''')) then
-          Inc(K);
-        while (K <= Length(S)) and ((S[K] = ' ') or (S[K] = #9)) do
-          Inc(K);
-        if (K <= Length(S)) and ((S[K] = ':') or (S[K] = '=')) then
-        begin
-          Inc(K);
-          while (K <= Length(S)) and ((S[K] = ' ') or (S[K] = #9)) do
-            Inc(K);
-          Q := #0;
-          EscQ := False;
-          if (K <= Length(S)) and (S[K] = '\') and (K < Length(S)) and
-            ((S[K + 1] = '"') or (S[K + 1] = '''')) then
-          begin
-            Q := S[K + 1];
-            EscQ := True;
-            Inc(K, 2);
-          end
-          else if (K <= Length(S)) and ((S[K] = '"') or (S[K] = '''')) then
-          begin
-            Q := S[K];
-            Inc(K);
-          end;
-          VStart := K;
-          if Q <> #0 then
-          begin
-            if EscQ then
-            begin
-              while K <= Length(S) do
-              begin
-                if (S[K] = '\') and (K < Length(S)) and (S[K + 1] = Q) then
-                  Break
-                else if S[K] = '\' then
-                  Inc(K, 2)
-                else
-                  Inc(K);
-              end;
-            end
-            else
-              while K <= Length(S) do
-              begin
-                if (S[K] = '\') and (K < Length(S)) then
-                  Inc(K, 2)
-                else if S[K] = Q then
-                  Break
-                else
-                  Inc(K);
-              end;
-            VEnd := K;
-          end
-          else
-          begin
-            while (K <= Length(S)) and (not KIsValueDelim(S[K])) do
-              Inc(K);
-            VEnd := K;
-          end;
-          if VEnd > VStart then
-          begin
-            Emit(Copy(S, I, VStart - I));
-            EmitRedacted;
-            I := VEnd;
-            Continue;
-          end;
-        end;
-      end;
-    end;
-    Emit(S[I]);
-    Inc(I);
-  end;
-  Result := Out;
+  Result := SanitizeText(S, ACount);
 end;
 
 function RedactSecrets(const S: string): string;

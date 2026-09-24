@@ -14,9 +14,17 @@ uses
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
 { 有界文件头读（search 复用；超大文件只读前 AMaxBytes 字节） }
 function ReadFileHead(const APath: string; AMaxBytes: SizeUInt): string;
-function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
-function ToolListDir(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
-function ToolWriteFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+{ 窄主路（P1-B2：文件域取 LogicalRoot；const 引用零拷贝）。旧 TToolContext 重载仅
+  deprecated 转发一轮（经 ExecCtxFromToolCtx），下一轮删除。 }
+function ToolReadFile(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+  deprecated 'use ToolReadFile(TExecCtx) narrow slice (via ExecCtxFromToolCtx)';
+function ToolListDir(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+function ToolListDir(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+  deprecated 'use ToolListDir(TExecCtx) narrow slice (via ExecCtxFromToolCtx)';
+function ToolWriteFile(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+function ToolWriteFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+  deprecated 'use ToolWriteFile(TExecCtx) narrow slice (via ExecCtxFromToolCtx)';
 
 implementation
 
@@ -67,6 +75,10 @@ begin
       ; // lexical fallback already passed; unresolvable stays lexical
     on E: ENextPasError do
       ; // 同上（新 core 异常根）
+    on E: Exception do
+      ; // 同上（异类 RTL 系亦回落词法，不杀调用方）
+    on E: TObject do
+      ; // 同上（foreign 全接，不杀调用方）
   end;
   Result := True;
 end;
@@ -267,7 +279,7 @@ begin
   Result := Page;
 end;
 
-function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolReadFile(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
 const
   { B12：marker 预留（字节）：TruncationMarker 上限 47B（15 前缀 + ≤19 位数 +
     12 后缀 + 1 换行），取 64 恒大于 → kept + marker 恒 ≤ 输出帽，下游
@@ -399,10 +411,24 @@ begin
       AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'read failed: ' + E.Message);
       Exit(False);
     end;
+    on E: TObject do
+    begin
+      AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'read failed: foreign: ' + CurrentExceptionMessage);
+      Exit(False);
+    end;
   end;
 end;
 
-function ToolListDir(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolReadFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+var
+  LExec: TExecCtx;
+begin
+  { 旧入口一轮 deprecated 转发（零拷贝投影后走窄主路；语义恒等） }
+  LExec := ExecCtxFromToolCtx(ACtx);
+  Result := ToolReadFile(LExec, AInput, AResult);
+end;
+
+function ToolListDir(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
 var
   PathVal: TJsonValue;
   RelPath, FullPath: string;
@@ -452,10 +478,24 @@ begin
       AResult := MakeErrResultCtx(TOOL_LISTDIR, ACtx.LogicalRoot, AInput, 'listdir failed: ' + E.Message);
       Exit(False);
     end;
+    on E: TObject do
+    begin
+      AResult := MakeErrResultCtx(TOOL_LISTDIR, ACtx.LogicalRoot, AInput, 'listdir failed: foreign: ' + CurrentExceptionMessage);
+      Exit(False);
+    end;
   end;
 end;
 
-function ToolWriteFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+function ToolListDir(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+var
+  LExec: TExecCtx;
+begin
+  { 旧入口一轮 deprecated 转发（零拷贝投影后走窄主路；语义恒等） }
+  LExec := ExecCtxFromToolCtx(ACtx);
+  Result := ToolListDir(LExec, AInput, AResult);
+end;
+
+function ToolWriteFile(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
 var
   PathVal, ContentVal: TJsonValue;
   RelPath, FullPath, Content: string;
@@ -502,7 +542,21 @@ begin
       AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'write failed: ' + E.Message);
       Exit(False);
     end;
+    on E: TObject do
+    begin
+      AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'write failed: foreign: ' + CurrentExceptionMessage);
+      Exit(False);
+    end;
   end;
+end;
+
+function ToolWriteFile(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
+var
+  LExec: TExecCtx;
+begin
+  { 旧入口一轮 deprecated 转发（零拷贝投影后走窄主路；语义恒等） }
+  LExec := ExecCtxFromToolCtx(ACtx);
+  Result := ToolWriteFile(LExec, AInput, AResult);
 end;
 
 end.

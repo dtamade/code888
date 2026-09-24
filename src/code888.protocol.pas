@@ -2,8 +2,11 @@ unit code888.protocol;
 {**
  * protocol — agent 域模型门面（兼容重导出，零行为）。
  * 物理拆分：types（底座）+ validate + fold + codec；本单元仅薄转发，
- * 外部 uses code888.protocol 不变；新代码可直用子域单元。
+ * 外部 uses code888.protocol 不变；新代码直用子域：域模型/构造/映射直用 protocol.types，
+ * 校验直用 protocol.validate，流折叠直用 protocol.fold，编解码直用 protocol.codec
+ * （迁移清单见 docs/plans/facade-callers.md）。
  * 透传零拷贝：const/var/out 原位透传，无额外分配；异常语义由子域承载。
+ * 删除轮次：本门面无 deprecated 别名，无下线项（REMOVAL_IN n/a）。
  *}
 
 {$I nextpas.core.settings.inc}

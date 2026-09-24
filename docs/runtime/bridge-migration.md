@@ -66,3 +66,38 @@ make test-runtime
 - 现状：`TRuntimeCluster` 直持三窄桥（`FCOpsSub/FCOpsTurn/FCOpsReq := FCOps.SubagentPart/TurnPart/RequestPart`），三宿主直取引擎持有的窄面（`TRuntimeSubagentHost.Create(LShared, FCOpsSub)`、`TRuntimeTurnHost.Create(..., FCOpsTurn)`、`TRuntimeRequestHost.Create(..., FCOpsReq)`）；不再 `FCOps as ISubagentOps/ITurnOps/IRequestOps` 二次委托。
 - 垫片：`TRuntimeOpsBridge` 保留为兼容垫片（持三窄桥二次委托零业务逻辑，下版删除；单跳出口 `SubagentPart/TurnPart/RequestPart`）；配置面（`BindSession/BindRequest/SetProvider/SetTools/SetApproval/SetConfirm/SetObserver/SetRestart` 等）仍经 `FCOps` 转发，Phase-2 再下沉 `TOpsShared` 直调。
 - 验收：`grep -rn 'FCOps as I' src/` 零命中；`make test-runtime` 8套件绿；`sh scripts/check-modules.sh` 绿。
+
+## 7. 8+5 收敛（runtime-narrow：门面仅 8 方法 + 五端口转发）
+
+> Plan: `docs/plans/five-phase-89ebc79139045f9fdf4351c9433fa4b6.md` §6（8+5 口径，初版“四方法”作废）。
+
+主面（`TRuntime`，长期稳定）：`BindSession` / `SetProvider` / `SetTools` /
+`RunTurnText` / `RunTurnMessage` / `GetState` / `Cancel` / `RequestCancel`
+（`AgentState` 为 `GetState` 别名，不计第 9 个）。
+
+五端口（`src/code888.runtime.ports.pas` 借用视图，`TRuntime` 经
+`Queue/Steer/Jobs/Subagents/Assembly` 访问器持有，调用方不得 Free；
+实现仍在各 `runtime.*` 单元，本单元仅一行薄转发）：
+
+| 端口 | 归属单元 | 旧门面 → 新端口（兼容垫片保留一轮，REMOVAL_IN next-round） |
+|---|---|---|
+| `Queue` | `runtime.queue`（+ `inbox` 经簇） | `PendingQueueCount`→`Count`、`AdmitTurnText`→`AdmitText`、`AdmitTurnMessage`→`AdmitMessage`、`RunNextQueued`→`RunNext`、`RestoreQueuedInputs`→`Restore` |
+| `Steer` | `runtime.steer` | `SteerTurnText`→`SteerText`、`SteerBox`→`Box`、`Interject`→`Interject`、`SetCancelPreference`/`CancelPreference` 同名 |
+| `Jobs` | `runtime.jobs` | `BackgroundJobCount`→`Count`、`BackgroundJobAt`→`At`、`WaitBackgroundJob`→`Wait`、`CancelBackgroundJob`→`Cancel`、`PromoteBackgroundJob`→`Promote` |
+| `Subagents` | `runtime.subagent` | `SubagentCount`→`Count`、`GetSubagent`→`At`、`ResetSubagents`→`Reset` |
+| `Assembly` | `runtime.compact` + 簇装配（cluster 归 assembly） | 装配八面（`ConfigureAssembly`/`DescribeExecRequest`/`CreateConfiguredProvider`/`ConfiguredProviderName`/`CompareConfiguredProvider`/`CompareExecContext`/`InstallConfiguredProvider`/`OptimizePromptOnce`）+ 压缩/检查点/预算/重试/环境/回调/工具装配/会话元同名或窄名（`CurrentSessionId`→`SessionId`、`SetSandboxMode`→`SetSandboxBwrap`，其余同名） |
+
+说明：`Bridge*` 8（门面）+ 6（簇侧）垫片补 `REMOVAL_IN next-round`，与上表垫片同轮下线；
+`RunTurnText/RunTurnMessage` 与 `Bridge*` 实现已改走端口（`FQueue`/`FAssembly`），
+其余垫片实现保持直连簇（行为逐行不变）；`ToolLogicalRoot` 等三只读属性为兼容读取垫，
+经簇转发，下一轮随垫片删除。
+
+验收（§4 基础上加）：
+
+```sh
+# 8+5：主面 8 方法非 deprecated，五端口访问器存在，余者均有 REMOVAL_IN 注
+grep -c 'REMOVAL_IN next-round' src/code888.runtime.pas src/code888.runtime.cluster.pas
+grep -n 'function Queue\|function Steer\|function Jobs\|function Subagents\|function Assembly' src/code888.runtime.pas
+ls src/code888.runtime.ports.pas
+make test-runtime
+```

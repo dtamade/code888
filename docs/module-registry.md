@@ -34,7 +34,7 @@
 - 凡 **IO / 网络 / 终端 / git / 配置解析**：一律 `nextpas.core.*`，禁止旁路。  
 - **libgit2 / 平台 HTTP / raw termios 主路径**：只存在于 core 内部，code888 不直链。  
 - codex / opencode / grok-build：**不**出现在本表（设计对照见 [`reference-codebases.md`](./reference-codebases.md)，非依赖）。
-- 本表层级编号（L1 表层 → L2 域层 → L3 子域）与 `scripts/check-modules.sh` 内 `layer()` 数字（0 protocol → 4 表层）编号相反、方向一致（均为朝内）；权威映射与 promptlib/version/shared 裁决见 [`plans/layer-mapping.md`](./plans/layer-mapping.md)；行为判定以脚本 exit code 为准。
+- 本表层级编号（L1 表层 → L2 域层 → L3 子域）与 `scripts/check-modules.sh` 内 `layer()` 数字（0 protocol → 4 表层）编号相反、方向一致（均为朝内）；权威映射与 promptlib/version/shared 裁决见 [`plans/layer-mapping.md`](./plans/layer-mapping.md)；行为判定以脚本 exit code 为准；RTL 豁免以脚本 `RTL_EXEMPT` 为准，清单与审批见 [`plans/layer-mapping.md`](./plans/layer-mapping.md) §7，计时基线见 §8。
 - 门禁为准（K5.4）：`make test` 已聚合 `check-modules + check-duplication + docs-check`（任一红即停）；物理目录拆分不在本 Plan 内。
 
 ## 2. 核心不变量

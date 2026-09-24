@@ -140,7 +140,12 @@ type
   TToolEntry = record
     Name: string;
     Spec: TToolSpec;
+    { 旧签名槽（兼容保留一轮；新代码走 ExecInvoke/NetInvoke窄槽） }
     Invoke: TToolInvoke;
+    { 窄槽（新代码优先；单工具仅一槽非 nil，经 registry RegisterExecInvoke/
+      RegisterNetInvoke 注册，调用经 converters 桥接；零拷贝函数指针） }
+    ExecInvoke: TExecToolInvoke;
+    NetInvoke: TNetToolInvoke;
     { K6.1 三字段（registry taxonomy 最小子集；注册签名不动，缺省空/false） }
     Taxonomy: string;    { 分类（例 'fs'/'net'/'mcp/<server>'；空=未分类） }
     Version: string;     { 工具版本（例 '1.0'；空=未声明） }

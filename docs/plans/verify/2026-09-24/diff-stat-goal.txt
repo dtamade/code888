@@ -1,0 +1,27 @@
+ docs/module-registry.md              |   2 +-
+ docs/nextpas-core-bridge.md          |  59 +++++
+ docs/plans/layer-mapping.md          |  16 +-
+ docs/runtime/bridge-migration.md     |  35 +++
+ scripts/check-modules.sh             | 213 +++++++++++++++-
+ src/code888.cli.analyze.pas          |  14 +-
+ src/code888.protocol.pas             |   5 +-
+ src/code888.provider.agentbridge.pas |  10 +-
+ src/code888.provider.assemble.pas    |   5 +
+ src/code888.provider.pas             | 153 ++++++++++--
+ src/code888.provider.routing.pas     | 326 +++++++++++++++++++------
+ src/code888.runtime.cluster.pas      |  14 +-
+ src/code888.runtime.pas              | 454 ++++++++++++++++++++---------------
+ src/code888.server.presence.pas      |  36 ++-
+ src/code888.session.export.pas       |   5 +-
+ src/code888.session.pas              |  32 ++-
+ src/code888.tools.base.pas           |   5 +
+ src/code888.tools.fetch.pas          |  43 +++-
+ src/code888.tools.fs.pas             |  66 ++++-
+ src/code888.tools.pas                | 235 ++++--------------
+ src/code888.tools.registry.pas       | 272 ++++++++++++++++++++-
+ src/code888.workspace.pas            |  44 ++--
+ src/code888.workspace.permission.pas | 221 +----------------
+ tests/provider/test_provider.lpr     | 147 ++++++++++++
+ tests/session/test_session.lpr       |  37 +++
+ tests/tools/test_tools.lpr           |  70 ++++++
+ 26 files changed, 1760 insertions(+), 759 deletions(-)

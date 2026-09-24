@@ -27,6 +27,23 @@ type
       const AInputSchema: TOwnedJson; AClass: TPermissionClass;
       ASide: TSideEffect; AInvoke: TToolInvoke;
       const ACapabilities: TToolCapabilities): Boolean;
+    { toolctx 窄注册入口（新代码优先；旧 TToolInvoke 经 converters 兼容调用；
+      零拷贝 const 引用；同名覆盖并清对侧槽，meta 保留） }
+    function RegisterExecInvoke(const AName, ADescription: string;
+      const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+      ASide: TSideEffect; AInvoke: TExecToolInvoke;
+      const ACapabilities: TToolCapabilities): Boolean;
+    function RegisterNetInvoke(const AName, ADescription: string;
+      const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+      ASide: TSideEffect; AInvoke: TNetToolInvoke;
+      const ACapabilities: TToolCapabilities): Boolean;
+    { 一轮兼容胖桥：仅填充旧签名槽，不碰窄槽/spec/meta；
+      装配者在窄注册后为同名条目补胖桥，旧调用方经胖槽直达；
+      缺席条目/nil 指针即 False；REMOVAL_IN next-round。 }
+    function RegisterFatBridge(const AName: string;
+      AInvoke: TToolInvoke): Boolean;
+    function FindExecInvoke(const AName: string): TExecToolInvoke;
+    function FindNetInvoke(const AName: string): TNetToolInvoke;
     function FindInvoke(const AName: string): TToolInvoke;
     function FindSpec(const AName: string; out ASpec: TToolSpec): Boolean;
     function ListNames: TStringArray;
@@ -42,6 +59,10 @@ type
       零拷贝：const 入参引用，错误串仅缺失时分配） }
     function RequireInvoke(const AName: string; out AInvoke: TToolInvoke;
       out AErr: string): Boolean;
+    function RequireExecInvoke(const AName: string; out AInvoke: TExecToolInvoke;
+      out AErr: string): Boolean;
+    function RequireNetInvoke(const AName: string; out AInvoke: TNetToolInvoke;
+      out AErr: string): Boolean;
     function RequireSpec(const AName: string; out ASpec: TToolSpec;
       out AErr: string): Boolean;
   end;
@@ -52,31 +73,32 @@ function FreeToolRegistry(var AReg: TToolRegistry): Boolean;
 
 { 默认单例薄委托（私有化封装：实现区 strict private var，无单元 var 裸露；
   p1-registry-guard：全局仅 deprecated 转发不断行为，新代码走实例隔离
-  CreateToolRegistry/RegisterCap/RequireInvoke/RequireSpec；nil 守卫见实现区） }
+  CreateToolRegistry/RegisterCap/RequireInvoke/RequireSpec；nil 守卫见实现区）。
+  删除轮次：下一轮删除全局默认单例委托，全量走实例；REMOVAL_IN next-round。 }
 function RegistryRegisterCap(const AName, ADescription: string;
   const AInputSchema: TOwnedJson; AClass: TPermissionClass;
   ASide: TSideEffect; AInvoke: TToolInvoke;
   const ACapabilities: TToolCapabilities): Boolean;
-  deprecated 'use instance TToolRegistry.RegisterCap via CreateToolRegistry (global is deprecated forwarding)';
+  deprecated 'use instance TToolRegistry.RegisterCap via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 function RegistryFindInvoke(const AName: string): TToolInvoke;
-  deprecated 'use instance TToolRegistry.RequireInvoke via CreateToolRegistry (global is deprecated forwarding)';
+  deprecated 'use instance TToolRegistry.RequireInvoke via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 function RegistryFindSpec(const AName: string; out ASpec: TToolSpec): Boolean;
-  deprecated 'use instance TToolRegistry.RequireSpec via CreateToolRegistry (global is deprecated forwarding)';
+  deprecated 'use instance TToolRegistry.RequireSpec via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 function RegistryListNames: TStringArray;
-  deprecated 'use instance TToolRegistry.ListNames via CreateToolRegistry (global is deprecated forwarding)';
+  deprecated 'use instance TToolRegistry.ListNames via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 function RegistryListSpecs: TToolSpecArray;
-  deprecated 'use instance TToolRegistry.ListSpecs via CreateToolRegistry (global is deprecated forwarding)';
+  deprecated 'use instance TToolRegistry.ListSpecs via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 procedure RegistryClear;
-  deprecated 'use instance TToolRegistry.Clear via CreateToolRegistry (global is deprecated forwarding)';
+  deprecated 'use instance TToolRegistry.Clear via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 function GetDefaultRegistry: TToolRegistry;
-  deprecated 'use CreateToolRegistry instance isolation (global default is deprecated forwarding)';
+  deprecated 'use CreateToolRegistry instance isolation (global default is deprecated forwarding; REMOVAL_IN next-round)';
 { K6.1 三字段默认单例委托 }
 function RegistrySetMeta(const AName, ATaxonomy, AVersion: string;
   APersisted: Boolean): Boolean;
-  deprecated 'use instance TToolRegistry.SetMeta via CreateToolRegistry (global is deprecated forwarding)';
+  deprecated 'use instance TToolRegistry.SetMeta via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 function RegistryGetMeta(const AName: string; out ATaxonomy, AVersion: string;
   out APersisted: Boolean): Boolean;
-  deprecated 'use instance TToolRegistry.GetMeta via CreateToolRegistry (global is deprecated forwarding)';
+  deprecated 'use instance TToolRegistry.GetMeta via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 { p1-registry-guard：具名守卫（缺失返回带工具名与原因字符串错误；
   RequireRegistry 覆盖默认单例 nil；RequireTool* 覆盖显式实例 nil/缺失） }
 function RequireRegistry(out AErr: string): TToolRegistry;
@@ -84,6 +106,11 @@ function RequireToolInvoke(AReg: TToolRegistry; const AName: string;
   out AInvoke: TToolInvoke; out AErr: string): Boolean;
 function RequireToolSpec(AReg: TToolRegistry; const AName: string;
   out ASpec: TToolSpec; out AErr: string): Boolean;
+{ toolctx 窄守卫（显式实例 nil/缺失具名错误；旧槽工具须经 converters 桥接） }
+function RequireToolExecInvoke(AReg: TToolRegistry; const AName: string;
+  out AInvoke: TExecToolInvoke; out AErr: string): Boolean;
+function RequireToolNetInvoke(AReg: TToolRegistry; const AName: string;
+  out AInvoke: TNetToolInvoke; out AErr: string): Boolean;
 
 implementation
 
@@ -151,13 +178,121 @@ begin
       begin
         FItems[I].Spec := Spec;
         FItems[I].Invoke := AInvoke;
+        FItems[I].ExecInvoke := nil;
+        FItems[I].NetInvoke := nil;
         Exit(True);
       end;
     SetLength(FItems, Length(FItems) + 1);
     FItems[High(FItems)].Name := AName;
     FItems[High(FItems)].Spec := Spec;
     FItems[High(FItems)].Invoke := AInvoke;
+    FItems[High(FItems)].ExecInvoke := nil;
+    FItems[High(FItems)].NetInvoke := nil;
     Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+{ toolctx 窄注册：Exec 域（旧槽清 nil；同名覆盖 meta 保留；nil/空名/坏 spec 即 False） }
+function TToolRegistry.RegisterExecInvoke(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AInvoke: TExecToolInvoke;
+  const ACapabilities: TToolCapabilities): Boolean;
+var
+  I: Integer;
+  Spec: TToolSpec;
+  Err: string;
+begin
+  if AName = '' then Exit(False);
+  if not Assigned(AInvoke) then Exit(False);
+  Spec := MakeToolSpecCap(AName, ADescription, AInputSchema, AClass, ASide,
+    teDirect, ACapabilities);
+  if not ValidateToolSpec(Spec, Err) then Exit(False);
+  FMu.Acquire;
+  try
+    for I := 0 to High(FItems) do
+      if FItems[I].Name = AName then
+      begin
+        FItems[I].Spec := Spec;
+        FItems[I].Invoke := nil;
+        FItems[I].ExecInvoke := AInvoke;
+        FItems[I].NetInvoke := nil;
+        Exit(True);
+      end;
+    SetLength(FItems, Length(FItems) + 1);
+    FItems[High(FItems)].Name := AName;
+    FItems[High(FItems)].Spec := Spec;
+    FItems[High(FItems)].Invoke := nil;
+    FItems[High(FItems)].ExecInvoke := AInvoke;
+    FItems[High(FItems)].NetInvoke := nil;
+    Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+{ toolctx 窄注册：Net 域（旧槽清 nil；同名覆盖 meta 保留；nil/空名/坏 spec 即 False） }
+function TToolRegistry.RegisterNetInvoke(const AName, ADescription: string;
+  const AInputSchema: TOwnedJson; AClass: TPermissionClass;
+  ASide: TSideEffect; AInvoke: TNetToolInvoke;
+  const ACapabilities: TToolCapabilities): Boolean;
+var
+  I: Integer;
+  Spec: TToolSpec;
+  Err: string;
+begin
+  if AName = '' then Exit(False);
+  if not Assigned(AInvoke) then Exit(False);
+  Spec := MakeToolSpecCap(AName, ADescription, AInputSchema, AClass, ASide,
+    teDirect, ACapabilities);
+  if not ValidateToolSpec(Spec, Err) then Exit(False);
+  FMu.Acquire;
+  try
+    for I := 0 to High(FItems) do
+      if FItems[I].Name = AName then
+      begin
+        FItems[I].Spec := Spec;
+        FItems[I].Invoke := nil;
+        FItems[I].ExecInvoke := nil;
+        FItems[I].NetInvoke := AInvoke;
+        Exit(True);
+      end;
+    SetLength(FItems, Length(FItems) + 1);
+    FItems[High(FItems)].Name := AName;
+    FItems[High(FItems)].Spec := Spec;
+    FItems[High(FItems)].Invoke := nil;
+    FItems[High(FItems)].ExecInvoke := nil;
+    FItems[High(FItems)].NetInvoke := AInvoke;
+    Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TToolRegistry.FindExecInvoke(const AName: string): TExecToolInvoke;
+var
+  I: Integer;
+begin
+  FMu.Acquire;
+  try
+    for I := 0 to High(FItems) do
+      if FItems[I].Name = AName then Exit(FItems[I].ExecInvoke);
+    Result := nil;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TToolRegistry.FindNetInvoke(const AName: string): TNetToolInvoke;
+var
+  I: Integer;
+begin
+  FMu.Acquire;
+  try
+    for I := 0 to High(FItems) do
+      if FItems[I].Name = AName then Exit(FItems[I].NetInvoke);
+    Result := nil;
   finally
     FMu.Release;
   end;
@@ -302,6 +437,72 @@ begin
   end;
 end;
 
+{ toolctx 窄守卫：Exec 槽缺席即具名 False（旧槽工具经 converters 桥接，不直返） }
+function TToolRegistry.RequireExecInvoke(const AName: string;
+  out AInvoke: TExecToolInvoke; out AErr: string): Boolean;
+var
+  I: Integer;
+begin
+  AInvoke := nil;
+  if AName = '' then
+  begin
+    AErr := 'invalid tool name: name is empty';
+    Exit(False);
+  end;
+  FMu.Acquire;
+  try
+    for I := 0 to High(FItems) do
+      if FItems[I].Name = AName then
+      begin
+        if Assigned(FItems[I].ExecInvoke) then
+        begin
+          AInvoke := FItems[I].ExecInvoke;
+          AErr := '';
+          Exit(True);
+        end;
+        AErr := '[' + AName + '] exec invoke not registered: use converters bridge';
+        Exit(False);
+      end;
+    AErr := '[' + AName + '] unknown tool: not registered';
+    Result := False;
+  finally
+    FMu.Release;
+  end;
+end;
+
+{ toolctx 窄守卫：Net 槽缺席即具名 False（旧槽工具经 converters 桥接，不直返） }
+function TToolRegistry.RequireNetInvoke(const AName: string;
+  out AInvoke: TNetToolInvoke; out AErr: string): Boolean;
+var
+  I: Integer;
+begin
+  AInvoke := nil;
+  if AName = '' then
+  begin
+    AErr := 'invalid tool name: name is empty';
+    Exit(False);
+  end;
+  FMu.Acquire;
+  try
+    for I := 0 to High(FItems) do
+      if FItems[I].Name = AName then
+      begin
+        if Assigned(FItems[I].NetInvoke) then
+        begin
+          AInvoke := FItems[I].NetInvoke;
+          AErr := '';
+          Exit(True);
+        end;
+        AErr := '[' + AName + '] net invoke not registered: use converters bridge';
+        Exit(False);
+      end;
+    AErr := '[' + AName + '] unknown tool: not registered';
+    Result := False;
+  finally
+    FMu.Release;
+  end;
+end;
+
 function TToolRegistry.RequireSpec(const AName: string; out ASpec: TToolSpec;
   out AErr: string): Boolean;
 begin
@@ -320,6 +521,27 @@ begin
     end;
     ASpec := Default(TToolSpec);
     AErr := '[' + AName + '] unknown tool: not registered';
+    Result := False;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TToolRegistry.RegisterFatBridge(const AName: string;
+  AInvoke: TToolInvoke): Boolean;
+var
+  I: Integer;
+begin
+  if AName = '' then Exit(False);
+  if not Assigned(AInvoke) then Exit(False);
+  FMu.Acquire;
+  try
+    for I := 0 to High(FItems) do
+      if FItems[I].Name = AName then
+      begin
+        FItems[I].Invoke := AInvoke;
+        Exit(True);
+      end;
     Result := False;
   finally
     FMu.Release;
@@ -447,6 +669,36 @@ begin
     Exit(False);
   end;
   Result := AReg.RequireSpec(AName, ASpec, AErr);
+end;
+
+function RequireToolExecInvoke(AReg: TToolRegistry; const AName: string;
+  out AInvoke: TExecToolInvoke; out AErr: string): Boolean;
+begin
+  AInvoke := nil;
+  if AReg = nil then
+  begin
+    if AName = '' then
+      AErr := 'tool registry unavailable: registry is nil, name is empty'
+    else
+      AErr := '[' + AName + '] tool registry unavailable: registry is nil';
+    Exit(False);
+  end;
+  Result := AReg.RequireExecInvoke(AName, AInvoke, AErr);
+end;
+
+function RequireToolNetInvoke(AReg: TToolRegistry; const AName: string;
+  out AInvoke: TNetToolInvoke; out AErr: string): Boolean;
+begin
+  AInvoke := nil;
+  if AReg = nil then
+  begin
+    if AName = '' then
+      AErr := 'tool registry unavailable: registry is nil, name is empty'
+    else
+      AErr := '[' + AName + '] tool registry unavailable: registry is nil';
+    Exit(False);
+  end;
+  Result := AReg.RequireNetInvoke(AName, AInvoke, AErr);
 end;
 
 initialization

@@ -1,0 +1,72 @@
+# TUI 四子域 allowlist（tui-allowlist）
+
+> 来源：`docs/plans/five-phase-89ebc79139045f9fdf4351c9433fa4b6.md` §3
+> （`core(app/loop/port/facade/launch)←view(...)←session(session.*)←feature(...)；逆链必红`）。
+> 行为判定以 `scripts/check-modules.sh`（`tui_denied()`/`tui_dom()`）exit code 为准，本文只注映射。
+> 范围：只做守护口径落盘，不改 `src/` 语义与物理布局（平铺 `src/*.pas` 不动，unit 名不变）。
+
+## 1. 四子域清单（60 单元全覆盖）
+
+- `core(12)`：`code888.tui.app`、`app.status`、`app.view`、`loop`、`loop.services`、
+  `port`、`facade`、`launch`、`launch.policy`、`runtimeport`、`runtimeport.cells`、`foldpersist`
+- `view(20)`：`blockrender`、`dirty`、`input`、`layout`、`render`、`render.row`、`review`、
+  `scroll`、`scrollback.compat`、`scrollback.layout`、`scrollback.mermaid`、
+  `scrollback.model`、`scrollback.projection`、`scrollback.types`、`scrollback.viewport`、
+  `selection`、`terminal`、`tree`、`tree.nav`、`tree.tokens`
+- `session(10)`：`session`、`session.clipboard`、`session.composer`、`session.derive`、
+  `session.export`、`session.input`、`session.mermaid`、`session.picker`、
+  `session.state`、`session.view`
+- `feature(18)`：`mermaid`、`mermaid.canvas`、`mermaid.draw`、`mermaid.graph`、
+  `mermaid.layout`、`mermaid.model`、`mermaid.render`、`syntax`、`complete`、`slash`、
+  `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`
+
+归属注：`foldpersist` 为 `port` 底座归 `core-base`；`app.status`/`app.view` 零依赖类型叶归
+`core-base`；`launch.policy` 零依赖归 `core-base`；`runtimeport.cells` 仅依 `port/foldpersist`
+归 `core-base`；`clipimage` 为 `img` 管线伴生（仅 `session.view` 消费、无出站）归 `feature`；
+`scrollback.mermaid` 名含 mermaid 但实现依 `feature/mermaid`，按实现归 `view`（投影层）。
+
+## 2. allowlist 矩阵（`tui_denied()` 可执行版）
+
+- `core-base(6)`（`port/foldpersist/app.status/app.view/launch.policy/runtimeport.cells`）：
+  仅允 `core-base` 内聚；`→view/session/feature/app/装配顶` 一律红（叶须守叶）。
+- `app(1)` 中枢：允 `core-base/view/feature`；禁 `→session.*` 与 `→装配顶`
+  （`loop/loop.services/launch/facade/runtimeport`），防 `app↔session` 成环。
+  现状 `app→escape/scrollback.types` 为中枢→叶合法。
+- `view(20)`：允 `core-base/view/feature`；禁 `→session.*` 与 `→app/装配顶`。
+  现状 `input→port`（叶→底座）、`render→img/syntax/theme`（投影→原语）合法；
+  `view→session` 缺席故禁后仍绿。
+- `session(10)` 聚合：允 `core-base/app/view/feature/session`；
+  禁 `→装配顶`（`loop/loop.services/launch/facade/runtimeport`，`app` 除外）。
+  现状 `session→app/port/layout/render/theme` 合法；`session→launch/loop` 缺席故禁后仍绿。
+- `feature(18)`：允 `core-base/view/feature`；禁 `→session.*` 与 `→app/装配顶`。
+  现状 `keybinds→input/port`（键位→视图/底座）、`theme→syntax`（同域）合法；
+  `feature→session` 缺席故禁后仍绿。
+- 装配顶`(5)`（`loop/loop.services/launch/facade/runtimeport`）：允全向
+  （由下三域禁回指保证无环）。现状 `launch/loop→session`、`facade→launch` 合法。
+
+`view↔feature` 双向为例外而非逆链：`view→feature`（渲染取原语）与
+`feature→view`（仅 `keybinds→input` 一边）同为叶间协作，子域级同列允许；
+真正的逆链是叶回指聚合（`view/feature→session`）与聚合回指装配
+（`session→装配顶`）及底座外溢（`base→外`），必红。
+
+## 3. 反例清单（逆链必红，还原后须绿）
+
+- `view→session`：`scrollback.types→session`、`render→session.view`
+- `feature→session`：`theme→session`、`keybinds→session`
+- `view/feature→装配`：`input→launch`、`render→loop`
+- `session→装配顶`：`session.view→launch`、`session→loop`
+- `base→外`：`port→session`、`port→render`
+- `app→聚合/装配`：`app→session`、`input→app`（`view→app`）
+
+## 4. 正常链（须绿）
+
+- `session→render/theme`、`session.view→theme`、`render→syntax`、
+  `keybinds→port`、`launch→session`、`loop→session`、`app→scrollback.types`
+
+## 5. 验证
+
+1. `sh scripts/check-modules.sh; echo $?` 须 `0`（`TUI-SUB-DEP` 为空）。
+2. 反例：临时给任一 `view/feature` 加 `uses code888.tui.session`（或 `session` 加
+   `uses code888.tui.launch`），脚本须非 `0` 且报 `TUI-SUB-DEP`；还原后重跑须 `0`。
+3. `make test-tui` 绿；`time sh scripts/check-modules.sh` 与
+   `docs/plans/layer-mapping.md` §8 基线差 `≤20%`（TUI 热路径零改，脚本仅增 `case` 分支）。

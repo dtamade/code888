@@ -100,8 +100,13 @@ function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out 
 function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean; inline;
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer; inline;
 function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean; inline;
-{ 三字段窄投影（内部经 session.index 派生缓存，缺失/损坏自动重建；失败=nil 不抛；
+{ 三字段窄投影（内部经 session.index 派生缓存，缺失/损坏自动重建；
   字符串赋值引用计数零字符拷贝，单次预分配线性投影） }
+function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean; out Err: string): TSessionBriefArray;
+{ 兼容保留一轮：经 TrySessionFindBrief 转发，失败抛 ESessionOpFailed（Err 转异常，
+  可重试/告警；空数组且不抛=成功无命中）；新代码优先 TrySessionFindBrief
+ （Err<>''=失败，Err=''且空=成功无命中） }
 function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean = False): TSessionBriefArray;
 
@@ -308,18 +313,29 @@ begin
   Result := code888.session.checkpoint.IsValidCheckpointId(AId);
 end;
 
-function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
-  AIncludeHidden: Boolean): TSessionBriefArray;
+function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean; out Err: string): TSessionBriefArray;
 var
   Found: TSessionMetaArray;
   I: Integer;
 begin
   Result := nil;
+  Err := '';
+  if (AHome = '') or (AWorkspaceKey = '') then
+  begin
+    Err := 'SessionFindBrief: empty home/workspace';
+    Exit;
+  end;
   try
     Found := SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden);
   except
     on E: Exception do
+    begin
+      Err := E.Message;
+      if Err = '' then
+        Err := 'SessionFindBrief failed';
       Exit;
+    end;
   end;
   SetLength(Result, Length(Found));
   for I := 0 to High(Found) do
@@ -328,6 +344,16 @@ begin
     Result[I].Title := Found[I].Title;
     Result[I].UpdatedAt := Found[I].UpdatedAt;
   end;
+end;
+
+function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean): TSessionBriefArray;
+var
+  Err: string;
+begin
+  Result := TrySessionFindBrief(AHome, AWorkspaceKey, AQuery, AIncludeHidden, Err);
+  if Err <> '' then
+    raise ESessionOpFailed.CreateEx(Err, 'check home/workspace and retry');
 end;
 
 end.

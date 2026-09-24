@@ -1,0 +1,62 @@
+# verify-gates 验收汇总（2026-09-24）
+
+Plan：docs/plans/five-phase-89ebc79139045f9fdf4351c9433fa4b6.md §13（1→10 逐项执行）。
+
+## 1. 基线（首次进入）
+`git status --short`：20 改动（M docs×4/scripts×1/src×15）+ 7 未跟踪
+（docs/plans/{facade-callers,tui-allowlist,ws-tools-allowlist,five-phase-89ebc79139045f9fdf4351c9433fa4b6}.md、
+src/{code888.runtime.ports,code888.tools.assemble,code888.tools.converters}.pas）。
+工作树为先前 11 项收敛改动基线，非 verify 引入；exit 0。
+
+## 2. check-modules（唯一权威）
+`sh scripts/check-modules.sh` → exit 0：
+- `check-modules: 172 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛`
+- `check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）`
+
+## 3. 反例验证（红→还原→绿）
+- 临时注入：`code888.tui.render` uses 加 `code888.tui.session`；
+  `code888.workspace` uses 加 `code888.tools.registry`。
+- `sh scripts/check-modules.sh` → exit 1（红，符合预期）：
+  - `TUI-SUB-DEP: code888.tui.render(view) -> code888.tui.session(session) 越层/循环/越权`
+  - `WS-TOOLS-SUB-DEP: code888.workspace(ws-facade) -> code888.tools.registry(tools-reg) 越层/循环/越权`
+- 还原：`cmp` 两文件与备份一致（CMP 均为 0）；重跑脚本 → exit 0（§2）。
+
+## 4. 九门全绿（exit 0，NINE_GREEN）
+`make test-runtime test-tools test-provider test-session test-workspace test-tui test-version test-promptlib-contract test-worktree-store`
+- 42 行 `N passed, 0 failed`；`passed, [1-9] failed` 零命中（2551 行日志见本目录归档源）。
+
+## 5. `make test` 聚合绿（exit 0，ALL_GREEN）
+- 56 行 `N passed, 0 failed`；`passed, [1-9] failed` 零命中（6169 行日志）。
+- 尾部三守护全绿：
+  - `check-modules: 172 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛`
+  - `check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛`
+  - `docs: all relative links OK`
+
+## 6. RTL 辅助扫描（判红以脚本为准）
+- 精确 uses 子句扫描（`^\s*(uses|,)\s*(Classes|SysUtils|Math|StrUtils|DateUtils|Process)\b`，
+  src+programs+tests+benchmarks）：零命中（注释内“禁止 uses FPC…”说明行不计）。
+- 判红以脚本 RTL/CORE-DEP 为准：§2 exit 0。
+
+## 7. Provider 单入口 / routing 缺省
+- `grep QueryInterface src/code888.provider.pas src/code888.provider.agentbridge.pas`：
+  仅 2 处注释“无 QueryInterface 探测回落”，零代码探测（`as` 硬转缺席即抛，fail-closed）。
+- `grep openai_compat src/code888.provider.routing.pas`：空（缺省只在 assemble/cli）。
+- PLAN-ISSUE 注：`grep msSmall routing` 有命中，但均为 `TModelSize=(msSmall,msLarge)`
+  枚举定义与 `ModelSizeFromStr/ToStr` 编解码映射，非缺省字面量；§13-7 的
+  “msSmall 空”写法过宽，修订建议：判据改为 `openai_compat` 空 + routing 内无
+  small-provider 隐式构造（`FSmall` 初始 nil、`SetSmallProvider` 由调用方显式传入），
+  本轮按此修正口径执行并通过。
+
+## 8. 未搬目录 + 删除轮次
+- `ls src/*.pas | wc -l` = 172；`ls src/protocol src/runtime` 均不存在（未搬目录）。
+- `grep REMOVAL_IN|删除轮次`：runtime 70 / tools 11 / workspace 19 / provider 8 处命中。
+
+## 9. 计时（≤20%，通过）
+- run1：15.196s total；run2：15.306s total（`time sh scripts/check-modules.sh`）。
+- 劣化 +0.7% ≤ 20%。PLAN-ISSUE 注：§10 要求的
+  `docs/plans/verify/timing-baseline.txt` 本轮首次进入时不存在（guard 任务未落盘）；
+  本轮以连续两跑互比通过，并新建该基线文件供后轮对比。
+
+## 10. 归档（本目录）
+- verify.log（本文件）、diff-stat.txt（`git diff --stat`，exit 0）、timing.txt。
+- 任一步红即停：本轮无红，§2→§5 一次通过（含 §3 反例红为预期内验证）。
