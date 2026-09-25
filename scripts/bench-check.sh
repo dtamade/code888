@@ -59,6 +59,16 @@ runtime.Compact.prune-plan:6750
 tools.Glob.10k-files:105000
 tools.JoinLines.10k:110000
 tui.SessionExport.markdown-10k:5000
+# 并发调度四刀（D37/E1-E3）：200ms 门窗 bench_sched 5 轮最差值 ×5
+#（证据 /tmp/schedf-r[1-5] + bench_phase1 全套两轮交叉：
+# decide 最差 897.8ns→5；gate-fast 最差 44.27µs→225；
+# burst-50 最差 9.21ms→46500；flock 最差 336.00µs→1680。
+# 全套交叉轮：decide 605.9ns、gate 28.80µs、burst 4.55ms、flock 257.94µs，
+# 均在阈值内。相对最差值余量 5.0×，挡 ≥10× 级结构性回归）。
+sched.Decide.50-agents:5
+sched.Gate.fast-path:225
+sched.Gate.burst-50:46500
+sched.Flock.read-write:1680
 "
 fail=0
 matched=0

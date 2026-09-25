@@ -86,6 +86,22 @@
 > 基准硬件基线：本机（`~/projects/nextpas/core` bench 同基线）。
 > **阈自适应生成器（K121，防手工漂移）**：`BENCH_MIN_MS=80 build/bin/bench_tui | scripts/gen-bench-thresholds.sh` 按 `阈=实测中位数×5`（吞吐类 `Kops/s÷5`，ThemeValidate走µs上限）生成建议阈，与现有 `280/900/5000/1000/200000/50/2000` 4–40× 对照校验（含T10 394→2000µs余量5.07×）；`make bench-check` 仍以手工阈为准，生成器仅作漂移预警（`tui.Buffer.SetString.full 68→342` 等）。**流程义务（K0.3）**：凡改动 bench 或手工阈，提交信息或 MR 评论必须附一次生成器真实输出；缺输出即打回。
 
+### 4.1b 并发调度基准（2026-09-25 本机；`make bench-sched`；200ms 门窗 5 轮）
+
+| 指标 | 实测最差（5 轮） | 阈（×5） | 结论 |
+|------|---------|----------|------|
+| 50 agent 纯决策（进 8 跑 42 排） | 897.8ns/op | 5µs | 决策成本亚微秒，agent 数只定队列深度 |
+| 门 TryEnter/Leave 快径（file lane） | 44.27µs/op | 225µs | 建池前准入快径无锁竞争放大 |
+| 门 50 并发峰值（峰值 ≤ agent 帽 8） | 9.21ms/op（含 50 线程建池） | 46500µs | 排空零残留，峰值恒 ≤8 |
+| 路径锁读写（同路径双读共享 + 写独占） | 336.00µs/op | 1680µs | 同路径串行，异路径互不干扰 |
+
+> 取数：`benchmarks/sched/bench_sched.lpr`（与 bench_phase1 同函数体快跑，无 git 夹具；
+> 回归门仍以 bench_phase1 输出为准，bench-check 四项全 PASS）。
+> 口径边界：以上为**调度器自身成本**（纯决策 + 门 + 路径锁），非端到端 agent 延迟；
+> 真实延迟大头仍是 LLM 首 token 与工具执行，调度器只保证排队有界、拒绝具名。
+> 基准基座：core main 在途 bench.report 编译崩溃（`bench.report.pas:472` 内错，
+> 无改动复现），本轮以 `/tmp/core-stable-2b77443/core` 稳定基座取数（仓规可覆盖设计）。
+
 ### 4.2 空闲 CPU（补测闭环 ✅ 2026-08-15）
 
 | 指标 | 验收（必须超过 grok-build） | 方法 |

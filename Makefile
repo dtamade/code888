@@ -180,6 +180,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_img
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_scroll tests/tui/test_scroll.lpr
 	$(BIN_DIR)/test_scroll
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_modal tests/tui/test_modal.lpr
+	$(BIN_DIR)/test_modal
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_selection tests/tui/test_selection.lpr
 	$(BIN_DIR)/test_selection
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tree tests/tui/test_tree.lpr
@@ -281,6 +283,11 @@ test-review: dirs check-core
 bench-phase1: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_phase1 $(BENCH_DIR)/bench_phase1.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_phase1
+
+# 并发调度专项基准（D37/E1-E3；快跑无 git 夹具；回归门仍以 bench_phase1 为准）
+bench-sched: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_sched $(ROOT)/benchmarks/sched/bench_sched.lpr
+	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_sched
 
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端）
 bench-tui: dirs check-core
