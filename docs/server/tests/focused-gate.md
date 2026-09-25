@@ -250,9 +250,10 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **33** | — |
+| 多会话并发 | TC-MS | 1 | P0 |
+| **合计** | — | **34** | — |
 
-> **口径注记**：合计 33 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 9 / test_transport 8 / test_agent 57 / test_daemon 11 / test_superset 4，B185 实测；条目数见 ROADMAP §8）。两者不混算。
+> **口径注记**：合计 34 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 9 / test_transport 8 / test_agent 77 / test_daemon 11 / test_superset 4；test_agent 57→77 系 E4 后实测，条目数见 ROADMAP §8）。两者不混算。
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -269,6 +270,13 @@
 | design-conventions VSCode/LSP | TC-FUNC-001/009, TC-INV-005 |
 | **D24** stdio+daemon 契约；多 Session 池+sessionId；code888/* | TC-FUNC-001/002/007..009, TC-INV-*, TC-EDGE 多会话 |
 | **D21/D23** load 不存在 / Cancel 不删树 | TC-ERR / TC-INV 相关 |
+| 草案 §9 E4 多会话并发（server gate × sched 门组合） | TC-MS-001（test_agent：4 会话 × 2 turn 真并发；首 turn 并行进入 + 次 turn 等待 + 释放后完成 + 峰值≤8 + 排空零残留） |
+
+### 多会话并发门测（tests/server/test_agent.lpr，E4）
+
+| 用例 | 断言 |
+|------|------|
+| TC-MS-001 combo | 同会话串行（server gate FIFO：次 turn 见首 turn 释放标志）+ 跨会话并行（4 首 turn 同时进入 provider）+ 全局峰值 ≤ agent 帽 8 + 结束排空零残留 |
 
 ---
 

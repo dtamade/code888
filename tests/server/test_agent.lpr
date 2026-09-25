@@ -31,6 +31,7 @@ uses
   code888.server.schema,
   code888.server.commands,
   code888.server.presence,
+  code888.runtime.sched,
   code888.tools.mcp,
   code888.server.ide,
   code888.tools.skill,
@@ -2421,6 +2422,147 @@ begin
   end;
 end;
 
+{ E4 多会话并发（server gate × sched 门组合语义）：
+  同 session 跨连接串行（server gate FIFO），跨 session 并行（不同 gate 条目），
+  全局 agent lane 峰值恒 ≤ 帽（sched 门跨会话收敛）。
+  N=4 会话 × 每会话 2 turn 共 8 turn，经 ThreadPool(8) 真并发；
+  TBlockProvider 让每会话首 turn 持有 gate（阻塞点），次 turn 必须等首 turn
+  释放（串行证据）；次 turn 用即时 provider（不阻塞）。
+  断言：8 turn 全完成；同会话次 turn 在首 turn 释放后完成（串行）；
+  sched 门峰值 ≤ agent 帽；结束排空零残留。 }
+type
+  PMSJob = ^TMSJob;
+  TMSJob = record
+    Server: TAgentServer;
+    Gate: TSchedGate;
+    SessionId: string;
+    Text: string;
+    IsFirst: Boolean;
+    Done: PBoolean;
+    AfterRelease: PBoolean;
+    ReleasedFlag: PBoolean;
+  end;
+
+procedure ServeMSJob(AData: Pointer);
+var
+  Job: PMSJob;
+  R: TJsonRpcMessage;
+  DR: TJsonRpcDecodeResult;
+  Has, Stop: Boolean;
+  Reason: string;
+begin
+  Job := PMSJob(AData);
+  { 跨会话全局准入：先占 agent lane 1 位（无限等，测试无取消源） }
+  if Job^.Gate.Enter(scAgent, 1, -1, nil, Reason) <> sdRun then
+  begin
+    Job^.Done^ := True;
+    Exit;
+  end;
+  try
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":1,"method":"code888/turn/run","params":{"sessionId":"' +
+      Job^.SessionId + '","text":"' + Job^.Text + '"}}');
+    Job^.Server.Handle(DR.Msg, R, Has, Stop);
+    if not Job^.IsFirst then
+      Job^.AfterRelease^ := Job^.ReleasedFlag^;
+  finally
+    Job^.Gate.Leave(scAgent, 1);
+  end;
+  Job^.Done^ := True;
+end;
+
+procedure TestMultiSessionCombo;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Gate: TSchedGate;
+  Servers: array[0..3] of TAgentServer;
+  Blocks: array[0..3] of TBlockProvider;
+  Pool: IThreadPool;
+  Jobs: array[0..7] of TMSJob;
+  I, S: Integer;
+  R_, Q_, P_: Integer;
+  Sid: string;
+  Dones: array[0..7] of Boolean;
+  AfterR: array[0..3] of Boolean;
+  Released: array[0..3] of Boolean;
+begin
+  Home := '/tmp/code888-agent-ms-' + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Gate := TSchedGate.Create(DefaultSchedLimits);
+  try
+    for S := 0 to 3 do
+    begin
+      Blocks[S] := TBlockProvider.Create;
+      Servers[S] := TAgentServer.Create(Home, nil, Gates);
+      Servers[S].SetProviderOverride(Blocks[S]);
+      Sid := 'ms-' + IntToStr(S);
+      HandleFrame(Servers[S],
+        '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"' +
+        Sid + '","root":"/tmp"}}');
+      AfterR[S] := False;
+      Released[S] := False;
+    end;
+    Pool := ThreadPool(8);
+    for I := 0 to 7 do
+    begin
+      S := I div 2;
+      Jobs[I].Server := Servers[S];
+      Jobs[I].Gate := Gate;
+      Jobs[I].SessionId := 'ms-' + IntToStr(S);
+      if (I mod 2) = 0 then
+      begin
+        Jobs[I].Text := 'first';
+        Jobs[I].IsFirst := True;
+      end
+      else
+      begin
+        Jobs[I].Text := 'second';
+        Jobs[I].IsFirst := False;
+      end;
+      Jobs[I].Done := @Dones[I];
+      Jobs[I].AfterRelease := @AfterR[S];
+      Jobs[I].ReleasedFlag := @Released[S];
+      Dones[I] := False;
+      Pool.SubmitDirect(@Jobs[I], @ServeMSJob);
+    end;
+    { 等 4 个首 turn 全部进入 provider（各持有自会话 gate） }
+    I := 0;
+    while I < 10000 do
+    begin
+      if Blocks[0].Called and Blocks[1].Called and Blocks[2].Called and
+        Blocks[3].Called then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue(Blocks[0].Called and Blocks[1].Called and Blocks[2].Called and
+      Blocks[3].Called, 'four first turns entered (cross-session parallel)');
+    { 短等待：次 turn 必须尚未完成（等首 turn 释放 gate） }
+    CheckFalse(Pool.WaitAllTimeout(300000000), 'second turns wait (same-session serial)');
+    for S := 0 to 3 do
+    begin
+      Released[S] := True;
+      Blocks[S].Release;
+    end;
+    CheckTrue(Pool.WaitAllTimeout(30000000000), 'all 8 turns complete');
+    for I := 0 to 7 do
+      CheckTrue(Dones[I], 'turn done');
+    for S := 0 to 3 do
+      CheckTrue(AfterR[S], 'second turn ran after first released');
+    { 全局峰值恒 ≤ agent 帽；结束排空零残留 }
+    Gate.SnapshotChannel(scAgent, R_, Q_, P_);
+    CheckTrue(P_ <= 8, 'peak within agent cap');
+    CheckEqual(Int64(0), Int64(R_), 'drained running');
+    CheckEqual(Int64(0), Int64(Q_), 'drained queued');
+  finally
+    for S := 0 to 3 do
+      Servers[S].Free;
+    Gate.Free;
+    Gates.Free;
+  end;
+end;
+
 { M12 S14: 非阻塞控制面——长 turn 进行中 cancel 不被阻塞。
   异步 turn（池任务 + FSink 异步模式）阻塞在 TBlockProvider；主线程发 cancel
   应立即响应（thread-safe RequestCancel），不必等 turn 完成。 }
@@ -3018,6 +3160,7 @@ begin
   T.Test('turn/cancel sets state (M12 S6)', @TestTurnCancelSetsState);
   T.Test('turn/cancel idempotent (M12 S6)', @TestTurnCancelIdempotent);
    T.Test('same-session serialized across servers (M12 S13)', @TestSameSessionSerialized);
+   T.Test('multi-session combo gate+FIFO+peak (E4)', @TestMultiSessionCombo);
    T.Test('non-blocking cancel during turn (M12 S14)', @TestNonBlockingCancel);
   T.Test('async turn error responds -32603 (M12 S14)', @TestAsyncTurnErrorResponds);
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
