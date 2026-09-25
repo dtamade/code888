@@ -188,6 +188,22 @@
 
 ---
 
+## 4.1 调度策略测试（D37，tests/runtime/test_sched.lpr）
+
+| 用例 | 断言 |
+|------|------|
+| TC-SCHED-001 defaults frozen | `DefaultSchedLimits` 六通道 + 全局数字与 D37 常量一致 |
+| TC-SCHED-002 channel map | 工具→通道矩阵：run_agent 进 agent、image_generate 进媒体、读写进文件、Exec 进执行、Fetch 进网络、todo/question 进元 |
+| TC-SCHED-003 admit run | 空闲放行；执行通道未满放行 |
+| TC-SCHED-004 agent lane queues | agent 运行满排队；队列未满仍排队 |
+| TC-SCHED-005 agent lane rejects | agent 队列满拒绝，原因具名 agent |
+| TC-SCHED-006 channel queues/rejects | 执行/网络通道满排队；媒体队列满拒绝，原因具名 |
+| TC-SCHED-007 global dominates | 全局满时文件通道排队；全局队列满拒绝，原因具名 global |
+| TC-SCHED-008 same path serial | 同路径忙排队；全局队列满拒绝 |
+| TC-SCHED-009 fifty agents queue | 50 agent 进 8 跑 42 排，零拒绝（线程数不随 agent 涨） |
+
+---
+
 ## 4. 错误处理测试
 
 **TC-ERR-001**：ToolResult.error 含阶段 Executing
@@ -294,7 +310,8 @@
 | 错误处理 | TC-ERR | 4 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **37** | — |
+| 调度策略 | TC-SCHED | 9 | P0 |
+| **合计** | — | **46** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -315,6 +332,7 @@
 | **D21** BindSession / RunTurnText·Message / 深快照 / Cancel 不删盘 | TC-FUNC-001..010, TC-INV-002/003/006 |
 | **D18** 不直连 http；只经 TLLMProvider | **TC-DEP-003**（禁 core.http） |
 | CONTRACT §6 M8 S14 有界重试 | TC-ERR-005..010（phase1） |
+| CONTRACT §3.8 D37 调度策略 | TC-SCHED-001..009（test_sched：默认/映射/放行/agent 通道/通道/全局/同路径/50 agent） |
 
 ### M8 S14 重试门测（tests/phase1，独立注册）
 

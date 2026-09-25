@@ -1,10 +1,9 @@
 # 并发地基与工具调度预研（DRAFT，未冻结）
 
-> 状态：预研草案。方向契约，不改现有冻结语义。
-> 现有语义保持：M8 ① admit→promote 双阶段、S5 并行调度、
-> S8 `Capabilities.Parallel`、Wave 2 有界注册表（team 8 / jobs 8 / steer 8）。
-> 冻结需显式修订 runtime/tools CONTRACT + design-conventions §7（如新 Dn）。
-> 实现底座：只 `nextpas.core.*` facade；缺口走 worktree 反哺（AGENTS 规则 7）。
+> 状态：D37 冻结（2026-09-25）。策略单元 `code888.runtime.sched` +
+> 门测 `tests/runtime/test_sched.lpr` 9 用例 + runtime CONTRACT §3.8 +
+> design-conventions D37。执行接线（共享池、team/jobs 迁移）为后继刀。
+> 原预研方向语义由 D37 承接，本文件保留三仓实证与拒绝项备查。
 
 ## 1. 问题
 
@@ -109,8 +108,8 @@ TUI 渲染维度已有超越实证（`docs/tui/PERFORMANCE.md` §4.1）。
 
 ## 6. 落地顺序
 
-1. 本草案（方向冻结前不写产品代码）。
-2. 显式修订 runtime/tools CONTRACT（含默认数字与反压语义）。
+1. 本草案（D37 冻结策略层：`code888.runtime.sched` 纯决策 + test_sched 9 用例）。
+2. 后继刀：显式修订后做执行接线（共享池、team/jobs 迁移），另行排期。
 3. 按模块开发：一次一个模块，`tests/<module>` 门测绿再下一模块。
 4. 基准证据落 `nextpas.core.bench`，对照方法与 PERFORMANCE 同源。
 

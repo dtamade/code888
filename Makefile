@@ -152,6 +152,8 @@ test-runtime: dirs check-core
 	$(BIN_DIR)/test_plan
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_retry $(RUNTIME_TEST_DIR)/test_retry.lpr
 	$(BIN_DIR)/test_retry
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_sched $(RUNTIME_TEST_DIR)/test_sched.lpr
+	$(BIN_DIR)/test_sched
 
 # M10 hooks 注册表门测
 test-hooks: dirs check-core

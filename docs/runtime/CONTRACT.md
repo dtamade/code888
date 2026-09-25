@@ -270,13 +270,30 @@ function GetState: SessionSnapshot;
   （只读行，比 plan 更严；plan/todo/question 落笔与 plans/ 例外一律拒）。
 - 门测：`tests/runtime/test_plan.lpr` **+2**（分级拒写/分级只读行）。
 
-### 3.8 并发地基（预研草案，未冻结）
+### 3.8 并发调度（D37 冻结，2026-09-25）
 
-> 方向见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
-> 本节不改 §3.1–§3.7 冻结语义。请求侧走高级 IO 队列模型
-> （固定 worker + 有界队列 + 反压双模）；工具侧走全局调度器加分资源通道
-> （全局准入 + 文件/进程/网络/媒体独立通道 + 同路径互斥）。
-> 默认数字与反压语义待显式修订再冻结。
+> 方向草案见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
+> 本节为冻结语义：策略单元 `code888.runtime.sched`
+> （纯函数零 IO 零线程；全局准入 + 六通道上限 + 映射 + 排队/拒绝决策；
+> 执行接线为后继刀）。
+
+- **D37 默认**（`DefaultSchedLimits`，调用方可覆盖单字段调优）：
+  全局 `16` 运行 / `64` 排队；agent 旗舰 lane `8/48`
+  （单批 8 全跑，与 `kTeamMaxMembers` 同值；50 agents 进 8 跑 + 42 排）；
+  文件 `8/32`；执行 `4/16`；网络 `4/16`；媒体 `2/8`；元操作 `8/32`。
+- **判定序**（`SchedDecide`）：同路径忙 → 全局满 → 通道满 → 运行；
+  任一满位走队列位判定：有位排队（`sdQueue`），队列满拒绝（`sdReject`，
+  fail-closed 具名，`SchedRejectReason` 落 tool_result/error，不静默丢）。
+- **通道映射**（`SchedChannelOf`）：名例外优先（`run_agent` 进 agent lane，
+  `image_generate` 进媒体）+ `SideEffect` 主判 + class 回落；
+  写类与读类同文件通道互斥面（同路径串行由 `ASamePathBusy` 门控），
+  权限裁决仍只认 permission（D6 不变）。
+- **`Capabilities.Parallel`** 保持为通道准入的输入信号之一，不单独决策全局并发。
+- **线程纪律**：agent 数只定队列深度，不定线程数；
+  每个 agent 配一个 OS 线程为拒绝模型（50 即 50 线程起步）。
+- 门测：`tests/runtime/test_sched.lpr` **9 用例**
+ （默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 + 通道排队/拒绝 +
+  全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排）。
 
 ## 4. 与 Session 交界（D21）
 

@@ -200,9 +200,11 @@ procedure TruncateToolResult(var AResult: TToolResult);
 
 libgit2 非线程安全——通过 `Capabilities.Parallel=False` 自然禁止 GitStatus/GitDiff 并行（S8 替代了旧的硬编码黑名单）。
 
-> 并发地基方向（预研草案，未冻结）：全局调度器加分资源通道，
-> 详见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
-> 本节 S5/S8 语义不变；`Capabilities.Parallel` 保持为通道准入的输入信号之一。
+> 并发调度（D37 冻结）：全局调度器加分资源通道，
+> 详见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)
+> 与 [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md) §3.8。
+> S5/S8 语义不变；`Capabilities.Parallel` 为通道准入的输入信号之一；
+> 通道映射见 `code888.runtime.sched.SchedChannelOf`。
 
 ## 7. 进度流式（S7，对照 grok ToolStream）
 

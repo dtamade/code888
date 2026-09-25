@@ -151,11 +151,13 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
    + `--profile`/`--sandbox` 显式请求 drift → 退出 1 双值拒绝（grok resume.rs 线）；
    test-workspace 51 / phase1 89 / test-session 39 / test-tui 20 / check-modules 55）；
    **闭环七刀全收口，无模块挂账**（smoke-tui quit 时序 flake 属测试基建，记 §8）
-5. **并发地基与工具调度 —— 预研草案已落盘（2026-09-25，[concurrency-scheduling-draft](./concurrency-scheduling-draft.md)）**：
-   请求侧高级 IO 队列模型（固定 worker + 有界队列 + 反压双模）+
-   工具侧全局调度器加分资源通道（全局准入 + 文件/进程/网络/媒体独立通道 +
-   同路径互斥）；三仓对照见 reference-codebases §3.14；未冻结，
-   默认数字与反压语义待显式修订 runtime/tools CONTRACT 后再排期
+5. **并发调度 D37 —— 策略层冻结（2026-09-25）**：
+   新单元 `code888.runtime.sched`（纯函数：全局 16/64 + 六通道上限 +
+   映射 + 排队/拒绝决策；执行接线为后继刀）+ `tests/runtime/test_sched.lpr`
+   9 用例 + Makefile `test-runtime` 接线 + D37（design-conventions §7）+
+   runtime CONTRACT §3.8 / tools CONTRACT §6 / 双 ARCH 指针；三仓对照
+   reference-codebases §3.14。50 agent 进 8 跑 42 排，线程数不随 agent 涨。
+   草案 `concurrency-scheduling-draft` 转 D37 冻结（实证与拒绝项备查）。
 ```
 
 ---
@@ -835,3 +837,4 @@ make test-session
 - 2026-09-22：**TUI hub 瘦身第三轮收口 AC1-AC5（hub 3785→3703，零行为改动）** —— 装配下沉：单击定位 ModalActionAtRow（AC1，ClickAction 五码+三回调，AClear 还原
 - 2026-09-23：**grok-build 对标整改收口（Waves 0–6 全刀 + R7/R9，commit `48535c8`）** —— 门禁聚合进 `make test`（K5.4）+ 共享原语去重（jsonscalar/路径/取消/计时/Budget）+ provider 收敛（基座/mapper 分离/背压可测/采样单源）+ TUI 拆分（mermaid 六簇/壳删除/hunk 身份/模糊检索）+ runtime/server 稳定（垫片删除/重试分层/压力门测）+ 能力补齐（MCP/记忆/FTS/journal/Agent/diag/类型化客户端/分享脱敏/生成网关/规模治理三件套）；R7 恢复 `session.project_roots` 装配腿（`e2e-move-changes` 重绿）；R9 关闭 provider HeapTrc 19-block 测试 teardown 残留（三套件 HeapTrc 净）；§11 十步全绿（56 套件 0 failed、bench 全过、idle 0.066%、server/e2e/tui 全过、压力 9 轮绿、docs/release 双 PASS）；详见 `docs/plans/grok-build-remediation-plan.md` §13 R7–R9旧先清后判 latch 语义）+ 复核发现与决策（AC2，Discover/Decide，cancel 直写 effect 槽）+ 导航环帧装配（AC3，NavFrame 入 state，三布尔列投影）+ dispatch 消息装配 ApplyMsg（AC4，DispatchMsg 六回调）+ 帧装配 Render（AC5，FrameRender 五回调）。验证：`make test` 56 套件 1717/0 EXIT=0 + `make bench-check` 全 PASS（BENCH_EXIT=0，t18b 四门 + 两次全部断言通过）+ `make release-check` PASS + `check-modules` 146 + `docs-check` + `check-duplication` + `git diff --check` 干净。提交：e662b9c/72b0176/75d1a56/b97030c/ca3940d（AC1-AC5 按块提交）。
 - 2026-09-25：**并发地基与工具调度预研草案落盘（探讨转文档，未冻结）** —— 新 `docs/plans/concurrency-scheduling-draft.md`（请求侧高级 IO 队列模型 + 工具侧全局调度器加分资源通道 + 三仓对照实证路径 + core facade 候选 + 验收 SLO + 拒绝项）；runtime/tools CONTRACT 与 ARCH 各加预研指针小节（冻结语义零改动）；reference-codebases §3.14 + §6 修订行；§4 队列 + §5 索引登记。验证：`docs-check` 链路全过 + `check-modules` 172 绿。产品代码零改动。
+- 2026-09-25：**并发调度 D37 策略层冻结** —— 新 `src/code888.runtime.sched.pas`（纯函数零 IO 零线程：全局准入 + 六通道上限 + 映射 + 排队/拒绝决策）+ `tests/runtime/test_sched.lpr` 9 用例（默认/映射/放行/agent 通道/通道/全局/同路径/50 agent）全绿 + Makefile 接线 + D37（全局 16/64；agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/32；超限排队，队列满拒绝）+ runtime CONTRACT §3.8 / tools 双文档指针 / runtime focused-gate TC-SCHED-001..009（46 用例）+ 草案转冻结。验证：test_sched 9/0 + docs-check + check-modules。执行接线（共享池、team/jobs 迁移）为后继刀。
