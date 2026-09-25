@@ -283,6 +283,14 @@
 | TC-MS-003 conn pool cap edges | 负值归零；显式上限可持；零恢复自适应 |
 | TC-MS-004 accept burst 16 drained | 真实 Accept 循环（poller 就绪路径）+ 固定上限池：16 连接并发 create 全完成；shutdown 后循环排空退出 |
 
+### 后续预留（C3/C4 设计已冻结，草案 §10.4；实现待排期，不计入 37 规范用例）
+
+| 用例 | 断言 |
+|------|------|
+| TC-MS-005 accept sched shedding | D37 收紧（meta/全局）后突发：shed 计数 + 存量服务 + 恢复默认 |
+| TC-MS-006 accept MaxConns cap | 小上限后突发超限：超限关闭 + 计数 + 排空 |
+| TC-MS-007 per-conn readiness | N 空闲连接 + M 活跃突发：活跃全服务 + worker 数稳定 + 关停排空 |
+
 ---
 
 本文件作为 server 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。

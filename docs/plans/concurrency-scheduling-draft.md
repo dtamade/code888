@@ -9,8 +9,10 @@
 > tools CONTRACT §6.1 + design-conventions D37 + 基准 `bench-sched` 四项关闸。
 > 前景 team 批 + 单 run_agent + 后台 jobs 注册表 + 文件 lane 双门已接线
 > （进程共享门与锁表）。并发调度四刀收口。
-> §8 资源池复用、§9 多会话形状、§10 连接层流水线为 2026-09-25 探讨落盘
+> §8 资源池复用、§9 多会话形状为 2026-09-25 探讨落盘
 > （方向未冻结，待单模块排期）。
+> §10 连接层：C2 就绪 Accept 已冻结实现；C3（accept 背压）+ C4（按连接读就绪）
+> 设计已冻结（2026-09-25 §10.4），实现分两刀待排期。
 > 原预研方向语义由 D37 承接，本文件保留三仓实证与拒绝项备查。
 
 ## 1. 问题
@@ -252,3 +254,89 @@ grok select! 四路复用思想（cancel + accept + 事件 + 响应单循环）�
 （旧 50ms 轮询原语义）；`QueryInterface` 取不到运行时接口同理回退。
 门测锚点：TC-MS-004（突发 16 连接走 poller 路径全服务 + shutdown 排空）。
 core 侧零反哺（facade 全现货）。
+
+### 10.4 连接层下一刀设计（C3 accept 背压 + C4 按连接读就绪；设计冻结，实现分两刀）
+
+#### 三仓对照增量（accept / 读写就绪 / 背压 / 上限 / 关停）
+
+| 仓 | accept / 连接模型 | 背压与上限 | 关停 | 实证 |
+|----|-------------------|-----------|------|------|
+| codex app-server | 双循环：processor loop 管分发 + outbound loop 管慢写路由；`OutboundControlEvent::Opened/Closed/DisconnectAll` 同步连接名册 | 逐连接 `mpsc::Sender` 写队列（`CHANNEL_CAPACITY=128`，WS 32K）；入队满 Request 回 `-32001 Overloaded`；慢连接 `try_send` 失败即踢 | `shutdown_token.cancel()` + 发 `DisconnectAll` | `codex-rs/app-server/src/lib.rs:162-182,848-900,950-954`；`app-server-transport/.../unix_socket.rs:53-56,76`、`websocket.rs:161-163,214-222`；`mod.rs:229-240`、`transport.rs:158-162` |
+| opencode | 无手写 accept 循环：`node:http createServer` + Effect `listenEffect` 托管 | 背压在业务层（`AsyncQueue`、`Queue.unbounded` + `offerUnsafe` 可丢压）；配额只限业务并发（文件指令 8 / 远端拉取 4） | `gracefulShutdownTimeout "1s"` + `stop(close?)` 双模；WS `Set + closing` 拒新客 | `packages/opencode/src/server/server.ts:8,73-94,172-219`；`src/util/queue.ts:1,21`；`src/session/instruction.ts:162-163`；`src/server/shared/tui-control.ts:11-12`；`.../handlers/event.ts:31-32` |
+| grok-build leader | 单 `biased` 循环四路复用（cancel + `listener.accept()` + 事件 + 响应）；每连接 `spawn_client_handler` 独立 task | 准入在 call 层三级信号量（session→conn→global 单 deadline 顺序获取）+ task 配额叠加；过载统一 `-32016 tool_busy/retryable` | cancel 优先（biased 首路）；`Disconnected` 事件回收 | `crates/codegen/xai-grok-shell/src/leader/server.rs:1541-1544,1579-1584,2330,2461`；`crates/common/xai-computer-hub-sdk/src/admission.rs:3,32-36`、`server.rs:2319`；`task/admission.rs:7,12` |
+
+借鉴：codex 读写分离 + 逐连接写队列 + 入队满具名过载（code888 已有 writer 线程 +
+`TConnSink(256)` 同形；C3 补 accept 侧具名 shedding）；opencode 关停双模 + TCP 层保持薄
+（背压归业务 lane，C3 的 D37 lane 选择同理）；grok 三级叠加（session→conn→global
+顺序获取 + 单一过载码，C3 的 ConnGate + SchedGate + session gate 三层同形）。
+排除：codex 的无限 `tokio::spawn`（accept 无准入）；opencode 的无界队列 + 可丢压
+`offerUnsafe`；grok 的 accept 无准入 + 全 `unbounded` 通道（唯一有界 4096）；v1 io_uring；
+手写 epoll（只走 core facade）。
+
+#### core 缝合点增量（C2 之外的新现货）
+
+- `TTcpServerOptions.MaxConns: UInt32` + `TcpServerMaxConnsEnabled`
+  （`nextpas.core.net.server.base`）：0 = 不限（老行为）；>0 时 accept 侧准入，
+  后端直接关超限连接 + 继续 accept + 发射 `AcceptFailed`
+  （码 `NET_SERVER_MAXCONNS_REJECT = -20001`）。
+- `ITcpServerConnGate.TryEnter/Leave/ActiveCount` + `TTcpServerConnGate.Create(AMax)`
+  （同上文件）：在途计数门；accept 循环单线程串行 `TryEnter`，在飞收尾 `Leave` 归还；
+  接口持有，server 释放后在飞连接仍可安全 `Leave`。
+- `ITcpServerObserver.Accepted/AcceptFailed`（`nextpas.core.net.server.intf`）：
+  观测钩子现货。code888 daemon 为手写循环（非 core server 后端），C3 先用本地计数，
+  observer 接线后继。
+- `ITcpStreamRuntime.TryRead/TryWrite`（`nextpas.core.net.intf`）：per-conn 非阻塞读写现货；
+  `ITcpListenerRuntime.TryAccept` 为 C2 已用手段。
+- 池（`nextpas.core.thread.intf/pool`）：`ThreadPool(0)` 自适应 + 惰性启动 +
+  `SubmitDirect` + `Shutdown` 等存量；C1 已接。
+- 门（`code888.runtime.sched`）：`SharedSchedGate.TryEnter(scMeta, 1, Reason)` 非阻塞 +
+  `Leave`；全局 16/64，meta 通道 8/32。
+
+#### C3：accept 接 D37 + MaxConns 叠加（下一实现刀）
+
+接线点：`RunAcceptPollerLoop` 批量循环与 `RunAcceptPollLoop` 单路经新
+`TrySubmitAcceptedConn` 单源收敛（`SubmitAcceptedConn` 保持提交单源）。
+
+顺序（单 accept 线程串行）：`ConnGate.TryEnter` → `SchedGate.TryEnter(scMeta, 1)` →
+提交；任一步失败 → 关闭连接 + 归还已占位 + 计数。`ConnGate` 按连接生命周期持有
+（`ServeConnDirect` 收尾 `Leave`，接口持有防悬垂）；`SchedGate` 为瞬时准入
+（提交后即 `Leave`，只占提交瞬间）——连接生命期的执行资源由 turn 时的
+agent/file 等 lane（E1–E3）与 session gate 继续约束，不双重占用。
+
+lane 选择：`scMeta`（8/32，内存快路径宽松档）。连接在握手前无工具身份，
+进 agent lane（8/48，`run_agent` 旗舰 lane）名不副实，进 net lane（4/16，
+fetch 工具配额）挪用业务配额；全局 16/64 照常生效，机器保护不减。
+
+accept 线程永不阻塞：只用 `TryEnter`，不用 `Enter`；`queue` 与 `reject` 统一按
+shedding 处理（关闭 + 计数，`Reason` 进 diag）。握手前无 JSON-RPC 通道可回错误帧，
+计数器 + `DiagSnapshot` 行承载信号（对标 codex `-32001` / grok `-32016` 的具名思想，
+通道以后置观测代替前置回帧）。
+
+注入：`SetConnMaxConns(AMax)`（负值归零，调用期解引，下次建循环生效；
+默认 0 = 不限，TC-MS-004 在默认下照常 16 全过）。计数：
+`TAcceptStats{Accepted, ShedSched, ShedConns}` + diag 行。
+
+门测：TC-MS-005（D37 shedding：`SetLimits` 收紧 meta/全局后突发，shed 计数 +
+存量服务 + 恢复默认）；TC-MS-006（MaxConns：设小上限后突发超限，超限关闭 +
+计数 + 排空）。TC-MS-002/003/004 在默认下保持绿。
+
+#### C4：按连接读就绪（后一实现刀，C3 之后）
+
+单 poller 注册多 fd：listener（`UserData=nil`，C2 现状）+ 每个已接连接 fd
+（`UserData` = per-conn 上下文指针）。reactor 线程分发：listener 就绪 → 批量
+accept（≤64，C2 语义不变）；连接可读 → `TryRead` 进 per-conn 帧缓冲，完整帧经
+`TryReadFrame` 成帧后交池任务做协议分发（reactor 永不 inline 跑 turn，
+保持 1 reactor + N worker），不完整等下一次就绪，EOF/错 → 摘除 + 关闭。
+
+写侧保持现状：per-conn `TConnSink(256)` + writer 线程 + `CloseConnWriter` 有界收尾
+（慢消费者隔离已有，C4 不动写侧）。
+
+per-conn 状态表：fd → 上下文（帧缓冲 + stream 引用 + 计数）；关闭时摘除；
+wake 与 shutdown 语义沿用 C2（`StopEv` + `WakeAcceptPoller` + `GPool.Shutdown` 等存量）。
+
+池队列满时的读背压：暂 deregister 该 fd 可读（停读该连接，不丢已缓冲字节），
+队列疏通后重挂；备选为直接关闭慢连接（codex 踢慢者同形，C4 默认取停读）。
+
+门测：TC-MS-007（N 空闲连接 + M 活跃突发：活跃全服务 + `GetStartedWorkerCount`
+稳定 + 关停排空）。`RunJsonRpcLoop` 的阻塞 `ConnRead` 只动 daemon 路径，
+测试直连保持同步语义。
