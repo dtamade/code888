@@ -182,6 +182,8 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_scroll
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_modal tests/tui/test_modal.lpr
 	$(BIN_DIR)/test_modal
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_sessiontree tests/tui/test_sessiontree.lpr
+	$(BIN_DIR)/test_sessiontree
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_selection tests/tui/test_selection.lpr
 	$(BIN_DIR)/test_selection
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tree tests/tui/test_tree.lpr
