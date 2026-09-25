@@ -23,6 +23,7 @@ uses
   code888.hooks,
   code888.runtime.budget,
   code888.runtime.state,
+  code888.runtime.sched,
   code888.runtime.subagent,
   code888.runtime.jobs;
 
@@ -109,6 +110,9 @@ type
     function SubagentRegistry: TSubagentRegistry;
     { Wave 2 刀 7：后台任务注册表（前台转后台装配） }
     function JobRegistry: TJobRegistry;
+    { E1：agent lane 准入门（调用期解引；nil=不门控；默认宿主返回进程
+      共享门；排队者建池前等待，不占执行线程） }
+    function SchedGate: TSchedGate;
   end;
 
   ITurnHost = interface(ITeamHost)
@@ -379,6 +383,11 @@ var
   SubOpts: TSubagentRunOpts;
   JobId: string;
   JobErr: string;
+  Gate: TSchedGate;
+  GateReason: string;
+  GateHeld: Boolean;
+  CancelSrc: ICancellationSource;
+  CancelTok: ICancellationToken;
 begin
   if not PrepareToolCall(ACall, Spec, Invoke, APart, AHookStop) then
     Exit(not AHookStop);
@@ -401,24 +410,50 @@ begin
         HookPayloadToolResult(ACall.Name, ToolRes));
       Exit(True);
     end;
-    SubIdx := FTeam.RegisterSubagentStart(ACall, FCtx.NowTs);
-    { 刀 6：fork 源快照（引用拷贝；sfNone 时忽略，成本可忽略） }
-    SnapshotParentMsgs(ParentMsgs);
-    SubOpts := DefaultSubagentRunOpts;
-    SubOpts.Parent := ParentMsgs;
-    if code888.runtime.subagent.RunSubagentOpts(FSub,
-      string(ACall.Input), SubOpts, SubOut, SubOk) then
+    { E1：单 agent 占 1 个 agent lane 运行位（turn 线程同步跑成员，
+      不另起池，但计入全局；拒绝具名 fail-closed，不静默丢） }
+    Gate := FTeam.SchedGate;
+    GateHeld := False;
+    if Gate <> nil then
     begin
-      if SubOk then
-        ToolRes := MakeToolResultOkText(ACall.Id, SubOut)
+      CancelTok := nil;
+      CancelSrc := FSub.TurnCancel;
+      if CancelSrc <> nil then
+        CancelTok := CancelSrc.Token;
+      if Gate.Enter(scAgent, 1, -1, CancelTok, GateReason) <> sdRun then
+      begin
+        ToolRes := MakeToolResultError(ACall.Id, esExecuting, GateReason);
+        TruncateToolResult(ToolRes);
+        APart := MakeToolResultPart(ToolRes);
+        FHook.FireHook(htPostToolUse, 'tool_result',
+          HookPayloadToolResult(ACall.Name, ToolRes));
+        Exit(True);
+      end;
+      GateHeld := True;
+    end;
+    try
+      SubIdx := FTeam.RegisterSubagentStart(ACall, FCtx.NowTs);
+      { 刀 6：fork 源快照（引用拷贝；sfNone 时忽略，成本可忽略） }
+      SnapshotParentMsgs(ParentMsgs);
+      SubOpts := DefaultSubagentRunOpts;
+      SubOpts.Parent := ParentMsgs;
+      if code888.runtime.subagent.RunSubagentOpts(FSub,
+        string(ACall.Input), SubOpts, SubOut, SubOk) then
+      begin
+        if SubOk then
+          ToolRes := MakeToolResultOkText(ACall.Id, SubOut)
+        else
+          ToolRes := MakeToolResultError(ACall.Id, esExecuting, SubOut);
+        FTeam.RegisterSubagentEnd(SubIdx, SubOut, SubOk, False);
+      end
       else
+      begin
+        FTeam.RegisterSubagentEnd(SubIdx, SubOut, False, SubOut = 'run_agent: cancelled');
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, SubOut);
-      FTeam.RegisterSubagentEnd(SubIdx, SubOut, SubOk, False);
-    end
-    else
-    begin
-      FTeam.RegisterSubagentEnd(SubIdx, SubOut, False, SubOut = 'run_agent: cancelled');
-      ToolRes := MakeToolResultError(ACall.Id, esExecuting, SubOut);
+      end;
+    finally
+      if GateHeld then
+        Gate.Leave(scAgent, 1);
     end;
     TruncateToolResult(ToolRes);
     APart := MakeToolResultPart(ToolRes);
@@ -504,6 +539,11 @@ var
   JobErr: string;
   IjMsg: TMessage;
   ToolRes: TToolResult;
+  Gate: TSchedGate;
+  GateReason: string;
+  GateHeld: Boolean;
+  TeamCancelSrc: ICancellationSource;
+  TeamCancelTok: ICancellationToken;
 begin
   AHookStop := False;
   SetLength(AParts, Length(ACalls));
@@ -576,11 +616,43 @@ begin
   SetLength(Inputs, FgN);
   for I := 0 to FgN - 1 do
     Inputs[I] := string(ACalls[Fg[I]].Input);
+  { E1：整批占 FgN 个 agent lane 运行位（建池前准入；排队者不占执行线程）。
+    拒绝具名 fail-closed（逐条落错 + hook，不静默丢）；拒绝不走串行回落
+    （回落会绕过保护）。超静态帽（FgN > 通道运行帽）不进门，走既有
+    串行回落（逐条经单路径门，顺序执行天然有界）。 }
+  Gate := FTeam.SchedGate;
+  GateHeld := False;
+  if (Gate <> nil) and (FgN <= Gate.RunningCap(scAgent)) then
+  begin
+    TeamCancelTok := nil;
+    TeamCancelSrc := FSub.TurnCancel;
+    if TeamCancelSrc <> nil then
+      TeamCancelTok := TeamCancelSrc.Token;
+    if Gate.Enter(scAgent, FgN, -1, TeamCancelTok, GateReason) <> sdRun then
+    begin
+      for I := 0 to FgN - 1 do
+      begin
+        ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
+          GateReason);
+        TruncateToolResult(ToolRes);
+        AParts[Fg[I]] := MakeToolResultPart(ToolRes);
+        FHook.FireHook(htPostToolUse, 'tool_result',
+          HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
+      end;
+      Exit;
+    end;
+    GateHeld := True;
+  end;
   Team := TSubagentTeam.Create(FTeam.SubHost, FTeam.SubagentRegistry, FgN);
   try
     if not Team.Spawn(Inputs, Parent, FCtx.NowTs) then
     begin
       { 超帽回落：逐条串行（前置跑过第二遍；确认经 store 幂等，hook 为通知） }
+      if GateHeld then
+      begin
+        Gate.Leave(scAgent, FgN);
+        GateHeld := False;
+      end;
       for I := 0 to FgN - 1 do
       begin
         if not RunOneToolCall(ACalls[Fg[I]], AParts[Fg[I]], AHookStop) then
@@ -610,6 +682,8 @@ begin
         HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
     end;
   finally
+    if GateHeld then
+      Gate.Leave(scAgent, FgN);
     Team.Free;
   end;
 end;

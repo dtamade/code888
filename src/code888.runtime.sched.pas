@@ -1,12 +1,14 @@
 unit code888.runtime.sched;
 
 {**
- * runtime 调度策略簇（D37 冻结，纯函数零 IO 零线程）。
+ * runtime 调度策略簇（D37 冻结 + E1 执行接线）。
  * 全局准入 + 分资源通道：agent 数量只决定队列深度，不决定线程数。
  * 拒绝模型是每个 agent 配一个 OS 线程（50 agent 即 50 线程起步，
  * 栈内存/上下文切换/调度竞争随并发线性增长）。
- * 本单元只做决策（run/queue/reject），不持有线程池，不做 IO；
- * 执行接线（共享池、team/jobs 迁移）为后继刀，另行修订。
+ * 纯决策（run/queue/reject）见 SchedDecide；有状态准入见 TSchedGate
+ * （E1：mutex + condvar + 排队/拒绝/取消/峰值；调用方建池前准入，
+ * 排队者不占执行线程）。成员线程永不重入本门（深度 1 禁孙代嵌套），
+ * 门互斥为叶锁（等待时不持其他锁），无死锁环。
  * 对照 grok-build admission（借排队/拒绝双模，拒无界队列）
  * + opencode 调用点配额（借分通道上限）+ codex 阻塞池隔离思想。
  *}
@@ -17,6 +19,8 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.sync,
+  nextpas.core.thread.intf,
   code888.protocol;
 
 type
@@ -102,10 +106,59 @@ function SchedRejectReason(const ALimits: TSchedLimits;
 function SchedChannelToStr(AChannel: TSchedChannel): string;
 function SchedDecisionToStr(ADecision: TSchedDecision): string;
 
+const
+  { 门等待节拍 20ms（Leave 广播即时唤醒；取消/超时按节拍收敛） }
+  kSchedGateSliceNs = 20000000;
+
+type
+  { 有状态准入门（E1）：全局 + 分通道运行/排队计数，mutex 守卫，
+    condvar 等待。调用方建池前 Enter，排队者只占队列位不占执行线程；
+    Leave 归还运行位并广播。排队粗 FIFO：有等待者时新到者一律排队，
+    不抢运行位（防饿死）。TryEnter 只做运行位预占（run 才改计数）。
+    路径互斥由上层路径锁负责，本门只管槽位（ASamePathBusy 不进门，
+    留纯 SchedDecide 给未来文件 lane）。 }
+  TSchedGate = class
+  private
+    FLimits: TSchedLimits;
+    FMu: INativeMutex;
+    FCond: ICondVar;
+    FRunningGlobal, FQueuedGlobal, FPeakGlobal: Integer;
+    FRunning, FQueued, FPeak: array[TSchedChannel] of Integer;
+    function LockedAdmittable(AChannel: TSchedChannel;
+      ACount: Integer): Boolean;
+    function LockedQueueFull(AChannel: TSchedChannel;
+      ACount: Integer): Boolean;
+  public
+    constructor Create(const ALimits: TSchedLimits);
+    destructor Destroy; override;
+    { 限额运行期覆盖（测试/运维；共享默认保持 D37） }
+    procedure SetLimits(const ALimits: TSchedLimits);
+    function RunningCap(AChannel: TSchedChannel): Integer;
+    { 非阻塞：可运行即占运行位返回 run；否则 queue/reject，不改计数 }
+    function TryEnter(AChannel: TSchedChannel; ACount: Integer;
+      out AReason: string): TSchedDecision;
+    { 阻塞准入：ATimeoutMs<0=无限；ACancel=nil=不可取消。
+      返回 run=已占运行位（调用方须 Leave）；reject=具名原因
+      （队列满/超时/取消），无队列残留。 }
+    function Enter(AChannel: TSchedChannel; ACount: Integer;
+      ATimeoutMs: Int64; ACancel: ICancellationToken;
+      out AReason: string): TSchedDecision;
+    procedure Leave(AChannel: TSchedChannel; ACount: Integer);
+    procedure Snapshot(out ARunningGlobal, AQueuedGlobal,
+      APeakGlobal: Integer);
+    procedure SnapshotChannel(AChannel: TSchedChannel; out ARunning,
+      AQueued, APeak: Integer);
+  end;
+
+{ 进程共享默认门（D37 限额；机器资源保护须全局，per-runtime 门拦不住
+  跨会话并发；宿主默认返回此实例，测试用自建实例隔离） }
+function SharedSchedGate: TSchedGate;
+
 implementation
 
 uses
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  nextpas.core.time;
 
 function DefaultSchedLimits: TSchedLimits;
 begin
@@ -233,5 +286,263 @@ begin
     Result := 'reject';
   end;
 end;
+
+{ ── TSchedGate ──────────────────────────────────────────────────────────── }
+
+constructor TSchedGate.Create(const ALimits: TSchedLimits);
+var
+  Ch: TSchedChannel;
+begin
+  inherited Create;
+  FLimits := ALimits;
+  FMu := Mutex;
+  FCond := CondVar;
+  FRunningGlobal := 0;
+  FQueuedGlobal := 0;
+  FPeakGlobal := 0;
+  for Ch := Low(TSchedChannel) to High(TSchedChannel) do
+  begin
+    FRunning[Ch] := 0;
+    FQueued[Ch] := 0;
+    FPeak[Ch] := 0;
+  end;
+end;
+
+destructor TSchedGate.Destroy;
+begin
+  FCond := nil;
+  FMu := nil;
+  inherited Destroy;
+end;
+
+procedure TSchedGate.SetLimits(const ALimits: TSchedLimits);
+begin
+  FMu.Acquire;
+  try
+    FLimits := ALimits;
+    FCond.Broadcast;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSchedGate.RunningCap(AChannel: TSchedChannel): Integer;
+begin
+  FMu.Acquire;
+  try
+    Result := SchedChannelCapsOf(FLimits, AChannel).MaxRunning;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSchedGate.LockedAdmittable(AChannel: TSchedChannel;
+  ACount: Integer): Boolean;
+var
+  Caps: TSchedChannelCaps;
+begin
+  Caps := SchedChannelCapsOf(FLimits, AChannel);
+  Result := (FRunningGlobal + ACount <= FLimits.GlobalMaxRunning) and
+    (FRunning[AChannel] + ACount <= Caps.MaxRunning);
+end;
+
+function TSchedGate.LockedQueueFull(AChannel: TSchedChannel;
+  ACount: Integer): Boolean;
+var
+  Caps: TSchedChannelCaps;
+begin
+  Caps := SchedChannelCapsOf(FLimits, AChannel);
+  Result := (FQueuedGlobal + ACount > FLimits.GlobalMaxQueued) or
+    (FQueued[AChannel] + ACount > Caps.MaxQueued);
+end;
+
+function TSchedGate.TryEnter(AChannel: TSchedChannel; ACount: Integer;
+  out AReason: string): TSchedDecision;
+var
+  D: TSchedDecision;
+begin
+  AReason := '';
+  if ACount <= 0 then
+    ACount := 1;
+  FMu.Acquire;
+  try
+    { 粗 FIFO：有等待者时新到者排队，不抢运行位 }
+    if (FQueuedGlobal > 0) or (FQueued[AChannel] > 0) then
+    begin
+      if LockedQueueFull(AChannel, ACount) then
+      begin
+        AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
+          FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);
+        Exit(sdReject);
+      end;
+      Exit(sdQueue);
+    end;
+    D := SchedDecide(FLimits, AChannel, FRunningGlobal, FQueuedGlobal,
+      FRunning[AChannel], FQueued[AChannel], False);
+    if D <> sdRun then
+    begin
+      if D = sdReject then
+        AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
+          FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);
+      Exit(D);
+    end;
+    Inc(FRunningGlobal, ACount);
+    Inc(FRunning[AChannel], ACount);
+    if FRunningGlobal > FPeakGlobal then
+      FPeakGlobal := FRunningGlobal;
+    if FRunning[AChannel] > FPeak[AChannel] then
+      FPeak[AChannel] := FRunning[AChannel];
+    Result := sdRun;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSchedGate.Enter(AChannel: TSchedChannel; ACount: Integer;
+  ATimeoutMs: Int64; ACancel: ICancellationToken;
+  out AReason: string): TSchedDecision;
+var
+  D: TSchedDecision;
+  StartTick: UInt64;
+begin
+  AReason := '';
+  if ACount <= 0 then
+    ACount := 1;
+  FMu.Acquire;
+  try
+    { 免排队快径：无人等待且槽位够，直接占位返回 }
+    if (FQueuedGlobal = 0) and (FQueued[AChannel] = 0) then
+    begin
+      D := SchedDecide(FLimits, AChannel, FRunningGlobal, FQueuedGlobal,
+        FRunning[AChannel], FQueued[AChannel], False);
+      if D = sdRun then
+      begin
+        Inc(FRunningGlobal, ACount);
+        Inc(FRunning[AChannel], ACount);
+        if FRunningGlobal > FPeakGlobal then
+          FPeakGlobal := FRunningGlobal;
+        if FRunning[AChannel] > FPeak[AChannel] then
+          FPeak[AChannel] := FRunning[AChannel];
+        Exit(sdRun);
+      end;
+      if D = sdReject then
+      begin
+        AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
+          FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);
+        Exit(sdReject);
+      end;
+    end
+    else if LockedQueueFull(AChannel, ACount) then
+    begin
+      AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
+        FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);
+      Exit(sdReject);
+    end;
+    { 入队等待（只占队列位，不占执行线程） }
+    Inc(FQueuedGlobal, ACount);
+    Inc(FQueued[AChannel], ACount);
+    try
+      StartTick := GetTickCount64;
+      while True do
+      begin
+        if (ACancel <> nil) and ACancel.IsCancelled then
+        begin
+          AReason := 'sched cancelled while queued';
+          Break;
+        end;
+        if (ATimeoutMs >= 0) and
+          (GetTickCount64 - StartTick >= UInt64(ATimeoutMs)) then
+        begin
+          AReason := 'sched queue timeout';
+          Break;
+        end;
+        if LockedAdmittable(AChannel, ACount) then
+        begin
+          Dec(FQueuedGlobal, ACount);
+          Dec(FQueued[AChannel], ACount);
+          Inc(FRunningGlobal, ACount);
+          Inc(FRunning[AChannel], ACount);
+          if FRunningGlobal > FPeakGlobal then
+            FPeakGlobal := FRunningGlobal;
+          if FRunning[AChannel] > FPeak[AChannel] then
+            FPeak[AChannel] := FRunning[AChannel];
+          Exit(sdRun);
+        end;
+        { 原子释锁睡眠：Leave 广播即时唤醒，超时节拍兜底轮询取消/超时 }
+        FCond.WaitTimeout(FMu, kSchedGateSliceNs);
+      end;
+      Dec(FQueuedGlobal, ACount);
+      Dec(FQueued[AChannel], ACount);
+      { 队列位释放顺带唤醒他人（接入者退出也可能让出排队空间） }
+      FCond.Broadcast;
+      Result := sdReject;
+    except
+      Dec(FQueuedGlobal, ACount);
+      Dec(FQueued[AChannel], ACount);
+      FCond.Broadcast;
+      raise;
+    end;
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TSchedGate.Leave(AChannel: TSchedChannel; ACount: Integer);
+begin
+  if ACount <= 0 then
+    ACount := 1;
+  FMu.Acquire;
+  try
+    Dec(FRunningGlobal, ACount);
+    if FRunningGlobal < 0 then
+      FRunningGlobal := 0;
+    Dec(FRunning[AChannel], ACount);
+    if FRunning[AChannel] < 0 then
+      FRunning[AChannel] := 0;
+    FCond.Broadcast;
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TSchedGate.Snapshot(out ARunningGlobal, AQueuedGlobal,
+  APeakGlobal: Integer);
+begin
+  FMu.Acquire;
+  try
+    ARunningGlobal := FRunningGlobal;
+    AQueuedGlobal := FQueuedGlobal;
+    APeakGlobal := FPeakGlobal;
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TSchedGate.SnapshotChannel(AChannel: TSchedChannel; out ARunning,
+  AQueued, APeak: Integer);
+begin
+  FMu.Acquire;
+  try
+    ARunning := FRunning[AChannel];
+    AQueued := FQueued[AChannel];
+    APeak := FPeak[AChannel];
+  finally
+    FMu.Release;
+  end;
+end;
+
+var
+  GSharedGate: TSchedGate = nil;
+
+function SharedSchedGate: TSchedGate;
+begin
+  Result := GSharedGate;
+end;
+
+initialization
+  GSharedGate := TSchedGate.Create(DefaultSchedLimits);
+
+finalization
+  GSharedGate.Free;
 
 end.

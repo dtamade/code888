@@ -27,6 +27,7 @@ uses
   code888.runtime.cluster,
   code888.runtime.queue,
   code888.runtime.jobs,
+  code888.runtime.sched,
   code888.runtime.state,
   code888.runtime.steer,
   code888.runtime.subagent,
@@ -419,6 +420,8 @@ type
       AOk, ACancelled: Boolean);
     function SubagentRegistry: TSubagentRegistry;
     function JobRegistry: TJobRegistry;
+    { E1：桩不门控，行为由真宿主覆盖 }
+    function SchedGate: TSchedGate;
     function DrainJobs(out AMsg: TMessage): Boolean;
     function DrainInterject(out AMsg: TMessage): Boolean;
     function DrainSteer(out AMsg: TMessage): Boolean;
@@ -542,6 +545,11 @@ begin
 end;
 
 function TStubTurnHost.JobRegistry: TJobRegistry;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.SchedGate: TSchedGate;
 begin
   Result := nil;
 end;

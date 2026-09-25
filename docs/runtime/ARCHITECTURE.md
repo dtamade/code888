@@ -293,12 +293,13 @@ stateDiagram-v2
 - **max-steps 收尾**：单 turn 推理 + 工具步数超过上限 → 强制**纯文本收尾**（模型输出一条纯文本总结，不再发起新工具调用），落 `turn_finished` 事件。
 - **阈值参数**进 config（`runtime.doom_loop_threshold` / `runtime.max_steps`，M9 env 层可覆写，见 env-secrets 契约 `__` 映射）。
 
-## 6.5 并发调度（D37 冻结）
+## 6.5 并发调度（D37 冻结 + E1 执行接线）
 
 > 策略见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
 > Reactor 负责就绪通知，调度器负责准入与排队。状态机合法转移不变。
-> `code888.runtime.sched` 为纯决策单元（run/queue/reject），不持有线程池；
-> 执行接线（共享池、team/jobs 迁移）为后继刀。
+> `code888.runtime.sched` 为决策单元（纯决策 + 有状态门），不持有执行池；
+> 门互斥为叶锁（等待时不持其他锁），成员线程永不重入本门（深度 1）；
+> 后台 jobs 迁移为后继刀。
 
 ## 7. 不变量
 

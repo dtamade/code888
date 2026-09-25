@@ -28,6 +28,7 @@ uses
   code888.runtime.subagent,
   code888.runtime.budget,
   code888.runtime.retry,
+  code888.runtime.sched,
   code888.runtime.state,
   code888.runtime.turn,
   code888.runtime.request,
@@ -211,9 +212,12 @@ type
     FShared: THostShared;
     FSubHost: ISubagentHost;
     FOps: ITurnOps;
+    { E1：agent lane 准入门（nil=进程共享默认门；测试经 SetSchedGate 注入） }
+    FGate: TSchedGate;
   public
     constructor Create(const AShared: THostShared;
       ASubHost: ISubagentHost; AOops: ITurnOps);
+    procedure SetSchedGate(AGate: TSchedGate);
     function Session: TSession;
     function BudgetMgr: TRuntimeBudget;
     function StateMgr: TRuntimeState;
@@ -244,6 +248,8 @@ type
     function SubagentRegistry: TSubagentRegistry;
     { Wave 2 刀 7：后台任务注册表 }
     function JobRegistry: TJobRegistry;
+    { E1：agent lane 准入门（调用期解引；默认进程共享门） }
+    function SchedGate: TSchedGate;
     { Wave 2 刀 7：后台完成项取用并落会话消息；无新完成=False }
     function DrainJobs(out AMsg: TMessage): Boolean;
     { Wave 2 刀 8：插话取用并落会话消息；空=False }
@@ -826,6 +832,21 @@ begin
   FShared := AShared;
   FSubHost := ASubHost;
   FOps := AOops;
+  FGate := nil;
+end;
+
+procedure TRuntimeTurnHost.SetSchedGate(AGate: TSchedGate);
+begin
+  FGate := AGate;
+end;
+
+{ E1：agent lane 准入门（nil 注入时回落进程共享默认门） }
+function TRuntimeTurnHost.SchedGate: TSchedGate;
+begin
+  if FGate <> nil then
+    Result := FGate
+  else
+    Result := SharedSchedGate;
 end;
 
 function TRuntimeTurnHost.Session: TSession;

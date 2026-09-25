@@ -41,6 +41,7 @@ uses
   code888.runtime.queue,
   code888.runtime.retry,
   code888.runtime.request,
+  code888.runtime.sched,
   code888.runtime.steer,
   code888.runtime.jobs,
   code888.runtime.subagent;
@@ -127,6 +128,8 @@ type
     procedure SetCheckpointHost(const AHost: ICheckpointHost);
     procedure SetProvider(const AProvider: TLLMProvider);
     procedure SetTools(const ATools: array of TToolSpec);
+    { E1：agent lane 准入门注入（nil=进程共享默认门；测试隔离用） }
+    procedure SetSchedGate(AGate: TSchedGate);
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
     function PrepareDecisionContext(const ASpec: TToolSpec;
@@ -600,6 +603,13 @@ procedure TRuntimeCluster.SetTools(const ATools: array of TToolSpec);
 begin
   if FCShared <> nil then
     FCShared.SetTools(ATools);
+end;
+
+{ E1：agent lane 准入门注入（FCTurnHost 为 TRuntimeTurnHost 实例，as 直转） }
+procedure TRuntimeCluster.SetSchedGate(AGate: TSchedGate);
+begin
+  if FCTurnHost <> nil then
+    (FCTurnHost as TRuntimeTurnHost).SetSchedGate(AGate);
 end;
 
 procedure TRuntimeCluster.SetPermissionContext(const ACtx: TPermissionContext);

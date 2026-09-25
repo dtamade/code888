@@ -270,12 +270,12 @@ function GetState: SessionSnapshot;
   （只读行，比 plan 更严；plan/todo/question 落笔与 plans/ 例外一律拒）。
 - 门测：`tests/runtime/test_plan.lpr` **+2**（分级拒写/分级只读行）。
 
-### 3.8 并发调度（D37 冻结，2026-09-25）
+### 3.8 并发调度（D37 冻结 + E1 执行接线，2026-09-25）
 
 > 方向草案见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
 > 本节为冻结语义：策略单元 `code888.runtime.sched`
-> （纯函数零 IO 零线程；全局准入 + 六通道上限 + 映射 + 排队/拒绝决策；
-> 执行接线为后继刀）。
+> （纯决策 + 有状态门；全局准入 + 六通道上限 + 映射 + 排队/拒绝/取消；
+> 前景 team 批 + 单 run_agent 已接线，后台 jobs 迁移为后继刀）。
 
 - **D37 默认**（`DefaultSchedLimits`，调用方可覆盖单字段调优）：
   全局 `16` 运行 / `64` 排队；agent 旗舰 lane `8/48`
@@ -291,9 +291,24 @@ function GetState: SessionSnapshot;
 - **`Capabilities.Parallel`** 保持为通道准入的输入信号之一，不单独决策全局并发。
 - **线程纪律**：agent 数只定队列深度，不定线程数；
   每个 agent 配一个 OS 线程为拒绝模型（50 即 50 线程起步）。
-- 门测：`tests/runtime/test_sched.lpr` **9 用例**
- （默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 + 通道排队/拒绝 +
-  全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排）。
+- **E1 有状态门**（`TSchedGate`）：mutex + condvar + 运行/排队/峰值计数；
+  `TryEnter` 非阻塞占位（粗 FIFO，有等待者不抢位）；
+  `Enter` 阻塞准入（<0 无限；取消/超时具名拒绝，无队列残留）；
+  `Leave` 归还运行位并广播；`Snapshot`/`SnapshotChannel` 观测峰值。
+  进程共享默认门（`SharedSchedGate`，D37 限额）：机器资源保护须全局，
+  per-runtime 门拦不住跨会话并发；测试用自建实例隔离。
+- **E1 前景接线**：team 批建池前整批占位（`FgN` 个 agent lane 运行位；
+  拒绝逐条具名落错 + hook，不走串行回落；超静态帽走既有串行回落）；
+  单 `run_agent` 占 1 位（turn 线程同步跑成员，不另起池但计全局）；
+  等待经 turn 取消令牌可打断；`Leave` 在 `finally` 归还。
+  注入链：`TRuntime.SetSchedGate` → `TRuntimeCluster.SetSchedGate` →
+  `TRuntimeTurnHost.SetSchedGate` → `ITeamHost.SchedGate`（调用期解引，
+  nil 回落共享门；桩返回 nil）。
+- 门测：`tests/runtime/test_sched.lpr` **15 用例**
+ （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
+  通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
+  E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
+  50 并发峰值 + 双 runtime 共享门）。
 
 ## 4. 与 Session 交界（D21）
 

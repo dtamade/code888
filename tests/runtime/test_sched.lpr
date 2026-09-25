@@ -1,16 +1,22 @@
 program test_sched;
 
 {**
- * D37 调度策略门测（runtime 模块，纯函数零线程）。
- * 全局准入 + 分资源通道：run/queue/reject 三路径 + 通道映射矩阵 +
- * 同路径串行门 + 全局门优先 + 拒绝具名 + 50 agent 排队。
+ * D37 调度策略门测（runtime 模块）+ E1 有状态门与执行接线。
+ * 纯决策：run/queue/reject 三路径 + 通道映射矩阵 + 同路径串行门 +
+ * 全局门优先 + 拒绝具名 + 50 agent 排队。
+ * 有状态门：TryEnter 占位/峰值 + Enter 排队唤醒 + 队列满拒绝 +
+ * 取消/超时 + 50 并发峰值 + 双 runtime 共享门。
  *}
 
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.sync,
+  nextpas.core.thread,
+  nextpas.core.thread.intf,
   code888.protocol,
   code888.runtime.sched;
 
@@ -149,6 +155,184 @@ begin
   CheckEqual(Int64(42), Int64(Queued), 'rest queue, no new threads');
 end;
 
+{ ── E1 有状态门 ─────────────────────────────────────────────────────────── }
+
+procedure TestGateTryEnter;
+var
+  G: TSchedGate;
+  R, Q, P: Integer;
+  Reason: string;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 1, Reason)), 'first run');
+    CheckEqual('', Reason, 'run no reason');
+    G.Snapshot(R, Q, P);
+    CheckEqual(Int64(1), Int64(R), 'running 1');
+    G.SnapshotChannel(scAgent, R, Q, P);
+    CheckEqual(Int64(1), Int64(R), 'agent running 1');
+    CheckEqual(Int64(1), Int64(P), 'agent peak 1');
+    G.Leave(scAgent, 1);
+    G.Snapshot(R, Q, P);
+    CheckEqual(Int64(0), Int64(R), 'running back 0');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestGateQueueWakes;
+var
+  G: TSchedGate;
+  Reason: string;
+  D: TSchedDecision;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    { 占满 agent 运行位 }
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 8, Reason)), 'fill 8');
+    { 第 9 个非阻塞只能排队 }
+    CheckEqual(Ord(sdQueue), Ord(G.TryEnter(scAgent, 1, Reason)), 'ninth queues');
+    { 阻塞 Enter 在 Leave 广播后拿到运行位 }
+    G.Leave(scAgent, 8);
+    D := G.Enter(scAgent, 1, 5000, nil, Reason);
+    CheckEqual(Ord(sdRun), Ord(D), 'queued woken to run');
+    CheckEqual('', Reason, 'woken no reason');
+    G.Leave(scAgent, 1);
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestGateQueueFullRejectsNamed;
+var
+  G: TSchedGate;
+  Reason: string;
+  L: TSchedLimits;
+begin
+  L := DefaultSchedLimits;
+  L.AgentCaps.MaxQueued := 0;
+  G := TSchedGate.Create(L);
+  try
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 8, Reason)), 'fill 8');
+    CheckEqual(Ord(sdReject), Ord(G.TryEnter(scAgent, 1, Reason)), 'queue 0 reject');
+    CheckTrue(Pos('agent', Reason) > 0, 'reject names agent lane');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestGateCancelAndTimeout;
+var
+  G: TSchedGate;
+  Reason: string;
+  D: TSchedDecision;
+  Src: ICancellationSource;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 8, Reason)), 'fill 8');
+    Src := CancellationSource();
+    Src.Cancel;
+    D := G.Enter(scAgent, 1, -1, Src.Token, Reason);
+    CheckEqual(Ord(sdReject), Ord(D), 'cancelled rejects');
+    CheckTrue(Pos('cancelled', Reason) > 0, 'cancel named');
+    D := G.Enter(scAgent, 1, 60, nil, Reason);
+    CheckEqual(Ord(sdReject), Ord(D), 'timeout rejects');
+    CheckTrue(Pos('timeout', Reason) > 0, 'timeout named');
+    G.Leave(scAgent, 8);
+  finally
+    G.Free;
+  end;
+end;
+
+type
+  PGateBurstCtx = ^TGateBurstCtx;
+  TGateBurstCtx = record
+    Gate: TSchedGate;
+    Peak: Integer;
+    Mu: INativeMutex;
+  end;
+
+procedure GateBurstProc(AData: Pointer);
+var
+  C: PGateBurstCtx;
+  Reason: string;
+  R, Q, P: Integer;
+begin
+  C := PGateBurstCtx(AData);
+  if C^.Gate.Enter(scAgent, 1, 30000, nil, Reason) = sdRun then
+  begin
+    try
+      C^.Gate.Snapshot(R, Q, P);
+      C^.Mu.Acquire;
+      try
+        if P > C^.Peak then
+          C^.Peak := P;
+      finally
+        C^.Mu.Release;
+      end;
+    finally
+      C^.Gate.Leave(scAgent, 1);
+    end;
+  end;
+end;
+
+procedure TestGateFiftyConcurrentPeak;
+var
+  G: TSchedGate;
+  Pool: IThreadPool;
+  Ctx: TGateBurstCtx;
+  I: Integer;
+  R, Q, P: Integer;
+begin
+  { 50 线程抢 agent lane：门把同时运行压到 8，排队者不占执行位。
+    线程只是测试驱动，生产侧排队者建池前等待，线程数不随 agent 涨。 }
+  G := TSchedGate.Create(DefaultSchedLimits);
+  Pool := ThreadPool(50);
+  Ctx.Gate := G;
+  Ctx.Peak := 0;
+  Ctx.Mu := Mutex;
+  try
+    for I := 1 to 50 do
+      Pool.SubmitDirect(@Ctx, @GateBurstProc);
+    Pool.WaitAll;
+    Pool.Shutdown;
+    Pool := nil;
+    G.SnapshotChannel(scAgent, R, Q, P);
+    CheckEqual(Int64(0), Int64(R), 'drained running');
+    CheckEqual(Int64(0), Int64(Q), 'drained queued');
+    CheckTrue(P <= 8, 'peak within agent cap');
+    CheckTrue(Ctx.Peak <= 8, 'observed peak within cap');
+  finally
+    Ctx.Mu := nil;
+    G.Free;
+  end;
+end;
+
+procedure TestGateSharedAcrossRuntimes;
+var
+  G: TSchedGate;
+  R, Q, P: Integer;
+  Reason: string;
+begin
+  { 两 runtime 共用一门：前台各占 8 即 agent 通道满（8/8），第 17 个排队。
+    全局 16 留给跨通道组合；进程共享默认门拦跨会话并发，
+    per-runtime 门拦不住。 }
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 8, Reason)), 'rt1 eight');
+    CheckEqual(Ord(sdQueue), Ord(G.TryEnter(scAgent, 8, Reason)), 'rt2 queues on lane');
+    G.Snapshot(R, Q, P);
+    CheckEqual(Int64(8), Int64(R), 'global 8 across runtimes');
+    G.SnapshotChannel(scAgent, R, Q, P);
+    CheckEqual(Int64(8), Int64(R), 'agent lane full');
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scFile, 1, Reason)), 'file still runs');
+    G.Leave(scAgent, 8);
+  finally
+    G.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('sched');
   T.Test('defaults frozen', @TestDefaults);
@@ -160,6 +344,12 @@ begin
   T.Test('global dominates', @TestGlobalDominates);
   T.Test('same path serial', @TestSamePathSerial);
   T.Test('fifty agents queue', @TestFiftyAgentsQueueNotThreads);
+  T.Test('gate tryenter peak', @TestGateTryEnter);
+  T.Test('gate queue wakes', @TestGateQueueWakes);
+  T.Test('gate queue full rejects', @TestGateQueueFullRejectsNamed);
+  T.Test('gate cancel timeout', @TestGateCancelAndTimeout);
+  T.Test('gate fifty peak', @TestGateFiftyConcurrentPeak);
+  T.Test('gate shared runtimes', @TestGateSharedAcrossRuntimes);
   if not T.Run then
     Halt(1);
 end.

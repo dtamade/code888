@@ -201,6 +201,12 @@
 | TC-SCHED-007 global dominates | 全局满时文件通道排队；全局队列满拒绝，原因具名 global |
 | TC-SCHED-008 same path serial | 同路径忙排队；全局队列满拒绝 |
 | TC-SCHED-009 fifty agents queue | 50 agent 进 8 跑 42 排，零拒绝（线程数不随 agent 涨） |
+| TC-SCHED-010 gate tryenter peak | TryEnter 占位 + 峰值 + Leave 归还 |
+| TC-SCHED-011 gate queue wakes | 占满后排队，Leave 广播唤醒到运行 |
+| TC-SCHED-012 gate queue full rejects | 队列 0 帽拒绝，原因具名通道 |
+| TC-SCHED-013 gate cancel timeout | 已取消/60ms 超时具名拒绝 |
+| TC-SCHED-014 gate fifty peak | 50 并发峰值 ≤ agent 帽，排空零残留 |
+| TC-SCHED-015 gate shared runtimes | 双 runtime 共门：lane 满排队，文件通道仍可运行 |
 
 ---
 
@@ -310,8 +316,8 @@
 | 错误处理 | TC-ERR | 4 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| 调度策略 | TC-SCHED | 9 | P0 |
-| **合计** | — | **46** | — |
+| 调度策略 | TC-SCHED | 15 | P0 |
+| **合计** | — | **52** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -333,6 +339,7 @@
 | **D18** 不直连 http；只经 TLLMProvider | **TC-DEP-003**（禁 core.http） |
 | CONTRACT §6 M8 S14 有界重试 | TC-ERR-005..010（phase1） |
 | CONTRACT §3.8 D37 调度策略 | TC-SCHED-001..009（test_sched：默认/映射/放行/agent 通道/通道/全局/同路径/50 agent） |
+| CONTRACT §3.8 E1 门与接线 | TC-SCHED-010..015（test_sched：占位峰值/排队唤醒/队列满具名/取消超时/50 并发峰值/共享门） |
 
 ### M8 S14 重试门测（tests/phase1，独立注册）
 
