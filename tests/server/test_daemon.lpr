@@ -808,19 +808,24 @@ begin
     CheckFalse(CrashDumpWrite('', 'x', 't'), 'empty base fail-closed');
   finally
     try
-      RunIn('/usr/bin/rm', ['-rf', Base], '/tmp');
+      RunIn('/usr/bin/rm', ['-rf', Base], GetTempDir);
     except
     end;
   end;
 end;
 
 procedure TestK66DumpTraversal;
+var
+  LBase: string;
 begin
-  CheckEqual('', CrashDumpPath('/tmp/b', '../evil'), 'dotdot refused');
-  CheckEqual('', CrashDumpPath('/tmp/b', 'a/b'), 'slash refused');
+  { 纯词法拒绝面：base 取 TMPDIR 下真实可写锚（共享 /tmp 满时仍可跑），
+    断言只看返回值形状，不依赖 base 是否真实存在。 }
+  LBase := PathJoin2(TestTmpRoot('k66'), 'b');
+  CheckEqual('', CrashDumpPath(LBase, '../evil'), 'dotdot refused');
+  CheckEqual('', CrashDumpPath(LBase, 'a/b'), 'slash refused');
   CheckEqual('', CrashDumpPath('', 'x'), 'empty base refused');
-  CheckEqual('', CrashDumpPath('/tmp/b', ''), 'empty id refused');
-  CheckFalse(CrashDumpWrite('/tmp/b', '../evil', 't'), 'traversal no write');
+  CheckEqual('', CrashDumpPath(LBase, ''), 'empty id refused');
+  CheckFalse(CrashDumpWrite(LBase, '../evil', 't'), 'traversal no write');
 end;
 
 procedure TestK66Snapshot;

@@ -100,7 +100,7 @@ begin
   S.State := 'idle';
   CheckEqual('[idle]', TuiStatusLine(S), 'minimal status');
   S.SessionId := 's1';
-  S.Root := '/tmp/r';
+  S.Root := 'r';
   S.TokensUsed := 12;
   S.TokensLimit := 100;
   CheckTrue(Pos('session=s1', TuiStatusLine(S)) > 0, 'session shown');
@@ -195,11 +195,11 @@ begin
   S := Default(TTuiStatusInfo);
   S.State := 'idle';
   S.SessionId := 's1';
-  S.Root := '/tmp/r';
+  S.Root := 'r';
   S.TokensUsed := 12;
   S.TokensLimit := 100;
   CheckEqual('[idle]', TuiStatusLineItems(S, [slState]), 'only state');
-  CheckEqual('root=/tmp/r session=s1',
+  CheckEqual('root=r session=s1',
     TuiStatusLineItems(S, [slCwd, slSession]), 'order respected');
   CheckTrue(Pos('ws=', TuiStatusLineItems(S, [slWs])) = 0, 'empty ws skipped');
   CheckTrue(TuiStatusLineItems(S, [slBudget]) = 'budget=12/100',

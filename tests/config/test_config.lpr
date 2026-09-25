@@ -15,6 +15,13 @@ var
   T: TTestSuite;
   GReloadCount: Integer;
 
+
+{ 配置夹具根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+function CfgBase: string;
+begin
+  Result := PathJoinN([GetTempDir, 'code888-cfg']);
+end;
+
 procedure OnChangeCb(ASender: TObject);
 begin
   Inc(GReloadCount);
@@ -26,7 +33,7 @@ var
   P: string;
   C: TConfig;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'cfg1.toml']);
+  P := PathJoinN([CfgBase(), 'cfg1.toml']);
   MkdirAll(PathDir(P), PermDirDefault);
   WriteFileText(P,
     'title = "code888"' + #10 +
@@ -59,7 +66,7 @@ var
   C: TConfig;
   P: string;
 begin
-  P := '/tmp/code888-cfg-no-such-dir/does-not-exist.toml';
+  P := PathJoinN([GetTempDir, 'code888-cfg-no-such-dir', 'does-not-exist.toml']);
   Raised := False;
   try
     C := TConfig.Create(P);
@@ -70,7 +77,7 @@ begin
   end;
   CheckTrue(Raised, 'missing file raises EConfigError');
 
-  P := PathJoinN(['/tmp/code888-cfg', 'bad.toml']);
+  P := PathJoinN([CfgBase(), 'bad.toml']);
   WriteFileText(P, 'key = [unclosed' + #10, PermDefault);
   Raised := False;
   try
@@ -91,7 +98,7 @@ var
   I: Integer;
   Reloaded: Boolean;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'watch.toml']);
+  P := PathJoinN([CfgBase(), 'watch.toml']);
   MkdirAll(PathDir(P), PermDirDefault);
   WriteFileText(P,
     '[agent]' + #10 +
@@ -135,7 +142,7 @@ var
   I: Integer;
   Reloaded: Boolean;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'watch2.toml']);
+  P := PathJoinN([CfgBase(), 'watch2.toml']);
   MkdirAll(PathDir(P), PermDirDefault);
   WriteFileText(P,
     '[agent]' + #10 +
@@ -170,8 +177,8 @@ var
   Base, Over: string;
   C: TConfig;
 begin
-  Base := PathJoinN(['/tmp/code888-cfg', 'lay_base.toml']);
-  Over := PathJoinN(['/tmp/code888-cfg', 'lay_over.toml']);
+  Base := PathJoinN([CfgBase(), 'lay_base.toml']);
+  Over := PathJoinN([CfgBase(), 'lay_over.toml']);
   MkdirAll(PathDir(Base), PermDirDefault);
   WriteFileText(Base,
     'a = 1' + #10 +
@@ -193,9 +200,9 @@ var
   L1, L2, L3: string;
   C: TConfig;
 begin
-  L1 := PathJoinN(['/tmp/code888-cfg', 'lay1.toml']);
-  L2 := PathJoinN(['/tmp/code888-cfg', 'lay2.toml']);
-  L3 := PathJoinN(['/tmp/code888-cfg', 'lay3.toml']);
+  L1 := PathJoinN([CfgBase(), 'lay1.toml']);
+  L2 := PathJoinN([CfgBase(), 'lay2.toml']);
+  L3 := PathJoinN([CfgBase(), 'lay3.toml']);
   WriteFileText(L1, 'x = 1' + #10 + 'y = 1' + #10 + 'z = 1' + #10, PermDefault);
   WriteFileText(L2, 'y = 2' + #10, PermDefault);
   WriteFileText(L3, 'z = 3' + #10, PermDefault);
@@ -216,11 +223,11 @@ var
   Raised: Boolean;
   C: TConfig;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'lay_ok.toml']);
+  P := PathJoinN([CfgBase(), 'lay_ok.toml']);
   WriteFileText(P, 'a = 1' + #10, PermDefault);
   Raised := False;
   try
-    C := TConfig.Create([P, '/tmp/code888-cfg/no-such-layer.toml']);
+    C := TConfig.Create([P, PathJoinN([CfgBase(), 'no-such-layer.toml'])]);
     C.Free;
   except
     on E: EConfigError do
@@ -237,8 +244,8 @@ var
   I: Integer;
   Reloaded: Boolean;
 begin
-  Base := PathJoinN(['/tmp/code888-cfg', 'layw_base.toml']);
-  Over := PathJoinN(['/tmp/code888-cfg', 'layw_over.toml']);
+  Base := PathJoinN([CfgBase(), 'layw_base.toml']);
+  Over := PathJoinN([CfgBase(), 'layw_over.toml']);
   MkdirAll(PathDir(Base), PermDirDefault);
   WriteFileText(Base, 'b = 2' + #10, PermDefault);
   WriteFileText(Over, 'a = 1' + #10, PermDefault);
@@ -279,8 +286,8 @@ var
   I: Integer;
   Reloaded: Boolean;
 begin
-  Base := PathJoinN(['/tmp/code888-cfg', 'layb_base.toml']);
-  Over := PathJoinN(['/tmp/code888-cfg', 'layb_over.toml']);
+  Base := PathJoinN([CfgBase(), 'layb_base.toml']);
+  Over := PathJoinN([CfgBase(), 'layb_over.toml']);
   MkdirAll(PathDir(Base), PermDirDefault);
   WriteFileText(Base, 'a = 1' + #10 + 'b = 2' + #10, PermDefault);
   WriteFileText(Over, 'a = 9' + #10, PermDefault);
@@ -342,23 +349,23 @@ var
   A, B: string;
   Found: TStringArray;
 begin
-  A := PathJoinN(['/tmp/code888-cfg', 'disc_a.toml']);
-  B := PathJoinN(['/tmp/code888-cfg', 'disc_b.toml']);
+  A := PathJoinN([CfgBase(), 'disc_a.toml']);
+  B := PathJoinN([CfgBase(), 'disc_b.toml']);
   MkdirAll(PathDir(A), PermDirDefault);
   WriteFileText(A, 'a = 1' + #10, PermDefault);
   WriteFileText(B, 'b = 2' + #10, PermDefault);
 
-  Found := DiscoverConfigLayers([A, '/tmp/code888-cfg/no-such.toml', B]);
+  Found := DiscoverConfigLayers([A, PathJoinN([CfgBase(), 'no-such.toml']), B]);
   CheckEqual(2, Length(Found), 'missing skipped');
   CheckEqual(A, Found[0], 'order preserved');
   CheckEqual(B, Found[1], 'later candidate kept');
 
-  Found := DiscoverConfigLayers(['/tmp/code888-cfg/none-1.toml', '/tmp/code888-cfg/none-2.toml']);
+  Found := DiscoverConfigLayers([PathJoinN([CfgBase(), 'none-1.toml']), PathJoinN([CfgBase(), 'none-2.toml'])]);
   CheckEqual(0, Length(Found), 'none found');
 
   { 坏文件仍列出（加载时失败，不在发现层拒绝） }
-  WriteFileText(PathJoinN(['/tmp/code888-cfg', 'disc_bad.toml']), 'k = [unclosed' + #10, PermDefault);
-  Found := DiscoverConfigLayers([PathJoinN(['/tmp/code888-cfg', 'disc_bad.toml'])]);
+  WriteFileText(PathJoinN([CfgBase(), 'disc_bad.toml']), 'k = [unclosed' + #10, PermDefault);
+  Found := DiscoverConfigLayers([PathJoinN([CfgBase(), 'disc_bad.toml'])]);
   CheckEqual(1, Length(Found), 'bad file still listed');
 end;
 
@@ -397,7 +404,7 @@ var
   C: TConfig;
   Err: TStringArray;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'schema_ok.toml']);
+  P := PathJoinN([CfgBase(), 'schema_ok.toml']);
   WriteFileText(P,
     'agent.max_rounds = 5' + #10 +
     'agent.verbose = true' + #10 +
@@ -418,7 +425,7 @@ var
   C: TConfig;
   Err: TStringArray;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'schema_type.toml']);
+  P := PathJoinN([CfgBase(), 'schema_type.toml']);
   WriteFileText(P, 'agent.max_rounds = "abc"' + #10 +
     'compaction.max_tokens = 100' + #10, PermDefault);
   C := TConfig.Create(P);
@@ -438,7 +445,7 @@ var
   C: TConfig;
   Err: TStringArray;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'schema_range.toml']);
+  P := PathJoinN([CfgBase(), 'schema_range.toml']);
   WriteFileText(P, 'agent.max_rounds = -5' + #10 +
     'compaction.max_tokens = 100' + #10, PermDefault);
   C := TConfig.Create(P);
@@ -457,7 +464,7 @@ var
   C: TConfig;
   Err: TStringArray;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'schema_enum.toml']);
+  P := PathJoinN([CfgBase(), 'schema_enum.toml']);
   WriteFileText(P, 'log.level = "TALKATIVE"' + #10 +
     'compaction.max_tokens = 100' + #10, PermDefault);
   C := TConfig.Create(P);
@@ -476,7 +483,7 @@ var
   C: TConfig;
   Err: TStringArray;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'schema_req.toml']);
+  P := PathJoinN([CfgBase(), 'schema_req.toml']);
   WriteFileText(P, 'agent.max_rounds = 5' + #10, PermDefault);
   C := TConfig.Create(P);
   try
@@ -494,7 +501,7 @@ var
   C: TConfig;
   Err: TStringArray;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'schema_missing.toml']);
+  P := PathJoinN([CfgBase(), 'schema_missing.toml']);
   WriteFileText(P, 'compaction.max_tokens = 10' + #10, PermDefault);
   C := TConfig.Create(P);
   try
@@ -511,7 +518,7 @@ var
   C: TConfig;
   Err: TStringArray;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'schema_strict.toml']);
+  P := PathJoinN([CfgBase(), 'schema_strict.toml']);
   WriteFileText(P,
     'compaction.max_tokens = 10' + #10 +
     'typo_key = "oops"' + #10, PermDefault);
@@ -530,7 +537,7 @@ var
   P: string;
   C: TConfig;
 begin
-  P := PathJoinN(['/tmp/code888-cfg', 'schema_default.toml']);
+  P := PathJoinN([CfgBase(), 'schema_default.toml']);
   WriteFileText(P, 'compaction.max_tokens = 10' + #10, PermDefault);
   C := TConfig.Create(P);
   try
@@ -557,7 +564,7 @@ var
 begin
   UnsetEnv(KEnvRound);
   SetEnv(KEnvRound, '10');
-  P := PathJoinN(['/tmp/code888-cfg', 'env_over.toml']);
+  P := PathJoinN([CfgBase(), 'env_over.toml']);
   WriteFileText(P,
     '[agent]' + #10 +
     'max_rounds = 3' + #10, PermDefault);
@@ -583,7 +590,7 @@ var
   C: TConfig;
 begin
   UnsetEnv(KEnvRound);
-  P := PathJoinN(['/tmp/code888-cfg', 'env_fb.toml']);
+  P := PathJoinN([CfgBase(), 'env_fb.toml']);
   WriteFileText(P,
     '[agent]' + #10 +
     'max_rounds = 3' + #10, PermDefault);
@@ -612,7 +619,7 @@ begin
   UnsetEnv(KEnvVerbose);
   SetEnv(KEnvBudget, '5000');
   SetEnv(KEnvVerbose, 'true');
-  P := PathJoinN(['/tmp/code888-cfg', 'env_type.toml']);
+  P := PathJoinN([CfgBase(), 'env_type.toml']);
   WriteFileText(P, 'x = 1' + #10, PermDefault);
   try
     C := TConfig.Create(P);
@@ -642,7 +649,7 @@ begin
   SetEnv(KEnvAlone, 'x');
   SetEnv('OTHER_CONFIG_Y', '1');
   SetEnv('COD888_MISSPELLED', '1');
-  P := PathJoinN(['/tmp/code888-cfg', 'env_ign.toml']);
+  P := PathJoinN([CfgBase(), 'env_ign.toml']);
   WriteFileText(P, 'y = 2' + #10, PermDefault);
   try
     C := TConfig.Create(P);
@@ -671,8 +678,8 @@ var
   C: TConfig;
 begin
   UnsetEnv(KEnvRound);
-  L1 := PathJoinN(['/tmp/code888-cfg', 'orig1.toml']);
-  L2 := PathJoinN(['/tmp/code888-cfg', 'orig2.toml']);
+  L1 := PathJoinN([CfgBase(), 'orig1.toml']);
+  L2 := PathJoinN([CfgBase(), 'orig2.toml']);
   WriteFileText(L1,
     'a = 1' + #10 +
     'b = 2' + #10, PermDefault);
@@ -698,7 +705,7 @@ var
 begin
   UnsetEnv(KEnvRound);
   SetEnv(KEnvRound, '10');
-  P := PathJoinN(['/tmp/code888-cfg', 'origin_reload.toml']);
+  P := PathJoinN([CfgBase(), 'origin_reload.toml']);
   WriteFileText(P,
     '[agent]' + #10 +
     'max_rounds = 3' + #10 +

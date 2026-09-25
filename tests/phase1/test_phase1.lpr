@@ -189,8 +189,8 @@ var
   Path: string;
 begin
   Home := PathJoin2(GetTempDir, 'code888-test-home-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
-  WKey := EncodeWorkspaceKey('/tmp/ws-demo');
-  Sess := TSession.Create('s-persist', '/tmp/ws-demo');
+  WKey := EncodeWorkspaceKey(PathJoin2(GetTempDir, 'code888-ws-demo'));
+  Sess := TSession.Create('s-persist', PathJoin2(GetTempDir, 'code888-ws-demo'));
   try
     Sess.EnablePersist(Home, WKey);
     Path := Sess.PersistDir;
@@ -208,7 +208,7 @@ begin
   end;
 
   { 新 session 同目录 Load }
-  Sess2 := TSession.Create('s-persist', '/tmp/ws-demo');
+  Sess2 := TSession.Create('s-persist', PathJoin2(GetTempDir, 'code888-ws-demo'));
   try
     Sess2.EnablePersist(Home, WKey);
     { 清空内存轨后从盘加载 }
@@ -227,6 +227,19 @@ begin
   end;
 end;
 
+
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。
+  CfgBase 锚定配置夹具目录；TmpRoot 锚定各用例隔离目录。 }
+function CfgBase: string;
+begin
+  Result := PathJoinN([GetTempDir, 'code888-cfg']);
+end;
+
+function TmpRoot(const AName: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+end;
+
 procedure TestCliExits;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['version'])), 'version -> 0');
@@ -242,13 +255,13 @@ begin
     case 尾部 Result := 1 兜底曾覆盖 schema/daemon 的 Result := 0） }
   CheckEqual(Int64(0), Int64(RunCli(['server', 'schema'])), 'server schema -> 0');
   CheckEqual(Int64(0), Int64(RunCli(['server', 'schema', '--out',
-    '/tmp/code888-schema-test.json'])), 'server schema --out -> 0');
+    PathJoin2(GetTempDir, 'code888-schema-test.json')])), 'server schema --out -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--bad'])), 'server schema unknown option -> 1');
   { B163 red: duplicate / explicit-empty --out must be strict usage errors
     (B161/B162 precedent); last-wins / empty-as-stdout silently is the bug }
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--out',
-    '/tmp/code888-schema-dup1.json', '--out',
-    '/tmp/code888-schema-dup2.json'])), 'server schema dup --out -> 1');
+    PathJoin2(GetTempDir, 'code888-schema-dup1.json'), '--out',
+    PathJoin2(GetTempDir, 'code888-schema-dup2.json')])), 'server schema dup --out -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--out', ''])),
     'server schema empty --out -> 1');
   { B165 red: unwritable --out must fail closed with a clean error exit,
@@ -261,8 +274,8 @@ end;
 procedure TestCliConfigFlag;var
   Good, Bad: string;
 begin
-  Good := '/tmp/code888-cfg/cli_good.toml';
-  Bad := '/tmp/code888-cfg/cli_bad.toml';
+  Good := PathJoinN([CfgBase(), 'cli_good.toml']);
+  Bad := PathJoinN([CfgBase(), 'cli_bad.toml']);
   MkdirAll(PathDir(Good), PermDirDefault);
   WriteFileText(Good,
     '[agent]' + #10 +
@@ -282,9 +295,9 @@ procedure TestCliFetchConfigKeys;
 var
   Good, BadRange, BadNeg: string;
 begin
-  Good := '/tmp/code888-cfg/cli_fetch_good.toml';
-  BadRange := '/tmp/code888-cfg/cli_fetch_range.toml';
-  BadNeg := '/tmp/code888-cfg/cli_fetch_neg.toml';
+  Good := PathJoinN([CfgBase(), 'cli_fetch_good.toml']);
+  BadRange := PathJoinN([CfgBase(), 'cli_fetch_range.toml']);
+  BadNeg := PathJoinN([CfgBase(), 'cli_fetch_neg.toml']);
   MkdirAll(PathDir(Good), PermDirDefault);
   WriteFileText(Good,
     '[tools]' + #10 +
@@ -328,7 +341,7 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['completion', 'bash', '--format', 'json'])), 'completion format -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--format', 'json'])), 'schema format -> 1');
   { 会话旗标族同门（隔离 HOME 零残留；-s 新建会话路径） }
-  FmtHome := PathJoinN(['/tmp/code888-cfg', 'fmt-' + IntToStr(GetTickCount64 mod 1000000)]);
+  FmtHome := PathJoinN([CfgBase(), 'fmt-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(FmtHome, PermDirDefault);
   FmtNameAnsi := 'CODE888_HOME';
   FmtHomeAnsi := AnsiString(FmtHome);
@@ -372,7 +385,7 @@ var
   ToolHome: string;
   ToolNameAnsi, ToolHomeAnsi: AnsiString;
 begin
-  ToolHome := PathJoinN(['/tmp/code888-cfg', 'tool-' + IntToStr(GetTickCount64 mod 1000000)]);
+  ToolHome := PathJoinN([CfgBase(), 'tool-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(ToolHome, PermDirDefault);
   ToolNameAnsi := 'CODE888_HOME';
   ToolHomeAnsi := AnsiString(ToolHome);
@@ -415,7 +428,7 @@ begin
   CheckTrue(C.Profile = ppReadOnly, 'profile read-only');
 
   { config 白名单键带出 }
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'perm-ctx.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'perm-ctx.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[tools]' + #10 +
@@ -449,7 +462,7 @@ begin
   CheckEqual(Int64(0), Int64(Length(C.NetAllowlist)), 'net empty (nil config)');
 
   { config 白名单键带出（与 BuildAnalyzePermissionContext 同一来源） }
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'default-ctx.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'default-ctx.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[tools]' + #10 +
@@ -475,7 +488,7 @@ begin
   CheckTrue(PermissionProfileFromConfig(nil) = ppUnspecified,
     'nil config unspecified');
 
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'profile-from-config.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'profile-from-config.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[permission]' + #10 +
@@ -498,7 +511,7 @@ var
   CfgPath: string;
   procedure LoadProfile(const AValue: string);
   begin
-    CfgPath := PathJoinN(['/tmp/code888-cfg', 'trusted-warn.toml']);
+    CfgPath := PathJoinN([CfgBase(), 'trusted-warn.toml']);
     WriteFileText(CfgPath,
       '[permission]' + #10 +
       'profile = "' + AValue + '"' + #10, PermDefault);
@@ -813,8 +826,8 @@ procedure TestSmallProviderAssembly;
 var
   GoodSmall, BadSmall: string;
 begin
-  GoodSmall := '/tmp/code888-cfg/cli_small_good.toml';
-  BadSmall := '/tmp/code888-cfg/cli_small_bad.toml';
+  GoodSmall := PathJoinN([CfgBase(), 'cli_small_good.toml']);
+  BadSmall := PathJoinN([CfgBase(), 'cli_small_bad.toml']);
   MkdirAll(PathDir(GoodSmall), PermDirDefault);
   WriteFileText(GoodSmall,
     '[model]' + #10 +
@@ -1189,8 +1202,8 @@ begin
   CheckTrue(ParseServerDaemonOptions(['--addr', '0.0.0.0', '--port', '8080'],
     AAddr, APort, AUds, AErr) and (AAddr = '0.0.0.0') and (APort = 8080),
     'explicit addr+port pass through');
-  CheckTrue(ParseServerDaemonOptions(['--uds', '/tmp/x.sock'],
-    AAddr, APort, AUds, AErr) and (AUds = '/tmp/x.sock'), 'uds passes through');
+  CheckTrue(ParseServerDaemonOptions(['--uds', PathJoin2(GetTempDir, 'x.sock')],
+    AAddr, APort, AUds, AErr) and (AUds = PathJoin2(GetTempDir, 'x.sock')), 'uds passes through');
   CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--port', '9090'],
     AAddr, APort, AUds, AErr), 'dup --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--addr', 'a', '--addr', 'b'],
@@ -1224,9 +1237,9 @@ begin
     AAddr, APort, AUds, AErr), 'unknown option rejected');
   { B167 red: --uds with --addr/--port leaves addr/port silently dead
     (UDS branch wins); contradictory combo must be a usage error }
-  CheckFalse(ParseServerDaemonOptions(['--uds', '/tmp/a.sock', '--addr', '0.0.0.0'],
+  CheckFalse(ParseServerDaemonOptions(['--uds', PathJoin2(GetTempDir, 'a.sock'), '--addr', '0.0.0.0'],
     AAddr, APort, AUds, AErr), 'uds+addr rejected');
-  CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--uds', '/tmp/a.sock'],
+  CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--uds', PathJoin2(GetTempDir, 'a.sock')],
     AAddr, APort, AUds, AErr), 'uds+port rejected');
 end;
 
@@ -1247,7 +1260,7 @@ var
   Home: string;
   NameAnsi, HomeAnsi: AnsiString;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'home-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   WriteFileText(PathJoinN([Home, 'config.toml']),
     '[agent]' + #10 +
@@ -1279,7 +1292,7 @@ var
   Dir: string;
   NameAnsi, BlockerAnsi: AnsiString;
 begin
-  Dir := PathJoinN(['/tmp/code888-cfg', 'blkd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Dir := PathJoinN([CfgBase(), 'blkd-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Dir, PermDirDefault);
   WriteFileText(PathJoinN([Dir, 'blocker']), 'not a dir' + #10, PermDefault);
   NameAnsi := 'CODE888_HOME';
@@ -1339,7 +1352,7 @@ var
     end;
   end;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'anlmid-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'anlmid-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1370,7 +1383,7 @@ var
   Home: string;
   NameAnsi, HomeAnsi: AnsiString;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'mrd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'mrd-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -1411,7 +1424,7 @@ var
   Home: string;
   NameAnsi, HomeAnsi: AnsiString;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'sl-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'sl-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -1454,7 +1467,7 @@ var
   Home: string;
   NameAnsi, HomeAnsi: AnsiString;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'cb-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'cb-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -1499,7 +1512,7 @@ var
   Sess: TSession;
   Msg: TMessage;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'olm-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'olm-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1539,7 +1552,7 @@ var
   N1: Integer;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'sfa-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'sfa-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1593,7 +1606,7 @@ begin
     end;
   end;
   { 空仓 -c → 1（FindRecent 无命中，对齐 ccContinue 口径） }
-  Home := PathJoinN(['/tmp/code888-cfg', 'sfae-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'sfae-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
@@ -1642,7 +1655,7 @@ var
   Msg: TMessage;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'aff-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'aff-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1652,7 +1665,7 @@ begin
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--out', 'f'])), '--out -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--addr', '127.0.0.1'])), '--addr -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--port', '1234'])), '--port -> 1');
-    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--uds', '/tmp/x.sock'])), '--uds -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--uds', PathJoin2(GetTempDir, 'x.sock')])), '--uds -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--ref', 'main'])), '--ref -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--materializer', 'copy'])), '--materializer -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--mode', 'patch'])), '--mode -> 1');
@@ -1705,7 +1718,7 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider', ''])), 'explicit empty -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['doctor', '--provider', 'fake'])), 'scope -> 1');
   { 会话腿：隔离 HOME；显式 fake ≡ 缺省跑 turn 且 prompt 干净 }
-  Home := PathJoinN(['/tmp/code888-cfg', 'prov-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'prov-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1744,7 +1757,7 @@ var
   Sess: TSession;
   Msg: TMessage;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'provd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'provd-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1869,7 +1882,7 @@ var
   Sess: TSession;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'ahlp-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'ahlp-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1916,7 +1929,7 @@ var
   Sess: TSession;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'aver-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'aver-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1964,7 +1977,7 @@ var
   Msg: TMessage;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'aep-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'aep-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -2008,7 +2021,7 @@ var
   NameAnsi, HomeAnsi: AnsiString;
   Sess: TSession;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'anl-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'anl-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -2042,7 +2055,7 @@ var
   NameAnsi, HomeAnsi: AnsiString;
   Sess: TSession;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'k7-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'k7-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -2098,7 +2111,7 @@ begin
       Sess.Free;
     end;
     { 无记录会话 + 显式身份 → 0（独立 home 建首个显式身份） }
-    Home2 := PathJoinN(['/tmp/code888-cfg', 'k7b-' + IntToStr(GetTickCount64 mod 1000000)]);
+    Home2 := PathJoinN([CfgBase(), 'k7b-' + IntToStr(GetTickCount64 mod 1000000)]);
     MkdirAll(Home2, PermDirDefault);
     HomeAnsi := AnsiString(Home2);
     platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
@@ -2191,18 +2204,19 @@ var
   C: TConfig;
   R: TStringArray;
 begin
-  P := '/tmp/code888-cfg/roots.toml';
+  P := PathJoinN([CfgBase(), 'roots.toml']);
   MkdirAll(PathDir(P), PermDirDefault);
   WriteFileText(P,
     '[session]' + #10 +
-    'project_roots = ["/tmp/k99-e2e-lab/main", "/tmp/k99-e2e-lab/wt"]' + #10,
+    'project_roots = ["' + PathJoin2(GetTempDir, 'code888-k99-lab/main') +
+    '", "' + PathJoin2(GetTempDir, 'code888-k99-lab/wt') + '"]' + #10,
     PermDefault);
   C := TConfig.Create(P);
   try
     R := ResolveProjectRoots(C);
     CheckEqual(2, Length(R), 'two roots');
-    CheckEqual('/tmp/k99-e2e-lab/main', R[0], 'root0');
-    CheckEqual('/tmp/k99-e2e-lab/wt', R[1], 'root1');
+    CheckEqual(PathJoin2(GetTempDir, 'code888-k99-lab/main'), R[0], 'root0');
+    CheckEqual(PathJoin2(GetTempDir, 'code888-k99-lab/wt'), R[1], 'root1');
   finally
     C.Free;
   end;
@@ -2961,7 +2975,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s3-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s3') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'hello.txt']);
   WriteFileText(FilePath, 'hello from tool', PermDefault);
@@ -3255,7 +3269,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-subcancel-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('subcancel') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-subcancel-home-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/subcancel');
@@ -3338,7 +3352,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s32-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s32') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s32-home-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s32');
@@ -3586,7 +3600,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-b85-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('b85') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-b85-home-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/b85');
@@ -3670,7 +3684,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-b86-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('b86') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-b86-home-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/b86');
@@ -3756,7 +3770,7 @@ procedure TestRuntimeSubagentConfirmLadder;
     CheckTrue(RegisterPhase3Tools, 'register phase 3: ' + ATag);
     Specs := ListToolSpecs;
 
-    TmpDir := '/tmp/code888-b87-' + ATag + '-' + IntToStr(GetTickCount64);
+    TmpDir := TmpRoot('b87') + ATag + '-' + IntToStr(GetTickCount64);
     MkdirAll(TmpDir, PermDirDefault);
     Home := PathJoinN([GetTempDir, 'code888-b87-home-' + ATag + '-' +
       IntToStr(GetTickCount64 mod 1000000)]);
@@ -3845,7 +3859,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s3-deny-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s3_deny') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
 
   Home := PathJoinN([GetTempDir, 'code888-s3-deny-' + IntToStr(GetTickCount64 mod 1000000)]);
@@ -3963,7 +3977,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s10-apr-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s10_apr') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s10-apr-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s10');
@@ -4068,7 +4082,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s10-den-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s10_den') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s10-den-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s10d');
@@ -4167,7 +4181,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s10-cache-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s10_cache') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s10-cache-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s10c');
@@ -4264,7 +4278,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s10-fail-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s10_fail') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s10-fail-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s10f');
@@ -5334,7 +5348,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-retry-reinf-' + IntToStr(GetTickCount64 mod 1000000);
+  TmpDir := TmpRoot('m8_retry_reinf') + IntToStr(GetTickCount64 mod 1000000);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'retry', PermDefault);
 
@@ -5872,7 +5886,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-stream-' + IntToStr(GetTickCount64 mod 1000000);
+  TmpDir := TmpRoot('m8_stream') + IntToStr(GetTickCount64 mod 1000000);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'stream', PermDefault);
 
@@ -6101,7 +6115,7 @@ begin
   ClearHookLog;
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
-  TmpDir := '/tmp/code888-m10-bh-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m10_bh') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -6278,7 +6292,7 @@ begin
   ClearHookLog;
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
-  TmpDir := '/tmp/code888-m10-deny-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m10_deny') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'secret', PermDefault);
 
@@ -6374,7 +6388,7 @@ begin
     pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
 
   { config：max_rounds=1 }
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'rt.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'rt.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[agent]' + #10 +
@@ -6502,7 +6516,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-k5-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('k5') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'marker.txt']);
   WriteFileText(FilePath, 'A content', PermDefault);
@@ -6616,8 +6630,8 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  RealDir := '/tmp/code888-k6-real-' + IntToStr(GetTickCount64);
-  Link := '/tmp/code888-k6-link-' + IntToStr(GetTickCount64);
+  RealDir := TmpRoot('k6-real') + IntToStr(GetTickCount64);
+  Link := TmpRoot('k6-link') + IntToStr(GetTickCount64);
   MkdirAll(RealDir, PermDirDefault);
   Marker := PathJoinN([RealDir, 'marker.txt']);
   WriteFileText(Marker, 'K6 content', PermDefault);
@@ -6734,7 +6748,7 @@ begin
   Specs := ListToolSpecs;
 
   { config：exec_timeout_ms=100 }
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'exec-timeout.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'exec-timeout.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[tools]' + #10 +
@@ -7152,7 +7166,7 @@ begin
   CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
     pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
 
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'rt_empty.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'rt_empty.toml']);
   WriteFileText(CfgPath,
     '[agent]' + #10 +
     'verbose = true' + #10, PermDefault);
@@ -7426,7 +7440,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-bw-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_bw') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7508,7 +7522,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-bt-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_bt') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7794,7 +7808,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-dl-stop-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_dl_stop') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7874,7 +7888,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-dl-go-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_dl_go') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7962,7 +7976,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-dl-none-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_dl_none') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -9552,7 +9566,7 @@ begin
   H := THookRegistry.Create;
   try
     Rt.Assembly.SetHookRegistry(H);
-    CfgPath := PathJoinN(['/tmp/code888-cfg', 'hooks.toml']);
+    CfgPath := PathJoinN([CfgBase(), 'hooks.toml']);
     MkdirAll(PathDir(CfgPath), PermDirDefault);
     WriteFileText(CfgPath,
       '[hooks]' + #10 +
@@ -9595,7 +9609,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s5-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s5') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'content_a', PermDefault);
   WriteFileText(PathJoinN([TmpDir, 'b.txt']), 'content_b', PermDefault);
@@ -9708,7 +9722,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s5wp-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s5wp') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
 
   Home := PathJoinN([GetTempDir, 'code888-s5wp-' + IntToStr(GetTickCount64 mod 1000000)]);

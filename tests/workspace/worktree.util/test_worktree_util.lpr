@@ -81,11 +81,11 @@ var
   LEmpty: TStringArray;
 begin
   LEmpty := nil;
-  SetEnv('CODE888_TEST_TOOL_XYZ', '/tmp/code888-test-tool-xyz');
+  SetEnv('CODE888_TEST_TOOL_XYZ', PathJoin2(GetTempDir, 'code888-test-tool-xyz'));
   try
     P := ResolveToolPath('CODE888_TEST_TOOL_XYZ', 'definitely-not-a-tool',
       TStringArray.Create('/nonexistent/a', '/nonexistent/b'));
-    CheckEqual('/tmp/code888-test-tool-xyz', P, 'env override wins');
+    CheckEqual(PathJoin2(GetTempDir, 'code888-test-tool-xyz'), P, 'env override wins');
   finally
     SetEnv('CODE888_TEST_TOOL_XYZ', '');
   end;

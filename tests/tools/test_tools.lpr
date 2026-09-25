@@ -48,17 +48,17 @@ uses
 var
   T: TTestSuite;
 
-{ 测试临时目录 }
+{ 测试临时目录：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
 function MakeTmpDir: string;
 begin
-  Result := '/tmp/code888-test-tools-' + IntToStr(GetTickCount64);
+  Result := PathJoin2(GetTempDir, 'code888-test-tools-' + IntToStr(GetTickCount64));
   MkdirAll(Result, PermDirDefault);
 end;
 
 procedure CleanupTmpDir(const APath: string);
 begin
   if DirectoryExists(APath) then
-    RunIn('/usr/bin/rm', ['-rf', APath], '/tmp');
+    RunIn('/usr/bin/rm', ['-rf', APath], GetTempDir);
 end;
 
 { ── 注册表测试 ──────────────────────────────────────────────────────────── }
@@ -4461,7 +4461,7 @@ begin
   CheckTrue(FindSkill(Ms, 'same', M), 'found');
   CheckTrue(M.Source = ssProject, 'project wins');
   CheckEqual('project one', M.Description, 'project desc');
-  Ms := DiscoverSkills('/tmp/code888-k15-never-here', '');
+  Ms := DiscoverSkills(PathJoin2(GetTempDir, 'code888-k15-never-here'), '');
   CheckEqual(Int64(0), Int64(Length(Ms)), 'missing roots empty');
 end;
 

@@ -156,7 +156,7 @@ var
   Rt: TRuntime;
 begin
   Home := WireHome('off');
-  S := CreatePersistedSession(Home, '/tmp/ckw', 'ckpt-w-off');
+  S := CreatePersistedSession(Home, PathJoin2(Home, 'ckwroot'), 'ckpt-w-off');
   Rt := TRuntime.Create;
   try
     SetupWireTurn(Rt);
@@ -178,7 +178,7 @@ var
   Mgr: TCheckpointManager;
 begin
   Home := WireHome('on');
-  S := CreatePersistedSession(Home, '/tmp/ckw', 'ckpt-w-on');
+  S := CreatePersistedSession(Home, PathJoin2(Home, 'ckwroot'), 'ckpt-w-on');
   Rt := TRuntime.Create;
   try
     SetupWireTurn(Rt);
@@ -209,7 +209,7 @@ var
   Err: string;
 begin
   Home := WireHome('nil');
-  S := CreatePersistedSession(Home, '/tmp/ckw', 'ckpt-w-nil');
+  S := CreatePersistedSession(Home, PathJoin2(Home, 'ckwroot'), 'ckpt-w-nil');
   Rt := TRuntime.Create;
   try
     SetupWireTurn(Rt);
@@ -247,7 +247,7 @@ begin
   MkdirAll(Root);
   F := PathJoin2(Root, 'w.txt');
   WriteFileText(F, 'v1');
-  S := CreatePersistedSession(Home, '/tmp/ckw', 'ckpt-w-joint');
+  S := CreatePersistedSession(Home, Root, 'ckpt-w-joint');
   Rt := TRuntime.Create;
   Host := TWFakeHost.Create;
   try

@@ -3,6 +3,7 @@ program test_statusproc;
 
 uses
   nextpas.core.thread.init,
+  nextpas.core.fs,
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.time.base,
@@ -350,17 +351,17 @@ procedure TestRealExecute;
 var
   SText, SErr: string;
 begin
-  CheckTrue(StatusCmdExecute('echo status_cmd_ok', '/tmp', SText, SErr),
+  CheckTrue(StatusCmdExecute('echo status_cmd_ok', GetTempDir, SText, SErr),
     'echo runs');
   CheckEqual('status_cmd_ok', SText, 'stdout captured');
   CheckEqual('', SErr, 'no error on success');
 
-  CheckTrue(StatusCmdExecute('exit 3', '/tmp', SText, SErr),
+  CheckTrue(StatusCmdExecute('exit 3', GetTempDir, SText, SErr),
     'exit 3 runs (report ok)');
   CheckEqual('', SText, 'no output');
   CheckEqual('exit 3', SErr, 'exit code surfaced');
 
-  CheckTrue(StatusCmdExecute('printf ok; exit 3', '/tmp', SText, SErr),
+  CheckTrue(StatusCmdExecute('printf ok; exit 3', GetTempDir, SText, SErr),
     'mixed runs');
   CheckEqual('ok', SText, 'output takes precedence over exit code');
   CheckEqual('', SErr, 'no error when output present');
@@ -372,7 +373,7 @@ var
   SText, SErr: string;
 begin
   CheckTrue(StatusCmdExecute(
-    'head -c 70000 /dev/zero | tr "\0" "a"', '/tmp', SText, SErr),
+    'head -c 70000 /dev/zero | tr "\0" "a"', GetTempDir, SText, SErr),
     'runaway capped run completes');
   CheckTrue(System.Length(SText) <= kStatusCmdMaxBytes, 'capped to max bytes');
 end;
@@ -383,7 +384,7 @@ var
   SText, SErr: string;
   OK: Boolean;
 begin
-  OK := StatusCmdExecute('echo $COLUMNS:$LINES', '/tmp', SText, SErr, 80, 24);
+  OK := StatusCmdExecute('echo $COLUMNS:$LINES', GetTempDir, SText, SErr, 80, 24);
   CheckTrue(OK, 'echo cols/lines runs');
   CheckEqual('80:24', SText, 'env injected');
 end;
@@ -398,7 +399,7 @@ begin
   R := TStatusCmdRunner.Create;
   GFake.R := R;
   try
-    R.Configure('echo threaded_ok', '/tmp', 3600);
+    R.Configure('echo threaded_ok', GetTempDir, 3600);
     R.Pump(0, True);
     S := '';
     for I := 1 to 5000 do
@@ -425,7 +426,7 @@ begin
   F.R := R; F.AutoFinish := True; F.Text := 'x';
   R.SetRunProc(@F.Start);
   try
-    R.Configure('echo hi', '/tmp', 100);
+    R.Configure('echo hi', GetTempDir, 100);
     R.Pump(0, True); CheckEqual(1, F.Launches, 'first');
     R.Pump(0.01, True); // absorb auto-finished result, NextDue=100
     F.Launches := 0;
@@ -447,7 +448,7 @@ begin
   F.R := R; F.AutoFinish := False;
   R.SetRunProc(@F.Start);
   try
-    R.Configure('echo hi', '/tmp', 100);
+    R.Configure('echo hi', GetTempDir, 100);
     R.Pump(0, True); CheckEqual(1, F.Launches, 'first busy');
     // in-flight, request refresh should retain
     R.RequestRefresh;
@@ -487,18 +488,18 @@ var
   Payload, T, E: string;
   OK: Boolean;
 begin
-  Payload := BuildStatusPayload('/tmp', 'poll');
-  OK := StatusCmdExecute('cat', '/tmp', T, E, 0, 0, Payload);
+  Payload := BuildStatusPayload(GetTempDir, 'poll');
+  OK := StatusCmdExecute('cat', GetTempDir, T, E, 0, 0, Payload);
   CheckTrue(OK, 'cat with payload runs');
   CheckEqual(Payload, T, 'stdin json echoed via cat');
   CheckEqual('', E, 'no error');
 
-  Payload := BuildStatusPayload('/tmp', 'state');
-  OK := StatusCmdExecute('cat', '/tmp', T, E, 0, 0, Payload);
+  Payload := BuildStatusPayload(GetTempDir, 'state');
+  OK := StatusCmdExecute('cat', GetTempDir, T, E, 0, 0, Payload);
   CheckEqual(Payload, T, 'state trigger payload piped');
 
   { 空 payload → stNull，cat 无输入空输出（非失败） }
-  OK := StatusCmdExecute('cat', '/tmp', T, E, 0, 0, '');
+  OK := StatusCmdExecute('cat', GetTempDir, T, E, 0, 0, '');
   CheckTrue(OK, 'cat empty payload runs');
   CheckEqual('', T, 'empty stdin → empty out');
 end;
@@ -508,7 +509,7 @@ procedure TestFilterEnvPure;
 var
   InEnv, OutEnv: TStringArray;
 begin
-  InEnv := ['A=1', 'BASH_ENV=/tmp/evil', 'ENV=/x', 'C=3'];
+  InEnv := ['A=1', 'BASH_ENV=' + PathJoin2(GetTempDir, 'evil'), 'ENV=' + PathJoin2(GetTempDir, 'x'), 'C=3'];
   OutEnv := FilterEnv(InEnv);
   CheckEqual(2, Length(OutEnv), 'filtered length');
   CheckEqual('A=1', OutEnv[0], 'keeps A');
@@ -528,16 +529,16 @@ var
   T, E: string;
   OK: Boolean;
 begin
-  SetEnv('BASH_ENV', '/tmp/evil_bash');
-  SetEnv('ENV', '/tmp/evil_env');
+  SetEnv('BASH_ENV', PathJoin2(GetTempDir, 'evil_bash'));
+  SetEnv('ENV', PathJoin2(GetTempDir, 'evil_env'));
   try
-    OK := StatusCmdExecute('echo -n $BASH_ENV:$ENV', '/tmp', T, E);
+    OK := StatusCmdExecute('echo -n $BASH_ENV:$ENV', GetTempDir, T, E);
     CheckTrue(OK, 'echo env runs');
     CheckEqual(':', T, 'BASH_ENV/ENV filtered');
 
     SetEnv('CODE888_KEEP', 'keep_me');
     try
-      OK := StatusCmdExecute('echo -n $CODE888_KEEP', '/tmp', T, E);
+      OK := StatusCmdExecute('echo -n $CODE888_KEEP', GetTempDir, T, E);
       CheckEqual('keep_me', T, 'non-filtered passthrough');
     finally
       UnsetEnv('CODE888_KEEP');

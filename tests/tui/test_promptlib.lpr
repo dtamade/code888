@@ -5,6 +5,7 @@ program test_promptlib;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.fs,
   nextpas.core.test,
   code888.promptlib,
   code888.tools.skill;
@@ -16,7 +17,7 @@ function SkillOf(const AName, ADesc: string): TSkillMeta;
 begin
   Result.Name := AName;
   Result.Description := ADesc;
-  Result.Dir := '/tmp/x/' + AName;
+  Result.Dir := PathJoin2(GetTempDir, 'code888-promptlib-' + AName);
   Result.Source := ssProject;
 end;
 
