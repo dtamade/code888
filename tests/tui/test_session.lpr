@@ -1082,34 +1082,36 @@ begin
   Sess.Free;
 end;
 
-{ 刀 23 SetImageProtocol：kitty → 像素直传（放置）；
-  默认 / sixel → 降级（无放置） }
+{ 刀 23 SetImageProtocol：kitty/sixel/默认统一降级为元数据文本
+ （core Buffer 纯 cell 化后编码直传下线，无 Buffer 图像队列） }
 procedure TestSetImageProtocol;
 var
   Sess: TuiSession;
   B: TBuffer;
-  LURI: string;
+  LURI, LAll: string;
 begin
   LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(1, 1));
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeImageSnap(LURI));
-  { 默认（未启用 kitty）：降级，无放置 }
+  { 默认（未启用 kitty）：降级，画面含元数据行 }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckEqual(0, B.ImagePlacementCount, '默认协议无放置（降级）');
+  LAll := AllAsString(B);
+  CheckTrue(Pos('PNG', LAll) > 0, '默认协议降级含元数据');
   B.Free;
   { sixel：无终端解码能力 → 同样降级 }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
   Sess.SetImageProtocol(ipSixel);
   Sess.Render(B);
-  CheckEqual(0, B.ImagePlacementCount, 'sixel 无放置（降级）');
+  LAll := AllAsString(B);
+  CheckTrue(Pos('PNG', LAll) > 0, 'sixel 降级含元数据');
   B.Free;
-  { kitty：像素直传，占位块完整可见 → 放置 }
+  { kitty：直传下线后与降级同形，同样含元数据 }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
   Sess.SetImageProtocol(ipKitty);
   Sess.Render(B);
-  CheckEqual(1, B.ImagePlacementCount, 'kitty 放置 1 个');
-  CheckTrue(B.ImagePlacementAt(0).Encoded, 'kitty 放置为 encoded 直传');
+  LAll := AllAsString(B);
+  CheckTrue(Pos('PNG', LAll) > 0, 'kitty 降级含元数据');
   B.Free;
   Sess.Free;
 end;

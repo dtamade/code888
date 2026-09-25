@@ -8,13 +8,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Checkout nextPas sibling
+      - name: Fetch nextPas core at pin (NEXTPAS_CORE.pin 单源，禁 sibling 死路径)
         run: |
-          if [ ! -d "../nextPas/core/src" ] && [ ! -d "$HOME/projects/nextPas/core/src" ]; then
-            mkdir -p ../nextPas
-            git clone --depth 1 https://github.com/nextPas/core ../nextPas/core || echo "clone skipped (private or offline)"
-          fi
-          ls -l ../nextPas/core/src/nextpas.core.base.pas 2>/dev/null || ls -l "$HOME/projects/nextPas/core/src/nextpas.core.base.pas" 2>/dev/null || echo "nextPas core not found, set NEXTPAS_CORE"
+          set -eu
+          origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.pin)
+          rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.pin)
+          git clone "$origin" ../nextPas
+          git -C ../nextPas checkout "$rev"
+          make NEXTPAS_CORE="$PWD/../nextPas/core" check-core
       - name: Install FPC 3.3.1
         run: |
           sudo apt-get update -y
@@ -28,3 +29,9 @@ jobs:
         run: make docs-check
       - name: make check-modules
         run: make check-modules
+      - name: make install/package smoke (暂存 version 一致)
+        run: |
+          make install PREFIX=/tmp/code888-prefix
+          test "$(./build/bin/code888 version)" = "$(/tmp/code888-prefix/bin/code888 version)"
+          /tmp/code888-prefix/bin/code888 version
+          make package

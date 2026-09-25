@@ -2208,6 +2208,64 @@ begin
   ClearProviderRegistry;
 end;
 
+{ provider-stabilize 收敛钉：注册表+重试留本单元无新单元，单入口语义不变。
+  重试纯函数取值 + 单入口 nil/默认直通/非默认拒绝同处钉住，分散细则见
+  K70/K74/K75/P1 各腿；本腿只钉收敛面不重复计时与 transport 接线。 }
+procedure TestProviderStabilizeConvergence;
+var
+  P: TLegacyOnlyProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Opts: TCompletionOptions;
+  Comp: ILLMCompletion;
+  D: TStreamDelta;
+  Raised: Boolean;
+begin
+  CheckTrue(LLMStatusIsRetryable(429), '429 retryable');
+  CheckTrue(LLMStatusIsRetryable(503), '503 retryable');
+  CheckFalse(LLMStatusIsRetryable(400), '400 terminal');
+  CheckFalse(LLMStatusIsRetryable(401), '401 terminal');
+  CheckEqual(Int64(200), LLMRetryBackoffMs(2, 100), 'backoff x2');
+  CheckEqual(Int64(10000), LLMClampRetryHintMs(999999), 'hint capped');
+  CheckEqual(LLMRetryBackoffMs(2, 100), LLMStreamRetryDelayMs(2, 100, -1),
+    'no hint falls back');
+  CheckEqual(Int64(1500), LLMStreamRetryDelayMs(2, 500, 1500), 'hint wins');
+  Raised := False;
+  try
+    SetLength(Msgs, 0);
+    SetLength(Tools, 0);
+    ProviderChatCompletion(nil, Msgs, Tools, DefaultCompletionOptions);
+  except
+    on E: EInvalidArgument do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'nil provider rejected');
+  P := TLegacyOnlyProvider.Create;
+  try
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+    SetLength(Tools, 0);
+    Comp := ProviderChatCompletion(P, Msgs, Tools, DefaultCompletionOptions);
+    CheckTrue(Comp <> nil, 'legacy default passthrough');
+    CheckEqual(Int64(1), Int64(P.Calls), 'inner called once');
+    CheckTrue(Comp.NextDelta(D), 'delta');
+    CheckEqual('legacy-ok', D.Text, 'canned text');
+    Opts := DefaultCompletionOptions;
+    Opts.MaxTokens := 5;
+    Raised := False;
+    try
+      ProviderChatCompletion(P, Msgs, Tools, Opts);
+    except
+      on E: ELLMError do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'legacy non-default rejected');
+    CheckEqual(Int64(1), Int64(P.Calls), 'inner not recalled');
+  finally
+    P.Free;
+  end;
+end;
+
 procedure TestEmptyToolsOmitsToolsArray;
 var
   Mock: TMockLLMTransport;
@@ -3103,8 +3161,8 @@ begin
     Rt := TRuntime.Create;
     try
       Rt.BindSession(Sess, False);
-      Rt.SetPermissionContext(DefaultPermissionContext);
-      CheckEqual(Ord(Rt.PermissionGitConfigStatus), Ord(gcsRisky), 'hook fills risky');
+      Rt.Assembly.SetPermissionContext(DefaultPermissionContext);
+      CheckEqual(Ord(Rt.Assembly.PermissionGitConfigStatus), Ord(gcsRisky), 'hook fills risky');
     finally
       Rt.Free;
       Sess.Free;
@@ -3116,8 +3174,8 @@ begin
     Rt := TRuntime.Create;
     try
       Rt.BindSession(Sess, False);
-      Rt.SetPermissionContext(DefaultPermissionContext);
-      CheckEqual(Ord(Rt.PermissionGitConfigStatus), Ord(gcsClean), 'hook fills clean');
+      Rt.Assembly.SetPermissionContext(DefaultPermissionContext);
+      CheckEqual(Ord(Rt.Assembly.PermissionGitConfigStatus), Ord(gcsClean), 'hook fills clean');
     finally
       Rt.Free;
       Sess.Free;
@@ -3128,8 +3186,8 @@ begin
     Rt := TRuntime.Create;
     try
       Rt.BindSession(Sess, False);
-      Rt.SetPermissionContext(DefaultPermissionContext);
-      CheckEqual(Ord(Rt.PermissionGitConfigStatus), Ord(gcsUnknown), 'no root stays unknown');
+      Rt.Assembly.SetPermissionContext(DefaultPermissionContext);
+      CheckEqual(Ord(Rt.Assembly.PermissionGitConfigStatus), Ord(gcsUnknown), 'no root stays unknown');
     finally
       Rt.Free;
       Sess.Free;
@@ -3144,8 +3202,8 @@ begin
       Rt.BindSession(Sess, False);
       Ctx := DefaultPermissionContext;
       Ctx.GitConfigStatus := gcsClean;
-      Rt.SetPermissionContext(Ctx);
-      CheckEqual(Ord(Rt.PermissionGitConfigStatus), Ord(gcsClean), 'explicit clean kept');
+      Rt.Assembly.SetPermissionContext(Ctx);
+      CheckEqual(Ord(Rt.Assembly.PermissionGitConfigStatus), Ord(gcsClean), 'explicit clean kept');
     finally
       Rt.Free;
       Sess.Free;
@@ -3198,12 +3256,12 @@ begin
     Rt := TRuntime.Create;
     try
       Rt.BindSession(Sess, False);
-      Rt.SetLogicalRoot(LRepo);
-      Rt.SetPermissionContext(DefaultPermissionContext);
+      Rt.Assembly.SetLogicalRoot(LRepo);
+      Rt.Assembly.SetPermissionContext(DefaultPermissionContext);
 
       { 相对目标：root/evil 有风险 → 表项 ('evil', gcsRisky) + 决策确认 }
       Spec := MakeSpec('Exec', pcExec, 'git -C evil status');
-      Ctx := Rt.PrepareDecisionContext(Spec, 'git -C evil status');
+      Ctx := Rt.Assembly.PrepareDecisionContext(Spec, 'git -C evil status');
       CheckEqual(Ord(TargetStatusOf(Ctx, 'evil')), Ord(gcsRisky),
         'relative evil target risky');
       Ctx.Trusted := True;
@@ -3215,7 +3273,7 @@ begin
 
       { 相对干净目标：root/clean → 表项 gcsClean + 决策免确认 }
       Spec := MakeSpec('Exec', pcExec, 'git -C clean status');
-      Ctx := Rt.PrepareDecisionContext(Spec, 'git -C clean status');
+      Ctx := Rt.Assembly.PrepareDecisionContext(Spec, 'git -C clean status');
       CheckEqual(Ord(TargetStatusOf(Ctx, 'clean')), Ord(gcsClean),
         'relative clean target clean');
       Ctx.Trusted := True;
@@ -3227,7 +3285,7 @@ begin
 
       { 绝对目标：键 = 绝对词法 + 风险扫描 }
       Spec := MakeSpec('Exec', pcExec, 'git -C ' + LEvil + ' status');
-      Ctx := Rt.PrepareDecisionContext(Spec, 'git -C ' + LEvil + ' status');
+      Ctx := Rt.Assembly.PrepareDecisionContext(Spec, 'git -C ' + LEvil + ' status');
       CheckEqual(Ord(TargetStatusOf(Ctx, LEvil)), Ord(gcsRisky),
         'absolute target keyed absolute');
       Ctx.Trusted := True;
@@ -3237,13 +3295,13 @@ begin
       CheckTrue(Dec.NeedConfirm, 'absolute evil confirms');
 
       { memo：同目标二次调用状态稳定（缓存查/补）}
-      Ctx := Rt.PrepareDecisionContext(Spec, 'git -C ' + LEvil + ' status');
+      Ctx := Rt.Assembly.PrepareDecisionContext(Spec, 'git -C ' + LEvil + ' status');
       CheckEqual(Ord(TargetStatusOf(Ctx, LEvil)), Ord(gcsRisky),
         'memo second call stable');
 
       { 非 -C git 命令：不走目标表（会话根 gcsClean → 免确认）}
       Spec := MakeSpec('Exec', pcExec, 'git status');
-      Ctx := Rt.PrepareDecisionContext(Spec, 'git status');
+      Ctx := Rt.Assembly.PrepareDecisionContext(Spec, 'git status');
       CheckEqual(Ord(TargetStatusOf(Ctx, '')), Ord(gcsUnknown),
         'non-C no target entry');
       Ctx.Trusted := True;
@@ -7193,6 +7251,7 @@ begin
   T.Test('GetModels dual adapters', @TestGetModelsDualAdapters);
   T.Test('Registry resolve unknown', @TestRegistryResolveUnknown);
   T.Test('Registry reregister overwrites', @TestRegistryReregisterOverwrites);
+  T.Test('provider stabilize convergence', @TestProviderStabilizeConvergence);
   T.Test('P1 legacy default passthrough', @TestLegacyDefaultPassthrough);
   T.Test('P1 legacy non-default rejected', @TestLegacyNonDefaultRejected);
   T.Test('P1 wrap legacy adapter', @TestWrapLegacyAdapter);

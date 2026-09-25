@@ -24,6 +24,7 @@ BENCH_DIR:= $(ROOT)/benchmarks/phase1
 TUI_BENCH_DIR:= $(ROOT)/benchmarks/tui
 BUILD    := $(ROOT)/build
 LIB_DIR  := $(BUILD)/lib
+BENCH_LIB_DIR := $(BUILD)/lib-bench
 BIN_DIR  := $(BUILD)/bin
 
 # sibling: <parent>/code888 + <parent>/nextPas/core
@@ -34,25 +35,22 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
 
 all: code888
 
 dirs:
-	@mkdir -p $(LIB_DIR) $(BIN_DIR)
+	@mkdir -p $(LIB_DIR) $(BENCH_LIB_DIR) $(BIN_DIR)
 
 check-core:
-	@test -d "$(CORE_SRC)" || (echo "NEXTPAS_CORE src missing: $(CORE_SRC)"; echo "Set NEXTPAS_CORE to nextPas/core root"; exit 1)
-	@test -f "$(CORE_SRC)/nextpas.core.base.pas" || (echo "nextpas.core.base.pas not found under $(CORE_SRC)"; exit 1)
-	@test -f "$(CORE_SRC)/nextpas.core.test.pas" || (echo "nextpas.core.test.pas missing"; exit 1)
-	@test -f "$(CORE_SRC)/nextpas.core.bench.pas" || (echo "nextpas.core.bench.pas missing"; exit 1)
+	@sh scripts/check-core-pin.sh "$(NEXTPAS_CORE)"
 
 # 文档链接断裂检查（相对链接；http/mailto 跳过）
 docs-check:
 	@fail=0; \
 	for f in $$(find docs -name "*.md"); do \
 		dir=$$(dirname "$$f"); \
-		for link in $$(grep -oP '\]\([^)#]+' "$$f" 2>/dev/null | sed 's/](//'); do \
+		for link in $$(grep -o '\]([^)]*)' "$$f" 2>/dev/null | sed 's/^](//;s/)$$//'); do \
 			case "$$link" in \
 				http*|mailto*|ftp*) continue;; \
 			esac; \
@@ -72,6 +70,7 @@ docs-check:
 		echo "doc: $$doc_membs"; \
 		fail=1; \
 	fi; \
+	sh scripts/gen-test-count.sh --check || fail=1; \
 	if [ $$fail -eq 0 ]; then echo "docs: all relative links OK"; fi; \
 	exit $$fail
 
@@ -267,7 +266,12 @@ test-worktree-store: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_store $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr
 	$(BIN_DIR)/test_worktree_store
 
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review check-modules check-duplication docs-check
+# 轻门：仅聚合 test-* 单元门测 + 静态守护，不含 bench/smoke/e2e 重型
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples check-modules check-duplication docs-check
+	@sh scripts/gen-test-count.sh --check
+
+# 重门：轻门 + 重型（bench-check 双轨 + smoke-tui + check-idle-cpu + check-server-e2e；耗时抖动仅此承担）
+test-full: test bench-check smoke-tui check-idle-cpu check-server-e2e
 
 # 分层审查回归门测（逐单元审计实锤修复钉子测试）
 test-review: dirs check-core
@@ -276,21 +280,31 @@ test-review: dirs check-core
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000
+# 单元目录隔离（lib-bench）：bench 引用 core bench.report 等重型单元，
+# 与测试共享 lib 时 ppcx64 在 bench.report 处内部 AV 崩溃（见 test-full 日志），
+# 独立 -FU 后稳定复现；门测行为不变。
 bench-phase1: dirs check-core
-	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_phase1 $(BENCH_DIR)/bench_phase1.lpr
+	$(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) \
+		-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) \
+		-o$(BIN_DIR)/bench_phase1 $(BENCH_DIR)/bench_phase1.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_phase1
 
-# M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端）
+# M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
 bench-tui: dirs check-core
-	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr
+	$(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) \
+		-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) \
+		-o$(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_tui
 
 # 性能回归门（0.1；先编译 bench；阈值见 scripts/bench-check.sh，依据 PERFORMANCE.md §4.1）
 # 门采样窗 300ms（B123：100ms 窗内 82ms 级调度毛刺即误报；300ms 稀释 3×，
 # 代价约 +40s；独立长跑仍可用 BENCH_MIN_MS=1000 覆盖——旋钮现已真实生效）。
+# BENCH_REPEAT：同窗重复跑取最优（默认 3；高负载机单轮毛刺即红，重复取最优
+# 降误报；仍挡持续性结构回归——真回归每轮都红）。
+BENCH_REPEAT ?= 3
 bench-check: bench-phase1 bench-tui
-	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) $(BIN_DIR)/bench_phase1 2>/dev/null | sh scripts/bench-check.sh
-	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) $(BIN_DIR)/bench_tui 2>/dev/null | sh scripts/bench-check.sh
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) sh scripts/bench-repeat.sh $(BIN_DIR)/bench_phase1
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) sh scripts/bench-repeat.sh $(BIN_DIR)/bench_tui
 
 bench: bench-phase1 bench-tui
 
@@ -330,9 +344,59 @@ gen-bench-thresholds: bench-tui
 help: code888
 	$(BIN_DIR)/code888 --help
 
-# 发布验收常驻门：可复现入口构建 + version/--help 双跑一致 + 模块门 + 安装路径冒烟
-release-check: code888
+# 示例入门（examples-gate-cover）：hello 复用主构建 FPC_FLAGS，API 漂移即编译红
+EXAMPLE_SRC := $(ROOT)/examples/hello.pas
+HELLO_BIN := $(BIN_DIR)/hello
+
+hello: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(HELLO_BIN) $(EXAMPLE_SRC)
+
+# 示例门测：隔离 CODE888_HOME 双跑 + events.jsonl 落盘断言（~5s；失败即红）
+test-examples: hello
+	@tmp=$$(mktemp -d); \
+	CODE888_HOME="$$tmp" $(HELLO_BIN) > "$$tmp/out1.log" 2>&1; rc1=$$?; \
+	CODE888_HOME="$$tmp" $(HELLO_BIN) > "$$tmp/out2.log" 2>&1; rc2=$$?; \
+	if [ $$rc1 -ne 0 ] || [ $$rc2 -ne 0 ]; then echo "FAIL: hello exit rc1=$$rc1 rc2=$$rc2"; cat "$$tmp/out1.log" "$$tmp/out2.log"; rm -rf "$$tmp"; exit 1; fi; \
+	grep -q "session hello-example" "$$tmp/out1.log" || { echo "FAIL: hello output missing session id"; cat "$$tmp/out1.log"; rm -rf "$$tmp"; exit 1; }; \
+	ev=$$(find "$$tmp/sessions" -name events.jsonl 2>/dev/null | head -n 1); \
+	if [ -z "$$ev" ]; then echo "FAIL: events.jsonl missing under $$tmp/sessions"; find "$$tmp" -type f | head; rm -rf "$$tmp"; exit 1; fi; \
+	if ! grep -q "hello from examples/hello.pas" "$$ev"; then echo "FAIL: events.jsonl missing hello text"; cat "$$ev"; rm -rf "$$tmp"; exit 1; fi; \
+	echo "test-examples: PASS (rc=0 x2, events=$${ev#$$tmp/})"; \
+	rm -rf "$$tmp"
+
+# 发布收敛（release-pack-min）：install PREFIX/DESTDIR + package tar.gz
+# 版本单源：src/code888.version.pas CODE888_VERSION（见 docs/version/CONTRACT.md）
+# 注：check-core 存在性门归 pin 任务所有，本任务只新增 install/package，不改 check-core。
+VERSION    := $(shell sed -n "s/.*CODE888_VERSION *= *'\([^']*\)'.*/\1/p" $(SRC_DIR)/code888.version.pas | head -n 1)
+PREFIX     ?= /usr/local
+DESTDIR    ?=
+INSTBINDIR := $(DESTDIR)$(PREFIX)/bin
+PACKAGE    := $(BUILD)/code888-$(VERSION).tar.gz
+# 可复现发布 mtime 单源：NEXTPAS_CORE.pin date（tar --mtime/gzip -n 固定时间戳）
+REPRO_MTIME := $(shell sed -n 's/^date=//p' $(ROOT)/NEXTPAS_CORE.pin)
+
+install: code888
+	@mkdir -p $(INSTBINDIR)
+	install -m 0755 $(BIN_DIR)/code888 $(INSTBINDIR)/code888
+
+package: code888
+	@mkdir -p $(BUILD)
+	GZIP=-n tar --sort-name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md NEXTPAS_CORE.pin 2>/dev/null || GZIP=-n tar --sort=name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md NEXTPAS_CORE.pin
+	@ls -l $(PACKAGE)
+
+# 发布验收常驻门：重型（前置 test-full = 轻门 + bench-check/smoke-tui/check-idle-cpu/check-server-e2e，不重复单列重型）+ 入口构建 + version/--help 双跑一致 + 安装路径冒烟
+release-check: code888 test-full
 	sh scripts/release-check.sh
+	@tmp=$$(mktemp -d); \
+	make install DESTDIR="$$tmp/stage1" PREFIX=/usr/local >/dev/null && \
+	make install DESTDIR="$$tmp/stage2" PREFIX=/usr/local >/dev/null && \
+	cmp "$$tmp/stage1/usr/local/bin/code888" "$$tmp/stage2/usr/local/bin/code888" && \
+	$(BIN_DIR)/code888 version > "$$tmp/v0" && \
+	"$$tmp/stage1/usr/local/bin/code888" version > "$$tmp/v1" && \
+	cmp "$$tmp/v0" "$$tmp/v1" && \
+	echo "ok: install DESTDIR staging double-run" || { echo "FAIL: install staging double-run"; rm -rf "$$tmp"; exit 1; }; \
+	rm -rf "$$tmp"
+	@tmp=$$(mktemp -d); cp $(PACKAGE) "$$tmp/pkg1.tgz" && sleep 1 && make package >/dev/null && cmp "$$tmp/pkg1.tgz" $(PACKAGE) && echo "ok: package reproducible" || { echo "FAIL: package not reproducible"; rm -rf "$$tmp"; exit 1; }; rm -rf "$$tmp"
 
 clean:
 	rm -rf $(BUILD)

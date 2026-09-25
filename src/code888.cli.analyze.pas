@@ -227,13 +227,13 @@ begin
       Route := TModelTaskRoute.Create(MainProv);
       try
         Route.SetSmallProvider(SmallProv);
-        Rt.SetCompactionProvider(Route.CompactionProvider);
+        Rt.Assembly.SetCompactionProvider(Route.CompactionProvider);
       finally
         Route.Free;
       end;
     end;
     if ACfg <> nil then
-      Rt.ApplyConfig(ACfg);
+      Rt.Assembly.ApplyConfig(ACfg);
     EffProfileParsed := ProfileParsed;
     if ReqProfile <> '' then
       EffProfileParsed := ParsePermissionProfile(ReqProfile);
@@ -282,9 +282,9 @@ begin
     Rt.BindSession(Sess, False);
     if ToolsWanted then
     begin
-      Rt.EnablePhase3Tools(
+      Rt.Assembly.EnablePhase3Tools(
         BuildAnalyzePermissionContext(AllowCls, DenyCls, EffProfileParsed, ACfg));
-      Rt.SetConfirmCallback(@AutoApprovePlanCallback);
+      Rt.Assembly.SetConfirmCallback(@AutoApprovePlanCallback);
       if EffProfileParsed in [ppWorkspace, ppFullAccess] then
         WriteLn(StdErr, 'warning: permission.profile=' +
           PermissionProfileToStr(EffProfileParsed) +
@@ -293,7 +293,7 @@ begin
     else
       Rt.SetTools([]);
     if ReqSandbox <> '' then
-      Rt.SetSandboxMode(ParseSandboxMode(ReqSandbox));
+      Rt.Assembly.SetSandboxBwrap(ParseSandboxMode(ReqSandbox) = sbmBwrap);
     try
       if (ReqProfile <> '') or (ReqSandbox <> '') then
       begin
@@ -309,7 +309,7 @@ begin
         Sess.RecordExecContext(PermissionProfileToStr(EffProfileParsed),
           EffSandboxStr);
       Sess.RecordProvider(EffProviderName);
-      Rt.SetLogicalRoot(GetCwd);
+      Rt.Assembly.SetLogicalRoot(GetCwd);
       Rt.RunTurnText(Prompt);
       if Fmt = 'plain' then
       begin

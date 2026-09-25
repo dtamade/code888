@@ -382,6 +382,7 @@
 - 2026-08-15：**超越点实证核验（§3.13）**——explore 子代理逐仓核验「三仓缺失/独有」声称：M7 S2 跨进程锁「三仓全缺」收窄为「无 worktree 池级锁」（三仓均有 flock）；M7 S13 主/子分离「超越」证伪（grok `WorktreeKind::Subagent` 同构）；M6「三仓均无状态机+事件总线」收窄为「workspace 编排层三家无对应物」（opencode durable EventV2、grok 可回放 Journal、codex actor+Op 分离）；M12 S14「cancel 被阻塞」收窄（app-server 双循环并发）；该批修正：§3.4 worktree 池级锁注记、§3.8② grok 预算「等权且按 agent 调用计数」、§3.12 codex「库级无 revwalk（CLI 级有 git log -n/rev-list）」。
 - 2026-08-15：**config env overlay 对照落地（§3.6，M9 S5/S6）**——实证：opencode 仅 `OPENCODE_CONFIG_CONTENT` 单键整包覆盖 + `$VAR` 插值（非逐键配置层）、codex/grok-build 无 env 配置层；code888 `CODE888_`+`__` 逐键映射 env overlay + `GetOrigin` 来源查询为该粒度独有（core `LoadFromEnv` 反哺 `8da14a304`）。
 - 2026-08-15：**permission profile 对照落地（§3.3，M4 D-Deep7）**——explore 子代理逐仓实证：codex 三档 `SandboxMode`（ReadOnly/WorkspaceWrite/DangerFullAccess）+ `writable_roots` 写白名单 + 非法 fail-closed 回落 read_only；opencode 无档位（per-agent 规则集，未匹配 ask）；grok-build OS 沙箱六档（解析失败落 off 为 fail-open 反例）。code888 取枚举档位纯数据 + `write_allowlist`（对照 writable_roots）+ `ppUnspecified` 未启用兼容（TOML 缺键不降档，显式非法才 fail-closed 降 read-only）。
+- 2026-09-24：**tri-baseline 实读基线落地（[`plans/grok-build-baseline.md`](./plans/grok-build-baseline.md)）**——八主题子系统路径取证 + 三仓 rev pin + 布局/隔离/发布/测试四基线 + 不确定清零；后续关键设计引用该基线节号，不重复举证。
 
 ---
 

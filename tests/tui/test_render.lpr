@@ -334,14 +334,14 @@ begin
     'degrade first row is meta line: "' + LRow + '"');
   for I := 1 to 19 do
     CheckEqual(StringOfChar(' ', 40), RowAsString(B, I), 'degrade placeholder rows');
-  CheckEqual(0, B.ImagePlacementCount, '降级模式无图像放置');
+  { Buffer 纯 cell 化后无图像放置队列：降级即文本，无需断言放置数 }
   R.Free;
   B.Free;
   M.Free;
 end;
 
-{ 刀 23 图片块——像素渲染：占位行全空格 + 完全可见块放置
-  PlaceImageEncoded（哈希/编码标记/居中区域）}
+{ 刀 23 图片块——kitty 降级：core Buffer 纯 cell 化后编码直传下线，
+  AImagePixels=True 与降级同形（首行元数据 + 其余占位空格） }
 procedure TestImageRenderPixels;
 var
   M: TScrollbackModel;
@@ -349,7 +349,7 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   LURI: string;
-  P: TImagePlacement;
+  LRow: string;
   I: Integer;
 begin
   LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(1, 1));
@@ -359,27 +359,21 @@ begin
   R := TScrollbackRenderer.Create;
   R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, True);
-  for I := 0 to 19 do
-    CheckEqual(StringOfChar(' ', 40), RowAsString(B, I), 'pixel placeholder rows');
-  CheckEqual(1, B.ImagePlacementCount, '像素模式 1 个放置');
-  P := B.ImagePlacementAt(0);
-  CheckTrue(P.Encoded, 'encoded 直传标记');
-  CheckEqual(M.BlockAt(0).Image.Meta.Hash, P.Hash, '哈希 = 指纹（slot 去重键）');
-  CheckEqual(40, P.Area.Width, '放置宽 = FitCols');
-  CheckEqual(20, P.Area.Height, '放置高 = FitRows');
-  CheckEqual(0, P.Area.Top, '块顶 = 视口首行');
-  CheckEqual(1, P.PixelWidth, '像素宽 1');
-  CheckEqual(1, P.PixelHeight, '像素高 1');
-  CheckEqual(24, P.DataLen, '数据长 24');
-  CheckEqual(0, P.SrcY, '整图放置 SrcY=0');
-  CheckEqual(0, P.SrcH, '整图放置无源带（K60）');
+  { kitty 已降级为元数据文本（与非像素协议同形）：首行元数据，其余空格 }
+  LRow := RowAsString(B, 0);
+  CheckEqual(TuiImageMetaLine(M.BlockAt(0).Image.Meta.Mime,
+    M.BlockAt(0).Image.Meta.Width, M.BlockAt(0).Image.Meta.Height,
+    M.BlockAt(0).Image.Meta.ByteLen), TrimRight(LRow),
+    'kitty fallback first row is meta line: "' + LRow + '"');
+  for I := 1 to 19 do
+    CheckEqual(StringOfChar(' ', 40), RowAsString(B, I), 'kitty fallback placeholder rows');
   R.Free;
   B.Free;
   M.Free;
 end;
 
-{ 刀 23 部分可见语义 + 刀 60 source-crop：部分可见（滚动中）→
-  裁剪放置——源带 = 可见 cell 行映射的像素区间，贴视口顶、下端裁 }
+{ 刀 23 部分可见 + 刀 60：kitty 已降级为元数据文本，部分可见视口首行
+  仍为元数据（顶未裁），其余可见行为空格 }
 procedure TestImageRenderPartial;
 var
   M: TScrollbackModel;
@@ -387,33 +381,31 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   LURI: string;
-  P: TImagePlacement;
-  LFitRows, LExpH: Integer;
+  LRow: string;
+  I: Integer;
 begin
   LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(8, 400));
   M := MakeImageModel(LURI);
-  LFitRows := M.BlockAt(0).Image.FitRows;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
-  { 视口只有 10 行 < FitRows：部分可见 → 裁剪放置（顶未裁、下端裁） }
+  { 视口只有 10 行 < FitRows：kitty 降级后首行为元数据，其余为空格 }
   R.Render(M, 0, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, True);
-  CheckEqual(1, B.ImagePlacementCount, '部分可见裁剪放置');
-  P := B.ImagePlacementAt(0);
-  CheckEqual(10, P.Area.Height, '放置高 = 可见行数');
-  CheckEqual(0, P.Area.Top, '贴视口顶');
-  CheckEqual(0, P.SrcY, '顶未裁 SrcY=0');
-  LExpH := (10 * 400) div LFitRows;
-  CheckEqual(LExpH, P.SrcH, 'SrcH = 可见行映射像素带');
-  CheckTrue(P.SrcH < 400, 'SrcH < 整图高（确实裁剪）');
+  LRow := RowAsString(B, 0);
+  CheckEqual(TuiImageMetaLine(M.BlockAt(0).Image.Meta.Mime,
+    M.BlockAt(0).Image.Meta.Width, M.BlockAt(0).Image.Meta.Height,
+    M.BlockAt(0).Image.Meta.ByteLen), TrimRight(LRow),
+    'partial kitty fallback first row meta: "' + LRow + '"');
+  for I := 1 to 9 do
+    CheckEqual(StringOfChar(' ', 40), RowAsString(B, I), 'partial fallback rows');
   R.Free;
   B.Free;
   M.Free;
 end;
 
-{ 刀 60 source-crop——上端裁：块滚出视口顶后，源带从块中部开始；
-  SrcY > 0 且 Area 贴视口顶 }
+{ 刀 60 上端裁：kitty 降级后块滚出视口顶时首可见行非块首行，
+  按降级语义全为空格（元数据仅块首行 LogicalLine=0 输出） }
 procedure TestImageRenderCropTop;
 var
   M: TScrollbackModel;
@@ -421,8 +413,7 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   LURI: string;
-  P: TImagePlacement;
-  LFitRows: Integer;
+  LFitRows, I: Integer;
 begin
   LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(8, 400));
   M := MakeImageModel(LURI);
@@ -430,15 +421,11 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 40), CELL_EMPTY);
   Th := TuiThemeBuild(ttGrokNight);
   R := TScrollbackRenderer.Create;
-  { 滚过半图：块上部行在视口外 → 源带起点在像素中部 }
+  { 滚过半图：kitty 降级后可见行皆为空格（块首行已滚出视口） }
   R.Render(M, LFitRows div 2, B, DefaultRenderTheme(Th),
     Default(TScrollbackFoldOptions), Default(TTextSelection), 10, 0, True);
-  CheckEqual(1, B.ImagePlacementCount, '上端裁仍放置');
-  P := B.ImagePlacementAt(0);
-  CheckTrue(P.SrcY > 0, '上端裁 SrcY > 0');
-  CheckTrue(P.Area.Top <= 1, '放置贴视口顶（含 sticky 让位）');
-  CheckTrue(P.SrcH > 0, '源带高正');
-  CheckTrue(P.SrcY + P.SrcH <= 400, '源带不越整图底');
+  for I := 0 to 9 do
+    CheckEqual(StringOfChar(' ', 40), RowAsString(B, I), 'crop-top fallback blank');
   R.Free;
   B.Free;
   M.Free;
@@ -486,7 +473,7 @@ begin
     CheckEqual(LExp, RowAsString(B, I), 'halfblock pixel row');
   CheckEqual(StringOfChar(' ', 40), RowAsString(B, 20),
     'halfblock ends at fitrows');
-  CheckEqual(0, B.ImagePlacementCount, '半块模式无图像放置（不走 kitty）');
+  { 半块直写 cell，无 Buffer 图像队列 }
   { 左列 cell：▀ fg=红 bg=红（PH=40 ≫ LH=2 放大场景相邻像素行同源；
     fg≠bg 的缩小采样由 test_img 半块矩阵用例覆盖） }
   LCell := B.CellAt(0, 0);
@@ -560,7 +547,7 @@ begin
   for I := 10 to 11 do
     CheckEqual(StringOfChar(' ', 40), RowAsString(B, I),
       'halfband outside viewport blank');
-  CheckEqual(0, B.ImagePlacementCount, '半块行带不走 kitty 放置');
+  { 半块行带直写 cell，无 Buffer 图像队列 }
   R.Free;
   B.Free;
   M.Free;

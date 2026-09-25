@@ -117,8 +117,9 @@ begin
   Inc(CallCount);
   if InjectOnFirst and (CallCount = 1) and (not Injected) then
   begin
-    { turn 进行中提交 steer（与 turn 同线程：盒锁守卫保证并发安全） }
-    Rt.SteerTurnText('redirect now', stCurrent);
+    { turn 进行中提交 steer（与 turn 同线程：盒锁守卫保证并发安全；
+      经 Steer 端口，旧 SteerTurnText 垫片不再使用） }
+    Rt.Steer.SteerText('redirect now', stCurrent);
     Injected := True;
   end;
   if CallCount = 1 then
@@ -269,13 +270,13 @@ begin
     Rt.BindSession(Sess, False);
     Raised := False;
     try
-      Rt.SteerTurnText('   ', stCurrent);
+      Rt.Steer.SteerText('   ', stCurrent);
     except
       on E: EClusterRuntimeError do
         Raised := True;
     end;
     CheckTrue(Raised, 'blank steer rejected');
-    CheckEqual(Int64(0), Int64(Rt.SteerBox.PendingCount), 'box untouched');
+    CheckEqual(Int64(0), Int64(Rt.Steer.Box.PendingCount), 'box untouched');
   finally
     Rt.Free;
     Sess.Free;
@@ -293,12 +294,12 @@ begin
   try
     Rt.SetProvider(TFakeProvider.Create('reply'));
     Rt.BindSession(Sess, False);
-    QId := Rt.SteerTurnText('later please', stNext);
+    QId := Rt.Steer.SteerText('later please', stNext);
     CheckTrue(QId <> '', 'queue id returned');
-    CheckEqual(Int64(1), Int64(Rt.PendingQueueCount), 'queued');
-    CheckEqual(Int64(0), Int64(Rt.SteerBox.PendingCount), 'box empty');
-    CheckTrue(Rt.RunNextQueued, 'run queued steer');
-    CheckEqual(Int64(0), Int64(Rt.PendingQueueCount), 'drained');
+    CheckEqual(Int64(1), Int64(Rt.Queue.Count), 'queued');
+    CheckEqual(Int64(0), Int64(Rt.Steer.Box.PendingCount), 'box empty');
+    CheckTrue(Rt.Queue.RunNext, 'run queued steer');
+    CheckEqual(Int64(0), Int64(Rt.Queue.Count), 'drained');
   finally
     Rt.Free;
     Sess.Free;
@@ -342,7 +343,7 @@ begin
     CheckTrue(Pos('redirect now', Msg.Parts[0].Text) > 0, 'drained text');
     Msg := Sess.GetMessage(3);
     CheckTrue(Pos('steered final', Msg.Parts[0].Text) > 0, 'final text');
-    CheckEqual(Int64(0), Int64(Rt.SteerBox.PendingCount), 'box empty');
+    CheckEqual(Int64(0), Int64(Rt.Steer.Box.PendingCount), 'box empty');
   finally
     Rt.Free;
     Sess.Free;
@@ -362,9 +363,9 @@ begin
   try
     Rt.SetProvider(TFakeProvider.Create('reply'));
     Rt.BindSession(Sess, False);
-    Rt.SteerTurnText('keep me', stCurrent);
+    Rt.Steer.SteerText('keep me', stCurrent);
     Rt.Cancel;
-    CheckEqual(Int64(1), Int64(Rt.SteerBox.PendingCount),
+    CheckEqual(Int64(1), Int64(Rt.Steer.Box.PendingCount),
       'cancel preserves steer');
     { 取消后仍可跑：保留的 steer 在轮次边界被消费 }
     Prov := TSteerScriptProvider.Create;
@@ -663,6 +664,35 @@ begin
   end;
 end;
 
+{ 窄面回归：8 方法主面 + 五端口存在且旧兼容面已删除。
+  生存断言走真 TRuntime 实例（非重实现）；删除断言走编译期——本文件引用
+  任何已删成员即编译失败，故此处仅断言端口可用 + 主面可跑。 }
+procedure TestNarrowSurfacePorts;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+begin
+  Sess := TSession.Create('steer-narrow');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetProvider(TFakeProvider.Create('reply'));
+    Rt.BindSession(Sess, False);
+    CheckTrue(Rt.Queue <> nil, 'Queue port present');
+    CheckTrue(Rt.Steer <> nil, 'Steer port present');
+    CheckTrue(Rt.Jobs <> nil, 'Jobs port present');
+    CheckTrue(Rt.Subagents <> nil, 'Subagents port present');
+    CheckTrue(Rt.Assembly <> nil, 'Assembly port present');
+    CheckEqual(Int64(0), Int64(Rt.Queue.Count), 'queue empty');
+    CheckEqual(Int64(0), Int64(Rt.Jobs.Count), 'jobs empty');
+    CheckEqual(Int64(0), Int64(Rt.Subagents.Count), 'subagents empty');
+    Rt.RunTurnText('hi narrow');
+    CheckEqual('Idle', Rt.GetState.State, 'main turn idle via narrow surface');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -675,6 +705,7 @@ begin
   T.Test('cancel preserves steer', @TestCancelPreserves);
   T.Test('K2 host small interfaces', @TestK2HostSmallInterfaces);
   T.Test('K2.3 bounded parity', @TestK23BoundedParity);
+  T.Test('narrow surface ports (8+5)', @TestNarrowSurfacePorts);
   if not T.Run then
     Halt(1);
 end.

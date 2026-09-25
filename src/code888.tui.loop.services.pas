@@ -44,7 +44,8 @@ type
     TryIdleSkip 成功 = 零拷贝 + DirtyRows 清零（core DiffInto 未脏行跳过，
     t13b 空闲零整屏 Move）；TryReplay 仅判尺寸/缓存/许可（零拷贝，
     调用方走全量重渲；整屏 Move 已移除，见 t04 无整屏拷贝收敛）；
-    Store = 当前帧拷入缓存 + 按 ImagePlacementCount 设重放许可 + 清请求位。 }
+    Store = 当前帧拷入缓存 + 重放许可置 True + 清请求位（Buffer 纯 cell 化后
+    图片已进 cell/文本，无侧队列，重放安全）。 }
   TLoopRenderCache = class
   private
     FCache: TBuffer;
@@ -285,7 +286,9 @@ begin
     Exit;
   Move(ABuf.ContentPtr^, FCache.ContentPtr^,
     ABuf.Length_ * SizeOf(TCell));
-  FReplayWanted := ABuf.ImagePlacementCount = 0;
+  { Buffer 纯 cell 化后图片已进 cell/文本（半块直写/元数据），无侧队列，
+    缓存重放安全，恒许可。 }
+  FReplayWanted := True;
 end;
 
 function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;

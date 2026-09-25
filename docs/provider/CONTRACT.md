@@ -12,8 +12,13 @@
 
 `TLLMProvider` = 对大模型的唯一语义通讯门面。  
 
-**是：** 线协议适配、SSE 解析、**StreamDelta** 上送、Registry、模型列表、密钥内存注入。  
+**是：** 线协议适配、SSE 解析、**StreamDelta** 上送、Registry、模型列表、密钥内存注入、
+重试纯函数（状态分类/退避/钳帽/延迟；执行循环在适配器/transport）。
 **不是：** HttpClient 产品、session、工具执行、权限、UI。
+
+**收敛（provider-stabilize）：** 注册表 + 重试纯函数留本单元（`src/code888.provider.pas`
+内 `GRegistry` 数组增/覆/查 + `LLMStatusIsRetryable/LLMRetryBackoffMs/LLMClampRetryHintMs/LLMStreamRetryDelayMs`），
+**不拆** `provider.registry` / `provider.retry` 新单元；单入口语义不变（§2.3）。
 
 ### 1.2 与 protocol
 
@@ -84,6 +89,9 @@ end;
 type TLLMProvider = interface
   procedure SetAPIKey(const Key: string);
   procedure SetBaseURL(const URL: string);
+  function APIKey: string;  // S25：env 注入后主线程可读回验证
+  procedure SetKeyEnvName(const AName: string);  // B8：401 刷新来源 env 名
+  function RefreshAPIKey: Boolean;  // B8：重读 env，值变换 key 返 True，否则 False
   { 两参旧调用保留一轮，仅 deprecated 转发（经 DefaultCompletionOptions 到三参主路）；
     实现侧实例默认经 Set* 生效；新代码一律走 ProviderChatCompletion 三参主路 }
   function ChatCompletion(
@@ -98,17 +106,20 @@ type TLLMModel = record
   Id, DisplayName: string
 end;
 
-{ 单入口主路：三参唯一主路；两参仅 deprecated 转发（经 DefaultCompletionOptions）。
+{ 单入口主路：三参唯一主路；两参仅接口 deprecated 方法（经 DefaultCompletionOptions）。
   sunset 后两参移除，新代码一律三参；Options=Default 与两参等效。
-  分发：支持 ILLMProviderOpts 走 ChatCompletionOpts，否则回落两参形
- （旧实现实例默认生效，非 Default 分量被忽略）。nil Provider 抛 EInvalidArgument。 }
+  分发：支持 ILLMProviderOpts 走 ChatCompletionOpts，否则 Default 等效回落两参形
+  一轮直通（保 compact 摘要等无选项调用回兼容），非 Default 分量一律 Err
+ （ELLMError lecOther，fail-closed，杜绝静默丢选项；旧实现经 WrapLegacyProvider
+  显式包装，无探测回落；REMOVAL_IN next-round）。nil Provider 抛 EInvalidArgument。
+  本单元无第二 ProviderChatCompletion 重载。 }
 function ProviderChatCompletion(const Provider: TLLMProvider;
   const Messages: array of TMessage; const Tools: array of TToolSpec;
-  const Options: TCompletionOptions): ILLMCompletion; overload;
-function ProviderChatCompletion(const Provider: TLLMProvider;
-  const Messages: array of TMessage;
-  const Tools: array of TToolSpec): ILLMCompletion; overload; deprecated
-  'two-param retained one round; forwards via DefaultCompletionOptions';
+  const Options: TCompletionOptions): ILLMCompletion;
+
+{ 具选项能力面（三真适配器实现；单入口经显式 `as` 取本面） +
+  旧两参显式包装 TLegacyProviderOptsAdapter / WrapLegacyProvider（nil 即 nil；
+  Default 转两参形，非 Default 即 Err；REMOVAL_IN next-round）。 }
 ```
 
 ### 2.4 Registry
@@ -119,6 +130,21 @@ function  ResolveProvider(const Name: string): TLLMProvider;  // 未注册→明
 function  ProviderRegistered(const Name: string): Boolean;
 procedure ClearProviderRegistry;
 ```
+
+- 归属收敛：注册表留本单元（`GRegistry` 数组增/覆/查），**不拆** `provider.registry`
+  新单元；同名 **overwrite**，未知 Resolve **raise**（非 nil 崩）。
+
+### 2.5 重试纯函数归属
+
+- `LLMStatusIsRetryable`（429 + 5xx 可重试，其余 4xx 终结；401 走 B8 单次刷新，
+  不进此预算）：委托 core `HttpStatusIsRetryable` 单源，越界值恒终结。
+- `LLMRetryBackoffMs`（`ABaseMs·2^(AAttempt-1)`，单次封顶 10s）+
+  `LLMClampRetryHintMs`（委托 core `ClampHintMs`，帽单源 `CODE888_LLM_RETRY_CAP_MS`；
+  `<0` 无提示原样通过）+ `LLMStreamRetryDelayMs`（提示 `≥0` 优先并同帽收敛，
+  否则回退退避）。
+- `TryRefreshAPIKey`（B8 原语）+ `MapHttpStatusToLLMError`（401/429/400-overflow/
+  5xx 映射，`RetryAfterMs` 诚实上送，**不 sleep**）：留本单元，**不拆**
+  `provider.retry` 新单元；执行循环（等待/重发）在适配器/transport。
 
 ---
 

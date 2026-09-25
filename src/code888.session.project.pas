@@ -76,8 +76,14 @@ begin
   if not PathIsAbs(GD) then
     GD := PathJoin2(PathDir(AGitFile), GD);
   GD := PathTrimSep(GD);
+  { 锚定 worktree 容器：/worktrees/ 前须为 .git（标准）或 xxx.git（bare）——
+   上层暂存前缀自带 /worktrees/（如 ~/.grok/worktrees 下）前为 .grok，
+   不得误判；submodule 的 modules 路径无此标记。 }
   P := LastPos('/worktrees/', GD);
-  if (P <= 1) or (P = System.Length(GD) - System.Length('/worktrees/')) then
+  if (P < 5) or (Copy(GD, P - 4, 4) <> '.git') then
+    Exit;
+  { worktree 名须为单个末级分量 }
+  if LastPos('/', GD) >= P + Length('/worktrees/') then
     Exit;
   GD := Copy(GD, 1, P - 1);
   if PathBase(GD) = '.git' then

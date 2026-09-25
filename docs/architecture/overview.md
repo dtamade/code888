@@ -59,6 +59,28 @@ flowchart LR
   Core --> Plat
 ```
 
+### MID 先后顺序（横切规则）
+
+MID 六能力不是并列 blob；由内向外的装配先后（`uses` 实测，行为以 `scripts/check-modules.sh` exit code 为准）：
+
+```text
+protocol / version / shared（零 code888 依赖）
+  → session · config · provider（相互零 MID 边：session 仅 →protocol/version；
+    config 零 code888 依赖；provider 仅 →protocol/version/shared 子单元）
+  → hooks（+ session 只读引用；config 键经 runtime.ApplyConfig 转发，无直接 uses 边）
+  → workspace（+ hooks 事件扇出 + restore 内 session 只读；永不 →tools）
+  → tools（+ workspace.permission 中性类型例外；其余永不 →workspace）
+  → runtime（唯一装配者：持有 Session，消费 provider/tools/workspace/hooks/config）
+```
+
+规则：
+
+1. 依赖只朝内（外→内合法、同层合法、内→外 `REVERSE-DEP` 红）；MID 任一单元永不引用 `runtime*`（现存唯一 `runtime` 字样仅 `hooks.pas` 注释内迁入注，不进 `uses`）。
+2. `workspace → tools` 一律红；`tools → workspace` 仅 `workspace.permission` 中性类型例外——禁令优先于同层合法（明细与反例见 [`plans/ws-tools-allowlist.md`](../plans/ws-tools-allowlist.md)，§2 裁决归 wstools 任务，本任务不改）。
+3. `hooks` 只做事件扇出（`workspace → hooks` 单向，`Fire htWorkspaceEvent`）；`hooks` 永不回指 `workspace`/`tools`。
+4. `workspace.permission` 为中性叶（无 IO；`RedactSecrets` 实现节薄转发 `session.export`，接口零 `session` 边）。
+5. 编号换算单源见 [`plans/layer-mapping.md`](../plans/layer-mapping.md) §1；本文件只定先后，不重定义编号。
+
 ## 2. 交界
 
 | 从 | 到 | 契约 |

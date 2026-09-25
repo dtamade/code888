@@ -35,8 +35,14 @@ tools-assemble 阶段修订本 allowlist。`workspace.worktree→workspace` 与
 
 ## 2. allowlist 矩阵（`wstools_denied()` 可执行版）
 
-- 跨域互引禁令：`ws→tools` 一律红（现状零引用，禁后仍绿）；
-  `tools→ws` 仅 `→workspace.permission` 允，其余一律红（现状仅 7 处 `permission`，禁后仍绿）。
+- 跨域互引禁令（禁令优先于同层合法，wstools-explicit-cap）：`workspace*`/`tools*`
+  同属 `layer()`=2，同层互用默认合法，但本禁令先于同层判定——脚本先判
+  `wstools_denied()` 再落 `layer()` 朝内判定。`ws→tools` 一律红（现状零引用，
+  禁后仍绿）；`tools→ws` 仅 `→workspace.permission` 允（中性政策类型例外，
+  现状仅 7 处 `permission`，禁后仍绿），其余一律红。值面不经 `uses` 直调：
+  联网裁决面经 runtime `InjectToolContextPerTool` 门面注入（`TToolContext`/
+  `TNetCtx` 盖章，空表即拒），git 句柄经同一门面注入 `GitRepo`
+ （`IToolGitRepository` 端口归 tools 拥有，workspace 经适配供给）。
 - `ws-base(3)`：仅允 base 内聚；`→ws-core/ws-ops/ws-facade` 一律红（叶须守叶；
   现状三叶零 `workspace.*` 依赖，禁后仍绿）。
 - `ws-core`：`workspace.core` 零 `workspace.*` 依赖（→任一 `workspace.*` 即红）；
@@ -97,5 +103,14 @@ tools-assemble 阶段修订本 allowlist。`workspace.worktree→workspace` 与
 2. 反例：临时给任一 `workspace.*` 加 `uses code888.tools.git`（或任一 `tools-impl`
    加 `uses code888.workspace.core`，或 `tools.git` 加 `uses code888.tools`），
    脚本须非 `0` 且报 `WS-TOOLS-SUB-DEP`；还原后重跑须 `0`。
-3. `make test-workspace test-worktree test-tools` 绿；`time sh scripts/check-modules.sh` 与
-   `docs/plans/layer-mapping.md` §8 基线差 `≤20%`（脚本仅增 `case` 分支，热路径零改）。
+   禁令优先反例：临时给任一 `tools-impl` 加 `uses code888.workspace.core`
+  （同层 `layer()`=2 互用默认合法，但跨域禁令须先红），脚本须非 `0` 且报
+   `WS-TOOLS-SUB-DEP` 而非放行；还原后重跑须 `0`。
+3. 门面注入：`TestWsToolsFacadeInjection`（`tests/tools/test_tools.lpr`）——
+   同一裁决面 `Decide` 放行后经 `ToolCtxFromSlices` 盖章的 `TNetCtx` 进窄主路
+   `ToolFetchUrl` 须同语义放行；`GitRepo=nil` 时 `ToolGitStatus`/`ToolGitDiff`
+   具名 fail-closed（`no git repository attached`），注入后由适配供给（门测只断
+   nil 拒绝面，不启动真仓库）。
+4. `make test-workspace test-worktree test-tools` 绿；`time sh scripts/check-modules.sh` 与
+   `docs/plans/layer-mapping.md` §8 基线差 `≤20%`（脚本仅增注释分支，热路径零改；
+   `src/` 注释零热路径，性能零影响）。

@@ -186,8 +186,10 @@ begin
   end;
 end;
 
-{ 图片放置候选（sbImage 块可见行带收集；循环末统一放置：
-  kitty=PlaceImageEncoded 源带裁剪、ipHalfBlock=直写可见带 ▀ 色块 cell） }
+{ 图片放置候选（sbImage 块可见行带收集；循环末直写可见带 ▀ 色块 cell。
+  kitty 直传已随 core Buffer 纯 cell 化下线（core image_mgr owner，
+  终端侧 HasPendingImageTransmit 仍为 False 桩、无回接），本单元不再经
+  Buffer 排队编码图流；kitty 协议降级为元数据文本，与 sixel/默认同形） }
 const
   { ▀ U+2580 UPPER HALF BLOCK（UTF-8 三字节）；fg=上像素 bg=下像素。
     须保持 Byte 数组类型布局（untyped 形参按字节读）。
@@ -199,16 +201,12 @@ type
     Top: Integer;
     Cols: Integer;
     Rows: Integer;
-    Meta: TTuiImageMeta;
-    Bytes: TBytes;
-    { 刀 55：Half=True 时 Cells 携带半块像素（Bytes/Encoded 不用） }
+    { 仅半块像素路径（Cells 携带半块像素）；kitty 编码直传已下线，
+      不再存 Meta/Bytes/Src 带 }
     Half: Boolean;
     Cells: TTuiHalfCells;
-    { 刀 60 source-crop：部分可见块的源带。Band0 = 半块矩阵行偏移
-      （cell 单位）；SrcY/SrcH = kitty 源像素带（SrcH=0 = 整图） }
+    { 部分可见块的源带：Band0 = 半块矩阵行偏移（cell 单位） }
     Band0: Integer;
-    SrcY: Integer;
-    SrcH: Integer;
   end;
 
 { 块行流缓存（渲染器按块索引惰性重算；自定义渲染器经注册表生效） }
@@ -479,17 +477,19 @@ var
   LSelHash: QWord;
   LEvals: Integer;
 
-  { 结算当前图片块：完全可见整图放置（零回归）；部分可见（滚动中）
-    刀 60 source-crop——按块内可见 cell 行带裁剪：kitty 发源像素带
-    （x/y/w/h），半块写可见行带的 cell 子矩阵。载荷按协议二选一：
-    kitty=原始 PNG 字节直传、ipHalfBlock=半块 cell 矩阵 }
+  { 结算当前图片块：仅半块像素路径（ipHalfBlock）收集可见行带 cell 子矩阵。
+    kitty 编码直传已随 core Buffer 纯 cell 化下线：AImagePixels=True 时直接
+    退出，调用方走元数据文本降级（与 sixel/默认同形），不再收集放置。 }
   procedure SettlePlace;
   var
     LImgData: TScrollbackImage;
-    LVis, LBand0, LPixY0, LPixY1: Integer;
+    LVis, LBand0: Integer;
     LCap: Integer;
   begin
     if LImgBlock < 0 then
+      Exit;
+    { kitty 直传无消费方（终端侧未回接 image_mgr）：不收集，直接降级 }
+    if AImagePixels then
       Exit;
     LImgData := AModel.BlockAt(LImgBlock).Image;
     if (not LImgData.Meta.Valid) or (LImgData.FitCols <= 0) then
@@ -497,7 +497,7 @@ var
     LVis := LImgLastRow - LImgTop + 1;
     if (LVis <= 0) or (LVis > LImgData.FitRows) then
       Exit;
-    if (not AImagePixels) and (not FHalfValid) then
+    if not FHalfValid then
       Exit;
     { 可见带 = 块内 cell 行区间 [LCurBand0 .. LCurBand0+LVis-1]
       （块相对行号 = 视图行 LogicalLine；滚动中首行 > 0 或尾行 <
@@ -513,37 +513,12 @@ var
     end;
     LImgPlaces[LPlaceCount].Top := LImgTop;
     LImgPlaces[LPlaceCount].Rows := LVis;
-    LImgPlaces[LPlaceCount].Meta := LImgData.Meta;
     LImgPlaces[LPlaceCount].Band0 := LBand0;
-    if (LBand0 > 0) or (LBand0 + LVis < LImgData.FitRows) then
-    begin
-      LPixY0 := LBand0 * LImgData.Meta.Height div LImgData.FitRows;
-      LPixY1 := (LBand0 + LVis) * LImgData.Meta.Height div
-        LImgData.FitRows;
-      LImgPlaces[LPlaceCount].SrcY := LPixY0;
-      LImgPlaces[LPlaceCount].SrcH := LPixY1 - LPixY0;
-      if LImgPlaces[LPlaceCount].SrcH < 1 then
-        LImgPlaces[LPlaceCount].SrcH := 1;
-    end
-    else
-    begin
-      LImgPlaces[LPlaceCount].SrcY := 0;
-      LImgPlaces[LPlaceCount].SrcH := 0;
-    end;
-    if AImagePixels then
-    begin
-      LImgPlaces[LPlaceCount].Half := False;
-      LImgPlaces[LPlaceCount].Cols := LImgData.FitCols;
-      LImgPlaces[LPlaceCount].Bytes := LImgData.Bytes;
-    end
-    else
-    begin
-      LImgPlaces[LPlaceCount].Half := True;
-      LImgPlaces[LPlaceCount].Cols := FHalfCols;
-      { Rows 保持公共值 = 可见行带高（Band0 起源行偏移取子矩阵）；
-        刀 60 前恒等于 FHalfRows（完全可见才收集） }
-      LImgPlaces[LPlaceCount].Cells := FHalfCells;
-    end;
+    LImgPlaces[LPlaceCount].Half := True;
+    LImgPlaces[LPlaceCount].Cols := FHalfCols;
+    { Rows 保持公共值 = 可见行带高（Band0 起源行偏移取子矩阵）；
+      刀 60 前恒等于 FHalfRows（完全可见才收集） }
+    LImgPlaces[LPlaceCount].Cells := FHalfCells;
     Inc(LPlaceCount);
   end;
 
@@ -623,10 +598,9 @@ begin
       LView[I].Lang := LStateLang;
     LKind := AModel.BlockAt(LView[I].BlockIndex).Kind;
     LCurrHalf := False;
-    { 刀 23 图片块：占位行文本化（像素模式=空格；降级=首行元数据）；
-      可见行带收集到放置列表（循环末统一 PlaceImageEncoded，图片挂屏
-      时 core EndFrame 负责传输/放置）。刀 60：部分可见 → 源带裁剪
-      放置（kitty x/y/w/h；半块写可见行带），不再等滚动稳定 }
+    { 刀 23 图片块：占位行文本化（半块像素成功=空格直写 ▀；其余=首行元数据）。
+      kitty 协议已降级为元数据文本（core Buffer 纯 cell 化后无编码图流消费方，
+      与 sixel/默认同形）。刀 60：半块部分可见写可见行带子矩阵，不再等滚动稳定 }
     if LKind = sbImage then
     begin
       LImg := AModel.BlockAt(LView[I].BlockIndex).Image;
@@ -641,11 +615,11 @@ begin
             kTuiImageMaxCols, kTuiImageMaxRows,
             FHalfCols, FHalfRows, FHalfCells);
         end;
-        if AImagePixels or ((not AImagePixels) and FHalfValid) then
+        if (not AImagePixels) and FHalfValid then
         begin
           LView[I].Text := ' ';
           { ipHalfBlock 成功 → 本行 buffer 真值是 ▀ 色块（循环末直写） }
-          LCurrHalf := not AImagePixels;
+          LCurrHalf := True;
         end
         else if (LView[I].LogicalLine = 0) and (LView[I].SegIdx = 0) then
           LView[I].Text := TuiImageMetaLine(LImg.Meta.Mime,
@@ -730,15 +704,16 @@ begin
         FCacheText[I] := '';
       end;
     end;
-  { 刀 23：末尾结算最后一块 + 放置可见图片块（居中于 buffer 宽；
-    kitty 数据直传 f=100 + 刀 60 源带裁剪；刀 55 ipHalfBlock 直写 ▀
-    真彩色块 cell） }
+  { 刀 23：末尾结算最后一块 + 直写可见图片行带（居中于 buffer 宽；
+    刀 55 ipHalfBlock 直写 ▀ 真彩色块 cell；kitty/sixel/默认走元数据文本，
+    无 Buffer 图像队列） }
   if LImgBlock >= 0 then
     SettlePlace;
   if ABuf <> nil then
     TuiDirtyEnsure(FDirty, ABuf.Height);
   for I := 0 to LPlaceCount - 1 do
   begin
+    { 仅半块条目（SettlePlace 已过滤 kitty/无效）：恒 Half=True }
     if LImgPlaces[I].Half then
     begin
       LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
@@ -765,22 +740,6 @@ begin
           全高度：QWord fast-path + 显式集，≥64 行经 FDirty 权威覆盖） }
         TuiMarkDirtyFull(ABuf, FDirty, LImgPlaces[I].Top + LR);
       end;
-    end
-    else
-    begin
-      LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
-      if LX < 0 then
-        LX := 0;
-      { 刀 60：SrcH>0 = 部分可见源带（kitty x/y/w/h 裁剪放置）；
-        SrcH=0 = 整图（core 侧零回归） }
-      ABuf.PlaceImageEncoded(LImgPlaces[I].Meta.Hash,
-        TRect.Make(LX, LImgPlaces[I].Top,
-          LImgPlaces[I].Cols, LImgPlaces[I].Rows),
-        @LImgPlaces[I].Bytes[0],
-        LImgPlaces[I].Meta.ByteLen,
-        LImgPlaces[I].Meta.Width, LImgPlaces[I].Meta.Height,
-        0, LImgPlaces[I].SrcY,
-        LImgPlaces[I].Meta.Width, LImgPlaces[I].SrcH);
     end;
   end;
   FRow0 := ARow0;

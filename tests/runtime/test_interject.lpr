@@ -56,7 +56,7 @@ begin
   end;
   if GInterjectRt <> nil then
   begin
-    GInterjectRt.Interject(GInterjectText);
+    GInterjectRt.Steer.Interject(GInterjectText);
     GInterjectRt := nil;
   end;
   AResult := MakeToolResultOkText('', 'a-hit');
@@ -233,7 +233,7 @@ begin
   end;
   if InjectOnFirst and (N = 1) and (GInterjectRt <> nil) then
   begin
-    GInterjectRt.Interject(GInterjectText);
+    GInterjectRt.Steer.Interject(GInterjectText);
     GInterjectRt := nil;
   end;
   if N >= 2 then
@@ -316,13 +316,13 @@ begin
   PermCtx := DefaultPermissionContext;
   PermCtx.LogicalRoot := '/tmp';
   PermCtx.Trusted := True;
-  Rt.SetPermissionContext(PermCtx);
+  Rt.Assembly.SetPermissionContext(PermCtx);
   ToolCtx := Default(TToolContext);
   ToolCtx.LogicalRoot := '/tmp';
-  Rt.SetToolContext(ToolCtx);
+  Rt.Assembly.SetToolContext(ToolCtx);
   Rt.SetProvider(Prov);
   IjConfirmCount := 0;
-  Rt.SetConfirmCallback(@IjConfirmHandler);
+  Rt.Assembly.SetConfirmCallback(@IjConfirmHandler);
 end;
 
 function CountKind(ASess: TSession; const AKind: string): Integer;
@@ -441,7 +441,7 @@ begin
     Rt.BindSession(Sess, False);
     Raised := False;
     try
-      Rt.Interject('   ');
+      Rt.Steer.Interject('   ');
     except
       on E: EClusterRuntimeError do
         Raised := True;
@@ -486,8 +486,8 @@ begin
     Prov := TIjProvider.Create(imGated);
     SetupIjTurn(Rt, Prov);
     Rt.BindSession(Sess, False);
-    Rt.SetCancelPreference(cpAsk);
-    CheckEqual(Ord(cpAsk), Ord(Rt.CancelPreference), 'getter');
+    Rt.Steer.SetCancelPreference(cpAsk);
+    CheckEqual(Ord(cpAsk), Ord(Rt.Steer.CancelPreference), 'getter');
     IjConfirmResult := False;
     RunGatedTurn(Rt, Prov);
     CheckTrue(Pos('gated-final', FinalText(Sess)) > 0, 'completed');
@@ -512,7 +512,7 @@ begin
     Prov := TIjProvider.Create(imGated);
     SetupIjTurn(Rt, Prov);
     Rt.BindSession(Sess, False);
-    Rt.SetCancelPreference(cpAsk);
+    Rt.Steer.SetCancelPreference(cpAsk);
     IjConfirmResult := True;
     RunGatedTurn(Rt, Prov);
     CheckEqual(Int64(1), Int64(Prov.CallCount), 'stopped in gate');
@@ -538,7 +538,7 @@ begin
     Prov := TIjProvider.Create(imGated);
     SetupIjTurn(Rt, Prov);
     Rt.BindSession(Sess, False);
-    Rt.SetCancelPreference(cpAlwaysContinue);
+    Rt.Steer.SetCancelPreference(cpAlwaysContinue);
     IjConfirmResult := True;
     RunGatedTurn(Rt, Prov);
     CheckTrue(Pos('gated-final', FinalText(Sess)) > 0, 'completed');
@@ -562,12 +562,12 @@ begin
     Prov := TIjProvider.Create(imGated);
     SetupIjTurn(Rt, Prov);
     Rt.BindSession(Sess, False);
-    Rt.SetCancelPreference(cpAlwaysStop);
-    CheckEqual(Ord(cpAlwaysStop), Ord(Rt.CancelPreference), 'getter');
-    Rt.SetCancelPreference(cpAlwaysContinue);
-    CheckEqual(Ord(cpAlwaysContinue), Ord(Rt.CancelPreference),
+    Rt.Steer.SetCancelPreference(cpAlwaysStop);
+    CheckEqual(Ord(cpAlwaysStop), Ord(Rt.Steer.CancelPreference), 'getter');
+    Rt.Steer.SetCancelPreference(cpAlwaysContinue);
+    CheckEqual(Ord(cpAlwaysContinue), Ord(Rt.Steer.CancelPreference),
       'getter 2');
-    Rt.SetCancelPreference(cpAlwaysStop);
+    Rt.Steer.SetCancelPreference(cpAlwaysStop);
     RunGatedTurn(Rt, Prov);
     CheckEqual(Int64(1), Int64(Prov.CallCount), 'stopped in gate');
     CheckEqual(Int64(1), Int64(Sess.MessageCount), 'user only');

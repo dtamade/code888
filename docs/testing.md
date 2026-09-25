@@ -1,14 +1,19 @@
 # testing.md — code888 测试体系
 
-> 门测入口 `make test`（全绿：**46 个测试二进制 / 17 门测目标**）；通过条目数
-> 唯一记录 = [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字
+> 门测入口 `make test`（轻门：仅 `test-*` 单元门测 + 静态守护，
+> 不含 bench/smoke/e2e）；重门 `make test-full` = 轻门 +
+> `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`。
+> 通过条目数唯一记录 = [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，
+> 本页不复制数字（计数以 `sh scripts/gen-test-count.sh` 输出为准
 > （计数法见 [`design-conventions.md`](./design-conventions.md) §6.3）。
 > 测试框架唯一来源：`nextpas.core.test`（禁止手写第二套框架）。
 
 ## 1. 运行方式
 
 ```bash
-make test          # 全部门测（编译 + 执行 + 断言汇总）
+make test          # 轻门（编译 + 执行 + 断言汇总，不含重型）
+make test-full     # 重门 = 轻门 + bench-check/smoke-tui/check-idle-cpu/check-server-e2e
+make release-check # 发布重门 = test-full + 入口构建/version双跑/安装冒烟（发布前跑；迭代期用 make test）
 make test-<mod>    # 单模块，如 make test-session
 make test-phase1   # Phase 1 门测（条目数见 ROADMAP §8）
 make test-server   # server 门测（rpc/transport/agent/daemon）
@@ -24,7 +29,7 @@ make test-server   # server 门测（rpc/transport/agent/daemon）
 |------|--------|------|
 | test-protocol | test_protocol | 类型层：Message/Part/ToolSpec/Event/快照序列化 |
 | test-session | test_session | 会话域：记录/加载/预算/计数对齐/workspace 绑定 |
-| test-provider | test_provider | 门面 + 注册表 + 适配器（fake/replay/openai/anthropic）+ SSE（61 条 T.Test 条目） |
+| test-provider | test_provider | 门面 + 注册表 + 适配器（fake/replay/openai/anthropic）+ SSE |
 | test-permission | test_permission | 权限裁决：白名单/路径前缀/Net 三元组/批准缓存 |
 | test-git | test_git | git 封装（core 侧本地） |
 | test-workspace | test_workspace | 工作树域：attach/应用/meta |
@@ -58,4 +63,5 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 
 - 新模块门测放 `tests/<module>/`，注册进 Makefile `test-<mod>` 目标
 - 修改 CONTRACT 行为 → 先改测试再改实现（红→绿）
-- 基准：`nextpas.core.bench`（不在门测路径内）；**性能回归门 `make bench-check`**（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md §4.1，提交/发布前跑）
+- 基准：`nextpas.core.bench`（不在轻门路径内，重型仅 `make test-full`/`make release-check` 承担）；**性能回归门 `make bench-check`**（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md §4.1，提交/发布前跑）
+- 轻重边界：迭代期用轻门 `make test`；发布前必须 `make release-check` PASS（Makefile 前置强制 `test-full`，重型由前置承担、不在脚本内重复单列）

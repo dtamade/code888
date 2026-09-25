@@ -90,7 +90,7 @@ if [ -f "$f" ]; then
 fi
 
 # K0.2 新增规则（6-10）：落地前 warn（单源未建），落地后转硬门；
-# 本批 6/7/8/9/10 当前均为 warn（K2.1/K2.2/K2.4a/K2.4b/K5.2 未落地），现有违反列清单
+# 6/7/8/9/10 均已转硬门（K2.1/K2.2/K2.4a/K2.4b/K5.2 单源已落地，一行薄转发豁免）
 warn() { echo "WARN-DRIFT: $1"; }
 
 # 6. JSON 标量 helper：新实现一律落 code888.shared.jsonscalar（K2.1 单源）；
@@ -113,7 +113,8 @@ for f in "$SRC"/code888.tools.*.pas "$SRC"/code888.workspace.permission.pas; do
     if is_thin_forward "$f" "$fn"; then
       continue
     fi
-    warn "$f 自实现 JSON 标量 helper $fn（K2.1 落地后须删实现改委托）"
+    warn "$f 自实现 JSON 标量 helper $fn（K2.1 单源已落地，须删实现改委托）"
+    fail=1
   done
 done
 
@@ -194,11 +195,12 @@ for f in "$SRC"/*.pas; do
   fi
 done
 
-# 10. 重试命名：runtime.pas 不得新增 Retry* 转发（K5.2；现有转发 warn）
+# 10. 重试命名：runtime.pas 不得新增 Retry* 转发（K5.2 已落地硬门；须直引 runtime.retry）
 if [ -f "$SRC/code888.runtime.pas" ]; then
   body=$(strip "$SRC/code888.runtime.pas")
   if echo "$body" | grep -qE "function RetryNoteText|function Retry[A-Za-z]*Text"; then
-    warn "code888.runtime.pas 含 Retry* 转发（K5.2 删除改直引 runtime.retry）"
+    warn "code888.runtime.pas 含 Retry* 转发（K5.2 已落地，删除改直引 runtime.retry）"
+    fail=1
   fi
 fi
 

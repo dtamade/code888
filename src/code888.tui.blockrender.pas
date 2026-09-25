@@ -379,8 +379,8 @@ begin
   end;
 end;
 
-{ sbImage：占位空行流（渲染层按终端协议填充：像素=空格+PlaceImageEncoded，
-  降级=元数据文本首行 + 空格） }
+{ sbImage：占位空行流（渲染层按终端协议填充：半块像素=空格直写 ▀，
+  其余=元数据文本首行 + 空格；kitty 编码直传已随 core Buffer 纯 cell 化下线） }
 function RenderImageBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 begin
   Result := LinesAsFlow(AB);

@@ -270,6 +270,22 @@ function GetState: SessionSnapshot;
   （只读行，比 plan 更严；plan/todo/question 落笔与 plans/ 例外一律拒）。
 - 门测：`tests/runtime/test_plan.lpr` **+2**（分级拒写/分级只读行）。
 
+### 3.8 八方法 + 五端口（runtime-caller-migrate 落地）
+
+> 映射与迁移清单见 [`bridge-migration.md`](bridge-migration.md) §7–§8。
+
+- 主面（`TRuntime`，长期稳定）：`BindSession` / `SetProvider` / `SetTools` /
+  `RunTurnText` / `RunTurnMessage` / `GetState` / `Cancel` / `RequestCancel`。
+- 五端口（`TRuntime.Queue/Steer/Jobs/Subagents/Assembly` 借用视图，调用方不得
+  Free）：`Queue.Count/AdmitText/AdmitMessage/RunNext/Restore`、
+  `Steer.SteerText/Box/Interject/SetCancelPreference/CancelPreference`、
+  `Jobs.Count/At/Wait/Cancel/Promote`、`Subagents.Count/At/Reset`、
+  `Assembly` 装配八面 + 压缩/检查点/预算/重试/环境/回调/工具装配/会话元
+  （`CurrentSessionId`→`SessionId`、`SetSandboxMode`→`SetSandboxBwrap`，其余同名）。
+- 生产调用方（cli/tui/server/tests）一律走主面 + 五端口；§3.1–§3.7 历史刀注中的
+  旧门面名为落地记录。`Bridge*` 垫片已删除；`deprecated` 垫片保留一轮
+  （`REMOVAL_IN next-round`），调用方迁完即删。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |
@@ -281,7 +297,7 @@ function GetState: SessionSnapshot;
 | GetState 快照 | 调用并返回 | 提供不可变拷贝语义 |
 | Cancel 删树/删盘 | **禁止** | 归档/删除另 API |
 
-**Surface（cli/tui/server）**：只 `BindSession` + `RunTurn*` + `Cancel` + `GetState`；**禁止** Turn 中途直接改 `Session.messages`。
+**Surface（cli/tui/server）**：只 `BindSession` + `RunTurn*` + `Cancel` + `GetState` + 五端口（§3.8）；**禁止** Turn 中途直接改 `Session.messages`。
 
 ## 5. 不变量
 

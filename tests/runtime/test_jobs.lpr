@@ -551,13 +551,13 @@ begin
   PermCtx := DefaultPermissionContext;
   PermCtx.LogicalRoot := '/tmp';
   PermCtx.Trusted := True;
-  Rt.SetPermissionContext(PermCtx);
+  Rt.Assembly.SetPermissionContext(PermCtx);
   ToolCtx := Default(TToolContext);
   ToolCtx.LogicalRoot := '/tmp';
-  Rt.SetToolContext(ToolCtx);
+  Rt.Assembly.SetToolContext(ToolCtx);
   Rt.SetProvider(Prov);
   JobsConfirmCount := 0;
-  Rt.SetConfirmCallback(@JobsConfirmHandler);
+  Rt.Assembly.SetConfirmCallback(@JobsConfirmHandler);
 end;
 
 function WaitJobDone(Rt: TRuntime; const AId: string;
@@ -570,7 +570,7 @@ var
 begin
   T0 := GetTickCount64;
   repeat
-    if Rt.BackgroundJobAt(0, Id, Ord_) and (Id = AId) then
+    if Rt.Jobs.At(0, Id, Ord_) and (Id = AId) then
     begin
       St := TJobState(Ord_);
       if St <> jsRunning then
@@ -605,14 +605,14 @@ begin
     for I := 0 to High(CollectToolResults(Msg)) do
       S := S + '|' + CollectToolResults(Msg)[I].Text;
     CheckTrue(Pos('started in background', S) > 0, 'receipt');
-    CheckTrue(Rt.BackgroundJobAt(0, Id, Ord_), 'job listed');
+    CheckTrue(Rt.Jobs.At(0, Id, Ord_), 'job listed');
     CheckTrue(WaitJobDone(Rt, Id, 5000), 'job done');
     { 下轮首轮推理前回注 }
     Rt.RunTurnText('nudge');
     CheckTrue(Prov.SawJobOut, 'result delivered');
     CheckTrue(HasEventKind(Sess, EK_JOB_STARTED), 'started trail');
     CheckTrue(HasEventKind(Sess, EK_JOB_FINISHED), 'finished trail');
-    CheckTrue(Rt.SubagentCount >= 1, 'member registered');
+    CheckTrue(Rt.Subagents.Count >= 1, 'member registered');
   finally
     Rt.Free;
     Sess.Free;
@@ -646,7 +646,7 @@ begin
       S := S + '|' + TRs[I].Text;
     CheckTrue(Pos('bg-out', S) > 0, 'serial result');
     CheckFalse(Pos('started in background', S) > 0, 'no receipt');
-    CheckEqual(Int64(0), Int64(Rt.BackgroundJobCount), 'no jobs');
+    CheckEqual(Int64(0), Int64(Rt.Jobs.Count), 'no jobs');
   finally
     Rt.Free;
     Sess.Free;
@@ -674,16 +674,16 @@ begin
     SetupJobsTurn(Rt, Prov);
     Rt.BindSession(Sess, False);
     Rt.RunTurnText('go gated');
-    CheckTrue(Rt.BackgroundJobAt(0, Id, Ord_), 'job listed');
+    CheckTrue(Rt.Jobs.At(0, Id, Ord_), 'job listed');
     CheckTrue(Prov.Entered.WaitTimeout(5000000000), 'member entered');
-    CheckTrue(Rt.CancelBackgroundJob(Id), 'cancel api');
+    CheckTrue(Rt.Jobs.Cancel(Id), 'cancel api');
     Prov.ReleaseEv.SetEvent;
-    CheckTrue(Rt.WaitBackgroundJob(Id, -1, OutTxt, Ok), 'wait');
+    CheckTrue(Rt.Jobs.Wait(Id, -1, OutTxt, Ok), 'wait');
     CheckFalse(Ok, 'not ok');
     CheckEqual('run_agent: cancelled', OutTxt, 'cancel text');
     CheckTrue(HasEventKind(Sess, EK_JOB_FINISHED), 'finished trail');
     St := jsRunning;
-    CheckTrue(Rt.BackgroundJobAt(0, Id, Ord_), 'still listed');
+    CheckTrue(Rt.Jobs.At(0, Id, Ord_), 'still listed');
     St := TJobState(Ord_);
     CheckEqual(Ord(jsCancelled), Ord(St), 'cancelled state');
   finally

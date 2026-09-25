@@ -130,10 +130,10 @@ begin
   PermCtx := DefaultPermissionContext;
   PermCtx.LogicalRoot := '/tmp';
   PermCtx.Trusted := True;
-  Rt.SetPermissionContext(PermCtx);
+  Rt.Assembly.SetPermissionContext(PermCtx);
   ToolCtx := Default(TToolContext);
   ToolCtx.LogicalRoot := '/tmp';
-  Rt.SetToolContext(ToolCtx);
+  Rt.Assembly.SetToolContext(ToolCtx);
   Prov := TFakeProvider.Create('wire-ok');
   Rt.SetProvider(Prov);
 end;
@@ -183,7 +183,7 @@ begin
   try
     SetupWireTurn(Rt);
     Rt.BindSession(S, False);
-    Rt.SetCheckpointPerPrompt(True);
+    Rt.Assembly.SetCheckpointPerPrompt(True);
     Rt.RunTurnText('hi1');
     Rt.RunTurnText('hi2');
     Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
@@ -214,7 +214,7 @@ begin
   try
     SetupWireTurn(Rt);
     Rt.BindSession(S, False);
-    Rt.SetCheckpointPerPrompt(True);
+    Rt.Assembly.SetCheckpointPerPrompt(True);
     Rt.RunTurnText('hi');
     Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
     try
@@ -260,8 +260,8 @@ begin
     try
       CheckTrue(Mgr.CreateCheckpoint(S, 'manual-v1', Cp0, Err),
         'manual: ' + Err);
-      Rt.SetCheckpointHost(Host);
-      Rt.SetCheckpointPerPrompt(True);
+      Rt.Assembly.SetCheckpointHost(Host);
+      Rt.Assembly.SetCheckpointPerPrompt(True);
       Rt.RunTurnText('hi1');
       WriteFileText(F, 'v2');
       Rt.RunTurnText('hi2');

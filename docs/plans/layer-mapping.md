@@ -1,7 +1,7 @@
 # 分层守护映射表（guard ↔ registry）
 
 > 权威：本表是 `scripts/check-modules.sh` 内 `layer()` 数字与 `module-registry.md` 内 L1/L2/L3 的唯一对照；行为判定以脚本 exit code 为准。
-> 范围：只做守护口径对齐（P3-2），不改 `src/` 物理布局与产品语义；布局只出规划不搬。
+> 范围：守护口径对齐 + 双模过渡（physical-guard-decision）：`src/*.pas` 平铺为现行真源（Mode A），目标目录布局仅登记不搬（Mode B 规划，见 [`physical-isolation-decision.md`](./physical-isolation-decision.md)）；不改产品语义。
 > 对齐：[`../module-registry.md`](../module-registry.md) · [`../nextpas-core-bridge.md`](../nextpas-core-bridge.md) §7.1。
 
 ## 1. 映射表（数字相反、方向一致）
@@ -17,11 +17,23 @@
 | 3 | 装配 | L2 | `runtime*` | 持有 Session，依赖接口朝内 |
 | 4 | 表层最外 | L1（含 L2 表层例外） | `cli*`（L1）、`tui*`（L2 表层）、`server*`（L2 表层）、`promptlib`（L1 表层，见 §3） | 表层互用同层合法（如 `tui.complete` → `promptlib`） |
 
+换算式（单源，本节为准；registry 只注 L1/L2/L3，脚本只认 `layer()` 数字）：
+`L1 ↔ layer 4`（表层；`tui*`/`server*` 为 L2 表层例外仍取 4）；`L2 ↔ layer 1/2/3`（按上表成员列归属）；
+`L3 ↔ layer 2`（坍缩至域/编排层，父→子/子→父同层合法）。编号相反、方向一致（均为依赖朝内）；
+行为判定以脚本 exit code 为准；`layer()` 函数变更留 `physical-guard-decision` 任务，本任务不动脚本。
+
 ## 2. 判定规则（脚本原文为准）
 
 - `UNKNOWN-LAYER`：`layer()` 回 9（未登记前缀），须先登记本表与 registry 再补脚本。
 - `UNKNOWN-DEP`：依赖目标未映射（含未来 `shared.*` 未登记即红，本表已预登记）。
 - `REVERSE-DEP`：`ulayer < dlayer`（低层引用高层）。
+- `WS-TOOLS-SUB-DEP`（禁令优先于同层合法，wstools-explicit-cap）：`workspace*`/`tools*`
+  同属 `layer()`=2，同层互用默认合法，但跨域互引禁令先于同层判定——脚本先判
+  `wstools_denied()` 再落 `layer()` 朝内判定。`ws→tools` 一律红；`tools→ws` 仅
+  `→workspace.permission` 中性类型例外，其余一律红。值面经 runtime 门面注入
+  （`InjectToolContextPerTool` 盖章进 `TToolContext`/`TNetCtx`），tools 不直调
+  permission `Decide`；git 句柄经同一门面注入 `GitRepo`（端口类型归 tools 拥有）。
+  例外明细与反例见 [`ws-tools-allowlist.md`](./ws-tools-allowlist.md) §2–§4。
 - `PROTOCOL-DEP`：`code888.protocol` 任何出站依赖即红。
 - `RTL-LEAK`：`Classes/SysUtils/Math/StrUtils/DateUtils/Process` 进 `uses` 即红。
 - `CORE-DEP`：`nextpas.core.*` 越权（http 仅 provider 等，见脚本 `core_denied()`）。
@@ -49,7 +61,7 @@
 
 复现：`sh scripts/check-modules.sh`（即 `make check-modules`）须 `exit 0`。
 
-- 现状 `src/` 169 单元前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后 `shared.tokens`/`shared.jsonscalar` 不触发 `UNKNOWN-DEP`。
+- 现状 `src/` 172 单元前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后 `shared.tokens`/`shared.jsonscalar` 不触发 `UNKNOWN-DEP`。
 - 本任务仅改守护注释/映射与文档零热路径，性能零影响；脚本 `set -u` + `fail` 旗 + 全量遍历资源路径不变，无新增异常分支。
 
 ## 7. 附录：RTL_EXEMPT 清单与审批口径
@@ -61,5 +73,5 @@
 
 ## 8. 计时基线
 
-- 基线：`2026-09-24`，`sh scripts/check-modules.sh` → `exit 0`，`169` 单元，耗时约 `16s`（`1790213316→1790213332`）。
+- 基线：`2026-09-24`，`sh scripts/check-modules.sh` → `exit 0`，`172` 单元（Plan 旧断言 169 已过时，见 `grok-build-baseline.md` §0），耗时约 `15.2s`（`verify/timing-baseline.txt` 实测 15.196s，复测 15.306s +0.7%）。
 - 复测：`time sh scripts/check-modules.sh`；劣化≤20% 为通过口径。

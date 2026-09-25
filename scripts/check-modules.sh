@@ -38,6 +38,9 @@ fail=0
 # 裁决：version=1 底座（零依赖，被所有外层依赖）；promptlib=4 表层
 # （依赖 tools.skill 中性类型，被 tui 消费，故必须外于 tools）；shared=1
 # 纯函数底座（含 shared.tokens，经 version D1-D4，被 tui/server 消费）。
+# 双模过渡（physical-guard-decision）：现行平铺 src/*.pas 为真源，目标目录
+# 布局（见 docs/plans/physical-isolation-decision.md §3）仅登记不搬，判据看
+# unit 名不看路径，搬迁时本函数分支原样生效。
 layer() {
   case "$1" in
     code888.protocol*)                       echo 0 ;;
@@ -183,6 +186,10 @@ wstools_dom() {
 
 # ws/tools 子域 allowlist（回 0=命中禁止，调用方报错；回非0=允许；与 proto_denied/tui_denied 同形）
 # 跨域互引禁令：ws→tools 一律红；tools→ws 仅 permission 例外（中性政策类型，现状 7 处），其余红。
+# 禁令优先于同层合法（wstools-explicit-cap）：workspace/tools 同属 layer 2，
+# 同层互用默认合法，但跨域互引禁令先于同层判定（脚本先判 wstools_denied 再落 layer 朝内）。
+# 值面经 runtime 门面注入（InjectToolContextPerTool 盖章进 TToolContext/TNetCtx），
+# tools 不直调 permission Decide；git 句柄经同一门面注入 GitRepo（tools 拥有端口类型）。
 # ws 域内：base 叶仅叶内聚（零 ws 依赖）；core 零 ws 依赖；git 仅 base 叶 + core；
 # ops 装配者允全域；facade 薄转发仅 core（防门面膨胀）。
 # tools 域内：base 仅 base 内聚；reg 允 base/impl/reg 禁 facade；

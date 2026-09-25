@@ -7,7 +7,7 @@
  * 任意兼容端点经 BaseURL + 模型名接入）。
  *
  * knife 9 `SetCompactionProvider` 槽的路由填充：`CompactionProvider` 即
- * `Resolve(mtSummary)`（装配侧 `Rt.SetCompactionProvider(Router.CompactionProvider)`，
+ * `Resolve(mtSummary)`（装配侧 `Rt.Assembly.SetCompactionProvider(Router.CompactionProvider)`，
  * CLI 装配属 Wave 4 surface，本刀给路由 + 门测钉组合语义）。
  * 纯内存表 + 接口持有；零网络（实例构造不拨号）。
  *
